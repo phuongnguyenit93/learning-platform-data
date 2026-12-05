@@ -1,16 +1,16 @@
-# like, is, gte và lte
+# like, is, gte, and lte
 
-Khi tìm kiếm entry trong LDAP bằng **Spring LDAP**, lập trình viên thường không cần tự nối các chuỗi filter như `(&(objectClass=inetOrgPerson)(uid=linh))`. Thay vào đó, **`LdapQueryBuilder`** cung cấp các phương thức để diễn đạt điều kiện tìm kiếm theo cấu trúc. Bốn toán tử đáng chú ý là **`is`**, **`like`**, **`gte`** và **`lte`**.
+When searching for entries in LDAP using **Spring LDAP**, developers usually do not need to manually concatenate filter strings like `(&(objectClass=inetOrgPerson)(uid=linh))`. Instead, **`LdapQueryBuilder`** provides methods to express search conditions structurally. Four notable operators are **`is`**, **`like`**, **`gte`**, and **`lte`**.
 
-Tuy chúng trông giống các phép so sánh quen thuộc trong SQL hoặc Java, ý nghĩa thực tế của chúng do **LDAP filter syntax**, **schema** và **matching rule** của từng thuộc tính quyết định. Sử dụng sai toán tử có thể khiến truy vấn không khớp, mở rộng quá mức do wildcard hoặc trả kết quả khác mong đợi khi so sánh theo thứ tự.
+Although they look like familiar comparisons in SQL or Java, their actual semantics are governed by **LDAP filter syntax**, the **schema**, and each attribute's **matching rule**. Using the wrong operator can cause queries not to match, expand too broadly due to wildcards, or return unexpected ordering results.
 
-Bài này thuộc chương **Query builder** của module **SPRING_LDAP**, gắn trực tiếp với việc tìm kiếm bằng `LdapTemplate`, cấu hình `ContextSource`, xây filter an toàn, xử lý DN, TLS, quyền đọc và kiểm thử LDAP server. Sau bài học, bạn sẽ biết khi nào dùng `is` để tìm chính xác, `like` để tìm theo mẫu, `gte`/`lte` để so sánh ngưỡng, và cách kết hợp chúng mà không làm mất an toàn của truy vấn.
+This lesson belongs to the **Query builder** chapter of the **SPRING_LDAP** module, directly tying into searching with `LdapTemplate`, configuring `ContextSource`, building safe filters, handling DNs, TLS, read permissions, and testing against an LDAP server. After this lesson, you will know when to use `is` for exact matches, `like` for pattern matching, `gte`/`lte` for threshold comparisons, and how to combine them without compromising query safety.
 
-## 1. Một `LdapQuery` gồm những thành phần nào?
+## 1. What Components Make Up an `LdapQuery`?
 
-Một phép search LDAP không chỉ có điều kiện filter. Nó còn có **base DN** (tìm từ đâu), **search scope** (duyệt sâu bao nhiêu cấp) và **requested attributes** (muốn nhận những trường nào).
+An LDAP search operation involves more than just a filter condition. It also includes a **base DN** (where to start searching), a **search scope** (how many levels deep to traverse), and **requested attributes** (which fields to return).
 
-Giả sử `LdapContextSource` được cấu hình:
+Suppose `LdapContextSource` is configured as:
 
 ~~~text
 URL:        ldaps://directory.example.org:636
@@ -18,7 +18,7 @@ Base DN:    dc=example,dc=org
 Bind DN:    cn=app-reader,ou=service,dc=example,dc=org
 ~~~
 
-Trong ứng dụng chỉ quản lý người dùng ở `ou=people`, một truy vấn Spring LDAP có thể viết:
+In an application managing users only under `ou=people`, a Spring LDAP query can be written as:
 
 ~~~java
 import org.springframework.ldap.query.LdapQuery;
@@ -33,37 +33,37 @@ LdapQuery query = LdapQueryBuilder.query()
         .and("uid").is("linh");
 ~~~
 
-Bốn phần cần phân biệt:
+Four parts to distinguish:
 
-| Thành phần | Trong ví dụ | Ý nghĩa |
+| Component | In the Example | Meaning |
 | --- | --- | --- |
-| **Base** | `ou=people` | Tìm dưới OU người dùng, tương đối với `dc=example,dc=org` |
-| **Scope** | `ONELEVEL` | Chỉ xét các entry con trực tiếp của OU đó |
-| **Filter** | `(&(objectClass=inetOrgPerson)(uid=linh))` | Entry cần khớp đồng thời hai điều kiện |
-| **Attributes** | `uid`, `cn`, `mail` | Chỉ yêu cầu trả những thuộc tính cần dùng |
+| **Base** | `ou=people` | Searches under the users OU, relative to `dc=example,dc=org` |
+| **Scope** | `ONELEVEL` | Evaluates only direct child entries of that OU |
+| **Filter** | `(&(objectClass=inetOrgPerson)(uid=linh))` | Entry must satisfy both conditions simultaneously |
+| **Attributes** | `uid`, `cn`, `mail` | Requests only the attributes needed |
 
-`LdapQueryBuilder` tạo đối tượng query; **`LdapTemplate`** hoặc API Spring LDAP phù hợp sẽ thực hiện query với một `ContextSource`. Query builder không tự tạo kết nối, không xác thực người dùng và không thay thế ACL của LDAP server.
+`LdapQueryBuilder` constructs the query object; **`LdapTemplate`** or the appropriate Spring LDAP API executes the query against a `ContextSource`. The query builder does not open connections, authenticate users, or replace LDAP server ACLs.
 
-Nếu base của `ContextSource` đã là `dc=example,dc=org`, việc truyền thêm base đầy đủ `ou=people,dc=example,dc=org` vào nơi mong đợi tên tương đối có thể làm lặp suffix. Khi base được xây từ đầu vào động, dùng `LdapName`/`LdapNameBuilder` thay vì ghép chuỗi DN.
+If `ContextSource`'s base is already `dc=example,dc=org`, passing the full base `ou=people,dc=example,dc=org` where a relative name is expected can duplicate the suffix. When building a base from dynamic input, use `LdapName`/`LdapNameBuilder` instead of concatenating DN strings.
 
-## 2. Bản đồ nhanh: `is`, `like`, `gte` và `lte`
+## 2. Quick Map: `is`, `like`, `gte`, and `lte`
 
-| Phương thức Spring LDAP | Dạng LDAP filter tương ứng | Mục đích | Điều cần lưu ý |
+| Spring LDAP Method | Equivalent LDAP Filter Form | Purpose | What to Keep in Mind |
 | --- | --- | --- | --- |
-| `.is("linh")` | `(uid=linh)` | So khớp bằng (*equality*) | Dựa vào equality matching rule |
-| `.like("Lin*")` | `(cn=Lin*)` | So khớp chuỗi con/mẫu có wildcard | `*` có ý nghĩa cú pháp; phải kiểm soát input |
-| `.gte("3")` | `(employeeLevel>=3)` | So khớp lớn hơn hoặc bằng | Cần ordering matching rule phù hợp |
-| `.lte("7")` | `(employeeLevel<=7)` | So khớp nhỏ hơn hoặc bằng | Không mặc nhiên là so sánh số học |
+| `.is("linh")` | `(uid=linh)` | Equality match | Relies on the equality matching rule |
+| `.like("Lin*")` | `(cn=Lin*)` | Substring/wildcard pattern match | `*` has syntactic meaning; input must be controlled |
+| `.gte("3")` | `(employeeLevel>=3)` | Greater than or equal match | Requires an appropriate ordering matching rule |
+| `.lte("7")` | `(employeeLevel<=7)` | Less than or equal match | Not implicitly a numeric comparison |
 
-`employeeLevel` là **thuộc tính ví dụ** của một schema LDAP tùy biến, được giả định có **integer ordering matching rule**. Không được copy filter đó vào một LDAP server bất kỳ rồi kết luận phương thức `gte`/`lte` bị lỗi nếu schema không định nghĩa thuộc tính hoặc không hỗ trợ ordering.
+`employeeLevel` is an **illustrative attribute** from a custom LDAP schema, assumed to have an **integer ordering matching rule**. Do not copy that filter onto an arbitrary LDAP server and conclude `gte`/`lte` are broken if the schema does not define the attribute or does not support ordering.
 
-Về mặt giao thức, LDAP search filter được biểu diễn thành chuỗi theo RFC 4515. Filter giống với một biểu thức logic server đánh giá trên từng entry trong vùng tìm kiếm. Query builder giúp lập trình viên diễn đạt biểu thức mà không phải tự quản lý mọi dấu ngoặc và escape.
+At the protocol level, LDAP search filters are represented as strings per RFC 4515. A filter acts like a logical expression evaluated by the server against each entry in the search region. The query builder lets developers express this logic without manually managing every parenthesis and escape sequence.
 
-## 3. `is`: so khớp bằng theo schema
+## 3. `is`: Schema-Based Equality Matching
 
-**`is(value)`** dùng để yêu cầu thuộc tính khớp một **giá trị assertion** thông qua equality matching rule của thuộc tính đó.
+**`is(value)`** requires an attribute to match an **assertion value** through that attribute's equality matching rule.
 
-Ví dụ tìm chính xác `uid`:
+Example looking up an exact `uid`:
 
 ~~~java
 import org.springframework.ldap.query.LdapQuery;
@@ -74,13 +74,13 @@ LdapQuery byUid = LdapQueryBuilder.query()
         .where("uid").is("linh");
 ~~~
 
-Biểu thức filter về mặt ý nghĩa:
+Logical filter expression:
 
 ~~~ldap
 (uid=linh)
 ~~~
 
-Khi cần giới hạn theo object class:
+When scoping by object class as well:
 
 ~~~java
 LdapQuery personByUid = LdapQueryBuilder.query()
@@ -89,58 +89,58 @@ LdapQuery personByUid = LdapQueryBuilder.query()
         .and("uid").is("linh");
 ~~~
 
-Kết quả tương ứng:
+Corresponding result:
 
 ~~~ldap
 (&(objectClass=inetOrgPerson)(uid=linh))
 ~~~
 
-### 3.1. `is` không phải phép so chuỗi Java
+### 3.1. `is` Is Not a Java String Comparison
 
-Phép equality ở LDAP được quyết định bởi **schema**:
+LDAP equality is governed by the **schema**:
 
-- Thuộc tính có thể áp dụng matching rule **không phân biệt chữ hoa/chữ thường**, ví dụ `caseIgnoreMatch`.
-- Một thuộc tính khác có thể dùng matching rule phân biệt chữ hoa/chữ thường hoặc dành cho dạng dữ liệu đặc thù.
-- Với thuộc tính có nhiều giá trị, entry có thể khớp khi **ít nhất một giá trị** của thuộc tính thỏa điều kiện.
-- Khi thuộc tính không tồn tại, điều kiện equality thông thường không khớp.
+- An attribute may apply a **case-insensitive** matching rule, such as `caseIgnoreMatch`.
+- Another attribute may use a case-sensitive matching rule or one tailored to a specialized data syntax.
+- For multi-valued attributes, an entry can match when **at least one value** of the attribute satisfies the condition.
+- When the attribute is absent, a standard equality condition does not match.
 
-Vì thế `.is("linh")` không phải một lời hứa rằng Java sẽ gọi `String.equals("linh")` trên từng giá trị, cũng không bảo đảm rằng hai giá trị Unicode có cách viết khác nhau sẽ được coi là một. Hành vi cụ thể do server và matching rule quyết định.
+Therefore `.is("linh")` is not a promise that Java will call `String.equals("linh")` on every value, nor does it guarantee that differently encoded Unicode strings will be treated as identical. Exact behavior is determined by the server and matching rule.
 
-### 3.2. Dấu `*` trong equality phải là dữ liệu literal
+### 3.2. `*` in Equality Must Be Literal Data
 
-Xét định danh thực sự chứa ký tự sao: `an*b`.
+Consider an identifier that actually contains an asterisk: `an*b`.
 
 ~~~java
 LdapQuery literal = LdapQueryBuilder.query()
         .where("uid").is("an*b");
 ~~~
 
-Đối với equality builder, giá trị được mã hóa như **dữ liệu literal**, nên về ý nghĩa filter tương ứng với:
+For the equality builder, the value is encoded as **literal data**, so semantically the filter corresponds to:
 
 ~~~ldap
 (uid=an\2ab)
 ~~~
 
-Dấu `\2a` biểu diễn ký tự `*` như dữ liệu, **không phải wildcard**. Điều này khác `.like("an*b")`: trong mẫu like, dấu `*` có vai trò so khớp chuỗi con.
+`\2a` represents the `*` character as data, **not a wildcard**. This differs from `.like("an*b")`: in a `like` pattern, `*` acts as a substring wildcard.
 
-Không tự escape `an*b` thành `an\2ab` trước rồi lại truyền cho `.is(...)`: việc encode lặp có thể khiến dấu gạch chéo ngược trở thành ký tự literal. Hãy giữ **giá trị Java nguyên bản**, truyền nó cho builder và để builder chịu trách nhiệm encode.
+Do not pre-escape `an*b` into `an\2ab` and then pass it to `.is(...)`: double encoding can turn the backslash into a literal character. Keep the **original Java string value**, pass it to the builder, and let the builder handle encoding.
 
-### 3.3. Khi nào nên dùng `is`?
+### 3.3. When Should `is` Be Used?
 
-`is` phù hợp với:
+`is` is well-suited for:
 
-- Tìm tài khoản theo `uid`, mã nhân viên hoặc email khi nghiệp vụ cần **equality**.
-- Xác định object class: `(objectClass=inetOrgPerson)`.
-- Lọc entry theo loại/tình trạng được biểu diễn bởi một giá trị thuộc tính.
-- Xây truy vấn đăng nhập **tìm DN tài khoản** trước một bước xác thực riêng, nếu thiết kế yêu cầu.
+- Looking up accounts by `uid`, employee ID, or email when business logic needs **equality**.
+- Specifying object class: `(objectClass=inetOrgPerson)`.
+- Filtering entries by a type or status represented by an attribute value.
+- Building a login lookup query to **find an account DN** before a separate authentication step, if the design requires it.
 
-**Tìm được entry không đồng nghĩa người dùng đã đăng nhập thành công.** Xác thực còn cần LDAP bind hoặc cơ chế IdP/Spring Security phù hợp, và phân quyền vẫn là bước riêng.
+**Finding an entry does not mean the user has authenticated successfully.** Authentication still requires an LDAP bind or an appropriate IdP/Spring Security mechanism, and authorization remains a separate step.
 
-## 4. `like`: mẫu chuỗi con và wildcard
+## 4. `like`: Substring Patterns and Wildcards
 
-**`like(pattern)`** biểu diễn phép tìm kiếm dạng **substring** trong LDAP, trong đó ký tự `*` ở vị trí thích hợp mang nghĩa wildcard.
+**`like(pattern)`** expresses a **substring** search in LDAP, where `*` in appropriate positions acts as a wildcard.
 
-Ví dụ:
+Examples:
 
 ~~~java
 LdapQuery startsWithLin = LdapQueryBuilder.query()
@@ -156,7 +156,7 @@ LdapQuery containsAnh = LdapQueryBuilder.query()
         .where("cn").like("*Anh*");
 ~~~
 
-Các dạng filter tương ứng:
+Corresponding filter forms:
 
 ~~~ldap
 (cn=Lin*)
@@ -164,34 +164,34 @@ Các dạng filter tương ứng:
 (cn=*Anh*)
 ~~~
 
-| Mẫu | Ý nghĩa |
+| Pattern | Meaning |
 | --- | --- |
-| `Lin*` | Giá trị bắt đầu bằng `Lin` |
-| `*Nguyen` | Giá trị kết thúc bằng `Nguyen` |
-| `*Anh*` | Giá trị có phần chứa `Anh` |
-| `Le*Anh` | Giá trị có phần đầu `Le` và kết thúc bằng `Anh` với đoạn giữa bất kỳ |
+| `Lin*` | Value starts with `Lin` |
+| `*Nguyen` | Value ends with `Nguyen` |
+| `*Anh*` | Value contains `Anh` |
+| `Le*Anh` | Value starts with `Le` and ends with `Anh` with anything in between |
 
-Đây là cách diễn giải về **mẫu**, không phải bảo đảm kết quả sẽ khớp theo quy tắc `String.contains` trong Java. LDAP server sử dụng **substring matching rule** của thuộc tính. Quy tắc chuẩn hóa, không phân biệt hoa thường và mức hỗ trợ có thể khác theo schema và sản phẩm LDAP.
+This describes **pattern** semantics, not a guarantee that matching follows Java's `String.contains` rules. The LDAP server applies the attribute's **substring matching rule**. Normalization rules, case insensitivity, and level of support vary by schema and LDAP product.
 
-### 4.1. Vì sao `like` cần được kiểm soát chặt khi có input động?
+### 4.1. Why `like` Needs Strict Control with Dynamic Input
 
-Giả sử API cho người dùng tìm tên bắt đầu bằng một tiền tố:
+Suppose an API lets users search for names starting with a prefix:
 
 ~~~java
-// Không nên để client tự quyết định mẫu tùy ý.
+// Do not let clients supply arbitrary patterns.
 LdapQuery query = LdapQueryBuilder.query()
         .where("cn").like(prefixFromRequest);
 ~~~
 
-Nếu `prefixFromRequest` là `*`, ý nghĩa của filter có thể trở thành truy vấn rất rộng. Ngay cả khi thư viện mã hóa một số ký tự nguy hiểm, **dấu sao có chủ ý trong pattern vẫn là wildcard**. Do đó:
+If `prefixFromRequest` is `*`, the filter effectively becomes a very broad query. Even if the library encodes certain dangerous characters, **an intentional asterisk in a pattern remains a wildcard**. Therefore:
 
-1. Xác định rõ nghiệp vụ cho phép **equality**, **starts-with**, **ends-with** hay **contains**.
-2. Cố định tên thuộc tính ở code hoặc trong allowlist.
-3. Giới hạn độ dài và tập giá trị input.
-4. Chỉ cho code thêm wildcard tại vị trí do ứng dụng quyết định.
-5. Đặt base DN, scope, count limit và timeout để tránh search diện rộng.
+1. Explicitly decide whether business logic allows **equality**, **starts-with**, **ends-with**, or **contains**.
+2. Fix the attribute name in code or in an allowlist.
+3. Restrict input length and allowed character set.
+4. Let only application code add wildcards at permitted positions.
+5. Configure base DN, scope, count limit, and timeout to prevent broad scans.
 
-Ví dụ bài học dùng **tiền tố ASCII chữ cái** có quy tắc hạn chế rõ ràng:
+The lesson example uses **ASCII alphabetic prefixes** with clear restriction rules:
 
 ~~~java
 import org.springframework.ldap.query.LdapQuery;
@@ -203,10 +203,10 @@ public final class EmployeeNameQueries {
 
     public static LdapQuery startsWithAsciiLetters(String prefix) {
         if (prefix == null || !prefix.matches("[A-Za-z]{2,40}")) {
-            throw new IllegalArgumentException("Tiền tố không hợp lệ");
+            throw new IllegalArgumentException("Invalid prefix");
         }
 
-        // Tại đây prefix không thể chứa wildcard hoặc dấu ngoặc.
+        // At this point prefix cannot contain wildcards or parentheses.
         String controlledPattern = prefix + "*";
 
         return LdapQueryBuilder.query()
@@ -221,41 +221,41 @@ public final class EmployeeNameQueries {
 }
 ~~~
 
-Regex `[A-Za-z]{2,40}` là **chính sách giới hạn của ví dụ**, không phải ràng buộc chung của LDAP. Một ứng dụng tiếng Việt cần tìm họ tên Unicode không nên áp regex này máy móc; phải xác định cách chấp nhận Unicode, escape giá trị literal và tạo wildcard bằng API phù hợp của **phiên bản Spring LDAP đang sử dụng**. Điểm cốt lõi là không cho input chưa qua kiểm soát trở thành **cấu trúc filter**.
+The regex `[A-Za-z]{2,40}` is an **example policy constraint**, not a universal LDAP restriction. A Vietnamese application needing to search Unicode full names should not apply this regex blindly; it must decide how to accept Unicode, escape literal segments, and construct wildcards using the appropriate API of the **Spring LDAP version in use**. The core point is preventing untrusted input from becoming **filter structure**.
 
-Một cách làm sai thường thấy là tự nối:
+A common mistake is manual concatenation:
 
 ~~~java
-// KHÔNG AN TOÀN: giá trị chưa xử lý trở thành cú pháp filter.
+// UNSAFE: unescaped value becomes filter syntax.
 String unsafe = "(cn=" + userInput + "*)";
 ~~~
 
-Nếu input chứa `*`, `(` hoặc `)`, biểu thức có thể đổi ý nghĩa hoặc sai cú pháp. Tránh khắc phục bằng vài phép `replace` thủ công; hãy dùng query/filter builder và kiểm thử đối kháng.
+If input contains `*`, `(`, or `)`, the expression can change meaning or break syntax. Avoid patching this with a few manual `replace` calls; use query/filter builders and adversarial tests.
 
-### 4.2. `like` không phải lựa chọn mặc định cho tra cứu định danh
+### 4.2. `like` Is Not the Default Choice for Identifier Lookups
 
-Nếu tìm `uid` để xác thực, nên sử dụng `.is(uid)`. Không thay bằng `.like(uid + "*")` chỉ để “dễ tìm hơn”: một tiền tố có thể khớp nhiều tài khoản, làm hỏng việc xác định người dùng duy nhất.
+When looking up a `uid` for authentication, use `.is(uid)`. Do not replace it with `.like(uid + "*")` just to make it "easier to find": a prefix can match multiple accounts, breaking unique user identification.
 
-Ngược lại, khi xây ô gợi ý tìm kiếm danh bạ, `like` có thể hợp lý nếu giới hạn base/scope và kết quả, đồng thời không đọc những thuộc tính nhạy cảm không cần thiết.
+Conversely, when building a directory search autocomplete box, `like` can make sense if base/scope and result counts are bounded and sensitive attributes are excluded.
 
-### 4.3. Truy vấn substring có chi phí
+### 4.3. Substring Queries Have a Cost
 
-Mẫu có wildcard ở đầu, ví dụ `*Anh*`, có thể khó được tăng tốc bằng chỉ mục prefix thông thường. Chi phí phụ thuộc chiến lược index, matching rule và cách server thực thi.
+Patterns with leading wildcards, such as `*Anh*`, can be difficult to accelerate with standard prefix indexes. Cost depends on indexing strategy, matching rules, and server execution.
 
-**Không dựa vào `countLimit(30)` như một giải pháp duy nhất cho search quá rộng.** Server có thể vẫn phải xét nhiều entry trước khi trả 30 kết quả. Cần thu hẹp base, chọn scope đúng, chỉ yêu cầu thuộc tính cần thiết và có chính sách tần suất truy vấn.
+**Do not rely on `countLimit(30)` as the sole defense against overly broad searches.** The server may still evaluate many entries before returning 30 results. Narrow the base, pick the right scope, request only needed attributes, and apply query rate policies.
 
-## 5. `gte` và `lte`: so sánh theo ordering matching rule
+## 5. `gte` and `lte`: Comparisons Using Ordering Matching Rules
 
-`gte` là viết tắt của **greater than or equal** (lớn hơn hoặc bằng); `lte` là **less than or equal** (nhỏ hơn hoặc bằng).
+`gte` stands for **greater than or equal**; `lte` stands for **less than or equal**.
 
-Trong LDAP filter:
+In LDAP filters:
 
 ~~~ldap
 (employeeLevel>=3)
 (employeeLevel<=7)
 ~~~
 
-Với Spring LDAP query builder:
+With Spring LDAP query builder:
 
 ~~~java
 LdapQuery atLeastThree = LdapQueryBuilder.query()
@@ -267,19 +267,19 @@ LdapQuery atMostSeven = LdapQueryBuilder.query()
         .where("employeeLevel").lte("7");
 ~~~
 
-**Quan trọng:** `employeeLevel` ở đây là **thuộc tính minh họa**, cần được định nghĩa trong schema của LDAP server với cú pháp và **ordering matching rule** phù hợp (ví dụ integer ordering). Nếu server không nhận diện thuộc tính hoặc không hỗ trợ ordering, câu lệnh có thể không trả kết quả như dự kiến hoặc dẫn đến lỗi matching; không mặc định so sánh Java sẽ được dùng.
+**Important:** `employeeLevel` here is an **illustrative attribute** that must be defined in the LDAP server's schema with an appropriate syntax and **ordering matching rule** (such as integer ordering). If the server does not recognize the attribute or does not support ordering, the query may not return expected results or may trigger a matching error; do not assume Java-style comparisons are applied.
 
-### 5.1. So sánh theo schema, không theo kiểu Java của tham số
+### 5.1. Comparisons Follow the Schema, Not the Java Parameter Type
 
-Chú ý các ví dụ đều truyền **chuỗi** như `"3"` và `"7"`. Builder xây assertion value và filter. **LDAP server** thực hiện so sánh dựa vào matching rule của thuộc tính.
+Notice the examples pass **strings** like `"3"` and `"7"`. The builder constructs the assertion value and filter. The **LDAP server** performs the comparison based on the attribute's matching rule.
 
-Đối với thuộc tính chuỗi được so sánh theo quy tắc thứ tự chữ, `"10"` có thể được xếp trước `"2"` theo thứ tự từ điển, trái với so sánh số học. Đối với thuộc tính có integer ordering matching rule phù hợp, các giá trị `10` và `2` mới được so sánh theo ngữ nghĩa số như mong muốn.
+For string attributes compared lexicographically, `"10"` can sort before `"2"`, unlike numeric comparison. Only for attributes with an appropriate integer ordering matching rule are values `10` and `2` compared numerically as expected.
 
-Không thể kết luận chỉ từ tên trường như `grade`, `salary` hay `employeeNumber` rằng server sẽ dùng phép so sánh số. Phải xem **schema** thực tế, không chỉ tên và hình thức của dữ liệu.
+You cannot infer solely from field names like `grade`, `salary`, or `employeeNumber` that the server will perform numeric comparisons. Check the actual **schema**, not just the field name or how values look.
 
-### 5.2. Kết hợp `gte` và `lte` thành khoảng
+### 5.2. Combining `gte` and `lte` into a Range
 
-Giả sử schema có `employeeLevel` kiểu số nguyên với ordering matching rule. Yêu cầu nghiệp vụ: chỉ tìm nhân viên có cấp bậc từ 3 đến 7, tính cả hai đầu mút.
+Suppose the schema has an integer `employeeLevel` attribute with an ordering matching rule. Business requirement: find only employees whose level is from 3 to 7, inclusive.
 
 ~~~java
 import org.springframework.ldap.query.LdapQuery;
@@ -302,33 +302,33 @@ public final class EmployeeLevelQueries {
 }
 ~~~
 
-Filter về mặt ý nghĩa:
+Logical filter:
 
 ~~~ldap
 (&(objectClass=inetOrgPerson)(employeeLevel>=3)(employeeLevel<=7))
 ~~~
 
-Đây là **giao của hai điều kiện**: mỗi entry cần đồng thời không nhỏ hơn 3 và không lớn hơn 7. Không được đổi hai điều kiện thành OR nếu nghiệp vụ thực sự là một khoảng.
+This is the **intersection of two conditions**: each entry must simultaneously be at least 3 and at most 7. Never turn the two conditions into OR when the business requirement is a range.
 
-Phương thức `gte`/`lte` không tự kiểm tra rằng `min <= max` theo loại dữ liệu mong muốn. Khi nhận khoảng từ HTTP request, cần kiểm tra thứ tự và giới hạn hợp lệ ở tầng nghiệp vụ, rồi mới chuyển thành giá trị assertion phù hợp với schema.
+`gte`/`lte` do not automatically validate that `min <= max` according to the intended data type. When receiving bounds from an HTTP request, validate ordering and valid limits in the business layer before converting them into schema-compatible assertion values.
 
-### 5.3. Phân biệt thời gian, ngày và chuỗi số
+### 5.3. Distinguishing Dates, Timestamps, and Numeric Strings
 
-Một số thư mục sử dụng các thuộc tính thời gian theo cú pháp LDAP `GeneralizedTime`. Một số khác lại lưu ngày trong chuỗi tự định nghĩa. **Không thể giả định** mọi thuộc tính chứa ngày đều hỗ trợ ordering chính xác.
+Some directories use timestamp attributes in LDAP `GeneralizedTime` syntax. Others store dates in custom-formatted strings. **You cannot assume** every date-holding attribute supports accurate ordering.
 
-Nếu ứng dụng cần tìm theo ngày tạo tài khoản, ngày hết hạn hoặc cấp bậc, nên:
+If the application needs to query by account creation date, expiration date, or level, you should:
 
-- Xác định thuộc tính thực tế của server.
-- Đọc schema: syntax, equality matching rule và ordering matching rule.
-- Chuẩn hóa giá trị thời gian/number sang biểu diễn đúng cú pháp trước khi gọi builder.
-- Kiểm thử các mốc ranh giới, múi giờ và định dạng dữ liệu.
-- Tránh tự chế một thuộc tính string rồi tin rằng `gte`/`lte` sẽ tự hiểu đó là số hoặc timestamp.
+- Identify the actual attribute on the server.
+- Read the schema: syntax, equality matching rule, and ordering matching rule.
+- Normalize timestamps/numbers to the exact required syntax before calling the builder.
+- Test boundary values, time zones, and data formats.
+- Avoid inventing a string attribute and expecting `gte`/`lte` to treat it as a number or timestamp automatically.
 
-Đối với các server hỗ trợ thuộc tính thời gian/number khác nhau, logic có thể cần adapter riêng thay vì một filter dùng chung cho mọi sản phẩm.
+Across servers supporting different time/number attributes, the logic may require dedicated adapters rather than a single filter shared across all products.
 
-## 6. Kết hợp các toán tử trong một `LdapQuery`
+## 6. Combining Operators in One `LdapQuery`
 
-Một nhu cầu thực tế: tìm nhân viên thuộc cấp bậc 3–7 **và** tên bắt đầu bằng `Lin`, chỉ đọc `uid`, `cn` và `employeeLevel`:
+A practical requirement: find employees in levels 3–7 **and** whose name starts with `Lin`, reading only `uid`, `cn`, and `employeeLevel`:
 
 ~~~java
 LdapQuery query = LdapQueryBuilder.query()
@@ -343,13 +343,13 @@ LdapQuery query = LdapQueryBuilder.query()
         .and("employeeLevel").lte("7");
 ~~~
 
-Biểu thức filter tương ứng về mặt logic:
+Logically equivalent filter expression:
 
 ~~~ldap
 (&(objectClass=inetOrgPerson)(cn=Lin*)(employeeLevel>=3)(employeeLevel<=7))
 ~~~
 
-Khi cần tìm một trong hai tài khoản chính xác, có thể dùng OR:
+When you need to match either of two exact accounts, you can use OR:
 
 ~~~java
 LdapQuery eitherUid = LdapQueryBuilder.query()
@@ -364,24 +364,24 @@ Filter:
 (|(uid=linh)(uid=mai))
 ~~~
 
-Đối với điều kiện AND/OR phức tạp hơn, hãy kiểm tra khả năng nhóm của query builder phiên bản dự án đang dùng hoặc xây filter qua `AndFilter`, `OrFilter`, `EqualsFilter` và những filter tương ứng. **Không tự thêm dấu ngoặc bằng nối chuỗi** nếu dữ liệu đầu vào chưa được mã hóa.
+For more complex AND/OR conditions, check the grouping capabilities of your project's query builder version or construct filters using `AndFilter`, `OrFilter`, `EqualsFilter`, and related classes. **Do not add parentheses via string concatenation** if input data has not been encoded.
 
-### 6.1. Chọn đúng toán tử theo ý định
+### 6.1. Choosing the Right Operator for Your Intent
 
-| Ý định nghiệp vụ | Toán tử thường phù hợp | Không nên |
+| Business Intent | Usually Appropriate Operator | Avoid |
 | --- | --- | --- |
-| Tra cứu đúng `uid` | `is` | `like(uid + "*")` để nhận thêm tài khoản |
-| Gợi ý tên theo tiền tố | `like` với wildcard do ứng dụng tạo | Cho client gửi nguyên một filter bất kỳ |
-| Chọn cấp bậc tối thiểu | `gte` với thuộc tính có ordering | Giả định mọi trường số dạng string đều so được |
-| Chọn cấp bậc tối đa | `lte` với thuộc tính có ordering | Chuyển giới hạn thành phép so Java ở client sau khi tải toàn bộ |
-| Chọn khoảng bao gồm hai biên | AND của `gte` và `lte` | OR hai điều kiện ngưỡng |
-| Kiểm tra attribute có tồn tại | Presence filter `(mail=*)` | Dùng `is("*")` để thay presence |
+| Exact `uid` lookup | `is` | `like(uid + "*")` just to match more accounts |
+| Prefix name suggestions | `like` with application-built wildcard | Letting clients submit arbitrary filter strings |
+| Minimum level filter | `gte` on an attribute with ordering | Assuming every string number field compares numerically |
+| Maximum level filter | `lte` on an attribute with ordering | Replacing limits with client-side Java comparisons after fetching everything |
+| Inclusive range filter | AND of `gte` and `lte` | OR of two bound conditions |
+| Attribute existence check | Presence filter `(mail=*)` | Using `is("*")` instead of presence |
 
-Ở dòng cuối, `is("*")` có ý nghĩa tìm **dấu sao literal** khi builder escape đúng; nó không tương đương presence. Với yêu cầu thuộc tính tồn tại, sử dụng API presence filter của thư viện hoặc filter cấu trúc đúng `(mail=*)`.
+In the last row, `is("*")` searches for a **literal asterisk** when properly escaped by the builder; it is not equivalent to presence. To check attribute existence, use the library's presence filter API or a properly structured `(mail=*)` filter.
 
-## 7. Thực thi query với `LdapTemplate`
+## 7. Executing Queries with `LdapTemplate`
 
-`LdapQueryBuilder` chỉ xây query. Để lấy dữ liệu, đưa query vào `LdapTemplate.search` với mapper:
+`LdapQueryBuilder` only constructs the query. To retrieve data, pass the query to `LdapTemplate.search` with a mapper:
 
 ~~~java
 import java.util.List;
@@ -405,7 +405,7 @@ public final class EmployeeDirectoryService {
                     Attribute cn = attributes.get("cn");
                     if (uid == null || cn == null) {
                         throw new IllegalStateException(
-                                "LDAP entry thiếu uid hoặc cn");
+                                "LDAP entry is missing uid or cn");
                     }
                     return new EmployeeView(
                             String.valueOf(uid.get()),
@@ -417,29 +417,29 @@ public final class EmployeeDirectoryService {
 }
 ~~~
 
-Ví dụ cố tình yêu cầu hai thuộc tính bắt buộc, thay vì chuyển các lỗi dữ liệu âm thầm thành chuỗi rỗng. Mã thực tế cần cân nhắc:
+The example intentionally requires both mandatory attributes instead of silently turning data errors into empty strings. Production code should consider:
 
-- Cách schema biểu diễn thuộc tính đa trị và xử lý giá trị thiếu.
-- Nên giới hạn **những thuộc tính được trả về**, đặc biệt khi có dữ liệu nhạy cảm.
-- Kết quả không có entry không đồng nghĩa LDAP server đã kết thúc thành công trong mọi tình huống; cần phân biệt lỗi timeout/referral và kết quả chưa đầy đủ.
-- Một query trả nhiều entry không chứng minh `uid` là duy nhất; tính duy nhất cần chính sách của server và nghiệp vụ.
-- Các thao tác đọc cần dùng **LDAPS hoặc StartTLS** có xác minh chứng chỉ và tài khoản chỉ có quyền đọc cần thiết.
+- How the schema represents multi-valued attributes and how to handle missing values.
+- Restricting **which attributes are returned**, especially when sensitive data exists.
+- Receiving zero entries does not mean the LDAP server completed successfully in every situation; distinguish timeouts/referrals and incomplete results.
+- A query returning multiple entries does not prove `uid` is unique; uniqueness requires server and business policies.
+- Read operations should use **LDAPS or StartTLS** with certificate verification and an account granted only necessary read privileges.
 
-### 7.1. Giới hạn tìm kiếm không thay thế scope hoặc ACL
+### 7.1. Search Limits Do Not Replace Scope or ACLs
 
-Ví dụ `countLimit(50)` là yêu cầu giới hạn số entry được trả; `timeLimit(2000)` ở API Spring LDAP/JNDI thường biểu diễn **mili giây**. Server LDAP vẫn có giới hạn quản trị riêng. Cả hai cũng không thay `SearchScope`, filter hoặc việc giới hạn base.
+For example, `countLimit(50)` requests capping the number of returned entries; `timeLimit(2000)` in Spring LDAP/JNDI APIs typically denotes **milliseconds**. The LDAP server still maintains its own administrative limits. Neither replaces `SearchScope`, filters, or base constraints.
 
-**Đừng tải toàn bộ danh bạ rồi dùng Java `stream().limit(50)`** nếu chỉ cần 50 kết quả: lúc đó ứng dụng có thể đã nhận rất nhiều dữ liệu từ server. Đồng thời, không coi kết quả chạm ngưỡng limit là danh sách hoàn chỉnh. Nếu cần duyệt nhiều trang, xem cơ chế LDAP paged results do server hỗ trợ và đặt giới hạn tổng.
+**Do not load the entire directory and then apply Java `stream().limit(50)`** when you only need 50 results: the application may have already received massive data from the server. At the same time, do not treat results hitting a limit as a complete list. If multi-page traversal is needed, check server-supported LDAP paged results mechanisms and set overall caps.
 
-### 7.2. Query builder không tự xử lý xác thực
+### 7.2. Query Builder Does Not Handle Authentication Itself
 
-Một ứng dụng có thể tìm tài khoản bằng `.where("uid").is(uid)`, lấy DN và sau đó sử dụng cơ chế authentication. Nhưng **search và authentication bind là hai thao tác khác nhau**. Không đánh dấu đăng nhập thành công chỉ vì tìm thấy entry. Khi cần xác thực bằng mật khẩu, bảo vệ kênh TLS, chặn mật khẩu rỗng và phân quyền riêng sau xác thực.
+An application may locate an account via `.where("uid").is(uid)`, obtain its DN, and then invoke an authentication mechanism. However, **search and authentication bind are two distinct operations**. Never mark login as successful merely because an entry was found. When password authentication is needed, protect the TLS channel, reject empty passwords, and enforce authorization separately after authentication.
 
-## 8. Bảo vệ filter khỏi LDAP injection và kết quả quá rộng
+## 8. Protecting Filters from LDAP Injection and Overly Broad Results
 
-LDAP filter có ký tự cú pháp đặc biệt: `*`, `(`, `)`, `\` và NUL. Trong dạng chuỗi RFC 4515, nếu muốn tìm những ký tự này như **giá trị literal**, phải escape đúng cách, ví dụ:
+LDAP filters have special syntax characters: `*`, `(`, `)`, `\`, and NUL. In RFC 4515 string form, if you want to search for these characters as **literal values**, they must be properly escaped, for example:
 
-| Ký tự literal | Biểu diễn assertion value |
+| Literal Character | Assertion Value Representation |
 | --- | --- |
 | `*` | `\2a` |
 | `(` | `\28` |
@@ -447,61 +447,61 @@ LDAP filter có ký tự cú pháp đặc biệt: `*`, `(`, `)`, `\` và NUL. Tr
 | `\` | `\5c` |
 | NUL | `\00` |
 
-Một đoạn code sai:
+Broken code:
 
 ~~~java
-// KHÔNG AN TOÀN: input HTTP được đặt trực tiếp vào cú pháp filter.
+// UNSAFE: HTTP input is placed directly into filter syntax.
 String rawFilter = "(&(objectClass=inetOrgPerson)(uid=" + uid + "))";
 ~~~
 
-Với `uid` bằng `*)(uid=*`, chuỗi có thể trở thành:
+With `uid` set to `*)(uid=*`, the string can become:
 
 ~~~ldap
 (&(objectClass=inetOrgPerson)(uid=*)(uid=*))
 ~~~
 
-Thay vì tìm đúng một UID, truy vấn trở thành điều kiện hiện diện của thuộc tính `uid` và có thể khớp nhiều tài khoản hơn.
+Instead of looking up one exact UID, the query becomes a presence condition on `uid` and can match far more accounts.
 
-Với `is(uid)`, builder diễn đạt equality với input là **giá trị**, không cho phép người dùng tự thêm toán tử filter. Với `like(pattern)`, cần chú ý thêm rằng **wildcard là một phần của pattern có chủ ý**; phải giới hạn cách user cung cấp pattern và chỉ thêm dấu `*` ở nơi ứng dụng cho phép.
+With `is(uid)`, the builder expresses equality using the input as a **value**, preventing users from injecting filter operators. With `like(pattern)`, also note that **wildcards are part of an intentional pattern**; restrict how users supply patterns and add `*` only where the application allows.
 
-**Validation, escaping và authorization là ba lớp độc lập:**
+**Validation, escaping, and authorization are three independent layers:**
 
-- **Validation:** giá trị có đúng độ dài, định dạng, khoảng và chức năng được phép không?
-- **Escaping/builder:** giá trị có được chuyển thành assertion value đúng cú pháp mà không thay đổi cấu trúc filter không?
-- **Authorization/ACL:** người gọi và tài khoản LDAP có quyền đọc dữ liệu phù hợp không?
+- **Validation:** does the value conform to allowed length, format, range, and feature rules?
+- **Escaping/builder:** is the value converted into a syntactically valid assertion value without altering filter structure?
+- **Authorization/ACL:** are the caller and LDAP account authorized to read the matching data?
 
-Thêm TLS giúp bảo vệ đường truyền, nhưng **không sửa** lỗi nối input vào filter. Đổi DN bằng chuỗi cũng là lỗi khác: escape DN theo RFC 4514 và escape filter theo RFC 4515 không phải một việc.
+Adding TLS protects the transport channel, but it **does not fix** concatenating input into filters. Building DNs via string concatenation is another bug: DN escaping (RFC 4514) and filter escaping (RFC 4515) are not the same thing.
 
-## 9. Khi nào cần tìm hiểu schema trước khi viết `gte`/`lte`?
+## 9. When Should You Inspect the Schema Before Writing `gte`/`lte`?
 
-Một tình huống dễ gây nhầm lẫn: developer có thuộc tính `employeeCode` chứa các giá trị dạng `"1"`, `"2"` và `"10"`, rồi viết:
+An easily confusing scenario: a developer has an `employeeCode` attribute containing values like `"1"`, `"2"`, and `"10"`, and writes:
 
 ~~~java
 LdapQuery query = LdapQueryBuilder.query()
         .where("employeeCode").gte("2");
 ~~~
 
-Cú pháp query builder có thể hợp lệ, nhưng kết quả chưa chắc đúng kỳ vọng số học:
+The query builder syntax may be valid, yet the results might not match arithmetic expectations:
 
-- Nếu `employeeCode` là Directory String với ordering dạng ký tự, có thể bị xếp theo chữ thay vì số.
-- Nếu schema không khai báo ordering matching rule, filter không có ý nghĩa so sánh thứ tự như mong muốn.
-- Nếu server dùng quy tắc riêng, có thể cần attribute/matching rule đặc thù của hệ triển khai.
-- Nếu một entry có giá trị sai định dạng, cần biết server xử lý theo syntax và validation nào.
+- If `employeeCode` is a Directory String with character-based ordering, values may sort lexicographically rather than numerically.
+- If the schema declares no ordering matching rule, the filter cannot perform the expected ordered comparison.
+- If the server uses custom rules, a deployment-specific attribute or matching rule may be required.
+- If an entry contains a malformed value, you need to know how the server handles syntax and validation.
 
-**Cách thiết kế đúng:** xác định rõ attribute, syntax, equality/ordering matching rules và kiểu dữ liệu trong schema; chỉ sau đó mới chọn `gte`/`lte`. Với nhu cầu tính toán báo cáo phức tạp, LDAP có thể không phải nơi thực hiện tốt nhất mọi phép so sánh như một hệ quản trị CSDL quan hệ.
+**The right design approach:** identify the attribute, syntax, equality/ordering matching rules, and data type in the schema; only then choose `gte`/`lte`. For complex reporting calculations, LDAP may not be the best engine for all comparisons compared to a relational database.
 
-### 9.1. So sánh hai mức điều kiện
+### 9.1. Comparing Two Condition Layers
 
-| Mức | Ví dụ | Trách nhiệm |
+| Layer | Example | Responsibility |
 | --- | --- | --- |
-| **Nghiệp vụ Java** | `minLevel <= maxLevel`; level từ 1 đến 10 | Validation dữ liệu do API nhận |
-| **LDAP filter** | `(employeeLevel>=3)` và `(employeeLevel<=7)` | Server đánh giá theo schema/matching rule |
+| **Java business logic** | `minLevel <= maxLevel`; level from 1 to 10 | Validating data received by the API |
+| **LDAP filter** | `(employeeLevel>=3)` and `(employeeLevel<=7)` | Server evaluates per schema/matching rule |
 
-Đừng coi validation ở Java đã thay thế được kết quả lọc trên server, và cũng đừng tin LDAP filter tự biết những quy tắc nghiệp vụ như “cấp bậc chỉ từ 1 đến 10”.
+Do not assume Java validation replaces server-side filtering, and do not expect LDAP filters to inherently know business rules like "levels only range from 1 to 10".
 
-## 10. Thực hành kiểm thử từng toán tử
+## 10. Hands-On Testing for Each Operator
 
-Hãy dùng **LDAP server thử nghiệm**, có base `dc=example,dc=org`, nhánh `ou=people` và schema phù hợp. Dữ liệu LDIF minh họa cho `is`/`like`:
+Use a **test LDAP server** with base `dc=example,dc=org`, branch `ou=people`, and an appropriate schema. Illustrative LDIF data for `is`/`like`:
 
 ~~~ldif
 dn: uid=linh,ou=people,dc=example,dc=org
@@ -525,35 +525,35 @@ sn: Tran
 mail: mai@example.org
 ~~~
 
-Các entry cha được giả định đã tồn tại. Với `gte`/`lte`, cần **bổ sung thuộc tính `employeeLevel` vào schema thử nghiệm** với cú pháp số nguyên và ordering matching rule, sau đó đặt `3` cho Linh và `8` cho Mai. Không thêm một thuộc tính tùy biến không có trong schema rồi mong server tự chấp nhận.
+Parent entries are assumed to exist already. For `gte`/`lte`, **add the `employeeLevel` attribute to the test schema** with integer syntax and an ordering matching rule, then set `3` for Linh and `8` for Mai. Do not add an undefined custom attribute and expect the server to accept it automatically.
 
-| Phép thử | Query/filter dự định | Kỳ vọng với dữ liệu mẫu |
+| Test Case | Intended Query/Filter | Expected on Sample Data |
 | --- | --- | --- |
-| `is` chính xác | `(uid=linh)` | Linh |
-| `is` khác | `(uid=mai)` | Mai |
+| Exact `is` | `(uid=linh)` | Linh |
+| Different `is` | `(uid=mai)` | Mai |
 | `like` prefix | `(cn=Lin*)` | Linh |
 | `like` suffix | `(cn=*Tran)` | Mai |
 | `like` contains | `(cn=*inh*)` | Linh |
-| `gte` ngưỡng 5 | `(employeeLevel>=5)` | Mai, khi ordering đúng kiểu số |
-| `lte` ngưỡng 5 | `(employeeLevel<=5)` | Linh, khi ordering đúng kiểu số |
-| `gte AND lte` từ 3 đến 7 | `(&(employeeLevel>=3)(employeeLevel<=7))` | Linh |
-| Equality với dấu sao literal | `(uid=an\2ab)` | Không khớp hai entry mẫu |
-| `like` với prefix không hợp lệ | Input chỉ là `*` | Ứng dụng từ chối theo chính sách |
-| Thuộc tính không có ordering | Dùng `gte` với attribute chưa được schema cho phép | Không giả định có phép so sánh đúng; kiểm tra response/error server |
+| `gte` threshold 5 | `(employeeLevel>=5)` | Mai, with numeric ordering |
+| `lte` threshold 5 | `(employeeLevel<=5)` | Linh, with numeric ordering |
+| `gte AND lte` 3 to 7 | `(&(employeeLevel>=3)(employeeLevel<=7))` | Linh |
+| Equality with literal asterisk | `(uid=an\2ab)` | Matches neither sample entry |
+| `like` with invalid prefix | Input is only `*` | Application rejects per policy |
+| Attribute lacking ordering | Using `gte` on an attribute not permitted by schema | Do not assume valid comparison; inspect server response/error |
 
-### 10.1. Các bước kiểm thử tích hợp
+### 10.1. Integration Testing Steps
 
-1. Cấu hình `LdapContextSource` trỏ tới một LDAP server thử nghiệm qua TLS và base phù hợp.
-2. Kiểm tra `LdapTemplate` có thể đọc OU/entry bằng tài khoản dịch vụ chỉ được cấp quyền cần thiết.
-3. Chạy từng query `is` và `like` với **cùng base/scope**, đối chiếu DN và thuộc tính thực tế trả về.
-4. Cấu hình thuộc tính có integer ordering matching rule trên server test; chạy `gte`/`lte` ở các biên thấp, cao và giữa.
-5. Thử đầu vào nguy hiểm `*`, `(`, `)`, `\` và Unicode để bảo đảm input không làm thay đổi cấu trúc filter.
-6. Kiểm tra kết quả khi thuộc tính vắng mặt, ACL không đủ, schema không hỗ trợ matching rule, time limit và server bị gián đoạn.
-7. Xác nhận lớp service phân biệt “không có kết quả” với “không thể lấy dữ liệu vì lỗi”.
+1. Configure `LdapContextSource` pointing to a test LDAP server over TLS with the appropriate base.
+2. Verify `LdapTemplate` can read OUs/entries using a service account granted only minimal required permissions.
+3. Run each `is` and `like` query with the **same base/scope**, comparing returned DNs and actual attributes.
+4. Configure an attribute with an integer ordering matching rule on the test server; run `gte`/`lte` at low, high, and mid boundaries.
+5. Test dangerous inputs `*`, `(`, `)`, `\`, and Unicode to confirm input never alters filter structure.
+6. Verify behavior for missing attributes, insufficient ACLs, unsupported matching rules, time limits, and server interruptions.
+7. Confirm the service layer distinguishes "no results" from "failed to fetch data due to error".
 
-### 10.2. Unit test cho validation và builder
+### 10.2. Unit Tests for Validation and Builder
 
-Đây là ví dụ JUnit 5 chỉ kiểm tra **chính sách input của ứng dụng** và xây một query thành công:
+Here is a JUnit 5 example testing only **the application's input policy** and successful query construction:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -584,53 +584,52 @@ class EmployeeNameQueriesTest {
 }
 ~~~
 
-Unit test không chứng minh LDAP server đánh giá ordering hay substring theo đúng kỳ vọng. **Matching rules, schema, quyền, TLS và hành vi của server phải được kiểm thử tích hợp**. Nếu thêm thuộc tính tùy biến, phải kiểm tra schema và fixture thực tế thay vì chỉ mock `LdapTemplate`.
+Unit tests do not prove the LDAP server evaluates ordering or substrings as expected. **Matching rules, schema, permissions, TLS, and server behavior must be integration-tested**. If adding custom attributes, verify against the real schema and fixture rather than merely mocking `LdapTemplate`.
 
-## 11. Lỗi thường gặp và cách sửa
+## 11. Common Issues and Fixes
 
-| Triệu chứng | Khả năng nguyên nhân | Cách khắc phục |
+| Symptom | Likely Cause | Fix |
 | --- | --- | --- |
-| `is("Lin*")` không tìm các tên có prefix `Lin` | `is` biểu diễn equality, `*` được xem là literal | Dùng `like("Lin*")` khi thực sự muốn substring |
-| `like("*")` trả quá nhiều entry | Cho phép wildcard từ client tùy ý | Kiểm soát pattern và giới hạn base/scope |
-| `gte("2")` cho kết quả lạ với `"10"` | Thuộc tính so sánh dạng chuỗi hoặc không có ordering phù hợp | Xem lại schema/matching rule, dùng thuộc tính đúng |
-| `lte` không khớp entry | Thuộc tính thiếu, giá trị sai syntax hoặc server không hỗ trợ ordering | Kiểm tra schema và dữ liệu |
-| Filter bị lỗi hoặc kết quả mở rộng bất ngờ | Tự nối chuỗi input vào filter | Dùng builder và escape assertion value |
-| Dữ liệu đúng nhưng search rỗng | Base DN, search scope, ACL hoặc alias/referral sai | Kiểm tra từng yếu tố độc lập |
-| Không tìm được entry ở OU con | Đang dùng `ONELEVEL` | Dùng `SUBTREE` chỉ khi nghiệp vụ cần |
-| Chạy chậm khi `like("*...*")` | Wildcard đầu chuỗi và filter quá rộng | Giới hạn truy vấn, cân nhắc chỉ mục/server |
-| Lỗi mạng/TLS bị hiểu thành không có dữ liệu | Bắt mọi exception rồi trả danh sách rỗng | Phân loại exception và trạng thái partial result |
+| `is("Lin*")` does not find names prefixed with `Lin` | `is` expresses equality; `*` is treated as literal | Use `like("Lin*")` when substring matching is actually desired |
+| `like("*")` returns too many entries | Allowing arbitrary wildcards from clients | Control patterns and restrict base/scope |
+| `gte("2")` gives odd results with `"10"` | Attribute compares as string or lacks proper ordering | Review schema/matching rule, use the right attribute |
+| `lte` matches no entries | Attribute missing, invalid syntax, or server lacks ordering support | Check schema and stored data |
+| Filter errors or unexpectedly broad results | Manually concatenating input into filters | Use the builder and escape assertion values |
+| Valid data yet empty search | Wrong base DN, search scope, ACL, or alias/referral | Check each factor independently |
+| Missing entries in child OUs | Currently using `ONELEVEL` | Use `SUBTREE` only when business logic requires it |
+| Slow execution with `like("*...*")` | Leading wildcard and overly broad filter | Restrict query, check indexes/server tuning |
+| Network/TLS error treated as no data | Catching all exceptions and returning an empty list | Classify exceptions and partial result states |
 
-Đừng thay việc sửa query bằng cách dùng bind account đặc quyền hơn. Nếu tài khoản dịch vụ thiếu quyền đọc phù hợp, cần xác định ACL chính xác và cấp **quyền tối thiểu**.
+Never substitute using a higher-privilege bind account for fixing a broken query. If a service account lacks required read permissions, determine exact ACLs and grant **least privilege**.
 
-## 12. Câu hỏi tự đánh giá
+## 12. Self-Assessment Questions
 
-**Câu 1.** `.where("uid").is("linh")` và `.where("uid").like("linh")` có hoàn toàn giống nhau không?
+**Question 1.** Are `.where("uid").is("linh")` and `.where("uid").like("linh")` completely identical?
 
-**Đáp án:** Không nên xem là tương đương về ngữ nghĩa. `is` dùng equality matching rule; `like` nhắm tới substring pattern/matching. Khi cần định danh chính xác, chọn `is`.
+**Answer:** They should not be treated as semantically equivalent. `is` uses the equality matching rule; `like` targets substring pattern matching. When exact identifiers are needed, choose `is`.
 
-**Câu 2.** Muốn tìm tên bắt đầu bằng `Lin`, dùng toán tử nào?
+**Question 2.** To find names starting with `Lin`, which operator should be used?
 
-**Đáp án:** Dùng `like` với mẫu `Lin*`, nhưng nếu tiền tố do user nhập thì phải kiểm soát/escape phần literal và chỉ để wildcard do ứng dụng quyết định.
+**Answer:** Use `like` with pattern `Lin*`, but if the prefix comes from user input, validate/escape the literal part and let only the application insert the wildcard.
 
-**Câu 3.** `gte("3")` có nghĩa Java sẽ chuyển mọi thuộc tính thành số nguyên và so sánh không?
+**Question 3.** Does `gte("3")` mean Java will convert every attribute to an integer and compare?
 
-**Đáp án:** Không. LDAP server đánh giá filter bằng ordering matching rule của thuộc tính. Phải xác minh schema có hỗ trợ và quy tắc đúng kiểu dữ liệu.
+**Answer:** No. The LDAP server evaluates the filter using the attribute's ordering matching rule. Verify that the schema supports it and that the rule matches the data type.
 
-**Câu 4.** Muốn khoảng cấp bậc 3–7 bao gồm cả hai biên, dùng AND hay OR giữa `gte` và `lte`?
+**Question 4.** For an inclusive level range of 3–7, should you use AND or OR between `gte` and `lte`?
 
-**Đáp án:** Dùng AND: `(&(employeeLevel>=3)(employeeLevel<=7))`, với điều kiện schema hỗ trợ ordering phù hợp.
+**Answer:** Use AND: `(&(employeeLevel>=3)(employeeLevel<=7))`, provided the schema supports an appropriate ordering rule.
 
-**Câu 5.** Tại sao `.is(uid)` không thay thế được authentication?
+**Question 5.** Why cannot `.is(uid)` replace authentication?
 
-**Đáp án:** Nó chỉ giúp search một entry. Xác thực phải qua LDAP bind, IdP hoặc cơ chế tương ứng, và phân quyền được thực hiện riêng.
+**Answer:** It only searches for an entry. Authentication must happen via LDAP bind, IdP, or an equivalent mechanism, and authorization is performed separately.
 
-**Câu 6.** Khi `like("Lin*")` trả hơn 30 entry nhưng ứng dụng chỉ hiển thị 30 entry đầu, có thể kết luận toàn bộ danh bạ chỉ có 30 kết quả không?
+**Question 6.** When `like("Lin*")` matches more than 30 entries but the application displays only the first 30, can you conclude the entire directory has only 30 matches?
 
-**Đáp án:** Không. Giới hạn kết quả không chứng minh tập dữ liệu đầy đủ. Phải xét trạng thái search, giới hạn server và cơ chế phân trang nếu cần.
+**Answer:** No. A result limit does not prove the dataset is complete. Check search status, server limits, and pagination mechanisms if needed.
 
-**Câu 7.** Có nên dùng `String.replace` thủ công để escape dấu ngoặc, dấu sao và backslash khi dựng filter?
+**Question 7.** Should you use manual `String.replace` calls to escape parentheses, asterisks, and backslashes when building filters?
 
-**Đáp án:** Không nên. Dùng filter/query builder có semantics rõ ràng, kiểm soát wildcard, tên thuộc tính và kiểm thử với đầu vào đặc biệt.
+**Answer:** No. Use a filter/query builder with clear semantics, control wildcards and attribute names, and test with special characters.
 
-**Ghi nhớ:** **`is`** dành cho equality, **`like`** dành cho mẫu chuỗi con có wildcard được kiểm soát, còn **`gte`/`lte`** dành cho so sánh có **ordering matching rule** phù hợp. Trong Spring LDAP, dùng builder để giữ cấu trúc filter an toàn và kết hợp với base/scope, TLS, ACL, giới hạn search cùng kiểm thử server thật.
-
+**Key takeaway:** **`is`** is for equality, **`like`** is for controlled substring wildcard patterns, and **`gte`/`lte`** are for comparisons backed by an appropriate **ordering matching rule**. In Spring LDAP, use the builder to keep filter structure safe and combine it with base/scope, TLS, ACLs, search limits, and testing against a real server.

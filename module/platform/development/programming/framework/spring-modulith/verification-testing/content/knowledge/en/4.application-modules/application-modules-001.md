@@ -1,37 +1,37 @@
-# Tạo `ApplicationModules` từ package gốc
+# Creating `ApplicationModules` from the Root Package
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định đúng **package gốc** để Spring Modulith nhận diện các application module.
-- Tổ chức package để các ranh giới module được nhận diện như mong muốn.
-- Tạo mô hình `ApplicationModules` bằng `ApplicationModules.of(...)`, duyệt danh sách module và chạy `verify()`.
-- Đưa bước xác minh kiến trúc vào kiểm thử tự động để phát hiện phụ thuộc vòng hoặc truy cập trái phép vào phần nội bộ của module.
+- Correctly identify the **root package** so that Spring Modulith detects application modules.
+- Organize packages so that module boundaries are recognized as intended.
+- Create an `ApplicationModules` model using `ApplicationModules.of(...)`, iterate through the module list, and run `verify()`.
+- Integrate architectural verification into automated tests to detect cyclic dependencies or unauthorized access to a module's internal parts.
 
-Đây là bước nền trong việc **kiểm chứng kiến trúc Spring Modulith**. Muốn kiểm tra quy tắc phụ thuộc giữa các module, trước hết cần dựng đúng mô hình module từ cấu trúc mã nguồn. Một mô hình sai điểm xuất phát có thể khiến bài kiểm tra bỏ sót module hoặc gộp nhiều phần nghiệp vụ thành một module.
+This is the foundational step in **Spring Modulith architecture verification**. To check dependency rules between modules, you first need to build an accurate module model from the source code structure. A model with the wrong starting point can cause tests to miss modules or merge multiple business areas into a single module.
 
-## 1. `ApplicationModules` là gì?
+## 1. What Is `ApplicationModules`?
 
-`org.springframework.modulith.core.ApplicationModules` là mô hình mô tả các **application module** mà Spring Modulith phát hiện trong một ứng dụng. Mô hình này được dựng bằng cách phân tích các package và kiểu Java trong phạm vi ứng dụng, sau đó có thể dùng để:
+`org.springframework.modulith.core.ApplicationModules` is a model describing the **application modules** that Spring Modulith detects within an application. This model is constructed by analyzing Java packages and types within the application's scope, and can then be used to:
 
-| Nhu cầu | Cách dùng |
+| Need | Usage |
 | --- | --- |
-| Nhận diện các module theo cấu trúc package | `ApplicationModules.of(ShopApplication.class)` |
-| Quan sát module đã được phát hiện | Duyệt `ApplicationModules` và in thông tin từng module |
-| Kiểm tra ranh giới và phụ thuộc | `modules.verify()` |
-| Tạo quality gate trong quy trình build/CI | Gọi `verify()` trong bài kiểm thử JUnit |
+| Detect modules by package structure | `ApplicationModules.of(ShopApplication.class)` |
+| Inspect detected modules | Iterate over `ApplicationModules` and print each module's details |
+| Verify boundaries and dependencies | `modules.verify()` |
+| Create a quality gate in the build/CI pipeline | Call `verify()` in a JUnit test |
 
-Hãy phân biệt hai khái niệm:
+Distinguish between two concepts:
 
-- **Package gốc của ứng dụng**: package làm điểm bắt đầu để Spring Modulith tìm các module, ví dụ `com.example.shop`.
-- **Package gốc của một module**: package đại diện cho một module nghiệp vụ, ví dụ `com.example.shop.orders`. Các kiểu nằm ngay trong package này thường tạo thành giao diện công khai mặc định của module; các kiểu trong package con như `orders.internal` là phần cài đặt nội bộ, trừ khi được khai báo xuất ra theo cơ chế được hỗ trợ.
+- **Application root package**: the package used as the starting point for Spring Modulith to discover modules, for example `com.example.shop`.
+- **Module root package**: the package representing a business module, for example `com.example.shop.orders`. Types directly inside this package typically form the module's default public API; types in sub-packages such as `orders.internal` are internal implementation details, unless explicitly exposed through a supported mechanism.
 
-Đối tượng `ApplicationModules` là một *mô hình kiến trúc*, không phải một `ApplicationContext` đang chạy và cũng không tự khởi động cơ sở dữ liệu, broker hay HTTP server.
+An `ApplicationModules` instance is an *architectural model*, not a running `ApplicationContext`, and it does not start a database, broker, or HTTP server on its own.
 
-## 2. Bắt đầu từ cấu trúc package
+## 2. Starting from the Package Structure
 
-Xét ứng dụng bán hàng với lớp Spring Boot chính:
+Consider a sales application with the main Spring Boot class:
 
 ```java
 // src/main/java/com/example/shop/ShopApplication.java
@@ -49,34 +49,34 @@ public class ShopApplication {
 }
 ```
 
-Một cấu trúc package phù hợp:
+A well-structured package layout:
 
 ```text
 src/main/java/
-└── com/example/shop/               <- package gốc của ứng dụng
+└── com/example/shop/               <- application root package
     ├── ShopApplication.java
-    ├── orders/                      <- module orders
-    │   ├── OrderManagement.java    <- API mặc định của orders
+    ├── orders/                      <- orders module
+    │   ├── OrderManagement.java    <- default API of orders
     │   ├── OrderPlaced.java
     │   └── internal/
     │       ├── OrderService.java
     │       └── OrderRepository.java
-    ├── inventory/                   <- module inventory
-    │   ├── InventoryManagement.java <- API mặc định của inventory
+    ├── inventory/                   <- inventory module
+    │   ├── InventoryManagement.java <- default API of inventory
     │   └── internal/
     │       └── StockRepository.java
-    └── billing/                     <- module billing
-        ├── BillingManagement.java  <- API mặc định của billing
+    └── billing/                     <- billing module
+        ├── BillingManagement.java  <- default API of billing
         └── internal/
             └── InvoiceRepository.java
 ```
 
-Theo cách phát hiện mặc định thường dùng của Spring Modulith, **các package con trực tiếp** của package ứng dụng là các module: `orders`, `inventory`, `billing`. Package `orders.internal` thuộc về `orders`, không trở thành một module độc lập.
+With Spring Modulith's commonly used default detection strategy, **direct sub-packages** of the application package are the modules: `orders`, `inventory`, `billing`. The `orders.internal` package belongs to `orders` and does not become an independent module.
 
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 780 260" role="img" aria-label="Sơ đồ package ứng dụng với ba application module">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 780 260" role="img" aria-label="Application package diagram with three application modules">
   <rect x="10" y="10" width="760" height="240" rx="16" fill="#f8fafc" stroke="#64748b" stroke-width="2"/>
   <text x="30" y="43" font-family="Arial, sans-serif" font-size="20" font-weight="700" fill="#0f172a">com.example.shop</text>
-  <text x="30" y="65" font-family="Arial, sans-serif" font-size="13" fill="#475569">ShopApplication — điểm khởi tạo ApplicationModules</text>
+  <text x="30" y="65" font-family="Arial, sans-serif" font-size="13" fill="#475569">ShopApplication — ApplicationModules initialization point</text>
   <g font-family="Arial, sans-serif">
     <rect x="28" y="89" width="221" height="142" rx="11" fill="#dbeafe" stroke="#2563eb"/>
     <text x="45" y="116" font-size="19" font-weight="700" fill="#1e3a8a">orders</text>
@@ -99,11 +99,11 @@ Theo cách phát hiện mặc định thường dùng của Spring Modulith, **c
   </g>
 </svg>
 
-**Điểm quan trọng:** Tên module được suy ra từ quy tắc phát hiện module và cấu trúc package. Nếu đặt toàn bộ `orders`, `inventory`, `billing` bên trong `com.example.shop.business`, thì với cấu hình phát hiện mặc định, `business` có thể được xem là **một module**, không phải ba module ngang hàng. Ngược lại, một package phụ trợ nằm trực tiếp dưới `com.example.shop` cũng có thể bị nhận diện thành module riêng. Vì vậy nên thiết kế cây package theo ranh giới nghiệp vụ trước khi kiểm chứng.
+**Key point:** Module names are derived from module detection rules and the package structure. If you place all of `orders`, `inventory`, and `billing` inside `com.example.shop.business`, then under the default detection configuration, `business` may be treated as **a single module**, rather than three sibling modules. Conversely, a utility package placed directly under `com.example.shop` may also be detected as a separate module. Therefore, you should design the package tree along business boundaries before running verification.
 
-## 3. Khởi tạo `ApplicationModules` từ lớp ở package gốc
+## 3. Initializing `ApplicationModules` from a Root Package Class
 
-Sau khi thêm các phụ thuộc Spring Modulith phù hợp với phiên bản dự án (đặc biệt `spring-modulith-starter-test` ở phạm vi test để dùng các công cụ kiểm thử), có thể viết bài kiểm thử JUnit 5:
+After adding the Spring Modulith dependencies appropriate for your project version (especially `spring-modulith-starter-test` in test scope to use the testing utilities), you can write a JUnit 5 test:
 
 ```java
 // src/test/java/com/example/shop/ArchitectureVerificationTests.java
@@ -124,23 +124,23 @@ class ArchitectureVerificationTests {
 }
 ```
 
-Ở đây:
+Here:
 
-1. `ShopApplication.class` nằm trong `com.example.shop`, nên Spring Modulith lấy package đó làm điểm xuất phát để phân tích.
-2. `ApplicationModules.of(...)` tạo mô hình các module mà cơ chế phát hiện tìm thấy.
-3. `forEach(...)` giúp quan sát kết quả thực tế trước khi áp ràng buộc. Nội dung định dạng khi in có thể khác giữa các phiên bản.
+1. `ShopApplication.class` resides in `com.example.shop`, so Spring Modulith uses that package as the starting point for analysis.
+2. `ApplicationModules.of(...)` builds the model of modules found by the detection mechanism.
+3. `forEach(...)` helps you inspect the actual detected result before enforcing constraints. The formatted output printed may vary across versions.
 
-Kiểm thử trên chủ yếu kiểm tra việc **phát hiện và hiển thị** mô hình; nó chưa trở thành một quality gate kiến trúc cho đến khi gọi `verify()`.
+The test above mainly checks **model detection and inspection**; it does not yet act as an architectural quality gate until `verify()` is called.
 
-### Vì sao nên dùng lớp ở đúng package gốc?
+### Why Use a Class in the Exact Root Package?
 
-Ví dụ, nếu truyền một lớp thuộc `com.example.shop.orders` thay cho `ShopApplication.class`, phạm vi phân tích có thể bị thu hẹp vào `orders`. Khi đó `inventory` và `billing` ở cùng cấp sẽ không nằm trong mô hình mong đợi. Lỗi chọn package gốc có thể khiến `verify()` chạy thành công vì nó chỉ thấy một phần hệ thống.
+For example, if you pass a class from `com.example.shop.orders` instead of `ShopApplication.class`, the analysis scope may be narrowed to `orders`. In that case, sibling modules `inventory` and `billing` will not be included in the expected model. Selecting the wrong root package can cause `verify()` to pass simply because it only sees part of the system.
 
-Nên dùng lớp ứng dụng ở package gốc và đặt bài kiểm thử gần đó để người đọc dễ xác định phạm vi. Với dự án có nhiều ứng dụng hoặc nhiều package gốc, phải xác định rõ phạm vi định kiểm chứng và dùng API/cấu hình hỗ trợ của phiên bản Spring Modulith đang chạy.
+You should use the application class in the root package and place the test nearby so readers can easily identify the scope. For projects with multiple applications or multiple root packages, you must clearly define the scope to be verified and use the API/configuration supported by the Spring Modulith version you are running.
 
-## 4. Biến mô hình module thành bài kiểm thử kiến trúc
+## 4. Turning the Module Model into an Architecture Test
 
-Gọi `verify()` ngay sau khi tạo mô hình:
+Call `verify()` right after creating the model:
 
 ```java
 package com.example.shop;
@@ -160,19 +160,19 @@ class ArchitectureVerificationTests {
 }
 ```
 
-Không cần chú thích `@SpringBootTest` cho bài kiểm thử thuần này: mục đích là phân tích cấu trúc mã nguồn, không phải dựng Spring context để thử hành vi runtime.
+The `@SpringBootTest` annotation is not needed for this pure architectural test: the goal is to analyze the source code structure, not to bootstrap a Spring context to test runtime behavior.
 
-Các phép xác minh kiến trúc cốt lõi bao gồm:
+Core architectural verifications include:
 
-- **Không có vòng phụ thuộc giữa các module**: chẳng hạn `orders → inventory → billing → orders`.
-- **Không truy cập API nội bộ của module khác**: ví dụ mã trong `orders` tham chiếu trực tiếp `inventory.internal.StockRepository`.
-- **Tuân thủ phụ thuộc được khai báo rõ ràng**, nếu dùng cấu hình như `@ApplicationModule(allowedDependencies = ...)`.
+- **No cyclic dependencies between modules**: for example `orders → inventory → billing → orders`.
+- **No access to another module's internal API**: for example, code in `orders` directly referencing `inventory.internal.StockRepository`.
+- **Compliance with explicitly declared dependencies**, if using configuration such as `@ApplicationModule(allowedDependencies = ...)`.
 
-Khi phát hiện vi phạm, `verify()` làm bài kiểm thử thất bại và báo thông tin để lần theo quan hệ phụ thuộc. Quy tắc và thông điệp cụ thể có thể thay đổi theo phiên bản thư viện cũng như những cơ chế xác minh được bật.
+When a violation is detected, `verify()` fails the test and reports details so you can trace the dependency relationship. Specific rules and messages may vary depending on the library version and which verification mechanisms are enabled.
 
-### Ví dụ: tham chiếu sai ranh giới
+### Example: Cross-Boundary Reference Violation
 
-Giả sử `orders` truy cập thẳng repository nội bộ của `inventory`:
+Suppose `orders` directly accesses the internal repository of `inventory`:
 
 ```java
 // com.example.shop.orders.internal.OrderService
@@ -189,9 +189,9 @@ class OrderService {
 }
 ```
 
-Ngay cả khi `StockRepository` được khai báo `public` để Java có thể biên dịch, nó vẫn nằm trong package nội bộ của application module `inventory`. Kiểm chứng kiến trúc sẽ phát hiện việc `orders` phụ thuộc vào phần cài đặt mà `inventory` không công bố như một API module.
+Even if `StockRepository` is declared `public` so Java can compile, it still resides in an internal package of the `inventory` application module. Architecture verification will detect that `orders` depends on an implementation detail that `inventory` has not exposed as a module API.
 
-Cách sửa là cung cấp hợp đồng ở package gốc của module `inventory`:
+The fix is to provide a contract in the root package of the `inventory` module:
 
 ```java
 // com.example.shop.inventory.InventoryManagement
@@ -221,9 +221,9 @@ class OrderService {
 }
 ```
 
-Triển khai `InventoryManagement` có thể đặt bên trong `inventory.internal` và do Spring quản lý. Mã bên `orders` lúc này chỉ biết đến hợp đồng công khai của `inventory`; thay đổi repository hoặc cách lưu trữ của `inventory` không buộc `orders` phụ thuộc vào chi tiết cài đặt.
+The implementation of `InventoryManagement` can be placed inside `inventory.internal` and managed by Spring. Code in `orders` now only knows about `inventory`'s public contract; changing `inventory`'s repository or storage mechanism will not force `orders` to depend on implementation details.
 
-### Ví dụ: phụ thuộc vòng
+### Example: Cyclic Dependency
 
 ```mermaid
 flowchart LR
@@ -232,11 +232,11 @@ flowchart LR
     B --> O
 ```
 
-Nếu các phụ thuộc tĩnh tạo thành vòng như trên, `modules.verify()` sẽ báo vi phạm. Có thể xử lý bằng cách xem lại trách nhiệm của từng module, chuyển hợp đồng về nơi sở hữu phù hợp hoặc dùng sự kiện nghiệp vụ để giảm phụ thuộc trực tiếp khi phù hợp. Chỉ đổi tên package sẽ không giải quyết được vòng phụ thuộc trong thiết kế.
+If static dependencies form a cycle as shown above, `modules.verify()` will report a violation. You can resolve this by reviewing each module's responsibilities, moving contracts to the appropriate owner, or using business events to reduce direct dependencies where appropriate. Simply renaming packages will not resolve a cyclic dependency in the design.
 
-## 5. Kiểm soát chính xác hơn bằng quy tắc phụ thuộc
+## 5. Finer-Grained Control with Dependency Rules
 
-Ngoài việc phát hiện ranh giới mặc định, có thể khai báo rõ module nào được phép phụ thuộc trực tiếp. Ví dụ module `orders` được phép phụ thuộc vào `inventory`:
+Beyond default boundary detection, you can explicitly declare which modules a module is allowed to depend on directly. For example, the `orders` module is allowed to depend on `inventory`:
 
 ```java
 // src/main/java/com/example/shop/orders/package-info.java
@@ -246,71 +246,71 @@ Ngoài việc phát hiện ranh giới mặc định, có thể khai báo rõ mo
 package com.example.shop.orders;
 ```
 
-Khi đó nếu `orders` tạo thêm phụ thuộc sang `billing` không nằm trong danh sách cho phép, bước xác minh kiến trúc sẽ phát hiện. Danh sách `allowedDependencies` là ràng buộc thiết kế nên cần phản ánh giao tiếp nghiệp vụ thực tế; không nên thêm tùy tiện mọi tên module chỉ để làm bài kiểm thử xanh.
+Then, if `orders` introduces a new dependency on `billing` that is not in the allowed list, the architectural verification step will catch it. The `allowedDependencies` list is a design constraint and should reflect actual business communication; you should not arbitrarily add every module name just to make the test pass.
 
-Một số ứng dụng còn dùng *named interface* để xuất những package con được chỉ định. Đó là lựa chọn có chủ đích: không nên mặc định coi mọi kiểu `public` trong mọi package con là API mà module khác có thể dùng.
+Some applications also use *named interfaces* to expose designated sub-packages. That is an intentional choice: you should not assume every `public` type in every sub-package is an API that other modules can use.
 
-## 6. Đưa kiểm chứng vào CI
+## 6. Integrating Verification into CI
 
-Đặt `ArchitectureVerificationTests` trong `src/test/java` và để bộ chạy kiểm thử JUnit của dự án thực thi nó cùng các test khác. Khi thay đổi mã tạo ra phụ thuộc sai, bài test thất bại, kéo theo tác vụ kiểm thử của build/CI thất bại.
+Place `ArchitectureVerificationTests` in `src/test/java` and let your project's JUnit test runner execute it alongside other tests. When a code change introduces an invalid dependency, the test fails, causing the build/CI test task to fail.
 
-Ví dụ với Gradle:
+For example, with Gradle:
 
 ```bash
 ./gradlew test
 ```
 
-Với Maven:
+With Maven:
 
 ```bash
 ./mvnw test
 ```
 
-Các lệnh trên chỉ có ý nghĩa khi dự án đã cấu hình đúng JUnit 5, Spring Modulith và plugin chạy test. Có thể chạy riêng lớp `ArchitectureVerificationTests` để điều tra, nhưng quality gate CI nên bao gồm bài test này trong bộ kiểm thử bắt buộc.
+These commands are only meaningful when the project has JUnit 5, Spring Modulith, and the test runner plugin properly configured. You can run `ArchitectureVerificationTests` individually for investigation, but your CI quality gate should include this test in the mandatory test suite.
 
-Một chuỗi kiểm thử thường có ba lớp:
+A typical verification pipeline has three layers:
 
-| Lớp kiểm chứng | Công cụ điển hình | Câu hỏi cần trả lời |
+| Verification Layer | Typical Tool | Question to Answer |
 | --- | --- | --- |
-| Kiến trúc tĩnh | `ApplicationModules.of(...).verify()` | Các module có vi phạm ranh giới hoặc vòng phụ thuộc không? |
-| Tích hợp trong phạm vi module | `@ApplicationModuleTest` | Một module hoạt động đúng khi Spring tạo context theo phạm vi kiểm thử không? |
-| Hành vi tích hợp thực | Test với sự kiện, database, broker hoặc HTTP khi cần | Hệ thống có trao đổi dữ liệu và xử lý luồng nghiệp vụ đúng lúc chạy không? |
+| Static architecture | `ApplicationModules.of(...).verify()` | Do modules violate boundaries or have cyclic dependencies? |
+| Module-scoped integration | `@ApplicationModuleTest` | Does a module work properly when Spring creates a context for its test scope? |
+| Real integration behavior | Tests with events, database, broker, or HTTP as needed | Does the system exchange data and handle business flows properly at runtime? |
 
-`ApplicationModules.verify()` **không chứng minh** giao dịch cơ sở dữ liệu, publish/consume sự kiện hoặc kết nối hệ thống ngoài vận hành chính xác. Những khía cạnh đó cần kiểm thử hành vi riêng.
+`ApplicationModules.verify()` **does not prove** that database transactions, event publishing/consumption, or external system connections behave correctly. Those aspects require separate behavioral tests.
 
-## 7. Các lỗi thường gặp khi dựng mô hình module
+## 7. Common Mistakes When Building the Module Model
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Chỉ nhìn thấy một module lớn | Các phần nghiệp vụ nằm trong package con của cùng một package cấp một | Điều chỉnh cây package hoặc cấu hình cơ chế phát hiện module theo nhu cầu |
-| Thiếu `inventory` hoặc `billing` | Điểm bắt đầu của `ApplicationModules.of(...)` đặt quá sâu | Truyền lớp thuộc package gốc đúng phạm vi ứng dụng |
-| Xuất hiện module không mong muốn | Một package kỹ thuật được đặt cùng cấp các package module nghiệp vụ | Xem lại cấu trúc package hoặc chính sách phát hiện module |
-| Java biên dịch được nhưng `verify()` thất bại | Module dùng kiểu `public` thuộc package nội bộ của module khác | Dùng API tại package gốc module hoặc named interface được công bố rõ |
-| `verify()` báo chu trình | Các module tham chiếu tĩnh lẫn nhau tạo thành vòng | Chỉnh lại ranh giới trách nhiệm và chiều phụ thuộc |
-| Kiểm thử kiến trúc xanh nhưng tích hợp runtime vẫn lỗi | Kiểm tra kiến trúc tĩnh không chạy database, broker hay luồng nghiệp vụ | Bổ sung `@ApplicationModuleTest` và integration test phù hợp |
+| Only one large module is seen | Business areas are placed in sub-packages of a single top-level package | Adjust the package tree or configure module detection as needed |
+| `inventory` or `billing` is missing | The starting point of `ApplicationModules.of(...)` is placed too deep | Pass a class in the root package matching the application scope |
+| Unexpected module appears | A technical package is placed at the same level as business module packages | Review the package structure or module detection policy |
+| Java compiles, but `verify()` fails | A module uses a `public` type from another module's internal package | Use an API in the module's root package or an explicitly exposed named interface |
+| `verify()` reports a cycle | Modules statically reference each other in a loop | Realign responsibility boundaries and dependency directions |
+| Architecture test passes, but runtime integration still fails | Static architecture checks do not run databases, brokers, or business flows | Add `@ApplicationModuleTest` and appropriate integration tests |
 
-### Checklist trước khi kết luận kiến trúc hợp lệ
+### Checklist Before Concluding Architecture Is Valid
 
-1. `ShopApplication.class` thực sự nằm trong package gốc của phạm vi cần kiểm chứng.
-2. Danh sách module in ra khớp với các ranh giới nghiệp vụ dự kiến.
-3. API dùng xuyên module được đặt ở bề mặt công khai chủ đích; chi tiết cài đặt được giữ bên trong module.
-4. `modules.verify()` chạy trong một bài test bắt buộc của CI.
-5. Các ràng buộc đặc thù như `allowedDependencies` đã được khai báo nếu thiết kế cần kiểm soát chặt chiều phụ thuộc.
+1. `ShopApplication.class` actually resides in the root package of the scope to be verified.
+2. The printed module list matches the expected business boundaries.
+3. Cross-module APIs are placed on an intentional public surface; implementation details are kept inside the module.
+4. `modules.verify()` runs in a mandatory CI test.
+5. Specific constraints such as `allowedDependencies` are declared if the design requires strict control over dependency direction.
 
-## 8. Bài thực hành
+## 8. Hands-On Exercise
 
-**Bối cảnh:** Ứng dụng `com.example.shop` có ba module `orders`, `inventory` và `billing`. Nhóm phát triển muốn ngăn tình trạng `orders` gọi repository của `inventory` trực tiếp.
+**Context:** The `com.example.shop` application has three modules: `orders`, `inventory`, and `billing`. The development team wants to prevent `orders` from calling `inventory`'s repository directly.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Tạo cấu trúc package đúng ví dụ ở mục 2.
-2. Viết `ArchitectureVerificationTests` dùng `ApplicationModules.of(ShopApplication.class)`, in danh sách module và gọi `verify()`.
-3. Chủ động tạo một tham chiếu từ `orders.internal` tới `inventory.internal` (chỉ trong nhánh thử nghiệm), chạy test và đọc lỗi.
-4. Thay tham chiếu đó bằng một giao diện công khai như `InventoryManagement` tại package `inventory`, chạy lại test.
-5. Bổ sung `allowedDependencies = "inventory"` cho `orders` nếu phù hợp với mô hình nghiệp vụ, rồi thử thêm một phụ thuộc sang `billing` để quan sát quy tắc được thực thi.
+1. Create the package structure matching the example in section 2.
+2. Write `ArchitectureVerificationTests` using `ApplicationModules.of(ShopApplication.class)`, print the module list, and call `verify()`.
+3. Intentionally create a reference from `orders.internal` to `inventory.internal` (only in a test branch), run the test, and read the error.
+4. Replace that reference with a public interface such as `InventoryManagement` in the `inventory` package, then re-run the test.
+5. Add `allowedDependencies = "inventory"` for `orders` if appropriate for the business model, then try adding a dependency on `billing` to observe the rule being enforced.
 
-**Kết quả mong đợi:** Trước khi sửa, kiểm thử kiến trúc báo vi phạm ranh giới; sau khi `orders` chỉ dùng API được phép và không có các vi phạm khác, `verify()` hoàn thành thành công. Bạn phải giải thích được tại sao chỉ một thay đổi đường import có thể phá vỡ thiết kế module dù dự án vẫn biên dịch.
+**Expected Result:** Before fixing, the architecture test reports a boundary violation; after `orders` uses only allowed APIs and has no other violations, `verify()` completes successfully. You should be able to explain why a single import change can break module design even though the project still compiles.
 
-## Tổng kết
+## Summary
 
-`ApplicationModules.of(ShopApplication.class)` là điểm vào gọn nhất để Spring Modulith dựng mô hình module từ package gốc của ứng dụng. Muốn phép kiểm chứng có giá trị, phải chọn đúng package xuất phát, kiểm tra danh sách module được nhận diện, giữ rõ API và nội bộ của mỗi module, sau đó gọi `verify()` trong kiểm thử JUnit và CI. Đây là nền tảng để mở rộng sang kiểm thử `@ApplicationModuleTest`, sự kiện và tích hợp database ở các bài tiếp theo.
+`ApplicationModules.of(ShopApplication.class)` is the cleanest entry point for Spring Modulith to build a module model from an application's root package. For verification to be valuable, you must choose the right starting package, inspect the detected module list, keep each module's API and internals distinct, and then call `verify()` in JUnit tests and CI. This is the foundation for expanding into `@ApplicationModuleTest`, event testing, and database integration tests in subsequent lessons.

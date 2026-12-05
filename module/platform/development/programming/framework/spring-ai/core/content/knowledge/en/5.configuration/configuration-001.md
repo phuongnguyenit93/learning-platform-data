@@ -1,25 +1,25 @@
-# Nhóm cấu hình kết nối, mô hình, suy luận và khả năng được bật
+# Connection, Model, Inference, and Enabled Capability Configuration Groups
 
-Một ứng dụng Spring AI cần cấu hình nhiều khía cạnh trước khi gọi mô hình: kết nối đến dịch vụ AI, xác thực, lựa chọn provider và model, tham số sinh nội dung, cùng những khả năng mà ứng dụng dự định sử dụng. Gom các giá trị này thành những nhóm rõ ràng giúp cấu hình dễ đọc, dễ thay đổi theo môi trường và dễ kiểm tra khi có sự cố.
+A Spring AI application needs to configure several aspects before calling a model: connecting to the AI service, authentication, selecting the provider and model, content generation parameters, and the capabilities the application intends to use. Grouping these values into clear categories makes configuration easier to read, easier to adjust across environments, and easier to inspect when troubleshooting.
 
-Spring AI cung cấp property và auto-configuration cho từng provider. Tên property, cấu trúc và tính năng hỗ trợ phụ thuộc starter cùng phiên bản đang dùng. Ngoài cấu hình provider, ứng dụng thường cần một lớp cấu hình riêng cho chính sách nghiệp vụ như giới hạn đầu vào, số lần retry hoặc việc cho phép dùng streaming. Hai lớp cấu hình này có liên quan nhưng không thay thế nhau.
+Spring AI provides properties and auto-configuration for each provider. Property names, structure, and supported features depend on the starter and version in use. Beyond provider configuration, an application typically needs a separate configuration layer for business policies such as input limits, retry counts, or whether streaming is allowed. These two configuration layers are related, but they do not replace each other.
 
-## 1. Bốn nhóm cấu hình chính
+## 1. The Four Main Configuration Groups
 
-Có thể tổ chức cấu hình theo bốn nhóm sau:
+Configuration can be organized into the following four groups:
 
-| Nhóm | Nội dung | Ví dụ |
+| Group | Content | Examples |
 |---|---|---|
-| Kết nối (connection) | Địa chỉ dịch vụ, xác thực, timeout và tùy chọn giao vận | Base URL, API key, connect timeout, read timeout |
-| Mô hình (model) | Provider, model ID và endpoint/API version liên quan | Provider được chọn, tên model chat, model dùng cho tác vụ phân loại |
-| Suy luận (inference) | Tham số ảnh hưởng đến cách model tạo phản hồi | Temperature, top-p, giới hạn token đầu ra, stop sequence |
-| Khả năng được bật (capabilities) | Các tính năng ứng dụng được phép sử dụng và các điều kiện cần có | Streaming, structured output, multimodal input, tool calling |
+| Connection | Service address, authentication, timeouts, and transport options | Base URL, API key, connect timeout, read timeout |
+| Model | Provider, model ID, and related endpoint/API version | Selected provider, chat model name, model used for classification tasks |
+| Inference | Parameters affecting how the model generates responses | Temperature, top-p, output token limit, stop sequence |
+| Capabilities | Features the application is allowed to use and their prerequisites | Streaming, structured output, multimodal input, tool calling |
 
-Luồng cấu hình tổng quát:
+Overall configuration flow:
 
 ```mermaid
 flowchart TD
-    A[application.yml / profiles / environment] --> B[Binding và kiểm tra cấu hình]
+    A[application.yml / profiles / environment] --> B[Configuration binding and validation]
     B --> C[Connection]
     B --> D[Model]
     B --> E[Inference]
@@ -27,24 +27,24 @@ flowchart TD
     C --> G[Provider starter / auto-configuration]
     D --> G
     E --> G
-    F --> H[Chính sách và kiểm tra ở tầng ứng dụng]
+    F --> H[Application-layer policies and checks]
     G --> I[ChatModel / ChatClient]
     H --> I
-    I --> J[Request đến model]
+    I --> J[Request to model]
 ```
 
-Nhóm connection và model thường gắn trực tiếp với provider starter. Nhóm inference có thể gồm option chung của Spring AI và option riêng của provider. Nhóm capabilities cần được đối chiếu với khả năng thực tế của model, sau đó mới quyết định tính năng nào được mở trong ứng dụng.
+The connection and model groups are typically tied directly to the provider starter. The inference group may include Spring AI common options as well as provider-specific options. The capabilities group needs to be checked against the model's actual capabilities before deciding which features to enable in the application.
 
-## 2. Phân biệt cấu hình của provider và cấu hình của ứng dụng
+## 2. Distinguishing Provider Configuration from Application Configuration
 
-Một hệ thống thường có hai lớp cấu hình:
+A system typically has two configuration layers:
 
-1. **Cấu hình tích hợp provider:** dùng property mà Spring AI starter nhận diện để tạo client, xác thực và gọi model. Ví dụ, starter của một provider có thể định nghĩa property riêng cho API key, model và chat options.
-2. **Cấu hình chính sách ứng dụng:** do dự án tự định nghĩa để giới hạn cách sử dụng AI. Ví dụ, giới hạn độ dài câu hỏi, bật/tắt streaming theo môi trường, cho phép loại media nào hoặc giới hạn số lần retry.
+1. **Provider integration configuration:** uses properties recognized by the Spring AI starter to create clients, authenticate, and call models. For example, a provider starter may define its own properties for API keys, models, and chat options.
+2. **Application policy configuration:** defined by the project itself to constrain how AI is used. For example, limiting prompt length, toggling streaming per environment, specifying allowed media types, or limiting retry counts.
 
-Không nên đặt property tự tạo dưới prefix của Spring AI rồi kỳ vọng starter tự hiểu. Nếu dùng prefix riêng như `app.ai`, ứng dụng phải khai báo binding và chuyển các giá trị cần thiết sang builder hoặc API Spring AI tương ứng.
+Do not place custom properties under the Spring AI prefix and expect the starter to understand them automatically. If you use a custom prefix such as `app.ai`, the application must declare binding and pass the required values to the corresponding Spring AI builder or API.
 
-Ví dụ sau minh họa property của một provider cụ thể. Đây là ví dụ cho starter OpenAI; hãy kiểm tra tên property với phiên bản Spring AI của dự án trước khi áp dụng:
+The following example illustrates properties for a specific provider. This is an example for the OpenAI starter; verify the property names against your project's Spring AI version before applying:
 
 ```yaml
 spring:
@@ -57,9 +57,9 @@ spring:
           temperature: 0.2
 ```
 
-API key được lấy từ biến môi trường. Giá trị model mặc định chỉ là ví dụ; model ID phải được provider hỗ trợ trong tài khoản và endpoint đang dùng. Các provider khác có prefix và cấu trúc property riêng, vì vậy không thể thay `openai` bằng tên provider khác mà giữ nguyên toàn bộ cấu hình.
+The API key is read from an environment variable. The default model value is only an example; the model ID must be supported by the provider for your account and endpoint. Other providers have their own prefixes and property structures, so you cannot simply replace `openai` with another provider name while keeping the rest of the configuration unchanged.
 
-Ví dụ cấu hình chính sách do ứng dụng sở hữu:
+Example of application-owned policy configuration:
 
 ```yaml
 app:
@@ -82,64 +82,64 @@ app:
       max-retries: 2
 ```
 
-Các property dưới `app.ai` không được Spring AI tự động ánh xạ. Dự án cần bind chúng vào lớp cấu hình của mình, kiểm tra giá trị và dùng chúng để xây dựng client hoặc thực thi chính sách tại tầng service. Ví dụ này minh họa cách phân nhóm, không phải schema cấu hình mặc định của Spring AI.
+Properties under `app.ai` are not automatically mapped by Spring AI. The project needs to bind them to its own configuration class, validate the values, and use them to build clients or enforce policies at the service layer. This example illustrates how to group properties, not a default Spring AI configuration schema.
 
-## 3. Nhóm kết nối: endpoint, xác thực và timeout
+## 3. Connection Group: Endpoints, Authentication, and Timeouts
 
-Nhóm connection xác định ứng dụng kết nối đến đâu và sử dụng thông tin xác thực nào.
+The connection group specifies where the application connects and which credentials it uses.
 
-### 3.1. Endpoint và địa chỉ dịch vụ
+### 3.1. Endpoints and Service Addresses
 
-Các giá trị thường gặp:
+Common values include:
 
-- Base URL hoặc endpoint do provider chỉ định.
-- API version hoặc deployment/region nếu dịch vụ yêu cầu.
-- Proxy hoặc cấu hình mạng trong môi trường doanh nghiệp.
-- Tùy chọn TLS/certificate nếu hạ tầng có yêu cầu đặc biệt.
+- Base URL or endpoint specified by the provider.
+- API version or deployment/region if required by the service.
+- Proxy or network settings in enterprise environments.
+- TLS/certificate options if infrastructure has special requirements.
 
-Chỉ ghi đè base URL khi có lý do rõ ràng, chẳng hạn dùng endpoint tương thích, gateway nội bộ hoặc dịch vụ triển khai riêng. Sai endpoint có thể gây lỗi DNS, 404 hoặc lỗi xác thực khó phân biệt nếu log không đủ thông tin.
+Override the base URL only when there is a clear reason, such as using a compatible endpoint, an internal gateway, or a self-hosted service. An incorrect endpoint can cause DNS errors, 404s, or authentication failures that are hard to distinguish if logs lack sufficient detail.
 
-### 3.2. Credential và secret
+### 3.2. Credentials and Secrets
 
-API key, access token và thông tin xác thực phải được quản lý như secret:
+API keys, access tokens, and authentication credentials must be managed as secrets:
 
-- Dùng biến môi trường, secret manager hoặc cơ chế cấp phát secret của nền tảng triển khai.
-- Không commit giá trị thật vào Git, không đưa key vào prompt, log hoặc thông báo lỗi.
-- Tách credential theo local, test, staging và production; chỉ cấp quyền tối thiểu cần thiết.
-- Có quy trình luân chuyển và thu hồi key khi bị lộ hoặc hết hạn.
-- Không dùng chung key production trong unit test hay ví dụ tài liệu.
+- Use environment variables, a secret manager, or the deployment platform's secret provisioning mechanism.
+- Never commit real values to Git, and never include keys in prompts, logs, or error messages.
+- Separate credentials across local, test, staging, and production; grant only the minimum required permissions.
+- Have a process for rotating and revoking keys when compromised or expired.
+- Do not share production keys in unit tests or documentation examples.
 
-Placeholder `${OPENAI_API_KEY}` giúp Spring Boot đọc giá trị từ môi trường. Nếu biến bắt buộc chưa được đặt, ứng dụng nên thất bại khi khởi động hoặc khi tạo client với thông báo cấu hình rõ ràng, thay vì âm thầm dùng một credential mặc định không an toàn.
+The `${OPENAI_API_KEY}` placeholder lets Spring Boot read the value from the environment. If a required variable is not set, the application should fail at startup or when creating the client with a clear configuration message, rather than silently falling back to an insecure default credential.
 
-### 3.3. Timeout và giới hạn kết nối
+### 3.3. Timeouts and Connection Limits
 
-Phân biệt timeout kết nối với timeout chờ phản hồi. Kết nối có thể thành công nhưng model mất nhiều thời gian để sinh kết quả. Với streaming, thời gian chờ phản hồi đầu tiên và thời gian giữa các chunk cũng cần được xem xét riêng.
+Distinguish between connection timeout and response timeout. A connection may succeed while the model takes a long time to generate output. With streaming, the time to first chunk and the time between chunks must also be considered separately.
 
-Giá trị timeout phải dựa trên yêu cầu sản phẩm và đo đạc thực tế. Timeout quá ngắn gây lỗi giả khi model phản hồi chậm; timeout quá dài khiến request chiếm tài nguyên và người dùng chờ lâu. Nếu provider starter cho phép cấu hình HTTP client, hãy đặt timeout tại đúng tầng client và kiểm tra cách nó tương tác với timeout của controller hoặc gateway.
+Timeout values should be based on product requirements and real measurements. Too short a timeout causes false errors when the model responds slowly; too long a timeout lets requests tie up resources and leaves users waiting. If the provider starter allows configuring the HTTP client, set timeouts at the client layer and check how they interact with controller or gateway timeouts.
 
-### 3.4. Retry ở tầng giao vận
+### 3.4. Transport-Layer Retries
 
-Không phải lỗi nào cũng nên retry. Lỗi xác thực, request sai hoặc model không hỗ trợ tính năng thường cần sửa cấu hình/request. Lỗi tạm thời như timeout hoặc 5xx có thể retry có giới hạn với backoff và jitter. Rate limit phải tuân theo hướng dẫn của provider và quota thực tế.
+Not every error should be retried. Authentication errors, invalid requests, or unsupported model features typically require fixing the configuration or request. Transient errors such as timeouts or 5xx responses can be retried with limits, backoff, and jitter. Rate limits must follow the provider's guidance and actual quota.
 
-Tránh cấu hình retry đồng thời ở nhiều tầng mà không tính tổng số lần gọi. Nếu HTTP client retry ba lần và service cũng retry ba lần, một thao tác có thể tạo nhiều request hơn dự kiến và tăng chi phí. Với streaming hoặc tool có side effect, cần đánh giá khả năng request đã được xử lý trước khi kết nối bị ngắt.
+Avoid configuring retries at multiple layers simultaneously without accounting for the total number of attempts. If the HTTP client retries three times and the service also retries three times, a single operation can generate far more requests than expected and increase costs. For streaming or tools with side effects, assess whether the request may already have been processed before the connection dropped.
 
-## 4. Nhóm mô hình: provider, model ID và mục đích sử dụng
+## 4. Model Group: Provider, Model ID, and Intended Use
 
-Provider là dịch vụ cung cấp API; model ID xác định mô hình cụ thể được gọi. Hai model cùng provider có thể có giới hạn context, chất lượng, giá và khả năng khác nhau.
+The provider is the service offering the API; the model ID identifies the specific model being called. Two models from the same provider can have different context limits, quality, pricing, and capabilities.
 
-Khi cấu hình model, cần ghi rõ:
+When configuring a model, explicitly specify:
 
-- Provider và model ID cho tác vụ chat.
-- Endpoint, deployment hoặc region nếu provider yêu cầu.
-- Model riêng cho tác vụ khác nếu ứng dụng dùng embedding, reranking hoặc các năng lực AI khác.
-- Phiên bản hoặc tên model ổn định nếu provider cung cấp cơ chế pin phiên bản.
-- Các capability bắt buộc mà model phải đáp ứng.
+- The provider and model ID for chat tasks.
+- The endpoint, deployment, or region if required by the provider.
+- Separate models for other tasks if the application uses embeddings, reranking, or other AI capabilities.
+- A pinned version or stable model name if the provider offers version pinning.
+- The mandatory capabilities the model must satisfy.
 
-Không dùng tên hiển thị thân thiện thay cho model ID nếu API yêu cầu ID chính xác. Không giả định model ID tồn tại ở mọi region hoặc tài khoản. Khi đổi model, cần kiểm tra lại giới hạn context, option được hỗ trợ, streaming, structured output và media.
+Do not use friendly display names in place of the model ID when the API expects an exact ID. Do not assume a model ID is available across every region or account. When switching models, re-verify context limits, supported options, streaming, structured output, and media support.
 
-### 4.1. Một model mặc định
+### 4.1. Single Default Model
 
-Ứng dụng đơn giản có thể cấu hình một model mặc định rồi inject `ChatModel` hoặc tạo `ChatClient` từ builder được auto-configure:
+A simple application can configure a single default model and inject `ChatModel` or build a `ChatClient` from the auto-configured builder:
 
 ```java
 @Configuration
@@ -151,77 +151,77 @@ class AiConfiguration {
 }
 ```
 
-Đoạn code giả định Spring đã tạo builder dựa trên starter và cấu hình provider. Nếu bean chưa được tạo, hãy kiểm tra dependency, property và điều kiện auto-configuration.
+This code assumes Spring has created the builder based on the starter and provider configuration. If the bean is not created, check dependencies, properties, and auto-configuration conditions.
 
-### 4.2. Nhiều model hoặc nhiều provider
+### 4.2. Multiple Models or Multiple Providers
 
-Khi có nhiều model, cần lựa chọn rõ ràng bằng cấu hình và bean có tên/qualifier. Có thể tạo các client theo mục đích như `classificationChatClient` và `answerChatClient`. Mỗi client cần gắn với đúng model và option đã được kiểm tra.
+When multiple models exist, select them explicitly using configuration and named/qualified beans. You can create purpose-specific clients such as `classificationChatClient` and `answerChatClient`. Each client must be bound to the right model and verified options.
 
-Không chọn model bằng cách dựa vào thứ tự bean. Dùng `@Qualifier` hoặc cấu hình tường minh để tránh inject nhầm khi ứng dụng có nhiều implementation cùng kiểu. Chỉ tạo nhiều client khi có mục đích nghiệp vụ hoặc vận hành cụ thể, vì mỗi client có thể có credential, quota và chi phí khác nhau.
+Do not select a model by relying on bean ordering. Use `@Qualifier` or explicit configuration to avoid injecting the wrong bean when multiple implementations of the same type exist. Create multiple clients only when there is a specific business or operational purpose, because each client may carry separate credentials, quotas, and costs.
 
-## 5. Nhóm suy luận: tham số điều khiển đầu ra
+## 5. Inference Group: Output Control Parameters
 
-Inference options ảnh hưởng cách model tạo phản hồi. Các tham số thường gặp gồm:
+Inference options affect how the model generates responses. Common parameters include:
 
-| Tham số | Ý nghĩa khái quát | Điều cần lưu ý |
+| Parameter | General Meaning | Notes |
 |---|---|---|
-| `temperature` | Điều chỉnh mức độ đa dạng trong lựa chọn token | Không phải model nào cũng hỗ trợ cùng phạm vi; giá trị thấp không bảo đảm đầu ra giống hệt |
-| `topP` | Giới hạn tập token theo xác suất tích lũy | Cách kết hợp với temperature có thể phụ thuộc model |
-| `maxTokens` hoặc giới hạn output tương đương | Giới hạn lượng nội dung model có thể sinh | Tên property và ý nghĩa input/output token thay đổi theo API/version |
-| `stop` sequences | Các chuỗi có thể kết thúc việc sinh | Model có thể không hỗ trợ hoặc xử lý khác nhau |
-| `seed` | Có thể hỗ trợ tái lập gần đúng trong một số hệ thống | Không bảo đảm kết quả hoàn toàn xác định qua model/version/hạ tầng |
-| `responseFormat` hoặc JSON mode | Hướng model trả về cấu trúc cụ thể | Mức hỗ trợ schema và bảo đảm định dạng khác nhau |
+| `temperature` | Adjusts diversity in token selection | Not all models support the same range; a low value does not guarantee identical outputs |
+| `topP` | Restricts token candidates by cumulative probability | Interaction with temperature can depend on the model |
+| `maxTokens` or equivalent output limit | Caps the amount of content the model can generate | Property names and input/output token semantics vary by API/version |
+| `stop` sequences | Strings that can terminate generation | Models may not support them or may handle them differently |
+| `seed` | May assist approximate reproducibility in some systems | Does not guarantee fully deterministic results across models/versions/infrastructure |
+| `responseFormat` or JSON mode | Guides the model to return a specific structure | Schema support and format guarantees vary |
 
-Chỉ cấu hình option mà model đích hỗ trợ. Một property được bind thành công chưa chứng minh provider đã áp dụng nó. Kiểm tra request/response, tài liệu và integration test để xác nhận hành vi.
+Configure only options supported by the target model. Successful property binding does not prove the provider applied the option. Inspect requests/responses, documentation, and integration tests to confirm behavior.
 
-### 5.1. Chọn tham số theo mục tiêu
+### 5.1. Choosing Parameters by Goal
 
-- Tác vụ phân loại hoặc trích xuất thường ưu tiên đầu ra ngắn, định dạng ổn định và giới hạn token hợp lý.
-- Tác vụ giải thích hoặc viết nội dung có thể cần độ đa dạng cao hơn, nhưng vẫn phải có tiêu chí chất lượng.
-- Tác vụ cần JSON cần cấu hình response format phù hợp nếu model hỗ trợ, sau đó vẫn parse và validate.
-- Tác vụ streaming cần tính đến độ dài đầu ra và thời gian phản hồi đầu tiên.
+- Classification or extraction tasks generally favor short outputs, consistent formatting, and a reasonable token limit.
+- Explanation or content-writing tasks may need higher diversity, while still meeting quality criteria.
+- Tasks requiring JSON should configure an appropriate response format if supported by the model, and still parse and validate the output.
+- Streaming tasks must account for output length and time to first response.
 
-Không tối ưu tham số bằng một câu hỏi duy nhất. Dùng bộ input đại diện, chạy nhiều lần và đánh giá tính đúng, độ ổn định, độ dài, latency cùng chi phí. Ghi lại model ID và phiên bản cấu hình để kết quả có thể so sánh.
+Do not tune parameters using a single prompt. Use a representative input set, run multiple trials, and evaluate correctness, consistency, length, latency, and cost. Record the model ID and configuration version so results remain comparable.
 
-## 6. Nhóm capability: tính năng được phép sử dụng
+## 6. Capabilities Group: Permitted Features
 
-Capability config biểu thị tính năng ứng dụng muốn bật. Nó không tự thêm tính năng vào model hoặc provider. Ví dụ, đặt `streaming: true` trong `app.ai` chỉ có nghĩa ứng dụng cho phép gọi đường streaming; endpoint và model vẫn phải hỗ trợ streaming, starter phải có implementation tương ứng và service phải xử lý luồng đúng cách.
+Capability config expresses which features the application wants to enable. It does not automatically add capabilities to a model or provider. For example, setting `streaming: true` in `app.ai` only means the application permits calling the streaming path; the endpoint and model must still support streaming, the starter must provide the implementation, and the service must handle the stream properly.
 
 ### 6.1. Streaming
 
-Khi bật streaming, ứng dụng có thể dùng API streaming của `ChatClient` hoặc `ChatModel` và xử lý kết quả dạng `Flux`. Cần kiểm tra:
+When streaming is enabled, the application can use the streaming API of `ChatClient` or `ChatModel` and process results as a `Flux`. Verify:
 
-- Model và endpoint có hỗ trợ streaming không.
-- Gateway/proxy có cho phép phản hồi dạng stream không.
-- Ứng dụng xử lý hủy subscription, client ngắt kết nối và lỗi giữa luồng như thế nào.
-- Giới hạn thời gian, số kết nối đồng thời và kích thước đầu ra.
+- Whether the model and endpoint support streaming.
+- Whether the gateway/proxy permits streamed responses.
+- How the application handles subscription cancellation, client disconnects, and mid-stream errors.
+- Timeouts, concurrent connection limits, and output size limits.
 
-Nếu capability không được hỗ trợ, nên từ chối yêu cầu hoặc dùng đường đồng bộ theo chính sách sản phẩm đã xác định. Không tự chuyển sang chế độ khác mà không thông báo hoặc không kiểm tra trải nghiệm người dùng.
+If the capability is not supported, reject the request or use the synchronous path according to defined product policy. Do not silently switch modes without notifying or validating the user experience.
 
-### 6.2. Structured output
+### 6.2. Structured Output
 
-Ứng dụng có thể cho phép ánh xạ kết quả vào DTO/record qua API của Spring AI. Tuy nhiên, mức bảo đảm phụ thuộc model, provider và cơ chế structured output được sử dụng. Luôn validate kết quả sau ánh xạ, kiểm tra trường bắt buộc, giới hạn độ dài và quy tắc nghiệp vụ.
+The application can allow mapping outputs into DTOs/records through Spring AI APIs. However, the level of guarantee depends on the model, provider, and structured output mechanism used. Always validate the result after mapping, checking required fields, length limits, and business rules.
 
-Capability này nên gắn với schema hoặc DTO cụ thể của từng tác vụ. Chỉ bật cờ toàn cục không có nghĩa mọi prompt đều trả về cùng một schema.
+This capability should be tied to the specific schema or DTO of each task. Enabling a global flag does not mean every prompt returns the same schema.
 
-### 6.3. Multimodal input
+### 6.3. Multimodal Input
 
-Nếu ứng dụng nhận ảnh, âm thanh hoặc media khác, cần khai báo rõ loại dữ liệu được phép và kiểm tra model hỗ trợ. Cấu hình nên có giới hạn dung lượng, loại MIME, thời lượng hoặc số lượng phần tử. Tầng tiếp nhận file cần xác minh nội dung và quyền truy cập trước khi gửi đi.
+If the application accepts images, audio, or other media, explicitly declare allowed data types and verify model support. Configuration should define limits on size, MIME types, duration, or item count. The file ingestion layer must verify content and access permissions before sending it.
 
-Không bật multimodal chỉ vì API message có kiểu `Media`. Khả năng thực tế phụ thuộc model, endpoint, provider integration và định dạng media. Test từng loại media trong môi trường đích.
+Do not enable multimodal just because the message API has a `Media` type. Actual support depends on the model, endpoint, provider integration, and media format. Test each media type in the target environment.
 
-### 6.4. Tool calling
+### 6.4. Tool Calling
 
-Tool calling cho phép model đề xuất lời gọi công cụ theo schema. Cấu hình bật tính năng cần đi kèm danh sách tool được phép, giới hạn số vòng lặp, kiểm tra đối số và kiểm tra quyền trước khi thực thi. Cờ `tool-calling: true` không cấp quyền cho model thực hiện mọi hành động mà ứng dụng có thể làm.
+Tool calling allows the model to propose tool calls according to a schema. Enabling this feature in configuration must be paired with an allowlist of permitted tools, loop limits, argument validation, and authorization checks before execution. A `tool-calling: true` flag does not grant the model permission to perform every action the application can execute.
 
-Không cung cấp tool có side effect nếu chưa có xác thực người dùng và quy tắc idempotency phù hợp. Các hành động như thanh toán, xóa dữ liệu hoặc thay đổi quyền cần kiểm soát riêng ở tầng nghiệp vụ.
+Do not expose tools with side effects without user authentication and proper idempotency rules. Actions such as payments, data deletion, or permission changes require dedicated business-layer controls.
 
-## 7. Ví dụ tổ chức cấu hình theo môi trường
+## 7. Example of Organizing Configuration by Environment
 
-Một cách tổ chức là giữ cấu hình mặc định không chứa secret trong `application.yml`, sau đó override theo profile hoặc biến môi trường.
+One approach is to keep secret-free defaults in `application.yml`, then override them via profiles or environment variables.
 
 ```yaml
-# application.yml: giá trị chung và chính sách mặc định
+# application.yml: shared values and default policies
 app:
   ai:
     provider: ${AI_PROVIDER:openai}
@@ -242,7 +242,7 @@ app:
       max-retries: 1
 ```
 
-Profile local có thể bật streaming để phát triển giao diện:
+The local profile can enable streaming for UI development:
 
 ```yaml
 # application-local.yml
@@ -252,19 +252,19 @@ app:
       streaming: true
 ```
 
-Production có thể override model, endpoint và giới hạn qua biến môi trường/secret manager. Không commit API key thật vào file profile. Hạn chế capability ở production theo nhu cầu và chính sách dữ liệu của ứng dụng.
+Production can override models, endpoints, and limits through environment variables or a secret manager. Never commit real API keys into profile files. Restrict capabilities in production according to application requirements and data policies.
 
-### 7.1. Thứ tự ưu tiên cấu hình
+### 7.1. Configuration Precedence Order
 
-Spring Boot hỗ trợ nhiều nguồn property như file cấu hình, profile, biến môi trường, system property và command-line argument. Thứ tự ưu tiên cụ thể phụ thuộc cách ứng dụng khởi chạy; khi có giá trị khác nhau, nguồn có độ ưu tiên cao hơn sẽ ghi đè nguồn thấp hơn.
+Spring Boot supports multiple property sources such as configuration files, profiles, environment variables, system properties, and command-line arguments. The exact precedence depends on how the application is launched; when values differ, the higher-priority source overrides the lower-priority one.
 
-Khi điều tra cấu hình sai, kiểm tra profile đang active, tên biến môi trường, placeholder, nguồn cấu hình ngoài và giá trị cuối cùng được bind. Không log secret khi in cấu hình để debug. Có thể log provider/model ID và các cờ capability đã được làm sạch, nhưng phải loại bỏ credential và dữ liệu nhạy cảm.
+When investigating misconfiguration, check the active profiles, environment variable names, placeholders, external configuration sources, and the final bound values. Never log secrets when printing configuration for debugging. You may log sanitized provider/model IDs and capability flags, but credentials and sensitive data must be stripped.
 
-## 8. Bind và xác thực cấu hình trong Spring Boot
+## 8. Binding and Validating Configuration in Spring Boot
 
-Với cấu hình do ứng dụng sở hữu, nên gom property liên quan vào một lớp `@ConfigurationProperties` thay vì đọc biến môi trường rải rác trong service. Có thể dùng Bean Validation để phát hiện giá trị sai ngay khi khởi động.
+For application-owned configuration, group related properties into a `@ConfigurationProperties` class rather than reading environment variables scattered across services. Bean Validation can catch invalid values at startup.
 
-Ví dụ rút gọn:
+Condensed example:
 
 ```java
 @Validated
@@ -297,21 +297,21 @@ public record AiApplicationProperties(
 }
 ```
 
-Để dùng ví dụ, dự án cần bật configuration properties scanning hoặc đăng ký class bằng `@EnableConfigurationProperties(AiApplicationProperties.class)`, đồng thời có dependency validation phù hợp. Các annotation và ràng buộc cần điều chỉnh theo phiên bản Spring Boot và quy tắc sản phẩm. Nếu `temperature` có miền giá trị khác theo model, không áp một giới hạn cứng cho mọi provider; hãy kiểm tra theo model đang chọn.
+To use this example, the project must enable configuration properties scanning or register the class with `@EnableConfigurationProperties(AiApplicationProperties.class)`, along with having the appropriate validation dependency. Annotations and constraints should be adjusted to match the Spring Boot version and product rules. If `temperature` has different valid ranges across models, do not enforce a single hard limit for all providers; validate against the selected model.
 
-Kiểm tra cấu hình nên bao gồm:
+Configuration checks should include:
 
-- Property bắt buộc có giá trị và không phải chuỗi rỗng.
-- Timeout và giới hạn token/input là số dương hợp lý.
-- Số lần retry nằm trong giới hạn cho phép.
-- Capability bật phải được hỗ trợ bởi model và endpoint đang chọn.
-- Model ID và provider khớp với starter/credential được cấu hình.
+- Required properties are present and not blank strings.
+- Timeouts and token/input limits are reasonable positive numbers.
+- Retry counts are within allowed limits.
+- Enabled capabilities are supported by the selected model and endpoint.
+- Model ID and provider match the configured starter and credentials.
 
-Nếu một capability bắt buộc nhưng model không hỗ trợ, nên fail fast khi khởi động hoặc khi dựng client, kèm thông báo cấu hình có thể hành động. Tránh chờ đến request production đầu tiên mới phát hiện sai khác.
+If a required capability is not supported by the model, fail fast at startup or client construction with an actionable configuration error message. Avoid waiting until the first production request to discover mismatches.
 
-## 9. Kết hợp cấu hình với `ChatClient` và `ChatModel`
+## 9. Combining Configuration with `ChatClient` and `ChatModel`
 
-Sau khi property được bind và xác thực, cấu hình provider starter sẽ tạo `ChatModel`. `ChatClient` có thể được xây dựng từ builder auto-configure hoặc từ model được chọn rõ ràng.
+Once properties are bound and validated, the provider starter configuration creates the `ChatModel`. `ChatClient` can be built from the auto-configured builder or from an explicitly selected model.
 
 ```java
 @Configuration
@@ -319,91 +319,91 @@ class ChatClientConfiguration {
     @Bean
     ChatClient helpChatClient(ChatClient.Builder builder) {
         return builder
-                .defaultSystem("Bạn là trợ lý hỗ trợ kỹ thuật. Trả lời rõ ràng và nêu rõ khi thiếu dữ kiện.")
+                .defaultSystem("You are a technical support assistant. Answer clearly and state clearly when facts are missing.")
                 .build();
     }
 }
 ```
 
-Đoạn code minh họa cấu hình mặc định ở cấp client. Không đưa secret vào system message hoặc prompt. Các inference option có thể được cấu hình ở provider starter, trên builder hoặc ở từng request tùy API phiên bản. Khi cần thay đổi option theo tác vụ, hãy xác định phạm vi ưu tiên và tránh để cấu hình ở request vô tình ghi đè chính sách chung.
+This snippet illustrates default configuration at the client level. Never put secrets into system messages or prompts. Inference options can be configured at the provider starter level, on the builder, or per request depending on the API version. When changing options per task, define precedence rules and prevent request-level settings from inadvertently overriding global policies.
 
-Ví dụ gọi client:
+Example client call:
 
 ```java
 String answer = helpChatClient.prompt()
-        .user("Giải thích constructor injection trong Spring.")
+        .user("Explain constructor injection in Spring.")
         .call()
         .content();
 ```
 
-Nếu ứng dụng bật streaming, service nên dùng `.stream()` ở nhánh xử lý tương ứng và kiểm tra capability trước khi gọi. Nếu dùng structured output, hãy ánh xạ vào DTO và validate kết quả. Không nên để controller tự quyết định provider hoặc model bằng chuỗi tùy ý từ request người dùng.
+If the application enables streaming, the service should use `.stream()` on the corresponding branch and verify the capability before calling. If using structured output, map to a DTO and validate the result. Do not let controllers decide the provider or model from an arbitrary string in a user request.
 
-## 10. Quản lý thay đổi cấu hình và tương thích
+## 10. Managing Configuration Changes and Compatibility
 
-Thay đổi cấu hình có thể làm thay đổi chất lượng, latency, chi phí, định dạng kết quả hoặc nơi dữ liệu được xử lý. Trước khi thay model/provider hoặc bật capability mới, cần:
+Configuration changes can alter output quality, latency, cost, output format, or where data is processed. Before changing a model/provider or enabling a new capability:
 
-1. Xác nhận phiên bản JDK, Spring Boot, Spring AI và provider starter tương thích.
-2. Kiểm tra tên property và miền giá trị trong tài liệu đúng phiên bản.
-3. Xác minh bean được tạo đúng và client trỏ đến model mong muốn.
-4. Chạy kiểm thử kết nối và một request nhỏ ở môi trường phù hợp.
-5. Kiểm tra riêng streaming, structured output, media hoặc tool calling nếu bật.
-6. Chạy bộ input đánh giá và so sánh chất lượng, latency, usage và chi phí.
-7. Xem lại credential, quyền truy cập, vùng dữ liệu và chính sách lưu trữ.
-8. Ghi nhận thay đổi cấu hình và chuẩn bị khả năng quay lại giá trị trước nếu kết quả không đạt.
+1. Confirm that the JDK, Spring Boot, Spring AI, and provider starter versions are compatible.
+2. Verify property names and value ranges in the documentation for the exact version.
+3. Verify that beans are created properly and clients point to the intended model.
+4. Run a connectivity check and a small test request in an appropriate environment.
+5. Separately verify streaming, structured output, media, or tool calling if enabled.
+6. Run an evaluation input suite and compare quality, latency, usage, and cost.
+7. Review credentials, access permissions, data residency regions, and retention policies.
+8. Record configuration changes and prepare a rollback path to previous values if results are unsatisfactory.
 
-Không thay nhiều nhóm cùng lúc nếu cần xác định nguyên nhân của thay đổi đầu ra. Ghi lại model ID, prompt version, inference options và capability flags cùng thời điểm triển khai để có thể điều tra khi kết quả thay đổi.
+Do not change multiple groups at the same time when you need to isolate the cause of output changes. Record the model ID, prompt version, inference options, and capability flags at deployment time so changes can be investigated later.
 
-## 11. Kiểm thử cấu hình
+## 11. Testing Configuration
 
-Kiểm thử cấu hình giúp phát hiện lỗi trước khi ứng dụng nhận request thật:
+Configuration testing helps catch errors before the application receives real requests:
 
-- **Binding test:** xác minh YAML/biến môi trường được bind đúng vào `@ConfigurationProperties`.
-- **Validation test:** kiểm tra ứng dụng từ chối timeout âm, model rỗng hoặc giới hạn không hợp lệ.
-- **Context test:** khởi động Spring context với profile và bean provider dự kiến; phát hiện bean thiếu/trùng.
-- **Capability test:** xác minh model thực tế hỗ trợ các tính năng ứng dụng bật.
-- **Integration test:** gọi provider thật có kiểm soát để kiểm tra credential, endpoint, request và response.
+- **Binding test:** verify YAML/environment variables bind properly to `@ConfigurationProperties`.
+- **Validation test:** check that the application rejects negative timeouts, blank models, or invalid limits.
+- **Context test:** boot the Spring context with the expected profiles and provider beans; catch missing or duplicate beans.
+- **Capability test:** verify that the actual model supports the features enabled by the application.
+- **Integration test:** make controlled calls to a real provider to verify credentials, endpoints, requests, and responses.
 
-Unit test không nên cần API key hoặc mạng. Có thể dùng fake/mock `ChatModel` hoặc interface nghiệp vụ để kiểm tra logic service. Integration test với provider thật nên được tách khỏi test mặc định, dùng secret được quản lý và quota giới hạn.
+Unit tests should not require API keys or network access. Use a fake/mock `ChatModel` or a business interface to test service logic. Integration tests against a real provider should be separated from default test suites, using managed secrets and bounded quotas.
 
-Đầu ra model không tất định. Với inference options, đánh giá nhiều lần trên cùng bộ input và tiêu chí; không kết luận chỉ từ một response. Với cấu hình quan trọng, lưu kết quả đánh giá theo model/version và prompt version để phát hiện suy giảm sau nâng cấp.
+Model outputs are non-deterministic. For inference options, evaluate multiple runs over the same input set and criteria; never draw conclusions from a single response. For critical configurations, store evaluation results by model/version and prompt version to detect regressions after upgrades.
 
-## 12. Quan sát cấu hình đang chạy
+## 12. Observing Running Configuration
 
-Trong môi trường vận hành, cần biết ứng dụng đang dùng provider/model nào và các giới hạn nào đang áp dụng. Có thể quan sát:
+In runtime environments, you need visibility into which provider/model the application is using and which limits apply. You can observe:
 
-- Provider, model ID, profile và phiên bản cấu hình.
-- Trạng thái kết nối, timeout, lỗi xác thực, rate limit và số lần retry.
-- Inference options không nhạy cảm có ảnh hưởng đến hành vi.
-- Capability flags đang bật và kết quả kiểm tra hỗ trợ.
-- Độ trễ, thời gian nhận chunk đầu tiên, usage metadata và chi phí nếu có.
-- Tỷ lệ lỗi parse/validation và số request cần fallback hoặc người xem lại.
+- Provider, model ID, active profile, and configuration version.
+- Connection state, timeouts, authentication errors, rate limits, and retry counts.
+- Non-sensitive inference options that affect behavior.
+- Enabled capability flags and support check results.
+- Latency, time to first chunk, usage metadata, and cost if available.
+- Parse/validation error rates and requests requiring fallback or human review.
 
-Không ghi API key, access token, prompt chứa dữ liệu nhạy cảm hoặc response riêng tư vào log. Khi in cấu hình để debug, dùng bản đã loại bỏ secret. Không giả định usage metadata luôn có; nếu provider không trả trường đó, biểu diễn là không có dữ liệu thay vì tự gán zero.
+Never log API keys, access tokens, prompts containing sensitive data, or private responses. When printing configuration for debugging, use a redacted version without secrets. Do not assume usage metadata is always present; if the provider omits a field, represent it as missing data rather than defaulting to zero.
 
-## 13. Bài thực hành: cấu hình bốn nhóm cho một dịch vụ hỗ trợ
+## 13. Hands-On Exercise: Configuring Four Groups for a Support Service
 
-Xây dựng service nhận câu hỏi kỹ thuật và trả lời bằng Spring AI. Tổ chức cấu hình theo bốn nhóm:
+Build a service that accepts technical questions and answers them using Spring AI. Organize configuration into the four groups:
 
-1. **Connection:** endpoint từ cấu hình môi trường, credential lấy từ secret, connect timeout và response timeout.
-2. **Model:** chọn provider/model ID bằng property, kiểm tra model tồn tại và starter tương ứng đã được thêm.
-3. **Inference:** đặt temperature và giới hạn đầu ra phù hợp với câu trả lời kỹ thuật ngắn.
-4. **Capabilities:** bật structured output nếu service cần phân loại câu hỏi; bật streaming chỉ khi giao diện cần hiển thị từng phần và model hỗ trợ; tắt tool calling nếu chưa có công cụ cần thiết.
+1. **Connection:** endpoint from environment configuration, credentials from secrets, connect timeout, and response timeout.
+2. **Model:** choose the provider/model ID via properties, verify the model exists and the matching starter is added.
+3. **Inference:** set temperature and output limits suited for concise technical answers.
+4. **Capabilities:** enable structured output if the service needs to classify questions; enable streaming only when the UI needs progressive rendering and the model supports it; disable tool calling if no tools are needed yet.
 
-Sau đó thử các tình huống: thiếu API key, sai model ID, timeout, rate limit, capability không được hỗ trợ, structured output không hợp lệ và client hủy streaming. Với mỗi trường hợp, ghi nhận lỗi mong đợi, log cần thiết và cách service phản hồi.
+Then test these scenarios: missing API key, wrong model ID, timeout, rate limit, unsupported capability, invalid structured output, and client-cancelled streaming. For each case, document the expected error, required logs, and how the service responds.
 
-Bài tập hoàn thành khi ứng dụng xác thực cấu hình trước khi xử lý request, dùng đúng provider/model, giới hạn đầu vào và đầu ra, xử lý capability theo khả năng thực tế và không để secret xuất hiện trong log hoặc Git.
+The exercise is complete when the application validates configuration before handling requests, uses the right provider/model, enforces input and output limits, handles capabilities based on actual support, and keeps secrets out of logs and Git.
 
-## 14. Checklist tự đánh giá
+## 14. Self-Assessment Checklist
 
-- [ ] Tôi phân biệt được property của provider starter và property do ứng dụng tự định nghĩa.
-- [ ] Tôi biết cấu hình endpoint, credential và timeout cho môi trường cần dùng.
-- [ ] Tôi chọn đúng provider/model ID và xử lý rõ trường hợp nhiều model.
-- [ ] Tôi hiểu temperature, top-p, giới hạn đầu ra và các option phụ thuộc model.
-- [ ] Tôi phân biệt capability flag của ứng dụng với tính năng thực tế model hỗ trợ.
-- [ ] Tôi biết cấu hình streaming, structured output, multimodal input và tool calling theo nhu cầu.
-- [ ] Tôi bind và validate cấu hình bằng cơ chế Spring Boot phù hợp.
-- [ ] Tôi tách profile và secret theo môi trường, không commit credential.
-- [ ] Tôi có binding, validation, context và integration test phù hợp.
-- [ ] Tôi quan sát được provider/model và trạng thái capability mà không làm lộ dữ liệu nhạy cảm.
+- [ ] I can distinguish between provider starter properties and application-defined properties.
+- [ ] I know how to configure endpoints, credentials, and timeouts for the target environment.
+- [ ] I can choose the right provider/model ID and handle multi-model setups explicitly.
+- [ ] I understand temperature, top-p, output limits, and model-dependent options.
+- [ ] I can distinguish application capability flags from actual features supported by the model.
+- [ ] I know how to configure streaming, structured output, multimodal input, and tool calling as needed.
+- [ ] I bind and validate configuration using appropriate Spring Boot mechanisms.
+- [ ] I separate profiles and secrets per environment and never commit credentials.
+- [ ] I have appropriate binding, validation, context, and integration tests.
+- [ ] I can observe provider/model and capability status without exposing sensitive data.
 
-Khi hoàn thành checklist, người học có thể tổ chức cấu hình Spring AI theo nhóm có trách nhiệm rõ ràng, xác định được giá trị nào thuộc provider và giá trị nào thuộc chính sách ứng dụng, đồng thời kiểm tra khả năng thực tế trước khi bật tính năng trong môi trường triển khai.
+After completing this checklist, learners can organize Spring AI configuration into groups with clear responsibilities, determine which values belong to the provider versus application policy, and verify actual capabilities before enabling features in deployment environments.

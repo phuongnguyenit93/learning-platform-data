@@ -1,48 +1,48 @@
-# HAL-FORMS là gì trong Spring HATEOAS?
+# What Is HAL-FORMS in Spring HATEOAS?
 
-Một REST API hypermedia không chỉ trả dữ liệu và URI. API còn có thể mô tả những thao tác mà client có thể thực hiện tiếp theo, chẳng hạn tạo nhân viên, cập nhật đơn hàng hoặc gửi yêu cầu phê duyệt. Khi thao tác cần dữ liệu đầu vào, client cần biết method HTTP, media type, các trường payload và một số ràng buộc của từng trường. HAL-FORMS là một định dạng hypermedia giúp server công bố thông tin đó bên cạnh các liên kết.
+A hypermedia REST API does not only return data and URIs. The API can also describe the actions a client can perform next, such as creating an employee, updating an order, or submitting an approval request. When an action requires input data, the client needs to know the HTTP method, media type, payload fields, and certain constraints for each field. HAL-FORMS is a hypermedia format that helps the server publish that information alongside links.
 
-Spring HATEOAS hỗ trợ HAL-FORMS thông qua affordance. Ứng dụng liên kết một affordance với controller method; framework phân tích mapping, kiểu request body và metadata của property, sau đó serialize thành template trong response HAL-FORMS. Client có thể đọc template để xây dựng form hoặc tạo request phù hợp.
+Spring HATEOAS supports HAL-FORMS through affordances. The application associates an affordance with a controller method; the framework inspects the mapping, request body type, and property metadata, and then serializes them into a template in the HAL-FORMS response. The client can read the template to build a form or construct the appropriate request.
 
-## 1. HAL-FORMS là gì?
+## 1. What Is HAL-FORMS?
 
-HAL-FORMS là một media type hypermedia dựa trên HAL, có bổ sung form template để mô tả các thao tác mà client có thể thực hiện. Media type của HAL-FORMS JSON là:
+HAL-FORMS is a hypermedia media type based on HAL that adds form templates to describe the actions a client can perform. The HAL-FORMS JSON media type is:
 
 ```http
 application/prs.hal-forms+json
 ```
 
-HAL thông thường cung cấp các phần chính như:
+Standard HAL provides core sections such as:
 
-- `_links`: các liên kết tới tài nguyên liên quan hoặc bước điều hướng tiếp theo.
-- `_embedded`: các tài nguyên được nhúng trong representation hiện tại.
+- `_links`: links to related resources or next navigation steps.
+- `_embedded`: resources embedded within the current representation.
 
-HAL-FORMS giữ cách biểu diễn đó và bổ sung:
+HAL-FORMS preserves that representation and adds:
 
-- `_templates`: các template mô tả thao tác, method, content type, target và những property đầu vào.
+- `_templates`: templates describing actions, HTTP methods, content types, targets, and input properties.
 
-Ví dụ, response collection nhân viên có thể công bố link `self` tới danh sách và một template để tạo nhân viên. Client đọc template, hiển thị form tương ứng rồi gửi POST tới target được mô tả.
+For example, an employee collection response can publish a `self` link to the list and a template for creating an employee. The client reads the template, renders the corresponding form, and sends a POST request to the described target.
 
-HAL-FORMS hữu ích khi client muốn khám phá cách tương tác với API từ response. Client không cần ghi cứng toàn bộ cấu trúc request nếu server đã công bố affordance và metadata cần thiết.
+HAL-FORMS is useful when a client wants to discover how to interact with an API from the response. The client does not need to hardcode the entire request structure if the server already publishes the required affordances and metadata.
 
-## 2. HAL và HAL-FORMS khác nhau thế nào?
+## 2. How Do HAL and HAL-FORMS Differ?
 
-| Khả năng | HAL JSON | HAL-FORMS |
+| Capability | HAL JSON | HAL-FORMS |
 | --- | --- | --- |
-| Liên kết `_links` | Có | Có |
-| Tài nguyên nhúng `_embedded` | Có | Có |
-| Template thao tác `_templates` | Không phải phần cốt lõi của HAL | Có |
-| Mô tả HTTP method cho thao tác | Không được mô tả đầy đủ bởi link HAL cơ bản | Có trong template |
-| Mô tả request content type | Không được mô tả đầy đủ bởi link HAL cơ bản | Có thể công bố trong template |
-| Mô tả property đầu vào | Không có cấu trúc form chuẩn trong HAL cơ bản | Có, qua `properties` |
+| `_links` links | Yes | Yes |
+| `_embedded` embedded resources | Yes | Yes |
+| `_templates` action templates | Not part of core HAL | Yes |
+| HTTP method description for an action | Not fully described by a basic HAL link | Included in template |
+| Request content type description | Not fully described by a basic HAL link | Can be published in template |
+| Input property description | No standard form structure in basic HAL | Yes, via `properties` |
 
-Một link HAL như `cancel` có thể cho biết URI liên quan tới hành động hủy, nhưng chỉ relation và `href` không mô tả đầy đủ payload hoặc cách gửi request. HAL-FORMS bổ sung template để diễn tả các thông tin tương tác đó.
+A HAL link such as `cancel` can indicate the URI associated with a cancellation action, but the relation and `href` alone do not fully describe the payload or how to send the request. HAL-FORMS adds templates to express that interaction information.
 
-HAL-FORMS không thay thế HAL. Nó mở rộng mô hình hypermedia với phần mô tả thao tác. Khi client yêu cầu `application/hal+json`, server có thể trả representation HAL thông thường; khi client yêu cầu `application/prs.hal-forms+json`, server có thể trả representation có thêm `_templates` nếu ứng dụng đã cấu hình và công bố affordance.
+HAL-FORMS does not replace HAL. It extends the hypermedia model with action descriptions. When a client requests `application/hal+json`, the server can return a standard HAL representation; when a client requests `application/prs.hal-forms+json`, the server can return a representation with `_templates` if the application has configured and published affordances.
 
-## 3. Cấu trúc tổng quát của một response HAL-FORMS
+## 3. Overall Structure of a HAL-FORMS Response
 
-Một response HAL-FORMS có thể trông như sau:
+A HAL-FORMS response might look like this:
 
 ```json
 {
@@ -85,34 +85,34 @@ Một response HAL-FORMS có thể trông như sau:
 }
 ```
 
-Đây là ví dụ rút gọn để minh họa cấu trúc; tên template, target và danh sách property thực tế phụ thuộc affordance mà server tạo. Các thành phần có vai trò riêng:
+This is a simplified example to illustrate the structure; the actual template name, target, and property list depend on the affordances the server creates. Each component has a specific role:
 
-- `_links.self` trỏ tới collection nhân viên.
-- `_embedded.employees` chứa các representation nhân viên được nhúng.
-- `_templates.default` mô tả một thao tác có thể thực hiện trên collection.
-- `method` cho biết HTTP method mà client cần dùng.
-- `contentType` cho biết media type của request body.
-- `properties` mô tả các trường mà client có thể gửi.
+- `_links.self` points to the employee collection.
+- `_embedded.employees` contains the embedded employee representations.
+- `_templates.default` describes an action that can be performed on the collection.
+- `method` indicates the HTTP method the client needs to use.
+- `contentType` indicates the media type of the request body.
+- `properties` describes the fields the client can send.
 
-Client không nên giả định template luôn có tên `default`. Nếu API công bố nhiều template hoặc đặt tên riêng, client cần đọc tên và nội dung thực tế trong `_templates`.
+Clients should not assume a template is always named `default`. If an API publishes multiple templates or assigns custom names, the client must read the actual names and contents inside `_templates`.
 
-## 4. Affordance là nền tảng để tạo HAL-FORMS template
+## 4. Affordances as the Foundation for Generating HAL-FORMS Templates
 
-Trong Spring HATEOAS, affordance mô tả một hành động có thể thực hiện trên tài nguyên hoặc qua một liên kết. Affordance thường được tạo bằng cách tham chiếu controller method. Từ method, Spring HATEOAS có thể phân tích:
+In Spring HATEOAS, an affordance describes an action that can be performed on a resource or through a link. An affordance is typically created by referencing a controller method. From that method, Spring HATEOAS can inspect:
 
-- HTTP method qua mapping như `@GetMapping`, `@PostMapping`, `@PutMapping`, `@PatchMapping` hoặc `@DeleteMapping`.
-- URI target qua mapping cấp class, mapping cấp method và các tham số path/query.
-- Input payload type từ tham số `@RequestBody`.
-- Output payload type từ kiểu trả về của method.
-- Metadata property từ kiểu dữ liệu và các annotation liên quan.
+- The HTTP method via mappings such as `@GetMapping`, `@PostMapping`, `@PutMapping`, `@PatchMapping`, or `@DeleteMapping`.
+- The target URI via class-level mappings, method-level mappings, and path/query parameters.
+- The input payload type from the `@RequestBody` parameter.
+- The output payload type from the method's return type.
+- Property metadata from the data types and relevant annotations.
 
-Ví dụ, method `createEmployee(...)` nhận `@RequestBody EmployeeInput` và được gắn `@PostMapping`. Khi affordance tham chiếu method đó, HAL-FORMS có thể tạo template POST với các property lấy từ `EmployeeInput`.
+For example, a `createEmployee(...)` method takes `@RequestBody EmployeeInput` and is annotated with `@PostMapping`. When an affordance references that method, HAL-FORMS can generate a POST template with properties derived from `EmployeeInput`.
 
-Affordance không gọi controller method để thực hiện nghiệp vụ. Nó sử dụng thông tin mapping và kiểu dữ liệu để mô tả thao tác cho client.
+An affordance does not invoke the controller method to execute business logic. It uses the mapping and type information to describe the action to the client.
 
-## 5. Khai báo controller để công bố thao tác
+## 5. Declaring a Controller to Publish Actions
 
-Giả sử API quản lý nhân viên có endpoint GET collection và POST tạo mới:
+Suppose an employee management API has a GET collection endpoint and a POST creation endpoint:
 
 ```java
 @RestController
@@ -153,21 +153,21 @@ class EmployeeController {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-1. `getEmployees()` trả collection representation.
-2. `linkTo(methodOn(...).getEmployees())` tạo link self cho collection.
-3. `afford(methodOn(...).createEmployee(null))` tham chiếu method POST tạo nhân viên.
-4. `andAffordance(...)` gắn affordance vào link collection.
-5. Khi serialize bằng HAL-FORMS, affordance có thể trở thành template tạo nhân viên.
+1. `getEmployees()` returns the collection representation.
+2. `linkTo(methodOn(...).getEmployees())` creates the self link for the collection.
+3. `afford(methodOn(...).createEmployee(null))` references the POST method for creating an employee.
+4. `andAffordance(...)` attaches the affordance to the collection link.
+5. When serialized as HAL-FORMS, the affordance can become a template for creating an employee.
 
-Giá trị `null` trong `methodOn(...).createEmployee(null)` là placeholder để framework phân tích chữ ký method. Nó không phải payload thực tế và method không được gọi để tạo nhân viên ở bước xây link.
+The `null` value in `methodOn(...).createEmployee(null)` is a placeholder so the framework can inspect the method signature. It is not an actual payload, and the method is not invoked to create an employee during the link-building step.
 
-Các kiểu `Employee`, `EmployeeInput`, `EmployeeView`, `EmployeeService` và assembler là thành phần minh họa của ứng dụng. Trong dự án thực tế, nên tách DTO đầu vào khỏi domain entity và output representation.
+The `Employee`, `EmployeeInput`, `EmployeeView`, `EmployeeService`, and assembler types are illustrative application components. In a real project, you should separate input DTOs from domain entities and output representations.
 
-## 6. Bật hỗ trợ HAL-FORMS
+## 6. Enabling HAL-FORMS Support
 
-Với cấu hình Spring HATEOAS tường minh, có thể đăng ký media type HAL-FORMS bằng `@EnableHypermediaSupport`:
+With explicit Spring HATEOAS configuration, you can register the HAL-FORMS media type using `@EnableHypermediaSupport`:
 
 ```java
 @Configuration
@@ -176,22 +176,22 @@ class HypermediaConfiguration {
 }
 ```
 
-Trong ứng dụng Spring Boot sử dụng starter HATEOAS, auto-configuration có thể thiết lập các thành phần hypermedia tương ứng. Hãy kiểm tra cấu hình thực tế nếu ứng dụng dùng cấu hình MVC tùy chỉnh hoặc chỉ bật một tập media type cụ thể.
+In a Spring Boot application using the HATEOAS starter, auto-configuration can set up the corresponding hypermedia components. Check the actual configuration if the application uses a custom MVC setup or only enables a specific set of media types.
 
-Client yêu cầu HAL-FORMS qua header `Accept`:
+The client requests HAL-FORMS via the `Accept` header:
 
 ```http
 GET /employees HTTP/1.1
 Accept: application/prs.hal-forms+json
 ```
 
-Server cần có converter và cấu hình phù hợp để trả đúng media type. Nếu ứng dụng không hỗ trợ định dạng được yêu cầu, content negotiation có thể trả `406 Not Acceptable` tùy cấu hình.
+The server needs the appropriate converter and configuration to return the right media type. If the application does not support the requested format, content negotiation may return `406 Not Acceptable` depending on the configuration.
 
-## 7. Input model và metadata của property
+## 7. Input Models and Property Metadata
 
-Template HAL-FORMS có thể mô tả từng trường đầu vào. Spring HATEOAS suy ra metadata từ kiểu payload và các annotation mà nó hỗ trợ.
+A HAL-FORMS template can describe each input field. Spring HATEOAS infers metadata from the payload type and the annotations it supports.
 
-Ví dụ input DTO:
+Example input DTO:
 
 ```java
 public class EmployeeInput {
@@ -207,116 +207,116 @@ public class EmployeeInput {
     @Pattern(regexp = "[A-Z]{2}-[0-9]{6}")
     private String employeeCode;
 
-    // Getter và setter.
+    // Getters and setters.
 }
 ```
 
-Các annotation có thể đóng góp vào metadata form:
+Annotations that can contribute to form metadata:
 
-| Annotation hoặc đặc điểm property | Metadata có thể được công bố |
+| Annotation or property characteristic | Metadata that may be published |
 | --- | --- |
 | `@NotNull` | `required` |
 | `@Pattern` | `regex` |
 | `@Min`, `@DecimalMin` | `min` |
 | `@Max`, `@DecimalMax` | `max` |
-| `@Size`, `@Length` | Giới hạn kích thước hoặc độ dài phù hợp |
-| `@Email` | Gợi ý input type email |
-| Không có setter hoặc Jackson READ_ONLY | `readOnly` |
+| `@Size`, `@Length` | Appropriate size or length limits |
+| `@Email` | Email input type hint |
+| No setter or Jackson READ_ONLY | `readOnly` |
 
-Spring HATEOAS cũng cung cấp `@InputType` để chỉ định loại input khi kiểu Java hoặc annotation validation chưa đủ để suy luận:
+Spring HATEOAS also provides `@InputType` to specify the input type when the Java type or validation annotations are not enough for inference:
 
 ```java
 @InputType("date")
 private LocalDate startDate;
 ```
 
-Metadata giúp client hiển thị giao diện nhập liệu phù hợp. Nó không thay thế Bean Validation hoặc quy tắc nghiệp vụ phía server.
+Metadata helps the client render an appropriate input UI. It does not replace server-side Bean Validation or business rules.
 
-## 8. Template có thể mô tả những gì?
+## 8. What Can a Template Describe?
 
-Một HAL-FORMS template có thể chứa các thuộc tính sau:
+A HAL-FORMS template can contain the following attributes:
 
-| Thuộc tính | Vai trò |
+| Attribute | Role |
 | --- | --- |
-| `title` | Tên hiển thị của thao tác. |
-| `method` | HTTP method dùng để gửi request. |
-| `contentType` | Media type của request body. |
-| `target` | URI đích của thao tác khi cần chỉ định riêng. |
-| `properties` | Danh sách trường đầu vào. |
-| `name` | Tên property trong payload. |
-| `type` | Loại input mà client có thể dùng để hiển thị trường. |
-| `required` | Cho biết property có bắt buộc hay không. |
-| `readOnly` | Cho biết property chỉ đọc. |
-| `regex`, `min`, `max` | Một số ràng buộc dữ liệu. |
-| `minLength`, `maxLength` | Giới hạn độ dài chuỗi. |
-| `prompt`, `placeholder` | Gợi ý cho người dùng khi nhập dữ liệu. |
-| `options` | Danh sách hoặc nguồn lựa chọn cho property. |
+| `title` | Display name of the action. |
+| `method` | HTTP method used to send the request. |
+| `contentType` | Media type of the request body. |
+| `target` | Target URI of the action when specified explicitly. |
+| `properties` | List of input fields. |
+| `name` | Property name in the payload. |
+| `type` | Input type the client can use to render the field. |
+| `required` | Indicates whether the property is required. |
+| `readOnly` | Indicates that the property is read-only. |
+| `regex`, `min`, `max` | Various data constraints. |
+| `minLength`, `maxLength` | String length limits. |
+| `prompt`, `placeholder` | Hints for the user when entering data. |
+| `options` | List or source of options for the property. |
 
-Không phải template nào cũng cần mọi thuộc tính. Serializer chỉ công bố metadata có thể suy ra hoặc được cấu hình. Client cần xử lý trường hợp một số metadata không có mặt.
+Not every template needs every attribute. The serializer only publishes metadata that can be inferred or is configured. Clients must handle cases where some metadata is absent.
 
-## 9. Client sử dụng HAL-FORMS như thế nào?
+## 9. How Do Clients Use HAL-FORMS?
 
-Một client tổng quát có thể thực hiện quy trình sau:
+A generic client can follow this workflow:
 
-1. Gửi request tới entry point hoặc endpoint đã biết và yêu cầu `application/prs.hal-forms+json`.
-2. Đọc `_links` để khám phá tài nguyên và các relation.
-3. Đọc `_templates` để tìm thao tác mà client muốn thực hiện.
-4. Đọc `method`, `target`, `contentType` và `properties` của template.
-5. Tạo giao diện hoặc payload theo metadata property.
-6. Gửi request tới target bằng method và content type được mô tả.
-7. Đọc response mới và tiếp tục điều hướng qua các link/affordance được công bố.
+1. Send a request to an entry point or known endpoint and request `application/prs.hal-forms+json`.
+2. Read `_links` to discover resources and relations.
+3. Read `_templates` to find the action the client wants to perform.
+4. Read `method`, `target`, `contentType`, and `properties` from the template.
+5. Build a UI or payload according to the property metadata.
+6. Send the request to the target using the described method and content type.
+7. Read the new response and continue navigating via the published links/affordances.
 
-Ví dụ, template tạo nhân viên chỉ ra `POST`, target `/employees`, content type `application/json` và hai trường bắt buộc `name`, `email`. Client có thể hiển thị form, thu thập giá trị rồi gửi JSON tương ứng.
+For example, an employee creation template indicates `POST`, target `/employees`, content type `application/json`, and two required fields `name` and `email`. The client can display a form, collect the values, and send the corresponding JSON.
 
-Client không nên ghép target từ tên controller hoặc tên class Java. Nó nên dùng URI được công bố trong template hoặc link liên quan. Tên property và relation cũng cần được đọc từ response, không suy ra từ cấu trúc code phía server.
+A client should not construct target URIs from controller names or Java class names. It should use the URI published in the template or related link. Property names and relations should also be read from the response rather than inferred from server-side code structure.
 
-## 10. HAL-FORMS không phải HTML form hoặc JSON Schema
+## 10. HAL-FORMS Is Neither an HTML Form Nor JSON Schema
 
-HAL-FORMS mô tả template tương tác trong representation hypermedia. Nó không phải HTML form được server render và cũng không phải một bản JSON Schema đầy đủ.
+HAL-FORMS describes interaction templates within a hypermedia representation. It is neither a server-rendered HTML form nor a full JSON Schema specification.
 
-Điểm khác biệt:
+Key differences:
 
-- HTML form chứa markup và thường được trình duyệt render trực tiếp.
-- JSON Schema mô tả cấu trúc, kiểu và ràng buộc dữ liệu theo một ngôn ngữ schema tổng quát.
-- HAL-FORMS mô tả thao tác hypermedia cùng các property cần thiết để client tạo request.
+- HTML forms contain markup and are typically rendered directly by a browser.
+- JSON Schema describes data structures, types, and constraints in a general-purpose schema language.
+- HAL-FORMS describes hypermedia actions along with the properties needed for a client to build a request.
 
-HAL-FORMS có thể công bố một số ràng buộc hữu ích, nhưng không mô tả tất cả quy tắc nghiệp vụ, điều kiện phân quyền hoặc mọi ràng buộc phức tạp. Client vẫn cần xử lý lỗi từ server sau khi gửi request.
+HAL-FORMS can publish helpful constraints, but it does not describe all business rules, authorization conditions, or complex constraints. The client still needs to handle errors returned by the server after submitting a request.
 
-## 11. Content negotiation và khả năng tương thích
+## 11. Content Negotiation and Compatibility
 
-Một API có thể hỗ trợ cả HAL JSON và HAL-FORMS. Client chọn representation bằng `Accept`:
+An API can support both HAL JSON and HAL-FORMS. The client selects the representation using `Accept`:
 
 ```http
 Accept: application/hal+json
 ```
 
-hoặc:
+or:
 
 ```http
 Accept: application/prs.hal-forms+json
 ```
 
-Với HAL JSON, client nhận liên kết và embedded resource theo HAL. Với HAL-FORMS, client có thể nhận thêm `_templates` mô tả thao tác. Cùng một tài nguyên có thể được biểu diễn ở hai định dạng tùy media type được chọn.
+With HAL JSON, the client receives links and embedded resources according to HAL. With HAL-FORMS, the client can additionally receive `_templates` describing actions. The same resource can be represented in both formats depending on the selected media type.
 
-Nếu client không hỗ trợ HAL-FORMS, nó vẫn có thể dùng HAL link nếu server công bố media type đó. Khi thiết kế API, hãy xác định media type nào được hỗ trợ, kiểm thử content negotiation và tránh giả định mọi client đều hiểu `_templates`.
+If a client does not support HAL-FORMS, it can still use HAL links if the server publishes that media type. When designing an API, decide which media types are supported, test content negotiation, and avoid assuming every client understands `_templates`.
 
-## 12. Bảo mật và validation vẫn thuộc trách nhiệm server
+## 12. Security and Validation Remain the Server's Responsibility
 
-Affordance chỉ mô tả khả năng tương tác. Việc công bố template POST không cấp quyền tạo nhân viên cho mọi người dùng. Endpoint vẫn phải xác thực, phân quyền và kiểm tra quy tắc nghiệp vụ khi request thực sự đến.
+Affordances only describe interaction capabilities. Publishing a POST template does not grant every user permission to create employees. The endpoint must still perform authentication, authorization, and business rule checks when the actual request arrives.
 
-Tương tự, `required`, `regex`, `min` hoặc `max` trong template chỉ giúp client tạo request đúng hơn. Client có thể gửi payload sai, bỏ qua metadata hoặc tự tạo request thủ công. Server cần:
+Similarly, `required`, `regex`, `min`, or `max` in a template only help clients build more accurate requests. A client can still send an invalid payload, ignore metadata, or craft a request manually. The server needs to:
 
-- Dùng DTO đầu vào với các trường được phép ghi.
-- Kích hoạt Bean Validation bằng `@Valid` khi phù hợp.
-- Kiểm tra quyền truy cập và điều kiện nghiệp vụ trong service.
-- Không tin ID, role, trạng thái hoặc audit field do client gửi nếu chúng thuộc quyền quản lý của server.
-- Trả lỗi có cấu trúc theo hợp đồng API khi payload không hợp lệ.
+- Use an input DTO containing only writable fields.
+- Enable Bean Validation with `@Valid` where appropriate.
+- Check access permissions and business conditions in the service layer.
+- Never trust client-submitted IDs, roles, statuses, or audit fields if they are managed by the server.
+- Return structured errors according to the API contract when a payload is invalid.
 
-Nếu một thao tác chỉ khả dụng trong một số trạng thái, hãy công bố affordance theo trạng thái đó. Tuy nhiên, endpoint vẫn phải kiểm tra lại trạng thái để xử lý request cũ hoặc request được gửi trực tiếp.
+If an action is only available in certain states, publish the affordance according to that state. However, the endpoint must still re-check the state to handle stale requests or requests sent directly.
 
-## 13. Tùy chỉnh template và property
+## 13. Customizing Templates and Properties
 
-Spring HATEOAS cho phép tùy chỉnh metadata của HAL-FORMS thông qua `HalFormsConfiguration`. Ví dụ, một property có thể nhận danh sách lựa chọn inline:
+Spring HATEOAS allows customizing HAL-FORMS metadata via `HalFormsConfiguration`. For example, a property can receive an inline list of options:
 
 ```java
 @Configuration
@@ -333,13 +333,13 @@ class HalFormsConfigurationSetup {
 }
 ```
 
-Với danh sách lựa chọn thay đổi theo dữ liệu server, có thể cấu hình remote options trỏ tới tài nguyên cung cấp lựa chọn. Cách này giúp client khám phá danh sách giá trị hợp lệ mà không cần nhúng toàn bộ lựa chọn vào mọi template.
+For option lists that change based on server data, you can configure remote options pointing to a resource that provides the choices. This helps clients discover valid values without embedding the entire option list in every template.
 
-Các nhãn hiển thị, prompt và placeholder cũng có thể được cấu hình qua cơ chế message source/resource bundle của Spring HATEOAS. Hãy giữ nội dung hiển thị tách biệt với tên property và relation để có thể hỗ trợ nhiều ngôn ngữ.
+Display labels, prompts, and placeholders can also be configured through Spring HATEOAS's message source/resource bundle mechanism. Keep display text separate from property names and relations so multiple languages can be supported.
 
-## 14. Kiểm thử HAL-FORMS bằng MockMvc
+## 14. Testing HAL-FORMS with MockMvc
 
-Kiểm thử cần xác nhận response đúng media type và template được serialize. Ví dụ:
+Tests should verify that the response has the correct media type and that the template is serialized. For example:
 
 ```java
 mockMvc.perform(get("/employees")
@@ -351,7 +351,7 @@ mockMvc.perform(get("/employees")
     .andExpect(jsonPath("$._templates").exists());
 ```
 
-Nếu template có tên xác định, có thể kiểm tra method và property:
+If the template has a known name, you can verify its method and properties:
 
 ```java
 mockMvc.perform(get("/employees")
@@ -364,51 +364,51 @@ mockMvc.perform(get("/employees")
             .exists());
 ```
 
-Tên template thực tế phụ thuộc cách affordance được đặt tên và serialize. Hãy đọc response trong test trước khi cố định JSONPath. Ngoài ra, cần kiểm tra:
+The actual template name depends on how the affordance is named and serialized. Inspect the response in your test before hardcoding JSONPath expressions. In addition, verify that:
 
-- `target` hoặc URI đích tương ứng với endpoint dự kiến.
-- `method` khớp mapping controller.
-- `contentType` khớp `consumes` hoặc cấu hình input media type.
-- Property `required`, `readOnly`, `type` và validation metadata đúng.
-- Template không xuất hiện khi thao tác không được công bố.
-- Endpoint từ chối payload sai hoặc người dùng không có quyền.
+- `target` or the target URI corresponds to the expected endpoint.
+- `method` matches the controller mapping.
+- `contentType` matches `consumes` or the configured input media type.
+- Property `required`, `readOnly`, `type`, and validation metadata are accurate.
+- The template does not appear when the action is not published.
+- The endpoint rejects invalid payloads or unauthorized users.
 
-## 15. Các lỗi thường gặp
+## 15. Common Pitfalls
 
-**Nhầm HAL-FORMS với HAL JSON.** HAL JSON cơ bản không cung cấp form template như HAL-FORMS. Client phải yêu cầu đúng media type.
+**Confusing HAL-FORMS with HAL JSON.** Basic HAL JSON does not provide form templates like HAL-FORMS does. The client must request the right media type.
 
-**Quên gắn affordance vào link.** Có controller method POST không có nghĩa template sẽ tự xuất hiện. Cần gắn affordance vào link của representation.
+**Forgetting to attach the affordance to a link.** Having a POST controller method does not mean a template will appear automatically. You must attach the affordance to a link in the representation.
 
-**Dùng output DTO làm input payload.** Input metadata được suy ra từ tham số `@RequestBody`, không phải mặc định từ kiểu trả về của method.
+**Using an output DTO as the input payload.** Input metadata is inferred from the `@RequestBody` parameter, not by default from the method's return type.
 
-**Không khai báo media type đầu vào.** Nếu mapping không có `consumes` và affordance không đặt input media type, template có thể không có `contentType` như mong đợi.
+**Not declaring an input media type.** If the mapping lacks `consumes` and the affordance does not set an input media type, the template might not include `contentType` as expected.
 
-**Cho rằng template là validation phía server.** Metadata chỉ hướng dẫn client; Bean Validation và kiểm tra nghiệp vụ vẫn phải chạy ở endpoint.
+**Assuming templates are server-side validation.** Metadata only guides the client; Bean Validation and business checks must still run at the endpoint.
 
-**Giả định tên template luôn là default.** Tên phụ thuộc cách đặt tên affordance. Client và test cần đọc template được công bố.
+**Assuming the template name is always default.** The name depends on how the affordance is named. Clients and tests should read the published template.
 
-**Cho rằng affordance là cơ chế phân quyền.** Server phải kiểm tra quyền ở mỗi request, kể cả khi client có template từ response cũ.
+**Assuming affordances are an authorization mechanism.** The server must check permissions on every request, even when a client holds a template from an older response.
 
-**Không kiểm thử content negotiation.** Cần xác nhận `Content-Type` thực tế và cấu trúc `_templates` khi client yêu cầu HAL-FORMS.
+**Skipping content negotiation tests.** Verify the actual `Content-Type` and `_templates` structure when a client requests HAL-FORMS.
 
-## 16. Bài tập thực hành và tiêu chí hoàn thành
+## 16. Practice Exercise and Completion Criteria
 
-Hãy mở rộng API quản lý nhân viên để công bố affordance tạo mới:
+Extend the employee management API to publish a creation affordance:
 
-1. Tạo `EmployeeInput` riêng với các trường `name`, `email` và `department`.
-2. Khai báo `POST /employees` nhận `@Valid @RequestBody EmployeeInput` và `consumes = application/json`.
-3. Tạo self link cho collection nhân viên bằng `WebMvcLinkBuilder`.
-4. Gắn affordance của method POST vào link bằng `andAffordance(afford(methodOn(...)))`.
-5. Bật HAL-FORMS và gửi request với `Accept: application/prs.hal-forms+json`.
-6. Kiểm tra response có `_links`, `_embedded` và `_templates` theo cấu hình.
-7. Kiểm tra template mô tả đúng method, target, content type và property.
-8. Thêm validation metadata và options cho `department`.
-9. Thử gửi payload sai để xác nhận server vẫn thực thi validation.
-10. Thử người dùng không có quyền tạo nhân viên để xác nhận affordance không thay thế bảo mật endpoint.
+1. Create a separate `EmployeeInput` with `name`, `email`, and `department` fields.
+2. Declare `POST /employees` accepting `@Valid @RequestBody EmployeeInput` and `consumes = application/json`.
+3. Create the self link for the employee collection using `WebMvcLinkBuilder`.
+4. Attach the POST method's affordance to the link using `andAffordance(afford(methodOn(...)))`.
+5. Enable HAL-FORMS and send a request with `Accept: application/prs.hal-forms+json`.
+6. Verify that the response contains `_links`, `_embedded`, and `_templates` as configured.
+7. Verify that the template describes the correct method, target, content type, and properties.
+8. Add validation metadata and options for `department`.
+9. Try sending an invalid payload to confirm the server still enforces validation.
+10. Test with a user lacking permission to create employees to confirm that affordances do not replace endpoint security.
 
-Bạn đã hiểu HAL-FORMS khi có thể giải thích vì sao định dạng này mở rộng HAL, đọc được cấu trúc `_templates`, tạo affordance từ controller method, mô tả input payload cho client và kiểm thử content negotiation. HAL-FORMS giúp API công bố cách tương tác rõ ràng hơn, để client khám phá thao tác và tạo request dựa trên metadata do server cung cấp.
+You understand HAL-FORMS when you can explain why this format extends HAL, read the `_templates` structure, create affordances from controller methods, describe input payloads for clients, and test content negotiation. HAL-FORMS helps an API publish interaction details more clearly so clients can discover actions and construct requests based on server-provided metadata.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Spring HATEOAS Reference Documentation – HAL-FORMS](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#mediatypes.hal-forms)
 - [Spring HATEOAS Reference Documentation – Affordances](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#server.affordances)

@@ -1,50 +1,50 @@
-# Giới hạn lượt gọi của từng công cụ và toàn bộ một lượt hội thoại
+# Per-Tool Call Limits and Total Limits for a Conversation Turn
 
-Trong một vòng tool calling, mô hình có thể yêu cầu gọi cùng một công cụ nhiều lần, hoặc gọi nhiều công cụ khác nhau qua nhiều lượt trao đổi. Ví dụ, mô hình có thể phân trang kết quả tìm kiếm, tra cứu từng đơn hàng hoặc lặp lại một thao tác khi chưa đủ dữ liệu. Nếu không có giới hạn, một vòng lặp sai có thể tạo ra nhiều lời gọi dịch vụ, tăng độ trễ, chi phí và tải hệ thống.
+In a tool-calling loop, the model may request to call the same tool multiple times, or call several different tools across multiple exchanges. For example, the model might paginate through search results, look up individual orders, or retry an operation when data is still missing. Without limits, a faulty loop can trigger many service calls, increasing latency, cost, and system load.
 
-Spring AI cung cấp hai giới hạn độc lập trong `DefaultToolCallingManager`:
+Spring AI provides two independent limits in `DefaultToolCallingManager`:
 
-- **Giới hạn theo từng công cụ:** một tên công cụ được gọi tối đa bao nhiêu lần trong một lượt hội thoại.
-- **Giới hạn tổng:** tổng số lần gọi của tất cả công cụ trong cùng lượt hội thoại.
+- **Per-tool limit:** the maximum number of times a single tool name may be called in a conversation turn.
+- **Total limit:** the total number of calls across all tools combined within the same conversation turn.
 
-Trong Spring AI 2.1.0, mặc định là 40 lần cho mỗi công cụ và 150 lần tổng. Các giới hạn được tính theo lượt hiện tại, không phải toàn bộ lịch sử hội thoại. Bạn có thể điều chỉnh bằng Spring Boot properties hoặc builder của `ToolCallingManager`.
+In Spring AI 2.1.0, the defaults are 40 calls per tool and 150 calls in total. Limits are counted within the current turn, not across the entire conversation history. You can customize them via Spring Boot properties or the `ToolCallingManager` builder.
 
-## Phân biệt một tool call, một vòng model và một lượt hội thoại
+## Distinguishing a tool call, a model round, and a conversation turn
 
-Các khái niệm này dễ bị nhầm khi cấu hình giới hạn:
+These concepts are easily confused when configuring limits:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Tool call | Một yêu cầu gọi một công cụ cụ thể. | Gọi `searchOrders` một lần với một trang kết quả. |
-| Một vòng phản hồi của mô hình | Một lần mô hình trả về response; response có thể chứa không, một hoặc nhiều tool call. | Một response yêu cầu gọi `searchOrders` và `getCustomer`. |
-| Một lượt hội thoại (turn) | Chuỗi xử lý bắt đầu từ một `UserMessage`, có thể gồm nhiều response của mô hình và nhiều tool result, cho đến khi kết thúc lượt. | Người dùng yêu cầu tìm đơn; mô hình gọi tìm kiếm ba lần, tra cứu chi tiết hai lần rồi trả lời. |
-| Vòng lặp điều phối | Các lần gọi mô hình và công cụ lặp lại cho đến khi có câu trả lời cuối hoặc đạt điều kiện dừng. | Model → tool → model → tool → model. |
+| Tool call | A single request to invoke a specific tool. | Calling `searchOrders` once for one page of results. |
+| Model response round | One response returned by the model; the response may contain zero, one, or multiple tool calls. | One response requesting calls to `searchOrders` and `getCustomer`. |
+| Conversation turn | The processing sequence starting from a `UserMessage`, potentially spanning multiple model responses and tool results, until the turn ends. | The user asks to find an order; the model calls search three times, detail lookup twice, then answers. |
+| Orchestration loop | Repeated calls between the model and tools until a final answer or stop condition is reached. | Model → tool → model → tool → model. |
 
-Một response của mô hình có thể chứa nhiều tool call. Một lượt hội thoại có thể chứa nhiều response như vậy. Giới hạn theo tool và giới hạn tổng của Spring AI đếm số tool call trong cả lượt, không chỉ đếm số lần gọi mô hình.
+A single model response can contain multiple tool calls. A conversation turn can contain multiple such responses. Spring AI's per-tool and total limits count tool calls across the whole turn, not just the number of model calls.
 
-## Hai giới hạn mặc định của Spring AI
+## Spring AI's two default limits
 
-`DefaultToolCallingManager` áp dụng các giá trị mặc định sau ngay cả khi bạn không cấu hình builder:
+`DefaultToolCallingManager` applies the following defaults even if you do not configure the builder:
 
-| Giới hạn | Giá trị mặc định trong Spring AI 2.1.0 | Phạm vi |
+| Limit | Default in Spring AI 2.1.0 | Scope |
 |---|---:|---|
-| `maxCallsPerTool` | 40 | Tối đa 40 lần cho mỗi tên công cụ trong một lượt. |
-| `maxTotalToolCalls` | 150 | Tối đa 150 lần cộng tất cả công cụ trong một lượt. |
-| `onLimitExceeded` | `THROW` | Ném lỗi khi chạm giới hạn. |
+| `maxCallsPerTool` | 40 | At most 40 calls per tool name in a turn. |
+| `maxTotalToolCalls` | 150 | At most 150 calls across all tools combined in a turn. |
+| `onLimitExceeded` | `THROW` | Throws an exception when a limit is hit. |
 
-Ví dụ, trong một lượt:
+For example, in a single turn:
 
-- `searchOrders` được gọi 8 lần.
-- `getOrderDetails` được gọi 4 lần.
-- `getShipmentTracking` được gọi 3 lần.
+- `searchOrders` is called 8 times.
+- `getOrderDetails` is called 4 times.
+- `getShipmentTracking` is called 3 times.
 
-Khi đó `searchOrders` dùng 8/40 lượt gọi của chính nó; tổng cộng cả ba công cụ dùng 15/150 lượt gọi. Chạm giới hạn riêng của một công cụ sẽ dừng công cụ đó ngay cả khi tổng vẫn còn nhiều. Chạm giới hạn tổng sẽ dừng thêm các công cụ khác dù từng công cụ chưa chạm giới hạn riêng.
+Here, `searchOrders` uses 8/40 of its own calls; together all three tools use 15/150 of the total calls. Hitting an individual tool's limit stops that tool even if plenty of total budget remains. Hitting the total limit stops other tools as well even if no individual tool has hit its own limit.
 
-Giới hạn theo từng công cụ giúp phát hiện một tool bị gọi lặp bất thường. Giới hạn tổng ngăn mô hình chia vòng lặp thành nhiều tên công cụ để né giới hạn riêng.
+The per-tool limit helps detect a single tool being called repeatedly in an abnormal loop. The total limit prevents the model from splitting a loop across multiple tool names to bypass individual limits.
 
-## Cấu hình bằng Spring Boot properties
+## Configuring with Spring Boot properties
 
-Với ứng dụng Spring Boot dùng auto-configuration của Spring AI, có thể đặt giới hạn trong `application.yml`:
+For a Spring Boot application using Spring AI auto-configuration, you can set limits in `application.yml`:
 
 ```yaml
 spring:
@@ -61,16 +61,16 @@ spring:
         on-limit-exceeded: THROW
 ```
 
-Trong ví dụ:
+In this example:
 
-- Mỗi công cụ mặc định được gọi tối đa 8 lần trong một lượt.
-- `searchOrders` có giới hạn riêng 3 lần.
-- `getOrderDetails` có giới hạn riêng 5 lần.
-- `emitProgress` được miễn giới hạn theo từng công cụ.
-- Tổng số lần gọi của tất cả công cụ vẫn không vượt quá 12.
-- Khi vượt giới hạn, manager dùng hành vi `THROW`.
+- Each tool may be called at most 8 times in a turn by default.
+- `searchOrders` has its own limit of 3 calls.
+- `getOrderDetails` has its own limit of 5 calls.
+- `emitProgress` is exempt from the per-tool limit.
+- The total number of calls across all tools still cannot exceed 12.
+- When a limit is exceeded, the manager uses `THROW` behavior.
 
-Có thể cấu hình tương đương trong `application.properties`:
+You can configure the equivalent in `application.properties`:
 
 ```properties
 spring.ai.tools.limits.max-calls-per-tool-default=8
@@ -81,21 +81,21 @@ spring.ai.tools.limits.max-total-tool-calls=12
 spring.ai.tools.limits.on-limit-exceeded=THROW
 ```
 
-Các property chính:
+Key properties:
 
-| Property | Ý nghĩa | Mặc định |
+| Property | Meaning | Default |
 |---|---|---:|
-| `spring.ai.tools.limits.max-calls-per-tool-default` | Giới hạn chung cho mỗi tool trong một lượt. | `40` |
-| `spring.ai.tools.limits.max-calls-per-tool.<name>` | Ghi đè giới hạn cho một tên tool cụ thể. | Không có override |
-| `spring.ai.tools.limits.excluded-tools` | Danh sách tên tool được miễn giới hạn riêng. | Rỗng |
-| `spring.ai.tools.limits.max-total-tool-calls` | Giới hạn tổng số tool call trong một lượt. | `150` |
-| `spring.ai.tools.limits.on-limit-exceeded` | Cách xử lý khi vượt giới hạn: `THROW` hoặc `RETURN_ERROR_RESPONSE`. | `THROW` |
+| `spring.ai.tools.limits.max-calls-per-tool-default` | Default limit for each tool in a turn. | `40` |
+| `spring.ai.tools.limits.max-calls-per-tool.<name>` | Overrides the limit for a specific tool name. | No override |
+| `spring.ai.tools.limits.excluded-tools` | List of tool names exempt from the per-tool limit. | Empty |
+| `spring.ai.tools.limits.max-total-tool-calls` | Total tool-call limit in a turn. | `150` |
+| `spring.ai.tools.limits.on-limit-exceeded` | Behavior when a limit is exceeded: `THROW` or `RETURN_ERROR_RESPONSE`. | `THROW` |
 
-Giá trị `-1` trong property giới hạn sẽ tắt giới hạn tương ứng. Hãy tránh tắt giới hạn tổng chỉ vì một công cụ cần nhiều lượt gọi; nên đặt override riêng cho công cụ đó và vẫn giữ giới hạn tổng.
+A value of `-1` in a limit property disables the corresponding limit. Avoid disabling the total limit just because one tool needs many calls; instead, configure a dedicated override for that tool while keeping the total limit enabled.
 
-## Ghi đè giới hạn bằng ToolCallingManager.Builder
+## Overriding limits with ToolCallingManager.Builder
 
-Nếu ứng dụng tự tạo `ToolCallingManager`, có thể cấu hình giới hạn trực tiếp bằng builder:
+If the application constructs `ToolCallingManager` manually, you can configure limits directly via the builder:
 
 ```java
 ToolCallingManager toolCallingManager = ToolCallingManager.builder()
@@ -108,97 +108,97 @@ ToolCallingManager toolCallingManager = ToolCallingManager.builder()
         .build();
 ```
 
-Các phương thức quan trọng:
+Key methods:
 
-| Builder method | Tác dụng |
+| Builder method | Effect |
 |---|---|
-| `maxCallsPerTool(int)` | Đặt giới hạn mặc định cho từng công cụ. |
-| `maxCallsPerTool(String, int)` | Đặt giới hạn riêng cho một tên công cụ, ghi đè mức mặc định. |
-| `excludeToolFromLimit(String)` | Miễn giới hạn theo tool cho tên được chỉ định. Công cụ vẫn tính vào giới hạn tổng. |
-| `maxTotalToolCalls(int)` | Đặt giới hạn tổng cho mọi công cụ trong một lượt. |
-| `onLimitExceeded(ToolCallLimitBehavior)` | Chọn `THROW` hoặc `RETURN_ERROR_RESPONSE`. |
-| `unlimitedCallsPerTool()` | Tắt giới hạn mặc định theo từng công cụ. |
-| `unlimitedTotalToolCalls()` | Tắt giới hạn tổng. |
+| `maxCallsPerTool(int)` | Sets the default limit per tool. |
+| `maxCallsPerTool(String, int)` | Sets a custom limit for a specific tool name, overriding the default. |
+| `excludeToolFromLimit(String)` | Exempts the specified tool name from the per-tool limit. The tool still counts toward the total limit. |
+| `maxTotalToolCalls(int)` | Sets the total limit across all tools in a turn. |
+| `onLimitExceeded(ToolCallLimitBehavior)` | Chooses `THROW` or `RETURN_ERROR_RESPONSE`. |
+| `unlimitedCallsPerTool()` | Disables the default per-tool limit. |
+| `unlimitedTotalToolCalls()` | Disables the total limit. |
 
-`maxCallsPerTool("searchOrders", 3)` chỉ tác động đến công cụ có tên chính xác là `searchOrders`. Tên phải khớp với `ToolDefinition.name()` mà mô hình nhìn thấy; đổi tên tool cần rà lại cấu hình giới hạn.
+`maxCallsPerTool("searchOrders", 3)` affects only the tool named `searchOrders`. The name must match `ToolDefinition.name()` as seen by the model; when renaming a tool, review the limit configuration.
 
-Khi dùng builder thủ công, hãy cấu hình rõ các giới hạn mong muốn. Đừng mặc định rằng một manager được tạo bằng code sẽ nhận mọi property của Spring Boot giống bean auto-configured. Nếu muốn dùng cấu hình Boot, ưu tiên manager được auto-configure hoặc bind properties vào cấu hình builder của ứng dụng.
+When using the builder manually, explicitly configure all desired limits. Do not assume a manager created in code automatically inherits every Spring Boot property like the auto-configured bean. If you want to use Boot configuration, prefer the auto-configured manager or bind properties into your application's builder configuration.
 
-## Miễn giới hạn riêng không có nghĩa là không giới hạn
+## Exempting a per-tool limit does not mean unlimited
 
-`excludeToolFromLimit("emitProgress")` chỉ miễn giới hạn số lần gọi riêng của `emitProgress`. Mọi lần gọi công cụ này vẫn được cộng vào `maxTotalToolCalls`.
+`excludeToolFromLimit("emitProgress")` only exempts `emitProgress` from its individual call count limit. Every call to this tool is still added to `maxTotalToolCalls`.
 
-Ví dụ, tổng giới hạn là 12 và `emitProgress` được miễn giới hạn riêng. Nếu mô hình gọi `emitProgress` 10 lần, sau đó gọi `searchOrders` 3 lần, tổng là 13. Lần gọi vượt giới hạn tổng vẫn bị chặn.
+For example, suppose the total limit is 12 and `emitProgress` is excluded from the per-tool limit. If the model calls `emitProgress` 10 times and then calls `searchOrders` 3 times, the total is 13. The call that exceeds the total limit is still blocked.
 
-Chỉ miễn giới hạn riêng cho công cụ có đặc tính an toàn và chi phí thấp, ví dụ một callback phát tiến độ nội bộ không gọi dịch vụ tốn kém. Không miễn giới hạn cho công cụ ghi dữ liệu, gọi API tính phí hoặc truy vấn có thể trả khối lượng lớn chỉ để tránh lỗi giới hạn.
+Only exempt a tool from its per-tool limit if it is safe and low-cost, such as an internal progress-reporting callback that does not invoke expensive services. Do not exempt tools that write data, call billed APIs, or run queries capable of returning large volumes of data just to avoid limit errors.
 
-Hai builder `unlimitedCallsPerTool()` và `unlimitedTotalToolCalls()` tắt hai lớp bảo vệ tương ứng. Chỉ dùng khi ứng dụng có quota, timeout, rate limit và điều kiện dừng khác đủ mạnh; không dùng để xử lý một vòng lặp bất thường mà chưa tìm nguyên nhân.
+The two builder methods `unlimitedCallsPerTool()` and `unlimitedTotalToolCalls()` disable their respective protection layers. Only use them when the application has strong quotas, timeouts, rate limits, and other stop conditions; do not use them to work around an abnormal loop without investigating the root cause.
 
-## Cách đếm: giới hạn được tính trong lượt hiện tại
+## Counting method: limits are calculated within the current turn
 
-Spring AI không đếm toàn bộ lịch sử hội thoại mãi mãi. Manager xác định `UserMessage` cuối cùng trong prompt và chỉ đếm các `ToolResponseMessage` từ vị trí đó trở đi.
+Spring AI does not count the entire conversation history forever. The manager locates the latest `UserMessage` in the prompt and counts only `ToolResponseMessage` instances from that point onward.
 
-Ví dụ lịch sử:
+Example history:
 
 ```text
-UserMessage: Hãy tìm đơn hàng của tôi.
-AssistantMessage: yêu cầu gọi searchOrders
-ToolResponseMessage: kết quả trang 1
-AssistantMessage: yêu cầu gọi searchOrders
-ToolResponseMessage: kết quả trang 2
-AssistantMessage: câu trả lời cuối
-UserMessage: Bây giờ hãy tra cứu trạng thái giao hàng.
-AssistantMessage: yêu cầu gọi getShipmentTracking
-ToolResponseMessage: trạng thái vận chuyển
+UserMessage: Please find my order.
+AssistantMessage: request to call searchOrders
+ToolResponseMessage: page 1 results
+AssistantMessage: request to call searchOrders
+ToolResponseMessage: page 2 results
+AssistantMessage: final answer
+UserMessage: Now check the delivery status.
+AssistantMessage: request to call getShipmentTracking
+ToolResponseMessage: shipping status
 ```
 
-Ở lượt thứ hai, bộ đếm bắt đầu từ `UserMessage` cuối cùng. Hai kết quả `searchOrders` của lượt trước không làm tăng bộ đếm của lượt mới.
+In the second turn, the counter starts from the latest `UserMessage`. The two `searchOrders` results from the previous turn do not increase the counter of the new turn.
 
-Điều này cũng có ý nghĩa khi dùng `ChatMemory`: lịch sử cũ được nạp lại trước lượt hiện tại không làm tăng giới hạn, miễn là nó nằm trước `UserMessage` cuối cùng. Nếu advisor cắt bớt lịch sử nội bộ của vòng tool, manager vẫn dùng lịch sử đầy đủ của lượt hiện tại để đếm.
+This also matters when using `ChatMemory`: older history reloaded before the current turn does not count toward the limit, as long as it precedes the latest `UserMessage`. If an advisor trims internal history within the tool loop, the manager still uses the full history of the current turn for counting.
 
-### Manager không giữ bộ đếm mutable dùng chung
+### The manager does not hold a shared mutable counter
 
-`DefaultToolCallingManager` tính lại số lượng từ `prompt.getInstructions()` mỗi khi thực thi. Nó không lưu một bộ đếm toàn cục trên instance manager. Vì vậy, một manager có thể được chia sẻ giữa nhiều request đồng thời mà không làm bộ đếm của người dùng này cộng sang người dùng khác.
+`DefaultToolCallingManager` recalculates counts from `prompt.getInstructions()` on every execution. It does not store a global counter on the manager instance. Therefore, a single manager can be shared across concurrent requests without one user's counts bleeding into another user's counts.
 
-Điều này không có nghĩa toàn bộ callback đều tự động thread-safe. Các callback, service, client hoặc context mutable do ứng dụng tạo vẫn phải được thiết kế an toàn khi gọi đồng thời.
+This does not mean all callbacks are automatically thread-safe. Callbacks, services, clients, or mutable contexts created by the application must still be designed safely for concurrent calls.
 
-## Khi chạm giới hạn: THROW và RETURN_ERROR_RESPONSE
+## When a limit is reached: THROW and RETURN_ERROR_RESPONSE
 
-Spring AI hỗ trợ hai cách phản ứng:
+Spring AI supports two responses:
 
-| Hành vi | Kết quả | Khi phù hợp |
+| Behavior | Outcome | When appropriate |
 |---|---|---|
-| `THROW` | `DefaultToolCallingManager` ném `ToolCallLimitExceededException`. | Muốn dừng lượt và để ứng dụng xử lý lỗi ở lớp gọi. |
-| `RETURN_ERROR_RESPONSE` | Manager bỏ qua tool call vượt giới hạn và tạo `ToolResponse` báo lỗi để gửi lại mô hình. | Muốn mô hình biết đã chạm giới hạn và tiếp tục trả lời bằng dữ liệu đã có. |
+| `THROW` | `DefaultToolCallingManager` throws `ToolCallLimitExceededException`. | When you want to stop the turn and let the calling layer handle the error. |
+| `RETURN_ERROR_RESPONSE` | The manager skips the limit-exceeding tool call and creates an error `ToolResponse` to send back to the model. | When you want the model to know the limit was hit and continue answering with the data already gathered. |
 
 ### THROW
 
-`ToolCallLimitExceededException` mang thông tin về tên công cụ bị giới hạn (giá trị `null` nếu vượt giới hạn tổng), mức giới hạn và `ToolExecutionResult` một phần đã hoàn thành trong batch hiện tại.
+`ToolCallLimitExceededException` carries the limited tool name (`null` if the total limit was exceeded), the limit threshold, and the partial `ToolExecutionResult` already completed in the current batch.
 
-Khi chạy qua `ToolCallingAdvisor`, advisor bắt ngoại lệ và trả giới hạn như response cuối. Response có một `Generation` với finish reason riêng của `ToolCallLimitExceededException`; các tool call đã chạy thành công trước khi chạm giới hạn được giữ trong metadata partial responses.
+When running through `ToolCallingAdvisor`, the advisor catches the exception and returns the limit breach as the final response. The response contains a `Generation` with a dedicated finish reason for `ToolCallLimitExceededException`; tool calls that ran successfully before hitting the limit are preserved in the partial responses metadata.
 
-Khi gọi `ToolCallingManager.executeToolCalls(...)` trực tiếp, ngoại lệ có thể đi lên caller. Ứng dụng cần bắt và chuyển thành lỗi API hoặc trạng thái workflow phù hợp.
+When calling `ToolCallingManager.executeToolCalls(...)` directly, the exception can propagate to the caller. The application must catch it and translate it into an appropriate API error or workflow state.
 
-Lưu ý: các tool call đã hoàn thành trước khi giới hạn bị chạm không tự động rollback. Nếu một batch có nhiều thao tác ghi, một phần có thể đã xảy ra trước khi phần còn lại bị chặn. Không coi giới hạn tool call là transaction bao trùm cả batch.
+Note: tool calls that already completed before the limit was reached are not automatically rolled back. If a batch contains multiple write operations, some may have already occurred before the rest are blocked. Do not treat tool-call limits as a transaction wrapping the entire batch.
 
 ### RETURN_ERROR_RESPONSE
 
-Khi chọn `RETURN_ERROR_RESPONSE`, manager không thực thi call vượt giới hạn. Nó tạo một tool response lỗi để mô hình biết rằng không thể gọi thêm công cụ theo policy hiện tại. Mô hình có thể tiếp tục hội thoại và đưa ra câu trả lời dựa trên kết quả đã có.
+When `RETURN_ERROR_RESPONSE` is selected, the manager does not execute the limit-exceeding call. It creates an error tool response so the model knows no additional calls can be made under the current policy. The model can continue the conversation and produce an answer based on the results already obtained.
 
-Đây thường là lựa chọn phù hợp khi ứng dụng gọi `ToolCallingManager.executeToolCalls(...)` trực tiếp và muốn giữ quyền điều phối. Hãy bảo đảm thông báo lỗi gửi mô hình không chứa thông tin nội bộ hoặc cấu hình giới hạn nhạy cảm.
+This is often the right choice when the application calls `ToolCallingManager.executeToolCalls(...)` directly and wants to retain orchestration control. Make sure the error message sent to the model does not expose internal details or sensitive limit configurations.
 
-## Cấu hình mẫu cho một ứng dụng hỗ trợ đơn hàng
+## Sample configuration for an order-support application
 
-Giả sử ứng dụng có các công cụ:
+Suppose the application has these tools:
 
-| Công cụ | Đặc điểm | Giới hạn gợi ý trong ví dụ |
+| Tool | Characteristics | Suggested limit in example |
 |---|---|---:|
-| `searchOrders` | Truy vấn phân trang, có thể cần vài lần gọi. | 4 lần |
-| `getOrderDetails` | Đọc chi tiết một đơn cụ thể. | 5 lần |
-| `getShipmentTracking` | Tra cứu trạng thái vận chuyển. | 3 lần |
-| `emitProgress` | Phát tiến độ nội bộ, không gọi dịch vụ nghiệp vụ nặng. | Miễn giới hạn riêng |
+| `searchOrders` | Paginated query, may need several calls. | 4 calls |
+| `getOrderDetails` | Reads details of a specific order. | 5 calls |
+| `getShipmentTracking` | Looks up shipping status. | 3 calls |
+| `emitProgress` | Emits internal progress, does not call heavy business services. | Exempt from per-tool limit |
 
-Cấu hình:
+Configuration:
 
 ```yaml
 spring:
@@ -216,100 +216,100 @@ spring:
         on-limit-exceeded: RETURN_ERROR_RESPONSE
 ```
 
-Trong cấu hình này, `emitProgress` vẫn tiêu thụ một lượt trong tổng 10 lần. Nếu mô hình gọi `searchOrders` 4 lần, `getOrderDetails` 5 lần và `getShipmentTracking` 1 lần, tổng đã là 10. Một tool call tiếp theo bị chặn dù `getShipmentTracking` chưa chạm giới hạn riêng.
+In this configuration, `emitProgress` still consumes one slot out of the total of 10 calls. If the model calls `searchOrders` 4 times, `getOrderDetails` 5 times, and `getShipmentTracking` 1 time, the total is already 10. A subsequent tool call is blocked even though `getShipmentTracking` has not reached its individual limit.
 
-Giới hạn là ví dụ để minh họa. Hãy chọn số phù hợp với kích thước dữ liệu, số trang tối đa, SLA, chi phí và đặc tính của dịch vụ phía sau.
+These limits are illustrative examples. Choose numbers appropriate to your data size, maximum page count, SLA, cost, and downstream service characteristics.
 
-## Giới hạn tool call không thay thế các ngân sách khác
+## Tool-call limits do not replace other budgets
 
-Hai giới hạn của `DefaultToolCallingManager` chỉ đếm số tool call trong một lượt. Chúng không giới hạn đầy đủ tài nguyên của một yêu cầu.
+The two limits of `DefaultToolCallingManager` only count the number of tool calls in a turn. They do not fully bound all resources consumed by a request.
 
-| Loại giới hạn | Câu hỏi | Nơi nên kiểm soát |
+| Limit type | Question | Where to enforce |
 |---|---|---|
-| Per-tool call limit | Một công cụ được gọi bao nhiêu lần trong một lượt? | `maxCallsPerTool`. |
-| Total tool call limit | Tổng số lần gọi tất cả công cụ trong một lượt? | `maxTotalToolCalls`. |
-| Model iteration limit | Mô hình được phép phản hồi/lặp tối đa bao nhiêu vòng? | Vòng điều phối hoặc advisor policy của ứng dụng. |
-| Timeout | Một tool call hoặc toàn request được chạy tối đa bao lâu? | HTTP client, service timeout và deadline của request. |
-| Rate limit | Một user/tenant được gửi bao nhiêu request trong một khoảng thời gian? | API gateway, bucket/token bucket hoặc quota service. |
-| Concurrency limit | Bao nhiêu tool call được chạy đồng thời? | Executor, semaphore, bulkhead hoặc giới hạn pool. |
-| Token/cost budget | Một lượt hội thoại được tiêu thụ bao nhiêu token hoặc chi phí? | Theo dõi usage qua các vòng model và áp ngân sách ở tầng ứng dụng. |
-| Data/page limit | Một tool được phép trả bao nhiêu bản ghi hoặc byte? | Schema, validation và service nghiệp vụ. |
+| Per-tool call limit | How many times can one tool be called in a turn? | `maxCallsPerTool`. |
+| Total tool call limit | How many total calls across all tools in a turn? | `maxTotalToolCalls`. |
+| Model iteration limit | How many response/iteration rounds is the model allowed? | Application's orchestration loop or advisor policy. |
+| Timeout | How long can a single tool call or the entire request run? | HTTP client, service timeout, and request deadline. |
+| Rate limit | How many requests can a user/tenant send in a time window? | API gateway, token bucket, or quota service. |
+| Concurrency limit | How many tool calls can run concurrently? | Executor, semaphore, bulkhead, or pool limit. |
+| Token/cost budget | How many tokens or how much cost can a conversation turn consume? | Tracking usage across model rounds and enforcing a budget at the application layer. |
+| Data/page limit | How many records or bytes is a tool allowed to return? | Schema, validation, and business service. |
 
-Ví dụ, một lượt có thể chỉ gọi `searchOrders` một lần nhưng truy vấn trả về một triệu bản ghi. Per-tool limit không ngăn được payload quá lớn. Cần giới hạn page size và kích thước kết quả ở service.
+For example, a turn might call `searchOrders` only once, yet the query returns a million records. A per-tool limit cannot prevent an oversized payload. You need to limit page size and result size in the service.
 
-Tương tự, một công cụ gọi API ngoài có thể treo 60 giây. Giới hạn số lần gọi không thay thế timeout. Một user cũng có thể gửi hàng nghìn lượt riêng biệt; giới hạn theo turn không thay thế rate limit hoặc quota theo ngày.
+Similarly, a tool calling an external API can hang for 60 seconds. Limiting the number of calls does not replace a timeout. A user can also send thousands of separate turns; per-turn limits do not replace rate limits or daily quotas.
 
-## Phối hợp giới hạn với retry và thao tác ghi
+## Coordinating limits with retries and write operations
 
-Một số công cụ có lý do hợp lệ để được gọi nhiều lần, như phân trang, tìm kiếm theo nhiều bộ lọc hoặc tra cứu nhiều tài nguyên. Hãy thiết kế giới hạn dựa trên hành vi nghiệp vụ:
+Some tools have legitimate reasons to be called multiple times, such as pagination, searching across multiple filters, or looking up multiple resources. Design limits around business behavior:
 
-- Đặt giới hạn riêng cho công cụ có số lần gọi dự kiến cao.
-- Đặt giới hạn tổng để ngăn mô hình phân tán lời gọi qua nhiều công cụ.
-- Giới hạn `pageSize`, độ sâu phân trang và số phần tử trong arguments.
-- Dùng cursor hoặc continuation token do ứng dụng cấp thay vì để mô hình tự tạo offset không giới hạn.
-- Dùng idempotency key cho thao tác ghi để retry không tạo giao dịch trùng.
-- Chỉ retry lỗi tạm thời và đặt retry budget nằm trong timeout tổng.
-- Không tự động tăng giới hạn khi thấy lỗi; trước hết xác định mô hình đang lặp do thiếu dữ liệu, mô tả tool mơ hồ hay service trả kết quả không hữu ích.
+- Set specific limits for tools expected to have higher call counts.
+- Set a total limit to prevent the model from spreading calls across many tools.
+- Limit `pageSize`, pagination depth, and the number of items in arguments.
+- Use application-issued cursors or continuation tokens instead of letting the model supply unbounded offsets.
+- Use idempotency keys for write operations so retries do not create duplicate transactions.
+- Retry only transient errors and keep the retry budget within the overall timeout.
+- Do not blindly raise limits when errors occur; first determine whether the model is looping due to missing data, ambiguous tool descriptions, or unhelpful service responses.
 
-Với thao tác ghi, số lần gọi nhỏ vẫn có thể gây hậu quả lớn. Authorization, xác nhận của người dùng, trạng thái nghiệp vụ và audit log vẫn phải được thực hiện ở service.
+For write operations, even a small number of calls can have major consequences. Authorization, user confirmation, business state checks, and audit logging must still be enforced in the service.
 
-## Kiểm thử giới hạn thực thi
+## Testing execution limits
 
-Hãy kiểm thử cả đường tự động qua `ToolCallingAdvisor` và đường gọi `ToolCallingManager` trực tiếp nếu ứng dụng dùng cả hai.
+Test both the automatic path through `ToolCallingAdvisor` and the direct `ToolCallingManager` path if your application uses both.
 
-| Tình huống | Kết quả cần xác minh |
+| Scenario | What to verify |
 |---|---|
-| Một tool được gọi dưới giới hạn | Callback chạy và kết quả được thêm vào conversation history. |
-| Một tool chạm giới hạn riêng | Lần gọi tiếp theo của tool đó bị xử lý theo `onLimitExceeded`. |
-| Nhiều tool cùng được gọi | Tổng số lần gọi được cộng trên toàn bộ tên tool. |
-| Một tool có override riêng | Override thắng giới hạn mặc định. |
-| Một tool nằm trong `excluded-tools` | Không bị giới hạn riêng nhưng vẫn tính vào giới hạn tổng. |
-| Tổng số call vượt giới hạn | Không có call vượt mức nào được thực thi. |
-| `THROW` qua advisor | Response cuối biểu diễn limit breach và giữ metadata partial responses. |
-| `THROW` qua manager trực tiếp | Caller nhận `ToolCallLimitExceededException` và xử lý phù hợp. |
-| `RETURN_ERROR_RESPONSE` | Tool response lỗi được tạo và mô hình có thể tiếp tục với thông tin giới hạn. |
-| Lịch sử có tool response từ turn cũ | Không làm tăng bộ đếm của turn hiện tại. |
-| Memory advisor nạp lại lịch sử | Chỉ tool response sau `UserMessage` cuối cùng được tính. |
-| Hai request đồng thời | Bộ đếm của các lượt độc lập không ảnh hưởng lẫn nhau. |
-| Một batch có call thành công trước khi chạm limit | Partial result được giữ; không giả định các thao tác đã chạy được rollback. |
-| Vượt timeout hoặc quota user | Lớp timeout/quota tương ứng hoạt động độc lập với tool call limit. |
+| Tool called below limit | Callback runs and result is added to conversation history. |
+| Tool hits per-tool limit | Next call to that tool is handled according to `onLimitExceeded`. |
+| Multiple tools called together | Total call count is summed across all tool names. |
+| Tool has a specific override | Override takes precedence over the default limit. |
+| Tool is in `excluded-tools` | Exempt from per-tool limit but still counted toward total limit. |
+| Total calls exceed limit | No call beyond the limit is executed. |
+| `THROW` via advisor | Final response represents the limit breach and preserves partial responses metadata. |
+| `THROW` via manager directly | Caller receives `ToolCallLimitExceededException` and handles it appropriately. |
+| `RETURN_ERROR_RESPONSE` | Error tool response is generated and the model can continue with the limit info. |
+| History contains tool responses from old turns | Does not increment the current turn's counter. |
+| Memory advisor reloads history | Only tool responses after the latest `UserMessage` are counted. |
+| Two concurrent requests | Independent turn counters do not affect one another. |
+| Batch has successful calls before hitting limit | Partial result is retained; do not assume executed operations were rolled back. |
+| Exceeding timeout or user quota | Corresponding timeout/quota layer operates independently of tool-call limits. |
 
-Có thể dùng callback giả có bộ đếm để xác minh số lần thực thi. Dùng model giả lập để tạo chuỗi tool call xác định, tránh phụ thuộc việc model thật có lặp đúng số lần trong mỗi lần chạy hay không.
+You can use mock callbacks with counters to verify execution counts. Use a mock model to produce deterministic tool-call sequences, avoiding dependence on whether a real model repeats the exact same number of calls on every run.
 
-## Bài tập thực hành
+## Hands-on exercise
 
-Tạo một vòng tool calling cho hệ thống đơn hàng:
+Build a tool-calling loop for an order system:
 
-1. Đăng ký `searchOrders`, `getOrderDetails` và `getShipmentTracking`.
-2. Cấu hình giới hạn mặc định 5, riêng `searchOrders` là 3 và tổng là 8.
-3. Gọi `searchOrders` nhiều lần trong một lượt để kiểm tra giới hạn riêng.
-4. Gọi xen kẽ ba công cụ để kiểm tra giới hạn tổng.
-5. Miễn giới hạn riêng cho `emitProgress`, sau đó chứng minh nó vẫn tính vào tổng.
-6. Chạy lại với `THROW`, kiểm tra `ToolCallLimitExceededException` và partial result.
-7. Chạy với `RETURN_ERROR_RESPONSE`, xác nhận mô hình nhận thông báo giới hạn và có thể kết thúc câu trả lời.
-8. Tạo một lượt `UserMessage` mới và chứng minh bộ đếm được đặt lại theo turn.
-9. Bổ sung timeout, page-size limit và rate limit theo tenant để thấy sự khác biệt giữa các lớp bảo vệ.
+1. Register `searchOrders`, `getOrderDetails`, and `getShipmentTracking`.
+2. Configure a default limit of 5, a specific limit of 3 for `searchOrders`, and a total limit of 8.
+3. Call `searchOrders` multiple times in a single turn to test the per-tool limit.
+4. Interleave calls across the three tools to test the total limit.
+5. Exempt `emitProgress` from the per-tool limit, then prove it still counts toward the total.
+6. Re-run with `THROW`, inspecting `ToolCallLimitExceededException` and the partial result.
+7. Run with `RETURN_ERROR_RESPONSE`, confirming the model receives the limit message and can finish answering.
+8. Start a new `UserMessage` turn and prove the counters reset per turn.
+9. Add timeouts, page-size limits, and per-tenant rate limits to observe the differences between protection layers.
 
-Bạn hoàn thành khi có thể giải thích tại sao một tool call bị chặn, giới hạn nào đã chạm, các thao tác nào đã hoàn tất trước đó và cách ứng dụng xử lý phần kết quả còn lại.
+You are done when you can explain why a tool call was blocked, which limit was hit, which operations completed beforehand, and how the application handles the remaining result.
 
-## Danh sách kiểm tra trước khi triển khai
+## Pre-deployment checklist
 
-- [ ] Có giới hạn mặc định cho mỗi tool.
-- [ ] Có giới hạn tổng cho toàn bộ tool call trong một lượt.
-- [ ] Tool cần nhiều lần gọi có override riêng dựa trên nhu cầu nghiệp vụ.
-- [ ] Tool được miễn giới hạn riêng vẫn bị tính vào giới hạn tổng.
-- [ ] Không tắt cả hai giới hạn nếu chưa có cơ chế bảo vệ thay thế.
-- [ ] `onLimitExceeded` được chọn rõ giữa `THROW` và `RETURN_ERROR_RESPONSE`.
-- [ ] Caller xử lý `ToolCallLimitExceededException` và partial result đúng cách.
-- [ ] Hiểu bộ đếm chỉ tính `ToolResponseMessage` từ `UserMessage` cuối cùng của turn hiện tại.
-- [ ] Không nhầm tool call limit với model iteration, timeout, rate limit, concurrency hoặc token/cost budget.
-- [ ] Service giới hạn page size, kích thước payload và số lượng kết quả.
-- [ ] Tool ghi dữ liệu có authorization, confirmation và idempotency khi cần.
-- [ ] Có kiểm thử giới hạn riêng, giới hạn tổng, excluded tool, hai hành vi khi vượt limit và request đồng thời.
+- [ ] A default per-tool limit is configured.
+- [ ] A total tool-call limit per turn is configured.
+- [ ] Tools needing multiple calls have explicit overrides based on business needs.
+- [ ] Tools exempt from per-tool limits still count toward the total limit.
+- [ ] Both limits are not disabled unless alternative protections are in place.
+- [ ] `onLimitExceeded` is explicitly chosen between `THROW` and `RETURN_ERROR_RESPONSE`.
+- [ ] Callers properly handle `ToolCallLimitExceededException` and partial results.
+- [ ] Team understands the counter only counts `ToolResponseMessage` instances from the latest `UserMessage` of the current turn.
+- [ ] Tool-call limits are not confused with model iterations, timeouts, rate limits, concurrency, or token/cost budgets.
+- [ ] Services limit page size, payload size, and result counts.
+- [ ] Write tools enforce authorization, confirmation, and idempotency where needed.
+- [ ] Tests cover per-tool limits, total limits, excluded tools, both limit-exceeded behaviors, and concurrent requests.
 
-Giới hạn theo từng công cụ ngăn một callback bị gọi lặp quá nhiều; giới hạn tổng ngăn mô hình chia số lần gọi qua nhiều công cụ. Hãy kết hợp hai giới hạn này với giới hạn vòng lặp, timeout, quota và validation nghiệp vụ để một lượt hội thoại luôn nằm trong ngân sách mà ứng dụng có thể kiểm soát.
+Per-tool limits prevent a single callback from being called too many times repeatedly; total limits prevent the model from spreading calls across multiple tools. Combine these two limits with loop budgets, timeouts, quotas, and business validation so every conversation turn stays within a budget the application can control.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI 2.1.0 – Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html)
 - [Spring AI 2.1.0 – DefaultToolCallingManager API](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/model/tool/DefaultToolCallingManager.html)

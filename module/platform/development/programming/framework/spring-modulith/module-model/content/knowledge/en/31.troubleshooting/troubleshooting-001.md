@@ -1,22 +1,22 @@
-# Không phát hiện được module mong đợi
+# Failing to Detect Expected Modules
 
-Khi một application module không xuất hiện trong module model, hãy kiểm tra điểm bắt đầu quét package, cấu trúc package và detection strategy trước. Theo mặc định, Spring Modulith lấy package chứa lớp Spring Boot application làm root và tìm module trong các package con trực tiếp của root đó. Một module nằm ngoài root, nằm sâu hơn một cấp hoặc không khớp strategy đang cấu hình có thể không được nhận diện.
+When an application module does not appear in the module model, check the package scan starting point, package structure, and detection strategy first. By default, Spring Modulith uses the package containing the Spring Boot application class as the root and looks for modules in direct subpackages of that root. A module located outside the root, nested deeper than one level, or not matching the configured strategy may not be recognized.
 
-Spring Modulith cung cấp `ApplicationModules` để quan sát kết quả detection, `@Modulithic(additionalPackages = ...)` để bổ sung root package, strategy `explicitly-annotated` để chỉ chọn module được đánh dấu và `ApplicationModuleDetectionStrategy` để triển khai quy tắc riêng. Việc chẩn đoán theo từng bước giúp phân biệt lỗi module detection với lỗi tra cứu sai identifier hoặc lỗi API visibility.
+Spring Modulith provides `ApplicationModules` to observe detection results, `@Modulithic(additionalPackages = ...)` to add root packages, the `explicitly-annotated` strategy to select only annotated modules, and `ApplicationModuleDetectionStrategy` to implement custom rules. Step-by-step diagnosis helps distinguish module detection errors from wrong-identifier lookup errors or API visibility errors.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Kiểm tra root package mà Spring Modulith dùng để phát hiện module.
-- Giải thích phạm vi của `direct-subpackages` và `explicitly-annotated`.
-- Bổ sung root package bằng `@Modulithic(additionalPackages = ...)`.
-- Đánh dấu package module bằng `@ApplicationModule`.
-- Cấu hình `ApplicationModuleDetectionStrategy` tùy chỉnh.
-- Phân biệt module không được phát hiện với module được phát hiện nhưng tra cứu bằng identifier sai.
-- Lập quy trình chẩn đoán có thể lặp lại cho cả architecture test và runtime.
+- Inspect the root package that Spring Modulith uses to detect modules.
+- Explain the scope of `direct-subpackages` and `explicitly-annotated`.
+- Add root packages using `@Modulithic(additionalPackages = ...)`.
+- Mark module packages with `@ApplicationModule`.
+- Configure a custom `ApplicationModuleDetectionStrategy`.
+- Distinguish an undetected module from a detected module looked up with the wrong identifier.
+- Establish a repeatable diagnostic workflow for both architecture tests and runtime.
 
-## 1. Bắt đầu bằng module model thực tế
+## 1. Start with the actual module model
 
-Đừng suy luận rằng một package đã là module chỉ vì nó tồn tại trong source tree. Hãy tạo module model từ đúng lớp Spring Boot application và in các module mà Spring Modulith thực sự nhận diện:
+Do not assume a package is already a module just because it exists in the source tree. Create the module model from the right Spring Boot application class and print the modules that Spring Modulith actually recognizes:
 
 ```java
 import com.acme.shop.ShopApplication;
@@ -31,22 +31,22 @@ class ModuleDetectionInspection {
 }
 ```
 
-Kết quả hiển thị logical name, base package và các Spring bean được nhận diện trong từng module. Đối chiếu danh sách này với package mà bạn mong đợi.
+The output displays the logical name, base package, and recognized Spring beans in each module. Compare this list with the packages you expect.
 
-Nếu `order` không xuất hiện, vấn đề thuộc bước detection hoặc classpath. Nếu module `order` đã xuất hiện nhưng `getModuleByName("order")` không tìm thấy, hãy kiểm tra logical identifier đang được sử dụng. Nếu module xuất hiện nhưng `verify()` báo lỗi truy cập API, đó là vấn đề visibility/dependency sau detection, không phải lỗi phát hiện module.
+If `order` does not appear, the issue lies in the detection step or the classpath. If the `order` module appears but `getModuleByName("order")` does not find it, check the logical identifier being used. If the module appears but `verify()` reports an API access violation, that is a post-detection visibility/dependency issue, not a module detection failure.
 
-## 2. Kiểm tra package của lớp Spring Boot application
+## 2. Check the package of the Spring Boot application class
 
-Root package mặc định là package chứa lớp được truyền vào `ApplicationModules.of(...)`, thường là lớp có `@SpringBootApplication`. Với detection strategy mặc định, Spring Modulith tìm các module trong package con trực tiếp của root đó.
+The default root package is the package containing the class passed to `ApplicationModules.of(...)`, usually the class annotated with `@SpringBootApplication`. With the default detection strategy, Spring Modulith searches for modules in direct subpackages of that root.
 
-Ví dụ cấu trúc phù hợp:
+Example of a suitable structure:
 
 ```text
-com.acme.shop                         <- package của ShopApplication
+com.acme.shop                         <- package of ShopApplication
 ├── ShopApplication.java
-├── order                             <- module order
-├── inventory                         <- module inventory
-└── catalog                           <- module catalog
+├── order                             <- order module
+├── inventory                         <- inventory module
+└── catalog                           <- catalog module
 ```
 
 ```java
@@ -61,32 +61,32 @@ public class ShopApplication {
 }
 ```
 
-Với cấu trúc này, `order`, `inventory` và `catalog` là các package con trực tiếp của `com.acme.shop`.
+With this structure, `order`, `inventory`, and `catalog` are direct subpackages of `com.acme.shop`.
 
-Một lỗi thường gặp là đặt lớp ứng dụng quá sâu:
+A common mistake is placing the application class too deep:
 
 ```text
 com.acme.shop
 ├── order
 ├── inventory
 └── bootstrap
-    └── ShopApplication.java         <- root thực tế: com.acme.shop.bootstrap
+    └── ShopApplication.java         <- actual root: com.acme.shop.bootstrap
 ```
 
-Nếu truyền `ShopApplication.class`, root package là `com.acme.shop.bootstrap`. Các package `com.acme.shop.order` và `com.acme.shop.inventory` nằm ngoài root đó nên không được phát hiện theo mặc định.
+If `ShopApplication.class` is passed, the root package is `com.acme.shop.bootstrap`. The packages `com.acme.shop.order` and `com.acme.shop.inventory` lie outside that root, so they are not detected by default.
 
-Có hai hướng xử lý thường dùng:
+There are two common ways to address this:
 
-- Di chuyển lớp ứng dụng lên package cha chung `com.acme.shop` nếu đó là cấu trúc phù hợp với Spring Boot component scanning của ứng dụng.
-- Giữ lớp ứng dụng ở vị trí hiện tại và khai báo các root package bổ sung bằng `@Modulithic(additionalPackages = ...)`.
+- Move the application class up to the common parent package `com.acme.shop` if that structure fits the application's Spring Boot component scanning.
+- Keep the application class in its current location and declare additional root packages using `@Modulithic(additionalPackages = ...)`.
 
-Hãy kiểm tra cả lớp được truyền vào `ApplicationModules.of(...)`. Nếu test dùng một application class khác với runtime, hai nơi có thể tạo ra module arrangement khác nhau.
+Also check the class passed to `ApplicationModules.of(...)`. If tests use a different application class than runtime, the two places can produce different module arrangements.
 
-## 3. Kiểm tra độ sâu package với `direct-subpackages`
+## 3. Check package depth with `direct-subpackages`
 
-Detection strategy mặc định `direct-subpackages` chỉ chọn package con trực tiếp của root làm module base package. Các package sâu hơn thường là package con bên trong module đã chọn.
+The default detection strategy `direct-subpackages` only selects direct subpackages of the root as module base packages. Deeper packages are normally internal subpackages inside an already selected module.
 
-Ví dụ:
+Example:
 
 ```text
 com.acme.shop                         <- root
@@ -96,32 +96,32 @@ com.acme.shop                         <- root
     └── catalog
 ```
 
-Với root `com.acme.shop`, module được phát hiện là `business`, không phải ba module `order`, `inventory` và `catalog`, vì chỉ `business` là package con trực tiếp. Các package `business.order`, `business.inventory` và `business.catalog` nằm sâu hơn nên thuộc cấu trúc bên trong module `business` theo strategy mặc định.
+With root `com.acme.shop`, the detected module is `business`, not the three modules `order`, `inventory`, and `catalog`, because only `business` is a direct subpackage. The packages `business.order`, `business.inventory`, and `business.catalog` sit deeper and therefore belong to the internal structure of the `business` module under the default strategy.
 
-Nếu mục tiêu là ba module nghiệp vụ riêng, có thể:
+If the goal is three separate business modules, you can:
 
-- Chuyển `order`, `inventory`, `catalog` thành package con trực tiếp của root; hoặc
-- Dùng `explicitly-annotated` để đánh dấu các package module; hoặc
-- Viết custom detection strategy chọn các package theo quy ước hiện tại.
+- Move `order`, `inventory`, and `catalog` to be direct subpackages of the root; or
+- Use `explicitly-annotated` to mark the module packages; or
+- Write a custom detection strategy that selects packages according to the current convention.
 
-Đừng nhầm package con sâu hơn với module lồng nhau tự động. Việc một thư mục tồn tại trong source tree không khiến nó trở thành application module riêng.
+Do not mistake deeper subpackages for automatic nested modules. Simply existing as a directory in the source tree does not make it a separate application module.
 
-## 4. Kiểm tra detection strategy đang được cấu hình
+## 4. Check the configured detection strategy
 
-Spring Modulith hỗ trợ hai strategy dựng sẵn:
+Spring Modulith supports two built-in strategies:
 
-| Giá trị | Quy tắc phát hiện |
+| Value | Detection rule |
 |---|---|
-| `direct-subpackages` | Chọn tất cả package con trực tiếp của root package |
-| `explicitly-annotated` | Chỉ chọn package được đánh dấu bằng `@ApplicationModule` hoặc jMolecules `@Module` |
+| `direct-subpackages` | Selects all direct subpackages of the root package |
+| `explicitly-annotated` | Selects only packages annotated with `@ApplicationModule` or jMolecules `@Module` |
 
-Nếu không cấu hình, `direct-subpackages` là fallback mặc định. Kiểm tra `application.properties` hoặc `application.yml` để biết dự án có đang ghi đè strategy hay không.
+If not configured, `direct-subpackages` is the default fallback. Check `application.properties` or `application.yml` to see if the project is overriding the strategy.
 
 ```properties
 spring.modulith.detection-strategy=direct-subpackages
 ```
 
-Hoặc:
+Or:
 
 ```yaml
 spring:
@@ -129,32 +129,32 @@ spring:
     detection-strategy: direct-subpackages
 ```
 
-Nếu dự án chuyển sang `explicitly-annotated`, các package trước đây được phát hiện tự động nhưng chưa có annotation sẽ biến mất khỏi module model. Đây là nguyên nhân thường gặp khi module từng xuất hiện rồi không còn xuất hiện sau một thay đổi cấu hình.
+If a project switches to `explicitly-annotated`, packages that were previously detected automatically but do not yet have the annotation will disappear from the module model. This is a frequent cause when modules used to appear and then stop appearing after a configuration change.
 
-## 5. Khi dùng `explicitly-annotated`, hãy đánh dấu package module
+## 5. When using `explicitly-annotated`, annotate the module package
 
-Với strategy `explicitly-annotated`, package module phải có annotation `@ApplicationModule` hoặc jMolecules `@Module`.
+With the `explicitly-annotated` strategy, a module package must have `@ApplicationModule` or jMolecules `@Module`.
 
-Ví dụ dùng `package-info.java`:
+Example using `package-info.java`:
 
 ```java
 @org.springframework.modulith.ApplicationModule
 package com.acme.shop.order;
 ```
 
-Đặt file tại:
+Place the file at:
 
 ```text
 src/main/java/com/acme/shop/order/package-info.java
 ```
 
-Sau đó cấu hình:
+Then configure:
 
 ```properties
 spring.modulith.detection-strategy=explicitly-annotated
 ```
 
-Trong Kotlin, có thể đặt annotation `@ApplicationModule` lên một type ở package gốc của module thay vì dùng `package-info.java`:
+In Kotlin, you can place the `@ApplicationModule` annotation on a type in the module's root package instead of using `package-info.java`:
 
 ```kotlin
 package com.acme.shop.order
@@ -165,26 +165,26 @@ import org.springframework.modulith.ApplicationModule
 class ModuleMetadata
 ```
 
-Nếu đã chọn `explicitly-annotated` nhưng quên annotation, package sẽ không được chọn làm module. Hãy kiểm tra annotation được biên dịch vào đúng package, không đặt `package-info.java` ở thư mục khác và không nhầm `@NamedInterface` với `@ApplicationModule`: `@NamedInterface` công khai một API package con, không thay thế việc đánh dấu module khi dùng explicit detection.
+If `explicitly-annotated` is selected but the annotation is missing, the package will not be selected as a module. Verify that the annotation is compiled into the right package, that `package-info.java` is not placed in a different directory, and that `@NamedInterface` is not confused with `@ApplicationModule`: `@NamedInterface` exposes an API subpackage and does not replace marking a module when using explicit detection.
 
-## 6. Bổ sung root package bằng `@Modulithic`
+## 6. Add root packages with `@Modulithic`
 
-Nếu module nằm ở một namespace khác với package của lớp ứng dụng, dùng `additionalPackages` để yêu cầu Spring Modulith chạy detection cho các root bổ sung.
+If modules live in a different namespace from the application class's package, use `additionalPackages` to tell Spring Modulith to run detection for additional roots.
 
-Ví dụ:
+Example:
 
 ```text
-com.acme.shop                         <- root của ShopApplication
+com.acme.shop                         <- root of ShopApplication
 ├── ShopApplication.java
 ├── order
 └── inventory
 
-com.acme.shared                       <- root bổ sung
+com.acme.shared                       <- additional root
 ├── customer
 └── reference
 ```
 
-Khai báo:
+Declaration:
 
 ```java
 package com.acme.shop;
@@ -198,9 +198,9 @@ public class ShopApplication {
 }
 ```
 
-Spring Modulith sẽ phát hiện module dưới cả `com.acme.shop` và `com.acme.shared`. Các package `customer` và `reference` có thể xuất hiện trong module model tùy detection strategy đang sử dụng.
+Spring Modulith will detect modules under both `com.acme.shop` and `com.acme.shared`. The `customer` and `reference` packages may appear in the module model depending on the detection strategy in use.
 
-Nếu nhiều root có module con trùng tên cục bộ, chẳng hạn cả hai root đều có package `catalog`, bật `useFullyQualifiedModuleNames = true` để phân biệt identifier:
+If multiple roots have submodules with the same local name, such as both roots having a `catalog` package, enable `useFullyQualifiedModuleNames = true` to distinguish identifiers:
 
 ```java
 @Modulithic(
@@ -212,13 +212,13 @@ public class ShopApplication {
 }
 ```
 
-Khi đó identifier có thể là `com.acme.shop.catalog` và `com.acme.shared.catalog` thay vì cùng là `catalog`.
+The identifiers can then be `com.acme.shop.catalog` and `com.acme.shared.catalog` instead of both being `catalog`.
 
-## 7. Kiểm tra module có tồn tại nhưng tra cứu sai identifier
+## 7. Check whether the module exists but is looked up with the wrong identifier
 
-Một module có thể đã được phát hiện nhưng lookup vẫn trả về empty vì tên dùng để tra cứu không khớp logical identifier.
+A module may already be detected, yet lookup still returns empty because the name used for lookup does not match its logical identifier.
 
-Ví dụ, ứng dụng bật fully qualified naming:
+For example, the application has fully qualified naming enabled:
 
 ```java
 var modules = ApplicationModules.of(ShopApplication.class);
@@ -226,13 +226,13 @@ var modules = ApplicationModules.of(ShopApplication.class);
 var catalog = modules.getModuleByName("com.acme.shared.catalog");
 ```
 
-Trong trường hợp đó, lời gọi sau có thể không tìm thấy module:
+In that case, the following call may not find the module:
 
 ```java
 modules.getModuleByName("catalog");
 ```
 
-Hãy in identifier của từng module trước khi sửa cấu hình:
+Print the identifier of each module before changing configuration:
 
 ```java
 modules.forEach(module -> System.out.println(
@@ -240,13 +240,13 @@ modules.forEach(module -> System.out.println(
 ));
 ```
 
-`useFullyQualifiedModuleNames` thay đổi cách đặt identifier; nó không thay đổi package nào được chọn làm module. Nếu module hoàn toàn không có trong danh sách, hãy quay lại root package và detection strategy.
+`useFullyQualifiedModuleNames` changes how identifiers are named; it does not change which packages are selected as modules. If the module is completely absent from the list, go back to checking the root package and detection strategy.
 
-## 8. Kiểm tra custom detection strategy
+## 8. Check a custom detection strategy
 
-Nếu package structure của legacy application không phù hợp với hai strategy dựng sẵn, triển khai `ApplicationModuleDetectionStrategy`. Interface này nhận root package và trả về stream các package được chọn làm module base package.
+If a legacy application's package structure does not fit either built-in strategy, implement `ApplicationModuleDetectionStrategy`. This interface receives the root package and returns a stream of packages selected as module base packages.
 
-Ví dụ, một ứng dụng legacy đặt module dưới namespace `features`:
+For example, a legacy application places modules under a `features` namespace:
 
 ```text
 com.acme.shop
@@ -257,7 +257,7 @@ com.acme.shop
     └── catalog
 ```
 
-Một strategy có thể chọn các package con của `features`:
+A strategy can select the subpackages of `features`:
 
 ```java
 package com.acme.shop.architecture;
@@ -279,37 +279,37 @@ public class FeatureModuleDetectionStrategy implements ApplicationModuleDetectio
 }
 ```
 
-`getSubPackagesMatching(...)` nhận package ứng viên và tên tương đối tính từ root. Điều kiện giữ lại các package có đúng hai segment, ví dụ `features.order`, `features.inventory` và `features.catalog`; package sâu hơn như `features.order.internal` không trở thành module riêng.
+`getSubPackagesMatching(...)` receives the candidate package and its relative name from the root. The condition keeps packages with exactly two segments, such as `features.order`, `features.inventory`, and `features.catalog`; deeper packages like `features.order.internal` do not become separate modules.
 
-Đăng ký class strategy qua property:
+Register the strategy class via property:
 
 ```properties
 spring.modulith.detection-strategy=com.acme.shop.architecture.FeatureModuleDetectionStrategy
 ```
 
-Custom strategy phải trả về đúng các package dự định làm module. Nếu strategy trả về package cha `features` thay vì các package `order`, `inventory`, `catalog`, module model sẽ có một module lớn hơn dự kiến.
+A custom strategy must return the exact packages intended to be modules. If the strategy returns the parent package `features` instead of `order`, `inventory`, and `catalog`, the module model will contain one larger module than expected.
 
-Nếu strategy được dùng trong architecture test, đặt implementation và property vào test configuration cũng có thể đủ cho mục đích test. Nếu ứng dụng dùng runtime module model, runtime verification, `ApplicationModuleInitializer`, Actuator hoặc observability, hãy bảo đảm custom strategy và cấu hình của nó có mặt trên production classpath. Test và runtime cần sử dụng cùng quy tắc detection để không tạo hai module arrangement khác nhau.
+If the strategy is used in architecture tests, placing the implementation and property in test configuration may suffice for testing purposes. If the application uses the runtime module model, runtime verification, `ApplicationModuleInitializer`, Actuator, or observability, ensure the custom strategy and its configuration are present on the production classpath. Tests and runtime need to use the same detection rules so they do not produce two different module arrangements.
 
-## 9. Kiểm tra root package bổ sung và module source từ thư viện
+## 9. Check additional root packages and module sources from libraries
 
-`additionalPackages` phù hợp khi biết trước các root bổ sung. Nếu một thư viện hoặc module khác cần đóng góp application module từ package ngoài root của ứng dụng, Spring Modulith còn hỗ trợ `ApplicationModuleSource` và `ApplicationModuleSourceFactory`.
+`additionalPackages` works well when the additional roots are known in advance. If a library or another module needs to contribute application modules from packages outside the application's root, Spring Modulith also supports `ApplicationModuleSource` and `ApplicationModuleSourceFactory`.
 
-Factory có thể được đăng ký trong `META-INF/spring.factories` với key:
+A factory can be registered in `META-INF/spring.factories` under the key:
 
 ```properties
 org.springframework.modulith.core.ApplicationModuleSourceFactory=com.acme.shared.SharedModuleSourceFactory
 ```
 
-Factory trả về root package cần quét hoặc các module base package tường minh. Đây là cơ chế nâng cao cho kiến trúc nhiều artifact; không cần dùng nó nếu `additionalPackages` đã giải quyết được cấu trúc của ứng dụng.
+The factory returns root packages to scan or explicit module base packages. This is an advanced mechanism for multi-artifact architectures; you do not need it if `additionalPackages` already covers the application structure.
 
-Khi module từ dependency ngoài không xuất hiện, hãy xác định package đó có nằm trong root được quét, đã được thêm bằng `additionalPackages`, hay được đóng góp bằng `ApplicationModuleSourceFactory`. Chỉ thêm dependency JAR vào build chưa có nghĩa mọi package của JAR sẽ tự động trở thành application module của ứng dụng.
+When a module from an external dependency does not appear, determine whether that package falls under a scanned root, has been added via `additionalPackages`, or is contributed via `ApplicationModuleSourceFactory`. Simply adding a dependency JAR to the build does not automatically make every package in that JAR an application module of the application.
 
-## 10. Kiểm tra exclusions và classpath
+## 10. Check exclusions and classpath
 
-`ApplicationModules.of(applicationClass, ignored)` cho phép truyền predicate để loại một số Java type khỏi module inspection. Nếu predicate vô tình khớp với các type trong package module mong đợi, kết quả module model có thể thiếu hoặc khác dự kiến.
+`ApplicationModules.of(applicationClass, ignored)` accepts a predicate to exclude certain Java types from module inspection. If the predicate accidentally matches types in the expected module package, the resulting module model may be incomplete or differ from expectations.
 
-Ví dụ:
+Example:
 
 ```java
 import com.tngtech.archunit.core.domain.JavaClass;
@@ -320,26 +320,26 @@ var modules = ApplicationModules.of(
 );
 ```
 
-Predicate trên loại toàn bộ type trong `inventory` khỏi inspection; đây là ví dụ minh họa một exclusion quá rộng. Nếu module `inventory` không xuất hiện, hãy xem lại predicate được truyền vào `ApplicationModules.of(...)`.
+The predicate above excludes all types in `inventory` from inspection; this is an example illustrating an overly broad exclusion. If the `inventory` module does not appear, review the predicate passed to `ApplicationModules.of(...)`.
 
-Ngoài ra, kiểm tra:
+In addition, check:
 
-- Package có source file được biên dịch vào classpath của test hoặc runtime hay không.
-- `package` declaration trong Java/Kotlin có khớp với package path dự kiến không.
-- Test có đang chạy trên module/classpath chứa module cần phân tích không.
-- Build đa module có đưa artifact chứa package cần tìm vào test/runtime classpath không.
-- Không nhầm thư mục rỗng với Java package có type được biên dịch.
+- Whether the package has compiled source files on the test or runtime classpath.
+- Whether the `package` declaration in Java/Kotlin matches the expected package path.
+- Whether tests are running against the module/classpath containing the target module.
+- Whether a multi-module build includes the artifact containing the target package on the test/runtime classpath.
+- Not mistaking an empty directory for a Java package with compiled types.
 
-Module model chỉ có thể phân tích các type mà classpath và package scan cung cấp cho nó. Một thư mục source chưa được biên dịch hoặc không có type được nhận diện sẽ không tự trở thành module.
+The module model can only analyze types that the classpath and package scan provide to it. An uncompiled source directory or one without recognized types will not become a module on its own.
 
-## 11. Phân biệt module detection với named interface detection
+## 11. Distinguish module detection from named interface detection
 
-Đôi khi module đã xuất hiện nhưng package API con không được nhận diện như mong muốn. Đây là vấn đề named interface detection, không phải module detection.
+Sometimes the module already appears, but an API subpackage is not recognized as intended. That is a named interface detection issue, not a module detection issue.
 
-Ví dụ:
+Example:
 
 ```text
-com.acme.shop.order                  <- module order đã được phát hiện
+com.acme.shop.order                  <- order module already detected
 ├── OrderManagement.java
 ├── spi
 │   ├── package-info.java             <- @NamedInterface("spi")
@@ -348,30 +348,30 @@ com.acme.shop.order                  <- module order đã được phát hiện
     └── OrderRepository.java
 ```
 
-Nếu `order` xuất hiện trong `ApplicationModules` nhưng `order::spi` không xuất hiện, kiểm tra `@NamedInterface` trong package `spi` hoặc custom named interface detection. Không đổi `spring.modulith.detection-strategy` chỉ để sửa một named interface bị thiếu.
+If `order` appears in `ApplicationModules` but `order::spi` does not, check `@NamedInterface` in the `spi` package or custom named interface detection. Do not change `spring.modulith.detection-strategy` just to fix a missing named interface.
 
-Tương tự, `allowedDependencies` chỉ kiểm soát module nào được phép phụ thuộc vào module hoặc named interface khác. Nó không làm cho package chưa được phát hiện trở thành module.
+Similarly, `allowedDependencies` only controls which modules are allowed to depend on other modules or named interfaces. It does not turn an undetected package into a module.
 
-## 12. Quy trình chẩn đoán theo thứ tự
+## 12. Step-by-step diagnostic workflow
 
-Khi module mong đợi không xuất hiện, hãy thực hiện lần lượt:
+When an expected module does not appear, follow these steps in order:
 
-1. Tạo `ApplicationModules` từ đúng lớp Spring Boot application.
-2. In toàn bộ module và ghi lại base package, logical identifier.
-3. Xác định root package thực tế từ package declaration của lớp ứng dụng.
-4. Kiểm tra module có phải package con trực tiếp của root không.
-5. Đọc `spring.modulith.detection-strategy` trong properties, YAML và test configuration.
-6. Nếu dùng `explicitly-annotated`, xác nhận `@ApplicationModule` hoặc jMolecules `@Module` nằm đúng package.
-7. Nếu module nằm ngoài root, thêm `additionalPackages` hoặc dùng cơ chế module source phù hợp.
-8. Nếu dùng custom strategy, kiểm tra implementation trả về đúng package và có trên classpath cần thiết.
-9. Kiểm tra exclusions, source set và dependency classpath.
-10. Nếu module đã tồn tại, so sánh `getIdentifier()` với tên truyền vào `getModuleByName()`.
-11. Nếu chỉ thiếu API package con, kiểm tra named interface metadata thay vì module detection.
-12. Chạy lại architecture test và kiểm tra `verify()` sau khi module model đã đúng.
+1. Create `ApplicationModules` from the right Spring Boot application class.
+2. Print all modules and note each base package and logical identifier.
+3. Determine the actual root package from the application class's package declaration.
+4. Check whether the module is a direct subpackage of the root.
+5. Read `spring.modulith.detection-strategy` in properties, YAML, and test configuration.
+6. If using `explicitly-annotated`, confirm `@ApplicationModule` or jMolecules `@Module` is on the right package.
+7. If the module lies outside the root, add `additionalPackages` or use an appropriate module source mechanism.
+8. If using a custom strategy, verify the implementation returns the right packages and is on the required classpath.
+9. Check exclusions, source sets, and dependency classpath.
+10. If the module already exists, compare `getIdentifier()` with the name passed to `getModuleByName()`.
+11. If only an API subpackage is missing, check named interface metadata instead of module detection.
+12. Re-run architecture tests and check `verify()` once the module model is accurate.
 
-## 13. Ví dụ kiểm tra kết quả trong JUnit
+## 13. Example verifying the result in JUnit
 
-Sau khi sửa cấu hình, tạo test để khóa kỳ vọng về module model:
+After fixing the configuration, write a test to lock in expectations for the module model:
 
 ```java
 package com.acme.shop.architecture;
@@ -396,30 +396,30 @@ class ModuleDetectionTests {
 }
 ```
 
-Nếu bật fully qualified module names, thay tên trong assertion bằng identifier đầy đủ. Bài test vừa xác nhận module được phát hiện, vừa xác minh các quy tắc kiến trúc của module model.
+If fully qualified module names are enabled, replace the names in the assertions with full identifiers. The test both confirms that the modules are detected and verifies the module model's architectural rules.
 
-## 14. Lỗi thường gặp
+## 14. Common errors
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Không module nào hoặc thiếu nhiều module | Truyền sai application class hoặc root package quá sâu | Dùng đúng lớp `@SpringBootApplication`, kiểm tra package gốc |
-| Chỉ thấy module `business`, không thấy `business.order` | `order` không phải package con trực tiếp của root | Điều chỉnh package hoặc dùng explicit/custom detection |
-| Module biến mất sau khi đổi cấu hình | Strategy chuyển sang `explicitly-annotated` nhưng package chưa có annotation | Thêm `@ApplicationModule` hoặc jMolecules `@Module` |
-| Package ngoài root không xuất hiện | Chưa khai báo `additionalPackages` hoặc module source | Bổ sung root package hoặc `ApplicationModuleSourceFactory` |
-| Module xuất hiện nhưng lookup trả về empty | Dùng local name trong khi fully qualified naming đang bật | In `getIdentifier()` và tra cứu bằng identifier thực tế |
-| Module không xuất hiện trong runtime nhưng test có | Custom strategy chỉ nằm trong test sources hoặc cấu hình khác nhau | Đưa strategy cần thiết vào production classpath và đồng bộ property |
-| Module biến mất khi truyền predicate | Exclusion predicate khớp các type của module | Thu hẹp hoặc bỏ exclusion không phù hợp |
-| Module có nhưng `::spi` không có | Nhầm module detection với named interface detection | Kiểm tra `@NamedInterface` và named interface strategy |
-| `@ApplicationModule` không có tác dụng | Đang dùng strategy mặc định và kỳ vọng annotation tạo module ở vị trí bất kỳ | Dùng explicit/custom strategy hoặc điều chỉnh package structure |
-| Module trong thư mục source không được thấy | Package chưa được biên dịch hoặc không thuộc classpath scan | Kiểm tra source set, package declaration và build classpath |
+| No modules or many modules missing | Wrong application class passed or root package is too deep | Use the right `@SpringBootApplication` class and check the root package |
+| Only `business` module seen, not `business.order` | `order` is not a direct subpackage of the root | Adjust packages or use explicit/custom detection |
+| Module disappears after changing config | Strategy switched to `explicitly-annotated` without annotating the package | Add `@ApplicationModule` or jMolecules `@Module` |
+| Package outside root does not appear | `additionalPackages` or module source not declared | Add root package or `ApplicationModuleSourceFactory` |
+| Module appears, but lookup returns empty | Using local name while fully qualified naming is enabled | Print `getIdentifier()` and look up by the actual identifier |
+| Module missing at runtime but present in tests | Custom strategy only in test sources or configurations differ | Put the required strategy on the production classpath and align properties |
+| Module disappears when passing a predicate | Exclusion predicate matches module types | Narrow or remove the inappropriate exclusion |
+| Module exists, but `::spi` is missing | Confusing module detection with named interface detection | Check `@NamedInterface` and named interface strategy |
+| `@ApplicationModule` has no effect | Default strategy is active and annotation is expected to create a module anywhere | Use explicit/custom strategy or adjust package structure |
+| Module in source directory is not seen | Package not compiled or not part of classpath scan | Check source sets, package declarations, and build classpath |
 
-## 15. Ghi nhớ
+## 15. Summary
 
-Khi không phát hiện được module mong đợi, hãy kiểm tra root package của lớp ứng dụng, độ sâu package và detection strategy trước. `direct-subpackages` chỉ chọn package con trực tiếp; `explicitly-annotated` yêu cầu `@ApplicationModule` hoặc jMolecules `@Module`. Dùng `additionalPackages` cho root ngoài package ứng dụng và `ApplicationModuleDetectionStrategy` khi cần quy tắc riêng. Sau đó kiểm tra classpath, exclusions và identifier. Nếu module đã xuất hiện nhưng named interface không có, xử lý metadata API riêng. Luôn in module model thực tế và khóa kỳ vọng bằng architecture test để tránh lỗi detection quay lại.
+When an expected module is not detected, inspect the application class's root package, package depth, and detection strategy first. `direct-subpackages` selects only direct subpackages; `explicitly-annotated` requires `@ApplicationModule` or jMolecules `@Module`. Use `additionalPackages` for roots outside the application package and `ApplicationModuleDetectionStrategy` when custom rules are needed. Then check classpath, exclusions, and identifiers. If the module already appears but a named interface does not, address API metadata separately. Always print the actual module model and lock expectations in an architecture test so detection issues do not regress.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Modulith Fundamentals – ApplicationModules và Module Detection](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
+- [Spring Modulith Fundamentals – ApplicationModules and Module Detection](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith Appendix – `spring.modulith.detection-strategy`](https://docs.spring.io/spring-modulith/reference/appendix.html)
 - [Spring Modulith API – `ApplicationModuleDetectionStrategy`](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModuleDetectionStrategy.html)
 - [Spring Modulith API – `Modulithic`](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/Modulithic.html)

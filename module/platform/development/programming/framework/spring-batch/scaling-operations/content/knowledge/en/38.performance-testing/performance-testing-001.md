@@ -1,76 +1,76 @@
-# Load test với dữ liệu thực tế cho Spring Batch
+# Load Testing with Realistic Data for Spring Batch
 
-Một Spring Batch Job xử lý 10.000 bản ghi trong vài giây chưa chứng minh nó có thể xử lý 10 triệu bản ghi trong cửa sổ vận hành ban đêm. Khi dữ liệu tăng, thời gian chạy không chỉ phụ thuộc vào số dòng: kích thước bản ghi, phân phối khóa, số lần gọi API, giao dịch cơ sở dữ liệu, khóa cạnh tranh, dung lượng heap và độ lệch giữa các partition đều có thể quyết định thời gian hoàn thành.
+A Spring Batch Job that processes 10,000 records in a few seconds does not prove it can process 10 million records within the nightly operational window. As data scales up, execution time depends on more than row count alone: record size, key distribution, API call counts, database transactions, lock contention, heap capacity, and skew across partitions can all determine completion time.
 
-**Load test với dữ liệu thực tế** là việc đưa Job chạy dưới tải *đại diện cho tình huống sẽ gặp khi vận hành*, đo cả tốc độ lẫn mức tiêu thụ tài nguyên, sau đó kiểm tra dữ liệu đầu ra và khả năng phục hồi. Đối với module **SPRING_BATCH_SCALING_OPERATIONS**, phương pháp này giúp quyết định khi nào cần multi-threaded step, parallel steps, partitioning, remote chunking hoặc remote partitioning, và khi nào chỉ cần tối ưu truy vấn, I/O hay cấu hình một Step tuần tự.
+**Load testing with realistic data** means running the Job under a load *representative of operational scenarios*, measuring both speed and resource consumption, and then verifying output data and recoverability. For the **SPRING_BATCH_SCALING_OPERATIONS** module, this approach helps decide when you need a multi-threaded step, parallel steps, partitioning, remote chunking, or remote partitioning, and when optimizing queries, I/O, or a single sequential Step configuration is sufficient.
 
-Bài học xây dựng một quy trình load test có thể lặp lại: đặt mục tiêu, chuẩn bị dữ liệu, tổ chức thử nghiệm, thu thập số đo, tìm nút thắt, thử song song hóa, kiểm tra restart và đưa ra quyết định dựa trên bằng chứng.
+This lesson builds a repeatable load-testing workflow: setting goals, preparing data, organizing experiments, collecting metrics, identifying bottlenecks, testing parallelization, verifying restarts, and making evidence-based decisions.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **load test**, **stress test**, **soak test** và kiểm thử đúng dữ liệu cho Batch Job.
-2. Xây dựng bộ dữ liệu thử có quy mô, phân phối giá trị, lỗi đầu vào và phụ thuộc hạ tầng tương đương môi trường thật, đồng thời bảo vệ dữ liệu nhạy cảm.
-3. Đặt SLA/SLO, tính throughput, tốc độ tăng quy mô, speedup và hiệu suất sử dụng worker.
-4. Đo thời gian Job/Step, số bản ghi commit thành công, retry/rollback, CPU, heap, connection pool và độ trễ hệ thống phụ thuộc.
-5. Thiết kế ma trận thử nghiệm có đối chứng cho multi-threaded steps, split flows, partitioning và các mô hình phân tán.
-6. Kiểm tra tính đầy đủ, không trùng dữ liệu và restart khi lỗi xảy ra ở giữa tải lớn.
-7. Trình bày kết quả đủ rõ để chọn cấu hình vận hành thay vì tăng thread theo cảm tính.
+1. Distinguish between **load test**, **stress test**, **soak test**, and data correctness testing for a Batch Job.
+2. Build a test dataset with scale, value distribution, input errors, and infrastructure dependencies equivalent to production, while protecting sensitive data.
+3. Define SLAs/SLOs, and calculate throughput, scaling rate, speedup, and worker efficiency.
+4. Measure Job/Step duration, successfully committed record counts, retries/rollbacks, CPU, heap, connection pool, and dependent system latency.
+5. Design controlled test matrices for multi-threaded steps, split flows, partitioning, and distributed models.
+6. Verify completeness, absence of duplicates, and restart behavior when failures occur under heavy load.
+7. Present results clearly enough to choose an operational configuration rather than guessing thread counts.
 
-## 2. Load test một Batch Job khác gì load test HTTP?
+## 2. How Load Testing a Batch Job Differs from HTTP Load Testing
 
-Trong API trực tuyến, load test thường tăng request/s và theo dõi p95/p99 latency. Với Spring Batch, phần lớn công việc là **hữu hạn**: Job đọc một snapshot hoặc một đợt dữ liệu, xử lý rồi kết thúc.
+In online APIs, load testing typically increases requests/sec and monitors p95/p99 latency. With Spring Batch, most workloads are **bounded**: the Job reads a snapshot or a batch of data, processes it, and finishes.
 
-Vì vậy, cần đo ít nhất ba góc nhìn:
+Therefore, you need to measure from at least three perspectives:
 
-| Góc nhìn | Câu hỏi chính | Đơn vị đo |
+| Perspective | Key Question | Unit of Measure |
 | --- | --- | --- |
-| Hoàn tất công việc | Job có xong trong cửa sổ xử lý không? | Phút/Job; tỷ lệ Job đáp ứng SLA |
-| Khả năng xử lý | Bao nhiêu bản ghi hợp lệ được ghi thành công? | Bản ghi/giây, GB/giờ |
-| Ổn định khi tải tăng | Có lỗi, backlog, lock, rollback, thiếu dữ liệu không? | Tỷ lệ lỗi, retry, lag, tài nguyên, sai lệch kết quả |
+| Job completion | Does the Job finish within the processing window? | Minutes/Job; SLA compliance rate |
+| Processing capacity | How many valid records are successfully written? | Records/sec, GB/hour |
+| Stability under load | Are there errors, backlogs, locks, rollbacks, or missing data? | Error rate, retries, lag, resources, output discrepancies |
 
-**Phải đo thời gian từ đầu đến cuối Job**, bao gồm chuẩn bị dữ liệu cần thiết, Step tuần tự, chờ join, ghi dữ liệu và hoàn tất; nếu đo riêng thời gian `ItemProcessor`, bạn có thể bỏ qua nút thắt ở reader, writer hay JobRepository.
+**You must measure end-to-end Job duration**, including required data preparation, sequential Steps, join waits, data writes, and completion; if you only measure `ItemProcessor` time, you may miss bottlenecks in the reader, writer, or JobRepository.
 
-Các phép thử có mục đích khác nhau:
+Different test types serve different purposes:
 
-| Loại thử nghiệm | Mục đích | Ví dụ |
+| Test Type | Purpose | Example |
 | --- | --- | --- |
-| **Load test** | Xác nhận tải dự kiến và tải cao điểm trong điều kiện đại diện | 5 triệu đơn hàng/đêm, 2 Job chạy cùng lúc |
-| **Stress test** | Tăng quá giới hạn dự kiến để tìm điểm gãy và hành vi suy giảm | Tăng worker tới khi DB pool cạn hoặc nhiều Job timeout |
-| **Soak/endurance test** | Chạy nhiều đợt kéo dài để phát hiện leak, tích tụ backlog hoặc mất ổn định | 30 đợt liên tiếp, đo heap sau GC và kết nối còn giữ |
-| **Spike test** | Đo tác động của đột biến trong thời gian ngắn | Cuối tháng có 3 Job khởi chạy đồng thời |
-| **Failure/restart test** | Đo phục hồi sau lỗi mà vẫn bảo đảm dữ liệu đúng | Kill worker giữa Step, restart cùng JobInstance |
+| **Load test** | Validate expected load and peak load under representative conditions | 5 million orders/night, 2 concurrent Jobs |
+| **Stress test** | Push past expected limits to find breaking points and degradation behavior | Increase workers until the DB pool exhausts or Jobs time out |
+| **Soak/endurance test** | Run multiple consecutive batches over time to detect leaks, backlog buildup, or instability | 30 consecutive batches, measuring post-GC heap and retained connections |
+| **Spike test** | Measure the impact of short-duration bursts | Month-end with 3 Jobs launched simultaneously |
+| **Failure/restart test** | Measure recovery after failure while ensuring data correctness | Kill a worker mid-Step, restart the same JobInstance |
 
-Các loại thử này có thể kết hợp, nhưng mỗi lần chạy phải ghi rõ *đang kiểm tra điều gì* để không nhầm một lần thử quá tải với kết quả đạt SLA tải thông thường.
+These test types can be combined, but each run must explicitly document *what is being tested* so an overload test is never confused with a normal-load SLA pass.
 
-## 3. Định nghĩa tiêu chí thành công trước khi chạy
+## 3. Defining Success Criteria Before Running
 
-Giả sử doanh nghiệp có Job nạp dữ liệu giao dịch mỗi đêm. Bộ mục tiêu dưới đây **chỉ là ví dụ minh họa**, cần thay bằng yêu cầu thực tế trước khi dùng:
+Suppose an organization has a nightly transaction-loading Job. The target set below is **for illustration only** and must be replaced with actual requirements before use:
 
-| Nhóm tiêu chí | Mục tiêu thử nghiệm minh họa |
+| Criteria Group | Illustrative Test Target |
 | --- | --- |
-| Quy mô | 2 triệu giao dịch/đợt trong tình huống bình thường; 5 triệu khi cao điểm |
-| Thời gian | Đợt bình thường hoàn thành không quá **20 phút**; đợt cao điểm không quá **45 phút** |
-| Dữ liệu | Đầu ra khớp bản ghi hợp lệ, không mất, không ghi trùng khóa nghiệp vụ |
-| Vận hành | Không deadlock kéo dài, không OOM, không lỗi pool connection |
-| Restart | Sau lỗi giữa Job, hoàn tất lại mà không bỏ sót hay ghi trùng |
-| Tài nguyên | Không gây nghẽn đáng kể cho workload cùng dùng DB/API; có headroom đã thỏa thuận |
+| Scale | 2 million transactions/batch under normal conditions; 5 million at peak |
+| Duration | Normal batch completes in at most **20 minutes**; peak batch in at most **45 minutes** |
+| Data | Output matches valid records, no data loss, no duplicate business keys |
+| Operations | No prolonged deadlocks, no OOM, no connection pool errors |
+| Restart | After a mid-Job failure, completes without omissions or duplicate writes |
+| Resources | No significant contention for shared DB/API workloads; agreed headroom maintained |
 
-Nếu Job chỉ chạy một lần mỗi đêm, cần ít nhất thời gian hoàn tất và giới hạn tài nguyên. Nếu nhiều Job được lập lịch trùng nhau, cần thêm mục tiêu về **số Job chạy đồng thời**, thời gian chờ hàng đợi và ảnh hưởng tới các Job khác.
+If the Job runs only once per night, you need at least completion time and resource limits. If multiple Jobs have overlapping schedules, you must add targets for **concurrent Job count**, queue wait times, and impact on other Jobs.
 
-**Nguyên tắc:** kết quả "nhanh hơn" chỉ được coi là cải thiện khi đầu ra đúng và giới hạn tài nguyên được tôn trọng. Một cấu hình có tốc độ ghi cao nhưng rollback, skip không kiểm soát hoặc làm nghẽn database chung không phải cấu hình tốt.
+**Rule:** a "faster" result is only considered an improvement when output is correct and resource limits are respected. A configuration with high write speed that causes rollbacks, uncontrolled skips, or saturates a shared database is not a good configuration.
 
-### Các công thức cần dùng
+### Essential Formulas
 
-Gọi:
+Let:
 
-- `N_success`: số **bản ghi đầu ra hợp lệ, không trùng**, đã được ghi bền theo tiêu chí kiểm chứng.
-- `T_job`: thời gian thực tế của toàn Job, tính bằng giây.
-- `T_1`: thời gian chạy baseline một worker, với **cùng dữ liệu và điều kiện**.
-- `T_p`: thời gian với `p` worker hiệu dụng.
+- `N_success`: number of **valid, non-duplicate output records** durably written according to verification criteria.
+- `T_job`: actual wall-clock duration of the entire Job, in seconds.
+- `T_1`: single-worker baseline duration, with **the same data and conditions**.
+- `T_p`: duration with `p` effective workers.
 
-Khi đó:
+Then:
 
 ```text
 Throughput (record/s) = N_success / T_job
@@ -78,43 +78,43 @@ Speedup(p)            = T_1 / T_p
 Efficiency(p)         = Speedup(p) / p
 ```
 
-Efficiency chỉ là chỉ số so sánh đơn giản khi mô hình worker thực sự tương đương và dữ liệu/tài nguyên giữ nguyên. Ví dụ, hai Flow độc lập không nhất thiết tương đương hai partition của cùng Step; không nên đem efficiency của hai kiến trúc khác nhau kết luận máy nào "lãng phí" chỉ từ công thức này.
+Efficiency is only a simple comparison metric when worker models are truly equivalent and data/resources remain constant. For instance, two independent Flows are not necessarily equivalent to two partitions of the same Step; do not compare the efficiency of two different architectures to conclude which machine is "wasteful" from this formula alone.
 
-**Đừng lấy `readCount` hoặc `writeCount` làm kết quả kinh doanh cuối cùng mà không đối chiếu:** một item có thể bị đọc lại sau rollback/restart; một writer có thể upsert hoặc ghi nhiều bảng; partition manager có thể tổng hợp counter của worker. Tính số bản ghi kết quả theo quy tắc nghiệp vụ và kiểm chứng trên nơi lưu dữ liệu đích.
+**Do not treat `readCount` or `writeCount` as the final business outcome without reconciliation:** an item might be re-read after a rollback/restart; a writer might upsert or write to multiple tables; a partition manager might aggregate worker counters. Calculate result counts according to business rules and verify them against the target data store.
 
-## 4. Thiết kế dữ liệu thử đại diện cho production
+## 4. Designing Representative Test Data for Production
 
-Mục tiêu không nhất thiết là chép nguyên dữ liệu production. Một bộ dữ liệu **ẩn danh hoặc tổng hợp có thống kê tương đương** thường hữu ích và an toàn hơn. Điều quan trọng là giữ được các đặc điểm tác động đến hiệu năng.
+The goal is not necessarily to copy raw production data. An **anonymized or statistically equivalent synthetic dataset** is often more useful and safer. What matters is preserving the characteristics that affect performance.
 
-### 4.1. Những đặc điểm cần bảo toàn
+### 4.1. Characteristics to Preserve
 
-| Đặc điểm của dữ liệu | Vì sao ảnh hưởng hiệu năng | Gợi ý xây dựng |
+| Data Characteristic | Why It Affects Performance | Construction Tip |
 | --- | --- | --- |
-| Số lượng dòng, kích thước byte | Quyết định chi phí quét, truyền và ghi | Tạo các mức 0,1x; 1x; 2–3x và đỉnh dự báo |
-| Phân phối độ dài bản ghi | Bản ghi dài làm tăng I/O và cấp phát heap | Giữ phân vị kích thước thay vì mọi dòng cố định |
-| Độ chọn lọc của bộ lọc | Thay đổi lượng dữ liệu thật sự đi qua writer | Bảo toàn tỷ lệ bị filter và điều kiện truy vấn |
-| Cardinality và phân phối key | Ảnh hưởng index, lock, phân vùng và cache | Có key phổ biến, key hiếm, vùng dữ liệu nóng |
-| Quan hệ cha–con | Sinh join, lookup, khóa ngoại | Giữ tỷ lệ đơn hàng/khách hàng hoặc nghiệp vụ tương ứng |
-| Trùng lặp, bản ghi lỗi, null | Kích hoạt validation, skip, retry | Mô phỏng tỷ lệ lỗi và các dạng lỗi thực |
-| Thứ tự dữ liệu | Dữ liệu sắp xếp có thể thuận lợi hơn thực tế | Dùng thứ tự nguồn đã quan sát, kể cả out-of-order |
-| Tính tập trung theo thời gian | Cuối tháng/cuối quý có burst, khối lượng không đều | Tái tạo distribution theo ngày và khung giờ |
-| Độ trễ nguồn/đích | Có thể giới hạn throughput dù CPU rảnh | Dùng độ trễ, quota, kích thước pool gần thực tế |
+| Row count, byte size | Determines scan, transfer, and write costs | Create 0.1x, 1x, 2–3x, and forecasted peak levels |
+| Record length distribution | Long records increase I/O and heap allocation | Preserve size percentiles instead of fixed-length rows |
+| Filter selectivity | Changes how much data actually reaches the writer | Preserve filter rates and query conditions |
+| Cardinality and key distribution | Affects indexes, locks, partitioning, and caching | Include popular keys, rare keys, and hot data regions |
+| Parent–child relationships | Drives joins, lookups, and foreign keys | Maintain orders-per-customer or equivalent business ratios |
+| Duplicates, invalid records, nulls | Triggers validation, skip, and retry logic | Simulate actual error rates and error types |
+| Data ordering | Sorted data can be artificially favorable | Use observed source ordering, including out-of-order |
+| Temporal clustering | Month-end/quarter-end bursts and uneven volume | Reproduce daily and hourly distributions |
+| Source/target latency | Can cap throughput even when CPU is idle | Use realistic latency, quotas, and pool sizes |
 
-Ví dụ, nếu 1% khách hàng đóng góp 40% đơn hàng thì dữ liệu ngẫu nhiên phân phối đều sẽ che mất **hot key**, tranh chấp lock và hiện tượng partition không cân bằng. Bộ dữ liệu thử cần tái hiện dạng phân phối này ở mức thống kê hợp lý.
+For example, if 1% of customers account for 40% of orders, uniformly distributed random data will mask **hot keys**, lock contention, and unbalanced partitions. The test dataset must reproduce this distribution at a reasonable statistical level.
 
-### 4.2. Ba cách chuẩn bị dữ liệu
+### 4.2. Three Ways to Prepare Data
 
-1. **Snapshot đã khử định danh từ production:** giữ thống kê và quan hệ nhưng loại bỏ/biến đổi thông tin cá nhân, bí mật, dữ liệu nhạy cảm. Đánh giá lại khả năng tái nhận dạng và quyền truy cập trước khi dùng.
-2. **Sinh dữ liệu tổng hợp theo profile thực:** kiểm soát được seed, dung lượng, tỷ lệ lỗi và skew; có thể tái tạo chính xác giữa các lần thử. Không tự giả định dữ liệu đều nếu production bị lệch.
-3. **Kết hợp hai nguồn:** lấy thống kê về số lượng, kích thước, phân phối và kiểu lỗi từ dữ liệu thật; tạo dữ liệu thử tổng hợp phù hợp và kiểm chứng profile bằng thống kê đối chiếu.
+1. **De-identified production snapshot:** preserves statistics and relationships while removing or transforming personal information, secrets, and sensitive data. Re-assess re-identification risk and access permissions before use.
+2. **Profile-driven synthetic generation:** controls seed, volume, error rates, and skew; accurately reproducible across test runs. Never assume uniform distribution if production is skewed.
+3. **Hybrid approach:** extract counts, sizes, distributions, and error patterns from real data; generate matching synthetic test data and validate the profile with comparative statistics.
 
-Khi làm sạch dữ liệu phải giữ **tính nhất quán khóa**. Nếu thay thế customer ID thì mọi đơn hàng tham chiếu khách hàng đó phải dùng cùng một ID giả. Dữ liệu thử bị lỗi quan hệ sẽ khiến chi phí xử lý lỗi cao bất thường và không còn đại diện cho tải thật.
+When sanitizing data, preserve **key consistency**. If you replace a customer ID, every order referencing that customer must use the same surrogate ID. Test data with broken relationships causes abnormally high error-handling overhead and ceases to represent real load.
 
-Không trỏ load test vào hệ thống production hoặc kích hoạt side effect như gửi email, thu tiền, đồng bộ sang đối tác thật. Dùng môi trường và endpoint thử nghiệm, có giới hạn tải được phê duyệt; nếu cần đo API phụ thuộc, dùng sandbox với latency/quota đại diện.
+Do not point load tests at production systems or trigger real side effects such as sending emails, charging payments, or syncing to live partners. Use dedicated test environments and endpoints with approved load limits; to measure dependent APIs, use a sandbox with representative latency and quotas.
 
-### 4.3. Manifest để tái lập phép thử
+### 4.3. Manifest for Reproducible Testing
 
-Mỗi dataset nên kèm một **manifest** được quản lý ngoài nội dung Job:
+Each dataset should include a **manifest** managed outside the Job content:
 
 ```yaml
 datasetId: orders-2026-11-profile-v3
@@ -131,69 +131,69 @@ storage:
   expectedManifest: "s3://batch-test/expected/orders-v3.json"
 ```
 
-Các con số trên là **minh họa**, không phải phân phối mặc định của hệ thống bất kỳ. Cần xác định rõ khái niệm tỷ lệ (theo bản ghi hay theo khóa) và kiểm tra kết quả sau khi sinh. Nếu đặt manifest lên object storage, lưu thêm hash, phiên bản sinh dữ liệu và thời gian tạo để tránh vô tình thay đổi input giữa hai lần thử.
+The numbers above are **illustrative**, not default distributions of any system. Clearly define rate definitions (per record vs. per key) and verify generated output. If storing the manifest on object storage, also record its hash, generator version, and creation timestamp to avoid accidentally altering inputs between runs.
 
-Trong báo cáo, lưu phiên bản ứng dụng, cấu hình, manifest, seed và định danh lần chạy. Không lưu bí mật truy cập vào JobParameters hoặc log thử nghiệm.
+In reports, record the application version, configuration, manifest, seed, and run identifier. Never store access secrets in JobParameters or test logs.
 
-## 5. Thiết kế môi trường thử nghiệm có thể so sánh
+## 5. Designing a Comparable Test Environment
 
-Chạy load test trên laptop rồi suy ra năng lực cụm máy production thường dẫn đến kết luận sai. Nên mô tả tối thiểu:
+Running load tests on a laptop and extrapolating production cluster capacity usually leads to wrong conclusions. Document at minimum:
 
-- **Ứng dụng:** phiên bản JDK/Spring Boot/Spring Batch, heap Xms/Xmx, cài đặt GC, số CPU/vCPU và memory limit của container.
-- **Cơ sở dữ liệu:** engine/version, chỉ mục, thống kê, cấu hình transaction/isolation, buffer cache, connection pool, read replica nếu có.
-- **Hạ tầng lưu trữ:** local disk, SSD/network volume, object storage, throughput và latency thực tế.
-- **Hệ thống phụ thuộc:** API, broker, service tra cứu, giới hạn đồng thời và quota.
-- **Thời điểm và nhiễu:** backup, cron job, báo cáo khác, batch job khác, autoscaling, network contention.
+- **Application:** JDK/Spring Boot/Spring Batch versions, heap Xms/Xmx, GC settings, CPU/vCPU count, and container memory limits.
+- **Database:** engine/version, indexes, statistics, transaction/isolation settings, buffer cache, connection pool, and read replicas if any.
+- **Storage infrastructure:** local disk, SSD/network volume, object storage, and actual throughput/latency.
+- **Dependent systems:** APIs, brokers, lookup services, concurrency limits, and quotas.
+- **Timing and noise:** backups, cron jobs, other reports, other batch jobs, autoscaling, and network contention.
 
-Tạo các run **cùng dữ liệu, cùng số nguồn lực và cùng điều kiện cache** để so cấu hình. Một lần thử sau khi cache DB được làm nóng có thể nhanh hơn vì cache, không phải vì tăng thread.
+Execute runs with **the same data, same resource allocation, and same cache state** to compare configurations. A run executed after the DB cache has warmed up may be faster due to caching rather than added threads.
 
-### Cold run và warm run
+### Cold Runs and Warm Runs
 
-- **Cold run:** đo tình huống cache chưa được làm nóng; phù hợp nếu thực tế Job chạy hiếm hoặc dữ liệu mỗi ngày hoàn toàn mới.
-- **Warm run:** đo sau khi JVM/JIT, connection pool hoặc cache đã hoạt động; hữu ích cho Job chạy lặp lại.
-- Không trộn kết quả cold và warm trong cùng nhóm thống kê. Ghi rõ trạng thái cache, cách dọn output và điều kiện trước khi đo.
+- **Cold run:** measures scenarios where caches are cold; appropriate if the Job runs infrequently or each day's data is completely new.
+- **Warm run:** measures after JVM/JIT, connection pools, or caches are warmed; useful for repeatedly executed Jobs.
+- Do not mix cold and warm results in the same statistical group. Document cache state, output cleanup steps, and pre-run conditions.
 
-Nếu có thể, chạy **3–5 lần cho mỗi cấu hình** trong một môi trường ổn định, tách giai đoạn làm nóng và báo cáo median, khoảng biến thiên cùng các outlier. Với ít mẫu, đừng tuyên bố p95 Job duration là bằng chứng thống kê chắc chắn; thay vào đó cung cấp từng lần chạy và điều kiện thử.
+When possible, run **3–5 iterations per configuration** in a stable environment, separate warm-up phases, and report the median, range, and outliers. With small sample sizes, do not claim p95 Job duration as strong statistical proof; instead, provide individual run results and test conditions.
 
-## 6. Lập ma trận tải và một biến thay đổi mỗi lần
+## 6. Building a Load Matrix and Changing One Variable at a Time
 
-Hai trục tải rất khác nhau:
+Two distinct load axes exist:
 
-1. **Độ lớn của một Job:** số record, byte, độ phức tạp transform, kích thước partition.
-2. **Mức đồng thời của hệ thống:** bao nhiêu JobExecution/Flow/partition/chunk đang dùng chung CPU, DB, thread pool, kết nối, broker.
+1. **Single-Job scale:** record count, byte volume, transformation complexity, and partition size.
+2. **System concurrency:** how many JobExecutions/Flows/partitions/chunks share CPU, DB, thread pools, connections, and brokers.
 
-Tăng `gridSize` trong partitioning chưa chắc tăng số worker thực thi đồng thời; số task đang chạy còn phụ thuộc `TaskExecutor` và tài nguyên. Nếu đồng thời 3 Job và mỗi Job sử dụng 4 worker thì năng lực cao điểm dự kiến là **tới 12 worker** tại tầng đó, chưa kể worker ở các tầng split/remote khác. Cần tính tổng, không chỉ xem cài đặt của một Step.
+Increasing `gridSize` in partitioning does not guarantee more concurrently executing workers; the number of active tasks also depends on `TaskExecutor` and resources. If 3 Jobs run concurrently and each uses 4 workers, expected peak demand is **up to 12 workers** at that layer, excluding workers in other split or remote layers. Always calculate the total, not just one Step's setting.
 
-Ví dụ ma trận thử:
+Example test matrix:
 
-| Mã | Dataset | Job đồng thời | Worker/Job | Mục đích |
+| Code | Dataset | Concurrent Jobs | Workers/Job | Purpose |
 | --- | --- | --- | --- | --- |
-| S0 | 20.000 dòng | 1 | 1 | Smoke test kết nối và tính đúng |
-| B1 | 2 triệu dòng | 1 | 1 | Baseline tuần tự |
-| P2 | Cùng 2 triệu dòng | 1 | 2 | Kiểm tra lợi ích song song ban đầu |
-| P4 | Cùng 2 triệu dòng | 1 | 4 | Kiểm tra mở rộng |
-| P8 | Cùng 2 triệu dòng | 1 | 8 | Phát hiện điểm bão hòa |
-| L4 | 5 triệu dòng | 1 | 4 | Kiểm tra SLA đợt cao điểm |
-| C2 | 2 triệu dòng/Job | 2 | 4 | Tranh chấp tài nguyên giữa Job |
-| F4 | 2 triệu dòng | 1 | 4 | Lỗi giữa Job và restart |
+| S0 | 20,000 rows | 1 | 1 | Smoke test for connectivity and correctness |
+| B1 | 2 million rows | 1 | 1 | Sequential baseline |
+| P2 | Same 2 million rows | 1 | 2 | Check initial parallel gain |
+| P4 | Same 2 million rows | 1 | 4 | Check scaling |
+| P8 | Same 2 million rows | 1 | 8 | Detect saturation point |
+| L4 | 5 million rows | 1 | 4 | Check peak-batch SLA |
+| C2 | 2 million rows/Job | 2 | 4 | Inter-Job resource contention |
+| F4 | 2 million rows | 1 | 4 | Mid-Job failure and restart |
 
-**Mỗi run phải dùng output namespace/partition riêng** hoặc reset dữ liệu đích bằng quy trình rõ ràng. Nếu các run ghi chồng vào cùng bảng mà không dọn hoặc dùng khóa phân biệt, kết quả có thể bị ảnh hưởng bởi index phình to, unique constraint, cache và số liệu đã có từ run trước.
+**Every run must use an isolated output namespace/partition** or reset target data via an explicit procedure. If runs overwrite or append to the same table without cleanup or distinguishing keys, results can be skewed by index bloat, unique constraints, caching, and leftover data from prior runs.
 
-Khi so B1 với P2/P4/P8, giữ nguyên input snapshot, chính sách retry, chunk size, cấu hình DB và số tài nguyên. Nếu muốn đổi chunk size, tạo **loạt thử độc lập** với cùng worker count để tránh không biết cải thiện đến từ nguyên nhân nào.
+When comparing B1 with P2/P4/P8, keep the input snapshot, retry policy, chunk size, DB configuration, and resource limits constant. If you want to change chunk size, create an **independent test series** with the same worker count so you know which change caused the improvement.
 
-### Tách profile workload
+### Separating Workload Profiles
 
-Không gộp mọi tình huống vào một dataset rất lớn rồi chỉ đo tổng:
+Do not lump every scenario into one giant dataset and measure only the aggregate:
 
-- **CPU-heavy:** nhiều validate/transform/serialize, ít round-trip ngoài.
-- **DB-heavy:** join/lookup, batch insert/update, index contention.
-- **I/O-heavy:** file/object storage, nén/giải nén hoặc network.
-- **Error-heavy:** tỷ lệ lỗi/skip/retry đại diện cho ngày xấu.
-- **Skew-heavy:** các key hoặc partition có khối lượng không đều.
+- **CPU-heavy:** heavy validation/transformation/serialization, few external round-trips.
+- **DB-heavy:** joins/lookups, batch inserts/updates, index contention.
+- **I/O-heavy:** file/object storage, compression/decompression, or network transfers.
+- **Error-heavy:** error/skip/retry rates representative of bad days.
+- **Skew-heavy:** uneven data volume across keys or partitions.
 
-Một kiến trúc tối ưu cho dữ liệu đều và CPU-heavy có thể kém khi skew hoặc kết nối DB là nút thắt.
+An architecture optimized for uniform, CPU-heavy data may perform poorly when skew or DB connections become the bottleneck.
 
-## 7. Thu thập số đo đúng cấp độ
+## 7. Collecting Metrics at the Right Level
 
 ```mermaid
 flowchart LR
@@ -201,34 +201,34 @@ flowchart LR
     B --> C["JobExecution / StepExecution"]
     B --> D["CPU, heap, GC, threads"]
     B --> E["DB / I/O / API / broker"]
-    C --> F["Báo cáo thử nghiệm"]
+    C --> F["Test report"]
     D --> F
     E --> F
-    B --> G["Dữ liệu đầu ra"]
-    G --> H["Đối soát tính đúng"]
+    B --> G["Output data"]
+    G --> H["Correctness reconciliation"]
     H --> F
 ```
 
-### 7.1. Chỉ số Spring Batch
+### 7.1. Spring Batch Metrics
 
-Từ `JobExecution` và `StepExecution`, ghi nhận:
+From `JobExecution` and `StepExecution`, capture:
 
-| Chỉ số | Tác dụng |
+| Metric | Purpose |
 | --- | --- |
-| Job/Step start, end, status, exit status | Đo elapsed time và xác định chỗ dừng/lỗi |
-| `readCount`, `writeCount`, `filterCount` | Xem pipeline tiêu thụ và lọc bao nhiêu item |
-| `commitCount`, `rollbackCount` | Kiểm tra số transaction, lỗi và chi phí rollback |
-| `readSkipCount`, `processSkipCount`, `writeSkipCount` | Phân loại bản ghi bị bỏ qua |
-| StepExecution name và ID | Định vị partition hoặc nhánh chạy chậm |
-| Retry và lỗi ứng dụng | Phân biệt thời gian xử lý thật với thời gian backoff/retry |
+| Job/Step start, end, status, exit status | Measure elapsed time and locate stops/failures |
+| `readCount`, `writeCount`, `filterCount` | See how many items the pipeline consumes and filters |
+| `commitCount`, `rollbackCount` | Check transaction counts, errors, and rollback cost |
+| `readSkipCount`, `processSkipCount`, `writeSkipCount` | Classify skipped records |
+| StepExecution name and ID | Pinpoint slow partitions or branches |
+| Retries and application errors | Distinguish real processing time from backoff/retry wait |
 
-Spring Batch tích hợp quan sát qua Micrometer. Tùy phiên bản/cấu hình, các metric chuẩn với tiền tố `spring.batch` có thể gồm `spring.batch.job`, `spring.batch.step`, `spring.batch.item.read`, `spring.batch.item.process` và `spring.batch.chunk.write`. Các metric thời gian này **không thay thế** việc đối soát số bản ghi đầu ra hay đo thời gian chờ của hệ thống ngoài. Kiểm tra metric thực sự được đăng ký, exporter và nhãn trên phiên bản đang dùng.
+Spring Batch integrates observability via Micrometer. Depending on version and configuration, standard metrics prefixed with `spring.batch` may include `spring.batch.job`, `spring.batch.step`, `spring.batch.item.read`, `spring.batch.item.process`, and `spring.batch.chunk.write`. These timing metrics **do not replace** reconciling output record counts or measuring external system wait times. Verify which metrics are actually registered, their exporters, and their tags in your active version.
 
-**Không gắn `jobExecutionId` hoặc `customerId` làm label metric cho mọi điểm đo.** Cardinality quá cao gây tốn bộ nhớ và làm hệ thống metrics khó vận hành. Dùng nhãn tổng hợp như `job.name`/`step.name`/`status`; đặt execution ID trong structured log/tracing nơi phù hợp.
+**Do not attach `jobExecutionId` or `customerId` as metric labels on every observation.** Excessive cardinality consumes memory and strains metrics backends. Use low-cardinality labels like `job.name`/`step.name`/`status`; put execution IDs in structured logs or tracing where appropriate.
 
-### 7.2. Ví dụ Java: log thời gian và counter từng Step
+### 7.2. Java Example: Logging Per-Step Duration and Counters
 
-Ví dụ Spring Batch 5.x dưới đây đo ở `afterJob`; không lấy tổng `writeCount` của mọi Step làm "tổng bản ghi đúng" vì nhiều Step có thể xử lý cùng item, đặc biệt khi partition manager và các worker có số liệu tổng hợp.
+The Spring Batch 5.x example below measures in `afterJob`; do not sum `writeCount` across all Steps as the "total valid records" because multiple Steps may process the same items, especially when a partition manager and workers hold aggregated counts.
 
 ```java
 import java.time.Duration;
@@ -294,7 +294,7 @@ public class BatchPerformanceListener implements JobExecutionListener {
 }
 ```
 
-Đăng ký listener khi xây dựng Job, ví dụ:
+Register the listener when building the Job, for example:
 
 ```java
 return new JobBuilder("ordersLoadJob", jobRepository)
@@ -303,51 +303,51 @@ return new JobBuilder("ordersLoadJob", jobRepository)
         .build();
 ```
 
-Ví dụ này minh họa quan sát và không triển khai các Step cụ thể. Nếu Job có flow lồng nhau hoặc worker ở tiến trình khác, cần tổng hợp log/tracing theo execution ID và xem **StepExecution** của từng worker qua JobRepository hay hệ thống giám sát. Mã trên dùng các API thời gian của nhánh Spring Batch 5.x; hãy đối chiếu chữ ký API nếu dự án dùng nhánh khác.
+This example illustrates observability and omits concrete Step implementations. If a Job has nested flows or workers in separate processes, aggregate logs/traces by execution ID and inspect each worker's **StepExecution** via JobRepository or your monitoring system. The code above uses time APIs from the Spring Batch 5.x line; verify API signatures if your project uses a different version.
 
-### 7.3. Chỉ số tài nguyên bên ngoài Batch
+### 7.3. External Resource Metrics
 
-| Thành phần | Cần đo | Tín hiệu nút thắt |
+| Component | What to Measure | Bottleneck Signal |
 | --- | --- | --- |
-| CPU | Mức dùng tổng và theo container, throttling, load average | CPU sát trần, throughput không tăng |
-| Heap/GC | Used heap, allocation rate, GC pause, OOM | GC tăng mạnh khi tăng worker/chunk |
-| Connection pool | Active, idle, pending, acquisition latency | Chờ connection nhiều, timeout dù CPU rảnh |
-| Database | Query latency, CPU/IO, locks, deadlocks, wait events, WAL/log | Writer chậm, lock tăng, transaction kéo dài |
-| Disk/object storage | Read/write bytes/s, IOPS, latency, request throttle | Thời gian chờ I/O cao |
-| API phụ thuộc | p95/p99 latency, rate limit, timeout, retry, backoff | Nhiều 429/5xx, thread chờ |
-| Broker (nếu có) | Queue depth, consumer lag, redelivery, throughput | Manager phát nhanh hơn worker tiêu thụ |
-| JobRepository | Thời gian truy cập metadata, số StepExecution, lock | Khởi tạo/commit/điều phối chậm bất thường |
+| CPU | Total and per-container usage, throttling, load average | CPU near ceiling while throughput plateaus |
+| Heap/GC | Used heap, allocation rate, GC pauses, OOM | GC spikes sharply as workers or chunk size increase |
+| Connection pool | Active, idle, pending, acquisition latency | High connection wait or timeouts while CPU is idle |
+| Database | Query latency, CPU/IO, locks, deadlocks, wait events, WAL/log | Slow writes, rising lock waits, prolonged transactions |
+| Disk/object storage | Read/write bytes/s, IOPS, latency, request throttling | High I/O wait time |
+| Dependent APIs | p95/p99 latency, rate limits, timeouts, retries, backoff | Frequent 429/5xx responses, blocked threads |
+| Broker (if any) | Queue depth, consumer lag, redelivery, throughput | Manager dispatches faster than workers consume |
+| JobRepository | Metadata access latency, StepExecution count, locks | Unusually slow startup, commits, or coordination |
 
-**Đồng bộ mốc thời gian** log, metric và dấu mốc Job/Step. Một biểu đồ CPU độc lập, không biết lúc nào Step nào chạy, khó giúp xác định nguyên nhân.
+**Synchronize timestamps** across logs, metrics, and Job/Step milestones. A standalone CPU chart without knowing which Step ran when makes root-cause analysis difficult.
 
-## 8. Đối soát dữ liệu là điều kiện bắt buộc của load test
+## 8. Data Reconciliation Is Mandatory for Load Testing
 
-Giả sử source có 2 triệu dòng, trong đó 0,5% không hợp lệ và 0,2% trùng khóa nghiệp vụ. Không thể suy đơn giản "2 triệu input → 2 triệu output" nếu quy tắc nghiệp vụ cho phép loại bản ghi, deduplicate hoặc cập nhật record đã tồn tại.
+Suppose the source has 2 million rows, with 0.5% invalid records and 0.2% duplicate business keys. You cannot simply assume "2 million inputs → 2 million outputs" if business rules allow filtering records, deduplicating, or updating existing rows.
 
-Hãy tạo **hợp đồng đối soát** rõ ràng:
+Define an explicit **reconciliation contract**:
 
-1. Tổng input theo batch/run, số bản ghi hợp lệ, bị loại, bị trùng và lỗi theo từng lý do.
-2. Tập khóa nghiệp vụ kỳ vọng sau transform và deduplicate.
-3. Kiểm tra giá trị tổng hợp như tổng tiền, tổng số lượng, số bản ghi theo partition, ngày, loại giao dịch.
-4. Chứng cứ mỗi bản ghi đích được ghi/điều chỉnh đúng một lần theo quy tắc đã chọn.
-5. Kiểm tra lại sau lần chạy lỗi và restart; không chỉ sau happy path.
+1. Total input per batch/run, valid records, filtered records, duplicates, and errors categorized by reason.
+2. Expected set of business keys after transformation and deduplication.
+3. Aggregate value checks such as total amount, total quantity, and record counts per partition, date, or transaction type.
+4. Evidence that each target record was written or adjusted exactly once per chosen rules.
+5. Re-verification after failure and restart runs, not only after happy-path runs.
 
-Mẫu truy vấn minh họa (điều chỉnh tên bảng, schema và cú pháp theo hệ quản trị DB):
+Illustrative query templates (adjust table names, schemas, and syntax for your DBMS):
 
 ```sql
--- Đếm đầu ra cho đúng run, không đếm dữ liệu cũ.
+-- Count outputs for the exact run, excluding stale data.
 SELECT COUNT(*) AS row_count
 FROM orders_staging
 WHERE run_id = :runId;
 
--- Phát hiện khóa nghiệp vụ bị ghi trùng trong một run.
+-- Detect duplicate business keys written within a single run.
 SELECT business_order_id, COUNT(*) AS copies
 FROM orders_staging
 WHERE run_id = :runId
 GROUP BY business_order_id
 HAVING COUNT(*) > 1;
 
--- Đối soát tổng giá trị theo ngày nghiệp vụ.
+-- Reconcile aggregate amounts by business date.
 SELECT business_date, COUNT(*) AS row_count,
        SUM(amount) AS total_amount
 FROM orders_staging
@@ -355,178 +355,178 @@ WHERE run_id = :runId
 GROUP BY business_date;
 ```
 
-Truy vấn `COUNT(*)` lớn có thể tốn tài nguyên; khi load test, lên lịch bước đối soát **sau khi đo Job** hoặc báo cáo riêng thời gian đối soát, tránh làm sai elapsed time. Với dataset rất lớn, có thể dùng checksum/tổng hợp theo partition kết hợp sample có kiểm soát, nhưng quy tắc kiểm chứng phải đủ mạnh để phát hiện mất/trùng dữ liệu. Không thay đối soát bằng việc Job trả về `COMPLETED`.
+Large `COUNT(*)` queries can be expensive; during load tests, schedule the reconciliation step **after Job timing ends** or report reconciliation time separately so elapsed Job time is not distorted. For very large datasets, you can combine per-partition checksums/aggregates with controlled sampling, provided the verification rules are strong enough to catch missing or duplicate data. Never substitute Job `COMPLETED` status for actual data reconciliation.
 
-## 9. Đọc kết quả: speedup và dấu hiệu bão hòa
+## 9. Reading Results: Speedup and Saturation Signals
 
-Ví dụ giả lập một phép thử cùng **2 triệu dòng hợp lệ**, cùng hạ tầng và chính sách retry. Các số dưới đây dùng để học cách phân tích, **không phải benchmark thực tế của Spring Batch**:
+Simulated example of a test with the same **2 million valid rows**, identical infrastructure, and identical retry policy. These numbers are for learning analysis techniques, **not real Spring Batch benchmarks**:
 
-| Cấu hình | Thời gian Job | Throughput | Speedup so với 1 worker | Efficiency |
+| Configuration | Job Duration | Throughput | Speedup vs. 1 Worker | Efficiency |
 | --- | ---: | ---: | ---: | ---: |
-| 1 worker | 32 phút | ~1.042 record/s | 1,00× | 100% |
-| 2 worker | 20 phút | ~1.667 record/s | 1,60× | 80% |
-| 4 worker | 14 phút | ~2.381 record/s | 2,29× | ~57% |
-| 8 worker | 16 phút | ~2.083 record/s | 2,00× | 25% |
+| 1 worker | 32 min | ~1,042 record/s | 1.00× | 100% |
+| 2 workers | 20 min | ~1,667 record/s | 1.60× | 80% |
+| 4 workers | 14 min | ~2,381 record/s | 2.29× | ~57% |
+| 8 workers | 16 min | ~2,083 record/s | 2.00× | 25% |
 
-Từ 1 đến 4 worker, throughput tăng. Từ 4 đến 8 worker, Job lại **chậm hơn**: có thể do lock, connection pool, GC, I/O hoặc overhead điều phối. Để xác định nguyên nhân cần xem metric tài nguyên và timeline, không kết luận "Spring Batch không scale" chỉ từ một hàng trong bảng.
+From 1 to 4 workers, throughput increases. From 4 to 8 workers, the Job actually becomes **slower**: likely due to locks, connection pool contention, GC, I/O, or coordination overhead. To identify the exact cause, inspect resource metrics and timelines rather than concluding "Spring Batch doesn't scale" from a single table row.
 
-Nếu mục tiêu là 2 triệu dòng trong tối đa 20 phút, cả cấu hình 2 và 4 worker đều có vẻ đạt về thời gian. Cấu hình 2 worker có thể là lựa chọn tốt hơn khi tiết kiệm tài nguyên là ưu tiên và có đủ headroom; cấu hình 4 worker có thể cần thiết nếu nhiều Job cùng chạy hoặc SLA siết chặt. Hãy quyết định dựa trên **tải tổng thể, độ ổn định và chi phí**, không mặc định chọn thời gian ngắn nhất.
+If the target is 2 million rows in at most 20 minutes, both the 2-worker and 4-worker configurations appear to meet the time target. The 2-worker configuration may be preferable when resource efficiency is prioritized and headroom is sufficient; the 4-worker configuration may be needed if multiple Jobs overlap or SLAs tighten. Base your decision on **total load, stability, and cost**, rather than defaulting to the shortest duration.
 
-### Đọc đường cong tài nguyên
+### Reading Resource Curves
 
-- Throughput tăng gần tuyến tính, CPU còn dư, DB chưa nghẽn: có thể thử tăng concurrency thêm một mức.
-- Throughput đứng yên, CPU 100%: cần giảm xử lý dư thừa, tối ưu thuật toán/serialization hoặc tăng năng lực CPU; thêm thread thường không giải quyết.
-- Throughput đứng yên, CPU rảnh, DB connection pending cao: kiểm tra pool và truy vấn; chỉ tăng pool khi DB còn sức.
-- Lock wait/rollback tăng theo worker: xem lại transaction, key phân phối, thứ tự cập nhật và độ dài chunk.
-- Một partition kéo dài gấp nhiều lần phần còn lại: dữ liệu phân bố không đều, cần phân vùng theo lượng công việc thực tế thay vì chỉ chia đều khoảng ID.
-- API 429/503 tăng: giới hạn đồng thời và sử dụng retry có backoff; tăng worker sẽ làm tình hình xấu hơn.
+- Throughput scales nearly linearly, CPU has headroom, DB is not saturated: you can try stepping up concurrency one more level.
+- Throughput plateaus, CPU at 100%: eliminate redundant work, optimize algorithms/serialization, or scale CPU capacity; adding threads usually does not help.
+- Throughput plateaus, CPU idle, DB connection pending count high: inspect the pool and queries; only increase pool size if the DB still has capacity.
+- Lock waits/rollbacks rise with worker count: review transactions, key distribution, update ordering, and chunk length.
+- One partition takes several times longer than the rest: data distribution is skewed; partition by estimated work units rather than uniform ID ranges.
+- API 429/503 responses rise: cap concurrency and apply retry with backoff; adding workers will make things worse.
 
-## 10. Kiểm thử theo từng kiến trúc mở rộng Spring Batch
+## 10. Testing by Spring Batch Scaling Architecture
 
-Không có cấu hình concurrency tối ưu chung cho mọi Job. Với mỗi kiến trúc, đặt câu hỏi đo lường khác nhau:
+No single concurrency setting is optimal for all Jobs. Ask different measurement questions for each architecture:
 
-| Cách xử lý | Kiểm tra chính | Dấu hiệu cần cân nhắc thiết kế khác |
+| Approach | Primary Checks | Signals to Reconsider Design |
 | --- | --- | --- |
-| Step tuần tự | Thời gian reader/process/writer, batch insert, chunk size | Một tài nguyên gần trần hoặc SLA không đạt dù đã tối ưu |
-| Multi-threaded step | Thread safety, mức xử lý item song song, hiệu quả CPU | Reader/writer/transaction là nút thắt hoặc component không an toàn |
-| Parallel steps (split flow) | Hai Flow thực sự chồng thời gian không; join chờ nhánh nào | Nhánh quá mất cân bằng hoặc dữ liệu giữa Flow có phụ thuộc |
-| Local partitioning | Throughput theo partition, chênh lệch thời gian lớn nhất/nhỏ nhất | Hot partition, DB lock, overhead chia/ghép |
-| Remote partitioning | Thời gian dispatch, worker startup, phân bố tải, retry worker | Network/metadata overhead lớn hơn lợi ích xử lý |
-| Remote chunking | Broker lag, kích thước message, redelivery, tốc độ manager/worker | Manager/reader, middleware hoặc hệ thống ghi là nút thắt |
+| Sequential Step | Reader/processor/writer time, batch inserts, chunk size | A resource is near its ceiling or SLA fails despite tuning |
+| Multi-threaded Step | Thread safety, parallel item processing rate, CPU efficiency | Reader/writer/transaction is the bottleneck or components are unsafe |
+| Parallel Steps (split flow) | Whether Flows truly overlap in time; which branch delays the join | Branches are severely imbalanced or share data dependencies |
+| Local partitioning | Per-partition throughput, min/max duration spread | Hot partitions, DB locks, split/merge overhead |
+| Remote partitioning | Dispatch time, worker startup, load distribution, worker retries | Network/metadata overhead exceeds processing gains |
+| Remote chunking | Broker lag, message size, redelivery, manager/worker pace | Manager/reader, middleware, or target writer is the bottleneck |
 
-Các điểm cụ thể:
+Specific points:
 
-**Parallel steps:** tổng thời gian vùng split thường gần thời gian của nhánh **chậm nhất** cộng overhead. Tối ưu một nhánh đã rất nhanh hầu như không giảm thời gian Job nếu nhánh kia vẫn dài. Đo timeline theo `Flow/StepExecution` để nhìn điểm join.
+**Parallel steps:** total split duration is usually close to the **slowest** branch plus overhead. Optimizing an already fast branch rarely reduces Job duration if another branch remains long. Measure timelines per `Flow/StepExecution` to see the join wait.
 
-**Partitioning:** ghi thời gian, số record và số lỗi của **từng partition**. Khi chia theo range ID, khoảng có ít ID nhưng nhiều record liên quan có thể tốn hơn khoảng khác. Phân vùng theo ước lượng *work units* hoặc dùng key/hash hợp lý có thể tốt hơn chia đều số khoảng.
+**Partitioning:** record duration, record count, and error count for **each partition**. When partitioning by ID range, a range with fewer IDs might still have far more child records than another. Partitioning by estimated *work units* or an appropriate key/hash often beats equal-size ID ranges.
 
-**Multi-threaded step:** hành vi thread đối với reader, processor, writer và transaction có thể khác giữa các phiên bản/cách cấu hình. Chỉ tăng `TaskExecutor` khi đã kiểm tra hợp đồng thread safety và luồng giao dịch của phiên bản đang sử dụng. Một bước chạy nhanh nhưng không restart được chính xác chưa đạt yêu cầu tải lớn.
+**Multi-threaded step:** thread behavior across readers, processors, writers, and transactions can vary across versions and configurations. Only increase `TaskExecutor` after verifying thread-safety contracts and transaction flow for your version. A fast step that cannot restart accurately does not satisfy large-load requirements.
 
-**Mô hình phân tán:** đo riêng overhead kết nối/queue/serialization, idempotency khi redelivery và khả năng worker truy cập dữ liệu. Chi phí vận hành broker và nhiều process cũng là một phần chi phí kiến trúc.
+**Distributed models:** measure connection/queue/serialization overhead separately, along with idempotency during redelivery and worker data access. Broker and multi-process operational overhead is also part of architectural cost.
 
-Spring Batch khuyến nghị **đo một Job thực tế ở cấu hình đơn giản trước khi tăng mức song song**; đây là cách lập baseline và tránh thêm độ phức tạp không cần thiết.
+Spring Batch recommends **measuring a realistic Job in a simple configuration before adding parallelism**; this establishes a baseline and avoids unnecessary complexity.
 
-## 11. Failure injection và restart dưới tải
+## 11. Failure Injection and Restart Under Load
 
-Load test chỉ chạy thành công một lần chưa đủ. Khối lượng dữ liệu lớn khiến xác suất timeout, worker chết, mạng chập chờn hoặc DB failover tăng lên. Cần thử khôi phục có kiểm soát trong môi trường riêng.
+Passing a single successful load test is not enough. High data volume increases the probability of timeouts, worker crashes, network blips, or DB failovers. Controlled recovery testing in an isolated environment is essential.
 
-Một kịch bản:
+One scenario:
 
-1. Chạy Job với snapshot **cố định**, dùng `JobParameters` định danh đúng một `JobInstance`.
-2. Sau khi một số chunk đã commit, chủ động gây lỗi ở Step đọc/ghi hoặc kill một worker theo phương án thử được kiểm soát.
-3. Ghi `JobExecution/StepExecution ID`, Step và partition lỗi, số commit/rollback và số record đã ghi bền.
-4. Restart **cùng JobInstance** theo cơ chế Spring Batch, không vô tình tạo instance mới bằng tham số định danh khác.
-5. Đối soát output cuối, bảo đảm bản ghi không mất/trùng và các Step/partition đã `COMPLETED` được xử lý đúng theo chính sách restart.
-6. Đo **recovery time** và tổng thời gian từ lần launch đầu tiên đến lúc dữ liệu cuối sẵn sàng; so với mục tiêu vận hành.
+1. Run the Job on a **fixed** snapshot using `JobParameters` that uniquely identify one `JobInstance`.
+2. After several chunks have committed, intentionally inject an error in a read/write Step or kill a worker following a controlled test plan.
+3. Record the `JobExecution/StepExecution ID`, failed Step and partition, commit/rollback counts, and durably written record count.
+4. Restart the **same JobInstance** via Spring Batch mechanisms, without accidentally creating a new instance using different identifying parameters.
+5. Reconcile final output, ensuring no records are lost or duplicated and `COMPLETED` Steps/partitions behave properly per restart policies.
+6. Measure **recovery time** and total elapsed time from the initial launch until final data readiness; compare against operational targets.
 
-**Lưu ý:** restart không tự bảo đảm *exactly-once* cho mọi hệ thống ngoài DB. ItemWriter có thể đã gửi request thành công nhưng tiến trình chết trước khi lưu checkpoint. Khi chạy lại, hệ thống đích có thể nhận request lần hai. Cần khóa idempotency, unique constraint, staging và reconciliation phù hợp.
+**Note:** restart does not automatically guarantee *exactly-once* semantics for external non-DB systems. An `ItemWriter` might successfully send a request before the process crashes prior to saving its checkpoint. Upon restart, the target system may receive the request a second time. Apply appropriate idempotency keys, unique constraints, staging tables, and reconciliation.
 
-Đừng đánh đồng các chỉ số:
+Do not conflate these metrics:
 
-- **Throughput của một lần chạy thành công:** chỉ đo thời gian run đã hoàn tất.
-- **Recovery time:** từ khi phát hiện lỗi đến khi công việc tiếp tục/hoàn tất theo định nghĩa rõ ràng.
-- **End-to-end elapsed có sự cố:** từ bắt đầu run đầu tiên đến khi có kết quả cuối, bao gồm phát hiện lỗi, chờ, restart và xử lý lại.
+- **Single successful run throughput:** measures only the completed run duration.
+- **Recovery time:** from failure detection until work resumes or completes per a clear definition.
+- **End-to-end elapsed with incident:** from the start of the first run until final output is ready, including detection, wait, restart, and reprocessing.
 
-Một cấu hình nhanh hơn 10% trong happy path nhưng mỗi lần lỗi mất hàng giờ để sửa dữ liệu có thể tệ hơn cấu hình chậm hơn và restart an toàn.
+A configuration that is 10% faster on the happy path but costs hours of manual data repair on every failure can be worse than a slightly slower configuration with safe restarts.
 
-## 12. Quy trình thực hiện load test có thể lặp lại
+## 12. Repeatable Load-Testing Workflow
 
 ```mermaid
 flowchart TD
-    A["Xác định SLA và tài nguyên"] --> B["Chốt dataset/manifest"]
-    B --> C["Chuẩn bị môi trường và baseline"]
-    C --> D["Chạy tải theo ma trận"]
-    D --> E["Thu Job/Step và hạ tầng metrics"]
-    E --> F["Đối soát dữ liệu"]
-    F --> G{"Đạt độ chính xác?"}
-    G -- "Không" --> H["Sửa tính đúng / restart"]
+    A["Define SLA and resources"] --> B["Lock dataset/manifest"]
+    B --> C["Prepare environment and baseline"]
+    C --> D["Run matrix load tests"]
+    D --> E["Collect Job/Step and infra metrics"]
+    E --> F["Reconcile data"]
+    F --> G{"Accuracy met?"}
+    G -- "No" --> H["Fix correctness / restart"]
     H --> C
-    G -- "Có" --> I["Tìm nút thắt và so SLA"]
-    I --> J["Chọn cấu hình / kiến trúc"]
-    J --> K["Chạy lại để xác nhận + stress/restart"]
+    G -- "Yes" --> I["Find bottlenecks and compare SLA"]
+    I --> J["Select configuration / architecture"]
+    J --> K["Re-run to confirm + stress/restart"]
 ```
 
-### Bước 1 — Chốt phạm vi thử
+### Step 1 — Lock Test Scope
 
-Ghi rõ Job nào, nguồn/đích nào, kích thước dữ liệu, tỷ lệ lỗi, concurrency, SLA và tài nguyên được phép dùng. Phân biệt các biến có thể thay đổi và các biến phải cố định trong nhóm thử.
+Document which Job, which source/target, data size, error rate, concurrency, SLA, and allowed resources. Separate variables that may change from variables held constant within the test group.
 
-### Bước 2 — Chuẩn bị dữ liệu và trạng thái đầu
+### Step 2 — Prepare Data and Initial State
 
-Khóa dataset snapshot/seed, profile, expected count/checksum và output namespace. Chuẩn bị dữ liệu đã khử định danh hoặc dữ liệu sinh an toàn; đảm bảo các service thử nghiệm có quota phù hợp.
+Lock the dataset snapshot/seed, profile, expected counts/checksums, and output namespace. Prepare de-identified or safely generated data; ensure test services have appropriate quotas.
 
-### Bước 3 — Đo baseline
+### Step 3 — Measure Baseline
 
-Chạy phiên bản đơn giản nhất đáp ứng đúng chức năng, thường một Step/Job tuần tự. Thu thời gian theo Step và resource metrics trước khi quyết định thêm thread hoặc partition.
+Run the simplest functionally correct version, usually a sequential Step/Job. Collect per-Step timings and resource metrics before deciding to add threads or partitions.
 
-### Bước 4 — Thay một biến và chạy nhiều lần
+### Step 4 — Vary One Parameter and Repeat
 
-Ví dụ thử số worker 1 → 2 → 4 → 8, cố định chunk size. Sau đó, nếu cần, chọn một mức worker rồi thử chunk size hoặc batch write size trên loạt thử riêng. Kết quả lần chạy phải gắn với cấu hình cụ thể.
+For example, test worker counts 1 → 2 → 4 → 8 with chunk size fixed. Then, if needed, pick one worker level and test chunk size or batch write size in a separate series. Every run result must map to an exact configuration.
 
-### Bước 5 — Đối soát và kiểm thử lỗi
+### Step 5 — Reconcile and Test Failures
 
-So số đầu ra, các tổng nghiệp vụ, uniqueness, số skip và retry. Chỉ khi đúng dữ liệu mới so tốc độ; sau đó chạy lại với failure injection và restart.
+Compare output counts, business totals, uniqueness, skips, and retries. Only compare speed once data is verified correct; then re-run with failure injection and restart.
 
-### Bước 6 — Chọn và xác nhận cấu hình
+### Step 6 — Select and Validate Configuration
 
-Chọn cấu hình đáp ứng SLA ở tải bình thường, tải cao điểm và khi nhiều Job đồng thời, với headroom phù hợp. Chạy lại trên môi trường gần production trước khi đưa vào vận hành; ghi nhận giới hạn áp dụng của kết quả.
+Choose the configuration that meets SLAs under normal load, peak load, and concurrent Jobs, with adequate headroom. Re-run in a production-like environment before rollout; document the validity boundaries of the results.
 
-## 13. Báo cáo load test để ra quyết định
+## 13. Load Test Report for Decision-Making
 
-Một báo cáo ngắn nhưng kiểm chứng được nên ghi:
+A concise, verifiable report should include:
 
-| Mục | Nội dung cần có |
+| Section | Required Content |
 | --- | --- |
-| Phiên bản | Commit/tag ứng dụng, JDK, Spring Batch, runtime/DB, cấu hình tài nguyên |
-| Dữ liệu | Dataset ID, seed/hash, quy mô, profile skew/lỗi, expected result |
-| Mục tiêu | SLA, throughput tối thiểu, tài nguyên tối đa, tiêu chí đúng dữ liệu |
-| Cấu hình | Worker/thread, gridSize, chunk size, pool size, retry, isolation |
-| Kết quả | Thời gian Job, throughput đối soát, Step chậm, số run thành công/thất bại |
-| Hạ tầng | CPU, heap/GC, DB locks/wait, connection pool, I/O, broker/API |
-| Tính đúng | Số đầu ra, trùng, thiếu, kiểm tra tổng giá trị, retry/restart |
-| Quyết định | Cấu hình khuyến nghị, giới hạn tải, yếu tố phải giám sát, bước tiếp theo |
+| Versions | Application commit/tag, JDK, Spring Batch, runtime/DB, resource limits |
+| Data | Dataset ID, seed/hash, scale, skew/error profile, expected result |
+| Targets | SLA, minimum throughput, maximum resources, data correctness criteria |
+| Configuration | Workers/threads, gridSize, chunk size, pool size, retry, isolation |
+| Results | Job duration, reconciled throughput, slowest Step, succeeded/failed runs |
+| Infrastructure | CPU, heap/GC, DB locks/waits, connection pool, I/O, broker/API |
+| Correctness | Output count, duplicates, missing rows, aggregate value checks, retry/restart |
+| Decision | Recommended configuration, load limits, items to monitor, next steps |
 
-Ví dụ kết luận theo bảng thử ở mục 9:
+Example conclusion based on the table in Section 9:
 
-> Với dataset minh họa 2 triệu dòng, mức 4 worker rút thời gian toàn Job từ 32 xuống 14 phút và không thấy lỗi đối soát trong các run đã thử. Mức 8 worker chậm hơn (16 phút), nên cần xem thêm connection/lock/GC trước khi tăng concurrency. Kết luận này chỉ áp dụng cho phiên bản, dataset và môi trường đã ghi nhận; chưa chứng minh khả năng đạt SLA khi nhiều Job chạy chung.
+> On the illustrative 2-million-row dataset, 4 workers reduced total Job duration from 32 to 14 minutes with zero reconciliation errors across tested runs. At 8 workers, duration regressed (16 minutes), so connection/lock/GC behavior must be investigated before increasing concurrency. This conclusion applies only to the recorded version, dataset, and environment; it does not yet prove SLA compliance when multiple Jobs run concurrently.
 
-Đây là cấu trúc báo cáo, **không phải một kết quả đo thật**. Nếu cần kết luận cho production, phải kèm dữ liệu đo, số lần lặp và bằng chứng đối soát.
+This is a report structure, **not a real measurement result**. To draw conclusions for production, include measured data, iteration counts, and reconciliation evidence.
 
-## 14. Các sai lầm phổ biến
+## 14. Common Pitfalls
 
-1. **Dùng 10.000 dòng sạch, đồng đều để suy ra tải 10 triệu dòng:** không phát hiện skew, GC, IO, quota và key nóng.
-2. **So hai cấu hình trên dataset khác nhau:** không biết khác biệt đến từ mã hay dữ liệu.
-3. **Chạy trên DB chung có workload thay đổi mà không ghi nhiễu:** kết quả dễ đảo chiều do backup, cache hoặc Job khác.
-4. **Chỉ xem số thread và readCount:** không chứng minh kết quả nghiệp vụ đã commit, không phản ánh bottleneck bên ngoài.
-5. **Cứ tăng `gridSize` là kỳ vọng throughput tăng:** partition không đồng nghĩa số worker chạy đồng thời; partition quá nhỏ còn tăng overhead.
-6. **Không kiểm tra thread safety:** tăng throughput bề ngoài nhưng làm sai checkpoint, ghi trùng hoặc hỏng file.
-7. **Đặt connection pool vượt xa năng lực DB:** gây lock/thrash/timeout, làm hại dịch vụ khác.
-8. **Không thử restart:** các tác dụng phụ không idempotent chỉ lộ ra khi job lỗi giữa chừng.
-9. **Gộp cold run với warm run:** đánh giá sai hiệu quả thay đổi cấu hình.
-10. **Chọn cấu hình nhanh nhất của một run duy nhất:** bỏ qua độ biến thiên, tải trùng lịch và chi phí tài nguyên.
+1. **Using 10,000 clean, uniform rows to extrapolate 10 million rows:** misses skew, GC, I/O, quotas, and hot keys.
+2. **Comparing two configurations on different datasets:** impossible to tell whether differences come from code or data.
+3. **Running on a shared DB with fluctuating workloads without logging noise:** results flip unpredictably due to backups, cache state, or other Jobs.
+4. **Looking only at thread count and `readCount`:** fails to prove business output was committed or reveal external bottlenecks.
+5. **Assuming increasing `gridSize` automatically increases throughput:** partition count does not equal active worker count; overly small partitions add overhead.
+6. **Skipping thread-safety verification:** inflates apparent throughput while corrupting checkpoints, duplicating writes, or mangling files.
+7. **Sizing the connection pool far beyond DB capacity:** causes locking, thrashing, timeouts, and degrades other services.
+8. **Skipping restart tests:** non-idempotent side effects only surface when a Job fails mid-flight.
+9. **Mixing cold runs and warm runs:** distorts evaluation of configuration changes.
+10. **Picking the single fastest run:** ignores variance, overlapping schedules, and resource costs.
 
-## 15. Bài thực hành
+## 15. Hands-On Exercise
 
-Thiết kế một Job nạp dữ liệu đơn hàng với các Step: `readValidateOrdersStep` → `writeOrdersStep` → `summarizeStep` (có thể kết hợp đọc/ghi trong một Step chunk-oriented nếu hợp lý). Dùng DB và dataset thử nghiệm tách biệt.
+Design an order-loading Job with Steps: `readValidateOrdersStep` → `writeOrdersStep` → `summarizeStep` (you may combine reading and writing into one chunk-oriented Step if appropriate). Use an isolated test DB and dataset.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Sinh hai dataset cùng profile: **200.000 dòng** để kiểm tra tính đúng và **2 triệu dòng** để load test. Thêm các nhóm key nóng, bản ghi trùng và bản ghi lỗi theo tỷ lệ xác định.
-2. Chạy baseline một worker; lưu `JobExecutionId`, thời gian, số record hợp lệ, số row trong bảng đích, số lỗi và số rollback.
-3. Chạy cấu hình song song bằng **partitioning theo khoảng key hoặc một cơ chế phân vùng phù hợp**, thử 2, 4, 8 worker. Đảm bảo không có hai partition cùng sở hữu bản ghi.
-4. Vẽ biểu đồ thời gian và throughput theo số worker; tìm thời điểm kết quả không còn tốt lên và đối chiếu CPU/DB/GC.
-5. Gây lỗi giữa một partition, restart cùng JobInstance, xác nhận tính đầy đủ và không trùng theo khóa nghiệp vụ.
-6. Viết một trang báo cáo nêu rõ **cấu hình đạt SLA**, bộ dữ liệu dùng đo, dấu hiệu nút thắt và giới hạn thử nghiệm.
+1. Generate two datasets with the same profile: **200,000 rows** for correctness verification and **2 million rows** for load testing. Include hot-key groups, duplicate records, and invalid records at defined rates.
+2. Run a single-worker baseline; record `JobExecutionId`, duration, valid record count, target table row count, errors, and rollbacks.
+3. Run a parallel configuration using **key-range partitioning or a suitable partitioning mechanism**, testing 2, 4, and 8 workers. Ensure no two partitions own the same record.
+4. Plot duration and throughput against worker count; find where performance stops improving and correlate with CPU/DB/GC metrics.
+5. Inject a failure mid-partition, restart the same JobInstance, and verify completeness and absence of duplicates by business key.
+6. Write a one-page report stating the **SLA-compliant configuration**, test dataset used, bottleneck signals, and test limitations.
 
-**Câu hỏi để tự đánh giá:**
+**Self-assessment questions:**
 
-- Nếu tăng 4 lên 8 worker nhưng tốc độ giảm, bạn sẽ xem ba metric nào trước và tại sao?
-- Vì sao một dataset có cardinality khác production có thể khiến kết quả partitioning quá lạc quan?
-- Nếu `writeCount` bằng số dòng kỳ vọng nhưng bảng đích thiếu dòng, bạn cần kiểm tra điều gì?
-- Làm thế nào để so hai lần thử mà không bị ảnh hưởng bởi cache DB, output còn sót và Job khác?
-- Khi restart sau khi ghi dữ liệu một phần, điều kiện nào phải đúng để không tạo đơn hàng trùng?
-- Khi nào nên tối ưu SQL/index/chunk trước khi áp dụng remote partitioning?
+- If scaling from 4 to 8 workers reduces speed, which three metrics would you inspect first and why?
+- Why can a dataset with different cardinality from production produce overly optimistic partitioning results?
+- If `writeCount` matches the expected row count but the target table is missing rows, what should you check?
+- How do you compare two test runs without interference from DB caching, leftover output, and other Jobs?
+- When restarting after partial writes, what conditions must hold to avoid creating duplicate orders?
+- When should you optimize SQL/indexes/chunk size before adopting remote partitioning?
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html).
 - [Spring Batch Reference — Micrometer support](https://docs.spring.io/spring-batch/reference/spring-batch-observability/micrometer.html).

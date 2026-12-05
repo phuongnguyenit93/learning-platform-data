@@ -1,61 +1,61 @@
-# Kiểm tra image chạy được với các nguồn cấu hình đã chọn
+# Verifying the image works with selected configuration sources
 
-## Mục tiêu của bài học
+## Lesson objectives
 
-Trong chương **Đóng gói ứng dụng** của module **SPRING_CLOUD_KUBERNETES**, một image build thành công mới chứng minh rằng bước tạo image đã hoàn tất. Trước khi triển khai, cần chứng minh tiến trình Spring trong image thực sự đọc được các nguồn cấu hình đã chọn, nhận đúng giá trị và phản ứng đúng khi thiếu cấu hình bắt buộc.
+In the **Application Packaging** chapter of the **SPRING_CLOUD_KUBERNETES** module, a successfully built image only proves that the image creation step finished. Before deploying, you must prove the Spring process inside the image actually reads the chosen configuration sources, receives the right values, and reacts properly when required configuration is missing.
 
-Bài học hướng dẫn thiết kế phép kiểm tra có thể lặp lại cho biến môi trường, tệp cấu hình ngoài JAR, ConfigMap, Secret và nguồn Kubernetes API nếu ứng dụng sử dụng Spring Cloud Kubernetes để đọc API. Nguyên tắc xuyên suốt là **giữ nguyên image, thay đầu vào lúc chạy, đối chiếu đầu ra có thể quan sát**.
+This lesson guides you through designing repeatable tests for environment variables, external YAML files outside the JAR, ConfigMaps, Secrets, and Kubernetes API sources if the application uses Spring Cloud Kubernetes to read the API. The guiding principle is **keep the image unchanged, vary runtime inputs, and assert observable outputs**.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Lập ma trận kiểm tra theo đúng phương án cấu hình của ứng dụng.
-- Nhận biết ứng dụng dùng giá trị từ nguồn được chọn hay đang âm thầm dùng mặc định.
-- Kiểm tra image bằng Docker và trên Kubernetes với cùng artifact.
-- Tách lỗi mount, quyền Linux, binding, RBAC và thứ tự ghi đè cấu hình.
-- Thu thập bằng chứng đủ để quyết định image đã sẵn sàng cho môi trường triển khai hay chưa.
+- Build a test matrix matching the application's exact configuration strategy.
+- Detect whether the application uses values from the selected source or silently falls back to defaults.
+- Verify the image with Docker and on Kubernetes using the exact same artifact.
+- Separate mount errors, Linux permissions, binding, RBAC, and configuration override order.
+- Gather sufficient evidence to decide whether an image is ready for a deployment environment.
 
-Các ví dụ dùng Linux container, Java 21 và một dự án Spring Boot tương thích có web server, Actuator và Bean Validation. Lệnh trên máy cá nhân viết theo PowerShell. Chọn phiên bản Spring Boot, Spring Cloud và Spring Cloud Kubernetes tương thích với dự án; không nâng phiên bản chỉ để sao chép ví dụ.
+Examples use Linux containers, Java 21, and a compatible Spring Boot project with a web server, Actuator, and Bean Validation. Local machine commands are written in PowerShell. Choose Spring Boot, Spring Cloud, and Spring Cloud Kubernetes versions compatible with your project; do not upgrade versions solely to copy examples.
 
-## 1. Chốt hợp đồng cấu hình trước khi chạy image
+## 1. Lock the configuration contract before running the image
 
-### 1.1. Chọn nguồn, cách đọc và hành vi khi thiếu
+### 1.1. Select sources, read mechanisms, and missing-data behavior
 
-Với mỗi cấu hình, hãy ghi rõ ba điều: nguồn cung cấp, cơ chế đưa vào Spring và hành vi khi không có dữ liệu.
+For each configuration item, specify three things: supply source, how it enters Spring, and behavior when data is absent.
 
-| Nguồn được chọn | Cơ chế đọc | Điều cần kiểm tra |
+| Selected source | Read mechanism | What to verify |
 | --- | --- | --- |
-| Cấu hình đóng gói trong JAR | Spring Boot đọc classpath | Giá trị mặc định có mặt và không chứa bí mật |
-| Biến môi trường | Environment và binding của Spring | Tên biến, giá trị và thứ tự ghi đè |
-| Tệp YAML ngoài JAR | Đường dẫn cấu hình ngoài hoặc import | Tệp có tồn tại, đọc được và thực sự được nạp |
-| ConfigMap qua volume | Kubelet mount tệp, Spring Boot đọc tệp | Tên tài nguyên, key, mount path và cơ chế nạp tệp |
-| Secret qua từng tệp | Volume và `configtree:` | Tên tệp ánh xạ đúng property, quyền đọc phù hợp |
-| ConfigMap/Secret qua API | Spring Cloud Kubernetes client | Starter, import, namespace, tên nguồn, token và RBAC |
+| Configuration packaged inside JAR | Spring Boot reads classpath | Defaults are present and contain no secrets |
+| Environment variables | Spring Environment and binding | Variable names, values, and override order |
+| External YAML file outside JAR | External config location or import | File exists, is readable, and is actually loaded |
+| ConfigMap via volume | Kubelet mounts file, Spring Boot reads file | Resource name, key, mount path, and file loading mechanism |
+| Secret as individual files | Volume and `configtree:` | Filenames map to right properties, proper read permissions |
+| ConfigMap/Secret via API | Spring Cloud Kubernetes client | Starter, import, namespace, source name, token, and RBAC |
 
-ConfigMap và Secret cũng có thể được ánh xạ sang biến môi trường bằng `configMapKeyRef` hoặc `secretKeyRef`. Khi đó, Spring nhận biến môi trường; ứng dụng không cần tự gọi Kubernetes API để lấy chúng.
+ConfigMaps and Secrets can also map to environment variables via `configMapKeyRef` or `secretKeyRef`. In that case, Spring receives environment variables; the application does not need to call the Kubernetes API itself to fetch them.
 
-Không bắt mọi ứng dụng kiểm tra tất cả các hàng. Nếu triển khai chỉ dùng ConfigMap qua volume và Secret qua tệp, đó là hai cơ chế bắt buộc của bản triển khai. Cách đọc qua API là một lựa chọn riêng.
+Do not force every application to test every row. If deployment only uses ConfigMap via volume and Secret via files, those are the two mandatory mechanisms for that deployment. API-based reading is a separate choice.
 
-### 1.2. Xác định đầu vào bắt buộc
+### 1.2. Define required inputs
 
-Trong bài thực hành, ứng dụng có ba property:
+In this exercise, the application has three properties:
 
-| Property | Ý nghĩa | Quy tắc |
+| Property | Meaning | Rule |
 | --- | --- | --- |
-| `lesson.marker` | Dấu nhận biết nguồn cấu hình | Mỗi ca thử dùng một giá trị khác nhau |
-| `lesson.endpoint` | Địa chỉ dịch vụ phụ thuộc giả lập | Phải khớp giá trị mong đợi của ca thử |
-| `lesson.token` | Token giả phục vụ thực hành | Bắt buộc, không có mặc định trong JAR |
+| `lesson.marker` | Identifier for configuration source | Each test case uses a distinct value |
+| `lesson.endpoint` | Mock downstream service address | Must match the test case's expected value |
+| `lesson.token` | Dummy token for practice | Required, no default in the JAR |
 
-Ví dụ `env-v1`, `file-v1` và `k8s-file-v1` là các marker khác nhau. Nếu mong đợi `file-v1` mà nhận `packaged-default`, tiến trình có thể vẫn chạy nhưng phép kiểm tra phải thất bại.
+For example, `env-v1`, `file-v1`, and `k8s-file-v1` are distinct markers. If expecting `file-v1` and receiving `packaged-default`, the process may still be running, yet the test must fail.
 
-Trong ứng dụng thực tế, thay bộ property minh họa bằng hợp đồng thật: URL, timeout, tên hàng đợi, thông tin kết nối hoặc lựa chọn discovery/load balancing. Những thay đổi này cần được chuẩn bị trước khi build image cần kiểm tra.
+In real applications, replace the illustrative property set with the real contract: URLs, timeouts, queue names, connection info, or discovery/load-balancing choices. Prepare these before building the image under test.
 
-## 2. Tạo điểm quan sát an toàn trong ứng dụng thực hành
+## 2. Create a safe observation point in the practice app
 
-### 2.1. Kiểm tra cấu hình đã bind vào bean
+### 2.1. Verify configuration bound into a bean
 
-Dự án mẫu cần các thành phần web MVC, Actuator và Bean Validation. Với dự án Spring Boot 3 dùng Maven, đó thường là `spring-boot-starter-web`, `spring-boot-starter-actuator` và `spring-boot-starter-validation`; dùng các dependency tương ứng của phiên bản dự án.
+The sample project needs Web MVC, Actuator, and Bean Validation components. For a Spring Boot 3 project using Maven, those are typically `spring-boot-starter-web`, `spring-boot-starter-actuator`, and `spring-boot-starter-validation`; use the corresponding dependencies for your project version.
 
-Tạo các lớp sau trong cùng package `example.configprobe`.
+Create the following classes in the same `example.configprobe` package.
 
 ~~~java
 package example.configprobe;
@@ -121,15 +121,15 @@ public class ConfigCheckController {
 }
 ~~~
 
-Endpoint trả giá trị không nhạy cảm và một cờ boolean; nó không trả token, độ dài token hoặc bản băm token. Ghi đè `toString()` cũng tránh để phương thức mặc định của record đưa token vào chuỗi khi vô tình log object.
+The endpoint returns non-sensitive values and a boolean flag; it does not return the token, token length, or a token hash. Overriding `toString()` also prevents the record's default method from exposing the token in a string if the object is accidentally logged.
 
-Đây là endpoint của **ứng dụng thực hành**. Trong sản phẩm, chỉ cung cấp chẩn đoán tương tự qua kênh nội bộ được bảo vệ. Không mở toàn bộ `/actuator/env` hoặc `/actuator/configprops` ra bên ngoài để làm phép kiểm tra.
+This is an endpoint for the **practice application**. In production, expose similar diagnostics only over a protected internal channel. Do not open all of `/actuator/env` or `/actuator/configprops` externally just to run checks.
 
-Cờ `secretConfigured` chỉ chứng minh giá trị đã bind và không rỗng. Nếu cần chứng minh token có nội dung đúng và được hệ thống đích chấp nhận, bổ sung thao tác tích hợp với stub hoặc dịch vụ kiểm thử có kiểm tra xác thực. Không lấy việc cấu hình không rỗng làm bằng chứng đã gọi dịch vụ phụ thuộc thành công.
+The `secretConfigured` flag only proves a value bound and is non-blank. If you need to prove the token has valid content accepted by the target system, add an integration call against a stub or test service that verifies authentication. Do not treat non-empty configuration as proof of a successful downstream service call.
 
-### 2.2. Cấu hình đóng gói không chứa token
+### 2.2. Packaged configuration containing no token
 
-Chuẩn bị `application.yaml` trong tài nguyên của ứng dụng trước khi build:
+Prepare `application.yaml` in the application's resources before building:
 
 ~~~yaml
 spring:
@@ -158,15 +158,15 @@ lesson:
   endpoint: https://inventory.example.test
 ~~~
 
-Hai cờ `spring.cloud.kubernetes.*.enabled` ở đây tắt các PropertySource tương ứng trong chế độ thử bằng môi trường/tệp. Chúng không phải công tắc tắt mọi tính năng Spring Cloud Kubernetes. Không bật DiscoveryClient, LoadBalancer dựa trên discovery hoặc watcher nếu bài thử không cần các tính năng đó.
+The two `spring.cloud.kubernetes.*.enabled` flags here disable the corresponding PropertySources during env/file testing mode. They are not a switch disabling every Spring Cloud Kubernetes feature. Do not enable DiscoveryClient, discovery-based LoadBalancer, or watcher if the test does not need them.
 
-Không khai báo token dự phòng, cũng không chép token vào image. Thiếu `lesson.token` phải khiến validation ngăn ứng dụng khởi động thành công.
+Do not declare a fallback token, and do not copy a token into the image. Missing `lesson.token` must make validation prevent the application from starting successfully.
 
-Health endpoint hỗ trợ kiểm tra khả năng phục vụ; marker giúp kiểm tra giá trị cấu hình. Hai phép kiểm tra có mục đích khác nhau. Xem [Spring Boot Actuator endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html).
+The health endpoint verifies serving readiness; the marker verifies configuration values. Both checks serve different purposes. See [Spring Boot Actuator endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html).
 
-## 3. Giữ một image cho toàn bộ ma trận đã chọn
+## 3. Keep one image for the entire chosen matrix
 
-Sau khi hoàn tất mã và cấu hình đóng gói, build executable JAR bằng quy trình có sẵn của dự án. Ví dụ dưới đây giả định artifact được đặt tại `target/config-probe.jar`:
+After completing the code and packaged config, build the executable JAR using your project's build workflow. The example below assumes the artifact is at `target/config-probe.jar`:
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -178,7 +178,7 @@ EXPOSE 8080
 ENTRYPOINT ["java", "-Djava.io.tmpdir=/tmp", "-jar", "/app/app.jar"]
 ~~~
 
-Dùng UID/GID dạng số và root filesystem chỉ đọc để bài thử gần với điều kiện triển khai hạn chế quyền. Image này không tạo tài khoản có tên trong `/etc/passwd`; runtime sử dụng UID/GID số. Nếu ứng dụng cần thông tin tài khoản hoặc home directory, chuẩn bị chúng phù hợp trong image của dự án.
+Use a numeric UID/GID and read-only root filesystem so the test mirrors restricted deployment conditions. This image creates no named account in `/etc/passwd`; the runtime uses numeric UID/GID. If the application needs account entries or a home directory, prepare them properly in your project's image.
 
 ~~~powershell
 $TestImage = "config-probe:config-test"
@@ -186,28 +186,28 @@ docker build -t $TestImage .
 docker image inspect $TestImage --format '{{.Id}}'
 ~~~
 
-Ghi lại image ID của bản thử cục bộ. Sau khi đưa image lên registry, dùng digest của image đã phát hành khi triển khai và lưu lại `imageID` mà runtime báo cáo. Image ID cục bộ và manifest digest của registry là các khái niệm khác nhau; không kết luận chúng phải có chuỗi giống nhau.
+Record the local test build's image ID. Once the image is pushed to a registry, deploy using the published image's digest and record the `imageID` reported by the runtime. Local image ID and registry manifest digest are different concepts; do not conclude they must have identical strings.
 
-Không build lại cho từng marker hoặc môi trường. Nếu sửa dependency, JAR hoặc Dockerfile, đó là image mới và phải chạy lại các ca liên quan.
+Do not rebuild per marker or per environment. If you modify dependencies, the JAR, or the Dockerfile, that is a new image and relevant cases must be re-run.
 
-Nếu lựa chọn nguồn qua Kubernetes API, phải thêm đúng một config starter phù hợp, chẳng hạn `spring-cloud-starter-kubernetes-fabric8-config` hoặc `spring-cloud-starter-kubernetes-client-config`, **trước lần build này**. Không thêm đồng thời cả hai client chỉ để thử. Nếu không lựa chọn API, không cần thêm config starter chỉ để đọc biến môi trường hoặc tệp đã mount.
+If choosing a source via the Kubernetes API, add the right config starter, such as `spring-cloud-starter-kubernetes-fabric8-config` or `spring-cloud-starter-kubernetes-client-config`, **before this build**. Do not add both clients simultaneously just to test. If not choosing the API path, do not add a config starter solely to read environment variables or mounted files.
 
-## 4. Ma trận kiểm tra và quy tắc PASS
+## 4. Test matrix and PASS rules
 
-| Ca | Đầu vào | Marker mong đợi | Điều kiện bổ sung |
+| Case | Input | Expected marker | Additional condition |
 | --- | --- | --- | --- |
-| ENV | Ba biến `LESSON_*` | `env-v1` | Token được bind, readiness thành công |
-| FILE | YAML ngoài JAR và Secret dạng tệp | `file-v1` | Không có biến marker/token che khuất tệp |
-| OVERRIDE | Tệp như FILE và một biến marker | `env-override` | Chứng minh quy tắc ghi đè đã chọn |
-| PROFILE | Tệp theo profile `staging` | `file-staging` | Profile và tên tệp đều đúng |
-| K8S-VOLUME | ConfigMap và Secret qua volume | `k8s-file-v1` | Pod Ready, non-root đọc được tệp |
-| K8S-API, nếu chọn | ConfigMap qua API, Secret qua volume | `k8s-api-v1` | Đúng client, token và RBAC |
-| MISSING-TOKEN | Không cung cấp token ở bất kỳ nguồn nào | Không có kết quả HTTP hợp lệ | Tiến trình dừng vì thiếu cấu hình |
-| MISSING-SOURCE | Nguồn được khai báo bắt buộc không tồn tại | Không được coi là PASS | Xác định đúng lớp lỗi |
+| ENV | Three `LESSON_*` variables | `env-v1` | Token bound, readiness succeeds |
+| FILE | External YAML and file-based Secret | `file-v1` | No marker/token env vars shadowing files |
+| OVERRIDE | Same files as FILE plus one marker var | `env-override` | Proves chosen override precedence |
+| PROFILE | Profile-specific `staging` file | `file-staging` | Both profile and filename are right |
+| K8S-VOLUME | ConfigMap and Secret via volumes | `k8s-file-v1` | Pod Ready, non-root can read files |
+| K8S-API, if chosen | ConfigMap via API, Secret via volume | `k8s-api-v1` | Right client, token, and RBAC |
+| MISSING-TOKEN | No token supplied from any source | No valid HTTP result | Process exits due to missing config |
+| MISSING-SOURCE | Required declared source missing | Must not count as PASS | Exact failure class identified |
 
-Một ca dương chỉ PASS khi tiến trình chạy, readiness đạt và endpoint trả đúng marker/endpoint mong đợi. HTTP `200` với marker sai vẫn là FAIL.
+A positive case only PASSes when the process runs, readiness passes, and the endpoint returns the expected marker/endpoint. HTTP `200` with the wrong marker is still a FAIL.
 
-Hàm PowerShell sau chờ ứng dụng trong một khoảng thời gian có giới hạn:
+The following PowerShell function polls the application for a bounded duration:
 
 ~~~powershell
 function Wait-ConfigCheck {
@@ -230,20 +230,20 @@ function Wait-ConfigCheck {
                 return $config
             }
         } catch {
-            # Ứng dụng có thể chưa khởi động xong.
+            # Application may still be starting up.
         }
         Start-Sleep -Milliseconds 500
     } while ([DateTime]::UtcNow -lt $deadline)
 
-    throw "Không đạt cấu hình và readiness mong đợi trong thời gian chờ."
+    throw "Did not reach expected configuration and readiness within timeout."
 }
 ~~~
 
-Nếu ứng dụng có Spring Security, điều chỉnh quyền truy cập hoặc client kiểm tra cho phù hợp. Không tắt bảo mật của ứng dụng sản phẩm để làm cho hàm mẫu trả PASS.
+If the application has Spring Security, adjust access permissions or the test client accordingly. Do not disable production application security just to make the sample function return PASS.
 
-## 5. Chạy image bằng biến môi trường
+## 5. Running the image with environment variables
 
-Trong terminal PowerShell đã khai báo `$TestImage` và hàm kiểm tra:
+In the PowerShell terminal where `$TestImage` and the check function are defined:
 
 ~~~powershell
 docker run -d --name config-env --read-only --tmpfs /tmp:rw,nosuid,nodev,size=64m,mode=1777 -p 127.0.0.1:18080:8080 -e LESSON_MARKER=env-v1 -e LESSON_ENDPOINT=https://inventory.example.test -e LESSON_TOKEN=lab-only-env-token $TestImage
@@ -251,9 +251,9 @@ Wait-ConfigCheck -BaseUri http://127.0.0.1:18080 -ExpectedMarker env-v1
 docker logs config-env
 ~~~
 
-Các token trong bài đều là dữ liệu giả. Với thông tin thật, dùng cơ chế phân phối bí mật của môi trường triển khai; biến môi trường và lệnh chạy có thể xuất hiện trong công cụ quản trị hoặc lịch sử thao tác.
+All tokens in this lesson are dummy data. For real credentials, use your deployment environment's secret delivery mechanism; environment variables and run commands may appear in admin tools or command history.
 
-Kết quả quan sát phải có dạng:
+Observed output should look like:
 
 ~~~json
 {
@@ -263,13 +263,13 @@ Kết quả quan sát phải có dạng:
 }
 ~~~
 
-Tên `LESSON_MARKER` ánh xạ về `lesson.marker`. Với cấu hình khác có dấu gạch nối hoặc cấu trúc phức tạp, đối chiếu quy tắc binding của phiên bản Spring Boot thay vì đoán tên biến.
+`LESSON_MARKER` maps to `lesson.marker`. For other properties containing dashes or nested structure, check your Spring Boot version's binding rules rather than guessing variable names.
 
-## 6. Chạy image bằng YAML ngoài JAR và Secret dạng tệp
+## 6. Running the image with external YAML and file-based Secret
 
-### 6.1. Chuẩn bị dữ liệu thử ở host
+### 6.1. Preparing test data on the host
 
-Tạo thư mục và các tệp UTF-8 không BOM cho lab:
+Create directories and BOM-free UTF-8 files for the lab:
 
 ~~~powershell
 $LabRoot = Join-Path (Get-Location) ".config-image-lab"
@@ -288,34 +288,34 @@ lesson:
 [System.IO.File]::WriteAllText((Join-Path $SecretDir "lesson.token"), "lab-only-file-token", $Utf8)
 ~~~
 
-Các lệnh này dành cho người học tạo fixture trong môi trường thực hành. Không chép thư mục Secret thử vào build context của image phát hành.
+These commands are for learners to create fixtures in the practice environment. Do not copy the test Secret directory into the release image's build context.
 
-### 6.2. Mount và nạp đúng cơ chế
+### 6.2. Mounting and loading via the right mechanism
 
 ~~~powershell
 docker run -d --name config-file --read-only --tmpfs /tmp:rw,nosuid,nodev,size=64m,mode=1777 -p 127.0.0.1:18081:8080 --mount "type=bind,source=$ConfigDir,target=/etc/app-config,readonly" --mount "type=bind,source=$SecretDir,target=/run/secrets/app,readonly" -e SPRING_CONFIG_ADDITIONAL_LOCATION=file:/etc/app-config/ -e SPRING_CONFIG_IMPORT=configtree:/run/secrets/app/ $TestImage
 Wait-ConfigCheck -BaseUri http://127.0.0.1:18081 -ExpectedMarker file-v1
 ~~~
 
-Hai đường dẫn có vai trò khác nhau:
+The two paths play different roles:
 
-- `/etc/app-config/` chứa `application.yaml` được nạp như tài liệu cấu hình.
-- `/run/secrets/app/` chứa tệp `lesson.token`, được `configtree:` chuyển thành property có cùng tên.
+- `/etc/app-config/` holds `application.yaml`, loaded as a configuration document.
+- `/run/secrets/app/` holds `lesson.token`, converted by `configtree:` into a property of the same name.
 
-Không khai báo thêm `LESSON_MARKER` hoặc `LESSON_TOKEN` trong ca này. Vì token không có mặc định, ứng dụng chỉ có thể bind được token nếu nguồn tệp được đọc thành công.
+Do not also declare `LESSON_MARKER` or `LESSON_TOKEN` in this case. Since the token has no default, the application can only bind the token if the file source is read successfully.
 
-Dùng đường dẫn tuyệt đối ở host. Với Docker daemon từ xa, bind mount tham chiếu filesystem của máy chạy daemon; thư mục trên máy client không tự được chuyển tới đó. Docker Desktop có cơ chế chia sẻ đường dẫn riêng. Xem [Docker bind mounts](https://docs.docker.com/engine/storage/bind-mounts/).
+Use absolute host paths. With a remote Docker daemon, bind mounts reference the daemon host's filesystem; directories on the client machine are not automatically transferred there. Docker Desktop has its own path-sharing mechanism. See [Docker bind mounts](https://docs.docker.com/engine/storage/bind-mounts/).
 
-### 6.3. Kiểm tra ghi đè và profile
+### 6.3. Testing overrides and profiles
 
-Chạy một container mới với cùng hai mount và thêm đúng một biến marker:
+Run a new container with the same two mounts and add just one marker variable:
 
 ~~~powershell
 docker run -d --name config-override --read-only --tmpfs /tmp:rw,nosuid,nodev,size=64m,mode=1777 -p 127.0.0.1:18082:8080 --mount "type=bind,source=$ConfigDir,target=/etc/app-config,readonly" --mount "type=bind,source=$SecretDir,target=/run/secrets/app,readonly" -e SPRING_CONFIG_ADDITIONAL_LOCATION=file:/etc/app-config/ -e SPRING_CONFIG_IMPORT=configtree:/run/secrets/app/ -e LESSON_MARKER=env-override $TestImage
 Wait-ConfigCheck -BaseUri http://127.0.0.1:18082 -ExpectedMarker env-override
 ~~~
 
-Để kiểm tra profile, tạo thêm tệp ngoài image:
+To test profiles, create an additional external file:
 
 ~~~powershell
 $StagingConfig = @'
@@ -329,17 +329,17 @@ docker run -d --name config-profile --read-only --tmpfs /tmp:rw,nosuid,nodev,siz
 Wait-ConfigCheck -BaseUri http://127.0.0.1:18084 -ExpectedMarker file-staging
 ~~~
 
-Container đã chạy từ trước không tự bind lại `LessonSettings` chỉ vì bạn thêm tệp staging. Ca PROFILE kiểm tra quá trình khởi động mới với profile tương ứng.
+An already-running container does not re-bind `LessonSettings` just because you created a staging file. The PROFILE case verifies a fresh startup with the corresponding profile.
 
-Trong cấu hình Config Data của ví dụ, biến môi trường có thể ghi đè dữ liệu tệp. `spring.config.additional-location` bổ sung vị trí tìm kiếm; `spring.config.location` thay các vị trí mặc định. Thư mục dùng làm search location cần dấu `/` ở cuối. `optional:` chỉ dùng cho nguồn thật sự được phép thiếu. Các quy tắc tìm kiếm, import và binding được mô tả trong [Externalized Configuration của Spring Boot](https://docs.spring.io/spring-boot/reference/features/external-config.html).
+In the example's Config Data setup, environment variables can override file data. `spring.config.additional-location` adds search locations; `spring.config.location` replaces default locations. Directories used as search locations require a trailing `/`. Use `optional:` only for sources genuinely allowed to be absent. Search, import, and binding rules are documented in [Spring Boot Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html).
 
-## 7. Kiểm tra ConfigMap và Secret trên Kubernetes
+## 7. Verifying ConfigMap and Secret on Kubernetes
 
-Docker bind mount kiểm tra được cách Spring đọc tệp, nhưng chưa chứng minh kubelet mount đúng ConfigMap/Secret hoặc UID của container đọc được chúng. Vì vậy, nếu triển khai đích là Kubernetes, cần một ca chạy trên cluster.
+Docker bind mounts test how Spring reads files, yet do not prove kubelet mounts the right ConfigMap/Secret or that the container's UID can read them. Therefore, if Kubernetes is the deployment target, a cluster test case is needed.
 
-### 7.1. Manifest cho cách đọc qua volume
+### 7.1. Manifest for volume-based reading
 
-Lưu manifest sau thành `config-probe-volume.yaml` trong môi trường thực hành:
+Save the following manifest as `config-probe-volume.yaml` in the practice environment:
 
 ~~~yaml
 apiVersion: v1
@@ -464,11 +464,11 @@ spec:
             sizeLimit: 128Mi
 ~~~
 
-Image cần được nạp vào node của cluster cục bộ hoặc đẩy lên registry. Với registry, thay `image` bằng địa chỉ và digest của chính image đã kiểm tra. Chỉ build trên host chưa đảm bảo node có image đó.
+The image must be loaded onto the local cluster node or pushed to a registry. With a registry, replace `image` with the address and digest of the exact tested image. Building only on the host does not guarantee the node has that image.
 
-Secret trong manifest chỉ chứa dữ liệu giả. Giá trị CPU, RAM, dung lượng và ngưỡng probe là số minh họa; điều chỉnh theo ứng dụng và môi trường.
+The Secret in the manifest contains only dummy data. CPU, RAM, storage, and probe threshold values are illustrative numbers; adjust per application and environment.
 
-### 7.2. Xác nhận ở cả lớp Pod và lớp ứng dụng
+### 7.2. Confirm at both Pod layer and application layer
 
 ~~~powershell
 kubectl apply -f config-probe-volume.yaml
@@ -480,41 +480,41 @@ kubectl exec -n config-image-lab deployment/config-probe -- ls -ln /etc/app-conf
 kubectl exec -n config-image-lab deployment/config-probe -- sh -c 'test -r /run/secrets/app/lesson.token && echo readable'
 ~~~
 
-Không dùng `cat` trên Secret để chứng minh tệp đọc được. Nếu image không có `sh`, `id` hoặc `ls`, dùng công cụ chẩn đoán được nền tảng cho phép và kiểm tra đúng ngữ cảnh của ứng dụng.
+Do not run `cat` on a Secret to prove the file is readable. If the image lacks `sh`, `id`, or `ls`, use diagnostic tools permitted by the platform and inspect the application's actual context.
 
-Mở port-forward trong một terminal:
+Open port-forward in one terminal:
 
 ~~~powershell
 kubectl port-forward -n config-image-lab deployment/config-probe 18083:8080
 ~~~
 
-Trong terminal PowerShell có hàm kiểm tra:
+In the PowerShell terminal with the check function:
 
 ~~~powershell
 Wait-ConfigCheck -BaseUri http://127.0.0.1:18083 -ExpectedMarker k8s-file-v1
 ~~~
 
-Đối với cách đọc volume, không cần Role cho ServiceAccount của ứng dụng để tự `get` ConfigMap/Secret. Kubelet thực hiện việc cung cấp volume theo Pod spec và quyền của hạ tầng. Không suy ra rằng bất kỳ ai cũng được quyền tạo Pod tham chiếu Secret; quyền triển khai workload vẫn phải được kiểm soát.
+For volume-based reading, no Role is needed on the app's ServiceAccount to `get` ConfigMaps/Secrets itself. Kubelet provisions volumes per the Pod spec using infrastructure permissions. Do not infer that anyone should be allowed to create Pods referencing Secrets; workload deployment permissions must still be controlled.
 
-`fsGroup` và quyền tệp cần phù hợp với loại volume và storage driver. Kiểm tra metadata sau mount và UID thực tế thay vì chỉ nhìn mode ghi trong YAML.
+`fsGroup` and file permissions must match the volume type and storage driver. Check post-mount metadata and actual UID rather than looking only at modes written in YAML.
 
-Nếu production dùng `configMapKeyRef` hoặc `secretKeyRef` thay cho volume, tạo thêm ca tương ứng bằng cách ánh xạ rõ từng key tới biến `LESSON_*`. Không lấy kết quả của ca volume làm bằng chứng cho cách truyền qua biến môi trường.
+If production uses `configMapKeyRef` or `secretKeyRef` instead of volumes, add a corresponding test case explicitly mapping each key to `LESSON_*` variables. Do not use the volume test result as proof for the environment-variable approach.
 
-## 8. Kiểm tra nguồn qua Kubernetes API nếu đã chọn
+## 8. Verifying Kubernetes API sources if selected
 
-### 8.1. Điều kiện trước khi chạy
+### 8.1. Prerequisites before running
 
-Chỉ thực hiện mục này khi image đã có config starter tương ứng từ trước lần build ở mục 3. Nếu image hiện tại không có starter và triển khai không cần đọc API, đánh dấu ca API là **không áp dụng** kèm lý do.
+Perform this section only when the image already includes the matching config starter from before the build in section 3. If the current image lacks the starter and deployment does not need API reads, mark the API case as **not applicable** with a reason.
 
-Nếu triển khai có yêu cầu đọc API mà image chưa có starter, đó là thiếu sót cần sửa và build image mới. Không đánh dấu ca đó là PASS bằng kết quả đọc volume.
+If deployment requires API reads yet the image lacks the starter, that is an omission to fix by building a new image. Do not mark that case PASS using volume-reading results.
 
-Spring Cloud Kubernetes hỗ trợ nhập nguồn Kubernetes qua `spring.config.import: "kubernetes:"`. Chế độ Config Data và cơ chế bootstrap cũ là hai lựa chọn khác nhau; không bật đồng thời để thử khắc phục lỗi. Xem [Kubernetes PropertySource implementations](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config.html).
+Spring Cloud Kubernetes supports importing Kubernetes sources via `spring.config.import: "kubernetes:"`. Config Data mode and legacy bootstrap mode are two different options; do not enable both simultaneously to work around errors. See [Kubernetes PropertySource implementations](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config.html).
 
-Cấu hình API phải được cung cấp đủ sớm từ môi trường hoặc cấu hình đóng gói. Không đặt duy nhất tên namespace, import hoặc danh tính truy cập trong chính ConfigMap mà client chưa biết cách tải.
+API configuration must be provided early enough via environment or packaged configuration. Do not put the namespace, import, or access identity exclusively inside the very ConfigMap the client does not yet know how to load.
 
-### 8.2. Tạo nguồn và quyền dành riêng cho ca API
+### 8.2. Create sources and permissions dedicated to the API case
 
-Lưu các tài nguyên sau thành `config-probe-api-resources.yaml`:
+Save the following resources as `config-probe-api-resources.yaml`:
 
 ~~~yaml
 apiVersion: v1
@@ -559,13 +559,13 @@ roleRef:
   name: config-probe-api-reader
 ~~~
 
-Role phục vụ việc đọc ConfigMap khi khởi động, không cấp quyền đọc Secret hoặc các tài nguyên discovery. Nếu phiên bản/client/chức năng được chọn cần thêm thao tác như watch, đối chiếu request thực tế và cấp quyền đúng phạm vi.
+The Role supports reading ConfigMaps at startup; it does not grant Secret read permissions or discovery resource permissions. If your chosen version/client/feature needs extra verbs such as watch, inspect actual requests and scope permissions accurately.
 
-Tên ConfigMap cần khớp cấu hình client, không chỉ khớp tên Deployment. Spring Cloud Kubernetes có các thuộc tính chọn tên, namespace và nguồn; xem [Using a ConfigMap PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/configmap-propertysource.html). Cách đọc theo lô hoặc từng tên có thể ảnh hưởng RBAC; không thêm `resourceNames` rồi mặc định mọi thao tác `list` vẫn hoạt động.
+The ConfigMap name must match client configuration, not just the Deployment name. Spring Cloud Kubernetes has properties to select name, namespace, and source; see [Using a ConfigMap PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/configmap-propertysource.html). Batch vs. named reads can affect RBAC; do not add `resourceNames` and assume all `list` operations still work.
 
-### 8.3. Chuyển đúng cơ chế mà vẫn giữ nguyên image
+### 8.3. Switch mechanisms while keeping the exact same image
 
-Đây là strategic merge patch cho Deployment ở mục 7. Lưu thành `config-probe-api-patch.yaml`:
+This is a strategic merge patch for the Deployment in section 7. Save as `config-probe-api-patch.yaml`:
 
 ~~~yaml
 spec:
@@ -600,9 +600,9 @@ spec:
           $patch: delete
 ~~~
 
-Patch giữ nguyên image, volume Secret và cấu hình an toàn của container. Nó gỡ nguồn YAML qua volume để marker không thể đến từ đường dẫn cũ, đồng thời bật token tại Pod để client xác thực với API.
+The patch preserves the image, Secret volume, and container security settings. It removes the volume-based YAML source so the marker cannot come from the old path, while enabling the Pod token so the client authenticates to the API.
 
-Chạy:
+Run:
 
 ~~~powershell
 kubectl apply -f config-probe-api-resources.yaml
@@ -611,23 +611,23 @@ kubectl rollout status deployment/config-probe -n config-image-lab --timeout=180
 kubectl logs -n config-image-lab deployment/config-probe
 ~~~
 
-Sau rollout, mở lại port-forward tới Deployment nếu kết nối cũ đã kết thúc, rồi kiểm tra:
+After rollout, reopen port-forward to the Deployment if the old connection closed, then check:
 
 ~~~powershell
 Wait-ConfigCheck -BaseUri http://127.0.0.1:18083 -ExpectedMarker k8s-api-v1
 ~~~
 
-Client cần truy cập được Kubernetes API, xác minh được CA và đọc được token. UID Linux non-root không thay thế các điều kiện này. Quyền ServiceAccount phải tương ứng với chức năng client; xem [Security Configurations Inside Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/security-service-accounts.html).
+The client must reach the Kubernetes API, verify the CA, and read the token. A non-root Linux UID does not replace these conditions. ServiceAccount permissions must match client functionality; see [Security Configurations Inside Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/security-service-accounts.html).
 
-Ca này chứng minh **ConfigMap qua API kết hợp Secret qua volume**. Nó chưa chứng minh Secret được đọc qua API. Nếu triển khai chọn Secret qua API, cần một ca độc lập: bật cơ chế Secret tương ứng của phiên bản đang dùng, gỡ các nguồn Secret thay thế và cấp RBAC cần thiết cho đúng namespace. Không mở quyền Secret chỉ để làm cho ca ConfigMap chạy được.
+This case proves **ConfigMap via API combined with Secret via volume**. It does not prove Secrets are read via API. If deployment chooses Secrets via API, run an independent case: enable the corresponding Secret mechanism for your version, remove alternative Secret sources, and grant needed RBAC for the exact namespace. Do not open Secret permissions just to make the ConfigMap case pass.
 
-DiscoveryClient, Spring Cloud LoadBalancer và Configuration Watcher cũng cần kiểm tra riêng nếu chúng thuộc phạm vi triển khai. Việc image tải được ConfigMap không chứng minh discovery tìm đúng instance, LoadBalancer chọn đúng đích hoặc watcher cập nhật bean thành công.
+DiscoveryClient, Spring Cloud LoadBalancer, and Configuration Watcher also require separate verification if they are in deployment scope. An image loading a ConfigMap does not prove discovery finds the right instances, LoadBalancer selects the right target, or watcher updates beans successfully.
 
-## 9. Ca âm tính: chứng minh hệ thống không che giấu lỗi cấu hình
+## 9. Negative cases: proving the system does not mask configuration errors
 
-### 9.1. Thiếu token bắt buộc
+### 9.1. Missing required token
 
-Chạy một container không có token, không mount Secret và không khai báo import:
+Run a container with no token, no Secret mount, and no import declared:
 
 ~~~powershell
 docker run --name config-missing-token --read-only --tmpfs /tmp:rw,nosuid,nodev,size=64m,mode=1777 -e LESSON_MARKER=missing-token -e LESSON_ENDPOINT=https://inventory.example.test $TestImage
@@ -635,66 +635,66 @@ docker inspect config-missing-token --format '{{.State.ExitCode}}'
 docker logs config-missing-token
 ~~~
 
-Kỳ vọng là Java kết thúc với mã lỗi và log cho thấy validation của `lesson.token` thất bại. Phân biệt lỗi này với Docker không tạo được container, thiếu image hoặc lỗi runtime khác. Không chỉ kiểm tra “mã khác 0” rồi kết luận đã thử thành công thiếu cấu hình.
+The expectation is that Java exits with a non-zero code and logs show validation of `lesson.token` failed. Distinguish this error from Docker failing to create the container, a missing image, or other runtime failures. Do not just check "non-zero exit code" and conclude missing-config testing succeeded.
 
-Nếu ứng dụng vẫn khởi động, tìm token mặc định, biến được truyền gián tiếp, nguồn cấu hình không nằm trong hợp đồng hoặc việc thiếu validation provider.
+If the application still starts, search for a default token, an indirectly passed variable, a config source outside the contract, or a missing validation provider.
 
-### 9.2. Thiếu nguồn hoặc sai key
+### 9.2. Missing source or wrong key
 
-Các phép thử sau thực hiện trên fixture và tài nguyên lab riêng:
+Perform the following tests on separate fixtures and lab resources:
 
-| Tình huống cố ý gây lỗi | Dấu hiệu cần xác định |
+| Intentionally induced fault | Signal to identify |
 | --- | --- |
-| `--mount` trỏ tới thư mục host không tồn tại | Docker từ chối mount trước khi Java chạy |
-| Import bắt buộc trỏ tới thư mục không có trong container | Lỗi nạp Config Data khi khởi động |
-| Secret volume không có key `lesson.token` | Có thể mount được thư mục nhưng binding thiếu token |
-| ConfigMap/Secret bắt buộc trong Pod không tồn tại | Pod có sự kiện mount hoặc cấu hình container thất bại |
-| Token file không đọc được bởi UID ứng dụng | Lỗi quyền Linux, không phải RBAC của API |
-| ServiceAccount thiếu quyền đọc API | Lỗi truy cập tài nguyên, thường là HTTP `403` |
-| API không truy cập được hoặc CA không hợp lệ | Timeout, lỗi DNS/kết nối hoặc TLS |
-| Marker bị biến môi trường cũ ghi đè | Ứng dụng có thể Ready nhưng trả marker sai |
+| `--mount` points to non-existent host directory | Docker refuses mount before Java runs |
+| Required import points to missing directory inside container | Config Data loading error at startup |
+| Secret volume lacks `lesson.token` key | Directory mounts yet binding lacks token |
+| Required ConfigMap/Secret in Pod does not exist | Pod shows mount or container config failure events |
+| Token file unreadable by application UID | Linux permission error, not API RBAC |
+| ServiceAccount lacks API read permission | Resource access error, typically HTTP `403` |
+| API unreachable or invalid CA | Timeout, DNS/connection error, or TLS error |
+| Marker overridden by stale env var | App may become Ready yet returns wrong marker |
 
-Đối với nguồn API, `fail-fast` giúp làm rõ lỗi tải cấu hình theo khả năng của phiên bản/client. Tuy nhiên, một ConfigMap không được tìm thấy có thể được xử lý khác với lỗi truy cập API. Nếu vẫn còn mặc định trong JAR, ứng dụng có thể khởi động với marker mặc định; assertion marker phải phát hiện tình huống đó.
+For API sources, `fail-fast` helps surface config loading failures depending on version/client support. However, a missing ConfigMap may be handled differently from an API access error. If a default still remains in the JAR, the application might start with the default marker; the marker assertion must catch that situation.
 
-`optional:` cho phép bỏ qua việc không có một số vị trí cấu hình; nó không làm một giá trị bắt buộc tự trở nên hợp lệ và không phải cơ chế bỏ qua mọi lỗi parser, binding, TLS hoặc RBAC.
+`optional:` allows skipping absent config locations; it does not make a missing required property valid, nor is it a mechanism to bypass parser, binding, TLS, or RBAC errors.
 
-Không sửa ca âm tính bằng cách cấp `cluster-admin`, chuyển tiến trình sang root hoặc thêm bí mật dự phòng vào JAR. Cần giữ hợp đồng ban đầu và sửa đúng điều kiện bị thiếu.
+Do not fix negative cases by granting `cluster-admin`, switching the process to root, or adding fallback secrets into the JAR. Preserve the original contract and fix the missing condition.
 
-## 10. Cập nhật cấu hình khác với khởi động bằng cấu hình
+## 10. Updating configuration differs from starting with configuration
 
-Cần tách hai câu hỏi:
+Separate two questions:
 
-1. Image có khởi động đúng với cấu hình được cung cấp không?
-2. Tiến trình đang chạy có nhận thay đổi cấu hình theo cơ chế đã thiết kế không?
+1. Does the image start cleanly with the supplied configuration?
+2. Does the running process receive configuration changes per the designed mechanism?
 
-ConfigMap đưa vào biến môi trường không cập nhật trực tiếp các biến đã có của tiến trình; thường cần tạo lại Pod để nhận giá trị mới. Volume ConfigMap có thể được kubelet cập nhật sau một khoảng đồng bộ, nhưng mount bằng `subPath` không nhận cập nhật tự động. Xem [ConfigMaps của Kubernetes](https://kubernetes.io/docs/concepts/configuration/configmap/).
+ConfigMaps injected as environment variables do not live-update variables already set in the process; Pods generally must be recreated to receive new values. ConfigMap volumes can be updated by kubelet after a sync interval, though `subPath` mounts do not receive automatic updates. See [Kubernetes ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/).
 
-Ngay cả khi tệp trên volume đã đổi, bean `LessonSettings` của ví dụ không tự được bind lại chỉ nhờ thay đổi filesystem. Với chiến lược rollout, cập nhật tài nguyên, chạy lại Deployment và kiểm tra marker trên Pod mới. Với chiến lược refresh hoặc Configuration Watcher, kiểm tra riêng toàn bộ luồng từ sự kiện thay đổi tới giá trị mà bean nghiệp vụ thực sự dùng.
+Even when a file on a volume changes, the example's `LessonSettings` bean does not rebind automatically solely from a filesystem change. With a rollout strategy, update the resource, re-run the Deployment, and verify the marker on the new Pod. With a refresh or Configuration Watcher strategy, test the entire flow end-to-end from change event to the value actually used by business beans.
 
-Record immutable trong ví dụ phục vụ kiểm tra lúc khởi động; không giả định nó hỗ trợ mọi cơ chế refresh. Nếu yêu cầu cập nhật tại chỗ, chọn kiểu bean và cơ chế cập nhật được phiên bản thư viện hỗ trợ.
+The immutable record in the example is for startup verification; do not assume it supports every refresh mechanism. If in-place updates are required, choose bean types and update mechanisms supported by your library version.
 
-Khi thử thay đổi cấu hình, đặt marker mới và ghi nhận UID của Pod hoặc số lần restart. Nhờ đó có thể phân biệt thay đổi tại chỗ với việc tiến trình đã được khởi động lại.
+When testing a config change, set a new marker and record Pod UID or restart count. That lets you distinguish an in-place update from a restarted process.
 
-## 11. Thu thập bằng chứng và khoanh vùng lỗi
+## 11. Collecting evidence and isolating failures
 
-### 11.1. Thông tin tối thiểu cho mỗi ca
+### 11.1. Minimum information per case
 
-Ghi lại trong kết quả kiểm tra của dự án:
+Record in the project's test results:
 
-- Image tham chiếu, digest/image ID thực tế và nền tảng kiến trúc liên quan.
-- Ca thử, nguồn cấu hình, profile, marker và endpoint mong đợi.
-- Giá trị không nhạy cảm mà ứng dụng thực sự trả về.
-- Trạng thái container/Pod, readiness và lỗi khởi động nếu có.
-- Kết quả PASS/FAIL hoặc không áp dụng với lý do rõ ràng.
-- Với Secret, chỉ ghi bằng chứng đọc/bind hoặc xác thực thành công; không ghi nội dung.
+- Image reference, actual digest/image ID, and relevant CPU architecture.
+- Test case, config source, profile, expected marker, and expected endpoint.
+- Non-sensitive values actually returned by the application.
+- Container/Pod status, readiness, and startup errors if any.
+- PASS/FAIL or not applicable result with clear rationale.
+- For Secrets, record only read/bind or successful auth evidence; never record contents.
 
-Đối chiếu image của các container Docker mà không in toàn bộ environment:
+Cross-check Docker container images without printing the entire environment:
 
 ~~~powershell
 docker inspect config-env config-file config-override config-profile --format '{{.Name}} {{.Image}}'
 ~~~
 
-Trên Kubernetes, lấy các trường image thay vì dump Secret:
+On Kubernetes, extract image fields instead of dumping Secrets:
 
 ~~~powershell
 $PodSnapshot = kubectl get pods -n config-image-lab -l app=config-probe -o json | ConvertFrom-Json
@@ -703,30 +703,30 @@ $PodSnapshot.items | ForEach-Object {
 }
 ~~~
 
-Nếu sử dụng tag có thể bị ghi đè, kết quả chạy trước và sau không nhất thiết là cùng image. Ưu tiên digest trong bước phát hành.
+If using overwritable tags, before-and-after runs are not guaranteed to be the same image. Prefer digests in release steps.
 
-### 11.2. Trình tự chẩn đoán
+### 11.2. Diagnostic sequence
 
-1. **Runtime có tạo được container không?** Kiểm tra lỗi pull image, mount và sự kiện Pod.
-2. **Java có khởi động không?** Xem log, exit code và lỗi nạp Config Data.
-3. **Cấu hình có bind đúng không?** Kiểm tra tên key, profile, đường dẫn và validation.
-4. **Ứng dụng có dùng đúng giá trị không?** Đối chiếu marker và endpoint thực tế.
-5. **Nguồn API có đủ điều kiện không?** Kiểm tra namespace, danh tính, RBAC, kết nối và CA.
-6. **Nếu cần cập nhật động, bean nghiệp vụ có nhận giá trị mới không?** Không dừng ở quan sát tệp hoặc sự kiện watcher.
+1. **Could the runtime create the container?** Check image pull errors, mounts, and Pod events.
+2. **Did Java start?** Inspect logs, exit code, and Config Data loading errors.
+3. **Did configuration bind properly?** Check key names, profiles, paths, and validation.
+4. **Did the application use the right values?** Compare actual marker and endpoint.
+5. **Do API sources meet requirements?** Check namespace, identity, RBAC, connectivity, and CA.
+6. **If dynamic updates are needed, did business beans receive new values?** Do not stop at observing the file or watcher events.
 
-Khi container đã chạy rồi thoát, xem log của lần chạy tương ứng; với Pod có restart, có thể cần `kubectl logs --previous` cho đúng Pod/container. Khi chưa tạo được container, `kubectl describe pod` thường hữu ích hơn việc chờ log ứng dụng.
+When a container ran and exited, inspect that run's logs; for Pods with restarts, you may need `kubectl logs --previous` for that Pod/container. When the container failed to be created, `kubectl describe pod` is usually more helpful than waiting for app logs.
 
-Sau thực hành, dừng các container và workload lab mà bạn đã tạo theo quy trình của môi trường. Không dùng lệnh dọn dẹp theo tên rộng có thể ảnh hưởng tài nguyên khác.
+After practicing, clean up the lab containers and workloads you created per your environment's procedure. Do not use broad name-based cleanup commands that could affect unrelated resources.
 
-## 12. Điều kiện hoàn thành
+## 12. Completion criteria
 
-Một image được xác nhận dùng được với các nguồn cấu hình đã chọn khi:
+An image is confirmed runnable with the selected configuration sources when:
 
-- Cùng artifact vượt qua các ca dương thuộc hợp đồng triển khai.
-- Marker và cấu hình không nhạy cảm khớp kỳ vọng, không bị mặc định hoặc nguồn khác che khuất.
-- Secret được cung cấp qua đúng cơ chế và không bị lộ trong đầu ra kiểm tra.
-- Thiếu cấu hình bắt buộc hoặc nguồn bắt buộc được phát hiện theo hợp đồng.
-- Phép kiểm tra trên Kubernetes bao gồm cách mount hoặc cách gọi API thực tế của môi trường đích.
-- Các chức năng discovery, load balancing và cập nhật cấu hình được đánh giá riêng khi ứng dụng sử dụng chúng.
+- The same artifact passes all positive cases in the deployment contract.
+- Markers and non-sensitive settings match expectations, unshadowed by defaults or other sources.
+- Secrets are supplied through the exact intended mechanism and never exposed in test outputs.
+- Missing required configuration or required sources are caught per contract.
+- Kubernetes tests cover the target environment's actual mount or API call mechanisms.
+- Discovery, load balancing, and config update features are evaluated separately when the application uses them.
 
-Mục tiêu là có bằng chứng cụ thể rằng image hoạt động với đầu vào triển khai, từ việc nạp cấu hình tới giá trị ứng dụng sử dụng. Chỉ lựa chọn và cấp quyền cho những tính năng Spring Cloud Kubernetes thực sự tham gia vào luồng đó.
+The goal is concrete evidence that the image works with deployment inputs, from loading configuration through values used by the application. Select and authorize only the Spring Cloud Kubernetes features that actually participate in that flow.

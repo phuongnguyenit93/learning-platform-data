@@ -1,41 +1,41 @@
-# Bật đọc Secret qua API một cách tường minh
+# Explicitly Enabling Secret Reading via the API
 
-Trong chương **Secret** của module **SPRING_CLOUD_KUBERNETES**, đọc Secret qua Kubernetes API là một lựa chọn cần được khai báo rõ. Ứng dụng không nên vô tình có quyền đọc bí mật chỉ vì đã thêm thư viện tích hợp Kubernetes.
+In the **Secret** chapter of the **SPRING_CLOUD_KUBERNETES** module, reading Secrets via the Kubernetes API is an option that must be declared explicitly. An application should not accidentally gain permission to read secrets merely because a Kubernetes integration library was added.
 
-Để đường nạp hoạt động, cần đồng thời có dependency phù hợp, cấu hình bật đúng theo phiên bản, resource đích rõ ràng, danh tính Kubernetes và quyền đọc tương ứng. Sau khi nạp, dữ liệu vẫn phải được bảo vệ trong bộ nhớ, log và công cụ chẩn đoán của ứng dụng Spring.
+For the loading path to work, you simultaneously need the appropriate dependency, the right enablement configuration for your version, a clear target resource, a Kubernetes identity, and the corresponding read permissions. After loading, data must still be protected in memory, logs, and diagnostic tools of the Spring application.
 
-Bài này dùng một token mô phỏng cho `payments-service`. Các manifest và lệnh là hướng dẫn thực hành; bài không thực hiện tạo Secret, cấp quyền hay gọi API trên một cluster.
+This lesson uses a simulated token for `payments-service`. The manifests and commands are practice instructions; the lesson does not create Secrets, grant permissions, or call APIs against a live cluster.
 
-## 1. Phân biệt đọc API với Secret được đưa vào container
+## 1. Distinguishing API Reading from Secrets Injected into Containers
 
-Một ứng dụng có thể nhận cùng loại dữ liệu bằng nhiều đường:
+An application can receive the same type of data through several paths:
 
-| Đường cung cấp | Thành phần lấy dữ liệu từ Kubernetes | Điều ứng dụng nhìn thấy |
+| Delivery Path | Component Fetching Data from Kubernetes | What the Application Sees |
 | --- | --- | --- |
-| `secretKeyRef` trong `env` | Hạ tầng Kubernetes | Biến môi trường |
-| Secret volume | Hạ tầng Kubernetes | File trong container |
-| Spring Cloud Kubernetes đọc API | Kubernetes client trong ứng dụng | Thuộc tính từ nguồn Secret |
+| `secretKeyRef` in `env` | Kubernetes infrastructure | Environment variables |
+| Secret volume | Kubernetes infrastructure | Files in the container |
+| Spring Cloud Kubernetes API reading | Kubernetes client inside the application | Properties from the Secret source |
 
-Với hai cách đầu, nhận dữ liệu từ Secret không đồng nghĩa ứng dụng phải được cấp quyền trực tiếp `get secrets`. Với cách thứ ba, tiến trình ứng dụng dùng danh tính của mình để yêu cầu API trả nội dung Secret.
+With the first two approaches, receiving data from a Secret does not require the application to be directly granted `get secrets` permission. With the third approach, the application process uses its own identity to request Secret contents from the API.
 
-Token dùng để **xác thực với Kubernetes API** khác với token nghiệp vụ **đọc từ Secret để gọi hệ thống thanh toán**. Không dùng lẫn hai loại token này.
+A token used to **authenticate with the Kubernetes API** is different from a business token **read from a Secret to call a payment system**. Do not mix up these two types of tokens.
 
-Tài liệu [Secrets PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/secrets-propertysource.html) giải thích các đường đọc và khuyến nghị cân nhắc mounted volumes. Trong bài này, ta chủ động chọn API để hiểu các điều kiện cần thiết và phạm vi quyền phát sinh.
+The [Secrets PropertySource documentation](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/secrets-propertysource.html) explains the reading paths and recommends considering mounted volumes. In this lesson, we deliberately choose the API to understand the necessary conditions and resulting permission scope.
 
-## 2. Cờ bật thay đổi theo phiên bản
+## 2. Enablement Flags Change Across Versions
 
-Không có một đoạn YAML áp dụng nguyên vẹn cho mọi dòng Spring Cloud Kubernetes.
+There is no single YAML snippet that applies unchanged to every Spring Cloud Kubernetes release line.
 
-### Dòng 3.3.x: phân biệt enabled và enable-api
+### The 3.3.x Line: Distinguishing `enabled` and `enable-api`
 
-Trong tài liệu 3.3, hai thuộc tính có vai trò riêng:
+In the 3.3 documentation, two properties serve distinct roles:
 
-| Thuộc tính | Ý nghĩa |
+| Property | Meaning |
 | --- | --- |
-| `spring.cloud.kubernetes.secrets.enabled` | Bật nguồn cấu hình Secret |
-| `spring.cloud.kubernetes.secrets.enable-api` | Cho phép đường đọc Secret qua API |
+| `spring.cloud.kubernetes.secrets.enabled` | Enables the Secret configuration source |
+| `spring.cloud.kubernetes.secrets.enable-api` | Permits the API reading path for Secrets |
 
-Phụ lục 3.3 ghi `enabled` mặc định là `true`, còn `enable-api` mặc định là `false`. Khi chủ động đọc API, nên viết rõ cả hai:
+The 3.3 appendix states that `enabled` defaults to `true`, while `enable-api` defaults to `false`. When intentionally reading via the API, state both explicitly:
 
 ```yaml
 spring:
@@ -54,55 +54,55 @@ spring:
         use-name-as-prefix: false
 ```
 
-Đoạn trên dành cho dòng có thuộc tính `enable-api`; xem [Common application properties 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/appendix.html). Chỉ đặt `enabled: true` chưa đủ để bật API trong cơ chế này.
+The snippet above is for release lines that have the `enable-api` property; see [Common application properties 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/appendix.html). Setting only `enabled: true` is not enough to enable the API in this mechanism.
 
-Cấu trúc cấu hình được thể hiện trong [SecretsConfigProperties của phiên bản 3.3.3](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.3/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/config/SecretsConfigProperties.java).
+The configuration structure is defined in [SecretsConfigProperties in version 3.3.3](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.3/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/config/SecretsConfigProperties.java).
 
-### Phiên bản 5.1.0: enabled và lựa chọn chế độ đọc
+### Version 5.1.0: `enabled` and Read Mode Selection
 
-Ở 5.1.0, lớp `SecretsConfigProperties` không còn tham số `enableApi`; nó có `enabled` với mặc định `false` và `readType`. Không lấy cờ cũ làm bằng chứng rằng API đã được bật trên dòng này. Xem [SecretsConfigProperties 5.1.0](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v5.1.0/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/config/SecretsConfigProperties.java).
+In 5.1.0, the `SecretsConfigProperties` class no longer has an `enableApi` parameter; it has `enabled` defaulting to `false` and `readType`. Do not use the old flag as evidence that the API has been enabled on this release line. See [SecretsConfigProperties 5.1.0](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v5.1.0/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/config/SecretsConfigProperties.java).
 
-**Ví dụ chính từ mục 4 sử dụng cơ chế 5.1.0, Fabric8 và chế độ SINGLE đọc theo tên.** Đây là phạm vi của ví dụ, không phải khẳng định repository của người học đang dùng phiên bản đó.
+**The main example from section 4 uses the 5.1.0 mechanism, Fabric8, and `SINGLE` mode reading by name.** This is the scope of the example, not a claim that the learner's repository uses that version.
 
-Khi áp dụng vào dự án:
+When applying to a project:
 
-1. Xác định phiên bản thực tế từ bộ dependency/BOM của dự án.
-2. Tra tài liệu đúng dòng phiên bản.
-3. Chọn cấu hình tương ứng, thay vì trộn cờ của 3.3 với chế độ đọc của 5.1.
-4. Đối chiếu quyền RBAC với request mà client thực sự tạo.
+1. Determine the actual version from the project's dependencies/BOM.
+2. Consult the documentation for the exact release line.
+3. Choose the matching configuration instead of mixing 3.3 flags with 5.1 read modes.
+4. Match RBAC permissions with the requests the client actually issues.
 
-Một thuộc tính xuất hiện trong file YAML không chứng minh framework đã nhận diện và sử dụng nó.
+A property appearing in a YAML file does not prove the framework recognized and used it.
 
-## 3. Những điều kiện phải cùng được đáp ứng
+## 3. Conditions That Must All Be Met Together
 
-Có thể hình dung đường nạp như sau:
+The loading path can be visualized as follows:
 
 ```mermaid
 flowchart TD
-    A["Starter Kubernetes Config và import phù hợp"] --> B["Nguồn Secret được bật đúng phiên bản"]
-    B --> C["Chọn namespace, tên và chế độ đọc"]
-    C --> D["Client xác thực với Kubernetes API"]
-    D --> E["RBAC cho phép request"]
-    E --> F["Đọc Secret và tạo PropertySource"]
-    F --> G["Environment phân giải thuộc tính"]
-    G --> H["Thành phần nghiệp vụ sử dụng token"]
+    A["Kubernetes Config starter and matching import"] --> B["Secret source enabled for the right version"]
+    B --> C["Choose namespace, name, and read mode"]
+    C --> D["Client authenticates with Kubernetes API"]
+    D --> E["RBAC permits the request"]
+    E --> F["Read Secret and create PropertySource"]
+    F --> G["Environment resolves property"]
+    G --> H["Business component uses token"]
 ```
 
-Các điều kiện này độc lập:
+These conditions are independent:
 
-- Bật tính năng không tự tạo quyền.
-- Có RoleBinding không tự bật nguồn Secret.
-- Đặt tên Secret không đảm bảo nó tồn tại.
-- API trả thành công không đảm bảo ứng dụng dùng đúng khóa.
-- Đọc được thuộc tính không chứng minh nó đến từ Secret nếu có nguồn khác ghi đè.
+- Enabling the feature does not automatically create permissions.
+- Having a RoleBinding does not automatically enable the Secret source.
+- Naming a Secret does not guarantee it exists.
+- A successful API response does not guarantee the application uses the right key.
+- Reading a property does not prove it came from a Secret if another source overrides it.
 
-Ứng dụng cần starter Config tương thích với Spring Boot và Spring Cloud đang dùng. Ví dụ Fabric8 sử dụng `spring-cloud-starter-kubernetes-fabric8-config` theo bộ phiên bản phù hợp. Starter chỉ phục vụ discovery không thay thế loader cấu hình Secret.
+The application needs a Config starter compatible with the Spring Boot and Spring Cloud versions in use. The Fabric8 example uses `spring-cloud-starter-kubernetes-fabric8-config` matching the version set. A starter solely for discovery does not replace the Secret configuration loader.
 
-Với Config Data, khai báo `spring.config.import: "kubernetes:"`. Không đồng thời dùng legacy bootstrap để nạp lại cùng các Kubernetes properties. Cơ chế import được trình bày trong [Kubernetes PropertySource implementations](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config.html).
+With Config Data, declare `spring.config.import: "kubernetes:"`. Do not simultaneously use legacy bootstrap to reload the same Kubernetes properties. The import mechanism is presented in [Kubernetes PropertySource implementations](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config.html).
 
-## 4. Khai báo tường minh cho ví dụ 5.1.0
+## 4. Explicit Declaration for the 5.1.0 Example
 
-Giả sử ứng dụng chạy trong namespace `payments`, dùng Secret tên `payments-api-credentials`:
+Suppose the application runs in namespace `payments`, using a Secret named `payments-api-credentials`:
 
 ```yaml
 spring:
@@ -130,28 +130,28 @@ spring:
         secrets: true
 ```
 
-Ý nghĩa của các lựa chọn:
+Meaning of the options:
 
-| Lựa chọn | Mục đích |
+| Option | Purpose |
 | --- | --- |
-| `secrets.enabled: true` | Chủ động bật nguồn Secret ở phiên bản đang minh họa |
-| `read-type: SINGLE` | Đọc nguồn theo tên thay vì tải batch toàn namespace |
-| `name` và `namespace` | Xác định resource đích |
-| Tắt profile-specific sources | Tránh tìm thêm tên Secret theo profile |
-| Tắt prefix | Giữ tên khóa nghiệp vụ như đã khai báo |
-| `fail-fast: true` | Yêu cầu xử lý lỗi tải theo chính sách fail-fast |
-| Tắt retry | Giữ ví dụ khởi động đơn giản, không thêm vòng thử lại |
-| `sanitize.secrets: true` | Bổ sung cơ chế che dữ liệu Secret của tích hợp |
+| `secrets.enabled: true` | Explicitly enables the Secret source in the illustrated version |
+| `read-type: SINGLE` | Reads the source by name instead of batch-loading the entire namespace |
+| `name` and `namespace` | Identifies the target resource |
+| Disable profile-specific sources | Avoids searching for additional profile-based Secret names |
+| Disable prefix | Preserves the business key name as declared |
+| `fail-fast: true` | Requires handling load errors according to fail-fast policy |
+| Disable retry | Keeps the startup example simple without adding retry loops |
+| `sanitize.secrets: true` | Adds the integration's Secret data masking mechanism |
 
-Phụ lục có thuộc tính `spring.cloud.kubernetes.secrets.read-type`; xem [Common application properties](https://docs.spring.io/spring-cloud-kubernetes/reference/appendix.html). Cơ chế đọc theo tên cũng được sử dụng bởi [Fabric8SecretsPropertySourceLocator 5.1.0](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v5.1.0/spring-cloud-kubernetes-fabric8-config/src/main/java/org/springframework/cloud/kubernetes/fabric8/config/Fabric8SecretsPropertySourceLocator.java).
+The appendix includes the property `spring.cloud.kubernetes.secrets.read-type`; see [Common application properties](https://docs.spring.io/spring-cloud-kubernetes/reference/appendix.html). Reading by name is also used by [Fabric8SecretsPropertySourceLocator 5.1.0](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v5.1.0/spring-cloud-kubernetes-fabric8-config/src/main/java/org/springframework/cloud/kubernetes/fabric8/config/Fabric8SecretsPropertySourceLocator.java).
 
-ConfigMap và discovery được tắt vì ví dụ chỉ cần đọc một Secret. LoadBalancer, health indicator và Configuration Watcher không phải điều kiện bắt buộc để thực hiện bước đọc này.
+ConfigMap and discovery are disabled because the example only needs to read a single Secret. LoadBalancer, health indicators, and Configuration Watcher are not prerequisites for performing this read step.
 
-Cấu hình bật API, tên nguồn và namespace phải có sẵn trước khi loader đọc Secret. Không đặt duy nhất cờ bật hoặc tên nguồn bên trong chính Secret đang chờ được tìm.
+API enablement configuration, source name, and namespace must be available before the loader reads the Secret. Do not place the enablement flag or source name solely inside the very Secret waiting to be discovered.
 
-## 5. Secret đích và tên thuộc tính
+## 5. Target Secret and Property Name
 
-Resource mô phỏng:
+Simulated resource:
 
 ```yaml
 apiVersion: v1
@@ -164,25 +164,25 @@ stringData:
   payments.api.token: "DEMO_ONLY_NOT_A_REAL_TOKEN"
 ```
 
-Chuỗi trên chỉ là dữ liệu giả để minh họa hợp đồng. Dữ liệu thật cần được cung cấp qua quy trình quản lý bí mật của môi trường triển khai.
+The string above is only dummy data to illustrate the contract. Real data must be provided through the deployment environment's secret management process.
 
-Có ba tên cần phân biệt:
+There are three names to distinguish:
 
-| Tên | Vai trò |
+| Name | Role |
 | --- | --- |
-| `payments-service` | Tên ứng dụng Spring |
-| `payments-api-credentials` | Tên resource Secret |
-| `payments.api.token` | Khóa cấu hình mà thành phần nghiệp vụ đọc |
+| `payments-service` | Spring application name |
+| `payments-api-credentials` | Secret resource name |
+| `payments.api.token` | Configuration key read by the business component |
 
-Chọn Secret theo tên không bắt buộc tên resource phải bằng tên ứng dụng. Với prefix tắt, khóa không tự trở thành `payments-api-credentials.payments.api.token`.
+Selecting a Secret by name does not require the resource name to match the application name. With prefix disabled, the key does not automatically become `payments-api-credentials.payments.api.token`.
 
-Kubernetes nhận dữ liệu `stringData` và biểu diễn dữ liệu Secret qua trường `data` trong API. Base64 là biểu diễn mã hóa, không phải cơ chế mã hóa bảo mật. Tài liệu [Kubernetes Secrets](https://kubernetes.io/docs/concepts/configuration/secret/) mô tả cấu trúc và cách sử dụng resource.
+Kubernetes accepts `stringData` and represents Secret data through the `data` field in the API. Base64 is an encoding representation, not a security encryption mechanism. The [Kubernetes Secrets documentation](https://kubernetes.io/docs/concepts/configuration/secret/) describes the structure and usage of the resource.
 
-Đường tích hợp đưa giá trị đã xử lý từ Secret vào nguồn cấu hình. Ứng dụng không nên tự giải mã Base64 lần thứ hai đối với giá trị token đã nhận từ `Environment`.
+The integration path puts the processed value from the Secret into the configuration source. The application should not Base64-decode a token value received from `Environment` a second time.
 
-## 6. Dùng ServiceAccount riêng và Role giới hạn theo tên
+## 6. Using a Dedicated ServiceAccount and a Name-Scoped Role
 
-Danh tính của Pod trong ví dụ là `payments/payments-app`:
+The Pod's identity in the example is `payments/payments-app`:
 
 ```yaml
 apiVersion: v1
@@ -192,7 +192,7 @@ metadata:
   namespace: payments
 ```
 
-Với **SINGLE, nguồn theo tên, không tìm biến thể profile và không bật watcher**, có thể cấp quyền đọc riêng resource:
+With **SINGLE, source by name, no profile variants, and no watcher enabled**, read permission can be granted specifically for the resource:
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -221,7 +221,7 @@ roleRef:
   name: payments-credentials-reader
 ```
 
-Gắn ServiceAccount vào Pod template của Deployment đã có:
+Attach the ServiceAccount to the existing Deployment's Pod template:
 
 ```yaml
 spec:
@@ -231,46 +231,46 @@ spec:
       automountServiceAccountToken: true
 ```
 
-Đây là phần bổ sung cho Deployment, không phải manifest triển khai hoàn chỉnh. Trong ví dụ dùng xác thực in-cluster thông thường, client cần credential Kubernetes của ServiceAccount được cung cấp cho Pod. Nếu môi trường dùng cơ chế credential khác, phải cấu hình đường xác thực tương ứng.
+This is an addition to the Deployment, not a complete deployment manifest. In the example using standard in-cluster authentication, the client needs the ServiceAccount's Kubernetes credential supplied to the Pod. If the environment uses another credential mechanism, configure the corresponding authentication path.
 
-Không gắn token nghiệp vụ `payments.api.token` vào cấu hình xác thực Kubernetes client. Không chép kubeconfig quản trị vào Pod để tránh thiết lập ServiceAccount.
+Do not put the business token `payments.api.token` into the Kubernetes client authentication configuration. Do not copy an administrative kubeconfig into the Pod to avoid configuring a ServiceAccount.
 
-Role mẫu không cấp:
+The sample Role does not grant:
 
-- Đọc mọi Secret trong namespace.
-- Liệt kê Secret.
-- Theo dõi thay đổi Secret.
-- Ghi, sửa hoặc xóa Secret.
-- Quyền trên ConfigMap, Pod, Service hay tài nguyên toàn cluster.
+- Reading all Secrets in the namespace.
+- Listing Secrets.
+- Watching Secret changes.
+- Writing, modifying, or deleting Secrets.
+- Permissions on ConfigMaps, Pods, Services, or cluster-wide resources.
 
-Quy tắc `resourceNames` và ý nghĩa từng verb được mô tả trong [Using RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
+`resourceNames` rules and the meaning of each verb are described in [Using RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
 
-Quyền RBAC là cộng dồn. Nếu ServiceAccount còn được cấp quyền từ RoleBinding hoặc ClusterRoleBinding khác, tổng quyền có thể rộng hơn Role mẫu.
+RBAC permissions are additive. If the ServiceAccount also receives permissions from another RoleBinding or ClusterRoleBinding, total permissions may be broader than the sample Role.
 
-## 7. Vì sao không dùng get-only cho mọi phiên bản?
+## 7. Why Not Use Get-Only for Every Version?
 
-Role giới hạn tên chỉ hoạt động khi các request thực tế phù hợp. Đặc biệt:
+A name-restricted Role works only when the actual requests match. Specifically:
 
-| Cách đọc | Hệ quả cần xem xét |
+| Reading Approach | Consequence to Consider |
 | --- | --- |
-| Đọc trực tiếp theo tên | Có thể dùng `get` với `resourceNames` |
-| Đọc batch rồi lọc trong client | Cần quyền phù hợp cho request `list` |
-| Chọn Secret theo label | Có thể cần liệt kê nhiều resource |
-| Theo dõi thay đổi | Cần xem thêm request `watch` và danh tính watcher |
+| Direct read by name | Can use `get` with `resourceNames` |
+| Batch read then filter in client | Requires appropriate permission for `list` requests |
+| Select Secrets by label | May need to list multiple resources |
+| Watch changes | Must also account for `watch` requests and watcher identity |
 
-Không áp nguyên Role get-only của ví dụ 5.1.0 vào một ứng dụng 3.3.x rồi cho rằng chỉ cần thêm `enable-api: true` là đủ. Phải xác nhận cơ chế đọc của phiên bản và client đó.
+Do not copy the get-only Role from the 5.1.0 example into a 3.3.x application and assume adding `enable-api: true` is enough. You must confirm the reading mechanism of that version and client.
 
-Nếu client bắt buộc list trong namespace, việc cấp quyền đó là một thay đổi phạm vi truy cập đáng kể. Kubernetes nhấn mạnh quyền `list` Secret cho phép đọc cả nội dung, không chỉ danh sách tên; xem [Good practices for Kubernetes Secrets](https://kubernetes.io/docs/concepts/security/secrets-good-practices/).
+If the client requires listing in the namespace, granting that permission is a significant change in access scope. Kubernetes emphasizes that `list` permission on Secrets allows reading their contents, not just the list of names; see [Good practices for Kubernetes Secrets](https://kubernetes.io/docs/concepts/security/secrets-good-practices/).
 
-Một bộ lọc `name` hoặc `labels` trong cấu hình Spring không tự tạo giới hạn bảo mật trên API. API chỉ thực thi chính sách authorization đối với request nó nhận.
+A `name` or `labels` filter in Spring configuration does not itself create a security boundary on the API. The API only enforces authorization policy against the requests it receives.
 
-Khi cần giảm phạm vi mà client hiện tại vẫn đòi list rộng, các lựa chọn thiết kế gồm dùng cơ chế đọc theo tên đã được phiên bản hỗ trợ, tách namespace phù hợp hoặc chuyển sang đường cung cấp Secret khác. Không chữa lỗi Forbidden bằng cách cấp `cluster-admin`.
+When you need to reduce scope while the current client still demands broad listing, design options include using a name-based reading mechanism supported by the version, separating namespaces appropriately, or switching to another Secret delivery path. Do not fix Forbidden errors by granting `cluster-admin`.
 
-Cũng không thêm `watch` chỉ vì ứng dụng chạy trên Kubernetes. Đọc cấu hình khi khởi động và theo dõi thay đổi là hai nhu cầu riêng.
+Nor should you add `watch` just because the application runs on Kubernetes. Reading configuration at startup and watching for changes are two separate requirements.
 
-## 8. Xác minh việc nạp mà không in token
+## 8. Verifying Loading Without Printing the Token
 
-Có thể bổ sung bean sau vào lớp cấu hình Spring của ứng dụng demo:
+You can add the following bean to the demo application's Spring configuration class:
 
 ```java
 import org.springframework.boot.ApplicationRunner;
@@ -284,57 +284,57 @@ ApplicationRunner verifyCredentialPresence(Environment environment) {
 
         if (token == null || token.isBlank()) {
             throw new IllegalStateException(
-                    "Thiếu cấu hình bắt buộc payments.api.token");
+                    "Missing required configuration payments.api.token");
         }
 
-        System.out.println("Cấu hình token bắt buộc đã hiện diện");
+        System.out.println("Required token configuration is present");
     };
 }
 ```
 
-Các dòng import đặt ở đầu file Java; phương thức `@Bean` nằm trong lớp `@Configuration` hoặc `@SpringBootApplication`.
+The import lines go at the top of the Java file; the `@Bean` method belongs inside a `@Configuration` or `@SpringBootApplication` class.
 
-Đoạn này không in giá trị token, độ dài hoặc bản mã của nó. Nó chỉ kiểm tra điều kiện hiện diện trong ví dụ. Thành phần gọi hệ thống thanh toán vẫn cần nhận và sử dụng token đúng cách.
+This snippet does not print the token value, its length, or an encoded form of it. It only checks the presence condition in the example. The component calling the payment system still needs to receive and use the token properly.
 
-Kết quả dự kiến khi mọi điều kiện của ví dụ được đáp ứng:
+Expected output when all conditions of the example are satisfied:
 
 ```text
-Cấu hình token bắt buộc đã hiện diện
+Required token configuration is present
 ```
 
-Thông báo đó chưa đủ chứng minh token đến từ Kubernetes API, vì cùng khóa có thể tồn tại trong nguồn khác. Khi xác minh đường nạp:
+That message is not enough to prove the token came from the Kubernetes API, because the same key might exist in another source. When verifying the loading path:
 
-1. Kiểm tra tên, namespace và chế độ đọc hiệu lực.
-2. Kiểm tra PropertySource hoặc thông tin origin mà công cụ chẩn đoán cung cấp.
-3. Kiểm tra ServiceAccount và quyền thực tế.
-4. Đảm bảo bản demo không còn giá trị mặc định, biến môi trường hay file mount cung cấp cùng khóa.
-5. Quan sát metadata request phù hợp nếu môi trường có công cụ audit đã cấu hình.
+1. Check the effective name, namespace, and read mode.
+2. Check the PropertySource or origin information provided by diagnostic tools.
+3. Check the ServiceAccount and actual permissions.
+4. Ensure the demo no longer has default values, environment variables, or mounted files supplying the same key.
+5. Inspect appropriate request metadata if the environment has audit tooling configured.
 
-Không dump toàn bộ `Environment`, response Secret hoặc đối tượng credentials để tìm nguồn. Việc che dữ liệu ở Actuator không tự bảo vệ mọi câu lệnh log của ứng dụng.
+Do not dump the entire `Environment`, Secret response, or credentials object to locate the source. Data masking in Actuator does not automatically protect custom application log statements.
 
-## 9. Lệnh kiểm tra quyền và danh tính
+## 9. Commands to Verify Permissions and Identity
 
-Các lệnh sau chỉ là hướng dẫn cho môi trường thực hành. Tài khoản chạy lệnh impersonation phải có quyền tương ứng.
+The following commands are guidelines for a lab environment. The account running impersonation commands must have the corresponding permissions.
 
-### Kiểm tra Pod dùng ServiceAccount nào
+### Check Which ServiceAccount the Pod Uses
 
-Thay `<pod-name>` bằng tên Pod:
+Replace `<pod-name>` with the Pod name:
 
 ```bash
 kubectl -n payments get pod <pod-name> -o 'jsonpath={.spec.serviceAccountName}'
 ```
 
-Giá trị mong đợi là `payments-app`. Quyền của tài khoản người vận hành không chứng minh quyền của tiến trình trong Pod.
+The expected value is `payments-app`. An operator account's permissions do not prove the permissions of the process inside the Pod.
 
-### Kiểm tra quyền đọc đúng resource
+### Check Read Permission on the Exact Resource
 
 ```bash
 kubectl auth can-i get secret/payments-api-credentials -n payments --as=system:serviceaccount:payments:payments-app
 ```
 
-Với Role mẫu, kết quả dự kiến là `yes`.
+With the sample Role, the expected result is `yes`.
 
-Kiểm tra phạm vi không cần dùng:
+Check unnecessary scope:
 
 ```bash
 kubectl auth can-i list secrets -n payments --as=system:serviceaccount:payments:payments-app
@@ -342,43 +342,43 @@ kubectl auth can-i get secret/unrelated-credentials -n payments --as=system:serv
 kubectl auth can-i watch secrets -n payments --as=system:serviceaccount:payments:payments-app
 ```
 
-Kết quả dự kiến là `no` nếu không có grant khác mở rộng quyền. Đây là kiểm tra authorization, không đọc nội dung token. Nếu lệnh bị từ chối ở bước impersonation, phải phân biệt lỗi đó với quyền của ServiceAccount.
+The expected result is `no` if no other grant expands permissions. This is an authorization check, not reading the token contents. If the command is denied at the impersonation step, distinguish that error from the ServiceAccount's permissions.
 
-Có thể xác nhận resource tồn tại mà chỉ in tên:
+You can confirm the resource exists while printing only its name:
 
 ```bash
 kubectl -n payments get secret payments-api-credentials -o name
 ```
 
-Tránh dùng output YAML/JSON đầy đủ hoặc lệnh giải mã token làm bằng chứng trong log triển khai. Output Base64 vẫn là dữ liệu bí mật có thể phục hồi.
+Avoid using full YAML/JSON output or token decoding commands as evidence in deployment logs. Base64 output is still recoverable secret data.
 
-## 10. Phân loại lỗi trước khi sửa cấu hình
+## 10. Classifying Errors Before Editing Configuration
 
-| Hiện tượng | Điều cần kiểm tra |
+| Symptom | What to Check |
 | --- | --- |
-| Không xuất hiện nguồn Kubernetes | Dependency, Config Data import và cơ chế khởi động |
-| Dòng 3.3.x bật nguồn nhưng không gọi API | Giá trị hiệu lực của `secrets.enable-api` |
-| 5.1.0 vẫn không nạp Secret | `enabled`, tên, namespace và chế độ đọc |
-| API trả 401 | Credential Kubernetes của client |
-| API trả 403 | Danh tính và quyền đối với request cụ thể |
-| Lỗi kết nối hoặc TLS | Địa chỉ API, mạng, CA và cấu hình client |
-| Resource không được tìm thấy | Tên, namespace, profile-aware sources |
-| Secret nạp được nhưng thiếu khóa | Tên khóa, prefix và nội dung resource |
-| Giá trị hiện diện nhưng nghiệp vụ bị từ chối | Token nghiệp vụ, quyền của token và nơi sử dụng |
+| No Kubernetes source appears | Dependency, Config Data import, and startup mechanism |
+| 3.3.x enables source but does not call API | Effective value of `secrets.enable-api` |
+| 5.1.0 still does not load Secret | `enabled`, name, namespace, and read mode |
+| API returns 401 | Client's Kubernetes credentials |
+| API returns 403 | Identity and permissions for the specific request |
+| Connection or TLS error | API address, network, CA, and client configuration |
+| Resource not found | Name, namespace, profile-aware sources |
+| Secret loads but key is missing | Key name, prefix, and resource contents |
+| Value is present but business call rejected | Business token, token permissions, and where it is used |
 
-Đừng tắt kiểm tra TLS để xử lý lỗi RBAC. Cũng không mở rộng quyền Secret để xử lý một lỗi tên khóa hoặc binding.
+Do not disable TLS verification to work around an RBAC error. Nor should you widen Secret permissions to work around a key name or binding error.
 
-`fail-fast` giúp áp dụng chính sách khi lỗi tải nguồn xảy ra; nó không thay thế kiểm tra thuộc tính bắt buộc. Cách xử lý một resource không có, lỗi API và dữ liệu không đáp ứng yêu cầu cần được xác nhận theo phiên bản đang dùng.
+`fail-fast` helps enforce policy when source-loading errors occur; it does not replace checking required properties. How a missing resource, API errors, and non-conforming data are handled should be verified for the version in use.
 
-Retry có thể hữu ích với lỗi tạm thời. Nó không tạo quyền mới cho một request bị Forbidden và không làm một tên Secret sai trở thành đúng.
+Retry can help with transient errors. It does not create new permissions for a Forbidden request and does not make a wrong Secret name right.
 
-Một ứng dụng khởi động được có thể đang dùng credential cũ từ nguồn khác. Vì vậy, kiểm tra “có giá trị” cần đi cùng kiểm tra “đúng nguồn”.
+An application that starts up may be using an old credential from another source. Therefore, checking “value exists” must go hand in hand with checking “right source.”
 
-## 11. Bảo vệ dữ liệu sau khi đã đọc thành công
+## 11. Protecting Data After Reading Succeeds
 
-Khi token vào `Environment`, ứng dụng có thể tiếp tục làm lộ nó qua log, exception, dump hoặc endpoint quản trị. Bật đọc API chỉ là bước đầu của đường xử lý bí mật.
+Once the token enters `Environment`, the application can still leak it through logs, exceptions, dumps, or management endpoints. Enabling API reading is only the first step of handling secrets.
 
-Nếu có Actuator, có thể giữ các endpoint cấu hình ở chế độ không hiển thị giá trị và chỉ expose endpoint cần dùng:
+If Actuator is present, you can keep configuration endpoints from showing values and expose only needed endpoints:
 
 ```yaml
 management:
@@ -393,31 +393,31 @@ management:
       show-values: never
 ```
 
-Cấu hình này áp dụng khi dependency và endpoint Actuator tương ứng có mặt. Nó không thay thế kiểm soát truy cập và không làm dữ liệu tự biến mất khỏi mọi nơi trong ứng dụng. Xem [Actuator Endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html).
+This configuration applies when the corresponding Actuator dependency and endpoints are present. It does not replace access control and does not make data disappear from everywhere in the application. See [Actuator Endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html).
 
-Không log `toString()` của đối tượng chứa token. Nếu dùng record hoặc thư viện tự sinh `toString`, cần kiểm soát biểu diễn đó thay vì giả định kiểu dữ liệu cấu hình tự biết che mật khẩu.
+Do not log `toString()` of an object containing a token. If using a `record` or a library that auto-generates `toString`, control that representation instead of assuming a configuration data type automatically knows how to mask passwords.
 
-Tùy chọn `spring.cloud.kubernetes.sanitize.secrets=true` của ví dụ là một lớp hỗ trợ bổ sung cho tích hợp, như tài liệu [Secrets PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/secrets-propertysource.html) mô tả. Nó không bảo vệ được một câu lệnh tự in token hoặc một HTTP client đang log header authorization.
+The `spring.cloud.kubernetes.sanitize.secrets=true` option in the example is an additional supporting layer for the integration, as described in [Secrets PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/secrets-propertysource.html). It cannot protect against a statement that manually prints the token or an HTTP client logging the authorization header.
 
-Không đặt cùng khóa bí mật trong ConfigMap để làm giá trị dự phòng. Điều đó vừa mở rộng nơi lưu token vừa làm khó xác định nguồn hiệu lực.
+Do not place the same secret key in a ConfigMap as a fallback value. That both expands where the token is stored and makes it harder to determine the effective source.
 
-## 12. Bật đọc API không đồng nghĩa tự động xoay vòng Secret
+## 12. Enabling API Reading Does Not Mean Automatic Secret Rotation
 
-Sau khi thay đổi Secret trên Kubernetes, cần xác định ứng dụng nạp lại bằng cách nào và thành phần nghiệp vụ dùng bản mới vào thời điểm nào.
+After changing a Secret in Kubernetes, you must determine how the application reloads it and when the business component uses the new version.
 
-Các giai đoạn khác nhau gồm:
+Distinct stages include:
 
 ```text
-Secret trên API đã thay đổi
-    -> nguồn cấu hình của ứng dụng được nạp lại
-        -> bean hoặc client nhận credential mới
-            -> hệ thống đích chấp nhận credential mới
+Secret on API changed
+    -> application's configuration source reloaded
+        -> bean or client receives new credential
+            -> target system accepts new credential
 ```
 
-Ví dụ chính chỉ cấp `get` theo tên và không cấu hình watcher. Nó không hứa rằng token mới tự được áp dụng ngay khi sửa Secret.
+The main example only grants `get` by name and does not configure a watcher. It does not promise that a new token is automatically applied as soon as the Secret is edited.
 
-Nếu bổ sung Configuration Watcher, phải thiết kế danh tính và quyền của watcher riêng, phạm vi theo dõi Secret, ứng dụng được thông báo và đường refresh. Không tự mở rộng quyền của mọi Pod ứng dụng thành `list/watch` toàn namespace chỉ để có cập nhật động. Xem [Spring Cloud Kubernetes Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
+If you add Configuration Watcher, you must separately design the watcher's identity and permissions, the Secret watch scope, which applications are notified, and the refresh path. Do not blindly expand permissions of every application Pod to namespace-wide `list/watch` just to get dynamic updates. See [Spring Cloud Kubernetes Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
 
-Khi ngừng dùng đường API, cần xử lý cả hai mặt: tắt cấu hình đọc đúng phiên bản và thu hồi các grant không còn cần thiết sau khi chuyển đổi thành công. Đổi một cờ trong YAML không tự xóa RoleBinding đã tồn tại.
+When retiring the API path, handle both sides: disable the version-appropriate read configuration and revoke grants no longer needed after migration succeeds. Changing a flag in YAML does not automatically delete an existing RoleBinding.
 
-Một cấu hình đọc Secret qua API có thể giải thích rõ phải trả lời được: **phiên bản nào nhận cờ nào, Secret nào được đọc, danh tính nào gọi API, request nào được phép và dữ liệu được đưa vào thành phần nào**. Đó là cơ sở để bật tính năng có chủ đích và vận hành được.
+An explainable Secret API-reading configuration must be able to answer: **which version receives which flag, which Secret is read, which identity calls the API, which requests are permitted, and which component receives the data**. That is the foundation for enabling the feature intentionally and operating it reliably.

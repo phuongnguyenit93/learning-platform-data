@@ -1,34 +1,34 @@
-# Access-Control-Allow-Origin và các header phản hồi cần đối chiếu
+# Access-Control-Allow-Origin and Response Headers to Verify
 
-> **Chương:** CORS và header bảo vệ  
-> **Module:** SPRING_SECURITY_TESTING — kiểm chứng xác thực, phân quyền và bảo vệ HTTP thực tế bằng `spring-security-test` trên ứng dụng Servlet và Reactive.
+> **Chapter:** CORS and Security Headers  
+> **Module:** SPRING_SECURITY_TESTING — verifying authentication, authorization, and real HTTP protection using `spring-security-test` on Servlet and Reactive applications.
 
-## 1. Vì sao phải kiểm tra header phản hồi?
+## 1. Why Must We Verify Response Headers?
 
-Frontend chạy tại `https://portal.example.vn` cần gọi API tại `https://api.example.vn`. Hai địa chỉ khác **origin** vì khác host. Trong công cụ kiểm thử HTTP, bạn có thể thấy `200 OK` và một JSON hoàn chỉnh; nhưng trình duyệt vẫn có thể chặn JavaScript đọc phản hồi nếu API không phát các header CORS phù hợp.
+A frontend running at `https://portal.example.vn` needs to call an API at `https://api.example.vn`. These two addresses have different **origins** because they have different hosts. In an HTTP testing tool, you might see `200 OK` and valid JSON; yet the browser can still block JavaScript from reading the response if the API does not emit the appropriate CORS headers.
 
-Ngược lại, phản hồi CORS hợp lệ không chứng minh yêu cầu đã **được xác thực** hoặc **được phân quyền**. Kiểm thử Spring Security phải đánh giá riêng:
+Conversely, a valid CORS response does not prove the request was **authenticated** or **authorized**. Spring Security tests must evaluate separately:
 
-- **CORS:** origin, phương thức và các tên header yêu cầu có được chính sách cho phép không? Phản hồi có header để trình duyệt chấp thuận không?
-- **HTTP security:** yêu cầu thật có danh tính hợp lệ, authority/role phù hợp và token CSRF (nếu cần) không?
-- **Header bảo vệ khác:** response có các header như `X-Content-Type-Options`, `Content-Security-Policy`, `Strict-Transport-Security` theo yêu cầu riêng không?
+- **CORS:** Are the origin, method, and requested header names permitted by policy? Does the response carry the headers needed for browser approval?
+- **HTTP security:** Does the actual request have a valid identity, appropriate authority/role, and CSRF token (if needed)?
+- **Other security headers:** Does the response include headers such as `X-Content-Type-Options`, `Content-Security-Policy`, and `Strict-Transport-Security` per separate requirements?
 
-Bài này tập trung vào **`Access-Control-Allow-Origin` và các header phản hồi liên quan**. Người học sẽ cấu hình Spring Security, dùng **MockMvc** hoặc **WebTestClient** để kiểm tra header được cấp, giá trị được cấp, thời điểm cấp và trường hợp phải từ chối; sau đó kết hợp `@WithMockUser` hoặc ngữ cảnh JWT/OAuth2/OIDC giả lập để kiểm tra API thật.
+This lesson focuses on **`Access-Control-Allow-Origin` and related response headers**. You will configure Spring Security, use **MockMvc** or **WebTestClient** to verify which headers are granted, their values, when they are granted, and when they must be denied; then combine `@WithMockUser` or mocked JWT/OAuth2/OIDC contexts to test the actual API.
 
-### Kết quả cần đạt
+### Expected outcomes
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-1. Đối chiếu đúng `Access-Control-Allow-Origin` với `Origin` của request.
-2. Phân biệt header cần kiểm tra trên **preflight OPTIONS** và trên **actual request**.
-3. Kiểm chứng chính sách credential, danh sách phương thức/header, cache preflight, header response được lộ cho JavaScript và `Vary`.
-4. Viết test vừa có ca **được phép**, vừa có ca **bị từ chối** và tránh nhầm lỗi CORS với lỗi xác thực, phân quyền hoặc CSRF.
+1. Accurately match `Access-Control-Allow-Origin` against the request's `Origin`.
+2. Distinguish headers to check on **OPTIONS preflight** vs. on **actual requests**.
+3. Verify credentials policy, allowed methods/headers lists, preflight caching, response headers exposed to JavaScript, and `Vary`.
+4. Write tests that cover both **allowed** and **denied** cases and avoid confusing CORS errors with authentication, authorization, or CSRF errors.
 
-## 2. Xác định bối cảnh từ request
+## 2. Identifying Context from the Request
 
-Một origin gồm bộ ba **scheme + host + port**. Path và query không thuộc origin.
+An origin consists of the tuple **scheme + host + port**. Path and query do not belong to the origin.
 
-Ví dụ frontend và API:
+Frontend and API example:
 
 ~~~text
 Frontend: https://portal.example.vn/dashboard
@@ -38,13 +38,13 @@ API:      https://api.example.vn/api/reports
 Origin:   https://api.example.vn
 ~~~
 
-Khi frontend gọi API, trình duyệt thường thêm:
+When the frontend calls the API, the browser typically adds:
 
 ~~~http
 Origin: https://portal.example.vn
 ~~~
 
-Nếu request không thỏa điều kiện *CORS-safelisted* (chẳng hạn có `Authorization` hoặc `Content-Type: application/json`), trình duyệt có thể gửi **preflight** trước:
+If the request does not satisfy *CORS-safelisted* criteria (for example, it includes `Authorization` or `Content-Type: application/json`), the browser may send a **preflight** first:
 
 ~~~http
 OPTIONS /api/reports HTTP/1.1
@@ -54,9 +54,9 @@ Access-Control-Request-Method: POST
 Access-Control-Request-Headers: authorization,content-type
 ~~~
 
-Một preflight như vậy hỏi: “Trang ở origin này có được gửi **POST** kèm hai tên header đó không?”. Giá trị của `Access-Control-Request-Headers` là **tên header**, không phải bearer token hay nội dung JSON.
+Such a preflight asks: "Is a page at this origin allowed to send **POST** with those two header names?" The value of `Access-Control-Request-Headers` is **header names**, not the bearer token or JSON body.
 
-Trong khi đó, actual request là request thật đến endpoint:
+Meanwhile, the actual request is the real request to the endpoint:
 
 ~~~http
 GET /api/reports HTTP/1.1
@@ -65,38 +65,38 @@ Origin: https://portal.example.vn
 Authorization: Bearer <access-token>
 ~~~
 
-**Một actual request có thể không được gửi sau preflight thất bại.** Với request không cần preflight, trình duyệt có thể đã gửi request thật rồi mới quyết định không cho JavaScript đọc phản hồi. Vì vậy, CORS không thay thế xác thực, phân quyền và CSRF.
+**An actual request may not be sent after a failed preflight.** For requests that do not require a preflight, the browser may send the actual request first and only afterward decide not to let JavaScript read the response. Therefore, CORS does not replace authentication, authorization, and CSRF.
 
-## 3. Bảng đối chiếu các header phản hồi CORS
+## 3. Reference Table of CORS Response Headers
 
-Đây là bảng trọng tâm khi kiểm thử Spring Security:
+This is the core reference table when testing Spring Security:
 
-| Header phản hồi | Có ý nghĩa ở đâu? | Cách đối chiếu |
+| Response header | Where it matters | How to verify |
 | --- | --- | --- |
-| `Access-Control-Allow-Origin` | Preflight và actual response | Bằng origin được cấp phép, hoặc `*` trong trường hợp wildcard hợp lệ; phải không cấp cho origin bị cấm |
-| `Access-Control-Allow-Credentials` | Preflight và actual response | Khi client dùng credential với chế độ phù hợp, cần giá trị `true` và origin cụ thể |
-| `Access-Control-Allow-Methods` | Đặc biệt là preflight | Phải chứa phương thức trong `Access-Control-Request-Method` của request |
-| `Access-Control-Allow-Headers` | Đặc biệt là preflight | Phải đáp ứng các tên header trong `Access-Control-Request-Headers` |
-| `Access-Control-Max-Age` | Preflight | Số giây trình duyệt có thể cache kết quả preflight; không phải TTL của JSON API |
-| `Access-Control-Expose-Headers` | Actual response | Danh sách header response ngoài safelist mà JavaScript có thể đọc |
-| `Vary` | Cơ chế cache HTTP | Phải phản ánh các request header làm biến đổi phản hồi CORS, thường `Origin`, và với preflight còn có `Access-Control-Request-Method`/`Access-Control-Request-Headers` |
+| `Access-Control-Allow-Origin` | Preflight and actual response | Equals the permitted origin, or `*` in valid wildcard cases; must not be granted to forbidden origins |
+| `Access-Control-Allow-Credentials` | Preflight and actual response | When the client uses credentials in the corresponding mode, requires `true` and an explicit origin |
+| `Access-Control-Allow-Methods` | Especially preflight | Must contain the method from the request's `Access-Control-Request-Method` |
+| `Access-Control-Allow-Headers` | Especially preflight | Must satisfy the header names in `Access-Control-Request-Headers` |
+| `Access-Control-Max-Age` | Preflight | Number of seconds the browser may cache the preflight result; not the JSON API's TTL |
+| `Access-Control-Expose-Headers` | Actual response | List of non-safelisted response headers that JavaScript is allowed to read |
+| `Vary` | HTTP caching mechanism | Must reflect the request headers that vary the CORS response, typically `Origin`, plus `Access-Control-Request-Method`/`Access-Control-Request-Headers` for preflight |
 
-Một vài header có tên gần giống nhưng **khác chiều**:
+Several headers have similar names but **opposite directions**:
 
-| Header trong request | Header trong response | Mục đích |
+| Request header | Response header | Purpose |
 | --- | --- | --- |
-| `Origin` | `Access-Control-Allow-Origin` | Trình duyệt nêu nguồn; server quyết định nguồn nào được phép |
-| `Access-Control-Request-Method` | `Access-Control-Allow-Methods` | Client hỏi phương thức thật; server công bố phương thức được phép |
-| `Access-Control-Request-Headers` | `Access-Control-Allow-Headers` | Client hỏi tên header gửi đi; server công bố header được phép |
-| Không có header yêu cầu tương ứng bắt buộc | `Access-Control-Expose-Headers` | Server công bố header **phản hồi** nào JavaScript được đọc |
+| `Origin` | `Access-Control-Allow-Origin` | Browser states source; server decides which source is allowed |
+| `Access-Control-Request-Method` | `Access-Control-Allow-Methods` | Client asks about actual method; server announces allowed methods |
+| `Access-Control-Request-Headers` | `Access-Control-Allow-Headers` | Client asks about outgoing header names; server announces allowed headers |
+| No mandatory counterpart request header | `Access-Control-Expose-Headers` | Server announces which **response** headers JavaScript may read |
 
-**Quy tắc kiểm thử:** một response `200` mà thiếu `Access-Control-Allow-Origin` có thể vẫn không sử dụng được từ JavaScript khác origin. Vì thế, chỉ so sánh status là không đủ.
+**Testing rule:** a `200` response missing `Access-Control-Allow-Origin` may still be unusable from cross-origin JavaScript. Thus, comparing status codes alone is insufficient.
 
-## 4. Access-Control-Allow-Origin: giá trị nào mới đúng?
+## 4. Access-Control-Allow-Origin: Which Value Is Correct?
 
-Giả sử API chỉ cho phép `https://portal.example.vn`.
+Suppose the API only allows `https://portal.example.vn`.
 
-### 4.1. Origin hợp lệ: phải khớp chính xác
+### 4.1. Valid origin: must match exactly
 
 Request:
 
@@ -105,7 +105,7 @@ GET /api/reports HTTP/1.1
 Origin: https://portal.example.vn
 ~~~
 
-Response mong đợi khi endpoint thành công:
+Expected response when the endpoint succeeds:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -114,36 +114,36 @@ Vary: Origin
 Content-Type: application/json
 ~~~
 
-Khi cấu hình danh sách origin cụ thể, test nên kiểm tra **chính xác chuỗi origin**, không chỉ kiểm tra header tồn tại. `https://portal.example.vn` khác `http://portal.example.vn` và `https://portal.example.vn:8443`.
+When configuring an explicit origin allowlist, tests should assert **the exact origin string**, not merely that the header exists. `https://portal.example.vn` differs from `http://portal.example.vn` and `https://portal.example.vn:8443`.
 
-### 4.2. Origin không hợp lệ: không được cấp quyền
+### 4.2. Invalid origin: must not grant permission
 
-Với request từ `https://unknown.example.vn`, server không được trả `Access-Control-Allow-Origin: https://unknown.example.vn` nếu policy cấm origin này.
+For a request from `https://unknown.example.vn`, the server must not return `Access-Control-Allow-Origin: https://unknown.example.vn` if the policy forbids that origin.
 
-Trong cấu hình CORS mặc định của Spring, preflight hoặc actual CORS request có origin không hợp lệ thường bị từ chối với `403 Forbidden` và **không có `Access-Control-Allow-Origin`**. Nếu API có gateway/filter tùy biến, mã trạng thái có thể khác; điều cốt lõi là không phát header chấp thuận nguồn bị cấm.
+In Spring's default CORS configuration, a preflight or actual CORS request with an invalid origin is typically rejected with `403 Forbidden` and **no `Access-Control-Allow-Origin`**. If the API has a custom gateway/filter, the status code may differ; the essential requirement is not emitting a header that approves the forbidden origin.
 
-Đừng nhầm **vắng `Origin`** với origin bị cấm. Một request không có `Origin` thường không được xử lý như CORS request; nó có thể đi qua xác thực và tới controller mà không cần `Access-Control-Allow-Origin`.
+Do not confuse a **missing `Origin`** with a forbidden origin. A request without `Origin` is typically not treated as a CORS request; it can pass authentication and reach the controller without needing `Access-Control-Allow-Origin`.
 
-### 4.3. Wildcard và credential
+### 4.3. Wildcard and credentials
 
-Nếu API cho phép công khai nội dung từ **mọi** origin và request không dùng chế độ credential đòi hỏi cấp phép tương ứng, server có thể trả:
+If an API publicly allows content from **any** origin and the request does not use a credentials mode requiring corresponding authorization, the server may return:
 
 ~~~http
 Access-Control-Allow-Origin: *
 ~~~
 
-Khi frontend dùng cookie hoặc chế độ `fetch(..., { credentials: "include" })`, trình duyệt **không chấp nhận `Access-Control-Allow-Origin: *`** để chia sẻ phản hồi. Server cần trả origin cụ thể được phép và, nếu cần, `Access-Control-Allow-Credentials: true`. Với Spring, không kết hợp `allowedOrigins("*")` và `allowCredentials(true)`.
+When the frontend uses cookies or `fetch(..., { credentials: "include" })`, the browser **does not accept `Access-Control-Allow-Origin: *`** to share the response. The server must return the specific allowed origin and, if needed, `Access-Control-Allow-Credentials: true`. In Spring, do not combine `allowedOrigins("*")` with `allowCredentials(true)`.
 
-`Access-Control-Allow-Origin` cũng không phải một danh sách nhiều origin phân cách dấu phẩy. Server phải chọn một origin được phép (hoặc wildcard hợp lệ); với nhiều origin trong allowlist, phản hồi thường thay đổi theo `Origin` của request.
+`Access-Control-Allow-Origin` is also not a comma-separated list of multiple origins. The server must select one permitted origin (or a valid wildcard); with multiple origins in the allowlist, the response typically varies by the request's `Origin`.
 
-Ví dụ sai khi client gửi credential:
+Invalid example when the client sends credentials:
 
 ~~~http
 Access-Control-Allow-Origin: *
 Access-Control-Allow-Credentials: true
 ~~~
 
-Ví dụ hợp lệ trong chính sách minh họa:
+Valid example in the sample policy:
 
 ~~~http
 Access-Control-Allow-Origin: https://portal.example.vn
@@ -151,21 +151,21 @@ Access-Control-Allow-Credentials: true
 Vary: Origin
 ~~~
 
-Dù có header CORS này, việc gửi cookie còn chịu chính sách `SameSite`/`Secure` của cookie và thiết lập frontend. Credential được phép qua CORS **không đồng nghĩa người dùng đã xác thực**.
+Even with this CORS header, sending cookies still depends on the cookie's `SameSite`/`Secure` policy and frontend settings. Allowing credentials via CORS **does not mean the user is authenticated**.
 
-## 5. Đối chiếu riêng phản hồi preflight và actual request
+## 5. Verifying Preflight and Actual Request Responses Separately
 
-### 5.1. Preflight: cần đủ method và requested headers
+### 5.1. Preflight: must satisfy method and requested headers
 
-Chính sách ví dụ của API:
+Sample API policy:
 
-- Origin được phép: `https://portal.example.vn`.
-- Method được phép: `GET`, `POST`.
-- Request header được phép: `Authorization`, `Content-Type`.
-- Credential qua CORS: được phép.
-- Thời gian cache preflight: 1.800 giây.
+- Allowed origin: `https://portal.example.vn`.
+- Allowed methods: `GET`, `POST`.
+- Allowed request headers: `Authorization`, `Content-Type`.
+- Credentials via CORS: allowed.
+- Preflight cache duration: 1,800 seconds.
 
-Một preflight hợp lệ:
+A valid preflight:
 
 ~~~http
 OPTIONS /api/reports HTTP/1.1
@@ -174,7 +174,7 @@ Access-Control-Request-Method: POST
 Access-Control-Request-Headers: authorization,content-type
 ~~~
 
-Phản hồi điển hình từ bộ xử lý CORS mặc định của Spring:
+Typical response from Spring's default CORS processor:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -188,29 +188,29 @@ Vary: Access-Control-Request-Method
 Vary: Access-Control-Request-Headers
 ~~~
 
-Đối chiếu:
+Verify:
 
-1. `Allow-Origin` bằng chính `Origin` hợp lệ đã gửi.
-2. `Allow-Methods` bao gồm `POST`, **không chỉ OPTIONS**.
-3. `Allow-Headers` đáp ứng **cả** `authorization` và `content-type`.
-4. `Allow-Credentials` bằng `true` nếu policy yêu cầu.
-5. `Max-Age` đúng giá trị cấu hình trong phép thử tích hợp.
-6. `Vary` phản ánh các đầu vào dùng để quyết định preflight.
+1. `Allow-Origin` equals the exact valid `Origin` sent.
+2. `Allow-Methods` includes `POST`, **not just OPTIONS**.
+3. `Allow-Headers` satisfies **both** `authorization` and `content-type`.
+4. `Allow-Credentials` equals `true` if required by policy.
+5. `Max-Age` matches the configured value in integration tests.
+6. `Vary` reflects the inputs used to make the preflight decision.
 
-Tên HTTP header không phân biệt chữ hoa/thường. Khi kiểm tra danh sách `Access-Control-Allow-Headers`, hãy so khớp tên header theo cách không phân biệt hoa/thường và đừng phụ thuộc vào một cách viết hoa duy nhất.
+HTTP header names are case-insensitive. When checking the `Access-Control-Allow-Headers` list, match header names case-insensitively and do not depend on a single casing convention.
 
-Preflight có thể trả `200` hoặc `204` tùy implementation. Trong những đoạn mã dùng Spring CORS mặc định bên dưới, kỳ vọng `200` là dành cho cấu hình cụ thể của ví dụ.
+Preflight may return `200` or `204` depending on the implementation. In the code snippets below using default Spring CORS, expecting `200` applies to the example's specific configuration.
 
-### 5.2. Actual request: quan tâm Origin, Credential và Expose
+### 5.2. Actual request: focus on Origin, Credentials, and Expose
 
-Actual GET hợp lệ:
+Valid actual GET:
 
 ~~~http
 GET /api/reports HTTP/1.1
 Origin: https://portal.example.vn
 ~~~
 
-Phản hồi có thể như sau:
+The response may look like:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -222,19 +222,19 @@ X-Total-Count: 1
 Content-Type: application/json
 ~~~
 
-Trên actual response, kiểm tra `Access-Control-Allow-Origin`, `Access-Control-Allow-Credentials` và `Access-Control-Expose-Headers` nếu frontend cần đọc các header ngoài danh sách safelisted.
+On the actual response, check `Access-Control-Allow-Origin`, `Access-Control-Allow-Credentials`, and `Access-Control-Expose-Headers` if the frontend needs to read headers outside the safelisted set.
 
-**Không bắt buộc `Access-Control-Allow-Methods`/`Access-Control-Allow-Headers` có mặt trên actual response.** Những header này chủ yếu trả lời preflight. Tương tự, `Access-Control-Max-Age` là cache của **preflight**, không phải thời gian cache tài nguyên GET/POST.
+**`Access-Control-Allow-Methods`/`Access-Control-Allow-Headers` are not required on the actual response.** Those headers primarily answer the preflight. Similarly, `Access-Control-Max-Age` is the cache lifetime for the **preflight**, not the cache lifetime of GET/POST API resources.
 
-### 5.3. Khi nào cần Access-Control-Expose-Headers?
+### 5.3. When is Access-Control-Expose-Headers needed?
 
-Trình duyệt cho JavaScript đọc một nhóm response header safelisted, ví dụ `Content-Type` và `Cache-Control`. Nếu giao diện muốn đọc `X-Request-ID` để hiển thị mã hỗ trợ, hoặc `X-Total-Count` cho phân trang, API nên xuất:
+Browsers allow JavaScript to read a set of safelisted response headers, such as `Content-Type` and `Cache-Control`. If the UI wants to read `X-Request-ID` to display a support code, or `X-Total-Count` for pagination, the API should emit:
 
 ~~~http
 Access-Control-Expose-Headers: X-Request-ID,X-Total-Count
 ~~~
 
-JavaScript có thể sử dụng:
+JavaScript can then use it:
 
 ~~~javascript
 const response = await fetch("https://api.example.vn/api/reports", {
@@ -245,18 +245,18 @@ console.log(response.headers.get("X-Request-ID"));
 console.log(response.headers.get("X-Total-Count"));
 ~~~
 
-Hai điều kiện **khác nhau**:
+The two directives are **different**:
 
-- `Access-Control-Allow-Headers` trả lời **client được gửi những request header nào**; dùng trong kiểm tra preflight.
-- `Access-Control-Expose-Headers` trả lời **client được đọc thêm những response header nào**; cần trên phản hồi thực tế.
+- `Access-Control-Allow-Headers` answers **which request headers the client may send**; used in preflight checks.
+- `Access-Control-Expose-Headers` answers **which additional response headers the client may read**; needed on the actual response.
 
-`Access-Control-Expose-Headers` không làm cho `Set-Cookie` trở thành header có thể đọc bằng JavaScript; `Set-Cookie` là *forbidden response-header name*. Với request dùng credential, không dựa vào wildcard `*` cho expose headers; liệt kê rõ các tên cần lộ.
+`Access-Control-Expose-Headers` does not make `Set-Cookie` readable by JavaScript; `Set-Cookie` is a *forbidden response-header name*. For credentialed requests, do not rely on the wildcard `*` for exposed headers; list the specific header names to expose.
 
-## 6. Vai trò của Vary và Max-Age trong kiểm thử
+## 6. Role of Vary and Max-Age in Testing
 
-### 6.1. Vary tránh cache phục vụ nhầm phản hồi
+### 6.1. Vary prevents caches from serving the wrong response
 
-Khi CORS phản hồi khác nhau theo origin, một cache HTTP phải biết response phụ thuộc vào header `Origin`. Với preflight, phương thức và requested headers cũng có thể làm phản hồi thay đổi.
+When CORS responds differently by origin, an HTTP cache must know the response depends on the `Origin` header. For preflight, the requested method and headers can also vary the response.
 
 ~~~http
 Vary: Origin
@@ -264,19 +264,19 @@ Vary: Access-Control-Request-Method
 Vary: Access-Control-Request-Headers
 ~~~
 
-Một server có thể ghi nhiều dòng `Vary` hoặc gộp chúng thành một dòng phân cách dấu phẩy. Khi test, nên đọc **tất cả giá trị** rồi đối chiếu danh sách tên, thay vì bắt buộc server trình bày theo một cách xuống dòng cụ thể.
+A server may emit multiple `Vary` lines or combine them into a single comma-separated line. In tests, read **all values** and match against the list of names rather than forcing the server to format line breaks in one specific way.
 
-Lưu ý quan trọng: `Vary` thuộc cơ chế cache HTTP nói chung. Nếu có CDN/reverse proxy hoặc một lớp phát header CORS riêng, cần kiểm tra phản hồi HTTP cuối cùng của hệ thống, ngoài kết quả test trong ứng dụng.
+Important note: `Vary` belongs to general HTTP caching. If there is a CDN/reverse proxy or a separate CORS header layer, check the system's final HTTP response in addition to in-application test results.
 
-### 6.2. Max-Age khác Cache-Control
+### 6.2. Max-Age differs from Cache-Control
 
-`Access-Control-Max-Age: 1800` cho trình duyệt biết kết quả preflight có thể được giữ lại một khoảng thời gian; trình duyệt có thể giới hạn thời gian thực tế và chủ động gửi preflight lại. Nó không thay thế `Cache-Control` của nội dung API, không mang quyền truy cập và không bảo đảm request thật trong tương lai luôn thành công.
+`Access-Control-Max-Age: 1800` tells the browser the preflight result may be retained for a period of time; the browser may cap the effective duration and proactively send another preflight. It does not replace `Cache-Control` for the API content, grants no access permissions, and does not guarantee future actual requests will succeed.
 
-Vì vậy, một test có thể kiểm tra giá trị `Max-Age` trong phản hồi preflight; nhưng test HTTP thông thường không chứng minh được chính xác hành vi cache preflight của từng trình duyệt.
+Thus, a test can verify the `Max-Age` value in a preflight response; however, standard HTTP tests cannot prove the exact preflight caching behavior of every individual browser.
 
-## 7. Cấu hình Spring Security Servlet để làm bài kiểm thử
+## 7. Servlet Spring Security Configuration for Testing
 
-Ví dụ Spring MVC + Spring Security khai báo một nguồn cấu hình CORS cho `/api/**`. Các class ở mục Servlet và mục Reactive là **hai biến thể ứng dụng riêng**, không khai báo đồng thời trong cùng một ứng dụng.
+Example Spring MVC + Spring Security setup declaring a single CORS configuration source for `/api/**`. The classes in the Servlet section and the Reactive section are **two separate application variants**—do not declare both simultaneously in the same application.
 
 ~~~java
 import java.util.List;
@@ -324,9 +324,9 @@ class ServletSecurityConfig {
 }
 ~~~
 
-`http.cors(Customizer.withDefaults())` cho phép Spring Security xử lý CORS **trước** các kiểm tra xác thực cần credential. Preflight bình thường không mang session hay bearer token của request thật, vì vậy nó không nên bị yêu cầu đăng nhập chỉ để hỏi policy.
+`http.cors(Customizer.withDefaults())` allows Spring Security to handle CORS **before** authentication checks that require credentials. Normal preflights do not carry the actual request's session or bearer token, so they should not be forced to log in just to query policy.
 
-Controller tối thiểu để tạo response header cần so sánh:
+Minimal controller to produce response headers for comparison:
 
 ~~~java
 import java.util.Map;
@@ -357,11 +357,11 @@ class ReportsController {
 }
 ~~~
 
-CSRF vẫn bật theo mặc định trong cấu hình này. Khi test POST thật với session-style security, vẫn phải đáp ứng CSRF, bất kể preflight có được chấp thuận.
+CSRF remains enabled by default in this configuration. When testing actual POSTs with session-style security, CSRF must still be satisfied regardless of whether preflight was approved.
 
-## 8. MockMvc: kiểm chứng header cho phép, từ chối và phản hồi lỗi bảo mật
+## 8. MockMvc: Verifying Allowed Headers, Denials, and Security Error Responses
 
-Sử dụng `spring-security-test` ở scope test, `@SpringBootTest` và `@AutoConfigureMockMvc` để test qua security filter chain của ứng dụng Servlet.
+Use `spring-security-test` at test scope, `@SpringBootTest`, and `@AutoConfigureMockMvc` to test through the Servlet application's security filter chain.
 
 ~~~java
 import java.util.Locale;
@@ -497,19 +497,19 @@ class ServletCorsHeaderTests {
 }
 ~~~
 
-### Vì sao mỗi assertion đều có ý nghĩa?
+### Why Is Every Assertion Meaningful?
 
-- `preflightCoDuCacHeaderDuocPhep` kiểm tra cả **origin**, **method**, **requested headers**, **credential**, **max-age** và những thành phần **Vary** liên quan. Nếu chỉ `status().isOk()`, bạn chưa chứng minh trình duyệt sẽ chấp thuận.
-- `actualGetCoAllowOriginVaExposeHeaders` xác nhận server có **trả thực tế** `X-Request-ID` và **cho phép JavaScript đọc** header đó qua `Access-Control-Expose-Headers`. Một header tồn tại trong HTTP response chưa chắc đọc được từ JavaScript khác origin.
-- Các test từ chối dùng bộ xử lý CORS mặc định của Spring, vì vậy kỳ vọng `403` và thiếu `Allow-Origin`. Không cần giả lập danh tính cho preflight.
-- `originHopLeVanCanXacThuc` chứng minh phản hồi `401` có thể mang CORS header hợp lệ. Đây là **lỗi xác thực của request thật**, không phải bằng chứng CORS từ chối.
-- `khongCoOriginKhongBatBuocAllowOrigin` xác nhận request ngoài ngữ cảnh CORS không cần phát `Allow-Origin`.
+- `preflightCoDuCacHeaderDuocPhep` checks **origin**, **method**, **requested headers**, **credentials**, **max-age**, and the relevant **Vary** components. With only `status().isOk()`, you have not proven the browser will accept it.
+- `actualGetCoAllowOriginVaExposeHeaders` confirms the server **actually returns** `X-Request-ID` and **permits JavaScript to read** that header via `Access-Control-Expose-Headers`. A header present in the HTTP response is not necessarily readable from cross-origin JavaScript.
+- The rejection tests use Spring's default CORS handler, so they expect `403` and an absent `Allow-Origin`. No mock identity is needed for preflight.
+- `originHopLeVanCanXacThuc` proves a `401` response can carry valid CORS headers. This is an **authentication failure on the actual request**, not evidence of CORS rejection.
+- `khongCoOriginKhongBatBuocAllowOrigin` confirms requests outside a CORS context do not need to emit `Allow-Origin`.
 
-`@WithMockUser` tạo danh tính giả trong `SecurityContext` của bài test; nó không gửi token thật trên mạng. Trong ứng dụng JWT/OAuth2/OIDC, có thể dùng `jwt()`, `oauth2Login()` hoặc `oidcLogin()` trên request thật tùy cơ chế xác thực. Các helper này kiểm thử hành vi sau khi có ngữ cảnh xác thực giả lập, không xác minh chữ ký JWT hay luồng đăng nhập thật.
+`@WithMockUser` creates a fake identity in the test's `SecurityContext`; it does not send a real token over the network. In JWT/OAuth2/OIDC applications, you can use `jwt()`, `oauth2Login()`, or `oidcLogin()` on actual requests depending on the authentication mechanism. These helpers test behavior after a mocked security context is established, without verifying JWT signatures or real login flows.
 
-## 9. Reactive: cấu hình CORS và kiểm thử với WebTestClient
+## 9. Reactive: CORS Configuration and Testing with WebTestClient
 
-Với ứng dụng **Spring WebFlux**, dùng nguồn cấu hình CORS reactive và `SecurityWebFilterChain`. Ví dụ dưới đây thay thế cấu hình Servlet ở mục 7.
+For **Spring WebFlux** applications, use the reactive CORS configuration source and `SecurityWebFilterChain`. The example below replaces the Servlet configuration in section 7.
 
 ~~~java
 import java.util.List;
@@ -558,7 +558,7 @@ class ReactiveSecurityConfig {
 }
 ~~~
 
-Controller WebFlux minh họa cùng header phản hồi:
+Sample WebFlux controller with the same response headers:
 
 ~~~java
 import java.security.Principal;
@@ -583,9 +583,9 @@ class ReactiveReportsController {
 }
 ~~~
 
-Đây là class cho ứng dụng WebFlux riêng; trong ứng dụng thực tế, dùng endpoint hiện có thay vì trùng lặp controller với Servlet.
+This is a class for a standalone WebFlux application; in a real application, use existing endpoints instead of duplicating controllers with Servlet.
 
-Các test sau dùng `WebTestClient` gắn vào application context và tích hợp Spring Security Test để có thể mô phỏng người dùng cho actual request:
+The following tests use `WebTestClient` bound to the application context and integrated with Spring Security Test to simulate users for actual requests:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -685,50 +685,50 @@ class ReactiveCorsHeaderTests {
 }
 ~~~
 
-`WebTestClient` chỉ so khớp phản hồi HTTP; nó không tự đóng vai cơ chế kiểm tra CORS trong trình duyệt. Dù test `200` thành công, vẫn phải xác nhận header phản hồi như ở trên.
+`WebTestClient` only checks HTTP responses; it does not act as a browser's CORS enforcement mechanism. Even when a `200` test passes, you must still assert the response headers as shown above.
 
-## 10. Kiểm tra các trường hợp dễ hiểu sai
+## 10. Checking Commonly Misunderstood Cases
 
-| Trường hợp | Quan sát | Cách kết luận |
+| Case | Observation | How to conclude |
 | --- | --- | --- |
-| `200` nhưng không có `Allow-Origin` | HTTP server có thể xử lý request; JavaScript khác origin có thể bị chặn đọc | Test phải có assertion header |
-| `Allow-Origin: *` kèm `Allow-Credentials: true` | Phản hồi có header nhưng không hợp lệ cho credentialed CORS | Không coi là chấp thuận |
-| `Allow-Origin` là origin khác origin đã gửi | Sai quyết định cấp quyền | So khớp giá trị chính xác |
-| Preflight `200` nhưng thiếu `Allow-Headers: authorization` | Browser có thể không gửi actual request cần Authorization | Đối chiếu requested headers |
-| Actual GET có `X-Request-ID` nhưng không có expose header | DevTools thấy header, JavaScript khác origin có thể không đọc được | Kiểm tra `Access-Control-Expose-Headers` |
-| Preflight trả `Max-Age` nhưng actual GET không có | Bình thường | `Max-Age` phục vụ preflight |
-| Response `401` có `Allow-Origin` đúng | CORS cho phép origin; yêu cầu chưa xác thực | Kiểm tra authentication riêng |
-| Response `403` có `Allow-Origin` đúng | Có thể do quyền hoặc CSRF | Không kết luận CORS bị từ chối nếu chỉ nhìn status |
-| Origin không được phép nhưng response có `Allow-Origin` phản chiếu lại | CORS có nguy cơ quá rộng | Kiểm tra allowlist, origin patterns, gateway |
-| API hỗ trợ nhiều frontend nhưng `Vary: Origin` không đúng | Cache trung gian có thể phát header không phù hợp | Xem phản hồi HTTP qua CDN/proxy |
+| `200` without `Allow-Origin` | HTTP server may process the request; cross-origin JavaScript may be blocked from reading | Tests must assert headers |
+| `Allow-Origin: *` alongside `Allow-Credentials: true` | Response has headers but is invalid for credentialed CORS | Do not treat as approved |
+| `Allow-Origin` differs from the sent origin | Wrong permission decision | Match exact value |
+| Preflight `200` but missing `Allow-Headers: authorization` | Browser may refuse to send the actual request needing Authorization | Cross-check requested headers |
+| Actual GET has `X-Request-ID` without expose header | DevTools shows the header, cross-origin JavaScript may not be able to read it | Check `Access-Control-Expose-Headers` |
+| Preflight returns `Max-Age` while actual GET does not | Normal | `Max-Age` serves preflight |
+| `401` response with valid `Allow-Origin` | CORS allows the origin; request is unauthenticated | Check authentication separately |
+| `403` response with valid `Allow-Origin` | Could be authorization or CSRF | Do not conclude CORS rejected it just from status |
+| Disallowed origin yet response echoes `Allow-Origin` | CORS risk of being overly permissive | Check allowlist, origin patterns, gateway |
+| API supports multiple frontends but `Vary: Origin` is wrong | Intermediate cache may serve mismatched headers | Inspect HTTP responses through CDN/proxy |
 
-### 10.1. Sự khác biệt giữa request headers và response headers
+### 10.1. Difference Between Request Headers and Response Headers
 
-- `Access-Control-Allow-Headers` **không có nghĩa** ứng dụng đã gửi các response header đó.
-- `Access-Control-Expose-Headers` **không có nghĩa** frontend được gửi các request header đó.
-- `Access-Control-Allow-Origin` **không có nghĩa** frontend đã đăng nhập.
-- `Access-Control-Max-Age` **không có nghĩa** phản hồi business được cache.
-- `Vary` **không có nghĩa** kết quả CORS tự động hợp lệ: nó là tín hiệu cho bộ nhớ đệm.
+- `Access-Control-Allow-Headers` **does not mean** the application sent those response headers.
+- `Access-Control-Expose-Headers` **does not mean** the frontend may send those request headers.
+- `Access-Control-Allow-Origin` **does not mean** the frontend is authenticated.
+- `Access-Control-Max-Age` **does not mean** business responses are cached.
+- `Vary` **does not mean** the CORS result is automatically valid: it is a signal for caches.
 
-### 10.2. Phản hồi HTTP bị từ chối: phải phân loại đúng nguyên nhân
+### 10.2. Rejected HTTP Responses: Classify the Root Cause Properly
 
-Ví dụ một API có `POST /api/reports`:
+Example for an API with `POST /api/reports`:
 
 ~~~text
-Preflight hợp lệ + POST thật thiếu CSRF:
+Valid preflight + actual POST missing CSRF:
   OPTIONS /api/reports -> 200 + CORS headers
-  POST /api/reports    -> 403 + có thể vẫn có CORS headers hợp lệ
+  POST /api/reports    -> 403 + may still include valid CORS headers
 
-Preflight có Origin bị cấm:
-  OPTIONS /api/reports -> thường 403 + không cấp Allow-Origin
-  Trình duyệt không gửi POST thật sau preflight thất bại
+Preflight with forbidden Origin:
+  OPTIONS /api/reports -> typically 403 + no Allow-Origin granted
+  Browser does not send actual POST after failed preflight
 ~~~
 
-Khi dùng `@WithMockUser` hoặc `mockJwt()`, chỉ áp dụng danh tính giả để kiểm chứng authorization cho actual request. Không cần gửi JWT giả trên preflight; preflight thông thường được xử lý trước lớp xác thực.
+When using `@WithMockUser` or `mockJwt()`, apply mock identities only to verify authorization for actual requests. Do not send mock JWTs on preflight; preflight is normally handled before the authentication layer.
 
-## 11. Chẩn đoán bằng HTTP và DevTools
+## 11. Diagnosing with HTTP and DevTools
 
-Dùng `curl` để yêu cầu preflight như trình duyệt:
+Use `curl` to send a preflight request like a browser:
 
 ~~~bash
 curl -i -X OPTIONS 'http://localhost:8080/api/reports' \
@@ -737,9 +737,9 @@ curl -i -X OPTIONS 'http://localhost:8080/api/reports' \
   -H 'Access-Control-Request-Headers: authorization,content-type'
 ~~~
 
-Kiểm tra các header phản hồi: `Access-Control-Allow-Origin`, `Access-Control-Allow-Methods`, `Access-Control-Allow-Headers`, `Access-Control-Allow-Credentials`, `Access-Control-Max-Age` và `Vary`.
+Inspect the response headers: `Access-Control-Allow-Origin`, `Access-Control-Allow-Methods`, `Access-Control-Allow-Headers`, `Access-Control-Allow-Credentials`, `Access-Control-Max-Age`, and `Vary`.
 
-Để xem actual GET của tài khoản hợp lệ trong môi trường có HTTP Basic, sử dụng credential thử nghiệm riêng của môi trường:
+To observe an actual GET with a valid account in an environment with HTTP Basic, use environment-specific test credentials:
 
 ~~~bash
 curl -i 'http://localhost:8080/api/reports' \
@@ -747,37 +747,37 @@ curl -i 'http://localhost:8080/api/reports' \
   -u 'demo-user:demo-password'
 ~~~
 
-Lưu ý ví dụ trên chỉ minh họa cú pháp; tài khoản thật cần được tạo trong môi trường dev. Không đưa credential production vào lệnh shell, log hay tài liệu.
+Note that the example above only illustrates syntax; real accounts must be created in the dev environment. Never put production credentials in shell commands, logs, or documentation.
 
-Sau đó dùng Network tab của trình duyệt để xác nhận:
+Then use the browser's Network tab to confirm:
 
-1. Trình duyệt có gửi preflight không; nếu có, `Access-Control-Request-Method` và `Access-Control-Request-Headers` mang giá trị gì?
-2. Header `Access-Control-Allow-Origin` có khớp Origin không; với cookie, `Allow-Credentials` có đúng không?
-3. Sau preflight hợp lệ, actual request có xuất hiện không; status thực sự của nó là gì?
-4. Có header response mà JavaScript cần đọc nhưng thiếu `Access-Control-Expose-Headers` không?
-5. Có CDN/reverse proxy sửa hoặc phát CORS header khác Spring không; `Vary` của phản hồi cuối cùng có phù hợp không?
+1. Did the browser send a preflight; if so, what values did `Access-Control-Request-Method` and `Access-Control-Request-Headers` carry?
+2. Does `Access-Control-Allow-Origin` match Origin; with cookies, is `Allow-Credentials` correct?
+3. After a valid preflight, does the actual request appear; what is its actual status?
+4. Is there a response header JavaScript needs to read that is missing from `Access-Control-Expose-Headers`?
+5. Is a CDN/reverse proxy modifying or emitting CORS headers differently from Spring; is `Vary` on the final response appropriate?
 
-**`curl` và các HTTP test client không thực thi chính sách CORS như trình duyệt.** Chúng giúp kiểm chứng phản hồi server; DevTools và thử nghiệm trên trình duyệt bổ sung bằng chứng về hành vi JavaScript thực tế.
+**`curl` and HTTP test clients do not enforce CORS policy the way a browser does.** They help verify server responses; DevTools and browser testing add evidence of actual JavaScript behavior.
 
-## 12. Ma trận thực hành và tiêu chí hoàn thành
+## 12. Practice Matrix and Completion Criteria
 
-Chính sách bài thực hành: chỉ `https://portal.example.vn` được gọi `GET`/`POST` ở `/api/**` với `Authorization` và `Content-Type`; cho phép credential; frontend cần đọc `X-Request-ID` và `X-Total-Count`; `Max-Age` bằng 1.800 giây.
+Practice exercise policy: only `https://portal.example.vn` may call `GET`/`POST` on `/api/**` with `Authorization` and `Content-Type`; credentials are allowed; frontend needs to read `X-Request-ID` and `X-Total-Count`; `Max-Age` is 1,800 seconds.
 
-| Mã ca | HTTP đầu vào | Assertion trọng tâm |
+| Case ID | HTTP input | Key assertion |
 | --- | --- | --- |
-| P-OK | Preflight hợp lệ cho POST JSON + Authorization | Origin đúng; Methods chứa POST; Headers chứa hai tên; Credentials true; Max-Age 1800 |
-| P-ORIGIN | Preflight từ `https://other.example.vn` | Không cấp `Allow-Origin` cho origin lạ; từ chối theo policy |
-| P-METHOD | Preflight `Request-Method: DELETE` | Không cấp quyền cho method bị cấm |
-| P-HEADER | Preflight `Request-Headers: x-admin-override` | Không cấp quyền cho header bị cấm |
-| A-OK | Actual GET đã xác thực, Origin hợp lệ | `Allow-Origin` chính xác; response có `X-Request-ID`; `Expose-Headers` chứa tên header này |
-| A-NO-ORIGIN | Actual GET đã xác thực, thiếu `Origin` | Không bắt buộc có `Allow-Origin` |
-| A-UNAUTH | Actual GET chưa xác thực, Origin hợp lệ | Lỗi xác thực riêng; có thể vẫn có header CORS hợp lệ |
-| A-CSRF | Actual POST đã xác thực nhưng thiếu CSRF trong cấu hình cần CSRF | Request thật bị từ chối dù preflight tương ứng có thể thành công |
-| VARY | Preflight từ origin được phép | Các giá trị `Vary` phản ánh request header ảnh hưởng đến policy |
-| EXPOSE | Actual GET trả header tùy biến | `Access-Control-Expose-Headers` cho phép JavaScript đọc những header cần thiết |
+| P-OK | Valid preflight for JSON POST + Authorization | Origin matches; Methods contains POST; Headers contains both names; Credentials true; Max-Age 1800 |
+| P-ORIGIN | Preflight from `https://other.example.vn` | No `Allow-Origin` granted for unknown origin; rejected per policy |
+| P-METHOD | Preflight `Request-Method: DELETE` | No permission granted for forbidden method |
+| P-HEADER | Preflight `Request-Headers: x-admin-override` | No permission granted for forbidden header |
+| A-OK | Authenticated actual GET, valid Origin | Exact `Allow-Origin`; response has `X-Request-ID`; `Expose-Headers` contains this header name |
+| A-NO-ORIGIN | Authenticated actual GET, missing `Origin` | `Allow-Origin` not required |
+| A-UNAUTH | Unauthenticated actual GET, valid Origin | Separate authentication error; valid CORS headers may still be present |
+| A-CSRF | Authenticated actual POST missing CSRF in a CSRF-requiring config | Actual request rejected even though corresponding preflight may succeed |
+| VARY | Preflight from allowed origin | `Vary` values reflect request headers influencing policy |
+| EXPOSE | Actual GET returning custom headers | `Access-Control-Expose-Headers` lets JavaScript read required headers |
 
-Hãy thử **cố ý xóa** `cors.setExposedHeaders(...)` trong cấu hình rồi chạy lại test actual GET. Test kiểm tra status và `Allow-Origin` vẫn có thể qua, nhưng test kiểm tra `Expose-Headers` phải thất bại. Đây là cách minh họa vì sao không thể chỉ dựa vào status.
+Try **intentionally removing** `cors.setExposedHeaders(...)` in configuration and re-running the actual GET test. Tests asserting status and `Allow-Origin` can still pass, while the test asserting `Expose-Headers` must fail. This demonstrates why relying on status alone is insufficient.
 
-Tiếp theo, thử thay `allowedOrigins` bằng origin khác và chạy test P-OK/P-ORIGIN. Bộ test tốt sẽ phát hiện cả trường hợp *cho phép sai* lẫn *từ chối sai*.
+Next, try replacing `allowedOrigins` with another origin and running the P-OK/P-ORIGIN tests. A solid test suite detects both *wrongly allowing* and *wrongly denying*.
 
-**Tiêu chí hoàn thành:** bạn chứng minh được `Access-Control-Allow-Origin` khớp chính xác origin được cho phép, các header preflight khớp phương thức/header yêu cầu, credential/expose/max-age/vary được đối chiếu đúng vai trò và các ca xác thực/phân quyền/CSRF được kiểm tra độc lập. Đây là nền tảng để mở rộng bộ kiểm thử HTTP security trên cả Servlet và Reactive với `SecurityContext`, `@WithMockUser` và JWT/OAuth2/OIDC giả lập.
+**Completion criteria:** you prove that `Access-Control-Allow-Origin` matches the permitted origin exactly, preflight headers match requested methods/headers, credentials/expose/max-age/vary are verified in their proper roles, and authentication/authorization/CSRF cases are tested independently. This lays the foundation for expanding HTTP security test suites across both Servlet and Reactive using `SecurityContext`, `@WithMockUser`, and mocked JWT/OAuth2/OIDC.

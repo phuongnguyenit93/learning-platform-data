@@ -1,107 +1,107 @@
-# Ranh giới của Spring Security với kiểm soát tần suất đăng nhập
+# Spring Security's Boundaries on Login Rate Limiting
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-**Spring Security bảo vệ cơ chế xác thực và các ranh giới HTTP/trình duyệt**, nhưng một ứng dụng dùng Spring Security **không mặc nhiên được bảo vệ đầy đủ trước việc thử đăng nhập hàng loạt**. Khi kẻ tấn công gửi hàng nghìn yêu cầu POST /login, Spring Security có thể xác minh đúng từng mật khẩu, áp dụng CSRF và quản lý session chính xác, nhưng hệ thống vẫn có thể cạn tài nguyên tính password hash, bị password spraying, credential stuffing hoặc bị lạm dụng để khóa tài khoản người dùng thật.
+**Spring Security protects authentication mechanisms and HTTP/browser boundaries**, yet an application using Spring Security **is not automatically fully protected against bulk login attempts**. When an attacker sends thousands of POST /login requests, Spring Security can accurately verify each password, enforce CSRF, and manage sessions properly, yet the system can still exhaust password-hashing resources, suffer password spraying or credential stuffing, or be abused to lock out legitimate users.
 
-Trong chương **Đăng nhập và đăng xuất** của module **SPRING_SECURITY_HTTP_PROTECTION**, bài này giải thích **ranh giới trách nhiệm** giữa **Spring Security**, hệ thống **rate limiting/anti-abuse**, reverse proxy/WAF, authentication provider và đội vận hành. Cách tiếp cận áp dụng cho **Servlet/Spring MVC** và **Reactive/Spring WebFlux**, đồng thời liên hệ với CSRF, CORS, security headers, CSP, HSTS, HTTP firewall và bảo vệ session.
+In the **Login and Logout** chapter of the **SPRING_SECURITY_HTTP_PROTECTION** module, this lesson explains the **responsibility boundary** between **Spring Security**, **rate-limiting/anti-abuse systems**, reverse proxies/WAFs, authentication providers, and operations teams. The approach applies to **Servlet/Spring MVC** and **Reactive/Spring WebFlux**, while connecting to CSRF, CORS, security headers, CSP, HSTS, the HTTP firewall, and session protection.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Nêu chính xác Spring Security **cung cấp** những gì cho login và những gì **không tự động giới hạn tần suất**.
-2. Phân biệt **rate limiting**, **account lockout**, **authentication backoff**, **password spraying detection**, **credential stuffing defense**, **concurrency limiting** và **throttling ở gateway**.
-3. Chọn loại tín hiệu, khóa giới hạn và thuật toán **fixed window, sliding window, token bucket** theo mục tiêu bảo vệ.
-4. Thiết kế **nhiều lớp giới hạn** ở edge và ứng dụng, không tin mù quáng IP hoặc forwarded headers từ client.
-5. Tích hợp bộ quyết định rate limit vào **Servlet OncePerRequestFilter** và **Reactive WebFilter** mà không bỏ qua CSRF, authentication, CORS hoặc event auditing.
-6. Dùng **kho trạng thái phân tán/atomic operations** cho nhiều instance, quản lý TTL, chi phí bộ nhớ, race conditions, outages và chính sách fail-open/fail-closed.
-7. Chọn phản hồi HTTP **429 Too Many Requests**, Retry-After và UX phù hợp, tránh **account enumeration** và cơ chế khóa tài khoản bị lạm dụng.
-8. Kiểm thử **MockMvc, WebTestClient**, môi trường staging với store thật, quan sát Redis/gateway, DevTools và những lỗi thường gặp khi triển khai.
+1. State precisely what Spring Security **provides** for login and what it **does not automatically rate-limit**.
+2. Distinguish **rate limiting**, **account lockout**, **authentication backoff**, **password spraying detection**, **credential stuffing defense**, **concurrency limiting**, and **gateway throttling**.
+3. Choose signals, limit keys, and **fixed window, sliding window, or token bucket** algorithms based on protection goals.
+4. Design **layered limits** at the edge and application without blindly trusting client-supplied IPs or forwarded headers.
+5. Integrate a rate-limit decision layer into a **Servlet OncePerRequestFilter** and a **Reactive WebFilter** without bypassing CSRF, authentication, CORS, or event auditing.
+6. Use a **distributed/atomic state store** across multiple instances, managing TTL, memory cost, race conditions, outages, and fail-open/fail-closed policies.
+7. Choose appropriate HTTP **429 Too Many Requests**, Retry-After, and UX responses, avoiding **account enumeration** and lockouts weaponized for abuse.
+8. Test with **MockMvc, WebTestClient**, staging environments with real stores, Redis/gateway observability, DevTools, and common deployment pitfalls.
 
-## 1. Bắt đầu từ một hệ thống “đã bật Spring Security” nhưng vẫn bị lạm dụng
+## 1. Starting from a System That "Enabled Spring Security" Yet Still Suffers Abuse
 
-Giả sử ứng dụng tại **https://accounts.example.com** dùng:
+Suppose an application at **https://accounts.example.com** uses:
 
-- Spring Security form login, PasswordEncoder mạnh.
-- HttpSession cookie Secure, HttpOnly, SameSite=Lax.
-- CSRF token cho POST /login và POST /logout.
-- CORS chỉ cho phép frontend được duyệt.
-- CSP, HSTS, X-Content-Type-Options, Referrer-Policy.
-- HTTP firewall chặn những URL/method bất thường.
+- Spring Security form login with a strong PasswordEncoder.
+- Secure, HttpOnly, SameSite=Lax HttpSession cookies.
+- CSRF tokens on POST /login and POST /logout.
+- CORS allowing only the approved frontend.
+- CSP, HSTS, X-Content-Type-Options, and Referrer-Policy.
+- An HTTP firewall blocking abnormal URLs/methods.
 
-Nhưng mỗi lần gửi credential không đúng, backend vẫn chạy:
+Yet every time invalid credentials arrive, the backend still runs:
 
 ~~~text
 POST /login
-  → CSRF và các HTTP/security filters
+  → CSRF and HTTP/security filters
   → AuthenticationManager
   → UserDetailsService / database
   → PasswordEncoder.matches(...)
   → AuthenticationFailureHandler
-  → 401 hoặc redirect /login?error
+  → 401 or redirect /login?error
 ~~~
 
-Nếu **không có chính sách kiểm soát số lần thử**, người gửi có thể tiếp tục gây tải hoặc phân phối yêu cầu qua nhiều IP. Password hashing đủ mạnh chống brute-force trên dữ liệu hash bị lộ, nhưng chính chi phí CPU/memory của nó cũng khiến **login endpoint trở thành mục tiêu tiêu thụ tài nguyên**.
+Without an **attempt-control policy**, a sender can keep driving load or distribute requests across many IPs. Strong password hashing defends against offline brute force on leaked hashes, yet its very CPU/memory cost makes **the login endpoint a resource-exhaustion target**.
 
-### 1.1. Hai mô hình tấn công điển hình
+### 1.1. Two Classic Attack Patterns
 
-**Credential stuffing** là việc thử các cặp username/password đã bị lộ từ nguồn khác trên ứng dụng hiện tại. Mỗi request có thể thử một user khác nhau hoặc rất nhiều cặp; số lần sai của **mỗi tài khoản riêng lẻ** đôi khi không cao.
+**Credential stuffing** tests username/password pairs leaked from external breaches against the current application. Each request may try a different user or many pairs; failure counts on **any single account** may stay low.
 
-**Password spraying** là việc thử một hoặc một số mật khẩu phổ biến trên nhiều tài khoản. Một giới hạn “5 lỗi mỗi username” có thể không phát hiện nếu attacker chỉ thử mỗi username 1–2 lần nhưng dàn trải ra hàng nghìn account.
+**Password spraying** tries one or a handful of common passwords across many accounts. A limit like "5 failures per username" misses it if the attacker only hits each username 1–2 times across thousands of accounts.
 
-Ngoài ra còn có:
+Additional abuse patterns include:
 
-| Kiểu lạm dụng | Đặc điểm | Vì sao bảo vệ theo một user là chưa đủ? |
+| Abuse pattern | Characteristics | Why per-user defense alone falls short |
 | --- | --- | --- |
-| **Brute-force có mục tiêu** | Thử nhiều mật khẩu cho một identifier. | Cần giới hạn user/identifier nhưng tránh gây lockout DoS. |
-| **Password spraying** | Một số mật khẩu qua nhiều username. | Mỗi user có rất ít lần sai; cần tín hiệu nguồn/tập mẫu/rủi ro. |
-| **Credential stuffing** | Nhiều cặp credential lấy từ dữ liệu bị lộ. | Phân tán qua nhiều nguồn và user; cần phát hiện bất thường đa chiều. |
-| **Distributed login abuse** | Nhiều IP, proxy hoặc thiết bị. | Giới hạn theo IP đơn lẻ dễ bị né. |
-| **Account lockout abuse** | Gửi login sai có chủ đích để khóa người dùng khác. | Counter theo username có thể trở thành công cụ tấn công user hợp lệ. |
-| **Authentication resource exhaustion** | Tăng request để làm quá tải password encoder, DB, LDAP/IdP. | Cần hạn chế lưu lượng/concurrency trước thao tác đắt. |
-| **Account enumeration** | Dò user tồn tại qua status/throttle/timing. | Rate limiter cấu hình sai có thể tự tiết lộ existence. |
+| **Targeted brute force** | Trying many passwords for one identifier. | Needs user/identifier limits without causing lockout DoS. |
+| **Password spraying** | A few passwords across many usernames. | Few failures per user; requires source, pattern, and risk signals. |
+| **Credential stuffing** | Large credential dumps from external breaches. | Distributed across sources and users; needs multi-dimensional anomaly detection. |
+| **Distributed login abuse** | Many IPs, proxies, or devices. | Single-IP limits are easily evaded. |
+| **Account lockout abuse** | Deliberate bad logins to lock out other users. | Username counters can be weaponized against legitimate users. |
+| **Authentication resource exhaustion** | High request volume to overload password encoders, DB, LDAP/IdP. | Needs traffic/concurrency throttling before expensive work. |
+| **Account enumeration** | Probing user existence via statuses, throttles, or timing. | Misconfigured rate limiters can leak existence themselves. |
 
-### 1.2. Tác hại không chỉ là đoán trúng mật khẩu
+### 1.2. Impact Goes Beyond Guessing Passwords
 
-Một chiến dịch login abuse có thể:
+A login abuse campaign can:
 
-- Dẫn tới truy cập trái phép nếu credential reuse thành công.
-- Gây chậm authentication cho người dùng thật.
-- Khiến database/LDAP/IdP bị quá tải hoặc vượt quota.
-- Tăng chi phí CPU/RAM do password hash verification.
-- Tạo hàng loạt session/challenge/log records hoặc phát sinh chi phí CAPTCHA/SMS.
-- Kích hoạt khóa tài khoản hàng loạt.
-- Tiết lộ account existence qua response 401/429/timing khác nhau.
-- Tạo dashboard/alert noise che lấp sự cố khác.
+- Lead to unauthorized access when credential reuse succeeds.
+- Degrade authentication latency for legitimate users.
+- Overload databases, LDAP, or IdPs, or exhaust upstream quotas.
+- Spike CPU/RAM usage from password hash verification.
+- Flood session/challenge/log records or incur CAPTCHA/SMS costs.
+- Trigger widespread account lockouts.
+- Leak account existence via differing 401/429/timing responses.
+- Create dashboard/alert noise masking other incidents.
 
-**Phòng chống brute-force không đồng nghĩa bảo đảm account không bao giờ bị chiếm**, và một rate limiter đơn giản không thể tự phát hiện tất cả chiến thuật phân tán.
+**Brute-force defense does not guarantee accounts can never be compromised**, and a simple rate limiter cannot automatically detect every distributed tactic.
 
-## 2. Ranh giới trách nhiệm của Spring Security
+## 2. Spring Security's Responsibility Boundaries
 
-### 2.1. Spring Security làm gì tốt?
+### 2.1. What Does Spring Security Do Well?
 
-Với cấu hình thích hợp, Spring Security cung cấp hoặc tích hợp:
+When properly configured, Spring Security provides or integrates:
 
-| Thành phần | Vai trò chính | Có tự giới hạn số lần POST /login theo IP/user không? |
+| Component | Primary role | Automatically limits POST /login rate per IP/user? |
 | --- | --- | --- |
-| **SecurityFilterChain / SecurityWebFilterChain** | Định tuyến các lớp kiểm tra HTTP. | **Không**, trừ khi bạn tích hợp filter/limiter riêng. |
-| **AuthenticationManager / AuthenticationProvider** | Xác minh credential, account policy và kết quả authentication. | **Không có rate limiter tổng quát mặc định** cho các request login. |
-| **PasswordEncoder** | Hash/verify password an toàn. | **Không**, dù password verification có chi phí tài nguyên. |
-| **CsrfFilter / CsrfWebFilter** | Chống request unsafe bị trình duyệt thực hiện ngoài ý định. | **Không**; client hợp lệ có CSRF token vẫn thử nhiều lần được. |
-| **CORS integration** | Kiểm soát cross-origin browser access. | **Không**; CORS không chặn HTTP client trực tiếp. |
-| **AuthenticationFailureHandler** | Chọn redirect/status/error body khi login thất bại. | **Không**, nhưng có thể phối hợp audit/decision. |
-| **Session management** | Session fixation protection, concurrency/session policies. | **Không** phải bộ đếm login attempts. |
-| **SessionRegistry / maximumSessions** | Kiểm soát số phiên đồng thời theo cấu hình. | **Không** giới hạn số lần nhập sai password. |
-| **Remember-me / logout** | Quản lý persistence và kết thúc trạng thái xác thực. | **Không** giải quyết credential stuffing. |
-| **StrictHttpFirewall / ServerWebExchangeFirewall** | Kiểm tra request HTTP bất thường/đường dẫn nguy hiểm. | **Không** phải IP/user request-rate limiter. |
-| **Security headers / CSP / HSTS** | Bảo vệ trình duyệt, kênh truyền và tài nguyên. | **Không** chặn thử credential tự động. |
-| **AuthorizationFilter / authorization rules** | Kiểm tra quyền tài nguyên sau/độc lập authentication. | **Không** kiểm soát số lần gửi form login. |
-| **Authentication events** | Điểm tích hợp ghi nhận thành công/thất bại. | **Không** tự duy trì rate counters hoặc quota nếu chưa cấu hình. |
+| **SecurityFilterChain / SecurityWebFilterChain** | Routes HTTP security inspection layers. | **No**, unless you integrate a custom filter/limiter. |
+| **AuthenticationManager / AuthenticationProvider** | Verifies credentials, account policies, and auth outcomes. | **No built-in general rate limiter** for login requests. |
+| **PasswordEncoder** | Securely hashes and verifies passwords. | **No**, even though verification consumes resources. |
+| **CsrfFilter / CsrfWebFilter** | Blocks unintended browser-submitted unsafe requests. | **No**; a legitimate client with a CSRF token can still make many attempts. |
+| **CORS integration** | Controls cross-origin browser access. | **No**; CORS never blocks direct HTTP clients. |
+| **AuthenticationFailureHandler** | Chooses redirect/status/error body on login failure. | **No**, though it can cooperate with audit/decision logic. |
+| **Session management** | Session fixation protection and concurrency/session policies. | **Not** a login-attempt counter. |
+| **SessionRegistry / maximumSessions** | Controls concurrent authenticated sessions per config. | **Does not** limit wrong password attempts. |
+| **Remember-me / logout** | Manages persistence and ending auth state. | **Does not** solve credential stuffing. |
+| **StrictHttpFirewall / ServerWebExchangeFirewall** | Rejects malformed HTTP requests and dangerous paths. | **Not** an IP/user request-rate limiter. |
+| **Security headers / CSP / HSTS** | Protects browser execution, transport, and resources. | **Does not** block automated credential testing. |
+| **AuthorizationFilter / authorization rules** | Checks resource permissions alongside/after authentication. | **Does not** control login form submission rates. |
+| **Authentication events** | Extension points recording successes and failures. | **Does not** maintain rate counters or quotas unless configured. |
 
-**Kết luận:** Spring Security là nền tảng xây dựng **authentication/authorization và web security**, không phải một dịch vụ rate limiting phân tán được bật mặc định chỉ bằng formLogin hoặc oauth2Login.
+**Conclusion:** Spring Security is a foundation for **authentication, authorization, and web security**, not a distributed rate-limiting service turned on automatically by formLogin or oauth2Login.
 
-### 2.2. Tự triển khai, tích hợp hoặc giao cho edge
+### 2.2. Build, Integrate, or Offload to the Edge
 
-Hệ thống có thể thêm một hay nhiều lớp:
+A system can add one or more layers:
 
 ~~~mermaid
 flowchart LR
@@ -115,209 +115,209 @@ flowchart LR
     A --> R["Alert / response policy"]
 ~~~
 
-- **Edge/CDN/WAF** chặn phần lưu lượng rõ ràng bất thường sớm, giảm chi phí mạng và ứng dụng. Edge có thể thiếu thông tin account status hoặc session.
-- **API gateway** áp chính sách ở những endpoint công khai, giới hạn tổng lưu lượng và đôi khi theo identity đã được xác minh.
-- **Application-level filter** có thể tính đến route, login context, user identifier đã chuẩn hóa hoặc trạng thái session; cần cẩn thận để không tạo enumeration oracle.
-- **Authentication events/risk engine** đánh giá kết quả thật, phát hiện chiến thuật phân tán và hỗ trợ step-up.
-- **Distributed store** đồng bộ bộ đếm/quota qua nhiều instance, bảo đảm thao tác atomic và TTL.
-- **Operations/security** đặt ngân sách/ràng buộc, giám sát false positive và thay đổi policy khi có chiến dịch tấn công.
+- **Edge/CDN/WAF** drops clearly abusive traffic early, saving network and application compute. The edge may lack account-status or session context.
+- **API gateway** enforces policies on public endpoints, capping aggregate traffic and sometimes verified identities.
+- **Application-level filters** can account for routes, login context, normalized user identifiers, or session state; take care not to create enumeration oracles.
+- **Authentication events/risk engine** evaluates real outcomes, spots distributed campaigns, and triggers step-up checks.
+- **Distributed stores** synchronize counters/quotas across instances with atomic operations and TTLs.
+- **Operations/security** sets budgets/constraints, monitors false positives, and adapts policies during active campaigns.
 
-Đây là **kiến trúc minh họa**; tổ chức có thể gộp tầng nhưng vẫn phải nắm rõ nơi nào chặn request, nơi nào ghi nhận sự kiện và tầng nào là nguồn xác thực.
+This is an **illustrative architecture**; organizations may merge layers while staying clear on where requests are blocked, where events are logged, and which layer is the source of truth.
 
-### 2.3. Vì sao firewall và CORS không phải rate limiter?
+### 2.3. Why Aren't Firewalls and CORS Rate Limiters?
 
-**HTTP firewall** quyết định request có được chấp nhận theo cấu trúc/path/method phù hợp hay không; nó không đếm “username X đã thử 20 lần”. Một request POST /login hoàn toàn hợp lệ về cú pháp có thể vẫn là một phần của credential stuffing.
+**HTTP firewalls** decide whether a request conforms structurally in path and method; they do not count "username X tried 20 times." A syntactically valid POST /login can still be part of credential stuffing.
 
-**CORS** quy định khả năng browser JavaScript truy cập cross-origin, đặc biệt quyền đọc response và một số bước preflight. Kẻ tấn công có thể dùng HTTP client ngoài browser, hoặc gửi HTML form cross-origin theo điều kiện phù hợp. Vì thế CORS **không thể là rào cản chống automation**.
+**CORS** governs browser JavaScript cross-origin access, especially reading responses and certain preflights. Attackers can use non-browser HTTP clients or submit cross-origin HTML forms under matching conditions. Thus CORS **cannot block automation**.
 
-**CSRF token** giúp chống login CSRF hoặc các request unsafe do browser tự gửi credential ngoài ý định. Một bot có thể tự tạo session, lấy CSRF token hợp lệ rồi thử nhiều cặp credential trong giới hạn hệ thống. Rate limiting **bổ sung**, không thay thế, CSRF.
+**CSRF tokens** prevent login CSRF and unintended browser-credentialed unsafe requests. A bot can initialize a session, fetch a valid CSRF token, and test many credential pairs within system limits. Rate limiting **complements**, never replaces, CSRF.
 
-### 2.4. Authentication failure events khác rate counters
+### 2.4. Authentication Failure Events Differ from Rate Counters
 
-Sự kiện login failed có thể ghi nhận nguyên nhân nội bộ; một listener có thể gửi event tới limiter/risk store. Nhưng chỉ lắng nghe event **sau khi password verification đã chạy** không ngăn được chi phí CPU của request hiện tại, và không giới hạn các request **trước khi** tới authentication provider.
+Login-failed events capture internal reasons; a listener can forward events to a limiter/risk store. However, listening **only after password verification has finished** does not save CPU on the current request, nor does it throttle requests **before** reaching the authentication provider.
 
-Vì vậy thường cần:
+Therefore, systems often need:
 
-1. **Pre-auth admission control**: kiểm tra ngân sách nguồn/endpoint trước việc xác thực tốn tài nguyên.
-2. **Post-auth observation**: ghi nhận kết quả success/failure chính xác để phục vụ rủi ro và quyết định kế tiếp.
-3. **Adaptive policy**: thay đổi quota, challenge hoặc yêu cầu step-up theo tín hiệu có kiểm soát.
-4. **Audit và hỗ trợ phục hồi**: nhận biết người dùng thật bị false positive.
+1. **Pre-auth admission control**: checking source/endpoint budgets before expensive authentication work.
+2. **Post-auth observation**: recording accurate success/failure outcomes for risk scoring and subsequent decisions.
+3. **Adaptive policies**: adjusting quotas, challenges, or step-up rules based on controlled signals.
+4. **Auditing and recovery support**: identifying legitimate users hit by false positives.
 
-Không nên chỉ thêm một failure handler làm tăng counter rồi tuyên bố đã giải quyết distributed brute-force.
+Do not simply add a failure handler that increments a counter and claim distributed brute force is solved.
 
-## 3. Phân biệt rate limiting, lockout, backoff và concurrency limiting
+## 3. Distinguishing Rate Limiting, Lockout, Backoff, and Concurrency Limiting
 
-Các cơ chế có mục tiêu khác nhau và dễ tạo tác dụng phụ nếu trộn lẫn.
+These mechanisms serve different aims and cause side effects if conflated.
 
-| Cơ chế | Đối tượng | Khi nào thường áp dụng? | Rủi ro |
+| Mechanism | Target | When typically applied? | Risks |
 | --- | --- | --- | --- |
-| **Request rate limiting** | Số request theo key/time window. | Trước authentication hoặc ở gateway. | Chặn người dùng chung IP; dễ né nếu chỉ IP. |
-| **Failed-attempt tracking** | Số lần xác thực sai theo identifier/source. | Sau khi provider trả kết quả. | Rò existence hoặc bị dùng để khóa user. |
-| **Account lockout** | Trạng thái account bị khóa tạm/thật. | Theo policy identity lifecycle. | Attacker có thể gây DoS cho account khác. |
-| **Progressive backoff** | Thời gian chờ/challenge tăng theo rủi ro. | Sau chuỗi thất bại có căn cứ. | Giảm UX, tạo timing oracle hoặc tốn thread. |
-| **Concurrency limiting** | Số tác vụ auth cùng lúc. | Trước các thao tác CPU/IO đắt. | Bảo vệ tài nguyên nhưng không giới hạn tổng request theo thời gian. |
-| **Adaptive risk detection** | Phân tích IP/device/user/địa lý/mẫu hành vi. | Trong pipeline hoặc ngoài băng. | Đòi dữ liệu, giám sát false positive và bảo vệ quyền riêng tư. |
-| **MFA/step-up** | Thêm yếu tố/chứng minh sở hữu. | Khi login có rủi ro cao hoặc sau password factor. | Không thay kiểm soát tần suất, có thể bị lạm dụng gửi OTP. |
-| **CAPTCHA/challenge** | Giảm automation ở một số request. | Theo risk/traffic policy. | Có thể bị giải thuê, giảm accessibility và tạo oracle. |
+| **Request rate limiting** | Requests per key/time window. | Pre-authentication or at gateway. | Blocks shared-IP users; easily bypassed if IP-only. |
+| **Failed-attempt tracking** | Failed auth count per identifier/source. | After provider returns outcome. | Leaks existence or gets abused to lock users. |
+| **Account lockout** | Temporary/hard locked account state. | Per identity lifecycle policy. | Attackers can cause DoS on other accounts. |
+| **Progressive backoff** | Delay/challenge increasing with risk. | After a verified series of failures. | Degrades UX, creates timing oracles, or ties up threads. |
+| **Concurrency limiting** | Simultaneous auth tasks. | Before CPU/IO-expensive operations. | Protects resources but does not cap total requests over time. |
+| **Adaptive risk detection** | IP/device/user/geo/behavioral patterns. | Inline or out-of-band. | Needs data governance, false-positive tracking, and privacy controls. |
+| **MFA/step-up** | Additional factor/ownership proof. | High-risk logins or post-password factor. | Does not replace rate controls; OTP sending can be abused. |
+| **CAPTCHA/challenge** | Friction against automation on selected requests. | Per risk/traffic policy. | Can be solved by farms, hurts accessibility, and can act as an oracle. |
 
-### 3.1. Account lockout có thể phản tác dụng
+### 3.1. Account Lockout Can Backfire
 
-Chính sách “sai 5 lần thì khóa tài khoản 24 giờ” dễ hiểu nhưng attacker chỉ cần **biết username** để gây gián đoạn kéo dài cho người thật.
+A rule like "5 wrong tries locks the account for 24 hours" sounds simple, yet an attacker only needs **a known username** to cause prolonged disruption for a real user.
 
-Hướng xử lý phù hợp hơn có thể gồm:
+Better approaches often combine:
 
-- Throttle ngắn hạn theo **nhiều tín hiệu**, không chỉ một account.
-- Backoff/challenge có kiểm soát, không khóa vĩnh viễn vì input không xác thực.
-- Bổ sung **MFA/WebAuthn** và phát hiện credential stuffing.
-- Gửi cảnh báo cho kênh liên hệ đã được xác minh, có cơ chế hỗ trợ/phục hồi.
-- Không công khai “account đang bị khóa” cho người chưa chứng minh quyền.
-- Ghi nhận false positives và tác động đến người dùng qua chỉ số vận hành.
+- Short-term throttling across **multiple signals**, not just a single account.
+- Controlled backoff/challenges rather than indefinite lockouts on unverified input.
+- Adding **MFA/WebAuthn** and credential-stuffing detection.
+- Alerting verified contact channels with clear support/recovery workflows.
+- Never announcing "account is locked" to callers who have not proven ownership.
+- Tracking false positives and user impact through operational metrics.
 
-Không có một ngưỡng khóa account phù hợp mọi ứng dụng; cần đánh giá mô hình đe dọa, giá trị tài khoản và mức độ hỗ trợ người dùng.
+No single lockout threshold fits every app; weigh threat models, account value, and support capacity.
 
-### 3.2. Một limiter theo IP không đủ cho mạng NAT và botnet
+### 3.2. Single-IP Limiters Fail for Both NATs and Botnets
 
-Giả sử **một văn phòng hoặc mạng di động** có nhiều người dùng cùng IP public. Giới hạn 10 request/phút/IP quá thấp có thể khóa gần như cả nhóm người dùng thật. Nhưng một botnet với hàng nghìn IP có thể gửi 1–2 request/IP và tránh ngưỡng đó.
+Suppose **an office or mobile carrier** places many users behind one public IP. A tight 10 requests/minute/IP cap can lock out the whole group of real users. Meanwhile, a botnet across thousands of IPs can send 1–2 requests/IP and slip right past.
 
-Giải pháp thường dùng **layered limits**:
+Solutions typically use **layered limits**:
 
 ~~~text
-Lớp 1: Global /login concurrency và total RPS budget
-Lớp 2: Edge source/IP hoặc network reputation
-Lớp 3: Identifier-normalized budget (không lộ existence)
-Lớp 4: Source + identifier combination
-Lớp 5: Credential-stuffing / spraying risk detection
-Lớp 6: User verification, MFA/challenge/recovery khi phù hợp
+Layer 1: Global /login concurrency and total RPS budget
+Layer 2: Edge source/IP or network reputation
+Layer 3: Identifier-normalized budget (without leaking existence)
+Layer 4: Source + identifier combination
+Layer 5: Credential-stuffing / spraying risk detection
+Layer 6: User verification, MFA/challenge/recovery when appropriate
 ~~~
 
-Các lớp cần phối hợp và có chính sách **bypass đáng tin** cho health checks/operations đã xác thực, nhưng **không** dựa trên query header do client tùy ý đặt để bỏ limit.
+Layers must work together and have **trusted bypasses** for authenticated health checks/operations, yet **never** honor arbitrary client-supplied headers to skip limits.
 
-## 4. Chọn thuật toán giới hạn: fixed, sliding, token bucket và concurrency
+## 4. Choosing Limiting Algorithms: Fixed, Sliding, Token Bucket, and Concurrency
 
-### 4.1. Fixed window counter
+### 4.1. Fixed Window Counter
 
-Ví dụ: tối đa 5 POST /login cho một key trong 60 giây.
+Example: at most 5 POST /login calls per key in 60 seconds.
 
 ~~~text
-Cửa sổ [12:00:00, 12:01:00):
-  A A A A A → đủ 5
-  A thứ 6   → chặn
+Window [12:00:00, 12:01:00):
+  A A A A A → 5 reached
+  6th A     → blocked
 
-Cửa sổ [12:01:00, 12:02:00):
-  Counter bắt đầu lại
+Window [12:01:00, 12:02:00):
+  Counter resets
 ~~~
 
-Ưu điểm: triển khai đơn giản bằng counter+TTL/slot thời gian. Nhược điểm: **window boundary burst** — requester có thể gửi sát cuối và đầu hai cửa sổ để tạo nhiều request trong thời gian ngắn.
+Pros: simple to implement with counter + TTL/time slot. Con: **window boundary burst** — callers can send bursts right before and right after a boundary to double throughput briefly.
 
-### 4.2. Sliding window counter/log
+### 4.2. Sliding Window Counter/Log
 
-Một rolling window xét **60 giây gần nhất** thay vì bắt đầu tại phút cố định. Có hai kiểu thường gặp:
+A rolling window inspects the **last 60 seconds** instead of fixed minute boundaries. Two common variants:
 
-- **Sliding log**: lưu timestamp các request, loại sự kiện quá hạn, đếm phần còn lại; chính xác hơn nhưng tốn bộ nhớ theo lưu lượng.
-- **Sliding window counter**: kết hợp số đếm của những khoảng thời gian kề nhau với trọng số hoặc nhiều buckets nhỏ, ít dữ liệu hơn nhưng là phép xấp xỉ.
+- **Sliding log**: stores request timestamps, prunes expired entries, counts remaining ones; accurate, yet memory grows with traffic.
+- **Sliding window counter**: combines weighted counts across adjacent sub-windows or small buckets; uses less memory as an approximation.
 
-Ưu điểm: hạn chế burst ở ranh giới fixed window. Nhược điểm: tốn nhiều thao tác/bộ nhớ hơn và cần đồng bộ atomic.
+Pros: smooths boundary bursts. Cons: higher operation/memory cost and requires atomic coordination.
 
-### 4.3. Token bucket
+### 4.3. Token Bucket
 
-Bucket chứa token và được nạp dần theo tốc độ định trước:
+A bucket holds tokens refilled at a steady rate:
 
 ~~~text
-Capacity: 10 token
-Refill:   1 token / 6 giây
+Capacity: 10 tokens
+Refill:   1 token / 6 seconds
 
-Request mới cần 1 token:
-  còn token → cho phép, trừ 1
-  hết token → từ chối hoặc chuyển sang challenge
+New request needs 1 token:
+  token available → allow, subtract 1
+  empty           → reject or route to challenge
 ~~~
 
-Token bucket cho phép **burst có kiểm soát** nhưng giới hạn thông lượng trung bình. Phù hợp một số user journey có vài request liên tiếp. Khi phân tán trên nhiều instance, phép tính refill và trừ token cần **atomic**, dựa trên thời gian đáng tin hoặc chiến lược đồng bộ rõ ràng.
+Token buckets allow **controlled bursts** while capping average throughput, fitting natural user journeys with occasional back-to-back calls. Distributed across instances, refill and deduction must be **atomic** using reliable time or clear synchronization.
 
-### 4.4. Concurrency limit
+### 4.4. Concurrency Limit
 
-Một semaphore có thể cho tối đa N tác vụ password verification đồng thời. Nó giúp bảo vệ CPU/IdP threads ngay cả khi mỗi source giữ dưới ngưỡng request/minute.
+A semaphore caps simultaneous password verifications at N, protecting CPU/IdP threads even when each source stays under requests/minute thresholds.
 
-Nhưng:
+However:
 
-- Concurrency limit không thay request-rate limit: requester vẫn có thể gửi nhiều request tuần tự.
-- Một semaphore cục bộ ở mỗi pod **không** giới hạn toàn cluster trừ khi tính ngân sách theo tổng số pod.
-- Với WebFlux, tuyệt đối không dùng khóa chờ **blocking** trên event loop để thực hiện giới hạn; cần quyết định **bất đồng bộ/nonblocking** và kiểm soát backpressure.
-- Đừng để waiting queue vô hạn khiến request giữ socket/connection và tăng DoS; nên có timeout, queue size và fallback rõ.
+- Concurrency limits do not replace request-rate limits: callers can still send many sequential requests.
+- A pod-local semaphore **does not** cap the whole cluster unless budgeted across total pods.
+- In WebFlux, never use **blocking** locks on the event loop to enforce limits; use **asynchronous/nonblocking** decisions and backpressure.
+- Avoid unbounded waiting queues that hold sockets/connections open and worsen DoS; enforce timeouts, bounded queues, and clean fallbacks.
 
-### 4.5. Bảng so sánh thuật toán
+### 4.5. Algorithm Comparison Table
 
-| Loại | Ưu điểm | Hạn chế | Khi cân nhắc |
+| Type | Strengths | Weaknesses | When to consider |
 | --- | --- | --- | --- |
-| **Fixed window** | Dễ hiểu, số phép toán ít. | Burst ở biên cửa sổ. | Giới hạn cơ bản ở edge với sai số chấp nhận được. |
-| **Sliding log** | Chính xác theo rolling window. | Chi phí lưu timestamp cao. | Lưu lượng thấp/nhạy cảm, audit chi tiết đã kiểm soát. |
-| **Sliding counter** | Gần rolling window, chi phí vừa. | Có sai số do bucket. | RPS/attempt limits nhiều key. |
-| **Token bucket** | Burst nhỏ, refill liên tục. | Cần atomic state/time. | API login và request patterns burst ngắn. |
-| **Leaky bucket/queue** | Làm mượt tốc độ xử lý. | Độ trễ/queue có thể tăng. | Backpressure trong pipeline có ngân sách rõ. |
-| **Concurrency semaphore** | Hạn chế tác vụ đắt đồng thời. | Không quản lý tổng request theo cửa sổ. | Hash verification/LDAP/IdP có giới hạn tài nguyên. |
+| **Fixed window** | Easy to understand, few ops. | Boundary bursts. | Basic edge limits where boundary variance is acceptable. |
+| **Sliding log** | Exact rolling window. | High timestamp storage cost. | Low-volume/sensitive paths with controlled audit granularity. |
+| **Sliding counter** | Approximates rolling window at moderate cost. | Bucket approximation error. | High-key-count RPS/attempt limits. |
+| **Token bucket** | Small bursts, steady refill. | Needs atomic state/time. | Login APIs and short-burst request patterns. |
+| **Leaky bucket/queue** | Smooths processing rate. | Queue latency can grow. | Backpressure in explicitly budgeted pipelines. |
+| **Concurrency semaphore** | Caps parallel expensive tasks. | Does not bound total requests over time. | Resource-constrained hash verification/LDAP/IdP calls. |
 
-**Thuật toán không thay chính sách**: chất lượng giới hạn còn phụ thuộc khóa định danh, vị trí kiểm tra, loại request nào bị tính, cách chia sẻ trạng thái và xử lý lỗi.
+**Algorithms do not replace policy**: effectiveness also depends on key design, placement, which requests count, state sharing, and error handling.
 
-## 5. Thiết kế khóa giới hạn: ai đang dùng hết ngân sách?
+## 5. Designing Limit Keys: Who Is Consuming the Budget?
 
-Một bộ giới hạn cần trả lời bốn câu: **key đại diện cho ai/cái gì, yêu cầu nào bị tính, thời gian/thuật toán nào được dùng, và chính sách trả lời khi vượt ngưỡng là gì?**
+A limiter must answer four questions: **who/what does the key represent, which requests count, which window/algorithm applies, and how are limit breaches answered?**
 
-### 5.1. Các khóa phổ biến
+### 5.1. Common Keys
 
-| Key | Ví dụ ý nghĩa | Tác dụng | Hạn chế |
+| Key | Example meaning | Purpose | Limitations |
 | --- | --- | --- | --- |
-| **IP nguồn đã xác minh** | login:source:<hmac-ip> | Hạn chế một nguồn gửi nhiều requests. | NAT/CGNAT, VPN, IPv6 privacy addresses và botnet. |
-| **Định danh đăng nhập đã chuẩn hóa** | login:id:<hmac-normalized-id> | Phát hiện brute-force vào một account/name. | Có thể dùng để DoS/khóa tài khoản khác; enumeration qua quota. |
-| **IP + định danh** | login:pair:<hmac-source-id> | Phân biệt một nguồn tấn công một user. | Mỗi cặp có quota riêng nên password spraying nhiều user dễ né. |
-| **Network/subnet/ASN** | login:network:<derived-id> | Phân tích những nguồn cùng hạ tầng. | False positive; cần tránh phân biệt đối xử không hợp lý. |
-| **Anonymous browser/session** | login:session:<opaque-id> | Giảm thử nhiều lần trong cùng browser session. | Attacker tự tạo nhiều phiên, session fixation và cookie lifecycle. |
-| **Endpoint/global** | login:global | Bảo vệ ngân sách tổng CPU/IO. | Người dùng thật có thể bị ảnh hưởng trong sự cố lớn. |
-| **Device/risk fingerprint** | login:risk:<opaque-key> | Bổ sung tín hiệu dựa trên hành vi thiết bị. | Bị né giả lập; liên quan quyền riêng tư và không dùng làm auth. |
+| **Verified source IP** | login:source:<hmac-ip> | Caps high-volume requests from one source. | NAT/CGNAT, VPNs, IPv6 privacy addresses, botnets. |
+| **Normalized login identifier** | login:id:<hmac-normalized-id> | Spots targeted brute force against one account/name. | Can be abused for lockout DoS or quota-based enumeration. |
+| **IP + identifier** | login:pair:<hmac-source-id> | Isolates one source attacking one user. | Each pair gets its own quota, letting multi-user spraying evade it. |
+| **Network/subnet/ASN** | login:network:<derived-id> | Flags shared-infrastructure sources. | False positives; avoid unfair discrimination. |
+| **Anonymous browser/session** | login:session:<opaque-id> | Limits repeated tries within one browser session. | Attackers spin up many sessions; watch session fixation/cookies. |
+| **Endpoint/global** | login:global | Protects overall CPU/IO budget. | Real users may suffer during major incidents. |
+| **Device/risk fingerprint** | login:risk:<opaque-key> | Adds device-behavior signals. | Spoofable; privacy concerns; never use as auth. |
 
-Một chiến lược thực tế có thể **kiểm tra đồng thời nhiều ngân sách**; nếu một ngân sách bị vượt, phản hồi theo policy. Không có tỷ lệ giới hạn chuẩn cố định cho mọi ứng dụng.
+Practical strategies **check multiple budgets together**; exceeding any applicable budget triggers the policy response. No single fixed rate suits every app.
 
-### 5.2. Chuẩn hóa login identifier là việc nghiệp vụ, không phải phép cắt chuỗi tùy tiện
+### 5.2. Normalizing Login Identifiers Is Domain Logic, Not Arbitrary String Trimming
 
-Nếu form nhận email, chuẩn hóa identifier dùng để tính limiter nên nhất quán với hệ thống đăng nhập: loại bỏ khoảng trắng biên theo policy, Unicode normalization/case-folding khi hệ thống đã quy định, không tự đổi quy tắc địa chỉ email. Ví dụ **không** được mặc định bỏ dấu chấm hoặc phần +tag của mọi email vì không phải nhà cung cấp email nào cũng coi chúng tương đương.
+If a form takes email addresses, limiter identifier normalization must match authentication rules: trim boundary whitespace per policy, apply Unicode normalization/case-folding as defined by the system, without inventing email rules. For instance, **never** strip dots or `+tag` suffixes across all emails by default, as not every email provider treats them identically.
 
-Nếu account identity phụ thuộc **tenant**, chính sách key cần cân nhắc tenant có được chứng minh chưa: một tham số tenant do user anonymous tự đặt **không tự có giá trị xác thực**. Tránh một key quá rộng khiến login của các tổ chức khác ảnh hưởng lẫn nhau.
+If account identity depends on a **tenant**, key design must consider whether the tenant is verified: an anonymous user-supplied tenant parameter **has no authentication weight**. Avoid overly broad keys that let one organization's logins throttle another's.
 
-### 5.3. Giảm lưu dữ liệu định danh
+### 5.3. Minimize Identifying Data Stored
 
-Không cần lưu plaintext email/password trong Redis key:
+Never store plaintext emails or passwords inside Redis keys:
 
 ~~~text
-Không nên:
+Avoid:
   login:email:person@company.example
   login:ip:203.0.113.8
   login:password:guess123
 
-Có thể cân nhắc:
+Consider:
   login:id:<HMAC(secret, normalized-identifier)>
   login:source:<HMAC(secret, trusted-ip)>
   login:pair:<HMAC(secret, trusted-ip + separator + normalized-identifier)>
 ~~~
 
-**HMAC** với secret được bảo vệ phù hợp hơn một hash thường cho dữ liệu có không gian đoán nhỏ, nhưng nó **không tự miễn trừ nghĩa vụ bảo vệ dữ liệu cá nhân**. Cần quản lý key rotation, không log input/secret, không làm lộ key trên metrics và có TTL cho rate-limit state.
+**HMAC** with a protected secret suits low-entropy guessable inputs far better than plain hashes, though it **does not automatically exempt personal-data obligations**. Manage key rotation, omit inputs/secrets from logs, keep keys out of metrics, and set TTLs on rate-limit state.
 
-Không bao giờ dùng mật khẩu làm thành phần limiter key: điều này vừa rò dữ liệu credential vừa khiến attacker có thêm không gian tạo khóa vô hạn.
+Never put passwords inside limiter keys: doing so leaks credentials and gives attackers infinite key-space expansion.
 
-### 5.4. Cardinality: chi phí của một identifier do attacker kiểm soát
+### 5.4. Cardinality: The Cost of Attacker-Controlled Identifiers
 
-Một vấn đề ít được chú ý: attacker có thể gửi **hàng triệu username khác nhau**. Nếu mỗi username tạo một key mới trong Redis không có TTL, bộ đếm sẽ làm cạn bộ nhớ trước khi kẻ tấn công đoán trúng một mật khẩu.
+An often-missed issue: attackers can submit **millions of distinct usernames**. If every username creates a Redis key without TTL, counters exhaust memory long before any password is guessed.
 
-Các cách giảm rủi ro:
+Mitigations:
 
-- Giới hạn độ dài/định dạng identifier **trước khi tạo key**; từ chối input quá lớn sớm.
-- Dùng **TTL bắt buộc** cho mọi key, capacity limit/eviction policy được vận hành có chủ đích.
-- Đặt **global/source budgets** để chặn trước khi phát sinh quá nhiều identifier keys.
-- Giới hạn số key unique theo nguồn/ngữ cảnh nếu hạ tầng hỗ trợ.
-- Dùng metric về **distinct keys, memory footprint, evictions, latency**.
-- Không lưu toàn bộ request body hoặc email không cần thiết vào Redis.
-- Nếu cần thống kê theo campaign, sử dụng dữ liệu tổng hợp với retention/RBAC thích hợp.
+- Validate identifier length/format **before building keys**; reject oversized inputs early.
+- Enforce **mandatory TTLs** on every key, paired with intentional capacity limits and eviction policies.
+- Enforce **global/source budgets** to block traffic before generating excessive identifier keys.
+- Cap unique keys per source/context if infrastructure supports it.
+- Monitor **distinct keys, memory footprint, evictions, and latency**.
+- Never store full request bodies or unnecessary emails in Redis.
+- For campaign analytics, use aggregated data with strict retention and RBAC.
 
-### 5.5. Proxy và IP đáng tin
+### 5.5. Proxies and Trusted IPs
 
-Trong production:
+In production:
 
 ~~~text
 Browser/HTTP client
@@ -326,43 +326,43 @@ Browser/HTTP client
   → Spring Boot instance
 ~~~
 
-Khi đó **request.getRemoteAddr()** trên Servlet có thể chỉ trả IP reverse proxy. Nhưng **request.getHeader("X-Forwarded-For")** không được coi là IP người dùng nếu edge chưa **xóa/ghi đè header do client tự khai** và ứng dụng chưa cấu hình tin một tập proxy cụ thể.
+On Servlet, **request.getRemoteAddr()** may only return the reverse proxy's IP. Yet **request.getHeader("X-Forwarded-For")** must not be trusted as the user's IP unless the edge **strips/overwrites client-supplied headers** and the app explicitly trusts that proxy set.
 
-Nguyên tắc:
+Principles:
 
-1. Cấu hình **trusted proxy chain/network boundary** rõ ràng; backend không cho client trực tiếp bypass proxy nếu limiter dựa trên proxy.
-2. Chỉ tin forwarded headers được edge chuẩn hóa và kiểm soát.
-3. Xác minh đúng **scheme, host và client IP** theo chuỗi proxy; không chỉ lấy phần tử đầu tiên của X-Forwarded-For bằng split tùy tiện.
-4. Không tạo **bypass quota** khi user gửi X-Internal-Client hoặc X-RateLimit-Exempt bất kỳ.
-5. Kiểm thử với header giả, nhiều proxy, NAT, IPv4/IPv6 và IP không parse được.
-6. Quy định fallback khi không có IP đáng tin, thay vì âm thầm cho **mọi** request vào một key sai hoặc cho qua toàn bộ.
+1. Define a clear **trusted proxy chain/network boundary**; prevent clients from bypassing proxies directly to the backend when limiters rely on proxies.
+2. Trust only forwarded headers normalized and controlled by the edge.
+3. Extract **scheme, host, and client IP** accurately across the proxy chain; never blindly split X-Forwarded-For and take the first entry.
+4. Never create **quota bypasses** honoring arbitrary client headers like X-Internal-Client or X-RateLimit-Exempt.
+5. Test with spoofed headers, multiple proxies, NAT, IPv4/IPv6, and unparseable IPs.
+6. Define explicit fallback behavior when no trusted IP is available instead of silently lumping **all** requests into one broken key or bypassing limits entirely.
 
-Với IPv6, địa chỉ privacy có thể thay đổi; nếu gộp prefix /64 thì cũng cần hiểu tính đa dạng của mạng người dùng và nguy cơ false positive. Không có một cách gộp subnet cố định đúng cho mọi nhà cung cấp.
+For IPv6, privacy addresses rotate; if aggregating by /64 prefixes, understand network diversity and false-positive risks. No single subnet mask fits every ISP.
 
-### 5.6. Không biến quota theo username thành account enumeration
+### 5.6. Do Not Turn Username Quotas into Account Enumeration
 
-Một anti-pattern:
+An anti-pattern:
 
 ~~~text
-if username tồn tại:
-    kiểm tra counter và có thể trả 429
+if username exists:
+    check counter and possibly return 429
 else:
-    trả 401 ngay
+    return 401 immediately
 
-Kết quả:
-  429 → attacker biết username tồn tại
-  401 → attacker suy ra username không tồn tại
+Result:
+  429 → attacker learns username exists
+  401 → attacker infers username does not exist
 ~~~
 
-Chính sách limiter nên có thể áp dụng **cho identifier được nhập, dù account có tồn tại hay không**, và giữ **phản hồi công khai đồng nhất trong những tình huống cần bảo vệ account existence**. Nội bộ vẫn có thể có tín hiệu rủi ro theo account, nhưng không được phát hành thành oracle qua status, Retry-After, latency, CAPTCHA hoặc số lần còn lại.
+Limiter policies should apply **to the submitted identifier regardless of account existence**, keeping **public responses uniform where account existence must be protected**. Internal risk signals can still track real accounts, provided they never surface as oracles via statuses, Retry-After values, latency, CAPTCHAs, or remaining-attempt counts.
 
-Vì **429 khác 401 theo bản chất lỗi**, việc xuất hiện 429 phải được quyết định bởi chính sách áp dụng công bằng cho cả identifiers hợp lệ/không hợp lệ, hoặc dựa trên nguồn/global budgets, không chỉ bởi kết quả tìm user trong database.
+Because **429 differs fundamentally from 401**, returning 429 must depend on policies applied symmetrically across valid/invalid identifiers or source/global budgets, never solely on database user-lookup hits.
 
-## 6. Vị trí kiểm tra trong login pipeline
+## 6. Placement in the Login Pipeline
 
-### 6.1. Pre-auth admission versus post-auth observation
+### 6.1. Pre-Auth Admission vs Post-Auth Observation
 
-Một luồng có nhiều lớp:
+A multi-layered flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -373,85 +373,85 @@ sequenceDiagram
     participant A as AuthenticationProvider
     participant L as Audit / risk engine
 
-    C->>E: POST /login + credential
+    C->>E: POST /login + credentials
     E->>E: Global/source budget
-    alt Edge không còn quota
-        E-->>C: 429 hoặc challenge
-    else Edge còn quota
-        E->>S: Request đi tiếp
-        S->>S: CORS/CSRF và HTTP safety theo chain
-        S->>D: Admission check theo key(s)
-        alt Quota ứng dụng bị vượt
+    alt Edge out of quota
+        E-->>C: 429 or challenge
+    else Edge has quota
+        E->>S: Forward request
+        S->>S: CORS/CSRF and HTTP safety per chain
+        S->>D: Admission check per key(s)
+        alt App quota exceeded
             D-->>S: DENY + wait hint
             S-->>C: 429 Too Many Requests
-        else Admission được phép
+        else Admission allowed
             D-->>S: ALLOW
-            S->>A: Xác thực credential
+            S->>A: Authenticate credentials
             A-->>S: success / failure
             S->>L: Authentication result event
-            S-->>C: Login response theo contract
+            S-->>C: Login response per contract
         end
     end
 ~~~
 
-Thứ tự tương đối giữa edge, CSRF, rate limit và form login **phụ thuộc security chain cụ thể**. Ví dụ khi custom filter đặt ngay trước **UsernamePasswordAuthenticationFilter** trong Servlet, **CsrfFilter** của Spring Security thường đã chạy trước đó. Như vậy request POST thiếu CSRF có thể bị từ chối trước limiter ứng dụng, nhưng edge vẫn có thể bảo vệ tổng lưu lượng.
+Relative order among edge, CSRF, rate limiting, and form login **depends on the specific security chain**. For instance, placing a custom filter right before **UsernamePasswordAuthenticationFilter** in Servlet means Spring Security's **CsrfFilter** usually ran earlier. Thus POSTs lacking CSRF get rejected before the app limiter, while the edge still protects aggregate traffic.
 
-### 6.2. Có nên tính mọi request POST /login?
+### 6.2. Should Every POST /login Request Count?
 
-Phân biệt **request attempts** với **authentication failures**:
+Distinguish **request attempts** from **authentication failures**:
 
-- **Attempt budget**: kiểm tra trước password hashing, bảo vệ tài nguyên. Có thể tính mọi request đi tới bước admission, kể cả login thành công và login sai.
-- **Failed-login budget**: chỉ tăng khi authentication provider đã từ chối credential, hữu ích cho tín hiệu rủi ro theo user.
-- **Success handling**: có thể giảm/đặt lại một số state theo policy, nhưng nếu mọi login thành công làm xóa hết counter nguồn, attacker có một account thật để “rửa” quota.
-- **Malformed/CSRF-invalid request**: có thể được edge/global anomaly policy tính nhưng không nên mặc định tính là password failure của identifier, nhất là khi chưa đến provider.
-- **MFA failure**: cần quota riêng theo factor và channel, không chỉ mật khẩu.
-- **OAuth2/OIDC callback failure**: cơ chế state/PKCE validation riêng; không coi mọi callback là một username/password attempt.
+- **Attempt budget**: checked before password hashing to protect resources. Can count every request reaching admission, whether login succeeds or fails.
+- **Failed-login budget**: increments only after the authentication provider rejects credentials; useful for user-level risk signals.
+- **Success handling**: may decay/reset certain state per policy, yet resetting all source counters on every successful login lets an attacker use one real account to "wash" quotas.
+- **Malformed/CSRF-invalid requests**: may feed edge/global anomaly policies, yet should not increment an identifier's password-failure count before reaching the provider.
+- **MFA failures**: need separate quotas per factor and channel, not just passwords.
+- **OAuth2/OIDC callback failures**: have dedicated state/PKCE checks; do not treat every callback as a username/password attempt.
 
-**Đừng tăng fail counter cho một tài khoản khi request bị chặn ở CsrfFilter** nếu điều đó giúp attacker khóa account của người khác chỉ bằng POST thiếu token.
+**Never increment an account's failure counter when a request fails at CsrfFilter** if that lets attackers lock someone else's account via tokenless POSTs.
 
-### 6.3. Đặt filter quá sớm hoặc quá muộn
+### 6.3. Placing the Filter Too Early or Too Late
 
-**Quá sớm**: limiter truy cập login form body trước khi request được giới hạn kích thước, cố parse identifier trên mọi request, hoặc chặn CORS preflight/GET /csrf khiến browser không thể login.
+**Too early**: the limiter reads login form bodies before request-size limits apply, parses identifiers on every request, or blocks CORS preflight/GET /csrf so browsers cannot log in.
 
-**Quá muộn**: chỉ kiểm tra quota trong failure handler sau khi BCrypt/Argon2, LDAP hoặc IdP đã làm xong công việc đắt tiền. Lúc đó quota có thể giảm số request kế tiếp nhưng **không bảo vệ chi phí request hiện tại**.
+**Too late**: checking quotas only inside failure handlers after BCrypt/Argon2, LDAP, or IdP calls already ran. That slows subsequent requests yet **fails to shield the current request's compute**.
 
-Một bố trí hợp lý với Servlet:
+A sensible Servlet placement:
 
 ~~~text
 Edge quota → HTTP firewall / CORS / CSRF
-       → Custom admission filter (chỉ POST /login)
+       → Custom admission filter (POST /login only)
        → UsernamePasswordAuthenticationFilter
        → AuthenticationManager/Provider
        → Success/Failure handler + audit
 ~~~
 
-Với WebFlux, **WebFilter** dùng Mono/Flux không được block event loop và không nên đọc/consume request body một cách không có quy trình cache phù hợp.
+In WebFlux, a **WebFilter** using Mono/Flux must never block the event loop and must not read/consume the request body without proper caching.
 
-### 6.4. Chỉ matcher endpoint login thật
+### 6.4. Match Only Real Login Endpoints
 
-Không đánh đồng:
+Do not equate:
 
 ~~~text
-GET /login                → HTML login page
-GET /csrf                 → Cấp token cho anonymous browser
-OPTIONS /login            → CORS preflight nếu cross-origin
-POST /login               → Form credential authentication
-POST /api/auth/token      → Có thể là API auth riêng
-POST /oauth2/authorization? ...  → Tùy luồng, thường redirect qua GET
-GET /login/oauth2/code/*  → OIDC/OAuth2 callback thường GET
-POST /mfa/verify          → Xác minh yếu tố bổ sung
-POST /password/reset      → Recovery
+GET /login                       → HTML login page
+GET /csrf                        → Issues token for anonymous browsers
+OPTIONS /login                   → CORS preflight if cross-origin
+POST /login                      → Form credential authentication
+POST /api/auth/token             → Possible separate API auth
+POST /oauth2/authorization?...   → Flow-dependent, often GET redirect
+GET /login/oauth2/code/*         → OIDC/OAuth2 callback, typically GET
+POST /mfa/verify                 → Additional factor verification
+POST /password/reset             → Recovery
 ~~~
 
-Các endpoint có threat model khác nhau. Filter giới hạn **POST /login** không tự bảo vệ **token issuance, password reset, OTP verification hoặc IdP callback**; mỗi mục cần quota/throttle và validation tương ứng.
+Each endpoint has a different threat model. A filter capping **POST /login** does not automatically protect **token issuance, password reset, OTP verification, or IdP callbacks**; each needs dedicated quotas and validation.
 
-Đặc biệt, **OPTIONS preflight không phải một lần thử đăng nhập**. Chặn OPTIONS như login attempt có thể làm SPA lỗi trước khi authentication diễn ra.
+Specifically, **OPTIONS preflight is not a login attempt**. Counting OPTIONS as login tries can break SPAs before authentication even begins.
 
-## 7. HTTP 429, Retry-After và hợp đồng lỗi
+## 7. HTTP 429, Retry-After, and Error Contracts
 
-### 7.1. 429 không phải authentication failure
+### 7.1. 429 Is Not an Authentication Failure
 
-Một response minh họa khi vượt quota:
+An illustrative response when quota is exceeded:
 
 ~~~http
 HTTP/1.1 429 Too Many Requests
@@ -459,55 +459,55 @@ Content-Type: application/json; charset=UTF-8
 Cache-Control: no-store
 Retry-After: 30
 
-{"code":"TOO_MANY_REQUESTS","message":"Bạn đã gửi quá nhiều yêu cầu. Vui lòng thử lại sau."}
+{"code":"TOO_MANY_REQUESTS","message":"Too many requests. Please try again later."}
 ~~~
 
-**Retry-After: 30** là một gợi ý chờ **30 giây** cho trường hợp cụ thể của ứng dụng, **không phải ngưỡng chuẩn**. Retry-After có thể là số giây hoặc HTTP-date. Thời gian chờ phải dựa trên policy limiter; không lấy giá trị do client tự khai.
+**Retry-After: 30** is a **30-second** wait hint for this app scenario, **not a universal constant**. Retry-After can be delta-seconds or an HTTP-date. Wait duration must come from limiter policy, never client-supplied values.
 
-Không trả những field như **userExists, accountLockedUntil, passwordAttemptsRemaining, accountRiskScore** cho request chưa xác thực chỉ vì limiter biết dữ liệu đó.
+Never return fields like **userExists, accountLockedUntil, passwordAttemptsRemaining, or accountRiskScore** to unauthenticated requests simply because the limiter knows them.
 
-### 7.2. Phân loại 401/403/429/5xx
+### 7.2. Distinguishing 401/403/429/5xx
 
-| Response | Ý nghĩa thường gặp | Phòng vệ |
+| Response | Typical meaning | Defense |
 | --- | --- | --- |
-| **401 Unauthorized** | Credential không hợp lệ hoặc client chưa được xác thực theo API contract. | Thông báo công khai chung, không lộ account status. |
-| **302 → /login?error** | Form HTML login thất bại theo Spring Security mặc định hoặc tùy chỉnh. | Redirect chung, không mang identifier/exception. |
-| **403 Forbidden** | CSRF token invalid/missing hoặc thiếu quyền theo authorization. | Phân biệt tầng lỗi trong logs, không tắt CSRF. |
-| **429 Too Many Requests** | Chính sách giới hạn request không còn quota. | Hints không tạo enumeration, hỗ trợ retry công bằng. |
-| **503 Service Unavailable** | Dependency limiter/IdP/database hoặc service quá tải theo thiết kế. | Public response tổng quát, phân loại lỗi vận hành. |
-| **5xx khác** | Sự cố hệ thống không mong đợi. | Không log lộ credential, không biến thành thông báo account existence. |
+| **401 Unauthorized** | Invalid credentials or unauthenticated client per API contract. | Generic public message; hide account status. |
+| **302 → /login?error** | HTML form login failure per default/custom Spring Security. | Generic redirect without identifiers/exceptions. |
+| **403 Forbidden** | Missing/invalid CSRF token or insufficient authorization. | Separate layers in logs; never disable CSRF. |
+| **429 Too Many Requests** | Rate-limit policy out of quota. | Hints that avoid enumeration and support fair retries. |
+| **503 Service Unavailable** | Limiter/IdP/DB dependency down or service overloaded per design. | Generic public response; classify operational errors. |
+| **Other 5xx** | Unexpected system error. | Never log credentials; never turn into account-existence hints. |
 
-Chỉ trả 429 khi **đã có quyết định quota hợp lệ**. Một exceptions from Redis không nên bị chuyển tự động thành 429 nếu không có bằng chứng quota vượt, bởi điều đó vừa sai semantics vừa che sự cố.
+Only return 429 on a **valid quota decision**. Exceptions from Redis should not blindly map to 429 without an actual quota breach, as that misrepresents semantics and masks outages.
 
-### 7.3. RateLimit headers
+### 7.3. RateLimit Headers
 
-API có thể cung cấp rate-limit metadata (như các trường RateLimit theo chuẩn áp dụng và phiên bản được hỗ trợ) để client kiểm soát retry. Nhưng trên **login chưa xác thực**, metadata quá chi tiết theo account có thể làm lộ tài khoản đang chịu hạn chế.
+APIs may emit rate-limit metadata (such as standardized RateLimit fields supported by the platform/spec version) to guide client retries. On **unauthenticated login**, however, overly granular per-account metadata can reveal which account is throttled.
 
-Cân nhắc chỉ công bố thông tin **thô theo nguồn/global quota** hoặc Retry-After phù hợp, tránh phản hồi số lần thử mật khẩu còn lại cho một username bất kỳ.
+Consider exposing only **coarse source/global quota** info or an appropriate Retry-After, avoiding revealing remaining password tries for an arbitrary username.
 
-Các header RateLimit của các hệ thống khác nhau có thể dùng chuẩn/phiên bản và cách đặt tên khác nhau; không tự suy ra một bộ header mặc định do Spring Security luôn phát hành.
+RateLimit headers vary across specs, versions, and systems; never assume Spring Security automatically emits a default set.
 
-### 7.4. UX cho người dùng thật
+### 7.4. UX for Legitimate Users
 
-- Thông báo rõ việc **tạm thời không thể gửi thêm yêu cầu** và có lựa chọn thử lại khi phù hợp.
-- Không xóa toàn bộ dữ liệu form cần thiết khi một request bị 429, nhưng **không lưu password vào URL, analytics hoặc localStorage**.
-- Không tự động gửi lại password vô hạn sau một HTTP 429.
-- Nếu có Retry-After, client có thể vô hiệu hóa nút gửi trong khoảng hợp lý, vẫn cho phép truy cập trợ giúp/recovery.
-- Khi chặn người dùng thật do NAT hoặc incident, có quy trình hỗ trợ/step-up thay vì chặn không có hồi đáp.
-- Nếu cần giải thích account bị khóa, sử dụng kênh đã xác minh; một identifier được nhập không chứng minh quyền sở hữu.
-- Đảm bảo accessibility: thông báo có vai trò phù hợp (chẳng hạn role=alert) và không đẩy người dùng vào vòng lặp CAPTCHA.
+- Clearly explain that **requests are temporarily paused** and offer a retry path when ready.
+- Avoid wiping non-secret form fields on 429, yet **never store passwords in URLs, analytics, or localStorage**.
+- Never infinitely auto-retry password submissions after HTTP 429.
+- When Retry-After is present, the UI can briefly disable submit while keeping help/recovery accessible.
+- Provide support/step-up paths for real users caught by NAT or incidents instead of silent dead ends.
+- If explaining an account lock, use a verified channel; entering an identifier does not prove ownership.
+- Ensure accessibility: use proper alert roles (e.g., role=alert) and avoid trapping users in CAPTCHA loops.
 
-### 7.5. Cache, cookie và phản hồi 429
+### 7.5. Caching, Cookies, and 429 Responses
 
-Các response liên quan login nên đặt **Cache-Control: no-store** phù hợp để proxy/browser không cache sai status/token theo session. Bộ giới hạn không nên tự đặt lại session cookie hoặc CSRF token chỉ vì vượt quota trừ khi có thiết kế rõ.
+Login-related responses should carry **Cache-Control: no-store** so proxies/browsers never cache session-sensitive statuses/tokens. Limiters should not reset session cookies or CSRF tokens merely because quota ran out unless explicitly designed to.
 
-Một 429 có thể xuất hiện trước authentication; frontend không được suy ra tài khoản **đã tồn tại, đã sai mật khẩu, đã logout hay đã bị khóa** chỉ từ status.
+A 429 can fire pre-authentication; the frontend must never infer that an account **exists, had the wrong password, was logged out, or is locked** from status alone.
 
-## 8. Phân tán bộ đếm trên nhiều instance
+## 8. Distributing Counters Across Multiple Instances
 
-### 8.1. Vì sao một ConcurrentHashMap trong mỗi pod không đủ?
+### 8.1. Why a Per-Pod ConcurrentHashMap Falls Short
 
-Giả sử có bốn instances sau load balancer:
+Suppose four instances sit behind a load balancer:
 
 ~~~text
 Client → Load Balancer
@@ -517,21 +517,21 @@ Client → Load Balancer
           └── Spring D → local counter D
 ~~~
 
-Nếu mỗi instance cho **10 attempts/phút/key**, người gửi có thể đạt tổng cộng nhiều hơn **10 attempts/phút** khi traffic phân bố qua các instance. Sticky session có thể giúp một số request đi cùng instance, nhưng **không là bảo đảm toàn cluster**; autoscaling, failover và nhiều client sessions khiến quota không nhất quán.
+If each instance allows **10 attempts/minute/key**, a sender can reach well above **10 attempts/minute** across instances. Sticky sessions group some traffic per instance yet **provide no cluster-wide guarantee**; autoscaling, failovers, and multiple client sessions break consistency.
 
-Một shared limiter có thể dùng Redis hoặc dịch vụ quota tập trung, với các điều kiện:
+A shared limiter can use Redis or a centralized quota service, provided:
 
-1. **Atomic read-modify-write** cho counter/bucket state.
-2. **TTL/expiration** cho keys và bounded memory.
-3. **Clock/time window** nhất quán hoặc chiến lược xử lý sai lệch rõ.
-4. **Request/key idempotency** nếu architecture có retry/at-least-once delivery.
-5. **Monitoring** về latency, unavailable, memory evictions, rejected/allowed.
-6. **Fail-open/fail-closed/degraded behavior** có căn cứ threat model.
-7. **Không lưu password/credential** trong limiter store.
+1. **Atomic read-modify-write** on counters/buckets.
+2. **TTL/expiration** on keys and bounded memory.
+3. **Consistent clocks/time windows** or explicit drift handling.
+4. **Request/key idempotency** if architecture includes retries or at-least-once delivery.
+5. **Monitoring** of latency, unavailability, memory evictions, and allow/reject counts.
+6. **Fail-open/fail-closed/degraded policies** backed by threat modeling.
+7. **No passwords/credentials** stored in the limiter store.
 
-### 8.2. Redis INCR rồi EXPIRE không phải lúc nào cũng atomic
+### 8.2. Redis INCR Followed by EXPIRE Is Not Automatically Atomic
 
-Chống mẫu:
+Anti-pattern:
 
 ~~~text
 GET current value
@@ -541,14 +541,14 @@ IF current < limit:
 ALLOW
 ~~~
 
-Nếu hai requests chạy đồng thời, chúng có thể cùng thấy value thấp rồi cùng cho phép. Nếu tăng counter thành công nhưng tiến trình chết trước khi đặt TTL, key có thể tồn tại ngoài ý định.
+Two concurrent requests can both observe a low value and both pass. Or if INCR succeeds and the process crashes before EXPIRE, the key persists indefinitely.
 
-Một **Redis Lua script** có thể thực hiện một chuỗi tăng counter + đặt TTL + so quota như **một operation atomic**:
+A **Redis Lua script** can execute increment + TTL setup + quota check as **one atomic operation**:
 
 ~~~lua
--- KEYS[1]: key đã chuẩn hóa/HMAC và gồm scope chính sách.
--- ARGV[1]: TTL theo mili-giây, ví dụ 60000.
--- ARGV[2]: số lượng tối đa trong cửa sổ.
+-- KEYS[1]: normalized/HMAC key including policy scope.
+-- ARGV[1]: TTL in milliseconds, e.g., 60000.
+-- ARGV[2]: maximum count allowed in the window.
 local total = redis.call("INCR", KEYS[1])
 
 if total == 1 then
@@ -565,61 +565,61 @@ end
 return { allowed, ttl, total }
 ~~~
 
-Đây là **minh họa một cửa sổ bắt đầu từ request đầu tiên** (first-hit window), **không phải sliding-window chính xác** hay calendar-aligned fixed window. TTL phải được quản lý theo chính sách cụ thể. Lua đảm bảo chuỗi thao tác Redis atomic với các request khác trên cùng primary, nhưng không tự giải quyết failover, replication lag, network timeout, multi-region partition hay identity spoofing.
+This illustrates a **first-hit window** starting on the first request, **not an exact sliding window** or calendar-aligned fixed window. Manage TTLs per policy. Lua makes the sequence atomic relative to other requests on the same Redis primary, yet does not by itself solve failover, replication lag, network timeouts, multi-region partitions, or identity spoofing.
 
-**Rủi ro cần cân nhắc:** Lệnh INCR vẫn tăng counter cho request đã vượt quota. Một key chỉ tồn tại trong TTL và không được refresh TTL sau mọi request chặn, tránh việc spam liên tục vô tình khóa một source vĩnh viễn. Nếu muốn policy “thời gian phạt tăng theo số vi phạm”, phải thiết kế riêng và đánh giá DoS.
+**Risk to weigh:** INCR still increments on over-quota requests. Keep TTL fixed on initial creation rather than extending TTL on every blocked request, so continuous spam cannot permanently lock a source. Escalating penalties require separate design and DoS review.
 
-### 8.3. Atomic multi-key limits
+### 8.3. Atomic Multi-Key Limits
 
-Khi một POST /login phải qua quota **source**, **identifier**, **source+identifier** và **global**, vấn đề không chỉ là gọi lần lượt các limiter:
+When POST /login must pass **source**, **identifier**, **source+identifier**, and **global** quotas, sequential calls have subtle semantics:
 
 ~~~text
-ALLOW source -> tiêu tốn 1 token
-DENY identifier -> request cuối cùng không được authentication
+ALLOW source → consumes 1 token
+DENY identifier → request never reaches authentication
 
-Kết quả: source token đã bị tiêu dù request bị chặn ở budget khác.
+Outcome: source token was spent even though another budget rejected the request.
 ~~~
 
-Điều này có thể **được chấp nhận** nếu policy có chủ đích tính mọi admission attempts ở các lớp, nhưng cần ghi rõ. Nếu yêu cầu **all-or-nothing** giữa nhiều buckets, phải xem xét atomic multi-key scripts/transactions, Redis Cluster key-slot constraints và distributed consistency.
+That can be **acceptable** if policy intentionally counts admission attempts across layers, provided it is documented. If **all-or-nothing** semantics across buckets are required, evaluate atomic multi-key scripts/transactions, Redis Cluster hash-slot constraints, and distributed consistency.
 
-Không coi việc gọi **hai Redis commands liên tiếp** là transaction tự nhiên. Khi storage nhiều shard hoặc nhiều region, không thể hứa strict global quota nếu không thiết kế cơ chế đồng bộ mạnh hơn và chấp nhận độ trễ.
+Never treat **two separate Redis commands** as an automatic transaction. Across shards or regions, strict global quotas cannot be promised without stronger coordination and latency trade-offs.
 
-### 8.4. Chọn Fail-open, fail-closed hay degraded mode
+### 8.4. Choosing Fail-Open, Fail-Closed, or Degraded Mode
 
-Giả sử limiter store tạm thời không phản hồi. Có ba phương án thường gặp:
+Suppose the limiter store temporarily stops responding. Three common choices:
 
-| Chính sách | Hành vi | Rủi ro |
+| Policy | Behavior | Risk |
 | --- | --- | --- |
-| **Fail-open** | Cho request đi tiếp khi limiter unavailable. | Có thể tạo cơ hội lạm dụng đúng lúc dịch vụ gặp sự cố. |
-| **Fail-closed** | Từ chối request khi không xác minh quota. | Có thể làm người dùng thật hoàn toàn không đăng nhập được khi Redis lỗi. |
-| **Degraded mode** | Áp giới hạn cục bộ/global hoặc cơ chế emergency protection. | Cần cap, TTL, metrics và thiết kế nhất quán; quota không chính xác như shared store. |
+| **Fail-open** | Allows requests through while limiter is unavailable. | Opens an abuse window right during an outage. |
+| **Fail-closed** | Rejects requests whenever quota cannot be verified. | Can block all real users from logging in during a Redis outage. |
+| **Degraded mode** | Applies local/global emergency limits or fallback controls. | Requires caps, TTLs, metrics, and consistent design; less exact than shared store. |
 
-Không có lựa chọn chung cho mọi ứng dụng. Ví dụ dịch vụ có rủi ro cao có thể chọn fail-closed trên kênh rủi ro, nhưng cần cơ chế hỗ trợ; dịch vụ availability-critical có thể chọn giới hạn cục bộ tạm thời kèm alert.
+No single choice fits every app. High-risk services may fail closed on risky paths with support fallbacks; availability-critical services may use temporary local caps with alerts.
 
-Phân biệt **limiter unavailable** với **quota DENIED** trong logs/metrics. Đừng trả cùng một lý do “user thử quá nhiều” khi Redis đang lỗi.
+Distinguish **limiter unavailable** from **quota DENIED** in logs/metrics. Never return "too many user attempts" when Redis is simply down.
 
-### 8.5. Timeout, connection pool và chi phí mới do limiter tạo ra
+### 8.5. Timeouts, Connection Pools, and New Costs Introduced by Limiters
 
-Một limiter cũng có thể trở thành điểm nghẽn:
+A limiter itself can become a bottleneck:
 
-- Redis network timeout giữ quá nhiều threads/coroutines.
-- Mỗi request tạo nhiều keys/transactions; bot tạo cardinality rất lớn.
-- Quota service bị quá tải khiến mọi login chậm.
-- Retry tự động của limiter driver vô tình nhân nhiều operations.
-- Metrics gắn label username/IP gây high cardinality và rò dữ liệu.
-- Counter TTL quá dài giữ dữ liệu cá nhân lâu hơn cần.
-- Redis eviction khiến quotas biến mất ngẫu nhiên; phải hiểu memory policy.
-- Một gateway/edge limiter đã chặn nhưng application vẫn truy cập store do routing sai.
+- Redis network timeouts tying up threads/coroutines.
+- One request hitting multiple keys/transactions; bots inflating key cardinality.
+- Quota service overload slowing every login.
+- Driver auto-retries multiplying operations during brownouts.
+- Metrics tagged with username/IP causing high cardinality and leaks.
+- Long counter TTLs retaining personal data longer than needed.
+- Redis evictions silently wiping quotas; know the memory eviction policy.
+- Gateway/edge already blocked a request yet misrouting still hits the app store.
 
-Đặt **timeout/ngân sách/connection pool/circuit breaker** phù hợp. Trên WebFlux, client của limiter phải **nonblocking end-to-end**, không gọi driver Redis blocking trong event loop.
+Set proper **timeouts, budgets, connection pools, and circuit breakers**. In WebFlux, the limiter client must be **nonblocking end-to-end**, never invoking blocking Redis drivers on the event loop.
 
-## 9. Servlet: tích hợp pre-auth rate limiter vào Spring Security
+## 9. Servlet: Integrating a Pre-Auth Rate Limiter into Spring Security
 
-Mục tiêu ví dụ: **chặn những POST /login vượt quota trước khi UsernamePasswordAuthenticationFilter xử lý credential**, nhưng vẫn để **CsrfFilter**, formLogin, session fixation protection và failure handling hoạt động.
+Example goal: **block over-quota POST /login requests before UsernamePasswordAuthenticationFilter processes credentials**, while keeping **CsrfFilter**, formLogin, session fixation protection, and failure handling intact.
 
-### 9.1. Tách giao diện admission khỏi backend
+### 9.1. Decoupling the Admission Interface from the Backend
 
-Java 17+ minh họa một hợp đồng nhỏ:
+Java 17+ illustrative contract:
 
 ~~~java
 // AdmissionDecision.java
@@ -649,17 +649,17 @@ public interface ClientSourceResolver {
 }
 ~~~
 
-Các kiểu trên **chỉ là interface/record**, chưa có Redis implementation hoặc Bean wiring. Trong production:
+These types are **only interfaces/records**, with no Redis implementation or bean wiring yet. In production:
 
-- **LoginAdmissionService** phải dùng shared/atomic quota store hoặc policy tương đương.
-- **ClientSourceResolver** phải chọn source qua trusted proxy config và có thể HMAC/pseudonymize key.
-- Không trả thông tin account existence từ một quyết định quota.
-- Service có policy về **backend timeout và unavailable**, không chỉ hai trạng thái ALLOW/DENY.
-- Đặt key prefix rõ môi trường/route/policy version để tránh một dịch vụ chiếm quota dịch vụ khác.
+- **LoginAdmissionService** must use a shared/atomic quota store or equivalent policy.
+- **ClientSourceResolver** must derive sources via trusted proxy config and may HMAC/pseudonymize keys.
+- Never return account-existence clues from a quota decision.
+- Define **backend timeout and unavailable** policies rather than assuming only ALLOW/DENY.
+- Include clear environment/route/policy-version key prefixes so services do not consume each other's quotas.
 
-Với ứng dụng chỉ có một instance test, có thể dùng fake in-memory limiter để kiểm thử **routing/HTTP contract**, nhưng không gọi nó là giải pháp phân tán production.
+For single-instance local tests, a fake in-memory limiter can test **routing/HTTP contracts**, yet must never be treated as a distributed production solution.
 
-### 9.2. OncePerRequestFilter chỉ giới hạn POST /login
+### 9.2. OncePerRequestFilter Limiting Only POST /login
 
 ~~~java
 import java.io.IOException;
@@ -711,8 +711,8 @@ public final class LoginAdmissionFilter extends OncePerRequestFilter {
                     Long.toString(Math.max(1, decision.retryAfterSeconds())));
             response.getWriter().write(
                     "{\"code\":\"TOO_MANY_REQUESTS\","
-                    + "\"message\":\"Bạn đã gửi quá nhiều yêu cầu. "
-                    + "Vui lòng thử lại sau.\"}");
+                    + "\"message\":\"Too many requests. "
+                    + "Please try again later.\"}");
             return;
         }
 
@@ -721,18 +721,18 @@ public final class LoginAdmissionFilter extends OncePerRequestFilter {
 }
 ~~~
 
-Điểm an toàn của bộ lọc minh họa:
+Safety properties of this illustrative filter:
 
-1. Chỉ áp dụng cho **POST /login**, không tính GET /login, GET /csrf hay OPTIONS /login.
-2. Không đọc **request body**, không log password, không tự phân tích username trong filter.
-3. Không tự thực hiện authentication, không gọi password encoder hay tạo authenticated principal.
-4. Khi vượt quota, phản hồi **429** và dừng chain; khi còn quota, chuyển request vào Spring Security.
-5. Không tạo user session hay clear cookie chỉ vì 429.
-6. Bỏ ngỏ backend limiter thông qua interface, tránh nhầm một ConcurrentHashMap local với distributed rate limiting.
+1. Applies strictly to **POST /login**, ignoring GET /login, GET /csrf, and OPTIONS /login.
+2. Does not read the **request body**, log passwords, or parse usernames inside the filter.
+3. Performs no authentication, calls no password encoder, and creates no authenticated principal.
+4. On quota exhaustion, responds **429** and stops the chain; when permitted, delegates to Spring Security.
+5. Neither creates user sessions nor clears cookies solely due to 429.
+6. Abstracts the backend behind an interface, avoiding mistaking a local ConcurrentHashMap for distributed rate limiting.
 
-**Giới hạn của ví dụ:** getServletPath() có thể cần điều chỉnh theo servlet mapping, application context, proxy path rewriting hoặc custom loginProcessingUrl. Đây là filter cho **một form login endpoint cụ thể**, không phải matcher tổng quát có thể copy nguyên sang mọi ứng dụng.
+**Limitations of this example:** `getServletPath()` may need adjustment for servlet mappings, context paths, proxy path rewriting, or custom loginProcessingUrls. This targets **one specific form login endpoint**, not a universal matcher for every application.
 
-### 9.3. Thêm filter trước UsernamePasswordAuthenticationFilter
+### 9.3. Adding the Filter Before UsernamePasswordAuthenticationFilter
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -770,54 +770,54 @@ class ServletLoginRateLimitSecurityConfig {
 }
 ~~~
 
-**Không đồng thời đăng ký LoginAdmissionFilter thành một servlet filter toàn cục** qua @Component/FilterRegistrationBean và thêm nó qua addFilterBefore, nếu không muốn filter có thể chạy ngoài security chain hoặc chạy hai lần. Trong ví dụ, filter được **tạo riêng trong cấu hình security chain**.
+**Do not also register LoginAdmissionFilter as a global servlet filter** via @Component or FilterRegistrationBean alongside addFilterBefore, or it can run outside the security chain or execute twice. Here, the filter is **instantiated strictly within the security chain configuration**.
 
-Với thứ tự chuẩn của Spring Security Servlet, CsrfFilter thường ở trước UsernamePasswordAuthenticationFilter; filter được đặt ngay trước login filter sẽ kiểm tra quota **sau bước CSRF**, nhưng **trước bước xác minh credential**. Do đó:
+In Spring Security Servlet's standard order, CsrfFilter runs before UsernamePasswordAuthenticationFilter; placing the admission filter right before the login filter checks quotas **after CSRF**, yet **before credential verification**. Thus:
 
 ~~~text
-POST /login thiếu CSRF
-  → CsrfFilter từ chối
-  → Có thể không chạm admission counter trong filter này
+POST /login missing CSRF
+  → CsrfFilter rejects
+  → Does not hit this filter's admission counter
 
-POST /login có CSRF hợp lệ, nhưng vượt quota
-  → LoginAdmissionFilter trả 429
-  → Không chạy PasswordEncoder verification
+POST /login with valid CSRF, quota exceeded
+  → LoginAdmissionFilter returns 429
+  → Skips PasswordEncoder verification
 
-POST /login có CSRF hợp lệ, còn quota
-  → UsernamePasswordAuthenticationFilter xử lý credential
-  → Failure/success handlers hoạt động bình thường
+POST /login with valid CSRF, quota available
+  → UsernamePasswordAuthenticationFilter processes credentials
+  → Normal failure/success handlers execute
 ~~~
 
-**Edge/global quota** vẫn nên bảo vệ tổng request kể cả request bị chặn do thiếu CSRF. Nếu ứng dụng dùng custom authentication filter hoặc nhiều SecurityFilterChain, thứ tự thực tế phải được kiểm thử; không giả định chỉ vì đã khai addFilterBefore là mọi cơ chế auth khác đều được giới hạn.
+**Edge/global quotas** should still cap total volume including CSRF-rejected floods. If using custom authentication filters or multiple SecurityFilterChains, test actual ordering rather than assuming addFilterBefore covers every auth path.
 
-### 9.4. Nguồn IP: ví dụ chỉ cho môi trường test
+### 9.4. Source IP: Test-Only Example
 
 ~~~java
-// Chỉ minh họa cục bộ; production phải dùng trusted proxy policy.
+// Local illustration only; production must enforce trusted proxy policies.
 ClientSourceResolver localSource =
         request -> request.getRemoteAddr();
 ~~~
 
-Khi phía trước ứng dụng có reverse proxy, remote address có thể là IP proxy và khiến nhiều người dùng chia sẻ quota. Nhưng thay bằng request.getHeader("X-Forwarded-For") một cách mù quáng còn nguy hiểm hơn vì header này có thể bị attacker làm giả.
+Behind a reverse proxy, remote address may be the proxy IP, causing users to share one quota. Yet blindly reading `request.getHeader("X-Forwarded-For")` is worse because attackers can spoof that header.
 
-Phương án production phải có **trusted forwarding configuration tại edge**, xác định source đáng tin, IP normalization/HMAC và fallback rõ. Không lưu raw IP vô hạn vào metrics hoặc Redis.
+Production setups require **trusted forwarding configuration at the edge**, verified source extraction, IP normalization/HMAC, and explicit fallbacks. Never store raw IPs indefinitely in metrics or Redis.
 
-### 9.5. Nếu cần giới hạn theo username?
+### 9.5. What If Limiting by Username Is Needed?
 
-Dùng IP/source ở pre-auth filter là cách tránh đọc form body. Muốn kiểm tra theo identifier:
+Using IP/source in a pre-auth filter avoids parsing form bodies. When identifier-level limits are needed:
 
-- Trong **Servlet**, request.getParameter("username") có thể đọc form parameter, nhưng phải xem giới hạn request body, content type, encoding và body caching của stack. Không log raw request parameters.
-- Trong **WebFlux**, đọc DataBuffer/formData trực tiếp trong WebFilter có thể **consume request body** trước authentication và phá pipeline; nên dùng integration layer đã quản lý body caching hoặc quan sát credential outcome ở provider/failure event.
-- Không dùng **username chưa xác thực** để kết luận account tồn tại.
-- Chuẩn hóa identifier nhất quán với authentication provider.
-- Áp dụng quota cho **cả identifier tồn tại lẫn không tồn tại** để hạn chế enumeration.
-- Một limiter theo identifier nên là **lớp bổ sung** cạnh source/global counters, không thay thế.
+- In **Servlet**, `request.getParameter("username")` can read form fields, provided request size limits, content type, encoding, and body caching are accounted for. Never log raw request parameters.
+- In **WebFlux**, reading DataBuffers/formData directly inside a WebFilter can **consume the request body** before authentication and break the pipeline; use managed body caching or observe outcomes in the provider/failure event.
+- Never treat an **unauthenticated username** as proof an account exists.
+- Normalize identifiers identically to the authentication provider.
+- Apply quotas to **both existing and non-existing identifiers** to curb enumeration.
+- Keep identifier limiters as an **extra layer** alongside source/global budgets, never a replacement.
 
-Có thể xây một **custom authentication manager/provider wrapper** để ghi nhận và kiểm tra thêm policy tại điểm biết identifier, nhưng phải tránh chạy password hashing trước khi kiểm tra quota và không tự làm hỏng session strategy/các authentication events.
+You can wrap a **custom authentication manager/provider** to enforce identifier policies before password hashing, taking care not to break session strategies or authentication events.
 
-### 9.6. Failed-login events sau provider
+### 9.6. Post-Provider Failed-Login Events
 
-Spring Security có cơ chế **authentication failure events** ở một số cấu hình; có thể dùng để ghi audit hoặc cập nhật failure counters. Cần xác minh application đang phát events và các loại exceptions được map đúng.
+Spring Security publishes **authentication failure events** in standard setups; these can drive audits or failure counters. Verify your app publishes events and maps exception types accurately.
 
 ~~~java
 import org.springframework.context.event.EventListener;
@@ -836,27 +836,27 @@ class LoginFailureObserver {
 
     @EventListener
     void onBadCredentials(AuthenticationFailureBadCredentialsEvent event) {
-        // Không log raw credentials hoặc Authentication.toString().
+        // Never log raw credentials or Authentication.toString().
         recorder.recordFailure(
                 event.getAuthentication().getName());
     }
 }
 
-// Interface minh họa; implementation cần chuẩn hóa, HMAC và TTL.
+// Illustrative interface; implementation needs normalization, HMAC, and TTL.
 interface LoginRiskRecorder {
     void recordFailure(String submittedIdentifier);
 }
 ~~~
 
-**Cảnh báo:** Listener minh họa nhận identifier từ Authentication object là dữ liệu **chưa chứng minh quyền sở hữu**. Implementation không được ghi nguyên văn email/password hoặc dùng counter chưa xác minh để khóa vĩnh viễn một account. Nếu việc ghi Redis trong synchronous event listener chậm/lỗi, nó có thể làm chậm hoặc ảnh hưởng login; cân nhắc xử lý bất đồng bộ có giới hạn, queue semantics và monitoring.
+**Warning:** The identifier obtained from Authentication is **unverified caller-supplied input**. Implementations must never log plaintext emails/passwords or use unverified counters to lock an account permanently. If synchronous Redis writes inside an event listener stall or fail, they can slow or break logins; consider bounded async processing with queue limits and monitoring.
 
-Đừng chỉ dựa vào event này để hạn chế CPU: **PasswordEncoder có thể đã chạy xong** khi failure event được phát. Pre-auth admission vẫn cần thiết.
+Never rely solely on this event to save CPU: **PasswordEncoder has already executed** by the time a failure event fires. Pre-auth admission remains necessary.
 
-## 10. WebFlux: rate limiting không chặn event loop
+## 10. WebFlux: Rate Limiting Without Blocking the Event Loop
 
-Trong **Spring WebFlux/Reactive**, request đi qua các **WebFilter** trong SecurityWebFilterChain. Bộ kiểm tra quota cần trả **Mono<AdmissionDecision>** hoặc một Publisher bất đồng bộ tương đương, tránh driver blocking hoặc Thread.sleep.
+In **Spring WebFlux/Reactive**, requests flow through **WebFilters** inside SecurityWebFilterChain. Quota checks must return **Mono<AdmissionDecision>** or an equivalent nonblocking Publisher, avoiding blocking drivers or Thread.sleep.
 
-### 10.1. Interface reactive
+### 10.1. Reactive Interfaces
 
 ~~~java
 import reactor.core.publisher.Mono;
@@ -871,11 +871,11 @@ public interface ReactiveSourceResolver {
 }
 ~~~
 
-Có thể tái sử dụng **AdmissionDecision** (record) ở mục Servlet vì nó chỉ là dữ liệu; **không tái sử dụng HttpServletRequest hoặc OncePerRequestFilter** trong WebFlux.
+You can reuse the **AdmissionDecision** record from Servlet since it is pure data; **never reuse HttpServletRequest or OncePerRequestFilter** in WebFlux.
 
-Một backend Redis reactive, API quota riêng hoặc nonblocking cache là lựa chọn phù hợp tùy hệ thống. **Một Mono.just(blockingRedisCall()) không biến thao tác blocking thành nonblocking** — blocking call đã chạy trước khi tạo Mono.
+Use reactive Redis clients, nonblocking quota services, or nonblocking caches as appropriate. **Wrapping `Mono.just(blockingRedisCall())` does not make a blocking call nonblocking** — the blocking call executes before Mono is constructed.
 
-### 10.2. WebFilter cho POST /login
+### 10.2. WebFilter for POST /login
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -936,7 +936,7 @@ public final class ReactiveLoginAdmissionWebFilter implements WebFilter {
 
             byte[] body = (
                     "{\"code\":\"TOO_MANY_REQUESTS\","
-                    + "\"message\":\"Bạn đã gửi quá nhiều yêu cầu.\"}"
+                    + "\"message\":\"Too many requests.\"}"
                     ).getBytes(StandardCharsets.UTF_8);
 
             return response.writeWith(Mono.just(
@@ -946,9 +946,9 @@ public final class ReactiveLoginAdmissionWebFilter implements WebFilter {
 }
 ~~~
 
-WebFilter này **không đọc request body**, chỉ xử lý POST /login và trả Mono. Khi quota còn, nó chuyển cho **chain.filter(exchange)**; khi vượt, viết response 429 và không tiếp tục authentication. Exception từ admission service **chưa được xử lý trong đoạn code**: cần policy fail-open/closed/degraded rõ ràng ở service hoặc tầng xử lý lỗi thay vì im lặng chuyển mọi exception thành DENY.
+This WebFilter **does not read the request body**, matches only POST /login, and returns a Mono. When quota remains, it calls **chain.filter(exchange)**; when exhausted, it writes 429 and halts authentication. Exceptions from the admission service **are not caught here**: enforce an explicit fail-open/closed/degraded policy in the service or error-handling layer instead of silently turning every exception into DENY.
 
-### 10.3. Đăng ký vào đúng SecurityWebFilterChain
+### 10.3. Registering in the Right SecurityWebFilterChain
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -986,86 +986,86 @@ class ReactiveLoginRateLimitSecurityConfig {
 }
 ~~~
 
-Đây là ví dụ cho **Reactive formLogin**, không phải code áp dụng cho Servlet. **Đừng đồng thời đăng ký cùng bộ lọc như một WebFilter toàn cục** và thêm vào SecurityWebFilterChain nếu không muốn nó chạy trùng hoặc ngoài ranh giới mong đợi.
+This targets **Reactive formLogin**, not Servlet. **Never register the same filter both as a global WebFilter bean and via SecurityWebFilterChain** unless you want duplicate execution or misplaced boundaries.
 
-Với cấu hình hiện hành, phải kiểm thử thứ tự **CORS, CSRF, admission filter, form login**. Nếu ứng dụng dùng JSON login custom, SSO/OIDC login hoặc một path khác, hãy đặt bộ lọc trước **cơ chế xác thực thật** theo security order và matcher phù hợp.
+Verify ordering across **CORS, CSRF, admission filter, and form login**. If using custom JSON login, SSO/OIDC, or another path, place the filter before the **actual authentication mechanism** using matching security order and path rules.
 
-### 10.4. Không tạo bộ đếm bằng blocking call trên event loop
+### 10.4. Never Use Blocking Calls on the Event Loop for Counters
 
-Chống mẫu:
+Anti-pattern:
 
 ~~~java
-// KHÔNG đưa driver Redis blocking vào WebFilter event loop.
+// NEVER invoke a blocking Redis driver on the WebFilter event loop.
 long count = blockingRedisTemplate.opsForValue()
         .increment("login:source:...");
 return Mono.just(count <= 10);
 ~~~
 
-Trong WebFlux, điều này có thể làm tắc event loop và tăng latency cho các request không liên quan, đúng lúc login endpoint đang bị tấn công.
+In WebFlux, this stalls the event loop and increases latency for unrelated requests right when the login endpoint is under attack.
 
-Tốt hơn là dùng **ReactiveRedisTemplate**, reactive Redis connection hoặc service nonblocking trả Mono và có timeout/risk policy. Nếu bắt buộc tích hợp thư viện blocking, chỉ chuyển lên bounded scheduler **khi đã đánh giá kỹ concurrency, queue size và overload behavior**; không tự coi subscribeOn là một giải pháp rate limiter hoàn chỉnh.
+Use **ReactiveRedisTemplate**, reactive Redis drivers, or nonblocking services returning Mono with timeouts and risk policies. If forced to wrap a blocking library, offload to a bounded scheduler **only after evaluating concurrency, queue bounds, and overload behavior**; never treat subscribeOn as a complete rate-limiter solution.
 
-### 10.5. Đừng chặn GET /csrf hoặc OPTIONS như password attempts
+### 10.5. Do Not Block GET /csrf or OPTIONS as Password Attempts
 
-Một SPA gọi API khác origin có thể cần:
-
-~~~text
-GET /csrf          → Cấp token cho browser chưa xác thực
-OPTIONS /login     → Browser hỏi CORS preflight
-POST /login        → Login attempt thực
-~~~
-
-Limiter của mục 10.2 chỉ tính POST /login. Nhưng GET /csrf cũng có thể bị lạm dụng tạo nhiều anonymous sessions, nên **edge/global quota riêng** có thể bảo vệ endpoint đó. Phải phân biệt **abuse của token issuance** với **failed password attempts**, không tự khóa account do GET /csrf.
-
-### 10.6. WebFlux và trạng thái theo context
-
-Nếu cần ghi kết quả failed-login để cập nhật risk score:
-
-- Không lấy principal từ Reactor Context khi request chưa được xác thực rồi coi nó là account owner.
-- Giữ identity từ credential **đã được chuẩn hóa và bảo vệ dữ liệu**, không truyền raw password qua event/log.
-- Chọn điểm hook phù hợp trong ReactiveAuthenticationManager/failure handler và tránh duplicate event counting.
-- Bảo đảm Mono error/cancel semantics không làm rơi việc giải phóng concurrency permits.
-- Nếu policy có delayed backoff, không block; dùng scheduling có giới hạn và không giữ connection vô hạn.
-- Phân biệt HTTP 429 do admission với login failure 401 và CSRF 403.
-
-## 11. Tương tác với CSRF, CORS, session và security headers
-
-Giới hạn tần suất chỉ là **một lớp phòng vệ bổ sung**. Nếu thêm limiter làm sai CSRF, cookie/session hoặc CORS, ứng dụng có thể vừa khó sử dụng vừa không ngăn được tấn công.
-
-### 11.1. Login CSRF khác credential stuffing
-
-**Login CSRF**: website ngoài cố ép browser nạn nhân thực hiện **POST /login vào tài khoản attacker** hoặc một trạng thái đăng nhập không chủ ý. Tính chất chính là **request không có ý định hợp lệ từ user**, không nhất thiết số request lớn.
-
-**Credential stuffing**: nhiều lần thử cặp credential để tìm cặp hợp lệ. Nó có thể đến từ HTTP client không bị giới hạn SOP/CORS và có khả năng lấy CSRF token hợp lệ nếu endpoint /csrf công khai cho anonymous session.
-
-Vì vậy:
+A cross-origin SPA needs:
 
 ~~~text
-CSRF token → giảm request unsafe giả mạo từ browser
-Rate limiting → kiểm soát tần suất/nguồn/rủi ro request
-Authentication → xác minh credential
-Authorization → kiểm tra quyền của authenticated principal
-Session controls → bảo vệ và kết thúc phiên
+GET /csrf          → Issues token to unauthenticated browser
+OPTIONS /login     → Browser checks CORS preflight
+POST /login        → Actual login attempt
 ~~~
 
-Không dùng rate limiting thay CsrfFilter và không dùng CsrfFilter như bộ đếm brute-force.
+Section 10.2's limiter only counts POST /login. Since GET /csrf can still be abused to churn anonymous sessions, a **separate edge/global budget** can protect it. Distinguish **token-issuance abuse** from **failed password attempts**, and never lock accounts over GET /csrf.
 
-### 11.2. Một bot có thể lấy CSRF token rồi login hợp lệ về mặt request
+### 10.6. WebFlux and Context-Driven State
 
-Giả sử backend cho anonymous:
+When recording failed-login outcomes for risk scoring:
+
+- Never read a principal from Reactor Context on an unauthenticated request and treat it as the account owner.
+- Pass **normalized, data-protected** identifiers without leaking raw passwords in events/logs.
+- Hook cleanly inside ReactiveAuthenticationManager/failure handlers without double-counting events.
+- Ensure Mono error/cancellation paths release concurrency permits.
+- If using delayed backoff, never block; use bounded scheduling without holding connections open indefinitely.
+- Distinguish admission 429 from login failure 401 and CSRF 403.
+
+## 11. Interacting with CSRF, CORS, Sessions, and Security Headers
+
+Rate limiting is only **one defense layer**. Misconfiguring a limiter in ways that break CSRF, cookies/sessions, or CORS leaves the app harder to use without stopping attacks.
+
+### 11.1. Login CSRF Differs from Credential Stuffing
+
+**Login CSRF**: an external site tries to force a victim's browser to send **POST /login into the attacker's account** or an unintended login state. The core trait is **an unintended request**, not high request volume.
+
+**Credential stuffing**: bulk credential guessing to find valid pairs. It can run from non-browser HTTP clients immune to SOP/CORS and obtain valid CSRF tokens whenever /csrf is open to anonymous sessions.
+
+Thus:
+
+~~~text
+CSRF token → stops forged unsafe browser requests
+Rate limiting → controls request rate/source/risk
+Authentication → verifies credentials
+Authorization → enforces authenticated principal permissions
+Session controls → protects and terminates sessions
+~~~
+
+Never replace CsrfFilter with rate limiting, and never use CsrfFilter as a brute-force counter.
+
+### 11.2. A Bot Can Fetch a CSRF Token and Submit Valid Login Requests
+
+Suppose the backend allows anonymous callers:
 
 ~~~text
 GET /csrf     → token + anonymous session cookie
-POST /login   → mang session cookie + token + credential
+POST /login   → sends session cookie + token + credentials
 ~~~
 
-Đây là một hợp đồng cần thiết cho form/SPA dùng session cookie. Một HTTP client có thể làm đúng các bước này và thử credential, nên **CSRF không tự chứng minh request do con người thực hiện**.
+This contract is required for session-cookie forms/SPAs. An HTTP client can automate these exact steps to try credentials, proving **CSRF does not verify human presence**.
 
-Thay vì chặn hoàn toàn GET /csrf, hãy áp **ngân sách riêng cho anonymous session issuance** ở edge khi phù hợp, giới hạn số session creation toàn cục và theo nguồn. Không khiến người dùng thật không lấy được token trước login; một quota /csrf quá chặt có thể phá form login hoàn toàn.
+Instead of blocking GET /csrf outright, apply **separate anonymous-session-issuance budgets** at the edge when appropriate, capping global and per-source session creation. Never prevent real users from obtaining pre-login tokens; overly strict /csrf limits break login completely.
 
-### 11.3. OPTIONS preflight không phải login attempt
+### 11.3. OPTIONS Preflight Is Not a Login Attempt
 
-Một SPA ở **https://app.example.com** có thể gọi API ở **https://api.example.com**:
+An SPA at **https://app.example.com** calling **https://api.example.com** sends:
 
 ~~~http
 OPTIONS /login HTTP/1.1
@@ -1075,24 +1075,24 @@ Access-Control-Request-Method: POST
 Access-Control-Request-Headers: content-type,x-csrf-token
 ~~~
 
-Preflight thường **không mang session cookie** và không chứa password. Nếu limiter đếm OPTIONS như một lần login failure hoặc chặn OPTIONS vì thiếu authentication, browser có thể không gửi POST thực.
+Preflights normally **omit session cookies** and carry no passwords. If a limiter counts OPTIONS as a login failure or rejects OPTIONS for missing authentication, browsers never send the actual POST.
 
-CORS cần được xử lý trước những filters/gateway rules phụ thuộc cookie. Limiter login chỉ đánh giá **POST thực**; edge có thể bảo vệ OPTIONS flood bằng một budget riêng mà không làm nhiễu failed-login counters.
+Run CORS before cookie-dependent filters/gateway rules. Login limiters should evaluate only **actual POSTs**; the edge can separately shield against OPTIONS floods without polluting failed-login counters.
 
-### 11.4. 429 từ gateway cũng phải có CORS đúng khi frontend cần đọc
+### 11.4. Gateway 429s Must Also Carry CORS Headers When Frontends Need to Read Them
 
-Giả sử Spring backend xử lý CORS chính xác, nhưng CDN/WAF trả **429 trước khi request tới Spring**, không kèm:
+Suppose the Spring backend sets CORS accurately, yet a CDN/WAF returns **429 before reaching Spring** without:
 
 ~~~http
 Access-Control-Allow-Origin: https://app.example.com
 Access-Control-Allow-Credentials: true
 ~~~
 
-Browser có thể từ chối cho JavaScript đọc response 429. Frontend thấy **CORS error hoặc network error** thay vì mã TOO_MANY_REQUESTS, dẫn đến retry không cần thiết.
+The browser blocks JavaScript from reading the 429 response. The frontend sees a **CORS error or network error** instead of TOO_MANY_REQUESTS, often triggering unwanted retries.
 
-Nếu API thật sự hỗ trợ **credentialed cross-origin SPA**, edge trả lỗi cũng cần policy CORS phù hợp **cho origin được phép**, không phản chiếu Origin vô điều kiện và không dùng wildcard Allow-Origin cùng credentials.
+If the API supports **credentialed cross-origin SPAs**, edge error responses must also return matching CORS headers **for allowed origins**, never reflecting arbitrary Origins or pairing wildcard Allow-Origin with credentials.
 
-### 11.5. CORS Servlet chỉ mở đúng frontend
+### 11.5. Servlet CORS Opening Only to the Official Frontend
 
 ~~~java
 import java.util.List;
@@ -1124,9 +1124,9 @@ class ServletLoginCorsConfiguration {
 }
 ~~~
 
-Với HttpSecurity, tích hợp source vào chain bằng **cors(Customizer.withDefaults())**, hoặc cách đăng ký phù hợp kiến trúc. Ví dụ không thay filter rate limiter, không mở CORS cho mọi endpoint và không cấp credentials cho wildcard origin.
+In HttpSecurity, integrate the source via **cors(Customizer.withDefaults())** or architectural equivalent. This does not replace rate-limiter filters, open CORS to all endpoints, or allow credentials with wildcard origins.
 
-### 11.6. CORS Reactive dùng source của WebFlux
+### 11.6. Reactive CORS Using the WebFlux Source
 
 ~~~java
 import java.util.List;
@@ -1159,36 +1159,36 @@ class ReactiveLoginCorsConfiguration {
 }
 ~~~
 
-Trong SecurityWebFilterChain:
+In SecurityWebFilterChain:
 
 ~~~java
-// Bổ sung cho ServerHttpSecurity của ứng dụng Reactive:
+// Add to ServerHttpSecurity in the Reactive app:
 http.cors(cors -> cors.configurationSource(corsConfigurationSource()));
 ~~~
 
-**Không trộn lớp CORS của Servlet với gói reactive**. Nếu CORS đã được quản lý ở gateway hoặc Spring WebFlux, kiểm tra response thực từ các tầng để tránh header trùng và các chính sách mâu thuẫn.
+**Never mix Servlet CORS classes with the reactive package**. When both a gateway and Spring WebFlux manage CORS, inspect actual responses across layers to avoid duplicate headers or conflicting policies.
 
-### 11.7. SameSite, Secure, HttpOnly và session fixation
+### 11.7. SameSite, Secure, HttpOnly, and Session Fixation
 
-Một cookie session mẫu:
+Sample session cookie:
 
 ~~~http
 Set-Cookie: __Host-APPSESSION=opaque; Path=/; Secure; HttpOnly; SameSite=Lax
 ~~~
 
-Các thuộc tính giúp bảo vệ phiên, nhưng:
+These flags protect the session, yet:
 
-- **Secure** và **HSTS** bảo vệ kênh HTTPS theo điều kiện browser, không giảm số POST /login do HTTP client gửi.
-- **HttpOnly** ngăn JavaScript thông thường đọc cookie session, không chặn browser tự gửi cookie đủ điều kiện.
-- **SameSite** giúp giảm một số request cross-site dùng cookie, nhưng không thay CSRF token và không phân biệt người dùng thật với automation.
-- **Session fixation protection** đổi/kiểm soát session ID khi authentication thành công, không giới hạn password attempts.
-- **Maximum concurrent sessions** kiểm soát số session authenticated cùng lúc theo policy, không chặn việc kẻ tấn công gửi hàng nghìn password sai.
+- **Secure** and **HSTS** protect HTTPS transport in browsers, without reducing POST /login volume from HTTP clients.
+- **HttpOnly** stops normal JS from reading session cookies, without blocking browsers from sending eligible cookies.
+- **SameSite** reduces certain cross-site cookie-bearing requests, without replacing CSRF tokens or distinguishing humans from bots.
+- **Session fixation protection** rotates/guards session IDs upon authentication, without capping password tries.
+- **Maximum concurrent sessions** limits active authenticated sessions per policy, without blocking thousands of wrong-password tries.
 
-Một limiter không được dựa vào **sự tồn tại của session cookie** để kết luận request đã xác thực: anonymous session có thể được tạo chỉ để cấp CSRF token.
+A limiter must never use **the mere presence of a session cookie** as proof of authentication: anonymous sessions can be created solely to hold CSRF tokens.
 
-### 11.8. CSP, clickjacking và XSS không giải quyết password spraying
+### 11.8. CSP, Clickjacking, and XSS Do Not Solve Password Spraying
 
-CSP trên **HTML login document** có thể dùng chính sách phù hợp:
+CSP on the **HTML login document** might look like:
 
 ~~~http
 Content-Security-Policy: default-src 'self'; script-src 'self'; form-action 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'
@@ -1196,13 +1196,13 @@ X-Content-Type-Options: nosniff
 Referrer-Policy: strict-origin-when-cross-origin
 ~~~
 
-Đây là policy minh họa, cần tinh chỉnh khi login form/SSO redirect hoặc assets hợp lệ liên quan origin khác. **frame-ancestors** hạn chế clickjacking, **form-action** giới hạn nơi form trên chính document được gửi đến; chúng không ngăn HTTP client thử credential hàng loạt.
+This policy is illustrative; tune it when legitimate SSO redirects or external assets exist. **frame-ancestors** mitigates clickjacking and **form-action** constrains form targets on that document; neither prevents HTTP clients from testing credentials in bulk.
 
-**CSP không thay CSRF token, cũng không phải rate limiter.** Nếu có XSS cùng origin, script có thể gửi request với ngữ cảnh người dùng; cần xử lý input/output, script trust và authorization riêng.
+**CSP neither replaces CSRF tokens nor acts as a rate limiter.** Same-origin XSS can still execute requests in the user's context; handle input/output encoding, script trust, and authorization separately.
 
-### 11.9. HTTP firewall/URL normalization
+### 11.9. HTTP Firewall and URL Normalization
 
-Spring Security **StrictHttpFirewall** và cơ chế firewall reactive tương ứng nhằm từ chối request path/method bất thường. Một attacker có thể cố **lách endpoint matcher** qua path encoding hoặc proxy rewriting:
+Spring Security's **StrictHttpFirewall** and its reactive counterpart reject abnormal request paths and methods. Attackers may try to **bypass endpoint matchers** via path encoding or proxy rewriting:
 
 ~~~text
 POST /login
@@ -1212,42 +1212,42 @@ POST /app/login
 POST /login%2F...
 ~~~
 
-Không phải mọi URL trên đều được Spring cho phép; ví dụ chỉ minh họa khả năng **khác biệt normalization giữa gateway, servlet container, firewall và limiter**. Nếu limiter chỉ match một dạng nhưng authentication filter chấp nhận một dạng khác, request có thể tránh quota.
+Not all of these URLs are permitted by Spring; they illustrate **normalization mismatches between gateways, servlet containers, firewalls, and limiters**. If a limiter only matches one form while an auth filter accepts another, requests slip past quotas.
 
-Thiết kế cần:
+Design requirements:
 
-- Dùng **cùng canonical endpoint/method** giữa edge và app.
-- Kiểm tra path rewriting/context path, trailing slash, query string, case sensitivity, encoded separators.
-- Giữ HTTP firewall phù hợp; không nới đường dẫn nguy hiểm chỉ để matcher “chạy được”.
-- Test **đường dẫn bị từ chối** không được lén chạy authentication.
-- Không dựa vào query parameter redirectUri, tenant hoặc scope chưa xác minh để miễn rate limiting.
+- Share **the exact same canonical endpoint/method** across edge and app.
+- Verify path rewriting, context paths, trailing slashes, query strings, case sensitivity, and encoded separators.
+- Keep strict HTTP firewall rules intact rather than relaxing dangerous paths just to make matchers match.
+- Test that **rejected paths** never secretly invoke authentication.
+- Never exempt rate limiting based on unverified query parameters like redirectUri, tenant, or scope.
 
-## 12. Kiểm thử Servlet: quota và security chain không phá nhau
+## 12. Testing Servlet: Quotas and Security Chains Must Not Break Each Other
 
-**MockMvc** phù hợp kiểm tra filter routing/status và các tương tác Servlet security. Nhưng muốn kiểm tra **thực sự phân tán/atomic**, cần integration test kho quota và môi trường nhiều instance.
+**MockMvc** works well for testing filter routing, statuses, and Servlet security interactions. To verify **true distributed/atomic behavior**, add integration tests against a real quota store and multi-instance setup.
 
-### 12.1. Ma trận hành vi cần có
+### 12.1. Required Behavior Matrix
 
-| Kịch bản | Mong đợi |
+| Scenario | Expected outcome |
 | --- | --- |
-| GET /login | Hiển thị login page, không tiêu POST-login attempt quota. |
-| GET /csrf | Cho anonymous lấy token theo policy; không được tính là failed password. |
-| OPTIONS /login hợp lệ | Không tiêu login attempts; CORS preflight được xử lý. |
-| POST /login không có CSRF | Bị CsrfFilter từ chối nếu chain áp dụng; không tạo authenticated principal. |
-| POST /login có CSRF + quota còn | Request tiếp tục tới authentication filter. |
-| POST /login có CSRF + quota hết | Trả **429**; authentication provider/password hash không được gọi. |
-| Identifier có thật và không có | Quota/public response không vô tình lộ sự tồn tại của account. |
-| POST /logout | Không bị bộ lọc chỉ dành cho POST /login tính nhầm. |
-| Một IP dùng nhiều user | Source budget hạn chế quá nhiều attempts dù identifier khác nhau. |
-| Một identifier từ nhiều IP | Identifier budget/risk engine phát hiện pattern khi policy yêu cầu. |
-| Nhiều instance đồng thời | Quota shared/atomic được thực thi nhất quán trong mức bảo đảm đã định. |
-| Redis timeout | Fail-open/closed/degraded đúng policy; log phân biệt lỗi store với quota exceeded. |
-| Browser SPA bị 429 ở gateway | Actual response có CORS hợp lệ nếu frontend cần đọc status. |
-| GET /login sau 429 | Vẫn có lối retry/help/recovery theo UX, không tự khóa user thật vĩnh viễn. |
+| GET /login | Renders login page without spending POST-login attempt quota. |
+| GET /csrf | Allows anonymous token fetch per policy; never counts as a failed password. |
+| Valid OPTIONS /login | Does not consume login attempts; handles CORS preflight. |
+| POST /login without CSRF | Rejected by CsrfFilter when enabled; creates no authenticated principal. |
+| POST /login with CSRF + quota left | Continues to authentication filter. |
+| POST /login with CSRF + quota exhausted | Returns **429**; authentication provider/password hash is never invoked. |
+| Existing vs missing identifier | Quotas/public responses never accidentally leak account existence. |
+| POST /logout | Not miscounted by a POST /login-only limiter. |
+| One IP across many users | Source budget caps excessive tries even with varying identifiers. |
+| One identifier across many IPs | Identifier budget/risk policy spots aggregate pattern as designed. |
+| Concurrent instances | Shared/atomic quota enforced consistently within defined guarantees. |
+| Redis timeout | Follows fail-open/closed/degraded policy; logs separate store errors from quota exceeded. |
+| Browser SPA gets 429 at gateway | Actual response has valid CORS if frontend needs to read status. |
+| GET /login after 429 | Retry/help/recovery paths stay usable; real users are not permanently locked out. |
 
-### 12.2. Test 429 với fake limiter
+### 12.2. Testing 429 with a Fake Limiter
 
-Một cấu hình test đơn giản cho **các lớp Java ở mục 9**:
+A minimal test configuration for **the Java classes in section 9**:
 
 ~~~java
 import org.springframework.boot.test.context.TestConfiguration;
@@ -1265,9 +1265,9 @@ class DenyAllLoginAdmissionTestConfig {
 }
 ~~~
 
-Chỉ trong **test configuration**, bean này trả DENY cho mọi POST /login. Nó **không phải limiter production** và không nên được đưa vào application runtime thông thường.
+Strictly for **test configurations**, this bean returns DENY for every POST /login. It is **not a production limiter** and must never ship in normal runtime profiles.
 
-Một lớp MockMvc dùng filter chain ở mục 9:
+A MockMvc test class exercising section 9's filter chain:
 
 ~~~java
 import static org.springframework.security.test.web.servlet.request
@@ -1321,58 +1321,58 @@ class ServletLoginAdmissionMvcTest {
 }
 ~~~
 
-**Giả định quan trọng**:
+**Key assumptions**:
 
-- Test application dùng form login generated page hoặc **GET /login** hợp lệ trả 200; nếu có custom login page/redirect, sửa assertion GET.
-- Có bean ClientSourceResolver được cấu hình trong test; nếu chưa có, cần thêm test implementation.
-- Chain thực đặt CsrfFilter trước custom limiter như mục 9 và **không có filter/gateway khác chặn trước**.
-- @Primary bean chỉ thay LoginAdmissionService nếu bean thật được quản lý theo cách tương thích.
-- Test chỉ chứng minh **đường gọi limiter và HTTP status**, chưa chứng minh provider không bị gọi. Dùng spy/metrics integration test để xác nhận request bị chặn **trước password verification**.
-- Trong test, **with(csrf())** là helper do spring-security-test cấp, không đại diện đầy đủ cho browser/session cookie lifecycle.
+- The test app uses the generated form-login page or a **GET /login** returning 200; update the GET assertion if using custom redirects/pages.
+- A ClientSourceResolver bean exists in the test context; add a test bean if missing.
+- The chain places CsrfFilter before the custom limiter as in section 9, with **no earlier filter/gateway blocking first**.
+- `@Primary` overrides LoginAdmissionService only when the real bean is wired compatibly.
+- This test proves **limiter routing and HTTP status**, not that the provider stayed uncalled. Add spy/metrics integration tests to confirm rejection occurs **before password verification**.
+- In tests, **with(csrf())** is a spring-security-test helper and does not reflect the full browser/session cookie lifecycle.
 
-### 12.3. Test cho allow và deny trong cùng chuỗi
+### 12.3. Testing Allow and Deny in the Same Flow
 
-Ngoài DENY-only test, cần một fake limiter có counter deterministic:
-
-~~~text
-Quota cho một test key: 2 attempts
-Request 1 + CSRF hợp lệ → được phép vào authentication
-Request 2 + CSRF hợp lệ → được phép vào authentication
-Request 3 + CSRF hợp lệ → 429
-Request 4 sau khi test clock vượt cửa sổ → được phép
-~~~
-
-Dùng **test clock có thể điều khiển**, không Thread.sleep để chờ TTL. Tách assertions:
-
-1. Bộ đếm thật không tăng với GET/OPTIONS.
-2. Counter đã được tiêu bởi POST attempt hợp lệ theo policy.
-3. Request bị DENY không gọi AuthenticationManager/PasswordEncoder.
-4. Success/failure handler vẫn hoạt động khi ALLOW.
-5. 429 body/header không chứa username, exception hoặc account status.
-6. 403 CSRF không bị chuyển thành 429 trong vị trí filter đã chọn.
-
-### 12.4. Test phê duyệt quota trên nhiều keys
-
-Nếu hệ thống kiểm tra cả IP/source và identifier:
+Beyond a DENY-only test, add a deterministic counter fake:
 
 ~~~text
-Nguồn A thử account test-1, test-2, test-3:
-  → Source budget phải có hiệu lực.
-
-Account test-1 bị thử từ nguồn A, B, C:
-  → Identifier/risk policy phải thấy tổng pattern (theo thiết kế).
-
-Identifier không có thật bị thử tương tự account có thật:
-  → Không trả public code/throttle khác nhau chỉ vì existence.
+Quota for test key: 2 attempts
+Request 1 + valid CSRF → allowed into authentication
+Request 2 + valid CSRF → allowed into authentication
+Request 3 + valid CSRF → 429
+Request 4 after test clock advances past window → allowed
 ~~~
 
-Thực hiện với dữ liệu test **không phải tài khoản thật**. Tránh test gây lockout ở môi trường production hoặc gửi số lượng request có thể gây DoS.
+Use a **controllable test clock**, never Thread.sleep for TTLs. Assert separately:
 
-## 13. Kiểm thử WebFlux và kiểm thử distributed store
+1. Counters do not increment on GET/OPTIONS.
+2. Valid POST attempts consume quota per policy.
+3. DENIED requests never call AuthenticationManager/PasswordEncoder.
+4. Success/failure handlers still run when ALLOWED.
+5. 429 bodies/headers omit usernames, exceptions, and account statuses.
+6. CSRF 403s do not turn into 429s at this filter position.
 
-### 13.1. WebTestClient cho 429 và CSRF
+### 12.4. Testing Multi-Key Quota Approval
 
-Với Spring Security Test WebFlux:
+If checking both IP/source and identifier:
+
+~~~text
+Source A tries test-1, test-2, test-3:
+  → Source budget triggers.
+
+Account test-1 tried from sources A, B, C:
+  → Identifier/risk policy catches aggregate pattern (per design).
+
+Non-existent identifier tried identically to existing account:
+  → No differing public code/throttle solely from existence.
+~~~
+
+Run using **non-real test fixtures**. Avoid tests that cause production lockouts or DoS-level traffic.
+
+## 13. Testing WebFlux and Distributed Stores
+
+### 13.1. WebTestClient for 429 and CSRF
+
+With Spring Security Test WebFlux:
 
 ~~~java
 import static org.springframework.security.test.web.reactive.server
@@ -1382,8 +1382,8 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.web.reactive.function.BodyInserters;
 
-// Đoạn minh họa trong test đã bind WebTestClient vào ứng dụng.
-// ReactiveLoginAdmissionService test luôn trả reject(30).
+// Illustrative snippet in a test with WebTestClient bound to the app.
+// Test ReactiveLoginAdmissionService always returns reject(30).
 
 webTestClient
     .mutateWith(csrf())
@@ -1406,59 +1406,59 @@ webTestClient
     .expectStatus().isForbidden();
 ~~~
 
-**Điều kiện:** Bộ limiter test được inject bằng fake reactive service; CsrfWebFilter chạy trước admission filter và security chain áp dụng POST /login như mong đợi. Nếu ứng dụng dùng custom order/filters khác, status có thể khác và cần test theo cấu hình thực.
+**Prerequisites:** A fake reactive limiter is injected; CsrfWebFilter runs before the admission filter, and the chain matches POST /login as expected. Custom filter ordering can alter statuses and must be tested against real config.
 
-WebTestClient mock csrf() **không tự chứng minh** Redis atomic quota, cookie policy hoặc CORS browser. Cần kiểm thử riêng trong staging.
+WebTestClient mock csrf() **does not verify** atomic Redis quotas, cookie rules, or browser CORS. Verify those separately in staging.
 
-### 13.2. Reactive test phải chứng minh không block event loop
+### 13.2. Reactive Tests Must Prove Nonblocking Event-Loop Execution
 
-Ngoài kiểm tra status, dùng test/metrics để đánh giá:
+Beyond statuses, verify via tests/metrics:
 
-- Rate limiter dùng **nonblocking Redis client** và không gọi driver blocking trên event loop.
-- Redis slow/unavailable không gây treo các request không liên quan.
-- Cancellation/error path vẫn giải phóng permits/connection nếu dùng concurrency limit.
-- Không gọi blocking sleeps trong reactive chain.
-- Không tích lũy hàng nghìn pending Monos vô hạn dưới overload.
-- Timeouts và degraded decisions được báo cáo đúng trong logs/metrics.
-- Test 429 response vẫn được viết hoàn tất khi publisher phát DENY.
+- The limiter uses a **nonblocking Redis client** and never calls blocking drivers on the event loop.
+- Slow/unavailable Redis never stalls unrelated requests.
+- Error/cancellation paths release concurrency permits/connections when used.
+- No blocking sleeps appear inside reactive chains.
+- Thousands of pending Monos do not pile up under overload.
+- Timeouts and degraded decisions surface clearly in logs/metrics.
+- 429 responses write cleanly when the publisher emits DENY.
 
-Một fake Mono.just(reject) chỉ xác minh **flow control**, không đo tính nonblocking của driver production.
+A fake `Mono.just(reject)` only verifies **control flow**, not the nonblocking behavior of production drivers.
 
-### 13.3. Redis integration test
+### 13.3. Redis Integration Testing
 
-Khi có kho quota Redis thực hoặc môi trường container test được phép, kiểm thử:
+With a real Redis store or authorized container test environment, verify:
 
-1. Tạo key test có prefix riêng, TTL ngắn, không ghi PII.
-2. Gửi số attempt **được giới hạn** vào cùng key song song qua nhiều workers.
-3. Xác minh số ALLOW không vượt quota trong mức bảo đảm atomic đã định.
-4. Xác minh TTL được đặt ngay lần đầu, không có key tồn tại vô hạn.
-5. Chờ qua thời điểm hết hạn bằng **fake clock khi thuật toán hỗ trợ**, hoặc test TTL có khoảng chờ nhỏ được kiểm soát trong integration test.
-6. Kiểm tra key cardinality và memory khi identifier khác nhau; không tạo dữ liệu vô hạn.
-7. Thử Redis unavailable/timeout và quan sát fail-open/closed/degraded behavior.
-8. Thử nhiều Spring instances sau load balancer để phát hiện quota bị nhân theo pod.
-9. Nếu có failover/replication, ghi rõ tính nhất quán được bảo đảm, không mặc định strict global quota.
-10. Xác minh số liệu reject/allow/error và latency được export không mang username/IP raw làm metric labels.
+1. Test keys use isolated prefixes, short TTLs, and no PII.
+2. Send a **bounded** burst of concurrent requests to the same key across workers.
+3. Confirm ALLOW counts never exceed quota within defined atomic guarantees.
+4. Confirm TTL is set on creation so no key lives forever.
+5. Test expiration using a **fake clock if algorithm permits**, or a short, controlled wait in integration tests.
+6. Test key cardinality and memory with varying identifiers; verify bounded growth.
+7. Simulate Redis unavailability/timeouts and inspect fail-open/closed/degraded handling.
+8. Test multiple Spring instances behind a load balancer to catch per-pod quota multiplication.
+9. Where failover/replication exists, document actual consistency guarantees rather than assuming strict global quotas.
+10. Verify exported allow/reject/error/latency metrics never carry raw usernames or IPs as labels.
 
-Với script Lua ở mục 8, phép kiểm tra atomic áp dụng **trên cùng Redis primary và key policy nhất quán**. Test trên một instance không chứng minh behavior cross-region.
+For section 8's Lua script, atomicity holds **on the same Redis primary under consistent key policies**. Single-instance tests do not prove cross-region behavior.
 
-### 13.4. Test browser thật với DevTools
+### 13.4. Real Browser Testing with DevTools
 
-Trong **Network** và **Application/Storage**:
+In **Network** and **Application/Storage**:
 
-1. Mở login page, xác minh form có CSRF token hợp lệ.
-2. Thử login test bằng credential sai trong giới hạn cho phép; quan sát **401 hoặc 302** theo contract.
-3. Khi test limiter có chủ ý đưa quota về trạng thái exhausted, quan sát **429** và Retry-After, không có authenticated session mới.
-4. Kiểm tra 429 có CORS actual response phù hợp nếu SPA khác origin.
-5. Xem có OPTIONS preflight trước POST hay không; OPTIONS không được tính là password attempt.
-6. Kiểm tra cookie session/CSRF đúng Secure, HttpOnly, SameSite, Path, Domain.
-7. Nếu login thành công sau khi quota hồi phục, xác minh principal qua endpoint bảo vệ như **GET /api/me**.
-8. Sau login, nếu POST nghiệp vụ nhận 403, phân biệt **CSRF token cũ** với quota; refresh token hợp lệ theo flow.
-9. Với nhiều tab, xác minh giới hạn nguồn/global hoạt động nhất quán và trạng thái UI không vượt qua quyền server.
-10. Không chụp/lưu screenshot có password, session ID hoặc token nhạy cảm trong báo cáo.
+1. Open the login page and verify a valid CSRF token is present.
+2. Submit wrong test credentials within quota; observe **401 or 302** per contract.
+3. Deliberately exhaust test limiter quota and observe **429** and Retry-After without creating any authenticated session.
+4. Verify 429 includes valid CORS headers on the actual response when the SPA is cross-origin.
+5. Check for OPTIONS preflight before POST; OPTIONS must not consume password attempts.
+6. Verify session/CSRF cookies match Secure, HttpOnly, SameSite, Path, and Domain rules.
+7. After quota recovers and login succeeds, confirm principal via a protected endpoint like **GET /api/me**.
+8. If a post-login business POST hits 403, separate **stale CSRF token** from quota; refresh the token per flow.
+9. Across multiple tabs, verify source/global limits apply consistently and UI state never overrides server permissions.
+10. Never capture or store screenshots containing passwords, session IDs, or sensitive tokens in reports.
 
-### 13.5. curl preflight là công cụ xem HTTP, không thay browser
+### 13.5. curl Preflight Checks Inspect HTTP, Not Browser Behavior
 
-Ví dụ kiểm tra OPTIONS trên môi trường test:
+Testing OPTIONS in a test environment:
 
 ~~~bash
 curl -i -X OPTIONS "https://api.example.com/login" \
@@ -1467,7 +1467,7 @@ curl -i -X OPTIONS "https://api.example.com/login" \
   -H "Access-Control-Request-Headers: content-type,x-csrf-token"
 ~~~
 
-Dùng thêm origin không được phép:
+Also test an unapproved origin:
 
 ~~~bash
 curl -i -X OPTIONS "https://api.example.com/login" \
@@ -1476,51 +1476,51 @@ curl -i -X OPTIONS "https://api.example.com/login" \
   -H "Access-Control-Request-Headers: content-type,x-csrf-token"
 ~~~
 
-**curl không áp dụng SOP, SameSite, CORS hay CSP như browser.** Header Origin có thể được HTTP client tự đặt. Đừng suy từ curl có thể gửi POST thành công rằng JavaScript ở mọi origin đọc được response hoặc rằng CSRF đã bị vô hiệu hóa.
+Unapproved origins must not receive credentialed CORS access. **curl does not enforce SOP, SameSite, CORS, or CSP like a browser.** HTTP clients can spoof Origin freely. Never infer from a successful curl POST that arbitrary-origin JS can read responses or that CSRF is disabled.
 
-Muốn test password login trên backend có CSRF, phải dùng **token/cookie jar hợp lệ từ GET /csrf**, không chỉ POST credential và thấy 403. Mọi thử nghiệm tải/quota chỉ nên thực hiện trong môi trường được phép, với mức lưu lượng nhỏ và stop condition rõ ràng.
+To test password login against a CSRF-protected backend, maintain a **valid token and cookie jar from GET /csrf** rather than sending tokenless POSTs and reading 403s. Run quota/load tests strictly in authorized environments with low traffic and explicit stop conditions.
 
-## 14. Vận hành limiter: đo đúng, thay đổi an toàn và phản ứng khi bị tấn công
+## 14. Operating a Limiter: Accurate Measurement, Safe Rollouts, and Incident Response
 
-Rate limiting không phải một lần viết code là xong. Chính sách phải sống cùng lưu lượng thật, cơ chế triển khai, tài nguyên auth và trải nghiệm người dùng.
+Rate limiting is not "write once and forget." Policies must adapt to real traffic, deployment topology, auth resources, and user experience.
 
-### 14.1. Đặt ngân sách theo dữ liệu
+### 14.1. Set Budgets from Real Data
 
-Không sao chép một ngưỡng bất kỳ như “5 request/phút” thành tiêu chuẩn chung. Hãy thu thập trong môi trường được phép:
+Never copy an arbitrary limit like "5 requests/minute" as a universal rule. Measure in an authorized environment:
 
-- Phân phối số POST /login theo IP nguồn đã chuẩn hóa, giờ, phiên, khu vực/ngữ cảnh.
-- Lưu lượng trong giờ cao điểm và dịp ra mắt/sự kiện.
-- Số users chung IP ở văn phòng, trường học, ISP hoặc CGNAT.
-- Latency của password encoder, IdP/LDAP, DB/session/Redis theo p50/p95/p99.
-- Tổng concurrency có thể chịu được trước khi service chậm.
-- Tỷ lệ **login thất bại bình thường** do người dùng gõ sai.
-- Tần suất password reset/MFA challenge, tác động của CAPTCHA và khả năng phục hồi.
-- Tỷ lệ rejected traffic thực sự bất thường so với **false positives**.
+- Distribution of POST /login counts per normalized source IP, hour, session, and region/context.
+- Peak traffic during busy hours, launches, and events.
+- User density behind shared IPs at offices, schools, ISPs, or CGNATs.
+- Password encoder, IdP/LDAP, DB/session, and Redis latencies at p50/p95/p99.
+- Maximum concurrency sustainable before auth slows down.
+- Normal **human typo login-failure** rates.
+- Password reset/MFA challenge frequency, CAPTCHA impact, and recovery rates.
+- Truly abusive rejected traffic versus **false positives**.
 
-Sau đó chọn ngân sách theo **bottleneck và acceptance criteria**. Một tầng global có thể dùng ngưỡng khác tầng source hoặc identifier; ngưỡng giới hạn API login cũng có thể khác password reset/OTP.
+Then tune budgets to **bottlenecks and acceptance criteria**. Global, source, and identifier layers use different limits, and API login limits differ from password reset/OTP limits.
 
-### 14.2. Metrics hữu ích nhưng không làm lộ dữ liệu
+### 14.2. Useful Metrics Without Leaking Data
 
-Gợi ý nhóm metrics:
+Suggested metrics:
 
-| Metric | Mục đích | Tránh |
+| Metric | Purpose | Avoid |
 | --- | --- | --- |
-| **login_admission_allowed_total** | Số request qua admission control. | Gắn raw username làm label. |
-| **login_admission_rejected_total** | Theo dõi 429 và policy quá chặt. | Gắn IP hoặc email không giới hạn cardinality. |
-| **limiter_store_errors_total** | Phân biệt kho quota lỗi với quota exceeded. | Gộp thành số “bad credentials”. |
-| **limiter_decision_latency** | Phát hiện Redis/quota service chậm. | Bỏ qua tail latency p99. |
-| **authentication_failed_total** | Theo dõi credential verification failures. | Lưu password hoặc principal PII trong label. |
-| **authentication_success_total** | So sánh traffic và success rate. | Dùng nó làm chứng minh rate limiter an toàn. |
-| **login_csrf_rejections_total** | Phân biệt bot spam POST thiếu token. | Gộp vào account lock counter. |
-| **login_cors_preflight_rejections_total** | Phân biệt browser config lỗi. | Gộp vào password spraying detection. |
-| **active_auth_verifications** | Theo dõi concurrency chi phí hash/IdP. | Chỉ nhìn RPS mà bỏ CPU/IO. |
-| **login_rate_limit_override_total** | Audit policy exceptions. | Bypass bằng query/header do client tự đặt. |
+| **login_admission_allowed_total** | Requests passing admission control. | Using raw username as a label. |
+| **login_admission_rejected_total** | Tracks 429s and overly tight rules. | Unbounded-cardinality IP or email labels. |
+| **limiter_store_errors_total** | Separates store failures from quota exceeded. | Merging into "bad credentials." |
+| **limiter_decision_latency** | Detects slow Redis/quota services. | Ignoring p99 tail latency. |
+| **authentication_failed_total** | Tracks credential verification failures. | Putting passwords or principal PII in labels. |
+| **authentication_success_total** | Compares traffic and success rates. | Treating it as proof the rate limiter is safe. |
+| **login_csrf_rejections_total** | Isolates bots spamming tokenless POSTs. | Feeding into account lockout counters. |
+| **login_cors_preflight_rejections_total** | Isolates browser misconfigurations. | Mixing into password-spraying detection. |
+| **active_auth_verifications** | Tracks parallel hash/IdP concurrency. | Watching only RPS while ignoring CPU/IO. |
+| **login_rate_limit_override_total** | Audits policy exceptions. | Client-controlled query/header bypasses. |
 
-Có thể dùng **low-cardinality labels** như policy, endpoint, outcome, instance/region đã được duyệt. Nếu cần điều tra nguồn cụ thể, dùng audit store có RBAC/retention thay vì tạo hàng triệu metric time series với IP/email.
+Use **low-cardinality labels** such as policy, endpoint, outcome, and approved instance/region. For source-specific investigations, use an RBAC- and retention-governed audit store instead of creating millions of IP/email metric time series.
 
-### 14.3. Audit success/failure không lưu credential
+### 14.3. Auditing Success/Failure Without Storing Credentials
 
-Một sự kiện audit mẫu:
+Sample audit event:
 
 ~~~json
 {
@@ -1533,439 +1533,439 @@ Một sự kiện audit mẫu:
 }
 ~~~
 
-Đây chỉ là ví dụ dữ liệu giả. Không ghi:
+This uses dummy data. Never record:
 
-- Raw password, OTP, recovery code.
-- Authorization/Cookie/Set-Cookie headers đầy đủ.
-- Session ID, CSRF token hoặc refresh token.
-- Toàn bộ form request body.
-- Raw email/username/IP nếu không có mục đích/kiểm soát riêng tư cụ thể.
-- Redis secrets, HMAC keys, password hashes.
+- Raw passwords, OTPs, or recovery codes.
+- Full Authorization/Cookie/Set-Cookie headers.
+- Session IDs, CSRF tokens, or refresh tokens.
+- Full form request bodies.
+- Raw emails/usernames/IPs without specific privacy justification and controls.
+- Redis secrets, HMAC keys, or password hashes.
 
-Một **requestId** giúp liên kết logs của gateway–Spring–Redis nhưng không nên encode IP, username hoặc thông tin account existence.
+A **requestId** links gateway–Spring–Redis logs without encoding IPs, usernames, or account existence.
 
-### 14.4. Giảm false positives và lockout DoS
+### 14.4. Reducing False Positives and Lockout DoS
 
-Khi có nhiều người dùng chung IP, một source budget quá chặt có thể gây gián đoạn tập thể. Khi attacker chọn username của nạn nhân, account-based threshold quá thấp có thể biến thành **cơ chế khóa user hợp lệ**.
+When many users share an IP, tight source budgets cause collateral outages. When attackers target a victim's username, low account thresholds become a **tool to lock out real users**.
 
-Các hướng cân bằng:
+Balancing techniques:
 
-1. Dùng **nhiều tín hiệu** thay vì chỉ IP hoặc username.
-2. Cho phép burst nhỏ hợp lệ, kiểm soát trung bình theo thời gian.
-3. Dùng challenge/step-up có xác minh khi rủi ro cao, nhưng đừng tiết lộ trạng thái account trước auth.
-4. Có đường recovery/helpdesk được bảo vệ khỏi spam.
-5. Theo dõi tỷ lệ successful login bị chặn và báo cáo từ người dùng thật.
-6. Không cập nhật account failed-attempt counter chỉ vì một request bị CsrfFilter từ chối.
-7. Với account-based lockout, phân biệt **temporary throttle** và **administrative lock** có quy trình xác minh.
-8. Tránh một request thành công bằng tài khoản attacker khiến mọi source/global quota được xóa.
-9. Tránh tạo bypass theo tên user “admin” hoặc header “internal” không được xác thực.
-10. Có cơ chế rollback policy khi false positives tăng đột biến.
+1. Combine **multiple signals** instead of relying solely on IP or username.
+2. Permit small legitimate bursts while controlling average rates over time.
+3. Use verified challenges/step-up under high risk without leaking pre-auth account status.
+4. Provide spam-protected recovery/helpdesk channels.
+5. Track blocked legitimate logins and user support reports.
+6. Never increment account failed-attempt counters when CsrfFilter rejected the request.
+7. For account-based lockouts, distinguish **temporary throttles** from **administrative locks** with verification workflows.
+8. Prevent one successful login on an attacker's account from wiping all source/global quotas.
+9. Never create unauthenticated bypasses for username "admin" or "internal" headers.
+10. Keep a fast policy rollback switch if false positives spike.
 
-### 14.5. Canary rollout và thay đổi policy
+### 14.5. Canary Rollouts and Policy Changes
 
-Một lộ trình triển khai:
+Rollout roadmap:
 
 ~~~text
-Giai đoạn 1: Shadow mode
-  → Tính quota, đo quyết định giả định, chưa chặn
-  → Phát hiện false positives, cardinality, tải Redis
+Phase 1: Shadow mode
+  → Evaluate quotas and record hypothetical decisions without blocking
+  → Spot false positives, key cardinality, and Redis load
 
-Giai đoạn 2: Giới hạn nguồn rõ ràng
-  → Bật quota ở edge hoặc Spring với ngưỡng bảo thủ
-  → Theo dõi 429, success rate và incident
+Phase 2: Clear source limits
+  → Enable conservative edge or Spring quotas
+  → Monitor 429s, login success rate, and incidents
 
-Giai đoạn 3: Lớp identifier/risk
-  → Thêm chính sách phân tán có audit
-  → Thử account enumeration và lockout abuse
+Phase 3: Identifier/risk layer
+  → Enable audited distributed policies
+  → Test account enumeration and lockout abuse
 
-Giai đoạn 4: Tối ưu đa vùng, autoscale, IdP outage
-  → Kiểm tra consistency, degraded mode và runbook
+Phase 4: Multi-region, autoscale, IdP outage tuning
+  → Verify consistency, degraded modes, and runbooks
 ~~~
 
-**Shadow mode** không có nghĩa phải lưu mọi identifier dưới dạng plaintext. Thử nghiệm vẫn cần privacy controls và key cardinality/TTL. Chính sách có thể được version hóa để rollout/rollback; đừng thay thuật toán/quota mà không biết phải xử lý các keys cũ ra sao.
+**Shadow mode** still requires privacy controls, bounded cardinality, and TTLs rather than logging plaintext identifiers. Version policies cleanly for rollouts/rollbacks, knowing how old keys behave when changing algorithms or limits.
 
-### 14.6. Một runbook cho Redis limiter gặp sự cố
+### 14.6. Runbook for a Limiter Redis Outage
 
-Ví dụ team nhận cảnh báo **limiter store unavailable**:
+When receiving a **limiter store unavailable** alert:
 
-1. Xác minh lỗi nằm ở Redis/quota service hay network, DNS, TLS, pool.
-2. Kiểm tra metrics latency/timeouts, error counts và request queue.
-3. Xác định policy đã chọn là fail-open, fail-closed hay degraded.
-4. Nếu degraded, kiểm tra local limits có bounded memory và timeout không.
-5. Đảm bảo fallback không tắt authentication, CSRF, authorization hay session protection.
-6. Giới hạn mức thử nghiệm/lưu lượng theo hướng dẫn vận hành; không vô tình tạo một load test production.
-7. Kiểm tra người dùng thật có bị 429/503 trên diện rộng không, có đường trợ giúp không.
-8. Theo dõi credential stuffing signals từ WAF/edge nếu limiter app không khả dụng.
-9. Khi store phục hồi, kiểm tra TTL/key initialization không gây một **thời gian khóa bất thường**.
-10. Rà soát logs để tránh lộ credentials trong lúc debug.
+1. Determine whether the fault lies in Redis/quota service or network, DNS, TLS, or connection pooling.
+2. Check latency/timeout metrics, error counts, and request queues.
+3. Confirm whether the active policy is fail-open, fail-closed, or degraded.
+4. If degraded, check that local limits have bounded memory and timeouts.
+5. Verify fallback never disables authentication, CSRF, authorization, or session protection.
+6. Keep diagnostic probes bounded per runbook; never trigger an accidental production load test.
+7. Check whether real users face widespread 429/503s and ensure support channels are ready.
+8. Watch WAF/edge credential-stuffing signals while app limiters are degraded.
+9. When the store recovers, check TTL/key initialization does not trigger an **abnormally long lockout**.
+10. Audit logs afterward to ensure no credentials leaked during debugging.
 
-### 14.7. Kiểm soát tương tác với password hashing
+### 14.7. Managing Interaction with Password Hashing
 
-Một hệ thống muốn chống brute-force có thể tăng cost factor PasswordEncoder. Điều này làm đoán offline khó hơn, nhưng **tăng chi phí mỗi lần login thật** và làm login abuse dễ gây nghẽn CPU hơn.
+Raising the PasswordEncoder cost factor strengthens offline hash resistance, yet **raises cost per real login** and makes login floods exhaust CPU faster.
 
-Cần có ngân sách cho:
+Budget explicitly for:
 
-- Số xác minh đồng thời tối đa.
-- Thời gian hash và memory mỗi verification.
-- Kết nối database và IdP.
-- Batching/queue, nhưng không giữ hàng đợi vô hạn.
-- Autoscaling và limit khi pod mới chưa sẵn sàng.
-- Phát hiện dấu hiệu quá tải để trả lỗi dịch vụ đúng, không báo user “sai mật khẩu” khi chưa xác minh.
+- Maximum concurrent verifications.
+- Hash duration and memory per verification.
+- Database and IdP connections.
+- Bounded batching/queuing without unbounded queues.
+- Autoscaling and readiness limits on fresh pods.
+- Overload detection returning clean service errors rather than telling unverified callers "wrong password."
 
-**Đừng giảm cost password hashing dưới mức an toàn chỉ để chịu nổi tấn công**. Hãy bổ sung admission/concurrency controls, capacity planning và risk response phù hợp.
+**Never weaken password-hashing cost below safe minimums just to survive floods**. Add admission/concurrency controls, capacity planning, and risk responses instead.
 
-## 15. Bảng chẩn đoán: nguyên nhân thực sự ở tầng nào?
+## 15. Troubleshooting Table: Which Layer Actually Caused the Issue?
 
-| Triệu chứng | Khả năng cần kiểm tra | Hành động phù hợp |
+| Symptom | Possibilities to inspect | Appropriate action |
 | --- | --- | --- |
-| **Spring form login hoạt động nhưng brute-force tiếp tục không giới hạn.** | Chưa có rate limit/anti-abuse layer. | Thêm edge/app limiter, shared store và audit; Spring Security không mặc nhiên giới hạn attempts. |
-| **GET /login trả 429 sau vài lần mở trang.** | Filter match mọi method hoặc edge quota quá rộng. | Chỉ tính đúng loại request, tách page/token budgets. |
-| **OPTIONS /login trả 429 hoặc 401.** | Preflight bị limit/auth như login attempt. | CORS xử lý OPTIONS; quota riêng khi có preflight abuse. |
-| **POST /login thiếu token trả 403 thay vì 429.** | CsrfFilter chạy trước limiter app. | Đây có thể là thứ tự đúng; test admission trên request có token hợp lệ. |
-| **POST có CSRF hợp lệ nhưng luôn 429.** | Key quá rộng, quota quá thấp, TTL không xóa, fake limiter còn trong prod. | Kiểm tra key/TTL/policy version/bean wiring. |
-| **POST sai mật khẩu vẫn trả 200 HTML.** | Redirect đến login page rồi fetch coi response cuối 200 là success. | Thống nhất JSON/status API hoặc xử lý redirects đúng. |
-| **POST 429 nhưng browser báo CORS error.** | Gateway trả 429 thiếu CORS actual response. | Đặt allowlist CORS nhất quán tại edge/app cho allowed origin. |
-| **Mọi user chung một công ty bị chặn.** | Nhiều người dùng chia sẻ public IP. | Điều chỉnh source budget, multi-signal policy, hỗ trợ false positives. |
-| **Botnet vẫn thử nhiều user dù quota theo IP.** | Phân tán IP, mỗi IP dưới ngưỡng. | Thêm identifier/risk/global constraints và hành vi password spraying. |
-| **Account bị khóa chỉ với vài POST sai CSRF.** | Đếm request bị CSRF reject là password failures. | Tách các lớp counters, không khóa user vì request chưa vào provider. |
-| **429 chỉ có với username tồn tại.** | Kiểm tra account existence trước limiter hoặc account lockout oracle. | Áp policy cho identifiers bất kể tồn tại, rà timing/status/headers. |
-| **Một request login được tính hai lần.** | Filter vừa là @Component global vừa addFilterBefore; hoặc gateway app cùng dùng một key. | Kiểm tra filter registration/order và scope mỗi layer. |
-| **Quota nhân theo số pod.** | In-memory limiter ở từng instance. | Shared/atomic distributed store hoặc xác định global quota tại edge. |
-| **Counters không bao giờ hết hạn.** | TTL không được set atomic hoặc wrong prefix/rotation. | Test script atomic+TTL, cleanup monitoring và memory bounds. |
-| **Redis lỗi, user nhận 429 như thể đã thử quá nhiều.** | Limiter errors bị map sai thành DENY. | Tách store errors, chọn fail-open/closed/degraded và trả lỗi phù hợp. |
-| **Reactive login latency tăng mạnh khi Redis chậm.** | Blocking Redis call trên Netty event loop. | Reactive driver, timeout, nonblocking pipeline, bounded queue. |
-| **Limiter không chặn custom JSON login.** | Filter chỉ match POST /login formLogin; JSON endpoint ở path khác. | Xác định endpoint/method authentication thật và security order. |
-| **Encoded path lách quota.** | Gateway/app/limiter khác nhau về URL normalization. | HTTP firewall và canonicalization nhất quán, test bypass paths. |
-| **X-Forwarded-For thay đổi làm reset quota.** | Tin forwarded header do client tự khai. | Trusted proxy chain, edge overwrite và IP normalization. |
-| **Metrics bùng cardinality khi bị attack.** | Username/IP làm metric label hoặc lưu keys không TTL. | Giảm labels, HMAC/TTL, global budget và memory protection. |
-| **Login thành công, POST nghiệp vụ 403.** | CSRF token trước login bị xóa; không liên quan login quota. | Refresh CSRF token theo authenticated session. |
-| **Login thành công nhưng user bị từ chối API.** | Authorization/session principal, không phải limiter. | Kiểm tra SecurityContext và quyền tài nguyên. |
-| **IdP/OIDC trả lỗi liên tục.** | Upstream outage hoặc state/PKCE correlation, không phải mọi lỗi là password attempts. | Phân tích giao thức, limit auth initiation/callback riêng. |
-| **CSP chặn fetch /login.** | HTML frontend connect-src/form-action không cho API origin. | Kiểm tra policy của HTML document, không nới wildcard thiếu kiểm soát. |
-| **WAF chặn toàn bộ request trong giờ cao điểm.** | Quota global quá thấp hoặc false positive edge rule. | Canary/rollback policy, phân tích tải thật, hỗ trợ người dùng. |
+| **Spring form login works, yet brute force continues unchecked.** | Missing rate-limit/anti-abuse layer. | Add edge/app limiters, shared store, and audit; Spring Security does not limit attempts by default. |
+| **GET /login returns 429 after opening the page a few times.** | Filter matches all methods or edge quota is too broad. | Count only targeted request types; separate page and token budgets. |
+| **OPTIONS /login returns 429 or 401.** | Preflight caught by limiter/auth as a login attempt. | Let CORS handle OPTIONS; use a dedicated flood budget if OPTIONS is abused. |
+| **Tokenless POST /login returns 403 instead of 429.** | CsrfFilter runs before the app limiter. | Often the right order; test admission with valid CSRF tokens. |
+| **Valid-CSRF POST always returns 429.** | Overbroad key, tiny quota, stuck TTL, or test bean left in prod. | Check key, TTL, policy version, and bean wiring. |
+| **Wrong-password POST still returns 200 HTML.** | Redirected to login page and fetch treated final 200 as success. | Align JSON/status API contract or handle redirects explicitly. |
+| **POST 429, yet browser reports CORS error.** | Gateway returned 429 without CORS actual-response headers. | Apply consistent CORS allowlist for approved origins at edge and app. |
+| **Everyone at one company is blocked.** | Multiple users share a public IP. | Tune source budgets, multi-signal rules, and false-positive recovery. |
+| **Botnet still probes users despite IP quota.** | Traffic spread across many IPs below threshold. | Add identifier/risk/global budgets and password-spraying detection. |
+| **Account locked after a few bad-CSRF POSTs.** | CSRF-rejected requests counted as password failures. | Separate counter layers; never lock users for requests rejected pre-provider. |
+| **429 only happens for existing usernames.** | Account existence checked before limiter or lockout oracle. | Apply policies symmetrically across identifiers; audit timing/status/headers. |
+| **One login request counts twice.** | Filter is both a @Component global filter and addFilterBefore, or gateway and app share a key. | Check filter registration/order and per-layer scopes. |
+| **Quota multiplies by pod count.** | In-memory limiter inside each instance. | Use shared/atomic distributed store or centralized edge quota. |
+| **Counters never expire.** | TTL not set atomically or wrong prefix/rotation. | Test atomic+TTL script, cleanup monitoring, and memory bounds. |
+| **Redis fails, users see 429 "too many attempts."** | Limiter errors wrongly mapped to DENY. | Separate store errors; enforce fail-open/closed/degraded with proper error responses. |
+| **Reactive login latency spikes when Redis slows.** | Blocking Redis call on Netty event loop. | Use reactive driver, timeouts, nonblocking pipeline, and bounded queues. |
+| **Limiter misses custom JSON login.** | Filter only matches formLogin POST /login; JSON endpoint uses another path. | Cover all auth endpoints/methods with right matchers and security order. |
+| **Encoded paths bypass quota.** | Gateway/app/limiter normalize URLs differently. | Align HTTP firewall and canonicalization; test bypass variants. |
+| **Changing X-Forwarded-For resets quota.** | Trusting client-supplied forwarded headers. | Enforce trusted proxy chain, edge overwrite, and IP normalization. |
+| **Metrics cardinality explodes under attack.** | Username/IP used as metric labels or keys lack TTL. | Use low-cardinality labels, HMAC/TTLs, global budgets, and memory caps. |
+| **Login succeeds, business POST returns 403.** | Pre-login CSRF token was cleared; unrelated to login quota. | Refresh CSRF token for authenticated session. |
+| **Login succeeds, yet user gets denied on APIs.** | Authorization/session principal issue, not limiter. | Inspect SecurityContext and resource permissions. |
+| **IdP/OIDC repeatedly errors.** | Upstream outage or state/PKCE mismatch, not password tries. | Debug protocol flow; throttle auth initiation/callbacks separately. |
+| **CSP blocks fetch /login.** | Frontend HTML connect-src/form-action omits API origin. | Update HTML document CSP without opening unconditional wildcards. |
+| **WAF blocks everyone at peak hours.** | Global quota too low or false-positive edge rule. | Canary/rollback policy, analyze real load, support users. |
 
-### 15.1. Trình tự điều tra gọn
+### 15.1. Concise Investigation Sequence
 
-1. Xác định **request nào bị từ chối, tại tầng nào**: CDN/WAF, gateway, custom filter, CsrfFilter, AuthenticationProvider hay AuthorizationFilter.
-2. Xem **method/path/status**, không tự coi mọi 403/429 là sai credential.
-3. Kiểm tra **CORS preflight** và actual response nếu browser SPA báo lỗi.
-4. Kiểm tra cookie/session và CSRF token có đúng trước POST login.
-5. Với 429, xem **key scope, quota, TTL, source resolution, policy version**.
-6. Với 401/302, xem **AuthenticationFailureHandler/provider**, không suy account existence từ message.
-7. Kiểm tra **shared store** trên nhiều instance, timeout, failover và concurrency.
-8. Tìm dấu hiệu **account enumeration, lockout DoS, NAT false positive và botnet bypass**.
-9. Kiểm tra metrics/logs không chứa username/password hoặc raw IP ở nơi không được phép.
-10. Sửa đúng tầng; không tắt CSRF/CORS/HTTP firewall hoặc giảm password hashing để che vấn đề quota.
+1. Identify **which request failed and at which layer**: CDN/WAF, gateway, custom filter, CsrfFilter, AuthenticationProvider, or AuthorizationFilter.
+2. Inspect **method/path/status** without assuming every 403/429 is bad credentials.
+3. Check **CORS preflight** and actual responses if an SPA reports browser errors.
+4. Verify cookies/session and CSRF tokens before POST login.
+5. On 429, check **key scope, quota, TTL, source resolution, and policy version**.
+6. On 401/302, inspect **AuthenticationFailureHandler/provider** without inferring existence from messages.
+7. Inspect **shared store** behavior across instances, timeouts, failovers, and concurrency.
+8. Check for **account enumeration, lockout DoS, NAT false positives, and botnet bypasses**.
+9. Confirm metrics/logs omit usernames, passwords, and unauthorized raw IPs.
+10. Fix the exact layer; never disable CSRF/CORS/HTTP firewalls or weaken password hashing to hide quota issues.
 
-### 15.2. Ranh giới chính sách edge và Spring phải thống nhất
+### 15.2. Edge and Spring Policy Boundaries Must Align
 
-Một tình huống phức tạp:
+A multi-layer interaction:
 
 ~~~text
 WAF:
-  POST /login vượt source quota → 429
+  POST /login exceeds source quota → 429
 
 Spring:
-  POST /login với CSRF sai → 403
-  POST /login với quota ứng dụng hết → 429
-  POST /login credential sai → 401 hoặc 302
-  POST /login thành công → session/redirect theo hợp đồng
+  POST /login with bad CSRF → 403
+  POST /login exhausting app quota → 429
+  POST /login bad credentials → 401 or 302
+  POST /login succeeds → session/redirect per contract
 ~~~
 
-Có thể có nhiều điểm trả 429, nhưng cần biết **tầng nào** đã trả và **đã tiêu quota nào** để user không bị phạt hai lần ngoài ý muốn. Một response header nội bộ/correlation ID có thể giúp logs phân biệt tầng, nhưng **không trả thông tin account status/policy bí mật** ra public response.
+Multiple layers can emit 429, so track **which layer** rejected and **which quota** was spent to avoid unintentionally penalizing users twice. An internal response header or correlation ID can distinguish layers in logs, while **never exposing secret account statuses or policies** in public responses.
 
-Nếu Spring còn nằm sau reverse proxy, đảm bảo **429 ở gateway không bị cache sai**, HTTPS/redirect được cấu hình đúng và các forwarded headers không thể bị người ngoài điều khiển để né quota.
+Behind a reverse proxy, ensure **gateway 429s are not mis-cached**, HTTPS/redirects are configured accurately, and forwarded headers cannot be spoofed to bypass quotas.
 
-### 15.3. Phân biệt quota enforcement với quyền đăng nhập
+### 15.3. Distinguishing Quota Enforcement from Login Authorization
 
-Ngay cả khi limiter ALLOW, request vẫn cần:
+Even when a limiter returns ALLOW, requests still need:
 
-- CSRF token hợp lệ nếu dựa vào cookie/session và unsafe method.
-- Credential đúng và account policy cho phép.
-- MFA/step-up theo risk policy.
-- Session fixation protection và quản lý SecurityContext.
-- Authorization riêng cho các API nhạy cảm.
-- Logout/session revocation đúng vòng đời.
+- Valid CSRF tokens when cookie/session-based and using unsafe methods.
+- Valid credentials and compliant account status.
+- MFA/step-up per risk policy.
+- Session fixation protection and SecurityContext management.
+- Resource authorization on sensitive APIs.
+- Proper logout/session revocation across the lifecycle.
 
-**ALLOW trong limiter không bao giờ là “user đã được xác thực”**; **DENY không tự chứng minh mật khẩu sai hoặc user có tài khoản**. Đây là ranh giới cốt lõi để xây dựng hệ thống tránh nhầm bảo mật với kiểm soát lưu lượng.
+**Limiter ALLOW never means "user is authenticated"**; **DENY never proves a password was wrong or an account exists**. Keeping this boundary clear prevents confusing traffic control with security authentication.
 
-## 16. Bài tập tình huống: xác định đúng ranh giới trách nhiệm
+## 16. Case Studies: Defining Responsibility Boundaries Correctly
 
-### Tình huống A — Đã dùng Spring Security thì tự chống brute-force?
+### Scenario A — Does Using Spring Security Automatically Stop Brute Force?
 
-Một ứng dụng bật formLogin, CSRF, HttpSession, HSTS và CSP. Không có limiter. Developer cho rằng Spring Security mặc định chặn login sau năm lần thử sai. Nhận định có đúng không?
+An app enables formLogin, CSRF, HttpSession, HSTS, and CSP without a limiter. A developer claims Spring Security blocks logins by default after five wrong attempts. Correct?
 
-**Đáp án:** Không. Spring Security cung cấp authentication/authorization và các lớp bảo vệ HTTP/trình duyệt, **không mặc định có một chính sách rate limiting tổng quát theo IP/username cho mọi formLogin**. Cần tích hợp limiter/risk controls riêng và kiểm thử thực tế.
+**Answer:** No. Spring Security handles authentication/authorization and HTTP/browser defenses, **not a built-in general rate-limiting policy per IP/username across formLogin**. Integrate dedicated limiters/risk controls and test them.
 
-### Tình huống B — CSRF token hợp lệ nghĩa là người thật?
+### Scenario B — Does a Valid CSRF Token Prove a Human User?
 
-Một bot tạo anonymous session, gọi GET /csrf rồi gửi POST /login với token hợp lệ hàng trăm lần. CSRF có nghĩa bot không thể làm vậy không?
+A bot creates an anonymous session, calls GET /csrf, and sends hundreds of POST /login calls with valid tokens. Does CSRF prevent this?
 
-**Đáp án:** Không. CSRF chứng minh request có token hợp lệ theo cơ chế server, **không chứng minh người dùng là con người** hoặc hạn chế tần suất. Cần admission quota, risk detection và bảo vệ endpoint token issuance.
+**Answer:** No. CSRF confirms the request carries a server-issued token, **not that the caller is human** or rate-bounded. Add admission quotas, risk detection, and token-issuance protections.
 
-### Tình huống C — CORS đã chỉ cho frontend chính thức
+### Scenario C — CORS Allows Only the Official Frontend
 
-API /login chỉ trả Access-Control-Allow-Origin cho app.example.com. Một HTTP client bên ngoài vẫn gửi POST thử credential. Có phải CORS đã thất bại?
+The /login API returns Access-Control-Allow-Origin solely for app.example.com. An external HTTP client still sends credential-testing POSTs. Did CORS fail?
 
-**Đáp án:** Không. CORS quản lý browser cross-origin access, không chặn HTTP client ngoài browser. Dùng authentication và rate limits ở edge/app; không biến Origin header thành chứng cứ xác thực.
+**Answer:** No. CORS governs browser cross-origin access, not non-browser HTTP clients. Enforce authentication and edge/app rate limits; never treat Origin headers as auth proof.
 
-### Tình huống D — Dùng StrictHttpFirewall như rate limiter
+### Scenario D — Using StrictHttpFirewall as a Rate Limiter
 
-Nhóm cấu hình StrictHttpFirewall để chặn URL xấu nhưng không đếm attempts. Có thể coi đây là bảo vệ password spraying không?
+A team configures StrictHttpFirewall to reject malformed URLs without counting attempts. Does this defend against password spraying?
 
-**Đáp án:** Không. Firewall kiểm tra cấu trúc/phạm vi request, **không thay quota theo thời gian**. Một POST /login hợp lệ vẫn có thể được gửi hàng loạt.
+**Answer:** No. Firewalls check request structure/scope, **not attempt rates over time**. Valid POST /login calls can still be sent in bulk.
 
-### Tình huống E — Một IP, nhiều user thật
+### Scenario E — One IP, Many Real Users
 
-Trường học có hàng trăm học sinh dùng cùng IP public. Quota 5 POST /login/phút/IP làm cả lớp bị 429. Nguyên nhân và cách xử lý?
+A school has hundreds of students sharing one public IP. A 5 POST /login/min/IP cap returns 429 for the whole class. Cause and fix?
 
-**Đáp án:** NAT/CGNAT khiến một source IP đại diện cho nhiều user. Cần điều chỉnh ngưỡng theo dữ liệu, kết hợp nhiều tín hiệu và cơ chế hỗ trợ/challenge; không chỉ tăng vô hạn hoặc tắt bảo vệ.
+**Answer:** NAT/CGNAT collapses many users onto one source IP. Tune thresholds with real data, combine multiple signals, and provide challenge/recovery paths rather than disabling protection or raising caps endlessly.
 
-### Tình huống F — Một user, nhiều IP
+### Scenario F — One User, Many IPs
 
-Một account bị thử password từ nhiều mạng khác nhau, mỗi IP chỉ một lần nên IP limiter không chặn. Cần thêm gì?
+An account receives password guesses from many networks, once per IP, evading IP caps. What is missing?
 
-**Đáp án:** Identifier/risk signals và phát hiện phân tán, cùng chính sách chống lockout DoS. Không dùng account-based quota duy nhất để tránh attacker gây khóa user thật.
+**Answer:** Identifier/risk signals and distributed pattern detection, paired with anti-lockout-DoS safeguards. Never rely solely on account-based lockouts that attackers can weaponize against real users.
 
-### Tình huống G — Password spraying qua hàng nghìn username
+### Scenario G — Password Spraying Across Thousands of Usernames
 
-Kẻ tấn công chỉ thử một mật khẩu với mỗi identifier nên không ai vượt ngưỡng 5 lỗi/user. Hệ thống có cần thiết kế khác không?
+An attacker tries just one password per identifier, keeping every user below the 5-failures/user limit. Does the design need to change?
 
-**Đáp án:** Có. Cần phát hiện pattern **nhiều identifiers từ cùng nguồn/campaign**, kết hợp source/global budgets và risk detection; đếm lỗi theo user đơn lẻ không đủ.
+**Answer:** Yes. Detect **many identifiers from one source/campaign**, combining source/global budgets and risk analysis; per-user counters alone are insufficient.
 
-### Tình huống H — Account lockout thành công cụ tấn công
+### Scenario H — Account Lockout Weaponized for Attacks
 
-Bất kỳ ai nhập năm lần sai cho email của người khác đều làm tài khoản đó bị khóa 24 giờ. Rủi ro gì?
+Anyone entering five wrong tries for someone else's email locks that account for 24 hours. What is the risk?
 
-**Đáp án:** **Account lockout DoS**. Cân nhắc temporary throttle/step-up/nguồn rủi ro, cơ chế phục hồi và không công khai trạng thái locked trước ownership verification.
+**Answer:** **Account lockout DoS**. Prefer temporary source/risk throttles, step-up challenges, recovery flows, and hiding locked status prior to ownership verification.
 
-### Tình huống I — 429 chỉ cho account có thật
+### Scenario I — 429 Only for Existing Accounts
 
-Backend chỉ tạo counter nếu lookup user thành công. Username tồn tại vượt quota trả 429, username không tồn tại luôn 401. Điều gì xảy ra?
+The backend only creates counters after user lookup succeeds. Existing usernames hit 429 when over quota; missing usernames always get 401. What happens?
 
-**Đáp án:** 429 trở thành **account enumeration oracle**. Admission policy nên áp dụng không phụ thuộc user existence ở tầng công khai, hoặc có cách mapping rủi ro không tiết lộ existence.
+**Answer:** 429 becomes an **account enumeration oracle**. Apply admission quotas symmetrically regardless of existence at the public layer, or map risk without revealing existence.
 
-### Tình huống J — Đổi X-Forwarded-For để né quota
+### Scenario J — Changing X-Forwarded-For to Evade Quotas
 
-Ứng dụng lấy phần đầu X-Forwarded-For từ request bất kỳ để tạo IP key; client tự đổi header ở mỗi lần thử. Cần sửa gì?
+The app reads the first X-Forwarded-For entry from any request to build IP keys; clients rotate headers on every attempt. What needs fixing?
 
-**Đáp án:** Chỉ tin IP qua **trusted proxy chain** được edge làm sạch/ghi đè và backend không bị bypass. Không dùng IP do client tự khai làm key tin cậy.
+**Answer:** Trust IPs strictly through a **trusted proxy chain** stripped/overwritten by the edge with no direct backend bypass. Never build trusted keys from client-controlled headers.
 
-### Tình huống K — Bốn instances có bốn quota
+### Scenario K — Four Instances, Four Separate Quotas
 
-Mỗi instance dùng ConcurrentHashMap cho phép 10 request/phút. Qua load balancer, source gửi được nhiều hơn 10 request/phút. Lý do?
+Each instance uses ConcurrentHashMap allowing 10 requests/min. Behind a load balancer, a source achieves more than 10 requests/min. Why?
 
-**Đáp án:** Quota **per-instance**, không phải shared toàn cluster. Cần shared atomic store như Redis hoặc quota tập trung tại edge; sticky sessions không thay consistency guarantee.
+**Answer:** Quotas are **per-instance**, not cluster-shared. Use an atomic shared store like Redis or centralized edge quotas; sticky sessions do not guarantee cluster consistency.
 
-### Tình huống L — INCR rồi EXPIRE tách rời
+### Scenario L — Separate INCR and EXPIRE Calls
 
-Code tăng Redis counter, sau đó EXPIRE ở một lệnh riêng. Nếu tiến trình chết giữa hai lệnh, key có thể không hết hạn. Hướng xử lý?
+Code increments a Redis counter, then calls EXPIRE separately. Crashing between calls leaves a non-expiring key. How to fix?
 
-**Đáp án:** Dùng một cơ chế **atomic** (script/transaction phù hợp) đặt TTL khi khởi tạo counter, và kiểm thử TTL/memory. Không chỉ tin vì cả hai lệnh thường chạy nhanh.
+**Answer:** Use an **atomic** mechanism (Lua script or transaction) setting TTL upon counter initialization, and test TTL/memory bounds rather than assuming two fast commands always run together.
 
-### Tình huống M — Fixed window cho burst ở ranh giới
+### Scenario M — Fixed Window Allows Boundary Bursts
 
-Limiter cho 5 attempts/phút, attacker gửi 5 gần cuối phút và 5 ngay đầu phút sau. Có phải thuật toán sai?
+A limiter caps 5 attempts/min; an attacker sends 5 right before minute end and 5 right after minute start. Bug?
 
-**Đáp án:** Đây là **window boundary burst** của fixed window, không nhất thiết là lỗi code. Nếu threat model cần tránh burst này, cân nhắc sliding window hoặc token bucket với capacity/refill phù hợp.
+**Answer:** That is fixed-window **window boundary burst** behavior, not necessarily a code bug. If the threat model requires preventing boundary bursts, switch to sliding windows or tuned token buckets.
 
-### Tình huống N — Token bucket có 10 token
+### Scenario N — Token Bucket with 10-Token Capacity
 
-User gửi 8 requests liên tiếp và vẫn được phép dù refill rate chỉ 1 token mỗi 6 giây. Đó có phải bug?
+A user sends 8 rapid requests and all pass despite a 1 token per 6 seconds refill rate. Bug?
 
-**Đáp án:** Không nhất thiết. Token bucket cho phép **burst đến capacity** khi bucket đang đầy và kiểm soát tốc độ trung bình bằng refill. Cần hiểu capacity khác refill rate.
+**Answer:** Not necessarily. Token buckets permit **bursts up to capacity** when full while controlling average rate via refill. Understand capacity vs refill rate.
 
-### Tình huống O — Limiter đặt sau PasswordEncoder
+### Scenario O — Limiter Placed After PasswordEncoder
 
-Custom failure handler kiểm tra quota chỉ sau khi PasswordEncoder.matches hoàn tất. Nó đã ngăn CPU exhaustion chưa?
+A custom failure handler checks quotas only after PasswordEncoder.matches finishes. Has it prevented CPU exhaustion?
 
-**Đáp án:** Chưa đầy đủ. Nó có thể giảm attempts sau đó nhưng request hiện tại đã tiêu CPU. Cần **pre-auth admission** hoặc concurrency protection trước bước verify đắt, kết hợp post-auth observation.
+**Answer:** Not fully. It curbs future tries yet still spends CPU on the current request. Add **pre-auth admission** or concurrency limits before expensive verification, alongside post-auth observation.
 
-### Tình huống P — OPTIONS bị tính là login
+### Scenario P — OPTIONS Counted as Login Attempts
 
-SPA gửi custom header CSRF nên browser preflight OPTIONS, limiter tăng failed-login counter và cuối cùng khóa account. Có phù hợp không?
+An SPA sends a custom CSRF header triggering OPTIONS preflights; the limiter increments failed logins and locks accounts. Appropriate?
 
-**Đáp án:** Không. OPTIONS chỉ hỏi CORS policy, không chứa password. Bộ đếm POST login attempts phải bỏ qua OPTIONS; nếu cần bảo vệ OPTIONS flood, dùng quota mạng riêng.
+**Answer:** No. OPTIONS only checks CORS policy and carries no passwords. POST login attempt counters must ignore OPTIONS; shield OPTIONS floods with a separate network quota if needed.
 
-### Tình huống Q — POST thiếu CSRF không tới limiter app
+### Scenario Q — Tokenless POST /login Never Reaches App Limiter
 
-Filter đặt ngay trước UsernamePasswordAuthenticationFilter, CsrfFilter từ chối request thiếu token trước đó. Tester nói limiter không hoạt động. Nhận định chính xác không?
+The filter sits before UsernamePasswordAuthenticationFilter, so CsrfFilter rejects tokenless requests first. A tester says the limiter is broken. Accurate?
 
-**Đáp án:** Không. Đây có thể là **thứ tự bảo vệ đúng**. Test quota với POST có CSRF hợp lệ; edge/global quota có thể bảo vệ tổng request kể cả request sai CSRF.
+**Answer:** No. That is often the **right defense order**. Test quotas using CSRF-valid POSTs; edge/global quotas can also cap aggregate traffic including bad-CSRF floods.
 
-### Tình huống R — 429 từ WAF bị CORS chặn
+### Scenario R — WAF 429 Blocked by CORS
 
-Backend có CORS đúng, nhưng WAF trả 429 mà không có Access-Control-Allow-Origin cho frontend. SPA thấy Network/CORS error rồi liên tục retry. Cách giải quyết?
+The backend sets CORS properly, yet the WAF returns 429 without Access-Control-Allow-Origin for the frontend. The SPA sees Network/CORS errors and retries nonstop. Fix?
 
-**Đáp án:** Cấu hình **CORS cho actual error response tại edge** theo allowed origin/credentials, không mở wildcard. Frontend phải phân biệt 429 và lỗi mạng, tôn trọng Retry-After và không retry vô hạn.
+**Answer:** Configure **CORS for actual error responses at the edge** for allowed origins/credentials without wildcards. Frontends must distinguish 429 from network errors, honor Retry-After, and avoid infinite retries.
 
-### Tình huống S — Redis lỗi nhưng server trả “thử quá nhiều”
+### Scenario S — Redis Error Returns "Too Many Attempts"
 
-Limiter store bị timeout, code bắt mọi exception và tạo AdmissionDecision.reject(3600). Có hợp lý không?
+The limiter store times out; code catches everything and returns AdmissionDecision.reject(3600). Reasonable?
 
-**Đáp án:** Không nên map mọi lỗi store thành **quota exceeded**. Chọn fail-open/closed/degraded rõ; báo lỗi vận hành phù hợp, ghi metrics riêng, tránh chặn user dài hạn vì Redis outage.
+**Answer:** Never map all store errors to **quota exceeded**. Enforce explicit fail-open/closed/degraded behavior, surface operational alerts/metrics separately, and avoid hour-long lockouts caused by Redis outages.
 
-### Tình huống T — Reactive WebFilter dùng RedisTemplate blocking
+### Scenario T — Reactive WebFilter Uses Blocking RedisTemplate
 
-Một WebFlux limiter gọi RedisTemplate đồng bộ trong WebFilter; dưới tải, login và những request khác đều tăng latency. Vấn đề?
+A WebFlux limiter calls synchronous RedisTemplate inside a WebFilter; under load, logins and unrelated endpoints spike in latency. Issue?
 
-**Đáp án:** Blocking call trên **event loop**. Dùng reactive client, async admission, timeouts và bounded concurrency; không chỉ bọc blocking call bằng Mono.just.
+**Answer:** Blocking on the **event loop**. Switch to reactive drivers, async admission, timeouts, and bounded concurrency; wrapping blocking calls in Mono.just does not fix it.
 
-### Tình huống U — Một request bị đếm hai lần
+### Scenario U — One Request Counted Twice
 
-Một LoginAdmissionFilter vừa được đánh dấu @Component, vừa được thêm bằng addFilterBefore trong HttpSecurity; mỗi POST bị trừ hai token. Vì sao?
+LoginAdmissionFilter is both annotated with @Component and added via addFilterBefore in HttpSecurity; each POST deducts two tokens. Why?
 
-**Đáp án:** Có thể bị đăng ký **hai đường filter execution**. Chọn một điểm đăng ký chính xác, kiểm tra filter order và test request count.
+**Answer:** Registered on **two filter execution paths**. Register via a single explicit path, verify filter order, and assert exact counter increments in tests.
 
-### Tình huống V — Bật CORS wildcard để thấy lỗi 429
+### Scenario V — Enabling Wildcard CORS to Read 429s
 
-Để SPA đọc 429, team đặt Access-Control-Allow-Origin: * cùng Allow-Credentials: true. Có hợp lệ không?
+To let the SPA read 429s, a team sets Access-Control-Allow-Origin: * alongside Allow-Credentials: true. Valid?
 
-**Đáp án:** Không phù hợp credentialed CORS browser. Cần **origin allowlist cụ thể**, trả CORS headers đúng tại cả gateway và backend cho response thực.
+**Answer:** Invalid for credentialed browser CORS. Use an **explicit origin allowlist** returning matching CORS headers on actual responses at both gateway and backend.
 
-### Tình huống W — Email trong Redis key và metrics
+### Scenario W — Emails in Redis Keys and Metrics
 
-Limiter lưu login:email:person@company.example và dùng email làm Prometheus label, tạo millions time series khi bị spam. Vấn đề?
+A limiter stores `login:email:person@company.example` and exports email as a Prometheus label, creating millions of time series under spam. Issues?
 
-**Đáp án:** Vừa rò **dữ liệu cá nhân** vừa gây **high cardinality/cạn bộ nhớ**. Dùng HMAC key/TTL theo mục đích, metrics labels low-cardinality, giới hạn key creation và có retention.
+**Answer:** Leaks **personal data** and causes **high cardinality/OOM**. Use purpose-scoped HMAC keys with TTLs, low-cardinality metric labels, key-creation caps, and retention limits.
 
-### Tình huống X — Login thành công nhưng POST profile bị 403
+### Scenario X — Login Succeeds, Profile POST Gets 403
 
-Sau login, SPA POST /api/profile dùng CSRF token cũ và bị 403. Developer tăng quota rồi thử lại. Có đúng hướng không?
+After login, the SPA POSTs /api/profile with the old CSRF token and hits 403. A developer raises login quotas and retries. Right direction?
 
-**Đáp án:** Không. Token trước login có thể đã bị xóa theo authentication strategy. Lấy token mới từ phiên authenticated và phân biệt **CSRF 403** với **limiter 429**.
+**Answer:** No. The pre-login token was likely cleared by the authentication strategy. Fetch a fresh token for the authenticated session and distinguish **CSRF 403** from **limiter 429**.
 
-### Tình huống Y — Custom JSON login không được giới hạn
+### Scenario Y — Custom JSON Login Unthrottled
 
-Limiter chỉ match POST /login của formLogin mặc định, nhưng app còn POST /api/auth/signin đọc JSON. Tấn công vào JSON endpoint không bị quota. Cần gì?
+The limiter only matches default formLogin POST /login, yet the app also exposes JSON-based POST /api/auth/signin. Attacks on the JSON endpoint bypass quotas. Fix?
 
-**Đáp án:** Thống kê và bảo vệ **tất cả authentication entry points** bằng matcher/order phù hợp, không chỉ path mặc định. Giữ CSRF nếu JSON endpoint dùng cookie/session tự gửi.
+**Answer:** Inventory and protect **all authentication entry points** with matching matchers and security ordering. Keep CSRF if the JSON endpoint uses browser-sent cookies/sessions.
 
-### Tình huống Z — Tăng hash cost để chống brute-force
+### Scenario Z — Raising Hash Cost to Stop Brute Force
 
-Team tăng BCrypt cost mạnh rồi bỏ rate limiter, dẫn đến CPU 100% khi nhiều POST login. Vì sao?
+A team raises BCrypt cost heavily and removes rate limiters, leading to 100% CPU during login bursts. Why?
 
-**Đáp án:** Password hashing mạnh chống **offline cracking**, nhưng làm mỗi lần verification tốn tài nguyên hơn; nó **không hạn chế số lần request**. Cần admission control, concurrency protection, risk detection và capacity planning.
+**Answer:** Strong password hashing defends against **offline cracking**, while making online verification costlier per request; it **does not bound request volume**. Pair it with admission controls, concurrency limits, risk detection, and capacity planning.
 
-## 17. Checklist triển khai an toàn
+## 17. Secure Implementation Checklist
 
-### 17.1. Phân định trách nhiệm
+### 17.1. Clarifying Responsibilities
 
-- [ ] Có tài liệu nói rõ **Spring Security không mặc định cung cấp login rate limiting tổng quát**.
-- [ ] Xác định ai sở hữu **edge/WAF quota, app quota, failed-attempt tracking, account lockout, risk detection**.
-- [ ] Phân biệt **HTTP firewall/CSRF/CORS** với request-rate limiting; không dùng một lớp làm thay mọi lớp khác.
-- [ ] Xác định tất cả entry points: **formLogin, custom JSON login, SSO initiation/callback, MFA, password reset**.
-- [ ] Định nghĩa thuật ngữ **attempt, failure, blocked-before-auth, challenge, verified success**.
-- [ ] Phân biệt ngân sách pre-auth admission với signals phát sinh sau authentication provider.
-- [ ] Giữ session fixation protection, security context và authorization cho tài nguyên sau login.
-- [ ] Không coi limiter ALLOW là bằng chứng identity hoặc quyền.
+- [ ] Document explicitly that **Spring Security does not provide general login rate limiting out of the box**.
+- [ ] Assign clear ownership for **edge/WAF quotas, app quotas, failed-attempt tracking, account lockouts, and risk detection**.
+- [ ] Distinguish **HTTP firewall/CSRF/CORS** from rate limiting; never rely on one layer to replace all others.
+- [ ] Inventory all entry points: **formLogin, custom JSON login, SSO initiation/callbacks, MFA, and password reset**.
+- [ ] Define **attempt, failure, blocked-before-auth, challenge, and verified success** cleanly.
+- [ ] Separate pre-auth admission budgets from post-provider risk signals.
+- [ ] Keep session fixation protection, security context persistence, and post-login resource authorization intact.
+- [ ] Never treat limiter ALLOW as proof of identity or authorization.
 
-### 17.2. Khóa, thuật toán và quota
+### 17.2. Keys, Algorithms, and Quotas
 
-- [ ] Có **source/global/identifier/composite policies** theo threat model, không lệ thuộc một IP.
-- [ ] Source IP được lấy theo **trusted proxy configuration**, không tin X-Forwarded-For tùy ý.
-- [ ] Identifier normalization nhất quán với authentication; không tự thay quy tắc email/tenant.
-- [ ] Không lưu plaintext password, session/CSRF token trong limiter keys/logs.
-- [ ] Hạn chế PII trong Redis bằng HMAC/TTL và kiểm soát secret rotation/retention.
-- [ ] Chặn identifier quá dài/không hợp lệ và **unique-key cardinality attacks**.
-- [ ] Đã chọn fixed/sliding/token bucket dựa trên traffic, burst behavior và chi phí lưu trữ.
-- [ ] Có ngân sách **global concurrency** cho CPU password hashing/IdP nếu cần.
-- [ ] Không để queue/waiting requests vô hạn khi overload.
-- [ ] Quota có cơ chế kiểm thử bằng **test clock** hoặc fixtures ổn định.
-- [ ] Chính sách account lockout không cho attacker dễ dàng khóa user khác vĩnh viễn.
-- [ ] Source/identifier quota không vô tình tiết lộ account existence qua 429/status/headers/timing.
+- [ ] Combine **source/global/identifier/composite policies** per threat model without relying solely on IP.
+- [ ] Extract source IPs via **trusted proxy configuration**, never arbitrary X-Forwarded-For headers.
+- [ ] Keep identifier normalization aligned with authentication without inventing email/tenant equivalence rules.
+- [ ] Never store plaintext passwords or session/CSRF tokens in limiter keys/logs.
+- [ ] Minimize PII in Redis using HMAC/TTLs with secret rotation and retention controls.
+- [ ] Reject oversized/malformed identifiers early and guard against **unique-key cardinality attacks**.
+- [ ] Pick fixed/sliding/token bucket based on traffic, burst tolerances, and storage cost.
+- [ ] Enforce **global concurrency** budgets for expensive password hashing/IdP calls where needed.
+- [ ] Bound queues/waiting requests strictly under overload.
+- [ ] Support deterministic testing with a **test clock** or stable fixtures.
+- [ ] Ensure lockout policies cannot be abused to permanently lock real users via anonymous input.
+- [ ] Prevent source/identifier quotas from leaking account existence via 429/status/headers/timing.
 
-### 17.3. Servlet và Spring MVC
+### 17.3. Servlet and Spring MVC
 
-- [ ] Dùng **SecurityFilterChain/HttpSecurity** và đặt admission filter **trước authentication filter thật**.
-- [ ] LoginAdmissionFilter match đúng POST login, không tính GET /login, GET /csrf hoặc OPTIONS như password attempts.
-- [ ] Custom filter không được đăng ký toàn cục trùng với addFilterBefore ngoài ý định.
-- [ ] POST /login vẫn qua CsrfFilter khi dùng cookie/session; permitAll không tắt CSRF.
-- [ ] Admission DENY trả 429, Retry-After phù hợp, no-store và không tạo authenticated session.
-- [ ] Admission ALLOW tiếp tục vào AuthenticationManager/Provider và failure/success handlers.
-- [ ] Không đọc request body/password trong source-only limiter filter.
-- [ ] Khi dùng username key, có validation/normalization, anti-enumeration và body-handling đúng.
-- [ ] Authentication events/failure handler cập nhật risk store an toàn, không ghi raw credential.
-- [ ] Khi có nhiều SecurityFilterChain, thứ tự/matcher đã được test để không bỏ qua limiter.
+- [ ] Use **SecurityFilterChain/HttpSecurity**, placing admission filters **before the real authentication filter**.
+- [ ] LoginAdmissionFilter matches only login POSTs, never counting GET /login, GET /csrf, or OPTIONS as password tries.
+- [ ] Custom filters are not accidentally double-registered globally and via addFilterBefore.
+- [ ] POST /login stays protected by CsrfFilter when cookie/session-based; permitAll never disables CSRF.
+- [ ] Admission DENY returns 429, proper Retry-After, no-store, and creates no authenticated session.
+- [ ] Admission ALLOW proceeds to AuthenticationManager/Provider and success/failure handlers.
+- [ ] Source-only admission filters do not read request bodies or passwords.
+- [ ] When using username keys, enforce validation/normalization, anti-enumeration, and safe body handling.
+- [ ] Authentication events/failure handlers update risk stores safely without logging raw credentials.
+- [ ] With multiple SecurityFilterChains, test ordering/matchers so no chain bypasses the limiter.
 
 ### 17.4. Reactive/WebFlux
 
-- [ ] Dùng **SecurityWebFilterChain/ServerHttpSecurity**, không trộn HttpServletRequest/OncePerRequestFilter.
-- [ ] Reactive limiter **trả Mono/Publisher thực sự nonblocking**, không dùng blocking RedisTemplate trong event loop.
-- [ ] CORS/CSRF, admission và formLogin filters có thứ tự phù hợp.
-- [ ] WebFilter chỉ xử lý POST login và không tự consume request body.
-- [ ] Mọi error/cancellation path dọn concurrency permit và connection khi cần.
-- [ ] Có timeout, bounded queue và overloaded behavior rõ ràng.
-- [ ] Response 429 được ghi đúng theo reactive API và CORS policy.
-- [ ] Kiểm thử WebTestClient cả 429, 403 CSRF và authentication outcomes.
-- [ ] Custom ReactiveAuthenticationManager không bỏ qua risk policy/session lifecycle.
-- [ ] WebSession không được dùng như proof-of-human và không tự trở thành rate limiter.
+- [ ] Use **SecurityWebFilterChain/ServerHttpSecurity**; never mix HttpServletRequest/OncePerRequestFilter.
+- [ ] Reactive limiters **return genuinely nonblocking Monos/Publishers**, never blocking RedisTemplate on the event loop.
+- [ ] Keep CORS/CSRF, admission, and formLogin filters properly ordered.
+- [ ] WebFilter matches only login POSTs without consuming the request body.
+- [ ] Error/cancellation paths release concurrency permits and connections cleanly.
+- [ ] Enforce timeouts, bounded queues, and explicit overload handling.
+- [ ] Write 429 responses using reactive APIs in compliance with CORS policies.
+- [ ] Test 429, CSRF 403, and auth outcomes with WebTestClient.
+- [ ] Custom ReactiveAuthenticationManagers preserve risk policies and session lifecycles.
+- [ ] WebSession is never used as proof of humanity or as a rate limiter itself.
 
-### 17.5. Distributed store và availability
+### 17.5. Distributed Store and Availability
 
-- [ ] Quota **atomic** trên nhiều instances, không phụ thuộc ConcurrentHashMap mỗi pod.
-- [ ] Redis counter/token bucket có **TTL hoặc expiration** được thiết kế đúng và test.
-- [ ] Nếu dùng nhiều keys, xác định semantics partial-consume so với all-or-nothing.
-- [ ] Đánh giá consistency khi failover, replication, sharding hoặc multi-region.
-- [ ] Quota service có timeout/connection pool/circuit breaker/budget phù hợp.
-- [ ] Xử lý limiter unavailable bằng **fail-open/closed/degraded policy** được phê duyệt.
-- [ ] Không map Redis error thành 429 “thử quá nhiều” khi không có quota decision.
-- [ ] Có bounded memory, eviction/TTL monitoring và giới hạn số key từ attacker input.
-- [ ] Metrics latency/errors/rejections không gắn raw username/IP labels.
-- [ ] Có kế hoạch khôi phục khi Redis bị mất dữ liệu hoặc counter reset giữa chiến dịch.
+- [ ] Quotas are **atomic** across instances, never relying on per-pod ConcurrentHashMaps.
+- [ ] Redis counters/buckets set **TTLs/expirations** atomically and are tested.
+- [ ] Multi-key checks explicitly define partial-consume vs all-or-nothing semantics.
+- [ ] Consistency across failovers, replication, sharding, and multi-region setups is analyzed.
+- [ ] Quota services enforce proper timeouts, connection pools, circuit breakers, and budgets.
+- [ ] Store unavailability follows an approved **fail-open/closed/degraded policy**.
+- [ ] Redis errors never masquerade as 429 "too many attempts" without a quota breach.
+- [ ] Memory bounds, eviction/TTL monitoring, and attacker-input key caps are active.
+- [ ] Latency/error/rejection metrics exclude raw username/IP labels.
+- [ ] Recovery plans address data loss or counter resets during active campaigns.
 
-### 17.6. Browser, HTTP và phản hồi lỗi
+### 17.6. Browser, HTTP, and Error Responses
 
-- [ ] CSRF token hợp lệ được cấp trước POST /login, không tắt CSRF để tránh 403.
-- [ ] Session cookie có Secure/HttpOnly/SameSite/Path/Domain phù hợp.
-- [ ] CORS cho /csrf và /login có allowed origins/methods/headers, tránh wildcard với credentials.
-- [ ] **OPTIONS preflight không tiêu password-attempt quota**.
-- [ ] **429 ở gateway** cũng có CORS actual response hợp lệ cho frontend được duyệt.
-- [ ] **Cache-Control: no-store** được dùng khi thích hợp cho login/CSRF/error responses.
-- [ ] Retry-After không lộ trạng thái khóa của một account cụ thể.
-- [ ] Login page CSP và HSTS hỗ trợ browser security nhưng không được ghi nhận như rate limiter.
-- [ ] HTTP firewall/URL normalization ở proxy và Spring nhất quán để tránh path bypass.
-- [ ] 401/403/429/503 được phân loại đúng; frontend không retry credential vô hạn.
-- [ ] Lỗi login giữ thông báo công khai tổng quát, không lộ user-existence, exception hoặc password.
-- [ ] Sau login thành công frontend lấy CSRF token mới nếu token cũ đã bị dọn.
+- [ ] Valid CSRF tokens are issued before POST /login; CSRF is never disabled to dodge 403s.
+- [ ] Session cookies carry appropriate Secure/HttpOnly/SameSite/Path/Domain attributes.
+- [ ] CORS for /csrf and /login specifies explicit allowed origins/methods/headers without credentialed wildcards.
+- [ ] **OPTIONS preflights never consume password-attempt quotas**.
+- [ ] **Gateway 429 responses** carry valid CORS actual-response headers for approved frontends.
+- [ ] **Cache-Control: no-store** protects login/CSRF/error responses as needed.
+- [ ] Retry-After never discloses lock states of specific accounts.
+- [ ] Login page CSP and HSTS support browser security without being counted as rate limiters.
+- [ ] HTTP firewall/URL normalization aligns between proxies and Spring to block path bypasses.
+- [ ] 401/403/429/503 are cleanly separated; frontends never infinitely retry credentials.
+- [ ] Login errors keep generic public messaging without exposing user existence, exceptions, or passwords.
+- [ ] Post-login, frontends fetch fresh CSRF tokens whenever old tokens were cleared.
 
-### 17.7. Kiểm thử âm tính và vận hành
+### 17.7. Negative Testing and Operations
 
-- [ ] Mẫu brute-force một account từ một source được phát hiện theo policy.
-- [ ] Password spraying nhiều accounts từ một source được kiểm soát.
-- [ ] Distributed low-rate attempts không hoàn toàn né mọi tín hiệu/risk monitoring.
-- [ ] Shared-IP/NAT scenario không gây false-positive trầm trọng ở tải hợp lệ.
-- [ ] Account lockout abuse không thể dễ dàng khóa vĩnh viễn một user chỉ bằng input anonymous.
-- [ ] Known/unknown user không có 429/password failure oracle theo existence.
-- [ ] GET/OPTIONS và CSRF-invalid requests không làm hỏng counters theo policy.
-- [ ] POST có token CSRF hợp lệ, quota hết, trả 429 trước authentication provider.
-- [ ] Khi quota còn, login success/failure và session protections vẫn đúng.
-- [ ] Test nhiều requests đồng thời qua nhiều instances với Redis atomic quota.
-- [ ] Redis outage, timeout, eviction và degraded mode đều có kịch bản.
-- [ ] API Gateway/WAF và Spring không vô tình double-count hoặc conflict policies.
-- [ ] Metrics/alerts theo dõi 401/403/429/5xx, auth latency và limiter errors riêng.
-- [ ] Logs không chứa raw credentials, CSRF/session/refresh tokens hoặc PII ngoài mục đích.
-- [ ] Runbook có bước rollback policy, incident triage và hỗ trợ người dùng thật.
-- [ ] Không chạy thử credential stuffing trên tài khoản/production không được phép; dùng fixtures và traffic nhỏ trong môi trường kiểm thử.
+- [ ] Targeted single-account brute force from one source is detected/throttled per policy.
+- [ ] Multi-account password spraying from one source is controlled.
+- [ ] Low-rate distributed attempts do not completely evade monitoring/risk signals.
+- [ ] Shared-IP/NAT traffic avoids severe false positives under normal load.
+- [ ] Account lockout abuse cannot easily lock real users indefinitely from anonymous input.
+- [ ] Known vs unknown users produce no 429/password-failure existence oracle.
+- [ ] GET/OPTIONS and CSRF-invalid requests do not corrupt policy counters.
+- [ ] Valid-CSRF POST exceeding quota returns 429 before reaching the authentication provider.
+- [ ] Under remaining quota, login success/failure and session defenses operate properly.
+- [ ] Concurrent multi-instance tests verify atomic Redis quotas.
+- [ ] Redis outages, timeouts, evictions, and degraded modes have tested playbooks.
+- [ ] API Gateway/WAF and Spring do not accidentally double-count or clash in policies.
+- [ ] Metrics/alerts separate 401/403/429/5xx, auth latency, and limiter store errors.
+- [ ] Logs exclude raw credentials, CSRF/session/refresh tokens, and out-of-scope PII.
+- [ ] Runbooks cover policy rollbacks, incident triage, and supporting real users.
+- [ ] Never test credential stuffing against unauthorized accounts/production; use small fixture traffic in test environments.
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-1. **Spring Security không mặc nhiên giới hạn số lần thử đăng nhập theo IP/user.** Spring Security cung cấp authentication, authorization, CSRF, CORS integration, session protection, firewall và headers; **rate limiting là chính sách bổ sung** ở edge, ứng dụng hoặc một dịch vụ khác.
-2. **Rate limiting không thay CSRF**, và CSRF không phân biệt bot với người thật. Một client có thể lấy token hợp lệ rồi thử nhiều credentials, vì vậy cần nhiều lớp phòng vệ.
-3. **Credential stuffing, password spraying, brute-force, account lockout abuse và resource exhaustion** có mô hình khác nhau; một counter theo username hoặc IP không giải quyết tất cả.
-4. **Pre-auth admission** hạn chế request trước thao tác password verification tốn tài nguyên; **post-auth observation** ghi kết quả thật phục vụ risk/monitoring. Cần cả hai khi threat model yêu cầu.
-5. **Fixed window, sliding window, token bucket và concurrency limit** có tradeoffs khác nhau. Chọn dựa trên burst, tài nguyên, false positives và tính nhất quán.
-6. **IP nguồn phải đến từ trusted proxy chain**, không tin X-Forwarded-For do client tự khai. Identifier chưa xác thực có thể là attacker input, không dùng nó làm bằng chứng user/account.
-7. **Bộ đếm phân tán cần atomic operations, TTL, bounded memory và policy khi store unavailable.** Một ConcurrentHashMap mỗi pod không thực hiện quota toàn cluster.
-8. **429 Too Many Requests** là quyết định quota, khác 401 credential failure, 403 CSRF/authorization và 503 service outage. Retry-After/headers không được tạo account enumeration.
-9. Với **Servlet**, có thể thêm **OncePerRequestFilter** trước UsernamePasswordAuthenticationFilter; với **WebFlux**, thêm WebFilter **nonblocking** vào SecurityWebFilterChain ở vị trí phù hợp. Không trộn Servlet API với Reactive hoặc đăng ký bộ lọc hai lần.
-10. **CORS preflight không phải password attempt**, và 429 ở gateway phải có response headers cho frontend hợp lệ khi cần. CORS không tự chặn HTTP client hay brute-force.
-11. **Bảo vệ session, HSTS, CSP, HTTP firewall, MFA, CAPTCHA và PasswordEncoder** là những lớp bổ trợ có mục tiêu riêng. Không giảm password hash security hoặc tắt CSRF để chữa nghẽn login.
-12. **Kiểm thử cốt lõi:** request vượt quota bị chặn trước provider, request còn quota vẫn xác thực đúng; GET/OPTIONS/CSRF không bị đếm nhầm; quota nhất quán nhiều instance; có xử lý Redis outage; không lộ danh tính hay khóa nhầm user thật.
+1. **Spring Security does not rate-limit login attempts per IP/user by default.** Spring Security supplies authentication, authorization, CSRF, CORS integration, session protection, firewalls, and headers; **rate limiting is an additional policy** at the edge, app, or dedicated service.
+2. **Rate limiting does not replace CSRF**, and CSRF does not tell humans apart from bots. Clients can fetch valid tokens and still guess credentials, requiring layered defenses.
+3. **Credential stuffing, password spraying, brute force, lockout abuse, and resource exhaustion** follow distinct patterns; no single username or IP counter handles all of them.
+4. **Pre-auth admission** caps traffic before expensive password verification; **post-auth observation** captures real outcomes for risk/monitoring. Both are needed when the threat model demands them.
+5. **Fixed windows, sliding windows, token buckets, and concurrency limits** involve distinct trade-offs in bursts, resources, false positives, and consistency.
+6. **Source IPs must come from a trusted proxy chain**, never client-supplied X-Forwarded-For headers. Unauthenticated identifiers are untrusted caller input, never proof of user/account.
+7. **Distributed counters need atomic operations, TTLs, bounded memory, and unavailability policies.** Per-pod ConcurrentHashMaps do not enforce cluster-wide quotas.
+8. **429 Too Many Requests** is a quota decision, distinct from 401 bad credentials, 403 CSRF/authorization, and 503 service outages. Retry-After/headers must not create account enumeration.
+9. In **Servlet**, place a **OncePerRequestFilter** before UsernamePasswordAuthenticationFilter; in **WebFlux**, add a **nonblocking** WebFilter at the right SecurityWebFilterChain position. Never mix Servlet and Reactive APIs or double-register filters.
+10. **CORS preflights are not password attempts**, and gateway 429s need matching CORS response headers for approved frontends. CORS never blocks non-browser HTTP clients or brute force.
+11. **Session protection, HSTS, CSP, HTTP firewalls, MFA, CAPTCHA, and PasswordEncoder** are complementary layers with distinct roles. Never weaken password hashing or disable CSRF to solve login bottlenecks.
+12. **Core tests:** over-quota requests stop before the provider while in-quota logins work; GET/OPTIONS/CSRF are not miscounted; multi-instance quotas stay consistent; Redis outages degrade cleanly; no identities leak or real users get wrongly locked out.
 
-## Tài liệu tham khảo định hướng
+## Guiding References
 
-Đối chiếu **Spring Security Reference theo phiên bản dự án** khi triển khai, và kiểm tra tài liệu thuật toán/Redis client theo phiên bản thực tế. Những liên kết dưới đây giúp tra cứu các lớp nền tảng mà bài sử dụng; rate limiter cụ thể là phần mở rộng hoặc dịch vụ ngoài Spring Security:
+Consult the **Spring Security Reference for your project's version** during implementation, and check documentation for your exact algorithm/Redis client versions. Links below cover the Spring Security foundation used in this lesson; concrete rate limiters are extensions or external services:
 
 - [Spring Security Reference — Servlet Form Login](https://docs.spring.io/spring-security/reference/servlet/authentication/passwords/form.html)
 - [Spring Security Reference — Servlet CSRF](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html)
@@ -1978,4 +1978,4 @@ Team tăng BCrypt cost mạnh rồi bỏ rate limiter, dẫn đến CPU 100% khi
 - [OWASP — Denial of Service Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Denial_of_Service_Cheat_Sheet.html)
 - [Redis — Rate Limiting Patterns](https://redis.io/learn/develop/java/spring/rate-limiting/fixed-window)
 
-**Nguyên tắc kết thúc bài:** Chỉ khi tách rõ **ai xác minh mật khẩu, ai quyết định quota, ai ghi nhận rủi ro, ai bảo vệ HTTP/browser và ai xử lý sự cố**, hệ thống Spring Security mới có thể vừa bảo vệ endpoint đăng nhập trước lạm dụng vừa duy trì đường đăng nhập hợp lệ cho người dùng thật.
+**Closing principle:** Only by cleanly separating **who verifies passwords, who enforces quotas, who tracks risk, who protects HTTP/browser boundaries, and who handles outages** can a Spring Security system defend login endpoints against abuse while keeping sign-in reliable for real users.

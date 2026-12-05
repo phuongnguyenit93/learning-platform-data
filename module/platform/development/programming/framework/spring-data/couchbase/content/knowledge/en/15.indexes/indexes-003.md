@@ -1,24 +1,24 @@
-# Chỉ mục ghép và thứ tự các trường trong Spring Data Couchbase
+# Composite Indexes and Field Ordering in Spring Data Couchbase
 
-Khi một truy vấn SQL++ vừa lọc theo khách hàng, trạng thái, thời gian, vừa sắp xếp và phân trang, chỉ mục đơn trên từng trường thường chưa đủ hiệu quả. **Chỉ mục ghép (composite index)** cho phép Couchbase tổ chức các entry theo nhiều khóa được sắp xếp theo một thứ tự xác định. Thứ tự đó quyết định truy vấn nào có thể thu hẹp phạm vi quét, tận dụng sắp xếp từ index và tránh đọc thừa document.
+When a SQL++ query filters by customer, status, and timestamp while also sorting and paginating, single-field indexes on each field are often not efficient enough. A **composite index** lets Couchbase organize index entries by multiple keys sorted in a defined order. That order determines which queries can narrow the scan range, leverage index ordering, and avoid unnecessary document fetches.
 
-Bài thuộc chương **Chỉ mục** của module **SPRING_DATA_COUCHBASE**. Nội dung bám sát cách phát triển tầng truy cập dữ liệu bằng Spring Data Couchbase: ánh xạ document trong bucket/scope/collection, repository, `CouchbaseTemplate` và SQL++; đồng thời liên hệ đến hiệu năng ghi, TTL, CAS, giao dịch, scan consistency và reactive API khi vận hành thực tế.
+This lesson belongs to the **Indexes** chapter of the **SPRING_DATA_COUCHBASE** module. Its content aligns closely with building the data access layer in Spring Data Couchbase: document mapping across bucket/scope/collection, repositories, `CouchbaseTemplate`, and SQL++; it also connects to write performance, TTL, CAS, transactions, scan consistency, and reactive APIs in real-world operations.
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích cách composite index được sắp theo thứ tự khóa và vì sao hai index chứa cùng trường nhưng khác thứ tự không tương đương.
-2. Phân tích **khóa dẫn đầu (leading key)**, **tiền tố khóa (leftmost prefix)**, điều kiện bằng, khoảng, `IN` và `ORDER BY`.
-3. Đề xuất chỉ mục cho truy vấn repository/SQL++ nhiều điều kiện, phân biệt tác động của thứ tự khóa lọc với hướng `ASC`/`DESC`.
-4. Dùng `EXPLAIN`, Query Profile và thống kê truy vấn để xác nhận việc quét index, `Fetch` và sắp xếp.
-5. Cân bằng lợi ích đọc với chi phí lưu trữ, cập nhật chỉ mục, phân trang và mức nhất quán của ứng dụng.
+1. Explain how a composite index is ordered by its keys and why two indexes containing the same fields in different orders are not equivalent.
+2. Analyze the **leading key**, **leftmost prefix**, equality conditions, range conditions, `IN`, and `ORDER BY`.
+3. Propose indexes for multi-condition repository/SQL++ queries, distinguishing the impact of filter key order from `ASC`/`DESC` direction.
+4. Use `EXPLAIN`, Query Profile, and query statistics to verify index scanning, `Fetch`, and sorting.
+5. Balance read benefits against storage overhead, index update costs, pagination, and application consistency levels.
 
-## 2. Bối cảnh: mẫu truy vấn quyết định cấu trúc index
+## 2. Context: Query Patterns Determine Index Structure
 
-Giả sử hệ thống quản lý đơn hàng đa khách thuê lưu các document trong:
+Suppose a multi-tenant order management system stores documents in:
 
-| Thành phần | Tên minh họa |
+| Component | Illustrative Name |
 | --- | --- |
 | Bucket | `commerce` |
 | Scope | `sales` |
@@ -39,18 +39,18 @@ Document `order::1001`:
 }
 ```
 
-Trong ví dụ, `createdAt` là chuỗi ISO-8601 UTC với định dạng nhất quán để việc so sánh và sắp xếp chuỗi tương ứng với thứ tự thời gian. Khi dùng `Instant` hoặc bộ chuyển đổi của Spring Data, cần xác nhận **giá trị thực được lưu trong Couchbase** trước khi tạo index; cách biểu diễn có thể phụ thuộc mapping/conversion.
+In this example, `createdAt` is a UTC ISO-8601 string in a consistent format so that string comparison and sorting match chronological order. When using `Instant` or Spring Data converters, confirm the **actual value stored in Couchbase** before creating indexes; the representation may depend on mapping/conversion.
 
-Xem hai yêu cầu nghiệp vụ:
+Consider two business requirements:
 
-- **Danh sách đơn hàng của tenant:** `WHERE tenantId = ? AND status = ? ORDER BY createdAt DESC LIMIT 20`.
-- **Báo cáo toàn hệ thống:** `WHERE status = ? AND createdAt >= ? ORDER BY createdAt DESC`.
+- **Tenant order list:** `WHERE tenantId = ? AND status = ? ORDER BY createdAt DESC LIMIT 20`.
+- **System-wide report:** `WHERE status = ? AND createdAt >= ? ORDER BY createdAt DESC`.
 
-Hai câu cùng dùng `status` và `createdAt`, nhưng câu thứ nhất có bộ lọc `tenantId` còn câu thứ hai không có. Một index được thiết kế tốt cho câu thứ nhất chưa chắc tốt cho câu thứ hai. Đây là lý do **không chọn thứ tự khóa chỉ từ danh sách trường trong entity**.
+Both queries use `status` and `createdAt`, but the first filters by `tenantId` while the second does not. An index well designed for the first query is not necessarily good for the second. This is why you should **never choose key order solely from the field list in an entity**.
 
-## 3. Composite index là gì?
+## 3. What Is a Composite Index?
 
-Một secondary index ghép bao gồm nhiều khóa, thường là các đường dẫn/biểu thức trên document. Ví dụ:
+A composite secondary index includes multiple keys, typically paths/expressions on a document. For example:
 
 ```sql
 CREATE INDEX ix_orders_tenant_status_created
@@ -61,7 +61,7 @@ ON `commerce`.`sales`.`orders`(
 );
 ```
 
-Về mặt khái niệm, các entry của index được sắp theo **bộ khóa**:
+Conceptually, index entries are ordered by the **key tuple**:
 
 ```text
 (tenantId, status, createdAt DESC) -> document
@@ -73,11 +73,11 @@ Về mặt khái niệm, các entry của index được sắp theo **bộ khóa
 ("T-B", "PAID",      "2026-11-25T11:00:00Z") -> order::...
 ```
 
-Bảng trên chỉ minh họa thứ tự logic; không phải cấu trúc lưu trữ vật lý chính xác hay kết quả trả về của Couchbase. Trong mỗi nhóm cùng `tenantId`, các giá trị `status` đứng cạnh nhau; trong mỗi nhóm cùng hai khóa đầu, `createdAt` được sắp giảm dần.
+The table above only illustrates logical ordering; it is not the exact physical storage layout or query return format of Couchbase. Within each group sharing `tenantId`, `status` values are grouped together; within each group sharing the first two keys, `createdAt` is sorted descending.
 
-Vì vậy, khi biết cả `tenantId = "T-A"` và `status = "PAID"`, Query Service có thể tìm một phạm vi rất hẹp chứa các đơn trả tiền của tenant A, đọc theo thứ tự mới nhất trước.
+Therefore, when both `tenantId = "T-A"` and `status = "PAID"` are known, the Query Service can locate a very narrow range containing paid orders for tenant A and read them newest-first.
 
-Nếu đổi thứ tự:
+If you swap the order:
 
 ```sql
 CREATE INDEX ix_orders_status_tenant_created
@@ -88,15 +88,15 @@ ON `commerce`.`sales`.`orders`(
 );
 ```
 
-Tập trường giống nhau, nhưng index được tổ chức trước tiên theo `status`, sau đó mới đến `tenantId`. Cả hai thường có thể đáp ứng truy vấn **cố định cả hai khóa bằng điều kiện `=`**; chúng khác biệt rõ với truy vấn chỉ lọc theo một trong hai trường và với các biến thể khác của workload.
+The field set is the same, but the index is organized first by `status` and then by `tenantId`. Both can generally satisfy queries that **fix both keys with `=` conditions**; they differ sharply for queries filtering on only one of the two fields and for other workload variations.
 
-> **Quy tắc nền tảng:** Chọn thứ tự khóa dựa trên *tập mẫu truy vấn cần phục vụ*, không dựa trên thứ tự các thuộc tính trong class Java hoặc thứ tự viết điều kiện trong `WHERE`.
+> **Foundational rule:** Choose key order based on the *set of query patterns you need to serve*, not based on the order of properties in a Java class or the order conditions are written in `WHERE`.
 
-## 4. Khóa dẫn đầu và quy tắc tiền tố trái
+## 4. Leading Key and the Leftmost Prefix Rule
 
-### 4.1. Tại sao khóa đầu quan trọng?
+### 4.1. Why Does the Leading Key Matter?
 
-Với index:
+Given the index:
 
 ```sql
 CREATE INDEX ix_orders_tenant_status_created
@@ -105,58 +105,58 @@ ON `commerce`.`sales`.`orders`(
 );
 ```
 
-Hãy xem các truy vấn sau:
+Consider the following queries:
 
-| Điều kiện truy vấn | Khả năng tận dụng index | Giải thích |
+| Query Condition | Ability to Leverage Index | Explanation |
 | --- | --- | --- |
-| `tenantId = ?` | Thường tốt | Giới hạn theo khóa đầu |
-| `tenantId = ? AND status = ?` | Thường rất tốt | Giới hạn liên tiếp theo hai khóa đầu |
-| `tenantId = ? AND status = ? AND createdAt >= ?` | Thường tốt | Hai khóa bằng trước khóa khoảng |
-| `tenantId = ? AND createdAt >= ?` | Có thể tận dụng phần tenant, nhưng chưa tối ưu khoảng thời gian | Không cố định `status` nằm giữa |
-| `status = ?` | Thường không hiệu quả với index này | Thiếu điều kiện cho khóa dẫn đầu `tenantId` |
-| `createdAt >= ?` | Thường không hiệu quả với index này | Hai khóa dẫn đầu đều chưa được giới hạn |
+| `tenantId = ?` | Usually good | Narrows by the leading key |
+| `tenantId = ? AND status = ?` | Usually very good | Consecutively narrows by the first two keys |
+| `tenantId = ? AND status = ? AND createdAt >= ?` | Usually good | Two equality keys before the range key |
+| `tenantId = ? AND createdAt >= ?` | Can leverage tenant part, but not optimal for the time range | Does not fix `status` in the middle |
+| `status = ?` | Usually inefficient with this index | Missing condition on the leading key `tenantId` |
+| `createdAt >= ?` | Usually inefficient with this index | Both leading keys are unconstrained |
 
-Đây là **nguyên tắc thiết kế phổ biến**, không phải lời hứa optimizer luôn chọn hoặc bỏ qua index nào đó. Couchbase có thể dùng index để quét một phạm vi rộng hay đẩy một số điều kiện vào quá trình lọc, nhưng không nên xem những trường ở phía sau như một đường tra cứu độc lập hiệu quả khi thiếu khóa đầu.
+These are **common design principles**, not a promise that the optimizer will always pick or skip a given index. Couchbase may use an index for a broad scan or push some conditions into filtering, but trailing fields should not be treated as an efficient standalone lookup path when leading keys are missing.
 
-Tư duy dễ nhớ:
+An easy mental model:
 
 ```text
 Index: (tenantId, status, createdAt DESC)
 
-Tốt:     tenantId = ?  ->  status = ?  ->  createdAt range
-Vừa:     tenantId = ?  ->  [thiếu status]  ->  lọc createdAt
-Kém:     [thiếu tenantId]  ->  status = ?
+Good:    tenantId = ?  ->  status = ?  ->  createdAt range
+Fair:    tenantId = ?  ->  [missing status]  ->  filter createdAt
+Poor:    [missing tenantId]  ->  status = ?
 ```
 
-### 4.2. Thứ tự viết các điều kiện trong `WHERE` có quan trọng không?
+### 4.2. Does the Order of Conditions Written in `WHERE` Matter?
 
-Hai truy vấn sau tương đương về điều kiện lọc:
+The following two queries are equivalent in filtering logic:
 
 ```sql
--- Câu 1
+-- Query 1
 SELECT META(o).id
 FROM `commerce`.`sales`.`orders` AS o
 WHERE o.tenantId = "T-A" AND o.status = "PAID";
 
--- Câu 2
+-- Query 2
 SELECT META(o).id
 FROM `commerce`.`sales`.`orders` AS o
 WHERE o.status = "PAID" AND o.tenantId = "T-A";
 ```
 
-Optimizer phân tích biểu thức truy vấn; không cần đảo vị trí `AND` trong `WHERE` để “khớp” thứ tự index. Điều cần quan tâm là **thứ tự khóa trong định nghĩa index** và **loại điều kiện áp dụng lên mỗi khóa**.
+The optimizer parses query expressions; you do not need to reorder `AND` clauses in `WHERE` to "match" index order. What matters is the **key order in the index definition** and the **type of condition applied to each key**.
 
-### 4.3. Index có thể dùng chung đến đâu?
+### 4.3. How Far Can an Index Be Shared?
 
-Index `(tenantId, status, createdAt DESC)` có thể phục vụ nhiều truy vấn dùng tiền tố `tenantId`, thậm chí `tenantId + status`. Nhưng không nên suy rằng nó thay thế hoàn toàn index `(tenantId, createdAt DESC)`: truy vấn `WHERE tenantId = ? ORDER BY createdAt DESC` thường không có cùng thứ tự `createdAt` trên **toàn tenant**, bởi trong index thứ nhất các entry còn phân thành những nhóm `status`.
+An index `(tenantId, status, createdAt DESC)` can serve multiple queries using the `tenantId` prefix, or `tenantId + status`. However, do not assume it completely replaces `(tenantId, createdAt DESC)`: a query `WHERE tenantId = ? ORDER BY createdAt DESC` generally does not share the same `createdAt` order across **the whole tenant**, because entries in the first index are partitioned into `status` groups.
 
-Nếu cả hai mẫu đều quan trọng, phải đo và cân nhắc có cần hai index không. Một index ghép có nhiều khóa hơn không có nghĩa luôn tốt hơn một index ngắn hơn.
+If both patterns are important, measure and evaluate whether two indexes are needed. A composite index with more keys is not always better than a shorter index.
 
-## 5. Thứ tự điều kiện bằng, khoảng và sắp xếp
+## 5. Ordering Equality, Range, and Sort Keys
 
-### 5.1. Đặt nhóm lọc bằng trước khoảng trong mẫu truy vấn chính
+### 5.1. Place Equality Filters Before Range Keys in the Primary Pattern
 
-Ví dụ API cần đơn hàng có:
+For example, an API needs orders with:
 
 ```sql
 SELECT META(o).id AS id, o.tenantId, o.status, o.createdAt
@@ -168,7 +168,7 @@ ORDER BY o.createdAt DESC
 LIMIT 20;
 ```
 
-Ứng viên hợp lý:
+Reasonable candidate:
 
 ```sql
 CREATE INDEX ix_orders_tenant_status_created
@@ -179,15 +179,15 @@ ON `commerce`.`sales`.`orders`(
 );
 ```
 
-Trước tiên index có thể giới hạn các nhóm `tenantId`, `status` bằng điều kiện bằng. Kế đó Query Service quét phạm vi thời gian phù hợp, có khả năng dùng thứ tự `createdAt DESC` từ index.
+First, the index can narrow the `tenantId`, `status` groups via equality conditions. Then the Query Service scans the matching time range, potentially reusing `createdAt DESC` order from the index.
 
-Nếu đổi sang `(tenantId, createdAt DESC, status)`, hệ thống vẫn có thể giới hạn tenant và thời gian, nhưng khi đã bước vào phạm vi `createdAt`, điều kiện `status` ở sau thường khó tạo một dải quét liên tục hẹp như với index có `status` trước `createdAt`. Kết quả là có thể phải xét nhiều entry không cùng trạng thái hơn.
+If changed to `(tenantId, createdAt DESC, status)`, the system can still narrow by tenant and time, but once inside the `createdAt` range, the trailing `status` condition generally cannot form a single tight contiguous scan range as with `status` before `createdAt`. As a result, it may have to inspect more entries with non-matching statuses.
 
-**Cách nghĩ thực dụng:** Với mẫu `equality + equality + range + ORDER BY range-key`, thử index có các điều kiện bằng ở đầu, sau đó mới đến khóa khoảng/sắp xếp. Cuối cùng phải kiểm chứng trong `EXPLAIN` và dữ liệu thật vì optimizer còn nhiều lựa chọn khác.
+**Practical rule of thumb:** For the `equality + equality + range + ORDER BY range-key` pattern, try placing equality conditions first, followed by the range/sort key. Always verify in `EXPLAIN` and on real data because the optimizer has other options.
 
-### 5.2. Nhiều điều kiện bằng: trường nào đứng trước?
+### 5.2. Multiple Equality Conditions: Which Field Goes First?
 
-So sánh:
+Compare:
 
 ```sql
 CREATE INDEX ix_a ON `commerce`.`sales`.`orders`(
@@ -199,18 +199,18 @@ CREATE INDEX ix_b ON `commerce`.`sales`.`orders`(
 );
 ```
 
-Với `tenantId = ? AND status = ?`, cả hai index đều có khả năng áp dụng điều kiện bằng lên hai khóa đầu. Quyết định thứ tự nên xét:
+For `tenantId = ? AND status = ?`, both indexes can apply equality conditions to their first two keys. Deciding the order should consider:
 
-- **Khả năng dùng lại tiền tố:** Nếu nhiều endpoint chỉ lọc theo tenant, `tenantId` đứng trước thường có lợi; nếu nhiều báo cáo lọc theo status toàn hệ thống, `status` đứng trước có thể có lợi.
-- **Độ chọn lọc và phân bố dữ liệu:** Một tenant có thể có ít đơn nhưng một số tenant lại cực lớn; trạng thái `PAID` có thể chiếm đa số. Phân bố thực tế tác động đến số entry quét và kế hoạch chọn index.
-- **Bảo đảm truy vấn nghiệp vụ:** Nếu mọi truy vấn phải ràng buộc tenant để phân vùng dữ liệu logic, đặt tenant đầu index giúp phản ánh mẫu truy cập đó.
-- **Tác động đến các điều kiện về sau:** Khi có thêm khoảng hoặc sắp xếp, kiểm tra xem các khóa đứng trước chúng có được cố định bằng điều kiện bằng hay không.
+- **Prefix reusability:** If many endpoints filter only by tenant, leading with `tenantId` is often beneficial; if many reports filter by status across the entire system, leading with `status` may be beneficial.
+- **Selectivity and data distribution:** One tenant may have few orders while another is huge; `PAID` status may dominate. Actual distribution impacts scanned entries and index selection.
+- **Business query guarantees:** If every query must bind tenant for logical data isolation, putting tenant first reflects that access pattern.
+- **Impact on subsequent conditions:** When range or sort conditions follow, check whether preceding keys are fixed by equality conditions.
 
-Không có quy tắc tuyệt đối **“đặt trường có độ chọn lọc cao nhất lên đầu”** cho mọi composite index. Nếu câu query luôn có điều kiện bằng trên cả hai khóa đầu, sự khác biệt có thể chủ yếu nằm ở các truy vấn khác tận dụng tiền tố. Chọn theo **cả tập workload**.
+There is no absolute rule to **"always put the highest-selectivity field first"** for every composite index. If queries always include equality conditions on both leading keys, the main difference may lie in other queries that reuse the prefix. Choose based on the **entire workload**.
 
-### 5.3. `IN` khác một điều kiện bằng đơn
+### 5.3. `IN` Differs from a Single Equality Condition
 
-Giả sử muốn lấy đơn có hai trạng thái:
+Suppose you want orders in two statuses:
 
 ```sql
 SELECT META(o).id, o.status, o.createdAt
@@ -221,13 +221,13 @@ ORDER BY o.createdAt DESC
 LIMIT 20;
 ```
 
-Index `(tenantId, status, createdAt DESC)` tổ chức kết quả theo **từng nhóm status**. Mỗi nhóm có thể được sắp `createdAt DESC`, nhưng hai nhóm ghép lại **không tự tạo thứ tự thời gian giảm dần trên toàn bộ kết quả**. Vì vậy kế hoạch có thể cần thêm operator `Order` hoặc bước hợp nhất có sắp xếp, tùy khả năng của phiên bản và cách optimizer lập kế hoạch.
+The index `(tenantId, status, createdAt DESC)` organizes entries **per status group**. Each group may be sorted by `createdAt DESC`, but combining the two groups **does not automatically produce descending chronological order across the whole result set**. Therefore, the plan may require an extra `Order` operator or a sorted merge step, depending on version capabilities and how the optimizer plans the query.
 
-Đừng khẳng định cứ có `createdAt DESC` trong index là `ORDER BY createdAt DESC` sẽ không phải sort. Hãy kiểm tra `EXPLAIN` trên đúng điều kiện `IN` và số giá trị thực.
+Do not assume that having `createdAt DESC` in the index eliminates sorting for `ORDER BY createdAt DESC`. Check `EXPLAIN` with the exact `IN` condition and actual value count.
 
-## 6. Hướng khóa `ASC`/`DESC` và sự tương thích với `ORDER BY`
+## 6. Key Direction `ASC`/`DESC` and `ORDER BY` Compatibility
 
-Khi định nghĩa index, mỗi khóa có thể được chỉ định hướng sắp:
+When defining an index, each key can specify a sort direction:
 
 ```sql
 CREATE INDEX ix_orders_tenant_created_desc
@@ -237,7 +237,7 @@ ON `commerce`.`sales`.`orders`(
 );
 ```
 
-Với truy vấn:
+With the query:
 
 ```sql
 SELECT META(o).id AS id, o.createdAt
@@ -247,9 +247,9 @@ ORDER BY o.createdAt DESC
 LIMIT 20;
 ```
 
-Do `tenantId` được cố định bằng `=`, `createdAt DESC` là thứ tự trong phần dữ liệu tenant đã chọn. Nếu truy vấn/index đáp ứng các điều kiện pushdown khác, Query Service có thể bỏ được bước sắp xếp bổ sung và giới hạn sớm số kết quả.
+Because `tenantId` is fixed with `=`, `createdAt DESC` gives the order within the selected tenant's slice. If the query/index satisfies other pushdown conditions, the Query Service can skip an extra sort step and apply early limit termination.
 
-Ngược lại:
+Conversely:
 
 ```sql
 SELECT META(o).id AS id, o.status, o.createdAt
@@ -259,20 +259,20 @@ ORDER BY o.createdAt DESC
 LIMIT 20;
 ```
 
-Truy vấn này **không cố định `status`**. Nếu chỉ có index `(tenantId, status, createdAt DESC)`, các entry sẽ được nhóm theo `status` trước; vì vậy index đó không cung cấp sẵn đúng thứ tự `createdAt` trên toàn tenant.
+This query **does not fix `status`**. If only `(tenantId, status, createdAt DESC)` exists, entries are grouped by `status` first; thus that index does not already provide `createdAt` order across the whole tenant.
 
-Các điểm cần phân biệt:
+Points to distinguish:
 
-- `ORDER BY` phải tương thích với thứ tự của các khóa index còn biến thiên sau các khóa đã được cố định.
-- Chỉ định `DESC` là hữu ích khi mẫu truy vấn cần mới nhất trước, nhưng **không có nghĩa** mọi truy vấn `DESC` đều buộc phải tạo index riêng; khả năng quét theo hướng ngược và pushdown phụ thuộc kế hoạch, hướng các khóa, và phiên bản.
-- Với `ORDER BY createdAt DESC, orderNumber DESC`, nếu cần tối ưu cả hai trường, hãy cân nhắc đưa các khóa sắp xếp vào index theo thứ tự tương ứng sau các khóa bằng.
-- Những document có cùng `createdAt` có thể không có thứ tự ổn định giữa các lần truy vấn nếu chỉ sort theo thời gian. Đối với phân trang ổn định, cần thêm khóa phụ có tính duy nhất hoặc thứ tự xác định, rồi kiểm tra index phục vụ đủ `ORDER BY` đó.
+- `ORDER BY` must be compatible with the order of the varying index keys after the fixed equality keys.
+- Specifying `DESC` is helpful when the query pattern wants newest first, but it **does not mean** every `DESC` query forces creating a separate index; reverse scanning and pushdown capability depend on the plan, key directions, and version.
+- For `ORDER BY createdAt DESC, orderNumber DESC`, if both fields need optimization, consider placing the sort keys in the index in matching order after equality keys.
+- Documents with identical `createdAt` values may not have a stable order across queries if sorted only by timestamp. For stable pagination, add a deterministic secondary tie-breaker key with uniqueness, and verify the index covers that full `ORDER BY`.
 
-## 7. Kết nối với repository và `CouchbaseTemplate`
+## 7. Connecting to Repositories and `CouchbaseTemplate`
 
-### 7.1. Document mapping và derived query
+### 7.1. Document Mapping and Derived Queries
 
-Entity minh họa:
+Illustrative entity:
 
 ```java
 import java.time.Instant;
@@ -294,7 +294,7 @@ public class SalesOrder {
     private Instant createdAt;
     private long total;
 
-    // Constructor, getter và setter được lược bỏ.
+    // Constructors, getters and setters omitted.
 }
 ```
 
@@ -318,7 +318,7 @@ public interface SalesOrderRepository
 }
 ```
 
-Ví dụ gọi:
+Example call:
 
 ```java
 var orders = repository.findByTenantIdAndStatusOrderByCreatedAtDesc(
@@ -326,11 +326,11 @@ var orders = repository.findByTenantIdAndStatusOrderByCreatedAtDesc(
 );
 ```
 
-Spring Data sẽ xây dựng truy vấn SQL++ theo các thuộc tính và phép lọc của tên phương thức (tùy phiên bản và cấu hình mapping). Composite index `(tenantId, status, createdAt DESC)` là một **ứng viên**, nhưng cần biết truy vấn thực tế có thêm `_class`, projection hoặc các điều kiện khác không.
+Spring Data constructs the SQL++ query from the method name's properties and filters (depending on version and mapping configuration). The composite index `(tenantId, status, createdAt DESC)` is a **candidate**, though you need to know whether the actual query adds `_class`, projections, or other conditions.
 
-> **Chú ý:** Phương thức trả `List<SalesOrder>` như trên có thể trả rất nhiều document nếu không giới hạn. Ở API thực, nên áp dụng giới hạn/phân trang phù hợp và xem xét projection khi chỉ cần một vài trường.
+> **Attention:** A method returning `List<SalesOrder>` like above can return a huge number of documents if unbounded. In real APIs, apply appropriate limits/pagination and consider projections when only a few fields are needed.
 
-### 7.2. `@Query` minh họa giới hạn và phép lọc chính xác
+### 7.2. `@Query` Illustrating Explicit Limits and Filters
 
 ```java
 import java.util.List;
@@ -346,19 +346,19 @@ public interface SalesOrderRepository
 }
 ```
 
-`#{#n1ql.selectEntity}` và `#{#n1ql.filter}` là biểu thức hỗ trợ tạo truy vấn phù hợp với mapping entity. Mẫu dùng `$1` và `$2` để truyền giá trị truy vấn thay vì ghép trực tiếp đầu vào thành chuỗi.
+`#{#n1ql.selectEntity}` and `#{#n1ql.filter}` are helper expressions that generate a query matching entity mapping. The example uses `$1` and `$2` to pass query values instead of concatenating input directly into strings.
 
-Trong Spring Data Couchbase, một truy vấn entity có thể cần bộ lọc kiểu `_class` hoặc alias đã cấu hình. Nếu Query Service phải lọc thêm `_class`, thứ tự khóa và khả năng covering có thể khác truy vấn SQL++ viết tay. Chỉ đánh giá index dựa trên câu SQL++ **thực sự được gửi từ ứng dụng**.
+In Spring Data Couchbase, an entity query may need a `_class` type filter or a configured alias. If the Query Service must also filter by `_class`, key order and covering eligibility can differ from hand-written SQL++. Only evaluate indexes based on the SQL++ **actually sent by the application**.
 
-### 7.3. `CouchbaseTemplate` và reactive API
+### 7.3. `CouchbaseTemplate` and Reactive APIs
 
-`CouchbaseTemplate` cho phép viết truy vấn linh hoạt thay vì dựa vào tên repository method; khi lệnh chạy qua SQL++, các quy tắc về khóa dẫn đầu, khoảng và thứ tự index vẫn giữ nguyên.
+`CouchbaseTemplate` lets you write flexible queries instead of relying on repository method names; when commands execute via SQL++, the same rules for leading keys, ranges, and index ordering still apply.
 
-Tương tự, `ReactiveCouchbaseRepository` hoặc template reactive thay đổi cách ứng dụng xử lý I/O và stream kết quả, **không thay đổi thực tế** Query/Index Service phải quét bao nhiêu entry. Một query bị sắp xếp hoặc quét thừa vẫn có thể chậm dù API trả `Flux`. Hãy tối ưu đúng chỉ mục trước khi kiểm tra lợi ích xử lý reactive ở tải đồng thời cao.
+Similarly, `ReactiveCouchbaseRepository` or reactive templates change how the application handles I/O and streams results, **not the reality** of how many entries the Query/Index Service must scan. A query performing extra sorting or over-scanning can still be slow even when the API returns `Flux`. Optimize the right indexes first before testing reactive concurrency benefits under high load.
 
-## 8. `EXPLAIN`: kiểm chứng composite index và thứ tự khóa
+## 8. `EXPLAIN`: Verifying Composite Indexes and Key Order
 
-### 8.1. Xem truy vấn có sử dụng index mong đợi không
+### 8.1. Checking Whether the Query Uses the Expected Index
 
 ```sql
 EXPLAIN
@@ -371,23 +371,23 @@ ORDER BY o.createdAt DESC
 LIMIT 20;
 ```
 
-Trong kế hoạch, kiểm tra:
+In the plan, check:
 
-| Thành phần | Câu hỏi cần trả lời |
+| Component | Question to Answer |
 | --- | --- |
-| `IndexScan` / `IndexScan3` | Optimizer chọn composite index nào? Có đúng `ix_orders_tenant_status_created` không? |
-| `spans` hoặc range của index | `tenantId` và `status` đã được dùng để giới hạn dải quét chưa? `createdAt` có áp dụng range không? |
-| `index_key` / `index_order` | Index có thứ tự và hướng khóa tương thích `ORDER BY` không? |
-| `Filter` | Có điều kiện nào chỉ được lọc sau scan, làm tăng lượng dữ liệu cần xét? |
-| `Fetch` | Query Service có phải đọc document gốc vì index chưa chứa đủ trường cần trả không? |
-| `Order` | Có bước sort bổ sung hay có thể dùng thứ tự từ index? |
-| `Limit` | Giới hạn kết quả có được áp dụng hiệu quả trong kế hoạch không? |
+| `IndexScan` / `IndexScan3` | Which composite index did the optimizer choose? Is it `ix_orders_tenant_status_created`? |
+| `spans` or index range | Are `tenantId` and `status` used to narrow the scan range? Is a range applied to `createdAt`? |
+| `index_key` / `index_order` | Are the index key order and direction compatible with `ORDER BY`? |
+| `Filter` | Are any conditions applied only after the scan, increasing the data examined? |
+| `Fetch` | Does the Query Service have to read original documents because the index lacks some returned fields? |
+| `Order` | Is there an extra sort step, or can index order be reused? |
+| `Limit` | Is the result limit enforced efficiently in the plan? |
 
-Tên toán tử và trường JSON thay đổi theo phiên bản Couchbase; thay vì phụ thuộc một tên tuyệt đối, hãy đọc **chức năng** trong kế hoạch cụ thể.
+Operator names and JSON fields vary across Couchbase versions; instead of relying on exact fixed names, read their **function** within the specific plan.
 
-### 8.2. So sánh hai truy vấn chỉ khác điều kiện `status`
+### 8.2. Comparing Two Queries Differing Only by `status`
 
-Truy vấn A:
+Query A:
 
 ```sql
 EXPLAIN
@@ -398,7 +398,7 @@ ORDER BY o.createdAt DESC
 LIMIT 20;
 ```
 
-Truy vấn B:
+Query B:
 
 ```sql
 EXPLAIN
@@ -409,11 +409,11 @@ ORDER BY o.createdAt DESC
 LIMIT 20;
 ```
 
-Đối với index `(tenantId, status, createdAt DESC)`, A cố định hai khóa đầu, còn B chỉ cố định `tenantId`. Vì vậy B có thể cần sort bổ sung hoặc chọn index khác. B là ứng viên cho index `(tenantId, createdAt DESC)` nếu đây là endpoint quan trọng.
+For the index `(tenantId, status, createdAt DESC)`, A fixes the first two keys, whereas B only fixes `tenantId`. Thus B may need extra sorting or pick a different index. B is a candidate for `(tenantId, createdAt DESC)` if this is an important endpoint.
 
-Đây là cách thử nghiệm thực tế để thấy **một trường lọc thiếu đi có thể làm thay đổi cả phương án sắp xếp**.
+This is a practical experiment to see how **omitting a single filter field can alter the entire sorting plan**.
 
-### 8.3. Kiểm tra trạng thái chỉ mục
+### 8.3. Checking Index Status
 
 ```sql
 SELECT name, state, index_key, condition
@@ -423,9 +423,9 @@ WHERE bucket_id = "commerce"
   AND keyspace_id = "orders";
 ```
 
-Chỉ mục cần được tạo và hoàn tất build, thường ở trạng thái `online`, trước khi optimizer có thể dùng. Để đánh giá thời gian thực, cần quan sát Query Profile/metrics trên dữ liệu có phân bố đại diện: số entry quét, document fetch, thời gian sort, độ trễ p95/p99 và tài nguyên Index Service.
+An index must be created and finish building, typically reaching the `online` state, before the optimizer can use it. To evaluate real-world timing, inspect Query Profile/metrics on data with representative distribution: scanned entries, fetched documents, sort time, p95/p99 latency, and Index Service resources.
 
-Có thể dùng gợi ý `USE INDEX` để **chẩn đoán** hai index khi tìm hiểu kế hoạch:
+You can use the `USE INDEX` hint to **diagnose** two indexes while studying plans:
 
 ```sql
 EXPLAIN
@@ -437,13 +437,13 @@ ORDER BY o.createdAt DESC
 LIMIT 20;
 ```
 
-Hint cho phép thử một đường truy cập, nhưng **không nên mặc định ép index trong mọi truy vấn production**: hint có thể trở nên không tối ưu khi dữ liệu, cardinality hoặc danh sách index thay đổi. So sánh kế hoạch có/không có hint cùng metrics trước khi quyết định.
+Hints let you test an access path, but **you should not force indexes by default in production queries**: a hint can become suboptimal as data, cardinality, or available indexes evolve. Compare plans with and without hints alongside metrics before deciding.
 
-## 9. Mở rộng: covering index, biểu thức và partial index
+## 9. Extensions: Covering Indexes, Expressions, and Partial Indexes
 
-### 9.1. Thứ tự khóa và covering là hai mục tiêu khác nhau
+### 9.1. Key Order and Covering Are Two Separate Goals
 
-Giả sử bảng danh sách chỉ cần `tenantId`, `status`, `createdAt` và `total`:
+Suppose a list table only needs `tenantId`, `status`, `createdAt`, and `total`:
 
 ```sql
 CREATE INDEX ix_orders_list_cover
@@ -458,13 +458,13 @@ ORDER BY o.createdAt DESC
 LIMIT 20;
 ```
 
-Ba khóa đầu phục vụ lọc và sắp xếp; `total` ở sau giúp truy vấn có cơ hội lấy đủ thông tin từ index mà không phải `Fetch` JSON gốc. Một index được gọi là **covering** đối với *truy vấn cụ thể*, không phải mọi query dùng index đó.
+The first three keys serve filtering and sorting; `total` at the end gives the query a chance to retrieve everything from the index without having to `Fetch` original JSON. An index is called **covering** for a *specific query*, not for every query that uses that index.
 
-Nếu repository trả đầy đủ entity, gồm các trường ngoài index và metadata mapping, kế hoạch có thể vẫn phải `Fetch`. Tăng số trường trong index để cover mọi entity thường không kinh tế; hãy đo lợi ích trên các projection nhỏ, đọc nhiều.
+If a repository returns the full entity, including fields outside the index and mapping metadata, the plan may still have to `Fetch`. Expanding an index to cover whole entities is rarely economical; measure the benefit on small, read-heavy projections.
 
-### 9.2. Khi trường lọc là một biểu thức
+### 9.2. When a Filter Field Is an Expression
 
-Truy vấn:
+Query:
 
 ```sql
 SELECT META(o).id, o.customerId
@@ -473,7 +473,7 @@ WHERE o.tenantId = "T-A"
   AND LOWER(o.customerId) = "c-42";
 ```
 
-Một index chỉ chứa `customerId` thuần túy không đồng nghĩa khớp hoàn toàn phép so sánh `LOWER(customerId)`. Có thể thiết kế **expression index** theo mẫu dùng thật:
+An index containing plain `customerId` does not necessarily match `LOWER(customerId)` directly. You can design an **expression index** following the actual usage pattern:
 
 ```sql
 CREATE INDEX ix_orders_tenant_customer_lower
@@ -483,11 +483,11 @@ ON `commerce`.`sales`.`orders`(
 );
 ```
 
-Biểu thức trong query phải tương thích với biểu thức index để optimizer có thể sử dụng. Nếu có thể chuẩn hóa dữ liệu ngay khi ghi, cũng nên cân nhắc tránh áp dụng hàm ở mọi truy vấn; chọn dựa trên yêu cầu dữ liệu và đo lường.
+The expression in the query must be compatible with the index expression for the optimizer to use it. If you can normalize data on write, consider doing so to avoid applying functions on every query; choose based on data requirements and measurements.
 
-### 9.3. Khi chỉ truy vấn một tập document có điều kiện cố định
+### 9.3. When Querying Only a Fixed-Condition Document Subset
 
-Nếu dashboard luôn lọc `status = "OPEN"` và `tenantId = ?`, có thể dùng partial index:
+If a dashboard always filters `status = "OPEN"` and `tenantId = ?`, a partial index can be used:
 
 ```sql
 CREATE INDEX ix_orders_open_tenant_created
@@ -498,56 +498,56 @@ ON `commerce`.`sales`.`orders`(
 WHERE `status` = "OPEN";
 ```
 
-Index này gồm những entry thỏa predicate `status = "OPEN"`. Nó có thể nhỏ hơn index chứa tất cả trạng thái; nhưng chỉ phù hợp khi truy vấn **hàm ý được điều kiện partial index**. Nếu `status` là tham số động, phải xác minh prepared query và kế hoạch thực tế, không mặc định index được chọn cho mọi giá trị.
+This index includes entries satisfying the predicate `status = "OPEN"`. It can be smaller than an index covering all statuses; however, it only applies when the query **implies the partial index condition**. If `status` is a dynamic parameter, verify prepared queries and actual plans rather than assuming the index is chosen for every value.
 
-## 10. Lưu ý vận hành: nhiều index hơn không luôn tốt hơn
+## 10. Operational Notes: More Indexes Are Not Always Better
 
-Composite index thường giúp giảm số entry quét, nhưng mỗi index là cấu trúc phải được duy trì khi document thay đổi. Thêm nhiều index gần giống nhau có thể làm:
+Composite indexes often reduce scanned entries, yet each index is a structure that must be maintained whenever documents change. Adding many similar indexes can:
 
-- Tăng dung lượng index, tài nguyên Index Service và thời gian build.
-- Tăng công việc cập nhật khi insert, update, delete hoặc document hết hạn theo TTL.
-- Phức tạp hóa lựa chọn của optimizer và quy trình triển khai, điều chỉnh, gỡ bỏ.
+- Increase index storage, Index Service resources, and build time.
+- Increase update work on inserts, updates, deletes, or TTL expirations.
+- Complicate optimizer choices and deployment, tuning, and retirement workflows.
 
-Do đó, khi hai endpoint có thể dùng chung index, hãy đo xem việc dùng chung có đủ hiệu năng không trước khi tạo thêm index. Khi các mẫu truy vấn có **thứ tự khóa dẫn đầu khác nhau** hoặc yêu cầu sắp xếp không tương thích, nhiều index chuyên biệt đôi khi cần thiết.
+Therefore, when two endpoints can share an index, measure whether sharing delivers sufficient performance before creating another index. When query patterns require **different leading keys** or incompatible sort orders, multiple specialized indexes are sometimes necessary.
 
-**Tính nhất quán không do thứ tự index quyết định.** GSI được cập nhật bất đồng bộ với KV write; truy vấn SQL++ dùng `NOT_BOUNDED` có thể tạm đọc dữ liệu cũ sau khi `save(...)`. `REQUEST_PLUS` yêu cầu chờ index bắt kịp cập nhật có liên quan, giúp kết quả mới hơn nhưng có thể tăng độ trễ. Đọc lại một document đã biết ID bằng KV là trường hợp khác với lọc tập document qua SQL++.
+**Consistency is not determined by index key order.** GSIs update asynchronously relative to KV writes; SQL++ queries using `NOT_BOUNDED` may temporarily read stale data after `save(...)`. `REQUEST_PLUS` waits for the index to catch up with relevant updates, providing fresher results at the potential cost of higher latency. Reading back a single document with a known ID via KV is a different case from filtering document sets via SQL++.
 
-CAS hỗ trợ cập nhật có điều kiện theo version document, giao dịch cung cấp phạm vi nguyên tử theo cơ chế giao dịch, còn TTL liên quan vòng đời document. Cả ba không thể sửa một truy vấn bị quét index rộng do đặt sai thứ tự trường. Ngược lại, index phù hợp cũng không tự giải quyết xung đột ghi hoặc yêu cầu nhất quán của nghiệp vụ.
+CAS supports conditional updates by document version, transactions provide atomicity across an operation scope, and TTL governs document lifetime. None of those three can fix a query doing a wide index scan due to poorly ordered keys. Conversely, a well-ordered index does not on its own resolve write conflicts or business consistency requirements.
 
-## 11. Bài thực hành thiết kế thứ tự khóa từ workload
+## 11. Practice Exercise: Designing Key Order from Workload
 
-Giả sử có bốn endpoint cùng dùng `commerce.sales.orders`:
+Suppose four endpoints share `commerce.sales.orders`:
 
-| API | SQL++ cốt lõi | Index khởi đầu đáng thử |
+| API | Core SQL++ | Worthy Starting Index Candidate |
 | --- | --- | --- |
-| A. Danh sách theo tenant và trạng thái | `tenantId = ? AND status = ? ORDER BY createdAt DESC` | `(tenantId, status, createdAt DESC)` |
-| B. Đơn mới của tenant, mọi trạng thái | `tenantId = ? ORDER BY createdAt DESC` | `(tenantId, createdAt DESC)` |
-| C. Báo cáo đơn trả tiền toàn hệ thống | `status = ? AND createdAt >= ?` | `(status, createdAt DESC)` |
-| D. Lịch sử của một khách trong tenant | `tenantId = ? AND customerId = ? ORDER BY createdAt DESC` | `(tenantId, customerId, createdAt DESC)` |
+| A. List by tenant and status | `tenantId = ? AND status = ? ORDER BY createdAt DESC` | `(tenantId, status, createdAt DESC)` |
+| B. Tenant's recent orders, all statuses | `tenantId = ? ORDER BY createdAt DESC` | `(tenantId, createdAt DESC)` |
+| C. System-wide paid order report | `status = ? AND createdAt >= ?` | `(status, createdAt DESC)` |
+| D. History of a customer within a tenant | `tenantId = ? AND customerId = ? ORDER BY createdAt DESC` | `(tenantId, customerId, createdAt DESC)` |
 
-Các index trong bảng là **ứng viên** cần kiểm chứng, không phải danh sách bắt buộc phải tạo. Nếu B ít dùng và chấp nhận độ trễ cao hơn, nhóm có thể cân nhắc chưa tạo index riêng. Nếu C quét phần lớn đơn toàn hệ thống, cần đo độ chọn lọc của `status` và giới hạn ngày trước khi kỳ vọng một index sẽ giải quyết hết chi phí truy vấn.
+The indexes in the table are **candidates** to validate, not a mandatory list to create blindly. If B is rarely called and higher latency is acceptable, the team might defer creating a dedicated index. If C scans a large share of orders across the whole system, measure `status` selectivity and date bounds before expecting one index to solve all query cost.
 
-### Thực hiện từng bước
+### Step-by-Step Execution
 
-**Bước 1 — Ghi lại SQL++ thực.** Kiểm tra câu lệnh phát sinh từ repository, `@Query` hoặc `CouchbaseTemplate`, bao gồm `_class`, `ORDER BY`, `LIMIT`, bộ lọc khoảng và projection.
+**Step 1 — Record the actual SQL++.** Inspect the statement generated by repositories, `@Query`, or `CouchbaseTemplate`, including `_class`, `ORDER BY`, `LIMIT`, range filters, and projections.
 
-**Bước 2 — Phân nhóm khóa theo vai trò.** Đánh dấu trường được so bằng, trường được so khoảng, trường sắp xếp và trường chỉ nằm trong `SELECT`. Đặc biệt, không đặt một trường chỉ để hiển thị lên trước trường dùng lọc chỉ vì nó xuất hiện đầu tiên trong entity.
+**Step 2 — Group keys by role.** Mark equality-compared fields, range-compared fields, sort fields, and fields appearing only in `SELECT`. In particular, never place a display-only field before filter fields just because it appears first in the entity class.
 
-**Bước 3 — Đề xuất ít nhất hai thứ tự khi có nhiều mẫu truy vấn.** Chẳng hạn so sánh `(tenantId, status, createdAt DESC)` với `(status, tenantId, createdAt DESC)`. Đối chiếu số endpoint có thể dùng tiền tố của mỗi cách.
+**Step 3 — Propose at least two orderings when multiple query patterns exist.** For instance, compare `(tenantId, status, createdAt DESC)` with `(status, tenantId, createdAt DESC)`. Compare how many endpoints can reuse each prefix.
 
-**Bước 4 — Kiểm tra kế hoạch.** Chạy `EXPLAIN` cho A, B, C, D với từng index. Kiểm tra `IndexScan`, spans, `Order`, `Fetch` và các điều kiện không được đẩy xuống scan.
+**Step 4 — Check execution plans.** Run `EXPLAIN` for A, B, C, and D with each index. Inspect `IndexScan`, spans, `Order`, `Fetch`, and conditions not pushed down to the scan.
 
-**Bước 5 — Đo trên dữ liệu đại diện.** Dùng Query Profile/metrics ở tập dữ liệu đủ lớn, có phân bố tenant lớn/nhỏ và trạng thái phổ biến/hiếm. Đo cả thời gian response và chi phí insert/update khi thêm index.
+**Step 5 — Measure on representative data.** Use Query Profile/metrics on a sufficiently large dataset featuring large/small tenants and common/rare statuses. Measure both response time and insert/update cost when adding indexes.
 
-**Bước 6 — Giữ lại index thật sự cần.** Tài liệu hóa endpoint sử dụng index, đặt tên rõ ràng và xác minh kế hoạch của các endpoint trước khi loại bỏ index cũ.
+**Step 6 — Keep only truly necessary indexes.** Document which endpoints use each index, name them clearly, and verify endpoint plans before dropping old indexes.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Với index `(tenantId, status, createdAt DESC)`, vì sao `WHERE tenantId = ? AND status = ?` có lợi hơn `WHERE status = ?`?
-2. Vì sao `WHERE tenantId = ? ORDER BY createdAt DESC` có thể cần một index khác nếu index hiện có chèn `status` giữa `tenantId` và `createdAt`?
-3. Khi cả `tenantId` và `status` đều được so bằng, trường nào nên đứng trước? Cần xem thêm mẫu truy vấn gì trước khi quyết định?
-4. Vì sao `status IN ["PAID", "SHIPPED"]` có thể cần sắp xếp bổ sung dù khóa `createdAt DESC` nằm trong index?
-5. Sự khác nhau giữa “index có chứa trường `total`” và “index cover được truy vấn” là gì?
-6. Vì sao cần phân tích SQL++ được Spring Data thực sự phát ra, thay vì chỉ nhìn tên phương thức repository?
+1. With index `(tenantId, status, createdAt DESC)`, why does `WHERE tenantId = ? AND status = ?` benefit more than `WHERE status = ?`?
+2. Why might `WHERE tenantId = ? ORDER BY createdAt DESC` need another index if the existing index places `status` between `tenantId` and `createdAt`?
+3. When both `tenantId` and `status` have equality conditions, which field should come first? What additional query patterns should be reviewed before deciding?
+4. Why might `status IN ["PAID", "SHIPPED"]` require extra sorting even though `createdAt DESC` is in the index?
+5. What is the difference between "the index contains the `total` field" and "the index covers the query"?
+6. Why is it necessary to analyze the SQL++ actually emitted by Spring Data instead of looking solely at repository method names?
 
-**Kết luận:** Composite index phát huy sức mạnh khi **thứ tự khóa phản ánh cách truy vấn thu hẹp dữ liệu và sắp xếp kết quả**. Trong Spring Data Couchbase, bắt đầu từ SQL++ thật của repository/template, đặt các khóa bằng thường xuyên dùng chung trước khóa khoảng hoặc sắp xếp, xem xét khả năng dùng lại tiền tố và kiểm tra `EXPLAIN`. Một thiết kế tốt luôn cân đối hiệu năng truy vấn với chi phí duy trì chỉ mục và yêu cầu nhất quán của hệ thống.
+**Conclusion:** Composite indexes shine when **key order reflects how queries narrow data and order results**. In Spring Data Couchbase, start from the real SQL++ generated by repositories/templates, place frequently co-filtered equality keys before range or sort keys, evaluate prefix reuse, and check `EXPLAIN`. A strong design always balances query performance with index maintenance costs and system consistency requirements.

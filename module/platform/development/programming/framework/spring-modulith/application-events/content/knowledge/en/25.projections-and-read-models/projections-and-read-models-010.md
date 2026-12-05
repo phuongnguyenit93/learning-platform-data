@@ -1,43 +1,43 @@
-# Projection theo module
+# Module-Scoped Projections
 
-*Tổ chức read model theo quyền sở hữu dữ liệu và ranh giới module Spring Modulith*
+*Organizing read models around data ownership and Spring Modulith module boundaries*
 
-Trong một ứng dụng Spring Modulith, mỗi module nên sở hữu dữ liệu và quy tắc nghiệp vụ của mình. Khi một module khác cần thông tin để phục vụ truy vấn, báo cáo hoặc tìm kiếm, việc đọc trực tiếp bảng dữ liệu hay repository nội bộ của module nguồn sẽ tạo phụ thuộc vào cách triển khai của module đó. **Projection theo module** giải quyết vấn đề bằng cách để module cần dữ liệu tự xây dựng read model từ application event mà module sở hữu dữ liệu phát ra.
+In a Spring Modulith application, each module should own its data and business rules. When another module needs information for querying, reporting, or searching, reading the source module's data tables or internal repositories directly creates coupling to that module's implementation. **Module-scoped projections** solve this problem by having the consuming module build its own read model from application events emitted by the module owning the data.
 
-Module nguồn tiếp tục quản lý aggregate và transaction ghi. Nó phát event mô tả sự kiện nghiệp vụ đã xảy ra. Module tiêu thụ nhận event và cập nhật read model thuộc quyền sở hữu của chính nó. Cách tổ chức này giữ ranh giới dữ liệu rõ ràng, cho phép mỗi module tối ưu truy vấn theo nhu cầu riêng và giảm phụ thuộc giữa các module.
+The source module continues managing aggregates and write transactions. It emits events describing business events that occurred. Consuming modules receive events and update read models under their own ownership. This organization keeps data boundaries clear, allows each module to optimize queries for its own needs, and reduces dependencies between modules.
 
-## 1. Vì sao projection nên thuộc về module tiêu thụ?
+## 1. Why should a projection belong to the consuming module?
 
-Giả sử ứng dụng có các module `orders`, `customers` và `reporting`. Module `orders` quản lý đơn hàng và trạng thái thanh toán. Module `reporting` cần hiển thị tổng doanh thu theo ngày và số đơn hàng theo trạng thái. Nếu `reporting` truy vấn trực tiếp bảng `orders` hoặc dùng repository nội bộ của `orders`, cấu trúc lưu trữ của module nguồn trở thành hợp đồng ngầm.
+Suppose the application has `orders`, `customers`, and `reporting` modules. The `orders` module manages orders and payment statuses. The `reporting` module needs to display daily revenue totals and order counts by status. If `reporting` directly queries `orders` tables or uses `orders` internal repositories, the source module's storage schema becomes an implicit contract.
 
-Khi `orders` đổi cách lưu aggregate, đổi schema hoặc tách bảng, `reporting` có thể bị ảnh hưởng dù quy tắc báo cáo không đổi. Thay vào đó, `orders` phát event như `OrderCompleted`; `reporting` nhận event và cập nhật bảng tổng hợp riêng. Module `reporting` chỉ phụ thuộc vào ý nghĩa của event contract.
+When `orders` changes how it stores aggregates, alters schemas, or splits tables, `reporting` can break even though reporting rules have not changed. Instead, `orders` emits events like `OrderCompleted`; `reporting` receives the event and updates its own summary table. The `reporting` module depends only on the semantics of the event contract.
 
-| Trách nhiệm | Module sở hữu | Ví dụ |
+| Responsibility | Owning module | Example |
 |---|---|---|
-| Dữ liệu nghiệp vụ chuẩn và quy tắc ghi | `orders` | Aggregate đơn hàng, trạng thái thanh toán |
-| Event mô tả thay đổi đã commit | `orders` | `OrderCompleted`, `OrderCancelled` |
-| Read model phục vụ báo cáo | `reporting` | Tổng doanh thu theo ngày, số đơn theo trạng thái |
-| Read model phục vụ tìm kiếm | `search` | Tài liệu tìm kiếm đơn hàng theo khách hàng |
-| API truy vấn read model | Module tiêu thụ | `ReportingQueryService`, `OrderSearchQuery` |
+| Canonical business data and write rules | `orders` | Order aggregate, payment status |
+| Events describing committed changes | `orders` | `OrderCompleted`, `OrderCancelled` |
+| Read model for reporting | `reporting` | Daily revenue totals, order counts by status |
+| Read model for search | `search` | Search documents for orders by customer |
+| Query API for read model | Consuming module | `ReportingQueryService`, `OrderSearchQuery` |
 
-Read model là dữ liệu được dẫn xuất. Nó không trở thành nguồn dữ liệu chuẩn cho quy tắc ghi của module nguồn. Khi cần thay đổi trạng thái đơn hàng, lệnh nghiệp vụ vẫn phải đi qua API hoặc use case của `orders`.
+Read models are derived data. They do not become the canonical data source for the source module's write rules. When order status needs to change, business commands must still go through the API or use cases of `orders`.
 
-## 2. Phân biệt projection nội bộ và projection liên module
+## 2. Distinguishing internal projections and cross-module projections
 
-Projection có thể được dùng ngay trong module sở hữu dữ liệu hoặc được xây dựng trong module khác:
+Projections can be used within the module owning the data or built inside another module:
 
-- **Projection nội bộ:** module dùng event hoặc dữ liệu của chính mình để tạo cấu trúc đọc phù hợp với truy vấn. Module vẫn kiểm soát cả nguồn và read model.
-- **Projection liên module:** module tiêu thụ nhận event từ module nguồn và tạo bản chiếu riêng. Module tiêu thụ chỉ biết event contract, không truy cập repository hoặc entity nội bộ của nguồn.
+- **Internal projection:** a module uses its own events or data to create read structures tailored to queries. The module controls both the source and the read model.
+- **Cross-module projection:** a consuming module receives events from a source module and builds its own projection. The consuming module knows only the event contract and never accesses the source's internal repositories or entities.
 
-Ví dụ, `orders` có thể tạo `OrderListView` nội bộ để hiển thị danh sách đơn hàng. `reporting` có thể nhận `OrderCompleted` và tạo `DailyRevenueView`. Hai projection phục vụ mục đích khác nhau và có vòng đời triển khai riêng.
+For example, `orders` can create an internal `OrderListView` to display an order list. `reporting` can receive `OrderCompleted` and build `DailyRevenueView`. The two projections serve different purposes and have independent deployment lifecycles.
 
-Không nên tạo một read model trung tâm chứa mọi bảng và quy tắc của tất cả module. Một mô hình như vậy dễ trở thành nơi phụ thuộc chéo, khiến mỗi thay đổi cần phối hợp nhiều nhóm. Hãy để module tiêu thụ sở hữu projection đúng với nhu cầu truy vấn của nó; nếu giao diện cần ghép dữ liệu từ nhiều module, có thể tổng hợp ở lớp truy vấn hoặc API composition phù hợp.
+Avoid creating a single centralized read model containing every table and rule from all modules. Such a model easily becomes a point of cross-cutting coupling, requiring multi-team coordination for every change. Let each consuming module own the projection tailored to its query needs; if a UI needs to combine data from multiple modules, aggregate at the query layer or use appropriate API composition.
 
-## 3. Thiết kế event contract từ module nguồn
+## 3. Designing event contracts from the source module
 
-Event liên module là hợp đồng giao tiếp. Nó nên mô tả một sự kiện nghiệp vụ đã xảy ra, có tên và dữ liệu ổn định, không phơi bày cấu trúc lưu trữ nội bộ.
+Cross-module events are communication contracts. They should describe a business event that occurred, with stable names and data, without exposing internal storage structures.
 
-Ví dụ module `orders` công bố event:
+Example event published by the `orders` module:
 
 ```java
 package com.acme.orders;
@@ -56,21 +56,21 @@ public record OrderCompleted(
 ) {}
 ```
 
-Các trường có mục đích rõ ràng:
+Fields serve clear purposes:
 
-- `eventId` định danh lần phát event, dùng cho idempotency và truy vết.
-- `orderId` và `customerId` là định danh nghiệp vụ ổn định.
-- `total` là giá trị cần cho consumer; phải thống nhất currency và quy tắc scale nếu nhiều loại tiền tệ được hỗ trợ.
-- `occurredAt` biểu thị thời điểm nghiệp vụ xảy ra, không phải thời điểm consumer nhận event.
-- `schemaVersion` giúp consumer nhận biết phiên bản hợp đồng khi cần chuyển đổi.
+- `eventId` identifies the event emission for idempotency and tracing.
+- `orderId` and `customerId` are stable business identifiers.
+- `total` is the value needed by consumers; currency and scale rules must be agreed upon if multiple currencies are supported.
+- `occurredAt` indicates when the business event occurred, not when the consumer received it.
+- `schemaVersion` helps consumers recognize contract versions when transformation is needed.
 
-Không đưa JPA entity, lazy relationship, repository, internal status object hoặc toàn bộ aggregate vào event. Consumer không nên phải biết package persistence hay cấu trúc bảng của `orders`. Chỉ phát các trường cần thiết và đã được phép chia sẻ; dữ liệu nhạy cảm nên được giảm thiểu hoặc thay bằng định danh tham chiếu.
+Do not include JPA entities, lazy relationships, repositories, internal status objects, or whole aggregates in events. Consumers should not need to know `orders` persistence packages or table structures. Emit only necessary fields permitted for sharing; sensitive data should be minimized or replaced with reference identifiers.
 
-Tên event nên mô tả điều đã xảy ra (`OrderCompleted`) thay vì yêu cầu module khác làm điều gì đó (`CreateInvoice`). Lệnh và sự kiện có ý nghĩa khác nhau: command yêu cầu hành động; event ghi nhận một sự thật đã xảy ra.
+Event names should describe what happened (`OrderCompleted`) rather than asking another module to do something (`CreateInvoice`). Commands and events carry different meanings: a command requests an action; an event records a fact that has occurred.
 
-## 4. Phát event trong module sở hữu dữ liệu
+## 4. Publishing events in the data-owning module
 
-Module nguồn cập nhật aggregate và phát event trong cùng transaction nghiệp vụ. Với Spring, có thể dùng `ApplicationEventPublisher`:
+The source module updates the aggregate and publishes the event within the same business transaction. With Spring, `ApplicationEventPublisher` can be used:
 
 ```java
 package com.acme.orders;
@@ -114,13 +114,13 @@ class CompleteOrder {
 }
 ```
 
-Event được phát trong transaction cập nhật đơn hàng. Transaction rollback thì thay đổi nghiệp vụ và publication tương ứng không được xem là đã commit. Với transactional listener của Spring Modulith, việc xử lý thường diễn ra sau commit theo cấu hình listener.
+The event is published inside the transaction updating the order. If the transaction rolls back, the business change and corresponding publication are not considered committed. With Spring Modulith transactional listeners, processing typically runs after commit according to listener configuration.
 
-Event type cần nằm ở phần contract mà module tiêu thụ được phép phụ thuộc. Module nguồn không cần công khai repository hoặc entity chỉ để consumer tạo read model. Cách tổ chức package và named interface tùy cấu trúc module của ứng dụng, nhưng cần giữ API event nhỏ và có chủ đích.
+The event type must reside in the contract surface that consuming modules are permitted to depend on. The source module does not need to expose repositories or entities just so consumers can build read models. Package organization and named interfaces depend on the application's module layout, while keeping the event API small and intentional.
 
-## 5. Consumer xây dựng read model của chính module mình
+## 5. Consumers building their own module's read model
 
-Module `reporting` định nghĩa projection và listener riêng. Bảng read model thuộc quyền sở hữu của `reporting`; nó có thể được tối ưu cho truy vấn báo cáo mà không làm thay đổi schema của `orders`.
+The `reporting` module defines its own projection and listener. The read model table is owned by `reporting`; it can be optimized for reporting queries without altering the schema of `orders`.
 
 ```java
 package com.acme.reporting;
@@ -145,9 +145,9 @@ class OrderCompletedProjectionListener {
 }
 ```
 
-`@ApplicationModuleListener` là lựa chọn thường dùng cho listener xử lý bất đồng bộ sau commit trong transaction riêng. Listener chỉ gọi thành phần projection của `reporting`; nó không truy cập `OrderRepository` hay entity của `orders`.
+`@ApplicationModuleListener` is the common choice for listeners running asynchronously after commit in a separate transaction. The listener calls only `reporting` projection components; it never accesses `OrderRepository` or `orders` entities.
 
-Projection có thể cập nhật bảng tổng hợp:
+The projection can update a summary table:
 
 ```java
 @Transactional
@@ -164,52 +164,52 @@ public void apply(OrderCompleted event) {
 }
 ```
 
-Ví dụ giả định `dailyRevenue` và `processedEvents` được lưu trong cùng cơ sở dữ liệu và transaction. Cần dùng unique constraint trên event ID để bảo vệ trường hợp hai worker xử lý trùng đồng thời. Nếu cập nhật read model thất bại, transaction rollback để listener có thể được retry theo cơ chế đã cấu hình.
+The example assumes `dailyRevenue` and `processedEvents` are stored in the same database and transaction. Use a unique constraint on the event ID to guard against two workers processing a duplicate concurrently. If updating the read model fails, the transaction rolls back so the listener can be retried according to the configured mechanism.
 
-## 6. Giữ ranh giới module khi truy vấn
+## 6. Preserving module boundaries when querying
 
-Module tiêu thụ nên truy vấn read model mà nó sở hữu. Ví dụ `reporting` cung cấp `ReportingQueryService` đọc `DailyRevenueView`; `search` cung cấp `OrderSearchQuery` đọc index tìm kiếm của `search`. Các module khác gọi API truy vấn được công khai thay vì truy cập repository hoặc bảng dữ liệu nội bộ.
+Consuming modules should query the read models they own. For example, `reporting` exposes `ReportingQueryService` reading `DailyRevenueView`; `search` exposes `OrderSearchQuery` reading `search`'s search index. Other modules call published query APIs instead of accessing internal repositories or data tables.
 
-Một số nguyên tắc giúp giữ ranh giới:
+Principles that help preserve boundaries:
 
-- Không import entity, repository hoặc persistence adapter nội bộ của module nguồn.
-- Không tạo foreign key hoặc join trực tiếp giữa các bảng thuộc quyền sở hữu của các module khác nhau như một cách giao tiếp mặc định.
-- Dùng ID nghiệp vụ trong event để consumer tham chiếu dữ liệu cần thiết.
-- Nếu consumer cần thêm dữ liệu, đánh giá xem event contract có nên chứa trường đó hay module nguồn nên cung cấp một API truy vấn được công khai.
-- Không để consumer cập nhật ngược bảng của module nguồn; thay đổi nghiệp vụ phải đi qua command/API của module sở hữu.
+- Do not import entities, repositories, or internal persistence adapters of the source module.
+- Do not create foreign keys or direct joins across tables owned by different modules as a default communication mechanism.
+- Use business IDs in events so consumers can reference needed data.
+- If a consumer needs extra data, evaluate whether the event contract should carry that field or whether the source module should expose a public query API.
+- Do not let consumers update the source module's tables directly; business changes must go through the owning module's commands/APIs.
 
-Ranh giới này không cấm mọi truy vấn đồng bộ. Có những trường hợp cần phản hồi tức thời hoặc dữ liệu không phù hợp để sao chép; khi đó dùng API công khai của module nguồn. Projection theo event phù hợp khi consumer cần dữ liệu đọc riêng, chấp nhận độ trễ nhất quán và muốn giảm phụ thuộc runtime.
+These boundaries do not forbid every synchronous query. Some cases require immediate responses or data unsuitable for replication; in those cases, use the source module's public API. Event-driven projections fit when consumers need dedicated read data, accept consistency lag, and want to reduce runtime coupling.
 
-## 7. Eventual consistency và trải nghiệm truy vấn
+## 7. Eventual consistency and query experience
 
-Projection liên module thường được cập nhật sau khi transaction của module nguồn commit. Vì listener có thể chạy bất đồng bộ, lệnh hoàn tất đơn hàng có thể trả về trước khi báo cáo hoặc tìm kiếm phản ánh thay đổi mới nhất. Đây là **eventual consistency**.
+Cross-module projections are typically updated after the source module's transaction commits. Because listeners can run asynchronously, the order completion command may return before reporting or search reflects the latest change. This is **eventual consistency**.
 
-Ứng dụng cần thể hiện điều này trong hợp đồng API và giao diện:
+Applications must reflect this in API contracts and UIs:
 
-- Trang chi tiết đơn hàng có thể đọc trạng thái chuẩn từ `orders` nếu cần kết quả mới nhất ngay sau command.
-- Dashboard báo cáo có thể chấp nhận cập nhật chậm vài giây và hiển thị thời điểm dữ liệu được cập nhật gần nhất.
-- Tìm kiếm có thể tạm thời chưa thấy đơn hàng vừa tạo; giao diện có thể dùng trạng thái chờ hoặc truy vấn lại sau một khoảng thời gian.
-- Nếu cần xác nhận read-your-writes, command có thể trả về phiên bản hoặc event ID để client chờ projection bắt kịp vị trí tương ứng.
+- An order detail page can read canonical status from `orders` if the latest result is needed immediately after a command.
+- A reporting dashboard can tolerate a few seconds of delay and show the timestamp of when data was last updated.
+- Search might temporarily miss a newly created order; the UI can show a pending indicator or re-query after an interval.
+- If read-your-writes confirmation is required, the command can return a version or event ID so clients can wait until the projection catches up to that point.
 
-Không giả định rằng publish event đồng nghĩa tất cả projection đã cập nhật. Hãy xác định mức trễ chấp nhận được, cách phát hiện projection lag và hành vi khi consumer ngừng hoạt động.
+Do not assume publishing an event means all projections have updated. Define acceptable lag limits, how projection lag is detected, and behavior when a consumer stops operating.
 
-## 8. Idempotency, thứ tự và sửa sai
+## 8. Idempotency, ordering, and corrections
 
-Một listener có thể nhận lại event nếu xử lý thất bại hoặc tiến trình dừng trước khi publication được ghi nhận hoàn tất. Projection cần idempotent để event trùng không cộng doanh thu hai lần hoặc tạo bản ghi lặp.
+A listener may receive an event again if processing fails or the process stops before the publication is recorded as complete. Projections must be idempotent so duplicate events do not double-count revenue or create duplicate records.
 
-Các cách thường dùng:
+Common techniques:
 
-- Lưu `eventId` đã áp dụng trong bảng inbox có unique constraint.
-- Cập nhật read model và ghi dấu event trong cùng transaction.
-- Dùng aggregate sequence hoặc version để phát hiện event đến thiếu hoặc sai thứ tự khi projection phụ thuộc thứ tự.
-- Dùng phép cập nhật idempotent như upsert trạng thái theo version thay vì tăng giá trị không kiểm soát.
-- Với event sửa sai, phát event bù trừ hoặc event điều chỉnh có định danh riêng; không âm thầm sửa lịch sử đã phát.
+- Store applied `eventId` values in an inbox table with a unique constraint.
+- Update the read model and record the event marker in the same transaction.
+- Use aggregate sequences or versions to detect missing or out-of-order events when the projection depends on order.
+- Use idempotent updates such as versioned state upserts instead of uncontrolled value increments.
+- For corrective events, emit compensating or adjustment events with distinct identifiers; never silently edit previously published history.
 
-Nếu projection là phép cộng dồn, cần xác định cách xử lý `OrderCancelled`, hoàn tiền hoặc điều chỉnh giá. Không thể chỉ cộng `OrderCompleted` rồi bỏ qua các sự kiện sau đó. Read model phải phản ánh vòng đời nghiệp vụ mà nó cần hiển thị.
+If a projection performs accumulations, define how `OrderCancelled`, refunds, or price adjustments are handled. You cannot simply add `OrderCompleted` and ignore subsequent lifecycle events. Read models must reflect the full business lifecycle they are meant to display.
 
-## 9. Nhiều consumer và nhiều read model
+## 9. Multiple consumers and multiple read models
 
-Một event có thể phục vụ nhiều module, mỗi module xây dựng một projection riêng. Ví dụ:
+A single event can serve multiple modules, each building its own projection. Example:
 
 ```mermaid
 flowchart TD
@@ -222,56 +222,56 @@ flowchart TD
     E --> H[(Customer activity view)]
 ```
 
-Các consumer độc lập có tiến độ và chính sách lỗi riêng. Listener `reporting` thất bại không nên làm module `search` mất khả năng cập nhật projection của nó. Event publication registry của Spring Modulith theo dõi publication theo listener; nhờ đó trạng thái hoàn tất và lỗi có thể được quan sát theo từng consumer.
+Independent consumers have their own progress and failure policies. A failure in the `reporting` listener should not prevent the `search` module from updating its projection. Spring Modulith's Event Publication Registry tracks publications per listener, allowing completion and failure status to be observed per consumer.
 
-Không nên để một listener tổng hợp gọi trực tiếp nhiều module và cập nhật mọi read model trong một transaction lớn. Mỗi module tiêu thụ nên chịu trách nhiệm cho projection của mình, giúp giới hạn phạm vi lỗi và cho phép mở rộng độc lập.
+Avoid having a single orchestrating listener call multiple modules directly and update every read model in one large transaction. Each consuming module should own its own projection, limiting failure blast radius and enabling independent scaling.
 
-## 10. Versioning event và tiến hóa read model
+## 10. Event versioning and read model evolution
 
-Event contract cần tương thích trong thời gian producer và consumer được triển khai ở các nhịp khác nhau. Khi thêm field, định nghĩa rõ nullability và giá trị mặc định. Khi đổi ý nghĩa hoặc kiểu dữ liệu không tương thích, phát hành schema/event version mới và duy trì reader cho phiên bản cũ trong giai đoạn chuyển tiếp.
+Event contracts must remain compatible while producers and consumers deploy on different schedules. When adding fields, clearly define nullability and default values. When making incompatible semantic or type changes, release a new schema/event version and maintain readers for older versions during the transition window.
 
-Projection cũng có version riêng. Khi thay đổi logic tổng hợp, có thể cần rebuild read model từ nguồn event. Tạo generation mới và checkpoint riêng giúp dựng lại dữ liệu mà không ghi đè projection đang phục vụ truy vấn. Chỉ chuyển truy vấn sang generation mới sau khi replay đến vị trí phù hợp và đã đối chiếu invariant nghiệp vụ.
+Projections also have their own versions. When changing aggregation logic, rebuilding the read model from an event source may be necessary. Creating a new generation with dedicated checkpoints lets you reconstruct data without overwriting the projection currently serving queries. Switch queries to the new generation only after replaying up to an appropriate position and reconciling business invariants.
 
-Publication registry theo dõi việc giao event cho listener; nó không mặc nhiên là event store lưu toàn bộ lịch sử vô thời hạn. Nếu cần rebuild nhiều tháng hoặc nhiều năm, phải xác định nguồn lịch sử có thể replay như event store, broker retention, archive hoặc snapshot kết hợp event còn lại.
+The publication registry tracks event delivery to listeners; it is not by default an event store retaining complete history indefinitely. If you need to rebuild over months or years, establish a replayable historical source such as an event store, broker retention, archives, or snapshots paired with remaining events.
 
-## 11. Kiểm thử projection theo module
+## 11. Testing module-scoped projections
 
-Kiểm thử nên xác nhận cả hành vi nghiệp vụ, read model và ranh giới phụ thuộc:
+Tests should verify business behavior, read models, and dependency boundaries:
 
-1. **Producer contract:** module nguồn phát event với ID, dữ liệu và schema version đúng khi thay đổi nghiệp vụ commit.
-2. **Transaction rollback:** nếu transaction nguồn rollback, consumer không cập nhật projection từ thay đổi chưa commit.
-3. **Projection update:** listener của module tiêu thụ cập nhật read model đúng theo event.
-4. **Idempotency:** gửi cùng event nhiều lần không tạo kết quả cộng dồn hoặc bản ghi trùng.
-5. **Out of order:** event đến sai thứ tự được xử lý theo sequence/version hoặc chính sách đã chọn.
-6. **Eventual consistency:** kiểm tra projection cập nhật sau commit và API phản ánh trạng thái chờ nếu cần.
-7. **Consumer isolation:** lỗi một projection không làm mất publication của listener độc lập khác.
-8. **Module boundary:** module tiêu thụ không phụ thuộc repository, entity hoặc package persistence nội bộ của module nguồn.
-9. **Rebuild:** generation mới có thể replay từ nguồn lịch sử và đạt trạng thái nhất quán.
+1. **Producer contract:** the source module emits events with the right ID, data, and schema version when business changes commit.
+2. **Transaction rollback:** if the source transaction rolls back, consumers do not update projections from uncommitted changes.
+3. **Projection update:** the consuming module's listener updates the read model accurately per the event.
+4. **Idempotency:** sending the same event multiple times causes no double accumulation or duplicate records.
+5. **Out of order:** out-of-order events are handled per sequence/version or chosen policy.
+6. **Eventual consistency:** verify projections update after commit and APIs reflect pending state when needed.
+7. **Consumer isolation:** failure in one projection does not drop publications for other independent listeners.
+8. **Module boundary:** the consuming module does not depend on internal repositories, entities, or persistence packages of the source module.
+9. **Rebuild:** a new generation can replay from historical sources and reach a consistent state.
 
-Spring Modulith cung cấp công cụ kiểm tra cấu trúc module để phát hiện phụ thuộc không hợp lệ. Bên cạnh kiểm tra cấu trúc, cần kiểm thử tích hợp listener với transaction và persistence thực tế để xác nhận publication cùng projection được cập nhật đúng.
+Spring Modulith provides module-structure verification tools to detect invalid dependencies. Alongside structural checks, run listener integration tests with real transactions and persistence to confirm publications and projections update properly.
 
-## 12. Quan sát projection và vận hành
+## 12. Observing projections and operations
 
-Mỗi module tiêu thụ nên theo dõi tình trạng projection của mình. Các chỉ số hữu ích gồm:
+Each consuming module should monitor the health of its projections. Useful metrics include:
 
-- Số event đã xử lý và số publication còn chưa hoàn tất theo listener.
-- Độ trễ từ `occurredAt` đến lúc read model được cập nhật.
-- Event ID trùng, sequence gap, event lỗi schema và số lần retry.
-- Thời điểm checkpoint gần nhất, projection version và generation đang hoạt động.
-- Số lượng bản ghi read model và các invariant như tổng số đơn, tổng tiền hoặc trạng thái hợp lệ.
+- Processed event counts and incomplete publications per listener.
+- Lag from `occurredAt` until the read model is updated.
+- Duplicate event IDs, sequence gaps, schema-error events, and retry counts.
+- Latest checkpoint timestamp, projection version, and active generation.
+- Read-model record counts and invariants such as total orders, total amounts, or valid statuses.
 
-Log nên có module consumer, projection name, event ID, aggregate ID, event type, schema version và correlation ID. Không ghi toàn bộ payload nếu chứa dữ liệu nhạy cảm. Cảnh báo khi publication tồn đọng tăng, projection không tiến triển hoặc độ trễ vượt ngưỡng nghiệp vụ.
+Logs should include consumer module, projection name, event ID, aggregate ID, event type, schema version, and correlation ID. Avoid logging full payloads if they contain sensitive data. Alert when pending publication backlogs grow, projections stop advancing, or lag exceeds business thresholds.
 
-Khi listener lỗi, xác định nguyên nhân trước khi resubmit. Lỗi tạm thời có thể retry; lỗi schema hoặc dữ liệu nghiệp vụ cần xử lý tương thích hoặc đối soát. Sau khi phục hồi, kiểm tra read model và event publication state để chắc chắn projection đã bắt kịp.
+When a listener fails, determine the root cause before resubmitting. Transient errors can be retried; schema or business-data errors require compatibility fixes or reconciliation. After recovery, inspect the read model and event publication state to ensure the projection has caught up.
 
-## 13. Những điểm cần nhớ
+## 13. Key takeaways
 
-- Module nguồn sở hữu aggregate và phát event mô tả sự kiện đã commit.
-- Module tiêu thụ sở hữu read model của mình và cập nhật nó từ event contract.
-- Không truy cập entity, repository hoặc bảng nội bộ của module khác để dựng projection.
-- Projection liên module thường có eventual consistency; cần xác định độ trễ và hành vi truy vấn khi dữ liệu chưa bắt kịp.
-- Listener phải idempotent, có quy tắc xử lý thứ tự và event sửa sai.
-- Publication registry theo dõi việc giao theo listener; nguồn replay lịch sử cần được thiết kế riêng.
-- Kiểm thử cả projection, transaction, consumer isolation và ranh giới module.
+- The source module owns aggregates and emits events describing committed facts.
+- Consuming modules own their read models and update them from event contracts.
+- Never access entities, repositories, or internal tables of another module to build projections.
+- Cross-module projections are typically eventually consistent; define lag bounds and query behavior when data has not caught up yet.
+- Listeners must be idempotent, with rules for ordering and corrective events.
+- The publication registry tracks per-listener delivery; historical replay sources must be designed separately.
+- Test projections, transactions, consumer isolation, and module boundaries together.
 
-Khi mỗi module sở hữu read model phù hợp với truy vấn của mình và chỉ trao đổi qua event contract ổn định, Spring Modulith giúp tổ chức projection mà không làm rò rỉ dữ liệu nội bộ. Event publication registry, idempotency và quan sát độ trễ giúp các read model duy trì tính nhất quán trong điều kiện xử lý bất đồng bộ.
+When each module owns read models tailored to its queries and communicates solely through stable event contracts, Spring Modulith helps organize projections without leaking internal data. The Event Publication Registry, idempotency, and lag observability help read models maintain consistency under asynchronous processing.

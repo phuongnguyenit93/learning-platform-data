@@ -1,80 +1,80 @@
-# Phân biệt sắp xếp tại ứng dụng với sắp xếp toàn bộ kết quả
+# Distinguishing Application-Side Sorting from Full-Result Sorting
 
-Trong **SPRING_DATA_LDAP**, ứng dụng Java (ví dụ dùng record của Java 16+ và Spring LDAP control API 4.1+) truy cập directory theo DN (*Distinguished Name*), `objectClass` và schema. Khi tìm danh sách người dùng, nhóm hoặc thiết bị, ứng dụng thường cần sắp xếp theo `cn`, `sn`, `uid` hay một thuộc tính nghiệp vụ. Điều quan trọng là phải xác định **tập dữ liệu nào đang được sắp xếp**: toàn bộ kết quả LDAP hay chỉ những entry đã tải về một trang.
+In **SPRING_DATA_LDAP**, Java applications (for example using Java 16+ records and Spring LDAP control API 4.1+) access directories by DN (*Distinguished Name*), `objectClass`, and schema. When querying lists of users, groups, or devices, applications often need to sort by `cn`, `sn`, `uid`, or a business attribute. It is crucial to identify **which dataset is actually being sorted**: the entire LDAP result set or only the entries downloaded for a single page.
 
-Sắp xếp tại ứng dụng có thể dùng `Comparator` để sắp xếp một `List` Java. Cách này đúng với toàn bộ kết quả nếu ứng dụng đã lấy đầy đủ tất cả entry trước khi sort. Nếu ứng dụng chỉ tải một trang rồi sort trang đó, thứ tự chỉ đúng trong trang; khi nối các trang lại, toàn bộ danh sách có thể không còn được sắp xếp.
+Application-side sorting can use a `Comparator` to sort a Java `List`. This produces a valid global sort if the application has already retrieved every matching entry beforehand. If the application fetches just one page and sorts that page, ordering holds only within that page; when pages are concatenated, the combined list may no longer be sorted.
 
-Sắp xếp phía LDAP server dùng **Server Side Sort control** trong SearchRequest. Khi kết hợp đúng với **Paged Results control**, server áp dụng sort trên toàn bộ tập kết quả trước khi chia thành các trang theo hành vi được RFC 2891 khuyến nghị. Đây là cách phù hợp khi cần hiển thị trang 1, trang 2... theo cùng một thứ tự toàn cục mà không tải tất cả entry về ứng dụng.
+LDAP server-side sorting uses the **Server Side Sort control** in `SearchRequest`. When properly combined with the **Paged Results control**, the server sorts the entire result set before splitting it into pages according to RFC 2891's recommended behavior. This is the right approach when you need to display page 1, page 2, etc., in a consistent global order without pulling every entry into the application.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt sort toàn bộ tập dữ liệu, sort một trang và sort tại giao diện.
-- Giải thích vì sao sort từng trang không tạo ra thứ tự toàn cục.
-- Chọn sort tại Java hay sort tại LDAP server theo kích thước dữ liệu và yêu cầu phân trang.
-- Hiểu vai trò của RFC 2891 Server Side Sort và RFC 2696 Paged Results.
-- Dùng Spring LDAP `SortControlExchange`, `ControlExchangeDirContextProcessor` và `PagedResultsControlExchangeDirContextProcessor`.
-- Kiểm tra response control để biết server thực sự đã sort hay chưa.
-- Tạo thứ tự ổn định bằng sort key phụ có tính duy nhất và xử lý dữ liệu thay đổi trong lúc phân trang.
-- Nhận biết giới hạn của Spring Data LDAP Repository đối với sorting và paging.
+- Distinguish full-dataset sorting, single-page sorting, and UI-side sorting.
+- Explain why sorting each page individually fails to produce global ordering.
+- Choose between Java-side sorting and LDAP server-side sorting based on dataset size and pagination needs.
+- Understand the roles of RFC 2891 Server Side Sort and RFC 2696 Paged Results.
+- Use Spring LDAP's `SortControlExchange`, `ControlExchangeDirContextProcessor`, and `PagedResultsControlExchangeDirContextProcessor`.
+- Inspect response controls to verify whether the server actually performed the sort.
+- Achieve stable ordering using a unique secondary sort key and handle data mutations during pagination.
+- Recognize the limitations of Spring Data LDAP repositories regarding sorting and paging.
 
-## 1. Một yêu cầu sort có thể nói về ba tập dữ liệu khác nhau
+## 1. A Sort Requirement May Refer to Three Different Datasets
 
-Trước khi chọn API, hãy xác định rõ phạm vi sort.
+Before choosing an API, clearly define the sort scope.
 
-| Cách làm | Tập dữ liệu được sắp xếp | Có bảo đảm thứ tự toàn cục? |
+| Approach | Dataset being sorted | Guarantees global order? |
 |---|---|---|
-| Java sort toàn bộ kết quả đã tải | Tất cả entry ứng dụng đã lấy đủ | Có, trong tập đã tải đầy đủ |
-| Java sort từng trang sau khi nhận | Chỉ các entry trong trang hiện tại | Không |
-| LDAP Server Side Sort | Toàn bộ tập entry match SearchRequest | Có, nếu server xác nhận sort thành công |
-| UI sort trên dữ liệu đang có | Những hàng đã tải vào trình duyệt | Chỉ trong tập đang có |
+| Java sorts all downloaded results | All entries completely fetched by the application | Yes, across the completely fetched set |
+| Java sorts each page after receiving it | Only the entries in the current page | No |
+| LDAP Server Side Sort | Entire set of entries matching `SearchRequest` | Yes, if the server confirms sort success |
+| UI sorts currently loaded data | Rows already loaded into the browser | Only within the loaded subset |
 
-### 1.1. Ví dụ vì sao sort từng trang sai
+### 1.1. Example Showing Why Per-Page Sorting Fails
 
-Giả sử directory có năm người dùng và thứ tự toàn cục theo `cn` phải là:
+Suppose the directory has five users and the global order by `cn` should be:
 
 ```text
 An, Binh, Chi, Dung, Hoa
 ```
 
-Server trả kết quả theo thứ tự chưa sắp xếp, mỗi trang có ba entry:
+The server returns unsorted results, three entries per page:
 
 ```text
-Trang 1 nhận được: Chi, Hoa, An
-Trang 2 nhận được: Dung, Binh
+Page 1 received: Chi, Hoa, An
+Page 2 received: Dung, Binh
 ```
 
-Ứng dụng sort riêng từng trang:
+The application sorts each page separately:
 
 ```text
-Trang 1 sau khi sort: An, Chi, Hoa
-Trang 2 sau khi sort: Binh, Dung
+Page 1 after sorting: An, Chi, Hoa
+Page 2 after sorting: Binh, Dung
 
-Ghép hai trang:
+Concatenated two pages:
 An, Chi, Hoa, Binh, Dung
 ```
 
-Mỗi trang đều tăng dần, nhưng toàn bộ danh sách không tăng dần: `Binh` đứng sau `Hoa` dù phải đứng trước. Nếu giao diện chuyển từ trang 1 sang trang 2, người dùng sẽ thấy thứ tự nhảy ngược.
+Each page is sorted ascending internally, yet the overall list is not ascending: `Binh` appears after `Hoa` even though it belongs before. As the UI moves from page 1 to page 2, users see the ordering jump backward.
 
-Nếu lấy toàn bộ năm entry về rồi sort, Java có thể tạo thứ tự đúng `An, Binh, Chi, Dung, Hoa`. Nhưng với hàng trăm nghìn entry, việc lấy tất cả về chỉ để hiển thị trang đầu tiên sẽ tốn băng thông, bộ nhớ và thời gian.
+If you download all five entries and sort, Java produces the right order `An, Binh, Chi, Dung, Hoa`. However, with hundreds of thousands of entries, downloading everything just to display the first page wastes bandwidth, memory, and time.
 
-### 1.2. Không có sort control thì không có thứ tự mặc định để dựa vào
+### 1.2. Without a Sort Control, There Is No Default Order to Rely On
 
-LDAP Search không cam kết trả entry theo thứ tự DN, thứ tự thêm vào directory, thứ tự `cn` hoặc thứ tự vật lý trong backend. Nếu request không yêu cầu sort, thứ tự nhận được không phải một hợp đồng ổn định cho giao diện hoặc logic nghiệp vụ.
+LDAP Search does not promise to return entries in DN order, insertion order, `cn` order, or backend physical order. If a request omits a sort control, the returned order is not a stable contract for UI or business logic.
 
-Đừng viết test chỉ tình cờ pass vì một directory test đang trả dữ liệu theo thứ tự chèn. Khi yêu cầu thứ tự có ý nghĩa, hãy chỉ rõ sort key và kiểm tra kết quả.
+Do not write tests that pass by accident merely because a test directory happens to return entries in insertion order. Whenever meaningful ordering is required, specify sort keys explicitly and verify the result.
 
-## 2. Sort tại ứng dụng: phù hợp với tập kết quả nhỏ và đầy đủ
+## 2. Application-Side Sorting: Suited for Small, Complete Result Sets
 
-Sort tại ứng dụng có nghĩa là:
+Application-side sorting means:
 
-1. Thực hiện LDAP Search.
-2. Nhận tất cả entry cần thiết vào collection.
-3. Ánh xạ entry sang object Java.
-4. Dùng `Comparator` để sắp xếp collection.
+1. Execute the LDAP Search.
+2. Collect all required entries into a collection.
+3. Map entries into Java objects.
+4. Sort the collection with a `Comparator`.
 
-### 2.1. Ví dụ sort một danh sách đã tải đầy đủ
+### 2.1. Example: Sorting a Completely Loaded List
 
-Giả sử ứng dụng đã truy vấn đủ người dùng trong một OU và ánh xạ thành `PersonSummary`:
+Suppose the application has queried all users in an OU and mapped them to `PersonSummary`:
 
 ```java
 import java.util.ArrayList;
@@ -104,62 +104,62 @@ class PersonDirectory {
 }
 ```
 
-Ở đây:
+Here:
 
-- `nullsLast` đưa entry không có `cn` xuống cuối.
-- `CASE_INSENSITIVE_ORDER` so sánh chuỗi không phân biệt hoa/thường theo quy tắc của Java.
-- `uid` là khóa phụ để phân biệt các entry có cùng `cn`.
-- Copy sang `ArrayList` giúp không làm thay đổi collection do tầng gọi đang sở hữu.
+- `nullsLast` places entries missing `cn` at the end.
+- `CASE_INSENSITIVE_ORDER` performs case-insensitive string comparison per Java rules.
+- `uid` serves as a secondary key to break ties among entries sharing the same `cn`.
+- Copying into an `ArrayList` avoids mutating the collection owned by the caller.
 
-`String.CASE_INSENSITIVE_ORDER` không phải collation theo ngôn ngữ. Nếu yêu cầu nghiệp vụ cần quy tắc dấu, thứ tự chữ cái tiếng Việt hoặc locale cụ thể, hãy định nghĩa `Collator` phù hợp và dùng nhất quán. Kết quả sort tại Java có thể khác LDAP server nếu matching rule/collation của schema khác.
+`String.CASE_INSENSITIVE_ORDER` is not locale-aware collation. If business requirements demand diacritic handling, Vietnamese alphabetical order, or a specific locale, define an appropriate `Collator` and use it consistently. Java sort output may also differ from the LDAP server if schema matching rules/collations differ.
 
-### 2.2. Điều kiện để Java sort tạo thứ tự toàn cục
+### 2.2. Conditions for Java Sort to Produce Global Ordering
 
-Sort tại ứng dụng chỉ tạo thứ tự toàn cục khi collection đầu vào chứa **toàn bộ entry thuộc tập kết quả cần sắp xếp**. Nếu collection bị giới hạn bởi:
+Application-side sorting only produces global ordering when the input collection holds **every entry belonging to the target result set**. If the collection is truncated by:
 
-- Một page duy nhất.
-- `sizeLimit` hoặc count limit.
-- Search scope quá hẹp.
-- Referral chưa được theo.
-- Một truy vấn chỉ lấy một phần OU.
-- Một số entry bị bỏ qua do lỗi/partial result.
+- A single page.
+- `sizeLimit` or count limit.
+- An overly narrow search scope.
+- Unfollowed referrals.
+- A query reading only part of an OU.
+- Entries skipped due to errors/partial results.
 
-thì Java chỉ sort phần đã nhận. Comparator đúng không thể khôi phục các entry chưa được tải.
+then Java sorts only what was received. No comparator can recover entries that were never fetched.
 
-### 2.3. Chi phí và giới hạn
+### 2.3. Cost and Limits
 
-Với `n` entry:
+For `n` entries:
 
-- Bộ nhớ collection thường tăng theo `O(n)`.
-- Sort so sánh thông thường cần khoảng `O(n log n)` phép so sánh.
-- Ứng dụng phải nhận toàn bộ attribute cần map qua mạng trước khi sort.
-- Thời gian phản hồi trang đầu phụ thuộc vào việc tải hết tập kết quả.
+- Collection memory typically scales as `O(n)`.
+- Standard comparison sorting takes roughly `O(n log n)` comparisons.
+- The application must transfer all mapped attributes over the network before sorting.
+- First-page response latency depends on downloading the entire result set.
 
-Sort local phù hợp khi:
+Local sorting fits well when:
 
-- Tập dữ liệu nhỏ và có giới hạn rõ.
-- Ứng dụng cần một phép sort tùy biến mà LDAP server không hỗ trợ.
-- Dữ liệu đã được tải đầy đủ cho mục đích nghiệp vụ khác.
-- Ứng dụng cần sort trên thuộc tính tính toán sau khi map sang object.
+- The dataset is small and clearly bounded.
+- The application needs custom sorting logic unsupported by the LDAP server.
+- All data is already loaded in full for another business purpose.
+- Sorting relies on computed properties derived after object mapping.
 
-Không dùng cách này để giả lập phân trang toàn cục cho một directory lớn bằng cách tải toàn bộ entry vào mỗi request.
+Never use this approach to simulate global pagination over a large directory by loading all entries on every request.
 
-### 2.4. Không sort một trang rồi gắn nhãn như đã sort toàn bộ
+### 2.4. Do Not Sort One Page and Label It as Globally Sorted
 
-Nếu nghiệp vụ thực sự chỉ cần sắp xếp nội bộ một trang, hãy mô tả rõ phạm vi, ví dụ "sắp xếp 50 kết quả hiện đang hiển thị". Đừng cung cấp API `findPageSorted(...)` khiến caller hiểu rằng page 2 là phần tiếp theo của cùng một thứ tự toàn cục.
+If a feature genuinely only needs in-page sorting, label its scope clearly—for instance, "sort the 50 results currently shown." Never expose a `findPageSorted(...)` API that leads callers to believe page 2 continues the same global order.
 
-Một nút sort trên UI cũng cần nói rõ nó đang sort toàn bộ dataset đã tải hay chỉ sort các hàng của trang hiện tại. Nếu server trả page tiếp theo, giao diện không thể tự đảm bảo thứ tự toàn cục bằng cách sort riêng page đó.
+A sort button in a UI must also clarify whether it sorts the entire loaded dataset or only rows on the current page. When the server delivers the next page, the UI cannot manufacture global order by sorting that page in isolation.
 
-## 3. LDAP Server Side Sort: yêu cầu server sắp xếp toàn bộ Search result
+## 3. LDAP Server Side Sort: Asking the Server to Sort the Full Search Result
 
-RFC 2891 định nghĩa hai control:
+RFC 2891 defines two controls:
 
-- **Sort Key Request Control**: client gửi danh sách attribute và chiều sort mong muốn.
-- **Sort Key Response Control**: server phản hồi sort thành công hay thất bại.
+- **Sort Key Request Control**: client sends the list of attributes and desired sort directions.
+- **Sort Key Response Control**: server reports whether sorting succeeded or failed.
 
-OID của request control là `1.2.840.113556.1.4.473`; OID của response control là `1.2.840.113556.1.4.474`.
+The request control OID is `1.2.840.113556.1.4.473`; the response control OID is `1.2.840.113556.1.4.474`.
 
-Client có thể yêu cầu một hoặc nhiều sort key. Các key xuất hiện theo thứ tự ưu tiên cao xuống thấp. Ví dụ:
+The client can request one or more sort keys, ordered from highest to lowest priority. For example:
 
 ```text
 Sort keys:
@@ -167,11 +167,11 @@ Sort keys:
 2. uid ASC
 ```
 
-Server sắp xếp theo `cn`; nếu nhiều entry có cùng `cn`, dùng `uid` để phân định thứ tự trong nhóm đó.
+The server sorts by `cn`; when multiple entries share the same `cn`, `uid` breaks ties within that group.
 
-### 3.1. Sort control không giống filter
+### 3.1. Sort Control Is Not a Filter
 
-Filter xác định entry nào được chọn. Sort control xác định thứ tự trả các entry đã match.
+Filters determine which entries match. Sort controls determine the order in which matching entries are returned.
 
 ```text
 SearchRequest
@@ -181,60 +181,60 @@ SearchRequest
   sort   = cn ASC, uid ASC
        |
        v
-Server lọc entry theo filter
+Server filters entries per filter
        |
        v
-Server sắp xếp toàn bộ entry match theo sort keys
+Server sorts all matching entries by sort keys
        |
        v
-Server gửi SearchResultEntry theo thứ tự đã sort
+Server sends SearchResultEntry items in sorted order
 ```
 
-Sort control không thay đổi filter, base DN hoặc scope. Nó cũng không có nghĩa server trả mọi attribute của entry; projection và ACL vẫn quyết định attribute nào được trả.
+The sort control does not alter the filter, base DN, or scope. Nor does it cause the server to return every entry attribute; projections and ACLs still govern which attributes are returned.
 
-### 3.2. Server phải xác nhận đã sort
+### 3.2. The Server Must Confirm Sorting Occurred
 
-Không chỉ nhìn vào thứ tự vài entry đầu tiên để kết luận server đã thực hiện sort.
+Never look at the order of just the first few entries to conclude the server sorted the results.
 
-Theo RFC 2891:
+Per RFC 2891:
 
-- Nếu sort control không được hỗ trợ và request control là critical, server phải trả `unavailableCriticalExtension` và không trả search entries.
-- Nếu control không critical, server có thể bỏ qua yêu cầu và xử lý Search như không có sort control.
-- Nếu server không thể sort theo key được yêu cầu, response control chứa result code lỗi; với non-critical request, server có thể trả các entry không được sắp xếp.
-- Client chỉ được bảo đảm kết quả đã sort khi `sortResult` trong response control là `success (0)`.
-- Nếu response control bị thiếu, client nên giả định sort control đã bị bỏ qua.
+- If the sort control is unsupported and marked critical, the server must return `unavailableCriticalExtension` and omit search entries.
+- If the control is non-critical, the server may ignore the request and process the Search as if no sort control were present.
+- If the server cannot sort by the requested keys, the response control contains an error result code; with a non-critical request, the server may return unsorted entries.
+- The client is only guaranteed sorted results when `sortResult` in the response control is `success (0)`.
+- If the response control is missing, the client should assume the sort control was ignored.
 
-Một số sort result code có thể gặp:
+Common sort result codes you may encounter:
 
-| Result code | Ý nghĩa |
+| Result code | Meaning |
 |---|---|
-| `success (0)` | Server đã sort theo key yêu cầu |
-| `timeLimitExceeded (3)` | Không hoàn tất sort trước time limit |
-| `strongAuthRequired (8)` | Server từ chối trả kết quả đã sort qua kết nối không đủ bảo mật |
-| `adminLimitExceeded (11)` | Tập kết quả vượt giới hạn sort của server |
-| `noSuchAttribute (16)` | Không nhận biết attribute trong sort key |
-| `inappropriateMatching (18)` | Matching rule không phù hợp |
-| `insufficientAccessRights (50)` | Không đủ quyền để sort |
-| `busy (51)` | Server đang bận |
-| `unwillingToPerform (53)` | Server từ chối thực hiện sort |
+| `success (0)` | Server sorted according to the requested keys |
+| `timeLimitExceeded (3)` | Could not finish sorting before the time limit |
+| `strongAuthRequired (8)` | Server refuses to return sorted results over an insufficiently secure connection |
+| `adminLimitExceeded (11)` | Result set exceeded the server's sort limit |
+| `noSuchAttribute (16)` | Sort key attribute not recognized |
+| `inappropriateMatching (18)` | Incompatible matching rule |
+| `insufficientAccessRights (50)` | Insufficient permissions to sort |
+| `busy (51)` | Server is busy |
+| `unwillingToPerform (53)` | Server refuses to perform sorting |
 
-Search result code và sort result code là hai trạng thái riêng. Một Search có thể thành công nhưng sort control báo lỗi/không được thực hiện nếu control không critical.
+Search result code and sort result code are two independent statuses. A Search can succeed while the sort control reports failure or goes unexecuted if the control was non-critical.
 
-### 3.3. Chọn sort key đúng schema
+### 3.3. Choosing Schema-Compatible Sort Keys
 
-Sort key phải là attribute có ordering matching rule phù hợp với kiểu dữ liệu:
+A sort key must be an attribute with an ordering matching rule matching its data type:
 
-- `cn`, `sn`, `uid`: thường là chuỗi; cần kiểm tra ordering rule và matching rule server sử dụng.
-- `employeeNumber`: nếu được định nghĩa là chuỗi, so sánh có thể là từ điển (`"100"` có thể đứng trước `"20"`), không phải số học.
-- Timestamp/number: phải có schema và matching rule đúng với kiểu dữ liệu; không giả định mọi chuỗi số đều được so sánh như số.
-- Attribute nhiều giá trị: RFC 2891 khuyến nghị server dùng giá trị nhỏ nhất theo ordering rule nếu không có control khác ảnh hưởng.
-- Attribute thiếu: được xem như giá trị `NULL`; theo RFC 2891, `NULL` lớn hơn mọi giá trị hợp lệ khi sort tăng dần, và đi trước khi đảo chiều.
+- `cn`, `sn`, `uid`: typically strings; verify the ordering rule and matching rule used by the server.
+- `employeeNumber`: if defined as a string, comparisons may be lexical (`"100"` may precede `"20"`), not numeric.
+- Timestamps/numbers: require schemas and matching rules matching the data type; do not assume numeric strings compare numerically.
+- Multi-valued attributes: RFC 2891 recommends the server use the lowest value per the ordering rule unless another control overrides it.
+- Missing attributes: treated as `NULL`; per RFC 2891, `NULL` sorts after all valid values in ascending order and before them in reverse order.
 
-Hãy kiểm tra schema, dữ liệu và quyền ACL trên attribute sort key. Một attribute có thể không được phép đọc nhưng server cũng có thể từ chối sort theo attribute đó tùy implementation/policy.
+Verify schema, data, and ACLs on sort key attributes. Depending on implementation/policy, a server may refuse sorting on an attribute even if reading it is allowed—or vice versa.
 
-### 3.4. Tạo thứ tự ổn định bằng khóa phụ
+### 3.4. Creating Stable Order with a Secondary Key
 
-Sort theo một attribute không duy nhất, chẳng hạn `cn`, có thể tạo ra nhiều entry bằng nhau:
+Sorting by a non-unique attribute such as `cn` can yield multiple tied entries:
 
 ```text
 cn=Lan Nguyen, uid=lan01
@@ -242,34 +242,34 @@ cn=Lan Nguyen, uid=lan02
 cn=Lan Nguyen, uid=lan03
 ```
 
-Nếu chỉ sort theo `cn`, thứ tự giữa ba entry này không được xác định bởi key. Khi người dùng đi qua các trang, thứ tự trong nhóm trùng có thể thay đổi giữa các lần thực hiện query.
+If sorting only by `cn`, the order among these three entries is undefined by the key. As users step through pages, ordering within tied groups can shift between queries.
 
-Hãy thêm một key phụ có tính duy nhất trong phạm vi search:
+Add a secondary key that is unique within the search scope:
 
 ```text
 cn ASC, uid ASC
 ```
 
-Nếu `uid` chỉ duy nhất trong một OU, nhưng SearchRequest bao phủ nhiều OU/tenant, hãy dùng key phụ đủ duy nhất trong toàn search scope, ví dụ một mã định danh duy nhất hoặc DN nếu server hỗ trợ ordering phù hợp. Không giả định mọi attribute mang tên `uid` là duy nhất trên toàn directory.
+If `uid` is unique only within a single OU while `SearchRequest` spans multiple OUs/tenants, pick a secondary key unique across the entire search scope—such as a globally unique identifier or DN if the server supports an appropriate ordering rule. Never assume every attribute named `uid` is directory-wide unique.
 
-Thứ tự ổn định giúp phân trang dễ dự đoán hơn, nhưng không tạo snapshot transaction cho toàn bộ directory; phần dữ liệu thay đổi giữa các page vẫn có thể ảnh hưởng kết quả.
+Stable ordering makes pagination predictable, but does not create a transactional snapshot of the whole directory; data changes between pages can still affect results.
 
-## 4. Kết hợp Server Side Sort với Paged Results
+## 4. Combining Server Side Sort with Paged Results
 
-RFC 2696 định nghĩa Paged Results control để client yêu cầu server trả kết quả theo từng page. Server trả một cookie opaque; client gửi cookie đó trong SearchRequest tiếp theo để lấy phần kế tiếp của cùng chuỗi kết quả.
+RFC 2696 defines the Paged Results control so clients can request results page by page. The server returns an opaque cookie; the client sends that cookie in the next `SearchRequest` to fetch the next chunk of the same result sequence.
 
-Khi kết hợp RFC 2891 Sort control và RFC 2696 Paged Results:
+When combining RFC 2891 Sort control and RFC 2696 Paged Results:
 
-1. Server áp dụng sort keys trên toàn bộ tập kết quả theo hành vi được RFC 2891 khuyến nghị.
-2. Server sau đó trả từng page từ tập đã sort.
-3. Sort key list phải xuất hiện trong mỗi SearchRequest thuộc cùng chuỗi phân trang.
-4. Sort key list không được thay đổi giữa các SearchRequest trong chuỗi đó.
-5. Theo RFC 2891, server nên sort trên toàn bộ tập kết quả và không nên chỉ sort riêng từng page vì sẽ tạo kết quả sai cho client.
+1. The server applies sort keys across the entire result set per RFC 2891's recommended behavior.
+2. The server then returns pages from that sorted set.
+3. The sort key list must be included in every `SearchRequest` of that paging sequence.
+4. The sort key list must not change between `SearchRequest` calls in that sequence.
+5. Per RFC 2891, the server should sort the entire result set rather than sorting each page individually, which would produce incorrect ordering for the client.
 
-Ví dụ:
+Example:
 
 ```text
-Toàn bộ thứ tự sau server sort:
+Full order after server sort:
 An, Binh, Chi, Dung, Hoa, Khoa, Lan
 
 Page size = 3
@@ -279,47 +279,47 @@ Page 2: Dung, Hoa, Khoa
 Page 3: Lan
 ```
 
-Khi ghép các page theo thứ tự cookie, ứng dụng vẫn nhận được thứ tự toàn cục.
+When pages are reassembled in cookie order, the application preserves global ordering.
 
-### 4.1. Cookie không phải offset hoặc số trang
+### 4.1. Cookies Are Not Offsets or Page Numbers
 
-Paged Results cookie là dữ liệu opaque do server tạo. Client:
+The Paged Results cookie is opaque server-generated data. The client:
 
-- Giữ nguyên cookie trả về ở page trước.
-- Gửi cookie mới nhất trong request tiếp theo.
-- Không giải mã, chỉnh sửa hoặc tự tạo cookie.
-- Dừng khi server trả cookie rỗng/null, nghĩa là không còn page tiếp theo.
+- Preserves the cookie returned by the previous page verbatim.
+- Sends the latest cookie in the next request.
+- Never decodes, edits, or fabricates cookies.
+- Stops when the server returns an empty/`null` cookie, meaning no pages remain.
 
-Cookie không cho phép client tùy ý nhảy đến page 20 như một offset SQL. Muốn quay lại trang trước, ứng dụng thường phải lưu kết quả/page đã nhận hoặc bắt đầu lại chuỗi Search theo cách server hỗ trợ.
+Cookies do not let a client jump arbitrarily to page 20 like a SQL offset. To navigate backward, applications generally cache received results/pages or restart the Search sequence in a server-supported way.
 
-### 4.2. Cùng một kết nối cho chuỗi paging
+### 4.2. Same Connection for the Paging Sequence
 
-Paged Results cookie có thể gắn với trạng thái search của server và cần được tiếp tục trên cùng underlying LDAP connection. Spring LDAP đóng context sau mỗi lời gọi `LdapTemplate` theo cách thông thường, vì vậy phải giữ kết nối cho toàn bộ chuỗi page.
+A Paged Results cookie may be tied to server-side search state and require continuing on the same underlying LDAP connection. Because Spring LDAP normally closes the context after each `LdapTemplate` call, you must pin the connection for the whole page sequence.
 
-Spring LDAP cung cấp:
+Spring LDAP provides:
 
-- `SingleContextSource` để giữ cùng một context trong callback.
-- `ContextSourceTransactionManager` cùng `TransactionAwareContextSourceProxy` để dùng context trong một transaction.
+- `SingleContextSource` to retain the same context within a callback.
+- `ContextSourceTransactionManager` with `TransactionAwareContextSourceProxy` to share a context within a transaction.
 
-Ví dụ bên dưới dùng `SingleContextSource`. Không mở một `SingleContextSource` mới cho từng page; phải bao toàn bộ vòng lặp paging trong một callback duy nhất.
+The example below uses `SingleContextSource`. Never open a fresh `SingleContextSource` per page; wrap the entire paging loop inside a single callback.
 
-### 4.3. Dùng Spring LDAP API hiện hành
+### 4.3. Using the Current Spring LDAP API
 
-Trong Spring LDAP hiện hành (API 4.1+), các class phù hợp là:
+In current Spring LDAP (API 4.1+), the appropriate classes are:
 
-| Nhu cầu | API |
+| Need | API |
 |---|---|
-| Tạo sort request/nhận sort response | `SortControlExchange` |
-| Gắn request control/đọc response control | `ControlExchangeDirContextProcessor` |
-| Tạo paging request và theo dõi cookie | `PagedResultsControlExchangeDirContextProcessor` |
-| Kết hợp nhiều control processor | `AggregateDirContextProcessor` |
-| Giữ cùng kết nối qua các page | `SingleContextSource` |
+| Create sort request / receive sort response | `SortControlExchange` |
+| Attach request control / read response control | `ControlExchangeDirContextProcessor` |
+| Create paging request and track cookie | `PagedResultsControlExchangeDirContextProcessor` |
+| Combine multiple control processors | `AggregateDirContextProcessor` |
+| Keep the same connection across pages | `SingleContextSource` |
 
-Một số API cũ như `SortControlDirContextProcessor` và `PagedResultsDirContextProcessor` đã deprecated trong Spring LDAP hiện hành. Khi dự án đang dùng phiên bản cũ, hãy kiểm tra Javadoc đúng phiên bản; không trộn ví dụ giữa API cũ và API mới.
+Older APIs such as `SortControlDirContextProcessor` and `PagedResultsDirContextProcessor` are deprecated in current Spring LDAP. If a project runs an older version, consult the Javadoc for that exact version; never mix old and new API examples.
 
-### 4.4. Ví dụ Spring LDAP: server sort và phân trang
+### 4.4. Spring LDAP Example: Server Sort + Pagination
 
-Ví dụ dùng `LdapOperations`, sort theo `cn` rồi `uid`, page size 100. Hai context processor được kết hợp bằng `AggregateDirContextProcessor`.
+Example using `LdapOperations`, sorting by `cn` then `uid`, with page size 100. Two context processors are combined via `AggregateDirContextProcessor`.
 
 ```java
 import java.util.ArrayList;
@@ -374,7 +374,7 @@ class SortedPersonSearch {
                                     PAGE_SIZE);
 
                     do {
-                        // Sort request phải có trong từng page request.
+                        // Sort request must be present in every page request.
                         SortControlExchange sortExchange =
                                 new SortControlExchange("cn", "uid");
 
@@ -421,224 +421,224 @@ class SortedPersonSearch {
 }
 ```
 
-Điểm cần chú ý:
+Key observations:
 
-- `SortControlExchange` được tạo lại cho mỗi page để kiểm tra response của đúng SearchRequest vừa chạy.
-- Sort keys `cn`, `uid` không đổi giữa các page.
-- `PagedResultsControlExchangeDirContextProcessor` được giữ lại trong vòng lặp để quản lý cookie giữa các page.
-- `AggregateDirContextProcessor` áp dụng cả sort và paging control cho cùng một SearchRequest.
-- `SingleContextSource` giữ cùng kết nối cho toàn bộ vòng lặp.
-- Nếu page có entry nhưng server không gửi sort response control hoặc response không xác nhận thành công, ví dụ dừng thay vì âm thầm trả kết quả có thứ tự không được bảo đảm.
+- `SortControlExchange` is recreated for each page to inspect the response for the specific `SearchRequest` just executed.
+- Sort keys `cn`, `uid` remain identical across pages.
+- `PagedResultsControlExchangeDirContextProcessor` is retained across the loop to manage cookies between pages.
+- `AggregateDirContextProcessor` applies both sort and paging controls to the same `SearchRequest`.
+- `SingleContextSource` maintains the same connection across the whole loop.
+- If a page contains entries while the server omits the sort response control or reports non-zero status, the example stops rather than silently returning unguaranteed ordering.
 
-RFC 2891 cho phép server bỏ sort response control khi không có `SearchResultEntry` nào được trả. Vì vậy ví dụ không báo lỗi sort trong page rỗng; nếu page có entry mà thiếu response control, ứng dụng dừng vì không có bằng chứng thứ tự đã được bảo đảm.
+RFC 2891 permits servers to omit the sort response control when no `SearchResultEntry` items are returned. Hence the example does not throw on an empty page; if entries arrive without a response control, the application stops because ordering is unverified.
 
-Ví dụ trên gom tất cả page vào `List` để minh họa. Nếu ứng dụng chỉ cần hiển thị một page, có thể trả page hiện tại và cookie/continuation token đã được đóng gói ở tầng service; không cần giữ toàn bộ kết quả trong bộ nhớ. Tuy nhiên, sort control vẫn phải được gửi ở mỗi request page.
+The example collects all pages into a `List` for demonstration. If an application only displays one page at a time, it can return the current page and a service-wrapped continuation token without holding all results in memory. Even then, the sort control must still be sent on every page request.
 
-`LdapTemplate` cần được cấu hình với `LdapContextSource` để dùng LDAPv3 controls. Các control không hoạt động trên một `DirContext` thông thường không hỗ trợ `LdapContext`.
+`LdapTemplate` must be backed by `LdapContextSource` to use LDAPv3 controls. Controls do not work on a plain `DirContext` that does not implement `LdapContext`.
 
-### 4.5. Đọc sort response control
+### 4.5. Reading the Sort Response Control
 
-`SortResponseControl` có các method:
+`SortResponseControl` exposes:
 
-- `isSorted()`: server xác nhận sort thành công.
-- `getResultCode()`: result code của sort control; `0` nghĩa là thành công.
-- `getAttributeID()`: attribute key gây lỗi nếu server trả về.
-- `getException()`: exception tương ứng result code lỗi.
+- `isSorted()`: server confirmed sort success.
+- `getResultCode()`: sort control result code; `0` means success.
+- `getAttributeID()`: offending attribute key if returned by the server.
+- `getException()`: exception corresponding to an error result code.
 
-Không chỉ kiểm tra `LdapTemplate.search()` có trả list hay không. Search operation và sort control là hai kết quả riêng. Với sort control non-critical, server có thể trả entries không sort nhưng Search vẫn thành công.
+Do not check only whether `LdapTemplate.search()` returned a list. The Search operation and the sort control yield two separate outcomes. With a non-critical sort control, the server can return unsorted entries while Search itself succeeds.
 
-Nếu server không hỗ trợ sort control, hãy quyết định rõ:
+If the server lacks sort control support, decide explicitly:
 
-- Fail request và báo tính năng sort không khả dụng.
-- Chuyển sang local sort chỉ khi đã tải đầy đủ toàn bộ tập kết quả và giới hạn tài nguyên cho phép.
-- Dùng một API khác có thể cung cấp thứ tự toàn cục.
+- Fail the request and report sorting is unavailable.
+- Switch to local sorting only when the full result set is retrieved and resource limits allow.
+- Use a different API capable of providing global ordering.
 
-Không fallback sang sort từng trang rồi giữ nguyên nhãn "đã sắp xếp toàn bộ".
+Never fall back to per-page sorting while keeping the label "globally sorted".
 
-## 5. Spring Data LDAP Repository có hỗ trợ Sort/Pageable không?
+## 5. Do Spring Data LDAP Repositories Support `Sort`/`Pageable`?
 
-Spring LDAP repository dựa trên ODM và DN làm identifier. Do đặc thù LDAP protocol, **Spring LDAP repositories không hỗ trợ paging và sorting** theo tài liệu chính thức.
+Spring LDAP repositories rely on ODM and DNs as identifiers. Because of LDAP protocol semantics, **Spring LDAP repositories do not support paging and sorting** per the official documentation.
 
-Vì vậy, không giả định các method theo phong cách Spring Data JPA như:
+Therefore, do not assume Spring Data JPA-style methods such as:
 
 ```java
 Page<Person> findByObjectClass(String objectClass, Pageable pageable);
 List<Person> findByObjectClass(String objectClass, Sort sort);
 ```
 
-sẽ tự sinh LDAP server-side sort/paged-results control. Với nhu cầu đó, dùng `LdapTemplate` hoặc `LdapClient` và quản lý controls rõ ràng.
+will automatically emit LDAP server-side sort/paged-results controls. For those requirements, use `LdapTemplate` or `LdapClient` and manage controls explicitly.
 
-Repository vẫn phù hợp với CRUD và query theo các khả năng được Spring LDAP hỗ trợ. Nếu cần trang kết quả có thứ tự toàn cục, hãy thiết kế lớp truy vấn LDAP riêng thay vì cố gắn `Pageable` vào repository.
+Repositories remain well-suited for CRUD and queries within Spring LDAP's supported capabilities. If you need pages with global ordering, design a dedicated LDAP query layer instead of forcing `Pageable` onto a repository.
 
-## 6. So sánh hai phương án trong thực tế
+## 6. Practical Comparison of Both Approaches
 
-| Tiêu chí | Sort tại ứng dụng | Server Side Sort |
+| Criterion | Application-side sort | Server Side Sort |
 |---|---|---|
-| Phạm vi sort | Collection đã tải | Toàn bộ entry match trên server |
-| Sort theo từng page | Chỉ trong page | Thứ tự toàn cục được duy trì khi kết hợp paging đúng |
-| Bộ nhớ ứng dụng | Có thể lớn nếu tải hết | Có thể chỉ giữ một page |
-| Băng thông | Phải tải mọi entry cần sort | Chỉ tải các page ứng dụng yêu cầu |
-| CPU sort | Dùng CPU ứng dụng | Dùng tài nguyên LDAP server |
-| Quy tắc so sánh | Java `Comparator`/`Collator` | Schema ordering matching rule của LDAP |
-| Khả năng tùy biến | Cao, có thể sort theo giá trị tính toán | Giới hạn bởi attribute và matching rule server |
-| Khả năng hỗ trợ | Luôn có nếu dữ liệu đã tải | Phụ thuộc server/control/ACL/configuration |
-| Kiểm tra thành công | Kiểm soát collection đầy đủ | Phải kiểm tra sort response control |
+| Sort scope | Downloaded collection | All matching entries on the server |
+| Per-page sorting | Within page only | Global order maintained when combined properly with paging |
+| Application memory | Can be high if loading everything | Can retain just a single page |
+| Bandwidth | Must download every entry to sort | Downloads only pages requested by the app |
+| Sort CPU | Uses application CPU | Uses LDAP server resources |
+| Comparison rules | Java `Comparator`/`Collator` | LDAP schema ordering matching rules |
+| Customizability | High; can sort by computed values | Limited to server attributes and matching rules |
+| Availability | Always available once data is loaded | Depends on server/controls/ACLs/configuration |
+| Success check | Verify complete collection loaded | Must inspect sort response control |
 
-### 6.1. Khi nào chọn sort tại ứng dụng?
+### 6.1. When to Choose Application-Side Sorting?
 
-Chọn sort tại Java khi:
+Choose Java sorting when:
 
-- Tập dữ liệu nhỏ, có giới hạn và đã tải đầy đủ.
-- Sort theo nhiều giá trị tính toán mà LDAP không lưu thành attribute.
-- Cần một collation đặc biệt mà server không hỗ trợ.
-- Ứng dụng đang xử lý toàn bộ danh sách cho một tác vụ batch.
-- Có thể chấp nhận chi phí bộ nhớ và thời gian tải hết dữ liệu.
+- The dataset is small, bounded, and completely loaded.
+- Sorting depends on computed values not stored as LDAP attributes.
+- A specialized collation unsupported by the server is needed.
+- The application is already processing the entire list in a batch task.
+- Memory and full-transfer latency are acceptable.
 
-### 6.2. Khi nào chọn server-side sort?
+### 6.2. When to Choose Server-Side Sorting?
 
-Chọn server-side sort khi:
+Choose server-side sorting when:
 
-- Directory lớn và giao diện chỉ tải từng page.
-- Người dùng cần chuyển trang nhưng thứ tự phải liên tục trên toàn bộ tập kết quả.
-- Sort key là attribute LDAP có ordering rule phù hợp.
-- Server hỗ trợ RFC 2891 sort control và RFC 2696 paged results.
-- Server có đủ tài nguyên/quyền để thực hiện sort và trả response control thành công.
+- The directory is large and the UI loads one page at a time.
+- Users page through results while expecting continuous global ordering.
+- Sort keys are LDAP attributes with suitable ordering rules.
+- The server supports both RFC 2891 sort control and RFC 2696 paged results.
+- The server has sufficient resources and permissions to execute the sort and return a successful response control.
 
-### 6.3. Khi server không hỗ trợ sort
+### 6.3. When the Server Does Not Support Sorting
 
-Đừng tự động chọn một fallback sai semantics. Các lựa chọn hợp lý:
+Never automatically pick a semantically broken fallback. Reasonable options:
 
-1. Nếu tập kết quả có giới hạn nhỏ, lấy đủ tất cả rồi sort local.
-2. Nếu dataset lớn, cân nhắc thay đổi truy vấn/filter để giảm tập kết quả, bổ sung index hoặc cấu hình directory hỗ trợ sort.
-3. Nếu sort theo một giá trị tính toán, cân nhắc duy trì attribute đã chuẩn hóa trong directory để server có thể sort.
-4. Nếu cần phân trang toàn cục nhưng không có server sort, thay đổi kiến trúc hoặc trải nghiệm sản phẩm để không tuyên bố thứ tự toàn cục.
+1. If the result set is bounded small, fetch all entries and sort locally.
+2. If the dataset is large, refine the query/filter to shrink the set, add indexes, or configure directory sorting support.
+3. If sorting by a computed value, consider maintaining a normalized attribute in the directory so the server can sort on it.
+4. If global paged sorting is needed without server sort support, adjust the architecture or product UX so it does not claim global ordering.
 
-## 7. Tính ổn định khi dữ liệu thay đổi giữa các page
+## 7. Stability When Data Changes Between Pages
 
-Paged Results duy trì trạng thái tiếp tục search bằng cookie, nhưng không đồng nghĩa server tạo snapshot transaction bất biến cho toàn bộ dữ liệu.
+Paged Results maintains search continuation state via cookies, which does not mean the server creates an immutable transactional snapshot of all data.
 
-RFC 2696 nêu rõ nếu tập kết quả thay đổi kể từ SearchRequest khởi đầu, client có thể nhận một entry nhiều lần hoặc bỏ lỡ entry đáng lẽ match.
+RFC 2696 explicitly states that if the result set changes after the initial `SearchRequest`, the client may receive an entry more than once or miss an entry that ought to match.
 
-Ví dụ đang phân trang theo `cn ASC, uid ASC`:
+Example paginating by `cn ASC, uid ASC`:
 
 ```text
-Ban đầu:
+Initially:
 An, Binh, Chi, Dung, Hoa
 
 Page 1:
 An, Binh
 
-Trong lúc người dùng đọc page 1:
-Một entry mới "Ba" được thêm vào.
-Một entry "Chi" đổi cn thành "A Chi".
+While user reads page 1:
+A new entry "Ba" is added.
+Entry "Chi" changes cn to "A Chi".
 
 Page 2:
-Kết quả tiếp tục có thể phản ánh trạng thái mới,
-không nhất thiết là snapshot tại thời điểm page 1.
+Continuation results may reflect the new state,
+not necessarily a snapshot at the time of page 1.
 ```
 
-Sort key duy nhất giúp thứ tự rõ ràng hơn, nhưng không loại bỏ ảnh hưởng của insert/delete/modify trong lúc paging.
+A unique sort key clarifies ordering, but does not eliminate the effects of inserts/deletes/modifications during paging.
 
-Nếu nghiệp vụ yêu cầu báo cáo nhất quán tuyệt đối:
+If business logic demands strictly consistent reporting:
 
-- Tạo snapshot/export ở tầng ứng dụng hoặc directory backend có hỗ trợ snapshot phù hợp.
-- Giới hạn thời gian giữa các page và xử lý retry/expired cookie.
-- Ghi nhận thời điểm truy vấn và trạng thái hoàn tất.
-- Thiết kế tác vụ batch có thể chạy lại an toàn.
+- Create an application-level snapshot/export or use a directory backend supporting appropriate snapshots.
+- Bound duration between pages and handle retries/expired cookies.
+- Record query timestamps and completion status.
+- Design batch tasks to be safely re-runnable.
 
-Không lưu cookie vô thời hạn hoặc dùng lại cookie sau khi chuỗi paging đã kết thúc. Cookie có thể hết hạn hoặc bị server loại bỏ.
+Never persist cookies indefinitely or reuse a cookie after a paging sequence ends. Cookies may expire or be evicted by the server.
 
-## 8. Những chi tiết cần kiểm tra khi sort
+## 8. Details to Verify When Sorting
 
-### 8.1. Attribute sort key có trong schema
+### 8.1. Sort Key Attribute Exists in Schema
 
-Server cần nhận biết attribute type và ordering matching rule. Nếu sort theo attribute không tồn tại trong schema hoặc matching rule không áp dụng, sort control có thể trả `noSuchAttribute` hoặc `inappropriateMatching`.
+The server must recognize the attribute type and its ordering matching rule. If sorting by an attribute absent from schema or lacking a matching rule, the sort control may return `noSuchAttribute` or `inappropriateMatching`.
 
-Đừng dùng tên thuộc tính tùy ý do client gửi vào mà không kiểm soát allowlist. Sort key phải là cấu hình do ứng dụng quản lý, không nhận tên attribute tùy ý từ query parameter bên ngoài.
+Never pass arbitrary client-supplied attribute names without allowlist validation. Sort keys must be application-managed configuration, not raw attribute names taken directly from external query parameters.
 
-### 8.2. Thứ tự null/missing value
+### 8.2. Null / Missing Value Order
 
-Entry có thể không có attribute sort key. RFC 2891 quy định giá trị null được xếp sau các giá trị hợp lệ khi sort tăng dần; khi `reverseOrder` bật, null đi trước. Quy tắc cụ thể của server và matching rule cần được xác minh nếu nghiệp vụ phụ thuộc vị trí của dữ liệu thiếu.
+Entries may omit the sort key attribute. RFC 2891 specifies null values sort after valid values in ascending order; when `reverseOrder` is true, null comes first. Verify exact server and matching rule behavior if business rules depend on where missing values land.
 
-### 8.3. Sort key nhiều giá trị
+### 8.3. Multi-Valued Sort Keys
 
-Một attribute LDAP có thể nhiều giá trị. RFC 2891 khuyến nghị server dùng giá trị nhỏ nhất theo ordering rule cho sort key đó nếu không có control khác ảnh hưởng. Nếu muốn sắp xếp theo một giá trị đơn nghĩa, hãy chọn attribute single-valued hoặc tạo attribute chuẩn hóa riêng.
+An LDAP attribute may hold multiple values. RFC 2891 recommends the server use the lowest value per the ordering rule for that sort key unless another control dictates otherwise. If deterministic single-value sorting is required, pick a single-valued attribute or maintain a normalized single-valued attribute.
 
-### 8.4. Sort key và ACL
+### 8.4. Sort Keys and ACLs
 
-Một số server kiểm tra quyền truy cập trên sort key. Sort có thể thất bại do `insufficientAccessRights` dù filter và search bình thường vẫn chạy được. Không suy luận rằng có quyền đọc entry nghĩa là chắc chắn có quyền sort theo mọi attribute.
+Some servers enforce access checks on sort keys. Sorting can fail with `insufficientAccessRights` even when normal filtering and searching succeed. Do not assume read access to an entry guarantees permission to sort by every attribute.
 
-### 8.5. Criticality và fallback
+### 8.5. Criticality and Fallbacks
 
-Criticality của request control quyết định hành vi khi server không hỗ trợ hoặc không thể thực hiện control:
+Request control criticality dictates behavior when the server lacks support or cannot execute the control:
 
-- Critical: client yêu cầu server phải thực hiện control; nếu không, Search có thể thất bại.
-- Non-critical: server có thể bỏ qua control và tiếp tục Search mà không sort.
+- Critical: the client requires the server to enforce the control; otherwise the Search fails.
+- Non-critical: the server may ignore the control and execute the Search unsorted.
 
-Nếu API/framework đang dùng không cho điều khiển criticality trực tiếp, hãy đọc request control thực tế và luôn xác minh response control. Không suy luận criticality chỉ từ tên class.
+If your API/framework does not expose criticality directly, inspect the actual request control and always verify the response control. Never infer criticality merely from a class name.
 
-## 9. Những anti-pattern cần tránh
+## 9. Anti-Patterns to Avoid
 
-| Anti-pattern | Vấn đề | Hướng xử lý |
+| Anti-pattern | Problem | Remedy |
 |---|---|---|
-| Sort từng page rồi coi là global order | Thứ tự giữa các page không đúng | Sort toàn bộ trước khi paging hoặc tải đủ rồi local sort |
-| Sort list đã bị size limit | Chỉ sort phần dữ liệu nhận được | Kiểm tra tính đầy đủ của search |
-| Dựa vào thứ tự mặc định của LDAP | LDAP không cam kết thứ tự đó | Dùng sort control hoặc sort local trên full set |
-| Chỉ kiểm tra Search result code | Sort control có thể thất bại riêng | Kiểm tra `SortResponseControl` |
-| Bỏ qua cookie và gửi page mới bằng kết nối khác | Cookie paging có thể không tiếp tục được | Giữ cùng kết nối theo yêu cầu Spring LDAP/server |
-| Thay sort key giữa các page | Chuỗi paged search không còn cùng một request | Giữ nguyên sort keys và các tham số search |
-| Sort theo key không duy nhất | Thứ tự trong nhóm bằng nhau không ổn định | Thêm key phụ duy nhất |
-| Dùng comparator Java nhưng mong khớp LDAP collation | Quy tắc so sánh khác nhau | Chọn một quy tắc nghiệp vụ và kiểm thử trên cả hai phía |
-| Fallback sang sort từng page khi server sort lỗi | Tạo kết quả sai semantics | Fail rõ hoặc tải đủ toàn bộ rồi sort local |
-| Giữ cookie sau khi hoàn tất search | Cookie đã hết hiệu lực | Bắt đầu chuỗi Search mới |
-| Dùng Spring Data LDAP `Pageable` như JPA | Repository không hỗ trợ paging/sorting | Dùng `LdapTemplate` controls |
+| Sort each page and treat as global order | Cross-page order is wrong | Sort full set before paging or fetch all and sort locally |
+| Sort a size-limited list | Only sorts the truncated subset received | Verify search completeness |
+| Rely on default LDAP ordering | LDAP makes no ordering guarantee | Use sort control or local sort on full set |
+| Check only the Search result code | Sort control can fail independently | Inspect `SortResponseControl` |
+| Ignore cookies and request next page on a new connection | Paging cookie continuation may fail | Pin the same connection per Spring LDAP/server rules |
+| Change sort keys between pages | Paged search sequence no longer matches the original request | Keep sort keys and search parameters constant |
+| Sort by a non-unique key | Order within tied groups is unstable | Add a unique secondary key |
+| Use Java comparator expecting LDAP collation match | Comparison rules differ | Choose one business rule and test both sides |
+| Fall back to per-page sorting when server sort fails | Produces semantically wrong output | Fail explicitly or load full set and sort locally |
+| Retain cookies after search completes | Cookie is no longer valid | Start a fresh Search sequence |
+| Use Spring Data LDAP `Pageable` like JPA | Repositories do not support paging/sorting | Use `LdapTemplate` controls |
 
-## 10. Checklist thiết kế phân trang có thứ tự
+## 10. Checklist for Designing Ordered Pagination
 
-Trước khi đưa tính năng vào production, hãy xác nhận:
+Before shipping to production, verify:
 
-1. SearchRequest có base DN, scope và filter đúng.
-2. Sort key là attribute có trong schema và có ordering rule phù hợp.
-3. Sort keys có thứ tự ưu tiên rõ ràng; có key phụ duy nhất nếu cần.
-4. Server hỗ trợ RFC 2891 sort control.
-5. Sort response control xác nhận `success (0)` trên từng page.
-6. Paged Results control được hỗ trợ và cookie được giữ nguyên.
-7. Mọi page dùng cùng sort key list, base, scope, filter và các điều kiện tìm kiếm.
-8. Spring LDAP dùng cùng underlying connection qua `SingleContextSource` hoặc transaction-aware context source.
-9. Page size phù hợp với giới hạn server và khả năng xử lý của ứng dụng.
-10. Có xử lý lỗi khi cookie hết hạn, server từ chối sort hoặc referral không hoàn tất.
-11. Không giả định paging là snapshot bất biến khi dữ liệu đang thay đổi.
-12. Nếu fallback sang local sort, đã tải đầy đủ tập kết quả và có giới hạn tài nguyên.
-13. Không để client bên ngoài tự chọn attribute sort key ngoài allowlist.
-14. Không cache kết quả có thứ tự giữa các filter, tenant hoặc authorization context khác nhau.
+1. `SearchRequest` has the right base DN, scope, and filter.
+2. Sort keys are schema attributes with appropriate ordering rules.
+3. Sort keys have clear priority order, including a unique secondary key if needed.
+4. The server supports the RFC 2891 sort control.
+5. Sort response control confirms `success (0)` on every page.
+6. Paged Results control is supported and cookies are preserved verbatim.
+7. Every page uses the exact same sort key list, base, scope, filter, and search parameters.
+8. Spring LDAP uses the same underlying connection via `SingleContextSource` or a transaction-aware context source.
+9. Page size fits server limits and application processing capacity.
+10. Error handling covers expired cookies, rejected sorts, and incomplete referrals.
+11. Paging is not assumed to provide an immutable snapshot under concurrent mutations.
+12. If falling back to local sorting, the complete result set is fetched within bounded resources.
+13. External clients cannot pick arbitrary sort key attributes outside an allowlist.
+14. Ordered results are never cached across different filters, tenants, or authorization contexts.
 
-## 11. Câu hỏi tự đánh giá
+## 11. Self-Assessment Questions
 
-1. Vì sao sort từng page không bảo đảm thứ tự toàn cục?
-2. Khi nào Java sort có thể tạo thứ tự toàn cục chính xác?
-3. LDAP Search có đảm bảo thứ tự entry nếu không gửi sort control không?
-4. RFC 2891 định nghĩa request control và response control nào?
-5. Vì sao phải kiểm tra `SortResponseControl` thay vì chỉ kiểm tra Search thành công?
-6. `cn ASC, uid ASC` khác gì chỉ sort theo `cn`?
-7. Khi kết hợp RFC 2891 với RFC 2696, server phải áp dụng sort ở phạm vi nào?
-8. Vì sao sort key list phải giữ nguyên giữa các page request?
-9. Vì sao Paged Results cookie không phải offset page number?
-10. Spring LDAP cần cơ chế nào để giữ cùng kết nối giữa các page?
-11. Vì sao Spring Data LDAP Repository không nhận `Pageable`/`Sort` như Spring Data JPA?
-12. Dữ liệu thay đổi giữa các page có thể gây duplicate/missing entry như thế nào?
-13. Khi server không hỗ trợ sort, những fallback nào vẫn đúng semantics?
-14. Vì sao sort key không duy nhất có thể làm thứ tự giữa các trang khó dự đoán?
+1. Why does per-page sorting fail to guarantee global ordering?
+2. When can Java-side sorting produce accurate global ordering?
+3. Does LDAP Search guarantee entry ordering if no sort control is sent?
+4. Which request control and response control does RFC 2891 define?
+5. Why must you check `SortResponseControl` instead of only checking that Search succeeded?
+6. How does `cn ASC, uid ASC` differ from sorting solely by `cn`?
+7. When combining RFC 2891 with RFC 2696, over what scope must the server apply sorting?
+8. Why must the sort key list stay identical across page requests?
+9. Why isn't a Paged Results cookie an offset page number?
+10. Which Spring LDAP mechanism keeps the same connection across pages?
+11. Why don't Spring Data LDAP repositories accept `Pageable`/`Sort` like Spring Data JPA?
+12. How can data changes between pages cause duplicate or missing entries?
+13. When a server does not support sorting, which fallbacks remain semantically valid?
+14. Why can a non-unique sort key make cross-page ordering unpredictable?
 
-**Ghi nhớ:** sort ở Java chỉ sắp xếp collection đã tải; sort từng page chỉ sắp xếp nội bộ page. Nếu cần thứ tự toàn cục trên một tập kết quả lớn có phân trang, hãy yêu cầu LDAP server sort toàn bộ Search result bằng RFC 2891 rồi dùng RFC 2696 để lấy các page theo cookie. Giữ nguyên sort keys và SearchRequest, giữ cùng kết nối, và xác minh sort response control trước khi tuyên bố kết quả đã được sắp xếp.
+**Key takeaway:** Java-side sorting orders only the downloaded collection; per-page sorting orders only within a page. When global ordering over a large paginated result set is required, ask the LDAP server to sort the entire Search result via RFC 2891 and use RFC 2696 cookies to retrieve pages. Keep sort keys and `SearchRequest` identical, keep the same connection, and verify the sort response control before claiming results are sorted.
 
-### Tài liệu tham khảo
+### References
 
-- IETF [RFC 2891 — LDAP Control Extension for Server Side Sorting of Search Results](https://www.rfc-editor.org/rfc/rfc2891): sort key request/response controls, criticality, sort result codes và yêu cầu sort toàn bộ tập kết quả khi kết hợp paging.
-- IETF [RFC 2696 — LDAP Control Extension for Simple Paged Results Manipulation](https://www.rfc-editor.org/rfc/rfc2696): page size, opaque cookie, tiếp tục Search và ảnh hưởng khi result set thay đổi giữa các page.
-- Spring LDAP Reference — [Processing the DirContext](https://docs.spring.io/spring-ldap/reference/processing-the-dircontext.html): `DirContextProcessor`, `PagedResultsControlExchangeDirContextProcessor`, cookie và giữ cùng kết nối bằng `SingleContextSource`.
-- Spring LDAP API — [SortControlExchange](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/control/SortControlExchange.html): request/response exchange cho server-side sort.
-- Spring LDAP API — [ControlExchangeDirContextProcessor](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/control/ControlExchangeDirContextProcessor.html): gắn request control và nhận response control.
-- Spring LDAP API — [PagedResultsControlExchangeDirContextProcessor](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/control/PagedResultsControlExchangeDirContextProcessor.html): quản lý paged results và trạng thái còn page.
-- Spring LDAP API — [AggregateDirContextProcessor](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/support/AggregateDirContextProcessor.html): kết hợp nhiều `DirContextProcessor`.
-- Spring LDAP API — [SortResponseControl (Java SE)](https://docs.oracle.com/en/java/javase/23/docs/api/java.naming/javax/naming/ldap/SortResponseControl.html): kiểm tra `isSorted`, result code và attribute gây lỗi.
-- Spring LDAP Reference — [Spring LDAP Repositories](https://docs.spring.io/spring-ldap/reference/repositories.html): giới hạn sorting và paging trong Spring LDAP repositories.
+- IETF [RFC 2891 — LDAP Control Extension for Server Side Sorting of Search Results](https://www.rfc-editor.org/rfc/rfc2891): sort key request/response controls, criticality, sort result codes, and requirement to sort the entire result set when combined with paging.
+- IETF [RFC 2696 — LDAP Control Extension for Simple Paged Results Manipulation](https://www.rfc-editor.org/rfc/rfc2696): page size, opaque cookies, Search continuation, and effects when the result set changes between pages.
+- Spring LDAP Reference — [Processing the DirContext](https://docs.spring.io/spring-ldap/reference/processing-the-dircontext.html): `DirContextProcessor`, `PagedResultsControlExchangeDirContextProcessor`, cookies, and keeping the same connection with `SingleContextSource`.
+- Spring LDAP API — [SortControlExchange](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/control/SortControlExchange.html): request/response exchange for server-side sorting.
+- Spring LDAP API — [ControlExchangeDirContextProcessor](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/control/ControlExchangeDirContextProcessor.html): attaching request controls and receiving response controls.
+- Spring LDAP API — [PagedResultsControlExchangeDirContextProcessor](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/control/PagedResultsControlExchangeDirContextProcessor.html): managing paged results and remaining-page status.
+- Spring LDAP API — [AggregateDirContextProcessor](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/support/AggregateDirContextProcessor.html): combining multiple `DirContextProcessor` instances.
+- Spring LDAP API — [SortResponseControl (Java SE)](https://docs.oracle.com/en/java/javase/23/docs/api/java.naming/javax/naming/ldap/SortResponseControl.html): inspecting `isSorted`, result code, and failing attribute.
+- Spring LDAP Reference — [Spring LDAP Repositories](https://docs.spring.io/spring-ldap/reference/repositories.html): sorting and paging limitations in Spring LDAP repositories.

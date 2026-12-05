@@ -1,43 +1,43 @@
-# Kiểm thử thứ tự
+# Testing Event Ordering
 
-## Mục tiêu
+## Objectives
 
-Một module Spring Modulith có thể phát nhiều application event trong cùng transaction, và nhiều listener có thể xử lý các event đó bất đồng bộ. Khi hệ thống chạy đồng thời, thứ tự phát event, thứ tự listener được gọi và thứ tự listener hoàn tất có thể khác nhau. Retry, transaction rollback, resubmission và broker partition cũng ảnh hưởng tới thứ tự quan sát được.
+A Spring Modulith module can publish multiple application events within the same transaction, and multiple listeners can process those events asynchronously. When the system executes concurrently, the order in which events are published, the order in which listeners are invoked, and the order in which listeners complete can all differ. Retries, transaction rollbacks, resubmissions, and broker partitions also affect the observed order.
 
-**Kiểm thử thứ tự** xác minh các event và listener tuân thủ đúng trình tự mà nghiệp vụ yêu cầu. Bài kiểm thử cần làm rõ phần nào bắt buộc tuần tự, phần nào được phép chạy song song và cách hệ thống phát hiện event đến trễ, trùng hoặc sai thứ tự.
+**Testing ordering** verifies that events and listeners adhere to the exact sequence required by business rules. Tests must clarify which parts must be strictly sequential, which parts may run in parallel, and how the system detects late, duplicate, or out-of-order events.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt publication order, invocation order và completion order.
-- Hiểu tác động của `@Order`, `@ApplicationModuleListener` và xử lý sau commit.
-- Kiểm thử thứ tự event theo aggregate bằng sequence/version.
-- Phát hiện việc async listener hoàn tất sai thứ tự.
-- Kiểm thử retry, duplicate, resubmission và transaction rollback.
-- Thiết kế test đồng thời ổn định mà không phụ thuộc `Thread.sleep()`.
+- Distinguish between publication order, invocation order, and completion order.
+- Understand the impact of `@Order`, `@ApplicationModuleListener`, and after-commit processing.
+- Test per-aggregate event ordering using sequence/version numbers.
+- Detect out-of-order completion in async listeners.
+- Test retries, duplicates, resubmissions, and transaction rollbacks.
+- Design stable concurrency tests without relying on `Thread.sleep()`.
 
-## 1. Có nhiều loại thứ tự
+## 1. There are multiple kinds of ordering
 
-Khi nói một event phải được xử lý “đúng thứ tự”, trước hết cần xác định đang nói tới mốc nào:
+When saying an event must be processed "in order," first specify which milestone you mean:
 
-| Loại thứ tự | Ý nghĩa | Ví dụ |
+| Ordering type | Meaning | Example |
 | --- | --- | --- |
-| Publication order | Thứ tự publisher phát event. | `OrderPlaced` được publish trước `PaymentRequested`. |
-| Listener invocation order | Thứ tự framework gọi các listener. | Listener có `@Order(10)` được gọi trước listener `@Order(20)`. |
-| Processing/completion order | Thứ tự listener thực sự hoàn tất công việc. | Listener A commit trước listener B. |
-| Business sequence | Trình tự thay đổi trạng thái của một aggregate. | `OrderCreated` version 1, `OrderPaid` version 2, `OrderShipped` version 3. |
-| Delivery order | Thứ tự message consumer nhận từ transport. | Kafka giữ thứ tự trong cùng partition. |
+| Publication order | Order in which the publisher emits events. | `OrderPlaced` is published before `PaymentRequested`. |
+| Listener invocation order | Order in which the framework invokes listeners. | A listener with `@Order(10)` is called before `@Order(20)`. |
+| Processing/completion order | Order in which listeners actually finish their work. | Listener A commits before listener B. |
+| Business sequence | Sequence of state transitions of an aggregate. | `OrderCreated` version 1, `OrderPaid` version 2, `OrderShipped` version 3. |
+| Delivery order | Order in which a consumer receives messages from the transport. | Kafka preserves order within the same partition. |
 
-Các loại thứ tự này không tự động tương đương. Publisher có thể phát A rồi B, nhưng nếu hai listener chạy trên executor nhiều thread thì B có thể hoàn tất trước A. Broker có thể giữ thứ tự trong một partition nhưng consumer xử lý bất đồng bộ khiến side effect vẫn hoàn tất sai thứ tự.
+These types of ordering are not automatically equivalent. A publisher may emit A then B, yet if two listeners run on a multi-threaded executor, B can finish before A. A broker may preserve ordering within a partition, yet asynchronous consumer processing can still cause side effects to finish out of order.
 
-Hãy viết yêu cầu theo cách kiểm chứng được, ví dụ: “Với cùng `orderId`, projection chỉ áp dụng aggregate version tăng dần; event của các order khác nhau được phép xử lý song song.” Đây là yêu cầu rõ hơn câu “event phải chạy đúng thứ tự”.
+State requirements in a testable form, for example: "For the same `orderId`, the projection applies only increasing aggregate versions; events for different orders may execute in parallel." That is much clearer than saying "events must run in order."
 
-## 2. Thứ tự trong Spring application events
+## 2. Ordering in Spring application events
 
-### Listener đồng bộ và `@Order`
+### Synchronous listeners and `@Order`
 
-Với event multicaster đồng bộ mặc định, listener được gọi trong thread publish event. `@Order` hoặc `Ordered` có thể xác định thứ tự gọi giữa các listener được đăng ký cho cùng event. Giá trị order nhỏ hơn có độ ưu tiên gọi trước.
+With the default synchronous event multicaster, listeners are invoked on the publishing thread. `@Order` or `Ordered` can specify the invocation order among listeners registered for the same event. Lower order values have higher priority and are called first.
 
-Ví dụ:
+Example:
 
 ```java
 @Component
@@ -46,7 +46,7 @@ class OrderAuditListener {
     @EventListener
     @Order(10)
     void recordAudit(OrderPlaced event) {
-        // Ghi nhận audit trước listener có order lớn hơn.
+        // Record audit before listeners with a higher order value.
     }
 }
 
@@ -56,18 +56,18 @@ class OrderMetricsListener {
     @EventListener
     @Order(20)
     void updateMetrics(OrderPlaced event) {
-        // Được gọi sau listener order 10 trong dispatch đồng bộ.
+        // Invoked after the order-10 listener in synchronous dispatch.
     }
 }
 ```
 
-`@Order` điều khiển thứ tự gọi listener trong quá trình dispatch. Nó không tạo transaction chung, không bảo đảm listener trước đã commit một transaction riêng và không điều khiển thứ tự giữa các event khác nhau.
+`@Order` controls listener invocation order during dispatch. It does not create a shared transaction, does not guarantee the earlier listener committed its own transaction, and does not control ordering across different events.
 
-### Listener bất đồng bộ
+### Asynchronous listeners
 
-`@ApplicationModuleListener` được thiết kế cho xử lý module listener bất đồng bộ và sau commit. Framework có thể gửi các lần xử lý tới executor. Ngay cả khi việc dispatch/submission xảy ra theo một thứ tự, các task vẫn có thể chạy đồng thời và hoàn tất theo thứ tự khác nhau.
+`@ApplicationModuleListener` is designed for asynchronous, after-commit module listener processing. The framework may submit executions to an executor. Even when dispatch/submission happens in one order, tasks can still run concurrently and finish in a different order.
 
-Ví dụ publisher phát hai event:
+Example of a publisher emitting two events:
 
 ```java
 @Transactional
@@ -77,28 +77,28 @@ public void confirmOrder(UUID orderId) {
 }
 ```
 
-Nếu hai listener xử lý bất đồng bộ, không nên suy luận rằng listener `OrderConfirmed` chắc chắn hoàn tất trước listener `InvoiceRequested`. Muốn có quan hệ phụ thuộc, hãy biểu diễn quan hệ đó trong quy trình: listener hoàn tất bước trước rồi mới phát event/command tiếp theo, hoặc dùng process manager điều phối.
+If both listeners process asynchronously, do not infer that the `OrderConfirmed` listener is guaranteed to finish before the `InvoiceRequested` listener. When a dependency exists, express that relationship in the workflow: have the first listener complete its step before emitting the next event/command, or use a process manager to coordinate.
 
-### Thứ tự gọi không phải thứ tự hoàn tất
+### Invocation order is not completion order
 
-Ngay cả khi framework gọi listener A trước B, A có thể bắt đầu một task async rồi trả về nhanh, trong khi B hoàn tất công việc ngay. Vì vậy, test chỉ ghi lại thứ tự method được gọi có thể không chứng minh được thứ tự side effect hoặc commit.
+Even when the framework invokes listener A before B, A might launch an async task and return quickly while B finishes its work immediately. Therefore, a test that only records method invocation order cannot prove the order of side effects or commits.
 
-Khi nghiệp vụ yêu cầu “A hoàn tất rồi mới B bắt đầu”, cần kiểm thử mốc hoàn tất thực tế, ví dụ commit của transaction hoặc bản ghi kết quả, thay vì chỉ kiểm tra thứ tự invocation.
+When business rules require "A completes before B starts," test the actual completion milestone—such as transaction commit or persisted result records—rather than merely testing invocation order.
 
-## 3. Thứ tự sau commit và transaction boundary
+## 3. After-commit ordering and transaction boundaries
 
-`@TransactionalEventListener` mặc định xử lý ở phase `AFTER_COMMIT`. `@ApplicationModuleListener` kết hợp mô hình listener module với xử lý bất đồng bộ và transaction riêng theo cấu hình/semantics của Spring Modulith. Vì vậy, listener không nên được kỳ vọng chạy trước khi transaction publisher commit.
+`@TransactionalEventListener` defaults to the `AFTER_COMMIT` phase. `@ApplicationModuleListener` combines the module listener model with asynchronous processing and a dedicated transaction per Spring Modulith configuration and semantics. Therefore, listeners should not be expected to run before the publisher transaction commits.
 
-Các trường hợp cần kiểm thử:
+Cases to test:
 
-- Transaction publisher commit: listener được phép xử lý event.
-- Transaction publisher rollback: listener ở `AFTER_COMMIT` không được xử lý event đó.
-- Listener chạy sau commit: dữ liệu đã commit của publisher có thể được đọc theo transaction mới.
-- Listener thất bại: publication có thể còn incomplete và được retry/resubmit theo cơ chế đã cấu hình.
+- Publisher transaction commits: the listener is allowed to process the event.
+- Publisher transaction rolls back: an `AFTER_COMMIT` listener must not process that event.
+- Listener runs after commit: committed data from the publisher is visible to the listener's new transaction.
+- Listener fails: the publication may remain incomplete and be retried/resubmitted per the configured mechanism.
 
-Một test có `@Transactional` và rollback mặc định ở cuối method có thể không kích hoạt listener sau commit. Để kiểm tra đúng lifecycle, hãy commit transaction rõ ràng hoặc dùng một transaction boundary độc lập trong test.
+A test with `@Transactional` and default rollback at the end of the method may fail to trigger after-commit listeners. To test the real lifecycle, commit the transaction explicitly or use an independent transaction boundary in the test.
 
-Ví dụ kiểm tra listener không chạy khi transaction rollback:
+Example verifying that the listener does not run when the transaction rolls back:
 
 ```java
 @Test
@@ -112,13 +112,13 @@ void doesNotHandleEventWhenPublishingTransactionRollsBack() {
 }
 ```
 
-Đây là skeleton minh họa. Nếu listener là async, cần xác minh không có invocation sau khi transaction rollback và đồng thời kiểm tra publication state theo cấu hình registry. Không dùng một assertion tức thời nếu test environment có executor chạy nền; hãy dùng probe hoặc điều kiện chờ có timeout phù hợp.
+This is an illustrative skeleton. If the listener is async, verify there is no invocation after the transaction rolls back and also inspect publication state according to the registry configuration. Do not use an immediate assertion if the test environment has a background executor; use a probe or a wait condition with an appropriate timeout.
 
-## 4. Kiểm thử thứ tự event theo aggregate
+## 4. Testing per-aggregate event ordering
 
-Thứ tự thường quan trọng trong phạm vi một aggregate, không nhất thiết trên toàn hệ thống. Ví dụ một đơn hàng có các thay đổi version 1, 2, 3; các đơn hàng khác nhau có thể được xử lý song song.
+Ordering usually matters within the scope of a single aggregate rather than globally across the whole system. For example, one order has state transitions at versions 1, 2, 3; different orders can be processed in parallel.
 
-Đưa sequence/version vào event contract:
+Include sequence/version in the event contract:
 
 ```java
 public record OrderStatusChanged(
@@ -129,15 +129,15 @@ public record OrderStatusChanged(
         Instant occurredAt) {}
 ```
 
-Projection hoặc listener có thể giữ version cuối đã áp dụng. Khi nhận event:
+A projection or listener can track the last applied version. Upon receiving an event:
 
-- `incomingVersion == currentVersion + 1`: áp dụng nếu event là delta cần đủ thứ tự.
-- `incomingVersion <= currentVersion`: event trùng hoặc cũ; deduplicate/ignore theo policy.
-- `incomingVersion > currentVersion + 1`: phát hiện gap; chờ event thiếu, retry hoặc tải lại snapshot authoritative.
+- `incomingVersion == currentVersion + 1`: apply if events are deltas requiring strict sequential order.
+- `incomingVersion <= currentVersion`: duplicate or stale event; deduplicate/ignore according to policy.
+- `incomingVersion > currentVersion + 1`: gap detected; wait for missing events, retry, or reload an authoritative snapshot.
 
-Không phải mọi event đều cần liên tục không có gap. Nếu event mang snapshot đầy đủ, version mới hơn có thể thay thế snapshot cũ. Nếu event là delta như “tăng số lượng thêm 2”, bỏ qua version ở giữa có thể làm sai kết quả.
+Not every event requires gap-free continuity. If an event carries a full snapshot, a newer version can replace an older snapshot. If events are deltas such as "increment quantity by 2," skipping intermediate versions will corrupt the result.
 
-### Ví dụ kiểm tra sequence
+### Example of sequence verification
 
 ```java
 @Test
@@ -153,13 +153,13 @@ void appliesEventsInAggregateVersionOrder() {
 }
 ```
 
-Test này kiểm tra chuỗi tuần tự trong một thread. Cần thêm test event đến sai thứ tự và test nhiều worker cạnh tranh để chứng minh cơ chế version/locking hoạt động khi có concurrency.
+This test verifies a sequential chain on a single thread. Add out-of-order event tests and multi-worker contention tests to prove version/locking mechanisms work under concurrency.
 
-## 5. Kiểm thử thứ tự listener bằng probe
+## 5. Testing listener ordering with a probe
 
-Với listener async, nên ghi lại các mốc quan sát được bằng probe thread-safe. Không dùng một `ArrayList` không đồng bộ để nhận kết quả từ nhiều thread.
+For async listeners, record observable milestones using a thread-safe probe. Do not use an unsynchronized `ArrayList` to collect results from multiple threads.
 
-Ví dụ probe:
+Example probe:
 
 ```java
 final class EventOrderProbe {
@@ -186,7 +186,7 @@ final class EventOrderProbe {
 }
 ```
 
-Trong test:
+In the test:
 
 ```java
 @Test
@@ -199,13 +199,13 @@ void observesCompletionOrderOfAsyncListeners() throws Exception {
 }
 ```
 
-Assertion `A` trước `B` chỉ hợp lệ nếu hệ thống có cơ chế đảm bảo thứ tự hoàn tất. Nếu listener được phép chạy song song, test phải kiểm tra các invariant phù hợp thay vì ép một thứ tự ngẫu nhiên. Ví dụ, kiểm tra cả A và B đều hoàn tất, mỗi event chỉ được áp dụng một lần và trạng thái cuối có version đúng.
+Asserting `A` before `B` is valid only if the system has a mechanism guaranteeing completion order. If listeners are permitted to run in parallel, tests must assert appropriate invariants instead of enforcing an arbitrary order. For example, assert that both A and B completed, each event was applied only once, and the final state has the right version.
 
-Probe cần được reset giữa các test hoặc tạo mới theo test context. Không dùng biến static chia sẻ giữa các test chạy song song.
+Probes must be reset between tests or created fresh per test context. Do not use static variables shared across parallel tests.
 
-## 6. Chứng minh async có thể hoàn tất sai thứ tự
+## 6. Proving async execution can complete out of order
 
-Một test có thể dùng latch để cố ý giữ event A trong khi event B hoàn tất trước. Cách này giúp chứng minh hệ thống không được giả định completion order chỉ dựa trên publication order.
+A test can use a latch to intentionally hold event A while letting event B complete first. This proves the system must not assume completion order based solely on publication order.
 
 ```java
 @Component
@@ -233,17 +233,17 @@ class ConcurrentOrderListener {
 }
 ```
 
-Đây là ví dụ test fixture, không phải mẫu production listener. Trong test thực tế, tạo latch/probe theo từng test và bảo đảm luôn giải phóng latch ở `finally` để không làm treo executor. Có thể dùng executor test được kiểm soát hoặc `CountDownLatch` để buộc một lịch thực thi cụ thể.
+This is a test fixture example, not a production listener pattern. In real tests, create latches/probes per test and always release latches in a `finally` block so the executor does not hang. Use a controlled test executor or `CountDownLatch` to force a specific execution schedule.
 
-Nếu B hoàn tất trước A, điều đó không nhất thiết là lỗi framework. Nó cho thấy hai listener async độc lập không tạo thành một chuỗi tuần tự. Nếu nghiệp vụ cần A trước B, phải mô hình hóa quan hệ phụ thuộc.
+If B finishes before A, that is not necessarily a framework bug. It shows that two independent async listeners do not form a sequential chain. If business rules require A before B, model that dependency explicitly.
 
-## 7. Cách thiết kế khi thứ tự thực sự bắt buộc
+## 7. Designing when ordering is truly required
 
-Có một số cách phổ biến, tùy phạm vi cần tuần tự:
+There are several common approaches, depending on the scope requiring serialization:
 
-### Chained event
+### Chained events
 
-Listener xử lý bước A trong transaction của nó. Sau khi thay đổi được commit, listener phát event B mô tả kết quả của A. B chỉ được phát khi A thành công. Cách này thể hiện quan hệ phụ thuộc bằng event flow thay vì trông chờ thứ tự giữa hai listener độc lập.
+The listener processes step A in its own transaction. Once changes commit, the listener emits event B describing the result of A. B is emitted only when A succeeds. This expresses the dependency as an event flow rather than hoping two independent listeners run in order.
 
 ```java
 @Component
@@ -267,91 +267,91 @@ class InventoryListener {
 }
 ```
 
-Ví dụ cần được điều chỉnh theo transaction boundary thực tế. Event tiếp theo nên chỉ được xem là kết quả đã phát bền vững khi publication được ghi nhận trong transaction phù hợp; với side effect ra ngoài process, cân nhắc outbox. Không phát event thành công trước khi bước A đã hoàn tất theo định nghĩa nghiệp vụ.
+Adjust the example to match actual transaction boundaries. The follow-up event should only be considered durably emitted when the publication is recorded within the appropriate transaction; for out-of-process side effects, consider an outbox. Do not emit a success event before step A is complete by business definition.
 
 ### Process manager/orchestration
 
-Với quy trình nhiều bước, process manager lưu trạng thái hiện tại và chỉ gửi command tiếp theo khi nhận kết quả hợp lệ của bước trước. Nó có thể kiểm tra `sagaId`, step, version và event ID để từ chối message trùng hoặc đến sai thứ tự.
+For multi-step workflows, a process manager persists current state and sends the next command only upon receiving a valid outcome from the prior step. It can inspect `sagaId`, step, version, and event ID to reject duplicate or out-of-order messages.
 
-### Partition theo aggregate
+### Partitioning by aggregate
 
-Với Kafka, dùng aggregate ID làm message key để các event của cùng aggregate thường đi vào cùng partition và được broker lưu theo thứ tự trong partition. Điều này không tự bảo đảm listener hoàn tất tuần tự nếu consumer tiếp tục dispatch nhiều task async. Consumer phải giữ thứ tự xử lý hoặc dùng cơ chế serial per key.
+With Kafka, using the aggregate ID as the message key routes events for the same aggregate to the same partition, where the broker stores them in partition order. This does not automatically guarantee listeners complete sequentially if the consumer dispatches tasks asynchronously. The consumer must preserve processing order or serialize per key.
 
-### Serial executor theo key
+### Per-key serial executor
 
-Một chiến lược là tuần tự hóa công việc theo aggregate ID nhưng cho phép các aggregate khác nhau chạy song song. Ví dụ, mỗi key có một hàng đợi/worker tuần tự; cần giới hạn số key hoạt động và dọn worker rỗng để tránh rò rỉ bộ nhớ.
+One strategy is to serialize work per aggregate ID while allowing different aggregates to run in parallel. For example, each key has a sequential queue/worker; bound the number of active keys and evict idle workers to avoid memory leaks.
 
-### Optimistic locking và version check
+### Optimistic locking and version checks
 
-Database update có điều kiện theo version giúp ngăn event cũ ghi đè trạng thái mới. Nếu update không thành công vì version không khớp, handler phải phân biệt duplicate, stale event và gap; không chỉ retry mù quáng.
+Conditional database updates by version prevent stale events from overwriting newer state. If an update fails due to a version mismatch, the handler must distinguish duplicates, stale events, and gaps rather than blindly retrying.
 
-## 8. Retry, duplicate và Event Publication Registry
+## 8. Retries, duplicates, and the Event Publication Registry
 
-Thứ tự có thể thay đổi khi listener thất bại và được retry. Ví dụ event version 2 thất bại, version 3 đã được xử lý, sau đó version 2 được resubmit. Nếu handler không kiểm tra version, event cũ có thể ghi đè dữ liệu mới.
+Ordering can shift when a listener fails and is retried. For example, event version 2 fails, version 3 is processed, and then version 2 is resubmitted. If the handler does not check versions, the stale event can overwrite newer data.
 
-Spring Modulith Event Publication Registry theo dõi publication tới listener và trạng thái hoàn tất. Publication chưa hoàn tất có thể được resubmit theo cơ chế ứng dụng cấu hình. Registry giúp khôi phục việc giao event, nhưng không tự bảo đảm thứ tự nghiệp vụ giữa nhiều publication.
+The Spring Modulith Event Publication Registry tracks publications to listeners and completion state. Incomplete publications can be resubmitted according to application configuration. The registry helps recover event delivery, yet it does not automatically guarantee business ordering across multiple publications.
 
-Khi kiểm thử retry/resubmission, cần xác minh:
+When testing retries/resubmissions, verify:
 
-- Publication của listener lỗi vẫn được nhận diện là chưa hoàn tất theo policy.
-- Khi resubmit, handler không lặp side effect đã commit.
-- Event cũ không ghi đè version mới hơn.
-- Một publication thành công không bị hiểu nhầm là toàn bộ saga/aggregate đã hoàn tất.
-- Nếu failure handler hoặc registry storage gặp lỗi, event không bị đánh dấu hoàn tất sai.
+- The failing listener's publication remains identified as incomplete per policy.
+- On resubmission, the handler does not repeat already-committed side effects.
+- Stale events do not overwrite newer versions.
+- One succeeding publication is not mistaken for completion of the entire saga/aggregate.
+- If the failure handler or registry storage fails, the event is not falsely marked complete.
 
-### Inbox và idempotency
+### Inbox and idempotency
 
-Ghi `eventId` đã xử lý trong cùng transaction với thay đổi nghiệp vụ/projection. Unique constraint trên `(listenerId, eventId)` hoặc `(consumerName, messageId)` giúp ngăn duplicate khi nhiều worker cùng nhận một event.
+Record processed `eventId` values within the same transaction as the business/projection update. A unique constraint on `(listenerId, eventId)` or `(consumerName, messageId)` prevents duplicates when multiple workers receive the same event.
 
-Idempotency xử lý duplicate; version/sequence xử lý thứ tự. Hai cơ chế bổ sung nhau nhưng không thay thế nhau. Một event ID mới có thể vẫn là event cũ về business version; ngược lại, một event bị giao trùng có cùng ID nhưng không được phép tạo side effect lần thứ hai.
+Idempotency handles duplicates; versions/sequences handle ordering. The two mechanisms complement each other and do not replace one another. A new event ID can still carry a stale business version; conversely, a redelivered event shares the same ID yet must not trigger side effects a second time.
 
-## 9. Kiểm thử thứ tự khi dùng Kafka hoặc broker
+## 9. Testing ordering with Kafka or brokers
 
-Khi application event được externalize, cần kiểm tra cả thứ tự broker delivery và thứ tự consumer completion.
+When application events are externalized, verify both broker delivery order and consumer completion order.
 
-Với Kafka:
+With Kafka:
 
-- Các record cùng key thường được ghi vào cùng partition; thứ tự được giữ trong partition.
-- Consumer group phân chia partition giữa các consumer; một partition tại một thời điểm chỉ được gán cho một consumer trong group.
-- Nếu consumer xử lý record tuần tự trong partition, completion order có thể giữ theo thứ tự nhận.
-- Nếu consumer dispatch record sang thread pool và không chờ completion trước khi commit offset, side effect có thể hoàn tất sai thứ tự.
-- Rebalance, retry topic và dead-letter flow có thể làm event được xử lý ở thời điểm khác hoặc luồng khác.
+- Records with the same key are typically written to the same partition; ordering is preserved within a partition.
+- Consumer groups assign partitions across consumers; a partition is assigned to only one consumer in a group at a time.
+- If a consumer processes records sequentially within a partition, completion order can match receipt order.
+- If a consumer dispatches records to a thread pool and commits offsets without waiting for completion, side effects may finish out of order.
+- Rebalances, retry topics, and dead-letter flows can cause events to be processed at different times or on different paths.
 
-Với RabbitMQ, thứ tự phụ thuộc queue, consumer count, prefetch, redelivery và cách consumer xử lý đồng thời. Nhiều consumer hoặc requeue có thể làm thứ tự completion khác thứ tự enqueue.
+With RabbitMQ, ordering depends on queues, consumer counts, prefetch, redeliveries, and concurrent consumer handling. Multiple consumers or requeues can cause completion order to differ from enqueue order.
 
-Integration test nên dùng broker/container phù hợp với transport thực tế và kiểm tra:
+Integration tests should use a broker/container matching the real transport and verify:
 
-1. Key/routing đưa các event cùng aggregate tới đúng partition/queue.
-2. Consumer nhận message theo thứ tự mong đợi.
-3. Xử lý async không phá vỡ invariant version.
-4. Redelivery/retry không lặp side effect.
-5. Rebalance/restart không làm mất hoặc áp dụng sai event.
+1. Keys/routing send events for the same aggregate to the right partition/queue.
+2. Consumers receive messages in the expected order.
+3. Async processing does not violate version invariants.
+4. Redeliveries/retries do not duplicate side effects.
+5. Rebalances/restarts do not drop or misapply events.
 
-Không suy luận rằng broker đảm bảo end-to-end business ordering chỉ vì nó giữ thứ tự lưu message.
+Do not conclude that a broker guarantees end-to-end business ordering solely because it preserves message storage order.
 
-## 10. Viết test ổn định, tránh race condition
+## 10. Writing stable tests and avoiding race conditions
 
-Các test về async/order thường dễ flaky nếu phụ thuộc thời gian máy hoặc tốc độ CI.
+Async/ordering tests are prone to flakiness when dependent on machine speed or CI timing.
 
-Nên:
+Recommendations:
 
-- Dùng `CountDownLatch`, `CompletableFuture`, Awaitility hoặc probe có timeout để chờ điều kiện cụ thể.
-- Dùng executor được kiểm soát trong test khi cần tạo một lịch thực thi xác định.
-- Ghi nhận completion/commit thay vì chỉ ghi nhận method được gọi.
-- Dùng ID riêng cho mỗi test và không chia sẻ static mutable state.
-- Đặt timeout đủ lớn cho CI nhưng đủ ngắn để test lỗi không treo.
-- Luôn giải phóng latch, đóng executor và dọn dữ liệu trong `finally`/lifecycle hook.
-- Kiểm thử cả happy path, duplicate, out-of-order và retry.
+- Use `CountDownLatch`, `CompletableFuture`, Awaitility, or a probe with timeouts to await specific conditions.
+- Use a controlled executor in tests when a deterministic execution schedule is needed.
+- Record completion/commit milestones rather than only recording method invocations.
+- Use unique IDs per test and do not share mutable static state.
+- Set timeouts large enough for CI yet short enough that failing tests do not hang.
+- Always release latches, shut down executors, and clean up data in `finally`/lifecycle hooks.
+- Test happy paths, duplicates, out-of-order arrivals, and retries.
 
-Tránh:
+Avoid:
 
-- `Thread.sleep(1000)` rồi giả định listener đã hoàn tất.
-- Assert thứ tự của các listener async độc lập khi hệ thống không cam kết thứ tự đó.
-- Dùng `HashSet` hoặc collection không thread-safe để thu thập kết quả đồng thời.
-- Chạy test phụ thuộc cùng database row mà không cô lập dữ liệu.
-- Để test chỉ pass khi chạy riêng nhưng thất bại khi chạy song song.
+- `Thread.sleep(1000)` followed by assuming the listener has finished.
+- Asserting order among independent async listeners when the system does not guarantee that order.
+- Using `HashSet` or non-thread-safe collections to gather concurrent results.
+- Running tests against the same database rows without data isolation.
+- Leaving tests that only pass in isolation and fail under parallel execution.
 
-### Ví dụ dùng Awaitility
+### Example using Awaitility
 
 ```java
 @Test
@@ -366,51 +366,51 @@ void eventuallyProcessesAllExpectedEvents() {
 }
 ```
 
-Ví dụ này phù hợp khi hai event được phép hoàn tất theo bất kỳ thứ tự nào. Nếu thứ tự là yêu cầu nghiệp vụ, thay assertion bằng kiểm tra sequence/version hoặc một invariant chứng minh bước trước đã commit trước bước sau.
+This example fits when two events are allowed to complete in any order. If ordering is a business requirement, replace the assertion with a sequence/version check or an invariant proving the earlier step committed before the later one.
 
-## 11. Ma trận kiểm thử thứ tự
+## 11. Ordering test matrix
 
-| Kịch bản | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| Hai listener đồng bộ có `@Order` khác nhau | Invocation order theo cấu hình order. |
-| Hai listener async độc lập | Không giả định completion order; cả hai phải hoàn tất đúng trách nhiệm. |
-| Event phát trong transaction commit | Listener after-commit được kích hoạt. |
-| Transaction publish rollback | Listener after-commit không xử lý event đã rollback. |
-| Cùng aggregate version 1, 2, 3 | Projection/handler đạt version 3 và không áp dụng sai thứ tự. |
-| Version 3 đến trước version 2 | Handler phát hiện gap hoặc áp dụng snapshot theo policy. |
-| Event version cũ đến muộn | Không ghi đè trạng thái version mới. |
-| Cùng event ID được giao hai lần | Side effect chỉ xảy ra một lần. |
-| Event trước thất bại rồi retry | Event sau không làm hỏng invariant trong lúc chờ retry. |
-| Publication được resubmit sau restart | Handler tiếp tục an toàn và không lặp side effect. |
-| Kafka cùng key | Record cùng aggregate giữ thứ tự trong partition; consumer completion được kiểm tra riêng. |
-| Nhiều aggregate chạy song song | Thứ tự trong từng aggregate được giữ; các aggregate khác nhau có thể xen kẽ. |
+| Two synchronous listeners with different `@Order` | Invocation order follows configured order. |
+| Two independent async listeners | No assumption on completion order; both must fulfill their responsibilities. |
+| Event published in committed transaction | After-commit listeners are triggered. |
+| Publishing transaction rolls back | After-commit listeners do not process rolled-back events. |
+| Same aggregate versions 1, 2, 3 | Projection/handler reaches version 3 without out-of-order application. |
+| Version 3 arrives before version 2 | Handler detects the gap or applies snapshot per policy. |
+| Stale-version event arrives late | Does not overwrite newer version state. |
+| Same event ID delivered twice | Side effect happens only once. |
+| Prior event fails then retries | Subsequent events do not break invariants while waiting for retry. |
+| Publication resubmitted after restart | Handler resumes safely without duplicating side effects. |
+| Kafka same key | Records for the same aggregate preserve partition order; consumer completion tested separately. |
+| Multiple aggregates run concurrently | Per-aggregate order is preserved; different aggregates may interleave. |
 
-## 12. Những lỗi kiểm thử thường gặp
+## 12. Common testing mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | How to fix |
 | --- | --- | --- |
-| Nhầm `@Order` với thứ tự hoàn tất async | Test pass nhưng side effect vẫn chạy sai thứ tự. | Đo completion/commit; tuần tự hóa khi cần. |
-| Dùng `Thread.sleep()` | Test phụ thuộc tốc độ máy và dễ flaky. | Chờ condition bằng latch/future/Awaitility. |
-| Chỉ test publication order | Không phát hiện listener hoàn tất sai thứ tự. | Kiểm tra side effect và aggregate version. |
-| Không test rollback | Listener có thể xử lý event của transaction không commit trong test sai cấu hình. | Test transaction commit/rollback rõ ràng. |
-| Không test retry và duplicate | Side effect bị lặp khi registry resubmit. | Inbox/idempotency và failure injection. |
-| Ép mọi event chạy tuần tự | Giảm concurrency không cần thiết và che giấu yêu cầu thật. | Chỉ tuần tự trong phạm vi aggregate/flow cần thiết. |
-| Giả định Kafka partition đảm bảo mọi completion order | Consumer async vẫn có thể hoàn tất ngược thứ tự. | Kiểm soát consumer dispatch/processing theo key. |
-| Dùng timestamp thay sequence | Clock skew làm sai thứ tự. | Dùng aggregate version/sequence từ nguồn. |
+| Confusing `@Order` with async completion order | Test passes yet side effects still run out of order. | Measure completion/commit; serialize when needed. |
+| Using `Thread.sleep()` | Tests depend on machine speed and flake easily. | Wait on conditions using latches/futures/Awaitility. |
+| Testing only publication order | Misses out-of-order listener completion. | Assert side effects and aggregate versions. |
+| Not testing rollbacks | Listeners may process uncommitted events in misconfigured tests. | Test transaction commit/rollback explicitly. |
+| Not testing retries and duplicates | Side effects duplicate when registry resubmits. | Use inbox/idempotency and failure injection. |
+| Forcing all events to run sequentially | Unnecessarily reduces concurrency and masks real requirements. | Serialize only within the required aggregate/flow scope. |
+| Assuming Kafka partitions guarantee full completion order | Async consumers can still finish out of order. | Control consumer dispatch/processing per key. |
+| Using timestamps instead of sequences | Clock skew breaks ordering. | Use source-assigned aggregate version/sequence. |
 
-## 13. Quy trình áp dụng
+## 13. Application workflow
 
-Khi kiểm thử thứ tự application events trong Spring Modulith:
+When testing application event ordering in Spring Modulith:
 
-1. Viết rõ thứ tự cần bảo đảm: publication, invocation, completion hay business sequence.
-2. Xác định phạm vi tuần tự: toàn hệ thống, từng listener, từng aggregate hay từng process.
-3. Phân biệt listener đồng bộ, `@Order` và listener async/after-commit.
-4. Đưa event ID, aggregate ID và sequence/version vào event contract khi cần.
-5. Thiết kế chained event, process manager, serial-per-key hoặc version check nếu nghiệp vụ cần thứ tự.
-6. Viết probe thread-safe để quan sát invocation, completion và commit.
-7. Kiểm thử commit/rollback, duplicate, retry, resubmission và event đến sai thứ tự.
-8. Với broker, kiểm tra key/partition/queue cùng consumer concurrency và completion order.
-9. Dùng latch/future/Awaitility thay cho sleep; cô lập dữ liệu và dọn executor sau test.
-10. Theo dõi publication incomplete, event age, sequence gap và lỗi optimistic locking trong vận hành.
+1. Explicitly document the ordering guarantee required: publication, invocation, completion, or business sequence.
+2. Define the serialization scope: global, per listener, per aggregate, or per process.
+3. Distinguish synchronous listeners, `@Order`, and async/after-commit listeners.
+4. Include event ID, aggregate ID, and sequence/version in the event contract when needed.
+5. Design chained events, process managers, per-key serialization, or version checks if business rules require ordering.
+6. Write thread-safe probes to observe invocation, completion, and commit.
+7. Test commit/rollback, duplicates, retries, resubmissions, and out-of-order arrivals.
+8. For brokers, test key/partition/queue routing together with consumer concurrency and completion order.
+9. Use latches/futures/Awaitility instead of sleep; isolate data and clean up executors after tests.
+10. Monitor incomplete publications, event age, sequence gaps, and optimistic locking errors in operations.
 
-Kiểm thử thứ tự không nhằm ép toàn bộ event chạy tuần tự. Mục tiêu là chứng minh những quan hệ nghiệp vụ bắt buộc được giữ, đồng thời cho phép các event độc lập chạy song song. Khi tách rõ invocation và completion, dùng sequence/version và kiểm thử retry/duplicate có kiểm soát, ứng dụng Spring Modulith có thể duy trì tính đúng đắn của quy trình event mà vẫn tận dụng được xử lý bất đồng bộ.
+Testing ordering is not meant to force every event to execute sequentially. The goal is to prove that mandatory business dependencies are preserved while independent events can run concurrently. By separating invocation from completion, using sequences/versions, and testing retries and duplicates in a controlled way, a Spring Modulith application can maintain event workflow correctness while benefiting from asynchronous processing.

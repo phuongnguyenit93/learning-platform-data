@@ -1,12 +1,12 @@
-# Đường đi ngắn và truy vấn nhiều bước có giới hạn
+# Shortest Paths and Bounded Multi-Hop Queries
 
-Trong graph, một quan hệ thường chỉ là một bước trên đường đi giữa hai node. Muốn tìm người có thể kết nối với một người khác qua bạn bè của bạn bè, hoặc tìm tuyến gồm ít chặng nhất giữa hai địa điểm, truy vấn phải đi qua nhiều relationship. Cypher hỗ trợ đường đi có độ dài biến đổi, đường đi ngắn nhất và các mẫu đường đi có giới hạn số bước.
+In a graph, a relationship is typically a single step on a path between two nodes. To find people connected to someone through friends of friends, or to find the route with the fewest legs between two locations, a query must traverse multiple relationships. Cypher supports variable-length paths, shortest paths, and bounded path patterns.
 
-Spring Data Neo4j (SDN) cho phép đưa những truy vấn này vào repository bằng `@Query`, rồi ánh xạ kết quả thành entity, projection hoặc DTO. Việc giới hạn độ sâu và chọn đúng kiểu kết quả giúp truy vấn dễ dự đoán, giảm lượng dữ liệu truyền về ứng dụng và tránh mở rộng graph quá mức.
+Spring Data Neo4j (SDN) lets you place these queries in a repository using `@Query` and map the results into entities, projections, or DTOs. Limiting depth and choosing the right return type makes queries predictable, reduces the volume of data sent back to the application, and avoids excessive graph expansion.
 
-## 1. Mô hình ví dụ
+## 1. Example Model
 
-Giả sử ứng dụng có các node `Person`, kết nối với nhau bằng relationship `KNOWS`:
+Suppose an application has `Person` nodes connected by `KNOWS` relationships:
 
 ```text
 (An)-[:KNOWS]->(Binh)-[:KNOWS]->(Chi)
@@ -14,9 +14,9 @@ Giả sử ứng dụng có các node `Person`, kết nối với nhau bằng re
    \------[:KNOWS]----------/
 ```
 
-Mỗi người có mã duy nhất `code`, tên `name` và trạng thái `status`. Relationship có thể có thuộc tính `active` để biểu thị kết nối còn hiệu lực.
+Each person has a unique `code`, a `name`, and a `status`. A relationship may have an `active` property indicating that the connection is still valid.
 
-Entity tối thiểu:
+Minimal entity:
 
 ```java
 import org.springframework.data.neo4j.core.schema.Id;
@@ -39,7 +39,7 @@ public class Person {
 }
 ```
 
-Constraint giúp Neo4j định danh nhanh node nguồn và đích:
+A constraint helps Neo4j quickly identify the source and target nodes:
 
 ```cypher
 CREATE CONSTRAINT person_code_unique IF NOT EXISTS
@@ -47,11 +47,11 @@ FOR (p:Person)
 REQUIRE p.code IS UNIQUE;
 ```
 
-Các ví dụ dùng mã `code` làm điểm neo. Trong hệ thống thật, cần chọn constraint/index phù hợp với thuộc tính định danh hoặc thuộc tính tìm kiếm thường dùng.
+The examples use `code` as the anchor point. In a real system, choose constraints/indexes suited to your identifier properties or frequently searched properties.
 
-## 2. Đường đi cố định và đường đi có độ dài biến đổi
+## 2. Fixed-Length and Variable-Length Paths
 
-Đường đi cố định chỉ định rõ số relationship:
+A fixed-length path explicitly specifies the number of relationships:
 
 ```cypher
 MATCH (a:Person {code: $sourceCode})-[:KNOWS]->(b:Person)
@@ -59,7 +59,7 @@ MATCH (b)-[:KNOWS]->(c:Person)
 RETURN c;
 ```
 
-Mẫu này đi đúng hai bước `KNOWS`. Nếu độ dài có thể thay đổi, có thể dùng quantified relationship:
+This pattern traverses exactly two `KNOWS` hops. When the length can vary, you can use a quantified relationship:
 
 ```cypher
 MATCH p = (source:Person {code: $sourceCode})
@@ -68,24 +68,24 @@ MATCH p = (source:Person {code: $sourceCode})
 RETURN target, p, length(p) AS hops;
 ```
 
-`{1,3}` nghĩa là lặp relationship pattern từ một đến ba lần. Truy vấn trả về các node `Person` có thể tiếp cận từ nguồn trong tối đa ba bước theo chiều `KNOWS`.
+`{1,3}` means repeating the relationship pattern from one to three times. The query returns `Person` nodes reachable from the source in up to three outgoing `KNOWS` hops.
 
-Các dạng lượng hóa thường gặp:
+Common quantifiers:
 
-| Quantifier | Ý nghĩa |
+| Quantifier | Meaning |
 |---|---|
-| `+` | Một hoặc nhiều lần lặp trong quantified relationship hiện đại |
-| `*` | Không hoặc nhiều lần lặp trong quantified relationship hiện đại |
-| `{1,3}` | Từ một đến ba lần lặp |
-| `{2,5}` | Từ hai đến năm lần lặp |
-| `{0,4}` | Có thể không đi bước nào, hoặc đi tối đa bốn bước |
-| `{3}` | Chính xác ba lần lặp |
+| `+` | One or more repetitions in modern quantified relationships |
+| `*` | Zero or more repetitions in modern quantified relationships |
+| `{1,3}` | From one to three repetitions |
+| `{2,5}` | From two to five repetitions |
+| `{0,4}` | May take zero steps, or up to four steps |
+| `{3}` | Exactly three repetitions |
 
-Nếu phải đi qua ít nhất một relationship, dùng cận dưới `1`. Cận dưới `0` cho phép đường đi rỗng khi node nguồn cũng là node đích; điều này có thể làm kết quả khác với ý nghĩa nghiệp vụ “phải có kết nối”.
+If at least one relationship must be traversed, use a lower bound of `1`. A lower bound of `0` allows an empty path when the source node is also the target node; this can differ from the business meaning of "must be connected."
 
-## 3. Quantified relationships và cú pháp variable-length cũ
+## 3. Quantified Relationships and Legacy Variable-Length Syntax
 
-Cypher hiện đại hỗ trợ quantified relationships, ví dụ:
+Modern Cypher supports quantified relationships, for example:
 
 ```cypher
 MATCH p = (source:Person {code: $sourceCode})
@@ -94,9 +94,9 @@ MATCH p = (source:Person {code: $sourceCode})
 RETURN target, length(p) AS hops;
 ```
 
-Đây là cách viết ngắn cho một relationship pattern được lặp lại. Cypher cũng hỗ trợ quantified path patterns khi mỗi bước gồm nhiều node/relationship hoặc cần điều kiện trên các node trung gian.
+This is a concise syntax for a single repeated relationship pattern. Cypher also supports quantified path patterns when each step involves multiple nodes/relationships or requires conditions on intermediate nodes.
 
-Các phiên bản trước thường dùng variable-length relationship:
+Earlier versions typically used variable-length relationships:
 
 ```cypher
 MATCH p = (source:Person {code: $sourceCode})
@@ -105,35 +105,35 @@ MATCH p = (source:Person {code: $sourceCode})
 RETURN target, length(p) AS hops;
 ```
 
-`[:KNOWS*1..4]` vẫn được hỗ trợ để tương thích với truy vấn cũ, nhưng quantified relationships là cú pháp GQL-conformant được khuyến nghị cho truy vấn mới. Quantified relationship đặt số lần lặp sau toàn bộ relationship pattern; variable-length cũ đặt dấu `*` và giới hạn bên trong dấu ngoặc vuông. Lưu ý `*` không kèm giới hạn trong variable-length relationship cũ mặc định có cận dưới là một, còn `*` trong quantified relationship hiện đại có nghĩa là không hoặc nhiều lần lặp.
+`[:KNOWS*1..4]` is still supported for compatibility with older queries, but quantified relationships are the GQL-conformant syntax recommended for new queries. Quantified relationships place the repetition count after the entire relationship pattern; legacy variable-length syntax places `*` and bounds inside the square brackets. Note that an unbounded `*` in legacy variable-length relationships defaults to a lower bound of one, whereas `*` in modern quantified relationships means zero or more repetitions.
 
-Path selectors dạng từ khóa `SHORTEST` được giới thiệu từ Neo4j 5.21. Nếu ứng dụng chạy Neo4j cũ hơn, dùng `shortestPath()` hoặc `allShortestPaths()` với variable-length relationship và kiểm tra cú pháp theo phiên bản server.
+Keyword-style `SHORTEST` path selectors were introduced in Neo4j 5.21. If the application runs on an older Neo4j version, use `shortestPath()` or `allShortestPaths()` with variable-length relationships and verify syntax against the server version.
 
-## 4. Giới hạn hướng và loại relationship
+## 4. Restricting Relationship Direction and Type
 
-Hướng relationship quyết định những cạnh nào được phép đi qua:
+Relationship direction determines which edges may be traversed:
 
 ```cypher
-// Chỉ đi theo chiều outgoing KNOWS.
+// Only traverse outgoing KNOWS relationships.
 MATCH p = (source:Person {code: $sourceCode})-[:KNOWS]->{1,3}(target:Person)
 RETURN target, p;
 ```
 
 ```cypher
-// Chỉ đi theo chiều incoming KNOWS.
+// Only traverse incoming KNOWS relationships.
 MATCH p = (source:Person {code: $sourceCode})<-[:KNOWS]-{1,3}(target:Person)
 RETURN target, p;
 ```
 
 ```cypher
-// Đi theo cả hai chiều của KNOWS.
+// Traverse KNOWS relationships in both directions.
 MATCH p = (source:Person {code: $sourceCode})-[:KNOWS]-{1,3}(target:Person)
 RETURN target, p;
 ```
 
-Chỉ bỏ arrowhead khi nghiệp vụ thực sự xem quan hệ là hai chiều. Nếu `FOLLOWS` là quan hệ có hướng, chuyển nó thành pattern không hướng có thể làm xuất hiện những đường đi không hợp lệ.
+Only omit the arrowhead when the business domain truly treats the relationship as bidirectional. If `FOLLOWS` is a directed relationship, turning it into an undirected pattern can surface invalid paths.
 
-Có thể cho phép nhiều loại relationship:
+Multiple relationship types can be allowed:
 
 ```cypher
 MATCH p = (source:Person {code: $sourceCode})
@@ -142,11 +142,11 @@ MATCH p = (source:Person {code: $sourceCode})
 RETURN target, p;
 ```
 
-Giới hạn loại relationship giúp graph traversal tránh đi qua những quan hệ không thuộc nghiệp vụ đang truy vấn.
+Restricting relationship types keeps graph traversal from passing through relationships outside the domain of the query.
 
-## 5. Tìm một đường đi ngắn nhất với SHORTEST
+## 5. Finding a Shortest Path with SHORTEST
 
-Path selector `SHORTEST k` chọn tối đa `k` đường đi ngắn nhất theo số relationship trong mỗi cặp node đầu-cuối:
+The `SHORTEST k` path selector chooses up to `k` shortest paths by relationship count for each source-target node pair:
 
 ```cypher
 MATCH p = SHORTEST 1
@@ -156,13 +156,13 @@ MATCH p = SHORTEST 1
 RETURN p, length(p) AS hops;
 ```
 
-Trong ví dụ, `SHORTEST 1` trả về một đường đi có ít relationship nhất từ người nguồn tới người đích, giới hạn tối đa tám bước. Nếu không có đường đi thỏa mãn, truy vấn không trả về dòng nào.
+In this example, `SHORTEST 1` returns one path with the fewest relationships from source person to target person, bounded to a maximum of eight hops. If no matching path exists, the query returns no rows.
 
-Độ dài của path được đo bằng số relationship, không phải tổng trọng số của relationship. Nếu có nhiều đường đi cùng độ dài ngắn nhất, `SHORTEST 1` chỉ chọn một trong số đó; không nên dựa vào thứ tự ổn định giữa các đường đi đồng hạng.
+Path length is measured by the number of relationships, not the sum of relationship weights. If multiple paths share the shortest length, `SHORTEST 1` picks one of them; do not rely on a stable tie-breaking order among tied paths.
 
-## 6. Chọn tất cả đường đi đồng hạng ngắn nhất
+## 6. Selecting All Tied Shortest Paths
 
-Nếu cần tất cả các đường đi có cùng độ dài ngắn nhất, dùng `ALL SHORTEST`:
+If you need all paths that share the shortest length, use `ALL SHORTEST`:
 
 ```cypher
 MATCH p = ALL SHORTEST
@@ -172,28 +172,28 @@ MATCH p = ALL SHORTEST
 RETURN p, length(p) AS hops;
 ```
 
-Ví dụ, có thể có hai đường đi đều gồm ba relationship. `ALL SHORTEST` trả cả hai. Số đường đi đồng hạng có thể tăng nhanh trong graph nhiều nhánh, do đó chỉ dùng khi ứng dụng thật sự cần toàn bộ kết quả.
+For example, there may be two paths that both consist of three relationships. `ALL SHORTEST` returns both. The number of tied paths can grow rapidly in highly branching graphs, so only use it when the application truly needs all results.
 
-Các selector liên quan:
+Related selectors:
 
-| Selector | Ý nghĩa |
+| Selector | Meaning |
 |---|---|
-| `SHORTEST 1` | Một đường đi ngắn nhất |
-| `SHORTEST k` | Tối đa k đường đi đầu tiên theo độ dài; việc chọn giữa các đường đi đồng hạng không có thứ tự bảo đảm |
-| `ALL SHORTEST` | Tất cả đường đi đồng hạng ngắn nhất |
-| `SHORTEST k GROUPS` | Các đường đi thuộc k nhóm độ dài ngắn nhất; mỗi nhóm gồm các đường đi có cùng độ dài |
-| `ANY` hoặc `ANY k` | Một hoặc k đường đi bất kỳ, không cam kết ngắn nhất |
+| `SHORTEST 1` | One shortest path |
+| `SHORTEST k` | Up to the first k paths by length; selection among tied paths has no guaranteed order |
+| `ALL SHORTEST` | All tied shortest paths |
+| `SHORTEST k GROUPS` | Paths belonging to the k shortest length groups; each group contains paths of the same length |
+| `ANY` or `ANY k` | Any one or k paths, with no guarantee of being shortest |
 
-`SHORTEST 2 GROUPS` không có nghĩa là chỉ trả hai đường đi. Nó trả các đường đi thuộc hai nhóm độ dài ngắn nhất; mỗi nhóm có thể chứa nhiều đường đi.
+`SHORTEST 2 GROUPS` does not mean returning only two paths. It returns paths belonging to the two shortest length groups; each group may contain multiple paths.
 
-## 7. Khác biệt giữa SHORTEST và shortestPath()
+## 7. Differences Between SHORTEST and shortestPath()
 
-Trước khi có path selector dạng từ khóa, Cypher dùng hai hàm:
+Before keyword-style path selectors, Cypher used two functions:
 
-- `shortestPath(pattern)` tương tự `SHORTEST 1`.
-- `allShortestPaths(pattern)` tương tự `ALL SHORTEST`.
+- `shortestPath(pattern)`, analogous to `SHORTEST 1`.
+- `allShortestPaths(pattern)`, analogous to `ALL SHORTEST`.
 
-Ví dụ cú pháp cũ:
+Example of legacy syntax:
 
 ```cypher
 MATCH p = shortestPath(
@@ -204,15 +204,15 @@ MATCH p = shortestPath(
 RETURN p, length(p) AS hops;
 ```
 
-Hai hàm cũ vẫn được hỗ trợ, nhưng không tuân thủ GQL. Pattern truyền vào hàm bị giới hạn ở một relationship pattern variable-length; cận dưới độ dài nên là `0` hoặc `1`. Không truyền quantified path pattern hoặc ghép thêm relationship pattern thứ hai bên trong hàm.
+The two legacy functions are still supported, though they are not GQL-conformant. The pattern passed to the function is restricted to a single variable-length relationship pattern; the lower bound should be `0` or `1`. Do not pass a quantified path pattern or append a second relationship pattern inside the function.
 
-Với truy vấn mới trên Neo4j hỗ trợ path selector, ưu tiên `SHORTEST` và `ALL SHORTEST`. Khi cần tương thích server cũ, dùng hàm legacy và giới hạn pattern theo quy tắc của nó.
+For new queries on Neo4j versions supporting path selectors, prefer `SHORTEST` and `ALL SHORTEST`. When compatibility with older servers is required, use the legacy functions and restrict the pattern according to their rules.
 
-## 8. Lọc cạnh trước khi chọn đường đi ngắn nhất
+## 8. Filtering Edges Before Selecting the Shortest Path
 
-Một điểm dễ nhầm là vị trí của điều kiện `WHERE`. Với path selector, predicate đặt trong graph pattern có thể được áp dụng trước khi chọn đường đi; predicate ở `WHERE` cấp `MATCH` được áp dụng sau bước chọn path.
+A common pitfall is the placement of the `WHERE` clause. With path selectors, predicates placed inside the graph pattern can be applied before selecting paths; predicates in a `MATCH`-level `WHERE` clause are applied after path selection.
 
-Ví dụ cần tìm đường đi ngắn nhất chỉ qua các quan hệ còn hiệu lực:
+For example, finding the shortest path using only active relationships:
 
 ```cypher
 MATCH p = SHORTEST 1
@@ -222,9 +222,9 @@ MATCH p = SHORTEST 1
 RETURN p, length(p) AS hops;
 ```
 
-Điều kiện `r.active = true` nằm bên trong quantified path pattern nên mỗi lần lặp chỉ chấp nhận relationship đang hoạt động; các cạnh không hoạt động bị loại trước khi chọn đường đi ngắn nhất.
+The condition `r.active = true` sits inside the quantified path pattern, so each repetition only accepts active relationships; inactive edges are excluded before selecting the shortest path.
 
-Nếu viết điều kiện ở graph `WHERE`:
+If the condition is placed in the graph `WHERE` clause:
 
 ```cypher
 MATCH p = SHORTEST 1
@@ -235,13 +235,13 @@ WHERE all(r IN relationships(p) WHERE r.active = true)
 RETURN p;
 ```
 
-Đây là post-filter. Cypher chọn đường đi ngắn nhất trước rồi mới kiểm tra tất cả relationship có hoạt động hay không. Nếu đường ngắn nhất chứa một cạnh inactive, truy vấn có thể trả về không có kết quả dù vẫn tồn tại đường dài hơn chỉ đi qua cạnh active.
+This acts as a post-filter. Cypher selects the shortest path first and then checks whether all relationships are active. If the shortest path contains an inactive edge, the query may return no results even though a longer path using only active edges exists.
 
-Khi yêu cầu nghiệp vụ là “đường đi ngắn nhất thỏa điều kiện”, hãy đặt điều kiện ngay trong node/relationship pattern hoặc parenthesized path pattern để nó trở thành pre-filter. Không mặc định rằng mọi `WHERE` đều được áp dụng trước khi chọn shortest path.
+When the business requirement is "the shortest path satisfying a condition," place the condition inside the node/relationship pattern or parenthesized path pattern so it acts as a pre-filter. Do not assume every `WHERE` clause is evaluated before shortest-path selection.
 
-## 9. Lọc node trung gian trong quantified path pattern
+## 9. Filtering Intermediate Nodes in a Quantified Path Pattern
 
-Khi cần điều kiện trên các node trung gian, quantified path pattern cho phép đặt predicate tại node pattern lặp lại:
+When conditions are needed on intermediate nodes, a quantified path pattern lets you place predicates on the repeated node pattern:
 
 ```cypher
 MATCH p = SHORTEST 1
@@ -251,13 +251,13 @@ MATCH p = SHORTEST 1
 RETURN p, length(p) AS hops;
 ```
 
-Predicate `b.status = 'ACTIVE'` thuộc pattern được lặp lại nên chỉ các đường đi có node đích của từng bước ở trạng thái ACTIVE mới được xét. Cách này phù hợp khi mọi node trung gian phải thỏa một quy tắc, chẳng hạn tài khoản chưa bị khóa hoặc địa điểm đang mở.
+The predicate `b.status = 'ACTIVE'` belongs to the repeated pattern, so only paths where the target node of each step is `ACTIVE` are considered. This suits cases where every intermediate node must satisfy a rule, such as an unlocked account or an open location.
 
-Quantified path pattern có thể biểu diễn một bước gồm nhiều node và relationship. Quantified relationship ngắn gọn hơn khi chỉ một relationship pattern được lặp lại. Chọn cú pháp đơn giản nhất thể hiện đúng graph traversal cần thực hiện.
+A quantified path pattern can represent a step consisting of multiple nodes and relationships. A quantified relationship is more concise when only a single relationship pattern is repeated. Choose the simplest syntax that accurately expresses the required graph traversal.
 
-## 10. Truy vấn tất cả node trong phạm vi N bước
+## 10. Querying All Nodes Within N Hops
 
-Không phải lúc nào bài toán cũng cần đường đi ngắn nhất. Đôi khi chỉ cần tìm mọi người có thể tiếp cận trong tối đa ba bước:
+Not every problem requires a shortest path. Sometimes you simply need to find everyone reachable within up to three hops:
 
 ```cypher
 MATCH (source:Person {code: $sourceCode})
@@ -269,9 +269,9 @@ RETURN DISTINCT target.code AS code,
 ORDER BY name;
 ```
 
-Truy vấn này trả về node đích ở khoảng cách một, hai hoặc ba relationship. `DISTINCT` loại bỏ một người có thể được tiếp cận qua nhiều đường đi khác nhau.
+This query returns target nodes at a distance of one, two, or three relationships. `DISTINCT` deduplicates people who can be reached via multiple paths.
 
-Nếu cần biết số bước ngắn nhất để tới từng node, có thể dùng path selector theo từng cặp nguồn/đích:
+If you need to know the minimum number of hops to reach each node, you can use a path selector partitioned per source/target pair:
 
 ```cypher
 MATCH p = SHORTEST 1
@@ -284,11 +284,11 @@ RETURN target.code AS code,
 ORDER BY minHops, name;
 ```
 
-Path selection được phân vùng theo từng cặp node đầu-cuối. Khi có nhiều node đích phù hợp, truy vấn có thể trả đường đi ngắn nhất cho từng cặp nguồn/đích, không phải chỉ một đường đi toàn cục tới một node đích bất kỳ. Sau đó `ORDER BY` có thể sắp xếp các node theo khoảng cách.
+Path selection is partitioned per start-end node pair. When multiple target nodes match, the query can return a shortest path for each source/target pair rather than just one global path to an arbitrary target node. `ORDER BY` can then sort the nodes by distance.
 
-## 11. Kết hợp nhiều bước graph trong cùng truy vấn
+## 11. Combining Multiple Graph Steps in One Query
 
-Một truy vấn có thể thực hiện traversal giới hạn rồi tiếp tục đi sang loại node khác. Ví dụ tìm công ty nơi những người trong mạng lưới ba bước đang làm việc:
+A query can perform a bounded traversal and then continue to another node type. For example, finding companies where people in a three-hop network work:
 
 ```cypher
 MATCH (source:Person {code: $sourceCode})
@@ -303,13 +303,13 @@ ORDER BY name
 LIMIT $limit;
 ```
 
-`WITH DISTINCT candidate` thu gọn kết quả traversal trước khi tiếp tục match relationship `WORKS_AT`. Điều này giúp tránh nhân bản kết quả khi một công ty có nhiều nhân viên nằm trong mạng lưới.
+`WITH DISTINCT candidate` deduplicates traversal results before continuing to match the `WORKS_AT` relationship. This avoids duplicate work when a company has multiple employees in the network.
 
-Có thể nối nhiều pattern qua `WITH`, dùng aggregation, lọc và sắp xếp ở từng giai đoạn. Tuy nhiên, mỗi lần mở rộng graph nên có mục đích rõ ràng, loại relationship và giới hạn độ sâu phù hợp.
+You can chain multiple patterns via `WITH`, using aggregation, filtering, and sorting at each stage. However, each graph expansion should have a clear purpose, appropriate relationship types, and suitable depth bounds.
 
-## 12. Đưa truy vấn vào Spring Data Neo4j repository
+## 12. Integrating Queries into a Spring Data Neo4j Repository
 
-SDN hỗ trợ custom Cypher qua `@Query`. Với truy vấn trả entity đầy đủ, repository có thể trả về `Person`. Với truy vấn chỉ trả một vài thuộc tính hoặc thêm thông tin như số bước, nên dùng DTO projection.
+SDN supports custom Cypher via `@Query`. For queries returning full entities, the repository can return `Person`. For queries returning only a few properties or computed fields such as hop count, use a DTO projection.
 
 Repository:
 
@@ -352,14 +352,14 @@ public interface PersonRepository extends Neo4jRepository<Person, String> {
 }
 ```
 
-DTO projection cho danh sách node tiếp cận được:
+DTO projection for the list of reachable nodes:
 
 ```java
 public record ReachablePerson(String code, String name) {
 }
 ```
 
-DTO projection cho đường đi ngắn nhất:
+DTO projection for the shortest path:
 
 ```java
 public record PathSummary(
@@ -370,13 +370,13 @@ public record PathSummary(
 }
 ```
 
-Tên alias trong `RETURN` cần khớp với tên thuộc tính DTO. Khi không có đường đi, method trả `Optional.empty()`. Kiểu số của `length(p)` có thể được chuyển đổi sang `Long` trong DTO.
+The aliases in `RETURN` must match the DTO property names. When no path exists, the method returns `Optional.empty()`. The numeric type of `length(p)` can be converted to `Long` in the DTO.
 
-SDN hỗ trợ interface-based và DTO-based projection. Với custom query, DTO linh hoạt hơn khi cần thêm thuộc tính tính toán như `hops`. Tránh trả về một entity domain chỉ có một phần property/relationship rồi dùng chính object đó cho lệnh ghi toàn phần; SDN coi domain mapping là mô hình đầy đủ và dữ liệu bị thiếu có thể bị ghi đè hoặc xóa khi lưu lại.
+SDN supports interface-based and DTO-based projections. For custom queries, DTOs are more flexible when computed attributes like `hops` are needed. Avoid returning a domain entity containing only partial properties/relationships and then passing that object to a full save operation; SDN treats domain mapping as a complete model, and missing data may be overwritten or deleted when saved back.
 
-## 13. Trả về danh sách mã node trên đường đi
+## 13. Returning the List of Node Codes Along a Path
 
-Nếu UI chỉ cần hiển thị tuyến đi, có thể trả một danh sách mã thay vì toàn bộ graph entity:
+If the UI only needs to display a route, you can return a list of codes instead of full graph entities:
 
 ```cypher
 MATCH p = SHORTEST 1
@@ -396,24 +396,24 @@ public record PathCodes(List<String> route, Long hops) {
 }
 ```
 
-Danh sách `nodes(p)` có cả node đầu và node cuối. Nếu path có ba relationship thì danh sách node thường có bốn phần tử. `relationships(p)` trả các relationship theo thứ tự trên path; có thể dùng để lấy loại quan hệ hoặc thuộc tính từng chặng.
+The `nodes(p)` list contains both the start node and the end node. If a path has three relationships, the node list typically has four elements. `relationships(p)` returns the relationships in order along the path; it can be used to retrieve relationship types or per-leg properties.
 
-## 14. Đường đi ngắn nhất không đồng nghĩa chi phí thấp nhất
+## 14. Shortest Path Does Not Mean Lowest Cost
 
-Cypher path selector `SHORTEST` tối ưu theo số relationship. Nó không tự cộng thuộc tính `cost`, `distance` hoặc `travelTime` của các cạnh.
+Cypher's `SHORTEST` path selector optimizes by the number of relationships. It does not automatically sum edge properties such as `cost`, `distance`, or `travelTime`.
 
-Ví dụ có hai đường đi:
+For example, consider two paths:
 
-| Đường đi | Số relationship | Tổng thời gian |
+| Path | Relationships | Total Time |
 |---|---:|---:|
-| A → B → D | 2 | 90 phút |
-| A → C → E → D | 3 | 25 phút |
+| A → B → D | 2 | 90 minutes |
+| A → C → E → D | 3 | 25 minutes |
 
-`SHORTEST 1` chọn đường hai bước A → B → D, mặc dù đường ba bước nhanh hơn về thời gian.
+`SHORTEST 1` picks the two-hop path A → B → D, even though the three-hop path is faster in travel time.
 
-Nếu cần tối ưu theo trọng số dương như khoảng cách, thời gian hoặc chi phí, cân nhắc Neo4j Graph Data Science (GDS), ví dụ Dijkstra hoặc A*. Các thuật toán GDS hỗ trợ cấu hình relationship weight property. Chúng yêu cầu graph projection và GDS library tương thích với phiên bản Neo4j triển khai.
+If you need to optimize by positive weights such as distance, time, or cost, consider Neo4j Graph Data Science (GDS), such as Dijkstra or A*. GDS algorithms support configuring a relationship weight property. They require a graph projection and a GDS library compatible with your deployed Neo4j version.
 
-Ví dụ khái quát với Dijkstra trên named graph đã được project:
+Conceptual example with Dijkstra over a projected named graph:
 
 ```cypher
 MATCH (source:Station {code: $sourceCode}),
@@ -427,25 +427,25 @@ YIELD totalCost, path
 RETURN totalCost, path;
 ```
 
-`transportGraph` phải được tạo trước và chứa đúng node/relationship cần tính toán. `travelTime` là property trọng số trên relationship trong named graph. Chọn thuật toán theo ý nghĩa trọng số, quy mô graph và yêu cầu về đường đi; không dùng `SHORTEST` nếu nghiệp vụ đang hỏi tổng chi phí nhỏ nhất.
+`transportGraph` must be created beforehand and contain the exact nodes/relationships needed for computation. `travelTime` is the weight property on relationships in the named graph. Choose the algorithm based on weight semantics, graph scale, and path requirements; do not use `SHORTEST` when the business asks for minimum total cost.
 
-## 15. Tối ưu hiệu năng truy vấn nhiều bước
+## 15. Optimizing Multi-Hop Query Performance
 
-Traversal có thể mở rộng rất nhanh. Nếu mỗi node có trung bình 10 relationship phù hợp, số đường đi tiềm năng có thể tăng theo cấp số nhân khi độ sâu tăng. Một vài nguyên tắc giúp kiểm soát:
+Traversals can expand very quickly. If each node has an average of 10 matching relationships, the number of candidate paths can grow exponentially with depth. Several principles help keep this under control:
 
-1. Neo node nguồn và đích bằng label cùng property có index/unique constraint.
-2. Đặt giới hạn hop rõ ràng thay vì dùng độ dài không giới hạn.
-3. Chọn đúng chiều và loại relationship.
-4. Đặt predicate ngay trong pattern khi muốn loại node/relationship trước khi chọn path.
-5. Chỉ trả property hoặc node cần thiết, tránh trả toàn bộ path nếu UI chỉ cần DTO.
-6. Dùng `DISTINCT` sau traversal khi một node có thể được tiếp cận qua nhiều đường khác nhau.
-7. Cân nhắc `SHORTEST 1` thay cho `ALL SHORTEST` nếu chỉ cần một tuyến.
-8. Giới hạn số đích và số kết quả; tránh tìm mọi path trong graph lớn.
-9. Dùng `PROFILE` để xem số row, số DB hits và operator thực tế.
+1. Anchor source and target nodes using labels and properties backed by indexes or unique constraints.
+2. Specify explicit hop bounds rather than using unbounded lengths.
+3. Choose the right relationship direction and types.
+4. Place predicates inside the pattern when you want to filter out nodes/relationships before path selection.
+5. Return only the properties or nodes needed; avoid returning entire paths if the UI only needs a DTO.
+6. Use `DISTINCT` after traversal when a node can be reached through multiple paths.
+7. Consider `SHORTEST 1` instead of `ALL SHORTEST` if only one route is needed.
+8. Limit target count and result size; avoid finding all paths in large graphs.
+9. Use `PROFILE` to inspect row counts, DB hits, and actual operators.
 
-Cypher planner thường có thể dùng bidirectional breadth-first search hiệu quả khi xác định được một cặp node nguồn/đích cụ thể. Nếu truy vấn tạo ra nhiều cặp nguồn/đích tiềm năng, planner có thể phải tìm đường đi cho nhiều cặp, làm chi phí tăng. Neo node đầu/cuối càng sớm càng tốt và kiểm tra query plan thay vì dựa vào phỏng đoán.
+The Cypher planner can often use bidirectional breadth-first search effectively when a specific source/target node pair is identified. If a query produces many candidate source/target pairs, the planner may have to search paths for many pairs, increasing cost. Anchor start/end nodes as early as possible and inspect the query plan instead of guessing.
 
-Ví dụ kiểm tra kế hoạch:
+Example plan check:
 
 ```cypher
 PROFILE
@@ -456,58 +456,58 @@ MATCH p = SHORTEST 1
 RETURN length(p) AS hops;
 ```
 
-Kiểm tra index seek cho node đầu/cuối, số row trước khi shortest-path operator chạy và số DB hits. Nếu planner quét nhiều node, xem lại constraint/index và độ chọn lọc của điều kiện đầu vào.
+Check for index seeks on the start/end nodes, the number of rows before the shortest-path operator runs, and DB hits. If the planner scans many nodes, review your constraints/indexes and the selectivity of input predicates.
 
-## 16. Quy tắc về node và relationship lặp lại
+## 16. Rules on Repeated Nodes and Relationships
 
-Trong path matching thông thường, Cypher không cho một relationship xuất hiện lặp lại trong cùng một path. Tuy nhiên, node có thể xuất hiện nhiều lần; vì vậy đường đi có thể chứa chu trình nếu pattern cho phép.
+In standard path matching, Cypher does not allow the same relationship to appear more than once in the same path. However, nodes may appear multiple times; thus, a path can contain cycles if the pattern allows it.
 
-Giới hạn số bước vẫn quan trọng ngay cả khi relationship không được lặp lại. Một graph có nhiều nhánh vẫn có thể tạo ra số lượng path lớn. Nếu nghiệp vụ yêu cầu đường đi không lặp node, hãy chọn cú pháp và tính năng path semantics phù hợp với phiên bản Cypher đang dùng, rồi kiểm thử rõ ràng; đừng nhầm quy tắc relationship uniqueness mặc định với điều kiện path không chu trình.
+Bounding the number of hops remains important even when relationships cannot repeat. A highly branching graph can still generate a vast number of paths. If the business requires node-unique (simple) paths, choose the syntax and path semantics appropriate for your Cypher version and test thoroughly; do not confuse the default relationship-uniqueness rule with an acyclic path guarantee.
 
-## 17. Lỗi thường gặp
+## 17. Common Pitfalls
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Truy vấn trả về quá nhiều kết quả | Không giới hạn số bước hoặc không lọc loại relationship | Dùng `{min,max}`, hướng và relationship type phù hợp |
-| Không tìm thấy đường đi | Chọn sai chiều relationship hoặc cận dưới quá lớn | Kiểm tra hướng graph và dữ liệu thực tế |
-| Truy vấn trả đường ngắn nhất nhưng không thỏa điều kiện nghiệp vụ | Predicate nằm trong `WHERE` post-filter | Đưa điều kiện vào node/relationship pattern trước path selection |
-| Chỉ nhận một trong nhiều đường đồng hạng | Dùng `SHORTEST 1` | Dùng `ALL SHORTEST` nếu cần mọi đường đồng hạng |
-| Kết quả thay đổi giữa các lần chạy khi có tie | `SHORTEST k` không bảo đảm thứ tự giữa các path đồng hạng | Dùng `ALL SHORTEST` hoặc xác định tiêu chí nghiệp vụ bổ sung |
-| Dùng `SHORTEST 2 GROUPS` nhưng nhận nhiều hơn hai path | `GROUPS` đếm nhóm độ dài, không đếm path | Dùng `SHORTEST k` nếu cần giới hạn số path |
-| Dùng shortest path nhưng không tối ưu thời gian/chi phí | `SHORTEST` chỉ đếm số relationship | Dùng GDS Dijkstra/A* với weight property |
-| Repository mapping lỗi với DTO | Alias Cypher không khớp tên DTO | Đồng bộ alias và constructor component |
-| Entity trả về thiếu relationship | Custom query chỉ trả một phần graph | Dùng DTO/projection cho read model hoặc nạp đầy đủ trước khi ghi |
-| Query chậm khi tìm một path | Nguồn/đích không được neo bằng index hoặc nhiều cặp candidate | Dùng unique key, lọc endpoint và xem `PROFILE` |
+| Query returns too many results | Unbounded hop count or unfiltered relationship types | Use `{min,max}`, appropriate direction, and relationship types |
+| No path found | Wrong relationship direction or lower bound too high | Check graph direction and actual data |
+| Query returns shortest path violating business condition | Predicate placed in post-filter `WHERE` | Move condition into the node/relationship pattern before path selection |
+| Only receives one of multiple tied paths | Using `SHORTEST 1` | Use `ALL SHORTEST` if all tied paths are needed |
+| Results change across runs when ties occur | `SHORTEST k` does not guarantee order among tied paths | Use `ALL SHORTEST` or define an additional business criterion |
+| Used `SHORTEST 2 GROUPS` but got more than two paths | `GROUPS` counts length groups, not paths | Use `SHORTEST k` to limit path count |
+| Using shortest path but not minimizing time/cost | `SHORTEST` only counts relationships | Use GDS Dijkstra/A* with a weight property |
+| Repository DTO mapping error | Cypher aliases do not match DTO names | Align aliases with constructor components |
+| Returned entity missing relationships | Custom query only returns part of the graph | Use a DTO/projection for read models or load fully before writing |
+| Slow query when finding one path | Source/target not anchored by index or too many candidate pairs | Use unique keys, filter endpoints, and inspect `PROFILE` |
 
-## 18. Quy trình thiết kế truy vấn đường đi
+## 18. Path Query Design Workflow
 
-1. Xác định bài toán cần một đường đi ngắn nhất, mọi đường đồng hạng hay mọi node trong phạm vi N bước.
-2. Xác định relationship type và hướng traversal.
-3. Chọn cận dưới/cận trên cho số bước.
-4. Neo node nguồn và đích bằng label cùng property có index.
-5. Đặt predicate tại pattern nếu điều kiện phải được áp dụng trước path selection.
-6. Chọn `SHORTEST`, `ALL SHORTEST`, `SHORTEST k GROUPS` hoặc truy vấn bounded traversal phù hợp.
-7. Chọn kết quả entity, projection hoặc DTO theo dữ liệu caller cần.
-8. Nếu cần trọng số, chuyển sang thuật toán GDS phù hợp.
-9. Chạy `EXPLAIN`/`PROFILE` và kiểm thử graph có nhiều nhánh, chu trình, node thiếu và nhiều đường đồng hạng.
-10. Đặt giới hạn kết quả và theo dõi hiệu năng trên dữ liệu gần với production.
+1. Determine whether the problem needs one shortest path, all tied shortest paths, or all nodes within N hops.
+2. Identify relationship types and traversal direction.
+3. Choose lower and upper bounds for the hop count.
+4. Anchor source and target nodes by labels and indexed properties.
+5. Place predicates inside the pattern if conditions must apply before path selection.
+6. Choose `SHORTEST`, `ALL SHORTEST`, `SHORTEST k GROUPS`, or an appropriate bounded traversal query.
+7. Choose entity, projection, or DTO return types based on what the caller needs.
+8. If weights are required, switch to an appropriate GDS algorithm.
+9. Run `EXPLAIN`/`PROFILE` and test graphs with branching, cycles, missing nodes, and tied paths.
+10. Set result limits and monitor performance on production-like data.
 
-## 19. Tự kiểm tra
+## 19. Self-Check
 
-1. Khác biệt giữa fixed-length path và quantified relationship là gì?
-2. `-[:KNOWS]->{1,3}` có ý nghĩa gì?
-3. Vì sao cận dưới `0` có thể trả về path rỗng?
-4. `SHORTEST 1` và `ALL SHORTEST` khác nhau như thế nào?
-5. `SHORTEST 2 GROUPS` giới hạn số path hay số nhóm độ dài?
-6. Vì sao `WHERE` ở cấp graph pattern có thể loại bỏ path ngắn nhất mà không tìm path thay thế?
-7. Khi nào nên dùng quantified path pattern thay vì quantified relationship?
-8. Vì sao Cypher `SHORTEST` không phù hợp để tối ưu tổng chi phí relationship?
-9. Khi nào cần dùng GDS Dijkstra hoặc A*?
-10. Vì sao DTO projection phù hợp hơn entity khi custom query chỉ trả một phần graph?
-11. Tại sao cần neo node nguồn và đích bằng index/constraint?
-12. Cypher mặc định ngăn relationship lặp lại trong path có đồng nghĩa node không thể lặp lại không?
+1. What is the difference between a fixed-length path and a quantified relationship?
+2. What does `-[:KNOWS]->{1,3}` mean?
+3. Why can a lower bound of `0` return an empty path?
+4. How do `SHORTEST 1` and `ALL SHORTEST` differ?
+5. Does `SHORTEST 2 GROUPS` limit the number of paths or the number of length groups?
+6. Why can a graph-pattern-level `WHERE` eliminate the shortest path without finding an alternative path?
+7. When should you use a quantified path pattern instead of a quantified relationship?
+8. Why is Cypher `SHORTEST` unsuitable for optimizing total relationship cost?
+9. When should you use GDS Dijkstra or A*?
+10. Why is a DTO projection more suitable than an entity when a custom query returns only part of the graph?
+11. Why should source and target nodes be anchored with indexes/constraints?
+12. Does Cypher's default prevention of repeated relationships in a path mean nodes cannot repeat?
 
-## Tài liệu tham khảo
+## References
 
 - [Neo4j Cypher Manual — Shortest paths](https://neo4j.com/docs/cypher-manual/current/patterns/shortest-paths/)
 - [Neo4j Cypher Manual — Variable-length paths](https://neo4j.com/docs/cypher-manual/current/patterns/variable-length-paths/)

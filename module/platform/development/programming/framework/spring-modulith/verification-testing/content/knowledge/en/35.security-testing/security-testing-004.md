@@ -1,52 +1,52 @@
-# Kiểm tra event không làm lộ dữ liệu nhạy cảm
+# Verifying Events Do Not Leak Sensitive Data
 
-## 1. Ranh giới rò rỉ: một event có thể đi xa hơn nơi được publish
+## 1. Leakage boundary: an event can travel further than where it was published
 
-Trong Spring Modulith, `ApplicationEventPublisher.publishEvent(...)` thường bắt đầu bằng một object Java trong cùng ứng dụng. Tuy nhiên, event có thể được nhiều listener quan sát, được ghi nhận bởi cơ chế quản lý publication, đưa qua broker, chuyển đến dead-letter topic hoặc xuất hiện trong log và tracing. Vì vậy, một trường dữ liệu nhạy cảm được đưa vào event có nguy cơ **lan sang nhiều nơi ngoài phạm vi ban đầu của use case**.
+In Spring Modulith, `ApplicationEventPublisher.publishEvent(...)` usually starts as a Java object inside the same application. However, an event can be observed by multiple listeners, recorded by the publication management mechanism, forwarded to a broker, routed to a dead-letter topic, or appear in logs and traces. Consequently, a sensitive field placed in an event risks **spreading to many places outside the original use case's scope**.
 
-Bài **“Kiểm tra event không làm lộ dữ liệu nhạy cảm”** thuộc chương **Security testing** của học phần `SPRING_MODULITH_VERIFICATION_TESTING`. Trong học phần, `ApplicationModules.verify()` bảo vệ luật phụ thuộc giữa các module, `@ApplicationModuleTest` kiểm tra hành vi module, còn test sự kiện, database, tích hợp và quality gate CI bảo vệ các ranh giới runtime. Riêng bài này, chúng ta sẽ chứng minh **dữ liệu đầu vào nhạy cảm không bị đưa vào event hoặc message được xuất bản**.
+The lesson **"Verifying Events Do Not Leak Sensitive Data"** belongs to the **Security testing** chapter of the `SPRING_MODULITH_VERIFICATION_TESTING` module. In this module, `ApplicationModules.verify()` protects inter-module dependency rules, `@ApplicationModuleTest` tests module behavior, and event, database, integration, and CI quality-gate tests protect runtime boundaries. This lesson specifically proves that **sensitive input data does not enter published events or messages**.
 
-Những điểm cần phân biệt:
+Key distinctions to make:
 
-| Bề mặt rò rỉ | Ví dụ | Vì sao test phải kiểm? |
+| Leakage surface | Example | Why tests must check it |
 | --- | --- | --- |
-| **Application event** | `OrderPlaced` chứa email hoặc access token | Listener/module không có nhu cầu vẫn có thể nhận dữ liệu |
-| **Serialized payload** | JSON gửi Kafka có `deliveryAddress` | Payload có thể được lưu và sao chép nhiều lần |
-| **Key và headers** | Kafka key là email, header chứa `Authorization` | Kiểm tra riêng body sẽ bỏ sót |
-| **Publication registry / outbox** | Record publication chứa serialized event | Có thể lưu lại dữ liệu theo retention của database |
-| **Retry, DLT/DLQ** | Message lỗi bị gửi nguyên bản sang topic khác | Dữ liệu đi qua thêm destination và quyền truy cập |
-| **Log, exception, tracing** | Log cả `event.toString()` hoặc baggage có PII | Dữ liệu có thể vào hệ thống quan sát |
-| **Fixture và CI artifact** | Test report in ra raw JSON với token thật | Secret có thể nằm trong logs/artifacts dù request đã thất bại |
+| **Application event** | `OrderPlaced` contains email or access token | Listeners/modules without a need-to-know still receive the data |
+| **Serialized payload** | JSON sent to Kafka includes `deliveryAddress` | Payload may be stored and replicated multiple times |
+| **Key and headers** | Kafka key is email, header contains `Authorization` | Inspecting only the body misses it |
+| **Publication registry / outbox** | Publication record stores serialized event | Data can remain according to database retention |
+| **Retry, DLT/DLQ** | Failed message is forwarded verbatim to another topic | Data crosses additional destinations and access permissions |
+| **Logs, exceptions, tracing** | Logging full `event.toString()` or baggage containing PII | Data enters observability systems |
+| **Fixtures and CI artifacts** | Test report prints raw JSON with a real token | Secrets can end up in logs/artifacts even when requests fail |
 
-**Bất biến của bài:** command đầu vào *có thể* chứa email, địa chỉ và một payment token; **public event `OrderPlaced` và wire message `OrderPlacedWireV1` chỉ chứa `eventId` và `orderId`** (wire message thêm `schemaVersion`). Đây là hợp đồng allow-list: bất cứ field mới nào cũng phải được review và cập nhật test có chủ đích.
+**Lesson invariant:** the input command *may* contain an email, address, and payment token; **the public event `OrderPlaced` and wire message `OrderPlacedWireV1` contain only `eventId` and `orderId`** (the wire message adds `schemaVersion`). This is an allow-list contract: any new field must be intentionally reviewed and accompanied by a test update.
 
-**Không đồng nhất “ID” với “vô hại”:** `orderId` hoặc `eventId` vẫn có thể là dữ liệu liên kết được với một người nếu bên nhận có quyền tra cứu. Chỉ gửi các ID cần thiết, hạn chế quyền đọc topic, quy định retention và bảo vệ quyền truy cập ở consumer. Bài test tập trung ngăn phát tán **PII/credential trực tiếp** và các field ngoài contract; nó không tự chứng minh tuân thủ mọi yêu cầu về quyền riêng tư.
+**Do not equate "ID" with "harmless":** `orderId` or `eventId` can still be linkable to a person if the recipient has lookup access. Emit only necessary IDs, restrict topic read permissions, define retention, and enforce access control at consumers. These tests focus on preventing dissemination of **direct PII/credentials** and out-of-contract fields; they do not by themselves prove compliance with every privacy requirement.
 
-## 2. Xác định dữ liệu được phép xuất bản trước khi viết code
+## 2. Define permitted published data before writing code
 
-Ví dụ hệ thống nhận một thao tác đặt hàng có các giá trị sau:
+Suppose the system receives an order placement operation with the following values:
 
-| Dữ liệu đầu vào | Nhạy cảm? | Có xuất hiện trong `OrderPlaced`? | Ghi chú |
+| Input field | Sensitive? | Appears in `OrderPlaced`? | Notes |
 | --- | --- | --- | --- |
-| `orderId` | Có thể liên kết đến người dùng | **Có, cần thiết** | Khóa tham chiếu nghiệp vụ; consumer phải có quyền đọc |
-| `eventId` | Metadata định danh sự kiện | **Có, cần thiết** | Correlation/dedup; không mã hóa từ PII |
-| `customerEmail` | PII | **Không** | Chỉ lưu/tra cứu ở nơi có quyền và nhu cầu |
-| `deliveryAddress` | PII | **Không** | Không chuyển cho mọi subscriber |
-| `paymentToken` | Credential/reference nhạy cảm, dù ngắn hạn | **Không** | Chỉ đi đến payment port được phép, không log |
-| `schemaVersion` | Contract metadata | Chỉ trong **wire DTO** | Không mang dữ liệu khách hàng |
+| `orderId` | Linkable to a user | **Yes, required** | Business reference key; consumers must be authorized to read |
+| `eventId` | Event identification metadata | **Yes, required** | Correlation/dedup; not derived from PII |
+| `customerEmail` | PII | **No** | Store/look up only where authorized and needed |
+| `deliveryAddress` | PII | **No** | Do not broadcast to every subscriber |
+| `paymentToken` | Sensitive credential/reference, even if short-lived | **No** | Goes only to the authorized payment port, never logged |
+| `schemaVersion` | Contract metadata | Only in **wire DTO** | Carries no customer data |
 
-**Quy tắc thiết kế:**
+**Design rules:**
 
-1. Dùng **allow-list** field cho event thay vì serialize cả request/entity rồi cố xóa một vài trường.
-2. Tách **command chứa dữ liệu đầu vào** khỏi **domain event tối giản** và **transport DTO**.
-3. Không chuyển `paymentToken`, bearer JWT, password, private key hoặc dữ liệu thẻ vào event, header, key hay audit log.
-4. Đừng ghi `customerEmail` vào Kafka key chỉ vì cần phân vùng theo người mua; key có thể hiển thị trong công cụ vận hành.
-5. Nếu một consumer thật sự cần địa chỉ giao hàng, thiết kế **hợp đồng/luồng riêng có kiểm soát truy cập, retention và mục đích sử dụng**; không biến event chung thành bản sao tất cả PII.
-6. Không dùng PII để tạo `eventId`, ví dụ hash email không salt hay ghép mã khách hàng vào ID. Một giá trị được hash vẫn có thể bị liên kết hoặc đoán.
+1. Use a field **allow-list** for events instead of serializing an entire request/entity and trying to strip a few fields.
+2. Separate **commands containing input data** from **minimal domain events** and **transport DTOs**.
+3. Never put `paymentToken`, bearer JWTs, passwords, private keys, or card data into events, headers, keys, or audit logs.
+4. Do not use `customerEmail` as a Kafka key just to partition by buyer; keys can be visible in operational tooling.
+5. If a consumer genuinely needs a delivery address, design a **separate contract/stream with explicit access control, retention, and purpose limitation**; do not turn a general event into a copy of all PII.
+6. Never derive `eventId` from PII—for example, unsalted email hashes or embedding customer IDs. Hashed values can still be linked or guessed.
 
-### Không đưa secret thật vào test
+### Do not put real secrets into tests
 
-Bài sử dụng các marker tổng hợp có thể nhận biết khi rò rỉ:
+This lesson uses recognizable synthetic markers to detect leaks:
 
 ```text
 customerEmail   = synthetic.person@example.invalid
@@ -54,11 +54,11 @@ deliveryAddress = SENTINEL-PRIVATE-ADDRESS-712
 paymentToken    = synthetic-not-a-live-payment-token-712
 ```
 
-Tên miền `example.invalid` và token phía trên **không có giá trị xác thực**. Đây không phải thông tin của người thật hay sandbox credential đang hoạt động. Trong CI, không inject khóa production/sandbox chỉ để kiểm thử privacy của event.
+The `example.invalid` domain and the token above **have no authentication value**. They are not real personal data or active sandbox credentials. In CI, never inject production or sandbox keys just to test event privacy.
 
-## 3. Thiết kế một luồng end-to-end với event tối giản
+## 3. Design an end-to-end flow with minimal events
 
-Ví dụ hai application module:
+Example with two application modules:
 
 ```text
 com.example.shop
@@ -77,7 +77,7 @@ com.example.shop
         └── OrderPlacedKafkaPublisher.java
 ```
 
-`orders` nhận dữ liệu nhạy cảm trong command và gọi các port nội bộ có phạm vi cụ thể. Event `OrderPlaced` nằm trong API module để consumer được phép có thể tham chiếu, nhưng nó **không** mang theo email, địa chỉ hoặc payment token. `messaging` chuyển event thành một payload dành cho broker.
+`orders` receives sensitive data in the command and calls narrowly scoped internal ports. The `OrderPlaced` event resides in the module API so permitted consumers can reference it, yet it **does not** carry email, address, or payment token. `messaging` translates the event into a broker-ready payload.
 
 ```mermaid
 flowchart LR
@@ -92,9 +92,9 @@ flowchart LR
     TEST -.->|"Read raw bytes, key, headers"| KAFKA
 ```
 
-### Command đầu vào: không tự tạo `toString()` lộ token
+### Input command: do not auto-generate a `toString()` that exposes tokens
 
-Một `record` Java tự sinh `toString()` với toàn bộ thành phần. Với input chứa token, **không log record nguyên vẹn**. Ví dụ này dùng class thông thường và chủ động che các field nhạy cảm:
+A Java `record` auto-generates `toString()` with all components. For inputs containing tokens, **never log the whole record**. This example uses a regular class and explicitly redacts sensitive fields:
 
 ```java
 // src/main/java/com/example/shop/orders/PlaceOrderInput.java
@@ -134,9 +134,9 @@ public final class PlaceOrderInput {
 }
 ```
 
-`toString()` redaction là một lớp phòng vệ, **không phải phép bảo đảm token sẽ không bị lộ theo đường khác**. Đừng log nguyên request body, serialize input vào event, hoặc đưa `paymentToken` vào exception.
+`toString()` redaction is one defensive layer, **not a guarantee that the token cannot leak by another path**. Never log raw request bodies, serialize input into events, or include `paymentToken` in exceptions.
 
-### Public API và domain event
+### Public API and domain event
 
 ```java
 // src/main/java/com/example/shop/orders/OrderPlacement.java
@@ -160,9 +160,9 @@ public record OrderPlaced(
 }
 ```
 
-Đây là **event allow-list**: chỉ hai ID. Không có field `customerEmail`/`deliveryAddress`/`paymentToken`, không chứa cả `PlaceOrderInput` hay entity nội bộ.
+This is an **event allow-list**: only two IDs. There are no `customerEmail`/`deliveryAddress`/`paymentToken` fields, and it never embeds `PlaceOrderInput` or internal entities.
 
-### Service phát event sau khi hoàn thành các bước của ví dụ
+### Service publishing the event after completing the example's steps
 
 ```java
 // src/main/java/com/example/shop/orders/internal/
@@ -208,7 +208,7 @@ class OrderPlacementService implements OrderPlacement {
 }
 ```
 
-Hai port nội bộ:
+Two internal ports:
 
 ```java
 // src/main/java/com/example/shop/orders/internal/OrderStore.java
@@ -233,11 +233,11 @@ interface PaymentAuthorizationPort {
 }
 ```
 
-**Giới hạn chủ ý của ví dụ:** code tập trung vào **data minimization của event**, chưa xây dựng workflow payment production. Trong hệ thống thật, gọi payment provider và ghi database cần transaction, idempotency, error recovery và chính sách lưu PII riêng; không xem các lời gọi tuần tự trên là bảo đảm atomic. Phần test sẽ thay hai port bằng Mockito để tránh đưa PII ra database hoặc provider thật.
+**Intentional scope limit of this example:** the code focuses on **event data minimization**, not a full production payment workflow. In a real system, calling a payment provider and writing to a database require transactions, idempotency, error recovery, and dedicated PII storage policies; do not treat these sequential calls as an atomic guarantee. Tests will replace both ports with Mockito to avoid sending PII to a database or real provider.
 
-## 4. Transport DTO và publisher: giữ allow-list đến tận bytes
+## 4. Transport DTO and publisher: preserve the allow-list down to bytes
 
-Wire contract của module `messaging`:
+Wire contract of the `messaging` module:
 
 ```java
 // src/main/java/com/example/shop/messaging/
@@ -264,7 +264,7 @@ public record OrderPlacedWireV1(
 }
 ```
 
-Adapter nhận Spring event rồi gửi Kafka:
+Adapter receiving the Spring event and sending to Kafka:
 
 ```java
 // src/main/java/com/example/shop/messaging/internal/
@@ -302,14 +302,14 @@ class OrderPlacedKafkaPublisher {
 }
 ```
 
-Những gì được/không được gửi:
+What is and is not sent:
 
-- Kafka **value**: JSON của `OrderPlacedWireV1`, chỉ `schemaVersion`, `eventId`, `orderId`.
-- Kafka **key**: `orderId`, không phải email hay token.
-- Kafka **headers**: không chủ động thêm `Authorization` hoặc PII.
-- Java package/class type header: trong cấu hình bên dưới được tắt để tránh phụ thuộc vào tên class Java trong wire contract.
+- Kafka **value**: JSON of `OrderPlacedWireV1`, containing only `schemaVersion`, `eventId`, `orderId`.
+- Kafka **key**: `orderId`, never email or token.
+- Kafka **headers**: does not deliberately add `Authorization` or PII.
+- Java package/class type headers: disabled in the configuration below to avoid coupling the wire contract to Java class names.
 
-Cấu hình producer minh họa:
+Illustrative producer configuration:
 
 ```yaml
 app:
@@ -325,19 +325,19 @@ spring:
         spring.json.add.type.headers: false
 ```
 
-`KafkaTemplate.send(...)` chạy bất đồng bộ; gọi xong **chưa chứng minh** broker đã nhận hoặc consumer đã xử lý. Bài end-to-end ở mục tiếp theo sẽ **poll raw bytes từ broker thật**, thay vì chỉ dùng Mockito `verify(kafka).send(...)`.
+`KafkaTemplate.send(...)` runs asynchronously; calling it **does not prove** the broker received the message or a consumer processed it. The end-to-end test in the next section will **poll raw bytes from a real broker**, rather than relying solely on Mockito `verify(kafka).send(...)`.
 
-**Điểm tinh tế:** tắt Java type headers không loại trừ mọi header do framework/custom interceptor khác thêm. Security test phải **đọc thực tế Kafka record headers**, không chỉ dựa vào YAML.
+**Subtle point:** disabling Java type headers does not eliminate every header added by other framework or custom interceptors. Security tests must **inspect actual Kafka record headers**, not rely only on YAML.
 
-## 5. Một ví dụ end-to-end: command chứa marker → Kafka record không chứa marker
+## 5. End-to-end example: command with markers → Kafka record without markers
 
-Bài này chạy đường:
+This test exercises the path:
 
-**`OrderPlacement.place(...)` → Spring `OrderPlaced` → `@EventListener` publisher → Kafka `JsonSerializer` → Kafka broker → test consumer đọc bytes**.
+**`OrderPlacement.place(...)` → Spring `OrderPlaced` → `@EventListener` publisher → Kafka `JsonSerializer` → Kafka broker → test consumer reading bytes**.
 
-Các port lưu PII/authorize payment được mock. Nhờ đó, test dùng **marker giả** để chứng minh dữ liệu đầu vào tới đúng collaborator nhưng **không đi vào payload, key hoặc headers**.
+Ports that persist PII or authorize payments are mocked. Thus, the test uses **synthetic markers** to prove input data reaches the right collaborators without **entering the payload, key, or headers**.
 
-### Kafka Testcontainers và Spring context
+### Kafka Testcontainers and Spring context
 
 ```java
 // src/test/java/com/example/shop/orders/internal/
@@ -407,17 +407,17 @@ class OrderEventNoLeakIT {
 
     private final ObjectMapper json = new ObjectMapper();
 
-    // Phương thức @Test cùng class ở đoạn bên dưới.
+    // @Test method in the same class is shown below.
 }
 ```
 
-**Điều kiện để chạy:** Spring Boot/Spring Kafka, Jackson 2, JUnit Jupiter, Testcontainers Kafka/JUnit và Docker; `@MockitoBean` thuộc Spring Framework 6.2+; đường KafkaContainer minh họa cho thế hệ Testcontainers tương thích. Nếu project dùng các phiên bản khác, đồng bộ dependency/BOM và API tương ứng. `NewTopic` cần Spring Kafka admin được cấu hình để tạo topic. Ứng dụng thật cần implementation cho các port khi chạy production; ở test chúng được thay bằng Mockito.
+**Execution prerequisites:** Spring Boot/Spring Kafka, Jackson 2, JUnit Jupiter, Testcontainers Kafka/JUnit, and Docker; `@MockitoBean` belongs to Spring Framework 6.2+; the `KafkaContainer` path illustrates a compatible Testcontainers generation. If your project uses different versions, align dependencies/BOM and APIs accordingly. `NewTopic` requires Spring Kafka admin to be configured for topic creation. The real application needs implementations for the ports in production; in tests they are replaced by Mockito.
 
-Không sử dụng bất kỳ **payment token hoặc email thật** nào trong toàn bộ ví dụ.
+Do not use any **real payment token or email** anywhere in the example.
 
-### Test body: đọc raw value, key và headers
+### Test body: reading raw value, key, and headers
 
-Đặt method này **trong class `OrderEventNoLeakIT`**, cùng test setup phía trên:
+Place this method **inside `OrderEventNoLeakIT`**, alongside the test setup above:
 
 ```java
 @Test
@@ -522,14 +522,14 @@ void sensitiveInputDoesNotAppearInPublishedRecord()
         }
     }
 
-    // Chứng minh dữ liệu đã đến đúng port nội bộ,
-    // không phải test bỏ qua xử lý toàn bộ command.
+    // Proves the data reached the right internal ports,
+    // rather than the test skipping command processing altogether.
     verify(store).save(orderId, email, address);
     verify(payments).authorize(orderId, paymentToken);
 }
 ```
 
-Imports bổ sung cần có trong class trên:
+Additional imports required in the class above:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -550,24 +550,24 @@ import org.apache.kafka.common.serialization.StringDeserializer;
 import org.junit.jupiter.api.Test;
 ```
 
-### Điều bài test thực sự chứng minh
+### What the test actually proves
 
-- Use case nhận đủ input giả và gọi port nội bộ đúng tham số.
-- Use case tạo event, adapter thực đưa record tới Kafka topic thử nghiệm.
-- **Bytes thực trên broker** mang đúng ba field allow-list.
-- Message key là `orderId` và không phải email hay token.
-- Headers được quan sát không chứa **các marker giả của kịch bản này**.
-- Test chỉ nhận record có `orderId` riêng, không nhầm message của test khác.
+- The use case receives all synthetic inputs and calls internal ports with the right arguments.
+- The use case creates the event and the real adapter sends a record to the test Kafka topic.
+- **Actual bytes on the broker** carry only the three allow-listed fields.
+- The message key is `orderId`, never email or token.
+- Observed headers contain none of **this scenario's synthetic markers**.
+- The test selects only the record with its own `orderId`, avoiding confusion with another test's messages.
 
-Bài test **không** chứng minh mọi plugin/handler về sau không thể rò rỉ, không tự kiểm chứng database publication registry, DLT/DLQ hoặc mức log khác. Các đường đó cần kiểm chứng riêng khi được bật.
+This test does **not** prove no future plugin/handler can leak, nor does it automatically verify the database publication registry, DLT/DLQ, or other log levels. Those paths must be verified separately when enabled.
 
-**Tại sao dùng `ByteArrayDeserializer` thay vì chỉ round-trip DTO?** Một typed consumer có thể cùng serializer hiện tại bỏ qua/đổi schema mà vẫn đọc được; đọc raw bytes cho phép kiểm cả **field lạ ngoài contract** và marker nhạy cảm.
+**Why use `ByteArrayDeserializer` instead of only a DTO round-trip?** A typed consumer using the current serializer might ignore/remap schema changes and still deserialize cleanly; reading raw bytes lets you catch both **unexpected extra fields** and sensitive markers.
 
-**Tại sao vừa allow-list vừa deny-list?** Allow-list phát hiện field mới kể cả tên vô hại nhưng chứa dữ liệu nhạy cảm; deny-list marker giúp chẩn đoán giá trị nào bị phát tán. Chỉ kiểm `!json.contains("password")` thì không thể phát hiện rò rỉ trong field `details`.
+**Why combine an allow-list and a deny-list?** The allow-list catches new fields even with innocent names containing sensitive data; the marker deny-list diagnoses which values leaked. Checking only `!json.contains("password")` cannot catch leaks inside a `details` field.
 
-## 6. Module test riêng: chứng minh domain event không chứa PII
+## 6. Focused module test: prove the domain event contains no PII
 
-Không phải mọi bài kiểm tra cần Kafka/Docker. Một `@ApplicationModuleTest` nhanh có thể kiểm **event object được phát từ command** cùng hợp đồng trường.
+Not every check needs Kafka or Docker. A fast `@ApplicationModuleTest` can verify the **event object emitted by the command** and its field contract.
 
 ```java
 // src/test/java/com/example/shop/orders/internal/
@@ -630,86 +630,86 @@ class OrderEventPrivacyModuleTests {
 }
 ```
 
-Phép test này có **hai bằng chứng khác nhau**:
+This test provides **two distinct pieces of evidence**:
 
-1. `Scenario.stimulate(...)` gọi use case thật và chờ event **do use case phát**, không tự publish event đầu vào rồi tự quan sát lại.
-2. Reflection trên `OrderPlaced` kiểm tra allow-list **tên thành phần của record**. Khi ai đó thêm `customerEmail`, `deliveryAddress` hoặc `paymentToken` vào event, test phải fail.
+1. `Scenario.stimulate(...)` calls the real use case and waits for the event **emitted by the use case**, rather than publishing an input event and re-observing it.
+2. Reflection on `OrderPlaced` checks the allow-list of **record component names**. If anyone adds `customerEmail`, `deliveryAddress`, or `paymentToken` to the event, the test fails.
 
-**Giới hạn:** đây chưa phải kiểm chứng wire JSON bytes, Kafka headers hoặc việc một listener khác tự thêm dữ liệu nhạy cảm khi gửi broker. Vì vậy, module test nhanh **bổ sung** chứ không thay bài broker end-to-end ở mục 5.
+**Limitation:** this does not yet verify wire JSON bytes, Kafka headers, or whether another listener adds sensitive data when sending to a broker. Therefore, fast module tests **complement** rather than replace the end-to-end broker test in section 5.
 
-Nếu Spring Modulith version/test context khác khiến `Scenario` hoặc bean mock hoạt động khác, hãy đồng bộ API và cách bootstrap với phiên bản dùng trong project. Không mở implementation của `orders.internal` thành public module API chỉ để test.
+If your Spring Modulith version or test context causes `Scenario` or bean mocks to behave differently, align APIs and bootstrapping with your project's version. Never expose `orders.internal` implementations as public module APIs just for testing.
 
-## 7. Những nơi dễ bị bỏ sót: registry, retry/DLT, logs và observability
+## 7. Places easily overlooked: registry, retry/DLT, logs, and observability
 
-### Publication registry, outbox và database
+### Publication registry, outbox, and database
 
-Khi dùng event publication registry của Spring Modulith hoặc transactional outbox, thông tin publication/payload có thể được lưu trong **cơ sở dữ liệu** theo adapter/cấu hình/version cụ thể. Nếu public event chứa email hoặc token, **cả broker lẫn nơi lưu publication có thể giữ bản sao**.
+When using Spring Modulith's event publication registry or a transactional outbox, publication/payload data may be persisted in a **database** depending on the specific adapter, configuration, and version. If a public event contains an email or token, **both the broker and the publication store may retain copies**.
 
-Bộ test cần xác định:
+Tests must determine:
 
-- Những cột hoặc document nào lưu event/payload được serialize?
-- Record có chứa **chỉ hai ID của event được công bố**, hay còn serialized request/entity?
-- Ai có quyền đọc publication table/outbox?
-- Publication failed/retry có giữ payload trong bao lâu?
-- Khi cleanup hoặc retention chạy, dữ liệu có được xóa đúng policy?
+- Which columns or documents store serialized events/payloads?
+- Do stored records contain **only the two IDs of the published event**, or a serialized request/entity?
+- Who has read access to the publication table/outbox?
+- How long do failed/retrying publications retain payloads?
+- When cleanup or retention runs, is data deleted according to policy?
 
-**Không có một tên bảng hay định dạng lưu cố định cho mọi phiên bản** Spring Modulith và mọi implementation publication registry. Với hệ thống đang dùng, hãy kiểm tra storage adapter thực tế và test query trên DB test instance; không đưa một tên bảng giả vào assertion rồi kết luận an toàn.
+**There is no single fixed table name or storage format across all versions** of Spring Modulith and all publication registry implementations. For your system, inspect the actual storage adapter and run test queries against a test DB instance; never assert against an assumed table name and conclude everything is safe.
 
-### Dead-letter, retry topic và error handler
+### Dead-letter, retry topics, and error handlers
 
-Ví dụ Kafka record đầu vào hợp đồng đúng, nhưng error handler hoặc recoverer có thể gửi record lỗi sang `orders.placed.v1.DLT`. Khi đó phải kiểm tra:
+Even if the input Kafka record follows the contract, an error handler or recoverer might route a failed record to `orders.placed.v1.DLT`. Then you must verify:
 
-- DLT nhận **payload gốc tối giản** thay vì toàn bộ exception/request.
-- Error headers không chứa token, raw Authorization hoặc dữ liệu cá nhân.
-- DLT topic/queue có phân quyền, retention và cleanup.
-- Recovery log không in toàn bộ Kafka record trong trường hợp message hỏng.
-- Test observer của DLT có **group riêng** và lọc theo `eventId`/`orderId`.
+- The DLT receives the **minimal original payload** rather than the full exception/request.
+- Error headers contain no tokens, raw Authorization, or personal data.
+- The DLT topic/queue has proper permissions, retention, and cleanup.
+- Recovery logs do not print the entire Kafka record when a message is malformed.
+- DLT observer tests use a **separate consumer group** and filter by `eventId`/`orderId`.
 
-Với RabbitMQ, tương tự cần xem DLX/DLQ, routing key, message properties và exception/retry mechanisms. **Không suy ra DLT/DLQ đã tồn tại chỉ vì có error handler**; phải cấu hình và kiểm thử đúng đường runtime.
+With RabbitMQ, similarly inspect DLX/DLQ, routing keys, message properties, and exception/retry mechanisms. **Do not assume a DLT/DLQ exists just because an error handler is configured**; configure and test the actual runtime path.
 
-### Logs, exception, tracing và metrics tags
+### Logs, exceptions, tracing, and metric tags
 
-Một lỗi thường gặp:
+A common mistake:
 
 ```java
-// Không dùng trên object có field nhạy cảm:
+// Do not use on objects with sensitive fields:
 logger.info("Processing place order: {}", input);
 ```
 
-Trong ví dụ, `PlaceOrderInput.toString()` đã che các field nhạy cảm, nhưng đây **chỉ là phòng vệ cục bộ**; filter/interceptor có thể log JSON body nguyên gốc trước khi tạo object.
+In the example, `PlaceOrderInput.toString()` redacts sensitive fields, yet this **is only local defense**; a filter or interceptor could still log the raw JSON body before constructing the object.
 
-Các nơi cần rà soát:
+Places to audit:
 
-- HTTP request/response logging (bao gồm Authorization headers).
-- Kafka producer/consumer interceptors, exception stack trace.
-- `MDC`, tracing baggage, span attributes và metrics labels.
-- Event debug log hoặc `toString()` tự sinh từ record chứa PII.
-- Test failure output/CI console và artifact.
+- HTTP request/response logging (including Authorization headers).
+- Kafka producer/consumer interceptors and exception stack traces.
+- `MDC`, tracing baggage, span attributes, and metric labels.
+- Event debug logs or auto-generated `toString()` on records containing PII.
+- Test failure output, CI console logs, and artifacts.
 
-**Quy tắc:** không đặt email, address, token vào metric labels/span tags có phạm vi truy cập rộng. Nếu trace cần correlation, dùng event/order ID tối thiểu, hiểu rằng ID vẫn có thể liên kết đến người dùng.
+**Rule:** never put email, address, or tokens into metric labels or span tags with broad read access. If traces need correlation, use minimal event/order IDs, recognizing that IDs can still link back to a user.
 
-### Test log bằng synthetic marker
+### Testing logs with a synthetic marker
 
-Nếu dự án có logging/capture test infrastructure, dùng fake marker để kích hoạt đúng đường lỗi:
+If the project has logging/capture test infrastructure, use a fake marker to trigger the exact error path:
 
 ```java
 String fakeToken = "synthetic-not-a-live-payment-token-712";
 
-// Kích hoạt code path thực, bao gồm exception/retry đang cần test.
-// capturedOutput là console/log do test harness thu được:
+// Trigger the real code path, including the exception/retry under test.
+// capturedOutput is the console/log output collected by the test harness:
 assertThat(capturedOutput).doesNotContain(fakeToken);
 ```
 
-`capturedOutput` là biến do test fixture (ví dụ `OutputCaptureExtension` hoặc test appender) cung cấp, **không phải API có sẵn của Spring Modulith**. Một bài test chỉ xác nhận output rỗng không chứa token **không có giá trị**: cần chứng minh đường code liên quan đã chạy và log capture đã thu được output mong đợi.
+`capturedOutput` is a variable provided by the test fixture (such as `OutputCaptureExtension` or a test appender), **not a built-in Spring Modulith API**. A test that merely confirms empty output lacks a token **has no value**: you must prove the relevant code path ran and log capture actually collected the expected output.
 
-## 8. Negative test, giới hạn chứng minh và các anti-pattern
+## 8. Negative tests, proof limits, and anti-patterns
 
-### Kiểm tra sự hồi quy có chủ đích
+### Intentional regression checks
 
-Trên nhánh thử nghiệm, thay đổi event:
+On an experimental branch, modify the event:
 
 ```java
-// Regression cố ý, phải làm allow-list test đỏ.
+// Intentional regression, must fail the allow-list test.
 public record OrderPlaced(
         UUID eventId,
         UUID orderId,
@@ -718,54 +718,54 @@ public record OrderPlaced(
 }
 ```
 
-Lúc này:
+Then:
 
-- `OrderEventPrivacyModuleTests` phải fail vì event có thêm field.
-- Nếu adapter “copy cả event” thành JSON, raw-byte test cũng phải fail vì schema có field lạ.
-- Nhưng với adapter hiện tại chỉ map `eventId` và `orderId`, raw-byte test **có thể vẫn xanh** dù application event đã chứa PII. Đây là lý do phải giữ **cả hai phép test** ở hai ranh giới.
+- `OrderEventPrivacyModuleTests` must fail because the event gained a field.
+- If an adapter "copies the whole event" to JSON, the raw-byte test must also fail because the schema contains an unknown field.
+- With the current adapter mapping only `eventId` and `orderId`, however, the raw-byte test **might still pass** even though the application event already carries PII. This is why **both tests** must be kept at the two boundaries.
 
-Một phép thử khác: thay publisher để đưa `customerEmail` vào Kafka header hoặc thay key bằng email. Khi đó **header/key check** phải đỏ dù payload JSON không đổi.
+Another check: alter the publisher to put `customerEmail` into a Kafka header or use email as the key. Then **the header/key check** must fail even though the JSON payload is unchanged.
 
-**Không sửa golden fixture/allow-list ngay để làm test xanh** khi field mới xuất hiện. Trước hết phải review mục đích, quyền truy cập consumer, retention và tác động riêng tư. Nếu business thật sự cần trường mới, cần thay đổi contract có chủ đích cùng kiểm tra data classification.
+**Do not immediately edit golden fixtures or allow-lists to make tests green** when a new field appears. First review its purpose, consumer permissions, retention, and privacy impact. If the business truly needs the field, make an intentional contract change alongside a data classification check.
 
-### Các anti-pattern phổ biến
+### Common anti-patterns
 
-| Anti-pattern | Rủi ro | Test hoặc giải pháp |
+| Anti-pattern | Risk | Test or fix |
 | --- | --- | --- |
-| Event chứa nguyên `PlaceOrderInput` | Email/address/token tới mọi subscriber | Event record allow-list |
-| Serialize JPA entity hoặc DTO nội bộ | Lộ object graph, PII, lazy proxy và schema DB | DTO wire tối giản |
-| Dùng Kafka key là email | PII hiện trong broker tooling | Key theo orderId/UUID khi phù hợp |
-| Chỉ assert JSON không có tên `password` | PII có thể ẩn trong `details` | Exact field allow-list + sentinel |
-| Chỉ inspect JSON body | Header/key vẫn có thể rò rỉ | Raw-byte broker test cả metadata |
-| DLT/retry copy full exception | Lộ request/header trong lỗi | Recovery contract test + log sanitization |
-| Log `event.toString()` của record chứa PII | Dữ liệu vào SIEM/CI logs | Data minimization, log capture |
-| Lưu payload nguyên vào outbox/publication registry | Lộ qua DB và backup | Kiểm tra serialization/storage/retention |
-| Dùng real API token làm marker | Rò rỉ ngay từ test | Chỉ synthetic nonfunctional marker |
-| Test chỉ thấy publisher được gọi | Không chứng minh bytes thực gửi | Testcontainers raw observer |
-| Dùng `Thread.sleep(100)` rồi kết luận không có leak | Consumer có thể chưa xử lý | Chờ record/side effect có deadline và correlation |
-| Xem ID là ẩn danh tuyệt đối | Có thể liên kết trở lại người dùng | Least privilege, retention, access control |
+| Event contains the entire `PlaceOrderInput` | Email/address/token reaches all subscribers | Event record allow-list |
+| Serializing JPA entities or internal DTOs | Leaks object graphs, PII, lazy proxies, and DB schema | Minimal wire DTO |
+| Using email as the Kafka key | PII visible in broker tooling | Key by orderId/UUID when appropriate |
+| Asserting only that JSON lacks a `password` key | PII may hide inside `details` | Exact field allow-list + sentinel |
+| Inspecting only the JSON body | Headers/keys can still leak | Raw-byte broker test including metadata |
+| DLT/retry copies the full exception | Exposes request/headers in errors | Recovery contract test + log sanitization |
+| Logging `event.toString()` on records with PII | Data enters SIEM/CI logs | Data minimization, log capture |
+| Storing raw payload in outbox/publication registry | Exposed via DB and backups | Check serialization/storage/retention |
+| Using real API tokens as markers | Immediate leakage from tests | Only synthetic nonfunctional markers |
+| Testing only that publisher was called | Does not prove bytes actually sent | Testcontainers raw observer |
+| Using `Thread.sleep(100)` and concluding no leak | Consumer may not have processed yet | Wait for record/side effect with deadline and correlation |
+| Treating IDs as absolute anonymity | Can still be linked back to users | Least privilege, retention, access control |
 
-### Phạm vi âm tính phải nói chính xác
+### State negative scope accurately
 
-Một test chứng minh **không có PII trong record mà nó đọc được**; nó không thể chứng minh **không một message nào trong tương lai** hoặc **không hệ thống nào khác** có dữ liệu. Để có kết luận đáng tin, kết hợp:
+A test proves **there is no PII in the record it read**; it cannot prove **no future message** or **no other system** ever holds the data. To reach a reliable conclusion, combine:
 
-1. Allow-list schema của event và wire DTO.
-2. Broker test kiểm dữ liệu sau serializer và toàn bộ key/headers được quan sát.
-3. Test các nhánh lỗi, retry, DLT, storage khi chúng thực sự tồn tại.
-4. Review logging/tracing/metrics và permission/retention.
-5. Ràng buộc CI chống thêm field hoặc skip tests.
+1. Schema allow-lists for events and wire DTOs.
+2. Broker tests inspecting data post-serialization plus all observed keys and headers.
+3. Tests for error, retry, DLT, and storage branches when they actually exist.
+4. Reviews of logging/tracing/metrics and permissions/retention.
+5. CI constraints against adding fields or skipping tests.
 
-Đừng chỉ tăng thời gian chờ của một test âm tính. Hãy xác nhận đường producer/consumer đã **hoàn thành một hành động dương tính**, rồi mới kiểm absence của marker trên dữ liệu quan sát.
+Do not merely increase the wait time of a negative test. Confirm the producer/consumer path **completed a positive action**, and only then assert the absence of markers on the observed data.
 
-## 9. Kiểm chứng module boundary và chất lượng CI
+## 9. Verifying module boundaries and CI quality
 
-### Architecture gate khác privacy gate
+### Architecture gates differ from privacy gates
 
-Đường phụ thuộc Java trong ví dụ:
+Java dependency paths in the example:
 
-- `messaging.internal.OrderPlacedKafkaPublisher` phụ thuộc `orders.OrderPlaced` → cạnh `messaging → orders` hợp lệ nếu luật module cho phép.
-- `orders.internal.OrderPlacementService` chỉ gọi `OrderStore` và `PaymentAuthorizationPort` thuộc implementation của module.
-- Consumer module khác nếu có chỉ nên phụ thuộc public API hoặc wire contract được xuất bản; không import `orders.internal` để lấy email/token.
+- `messaging.internal.OrderPlacedKafkaPublisher` depends on `orders.OrderPlaced` → the `messaging → orders` edge is valid if module rules permit it.
+- `orders.internal.OrderPlacementService` calls only `OrderStore` and `PaymentAuthorizationPort` inside the module's implementation.
+- Other consumer modules, if any, should depend only on the public API or published wire contract; never import `orders.internal` to fetch email or tokens.
 
 Architecture test:
 
@@ -785,88 +785,88 @@ class ModuleArchitectureTests {
 }
 ```
 
-`ApplicationModules.verify()` giúp phát hiện phụ thuộc package, vòng module và `allowedDependencies` khi được khai báo. Nó **không** chứng minh event payload không có email hoặc secret. Một module hoàn toàn tuân thủ dependency vẫn có thể công bố event chứa PII.
+`ApplicationModules.verify()` detects package violations, module cycles, and `allowedDependencies` violations when declared. It **does not** prove event payloads lack emails or secrets. A module that fully obeys dependency rules can still publish events containing PII.
 
-Ngược lại, test JSON payload xanh cũng không bảo đảm các module không import implementation detail của nhau. **Hai gate là bổ sung, không thay thế.**
+Conversely, passing JSON payload tests does not guarantee modules are not importing each other's implementation details. **Both gates complement, rather than replace, each other.**
 
-### Test matrix theo bề mặt dữ liệu
+### Test matrix by data surface
 
-| Rủi ro | Loại test | Assertion chính |
+| Risk | Test type | Primary assertion |
 | --- | --- | --- |
-| Field nhạy cảm được thêm vào Java event | `@ApplicationModuleTest` + schema reflection | `OrderPlaced` chỉ có `eventId`, `orderId` |
-| Mapping sang wire DTO thêm field lạ | Jackson contract test | JSON exact field allow-list |
-| Key/header/value chứa PII | Kafka Testcontainers raw observer | Không có marker, đúng schema/key/header |
-| Dữ liệu bị lưu trong publication registry/outbox | DB integration nếu dùng | Stored payload theo allow-list; retention đúng |
-| DLT/retry message chứa dữ liệu không mong muốn | Broker failure test nếu dùng | DLT raw bytes/headers không chứa marker |
-| Exception/log lộ token | Output capture trên nhánh lỗi | Không có synthetic marker |
-| Caller trái quyền được đọc dữ liệu qua event | Security/business integration | ACL/authorization và consumer access policy |
-| Cross-module dependency trái quy ước | `ApplicationModules.verify()` | Không vi phạm ranh giới tĩnh |
-| Test bị skip hoặc CI không có Docker | Pipeline validation | Báo cáo test thực sự chạy, failure làm check đỏ |
+| Sensitive field added to Java event | `@ApplicationModuleTest` + schema reflection | `OrderPlaced` has only `eventId`, `orderId` |
+| Wire DTO mapping adds unexpected field | Jackson contract test | Exact JSON field allow-list |
+| Key/header/value contains PII | Kafka Testcontainers raw observer | No markers; exact schema/key/headers |
+| Data persisted in publication registry/outbox | DB integration if used | Stored payload matches allow-list; proper retention |
+| DLT/retry message carries unwanted data | Broker failure test if used | DLT raw bytes/headers contain no markers |
+| Exception/log leaks token | Output capture on error branch | No synthetic marker |
+| Unauthorized caller reads data via event | Security/business integration | ACL/authorization and consumer access policy |
+| Cross-module dependency violates rules | `ApplicationModules.verify()` | Zero static boundary violations |
+| Tests skipped or CI lacks Docker | Pipeline validation | Reports show tests actually ran; failures turn check red |
 
-### Quality gate theo chi phí
+### Quality gates by cost
 
 ```mermaid
 flowchart TD
     PR["Pull request"] --> ARCH["ApplicationModules.verify()"]
-    ARCH -->|"Fail"| BLOCK["Required check đỏ"]
+    ARCH -->|"Fail"| BLOCK["Required check fails"]
     ARCH -->|"Pass"| MOD["@ApplicationModuleTest: event allow-list"]
     MOD -->|"Fail"| BLOCK
     MOD -->|"Pass"| CONTRACT["JSON contract + synthetic marker"]
     CONTRACT -->|"Fail"| BLOCK
     CONTRACT -->|"Pass"| BROKER["Kafka Testcontainers raw bytes + metadata"]
     BROKER -->|"Fail"| BLOCK
-    BROKER -->|"Pass"| EXTRA["Registry/DLT/log tests nếu được dùng"]
+    BROKER -->|"Pass"| EXTRA["Registry/DLT/log tests if used"]
     EXTRA -->|"Fail"| BLOCK
-    EXTRA -->|"Pass"| OK["Required checks đạt"]
+    EXTRA -->|"Pass"| OK["Required checks pass"]
 ```
 
-Lệnh chạy phụ thuộc build configuration:
+Execution commands depend on build configuration:
 
 ```bash
-# Maven unit/module/architecture tests do Surefire phát hiện
+# Maven unit/module/architecture tests discovered by Surefire
 ./mvnw test
 
-# Maven verify nếu Failsafe/integration đã được cấu hình
+# Maven verify if Failsafe/integration is configured
 ./mvnw verify
 
-# Gradle test/check theo các verification tasks đã được liên kết
+# Gradle test/check per linked verification tasks
 ./gradlew test
 ./gradlew check
 ```
 
-**Lưu ý:** class ví dụ tên `OrderEventNoLeakIT` có thể **không được Maven Surefire chạy ở pha `test`**; cần Maven Failsafe hoặc Gradle integrationTest task tương ứng và kiểm tra JUnit report. Không xem job xanh là bằng chứng test đã được thực thi nếu báo cáo không có tên bài.
+**Note:** the example class `OrderEventNoLeakIT` may **not be executed by Maven Surefire during the `test` phase**; Maven Failsafe or a corresponding Gradle integrationTest task is needed, and you must inspect the JUnit report. Never treat a green job as proof a test ran if its name is absent from the report.
 
-**CI không được inject real provider token** vào bài security-testing này. Khi thay đổi event schema hoặc externalization adapter, chạy cả event allow-list và raw broker test. Cấu hình các job làm required checks, không đánh dấu `@Disabled` hoặc `continue-on-error: true` cho các phép kiểm bắt buộc.
+**CI must never inject real provider tokens** into these security-testing suites. Whenever event schemas or externalization adapters change, run both event allow-list tests and raw broker tests. Configure jobs as required checks, and never use `@Disabled` or `continue-on-error: true` for mandatory checks.
 
-## 10. Checklist và tình huống tự kiểm tra
+## 10. Checklist and self-check scenarios
 
-Trước khi merge một thay đổi liên quan đến application event, hãy đối chiếu:
+Before merging a change involving application events, check:
 
-- **Data inventory:** biết rõ field nào là PII, secret, liên kết được với user và có mục đích xử lý.
-- **Event allow-list:** `OrderPlaced` chỉ chứa `eventId`, `orderId`; không nhận nguyên `PlaceOrderInput`/JPA entity.
-- **Wire contract:** `OrderPlacedWireV1` có schema version và các field được công bố; không serialize toàn bộ object graph.
-- **Metadata:** Kafka key, headers, tracing và metric labels không chứa email, address hoặc payment token.
-- **Test identity:** dùng synthetic sentinel, không dùng PII/credential thật, kể cả sandbox token có hiệu lực.
-- **Module test:** `@ApplicationModuleTest`/`Scenario.stimulate` gọi use case thật và kiểm event object/schema; không quan sát lại event tự publish.
-- **Broker test:** Testcontainers đọc raw bytes/headers/key bằng observer group riêng; chọn record theo `orderId` mới và có timeout hữu hạn.
-- **Side channels:** nếu bật publication registry/outbox, retry/DLT, log/tracing, có test storage/recovery/redaction tương ứng.
-- **Access control:** consumer/topic/registry có quyền tối thiểu; ID liên kết tới người dùng vẫn cần bảo vệ.
-- **No secret in outputs:** token không nằm trong exception, log, JUnit assertion details, fixture hoặc CI artifacts.
-- **Architecture:** `ApplicationModules.verify()` và `allowedDependencies` kiểm ranh giới tĩnh, không thay privacy tests.
-- **CI:** kiểm tra test discovery, Docker/Testcontainers, branch required checks và policy không bỏ qua test.
+- **Data inventory:** know which fields are PII, secrets, user-linkable, and their processing purpose.
+- **Event allow-list:** `OrderPlaced` contains only `eventId`, `orderId`; never accepts full `PlaceOrderInput` or JPA entities.
+- **Wire contract:** `OrderPlacedWireV1` carries a schema version and published fields only; never serializes full object graphs.
+- **Metadata:** Kafka keys, headers, tracing, and metric labels contain no email, address, or payment token.
+- **Test identity:** use synthetic sentinels, never real PII or credentials, including valid sandbox tokens.
+- **Module tests:** `@ApplicationModuleTest`/`Scenario.stimulate` calls the real use case and checks the event object/schema; never re-observes a manually published event.
+- **Broker tests:** Testcontainers reads raw bytes/headers/keys with a dedicated observer group; matches records by a fresh `orderId` with a bounded timeout.
+- **Side channels:** if publication registry/outbox, retry/DLT, or log/tracing are enabled, corresponding storage/recovery/redaction tests exist.
+- **Access control:** consumers, topics, and registries enforce least privilege; user-linkable IDs still require protection.
+- **No secrets in outputs:** tokens never appear in exceptions, logs, JUnit assertion details, fixtures, or CI artifacts.
+- **Architecture:** `ApplicationModules.verify()` and `allowedDependencies` enforce static boundaries, without replacing privacy tests.
+- **CI:** verify test discovery, Docker/Testcontainers availability, branch required checks, and no-skip policies.
 
-### Ba câu hỏi kiểm tra hiểu bài
+### Three self-check questions
 
-**1.** Event Java không có `paymentToken` nhưng test Kafka thấy token trong header. Có đạt yêu cầu không?
+**1.** The Java event lacks `paymentToken`, yet the Kafka test detects the token in a header. Does it pass?
 
-**Không.** Privacy contract bao gồm **cả metadata**, không chỉ JSON body. Cần sửa producer/interceptor và test header.
+**No.** The privacy contract covers **metadata as well**, not just the JSON body. Fix the producer/interceptor and test headers.
 
-**2.** Broker JSON không có PII, nhưng publication registry lưu nguyên input command. Có thể kết luận đã an toàn chưa?
+**2.** Broker JSON contains no PII, yet the publication registry stores the entire input command. Can you conclude it is safe?
 
-**Chưa.** PII vẫn bị nhân bản trong database/backup/publication storage. Cần kiểm tra registry/outbox implementation, quyền truy cập, payload và retention.
+**Not yet.** PII is still duplicated in the database, backups, and publication storage. Audit the registry/outbox implementation, access permissions, payload, and retention.
 
-**3.** Test phản chứng thêm `customerEmail` vào `OrderPlaced` nhưng Kafka bytes vẫn chỉ có ID. Vì sao vẫn phải sửa?
+**3.** A counter-test adds `customerEmail` to `OrderPlaced`, yet Kafka bytes still contain only IDs. Why must it still be fixed?
 
-**Vì application event là một ranh giới riêng.** Một listener hoặc event publication store có thể quan sát serialized/full Java event trước khi mapper Kafka lọc. Event allow-list test phải chặn thay đổi không được duyệt ngay tại source.
+**Because the application event is its own boundary.** Another listener or event publication store can observe the serialized or full Java event before the Kafka mapper filters it. The event allow-list test must block unapproved changes right at the source.
 
-**Kết luận:** Kiểm tra event không làm lộ dữ liệu nhạy cảm là kiểm tra **toàn bộ đường phát tán**, từ public Spring event đến broker bytes, key/headers, publication registry, DLT và observability. Hãy dùng **event/schema allow-list + synthetic sentinel + raw broker test**, xác minh nguồn dữ liệu nội bộ vẫn xử lý đúng nhưng thông tin nhạy cảm không vượt ranh giới. Kết hợp `@ApplicationModuleTest`, `ApplicationModules.verify()`, kiểm thử database/integration thích hợp và CI required checks để bảo vệ kiến trúc lẫn quyền riêng tư khi hệ thống tiến hóa.
+**Conclusion:** Verifying that events do not leak sensitive data means testing **the entire propagation path**, from public Spring events to broker bytes, keys/headers, publication registries, DLTs, and observability. Use **event/schema allow-lists + synthetic sentinels + raw broker tests**, confirming internal data sources still process properly while sensitive information never crosses the boundary. Combine `@ApplicationModuleTest`, `ApplicationModules.verify()`, appropriate database/integration tests, and CI required checks to protect both architecture and privacy as the system evolves.

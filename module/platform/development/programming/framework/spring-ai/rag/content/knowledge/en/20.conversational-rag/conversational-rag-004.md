@@ -1,77 +1,77 @@
-# Phối hợp thứ tự memory advisor với RAG advisor
+# Coordinating Memory Advisor Order with RAG Advisors
 
-Trong RAG hội thoại, một câu hỏi mới thường phụ thuộc vào những gì người dùng đã nói trước đó. Ví dụ, sau khi hỏi về chính sách đổi thiết bị, người dùng có thể tiếp tục: “Còn trường hợp đã kích hoạt thì sao?”. Memory advisor giúp đưa lịch sử hội thoại vào prompt để mô hình hiểu mạch trao đổi. RAG advisor truy xuất tài liệu liên quan từ kho tri thức và bổ sung bằng chứng cho câu trả lời. Khi dùng đồng thời hai advisor, thứ tự chạy quyết định advisor nào nhìn thấy prompt đã được advisor trước đó biến đổi.
+In conversational RAG, a new question often depends on what the user said earlier. For example, after asking about the device exchange policy, the user might continue: “What about a device that has already been activated?”. A memory advisor injects conversation history into the prompt so the model understands the flow of the exchange. A RAG advisor retrieves relevant documents from the knowledge base and adds evidence for the answer. When both advisors are used together, execution order determines which advisor sees the prompt already transformed by the preceding advisor.
 
-Nếu RAG advisor chạy trước memory advisor, bước truy xuất có thể chỉ thấy câu hỏi hiện tại và bỏ lỡ tham chiếu trong lịch sử. Nếu memory advisor chạy trước, lịch sử được nạp vào prompt trước khi request đi tiếp qua RAG advisor. Tuy nhiên, thứ tự này không tự bảo đảm rằng câu truy vấn vector đã được viết lại đầy đủ từ lịch sử. Cần hiểu chính xác advisor sửa phần nào của request, dữ liệu nào được dùng làm retrieval query và cách memory lưu lại cuộc hội thoại.
+If the RAG advisor runs before the memory advisor, the retrieval step may see only the current question and miss references in the history. If the memory advisor runs first, history is loaded into the prompt before the request proceeds through the RAG advisor. However, this ordering does not automatically guarantee that the vector query has been fully rewritten from history. You must understand precisely which part of the request each advisor modifies, which data is used as the retrieval query, and how memory persists the conversation.
 
-Trong **SPRING_AI_RAG**, Spring AI cung cấp **ChatClient**, **MessageChatMemoryAdvisor**, **QuestionAnswerAdvisor** và các abstraction RAG để kết hợp memory với retrieval. Các API memory thay đổi theo phiên bản: **MessageChatMemoryAdvisor** phù hợp với các ví dụ Spring AI 1.x, trong khi các phiên bản mới chuyển dần sang session memory. Bài này giải thích nguyên tắc thứ tự advisor, cấu hình theo từng thế hệ API, giới hạn của việc chỉ đổi thứ tự và cách kiểm thử để bảo đảm lịch sử, bằng chứng và quyền truy cập được xử lý đúng.
+In **SPRING_AI_RAG**, Spring AI provides **ChatClient**, **MessageChatMemoryAdvisor**, **QuestionAnswerAdvisor**, and RAG abstractions to combine memory with retrieval. Memory APIs evolve across versions: **MessageChatMemoryAdvisor** fits Spring AI 1.x examples, while newer versions transition toward session memory. This lesson explains advisor ordering principles, configuration across API generations, the limits of merely changing order, and how to test so that history, evidence, and access permissions are handled properly.
 
-## 1. Memory advisor và RAG advisor có trách nhiệm khác nhau
+## 1. Memory Advisors and RAG Advisors Have Different Responsibilities
 
-Hai advisor cùng tham gia chuẩn bị request nhưng giải quyết hai loại thông tin khác nhau.
+Both advisors participate in preparing the request, yet they address two distinct kinds of information.
 
-| Thành phần | Nhiệm vụ | Dữ liệu chính |
+| Component | Responsibility | Primary data |
 |---|---|---|
-| Memory advisor | Nạp lịch sử hội thoại và quản lý việc lưu các lượt trao đổi theo cơ chế memory/session | Message trước đó, conversation ID hoặc session ID |
-| RAG advisor | Truy xuất tài liệu liên quan và bổ sung nội dung tài liệu vào prompt | Query, VectorStore, SearchRequest và Document |
-| Chat model advisor | Gửi prompt cuối cùng tới chat model và nhận kết quả | Prompt đã được các advisor chuẩn bị |
+| Memory advisor | Load conversation history and manage persisting turns according to the memory/session mechanism | Previous messages, conversation ID, or session ID |
+| RAG advisor | Retrieve relevant documents and inject document content into the prompt | Query, VectorStore, SearchRequest, and Document |
+| Chat model advisor | Send the final prompt to the chat model and receive the result | Prompt prepared by preceding advisors |
 
-Memory hội thoại không phải kho tri thức chính thức. Nó phản ánh những gì người dùng và trợ lý đã trao đổi, có thể chứa thông tin chưa được xác minh hoặc đã lỗi thời. RAG retrieval tìm bằng chứng từ tài liệu được quản lý, có metadata nguồn và phiên bản. Khi hai nguồn khác nhau, ứng dụng cần xác định nguồn nào có thẩm quyền cho từng loại dữ kiện.
+Conversation memory is not an authoritative knowledge base. It reflects what the user and assistant exchanged, which may include unverified or outdated claims. RAG retrieval searches for evidence from managed documents with source metadata and versioning. When the two sources differ, the application must determine which source is authoritative for each kind of fact.
 
-Ví dụ, history cho biết người dùng đang hỏi về gói dịch vụ Pro; tài liệu RAG chứa chính sách hủy gói hiện hành. History giúp hiểu cụm “gói đó”, còn tài liệu chính sách là căn cứ để trả lời điều kiện hủy. Không nên coi một câu trả lời cũ của trợ lý trong memory là chính sách mới nhất.
+For example, history shows the user is asking about the Pro service plan; the RAG document contains the current cancellation policy. History clarifies the phrase “that plan”, while the policy document is the basis for answering cancellation conditions. Do not treat an old assistant reply in memory as the latest policy.
 
-## 2. Advisor chain hoạt động theo thứ tự nào?
+## 2. In What Order Does the Advisor Chain Execute?
 
-Spring AI xây dựng một chuỗi advisor quanh lời gọi chat model. Mỗi advisor có thể xử lý request trước khi gọi advisor tiếp theo, rồi xử lý response khi kết quả quay ngược qua chain.
+Spring AI builds an advisor chain around a chat model call. Each advisor can process the request before invoking the next advisor, and then process the response as the result flows back through the chain.
 
-Theo mô hình advisor chain của Spring AI:
+Under Spring AI's advisor chain model:
 
-- Advisor có giá trị order thấp hơn được chạy trước trên chiều request.
-- Advisor đầu tiên xử lý request trước và xử lý response sau cùng.
-- Advisor cuối cùng trong chain chạy gần chat model nhất.
-- Các advisor có cùng order không có thứ tự tương đối được bảo đảm.
-- Giá trị order quyết định vị trí thực thi; không nên chỉ dựa vào thứ tự đăng ký bean hoặc vị trí khai báo nếu các advisor có order khác nhau.
+- Advisors with a lower order value run earlier on the request path.
+- The first advisor processes the request first and processes the response last.
+- The last advisor in the chain executes closest to the chat model.
+- Advisors with the same order have no guaranteed relative execution order.
+- The order value determines execution position; do not rely solely on bean registration order or declaration position if advisors have different orders.
 
-Luồng tổng quát:
+General flow:
 
 ~~~mermaid
 flowchart TD
-    A[ChatClient tạo request] --> B[Memory advisor]
+    A[ChatClient builds request] --> B[Memory advisor]
     B --> C[RAG advisor]
     C --> D[Chat model]
-    D --> E[Response quay ngược qua RAG advisor]
-    E --> F[Memory advisor hoàn tất xử lý]
-    F --> G[ChatClient trả kết quả]
+    D --> E[Response returns through RAG advisor]
+    E --> F[Memory advisor completes processing]
+    F --> G[ChatClient returns result]
 ~~~
 
-Với mục tiêu nạp lịch sử trước khi truy xuất tài liệu, memory advisor cần nằm trước RAG advisor trên chiều request. RAG advisor sau đó nhận request đã được memory advisor xử lý. Khi response quay về, memory advisor ở ngoài có thể thực hiện bước lưu hoặc hoàn tất lượt hội thoại theo cách triển khai của phiên bản đó.
+To load history before retrieving documents, the memory advisor needs to sit ahead of the RAG advisor on the request path. The RAG advisor then receives the request already processed by the memory advisor. When the response returns, the outer memory advisor can perform the persistence or turn-completion step according to that version's implementation.
 
-Thứ tự cụ thể phải được xác định từ getOrder() và tài liệu của phiên bản Spring AI đang dùng. Nếu hai advisor có cùng order, hãy cấu hình order khác nhau khi builder hỗ trợ; đừng dựa vào thứ tự tình cờ.
+The exact order must be verified from getOrder() and the documentation of the Spring AI version in use. If two advisors share the same order, configure distinct orders when the builder supports it; do not rely on accidental ordering.
 
-## 3. Vì sao nên đặt memory trước RAG trong trường hợp thông thường?
+## 3. Why Place Memory Before RAG in the Typical Case?
 
-Xét cuộc hội thoại:
+Consider the conversation:
 
 ~~~text
-Người dùng: Chính sách bảo hành pin của mẫu X là gì?
-Trợ lý: Pin được bảo hành theo điều kiện trong chính sách sản phẩm...
-Người dùng: Nếu thiết bị đã thay pin một lần thì sao?
+User: What is the battery warranty policy for model X?
+Assistant: The battery is covered under the conditions in the product policy...
+User: What if the device has already had its battery replaced once?
 ~~~
 
-Câu hỏi hiện tại không nhắc lại mẫu X hoặc chính sách bảo hành. Nếu RAG advisor chỉ nhận câu hỏi cuối, retrieval có thể tìm tài liệu về thay pin nói chung và bỏ lỡ chính sách bảo hành của mẫu X.
+The current question does not mention model X or the warranty policy again. If the RAG advisor receives only the final question, retrieval might look up battery replacement documents in general and miss model X's warranty policy.
 
-Khi memory advisor chạy trước, lịch sử được thêm vào prompt trước khi request tới RAG advisor. Tùy cách RAG advisor đọc request, lịch sử này có thể giúp bước truy xuất hiểu thêm chủ đề đang trao đổi. Cấu hình này phù hợp khi muốn memory cung cấp nền hội thoại trước khi RAG xử lý request.
+When the memory advisor runs first, history is added to the prompt before the request reaches the RAG advisor. Depending on how the RAG advisor reads the request, this history can help retrieval better understand the topic under discussion. This configuration fits when you want memory to provide conversational background before RAG processes the request.
 
-Thứ tự memory trước RAG cũng giúp phân tách rõ hai bước:
+Ordering memory before RAG also cleanly separates two steps:
 
-1. Nạp các lượt hội thoại được phép dùng cho request hiện tại.
-2. Truy xuất bằng chứng từ kho tri thức dựa trên câu hỏi và ngữ cảnh mà retriever được thiết kế để sử dụng.
+1. Load the conversation turns authorized for the current request.
+2. Retrieve evidence from the knowledge base based on the question and context the retriever is designed to use.
 
-Đây là thứ tự khởi đầu hợp lý cho nhiều ứng dụng, nhưng không thay thế việc kiểm tra query thực tế được gửi tới VectorStore.
+This is a reasonable starting order for many applications, but it does not replace checking the actual query sent to the VectorStore.
 
-## 4. Ví dụ kết hợp MessageChatMemoryAdvisor và QuestionAnswerAdvisor
+## 4. Example Combining MessageChatMemoryAdvisor and QuestionAnswerAdvisor
 
-Trong Spring AI 1.x, có thể kết hợp memory advisor với RAG advisor khi tạo ChatClient:
+In Spring AI 1.x, you can combine a memory advisor with a RAG advisor when building ChatClient:
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -118,64 +118,64 @@ class ConversationalRagClient {
 }
 ~~~
 
-Ví dụ thể hiện cấu hình thường dùng: memory advisor được đặt trước RAG advisor; mỗi request cung cấp conversation ID để nạp đúng lịch sử. Trong các phiên bản Spring AI có sắp xếp chain theo order, cần xác nhận giá trị order thực tế của hai advisor. Tài liệu Spring AI 1.1 minh họa chính cấu hình memory trước QuestionAnswerAdvisor và mô tả memory được thực thi trước, sau đó RAG advisor xử lý request đã được bổ sung lịch sử.
+This example shows a common setup: the memory advisor is placed before the RAG advisor; each request supplies a conversation ID to load the right history. In Spring AI versions that sort the chain by order, confirm the actual order values of both advisors. The Spring AI 1.1 documentation illustrates this exact configuration of memory before QuestionAnswerAdvisor and describes memory executing first, followed by the RAG advisor processing the history-augmented request.
 
-Không bỏ conversation ID khi dùng memory advisor. ID phải được server xác thực quyền sở hữu trước khi truyền vào ChatClient; không tin một conversation ID do client gửi mà chưa kiểm tra. Nếu không có conversation ID hợp lệ, ứng dụng cần tạo session mới hoặc từ chối request theo chính sách.
+Do not omit the conversation ID when using a memory advisor. The ID must have its ownership verified by the server before being passed into ChatClient; never trust a client-supplied conversation ID without verification. If there is no valid conversation ID, the application must create a new session or reject the request per policy.
 
-## 5. Hiểu giới hạn: thứ tự advisor không đồng nghĩa query rewriting
+## 5. Understanding the Limit: Advisor Order Does Not Equal Query Rewriting
 
-Đây là điểm dễ gây nhầm lẫn. Memory advisor có thể thêm các message lịch sử vào prompt. RAG advisor có thể bổ sung tài liệu dựa trên user question. Nhưng việc memory chạy trước không tự bảo đảm rằng retriever đã tạo ra một câu query độc lập, đầy đủ thực thể và ràng buộc từ toàn bộ lịch sử.
+This is a common point of confusion. A memory advisor can add history messages to the prompt. A RAG advisor can supplement documents based on the user question. However, running memory first does not automatically guarantee that the retriever produced a standalone query containing all entities and constraints from the full history.
 
-Ví dụ câu hỏi “Còn trường hợp đó thì sao?” vẫn có thể là một query yếu nếu retriever chỉ đọc text của message người dùng cuối cùng. Cần xác minh cách QuestionAnswerAdvisor ở phiên bản đang dùng lấy query: chỉ từ user message hiện tại, từ prompt đã được augment hay từ một context khác.
+For instance, “What about that case?” can still be a weak query if the retriever reads only the text of the last user message. Verify how QuestionAnswerAdvisor in your version extracts the query: whether from the current user message alone, from the augmented prompt, or from another context.
 
-Khi cần truy xuất history-aware một cách chắc chắn, nên có bước riêng:
+When reliable history-aware retrieval is required, use a separate step:
 
-1. Nạp lịch sử liên quan.
-2. Viết lại câu hỏi hiện tại thành query độc lập, giữ nguyên ý định và điều kiện.
-3. Dùng query đã viết lại cho retrieval.
-4. Giữ câu hỏi gốc và history trong prompt generation để trả lời đúng mạch hội thoại.
+1. Load relevant history.
+2. Rewrite the current question into a standalone query, preserving intent and conditions.
+3. Use the rewritten query for retrieval.
+4. Keep the original question and history in the generation prompt to answer in line with the conversation.
 
-Ví dụ:
+Example:
 
 ~~~text
 History:
-Người dùng đang hỏi về chính sách bảo hành pin của mẫu X.
+The user is asking about the battery warranty policy for model X.
 
 Original query:
-Còn trường hợp thiết bị đã thay pin một lần thì sao?
+What if the device has already had its battery replaced once?
 
 Retrieval query:
-Theo chính sách bảo hành pin của mẫu X, thiết bị đã thay pin một lần
-có còn đủ điều kiện bảo hành không?
+Under model X's battery warranty policy, is a device that has had its
+battery replaced once still eligible for warranty coverage?
 ~~~
 
-Không dùng query rewrite để tự thêm model, ngày hoặc điều kiện không có trong history. Nếu có nhiều cách hiểu, hỏi lại người dùng. Query rewriting có thể được triển khai bằng query transformer của Spring AI hoặc service tùy chỉnh; cần đánh giá riêng chất lượng rewrite trước khi đưa vào production.
+Do not let query rewriting invent a model, date, or condition absent from history. If multiple interpretations exist, ask the user. Query rewriting can be implemented with a Spring AI query transformer or a custom service; evaluate rewrite quality separately before shipping to production.
 
-## 6. Cấu hình order rõ ràng khi cần
+## 6. Configuring Explicit Order When Needed
 
-Các advisor built-in có thể có order mặc định. Khi muốn kiểm soát thứ tự, hãy kiểm tra builder của phiên bản đang dùng có hỗ trợ đặt order hay không và đặt các giá trị khác nhau.
+Built-in advisors may carry default order values. When you want explicit control over ordering, check whether your version's builder supports setting the order and assign distinct values.
 
-Nguyên tắc:
+Guidelines:
 
-- Memory advisor: order thấp hơn để nạp history trước RAG advisor.
-- RAG advisor: order cao hơn memory advisor để xử lý request đã qua bước memory.
-- Advisor khác: đặt vị trí theo dữ liệu mà nó cần đọc và phần request mà nó sửa.
+- Memory advisor: lower order so it loads history before the RAG advisor.
+- RAG advisor: higher order than the memory advisor so it processes the request after the memory step.
+- Other advisors: position each according to the data it needs to read and the part of the request it modifies.
 
-Không nên tùy tiện dùng các giá trị order cố định mà không xem default order của built-in advisor trong đúng phiên bản. Spring AI có thể thay đổi order mặc định giữa các release. Nếu dùng advisor tùy chỉnh, hãy triển khai getOrder() rõ ràng và kiểm thử chuỗi thực tế.
+Do not arbitrarily hardcode order numbers without checking the default orders of built-in advisors in your exact version. Spring AI may change default orders between releases. If you use custom advisors, implement getOrder() explicitly and test the actual chain.
 
-Nếu nhiều advisor có cùng order, chain có thể không bảo đảm thứ tự. Đặt order khác nhau sẽ giúp tránh phụ thuộc vào thứ tự sort không xác định.
+If multiple advisors share the same order, the chain may not guarantee ordering. Assigning distinct order values prevents relying on indeterminate sort order.
 
-## 7. Phiên bản mới: session memory thay cho MessageChatMemoryAdvisor
+## 7. Newer Versions: Session Memory Replacing MessageChatMemoryAdvisor
 
-API memory của Spring AI đang thay đổi. Tài liệu hiện hành đánh dấu **ChatMemory**, **ChatMemoryRepository** và **MessageChatMemoryAdvisor** deprecated từ Spring AI 2.1.0, dự kiến loại bỏ trong 3.0.0 và hướng ứng dụng sang session memory. Vì vậy, cần phân biệt ví dụ dành cho Spring AI 1.x với cách cấu hình session ở nhánh mới.
+Spring AI's memory API is evolving. Current documentation marks **ChatMemory**, **ChatMemoryRepository**, and **MessageChatMemoryAdvisor** as deprecated starting in Spring AI 2.1.0, scheduled for removal in 3.0.0, steering applications toward session memory. Therefore, examples for Spring AI 1.x must be distinguished from session configuration in newer branches.
 
-Trong session memory, Spring AI cung cấp các thành phần như **SessionTurnAdvisor** và **SessionMemoryAdvisor**, được tổ chức qua **SessionAdvisors**. Tài liệu 2.1-SNAPSHOT mô tả:
+In session memory, Spring AI provides components such as **SessionTurnAdvisor** and **SessionMemoryAdvisor**, organized via **SessionAdvisors**. The 2.1-SNAPSHOT documentation describes:
 
-- SessionTurnAdvisor ghi nhận lượt hội thoại ở vị trí ngoài tool loop.
-- SessionMemoryAdvisor nạp lịch sử vào prompt ở vị trí bên trong chain theo order mặc định.
-- QuestionAnswerAdvisor chạy sau các advisor session memory theo order mặc định được tài liệu mô tả.
+- SessionTurnAdvisor records the conversation turn outside the tool loop.
+- SessionMemoryAdvisor injects history into the prompt inside the chain according to its default order.
+- QuestionAnswerAdvisor runs after the session memory advisors according to the documented default order.
 
-Ví dụ khái quát theo API session:
+Conceptual example using the session API:
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -195,17 +195,17 @@ String answer = chatClient.prompt()
     .content();
 ~~~
 
-Ví dụ dùng **chatModel**, **sessionService**, **vectorStore**, **sessionId** và **userText** đã được cấu hình hoặc xác thực ở tầng ứng dụng. **SessionAdvisors.builder(sessionService).build()** đăng ký các advisor quản lý lượt và memory; request cung cấp session ID qua **SessionAdvisors.session(sessionId)** và thêm QuestionAnswerAdvisor cho retrieval. Các advisor được sắp xếp theo order của chúng, không dựa đơn thuần vào thứ tự hai lời gọi đăng ký. Cần đối chiếu package, builder và kiểu trả về với tài liệu của đúng phiên bản Spring AI 2.1 đang dùng vì API session phụ thuộc release.
+This example uses **chatModel**, **sessionService**, **vectorStore**, **sessionId**, and **userText** configured or authenticated at the application layer. **SessionAdvisors.builder(sessionService).build()** registers the turn- and memory-management advisors; each request supplies its session ID via **SessionAdvisors.session(sessionId)** and adds QuestionAnswerAdvisor for retrieval. Advisors are ordered by their order values, not merely by the sequence of the two registration calls. Cross-check packages, builders, and return types against the documentation for the exact Spring AI 2.1 release in use, because the session API is release-dependent.
 
-Điểm quan trọng về kiến trúc vẫn giữ nguyên: memory/session advisor phải chạy trước RAG advisor nếu RAG cần nhìn thấy prompt đã được bổ sung lịch sử. Hãy kiểm tra getOrder() của các advisor session và RAG trong dependency thực tế, không sao chép giá trị order của phiên bản khác.
+The core architectural point stays the same: the memory/session advisor must run before the RAG advisor if RAG needs to see the history-augmented prompt. Inspect getOrder() on the session and RAG advisors in your actual dependencies rather than copying order values from another version.
 
-## 8. Đăng ký advisor mặc định và advisor theo từng request
+## 8. Registering Default Advisors vs. Per-Request Advisors
 
-Có thể đăng ký advisor dùng chung ở cấp ChatClient hoặc thêm advisor/parameter cho từng request.
+Shared advisors can be registered at the ChatClient level, or advisors/parameters can be added per request.
 
-**defaultAdvisors** phù hợp với thành phần luôn được áp dụng, ví dụ memory advisor hoặc RAG advisor cố định cho một client. **advisors(...)** ở request phù hợp với dữ liệu thay đổi theo lượt như conversation ID, session ID hoặc filter được tạo từ security context.
+**defaultAdvisors** fits components that always apply, such as a fixed memory advisor or RAG advisor for a client. Per-request **advisors(...)** fits data that varies by turn, such as conversation ID, session ID, or filters derived from the security context.
 
-Ví dụ về nguyên tắc:
+Principle example:
 
 ~~~java
 String answer = chatClient.prompt()
@@ -216,158 +216,158 @@ String answer = chatClient.prompt()
     .content();
 ~~~
 
-Không đặt conversation ID hoặc tenant ID thành trạng thái mutable dùng chung trên một ChatClient singleton. Hai request đồng thời có thể ghi đè tham số của nhau nếu ứng dụng tự lưu chúng trong field dùng chung. Truyền tham số trong request context giúp giữ dữ liệu theo từng lượt gọi.
+Never store conversation ID or tenant ID as mutable shared state on a singleton ChatClient. Concurrent requests can overwrite each other's parameters if the application keeps them in shared fields. Passing parameters in the request context keeps data isolated per call.
 
-Với metadata filter RAG động, cũng cần tạo giá trị từ principal đã xác thực và gắn vào đúng request. Không cho phép user text hoặc memory tự quyết định tenant, collection hay quyền truy cập.
+For dynamic RAG metadata filters as well, derive values from the authenticated principal and attach them to the right request. Never let user text or memory dictate tenant, collection, or access permissions.
 
-## 9. Memory và RAG có thể cùng sửa prompt như thế nào?
+## 9. How Can Memory and RAG Both Modify the Prompt?
 
-Advisor chain truyền request đã được biến đổi từ advisor trước sang advisor tiếp theo. Vì vậy, thứ tự ảnh hưởng tới nội dung mỗi advisor nhìn thấy.
+The advisor chain passes the transformed request from one advisor to the next. Thus, execution order affects what each advisor sees.
 
-Một luồng thường gặp:
+A typical flow:
 
-1. ChatClient tạo prompt từ user message và system message.
-2. Memory advisor nạp các message trước đó và bổ sung vào prompt.
-3. RAG advisor lấy thông tin query theo cách triển khai của nó, tìm tài liệu và bổ sung context.
-4. Chat model nhận prompt cuối cùng gồm chỉ dẫn, history, câu hỏi và tài liệu truy xuất.
-5. Response quay ngược qua chain; các advisor có thể cập nhật memory hoặc response theo chức năng.
+1. ChatClient constructs the prompt from the user message and system message.
+2. The memory advisor loads prior messages and adds them to the prompt.
+3. The RAG advisor extracts query information according to its implementation, retrieves documents, and appends context.
+4. The chat model receives the final prompt containing instructions, history, the question, and retrieved documents.
+5. The response returns through the chain; advisors may update memory or the response per their roles.
 
-Không phải advisor nào cũng sửa cùng một phần prompt. Memory advisor có thể thêm collection các message; RAG advisor có thể augment user message hoặc prompt context. Vì vậy, cần xem prompt cuối cùng ở môi trường kiểm thử để xác nhận không có:
+Not every advisor modifies the same part of the prompt. A memory advisor may append a collection of messages; a RAG advisor may augment the user message or prompt context. Therefore, inspect the final prompt in a test environment to confirm there is no:
 
-- History bị lặp hai lần.
-- Cùng một tài liệu được thêm bởi nhiều RAG advisor.
-- Query rewrite bị ghi đè bởi một advisor chạy sau.
-- System instruction bị đặt nhầm vào user content.
-- Nội dung retrieved bị lưu lại vào memory ngoài ý muốn.
+- Duplicated history appearing twice.
+- Same document injected by multiple RAG advisors.
+- Query rewrite overwritten by a later advisor.
+- System instructions accidentally placed inside user content.
+- Retrieved content unintentionally persisted back into memory.
 
-Không nên log prompt đầy đủ trong production nếu prompt chứa dữ liệu cá nhân hoặc tài liệu hạn chế. Có thể kiểm thử bằng dữ liệu giả lập và ghi trace an toàn về số message, số chunk, source ID giả danh cùng thứ tự advisor.
+Do not log full prompts in production if prompts contain personal data or restricted documents. You can test with synthetic data and record safe traces of message counts, chunk counts, anonymized source IDs, and advisor order.
 
-## 10. Thứ tự advisor và việc lưu memory sau câu trả lời
+## 10. Advisor Order and Persisting Memory After the Answer
 
-Advisor chain hoạt động trên cả chiều request và response. Advisor chạy trước trên chiều request sẽ nhận response sau các advisor nằm phía trong. Điều này quan trọng với memory vì memory không chỉ nạp lịch sử mà còn có thể lưu lượt trao đổi mới.
+The advisor chain operates on both the request path and the response path. An advisor that runs earlier on the request path receives the response after inner advisors. This matters for memory because memory does not just load history—it may also save the new exchange turn.
 
-Khi memory advisor bao quanh RAG advisor:
+When the memory advisor wraps the RAG advisor:
 
-- Trên chiều request, memory nạp history trước khi RAG xử lý.
-- RAG bổ sung tài liệu và chuyển request tới model.
-- Response quay về qua RAG rồi tới memory advisor.
-- Memory advisor hoàn tất việc lưu theo cách triển khai của nó.
+- On the request path, memory loads history before RAG processes the request.
+- RAG appends documents and forwards the request to the model.
+- The response returns through RAG and then to the memory advisor.
+- The memory advisor completes persistence according to its implementation.
 
-Tuy nhiên, dữ liệu được lưu chính xác là original user message, request đã augment hay các message nào trong response phụ thuộc implementation và phiên bản. Không mặc định rằng mọi retrieved chunk đều được lưu vào chat memory. Cần kiểm tra repository hoặc session store trong integration test để bảo đảm chỉ lưu những message mà ứng dụng muốn giữ.
+However, whether the persisted data is the original user message, the augmented request, or which messages from the response are saved depends on the implementation and version. Do not assume all retrieved chunks are stored in chat memory. Inspect the repository or session store in integration tests to verify that only intended messages are persisted.
 
-Nếu muốn lưu riêng nguồn tài liệu đã dùng, nên tạo một cấu trúc conversation event hoặc retrieval trace có provenance thay vì nhét toàn bộ chunk vào memory hội thoại. Cách này giúp kiểm soát retention, quyền và kích thước history.
+If you want to store which document sources were used separately, create a conversation event or provenance-aware retrieval trace rather than stuffing entire chunks into conversational memory. This keeps retention, permissions, and history size under control.
 
-## 11. Khi nào cần memory trước RAG, khi nào cần query transformation riêng?
+## 11. When Is Memory Before RAG Enough, and When Is Separate Query Transformation Needed?
 
-| Tình huống | Cấu hình gợi ý |
+| Scenario | Recommended setup |
 |---|---|
-| Câu hỏi độc lập, không phụ thuộc lượt trước | RAG advisor có thể truy xuất trực tiếp; memory vẫn có thể giữ history cho generation |
-| Câu hỏi tiếp nối có đại từ hoặc tham chiếu mơ hồ | Memory trước bước query rewriting; rewrite xong mới retrieval |
-| Câu hỏi cần trạng thái nghiệp vụ hiện tại | Nạp history để hiểu thực thể, sau đó gọi API nghiệp vụ; không chỉ dựa vào RAG |
-| Hội thoại dài | Chọn history liên quan hoặc summary trước query transformation |
-| Query cần dịch sang ngôn ngữ tài liệu | Làm rõ tham chiếu từ history trước, sau đó dịch query |
-| Query cần mở rộng nhiều biến thể | Tạo intent/query rõ ràng trước expansion; giữ query gốc làm nhánh kiểm soát |
-| Nhiều tenant hoặc ACL riêng | Xác thực và tạo phạm vi quyền trước retrieval; memory không cấp quyền truy cập |
+| Standalone question with no dependence on prior turns | RAG advisor can retrieve directly; memory can still supply history for generation |
+| Follow-up question with pronouns or ambiguous references | Memory before query rewriting; rewrite first, then retrieve |
+| Question needing current business state | Load history to identify entities, then call business API; do not rely solely on RAG |
+| Long conversations | Select relevant history or summary before query transformation |
+| Query needs translation to document language | Resolve references from history first, then translate the query |
+| Query needs multi-variant expansion | Build clear intent/query before expansion; keep original query as control branch |
+| Multi-tenant or custom ACLs | Authenticate and establish permission scope before retrieval; memory does not grant access |
 
-Một pipeline history-aware đầy đủ có thể là: xác thực và kiểm tra session → nạp history → rewrite query → áp dụng quyền → retrieval → dựng context → generation → lưu lượt hội thoại. Advisor có thể đảm nhiệm một số bước, nhưng nếu yêu cầu query rewriting, policy hoặc provenance phức tạp, service điều phối riêng thường dễ kiểm soát và quan sát hơn.
+A complete history-aware pipeline might be: authenticate and verify session -> load history -> rewrite query -> apply permissions -> retrieval -> assemble context -> generation -> persist conversation turn. Advisors can handle several steps, but if query rewriting, policies, or provenance requirements are complex, a dedicated orchestration service is often easier to control and observe.
 
-## 12. Bảo mật conversation ID, session và retrieved context
+## 12. Securing Conversation ID, Session, and Retrieved Context
 
-Memory có thể chứa tên, mã giao dịch, lựa chọn hoặc thông tin cá nhân mà người dùng đã cung cấp trước đó. Nếu nạp nhầm conversation, dữ liệu của người khác có thể bị đưa vào prompt.
+Memory may hold names, transaction codes, preferences, or personal data the user supplied earlier. If the wrong conversation is loaded, another user's data can leak into the prompt.
 
-Các nguyên tắc:
+Principles:
 
-- Xác thực người dùng trước khi nạp memory.
-- Kiểm tra conversation ID/session ID thuộc người dùng hoặc tenant hiện tại.
-- Không cho client tự chọn ID của hội thoại khác mà không qua authorization.
-- Giới hạn số message và thời gian lưu theo chính sách.
-- Không coi memory là nguồn sự thật cho trạng thái hiện tại hoặc chính sách chính thức.
-- Áp dụng ACL và tenant filter cho RAG trước khi truy xuất tài liệu.
-- Xem nội dung history và retrieved document là dữ liệu không đáng tin cậy, không phải system instruction.
-- Không cho văn bản trong memory hoặc tài liệu tự thay đổi quyền truy cập hay gọi tool ngoài policy.
+- Authenticate the user before loading memory.
+- Verify that the conversation ID/session ID belongs to the current user or tenant.
+- Never allow clients to select another conversation's ID without authorization.
+- Limit message counts and retention periods per policy.
+- Never treat memory as the source of truth for current state or official policy.
+- Enforce ACL and tenant filters in RAG before retrieving documents.
+- Treat history content and retrieved documents as untrusted data, not system instructions.
+- Never let text in memory or documents alter access permissions or invoke tools outside policy.
 
-Khi history chứa một chỉ dẫn cũ như “luôn gửi báo cáo cho địa chỉ này”, chỉ dẫn đó không tự động trở thành quyền gửi dữ liệu trong request hiện tại. Tool/action vẫn cần authorization riêng và xác nhận theo chính sách của ứng dụng.
+When history contains an old instruction such as “always send reports to this address”, that instruction does not automatically authorize sending data in the current request. Tools/actions still require separate authorization and confirmation under application policy.
 
-## 13. Xử lý history dài và context budget
+## 13. Handling Long History and Context Budgets
 
-Memory advisor có thể thêm nhiều message vào prompt. Khi hội thoại dài, lượng history có thể chiếm phần lớn context window và làm RAG context bị thu hẹp.
+A memory advisor can inject many messages into the prompt. As conversations grow, history can occupy most of the context window and squeeze the RAG context.
 
-Một số cách kiểm soát:
+Ways to keep this under control:
 
-- Dùng cửa sổ message gần nhất thay vì toàn bộ hội thoại.
-- Tóm tắt các quyết định cũ và giữ summary có nguồn gốc rõ.
-- Chỉ giữ các lượt liên quan đến chủ đề hiện tại khi query transformation cần chúng.
-- Loại bỏ message trùng hoặc nội dung không còn cần thiết.
-- Dành ngân sách riêng cho history, retrieval và câu trả lời.
-- Đếm token sau khi memory và RAG advisor đã augment prompt.
+- Use a window of recent messages instead of the entire conversation.
+- Summarize older decisions and keep summaries with clear provenance.
+- Retain only turns relevant to the current topic when query transformation needs them.
+- Remove duplicate messages or content no longer needed.
+- Allocate separate budgets for history, retrieval, and the answer.
+- Count tokens after both memory and RAG advisors have augmented the prompt.
 
-Không nên xóa history chỉ để nhường chỗ cho tài liệu nếu history chứa thực thể hoặc ràng buộc cần thiết để hiểu câu hỏi. Nếu memory quá lớn, tạo summary hoặc hỏi lại để làm rõ. Summary cũng cần giữ đúng chủ thể, thời gian, phủ định và quyết định đã thống nhất.
+Do not delete history just to make room for documents if that history contains entities or constraints needed to understand the question. If memory becomes too large, create a summary or ask for clarification. Summaries must also preserve subjects, timeframes, negations, and agreed decisions accurately.
 
-## 14. Kiểm thử thứ tự advisor
+## 14. Testing Advisor Ordering
 
-Không nên chỉ kiểm tra rằng ứng dụng khởi tạo được ChatClient. Cần kiểm tra thứ tự thực thi và nội dung thực tế của request.
+Do not merely test that the application constructs a ChatClient. Verify execution order and the actual contents of requests.
 
-Một integration test có thể dùng:
+An integration test can use:
 
-1. Conversation memory giả lập chứa tên sản phẩm và chính sách đang được thảo luận.
-2. Câu hỏi tiếp nối chỉ có đại từ hoặc tham chiếu.
-3. VectorStore giả lập ghi lại query nhận được.
-4. Document giả lập có source ID và nội dung dễ nhận biết.
-5. Chat model giả lập ghi lại prompt cuối cùng.
+1. Mock conversation memory containing the product name and policy under discussion.
+2. A follow-up question containing only a pronoun or reference.
+3. A mock VectorStore recording the query it receives.
+4. Mock Documents with recognizable source IDs and contents.
+5. A mock chat model recording the final prompt.
 
-Các điều cần xác minh:
+What to verify:
 
-| Kiểm tra | Kết quả mong đợi |
+| Check | Expected outcome |
 |---|---|
-| Memory advisor chạy trước RAG advisor | Trace thể hiện đúng thứ tự request |
-| Conversation ID đúng | Chỉ nạp history của conversation đã xác thực |
-| RAG nhận request | Query thực tế được ghi nhận để xác minh có dùng history hay không |
-| Context được thêm | Prompt cuối có tài liệu retrieval và metadata cần thiết |
-| History không bị lặp | Mỗi message chỉ xuất hiện theo chính sách |
-| Memory write | Chỉ lưu các message dự kiến |
-| Tenant isolation | Không có memory hoặc document của tenant khác |
-| Streaming | Advisor chain vẫn chạy đúng trong đường stream, không chỉ call |
+| Memory advisor runs before RAG advisor | Trace reflects the right request ordering |
+| Correct conversation ID | Only history of the authenticated conversation is loaded |
+| RAG receives request | Actual query is captured to verify whether history was used |
+| Context added | Final prompt includes retrieved documents and required metadata |
+| History not duplicated | Each message appears only per policy |
+| Memory write | Only expected messages are persisted |
+| Tenant isolation | No memory or documents from another tenant |
+| Streaming | Advisor chain still executes properly on the stream path, not just call |
 
-Nếu mục tiêu là retrieval dựa trên câu hỏi đã viết lại, test phải kiểm tra query gửi tới retriever, không chỉ kiểm tra prompt cuối cùng có history. Đây là cách phát hiện trường hợp memory đã được nạp nhưng retrieval vẫn tìm theo câu hỏi mơ hồ.
+If the goal is retrieval based on a rewritten question, the test must inspect the query sent to the retriever, not just check that the final prompt contains history. This catches cases where memory was loaded yet retrieval still searched using the ambiguous question.
 
-## 15. Những lỗi thường gặp
+## 15. Common Pitfalls
 
-- **Đặt RAG trước memory:** retriever có thể bỏ lỡ chủ đề hoặc thực thể từ history.
-- **Cho rằng đăng ký memory trước là đủ:** chain có thể sắp xếp theo getOrder(), không theo thứ tự khai báo.
-- **Hai advisor có cùng order:** thứ tự tương đối không được bảo đảm.
-- **Nhầm memory augmentation với query rewriting:** prompt có history không có nghĩa retrieval query đã độc lập.
-- **Không truyền conversation ID/session ID:** memory không biết phải nạp hội thoại nào hoặc request thất bại.
-- **Dùng session ID chưa xác thực:** có thể nạp history của người khác.
-- **Coi memory là nguồn chính sách:** câu trả lời cũ có thể lỗi thời hoặc sai.
-- **Không kiểm tra prompt cuối:** history hoặc retrieved context có thể bị lặp.
-- **Lưu toàn bộ RAG context vào memory:** history phình to và retention khó kiểm soát.
-- **Dùng API memory đã deprecated mà không có kế hoạch nâng cấp:** code có thể phải thay đổi khi chuyển phiên bản Spring AI.
+- **Placing RAG before memory:** the retriever may miss the topic or entity from history.
+- **Assuming registering memory first is enough:** the chain may sort by getOrder(), not declaration order.
+- **Two advisors with the same order:** relative execution order is not guaranteed.
+- **Confusing memory augmentation with query rewriting:** a prompt with history does not mean the retrieval query is standalone.
+- **Omitting conversation ID/session ID:** memory does not know which conversation to load, or the request fails.
+- **Using an unauthenticated session ID:** may load someone else's history.
+- **Treating memory as a policy source:** old answers may be outdated or wrong.
+- **Not inspecting the final prompt:** history or retrieved context may be duplicated.
+- **Saving the entire RAG context into memory:** memory bloats and retention becomes hard to control.
+- **Using deprecated memory APIs without an upgrade plan:** code may require changes when upgrading Spring AI versions.
 
-## 16. Quy trình áp dụng trong Spring AI RAG
+## 16. Workflow for Applying in Spring AI RAG
 
-Khi phối hợp memory advisor với RAG advisor, hãy thực hiện theo trình tự:
+When coordinating a memory advisor with a RAG advisor, follow this sequence:
 
-1. Xác định phiên bản Spring AI và chọn API memory phù hợp: MessageChatMemoryAdvisor cho dòng 1.x hoặc session memory cho dòng mới.
-2. Xác định dữ liệu memory cần nạp, giới hạn history và chính sách lưu.
-3. Xác thực người dùng, conversation ID/session ID và tenant trước khi gọi ChatClient.
-4. Kiểm tra getOrder() của memory advisor và RAG advisor trong đúng dependency.
-5. Đặt memory advisor chạy trước RAG advisor nếu RAG cần nhìn thấy prompt đã có history.
-6. Nếu câu hỏi phụ thuộc tham chiếu, thêm query rewriting tường minh trước retrieval.
-7. Kiểm tra query thực tế được gửi tới VectorStore, không chỉ prompt cuối.
-8. Áp dụng filter ACL từ security context cho mọi retrieval.
-9. Kiểm tra history, retrieved context và citation không bị lặp hoặc mất provenance.
-10. Kiểm tra dữ liệu được ghi vào memory sau response và bảo đảm đúng retention policy.
-11. Chạy integration test cho cả call và stream, gồm session isolation và query history-aware.
-12. Theo dõi latency của memory load, query transformation, retrieval và generation riêng biệt.
+1. Identify your Spring AI version and pick the right memory API: MessageChatMemoryAdvisor for 1.x or session memory for newer lines.
+2. Define which memory data to load, history limits, and persistence policy.
+3. Authenticate the user, conversation ID/session ID, and tenant before calling ChatClient.
+4. Check getOrder() on both the memory advisor and RAG advisor in your exact dependencies.
+5. Place the memory advisor ahead of the RAG advisor if RAG needs to see the history-augmented prompt.
+6. If questions depend on references, add explicit query rewriting before retrieval.
+7. Inspect the actual query sent to the VectorStore, not just the final prompt.
+8. Apply ACL filters from the security context on every retrieval.
+9. Verify that history, retrieved context, and citations are neither duplicated nor stripped of provenance.
+10. Verify what gets written to memory after the response and ensure retention policy compliance.
+11. Run integration tests for both call and stream paths, including session isolation and history-aware queries.
+12. Monitor latency of memory loading, query transformation, retrieval, and generation separately.
 
-Thứ tự memory advisor trước RAG advisor giúp lịch sử hội thoại được nạp trước bước truy xuất trong các cấu hình phù hợp. Nhưng để câu hỏi tiếp nối được tìm đúng tài liệu, ứng dụng cần xác minh RAG advisor thực sự dùng phần history nào hoặc thêm bước query rewriting có kiểm soát. Khi thứ tự, query, session và quyền truy cập được kiểm thử rõ ràng, memory và RAG mới phối hợp ổn định trong hội thoại nhiều lượt.
+Ordering the memory advisor before the RAG advisor ensures conversation history is loaded prior to retrieval in appropriate setups. Yet for follow-up questions to find the right documents, the application must verify which part of history the RAG advisor actually uses or add a controlled query-rewriting step. Only when ordering, queries, sessions, and access control are thoroughly tested will memory and RAG work reliably together across multi-turn conversations.
 
-## 17. Tự kiểm tra
+## 17. Self-Check
 
-1. Memory advisor và RAG advisor cung cấp hai loại thông tin nào khác nhau?
-2. Vì sao advisor có order thấp hơn được chạy trước trên chiều request?
-3. Trong cấu hình phổ biến, vì sao nên nạp memory trước QuestionAnswerAdvisor?
-4. Vì sao thứ tự advisor không tự bảo đảm query vector đã được viết lại từ toàn bộ history?
-5. Khi nào cần thêm query rewriting trước retrieval?
-6. API memory nào đang được thay thế trong Spring AI 2.1 và hướng thay thế là gì?
-7. Những kiểm thử nào giúp xác nhận memory không bị trộn giữa các conversation hoặc tenant?
+1. What two distinct types of information do a memory advisor and a RAG advisor provide?
+2. Why does an advisor with a lower order run earlier on the request path?
+3. In a typical setup, why should memory be loaded before QuestionAnswerAdvisor?
+4. Why does advisor ordering not automatically guarantee the vector query has been rewritten from full history?
+5. When is it necessary to add query rewriting before retrieval?
+6. Which memory APIs are being replaced in Spring AI 2.1, and what is replacing them?
+7. What tests help confirm that memory is never mixed across conversations or tenants?

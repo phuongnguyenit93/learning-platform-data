@@ -1,31 +1,31 @@
-# Dependency giữa module trong Spring Modulith
+# Module Dependencies in Spring Modulith
 
-## 1. Vì sao dependency là cốt lõi của ranh giới module?
+## 1. Why are dependencies central to module boundaries?
 
-Trong một **modular monolith**, các chức năng vẫn chạy chung một tiến trình nhưng được tách thành **application module** theo ranh giới nghiệp vụ. Ví dụ, một hệ thống bán hàng có các module `order` (đơn hàng), `inventory` (kho) và `notification` (thông báo). Dù cùng chạy trong Spring Boot, mỗi module cần biết rõ **có thể phụ thuộc vào module nào và được phép dùng những thành phần nào**.
+In a **modular monolith**, features still run within a single process, yet are separated into **application modules** along business boundaries. For instance, an e-commerce system has `order`, `inventory`, and `notification` modules. Even though they all run inside Spring Boot, each module must clearly know **which modules it may depend on and which components it is allowed to use**.
 
-Một thiết kế module tốt không chỉ là có thư mục Java package gọn gàng. Nếu `order` gọi thẳng repository nội bộ của `inventory`, hoặc `inventory` gọi ngược bean nội bộ của `order`, ranh giới nghiệp vụ bị phá vỡ dù ứng dụng vẫn biên dịch và chạy được.
+Good module design is not just having tidy Java package folders. If `order` directly calls `inventory`'s internal repository, or `inventory` calls back into an internal bean of `order`, the business boundary is broken even though the application still compiles and runs.
 
-Spring Modulith hỗ trợ:
+Spring Modulith helps you:
 
-- Phân tích quan hệ phụ thuộc giữa các application module từ mã nguồn.
-- Phân biệt **API được công bố** và chi tiết triển khai **internal**.
-- Kiểm tra phụ thuộc vòng và vi phạm ranh giới thông qua `ApplicationModules.verify()`.
-- Tùy chọn giới hạn các module được phép sử dụng bằng `@ApplicationModule(allowedDependencies = …)`.
-- Tổ chức giao tiếp qua **application events**, giảm việc module phát sự kiện biết trực tiếp module nhận.
+- Analyze dependency relationships between application modules from source code.
+- Distinguish **exposed API** from **internal** implementation details.
+- Check for cyclic dependencies and boundary violations through `ApplicationModules.verify()`.
+- Optionally restrict which modules can be used via `@ApplicationModule(allowedDependencies = …)`.
+- Organize communication through **application events**, reducing direct knowledge of receiving modules in the event-publishing module.
 
-Bài học này tập trung vào **dependency giữa module** trong dịch vụ học **SPRING_MODULITH_APPLICATION_EVENTS**. Phần ví dụ liên hệ dependency trực tiếp với publisher/listener để thấy vì sao kiến trúc sự kiện giúp giảm liên kết, đồng thời chỉ rõ những phụ thuộc tĩnh vẫn tồn tại khi một listener import kiểu sự kiện.
+This lesson focuses on **module dependencies** in the **SPRING_MODULITH_APPLICATION_EVENTS** learning service. Examples connect direct dependencies with publishers/listeners to show why event-driven architecture reduces coupling, while also highlighting the static dependencies that still exist when a listener imports an event type.
 
-## 2. Module dependency là gì?
+## 2. What is a module dependency?
 
-Một module `A` **phụ thuộc vào** module `B` khi mã của `A` tham chiếu tới một kiểu, bean hoặc hợp đồng được định nghĩa bởi `B`. Những tham chiếu thường gặp gồm:
+A module `A` **depends on** module `B` when `A`'s code references a type, bean, or contract defined by `B`. Common references include:
 
-1. **Phụ thuộc kiểu Java:** import một interface, class, record, enum hoặc annotation do module khác sở hữu.
-2. **Phụ thuộc qua Spring bean:** constructor của service ở `A` nhận interface/bean do `B` cung cấp; đây đồng thời là một phụ thuộc kiểu.
-3. **Phụ thuộc qua hợp đồng sự kiện:** listener ở `A` khai báo tham số là kiểu event nằm trong `B`.
-4. **Phụ thuộc qua cấu hình hoặc hợp đồng dùng chung:** sử dụng các kiểu cấu hình được module khác công bố.
+1. **Java type dependency:** importing an interface, class, record, enum, or annotation owned by another module.
+2. **Spring bean dependency:** a service constructor in `A` receives an interface/bean provided by `B`; this is simultaneously a type dependency.
+3. **Event contract dependency:** a listener in `A` declares a parameter whose type is an event residing in `B`.
+4. **Configuration or shared contract dependency:** using configuration types exposed by another module.
 
-Ví dụ:
+Example:
 
 ```java
 package com.example.shop.order;
@@ -44,50 +44,50 @@ public class OrderService {
 }
 ```
 
-Ở đây, `order` **phụ thuộc vào** `inventory` vì `OrderService` tham chiếu `inventory.InventoryManagement`. Chiều quan hệ được viết:
+Here, `order` **depends on** `inventory` because `OrderService` references `inventory.InventoryManagement`. The relationship direction is written:
 
 ```text
 order  ───────► inventory
- (dùng API của)
+ (uses the API of)
 ```
 
-Điều này **không có nghĩa** `inventory` cũng phụ thuộc `order`. Một quan hệ chỉ có chiều ngược lại nếu mã của `inventory` thực sự tham chiếu các kiểu thuộc `order`.
+This **does not mean** `inventory` also depends on `order`. A reverse relationship only exists if `inventory`'s code actually references types belonging to `order`.
 
-### 2.1. Dependency tĩnh khác với luồng xử lý ở runtime
+### 2.1. Static dependencies differ from runtime execution flow
 
-Trong Spring Modulith cần tách hai câu hỏi:
+In Spring Modulith, two questions must be kept separate:
 
-| Câu hỏi | Ví dụ | Điều gì được phân tích? |
+| Question | Example | What is being analyzed? |
 | --- | --- | --- |
-| **Module nào biết tới module nào trong code?** | `order` import `InventoryManagement` | Phụ thuộc tĩnh giữa module, có thể xác minh kiến trúc |
-| **Ai gọi hoặc kích hoạt ai khi chạy?** | `order` gọi `inventory.reserve()` | Luồng đồng bộ trong runtime |
-| **Ai phát event, ai xử lý event?** | `order` phát `OrderPlaced`, `notification` lắng nghe | Luồng giao tiếp bằng sự kiện tại runtime |
-| **Listener phải biết kiểu event của ai?** | `notification` import `order.OrderPlaced` | Phụ thuộc tĩnh `notification → order` |
+| **Which module knows about which module in code?** | `order` imports `InventoryManagement` | Static dependencies between modules, verifiable architecturally |
+| **Who calls or triggers whom at runtime?** | `order` calls `inventory.reserve()` | Synchronous flow at runtime |
+| **Who publishes the event, and who handles it?** | `order` publishes `OrderPlaced`, `notification` listens | Event-based communication flow at runtime |
+| **Whose event type must the listener know?** | `notification` imports `order.OrderPlaced` | Static dependency `notification → order` |
 
-Việc `order` publish sự kiện để `notification` xử lý tạo luồng **`order → notification` ở runtime**, nhưng publisher **không cần import bean hoặc class listener**. Nếu `OrderPlaced` thuộc API của `order`, module `notification` lại có phụ thuộc **tĩnh `notification → order`** để biết kiểu event. Đây là khác biệt quan trọng khi đọc sơ đồ module.
+When `order` publishes an event for `notification` to handle, it creates a runtime flow **`order → notification`**, yet the publisher **does not need to import the listener bean or class**. If `OrderPlaced` belongs to `order`'s API, the `notification` module instead holds a **static dependency `notification → order`** to know the event type. This is an important distinction when reading module diagrams.
 
-## 3. API công khai và internal quyết định dependency hợp lệ
+## 3. Exposed API and internals determine valid dependencies
 
-Với cách phát hiện mặc định của Spring Modulith, mỗi package con trực tiếp dưới package ứng dụng có thể trở thành một module:
+With Spring Modulith's default detection, each direct sub-package beneath the application package can become a module:
 
 ```text
 com.example.shop
 ├── ShopApplication.java
-├── order/                            [module order]
-│   ├── OrderService.java             API module
+├── order/                            [order module]
+│   ├── OrderService.java             module API
 │   ├── OrderPlaced.java              public event
 │   └── internal/
 │       └── OrderRepository.java      internal
-├── inventory/                        [module inventory]
-│   ├── InventoryManagement.java      API module
+├── inventory/                        [inventory module]
+│   ├── InventoryManagement.java      module API
 │   └── internal/
 │       └── InventoryService.java     internal
-└── notification/                     [module notification]
+└── notification/                     [notification module]
     └── internal/
         └── OrderPlacedListener.java  internal
 ```
 
-Lớp khởi động nằm ở package gốc, ví dụ file `src/main/java/com/example/shop/ShopApplication.java`:
+The bootstrap class sits in the root package, for example `src/main/java/com/example/shop/ShopApplication.java`:
 
 ```java
 package com.example.shop;
@@ -104,50 +104,50 @@ public class ShopApplication {
 }
 ```
 
-Theo mô hình module **closed** mặc định:
+Under the default **closed** module model:
 
-- Các kiểu `public` nằm trực tiếp trong **package gốc của module** là API không đặt tên (*unnamed interface*) mà module khác có thể dùng.
-- Các kiểu trong package con như `inventory.internal` hay `order.internal` được xem là **nội bộ**, ngay cả khi Java khai báo chúng là `public`.
-- Package con có thể được mở có chủ đích thành **named interface**. Khi đó, các kiểu của interface được công bố có thể dùng từ module khác.
-- Một module được đánh dấu loại `OPEN` nới quy tắc truy cập internal, nhưng thường chỉ nên dùng như giải pháp chuyển đổi dần cho code cũ.
+- `public` types placed directly in **the module's root package** form the unnamed API (*unnamed interface*) that other modules may use.
+- Types in sub-packages such as `inventory.internal` or `order.internal` are considered **internal**, even if Java declares them `public`.
+- A sub-package can be intentionally opened as a **named interface**. Once exposed, types in that interface can be used from other modules.
+- A module marked `OPEN` relaxes internal access rules, though this should generally only be used as a gradual migration aid for legacy code.
 
-Ví dụ hợp lệ:
+Valid example:
 
 ```java
 // order/OrderService.java
 import com.example.shop.inventory.InventoryManagement;
 ```
 
-Ví dụ vi phạm ranh giới:
+Boundary-violating example:
 
 ```java
 // order/OrderService.java
 import com.example.shop.inventory.internal.InventoryService;
 ```
 
-Nếu `InventoryService` là `public`, trình biên dịch Java có thể cho phép dòng import thứ hai. Tuy nhiên, **`ApplicationModules.verify()` vẫn có thể từ chối** phụ thuộc vào package nội bộ của module khác. Điều này cho thấy quy tắc của Spring Modulith là một **kiểm tra kiến trúc bổ sung**, không phải cơ chế tự thay đổi phạm vi truy cập Java.
+If `InventoryService` is `public`, the Java compiler will allow the second import statement. However, **`ApplicationModules.verify()` can still reject** the dependency on another module's internal package. This shows that Spring Modulith's rules are an **additional architectural verification**, not a mechanism that alters Java language visibility itself.
 
-> Hai thông tin cần giữ riêng: **dependency vào module nào** và **dependency vào phần API nào của module đó**. Một dependency có đúng tên module đích vẫn có thể sai nếu tham chiếu tới mã nội bộ.
+> Keep two pieces of information separate: **which module is depended on** and **which part of that module's API is depended on**. A dependency targeting the right module name can still be wrong if it references internal code.
 
-## 4. Ba nguyên tắc kiểm soát dependency
+## 4. Three rules for controlling dependencies
 
-Spring Modulith cung cấp những kiểm tra cấu trúc quan trọng khi gọi `verify()`:
+Spring Modulith provides key structural checks when calling `verify()`:
 
-| Nguyên tắc | Ý nghĩa | Dấu hiệu vi phạm |
+| Rule | Meaning | Sign of violation |
 | --- | --- | --- |
-| **Không có phụ thuộc vòng** | Đồ thị phụ thuộc module phải không chứa chu trình | `order → inventory → order` |
-| **Chỉ truy cập API được công bố** | Module khác không tham chiếu kiểu nằm trong package internal của module closed | `order` import `inventory.internal.JpaStockRepository` |
-| **Tuân thủ allowedDependencies nếu đã khai báo** | Module chỉ phụ thuộc những module/named interface được liệt kê | `order` được phép dùng `inventory` nhưng lại phụ thuộc `notification` |
+| **No cyclic dependencies** | The module dependency graph must contain no cycles | `order → inventory → order` |
+| **Access only exposed APIs** | Other modules do not reference types inside internal packages of closed modules | `order` imports `inventory.internal.JpaStockRepository` |
+| **Obey `allowedDependencies` when declared** | A module depends only on the listed modules/named interfaces | `order` is allowed to use `inventory` but depends on `notification` |
 
-Hai tình huống cần phân biệt:
+Two situations should be distinguished:
 
-**Tình huống A: thiếu `allowedDependencies`.** Điều này không đồng nghĩa vô hiệu hóa mọi ranh giới: việc kiểm tra vòng và API/internal vẫn có giá trị. Module có thể tham chiếu những API module khác được công bố nếu không bị một quy tắc bổ sung cấm.
+**Case A: `allowedDependencies` is omitted.** This does not disable all boundaries: cycle checks and API/internal checks remain in effect. A module may reference exposed APIs of other modules unless prohibited by another rule.
 
-**Tình huống B: có `allowedDependencies`.** Danh sách là giới hạn các phụ thuộc **đi ra từ module đang khai báo**. Nó không buộc module phải thực sự gọi tất cả module liệt kê; cũng không mặc định cấm code bên ngoài mô hình application module, như các thư viện Java/Spring dùng chung.
+**Case B: `allowedDependencies` is present.** The list constrains outgoing dependencies **from the declaring module**. It does not require the module to actually call every listed module; nor does it by default forbid code outside the application module model, such as shared Java/Spring libraries.
 
-### 4.1. Dependency cycle: vì sao phải tránh?
+### 4.1. Dependency cycles: why avoid them?
 
-Giả sử:
+Suppose:
 
 ```mermaid
 flowchart LR
@@ -155,22 +155,22 @@ flowchart LR
     I -->|"loadOrderDetails()"| O
 ```
 
-Tại thời điểm đặt hàng, `order` gọi `inventory` để giữ hàng. Nhưng `inventory` lại gọi về `order` để lấy thông tin đơn hàng. Hai module bây giờ có chu trình tĩnh, trở nên khó thay đổi và khó kiểm thử riêng lẻ.
+At order placement time, `order` calls `inventory` to reserve stock. But `inventory` calls back to `order` to fetch order details. The two modules now form a static cycle, becoming difficult to change and hard to test in isolation.
 
-Cách xử lý không phải lúc nào cũng là đổi một lời gọi sang `@Async`. Đổi sang bất đồng bộ **không xóa** dependency nếu module vẫn import kiểu nội bộ của module kia. Thay vào đó, cần xem lại:
+The fix is not always turning one call into `@Async`. Switching to asynchronous execution **does not eliminate** the dependency if a module still imports types from the other module's internals. Instead, re-examine:
 
-- Module nào **sở hữu dữ liệu và quy tắc** đang bị sử dụng qua lại?
-- Có thể chuyển dữ liệu cần thiết thành tham số của API công khai, thay vì gọi ngược để lấy dữ liệu?
-- Có nên dùng sự kiện để module hoàn tất nghiệp vụ phát thông báo, còn bên quan tâm tự xử lý?
-- Có thể tách một hợp đồng dùng chung nhỏ, có owner rõ ràng, để loại chu trình?
+- Which module **owns the data and rules** being passed back and forth?
+- Can the required data be passed as parameters of the public API instead of calling back to fetch it?
+- Should an event be used so the module completing a business step announces it, while interested parties handle it on their own?
+- Can a small shared contract with a clear owner be extracted to break the cycle?
 
-Không nên đưa tất cả model/service vào package `common` để “lách” lỗi vòng. Việc làm đó chỉ có thể che khuất ranh giới nghiệp vụ và khiến trách nhiệm sở hữu dữ liệu trở nên mơ hồ.
+Do not dump all models/services into a `common` package just to "bypass" a cycle error. Doing so only obscures business boundaries and muddies data ownership.
 
-## 5. Thiết kế dependency trực tiếp đúng cách
+## 5. Designing direct dependencies properly
 
-Một dependency trực tiếp phù hợp khi module gọi cần **kết quả ngay lập tức** để quyết định nghiệp vụ. Ví dụ `order` phải biết có đủ hàng trước khi chấp nhận đơn.
+A direct dependency is appropriate when the calling module needs an **immediate result** to make a business decision. For example, `order` must know whether enough stock exists before accepting an order.
 
-### 5.1. Công bố một interface ổn định ở module inventory
+### 5.1. Expose a stable interface in the inventory module
 
 File `src/main/java/com/example/shop/inventory/InventoryManagement.java`:
 
@@ -183,7 +183,7 @@ public interface InventoryManagement {
 }
 ```
 
-Phần triển khai đặt bên trong module:
+Place the implementation inside the module:
 
 ```java
 package com.example.shop.inventory.internal;
@@ -200,15 +200,15 @@ class InventoryService implements InventoryManagement {
             throw new IllegalArgumentException("Invalid stock reservation");
         }
 
-        // Ví dụ minh họa. Hệ thống thực cần kiểm tra tồn kho, khóa/cạnh tranh
-        // và ghi nhận thay đổi trong storage có giao dịch phù hợp.
+        // Illustrative example. A production system must check inventory, handle locking/contention,
+        // and persist changes in storage with an appropriate transaction.
     }
 }
 ```
 
-`InventoryManagement` là một hợp đồng của module `inventory`. `order` phụ thuộc vào hợp đồng đó, trong khi `InventoryService` vẫn có thể đổi cách cài đặt mà `order` không phải thay import.
+`InventoryManagement` is a contract of the `inventory` module. `order` depends on that contract, while `InventoryService` can change its implementation without forcing `order` to alter its imports.
 
-### 5.2. order sử dụng interface, không truy cập repository nội bộ
+### 5.2. order uses the interface without accessing internal repositories
 
 File `src/main/java/com/example/shop/order/OrderService.java`:
 
@@ -236,11 +236,11 @@ public class OrderService {
 
     @Transactional
     public UUID placeOrder(String sku, int quantity) {
-        inventory.reserve(sku, quantity); // Lời gọi trực tiếp, cần kết quả ngay
+        inventory.reserve(sku, quantity); // Direct call, immediate result needed
 
         UUID orderId = UUID.randomUUID();
 
-        // Trong ứng dụng thật: lưu đơn hàng vào database trong transaction này.
+        // In a real application: persist the order to the database within this transaction.
         events.publishEvent(new OrderPlaced(orderId, sku, quantity));
 
         return orderId;
@@ -258,18 +258,18 @@ import java.util.UUID;
 public record OrderPlaced(UUID orderId, String sku, int quantity) {}
 ```
 
-**Giải thích trách nhiệm:**
+**Responsibility breakdown:**
 
-1. `order` sở hữu quyết định tạo đơn và phát `OrderPlaced`.
-2. `inventory` sở hữu logic giữ hàng và công bố API `reserve`. `order` không biết repository hay entity tồn kho bên trong.
-3. `OrderPlaced` được đặt ở **API của order** để listener bên ngoài có thể tham chiếu hợp lệ.
-4. `@Transactional` thể hiện ranh giới transaction của thao tác nghiệp vụ. Đoạn mã lược bỏ persistence để tập trung vào dependency; chạy sản xuất cần bổ sung thao tác ghi dữ liệu, xử lý lỗi và cấu hình giao dịch thực tế.
+1. `order` owns the decision to create the order and publish `OrderPlaced`.
+2. `inventory` owns stock reservation logic and exposes the `reserve` API. `order` has no knowledge of internal repositories or inventory entities.
+3. `OrderPlaced` is placed in **`order`'s API** so external listeners can validly reference it.
+4. `@Transactional` defines the transaction boundary for the business operation. Persistence is omitted in the snippet to focus on dependencies; production code requires real data writes, error handling, and transaction configuration.
 
-Với cách này, `order → inventory` là một dependency **có chủ đích và hợp lệ**. Không phải mọi lời gọi trực tiếp đều xấu. Quan trọng là module đích công bố hợp đồng rõ ràng và luồng đồng bộ phù hợp với nhu cầu nhất quán nghiệp vụ.
+This way, `order → inventory` is an **intentional and valid** dependency. Not every direct call is bad. What matters is that the target module exposes a clear contract and that the synchronous flow matches business consistency requirements.
 
-## 6. Giới hạn module được phép phụ thuộc với allowedDependencies
+## 6. Restricting allowed module dependencies with allowedDependencies
 
-Spring Modulith cho phép khai báo chính sách phụ thuộc ở cấp module bằng annotation `@ApplicationModule` trong `package-info.java`.
+Spring Modulith allows declaring module-level dependency policies using the `@ApplicationModule` annotation in `package-info.java`.
 
 File `src/main/java/com/example/shop/order/package-info.java`:
 
@@ -280,9 +280,9 @@ File `src/main/java/com/example/shop/order/package-info.java`:
 package com.example.shop.order;
 ```
 
-Quy tắc trên có nghĩa: mã thuộc module `order` được phép tham chiếu tới **API được công bố của inventory**. Nếu một lớp trong `order` cố import `notification.internal.EmailSender` hoặc API của `notification`, bài kiểm tra cấu trúc sẽ báo lỗi. Đồng thời, nếu `order` truy cập `inventory.internal.InventoryService` thì vẫn sai vì đó là nội bộ.
+This rule means: code in the `order` module is allowed to reference **the exposed API of `inventory`**. If a class in `order` tries to import `notification.internal.EmailSender` or `notification`'s API, the structural test will report an error. At the same time, if `order` accesses `inventory.internal.InventoryService`, it is still invalid because that is internal.
 
-Một biến thể cho nhiều module đích:
+A variant for multiple target modules:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -291,11 +291,11 @@ Một biến thể cho nhiều module đích:
 package com.example.shop.order;
 ```
 
-Ở đây `pricing` chỉ là module giả định bổ sung; muốn áp dụng ví dụ phải có package/module `pricing` thật trong dự án.
+Here `pricing` is just a hypothetical additional module; to apply the example, an actual `pricing` package/module must exist in the project.
 
-### 6.1. Hướng khai báo
+### 6.1. Direction of declaration
 
-Giả sử mô hình có ba module:
+Suppose the model has three modules:
 
 ```mermaid
 flowchart LR
@@ -303,26 +303,26 @@ flowchart LR
     O -->|"uses InventoryManagement"| I["inventory"]
 ```
 
-Chính sách hợp lý:
+Reasonable policy:
 
-| Module khai báo | `allowedDependencies` | Vì sao |
+| Declaring module | `allowedDependencies` | Why |
 | --- | --- | --- |
-| `order` | `"inventory"` | Cần API giữ hàng |
-| `notification` | `"order"` | Listener cần kiểu `order.OrderPlaced` |
-| `inventory` | Không khai báo trong ví dụ | Không cần tham chiếu kiểu thuộc hai module còn lại |
+| `order` | `"inventory"` | Needs the stock reservation API |
+| `notification` | `"order"` | Listener needs the `order.OrderPlaced` type |
+| `inventory` | Not declared in this example | Needs no references to types from the other two modules |
 
-Lưu ý **chiều phụ thuộc**: `notification` nhận event từ `order` nên `notification` phụ thuộc tĩnh vào kiểu event của `order`; điều đó không yêu cầu `order` khai báo phụ thuộc vào `notification`.
+Note the **dependency direction**: `notification` receives events from `order`, so `notification` has a static dependency on `order`'s event type; that does not require `order` to declare a dependency on `notification`.
 
-**Không nên hiểu** `allowedDependencies` như một cơ chế phân quyền API ở runtime. Nó diễn tả ràng buộc kiến trúc được công cụ kiểm tra dựa trên code; nó không tự chặn một request HTTP hoặc lời gọi reflection, không quản lý quyền dữ liệu và không bảo đảm event đã được xử lý.
+**Do not misunderstand** `allowedDependencies` as a runtime API authorization mechanism. It expresses an architectural constraint verified against source code by tooling; it does not block an HTTP request or reflection call, does not manage data permissions, and does not guarantee an event was processed.
 
-## 7. Named interface: chỉ cho phép đúng một phần API của module
+## 7. Named interfaces: exposing only a specific slice of a module's API
 
-Giả sử `order` có hai nhóm API:
+Suppose `order` has two API groups:
 
-- `order.OrderManagement`: giao diện xử lý đơn đồng bộ cho những module gọi trực tiếp.
-- `order.events.OrderPlaced`: kiểu sự kiện công khai dành cho các module nhận thông báo.
+- `order.OrderManagement`: synchronous order handling interface for modules calling it directly.
+- `order.events.OrderPlaced`: public event type intended for notification-receiving modules.
 
-Đặt event vào package con `order.events` sẽ khiến package đó bị xem là internal theo mặc định. Nếu muốn công bố nó, định nghĩa **named interface**:
+Putting the event into the `order.events` sub-package would mark that package as internal by default. To expose it, define a **named interface**:
 
 ```text
 com.example.shop
@@ -356,33 +356,33 @@ File `src/main/java/com/example/shop/notification/package-info.java`:
 package com.example.shop.notification;
 ```
 
-Mã trong `notification` có thể import `com.example.shop.order.events.OrderPlaced`, nhưng bị ràng buộc không được tự ý gọi `order.OrderManagement` chỉ vì cả hai cùng thuộc module `order`.
+Code in `notification` can import `com.example.shop.order.events.OrderPlaced`, yet is restricted from calling `order.OrderManagement` just because both belong to the `order` module.
 
-**Cú pháp đáng nhớ:**
+**Syntax to remember:**
 
-| Khai báo | Phạm vi được phép |
+| Declaration | Allowed scope |
 | --- | --- |
-| `"order"` | API package gốc của `order` |
-| `"order :: events"` | Named interface `events` của `order` |
-| `"order :: *"` | Các named interface được công bố tường minh; **không tự bao gồm API package gốc** |
-| `"order :: **"` | Toàn bộ API công bố: package gốc và các named interface |
+| `"order"` | Root package API of `order` |
+| `"order :: events"` | Named interface `events` of `order` |
+| `"order :: *"` | Explicitly exposed named interfaces; **does not automatically include the root package API** |
+| `"order :: **"` | All exposed APIs: root package and all named interfaces |
 
-Đây là **biến thể cấu trúc** so với ví dụ phần 5: nếu chuyển `OrderPlaced` từ `order` sang `order.events`, cần sửa đồng bộ `package`, các `import` ở publisher/listener và các quy tắc phụ thuộc. Không đặt hai bản `OrderPlaced` ở cả hai package rồi coi là cùng một hợp đồng.
+This is a **structural variation** compared to the example in Section 5: if moving `OrderPlaced` from `order` to `order.events`, you must synchronously update `package`, `import` statements in publisher/listeners, and dependency rules. Do not keep two copies of `OrderPlaced` in both packages and treat them as the same contract.
 
-Named interface không tạo thêm một application module. Nó mở một phần API có tên bên trong module sở hữu; dùng phù hợp khi module có nhiều nhóm hợp đồng (ví dụ `api`, `events`, `spi`), mỗi nhóm phục vụ một loại consumer.
+A named interface does not create an additional application module. It opens a named API slice inside the owning module; use it when a module has multiple contract groups (such as `api`, `events`, `spi`), each serving a distinct kind of consumer.
 
-## 8. Giao tiếp qua application events để giảm coupling
+## 8. Communicating via application events to reduce coupling
 
-Ví dụ `order` đặt mua hàng thành công, sau đó cần gửi email. Nếu `OrderService` gọi trực tiếp `NotificationService`, sơ đồ phụ thuộc sẽ là:
+For example, `order` places a purchase successfully, and then an email must be sent. If `OrderService` calls `NotificationService` directly, the dependency diagram becomes:
 
 ```mermaid
 flowchart LR
-    O["order"] -->|"gọi sendEmail()"| N["notification"]
+    O["order"] -->|"calls sendEmail()"| N["notification"]
 ```
 
-Giờ nếu có thêm `analytics`, `loyalty` hay `shipping` cùng cần biết đơn mới, `OrderService` phải biết thêm ngày càng nhiều consumer. Điều này làm module phát sinh thay đổi khi thêm tính năng phụ.
+Now if `analytics`, `loyalty`, or `shipping` also need to know about new orders, `OrderService` must know about more and more consumers. That causes the publishing module to change whenever secondary features are added.
 
-Spring khuyến khích publish event trong module nguồn, để mỗi consumer tự đăng ký listener:
+Spring encourages publishing an event in the source module so each consumer registers its own listener:
 
 ```mermaid
 flowchart LR
@@ -392,9 +392,9 @@ flowchart LR
     E --> L["loyalty"]
 ```
 
-Sơ đồ vừa rồi biểu diễn **luồng event khi chạy**, không phải sơ đồ import tĩnh. Trong code, `notification`, `analytics` và `loyalty` thường import `order.OrderPlaced` để đăng ký xử lý; `order` không cần import các listener.
+This diagram illustrates the **runtime event flow**, not a static import diagram. In code, `notification`, `analytics`, and `loyalty` typically import `order.OrderPlaced` to register handlers; `order` does not need to import the listeners.
 
-### 8.1. Viết listener ở module nhận
+### 8.1. Writing a listener in the receiving module
 
 File `src/main/java/com/example/shop/notification/internal/OrderPlacedListener.java`:
 
@@ -410,13 +410,13 @@ class OrderPlacedListener {
 
     @ApplicationModuleListener
     void on(OrderPlaced event) {
-        // Ví dụ: gửi thông báo, ghi log hoặc lưu tác vụ cần gửi email.
+        // Example: send notification, write log, or save an outbound email task.
         System.out.println("Email for order: " + event.orderId());
     }
 }
 ```
 
-File `src/main/java/com/example/shop/notification/package-info.java` trong cấu trúc **event nằm ở package gốc `order`**:
+File `src/main/java/com/example/shop/notification/package-info.java` in the structure where **the event resides in `order`'s root package**:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -425,44 +425,44 @@ File `src/main/java/com/example/shop/notification/package-info.java` trong cấu
 package com.example.shop.notification;
 ```
 
-Ở đây:
+Here:
 
-- `order` không gọi `OrderPlacedListener` và không cần biết module `notification` có tồn tại.
-- `notification` phụ thuộc tĩnh vào **API công khai** `OrderPlaced` của `order`, không vào `order.internal`.
-- `@ApplicationModuleListener` là tiện ích của Spring Modulith, kết hợp transactional event listener, xử lý bất đồng bộ và transaction riêng cho listener. Listener loại này mặc định kích hoạt sau khi transaction phát sự kiện commit thành công.
-- Vì listener thuộc giao tiếp **sau commit**, hành vi của nó khác lời gọi `inventory.reserve(...)` đồng bộ trong transaction đặt hàng.
+- `order` does not call `OrderPlacedListener` and does not need to know the `notification` module exists.
+- `notification` statically depends on `order`'s **public API** `OrderPlaced`, not on `order.internal`.
+- `@ApplicationModuleListener` is a Spring Modulith convenience annotation combining a transactional event listener, asynchronous execution, and a dedicated transaction for the listener. By default, this kind of listener triggers after the event-publishing transaction commits successfully.
+- Because the listener belongs to **post-commit** communication, its behavior differs from the synchronous `inventory.reserve(...)` call inside the order placement transaction.
 
-**Điều kiện cần hiểu đúng:** Nếu publisher không chạy bên trong transaction phù hợp, một `@TransactionalEventListener` mặc định có thể **không được gọi** (vì không có transaction để chờ commit). Ví dụ phần 5 khai báo `@Transactional` để minh họa ý định đó; ứng dụng thực cần cấu hình transaction manager, lưu dữ liệu và kiểm thử trường hợp commit/rollback.
+**Condition to understand properly:** If the publisher does not execute inside an appropriate transaction, a default `@TransactionalEventListener` may **never be invoked** (because there is no transaction commit to wait for). The Section 5 example declares `@Transactional` to illustrate that intent; a real application requires configuring a transaction manager, persisting data, and testing both commit and rollback cases.
 
-### 8.2. So sánh direct call và event
+### 8.2. Comparing direct calls and events
 
-| Tiêu chí | Gọi API trực tiếp | Phát và nhận application event |
+| Criterion | Direct API call | Publishing and receiving application events |
 | --- | --- | --- |
-| Quan hệ tĩnh điển hình | Caller → module cung cấp API | Consumer → module định nghĩa event; publisher không phụ thuộc consumer |
-| Cần kết quả tức thời? | Phù hợp | Không phù hợp nếu nghiệp vụ phải nhận kết quả đồng bộ ngay |
-| Thêm consumer mới | Có thể cần sửa caller | Thường thêm listener, publisher không phải sửa |
-| Ranh giới transaction | Có thể cùng transaction | Phụ thuộc cơ chế listener: đồng bộ mặc định hoặc xử lý sau commit |
-| Khi consumer lỗi | Có thể làm caller thất bại ngay | Với listener sau commit, lỗi tách khỏi transaction nguồn; cần cơ chế retry |
-| Dễ test từng module | Cần stub/mock API đích hoặc bootstrap dependencies | Có thể kiểm tra event được publish độc lập với consumer |
+| Typical static relationship | Caller → API-providing module | Consumer → event-defining module; publisher does not depend on consumer |
+| Immediate result needed? | Appropriate | Inappropriate if business logic needs a synchronous result right away |
+| Adding a new consumer | May require editing the caller | Typically add a listener; publisher needs no changes |
+| Transaction boundary | Can share the same transaction | Depends on listener mechanism: synchronous by default or post-commit |
+| When consumer fails | May fail the caller immediately | With post-commit listeners, failures are isolated from the source transaction; retry mechanism needed |
+| Ease of testing per module | Requires stubbing/mocking target API or bootstrapping dependencies | Publishing of events can be verified independently of consumers |
 
-**Không phải mọi sự kiện đều bất đồng bộ.** `ApplicationEventPublisher.publishEvent(...)` với `@EventListener` thông thường vẫn dispatch đồng bộ theo cấu hình Spring mặc định. Chỉ khi chọn listener bất đồng bộ/sau commit phù hợp thì mới tách được việc xử lý khỏi transaction nguồn.
+**Not all events are asynchronous.** `ApplicationEventPublisher.publishEvent(...)` with a standard `@EventListener` still dispatches synchronously under default Spring configuration. Only when choosing an appropriate asynchronous/post-commit listener is processing decoupled from the source transaction.
 
-### 8.3. Dependency giảm nhưng không tự biến mất hết
+### 8.3. Dependencies decrease but do not vanish completely
 
-Một hiểu nhầm phổ biến là “chuyển sang event thì các module không còn dependency”. Thực tế:
+A common misconception is "switching to events removes all dependencies between modules". In reality:
 
-1. **Publisher → consumer** thường được loại bỏ, vì publisher chỉ biết event nó tự công bố.
-2. **Consumer → nơi định nghĩa event** vẫn tồn tại qua import kiểu event.
-3. Nếu hai module vừa công bố, vừa lắng nghe event của nhau, **vẫn có thể hình thành phụ thuộc vòng tĩnh**, cần xem lại ownership hoặc tách hợp đồng phù hợp.
-4. Một sự kiện quá lớn mang nguyên entity JPA nội bộ có thể làm rò rỉ mô hình dữ liệu, dù cách giao tiếp là event. Nên thiết kế event thành hợp đồng nhỏ, ổn định, bất biến (ví dụ Java `record` chứa ID và dữ liệu cần thiết).
+1. **Publisher → consumer** is usually eliminated, because the publisher only knows the event it exposes.
+2. **Consumer → event definer** still exists through importing the event type.
+3. If two modules both publish and listen to each other's events, **a static cyclic dependency can still form**, requiring a review of ownership or splitting an appropriate contract.
+4. An oversized event carrying an entire internal JPA entity can leak the data model even when communicating via events. Design events as small, stable, immutable contracts (such as a Java `record` containing IDs and necessary data).
 
-Vì vậy mục tiêu là **giảm coupling có chủ đích**, giữ phụ thuộc theo một chiều hợp lý và bảo vệ API, không phải loại bỏ mọi dependency bằng mọi giá.
+Therefore, the goal is **intentional coupling reduction**, keeping dependencies unidirectional where sensible and protecting APIs—not eliminating every dependency at all costs.
 
-## 9. Kiểm tra dependency thật bằng ApplicationModules.verify()
+## 9. Verifying real dependencies with ApplicationModules.verify()
 
-Các ví dụ trước đây đều có thể sai ranh giới nhưng vẫn compile. Spring Modulith cung cấp một bước kiểm chứng tự động và có thể đưa vào CI.
+All the previous boundary mistakes could still compile. Spring Modulith provides an automated verification step that can be included in CI.
 
-Với Gradle, một cấu hình phụ thuộc minh họa gồm Spring Modulith core, API của event listener và starter test (dự án cần quản lý phiên bản Spring Modulith tương thích Spring Boot qua BOM hoặc cơ chế quản lý dependency):
+With Gradle, an illustrative dependency setup includes Spring Modulith core, the event listener API, and the test starter (the project must manage a Spring Modulith version compatible with Spring Boot via a BOM or dependency management mechanism):
 
 ```groovy
 dependencies {
@@ -472,7 +472,7 @@ dependencies {
 }
 ```
 
-Ví dụ giả định dự án đã có Spring Boot starter, JUnit và Spring transaction infrastructure cần thiết. Riêng khi dùng Event Publication Registry để lưu bền publication, cần cấu hình thêm Spring Modulith event persistence tương ứng và database; `spring-modulith-events-api` chỉ cung cấp API event/listener, không tự tạo kho lưu publication.
+The example assumes the project already has the required Spring Boot starter, JUnit, and Spring transaction infrastructure. Specifically, when using the Event Publication Registry to persist publications, you must additionally configure the corresponding Spring Modulith event persistence starter and database; `spring-modulith-events-api` only provides the event/listener API and does not create a publication store on its own.
 
 File `src/test/java/com/example/shop/ModuleArchitectureTests.java`:
 
@@ -491,36 +491,36 @@ class ModuleArchitectureTests {
 }
 ```
 
-Giả sử ở `order` có:
+Suppose in `order` you have:
 
 ```java
 import com.example.shop.inventory.internal.InventoryService;
 ```
 
-Thì `verify()` sẽ phát hiện vi phạm truy cập internal của module `inventory`. Nếu một lớp ở `inventory` lại import kiểu API của `order` trong khi `order` đã phụ thuộc `inventory`, kiểm tra phụ thuộc vòng cũng có thể thất bại. Nếu `order` khai báo `allowedDependencies = "inventory"` nhưng import API thuộc `notification`, sẽ có vi phạm giới hạn phụ thuộc đã công bố.
+Then `verify()` will detect an internal access violation on the `inventory` module. If a class in `inventory` imports an API type from `order` while `order` already depends on `inventory`, the cyclic dependency check can also fail. If `order` declares `allowedDependencies = "inventory"` yet imports an API belonging to `notification`, there will be a violation of the declared dependency restriction.
 
-### 9.1. Quy trình sửa một lỗi dependency
+### 9.1. Workflow to fix a dependency violation
 
 ```mermaid
 flowchart TD
-    A["Chạy ApplicationModules.verify()"] --> B{"Có vi phạm?"}
-    B -->|"Không"| Z["Giữ test trong CI"]
-    B -->|"Có"| C["Xác định module nguồn và đích"]
-    C --> D{"Loại vi phạm?"}
-    D -->|"internal API"| E["Đưa hợp đồng cần dùng ra public API<br/>hoặc named interface"]
-    D -->|"cycle"| F["Xem lại ownership; đảo chiều đúng<br/>hoặc thiết kế event"]
-    D -->|"allowedDependencies"| G["Loại import không hợp lệ<br/>hoặc chỉnh chính sách có chủ đích"]
-    E --> H["Chạy lại verify() và test hành vi"]
+    A["Run ApplicationModules.verify()"] --> B{"Any violations?"}
+    B -->|"No"| Z["Keep test in CI"]
+    B -->|"Yes"| C["Identify source and target modules"]
+    C --> D{"Violation type?"}
+    D -->|"internal API"| E["Move needed contract to public API<br/>or named interface"]
+    D -->|"cycle"| F["Review ownership; flip to right direction<br/>or design an event"]
+    D -->|"allowedDependencies"| G["Remove invalid import<br/>or adjust policy intentionally"]
+    E --> H["Re-run verify() and behavioral tests"]
     F --> H
     G --> H
     H --> B
 ```
 
-**Không sửa lỗi bằng cách mở `Type.OPEN` vô điều kiện** hoặc cho `allowedDependencies` chứa tất cả module chỉ để test xanh. Hai cách đó có thể hợp lý trong một giai đoạn chuyển đổi code cũ, nhưng chúng cũng làm yếu quy tắc bảo vệ ranh giới nếu dùng mà không có quyết định kiến trúc.
+**Do not fix errors by unconditionally opening `Type.OPEN`** or adding every module to `allowedDependencies` just to make the test pass. Those two shortcuts may make sense during a legacy migration phase, yet they weaken boundary enforcement if applied without an architectural decision.
 
-### 9.2. Quan sát đồ thị dependency
+### 9.2. Observing the dependency graph
 
-Spring Modulith cung cấp `Documenter` để sinh tài liệu và sơ đồ quan hệ từ `ApplicationModules`:
+Spring Modulith provides `Documenter` to generate documentation and relationship diagrams from `ApplicationModules`:
 
 ```java
 package com.example.shop;
@@ -542,59 +542,59 @@ class ModuleDocumentationTests {
 }
 ```
 
-Đây là một cách tốt để nhìn thấy dependency tăng lên sau mỗi lần thêm tính năng. `spring-modulith-starter-test` có các thành phần test và documentation cần thiết trong các phiên bản Spring Modulith phù hợp. Nội dung sơ đồ được sinh theo code hiện tại, nên mỗi lần đổi module/import cần chạy lại test để có kết quả cập nhật.
+This is a good way to watch dependencies grow after each feature addition. `spring-modulith-starter-test` includes the test and documentation components needed in compatible Spring Modulith versions. Generated diagrams reflect the current code, so re-run the test whenever modules or imports change to keep outputs up to date.
 
-Một hướng thực hành khác là dùng `@ApplicationModuleTest` để chạy test giới hạn trong phạm vi một module. Với **STANDALONE** mode, các bean của module được test có thể cần mock những phụ thuộc từ module khác; có thể sử dụng chế độ bootstrap kèm dependency khi cần integration test thật. Điều này giúp kiểm thử dependency từ góc độ **khởi động module**, bổ sung cho `verify()` vốn kiểm tra **cấu trúc mã nguồn**.
+Another practice is using `@ApplicationModuleTest` to run tests scoped to a single module. In **STANDALONE** mode, beans in the tested module may need mocks for dependencies from other modules; a bootstrap mode including dependencies can be used when real integration tests are needed. This verifies dependencies from a **module startup** perspective, complementing `verify()`, which checks **source code structure**.
 
-## 10. Dependency, retry và độ tin cậy giao sự kiện
+## 10. Dependencies, retries, and event delivery reliability
 
-Trong hệ thống cần xử lý email, thanh toán bổ sung, cập nhật read model hoặc gửi thông báo, giảm dependency qua event đem lại khả năng tách biệt, nhưng đồng thời đặt ra các yêu cầu về độ tin cậy:
+In systems that handle emails, follow-up payments, read model updates, or notifications, reducing dependencies through events enables decoupling, while introducing reliability requirements:
 
-- **Sau commit:** chỉ xử lý việc phụ sau khi transaction chính thành công khi nghiệp vụ yêu cầu; không gửi thông báo cho một đơn hàng đã rollback.
-- **Không mất event khi lỗi:** dùng cơ chế lưu publication phù hợp nếu listener bất đồng bộ có thể thất bại hoặc ứng dụng sập.
-- **Retry có kiểm soát:** publication chưa hoàn tất cần được theo dõi, thử lại hoặc xử lý thủ công theo chính sách.
-- **Idempotency:** listener cần chấp nhận khả năng một event bị xử lý nhiều lần, ví dụ dựa trên `orderId` hoặc khóa idempotency.
-- **Quan sát:** theo dõi publication đang chờ, bị lỗi, thời gian xử lý và số lần xử lý lại.
+- **Post-commit:** process secondary work only after the primary transaction succeeds when required by the business; never send a notification for an order that rolled back.
+- **No lost events on failure:** use an appropriate publication storage mechanism if asynchronous listeners can fail or the application can crash.
+- **Controlled retries:** incomplete publications need to be tracked, retried, or manually intervened according to policy.
+- **Idempotency:** listeners must tolerate the possibility of processing the same event multiple times, for instance based on `orderId` or an idempotency key.
+- **Observability:** monitor pending publications, failed publications, processing duration, and retry counts.
 
-Spring Modulith có **Event Publication Registry** để ghi nhận publication dành cho các transactional event listener phù hợp cùng giao dịch nguồn, khi đã cấu hình persistence cho registry. Nếu listener thất bại, cơ chế này hỗ trợ xác định những publication chưa hoàn tất để khôi phục theo cấu hình/công cụ phù hợp. Registry **không tự biến xử lý bên ngoài thành exactly-once**, không thay thế idempotency hoặc quản lý giao dịch giữa hai hệ thống độc lập.
+Spring Modulith includes the **Event Publication Registry** to record publications for eligible transactional event listeners within the same source transaction, once registry persistence is configured. If a listener fails, this mechanism helps identify incomplete publications for recovery using appropriate configuration/tooling. The registry **does not automatically turn external side effects into exactly-once execution**, nor does it replace idempotency or cross-system transaction management between two independent systems.
 
-Không phải `@ApplicationModuleListener` đơn lẻ đã tự cung cấp lưu bền sự kiện: dự án cần thêm backend persistence của registry tương ứng (ví dụ starter JDBC/JPA theo stack) và cấu hình kết nối/transaction thích hợp. Các phương án phát lại, lifecycle và retry có thể khác theo phiên bản Spring Modulith; cần tham chiếu tài liệu đúng phiên bản ứng dụng đang dùng.
+`@ApplicationModuleListener` alone does not automatically provide durable event persistence: the project must add the corresponding registry persistence backend (for example, a JDBC/JPA starter matching the stack) and appropriate connection/transaction configuration. Replay options, lifecycle, and retry behavior can vary across Spring Modulith versions; consult the documentation for the exact version your application uses.
 
-Ở cấp kiến trúc, việc chọn event giải quyết **coupling giữa module**; việc chọn xử lý sau commit, registry, retry và idempotency giải quyết **ngữ nghĩa và độ tin cậy của giao tiếp**. Hai nhóm yêu cầu gắn chặt với nhau nhưng cần được kiểm thử bằng các lớp test khác nhau.
+At the architectural level, choosing events addresses **inter-module coupling**; choosing post-commit execution, the registry, retries, and idempotency addresses **communication semantics and reliability**. Both sets of requirements are closely tied yet must be verified with separate layers of tests.
 
-## 11. Các lỗi thiết kế thường gặp
+## 11. Common design mistakes
 
-| Lỗi | Hậu quả | Hướng xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| `order` import repository trong `inventory.internal` | Vượt API, khó thay cài đặt module đích | Đưa hành vi cần thiết ra `inventory.InventoryManagement` |
-| Hai module inject service của nhau | Sinh cycle, dễ lỗi boot và khó test | Xem lại ownership, cắt vòng bằng hợp đồng hoặc event |
-| Đặt event class ở `order.internal` nhưng listener module khác import | Vi phạm ranh giới | Đặt event ở API gốc hoặc công bố named interface |
-| Tưởng `@Async` làm biến mất dependency | Import vẫn còn, vòng tĩnh vẫn còn | Kiểm tra đồ thị import, thiết kế lại hướng phụ thuộc |
-| `allowedDependencies` đặt ở module đích thay vì nguồn | Chính sách không hạn chế đúng cạnh dependency | Khai báo trong module đang **sử dụng** module khác |
-| Khai báo `"order :: events"` nhưng lại import `order.OrderManagement` | Chỉ được phép dùng named interface `events` | Điều chỉnh hợp đồng hoặc khai báo quyền có chủ đích |
-| Publish event từ code không có transaction nhưng chờ `@ApplicationModuleListener` chạy | Listener after-commit có thể không được kích hoạt | Thiết lập transaction phù hợp và test commit/rollback |
-| Listener retry nhưng gửi email hai lần | Side effect bị lặp | Dùng khóa idempotency và lưu trạng thái đã xử lý |
-| Đưa toàn bộ entity JPA vào event | Rò rỉ model nội bộ, coupling tăng | Dùng ID/value object/DTO event ổn định |
-| Chỉ test chạy thành công, không chạy `verify()` | Vi phạm phụ thuộc không bị phát hiện sớm | Thêm architecture test và chạy trong CI |
+| `order` imports a repository in `inventory.internal` | Bypasses the API, hard to change target module implementation | Expose required behavior in `inventory.InventoryManagement` |
+| Two modules inject each other's services | Creates a cycle, prone to boot errors and hard to test | Review ownership, break the cycle with a contract or event |
+| Placing an event class in `order.internal` while another module's listener imports it | Boundary violation | Place the event in the root API or expose a named interface |
+| Assuming `@Async` removes the dependency | Imports remain, static cycle remains | Inspect the import graph, redesign dependency direction |
+| Putting `allowedDependencies` on the target module instead of the source | Policy fails to restrict the right dependency edge | Declare it in the module that **uses** the other module |
+| Declaring `"order :: events"` yet importing `order.OrderManagement` | Only the `events` named interface is permitted | Adjust the contract or intentionally declare permission |
+| Publishing an event outside a transaction while expecting `@ApplicationModuleListener` to run | After-commit listener may never trigger | Establish an appropriate transaction and test commit/rollback |
+| Listener retries and sends the email twice | Duplicate side effect | Use an idempotency key and persist processed state |
+| Putting an entire JPA entity into an event | Internal model leakage, higher coupling | Use stable IDs/value objects/event DTOs |
+| Only running functional tests without running `verify()` | Dependency violations go undetected early | Add an architecture test and run it in CI |
 
-## 12. Bài thực hành: thiết kế lại dependency giữa các module
+## 12. Exercise: redesigning dependencies between modules
 
-**Bối cảnh:** ứng dụng `com.example.booking` có ba module `reservation`, `payment` và `email`.
+**Context:** the `com.example.booking` application has three modules: `reservation`, `payment`, and `email`.
 
-Ban đầu, `reservation.ReservationService` gọi `payment.internal.PaymentJpaRepository` để xác định thanh toán và gọi `email.internal.EmailSender` để gửi xác nhận; `payment.PaymentService` lại import `reservation.internal.ReservationJpaRepository` để lấy dữ liệu đặt chỗ.
+Initially, `reservation.ReservationService` calls `payment.internal.PaymentJpaRepository` to check payment and calls `email.internal.EmailSender` to send confirmation; meanwhile `payment.PaymentService` imports `reservation.internal.ReservationJpaRepository` to fetch booking details.
 
-### Nhiệm vụ
+### Tasks
 
-1. **Vẽ đồ thị:** Ghi chính xác các cạnh phụ thuộc tĩnh ban đầu giữa ba module; xác định chu trình và các cạnh truy cập internal.
-2. **Thiết kế API:** Đưa hành vi cần thiết của thanh toán ra `payment.PaymentManagement`. Cho `reservation` phụ thuộc trực tiếp interface này nếu quyết định xác nhận đặt chỗ phải có kết quả ngay.
-3. **Chuyển thông báo thành event:** Tạo `reservation.ReservationConfirmed` chứa `reservationId` và dữ liệu tối thiểu. `reservation` publish event, `email` đăng ký listener `@ApplicationModuleListener`.
-4. **Khai báo giới hạn:** Viết `package-info.java` cho `reservation` với `allowedDependencies = "payment"`; cho `email` với `allowedDependencies = "reservation"`. Giải thích vì sao publisher không cần khai báo `email`.
-5. **Kiểm tra:** Thêm test `ApplicationModules.of(BookingApplication.class).verify()`; cố tình import `payment.internal` để thấy test đỏ rồi sửa về API công khai.
-6. **Xét độ tin cậy:** Khi listener gửi email thất bại sau commit, xác định điều gì xảy ra với transaction đặt chỗ và đề xuất Event Publication Registry, retry, idempotency cho hệ thống thật.
+1. **Draw the graph:** accurately list the initial static dependency edges among the three modules; identify the cycle and the internal-access edges.
+2. **Design the API:** expose the required payment behavior on `payment.PaymentManagement`. Have `reservation` depend directly on this interface if deciding booking confirmation requires an immediate result.
+3. **Convert notification into an event:** create `reservation.ReservationConfirmed` containing `reservationId` and minimal data. Have `reservation` publish the event and `email` register an `@ApplicationModuleListener`.
+4. **Declare restrictions:** write `package-info.java` for `reservation` with `allowedDependencies = "payment"`; and for `email` with `allowedDependencies = "reservation"`. Explain why the publisher does not need to declare `email`.
+5. **Verify:** add an `ApplicationModules.of(BookingApplication.class).verify()` test; intentionally import `payment.internal` to see the test turn red, then fix it back to the public API.
+6. **Consider reliability:** when the email-sending listener fails after commit, determine what happens to the booking transaction and propose Event Publication Registry, retries, and idempotency for a production system.
 
-### Đáp án gợi ý
+### Suggested solution
 
-Trước khi sửa, `reservation` phụ thuộc `payment` và `email` qua import nội bộ; `payment` phụ thuộc ngược `reservation`, nên có chu trình `reservation ↔ payment`. Sau khi đặt lại API, đồ thị tĩnh có thể là:
+Before the fix, `reservation` depends on `payment` and `email` via internal imports; `payment` depends back on `reservation`, forming a `reservation ↔ payment` cycle. After redefining APIs, the static graph can look like:
 
 ```mermaid
 flowchart LR
@@ -602,27 +602,27 @@ flowchart LR
     R -->|"uses PaymentManagement"| P["payment"]
 ```
 
-`reservation` vẫn quyết định nghiệp vụ đồng bộ với `payment`, còn việc gửi email được tách qua event. Listener thất bại sau commit không tự rollback transaction đặt chỗ đã commit; cần lưu và xử lý publication đáng tin cậy, bảo đảm handler có thể chạy lại an toàn.
+`reservation` still makes the synchronous business decision with `payment`, while email delivery is decoupled via an event. A post-commit listener failure does not roll back the already-committed booking transaction; publications must be persisted and processed reliably, ensuring the handler can be safely re-executed.
 
-## 13. Checklist áp dụng vào dự án
+## 13. Project application checklist
 
-Trước khi merge thay đổi liên quan đến hai module, hãy tự kiểm tra:
+Before merging changes involving two modules, check:
 
-- Module đang sửa **sở hữu nghiệp vụ** nào? API công khai của nó nằm ở package nào?
-- Mọi import xuyên module có đi qua package gốc hoặc named interface được công bố không?
-- Chiều phụ thuộc có đúng theo ownership, có tạo cycle không?
-- `allowedDependencies` của module nguồn có phản ánh đúng những phụ thuộc được phép không?
-- Việc cần kết quả tức thời có dùng API đồng bộ; việc phụ có thể dùng application event không?
-- Event chứa hợp đồng ổn định, hạn chế kiểu internal/entity và không làm publisher biết consumer?
-- Các listener sau commit có transaction, registry, retry/idempotency và quan sát khi cần?
-- `ApplicationModules.verify()` và các test giao tiếp module đã chạy thành công?
+- Which **business capability** does the module being modified own? Which package holds its public API?
+- Do all cross-module imports go through the root package or an exposed named interface?
+- Does the dependency direction match ownership without creating a cycle?
+- Does `allowedDependencies` on the source module accurately reflect the permitted dependencies?
+- Do tasks needing an immediate result use a synchronous API, and can secondary work use an application event?
+- Do events represent stable contracts, avoiding internal/entity types and keeping the publisher unaware of consumers?
+- Do post-commit listeners have transactions, registry persistence, retries/idempotency, and observability where needed?
+- Have `ApplicationModules.verify()` and module communication tests passed?
 
-Ranh giới module được bảo vệ tốt khi **dependency có hướng, có lý do nghiệp vụ và chỉ đi qua hợp đồng công khai**. Spring Modulith giúp biến nguyên tắc đó thành các kiểm tra cụ thể, đồng thời application events giúp tách việc phát sinh hành vi khỏi những module cần phản ứng với hành vi ấy.
+Module boundaries are well protected when **dependencies are directional, justified by the business domain, and go only through public contracts**. Spring Modulith turns those principles into concrete checks, while application events decouple the origin of an action from the modules that need to react to it.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Modulith Reference — Fundamentals](https://docs.spring.io/spring-modulith/reference/fundamentals.html): API/internal, named interfaces, `allowedDependencies` và module open.
-- [Spring Modulith Reference — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): phụ thuộc vòng, truy cập API và kiểm chứng.
-- [Spring Modulith Reference — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): event, `@ApplicationModuleListener`, publication registry và retry.
-- [Spring Modulith Reference — Documenting Application Modules](https://docs.spring.io/spring-modulith/reference/documentation.html): tạo sơ đồ module từ dependency thực tế.
-- [Spring Modulith Reference — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): kiểm thử module độc lập và cùng dependency.
+- [Spring Modulith Reference — Fundamentals](https://docs.spring.io/spring-modulith/reference/fundamentals.html): API/internal, named interfaces, `allowedDependencies`, and open modules.
+- [Spring Modulith Reference — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): cyclic dependencies, API access, and verification.
+- [Spring Modulith Reference — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): events, `@ApplicationModuleListener`, publication registry, and retries.
+- [Spring Modulith Reference — Documenting Application Modules](https://docs.spring.io/spring-modulith/reference/documentation.html): generating module diagrams from actual dependencies.
+- [Spring Modulith Reference — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): testing modules standalone and with dependencies.

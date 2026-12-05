@@ -1,26 +1,26 @@
-# Viết module test
+# Writing Module Tests
 
-Module test trong Spring Modulith giúp kiểm tra một application module như một đơn vị có ranh giới rõ ràng: public API của module hoạt động đúng, listener xử lý event đúng, và module không phụ thuộc vào package nội bộ của module khác. Thay vì chỉ chạy một bài integration test khởi động toàn bộ ứng dụng, ta có thể bootstrap riêng module đang kiểm tra cùng những dependency cần thiết.
+Module tests in Spring Modulith let you test an application module as a unit with clear boundaries: the module's public API behaves correctly, listeners handle events accurately, and the module does not depend on internal packages of other modules. Instead of running only an integration test that boots the entire application, you can bootstrap just the module under test along with its required dependencies.
 
-Bài thực hành này xây dựng bộ kiểm thử cho ứng dụng bán hàng có hai module `orders` và `inventory`. Module Orders xác nhận đơn hàng rồi phát `OrderConfirmed`; module Inventory nhận event bất đồng bộ để cập nhật projection tồn kho. Ta sẽ kiểm tra cấu trúc module, hành vi publisher, listener sau commit, xử lý trùng và các tình huống lỗi thường gặp.
+This hands-on exercise builds a test suite for a store application with two modules: `orders` and `inventory`. The Orders module confirms an order and publishes `OrderConfirmed`; the Inventory module listens asynchronously to update an inventory projection. We will test module structure, publisher behavior, post-commit listener execution, duplicate handling, and common failure scenarios.
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Sau khi hoàn thành, bộ test cần chứng minh:
+Upon completion, the test suite should prove:
 
-- Spring Modulith nhận diện đúng các module của ứng dụng.
-- Các module chỉ phụ thuộc vào API được công bố và không truy cập package nội bộ trái phép.
-- Use case của Orders phát event đúng khi đơn hàng được xác nhận.
-- Listener của Inventory xử lý event sau khi transaction nguồn commit.
-- Test chờ kết quả bất đồng bộ bằng condition có timeout, không dựa vào `Thread.sleep`.
-- Event được xử lý lặp lại không tạo side effect nghiệp vụ trùng.
-- Test có thể cô lập module, fixture và dữ liệu để chạy ổn định.
+- Spring Modulith accurately detects the application's modules.
+- Modules depend only on exposed APIs and do not access unauthorized internal packages.
+- Orders' use case emits the expected event when an order is confirmed.
+- Inventory's listener processes the event after the source transaction commits.
+- Tests await asynchronous results using bounded-timeout conditions rather than `Thread.sleep`.
+- Reprocessed events do not create duplicate business side effects.
+- Tests isolate modules, fixtures, and data so they run reliably.
 
-Phạm vi là kiểm thử module và luồng application events trong cùng ứng dụng Spring Modulith. Nếu event được externalize sang Kafka hoặc broker khác, cần thêm integration test riêng cho adapter và consumer; module test không tự chứng minh broker production hoạt động đúng.
+The scope covers module testing and application event flows within the same Spring Modulith application. If events are externalized to Kafka or another broker, add separate integration tests for the adapter and consumer; module tests do not by themselves prove production broker behavior.
 
-## 2. Chuẩn bị cấu trúc dự án
+## 2. Preparing the Project Structure
 
-Giả sử ứng dụng có package gốc `com.acme.shop` và các module trực tiếp bên dưới:
+Suppose the application has root package `com.acme.shop` with direct modules beneath it:
 
 ~~~text
 com.acme.shop
@@ -40,9 +40,9 @@ com.acme.shop
       OrderConfirmedListener.java
 ~~~
 
-Spring Modulith suy ra module từ package cấu trúc dưới package ứng dụng. Trong ví dụ này, `orders` và `inventory` là hai module. Các implementation trong `internal` không phải API để module khác sử dụng.
+Spring Modulith infers modules from packages directly under the application package. In this example, `orders` and `inventory` are two modules. Implementations inside `internal` are not APIs for other modules to consume.
 
-Đặt test cùng package module để `@ApplicationModuleTest` xác định đúng module cần bootstrap:
+Place tests in the corresponding module packages so `@ApplicationModuleTest` identifies the right module to bootstrap:
 
 ~~~text
 src/test/java/com/acme/shop
@@ -53,9 +53,9 @@ src/test/java/com/acme/shop
     InventoryModuleTests.java
 ~~~
 
-Test dùng chung thư viện test của Spring Modulith, JUnit Jupiter, AssertJ và Awaitility. Hãy quản lý version Spring Modulith qua BOM tương ứng với ứng dụng để các artifact cùng phiên bản.
+Tests use Spring Modulith test support, JUnit Jupiter, AssertJ, and Awaitility. Manage the Spring Modulith version through the BOM matching the application so all artifacts share the same version.
 
-Ví dụ dependency Maven:
+Maven dependency example:
 
 ~~~xml
 <dependency>
@@ -65,11 +65,11 @@ Ví dụ dependency Maven:
 </dependency>
 ~~~
 
-Với Gradle, dùng artifact test tương ứng trong `testImplementation`. Không trộn các version Spring Modulith khác nhau giữa runtime và test.
+With Gradle, use the corresponding test artifact in `testImplementation`. Do not mix different Spring Modulith versions between runtime and tests.
 
-## 3. Thiết kế event contract dùng trong bài test
+## 3. Designing the Event Contract Used in Tests
 
-Event cần mô tả sự kiện nghiệp vụ và độc lập với JPA entity. Dùng record bất biến với định danh và dữ liệu mà consumer cần:
+The event must describe a business fact and be independent of JPA entities. Use an immutable record with the identifiers and data consumers need:
 
 ~~~java
 package com.acme.shop.orders;
@@ -88,13 +88,13 @@ public record OrderConfirmed(
 }
 ~~~
 
-Payload có `eventId` để idempotency, `orderId` để xác định aggregate và `aggregateVersion` nếu consumer cần phát hiện event cũ hoặc sai thứ tự. Snapshot `totalAmount` và `currency` thể hiện giá trị tại thời điểm xác nhận; nếu consumer chỉ cần trạng thái hiện tại, có thể dùng query API công khai thay vì đưa thêm dữ liệu vào event.
+The payload has `eventId` for idempotency, `orderId` to identify the aggregate, and `aggregateVersion` if consumers need to detect stale or out-of-order events. The `totalAmount` and `currency` snapshot reflects values at confirmation time; if consumers only need current state, a public query API can be used instead of adding extra fields to the event.
 
-Module Orders công bố event type này như một phần contract. Module Inventory phụ thuộc vào contract event công khai, không import entity hoặc repository nội bộ của Orders.
+The Orders module exposes this event type as part of its contract. The Inventory module depends on the public event contract and does not import Orders' internal entities or repositories.
 
-## 4. Kiểm tra cấu trúc module trước
+## 4. Verifying Module Structure First
 
-Trước khi kiểm tra hành vi, tạo một architecture test để xác minh cấu trúc module:
+Before testing runtime behavior, create an architecture test to verify module structure:
 
 ~~~java
 package com.acme.shop;
@@ -111,13 +111,13 @@ class ModularityTests {
 }
 ~~~
 
-`ApplicationModules.verify()` kiểm tra các quy tắc cấu trúc mà Spring Modulith nhận diện, bao gồm dependency giữa module và những vi phạm ranh giới được cấu hình. Bài test này không cần khởi động Spring ApplicationContext nên thường nhanh và phù hợp chạy ở mọi build.
+`ApplicationModules.verify()` checks structural rules recognized by Spring Modulith, including inter-module dependencies and configured boundary violations. This test does not need to boot a Spring `ApplicationContext`, so it is fast and suitable to run on every build.
 
-Nếu test thất bại, đọc thông báo để xác định module nào đang truy cập package nội bộ hoặc tạo dependency không được phép. Sửa dependency qua API công khai hoặc điều chỉnh ranh giới module có chủ ý; không bỏ qua lỗi chỉ để test xanh.
+If the test fails, read the failure message to identify which module accesses an internal package or introduces a disallowed dependency. Fix the dependency via a public API or adjust module boundaries intentionally; do not suppress errors just to turn the build green.
 
-## 5. Viết module test cho Orders
+## 5. Writing a Module Test for Orders
 
-`@ApplicationModuleTest` bootstrap module chứa test class. Đặt `OrderModuleTests` trong package `com.acme.shop.orders` để kiểm tra module Orders.
+`@ApplicationModuleTest` bootstraps the module containing the test class. Place `OrderModuleTests` in package `com.acme.shop.orders` to test the Orders module.
 
 ~~~java
 package com.acme.shop.orders;
@@ -152,9 +152,9 @@ class OrderModuleTests {
 }
 ~~~
 
-`OrderTestFixture` là helper nằm trong test source của module, chịu trách nhiệm tạo dữ liệu đơn hàng hợp lệ. Nó có thể dùng factory/domain fixture hoặc repository nội bộ trong test của chính module Orders. Không đưa fixture đó vào production API.
+`OrderTestFixture` is a helper in the module's test sources responsible for creating valid order data. It may use factories/domain fixtures or internal repositories inside the Orders module's own tests. Do not put that fixture into the production API.
 
-Đăng ký helper bằng test configuration để Spring có thể inject nó:
+Register the helper with test configuration so Spring can inject it:
 
 ~~~java
 import org.springframework.boot.test.context.TestConfiguration;
@@ -172,13 +172,13 @@ class OrderModuleTestConfiguration {
 }
 ~~~
 
-`Scenario` kích hoạt hành động và chờ event có kiểu mong đợi xuất hiện. Predicate `matching` ràng buộc event với `orderId` của test hiện tại, tránh nhận nhầm event do test khác hoặc dữ liệu khởi tạo phát ra.
+`Scenario` stimulates the action and waits for an event of the expected type to arrive. The `matching` predicate binds the assertion to the current test's `orderId`, avoiding false matches from events emitted by other tests or seed data.
 
-Bài test trên xác minh publisher phát event. Nó chưa chứng minh listener Inventory đã hoàn tất cập nhật projection; phần đó được kiểm tra trong module test của Inventory.
+The test above verifies that the publisher emits the event. It does not prove that the Inventory listener completed updating its projection; that part is verified in Inventory's module tests.
 
-## 6. Viết listener trong module Inventory
+## 6. Writing the Listener in the Inventory Module
 
-Module Inventory nhận event và cập nhật projection riêng. Listener nên mỏng, chuyển dữ liệu event vào service của module:
+The Inventory module receives the event and updates its own projection. The listener should be thin, passing event data into the module's service:
 
 ~~~java
 package com.acme.shop.inventory.internal;
@@ -203,13 +203,13 @@ class OrderConfirmedListener {
 }
 ~~~
 
-`@ApplicationModuleListener` được dùng cho xử lý event bất đồng bộ theo cơ chế listener của Spring Modulith, gắn với ranh giới transaction của event. Trong cấu hình thông thường, listener được kích hoạt sau khi transaction phát event commit và việc xử lý listener có transaction riêng theo semantics của annotation. Hãy giữ đúng cấu hình executor và transaction manager của ứng dụng khi kiểm thử.
+`@ApplicationModuleListener` is used for asynchronous event processing under Spring Modulith's listener mechanism, tied to the event's transaction boundary. Under standard configuration, the listener triggers after the publishing transaction commits, and listener processing runs in its own transaction per annotation semantics. Keep your application's executor and transaction manager configuration aligned during testing.
 
-Service `InventoryProjectionService` thuộc module Inventory, nơi đặt logic idempotency và cập nhật projection. Module Orders không cần biết listener này tồn tại.
+`InventoryProjectionService` belongs to the Inventory module, where idempotency and projection update logic reside. The Orders module does not need to know this listener exists.
 
-## 7. Module test cho listener bất đồng bộ
+## 7. Module Test for an Asynchronous Listener
 
-Test listener nên nằm trong package `com.acme.shop.inventory`. Dùng `TransactionTemplate` để phát event bên trong một transaction thực sự; transaction commit khi `executeWithoutResult` kết thúc. Sau đó Awaitility chờ projection được cập nhật:
+Listener tests should live in package `com.acme.shop.inventory`. Use `TransactionTemplate` to publish the event inside a real transaction; the transaction commits when `executeWithoutResult` completes. Then Awaitility waits for the projection to update:
 
 ~~~java
 package com.acme.shop.inventory;
@@ -263,13 +263,13 @@ class InventoryModuleTests {
 }
 ~~~
 
-`InventoryProjectionRepository` và `findByOrderId` là API ví dụ của read model trong module Inventory. Điều chỉnh theo repository thực tế của dự án. Test chờ trạng thái đích, không chỉ chờ listener method được gọi.
+`InventoryProjectionRepository` and `findByOrderId` are example APIs for the read model in the Inventory module. Adapt them to your project's actual repositories. The test awaits target state, not merely that the listener method was invoked.
 
-Không gắn `@Transactional` lên test class hoặc test method này nếu điều đó giữ transaction ngoài mở tới cuối test. Listener xử lý sau commit sẽ không chạy khi transaction nguồn vẫn chưa commit. Dùng transaction của use case hoặc `TransactionTemplate` để kiểm soát thời điểm commit.
+Do not place `@Transactional` on this test class or test method if doing so keeps an outer transaction open until the end of the test. Post-commit listeners will not run while the source transaction remains uncommitted. Use the use case's transaction or `TransactionTemplate` to control commit timing.
 
-## 8. Phân biệt event đã phát và listener đã hoàn tất
+## 8. Distinguishing Event Emission from Listener Completion
 
-Trong luồng bất đồng bộ có nhiều mốc riêng:
+An asynchronous flow has several distinct milestones:
 
 ~~~mermaid
 sequenceDiagram
@@ -289,15 +289,15 @@ sequenceDiagram
     T->>DB: Await projection condition
 ~~~
 
-Test publisher chờ event xuất hiện. Test listener chờ projection thay đổi. Nếu mục tiêu là end-to-end, test cần chờ trạng thái nghiệp vụ cuối cùng và gắn với event/order ID của scenario.
+Publisher tests wait for the event to appear. Listener tests wait for the projection to change. When the goal is end-to-end verification, the test must await the final business state tied to the scenario's event/order ID.
 
-Không coi việc `Scenario` nhận event là bằng chứng mọi listener đã hoàn tất. Cũng không coi publication của externalization listener hoàn tất là bằng chứng consumer ở broker đã xử lý message.
+Do not treat `Scenario` observing an emitted event as proof that every listener finished. Likewise, do not treat completion of an externalization listener's publication as proof that a broker consumer has processed the message.
 
-## 9. Kiểm tra idempotency khi event được giao lặp
+## 9. Testing Idempotency Under Duplicate Delivery
 
-Retry hoặc resubmit có thể khiến cùng một event được giao nhiều lần. Module Inventory phải bảo đảm cùng `eventId` không cập nhật nghiệp vụ lặp.
+Retries or resubmissions can deliver the same event multiple times. The Inventory module must ensure the same `eventId` does not apply business updates twice.
 
-Service có thể ghi dấu event đã xử lý trong cùng transaction với projection:
+The service can record processed events in the same transaction as the projection:
 
 ~~~java
 package com.acme.shop.inventory.internal;
@@ -329,13 +329,13 @@ class InventoryProjectionService {
 }
 ~~~
 
-Để kiểm thử, publish cùng event hai lần trong hai transaction đã commit, chờ projection được cập nhật rồi xác minh chỉ có một dấu xử lý cho event ID đó. Trong database, đặt unique constraint cho `processed_event.event_id`; thao tác kiểm tra rồi ghi mà không có ràng buộc nguyên tử có thể gặp race condition khi hai listener chạy đồng thời.
+To test this, publish the same event twice in two committed transactions, wait for the projection update, and assert only one processed marker exists for that event ID. In the database, enforce a unique constraint on `processed_event.event_id`; check-then-insert without an atomic constraint suffers race conditions when two listeners run concurrently.
 
-Với side effect từ xa như gọi API vận chuyển, transaction database không thể rollback request đã được hệ thống đích thực hiện. Truyền idempotency key ổn định tới API đích hoặc tra cứu trạng thái trước khi gửi lại.
+For remote side effects such as calling a shipping API, a database transaction cannot roll back a request already executed by the target system. Pass a stable idempotency key to the target API or query status before resending.
 
-## 10. Kiểm tra rollback của transaction nguồn
+## 10. Testing Source Transaction Rollback
 
-Event listener sau commit không được thực hiện khi transaction phát event rollback. Có thể dùng `TransactionTemplate` đánh dấu rollback:
+Post-commit event listeners must not run when the publishing transaction rolls back. You can use `TransactionTemplate` to mark rollback:
 
 ~~~java
 transactions.executeWithoutResult(status -> {
@@ -344,87 +344,87 @@ transactions.executeWithoutResult(status -> {
 });
 ~~~
 
-Trong test đầy đủ, dùng một probe hoặc projection riêng để xác minh không có kết quả xử lý được ghi nhận sau rollback. Condition phủ định cần có cửa sổ quan sát hữu hạn đủ lớn cho executor test; nếu cần tính xác định cao, kiểm tra cả trạng thái transaction và publication bằng cơ chế test phù hợp thay vì chỉ ngủ một khoảng thời gian tùy ý.
+In a complete test, use a probe or dedicated projection to verify no processing outcome was recorded after rollback. The negative condition needs a finite observation window sufficient for the test executor; if high determinism is required, inspect both transaction status and publications using appropriate test hooks instead of merely sleeping for an arbitrary duration.
 
-Test này giúp phát hiện việc phát event ngoài transaction mong muốn hoặc listener được cấu hình sai phase. Nó không thay thế kiểm tra transaction nghiệp vụ thực tế của use case.
+This test catches publishing outside the intended transaction or listeners configured with the wrong phase. It does not replace testing the use case's real business transaction.
 
-## 11. Cô lập module và quản lý dependency test
+## 11. Isolating Modules and Managing Test Dependencies
 
-Module test được thiết kế để chỉ bootstrap module cần thiết. Khi test cần một module phụ thuộc, chọn bootstrap mode phù hợp theo API của phiên bản Spring Modulith đang dùng; giữ phạm vi nhỏ nhất để test phản ánh ranh giới module.
+Module tests are designed to bootstrap only the necessary module. When a test requires a dependent module, choose the appropriate bootstrap mode provided by your Spring Modulith version's API; keep scope minimal so tests reflect module boundaries.
 
-Đối với dependency ngoài như HTTP client, email gateway hoặc broker:
+For external dependencies such as HTTP clients, email gateways, or brokers:
 
-- Thay bằng test adapter hoặc fake có hành vi xác định.
-- Chỉ mock cổng mà module thực sự sở hữu, không mock sâu implementation nội bộ tùy tiện.
-- Dùng Testcontainers hoặc môi trường tích hợp riêng khi cần kiểm tra database/broker thực.
-- Không gọi hệ thống production hoặc mạng ngoài trong module test thông thường.
+- Replace them with deterministic test adapters or fakes.
+- Mock only ports actually owned by the module; avoid deeply mocking arbitrary internal implementations.
+- Use Testcontainers or dedicated integration environments when testing real databases or brokers.
+- Never call production systems or external networks in standard module tests.
 
-Nếu test không khởi động được do bean từ module khác, kiểm tra module có phụ thuộc công khai hợp lệ không. Không mở rộng context toàn ứng dụng chỉ để che một dependency không được khai báo.
+If a test fails to start because of a bean from another module, check whether the module has a valid declared dependency. Do not widen the context to the entire application just to mask an undeclared dependency.
 
-## 12. Dữ liệu test và chạy song song
+## 12. Test Data and Parallel Execution
 
-Event listener có thể tiếp tục chạy sau khi test method trả về nếu test kết thúc sớm. Để tránh nhiễm chéo:
+An event listener may continue running after a test method returns if the test exits early. To prevent cross-test contamination:
 
-- Tạo UUID riêng cho mỗi test.
-- Chỉ truy vấn projection theo `orderId` của test.
-- Chờ listener hoàn tất trước khi xóa fixture.
-- Dùng repository hoặc cấu trúc thread-safe để quan sát kết quả.
-- Reset fake dependency khi context được chia sẻ.
-- Không dùng biến static hoặc counter singleton chung cho các test song song nếu không có cơ chế cô lập.
+- Generate a unique UUID per test.
+- Query projections only by the test's `orderId`.
+- Wait for listeners to finish before deleting fixtures.
+- Use repositories or thread-safe structures to observe results.
+- Reset fake dependencies when contexts are shared.
+- Avoid shared static fields or singleton counters across parallel tests without isolation.
 
-Fixture nên tạo dữ liệu tối thiểu hợp lệ và thể hiện rõ trạng thái đầu vào. Tránh dùng một bộ dữ liệu lớn chung khiến test phụ thuộc thứ tự chạy.
+Fixtures should create minimal valid data and make initial state explicit. Avoid one large shared dataset that makes tests order-dependent.
 
-## 13. Ma trận module test cần có
+## 13. Recommended Module Test Matrix
 
-| Test | Module | Điều cần chứng minh |
+| Test | Module | What It Proves |
 | --- | --- | --- |
-| `ModularityTests` | Toàn ứng dụng | Module structure và dependency rule hợp lệ |
-| `publishesOrderConfirmed...` | Orders | Use case xác nhận đơn hàng phát event đúng |
-| `updatesProjection...` | Inventory | Listener xử lý event sau commit |
-| `ignoresDuplicateEvent...` | Inventory | Cùng event ID không tạo side effect trùng |
-| `doesNotHandleRolledBackEvent...` | Inventory | Transaction rollback không kích hoạt xử lý sau commit |
-| `handlesInvalidEvent...` | Inventory | Lỗi dữ liệu được phân loại và quan sát rõ |
+| `ModularityTests` | Whole application | Module structure and dependency rules are valid |
+| `publishesOrderConfirmed...` | Orders | Order confirmation use case emits the expected event |
+| `updatesProjection...` | Inventory | Listener processes the event after commit |
+| `ignoresDuplicateEvent...` | Inventory | Same event ID creates no duplicate side effects |
+| `doesNotHandleRolledBackEvent...` | Inventory | Transaction rollback does not trigger post-commit handling |
+| `handlesInvalidEvent...` | Inventory | Data errors are classified and clearly observable |
 
-Không cần dồn tất cả vào một test class. Tách test theo module giúp chỉ ra module sở hữu hành vi và làm failure dễ định vị.
+Do not cram everything into a single test class. Splitting tests by module identifies which module owns each behavior and makes failures easier to pinpoint.
 
-## 14. Lỗi thường gặp khi viết module test
+## 14. Common Pitfalls When Writing Module Tests
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| Không tìm thấy bean của module khác | Test đang bootstrap module độc lập hoặc dependency chưa được công bố | Kiểm tra module API và chọn bootstrap mode phù hợp |
-| Event không tới listener | Transaction chưa commit hoặc listener không được đăng ký | Kiểm tra transaction boundary và package/module scan |
-| Test lúc xanh lúc đỏ | Đọc projection ngay sau publish hoặc dùng sleep cố định | Chờ condition bằng Awaitility với timeout |
-| Listener chạy nhưng assertion sai | Test đang chờ nhầm event hoặc dữ liệu dùng chung | Lọc theo event ID/order ID duy nhất |
-| `LazyInitializationException` | Event mang entity/proxy và listener truy cập lazy association | Chuyển sang immutable event DTO |
-| Side effect bị nhân đôi | Listener không idempotent khi retry | Dùng event ID, unique constraint và idempotency key |
-| Test context quá nặng | Bootstrap toàn ứng dụng cho mọi test | Dùng `@ApplicationModuleTest` theo module |
+| Bean from another module not found | Test bootstraps module in isolation or dependency not exposed | Check module APIs and pick the appropriate bootstrap mode |
+| Event never reaches listener | Transaction not committed or listener not registered | Check transaction boundaries and package/module scanning |
+| Flaky pass/fail tests | Querying projection immediately after publish or fixed sleep | Wait on conditions using Awaitility with a timeout |
+| Listener runs but assertions fail | Test matches the wrong event or uses shared data | Filter by unique event ID/order ID |
+| `LazyInitializationException` | Event carries entity/proxy and listener accesses lazy association | Switch to immutable event DTOs |
+| Duplicated side effects | Listener is not idempotent on retry | Use event IDs, unique constraints, and idempotency keys |
+| Heavy test context | Bootstrapping the full application for every test | Use `@ApplicationModuleTest` per module |
 
-## 15. Tiêu chí nghiệm thu dự án
+## 15. Project Acceptance Criteria
 
-Hoàn thành bài thực hành khi:
+The exercise is complete when:
 
-1. Architecture test xác minh được cấu trúc module.
-2. Test trong package Orders bootstrap được module và xác minh event phát ra.
-3. Test trong package Inventory bootstrap được module và xác minh listener cập nhật projection sau commit.
-4. Các test bất đồng bộ dùng Awaitility hoặc Scenario với timeout hữu hạn.
-5. Test trùng event chứng minh idempotency.
-6. Test rollback xác minh listener sau commit không xử lý event của transaction rollback.
-7. Test không phụ thuộc vào thứ tự chạy hoặc ID dùng chung.
-8. Các dependency ngoài được thay bằng fake/test adapter hoặc môi trường tích hợp kiểm soát.
-9. Lỗi test cho biết module, event và condition bị lỗi.
+1. The architecture test verifies the module structure.
+2. Tests in the Orders package bootstrap the module and verify emitted events.
+3. Tests in the Inventory package bootstrap the module and verify the listener updates projections after commit.
+4. Asynchronous tests use Awaitility or `Scenario` with finite timeouts.
+5. Duplicate-event tests prove idempotency.
+6. Rollback tests verify post-commit listeners do not process events from rolled-back transactions.
+7. Tests do not depend on execution order or shared IDs.
+8. External dependencies are replaced with fakes/test adapters or controlled integration environments.
+9. Test failures identify the failing module, event, and condition.
 
-## 16. Mở rộng sau module test
+## 16. Extending Beyond Module Tests
 
-Khi các module test đã ổn định, có thể mở rộng theo nhu cầu:
+Once module tests are stable, extend as needed:
 
-- Dùng persistence adapter giống production để kiểm tra Event Publication Registry lưu và phục hồi publication incomplete.
-- Kiểm thử serializer và contract version bằng payload mẫu.
-- Dùng broker container để kiểm tra externalization, retry topic và DLT.
-- Kiểm tra module documentation và module boundary bằng các test cấu trúc.
-- Đo thời gian bootstrap và thời gian chờ để giữ suite nhanh.
+- Use a production-like persistence adapter to test the Event Publication Registry persisting and recovering incomplete publications.
+- Test serializers and contract versions with sample payloads.
+- Use a broker container to test externalization, retry topics, and DLTs.
+- Verify module documentation and module boundaries with structural checks.
+- Measure bootstrap duration and wait times to keep the suite fast.
 
-Các bài kiểm thử broker, persistence recovery hoặc end-to-end có thể nằm ở tầng integration riêng. Không làm module test phụ thuộc hạ tầng nặng nếu mục tiêu chỉ là kiểm tra contract và hành vi trong module.
+Broker, persistence recovery, and end-to-end tests can live in a separate integration tier. Do not make module tests depend on heavy infrastructure when the goal is verifying module contracts and behavior.
 
-## Kết luận
+## Conclusion
 
-Viết module test cho Spring Modulith bằng cách kiểm tra cấu trúc trước, sau đó bootstrap từng module với `@ApplicationModuleTest`. Dùng `Scenario` để xác minh publisher phát event và Awaitility để chờ kết quả listener bất đồng bộ. Phát event trong transaction có commit khi kiểm tra listener sau commit; kiểm tra idempotency, rollback và cô lập dữ liệu để test phản ánh đúng cách event được xử lý trong production. Bộ test theo module giúp bảo vệ ranh giới kiến trúc và làm cho thay đổi ở publisher hoặc listener dễ phát hiện, dễ định vị.
+Write Spring Modulith module tests by verifying structure first, then bootstrapping individual modules with `@ApplicationModuleTest`. Use `Scenario` to verify that publishers emit events and Awaitility to await asynchronous listener outcomes. Publish events inside committed transactions when testing post-commit listeners; test idempotency, rollbacks, and data isolation so tests reflect how events behave in production. A module-aligned test suite protects architectural boundaries and makes changes in publishers or listeners easy to detect and pinpoint.

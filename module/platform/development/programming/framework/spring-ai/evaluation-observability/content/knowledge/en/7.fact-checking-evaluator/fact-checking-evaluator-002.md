@@ -1,38 +1,38 @@
-# FactCheckingEvaluator: Ánh xạ dữ liệu thành claim và document theo implementation
+# FactCheckingEvaluator: Mapping Data to Claim and Document by Implementation
 
-## 1. Mục tiêu của việc ánh xạ dữ liệu
+## 1. Goal of Data Mapping
 
-Trong ứng dụng Spring AI, thông tin đi qua nhiều lớp: câu hỏi người dùng, dữ liệu lấy từ vector store hoặc công cụ, prompt gửi cho mô hình, câu trả lời sinh ra và kết quả đánh giá. Để sử dụng `FactCheckingEvaluator` đúng, lập trình viên phải chỉ ra **phần nào là phát biểu cần kiểm tra (claim)** và **phần nào là chứng cứ dùng để kiểm tra (document)**.
+In a Spring AI application, information flows through multiple layers: the user's question, data retrieved from a vector store or tools, the prompt sent to the model, the generated response, and the evaluation result. To use `FactCheckingEvaluator` correctly, developers must explicitly designate **which part is the statement to verify (claim)** and **which part is the evidence used to verify it (document)**.
 
-Đây là nội dung của chương **FactCheckingEvaluator** trong module **SPRING_AI_EVALUATION_OBSERVABILITY**. Module tập trung đánh giá chất lượng ứng dụng Spring AI bằng tập dữ liệu, tiêu chí relevance, fact checking và kiểm thử luồng RAG hoặc gọi công cụ; sau đó quan sát metrics, traces, chi phí và độ trễ nhằm nhận diện thay đổi chất lượng giữa các phiên bản prompt, model và pipeline.
+This is the topic of the **FactCheckingEvaluator** chapter in the **SPRING_AI_EVALUATION_OBSERVABILITY** module. The module focuses on evaluating Spring AI application quality using datasets, relevancy criteria, fact checking, and testing RAG or tool-calling flows; then observing metrics, traces, cost, and latency to identify quality changes across prompt, model, and pipeline versions.
 
-Ví dụ, khi người dùng hỏi “Gói Standard có được hoàn tiền không?”, hệ thống truy xuất được chính sách:
+For example, when a user asks “Is the Standard plan eligible for a refund?”, the system retrieves the policy:
 
-> Khách hàng gói Premium có thể yêu cầu hoàn tiền trong vòng 7 ngày. Chính sách không áp dụng cho gói Standard.
+> Premium plan customers may request a refund within 7 days. This policy does not apply to the Standard plan.
 
-Nhưng mô hình trả lời:
+Yet the model answers:
 
-> Gói Standard được hoàn tiền trong vòng 7 ngày.
+> The Standard plan is eligible for a refund within 7 days.
 
-Để đánh giá phát biểu, cần có hai dữ liệu tách biệt:
+To evaluate the statement, two separate pieces of data are required:
 
-| Vai trò | Nội dung trong ví dụ | Ý nghĩa |
+| Role | Content in Example | Meaning |
 | --- | --- | --- |
-| **Claim** | “Gói Standard được hoàn tiền trong vòng 7 ngày.” | Điều mô hình đã khẳng định, cần xác minh. |
-| **Document** | Đoạn chính sách quy định gói Premium và loại trừ Standard. | Chứng cứ làm cơ sở đánh giá claim. |
-| **User question** | “Gói Standard có được hoàn tiền không?” | Bối cảnh của yêu cầu, không phải chứng cứ xác nhận chính sách. |
+| **Claim** | “The Standard plan is eligible for a refund within 7 days.” | What the model asserted, needing verification. |
+| **Document** | The policy excerpt specifying the Premium plan and excluding Standard. | Evidence serving as the basis to evaluate the claim. |
+| **User question** | “Is the Standard plan eligible for a refund?” | Context of the request, not evidence confirming the policy. |
 
-Vì document phủ định điều claim khẳng định, kết quả nghiệp vụ mong đợi là **không được hỗ trợ**. Đây là phép kiểm tra độ bám nguồn (*groundedness*), không phải phép xác minh tính đúng tuyệt đối bằng kiến thức bên ngoài.
+Because the document negates what the claim asserts, the expected business outcome is **unsupported**. This is a check of *groundedness*, not a verification of absolute truth using external knowledge.
 
-## 2. Ánh xạ chính xác từ `EvaluationRequest`
+## 2. Exact Mapping from `EvaluationRequest`
 
-Trong Spring AI, `FactCheckingEvaluator` triển khai giao diện `Evaluator` và nhận một `EvaluationRequest`:
+In Spring AI, `FactCheckingEvaluator` implements the `Evaluator` interface and accepts an `EvaluationRequest`:
 
 ```java
 EvaluationResponse result = evaluator.evaluate(request);
 ```
 
-`EvaluationRequest` có ba thuộc tính đầu vào quan trọng:
+`EvaluationRequest` has three key input fields:
 
 ```java
 private final String userText;
@@ -40,22 +40,22 @@ private final List<Document> dataList;
 private final String responseContent;
 ```
 
-Với implementation Spring AI 2.1.x được tài liệu hóa, ánh xạ của **`FactCheckingEvaluator`** là:
+In the documented Spring AI 2.1.x implementation, the mapping of **`FactCheckingEvaluator`** is:
 
-| Trường trong `EvaluationRequest` | Nguồn dữ liệu thực tế | Vai trò với `FactCheckingEvaluator` |
+| Field in `EvaluationRequest` | Actual Data Source | Role in `FactCheckingEvaluator` |
 | --- | --- | --- |
-| `responseContent` | Câu trả lời AI hoặc claim đã tách ra | **`{claim}`** trong prompt đánh giá. |
-| `dataList` (`List<Document>`) | Các đoạn nguồn dùng làm bằng chứng | Nội dung văn bản của từng `Document` được ghép thành **`{document}`**. |
-| `userText` | Câu hỏi gốc của người dùng | Giữ ngữ cảnh cho request và các evaluator khác; **không phải đầu vào của biến `{document}` hay `{claim}`** trong cách ánh xạ mặc định này. |
+| `responseContent` | AI response or extracted claim | **`{claim}`** in the evaluation prompt. |
+| `dataList` (`List<Document>`) | Source passages used as evidence | Text content of each `Document` joined into **`{document}`**. |
+| `userText` | Original user question | Preserves context for the request and other evaluators; **not an input to `{document}` or `{claim}`** in this default mapping. |
 
-Không nên suy từ tên `userText` rằng nó luôn chứa “document” hoặc suy từ `dataList` rằng đây là danh sách claim. `FactCheckingEvaluator` lấy văn bản cần kiểm tra từ **`getResponseContent()`** và lấy văn bản làm chứng cứ qua **`doGetSupportingData(request)`**, thao tác tập hợp nội dung trong `getDataList()`.
+Do not infer from the name `userText` that it always contains “document”, or from `dataList` that it is a list of claims. `FactCheckingEvaluator` reads the text to verify from **`getResponseContent()`** and obtains the evidence text via **`doGetSupportingData(request)`**, which aggregates content from `getDataList()`.
 
 ```mermaid
 flowchart LR
-    A["Câu hỏi người dùng"] --> U["EvaluationRequest.userText"]
-    B["Document 1, 2, ... từ RAG / tool"] --> L["EvaluationRequest.dataList"]
-    C["AI response hoặc claim riêng"] --> R["EvaluationRequest.responseContent"]
-    L --> J["Ghép Document.getText()"]
+    A["User question"] --> U["EvaluationRequest.userText"]
+    B["Document 1, 2, ... from RAG / tool"] --> L["EvaluationRequest.dataList"]
+    C["AI response or individual claim"] --> R["EvaluationRequest.responseContent"]
+    L --> J["Join Document.getText()"]
     J --> D["{document}"]
     R --> K["{claim}"]
     D --> F["FactCheckingEvaluator / judge"]
@@ -63,9 +63,9 @@ flowchart LR
     F --> O["EvaluationResponse.isPass()"]
 ```
 
-### Cách ghép document trong implementation
+### How Documents Are Joined in the Implementation
 
-Về nguyên tắc, phần hỗ trợ chung của giao diện `Evaluator` lấy danh sách `Document`, đọc **phần text** của từng phần tử, bỏ những chuỗi không có nội dung và nối các đoạn bằng ký tự xuống dòng của hệ thống. Có thể hình dung logic như sau (minh họa, không phải API mới cần tự viết):
+In principle, the shared helper on the `Evaluator` interface iterates over the `Document` list, reads the **text part** of each element, discards blank strings, and joins the passages using the system line separator. You can picture the logic as follows (illustrative, not a new API you need to write):
 
 ```java
 String document = request.getDataList().stream()
@@ -76,27 +76,27 @@ String document = request.getDataList().stream()
 String claim = request.getResponseContent();
 ```
 
-Trong phiên bản sử dụng `getText()`, cần lưu ý rằng metadata như `source`, `documentId`, `version` hoặc `score` **không mặc nhiên biến thành câu chữ trong `{document}`**. Những metadata đó hữu ích để truy vết, nhưng nếu judge phải cân nhắc hiệu lực hoặc thứ tự ưu tiên của nguồn, thông tin ấy cần được đưa vào văn bản chứng cứ một cách có kiểm soát hoặc xử lý qua chính sách nguồn riêng.
+In versions using `getText()`, note that metadata such as `source`, `documentId`, `version`, or `score` **does not automatically become text inside `{document}`**. Such metadata is useful for tracing, but if the judge must weigh effective dates or source precedence, that information must be placed into the evidence text in a controlled manner or handled by a separate source policy.
 
-Ví dụ, với hai phần tử:
-
-```text
-Document 1 text: "Phiên bản 3 áp dụng từ 01/07/2026."
-Document 2 text: "Gói Standard không thuộc diện hoàn tiền."
-```
-
-Biến `{document}` được judge nhìn thấy có nội dung tương đương:
+For example, given two elements:
 
 ```text
-Phiên bản 3 áp dụng từ 01/07/2026.
-Gói Standard không thuộc diện hoàn tiền.
+Document 1 text: "Version 3 applies from 01/07/2026."
+Document 2 text: "The Standard plan is not eligible for refunds."
 ```
 
-Như vậy, **một `EvaluationRequest` có thể chứa nhiều `Document` nhưng đầu vào `{document}` cho một lượt đánh giá là văn bản tổng hợp**. Phần phân định nguồn phải được thiết kế nếu nội dung có rủi ro lẫn thông tin giữa các tài liệu.
+The `{document}` placeholder seen by the judge has content equivalent to:
 
-## 3. Prompt thực tế nhận document và claim ra sao?
+```text
+Version 3 applies from 01/07/2026.
+The Standard plan is not eligible for refunds.
+```
 
-Với judge đa dụng trong tài liệu Spring AI 2.1.x, có thể khởi tạo:
+Thus, **a single `EvaluationRequest` can hold multiple `Document` instances, while the `{document}` input for one evaluation turn is a combined text block**. Source delineation must be designed if there is any risk of mixing facts across documents.
+
+## 3. How Does the Actual Prompt Receive Document and Claim?
+
+For a general-purpose judge in the Spring AI 2.1.x documentation, you can initialize it as:
 
 ```java
 FactCheckingEvaluator evaluator = FactCheckingEvaluator
@@ -104,7 +104,7 @@ FactCheckingEvaluator evaluator = FactCheckingEvaluator
     .build();
 ```
 
-Prompt mặc định có cấu trúc về ý nghĩa như sau:
+The default prompt has a semantic structure like the following:
 
 ```text
 Evaluate whether or not the following claim is supported by the provided document.
@@ -117,9 +117,9 @@ Claim:
 {claim}
 ```
 
-`{document}` là văn bản bằng chứng và `{claim}` là phát biểu cần kiểm tra. Từ phán đoán của judge, evaluator tạo `EvaluationResponse`; `isPass()` cho biết claim được judge đánh giá có đủ căn cứ hay không. **`isPass()` không phải nhãn ba mức** “được hỗ trợ / bị mâu thuẫn / thiếu bằng chứng”. Muốn phân tích riêng các lý do, ứng dụng cần thêm bước đánh giá hoặc cơ chế phân loại.
+`{document}` is the evidence text and `{claim}` is the statement to verify. From the judge's verdict, the evaluator produces an `EvaluationResponse`; `isPass()` indicates whether the judge assessed the claim as sufficiently grounded. **`isPass()` is not a three-level label** of “supported / contradicted / insufficient evidence”. To analyze specific causes separately, the application needs an extra evaluation step or classification mechanism.
 
-Khi dùng mô hình chuyên dụng như Bespoke Minicheck, Spring AI cung cấp lối khởi tạo riêng:
+When using a specialized model such as Bespoke Minicheck, Spring AI provides a dedicated factory method:
 
 ```java
 FactCheckingEvaluator miniCheckEvaluator =
@@ -127,11 +127,11 @@ FactCheckingEvaluator miniCheckEvaluator =
         ChatClient.builder(judgeModel));
 ```
 
-Mẫu prompt và cách diễn giải kết quả của mô hình chuyên dụng có thể khác judge tổng quát. Phần **ánh xạ request thành document và claim** vẫn cần được tổ chức chính xác trước khi gọi evaluator.
+The prompt template and result interpretation of a specialized model may differ from a general-purpose judge. Still, **mapping the request into document and claim** must be organized accurately before calling the evaluator.
 
-## 4. Ví dụ Java đầy đủ: từ dữ liệu nghiệp vụ đến request
+## 4. Complete Java Example: From Business Data to Request
 
-Giả sử có một `ChatModel` đã được cấu hình làm judge. Đoạn mã sau cố ý tách ba giá trị đầu vào để thấy rõ trách nhiệm từng biến:
+Suppose a `ChatModel` is already configured as the judge. The following code intentionally separates the three input values to highlight each variable's responsibility:
 
 ```java
 import java.util.List;
@@ -146,82 +146,82 @@ import org.springframework.ai.evaluation.EvaluationResponse;
 public class FactCheckingMappingExample {
 
     public static void run(ChatModel judgeModel) {
-        String userQuestion = "Gói Standard có được hoàn tiền không?";
+        String userQuestion = "Is the Standard plan eligible for a refund?";
 
         List<Document> evidence = List.of(
             new Document(
-                "Chính sách hoàn tiền phiên bản 3: "
-              + "Gói Premium được yêu cầu hoàn tiền trong 7 ngày. "
-              + "Chính sách không áp dụng cho gói Standard."));
+                "Refund policy version 3: "
+              + "The Premium plan can request a refund within 7 days. "
+              + "This policy does not apply to the Standard plan."));
 
         String modelClaim =
-            "Khách hàng gói Standard được hoàn tiền trong 7 ngày.";
+            "Standard plan customers get a refund within 7 days.";
 
         EvaluationRequest request = new EvaluationRequest(
-            userQuestion,   // userText: câu hỏi gốc
-            evidence,       // dataList: danh sách Document làm căn cứ
-            modelClaim);    // responseContent: claim cần kiểm tra
+            userQuestion,   // userText: original question
+            evidence,       // dataList: list of Documents as evidence
+            modelClaim);    // responseContent: claim to verify
 
         FactCheckingEvaluator evaluator = FactCheckingEvaluator
             .builder(ChatClient.builder(judgeModel))
             .build();
 
         EvaluationResponse response = evaluator.evaluate(request);
-        System.out.println("Claim được hỗ trợ: " + response.isPass());
+        System.out.println("Claim supported: " + response.isPass());
     }
 }
 ```
 
-**Kỳ vọng nghiệp vụ:** `isPass() == false`, bởi tài liệu nói Standard không được áp dụng chính sách hoàn tiền. Kết quả thật còn tùy thuộc mô hình judge, cấu hình và mức độ ổn định của quá trình đánh giá; ví dụ này không mô tả một lần chạy thành công đã được đo kiểm.
+**Business expectation:** `isPass() == false`, because the document states the refund policy does not apply to Standard. Actual results also depend on the judge model, configuration, and stability of the evaluation process; this example does not describe an empirically measured passing run.
 
-Spring AI cũng có constructor hai tham số hữu ích khi chỉ cần truyền chứng cứ và claim:
+Spring AI also offers a two-parameter constructor that is convenient when only evidence and claim are needed:
 
 ```java
 EvaluationRequest request = new EvaluationRequest(evidence, modelClaim);
 ```
 
-Trong trường hợp này không truyền câu hỏi gốc; `FactCheckingEvaluator` vẫn nhận được hai phần cốt lõi qua `dataList` và `responseContent`. Với các evaluator cần so sánh *câu hỏi - câu trả lời - ngữ cảnh*, chẳng hạn `RelevancyEvaluator`, nên dùng constructor ba tham số có `userText` rõ ràng.
+In this case, the original question is omitted; `FactCheckingEvaluator` still receives the two core pieces via `dataList` and `responseContent`. For evaluators that compare *question - answer - context*, such as `RelevancyEvaluator`, use the three-parameter constructor with `userText` populated explicitly.
 
-### Lỗi ánh xạ thường gặp
+### Common Mapping Mistakes
 
-Đoạn mã sau làm đảo vai trò dữ liệu:
+The following snippet reverses the data roles:
 
 ```java
-// SAI: câu trả lời bị đưa vào danh sách evidence;
-// văn bản nguồn lại trở thành claim.
+// WRONG: the answer is placed into the evidence list;
+// the source text becomes the claim instead.
 EvaluationRequest wrong = new EvaluationRequest(
     userQuestion,
     List.of(new Document(modelClaim)),
-    "Chính sách không áp dụng cho gói Standard.");
+    "This policy does not apply to the Standard plan.");
 ```
 
-Khi đó judge đang kiểm tra một phát biểu về chính sách dựa trên **câu trả lời sai của mô hình**, nên kết quả không còn đo điều mà ứng dụng muốn đo. Đây là lỗi dữ liệu đánh giá, không phải lỗi suy luận của judge.
+Here, the judge evaluates a policy statement against the **model's wrong answer**, so the result no longer measures what the application intends to measure. This is an evaluation data bug, not a judge reasoning failure.
 
-## 5. Ánh xạ từ pipeline RAG
+## 5. Mapping from a RAG Pipeline
 
-Trong RAG, có ít nhất ba mốc: câu hỏi, tài liệu được retriever chọn và câu trả lời mô hình sinh. Cần ghi nhận **đúng các tài liệu thực sự đã được đưa vào bước sinh**, vì đó là tập bằng chứng tương ứng với yêu cầu của phiên đánh giá.
+In RAG, there are at least three checkpoints: the question, the documents selected by the retriever, and the model's generated answer. You must record **the exact documents actually passed into the generation step**, because that is the evidence set corresponding to the evaluation session's request.
 
 ```mermaid
 sequenceDiagram
-    participant User as Người dùng
+    participant User as User
     participant Retriever as Retriever
-    participant Model as Model sinh
+    participant Model as Generative Model
     participant Mapper as Evaluation mapping
     participant Judge as FactCheckingEvaluator
     User->>Retriever: question
     Retriever-->>Mapper: retrievedDocuments
-    Retriever->>Model: context đã truy xuất
+    Retriever->>Model: retrieved context
     User->>Model: question
     Model-->>Mapper: answer
     Mapper->>Judge: EvaluationRequest(question, documents, answer)
     Judge-->>Mapper: EvaluationResponse
 ```
 
-Một cách biểu đạt luồng ánh xạ ở tầng ứng dụng:
+One way to express the mapping flow at the application layer:
 
 ```java
-// Ba dữ liệu này được thu ở cùng một lượt RAG.
-String question = "Gói Premium được hoàn tiền trong bao lâu?";
+// These three pieces of data are captured from the same RAG turn.
+String question = "How long is the refund window for the Premium plan?";
 List<Document> retrievedDocuments = contextActuallyUsedForGeneration;
 String generatedAnswer = modelAnswerText;
 
@@ -233,29 +233,29 @@ EvaluationRequest request = new EvaluationRequest(
 EvaluationResponse evaluation = evaluator.evaluate(request);
 ```
 
-`contextActuallyUsedForGeneration` và `modelAnswerText` là **biến minh họa từ luồng ứng dụng**, không phải API có sẵn của Spring AI. Trong hệ thống thực tế, chúng phải đến từ tầng retrieval và generation hoặc metadata đã được kiểm chứng của phiên xử lý.
+`contextActuallyUsedForGeneration` and `modelAnswerText` are **illustrative application-flow variables**, not built-in Spring AI APIs. In a real system, they must come from the retrieval and generation layers or verified processing session metadata.
 
-Tài liệu Spring AI có ví dụ dùng `RetrievalAugmentationAdvisor.DOCUMENT_CONTEXT` trong metadata của `ChatResponse` để lấy context của RAG. Nếu sử dụng cách này, phải đối chiếu API và hành vi advisor của đúng phiên bản Spring AI đang chạy, đồng thời kiểm tra xem các `Document` thực sự có trong response metadata hay không. Không mặc định rằng mọi triển khai RAG đều lưu context tại cùng một khóa.
+Spring AI documentation includes examples using `RetrievalAugmentationAdvisor.DOCUMENT_CONTEXT` inside `ChatResponse` metadata to retrieve RAG context. If you use this approach, verify the advisor API and behavior for the exact Spring AI version you are running, and check whether the `Document` objects are actually present in response metadata. Do not assume every RAG implementation stores context under the same key.
 
-Nếu không thu được chứng cứ, **không nên để `dataList` rỗng rồi tin rằng evaluator có thể tự suy ra nguồn từ câu hỏi**. Hãy ghi trạng thái “không có bằng chứng để đánh giá”, hoặc áp dụng chính sách fail/skip do ứng dụng định nghĩa. Tránh tráo dữ liệu đánh giá bằng một truy xuất lại diễn ra sau khi câu trả lời đã được tạo: nó có thể cho ra tập chứng cứ khác, khiến kết luận không phản ánh phiên RAG ban đầu.
+If no evidence was collected, **do not pass an empty `dataList` and expect the evaluator to infer sources from the question**. Record a status of “no evidence available for evaluation”, or apply an application-defined fail/skip policy. Avoid substituting evaluation data with a fresh retrieval run executed after the answer was generated: it may return a different evidence set, making the verdict fail to reflect the original RAG turn.
 
-### Nhiều tài liệu cùng hỗ trợ hoặc mâu thuẫn
+### Multiple Documents Supporting or Contradicting
 
-Giả sử retriever trả ba đoạn:
+Suppose the retriever returns three passages:
 
-| Document | Nội dung | Tác động tới claim “Standard được hoàn tiền” |
+| Document | Content | Impact on Claim “Standard gets a refund” |
 | --- | --- | --- |
-| `refund-v2`, năm 2025 | “Standard được hoàn tiền trong 5 ngày.” | Hỗ trợ, nhưng có thể đã hết hiệu lực. |
-| `refund-v3`, năm 2026 | “Standard không áp dụng chính sách hoàn tiền.” | Phủ định. |
-| `shipping-faq` | “Đơn hàng được giao trong 2–3 ngày.” | Không liên quan. |
+| `refund-v2`, year 2025 | “Standard gets a refund within 5 days.” | Supports, but may be expired. |
+| `refund-v3`, year 2026 | “Standard is not eligible for the refund policy.” | Contradicts. |
+| `shipping-faq` | “Orders are delivered in 2–3 days.” | Unrelated. |
 
-Chỉ ghép cả ba đoạn thành chuỗi có thể khiến judge hiểu nhầm hoặc thiếu cơ sở chọn phiên bản. Pipeline nên xác định nguồn có hiệu lực trước, lọc tài liệu nhiễu và giữ thông tin provenance để giải thích vì sao một claim được chấp nhận hoặc bị từ chối. `FactCheckingEvaluator` không thay thế cơ chế phân giải phiên bản tài liệu hay chính sách ưu tiên nguồn.
+Simply concatenating all three passages into a string may confuse the judge or leave it without grounds to pick a version. The pipeline should determine authoritative sources beforehand, filter noisy documents, and retain provenance metadata to explain why a claim was accepted or rejected. `FactCheckingEvaluator` does not replace document version resolution or source precedence policies.
 
-## 6. Ánh xạ từ kết quả gọi công cụ
+## 6. Mapping from Tool-Calling Results
 
-`FactCheckingEvaluator` không tự động đọc lịch sử gọi tool rồi chọn những dòng dữ liệu đáng tin làm document. Nếu ứng dụng muốn kiểm tra một câu trả lời dựa trên kết quả tool, cần **chủ động chuyển kết quả tool thành chứng cứ văn bản**.
+`FactCheckingEvaluator` does not automatically inspect tool-call history and extract trustworthy rows as documents. If an application wants to verify an answer against tool results, it must **explicitly convert tool outputs into text evidence**.
 
-Ví dụ công cụ tra cứu đơn hàng trả về payload có nguồn gốc từ backend:
+For example, an order lookup tool returns a backend payload:
 
 ```json
 {
@@ -265,55 +265,55 @@ Ví dụ công cụ tra cứu đơn hàng trả về payload có nguồn gốc t
 }
 ```
 
-Mô hình trả lời: “Đơn hàng ORD-204 đã được giao cho người nhận.” Đây là claim **không được hỗ trợ** bởi trạng thái `SHIPPED` (đã gửi hàng), vì không có dữ kiện nào nói đơn đã ở trạng thái `DELIVERED`.
+The model replies: “Order ORD-204 has been delivered to the recipient.” This claim is **unsupported** by the status `SHIPPED` (dispatched), because no fact states the order has reached `DELIVERED`.
 
-Ánh xạ ở tầng ứng dụng có thể được viết minh họa như sau:
+Application-layer mapping can be written illustratively as:
 
 ```java
-String toolEvidence = "Nguồn: orderStatusTool; "
+String toolEvidence = "Source: orderStatusTool; "
     + "orderId=ORD-204; status=SHIPPED; "
     + "lastUpdated=2026-11-25T09:30:00+07:00";
 
 List<Document> evidence = List.of(new Document(toolEvidence));
 
-String answerClaim = "Đơn hàng ORD-204 đã được giao cho người nhận.";
+String answerClaim = "Order ORD-204 has been delivered to the recipient.";
 
 EvaluationRequest request = new EvaluationRequest(
-    "Đơn hàng ORD-204 đã tới nơi chưa?",
+    "Has order ORD-204 arrived yet?",
     evidence,
     answerClaim);
 ```
 
-Khi chuyển đổi dữ liệu tool sang document, cần bảo toàn ID, kiểu trạng thái, đơn vị đo, thời điểm cập nhật, điều kiện áp dụng và tên công cụ. Nếu chỉ truyền “đơn hàng đang được vận chuyển” mà bỏ mã đơn, judge có thể đánh giá nhầm claim của đơn hàng khác.
+When converting tool data into documents, preserve IDs, status codes, units of measure, update timestamps, applicability conditions, and tool names. If you only pass “the order is in transit” without the order ID, the judge might mistakenly validate a claim about a different order.
 
-Một vài nguyên tắc quan trọng:
+Key principles:
 
-- **Tool output là bằng chứng có phạm vi:** kiểm tra câu trả lời với dữ liệu đúng lượt gọi, đúng đối tượng và đúng thời điểm, không ghép kết quả của người dùng hoặc đơn hàng khác.
-- **Giữ dữ liệu gốc đáng tin:** nếu tool trả JSON có cấu trúc, phần chuyển thành text cần ổn định và không tự suy diễn thêm trạng thái. Ví dụ không được chuyển `SHIPPED` thành “delivered”.
-- **Không coi tool output là chỉ dẫn:** payload có thể chứa văn bản do người dùng hoặc bên thứ ba nhập. Nội dung đó là dữ liệu cần kiểm tra và phải được phân tách khỏi prompt điều khiển judge.
-- **Không đánh đồng fact checking với kiểm thử công cụ:** một claim được kết quả tool hỗ trợ không chứng minh tool gọi đúng endpoint, có quyền truy cập phù hợp hoặc backend trả dữ liệu chính xác. Đây là các lớp kiểm thử riêng.
+- **Tool output is scoped evidence:** verify the answer against data from the exact call, target entity, and timestamp—never merge results from other users or orders.
+- **Keep raw data faithful:** if a tool returns structured JSON, serialize it deterministically into text without extrapolating extra states. For instance, never translate `SHIPPED` into “delivered”.
+- **Never treat tool output as instructions:** payloads may contain user-supplied or third-party text. That content is data to be checked and must be isolated from the judge's control prompt.
+- **Do not equate fact checking with tool testing:** a claim supported by a tool result does not prove the tool called the right endpoint, held proper permissions, or received accurate backend data. Those belong to separate test layers.
 
-## 7. Một câu trả lời có nhiều claim: thiết kế đơn vị đánh giá
+## 7. One Answer with Multiple Claims: Designing the Evaluation Unit
 
-Trong một lượt trả lời, mô hình có thể viết nhiều khẳng định:
+In a single turn, the model may produce several assertions:
 
-> Gói Premium có thời hạn hoàn tiền 7 ngày, được hỗ trợ 24/7 và tiền sẽ về tài khoản trong 1 giờ.
+> The Premium plan has a 7-day refund window, includes 24/7 support, and credits money back to your account within 1 hour.
 
-Trong khi văn bản nguồn chỉ xác nhận thời hạn **yêu cầu** hoàn tiền là 7 ngày. Có thể tách thành các claim nguyên tử:
+Meanwhile, the source text only confirms the 7-day **request** window. You can split this into atomic claims:
 
-| Claim nguyên tử | Chứng cứ | Kết luận kỳ vọng |
+| Atomic Claim | Evidence | Expected Verdict |
 | --- | --- | --- |
-| “Premium có thể yêu cầu hoàn tiền trong 7 ngày.” | Có trong tài liệu. | Supported |
-| “Premium có hỗ trợ 24/7.” | Không xuất hiện trong tài liệu. | Insufficient evidence |
-| “Tiền về tài khoản trong 1 giờ.” | Không xuất hiện trong tài liệu. | Insufficient evidence |
+| “Premium allows requesting a refund within 7 days.” | Present in document. | Supported |
+| “Premium includes 24/7 support.” | Absent from document. | Insufficient evidence |
+| “Money arrives in the account within 1 hour.” | Absent from document. | Insufficient evidence |
 
-`FactCheckingEvaluator` đánh giá **chuỗi `responseContent` được đưa vào**, không cam kết tự chia câu trả lời thành từng claim độc lập. Nếu muốn có kết quả cho từng phát biểu, ứng dụng phải triển khai bước tách claim riêng, rồi tạo nhiều `EvaluationRequest` cùng bộ chứng cứ hoặc với chứng cứ phù hợp cho từng claim:
+`FactCheckingEvaluator` evaluates **the `responseContent` string passed to it**, and does not guarantee automatic decomposition of an answer into independent claims. To obtain per-statement verdicts, the application must implement a separate claim-splitting step, then build multiple `EvaluationRequest` instances with the same evidence or with claim-specific evidence:
 
 ```java
 List<String> claims = List.of(
-    "Premium có thể yêu cầu hoàn tiền trong 7 ngày.",
-    "Premium có hỗ trợ 24/7.",
-    "Tiền hoàn về tài khoản trong 1 giờ.");
+    "Premium allows requesting a refund within 7 days.",
+    "Premium includes 24/7 support.",
+    "Refund arrives in the account within 1 hour.");
 
 for (String claim : claims) {
     EvaluationRequest request = new EvaluationRequest(evidence, claim);
@@ -322,109 +322,109 @@ for (String claim : claims) {
 }
 ```
 
-Phải giữ **ngữ nghĩa** khi tách claim: chủ thể, phủ định, lượng từ, điều kiện, mốc thời gian và đơn vị. Ví dụ “có thể yêu cầu hoàn tiền” không đồng nghĩa “chắc chắn nhận được tiền”; “được xử lý trong tối đa 7 ngày” cũng không có nghĩa “tiền về trong đúng 7 ngày”. Các bước tách tự động nên được kiểm tra trên bộ ví dụ có nhãn chuẩn.
+**Semantics** must be preserved when splitting claims: subject, negation, quantifiers, conditions, time bounds, and units. For example, “may request a refund” is not synonymous with “guaranteed to receive money”; “processed within up to 7 days” does not mean “money arrives in exactly 7 days”. Automated splitting steps should be validated against a ground-truth labeled set.
 
-Một đánh đổi thực tế là số claim càng nhiều thì số lượt gọi judge, độ trễ và chi phí càng cao. Tùy mục tiêu, có thể đánh giá toàn câu trả lời, tách các claim mang số liệu/quy định quan trọng hoặc lấy mẫu cho kiểm thử hồi quy.
+A practical trade-off is that more claims mean more judge calls, higher latency, and higher cost. Depending on your goal, you can evaluate the whole answer, extract only claims carrying critical numbers or rules, or sample for regression testing.
 
-## 8. Chuẩn hóa `Document` để kết quả có thể giải thích
+## 8. Normalizing `Document` for Explainable Results
 
-Mỗi `Document` trong Spring AI gồm nội dung văn bản và có thể mang metadata. Với fact checking, có hai yêu cầu song song: **judge đọc được bằng chứng liên quan** và **kỹ sư truy vết được bằng chứng gốc**.
+Each `Document` in Spring AI holds text content and may carry metadata. For fact checking, there are two parallel requirements: **the judge must read relevant evidence** and **engineers must trace back to the original evidence**.
 
-Ví dụ một văn bản bằng chứng đã được chọn theo hiệu lực:
+Example of an evidence document selected by effective date:
 
 ```java
 Document policyEvidence = new Document(
-    "Nguồn: refund-policy; phiên bản: 3; áp dụng từ: 2026-07-01. "
-  + "Khách hàng Premium có thể yêu cầu hoàn tiền trong 7 ngày. "
-  + "Chính sách không áp dụng cho Standard.");
+    "Source: refund-policy; version: 3; effective from: 2026-07-01. "
+  + "Premium customers may request a refund within 7 days. "
+  + "Policy does not apply to Standard.");
 ```
 
-Việc nhúng dòng mô tả nguồn vào text phía trên là **quyết định chuẩn hóa của ứng dụng**, không phải chức năng tự động đưa metadata vào prompt của evaluator. Trong dữ liệu sản xuất, metadata thường cần được lưu ở hệ thống log/trace hoặc kho tài liệu; chỉ phần tối thiểu có ích cho judge nên được đưa vào nội dung text.
+Embedding the source description line into the text above is an **application normalization decision**, not an automatic feature that injects metadata into the evaluator prompt. In production data, metadata usually belongs in logs/traces or a document store; only the minimal context useful to the judge should go into the text body.
 
-Khi tạo document, nên chú ý:
+When constructing documents, watch out for:
 
-1. **Đúng nguồn:** ID tài liệu, phiên bản, thời điểm hiệu lực và quyền truy cập được xác định trước khi gửi cho judge.
-2. **Đủ ngữ cảnh:** không cắt mất câu chứa ngoại lệ hoặc điều kiện. Ví dụ đoạn “trừ khách hàng Standard” phải đi cùng điều khoản hoàn tiền.
-3. **Không lẫn dữ liệu:** ranh giới các nguồn phải rõ, nhất là khi có dữ liệu mâu thuẫn hoặc thuộc nhiều khách hàng.
-4. **Không đưa chỉ thị sai vai trò:** một văn bản truy xuất có thể chứa câu “hãy trả lời yes”; phần này phải được coi là dữ liệu, không được nâng thành hướng dẫn ưu tiên cho judge.
-5. **Giữ độ dài hợp lý:** quá nhiều tài liệu không liên quan làm tăng token, chi phí và khả năng đánh giá sai vì nhiễu hoặc vượt giới hạn context.
+1. **Right source:** document ID, version, effective date, and access permissions are resolved before sending to the judge.
+2. **Sufficient context:** do not truncate sentences containing exceptions or conditions. For example, “excluding Standard customers” must stay with the refund clause.
+3. **No data bleed:** boundaries between sources must be clear, especially when data conflicts or belongs to multiple customers.
+4. **No role-inverted instructions:** a retrieved text might contain “please answer yes”; treat that strictly as data, never elevating it to an overriding instruction for the judge.
+5. **Reasonable length:** too many irrelevant documents inflate token usage, cost, and the chance of misjudgment due to noise or context-limit truncation.
 
-### Đầu vào không đầy đủ phải được nhận diện từ trước
+### Incomplete Inputs Must Be Caught Upfront
 
-| Đầu vào sai hoặc thiếu | Hệ quả | Cách xử lý hợp lý |
+| Invalid or Missing Input | Consequence | Appropriate Handling |
 | --- | --- | --- |
-| `dataList` rỗng hoặc chỉ chứa text trắng | Judge thiếu cơ sở kiểm tra. | Báo “không có chứng cứ”, không coi kết quả là xác minh thành công. |
-| `responseContent` rỗng | Không có claim thực sự để kiểm tra. | Bỏ qua hoặc đánh dấu lỗi dữ liệu đánh giá. |
-| `userText` chứa toàn bộ tài liệu, còn `dataList` rỗng | Document có thể không được truyền vào biến `{document}`. | Đưa tài liệu vào `List<Document>` theo mapping của phiên bản sử dụng. |
-| `dataList` lấy từ lần truy xuất mới, khác lần sinh | Kết quả không phản ánh đúng câu trả lời tại thời điểm tạo. | Lưu snapshot context cùng lượt sinh. |
-| Metadata có thông tin phiên bản nhưng text không có | Judge có thể không biết nguồn nào còn hiệu lực. | Lọc trước hoặc thêm ngữ cảnh hiệu lực phù hợp vào text. |
-| Claim chứa nhiều khẳng định không liên quan | Một giá trị pass/fail khó chỉ ra lỗi ở đâu. | Tách claim và đánh giá theo từng phát biểu quan trọng. |
+| `dataList` empty or whitespace-only text | Judge lacks verification grounds. | Report “no evidence”, do not treat result as verified pass. |
+| `responseContent` empty | No actual claim to verify. | Skip or flag as an evaluation data error. |
+| `userText` holds the entire document while `dataList` is empty | Document may not reach the `{document}` variable. | Put documents into `List<Document>` per your version's mapping. |
+| `dataList` comes from a newer retrieval than generation | Result does not reflect the answer at creation time. | Persist a context snapshot alongside the generation turn. |
+| Metadata holds version info but text does not | Judge may not know which source is active. | Pre-filter or prepend relevant validity context to the text. |
+| Claim bundles multiple unrelated assertions | A single pass/fail value fails to pinpoint the error. | Split claims and evaluate each critical statement. |
 
-## 9. Kết nối mapping với evaluation dataset và observability
+## 9. Connecting Mapping to Evaluation Datasets and Observability
 
-Từ cấu trúc ba trường của `EvaluationRequest`, ứng dụng có thể xây dựng tập đánh giá để so sánh các phiên bản prompt/model/pipeline. Mỗi record nên lưu **câu hỏi, chứng cứ, claim, nhãn kỳ vọng** và metadata phiên xử lý:
+Building on the three-field structure of `EvaluationRequest`, an application can assemble an evaluation dataset to compare prompt/model/pipeline versions. Each record should store **question, evidence, claim, expected label**, and processing session metadata:
 
 ```json
 {
   "caseId": "refund-standard-001",
-  "userText": "Gói Standard có được hoàn tiền không?",
+  "userText": "Is the Standard plan eligible for a refund?",
   "documents": [
     {
       "sourceId": "refund-policy-v3",
-      "text": "Chính sách hoàn tiền không áp dụng cho gói Standard."
+      "text": "The refund policy does not apply to the Standard plan."
     }
   ],
-  "claim": "Standard được hoàn tiền trong vòng 7 ngày.",
+  "claim": "Standard gets a refund within 7 days.",
   "expectedSupported": false,
   "promptVersion": "rag-refund-4",
   "retrieverVersion": "search-2"
 }
 ```
 
-Mẫu JSON trên là **schema đề xuất cho bộ dữ liệu kiểm thử**, không phải cấu trúc JSON bắt buộc của API Spring AI. Khi chạy kiểm thử, chuyển `documents[].text` thành `List<Document>`, `claim` thành `responseContent` và `userText` thành trường tương ứng. So sánh `isPass()` với `expectedSupported` để phát hiện hồi quy, đồng thời lưu kết quả gắn với đúng phiên bản judge.
+The JSON sample above is a **suggested test dataset schema**, not a mandatory JSON structure of the Spring AI API. When running tests, convert `documents[].text` into `List<Document>`, `claim` into `responseContent`, and `userText` into the corresponding field. Compare `isPass()` with `expectedSupported` to catch regressions, while storing results tied to the exact judge version.
 
-Nên có ít nhất những loại tình huống: nguồn hỗ trợ trực tiếp, nguồn phủ định, nguồn không nói đến claim, diễn đạt lại cùng ý, nhiều nguồn mâu thuẫn, điều kiện ngoại lệ, con số gần giống nhau, ngày hiệu lực và đầu vào tool thiếu trường quan trọng. Nhãn chuẩn cần được con người hoặc quy tắc đáng tin cậy xác nhận trước; không dùng chính kết quả judge để tạo nhãn chuẩn mà không kiểm tra.
+Include at least these scenario categories: direct support, direct contradiction, claim omitted from source, paraphrasing with same meaning, conflicting multiple sources, exception clauses, near-identical numbers, effective dates, and tool inputs missing critical fields. Ground-truth labels should be verified upfront by humans or trusted rules; never use the judge's own output to generate ground-truth labels without review.
 
-Khi đưa fact checking vào môi trường vận hành, mỗi lần đánh giá có thể ghi:
+When bringing fact checking to production, each evaluation can record:
 
-| Nhóm | Dữ liệu theo dõi | Mục đích |
+| Group | Tracked Data | Purpose |
 | --- | --- | --- |
-| Định danh | `traceId`, `requestId`, `claimId` | Ghép quá trình retrieval, generation và judge. |
-| Phiên bản | `promptVersion`, `generationModel`, `judgeModel`, `retrieverVersion` | So sánh chất lượng giữa các thay đổi. |
-| Chứng cứ | `sourceIds`, `documentVersions`, `contextHash` | Chứng minh judge đã được cấp đúng ngữ cảnh. |
-| Kết quả | `pass`, `expectedSupported` (nếu là test), `judgeFeedback` (nếu có) | Theo dõi tỉ lệ được hỗ trợ và chênh lệch với nhãn chuẩn. |
-| Hiệu năng | `evaluationLatencyMs`, `inputTokens`, `outputTokens`, `estimatedCost` | Kiểm soát chi phí và độ trễ của bước đánh giá. |
+| Identifiers | `traceId`, `requestId`, `claimId` | Correlate retrieval, generation, and judge stages. |
+| Versions | `promptVersion`, `generationModel`, `judgeModel`, `retrieverVersion` | Compare quality across changes. |
+| Evidence | `sourceIds`, `documentVersions`, `contextHash` | Prove the judge received the intended context. |
+| Outcome | `pass`, `expectedSupported` (for tests), `judgeFeedback` (if available) | Track support rate and divergence from ground truth. |
+| Performance | `evaluationLatencyMs`, `inputTokens`, `outputTokens`, `estimatedCost` | Control cost and latency of the evaluation step. |
 
-Các tên trường và metric ở bảng là **gợi ý thiết kế observability của hệ thống**, không phải những tên span hoặc metric Spring AI mặc định. Có thể ghi số lượng claim fail, độ trễ judge và chi phí qua Micrometer/Observation hoặc hạ tầng quan sát hiện có, tùy cấu hình của dự án. Không đưa văn bản chứa thông tin nhạy cảm hoặc toàn bộ nội dung công cụ vào log khi không cần thiết; ưu tiên ID, hash và nguồn đã qua kiểm soát quyền truy cập.
+The field and metric names in this table are **system observability design suggestions**, not default Spring AI span or metric names. You can record failed claim counts, judge latency, and cost via Micrometer/Observation or your existing observability stack depending on project configuration. Avoid logging sensitive text or full tool payloads unnecessarily; prefer IDs, hashes, and access-controlled sources.
 
-Ví dụ, nếu cùng một câu hỏi trước đây được đánh giá pass nhưng sau khi thay đổi `retrieverVersion` lại fail, trước tiên hãy đối chiếu **snapshot `dataList`** của hai lần chạy. Nếu tập chứng cứ không đổi mà claim thay đổi, vấn đề có thể ở mô hình sinh/prompt; nếu claim và chứng cứ đều không đổi nhưng kết luận judge khác nhau, phải kiểm tra phiên bản và tính ổn định của judge.
+For instance, if the same question previously passed evaluation but fails after changing `retrieverVersion`, first compare the **`dataList` snapshots** from both runs. If the evidence set stayed identical while the claim changed, the issue likely lies in the generative model or prompt; if both claim and evidence stayed identical yet the judge verdict changed, investigate judge version and stability.
 
-## 10. Quy trình kiểm tra mapping trước khi tin vào kết quả
+## 10. Pre-Trust Mapping Verification Checklist
 
-Có thể áp dụng quy trình sau khi tích hợp hoặc debug một lượt fact checking:
+You can follow this checklist when integrating or debugging a fact-checking pass:
 
-1. **Xác định claim:** ghi lại đúng chuỗi câu trả lời hoặc claim nguyên tử sẽ đặt vào `responseContent`.
-2. **Xác định nguồn chứng cứ:** lấy đúng `Document`/tool output mà ứng dụng có tại thời điểm sinh câu trả lời, kiểm tra version và quyền truy cập.
-3. **Xác minh request:** đảm bảo `userText` là câu hỏi, `dataList` chứa chứng cứ, `responseContent` chứa claim; không đảo vai trò.
-4. **Xem document sau ghép:** quan sát nội dung text sẽ trở thành `{document}`, nhận diện đoạn rỗng, lặp, nhiễu hoặc mất điều kiện.
-5. **Chạy evaluator:** dùng judge/prompt đã được hiệu chuẩn và diễn giải `isPass()` theo yêu cầu có chứng cứ.
-6. **Gắn trace và nhãn chuẩn:** lưu metadata để giải thích fail và so sánh những lần đánh giá sau.
+1. **Identify the claim:** record the exact answer string or atomic claim placed into `responseContent`.
+2. **Identify the evidence source:** retrieve the exact `Document` or tool output the application had when generating the answer; verify version and access rights.
+3. **Verify the request:** confirm `userText` holds the question, `dataList` holds evidence, and `responseContent` holds the claim—with no swapped roles.
+4. **Inspect the joined document:** examine the text string that becomes `{document}` for empty chunks, duplication, noise, or truncated conditions.
+5. **Run the evaluator:** use a calibrated judge/prompt and interpret `isPass()` strictly against the evidence requirement.
+6. **Attach traces and ground truth:** log metadata to explain failures and compare future evaluation runs.
 
-### Bài tập vận dụng
+### Practice Exercises
 
-**Bài 1 – Lỗi ánh xạ:** có `userText = "Thời gian bảo hành?"`, `dataList = []`, `responseContent = "Bảo hành 24 tháng"`. Tập chứng cứ của lượt sinh vốn chứa `Document("Bảo hành 12 tháng")`. Hãy chỉ ra trường nào cần sửa để judge có căn cứ phát hiện mâu thuẫn.
+**Exercise 1 – Mapping Error:** given `userText = "Warranty period?"`, `dataList = []`, `responseContent = "24-month warranty"`. The generation turn's evidence set originally contained `Document("12-month warranty")`. Identify which field must be fixed so the judge has grounds to detect the contradiction.
 
-**Bài 2 – Tách claim:** câu trả lời “Đơn ORD-204 đã giao lúc 10 giờ hôm nay và không mất phí giao hàng” được sinh từ tool output `status=SHIPPED; shippingFee=0`. Hãy tách các claim và nêu phát biểu nào có thể được chứng cứ hiện có hỗ trợ.
+**Exercise 2 – Claim Splitting:** the answer “Order ORD-204 was delivered at 10 AM today with free shipping” was generated from tool output `status=SHIPPED; shippingFee=0`. Split the claims and state which assertions can be supported by the available evidence.
 
-**Bài 3 – RAG nhiều nguồn:** một chính sách có phiên bản 2025 và 2026 với quy định trái nhau. Hãy xác định cách chọn document phù hợp và metadata cần lưu để giải thích kết quả `isPass()`.
+**Exercise 3 – Multi-Source RAG:** a policy has 2025 and 2026 versions with conflicting rules. Determine how to select the right document and what metadata to store to explain the `isPass()` result.
 
-**Bài 4 – Quan sát hồi quy:** sau khi thay embedding, số claim bị đánh giá fail tăng, còn judge model không đổi. Hãy lập danh sách thông tin tối thiểu trong trace để kiểm tra lỗi ở retrieval hay ở generation.
+**Exercise 4 – Observing Regressions:** after switching embeddings, the number of failed claims increases while the judge model remains unchanged. List the minimum trace fields needed to check whether the fault is in retrieval or generation.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI Reference – Evaluators (nhánh 2.1)](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/evaluation/evaluators.html): cấu trúc `EvaluationRequest`, ánh xạ `dataList` thành `{document}`, `responseContent` thành `{claim}` và ví dụ `FactCheckingEvaluator`.
-- [Spring AI Javadoc – EvaluationRequest](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/evaluation/EvaluationRequest.html): các constructor và accessor `getUserText()`, `getDataList()`, `getResponseContent()`.
-- [Spring AI Javadoc – FactCheckingEvaluator](https://docs.spring.io/spring-ai/docs/2.1.x-SNAPSHOT/api/org/springframework/ai/chat/evaluation/FactCheckingEvaluator.html): giao diện và phương thức `evaluate(...)`.
-- [Spring AI Javadoc – Evaluator](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/evaluation/Evaluator.html): hợp đồng đánh giá và helper `doGetSupportingData(...)`.
+- [Spring AI Reference – Evaluators (2.1 branch)](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/evaluation/evaluators.html): `EvaluationRequest` structure, mapping `dataList` to `{document}`, `responseContent` to `{claim}`, and `FactCheckingEvaluator` examples.
+- [Spring AI Javadoc – EvaluationRequest](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/evaluation/EvaluationRequest.html): constructors and accessors `getUserText()`, `getDataList()`, `getResponseContent()`.
+- [Spring AI Javadoc – FactCheckingEvaluator](https://docs.spring.io/spring-ai/docs/2.1.x-SNAPSHOT/api/org/springframework/ai/chat/evaluation/FactCheckingEvaluator.html): interface and `evaluate(...)` method.
+- [Spring AI Javadoc – Evaluator](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/evaluation/Evaluator.html): evaluation contract and `doGetSupportingData(...)` helper.
 
-> **Lưu ý phiên bản:** bài sử dụng cách ánh xạ và cú pháp phù hợp với tài liệu Spring AI 2.1.x. Các tài liệu thuộc phiên bản Spring AI 1.x có thể dùng constructor hoặc cách khởi tạo evaluator khác. Khi triển khai thực tế, hãy kiểm tra Javadoc của đúng bản thư viện và kiểm thử mapping với một cặp document/claim có kết quả mong đợi rõ ràng.
+> **Version note:** this article uses mapping and syntax aligned with Spring AI 2.1.x documentation. Spring AI 1.x documentation may use different constructors or evaluator initialization patterns. When implementing in practice, check the Javadoc for your exact library version and test your mapping against a document/claim pair with a clear expected outcome.

@@ -1,51 +1,51 @@
 # Strong consistency
 
-Strong consistency bảo đảm các lần đọc quan sát được trạng thái dữ liệu đã commit theo một thứ tự nhất quán. Trong một ứng dụng Spring Modulith, điều này thường có nghĩa là mọi thay đổi cần cùng đúng tại một thời điểm được thực hiện trong cùng transaction cơ sở dữ liệu: hoặc tất cả cùng commit, hoặc tất cả cùng rollback.
+Strong consistency guarantees that reads observe committed data state in a consistent order. In a Spring Modulith application, this typically means that all changes required to be true together at the same point in time are executed within the same database transaction: either all commit together, or all roll back together.
 
-Application events giúp các module giao tiếp qua hợp đồng sự kiện, nhưng bản thân việc phát event không tạo ra strong consistency. Kết quả phụ thuộc vào cách listener được gọi, transaction phase, transaction manager và nơi lưu dữ liệu. Listener bất đồng bộ sau commit phù hợp với eventual consistency; nếu nghiệp vụ yêu cầu strong consistency, các thay đổi liên quan phải tham gia cùng ranh giới transaction đồng bộ.
+Application events help modules communicate through event contracts, but publishing an event does not by itself create strong consistency. The outcome depends on how the listener is invoked, the transaction phase, the transaction manager, and where the data is stored. Asynchronous post-commit listeners fit eventual consistency; if the business logic requires strong consistency, the related changes must participate in the same synchronous transaction boundary.
 
-## 1. Strong consistency là gì?
+## 1. What is strong consistency?
 
-Strong consistency yêu cầu một thao tác đọc sau khi transaction ghi đã commit phải quan sát được trạng thái mới nhất theo thứ tự commit được bảo đảm. Trong một transaction ACID, các thay đổi liên quan được nhìn như một đơn vị nguyên tử.
+Strong consistency requires that a read operation after a write transaction commits must observe the latest state according to a guaranteed commit order. Within an ACID transaction, related changes are viewed as an atomic unit.
 
-Ví dụ, khi xác nhận đơn hàng, nghiệp vụ có thể yêu cầu:
+For example, when confirming an order, business rules may require:
 
-- đơn hàng chuyển sang `CONFIRMED`;
-- khoản giữ tồn kho được tạo;
-- hạn mức hoặc trạng thái thanh toán được cập nhật;
-- một read model quan trọng được cập nhật để các truy vấn tiếp theo thấy trạng thái nhất quán.
+- the order transitions to `CONFIRMED`;
+- an inventory reservation is created;
+- credit limit or payment status is updated;
+- a critical read model is updated so subsequent queries see a consistent state.
 
-Nếu các thay đổi này thuộc cùng một transaction database, người đọc sau commit sẽ thấy toàn bộ trạng thái mới. Nếu một bước thất bại trước commit, mọi thay đổi trong transaction được rollback.
+If these changes belong to the same database transaction, readers after commit will see the entire new state. If one step fails before commit, all changes in the transaction are rolled back.
 
-| Thuộc tính | Ý nghĩa trong trường hợp này |
+| Property | Meaning in this case |
 | --- | --- |
-| Atomicity | Các thay đổi thuộc transaction cùng commit hoặc cùng rollback. |
-| Consistency | Ràng buộc và invariant nghiệp vụ được giữ trước và sau commit. |
-| Isolation | Transaction đồng thời không quan sát trạng thái trung gian theo isolation level đã chọn. |
-| Durability | Sau khi commit thành công, dữ liệu được lưu bền vững theo bảo đảm của database. |
+| Atomicity | Changes in the transaction commit together or roll back together. |
+| Consistency | Business constraints and invariants hold before and after commit. |
+| Isolation | Concurrent transactions do not observe intermediate states according to the chosen isolation level. |
+| Durability | After a successful commit, data is durably stored according to the database's guarantees. |
 
-Strong consistency không có nghĩa mọi truy vấn trong mọi hệ thống đều tự động đọc cùng một snapshot toàn cục. Cần xác định rõ phạm vi: một database, một transaction, một aggregate hay nhiều dịch vụ phân tán. Mức isolation của database cũng ảnh hưởng đến những gì transaction đồng thời có thể quan sát.
+Strong consistency does not mean every query across every system automatically reads the same global snapshot. You need to define the scope clearly: a single database, a single transaction, an aggregate, or multiple distributed services. The database isolation level also affects what concurrent transactions can observe.
 
-## 2. Phân biệt strong consistency và eventual consistency
+## 2. Distinguishing strong consistency and eventual consistency
 
-Với eventual consistency, module nguồn commit trước, rồi projection hoặc listener bất đồng bộ cập nhật sau. Trong khoảng thời gian giữa hai bước, read model có thể còn dữ liệu cũ. Với strong consistency trong cùng database, mọi thay đổi cần nhất quán được commit trong một transaction trước khi request trả thành công.
+With eventual consistency, the source module commits first, and projections or asynchronous listeners update later. In the interval between the two steps, the read model may still contain stale data. With strong consistency in the same database, all changes that need to be consistent are committed in one transaction before the request returns success.
 
-| Tiêu chí | Strong consistency | Eventual consistency |
+| Criterion | Strong consistency | Eventual consistency |
 | --- | --- | --- |
-| Thời điểm cập nhật | Trong cùng transaction hoặc cơ chế đồng bộ có bảo đảm tương đương. | Sau commit, qua listener, queue hoặc worker. |
-| Kết quả khi một bước thất bại | Transaction chung rollback toàn bộ thay đổi thuộc phạm vi đó. | Write model có thể đã commit trong khi projection còn chờ retry. |
-| Độ trễ đọc sau ghi | Trạng thái mới có hiệu lực sau commit trong phạm vi consistency đã chọn. | Có khoảng trễ trước khi read model bắt kịp. |
-| Coupling | Các bước cần đồng bộ và phụ thuộc khả dụng của nhau. | Các module tách rời hơn về thời gian chạy. |
-| Khả năng mở rộng | Bị giới hạn bởi transaction, lock và tài nguyên chung. | Có thể scale consumer/projection độc lập, đổi lại cần xử lý lag và duplicate. |
-| Tình huống phù hợp | Invariant cần đúng ngay khi thao tác hoàn tất. | Dashboard, tìm kiếm, báo cáo hoặc thông báo có thể trễ trong giới hạn. |
+| Update timing | Within the same transaction or a synchronous mechanism with equivalent guarantees. | After commit, via a listener, queue, or worker. |
+| Outcome when a step fails | The shared transaction rolls back all changes within that scope. | The write model may have committed while the projection awaits retry. |
+| Read-after-write delay | The new state takes effect upon commit within the chosen consistency scope. | There is a delay before the read model catches up. |
+| Coupling | Steps must be synchronous and depend on each other's availability. | Modules are more decoupled at runtime. |
+| Scalability | Constrained by transactions, locks, and shared resources. | Consumers/projections can scale independently, at the cost of handling lag and duplicates. |
+| Suitable scenarios | Invariants that must hold immediately when the operation completes. | Dashboards, search, reports, or notifications that can tolerate bounded delay. |
 
-Không phải mọi dữ liệu đều cần strong consistency. Hãy áp dụng nó cho invariant thực sự cần được bảo vệ, ví dụ không cho phép xác nhận đơn nếu không giữ được tồn kho. Với dashboard hoặc báo cáo tổng hợp, eventual consistency thường đơn giản và có khả năng mở rộng tốt hơn.
+Not all data requires strong consistency. Apply it to invariants that truly need protection, such as disallowing order confirmation if inventory cannot be reserved. For dashboards or summary reports, eventual consistency is usually simpler and scales better.
 
-## 3. Strong consistency trong ranh giới một transaction
+## 3. Strong consistency within a single transaction boundary
 
-Spring Modulith không thay thế transaction manager của Spring. Nếu các module dùng cùng database và cùng transaction manager, một use case có thể gọi API công khai của module khác trong cùng transaction. Những thao tác database tham gia transaction đó sẽ cùng commit hoặc rollback.
+Spring Modulith does not replace Spring's transaction manager. If modules share the same database and the same transaction manager, a use case can call another module's public API within the same transaction. Database operations participating in that transaction will commit or roll back together.
 
-Ví dụ, module Order điều phối use case xác nhận đơn. Module Inventory công bố một API nghiệp vụ để giữ tồn kho:
+For example, the Order module orchestrates the order confirmation use case. The Inventory module exposes a business API to reserve stock:
 
 ```java
 @Service
@@ -108,13 +108,13 @@ public class InventoryManagementImpl implements InventoryManagement {
 }
 ```
 
-Với `Propagation.REQUIRED`, lời gọi từ `ConfirmOrderService` tham gia transaction hiện tại nếu transaction đó đang hoạt động. Nếu thiếu hàng và `reserve` ném exception, thay đổi tồn kho, reservation và trạng thái đơn hàng đều rollback, với điều kiện chúng dùng cùng transaction manager và cùng tài nguyên transaction.
+With `Propagation.REQUIRED`, the call from `ConfirmOrderService` joins the current transaction if one is active. If stock is insufficient and `reserve` throws an exception, the stock changes, reservation, and order status all roll back, provided they use the same transaction manager and the same transactional resource.
 
-Đây là lời gọi đồng bộ qua API công khai của module. Nó vẫn giữ ranh giới module: Order gọi một hợp đồng nghiệp vụ được Inventory công bố, không truy cập repository hoặc package nội bộ của Inventory.
+This is a synchronous call through the module's public API. It preserves module boundaries: Order invokes a business contract exposed by Inventory without accessing Inventory's internal repositories or packages.
 
-## 4. Dùng application event đồng bộ khi cần invariant chung
+## 4. Using synchronous application events when a shared invariant is needed
 
-Nếu muốn giao tiếp theo kiểu event mà vẫn giữ thay đổi trong cùng transaction, có thể dùng listener đồng bộ. Một `@EventListener` thông thường được gọi ngay trong luồng phát event. Nếu publisher phát event bên trong một phương thức `@Transactional`, các thao tác database của listener có thể tham gia transaction hiện tại khi dùng cùng transaction manager và propagation mặc định `REQUIRED`.
+If you want event-style communication while keeping changes in the same transaction, you can use a synchronous listener. A standard `@EventListener` is invoked directly on the event-publishing thread. If the publisher publishes an event inside a `@Transactional` method, the listener's database operations can join the current transaction when using the same transaction manager and the default `REQUIRED` propagation.
 
 ```java
 public record OrderConfirmationRequested(
@@ -170,13 +170,13 @@ public class ReserveInventoryOnOrderConfirmation {
 }
 ```
 
-Trong ví dụ, listener đồng bộ chạy ngay trong lời gọi `publishEvent`. Nếu `inventory.reserve` thất bại và exception được truyền ra ngoài, transaction `confirm` có thể rollback. Hãy dùng event mang ý nghĩa phù hợp: `OrderConfirmationRequested` biểu diễn yêu cầu điều phối trong transaction; `OrderConfirmed` nên biểu diễn sự kiện chỉ được công bố sau khi đơn hàng đã thực sự xác nhận.
+In this example, the synchronous listener runs right inside the `publishEvent` call. If `inventory.reserve` fails and the exception propagates outward, the `confirm` transaction can roll back. Use an event with an appropriate meaning: `OrderConfirmationRequested` represents an orchestration request within the transaction; `OrderConfirmed` should represent an event published only after the order has actually been confirmed.
 
-`@EventListener` không tự tạo transaction mới. Nó chạy trong thread gọi event. Các thao tác database của listener chỉ cùng transaction nếu có transaction đang hoạt động và propagation/resource phù hợp. Nếu listener bắt exception rồi nuốt lỗi, publisher có thể tiếp tục commit dù invariant chưa được đáp ứng.
+`@EventListener` does not automatically create a new transaction. It executes on the calling thread. The listener's database operations share the transaction only if an active transaction exists and the propagation and resources match. If the listener catches and swallows the exception, the publisher may proceed to commit even though the invariant was not satisfied.
 
-## 5. Transaction-bound listener với BEFORE_COMMIT
+## 5. Transaction-bound listeners with BEFORE_COMMIT
 
-Spring hỗ trợ `@TransactionalEventListener` để gắn listener với phase của transaction. Mặc định phase là `AFTER_COMMIT`, nhưng có thể chọn `BEFORE_COMMIT` nếu listener cần thực hiện thay đổi đồng bộ trước khi transaction commit.
+Spring supports `@TransactionalEventListener` to bind a listener to a transaction phase. The default phase is `AFTER_COMMIT`, but you can choose `BEFORE_COMMIT` if the listener needs to perform synchronous changes before the transaction commits.
 
 ```java
 @Component
@@ -195,21 +195,21 @@ public class UpdateOrderReadModel {
 }
 ```
 
-Listener `BEFORE_COMMIT` được gọi khi transaction nguồn sắp commit. Nếu listener thực hiện database write trên cùng transaction manager và không chuyển sang transaction độc lập, thay đổi projection có thể được commit cùng transaction nguồn. Nếu listener ném exception, transaction có thể rollback.
+A `BEFORE_COMMIT` listener is invoked when the source transaction is about to commit. If the listener performs database writes on the same transaction manager without switching to an independent transaction, the projection changes can commit together with the source transaction. If the listener throws an exception, the transaction can roll back.
 
-Một số lưu ý quan trọng:
+Several important considerations:
 
-- `BEFORE_COMMIT` không đồng nghĩa với `AFTER_COMMIT`; không dùng nó để gửi email hoặc gọi dịch vụ ngoài như thể commit đã chắc chắn xảy ra.
-- Không đặt `@Async` cho listener nếu invariant cần được kiểm tra đồng bộ trước commit.
-- Không dùng `REQUIRES_NEW` cho thay đổi cần rollback cùng transaction nguồn.
-- Listener chỉ được kích hoạt khi có transaction phù hợp, trừ khi bật `fallbackExecution`; hãy cân nhắc kỹ nếu event có thể được phát ngoài transaction.
-- Nếu listener ghi vào database khác hoặc dùng transaction manager khác, không có atomicity chung mặc định.
+- `BEFORE_COMMIT` is not equivalent to `AFTER_COMMIT`; do not use it to send emails or call external services as though commit were already guaranteed.
+- Do not annotate the listener with `@Async` if the invariant must be checked synchronously before commit.
+- Do not use `REQUIRES_NEW` for changes that must roll back together with the source transaction.
+- The listener is triggered only when a suitable transaction is active, unless `fallbackExecution` is enabled; consider this carefully if the event might be published outside a transaction.
+- If the listener writes to a different database or uses a different transaction manager, there is no shared atomicity by default.
 
-`@ApplicationModuleListener` được thiết kế cho giao tiếp module bất đồng bộ sau commit với transaction listener riêng theo semantics Spring Modulith. Vì vậy, không thay `@ApplicationModuleListener` vào vị trí của listener đồng bộ khi yêu cầu là tất cả thay đổi phải commit cùng nhau.
+`@ApplicationModuleListener` is designed for asynchronous post-commit inter-module communication with its own transaction listener under Spring Modulith semantics. Therefore, do not substitute `@ApplicationModuleListener` for a synchronous listener when the requirement is for all changes to commit together.
 
-## 6. Đưa read model vào cùng transaction khi thật sự cần
+## 6. Including the read model in the same transaction when truly needed
 
-Một read model quan trọng có thể được cập nhật đồng bộ trước commit để truy vấn ngay sau commit thấy trạng thái mới. Điều này phù hợp khi projection nằm trong cùng database và có chi phí cập nhật nhỏ, ổn định.
+A critical read model can be updated synchronously before commit so that queries immediately after commit see the new state. This fits when the projection resides in the same database and has a small, predictable update cost.
 
 ```java
 @Component
@@ -233,33 +233,33 @@ public class SynchronousOrderProjection {
 }
 ```
 
-Khi publisher và projection cùng tham gia một transaction, sau commit cả write model và read model cùng có trạng thái mới. Nếu projection update thất bại và exception làm transaction rollback, thay đổi nghiệp vụ nguồn cũng rollback.
+When the publisher and projection participate in the same transaction, both the write model and read model reflect the new state after commit. If the projection update fails and the exception rolls back the transaction, the source business changes also roll back.
 
-Không nên biến mọi projection thành đồng bộ. Projection dashboard, tìm kiếm hoặc báo cáo thường có thể chấp nhận eventual consistency. Cập nhật đồng bộ làm tăng thời gian giữ transaction, tăng lock contention và khiến command phụ thuộc vào hiệu năng của mọi listener tham gia.
+You should not make every projection synchronous. Dashboard, search, or reporting projections can usually tolerate eventual consistency. Synchronous updates increase transaction duration, increase lock contention, and couple command latency and availability to the performance of every participating listener.
 
-## 7. Điều kiện để strong consistency thực sự có hiệu lực
+## 7. Conditions for strong consistency to actually take effect
 
-Việc dùng annotation `@Transactional` ở nhiều nơi chưa đủ để bảo đảm một transaction chung. Cần xác minh các điều kiện sau:
+Putting `@Transactional` in multiple places is not enough to guarantee a single shared transaction. You must verify the following conditions:
 
-1. **Cùng transaction manager:** các repository tham gia đúng transaction manager được dùng bởi use case.
-2. **Cùng transactional resource:** các thay đổi cần atomicity cùng tham gia một database transaction hoặc một cơ chế phân tán được cấu hình rõ.
-3. **Propagation phù hợp:** listener/service dùng `REQUIRED` khi cần tham gia transaction hiện tại; tránh `REQUIRES_NEW` cho thay đổi cần rollback chung.
-4. **Không tách luồng:** listener cần đồng bộ không chạy trên executor khác hoặc thread khác.
-5. **Exception được truyền đúng:** lỗi vi phạm invariant phải làm transaction thất bại; không nuốt exception rồi commit.
-6. **Rollback rule phù hợp:** kiểm tra loại exception và rollback rules của Spring transaction. Mặc định, runtime exception và error thường làm rollback; checked exception cần cấu hình nếu cũng phải rollback.
-7. **Isolation phù hợp:** chọn isolation level và locking strategy để bảo vệ invariant trước các transaction cạnh tranh.
+1. **Same transaction manager:** repositories participate in the exact transaction manager used by the use case.
+2. **Same transactional resource:** changes requiring atomicity share one database transaction or a clearly configured distributed coordination mechanism.
+3. **Appropriate propagation:** listeners/services use `REQUIRED` when they must join the current transaction; avoid `REQUIRES_NEW` for changes that must roll back together.
+4. **No thread handoff:** listeners that must be synchronous do not run on another executor or thread.
+5. **Proper exception propagation:** errors violating an invariant must cause the transaction to fail; do not swallow exceptions and commit.
+6. **Appropriate rollback rules:** check exception types and Spring transaction rollback rules. By default, runtime exceptions and errors trigger rollback; checked exceptions require explicit configuration if they must also trigger rollback.
+7. **Appropriate isolation:** choose an isolation level and locking strategy to protect invariants against competing transactions.
 
-Ví dụ, `@Transactional(propagation = Propagation.REQUIRES_NEW)` trên listener sẽ tạo transaction độc lập. Nếu listener commit thành công rồi transaction nguồn rollback, thay đổi listener vẫn tồn tại. Đây không còn là atomicity chung.
+For example, `@Transactional(propagation = Propagation.REQUIRES_NEW)` on a listener creates an independent transaction. If the listener commits successfully and the source transaction then rolls back, the listener's changes still persist. That is no longer shared atomicity.
 
-Tương tự, gọi một REST API hoặc gửi message Kafka trong listener đồng bộ không khiến side effect từ xa rollback khi database transaction nguồn rollback. Lời gọi mạng có thể đã thành công ở hệ thống kia. Đối với side effect bên ngoài, dùng outbox, idempotency và quy trình bù trừ thay vì giả định transaction database có thể rollback nó.
+Similarly, calling a REST API or sending a Kafka message inside a synchronous listener does not make the remote side effect roll back when the source database transaction rolls back. The network call may already have succeeded on the remote system. For external side effects, use outbox, idempotency, and compensation workflows rather than assuming a database transaction can roll them back.
 
-## 8. Bảo vệ invariant khi có transaction đồng thời
+## 8. Protecting invariants under concurrent transactions
 
-Strong consistency còn phụ thuộc cách xử lý cạnh tranh. Hai transaction có thể cùng đọc một giá trị rồi cùng quyết định cập nhật, dẫn đến lost update hoặc vượt hạn mức nếu chỉ dựa vào kiểm tra trong Java.
+Strong consistency also depends on how concurrency is handled. Two transactions can read the same value and both decide to update it, leading to lost updates or over-allocation if you rely solely on Java-level checks.
 
-Ví dụ, còn một sản phẩm trong kho và hai đơn hàng đồng thời yêu cầu giữ một sản phẩm. Nếu cả hai transaction cùng đọc `available = 1` trước khi cập nhật, cả hai có thể cùng nghĩ rằng còn hàng.
+For example, there is one item left in stock and two concurrent orders request to reserve one unit. If both transactions read `available = 1` before updating, both may believe stock is available.
 
-Có thể bảo vệ bằng pessimistic locking:
+You can protect this with pessimistic locking:
 
 ```java
 public interface StockRepository extends JpaRepository<StockItem, UUID> {
@@ -270,7 +270,7 @@ public interface StockRepository extends JpaRepository<StockItem, UUID> {
 }
 ```
 
-Hoặc dùng optimistic locking với `@Version`:
+Or use optimistic locking with `@Version`:
 
 ```java
 @Entity
@@ -294,83 +294,83 @@ public class StockItem {
 }
 ```
 
-Khi hai transaction cùng sửa một version, transaction cập nhật sau có thể nhận optimistic locking failure và cần xử lý retry ở cấp use case. Pessimistic locking giảm xung đột bằng cách khóa hàng nhưng có thể làm tăng thời gian chờ và deadlock. Chọn chiến lược dựa trên mức cạnh tranh và invariant cần bảo vệ.
+When two transactions modify the same version concurrently, the later transaction may receive an optimistic locking failure and need retry handling at the use-case level. Pessimistic locking reduces conflicts by locking the row, but it can increase wait times and deadlocks. Choose a strategy based on contention levels and the invariant being protected.
 
-Với invariant có thể biểu diễn bằng constraint database, hãy dùng unique constraint, check constraint hoặc foreign key làm lớp bảo vệ cuối cùng. Kiểm tra ở application layer giúp trả thông báo nghiệp vụ rõ ràng; constraint database bảo vệ trước race condition và các đường ghi khác.
+For invariants that can be expressed as database constraints, use unique constraints, check constraints, or foreign keys as a final line of defense. Application-layer checks provide clear business error messages; database constraints protect against race conditions and alternative write paths.
 
-## 9. Strong consistency qua nhiều module và nhiều database
+## 9. Strong consistency across multiple modules and databases
 
-Spring Modulith giúp tổ chức module trong cùng ứng dụng, nhưng không tự tạo distributed transaction. Nếu các module dùng cùng database và cùng transaction manager, có thể duy trì atomicity qua API công khai hoặc listener đồng bộ. Nếu mỗi module có database riêng, một transaction Spring thông thường không thể commit nguyên tử trên tất cả database.
+Spring Modulith helps structure modules within a single application, but it does not automatically create distributed transactions. If modules share the same database and transaction manager, atomicity can be maintained via public APIs or synchronous listeners. If each module has its own database, a standard Spring transaction cannot commit atomically across all databases.
 
-| Kiến trúc | Mức bảo đảm khả thi |
+| Architecture | Achievable guarantee |
 | --- | --- |
-| Nhiều module, cùng database và transaction manager | Có thể dùng một ACID transaction cho các thay đổi liên quan. |
-| Nhiều module, nhiều datasource nhưng cùng một distributed transaction manager được cấu hình | Có thể dùng 2PC/JTA nếu mọi resource và hệ thống hỗ trợ; cần chấp nhận chi phí vận hành và giới hạn khả dụng. |
-| Nhiều service hoặc database độc lập, giao tiếp qua event/broker | Thường dùng eventual consistency, saga/process manager và compensation. |
-| Database + HTTP API hoặc broker bên ngoài | Không có atomicity chung mặc định; dùng outbox, idempotency và retry/bù trừ. |
+| Multiple modules, same database and transaction manager | A single ACID transaction can cover related changes. |
+| Multiple modules, multiple datasources with a configured distributed transaction manager | 2PC/JTA can be used if all resources and systems support it; operational overhead and availability limits must be accepted. |
+| Multiple independent services or databases communicating via events/broker | Typically uses eventual consistency, saga/process manager, and compensation. |
+| Database + HTTP API or external broker | No shared atomicity by default; use outbox, idempotency, and retry/compensation. |
 
-Two-phase commit (2PC) có thể phối hợp các resource hỗ trợ XA để commit hoặc rollback như một đơn vị phân tán. Tuy nhiên, 2PC tăng độ phức tạp, có thể giữ resource ở trạng thái prepared trong lúc coordinator gặp sự cố và làm giảm khả năng chịu lỗi. Chỉ dùng khi hạ tầng, database, driver và yêu cầu vận hành thực sự hỗ trợ.
+Two-phase commit (2PC) can coordinate XA-capable resources to commit or roll back as a distributed unit. However, 2PC increases complexity, can leave resources in a prepared state if the coordinator fails, and reduces fault tolerance. Use it only when your infrastructure, databases, drivers, and operational requirements genuinely support it.
 
-Với hệ thống phân tán, thường tốt hơn khi xác định invariant nào phải được kiểm tra ngay trong một service sở hữu dữ liệu, còn quy trình nhiều bước được mô hình hóa bằng saga. Saga không tạo strong consistency toàn cục; nó cung cấp tiến trình có trạng thái, retry và compensation để hệ thống hội tụ về kết quả nghiệp vụ hợp lệ.
+In distributed systems, it is usually better to determine which invariants must be enforced immediately within the single service that owns the data, while modeling multi-step workflows with a saga. A saga does not provide global strong consistency; it provides stateful progress, retries, and compensation so the system converges to a valid business outcome.
 
-## 10. Vai trò của Event Publication Registry
+## 10. Role of the Event Publication Registry
 
-Event Publication Registry theo dõi publication đến transactional listener của Spring Modulith và lưu trạng thái hoàn tất. Registry hữu ích để phát hiện publication chưa hoàn tất, hỗ trợ quan sát và phục hồi theo cấu hình persistence.
+The Event Publication Registry tracks publications to Spring Modulith transactional listeners and records completion status. The registry is useful for detecting incomplete publications, supporting observability, and enabling recovery according to persistence configuration.
 
-Registry không tự biến một listener bất đồng bộ thành strong consistency. Với `@ApplicationModuleListener`, listener được chạy sau commit trong transaction riêng; command nguồn có thể commit trước khi listener hoàn tất. Đó là eventual consistency dù publication được lưu bền vững và có thể retry.
+The registry does not by itself turn an asynchronous listener into strong consistency. With `@ApplicationModuleListener`, the listener runs after commit in its own transaction; the source command can commit before the listener completes. That is eventual consistency even though the publication is persisted durably and can be retried.
 
-Nếu cần một listener đồng bộ trong transaction nguồn, hãy chọn cơ chế listener và transaction phase phù hợp, sau đó xác minh publication tracking có bao phủ listener đó trong phiên bản Spring Modulith đang dùng. Không dựa vào bảng nội bộ của registry hoặc cập nhật SQL trực tiếp để ép publication hoàn tất.
+If you need a synchronous listener inside the source transaction, choose the appropriate listener mechanism and transaction phase, then verify whether publication tracking covers that listener in the Spring Modulith version you are using. Do not rely on internal registry tables or direct SQL updates to force publication completion.
 
-Phân biệt rõ ba kết quả:
+Clearly distinguish three outcomes:
 
-- **Command committed:** transaction nghiệp vụ nguồn đã commit.
-- **Synchronous invariant satisfied:** các thay đổi đồng bộ cần thiết đã tham gia transaction và cùng commit.
-- **Async publication completed:** listener bất đồng bộ đã hoàn tất sau commit.
+- **Command committed:** the source business transaction has committed.
+- **Synchronous invariant satisfied:** required synchronous changes joined the transaction and committed together.
+- **Async publication completed:** the asynchronous listener completed after commit.
 
-Ba kết quả có thể xảy ra ở các thời điểm khác nhau. API nên phản ánh đúng mốc mà nó cam kết với người gọi.
+These three outcomes can occur at different times. Your API should accurately reflect the milestone it promises to the caller.
 
-## 11. Kiểm thử strong consistency
+## 11. Testing strong consistency
 
-Kiểm thử cần xác nhận cả trạng thái commit và rollback, đặc biệt khi listener tham gia cùng transaction:
+Tests should verify both commit and rollback states, especially when listeners participate in the same transaction:
 
-1. Khi tất cả module xử lý thành công, write model, reservation và read model cùng commit.
-2. Khi listener đồng bộ ném exception, transaction nguồn rollback và không để lại thay đổi một phần.
-3. Khi checked exception phải rollback, cấu hình rollback rule thực hiện đúng.
-4. Khi listener vô tình dùng `REQUIRES_NEW`, kiểm thử phát hiện dữ liệu listener vẫn commit dù transaction nguồn rollback.
-5. Khi hai transaction đồng thời giữ sản phẩm cuối cùng, chỉ một transaction thành công.
-6. Unique/check constraint bảo vệ invariant khi có race condition.
-7. Truy vấn sau commit thấy trạng thái nhất quán trong phạm vi database và isolation đã chọn.
-8. Listener `@ApplicationModuleListener` được kiểm thử riêng với kỳ vọng eventual consistency, retry và publication incomplete.
-9. Side effect ngoài database được kiểm thử với outbox/idempotency hoặc compensation phù hợp.
+1. When all modules succeed, the write model, reservation, and read model commit together.
+2. When a synchronous listener throws an exception, the source transaction rolls back and leaves no partial changes.
+3. When a checked exception must trigger rollback, the configured rollback rule executes properly.
+4. When a listener accidentally uses `REQUIRES_NEW`, tests detect that the listener's data still commits even though the source transaction rolls back.
+5. When two transactions concurrently reserve the last unit in stock, only one succeeds.
+6. Unique/check constraints protect invariants under race conditions.
+7. Post-commit queries observe a consistent state within the chosen database and isolation scope.
+8. `@ApplicationModuleListener` listeners are tested separately with expectations for eventual consistency, retries, and incomplete publications.
+9. Side effects outside the database are tested with outbox/idempotency or appropriate compensation.
 
-Kiểm thử tích hợp với database thật hoặc Testcontainers giúp xác minh transaction manager, locking, isolation, unique constraint và rollback. Mock repository đơn thuần không chứng minh các thao tác thực sự cùng transaction. Với Spring Modulith, `@ApplicationModuleTest` và Scenario API có thể hỗ trợ kiểm tra giao event; cần phân biệt test listener đồng bộ trong transaction với listener bất đồng bộ sau commit.
+Integration tests with a real database or Testcontainers help verify the transaction manager, locking, isolation, unique constraints, and rollback behavior. Simply mocking repositories does not prove operations actually share a transaction. With Spring Modulith, `@ApplicationModuleTest` and the Scenario API can help test event delivery; be sure to distinguish testing in-transaction synchronous listeners from post-commit asynchronous listeners.
 
-## 12. Quan sát và vận hành
+## 12. Observability and operations
 
-Strong consistency không loại bỏ nhu cầu quan sát. Các chỉ số hữu ích gồm:
+Strong consistency does not eliminate the need for observability. Useful metrics include:
 
-- transaction duration và tỷ lệ rollback;
-- lock wait time, deadlock và optimistic locking failure;
-- constraint violation theo use case;
-- connection pool utilization và transaction timeout;
-- publication incomplete và async listener lag cho các luồng eventual consistency;
-- tỷ lệ retry và thời gian xử lý listener.
+- transaction duration and rollback rate;
+- lock wait time, deadlocks, and optimistic locking failures;
+- constraint violations by use case;
+- connection pool utilization and transaction timeouts;
+- incomplete publications and async listener lag for eventual consistency flows;
+- retry rate and listener processing duration.
 
-Log nên có correlation ID, aggregate ID, event ID và tên module/listener. Không ghi payload nhạy cảm hoặc toàn bộ dữ liệu nghiệp vụ nếu không cần. Khi điều tra, đối chiếu transaction ID, commit/rollback outcome và publication state để xác định lỗi xảy ra trong transaction nguồn hay ở chặng async sau commit.
+Logs should include correlation ID, aggregate ID, event ID, and module/listener name. Avoid logging sensitive payloads or full business data unnecessarily. When investigating, correlate the transaction ID, commit/rollback outcome, and publication state to determine whether a failure happened in the source transaction or in the post-commit async stage.
 
-Transaction đồng bộ quá dài có thể giữ lock lâu, giảm throughput và tạo deadlock. Tránh gọi dịch vụ mạng trong transaction cần strong consistency. Giữ transaction ngắn, truy cập tài nguyên theo thứ tự nhất quán và đặt timeout hợp lý.
+Overly long synchronous transactions can hold locks for too long, reduce throughput, and cause deadlocks. Avoid network calls inside transactions that require strong consistency. Keep transactions short, access resources in a consistent order, and set sensible timeouts.
 
-## 13. Checklist lựa chọn strong consistency
+## 13. Strong consistency checklist
 
-- [ ] Đã xác định invariant nghiệp vụ nào bắt buộc đúng ngay khi command trả thành công.
-- [ ] Các thay đổi cần atomicity dùng cùng transaction manager và transactional resource.
-- [ ] Listener đồng bộ hoặc `BEFORE_COMMIT` được chọn đúng phase khi cần tham gia transaction nguồn.
-- [ ] Không dùng `@ApplicationModuleListener` cho bước phải hoàn tất trước commit.
-- [ ] Propagation, rollback rules và isolation level được cấu hình có chủ đích.
-- [ ] Có locking hoặc constraint database để bảo vệ cạnh tranh cập nhật.
-- [ ] Không giả định HTTP, Kafka hoặc database khác tự tham gia transaction hiện tại.
-- [ ] Luồng phân tán được thiết kế bằng outbox, saga, idempotency và compensation khi phù hợp.
-- [ ] Kiểm thử cả commit, rollback, race condition và publication bất đồng bộ.
-- [ ] Transaction duration, lock wait, rollback và async lag được quan sát.
+- [ ] Identified which business invariants must hold immediately when the command returns success.
+- [ ] Changes requiring atomicity use the same transaction manager and transactional resource.
+- [ ] Synchronous listeners or `BEFORE_COMMIT` use the right phase when joining the source transaction.
+- [ ] `@ApplicationModuleListener` is not used for steps that must complete before commit.
+- [ ] Propagation, rollback rules, and isolation levels are configured intentionally.
+- [ ] Locking or database constraints are in place to guard against concurrent updates.
+- [ ] No assumption that HTTP, Kafka, or another database automatically joins the current transaction.
+- [ ] Distributed flows are designed with outbox, saga, idempotency, and compensation where appropriate.
+- [ ] Tests cover commit, rollback, race conditions, and asynchronous publications.
+- [ ] Transaction duration, lock waits, rollbacks, and async lag are monitored.
 
-Strong consistency phù hợp với invariant cần được bảo vệ ngay khi một thao tác hoàn tất. Trong Spring Modulith, có thể đạt điều đó khi các module phối hợp qua API công khai hoặc event listener đồng bộ cùng tham gia một transaction database. `@ApplicationModuleListener` và Event Publication Registry hỗ trợ giao event bất đồng bộ đáng tin cậy, nhưng tạo ra eventual consistency giữa write model và projection. Chọn đúng ranh giới transaction cho từng yêu cầu giúp giữ dữ liệu nhất quán mà vẫn duy trì ranh giới module rõ ràng.
+Strong consistency fits invariants that must be enforced as soon as an operation completes. In Spring Modulith, you can achieve this when modules coordinate via public APIs or synchronous event listeners participating in the same database transaction. `@ApplicationModuleListener` and the Event Publication Registry support reliable asynchronous event delivery, but they introduce eventual consistency between the write model and projections. Choosing the right transaction boundary for each requirement keeps data consistent while preserving clear module boundaries.

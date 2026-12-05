@@ -1,50 +1,50 @@
-# Biến đổi giá trị trước khi đối sánh
+# Transforming Values Before Matching
 
-Trong Query by Example (QBE), probe chứa các giá trị mẫu, còn `ExampleMatcher` mô tả cách dùng những giá trị đó để tạo điều kiện tìm kiếm. Dữ liệu nhận từ biểu mẫu thường chưa ở dạng phù hợp: email có khoảng trắng ở hai đầu, mã quốc gia viết thường hoặc chuỗi rỗng cần được coi là không có bộ lọc. Biến đổi giá trị giúp chuẩn bị đầu vào của từng thuộc tính trước khi kho dữ liệu thực hiện đối sánh.
+In Query by Example (QBE), the probe holds the sample values, while `ExampleMatcher` describes how to use those values to build search conditions. Data received from a form is often not yet in the right format: emails with leading/trailing spaces, lowercase country codes, or empty strings that need to be treated as no filter. Value transformation prepares each property's input before the data store performs matching.
 
-Spring Data Commons cung cấp abstraction `ExampleMatcher.PropertyValueTransformer` và phương thức `withTransformer(...)` cho nhu cầu này. Bài học tập trung vào cách sử dụng abstraction chung ấy, đồng thời phân biệt nó với chuẩn hóa dữ liệu khi ghi, chuyển đổi kiểu lưu trữ và các toán tử truy vấn mà từng Spring Data store hỗ trợ.
+Spring Data Commons provides the `ExampleMatcher.PropertyValueTransformer` abstraction and the `withTransformer(...)` method for this need. This lesson focuses on how to use that shared abstraction, while distinguishing it from write-time data normalization, storage type conversion, and query operators supported by each Spring Data store.
 
-## 1. Xác định giá trị nào được biến đổi
+## 1. Identifying Which Value Is Transformed
 
-Giả sử hệ thống lưu email theo chính sách nội bộ: bỏ khoảng trắng ở hai đầu và chuyển về chữ thường. Người dùng nhập:
-
-```text
-Giá trị trong probe:          "  LINH@EXAMPLE.COM  "
-Giá trị dùng để tìm kiếm:     "linh@example.com"
-Giá trị đang được lưu:        "linh@example.com"
-```
-
-Transformer xử lý giá trị lấy từ probe để tạo giá trị tìm kiếm. Nó không tự sửa bản ghi đã lưu và cũng không phải lời gọi cập nhật dữ liệu.
-
-Luồng xử lý có thể hình dung như sau:
+Suppose the system stores emails under an internal policy: trimmed at both ends and converted to lowercase. A user enters:
 
 ```text
-Đầu vào tìm kiếm
-      |
-      v
-Probe và cấu hình ExampleMatcher
-      |
-      v
-Store đọc thuộc tính, áp dụng transformer và các quy tắc matcher
-      |
-      v
-Điều kiện truy vấn phù hợp với store
-      |
-      v
-Kết quả từ repository
+Value in probe:       "  LINH@EXAMPLE.COM  "
+Value used to search: "linh@example.com"
+Stored value:         "linh@example.com"
 ```
 
-Sơ đồ thể hiện vai trò các thành phần; chi tiết dựng truy vấn do module tích hợp với kho dữ liệu thực hiện. Không nên suy ra rằng mọi store dùng cùng biểu thức truy vấn hoặc cùng cơ chế xử lý chuỗi.
+The transformer processes the value taken from the probe to produce the search value. It does not modify stored records and is not a data update call.
 
-Ba điểm cần giữ rõ:
+The processing flow can be pictured as follows:
 
-- Transformer nhận giá trị của một property path được chỉ định.
-- Kết quả transformer cung cấp giá trị để đối sánh, không định nghĩa tùy ý một toán tử truy vấn mới.
-- Việc biến đổi đầu vào không khiến dữ liệu đang lưu tự động được chuẩn hóa theo cùng quy tắc.
+```text
+Search input
+      |
+      v
+Probe and ExampleMatcher configuration
+      |
+      v
+Store reads properties, applies transformer and matcher rules
+      |
+      v
+Query condition appropriate for the store
+      |
+      v
+Results from repository
+```
 
-## 2. API `withTransformer` và hợp đồng `Optional`
+The diagram shows component roles; query-building details are handled by the module integrating with the data store. Do not assume every store uses the same query expressions or the same string-handling mechanism.
 
-Đăng ký transformer bằng tên thuộc tính Java của probe:
+Three points to keep clear:
+
+- A transformer receives the value of a specified property path.
+- The transformer's result supplies the value for matching; it does not arbitrarily define a new query operator.
+- Transforming the search input does not automatically normalize stored data under the same rule.
+
+## 2. The `withTransformer` API and the `Optional` Contract
+
+Register a transformer using the probe's Java property name:
 
 ```java
 ExampleMatcher matcher = ExampleMatcher.matchingAll()
@@ -53,33 +53,33 @@ ExampleMatcher matcher = ExampleMatcher.matchingAll()
     ));
 ```
 
-Đoạn mã sử dụng `ExampleMatcher` từ `org.springframework.data.domain` và `Locale` từ `java.util`.
+The snippet uses `ExampleMatcher` from `org.springframework.data.domain` and `Locale` from `java.util`.
 
-Hai kiểu dữ liệu của callback là:
+The callback's two data types are:
 
 ```text
-Đầu vào:  Optional<Object>
-Đầu ra:   Optional<Object>
+Input:   Optional<Object>
+Output:  Optional<Object>
 ```
 
-`PropertyValueTransformer` có hành vi của một hàm từ `Optional<Object>` sang `Optional<Object>`. Dùng `Optional` cho phép biểu diễn trường hợp không có giá trị, thay vì buộc callback luôn nhận và trả về một object cụ thể.
+`PropertyValueTransformer` behaves as a function from `Optional<Object>` to `Optional<Object>`. Using `Optional` makes it possible to represent the absence of a value instead of forcing the callback to always receive and return a concrete object.
 
-| Thành phần | Ý nghĩa khi sử dụng |
+| Component | Meaning in Use |
 | --- | --- |
-| `"email"` | Property path trong mô hình Java, không phải tên cột tùy ý |
-| `source` có giá trị | Giá trị thuộc tính cần chuẩn bị cho truy vấn |
-| `source` rỗng | Trường hợp không có giá trị; callback phải xử lý an toàn |
-| `Optional.of(value)` | Có giá trị để store tiếp tục tạo điều kiện đối sánh |
-| `Optional.empty()` | Không còn giá trị sau biến đổi; cách tạo điều kiện còn chịu chính sách null |
-| Trả về Java `null` | Vi phạm hợp đồng callback; không dùng để biểu diễn giá trị vắng mặt |
+| `"email"` | Property path in the Java model, not an arbitrary column name |
+| `source` present | Property value to prepare for the query |
+| `source` empty | Absent value case; the callback must handle it safely |
+| `Optional.of(value)` | Value available for the store to continue building the matching condition |
+| `Optional.empty()` | No value remains after transformation; condition creation is further subject to the null policy |
+| Returning Java `null` | Violates the callback contract; do not use to represent an absent value |
 
-Không gọi `source.get()` trước khi kiểm tra. Cách dùng `source.map(...)` trong ví dụ đầu giúp trường hợp rỗng được truyền tiếp an toàn.
+Do not call `source.get()` before checking presence. Using `source.map(...)` as in the initial example safely propagates the empty case.
 
-Giá trị bên trong `Optional` có kiểu khai báo là `Object`. Điều đó không có nghĩa có thể trả về tùy ý một kiểu khác với thuộc tính. Với `email` kiểu `String`, nên trả về `String`. Với `age` kiểu `Integer`, nên giữ giá trị tương thích với `Integer` và kiểu dữ liệu mà store có thể truy vấn.
+The value inside `Optional` is declared as `Object`. That does not mean you can arbitrarily return a type incompatible with the property. For a `String` `email`, return a `String`. For an `Integer` `age`, keep a value compatible with `Integer` and the data types the store can query.
 
-### `ExampleMatcher` trả về cấu hình mới
+### `ExampleMatcher` Returns a New Configuration
 
-Các phương thức cấu hình matcher trả về matcher mới. Cần giữ giá trị trả về hoặc nối chuỗi lời gọi:
+Matcher configuration methods return a new matcher. Retain the return value or chain calls:
 
 ```java
 ExampleMatcher matcher = ExampleMatcher.matchingAll();
@@ -89,18 +89,18 @@ matcher = matcher.withTransformer("email", source -> source.map(value ->
 ));
 ```
 
-Nếu chỉ gọi `matcher.withTransformer(...)` rồi tiếp tục dùng biến `matcher` cũ, cấu hình mới không được áp dụng vào `Example`.
+If you only call `matcher.withTransformer(...)` and keep using the old `matcher` variable, the new configuration is not applied to the `Example`.
 
-## 3. Ví dụ đầy đủ: tìm khách hàng theo email và mã quốc gia
+## 3. Full Example: Finding Customers by Email and Country Code
 
-Giả sử ứng dụng có hai quy ước dữ liệu:
+Suppose the application follows two data conventions:
 
-1. Email dùng cho tìm kiếm được lưu ở dạng đã trim và viết thường theo chính sách của ứng dụng.
-2. Mã quốc gia được lưu ở dạng đã trim và viết hoa, chẳng hạn `VN`.
+1. Emails used for lookup are stored trimmed and lowercased per application policy.
+2. Country codes are stored trimmed and uppercased, such as `VN`.
 
-Chính sách viết thường email phải là quyết định của miền nghiệp vụ; không coi đây là quy tắc đúng cho mọi hệ thống email. Nếu sản phẩm cần giữ dạng nhập ban đầu, có thể lưu riêng giá trị hiển thị và giá trị đã chuẩn hóa dùng để tra cứu.
+Lowercasing emails must be a domain policy decision; do not treat it as a rule that holds for every email system. If the product must preserve the originally entered form, you can store the display value separately from the normalized lookup value.
 
-### 3.1. Mô hình dùng làm probe
+### 3.1. Model Used as the Probe
 
 ```java
 public class Customer {
@@ -135,9 +135,9 @@ public class Customer {
 }
 ```
 
-Đây là phần mô hình phục vụ minh họa API chung. Khi tích hợp thực tế, cần bổ sung mapping, định danh và yêu cầu khởi tạo đối tượng theo store đang dùng. Ví dụ, mapping entity của JPA và mapping document của MongoDB thuộc trách nhiệm của module tương ứng, không được Spring Data Commons thay thế.
+This model serves to illustrate the shared API. In real integration, add mapping, identifier configuration, and object instantiation requirements according to the store in use. For instance, JPA entity mapping and MongoDB document mapping are the responsibility of their respective modules, not replaced by Spring Data Commons.
 
-### 3.2. Tạo `Example` với transformer theo thuộc tính
+### 3.2. Creating an `Example` with Per-Property Transformers
 
 ```java
 import java.util.Locale;
@@ -159,7 +159,7 @@ public final class CustomerExamples {
 
         if (isBlank(rawEmail) && isBlank(rawCountryCode)) {
             throw new IllegalArgumentException(
-                "Cần ít nhất một tiêu chí tìm kiếm không rỗng"
+                "At least one non-empty search criterion is required"
             );
         }
 
@@ -195,14 +195,14 @@ public final class CustomerExamples {
         Object raw = source.get();
         if (!(raw instanceof String)) {
             throw new IllegalArgumentException(
-                "Transformer này chỉ nhận thuộc tính String"
+                "This transformer only accepts String properties"
             );
         }
 
         String normalized = normalizer.apply((String) raw);
         if (normalized == null) {
             throw new IllegalArgumentException(
-                "Hàm chuẩn hóa không được trả về null"
+                "Normalizer must not return null"
             );
         }
 
@@ -219,19 +219,19 @@ public final class CustomerExamples {
 }
 ```
 
-Các lựa chọn trong ví dụ có mục đích cụ thể:
+Each choice in the example serves a specific purpose:
 
-- `matchingAll()` yêu cầu các điều kiện được giữ lại cùng thỏa mãn.
-- `withIgnorePaths("id")` nói rõ định danh không phải bộ lọc của màn hình này.
-- `withIgnoreNullValues()` chọn chính sách bỏ qua các giá trị vắng mặt.
-- `exact()` thể hiện ý định so khớp toàn bộ email và mã quốc gia.
-- Mỗi transformer áp dụng quy tắc riêng của đúng thuộc tính đó.
-- Chuỗi chỉ chứa khoảng trắng trở thành `Optional.empty()` sau chuẩn hóa.
-- Kiểm tra đầu phương thức ngăn trường hợp cả hai bộ lọc đều rỗng dẫn đến một truy vấn quá rộng.
+- `matchingAll()` requires all retained conditions to hold together.
+- `withIgnorePaths("id")` states clearly that the identifier is not a filter for this screen.
+- `withIgnoreNullValues()` selects the policy of ignoring absent values.
+- `exact()` expresses the intent to match the full email and country code.
+- Each transformer applies the rule specific to its own property.
+- Whitespace-only strings become `Optional.empty()` after normalization.
+- The check at the start of the method prevents both filters being empty and leading to an overly broad query.
 
-`trim()` trong bài dùng để bỏ khoảng trắng thông thường ở hai đầu. Nếu sản phẩm cần xử lý các dạng khoảng trắng Unicode hoặc ký tự đặc biệt, cần quy định rõ tập ký tự và dùng hàm chuẩn hóa tương ứng; không mặc định `trim()` xử lý mọi ký tự trông giống khoảng trắng.
+`trim()` here strips ordinary ASCII-range leading/trailing whitespace. If the product must handle Unicode whitespace variants or special characters, specify the exact character set and use an appropriate normalizer; do not assume `trim()` strips every whitespace-like character.
 
-### 3.3. Thực thi qua repository có hỗ trợ QBE
+### 3.3. Executing Through a Repository That Supports QBE
 
 ```java
 import org.springframework.data.repository.CrudRepository;
@@ -243,7 +243,7 @@ public interface CustomerRepository
 }
 ```
 
-Một đoạn sử dụng tại service có thể là:
+Usage in a service could look like:
 
 ```java
 Example<Customer> example = CustomerExamples.byContact(
@@ -254,33 +254,33 @@ Example<Customer> example = CustomerExamples.byContact(
 Iterable<Customer> customers = repository.findAll(example);
 ```
 
-Ở đây `repository` là `CustomerRepository` được ứng dụng cung cấp. Trước khi tích hợp, phải xác nhận module Spring Data và repository implementation đang dùng hỗ trợ QBE cùng các matcher được chọn. Khai báo thêm `QueryByExampleExecutor` vào interface không tự bổ sung khả năng QBE cho một store chưa hỗ trợ nó.
+Here `repository` is a `CustomerRepository` provided by the application. Before integrating, confirm that the Spring Data module and repository implementation in use support QBE along with the selected matchers. Adding `QueryByExampleExecutor` to the interface does not automatically add QBE support to a store that lacks it.
 
-Với dữ liệu lưu đúng hai quy ước ở đầu ví dụ, ý nghĩa tìm kiếm mong muốn là:
+With stored data adhering to the two conventions at the start of the example, the intended search meaning is:
 
 ```text
-email bằng "linh@example.com"
-VÀ
-countryCode bằng "VN"
+email equals "linh@example.com"
+AND
+countryCode equals "VN"
 ```
 
-Đây là mô tả điều kiện, không phải cam kết rằng mọi store sinh cùng một câu SQL. Việc so sánh cụ thể còn chịu quy tắc chuỗi, collation và khả năng của kho dữ liệu.
+This is a condition description, not a guarantee that every store generates the same SQL statement. Actual comparison also depends on string rules, collation, and data store capabilities.
 
-## 4. Phân biệt transformer với quy tắc đối sánh chuỗi
+## 4. Distinguishing Transformers from String Matching Rules
 
-Transformer trả lời câu hỏi: “Giá trị nào sẽ được dùng để tìm?”. String matcher trả lời câu hỏi: “Giá trị đó được so sánh như thế nào?”.
+A transformer answers: "Which value will be used to search?" A string matcher answers: "How is that value compared?"
 
-| Nhu cầu | Cấu hình hoặc nơi xử lý phù hợp |
+| Need | Suitable Configuration or Processing Layer |
 | --- | --- |
-| Bỏ khoảng trắng ở hai đầu giá trị nhập | Transformer hoặc bước chuẩn hóa đầu vào |
-| Chuẩn hóa mã định danh về chữ hoa | Transformer theo chính sách miền nghiệp vụ |
-| So sánh toàn bộ chuỗi | `GenericPropertyMatchers.exact()` nếu store hỗ trợ |
-| So sánh tiền tố hoặc chuỗi con | `startsWith()` hoặc `contains()` nếu store hỗ trợ |
-| Bỏ qua hoa thường khi đối sánh | `ignoreCase()` theo khả năng của store |
-| Chuẩn hóa tất cả bản ghi khi ghi | Luồng ghi dữ liệu và chính sách lưu trữ |
-| Chuyển một thuộc tính sang kiểu lưu trữ khác | Cơ chế conversion/mapping của store |
+| Trim whitespace from input values | Transformer or input normalization step |
+| Normalize an identifier code to uppercase | Transformer per business domain policy |
+| Compare the entire string | `GenericPropertyMatchers.exact()` if supported by the store |
+| Compare prefix or substring | `startsWith()` or `contains()` if supported by the store |
+| Ignore case during matching | `ignoreCase()` per store capabilities |
+| Normalize all records on write | Data write flow and storage policy |
+| Convert a property to another storage type | Store's conversion/mapping mechanism |
 
-Ví dụ, một trường tên có thể cần bỏ khoảng trắng ở hai đầu nhưng vẫn tìm theo tiền tố và bỏ qua hoa thường:
+For instance, a name field may need whitespace trimmed at both ends while still searching by prefix and ignoring case:
 
 ```java
 ExampleMatcher matcher = ExampleMatcher.matchingAll()
@@ -293,65 +293,65 @@ ExampleMatcher matcher = ExampleMatcher.matchingAll()
     ));
 ```
 
-Đoạn mã áp dụng cho mô hình có thuộc tính `displayName` kiểu `String`. Nếu dữ liệu nhập có thể toàn khoảng trắng, cần bổ sung chính sách bỏ tiêu chí như helper ở ví dụ đầy đủ.
+This snippet applies to a model with a `String` `displayName` property. If inputs can be whitespace-only, add a criterion-dropping policy like the helper in the full example.
 
-Không nên tự thêm `%` vào giá trị để giả lập `contains()`:
+Do not manually add `%` to values to simulate `contains()`:
 
 ```java
-// Tránh: phụ thuộc cách store hiểu hoặc escape ký tự phần trăm.
+// Avoid: depends on how the store interprets or escapes the percent character.
 .withTransformer("displayName", source -> source.map(value ->
     "%" + value + "%"
 ));
 ```
 
-Dấu `%` trong SQL, biểu thức chính quy và phép tìm kiếm chuỗi của các store không có cùng ngữ nghĩa. Hãy mô tả cách đối sánh bằng matcher được hỗ trợ, thay vì nhét cú pháp truy vấn vào dữ liệu.
+The `%` character does not share the same semantics across SQL, regular expressions, and string search in different stores. Express matching behavior using a supported matcher instead of embedding query syntax into data.
 
-Tương tự, chuyển giá trị tìm kiếm sang chữ thường không tương đương với cấu hình bỏ qua hoa thường ở phía kho dữ liệu. Nếu bản ghi chứa `Linh@Example.com`, transformer tạo `linh@example.com` chưa đủ bảo đảm tìm thấy bản ghi đó trong một phép so sánh có phân biệt hoa thường.
+Similarly, converting the search value to lowercase is not equivalent to configuring case-insensitive matching on the data store side. If a record stores `Linh@Example.com`, a transformer producing `linh@example.com` is not enough to guarantee finding that record under a case-sensitive comparison.
 
-## 5. `null`, chuỗi rỗng và `Optional.empty()`
+## 5. `null`, Empty Strings, and `Optional.empty()`
 
-Đây là phần dễ gây lỗi nhất khi thiết kế transformer.
+This is the most error-prone area when designing transformers.
 
-### 5.1. Chuỗi rỗng vẫn là một giá trị
+### 5.1. An Empty String Is Still a Value
 
-Trong Java, `""` và `null` khác nhau. Nếu transformer trả về `Optional.of("")`, matcher vẫn nhận được một giá trị chuỗi. Không thể mặc định rằng QBE sẽ hiểu đó là yêu cầu bỏ qua thuộc tính. Cách store biểu diễn chuỗi rỗng cũng có thể khác nhau.
+In Java, `""` and `null` differ. If a transformer returns `Optional.of("")`, the matcher still receives a string value. You cannot assume QBE will interpret that as a request to ignore the property. How stores represent empty strings can also vary.
 
-Nếu sản phẩm quy định ô tìm kiếm trống nghĩa là không lọc theo trường đó, cần chủ động biến chuỗi rỗng sau chuẩn hóa thành `Optional.empty()` và chọn chính sách null phù hợp.
+If the product defines an empty search box as "do not filter by that field," actively turn normalized empty strings into `Optional.empty()` and pick the matching null policy.
 
-### 5.2. Ý nghĩa của giá trị vắng mặt phụ thuộc null handler
+### 5.2. The Meaning of an Absent Value Depends on the Null Handler
 
-Với chính sách bỏ qua null như ví dụ, giá trị vắng mặt sau biến đổi được dùng để bỏ tiêu chí tương ứng trong triển khai QBE hỗ trợ cơ chế này. Không mở rộng kết luận đó thành quy tắc “`Optional.empty()` luôn bỏ điều kiện”.
+With a null-ignoring policy like in the example, an absent value after transformation drops the corresponding criterion in QBE implementations that support this mechanism. Do not generalize that into a rule that "`Optional.empty()` always removes the condition."
 
-Nếu đổi sang `withIncludeNullValues()`, giá trị vắng mặt có thể được diễn giải thành điều kiện tìm dữ liệu null theo cách triển khai của store. Khi cần bỏ qua một thuộc tính bất kể giá trị và chính sách null, dùng `withIgnorePaths(...)`.
+If you switch to `withIncludeNullValues()`, an absent value may be interpreted as a condition matching null data according to the store's implementation. To ignore a property regardless of its value and null policy, use `withIgnorePaths(...)`.
 
-| Đầu vào hoặc kết quả | Chính sách trong ví dụ | Ý định truy vấn |
+| Input or Result | Policy in Example | Query Intent |
 | --- | --- | --- |
-| Email `"  LINH@EXAMPLE.COM "` | Chuẩn hóa rồi đối sánh chính xác | Lọc theo `linh@example.com` |
-| Email `"   "` | Chuẩn hóa thành vắng mặt, bỏ qua null | Không lọc theo email |
-| Email `null` | Giữ trạng thái vắng mặt, bỏ qua null | Không lọc theo email |
-| Mã quốc gia `" vn "` | Chuẩn hóa rồi đối sánh chính xác | Lọc theo `VN` |
-| Cả hai đầu vào rỗng | Kiểm tra trước khi tạo `Example` | Từ chối yêu cầu tìm kiếm thiếu tiêu chí |
+| Email `"  LINH@EXAMPLE.COM "` | Normalize then exact match | Filter by `linh@example.com` |
+| Email `"   "` | Normalize to absent, ignore null | Do not filter by email |
+| Email `null` | Keep absent, ignore null | Do not filter by email |
+| Country code `" vn "` | Normalize then exact match | Filter by `VN` |
+| Both inputs empty | Validate before creating `Example` | Reject search request lacking criteria |
 
-Bảng mô tả chính sách của ví dụ, không thay cho việc xác nhận hành vi của store tích hợp.
+The table describes the example's policy, not a substitute for verifying the integrated store's behavior.
 
-### 5.3. Chú ý các thuộc tính primitive
+### 5.3. Watch Out for Primitive Properties
 
-Một probe lớn có thể chứa `boolean enabled` hoặc `int score`. Các trường này luôn có giá trị mặc định như `false` hay `0`; chúng không biểu diễn được trạng thái vắng mặt bằng `null`.
+A larger probe might include `boolean enabled` or `int score`. These fields always carry default values such as `false` or `0`; they cannot represent absence with `null`.
 
-Nếu không thuộc phạm vi tìm kiếm, khai báo rõ:
+If they are outside the search scope, declare that explicitly:
 
 ```java
 ExampleMatcher matcher = ExampleMatcher.matchingAll()
     .withIgnorePaths("id", "enabled", "score");
 ```
 
-Nếu nghiệp vụ cần phân biệt “không lọc” với “lọc bằng false”, có thể cân nhắc kiểu wrapper như `Boolean` trong mô hình phù hợp hoặc thiết kế bước dựng probe riêng. Transformer cho email không tự loại bỏ các điều kiện phát sinh từ thuộc tính khác.
+If business logic must distinguish "no filter" from "filter by false," consider wrapper types such as `Boolean` in an appropriate model or design a separate probe-building step. A transformer on email will not remove conditions originating from other properties.
 
-## 6. Không sửa probe bên trong transformer
+## 6. Do Not Mutate the Probe Inside a Transformer
 
-Transformer nên là hàm thuần: cùng đầu vào cho cùng kết quả, không có tác dụng phụ và không phụ thuộc trạng thái thay đổi.
+A transformer should be a pure function: same input yields same output, no side effects, and no dependence on mutable state.
 
-Không nên viết:
+Do not write:
 
 ```java
 .withTransformer("email", source -> {
@@ -361,23 +361,23 @@ Không nên viết:
 });
 ```
 
-Đoạn mã vừa thay đổi đối tượng tìm kiếm vừa ghi nhận sự kiện ngay trong lúc dựng điều kiện. Điều này khiến hành vi khó dự đoán nếu matcher được tái sử dụng, truy vấn được thực thi lại hoặc repository đi qua các nhánh xử lý khác nhau.
+This snippet both mutates the search object and records an event right during condition construction. That makes behavior unpredictable if the matcher is reused, the query is re-executed, or the repository takes different code paths.
 
-Hãy để transformer chỉ tính giá trị trả về. Ghi log nghiệp vụ, kiểm tra quyền và ghi audit của hành động tìm kiếm ở service hoặc cơ chế phù hợp. Auditing entity của Spring Data cũng là một trách nhiệm khác với việc biến đổi giá trị của QBE.
+Keep transformers solely focused on computing the returned value. Handle business logging, authorization checks, and search auditing in the service or an appropriate layer. Spring Data entity auditing is also a separate responsibility from QBE value transformation.
 
-Không dùng callback để gọi repository khác, gọi API từ xa hoặc tra bảng quy đổi thay đổi liên tục. Nếu cần ánh xạ mã bên ngoài sang mã nội bộ, hoàn thành bước đó trước khi tạo probe và xử lý lỗi ngay tại bước chuẩn bị đầu vào.
+Do not use callbacks to invoke another repository, call remote APIs, or look up rapidly changing translation tables. If you need to map an external code to an internal code, complete that step before creating the probe and handle errors right during input preparation.
 
-`ExampleMatcher` có thể được dùng lại khi các callback an toàn để dùng chung. Tuy nhiên, probe thường là một đối tượng mutable và `Example.of(...)` không phải cam kết tạo bản sao sâu của probe. Vì vậy, không thay đổi probe sau khi đã tạo `Example`, đặc biệt khi có nhiều luồng cùng sử dụng.
+`ExampleMatcher` can be reused when its callbacks are safe to share. However, a probe is usually a mutable object, and `Example.of(...)` does not promise to deep-copy the probe. Therefore, do not mutate the probe after creating the `Example`, especially across concurrent threads.
 
-## 7. Property path, kiểu dữ liệu và phạm vi hỗ trợ
+## 7. Property Paths, Data Types, and Support Boundaries
 
-### 7.1. Dùng tên thuộc tính của mô hình
+### 7.1. Use Model Property Names
 
-`withTransformer("email", ...)` tham chiếu thuộc tính Java `email`. Nó không đổi tên thuộc tính truy vấn và không ánh xạ `email` thành một trường khác như `emailNormalized`.
+`withTransformer("email", ...)` references the Java property `email`. It does not rename the queried property and does not map `email` onto another field such as `emailNormalized`.
 
-Nếu mô hình có trường tra cứu riêng, cần đặt giá trị trên đúng trường đó trong probe và cấu hình transformer cho đúng property path.
+If the model has a dedicated lookup field, populate the value on that exact field in the probe and configure the transformer for that exact property path.
 
-Với thuộc tính lồng nhau, có thể gặp cấu hình dạng:
+For nested properties, you may see configuration like:
 
 ```java
 .withTransformer("address.city", source -> source.map(value ->
@@ -385,38 +385,38 @@ Với thuộc tính lồng nhau, có thể gặp cấu hình dạng:
 ));
 ```
 
-Chỉ dùng cách này khi mô hình và store hỗ trợ đường dẫn đó trong QBE. Cú pháp có dấu chấm không tự tạo khả năng truy vấn mọi association, collection, map hoặc phần tử mảng.
+Use this only when both the model and the store support that path in QBE. Dot syntax does not automatically enable querying arbitrary associations, collections, maps, or array elements.
 
-### 7.2. Transformer không phải bộ chuyển đổi mọi kiểu dữ liệu
+### 7.2. Transformers Are Not Arbitrary Type Converters
 
-Giả sử thuộc tính `age` là `Integer`. Không nên trả về chuỗi `"18"` rồi kỳ vọng store tự sửa mọi khác biệt về kiểu. Càng không nên đưa một DTO như `AgeRange(18, 30)` vào vị trí giá trị tuổi để mong sinh điều kiện khoảng.
+Suppose property `age` is an `Integer`. Do not return the string `"18"` expecting the store to fix every type mismatch. Even less should you supply a DTO like `AgeRange(18, 30)` in place of an age value hoping to generate a range condition.
 
-Nếu biểu mẫu gửi tuổi dưới dạng chuỗi, luồng xử lý nên là:
+If a form submits age as a string, the processing flow should be:
 
 ```text
-Chuỗi đầu vào
-    -> kiểm tra và parse thành Integer
-    -> đặt Integer lên probe
-    -> dùng QBE với ngữ nghĩa mà store hỗ trợ
+Input string
+    -> validate and parse into Integer
+    -> set Integer on probe
+    -> use QBE with semantics supported by the store
 ```
 
-Với ngày giờ, xác định múi giờ và đơn vị nghiệp vụ trước khi truy vấn. Biến đổi timestamp về đầu ngày rồi dùng đối sánh bằng không đồng nghĩa với việc tìm toàn bộ bản ghi trong ngày đó.
+For dates and times, establish the time zone and business unit before querying. Truncating a timestamp to the start of the day and using equality matching is not equivalent to finding all records on that day.
 
-### 7.3. Không mở rộng QBE thành ngôn ngữ truy vấn tùy ý
+### 7.3. Do Not Stretch QBE into an Arbitrary Query Language
 
-Transformer không tự biểu diễn được:
+A transformer cannot on its own express:
 
-- Khoảng giá trị như tuổi từ 18 đến 30.
-- Nhóm điều kiện lồng nhau theo mọi biểu thức Boolean.
-- Join hoặc đối sánh collection tùy ý.
-- Tìm kiếm toàn văn, bỏ dấu hoặc xếp hạng độ liên quan.
-- Một toán tử mới chỉ bằng cách trả về object hoặc chuỗi đặc biệt.
+- Value ranges such as age from 18 to 30.
+- Nested condition groups with arbitrary Boolean expressions.
+- Arbitrary joins or collection matching.
+- Full-text search, accent stripping, or relevance ranking.
+- A new operator merely by returning a special object or string.
 
-Khi yêu cầu vượt khả năng QBE của store, chọn cơ chế truy vấn phù hợp mà module đó cung cấp, chẳng hạn derived query, truy vấn khai báo hoặc API truy vấn động tương ứng. Việc chọn cơ chế dựa trên ngữ nghĩa cần diễn đạt, không dựa trên độ dài callback.
+When requirements exceed the store's QBE capabilities, choose a suitable query mechanism provided by that module, such as derived queries, explicit queries, or dynamic query APIs. Base the choice of mechanism on the semantics you need to express, not on callback length.
 
-## 8. Chuẩn hóa đầu vào và chuẩn hóa dữ liệu lưu trữ
+## 8. Input Normalization vs. Stored Data Normalization
 
-Giả sử kho dữ liệu đang có ba giá trị:
+Suppose the data store currently contains three values:
 
 ```text
 linh@example.com
@@ -424,49 +424,49 @@ Linh@Example.com
   linh@example.com
 ```
 
-Transformer chỉ biến đổi đầu vào thành `linh@example.com`. Trong phép đối sánh có phân biệt hoa thường và khoảng trắng, không có cơ sở để coi cả ba bản ghi đều khớp.
+The transformer only converts the input to `linh@example.com`. In a case-sensitive and whitespace-sensitive comparison, there is no basis for expecting all three records to match.
 
-Một thiết kế nhất quán cần quyết định:
+A consistent design must decide:
 
-1. Dữ liệu có được chuẩn hóa ngay khi ghi không?
-2. Có cần giữ giá trị nhập ban đầu để hiển thị không?
-3. Có trường riêng phục vụ tra cứu hoặc ràng buộc duy nhất không?
-4. Dữ liệu cũ sẽ được chuẩn hóa như thế nào?
-5. Phép so sánh và chỉ mục của store có phù hợp với quy tắc đó không?
+1. Is data normalized right at write time?
+2. Must the originally entered value be kept for display?
+3. Is there a separate field for lookup or uniqueness constraints?
+4. How will legacy data be normalized?
+5. Do the store's comparison rules and indexes align with that rule?
 
-`Locale.ROOT` giúp quy tắc chuyển hoa thường cho mã kỹ thuật không phụ thuộc locale mặc định của máy chạy. Tuy vậy, đây không phải lựa chọn tự động cho mọi loại văn bản ngôn ngữ tự nhiên. Tên người, nội dung tiếng Việt và mã định danh có thể cần các chính sách khác nhau.
+`Locale.ROOT` keeps casing rules for technical codes independent of the host machine's default locale. Even so, it is not an automatic choice for every natural-language text. Personal names, Vietnamese content, and identifier codes may require different policies.
 
-Việc chỉ chuẩn hóa giá trị tham số cũng không bảo đảm một truy vấn luôn dùng chỉ mục. Collation, các thao tác phía store khi bỏ qua hoa thường, kiểu matcher và cấu trúc chỉ mục đều có thể ảnh hưởng kế hoạch thực thi.
+Nor does normalizing parameter values alone guarantee a query will always use an index. Collation, store-side operations for case-insensitive matching, matcher types, and index structures can all affect execution plans.
 
-## 9. Những lỗi thường gặp và cách sửa
+## 9. Common Issues and Fixes
 
-| Biểu hiện | Nguyên nhân có thể gặp | Cách xử lý |
+| Symptom | Possible Cause | Fix |
 | --- | --- | --- |
-| Khoảng trắng vẫn khiến tìm kiếm không khớp | Không giữ matcher trả về hoặc cấu hình sai property path | Gán lại matcher, kiểm tra tên thuộc tính và `Example` thực sự được truyền |
-| Email đã lowercase nhưng vẫn không tìm thấy | Dữ liệu lưu có dạng khác; đối sánh đang phân biệt hoa thường | Kiểm tra chính sách lưu, collation và khả năng `ignoreCase()` của store |
-| Xóa nội dung ô tìm kiếm nhưng kết quả bị lọc lạ | Trả `Optional.of("")` hoặc đang include null | Định nghĩa rõ chính sách bỏ tiêu chí, dùng empty cùng null handler phù hợp |
-| Truy vấn trả về quá nhiều dữ liệu | Mọi điều kiện đều bị loại bỏ sau chuẩn hóa | Kiểm tra bộ lọc còn hiệu lực trước khi gọi repository |
-| Phát sinh lỗi ép kiểu | Dùng transformer chuỗi cho thuộc tính khác kiểu | Tách transformer theo kiểu thuộc tính và kiểm tra hợp đồng giá trị |
-| Kết quả khác giữa các máy | Dùng locale mặc định cho chuyển hoa thường | Chọn locale rõ ràng theo chính sách nghiệp vụ |
-| Có điều kiện `false` hoặc `0` ngoài ý muốn | Probe có thuộc tính primitive chưa được bỏ qua | Dùng `withIgnorePaths(...)` hoặc thiết kế dữ liệu biểu diễn được trạng thái vắng mặt |
-| Dữ liệu thay đổi trong lúc tìm kiếm | Transformer có tác dụng phụ hoặc probe bị sửa sau khi tạo example | Giữ callback thuần và ổn định probe trong suốt lần thực thi |
+| Whitespace still prevents matching | Discarded returned matcher or wrong property path | Reassign matcher, verify property name and actual `Example` passed |
+| Lowercased email still not found | Stored data has a different form; comparison is case-sensitive | Check storage policy, collation, and store's `ignoreCase()` support |
+| Cleared search box yet results are filtered oddly | Returned `Optional.of("")` or include-null is active | Define criterion-dropping policy explicitly, use empty with matching null handler |
+| Query returns too much data | All conditions were dropped after normalization | Check remaining active filters before calling repository |
+| Class-cast error occurs | Used string transformer on a non-string property | Separate transformers by property type and verify value contract |
+| Results differ across machines | Used default locale for case conversion | Pick an explicit locale matching business policy |
+| Unintended `false` or `0` condition appears | Probe has primitive properties not yet ignored | Use `withIgnorePaths(...)` or design data to represent absence |
+| Data changes during search | Transformer has side effects or probe mutated after example creation | Keep callbacks pure and keep probe immutable during execution |
 
-Không ghi trực tiếp email, số điện thoại hoặc dữ liệu nhạy cảm vào log chỉ để quan sát transformer. Khi cần chẩn đoán, ưu tiên ghi tên thuộc tính, việc tiêu chí có được giữ lại hay không và giá trị đã che phù hợp.
+Do not log raw emails, phone numbers, or sensitive data directly just to observe a transformer. When diagnosing issues, prefer logging the property name, whether the criterion was retained, and appropriately masked values.
 
-## 10. Tự thực hành và đối chiếu hành vi
+## 10. Practice and Behavior Verification
 
-Dùng store hỗ trợ QBE của ứng dụng và chuẩn bị dữ liệu theo chính sách đã chọn. Có thể lần lượt kiểm tra các tình huống sau:
+Use the application's QBE-capable store and prepare data following the chosen policy. You can check these scenarios one by one:
 
-| Tình huống | Điều cần quan sát |
+| Scenario | What to Observe |
 | --- | --- |
-| Nhập `"  LINH@EXAMPLE.COM  "` cùng `" vn "` | Giá trị tìm kiếm tương ứng là email đã chuẩn hóa và mã `VN` |
-| Chỉ nhập mã quốc gia | Không xuất hiện điều kiện email ngoài ý muốn |
-| Nhập email toàn khoảng trắng và mã quốc gia hợp lệ | Email được coi là thiếu tiêu chí theo null handler đã chọn |
-| Để trống cả hai trường | Bước kiểm tra đầu vào từ chối trước khi gọi repository |
-| Có bản ghi email lưu khác quy tắc chuẩn hóa | Phân biệt được ảnh hưởng của dữ liệu lưu và matcher |
-| Chuyển sang include null trong một ví dụ riêng | Quan sát cách store diễn giải giá trị vắng mặt, không dùng giả định cũ |
-| Mô hình có thêm trường primitive | Không phát sinh bộ lọc ngoài phạm vi màn hình tìm kiếm |
+| Enter `"  LINH@EXAMPLE.COM  "` and `" vn "` | Resulting search values are normalized email and code `VN` |
+| Enter only country code | No unintended email condition appears |
+| Enter whitespace-only email and valid country code | Email is treated as missing criterion per chosen null handler |
+| Leave both fields blank | Input validation rejects before calling repository |
+| Record exists with email stored outside normalization rules | Distinguish effect of stored data vs. matcher |
+| Switch to include null in a separate example | Observe how the store interprets absent values without old assumptions |
+| Model gains an extra primitive field | No filter leaks beyond the search screen's scope |
 
-Khi kiểm tra callback riêng, tập trung vào giá trị đầu vào, đầu ra và kiểu dữ liệu. Khi kiểm tra repository, tập trung vào tập bản ghi thực sự khớp trên store đích. Hai lớp kiểm tra giải quyết hai câu hỏi khác nhau: transformer chuẩn bị gì và store diễn giải điều kiện như thế nào.
+When unit-testing the callback alone, focus on input values, output values, and data types. When testing against the repository, focus on the set of records actually matched in the target store. The two test layers answer two different questions: what the transformer prepares and how the store interprets the condition.
 
-`withTransformer` phù hợp khi cần điều chỉnh giá trị của từng thuộc tính trước đối sánh trong QBE. Dùng nó hiệu quả đòi hỏi thống nhất ba quyết định: quy tắc chuẩn hóa đầu vào, matcher dùng để so sánh và khả năng thực tế của kho dữ liệu.
+`withTransformer` fits when per-property values need adjustment before matching in QBE. Using it effectively requires aligning three decisions: input normalization rules, the matcher used for comparison, and the actual capabilities of the data store.

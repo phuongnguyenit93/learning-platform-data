@@ -1,60 +1,60 @@
-# Đối chiếu tùy chọn Reactive với tùy chọn Servlet
+# Comparing Reactive Options with Servlet Options
 
-## 1. Bài toán: chuyển cấu hình firewall từ Spring MVC sang WebFlux
+## 1. Problem: Migrating Firewall Configuration from Spring MVC to WebFlux
 
-Một nhóm phát triển đang chuyển ứng dụng Spring MVC/Servlet sang Spring WebFlux. Ứng dụng bảo vệ API `/api/**`, trang quản trị `/admin/**` và tài nguyên công khai `/public/**`. Trong phiên bản Servlet, nhóm từng tùy chỉnh `StrictHttpFirewall` để giới hạn HTTP methods, không cho phép matrix variables và xử lý request bị từ chối với status HTTP 400. Khi chuyển sang Reactive, một thành viên chỉ đổi tên class rồi giữ nguyên toàn bộ imports, types và cách xử lý exception.
+A development team is migrating a Spring MVC/Servlet application to Spring WebFlux. The application protects `/api/**`, `/admin/**`, and public resources `/public/**`. In the Servlet version, the team customized `StrictHttpFirewall` to restrict HTTP methods, disallow matrix variables, and handle rejected requests with HTTP 400. When migrating to Reactive, a team member simply renamed the class while keeping all imports, types, and exception handling unchanged.
 
-Kết quả có thể là:
+The likely outcomes:
 
-- Code không biên dịch vì `setAllowedHttpMethods(...)` nhận **kiểu phần tử khác nhau**;
-- Bean `StrictHttpFirewall` vẫn được tạo nhưng **không có tác dụng** với `WebFilterChainProxy`;
-- Handler bắt `RequestRejectedException` không nhận `ServerExchangeRejectedException`;
-- Unit test Servlet vẫn pass, nhưng HTTP server Reactive/gateway lại chuẩn hóa hoặc từ chối URL theo cách khác;
-- Một URL hợp lệ không match bất kỳ `SecurityWebFilterChain` nào đi tiếp tới handler mà thiếu security filters mong muốn;
-- CORS preflight `OPTIONS` hoặc thao tác `HEAD` bị chặn vì method allowlist được sao chép không đủ.
+- Code fails to compile because `setAllowedHttpMethods(...)` takes **a different element type**;
+- A `StrictHttpFirewall` Bean still gets created yet **has no effect** on `WebFilterChainProxy`;
+- A handler catching `RequestRejectedException` never receives `ServerExchangeRejectedException`;
+- Servlet unit tests still pass, yet the Reactive HTTP server/gateway normalizes or rejects URLs differently;
+- A valid URL matching no `SecurityWebFilterChain` proceeds to the handler without the intended security filters;
+- CORS preflight `OPTIONS` or `HEAD` operations get blocked because the copied method allowlist was incomplete.
 
-Bài này nằm trong chương **Firewall trên Reactive** của mô-đun **SPRING_SECURITY_HTTP_PROTECTION**. Phạm vi mô-đun là xây dựng các lớp phòng vệ HTTP/trình duyệt trong Spring Security, gồm CSRF, CORS, security headers, CSP, HSTS, HTTP firewall và bảo vệ session; học viên làm việc với cả **Servlet** và **Reactive**, kiểm thử tình huống tấn công web và chẩn đoán xung đột khi triển khai.
+This lesson belongs to the **Firewall on Reactive** chapter of the **SPRING_SECURITY_HTTP_PROTECTION** module. The module's scope covers building HTTP/browser defenses in Spring Security, including CSRF, CORS, security headers, CSP, HSTS, HTTP firewall, and session protection; learners work with both **Servlet** and **Reactive**, testing web attack scenarios and diagnosing deployment conflicts.
 
-Chủ đề cụ thể **“Đối chiếu tùy chọn Reactive với tùy chọn Servlet”** không chỉ liệt kê hai class gần tên nhau. Mục tiêu là hiểu điểm tương đồng về **chính sách bảo mật**, điểm khác về **hợp đồng API và luồng runtime**, rồi biết cách chuyển đổi cấu hình mà không vô tình nới lỏng bảo vệ.
+The specific topic **"Comparing Reactive Options with Servlet Options"** does not merely list two similarly named classes. The goal is to understand similarities in **security policy**, differences in **API contracts and runtime flows**, and how to migrate configurations without accidentally relaxing protections.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-1. Lập bảng ánh xạ đúng giữa `StrictHttpFirewall`/`HttpFirewall` (Servlet) và `StrictServerWebExchangeFirewall`/`ServerWebExchangeFirewall` (Reactive).
-2. Giải thích khác biệt giữa `FilterChainProxy` + servlet `Filter` và `WebFilterChainProxy` + `WebFilter`.
-3. Chuyển method allowlist từ `Collection<String>` sang `Collection<HttpMethod>` một cách chính xác.
-4. Nhận diện các nhóm tùy chọn tương đồng: semicolon, encoded slash, backslash, encoded percent, hostname và predicate header/parameter.
-5. So sánh `RequestRejectedHandler` với `ServerExchangeRejectedHandler` và các status handlers tương ứng.
-6. Hiểu khác biệt giữa `FirewalledRequest`/`HttpServletResponse` và `Mono<ServerWebExchange>`.
-7. Viết cả cấu hình và kiểm thử đúng stack bằng MockMvc/Servlet request mocks hoặc StepVerifier/WebTestClient.
-8. Phân tích các bất biến bảo mật giữ nguyên khi chuyển stack: CORS, CSRF, authorization, service/tenant checks, proxy normalization, no-store và security headers.
-9. Xây checklist di chuyển và regression test theo các tình huống request thực tế.
+1. Build an accurate mapping table between `StrictHttpFirewall`/`HttpFirewall` (Servlet) and `StrictServerWebExchangeFirewall`/`ServerWebExchangeFirewall` (Reactive).
+2. Explain differences between `FilterChainProxy` + servlet `Filter` and `WebFilterChainProxy` + `WebFilter`.
+3. Migrate method allowlists from `Collection<String>` to `Collection<HttpMethod>` accurately.
+4. Identify corresponding option groups: semicolons, encoded slashes, backslashes, encoded percents, hostnames, and header/parameter predicates.
+5. Compare `RequestRejectedHandler` with `ServerExchangeRejectedHandler` and their respective status handlers.
+6. Understand the differences between `FirewalledRequest`/`HttpServletResponse` and `Mono<ServerWebExchange>`.
+7. Write both configurations and tests for the right stack using `MockMvc`/Servlet request mocks or `StepVerifier`/`WebTestClient`.
+8. Analyze security invariants that stay unchanged when switching stacks: CORS, CSRF, authorization, service/tenant checks, proxy normalization, `no-store`, and security headers.
+9. Build a migration checklist and regression tests based on realistic request scenarios.
 
-## 2. Bảng ánh xạ API cốt lõi
+## 2. Core API Mapping Table
 
-| Vai trò | Servlet / Spring MVC | Reactive / Spring WebFlux |
+| Role | Servlet / Spring MVC | Reactive / Spring WebFlux |
 | --- | --- | --- |
 | Firewall contract | `HttpFirewall` | `ServerWebExchangeFirewall` |
-| Triển khai strict | `StrictHttpFirewall` | `StrictServerWebExchangeFirewall` |
+| Strict implementation | `StrictHttpFirewall` | `StrictServerWebExchangeFirewall` |
 | Package | `org.springframework.security.web.firewall` | `org.springframework.security.web.server.firewall` |
 | Security proxy | `FilterChainProxy` | `WebFilterChainProxy` |
-| Chuỗi bảo mật | `SecurityFilterChain` | `SecurityWebFilterChain` |
-| DSL cấu hình | `HttpSecurity` | `ServerHttpSecurity` |
-| Bộ lọc | Servlet `Filter`, `OncePerRequestFilter` | Reactive `WebFilter` |
+| Security chain | `SecurityFilterChain` | `SecurityWebFilterChain` |
+| Configuration DSL | `HttpSecurity` | `ServerHttpSecurity` |
+| Filter | Servlet `Filter`, `OncePerRequestFilter` | Reactive `WebFilter` |
 | HTTP request | `HttpServletRequest` | `ServerWebExchange` / `ServerHttpRequest` |
 | HTTP response | `HttpServletResponse` | `ServerHttpResponse` |
-| Khi firewall chấp nhận | `FirewalledRequest`/response wrapper | `Mono<ServerWebExchange>` |
-| Khi firewall từ chối | `RequestRejectedException` | `ServerExchangeRejectedException` |
-| Handler từ chối | `RequestRejectedHandler` | `ServerExchangeRejectedHandler` |
-| Handler đơn giản trả status | `HttpStatusRequestRejectedHandler` | `HttpStatusExchangeRejectedHandler` |
-| Công cụ test phù hợp | `MockHttpServletRequest`, `MockMvc` | `MockServerWebExchange`, `StepVerifier`, `WebTestClient` |
-| Runtime HTTP thường gặp | Tomcat, Jetty hoặc Servlet container | Reactor Netty hoặc Reactive HTTP server |
-| Cấu hình mặc định | Strict implementation thường được dùng | Strict implementation thường được dùng |
+| On firewall accept | `FirewalledRequest`/response wrapper | `Mono<ServerWebExchange>` |
+| On firewall reject | `RequestRejectedException` | `ServerExchangeRejectedException` |
+| Rejection handler | `RequestRejectedHandler` | `ServerExchangeRejectedHandler` |
+| Simple status handler | `HttpStatusRequestRejectedHandler` | `HttpStatusExchangeRejectedHandler` |
+| Suitable test tools | `MockHttpServletRequest`, `MockMvc` | `MockServerWebExchange`, `StepVerifier`, `WebTestClient` |
+| Common HTTP runtime | Tomcat, Jetty, or Servlet container | Reactor Netty or Reactive HTTP server |
+| Default configuration | Strict implementation typically used | Strict implementation typically used |
 
-**Quan trọng:** Hai cơ chế phục vụ cùng mục tiêu nhưng **không implement interface của nhau**. Bean Servlet không trở thành Bean Reactive chỉ vì cùng tên “firewall”.
+**Important:** The two mechanisms serve the same purpose yet **do not implement each other's interfaces**. A Servlet Bean does not become a Reactive Bean simply because both are named "firewall."
 
-### 2.1. Kiểu import đúng
+### 2.1. Exact Import Types
 
 ```java
 // Servlet:
@@ -70,39 +70,39 @@ import org.springframework.security.web.server.firewall.ServerExchangeRejectedEx
 import org.springframework.security.web.server.firewall.ServerExchangeRejectedHandler;
 ```
 
-Một IDE có thể auto-import class gần tên; luôn kiểm tra **package** trước khi tin rằng Bean đang được Spring Security sử dụng.
+An IDE may auto-import a similarly named class; always check the **package** before assuming Spring Security uses the Bean.
 
-### 2.2. Phiên bản không hoàn toàn đối xứng
+### 2.2. Versions Are Not Completely Symmetric
 
-Javadoc nhánh Spring Security 6.5.x ghi `StrictServerWebExchangeFirewall` có mốc **Since 6.4** theo class chính. `StrictHttpFirewall` của Servlet có lịch sử lâu hơn (`Since 4.2.4` trong Javadoc nhánh 6.4). Một số API/nhánh bảo trì có backport; vì vậy cần đối chiếu **đúng phiên bản dependency đã resolve**, không suy từ Spring Boot version hoặc số chữ số của class.
+Spring Security 6.5.x branch Javadoc notes `StrictServerWebExchangeFirewall` has milestone **Since 6.4** on the primary class. Servlet's `StrictHttpFirewall` has a longer history (`Since 4.2.4` in 6.4 branch Javadoc). Some APIs/maintenance branches contain backports; therefore, check **the exact resolved dependency version**, rather than inferring from the Spring Boot version or class name similarity.
 
-| Trường hợp | Điều cần làm |
+| Case | Action to Take |
 | --- | --- |
-| Dự án Servlet trên 5.x/6.0–6.3 | Đối chiếu `StrictHttpFirewall` đúng version; không copy hướng dẫn Reactive 6.5 |
-| Dự án Reactive 6.4+ | Kiểm tra `ServerWebExchangeFirewall` và chữ ký setters trong jar |
-| Dự án nâng lên 7.x | Kiểm tra `HttpMethod`, API deprecations, SecurityFilterChain DSL và integration tests |
-| Boot có cả starter Web MVC và WebFlux | Xác định **application type thật**; không suy từ dependency |
-| Lỗi import nhưng code “trông giống nhau” | Kiểm tra module `spring-security-web`, `spring-security-config` và đúng stack |
+| Servlet project on 5.x/6.0–6.3 | Check `StrictHttpFirewall` for that exact version; do not copy Reactive 6.5 guides |
+| Reactive 6.4+ project | Check `ServerWebExchangeFirewall` and setter signatures in the jar |
+| Project upgrading to 7.x | Check `HttpMethod`, API deprecations, `SecurityFilterChain` DSL, and integration tests |
+| Boot has both Web MVC and WebFlux starters | Verify **actual application type**; do not guess from dependencies |
+| Import fails yet code "looks alike" | Check `spring-security-web`, `spring-security-config`, and correct stack |
 
-## 3. Hai luồng xử lý: giống mục đích, khác hợp đồng
+## 3. Two Execution Flows: Same Goal, Different Contracts
 
-### 3.1. Luồng Servlet
+### 3.1. Servlet Flow
 
 ```mermaid
 flowchart TD
-  A["HTTP request qua Servlet container"] --> B["DelegatingFilterProxy / FilterChainProxy"]
+  A["HTTP request via Servlet container"] --> B["DelegatingFilterProxy / FilterChainProxy"]
   B --> C["HttpFirewall.getFirewalledRequest(request)"]
-  C --> D{"Request hợp lệ?"}
-  D -- "Không: RequestRejectedException" --> E["RequestRejectedHandler"]
-  E --> F["Response, thường 400"]
-  D -- "Có" --> G["FirewalledRequest + FirewalledResponse"]
-  G --> H["Chọn SecurityFilterChain"]
-  H --> I["Các servlet Filter bảo mật"]
+  C --> D{"Request valid?"}
+  D -- "No: RequestRejectedException" --> E["RequestRejectedHandler"]
+  E --> F["Response, typically 400"]
+  D -- "Yes" --> G["FirewalledRequest + FirewalledResponse"]
+  G --> H["Select SecurityFilterChain"]
+  H --> I["Security servlet Filters"]
   I --> J["DispatcherServlet / Controller"]
-  J --> K["Hoàn tất, reset wrapper path khi áp dụng"]
+  J --> K["Complete, reset wrapper path when applicable"]
 ```
 
-`HttpFirewall` có hai phương thức chính:
+`HttpFirewall` has two main methods:
 
 ```java
 FirewalledRequest getFirewalledRequest(
@@ -113,65 +113,65 @@ HttpServletResponse getFirewalledResponse(
     HttpServletResponse response);
 ```
 
-`FilterChainProxy` dùng request đã kiểm tra/bọc để chọn security chain. Với implementation mặc định, các giá trị liên quan `servletPath`/`pathInfo` có thể được tạm điều chỉnh để matching nhất quán và được khôi phục qua `FirewalledRequest.reset()` sau khi chuỗi filter xử lý. Đây là **đặc điểm Servlet** không nên sao chép nguyên thành API Reactive.
+`FilterChainProxy` uses the inspected/wrapped request to select a security chain. With the default implementation, values related to `servletPath`/`pathInfo` can be temporarily adjusted for consistent matching and restored via `FirewalledRequest.reset()` after the filter chain completes. This is a **Servlet characteristic** that should not be copied verbatim into Reactive APIs.
 
-### 3.2. Luồng Reactive
+### 3.2. Reactive Flow
 
 ```mermaid
 flowchart TD
-  A["HTTP request qua Reactive HTTP server"] --> B["WebFilterChainProxy"]
+  A["HTTP request via Reactive HTTP server"] --> B["WebFilterChainProxy"]
   B --> C["ServerWebExchangeFirewall.getFirewalledExchange(exchange)"]
-  C --> D{"Mono phát exchange hay lỗi?"}
+  C --> D{"Mono emits exchange or error?"}
   D -- "ServerExchangeRejectedException" --> E["ServerExchangeRejectedHandler"]
-  E --> F["Mono<Void> phản hồi, thường 400"]
-  D -- "ServerWebExchange hợp lệ" --> G["Chọn SecurityWebFilterChain"]
+  E --> F["Mono<Void> response, typically 400"]
+  D -- "Valid ServerWebExchange" --> G["Select SecurityWebFilterChain"]
   G --> H["Reactive WebFilters"]
   H --> I["DispatcherHandler / Functional Handler"]
-  I --> J["Service, method security, dữ liệu theo tenant"]
+  I --> J["Service, method security, tenant-scoped data"]
 ```
 
-`ServerWebExchangeFirewall` có phương thức:
+`ServerWebExchangeFirewall` has the method:
 
 ```java
 Mono<ServerWebExchange> getFirewalledExchange(
     ServerWebExchange exchange);
 ```
 
-Với request bị reject, publisher phát `ServerExchangeRejectedException`. `WebFilterChainProxy` xử lý lỗi loại này bằng `ServerExchangeRejectedHandler`. Không có cặp `getFirewalledRequest()/getFirewalledResponse()` trả trực tiếp request/response kiểu Servlet.
+For a rejected request, the publisher emits `ServerExchangeRejectedException`. `WebFilterChainProxy` handles this error type with `ServerExchangeRejectedHandler`. There is no Servlet-style `getFirewalledRequest()/getFirewalledResponse()` pair returning request/response directly.
 
-### 3.3. Sự khác biệt ảnh hưởng việc viết extension
+### 3.3. Differences Affecting Extension Authoring
 
-| Câu hỏi | Servlet | Reactive |
+| Question | Servlet | Reactive |
 | --- | --- | --- |
-| Request đang được kiểm tra là gì? | `HttpServletRequest` | `ServerWebExchange` |
-| Trả giá trị hợp lệ bằng cách nào? | `FirewalledRequest` đồng bộ | `Mono<ServerWebExchange>` |
-| Báo từ chối bằng gì? | `throw RequestRejectedException` | `Mono.error(ServerExchangeRejectedException)` |
-| Handler phản hồi | `void handle(request, response, exception)` | `Mono<Void> handle(exchange, exception)` |
-| Response được bọc tại firewall? | Interface có `getFirewalledResponse` | Exchange chứa request và response |
-| Thay đổi path sau security matching? | `FirewalledRequest.reset()` ở luồng proxy | Không có API reset trực tiếp tương đương |
-| Quản lý bất đồng bộ | Servlet container/async request nếu dùng | Reactor publisher và event loop |
+| What request is being checked? | `HttpServletRequest` | `ServerWebExchange` |
+| How is a valid value returned? | Synchronous `FirewalledRequest` | `Mono<ServerWebExchange>` |
+| How is rejection signaled? | `throw RequestRejectedException` | `Mono.error(ServerExchangeRejectedException)` |
+| Rejection handler | `void handle(request, response, exception)` | `Mono<Void> handle(exchange, exception)` |
+| Is response wrapped at firewall? | Interface has `getFirewalledResponse` | Exchange contains both request and response |
+| Path reset after security matching? | `FirewalledRequest.reset()` in proxy flow | No directly equivalent reset API |
+| Async management | Servlet container/async requests if used | Reactor publishers and event loop |
 
-**Không coi “Reactive = thêm Mono quanh Servlet filter” là cách chuyển đổi đúng.** Cần viết theo `ServerWebExchange`, không block event loop và không gọi `subscribe()` thủ công.
+**Do not treat "Reactive = wrapping a Servlet filter in Mono" as a valid migration.** Implement against `ServerWebExchange`, never block the event loop, and never call `subscribe()` manually.
 
-## 4. Tùy chọn HTTP method: khác biệt kiểu tham số là điểm dễ lỗi nhất
+## 4. HTTP Method Options: Parameter Type Differences Are the Top Pitfall
 
-Cả hai strict implementations mặc định cho phép:
+Both strict implementations allow by default:
 
 ```text
 DELETE, GET, HEAD, OPTIONS, PATCH, POST, PUT
 ```
 
-Hai bên đều có `setUnsafeAllowAnyHttpMethod(true)` nhưng đó là lựa chọn nguy hiểm: tắt validation HTTP method, có thể mở rủi ro HTTP Verb Tampering và Cross-Site Tracing. Không dùng chỉ để khắc phục một client legacy.
+Both also offer `setUnsafeAllowAnyHttpMethod(true)`, which is a dangerous option: it disables HTTP method validation and can expose HTTP Verb Tampering and Cross-Site Tracing risks. Never use it simply to accommodate a legacy client.
 
 ### 4.1. Servlet: `Collection<String>`
 
-Javadoc `StrictHttpFirewall` có:
+`StrictHttpFirewall` Javadoc declares:
 
 ```java
 void setAllowedHttpMethods(Collection<String> allowedHttpMethods);
 ```
 
-Ví dụ Bean Servlet giới hạn GET, HEAD, POST và OPTIONS:
+Example Servlet Bean restricting to GET, HEAD, POST, and OPTIONS:
 
 ```java
 import java.util.List;
@@ -194,17 +194,17 @@ class ServletFirewallConfiguration {
 }
 ```
 
-Tên method là **chuỗi phân biệt hoa/thường** theo hợp đồng. Đừng dùng `"get"` và mặc định nó được coi như `"GET"`.
+Method names are **case-sensitive strings** per the contract. Do not pass `"get"` assuming it equates to `"GET"`.
 
 ### 4.2. Reactive: `Collection<HttpMethod>`
 
-Javadoc `StrictServerWebExchangeFirewall` nhánh 6.5.x/7.x có:
+`StrictServerWebExchangeFirewall` Javadoc on the 6.5.x/7.x branch declares:
 
 ```java
 void setAllowedHttpMethods(Collection<HttpMethod> allowedHttpMethods);
 ```
 
-Ví dụ tương đương trong WebFlux:
+Equivalent example in WebFlux:
 
 ```java
 import java.util.List;
@@ -231,50 +231,50 @@ class ReactiveFirewallConfiguration {
 }
 ```
 
-Điểm khác không phải tên setter, mà là **kiểu phần tử của Collection**: Servlet dùng `String`, Reactive dùng `org.springframework.http.HttpMethod` ở version nêu trên.
+The difference is not the setter name, but the **Collection element type**: Servlet uses `String`, while Reactive uses `org.springframework.http.HttpMethod` in the versions noted above.
 
-### 4.3. Bảng chuyển đổi phương thức
+### 4.3. Method Conversion Table
 
-| Yêu cầu | Servlet | Reactive |
+| Requirement | Servlet | Reactive |
 | --- | --- | --- |
-| Chỉ GET và POST | `List.of("GET", "POST")` | `List.of(HttpMethod.GET, HttpMethod.POST)` |
-| Có CORS preflight | Thêm `"OPTIONS"` | Thêm `HttpMethod.OPTIONS` |
-| Có HEAD cho metadata | Thêm `"HEAD"` | Thêm `HttpMethod.HEAD` |
-| Extension `PROPFIND` | Thêm `"PROPFIND"` | Thêm `HttpMethod.valueOf("PROPFIND")` |
-| Chặn TRACE | Không đưa `"TRACE"` vào allowlist | Không đưa `HttpMethod.TRACE` vào allowlist |
-| Mở mọi method | `setUnsafeAllowAnyHttpMethod(true)`, **tránh** | `setUnsafeAllowAnyHttpMethod(true)`, **tránh** |
+| GET and POST only | `List.of("GET", "POST")` | `List.of(HttpMethod.GET, HttpMethod.POST)` |
+| With CORS preflight | Add `"OPTIONS"` | Add `HttpMethod.OPTIONS` |
+| With HEAD for metadata | Add `"HEAD"` | Add `HttpMethod.HEAD` |
+| Extension `PROPFIND` | Add `"PROPFIND"` | Add `HttpMethod.valueOf("PROPFIND")` |
+| Block TRACE | Omit `"TRACE"` from allowlist | Omit `HttpMethod.TRACE` from allowlist |
+| Allow all methods | `setUnsafeAllowAnyHttpMethod(true)`, **avoid** | `setUnsafeAllowAnyHttpMethod(true)`, **avoid** |
 
-**Lưu ý:** Một vài ví dụ trong trang reference Reactive còn hiển thị `List<String>`. Đối chiếu **Javadoc của jar** khi compile; không đưa chuỗi vào nơi API hiện tại yêu cầu `Collection<HttpMethod>`.
+**Note:** Some examples in the Reactive reference still display `List<String>`. Check **your jar's Javadoc** at compile time; never pass strings where the current API expects `Collection<HttpMethod>`.
 
-### 4.4. Chặn method không phải chặn quyền
+### 4.4. Blocking Methods Is Not Authorization
 
-Nếu firewall cho phép `DELETE`, không có nghĩa user được xóa. Sau firewall cần `authorizeHttpRequests`/`authorizeExchange` hoặc method security, và service cần kiểm tra owner/tenant.
+If the firewall permits `DELETE`, that does not mean the user may delete. After the firewall, you still need `authorizeHttpRequests`/`authorizeExchange` or method security, plus service-level owner/tenant checks.
 
-Nếu firewall **không cho** `PUT`, một controller `@PutMapping` hợp lệ vẫn không được gọi. Ngược lại, nếu method được cho qua nhưng controller không hỗ trợ, WebFlux/Spring MVC có thể trả **405**, không phải firewall rejection.
+If the firewall **disallows** `PUT`, a valid `@PutMapping` controller will still never be called. Conversely, if a method is allowed through yet the controller does not support it, WebFlux/Spring MVC may return **405**, not a firewall rejection.
 
-## 5. Tùy chọn URL: những setter tương tự không có nghĩa runtime giống nhau
+## 5. URL Options: Similar Setters Do Not Mean Identical Runtime Behavior
 
-Cả hai strict classes cung cấp các biện pháp liên quan URL normalization, separator, encoded symbols và control characters. Những tên setter dưới đây là các **cặp tương ứng thường gặp** trong Javadoc 6.5.x/7.x:
+Both strict classes provide controls for URL normalization, separators, encoded symbols, and control characters. The setter names below are **commonly corresponding pairs** in 6.5.x/7.x Javadoc:
 
-| Quy tắc URL | Servlet `StrictHttpFirewall` | Reactive `StrictServerWebExchangeFirewall` | Khuyến nghị |
+| URL Rule | Servlet `StrictHttpFirewall` | Reactive `StrictServerWebExchangeFirewall` | Recommendation |
 | --- | --- | --- | --- |
-| Semicolon/matrix variables | `setAllowSemicolon(boolean)` | `setAllowSemicolon(boolean)` | Mặc định false; chỉ nới sau test matcher/router |
-| Encoded slash `%2F` | `setAllowUrlEncodedSlash(boolean)` | `setAllowUrlEncodedSlash(boolean)` | Giữ false, ưu tiên opaque ID |
-| Encoded double slash `%2F%2F` | `setAllowUrlEncodedDoubleSlash(boolean)` | `setAllowUrlEncodedDoubleSlash(boolean)` | Giữ false |
-| Encoded period `%2E` | `setAllowUrlEncodedPeriod(boolean)` | `setAllowUrlEncodedPeriod(boolean)` | Giữ false; traversal risk |
-| Encoded percent `%25` | `setAllowUrlEncodedPercent(boolean)` | `setAllowUrlEncodedPercent(boolean)` | Giữ false; double decoding |
-| Backslash hoặc `%5C` | `setAllowBackSlash(boolean)` | `setAllowBackSlash(boolean)` | Giữ false |
-| Null/`%00` | `setAllowNull(boolean)` | `setAllowNull(boolean)` | Giữ false |
-| Encoded CR `%0D` | `setAllowUrlEncodedCarriageReturn(boolean)` | `setAllowUrlEncodedCarriageReturn(boolean)` | Giữ false |
-| Encoded LF `%0A` | `setAllowUrlEncodedLineFeed(boolean)` | `setAllowUrlEncodedLineFeed(boolean)` | Giữ false |
-| Encoded line separator | `setAllowUrlEncodedLineSeparator(boolean)` | `setAllowUrlEncodedLineSeparator(boolean)` | Giữ false |
-| Encoded paragraph separator | `setAllowUrlEncodedParagraphSeparator(boolean)` | `setAllowUrlEncodedParagraphSeparator(boolean)` | Giữ false |
-| URL normalization | Strict validation | Strict validation | Không có công tắc tắt toàn bộ một cách an toàn |
-| URL không in được | Strict validation | Strict validation | Không nới bằng cách bỏ firewall |
+| Semicolon/matrix variables | `setAllowSemicolon(boolean)` | `setAllowSemicolon(boolean)` | Default false; relax only after matcher/router tests |
+| Encoded slash `%2F` | `setAllowUrlEncodedSlash(boolean)` | `setAllowUrlEncodedSlash(boolean)` | Keep false; prefer opaque IDs |
+| Encoded double slash `%2F%2F` | `setAllowUrlEncodedDoubleSlash(boolean)` | `setAllowUrlEncodedDoubleSlash(boolean)` | Keep false |
+| Encoded period `%2E` | `setAllowUrlEncodedPeriod(boolean)` | `setAllowUrlEncodedPeriod(boolean)` | Keep false; traversal risk |
+| Encoded percent `%25` | `setAllowUrlEncodedPercent(boolean)` | `setAllowUrlEncodedPercent(boolean)` | Keep false; double decoding |
+| Backslash or `%5C` | `setAllowBackSlash(boolean)` | `setAllowBackSlash(boolean)` | Keep false |
+| Null/`%00` | `setAllowNull(boolean)` | `setAllowNull(boolean)` | Keep false |
+| Encoded CR `%0D` | `setAllowUrlEncodedCarriageReturn(boolean)` | `setAllowUrlEncodedCarriageReturn(boolean)` | Keep false |
+| Encoded LF `%0A` | `setAllowUrlEncodedLineFeed(boolean)` | `setAllowUrlEncodedLineFeed(boolean)` | Keep false |
+| Encoded line separator | `setAllowUrlEncodedLineSeparator(boolean)` | `setAllowUrlEncodedLineSeparator(boolean)` | Keep false |
+| Encoded paragraph separator | `setAllowUrlEncodedParagraphSeparator(boolean)` | `setAllowUrlEncodedParagraphSeparator(boolean)` | Keep false |
+| URL normalization | Strict validation | Strict validation | No safe switch to disable completely |
+| Non-printable URL chars | Strict validation | Strict validation | Do not relax by removing firewall |
 
-Bảng này mô tả **hướng đối chiếu**; nếu một setter khác tên hoặc không có ở phiên bản thực tế thì phải kiểm tra Javadoc tương ứng, không tạo method giả.
+This table shows **comparison guidance**; if a setter has a different name or is absent in your actual version, verify the matching Javadoc rather than inventing methods.
 
-### 5.1. Khác biệt lớn nhất nằm ở đường đi trước firewall
+### 5.1. The Biggest Difference Lies in the Path Before the Firewall
 
 Servlet:
 
@@ -293,11 +293,11 @@ Client → CDN/proxy → Reactor Netty HTTP parsing
        → DispatcherHandler / Functional Handler
 ```
 
-Cả hai đều có thể được **HTTP server hoặc proxy chuẩn hóa/từ chối trước**, nhưng loại path abstraction khác nhau. Không nên kỳ vọng một test Servlet mô phỏng `getServletPath()` bao phủ cách WebFlux `RequestPath.pathWithinApplication()` phân tách segment.
+Both can be **pre-normalized or rejected earlier by an HTTP server or proxy**, yet their path abstractions differ. Do not expect a Servlet test mocking `getServletPath()` to cover how WebFlux `RequestPath.pathWithinApplication()` splits segments.
 
-### 5.2. Trường hợp semicolon
+### 5.2. The Semicolon Case
 
-URL:
+URLs:
 
 ```text
 /secure;mode=public/profile
@@ -305,7 +305,7 @@ URL:
 /catalog;color=red/products
 ```
 
-Semicolon có thể được parser/matcher/handler hiểu như path parameter. Cả hai strict firewalls mặc định từ chối. Khi nới:
+Semicolons may be interpreted by parsers/matchers/handlers as path parameters. Both strict firewalls reject them by default. When relaxing:
 
 ```java
 // Servlet:
@@ -318,33 +318,33 @@ StrictServerWebExchangeFirewall reactive =
 reactive.setAllowSemicolon(true);
 ```
 
-**Cấu hình tương tự không chứng minh kết quả matching tương đương.** ServletPath/pathInfo, WebFlux RequestPath, reverse proxy và framework router có thể xử lý khác nhau. Chạy negative tests cho **public/private/admin boundaries**, không chỉ test một URL matrix hợp lệ trả 200.
+**Similar configuration does not prove equivalent matching outcomes.** `servletPath`/`pathInfo`, WebFlux `RequestPath`, reverse proxies, and framework routers may handle them differently. Run negative tests for **public/private/admin boundaries**, not just a single valid matrix URL returning 200.
 
-### 5.3. Trường hợp encoded slash
+### 5.3. The Encoded Slash Case
 
-Một object key có dấu slash khiến client gửi:
+An object key containing slashes leads clients to send:
 
 ```text
 GET /files/team%2Ffinance%2Freport
 ```
 
-Nếu mở `setAllowUrlEncodedSlash(true)` trong một stack, đừng tự động mở trong stack kia chỉ để giữ API cũ. Phải chứng minh decoder, matcher, handler và service giữ nhất quán. Giải pháp thường bền vững hơn là:
+If `setAllowUrlEncodedSlash(true)` was opened in one stack, do not automatically open it in the other stack solely to keep an old API. Prove that decoder, matcher, handler, and service remain consistent. A usually more durable solution is:
 
 ```text
 GET /files/9be67517-32d3-4801-ab5d-8298d620c742
 ```
 
-Sau đó service ánh xạ opaque ID thành storage key và kiểm tra quyền với chủ sở hữu. Không lấy raw path client gửi để nối thẳng vào đường dẫn filesystem.
+Then the service maps the opaque ID to a storage key and checks ownership. Never concatenate client-supplied raw paths directly onto filesystem paths.
 
-### 5.4. Encoded percent và double decoding
+### 5.4. Encoded Percent and Double Decoding
 
-`%25` có thể tạo `%` sau một lượt decode; một lượt tiếp theo có thể biến chuỗi `%252F` thành `%2F` rồi thành slash. Một số proxy decode nhiều hơn một tầng. Cả Servlet và WebFlux đều phải tránh tình huống **security matcher thấy URL A trong khi handler truy cập tài nguyên B**.
+`%25` can yield `%` after one decode pass; a second pass can turn `%252F` into `%2F` and then a slash. Some proxies decode more than once. Both Servlet and WebFlux must avoid situations where **the security matcher sees URL A while the handler accesses resource B**.
 
-Không “khắc phục” bằng cách tự decode URL hai lần trong một filter rồi dùng kết quả này để authorization; cách xử lý có thể khác với router thực.
+Do not "fix" this by decoding URLs twice yourself inside a filter and using that result for authorization; that handling may differ from the real router.
 
-## 6. Header/parameter và host predicates: tương đồng về chữ ký, khác nơi nhận input
+## 6. Header/Parameter and Host Predicates: Identical Signatures, Different Input Sources
 
-Những API hai strict classes đều cung cấp:
+APIs provided by both strict classes:
 
 ```java
 setAllowedHeaderNames(Predicate<String>)
@@ -354,28 +354,28 @@ setAllowedParameterValues(Predicate<String>)
 setAllowedHostnames(Predicate<String>)
 ```
 
-Tuy nhiên:
+However:
 
-- Servlet nhận giá trị được Servlet container đưa qua `HttpServletRequest`.
-- Reactive nhận giá trị được Reactive HTTP adapter/WebFlux đưa vào `ServerWebExchange`.
-- HTTP server khác nhau có thể normalize/merge/lọc headers trước khi firewall đánh giá.
-- Một predicate chỉ nhận **String** không tự biết đó là header nào hoặc route nào.
-- Một method `setAllowedHeaderValues(Predicate<String>)` **không tự ngăn mọi duplicate header names**.
-- Parameter values mặc định có thể **được phép hết** qua predicate tương ứng, nhưng handler/service vẫn phải validate.
+- Servlet receives values supplied by the Servlet container via `HttpServletRequest`.
+- Reactive receives values supplied by the Reactive HTTP adapter/WebFlux via `ServerWebExchange`.
+- Different HTTP servers may normalize/merge/filter headers before the firewall evaluates them.
+- A predicate receiving only a **String** does not inherently know which header or route it belongs to.
+- `setAllowedHeaderValues(Predicate<String>)` **does not automatically prevent all duplicate header names**.
+- Parameter values may **all be allowed by default** by their predicate, yet handlers/services must still validate them.
 
-### 6.1. Bảng defaults cần nhớ
+### 6.1. Default Table to Remember
 
-| Dữ liệu | Servlet strict | Reactive strict | Nhiệm vụ bổ sung |
+| Data | Servlet Strict | Reactive Strict | Additional Responsibility |
 | --- | --- | --- | --- |
-| Header names | Reject ISO controls/undefined code points | Tương tự | HTTP parser/field syntax |
-| Header values | Reject ISO controls/undefined code points | Tương tự | Credential ambiguity, field-specific validation |
-| Parameter names | Reject ISO controls/undefined code points | Tương tự | Query/form parser |
-| Parameter values | Default predicate cho phép mọi giá trị | Default predicate cho phép mọi giá trị | Typed validation, max length, business constraints |
-| Hostnames | Default predicate cho phép mọi host | Default predicate cho phép mọi host | Trusted proxy policy, host routing, tenant validation |
+| Header names | Rejects ISO controls/undefined code points | Same | HTTP parser/field syntax |
+| Header values | Rejects ISO controls/undefined code points | Same | Credential ambiguity, field-specific validation |
+| Parameter names | Rejects ISO controls/undefined code points | Same | Query/form parser |
+| Parameter values | Default predicate allows all values | Default predicate allows all values | Typed validation, max length, business constraints |
+| Hostnames | Default predicate allows all hosts | Default predicate allows all hosts | Trusted proxy policy, host routing, tenant validation |
 
-**Không suy rằng parameter values được firewall validate theo domain.** Query `?limit=abc` có thể được firewall chấp nhận nhưng phải bị validation từ chối nếu API cần số nguyên.
+**Never assume parameter values are domain-validated by the firewall.** Query `?limit=abc` may be accepted by the firewall yet must be rejected by validation if the API requires an integer.
 
-### 6.2. Giữ baseline khi thắt chặt
+### 6.2. Retaining the Baseline When Tightening
 
 Servlet:
 
@@ -403,11 +403,11 @@ firewall.setAllowedHeaderValues(value ->
     && value.length() <= 8192);
 ```
 
-Đây là **các trích đoạn minh họa, không phải hai Bean cùng được khai báo trong một app**. Đoạn này thêm giới hạn, nhưng `length()` đếm UTF-16 code units, không phải bytes của HTTP header. Phải tính đến JWT/cookie/trace headers dài hợp lệ và giới hạn HTTP parser/gateway. Trường hợp legacy encoding cần xử lý riêng, không dùng `value -> true` để tắt validation hàng loạt.
+These are **illustrative snippets, not two Beans declared together in one app**. They add a length limit, yet `length()` counts UTF-16 code units, not HTTP header bytes. Account for legitimately long JWTs/cookies/trace headers and HTTP parser/gateway limits. Legacy encoding cases require targeted handling; never use `value -> true` to disable validation wholesale.
 
-### 6.3. Duplicate Authorization và query values
+### 6.3. Duplicate Authorization and Query Values
 
-Ví dụ:
+Example:
 
 ```http
 GET /api/reports?tenant=red&tenant=blue HTTP/1.1
@@ -415,44 +415,44 @@ Authorization: Bearer token-A
 authorization: Bearer token-B
 ```
 
-HTTP header names **không phân biệt hoa/thường**, nhưng số field values và cách proxy merge khác nhau theo field semantics. Một ứng dụng bearer-only thường phải **từ chối credential mơ hồ**, không chọn first/last tùy ý. Query `tenant` nếu là scalar phải yêu cầu **đúng một giá trị**; `tag` có thể hỗ trợ multiple values theo API contract.
+HTTP header names are **case-insensitive**, while field value counts and proxy merging depend on field semantics. A bearer-only app should normally **reject ambiguous credentials**, not arbitrarily pick first/last. Query `tenant`, if scalar, must require **exactly one value**; `tag` may support multiple values per API contract.
 
-Những yêu cầu này thuộc **request validation/authentication/tenant authorization** có context, không được bảo đảm chỉ bằng `setAllowedHeaderNames` hoặc `setAllowedParameterValues`.
+These requirements belong to context-aware **request validation/authentication/tenant authorization**, not guaranteed solely by `setAllowedHeaderNames` or `setAllowedParameterValues`.
 
-### 6.4. HTTP framing là trách nhiệm sớm hơn cả hai firewalls
+### 6.4. HTTP Framing Is an Earlier Responsibility Than Either Firewall
 
-`Content-Length` và `Transfer-Encoding` có semantics về request message framing trong HTTP/1.1. Nếu proxy/backend parse khác nhau, có thể có request smuggling. Servlet filter và WebFlux WebFilter thường nhận request **đã được HTTP parser xử lý**; một predicate trên chuỗi header không thay thế cấu hình proxy/Netty/Tomcat theo RFC 9112.
+`Content-Length` and `Transfer-Encoding` govern HTTP/1.1 message framing. If the proxy and backend parse them differently, request smuggling can occur. Both Servlet filters and WebFlux WebFilters typically receive requests **already parsed by the HTTP parser**; a predicate over header strings does not replace proxy/Netty/Tomcat configuration per RFC 9112.
 
-## 7. Encoded/decoded URL blocklists và các API mở rộng
+## 7. Encoded/Decoded URL Blocklists and Extension APIs
 
-Cả hai strict implementations có các API liên quan encoded/decoded URL blocklists. Ví dụ tên method ở các nhánh tài liệu tương ứng:
+Both strict implementations expose APIs related to encoded/decoded URL blocklists. Example method names in the respective documentation branches:
 
 ```java
 getEncodedUrlBlocklist()
 getDecodedUrlBlocklist()
 ```
 
-Đừng tự xóa các entry trong blocklist để chấp nhận URL legacy mà không hiểu toàn bộ đường parsing. Một setter cụ thể như `setAllowSemicolon(true)` đã cần threat model; sửa trực tiếp blocklist còn dễ gây phụ thuộc vào biểu diễn nội bộ.
+Do not manually delete entries from blocklists to accept legacy URLs without understanding the full parsing path. Even a dedicated setter like `setAllowSemicolon(true)` requires a threat model; mutating blocklists directly creates fragile dependencies on internal representations.
 
-### 7.1. Khác biệt không nên bỏ qua
+### 7.1. Differences Not to Overlook
 
-- Servlet `HttpFirewall` có `getFirewalledRequest(...)` và `getFirewalledResponse(...)`; `FirewalledRequest` là request wrapper có `reset()` liên quan path matching.
-- Reactive `ServerWebExchangeFirewall` tập trung vào `getFirewalledExchange(...)` dạng Reactor publisher; không có request/response pair giống Servlet.
-- Các default blocklist có thể được điều chỉnh qua từng phiên bản; **đừng so số lượng entry** rồi kết luận tương đương tuyệt đối.
-- Một path test bị chặn ở Tomcat nhưng đến được Netty không chứng minh Reactive firewall kém an toàn; cần biết **rule/tầng nào từ chối** và route authorization có an toàn hay không.
+- Servlet `HttpFirewall` has `getFirewalledRequest(...)` and `getFirewalledResponse(...)`; `FirewalledRequest` is a request wrapper with `reset()` tied to path matching.
+- Reactive `ServerWebExchangeFirewall` centers on `getFirewalledExchange(...)` as a Reactor publisher; there is no Servlet-like request/response pair.
+- Default blocklists can be adjusted across versions; **do not compare entry counts** and conclude absolute equivalence.
+- A test path blocked by Tomcat yet reaching Netty does not prove the Reactive firewall is less secure; check **which rule/layer rejects** and whether route authorization holds.
 
-### 7.2. Khi muốn có ngoại lệ URL thật sự
+### 7.2. When a URL Exception Is Genuinely Needed
 
-Ưu tiên theo thứ tự:
+Prioritize in order:
 
-1. Sửa API/URI design (opaque identifier, query parameter hợp lệ).
-2. Sửa client/proxy normalization để thống nhất.
-3. Chỉ khi thật cần, nới **một setter** có mô tả rủi ro và test.
-4. Duy trì authorization ở route/service, không tin một URL “được firewall cho qua”.
-5. Chạy regression qua **origin và reverse proxy**, không chỉ test mock.
-6. Có ngày rà soát và rollback nếu ngoại lệ tạm thời.
+1. Fix the API/URI design (opaque identifiers, validated query parameters).
+2. Fix client/proxy normalization for consistency.
+3. Only when genuinely needed, relax **one setter** with documented risk and tests.
+4. Maintain route/service authorization; never trust a URL simply because "the firewall let it through."
+5. Run regressions through **origin and reverse proxy**, not just mock tests.
+6. Set a review date and rollback plan if the exception is temporary.
 
-## 8. Xử lý request bị từ chối: hai handler khác kiểu hoàn toàn
+## 8. Handling Rejected Requests: Two Completely Different Handler Types
 
 ### 8.1. Servlet
 
@@ -466,14 +466,14 @@ void handle(
 ) throws IOException, ServletException;
 ```
 
-Một implementation có status:
+A status-returning implementation:
 
 ```java
 new HttpStatusRequestRejectedHandler();    // HTTP 400
 new HttpStatusRequestRejectedHandler(404); // HTTP 404
 ```
 
-`FilterChainProxy` có `setRequestRejectedHandler(RequestRejectedHandler)`. Handler mặc định thường trả **HTTP 400** trong integration hiện đại; nếu dùng version/config custom, hãy xác minh lại.
+`FilterChainProxy` has `setRequestRejectedHandler(RequestRejectedHandler)`. The default handler typically returns **HTTP 400** in modern integrations; if using custom versions/configs, verify.
 
 ### 8.2. Reactive
 
@@ -493,26 +493,26 @@ new HttpStatusExchangeRejectedHandler(); // HTTP 400
 new HttpStatusExchangeRejectedHandler(HttpStatus.NOT_FOUND); // HTTP 404
 ```
 
-`WebFilterChainProxy` có `setExchangeRejectedHandler(ServerExchangeRejectedHandler)`. Handler không được `subscribe()` thủ công; Spring/WebFlux quản lý publisher.
+`WebFilterChainProxy` has `setExchangeRejectedHandler(ServerExchangeRejectedHandler)`. Handlers must not call `subscribe()` manually; Spring/WebFlux manages the publisher.
 
-### 8.3. Bảng chuyển đổi nhanh
+### 8.3. Quick Conversion Table
 
-| Cần làm | Servlet | Reactive |
+| Task | Servlet | Reactive |
 | --- | --- | --- |
-| Exception bị reject | `RequestRejectedException` | `ServerExchangeRejectedException` |
+| Rejection exception | `RequestRejectedException` | `ServerExchangeRejectedException` |
 | Handler interface | `RequestRejectedHandler` | `ServerExchangeRejectedHandler` |
-| Trả status 404 | `new HttpStatusRequestRejectedHandler(404)` | `new HttpStatusExchangeRejectedHandler(HttpStatus.NOT_FOUND)` |
-| Kiểu return handler | `void` | `Mono<Void>` |
+| Return status 404 | `new HttpStatusRequestRejectedHandler(404)` | `new HttpStatusExchangeRejectedHandler(HttpStatus.NOT_FOUND)` |
+| Handler return type | `void` | `Mono<Void>` |
 | Request argument | `HttpServletRequest` | `ServerWebExchange` |
-| Response argument | `HttpServletResponse` | Lấy từ `exchange.getResponse()` |
+| Response argument | `HttpServletResponse` | Retrieved from `exchange.getResponse()` |
 | Proxy setter | `setRequestRejectedHandler(...)` | `setExchangeRejectedHandler(...)` |
-| Có thể bị parser/proxy từ chối trước không? | Có | Có |
+| Can parser/proxy reject earlier? | Yes | Yes |
 
-**Không đem `@ControllerAdvice` hoặc `@ExceptionHandler` của MVC sang thay cho rejection handler của firewall:** firewall thường reject trước khi controller được chọn. Ở Reactive cũng tương tự, global WebFlux exception handling không đương nhiên nhận exception đã bị `WebFilterChainProxy` xử lý.
+**Do not bring MVC `@ControllerAdvice` or `@ExceptionHandler` as a replacement for the firewall rejection handler:** the firewall typically rejects before any controller is selected. Similarly in Reactive, global WebFlux exception handling does not automatically receive exceptions already handled by `WebFilterChainProxy`.
 
-## 9. Bean cấu hình Servlet: ví dụ đầy đủ và tách biệt
+## 9. Servlet Configuration Bean: Complete Isolated Example
 
-Cấu hình firewall và route authorization:
+Firewall and route authorization configuration:
 
 ```java
 import java.util.List;
@@ -555,19 +555,19 @@ class ServletApiSecurityConfiguration {
 }
 ```
 
-Đây là một **cấu hình minh họa** cho Spring Security Servlet hiện đại, không phải toàn bộ policy production. Cần thêm authentication mechanism (session, bearer token...), CORS, CSRF, security headers, method security và business authorization theo ứng dụng.
+This is an **illustrative configuration** for modern Spring Security Servlet, not a full production policy. Add authentication mechanisms (session, bearer token, etc.), CORS, CSRF, security headers, method security, and business authorization per application.
 
-### 9.1. Ý nghĩa khi request đến
+### 9.1. Meaning When Requests Arrive
 
-- `GET /public/ping` có thể tới handler công khai.
-- `PUT /api/documents/42` bị firewall chặn vì PUT không có trong allowlist tùy chỉnh.
-- `POST /api/documents` được firewall cho qua về method, nhưng còn phải qua CSRF/authn/authz.
-- `OPTIONS` được phép về method; browser vẫn cần CORS policy đúng.
-- `/admin/**` chỉ role ADMIN; đây là authorization, **không phải firewall setter**.
+- `GET /public/ping` can reach the public handler.
+- `PUT /api/documents/42` is blocked by the firewall because `PUT` is absent from the custom allowlist.
+- `POST /api/documents` passes the firewall method check, yet must still go through CSRF/authn/authz.
+- `OPTIONS` is allowed by method; browsers still need proper CORS policy.
+- `/admin/**` requires role ADMIN; that is authorization, **not a firewall setter**.
 
-Một Bean `HttpFirewall` được Spring Security Servlet sử dụng khi được hạ tầng cấu hình tự động phù hợp. Nếu bạn tự xây `FilterChainProxy` thì cần cấu hình proxy đúng instance; không nên tự thêm một proxy trùng lặp.
+An `HttpFirewall` Bean is used by Spring Security Servlet when properly picked up by auto-configuration. If you manually construct `FilterChainProxy`, wire the exact instance; avoid adding a duplicate proxy.
 
-## 10. Bean cấu hình Reactive: phiên bản tương đương
+## 10. Reactive Configuration Bean: Equivalent Version
 
 ```java
 import java.util.List;
@@ -612,23 +612,23 @@ class ReactiveApiSecurityConfiguration {
 }
 ```
 
-Bài học ở đây không phải đổi mọi `requestMatchers` thành `pathMatchers` theo máy móc, mà là hiểu framework:
+The lesson here is not mechanically replacing every `requestMatchers` with `pathMatchers`, but understanding the framework:
 
 - Servlet: `HttpSecurity`, `SecurityFilterChain`, `FilterChainProxy`, Servlet filters.
 - Reactive: `ServerHttpSecurity`, `SecurityWebFilterChain`, `WebFilterChainProxy`, reactive WebFilters.
-- Firewall Bean: **khác class và khác method element type**.
-- Authentication/token/session: phải cấu hình lại theo stack.
-- `anyRequest().denyAll()` và `anyExchange().denyAll()` giữ **ý tưởng default-deny** nhưng khác DSL.
+- Firewall Bean: **different class and different method element type**.
+- Authentication/tokens/sessions: must be reconfigured for the stack.
+- `anyRequest().denyAll()` and `anyExchange().denyAll()` preserve the **default-deny concept** via different DSLs.
 
-### 10.1. Không đặt cả hai cấu hình vào cùng context để “dự phòng”
+### 10.1. Do Not Place Both Configurations in the Same Context as a "Fallback"
 
-Nếu ứng dụng thật chạy WebFlux Security, Bean `StrictHttpFirewall` không thay Bean `StrictServerWebExchangeFirewall`. Nếu ứng dụng chạy Servlet, Bean Reactive có thể không tham gia filter chain. Nên xác định runtime rõ ràng, không khai báo cả hai chỉ vì module có dependency cho cả MVC và WebFlux.
+If the application genuinely runs WebFlux Security, a `StrictHttpFirewall` Bean does not replace a `StrictServerWebExchangeFirewall` Bean. If the application runs Servlet, the Reactive Bean may never participate in the filter chain. Determine the runtime explicitly rather than declaring both merely because a module carries dependencies for both MVC and WebFlux.
 
-Spring Boot có cả `spring-boot-starter-web` và `spring-boot-starter-webflux` có thể auto-detect **Servlet** là ứng dụng web chính. Luôn kiểm tra application type, beans/proxy và test thực tế.
+Spring Boot with both `spring-boot-starter-web` and `spring-boot-starter-webflux` may auto-detect **Servlet** as the primary web application. Always check the application type, beans/proxy, and run real tests.
 
-## 11. Bean rejected handler: hai cấu hình tương đương về hành vi
+## 11. Rejected Handler Beans: Two Behaviorally Equivalent Configurations
 
-### 11.1. Servlet — trả 404 cho request firewall reject
+### 11.1. Servlet — Returning 404 for Firewall-Rejected Requests
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -646,7 +646,7 @@ class ServletRejectionConfiguration {
 }
 ```
 
-### 11.2. Reactive — trả 404 cho request firewall reject
+### 11.2. Reactive — Returning 404 for Firewall-Rejected Requests
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -665,24 +665,24 @@ class ReactiveRejectionConfiguration {
 }
 ```
 
-Hai Bean ở hai ví dụ phục vụ **hai ứng dụng/stack khác nhau**. Không copy class của bên này vào bên kia. Nếu không có lý do đổi status, để handler mặc định **400**; không cần Bean custom.
+The two Beans in these examples serve **two different applications/stacks**. Do not copy one side's class to the other. If there is no reason to change the status, leave the default **400** handler; no custom Bean is needed.
 
-### 11.3. Khi API cần JSON lỗi
+### 11.3. When the API Requires Error JSON
 
-Với cả hai stack, body lỗi nên **ổn định và không phản chiếu raw URI, header hoặc exception message**. Nếu dùng JSON/Problem Details, set Content-Type chính xác, `Cache-Control: no-store` nếu phù hợp và cân nhắc `X-Content-Type-Options: nosniff` trên response tạo trước security chain.
+In both stacks, error bodies should be **fixed and never reflect raw URIs, headers, or exception messages**. If using JSON/Problem Details, set the exact `Content-Type`, add `Cache-Control: no-store` where appropriate, and consider `X-Content-Type-Options: nosniff` on responses produced before the security chain.
 
-Khác biệt triển khai:
+Implementation differences:
 
-- Servlet có thể gọi `response.setStatus(...)`/`response.getWriter()` theo lifecycle Servlet; cần xử lý encoding và response committed.
-- Reactive cần `exchange.getResponse().writeWith(Publisher<DataBuffer>)` hoặc `setComplete()` và trả `Mono<Void>`, không gọi blocking IO hay `subscribe()`.
-- `HEAD` không gửi response body; cần kiểm thử nếu custom handler có body.
-- Một response bị firewall reject sớm có thể **chưa đi qua selected security chain**, nên response security headers do chain thêm không được tự suy là hiện diện. Kiểm tra response cuối qua proxy/TLS terminator.
+- Servlet can call `response.setStatus(...)`/`response.getWriter()` per the Servlet lifecycle; handle encoding and committed responses.
+- Reactive needs `exchange.getResponse().writeWith(Publisher<DataBuffer>)` or `setComplete()` returning `Mono<Void>`, without blocking I/O or `subscribe()`.
+- `HEAD` sends no response body; test if the custom handler writes a body.
+- A response rejected early by the firewall may **bypass the selected security chain**, so response security headers added by the chain cannot be assumed present. Verify the final response through the proxy/TLS terminator.
 
-## 12. Nhiều security chains: điểm giống nhau rất dễ bị bỏ qua
+## 12. Multiple Security Chains: A Similarity Very Easy to Overlook
 
-Cả Servlet `FilterChainProxy` và Reactive `WebFilterChainProxy` chọn **security chain phù hợp đầu tiên**. Firewall thường kiểm tra request trước khi chọn chain. Khi **không có chain match**, request có thể được delegate đến chain gốc **không qua security filters của selected chain**.
+Both Servlet `FilterChainProxy` and Reactive `WebFilterChainProxy` select **the first matching security chain**. The firewall typically checks the request before chain selection. When **no chain matches**, the request may delegate to the original chain **without passing through the security filters of any selected chain**.
 
-Ví dụ kiến trúc có:
+Example architecture with:
 
 ```text
 Chain #1: /api/**       (JWT/bearer)
@@ -690,14 +690,14 @@ Chain #2: /admin/**     (role ADMIN)
 Chain #3: remainder     (public allowlist + denyAll)
 ```
 
-Nếu thiếu chain #3, một URL hợp lệ về HTTP shape ở ngoài hai vùng có thể không được bảo vệ đúng. **Firewall không tự động biến mọi URL không match thành 403.**
+If Chain #3 is missing, an HTTP-valid URL outside the first two regions may go unprotected. **The firewall does not automatically turn unmatched URLs into 403.**
 
-### 12.1. Cách cấu hình mỗi DSL
+### 12.1. How Each DSL Configures It
 
 Servlet:
 
 ```java
-// Trong SecurityFilterChain được chọn:
+// Inside the selected SecurityFilterChain:
 http.authorizeHttpRequests(auth -> auth
     .requestMatchers("/public/**").permitAll()
     .requestMatchers("/api/**").authenticated()
@@ -707,37 +707,37 @@ http.authorizeHttpRequests(auth -> auth
 Reactive:
 
 ```java
-// Trong SecurityWebFilterChain được chọn:
+// Inside the selected SecurityWebFilterChain:
 http.authorizeExchange(auth -> auth
     .pathMatchers("/public/**").permitAll()
     .pathMatchers("/api/**").authenticated()
     .anyExchange().denyAll());
 ```
 
-Đây là **snippet trong cấu hình**, không phải bean độc lập có thể paste không chỉnh sửa. Đặc biệt, `anyRequest().denyAll()` bên trong một chain chỉ áp khi chain đó được **securityMatcher** bao phủ; nếu không có chain match, rule không chạy. Áp dụng nguyên tắc tương tự với `anyExchange()`.
+These are **configuration snippets**, not standalone Beans to paste unmodified. Specifically, `anyRequest().denyAll()` inside a chain applies only when that chain's **`securityMatcher`** matches; if no chain matches, the rule never runs. The same principle applies to `anyExchange()`.
 
-### 12.2. Bảo vệ theo đối tượng là bắt buộc
+### 12.2. Object-Level Protection Remains Mandatory
 
-Cùng một path chuẩn `GET /api/documents/42` có thể được firewall cho phép ở cả hai stack, nhưng Alice và Bob vẫn phải bị phân quyền theo owner/tenant. Hãy đặt kiểm tra tại service/method/repository và dùng principal thật, không tin user ID hoặc tenant trong query/header do client tự chọn.
+The same standard path `GET /api/documents/42` passes the firewall in both stacks, yet Alice and Bob must still be separated by owner/tenant authorization. Place checks in services/methods/repositories using the real principal, never trusting client-chosen user IDs or tenants in queries/headers.
 
-## 13. CORS, CSRF, session và security response headers: chính sách giống nhau, integration khác
+## 13. CORS, CSRF, Session, and Security Response Headers: Same Policies, Different Integrations
 
-| Nhu cầu | Servlet | Reactive | Điều giữ nguyên |
+| Requirement | Servlet | Reactive | What Stays the Same |
 | --- | --- | --- | --- |
-| CORS | Servlet CORS integration, `HttpSecurity.cors(...)` | Reactive CORS integration, `ServerHttpSecurity.cors(...)` | OPTIONS phải qua method firewall nếu dùng preflight |
-| CSRF | `CsrfFilter` và Servlet CSRF support | `CsrfWebFilter` và Reactive CSRF support | State-changing request dùng cookie/session cần đánh giá CSRF |
-| Session | `HttpSession`, Servlet security context | `WebSession`/Reactive SecurityContext | Cookie flags, logout, fixation/concurrency theo khả năng stack |
-| HSTS | HTTP response header chain hoặc edge | HTTP response header chain hoặc edge | Chỉ bật khi HTTPS/topology phù hợp |
-| CSP/nosniff | Servlet headers config | Reactive headers config | Content-Type đúng, tránh reflection |
-| Cache-Control | Servlet response headers | Reactive response headers | `no-store` cho dữ liệu riêng tư và logout-sensitive responses |
-| CORS error response | Có thể bị reject trước filters | Có thể bị reject trước selected chain | Nếu browser cần đọc lỗi, phải có policy outer/edge đúng |
-| Authentication method-specific | URL rules và method security | Exchange rules và Reactive method security | Không coi method firewall allowlist là cấp quyền |
+| CORS | Servlet CORS integration, `HttpSecurity.cors(...)` | Reactive CORS integration, `ServerHttpSecurity.cors(...)` | OPTIONS must pass method firewall if using preflight |
+| CSRF | `CsrfFilter` and Servlet CSRF support | `CsrfWebFilter` and Reactive CSRF support | State-changing requests using cookies/sessions need CSRF evaluation |
+| Session | `HttpSession`, Servlet security context | `WebSession`/Reactive `SecurityContext` | Cookie flags, logout, fixation/concurrency per stack capabilities |
+| HSTS | HTTP response header chain or edge | HTTP response header chain or edge | Enable only when HTTPS/topology fit |
+| CSP/nosniff | Servlet headers config | Reactive headers config | Accurate Content-Type, avoid reflection |
+| Cache-Control | Servlet response headers | Reactive response headers | `no-store` for private data and logout-sensitive responses |
+| CORS error responses | Can be rejected before filters | Can be rejected before selected chain | If browsers must read errors, outer/edge policy is required |
+| Method-specific authorization | URL rules and method security | Exchange rules and Reactive method security | Never treat the firewall method allowlist as granting permissions |
 
-Không chuyển một chức năng sang WebFlux rồi tự động tắt CSRF vì “API đã Reactive”. Quyết định phụ thuộc **credential transport**, browser threat model và thao tác trạng thái, không phụ thuộc stack.
+Do not migrate a feature to WebFlux and automatically disable CSRF claiming "the API is now Reactive." That decision depends on **credential transport**, browser threat model, and state mutation, not the stack.
 
-## 14. Kiểm thử Servlet ở cấp firewall
+## 14. Testing Servlet at the Firewall Level
 
-Test này kiểm tra class `StrictHttpFirewall` thật, độc lập với servlet container/MockMvc:
+This test checks the real `StrictHttpFirewall` class independently of a servlet container/`MockMvc`:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
@@ -788,9 +788,9 @@ class ServletFirewallTest {
 }
 ```
 
-Nếu test path semicolon/encoded URI, hãy đảm bảo `MockHttpServletRequest` giữ đúng các giá trị như `requestURI`, `servletPath`/`pathInfo` theo test fixture; Mock HTTP servlet request có thể không tái hiện đầy đủ container parsing.
+When testing semicolon paths/encoded URIs, ensure `MockHttpServletRequest` preserves exact values such as `requestURI` and `servletPath`/`pathInfo` per the test fixture; a mock HTTP servlet request may not fully reproduce container parsing.
 
-## 15. Kiểm thử Reactive ở cấp firewall bằng StepVerifier
+## 15. Testing Reactive at the Firewall Level with StepVerifier
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -855,21 +855,21 @@ class ReactiveFirewallTest {
 }
 ```
 
-**Sự khác biệt của test không chỉ ở tên class:**
+**Test differences go beyond class names:**
 
-- Servlet dùng `assertThrows` khi `getFirewalledRequest(...)` trực tiếp ném exception.
-- Reactive dùng `StepVerifier` để xác minh **onError terminal signal** của `Mono`.
-- Không gọi `getFirewalledExchange(...)` rồi `try/catch` đồng bộ để kết luận mọi lỗi đã được bắt: lỗi có thể chỉ phát khi subscription diễn ra.
+- Servlet uses `assertThrows` when `getFirewalledRequest(...)` throws synchronously.
+- Reactive uses `StepVerifier` to verify the **`onError` terminal signal** of the `Mono`.
+- Never call `getFirewalledExchange(...)` inside a synchronous `try/catch` thinking all errors were caught: errors may emit only upon subscription.
 
-### 15.1. Mock nào có thể làm mất raw path?
+### 15.1. Which Mocks Can Strip Raw Paths?
 
-Một URI builder, mock Servlet request, `MockServerHttpRequest` hoặc HTTP client có thể normalize `..`/`//` hoặc percent-encoding trước khi firewall nhìn thấy. Với raw path ambiguity, **test xuyên HTTP server/proxy** quan trọng hơn việc cố ép mock tạo input không hợp lệ. Không đưa ra kết luận phổ quát từ một mock test nếu raw representation đã bị đổi.
+A URI builder, mock Servlet request, `MockServerHttpRequest`, or HTTP client may normalize `..`/`//` or percent-encoding before the firewall sees it. For raw path ambiguity, **testing through the real HTTP server/proxy** matters more than forcing mocks to construct invalid inputs. Never draw universal conclusions from a mock test if the raw representation was altered.
 
-## 16. MockMvc và WebTestClient: hai công cụ integration khác nhau
+## 16. MockMvc and WebTestClient: Two Different Integration Tools
 
-### 16.1. Servlet — MockMvc test
+### 16.1. Servlet — MockMvc Test
 
-Giả định ứng dụng có Bean `HttpFirewall` hạn chế GET/HEAD/POST/OPTIONS theo mục 9:
+Assuming the application defines an `HttpFirewall` Bean restricting to GET/HEAD/POST/OPTIONS per section 9:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -902,11 +902,11 @@ class ServletFirewallIntegrationTest {
 }
 ```
 
-**Điều kiện:** `/public/ping` có controller trả 200, Spring Security filters được áp vào MockMvc, Bean firewall thực sự được chọn, rejected handler trả 400. Nếu test chạy `standaloneSetup` mà bỏ `FilterChainProxy`, nó không xác minh firewall. Nếu có custom rejection handler 404, sửa assertion phù hợp.
+**Conditions:** `/public/ping` has a controller returning 200, Spring Security filters are applied to `MockMvc`, the firewall Bean is actually selected, and the rejected handler returns 400. If a test uses `standaloneSetup` omitting `FilterChainProxy`, it does not verify the firewall. If a custom 404 rejection handler is used, update assertions accordingly.
 
-### 16.2. Reactive — WebTestClient test
+### 16.2. Reactive — WebTestClient Test
 
-Giả định có Bean `StrictServerWebExchangeFirewall` hạn chế methods theo mục 10:
+Assuming a `StrictServerWebExchangeFirewall` Bean restricting methods per section 10:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -937,11 +937,11 @@ class ReactiveFirewallIntegrationTest {
 }
 ```
 
-**Điều kiện:** WebTestClient đi qua Reactive Security WebFilters của application context; custom Bean đã được chọn; handler mặc định 400. Nếu dùng `bindToController` hoặc `bindToRouterFunction` đơn lẻ mà chưa apply security, test có thể bỏ qua firewall. Nếu test client kết nối qua proxy thật, status 400 còn có thể do parser/edge.
+**Conditions:** `WebTestClient` runs through the application context's Reactive Security WebFilters; the custom Bean is picked up; default handler returns 400. If using standalone `bindToController` or `bindToRouterFunction` without applying security, the test can bypass the firewall. If the test client connects through a real proxy, 400 could also come from the parser/edge.
 
-### 16.3. Tạo một endpoint chung cho hai test
+### 16.3. Creating a Shared Endpoint for Both Tests
 
-Trong cả MVC và WebFlux có thể có controller:
+Both MVC and WebFlux support a controller like:
 
 ```java
 import org.springframework.web.bind.annotation.GetMapping;
@@ -957,15 +957,15 @@ class PublicPingController {
 }
 ```
 
-Đây là endpoint demo đơn giản; `@RestController` được Spring MVC và Spring WebFlux hỗ trợ, nhưng filter chain và HTTP runtime vẫn khác nhau. Với Reactive controller phức tạp, return type có thể là `Mono<String>`; bài test ở trên chỉ cần xác nhận HTTP 200.
+This is a simple demo endpoint; `@RestController` is supported by both Spring MVC and Spring WebFlux, though filter chains and HTTP runtimes still differ. For complex Reactive controllers, the return type can be `Mono<String>`; the tests above only need to confirm HTTP 200.
 
-## 17. Thử phản hồi bị từ chối ở cấp proxy
+## 17. Testing Rejection Responses at the Proxy Handler Level
 
-Một test đã assert firewall ném exception chưa đủ để biết **HTTP status cuối**.
+A test asserting only that the firewall throws an exception is insufficient to know **the final HTTP status**.
 
 ### 17.1. Servlet: RequestRejectedHandler
 
-Có thể unit test `HttpStatusRequestRejectedHandler` với mock request/response:
+`HttpStatusRequestRejectedHandler` can be unit-tested with mock request/response:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -1027,25 +1027,25 @@ class ReactiveRejectHandlerTest {
 }
 ```
 
-Hai test trên chỉ xác minh **handler trực tiếp**. Để xác minh auto-wiring, cần test `FilterChainProxy`/`WebFilterChainProxy` hoặc integration test trong ApplicationContext với request thật sự bị firewall reject.
+Both tests above verify only **the handler directly**. To verify auto-wiring, test `FilterChainProxy`/`WebFilterChainProxy` or run an ApplicationContext integration test with a request actually rejected by the firewall.
 
-### 17.3. Không nhầm loại lỗi với HTTP status
+### 17.3. Do Not Confuse Error Types with HTTP Statuses
 
-| HTTP result | Có thể xuất phát từ | Không nên kết luận |
+| HTTP Result | Possible Origin | Do Not Conclude |
 | --- | --- | --- |
-| `400` | Servlet/Reactive firewall, parser, validation hoặc gateway | “Chắc chắn firewall chặn” |
-| `401` | Authentication entry point | “Firewall không chạy” |
-| `403` | Authorization hoặc CSRF | “Method không được firewall cho phép” |
-| `404` | Router không match hoặc custom rejected handler | “Chắc chắn không có controller” |
-| `405` | Handler không hỗ trợ method | “Firewall đã reject method” |
-| `415` | Content-Type/HTTP message reader | “Firewall từ chối JSON/XML” |
-| `502`/`503` | Gateway/upstream | “Spring firewall trả lỗi” |
+| `400` | Servlet/Reactive firewall, parser, validation, or gateway | "Definitely blocked by firewall" |
+| `401` | Authentication entry point | "Firewall did not run" |
+| `403` | Authorization or CSRF | "Method disallowed by firewall" |
+| `404` | No router match or custom rejected handler | "Definitely no controller exists" |
+| `405` | Handler does not support method | "Firewall rejected the method" |
+| `415` | `Content-Type`/HTTP message reader | "Firewall rejected JSON/XML" |
+| `502`/`503` | Gateway/upstream | "Spring firewall returned error" |
 
-Bất kỳ kết luận nào về tầng từ chối phải được đối chiếu exception, handler invocation, gateway/HTTP server logs và integration test.
+Any conclusion about the rejecting layer must be cross-checked against exceptions, handler invocations, gateway/HTTP server logs, and integration tests.
 
-## 18. Kiểm thử raw URL qua proxy/HTTP server của từng stack
+## 18. Testing Raw URLs Through Each Stack's Proxy and HTTP Server
 
-Trong môi trường được cấp phép, chạy cùng các request trên hai service staging tương ứng:
+In an authorized environment, run the same requests against the two corresponding staging services:
 
 ```bash
 curl -i --path-as-is \
@@ -1067,35 +1067,35 @@ curl -i -X TRACE \
   'http://localhost:8080/public/ping'
 ```
 
-`--path-as-is` hạn chế curl tự bỏ `..`, nhưng **không buộc** Tomcat/Netty/proxy giữ request-target nguyên vẹn. Nếu dùng TLS, giữ kiểm tra certificate. Không gửi raw HTTP request-smuggling payload vào hệ thống dùng chung chưa được cho phép.
+`--path-as-is` prevents curl from removing `..`, yet **does not force** Tomcat/Netty/proxy to keep the request-target intact. When using TLS, keep certificate verification enabled. Never send raw HTTP request-smuggling payloads to unauthorized shared systems.
 
-### 18.1. Ma trận so sánh có ý nghĩa
+### 18.1. Meaningful Comparison Matrix
 
-| Điểm đo | Servlet | Reactive |
+| Observation Point | Servlet | Reactive |
 | --- | --- | --- |
-| Raw path do client gửi | Như nhau nếu dùng cùng tool | Như nhau |
-| Proxy/gateway rewrite | Có thể có | Có thể có |
-| HTTP parser ở origin | Servlet container | Reactor Netty / Reactive adapter |
-| Path nhìn thấy ở app | `requestURI`, `servletPath`/`pathInfo` | `URI.rawPath`, `RequestPath` |
-| Firewall class có thực thi? | `StrictHttpFirewall` | `StrictServerWebExchangeFirewall` |
-| Loại rejection | `RequestRejectedException` | `ServerExchangeRejectedException` |
+| Raw path sent by client | Identical if using same tool | Identical |
+| Proxy/gateway rewrite | Possible | Possible |
+| Origin HTTP parser | Servlet container | Reactor Netty / Reactive adapter |
+| Path seen by app | `requestURI`, `servletPath`/`pathInfo` | `URI.rawPath`, `RequestPath` |
+| Firewall class executed? | `StrictHttpFirewall` | `StrictServerWebExchangeFirewall` |
+| Rejection type | `RequestRejectedException` | `ServerExchangeRejectedException` |
 | Security chain match | `SecurityFilterChain` | `SecurityWebFilterChain` |
 | Router | `DispatcherServlet` | `DispatcherHandler` |
-| Kết quả cuối | Theo policy/handler/proxy | Theo policy/handler/proxy |
+| Final outcome | Per policy/handler/proxy | Per policy/handler/proxy |
 
-**Đừng đòi “status phải giống hệt” cho mọi malformed request** nếu hai HTTP servers reject ở những tầng khác nhau. Bất biến quan trọng là không bypass URL-based authz hoặc resource-level authorization, đồng thời client hợp lệ vẫn hoạt động.
+**Do not demand "identical status codes" for every malformed request** if the two HTTP servers reject at different layers. The vital invariant is preventing URL-based authz or resource-level authorization bypasses while keeping legitimate clients working.
 
-### 18.2. Proxy có thể thay URL trước cả hai firewalls
+### 18.2. Proxies Can Alter URLs Before Either Firewall
 
-Nếu gateway nhận `/api/../admin` rồi forward thành `/admin`, firewall chỉ thấy path đã được chuyển; không thể tự biết client từng gửi segment `..`. Điều cần bảo vệ tiếp theo là `/admin` vẫn yêu cầu role ADMIN, không match public chain.
+If a gateway receives `/api/../admin` and forwards `/admin`, the firewall sees only the transformed path; it cannot know the client originally sent `..`. The crucial next check is ensuring `/admin` still requires role ADMIN and never matches a public chain.
 
-Nếu một stack trả 400 còn stack kia trả 403 cho cùng request, cần xem **vị trí reject** thay vì ngay lập tức nới default của bên trả 400.
+If one stack returns 400 and the other returns 403 for the same request, inspect **where rejection occurred** rather than immediately relaxing defaults on the stack returning 400.
 
-## 19. Các tình huống chuyển đổi hay lỗi
+## 19. Common Migration Pitfalls
 
-### 19.1. Mang Bean Servlet sang WebFlux
+### 19.1. Bringing a Servlet Bean to WebFlux
 
-**Sai:**
+**Wrong:**
 
 ```java
 @Bean
@@ -1104,27 +1104,27 @@ StrictHttpFirewall firewall() {
 }
 ```
 
-Nếu app là Reactive, đây không phải `ServerWebExchangeFirewall`; hạ tầng Reactive không tự dùng Bean đó. Sửa bằng Bean đúng `StrictServerWebExchangeFirewall` và kiểm tra integration.
+If the app is Reactive, this is not a `ServerWebExchangeFirewall`; Reactive infrastructure will not use that Bean automatically. Fix with a proper `StrictServerWebExchangeFirewall` Bean and test integration.
 
-### 19.2. Dùng `List<String>` cho Reactive method allowlist
+### 19.2. Using `List<String>` for a Reactive Method Allowlist
 
-**Sai ở API Reactive nhánh 6.5.x/7.x:**
+**Wrong in the 6.5.x/7.x Reactive API:**
 
 ```java
 reactiveFirewall.setAllowedHttpMethods(
     List.of("GET", "POST"));
 ```
 
-**Đúng:**
+**Right:**
 
 ```java
 reactiveFirewall.setAllowedHttpMethods(
     List.of(HttpMethod.GET, HttpMethod.POST));
 ```
 
-Ngược lại, Servlet `StrictHttpFirewall` vẫn nhận `Collection<String>` theo Javadoc nhánh tương ứng.
+Conversely, Servlet's `StrictHttpFirewall` still takes `Collection<String>` per its corresponding Javadoc.
 
-### 19.3. Copy handler status khác kiểu
+### 19.3. Copying Status Handlers with Different Parameter Types
 
 Servlet:
 
@@ -1138,195 +1138,195 @@ Reactive:
 new HttpStatusExchangeRejectedHandler(HttpStatus.NOT_FOUND);
 ```
 
-Không thay `RequestRejectedException` bằng `ServerExchangeRejectedException` trong cùng `RequestRejectedHandler`; handler interface khác.
+Do not swap `RequestRejectedException` for `ServerExchangeRejectedException` inside the same `RequestRejectedHandler`; the handler interfaces differ.
 
-### 19.4. Bỏ OPTIONS khỏi allowlist
+### 19.4. Dropping `OPTIONS` from the Allowlist
 
-Cả hai stack có thể cần `OPTIONS` cho browser CORS preflight. Nếu bạn giới hạn method còn GET/POST, preflight có thể bị firewall chặn sớm. Nhưng **cho OPTIONS qua firewall không tự tạo CORS response**; cần allowed origins/methods/headers và credential policy đúng.
+Both stacks may require `OPTIONS` for browser CORS preflights. Restricting methods to GET/POST can cause the firewall to block preflight early. However, **allowing `OPTIONS` through the firewall does not generate CORS responses by itself**; allowed origins/methods/headers and credential policies are still needed.
 
-### 19.5. Không phủ mọi security chain
+### 19.5. Failing to Cover All Security Chains
 
-Một app có chain `/api/**` nhưng `/admin/**` nằm ngoài mọi chain. Firewall có thể chấp nhận URL chuẩn và proxy delegate tiếp tới handler. Phải có catch-all/default deny coverage; đừng tưởng strict firewall là global authorization.
+An app has a `/api/**` chain, leaving `/admin/**` outside every chain. The firewall may accept normal URLs and the proxy delegates onward to the handler. Catch-all/default-deny coverage is mandatory; never assume the strict firewall acts as global authorization.
 
-### 19.6. Đổi HTTP parser mà không đổi test
+### 19.6. Switching HTTP Parsers Without Updating Tests
 
-Một Servlet container có thể reject encoded slash sớm, trong khi Reactive adapter chuyển đến firewall (hoặc ngược lại). Nếu integration test chỉ chạy mock, sự khác biệt production có thể không được phát hiện. Bổ sung E2E test qua **server thật và reverse proxy**.
+A Servlet container may reject encoded slashes early, whereas a Reactive adapter passes them to the firewall (or vice versa). If integration tests use only mocks, production differences can go unnoticed. Add E2E tests through **real servers and reverse proxies**.
 
-### 19.7. Xử lý sai data caching/session sau chuyển stack
+### 19.7. Mishandling Data Caching/Sessions After Migrating Stacks
 
-Trong ứng dụng gắn user, sau logout cần invalidation/session protection phù hợp và response `Cache-Control: no-store` cho dữ liệu nhạy cảm. Firewall chặn request path bất thường không có nghĩa browser/edge cache không còn bản cũ. Security headers, HSTS, CSP, nosniff và cache policy cần được hồi quy riêng.
+In user-authenticated apps, logout requires proper invalidation/session protection and `Cache-Control: no-store` on sensitive responses. The firewall blocking abnormal request paths does not mean browsers/edge caches lack stale copies. Security headers, HSTS, CSP, `nosniff`, and cache policies need dedicated regression checks.
 
-## 20. Checklist mapping từng mục cấu hình khi chuyển stack
+## 20. Configuration-by-Configuration Migration Checklist
 
-| Mục kiểm tra | Servlet cũ | Reactive mới | Cách chứng minh |
+| Check Item | Old Servlet | New Reactive | How to Prove |
 | --- | --- | --- | --- |
-| Runtime thực | MVC/Servlet | WebFlux | ApplicationContext + HTTP server |
-| Strict firewall | `StrictHttpFirewall` | `StrictServerWebExchangeFirewall` | Bean đúng type, proxy dùng |
-| HTTP methods | `Collection<String>` | `Collection<HttpMethod>` | Code compile + negative tests |
-| Semicolon | `setAllowSemicolon` | `setAllowSemicolon` | Matrix/public/private tests |
-| Encoded slash/percent | Các setter tương ứng | Các setter tương ứng | Raw URL qua gateway |
+| Actual runtime | MVC/Servlet | WebFlux | ApplicationContext + HTTP server |
+| Strict firewall | `StrictHttpFirewall` | `StrictServerWebExchangeFirewall` | Correct Bean type, used by proxy |
+| HTTP methods | `Collection<String>` | `Collection<HttpMethod>` | Compiles + negative tests |
+| Semicolons | `setAllowSemicolon` | `setAllowSemicolon` | Matrix/public/private tests |
+| Encoded slash/percent | Corresponding setters | Corresponding setters | Raw URLs through gateway |
 | Header/parameter predicates | `Predicate<String>` | `Predicate<String>` | Unit & integration |
-| Hostnames | Predicate theo Servlet Host | Predicate theo Reactive request Host | Proxy Forwarded headers test |
-| URL blocklists | Encoded/decoded blocklists | Encoded/decoded blocklists | Không nới mà không có threat model |
+| Hostnames | Predicate on Servlet Host | Predicate on Reactive request Host | Proxy Forwarded headers test |
+| URL blocklists | Encoded/decoded blocklists | Encoded/decoded blocklists | No relaxation without threat model |
 | Rejection exception | `RequestRejectedException` | `ServerExchangeRejectedException` | Unit class test |
-| Rejection handler | `RequestRejectedHandler` | `ServerExchangeRejectedHandler` | Status test và proxy wiring |
-| Default status | Thường 400 | Thường 400 | Test status trực tiếp |
+| Rejection handler | `RequestRejectedHandler` | `ServerExchangeRejectedHandler` | Status tests and proxy wiring |
+| Default status | Typically 400 | Typically 400 | Direct status test |
 | Authorization DSL | `authorizeHttpRequests` | `authorizeExchange` | Anonymous/role/tenant tests |
 | Chain coverage | `SecurityFilterChain` | `SecurityWebFilterChain` | Catch-all/unknown-route tests |
-| CSRF/CORS | Servlet configuration | Reactive configuration | Preflight và state-changing tests |
+| CSRF/CORS | Servlet configuration | Reactive configuration | Preflight and state-changing tests |
 | Browser headers | Security header writers | WebFlux header writers | HTTPS/edge response tests |
 | Cache/logout | Servlet session/cache | Reactive session/cache | Browser/CDN/logout tests |
-| Testing | MockMvc | WebTestClient | Có security integration |
+| Testing | `MockMvc` | `WebTestClient` | Includes security integration |
 | Network regression | Tomcat/Jetty + proxy | Netty + proxy | E2E comparison |
 
-Đây là **danh sách chuyển đổi**, không phải bằng chứng rằng defaults ở hai stack **từng byte giống nhau**. Mỗi mục quan trọng phải được kiểm chứng theo phiên bản và hạ tầng thực tế.
+This is a **migration checklist**, not proof that defaults across the two stacks are **byte-for-byte identical**. Every critical item must be verified against the actual version and infrastructure.
 
-## 21. Ma trận regression trước khi chuyển production
+## 21. Pre-Production Regression Matrix
 
-| ID | Request | Kỳ vọng bảo mật ở cả hai stack |
+| ID | Request | Security Expectation Across Both Stacks |
 | --- | --- | --- |
-| M01 | `GET /public/ping` | Public handler thành công |
-| M02 | `PUT /public/ping` với custom allowlist loại PUT | Firewall reject nếu request tới firewall |
-| M03 | `TRACE /public/ping` | Reject hoặc parser/edge chặn; không tới handler |
-| M04 | CORS `OPTIONS` hợp lệ | Không bị firewall method allowlist chặn sai |
-| M05 | `GET /api/me` không token | Bị authentication từ chối |
-| M06 | `GET /admin/users` thiếu role | Bị authorization từ chối |
-| M07 | `GET /api/document/42` sai tenant | Service không trả dữ liệu |
-| U01 | `/api/../admin` | Không bypass admin authorization |
-| U02 | `/api//private` | Không chọn nhầm public chain |
-| U03 | `/api;role=user/private` | Default reject hoặc test nới semicolon an toàn |
-| U04 | `/api%2Fprivate` | Không bypass encoded slash |
-| U05 | `/api%252Fprivate` | Không bypass double decode |
-| U06 | Encoded CR/LF/null | Parser/firewall từ chối an toàn |
-| H01 | Header name/value có ký tự điều khiển | Parser/firewall reject, không log raw payload |
-| H02 | Hai `Authorization` | Bảo vệ credential ambiguity theo policy |
-| H03 | Hai `Accept` hợp lệ | Không cấm bừa list-valued fields |
-| P01 | Query `?limit=abc` | Handler validation trả lỗi, không quy nhầm firewall |
-| P02 | Query `?tenant=a&tenant=b` | Scalar validation theo API |
-| S01 | Request hợp lệ không match chain riêng | Catch-all policy bảo vệ |
-| S02 | POST cookie thiếu CSRF | CSRF bảo vệ theo kiến trúc |
-| S03 | Logout rồi đọc dữ liệu riêng | Không còn quyền/session và không lộ cache |
-| E01 | Request qua CDN/proxy | Không bypass do rewrite, rõ tầng reject |
-| E02 | Response bị firewall reject | Headers/cache policy đúng, không lộ raw input |
-| E03 | Nâng cấp server/framework | Các invariant trên vẫn giữ |
+| M01 | `GET /public/ping` | Public handler succeeds |
+| M02 | `PUT /public/ping` with custom allowlist excluding PUT | Firewall rejects if request reaches firewall |
+| M03 | `TRACE /public/ping` | Rejected or blocked by parser/edge; never reaches handler |
+| M04 | Valid CORS `OPTIONS` | Not mistakenly blocked by firewall method allowlist |
+| M05 | `GET /api/me` without token | Denied by authentication |
+| M06 | `GET /admin/users` lacking role | Denied by authorization |
+| M07 | `GET /api/document/42` wrong tenant | Service returns no data |
+| U01 | `/api/../admin` | Does not bypass admin authorization |
+| U02 | `/api//private` | Does not select public chain by mistake |
+| U03 | `/api;role=user/private` | Rejected by default or safely tested semicolon relaxation |
+| U04 | `/api%2Fprivate` | Does not bypass encoded slash |
+| U05 | `/api%252Fprivate` | Does not bypass double decoding |
+| U06 | Encoded CR/LF/null | Safely rejected by parser/firewall |
+| H01 | Header name/value with control chars | Rejected by parser/firewall; no raw payload logged |
+| H02 | Two `Authorization` headers | Credential ambiguity protected per policy |
+| H03 | Two valid `Accept` headers | List-valued fields not blocked indiscriminately |
+| P01 | Query `?limit=abc` | Handler validation errors; not misattributed to firewall |
+| P02 | Query `?tenant=a&tenant=b` | Scalar validation per API |
+| S01 | Valid request matching no specific chain | Protected by catch-all policy |
+| S02 | Cookie POST missing CSRF | Protected by CSRF per architecture |
+| S03 | Reading private data after logout | No remaining privilege/session and no cache leak |
+| E01 | Request via CDN/proxy | No rewrite bypass; rejecting layer clear |
+| E02 | Firewall-rejected response | Proper headers/cache policy; leaks no raw input |
+| E03 | Server/framework upgrade | Invariants above remain intact |
 
-Mỗi test ghi rõ **tầng tạo status**: edge, HTTP parser, Spring firewall, authentication, authorization, handler hay service. Chỉ có `status != 200` là chưa đủ để xác nhận bảo vệ.
+Each test must record **the status-producing layer**: edge, HTTP parser, Spring firewall, authentication, authorization, handler, or service. Asserting `status != 200` alone is insufficient to confirm protection.
 
-## 22. Quy trình di chuyển an toàn
+## 22. Safe Migration Process
 
-1. **Inventory:** Chụp cấu hình `StrictHttpFirewall` hiện tại: methods, URL setters, header/parameter predicates, host allowlist, handler trả lỗi.
-2. **Chọn runtime:** Xác nhận ứng dụng đích thật sự chạy WebFlux/Reactive Security; kiểm tra các starter trùng lặp.
-3. **Khóa version:** Ghi version Spring Security, Framework, Boot và HTTP server đã resolve.
-4. **Ánh xạ types:** Chuyển `Collection<String>` sang `Collection<HttpMethod>`; đổi firewall/interface/rejected handler đúng package.
-5. **Giữ strict defaults:** Không tự copy mọi ngoại lệ cũ nếu API/proxy mới không còn cần.
-6. **Di chuyển URL rules:** Nếu có semicolon/encoded slash, so sánh parser/matcher/router và cân nhắc sửa URI design.
-7. **Di chuyển security chains:** Cấu hình `ServerHttpSecurity`, authentication, authorization, CORS, CSRF, session/headers và catch-all deny.
-8. **Di chuyển tests:** Viết StepVerifier và WebTestClient test tương đương MockMvc; không chỉ đổi imports.
-9. **Kiểm tra service authz:** Owner/tenant/record checks phải được giữ, nhất là các reactive pipelines không được bỏ qua `ReactiveSecurityContextHolder`.
-10. **So E2E:** Chạy cùng request qua Servlet origin và WebFlux origin, rồi qua gateway production-like.
-11. **Quan sát:** Ghi metric rejection theo stack/tầng/status, không dùng raw URI/token làm label.
-12. **Triển khai:** Canary và rollback nếu policy trở nên quá lỏng hoặc làm hỏng client hợp lệ.
+1. **Inventory:** Snapshot current `StrictHttpFirewall` config: methods, URL setters, header/parameter predicates, host allowlist, rejection handler.
+2. **Verify runtime:** Confirm the target app genuinely runs WebFlux/Reactive Security; check for conflicting starters.
+3. **Pin versions:** Record resolved Spring Security, Framework, Boot, and HTTP server versions.
+4. **Map types:** Convert `Collection<String>` to `Collection<HttpMethod>`; switch firewall/interface/rejected handler to the right package.
+5. **Keep strict defaults:** Do not blindly carry over old exceptions if the new API/proxy no longer needs them.
+6. **Migrate URL rules:** If semicolons/encoded slashes exist, compare parser/matcher/router behavior and consider fixing URI design.
+7. **Migrate security chains:** Configure `ServerHttpSecurity`, authentication, authorization, CORS, CSRF, sessions/headers, and catch-all deny.
+8. **Migrate tests:** Write `StepVerifier` and `WebTestClient` tests equivalent to `MockMvc`; do not just swap imports.
+9. **Check service authz:** Preserve owner/tenant/record checks, ensuring reactive pipelines never drop `ReactiveSecurityContextHolder`.
+10. **Compare E2E:** Run identical requests through Servlet origin, WebFlux origin, and a production-like gateway.
+11. **Observe:** Emit rejection metrics by stack/layer/status without raw URIs/tokens as labels.
+12. **Deploy:** Canary and roll back if policies become too permissive or break valid clients.
 
-### 22.1. Những điều tuyệt đối không nên dùng như “lối tắt”
+### 22.1. Things Never to Use as "Shortcuts"
 
 ```java
-// Trên cả hai stack: không dùng để "giải quyết mọi lỗi 400".
+// On both stacks: never use to "solve all 400 errors."
 firewall.setUnsafeAllowAnyHttpMethod(true);
 
-// Với Reactive:
+// On Reactive:
 ServerWebExchangeFirewall.INSECURE_NOOP
 
-// Với Servlet: không thay StrictHttpFirewall bằng một firewall
-// lỏng hơn chỉ để cho tất cả URL mơ hồ đi qua.
+// On Servlet: never replace StrictHttpFirewall with a looser
+// firewall just to let all ambiguous URLs through.
 ```
 
-Không tắt CSRF/CORS hoặc authn/authz để che lỗi firewall. Nếu cần một ngoại lệ vì protocol thật, hãy đưa ra lý do, phạm vi, test negative và thời hạn rà soát.
+Never disable CSRF/CORS or authn/authz to mask firewall errors. If a genuine protocol exception is needed, document rationale, scope, negative tests, and a review deadline.
 
-## 23. Bài thực hành tổng hợp: di chuyển API tài liệu từ MVC sang WebFlux
+## 23. Comprehensive Practice Exercise: Migrating a Document API from MVC to WebFlux
 
-Một hệ thống Spring MVC/Servlet chạy Spring Security 6.4 có:
+A Spring MVC/Servlet system running Spring Security 6.4 has:
 
-- `GET /public/ping` công khai;
-- `GET /api/documents/{id}` yêu cầu token và chủ sở hữu;
-- `POST /api/documents` thay đổi trạng thái;
-- `/admin/**` chỉ ADMIN;
-- custom `StrictHttpFirewall` cho `GET, HEAD, POST, OPTIONS`;
-- Bean `RequestRejectedHandler` trả 404;
-- legacy client cần `/catalog;v=1/items` nhưng cấu hình hiện tại vẫn reject;
-- CDN có thể normalize dot segments và encoded slash;
-- một số response chứa dữ liệu tài khoản được cache sai.
+- public `GET /public/ping`;
+- `GET /api/documents/{id}` requiring token and ownership;
+- `POST /api/documents` mutating state;
+- `/admin/**` for ADMIN only;
+- custom `StrictHttpFirewall` allowing `GET, HEAD, POST, OPTIONS`;
+- a `RequestRejectedHandler` Bean returning 404;
+- a legacy client needing `/catalog;v=1/items`, currently still rejected;
+- a CDN capable of normalizing dot segments and encoded slashes;
+- certain responses containing account data being improperly cached.
 
-**Yêu cầu học viên:**
+**Student Tasks:**
 
-1. Lập sơ đồ Servlet `FilterChainProxy → HttpFirewall → SecurityFilterChain` và Reactive `WebFilterChainProxy → ServerWebExchangeFirewall → SecurityWebFilterChain`.
-2. Ghi đúng imports cho `StrictHttpFirewall` và `StrictServerWebExchangeFirewall`, cũng như hai exception types.
-3. Chuyển method allowlist sang `Collection<HttpMethod>`, giữ `OPTIONS` cho CORS và `HEAD` cho metadata.
-4. Viết một Bean `StrictServerWebExchangeFirewall` và một `SecurityWebFilterChain` đúng WebFlux với default-deny.
-5. Thay `RequestRejectedHandler` thành `ServerExchangeRejectedHandler`, giữ 404 nếu API contract cần và test status đúng.
-6. Giải thích vì sao 404 có thể do firewall hoặc route không tồn tại; thiết kế trace phân biệt hai nguồn.
-7. Test `PUT` bị firewall custom reject ở Servlet qua `MockHttpServletRequest` và ở Reactive qua `StepVerifier`.
-8. Test bằng MockMvc và WebTestClient có đi qua Spring Security, không test controller đơn lẻ.
-9. Đánh giá xem có cần chuyển `setAllowSemicolon(true)` không; ưu tiên thay legacy URL hoặc negative tests public/private/admin.
-10. Giải thích tại sao không nên bật encoded slash và percent chỉ để giữ storage path trong URL.
-11. Chạy curl `--path-as-is` qua origin và CDN để xem normalization thực.
-12. Bổ sung test Alice và Bob có cùng scope nhưng quyền trên tài liệu khác nhau.
-13. Kiểm tra CSRF, CORS, HSTS, CSP, nosniff, session/logout và `Cache-Control: no-store` sau migration.
-14. Lập kế hoạch canary, observability và rollback dựa trên những invariant bảo mật, không dựa vào việc tất cả HTTP status phải trùng hệt.
+1. Diagram Servlet `FilterChainProxy → HttpFirewall → SecurityFilterChain` and Reactive `WebFilterChainProxy → ServerWebExchangeFirewall → SecurityWebFilterChain`.
+2. Write the exact imports for `StrictHttpFirewall` and `StrictServerWebExchangeFirewall`, plus both exception types.
+3. Convert the method allowlist to `Collection<HttpMethod>`, retaining `OPTIONS` for CORS and `HEAD` for metadata.
+4. Write a `StrictServerWebExchangeFirewall` Bean and a WebFlux `SecurityWebFilterChain` with default-deny.
+5. Replace `RequestRejectedHandler` with `ServerExchangeRejectedHandler`, keeping 404 if required by the API contract and testing the exact status.
+6. Explain why 404 may come from the firewall or a missing route; design tracing distinguishing both sources.
+7. Test `PUT` rejected by the custom firewall in Servlet via `MockHttpServletRequest` and in Reactive via `StepVerifier`.
+8. Test via `MockMvc` and `WebTestClient` wired with Spring Security rather than testing standalone controllers.
+9. Evaluate whether to set `setAllowSemicolon(true)`; prioritize fixing legacy URLs or adding public/private/admin negative tests.
+10. Explain why encoded slashes and percents should not be enabled just to keep storage paths inside URLs.
+11. Run `curl --path-as-is` through origin and CDN to observe real normalization.
+12. Add a test with Alice and Bob holding the same scope yet different document ownership.
+13. Verify CSRF, CORS, HSTS, CSP, `nosniff`, session/logout, and `Cache-Control: no-store` after migration.
+14. Create a canary, observability, and rollback plan grounded in security invariants rather than expecting every HTTP status to match identically.
 
-### Định hướng đáp án
+### Answer Guide
 
-- Hai stack cùng dùng ý tưởng strict rejection nhưng API request/response và types khác hẳn.
-- Servlet `setAllowedHttpMethods(Collection<String>)`, Reactive `setAllowedHttpMethods(Collection<HttpMethod>)` theo Javadoc tương ứng.
-- Firewall Servlet thường trực tiếp ném `RequestRejectedException`; Reactive dùng `Mono.error(ServerExchangeRejectedException)`.
-- Status handler Servlet nhận `int`; Reactive nhận `HttpStatus` theo constructors minh họa.
-- Path parsing cần thử trên Tomcat/Jetty và Reactor Netty cùng proxy, không suy từ mock.
-- `anyRequest().denyAll()` và `anyExchange().denyAll()` chỉ bảo vệ trong phạm vi chain được chọn; catch-all rất quan trọng.
-- CSRF, CORS, service authorization, HTTP headers và session/cache phải được rà soát riêng.
-- Không đổi strict firewall thành no-op để di chuyển nhanh.
+- Both stacks share strict-rejection principles yet differ markedly in request/response APIs and types.
+- Servlet uses `setAllowedHttpMethods(Collection<String>)`; Reactive uses `setAllowedHttpMethods(Collection<HttpMethod>)` per their respective Javadocs.
+- Servlet firewall typically throws `RequestRejectedException` directly; Reactive emits `Mono.error(ServerExchangeRejectedException)`.
+- Servlet status handler accepts `int`; Reactive accepts `HttpStatus` per the illustrative constructors.
+- Path parsing must be tested on Tomcat/Jetty and Reactor Netty with proxies, never inferred from mocks.
+- `anyRequest().denyAll()` and `anyExchange().denyAll()` protect only within the selected chain's scope; a catch-all chain is critical.
+- CSRF, CORS, service authorization, HTTP headers, and session/cache policies must each be reviewed separately.
+- Never swap the strict firewall for a no-op to speed up migration.
 
-## 24. Checklist nghiệm thu
+## 24. Acceptance Checklist
 
-- [ ] Đã xác định chính xác loại runtime: Servlet hay Reactive.
-- [ ] Đã xác nhận Spring Security/Framework/Boot dependency versions.
-- [ ] Bean firewall đúng interface/package của stack, không chỉ cùng tên.
-- [ ] Method allowlist dùng đúng `String` cho Servlet và `HttpMethod` cho Reactive.
-- [ ] Giữ `OPTIONS`, `HEAD`, GET/POST và các methods thực sự cần.
-- [ ] Không mở `setUnsafeAllowAnyHttpMethod(true)`.
-- [ ] Không chuyển `INSECURE_NOOP` thành cấu hình production.
-- [ ] Không nới semicolon, encoded slash/percent, backslash hoặc null khi chưa có threat model.
-- [ ] Header/parameter predicates không tắt baseline character validation vô cớ.
-- [ ] Đã kiểm tra Host/Forwarded headers qua trusted proxy.
-- [ ] Rejected handler đúng loại và status/body theo contract.
-- [ ] Không phản chiếu raw request-target, token, cookie hoặc exception message.
-- [ ] Các security chains có thứ tự và coverage/default deny rõ ràng.
-- [ ] Có authorization theo user/owner/tenant ở service.
-- [ ] CORS OPTIONS/CSRF/session/login/logout được kiểm tra sau migration.
-- [ ] Response security headers/cache được test cả trên 4xx và qua CDN/HTTPS.
-- [ ] Có unit test firewall Servlet và Reactive với assertion đúng kiểu lỗi.
-- [ ] MockMvc và WebTestClient integration thực sự áp security filters.
-- [ ] Có E2E tests so raw path qua cả hai HTTP server/proxy.
-- [ ] Có observability/rollback và regression suite sau nâng cấp dependency.
+- [ ] Accurately verified runtime type: Servlet or Reactive.
+- [ ] Confirmed Spring Security/Framework/Boot dependency versions.
+- [ ] Firewall Bean matches the stack's interface/package, not merely its name.
+- [ ] Method allowlist uses `String` for Servlet and `HttpMethod` for Reactive.
+- [ ] Retains `OPTIONS`, `HEAD`, `GET`/`POST`, and genuinely needed methods.
+- [ ] `setUnsafeAllowAnyHttpMethod(true)` is not enabled.
+- [ ] `INSECURE_NOOP` is not used in production configuration.
+- [ ] Semicolons, encoded slashes/percents, backslashes, or nulls are not relaxed without a threat model.
+- [ ] Header/parameter predicates do not arbitrarily disable baseline character validation.
+- [ ] `Host`/`Forwarded` headers verified through trusted proxies.
+- [ ] Rejected handler matches type and contract status/body.
+- [ ] Never reflects raw request-targets, tokens, cookies, or exception messages.
+- [ ] Security chains have clear ordering and catch-all/default-deny coverage.
+- [ ] User/owner/tenant authorization exists in services.
+- [ ] CORS OPTIONS/CSRF/session/login/logout verified after migration.
+- [ ] Response security headers/caching tested even on 4xx and through CDN/HTTPS.
+- [ ] Servlet and Reactive firewall unit tests exist with exact exception-type assertions.
+- [ ] `MockMvc` and `WebTestClient` integration tests genuinely apply security filters.
+- [ ] E2E tests compare raw paths across both HTTP servers/proxies.
+- [ ] Observability/rollback and post-upgrade regression suites exist.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Security — Servlet HttpFirewall Reference](https://docs.spring.io/spring-security/reference/servlet/exploits/firewall.html): firewall Servlet, strict defaults và tùy chỉnh.
-- [Spring Security — Reactive ServerWebExchangeFirewall Reference](https://docs.spring.io/spring-security/reference/reactive/exploits/firewall.html): firewall Reactive, strict defaults, Bean và handler.
-- [Spring Security — StrictHttpFirewall Javadoc](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/firewall/StrictHttpFirewall.html): method `Collection<String>`, URL setter và predicates.
-- [Spring Security 6.5 — StrictServerWebExchangeFirewall Javadoc](https://docs.spring.io/spring-security/site/docs/6.5.x/api/org/springframework/security/web/server/firewall/StrictServerWebExchangeFirewall.html): method `Collection<HttpMethod>`, URL setter và predicates.
-- [Spring Security — HttpFirewall Javadoc](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/firewall/HttpFirewall.html): `getFirewalledRequest` và `getFirewalledResponse`.
+- [Spring Security — Servlet HttpFirewall Reference](https://docs.spring.io/spring-security/reference/servlet/exploits/firewall.html): Servlet firewall, strict defaults, and customization.
+- [Spring Security — Reactive ServerWebExchangeFirewall Reference](https://docs.spring.io/spring-security/reference/reactive/exploits/firewall.html): Reactive firewall, strict defaults, Beans, and handlers.
+- [Spring Security — StrictHttpFirewall Javadoc](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/firewall/StrictHttpFirewall.html): `Collection<String>` method, URL setters, and predicates.
+- [Spring Security 6.5 — StrictServerWebExchangeFirewall Javadoc](https://docs.spring.io/spring-security/site/docs/6.5.x/api/org/springframework/security/web/server/firewall/StrictServerWebExchangeFirewall.html): `Collection<HttpMethod>` method, URL setters, and predicates.
+- [Spring Security — HttpFirewall Javadoc](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/firewall/HttpFirewall.html): `getFirewalledRequest` and `getFirewalledResponse`.
 - [Spring Security — ServerWebExchangeFirewall Javadoc](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/server/firewall/ServerWebExchangeFirewall.html): `getFirewalledExchange`.
-- [Spring Security — FilterChainProxy Javadoc](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/FilterChainProxy.html): request/response wrappers và security chain selection.
-- [Spring Security — WebFilterChainProxy Javadoc](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/server/WebFilterChainProxy.html): Reactive chain selection, firewall và rejected handler.
+- [Spring Security — FilterChainProxy Javadoc](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/FilterChainProxy.html): request/response wrappers and security chain selection.
+- [Spring Security — WebFilterChainProxy Javadoc](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/server/WebFilterChainProxy.html): Reactive chain selection, firewall, and rejected handler.
 - [Spring Security — RequestRejectedHandler Javadoc](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/firewall/RequestRejectedHandler.html): Servlet rejection interface.
 - [Spring Security — ServerExchangeRejectedHandler Javadoc](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/server/firewall/ServerExchangeRejectedHandler.html): Reactive rejection interface.
-- [Spring Security — HttpStatusRequestRejectedHandler Javadoc](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/firewall/HttpStatusRequestRejectedHandler.html): Servlet status 400/404.
-- [Spring Security — HttpStatusExchangeRejectedHandler Javadoc](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/server/firewall/HttpStatusExchangeRejectedHandler.html): Reactive status 400/404.
-- [Spring Security — Servlet Authorization](https://docs.spring.io/spring-security/reference/servlet/authorization/authorize-http-requests.html): `authorizeHttpRequests` và default deny.
-- [Spring Security — Reactive Authorization](https://docs.spring.io/spring-security/reference/reactive/authorization/authorize-http-requests.html): `authorizeExchange` và method/path matching.
+- [Spring Security — HttpStatusRequestRejectedHandler Javadoc](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/firewall/HttpStatusRequestRejectedHandler.html): Servlet 400/404 status.
+- [Spring Security — HttpStatusExchangeRejectedHandler Javadoc](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/server/firewall/HttpStatusExchangeRejectedHandler.html): Reactive 400/404 status.
+- [Spring Security — Servlet Authorization](https://docs.spring.io/spring-security/reference/servlet/authorization/authorize-http-requests.html): `authorizeHttpRequests` and default deny.
+- [Spring Security — Reactive Authorization](https://docs.spring.io/spring-security/reference/reactive/authorization/authorize-http-requests.html): `authorizeExchange` and method/path matching.
 - [Spring Framework — WebTestClient](https://docs.spring.io/spring-framework/reference/testing/webtestclient.html): Reactive application tests.
 - [Spring Framework — MockMvc](https://docs.spring.io/spring-framework/reference/testing/mockmvc.html): Servlet MVC tests.
-- [Project Reactor — StepVerifier](https://projectreactor.io/docs/core/release/reference/testing.html): kiểm tra terminal signals của Mono/Flux.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html): methods, status và header semantics.
-- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112.html): parser/framing và security.
-- [OWASP — HTTP Verb Tampering](https://owasp.org/www-community/attacks/HTTP_Verb_Tampering): nguy cơ method handling.
-- [OWASP — Path Traversal](https://owasp.org/www-community/attacks/Path_Traversal): rủi ro normalization và traversal.
+- [Project Reactor — StepVerifier](https://projectreactor.io/docs/core/release/reference/testing.html): testing `Mono`/`Flux` terminal signals.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html): methods, statuses, and header semantics.
+- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112.html): parser/framing and security.
+- [OWASP — HTTP Verb Tampering](https://owasp.org/www-community/attacks/HTTP_Verb_Tampering): method handling risks.
+- [OWASP — Path Traversal](https://owasp.org/www-community/attacks/Path_Traversal): normalization and traversal risks.

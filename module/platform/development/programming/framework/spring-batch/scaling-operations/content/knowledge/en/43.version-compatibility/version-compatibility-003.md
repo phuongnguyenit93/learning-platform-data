@@ -1,64 +1,64 @@
-# Spring Batch Integration tương thích: phiên bản, API và giao thức phân tán
+# Spring Batch Integration Compatibility: Versions, APIs, and Distributed Protocols
 
-Khi một Spring Batch Job được chạy trên một JVM duy nhất, nhiều vấn đề tương thích có thể được phát hiện ngay lúc biên dịch hoặc khởi động ứng dụng. Với **Spring Batch Integration**, sự tương thích còn trải rộng sang các thành phần messaging, broker, worker chạy trên nhiều container, bảng metadata của `JobRepository` và các message tồn tại giữa hai đợt triển khai. Một manager vẫn khởi động thành công sau khi nâng cấp nhưng không nhận được phản hồi của worker là tình huống thực tế: hệ thống có thể treo ở trạng thái `STARTED`, gây retry hoặc xử lý trùng nếu khôi phục sai cách.
+When a Spring Batch Job runs on a single JVM, many compatibility issues can be caught right at compile time or application startup. With **Spring Batch Integration**, compatibility also extends to messaging components, brokers, workers running across multiple containers, `JobRepository` metadata tables, and in-flight messages persisting between two deployments. A manager starting up successfully after an upgrade yet failing to receive worker replies is a real-world scenario: the system can hang in the `STARTED` state, causing retries or duplicate processing if recovered improperly.
 
-Bài này thuộc chương **Tương thích phiên bản** của module **SPRING_BATCH_SCALING_OPERATIONS**. Trong phạm vi mở rộng Spring Batch cho dữ liệu lớn bằng multi-threaded step, parallel steps, partitioning và mô hình phân tán, mục tiêu là **chọn đúng tổ hợp phiên bản Spring Batch – Spring Integration – Spring Boot – Java**, hiểu các điểm thay đổi của API, duy trì hợp đồng message/metadata và có quy trình thử nghiệm nâng cấp mà vẫn bảo đảm thread safety, checkpoint, retry/restart.
+This article belongs to the **Version Compatibility** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module. Within the scope of scaling Spring Batch for large data using multi-threaded steps, parallel steps, partitioning, and distributed models, the goal is to **choose the right Spring Batch – Spring Integration – Spring Boot – Java version combination**, understand API changes, preserve message/metadata contracts, and follow an upgrade testing process that protects thread safety, checkpoints, and retry/restart.
 
-Các ví dụ phiên bản được đối chiếu với tài liệu chính thức tại thời điểm **26/11/2026**; khi sử dụng bài trong tương lai, cần kiểm tra lại BOM của chính phiên bản Spring Boot dự kiến triển khai.
+The version examples are cross-checked against official documentation as of **26/11/2026**; when using this article in the future, re-verify the BOM of the exact Spring Boot version planned for deployment.
 
-## 1. Spring Batch Integration là gì?
+## 1. What Is Spring Batch Integration?
 
-**Spring Batch** quản lý Job, Step, chunk, transaction, metadata, checkpoint và restart. **Spring Integration** cung cấp message channel, gateway, adapter và flow để kết nối các thành phần nội bộ hoặc hệ thống bên ngoài. **Spring Batch Integration** là tập hợp thành phần tích hợp giúp phối hợp hai framework này, thường được cung cấp qua artifact `org.springframework.batch:spring-batch-integration`.
+**Spring Batch** manages Jobs, Steps, chunks, transactions, metadata, checkpoints, and restarts. **Spring Integration** provides message channels, gateways, adapters, and flows to connect internal components or external systems. **Spring Batch Integration** is the set of integration components coordinating these two frameworks, typically provided via the `org.springframework.batch:spring-batch-integration` artifact.
 
-Các nhóm use case chính:
+Main use-case groups:
 
-| Nhu cầu | Cơ chế thường dùng | Lưu ý tương thích |
+| Need | Common Mechanism | Compatibility Notes |
 |---|---|---|
-| Nhận message để chạy Batch Job | `JobLaunchingGateway` hoặc message handler liên quan | Kiểm tra kiểu payload, `JobParameters`, kiểu phản hồi và xử lý lỗi |
-| Phát thông báo trạng thái Job | Event/listener gửi sang Spring Integration flow | Phân biệt trạng thái framework và kết quả nghiệp vụ; bảo đảm gửi lại an toàn |
-| Đẩy chunk sang worker | **Remote chunking**, manager gửi chunk qua channel/broker | Hợp đồng chunk request/reply, correlation, serialization, ack và retry |
-| Đẩy một Step/partition sang worker | **Remote partitioning**, worker thực thi một Step với dữ liệu riêng | Tên Step, `ExecutionContext`, định danh partition, `JobRepository` dùng chung |
-| Thực thi Step ở JVM khác | **Remote step execution** được giới thiệu trong Spring Batch 6 | API và giao thức riêng; không đồng nhất với remote partitioning |
-| Xử lý bất đồng bộ trong một JVM | `AsyncItemProcessor`, `AsyncItemWriter`, local chunking | Cần xem nơi đặt class theo phiên bản; không phải trường hợp nào cũng cần `spring-batch-integration` |
+| Receive messages to launch a Batch Job | `JobLaunchingGateway` or related message handlers | Verify payload types, `JobParameters`, reply types, and error handling |
+| Emit Job status notifications | Event/listener routed to a Spring Integration flow | Distinguish framework status from business outcome; ensure safe redelivery |
+| Dispatch chunks to workers | **Remote chunking**, manager sends chunks over channel/broker | Chunk request/reply contract, correlation, serialization, ack, and retry |
+| Dispatch a Step/partition to workers | **Remote partitioning**, worker executes a Step on its own slice | Step name, `ExecutionContext`, partition identity, shared `JobRepository` |
+| Execute a Step on another JVM | **Remote step execution** introduced in Spring Batch 6 | Distinct API and protocol; not identical to remote partitioning |
+| Asynchronous processing in a single JVM | `AsyncItemProcessor`, `AsyncItemWriter`, local chunking | Check class placement per version; not every case requires `spring-batch-integration` |
 
-Hai loại tương thích cần được đánh giá riêng:
+Two kinds of compatibility must be evaluated separately:
 
-1. **Tương thích thư viện trong một JVM:** dependency cùng release train, API/ABI, bean configuration, transaction manager, Java baseline.
-2. **Tương thích giữa các tiến trình:** format message, header, version payload, data contract, partition identity, metadata repository, giao thức retry và việc cùng tồn tại worker cũ/mới trong lúc rollout.
+1. **In-JVM library compatibility:** dependencies on the same release train, API/ABI, bean configuration, transaction manager, Java baseline.
+2. **Cross-process compatibility:** message formats, headers, payload versions, data contracts, partition identity, metadata repository, retry protocols, and coexistence of old/new workers during rollout.
 
-Một ứng dụng build thành công chỉ cho biết tầng thứ nhất qua được một số kiểm tra. Không thể lấy kết quả build làm bằng chứng rằng manager và worker giao tiếp đúng khi chạy trong môi trường phân tán.
+A build succeeding only tells you the first layer passed some checks. You cannot treat a build result as proof that manager and workers communicate properly when running in a distributed environment.
 
-## 2. Ma trận phiên bản để bắt đầu đánh giá
+## 2. Version Matrix to Start Evaluation
 
-Spring Batch, Spring Integration và Spring Framework được phát hành theo nhịp riêng. **Không chọn phiên bản bằng cách làm cho các số major giống nhau**; hãy dùng dependency management của Spring Boot hoặc BOM chính thức, rồi đối chiếu release notes của thành phần liên quan.
+Spring Batch, Spring Integration, and Spring Framework follow their own release cadences. **Do not choose versions by trying to match major numbers**; use Spring Boot dependency management or the official BOM, then cross-check the release notes of the relevant components.
 
-| Tổ hợp tham khảo | Spring Batch / Batch Integration | Spring Integration | Spring Framework | Java nền tảng | Ghi chú |
+| Reference Combination | Spring Batch / Batch Integration | Spring Integration | Spring Framework | Baseline Java | Notes |
 |---|---|---|---|---|---|
-| Spring Boot **3.5.x** | **5.2.x** | **6.5.x** | **6.2.x** | **17+** | Nhánh 5.x quen thuộc với nhiều hệ thống dùng remote chunking/partitioning |
-| Spring Boot **4.0.x** | **6.0.x** | **7.0.x** | **7.0.x** | **17+** | Nâng cấp major, nhiều thay đổi API và dependency |
-| Spring Boot **4.2.0** (ví dụ xác định) | **6.1.0** | **7.2.0** | **7.1.0** | **17+** | Batch 6.1 chuyển một số API async/local chunking vào core |
+| Spring Boot **3.5.x** | **5.2.x** | **6.5.x** | **6.2.x** | **17+** | The 5.x branch familiar to many systems using remote chunking/partitioning |
+| Spring Boot **4.0.x** | **6.0.x** | **7.0.x** | **7.0.x** | **17+** | Major upgrade, many API and dependency changes |
+| Spring Boot **4.2.0** (concrete example) | **6.1.0** | **7.2.0** | **7.1.0** | **17+** | Batch 6.1 moves several async/local chunking APIs into core |
 
-**Cách đọc bảng:** Mỗi dòng nêu một **hệ phiên bản do Boot quản lý**; trong một nhánh patch, số phiên bản cụ thể thay đổi theo phiên bản Boot. Chẳng hạn, BOM Spring Boot 3.5 tại thời điểm tra cứu quản lý các artifact Batch 5.2.6 và Integration 6.5.10, nhưng không có nghĩa mọi Boot 3.5.x đều dùng đúng hai bản patch đó. Tương tự, bảng chỉ cho thấy tổ hợp điển hình; không bảo đảm mọi adapter/broker hoặc plugin bên ngoài đều tương thích mà không cần thử nghiệm.
+**How to read the table:** Each row lists a **Boot-managed version train**; within a patch line, exact versions vary by Boot release. For example, the Spring Boot 3.5 BOM at lookup time managed Batch 5.2.6 and Integration 6.5.10 artifacts, which does not mean every Boot 3.5.x uses those exact two patches. Likewise, the table only shows typical combinations; it does not guarantee every third-party adapter/broker or plugin is compatible without testing.
 
-**Mốc cần nhớ:**
+**Milestones to remember:**
 
-- Spring Batch **6.0** đi cùng thế hệ Spring Framework **7** và Spring Integration **7**, yêu cầu tối thiểu **Java 17** theo hướng dẫn migration của dự án.
-- Spring Batch **6.1** đi cùng Spring Framework **7.1** và Spring Integration **7.2**; nên đọc release notes nếu dùng `spring-batch-integration`.
-- Các mốc 6.1/7.2 nêu trên là phiên bản có thật tại ngày ghi bài. Không dựa vào tên nhánh `SNAPSHOT` khi đánh giá production; cần kiểm tra release stable và BOM đang khóa trong build.
+- Spring Batch **6.0** accompanies the Spring Framework **7** and Spring Integration **7** generation, requiring a minimum of **Java 17** per the project's migration guide.
+- Spring Batch **6.1** accompanies Spring Framework **7.1** and Spring Integration **7.2**; read the release notes if using `spring-batch-integration`.
+- The 6.1/7.2 milestones above were real released versions at the time of writing. Do not rely on `SNAPSHOT` branches when evaluating production; inspect stable releases and the BOM locked in the build.
 
-### Không trộn jar của hai hệ major trong cùng JVM
+### Do Not Mix JARs from Two Major Lines in the Same JVM
 
-Ví dụ, dự án đang sử dụng Spring Boot 3.5 nhưng khai báo trực tiếp `spring-batch-integration:6.1.0` trong khi `spring-batch-core` vẫn là 5.2.x tạo nguy cơ sai API/ABI. Tương tự, kéo `spring-integration-core:7.2.0` vào Spring Framework 6.x là tổ hợp vượt khỏi hệ phụ thuộc được quản lý.
+For instance, a project using Spring Boot 3.5 that explicitly declares `spring-batch-integration:6.1.0` while `spring-batch-core` stays at 5.2.x risks API/ABI mismatches. Similarly, pulling `spring-integration-core:7.2.0` into Spring Framework 6.x creates an unmanaged dependency combination.
 
-Biểu hiện có thể là `NoClassDefFoundError`, `NoSuchMethodError`, lỗi bean initialization, lỗi method signature hoặc hoạt động sai lúc runtime. Cách sửa là **chọn lại cả hệ phụ thuộc** rồi kiểm tra dependency tree; ép riêng một bản jar mới hơn thường chỉ che xung đột ở chỗ khác.
+Symptoms can include `NoClassDefFoundError`, `NoSuchMethodError`, bean initialization failures, method signature errors, or incorrect runtime behavior. The fix is to **re-align the entire dependency set** and inspect the dependency tree; forcing a single newer JAR usually only hides conflicts elsewhere.
 
-## 3. Khai báo phụ thuộc đúng cách
+## 3. Declaring Dependencies Correctly
 
-Với ứng dụng sử dụng Spring Boot, ưu tiên quản lý version từ `spring-boot-starter-parent`, Spring Boot BOM hoặc Gradle dependency management mà nhóm đã chọn. Một module Spring Batch Integration cần **thêm dependency riêng** nếu thực sự dùng API tích hợp; việc chỉ thêm Batch starter hoặc Integration starter không thay thế yêu cầu này trong mọi cấu hình.
+For Spring Boot applications, prefer version management from `spring-boot-starter-parent`, the Spring Boot BOM, or the Gradle dependency management chosen by the team. A Spring Batch Integration module requires **adding its dedicated dependency** if integration APIs are actually used; adding only the Batch starter or Integration starter does not cover this requirement in all setups.
 
-### Ví dụ Maven cho Spring Boot 4.2.0 và Batch 6.1.0
+### Maven Example for Spring Boot 4.2.0 and Batch 6.1.0
 
-Đoạn dưới minh họa **các phần liên quan** trong `pom.xml` của manager dùng JDBC JobRepository và Spring Integration qua JMS. Đây không phải toàn bộ cấu hình có thể chạy ngay; cần bổ sung driver DB, broker client/provider, cấu hình credential, flow và bean Job/Step.
+The snippet below illustrates the **relevant sections** of `pom.xml` for a manager using a JDBC JobRepository and Spring Integration over JMS. This is not a complete immediately runnable configuration; you still need the DB driver, broker client/provider, credential settings, flows, and Job/Step beans.
 
 ```xml
 <project>
@@ -99,57 +99,57 @@ Với ứng dụng sử dụng Spring Boot, ưu tiên quản lý version từ `s
 </project>
 ```
 
-`java.version=21` ở ví dụ là **lựa chọn triển khai**, không hàm ý Spring Batch 6 bắt buộc Java 21; baseline tối thiểu của Spring Batch 6 vẫn là Java 17. Tổ chức nên thống nhất JDK giữa manager, worker, build và container để dễ kiểm chứng serialization và thư viện native.
+`java.version=21` in the example is an **implementation choice**, not an implication that Spring Batch 6 requires Java 21; the minimum baseline for Spring Batch 6 remains Java 17. Organizations should standardize the JDK across manager, workers, builds, and containers to simplify verifying serialization and native libraries.
 
-Nếu ứng dụng không dùng JDBC repository, cần chọn starter/infrastructure phù hợp với store được hỗ trợ bởi phiên bản Spring Boot, Spring Batch đang sử dụng. Việc khai báo starter không tự tạo ra bộ dữ liệu và schema đúng cho một database đã chạy từ phiên bản cũ.
+If the application does not use a JDBC repository, choose a starter/infrastructure matching a store supported by the Spring Boot and Spring Batch versions in use. Declaring a starter does not automatically produce the right dataset and schema for a database running from an older version.
 
-### Kiểm tra phiên bản thực tế trong artifact
+### Checking Actual Versions in Artifacts
 
 ```bash
-# Maven: xem chính xác phiên bản và đường phụ thuộc
+# Maven: view exact versions and dependency paths
 ./mvnw dependency:tree -Dincludes=org.springframework.batch,org.springframework.integration,org.springframework
 
-# Gradle: lọc về runtime classpath và giải thích một artifact
+# Gradle: filter to runtime classpath and explain an artifact
 ./gradlew dependencies --configuration runtimeClasspath
 ./gradlew dependencyInsight --dependency spring-batch-integration --configuration runtimeClasspath
 ./gradlew dependencyInsight --dependency spring-integration-core --configuration runtimeClasspath
 ```
 
-Các lệnh trên là lựa chọn theo công cụ build, không cần chạy cả Maven lẫn Gradle trên cùng dự án. Kiểm tra thêm dependency của transport (JMS, AMQP, Kafka), Jackson/JSON, JDBC driver, Micrometer và các thư viện do project override. Không nên kết luận chỉ từ `pom.xml` hoặc `build.gradle` vì các dependency transitives và BOM khác có thể thay phiên bản cuối cùng.
+The commands above depend on your build tool; there is no need to run both Maven and Gradle on the same project. Also check transport dependencies (JMS, AMQP, Kafka), Jackson/JSON, JDBC drivers, Micrometer, and project-overridden libraries. Do not draw conclusions solely from `pom.xml` or `build.gradle`, since transitive dependencies and other BOMs can alter final versions.
 
-Ở hệ có manager và worker build độc lập, xuất danh sách dependency của **từng artifact container** và đối chiếu; việc “dùng cùng source repository” vẫn có thể tạo classpath khác nhau do profile, module hoặc cache của CI.
+In systems where manager and worker are built independently, export the dependency list of **each container artifact** and compare; “using the same source repository” can still yield different classpaths due to profiles, modules, or CI caches.
 
-## 4. Tương thích theo mô hình mở rộng
+## 4. Compatibility by Scaling Model
 
-### 4.1. Remote chunking
+### 4.1. Remote Chunking
 
-Trong remote chunking, manager giữ phần đọc và điều phối chunk; worker thường xử lý/ghi các item nhận qua message. Quá trình trao đổi có **request, reply, correlation và ack**.
+In remote chunking, the manager retains reading and chunk coordination; workers typically process/write items received over messages. Exchanges involve **requests, replies, correlation, and acks**.
 
 ```mermaid
 flowchart LR
-    A[Manager Job và reader] --> B[Chunk request]
-    B --> C[Broker và Integration flow]
+    A[Manager Job and reader] --> B[Chunk request]
+    B --> C[Broker and Integration flow]
     C --> D[Worker A]
     C --> E[Worker B]
-    D --> F[Reply, kết quả hoặc lỗi]
+    D --> F[Reply, result or error]
     E --> F
-    F --> G[Reply aggregator ở manager]
-    G --> H[Checkpoint và tiến độ Job]
+    F --> G[Reply aggregator on manager]
+    G --> H[Checkpoint and Job progress]
 ```
 
-Những yếu tố phải tương thích:
+Elements that must remain compatible:
 
-- Format của item trong chunk và cách serialize; worker phiên bản mới còn đọc được message mà manager cũ đã đưa lên broker không?
-- Kiểu request/reply và header correlation, đặc biệt khi message đi qua JMS/AMQP/Kafka adapter.
-- Timeout chờ reply, cơ chế nhận lại message, lỗi worker và giới hạn số chunk đang chờ.
-- Side effect ở worker có idempotent không; message được redeliver có tạo bản ghi trùng không?
-- Cách tính completion và ghi metadata khi một worker xử lý xong nhưng reply không về manager.
+- Format of items in a chunk and serialization mechanism; can a newer worker still read messages placed on the broker by an older manager?
+- Request/reply structure and correlation headers, especially when messages pass through JMS/AMQP/Kafka adapters.
+- Reply wait timeouts, redelivery mechanisms, worker failures, and limits on pending in-flight chunks.
+- Whether side effects on workers are idempotent; will redelivered messages create duplicate records?
+- How completion and metadata recording behave when a worker finishes processing but the reply never reaches the manager.
 
-**Không mặc định** broker đảm bảo exactly-once cho cả quy trình. Việc message được gửi một lần không đồng nghĩa side effect ở DB/API bên ngoài chỉ xảy ra một lần, nhất là khi lỗi xảy ra giữa commit và ack/reply.
+**Never assume** the broker guarantees end-to-end exactly-once semantics. A message being delivered once does not mean side effects in a DB/external API occur only once, especially when a failure happens between commit and ack/reply.
 
-### 4.2. Remote partitioning
+### 4.2. Remote Partitioning
 
-Trong remote partitioning, manager chia dữ liệu thành những **partition có định danh riêng**. Mỗi worker chạy một StepExecution tương ứng, thường gồm reader, processor và writer hoàn chỉnh.
+In remote partitioning, the manager splits data into **partitions with distinct identifiers**. Each worker executes a corresponding StepExecution, typically including a complete reader, processor, and writer.
 
 ```mermaid
 flowchart LR
@@ -157,83 +157,83 @@ flowchart LR
     M -->|Range 1000..1999| Q
     Q --> W1[Worker StepExecution 1]
     Q --> W2[Worker StepExecution 2]
-    W1 --> R[StepExecution và ExecutionContext]
+    W1 --> R[StepExecution and ExecutionContext]
     W2 --> R
     R --> J[(JobRepository)]
     W1 --> M
     W2 --> M
 ```
 
-Những yếu tố phải tương thích:
+Elements that must remain compatible:
 
-- Tên Step, PartitionHandler, tên partition, version của `ExecutionContext` và kiểu giá trị lưu trong context.
-- Khả năng worker đọc đúng job/step metadata từ repository tương ứng.
-- Các schema DB được Spring Batch hỗ trợ và migration nếu có thay đổi cấu trúc metadata.
-- Dạng identifier của partition phải nhất quán qua restart; đổi cách chia range giữa một JobInstance đang dở có thể gây trùng/bỏ sót.
-- Version và mapping của message `StepExecutionRequest`, dữ liệu trả về, khả năng manager xác định worker hoàn tất.
+- Step name, PartitionHandler, partition names, `ExecutionContext` version, and value types stored in the context.
+- Ability of workers to read the right job/step metadata from the corresponding repository.
+- DB schemas supported by Spring Batch and migrations when metadata structures change.
+- Partition identifier formats must remain consistent across restarts; changing range-splitting logic mid-JobInstance can cause duplicates or omissions.
+- Version and mapping of `StepExecutionRequest` messages, returned data, and how the manager detects worker completion.
 
-**Remote chunking và remote partitioning không có hợp đồng giống nhau.** Remote chunking gửi dữ liệu của chunk qua message, còn remote partitioning chủ yếu gửi chỉ thị xử lý phạm vi dữ liệu/StepExecution. Không tái sử dụng serializer hoặc lược đồ queue cho hai mô hình mà chưa định nghĩa rõ schema.
+**Remote chunking and remote partitioning do not share the same contract.** Remote chunking sends chunk item data over messages, whereas remote partitioning primarily sends directives to process a data range/`StepExecution`. Do not reuse serializers or queue schemas across the two models without explicitly defining schemas.
 
-### 4.3. Remote step execution từ Spring Batch 6
+### 4.3. Remote Step Execution Since Spring Batch 6
 
-Spring Batch 6 bổ sung hỗ trợ **remote step execution** (ví dụ `RemoteStep`, `StepExecutionRequestHandler`). Đây là lựa chọn khác khi cần thực thi một Step ở process/cluster ngoài; cũng sử dụng kênh messaging Spring Integration.
+Spring Batch 6 adds support for **remote step execution** (e.g., `RemoteStep`, `StepExecutionRequestHandler`). This is another option when you need to run a Step in an external process/cluster; it also uses Spring Integration messaging channels.
 
-Khi nâng từ Spring Batch 5 lên 6, không tự chuyển thiết kế remote partitioning sang remote step vì hai mô hình có cách điều phối khác nhau. Cần xác định rõ mục tiêu phân chia tải và mô hình checkpoint để chọn kiến trúc phù hợp.
+When upgrading from Spring Batch 5 to 6, do not blindly convert a remote partitioning design into a remote step, because the two models coordinate work differently. Clarify the load-splitting objective and checkpointing model before choosing an architecture.
 
-### 4.4. Job launching qua message
+### 4.4. Job Launching via Messages
 
-`JobLaunchingGateway` có thể nhận yêu cầu để chạy Job; phần tương thích tập trung vào payload `JobLaunchRequest`/`JobParameters`, converter và cách ánh xạ lỗi, timeout, phản hồi.
+`JobLaunchingGateway` can receive requests to launch Jobs; compatibility focuses on `JobLaunchRequest`/`JobParameters` payloads, converters, and how errors, timeouts, and replies are mapped.
 
-Nếu payload chứa các object Java tự định nghĩa hoặc thời gian/ngày tháng, việc đổi serializer/converter có thể làm thay đổi kiểu hoặc format dữ liệu. Kiểm thử bằng **message đã được lưu từ phiên bản cũ**, thay vì chỉ tạo message mới bằng cùng phiên bản producer và consumer.
+If payloads contain custom Java objects or date/time types, changing serializers/converters can alter data types or formats. Test with **stored messages from the older version**, rather than only generating new messages with matching producer and consumer versions.
 
-## 5. Những thay đổi API cần nhận diện khi nâng cấp
+## 5. API Changes to Watch For During Upgrades
 
-### Từ Spring Batch 5.x lên 6.0
+### From Spring Batch 5.x to 6.0
 
-Spring Batch 6 nâng Spring Framework lên 7, Spring Integration lên 7 và thay đổi một số API, dependency và cách cấu hình hạ tầng. Một số điểm có ảnh hưởng tới ứng dụng scaling:
+Spring Batch 6 upgrades Spring Framework to 7, Spring Integration to 7, and changes several APIs, dependencies, and infrastructure configurations. Areas affecting scaling applications:
 
-| Khu vực | Điều cần rà soát |
+| Area | What to Review |
 |---|---|
-| Hạ tầng JobRepository | Xem hướng dẫn cấu hình mới, ví dụ các annotation cấu hình JDBC/Mongo repository; không chuyển máy móc cấu hình `@EnableBatchProcessing` cũ |
-| Chunk processing | Kiểm tra các builder, hook/listener và sự phụ thuộc vào API chunk nội bộ đã deprecated hoặc removed |
-| Domain model | Một số model có hướng immutability mạnh hơn; đoạn code tự sửa ID/state có thể không còn hợp lệ |
-| Messaging/Integration | Spring Integration 7 thay đổi API/behavior của nhiều adapter, header mapper, serializers và kênh |
-| Test/tooling | Cập nhật kiểm thử theo JUnit, build plugin, AOT nếu đang sử dụng; đọc migration guide chứ không chỉ sửa lỗi compile |
-| Quản lý Java và dependency | Java 17+ và các dependency cùng release train; tránh ép version lệch BOM |
+| JobRepository infrastructure | Review new configuration guides, such as annotations for JDBC/Mongo repositories; do not mechanically carry over old `@EnableBatchProcessing` configurations |
+| Chunk processing | Check builders, hooks/listeners, and reliance on deprecated or removed internal chunk APIs |
+| Domain model | Some models move toward stronger immutability; code mutating IDs/state directly may no longer be valid |
+| Messaging/Integration | Spring Integration 7 changes APIs/behaviors of many adapters, header mappers, serializers, and channels |
+| Tests/tooling | Update tests for JUnit, build plugins, and AOT if used; read the migration guide instead of only fixing compile errors |
+| Java and dependency management | Java 17+ and same-release-train dependencies; avoid forcing versions outside the BOM |
 
-Đừng thay tất cả class deprecated bằng cách tìm-và-thay một lượt rồi triển khai luôn. Một thay đổi có thể giữ **API biên dịch** nhưng thay hành vi, ví dụ mapping header JMS hoặc chuyển mã hóa payload.
+Do not replace every deprecated class with a single pass of find-and-replace and deploy immediately. A change can preserve **compile-time APIs** while altering runtime behavior, such as JMS header mapping or payload encoding.
 
-### Từ Spring Batch 6.0 lên 6.1
+### From Spring Batch 6.0 to 6.1
 
-Spring Batch 6.1 có những thay đổi đáng chú ý nếu ứng dụng đang dùng `spring-batch-integration`:
+Spring Batch 6.1 introduces notable changes if the application uses `spring-batch-integration`:
 
-1. `AsyncItemProcessor`, `AsyncItemWriter` và `ChunkTaskExecutorItemWriter` (local chunking) được chuyển sang **`spring-batch-core`**, package `org.springframework.batch.core.step.item`.
-2. Các class nằm trong package cũ của `spring-batch-integration` vẫn được giữ dưới dạng subclass deprecated để hỗ trợ chuyển tiếp; nên đổi import khi nâng cấp để tránh phụ thuộc một API có kế hoạch loại bỏ.
-3. Remote chunking có `RemoteChunkingManagerBuilder` mới, thay thế đường cấu hình `RemoteChunkingManagerStepBuilder`/`RemoteChunkingManagerStepBuilderFactory` được deprecated.
-4. Thành phần xử lý chunk riêng lẻ có `DefaultChunkProcessor` thay cho `SimpleChunkProcessor` ở những use case thích hợp. Hai class có chức năng/hook khác nhau; cần kiểm tra listener và metrics trước khi thay.
-5. Hệ phụ thuộc nâng lên Spring Integration 7.2/Spring Framework 7.1; phải chạy lại test transport và serialization, kể cả khi API Batch không đổi.
+1. `AsyncItemProcessor`, `AsyncItemWriter`, and `ChunkTaskExecutorItemWriter` (local chunking) moved to **`spring-batch-core`**, package `org.springframework.batch.core.step.item`.
+2. Classes in the old `spring-batch-integration` packages remain as deprecated subclasses for transition support; update imports during upgrade to avoid relying on APIs scheduled for removal.
+3. Remote chunking gains the new `RemoteChunkingManagerBuilder`, replacing the deprecated `RemoteChunkingManagerStepBuilder`/`RemoteChunkingManagerStepBuilderFactory` configuration path.
+4. Individual chunk processing introduces `DefaultChunkProcessor` replacing `SimpleChunkProcessor` in applicable use cases. The two classes have different features/hooks; inspect listeners and metrics before switching.
+5. The dependency stack updates to Spring Integration 7.2/Spring Framework 7.1; re-run transport and serialization tests even when Batch APIs appear unchanged.
 
-Ví dụ chuyển import cho async/local chunking:
+Example import migration for async/local chunking:
 
 ```java
-// Spring Batch 5.2 hoặc 6.0: API ở spring-batch-integration
+// Spring Batch 5.2 or 6.0: API in spring-batch-integration
 // import org.springframework.batch.integration.async.AsyncItemProcessor;
 // import org.springframework.batch.integration.async.AsyncItemWriter;
 // import org.springframework.batch.integration.chunk.ChunkTaskExecutorItemWriter;
 
-// Spring Batch 6.1: API mới ở spring-batch-core
+// Spring Batch 6.1: new API in spring-batch-core
 import org.springframework.batch.core.step.item.AsyncItemProcessor;
 import org.springframework.batch.core.step.item.AsyncItemWriter;
 import org.springframework.batch.core.step.item.ChunkTaskExecutorItemWriter;
 ```
 
-Đoạn code trên là **ví dụ cho phiên bản 6.1**; dùng các import mới khi dự án còn ở Batch 5.2 sẽ không biên dịch. Không thêm `spring-batch-integration` chỉ để dùng async processing nếu bản Batch đang sử dụng đã cung cấp API cần thiết ở core và không cần messaging.
+The snippet above is a **Spring Batch 6.1 example**; using the new imports while the project is still on Batch 5.2 will fail to compile. Do not add `spring-batch-integration` solely for async processing if the Batch version in use already provides the needed APIs in core and no messaging is required.
 
-Một đoạn minh họa cách cấu hình manager trong Spring Batch 6.1:
+An illustrative snippet configuring the manager in Spring Batch 6.1:
 
 ```java
-// Minh họa các lệnh builder chính; yêu cầu import, bean, channel,
-// reader và transactionManager tương ứng ở ứng dụng thực tế.
+// Illustrating primary builder calls; requires matching imports, beans, channels,
+// reader, and transactionManager in a real application.
 Step manager = new RemoteChunkingManagerBuilder(
         "invoiceRemoteChunkStep", jobRepository)
         .outputChannel(chunkRequests)
@@ -244,25 +244,25 @@ Step manager = new RemoteChunkingManagerBuilder(
         .build();
 ```
 
-Với builder mới, **khai báo channel trước khi gọi `chunk(int)`**. Đồng thời, transaction manager mặc định trong đường cấu hình mới không nhất thiết giống đường factory cũ: nếu reader dùng resource cần transaction, phải truyền `transactionManager` phù hợp và kiểm thử commit/checkpoint. Đây là thay đổi có thể dẫn đến lỗi logic mặc dù code build thành công.
+With the new builder, **declare channels before calling `chunk(int)`**. In addition, the default transaction manager in the new configuration path is not necessarily the same as the legacy factory path: if the reader uses a transactional resource, pass the appropriate `transactionManager` and test commit/checkpoint behavior. This is a change that can introduce logic bugs even though the code builds cleanly.
 
-### Cẩn thận với ví dụ từ phiên bản cũ
+### Beware of Examples from Older Versions
 
-Nhiều bài viết trực tuyến còn dùng `JobBuilderFactory`/`StepBuilderFactory`, cấu hình XML kiểu cũ hoặc class `SimpleChunkProcessor`. Chúng có thể hợp lệ trong nhánh cũ nhưng sai hoặc deprecated ở nhánh đang dùng. Khi sao chép ví dụ, phải kiểm tra **version selector** trên documentation và API Javadoc cụ thể.
+Many online articles still use `JobBuilderFactory`/`StepBuilderFactory`, legacy XML configuration, or the `SimpleChunkProcessor` class. They may be valid in older branches yet wrong or deprecated in the branch you run. When copying examples, check the **version selector** in the documentation and the specific API Javadoc.
 
-## 6. Bẫy tương thích header JMS: reply bị mất correlation
+## 6. JMS Header Compatibility Pitfall: Replies Lose Correlation
 
-Một thay đổi đặc biệt quan trọng đối với **remote chunking** và **remote partitioning qua JMS**: tài liệu Spring Batch mới cảnh báo việc `DefaultJmsHeaderMapper` ở Spring Integration **7.0.6+** mặc định chỉ ánh xạ một phần property (ví dụ `content_type` trên inbound). Nếu các header liên quan đến correlation không được chuyển từ JMS property về Spring Message header, aggregator của manager không ghép được reply.
+A particularly important change for **remote chunking** and **remote partitioning over JMS**: newer Spring Batch documentation warns that `DefaultJmsHeaderMapper` in Spring Integration **7.0.6+** defaults to mapping only a subset of properties (such as `content_type` on inbound). If correlation-related headers are not mapped from JMS properties back to Spring Message headers, the manager's aggregator cannot correlate replies.
 
-Các header cần lưu ý gồm:
+Headers to watch closely:
 
-- `correlationId`: xác định request/chunk/nhóm phản hồi.
-- `sequenceNumber`: thứ tự của message trong nhóm.
-- `sequenceSize`: tổng số message trong nhóm.
+- `correlationId`: identifies the request/chunk/reply group.
+- `sequenceNumber`: message index within the group.
+- `sequenceSize`: total number of messages in the group.
 
-Một symptom điển hình là manager chờ reply mãi hoặc lỗi `IllegalStateException: Null correlation not allowed`. Trong tình huống đó, worker có thể đã ghi dữ liệu; restart vội dễ gây ghi trùng.
+A typical symptom is the manager waiting forever for replies or throwing `IllegalStateException: Null correlation not allowed`. In that situation, workers may already have written data; restarting hastily can easily cause duplicate writes.
 
-**Ví dụ Spring Integration DSL (trích phần cấu hình):**
+**Spring Integration DSL example (configuration excerpt):**
 
 ```java
 @Bean
@@ -277,17 +277,17 @@ IntegrationFlow inboundReplies(ConnectionFactory jmsConnectionFactory) {
 }
 ```
 
-Trong ví dụ cần import các class JMS/Integration tương ứng với phiên bản, khai báo `batchReplyChannel` và broker. Constructor mapper với danh sách property chọn lọc là cách giới hạn header hợp lý khi chỉ cần những header Batch yêu cầu. Chọn cấu hình cho inbound **reply adapter ở nơi message vào từ JMS**, và kiểm tra mọi gateway/transformer trong flow không làm rơi các header này.
+In the example, import the JMS/Integration classes matching your version, and declare `batchReplyChannel` and the broker. Passing a selective property list to the mapper constructor is a sensible way to restrict headers when only the Batch-required headers are needed. Apply the configuration on the inbound **reply adapter where messages enter from JMS**, and verify no gateway/transformer in the flow strips these headers.
 
-Có thể chọn `new DefaultJmsHeaderMapper("*")` nếu chấp nhận ánh xạ mọi JMS property, nhưng với hệ thống cần kiểm soát header, allowlist tường minh thường dễ quản trị hơn. Test phải kiểm tra message **đi qua broker thật**; test chỉ dùng `DirectChannel` trong một JVM sẽ không phát hiện lỗi ánh xạ JMS property.
+You may choose `new DefaultJmsHeaderMapper("*")` if mapping all JMS properties is acceptable, though for systems requiring header governance, an explicit allowlist is usually easier to manage. Tests must send messages **through a real broker**; tests using only `DirectChannel` within one JVM will miss JMS property mapping failures.
 
-**Phân tích lỗi:** So sánh header của message trước khi gửi JMS, JMS property trong broker và Spring Message sau khi inbound adapter nhận. Nếu chỉ lớp inbound mất `correlationId`, tập trung vào mapper; nếu header có mặt nhưng aggregator vẫn không hoàn thành, kiểm tra timeout, sequence, delivery order, error channel và các reply còn tồn trong queue.
+**Debugging:** Compare message headers before JMS send, JMS properties inside the broker, and Spring Message headers after the inbound adapter receives them. If only the inbound layer drops `correlationId`, focus on the mapper; if headers are present yet the aggregator still does not complete, inspect timeouts, sequence numbers, delivery order, error channels, and remaining replies in the queue.
 
-## 7. Hợp đồng message quan trọng hơn việc biên dịch
+## 7. Message Contracts Matter More Than Compilation
 
-Trong hệ manager/worker phân tán, cần coi message như một **API có version**, không như chi tiết nội bộ tùy ý. Mỗi lần nâng phiên bản nên biết worker nào có thể đọc payload nào.
+In a distributed manager/worker system, treat messages as a **versioned API**, not arbitrary internal details. On every version bump, know which worker can read which payload.
 
-Ví dụ hợp đồng message nghiệp vụ được kiểm soát bởi ứng dụng (mang tính minh họa, không phải wire format mặc định của Spring Batch):
+Example of an application-owned business message contract (illustrative, not Spring Batch's default wire format):
 
 ```json
 {
@@ -300,168 +300,168 @@ Ví dụ hợp đồng message nghiệp vụ được kiểm soát bởi ứng d
 }
 ```
 
-Nếu ứng dụng tự định nghĩa DTO bọc message, các thuộc tính nên có ý nghĩa ổn định. `rangeEndExclusive` phải được định nghĩa rõ ràng; không để một worker cũ hiểu “inclusive” và worker mới hiểu “exclusive”. `requestId` cần giúp hỗ trợ idempotency, nhưng bản thân nó không tạo bảo đảm exactly-once.
+If the application defines its own wrapper DTOs for messages, attributes should have stable semantics. `rangeEndExclusive` must be defined unambiguously; never let an old worker treat it as “inclusive” while a new worker treats it as “exclusive”. `requestId` helps support idempotency, though by itself it does not guarantee exactly-once processing.
 
-Các nguyên tắc:
+Principles:
 
-- **Schema version rõ ràng** cho message do hệ thống sở hữu; reader nên hỗ trợ ít nhất các version còn nằm trong queue khi rollout.
-- **Thêm field theo hướng tương thích** khi có thể: field mới optional, default an toàn; tránh đổi nghĩa hoặc đổi type field cũ mà không version.
-- **Không coi Java serialization của object framework là hợp đồng liên phiên bản**. Thay đổi class/package/JDK có thể khiến worker không giải mã được; với message nội bộ của Spring Batch, cần kiểm thử đúng version của framework giữa hai đầu, không mặc định serializer ứng dụng là đủ.
-- **Kiểm tra payload và header ở cả hai chiều**. Reply cũng cần version/định danh và error contract, không chỉ request.
-- **Phân biệt delivery semantics với xử lý nghiệp vụ**: ack, broker transaction và DB commit là các bước khác nhau; retry/redelivery có thể phát lại cùng item hoặc partition.
-- **Không chia sẻ object mutable qua nhiều thread** chỉ vì đã có messaging. Trong cùng JVM, concurrency vẫn phải xem xét thread safety của reader/writer và callback.
+- **Explicit schema version** for application-owned messages; readers should support at least all versions still sitting in queues during rollout.
+- **Add fields backward-compatibly** when possible: new fields optional with safe defaults; avoid changing semantics or types of existing fields without versioning.
+- **Do not treat Java serialization of framework objects as a cross-version contract**. Class/package/JDK changes can prevent workers from decoding payloads; for Spring Batch internal messages, test exact framework versions on both ends rather than assuming an application serializer suffices.
+- **Verify payloads and headers in both directions**. Replies also need versions/identifiers and error contracts, not just requests.
+- **Separate delivery semantics from business processing**: ack, broker transaction, and DB commit are distinct steps; retry/redelivery can replay the same item or partition.
+- **Do not share mutable objects across threads** just because messaging is present. Within the same JVM, concurrency still requires evaluating thread safety of readers/writers and callbacks.
 
-### Tương thích JobRepository và `ExecutionContext`
+### JobRepository and `ExecutionContext` Compatibility
 
-Ngoài message, `ExecutionContext` có thể lưu giá trị cần thiết để restart. Nếu worker phiên bản mới không đọc được state do phiên bản cũ serialize, Job có thể không resume được dù metadata bảng vẫn tồn tại. Vì vậy cần kiểm tra:
+Beyond messages, `ExecutionContext` can store state needed for restart. If a new worker version cannot read state serialized by an older version, the Job may fail to resume even though metadata tables still exist. Therefore, verify:
 
-1. Schema metadata chính thức của phiên bản đích, script migration và kiểu cơ sở dữ liệu thực tế.
-2. Serialization của `ExecutionContext`, nhất là nếu lưu class tùy chỉnh hoặc kiểu ngày/giờ.
-3. `JobParameters` định danh; nâng cấp converter không được âm thầm tạo JobInstance mới hoặc thay cách đối chiếu instance cũ.
-4. Phạm vi partition, tên Step và quy tắc map input để không phân lại phần công việc chưa hoàn tất sai cách.
+1. The official metadata schema for the target version, migration scripts, and actual database type.
+2. `ExecutionContext` serialization, especially if storing custom classes or date/time types.
+3. Identifying `JobParameters`; upgrading converters must not silently create a new JobInstance or alter matching against old instances.
+4. Partition boundaries, Step names, and input mapping rules so incomplete work is not misallocated.
 
-Không chạy migration schema bằng cách khởi động nhiều Pod mới cùng lúc nếu database chưa chuẩn bị. Sao lưu metadata và diễn tập recovery từ snapshot ở staging trước khi cập nhật production.
+Do not trigger schema migration by booting multiple new Pods concurrently if the database is not prepared. Back up metadata and rehearse recovery from snapshots in staging before updating production.
 
-## 8. Nâng cấp manager và worker: kế hoạch triển khai thực tế
+## 8. Upgrading Manager and Workers: Practical Deployment Plan
 
-### 8.1. Phân loại thay đổi
+### 8.1. Classifying Changes
 
-| Mức thay đổi | Ví dụ | Cách triển khai mặc định |
+| Change Scope | Example | Default Deployment Approach |
 |---|---|---|
-| Chỉ cập nhật patch trong cùng nhánh BOM | Batch 6.1.0 → bản patch 6.1.x, adapter không đổi hợp đồng | Kiểm thử regression và message flow; vẫn cần kiểm tra changelog |
-| Thay minor có di chuyển API | Batch 6.0 → 6.1, Integration 7.0 → 7.2 | Build lại, rà deprecated API, test serializer/header và restart |
-| Thay major | Boot 3.x/Batch 5.x → Boot 4.x/Batch 6.x | Kế hoạch migration schema/API riêng, diễn tập với dữ liệu thật |
-| Thay transport | JMS → Kafka, hoặc đổi broker/client | Thiết kế lại ordering, ack, timeout, retry, partition, correlation |
-| Thay kiểu partition hoặc DTO | Trường range/identifier đổi ngữ nghĩa | Version payload, kiểm thử old/new, bảo toàn checkpoint và idempotency |
+| Patch updates within the same BOM branch | Batch 6.1.0 → 6.1.x patch, adapters unchanged | Regression and message-flow testing; still check changelog |
+| Minor upgrade with API moves | Batch 6.0 → 6.1, Integration 7.0 → 7.2 | Rebuild, audit deprecated APIs, test serializers/headers and restart |
+| Major upgrade | Boot 3.x/Batch 5.x → Boot 4.x/Batch 6.x | Dedicated schema/API migration plan, rehearsal with realistic data |
+| Transport change | JMS → Kafka, or changing broker/client | Redesign ordering, ack, timeouts, retries, partitions, correlation |
+| Partition or DTO change | Range/identifier field changes semantics | Version payloads, test old/new, preserve checkpoints and idempotency |
 
-Không nên triển khai rolling “manager mới + worker cũ” chỉ vì hai phiên bản Spring Integration có thể cùng kết nối broker. Nhiều message và serialized framework object là **giao thức nội bộ**, không có cam kết tương thích lâu dài giữa các major. Chỉ chấp nhận chạy lẫn phiên bản sau khi contract test chứng minh request, reply, serializer và restart thực sự tương thích.
+Do not run a rolling “new manager + old worker” deployment merely because two Spring Integration versions can connect to the same broker. Many messages and serialized framework objects are **internal protocols** with no long-term compatibility promise across major releases. Only permit mixed-version execution after contract tests prove requests, replies, serializers, and restarts truly interoperate.
 
-### 8.2. Quy trình đề xuất khi nâng major
+### 8.2. Recommended Procedure for Major Upgrades
 
-1. **Inventory:** Chụp BOM/dependency tree của manager và worker, Java runtime, broker/JDBC driver, schema repository và message đang còn trong queue.
-2. **Đóng băng giao thức:** Xác nhận message schema, header, serializer, loại partition, JobParameters, tên Step, idempotency key.
-3. **Tạo môi trường staging:** Dùng database snapshot đã ẩn thông tin nhạy cảm, broker test và dữ liệu đại diện với partition skew.
-4. **Nâng một nhánh riêng:** Thay BOM, sửa API theo migration guide và build toàn bộ manager/worker.
-5. **Kiểm thử hai đầu:** Start/stop, request/reply, ack/redelivery, retry, restart, mất manager, mất worker, rollback transaction và số lượng dữ liệu đầu ra.
-6. **Chọn cutover:** Với thay đổi wire format hoặc repository schema lớn, ưu tiên drain Job cũ và queue cũ, sau đó kích hoạt manager/worker mới đồng bộ; hoặc tách queue/consumer group theo version để blue-green.
-7. **Triển khai có kiểm soát:** Khóa lịch chạy mới cho tập dữ liệu tương ứng, đối soát các JobInstance đang dở và ghi lại điểm chuyển phiên bản.
-8. **Quan sát sau phát hành:** Theo dõi timeout, orphan messages, `STOPPING` kéo dài, JobExecution bất thường, throughput và số item ghi trùng.
+1. **Inventory:** Capture the BOM/dependency tree of manager and workers, Java runtime, broker/JDBC drivers, repository schema, and messages still in queues.
+2. **Freeze protocol:** Confirm message schemas, headers, serializers, partition types, JobParameters, Step names, and idempotency keys.
+3. **Create staging environment:** Use an anonymized database snapshot, a test broker, and representative data with partition skew.
+4. **Upgrade on a dedicated branch:** Update the BOM, adapt APIs per the migration guide, and build all manager/worker artifacts.
+5. **Test both ends:** Start/stop, request/reply, ack/redelivery, retry, restart, manager loss, worker loss, transaction rollback, and output record counts.
+6. **Choose cutover:** For major wire-format or repository-schema changes, prefer draining old Jobs and old queues, then activating new manager/workers together; or isolate queues/consumer groups by version for blue-green.
+7. **Controlled rollout:** Pause new schedules for the affected dataset, reconcile any in-progress JobInstances, and record the version cutover point.
+8. **Post-release observation:** Monitor timeouts, orphan messages, prolonged `STOPPING`, anomalous JobExecutions, throughput, and duplicate written items.
 
-**Rollback** cần được chuẩn bị trước khi đổi schema hoặc format: rollback image không phải lúc nào cũng rollback được cơ sở dữ liệu, `ExecutionContext` hoặc message đã sinh bởi phiên bản mới. Nếu dữ liệu trong queue và metadata đã được nâng cấp, phải có quy trình chuyển đổi/khôi phục tương ứng; không tự khởi động lại manager cũ rồi cho chạy trên state mới chưa được kiểm chứng.
+**Rollback** must be prepared before altering schemas or formats: rolling back a container image cannot always roll back the database, `ExecutionContext`, or messages generated by the new version. If queue data and metadata were already upgraded, have a matching conversion/recovery procedure; never start an old manager against unverified new state.
 
-## 9. Kiểm thử tương thích có thể tự động hóa
+## 9. Automatable Compatibility Testing
 
-Bài kiểm thử cần có **hai chiều**: chạy thành phần mới cùng nhau, và (nếu kế hoạch rollout cần) chạy phiên bản khác nhau giữa manager/worker.
+Testing must cover **two dimensions**: running new components together, and (if the rollout plan requires it) running different versions between manager and workers.
 
-| Kiểm thử | Dữ liệu đầu vào | Điều cần quan sát |
+| Test | Input | What to Observe |
 |---|---|---|
-| Dependency convergence | POM/build và BOM đích | Một phiên bản hợp lệ của từng module Batch/Integration/Framework |
-| Context startup | Config Job/Step và hạ tầng thật | Không có thiếu bean, lỗi class hoặc method |
-| Manager → worker | Một chunk hoặc partition thật qua broker | Request nhận đủ header/payload, đúng kiểu và phạm vi |
-| Worker → manager | Reply thành công/thất bại | Correlation/sequence đúng, aggregator hoàn tất |
-| Message tồn trước rollout | Queue có payload do phiên bản cũ tạo | Worker mới đọc được hoặc có xử lý chuyển đổi rõ ràng |
-| Thất bại giữa transaction và ack | Kill worker sau side effect, trước reply | Redelivery không tạo dữ liệu trùng ngoài thiết kế |
-| Restart một JobInstance dở | Metadata/ExecutionContext từ bản trước | Resume từ checkpoint đúng, không bỏ sót dữ liệu |
-| Back-pressure | Nhiều chunk/partition đồng thời | Không tràn queue, timeout, quá tải DB, thread starvation |
-| Graceful shutdown | Dừng manager/worker giữa job | Drain và trạng thái metadata nhất quán |
-| Performance regression | Tập dữ liệu, hạ tầng, concurrency cố định | Throughput, p95/p99, CPU, memory, broker lag trong ngưỡng |
+| Dependency convergence | POM/build and target BOM | One valid version of each Batch/Integration/Framework module |
+| Context startup | Job/Step config and real infrastructure | No missing beans, class errors, or method errors |
+| Manager → worker | A real chunk or partition via broker | Request carries full headers/payload, right type and range |
+| Worker → manager | Success/failure reply | Valid correlation/sequence, aggregator completes |
+| Pre-rollout queued messages | Queue containing payloads from the old version | New worker reads them or handles conversion cleanly |
+| Failure between transaction and ack | Kill worker after side effect, before reply | Redelivery does not create unintended duplicate data |
+| Restart an incomplete JobInstance | Metadata/ExecutionContext from prior version | Resumes from right checkpoint without losing data |
+| Back-pressure | Many concurrent chunks/partitions | No queue overflow, timeouts, DB overload, or thread starvation |
+| Graceful shutdown | Stop manager/worker mid-job | Clean drain and consistent metadata state |
+| Performance regression | Fixed dataset, hardware, concurrency | Throughput, p95/p99, CPU, memory, broker lag within bounds |
 
-Có thể dùng Testcontainers cho broker và DB trong integration test. Test với `DirectChannel` phù hợp để kiểm tra flow logic cơ bản nhưng **không thay thế** test transport vì bỏ qua serialization, queue, consumer retry và header mapping.
+You can use Testcontainers for broker and DB in integration tests. Tests with `DirectChannel` are useful for checking basic flow logic but **do not replace** transport tests, since they bypass serialization, queues, consumer retries, and header mapping.
 
-### Pseudocode của một contract test
+### Pseudocode for a Contract Test
 
 ```text
 Arrange:
   manager-version = V_m
   worker-version  = V_w
   repository-schema = S
-  broker có message fixture từ V_old
+  broker contains message fixtures from V_old
 Act:
-  gửi 10 partition độc lập
-  kill worker sau khi commit 1 partition nhưng trước khi ack
-  khởi động lại worker
+  send 10 independent partitions
+  kill worker after committing 1 partition but before ack
+  restart worker
 Assert:
-  10 partition hoàn thành đúng một lần về mặt nghiệp vụ
-  mọi reply có correlation/sequence hợp lệ
-  JobExecution/StepExecution và checkpoint nhất quán
-  không có message orphan hoặc hung aggregator
+  10 partitions complete once from a business perspective
+  all replies have valid correlation/sequence
+  JobExecution/StepExecution and checkpoints are consistent
+  no orphan messages or hung aggregator
 ```
 
-Đây là khung kiểm thử, không phải kịch bản đảm bảo exactly-once ở tầng broker. “Đúng một lần về mặt nghiệp vụ” yêu cầu khóa duy nhất hoặc idempotency được kiểm tra trên dữ liệu đích.
+This is a test skeleton, not a scenario proving exactly-once at the broker layer. “Once from a business perspective” requires unique keys or idempotency verified on the target data.
 
-### Tại sao cần đối chiếu input/output?
+### Why Reconcile Input/Output?
 
-Thử nghiệm chỉ kiểm tra `BatchStatus.COMPLETED` có thể bỏ sót dữ liệu nhân đôi hoặc partition không đúng. Nên đối chiếu:
+Tests checking only `BatchStatus.COMPLETED` can miss duplicated data or misaligned partitions. Reconcile:
 
-- Tổng key nghiệp vụ đầu vào với key đầu ra hợp lệ, theo từng partition/range.
-- Tổng `readCount/writeCount/commitCount/rollbackCount` và tỷ lệ skip/retry.
-- Số message request, reply, dead-letter, redelivery và các message chờ lâu.
-- Số lần gọi API ngoài DB theo idempotency key; trạng thái thanh toán/đối soát sau replay.
+- Total input business keys against valid output keys, per partition/range.
+- Total `readCount/writeCount/commitCount/rollbackCount` and skip/retry rates.
+- Counts of request, reply, dead-letter, redelivered, and long-waiting messages.
+- Calls to external APIs outside the DB by idempotency key; payment/reconciliation status after replay.
 
-## 10. Dấu hiệu lỗi tương thích và hướng điều tra
+## 10. Compatibility Failure Symptoms and Investigation Paths
 
-| Hiện tượng | Nguyên nhân có thể | Kiểm tra ưu tiên |
+| Symptom | Possible Cause | Priority Check |
 |---|---|---|
-| `NoSuchMethodError`, `NoClassDefFoundError` | Trộn version, API bị di chuyển/xóa, dependency transitive xung đột | Dependency tree của manager và worker, BOM, JDK |
-| `BeanCreationException` khi startup | API builder/configuration hoặc auto-configuration thay đổi | Version docs, cách khai báo JobRepository, channels, bean |
-| Không deserialize được message | DTO/class/package/serializer/Jackson thay đổi | Message fixture cũ, codec từng đầu, classpath |
-| `Null correlation not allowed` | JMS inbound mapper bỏ mất `correlationId` | Header before/after broker, `DefaultJmsHeaderMapper` |
-| Manager `STARTED` mãi, worker đã ghi dữ liệu | Reply mất, aggregator/timeout hoặc trạng thái Step không được đồng bộ | Queue replies, correlation, metadata, dead-letter, transaction |
-| Worker retry gây ghi trùng | Ack/commit khác transaction, idempotency thiếu | Side effect nghiệp vụ, dedup key, redelivery |
-| Restart thất bại sau upgrade | Schema metadata hoặc `ExecutionContext` không đọc được | Repository migration, serializer, JobParameters |
-| Throughput giảm sau upgrade | Throttle, executor, lock DB, cấu hình adapter/poller | CPU/GC, threads, queue lag, pool connection, metrics so sánh |
+| `NoSuchMethodError`, `NoClassDefFoundError` | Mixed versions, moved/removed APIs, transitive dependency conflict | Dependency tree of manager and workers, BOM, JDK |
+| `BeanCreationException` at startup | Builder/configuration APIs or auto-configuration changed | Version docs, JobRepository declaration, channels, beans |
+| Unable to deserialize message | DTO/class/package/serializer/Jackson changed | Old message fixtures, codecs on both ends, classpath |
+| `Null correlation not allowed` | JMS inbound mapper dropped `correlationId` | Headers before/after broker, `DefaultJmsHeaderMapper` |
+| Manager stuck `STARTED`, worker wrote data | Lost reply, aggregator/timeout, or Step status out of sync | Replies queue, correlation, metadata, dead-letter, transactions |
+| Worker retry causes duplicate writes | Ack/commit in separate transactions, missing idempotency | Business side effects, dedup keys, redelivery |
+| Restart fails after upgrade | Metadata schema or `ExecutionContext` unreadable | Repository migration, serializer, JobParameters |
+| Throughput drops after upgrade | Throttle, executor, DB locks, adapter/poller settings | CPU/GC, threads, queue lag, connection pool, baseline metrics |
 
-Mỗi lỗi cần được phân loại là **tương thích dependency**, **wire protocol**, **repository/state**, hay **nút thắt vận hành**. Không coi mọi Job chạy chậm sau nâng cấp là do version; nếu broker hoặc database đang đạt ngưỡng tải, tăng phiên bản không giải quyết được giới hạn vật lý.
+Every error should be classified as **dependency compatibility**, **wire protocol**, **repository/state**, or **operational bottleneck**. Do not blame every slow post-upgrade Job on version differences; if the broker or database has hit saturation, changing versions will not resolve physical limits.
 
-## 11. Tình huống minh họa
+## 11. Illustrative Scenarios
 
-### Tình huống A: Nâng Spring Integration nhưng reply JMS không ghép được
+### Scenario A: Upgrading Spring Integration Causes JMS Replies Not to Aggregate
 
-Manager và worker vẫn kết nối broker, worker xử lý xong chunk, nhưng Job không hoàn tất; log aggregator có lỗi correlation null. Trong trường hợp adapter JMS inbound áp dụng cơ chế default mới của Spring Integration 7.0.6+, các header correlation có thể không còn được map về Spring Message.
+Manager and workers stay connected to the broker, workers finish chunks, yet the Job never completes; aggregator logs show null correlation errors. When the JMS inbound adapter applies Spring Integration 7.0.6+ defaults, correlation headers may no longer be mapped onto Spring Messages.
 
-**Giải pháp:** Kiểm tra message trước và sau inbound adapter, cấu hình allowlist `correlationId/sequenceNumber/sequenceSize`, chạy lại integration test qua broker. Trước khi retry chunk, đối chiếu side effect đã được commit để tránh ghi trùng.
+**Solution:** Inspect messages before and after the inbound adapter, configure the `correlationId/sequenceNumber/sequenceSize` allowlist, and re-run integration tests through the broker. Before retrying chunks, reconcile already-committed side effects to avoid duplicate writes.
 
-### Tình huống B: Nâng Boot 3.5 lên Boot 4.2, một module vẫn ghim Batch 5.2
+### Scenario B: Upgrading Boot 3.5 to Boot 4.2 While One Module Pins Batch 5.2
 
-Manager sử dụng Spring Batch 6.1 nhưng module chung ghim `spring-batch-integration:5.2.x`. Lúc startup hoặc dispatch message xuất hiện lỗi class/method.
+The manager uses Spring Batch 6.1, but a shared module pins `spring-batch-integration:5.2.x`. Class/method errors appear at startup or message dispatch.
 
-**Giải pháp:** Bỏ override gây lệch; dựa trên Boot 4.2 BOM chọn toàn bộ nhánh Batch 6.1/Integration 7.2/Framework 7.1, cập nhật API đã thay đổi, sau đó chạy startup + contract tests. Không giải quyết bằng việc ép riêng `spring-integration-core` mà vẫn giữ Batch Integration 5.2.
+**Solution:** Remove the conflicting override; select the entire Batch 6.1/Integration 7.2/Framework 7.1 line via the Boot 4.2 BOM, update changed APIs, and run startup plus contract tests. Do not fix it by forcing `spring-integration-core` alone while keeping Batch Integration 5.2.
 
-### Tình huống C: Worker mới không đọc được ExecutionContext cũ
+### Scenario C: New Worker Cannot Read Old ExecutionContext
 
-Hệ thống restart JobInstance đang dở sau khi chuyển serializer của ExecutionContext hoặc object tùy chỉnh, worker mới báo lỗi giải mã.
+The system restarts an incomplete JobInstance after changing the ExecutionContext serializer or a custom object, and the new worker fails to decode it.
 
-**Giải pháp:** Xác định format mà bản cũ đã ghi, giữ đường migrate/deserialize tương thích hoặc diễn tập chuyển đổi state; đừng xóa repository để “làm sạch” vì như vậy mất checkpoint. Xác minh key nghiệp vụ đã commit và chỉ restart sau khi có phương án không tạo bản ghi trùng.
+**Solution:** Identify the format written by the old version, keep a compatible migration/deserialization path, or rehearse state conversion; never wipe the repository to “clean up”, as that destroys checkpoints. Verify already-committed business keys and only restart once a duplicate-free strategy is in place.
 
-### Tình huống D: Nâng cấp đồng thời tăng số partition
+### Scenario D: Upgrading While Simultaneously Increasing Partition Count
 
-Một Job cũ có 8 partition, đang xử lý dở. Bản mới đổi thành 24 partition và thay quy tắc range; manager mới nhận metadata cũ nhưng một số worker xử lý lại vùng dữ liệu đã commit.
+An old Job had 8 partitions and was partially completed. The new version switches to 24 partitions and changes range rules; the new manager picks up old metadata, but some workers reprocess already-committed regions.
 
-**Giải pháp:** Giữ partition identity và thuật toán chia range cho JobInstance còn dang dở, hoặc kết thúc và đối soát dữ liệu trước khi chuyển sang cấu trúc mới. Tăng số worker/partition chỉ được coi là cải tiến hiệu năng sau khi restart correctness đã được kiểm chứng.
+**Solution:** Preserve partition identity and range-splitting logic for incomplete JobInstances, or finish and reconcile data before switching to the new layout. Increasing worker/partition count is only a performance improvement after restart correctness has been verified.
 
-## 12. Checklist trước khi quyết định “tương thích”
+## 12. Checklist Before Declaring “Compatible”
 
-1. Xác định chính xác phiên bản Spring Boot, Spring Batch Core, Batch Integration, Spring Integration, Spring Framework, Java và transport ở **mỗi** manager/worker.
-2. Dùng BOM hoặc dependency management của release train phù hợp; không ghim jar chéo major khi chưa có bằng chứng được hỗ trợ.
-3. Đối chiếu migration guide theo đúng version, đặc biệt API moved/deprecated ở Batch 6.1 và thay đổi adapter Spring Integration 7.
-4. Test message request **và reply** qua broker thật, có đầy đủ correlation/sequence headers.
-5. Test message tồn sẵn từ bản cũ; xác định schema version, serializer và dữ liệu framework-owned cần xử lý.
-6. Bảo toàn JobRepository schema, `ExecutionContext`, JobParameters định danh và partition identity cho mọi JobInstance cần restart.
-7. Kiểm thử kill/retry/redelivery và đối soát dữ liệu đích bằng idempotency/unique key.
-8. Tính đồng thời manager/worker/DB/broker và đo throughput, heap/CPU, queue lag, lock wait trên workload đại diện.
-9. Chọn rolling hoặc blue-green dựa trên **bằng chứng tương thích old/new**; nếu không có bằng chứng, drain và cutover đồng bộ.
-10. Xác nhận rollback plan gồm cả metadata, message tồn đọng và data contract chứ không chỉ image container.
+1. Identify exact versions of Spring Boot, Spring Batch Core, Batch Integration, Spring Integration, Spring Framework, Java, and transport on **every** manager/worker.
+2. Use the BOM or dependency management of the matching release train; do not pin JARs across major versions without verified support evidence.
+3. Cross-check the version-specific migration guide, especially moved/deprecated APIs in Batch 6.1 and Spring Integration 7 adapter changes.
+4. Test request **and reply** messages through a real broker, with full correlation/sequence headers.
+5. Test pre-existing messages from the old version; identify schema versions, serializers, and framework-owned data that need handling.
+6. Preserve JobRepository schema, `ExecutionContext`, identifying JobParameters, and partition identity for all restartable JobInstances.
+7. Test kill/retry/redelivery and reconcile target data using idempotency/unique keys.
+8. Size manager/worker/DB/broker concurrency and measure throughput, heap/CPU, queue lag, and lock waits on a representative workload.
+9. Choose rolling or blue-green based on **old/new compatibility evidence**; without proof, drain and cut over together.
+10. Confirm the rollback plan covers metadata, queued messages, and data contracts—not just container images.
 
-**Kết luận:** Spring Batch Integration “tương thích” khi ba lớp đều đạt: **dependency/classpath đúng**, **message contract và API đúng**, **metadata/transaction/restart đúng**. Nâng cấp thành công phải được chứng minh bằng việc manager và worker phối hợp xử lý hết dữ liệu, chịu được lỗi và khôi phục mà không tạo kết quả sai; compiler và trạng thái Pod `Running` không thể thay cho phép kiểm chứng này.
+**Conclusion:** Spring Batch Integration is “compatible” only when all three layers pass: **right dependencies/classpath**, **right message contracts and APIs**, and **right metadata/transactions/restarts**. A successful upgrade must be proven by manager and workers coordinating to process all data, surviving failures, and recovering without producing corrupt results; a passing compiler and `Running` Pod status cannot substitute for this verification.
 
-## Tài liệu đối chiếu chính thức
+## Official Reference Documentation
 
 - Spring Batch 6.1 – What's new: https://docs.spring.io/spring-batch/reference/whatsnew.html
 - Spring Batch Integration – Externalizing batch process execution: https://docs.spring.io/spring-batch/reference/spring-batch-integration/externalizing-execution.html
 - Spring Batch – Scaling and parallel processing: https://docs.spring.io/spring-batch/reference/scalability.html
 - Spring Batch 6 migration guide: https://github.com/spring-projects/spring-batch/wiki/Spring-Batch-6.0-Migration-Guide
 - Spring Integration 6.x → 7.0 migration guide: https://github.com/spring-projects/spring-integration/wiki/Spring-Integration-6.x-to-7.0-Migration-Guide
-- Spring Boot managed dependencies (xem đúng version đang triển khai): https://docs.spring.io/spring-boot/appendix/dependency-versions/coordinates.html
+- Spring Boot managed dependencies (check the exact deployed version): https://docs.spring.io/spring-boot/appendix/dependency-versions/coordinates.html
 - Spring Boot 3.5 managed dependencies: https://docs.spring.io/spring-boot/3.5/appendix/dependency-versions/coordinates.html
 
-Các liên kết chứa tài liệu có version cụ thể hoặc trang theo phiên bản hiện tại. Trước mỗi đợt nâng cấp mới, cần dùng tài liệu và BOM **đúng version đích** thay vì suy diễn từ ma trận ví dụ trong bài.
+Links contain version-specific or current-version documentation. Before each new upgrade, consult the documentation and BOM for the **exact target version** rather than extrapolating from the illustrative matrix in this article.

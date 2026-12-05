@@ -1,246 +1,246 @@
-# Kiểm tra iframe được phép và bị chặn
+# Testing Allowed and Blocked Iframes
 
-Một trang HTML có thể nhúng nội dung từ một website khác bằng `<iframe src="...">`, nhưng **việc browser gửi request tới trang con** và **việc browser cho phép render trang con bên trong khung** không phải một quyết định. Response từ Spring Security có thể tới browser với HTTP `200 OK` nhưng iframe vẫn hiển thị trắng hoặc báo lỗi vì `X-Frame-Options: DENY` hoặc Content Security Policy (CSP) `frame-ancestors 'none'`. Ngược lại, một iframe có thể **render thành công** nhưng JavaScript của trang cha vẫn **không được đọc DOM trang con** vì Same-Origin Policy.
+An HTML page can embed content from another website using `<iframe src="...">`, yet **whether the browser sends a request for the child page** and **whether the browser lets that child page render inside the frame** are two separate decisions. A response from Spring Security can arrive at the browser with HTTP `200 OK` while the iframe stays blank or shows an error because of `X-Frame-Options: DENY` or Content Security Policy (CSP) `frame-ancestors 'none'`. Conversely, an iframe can **render successfully** while the parent page's JavaScript still **cannot read the child DOM** due to the Same-Origin Policy.
 
-Đây là kiến thức nền tảng để kiểm thử nguy cơ **clickjacking** (đánh lừa người dùng bấm vào giao diện bị nhúng), xây dựng trang/ứng dụng nhúng hợp lệ, tích hợp cổng đăng nhập hoặc dashboard và chẩn đoán sự cố khi triển khai qua reverse proxy. Bài học thuộc chương **Kiểm thử trình duyệt** của module **SPRING_SECURITY_HTTP_PROTECTION**: áp dụng CSRF, CORS, security headers, CSP, HSTS, HTTP firewall, session protection cho Spring Security Servlet và Reactive; dựng các phép thử browser có đối chứng, quan sát network và phân biệt các tầng bảo mật.
+This is foundational knowledge for testing **clickjacking** risks (tricking users into clicking embedded UI elements), building legitimate embedded dashboards or widgets, integrating login portals, and troubleshooting reverse proxy deployments. This lesson belongs to the **Browser Testing** chapter of the **SPRING_SECURITY_HTTP_PROTECTION** module: applying CSRF, CORS, security headers, CSP, HSTS, the HTTP firewall, and session protection for Spring Security Servlet and Reactive; designing controlled browser experiments, inspecting network traffic, and separating security layers.
 
-Các ví dụ bên dưới dùng **Spring Boot 3.x, Spring Security Servlet 6.x, Java 17+** cùng một static server Node.js ở port khác. Mọi endpoint chỉ phục vụ **môi trường local do bạn sở hữu**, không chứa tài khoản hoặc dữ liệu người thật. Phần cuối đối chiếu WebFlux.
+The examples below use **Spring Boot 3.x, Spring Security Servlet 6.x, and Java 17+** alongside a Node.js static server on a different port. All endpoints serve **only a learner-owned local environment**, with zero real accounts or user data. The final section maps the setup to WebFlux.
 
-**Kết quả cần đạt:**
+**Target outcomes:**
 
-- Phân biệt iframe **request sent**, **response received**, **framing permitted**, **child DOM accessible**, **cookie sent** và **side effect permitted**.
-- Đọc đúng ý nghĩa của `X-Frame-Options: DENY`, `SAMEORIGIN`, CSP `frame-ancestors`, CSP `frame-src` và sandbox của `<iframe>`.
-- Tạo response Spring Security **cho phép một origin cha cụ thể** nhưng chặn origin khác và một endpoint **không được nhúng ở bất cứ đâu**.
-- Kiểm thử bằng DevTools, MockMvc và Playwright; không dựa duy nhất vào `iframe.onload` hoặc status `200`.
-- Chẩn đoán xung đột header, reverse proxy, nested iframe, SameSite cookies, third-party storage, CSP, CORS, CSRF và browser policies.
+- Distinguish iframe **request sent**, **response received**, **framing permitted**, **child DOM accessible**, **cookie sent**, and **side effect permitted**.
+- Correctly interpret `X-Frame-Options: DENY`, `SAMEORIGIN`, CSP `frame-ancestors`, CSP `frame-src`, and `<iframe>` `sandbox`.
+- Configure Spring Security responses to **allow one specific parent origin** while blocking another, plus an endpoint **forbidden from embedding anywhere**.
+- Test with DevTools, MockMvc, and Playwright without relying solely on `iframe.onload` or HTTP status `200`.
+- Diagnose header conflicts, reverse proxies, nested iframes, SameSite cookies, third-party storage, CSP, CORS, CSRF, and browser policies.
 
-## 1. Threat model: clickjacking là gì và vì sao iframe có nguy cơ?
+## 1. Threat model: what is clickjacking and why are iframes risky?
 
-**Clickjacking** xảy ra khi một trang không đáng tin đặt nội dung/giao diện từ ứng dụng đích vào iframe, có thể dùng lớp phủ, độ trong suốt, vị trí các nút hoặc những thủ thuật UI để khiến người dùng tưởng đang bấm một thành phần vô hại, trong khi thực tế tương tác với ứng dụng đích.
+**Clickjacking** occurs when an untrusted page embeds UI from a target application inside an iframe—often using overlays, transparency, button positioning, or visual tricks—so the user believes they are clicking an innocent element while actually interacting with the target app.
 
 ```text
-Trang do bên khác kiểm soát
+Page controlled by another party
 ┌────────────────────────────────────────┐
-│ "Nhấn để nhận phần thưởng"              │
+│ "Click to claim your prize"            │
 │                                        │
 │  ┌──────────────────────────────────┐  │
-│  │ iframe ứng dụng ngân hàng        │  │
-│  │ [Xác nhận chuyển khoản]          │  │
+│  │ Banking app iframe               │  │
+│  │ [Confirm transfer]               │  │
 │  └──────────────────────────────────┘  │
 └────────────────────────────────────────┘
 ```
 
-Sơ đồ chỉ minh họa nguy cơ: bài này **không yêu cầu dựng giao diện lừa người dùng**. Mục tiêu là **kiểm tra ứng dụng có chặn bị nhúng từ nơi không đáng tin hay không** và trường hợp nhúng hợp lệ được giới hạn đúng theo hợp đồng tích hợp.
+This diagram illustrates the threat only: this lesson **does not build deceptive UIs**. The goal is to **verify whether the application blocks embedding from untrusted origins** and restricts legitimate embedding strictly to its integration contract.
 
-Các biện pháp phòng vệ có vai trò khác nhau:
+Each defense plays a distinct role:
 
-- **`X-Frame-Options`**: header truyền thống để hạn chế một trang được hiển thị trong iframe.
-- **CSP `frame-ancestors`**: cơ chế hiện đại để kiểm soát **các origin/site được phép làm tổ tiên khung** của tài liệu được trả về.
-- **Authentication/authorization**: vẫn quyết định người dùng có quyền xem hoặc thực hiện hành động.
-- **CSRF token**: giúp từ chối unsafe requests không có token hợp lệ; không thay thế việc ngăn giao diện bị nhúng.
-- **SameSite cookies**: điều chỉnh cookie gửi trong iframe cross-site, không tự bảo đảm UI không bị clickjacking.
-- **CSP `frame-src` ở trang cha**: hạn chế trang cha được tải iframe từ đâu; **không** bảo vệ trang con khỏi một trang cha do kẻ khác kiểm soát.
+- **`X-Frame-Options`**: legacy response header restricting whether a page may render inside a frame.
+- **CSP `frame-ancestors`**: modern directive controlling **which origins/sites may act as framing ancestors** of the returned document.
+- **Authentication/authorization**: still determines whether a user can view data or trigger actions.
+- **CSRF tokens**: reject unsafe requests lacking valid tokens; they do not replace preventing the UI from being embedded.
+- **SameSite cookies**: restrict cookies sent in cross-site iframes, yet do not by themselves guarantee UIs are safe from clickjacking.
+- **Parent CSP `frame-src`**: restricts where the parent page may load iframes from; it does **not** protect a child page from an attacker-controlled parent.
 
-Không nên xem một `403` do CSRF hoặc một cookie bị SameSite chặn là bằng chứng chắc chắn rằng **clickjacking defense đã đúng**. Trọng tâm của bài là kiểm tra **chính sách cho phép/không cho phép nhúng** tại browser.
+Never treat a CSRF `403` or a SameSite-blocked cookie as definitive proof that **clickjacking defenses are configured properly**. This lesson focuses on verifying **browser-enforced framing allow/deny policies**.
 
-## 2. Sáu kết quả độc lập của một iframe
+## 2. Six independent outcomes of an iframe
 
-Khi trang `http://localhost:8081/parent.html` chứa:
+When `http://localhost:8081/parent.html` contains:
 
 ```html
 <iframe src="http://localhost:8080/embed/allowed"
-        title="Nội dung thử nghiệm"></iframe>
+        title="Test content"></iframe>
 ```
 
-trình duyệt có các bước/điều kiện tách biệt:
+the browser evaluates several separate steps and conditions:
 
 ```mermaid
 sequenceDiagram
     participant P as Parent document :8081
     participant B as Browser
     participant S as Spring Security :8080
-    P->>B: Tạo iframe src=/embed/allowed
-    Note over B: CSP frame-src của parent có cho request?
-    B->>S: GET /embed/allowed (nếu không bị chặn trước)
+    P->>B: Create iframe src=/embed/allowed
+    Note over B: Does parent CSP frame-src allow request?
+    B->>S: GET /embed/allowed (if not blocked beforehand)
     S-->>B: HTTP 200 + CSP frame-ancestors / X-Frame-Options
-    Note over B: Kiểm tra mọi ancestor, framing có được phép?
-    B-->>P: Frame được render hoặc bị browser chặn
-    Note over P,B: SOP vẫn kiểm soát đọc DOM cross-origin
-    Note over B: Cookie/sandbox/permissions là lớp riêng
+    Note over B: Check all ancestors; is framing permitted?
+    B-->>P: Frame renders, or browser blocks rendering
+    Note over P,B: SOP still controls cross-origin DOM reads
+    Note over B: Cookies/sandbox/permissions are separate layers
 ```
 
-| Lớp | Câu hỏi kiểm tra | Cách quan sát |
+| Layer | Question checked | How to observe |
 | --- | --- | --- |
-| **Gửi request** | `GET /embed/allowed` có tới server không? | Network, server request metadata |
-| **Response server** | Server trả HTTP status/headers gì? | Network → Headers, MockMvc |
-| **Framing được phép** | Browser có render tài liệu con không? | Frame thực, Console CSP/XFO, Playwright `frameLocator` |
-| **SOP/DOM** | Script của parent có đọc `iframe.contentDocument` không? | Browser Console với `try/catch`; browser automation khác quyền script |
-| **Cookie/session** | Browser gửi cookie nào khi tải iframe? | Network → Request Cookies / blocked reason |
-| **Quyền tương tác/side effect** | Form, nút và API trong frame có được phép thực hiện hành động? | Authentication, CSRF, authorization, state server |
+| **Request sent** | Did `GET /embed/allowed` reach the server? | Network, server request metadata |
+| **Server response** | What HTTP status and headers did the server return? | Network → Headers, MockMvc |
+| **Framing permitted** | Did the browser render the child document? | Live frame, Console CSP/XFO logs, Playwright `frameLocator` |
+| **SOP/DOM** | Can parent script read `iframe.contentDocument`? | Browser Console with `try/catch`; browser automation differs from page script |
+| **Cookie/session** | Which cookies did the browser send when loading the iframe? | Network → Request Cookies / blocked reason |
+| **Interaction/side effects** | Are forms, buttons, and APIs inside the frame authorized? | Authentication, CSRF, authorization, server state |
 
-Một iframe có thể **nhận response `200` nhưng bị chặn render**, có thể **render nhưng parent đọc DOM bị `SecurityError`**, hoặc có thể **render nhưng không có session cookie** nên trang con chuyển đến màn login. Cả ba hiện tượng khác nhau và phải tìm đúng nguyên nhân.
+An iframe can **receive HTTP `200` yet be blocked from rendering**, **render yet throw `SecurityError` when the parent touches its DOM**, or **render without a session cookie** so the child redirects to a login screen. All three are distinct phenomena requiring accurate diagnosis.
 
-### Không dùng `iframe.onload` làm bằng chứng duy nhất
+### Never rely on `iframe.onload` as sole proof
 
-Các browser có thể vẫn phát sự kiện `load` cho `<iframe>` ngay cả khi nội dung bị ngăn bởi chính sách bảo mật, nhằm tránh tiết lộ thông tin qua sự kiện load/error. Bởi vậy:
+Browsers can still fire the `load` event on `<iframe>` even when security policies block its contents, preventing cross-origin leaks via load/error timing. Therefore:
 
 ```javascript
 frame.addEventListener("load", () => {
-  // Chưa đủ để khẳng định trang con đã render đúng!
+  // Insufficient to prove the child page actually rendered!
 });
 ```
 
-Để xác minh một frame được phép **hiển thị đúng nội dung**, dùng browser automation quan sát phần tử bên trong frame hoặc tín hiệu test `postMessage` có xác minh origin/source. Để xác minh frame bị chặn, xem **actual response headers**, Console và trạng thái render; không chỉ dựa vào `load` hoặc một HTTP status.
+To verify an allowed frame **rendered its real content**, use browser automation to inspect elements inside the frame or a `postMessage` test signal with origin/source validation. To verify a frame was blocked, inspect **actual response headers**, Console, and rendered state—never rely solely on `load` or HTTP status.
 
-## 3. `X-Frame-Options`: `DENY` và `SAMEORIGIN`
+## 3. `X-Frame-Options`: `DENY` and `SAMEORIGIN`
 
-`X-Frame-Options` (viết tắt **XFO**) là response header truyền thống kiểm soát việc browser hiển thị tài liệu trong `<frame>`, `<iframe>`, `<embed>` hoặc `<object>` ở các ngữ cảnh được browser hỗ trợ.
+`X-Frame-Options` (**XFO**) is the traditional response header controlling whether browsers display a document inside `<frame>`, `<iframe>`, `<embed>`, or `<object>` where supported.
 
 ```http
 X-Frame-Options: DENY
 ```
 
-**`DENY`** yêu cầu browser **không cho nhúng tài liệu**, kể cả khi trang cha **cùng origin**.
+**`DENY`** tells the browser **never to embed the document**, even when the parent page is **same-origin**.
 
 ```http
 X-Frame-Options: SAMEORIGIN
 ```
 
-**`SAMEORIGIN`** cho nhúng theo ranh giới same-origin ở browser hỗ trợ. Với origin `http://localhost:8080`, một trang `http://localhost:8081` **khác origin** vì port khác nên thường bị chặn. Đối với cấu trúc iframe lồng nhiều tầng, cách các browser cũ kiểm tra top-level/chuỗi ancestor bằng XFO có khác biệt lịch sử; dùng `frame-ancestors` để khai báo chính sách hiện đại và kiểm thử browser mục tiêu.
+**`SAMEORIGIN`** permits embedding only within the same-origin boundary in supporting browsers. Against `http://localhost:8080`, `http://localhost:8081` is **cross-origin** due to port and is blocked. For multi-level nested iframes, older browsers differed historically in how XFO checked top-level vs. full ancestor chains; use `frame-ancestors` for modern policies and test target browsers directly.
 
-| XFO trên response con | Trang cha `localhost:8080` | Trang cha `localhost:8081` | Trang cha `127.0.0.1:8081` |
+| XFO on child response | Parent `localhost:8080` | Parent `localhost:8081` | Parent `127.0.0.1:8081` |
 | --- | --- | --- | --- |
-| `DENY` | Chặn | Chặn | Chặn |
-| `SAMEORIGIN` | Thường cho phép | Chặn | Chặn |
-| Không có XFO | Không bị XFO chặn | Không bị XFO chặn | Không bị XFO chặn |
+| `DENY` | Blocked | Blocked | Blocked |
+| `SAMEORIGIN` | Usually allowed | Blocked | Blocked |
+| No XFO | Not blocked by XFO | Not blocked by XFO | Not blocked by XFO |
 
-**Không có XFO không đồng nghĩa tự do nhúng:** response có thể bị **CSP `frame-ancestors`**, parent CSP `frame-src`, sandbox, COEP/CORP trong điều kiện khác hoặc browser policies hạn chế.
+**No XFO does not mean unrestricted embedding:** the response may still be constrained by **CSP `frame-ancestors`**, parent CSP `frame-src`, `sandbox`, COEP/CORP in other setups, or browser policies.
 
-### `ALLOW-FROM` không phải cách tạo allow-list hiện đại
+### `ALLOW-FROM` is not a modern allow-list mechanism
 
-Chỉ thị cũ `X-Frame-Options: ALLOW-FROM https://partner.example.test` có mức hỗ trợ rất hạn chế và bị browser hiện đại bỏ qua/không hỗ trợ. Đừng dùng nó để thay thế allow-list; dùng **`Content-Security-Policy: frame-ancestors ...`** và kiểm tra browser mục tiêu.
+The legacy `X-Frame-Options: ALLOW-FROM https://partner.example.test` directive has very limited support and is ignored/unsupported in modern browsers. Never use it as an allow-list; use **`Content-Security-Policy: frame-ancestors ...`** and test target browsers.
 
-### Spring Security thường gửi XFO mặc định
+### Spring Security emits XFO by default
 
-Trong cấu hình Spring Security Servlet thông dụng, response đi qua SecurityFilterChain có header phòng vệ mặc định `X-Frame-Options: DENY`. Do đó bạn có thể thêm CSP `frame-ancestors` cho phép một origin nhưng vẫn thấy iframe bị chặn ở một số môi trường nếu còn chính sách/hạ tầng khác xung đột. Với **endpoint thực sự cho phép nhúng**, nên cấu hình rõ XFO và CSP tương thích trong security chain phù hợp, không tắt XFO toàn ứng dụng.
+In typical Spring Security Servlet setups, responses traversing `SecurityFilterChain` receive `X-Frame-Options: DENY` by default. You can add CSP `frame-ancestors` permitting an origin and still see the iframe blocked if XFO or another infrastructure header conflicts. For **endpoints intentionally permitting embedding**, explicitly configure compatible XFO and CSP within the matching security chain rather than disabling XFO app-wide.
 
-## 4. CSP `frame-ancestors`: trang con được nhúng bởi ai?
+## 4. CSP `frame-ancestors`: who may embed the child page?
 
-CSP `frame-ancestors` được phát trong **response của tài liệu con**, ví dụ:
+CSP `frame-ancestors` is emitted in the **child document's response**, for example:
 
 ```http
 Content-Security-Policy: frame-ancestors 'none'
 ```
 
-**`'none'`**: chặn tài liệu bị nhúng bởi mọi tổ tiên.
+**`'none'`**: blocks embedding the document under any ancestor.
 
 ```http
 Content-Security-Policy: frame-ancestors 'self'
 ```
 
-**`'self'`**: chỉ cho những tổ tiên phù hợp **origin của tài liệu con** theo ngữ nghĩa CSP.
+**`'self'`**: permits only ancestors matching **the child document's origin** per CSP rules.
 
 ```http
 Content-Security-Policy: frame-ancestors 'self' http://localhost:8081
 ```
 
-**Allow-list**: cho phép tổ tiên cùng origin hoặc origin cụ thể `http://localhost:8081`. Khi tài liệu con ở `http://localhost:8080`, trang cha `localhost:8081` được cho nhúng, còn `127.0.0.1:8081` không được phép dù đều chạy trên máy local.
+**Allow-list**: permits same-origin ancestors plus `http://localhost:8081`. When the child lives at `http://localhost:8080`, `localhost:8081` may embed it while `127.0.0.1:8081` cannot, even though both run locally.
 
-### `frame-ancestors` kiểm tra **tất cả** ancestor
+### `frame-ancestors` checks **every** ancestor
 
-Không chỉ có một quan hệ parent → child. Với iframe nhiều tầng:
+It does not inspect only parent → child. In nested iframes:
 
 ```text
-Top-level: http://127.0.0.1:8081        (không được allow)
-   └─ Middle: http://localhost:8081     (được allow)
+Top-level: http://127.0.0.1:8081        (not allowed)
+   └─ Middle: http://localhost:8081     (allowed)
       └─ Child: http://localhost:8080/embed/allowed
 ```
 
-Một `frame-ancestors` chỉ allow `http://localhost:8081` vẫn **có thể chặn child** vì **top-level ancestor** `http://127.0.0.1:8081` không thuộc allow-list. Browser xét **chuỗi tổ tiên**, không chỉ parent trực tiếp. Một chính sách cho phép tích hợp hợp lệ phải được thiết kế dựa trên mọi top-level embedding scenario được cấp phép; không thêm wildcard rộng chỉ vì nested embed bị chặn.
+A `frame-ancestors` allowing only `http://localhost:8081` still **blocks the child** because the **top-level ancestor** `http://127.0.0.1:8081` is not on the allow-list. Browsers inspect the **entire ancestor chain**, not just the immediate parent. Any legitimate integration policy must cover every approved top-level embedding scenario; never add broad wildcards just to work around a nested embed failure.
 
-### Không có fallback từ `default-src`
+### No fallback from `default-src`
 
-**`frame-ancestors` không kế thừa `default-src`.** Policy:
+**`frame-ancestors` does not fall back to `default-src`.** A policy of:
 
 ```http
 Content-Security-Policy: default-src 'self'
 ```
 
-**không** tự trở thành `frame-ancestors 'self'`. Nếu muốn bảo vệ chống clickjacking bằng CSP, phải cấu hình **`frame-ancestors` tường minh** hoặc dùng XFO phù hợp.
+does **not** imply `frame-ancestors 'self'`. To enforce clickjacking protection with CSP, declare **`frame-ancestors` explicitly** or combine with appropriate XFO.
 
-### Response header, không phải meta CSP
+### Must be an HTTP response header, not a meta tag
 
-`frame-ancestors` phải được gửi dưới dạng **HTTP response header**. Viết:
+`frame-ancestors` must be sent as an **HTTP response header**. Writing:
 
 ```html
 <meta http-equiv="Content-Security-Policy"
       content="frame-ancestors 'none'">
 ```
 
-không phải cách đáng tin/hợp lệ để thiết lập `frame-ancestors` của tài liệu. Browser cần quyết định tài liệu có được nhúng ngay khi xử lý response, trước khi có thể phụ thuộc vào nội dung HTML.
+is not a valid or reliable way to enforce `frame-ancestors`. The browser must decide whether framing is permitted as it processes the response, before relying on parsed HTML content.
 
-### Cú pháp và những lỗi thường gặp
+### Syntax and common pitfalls
 
-| Sai lầm | Hệ quả |
+| Mistake | Consequence |
 | --- | --- |
-| Dùng `frame-ancestors none` không dấu nháy | Không phải source expression `'none'` đúng chuẩn |
-| Dùng `http://localhost` khi đích cần `http://localhost:8081` | Origin khác port không khớp |
-| Cho `localhost` nhưng parent thực ở `127.0.0.1` | Hostname không khớp |
-| Chỉ allow parent trực tiếp, bỏ qua outer frame | Một ancestor không khớp làm nhúng thất bại |
-| Chỉ khai báo `default-src 'self'` | Không áp dụng như `frame-ancestors` |
-| Đặt `frame-ancestors` trong meta tag | Không có hiệu lực như response header |
-| Chỉ ghi `Content-Security-Policy-Report-Only` | Không bảo đảm **chặn** framing; phải có policy enforce |
-| Dùng CSP allow-list nhưng để XFO mâu thuẫn | Hành vi phụ thuộc browser/phiên bản; cần chính sách tương thích |
+| Writing `frame-ancestors none` without single quotes | Not a valid `'none'` source expression |
+| Allowing `http://localhost` when parent is `http://localhost:8081` | Different port fails origin match |
+| Allowing `localhost` while parent uses `127.0.0.1` | Hostname mismatch |
+| Allowing only immediate parent, ignoring outer frame | Any disallowed ancestor fails the embed |
+| Setting only `default-src 'self'` | Does not act as `frame-ancestors` |
+| Putting `frame-ancestors` in a `<meta>` tag | Ignored compared to HTTP response headers |
+| Using only `Content-Security-Policy-Report-Only` | Does not **block** framing; must enforce |
+| Mixing CSP allow-list with conflicting XFO | Browser/version-dependent behavior; align both headers |
 
-Đối với CSP, nhiều header/policy cùng được áp dụng có thể tạo **giao** các hạn chế; một policy cho phép không làm vô hiệu policy khác nghiêm ngặt hơn. Khi debug, xem **toàn bộ** header CSP/XFO mà browser thực nhận, bao gồm những header do gateway bổ sung.
+With CSP, multiple active policies intersect—a permissive policy never overrides a stricter enforcing policy. When debugging, inspect **all** CSP/XFO headers received by the browser, including any injected by gateways.
 
-## 5. `frame-ancestors` khác `frame-src` và `child-src`
+## 5. `frame-ancestors` vs. `frame-src` and `child-src`
 
-Hai directive CSP có tên giống nhau nhưng **hướng kiểm soát ngược nhau**:
+These similarly named CSP directives enforce in **opposite directions**:
 
-| Directive | Được phát ở | Kiểm soát |
+| Directive | Sent on | Controls |
 | --- | --- | --- |
-| `frame-ancestors` | **Response trang con** | **Ai được nhúng trang con này?** |
-| `frame-src` | **Response trang cha** | **Trang cha được tải iframe từ đâu?** |
-| `child-src` | Response trang cha | Directive cũ/chung cho frame/worker ở một số phiên bản; `frame-src` ưu tiên khi có |
-| `default-src` | Response trang cha | Có thể làm fallback cho `frame-src` theo quy tắc CSP nếu không có directive cụ thể |
+| `frame-ancestors` | **Child page response** | **Who may embed this child page?** |
+| `frame-src` | **Parent page response** | **Where may the parent page load iframes from?** |
+| `child-src` | Parent page response | Older/shared directive for frames/workers; `frame-src` takes precedence when present |
+| `default-src` | Parent page response | Can act as fallback for `frame-src` per CSP rules if no specific directive exists |
 
-Ví dụ một parent **cho phép tải** child:
+For example, a parent may **permit loading** the child:
 
 ```http
 Content-Security-Policy: default-src 'self'; frame-src http://localhost:8080
 ```
 
-Nhưng child vẫn có quyền **từ chối**:
+yet the child still retains the right to **refuse**:
 
 ```http
 Content-Security-Policy: frame-ancestors 'none'
 ```
 
-Kết quả: iframe **không render**, dù parent có `frame-src` cho phép. Ngược lại, parent có:
+Result: the iframe **does not render**, even though the parent's `frame-src` permitted it. Conversely, if the parent sets:
 
 ```http
 Content-Security-Policy: frame-src 'none'
 ```
 
-thì browser có thể **chặn request iframe từ parent** trước khi server child trả response. Đây không phải bằng chứng `frame-ancestors`/XFO của child đã chạy.
+the browser can **block the iframe request on the parent** before the child server ever responds—which is not proof that the child's `frame-ancestors`/XFO ran.
 
 ```mermaid
 flowchart TD
-    A["Parent tạo iframe"] --> B{"CSP frame-src của parent cho tải?"}
-    B -- "Không" --> X["Browser chặn request frame"]
-    B -- "Có" --> C["Browser có thể gửi GET child"]
-    C --> D["Spring Security trả status + headers"]
-    D --> E{"CSP frame-ancestors/XFO của child cho render?"}
-    E -- "Không" --> Y["Response có thể đã đến; frame bị chặn"]
-    E -- "Có" --> F["Render child, vẫn áp dụng SOP/sandbox/cookie"]
+    A["Parent creates iframe"] --> B{"Does parent CSP frame-src allow load?"}
+    B -- "No" --> X["Browser blocks frame request"]
+    B -- "Yes" --> C["Browser can send GET child"]
+    C --> D["Spring Security returns status + headers"]
+    D --> E{"Do child CSP frame-ancestors/XFO allow render?"}
+    E -- "No" --> Y["Response arrived; frame blocked"]
+    E -- "Yes" --> F["Render child; SOP/sandbox/cookies still apply"]
 ```
 
-**Không đổi `frame-src` ở child để giải quyết lỗi `frame-ancestors` của child**, cũng không đổi CSP ở parent khi response child thật sự nói `frame-ancestors 'none'`. Từng directive có trách nhiệm riêng.
+**Never change `frame-src` on the child to fix the child's `frame-ancestors` error**, and never change the parent's CSP when the child's own response declares `frame-ancestors 'none'`. Each directive belongs to its own side.
 
-## 6. Khi iframe render được, Same-Origin Policy vẫn áp dụng
+## 6. Once the iframe renders, the Same-Origin Policy still applies
 
-Từ một parent `http://localhost:8081`, child `http://localhost:8080` là **cross-origin**. Ngay cả khi CSP cho render:
+From a `http://localhost:8081` parent, a `http://localhost:8080` child is **cross-origin**. Even when CSP permits rendering:
 
 ```javascript
 const iframe = document.querySelector("#allowed");
@@ -248,56 +248,56 @@ const iframe = document.querySelector("#allowed");
 try {
   console.log(iframe.contentDocument.body.textContent);
 } catch (error) {
-  // Cross-origin DOM access có thể ném SecurityError.
-  console.log("Không được đọc DOM child:", error.name);
+  // Cross-origin DOM access can throw SecurityError.
+  console.log("Cannot read child DOM:", error.name);
 }
 ```
 
-Trang cha **không** được tự đọc DOM child chỉ vì được phép nhúng. Nếu sản phẩm cần giao tiếp giữa parent và child, dùng **`window.postMessage`** với `targetOrigin` cụ thể, và parent kiểm tra `event.origin`, `event.source`, schema dữ liệu trước khi tin message.
+The parent **cannot** read the child's DOM merely because embedding was permitted. When parent and child must communicate, use **`window.postMessage`** with a specific `targetOrigin`, and verify `event.origin`, `event.source`, and payload schema before trusting messages.
 
-**CORS cũng không tự cấp quyền parent đọc `iframe.contentDocument`.** CORS áp dụng cho những yêu cầu web API như `fetch`/XHR theo ngữ nghĩa riêng; nó không phải cơ chế bỏ SOP của DOM giữa hai tài liệu cross-origin.
+**CORS also does not grant the parent permission to read `iframe.contentDocument`.** CORS applies to web APIs such as `fetch`/XHR under its own rules; it does not turn off DOM SOP between two cross-origin documents.
 
-### Không dùng iframe làm kênh truyền dữ liệu nhạy cảm mặc định
+### Never treat iframes as a default channel for sensitive data
 
-Một frame đã được cho nhúng nhưng có quyền hiển thị dữ liệu người dùng vẫn cần authentication, authorization, cookie scope, CSRF và giảm thiểu rủi ro clickjacking từ phần giao diện có thao tác nhạy cảm. Không gửi access token/session ID qua `postMessage` hoặc query string chỉ để “iframe chạy được”.
+An allowed frame displaying user data still requires authentication, authorization, proper cookie scoping, CSRF protection, and clickjacking mitigation around sensitive actions. Never pass access tokens or session IDs over `postMessage` or query strings just to "get the iframe working."
 
-## 7. Kiến trúc lab: ba response con và hai origin cha
+## 7. Lab architecture: three child responses and two parent origins
 
-Trong môi trường local cô lập, tạo:
+In an isolated local environment, build:
 
-| Thành phần | URL | Chính sách mong đợi |
+| Component | URL | Expected policy |
 | --- | --- | --- |
-| Child **được cho nhúng** | `http://localhost:8080/embed/allowed` | CSP `frame-ancestors 'self' http://localhost:8081`; **không phát XFO** ở route này |
-| Child **không được nhúng** | `http://localhost:8080/embed/blocked` | XFO `DENY` và CSP `frame-ancestors 'none'` |
-| Child **chỉ cùng origin** | `http://localhost:8080/embed/self-only` | XFO `SAMEORIGIN` và CSP `frame-ancestors 'self'` |
-| Parent cùng origin | `http://localhost:8080/parent-self.html` | Kiểm chứng `/embed/self-only` được render |
-| Parent ngoài origin **được allow** | `http://localhost:8081/parent.html` | Được nhúng `/embed/allowed`, không được nhúng hai child còn lại |
-| Parent ngoài origin **không allow** | `http://127.0.0.1:8081/parent.html` | Không được nhúng cả ba child |
-| Parent có CSP **`frame-src 'none'`** | `http://localhost:8081/parent.html?restrict=1` | Parent tự chặn load iframe |
-| Inspector cùng origin | `http://localhost:8080/lab/frame-stats` | Đếm GET child tới controller, không đo render |
+| **Allowed** child | `http://localhost:8080/embed/allowed` | CSP `frame-ancestors 'self' http://localhost:8081`; **no XFO emitted** on this route |
+| **Blocked** child | `http://localhost:8080/embed/blocked` | XFO `DENY` and CSP `frame-ancestors 'none'` |
+| **Same-origin-only** child | `http://localhost:8080/embed/self-only` | XFO `SAMEORIGIN` and CSP `frame-ancestors 'self'` |
+| Same-origin parent | `http://localhost:8080/parent-self.html` | Verifies `/embed/self-only` renders |
+| **Allowed** cross-origin parent | `http://localhost:8081/parent.html` | Can embed `/embed/allowed`, cannot embed the other two |
+| **Disallowed** cross-origin parent | `http://127.0.0.1:8081/parent.html` | Cannot embed any of the three children |
+| Parent with CSP **`frame-src 'none'`** | `http://localhost:8081/parent.html?restrict=1` | Parent blocks loading iframes itself |
+| Same-origin inspector | `http://localhost:8080/lab/frame-stats` | Counts child GETs reaching controller; does not measure rendering |
 
 ```mermaid
 flowchart LR
   P["Parent localhost:8081"] --> A["GET /embed/allowed"]
   P --> B["GET /embed/blocked"]
   P --> C["GET /embed/self-only"]
-  A --> D{"frame-ancestors cho parent?"}
-  D -- "Có" --> R["Render allowed"]
-  B --> X["DENY / 'none': không render"]
-  C --> Y["SAMEORIGIN / 'self': không render ở :8081"]
+  A --> D{"frame-ancestors allows parent?"}
+  D -- "Yes" --> R["Render allowed"]
+  B --> X["DENY / 'none': blocked"]
+  C --> Y["SAMEORIGIN / 'self': blocked on :8081"]
   Q["Parent 127.0.0.1:8081"] --> A
-  D -- "Không" --> Z["Không render"]
+  D -- "No" --> Z["Blocked"]
 ```
 
-Lab chỉ trả HTML tĩnh và telemetry đếm GET; **không có tài khoản, token, thanh toán hay thao tác nhạy cảm**. Các hostname `localhost` và `127.0.0.1` đều trỏ về loopback nhưng **không cùng origin** theo browser. Đặt chính sách cho **route có thể nhúng**, không xóa bảo vệ framing trên toàn ứng dụng.
+The lab returns only static HTML and GET count telemetry; **there are no user accounts, tokens, payments, or sensitive actions**. Both `localhost` and `127.0.0.1` resolve to loopback yet are **different origins** in browsers. Apply allow policies strictly to **the embeddable route**, never strip framing protection across the entire app.
 
-### Vì sao dùng port 8081?
+### Why use port 8081?
 
-Port khác giúp tạo cross-origin đáng tin cậy trong lab: `http://localhost:8080` và `http://localhost:8081` khác origin dù cùng hostname và thường cùng site. Với `127.0.0.1:8081`, hostname cũng khác, tạo thêm một origin không thuộc CSP allow-list. **Cookie không phân biệt theo port**, nên cả hai server phải do bạn kiểm soát; không dùng mô hình hai port để giả lập ranh giới cookie an toàn trong production.
+Different ports reliably create cross-origin requests locally: `http://localhost:8080` and `http://localhost:8081` are different origins despite sharing hostname and usually site. With `127.0.0.1:8081`, the hostname also differs, giving an origin outside the CSP allow-list. **Cookies ignore ports**, so you must control both servers; never use a two-port setup to simulate secure cookie isolation in production.
 
-## 8. Cấu hình Spring Security Servlet bằng ba `SecurityFilterChain`
+## 8. Spring Security Servlet configuration with three `SecurityFilterChain` beans
 
-Giả sử dự án Spring Boot có `spring-boot-starter-web` và `spring-boot-starter-security`. Ví dụ dùng DSL lambda của Spring Security 6.x. Định nghĩa ba chain có thứ tự cụ thể:
+Assumes a Spring Boot project with `spring-boot-starter-web` and `spring-boot-starter-security`. Examples use the Spring Security 6.x lambda DSL. Define three ordered chains:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -318,7 +318,7 @@ public class FramingLabSecurity {
             .authorizeHttpRequests(auth -> auth
                 .anyRequest().permitAll())
             .headers(headers -> headers
-                // Chỉ route này không phát X-Frame-Options.
+                // Disable X-Frame-Options ONLY on this route.
                 .frameOptions(frame -> frame.disable())
                 .contentSecurityPolicy(csp -> csp
                     .policyDirectives(
@@ -361,25 +361,25 @@ public class FramingLabSecurity {
 }
 ```
 
-`@Order` khiến chain match `/embed/allowed` hoặc `/embed/self-only` được chọn **trước** chain còn lại. Một request chỉ được xử lý bởi **SecurityFilterChain khớp đầu tiên**; không có chuyện mọi chain cùng cộng header vào response. Nếu thứ tự sai, route đáng lẽ được nhúng có thể đi vào chain `DENY`, gây lỗi khó nhận diện.
+`@Order` ensures the `/embed/allowed` and `/embed/self-only` chains match **before** the fallback chain. Each request is handled by the **first matching `SecurityFilterChain`**; multiple chains do not merge headers onto the same response. Misordering chains can route an embeddable endpoint into the `DENY` chain, creating confusing failures.
 
-**Về phạm vi của `frameOptions(...disable())`:** ta chỉ tắt việc phát XFO ở chain dành riêng cho `/embed/allowed`, **không** tắt toàn bộ security headers hay CSRF. Các response còn lại vẫn có framing protection. Với CSP `frame-ancestors` tường minh, browser hiện đại biết chính xác parent nào được phép.
+**On scoping `frameOptions(...disable())`:** we disable XFO strictly in the dedicated `/embed/allowed` chain—**never** disabling all security headers or CSRF. All remaining responses retain framing protection. With an explicit CSP `frame-ancestors`, modern browsers know exactly which parent origin is allowed.
 
-### Tại sao cả XFO và CSP của route bị chặn đều là deny?
+### Why set both XFO and CSP to deny on the blocked route?
 
-`/embed/blocked` có XFO `DENY` và CSP `frame-ancestors 'none'` để phòng vệ sâu cho các browser hỗ trợ khác nhau. Trong các browser hiện đại khi có CSP `frame-ancestors` đang enforce, CSP có thể được ưu tiên hơn XFO; **không thiết kế một route với chính sách mâu thuẫn rồi phụ thuộc browser chọn cái nào**. Với route allowed, chúng ta chủ động **không phát XFO `DENY`** để tránh sự mâu thuẫn.
+`/embed/blocked` emits XFO `DENY` and CSP `frame-ancestors 'none'` for defense in depth across browsers with varying support. In modern browsers enforcing CSP `frame-ancestors`, CSP takes precedence over XFO; **never configure conflicting policies on one route and rely on browser precedence**. On the allowed route, we deliberately **omit XFO `DENY`** to prevent conflict.
 
-### Còn CSRF?
+### What about CSRF?
 
-Spring Security vẫn bật CSRF theo mặc định khi không gọi `.csrf(csrf -> csrf.disable())`. Lab không có POST thay đổi dữ liệu, nhưng việc cho phép iframe **không** biến thành quyền bỏ CSRF hay authentication trong ứng dụng thực tế. Nếu sau này thêm endpoint unsafe dùng cookie, phải kiểm tra token/session và authorization như các trang không nhúng.
+Spring Security keeps CSRF enabled by default unless `.csrf(csrf -> csrf.disable())` is called. This lab contains no state-changing POSTs, yet permitting iframe embedding **never** grants permission to drop CSRF or authentication in real apps. Any cookie-authenticated unsafe endpoint added later still requires token/session and authorization checks just like non-embedded pages.
 
-### Không cấu hình CORS cho phép iframe
+### Do not configure CORS to allow iframes
 
-Ví dụ cố ý **không** gọi `.cors()` hoặc `@CrossOrigin` để cho phép iframe. Một tài liệu được nhúng bằng navigation không dùng CORS như API `fetch`. **`frame-ancestors` của child** quyết định việc render child trong khung; parent/child cùng origin hay khác origin còn quyết định SOP. Đừng dùng ACAO để “sửa” một lỗi `Refused to frame`.
+This example intentionally **omits** `.cors()` and `@CrossOrigin` for framing. Document embedding via navigation does not use CORS like `fetch` APIs do. **The child's `frame-ancestors`** decides rendering in a frame, while parent/child origins decide SOP. Never add ACAO to "fix" a `Refused to frame` error.
 
-## 9. Controller trả các trang child và telemetry an toàn
+## 9. Controller returning child pages and safe telemetry
 
-Tạo `FrameLabController.java` với HTML tĩnh không có dữ liệu người dùng:
+Create `FrameLabController.java` with static HTML carrying zero user data:
 
 ```java
 import java.util.Map;
@@ -404,13 +404,13 @@ public class FrameLabController {
         allowedGets.incrementAndGet();
         return html("""
             <!doctype html>
-            <html lang="vi">
+            <html lang="en">
             <head><meta charset="utf-8"><title>Allowed child</title></head>
             <body>
-              <h2 data-testid="allowed-child">Frame được cho phép</h2>
-              <p>HTML giả, không chứa tài khoản hay token.</p>
+              <h2 data-testid="allowed-child">Allowed frame</h2>
+              <p>Dummy HTML containing no accounts or tokens.</p>
               <script>
-                // Chỉ báo một tín hiệu không nhạy cảm cho parent tin cậy.
+                // Emit only a non-sensitive signal to the trusted parent.
                 window.parent.postMessage(
                   {kind: "lab-frame-ready", page: "allowed"},
                   "http://localhost:8081");
@@ -427,11 +427,11 @@ public class FrameLabController {
         blockedGets.incrementAndGet();
         return html("""
             <!doctype html>
-            <html lang="vi">
+            <html lang="en">
             <head><meta charset="utf-8"><title>Blocked child</title></head>
             <body>
-              <h2 data-testid="blocked-child">Không được nhúng</h2>
-              <p>Chỉ đọc trực tiếp khi không nằm trong iframe.</p>
+              <h2 data-testid="blocked-child">Not embeddable</h2>
+              <p>Readable only directly outside an iframe.</p>
             </body>
             </html>
             """);
@@ -444,10 +444,10 @@ public class FrameLabController {
         selfOnlyGets.incrementAndGet();
         return html("""
             <!doctype html>
-            <html lang="vi">
+            <html lang="en">
             <head><meta charset="utf-8"><title>Self-only child</title></head>
             <body>
-              <h2 data-testid="self-child">Chỉ cho same-origin parent</h2>
+              <h2 data-testid="self-child">Same-origin parent only</h2>
             </body>
             </html>
             """);
@@ -472,32 +472,32 @@ public class FrameLabController {
 }
 ```
 
-### Đọc đúng số đếm
+### Reading the counters accurately
 
-`allowedGets`, `blockedGets`, `selfOnlyGets` tăng khi **controller xử lý GET**, không phải khi browser render thành công. Một response có thể tới browser rồi bị chặn do `frame-ancestors`/XFO nhưng counter vẫn tăng. Đây là phép đo chủ động để chứng minh **framing blocked khác request blocked**.
+`allowedGets`, `blockedGets`, and `selfOnlyGets` increment when **the controller handles a GET**, not when the browser successfully renders. A response can arrive at the browser and be blocked by `frame-ancestors`/XFO while the counter still increments. This measurement intentionally proves **blocking framing differs from blocking requests**.
 
-Nếu parent CSP `frame-src 'none'` chặn trước network, counter tương ứng **có thể không tăng**, vì browser chưa gửi GET child. Khi làm test tự động, dùng **delta trước/sau**, tránh số tuyệt đối nếu có tab khác hoặc test đang chạy đồng thời.
+If parent CSP `frame-src 'none'` blocks before hitting the network, the corresponding counter **stays flat**, because the browser never dispatched the child GET. In automated tests, use **before/after deltas** rather than absolute totals if other tabs or tests run concurrently.
 
-Endpoint `/lab/frame-stats` không tạo session, không trả cookie, token, email hay thông tin cá nhân. Lab chỉ dùng telemetry giả; không đưa bộ đếm global này thành logic nghiệp vụ.
+`/lab/frame-stats` creates no sessions and returns no cookies, tokens, emails, or personal info. The lab uses dummy telemetry only—never turn global counters into business logic.
 
-### `Content-Type` và cache cũng cần đúng
+### `Content-Type` and caching matter too
 
-Các response child đặt `Content-Type: text/html` và `Cache-Control: no-store`. Header frame policy chỉ có ý nghĩa khi browser xử lý đúng tài liệu; cache hoặc proxy có thể trả response với chính sách cũ, khiến người kiểm thử nghĩ thay đổi Spring Security không có hiệu lực. Khi debug, sử dụng context sạch hoặc Disable cache; kiểm tra Response Headers trên **response thực tế**.
+Child responses set `Content-Type: text/html` and `Cache-Control: no-store`. Frame policy headers only behave predictably when documents carry proper content types; caches or proxies returning stale responses can make Spring Security changes look broken. Use a fresh context or Disable cache when debugging, and inspect Response Headers on the **live response**.
 
-## 10. Parent cùng origin: chứng minh `SAMEORIGIN` hoạt động
+## 10. Same-origin parent: proving `SAMEORIGIN` works
 
-Tạo file `src/main/resources/static/parent-self.html`:
+Create `src/main/resources/static/parent-self.html`:
 
 ```html
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <head>
   <meta charset="utf-8">
-  <title>Parent cùng origin</title>
+  <title>Same-origin parent</title>
 </head>
 <body>
-  <h1>Parent cùng origin: localhost:8080</h1>
-  <p>Frame self-only phải hiển thị; frame blocked phải bị chặn.</p>
+  <h1>Same-origin parent: localhost:8080</h1>
+  <p>The self-only frame must render; the blocked frame must be blocked.</p>
 
   <iframe id="self-frame"
           title="Self-only child"
@@ -512,33 +512,33 @@ Tạo file `src/main/resources/static/parent-self.html`:
 </html>
 ```
 
-Mở:
+Open:
 
 ```text
 http://localhost:8080/parent-self.html
 ```
 
-**Kỳ vọng:**
+**Expected:**
 
-- `/embed/self-only` hiển thị dòng “Chỉ cho same-origin parent”; CSP `frame-ancestors 'self'` và XFO `SAMEORIGIN` cùng cho phép.
-- `/embed/blocked` **không render**, mặc dù parent cùng origin; `frame-ancestors 'none'`/XFO `DENY` chặn.
-- Network có thể ghi nhận cả hai GET child và status `200`, nhưng chỉ một frame hiển thị.
+- `/embed/self-only` renders "Same-origin parent only"; CSP `frame-ancestors 'self'` and XFO `SAMEORIGIN` both permit it.
+- `/embed/blocked` **does not render**, even though the parent is same-origin; `frame-ancestors 'none'` / XFO `DENY` blocks it.
+- Network shows both child GETs returning `200`, yet only one frame displays.
 
-Để kiểm tra cấu hình server, mở trực tiếp:
+To verify the server endpoint directly, open:
 
 ```text
 http://localhost:8080/embed/blocked
 ```
 
-Tài liệu bị cấm **nhúng** vẫn thường **mở trực tiếp như top-level document** được, vì lúc này **không có framing ancestor**. Đây là phân biệt quan trọng: XFO/CSP `frame-ancestors` không phải authentication hoặc firewall chặn truy cập tài liệu.
+A document forbidden from **embedding** still **loads normally as a top-level document**, because there is **no framing ancestor**. This is a critical distinction: XFO and CSP `frame-ancestors` are not authentication or firewalls blocking direct document access.
 
-## 11. Parent khác origin: một frame được allow, hai frame bị chặn
+## 11. Cross-origin parent: one frame allowed, two blocked
 
-Tại server static `http://localhost:8081`, tạo `parent.html`:
+On the static server at `http://localhost:8081`, create `parent.html`:
 
 ```html
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <title>Framing policy lab</title>
@@ -564,17 +564,17 @@ Tại server static `http://localhost:8081`, tạo `parent.html`:
           src="http://localhost:8080/embed/self-only"
           width="540" height="145"></iframe>
 
-  <p>Tín hiệu từ frame được phép:
-    <output id="result">Chưa có tín hiệu xác thực.</output>
+  <p>Signal from allowed frame:
+    <output id="result">No verified signal yet.</output>
   </p>
   <script src="/parent.js" defer></script>
 </body>
 </html>
 ```
 
-Vì child `allowed` ở `localhost:8080` còn parent ở `localhost:8081`, chúng khác origin. Browser có thể render child allowed nhưng script parent **không được truy cập DOM child**. Chúng ta sử dụng một tín hiệu `postMessage` với kiểm tra nguồn để làm bằng chứng test tiện lợi.
+Because the `allowed` child is at `localhost:8080` and the parent is at `localhost:8081`, they are cross-origin. The browser renders the allowed child, yet parent scripts **cannot read the child DOM**. We use an origin-verified `postMessage` signal as a convenient lab test indicator.
 
-Tạo `parent.js` tại cùng static server:
+Create `parent.js` on the same static server:
 
 ```javascript
 "use strict";
@@ -585,7 +585,7 @@ const expectedChildOrigin = "http://localhost:8080";
 const trustedFrame = document.querySelector("#allowed");
 
 window.addEventListener("message", event => {
-  // Không tin message chỉ vì có kind/page trông đúng.
+  // Never trust a message just because kind/page look right.
   if (event.origin !== expectedChildOrigin) return;
   if (event.source !== trustedFrame.contentWindow) return;
 
@@ -594,21 +594,21 @@ window.addEventListener("message", event => {
   if (data.kind !== "lab-frame-ready") return;
   if (data.page !== "allowed") return;
 
-  // Chỉ chứa trạng thái giả, không nhận token/cookie.
+  // Contains dummy status only; never accept tokens or cookies.
   document.querySelector("#result").textContent =
-      "Allowed iframe đã gửi tín hiệu hợp lệ";
+      "Allowed iframe sent valid signal";
 });
 ```
 
-Ở child, `postMessage` đặt `targetOrigin` **chính xác** là `http://localhost:8081`. Parent cũng kiểm tra `event.origin` và `event.source`. Đây là mẫu giao tiếp an toàn hơn dùng `"*"` hoặc chỉ kiểm tra `event.data.page`; nhưng **trạng thái “ready” không phải authentication**, và chỉ được dùng như tín hiệu lab, không cấp quyền thực hiện giao dịch.
+In the child, `postMessage` sets `targetOrigin` **strictly** to `http://localhost:8081`. The parent also verifies both `event.origin` and `event.source`. That pattern is far safer than `"*"` or checking `event.data.page` alone, yet a **"ready" signal is not authentication**—it serves strictly as a lab signal, never authorizing transactions.
 
-### Tại sao không dựa hoàn toàn vào `postMessage`?
+### Why not rely exclusively on `postMessage`?
 
-Một iframe có thể **render được nhưng script trong iframe không chạy** vì sandbox, CSP `script-src`, JavaScript bị tắt hoặc lỗi ứng dụng. Khi đó sẽ không có message dù framing policy cho phép. Vì vậy test chính cần kiểm tra **DOM/hiển thị frame**, còn `postMessage` là bằng chứng bổ sung về giao tiếp cross-origin.
+An iframe can **render cleanly while scripts inside it do not run** due to `sandbox`, CSP `script-src`, disabled JavaScript, or an app error. No message arrives even though framing was allowed. Primary tests should therefore inspect **rendered frame DOM**, treating `postMessage` as supplementary cross-origin messaging evidence.
 
-## 12. Static server Node.js và CSP `frame-src` của parent
+## 12. Node.js static server and parent CSP `frame-src`
 
-Trong một dự án lab **riêng**, đặt ba file ở cùng thư mục:
+In a **separate** lab folder, place three files together:
 
 ```text
 iframe-parent-lab/
@@ -617,7 +617,7 @@ iframe-parent-lab/
   static-server.mjs
 ```
 
-`parent.html` và `parent.js` là hai file từ mục 11. Tạo `static-server.mjs` để chạy trang nguồn ở hai hostname local:
+`parent.html` and `parent.js` are from Section 11. Create `static-server.mjs` to serve source pages across two local hostnames:
 
 ```javascript
 import http from "node:http";
@@ -629,7 +629,7 @@ const parentJs = await readFile(
   new URL("./parent.js", import.meta.url));
 
 const outerHtml = Buffer.from(`
-  <!doctype html><html lang="vi">
+  <!doctype html><html lang="en">
   <head><meta charset="utf-8"><title>Outer frame</title></head>
   <body>
     <h1>Outer: 127.0.0.1:8081</h1>
@@ -700,57 +700,57 @@ http.createServer((request, response) => {
 });
 ```
 
-Chạy trong thư mục chứa các file lab:
+Run in the folder containing the lab files:
 
 ```bash
 node static-server.mjs
 ```
 
-Không có package ngoài Node.js. Server chỉ bind loopback IPv4, **không** đưa các endpoint test lên mạng LAN/Internet. Một số máy ưu tiên IPv6 `::1` khi phân giải `localhost`; nếu `http://localhost:8081` không kết nối, điều chỉnh loopback listener/host mapping cho đúng. **Không** sửa thành `0.0.0.0` chỉ để vượt lỗi kết nối của lab.
+No external packages beyond Node.js are required. The server binds only IPv4 loopback—**never** expose test endpoints on a LAN or the internet. Some machines prefer IPv6 `::1` when resolving `localhost`; if `http://localhost:8081` fails to connect, adjust the loopback listener or host mapping. **Never** switch to `0.0.0.0` just to bypass a lab connection issue.
 
-### Phân biệt hai biến thể của parent
+### Distinguishing the two parent variants
 
-Với:
+With:
 
 ```text
 http://localhost:8081/parent.html
 ```
 
-parent CSP cho phép tải frames từ `http://localhost:8080`, sau đó browser **còn kiểm tra policy của từng child**.
+parent CSP allows loading frames from `http://localhost:8080`, after which the browser **evaluates each child's own policy**.
 
-Với:
+With:
 
 ```text
 http://localhost:8081/parent.html?restrict=1
 ```
 
-parent nhận `frame-src 'none'`, nên có thể chặn iframe **ngay tại parent** trước khi request child được gửi. Cùng child CSP nhưng hành vi khác vì **người khởi tạo** đã tự từ chối.
+the parent receives `frame-src 'none'`, blocking iframes **right at the parent** before any child request is dispatched. The child CSP is unchanged, yet behavior differs because the **initiator** refused to load them.
 
-### Parent “được tin” trong bài có nghĩa gì?
+### What does "trusted parent" mean here?
 
-Chúng ta chỉ allow origin chính xác `http://localhost:8081` trong child CSP, vì cả hai server thuộc phạm vi lab. Trong production, cần xác minh quyền sở hữu/vòng đời của hostname partner, tránh origin dùng chung với mã không tin cậy và hạn chế origin được phép nhúng theo nhu cầu. CSP allow-list không xác thực danh tính người đang sử dụng frame.
+We allow only the exact origin `http://localhost:8081` in child CSP because both servers belong to the lab. In production, verify partner hostname ownership and lifecycle, avoid origins shared with untrusted code, and keep embed allow-lists minimal. A CSP allow-list does not authenticate the person interacting with the frame.
 
-## 13. Ma trận hành vi dự kiến cho các trang thử
+## 13. Expected behavior matrix across test pages
 
 | Parent / Child | `allowed` | `blocked` | `self-only` |
 | --- | --- | --- | --- |
-| `localhost:8080/parent-self.html` | Có thể nhúng nếu được tham chiếu | **Bị chặn** (`DENY`, `'none'`) | **Được nhúng** (`SAMEORIGIN`, `'self'`) |
-| `localhost:8081/parent.html` | **Được nhúng** theo allow-list | **Bị chặn** | **Bị chặn** (khác origin) |
-| `127.0.0.1:8081/parent.html` | **Bị chặn** (không trong ancestor allow-list) | **Bị chặn** | **Bị chặn** |
-| `localhost:8081/parent.html?restrict=1` | **Bị parent chặn trước** | **Bị parent chặn trước** | **Bị parent chặn trước** |
-| Mở `/embed/blocked` trực tiếp ở tab | **Không áp dụng tình huống iframe** | **Trang vẫn có thể hiển thị top-level** | **Không áp dụng tình huống iframe** |
+| `localhost:8080/parent-self.html` | Embeddable if referenced | **Blocked** (`DENY`, `'none'`) | **Rendered** (`SAMEORIGIN`, `'self'`) |
+| `localhost:8081/parent.html` | **Rendered** via allow-list | **Blocked** | **Blocked** (different origin) |
+| `127.0.0.1:8081/parent.html` | **Blocked** (not in ancestor allow-list) | **Blocked** | **Blocked** |
+| `localhost:8081/parent.html?restrict=1` | **Blocked early by parent** | **Blocked early by parent** | **Blocked early by parent** |
+| Open `/embed/blocked` directly in a tab | **Iframe rules N/A** | **Page displays top-level** | **Iframe rules N/A** |
 
-Các kết quả trên giả định browser hỗ trợ CSP `frame-ancestors`/XFO đúng chuẩn, các server sẵn sàng và không có proxy/header ngoài lab sửa policy. Luôn xác minh **Response Headers thực nhận**; không coi ma trận này là cam kết tuyệt đối cho một browser cũ hoặc môi trường khác.
+These outcomes assume the browser supports CSP `frame-ancestors`/XFO normally, servers are running, and no external proxy/header alters policies. Always verify **actual received Response Headers**; never treat this matrix as a rigid guarantee for legacy browsers or customized environments.
 
-## 14. Thí nghiệm A: iframe được phép ở parent tin cậy
+## 14. Experiment A: allowed iframe inside a trusted parent
 
-1. Mở DevTools → **Network → All**, bật **Preserve log** và khi cần **Disable cache**.
-2. Mở `http://localhost:8081/parent.html`.
-3. Quan sát frame `Allowed child` hiển thị tiêu đề **“Frame được cho phép”**.
-4. Trên parent, dòng output có thể đổi thành **“Allowed iframe đã gửi tín hiệu hợp lệ”**.
-5. Trong Network, chọn GET `http://localhost:8080/embed/allowed`; xem status và response headers.
+1. Open DevTools → **Network → All**, enable **Preserve log**, and enable **Disable cache** if needed.
+2. Visit `http://localhost:8081/parent.html`.
+3. Observe the `Allowed child` frame displaying **"Allowed frame"**.
+4. On the parent, the output text updates to **"Allowed iframe sent valid signal"**.
+5. In Network, select GET `http://localhost:8080/embed/allowed` and inspect status and response headers.
 
-Response dự kiến có:
+Expected response:
 
 ```http
 HTTP/1.1 200 OK
@@ -759,11 +759,11 @@ Content-Security-Policy: frame-ancestors 'self' http://localhost:8081
 Cache-Control: no-store
 ```
 
-**Không có `X-Frame-Options`** trên route này do chain allowed tắt header XFO riêng. Browser kiểm tra origin parent `http://localhost:8081` được CSP cho phép, nên render child.
+**No `X-Frame-Options` header** appears on this route because the allowed chain explicitly disabled XFO. The browser verifies parent origin `http://localhost:8081` is permitted by CSP and renders the child.
 
-### Kiểm tra JavaScript của parent vẫn bị SOP giới hạn
+### Verify parent JavaScript remains constrained by SOP
 
-Trong Console của trang parent, thử:
+In the parent page's Console, run:
 
 ```javascript
 const child = document.querySelector("#allowed");
@@ -771,19 +771,19 @@ const child = document.querySelector("#allowed");
 try {
   console.log(child.contentDocument?.body?.innerText);
 } catch (error) {
-  console.log("DOM cross-origin bị hạn chế:", error.name);
+  console.log("Cross-origin DOM restricted:", error.name);
 }
 ```
 
-Với hai origin khác port, `contentDocument` có thể là `null` hoặc truy cập thuộc tính bị `SecurityError` tùy cách truy xuất/browser. Điều đó **không mâu thuẫn** với việc child render được. Giao tiếp test qua `postMessage` vẫn hợp lệ nhờ xác minh `event.origin`/`event.source`.
+Across differing ports, `contentDocument` evaluates to `null` or property access throws `SecurityError` depending on access pattern and browser. That **does not contradict** the child rendering properly. Test communication via `postMessage` still works because `event.origin` and `event.source` are verified.
 
-### Không nhầm tín hiệu `postMessage` với cấp quyền
+### Never confuse a `postMessage` signal with authorization
 
-`postMessage` chỉ là một API giao tiếp được browser hỗ trợ giữa các browsing contexts. Nó **không mở khóa DOM**, không xác thực user và không phải tiêu chí duy nhất để cấp quyền cho hành động nhạy cảm. Một tích hợp production cần schema message, expected origin, expected source, authorization và có thể cơ chế tương quan/nonce riêng không chứa bí mật.
+`postMessage` is solely a browser-supported messaging API between browsing contexts. It **does not unlock DOM access**, does not authenticate users, and is never sufficient by itself to authorize sensitive actions. Production integrations require a strict message schema, expected origin, expected source, authorization, and secret-free correlation/nonces if needed.
 
-## 15. Thí nghiệm B: response `200` nhưng iframe bị chặn render
+## 15. Experiment B: `200` response yet iframe blocked from rendering
 
-Trên cùng parent `http://localhost:8081/parent.html`, quan sát hai frame còn lại:
+On the same `http://localhost:8081/parent.html`, inspect the other two frames:
 
 ```text
 /embed/blocked   -> X-Frame-Options: DENY
@@ -793,81 +793,81 @@ Trên cùng parent `http://localhost:8081/parent.html`, quan sát hai frame còn
                     Content-Security-Policy: frame-ancestors 'self'
 ```
 
-Ở Network, browser có thể vẫn nhận HTTP `200` cho mỗi GET child. Nhưng trong Console có thể xuất hiện thông báo đại ý:
+In Network, the browser still receives HTTP `200` for both child GETs. Yet Console reports messages along the lines of:
 
 ```text
 Refused to frame ... because an ancestor violates
 Content Security Policy: "frame-ancestors 'none'".
 ```
 
-Hoặc thông báo liên quan `X-Frame-Options: DENY`/`SAMEORIGIN`, tùy browser, version và chính sách ưu tiên thực tế.
+Or a message referencing `X-Frame-Options: DENY`/`SAMEORIGIN`, depending on browser, version, and precedence rules.
 
-Quay lại tab cùng origin, mở:
+Return to the same-origin tab and open:
 
 ```text
 http://localhost:8080/lab/frame-stats
 ```
 
-Nếu server xử lý GET child, `blockedGets` và `selfOnlyGets` có thể tăng dù iframe **không hiển thị**. Các counters này là **telemetry**, không chứng minh nội dung được phép render.
+Because the server handled the child GETs, `blockedGets` and `selfOnlyGets` increment even though the iframes **never rendered**. Those counters are **telemetry**, not proof that content was permitted to display.
 
-**Kết luận:** server xử lý request và trả `200` **không đồng nghĩa browser đã cho hiển thị tài liệu trong frame**. Framing policy nằm ở response headers và được browser thực thi sau khi nhận đủ thông tin cần thiết.
+**Conclusion:** the server handling a request and returning `200` **does not mean the browser allowed the document to render in a frame**. Framing policy lives in response headers and is enforced by the browser upon receiving them.
 
-### Vì sao mở URL bị chặn trực tiếp vẫn được?
+### Why can the blocked URL still be opened directly?
 
-`X-Frame-Options` và CSP `frame-ancestors` hạn chế **bối cảnh nhúng**, không nhất thiết cấm **top-level navigation**. Mở `/embed/blocked` ở tab mới không có framing ancestor, do đó trình duyệt có thể hiển thị HTML. Nếu URL chứa dữ liệu nhạy cảm, cần authentication/authorization riêng; **framing policy không biến URL thành private**.
+`X-Frame-Options` and CSP `frame-ancestors` constrain **embedding contexts**, not necessarily **top-level navigation**. Opening `/embed/blocked` in a new tab has no framing ancestor, so the browser displays the HTML. If a URL contains sensitive data, enforce authentication and authorization separately; **framing policies do not make a URL private**.
 
-## 16. Thí nghiệm C: origin không được allow-list
+## 16. Experiment C: origin omitted from the allow-list
 
-Mở:
+Open:
 
 ```text
 http://127.0.0.1:8081/parent.html
 ```
 
-Trang này có cùng nội dung và cùng child URLs với parent tin cậy, nhưng **origin thực** là `http://127.0.0.1:8081`, không phải `http://localhost:8081`.
+This page serves identical HTML and child URLs to the trusted parent, yet its **actual origin** is `http://127.0.0.1:8081`, not `http://localhost:8081`.
 
-Child `/embed/allowed` chỉ có CSP:
+Child `/embed/allowed` carries only:
 
 ```http
 Content-Security-Policy: frame-ancestors 'self' http://localhost:8081
 ```
 
-Không có source expression cho `http://127.0.0.1:8081`. Browser phải từ chối render, dù cả hai hostname trỏ tới loopback và Node server phục vụ cùng file. Tín hiệu `postMessage` từ allowed child cũng không được dùng để kết luận, vì child chưa render và targetOrigin của message cũng chỉ là `http://localhost:8081`.
+There is no source expression for `http://127.0.0.1:8081`. The browser blocks rendering even though both hostnames resolve to loopback and Node serves the same file. No `postMessage` signal arrives either, since the child never rendered and its `targetOrigin` is strictly `http://localhost:8081`.
 
-**Bài học:** policy dựa trên **origin string phù hợp scheme/hostname/port**, không dựa trên IP đích thực tế hay tên máy trong cảm nhận của người dùng. Không thêm `*` hoặc wildcard domain vào allow-list chỉ vì gặp một hostname trong môi trường test.
+**Lesson:** policies match **exact origin strings (scheme/hostname/port)**, not physical IP addresses or human intuition about host equivalence. Never add `*` or wildcard domains to allow-lists just to pass a test hostname.
 
-## 17. Thí nghiệm D: parent `frame-src 'none'` chặn trước child
+## 17. Experiment D: parent `frame-src 'none'` blocks before child
 
-Mở:
+Open:
 
 ```text
 http://localhost:8081/parent.html?restrict=1
 ```
 
-Static server trả:
+The static server returns:
 
 ```http
 Content-Security-Policy: default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'none'; frame-src 'none'
 ```
 
-Browser có thể chặn cả ba iframe **ngay khi parent tạo request**, trước khi GET child tới Spring Boot. So sánh `allowedGets`, `blockedGets`, `selfOnlyGets` trước và sau bằng `/lab/frame-stats` trong một lab không có request cạnh tranh: counters có thể **không tăng** nếu parent CSP chặn trước network.
+The browser blocks all three iframes **as the parent initiates requests**, before any child GET reaches Spring Boot. Comparing `allowedGets`, `blockedGets`, and `selfOnlyGets` before and after via `/lab/frame-stats` (with no competing traffic) shows the counters **stay unchanged** when parent CSP blocks ahead of the network.
 
-Thí nghiệm này phân biệt:
+This experiment separates:
 
-- **Parent CSP `frame-src`**: parent **không cho tải** iframe từ origin khác, nên request có thể chưa được gửi.
-- **Child CSP `frame-ancestors`/XFO**: request có thể đã tới child; response **không cho tài liệu render** trong parent.
+- **Parent CSP `frame-src`**: the parent **refuses to load** iframes from another origin, so requests may never be sent.
+- **Child CSP `frame-ancestors`/XFO**: requests may reach the child, yet the response **forbids rendering** inside that parent.
 
-Không sửa `frame-ancestors` của child khi Console báo `frame-src 'none'` của **parent**. Không sửa `frame-src` của parent khi response **child** đã chặn vì `frame-ancestors`.
+Never modify the child's `frame-ancestors` when Console complains about the **parent's** `frame-src 'none'`. Never modify the parent's `frame-src` when the **child's** response blocked via `frame-ancestors`.
 
-## 18. Thí nghiệm E: iframe lồng nhiều tầng
+## 18. Experiment E: multi-level nested iframes
 
-Static server đã có URL:
+The static server already exposes:
 
 ```text
 http://127.0.0.1:8081/outer.html
 ```
 
-Nó nhúng một parent trung gian ở `http://localhost:8081/parent.html`, rồi parent trung gian cố nhúng child ở `http://localhost:8080/embed/allowed`.
+It embeds an intermediate parent at `http://localhost:8081/parent.html`, which in turn tries to embed the child at `http://localhost:8080/embed/allowed`.
 
 ```text
 Outer parent:  http://127.0.0.1:8081
@@ -877,56 +877,56 @@ Middle parent: http://localhost:8081
 Child:         http://localhost:8080/embed/allowed
 ```
 
-CSP child chỉ cho `frame-ancestors 'self' http://localhost:8081`. Middle parent **khớp**, nhưng outer parent **không khớp**, vì thế child **bị chặn**. Một policy hiện đại không được chỉ nhìn parent trực tiếp mà bỏ qua toàn bộ chuỗi ancestor.
+The child CSP permits only `frame-ancestors 'self' http://localhost:8081`. The middle parent **matches**, yet the outer parent **does not match**, so the child is **blocked**. Modern policies evaluate the entire ancestor chain rather than only the immediate parent.
 
-**Bằng chứng:** ghi URL và origin của **mọi frame trong cây**, quan sát Console/Network của child. Khi có partner nhúng qua một cổng trung gian, cần xác định toàn bộ embedding architecture trước khi điều chỉnh allow-list; không cấp quyền cho tất cả origin để “chữa” lỗi nested frame.
+**Evidence:** record the URL and origin of **every frame in the hierarchy**, and check Console/Network for the child. When partners embed via intermediate portals, map the entire embedding topology before adjusting allow-lists; never open up all origins just to "fix" a nested frame error.
 
-## 19. `sandbox` của iframe: giới hạn năng lực, không thay allow-list
+## 19. Iframe `sandbox`: restricting capabilities, not replacing allow-lists
 
-Parent có thể thêm thuộc tính HTML `sandbox` để hạn chế những gì child được làm. Đây là **lớp riêng** với XFO và `frame-ancestors`:
+A parent can add the HTML `sandbox` attribute to restrict what the child may do. This is a **separate layer** from XFO and `frame-ancestors`:
 
 ```html
 <iframe
     src="http://localhost:8080/embed/allowed"
-    title="Widget sandboxed"
+    title="Sandboxed widget"
     sandbox
     width="540" height="145"></iframe>
 ```
 
-Thuộc tính `sandbox` rỗng bật tập hạn chế mạnh. Tùy token được khai báo, browser có thể chặn script, form submission, popup, top-level navigation và coi child như một **opaque origin**.
+An empty `sandbox` attribute applies strict restrictions. Depending on declared tokens, browsers block scripts, form submissions, popups, and top-level navigations, and treat the child as having an **opaque origin**.
 
-| `sandbox` / token | Ảnh hưởng đáng chú ý |
+| `sandbox` / token | Notable effect |
 | --- | --- |
-| `sandbox` | Bật hạn chế mặc định; script thường không chạy |
-| `allow-scripts` | Cho phép script chạy trong frame, **không tự khôi phục same-origin** |
-| `allow-same-origin` | Cho phép child giữ origin thay vì bị ép opaque; **không tự bật script** |
-| `allow-forms` | Cho phép form submission trong frame |
-| `allow-popups` | Cho phép mở popup theo các giới hạn khác |
-| `allow-top-navigation` | Nới quyền điều hướng top-level |
-| `allow-downloads` | Nới quyền tải file trong ngữ cảnh được hỗ trợ |
+| `sandbox` | Applies default restrictions; scripts normally cannot run |
+| `allow-scripts` | Allows scripts inside frame; **does not restore same-origin** |
+| `allow-same-origin` | Lets child retain its origin instead of opaque; **does not enable scripts** |
+| `allow-forms` | Allows form submission inside frame |
+| `allow-popups` | Allows opening popups subject to other limits |
+| `allow-top-navigation` | Permits top-level navigation |
+| `allow-downloads` | Permits file downloads where supported |
 
-**Cảnh báo:** với **nội dung same-origin mà bạn không tin cậy**, kết hợp `sandbox="allow-scripts allow-same-origin"` có thể làm suy yếu đáng kể khả năng sandbox bảo vệ, vì script cùng origin có thể tìm cách gỡ thuộc tính/reload trong một số mô hình. Đừng xem hai token này là mặc định an toàn cho nội dung không đáng tin; hãy cách ly bằng **origin riêng**, CSP và sandbox tối thiểu.
+**Warning:** for **untrusted same-origin content**, combining `sandbox="allow-scripts allow-same-origin"` can severely undermine sandbox isolation, because same-origin script could attempt to remove the attribute or reload in some designs. Never assume that combination safely isolates untrusted content; isolate using a **separate origin**, CSP, and minimal sandbox flags.
 
-### Khi CSP cho nhúng nhưng `postMessage` không tới
+### When CSP allows embedding yet `postMessage` never arrives
 
-Nếu parent dùng:
+If the parent uses:
 
 ```html
 <iframe sandbox
         src="http://localhost:8080/embed/allowed"></iframe>
 ```
 
-child có thể vẫn **hiển thị HTML** nếu `frame-ancestors` cho phép parent, nhưng inline script trong child **không chạy**, nên tín hiệu `lab-frame-ready` không được gửi. Đây là lỗi/năng lực sandbox, **không phải** lỗi `frame-ancestors`.
+the child can still **display HTML** when `frame-ancestors` allows the parent, yet inline script inside the child **does not execute**, so `lab-frame-ready` is never sent. That is a sandbox restriction, **not** a `frame-ancestors` failure.
 
-Với `sandbox="allow-scripts"` nhưng **không** có `allow-same-origin`, child có thể chạy script trong **opaque origin**: `event.origin` của message gửi từ child có thể là `"null"`. Parent test của bài **cố ý từ chối message không đúng origin**; không tự đổi thành “tin tất cả message origin null”. Cần thiết kế giao thức thích hợp hoặc dùng mô hình nhúng có origin xác định.
+With `sandbox="allow-scripts"` and **without** `allow-same-origin`, child scripts run in an **opaque origin**: `event.origin` on messages from the child becomes `"null"`. Our lab parent **intentionally rejects mismatched origins**—never switch it to "trust all `null` origins." Design a proper messaging protocol or keep predictable origins.
 
-### CSP sandbox response còn khác iframe sandbox attribute
+### CSP `sandbox` response directive vs. iframe `sandbox` attribute
 
-Một response có thể chứa chỉ thị CSP `sandbox`, khiến browser áp dụng hạn chế sandbox cho tài liệu đó. Đây cũng không phải `frame-ancestors`; cùng là bảo vệ browser nhưng giải quyết vấn đề khác. Khi thấy script/form trong frame không hoạt động, kiểm tra cả **thuộc tính `sandbox` của iframe** và **CSP response child**.
+A response can also carry a CSP `sandbox` directive instructing the browser to sandbox that document. Again, that is not `frame-ancestors`; both are browser protections solving different problems. When scripts or forms fail inside a frame, inspect both the **iframe `sandbox` attribute** and the **child's CSP response**.
 
-## 20. `allow`/Permissions Policy không quyết định có render frame
+## 20. `allow` / Permissions Policy does not control whether a frame renders
 
-Thuộc tính `allow` của iframe và response `Permissions-Policy` kiểm soát các khả năng như camera, microphone hoặc một số APIs của tài liệu con:
+The iframe `allow` attribute and `Permissions-Policy` response header govern capabilities such as camera, microphone, or specific browser APIs inside the child document:
 
 ```html
 <iframe
@@ -935,39 +935,39 @@ Thuộc tính `allow` của iframe và response `Permissions-Policy` kiểm soá
   allow="fullscreen"></iframe>
 ```
 
-Một frame có thể **render hoàn toàn bình thường** nhưng không được phép dùng camera hoặc fullscreen. Ngược lại, việc cấp một feature bằng `allow` **không vượt được** `frame-ancestors 'none'` hay XFO `DENY`.
+A frame can **render completely normally** yet be denied camera or fullscreen access. Conversely, granting a feature via `allow` **cannot override** `frame-ancestors 'none'` or XFO `DENY`.
 
-Nếu widget được cho nhúng nhưng không gọi được một browser API, hãy xem feature-specific permissions, user gesture, `Permissions-Policy`, iframe `allow`, HTTPS secure context và CSP — **không** vội tắt framing protection.
+If an allowed widget fails to call a browser API, inspect feature-specific permissions, user gestures, `Permissions-Policy`, iframe `allow`, HTTPS secure context, and CSP—**never** jump to disabling framing protection.
 
-## 21. SameSite, session cookie và iframe cross-site
+## 21. SameSite, session cookies, and cross-site iframes
 
-**Framing permitted** và **cookie sent** là hai quyết định độc lập. Một child có thể được CSP allow-list cho render trong parent, nhưng **không có session cookie** vì iframe nằm trong bối cảnh cross-site hoặc browser chặn third-party storage.
+**Framing permitted** and **cookie sent** are independent decisions. A child can be allow-listed by CSP to render inside a parent yet **receive no session cookie** because the iframe sits in a cross-site context or the browser blocks third-party storage.
 
-| Child/parent relation | Cookie `SameSite=Strict` | `SameSite=Lax` | `SameSite=None; Secure` qua HTTPS |
+| Child/parent relation | `SameSite=Strict` cookie | `SameSite=Lax` | `SameSite=None; Secure` over HTTPS |
 | --- | --- | --- | --- |
-| Same-origin iframe | Thường gửi | Thường gửi | Có thể gửi |
-| Cross-origin nhưng same-site iframe | Có thể gửi | Có thể gửi | Có thể gửi |
-| Cross-site iframe | Thường không gửi | Thường không gửi | Có thể gửi, còn third-party policy |
+| Same-origin iframe | Usually sent | Usually sent | May be sent |
+| Cross-origin yet same-site iframe | May be sent | May be sent | May be sent |
+| Cross-site iframe | Usually not sent | Usually not sent | May be sent, subject to third-party policy |
 
-Port không phân chia cookie; `localhost:8081` nhúng `localhost:8080` thường **same-site**, nên Lax/Strict **có thể** được gửi nếu cookie scope phù hợp. Nhưng `127.0.0.1:8081` → `localhost:8080` thường **cross-site** và có thể thiếu cookie Lax/Strict. Trong lab chính, frame allowed ở origin `127.0.0.1:8081` đã **bị chặn do `frame-ancestors`**, nên **không dùng case này một mình để đo SameSite cookie**.
+Ports do not partition cookies; `localhost:8081` embedding `localhost:8080` is normally **same-site**, so Lax/Strict **can** still be sent if cookie scope matches. However, `127.0.0.1:8081` → `localhost:8080` is normally **cross-site** and withholds Lax/Strict cookies. In our main lab, the allowed frame under `127.0.0.1:8081` is already **blocked by `frame-ancestors`**, so **do not use that case alone to measure SameSite cookies**.
 
-### Muốn đo SameSite, phải tạo một ca riêng có framing được phép
+### Measuring SameSite requires a dedicated case where framing is allowed
 
-Trong **môi trường test độc lập**, tạm tạo một endpoint child không nhạy cảm với allow-list bao gồm origin cross-site test, bảo đảm framing được phép; sau đó kiểm tra `Cookie` trên **actual iframe GET**. Đừng mở rộng allow-list của endpoint nhạy cảm production. Cần nhớ `SameSite=None; Secure` chỉ có ý nghĩa đúng khi thử qua HTTPS với chứng chỉ tin cậy và browser policy hiện hành; ngoại lệ loopback không đủ để kết luận.
+In an **isolated test environment**, temporarily create a non-sensitive child endpoint whose allow-list includes the cross-site test parent so framing succeeds, then inspect `Cookie` on the **actual iframe GET**. Never widen allow-lists on sensitive production endpoints. Remember `SameSite=None; Secure` is meaningful only over HTTPS with trusted certificates and modern browser policies; loopback exceptions are insufficient for production conclusions.
 
-### Iframe đã hiển thị login screen không chứng minh XFO sai
+### An iframe rendering a login screen does not prove XFO is broken
 
-Nếu iframe load và hiển thị trang đăng nhập, framing policy có thể đã cho phép, nhưng session cookie không được gửi hoặc server không còn phiên. Ngược lại, một màn frame trắng với Console `Refused to frame` có thể là **XFO/CSP** dù cookie/session đầy đủ. Đây là hai nhóm chẩn đoán khác nhau.
+If an iframe loads and displays a login screen, framing policy permitted rendering while the session cookie was missing or expired. Conversely, a blank frame with Console `Refused to frame` points to **XFO/CSP** even when cookies and sessions are valid. These are two separate diagnostic tracks.
 
-### Cookie `HttpOnly` và CSP framing
+### `HttpOnly` cookies and CSP framing
 
-`HttpOnly` ngăn script đọc cookie, không ngăn browser gửi nó trong request thích hợp. `SameSite` hạn chế ngữ cảnh cookie được gửi. `frame-ancestors` hạn chế tài liệu được **render trong iframe**. Không cái nào thay thế xác thực, phân quyền, CSRF token hoặc quản lý session phía server.
+`HttpOnly` stops scripts from reading cookies, not browsers from sending them on eligible requests. `SameSite` restricts contexts where cookies are sent. `frame-ancestors` restricts where documents may **render inside iframes**. None of them replace server-side authentication, authorization, CSRF tokens, or session management.
 
-## 22. Vì sao CORS không sửa được lỗi iframe bị chặn?
+## 22. Why can't CORS fix a blocked iframe?
 
-CORS dành cho quyền truy cập cross-origin qua các API như `fetch`/XHR và một số cơ chế tải tài nguyên. Một **iframe navigation** có ngữ nghĩa riêng: browser tải tài liệu đích, áp dụng CSP parent `frame-src`, CSP child `frame-ancestors`, XFO và SOP.
+CORS governs cross-origin access via APIs like `fetch`/XHR and select resource fetches. An **iframe navigation** follows its own rules: the browser fetches the target document and enforces parent CSP `frame-src`, child CSP `frame-ancestors`, XFO, and SOP.
 
-Ví dụ, backend trả:
+For example, suppose the backend returns:
 
 ```http
 HTTP/1.1 200 OK
@@ -976,67 +976,67 @@ X-Frame-Options: DENY
 Content-Type: text/html
 ```
 
-Header `Access-Control-Allow-Origin: *` **không vô hiệu hóa** `X-Frame-Options: DENY`. Iframe vẫn bị chặn theo XFO. Ngược lại, nếu child được allow framing nhưng parent dùng `fetch()` gọi API khác origin, **fetch đó** vẫn cần CORS để JavaScript đọc response nếu thuộc trường hợp browser yêu cầu.
+`Access-Control-Allow-Origin: *` **does not override** `X-Frame-Options: DENY`. The iframe remains blocked by XFO. Conversely, if a child is permitted to frame yet calls a cross-origin API via `fetch()`, **that fetch** still requires CORS for JavaScript to read the response when browser rules require it.
 
-**Không cấu hình `@CrossOrigin("*")` trên controller nhạy cảm chỉ để iframe chạy.** Việc mở quyền đọc response không liên quan trực tiếp đến framing; nó còn tạo phạm vi truy cập dữ liệu rộng hơn và có thể không hợp lệ với credentialed requests.
+**Never add `@CrossOrigin("*")` to sensitive controllers just to make an iframe work.** Opening cross-origin response reads has nothing to do with framing, widens data exposure, and is invalid for credentialed requests anyway.
 
-### Iframe form POST và CSRF
+### Iframe form POSTs and CSRF
 
-Nếu người dùng tương tác với form trong một iframe được phép render, unsafe POST do frame thực hiện vẫn đi qua Spring Security. Ứng dụng dùng cookie/session cần **CSRF token hợp lệ** và authentication/authorization:
+When a user submits a form inside a permitted iframe, that unsafe POST still passes through Spring Security. Cookie/session-authenticated apps still require a **valid CSRF token**, authentication, and authorization:
 
 ```text
-Iframe render được
-    ≠ Người dùng đã đăng nhập
-    ≠ Browser chắc chắn gửi cookie
-    ≠ Form POST chắc chắn có CSRF token
-    ≠ Controller được quyền thay đổi state
+Iframe renders
+    ≠ User is authenticated
+    ≠ Browser definitely sent cookies
+    ≠ Form POST definitely carries a CSRF token
+    ≠ Controller is authorized to mutate state
 ```
 
-Vì vậy, một widget được phép nhúng phải được thiết kế theo **cả framing contract lẫn session/CSRF contract**, không chỉ một response header.
+Therefore, every embeddable widget must honor **both a framing contract and a session/CSRF contract**, never just a single response header.
 
-## 23. Header bảo mật và hạ tầng khác có thể ảnh hưởng iframe
+## 23. Other security headers and infrastructure that affect iframes
 
-| Tầng | Ví dụ | Cần kiểm tra |
+| Layer | Examples | What to verify |
 | --- | --- | --- |
-| Parent CSP | `frame-src`, `child-src`, `default-src` fallback | Parent có cho **tải** origin child không? |
-| Child CSP | `frame-ancestors` | **Toàn bộ ancestor chain** có được allow không? |
-| Child XFO | `DENY`, `SAMEORIGIN` | Có mâu thuẫn CSP không? |
-| Parent iframe | `sandbox`, `allow`, `loading="lazy"` | Script/navigation/feature có bị hạn chế, có lazy load không? |
-| SOP | Cross-origin DOM restrictions | Parent đọc DOM con hay chỉ giao tiếp `postMessage`? |
-| Cookie policy | `SameSite`, `Secure`, `Domain`, `Path`, third-party cookies | Actual iframe GET có session cookie không? |
-| HTTPS/HSTS | Upgrade/redirect scheme, mixed content | Browser có tải đúng HTTPS origin không? |
-| Response MIME | `Content-Type`, `X-Content-Type-Options: nosniff` | Resource có được xử lý như tài liệu đúng loại không? |
-| COEP/CORP/COOP | Cross-origin isolation/resource policy | Có chính sách cross-origin bổ sung cản resource không? |
-| Authentication/CSRF | 302 login, 401, 403 | Framing bị chặn hay session/authorization thất bại? |
-| Reverse proxy/gateway | Viết thêm XFO/CSP, rewrite headers | Browser cuối cùng nhận chính sách nào? |
+| Parent CSP | `frame-src`, `child-src`, `default-src` fallback | Does the parent allow **loading** the child origin? |
+| Child CSP | `frame-ancestors` | Is the **entire ancestor chain** allow-listed? |
+| Child XFO | `DENY`, `SAMEORIGIN` | Any conflict with CSP? |
+| Parent iframe | `sandbox`, `allow`, `loading="lazy"` | Are scripts/navigations/features restricted or lazy-loaded? |
+| SOP | Cross-origin DOM restrictions | Is the parent trying to read child DOM instead of `postMessage`? |
+| Cookie policy | `SameSite`, `Secure`, `Domain`, `Path`, third-party cookies | Does the actual iframe GET carry the session cookie? |
+| HTTPS/HSTS | Scheme upgrades/redirects, mixed content | Did the browser load the expected HTTPS origin? |
+| Response MIME | `Content-Type`, `X-Content-Type-Options: nosniff` | Is the resource treated as a valid HTML document? |
+| COEP/CORP/COOP | Cross-origin isolation/resource policies | Are additional cross-origin policies blocking resources? |
+| Authentication/CSRF | 302 login, 401, 403 | Was framing blocked, or did session/authorization fail? |
+| Reverse proxy/gateway | Added XFO/CSP, header rewrites | Which final policy reached the browser? |
 
-### Vấn đề HTTPS và mixed content
+### HTTPS and mixed content
 
-Một parent HTTPS nhúng child HTTP có thể bị browser nâng cấp hoặc chặn mixed content tùy tài nguyên/chính sách. Khi đó browser có thể không gửi GET HTTP như kỳ vọng hoặc chuyển sang URL HTTPS khác. HSTS có thể làm browser tự nâng cấp request đến hostname đã ghi nhớ policy. Đừng kết luận nguyên nhân là `frame-ancestors` trước khi xem **actual URL/scheme sau redirect**.
+An HTTPS parent embedding an HTTP child may have the request upgraded or blocked as mixed content depending on resource type and policy. The browser may never send the expected HTTP GET or may hit a different HTTPS URL. HSTS can also auto-upgrade requests for hosts with a cached policy. Never blame `frame-ancestors` before checking the **actual URL/scheme after redirects**.
 
-### Lazy-loading
+### Lazy loading
 
-Nếu iframe có `loading="lazy"`, browser có thể trì hoãn request cho đến khi frame gần vùng nhìn thấy. Khi đo counter và Network, cuộn tới iframe hoặc dùng `loading="eager"` trong lab. **Không thấy GET** ở thời điểm mới mở trang chưa chắc CSP chặn; có thể iframe đơn giản chưa được tải.
+If an iframe specifies `loading="lazy"`, the browser may defer fetching it until scrolled near the viewport. When measuring counters and Network traffic, scroll the iframe into view or use `loading="eager"` in the lab. **Not seeing a GET** immediately on page load does not automatically mean CSP blocked it; the frame may simply not have loaded yet.
 
-### Reverse proxy có thể thêm header không mong đợi
+### Reverse proxies can inject unexpected headers
 
-Ví dụ app Spring Security route allowed chỉ phát CSP allow-list, nhưng Nginx/gateway lại thêm:
+Suppose the Spring Security allowed route emits only the CSP allow-list, yet Nginx or an API gateway appends:
 
 ```http
 X-Frame-Options: DENY
 ```
 
-hoặc CSP khác:
+or another CSP:
 
 ```http
 Content-Security-Policy: frame-ancestors 'none'
 ```
 
-Browser có thể chặn iframe dù MockMvc test cho phép. **Response mà browser thực nhận** là nguồn phải đối chiếu. Tránh thêm nhiều CSP policies trái nhau từ app và gateway rồi hy vọng một policy “override” policy khác; nhiều enforce policies có thể được áp dụng đồng thời, làm phạm vi nhúng **hẹp hơn** dự kiến.
+The browser blocks the iframe even though MockMvc tests pass. **The response actually received by the browser** is the ground truth. Avoid stacking conflicting CSP headers from app and gateway assuming one "overrides" the other; multiple enforced policies apply simultaneously, making embedding **narrower** than intended.
 
-## 24. Redirect, login và error page trong iframe
+## 24. Redirects, login, and error pages inside iframes
 
-Một iframe có thể truy cập `/embed/allowed` nhưng được server redirect tới `/login`:
+An iframe may request `/embed/allowed` and get redirected by the server to `/login`:
 
 ```text
 GET /embed/allowed
@@ -1045,67 +1045,67 @@ GET /login
   -> 200 OK + X-Frame-Options: DENY
 ```
 
-Trong trường hợp đó, **final login page** có framing policy chặt hơn và bị chặn, trong khi endpoint ban đầu được allow. Đây thường là **đúng thiết kế**: không nhất thiết nên cho phép nhúng toàn bộ trang login chỉ để widget hiển thị.
+Here, the **final login page** carries a stricter framing policy and gets blocked, even though the initial endpoint was allow-listed. That is usually **by design**: you rarely want an entire login screen embeddable just to display a widget.
 
-Khi debug, mở **Preserve log**, xem:
+When debugging, enable **Preserve log** and inspect:
 
-- Actual request ban đầu và các redirect trong chain.
-- Status/Location của từng hop.
-- Chính sách XFO/CSP của **tài liệu cuối được browser cố hiển thị**, cùng các header liên quan.
-- Cookie phiên có được gửi không, login/session có hợp lệ không.
-- Có sandbox/third-party cookie blocking hay không.
+- The initial actual request and every redirect hop.
+- Status and `Location` at each hop.
+- XFO/CSP headers on the **final document the browser attempts to render**, plus related headers.
+- Whether the session cookie was sent and whether the login/session is valid.
+- Whether `sandbox` or third-party cookie blocking interfered.
 
-Không tắt clickjacking protection trên `/login`, `/error` hoặc toàn bộ chain chỉ để một iframe khác path không bị trắng. Thiết kế endpoint embed có authentication/authorization phù hợp và policy tách biệt.
+Never weaken clickjacking protection on `/login`, `/error`, or the global filter chain just to stop another path's iframe from going blank. Design embeddable endpoints with dedicated authentication/authorization and isolated policies.
 
-### Iframe báo `401`/`403` không nhất thiết là framing bị chặn
+### An iframe showing `401`/`403` is not necessarily a framing block
 
-Nếu Network trả HTTP `401`/`403` từ backend, server đã từ chối request nghiệp vụ. Nếu Network trả `200` nhưng Console nói `frame-ancestors`/XFO violation, browser đang từ chối **render**. Có thể đồng thời xảy ra cả hai (ví dụ error page `403` cũng không cho nhúng). Cần ghi riêng **HTTP status** và **browser framing decision**.
+If Network shows HTTP `401`/`403` from the backend, the server rejected the business request. If Network shows `200` while Console reports a `frame-ancestors`/XFO violation, the browser blocked **rendering**. Both can happen together (for instance, a `403` error page that also forbids framing). Record **HTTP status** and **browser framing decision** separately.
 
-## 25. Quy trình DevTools: tìm policy chặn đúng tầng
+## 25. DevTools workflow: finding the exact layer blocking the frame
 
-### Các bước trên Chrome/Edge/Firefox
+### Steps in Chrome/Edge/Firefox
 
-1. Mở DevTools ở trang parent, vào **Network**, bật **Preserve log** và có thể bật **Disable cache** trong phiên debug.
-2. Chọn filter **All** hoặc **Doc/Document**, không chỉ Fetch/XHR — iframe là **navigation của frame**, không phải API fetch thông thường.
-3. Mở parent `localhost:8081/parent.html`, tìm các request con `/embed/allowed`, `/embed/blocked`, `/embed/self-only`. Ghi URL đầy đủ, method và status.
-4. Với từng request, đọc **Response Headers**: `X-Frame-Options`, `Content-Security-Policy`, `Content-Type`, redirect headers.
-5. Kiểm tra response **của parent** để xác định CSP `frame-src`. Không lấy policy child làm policy parent hoặc ngược lại.
-6. Mở **Console** để xem thông báo **framing policy violation**; browser có thể dùng thông điệp khác nhau theo phiên bản.
-7. Kiểm tra **Elements/Frames** xem tài liệu child có thật sự được render không. Không dùng event `load` đơn độc để kết luận.
-8. Với child được phép, thử parent DOM read (phải bị SOP hạn chế khi cross-origin) và xem tín hiệu `postMessage` nếu script hoạt động.
-9. Với iframe bị chặn, đọc `/lab/frame-stats` từ trang same-origin để xác định controller **có xử lý GET** hay không.
-10. Kiểm tra browser context khác, third-party cookie blocking, sandbox, CSP, HTTPS và proxy **chỉ khi** chính sách framing đã được xác nhận.
+1. Open DevTools on the parent page, go to **Network**, enable **Preserve log**, and optionally **Disable cache** during debugging.
+2. Select **All** or **Doc/Document** rather than Fetch/XHR alone—iframes are **frame navigations**, not standard API fetches.
+3. Open `localhost:8081/parent.html` and locate `/embed/allowed`, `/embed/blocked`, and `/embed/self-only`. Record full URL, method, and status.
+4. For each request, inspect **Response Headers**: `X-Frame-Options`, `Content-Security-Policy`, `Content-Type`, and redirect headers.
+5. Inspect the **parent's** response to verify CSP `frame-src`. Never confuse the child's policy with the parent's policy.
+6. Check **Console** for **framing policy violations**; exact wording varies across browsers and versions.
+7. Inspect **Elements/Frames** to verify whether the child document actually rendered. Never judge solely from `load` events.
+8. For the allowed child, test parent DOM reads (must fail under SOP when cross-origin) and watch the `postMessage` signal if scripts run.
+9. For blocked iframes, read `/lab/frame-stats` from the same-origin page to confirm whether the controller **processed the GET**.
+10. Investigate other browser contexts, third-party cookie blocking, `sandbox`, CSP, HTTPS, and proxies **only after** framing headers are verified.
 
-**Nhớ phân biệt:**
+**Keep these distinctions sharp:**
 
 ```text
-Không có GET iframe:
-  Có thể parent frame-src chặn, lazy load, CSP hoặc network chặn trước.
+No iframe GET in Network:
+  Likely parent frame-src block, lazy loading, CSP, or network pre-block.
 
-Có GET và server trả 200 nhưng iframe không render:
-  Kiểm tra XFO / frame-ancestors, sandbox / các giới hạn khác.
+GET ran and server returned 200, yet iframe stays empty:
+  Check XFO / frame-ancestors, sandbox, or other framing limits.
 
-Iframe render nhưng không nhận session:
-  Kiểm tra Cookie, SameSite, third-party storage, session store.
+Iframe renders yet lacks a session:
+  Check Cookie, SameSite, third-party storage, and session store.
 
-Iframe render nhưng parent không đọc được DOM:
-  Đây có thể là SOP đúng thiết kế, không phải lỗi framing.
+Iframe renders yet parent cannot read DOM:
+  Expected cross-origin SOP behavior, not a framing bug.
 
-Iframe render nhưng nút/JS không hoạt động:
-  Kiểm tra sandbox, script CSP, Permissions Policy và JS errors.
+Iframe renders yet buttons/JS do nothing:
+  Check sandbox, script CSP, Permissions-Policy, and JS errors.
 ```
 
-### Đừng dựa vào icon hoặc trang trắng
+### Do not rely on blank frames or browser icons
 
-Một browser có thể hiển thị vùng trắng, thông báo “refused to connect”, trang lỗi nội bộ hoặc vẫn giữ `iframe` element trong DOM. **Giao diện lỗi không phải hợp đồng ổn định** giữa Chromium/Firefox/WebKit. Một test đáng tin cần kết hợp policy từ HTTP, việc child element có xuất hiện ở browsing context, event/log phù hợp và trạng thái server.
+Different browsers may display blank space, a "refused to connect" icon, an internal error frame, or keep the `<iframe>` element in the DOM. **Blocked-frame UI is not a stable contract** across Chromium, Firefox, and WebKit. A reliable check combines HTTP headers, presence of rendered child DOM in the browsing context, relevant events/logs, and server state.
 
-### Security metadata nên được ghi như thế nào?
+### How to record security metadata safely
 
-Ghi **origin của parent**, **URL child**, **tên và giá trị directive** (không chứa secrets), **HTTP status**, và **render success/failure**. Nếu response có `Set-Cookie` hoặc `Authorization` trong request, chỉ ghi **presence boolean** hoặc thuộc tính không nhạy cảm; không sao chép cookie value, CSRF token hay session ID.
+Record **parent origin**, **child URL**, **directive names and values** (never containing secrets), **HTTP status**, and **render success/failure**. If responses include `Set-Cookie` or requests include `Authorization`, log only **presence booleans** or non-sensitive attributes—never copy cookie values, CSRF tokens, or session IDs.
 
-## 26. MockMvc: kiểm tra đúng response headers theo SecurityFilterChain
+## 26. MockMvc: verifying exact response headers per `SecurityFilterChain`
 
-`MockMvc` kiểm thử được các response headers do server phát, nhưng **không mô phỏng browser thực thi** `frame-ancestors`/XFO. Ví dụ với `spring-boot-starter-test` và `spring-security-test`:
+`MockMvc` verifies server-emitted response headers, yet **does not enforce** browser `frame-ancestors`/XFO. Example with `spring-boot-starter-test` and `spring-security-test`:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -1137,7 +1137,7 @@ class FrameHeadersMvcTest {
             .andExpect(header().string(
                 "X-Content-Type-Options", "nosniff"))
             .andExpect(content().string(
-                containsString("Frame được cho phép")));
+                containsString("Allowed frame")));
     }
 
     @Test
@@ -1176,26 +1176,26 @@ class FrameHeadersMvcTest {
 }
 ```
 
-**Giải thích:** test cho route allowed chứng minh **chỉ XFO bị tắt ở chain đã chỉ định**, còn header phòng vệ khác như `X-Content-Type-Options: nosniff` vẫn tồn tại. Test blocked chứng minh default/remainder chain giữ `DENY` và `'none'`. Điều này giúp phát hiện sớm lỗi cấu hình như `.headers(h -> h.frameOptions(...disable()))` đặt vào **toàn bộ ứng dụng**.
+**Explanation:** the allowed-route test proves **XFO was disabled solely on that chain**, while other defense headers such as `X-Content-Type-Options: nosniff` remain intact. The blocked-route test confirms the default/fallback chain keeps `DENY` and `'none'`. This catches configuration mistakes such as placing `.headers(h -> h.frameOptions(...disable()))` **application-wide** early.
 
-### Vì sao không thêm assertion “iframe render thành công” vào MockMvc?
+### Why not assert "iframe renders successfully" in MockMvc?
 
-MockMvc không có khái niệm browsing context, ancestor chain, CSP `frame-src` của trang cha, iframe sandbox hoặc browser DOM. Nó chỉ mô phỏng request/response trong Servlet stack. Thậm chí response có allow-list đúng **chưa chứng minh** browser sẽ render frame vì parent CSP, nested ancestor hoặc reverse proxy có thể chặn. Cần Playwright/DevTools cho phần đó.
+MockMvc has no browsing contexts, ancestor chains, parent CSP `frame-src`, iframe `sandbox`, or browser DOM. It simulates only Servlet request/response handling. Even an allow-listed response **does not guarantee** the browser will render the frame, because parent CSP, nested ancestors, or a reverse proxy can still block it. Use Playwright or DevTools for that.
 
-### Test khi có reverse proxy
+### Testing behind a reverse proxy
 
-Nếu gateway thêm `X-Frame-Options: DENY` hoặc CSP policy khác **sau** Spring Boot, MockMvc chỉ thấy server-side headers, không thấy response cuối. Hãy bổ sung integration test tại điểm truy cập HTTPS/browser thực và một kiểm tra Response Headers ở gateway. Đừng khắc phục bằng cách mở rộng allow-list khi chính proxy đang thêm deny.
+If a gateway injects `X-Frame-Options: DENY` or another CSP policy **downstream of** Spring Boot, MockMvc sees only app-side headers, not the final response. Add integration checks against the real HTTPS/browser entry point and inspect gateway Response Headers. Never widen app allow-lists when the proxy itself is adding `DENY`.
 
-## 27. Playwright: kiểm tra iframe thực sự render hay bị chặn
+## 27. Playwright: verifying whether an iframe actually renders or gets blocked
 
-`Playwright` chạy browser thật giúp phân biệt **server trả 200** và **browser cho render frame**. Trong một **dự án test riêng** với Node.js:
+`Playwright` runs a real browser, separating **server returned 200** from **browser rendered the frame**. In a **separate test project** with Node.js:
 
 ```bash
 npm install --save-dev @playwright/test
 npx playwright install chromium
 ```
 
-Giả định Spring Boot port 8080 và Node server port 8081 đã chạy. Tạo `tests/iframe-policy.spec.ts`:
+Assumes Spring Boot on port 8080 and the Node server on port 8081 are running. Create `tests/iframe-policy.spec.ts`:
 
 ```typescript
 import { test, expect } from "@playwright/test";
@@ -1205,7 +1205,7 @@ const TRUSTED_PARENT = "http://localhost:8081/parent.html";
 const UNTRUSTED_PARENT =
   "http://127.0.0.1:8081/parent.html";
 
-test("trusted parent render allowed child", async ({ page }) => {
+test("trusted parent renders allowed child", async ({ page }) => {
   await page.goto(TRUSTED_PARENT);
 
   await expect(
@@ -1214,7 +1214,7 @@ test("trusted parent render allowed child", async ({ page }) => {
     .toBeVisible();
 });
 
-test("same-origin parent render self-only child",
+test("same-origin parent renders self-only child",
   async ({ page }) => {
     await page.goto(`${APP}/parent-self.html`);
 
@@ -1230,16 +1230,16 @@ test("same-origin parent render self-only child",
   }
 );
 
-test("untrusted parent receives response but cannot render child",
+test("untrusted parent receives response yet cannot render child",
   async ({ page }) => {
-    // Đăng ký lắng nghe TRƯỚC khi điều hướng.
+    // Register listener BEFORE navigating.
     const responseReady = page.waitForResponse(
       response => response.url() === `${APP}/embed/allowed`);
 
     await page.goto(UNTRUSTED_PARENT);
     const response = await responseReady;
 
-    // Server có thể đã trả 200, nhưng browser chặn rendering.
+    // Server returned 200, yet browser blocks rendering.
     expect(response.status()).toBe(200);
     await expect(
       page.frameLocator("#allowed")
@@ -1265,11 +1265,11 @@ test("blocked child is not rendered despite HTTP 200",
 );
 ```
 
-**Hai assertion phải được đọc cùng nhau:** `response.status() === 200` chứng minh response đã tới browser automation; `frameLocator(...).getByTestId(...)` không tìm thấy child cho biết browser **không render tài liệu child** theo cách quan sát của test. Không dùng `page.locator("#blocked").count() === 0`: phần tử `<iframe>` ở **parent DOM vẫn tồn tại** ngay cả khi tài liệu bên trong bị chặn.
+**Read both assertions together:** `response.status() === 200` proves the response reached browser automation; `frameLocator(...).getByTestId(...)` finding zero elements proves the browser **did not render the child document** as observed by the test. Never use `page.locator("#blocked").count() === 0`: the `<iframe>` element in the **parent DOM still exists** even when its inner document is blocked.
 
-### Playwright có thể xem nội dung cross-origin mà page JavaScript không được xem
+### Playwright can inspect cross-origin content that page JavaScript cannot
 
-`frameLocator()` là API **automation**; nó có thể tìm phần tử trong iframe cross-origin được render, dù JavaScript chạy bên trong trang cha **không** được truy cập `iframe.contentDocument`. Do đó test:
+`frameLocator()` is an **automation** API; it can locate elements inside a rendered cross-origin iframe even though JavaScript inside the parent page **cannot** read `iframe.contentDocument`. Therefore test:
 
 ```typescript
 test("SOP still blocks parent DOM access",
@@ -1295,22 +1295,22 @@ test("SOP still blocks parent DOM access",
 );
 ```
 
-Browser đã **render** child nhưng page JavaScript **không** đọc được DOM child; đây là hai điều kiện độc lập và không mâu thuẫn.
+The browser **rendered** the child while page JavaScript **could not** read the child DOM; those two conditions are independent and completely consistent.
 
-### Kiểm tra phản hồi đúng origin của `postMessage`
+### Verifying origin-checked `postMessage` replies
 
-Trong parent lab, JavaScript chỉ chấp nhận message từ child có `event.origin === "http://localhost:8080"` và `event.source` trùng `contentWindow` của iframe allowed. Có thể bổ sung assertion:
+In the lab parent, JavaScript accepts child messages only when `event.origin === "http://localhost:8080"` and `event.source` matches the allowed iframe's `contentWindow`. You can add:
 
 ```typescript
 await expect(page.locator("#result"))
-  .toContainText("Allowed iframe đã gửi tín hiệu hợp lệ");
+  .toContainText("Allowed iframe sent valid signal");
 ```
 
-**Lưu ý độ ổn định:** nếu child phát message trước khi script parent cài listener, tín hiệu có thể bị mất. Vì vậy đây là **assertion bổ sung tùy chọn**, không thay test DOM. Trong tích hợp thật nên dùng **giao thức handshake** (parent ping → child reply, kiểm tra origin/source) thay vì phụ thuộc duy nhất vào message gửi ngay khi child load.
+**Stability note:** if the child posts its message before the parent script attaches its listener, the message can be missed. Treat this as an **optional extra assertion**, not a replacement for the DOM check. Real integrations should use a **handshake protocol** (parent ping → child reply, checking origin and source) rather than relying solely on a fire-on-load message.
 
-## 28. Playwright: phân biệt parent `frame-src` với child `frame-ancestors`
+## 28. Playwright: distinguishing parent `frame-src` from child `frame-ancestors`
 
-Thêm hai test vào **cùng file** `tests/iframe-policy.spec.ts` đã có import `test` và `expect`:
+Add two tests to the **same** `tests/iframe-policy.spec.ts` file that already imports `test` and `expect`:
 
 ```typescript
 type FrameCounters = {
@@ -1335,7 +1335,7 @@ test("parent frame-src none prevents child GET",
       "http://localhost:8081/parent.html?restrict=1");
 
     const after = await frameStats(inspector);
-    // Trong lab cô lập, các iframe của parent không được gửi.
+    // In an isolated lab, parent iframes are never fetched.
     expect(after).toEqual(before);
     await expect(
       parent.frameLocator("#allowed")
@@ -1348,7 +1348,7 @@ test("outer ancestor not on allow-list blocks nested child",
   async ({ page }) => {
     await page.goto("http://127.0.0.1:8081/outer.html");
 
-    // Middle parent allowed, nhưng top-level ancestor không allowed.
+    // Middle parent is allowed, yet top-level ancestor is not.
     await expect(
       page.frameLocator("#middle")
         .frameLocator("#allowed")
@@ -1358,33 +1358,33 @@ test("outer ancestor not on allow-list blocks nested child",
 );
 ```
 
-Test đầu đọc counter phía backend **trước/sau parent có `frame-src 'none'`**. Nếu các counters không tăng, browser không gửi GET tới child, khác với trường hợp response child trả `200` rồi bị `frame-ancestors` chặn. Test hai kiểm tra **toàn bộ ancestor chain**. Nếu chưa có server `/outer.html`, dùng code Node ở mục 12.
+The first test reads backend counters **before and after the `frame-src 'none'` parent**. Unchanged counters show the browser never dispatched GETs to the children—unlike `200` child responses later blocked by `frame-ancestors`. The second test verifies the **full ancestor chain**. If `/outer.html` is not running yet, use the Node code in Section 12.
 
-### Tránh race condition và kết luận sai vì cache
+### Avoiding race conditions and cache-induced false conclusions
 
-`frameStats()` chỉ quan sát counters của backend hiện hành. Trong một test runner khác hoặc khi nhiều tab đang gọi child đồng thời, số đếm có thể thay đổi và assertion bằng nhau sẽ thất bại. Chạy lab tuần tự:
+`frameStats()` reads the live backend's shared counters. In another runner or with concurrent tabs, counts can change and equality assertions will fail. Run sequentially:
 
 ```bash
 npx playwright test tests/iframe-policy.spec.ts --workers=1
 ```
 
-Nếu chạy nhiều worker hoặc chia sẻ backend giữa các suite, thiết kế test ID/counters độc lập thay vì dùng các `AtomicInteger` toàn cục. Với cache, giữ `Cache-Control: no-store`, sử dụng context test sạch và xác minh Network **có actual GET hay không**.
+If running multiple workers or sharing a backend across suites, isolate backends or counters per test ID rather than relying on global `AtomicInteger`s. For caching, keep `Cache-Control: no-store`, use fresh contexts, and verify in Network **whether an actual GET occurred**.
 
-### Kiểm tra status và trình duyệt thực, không đoán từ message Console
+### Rely on HTTP status and real browser rendering, not Console phrasing
 
-Những câu như “Refused to frame ...” có thể thay đổi theo Chrome/Edge, Firefox, WebKit và phiên bản. Đừng đặt assertion cứng dựa trên toàn bộ chuỗi lỗi Console. Ưu tiên:
+Strings such as "Refused to frame ..." vary across Chrome/Edge, Firefox, WebKit, and browser versions. Never hard-code strict assertions against full Console messages. Prioritize:
 
-1. Response headers của child/parent được cấu hình như dự kiến.
-2. Actual request tới server hay bị parent chặn trước.
-3. Child element có **render** trong browsing context không.
-4. Có vi phạm CSP/XFO trong Console nếu browser cung cấp.
+1. Child and parent response headers match expectations.
+2. Whether the actual request reached the server or was blocked beforehand by the parent.
+3. Whether the child element **rendered** in the browsing context.
+4. Whether the browser reported a CSP/XFO violation in Console when available.
 
-## 29. Kiểm thử đa browser và những điều cần ghi lại
+## 29. Cross-browser testing and what to record
 
-Sau khi một ca chạy ổn định trên Chromium, mở rộng sang Firefox và WebKit nếu môi trường test hỗ trợ:
+Once stable on Chromium, expand to Firefox and WebKit if supported in your test environment:
 
 ```typescript
-// Ví dụ cấu hình Playwright riêng trong dự án test
+// Example standalone Playwright config in the test project
 import { defineConfig, devices } from "@playwright/test";
 
 export default defineConfig({
@@ -1398,40 +1398,40 @@ export default defineConfig({
 });
 ```
 
-Trong môi trường thật, các browser có thể khác về thông điệp lỗi, chính sách XFO legacy, CSP parsing, nested frame handling, lazy-loading và third-party cookie blocking. **Kết quả an ninh cốt lõi** cần thống nhất cho browser được hỗ trợ:
+In real deployments, browsers can differ in error messages, legacy XFO behavior, CSP parsing, nested frame handling, lazy loading, and third-party cookie blocking. **Core security outcomes** must hold consistently across supported browsers:
 
-- Route `blocked` **không render** ở mọi parent.
-- Route `self-only` chỉ render khi tổ tiên đúng same-origin.
-- Route `allowed` chỉ render ở các tổ tiên khớp CSP allow-list.
-- Parent `frame-src 'none'` không được tải child dù child cho phép.
-- Iframe được render khác origin **không cấp quyền đọc DOM cho parent**.
-- Cookie/session và API quyền hạn không được nhầm với framing.
+- `blocked` **never renders** inside any parent.
+- `self-only` renders only when ancestors match same-origin.
+- `allowed` renders only when all ancestors match the CSP allow-list.
+- Parent `frame-src 'none'` does not load children even when the child permits embedding.
+- Rendered cross-origin iframes **never grant DOM read access to the parent**.
+- Cookies/sessions and API permissions are never conflated with framing.
 
-### Mẫu biên bản kết quả
+### Test report template
 
-| Trường | Ví dụ |
+| Field | Example |
 | --- | --- |
 | Test ID | `FRAME-CSP-ALLOW-01` |
-| Browser/version | Chromium + phiên bản thực của runner |
+| Browser/version | Chromium + actual runner version |
 | Parent origin | `http://localhost:8081` |
 | Child URL | `http://localhost:8080/embed/allowed` |
 | Ancestor chain | `localhost:8081` → `localhost:8080` |
 | Parent `frame-src` | `http://localhost:8080` |
 | Child `frame-ancestors` | `'self' http://localhost:8081` |
-| Child XFO | Không có |
-| Actual GET child | Có |
+| Child XFO | None |
+| Actual child GET | Yes |
 | HTTP response | `200`, `text/html` |
-| Browser render | Có |
-| Parent đọc DOM child? | Không (SOP) |
-| Cookie/session | Không yêu cầu trong lab |
-| Side effect | Không có |
-| Kết luận | Policy allow-list khớp, render đúng |
+| Browser rendered | Yes |
+| Parent read child DOM? | No (SOP) |
+| Cookie/session | Not required in lab |
+| Side effects | None |
+| Conclusion | Allow-list policy matches; rendered as expected |
 
-Với một case bị chặn, ghi thêm **tầng chặn**: parent CSP, child CSP, XFO, sandbox, cookie/session, authorization hay lý do khác. Báo cáo chỉ nói “iframe không chạy” không có đủ bằng chứng để sửa đúng cấu hình.
+For blocked cases, also record the **blocking layer**: parent CSP, child CSP, XFO, sandbox, cookie/session, authorization, or another cause. A report saying only "iframe doesn't work" lacks the evidence needed to fix the right setting.
 
-## 30. Spring Security Reactive/WebFlux: nguyên tắc giống, API cấu hình khác
+## 30. Spring Security Reactive/WebFlux: same principles, different configuration APIs
 
-Các quy tắc của browser về CSP `frame-ancestors`, `frame-src`, XFO, SOP và iframe sandbox **không phụ thuộc backend là Servlet hay Reactive**. Nhưng class/cách cấu hình thay đổi:
+Browser rules for CSP `frame-ancestors`, `frame-src`, XFO, SOP, and iframe `sandbox` **do not depend on whether the backend is Servlet or Reactive**. However, server classes and configuration APIs change:
 
 | Spring Security Servlet | Spring Security Reactive/WebFlux |
 | --- | --- |
@@ -1441,9 +1441,9 @@ Các quy tắc của browser về CSP `frame-ancestors`, `frame-src`, XFO, SOP v
 | `HttpServletRequest` | `ServerWebExchange` |
 | `HttpSession` | `WebSession` |
 | `MockMvc` | `WebTestClient` |
-| `@Order` và matcher của Servlet chains | Matcher/filter chains của WebFlux theo `SecurityWebFilterChain` |
+| `@Order` and Servlet chain matchers | WebFlux matchers/chains via `SecurityWebFilterChain` |
 
-Ví dụ cấu hình **một WebFlux chain minh họa** cho endpoint iframe được phép:
+Illustrative **WebFlux chain example** for the allowed iframe endpoint:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -1476,205 +1476,205 @@ class ReactiveFrameSecurity {
 }
 ```
 
-Đây là **một chain ví dụ**, **chưa phải cấu hình WebFlux đầy đủ**: cần thêm chain fallback chặn frame cho các route khác và các policies CSRF/authentication/authorization của ứng dụng thật. Tên API và DSL có thể thay đổi theo phiên bản Spring Security; kiểm tra reference chính xác cho phiên bản đang dùng trước khi sao chép code.
+This is **a single sample chain**, **not a complete WebFlux configuration**: add a fallback frame-denying chain for other routes alongside real-app CSRF, authentication, and authorization policies. APIs and DSL methods can vary by Spring Security version; verify the reference docs for your exact version before copying code.
 
-**Điều không thay đổi khi kiểm thử:** parent có tải child không, actual response có XFO/CSP gì, mọi ancestor có khớp không, frame có render không, script parent có được đọc DOM không và cookie/CSRF/session có hoạt động theo đúng contract không. Với WebFlux, dùng `WebTestClient` để kiểm thử response headers; vẫn cần browser/Playwright để xác minh rendering.
+**What stays unchanged in testing:** whether the parent loads the child, what XFO/CSP headers the actual response carries, whether every ancestor matches, whether the frame renders, whether parent script is barred from DOM access, and whether cookies/CSRF/sessions behave per contract. On WebFlux, use `WebTestClient` for response headers while keeping browser/Playwright checks for actual rendering.
 
-### Đừng lẫn CSP response header của WebFlux với Servlet
+### Never confuse WebFlux CSP headers with Servlet
 
-Nếu frontend WebFlux đặt CSP ở một handler/filter khác, response cuối có thể chứa nhiều policy hoặc bị gateway thêm deny. Hãy xác định **response cuối cùng browser nhận**. Không đặt quy tắc framing chỉ trong logic controller nếu các security headers mặc định, filter hoặc gateway có thể ghi đè/trùng lặp.
+If a WebFlux frontend handler or filter adds CSP separately, the final response can hold multiple policies or a gateway-injected deny. Always inspect **the final response received by the browser**. Never place framing rules solely inside controller logic where default security headers, filters, or gateways can override or duplicate them.
 
-## 31. Cây chẩn đoán: từ iframe trắng đến đúng nguyên nhân
+## 31. Diagnostic tree: from blank iframe to root cause
 
 ```mermaid
 flowchart TD
-    A["Iframe không hiển thị như dự kiến"] --> B{"Có GET child trong Network?"}
-    B -- "Không" --> C["Kiểm tra parent frame-src, lazy load, CSP, HTTPS, URL"]
-    B -- "Có" --> D{"Response child status?"}
-    D -- "302 / 401 / 403" --> E["Kiểm tra redirect, auth, cookie, error page"]
-    D -- "200" --> F{"Console báo frame-ancestors/XFO?"}
-    F -- "Có" --> G["Đọc toàn bộ child CSP/XFO, ancestor chain"]
-    F -- "Không" --> H{"Child render DOM được?"}
-    H -- "Không" --> I["Sandbox, JS error, MIME, COEP/CORP, browser policy"]
-    H -- "Có" --> J{"Child chạy script/gửi message?"}
-    J -- "Không" --> K["Script CSP, sandbox, race, postMessage origin"]
-    J -- "Có" --> L["Framing OK; kiểm tra nghiệp vụ/session riêng"]
-    E --> M["Xem headers trang cuối sau redirect"]
-    G --> N["Sửa đúng route/chain hoặc proxy"]
+    A["Iframe fails to display as expected"] --> B{"Child GET present in Network?"}
+    B -- "No" --> C["Check parent frame-src, lazy loading, CSP, HTTPS, URL"]
+    B -- "Yes" --> D{"Child response status?"}
+    D -- "302 / 401 / 403" --> E["Check redirect, auth, cookies, error page"]
+    D -- "200" --> F{"Console reports frame-ancestors/XFO?"}
+    F -- "Yes" --> G["Inspect all child CSP/XFO and ancestor chain"]
+    F -- "No" --> H{"Did child render DOM?"}
+    H -- "No" --> I["Sandbox, JS error, MIME, COEP/CORP, browser policy"]
+    H -- "Yes" --> J{"Did child run script/send message?"}
+    J -- "No" --> K["Script CSP, sandbox, race, postMessage origin"]
+    J -- "Yes" --> L["Framing OK; inspect business/session separately"]
+    E --> M["Check headers on final document after redirects"]
+    G --> N["Fix the matching route/chain or proxy"]
 ```
 
-### Ma trận lỗi điển hình
+### Typical failure matrix
 
-| Triệu chứng | Không nên kết luận vội | Cách xác minh |
+| Symptom | Do not jump to this conclusion | How to verify |
 | --- | --- | --- |
-| Iframe trắng, Network `200` | Server chưa gửi response | XFO/CSP child; liệu tài liệu có render? |
-| Iframe `load` event chạy nhưng không có nội dung | Framing đã được phép | Browser có thể fire load dù bị chặn |
-| Console: `frame-ancestors 'none'` | Parent CSP sai | Chính response **child** đang cấm ancestor |
-| Console: `frame-src 'none'` | Child cần thêm origin vào `frame-ancestors` | **Parent** tự chặn tải frame |
-| Parent ở `localhost:8081` chạy, `127.0.0.1:8081` lỗi | Backend/người dùng ngẫu nhiên | Origin allow-list không có hostname `127.0.0.1` |
-| Parent trực tiếp chạy nhưng nested iframe lỗi | `frame-src` chắc chắn sai | `frame-ancestors` kiểm tra **mọi ancestor** |
-| `X-Frame-Options: DENY` trên route được cho nhúng | CSP allow-list quá hẹp | XFO còn từ chain/proxy; tránh policy mâu thuẫn |
-| MockMvc cho phép nhưng production chặn | Spring Security không lưu config | Header cuối từ gateway/load balancer/cache |
-| Iframe render nhưng không thể dùng `contentDocument` | Browser chặn iframe | **SOP cross-origin** đúng thiết kế |
-| Iframe render nhưng không thấy `postMessage` | `frame-ancestors` không hoạt động | Script/sandbox/targetOrigin/event.origin/source/handshake |
-| Iframe render nhưng trang con đòi login | Frame bị chặn bởi XFO | Cookie/third-party policy/session/authentication |
-| Iframe gọi API nhận `403` | Frame policy chặn | Kiểm tra CSRF token, authorization và request thật |
-| Parent HTTPS iframe HTTP bị chặn | `frame-ancestors` không allow scheme | Mixed content, HSTS, network/TLS |
-| Chỉ lỗi sau redirect login/error | CSP của route đầu sai | Header của **trang cuối** có thể deny |
-| Header duplicate CSP | Policy sau ghi đè policy trước | Nhiều enforce policies có thể cùng áp dụng |
-| CSP report-only đã được cấu hình, frame vẫn hiển thị | Browser vi phạm policy | Report-only không phải cơ chế enforce block |
+| Blank iframe, Network `200` | Server never sent a response | Child XFO/CSP; did the document render? |
+| Iframe `load` event fires yet stays empty | Framing was permitted | Browsers can fire `load` even when blocked |
+| Console: `frame-ancestors 'none'` | Parent CSP is wrong | The **child** response forbids ancestors |
+| Console: `frame-src 'none'` | Child needs origin added to `frame-ancestors` | **Parent** itself blocked loading the frame |
+| Parent on `localhost:8081` works, `127.0.0.1:8081` fails | Random backend/browser glitch | Origin allow-list excludes `127.0.0.1` |
+| Direct parent works yet nested iframe fails | `frame-src` must be wrong | `frame-ancestors` checks **every ancestor** |
+| `X-Frame-Options: DENY` on an embeddable route | CSP allow-list is too narrow | XFO leaked from another chain/proxy; avoid conflicting policies |
+| MockMvc passes yet production blocks | Spring Security lost config | Final header came from gateway/load balancer/cache |
+| Iframe renders yet `contentDocument` fails | Browser blocked the iframe | Expected **cross-origin SOP** behavior |
+| Iframe renders yet no `postMessage` arrives | `frame-ancestors` failed | Script/sandbox/targetOrigin/event.origin/source/handshake |
+| Iframe renders yet child asks to log in | Frame blocked by XFO | Cookies/third-party policy/session/authentication |
+| Iframe API call gets `403` | Frame policy blocked it | Inspect CSRF token, authorization, and actual request |
+| HTTPS parent + HTTP child blocked | `frame-ancestors` disallows scheme | Mixed content, HSTS, network/TLS |
+| Fails only after login/error redirect | Initial route's CSP is wrong | **Final page's** headers likely deny framing |
+| Duplicate CSP headers | Later header overwrites earlier one | Multiple enforced policies can apply simultaneously |
+| Report-only CSP configured, frame still renders | Browser ignored policy | Report-only does not enforce blocking |
 
-**Tư duy cốt lõi:** xác định **request có được gửi**, **status/headers server đã trả**, **framing decision** và **quyền script** trước khi sửa cấu hình. Không đổi đồng thời XFO, CSP, SameSite, CORS và CSRF rồi không biết yếu tố nào gây thay đổi kết quả.
+**Core mindset:** verify **whether the request was sent**, **what status/headers the server returned**, **the browser framing decision**, and **script permissions** before editing configuration. Never change XFO, CSP, SameSite, CORS, and CSRF all at once and lose track of which change mattered.
 
-## 32. Bài tập thực hành và kết quả kỳ vọng
+## 32. Hands-on exercises and expected answers
 
-### Bài A — `DENY` có chặn cả parent cùng origin không?
+### Exercise A — Does `DENY` block even a same-origin parent?
 
-Mở `/parent-self.html` và quan sát `/embed/blocked` cùng `/embed/self-only`.
+Open `/parent-self.html` and observe `/embed/blocked` alongside `/embed/self-only`.
 
-**Kỳ vọng:** `blocked` không render dù parent ở cùng origin; `self-only` render. Giải thích bằng XFO `DENY` vs `SAMEORIGIN` và CSP `'none'` vs `'self'`.
+**Expected:** `blocked` never renders even under a same-origin parent; `self-only` renders. Explain using XFO `DENY` vs. `SAMEORIGIN` and CSP `'none'` vs. `'self'`.
 
-### Bài B — Cross-origin allow-list chính xác
+### Exercise B — Exact cross-origin allow-list
 
-Mở `localhost:8081/parent.html`, sau đó cùng file từ `127.0.0.1:8081/parent.html`.
+Open `localhost:8081/parent.html`, then the exact same file from `127.0.0.1:8081/parent.html`.
 
-**Kỳ vọng:** chỉ parent origin `http://localhost:8081` được nhúng `/embed/allowed`. Với `127.0.0.1`, child không render. Không sửa CSP bằng wildcard chỉ để môi trường test khác hostname thành công.
+**Expected:** only parent origin `http://localhost:8081` embeds `/embed/allowed`. Under `127.0.0.1`, the child fails to render. Never use CSP wildcards just to make another test hostname pass.
 
-### Bài C — CORS không thay thế `frame-ancestors`
+### Exercise C — CORS does not replace `frame-ancestors`
 
-Quan sát `/embed/blocked` không render. Tại một bản sao lab, thêm `Access-Control-Allow-Origin` cho response blocked mà giữ XFO/CSP deny.
+Observe `/embed/blocked` failing to render. In a separate lab copy, add `Access-Control-Allow-Origin` to the blocked response while keeping XFO/CSP deny.
 
-**Kỳ vọng:** iframe vẫn bị chặn. Giải thích CORS khác framing policy và việc parent script không được đọc DOM cross-origin dù frame allowed.
+**Expected:** the iframe remains blocked. Explain how CORS differs from framing policy and why parent script still cannot read cross-origin DOM even on an allowed frame.
 
-### Bài D — Parent chặn trước response child
+### Exercise D — Parent blocks ahead of child response
 
-Thử `parent.html?restrict=1` và so GET counters ở `/lab/frame-stats` trước/sau.
+Test `parent.html?restrict=1` and compare `/lab/frame-stats` GET counters before and after.
 
-**Kỳ vọng:** `frame-src 'none'` của parent có thể ngăn gửi request iframe; counters không tăng trong lab cô lập. Khác với child `frame-ancestors 'none'` — khi đó server có thể đã trả `200` và counter tăng.
+**Expected:** parent `frame-src 'none'` prevents dispatching iframe requests; counters stay unchanged in an isolated lab—unlike child `frame-ancestors 'none'`, where the server returns `200` and increments counters.
 
-### Bài E — Nested ancestor chain
+### Exercise E — Nested ancestor chain
 
-Mở `127.0.0.1:8081/outer.html`. Parent trung gian dùng `localhost:8081` được CSP child allow, nhưng outer origin khác.
+Open `127.0.0.1:8081/outer.html`. The middle parent uses `localhost:8081` (permitted by child CSP), yet the outer origin differs.
 
-**Kỳ vọng:** child `/embed/allowed` vẫn không render vì **outer ancestor** không được cấp phép. Vẽ sơ đồ tất cả origin tổ tiên và giải thích tại sao kiểm tra parent trực tiếp chưa đủ.
+**Expected:** `/embed/allowed` still fails to render because the **outer ancestor** is not allow-listed. Diagram all ancestor origins and explain why checking only the immediate parent is insufficient.
 
-### Bài F — Same-Origin Policy sau khi framing thành công
+### Exercise F — Same-Origin Policy after successful framing
 
-Tại parent tin cậy, xác minh `/embed/allowed` render. Sau đó thử `iframe.contentDocument` từ Console của parent và xem tín hiệu `postMessage`.
+On the trusted parent, verify `/embed/allowed` renders. Then inspect `iframe.contentDocument` from the parent's Console and observe the `postMessage` signal.
 
-**Kỳ vọng:** parent không đọc được DOM child vì cross-origin, nhưng nhận được tín hiệu lab không nhạy cảm qua `postMessage` nếu script chạy và message tới sau khi listener sẵn sàng. `postMessage` phải kiểm tra `event.origin` và `event.source`.
+**Expected:** the parent cannot read the child DOM due to cross-origin SOP, yet receives the non-sensitive lab `postMessage` if scripts run and the message arrives after the listener is ready. `postMessage` must verify both `event.origin` and `event.source`.
 
-### Bài G — Sandbox cản script, không nhất thiết cản rendering
+### Exercise G — Sandbox blocks script without necessarily blocking rendering
 
-Trên bản sao riêng của `parent.html`, thêm `sandbox` vào iframe allowed, không thêm `allow-scripts`.
+On a separate copy of `parent.html`, add `sandbox` to the allowed iframe without `allow-scripts`.
 
-**Kỳ vọng:** child có thể hiển thị HTML nhưng không gửi tín hiệu `postMessage` từ script. Không suy rằng `frame-ancestors` thất bại chỉ vì không có message.
+**Expected:** the child can display HTML yet never sends the script `postMessage` signal. Never assume `frame-ancestors` failed merely because no message arrived.
 
-### Bài H — Iframe báo login sau khi được allow
+### Exercise H — Iframe shows login even when framing is allowed
 
-Thêm một endpoint child cần session trong một **môi trường test độc lập**. Kiểm tra cookie `SameSite=Lax` trong iframe same-site và cross-site (chỉ sau khi tạo policy framing cho phép từng parent test).
+Add a session-requiring child endpoint in an **independent test environment**. Test `SameSite=Lax` cookies in both same-site and cross-site iframes (only after configuring framing policy to allow each test parent).
 
-**Kỳ vọng:** frame có thể render nhưng thiếu session ở ngữ cảnh cross-site do cookie policy. Phân biệt lỗi login/third-party storage với clickjacking defense. Không đưa tài khoản thật vào iframe thử nghiệm.
+**Expected:** the frame renders yet lacks a session in the cross-site context due to cookie policy. Separate login/third-party storage failures from clickjacking defense. Never enter real accounts into test iframes.
 
-### Bài I — Reverse proxy thêm XFO deny
+### Exercise I — Reverse proxy injects XFO deny
 
-Trên hệ thống HTTPS test do bạn sở hữu, giả lập proxy ghi thêm `X-Frame-Options: DENY` cho route allowed.
+In a learner-owned HTTPS test setup, simulate a proxy appending `X-Frame-Options: DENY` to the allowed route.
 
-**Kỳ vọng:** xem browser nhận header gì, so với MockMvc; xác định tầng tạo header trước khi sửa. Không bỏ framing protection trên toàn module.
+**Expected:** inspect what headers the browser receives vs. MockMvc; locate the layer emitting the header before fixing. Never strip framing protection across the entire module.
 
-### Bài J — Trang lỗi và redirect
+### Exercise J — Error pages and redirects
 
-Trong lab phụ, cho endpoint widget redirect tới một trang login/error có policy deny, sau đó thử nhúng.
+In a secondary lab, have a widget endpoint redirect to a login/error page carrying a deny policy, then try embedding it.
 
-**Kỳ vọng:** endpoint đầu có thể allow, nhưng tài liệu cuối không render. Phải đọc **redirect chain** và policy response cuối, không chỉ status/headers endpoint ban đầu.
+**Expected:** the initial endpoint permits framing, yet the final document fails to render. Inspect the **redirect chain** and final response policy, not just the initial endpoint's headers.
 
-### Bài K — Chuyển sang Reactive
+### Exercise K — Migrating to Reactive
 
-Viết lại một chain WebFlux cho route allowed, tạo chain fallback deny, dùng `WebTestClient` kiểm tra CSP/XFO và Playwright kiểm tra browser.
+Rewrite a WebFlux chain for the allowed route plus a fallback deny chain; verify CSP/XFO with `WebTestClient` and browser behavior with Playwright.
 
-**Kỳ vọng:** backend API/DSL đổi, còn quyết định `frame-src`/`frame-ancestors`/XFO/SOP/cookie của browser **không đổi về nguyên tắc**.
+**Expected:** backend APIs/DSL change, while browser enforcement of `frame-src`/`frame-ancestors`/XFO/SOP/cookies stays **unchanged in principle**.
 
-### Bài L — Biên bản kiểm thử tái lập
+### Exercise L — Reproducible test report
 
-Chọn ít nhất sáu case trong ma trận mục 13. Với mỗi case ghi parent origin, child URL, CSP parent/child, XFO, actual GET có/không, HTTP status, browser render có/không và Console message nếu có.
+Pick at least six cases from the Section 13 matrix. For each, record parent origin, child URL, parent/child CSP, XFO, actual GET presence, HTTP status, browser render outcome, and any Console message.
 
-**Kỳ vọng:** người khác có thể xác minh được kết luận mà không cần HAR chứa session/cookie, screenshot lộ token hoặc quyền truy cập hệ thống production.
+**Expected:** another engineer can verify your conclusions without needing HAR files with sessions/cookies, screenshots exposing tokens, or access to production.
 
-## 33. Câu hỏi tự kiểm tra
+## 33. Self-check questions
 
-1. Vì sao HTTP `200` của một iframe không chứng minh tài liệu đã render?
-2. `X-Frame-Options: DENY` và `SAMEORIGIN` khác nhau trong trường hợp parent cùng origin?
-3. Vì sao `X-Frame-Options: ALLOW-FROM` không phù hợp để tạo partner allow-list hiện đại?
-4. `frame-ancestors` phải được đặt trong response của parent hay child?
-5. `frame-src` phải được đặt ở trang nào và kiểm soát điều gì?
-6. `default-src 'self'` có tự áp dụng làm `frame-ancestors 'self'` không?
-7. Có thể sử dụng HTML meta CSP để enforce `frame-ancestors` không?
-8. Vì sao parent được CSP allow vẫn không thể đọc DOM child khác origin?
-9. Vai trò của `postMessage` và các điều kiện kiểm tra `origin`/`source` là gì?
-10. Tại sao `iframe.onload` không đủ để kết luận iframe render thành công?
-11. `iframe sandbox` hạn chế những gì ngoài policy framing?
-12. Vì sao kết hợp `allow-scripts` và `allow-same-origin` có thể nguy hiểm với nội dung cùng origin không đáng tin?
-13. Tại sao CSP `frame-ancestors` kiểm tra toàn bộ nested ancestor chain thay vì chỉ parent gần nhất?
-14. Nếu GET iframe chưa được gửi do `frame-src 'none'`, có thể kết luận XFO của child chặn không?
-15. Khi `/embed/blocked` không được iframe render nhưng mở trực tiếp được, điều đó có mâu thuẫn không?
-16. Tại sao `localhost:8081` và `127.0.0.1:8081` được xử lý khác nhau trong allow-list?
-17. Nếu iframe render nhưng không có session cookie, cần điều tra những thuộc tính/policies nào?
-18. Vì sao CORS không thể dùng để sửa lỗi `X-Frame-Options: DENY`?
-19. `frame-ancestors 'none'` có thay thế authentication và authorization không?
-20. Vì sao widget có nút POST vẫn cần CSRF khi iframe đã được allow?
-21. Hai CSP headers có thể khiến policy bị hạn chế hơn như thế nào?
-22. Nếu Spring Boot trả đúng CSP nhưng production browser vẫn chặn, cần kiểm tra lớp proxy nào?
-23. Playwright `frameLocator()` thấy DOM child khác origin có chứng minh JavaScript parent được đọc DOM không?
-24. Khi backend chuyển sang WebFlux, API/filter nào thay và điều kiện nghiệm thu nào giữ nguyên?
-25. Một iframe bị CSP `frame-src` chặn trước network khác gì một iframe nhận response `200` rồi bị `frame-ancestors` chặn?
+1. Why doesn't HTTP `200` on an iframe request prove the document rendered?
+2. How do `X-Frame-Options: DENY` and `SAMEORIGIN` differ for a same-origin parent?
+3. Why is `X-Frame-Options: ALLOW-FROM` unsuitable for modern partner allow-lists?
+4. Must `frame-ancestors` be placed on the parent response or the child response?
+5. Which page emits `frame-src`, and what does it control?
+6. Does `default-src 'self'` automatically act as `frame-ancestors 'self'`?
+7. Can an HTML `<meta>` CSP tag enforce `frame-ancestors`?
+8. Why can't a CSP-allowed parent read the DOM of a cross-origin child?
+9. What is the role of `postMessage`, and why must you check both `origin` and `source`?
+10. Why is `iframe.onload` insufficient to prove an iframe rendered successfully?
+11. What does `iframe` `sandbox` restrict beyond framing policies?
+12. Why can combining `allow-scripts` and `allow-same-origin` be risky for untrusted same-origin content?
+13. Why does CSP `frame-ancestors` check the entire nested ancestor chain rather than only the immediate parent?
+14. If an iframe GET was never sent due to `frame-src 'none'`, can you conclude the child's XFO blocked it?
+15. Is it contradictory if `/embed/blocked` fails to render in an iframe yet opens directly in a tab?
+16. Why are `localhost:8081` and `127.0.0.1:8081` treated differently in an allow-list?
+17. If an iframe renders yet lacks a session cookie, which attributes and policies should you investigate?
+18. Why can't CORS fix an `X-Frame-Options: DENY` error?
+19. Does `frame-ancestors 'none'` replace authentication and authorization?
+20. Why does a widget containing a POST button still need CSRF once the iframe is allowed?
+21. How can two CSP headers combine to make framing policy more restrictive?
+22. If Spring Boot returns the right CSP yet production browsers still block the iframe, which proxy tier should you inspect?
+23. Does Playwright `frameLocator()` seeing cross-origin child DOM prove parent JavaScript can read that DOM?
+24. When migrating the backend to WebFlux, which APIs/filters change and which acceptance criteria remain?
+25. How does an iframe blocked before the network by CSP `frame-src` differ from one receiving HTTP `200` and then blocked by `frame-ancestors`?
 
-## 34. Checklist nghiệm thu chính sách iframe
+## 34. Acceptance checklist for iframe policy testing
 
-| Hạng mục | Tiêu chí PASS |
+| Item | PASS criterion |
 | --- | --- |
-| Phạm vi | Chỉ thử trên hệ thống/local lab do mình kiểm soát, dữ liệu giả |
-| Trang cha | Đã ghi rõ origin scheme + hostname + port |
-| Trang con | Đã ghi URL thật, redirect chain và response cuối |
-| XFO | `DENY`, `SAMEORIGIN` hoặc không có theo route được thiết kế |
-| CSP child | `frame-ancestors` xuất hiện trong **HTTP header**, không chỉ meta |
-| CSP parent | `frame-src` cho đúng tập nguồn iframe hoặc chủ động chặn |
-| Không fallback nhầm | Không suy `default-src` tự tạo `frame-ancestors` |
-| Multiple policies | Không có CSP/XFO trái ngược từ app/proxy |
-| Multiple chains | SecurityFilterChain cho allowed route được match đúng thứ tự |
-| Trusted parent | `/embed/allowed` render đúng origin allow-list |
-| Untrusted parent | Child không render dù response có thể tới browser |
-| Self-only | Render cùng origin, không render từ origin khác port |
-| Blocked | Không render ở mọi parent, kể cả same-origin |
-| Nested frames | Mọi ancestor đều khớp chính sách cho phép |
-| Parent frame-src denied | GET child có thể bị chặn **trước network** |
-| Actual response | Có status và headers quan sát tại browser |
-| Frame DOM | Xác minh nội dung child render, không chỉ iframe element có mặt |
-| SOP | Parent không đọc DOM child cross-origin trực tiếp |
-| postMessage | Chỉ chấp nhận expected origin/source/data; không gửi secrets |
-| Sandbox | Không vô tình chặn script/form rồi quy lỗi cho CSP ancestor |
-| Permissions Policy | Không nhầm chặn browser API với chặn render |
-| Cookie/session | Kiểm tra actual Request Cookie và third-party policy khi cần |
-| CSRF/auth | Không vô hiệu hóa chỉ để widget hiển thị |
-| HTTPS | Không nhầm mixed content, HSTS hoặc redirect với XFO/CSP |
-| Lazy load/cache | Đã kiểm tra viewport, network và response mới nhất |
-| Error pages | Không mở nhúng `/login`/`/error` rộng chỉ để sửa một route |
-| Server tests | MockMvc/WebTestClient xác minh header đúng theo chain |
-| Browser tests | Playwright/DevTools xác minh render và parent/child policy |
-| Phòng chống clickjacking | Các trang nhạy cảm mặc định deny; ngoại lệ embed thật hẹp |
-| Báo cáo | Không đưa cookie, CSRF token, Authorization hoặc HAR thô vào ticket |
+| Scope | Tested only on learner-controlled local/test systems with dummy data |
+| Parent page | Origin scheme + hostname + port recorded explicitly |
+| Child page | Actual URL, redirect chain, and final response recorded |
+| XFO | `DENY`, `SAMEORIGIN`, or absent strictly per route design |
+| Child CSP | `frame-ancestors` delivered in an **HTTP header**, not solely a meta tag |
+| Parent CSP | `frame-src` allows intended frame sources or intentionally blocks |
+| No wrong fallback | `default-src` never assumed to create `frame-ancestors` |
+| Multiple policies | No conflicting CSP/XFO headers from app or proxy |
+| Multiple chains | `SecurityFilterChain` for the allowed route matches in the right order |
+| Trusted parent | `/embed/allowed` renders under allow-listed origin |
+| Untrusted parent | Child does not render even when response reaches browser |
+| Self-only | Renders same-origin; blocked across ports |
+| Blocked | Blocked under every parent, including same-origin |
+| Nested frames | Every ancestor in the chain satisfies the allow policy |
+| Parent `frame-src` denied | Child GET blocked **before network** |
+| Actual response | Status and headers verified inside the browser |
+| Frame DOM | Actual rendered child content verified, not merely `<iframe>` element presence |
+| SOP | Parent cannot read cross-origin child DOM directly |
+| `postMessage` | Accepts only expected origin/source/data; never transmits secrets |
+| Sandbox | Scripts/forms not accidentally blocked and misdiagnosed as ancestor CSP |
+| Permissions Policy | Blocked browser APIs not confused with blocked rendering |
+| Cookies/session | Actual Request Cookies and third-party policies verified when needed |
+| CSRF/auth | Never disabled just to make a widget display |
+| HTTPS | Mixed content, HSTS, and redirects not confused with XFO/CSP |
+| Lazy load/cache | Viewport, network, and fresh uncached responses verified |
+| Error pages | `/login` and `/error` not opened to framing just to fix one route |
+| Server tests | MockMvc/WebTestClient verifies exact headers per chain |
+| Browser tests | Playwright/DevTools verifies rendering and parent/child policies |
+| Clickjacking defense | Sensitive pages deny by default; embed exceptions narrowly scoped |
+| Reporting | No cookies, CSRF tokens, Authorization, or raw HARs pasted into tickets |
 
-**Ghi nhớ:** **Cho phép iframe là một quyết định có phạm vi của *response trang con***. `X-Frame-Options` và CSP `frame-ancestors` bảo vệ trang con không bị nhúng trái phép; `frame-src` của trang cha quyết định cha có được tải frame; `sandbox` giới hạn năng lực; SOP vẫn chặn đọc DOM cross-origin; cookie, CSRF và authentication bảo vệ session/nghiệp vụ. Hãy lần theo **parent policy → actual GET child → child response headers → toàn bộ ancestor chain → browser render → SOP/sandbox/cookie/session** trước khi sửa một header. Chỉ mở allow-list cho những trang thực sự cần nhúng và có mô hình tin cậy rõ ràng.
+**Remember:** **Permitting iframes is a scoped decision on the *child page's response*.** `X-Frame-Options` and CSP `frame-ancestors` protect the child from unauthorized embedding; the parent's `frame-src` controls where the parent may load frames; `sandbox` limits capabilities; SOP still bars cross-origin DOM access; and cookies, CSRF, and authentication protect sessions and business actions. Trace **parent policy → actual child GET → child response headers → full ancestor chain → browser rendering → SOP/sandbox/cookies/session** before changing a single header. Open allow-lists only for pages truly meant to be embedded under a clear trust model.
 
-## 35. Tài liệu tham khảo
+## 35. References
 
-- [MDN — X-Frame-Options](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/X-Frame-Options): `DENY`, `SAMEORIGIN`, tình trạng không còn hỗ trợ rộng của `ALLOW-FROM`.
-- [MDN — CSP `frame-ancestors`](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/frame-ancestors): source expressions, ancestor checks, sự khác biệt với `frame-src`.
-- [MDN — CSP `frame-src`](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/frame-src): kiểm soát những frame mà trang cha được tải.
-- [MDN — `<iframe>` element](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/iframe): sandbox, permissions, navigation, tải frame và đặc tính trình duyệt.
-- [MDN — Window.postMessage](https://developer.mozilla.org/en-US/docs/Web/API/Window/postMessage): giao tiếp cross-origin, `targetOrigin`, `event.origin`, `event.source`.
-- [OWASP — Clickjacking Defense Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Clickjacking_Defense_Cheat_Sheet.html): framing defenses và phòng vệ chiều sâu.
-- [Spring Security — Servlet Security HTTP Response Headers](https://docs.spring.io/spring-security/reference/servlet/exploits/headers.html): header mặc định, XFO và CSP trong Servlet.
-- [Spring Security — WebFlux Security HTTP Response Headers](https://docs.spring.io/spring-security/reference/reactive/exploits/headers.html): cấu hình security headers trong Reactive.
-- [Spring Security — Java Configuration](https://docs.spring.io/spring-security/reference/servlet/configuration/java.html): nhiều SecurityFilterChain, matcher và thứ tự chain.
+- [MDN — X-Frame-Options](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/X-Frame-Options): `DENY`, `SAMEORIGIN`, and deprecated support for `ALLOW-FROM`.
+- [MDN — CSP `frame-ancestors`](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/frame-ancestors): source expressions, ancestor chain checks, and differences from `frame-src`.
+- [MDN — CSP `frame-src`](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/frame-src): controlling which frames a parent document may load.
+- [MDN — `<iframe>` element](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/iframe): sandbox, permissions, navigation, frame loading, and browser behavior.
+- [MDN — Window.postMessage](https://developer.mozilla.org/en-US/docs/Web/API/Window/postMessage): cross-origin messaging, `targetOrigin`, `event.origin`, and `event.source`.
+- [OWASP — Clickjacking Defense Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Clickjacking_Defense_Cheat_Sheet.html): framing defenses and defense in depth.
+- [Spring Security — Servlet Security HTTP Response Headers](https://docs.spring.io/spring-security/reference/servlet/exploits/headers.html): default headers, XFO, and CSP in Servlet.
+- [Spring Security — WebFlux Security HTTP Response Headers](https://docs.spring.io/spring-security/reference/reactive/exploits/headers.html): configuring security headers in Reactive.
+- [Spring Security — Java Configuration](https://docs.spring.io/spring-security/reference/servlet/configuration/java.html): multiple `SecurityFilterChain` beans, matchers, and chain ordering.
 
-**Phạm vi:** bài hướng dẫn kỹ thuật và code là **lab mẫu**, không phải policy production có thể copy nguyên. Khi triển khai thật, kiểm tra API đúng phiên bản Spring Security, browser support, tổ tiên iframe thực tế, proxy, HTTPS, session và threat model ứng dụng. Một kết luận bảo mật chỉ đáng tin khi vừa xác minh được **headers server phát** vừa xác minh được **hành vi browser** với đúng origin và đúng hành trình nhúng.
+**Scope:** this technical guide and its code snippets are **lab examples**, not copy-paste production policies. For real deployments, verify exact Spring Security version APIs, browser support, live iframe ancestors, proxies, HTTPS, sessions, and your application's threat model. A security conclusion is reliable only when you verify both **server-emitted headers** and **actual browser behavior** across the exact origins and embedding flows involved.

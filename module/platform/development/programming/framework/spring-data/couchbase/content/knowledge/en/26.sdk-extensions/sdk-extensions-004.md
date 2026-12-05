@@ -1,75 +1,77 @@
-# Đọc từ bản sao và đánh đổi về độ mới dữ liệu
+# Replica Reads and Freshness Tradeoffs
 
-Trong **Spring Data Couchbase**, thao tác tìm entity theo document key thông thường ưu tiên truy cập bản **active** của document. Couchbase còn có thể lưu các bản **replica** để tăng khả năng chịu lỗi và phục vụ một số kiểu đọc khi cần ưu tiên tính khả dụng hoặc độ trễ. Couchbase Java SDK cung cấp các lệnh như `getAnyReplica(...)` và `getAllReplicas(...)` để truy cập dữ liệu theo hướng đó.
+In **Spring Data Couchbase**, looking up an entity by document key normally prioritizes the **active** copy of the document. Couchbase can also store **replica** copies to improve fault tolerance and serve certain read patterns when availability or latency matters most. The Couchbase Java SDK provides methods such as `getAnyReplica(...)` and `getAllReplicas(...)` for that style of access.
 
-Lợi ích có thể rất rõ khi active node phản hồi chậm hoặc có vấn đề. Nhưng **bản trả về nhanh nhất không nhất thiết là bản mới nhất**. Replica có thể đang trễ so với active; hai lần đọc cùng một key có thể nhận những phiên bản khác nhau; một bản đã xóa hoặc vừa được sửa cũng có thể xuất hiện khác nhau tùy thời điểm truyền mutation.
+The benefit can be substantial when the active node responds slowly or has an outage. However, **the fastest copy returned is not necessarily the newest**. A replica may lag behind active; two reads of the same key may see different versions; a deleted or recently updated document may also appear differently depending on mutation replication timing.
 
-Bài thuộc chương **Mở rộng bằng SDK** của module **SPRING_DATA_COUCHBASE**: phát triển tầng truy cập bằng document mapping, Repository, `CouchbaseTemplate`, SQL++, thiết kế bucket/scope/collection, chỉ mục, TTL, CAS, giao dịch và lựa chọn API reactive để đạt hiệu năng, tính nhất quán và khả năng vận hành.
+This lesson belongs to the **Extending with the SDK** chapter of the **SPRING_DATA_COUCHBASE** module: building a data access layer with document mapping, Repository, `CouchbaseTemplate`, SQL++, bucket/scope/collection design, indexes, TTL, CAS, transactions, and reactive API selection for performance, consistency, and operability.
 
-Mục tiêu là biết **khi nào có thể đánh đổi độ mới để lấy tính khả dụng/độ trễ**, cách triển khai SDK adapter rõ ràng, và trường hợp nào **không nên** dùng replica read.
+The goal is knowing **when freshness can be traded for availability/latency**, how to implement a clean SDK adapter, and when **not** to use replica reads.
 
-## 1. Sau bài học, bạn làm được gì?
+## 1. Learning Outcomes
 
-1. Phân biệt active vBucket, replica vBucket, KV read và query qua Index/Query Service.
-2. Gọi `Collection.get(...)`, `getAnyReplica(...)` và `getAllReplicas(...)` với hợp đồng đúng.
-3. Hiểu `getAnyReplica` trả **active hoặc replica**, không hứa luôn truy cập replica và không hứa mới nhất.
-4. Đọc `GetReplicaResult.isReplica()`, `cas()`, nội dung JSON để phân tích độ trễ sao chép.
-5. Nhận ra `getAllReplicas` là best-effort, các lỗi riêng lẻ có thể bị bỏ qua và kết quả không mặc nhiên đủ một quorum.
-6. Đánh giá read-after-write, delete/TTL, cập nhật quyền, giá, tồn kho và dữ liệu nhạy cảm.
-7. Phân biệt **durability khi ghi** với **freshness/consistency khi đọc**.
-8. Không đánh đồng `REQUEST_PLUS` của SQL++ với lựa chọn đọc bản sao của KV.
-9. Dùng Spring-managed `Cluster` và `Collection` cho SDK sync/reactive; giới hạn SDK trong adapter.
-10. Viết integration tests và đo `stale read rate`, latency, availability theo workload và topology.
+After this lesson, you will be able to:
 
-> **Nguyên tắc:** Dùng `get(...)` vào active khi nghiệp vụ cần đọc trạng thái hiện hành. Cân nhắc `getAnyReplica(...)` khi dữ liệu **chấp nhận cũ** và tăng khả dụng là quan trọng. Dùng `getAllReplicas(...)` khi **cần quan sát các bản sao** hoặc có thuật toán đối chiếu rõ, không coi nó là phép “chọn đúng dữ liệu” tự động.
+1. Distinguish active vBuckets, replica vBuckets, KV reads, and queries via the Index/Query Service.
+2. Call `Collection.get(...)`, `getAnyReplica(...)`, and `getAllReplicas(...)` under the right contract.
+3. Understand that `getAnyReplica` returns **active or replica**, never guarantees hitting a replica, and never guarantees the latest version.
+4. Inspect `GetReplicaResult.isReplica()`, `cas()`, and JSON content to analyze replication lag.
+5. Recognize that `getAllReplicas` is best-effort, individual errors may be ignored, and results do not automatically constitute a quorum.
+6. Evaluate read-after-write, deletes/TTL, permission updates, pricing, inventory, and sensitive data.
+7. Distinguish **write durability** from **read freshness/consistency**.
+8. Avoid conflating SQL++ `REQUEST_PLUS` with KV replica read options.
+9. Use Spring-managed `Cluster` and `Collection` for sync/reactive SDK paths while isolating SDK code inside an adapter.
+10. Write integration tests and measure `stale read rate`, latency, and availability by workload and topology.
 
-## 2. Bức tranh phân mảnh và bản sao
+> **Principle:** Use active `get(...)` when business logic needs current state. Consider `getAnyReplica(...)` when **stale data is acceptable** and availability matters. Use `getAllReplicas(...)` when **observing multiple copies** or applying an explicit reconciliation algorithm—never treat it as automatic "pick the right data."
 
-Couchbase phân phối document vào các **vBucket** dựa trên document key. Với mỗi vBucket, có một bản **active** và có thể có một số bản **replica** theo cấu hình bucket.
+## 2. Sharding and Replication Overview
+
+Couchbase distributes documents across **vBuckets** based on the document key. Each vBucket has one **active** copy and may have a number of **replica** copies per bucket configuration.
 
 ~~~text
-Cluster Couchbase
+Couchbase Cluster
   |
-  +-- Node A: active vBucket cho customer::42
-  |       body: { "displayName": "Minh mới", "revision": 12 }
+  +-- Node A: active vBucket for customer::42
+  |       body: { "displayName": "New Minh", "revision": 12 }
   |
-  +-- Node B: replica cùng vBucket
+  +-- Node B: replica of the same vBucket
   |       body: { "displayName": "Minh", "revision": 11 }
   |
-  +-- Node C: replica cùng vBucket
-          body: { "displayName": "Minh mới", "revision": 12 }
+  +-- Node C: replica of the same vBucket
+          body: { "displayName": "New Minh", "revision": 12 }
 ~~~
 
-Ví dụ trên minh họa **trạng thái trễ tạm thời**, không phải một cấu hình bắt buộc. Giá trị `revision` là field nghiệp vụ tự đặt để quan sát; Couchbase không tự tạo field JSON có tên đó.
+The example above illustrates a **transient lag state**, not a required topology. The `revision` value is an application-defined field for observation; Couchbase does not automatically create a JSON field with that name.
 
-Những điểm cần ghi nhớ:
+Key points to remember:
 
-- Active là nơi xử lý đường ghi thông thường cho vBucket đang sở hữu key.
-- Replica nhận các mutation theo cơ chế sao chép của Data Service.
-- Replica không phải một collection khác với key riêng do application tự chọn.
-- Số replica, vị trí node, server groups, rebalancing và failover là **cấu hình/topology của cluster**, không phải thuộc tính của `@Document`.
-- Replica trong cùng Couchbase cluster khác với **XDCR giữa các datacenter/clusters**.
-- Index replicas của Index Service cũng không đồng nghĩa với KV replicas của Data Service.
+- Active handles the normal write path for the vBucket owning the key.
+- Replicas receive mutations through Data Service replication.
+- A replica is not a separate collection with an application-chosen key.
+- Replica count, node placement, server groups, rebalancing, and failover are **cluster configuration/topology**, not `@Document` attributes.
+- Intra-cluster replicas differ from **XDCR between datacenters/clusters**.
+- Index Service index replicas are also not the same as Data Service KV replicas.
 
-Document `customer::42` vẫn được định danh bởi bộ `bucket/scope/collection + document key`. SDK lựa chọn nguồn đọc dựa trên định tuyến và API đọc.
+Document `customer::42` is still addressed by `bucket/scope/collection + document key`. The SDK selects the read source based on routing and the read API invoked.
 
-## 3. Khi đọc một key, có những lựa chọn nào?
+## 3. What Options Exist When Reading a Key?
 
-| API Java SDK | Phạm vi bản đọc | Kiểu kết quả sync | Tư duy sử dụng |
+| Java SDK API | Copies Targeted | Sync Result Type | Usage Mindset |
 | --- | --- | --- | --- |
-| `collection.get(id)` | Active của key | `GetResult` | Mặc định khi cần dữ liệu hiện hành hơn |
-| `collection.getAnyReplica(id)` | Active và các replica khả dụng, nhận bản thành công đầu tiên | `GetReplicaResult` | Đọc ưu tiên khả dụng/độ trễ; có thể cũ |
-| `collection.getAllReplicas(id)` | Yêu cầu các bản khả dụng gồm active, replica | `Stream<GetReplicaResult>` | Quan sát/đối chiếu; best-effort |
-| `collection.reactive().getAnyReplica(id)` | Cùng mô hình nhưng non-blocking | `Mono<GetReplicaResult>` | WebFlux/reactive |
-| `collection.reactive().getAllReplicas(id)` | Cùng mô hình nhưng non-blocking | `Flux<GetReplicaResult>` | Theo dõi nhiều kết quả |
+| `collection.get(id)` | Active copy for the key | `GetResult` | Default when current data is needed |
+| `collection.getAnyReplica(id)` | Active and available replicas; returns first success | `GetReplicaResult` | Availability/latency-first reads; may be stale |
+| `collection.getAllReplicas(id)` | Requests available copies including active and replicas | `Stream<GetReplicaResult>` | Observation/reconciliation; best-effort |
+| `collection.reactive().getAnyReplica(id)` | Same model, non-blocking | `Mono<GetReplicaResult>` | WebFlux/reactive |
+| `collection.reactive().getAllReplicas(id)` | Same model, non-blocking | `Flux<GetReplicaResult>` | Observing multiple results |
 
-Các chữ ký ở đây theo hướng **Couchbase Java SDK 3.x**. Kiểm tra API thực tế theo dependency được khóa trong dự án.
+These signatures reflect **Couchbase Java SDK 3.x**. Verify exact APIs against your project's pinned dependency.
 
-Một sai lầm phổ biến là hiểu tên `getAnyReplica` thành “luôn đọc từ replica để giảm tải active”. Theo SDK, phương thức này có thể trả **active hoặc replica**: bản nào trả thành công trước có thể thắng.
+A common misconception is interpreting `getAnyReplica` as "always read from a replica to offload active." Per the SDK, this method can return **active or a replica**: whichever responds successfully first wins.
 
-## 4. Ví dụ dữ liệu: read-after-write có thể đọc bản cũ
+## 4. Data Example: Read-After-Write May Return Stale Data
 
-Giả sử ứng dụng quản lý hồ sơ khách hàng:
+Suppose an application manages customer profiles:
 
 ~~~json
 {
@@ -80,34 +82,34 @@ Giả sử ứng dụng quản lý hồ sơ khách hàng:
 }
 ~~~
 
-Tại T1, Spring Data Repository hoặc SDK cập nhật tên thành `Minh mới`, revision thành 12.
+At T1, Spring Data Repository or the SDK updates the name to `New Minh` and `revision` to 12.
 
 ~~~text
 T0    Active = revision 11       Replica = revision 11
-T1    Active nhận mutation 12    Replica vẫn có revision 11
-T2    Ghi được xác nhận theo durability của thao tác
-T3    getAnyReplica(id) có thể nhận kết quả từ Replica 11
-T4    Replica bắt kịp revision 12
+T1    Active receives mutation 12 Replica still has revision 11
+T2    Write acknowledged per operation's durability
+T3    getAnyReplica(id) may receive result from Replica 11
+T4    Replica catches up to revision 12
 ~~~
 
-Từng thời điểm phụ thuộc cấu hình durability, số replica và đường mạng; sơ đồ chỉ diễn tả khả năng replica lag khi không có ràng buộc đồng bộ phù hợp.
+Exact timing depends on durability settings, replica count, and network paths; the timeline only illustrates possible replica lag without synchronization guarantees.
 
-Nếu người dùng vừa bấm “Đổi tên” rồi reload hồ sơ bằng replica read, UI **có thể hiện tên cũ**, khiến họ nghĩ thao tác lưu thất bại. Đây là lỗi **hợp đồng trải nghiệm đọc sau ghi**, không phải nhất thiết do write bị mất.
+If a user just clicked "Rename" and reloads their profile via a replica read, the UI **may show the old name**, making them think saving failed. This is a **read-after-write UX contract** bug, not necessarily a lost write.
 
-### Điều quan trọng hơn độ trễ trung bình
+### What Matters More Than Average Latency
 
-Một số use case có thể chịu được dữ liệu cũ khoảng vài trăm mili-giây, nhưng không chịu được trường hợp:
+Some use cases tolerate data stale by a few hundred milliseconds, but cannot tolerate scenarios like:
 
-- Vừa **thu hồi quyền**, replica vẫn trả bản `permission=true`.
-- Vừa cập nhật **giá/tồn kho**, replica trả giá trước đó.
-- Vừa khóa tài khoản, replica vẫn báo `active=true`.
-- Vừa hết hạn credential, một trạng thái cũ tiếp tục được dùng để cho phép thao tác.
+- **Revoking permissions** while a replica still returns `permission=true`.
+- Updating **price/inventory** while a replica returns the prior price.
+- Locking an account while a replica still reports `active=true`.
+- Expiring credentials while a stale state keeps allowing access.
 
-Với những dữ liệu **được dùng để ra quyết định có tác động**, hãy ưu tiên nguồn đọc/mức nhất quán thích hợp, không chọn bản trả nhanh nhất chỉ vì p50 latency đẹp.
+For data **used to make impactful decisions**, prefer an authoritative source/consistency level rather than picking the fastest responder just for nice p50 numbers.
 
-## 5. Đọc active bằng `get(...)`
+## 5. Reading Active via `get(...)`
 
-Đây là đường KV đọc thường dùng:
+This is the standard KV read path:
 
 ~~~java
 import com.couchbase.client.java.Collection;
@@ -122,19 +124,19 @@ public String readDisplayNameFromActive(
 }
 ~~~
 
-`Collection.get` đọc theo document key, không cần secondary index như một SQL++ query theo `WHERE`.
+`Collection.get` reads by document key and needs no secondary index like a SQL++ `WHERE` query.
 
-Ưu điểm:
+Strengths:
 
-- Thường phản ánh trạng thái active hơn replica đang trễ.
-- Là lựa chọn khởi đầu cho read-after-write, đọc trước ghi có CAS, trạng thái quyền và dữ liệu cần quyết định.
-- Có `GetResult.cas()` để dùng làm expected CAS nếu thực hiện một mutation có điều kiện sau đó.
+- Reflects active state rather than a lagging replica.
+- The baseline choice for read-after-write, read-before-CAS-write, permission state, and decision-critical data.
+- Exposes `GetResult.cas()` for expected CAS in a subsequent conditional mutation.
 
-Nhưng không nên nói `get` tự tạo **snapshot xuyên nhiều document** hoặc mọi request: hai `get` liên tiếp vẫn có thể đọc các phiên bản khác nhau nếu writer khác cập nhật giữa chúng. Active read cũng có thể timeout hay lỗi khi node/topology gặp vấn đề.
+However, never claim `get` creates a **multi-document** or cross-request **snapshot**: two consecutive `get` calls can still observe different versions if another writer updates in between. Active reads can also time out or fail when nodes or topology encounter issues.
 
-## 6. `getAnyReplica(...)` trả bản thành công đầu tiên
+## 6. `getAnyReplica(...)` Returns the First Successful Copy
 
-Đọc dữ liệu chấp nhận cũ:
+Reading data where staleness is acceptable:
 
 ~~~java
 import com.couchbase.client.java.Collection;
@@ -156,26 +158,26 @@ public CustomerPreview readPreview(
 }
 ~~~
 
-`GetReplicaResult` là một lớp kết quả có các thao tác đọc nội dung tương tự `GetResult`, cộng thêm:
+`GetReplicaResult` provides content-reading methods similar to `GetResult`, plus:
 
-- `isReplica()`: kết quả đến từ replica hay active.
-- `cas()`: CAS của **phiên bản được đọc**.
-- `contentAsObject()` hoặc bộ transcoder thích hợp cho body.
+- `isReplica()`: whether the result came from a replica or active.
+- `cas()`: CAS of **the copy that was read**.
+- `contentAsObject()` or an appropriate transcoder for the body.
 
-### Điều `getAnyReplica` không hứa
+### What `getAnyReplica` Does Not Promise
 
-- Không bảo đảm đọc replica; active cũng có thể thắng cuộc đua.
-- Không bảo đảm body mới nhất ở active.
-- Không bảo đảm sẽ nhanh hơn `get` ở mọi tải/topology.
-- Không làm request mới tự ưu tiên đúng replica được đọc ở lần trước.
-- Không bảo đảm có kết quả nếu mọi bản đều lỗi hoặc key không tìm được.
-- Không chọn bản có CAS “lớn nhất”.
+- Does not guarantee reading from a replica; active may win the race.
+- Does not guarantee the newest body on active.
+- Does not guarantee faster response than `get` under every load/topology.
+- Does not make subsequent requests stick to the replica read previously.
+- Does not guarantee a result if every copy errors or the key does not exist.
+- Does not pick the copy with the "highest" CAS.
 
-Trong đường blocking, khi không có bản thành công để trả, API có thể ném `DocumentUnretrievableException`, thay vì giả định mọi thất bại đều là `DocumentNotFoundException`. Phải phân biệt **không tìm được bản có thể đọc**, **key thực sự không tồn tại** và **mạng/cluster có vấn đề** theo ngữ nghĩa lỗi cụ thể.
+On the blocking path, when no successful copy can be returned, the API can throw `DocumentUnretrievableException`—do not assume every failure is `DocumentNotFoundException`. Distinguish **no readable copy found**, **key genuinely does not exist**, and **network/cluster error** per specific error semantics.
 
-## 7. `getAllReplicas(...)` để quan sát nhiều bản
+## 7. `getAllReplicas(...)` for Observing Multiple Copies
 
-Khi cần xem những phiên bản mà SDK lấy được:
+When you need to inspect whichever copies the SDK can retrieve:
 
 ~~~java
 import com.couchbase.client.java.Collection;
@@ -206,78 +208,78 @@ public List<ReplicaObservation> inspectCopies(
 }
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `getAllReplicas` có thể phát nhiều kết quả từ **active và các replica khả dụng**.
-- `isReplica()` giúp phân loại nguồn.
-- `revision` là **field nghiệp vụ để minh họa**, không phải thứ tự do SDK tự cấp.
-- `cas()` là token phiên bản để phát hiện thay đổi trong thao tác ghi có điều kiện, **không phải đồng hồ toàn cục hoặc chỉ số thứ tự để tự chọn bản mới nhất**.
+- `getAllReplicas` can yield multiple results from **active and available replicas**.
+- `isReplica()` classifies each source.
+- `revision` is an **application field for illustration**, not an SDK-assigned sequence number.
+- `cas()` is a version token for conditional writes, **not a global clock or ordering index for picking the newest copy**.
 
-### “All” vẫn là best-effort
+### "All" Is Still Best-Effort
 
-SDK ghi rõ các lỗi riêng lẻ có thể bị bỏ qua. Vì vậy:
+The SDK documents that individual errors may be ignored. Therefore:
 
-1. Danh sách trả về **có thể thiếu** một số bản khi lỗi/mạng/timeout.
-2. Kết quả rỗng hoặc thiếu bản **không chứng minh document đã bị xóa**.
-3. Số phần tử có thể nhỏ hơn số bản active+replica dự kiến.
-4. Thứ tự phát các kết quả **không phải thứ tự mới → cũ**.
-5. Không dùng “đa số các bản trả về giống nhau” như một quorum-read protocol tự xây.
-6. Đọc tất cả có thể tốn thêm network requests, payload và CPU decode.
+1. The returned list **may miss** some copies due to errors, network issues, or timeouts.
+2. An empty result or missing copy **does not prove the document was deleted**.
+3. Element count may be smaller than the configured active + replica count.
+4. Emission order is **not newest → oldest**.
+5. Never treat "majority of returned copies agree" as a DIY quorum-read protocol.
+6. Reading all copies increases network requests, payload bytes, and decoding CPU.
 
-Phù hợp cho **diagnostics, quan sát sự lệch tạm thời, một số mô hình đọc ưu tiên availability**. Nếu mục tiêu chỉ là trả một preview, `getAnyReplica` thường ít phức tạp hơn.
+Appropriate for **diagnostics, observing transient lag, and certain availability-first read patterns**. If you only need to return a preview, `getAnyReplica` is usually much simpler.
 
-## 8. `isReplica()` và CAS không tạo freshness guarantee
+## 8. `isReplica()` and CAS Provide No Freshness Guarantee
 
-Giả sử kết quả:
+Suppose results look like:
 
-| Nguồn | `isReplica()` | `revision` nghiệp vụ | `cas()` |
+| Source | `isReplica()` | Business `revision` | `cas()` |
 | --- | --- | ---: | --- |
 | Active | false | 12 | opaque-token-A |
 | Replica 1 | true | 11 | opaque-token-B |
 | Replica 2 | true | 12 | opaque-token-C |
 
-Bảng này cố ý ghi CAS bằng chuỗi tượng trưng. Trong Java, `cas()` là `long`; ý nghĩa của nó là **opaque version token**, không phải số đếm tăng đều theo thứ tự thời gian.
+This table intentionally shows symbolic CAS strings. In Java, `cas()` is a `long`; its meaning is an **opaque version token**, not a monotonically increasing chronological counter.
 
-Đừng viết:
+Do not write:
 
 ~~~java
-// KHÔNG DÙNG: CAS không được định nghĩa là timestamp/sequence để sắp.
+// DO NOT USE: CAS is not defined as a timestamp/sequence for sorting.
 GetReplicaResult newest = results.stream()
         .max(Comparator.comparingLong(GetReplicaResult::cas))
         .orElseThrow();
 ~~~
 
-Nếu ứng dụng duy trì một `revision` đáng tin cậy, có thể **quan sát độ lệch** theo revision. Nhưng ngay cả khi các bản đều có revision 12:
+If the application maintains a reliable `revision`, you can **observe lag** via that revision. Yet even if all returned copies report revision 12:
 
-- Chúng có thể được đọc **ở các thời điểm khác nhau**.
-- Không tự tạo snapshot nhiều document.
-- Không nói gì về các mutation **đang diễn ra** sau thời điểm lấy từng bản.
-- Revision do writer quản lý phải tăng đúng; nếu một writer bỏ qua nó, logic so sánh mất ý nghĩa.
+- They may have been read **at different instants**.
+- They do not form a multi-document snapshot.
+- They say nothing about mutations **in flight** after each copy was read.
+- Producers must increment `revision` consistently; if any writer skips it, comparison loses meaning.
 
-### CAS của replica để ghi tiếp?
+### Using a Replica's CAS for Subsequent Writes?
 
-CAS lấy từ một replica có thể đã cũ. Nếu dùng nó làm expected CAS cho replace trên active, mutation có thể bị từ chối do CAS mismatch. Để tạo luồng optimistic locking đáng tin cậy, nên **đọc active** rồi ghi kèm CAS mới, xử lý conflict theo nghiệp vụ.
+A CAS obtained from a replica may already be stale. Using it as `expectedCas` for a replace on active can get rejected with a CAS mismatch. For reliable optimistic locking, **read from active** and then perform the conditional write, handling conflicts per business rules.
 
-## 9. Chính sách chọn đường đọc theo từng use case
+## 9. Read-Path Selection Policy by Use Case
 
-| Nhu cầu | Chọn ban đầu | Vì sao |
+| Need | Initial Choice | Why |
 | --- | --- | --- |
-| Xem preview tên hiển thị có thể cũ ít lâu | `getAnyReplica` có thể phù hợp | Ưu tiên có kết quả khi một bản chậm |
-| Feed thông tin sản phẩm chỉ để tham khảo | Có thể cân nhắc replica read | Phải gắn nhãn/chính sách stale được chấp nhận |
-| Đọc hồ sơ ngay sau khi vừa cập nhật | `get` active | Tránh “đọc lại tên cũ” |
-| Kiểm tra quyền/thu hồi quyền | Nguồn có chính sách consistency chặt | Stale authorization không an toàn |
-| Giá tiền tại bước thanh toán | Active + kiểm tra giá tại điểm commit | Không dùng preview stale làm giá cuối |
-| Kiểm tra tồn kho trước trừ hàng | Conditional mutation/transaction | Replica read không giữ bất biến |
-| Quyết định cấp quota | CAS/transaction/invariant design | Get replica là read-only và có thể cũ |
-| Dashboard đếm gần realtime | Aggregate/materialized view phù hợp | Không coi replica read của một key là snapshot |
-| Kiểm tra active/replica lệch nhau | `getAllReplicas` | Quan sát, không tự suy ra quorum |
-| Xuất báo cáo theo trạng thái T0 | Snapshot/versioned export riêng | Một loạt replica reads không tạo snapshot |
+| Display-name preview tolerant of brief staleness | `getAnyReplica` may fit | Prioritizes returning something if one node is slow |
+| Informational product feed | Replica read may be considered | Must document/label acceptable staleness |
+| Reading profile right after updating it | Active `get` | Avoids "showing the old name again" |
+| Permission checks / revocation | Source with strict consistency policy | Stale authorization is unsafe |
+| Price at checkout step | Active + verify price at commit | Never use stale preview as final price |
+| Checking stock before deducting inventory | Conditional mutation / transaction | Replica read does not enforce invariants |
+| Granting quota | CAS / transaction / invariant design | Replica get is read-only and may be stale |
+| Near-real-time count dashboard | Suitable aggregate / materialized view | Do not treat single-key replica reads as a snapshot |
+| Inspecting active/replica divergence | `getAllReplicas` | Observation only, not quorum inference |
+| Exporting report as of T0 | Dedicated snapshot / versioned export | A series of replica reads does not form a snapshot |
 
-**Freshness là yêu cầu nghiệp vụ**, không phải một cờ tối ưu hiệu năng dùng đại trà. Một ứng dụng có thể dùng active cho checkout và replica cho preview trên **cùng collection**.
+**Freshness is a business requirement**, not a blanket performance flag. One application can use active reads for checkout and replica reads for previews on **the same collection**.
 
-## 10. Spring-managed Cluster, Bucket và Collection
+## 10. Spring-Managed Cluster, Bucket, and Collection
 
-Bài thuộc phần **Mở rộng bằng SDK**, nên adapter phải dùng cùng hạ tầng với Spring Data:
+Since this lesson belongs to **Extending with the SDK**, the adapter must share the same infrastructure as Spring Data:
 
 ~~~java
 import com.couchbase.client.java.Cluster;
@@ -304,13 +306,13 @@ public final class CustomerReplicaReader {
 }
 ~~~
 
-`Cluster` do Spring Boot/Spring Data hoặc cấu hình dự án quản lý. Đừng tạo `Cluster.connect(...)` mỗi request và đừng gọi `cluster.disconnect()` trong adapter. Những handle `Bucket`/`Scope`/`Collection` có thể được giữ lâu dài.
+`Cluster` is managed by Spring Boot/Spring Data or project configuration. Never call `Cluster.connect(...)` per request and never call `cluster.disconnect()` in the adapter. `Bucket`/`Scope`/`Collection` handles can be retained long-term.
 
-**Cùng Cluster chưa đủ.** Phải chọn đúng cả `bucket/scope/collection`. Entity có thể gắn `@Scope("crm")` và `@Collection("customers")`, trong khi SDK `bucket.defaultCollection()` lại trỏ tới một keyspace khác.
+**Sharing `Cluster` is not enough.** You must also select the exact `bucket/scope/collection`. Entities may declare `@Scope("crm")` and `@Collection("customers")`, whereas SDK `bucket.defaultCollection()` points to a different keyspace.
 
-### Không mất quy ước mapping
+### Preserve Mapping Conventions
 
-Nếu entity Spring Data có:
+If the Spring Data entity has:
 
 ~~~java
 @Document
@@ -328,24 +330,24 @@ public class Customer {
 }
 ~~~
 
-thì SDK raw `contentAsObject().getString("display_name")` đọc tên field **đã lưu**. Nó không tự chạy `CouchbaseConverter` hoặc xử lý `@Field` cho property `displayName`.
+then raw SDK `contentAsObject().getString("display_name")` reads the **stored** field name. It does not invoke `CouchbaseConverter` or map `@Field` to the Java `displayName` property.
 
-Hãy trả **DTO/read model** từ replica adapter, không đưa raw partial body vào `repository.save(...)` như một entity đầy đủ.
+Return a **DTO/read model** from the replica adapter—never pass a raw partial body into `repository.save(...)` as a full entity.
 
-## 11. Ranh giới giữa Repository, Template và SDK
+## 11. Boundaries Between Repository, Template, and SDK
 
-Trong ứng dụng Spring Data Couchbase:
+In a Spring Data Couchbase application:
 
-- `CouchbaseRepository.findById(id)` phục vụ truy cập entity thông thường theo hợp đồng Repository.
-- `CouchbaseTemplate` cho thêm khả năng kiểm soát thao tác và mapping khi cần.
-- SDK `Collection.get(...)` đọc KV active tường minh.
-- SDK `Collection.getAnyReplica(...)` và `getAllReplicas(...)` là các API replica-aware rõ ràng.
+- `CouchbaseRepository.findById(id)` handles standard entity access under Repository semantics.
+- `CouchbaseTemplate` offers finer operation and mapping control when needed.
+- SDK `Collection.get(...)` explicitly performs an active KV read.
+- SDK `Collection.getAnyReplica(...)` and `getAllReplicas(...)` are explicit replica-aware APIs.
 
-Không nên khẳng định “Repository tuyệt đối không thể làm việc với replica” cho mọi phiên bản hoặc mọi extension. Tuy nhiên, nếu tầng abstraction hiện tại **không cung cấp replica reads với hợp đồng rõ**, viết một SDK adapter là phương án minh bạch.
+Do not assert that "Repository can never work with replicas" across all versions or extensions. However, when the current abstraction **does not expose replica reads with a clear contract**, writing an SDK adapter is the transparent solution.
 
-Đừng tự gọi `getAnyReplica` từ mọi Repository method chỉ để có vẻ “tăng HA”. Điều đó thay đổi **semantics đọc**, cần quyết định từ yêu cầu sản phẩm.
+Do not blindly replace every Repository method with `getAnyReplica` just to look "more HA." Doing so alters **read semantics**, which must be driven by product requirements.
 
-### Port thể hiện intent
+### Intent-Expressing Port
 
 ~~~java
 public interface CustomerReadPort {
@@ -356,7 +358,7 @@ public interface CustomerReadPort {
 }
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 public record CustomerSnapshot(
@@ -371,11 +373,11 @@ public CustomerSnapshot readAuthoritative(String id) {
 }
 ~~~
 
-Tên method như `readPossiblyStalePreview` giúp người gọi **không nhầm** đây là bản mới nhất. Nếu không cần CAS ở consumer, đừng đưa token này vào API công khai chỉ để “có thêm metadata”.
+Method names like `readPossiblyStalePreview` keep callers from **mistaking** the result for the latest authoritative copy. If consumers do not need CAS, omit that token from the public API rather than exposing it just "to have extra metadata."
 
-## 12. Phân biệt replica read với replica index và SQL++
+## 12. Distinguishing Replica Reads from Index Replicas and SQL++
 
-Một SQL++ query ví dụ:
+An example SQL++ query:
 
 ~~~sql
 SELECT META(c).id AS id,
@@ -387,24 +389,24 @@ ORDER BY c.display_name ASC, META(c).id ASC
 LIMIT $limit;
 ~~~
 
-Truy vấn này **không phải** `getAnyReplica`. Nó đi qua Query Service và thường dùng index phù hợp để lọc/sắp xếp row, thay vì KV read theo một key biết trước.
+This query is **not** `getAnyReplica`. It runs through the Query Service and typically uses a secondary index to filter/sort rows rather than performing a KV lookup by known key.
 
-**Đừng đánh đồng** các khái niệm:
+**Do not conflate** these concepts:
 
-| Khái niệm | Phục vụ việc gì? |
+| Concept | What Purpose Does It Serve? |
 | --- | --- |
-| KV active/replica | Chọn bản document theo key ở Data Service |
-| Secondary index | Tìm document/row theo predicate SQL++ |
-| Index replica | Tăng khả dụng của hệ thống index theo cấu hình |
-| SQL++ scan consistency | Kiểm soát mức mới của index mà query chờ/nhìn |
-| XDCR | Sao chép giữa deployments/datacenters |
-| Transaction | Giữ bất biến nhiều thao tác theo phạm vi hỗ trợ |
+| KV active/replica | Selecting which document copy to read by key in Data Service |
+| Secondary index | Locating documents/rows matching SQL++ predicates |
+| Index replica | Improving Index Service availability per configuration |
+| SQL++ scan consistency | Controlling index freshness the query waits for/observes |
+| XDCR | Replication across deployments/datacenters |
+| Transaction | Preserving multi-operation invariants within supported scope |
 
-Một SDK query `Cluster.query(...)` không tự chạy trên KV replica chỉ vì cùng `Cluster` với `Collection.getAnyReplica(...)`.
+An SDK `Cluster.query(...)` call does not automatically run against KV replicas merely because it shares a `Cluster` with `Collection.getAnyReplica(...)`.
 
-## 13. `REQUEST_PLUS` không phải replica freshness switch
+## 13. `REQUEST_PLUS` Is Not a Replica Freshness Switch
 
-Trong SDK Java, có thể yêu cầu SQL++ chờ index:
+In the Java SDK, SQL++ can be told to wait for indexes:
 
 ~~~java
 import com.couchbase.client.java.query.QueryScanConsistency;
@@ -414,26 +416,26 @@ var options = queryOptions()
         .scanConsistency(QueryScanConsistency.REQUEST_PLUS);
 ~~~
 
-`REQUEST_PLUS` chủ yếu liên quan **index scan consistency** của một query SQL++: Query Service đợi các index đáp ứng trạng thái mutation theo semantics của lựa chọn đó, có thể tăng độ trễ.
+`REQUEST_PLUS` primarily governs **index scan consistency** of a SQL++ query: the Query Service waits for indexes to reflect mutations per that option's semantics, potentially increasing latency.
 
-Nó **không**:
+It does **not**:
 
-- Biến `getAnyReplica(...)` thành một active read.
-- Bắt tất cả KV replicas đồng bộ tại thời điểm một HTTP request.
-- Cấp snapshot chung xuyên nhiều request phân trang.
-- Tạo transaction hoặc ngăn writer sửa dữ liệu sau đó.
+- Turn `getAnyReplica(...)` into an active read.
+- Force all KV replicas to synchronize at the moment of an HTTP request.
+- Provide a shared snapshot across multiple paginated requests.
+- Create a transaction or stop writers from mutating data afterward.
 
-`NOT_BOUNDED` cũng là lựa chọn cho SQL++ về việc không chờ index bắt kịp. Đừng dùng các tên consistency của query như một giải pháp cho replica KV lag; đó là hai đường khác nhau.
+`NOT_BOUNDED` is the SQL++ option for not waiting for the index to catch up. Never use query consistency flags as a fix for KV replica lag; they belong to two different paths.
 
-## 14. Durability lúc ghi ảnh hưởng cửa sổ stale thế nào?
+## 14. How Write Durability Affects the Staleness Window
 
-Mutation thông thường được xử lý trên active rồi sao chép tới các replica. Couchbase hỗ trợ **durable writes** với các mức:
+Normal mutations are processed on active and replicated to replicas. Couchbase supports **durable writes** at levels:
 
 - `DurabilityLevel.MAJORITY`.
 - `DurabilityLevel.MAJORITY_AND_PERSIST_TO_ACTIVE`.
 - `DurabilityLevel.PERSIST_TO_MAJORITY`.
 
-Ví dụ SDK:
+SDK example:
 
 ~~~java
 import com.couchbase.client.java.durability.DurabilityLevel;
@@ -445,93 +447,93 @@ customers.upsert(
         upsertOptions().durability(DurabilityLevel.MAJORITY));
 ~~~
 
-Durability xác định **mức xác nhận replication/persistence mà một mutation phải đạt** trước khi báo thành công, tùy topology và ngữ nghĩa Server. Nó có thể làm giảm một số tình huống replica trễ tại thời điểm ghi hoàn tất, nhưng:
+Durability specifies **the replication/persistence acknowledgment level a mutation must reach** before reporting success, depending on topology and Server semantics. It can narrow some replica-lag windows at write completion, yet:
 
-1. Không mặc nhiên buộc **mọi** replica có phiên bản mới nhất.
-2. Với nhiều replica, một mức majority có thể chưa bao gồm replica mà `getAnyReplica` đọc.
-3. Ngay sau lần ghi đó có thể xuất hiện **mutation mới**, nên bản trả về vẫn có thể kém mới.
-4. Không áp dụng một mức durability trên request ghi rồi suy ra tất cả các đường đọc ở bất kỳ thời điểm nào đều linearizable.
-5. Durability tăng chi phí latency/throughput, cần đo theo workload.
+1. It does not automatically force **every** replica to hold the latest version.
+2. With multiple replicas, a majority need not include the specific replica `getAnyReplica` hits.
+3. Right after that write, **newer mutations** can arrive, so reads may still observe older or mixed states.
+4. Do not enable a durability level on writes and assume all reads at any point become linearizable.
+5. Durability adds latency/throughput cost that must be benchmarked against your workload.
 
-Couchbase có hướng dẫn riêng về mức durability và trường hợp đọc replica theo preferred server group. Những bảo đảm theo số replica và topology phải được kiểm chứng **cho đúng Server/SDK và cấu hình bucket**, không khái quát từ một mức `MAJORITY` đơn lẻ.
+Couchbase provides specific guidance on durability levels and preferred-server-group replica reads. Guarantees based on replica count and topology must be verified **for your exact Server/SDK versions and bucket configuration**—never generalize from a single `MAJORITY` setting.
 
-## 15. Replica read, tính khả dụng và failover
+## 15. Replica Reads, Availability, and Failover
 
-Khi active node chậm hoặc mất kết nối, việc có replica có thể hỗ trợ **đọc được một bản** nhanh hơn thay vì chờ active.
+When the active node is slow or unreachable, replicas can help **retrieve a copy** faster instead of stalling on active.
 
 ~~~text
-Client ── get(id) ──────> Active chậm / không phản hồi
-Client ── getAnyReplica(id) ──> Active + các replica
+Client ── get(id) ──────> Slow / unresponsive Active
+Client ── getAnyReplica(id) ──> Active + replicas
                                     |
-                                    +-- một bản thành công đầu tiên
+                                    +-- first successful copy
 ~~~
 
-Nhưng lưu ý:
+However, note:
 
-- `getAnyReplica` không phải cơ chế **failover promotion**; SDK/cluster xử lý topology và failover theo quy trình riêng.
-- Không hứa mọi lỗi active đều được replica cứu, vì bản sao cũng có thể lỗi, không có bản tồn tại hoặc topology chưa ổn định.
-- Nếu bucket cấu hình **0 replica**, không có các bản sao phụ để tăng lựa chọn đọc.
-- Rebalance, failover và topology update làm vị trí active/replica thay đổi; `isReplica()` mô tả nguồn **của lần đọc đó**.
-- Read availability tăng có thể đi kèm freshness giảm. Đó là sự đánh đổi thiết kế, không phải lỗi SDK.
+- `getAnyReplica` is not a **failover promotion** mechanism; the SDK/cluster handle topology and failover separately.
+- There is no promise that every active outage is rescued by replicas—replicas can also fail, be absent, or sit behind unstable topology.
+- If a bucket is configured with **0 replicas**, there are no secondary copies to improve read options.
+- Rebalance, failover, and topology updates shift active/replica placement; `isReplica()` describes the source **of that single read**.
+- Higher read availability can come at the cost of lower freshness. That is a design tradeoff, not an SDK bug.
 
-Khi failover vừa xảy ra, cần kiểm thử cả việc client định tuyến lại, dữ liệu được xác nhận theo durability, và thời gian service trở về trạng thái có thể phục vụ.
+Right after failover, test client re-routing, durability-confirmed data, and time for the service to return to healthy operation.
 
-## 16. Delete và TTL: bản đã biến mất vẫn có thể gây nhầm
+## 16. Deletes and TTL: Gone Documents Can Still Mislead
 
-Hai kịch bản cần thận trọng:
+Two scenarios demand caution:
 
-### Vừa xóa document
+### Recently Deleted Document
 
 ~~~text
-T0 Active và Replica đều có customer::42
-T1 Active xử lý delete customer::42
-T2 Một replica có thể chưa phản ánh delete
-T3 Replica read có khả năng thấy bản cũ
+T0 Both Active and Replica hold customer::42
+T1 Active processes delete customer::42
+T2 A replica may not reflect the delete yet
+T3 Replica read can still observe the old copy
 ~~~
 
-Nếu UI chỉ hiển thị preview, lỗi này có thể chấp nhận trong một cửa sổ ngắn. Nhưng nếu user vừa xóa token truy cập/quyền truy cập, đọc replica cũ để xác thực lại là không an toàn.
+If the UI only shows a preview, this brief window may be acceptable. However, if a user just revoked an access token or permission, reading a stale replica for re-authentication is unsafe.
 
-### Document có TTL
+### Documents with TTL
 
-TTL làm document hết hạn theo chính sách của Couchbase. Các bản sao và việc quan sát expiry/delete có thể không xuất hiện hoàn toàn đồng thời trong mọi tình huống. Không coi một replica read trả body là bằng chứng token/session vẫn còn hiệu lực theo chính sách hiện hành.
+TTL expires documents under Couchbase policy. Replicas and expiry/delete visibility may not take effect at the exact same instant across all scenarios. Never treat a replica read returning a body as proof that a token or session is still valid under current policy.
 
-Hãy thực hiện kiểm tra authorization, expiry và invariant ở đường **được thiết kế cho tính đúng**, thay vì dùng replica preview làm nguồn quyết định.
+Perform authorization, expiry, and invariant checks on paths **designed for correctness** instead of using replica previews as the source of truth.
 
-**Không mặc định:** “Replica còn document” nghĩa là “document vẫn còn hợp lệ”, hoặc “một replica báo not found” nghĩa là “mọi bản đều đã xóa”.
+**Never assume:** "The replica still has the document" means "the document is still valid," or "one replica returned not found" means "every copy is deleted."
 
-## 17. Đọc nhiều bản không tạo consensus đúng nghĩa
+## 17. Reading Multiple Copies Does Not Create True Consensus
 
-Một người có thể muốn:
+One might be tempted to write:
 
 ~~~text
-Đọc active + 2 replicas
-Nếu 2 trên 3 bản trả tên "Minh" thì trả "Minh"
+Read active + 2 replicas
+If 2 out of 3 copies return name "Minh", return "Minh"
 ~~~
 
-Cách này có một số lỗ hổng:
+This approach has several flaws:
 
-1. `getAllReplicas` là **best-effort**; không đảm bảo tất cả bản trả kết quả.
-2. Các bản được đọc **khác thời điểm**, không phải atomic snapshot.
-3. Một bản thiếu có thể do lỗi đọc, không phải vote “document không có”.
-4. Các mutation mới có thể đến ngay sau khi một bản được đọc.
-5. CAS là opaque; “CAS lớn hơn” không phải tiêu chí mới hơn.
-6. Một majority theo các bản đã phản hồi không tương đương quorum protocol được Server bảo đảm.
-7. Đọc từ nhiều bản tăng network/CPU, có thể làm tải tăng lúc cluster đang suy giảm.
+1. `getAllReplicas` is **best-effort**; not every copy is guaranteed to respond.
+2. Copies are read **at different points in time**, not as an atomic snapshot.
+3. A missing copy may be a read error, not a vote for "document absent."
+4. New mutations can land right after one copy was read.
+5. CAS is opaque; "larger CAS" is not a criterion for newer data.
+6. A majority among responding copies is not equivalent to a Server-enforced quorum protocol.
+7. Reading from multiple copies multiplies network/CPU load, potentially worsening strain when the cluster is degraded.
 
-Nếu ứng dụng yêu cầu một read protocol mạnh hơn, cần một thiết kế được Couchbase Server/SDK hỗ trợ chính thức hoặc một transaction/invariant ở tầng thích hợp; không tự xây consensus bằng Java stream.
+If the application requires a stronger read protocol, use a design officially supported by Couchbase Server/SDK or an appropriate transaction/invariant at the right layer—never build DIY consensus in a Java stream.
 
-## 18. Đường đọc ưu tiên bản sao theo Server Group
+## 18. Server Group–Preferred Replica Read Path
 
-Ở các phiên bản hỗ trợ, Couchbase cho phép cấu hình **server groups** và chọn `ReadPreference.PREFERRED_SERVER_GROUP` nhằm ưu tiên đọc từ nhóm máy chủ mong muốn, ví dụ node cùng availability zone để giảm chi phí mạng.
+In supported versions, Couchbase allows configuring **server groups** and selecting `ReadPreference.PREFERRED_SERVER_GROUP` to prefer reading from a desired server group, such as nodes in the same availability zone to cut cross-AZ network costs.
 
-Điều kiện version cần đối chiếu:
+Version prerequisites to verify:
 
-- Java SDK **3.7.4 trở lên** cùng Couchbase Server **7.6.2 trở lên** theo tài liệu tính năng này.
-- Cluster environment được cấu hình **preferred server group**.
-- Server group và replica placement phải phù hợp; rebalance có thể cần thiết sau khi thay đổi bố trí.
-- Read preference giúp **định tuyến ưu tiên**, không biến replica thành bản mới nhất.
+- Java SDK **3.7.4 or higher** with Couchbase Server **7.6.2 or higher** per feature documentation.
+- Cluster environment configured with **preferred server group**.
+- Server groups and replica placement must align; rebalancing may be required after topology changes.
+- Read preference controls **preferred routing**—it does not turn a replica into the latest copy.
 
-Một ví dụ về hình dạng API:
+Example API shape:
 
 ~~~java
 import com.couchbase.client.java.kv.ReadPreference;
@@ -545,13 +547,13 @@ var result = customers.getAnyReplica(
                 .readPreference(ReadPreference.PREFERRED_SERVER_GROUP));
 ~~~
 
-**Tiền đề:** preferred server group đã được cấu hình trong SDK environment. Nếu không có configuration phù hợp hoặc phiên bản Server/SDK chưa hỗ trợ, không sao chép ví dụ vào production rồi cho rằng sẽ tự đọc local zone.
+**Prerequisite:** the preferred server group must already be configured in the SDK environment. Without matching configuration or supporting Server/SDK versions, do not copy this snippet into production assuming local-zone reads will magically work.
 
-Đặc biệt với dữ liệu nhất quán nhạy cảm, Couchbase lưu ý cần cân nhắc rất kỹ việc ưu tiên replica. Đừng dùng tối ưu cross-AZ cost làm lý do bỏ qua hợp đồng read-after-write.
+Especially for consistency-sensitive data, Couchbase advises weighing replica preference very carefully. Never use cross-AZ cost optimization as an excuse to break read-after-write contracts.
 
-## 19. Reactive `getAnyReplica`: không block event loop
+## 19. Reactive `getAnyReplica`: Never Block the Event Loop
 
-Với Spring WebFlux, có thể lấy reactive collection từ `Collection` SDK do Spring-managed `Cluster` cung cấp:
+With Spring WebFlux, obtain the reactive collection from the SDK `Collection` provided by the Spring-managed `Cluster`:
 
 ~~~java
 import com.couchbase.client.java.Collection;
@@ -572,26 +574,26 @@ public Mono<CustomerPreview> previewReactive(
 }
 ~~~
 
-Với Java SDK reactive, `getAnyReplica` có thể hoàn tất rỗng nếu các read requests không có kết quả thành công theo semantics SDK. Vì vậy **Mono.empty không tự đồng nghĩa document thực sự không tồn tại trên active**.
+In the reactive Java SDK, `getAnyReplica` can complete empty if read requests yield no successful result per SDK semantics. Thus **`Mono.empty` does not automatically mean the document truly does not exist on active**.
 
-Không làm:
+Do not do this:
 
 ~~~java
-// SAI: thao tác getAnyReplica blocking thực thi ngay.
+// WRONG: blocking getAnyReplica executes eagerly.
 Mono<CustomerPreview> bad = Mono.just(
         previewBlocking(customers, id));
 ~~~
 
-hoặc:
+or:
 
 ~~~java
-// SAI ở WebFlux event-loop: block() đổi reactive thành blocking.
+// WRONG on the WebFlux event loop: block() turns reactive into blocking.
 CustomerPreview bad = previewReactive(customers, id).block();
 ~~~
 
-Một ứng dụng non-blocking phải trả `Mono<CustomerPreview>` cho controller hoặc ghép với operator Reactor khác mà không `block()` ở event-loop.
+A non-blocking application must return `Mono<CustomerPreview>` to the controller or compose it with Reactor operators without calling `block()` on the event loop.
 
-## 20. Reactive `getAllReplicas` và giới hạn của `collectList()`
+## 20. Reactive `getAllReplicas` and `collectList()` Bounds
 
 ~~~java
 import com.couchbase.client.java.Collection;
@@ -614,21 +616,21 @@ public Mono<List<ReplicaObservation>> inspectCopiesReactive(
 }
 ~~~
 
-Khác SQL++ query trả hàng triệu row, luồng `getAllReplicas` của **một key** thông thường được giới hạn bởi số bản active/replica theo topology. Vì vậy `collectList()` có quy mô nhỏ trong mô hình này.
+Unlike a SQL++ query returning millions of rows, `getAllReplicas` for **a single key** is naturally bounded by the topology's active + replica count. Thus `collectList()` stays small here.
 
-Tuy nhiên:
+However:
 
-- Không dùng `collectList()` như bằng chứng **tất cả replica đã phản hồi**.
-- Nếu có nhiều key, `flatMap(id -> getAllReplicas(id))` có thể tạo nhiều thao tác đồng thời; cần giới hạn concurrency.
-- Kết quả các bản có thể đến không theo thứ tự.
-- Cần timeout, cancel behavior, metric và error handling rõ.
-- Không thay một phép đọc active cần độ đúng bằng việc lấy tất cả rồi chọn ngẫu nhiên.
+- Do not treat `collectList()` as proof that **all replicas responded**.
+- Across multiple keys, `flatMap(id -> getAllReplicas(id))` can fan out many concurrent operations; bound concurrency.
+- Copies may arrive out of order.
+- Define timeouts, cancellation behavior, metrics, and error handling clearly.
+- Never replace a correctness-critical active read by fetching all copies and picking randomly.
 
-Với một trường hợp read availability, `getAnyReplica` thường phù hợp hơn `getAllReplicas` vì tránh tầng logic chọn bản phức tạp.
+For availability-oriented reads, `getAnyReplica` usually fits better than `getAllReplicas` because it avoids complex client-side selection logic.
 
-## 21. SDK read từ bản sao không tự dùng Spring converter
+## 21. SDK Replica Reads Do Not Auto-Run Spring Converters
 
-Một entity Spring Data:
+A Spring Data entity:
 
 ~~~java
 @Document
@@ -648,7 +650,7 @@ public class Customer {
 }
 ~~~
 
-SDK raw replica read:
+Raw SDK replica read:
 
 ~~~java
 GetReplicaResult result = customers.getAnyReplica(id);
@@ -657,23 +659,23 @@ String rawName = result.contentAsObject()
         .getString("display_name");
 ~~~
 
-Lệnh SDK **không tự áp dụng** converter của Repository hoặc `CouchbaseTemplate`. Nó đọc body JSON trên bản đã trả.
+The SDK call **does not automatically apply** Repository or `CouchbaseTemplate` converters. It reads the JSON body from whichever copy responded.
 
-Hệ quả:
+Consequences:
 
-- `@Field("display_name")` phải được phản ánh trong JSON path.
-- `@Version`/CAS của entity không biến raw JSON thành entity hoàn chỉnh.
-- Custom converter cho `Instant`, enum, value object có thể cần mapper riêng.
-- Type discriminator do Spring Data lưu có thể cần lọc/kiểm tra khi collection dùng chung nhiều entity.
-- Nếu DTO thiếu trường, không dùng nó để `repository.save(...)` nhằm cập nhật full document.
+- `@Field("display_name")` must be reflected in the JSON path.
+- Entity `@Version`/CAS does not turn raw JSON into a complete entity.
+- Custom converters for `Instant`, enums, or value objects may need explicit mapping.
+- Spring Data type discriminators may require filtering/checking when a collection holds multiple entity types.
+- If a DTO lacks fields, never pass it to `repository.save(...)` to perform a full document update.
 
-**Replica read nên là read-only path**. Khi cần sửa sau đọc, đọc active với CAS và thực hiện write có điều kiện, không coi dữ liệu replica cũ là bản được phép overwrite.
+**Replica reads should be read-only paths.** When updates follow a read, read active with CAS and execute a conditional write rather than treating stale replica data as safe to overwrite.
 
-## 22. Multi-tenancy và authorization: đừng lấy quyết định từ dữ liệu cũ
+## 22. Multi-Tenancy and Authorization: Never Decide Based on Stale Data
 
-Đây là lỗi thiết kế có hậu quả nghiêm trọng hơn việc hiện tên cũ.
+This design mistake has far worse consequences than showing an old display name.
 
-Giả sử document:
+Suppose a document contains:
 
 ~~~json
 {
@@ -683,22 +685,22 @@ Giả sử document:
 }
 ~~~
 
-Admin vừa thu hồi quyền tải hóa đơn, nhưng replica vẫn có `canDownloadInvoice=true`. Nếu service tin replica và phát hóa đơn, hệ thống có thể **vượt qua quyết định quyền mới nhất**.
+An admin just revoked invoice download access, yet a replica still holds `canDownloadInvoice=true`. If the service trusts the replica and serves the invoice, the system can **bypass the latest authorization decision**.
 
-Nguyên tắc:
+Principles:
 
-1. Lấy tenant từ **principal/context xác thực**, không tin chỉ một field do client cung cấp.
-2. Dùng nguồn authorization được thiết kế **phù hợp với mức consistency yêu cầu**.
-3. Không dùng replica read cho quyết định thu hồi quyền, khóa tài khoản, giá cuối hoặc chuyển tiền nếu nghiệp vụ không chấp nhận stale.
-4. KV read theo document key vẫn phải kiểm tra authorization; biết key không đồng nghĩa có quyền.
-5. Server credentials/RBAC có thể đọc nhiều tenant; business layer phải lọc phạm vi.
-6. Không log nguyên body, token hoặc PII vào hệ thống metrics khi đo replica lag.
+1. Extract the tenant from the **authenticated principal/context**—never trust only a client-supplied field.
+2. Read authorization state from a source designed **for the required consistency level**.
+3. Never use replica reads for permission revocation, account locking, final pricing, or fund transfers when staleness is unacceptable.
+4. Key-based KV reads must still enforce authorization; knowing a key does not grant access.
+5. Service credentials/RBAC may span multiple tenants; the business layer must filter scope.
+6. Never log full bodies, tokens, or PII into metrics while measuring replica lag.
 
-**Một API nhanh hơn nhưng trả quyết định quyền cũ không phải tối ưu thành công.**
+**A faster API returning stale authorization decisions is not a successful optimization.**
 
-## 23. Fallback có điều kiện: preview stale khác authoritative read
+## 23. Conditional Fallback: Stale Preview vs. Authoritative Read
 
-Một chiến lược rõ ràng có thể tách hai method:
+A clean strategy separates two methods:
 
 ~~~java
 public interface CustomerReader {
@@ -729,29 +731,29 @@ public CustomerSnapshot currentForUpdate(String id) {
 }
 ~~~
 
-Một cách khác là trước tiên thử `get(id)` rồi **fallback sang `getAnyReplica(id)` nếu lỗi loại cho phép**. Nhưng:
+Another pattern is trying active `get(id)` first and **falling back to `getAnyReplica(id)` on permitted error types**. However:
 
-- Chỉ làm nếu sản phẩm **chấp nhận dữ liệu cũ**.
-- Không fallback trên lỗi auth/RBAC hoặc validation.
-- Không chuyển mọi `DocumentNotFoundException` thành replica read mà vô tình “hồi sinh” document đã xóa.
-- Fallback làm request có thêm một lần đọc, có thể tăng latency khi cluster đang lỗi.
-- Cần timeout budget và circuit breaker/failure policy phù hợp.
+- Only do this if the product **tolerates stale data**.
+- Never fall back on auth/RBAC or validation errors.
+- Never turn every `DocumentNotFoundException` into a replica read that accidentally "resurrects" deleted documents.
+- Fallback adds an extra read attempt, which can raise latency when the cluster is degraded.
+- Enforce proper timeout budgets and circuit breaker/failure policies.
 
-### Lỗi không thể đọc khác dữ liệu không tồn tại
+### Unretrievable Error Differs from Non-Existent Data
 
-Ví dụ active timeout nhưng replica còn bản cũ là tình huống khác với “không tìm thấy document trên hệ thống”. Phân biệt response:
+For example, an active timeout while a replica still holds an older copy differs from "document does not exist in the system." Differentiate responses:
 
-- `200 OK` cho preview nếu stale được phép theo hợp đồng.
-- `404 Not Found` chỉ khi ứng dụng có bằng chứng phù hợp key thực sự không tồn tại, theo chính sách.
-- `503 Service Unavailable` hoặc lỗi tạm thời nếu không có nguồn đủ tin cậy để khẳng định trạng thái.
+- `200 OK` for preview if staleness is permitted by contract.
+- `404 Not Found` only when the application has appropriate evidence the key truly does not exist, per policy.
+- `503 Service Unavailable` or a transient error when no sufficiently reliable source can confirm state.
 
-Không gán mọi `DocumentUnretrievableException` thành `404` chỉ vì tên chứa “document”.
+Never map every `DocumentUnretrievableException` to `404` merely because the class name contains "document."
 
-## 24. Nên hiển thị trạng thái “stale” cho client không?
+## 24. Should You Surface a "Stale" Flag to Clients?
 
-`GetReplicaResult.isReplica()` chỉ cho biết **nguồn đọc**, không xác nhận dữ liệu đã stale. Một replica có thể hoàn toàn bắt kịp active. Ngược lại active read cũng có thể cũ ngay sau đó khi writer mới cập nhật.
+`GetReplicaResult.isReplica()` only identifies the **read source**, not whether the data is actually stale. A replica may be completely caught up with active. Conversely, an active read can become stale immediately afterward if another writer updates the document.
 
-Vì vậy một response có thể đặt:
+Therefore a response might include:
 
 ~~~json
 {
@@ -763,269 +765,269 @@ Vì vậy một response có thể đặt:
 }
 ~~~
 
-Nhưng không nên đặt `stale=true` chỉ từ `isReplica()==true` rồi hiểu đó là một phép đo lag chính xác. Nếu muốn báo “as of” cần một timestamp/revision **được quản lý đúng bởi producer**, và quy định nó phản ánh mốc nào.
+Do not set `stale=true` solely from `isReplica()==true` and treat it as an exact lag measurement. To report "as of," you need a timestamp/revision **properly maintained by producers**, with clear documentation of what milestone it reflects.
 
-Một API có thể đơn giản hơn: document trong endpoint preview **có thể cũ**, còn endpoint edit/checkout luôn đọc trạng thái hiện hành trước commit. Bảo đảm về freshness phải được ghi trong hợp đồng service, không chỉ cất trong dashboard.
+A simpler API contract states explicitly: preview endpoints **may return stale data**, whereas edit/checkout endpoints always read current state before commit. Document freshness guarantees in the service contract, not just on internal dashboards.
 
-## 25. Cách đo replica lag không mắc bẫy CAS
+## 25. Measuring Replica Lag Without Falling into the CAS Trap
 
-Một cách thí nghiệm:
+One experimental approach:
 
-1. Ghi document revision=1 vào active.
-2. Ghi revision=2,3,... tuần tự.
-3. Sau mỗi mutation, đọc active bằng `get` và quan sát `getAnyReplica`/`getAllReplicas`.
-4. Ghi `revision` của từng kết quả và `isReplica()`.
-5. Đo thời gian cho đến khi mọi replica **quan sát được** revision mục tiêu trong một cửa sổ kiểm thử.
-6. Lặp trên nhiều key/vBucket và cả lúc cluster chịu tải.
+1. Write document `revision=1` to active.
+2. Write `revision=2, 3, ...` sequentially.
+3. After each mutation, read active with `get` and inspect `getAnyReplica`/`getAllReplicas`.
+4. Record each result's `revision` and `isReplica()`.
+5. Measure elapsed time until all **observed** replicas reflect the target revision within a test window.
+6. Repeat across multiple keys/vBuckets and under cluster load.
 
-Quan trọng:
+Important:
 
-- `revision` phải được producer tăng nhất quán (đây là **field ứng dụng**).
-- `cas()` là opaque, không dùng `max(cas)` để suy ra độ mới.
-- `getAllReplicas` có thể thiếu bản vì best-effort; thiếu quan sát không đồng nghĩa lag vô hạn.
-- Mutation mới có thể xen vào khiến kết luận “các bản bằng nhau” chỉ là điểm đo nhất thời.
-- Nếu cần độ mới tối đa `N` giây, phải kiểm tra SLA bằng cách đo phân phối lag theo cấu hình và chấp nhận cơ chế fallback/refresh.
+- `revision` must be incremented consistently by producers (this is an **application field**).
+- `cas()` is opaque—never use `max(cas)` to infer freshness.
+- `getAllReplicas` may omit copies due to best-effort behavior; an unobserved copy does not mean infinite lag.
+- Concurrent mutations can interleave, making "all copies equal" only a momentary observation.
+- If a maximum staleness SLA of `N` seconds is required, validate the SLA by measuring lag distributions under configuration and designing appropriate fallback/refresh behavior.
 
-Đối với production metrics, hạn chế log PII; dùng key ID đã ẩn danh và revision/timestamp phù hợp.
+For production metrics, avoid logging PII; use anonymized key IDs and relevant revisions/timestamps.
 
-## 26. Bảng thử nghiệm với write và read xen kẽ
+## 26. Experiment Table with Interleaved Writes and Reads
 
-Giả sử doc có `revision` và trạng thái:
+Suppose a document has `revision` and the following states:
 
-| Thời điểm | Hành động | Active | Một replica | Khả năng `getAnyReplica` |
+| Time | Action | Active | One Replica | Possible `getAnyReplica` |
 | --- | --- | --- | --- | --- |
-| T0 | Đã đồng bộ | v1 | v1 | v1 |
-| T1 | Ghi v2 không chờ mọi replica | v2 | v1 | v1 **hoặc** v2 |
-| T2 | Replica bắt kịp | v2 | v2 | v2 |
-| T3 | Ghi v3 | v3 | v2 | v2 **hoặc** v3 |
-| T4 | Delete doc | Không còn | Có thể tạm còn v3 | Có thể khác tùy bản |
-| T5 | Các bản phản ánh delete | Không còn | Không còn | Không lấy được bản body |
+| T0 | Synchronized | v1 | v1 | v1 |
+| T1 | Write v2 without waiting for all replicas | v2 | v1 | v1 **or** v2 |
+| T2 | Replica catches up | v2 | v2 | v2 |
+| T3 | Write v3 | v3 | v2 | v2 **or** v3 |
+| T4 | Delete doc | Gone | May briefly hold v3 | Varies by copy |
+| T5 | Copies reflect delete | Gone | Gone | No body returned |
 
-Bảng không phải cam kết thời gian/ordering của một cluster cụ thể. Nó chỉ giúp người học hình dung vì sao chọn kết quả đầu tiên có thể đổi trải nghiệm đọc.
+This table is not a timing or ordering guarantee for any specific cluster. It simply helps learners visualize why picking the first response can alter read behavior.
 
-### Điều kiện về durability
+### Durability Caveat
 
-Nếu mutation yêu cầu mức durability cao, một số trạng thái trung gian có thể bị thay đổi hoặc không được quan sát theo cùng cách. Không áp bảng mô phỏng cho mọi cấu hình như thể nó là lịch trình xác định của Couchbase.
+If mutations require high durability, certain intermediate states may change or not be observed the same way. Do not treat this illustrative table as a deterministic Couchbase schedule across every configuration.
 
-## 27. Hiệu năng: có thể nhanh hơn, cũng có thể tốn hơn
+## 27. Performance: Potentially Faster, Potentially Costlier
 
-Replica read đôi khi giúp khi active chậm hoặc replica gần client hơn. Tuy nhiên số lượng request, xử lý và topology khác nhau.
+Replica reads sometimes help when active is slow or a replica sits closer to the client. Yet request counts, processing, and topologies vary.
 
-Đo riêng:
+Measure separately:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| p50/p95/p99 của `get` | Baseline active KV |
-| p50/p95/p99 của `getAnyReplica` | Lợi ích/chi phí của race nhiều bản |
-| p50/p95/p99 của `getAllReplicas` | Chi phí lấy nhiều bản |
-| `isReplica()` ratio | Tỷ lệ bản replica thắng cuộc đua |
-| Stale observation rate | Tỷ lệ revision trả thấp hơn mốc đối chứng theo thiết kế |
-| Availability/error rate | Có bao nhiêu request nhận được bản khi active chậm |
-| Bytes và SDK resource | Payload/network/CPU tăng khi đọc nhiều bản |
-| Retry/timeout | Tác động khi một số node lỗi |
-| Server-group/zone egress | Chi phí đọc xuyên vùng |
-| Topology/failover recovery time | Thời gian dịch vụ ổn định lại |
+| p50/p95/p99 of `get` | Active KV baseline |
+| p50/p95/p99 of `getAnyReplica` | Benefit/cost of racing multiple copies |
+| p50/p95/p99 of `getAllReplicas` | Cost of fetching multiple copies |
+| `isReplica()` ratio | Share of races won by replicas |
+| Stale observation rate | Rate at which returned revision lags a reference milestone by design |
+| Availability/error rate | Share of requests receiving a copy while active is slow |
+| Bytes and SDK resources | Extra payload/network/CPU from reading multiple copies |
+| Retries/timeouts | Impact when certain nodes fail |
+| Server-group/zone egress | Cross-zone read cost |
+| Topology/failover recovery time | Time for the service to stabilize |
 
-Không khẳng định `getAnyReplica` luôn nhanh hơn `get` do nó có thể gửi nhiều yêu cầu và chịu contention/network khác nhau. `getAllReplicas` thường có tổng công việc nhiều hơn, không phải giải pháp mặc định để tối ưu endpoint.
+Do not claim `getAnyReplica` is always faster than `get`, because it can fan out multiple requests and face differing contention and network paths. `getAllReplicas` usually performs more total work and is not a default endpoint optimization tool.
 
-### Không tối ưu bằng cách đổi sai ngữ nghĩa
+### Never Optimize by Changing Semantics Quietly
 
-Nếu endpoint phải đưa ra quyết định “có được chi tiền hay không”, một benchmark chỉ đo latency mà bỏ qua **stale decision rate** là thiếu. Hãy đưa yêu cầu đúng/sai vào tiêu chí chấp nhận, không đổi correctness lấy vài mili-giây mà không có phê duyệt nghiệp vụ.
+If an endpoint decides "should this payment be approved," a benchmark measuring only latency while ignoring **stale decision rate** is incomplete. Include correctness in acceptance criteria—never trade correctness for a few milliseconds without business sign-off.
 
-## 28. Lỗi thường gặp và cách xử lý
+## 28. Common Mistakes and Fixes
 
-| Nhầm lẫn | Vì sao sai? | Hướng đúng |
+| Misconception | Why It Is Wrong | Right Approach |
 | --- | --- | --- |
-| “`getAnyReplica` luôn đọc replica” | Active cũng có thể thắng | Xem `isReplica()` |
-| “Bản trả đầu tiên mới nhất” | Replica có thể lag | Đánh đổi freshness rõ ràng |
-| “`getAllReplicas` trả đủ mọi bản” | Best-effort, có thể bỏ qua lỗi từng bản | Dùng để quan sát, không suy ra quorum |
-| “Chọn CAS lớn nhất là mới nhất” | CAS là opaque | Đừng dùng CAS làm timestamp |
-| “Có `MAJORITY` thì mọi replica đều mới” | Majority không phải tất cả | Hiểu số replica/topology |
-| “`REQUEST_PLUS` làm KV replica mới” | Nó là SQL++ scan consistency | Phân biệt Data/Index Service |
-| “Replica read luôn tăng availability” | Có thể không có replica/đều lỗi | Test topology và failure modes |
-| “Replica còn token nghĩa token hợp lệ” | Delete/TTL có thể chưa được nhìn thấy | Dùng nguồn authorization phù hợp |
-| “Retry đến khi replica trả body” | Có thể đọc bản bị xóa | Phân loại lỗi và policy |
-| “Repository dùng cùng Cluster nên tự map SDK raw” | SDK không chạy converter | Map DTO rõ, giữ field names |
-| “`getAllReplicas` nhất quán như snapshot” | Bản được đọc khác thời điểm | Snapshot/transaction riêng |
-| “Một replica chưa thấy update là write thất bại” | Có thể replication lag | Kiểm tra mutation acknowledgement và durability |
-| “`isReplica` là chỉ số stale” | Source không phải độ mới | Đo revision/freshness riêng |
-| “Server group preference là stronger consistency” | Là ưu tiên định tuyến | Chọn theo latency/zone và stale tolerance |
-| “XDCR giống KV replica” | Khác lớp replication | Xác định đúng cluster boundary |
+| "`getAnyReplica` always reads a replica" | Active can win too | Inspect `isReplica()` |
+| "The first copy returned is the newest" | Replicas can lag | Make freshness tradeoffs explicit |
+| "`getAllReplicas` returns every single copy" | Best-effort; individual errors can be skipped | Use for observation, not quorum inference |
+| "Highest CAS is the newest copy" | CAS is opaque | Never use CAS as a timestamp |
+| "With `MAJORITY`, all replicas are current" | Majority is not all | Understand replica count and topology |
+| "`REQUEST_PLUS` makes KV replicas fresh" | That is SQL++ scan consistency | Separate Data Service from Index Service |
+| "Replica reads always increase availability" | Replicas may not exist or may all fail | Test topology and failure modes |
+| "Replica still holds token means token is valid" | Deletes/TTL may not have propagated | Use an authoritative auth source |
+| "Retry until a replica returns a body" | May read a deleted document | Classify errors and policy |
+| "Repository shares Cluster so raw SDK maps entities" | SDK does not run converters | Map DTOs explicitly and match field names |
+| "`getAllReplicas` is snapshot-consistent" | Copies are read at different times | Use dedicated snapshots/transactions |
+| "A replica missing the update means the write failed" | May simply be replication lag | Check mutation acknowledgment and durability |
+| "`isReplica` is a staleness metric" | Source is not freshness | Track revision/freshness independently |
+| "Server group preference gives stronger consistency" | It is a routing preference | Balance latency/zone cost vs. stale tolerance |
+| "XDCR works just like KV replicas" | Different replication layer | Respect cluster boundaries |
 
-## 29. Integration test: trường hợp thành công
+## 29. Integration Tests: Success Cases
 
-Một bộ test có chủ đích:
+A purposeful test suite:
 
-1. Seed một document vào `shop.crm.customers` với `revision=1`.
-2. Xác nhận `customers.get(id)` đọc body và CAS.
-3. Gọi `customers.getAnyReplica(id)`, xác minh `GetReplicaResult` có body hợp lệ, `isReplica()` là boolean nguồn.
-4. Gọi `customers.getAllReplicas(id)`, ghi lại số bản đọc được; không khẳng định luôn bằng số cấu hình khi môi trường có lỗi.
-5. Mutation lên revision=2, đo trong một cửa sổ có thể thấy bản revision=1.
-6. Đợi hệ thống bắt kịp theo cách kiểm thử phù hợp, kiểm tra bản sao dần chuyển sang revision=2.
-7. Thử đồng thời trên nhiều key nằm ở các vBuckets khác nhau.
-8. Cần account cho số replica = 0, 1, 2... và topology thực tế; không viết test cứng chỉ chạy với đúng 2 replica.
-9. Nếu dùng `@Field("display_name")`, xác nhận SDK đọc raw field đúng và Repository đọc lại entity đúng.
-10. Test cả sync và reactive paths trên SDK/Spring Data versions đang dùng.
+1. Seed a document in `shop.crm.customers` with `revision=1`.
+2. Verify `customers.get(id)` reads both body and CAS.
+3. Call `customers.getAnyReplica(id)` and verify `GetReplicaResult` contains a valid body and `isReplica()` returns the source boolean.
+4. Call `customers.getAllReplicas(id)` and record how many copies were read; do not assert it always equals configured copies if faults occur.
+5. Mutate to `revision=2` and observe whether `revision=1` can appear within a transient window.
+6. Wait for catch-up using an appropriate test mechanism and verify copies converge to `revision=2`.
+7. Test concurrently across multiple keys mapped to different vBuckets.
+8. Account for replica counts = 0, 1, 2... and actual topology; never hard-code tests that only pass with exactly 2 replicas.
+9. When using `@Field("display_name")`, verify SDK reads the raw field correctly and Repository reads the entity back cleanly.
+10. Test both sync and reactive paths on your pinned SDK/Spring Data versions.
 
-### Không tạo assertion phụ thuộc timing ngẫu nhiên
+### Avoid Timing-Dependent Flaky Assertions
 
-**Không nên** assert: “Ngay sau khi ghi, `getAnyReplica` chắc chắn trả v1.” Nó có thể trả active v2 hoặc replica đã bắt kịp.
+**Do not** assert: "Immediately after writing, `getAnyReplica` is guaranteed to return v1." It may return active v2 or an already caught-up replica.
 
-Thay vào đó:
+Instead:
 
-- Kiểm tra **bất biến được đảm bảo** của API.
-- Ghi nhận stale occurrences như phép đo xác suất/độ trễ.
-- Dùng cấu hình/network fault injection có kiểm soát khi test failover.
-- Tránh ngủ cố định vài mili-giây rồi coi đó là chứng minh consistency.
+- Assert **guaranteed API invariants**.
+- Record stale observations as probability/lag measurements.
+- Use controlled configuration or network fault injection when testing failover.
+- Avoid fixed-millisecond sleeps masquerading as consistency proofs.
 
-## 30. Integration test: lỗi và bảo mật
+## 30. Integration Tests: Failures and Security
 
-### A. Active chậm / replica còn phản hồi
+### A. Slow Active / Responsive Replica
 
-Thí nghiệm với môi trường có thể kiểm soát fault:
-
-~~~text
-Given active path bị chậm theo kịch bản test
-When  get(id) và getAnyReplica(id)
-Then  so latency/error rate
-And   kiểm tra nguồn bản trả qua isReplica()
-~~~
-
-Không nhất thiết `getAnyReplica` luôn thành công; mục tiêu là **đo** mức khả dụng theo topology.
-
-### B. Xóa và TTL
+Experiment in a fault-injectable environment:
 
 ~~~text
-Given document có TTL hoặc chuẩn bị bị xóa
-When  đọc bằng getAnyReplica ngay trước/sau mutation
-Then  theo dõi khác biệt quan sát
-And   endpoint bảo mật không dùng kết quả stale làm quyết định
+Given the active path is slowed per test scenario
+When  calling get(id) and getAnyReplica(id)
+Then  compare latency and error rates
+And   inspect the returned source via isReplica()
 ~~~
 
-### C. Thay quyền
+`getAnyReplica` need not succeed 100% of the time; the goal is **measuring** availability under that topology.
 
-1. Tạo quyền `allowed=true`.
-2. Thu hồi quyền bằng authoritative mutation.
-3. Kiểm tra endpoint kiểm soát quyền **không** dựa vào replica preview.
-4. Không cần ép SDK trả dữ liệu cũ để chứng minh policy; kiểm tra đường service được cấu hình đúng.
+### B. Deletes and TTL
 
-### D. Lỗi tất cả bản
+~~~text
+Given a document has a TTL or is about to be deleted
+When  reading via getAnyReplica right before/after mutation
+Then  track observed discrepancies
+And   ensure security endpoints never decide based on stale results
+~~~
 
-- Mô phỏng không có bản thành công, phân loại `DocumentUnretrievableException` và timeout khi blocking.
-- Với reactive, kiểm tra kết quả rỗng/lỗi theo SDK contract, không tự đổi thành 404.
-- Kiểm tra không có log PII/body/token.
-- Xác minh fallback không vượt tenant authorization.
+### C. Permission Changes
 
-### E. Hai collection cùng key
+1. Grant `allowed=true`.
+2. Revoke permission via an authoritative mutation.
+3. Verify the authorization endpoint does **not** rely on a replica preview.
+4. You do not need to force the SDK to return stale data to prove policy; verify the configured service path.
 
-Ghi `customer::42` ở `shop.crm.customers` và một document khác ở `shop._default._default`. Test phải chứng minh adapter đọc đúng **keyspace**, không chỉ đúng chuỗi document ID.
+### D. All Copies Failing
 
-## 31. Kiến trúc ứng dụng và checklist review
+- Simulate no copy succeeding and classify `DocumentUnretrievableException` and timeouts on blocking calls.
+- On reactive paths, verify empty/error semantics per SDK contract—never blindly turn them into `404`.
+- Confirm logs contain no PII, bodies, or tokens.
+- Verify fallbacks never bypass tenant authorization.
 
-### Chọn ngữ nghĩa trước
+### E. Two Collections with the Same Key
 
-- [ ] Endpoint xác định rõ có chấp nhận stale không.
-- [ ] Dữ liệu được dùng ra quyết định quyền/giá/quota/tồn kho không đọc replica bừa.
-- [ ] Read-after-write có đường active/consistency phù hợp.
-- [ ] Không biến `getAllReplicas` thành quorum protocol tự chế.
-- [ ] Định nghĩa khi nào trả 404, 503, hoặc dữ liệu best-effort.
-- [ ] Nếu cần snapshot “as of T0”, không dùng replica read làm thay thế.
+Write `customer::42` in `shop.crm.customers` and a different document under `shop._default._default`. Tests must prove the adapter reads the **right keyspace**, not merely the right document ID string.
 
-### Kết nối và dữ liệu
+## 31. Application Architecture and Review Checklist
 
-- [ ] Inject `Cluster` do Spring quản lý.
-- [ ] Chọn đúng bucket/scope/collection.
-- [ ] SDK raw mapping theo JSON field thực, không dựa vào `@Field` tự động.
-- [ ] Đảm bảo tenant authorization, discriminator và read model DTO.
-- [ ] Không dùng CAS từ replica như chứng nhận dữ liệu đang hiện hành.
-- [ ] Không dùng replica read làm bước tiền đề duy nhất cho write có ràng buộc.
+### Choose Semantics First
 
-### Vận hành
+- [ ] Each endpoint explicitly states whether staleness is acceptable.
+- [ ] Data driving permissions, pricing, quotas, or inventory never reads replicas carelessly.
+- [ ] Read-after-write flows use an active/consistency-appropriate path.
+- [ ] `getAllReplicas` is never turned into a homemade quorum protocol.
+- [ ] Policies define when to return `404`, `503`, or best-effort data.
+- [ ] Replica reads are never substituted for an "as of T0" snapshot.
 
-- [ ] Kiểm tra bucket có số replica và placement phù hợp.
-- [ ] Đo latency, stale observation và availability cùng nhau.
-- [ ] Thử failover/rebalance/network faults trong môi trường kiểm soát.
-- [ ] Cấu hình timeout và retry có chủ đích.
-- [ ] Khi có read preference server group, xác minh SDK/Server versions và topology.
-- [ ] Reactive không `block()` trên event-loop.
-- [ ] Metrics không chứa PII hoặc secret.
-- [ ] Kiểm tra chi phí mạng khi đọc nhiều bản.
-- [ ] Tài liệu API công khai mức freshness mà client có thể kỳ vọng.
+### Connections and Data
 
-## 32. Bài tập thực hành
+- [ ] Inject Spring-managed `Cluster`.
+- [ ] Target the right bucket/scope/collection.
+- [ ] Raw SDK mapping uses actual stored JSON fields rather than relying on `@Field` automatically.
+- [ ] Tenant authorization, discriminators, and read-model DTOs are preserved.
+- [ ] CAS from a replica is never treated as proof of current state.
+- [ ] Replica reads are never the sole precondition for constrained writes.
 
-Thiết kế hai endpoint cho một customer:
+### Operations
 
-**Endpoint A — preview có thể cũ**
+- [ ] Bucket replica count and placement are verified.
+- [ ] Latency, stale observations, and availability are measured together.
+- [ ] Failover, rebalance, and network faults are tested in controlled environments.
+- [ ] Timeouts and retries are configured deliberately.
+- [ ] When using server-group read preference, SDK/Server versions and topology are verified.
+- [ ] Reactive paths never call `block()` on the event loop.
+- [ ] Metrics never contain PII or secrets.
+- [ ] Network egress/cost of multi-copy reads is evaluated.
+- [ ] Public API docs state what freshness guarantees clients can expect.
+
+## 32. Hands-On Exercise
+
+Design two endpoints for a customer:
+
+**Endpoint A — Possibly Stale Preview**
 
 ~~~http
 GET /customers/{id}/preview
 ~~~
 
-Yêu cầu:
+Requirements:
 
-1. Dùng Spring-managed `Cluster`.
-2. SDK adapter truy cập `shop.crm.customers` và gọi `getAnyReplica(id)`.
-3. Trả DTO nhỏ gồm tên hiển thị và metadata `readSource` nếu có ích.
-4. Phân quyền tenant bằng context đáng tin cậy; không chỉ tin một field stale của document.
-5. Khi không có bản thành công, xử lý lỗi đúng semantics; không tự gán 404.
-6. Đo p95 latency và tỉ lệ `isReplica()`.
+1. Use the Spring-managed `Cluster`.
+2. Build an SDK adapter targeting `shop.crm.customers` and calling `getAnyReplica(id)`.
+3. Return a slim DTO containing display name and `readSource` metadata if helpful.
+4. Enforce tenant authorization via trusted context—never trust only a stale document field.
+5. When no successful copy is returned, handle errors per semantics; do not blindly map to `404`.
+6. Measure p95 latency and `isReplica()` ratio.
 
-**Endpoint B — đọc để cập nhật**
+**Endpoint B — Read for Editing**
 
 ~~~http
 GET /customers/{id}/edit
 ~~~
 
-Yêu cầu:
+Requirements:
 
-1. Dùng `Collection.get(id)` active hoặc đường Repository/Template phù hợp.
-2. Trả dữ liệu đầy đủ cần thiết và CAS/version token nếu UI sử dụng optimistic locking.
-3. Khi submit sửa, kiểm tra expected CAS và quyền cập nhật ở thời điểm phù hợp.
-4. Không lấy một body replica đã cũ rồi replace full document vô điều kiện.
-5. Thử concurrent writer, CAS mismatch và TTL/delete giữa đọc và ghi.
+1. Use active `Collection.get(id)` or an appropriate Repository/Template path.
+2. Return full required data plus the CAS/version token if the UI uses optimistic locking.
+3. On edit submission, enforce expected CAS and update permissions at the right moment.
+4. Never take a stale replica body and unconditionally replace the full document.
+5. Test concurrent writers, CAS mismatch, and TTL/delete between read and write.
 
-**Phần mở rộng — diagnostics**
+**Extension — Diagnostics**
 
-1. Gọi `getAllReplicas(id)` trong test tool chỉ dành cho người vận hành.
-2. Ghi `isReplica`, `cas`, `revision` và độ trễ từng kết quả, không ghi PII.
-3. Chứng minh không có thứ tự kết quả đảm bảo.
-4. Thử tăng durability của mutation và đo ảnh hưởng cả write latency lẫn stale observations.
-5. Nếu hạ tầng hỗ trợ, bật `ReadPreference.PREFERRED_SERVER_GROUP`, so cross-zone latency/egress và sự khác biệt độ mới.
-6. Chạy fault injection để test active chậm mà không làm hỏng production cluster.
+1. Call `getAllReplicas(id)` in an operator-only test tool.
+2. Record `isReplica`, `cas`, `revision`, and per-result latency without logging PII.
+3. Demonstrate that result ordering is not guaranteed.
+4. Increase mutation durability and measure the effect on both write latency and stale observations.
+5. If supported by infrastructure, enable `ReadPreference.PREFERRED_SERVER_GROUP` and compare cross-zone latency/egress against freshness differences.
+6. Run fault injection to test slow active nodes without impacting production clusters.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Replica vBucket khác XDCR giữa clusters như thế nào?
-2. Vì sao `getAnyReplica` có thể trả kết quả từ active?
-3. `getAllReplicas` có đảm bảo trả mọi bản không?
-4. `isReplica()` có đồng nghĩa dữ liệu stale không?
-5. Vì sao không được dùng `max(cas)` để chọn bản mới nhất?
-6. Lỗi `DocumentUnretrievableException` có luôn nghĩa document đã bị xóa không?
-7. Read-after-write có thể bị ảnh hưởng ra sao khi dùng replica?
-8. Vì sao quyền, giá, tồn kho và quota không nên dựa vào stale replica?
-9. Durability `MAJORITY` có bắt buộc tất cả replica đã cập nhật không?
-10. `REQUEST_PLUS` có làm `getAnyReplica` trả bản mới nhất không?
-11. `getAllReplicas` có thể được dùng làm quorum tự xây không? Vì sao?
-12. Khi nào một SDK adapter replica-aware phù hợp hơn Repository query mặc định?
-13. Đường reactive khác đường blocking ở phương diện nào, có thay consistency không?
-14. Vì sao preferred server group có thể giảm egress nhưng làm tăng nguy cơ thấy replica trễ?
-15. Khi nào cần snapshot/versioned export thay vì replica reads?
+1. How do replica vBuckets differ from XDCR across clusters?
+2. Why can `getAnyReplica` return a result from active?
+3. Does `getAllReplicas` guarantee returning every copy?
+4. Does `isReplica()` mean the data is stale?
+5. Why must `max(cas)` never be used to pick the newest copy?
+6. Does `DocumentUnretrievableException` always mean the document was deleted?
+7. How can read-after-write be affected when using replicas?
+8. Why should permissions, pricing, inventory, and quotas not rely on stale replicas?
+9. Does `MAJORITY` durability force all replicas to be updated?
+10. Does `REQUEST_PLUS` make `getAnyReplica` return the newest copy?
+11. Can `getAllReplicas` serve as a DIY quorum? Why or why not?
+12. When is a replica-aware SDK adapter preferable to a default Repository query?
+13. How does the reactive path differ from the blocking path, and does it change consistency?
+14. Why can preferred server groups cut egress yet increase the chance of reading lagging replicas?
+15. When is a snapshot/versioned export required instead of replica reads?
 
-## 33. Tài liệu chính thức và lưu ý theo phiên bản
+## 33. Official Documentation and Version Notes
 
-- [Couchbase Java SDK — Data Modelling, Durability, and Consistency](https://docs.couchbase.com/java-sdk/current/concept-docs/data-durability-acid-transactions.html): active/replica reads, durable writes và preferred server group.
-- [Couchbase Java SDK — KV Data Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): KV get, expiry, CAS và durability.
+- [Couchbase Java SDK — Data Modelling, Durability, and Consistency](https://docs.couchbase.com/java-sdk/current/concept-docs/data-durability-acid-transactions.html): active/replica reads, durable writes, and preferred server groups.
+- [Couchbase Java SDK — KV Data Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): KV get, expiry, CAS, and durability.
 - [Java SDK API — Collection](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/Collection.html): `get`, `getAnyReplica`, `getAllReplicas`.
-- [Java SDK API — GetReplicaResult](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/kv/GetReplicaResult.html): `isReplica()`, `cas()` và body decoding.
-- [Java SDK API — GetAnyReplicaOptions](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/kv/GetAnyReplicaOptions.html): timeout, transcoder, read preference.
-- [Java SDK API — ReadPreference](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/kv/ReadPreference.html): `PREFERRED_SERVER_GROUP` và `NO_PREFERENCE`.
-- [Java SDK API — ReactiveCollection](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/ReactiveCollection.html): `Mono<GetReplicaResult>`, `Flux<GetReplicaResult>` và semantics kết quả rỗng.
-- [Couchbase Java SDK — Reactive APIs](https://docs.couchbase.com/java-sdk/current/howtos/concurrent-async-apis.html): non-blocking, publisher và lifecycle.
-- [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): entity reads, converters và repository.
-- [Spring Data Couchbase — Template](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html): mức kiểm soát khi dùng Template và SDK.
-- [Couchbase Server — SQL++ Query Scan Consistency](https://docs.couchbase.com/server/current/learn/services-and-indexes/indexes/index-scans.html): index scan consistency, khác KV replica reads.
+- [Java SDK API — GetReplicaResult](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/kv/GetReplicaResult.html): `isReplica()`, `cas()`, and body decoding.
+- [Java SDK API — GetAnyReplicaOptions](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/kv/GetAnyReplicaOptions.html): timeout, transcoder, and read preference.
+- [Java SDK API — ReadPreference](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/kv/ReadPreference.html): `PREFERRED_SERVER_GROUP` and `NO_PREFERENCE`.
+- [Java SDK API — ReactiveCollection](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/ReactiveCollection.html): `Mono<GetReplicaResult>`, `Flux<GetReplicaResult>`, and empty-result semantics.
+- [Couchbase Java SDK — Reactive APIs](https://docs.couchbase.com/java-sdk/current/howtos/concurrent-async-apis.html): non-blocking execution, publishers, and lifecycle.
+- [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): entity reads, converters, and repositories.
+- [Spring Data Couchbase — Template](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html): control levels with Template and SDK.
+- [Couchbase Server — SQL++ Query Scan Consistency](https://docs.couchbase.com/server/current/learn/services-and-indexes/indexes/index-scans.html): index scan consistency, distinct from KV replica reads.
 
-**Chú ý tương thích:** Ví dụ áp dụng các API phổ biến của **Couchbase Java SDK 3.x**. Đặc biệt, replica sub-document methods và preferred server group có điều kiện phiên bản Couchbase Server/SDK; không sử dụng nếu deployment chưa hỗ trợ. Các chi tiết đọc, error/result semantics, topology và mapping cần kiểm tra với **Spring Data Couchbase, Java SDK và Couchbase Server** đã khóa. Vòng Content QA chuyên môn/biên dịch được thực hiện ở giai đoạn kiểm thử sau STEP 4.
+**Compatibility note:** Examples use standard **Couchbase Java SDK 3.x** APIs. In particular, replica sub-document methods and preferred server groups have Couchbase Server/SDK version prerequisites; do not use them if your deployment does not yet support them. Read details, error/result semantics, topology, and mapping must be verified against your pinned **Spring Data Couchbase, Java SDK, and Couchbase Server** versions. Technical/editorial Content QA takes place in the testing phase after STEP 4.
 
-> **Ghi nhớ:** `getAnyReplica` là một **lựa chọn đọc ưu tiên khả dụng** có thể trả active hoặc replica; `getAllReplicas` là **best-effort observation**, không phải consensus hoặc snapshot. Dùng chúng khi nghiệp vụ chấp nhận dữ liệu có thể cũ, đo stale observation và có fallback hợp lý. Với read-after-write, quyền, giá, tồn kho và cập nhật có CAS, hãy dùng đường đọc/mutation có consistency đúng yêu cầu; **durability khi ghi và scan consistency của SQL++ không xóa bỏ mọi đánh đổi của KV replica reads**.
+> **Key Takeaway:** `getAnyReplica` is an **availability-first read option** that can return either active or a replica; `getAllReplicas` is **best-effort observation**, not consensus or a snapshot. Use them when business rules tolerate stale data, measure stale observations, and implement sound fallbacks. For read-after-write, permissions, pricing, inventory, and CAS updates, use read/mutation paths with the required consistency; **write durability and SQL++ scan consistency do not eliminate the tradeoffs of KV replica reads**.

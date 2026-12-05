@@ -1,28 +1,28 @@
-# Hủy hoặc dọn tác vụ khi test thất bại
+# Canceling or Cleaning Up Tasks When Tests Fail
 
-> **Chương:** Async verification  
-> **Module đào tạo:** `SPRING_MODULITH_VERIFICATION_TESTING`  
-> **Trọng tâm:** Thiết kế hủy và dọn dẹp có kiểm soát khi kiểm thử bất đồng bộ thất bại; phân biệt tác vụ do test trực tiếp sở hữu với listener Spring Modulith được hệ thống quản lý, kết hợp transaction, database, event registry và CI.
+> **Chapter:** Async verification  
+> **Training Module:** `SPRING_MODULITH_VERIFICATION_TESTING`  
+> **Focus:** Designing controlled cancellation and cleanup when asynchronous tests fail; distinguishing test-owned tasks from system-managed Spring Modulith listeners, combining transactions, databases, event registries, and CI.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **cancel**, **interrupt**, **shutdown**, **quiescence**, **cleanup**, **rollback** và **compensation**.
-2. Xác định tác vụ nào **thuộc quyền sở hữu của test** để yêu cầu hủy, tác vụ nào thuộc event infrastructure nên chờ, quan sát hoặc cô lập.
-3. Giải thích vì sao `Awaitility.atMost(...)`, `JUnit @Timeout` và HTTP client timeout **không tự hủy** listener/background job.
-4. Sử dụng `ExecutorService`, `Future.cancel(true)`, `CountDownLatch` và `awaitTermination(...)` trong kiểm thử có task do test sở hữu.
-5. Hiểu giới hạn khác biệt của `CompletableFuture.cancel(...)`, interruption và transaction đã commit.
-6. Viết `@ApplicationModuleTest` kiểm tra event producer và integration test xác minh listener sau commit qua public API consumer.
-7. Thiết kế `@AfterEach`/`finally` an toàn khi assertion fail, không làm mất lỗi gốc hoặc xóa dữ liệu khi worker đang chạy.
-8. Kiểm chứng failure injection, retry, duplicate delivery, Testcontainers lifecycle và event publication registry.
-9. Bảo vệ ranh giới module bằng `ApplicationModules.verify()`, kết hợp quality gate CI để ngăn hồi quy.
+1. Distinguish **cancel**, **interrupt**, **shutdown**, **quiescence**, **cleanup**, **rollback**, and **compensation**.
+2. Identify which tasks are **test-owned** and can be requested to cancel, versus which belong to the event infrastructure and should be awaited, observed, or isolated.
+3. Explain why `Awaitility.atMost(...)`, `JUnit @Timeout`, and HTTP client timeouts **do not automatically cancel** listeners or background jobs.
+4. Use `ExecutorService`, `Future.cancel(true)`, `CountDownLatch`, and `awaitTermination(...)` in tests with test-owned tasks.
+5. Understand the differences and limits of `CompletableFuture.cancel(...)`, interruption, and committed transactions.
+6. Write `@ApplicationModuleTest` tests for producer events and integration tests verifying post-commit listeners via the consumer's public API.
+7. Design safe `@AfterEach`/`finally` blocks when assertions fail without losing the original error or deleting data under active workers.
+8. Verify failure injection, retries, duplicate delivery, Testcontainers lifecycles, and the event publication registry.
+9. Protect module boundaries with `ApplicationModules.verify()`, paired with CI quality gates to prevent regressions.
 
-**Nguyên tắc:** Khi test fail, không mặc định “dừng tất cả thread và xóa hết dữ liệu”. Trước hết hỏi **ai sở hữu task, side effect nào đã commit, có thể hủy ở đâu, và có bằng chứng worker đã dừng trước cleanup chưa?**
+**Principle:** When a test fails, never assume “kill all threads and wipe all data”. First ask **who owns the task, which side effects committed, where cancellation is possible, and whether there is proof workers stopped before cleanup.**
 
-## 2. Tại sao test thất bại chưa chắc tác vụ nền đã dừng?
+## 2. Why Does a Test Failing Not Mean Background Tasks Have Stopped?
 
-Giả sử module `orders` tạo order và publish `OrderPlaced`; module `fulfillment` nhận event sau commit để tạo task.
+Suppose the `orders` module creates an order and publishes `OrderPlaced`; the `fulfillment` module handles the event after commit to create a task.
 
 ~~~mermaid
 sequenceDiagram
@@ -35,17 +35,17 @@ sequenceDiagram
 
     T->>O: place(customerId)
     O->>E: publish OrderPlaced
-    O-->>T: orderId, producer T1 commit
-    E-->>W: listener được schedule
+    O-->>T: orderId, producer T1 committed
+    E-->>W: listener scheduled
     T->>T: Await READY
-    W->>DB: Đang xử lý trong T2
-    T-->>T: Timeout sau 5 giây
+    W->>DB: Processing in T2
+    T-->>T: Timeout after 5 seconds
     T->>C: @AfterEach cleanup
-    C->>DB: Xóa fixture
-    W->>DB: Commit hoặc retry sau cleanup
+    C->>DB: Delete fixture
+    W->>DB: Commit or retry after cleanup
 ~~~
 
-Khi Awaitility timeout:
+When Awaitility times out:
 
 ~~~java
 UUID id = orders.place("CUS-001");
@@ -56,115 +56,115 @@ await()
                 assertThat(fulfillment.hasTask(id)).isTrue());
 ~~~
 
-test **chỉ biết** chưa quan sát được task trong thời hạn năm giây. Nó không chứng minh listener đã ngừng chạy, event đã bị hủy hoặc transaction consumer bị rollback.
+the test **only knows** the task was not observed within five seconds. It does not prove the listener stopped running, the event was canceled, or the consumer transaction rolled back.
 
-Những khả năng thường gặp:
+Common possibilities:
 
-- Worker còn trong executor queue, chưa bắt đầu.
-- Worker đang chờ DB connection/lock hoặc làm external API call.
-- Worker vừa ném exception; publication vẫn pending để resubmit.
-- Consumer đã commit nhưng query test đọc stale snapshot.
-- Test cleanup xóa order, worker chạy muộn rồi lỗi hoặc tái tạo dữ liệu.
-- Test sau dùng chung context/DB và nhìn thấy side effect của test trước.
+- The worker is still in the executor queue and has not started.
+- The worker is waiting on a DB connection/lock or making an external API call.
+- The worker threw an exception; the publication remains pending for resubmission.
+- The consumer committed, yet the test query reads a stale snapshot.
+- Test cleanup deletes the order; the late-running worker then fails or recreates data.
+- A subsequent test shares the context/DB and observes side effects from the earlier test.
 
-**Deadline của phép quan sát không phải tín hiệu cancellation.** Đây là điểm khác biệt quan trọng nhất của bài học.
+**An observation deadline is not a cancellation signal.** This is the single most important distinction in this lesson.
 
-## 3. Bảng khái niệm: hủy và dọn không đồng nghĩa
+## 3. Concept Table: Canceling and Cleaning Up Are Not the Same
 
-| Khái niệm | Ý nghĩa | Không bảo đảm |
+| Concept | Meaning | Does not guarantee |
 | --- | --- | --- |
-| Cancellation request | Yêu cầu task ngừng | Worker chấp nhận và ngừng ngay |
-| Thread interruption | Đặt interrupt flag, có thể đánh thức blocking operation | Cưỡng bức dừng mọi I/O |
-| `ExecutorService.shutdown()` | Không nhận thêm task, để task hiện có xử lý theo cơ chế | Tất cả task đã kết thúc |
-| `ExecutorService.shutdownNow()` | Cố gắng interrupt task đang chạy, trả task chưa bắt đầu | Task đã dừng hoàn toàn |
-| `Future.cancel(true)` | Cố gắng hủy future và interrupt worker tùy implementation | Transaction/side effect được rollback |
-| Quiescence | Không còn công việc liên quan có thể ghi thêm | Có được chỉ vì một event được publish |
-| Cleanup | Giải phóng tài nguyên/fixture test | Đảo tác động đã commit ngoài transaction |
-| Rollback | Hủy thay đổi của **một** transaction chưa commit | Đảo transaction đã commit trước đó |
-| Compensation | Hành động nghiệp vụ để bù một side effect đã commit | Rollback nguyên tử mọi hệ thống |
-| Test timeout | Hết thời hạn quan sát | Worker tự bị hủy |
+| Cancellation request | Asks a task to stop | Worker accepts and stops immediately |
+| Thread interruption | Sets interrupt flag; can wake blocking operations | Forcibly stopping all I/O |
+| `ExecutorService.shutdown()` | Rejects new tasks, lets queued/active ones finish per mechanism | All tasks already finished |
+| `ExecutorService.shutdownNow()` | Attempts to interrupt running tasks, returns unstarted tasks | Tasks stopped completely |
+| `Future.cancel(true)` | Attempts to cancel future and interrupt worker per implementation | Transactions/side effects rolled back |
+| Quiescence | No related work remains that could write further | Achieved merely because an event was published |
+| Cleanup | Releases test resources/fixtures | Reverts committed out-of-transaction effects |
+| Rollback | Reverts changes of **one** uncommitted transaction | Reverts previously committed transactions |
+| Compensation | Business action offsetting a committed side effect | Atomic rollback across all systems |
+| Test timeout | Observation deadline expired | Worker canceled itself |
 
-Có ít nhất ba mệnh đề phải chứng minh riêng:
+At least three distinct claims must be proved separately:
 
-1. **Đã yêu cầu hủy** (`cancel` được gọi).
-2. **Đã xác nhận dừng** (worker/pool kết thúc thật).
-3. **Đã dọn an toàn** (không xóa nhầm dữ liệu hoặc để late writes).
+1. **Cancellation requested** (`cancel` called).
+2. **Termination verified** (worker/pool actually stopped).
+3. **Safely cleaned up** (no accidental data deletion or late writes).
 
-Một test chỉ assert `future.isCancelled()` không chứng minh đủ mệnh đề 2 và 3.
+A test asserting only `future.isCancelled()` does not sufficiently prove claims 2 and 3.
 
-## 4. Phân loại ownership trước khi đụng vào worker
+## 4. Classify Ownership Before Touching Workers
 
-| Đối tượng | Chủ sở hữu | Chính sách khi test fail |
+| Subject | Owner | Policy on test failure |
 | --- | --- | --- |
-| `ExecutorService` do test khởi tạo | Test | Cancel, shutdown, await termination hữu hạn |
-| `Future` của `executor.submit(...)` do test gọi | Test | Cancel khi an toàn, kiểm chứng worker kết thúc |
-| `CountDownLatch`/controlled gateway của fixture | Test | Release trong `finally`, không để deadlock |
-| `@ApplicationModuleListener` do Spring quản lý | Application infrastructure | Chờ outcome, quan sát failure, cô lập dữ liệu; không shutdown global executor |
-| Persistent Event Publication Registry | Application infrastructure | Bảo toàn pending/recovery theo policy |
-| Testcontainers riêng cho test | Fixture/suite | Quản lý vòng đời sau quiescence hoặc dispose môi trường cô lập |
-| Database/schema dùng chung | Suite/hạ tầng | Tránh `deleteAll()` khi có worker/test khác |
-| External sandbox service | Provider/contract bên ngoài | Dùng idempotency và compensation nếu có |
-| HTTP request đã được server chấp nhận | Client + server | Client cancel không tự cancel server operation |
+| `ExecutorService` created by the test | Test | Cancel, shutdown, bounded `awaitTermination` |
+| `Future` from test-invoked `executor.submit(...)` | Test | Cancel when safe, verify worker finished |
+| Fixture `CountDownLatch`/controlled gateway | Test | Release in `finally`, avoid deadlocks |
+| Spring-managed `@ApplicationModuleListener` | Application infrastructure | Await outcome, observe failures, isolate data; never shut down global executor |
+| Persistent Event Publication Registry | Application infrastructure | Preserve pending/recovery state per policy |
+| Test-dedicated Testcontainers | Fixture/suite | Manage lifecycle after quiescence or dispose isolated env |
+| Shared database/schema | Suite/infrastructure | Avoid `deleteAll()` while other workers/tests exist |
+| External sandbox service | External provider/contract | Use idempotency and compensation if available |
+| HTTP request accepted by server | Client + server | Client cancel does not automatically cancel server work |
 
-### Quy tắc sở hữu
+### Ownership Rule
 
-**Chỉ chủ động hủy khi test có handle hợp lệ và cancellation protocol phù hợp.** Nếu một event `OrderPlaced` đã commit là nghiệp vụ hợp lệ, việc test timeout không cho phép “xóa tất cả pending publications” để tránh cleanup.
+**Actively cancel only when the test holds a valid handle and an appropriate cancellation protocol exists.** If a committed `OrderPlaced` event represents valid business work, a test timing out does not justify “deleting all pending publications” as cleanup.
 
-Với Spring Modulith, thường cần **cô lập tài nguyên** bằng `orderId`/test run ID, **chờ business state**, **quan sát registry/retry**. Với test-owned executor, có thể cancel và chờ termination một cách xác định.
+With Spring Modulith, you generally **isolate resources** by `orderId`/test run ID, **await business state**, and **observe registry/retry state**. With a test-owned executor, you can cancel and await termination deterministically.
 
-## 5. Mẫu failure protocol cho một test bất đồng bộ
+## 5. Failure Protocol Pattern for an Asynchronous Test
 
 ~~~mermaid
 flowchart TD
-    A["Kích hoạt tác vụ"] --> B["Await completion criterion"]
-    B --> C{"Outcome đã biết?"}
-    C -- "READY" --> P["Assertion pass"]
-    C -- "FAILED terminal" --> F["Assertion fail + reason"]
-    C -- "Hết deadline" --> T["Timeout/unknown"]
-    P --> D["Cleanup bình thường"]
+    A["Trigger task"] --> B["Await completion criterion"]
+    B --> C{"Outcome known?"}
+    C -- "READY" --> P["Assertion passes"]
+    C -- "Terminal FAILED" --> F["Assertion fails + reason"]
+    C -- "Deadline expired" --> T["Timeout/unknown"]
+    P --> D["Normal cleanup"]
     F --> R["Failure handling"]
     T --> R
-    R --> O{"Test sở hữu cancellation handle?"}
-    O -- "Có" --> X["Request cancel và chờ termination"]
-    O -- "Không" --> I["Không kill global listener"]
-    X --> Q["Xác minh quiescence"]
+    R --> O{"Test owns cancellation handle?"}
+    O -- "Yes" --> X["Request cancel and await termination"]
+    O -- "No" --> I["Do not kill global listener"]
+    X --> Q["Verify quiescence"]
     I --> Q
-    Q --> S{"Cleanup an toàn?"}
-    S -- "Có" --> D
-    S -- "Không" --> Z["Lưu diagnostic, cô lập môi trường,<br/>không destructive cleanup"]
+    Q --> S{"Cleanup safe?"}
+    S -- "Yes" --> D
+    S -- "No" --> Z["Save diagnostics, isolate env,<br/>skip destructive cleanup"]
 ~~~
 
-Thứ tự thực dụng:
+Pragmatic order:
 
-1. Trigger bằng fixture riêng có correlation ID.
-2. Chờ outcome bắt buộc với deadline.
-3. Nếu fail, **ghi lại trạng thái cuối trước cleanup**.
-4. Xác định task nào do test sở hữu và có thể cancel.
-5. Với owned task: gửi cancel, chờ worker ngừng với deadline.
-6. Với Spring-managed event: không hủy bừa bãi, quan sát pending/retry/terminal state.
-7. Chỉ xóa fixture khi không còn late writer hoặc test environment được dispose cô lập.
-8. Nếu cleanup fail, **báo failure**, không nuốt exception.
+1. Trigger with an isolated fixture carrying a correlation ID.
+2. Await mandatory outcomes with a deadline.
+3. On failure, **capture final state before cleanup**.
+4. Identify which tasks are test-owned and cancelable.
+5. For owned tasks: request cancel and await worker termination with a deadline.
+6. For Spring-managed events: do not cancel indiscriminately; inspect pending/retry/terminal state.
+7. Delete fixtures only when no late writers remain or the isolated test environment is disposed.
+8. If cleanup fails, **report the failure** instead of swallowing exceptions.
 
-**Không viết vòng lặp cleanup vô hạn**. Một teardown treo sẽ làm CI khó chẩn đoán hơn nhiều so với một lỗi timeout rõ ràng.
+**Never write infinite cleanup loops.** A hanging teardown makes CI far harder to diagnose than a clear timeout error.
 
-## 6. Future.cancel(true) chỉ gửi yêu cầu hủy
+## 6. Future.cancel(true) Sends Only a Cancellation Request
 
-Java `Future.cancel(true)` cố gắng interrupt thread thực thi, tùy implementation và trạng thái task:
+Java's `Future.cancel(true)` attempts to interrupt the executing thread, depending on implementation and task state:
 
 ~~~java
 boolean cancellationRequested = future.cancel(true);
 ~~~
 
-Giá trị `true` không tự chứng minh underlying worker đã dừng hoặc mọi side effect đã rollback. Worker cần có điểm hợp tác:
+Returning `true` does not prove the underlying worker stopped or side effects rolled back. The worker needs cooperative checkpoints:
 
-- Kiểm tra `Thread.currentThread().isInterrupted()` trong vòng lặp tính toán dài.
-- Dùng blocking calls hỗ trợ `InterruptedException` khi phù hợp.
-- Không nuốt interruption rồi tiếp tục chạy mãi.
-- Giải phóng tài nguyên trong `finally`.
-- Có tín hiệu worker **exited**, không chỉ future cancelled.
-- Giữ transaction/commit boundary an toàn với side effects.
+- Check `Thread.currentThread().isInterrupted()` inside long computation loops.
+- Use blocking calls supporting `InterruptedException` when appropriate.
+- Never swallow interruptions and keep running forever.
+- Release resources inside `finally`.
+- Provide a worker **exited** signal, not just a cancelled future.
+- Keep transaction/commit boundaries safe with respect to side effects.
 
-### Phản mẫu nuốt InterruptedException
+### Anti-Pattern: Swallowing InterruptedException
 
 ~~~java
 while (true) {
@@ -172,14 +172,14 @@ while (true) {
         Thread.sleep(100);
         processNextItem();
     } catch (InterruptedException ignored) {
-        // Sai: worker phớt lờ yêu cầu dừng.
+        // Wrong: worker ignores the stop request.
     }
 }
 ~~~
 
-Nếu task bỏ qua interrupt, `shutdownNow()` có thể không làm pool terminate. Test phải báo lỗi cleanup, không gọi `Thread.stop()` hoặc đánh dấu dọn thành công.
+If a task ignores interrupts, `shutdownNow()` may fail to terminate the pool. The test must report a cleanup failure rather than calling `Thread.stop()` or marking cleanup successful.
 
-### Worker test-owned có finally signal
+### Test-Owned Worker with a finally Signal
 
 ~~~java
 final class BlockingWorker implements Callable<Void> {
@@ -192,7 +192,7 @@ final class BlockingWorker implements Callable<Void> {
         entered.countDown();
 
         try {
-            // Test-only: chờ đến khi bị interrupt.
+            // Test-only: wait until interrupted.
             new CountDownLatch(1).await();
             return null;
         } finally {
@@ -202,9 +202,9 @@ final class BlockingWorker implements Callable<Void> {
 }
 ~~~
 
-Đây là **fixture thử cancellation**, không phải pattern để production worker chờ một latch không bao giờ mở.
+This is a **fixture for testing cancellation**, not a pattern for production workers waiting on a latch that never opens.
 
-## 7. Test thực hành đầy đủ: cancel owned worker và awaitTermination
+## 7. Full Practice Test: Canceling an Owned Worker and awaitTermination
 
 **`src/test/java/com/example/shop/testing/OwnedWorkerCleanupTest.java`**
 
@@ -244,18 +244,18 @@ class OwnedWorkerCleanupTest {
         assertThat(worker.entered.await(2, TimeUnit.SECONDS))
                 .isTrue();
 
-        // Nếu một assertion tiếp theo fail,
-        // @AfterEach vẫn xử lý resource mà test sở hữu.
+        // Even if a subsequent assertion fails,
+        // @AfterEach still cleans up the test-owned resource.
     }
 
     @AfterEach
     void cleanup() throws InterruptedException {
         if (future != null) {
-            future.cancel(true); // Yêu cầu hủy.
+            future.cancel(true); // Request cancellation.
         }
 
         if (executor != null) {
-            executor.shutdownNow(); // Chỉ owned executor.
+            executor.shutdownNow(); // Owned executor only.
             assertThat(executor.awaitTermination(
                     3, TimeUnit.SECONDS))
                     .as("Owned worker must terminate")
@@ -290,19 +290,19 @@ class OwnedWorkerCleanupTest {
 }
 ~~~
 
-### Vì sao thiết kế này an toàn hơn?
+### Why Is This Design Safer?
 
-- Executor được tạo **cho một test**, không phải bean executor Spring-wide.
-- Worker hợp tác với interruption vì `CountDownLatch.await()` ném `InterruptedException`.
-- `@AfterEach` có null guards khi setup fail một phần.
-- `awaitTermination(3s)` mới là bằng chứng pool thực sự dừng.
-- `exited` xác nhận `finally` chạy nếu worker đã bắt đầu.
+- The executor is created **for one test**, not a Spring-wide executor bean.
+- The worker cooperates with interruption because `CountDownLatch.await()` throws `InterruptedException`.
+- `@AfterEach` includes null guards if setup partially fails.
+- `awaitTermination(3s)` provides actual proof the pool stopped.
+- `exited` confirms `finally` ran if the worker ever started.
 
-**Lưu ý:** `future.cancel(true)` có thể được gọi trước khi task bắt đầu; khi ấy `entered` và `exited` chưa chắc mở. Ví dụ chỉ kiểm tra `exited` khi worker từng `entered`. Nếu worker bị block trong I/O không interruptible, `awaitTermination` có thể trả false và bài test phải fail.
+**Note:** `future.cancel(true)` may run before the task starts; then `entered` and `exited` might never open. The example only checks `exited` when the worker actually `entered`. If a worker blocks in uninterruptible I/O, `awaitTermination` can return false and the test must fail.
 
-**Cấm áp dụng máy móc `shutdownNow()` lên `TaskExecutor` chung của Spring application**: bạn có thể hủy task của nhiều module hoặc test khác.
+**Never blindly call `shutdownNow()` on the Spring application's shared `TaskExecutor`**: you could kill tasks belonging to other modules or tests.
 
-## 8. CompletableFuture.cancel không đồng nghĩa interrupt task gốc
+## 8. CompletableFuture.cancel Does Not Mean Interrupting the Underlying Task
 
 ~~~java
 CompletableFuture<Void> future =
@@ -311,20 +311,20 @@ CompletableFuture<Void> future =
 future.cancel(true);
 ~~~
 
-Với `CompletableFuture`, tham số `mayInterruptIfRunning` **không được dùng để điều khiển interruption như cách `FutureTask` có thể làm**; cancellation chủ yếu là trạng thái completion exception. Underlying computation có thể tiếp tục chạy.
+For `CompletableFuture`, the `mayInterruptIfRunning` parameter **is not used to control interruption the way `FutureTask` can**; cancellation primarily records exceptional completion state. The underlying computation can continue running.
 
-| API | Có thể yêu cầu interrupt worker? | Chứng minh worker đã kết thúc? |
+| API | Can request worker interrupt? | Proves worker finished? |
 | --- | --- | --- |
-| `FutureTask.cancel(true)` | Có thể | Không |
-| `CompletableFuture.cancel(true)` | Không nên dựa vào `true` để interrupt | Không |
-| `Thread.interrupt()` | Có | Không |
-| `ExecutorService.shutdownNow()` | Thử interrupt | Không |
-| `ExecutorService.awaitTermination(...)` | Đợi executor kết thúc | Có thể xác minh theo deadline |
-| Public business state terminal | Không điều khiển thread | Xác minh nghiệp vụ, không nhất thiết pool idle |
+| `FutureTask.cancel(true)` | Possibly | No |
+| `CompletableFuture.cancel(true)` | Do not rely on `true` to interrupt | No |
+| `Thread.interrupt()` | Yes | No |
+| `ExecutorService.shutdownNow()` | Attempts interrupt | No |
+| `ExecutorService.awaitTermination(...)` | Waits for executor termination | Can verify within deadline |
+| Public terminal business state | Does not control threads | Verifies business state, not necessarily idle pool |
 
-Nếu `CompletableFuture` dùng cho business operation, hãy thiết kế cooperative cancellation token hoặc cancellation API riêng, và tách tín hiệu “completion bị hủy” khỏi bằng chứng **worker thực sự quiescent**.
+If `CompletableFuture` is used for a business operation, design a cooperative cancellation token or explicit cancellation API, and separate “completion cancelled” from proof that **the worker is actually quiescent**.
 
-Ví dụ token:
+Token example:
 
 ~~~java
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -345,11 +345,11 @@ final class StopToken {
 }
 ~~~
 
-Token chỉ có ích nếu worker kiểm tra nó **ở điểm an toàn** và không ghi side effect trái contract sau khi chấp nhận hủy.
+A token helps only if the worker checks it **at safe points** and avoids writing contract-violating side effects after accepting cancellation.
 
-## 9. Cancellation không rollback side effect đã commit
+## 9. Cancellation Does Not Roll Back Committed Side Effects
 
-Giả sử một worker thực hiện:
+Suppose a worker executes:
 
 ~~~text
 BEGIN T2
@@ -359,41 +359,41 @@ POST external shipping API
 Wait for provider response...
 ~~~
 
-Nếu test yêu cầu cancel **sau COMMIT T2**:
+If the test requests cancellation **after COMMIT T2**:
 
-- Row task đã commit **không tự biến mất**.
-- Provider có thể đã nhận request dù HTTP client bị interrupt.
-- Retry sau cancellation có thể tạo side effect trùng nếu không có idempotency.
-- Outer `@Transactional` ở test thread không rollback transaction T2 của worker thread.
+- The committed task row **does not vanish automatically**.
+- The provider may already have received the request even if the HTTP client was interrupted.
+- Retries after cancellation can duplicate side effects without idempotency.
+- An outer `@Transactional` on the test thread does not roll back transaction T2 on the worker thread.
 
-| Mốc cancel | Điều cần cân nhắc |
+| Cancellation point | Considerations |
 | --- | --- |
-| Trước khi task được schedule | Có thể hủy task chưa chạy |
-| Khi worker đang trong T2 | Cần bảo đảm transaction rollback hoặc trạng thái nhất quán |
-| Sau T2 commit | Có thể cần cleanup dữ liệu test hoặc compensation |
-| Sau external request | Phải theo dõi receipt/cancellation contract của provider |
-| Trong retry wait | Publication có thể pending và được giao lại |
+| Before task is scheduled | Unstarted task may be canceled |
+| While worker is inside T2 | Ensure transaction rollback or consistent state |
+| After T2 commits | May require test data cleanup or compensation |
+| After external request | Must follow provider receipt/cancellation contract |
+| During retry wait | Publication may remain pending and be redelivered |
 
-**Cleanup** là quản lý fixture/tài nguyên test. **Compensation** là một hành động nghiệp vụ đảo side effect đã commit (ví dụ hủy nhãn vận chuyển sandbox) và có thể thất bại; nó không phải database rollback.
+**Cleanup** manages test fixtures/resources. **Compensation** is a business action reversing a committed side effect (e.g., voiding a sandbox shipping label) and can itself fail; it is not a database rollback.
 
-## 10. Không lạm dụng cancellation lên Spring Modulith listener
+## 10. Do Not Misuse Cancellation Against Spring Modulith Listeners
 
-Một lệnh tạo order có thể là nghiệp vụ hợp lệ đã commit, kể cả khi integration test hết deadline. `@ApplicationModuleListener` không tự trả một `Future` trực tiếp cho `orders.place(...)`; test không có quyền gọi `cancel(true)` đối với riêng callback ấy nếu application không cung cấp cancellation protocol.
+An order creation command may be valid committed business work even when an integration test exceeds its deadline. `@ApplicationModuleListener` does not return a `Future` directly to `orders.place(...)`; tests have no right to call `cancel(true)` on that individual callback unless the application explicitly provides a cancellation protocol.
 
-Thay vì shutdown global executor:
+Instead of shutting down the global executor:
 
-1. Chờ consumer outcome hoặc state terminal theo `orderId`.
-2. Ghi lại listener error, DB state, publication pending/retry nếu có.
-3. Dùng fixture/namespace riêng, không xóa shared tables.
-4. Giữ pending publication cho recovery test khi cần.
-5. Nếu side effect đã commit, dùng cleanup/compensation theo contract.
-6. Nếu cần shutdown behavior, viết **một bài test lifecycle riêng** sở hữu context/executor tương ứng.
+1. Await consumer outcomes or terminal states by `orderId`.
+2. Capture listener errors, DB state, and pending/retry publications if present.
+3. Use isolated fixtures/namespaces instead of wiping shared tables.
+4. Preserve pending publications for recovery tests when required.
+5. If side effects committed, use cleanup/compensation per contract.
+6. If shutdown behavior itself is under test, write **a dedicated lifecycle test** owning its context/executor.
 
-**Không tạo “cancel all listeners” chỉ để CI xanh**. Hành động đó có thể làm mất công việc nghiệp vụ hoặc phá bài test khác dùng cùng application context.
+**Never build a “cancel all listeners” hack just to turn CI green.** That can destroy business work or break other tests sharing the application context.
 
-## 11. Spring Modulith case study: orders → fulfillment
+## 11. Spring Modulith Case Study: orders → fulfillment
 
-Cấu trúc ví dụ:
+Example structure:
 
 ~~~text
 com.example.shop
@@ -417,13 +417,13 @@ com.example.shop
             └── FulfillmentTaskRepository.java
 ~~~
 
-Theo cách nhận diện module mặc định, hai package trực tiếp dưới `com.example.shop` là application modules. Public event `OrderPlaced` nằm trong root package của `orders`; implementation JPA ở `internal` không nên bị module khác truy cập.
+Under default module detection, the two direct packages under `com.example.shop` are application modules. Public event `OrderPlaced` sits in `orders`'s root package; JPA implementation in `internal` must not be accessed by other modules.
 
-**Completion criterion:** Consumer đã tạo fulfillment task cho đúng order, T2 commit và public query trả `READY`. Điều này chưa hứa một external shipping job đã hoàn tất.
+**Completion criterion:** The consumer created a fulfillment task for the matching order, T2 committed, and the public query returns `READY`. This does not promise an external shipping job finished.
 
-## 12. Mã Java của producer và event contract
+## 12. Producer Java Code and Event Contract
 
-### Application entry point
+### Application Entry Point
 
 **`src/main/java/com/example/shop/ShopApplication.java`**
 
@@ -444,7 +444,7 @@ public class ShopApplication {
 }
 ~~~
 
-### Public commands và event
+### Public Commands and Event
 
 **`src/main/java/com/example/shop/orders/OrderCommands.java`**
 
@@ -468,7 +468,7 @@ import java.util.UUID;
 public record OrderPlaced(UUID orderId) {}
 ~~~
 
-### JPA source entity
+### JPA Source Entity
 
 **`src/main/java/com/example/shop/orders/internal/persistence/OrderEntity.java`**
 
@@ -519,7 +519,7 @@ public interface OrderRepository
         extends JpaRepository<OrderEntity, UUID> {}
 ~~~
 
-### Service publish event trong T1
+### Service Publishing Event Inside T1
 
 **`src/main/java/com/example/shop/orders/internal/OrderApplicationService.java`**
 
@@ -565,10 +565,10 @@ class OrderApplicationService implements OrderCommands {
 }
 ~~~
 
-`publishEvent(...)` xảy ra trong transaction T1. Khi gọi qua Spring transaction proxy mà không có transaction bên ngoài, commit của T1 được xử lý trước khi lời gọi hoàn tất thành công. **Không đồng nghĩa consumer T2 đã commit**.
-## 13. Consumer Spring Modulith và side effect ở transaction T2
+`publishEvent(...)` runs inside transaction T1. When invoked through a Spring transaction proxy with no outer transaction, T1 commit is handled before the call returns successfully. **This does not mean consumer T2 has committed.**
+## 13. Spring Modulith Consumer and Side Effects in Transaction T2
 
-### Public query API
+### Public Query API
 
 **`src/main/java/com/example/shop/fulfillment/PreparationState.java`**
 
@@ -593,9 +593,9 @@ public interface FulfillmentQueries {
 }
 ~~~
 
-`NOT_OBSERVED` chỉ có nghĩa chưa nhìn thấy task; không tự xác định worker đang xử lý, thất bại terminal hay event đã mất.
+`NOT_OBSERVED` only means the task is not visible yet; it does not determine whether the worker is processing, terminally failed, or the event was lost.
 
-### JPA task và repository
+### JPA Task and Repository
 
 **`src/main/java/com/example/shop/fulfillment/internal/persistence/FulfillmentTask.java`**
 
@@ -636,7 +636,7 @@ public interface FulfillmentTaskRepository
         extends JpaRepository<FulfillmentTask, UUID> {}
 ~~~
 
-### Listener xử lý sau commit
+### After-Commit Listener
 
 **`src/main/java/com/example/shop/fulfillment/internal/OrderPlacedListener.java`**
 
@@ -668,11 +668,11 @@ class OrderPlacedListener {
 }
 ~~~
 
-`@ApplicationModuleListener` thường kết hợp listener hậu commit, async và transaction mới theo Spring Modulith version/config tương thích. Đây là **application-managed listener**, không phải future mà test trực tiếp sở hữu. Việc gọi `tasks.save(...)` chưa chứng minh T2 đã commit; JPA flush/constraint có thể fail sau đó.
+`@ApplicationModuleListener` typically combines an after-commit, async listener with a new transaction per compatible Spring Modulith version/configuration. This is an **application-managed listener**, not a future owned directly by the test. Calling `tasks.save(...)` does not prove T2 committed; JPA flush/constraints can still fail afterward.
 
-**Giới hạn happy path:** `existsById` rồi `save` chưa an toàn tuyệt đối trước duplicate delivery đồng thời. Một invocation có thể vướng unique constraint và để publication pending.
+**Happy-path limitation:** `existsById` then `save` is not completely safe under concurrent duplicate delivery. One invocation can hit a unique constraint and leave the publication pending.
 
-### Query service nhìn state đã commit
+### Query Service Observing Committed State
 
 **`src/main/java/com/example/shop/fulfillment/internal/FulfillmentQueryService.java`**
 
@@ -707,9 +707,9 @@ class FulfillmentQueryService implements FulfillmentQueries {
 }
 ~~~
 
-Query consumer qua public module API giúp test xác nhận dữ liệu đã visible mà không import repository trong `fulfillment.internal`.
+Querying the consumer through its public module API lets tests verify data visibility without importing repositories inside `fulfillment.internal`.
 
-## 14. Producer module test không thay thế consumer completion
+## 14. Producer Module Tests Do Not Replace Consumer Completion
 
 **`src/test/java/com/example/shop/orders/OrderPublicationTest.java`**
 
@@ -755,11 +755,11 @@ class OrderPublicationTest {
 }
 ~~~
 
-`PublishedEvents` chỉ chứng minh producer đã phát event trong test; **chưa** chứng minh T1 commit ở thời điểm event được quan sát, listener đã chạy, T2 commit hoặc publication sống qua restart. `anySatisfy` chỉ đòi ít nhất một event khớp, không chứng minh exactly one.
+`PublishedEvents` only proves the producer emitted the event in the test; it does **not** prove T1 had committed when the event was observed, that the listener ran, that T2 committed, or that the publication survives restarts. `anySatisfy` only requires at least one matching event, not exactly one.
 
-Không thêm code tắt listener vào teardown producer-only test: consumer có thể không được bootstrap trong `@ApplicationModuleTest`. Muốn kiểm tra việc consumer xử lý và failure path, hãy dùng integration test thật.
+Never add listener-shutdown code to producer-only test teardowns: the consumer may not even be bootstrapped in `@ApplicationModuleTest`. Use real integration tests to test consumer processing and failure paths.
 
-## 15. Cross-module integration: chờ business outcome
+## 15. Cross-Module Integration: Awaiting the Business Outcome
 
 **`src/test/java/com/example/shop/OrderFulfillmentIntegrationTest.java`**
 
@@ -810,59 +810,59 @@ class OrderFulfillmentIntegrationTest {
 }
 ~~~
 
-### Khi assertion pass
+### When the Assertion Passes
 
-Test đã quan sát task của đúng `orderId` sau commit. Không cần cancel listener; nghiệp vụ được yêu cầu đã hoàn thành. Tuy nhiên, READY không tự chứng minh không còn retry/duplicate publication hay external job đang chạy.
+The test observed the task for the exact `orderId` after commit. No listener cancellation is needed; the required business step completed. Still, `READY` does not by itself prove there are no pending retries/duplicates or running external jobs.
 
-### Khi assertion timeout
+### When the Assertion Times Out
 
-- **Không tự gọi `shutdownNow()` lên Spring global executor.**
-- Lưu ID, trạng thái cuối, listener errors và pending publication nếu có.
-- Không xóa cả bảng trong database chung vì worker còn có thể chạy.
-- Phân biệt chưa đủ thời gian với lỗi logic, transaction rollback hoặc stale read.
-- Nếu cần cleanup, dùng fixture isolation hoặc một protocol cho quiescence được ứng dụng hỗ trợ.
+- **Do not call `shutdownNow()` on the Spring global executor.**
+- Record the ID, last state, listener errors, and pending publications if any.
+- Do not wipe entire tables in a shared database because workers may still be running.
+- Distinguish insufficient time from logic errors, transaction rollbacks, or stale reads.
+- When cleanup is needed, use fixture isolation or an application-supported quiescence protocol.
 
-### Không bọc test trong outer @Transactional
+### Never Wrap the Test in an Outer @Transactional
 
-Nếu method test được `@Transactional` bao ngoài, `orders.place(...)` với propagation `REQUIRED` có thể tham gia transaction test và bị rollback khi test kết thúc. Listener `AFTER_COMMIT` khi ấy không chạy, dẫn tới timeout sai mục tiêu. Để service tự commit T1; dọn dữ liệu bằng chiến lược độc lập.
+If the test method is wrapped in `@Transactional`, `orders.place(...)` with `REQUIRED` propagation can join the test transaction and be rolled back at test end. `AFTER_COMMIT` listeners then never run, causing misleading timeouts. Let the service commit T1 naturally; clean up data with an independent strategy.
 
-## 16. @AfterEach có thể xóa fixture trước khi worker hoàn tất
+## 16. @AfterEach Can Delete Fixtures Before Workers Finish
 
-Một anti-pattern:
+An anti-pattern:
 
 ~~~java
 @Test
 void bad_test() {
     orders.place("CUS-CLEANUP");
-    // Return ngay, listener chưa chắc xong.
+    // Returns immediately; listener may not be done.
 }
 
 @AfterEach
 void cleanup() {
     fixture.deleteAllOrders();
-    // Có thể xóa source khi listener còn đọc.
+    // May delete source data while listener is still reading.
 }
 ~~~
 
-JUnit chạy `@AfterEach` sau test method, **không đợi mọi task Spring executor đã hoàn tất**.
+JUnit runs `@AfterEach` after the test method returns, **without waiting for all Spring executor tasks to finish**.
 
-### Quy tắc failure-aware cleanup
+### Rules for Failure-Aware Cleanup
 
-1. Lưu danh sách `orderId` do test tạo, không xóa dữ liệu ngoài scope.
-2. Chờ completion criterion **trong test method** khi đó là claim đang kiểm tra.
-3. Nếu fail, chụp diagnostics **trước destructive cleanup**.
-4. Với test-owned task, cancel + await termination có deadline.
-5. Với application event, không kill global listener; giữ isolated fixture/DB.
-6. Không xóa publication pending nếu test/recovery còn phụ thuộc.
-7. Cleanup idempotent, chạy được khi setup mới thành công một phần.
-8. Báo cleanup failure, không ignore exception.
-9. Không dùng `Thread.sleep` để đoán đã hết late writers.
+1. Track the `orderId`s created by the test; never delete data outside scope.
+2. Wait for completion criteria **inside the test method** when that is the claim under test.
+3. On failure, capture diagnostics **before destructive cleanup**.
+4. For test-owned tasks, cancel + await termination with a deadline.
+5. For application events, do not kill global listeners; maintain isolated fixtures/DBs.
+6. Never delete pending publications if recovery tests depend on them.
+7. Make cleanup idempotent so it works even after partial setup failure.
+8. Report cleanup failures; never ignore exceptions.
+9. Never use `Thread.sleep` to guess that late writers are gone.
 
-### Pseudocode khi có workflow status và worker tracker
+### Pseudocode When Workflow Status and Worker Tracker Exist
 
 ~~~java
-// Pseudocode: các API workflow/tracker/fixture do dự án
-// thiết kế, không có sẵn trong Spring Modulith.
+// Pseudocode: workflow/tracker/fixture APIs are project-designed
+// and not built into Spring Modulith.
 @AfterEach
 void cleanupOrders() {
     for (UUID id : testOwnedOrderIds) {
@@ -872,15 +872,15 @@ void cleanupOrders() {
             fixture.deleteByOrderId(id);
         } else {
             diagnostics.capture(id, state);
-            // Không destructive cleanup khi late write còn có thể.
+            // Skip destructive cleanup while late writes remain possible.
         }
     }
 }
 ~~~
 
-**Không copy chạy ngay:** `workflow`, `tracker`, `fixture` và `diagnostics` là test hooks. `isQuiescent` cần bằng chứng theo consumer/executor/registry thực, không suy ra từ một sleep cố định.
+**Do not copy-paste to run as-is:** `workflow`, `tracker`, `fixture`, and `diagnostics` are test hooks. `isQuiescent` requires evidence from the actual consumer/executor/registry, never inferred from a fixed sleep.
 
-## 17. Khi cleanup cũng lỗi: đừng che assertion gốc
+## 17. When Cleanup Also Fails: Do Not Mask the Original Assertion
 
 ~~~text
 TEST FAILURE:
@@ -890,18 +890,18 @@ CLEANUP FAILURE:
     Owned executor did not terminate after 3 s
 ~~~
 
-Hai lỗi đều có giá trị. Nếu teardown dùng `catch(Exception ignored)`, resource leak bị che. Nếu `finally` ném lỗi mới và mất stack trace đầu, chẩn đoán cũng khó.
+Both failures are valuable. If teardown uses `catch(Exception ignored)`, resource leaks are hidden. If `finally` throws a new error and discards the first stack trace, diagnosis also suffers.
 
-Hướng triển khai:
+Implementation guidelines:
 
-- Assertion business ở test body.
-- Cleanup owned resources ở `@AfterEach`/`finally` phù hợp.
-- Khi termination không đạt, ném assertion rõ tên resource/deadline.
-- Lưu `orderId`, last state, listener exception và retry status.
-- Để JUnit hiển thị cả assertion và lifecycle failures; nếu bắt lỗi thủ công thì giữ root cause (ví dụ `addSuppressed`).
-- Không dùng `System.exit`, `Thread.stop` hoặc vô hạn retry trong cleanup.
+- Keep business assertions in the test body.
+- Clean up owned resources in `@AfterEach`/`finally` as appropriate.
+- When termination fails, throw an assertion clearly naming the resource and deadline.
+- Record `orderId`, last state, listener exceptions, and retry status.
+- Let JUnit surface both assertion and lifecycle failures; if catching manually, preserve the root cause (e.g., `addSuppressed`).
+- Never use `System.exit`, `Thread.stop`, or infinite retries inside cleanup.
 
-### Dữ liệu diagnostic gợi ý
+### Suggested Diagnostic Data
 
 ~~~text
 testName=OrderFulfillmentIntegrationTest
@@ -917,34 +917,34 @@ cleanupAction=SKIPPED_NOT_QUIESCENT
 elapsedWaitMs=...
 ~~~
 
-Những field này là **mẫu instrumentation**, không phải log Spring Modulith tự sinh nguyên dạng. Không log thông tin nhạy cảm không cần thiết.
+These fields are **instrumentation examples**, not verbatim logs auto-emitted by Spring Modulith. Avoid logging unnecessary sensitive information.
 
-## 18. @DirtiesContext và shutdown Spring không phải cancel API
+## 18. @DirtiesContext and Spring Shutdown Are Not a Cancel API
 
-Spring TestContext có thể cache application context. Một test method return không nhất thiết làm context close ngay; nhưng `@DirtiesContext`, kết thúc suite hoặc shutdown explicit có thể bắt đầu đóng executor/bean.
+Spring TestContext can cache application contexts. A test method returning does not necessarily close the context immediately; however, `@DirtiesContext`, suite completion, or explicit shutdown can start closing executors and beans.
 
 ~~~text
 Test fails/returns
-   -> @DirtiesContext hoặc shutdown
-   -> executor/DataSource/EntityManagerFactory đóng
-   -> listener vẫn còn chạy
-   -> DB connection hoặc bean bị đóng
-   -> exception tới sau kết quả test
+   -> @DirtiesContext or shutdown
+   -> executor/DataSource/EntityManagerFactory closes
+   -> listener still running
+   -> DB connection or beans closed
+   -> exception arrives after test result
 ~~~
 
-`@DirtiesContext` có ích khi context state thực sự không thể tái sử dụng, **không phải nút cancel listener**.
+`@DirtiesContext` is useful when context state is genuinely non-reusable, **not as a listener cancel button**.
 
-Cần xem:
+Check:
 
-- Worker còn active/queued khi context close không?
-- `ThreadPoolTaskExecutor` có shutdown/wait policy nào theo version?
-- Có pending publications sẽ retry khi context mới start không?
-- TestContext cache có trỏ tới container đã dừng không?
-- Ngưỡng await termination có hữu hạn không?
+- Are workers still active/queued when the context closes?
+- Which shutdown/wait policy does `ThreadPoolTaskExecutor` use in your version?
+- Will pending publications retry when a new context starts?
+- Does the TestContext cache point to a stopped container?
+- Is the await-termination threshold finite?
 
-Tách **business completion test** (đợi READY) khỏi **shutdown semantics test** (sở hữu và đóng context/executor). Không trộn hai mục tiêu rồi tăng timeout khi fixture lifecycle sai.
+Separate **business completion tests** (waiting for READY) from **shutdown semantics tests** (owning and closing context/executor). Do not conflate both goals and bump timeouts when fixture lifecycles are broken.
 
-## 19. Testcontainers: worker không được ghi vào DB đã đóng
+## 19. Testcontainers: Workers Must Not Write to a Closed Database
 
 ~~~mermaid
 sequenceDiagram
@@ -961,7 +961,7 @@ sequenceDiagram
     DB-->>W: Connection closed
 ~~~
 
-Khung Testcontainers:
+Testcontainers skeleton:
 
 ~~~java
 package com.example.shop;
@@ -982,81 +982,81 @@ class FulfillmentPostgresTest {
     static PostgreSQLContainer<?> postgres =
             new PostgreSQLContainer<>("postgres:16-alpine");
 
-    // Inject OrderCommands và FulfillmentQueries.
-    // Test await business READY với database production-like.
+    // Inject OrderCommands and FulfillmentQueries.
+    // Test awaits business READY with a production-like database.
 }
 ~~~
 
-Đây là khung, chưa có test method; cần Testcontainers Jupiter/PostgreSQL, Spring Boot Testcontainers, JDBC driver và runtime. `@ServiceConnection` hỗ trợ từ Spring Boot 3.1+, cần version tương thích.
+This is a skeleton without test methods yet; it needs Testcontainers Jupiter/PostgreSQL, Spring Boot Testcontainers, a JDBC driver, and container runtime. `@ServiceConnection` is available from Spring Boot 3.1+; ensure compatible versions.
 
-**Lưu ý lifecycle:**
+**Lifecycle notes:**
 
-- Container startup và business await có budget riêng.
-- Spring TestContext cache và Testcontainers lifecycle không tự đồng bộ.
-- Nếu context còn cache nhưng container của class trước đã stop, DB connection sẽ fail.
-- Recovery test cần persistent storage sống qua restart/resubmit.
-- Với DB dùng chung, không stop container khi test khác còn sử dụng.
-- Dùng migration thật ở integration test quan trọng nếu production sử dụng Flyway/Liquibase.
+- Container startup and business awaits have separate budgets.
+- Spring TestContext cache and Testcontainers lifecycles do not synchronize automatically.
+- If a context stays cached while the previous class's container stopped, DB connections will fail.
+- Recovery tests need persistent storage surviving restarts/resubmission.
+- With shared DBs, never stop containers while other tests still use them.
+- Run real migrations in key integration tests if production uses Flyway/Liquibase.
 
-Không tăng Awaitility để che container/schema lỗi. Nếu worker không dừng, báo failure và xử lý test environment cô lập đúng policy.
+Never raise Awaitility timeouts to hide container/schema errors. If workers fail to stop, report the failure and handle isolated test environments per policy.
 
-## 20. Event Publication Registry: pending không phải rác để xóa
+## 20. Event Publication Registry: Pending Is Not Garbage to Delete
 
-Khi Spring Modulith Event Publication Registry được cấu hình với adapter lưu trữ, publications có thể được theo dõi theo trạng thái chưa xử lý/đã xử lý.
+When Spring Modulith's Event Publication Registry is configured with a storage adapter, publications are tracked as incomplete or completed.
 
 ~~~text
-T1 commit OrderPlaced
-   -> publication được theo dõi
-   -> consumer T2 lỗi
-   -> publication có thể pending
-   -> test timeout
-   -> @AfterEach xóa publication
-   -> mất bằng chứng cần phục hồi
+T1 commits OrderPlaced
+   -> publication tracked
+   -> consumer T2 fails
+   -> publication may remain pending
+   -> test times out
+   -> @AfterEach deletes publication
+   -> evidence needed for recovery is lost
 ~~~
 
-Xóa pending publication để “làm sạch DB” có thể làm reliability test vô nghĩa. Trong production, đó còn có thể là mất công việc nghiệp vụ.
+Deleting pending publications to “clean the DB” can render reliability tests meaningless. In production, it can also mean dropping real business work.
 
-| Quan sát | Điều được biết | Điều chưa được biết |
+| Observation | What is known | What is unknown |
 | --- | --- | --- |
-| `PublishedEvents` có event | Producer đã publish | Consumer đã chạy |
-| Registry pending | Theo registry, publication chưa hoàn tất | Business chắc đã FAILED terminal |
-| Registry completed | Listener xử lý thành công theo semantics registry | External job cuối đã hoàn tất |
-| Task READY | Side effect đã được ghi và đọc | Mọi duplicate/retry đã quiescent |
-| Test timeout | Outcome chưa được quan sát đúng hạn | Worker đã bị hủy |
+| `PublishedEvents` contains event | Producer published | Consumer ran |
+| Registry pending | Per registry, publication is incomplete | Business definitely reached terminal FAILED |
+| Registry completed | Listener succeeded per registry semantics | External downstream job finished |
+| Task READY | Side effect persisted and readable | All duplicates/retries are quiescent |
+| Test timeout | Outcome not observed within deadline | Worker was canceled |
 
-Nếu yêu cầu là event sống qua restart, test phải giữ registry/storage, inject lỗi, quan sát pending, resubmit/restart theo adapter và chờ kết quả cuối. **Không mặc định có retry vô hạn hay exactly-once** chỉ vì `@ApplicationModuleListener`.
+If events are promised to survive restarts, tests must preserve the registry/storage, inject faults, observe pending state, resubmit/restart per adapter, and await the final result. **Do not assume infinite retries or exactly-once** merely from `@ApplicationModuleListener`.
 
-## 21. Replay/duplicate có thể tạo lại task sau cleanup
+## 21. Replay/Duplicate Can Recreate Tasks After Cleanup
 
 ~~~text
 Attempt A -> INSERT task -> COMMIT
-Test thấy READY -> cleanup DELETE task
-Attempt B retry -> INSERT task lại
-Test tiếp theo thấy dữ liệu "ma"
+Test sees READY -> cleanup DELETE task
+Attempt B retries -> INSERT task again
+Next test sees "ghost" data
 ~~~
 
-Handler mẫu `existsById` rồi `save` có race nếu hai invocation đồng thời đều thấy chưa tồn tại. Primary key có thể ngăn hai row nhưng một invocation vẫn ném unique violation và publication pending.
+The sample handler `existsById` then `save` has a race if two concurrent invocations both observe non-existence. The primary key can prevent two rows, yet one invocation still throws a unique violation and leaves the publication pending.
 
-Để bảo vệ reliability, tách test:
+To protect reliability, test separately:
 
-- Giao lại event tuần tự không tạo effect trùng.
-- Giao trùng đồng thời không gây retry vô hạn.
-- Event cũ không làm state đi lùi nếu có revision.
-- Recovery sau failure không nhân đôi side effect.
-- Registry/retry state đạt policy phù hợp.
+- Sequential redelivery creates no duplicate effects.
+- Concurrent duplicates cause no infinite retries.
+- Older events do not regress state when revisions exist.
+- Recovery after failure does not multiply side effects.
+- Registry/retry state complies with policy.
 
-Một test quan sát `READY` **không tự chứng minh** không còn late retry. Cần quiescence tracking hoặc fixture isolation khi muốn xóa dữ liệu.
+A test observing `READY` **does not automatically prove** no late retries remain. Quiescence tracking or fixture isolation is needed before deleting data.
 
-## 22. HTTP client cancel không làm server tự dừng
+## 22. HTTP Client Cancellation Does Not Automatically Stop the Server
 
 ~~~text
 POST /api/orders -> 202 Accepted + orderId
 GET /api/orders/{id}/status -> PROCESSING
-Client timeout/cancel
-Server vẫn có thể chạy listener và commit T2
+Client times out / cancels
+Server may still run listener and commit T2
 ~~~
 
-Việc client đóng request không chứng minh server đã cancel operation. Nếu business hỗ trợ cancellation, phải có API và state riêng, ví dụ:
+Closing an HTTP request on the client does not prove the server canceled the operation. If the business supports cancellation, it needs a dedicated API and state, for example:
 
 ~~~http
 POST /api/orders/{id}/cancel
@@ -1070,51 +1070,51 @@ GET /api/orders/{id}/status
 {"orderId":"...", "state":"CANCELLED"}
 ~~~
 
-Đây là API giả định, không phải endpoint Spring Modulith tự có. Server phải thiết kế cancellation, idempotency và compensation cho side effect đã commit; test phải chờ `CANCELLED` terminal thay vì coi `202` là đã hủy.
+This is a hypothetical API, not endpoints built into Spring Modulith. The server must design cancellation, idempotency, and compensation for committed side effects; tests must await terminal `CANCELLED` rather than treating `202` as already canceled.
 
-Không gọi business cancellation chỉ để dọn một test đang chứng minh task READY, vì sẽ làm thay đổi chính nghiệp vụ cần kiểm chứng.
-## 23. Failure injection: chứng minh cả đường cleanup khi assertion thất bại
+Do not invoke business cancellation just to clean up a test verifying task `READY`, as that alters the very business behavior under test.
+## 23. Failure Injection: Proving Cleanup Paths When Assertions Fail
 
-Một test cancellation đáng tin cần **negative control** cho failure path, không chỉ happy path.
+A trustworthy cancellation test needs **negative controls** for failure paths, not just happy paths.
 
-### Thí nghiệm A — Test-owned worker
+### Experiment A — Test-Owned Worker
 
-Với `OwnedWorkerCleanupTest` ở mục 7:
+Using `OwnedWorkerCleanupTest` from section 7:
 
-1. Cho worker bắt đầu và mở `entered`.
-2. Trong nhánh thực hành, thêm một assertion sai có chủ đích trong method test.
-3. Xác nhận `@AfterEach` vẫn gọi `future.cancel(true)`.
-4. Xác nhận `executor.awaitTermination(...)` thành công.
-5. Nếu worker đã bắt đầu, `exited` phải được count down.
-6. Hoàn nguyên assertion sai trước khi chạy CI bình thường.
+1. Let the worker start and open `entered`.
+2. In a practice branch, add a deliberate failing assertion in the test method.
+3. Confirm `@AfterEach` still invokes `future.cancel(true)`.
+4. Confirm `executor.awaitTermination(...)` succeeds.
+5. Since the worker started, `exited` must count down.
+6. Revert the deliberate failure before running normal CI.
 
-Kết quả quan trọng là **cleanup vẫn chạy khi assertion đỏ**, không phải cố tạo một test luôn thất bại trong nhánh chính.
+The key outcome is proving **cleanup still runs when assertions fail**, not leaving a permanently failing test on the main branch.
 
-### Thí nghiệm B — Consumer listener lỗi sau commit
+### Experiment B — Consumer Listener Fails After Commit
 
-1. Tạo một port test-only trong consumer có thể ném exception ở lần xử lý đầu.
-2. Producer `orders.place(...)` vẫn commit T1 và publish event.
-3. Consumer có thể rollback T2, không tạo task READY.
-4. Integration test phải fail với terminal FAILED hoặc timeout có giới hạn.
-5. Chụp listener failure và registry pending nếu có.
-6. Nếu test về recovery, gỡ lỗi rồi resubmit theo adapter và chờ task xuất hiện.
-7. Không xóa pending publication trước khi quan sát recovery.
+1. Introduce a test-only port in the consumer that can throw an exception on the first attempt.
+2. Producer `orders.place(...)` still commits T1 and publishes the event.
+3. Consumer may roll back T2, leaving no `READY` task.
+4. Integration test must fail with terminal `FAILED` or a bounded timeout.
+5. Capture listener failures and pending registry entries if present.
+6. If testing recovery, clear the fault, resubmit per adapter, and await the task appearing.
+7. Never delete pending publications before observing recovery.
 
-**Không mock toàn bộ listener** rồi tuyên bố đã kiểm tra transaction, retry hay cleanup. Cần listener và infrastructure thực cho claim tích hợp.
+**Do not mock the entire listener** and claim you verified transactions, retries, or cleanup. Integration claims require real listeners and real infrastructure.
 
-### Thí nghiệm C — Worker không hợp tác interrupt
+### Experiment C — Worker Uncooperative with Interrupts
 
-Trong một môi trường test cô lập, cố tình cho test-owned worker nuốt interruption. `awaitTermination` sẽ có thể trả false. Test phải báo cleanup failure và có outer time budget để không giữ CI vô hạn.
+In an isolated test environment, intentionally make a test-owned worker swallow interruptions in a loop. `awaitTermination` should return false. The test must report a cleanup failure and enforce an outer time budget so CI is not held indefinitely.
 
-**Không dùng `Thread.stop()` làm cách xử lý.** Sửa worker để phản hồi interrupt/cancellation token ở các điểm nhất quán.
+**Never use `Thread.stop()` as a workaround.** Fix workers to respond to interrupts or cancellation tokens at consistent checkpoints.
 
-## 24. try/finally với test-controlled gateway
+## 24. try/finally with Test-Controlled Gateways
 
-Nếu test dùng latch để chặn listener trước khi ghi DB, cần release dù assertion thất bại:
+If a test uses a latch to pause a listener before a DB write, release it even when assertions fail:
 
 ~~~java
-// Pseudocode: gate là test fixture được wire vào listener
-// qua một test-only port.
+// Pseudocode: gate is a test fixture wired into the listener
+// via a test-only port.
 gate.pauseNextCall();
 
 UUID id = orders.place("CUS-GATED");
@@ -1123,7 +1123,7 @@ try {
     assertThat(gate.awaitEntered(Duration.ofSeconds(5)))
             .isTrue();
 
-    // Handler đã bắt đầu nhưng đang chặn trước DB write.
+    // Handler started but is paused before DB write.
     assertThat(fulfillment.statusFor(id))
             .isEqualTo(PreparationState.NOT_OBSERVED);
 } finally {
@@ -1137,26 +1137,26 @@ await()
                         .isEqualTo(PreparationState.READY));
 ~~~
 
-Ví dụ chỉ minh họa control flow; cần thực thi `gate` và đưa nó vào listener bằng dependency injection. **Barrier `entered` chỉ chứng minh listener đến gateway**, còn Awaitility sau release mới chứng minh task đã commit.
+This snippet illustrates control flow only; you must implement `gate` and inject it into the listener. **The `entered` barrier only proves the listener reached the gateway**, while Awaitility after release proves the task committed.
 
-### Tránh tự tạo deadlock
+### Avoiding Self-Inflicted Deadlocks
 
-Sai thứ tự:
+Wrong order:
 
 ~~~text
-1. Gate chặn consumer trước khi save.
-2. Test await READY.
-3. Test chỉ release gate sau khi await kết thúc.
-4. Await timeout vì consumer đang bị test chặn.
+1. Gate blocks consumer before save.
+2. Test awaits READY.
+3. Test releases gate only after await finishes.
+4. Await times out because the consumer is blocked by the test.
 ~~~
 
-Đúng thứ tự: chờ `entered` → assert state trung gian → release trong `finally` → chờ business outcome.
+Right order: wait for `entered` → assert intermediate state → release in `finally` → await business outcome.
 
-Không giữ mutex/lock của test trong khi await nếu worker phải lấy cùng lock để mở latch hoặc commit.
+Never hold a mutex/lock in the test thread while awaiting if the worker needs that same lock to open the latch or commit.
 
-## 25. Negative assertion: không thấy task lúc này chưa chứng minh hủy thành công
+## 25. Negative Assertions: Not Seeing a Task Now Does Not Prove Cancellation Succeeded
 
-Một test yếu:
+A weak test:
 
 ~~~java
 await()
@@ -1165,17 +1165,17 @@ await()
                 == PreparationState.NOT_OBSERVED);
 ~~~
 
-Predicate có thể true **ngay lập tức** khi consumer chưa được schedule. Sau đó worker vẫn có thể ghi task, khiến test âm pass giả.
+The predicate can be true **immediately** when the consumer has not been scheduled yet. Later the worker can still write the task, giving a false negative pass.
 
-Để xác minh *không có side effect từ transaction producer rollback*:
+To verify *no side effects occur from a rolled-back producer transaction*:
 
-1. Chứng minh producer T1 thật sự rollback bằng nguồn dữ liệu orders.
-2. Kiểm tra listener `AFTER_COMMIT` và fallback policy.
-3. Dùng event/worker synchronization khi cần để biết đã qua mốc xử lý.
-4. Nếu contract chỉ là “không xảy ra trong X thời gian”, ghi rõ observation window.
-5. Không gọi một cửa sổ hữu hạn là “không bao giờ”.
+1. Prove producer T1 actually rolled back via orders data.
+2. Check listener `AFTER_COMMIT` phase and fallback policy.
+3. Use event/worker synchronization when needed to know decision points have passed.
+4. If the contract only says “does not occur within X time”, specify the observation window.
+5. Never label a finite window as “never”.
 
-Awaitility có `during(Duration)` ở các version hỗ trợ, ví dụ:
+Awaitility provides `during(Duration)` in supporting versions, for example:
 
 ~~~java
 await()
@@ -1185,9 +1185,9 @@ await()
                 == PreparationState.NOT_OBSERVED);
 ~~~
 
-Điều này chỉ bảo vệ **absence trong cửa sổ 500 ms**; nó không chứng minh mọi publication đã được drain hoặc sẽ không có retry sau đó.
+This only guards **absence during a 500 ms window**; it does not prove all publications drained or no retries happen afterward.
 
-### Rollback được điều khiển bằng TransactionTemplate
+### Rollback Controlled via TransactionTemplate
 
 ~~~java
 @Autowired
@@ -1203,56 +1203,56 @@ void rolls_back_after_publication() {
 
     assertThat(id).isNotNull();
 
-    // Thêm public source query/test fixture để xác nhận
-    // order không commit; phép kiểm tra consumer là bước riêng.
+    // Add a public source query/test fixture confirming
+    // the order did not commit; checking the consumer is separate.
 }
 ~~~
 
-Đây là **trích đoạn trigger rollback**, chưa phải test đầy đủ về absence. Không gắn `@Transactional` outer test vào bài happy-path AFTER_COMMIT rồi chờ READY, vì transaction test thường rollback và ngăn listener hoạt động.
+This is a **rollback-triggering snippet**, not a complete absence test. Never wrap happy-path `AFTER_COMMIT` tests waiting for `READY` in an outer `@Transactional` test transaction, because test transactions typically roll back and suppress the listener.
 
-## 26. Parallel tests, fixture isolation và late writes
+## 26. Parallel Tests, Fixture Isolation, and Late Writes
 
-Khi nhiều test chia sẻ H2, PostgreSQL schema hoặc Spring application context, một cleanup sai có thể ảnh hưởng test khác.
+When multiple tests share H2, a PostgreSQL schema, or a Spring application context, improper cleanup can impact other tests.
 
-| Tình huống | Rủi ro | Biện pháp |
+| Situation | Risk | Mitigation |
 | --- | --- | --- |
-| Nhiều test dùng cùng ID cố định | Không biết task thuộc test nào | Dùng UUID/correlation ID |
-| `@AfterEach deleteAll()` | Xóa dữ liệu của test khác | Dọn theo ID/schema riêng |
-| Latch singleton dùng chung | Test A release nhầm worker B | Test-scoped gateway, key theo run |
-| Global `TaskExecutor.shutdownNow()` | Hủy task ngoài phạm vi test | Chỉ shutdown test-owned executor |
-| Cached Spring context và class-scoped container | Context dùng DB container đã dừng | Đồng bộ lifecycle |
-| Registry dùng chung | Xóa pending event của test khác | Namespace/isolated adapter |
-| Worker retry sau teardown | Row tái xuất hiện trong test tiếp theo | Quiescence + isolation |
-| Shared external sandbox account | Side effect leak sang suite khác | Test tenant/idempotency/cleanup policy |
+| Multiple tests share fixed IDs | Unclear which test owns a task | Use UUIDs/correlation IDs |
+| `@AfterEach deleteAll()` | Deletes another test's data | Clean up by ID or isolated schema |
+| Shared singleton latch | Test A releases test B's worker | Test-scoped gateway keyed by run |
+| Global `TaskExecutor.shutdownNow()` | Kills tasks outside test scope | Shut down test-owned executors only |
+| Cached Spring context with class-scoped container | Context uses stopped DB container | Align lifecycles |
+| Shared registry | Deletes another test's pending events | Namespaced/isolated adapter |
+| Worker retries after teardown | Ghost row reappears in next test | Quiescence + isolation |
+| Shared external sandbox account | Side effects leak across suites | Test tenant/idempotency/cleanup policy |
 
-**Isolation không phải excuse để bỏ cleanup**, nhưng khi không thể đảm bảo global worker đã dừng, một môi trường test hoàn toàn cô lập và disposable an toàn hơn phá shared state bằng force cancellation.
+**Isolation is not an excuse to skip cleanup**, yet when global workers cannot be guaranteed stopped, a fully isolated and disposable test environment is safer than corrupting shared state with forced cancellation.
 
-### Mẫu chính sách thất bại
+### Failure Policy Template
 
-- Test có owned executor: cancel và await dừng, không trả PASS nếu không terminate.
-- Test Spring event: chờ terminal state nếu có, capture diagnostic; không xóa mutable shared state khi worker còn hoạt động.
-- Test registry/recovery: giữ pending publication cho đến khi bài kiểm chứng kết thúc.
-- Test external provider: dùng sandbox và cancellation/compensation API hợp đồng.
-- CI suite đã bị nhiễm state: đánh dấu gate fail/quarantine môi trường đó, không coi kết quả các test phụ thuộc sau là đáng tin.
+- Tests with owned executors: cancel and await stop; never report PASS if termination fails.
+- Tests with Spring events: await terminal state if present, capture diagnostics; never delete mutable shared state while workers remain active.
+- Registry/recovery tests: preserve pending publications until verification completes.
+- External provider tests: use sandboxes and contract cancellation/compensation APIs.
+- Polluted CI environment: fail the gate / quarantine that environment rather than trusting downstream test results.
 
-## 27. Kiểm chứng ranh giới kiến trúc Spring Modulith
+## 27. Verifying Spring Modulith Architectural Boundaries
 
-Runtime event có chiều `orders → fulfillment`, nhưng dependency tĩnh Java có thể là `fulfillment → orders` qua public event `OrderPlaced`.
+Runtime events flow `orders → fulfillment`, while static Java dependencies may run `fulfillment → orders` via the public event `OrderPlaced`.
 
-Được phép:
+Allowed:
 
 ~~~java
 import com.example.shop.orders.OrderPlaced;
 ~~~
 
-Không nên:
+Forbidden:
 
 ~~~java
-// Vi phạm ranh giới module mặc định:
+// Violates default module boundaries:
 import com.example.shop.orders.internal.persistence.OrderEntity;
 ~~~
 
-Test kiến trúc độc lập:
+Independent architecture test:
 
 **`src/test/java/com/example/shop/ModuleArchitectureTest.java`**
 
@@ -1271,9 +1271,9 @@ class ModuleArchitectureTest {
 }
 ~~~
 
-`ApplicationModules.verify()` kiểm tra các quy tắc như dependency cycle, truy cập ngoài module API và allowed dependencies khi được khai báo. Nó **không tự kiểm tra listener commit hoặc cleanup**.
+`ApplicationModules.verify()` checks rules such as dependency cycles, access outside module APIs, and declared allowed dependencies. It **does not automatically verify listener commits or cleanup**.
 
-Nếu `fulfillment` chỉ được phụ thuộc `orders`, có thể khai báo:
+If `fulfillment` may only depend on `orders`, declare:
 
 ~~~java
 @ApplicationModule(allowedDependencies = "orders")
@@ -1282,9 +1282,9 @@ package com.example.shop.fulfillment;
 import org.springframework.modulith.ApplicationModule;
 ~~~
 
-Không mở allowedDependencies cho tất cả module chỉ để `verify()` xanh. Cần review API và event contract như các ranh giới kiến trúc thật.
+Never open `allowedDependencies` to every module just to turn `verify()` green. Review APIs and event contracts as real architectural boundaries.
 
-## 28. CI quality gate: failure cleanup cũng phải được kiểm chứng
+## 28. CI Quality Gates: Failure Cleanup Must Also Be Verified
 
 ~~~mermaid
 flowchart LR
@@ -1294,164 +1294,164 @@ flowchart LR
     C --> X["Cancellation / failure cleanup"]
     X --> R["Retry / registry / DB"]
     R --> E["Critical HTTP E2E"]
-    E --> G{"Đủ bằng chứng, không leak?"}
-    G -- "Có" --> OK["Merge / release"]
-    G -- "Không" --> FIX["Điều tra và sửa"]
+    E --> G{"Sufficient evidence, no leaks?"}
+    G -- "Yes" --> OK["Merge / release"]
+    G -- "No" --> FIX["Investigate and fix"]
 ~~~
 
-| Gate | Bằng chứng |
+| Gate | Evidence |
 | --- | --- |
-| Unit task cancellation | Test-owned worker phản hồi interruption và terminate |
-| `ApplicationModules.verify()` | Ranh giới package/dependency đúng |
-| `@ApplicationModuleTest` + `PublishedEvents` | Producer publish đúng event |
-| Consumer integration | Side effect đúng ID đã commit trước test pass |
-| Failure injection | Consumer lỗi được quan sát; cleanup không xóa bằng chứng |
-| Retry/idempotency/registry | Replay/recovery không làm trùng side effect |
-| PostgreSQL Testcontainers | Constraint/isolation/lifecycle production-like |
-| HTTP E2E | Client thấy terminal business outcome, không chỉ 202 |
+| Unit task cancellation | Test-owned workers respond to interruption and terminate |
+| `ApplicationModules.verify()` | Valid package/dependency boundaries |
+| `@ApplicationModuleTest` + `PublishedEvents` | Producer publishes right events |
+| Consumer integration | Side effect for exact ID committed before test passes |
+| Failure injection | Consumer errors observed; cleanup preserves evidence |
+| Retry/idempotency/registry | Replays/recovery do not duplicate side effects |
+| PostgreSQL Testcontainers | Production-like constraints/isolation/lifecycle |
+| HTTP E2E | Client observes terminal business outcome, not just 202 |
 
-### Quy tắc chất lượng CI
+### CI Quality Rules
 
-- Đặt **deadline hữu hạn** cho Awaitility, `Future.get`, `awaitTermination` và HTTP/DB requests.
-- Phân biệt test timeout, JUnit method timeout và CI job timeout.
-- Giữ last observed state và worker failure trước khi cleanup.
-- Không dùng `Thread.sleep` để “bảo đảm đã sạch”.
-- Nếu cleanup fail, ghi rõ failure và không che assertion đầu.
-- Không shutdown shared executor chỉ để một test pass.
-- Không xóa pending event publications khi test chính là recovery.
-- Dùng correlation ID/tenant/schema để tránh side effect giữa các test.
-- Review parallel test config khi có fixture singleton/DB chung.
-- Không tắt architecture test vì integration test xanh.
-- Theo dõi timeout rate, leftover tasks và time-to-READY để phát hiện hồi quy.
+- Set **finite deadlines** for Awaitility, `Future.get`, `awaitTermination`, and HTTP/DB requests.
+- Distinguish test timeouts, JUnit method timeouts, and CI job timeouts.
+- Capture last observed state and worker failures before cleanup.
+- Never use `Thread.sleep` to “ensure everything is clean”.
+- If cleanup fails, report it explicitly without hiding the initial assertion failure.
+- Never shut down shared executors just to force one test to pass.
+- Never delete pending event publications when recovery is what is being tested.
+- Use correlation IDs/tenants/schemas to avoid cross-test side effects.
+- Review parallel test configs when singleton fixtures or shared DBs exist.
+- Never disable architecture tests because integration tests pass.
+- Track timeout rates, leftover tasks, and time-to-READY to catch regressions.
 
-**Gate phải kiểm tra cả kết quả nghiệp vụ và việc test không để lại tác vụ/tài nguyên do chính test sở hữu.**
+**Gates must verify both business outcomes and that tests do not leak tasks or resources they own.**
 
-## 29. Troubleshooting: khi cleanup sai hoặc không hoàn tất
+## 29. Troubleshooting When Cleanup Fails or Does Not Finish
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 | --- | --- | --- |
-| Test timeout nhưng task xuất hiện sau đó | Awaitility không cancel worker | Tách observation timeout khỏi lifecycle |
-| `Future.isCancelled()` true, worker vẫn log | Worker không ngừng hoặc cancel không interrupt | Await termination, kiểm tra interruption |
-| `CompletableFuture.cancel(true)` không dừng action | CompletableFuture cancellation semantics | Cooperative token/termination signal |
-| `shutdownNow()` mà pool chưa terminate | Task không phản hồi interrupt | Blocking I/O, loop, leaks |
-| `@AfterEach` xóa rồi task tái xuất hiện | Retry/replay sau cleanup | Quiescence/idempotency/registry |
-| Test sau thấy row test trước | Shared fixture và late write | ID/schema isolation |
-| Listener lỗi khi context đóng | `@DirtiesContext`/shutdown sớm | Context/executor lifecycle |
-| After-commit integration luôn timeout | Outer `@Transactional` rollback T1 | Để service commit thật |
-| Query không thấy row dù DB có | Snapshot/cache cũ hoặc sai ID | Fresh read transaction, correlation |
-| Publication pending biến mất | Teardown xóa registry | Giữ state cho recovery |
-| Hủy HTTP GET nhưng server vẫn tạo task | Client cancel không cancel server | Business cancellation API riêng |
-| Cleanup failure che lỗi gốc | Exception handling sai | JUnit lifecycle/suppressed |
-| Container dừng khi worker đang commit | Testcontainers lifecycle sai | Chờ/giữ container đúng scope |
-| Architecture test đỏ dù E2E xanh | Import `internal` sai | Sửa API, giữ `verify()` |
+| Test times out, yet task appears afterward | Awaitility does not cancel workers | Separate observation timeout from lifecycle |
+| `Future.isCancelled()` true, worker still logging | Worker does not stop or cancel did not interrupt | Await termination, check interruption |
+| `CompletableFuture.cancel(true)` does not stop action | `CompletableFuture` cancellation semantics | Cooperative token/termination signal |
+| `shutdownNow()` yet pool does not terminate | Task ignores interrupts | Blocking I/O, loops, leaks |
+| `@AfterEach` deletes row, then task reappears | Retries/replays after cleanup | Quiescence/idempotency/registry |
+| Next test sees earlier test's row | Shared fixture and late writes | ID/schema isolation |
+| Listener errors during context shutdown | Early `@DirtiesContext`/shutdown | Context/executor lifecycle |
+| After-commit integration always times out | Outer `@Transactional` rolls back T1 | Let service commit for real |
+| Query misses row despite DB presence | Stale snapshot/cache or wrong ID | Fresh read transaction, correlation |
+| Pending publications vanish | Teardown wipes registry | Preserve state for recovery |
+| HTTP GET canceled yet server still creates task | Client cancel does not cancel server | Dedicated business cancellation API |
+| Cleanup failure masks original error | Poor exception handling | JUnit lifecycle/suppressed exceptions |
+| Container stops while worker is committing | Wrong Testcontainers lifecycle | Wait and scope container properly |
+| Architecture red despite E2E green | Illegal `internal` import | Fix API, keep `verify()` |
 
-### Trình tự điều tra
+### Investigation Order
 
-1. Tác vụ do **test** hay **application** sở hữu?
-2. Trạng thái worker: queued, running, done, retry pending?
-3. Side effect nào đã commit?
-4. Có cancellation protocol an toàn không?
-5. `cancel` đã được gọi hay worker đã thực sự terminate?
-6. Fixture có chia sẻ với test khác không?
-7. Có pending publication cần phục hồi không?
-8. Cleanup nào an toàn, cleanup nào phải skip trong môi trường cô lập?
-9. Lỗi gốc, lỗi cleanup và correlation ID có được ghi không?
-10. Ranh giới module có đang bị vi phạm không?
+1. Is the task owned by the **test** or the **application**?
+2. Worker state: queued, running, done, retry pending?
+3. Which side effects already committed?
+4. Is there a safe cancellation protocol?
+5. Was `cancel` merely requested, or did the worker actually terminate?
+6. Are fixtures shared with other tests?
+7. Are there pending publications needing recovery?
+8. Which cleanup is safe, and which must be skipped in isolated environments?
+9. Were the original error, cleanup error, and correlation ID logged?
+10. Are module boundaries being violated?
 
-Không tăng timeout vô hạn, đóng global executor hoặc xóa toàn bộ DB trước khi biết task đang làm gì.
+Never raise timeouts indefinitely, shut down global executors, or wipe the entire DB before knowing what active tasks are doing.
 
-## 30. Bài thực hành
+## 30. Practice Exercises
 
-### Bài A — Owned executor cleanup sau assertion đỏ
+### Exercise A — Owned Executor Cleanup After Red Assertion
 
-Dùng `OwnedWorkerCleanupTest`. Trong nhánh thực hành, tạo một assertion sai có chủ đích, xác nhận `@AfterEach` cancel, executor terminate và worker `finally` chạy. Khôi phục assertion trước khi lưu test lên CI.
+Use `OwnedWorkerCleanupTest`. In a practice branch, add a deliberate failing assertion, confirm `@AfterEach` cancels, the executor terminates, and worker `finally` runs. Restore the assertion before pushing to CI.
 
-### Bài B — Worker bỏ qua interruption
+### Exercise B — Worker Ignoring Interruption
 
-Sửa test fixture để nuốt `InterruptedException` trong vòng lặp. Quan sát `awaitTermination` có thể timeout; sửa worker hợp tác interrupt. Không dùng `Thread.stop()`.
+Modify the test fixture to swallow `InterruptedException` in a loop. Observe `awaitTermination` timing out; fix the worker to cooperate with interrupts. Never use `Thread.stop()`.
 
-### Bài C — CompletableFuture semantics
+### Exercise C — CompletableFuture Semantics
 
-Tạo `CompletableFuture.runAsync` trên test-owned executor. Gọi `cancel(true)` rồi kiểm tra trạng thái future và **tín hiệu worker exited** riêng. Giải thích vì sao chúng có thể khác nhau.
+Run `CompletableFuture.runAsync` on a test-owned executor. Call `cancel(true)` and inspect both future status and the **worker exited signal** separately. Explain why they can differ.
 
-### Bài D — Event listener timeout rồi commit muộn
+### Exercise D — Event Listener Timeout Followed by Late Commit
 
-Tạo test-controlled gate chặn consumer. Cho Awaitility timeout, release gate theo `finally` rồi quan sát worker có thể commit sau timeout. Thiết kế isolation để không làm bẩn test kế tiếp.
+Create a test-controlled gate blocking the consumer. Let Awaitility time out, release the gate in `finally`, and observe the worker committing after the timeout. Design isolation so the next test is not polluted.
 
-### Bài E — Failure-aware @AfterEach
+### Exercise E — Failure-Aware @AfterEach
 
-Thiết kế cleanup theo correlation ID. Nếu workflow chưa terminal hoặc worker chưa quiescent, chụp diagnostic và bỏ qua destructive cleanup thay vì xóa cả bảng. Báo failure/quarantine môi trường nếu không thể dọn an toàn.
+Design cleanup keyed by correlation ID. If the workflow is non-terminal or the worker is not quiescent, capture diagnostics and skip destructive cleanup instead of deleting whole tables. Fail/quarantine the environment if safe cleanup is impossible.
 
-### Bài F — Rollback sau publish
+### Exercise F — Rollback After Publish
 
-Dùng `TransactionTemplate` tạo T1, publish event rồi rollback. Xác nhận source không commit; giải thích vì sao `until(NOT_OBSERVED)` có thể pass giả và cần listener AFTER_COMMIT/dispatch evidence.
+Use `TransactionTemplate` to start T1, publish an event, and roll back. Confirm the source did not commit; explain why `until(NOT_OBSERVED)` can pass falsely and why `AFTER_COMMIT`/dispatch evidence is needed.
 
-### Bài G — Duplicate/replay và registry
+### Exercise G — Duplicates / Replay and Registry
 
-Gửi cùng event hai lần hoặc đồng thời. Kiểm tra DB unique constraints, idempotency và registry pending. Không xóa pending publication trước khi chạy recovery test.
+Deliver the same event twice or concurrently. Check DB unique constraints, idempotency, and registry pending state. Do not delete pending publications before running recovery tests.
 
-### Bài H — Testcontainers lifecycle
+### Exercise H — Testcontainers Lifecycle
 
-Thử integration trên PostgreSQL Testcontainers với fixture riêng. Đo container startup riêng với consumer wait; đảm bảo context/cache/container scope không làm worker dùng DB đã dừng.
+Run integration tests on PostgreSQL Testcontainers with isolated fixtures. Measure container startup separately from consumer waits; ensure context/cache/container scoping never lets a worker hit a stopped DB.
 
-### Bài I — HTTP business cancellation
+### Exercise I — HTTP Business Cancellation
 
-Giả định có endpoint hủy business operation. Gửi cancel, chờ trạng thái CANCELLED terminal; kiểm tra idempotency và compensation cho side effect đã commit. Giải thích vì sao đóng HTTP client chưa đủ.
+Assume a business cancellation endpoint exists. Submit cancel, await terminal `CANCELLED` state; verify idempotency and compensation for committed side effects. Explain why closing the HTTP client is insufficient.
 
-### Bài J — Architecture và CI
+### Exercise J — Architecture and CI
 
-Chạy `ApplicationModules.verify()`, producer publication test và consumer integration. Cố ý import entity `orders.internal` từ fulfillment, xác nhận architecture test đỏ. Thêm failure cleanup test vào CI gate.
+Run `ApplicationModules.verify()`, producer publication tests, and consumer integration. Intentionally import an `orders.internal` entity from `fulfillment` and verify the architecture test fails. Add failure-cleanup tests to CI gates.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Awaitility timeout có tự hủy `@ApplicationModuleListener` không?
-2. `Future.cancel(true)` trả true có chứng minh worker đã terminate?
-3. `CompletableFuture.cancel(true)` có chắc interrupt thread gốc?
-4. Khi nào được phép dùng `shutdownNow()`?
-5. Vì sao không shutdown global Spring executor trong `@AfterEach`?
-6. Cleanup khác compensation và transaction rollback thế nào?
-7. Vì sao outer `@Transactional` có thể ngăn event AFTER_COMMIT?
-8. Khi T2 đã commit, interrupt worker có rollback T2 không?
-9. `PublishedEvents` và consumer public state kiểm tra hai việc gì?
-10. Vì sao pending registry không nên bị xóa để làm test sạch?
-11. Vì sao task có thể tái xuất hiện sau cleanup?
-12. Client HTTP timeout có tự cancel server operation?
-13. Làm sao bảo vệ failure gốc khi teardown cũng lỗi?
-14. Khi nào cô lập test environment tốt hơn force cancellation?
-15. Vì sao cần `ApplicationModules.verify()` dù integration xanh?
+1. Does an Awaitility timeout automatically cancel `@ApplicationModuleListener`?
+2. Does `Future.cancel(true)` returning true prove the worker terminated?
+3. Does `CompletableFuture.cancel(true)` reliably interrupt the underlying thread?
+4. When is calling `shutdownNow()` allowed?
+5. Why should you not shut down the global Spring executor in `@AfterEach`?
+6. How does cleanup differ from compensation and transaction rollback?
+7. Why can an outer `@Transactional` suppress `AFTER_COMMIT` events?
+8. Once T2 commits, does interrupting the worker roll back T2?
+9. What two distinct things do `PublishedEvents` and consumer public state verify?
+10. Why should pending registry entries not be deleted just to make tests look clean?
+11. Why can a task reappear after cleanup?
+12. Does an HTTP client timeout automatically cancel the server operation?
+13. How do you preserve the original failure when teardown also fails?
+14. When is isolating the test environment safer than forced cancellation?
+15. Why is `ApplicationModules.verify()` needed even when integration tests pass?
 
-## 31. Checklist trước khi xác nhận cleanup hoàn tất
+## 31. Checklist Before Confirming Cleanup Is Complete
 
-- [ ] Đã xác định quyền sở hữu của task/worker.
-- [ ] Không cancel/shutdown global application executor ngoài contract.
-- [ ] Đã phân biệt cancellation request và verified termination.
-- [ ] Test-owned worker có điểm hợp tác interruption.
-- [ ] Không coi `CompletableFuture.isCancelled()` là worker quiescent.
-- [ ] Cancellation không bị nhầm với rollback mọi commit trước đó.
-- [ ] Có chính sách compensation cho external side effect nếu cần.
-- [ ] Có deadline hữu hạn cho wait, shutdown và cleanup.
-- [ ] Business completion được assert qua public API/terminal state.
-- [ ] Dữ liệu fixture có correlation ID riêng.
-- [ ] `@AfterEach` không xóa dữ liệu khi late writer còn hoạt động.
-- [ ] Gateway/latch test-controlled luôn release trong `finally`.
-- [ ] Context/`@DirtiesContext`/executor shutdown được review.
-- [ ] Container/DB lifecycle phù hợp worker và recovery.
-- [ ] Outer test transaction không vô tình rollback flow AFTER_COMMIT.
-- [ ] Listener error và registry pending được quan sát theo policy.
-- [ ] Không xóa pending publication để che lỗi retry.
-- [ ] Negative assertions không pass giả trước khi async task chạy.
-- [ ] Không ignore mọi exception để chuyển bug thành timeout.
-- [ ] Duplicate/replay có reliability test riêng.
-- [ ] Diagnostic được ghi trước destructive cleanup.
-- [ ] Cleanup failure được báo cùng assertion failure gốc.
-- [ ] `ApplicationModules.verify()` có trong CI.
-- [ ] Negative controls chứng minh failure path thực sự được kiểm thử.
+- [ ] Task/worker ownership is clearly identified.
+- [ ] Global application executors are never canceled/shut down outside contract.
+- [ ] Cancellation request is distinguished from verified termination.
+- [ ] Test-owned workers have cooperative interruption points.
+- [ ] `CompletableFuture.isCancelled()` is not treated as worker quiescence.
+- [ ] Cancellation is not confused with rolling back prior commits.
+- [ ] Compensation policy exists for external side effects if needed.
+- [ ] Finite deadlines exist for waits, shutdowns, and cleanup.
+- [ ] Business completion is asserted via public APIs/terminal states.
+- [ ] Fixture data carries unique correlation IDs.
+- [ ] `@AfterEach` never deletes data while late writers remain active.
+- [ ] Test-controlled gateways/latches always release inside `finally`.
+- [ ] Context/`@DirtiesContext`/executor shutdowns are reviewed.
+- [ ] Container/DB lifecycles accommodate workers and recovery.
+- [ ] Outer test transactions do not accidentally roll back `AFTER_COMMIT` flows.
+- [ ] Listener errors and pending registry entries are observed per policy.
+- [ ] Pending publications are never wiped to hide retry failures.
+- [ ] Negative assertions cannot pass falsely before async tasks execute.
+- [ ] Not all exceptions are ignored to turn bugs into timeouts.
+- [ ] Duplicates/replays have dedicated reliability tests.
+- [ ] Diagnostics are captured before destructive cleanup.
+- [ ] Cleanup failures are reported alongside the original assertion failure.
+- [ ] `ApplicationModules.verify()` runs in CI.
+- [ ] Negative controls verify failure paths are actually exercised.
 
-## 32. Ghi nhớ
+## 32. Key Takeaways
 
-**Hủy hoặc dọn tác vụ khi test thất bại** bắt đầu từ **ownership, transaction và completion evidence**. Awaitility/JUnit timeout chỉ nói test chưa quan sát được kết quả đúng hạn; chúng **không hủy Spring Modulith listener**, rollback transaction consumer đã commit hay đảo side effect ngoài hệ thống. `Future.cancel(true)` và `shutdownNow()` chỉ là yêu cầu dừng; chỉ dùng với tài nguyên test sở hữu, rồi xác nhận quiescence bằng `awaitTermination` hoặc completion signal thích hợp. `CompletableFuture.cancel` còn có semantics khác.
+**Canceling or cleaning up tasks when tests fail** begins with **ownership, transactions, and completion evidence**. Awaitility/JUnit timeouts only report that the test did not observe the outcome in time; they **do not cancel Spring Modulith listeners**, roll back committed consumer transactions, or undo external side effects. `Future.cancel(true)` and `shutdownNow()` are merely stop requests; use them only on test-owned resources, then verify quiescence via `awaitTermination` or an appropriate completion signal. `CompletableFuture.cancel` carries different semantics as well.
 
-Với event-driven `@ApplicationModuleListener` sau commit, ưu tiên chờ business outcome, giữ registry/retry policy và cô lập fixture. Với test-controlled workers, dùng cancellation hợp tác, `try/finally` và `@AfterEach` có deadline. Kết hợp `@ApplicationModuleTest` + `PublishedEvents`, consumer integration/reliability tests và `ApplicationModules.verify()` trong quality gate CI để ngăn **xanh giả, resource leak, dữ liệu nhiễm bẩn và phụ thuộc module sai**.
+For event-driven after-commit `@ApplicationModuleListener`s, prefer awaiting business outcomes, preserving registry/retry policies, and isolating fixtures. For test-controlled workers, use cooperative cancellation, `try/finally`, and deadline-bounded `@AfterEach`. Combine `@ApplicationModuleTest` + `PublishedEvents`, consumer integration/reliability tests, and `ApplicationModules.verify()` in CI quality gates to prevent **false positives, resource leaks, data pollution, and illegal module dependencies**.
 
 
 

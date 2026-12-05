@@ -1,29 +1,29 @@
-# Thiết kế xử lý sự kiện có thể thử lại mà không lặp tác động phụ
+# Designing Retryable Event Processing Without Duplicate Side Effects
 
-Trong ứng dụng Spring Data Neo4j, một lần lưu entity có thể kích hoạt callback, phát domain event hoặc làm phát sinh công việc bên ngoài như gửi email, cập nhật hệ thống khác và publish message. Khi transaction bị retry, message được giao lại hoặc worker khởi động lại sau sự cố, cùng một nghiệp vụ có thể được xử lý nhiều lần. Nếu mỗi lần xử lý đều gửi email, trừ tiền hoặc tạo bản ghi mới, hệ thống sẽ tạo tác động phụ trùng lặp.
+In a Spring Data Neo4j application, saving an entity can trigger callbacks, emit domain events, or initiate external work such as sending emails, updating other systems, and publishing messages. When a transaction retries, a message is redelivered, or a worker restarts after a failure, the same business operation may be processed multiple times. If every attempt sends an email, deducts money, or inserts a new record, the system will produce duplicate side effects.
 
-Muốn xử lý sự kiện có thể thử lại an toàn, cần tách việc thay đổi graph khỏi việc thực hiện side effect, gán định danh ổn định cho sự kiện, ghi nhận sự kiện cùng transaction với dữ liệu nghiệp vụ và thiết kế consumer idempotent. Với tích hợp bên ngoài, transactional outbox kết hợp inbox/idempotency là mẫu thiết kế thực tế để đạt delivery at-least-once nhưng không lặp tác động nghiệp vụ.
+To handle events safely under retries, separate graph mutations from side effects, assign stable identifiers to events, persist events in the same transaction as business data, and design idempotent consumers. For external integrations, a transactional outbox combined with an inbox/idempotency strategy is a practical pattern for achieving at-least-once delivery without duplicating business side effects.
 
-## 1. Vì sao callback và event có thể được gọi nhiều lần?
+## 1. Why can callbacks and events be invoked multiple times?
 
-Callback của Spring Data Neo4j (SDN) phục vụ các bước trong vòng đời mapping và persistence, chẳng hạn trước khi entity được bind vào graph hoặc sau khi entity được đọc. Chúng phù hợp cho việc chuẩn hóa dữ liệu, bổ sung giá trị dẫn xuất hoặc chuyển đổi trạng thái của object trong quá trình mapping.
+Spring Data Neo4j (SDN) callbacks serve steps in the mapping and persistence lifecycle, such as before an entity is bound into the graph or after an entity is read. They are suited for normalizing data, populating derived values, or transforming object state during mapping.
 
-Application event và domain event biểu diễn một điều đã xảy ra trong nghiệp vụ, ví dụ `OrderCreated` hoặc `InventoryReserved`. Listener có thể phản ứng bằng cách gửi thông báo hoặc khởi tạo công việc khác.
+Application events and domain events represent something that happened in the domain, such as `OrderCreated` or `InventoryReserved`. Listeners can react by sending notifications or initiating downstream work.
 
-Các cơ chế này có vòng đời khác nhau:
+These mechanisms have distinct lifecycles:
 
-| Cơ chế | Thời điểm | Nên dùng cho |
+| Mechanism | Timing | Should be used for |
 |---|---|---|
-| Entity callback như `BeforeBindCallback` hoặc `AfterConvertCallback` | Trong quá trình mapping/persistence | Chuẩn hóa entity, thiết lập field dẫn xuất, kiểm tra dữ liệu cục bộ |
-| Application event | Khi ứng dụng publish event | Thông báo giữa các thành phần trong cùng application |
-| `@TransactionalEventListener` | Theo phase của transaction, thường là sau commit | Phản ứng sau khi thay đổi graph đã commit |
-| Transactional outbox | Event được lưu cùng dữ liệu nghiệp vụ | Giao tiếp bền vững với broker hoặc hệ thống bên ngoài |
+| Entity callback such as `BeforeBindCallback` or `AfterConvertCallback` | During mapping/persistence | Normalizing entities, setting derived fields, checking local data |
+| Application event | When the application publishes an event | Signaling between components within the same application |
+| `@TransactionalEventListener` | At a transaction phase, typically after commit | Reacting after graph changes have committed |
+| Transactional outbox | Event is persisted alongside business data | Durable communication with brokers or external systems |
 
-Không giả định callback hay listener chỉ chạy đúng một lần. Một transaction có thể rollback rồi được chạy lại; repository có thể được gọi lại; listener có thể nhận message trùng; worker có thể crash ở giữa quy trình. Vì vậy, callback cần thuần và có thể chạy lặp, còn event handler phải có chiến lược idempotency.
+Never assume a callback or listener runs only once. A transaction can roll back and retry; a repository can be invoked again; a listener can receive duplicate messages; a worker can crash mid-flow. Therefore, callbacks must be pure and repeatable, while event handlers require an idempotency strategy.
 
-## 2. Giữ entity callback thuần và có thể lặp
+## 2. Keep entity callbacks pure and repeatable
 
-Callback persistence nên tập trung vào entity đang được mapping. Ví dụ, callback có thể chuẩn hóa mã sản phẩm trước khi bind:
+Persistence callbacks should stay focused on the entity being mapped. For instance, a callback can normalize a product code before binding:
 
 ```java
 import org.springframework.data.neo4j.core.mapping.callback.BeforeBindCallback;
@@ -40,17 +40,17 @@ public class ProductCodeCallback implements BeforeBindCallback<Product> {
 }
 ```
 
-Thao tác `trim()` và chuẩn hóa chữ hoa có thể thực hiện lại mà vẫn cho cùng kết quả. Đây là đặc tính quan trọng của callback: cùng một entity đầu vào sẽ cho cùng một trạng thái chuẩn hóa, không tạo thêm tác động bên ngoài.
+Trimming and uppercasing can run repeatedly and still yield the same outcome. This is a crucial callback property: the same input entity yields the same normalized state without creating extra external effects.
 
-Không gửi email, gọi HTTP, publish message, trừ tiền hoặc ghi log nghiệp vụ không thể đảo ngược từ `BeforeBindCallback`, `AfterSaveCallback` hay callback mapping khác. Callback có thể được gọi trong transaction chưa commit; nếu transaction rollback, side effect bên ngoài không tự rollback theo Neo4j.
+Do not send emails, make HTTP calls, publish messages, charge money, or write irreversible business audit logs from `BeforeBindCallback`, `AfterSaveCallback`, or other mapping callbacks. Callbacks may be invoked inside an uncommitted transaction; if the transaction rolls back, external side effects do not automatically roll back with Neo4j.
 
-Nếu cần thông báo rằng một đơn hàng đã được tạo thành công, hãy phát domain event trong use case và xử lý theo transaction phase phù hợp. Không dùng callback persistence làm cơ chế phát message bền vững.
+If you need to notify that an order was created successfully, emit a domain event in the use case and handle it in the appropriate transaction phase. Do not use persistence callbacks as a durable messaging mechanism.
 
-## 3. @TransactionalEventListener(AFTER_COMMIT) giải quyết điều gì?
+## 3. What does @TransactionalEventListener(AFTER_COMMIT) solve?
 
-Spring application event mặc định được listener xử lý ngay khi event được publish. Nếu publish event bên trong transaction, listener thông thường có thể chạy trước khi transaction commit. Nếu sau đó transaction rollback, side effect của listener đã xảy ra nhưng dữ liệu Neo4j lại không tồn tại.
+By default, Spring application events are handled by listeners as soon as the event is published. If an event is published inside a transaction, a regular listener may run before the transaction commits. If the transaction subsequently rolls back, the listener's side effect has already occurred while the Neo4j data does not exist.
 
-`@TransactionalEventListener` cho phép gắn listener với phase của transaction. Với `TransactionPhase.AFTER_COMMIT`, listener chỉ được gọi sau khi transaction commit thành công:
+`@TransactionalEventListener` binds a listener to a transaction phase. With `TransactionPhase.AFTER_COMMIT`, the listener is invoked only after the transaction commits successfully:
 
 ```java
 public record OrderCreatedEvent(
@@ -114,42 +114,42 @@ public class OrderNotificationListener {
 }
 ```
 
-Nếu transaction rollback, listener `AFTER_COMMIT` không được gọi. Nếu không có transaction đang hoạt động, transactional listener mặc định không chạy; `fallbackExecution = true` có thể thay đổi hành vi này nhưng cần cân nhắc kỹ vì event khi đó không còn được bảo vệ bởi transaction phase.
+If the transaction rolls back, the `AFTER_COMMIT` listener is not invoked. If no transaction is active, a transactional listener does not run by default; `fallbackExecution = true` can change this behavior, but requires careful consideration because the event is then no longer protected by a transaction phase.
 
-Nếu listener cần ghi thêm dữ liệu Neo4j sau commit, hãy mở transaction mới cho phần ghi đó, ví dụ bằng `@Transactional(propagation = Propagation.REQUIRES_NEW)` trên một service được gọi qua Spring proxy. Transaction gốc đã commit; các thao tác ghi phát sinh sau commit không thể dựa vào nó để commit thêm thay đổi.
+If the listener needs to write additional Neo4j data after commit, open a new transaction for that write, such as with `@Transactional(propagation = Propagation.REQUIRES_NEW)` on a service invoked through a Spring proxy. The original transaction has already committed; writes occurring after commit cannot rely on it to commit more changes.
 
-### AFTER_COMMIT không phải hàng đợi bền vững
+### AFTER_COMMIT is not a durable queue
 
-`@TransactionalEventListener(AFTER_COMMIT)` giải quyết thứ tự: side effect chỉ bắt đầu sau commit. Nó không bảo đảm event được lưu để xử lý lại nếu process dừng ngay sau commit nhưng trước khi listener hoàn thành. Listener đồng bộ có thể ném lỗi sau khi dữ liệu đã commit; lỗi đó không thể rollback transaction vừa hoàn tất. Listener chạy bất đồng bộ cũng không tự có retry bền vững.
+`@TransactionalEventListener(AFTER_COMMIT)` solves ordering: side effects begin only after commit. It does not guarantee the event is persisted for reprocessing if the process stops right after commit before the listener completes. A synchronous listener can throw an error after data has committed; that error cannot roll back the already-finished transaction. Asynchronous listeners also lack built-in durable retries.
 
-Vì vậy, AFTER_COMMIT phù hợp với tác vụ phụ trong cùng application khi chấp nhận rủi ro mất event hoặc có cơ chế phục hồi khác. Với email quan trọng, thanh toán, message broker hoặc tích hợp cần giao nhận bền vững, nên dùng outbox.
+Consequently, `AFTER_COMMIT` is suitable for in-application secondary tasks when event loss is acceptable or another recovery mechanism exists. For critical emails, payments, message brokers, or integrations requiring durable delivery, use an outbox.
 
-## 4. Transactional outbox: ghi sự kiện cùng dữ liệu nghiệp vụ
+## 4. Transactional outbox: persisting events alongside business data
 
-Outbox giải quyết khoảng trống giữa hai thao tác không thể commit nguyên tử cùng nhau: ghi dữ liệu vào Neo4j và publish message đến broker.
+An outbox bridges the gap between two operations that cannot commit atomically together: writing data to Neo4j and publishing a message to a broker.
 
-Thay vì publish trực tiếp trong transaction, ứng dụng ghi một node outbox cùng transaction với thay đổi nghiệp vụ. Một worker riêng đọc các event chưa gửi, publish ra broker và đánh dấu đã gửi sau khi broker xác nhận.
+Instead of publishing directly during the transaction, the application writes an outbox node in the same transaction as the business change. A separate worker reads unsent events, publishes them to the broker, and marks them sent only after broker acknowledgment.
 
 ```mermaid
 flowchart TD
-    A[Command tạo đơn hàng] --> B[Neo4j transaction]
+    A[Create order command] --> B[Neo4j transaction]
     B --> C[Save Order]
     B --> D[Save OutboxEvent]
     C --> E{Commit?}
     D --> E
-    E -->|Rollback| F[Không có Order hoặc OutboxEvent]
-    E -->|Commit| G[Outbox worker đọc PENDING]
+    E -->|Rollback| F[Neither Order nor OutboxEvent exists]
+    E -->|Commit| G[Outbox worker reads PENDING]
     G --> H[Publish message]
-    H --> I[Broker xác nhận]
-    I --> J[Đánh dấu PUBLISHED]
-    J --> K[Consumer xử lý idempotent]
+    H --> I[Broker acknowledges]
+    I --> J[Mark PUBLISHED]
+    J --> K[Consumer handles idempotently]
 ```
 
-Nếu transaction tạo đơn hàng rollback, outbox event cũng rollback. Nếu transaction commit, event vẫn còn trong graph để worker có thể gửi lại sau khi ứng dụng khởi động lại.
+If the order-creation transaction rolls back, the outbox event rolls back too. If the transaction commits, the event remains in the graph so the worker can deliver it even after an application restart.
 
-### Mô hình node OutboxEvent
+### OutboxEvent node model
 
-Có thể lưu event như một node độc lập:
+Events can be stored as standalone nodes:
 
 ```java
 import java.time.Instant;
@@ -198,9 +198,9 @@ public class OutboxEvent {
 }
 ```
 
-`payloadJson` là chuỗi JSON đã serialize. Neo4j property không lưu trực tiếp map lồng nhau tùy ý; nếu cần lưu payload có cấu trúc, hãy serialize thành chuỗi hoặc thiết kế các property đơn giản riêng. Không lưu thông tin bí mật như token hoặc dữ liệu thanh toán nhạy cảm trong outbox nếu worker không cần dùng.
+`payloadJson` is a serialized JSON string. Neo4j properties do not directly store arbitrary nested maps; if you need structured payloads, serialize to a string or model separate flat properties. Do not store secrets such as tokens or sensitive payment details in the outbox if the worker does not need them.
 
-Tạo uniqueness constraint để mỗi event ID chỉ có một bản ghi outbox:
+Create a uniqueness constraint so each event ID has at most one outbox record:
 
 ```cypher
 CREATE CONSTRAINT outbox_event_id IF NOT EXISTS
@@ -208,7 +208,7 @@ FOR (e:OutboxEvent)
 REQUIRE e.eventId IS UNIQUE;
 ```
 
-### Ghi Order và OutboxEvent trong cùng transaction
+### Writing Order and OutboxEvent in the same transaction
 
 ```java
 import java.time.Instant;
@@ -265,7 +265,7 @@ public class OrderCommandService {
 }
 ```
 
-Repository outbox tối thiểu:
+Minimal outbox repository:
 
 ```java
 import org.springframework.data.neo4j.repository.Neo4jRepository;
@@ -275,15 +275,15 @@ public interface OutboxEventRepository
 }
 ```
 
-`OrderRepository` và `OutboxEventRepository` cần dùng cùng Neo4j `Driver` và transaction manager để hai lần `save` tham gia cùng transaction. Nếu serialize thất bại hoặc lưu outbox lỗi, transaction rollback cả đơn hàng. Trong ví dụ, `commandId` được tạo ở biên nhận request và giữ nguyên qua mọi lần retry; không tạo event ID ngẫu nhiên mới trong mỗi lần thực thi lại cùng command.
+`OrderRepository` and `OutboxEventRepository` must share the same Neo4j `Driver` and transaction manager so both `save` calls participate in the same transaction. If serialization fails or saving the outbox fails, the transaction rolls back the order as well. In the example, `commandId` is generated at the request boundary and stays constant across all retries; do not generate a fresh random event ID on each retry of the same command.
 
-Idempotency của command và idempotency của event là hai lớp riêng. Nếu client gửi lại cùng command, hệ thống cũng cần khóa/constraint theo `commandId` hoặc một request idempotency key để không tạo đơn hàng thứ hai trước khi tạo outbox.
+Command idempotency and event idempotency are two distinct layers. If a client resends the same command, the system also needs a lock/constraint on `commandId` or a request idempotency key so it does not create a second order before creating the outbox entry.
 
-## 5. Worker publish outbox và retry có giới hạn
+## 5. Outbox publisher worker and bounded retries
 
-Worker đọc các event đến hạn, gửi message đến broker và chỉ đánh dấu `PUBLISHED` sau khi nhận xác nhận thành công. Không đánh dấu đã gửi trước khi publish; nếu process dừng giữa hai thao tác, event sẽ bị mất khỏi hàng chờ dù broker chưa nhận được.
+The worker reads due events, sends messages to the broker, and marks `PUBLISHED` only after receiving successful acknowledgment. Never mark an event sent before publishing; if the process crashes between the two operations, the event disappears from the queue even though the broker never received it.
 
-Luồng xử lý một event:
+Single-event dispatch flow:
 
 ```java
 public void dispatch(OutboxEvent event) {
@@ -303,22 +303,22 @@ public void dispatch(OutboxEvent event) {
 }
 ```
 
-Đây là phác thảo orchestration; `broker.publish` cần chờ broker acknowledgment theo API thực tế. `markPublished` và `scheduleRetry` nên chạy trong transaction Neo4j ngắn riêng, không giữ transaction database mở trong khi chờ network.
+This is an orchestration outline; `broker.publish` must wait for broker acknowledgment according to the actual API. `markPublished` and `scheduleRetry` should run in separate short Neo4j transactions, without holding a database transaction open while waiting on the network.
 
-Trạng thái phổ biến:
+Common statuses:
 
-| Status | Ý nghĩa |
+| Status | Meaning |
 |---|---|
-| `PENDING` | Chờ publish |
-| `PROCESSING` | Worker đã nhận xử lý, có lease nếu hỗ trợ nhiều worker |
-| `PUBLISHED` | Broker đã xác nhận nhận message |
-| `FAILED` | Vượt quá chính sách retry, cần dead-letter hoặc can thiệp |
+| `PENDING` | Waiting to be published |
+| `PROCESSING` | Claimed by a worker, with a lease if multiple workers are supported |
+| `PUBLISHED` | Broker acknowledged receipt of the message |
+| `FAILED` | Exceeded retry policy; requires dead-letter handling or intervention |
 
-Khi có nhiều worker hoặc nhiều instance ứng dụng, không chỉ đọc `PENDING` rồi xử lý mà không có cơ chế claim. Hai worker có thể lấy cùng event. Cần claim nguyên tử bằng transaction/lease, đặt `leaseUntil`, kiểm tra worker sở hữu claim trước khi cập nhật và cho phép thu hồi lease hết hạn. Thiết kế claim phải được kiểm thử cạnh tranh trên phiên bản Neo4j thực tế; không giả định một truy vấn `MATCH ... LIMIT` tự cung cấp cơ chế `SKIP LOCKED` như một số relational database.
+When running multiple workers or multiple application instances, do not simply read `PENDING` and process without a claiming mechanism. Two workers could pick up the same event. Claim atomically via transaction/lease, set `leaseUntil`, verify the worker owns the claim before updating, and allow reclaiming expired leases. Claim designs must be tested under concurrency on the target Neo4j version; do not assume a `MATCH ... LIMIT` query automatically provides `SKIP LOCKED` semantics like some relational databases.
 
-### Backoff và dead-letter
+### Backoff and dead-lettering
 
-Không retry liên tục không nghỉ. Dùng exponential backoff có jitter:
+Do not retry in a tight loop without pause. Use exponential backoff with jitter:
 
 ```java
 import java.time.Duration;
@@ -334,26 +334,26 @@ Duration nextAttempt(int attempts) {
 }
 ```
 
-Sau số lần thử tối đa, chuyển event sang `FAILED` hoặc dead-letter để điều tra. Phân loại lỗi: lỗi tạm thời như timeout/network có thể retry; lỗi dữ liệu không hợp lệ hoặc schema không tương thích cần sửa payload/consumer, không nên retry vô hạn.
+After a maximum number of attempts, transition the event to `FAILED` or a dead-letter store for investigation. Classify errors: transient failures like timeouts or network glitches can be retried; invalid data or incompatible schemas require fixing payloads or consumers and should not retry indefinitely.
 
-## 6. Vì sao outbox vẫn có thể publish trùng?
+## 6. Why can an outbox still publish duplicates?
 
-Outbox bảo đảm event không bị mất giữa commit Neo4j và lúc worker bắt đầu gửi. Nhưng nó không thể commit nguyên tử cùng broker trong một transaction thông thường.
+An outbox ensures an event is not lost between Neo4j commit and when a worker begins sending. However, it cannot commit atomically with the broker inside an ordinary transaction.
 
-Giả sử worker thực hiện:
+Suppose a worker executes:
 
-1. Gửi event `E-100` đến broker.
-2. Broker xác nhận đã nhận.
-3. Process crash trước khi cập nhật outbox thành `PUBLISHED`.
-4. Worker khởi động lại, thấy event vẫn `PENDING` và gửi lại `E-100`.
+1. Sends event `E-100` to the broker.
+2. Broker acknowledges receipt.
+3. Process crashes before updating the outbox to `PUBLISHED`.
+4. Worker restarts, sees the event is still `PENDING`, and resends `E-100`.
 
-Đây là duplicate delivery. Vì vậy outbox thường cung cấp semantics at-least-once. Mỗi lần retry phải dùng cùng `eventId`; consumer dựa vào ID đó để bỏ qua lần xử lý lặp. Không tạo event ID mới mỗi lần publish.
+This is duplicate delivery. Hence an outbox typically provides at-least-once semantics. Every retry must reuse the same `eventId`; consumers rely on that ID to skip duplicate processing. Never generate a new event ID per publish attempt.
 
-Không nên tuyên bố hệ thống có exactly-once side effect chỉ vì dùng outbox. Exactly-once xuyên qua Neo4j, broker và hệ thống ngoài cần một giao thức phân tán rất khác; thiết kế thực tế thường là at-least-once delivery cùng idempotent processing.
+Do not claim a system has exactly-once side effects merely because it uses an outbox. Exactly-once across Neo4j, a broker, and external systems requires a very different distributed protocol; practical designs usually combine at-least-once delivery with idempotent processing.
 
-## 7. Inbox pattern: chống xử lý cùng event nhiều lần
+## 7. Inbox pattern: preventing duplicate event processing
 
-Consumer có thể lưu ID event đã xử lý trong một inbox. Tạo uniqueness constraint:
+Consumers can record processed event IDs in an inbox. Create a uniqueness constraint:
 
 ```cypher
 CREATE CONSTRAINT inbox_event_id IF NOT EXISTS
@@ -361,7 +361,7 @@ FOR (i:InboxEvent)
 REQUIRE i.eventId IS UNIQUE;
 ```
 
-Với consumer cập nhật cùng Neo4j database, thao tác ghi inbox và thay đổi nghiệp vụ phải nằm trong cùng transaction. Có thể dùng `MERGE` cùng một token riêng cho lần nhận để chỉ lần tạo inbox mới được đi tiếp:
+For consumers updating the same Neo4j database, recording the inbox entry and applying business changes must occur in the same transaction. You can use `MERGE` with a per-delivery token so only the transaction that creates the inbox node proceeds:
 
 ```cypher
 MATCH (o:Order {orderId: $orderId})
@@ -375,15 +375,15 @@ REMOVE i.claimToken
 RETURN o.orderId AS orderId;
 ```
 
-`claimToken` là UUID mới cho mỗi lần consumer nhận message. Với uniqueness constraint trên `eventId`, lần đầu tạo inbox và thực hiện cập nhật trong cùng transaction; khi transaction commit, token được xóa nhưng inbox event vẫn tồn tại. Khi message được giao lại, `MERGE` tìm thấy inbox cũ, không đặt token mới nên không vượt qua `WHERE` và không cập nhật đơn hàng lần nữa.
+`claimToken` is a fresh UUID per consumer message delivery. With a uniqueness constraint on `eventId`, the first delivery creates the inbox node and performs the update in the same transaction; when the transaction commits, the token is removed while the inbox event remains. When a message is redelivered, `MERGE` matches the existing inbox node, does not set the new token, therefore fails the `WHERE` filter and does not update the order again.
 
-Nếu thao tác nghiệp vụ thất bại, toàn bộ transaction rollback, bao gồm việc tạo inbox; broker có thể giao lại message. Đây là lý do inbox record và cập nhật nghiệp vụ phải cùng transaction. Cần kiểm tra kết quả rỗng để biết event đã được xử lý trước đó hay order không tồn tại; hai trường hợp có thể cần metric/log khác nhau.
+If the business operation fails, the entire transaction rolls back, including creating the inbox node; the broker can redeliver the message. This is why the inbox record and the business update must share the same transaction. Inspect empty results to distinguish whether the event was already processed or the order does not exist; those two cases may require different metrics or logs.
 
-Nếu consumer cập nhật một hệ thống khác ngoài Neo4j, inbox trong Neo4j không thể atomically commit cùng side effect ở hệ thống đó. Hãy dùng idempotency key mà API đích hỗ trợ, inbox/outbox ở hệ thống đích hoặc một quy trình reconciliation. Không dựa vào kiểm tra inbox rồi gọi API bên ngoài như thể hai thao tác nguyên tử.
+If the consumer updates an external system outside Neo4j, a Neo4j inbox cannot atomically commit alongside side effects in that system. Use an idempotency key supported by the target API, an inbox/outbox in the target system, or a reconciliation process. Do not rely on checking an inbox and then calling an external API as if those two steps were atomic.
 
-## 8. Idempotency cho side effect bên ngoài
+## 8. Idempotency for external side effects
 
-Với email, thanh toán hoặc HTTP API, tạo một idempotency key ổn định từ event ID:
+For emails, payments, or HTTP APIs, derive a stable idempotency key from the event ID:
 
 ```java
 paymentGateway.capture(
@@ -391,63 +391,63 @@ paymentGateway.capture(
         event.eventId());
 ```
 
-Nếu payment provider hỗ trợ idempotency key, nhiều request cùng key sẽ được provider xử lý như một yêu cầu logic. Hãy dùng cùng key qua mọi lần retry; không sinh UUID mới mỗi lần thử.
+If the payment provider supports idempotency keys, multiple requests with the same key are processed by the provider as a single logical request. Reuse the exact same key across every retry; do not generate a new UUID on each attempt.
 
-Với email provider không hỗ trợ idempotency, có thể lưu delivery record theo `eventId` để tránh gửi lặp do retry nội bộ, nhưng vẫn còn cửa sổ crash giữa lúc provider nhận email và lúc ứng dụng đánh dấu đã gửi. Không thể bảo đảm tuyệt đối không gửi trùng nếu provider không cung cấp cơ chế idempotency hoặc tra cứu kết quả. Cần cân nhắc provider có idempotency, webhook/receipt, hoặc quy trình reconciliation.
+For email providers without idempotency support, you can persist a delivery record keyed by `eventId` to avoid duplicates from internal retries, though a crash window still remains between when the provider accepts the email and when the application marks it sent. Absolute zero-duplicate guarantees are impossible if the provider offers neither idempotency nor status lookup. Consider providers with idempotency keys, webhooks/receipts, or reconciliation jobs.
 
-Đối với các side effect không thể đảo ngược, hãy phân biệt:
+For irreversible side effects, distinguish:
 
-- **Idempotent operation:** gọi nhiều lần với cùng khóa vẫn tạo cùng một kết quả logic.
-- **Deduplication:** nhận biết event ID đã xử lý và bỏ qua lần sau.
-- **Compensation:** thực hiện hành động nghiệp vụ bù khi không thể rollback side effect đã xảy ra.
+- **Idempotent operation:** calling multiple times with the same key yields the same logical outcome.
+- **Deduplication:** recognizing an already-processed event ID and skipping subsequent attempts.
+- **Compensation:** executing a compensating business action when an already-executed side effect cannot be rolled back.
 
-Ba kỹ thuật này có thể phối hợp nhưng không thay thế lẫn nhau.
+These three techniques complement one another rather than replacing one another.
 
-## 9. Callback, domain event và outbox nên phối hợp ra sao?
+## 9. How should callbacks, domain events, and outbox work together?
 
-Một luồng xử lý điển hình:
+A typical processing flow:
 
-1. Service nhận command và kiểm tra idempotency key.
-2. Trong transaction Neo4j, lưu aggregate và outbox event với event ID ổn định.
-3. Transaction commit; dữ liệu nghiệp vụ và outbox cùng tồn tại.
-4. Worker đọc outbox và publish message; chỉ đánh dấu `PUBLISHED` sau broker acknowledgment.
-5. Consumer nhận message, kiểm tra inbox/event ID và áp dụng thay đổi trong cùng transaction đích.
-6. Nếu gửi lại, consumer nhận diện event cũ và bỏ qua side effect đã hoàn tất.
-7. Nếu lỗi tạm thời, retry với backoff; nếu vượt ngưỡng, đưa vào dead-letter để điều tra.
+1. Service receives a command and checks the idempotency key.
+2. Inside a Neo4j transaction, save the aggregate and outbox event with a stable event ID.
+3. Transaction commits; business data and outbox persist together.
+4. Worker reads the outbox and publishes the message; marks `PUBLISHED` only after broker acknowledgment.
+5. Consumer receives the message, checks the inbox/event ID, and applies changes in the target transaction.
+6. On redelivery, the consumer recognizes the previously seen event and skips already-completed side effects.
+7. On transient errors, retry with backoff; if retries are exhausted, move to dead-letter for investigation.
 
-Entity callback chỉ thực hiện biến đổi cục bộ, lặp an toàn. `@TransactionalEventListener(AFTER_COMMIT)` có thể đánh thức worker hoặc cập nhật cache không quan trọng, nhưng outbox vẫn là nguồn sự thật bền vững để khôi phục sau crash.
+Entity callbacks perform only local, safely repeatable transformations. `@TransactionalEventListener(AFTER_COMMIT)` may wake up a worker or update non-critical caches, while the outbox remains the durable source of truth for crash recovery.
 
-## 10. Những lỗi thường gặp
+## 10. Common errors
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 |---|---|---|
-| Gửi email trong `BeforeBindCallback` hoặc `AfterSaveCallback` | Email có thể gửi dù transaction rollback hoặc callback chạy lại | Giữ callback thuần; phát event/outbox ở service |
-| Dùng `@EventListener` thường cho event trong transaction | Listener có thể chạy trước commit | Dùng `@TransactionalEventListener(AFTER_COMMIT)` hoặc outbox |
-| Nghĩ AFTER_COMMIT là durable queue | Process crash sau commit có thể làm mất công việc | Ghi outbox trong cùng transaction |
-| Publish rồi đánh dấu PUBLISHED trước broker acknowledgment | Message có thể mất nếu publish thất bại | Chờ acknowledgment rồi mới đánh dấu |
-| Publish thành công nhưng crash trước khi đánh dấu | Broker nhận message trùng khi retry | Giữ event ID ổn định và làm consumer idempotent |
-| Tạo UUID mới mỗi lần retry | Deduplication không nhận ra cùng một event | Sinh ID ổn định từ command/event gốc |
-| Chỉ dùng `existsById()` rồi mới ghi inbox | Hai consumer đồng thời có thể cùng thấy chưa tồn tại | Dùng uniqueness constraint và claim/merge nguyên tử |
-| Ghi inbox trong transaction khác với cập nhật nghiệp vụ | Có thể đánh dấu đã xử lý dù side effect rollback | Ghi inbox và business state cùng transaction |
-| Retry vô hạn với lỗi dữ liệu cố định | Hàng đợi bị kẹt và tạo tải liên tục | Phân loại lỗi, giới hạn retry và dead-letter |
-| Giữ transaction Neo4j mở trong lúc gọi broker | Lock lâu, tăng contention và không tạo distributed transaction | Publish ngoài transaction; cập nhật trạng thái trong transaction ngắn |
-| Cho rằng outbox tạo exactly-once delivery | Vẫn có cửa sổ duplicate sau broker acknowledgment | Thiết kế at-least-once + idempotent consumer |
+| Sending emails in `BeforeBindCallback` or `AfterSaveCallback` | Emails may be sent even if the transaction rolls back or callback re-runs | Keep callbacks pure; emit events/outbox in the service |
+| Using a plain `@EventListener` for events inside a transaction | Listener may run before commit | Use `@TransactionalEventListener(AFTER_COMMIT)` or an outbox |
+| Assuming `AFTER_COMMIT` is a durable queue | Process crash after commit can lose work | Write outbox in the same transaction |
+| Publishing and marking `PUBLISHED` before broker acknowledgment | Messages can be lost if publishing fails | Wait for acknowledgment before marking |
+| Publishing succeeds but process crashes before marking | Broker receives duplicate messages on retry | Keep event IDs stable and make consumers idempotent |
+| Generating a new UUID on every retry | Deduplication fails to recognize the same event | Derive a stable ID from the originating command/event |
+| Calling `existsById()` before writing inbox | Two concurrent consumers can both see it as non-existent | Use uniqueness constraints and atomic claim/merge |
+| Writing inbox in a different transaction from business updates | Can mark processed even if side effects roll back | Write inbox and business state in the same transaction |
+| Retrying fixed data errors indefinitely | Queue backs up and generates continuous load | Classify errors, bound retries, and dead-letter |
+| Holding Neo4j transaction open while calling broker | Long locks, higher contention, and no distributed transaction | Publish outside the transaction; update status in short transactions |
+| Assuming outbox provides exactly-once delivery | A duplicate window still exists after broker acknowledgment | Design for at-least-once + idempotent consumers |
 
-## 11. Kiểm thử retry và idempotency
+## 11. Testing retries and idempotency
 
-Kiểm thử nên mô phỏng các điểm crash và giao message trùng, không chỉ kiểm tra happy path.
+Tests should simulate crash points and duplicate message deliveries, not just the happy path.
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 |---|---|
-| Transaction tạo Order rollback | Không có Order và không có OutboxEvent |
-| Transaction commit | Có đúng một Order và một event theo event ID |
-| Worker publish lỗi tạm thời | Event vẫn chờ retry với `nextAttemptAt` mới |
-| Broker nhận message nhưng worker crash trước khi đánh dấu PUBLISHED | Event có thể publish lại với cùng event ID |
-| Consumer nhận cùng event hai lần | Business state chỉ thay đổi một lần |
-| Consumer lỗi trước commit | Inbox và business update cùng rollback; message có thể retry |
-| Vượt quá số lần retry | Event chuyển trạng thái FAILED/dead-letter và có thông tin điều tra |
+| Order-creation transaction rolls back | Neither `Order` nor `OutboxEvent` exists |
+| Transaction commits | Exactly one `Order` and one event for that event ID exist |
+| Worker publish hits transient error | Event remains pending retry with a new `nextAttemptAt` |
+| Broker receives message but worker crashes before marking `PUBLISHED` | Event can be republished with the same event ID |
+| Consumer receives the same event twice | Business state changes only once |
+| Consumer errors before commit | Both inbox and business update roll back; message can be retried |
+| Exceeds max retry count | Event transitions to `FAILED`/dead-letter with diagnostic details |
 
-Ví dụ kiểm tra consumer idempotent bằng cách gửi cùng event hai lần:
+Example testing an idempotent consumer by delivering the same event twice:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -485,31 +485,31 @@ class ConsumerIdempotencyTest {
 }
 ```
 
-Đoạn test minh họa consumer reactive; nếu dùng imperative repository, dùng test tương ứng với kiểu trả về. Ngoài kết quả cuối, cần kiểm tra số lần gọi fake gateway hoặc broker để xác nhận side effect không bị lặp trong phạm vi mà ứng dụng kiểm soát.
+This snippet illustrates a reactive consumer; if using imperative repositories, write the corresponding test for the return types. Beyond final state, verify the invocation count on fake gateways or brokers to confirm side effects are not repeated within the scope controlled by the application.
 
-Với API bên ngoài, dùng stub hỗ trợ idempotency key và mô phỏng timeout sau khi phía đích đã xử lý nhưng trước khi client nhận response. Đây là tình huống dễ bộc lộ lỗi tạo key mới khi retry.
+For external APIs, use stubs that support idempotency keys and simulate timeouts after the target has processed the request but before the client receives the response. This scenario readily exposes bugs where retries generate new keys.
 
-## 12. Bài tập thực hành
+## 12. Practice exercises
 
-Xây dựng luồng tạo đơn hàng và gửi thông báo:
+Build an order-creation and notification flow:
 
-1. Tạo uniqueness constraint cho `OutboxEvent.eventId`.
-2. Tạo service `@Transactional` lưu `Order` và `OutboxEvent` trong cùng transaction.
-3. Dùng `commandId` làm cơ sở tạo event ID ổn định.
-4. Tạo worker đọc event `PENDING`, publish và chỉ đánh dấu `PUBLISHED` sau broker acknowledgment.
-5. Mô phỏng crash sau khi broker nhận nhưng trước khi cập nhật trạng thái outbox; xác nhận message có thể được gửi lại.
-6. Tạo `InboxEvent` với uniqueness constraint và xử lý message trong cùng transaction với thay đổi nghiệp vụ.
-7. Gửi cùng event hai lần và xác nhận consumer chỉ cập nhật business state một lần.
-8. Thêm exponential backoff, jitter, số lần retry tối đa và trạng thái dead-letter.
-9. Viết test cho rollback, retry, duplicate delivery và lỗi sau khi external API đã thực hiện side effect.
+1. Create a uniqueness constraint on `OutboxEvent.eventId`.
+2. Create a `@Transactional` service saving `Order` and `OutboxEvent` in the same transaction.
+3. Use `commandId` as the basis for generating a stable event ID.
+4. Build a worker reading `PENDING` events, publishing them, and marking `PUBLISHED` only after broker acknowledgment.
+5. Simulate a crash after broker receipt but before updating outbox status; verify the message can be redelivered.
+6. Create `InboxEvent` with a uniqueness constraint and process messages in the same transaction as business mutations.
+7. Send the same event twice and verify the consumer updates business state only once.
+8. Add exponential backoff, jitter, max retry limits, and dead-letter status.
+9. Write tests for rollback, retries, duplicate delivery, and failures after an external API has already executed the side effect.
 
-Sau bài tập, hãy giải thích được vì sao `AFTER_COMMIT` không thay thế outbox, vì sao outbox vẫn có thể giao message trùng, cách inbox/idempotency key ngăn lặp tác động nghiệp vụ và giới hạn của exactly-once khi gọi hệ thống bên ngoài.
+After this exercise, be able to explain why `AFTER_COMMIT` does not replace an outbox, why an outbox can still deliver duplicate messages, how inbox/idempotency keys prevent duplicate business effects, and the limits of exactly-once guarantees when calling external systems.
 
-## Kết luận
+## Conclusion
 
-Để xử lý sự kiện có thể thử lại an toàn, giữ entity callback thuần và lặp được, dùng `@TransactionalEventListener(AFTER_COMMIT)` khi chỉ cần phản ứng sau commit và dùng transactional outbox khi event cần được lưu bền vững. Gán event ID ổn định, publish với at-least-once semantics, chờ broker acknowledgment rồi mới đánh dấu đã gửi. Consumer ghi inbox cùng transaction với thay đổi nghiệp vụ, còn API bên ngoài cần idempotency key hoặc quy trình reconciliation. Retry có giới hạn, backoff và dead-letter giúp hệ thống phục hồi mà không nhân đôi tác động phụ.
+To handle events safely under retries, keep entity callbacks pure and repeatable, use `@TransactionalEventListener(AFTER_COMMIT)` when you only need post-commit reactions, and use a transactional outbox when events must be stored durably. Assign stable event IDs, publish with at-least-once semantics, wait for broker acknowledgment before marking sent, record consumer inboxes in the same transaction as business mutations, and enforce idempotency keys or reconciliation for external APIs. Bounded retries, backoff, and dead-lettering help the system recover without duplicating side effects.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Framework – Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html)
 - [Spring Data Neo4j – Lifecycle Events](https://docs.spring.io/spring-data/neo4j/reference/lifecycle-events.html)

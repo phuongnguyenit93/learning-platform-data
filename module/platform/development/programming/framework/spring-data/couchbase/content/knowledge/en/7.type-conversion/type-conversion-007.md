@@ -1,10 +1,10 @@
-# Thông tin kiểu, @TypeAlias và tương thích khi đổi package hoặc tên lớp
+# Type Information, `@TypeAlias`, and Compatibility When Renaming Packages or Classes
 
-## 1. Vấn đề: tên class Java có thể trở thành dữ liệu lưu trữ
+## 1. The Problem: Java Class Names Can Become Persisted Data
 
-Trong module **SPRING_DATA_COUCHBASE**, ứng dụng dùng Spring Data để ánh xạ entity Java vào Couchbase JSON document, lưu/đọc bằng repository hoặc `CouchbaseTemplate`, đồng thời truy vấn bằng SQL++. JSON hiểu các loại string, number, boolean, object, array và null nhưng không có khái niệm interface, subclass, record hay tên package của Java. Vì thế, Spring Data Couchbase đôi khi cần **thông tin kiểu (type information)** để dựng lại đúng Java object lúc đọc.
+In the **SPRING_DATA_COUCHBASE** module, applications use Spring Data to map Java entities into Couchbase JSON documents, save/read them via repositories or `CouchbaseTemplate`, and query them via SQL++. JSON understands strings, numbers, booleans, objects, arrays, and null, but has no concept of Java interfaces, subclasses, records, or package names. Therefore, Spring Data Couchbase sometimes needs **type information** to reconstruct the right Java object on read.
 
-Hãy xét body JSON minh họa:
+Consider this illustrative JSON body:
 
 ```json
 {
@@ -14,23 +14,23 @@ Hãy xét body JSON minh họa:
 }
 ```
 
-Field `_class` là **type hint** do cơ chế mapping Spring Data sử dụng. Nếu class `com.acme.orders.OrderDocument` sau này chuyển sang package `com.acme.sales.persistence`, body cũ vẫn giữ chuỗi tên lớp cũ. Đây là nguy cơ khi dữ liệu trong Couchbase sống lâu hơn một lần triển khai ứng dụng.
+The `_class` field is a **type hint** used by Spring Data's mapping mechanism. If `com.acme.orders.OrderDocument` later moves to package `com.acme.sales.persistence`, older document bodies still retain the old class name string. This is a real hazard when Couchbase data outlives individual application deployments.
 
-`@TypeAlias` cho phép dùng tên kiểu ổn định, chẳng hạn `"order-document"`, thay cho tên class đầy đủ. Nhưng annotation mới **không tự viết lại** document cũ. Người phát triển cần hiểu cách Spring Data ghi/giải mã type hint, điều kiện mapping context nhận alias và lộ trình migration.
+`@TypeAlias` allows using a stable type identifier, such as `"order-document"`, instead of a fully qualified class name. However, adding the annotation **does not rewrite** existing documents automatically. Developers must understand how Spring Data writes/decodes type hints, the conditions under which the mapping context recognizes aliases, and the migration path.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt field `_class`, Java class, discriminator nghiệp vụ và metadata Couchbase.
-2. Dùng `@TypeAlias` để định nghĩa mã kiểu ổn định, giảm phụ thuộc vào package.
-3. Biết khi nào root entity hoặc nested subtype cần type hint.
-4. Giải thích vì sao mapping context phải biết class có alias.
-5. Thiết kế đổi package/tên class, giữ tương thích dữ liệu cũ và reader mới.
-6. Kiểm tra SQL++, index, projection, các đường repository/template/reactive và SDK trực tiếp.
-7. Xây dựng kế hoạch migration với CAS, TTL, schema version, rollback và round-trip test.
+1. Distinguish the `_class` field, Java classes, business discriminators, and Couchbase metadata.
+2. Use `@TypeAlias` to define stable type identifiers, reducing coupling to packages.
+3. Know when a root entity or nested subtype needs a type hint.
+4. Explain why the mapping context must know classes bearing aliases.
+5. Plan package/class renames while keeping old data and new readers compatible.
+6. Verify SQL++, indexes, projections, repository/template/reactive paths, and direct SDK usage.
+7. Build a migration plan covering CAS, TTL, schema versions, rollback, and round-trip tests.
 
-## 2. Type hint trong Spring Data Couchbase là gì?
+## 2. What Is a Type Hint in Spring Data Couchbase?
 
-Một JSON object:
+A JSON object:
 
 ```json
 {
@@ -39,9 +39,9 @@ Một JSON object:
 }
 ```
 
-không có đủ thông tin tự thân để kết luận nó là `WalletPayment`, `PaymentResult` hay `Map<String,Object>`. Nếu property Java được khai báo là interface `PaymentDetails`, converter cần quy tắc xác định subtype cụ thể.
+does not carry enough information on its own to conclude whether it is `WalletPayment`, `PaymentResult`, or `Map<String,Object>`. If a Java property is declared as interface `PaymentDetails`, the converter needs a rule to determine the concrete subtype.
 
-Khi type mapper được cấu hình để ghi thông tin kiểu, một hình dạng minh họa là:
+When a type mapper is configured to emit type information, an illustrative shape is:
 
 ```json
 {
@@ -51,54 +51,54 @@ Khi type mapper được cấu hình để ghi thông tin kiểu, một hình d�
 }
 ```
 
-Trong chiều **ghi**, `MappingCouchbaseConverter` và type mapper có thể ghi type hint dựa trên runtime type. Trong chiều **đọc**, converter dùng kiểu đích, metadata của `CouchbaseMappingContext` và type hint khả dụng để chọn class dựng lại.
+On the **write** path, `MappingCouchbaseConverter` and the type mapper can write a type hint based on the runtime type. On the **read** path, the converter uses the target type, `CouchbaseMappingContext` metadata, and available type hints to pick the class to instantiate.
 
 ```mermaid
 flowchart LR
-    A["Entity Java / subtype"] --> B["MappingCouchbaseConverter.write"]
+    A["Java Entity / subtype"] --> B["MappingCouchbaseConverter.write"]
     B --> C["MappingContext + type mapper"]
-    C --> D["JSON body, có thể chứa _class"]
+    C --> D["JSON body, may contain _class"]
     D --> E["Couchbase Server"]
-    E --> F["Đọc JSON"]
-    F --> G["Kiểu đích + type hint"]
+    E --> F["Read JSON"]
+    F --> G["Target type + type hint"]
     G --> H["MappingCouchbaseConverter.read"]
-    H --> I["Entity Java cụ thể"]
+    H --> I["Concrete Java Entity"]
 ```
 
-**Không phải mọi JSON object đều có `_class`.** Type hint có thể xuất hiện ở root, ở nested object mang runtime subtype, hoặc được lược bỏ nếu cấu hình/type đích đủ rõ. Hình dạng cụ thể phụ thuộc type mapper, metadata entity, property type và phiên bản framework. Luôn kiểm tra biểu diễn thực tế thay vì coi các JSON minh họa là cam kết byte-for-byte.
+**Not every JSON object contains `_class`.** Type hints can appear at the root, on nested objects carrying a runtime subtype, or be omitted when configuration/target type is unambiguous. The exact shape depends on the type mapper, entity metadata, property types, and framework version. Always verify the actual representation rather than treating illustrative JSON as a byte-for-byte guarantee.
 
-### 2.1. Các thành phần đảm nhiệm việc mapping
+### 2.1. Components Responsible for Mapping
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| `CouchbaseMappingContext` | Metadata về entity, property, mapping annotation, class đã biết. |
-| `MappingCouchbaseConverter` | Chuyển entity Java sang `CouchbaseDocument` và đọc ngược. |
-| Type mapper | Xác định cách ghi/giải mã thông tin kiểu như `_class`. |
-| `@TypeAlias` | Khai báo alias ánh xạ với một Java type đã được mapping context biết. |
-| `CouchbaseCustomConversions` | Chuyển giá trị theo cặp kiểu; không tự thay thế toàn bộ type mapping. |
-| `CouchbaseDocument` | Biểu diễn trung gian của entity và dữ liệu document; không tự thực hiện mạng. |
+| `CouchbaseMappingContext` | Metadata on entities, properties, mapping annotations, and known classes. |
+| `MappingCouchbaseConverter` | Converts Java entities into `CouchbaseDocument` and reads them back. |
+| Type mapper | Determines how type information like `_class` is written/decoded. |
+| `@TypeAlias` | Declares an alias mapped to a Java type already known to the mapping context. |
+| `CouchbaseCustomConversions` | Converts values by type pairs; does not replace full type mapping on its own. |
+| `CouchbaseDocument` | Intermediate representation of entity and document data; performs no network I/O itself. |
 
-`@Field("name")` điều khiển tên field nghiệp vụ trong JSON; nó không phải annotation dùng để ánh xạ alias cho class. `@Id` điều khiển document key; không phải tên type hint.
+`@Field("name")` controls a business field's name in JSON; it is not an annotation for mapping class aliases. `@Id` controls the document key; it is not a type hint name.
 
-## 3. Phân biệt type hint, discriminator và metadata của server
+## 3. Distinguishing Type Hints, Discriminators, and Server Metadata
 
-Một document Couchbase gồm document key, body JSON và metadata server. Ba loại thông tin rất dễ nhầm:
+A Couchbase document consists of a document key, a JSON body, and server metadata. Three kinds of information are easily confused:
 
-| Dữ liệu | Ví dụ | Nằm ở đâu, dùng để làm gì |
+| Data | Example | Where It Lives and What It Does |
 | --- | --- | --- |
-| Type hint Spring Data | `"_class":"order-document"` | Body JSON; phục vụ nhận dạng class. |
-| Discriminator nghiệp vụ | `"payment_kind":"WALLET"` | Body JSON; mã loại mà các client cùng hiểu. |
-| Schema version | `"schema_version":2` | Body JSON; phiên bản cấu trúc do ứng dụng kiểm soát. |
-| Document key | `order::1001` | ID document trong collection; có thể đến từ `@Id`. |
-| CAS | Số CAS do server cấp | Metadata; dùng optimistic locking/`@Version`. |
-| TTL/expiry | Thời điểm hết hạn document | Metadata server; không phải một field `_class`. |
-| Bucket/scope/collection | `shop/sales/orders` | Vị trí lưu/đọc và phạm vi truy vấn. |
+| Spring Data type hint | `"_class":"order-document"` | JSON body; used for class identification. |
+| Business discriminator | `"payment_kind":"WALLET"` | JSON body; a type code understood across clients. |
+| Schema version | `"schema_version":2` | JSON body; application-controlled structure version. |
+| Document key | `order::1001` | Document ID in the collection; may come from `@Id`. |
+| CAS | Server-issued CAS number | Metadata; used for optimistic locking/`@Version`. |
+| TTL/expiry | Document expiration time | Server metadata; not a `_class` field. |
+| Bucket/scope/collection | `shop/sales/orders` | Storage/read location and query scope. |
 
-Không dùng CAS làm schema version. Không coi `_class` như JSON type chuẩn do Couchbase Server định nghĩa: đây là **quy ước của Spring Data**. Nếu document được tạo qua Couchbase SDK trực tiếp, nó có thể không có `_class` mà vẫn là JSON hoàn toàn hợp lệ.
+Never use CAS as a schema version. Never treat `_class` as a standard JSON type defined by Couchbase Server: it is a **Spring Data convention**. If a document is created directly via the Couchbase SDK, it may omit `_class` and still be completely valid JSON.
 
-## 4. FQCN mặc định và hậu quả khi đổi package
+## 4. Default FQCN and Consequences of Renaming Packages
 
-Entity ban đầu:
+Initial entity:
 
 ```java
 package com.acme.orders;
@@ -115,7 +115,7 @@ public record OrderDocument(
 ) {}
 ```
 
-Khi cấu hình lưu tên lớp đầy đủ làm type hint, body có thể là:
+When configured to store the fully qualified class name as the type hint, the body may be:
 
 ```json
 {
@@ -125,15 +125,15 @@ Khi cấu hình lưu tên lớp đầy đủ làm type hint, body có thể là:
 }
 ```
 
-Đổi class sang:
+Move the class to:
 
 ```java
 package com.acme.sales.persistence;
 
-// Các property business vẫn giữ như class cũ.
+// Business properties remain the same as the old class.
 ```
 
-Document cũ **không tự đổi** `_class` khi source code thay đổi. Collection có thể chứa cùng lúc nhiều biểu diễn:
+Existing documents **do not automatically change** `_class` when source code changes. The collection can contain multiple representations simultaneously:
 
 ```json
 {
@@ -149,27 +149,27 @@ Document cũ **không tự đổi** `_class` khi source code thay đổi. Collec
 }
 ```
 
-Reader mới có thể phải giải cả hai tên hoặc dữ liệu phải được chuyển đổi trước. Nếu old FQCN không còn được mapping context/classpath nhận biết, đọc có nguy cơ thất bại hoặc materialize sai khi cần type resolution.
+New readers may need to resolve both names, or data must be migrated beforehand. If the old FQCN is no longer recognized by the mapping context/classpath, reads risk failing or materializing incorrectly when type resolution is needed.
 
-**Không phải mọi lần đổi package đều chắc chắn làm mọi đường đọc lỗi.** Một số operation đã cung cấp class đích cụ thể, và type mapper có thể hoạt động khác với đường dựng subtype qua interface. Nhưng không được giả định mọi document an toàn chỉ vì business fields không thay đổi: phải thử bằng JSON cũ và reader mới.
+**Not every package rename necessarily breaks every read path.** Some operations already supply a concrete target class, and the type mapper may behave differently from instantiating subtypes through an interface. However, never assume documents are safe just because business fields remained unchanged: test with old JSON against the new reader.
 
-### 4.1. Các refactor có thể trở thành thay đổi storage contract
+### 4.1. Refactors That Can Become Storage Contract Changes
 
-- Đổi package hoặc tên concrete entity class.
-- Di chuyển subtype của một sealed hierarchy.
-- Đổi tên type alias đã phát hành.
-- Đổi field từ concrete class sang interface hoặc abstract base class.
-- Bỏ class/constructor mà JSON lịch sử vẫn phụ thuộc.
-- Đổi cấu hình type key/type mapper.
-- Đổi projection làm mất type hint vốn được dùng trong quá trình dựng entity.
+- Changing the package or name of a concrete entity class.
+- Moving a subtype of a sealed hierarchy.
+- Renaming a published type alias.
+- Changing a field from a concrete class to an interface or abstract base class.
+- Removing a class/constructor that historical JSON still depends on.
+- Changing type key / type mapper configuration.
+- Changing a projection so it drops a type hint required during entity instantiation.
 
-Đây là thay đổi cần xem xét ở **dữ liệu lâu dài**, không chỉ tại compiler.
+These changes must be evaluated against **long-lived data**, not just the compiler.
 
-## 5. `@TypeAlias`: tạo danh tính kiểu ổn định
+## 5. `@TypeAlias`: Creating a Stable Type Identity
 
-Spring Data Commons cung cấp `org.springframework.data.annotation.TypeAlias`.
+Spring Data Commons provides `org.springframework.data.annotation.TypeAlias`.
 
-Ví dụ đặt alias cho root entity:
+Example placing an alias on a root entity:
 
 ```java
 package com.acme.orders;
@@ -188,7 +188,7 @@ public record OrderDocument(
 ) {}
 ```
 
-Khi type mapper đang dùng alias và mapping context biết class này, JSON minh họa:
+When the type mapper uses aliases and the mapping context knows this class, illustrative JSON is:
 
 ```json
 {
@@ -198,39 +198,39 @@ Khi type mapper đang dùng alias và mapping context biết class này, JSON mi
 }
 ```
 
-Giả sử sau này class được chuyển sang `com.acme.sales.persistence.OrderDocument` nhưng vẫn giữ `@TypeAlias("order-document")`, document **đã lưu alias** có thể được đọc bởi reader mới khi metadata đã đăng ký và các property/constructor tương thích.
+Suppose the class later moves to `com.acme.sales.persistence.OrderDocument` while retaining `@TypeAlias("order-document")`: documents **already storing the alias** can be read by the new reader once metadata is registered and properties/constructors remain compatible.
 
-### 5.1. Chọn alias như một mã bền vững
+### 5.1. Choosing Aliases as Durable Identifiers
 
-| Nguyên tắc | Ví dụ nên dùng | Cần tránh |
+| Principle | Good Example | Avoid |
 | --- | --- | --- |
-| Không phụ thuộc package Java | `order-document` | `com.acme.orders.OrderDocument` nếu mục tiêu là tránh refactor package. |
-| Có ý nghĩa nghiệp vụ hoặc persistence rõ | `wallet-payment` | `wp2x` không có tài liệu. |
-| Ổn định qua deploy | Giữ `order-document` sau rename class | Đổi alias cùng mọi lần đổi tên code. |
-| Duy nhất trong mapping context | Mỗi persistent subtype có mã riêng | Hai subtype khác nhau cùng `payment`. |
-| Có chính sách migration | Ghi rõ alias V1 và đường nâng cấp | Xóa alias cũ mà không kiểm kê document. |
+| Independent of Java package | `order-document` | `com.acme.orders.OrderDocument` if the goal is avoiding package refactor breakage. |
+| Clear business or persistence meaning | `wallet-payment` | Undocumented `wp2x`. |
+| Stable across deployments | Keep `order-document` after class rename | Changing the alias on every code rename. |
+| Unique within mapping context | Distinct code per persistent subtype | Two different subtypes sharing `payment`. |
+| Governed by migration policy | Document V1 alias and upgrade path | Deleting an old alias without auditing stored documents. |
 
-**Đặt `@TypeAlias` không có nghĩa tất cả document đã lưu FQCN cũ được sửa tự động.** Annotation chủ yếu ảnh hưởng mapping mới theo cấu hình hiện tại; dữ liệu lịch sử giữ nguyên cho tới khi được backfill hoặc đọc qua đường tương thích.
+**Adding `@TypeAlias` does not automatically rewrite documents already storing an old FQCN.** The annotation primarily governs new mappings under current configuration; historical data stays untouched until backfilled or read via a compatibility path.
 
-### 5.2. Giới hạn của annotation
+### 5.2. Limitations of the Annotation
 
-`@TypeAlias` không tự:
+`@TypeAlias` does not automatically:
 
-1. Quét collection để thay `_class` cũ.
-2. Đăng ký tất cả subtype chưa được mapping context biết tới.
-3. Ánh xạ mọi FQCN lịch sử sang class mới.
-4. Tạo field nghiệp vụ `kind` cho client ngoài Java.
-5. Sửa constructor hoặc property name không còn phù hợp với JSON cũ.
-6. Cập nhật SQL++/index đang hard-code tên class cũ.
-7. Đổi CAS, TTL, document key hoặc bật transaction cho migration.
+1. Scan the collection to replace old `_class` values.
+2. Register every subtype not yet known to the mapping context.
+3. Map every historical FQCN to the new class.
+4. Create a business `kind` field for non-Java clients.
+5. Fix constructors or property names that no longer match legacy JSON.
+6. Update SQL++/indexes that hard-code old class names.
+7. Alter CAS, TTL, document keys, or enable transactions for migration.
 
-Vì vậy, alias là một phần của giải pháp tương thích **được thiết kế từ đầu**, không phải phép sửa dữ liệu đã tồn tại.
+Thus, aliases are part of a compatibility solution **designed up front**, not a magic fix for existing data.
 
-## 6. Mapping context phải biết alias của subtype
+## 6. The Mapping Context Must Know Subtype Aliases
 
-Spring Data không thể tự suy ra từ chuỗi `"wallet-payment"` class nào cần tạo nếu metadata chưa được nạp.
+Spring Data cannot infer from the string `"wallet-payment"` which class to instantiate unless metadata has been loaded.
 
-Giả sử:
+Suppose:
 
 ```java
 import org.springframework.data.annotation.TypeAlias;
@@ -242,32 +242,32 @@ public record WalletPayment(
 ) implements PaymentDetails {}
 ```
 
-Một service có thể biết `WalletPayment` qua các mapped entities; service khác chỉ khai báo field interface `PaymentDetails` có thể chưa nạp subtype. Khi đó giải alias có thể không thành công.
+One service may know `WalletPayment` through its mapped entities; another service declaring only the interface field `PaymentDetails` might not have loaded the subtype yet. In that case, alias resolution can fail.
 
-Những cách bảo đảm context biết type:
+Ways to ensure the context knows the type:
 
-1. Đưa subtype vào tập entity mà mapping context quét/nhận diện qua domain/repository.
-2. Khai báo tập **initial entities** ở cấu hình hỗ trợ để metadata có sẵn lúc khởi động.
-3. Dùng điểm mở rộng mapping metadata của phiên bản Spring Data Couchbase đang triển khai và kiểm chứng trong Spring context.
-4. Khi không muốn phụ thuộc type discovery của framework, dùng persistence DTO với discriminator tường minh và mapper đọc theo whitelist.
+1. Include the subtype in the entity set scanned/discovered by the mapping context via domain/repositories.
+2. Declare **initial entities** in supported configuration so metadata is available at startup.
+3. Use mapping metadata extension points for your deployed Spring Data Couchbase version and verify inside the Spring context.
+4. When you prefer not to rely on framework type discovery, use a persistence DTO with an explicit discriminator and a whitelist-based mapper.
 
-Không nên coi việc có file `WalletPayment.java` trên classpath là bằng chứng alias đã được đăng ký. Không nhất thiết cần tạo repository riêng cho mọi subtype; điều quan trọng là metadata được mapping context biết đến.
+Do not treat having `WalletPayment.java` on the classpath as proof that the alias is registered. You do not necessarily need a separate repository for every subtype; what matters is that the mapping context knows its metadata.
 
-### 6.1. Checklist khi alias không đọc được
+### 6.1. Checklist When an Alias Fails to Resolve
 
-- Class cụ thể có `@TypeAlias` không?
-- Chuỗi `_class` trong JSON có trùng chính xác alias không?
-- Reader đang chạy có class tương ứng và đã đăng ký metadata không?
-- Property đích là interface hay concrete class?
-- Type hint có xuất hiện tại **cấp object đúng** không?
-- Custom mapper/converter có bỏ hoặc đổi type hint không?
-- Query projection có đánh rơi `_class` hoặc các field bắt buộc không?
+- Does the concrete class carry `@TypeAlias`?
+- Does the `_class` string in JSON match the alias exactly?
+- Does the running reader have the corresponding class and registered metadata?
+- Is the target property an interface or a concrete class?
+- Does the type hint appear at the **correct object level**?
+- Did a custom mapper/converter strip or alter the type hint?
+- Did a query projection drop `_class` or required fields?
 
-Hãy kiểm tra trong Spring context **thật của reader**, không chỉ trong một unit test gọi constructor trực tiếp.
+Verify inside the **actual Spring context of the reader**, not merely in a unit test invoking constructors directly.
 
-## 7. Root type và nested subtype: hai cấp metadata
+## 7. Root Type and Nested Subtypes: Two Metadata Levels
 
-Một mô hình thanh toán có nhiều biến thể:
+A polymorphic payment model:
 
 ```java
 public sealed interface PaymentDetails
@@ -284,7 +284,7 @@ public record WalletPayment(
 ) implements PaymentDetails {}
 ```
 
-Các public top-level type ở ví dụ nên đặt trong tệp Java riêng. Entity gốc:
+Public top-level types in the example should be placed in separate Java files. Root entity:
 
 ```java
 @Document
@@ -296,7 +296,7 @@ public record OrderDocument(
 ) {}
 ```
 
-Khi mapping context đã nhận biết subtype và type mapper ghi hint tại field đa hình, JSON minh họa:
+Once the mapping context recognizes the subtypes and the type mapper emits hints on the polymorphic field, illustrative JSON is:
 
 ```json
 {
@@ -310,9 +310,9 @@ Khi mapping context đã nhận biết subtype và type mapper ghi hint tại fi
 }
 ```
 
-Type hint gốc `"order-document"` chỉ định entity `OrderDocument`. Type hint trong `payment` giúp chọn subtype `WalletPayment`. **Không mặc định mọi nested object cần hoặc có `_class`.** Nếu property khai báo concrete class đã đủ thông tin, hình dạng có thể khác; thay concrete property thành interface cần kiểm tra lại dữ liệu lịch sử.
+The root type hint `"order-document"` identifies `OrderDocument`. The type hint inside `payment` selects subtype `WalletPayment`. **Do not assume every nested object needs or contains `_class`.** If the property declares a concrete class that already provides full type information, the shape can differ; changing a concrete property into an interface requires checking legacy data.
 
-### 7.1. Khi nested object thiếu type hint
+### 7.1. When a Nested Object Lacks a Type Hint
 
 JSON:
 
@@ -326,24 +326,24 @@ JSON:
 }
 ```
 
-Với `PaymentDetails payment`, framework có thể thiếu cơ sở dựng subtype. Không suy đoán an toàn rằng hai field `provider` và `transactionRef` chắc chắn là `WalletPayment`: subtype mới có thể dùng các field tương tự.
+With `PaymentDetails payment`, the framework may lack enough basis to instantiate a subtype. You cannot safely guess that `provider` and `transactionRef` definitely mean `WalletPayment`: a future subtype might share similar fields.
 
-Giải pháp tùy kiến trúc:
+Architecture-dependent solutions:
 
-- Ghi đủ type hint cho property đa hình và bảo đảm alias được mapping context biết.
-- Dùng persistence DTO mang `payment.kind`/`schema_version` rồi chuyển sang domain subtype bằng logic đã kiểm thử.
-- Di chuyển dữ liệu cũ sang schema chứa discriminator rõ ràng.
-- Nếu chỉ có một concrete subtype và không muốn đa hình, khai báo đúng concrete property.
+- Write complete type hints on polymorphic properties and ensure aliases are known to the mapping context.
+- Use a persistence DTO carrying `payment.kind`/`schema_version` and convert to domain subtypes with tested logic.
+- Migrate legacy data to a schema with an explicit discriminator.
+- If only one concrete subtype exists and polymorphism is unnecessary, declare the concrete property directly.
 
-### 7.2. Không lẫn với Jackson
+### 7.2. Do Not Confuse with Jackson
 
-Các annotation như `@JsonTypeInfo` hoặc `@JsonSubTypes` có thể điều khiển JSON API khi dùng Jackson. Chúng không mặc nhiên thay thế Spring Data Couchbase type mapper, cũng như `@TypeAlias` không tự làm JSON REST API biết các subtype.
+Annotations like `@JsonTypeInfo` or `@JsonSubTypes` govern JSON APIs using Jackson. They do not automatically replace Spring Data Couchbase's type mapper, just as `@TypeAlias` does not automatically teach a JSON REST API about subtypes.
 
-Nếu hệ thống vừa trả entity qua REST, vừa lưu qua repository, hãy kiểm tra **cả hai pipeline** thay vì giả định chúng sinh cùng JSON.
+If a system both exposes entities over REST and persists them via repositories, test **both pipelines** rather than assuming they emit identical JSON.
 
-## 8. `_class` so với discriminator nghiệp vụ `kind`
+## 8. `_class` Versus Business Discriminator `kind`
 
-Nếu có nhiều client dùng cùng collection, một schema ít lệ thuộc Java có thể định nghĩa:
+When multiple clients share a collection, a less Java-coupled schema might define:
 
 ```json
 {
@@ -355,48 +355,48 @@ Nếu có nhiều client dùng cùng collection, một schema ít lệ thuộc J
 }
 ```
 
-`kind` là field nghiệp vụ được thống nhất giữa các hệ thống. Nó không tự khiến `MappingCouchbaseConverter` tạo đúng subtype nếu converter chỉ hiểu `_class`; cần mapper hoặc custom conversion tương ứng.
+`kind` is a business field agreed upon across systems. It does not automatically make `MappingCouchbaseConverter` instantiate the right subtype if the converter only looks at `_class`; a corresponding mapper or custom conversion is needed.
 
-| Tiêu chí | `_class` FQCN | `_class` alias | `payment.kind` |
+| Criterion | `_class` FQCN | `_class` alias | `payment.kind` |
 | --- | --- | --- | --- |
-| Phụ thuộc tên Java | Cao | Thấp nếu alias ổn định | Không nếu code nghiệp vụ ổn định |
-| Ai định nghĩa? | Class/type mapper | `@TypeAlias` và mapping metadata | JSON schema của ứng dụng |
-| Dùng để khôi phục subtype | Spring Data có thể tự dùng | Spring Data có thể tự dùng nếu alias biết trước | Cần quy tắc/mapper riêng nếu type mapper không sử dụng |
-| Mức dễ hiểu ngoài Java | Thấp | Trung bình | Cao |
-| Đổi package | Có thể phải migrate | Giữ alias sẽ hạn chế rủi ro | Không ảnh hưởng nếu `kind` không đổi |
-| Query SQL++ | Gắn với FQCN | Giá trị ổn định hơn | Theo khái niệm nghiệp vụ |
+| Coupling to Java names | High | Low if alias is stable | None if business codes stay stable |
+| Who defines it? | Class/type mapper | `@TypeAlias` and mapping metadata | Application JSON schema |
+| Used for subtype reconstruction | Spring Data can use automatically | Spring Data can use automatically if alias is known | Requires custom rules/mapper if type mapper does not use it |
+| Readability outside Java | Low | Medium | High |
+| Package rename | May require migration | Keeping alias limits risk | Unaffected if `kind` stays unchanged |
+| SQL++ queries | Coupled to FQCN | More stable values | Aligned with business concepts |
 
-Có thể dùng **cả `_class` và `kind`**, nhưng phải kiểm chứng hai field không mâu thuẫn. Nếu `payment._class="card-payment"` mà `payment.kind="WALLET"`, ứng dụng nên phát hiện lỗi contract, không tùy tiện chọn một diễn giải.
+You can use **both `_class` and `kind`**, provided you verify they never contradict each other. If `payment._class="card-payment"` while `payment.kind="WALLET"`, the application should detect a contract violation rather than arbitrarily picking one interpretation.
 
-## 9. Đổi package/tên class: ba tình huống khác nhau
+## 9. Renaming Packages/Classes: Three Distinct Scenarios
 
-### 9.1. Tình huống A — Document đã lưu alias ngay từ đầu
+### 9.1. Scenario A — Documents Already Stored an Alias from the Start
 
-Bản cũ:
+Old version:
 
 ```java
 package com.acme.orders;
 
 @Document
 @TypeAlias("order-document")
-public record OrderDocument(/* các property */) {}
+public record OrderDocument(/* properties */) {}
 ```
 
-Bản mới:
+New version:
 
 ```java
 package com.acme.sales.persistence;
 
 @Document
 @TypeAlias("order-document")
-public record OrderDocument(/* các property tương thích */) {}
+public record OrderDocument(/* compatible properties */) {}
 ```
 
-Document cũ lưu `"_class":"order-document"` có cơ sở được đọc ở code mới khi mapping context nhận biết class mới và schema fields vẫn tương thích. Thử với document **đã tồn tại** thay vì chỉ với object mới vừa tạo trong test.
+Old documents storing `"_class":"order-document"` can be read by the new code once the mapping context recognizes the new class and schema fields remain compatible. Test against **pre-existing documents** rather than only newly created objects in tests.
 
-### 9.2. Tình huống B — Document lịch sử dùng FQCN cũ
+### 9.2. Scenario B — Historical Documents Use the Old FQCN
 
-Body cũ:
+Old body:
 
 ```json
 {
@@ -405,26 +405,26 @@ Body cũ:
 }
 ```
 
-Class mới dùng `@TypeAlias("order-document")`. Chỉ thêm annotation không bảo đảm `"com.acme.orders.OrderDocument"` tự được nhận thành class mới. Có thể chọn:
+The new class uses `@TypeAlias("order-document")`. Adding the annotation alone does not guarantee `"com.acme.orders.OrderDocument"` automatically resolves to the new class. Options include:
 
-1. **Reader tương thích tạm thời** với FQCN cũ và alias mới, thông qua chiến lược mapping/adapter có kiểm thử.
-2. **Giữ compatibility type** nếu cấu trúc và framework cho phép, nhưng phải đánh giá tác dụng phụ trên repository/type mapper.
-3. **Backfill JSON** chuyển đúng các giá trị `_class` cũ thành alias mà reader mới đã biết.
-4. **Migration trước refactor**, khi class cũ còn khả dụng, rồi mới cắt sang code mới.
+1. **Temporary compatible reader** handling both the old FQCN and the new alias via a tested mapping/adapter strategy.
+2. **Retaining a compatibility type** if structure and framework allow, after evaluating side effects on repositories/type mappers.
+3. **JSON backfill** updating the relevant old `_class` values to the alias already known by the new reader.
+4. **Migrating before refactoring** while the old class is still available, then cutting over to the new code.
 
-Không đổi bừa chuỗi FQCN bằng phép replace toàn bộ JSON vì document có thể chứa nested type hints, dữ liệu khác có tên giống nhau hoặc class cũ mang ý nghĩa khác.
+Never blindly rewrite FQCN strings with global JSON text replacement, as documents may contain nested type hints, unrelated data with similar text, or an old class with a different meaning.
 
-### 9.3. Tình huống C — Refactor đồng thời đổi cấu trúc entity
+### 9.3. Scenario C — Refactor Simultaneously Changes Entity Structure
 
-Nếu thêm `payment.kind`, đổi tên `payment`, chuyển từ nested object sang scalar, hoặc thay interface hierarchy, vấn đề lớn hơn type alias. Cần persistence DTO, schema version và migration business fields.
+If you add `payment.kind`, rename `payment`, convert a nested object to a scalar, or alter an interface hierarchy, the problem goes beyond type aliases. You need persistence DTOs, schema versions, and field migrations.
 
-`@TypeAlias` giải bài toán **định danh kiểu**, không giải bài toán **biến đổi cấu trúc document**.
+`@TypeAlias` solves **type identification**, not **document structural transformation**.
 
-## 10. Kiểm kê type hints bằng SQL++
+## 10. Auditing Type Hints with SQL++
 
-Giả sử bucket `shop`, scope `sales`, collection `orders`.
+Suppose bucket `shop`, scope `sales`, collection `orders`.
 
-### 10.1. Thống kê các kiểu đang được lưu
+### 10.1. Summarizing Currently Stored Types
 
 ```sql
 SELECT o._class AS storedType,
@@ -434,16 +434,16 @@ GROUP BY o._class
 ORDER BY documentCount DESC;
 ```
 
-Kết quả có thể có:
+Possible results include:
 
-- `com.acme.orders.OrderDocument` — FQCN cũ.
-- `com.acme.sales.persistence.OrderDocument` — FQCN mới.
-- `order-document` — alias ổn định.
-- `MISSING`/`NULL` — document không có type hint hoặc có null, thường do producer/cấu hình khác.
+- `com.acme.orders.OrderDocument` — old FQCN.
+- `com.acme.sales.persistence.OrderDocument` — new FQCN.
+- `order-document` — stable alias.
+- `MISSING`/`NULL` — documents with no type hint or null, typically from another producer or configuration.
 
-Không tự coi document thiếu `_class` là JSON lỗi: Couchbase SDK trực tiếp không bắt buộc ghi Spring Data type hint.
+Never automatically treat documents lacking `_class` as corrupted JSON: direct Couchbase SDK writes are not required to emit Spring Data type hints.
 
-### 10.2. Tìm document dùng FQCN cũ
+### 10.2. Finding Documents Using the Old FQCN
 
 ```sql
 SELECT META(o).id AS docId,
@@ -453,7 +453,7 @@ FROM `shop`.`sales`.`orders` AS o
 WHERE o._class = "com.acme.orders.OrderDocument";
 ```
 
-Với nested payment:
+For nested payment:
 
 ```sql
 SELECT META(o).id AS docId,
@@ -462,11 +462,11 @@ FROM `shop`.`sales`.`orders` AS o
 WHERE o.payment._class = "com.acme.payments.WalletPayment";
 ```
 
-Các tên field trong SQL++ phải theo **JSON thực**, không theo tên property Java sau khi `@Field` đổi tên.
+Field names in SQL++ must match **actual JSON**, not Java property names prior to `@Field` renaming.
 
-### 10.3. Ví dụ migration một root type hint
+### 10.3. Example Migration of a Root Type Hint
 
-Khi đã kiểm chứng reader mới giải `"order-document"`, có thể dùng một lệnh minh họa:
+Once the new reader is verified to resolve `"order-document"`, an illustrative statement is:
 
 ```sql
 UPDATE `shop`.`sales`.`orders` AS o
@@ -475,20 +475,20 @@ WHERE o._class = "com.acme.orders.OrderDocument"
 RETURNING META(o).id AS docId, o._class AS newType;
 ```
 
-**Không chạy nguyên lệnh hàng loạt trên production khi chưa có kế hoạch vận hành.** Cần chia lô, theo dõi tài liệu bị lỗi, retry/idempotency, kiểm soát cập nhật cạnh tranh và xác nhận hành vi TTL theo API/version đang dùng. Lệnh này chỉ đổi **root** `_class`; nested `payment._class` cần kiểm kê và migration riêng.
+**Do not run a bulk statement verbatim in production without an operational plan.** Batch the work, track failed documents, implement retry/idempotency, guard against concurrent updates, and confirm TTL behavior for your API/version. This statement updates only the **root** `_class`; nested `payment._class` requires separate auditing and migration.
 
-Nếu lọc type hints thường xuyên và workload phù hợp, một index có thể cân nhắc:
+If filtering type hints frequently and the workload warrants it, an index to consider is:
 
 ```sql
 CREATE INDEX ix_orders_type_hint
 ON `shop`.`sales`.`orders`(_class);
 ```
 
-Thiết kế index dựa vào selectivity, predicate và `EXPLAIN`, không phải converter tự tạo index. Với báo cáo lâu dài, nên cân nhắc field nghiệp vụ `kind`/`status` hơn là gắn tất cả dashboard với chi tiết `_class` của framework.
+Design indexes based on selectivity, predicates, and `EXPLAIN`, not assuming converters create them. For long-term reporting, prefer business fields like `kind`/`status` over coupling every dashboard to framework `_class` internals.
 
-## 11. Query projection và thiếu metadata
+## 11. Query Projections and Missing Metadata
 
-Query tùy biến có thể chỉ trả một phần body:
+Custom queries may return only part of a body:
 
 ```sql
 SELECT o.status, o.payment.provider
@@ -496,28 +496,28 @@ FROM `shop`.`sales`.`orders` AS o
 WHERE o.status = "PAID";
 ```
 
-Projection trên không nhất thiết chứa `_class` ở root hoặc nested `payment`, cũng có thể bỏ ID hay các property bắt buộc. Nếu cố dựng nguyên entity `OrderDocument` hoặc interface subtype từ kết quả đó, converter có thể không đủ dữ liệu.
+This projection does not necessarily include `_class` at the root or nested `payment`, and may omit the ID or required properties. Trying to instantiate a full `OrderDocument` entity or interface subtype from that result can fail due to missing data.
 
-Một DTO dành riêng cho báo cáo thường là lựa chọn phù hợp hơn. Khi cần khôi phục full entity đa hình, query/mapper phải mang đủ field và metadata cần thiết. Đừng đồng nhất `SELECT o.status` với việc đọc một document đầy đủ qua repository.
+A dedicated reporting DTO is usually a better choice. When a full polymorphic entity must be reconstructed, queries/mappers must carry all necessary fields and metadata. Do not equate `SELECT o.status` with reading a full document via a repository.
 
-## 12. Multiple readers và SDK ngoài Spring Data
+## 12. Multiple Readers and Non-Spring-Data SDKs
 
-Trong hệ thống có nhiều service, mỗi producer có thể dùng serialization khác nhau:
+In multi-service systems, producers may serialize differently:
 
-| Đường ghi | Có tự dùng `@TypeAlias` của Java Spring Data? | Điều phải kiểm tra |
+| Write Path | Uses Java Spring Data `@TypeAlias` Automatically? | What Must Be Checked |
 | --- | --- | --- |
-| `CouchbaseRepository` | Có thể sử dụng Spring Data type mapper đang cấu hình | Alias, type metadata, entity round-trip. |
-| `CouchbaseTemplate` với entity | Tương tự pipeline Spring Data | Kiểu JSON sau ghi và tùy chọn thao tác. |
-| Reactive repository/template | Nguyên tắc mapping của Spring Data tương ứng | Cấu hình mapping, query, JSON thực tế. |
-| Java SDK `JsonObject` | Không tự biết annotation Spring Data | JSON contract, discriminator và metadata cần bổ sung. |
-| SDK Node.js/Go hoặc import | Không hiểu class/alias Java mặc định | Hợp đồng field `kind`, versioning và validation. |
-| SQL++ UPDATE | Thao tác trực tiếp JSON body | Ảnh hưởng type hint, CAS/TTL và reader sau update. |
+| `CouchbaseRepository` | Can use configured Spring Data type mapper | Alias, type metadata, entity round-trip. |
+| `CouchbaseTemplate` with entities | Same Spring Data pipeline | Resulting JSON shape and operation options. |
+| Reactive repository/template | Corresponding Spring Data mapping rules | Mapping configuration, queries, actual JSON. |
+| Java SDK `JsonObject` | Unaware of Spring Data annotations | JSON contract, discriminator, and extra metadata needed. |
+| Node.js/Go SDK or imports | Does not understand Java classes/aliases by default | `kind` field contract, versioning, and validation. |
+| SQL++ UPDATE | Operates directly on JSON body | Impact on type hints, CAS/TTL, and readers after update. |
 
-Nếu service không phải Java cần đọc subtype, đừng bắt nó suy tên package từ `_class`. Một JSON schema với `kind` và `schema_version` thường rõ hơn. Nếu dùng cả type hint và discriminator, cần chính sách nhất quán giữa các producer.
+If a non-Java service needs to read subtypes, do not force it to parse package names from `_class`. A JSON schema with `kind` and `schema_version` is usually clearer. If both type hints and discriminators are used, maintain a consistent policy across producers.
 
-## 13. Schema version khác type alias và CAS
+## 13. Schema Version Differs from Type Alias and CAS
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -529,76 +529,76 @@ Ví dụ:
 }
 ```
 
-- `_class` là type hint phục vụ ánh xạ class.
-- `kind` là nhãn nghiệp vụ do hệ thống định nghĩa.
-- `schema_version` là phiên bản cấu trúc payload.
-- CAS là metadata server để phát hiện ghi cạnh tranh; nó không phải một trong các field trên.
+- `_class` is the type hint for class mapping.
+- `kind` is the system-defined business label.
+- `schema_version` is the payload structure version.
+- CAS is server metadata for detecting concurrent writes; it is none of the fields above.
 
-Đổi alias từ `wallet-payment` sang `wallet` cũng là thay đổi storage contract. Nếu chỉ đổi cấu trúc field mà vẫn cùng ý nghĩa subtype, có thể **giữ alias** và tăng schema version thay vì thay alias mỗi khi release code.
+Renaming an alias from `wallet-payment` to `wallet` is also a storage contract change. If only field structure changes while the subtype's meaning stays the same, you can **keep the alias** and bump `schema_version` instead of renaming the alias on every code release.
 
-Khi reader gặp schema version chưa biết, cần chính sách rõ ràng: fail fast, đọc compatible, hoặc migrate theo version. Không tự phán đoán payload dựa trên vài field trùng nhau nếu có nguy cơ hiểu sai nghiệp vụ.
+When a reader encounters an unknown schema version, enforce a clear policy: fail fast, compatible read, or version-based migration. Never guess payload meaning from a few overlapping fields when business misinterpretation is risky.
 
-## 14. Cẩn trọng với type hint từ dữ liệu không tin cậy
+## 14. Caution with Type Hints from Untrusted Data
 
-Dữ liệu trong collection có thể đến từ SDK, batch import, dịch vụ khác hoặc nguồn không được kiểm soát tuyệt đối. Không nên dùng chuỗi `_class` từ JSON rồi tự làm `Class.forName()` và khởi tạo class tùy ý.
+Data in a collection may arrive from direct SDK calls, batch imports, other services, or less controlled sources. Never take a `_class` string from JSON and blindly invoke `Class.forName()` to instantiate arbitrary classes.
 
-Thực hành an toàn:
+Safe practices:
 
-1. Chỉ cho phép các subtype đã được ứng dụng hỗ trợ/mapping rõ ràng.
-2. Quản lý alias như danh sách các giá trị hợp lệ, không cho client tự chọn class nội bộ.
-3. Validate các field nghiệp vụ sau khi materialize.
-4. Ghi log lỗi mapping cùng document ID và alias, tránh để lộ dữ liệu nhạy cảm.
-5. Tránh phản hồi FQCN Java nội bộ ra API công cộng khi không cần.
-6. Có kế hoạch xử lý unknown type thay vì ép sang một subtype hợp lệ tùy tiện.
+1. Only allow subtypes explicitly supported/mapped by the application.
+2. Treat aliases as an allowlist of valid values; never let clients pick internal classes arbitrarily.
+3. Validate business fields after materialization.
+4. Log mapping errors with document ID and alias while avoiding exposing sensitive data.
+5. Avoid leaking internal Java FQCNs in public APIs unnecessarily.
+6. Plan handling for unknown types instead of coercing them into an arbitrary valid subtype.
 
-`@TypeAlias` giúp tách tên hiển thị khỏi package nhưng **không thay thế quy tắc validation và trust boundary**.
+`@TypeAlias` decouples stored identifiers from packages, but **does not replace validation rules and trust boundaries**.
 
-## 15. Lộ trình đổi package an toàn
+## 15. Safe Package-Rename Roadmap
 
-### Bước 1 — Khảo sát
+### Step 1 — Audit
 
-Đếm các root/nested type hints đang tồn tại, xác định reader/writer (repository, template, reactive, SDK, import/ETL), query/index và khả năng rollback.
+Count existing root/nested type hints, identify all readers/writers (repositories, templates, reactive, SDK, import/ETL), queries/indexes, and rollback feasibility.
 
-### Bước 2 — Chốt hợp đồng alias
+### Step 2 — Finalize the Alias Contract
 
-Chọn alias ổn định, duy nhất và có tài liệu sở hữu. Phân biệt alias với `kind` nghiệp vụ và `schema_version`.
+Pick stable, unique, documented aliases with clear ownership. Distinguish aliases from business `kind` and `schema_version`.
 
-### Bước 3 — Chuẩn bị reader tương thích
+### Step 3 — Prepare Compatible Readers
 
-Đảm bảo reader mới đọc được cả FQCN cũ và alias mục tiêu **theo một cơ chế đã kiểm thử**. Không chỉ thêm annotation rồi suy rằng dữ liệu lịch sử tự hợp lệ.
+Ensure new readers can read both the old FQCN and the target alias **via a tested mechanism**. Do not merely add an annotation and assume legacy data automatically works.
 
-### Bước 4 — Bật writer mới
+### Step 4 — Enable New Writers
 
-Sau khi reader tương thích được triển khai, writer mới có thể bắt đầu ghi alias. Xác nhận JSON thật và type hints nested qua SDK raw hoặc SQL++.
+Once compatible readers are deployed, new writers can begin emitting aliases. Verify actual JSON and nested type hints via raw SDK or SQL++.
 
-### Bước 5 — Backfill có kiểm soát
+### Step 5 — Controlled Backfill
 
-Chuyển đổi đúng FQCN cũ bằng batch và conditional update thích hợp, quan sát CAS conflict, retry/idempotency, TTL/expiry và lỗi do schema không tương thích.
+Convert exact old FQCNs in batches with appropriate conditional updates, monitoring CAS conflicts, retry/idempotency, TTL/expiry, and incompatible-schema errors.
 
-### Bước 6 — Kiểm tra mọi đường đọc và query
+### Step 6 — Verify All Read Paths and Queries
 
-Đọc lại document V1/V2, chạy integration tests, SQL++ query, projections, dashboard, client ngoài Java và đường reactive. Theo dõi số FQCN còn lại.
+Re-read V1/V2 documents, run integration tests, SQL++ queries, projections, dashboards, non-Java clients, and reactive paths. Track remaining old FQCN counts.
 
-### Bước 7 — Gỡ hỗ trợ cũ có kế hoạch
+### Step 7 — Planned Deprecation of Legacy Support
 
-Chỉ loại bỏ đường đọc FQCN sau khi dữ liệu lịch sử đã được xử lý hoặc có chính sách lưu trữ riêng, và rollback không làm mất khả năng đọc.
+Remove old FQCN reading paths only after historical data is migrated or governed by an explicit retention policy, and rollback will not break reading.
 
-| Tiêu chí sẵn sàng | Cần xác minh |
+| Readiness Criterion | What to Verify |
 | --- | --- |
-| Mapping context | Root và subtype alias đều được đăng ký. |
-| Dữ liệu lịch sử | Không còn FQCN cũ không có đường đọc. |
-| Nested polymorphism | Không bỏ sót type hints ở field lồng nhau. |
-| JSON ngoài Spring | Producer khác hiểu contract. |
-| SQL++/index | Query lọc đúng trong giai đoạn V1/V2. |
-| CAS/TTL | Migration không ghi đè cập nhật hoặc phá expiry. |
-| Rollback | Reader cũ có chiến lược xử lý alias mới. |
-| Monitoring | Có metric và log cho unknown alias/mapping error. |
+| Mapping context | Root and subtype aliases are all registered. |
+| Historical data | No remaining old FQCN without a valid read path. |
+| Nested polymorphism | No type hints missed on nested fields. |
+| Non-Spring JSON | Other producers understand the contract. |
+| SQL++/indexes | Queries filter accurately throughout the V1/V2 transition. |
+| CAS/TTL | Migration does not overwrite updates or break expiry. |
+| Rollback | Older readers have a strategy to handle new aliases. |
+| Monitoring | Metrics and logs exist for unknown aliases/mapping errors. |
 
-## 16. Kiểm thử theo hướng dữ liệu thật
+## 16. Testing Against Realistic Data
 
-### 16.1. Ví dụ round-trip trong bộ nhớ
+### 16.1. In-Memory Round-Trip Example
 
-Giả sử `OrderDocument` có `@TypeAlias("order-document")` và `converter` là bean đã được cấu hình trong Spring context:
+Suppose `OrderDocument` has `@TypeAlias("order-document")` and `converter` is a bean configured in the Spring context:
 
 ```java
 OrderDocument original = new OrderDocument(
@@ -611,7 +611,7 @@ CouchbaseDocument intermediate = new CouchbaseDocument();
 converter.write(original, intermediate);
 
 System.out.println(intermediate.export());
-// Xem _class thực tế nếu type mapper có ghi type hint.
+// Inspect actual _class if the type mapper writes a type hint.
 
 OrderDocument restored =
     converter.read(OrderDocument.class, intermediate);
@@ -620,67 +620,66 @@ assert original.status().equals(restored.status());
 assert original.totalMinor() == restored.totalMinor();
 ```
 
-Đây là đoạn minh họa trong một test, **không phải class Java standalone** và không thực hiện I/O mạng. Cần tiếp tục integration test qua repository hoặc template và kiểm tra raw JSON trong collection thử nghiệm.
+This is an illustrative test snippet, **not a standalone Java class**, and performs no network I/O. Follow it with integration tests via repository or template and inspect raw JSON in a test collection.
 
-### 16.2. Ma trận kiểm thử cần thiết
+### 16.2. Required Test Matrix
 
-| Tình huống | Kết quả cần kiểm tra |
+| Scenario | Expected Verification |
 | --- | --- |
-| JSON lưu FQCN cũ | Reader tương thích đọc được hoặc báo lỗi có chủ đích trước migration. |
-| JSON lưu alias mới | Reader mới giải alias đúng class. |
-| Đổi package, giữ alias | Document đã dùng alias vẫn đọc được. |
-| Root vs nested `_class` | Type hint đủ để materialize interface subtype. |
-| Mapping context chưa đăng ký subtype | Lỗi được phát hiện trong test startup/round-trip. |
-| Alias trùng nhau | Tránh mapping sai subtype. |
-| Projection thiếu type hint | Không cố dựng full polymorphic entity khi thiếu dữ liệu. |
-| Document không có `_class` | Chính sách cho SDK client khác được kiểm thử. |
-| Unknown alias | Fail fast hoặc fallback được thiết kế rõ. |
-| CAS/TTL sau migration | Không mất tính nhất quán và vòng đời dữ liệu. |
-| Mixed FQCN/alias | SQL++ query/index và reader hoạt động trong rollout. |
-| Rollback | Có đường xử lý dữ liệu mới bằng phiên bản cũ hoặc rollback plan. |
+| JSON storing old FQCN | Compatible reader reads it or fails intentionally before migration. |
+| JSON storing new alias | New reader resolves alias to the right class. |
+| Package renamed, alias kept | Documents already using the alias remain readable. |
+| Root vs. nested `_class` | Type hint suffices to materialize interface subtypes. |
+| Mapping context missing subtype | Failure caught during startup/round-trip tests. |
+| Duplicate aliases | Prevented to avoid mapping wrong subtypes. |
+| Projection missing type hint | Avoids trying to build a full polymorphic entity without enough data. |
+| Document without `_class` | Policy for external SDK clients is tested. |
+| Unknown alias | Fail-fast or fallback behavior is explicitly designed. |
+| CAS/TTL after migration | Consistency and data lifecycle preserved. |
+| Mixed FQCN/alias | SQL++ queries/indexes and readers work during rollout. |
+| Rollback | Old version can handle new data or rollback plan is verified. |
 
-### 16.3. Bài thực hành A — Từ FQCN đến alias
+### 16.3. Practice Exercise A — From FQCN to Alias
 
-Tạo một entity `OrderDocument`, lưu một document khi chưa đặt alias. Kiểm tra `_class` thực tế. Sau đó thêm `@TypeAlias("order-document")` và lưu một document mới. So sánh JSON cũ/mới và giải thích vì sao document cũ không tự thay đổi.
+Create an `OrderDocument` entity and save a document before adding an alias. Inspect the actual `_class`. Then add `@TypeAlias("order-document")` and save a new document. Compare old/new JSON and explain why the old document did not change automatically.
 
-### 16.4. Bài thực hành B — Đổi package
+### 16.4. Practice Exercise B — Renaming a Package
 
-Di chuyển class sang package mới trong một nhánh test. Đọc lại document cũ và mới. Ghi nhận những đường đọc nào thành công hoặc lỗi. Đề xuất reader tương thích hoặc migration cho FQCN lịch sử; xác nhận mapping context của class mới nhận biết alias.
+Move the class to a new package in a test branch. Read back both the old and new documents. Record which read paths succeed or fail. Propose a compatible reader or migration for historical FQCNs; confirm the new class's mapping context recognizes the alias.
 
-### 16.5. Bài thực hành C — Subtype và discriminator
+### 16.5. Practice Exercise C — Subtypes and Discriminators
 
-Tạo `PaymentDetails` với `CardPayment` và `WalletPayment`, đặt alias riêng. Lưu qua repository, đọc raw JSON và xem nested type hint. Bỏ hint khỏi bản JSON thử nghiệm để quan sát kết quả. Thêm `payment.kind` như schema nghiệp vụ dùng cho client khác ngôn ngữ.
+Create `PaymentDetails` with `CardPayment` and `WalletPayment`, assigning distinct aliases. Save via repository, read raw JSON, and inspect nested type hints. Remove the hint from a test JSON copy and observe the outcome. Add `payment.kind` as a business schema for non-Java clients.
 
-### 16.6. Bài thực hành D — SQL++ và backfill
+### 16.6. Practice Exercise D — SQL++ and Backfill
 
-Thống kê FQCN/alias bằng SQL++, viết câu UPDATE minh họa đổi một type hint và thiết kế batch strategy. Kiểm tra lại query, index và metadata sau migration. Giải thích trường hợp cần CAS/retry để tránh writer khác ghi đồng thời.
+Count FQCNs/aliases using SQL++, write an illustrative UPDATE to migrate one type hint, and design a batching strategy. Recheck queries, indexes, and metadata after migration. Explain when CAS/retries are needed to prevent concurrent writer overwrites.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. JSON có trực tiếp lưu Java class hay interface không?
-2. Vì sao `_class` khác document key và CAS?
-3. Khi nào Spring Data có thể cần type hint ở nested object?
-4. Vì sao đổi package có thể làm document cũ khó đọc?
-5. `@TypeAlias` giải quyết phần nào của bài toán refactor?
-6. Vì sao thêm annotation mới không tự đổi `_class` lịch sử?
-7. Vì sao mapping context phải nhận biết alias?
-8. Property interface và property concrete khác nhau ra sao về yêu cầu type hint?
-9. `@TypeAlias` có thay thế `@JsonTypeInfo` của Jackson không?
-10. Vì sao dùng `payment.kind` khi có nhiều client không dùng Spring Data?
-11. Một SQL++ projection thiếu `_class` có thể gây vấn đề gì?
-12. Thay alias có cần migration và test rollback không?
-13. `schema_version` khác `@Version`/CAS như thế nào?
-14. SQL++ UPDATE `_class` có tự cập nhật document key, metadata và index schema không?
-15. Vì sao không dùng một giá trị `_class` bất kỳ từ input để tự động nạp Java class?
+1. Does JSON directly store Java classes or interfaces?
+2. Why is `_class` different from document key and CAS?
+3. When might Spring Data need a type hint on a nested object?
+4. Why can renaming a package make old documents difficult to read?
+5. Which part of the refactoring problem does `@TypeAlias` solve?
+6. Why does adding a new annotation not automatically update historical `_class` values?
+7. Why must the mapping context know about aliases?
+8. How do interface properties and concrete properties differ in their need for type hints?
+9. Does `@TypeAlias` replace Jackson's `@JsonTypeInfo`?
+10. Why use `payment.kind` when multiple clients do not use Spring Data?
+11. What problems can a SQL++ projection omitting `_class` cause?
+12. Does renaming an alias require migration and rollback testing?
+13. How does `schema_version` differ from `@Version`/CAS?
+14. Does a SQL++ UPDATE on `_class` automatically update document keys, metadata, or index schemas?
+15. Why should you never take an arbitrary `_class` value from input to dynamically load Java classes?
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Data Couchbase — Modeling Entities](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): entity mapping, `_class`, `@TypeAlias` và các loại metadata.
-- [Spring Data Commons — Object Mapping](https://docs.spring.io/spring-data/commons/reference/object-mapping.html): metadata persistent entities và cách khôi phục object.
-- [Spring Data Commons — TypeAlias API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/annotation/TypeAlias.html): annotation khai báo alias.
-- [Spring Data Couchbase — MappingCouchbaseConverter API](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/core/convert/MappingCouchbaseConverter.html): conversion và type metadata.
+- [Spring Data Couchbase — Modeling Entities](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): entity mapping, `_class`, `@TypeAlias`, and metadata types.
+- [Spring Data Commons — Object Mapping](https://docs.spring.io/spring-data/commons/reference/object-mapping.html): persistent entity metadata and object reconstruction.
+- [Spring Data Commons — TypeAlias API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/annotation/TypeAlias.html): alias declaration annotation.
+- [Spring Data Couchbase — MappingCouchbaseConverter API](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/core/convert/MappingCouchbaseConverter.html): conversion and type metadata.
 - [Couchbase Server — SQL++ Language Reference](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/index.html): `META()`, `SELECT`, `UPDATE`, `CREATE INDEX`.
-- [Couchbase Java SDK — JSON Modelling](https://docs.couchbase.com/java-sdk/current/howtos/json.html): body JSON khi thao tác ngoài Spring Data.
+- [Couchbase Java SDK — JSON Modelling](https://docs.couchbase.com/java-sdk/current/howtos/json.html): JSON bodies when operating outside Spring Data.
 
-> **Kết luận:** Tên Java class có thể trở thành một phần của dữ liệu bền vững qua `_class`. `@TypeAlias` giúp giữ **danh tính lưu trữ** ổn định khi refactor, nhưng chỉ khi alias được quản lý nhất quán và mapping context biết class cần đọc. Dữ liệu FQCN cũ, nested subtype và service ngoài Java vẫn cần chiến lược tương thích, migration và kiểm thử trên JSON thực.
-
+> **Conclusion:** Java class names can become part of durable stored data via `_class`. `@TypeAlias` keeps **storage identity** stable during refactors, but only when aliases are governed consistently and the mapping context knows the target classes. Legacy FQCN data, nested subtypes, and non-Java services still require compatibility strategies, migrations, and testing against real JSON.

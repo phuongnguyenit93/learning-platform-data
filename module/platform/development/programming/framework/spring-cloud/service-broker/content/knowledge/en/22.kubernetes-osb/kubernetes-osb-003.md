@@ -1,49 +1,49 @@
-# `ClusterServiceBroker`, `ServiceInstance` và `ServiceBinding` trong Service Catalog
+# `ClusterServiceBroker`, `ServiceInstance`, and `ServiceBinding` in Service Catalog
 
-## Service Catalog kết nối Kubernetes với service broker như thế nào?
+## How Does Service Catalog Connect Kubernetes with a Service Broker?
 
-Kubernetes Service Catalog là một dự án mở rộng Kubernetes từng cung cấp các Custom Resource Definition (CRD) để người dùng tiêu thụ dịch vụ bên ngoài thông qua Open Service Broker API (OSB API). Thay vì tự viết manifest cho từng loại database, queue hay dịch vụ SaaS, người vận hành đăng ký một service broker; người dùng chọn service và plan, tạo `ServiceInstance`, rồi tạo `ServiceBinding` để nhận thông tin kết nối dưới dạng Kubernetes Secret.
+Kubernetes Service Catalog was a Kubernetes extension project that provided Custom Resource Definitions (CRDs) enabling users to consume external services via the Open Service Broker API (OSB API). Instead of writing custom manifests for every database, queue, or SaaS service, operators registered a service broker; users selected a service and plan, created a `ServiceInstance`, and then created a `ServiceBinding` to receive connection details as a Kubernetes Secret.
 
-Trong module `SPRING_CLOUD_SERVICE_BROKER`, service broker được xây dựng bằng Spring Cloud Open Service Broker. Broker công bố catalog và xử lý các thao tác provision, bind, unbind, update hoặc deprovision theo OSB API. Service Catalog đóng vai trò client OSB ở phía Kubernetes: nó chuyển các thao tác trên CRD thành HTTP request đến broker và phản ánh kết quả trở lại trạng thái resource.
+In the `SPRING_CLOUD_SERVICE_BROKER` module, the service broker is built with Spring Cloud Open Service Broker. The broker publishes a catalog and handles provision, bind, unbind, update, or deprovision operations according to the OSB API. Service Catalog acts as the OSB client on the Kubernetes side: it translates operations on CRDs into HTTP requests to the broker and reflects results back into resource status.
 
-Điểm cần lưu ý về bối cảnh: Kubernetes Service Catalog là dự án add-on/CRD lịch sử, không phải resource API có sẵn trong mọi Kubernetes cluster hiện nay. Repository chính thức đã được chuyển vào tổ chức `kubernetes-retired` và archive ở chế độ read-only ngày 6/5/2022; SIG Service Catalog cũng đã nghỉ hoạt động. Bài học này giải thích mô hình và cách các resource phối hợp với OSB API, hữu ích khi đọc hệ thống cũ hoặc tích hợp tương thích. Trước khi triển khai mới, cần xác minh distribution/fork còn được duy trì và đánh giá giải pháp hiện hành của nền tảng.
+Important context to note: Kubernetes Service Catalog is a historical add-on/CRD project, not an API resource built into modern Kubernetes clusters. The official repository was moved to the `kubernetes-retired` organization and archived in read-only mode on May 6, 2022; SIG Service Catalog was also retired. This lesson explains the model and how the resources interact with the OSB API, which is useful when reading legacy systems or compatible integrations. Before any new deployment, verify whether a maintained distribution/fork exists and evaluate current platform solutions.
 
-## Bản đồ các resource trong mô hình Service Catalog
+## Map of Resources in the Service Catalog Model
 
-Service Catalog biểu diễn broker, offering, plan, instance và binding bằng các Kubernetes resource riêng:
+Service Catalog represents brokers, offerings, plans, instances, and bindings as distinct Kubernetes resources:
 
-| Resource | Scope | Vai trò |
+| Resource | Scope | Role |
 |---|---|---|
-| `ClusterServiceBroker` | Cluster-scoped | Đăng ký một broker dùng chung trong cluster. |
-| `ClusterServiceClass` | Cluster-scoped | Đại diện cho một service offering mà broker công bố. |
-| `ClusterServicePlan` | Cluster-scoped | Đại diện cho một plan của service class. |
-| `ServiceInstance` | Namespace-scoped | Yêu cầu broker provision một instance của service/plan đã chọn. |
-| `ServiceBinding` | Namespace-scoped | Yêu cầu broker bind một instance cho consumer và lưu credential vào Secret. |
-| `Secret` | Namespace-scoped | Lưu dữ liệu kết nối/credential broker trả về cho binding. |
+| `ClusterServiceBroker` | Cluster-scoped | Registers a shared broker across the cluster. |
+| `ClusterServiceClass` | Cluster-scoped | Represents a service offering published by the broker. |
+| `ClusterServicePlan` | Cluster-scoped | Represents a plan of a service class. |
+| `ServiceInstance` | Namespace-scoped | Requests the broker to provision an instance of the selected service/plan. |
+| `ServiceBinding` | Namespace-scoped | Requests the broker to bind an instance for a consumer and stores credentials in a Secret. |
+| `Secret` | Namespace-scoped | Stores connection data/credentials returned by the broker for the binding. |
 
-Service Catalog còn có resource `ServiceBroker`, `ServiceClass` và `ServicePlan` ở namespace scope cho mô hình broker chỉ phục vụ một namespace. Bài này tập trung vào `ClusterServiceBroker` cùng `ServiceInstance` và `ServiceBinding`, đồng thời nhắc đến class/plan vì hai resource đó là kết quả đồng bộ catalog và là tham chiếu để provision.
+Service Catalog also has `ServiceBroker`, `ServiceClass`, and `ServicePlan` resources at namespace scope for brokers serving only a single namespace. This lesson focuses on `ClusterServiceBroker` along with `ServiceInstance` and `ServiceBinding`, while referencing classes/plans since those two resources are the result of catalog sync and the reference target for provisioning.
 
 ```mermaid
 flowchart TD
-    B["ClusterServiceBroker"] --> C["Service Catalog controller đọc catalog"]
+    B["ClusterServiceBroker"] --> C["Service Catalog controller reads catalog"]
     C --> SC["ClusterServiceClass"]
     SC --> SP["ClusterServicePlan"]
-    SP --> I["ServiceInstance trong namespace"]
+    SP --> I["ServiceInstance in namespace"]
     I --> BR["OSB provision request"]
-    BR --> R["Service instance ở provider"]
-    R --> SB["ServiceBinding trong namespace"]
+    BR --> R["Service instance at provider"]
+    R --> SB["ServiceBinding in namespace"]
     SB --> BIND["OSB bind request"]
     BIND --> SEC["Kubernetes Secret"]
-    SEC --> APP["Pod / ứng dụng tiêu thụ dịch vụ"]
+    SEC --> APP["Pod / service-consuming application"]
 ```
 
-`ClusterServiceBroker`, `ClusterServiceClass` và `ClusterServicePlan` có scope cluster vì chúng mô tả dịch vụ được cung cấp chung. `ServiceInstance` và `ServiceBinding` có namespace vì chúng thuộc về workload/nhóm người dùng cụ thể. Secret do binding tạo cũng nằm trong namespace của `ServiceBinding`, giúp ứng dụng trong cùng namespace tham chiếu theo quy tắc Kubernetes.
+`ClusterServiceBroker`, `ClusterServiceClass`, and `ClusterServicePlan` are cluster-scoped because they describe globally offered services. `ServiceInstance` and `ServiceBinding` are namespaced because they belong to specific workloads/user groups. The Secret created by a binding also resides in the `ServiceBinding`'s namespace, allowing applications in the same namespace to reference it per Kubernetes rules.
 
-## `ClusterServiceBroker`: đăng ký broker ở phạm vi cluster
+## `ClusterServiceBroker`: Registering a Broker Cluster-Wide
 
-`ClusterServiceBroker` là resource do cluster operator tạo để Service Catalog biết địa chỉ của một service broker và cách kết nối đến nó. Broker có thể chạy trong cluster, ở cluster khác hoặc trên một hạ tầng cloud bên ngoài, miễn là controller của Service Catalog truy cập được endpoint.
+`ClusterServiceBroker` is a resource created by a cluster operator so Service Catalog knows the address of a service broker and how to connect to it. The broker can run inside the cluster, in another cluster, or on external cloud infrastructure, as long as the Service Catalog controller can reach the endpoint.
 
-Manifest tối giản minh họa:
+Minimal illustrative manifest:
 
 ```yaml
 apiVersion: servicecatalog.k8s.io/v1beta1
@@ -54,48 +54,48 @@ spec:
   url: https://broker.example.internal
 ```
 
-`apiVersion: servicecatalog.k8s.io/v1beta1` là API group/version của dự án Service Catalog lịch sử. Cluster chỉ chấp nhận resource này khi CRD và controller tương ứng đã được cài đặt. Đây không phải API resource mặc định của Kubernetes upstream.
+`apiVersion: servicecatalog.k8s.io/v1beta1` is the API group/version of the historical Service Catalog project. A cluster accepts this resource only when the corresponding CRDs and controller are installed. This is not a default upstream Kubernetes API resource.
 
-Khi tạo `ClusterServiceBroker`, controller đọc `spec.url`, xác thực broker theo cấu hình được khai báo, rồi gọi endpoint catalog theo OSB API. Catalog response chứa các service offering và plan mà broker hỗ trợ. Service Catalog tạo hoặc cập nhật các resource catalog tương ứng trong Kubernetes.
+When `ClusterServiceBroker` is created, the controller reads `spec.url`, authenticates with the broker according to the declared configuration, and calls the OSB API catalog endpoint. The catalog response contains the service offerings and plans supported by the broker. Service Catalog creates or updates the corresponding catalog resources in Kubernetes.
 
-### Broker authentication và TLS
+### Broker authentication and TLS
 
-Broker có thể yêu cầu xác thực service-to-service. Tùy phiên bản Service Catalog và CRD, cấu hình broker có thể chứa thông tin xác thực tham chiếu đến Secret (ví dụ Basic Auth hoặc bearer token). Hãy dùng đúng schema của bản Service Catalog đang vận hành; không đặt username/password hoặc token trực tiếp trong manifest được commit vào Git.
+The broker may require service-to-service authentication. Depending on the Service Catalog version and CRD, broker configuration can include authentication details referencing a Secret (for example Basic Auth or a bearer token). Use the exact schema of the Service Catalog version you operate; do not put usernames/passwords or tokens directly in manifests committed to Git.
 
-Các nguyên tắc quan trọng:
+Key principles:
 
-- Endpoint broker nên dùng HTTPS với certificate được controller tin cậy.
-- Secret chứa thông tin xác thực broker chỉ được cấp cho controller/service account cần thiết.
-- Giới hạn quyền đọc Secret bằng RBAC và namespace policy.
-- Xoay credential theo quy trình có kiểm soát và cập nhật broker registration tương ứng.
-- Không expose broker API ra mạng công cộng nếu không cần thiết; nếu có, phải có authentication, TLS và network policy phù hợp.
+- Broker endpoints should use HTTPS with certificates trusted by the controller.
+- Secrets containing broker authentication credentials should be granted only to the required controller/service account.
+- Restrict Secret read access using RBAC and namespace policies.
+- Rotate credentials through a controlled procedure and update the broker registration accordingly.
+- Do not expose the broker API on public networks unnecessarily; if exposed, enforce authentication, TLS, and proper network policies.
 
-`ClusterServiceBroker` chỉ đăng ký điểm kết nối và catalog của broker. Nó không đại diện cho một database đã được tạo và cũng không cấp credential cho ứng dụng.
+`ClusterServiceBroker` only registers the broker's endpoint and catalog. It does not represent a created database and does not issue credentials to applications.
 
-## Từ catalog đến `ClusterServiceClass` và `ClusterServicePlan`
+## From Catalog to `ClusterServiceClass` and `ClusterServicePlan`
 
-Service Catalog đọc catalog từ broker rồi tạo các resource mô tả service và plan. Với một `ClusterServiceBroker`, các resource tương ứng có scope cluster:
+Service Catalog reads the catalog from the broker and creates resources describing services and plans. For a `ClusterServiceBroker`, the corresponding resources are cluster-scoped:
 
-- `ClusterServiceClass` đại diện cho một service offering, thường được nhận diện bằng external ID và external name của broker.
-- `ClusterServicePlan` đại diện cho một lựa chọn plan của service class, chẳng hạn `small`, `standard` hoặc `enterprise`.
+- `ClusterServiceClass` represents a service offering, typically identified by the broker's external ID and external name.
+- `ClusterServicePlan` represents a plan option of a service class, such as `small`, `standard`, or `enterprise`.
 
-Một class có thể có nhiều plan. Ví dụ:
+A class can have multiple plans. Example:
 
-| Service class | Plan | Ý nghĩa minh họa |
+| Service class | Plan | Illustrative meaning |
 |---|---|---|
-| `postgresql` | `small` | Database nhỏ cho môi trường dev. |
-| `postgresql` | `standard` | Database cho ứng dụng production quy mô vừa. |
-| `postgresql` | `ha` | Cấu hình có tính sẵn sàng cao. |
+| `postgresql` | `small` | Small database for dev environments. |
+| `postgresql` | `standard` | Database for medium-scale production applications. |
+| `postgresql` | `ha` | High-availability configuration. |
 
-Tên Kubernetes resource thường do Service Catalog tạo từ catalog metadata; người dùng nên tham chiếu theo external name hoặc external ID được CRD hỗ trợ, thay vì tự tạo hoặc chỉnh sửa `ClusterServiceClass`/`ClusterServicePlan` do controller quản lý.
+Kubernetes resource names are normally generated by Service Catalog from catalog metadata; users should reference them by external name or external ID supported by the CRD, rather than manually creating or editing `ClusterServiceClass`/`ClusterServicePlan` objects managed by the controller.
 
-Nếu broker đổi catalog, controller có thể đồng bộ lại các class/plan. Việc thay đổi ID service hoặc plan cần được quản lý cẩn thận vì các `ServiceInstance` hiện hữu tham chiếu đến định danh của catalog. Không tái sử dụng một external ID cho một dịch vụ có ngữ nghĩa khác.
+If the broker changes its catalog, the controller can re-sync classes/plans. Changes to service or plan IDs must be managed carefully because existing `ServiceInstance` objects reference catalog identifiers. Do not reuse an external ID for a service with different semantics.
 
-## `ServiceInstance`: khai báo ý định provision
+## `ServiceInstance`: Declaring Provisioning Intent
 
-`ServiceInstance` là resource namespaced đại diện cho một instance cụ thể của service. Người dùng tạo resource này để yêu cầu Service Catalog gọi broker provision. Controller theo dõi resource, gửi request OSB tương ứng và cập nhật status/conditions theo kết quả xử lý.
+`ServiceInstance` is a namespaced resource representing a specific instance of a service. Users create this resource to ask Service Catalog to invoke broker provisioning. The controller watches the resource, sends the corresponding OSB request, and updates status/conditions based on the outcome.
 
-Ví dụ tham chiếu cluster-scoped class và plan:
+Example referencing cluster-scoped class and plan:
 
 ```yaml
 apiVersion: servicecatalog.k8s.io/v1beta1
@@ -108,25 +108,25 @@ spec:
   clusterServicePlanExternalName: standard
 ```
 
-Vì đang dùng `ClusterServiceClass` và `ClusterServicePlan`, các trường `clusterServiceClassExternalName` và `clusterServicePlanExternalName` được dùng để xác định service/plan. Nếu dùng `ServiceClass` và `ServicePlan` namespaced, resource `ServiceInstance` phải nằm trong cùng namespace và dùng các trường tham chiếu tương ứng như `serviceClassExternalName` và `servicePlanExternalName`.
+Because `ClusterServiceClass` and `ClusterServicePlan` are used, `clusterServiceClassExternalName` and `clusterServicePlanExternalName` identify the service/plan. When using namespaced `ServiceClass` and `ServicePlan`, the `ServiceInstance` resource must reside in the same namespace and use the corresponding reference fields such as `serviceClassExternalName` and `servicePlanExternalName`.
 
-Khi controller xử lý resource, luồng khái quát là:
+When the controller processes the resource, the general flow is:
 
-1. Đọc service class và plan được tham chiếu.
-2. Xác định broker sở hữu class/plan.
-3. Chuẩn hóa `instance_id` và request parameters.
-4. Gọi OSB API `PUT /v2/service_instances/{instance_id}`.
-5. Nếu broker xử lý đồng bộ, cập nhật kết quả vào resource status.
-6. Nếu broker trả `202 Accepted`, controller polling `last_operation` theo OSB API.
-7. Khi provision thành công, đánh dấu instance sẵn sàng theo status/condition của Service Catalog.
+1. Read the referenced service class and plan.
+2. Determine the broker owning the class/plan.
+3. Normalize `instance_id` and request parameters.
+4. Call OSB API `PUT /v2/service_instances/{instance_id}`.
+5. If the broker processes synchronously, update the result in resource status.
+6. If the broker returns `202 Accepted`, the controller polls `last_operation` per the OSB API.
+7. When provisioning succeeds, mark the instance ready via Service Catalog status/conditions.
 
-Tên `instance_id` gửi đến broker được quản lý bởi Service Catalog/controller và không nhất thiết giống tên Kubernetes `metadata.name`. Người vận hành nên dùng các trường status/external ID do controller ghi nhận khi điều tra, không tự giả định hai ID giống nhau.
+The `instance_id` sent to the broker is managed by Service Catalog/the controller and is not necessarily equal to Kubernetes `metadata.name`. Operators should use the status/external ID fields recorded by the controller when investigating, rather than assuming the two IDs are identical.
 
-## Parameters cho ServiceInstance
+## Parameters for ServiceInstance
 
-`ServiceInstance` có thể truyền parameters cho broker để tùy chỉnh tài nguyên, ví dụ tên database, dung lượng, chế độ backup hoặc vùng triển khai. Service Catalog hỗ trợ truyền parameters inline hoặc tham chiếu Kubernetes Secret theo schema của phiên bản CRD.
+`ServiceInstance` can pass parameters to the broker to customize resources, such as database name, storage size, backup mode, or deployment region. Service Catalog supports passing parameters inline or referencing a Kubernetes Secret depending on the CRD version schema.
 
-Ví dụ inline:
+Inline example:
 
 ```yaml
 apiVersion: servicecatalog.k8s.io/v1beta1
@@ -142,17 +142,17 @@ spec:
     backup_enabled: true
 ```
 
-Với tham số nhạy cảm, nên tham chiếu Secret thay vì đưa trực tiếp vào YAML được lưu trong Git. Khi dùng đồng thời inline parameters và parameters từ Secret, Service Catalog gộp hai object theo quy tắc của phiên bản triển khai; nếu hai nguồn có cùng tên property cấp cao nhất thì có thể bị báo lỗi. Cần kiểm tra schema và tài liệu CRD của bản cài đặt trước khi sử dụng.
+For sensitive parameters, reference a Secret instead of placing them directly in YAML stored in Git. When combining inline parameters and parameters from a Secret, Service Catalog merges the two objects according to the deployed version's rules; if both sources define the same top-level property name, an error may be reported. Check the installed CRD schema and documentation before using.
 
-Một lưu ý vận hành quan trọng: cập nhật nội dung Secret được tham chiếu không tự động có nghĩa Service Catalog gửi lại update request đến broker. Tài liệu Service Catalog lịch sử mô tả việc tăng `UpdateRequests` trên `ServiceInstance` để chủ động kích hoạt update sau khi Secret parameters đã thay đổi. Hãy kiểm tra tính năng này trong phiên bản/fork đang dùng.
+An important operational note: updating the contents of a referenced Secret does not automatically mean Service Catalog resends an update request to the broker. Historical Service Catalog documentation describes incrementing `UpdateRequests` on `ServiceInstance` to explicitly trigger an update after Secret parameters change. Verify this feature in your deployed version/fork.
 
-Broker phải validate parameters theo schema của service/plan. Kubernetes API server kiểm tra cấu trúc CRD, nhưng không tự hiểu toàn bộ quy tắc nghiệp vụ của database hoặc SaaS provider. Broker vẫn cần kiểm tra quota, kiểu dữ liệu, quyền và khả năng cập nhật.
+The broker must validate parameters against the service/plan schema. The Kubernetes API server validates the CRD structure, but does not understand all business rules of a database or SaaS provider. The broker still needs to check quotas, data types, permissions, and updatability.
 
-## `ServiceBinding`: khai báo consumer muốn dùng instance
+## `ServiceBinding`: Declaring a Consumer's Intent to Use an Instance
 
-Sau khi `ServiceInstance` được provision thành công, ứng dụng có thể yêu cầu binding. `ServiceBinding` là resource namespaced biểu diễn ý định kết nối tới một instance. Controller gọi OSB bind endpoint của broker và lưu thông tin kết nối trả về vào Kubernetes Secret.
+After `ServiceInstance` is provisioned successfully, an application can request a binding. `ServiceBinding` is a namespaced resource expressing intent to connect to an instance. The controller calls the broker's OSB bind endpoint and stores the returned connection details in a Kubernetes Secret.
 
-Ví dụ:
+Example:
 
 ```yaml
 apiVersion: servicecatalog.k8s.io/v1beta1
@@ -166,19 +166,19 @@ spec:
   secretName: orders-database-credentials
 ```
 
-Trong ví dụ:
+In this example:
 
-- `instanceRef.name` tham chiếu `ServiceInstance` trong cùng namespace.
-- `secretName` là tên Secret mà Service Catalog tạo hoặc quản lý để lưu credentials.
-- Nếu không khai báo `secretName`, Service Catalog lịch sử mặc định dùng tên của `ServiceBinding` làm tên Secret.
+- `instanceRef.name` references the `ServiceInstance` in the same namespace.
+- `secretName` is the name of the Secret that Service Catalog creates or manages to store credentials.
+- If `secretName` is omitted, historical Service Catalog defaults to using the `ServiceBinding` name as the Secret name.
 
-Khi xử lý binding, controller gửi request OSB tương ứng, ví dụ `PUT /v2/service_instances/{instance_id}/service_bindings/{binding_id}`. Khi broker trả thành công, Service Catalog ghi response credentials vào Secret được chỉ định trong cùng namespace với binding.
+When processing a binding, the controller sends the corresponding OSB request, such as `PUT /v2/service_instances/{instance_id}/service_bindings/{binding_id}`. When the broker returns success, Service Catalog writes the response credentials into the specified Secret in the same namespace as the binding.
 
-## Secret được ứng dụng sử dụng như thế nào?
+## How Are Secrets Consumed by Applications?
 
-Broker quyết định cấu trúc credentials theo hợp đồng service của mình. OSB API không áp đặt một schema chung cho mọi trường trong object `credentials`; broker cần tài liệu hóa các key mà ứng dụng sẽ nhận.
+The broker determines the credential structure according to its service contract. The OSB API does not impose a single universal schema for every field in the `credentials` object; the broker must document the keys that applications will receive.
 
-Ví dụ Secret có thể chứa:
+For example, a Secret might contain:
 
 ```yaml
 apiVersion: v1
@@ -195,9 +195,9 @@ stringData:
   password: REPLACE_WITH_SECRET_VALUE
 ```
 
-Đây là ví dụ minh họa cấu trúc Secret; trong thực tế Secret được Service Catalog tạo từ binding response, không nên tự tạo song song với controller cho cùng binding. Không commit password thật vào manifest hoặc source control.
+This is an illustrative Secret structure; in practice the Secret is created by Service Catalog from the binding response and should not be created manually in parallel with the controller for the same binding. Do not commit real passwords into manifests or source control.
 
-Pod có thể tham chiếu Secret dưới dạng biến môi trường:
+A Pod can reference the Secret as environment variables:
 
 ```yaml
 apiVersion: apps/v1
@@ -223,33 +223,33 @@ spec:
                 name: orders-database-credentials
 ```
 
-Ứng dụng đọc các biến như `HOST`, `PORT`, `DATABASE`, `USERNAME` và `PASSWORD` theo cách Kubernetes ánh xạ key của Secret thành environment variable. Với key có ký tự không phù hợp tên biến môi trường hoặc cần kiểm soát chặt từng trường, dùng `env.valueFrom.secretKeyRef` hoặc mount Secret thành volume và điều chỉnh key names theo hợp đồng broker.
+The application reads variables such as `HOST`, `PORT`, `DATABASE`, `USERNAME`, and `PASSWORD` according to how Kubernetes maps Secret keys to environment variables. For keys containing characters unsuitable for environment variable names or when strict per-field control is needed, use `env.valueFrom.secretKeyRef` or mount the Secret as a volume and adjust key names per the broker contract.
 
-### Bảo vệ credentials
+### Protecting credentials
 
-Secret là đối tượng lưu dữ liệu nhạy cảm nhưng không tự động giải quyết mọi yêu cầu bảo mật. Cần:
+A Secret stores sensitive data, yet does not automatically satisfy all security requirements. You should:
 
-- Dùng RBAC để chỉ Pod/service account và operator cần thiết được đọc Secret.
-- Bật encryption at rest cho dữ liệu Secret trong etcd theo cấu hình cluster.
-- Hạn chế quyền `list`/`watch` Secret trong namespace.
-- Không in nội dung Secret vào log, event hoặc pipeline CI.
-- Xoay credential và cập nhật binding theo khả năng broker.
-- Dùng network policy để giới hạn workload nào có thể truy cập endpoint service.
+- Use RBAC so only required Pods/service accounts and operators can read the Secret.
+- Enable encryption at rest for Secret data in etcd according to cluster configuration.
+- Restrict `list`/`watch` permissions on Secrets within the namespace.
+- Do not print Secret contents in logs, events, or CI pipelines.
+- Rotate credentials and update bindings according to broker capabilities.
+- Use network policies to restrict which workloads can reach the service endpoint.
 
-Secret do binding tạo nằm trong namespace của binding. Điều này hỗ trợ cô lập theo namespace, nhưng không thay thế authorization ở provider: broker vẫn phải tạo credential với quyền tối thiểu và không cấp quyền rộng hơn nhu cầu consumer.
+Secrets created by bindings reside in the binding's namespace. This supports namespace isolation, but does not replace authorization at the provider: the broker must still issue least-privilege credentials and not grant broader permissions than the consumer needs.
 
-## Vòng đời binding và instance
+## Binding and Instance Lifecycle
 
-Quan hệ vòng đời có thứ tự:
+The lifecycle has an ordered dependency:
 
-1. Cluster operator đăng ký `ClusterServiceBroker`.
-2. Service Catalog đồng bộ catalog thành `ClusterServiceClass` và `ClusterServicePlan`.
-3. Người dùng tạo `ServiceInstance` để provision.
-4. Sau khi instance sẵn sàng, người dùng tạo `ServiceBinding`.
-5. Controller gọi bind và ghi credentials vào Secret.
-6. Ứng dụng dùng Secret để kết nối service.
-7. Khi ứng dụng không còn cần service, xóa `ServiceBinding`; controller gọi unbind và xử lý Secret theo vòng đời binding.
-8. Khi không còn consumer, xóa `ServiceInstance`; controller gọi deprovision.
+1. Cluster operator registers `ClusterServiceBroker`.
+2. Service Catalog syncs the catalog into `ClusterServiceClass` and `ClusterServicePlan`.
+3. User creates `ServiceInstance` to provision.
+4. Once the instance is ready, user creates `ServiceBinding`.
+5. Controller calls bind and writes credentials to a Secret.
+6. Application uses the Secret to connect to the service.
+7. When the application no longer needs the service, delete `ServiceBinding`; the controller calls unbind and handles the Secret per the binding lifecycle.
+8. When no consumers remain, delete `ServiceInstance`; the controller calls deprovision.
 
 ```mermaid
 sequenceDiagram
@@ -258,39 +258,39 @@ sequenceDiagram
     participant B as Spring OSB broker
     participant P as Service provider
     participant S as Kubernetes Secret
-    U->>K: Tạo ClusterServiceBroker
+    U->>K: Create ClusterServiceBroker
     K->>B: GET /v2/catalog
-    B-->>K: Services và plans
-    K-->>U: ClusterServiceClass/Plan được đồng bộ
-    U->>K: Tạo ServiceInstance
+    B-->>K: Services and plans
+    K-->>U: ClusterServiceClass/Plan synced
+    U->>K: Create ServiceInstance
     K->>B: PUT /v2/service_instances/{id}
-    B->>P: Tạo tài nguyên
+    B->>P: Create resources
     P-->>B: Resource ready
     B-->>K: Provision success
-    U->>K: Tạo ServiceBinding
+    U->>K: Create ServiceBinding
     K->>B: PUT .../service_bindings/{binding_id}
-    B->>P: Tạo credential / grant
+    B->>P: Create credential / grant
     P-->>B: Credentials
     B-->>K: Bind response
-    K->>S: Ghi Secret
-    U->>S: Pod tham chiếu Secret
+    K->>S: Write Secret
+    U->>S: Pod references Secret
 ```
 
-Unbind nên diễn ra trước deprovision vì binding thường tạo credential, role hoặc grant phụ thuộc vào instance. Nếu xóa instance trong khi binding còn tồn tại, ứng dụng có thể mất kết nối đột ngột và broker có thể không còn đủ thông tin để thu hồi quyền riêng của từng consumer.
+Unbind should happen before deprovision because bindings typically create credentials, roles, or grants dependent on the instance. Deleting an instance while bindings still exist can abruptly disconnect applications and leave the broker without enough information to revoke per-consumer permissions.
 
-## Trạng thái và reconciliation
+## Status and Reconciliation
 
-Kubernetes resource có `spec` mô tả trạng thái mong muốn và `status` phản ánh kết quả do controller quan sát. Với Service Catalog, người dùng tạo hoặc cập nhật resource; controller theo dõi event, gọi broker và cập nhật status/conditions.
+Kubernetes resources have a `spec` describing desired state and a `status` reflecting observations by the controller. With Service Catalog, users create or update resources; the controller watches events, calls the broker, and updates status/conditions.
 
-Ví dụ:
+Examples:
 
-- `ClusterServiceBroker` được tạo nhưng catalog fetch lỗi: broker registration chưa sẵn sàng.
-- `ServiceInstance` tồn tại nhưng provision đang chạy: instance chưa thể được xem là usable.
-- `ServiceBinding` tồn tại nhưng bind thất bại: Secret có thể chưa được tạo hoặc chưa có credentials hợp lệ.
+- `ClusterServiceBroker` is created but catalog fetch fails: the broker registration is not ready.
+- `ServiceInstance` exists but provisioning is in progress: the instance cannot yet be treated as usable.
+- `ServiceBinding` exists but bind fails: the Secret may not exist yet or may lack valid credentials.
 
-Controller có thể retry hoặc reconcile khi có event mới, nhưng không nên giả định mọi provider call được thực hiện đúng một lần. Broker cần idempotency cho provision/bind/unbind/deprovision và lưu operation để request lặp không tạo tài nguyên hoặc credential trùng.
+The controller may retry or reconcile upon new events, so do not assume every provider call happens exactly once. The broker needs idempotency for provision/bind/unbind/deprovision and must persist operations so repeated requests do not create duplicate resources or credentials.
 
-Khi điều tra, kiểm tra cả resource và status:
+When investigating, check both resources and status:
 
 ```bash
 kubectl get clusterservicebrokers
@@ -307,27 +307,27 @@ kubectl -n payments describe servicebinding orders-api-database
 kubectl -n payments get secret orders-database-credentials
 ```
 
-Các lệnh trên chỉ có tác dụng nếu Service Catalog CRD/controller đã được cài đặt. `kubectl describe` giúp xem conditions và event; không nên chỉ nhìn việc object tồn tại rồi kết luận provision/bind thành công.
+These commands only work if the Service Catalog CRDs/controller are installed. `kubectl describe` lets you inspect conditions and events; do not conclude provision/bind succeeded just because an object exists.
 
-## Liên hệ với Spring Cloud Open Service Broker
+## Relationship to Spring Cloud Open Service Broker
 
-Service Catalog là OSB client. Spring Cloud Open Service Broker là framework giúp xây dựng server thực hiện hợp đồng OSB. Hai bên giao tiếp qua HTTP, không chia sẻ Kubernetes object trực tiếp.
+Service Catalog is the OSB client. Spring Cloud Open Service Broker is the framework for building the server implementing the OSB contract. Both sides communicate over HTTP and do not share Kubernetes objects directly.
 
-| Resource Kubernetes | Tác động OSB điển hình | Phần broker Spring xử lý |
+| Kubernetes Resource | Typical OSB Effect | Spring Broker Handling |
 |---|---|---|
-| `ClusterServiceBroker` | `GET /v2/catalog` | Công bố service offering và plan. |
-| `ServiceInstance` create | `PUT /v2/service_instances/{instance_id}` | Provision tài nguyên và lưu trạng thái instance. |
-| `ServiceInstance` update | `PATCH /v2/service_instances/{instance_id}` | Kiểm tra khả năng update và áp dụng thay đổi. |
-| `ServiceInstance` delete | `DELETE /v2/service_instances/{instance_id}` | Deprovision tài nguyên sau khi xử lý binding phụ thuộc. |
-| `ServiceBinding` create | `PUT /v2/service_instances/{instance_id}/service_bindings/{binding_id}` | Tạo credential, role hoặc policy và trả credentials. |
-| `ServiceBinding` delete | `DELETE /v2/service_instances/{instance_id}/service_bindings/{binding_id}` | Thu hồi credential/quyền của binding. |
-| Async operation | `GET .../last_operation` | Trả tiến độ provision/update/deprovision/bind/unbind. |
+| `ClusterServiceBroker` | `GET /v2/catalog` | Publishes service offerings and plans. |
+| `ServiceInstance` create | `PUT /v2/service_instances/{instance_id}` | Provisions resources and persists instance state. |
+| `ServiceInstance` update | `PATCH /v2/service_instances/{instance_id}` | Checks updatability and applies changes. |
+| `ServiceInstance` delete | `DELETE /v2/service_instances/{instance_id}` | Deprovisions resources after handling dependent bindings. |
+| `ServiceBinding` create | `PUT /v2/service_instances/{instance_id}/service_bindings/{binding_id}` | Creates credentials, roles, or policies and returns credentials. |
+| `ServiceBinding` delete | `DELETE /v2/service_instances/{instance_id}/service_bindings/{binding_id}` | Revokes the binding's credentials/permissions. |
+| Async operation | `GET .../last_operation` | Returns progress of provision/update/deprovision/bind/unbind. |
 
-Trong Spring Cloud Open Service Broker, ứng dụng thường cung cấp catalog service và triển khai service instance/binding service tương ứng với phiên bản thư viện. Tên interface, request model và response model phải được đối chiếu với dependency đang dùng. Service Catalog không yêu cầu broker phải được viết bằng Java hoặc Spring; chỉ cần broker tuân thủ OSB API và đáp ứng network/authentication mà controller cấu hình.
+In Spring Cloud Open Service Broker, the application typically provides a catalog service and implements service instance/binding services corresponding to the library version. Interface names, request models, and response models must be checked against the dependency in use. Service Catalog does not require the broker to be written in Java or Spring; it only requires the broker to comply with the OSB API and satisfy the network/authentication configured by the controller.
 
-### Ví dụ response bind
+### Example bind response
 
-Broker có thể trả credentials trong response bind:
+The broker can return credentials in the bind response:
 
 ```json
 {
@@ -341,60 +341,60 @@ Broker có thể trả credentials trong response bind:
 }
 ```
 
-Service Catalog lấy các key trong `credentials` và ghi vào Secret. Vì schema credentials do broker quyết định, nhóm phát triển broker và ứng dụng cần thống nhất tên key, kiểu dữ liệu, cách xoay credential và cách xử lý thay đổi schema.
+Service Catalog takes the keys inside `credentials` and writes them to the Secret. Because the credentials schema is defined by the broker, the broker team and application team must agree on key names, data types, credential rotation, and how schema changes are handled.
 
-## Phân quyền và phạm vi sử dụng
+## Permissions and Usage Scope
 
-`ClusterServiceBroker` là cluster-scoped nên việc tạo/sửa thường thuộc cluster operator. `ServiceInstance` và `ServiceBinding` là namespaced, vì vậy quyền tạo chúng có thể được cấp cho nhóm người dùng ở namespace cụ thể.
+Because `ClusterServiceBroker` is cluster-scoped, creating/modifying it usually belongs to cluster operators. `ServiceInstance` and `ServiceBinding` are namespaced, so permission to create them can be granted to user groups in specific namespaces.
 
-Một số nguyên tắc phân quyền:
+Permission principles:
 
-- Chỉ cluster operator được đăng ký broker có phạm vi cluster.
-- Chỉ cho phép namespace/role được cấp quyền tạo instance từ class/plan phù hợp.
-- Hạn chế quyền tạo `ServiceBinding` vì thao tác này có thể cấp credential.
-- Hạn chế quyền đọc Secret do binding tạo.
-- Kiểm soát namespace nào được tham chiếu đến cluster-scoped class/plan.
-- Giới hạn broker network egress và credential truy cập provider.
+- Only cluster operators may register cluster-scoped brokers.
+- Only authorized namespaces/roles may create instances from appropriate classes/plans.
+- Restrict permissions to create `ServiceBinding`, since this operation can issue credentials.
+- Restrict read permissions on Secrets created by bindings.
+- Control which namespaces may reference cluster-scoped classes/plans.
+- Limit broker network egress and provider-access credentials.
 
-Không coi `ClusterServiceBroker` là cơ chế authorization duy nhất. Quyền Kubernetes RBAC kiểm soát ai được tạo CRD; broker vẫn phải kiểm tra quyền và quota ở lớp nghiệp vụ/provider. Nếu nhiều tenant cùng dùng broker, cần phân vùng resource, credential và quota theo tenant.
+Do not treat `ClusterServiceBroker` as the sole authorization mechanism. Kubernetes RBAC controls who can create CRDs; the broker must still check permissions and quotas at the business/provider layer. If multiple tenants share a broker, partition resources, credentials, and quotas by tenant.
 
-## Những giới hạn cần biết trước khi áp dụng
+## Limits to Know Before Adopting
 
-Kubernetes Service Catalog lịch sử từng cung cấp mô hình CRD và controller tiện dụng, nhưng repository upstream đã archive. Điều này có nghĩa:
+Historical Kubernetes Service Catalog once offered a convenient CRD and controller model, but the upstream repository has been archived. This means:
 
-- Không giả định các CRD `servicecatalog.k8s.io/v1beta1` có sẵn trên cluster Kubernetes hiện đại.
-- Không thêm manifest `ClusterServiceBroker`, `ServiceInstance` hoặc `ServiceBinding` vào production trước khi xác minh CRD/controller tương thích đã được cài và duy trì.
-- Các ví dụ YAML trong bài phản ánh API Service Catalog lịch sử; có thể cần điều chỉnh theo fork/distribution.
-- Không nhầm `ServiceBinding` của Service Catalog với các API hoặc operator khác có tên tương tự trong hệ sinh thái Kubernetes.
-- Nếu xây dựng hệ thống mới, đánh giá maintained operator, cloud provider integration, External Secrets/CSI driver hoặc giải pháp platform service binding hiện hành theo nhu cầu thực tế.
+- Do not assume `servicecatalog.k8s.io/v1beta1` CRDs exist on modern Kubernetes clusters.
+- Do not add `ClusterServiceBroker`, `ServiceInstance`, or `ServiceBinding` manifests to production before verifying compatible CRDs/controllers are installed and maintained.
+- YAML examples in this article reflect the historical Service Catalog API; adjustments may be needed depending on forks/distributions.
+- Do not confuse Service Catalog's `ServiceBinding` with other APIs or operators sharing a similar name in the Kubernetes ecosystem.
+- If building a new system, evaluate maintained operators, cloud provider integrations, External Secrets/CSI drivers, or modern platform service binding solutions based on actual requirements.
 
-Mô hình OSB vẫn có giá trị kiến trúc: broker cung cấp catalog và vòng đời service; một control plane khác có thể chuyển yêu cầu người dùng thành OSB calls, quản lý trạng thái và phân phối credential. Tuy nhiên, lựa chọn controller/CRD cụ thể phải dựa trên trạng thái bảo trì hiện tại.
+The OSB model still holds architectural value: a broker provides a catalog and service lifecycle; another control plane can translate user requests into OSB calls, manage state, and distribute credentials. However, the specific controller/CRD choice must be based on current maintenance status.
 
-## Checklist triển khai và vận hành
+## Deployment and Operations Checklist
 
-1. Xác minh Service Catalog CRD/controller thực sự có mặt và được hỗ trợ trong cluster.
-2. Xác định broker cần dùng cluster scope hay namespace scope.
-3. Đăng ký `ClusterServiceBroker` với URL HTTPS và authentication an toàn.
-4. Kiểm tra catalog đã đồng bộ thành class/plan đúng external ID và external name.
-5. Tạo `ServiceInstance` tham chiếu đúng class/plan và namespace.
-6. Validate parameters tại broker; dùng Secret cho dữ liệu nhạy cảm.
-7. Chờ instance provision thành công trước khi tạo binding.
-8. Tạo `ServiceBinding` với `instanceRef` đúng và `secretName` có chủ đích.
-9. Kiểm tra Secret đã được tạo trong cùng namespace và chứa đúng key credentials.
-10. Cấp RBAC tối thiểu cho việc tạo binding và đọc Secret.
-11. Kiểm tra status/conditions và controller logs khi operation chưa hoàn tất.
-12. Xóa binding trước instance để unbind trước deprovision.
-13. Đảm bảo broker xử lý request lặp idempotent và hỗ trợ reconciliation.
-14. Không nhầm ví dụ Service Catalog lịch sử với API Kubernetes mặc định hiện nay.
+1. Verify that Service Catalog CRDs/controllers are actually present and supported in the cluster.
+2. Decide whether the broker requires cluster scope or namespace scope.
+3. Register `ClusterServiceBroker` with an HTTPS URL and secure authentication.
+4. Confirm the catalog has synced into classes/plans with accurate external IDs and external names.
+5. Create `ServiceInstance` referencing the right class/plan and namespace.
+6. Validate parameters at the broker; use Secrets for sensitive data.
+7. Wait for instance provisioning to succeed before creating bindings.
+8. Create `ServiceBinding` with the right `instanceRef` and an intentional `secretName`.
+9. Verify the Secret was created in the same namespace and contains the expected credential keys.
+10. Grant least-privilege RBAC for creating bindings and reading Secrets.
+11. Inspect status/conditions and controller logs when an operation has not completed.
+12. Delete bindings before instances so unbind occurs before deprovision.
+13. Ensure the broker handles repeated requests idempotently and supports reconciliation.
+14. Do not mistake historical Service Catalog examples for default modern Kubernetes APIs.
 
-## Kết luận
+## Conclusion
 
-Trong Kubernetes Service Catalog, `ClusterServiceBroker` đăng ký broker ở phạm vi cluster; controller đọc catalog và tạo `ClusterServiceClass`/`ClusterServicePlan`. Người dùng tạo `ServiceInstance` để yêu cầu provision, sau đó tạo `ServiceBinding` để yêu cầu bind và nhận credentials trong Kubernetes Secret cùng namespace. Pod tham chiếu Secret để kết nối dịch vụ. Ở phía broker, Spring Cloud Open Service Broker xử lý các request OSB tương ứng và phải duy trì idempotency, trạng thái operation, bảo mật credentials cùng vòng đời unbind/deprovision. Đây là mô hình tích hợp lịch sử có giá trị học tập; Service Catalog upstream đã archive, vì vậy cần xác minh giải pháp được duy trì trước khi áp dụng cho hệ thống mới.
+In Kubernetes Service Catalog, `ClusterServiceBroker` registers a broker at cluster scope; the controller reads the catalog and creates `ClusterServiceClass`/`ClusterServicePlan`. Users create `ServiceInstance` to request provisioning, then create `ServiceBinding` to request binding and receive credentials in a Kubernetes Secret in the same namespace. Pods reference the Secret to connect to the service. On the broker side, Spring Cloud Open Service Broker handles the corresponding OSB requests and must maintain idempotency, operation state, credential security, and the unbind/deprovision lifecycle. This is a historical integration pattern with educational value; upstream Service Catalog has been archived, so verify a maintained solution before applying it to new systems.
 
-## Tài liệu tham khảo
+## References
 
-- [Kubernetes Service Catalog – Resources](https://service-catalog.drycc.cc/docs/resources/): scope của broker/class/plan, manifest `ServiceInstance`, `ServiceBinding`, parameters và Secret.
-- [Kubernetes Service Catalog – Concepts](https://service-catalog.drycc.cc/docs/concepts/): kiến trúc Service Catalog, vai trò controller và quan hệ với OSB API.
-- [Kubernetes Service Catalog – Design](https://service-catalog.drycc.cc/docs/design/): cách controller chuyển Kubernetes resource thành OSB API calls.
-- [kubernetes-retired/service-catalog](https://github.com/kubernetes-retired/service-catalog): repository Service Catalog được archive ngày 6/5/2022.
-- [Kubernetes SIG Service Catalog retirement discussion](https://groups.google.com/a/kubernetes.io/g/dev/c/QRcg6XacYRw/m/4ghGcUk3EwAJ): thông tin SIG nghỉ hoạt động và không có giải pháp thay thế trực tiếp trong Kubernetes project tại thời điểm công bố.
+- [Kubernetes Service Catalog – Resources](https://service-catalog.drycc.cc/docs/resources/): scope of broker/class/plan, `ServiceInstance` and `ServiceBinding` manifests, parameters, and Secrets.
+- [Kubernetes Service Catalog – Concepts](https://service-catalog.drycc.cc/docs/concepts/): Service Catalog architecture, controller role, and relationship to the OSB API.
+- [Kubernetes Service Catalog – Design](https://service-catalog.drycc.cc/docs/design/): how controllers translate Kubernetes resources into OSB API calls.
+- [kubernetes-retired/service-catalog](https://github.com/kubernetes-retired/service-catalog): Service Catalog repository archived on May 6, 2022.
+- [Kubernetes SIG Service Catalog retirement discussion](https://groups.google.com/a/kubernetes.io/g/dev/c/QRcg6XacYRw/m/4ghGcUk3EwAJ): announcement of SIG retirement and absence of a direct replacement within the Kubernetes project at the time of announcement.

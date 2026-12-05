@@ -1,26 +1,26 @@
-# Event publication và listener execution khác nhau thế nào?
+# How Do Event Publication and Listener Execution Differ?
 
-> **Chương:** Async verification  
-> **Module đào tạo:** `SPRING_MODULITH_VERIFICATION_TESTING`  
-> **Mục tiêu:** Phân biệt việc module phát sự kiện với việc module khác thực thi listener, kiểm tra đúng pha transaction, side effect và trạng thái xử lý trong Spring Modulith, rồi đưa các phép kiểm tra cần thiết vào quality gate CI.
+> **Chapter:** Async verification  
+> **Training Module:** `SPRING_MODULITH_VERIFICATION_TESTING`  
+> **Goal:** Distinguish a module publishing an event from another module executing its listener, verify the right transaction phases, side effects, and processing states in Spring Modulith, and put the necessary checks into CI quality gates.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt các mốc: **producer publish**, **event được dispatch**, **producer commit**, **listener bắt đầu**, **consumer commit** và **business completion**.
-2. Giải thích ảnh hưởng của `@EventListener`, `@Async`, `@TransactionalEventListener` và `@ApplicationModuleListener` tới thời điểm, thread và transaction thực thi.
-3. Viết `@ApplicationModuleTest` với `PublishedEvents` để xác minh hợp đồng phát sự kiện của producer.
-4. Viết integration test với Awaitility và database để chứng minh listener sau commit thật sự tạo side effect ở module consumer.
-5. Kiểm thử rollback, listener lỗi, retry và duplicate delivery mà không suy diễn quá phạm vi của assertion.
-6. Phân biệt Event Publication Registry, event delivery và trạng thái hoàn thành nghiệp vụ; chọn đúng completion oracle.
-7. Giữ ranh giới module bằng `ApplicationModules.verify()` và tổ chức các lớp kiểm thử trong quality gate CI.
+1. Distinguish the milestones: **producer publish**, **event dispatched**, **producer commit**, **listener invoked**, **consumer commit**, and **business completion**.
+2. Explain the effect of `@EventListener`, `@Async`, `@TransactionalEventListener`, and `@ApplicationModuleListener` on execution timing, threads, and transactions.
+3. Write `@ApplicationModuleTest` with `PublishedEvents` to verify the producer's event publication contract.
+4. Write integration tests with Awaitility and a database to prove that an after-commit listener actually creates side effects in the consumer module.
+5. Test rollback, listener failure, retry, and duplicate delivery without over-inferring beyond what assertions prove.
+6. Distinguish the Event Publication Registry, event delivery, and business completion state; choose the right completion oracle.
+7. Protect module boundaries with `ApplicationModules.verify()` and organize test layers in CI quality gates.
 
-**Câu hỏi trọng tâm:** `orders` gọi `publishEvent(new OrderPlaced(id))` rồi trả về ID. Điều đó có chứng minh `fulfillment` đã tạo task giao hàng chưa? **Không**, trừ khi hợp đồng dispatch, transaction và trạng thái consumer đã được kiểm chứng bằng những tín hiệu phù hợp.
+**Key question:** `orders` calls `publishEvent(new OrderPlaced(id))` and returns the ID. Does that prove `fulfillment` has created the delivery task? **No**, unless the dispatch contract, transactions, and consumer state have been verified with appropriate signals.
 
-## 2. Một lời gọi publish, nhiều sự kiện thời gian khác nhau
+## 2. One Publish Call, Many Different Points in Time
 
-Mô hình đơn hàng điển hình:
+Typical order model:
 
 ~~~mermaid
 sequenceDiagram
@@ -32,77 +32,77 @@ sequenceDiagram
     participant FDB as Fulfillment DB
 
     T->>O: placeOrder(customerId)
-    O->>ODB: INSERT order trong transaction T1
+    O->>ODB: INSERT order in transaction T1
     O->>PUB: publishEvent(OrderPlaced)
-    Note over O,PUB: Đã publish nhưng T1 chưa chắc commit
+    Note over O,PUB: Published does not guarantee T1 committed
     O->>ODB: Commit T1
     O-->>T: orderId
-    PUB-->>L: Listener được kích hoạt theo cấu hình
-    L->>FDB: INSERT task trong transaction T2
+    PUB-->>L: Listener triggered per configuration
+    L->>FDB: INSERT task in transaction T2
     L->>FDB: Commit T2
-    T->>L: Query trạng thái theo orderId
-    L-->>T: Task tồn tại
+    T->>L: Query status by orderId
+    L-->>T: Task exists
 ~~~
 
-Có ít nhất sáu mốc cần phân biệt:
+There are at least six milestones to distinguish:
 
-| Mốc | Quan sát | Kết luận có cơ sở | Không được kết luận |
+| Milestone | Observation | Valid conclusion | Invalid conclusion |
 | --- | --- | --- | --- |
-| **P — Published** | Producer gọi `publishEvent(...)` | Producer công bố tín hiệu | Transaction đã commit, listener thành công |
-| **D — Dispatched** | Event multicaster giao hoặc lên lịch xử lý | Có quá trình dispatch/scheduling | Tác vụ consumer đã xong |
-| **C1 — Producer committed** | Row order đọc được sau commit | Dữ liệu producer đã commit | Side effect consumer đã xuất hiện |
-| **L — Listener invoked** | Callback bắt đầu | Consumer đã nhận lời gọi xử lý | Transaction consumer đã commit |
-| **C2 — Consumer committed** | Task đọc được qua query mới | Side effect cụ thể đã lưu thành công | Những công đoạn bên ngoài task đã xong |
-| **B — Business completed** | Terminal state/receipt theo hợp đồng | Công đoạn nghiệp vụ được định nghĩa đã xong | Các bước ngoài hợp đồng |
+| **P — Published** | Producer calls `publishEvent(...)` | Producer emitted the signal | Transaction committed, listener succeeded |
+| **D — Dispatched** | Event multicaster delivers or schedules handling | Dispatching/scheduling occurred | Consumer work is finished |
+| **C1 — Producer committed** | Order row readable after commit | Producer data is committed | Consumer side effect appeared |
+| **L — Listener invoked** | Callback begins | Consumer received the invocation | Consumer transaction committed |
+| **C2 — Consumer committed** | Task readable via a fresh query | Specific side effect persisted | Steps outside that task finished |
+| **B — Business completed** | Terminal state/receipt per contract | Defined business stage finished | Steps outside the contract |
 
-Đây là **các mệnh đề độc lập**. Test quan sát P không mặc nhiên chứng minh L hoặc C2. Ngược lại, một integration test thấy C2 chứng minh hệ thống đã đạt kết quả cuối mong muốn cho ca đó, nhưng không nhất thiết chứng minh cơ chế lưu bền event qua restart.
+These are **independent claims**. A test observing P does not implicitly prove L or C2. Conversely, an integration test observing C2 proves the system reached the desired end result for that case, but does not necessarily prove durable event persistence across restarts.
 
-### Hoàn thành cái gì?
+### Completed What?
 
-Giả sử việc giao hàng có ba bước:
+Suppose delivery has three steps:
 
 ~~~text
 OrderPlaced
-    -> tạo fulfillment task
-    -> tạo nhãn vận chuyển
-    -> hãng vận chuyển giao đến khách
+    -> create fulfillment task
+    -> generate shipping label
+    -> carrier delivers to customer
 ~~~
 
-“Đã tạo task” có thể hoàn tất tại C2, còn “nhãn đã sẵn sàng” đòi callback hoặc receipt của hãng vận chuyển. Không dùng một từ `COMPLETED` cho cả ba công đoạn khi hợp đồng khác nhau.
+“Task created” may complete at C2, while “label ready” requires a carrier callback or receipt. Do not use a single `COMPLETED` label for all three stages when their contracts differ.
 
-## 3. Bản thân ApplicationEventPublisher bảo đảm điều gì?
+## 3. What Does ApplicationEventPublisher Itself Guarantee?
 
-Spring cung cấp `ApplicationEventPublisher`:
+Spring provides `ApplicationEventPublisher`:
 
 ~~~java
 publisher.publishEvent(new OrderPlaced(orderId));
 ~~~
 
-Đây là API **công bố event** tới hạ tầng application events hiện tại. Bản thân lời gọi không khẳng định:
+This is an API to **publish an event** to the active application events infrastructure. The call itself does not guarantee:
 
-- Event đã được lưu bền vào broker hoặc event publication registry.
-- Transaction hiện tại đã commit.
-- Mọi listener chạy trên thread khác.
-- Mọi listener đã xử lý không lỗi.
-- Side effect của consumer có thể đọc từ một transaction khác.
-- Event sẽ được giao đúng một lần hoặc retry vô hạn.
+- That the event has been durably persisted to a broker or event publication registry.
+- That the current transaction has committed.
+- That all listeners run on another thread.
+- That all listeners succeeded without error.
+- That consumer side effects can be read from another transaction.
+- That the event will be delivered once or retried indefinitely.
 
-Tuy nhiên, cũng **không được khẳng định mọi listener luôn chạy sau khi `publishEvent` trả về**. Với `@EventListener` đồng bộ và multicaster mặc định, listener thường thực thi **ngay trong quá trình publish**, trước khi lời gọi trả về.
+At the same time, **never assume every listener always runs after `publishEvent` returns**. With a synchronous `@EventListener` and the default multicaster, the listener typically executes **during publication**, before the call returns.
 
-**Khác biệt quan trọng:** Publication là hành vi của **producer và event infrastructure**. Listener execution là hành vi của **consumer**; thời điểm của nó phụ thuộc cách khai báo listener, thread, transaction phase và cấu hình runtime.
+**Key difference:** Publication is behavior of the **producer and event infrastructure**. Listener execution is behavior of the **consumer**; its timing depends on listener declarations, threads, transaction phases, and runtime configuration.
 
-## 4. @EventListener, @Async và @ApplicationModuleListener khác nhau ra sao?
+## 4. How Do @EventListener, @Async, and @ApplicationModuleListener Differ?
 
-| Cơ chế | Thời điểm điển hình | Thread | Transaction | Hậu quả khi kiểm thử |
+| Mechanism | Typical timing | Thread | Transaction | Testing implication |
 | --- | --- | --- | --- | --- |
-| `@EventListener` | Khi multicaster phân phối; thường ngay lúc publish | Thường cùng thread nếu dùng multicaster đồng bộ | Không mặc định đợi commit | Listener có thể chạy trước khi transaction producer commit |
-| `@Async @EventListener` | Khi executor nhận tác vụ | Thread executor khi async được bật | `@Async` không tự bảo đảm AFTER_COMMIT | Consumer có thể chạy trước commit và lỗi không tự truyền ngược |
-| `@TransactionalEventListener(AFTER_COMMIT)` | Theo pha sau transaction commit | Thường cùng thread commit nếu không async | Có ràng buộc transaction phase | Không đồng nghĩa tự mở transaction mới cho việc ghi DB |
-| `@ApplicationModuleListener` | Mẫu listener module sau commit | Thường bất đồng bộ | Thường dùng transaction mới cho listener | Thích hợp tương tác module nhưng vẫn cần kiểm thử side effect |
+| `@EventListener` | When multicaster dispatches; usually right at publish | Usually same thread with synchronous multicaster | Does not wait for commit by default | Listener may run before producer transaction commits |
+| `@Async @EventListener` | When executor picks up task | Executor thread when async is enabled | `@Async` does not enforce AFTER_COMMIT | Consumer may run before commit and errors do not automatically propagate back |
+| `@TransactionalEventListener(AFTER_COMMIT)` | After transaction commit phase | Usually same commit thread unless async | Bound to transaction phase | Does not automatically open a new transaction for DB writes |
+| `@ApplicationModuleListener` | Module listener pattern after commit | Typically asynchronous | Typically uses a new transaction for the listener | Suitable for module interaction, yet side effects still need testing |
 
-Bảng trên mô tả mô hình sử dụng phổ biến. `ApplicationEventMulticaster`, executor, transaction manager và phiên bản thư viện có thể được tùy biến; phải kiểm tra cấu hình thật trước khi dựa vào một chi tiết về thread hoặc thời gian.
+The table above reflects common usage patterns. `ApplicationEventMulticaster`, executors, transaction managers, and library versions can be customized; always inspect actual configuration before relying on thread or timing details.
 
-### 4.1. @EventListener đồng bộ
+### 4.1. Synchronous @EventListener
 
 ~~~java
 @Component
@@ -110,13 +110,13 @@ class AuditListener {
 
     @EventListener
     void on(OrderPlaced event) {
-        // Thường được gọi ngay trong quá trình publishEvent(...)
-        // nếu multicaster dùng cơ chế đồng bộ mặc định.
+        // Typically invoked immediately during publishEvent(...)
+        // if the multicaster uses the default synchronous mechanism.
     }
 }
 ~~~
 
-Nếu producer publish bên trong transaction T1, listener này có thể chạy trước commit. Exception từ listener đồng bộ cũng có thể ảnh hưởng đường gọi producer, tùy multicaster và error handler. Test listener được gọi chưa đủ chứng minh T1 đã commit.
+If the producer publishes inside transaction T1, this listener can run before commit. Exceptions from a synchronous listener can also affect the producer's call path, depending on the multicaster and error handler. Testing that the listener was called does not prove T1 committed.
 
 ### 4.2. @Async @EventListener
 
@@ -127,12 +127,12 @@ class AsyncAuditListener {
     @Async
     @EventListener
     void on(OrderPlaced event) {
-        // Chạy bằng executor khi @EnableAsync được bật.
+        // Runs on an executor when @EnableAsync is enabled.
     }
 }
 ~~~
 
-`@Async` quyết định **cách thực thi bất đồng bộ**, không mặc nhiên quyết định **pha transaction**. Một tác vụ có thể được executor chạy trước khi T1 commit. Vì vậy không dùng riêng `@Async @EventListener` để bảo đảm consumer chỉ thấy dữ liệu producer đã commit.
+`@Async` determines **asynchronous execution**, not **transaction phase**. A task can be picked up by the executor before T1 commits. Therefore, never rely on `@Async @EventListener` alone to guarantee the consumer only sees committed producer data.
 
 ### 4.3. @TransactionalEventListener(AFTER_COMMIT)
 
@@ -143,14 +143,14 @@ class AfterCommitAuditListener {
     @TransactionalEventListener(
             phase = TransactionPhase.AFTER_COMMIT)
     void on(OrderPlaced event) {
-        // Chỉ xử lý ở pha sau commit khi có transaction phù hợp.
+        // Handles only in the after-commit phase when an appropriate transaction exists.
     }
 }
 ~~~
 
-Đoạn code cần import `org.springframework.transaction.event.TransactionPhase` và `org.springframework.transaction.event.TransactionalEventListener`. Khi không có transaction hoạt động, listener kiểu này thường **không được kích hoạt**, trừ khi thiết lập `fallbackExecution = true`.
+This snippet requires importing `org.springframework.transaction.event.TransactionPhase` and `org.springframework.transaction.event.TransactionalEventListener`. When there is no active transaction, such listeners normally **do not fire** unless `fallbackExecution = true` is set.
 
-**Điểm tinh tế:** Gọi callback ở pha AFTER_COMMIT không tự mở một transaction mới. Tài nguyên transaction cũ có thể vẫn gắn với thread và việc ghi database trong callback không tự được commit như mong muốn. Nếu consumer cần ghi dữ liệu, phải thiết kế transaction mới có chủ đích.
+**Subtlety:** Invoking a callback in the `AFTER_COMMIT` phase does not automatically start a new transaction. Old transaction resources may still be bound to the thread, and database writes inside the callback may not commit as expected. If the consumer needs to write data, you must explicitly design a new transaction.
 
 ### 4.4. @ApplicationModuleListener
 
@@ -160,16 +160,16 @@ class FulfillmentListener {
 
     @ApplicationModuleListener
     void on(OrderPlaced event) {
-        // Xử lý event theo mô hình module listener của Spring Modulith.
+        // Handles the event following Spring Modulith's module listener model.
     }
 }
 ~~~
 
-`@ApplicationModuleListener` là shortcut phổ biến kết hợp hành vi của `@Async`, `@TransactionalEventListener` và `@Transactional(propagation = REQUIRES_NEW)`. Nó giảm công cấu hình cho listener hậu commit độc lập, nhưng **không** tự làm hệ thống có exactly-once delivery, idempotency, retry vô hạn hoặc business workflow completed.
+`@ApplicationModuleListener` is a common shortcut combining the behavior of `@Async`, `@TransactionalEventListener`, and `@Transactional(propagation = REQUIRES_NEW)`. It reduces boilerplate for independent after-commit listeners, but it **does not** automatically provide exactly-once delivery, idempotency, infinite retries, or business workflow completion.
 
-## 5. Transaction producer và consumer là hai ranh giới khác nhau
+## 5. Producer and Consumer Transactions Are Separate Boundaries
 
-Mẫu điển hình:
+Typical pattern:
 
 ~~~text
 T1 — orders:
@@ -178,37 +178,37 @@ T1 — orders:
     COMMIT
 
 Event hand-off:
-    dispatch hoặc schedule listener
-    (có thể phải chờ thread)
+    dispatch or schedule listener
+    (may wait for a thread)
 
 T2 — fulfillment:
     INSERT fulfillment task
     COMMIT
 ~~~
 
-Nếu T1 rollback sau khi publish, listener `AFTER_COMMIT` không nên được thực thi cho một giao dịch chưa commit. Nếu T1 commit nhưng T2 thất bại, đơn hàng có thể tồn tại trong khi task fulfillment chưa được tạo.
+If T1 rolls back after publishing, an `AFTER_COMMIT` listener should not run for an uncommitted transaction. If T1 commits but T2 fails, the order may exist while the fulfillment task has not been created.
 
 ~~~mermaid
 flowchart LR
-    P["Publish trong T1"] --> C{"T1 commit?"}
-    C -- "Không" --> X["Không chạy callback<br/>AFTER_COMMIT"]
-    C -- "Có" --> L["Kích hoạt listener"]
-    L --> T{"T2 commit?"}
-    T -- "Có" --> S["Side effect đã lưu"]
-    T -- "Không" --> F["Consumer failure<br/>cần quan sát và phục hồi"]
+    P["Publish in T1"] --> C{"T1 committed?"}
+    C -- "No" --> X["Do not run<br/>AFTER_COMMIT callback"]
+    C -- "Yes" --> L["Trigger listener"]
+    L --> T{"T2 committed?"}
+    T -- "Yes" --> S["Side effect persisted"]
+    T -- "No" --> F["Consumer failure<br/>needs observation and recovery"]
 ~~~
 
-Vì thế test cần tách:
+Therefore, tests must separate:
 
-1. **Publisher contract test** quan sát event phát ra.
-2. **After-commit consumer test** quan sát side effect sau khi T2 commit.
-3. **Rollback/failure test** xem điều gì xảy ra khi T1 hoặc T2 không thành công.
+1. **Publisher contract tests** observing emitted events.
+2. **After-commit consumer tests** observing side effects after T2 commits.
+3. **Rollback/failure tests** checking what happens when T1 or T2 does not succeed.
 
-Một assertion duy nhất về event trong `PublishedEvents` không thể thay ba phép kiểm tra trên.
+A single assertion on events in `PublishedEvents` cannot replace these three checks.
 
-## 6. Case study: orders phát event, fulfillment nhận event
+## 6. Case Study: orders Publishes Event, fulfillment Receives Event
 
-Ứng dụng Spring Boot giả định cấu trúc:
+Assumed Spring Boot application structure:
 
 ~~~text
 com.example.shop
@@ -231,19 +231,19 @@ com.example.shop
             └── FulfillmentTaskRepository.java
 ~~~
 
-Theo cơ chế nhận diện module mặc định của Spring Modulith, `orders` và `fulfillment` là application module. Kiểu ở root package là API công khai mặc định; package `internal` thuộc implementation riêng.
+Under Spring Modulith's default module detection, `orders` and `fulfillment` are application modules. Types in the root package form the default public API; the `internal` package belongs to private implementation.
 
-Trong ví dụ:
+In this example:
 
-- `OrderCommands.place(customerId)` tạo order và trả `UUID`.
-- Producer phát `OrderPlaced(orderId)` bên trong transaction tạo order.
-- Consumer nhận event sau commit, lưu một fulfillment task.
-- `FulfillmentQueries.hasTask(orderId)` xác nhận task hiện có qua API của consumer.
-- **Điểm hoàn thành của công đoạn** là task đã được commit và có thể đọc; chưa có lời hứa giao hàng thực tế.
+- `OrderCommands.place(customerId)` creates an order and returns a `UUID`.
+- The producer publishes `OrderPlaced(orderId)` inside the order creation transaction.
+- The consumer receives the event after commit and saves a fulfillment task.
+- `FulfillmentQueries.hasTask(orderId)` confirms the task exists via the consumer's API.
+- **Stage completion point** is when the task is committed and readable; no physical delivery promise is implied yet.
 
-## 7. Triển khai producer và public event API
+## 7. Implementing the Producer and Public Event API
 
-### 7.1. Ứng dụng
+### 7.1. Application
 
 **`src/main/java/com/example/shop/ShopApplication.java`**
 
@@ -264,9 +264,9 @@ public class ShopApplication {
 }
 ~~~
 
-`@EnableAsync` hỗ trợ thực thi async của Spring. Dự án thật cần cấu hình executor, exception handling và capacity; bật async không đồng nghĩa có durable queue.
+`@EnableAsync` enables Spring async execution. Real projects need executor, exception handling, and capacity configuration; enabling async does not mean having a durable queue.
 
-### 7.2. API và event
+### 7.2. API and Event
 
 **`src/main/java/com/example/shop/orders/OrderCommands.java`**
 
@@ -290,9 +290,9 @@ import java.util.UUID;
 public record OrderPlaced(UUID orderId) {}
 ~~~
 
-Event nên mang dữ liệu immutable cần thiết, không đưa JPA entity hoặc repository implementation sang module consumer.
+Events should carry only necessary immutable data, without exposing JPA entities or repository implementations to consumer modules.
 
-### 7.3. Persistence của orders
+### 7.3. Orders Persistence
 
 **`src/main/java/com/example/shop/orders/internal/persistence/OrderEntity.java`**
 
@@ -344,9 +344,9 @@ public interface OrderRepository
         extends JpaRepository<OrderEntity, UUID> {}
 ~~~
 
-Ví dụ dùng Java 17+ và JPA hỗ trợ `GenerationType.UUID`. Dự án dùng ID kiểu khác có thể thay thế mà không ảnh hưởng ý nghĩa publish–listener.
+The example uses Java 17+ and JPA supporting `GenerationType.UUID`. Projects using another ID type can substitute it without changing publish–listener semantics.
 
-### 7.4. Service publish trong T1
+### 7.4. Service Publishing Inside T1
 
 **`src/main/java/com/example/shop/orders/internal/OrderApplicationService.java`**
 
@@ -394,11 +394,11 @@ class OrderApplicationService implements OrderCommands {
 }
 ~~~
 
-**Quan trọng:** `publishEvent(...)` được gọi **trong T1**, trong khi việc commit của transaction do Spring proxy quản lý xảy ra ở ranh giới phương thức. `return orderId` không bảo đảm `fulfillment` đã ghi task.
+**Important:** `publishEvent(...)` is called **inside T1**, while transaction commit managed by the Spring proxy happens at the method boundary. `return orderId` does not guarantee `fulfillment` has persisted the task.
 
-## 8. Triển khai consumer và điểm quan sát side effect
+## 8. Implementing the Consumer and Side-Effect Observation Point
 
-### 8.1. Public query API
+### 8.1. Public Query API
 
 **`src/main/java/com/example/shop/fulfillment/FulfillmentQueries.java`**
 
@@ -412,7 +412,7 @@ public interface FulfillmentQueries {
 }
 ~~~
 
-### 8.2. Task entity và repository
+### 8.2. Task Entity and Repository
 
 **`src/main/java/com/example/shop/fulfillment/internal/persistence/FulfillmentTask.java`**
 
@@ -453,9 +453,9 @@ public interface FulfillmentTaskRepository
         extends JpaRepository<FulfillmentTask, UUID> {}
 ~~~
 
-Chọn `orderId` làm primary key ngăn database có hai row cùng ID. Điều đó **không tự bảo đảm** handler xử lý an toàn khi hai event trùng tới đồng thời; mục 15 trình bày rủi ro race.
+Choosing `orderId` as the primary key prevents two rows with the same ID in the database. That **does not automatically ensure** the handler behaves safely when two duplicate events arrive concurrently; section 15 covers race risks.
 
-### 8.3. Listener hậu commit
+### 8.3. After-Commit Listener
 
 **`src/main/java/com/example/shop/fulfillment/internal/OrderPlacedListener.java`**
 
@@ -487,9 +487,9 @@ class OrderPlacedListener {
 }
 ~~~
 
-Mốc listener **được gọi** xảy ra khi `on(...)` bắt đầu. Mốc **consumer commit** xảy ra sau khi transaction xử lý hoàn tất. Ngay cả khi `tasks.save(...)` trả về, transaction T2 vẫn có thể fail/rollback sau đó.
+The **listener invoked** milestone happens when `on(...)` starts. The **consumer committed** milestone happens after the handling transaction finishes. Even after `tasks.save(...)` returns, transaction T2 can still fail or roll back afterward.
 
-### 8.4. Query service của fulfillment
+### 8.4. Fulfillment Query Service
 
 **`src/main/java/com/example/shop/fulfillment/internal/FulfillmentQueryService.java`**
 
@@ -521,11 +521,11 @@ class FulfillmentQueryService implements FulfillmentQueries {
 }
 ~~~
 
-Các module khác chỉ cần biết `FulfillmentQueries`, không cần import JPA repository dưới `fulfillment.internal`. Test integration cũng nên sử dụng public API khi quan sát kết quả liên module.
+Other modules only need to know `FulfillmentQueries`, without importing JPA repositories under `fulfillment.internal`. Integration tests should also use the public API when observing cross-module outcomes.
 
-## 9. Test publication bằng @ApplicationModuleTest và PublishedEvents
+## 9. Testing Publication with @ApplicationModuleTest and PublishedEvents
 
-Bài test đặt trong package module `orders`:
+The test lives in the `orders` module package:
 
 **`src/test/java/com/example/shop/orders/OrderPublicationTest.java`**
 
@@ -576,31 +576,31 @@ class OrderPublicationTest {
 }
 ~~~
 
-`PublishedEvents` quan sát event producer đã publish trong test. Đây là **producer contract test**.
+`PublishedEvents` observes events published by the producer during the test. This is a **producer contract test**.
 
-**Nó chứng minh:**
+**What it proves:**
 
-- Service producer được khởi tạo theo Spring module test.
-- Lệnh tạo order hợp lệ publish một `OrderPlaced` có `orderId` tương ứng.
-- Đầu vào không hợp lệ bị từ chối trước khi publish theo code ví dụ.
+- The producer service is initialized under Spring's module test support.
+- A valid order creation command publishes an `OrderPlaced` with the matching `orderId`.
+- Invalid input is rejected before publishing as coded in the example.
 
-**Nó không chứng minh:**
+**What it does not prove:**
 
-- `fulfillment` listener đã được bootstrap và chạy.
-- Transaction T1 commit ở thời điểm event được quan sát.
-- Task consumer đã được lưu.
-- Event được giữ bền và replay sau restart.
-- Chỉ đúng **một** event được publish.
+- That the `fulfillment` listener was bootstrapped and executed.
+- That transaction T1 committed at the moment the event was observed.
+- That the consumer task was saved.
+- That the event is durably persisted and replayed after restart.
+- That **exactly one** event was published.
 
-`anySatisfy(...)` chỉ kiểm tra **ít nhất một event khớp**. Nếu hợp đồng là exactly one event per order, bổ sung assertion cardinality theo API `PublishedEvents` phiên bản đang dùng.
+`anySatisfy(...)` only checks that **at least one event matches**. If the contract is exactly one event per order, add a cardinality assertion using the `PublishedEvents` API in your version.
 
-### Negative control cho producer
+### Negative Control for the Producer
 
-Trong nhánh thực hành, tạm bỏ dòng `publisher.publishEvent(...)` rồi chạy test trên. Test phải đỏ, sau đó khôi phục. Điều này chứng minh test không chỉ đang kiểm tra kết quả ID do service trả về.
+In a practice branch, temporarily remove the `publisher.publishEvent(...)` line and run the test above. The test must fail; then restore it. This proves the test is not merely verifying the ID returned by the service.
 
-## 10. Test execution bằng integration test và Awaitility
+## 10. Testing Execution with Integration Tests and Awaitility
 
-Để chứng minh side effect consumer, cần nạp cả hai module và dùng transaction/database thật.
+To prove consumer side effects, load both modules and use real transactions and a real database.
 
 **`src/test/java/com/example/shop/OrdersFulfillmentIntegrationTest.java`**
 
@@ -650,37 +650,37 @@ class OrdersFulfillmentIntegrationTest {
 }
 ~~~
 
-### Vì sao test này có phạm vi bằng chứng lớn hơn?
+### Why Does This Test Have Broader Evidentiary Scope?
 
-- Lệnh gọi qua **bean producer thật**.
-- Producer T1 tự commit ở ranh giới proxy.
-- `@ApplicationModuleListener` thuộc consumer được Spring đăng ký.
-- Consumer có repository và transaction riêng.
-- Awaitility chờ **state đã có thể đọc** qua API module consumer.
-- Assertion dùng đúng `orderId`, không đọc task cũ từ test khác.
+- Calls the **real producer bean**.
+- Producer T1 commits on its own at the proxy boundary.
+- The consumer's `@ApplicationModuleListener` is registered by Spring.
+- The consumer has its own repository and transaction.
+- Awaitility waits for **readable state** via the consumer module's API.
+- The assertion checks the exact `orderId`, avoiding stale tasks from other tests.
 
-Nếu publisher vẫn phát event nhưng listener bị bỏ annotation, test `OrderPublicationTest` có thể xanh; bài test consumer trên sẽ timeout. Đây là ví dụ trực tiếp cho thấy hai loại test chứng minh **hai mệnh đề khác nhau**.
+If the publisher still emits the event while the listener annotation is removed, `OrderPublicationTest` can still pass; the consumer test above will time out. This directly demonstrates that the two test types prove **two different claims**.
 
-### Tại sao không dùng @Transactional trên test?
+### Why Not Put @Transactional on the Test?
 
-Với integration test gọi service trực tiếp, nếu test method có `@Transactional`, `orders.place(...)` với propagation mặc định có thể tham gia transaction của test. Spring Test thường rollback transaction này sau test; listener `AFTER_COMMIT` khi ấy không chạy. Vì vậy test trên **không gắn `@Transactional`** để lời gọi service commit thật.
+In an integration test calling services directly, if the test method has `@Transactional`, `orders.place(...)` with default propagation can join the test's transaction. Spring Test typically rolls back that transaction after the test; `AFTER_COMMIT` listeners will then not run. Therefore, the test above **omits `@Transactional`** so the service call commits for real.
 
-Nếu test gửi HTTP tới embedded server, transaction của server khác transaction ở client test. Phải hiểu ranh giới trước khi chọn rollback/cleanup.
+If a test sends HTTP requests to an embedded server, the server transaction differs from the test client transaction. Understand those boundaries before choosing rollback or cleanup strategies.
 
-### Vì sao không dùng Thread.sleep?
+### Why Not Use Thread.sleep?
 
-`Thread.sleep(1000)` đợi thời gian cố định, không quan sát điều kiện. Nó có thể quá dài ở máy nhanh và quá ngắn ở CI. Awaitility với deadline 10 giây sẽ thành công khi task xuất hiện và thất bại nếu không đạt, cho tín hiệu trực tiếp hơn.
+`Thread.sleep(1000)` waits a fixed duration without observing any condition. It can be unnecessarily slow on fast machines and too short in CI. Awaitility with a 10-second deadline succeeds as soon as the task appears and fails if it does not, providing a much clearer signal.
 
-## 11. Kiểm chứng listener đã bắt đầu nhưng chưa hoàn tất
+## 11. Verifying Listener Started but Not Yet Completed
 
-Một test chỉ verify callback invocation có thể xanh trong khi transaction T2 chưa commit. Có thể chứng minh bằng test điều khiển trình tự thực thi.
+A test that only verifies callback invocation can pass while transaction T2 has not yet committed. You can demonstrate this with an execution-ordering test.
 
-### Tách port tạo task
+### Extracting a Task Creation Port
 
-Refactor listener để gọi một port nội bộ:
+Refactor the listener to call an internal port:
 
 ~~~java
-// Minh họa refactor riêng; thay thế trực tiếp listener ở mục 8.
+// Illustrates a separate refactor; directly replaces the listener in section 8.
 interface TaskCreator {
     void createTask(UUID orderId);
 }
@@ -701,23 +701,23 @@ class OrderPlacedListener {
 }
 ~~~
 
-Implementation production thực hiện việc ghi database. Test-only wrapper có thể dùng hai `CountDownLatch`:
+The production implementation performs the database write. A test-only wrapper can use two `CountDownLatch` instances:
 
-- `entered`: báo listener đã đi tới port.
-- `release`: giữ listener lại trước khi ghi side effect, chỉ mở khi test cho phép.
+- `entered`: signals that the listener reached the port.
+- `release`: pauses the listener before writing the side effect, opening only when the test allows.
 
-### Pseudocode của thí nghiệm
+### Experiment Pseudocode
 
 ~~~java
-// Pseudocode: test fixture gate có các method bên dưới;
-// không copy trực tiếp nếu chưa cài test port và delegate.
+// Pseudocode: test fixture gate exposes the methods below;
+// do not copy directly without implementing the test port and delegate.
 gate.pauseNextCall();
 
 UUID id = orders.place("CUS-CONTROLLED");
 gate.awaitEntered();
 
 assertThat(fulfillment.hasTask(id)).isFalse();
-// Callback đã bắt đầu, nhưng side effect chưa được commit.
+// Callback has started, but the side effect has not committed yet.
 
 gate.release();
 
@@ -726,27 +726,27 @@ await().atMost(Duration.ofSeconds(10))
                 assertThat(fulfillment.hasTask(id)).isTrue());
 ~~~
 
-Khi triển khai, **luôn giải phóng latch trong `finally`** để không làm kẹt executor nếu assertion thất bại. Fixture phải chuyển tiếp tới implementation persistence thật sau khi được release.
+When implementing this, **always release the latch in a `finally` block** so an assertion failure does not deadlock the executor. The fixture must delegate to the real persistence implementation after release.
 
-**Bài học:** “listener invoked” và “task committed” là hai sự thật có thể quan sát ở **hai thời điểm khác nhau**. Nếu business completion đòi task đã tồn tại, assert callback invocation là quá sớm.
+**Lesson:** “Listener invoked” and “task committed” are two facts observable at **two different times**. If business completion requires the task to exist, asserting callback invocation is premature.
 
-## 12. Rollback sau publication: lỗi suy luận phổ biến
+## 12. Rollback After Publication: Common Inference Error
 
-Một transaction có thể phát event rồi rollback:
+A transaction can publish an event and then roll back:
 
 ~~~text
 BEGIN T1
     INSERT order
     publish OrderPlaced
-    xảy ra lỗi
+    error occurs
 ROLLBACK T1
 ~~~
 
-Trong trường hợp listener `AFTER_COMMIT`, consumer không nên tạo task cho order chưa commit. Nhưng `PublishedEvents` có thể đã quan sát event trước rollback — hoàn toàn nhất quán với ý nghĩa của collection này.
+With an `AFTER_COMMIT` listener, the consumer should not create a task for an uncommitted order. Yet `PublishedEvents` may already have observed the event before rollback — which is completely consistent with what that collection represents.
 
-### Tạo rollback có chủ đích
+### Triggering an Intentional Rollback
 
-Ví dụ trích đoạn trong integration test:
+Snippet inside an integration test:
 
 ~~~java
 @Autowired
@@ -762,96 +762,96 @@ void rollback_after_publication() {
 
     assertThat(id).isNotNull();
 
-    // Cần bổ sung public query API hoặc fixture thích hợp
-    // để chứng minh row orders đã rollback.
+    // Add an appropriate public query API or fixture
+    // to prove the orders row was rolled back.
 }
 ~~~
 
-Lưu ý: Đây là **trích đoạn tạo rollback**, chưa phải bài test hoàn chỉnh chứng minh absence của listener side effect. Test hoàn chỉnh cần:
+Note: This is a **rollback-triggering snippet**, not a complete test proving the absence of listener side effects. A complete test must:
 
-1. Xác nhận producer database **không còn row order** sau rollback.
-2. Xác minh listener đang dùng `AFTER_COMMIT` và không bật fallback ngoài transaction nếu không chủ định.
-3. Quan sát theo cơ chế có đồng bộ hoặc publication state đủ nghĩa.
-4. Không kết luận “sẽ không xảy ra về sau” từ một assertion âm tức thời.
+1. Confirm the producer database **no longer has the order row** after rollback.
+2. Verify the listener uses `AFTER_COMMIT` and does not enable out-of-transaction fallback execution unless intended.
+3. Observe via an appropriate synchronization mechanism or meaningful publication state.
+4. Never conclude “it will never happen later” from a single immediate negative assertion.
 
-### Assertion âm yếu
+### Weak Negative Assertions
 
 ~~~java
-// Không chứng minh listener sẽ không chạy về sau:
+// Does not prove the listener will not run later:
 assertThat(fulfillment.hasTask(id)).isFalse();
 ~~~
 
-Một tác vụ bất đồng bộ sai có thể chưa thực thi lúc assertion chạy và chỉ tạo row sau đó. Test âm đáng tin cần thiết kế vòng đời/pha transaction, theo dõi trạng thái hoặc kiểm soát tác vụ để tránh false positive.
+A misconfigured async task might simply not have run when the assertion executed and still insert the row moments later. Reliable negative tests need transaction-phase/lifecycle design, state tracking, or task control to avoid false positives.
 
-## 13. Listener failure: producer đã trả ID nhưng consumer thất bại
+## 13. Listener Failure: Producer Returned ID but Consumer Failed
 
-Trong event processing bất đồng bộ, exception của consumer có thể xảy ra **sau** response producer. Vì vậy:
+In asynchronous event processing, a consumer exception can occur **after** the producer responds. Consequently:
 
-- Producer commit thành công không đồng nghĩa T2 thành công.
-- Một listener exception không nhất thiết được truyền về request ban đầu.
-- Có thể cần logging, alerting, pending publication và cơ chế retry/resubmission.
-- Business status phải phản ánh việc consumer vẫn chưa hoàn tất nếu nó là bước bắt buộc.
+- Producer commit success does not mean T2 succeeded.
+- A listener exception is not necessarily propagated back to the original request.
+- Logging, alerting, pending publications, and retry/resubmission mechanisms may be needed.
+- Business status must reflect that the consumer has not finished if it is a mandatory step.
 
 ~~~mermaid
 flowchart TD
-    A["Producer commit"] --> B["Listener bắt đầu"]
-    B --> C{"Consumer thành công?"}
-    C -- "Có" --> D["T2 commit"]
-    D --> E["Task quan sát được"]
-    C -- "Không" --> F["T2 rollback / error"]
-    F --> G{"Có recovery mechanism?"}
-    G -- "Có" --> H["Pending / retry / resubmit"]
-    G -- "Không" --> I["Cần xử lý lỗi riêng"]
+    A["Producer commits"] --> B["Listener starts"]
+    B --> C{"Consumer succeeds?"}
+    C -- "Yes" --> D["T2 commits"]
+    D --> E["Task observable"]
+    C -- "No" --> F["T2 rollback / error"]
+    F --> G{"Recovery mechanism?"}
+    G -- "Yes" --> H["Pending / retry / resubmit"]
+    G -- "No" --> I["Needs dedicated error handling"]
 ~~~
 
-**Quan trọng:** Sơ đồ nói về các hướng xử lý khả dĩ, không cam kết Spring tự retry vô hạn. Hành vi retry phụ thuộc event publication registry, adapter, version, resubmission policy và cách cấu hình lỗi.
+**Important:** This diagram shows possible handling paths; it does not promise Spring retries indefinitely out of the box. Retry behavior depends on the event publication registry, adapter, version, resubmission policy, and error configuration.
 
-### Test failure injection
+### Failure Injection Test
 
-Một reliability test tốt có thể:
+A good reliability test can:
 
-1. Cho dependency của consumer ném exception ở lần gọi đầu.
-2. Tạo order và commit T1.
-3. Xác nhận order vẫn tồn tại.
-4. Xác nhận consumer chưa commit task sai; failure được ghi nhận.
-5. Khi có registry hỗ trợ, kiểm tra publication ở trạng thái đang chờ theo semantics adapter.
-6. Bỏ lỗi và resubmit theo cơ chế cấu hình; chờ task cuối cùng xuất hiện.
-7. Xác minh idempotency và publication completion phù hợp.
+1. Make a consumer dependency throw an exception on the first call.
+2. Create an order and commit T1.
+3. Confirm the order still exists.
+4. Confirm the consumer did not commit a broken task; the failure is recorded.
+5. When a supporting registry is present, verify the publication is in pending state per adapter semantics.
+6. Clear the fault and resubmit via the configured mechanism; wait for the task to appear eventually.
+7. Verify idempotency and publication completion as appropriate.
 
-**Không mock chính listener rồi verify một lời gọi** để tuyên bố đã kiểm tra rollback, retry hoặc durable delivery. Mock có ích cho logic rất hẹp, nhưng không chạy transaction/event infrastructure thật.
+**Do not mock the listener itself and verify a single call** to claim you tested rollback, retries, or durable delivery. Mocks are useful for narrow logic, but they do not run the real transaction/event infrastructure.
 
-## 14. Event Publication Registry khác business completion
+## 14. Event Publication Registry Differs from Business Completion
 
-Spring Modulith có cơ chế **Event Publication Registry** và các adapter lưu trữ cho việc theo dõi event publications đối với listener phù hợp. Phải phân biệt:
+Spring Modulith provides an **Event Publication Registry** and storage adapters to track event publications for eligible listeners. Distinguish:
 
-| Bằng chứng | Thuộc tầng | Điều được chứng minh |
+| Evidence | Layer | What is proven |
 | --- | --- | --- |
-| `PublishedEvents` chứa event | Producer test | Producer đã publish event |
-| Publication được ghi nhận | Registry, nếu có | Có record theo dõi publication |
-| Publication được đánh dấu completed | Registry | Đường xử lý listener hoàn tất theo semantics của registry |
-| Task fulfillment tồn tại sau commit | Consumer/database | Bước tạo task được thực hiện thành công |
-| External job trả receipt terminal | Dịch vụ ngoài | Bước nghiệp vụ ngoài đã hoàn thành |
+| `PublishedEvents` contains event | Producer test | Producer published the event |
+| Publication recorded | Registry, if present | A tracking record exists for the publication |
+| Publication marked completed | Registry | Listener execution path finished per registry semantics |
+| Fulfillment task exists after commit | Consumer/database | Task creation step succeeded |
+| External job returns terminal receipt | External service | External business step completed |
 
-### Registry completed nhưng external job chưa xong
+### Registry Completed While External Job Still Running
 
 ~~~text
-Listener nhận OrderPlaced
-   -> POST create-label tới shipping provider
-   -> provider trả 202 Accepted + jobId
-   -> listener lưu jobId, kết thúc
-   -> registry có thể đánh dấu listener xử lý xong
-   -> external job còn chạy
-   -> callback label-ready đến sau
-   -> nghiệp vụ "label ready" mới hoàn thành
+Listener receives OrderPlaced
+   -> POST create-label to shipping provider
+   -> provider returns 202 Accepted + jobId
+   -> listener saves jobId, returns
+   -> registry may mark listener handling completed
+   -> external job still running
+   -> label-ready callback arrives later
+   -> "label ready" business step only now completes
 ~~~
 
-Nếu completion criterion là **label ready**, test phải quan sát callback/receipt hoặc trạng thái nghiệp vụ cuối, chứ không chỉ registry completed.
+If the completion criterion is **label ready**, the test must observe the callback/receipt or final business state, not just registry completion.
 
-**Không được giả định:** Cài `@ApplicationModuleListener` là tự động có storage bền qua restart, resubmission vô hạn, exactly-once delivery hoặc quy tắc retention nhất định. Cần kiểm tra dependency/adapter và chính sách vận hành cụ thể.
+**Do not assume:** Adding `@ApplicationModuleListener` automatically provides persistent storage across restarts, infinite resubmission, exactly-once delivery, or specific retention rules. Verify the exact dependencies/adapters and operational policies.
 
-## 15. Retry, duplicate delivery và idempotency
+## 15. Retry, Duplicate Delivery, and Idempotency
 
-Một event có thể được xử lý lại do retry, replay hoặc concurrency. Handler mẫu ở mục 8 sử dụng:
+An event can be processed again due to retries, replays, or concurrency. The sample handler in section 8 uses:
 
 ~~~java
 if (!tasks.existsById(event.orderId())) {
@@ -859,7 +859,7 @@ if (!tasks.existsById(event.orderId())) {
 }
 ~~~
 
-Đây là cách minh họa happy path, **không đủ bảo đảm idempotency an toàn khi concurrent delivery**.
+This illustrates the happy path and is **not sufficient to guarantee safe idempotency under concurrent delivery**.
 
 ~~~text
 Listener A: existsById(42) -> false
@@ -868,29 +868,29 @@ Listener A: INSERT(42) -> commit
 Listener B: INSERT(42) -> unique constraint violation
 ~~~
 
-Primary key ngăn hai row trùng, nhưng listener B có thể lỗi và tiếp tục bị retry. **“Sau cùng chỉ có một row” chưa chứng minh handler xử lý duplicate sạch lỗi.**
+The primary key prevents duplicate rows, but listener B can fail and keep being retried. **“Only one row exists in the end” does not prove the handler handles duplicates cleanly without errors.**
 
-| Rủi ro | Test nên có | Oracle |
+| Risk | Recommended test | Oracle |
 | --- | --- | --- |
-| Giao lại tuần tự | Consumer integration | Một task; xử lý lại không có lỗi không kiểm soát |
-| Giao trùng đồng thời | Concurrency + database thật | Không nhân đôi business effect; retry state hợp lệ |
-| Consumer lỗi giữa chừng | Failure/retry integration | Không lặp side effect đã commit |
-| Event cũ đến muộn | Ordering/version test | State mới không bị ghi đè sai |
-| Restart trước khi xử lý | Persistent registry recovery | Publication pending có thể được phục hồi nếu đã cam kết |
-| Client retry thao tác tạo order | API idempotency test | Cùng idempotency key không tạo hai đơn |
+| Sequential redelivery | Consumer integration | One task; reprocessing causes no uncontrolled errors |
+| Concurrent duplicates | Concurrency + real DB | No duplicate business effects; valid retry state |
+| Mid-way consumer failure | Failure/retry integration | Already-committed side effects are not repeated |
+| Late stale event | Ordering/version test | Newer state is not overwritten erroneously |
+| Restart before completion | Persistent registry recovery | Pending publication can recover if promised |
+| Client retries order creation | API idempotency test | Same idempotency key does not create two orders |
 
-Thiết kế có thể dùng unique constraint, upsert, duplicate-key recovery, event ID/version và deduplication table. Lựa chọn phải xét database và hợp đồng. “Exactly-once **business effect**” thường đòi idempotency tại nơi ghi side effect, không suy ra trực tiếp từ event delivery.
+Designs may use unique constraints, upserts, duplicate-key recovery, event ID/version checks, and deduplication tables. Choices depend on the database and contract. “Exactly-once **business effect**” generally requires idempotency at the point where side effects are written, rather than inferring it from event delivery.
 
-## 16. Correlation ID và dấu hiệu hoàn thành đáng tin
+## 16. Correlation IDs and Trustworthy Completion Signals
 
-Một test yếu có thể chỉ assert rằng **có task bất kỳ**:
+A weak test might only assert that **some task exists**:
 
 ~~~java
-// Sai: có thể là task từ test trước.
+// Wrong: could be a task from an earlier test.
 assertThat(fulfillment.countTasks()).isGreaterThan(0);
 ~~~
 
-Một test đúng mục tiêu:
+A targeted test:
 
 ~~~java
 UUID orderId = orders.place("CUS-" + UUID.randomUUID());
@@ -899,16 +899,16 @@ await().untilAsserted(() ->
         assertThat(fulfillment.hasTask(orderId)).isTrue());
 ~~~
 
-Quy tắc cần nhớ:
+Rules to remember:
 
-- Query theo đúng `orderId` vừa được tạo.
-- Dùng fixture/test data độc lập cho các lượt chạy.
-- Nếu workflow nhiều bước, công bố `workflowId` hoặc `correlationId` để liên kết logs/traces/event.
-- Không giả định ID đầu tiên bằng 1 hoặc database luôn rỗng.
-- Phân biệt correlation ID (truy vết) và idempotency key (chống xử lý lại lệnh tạo).
-- Kiểm soát test song song, datasource và transaction isolation.
+- Query by the exact `orderId` just created.
+- Use isolated fixtures/test data per run.
+- For multi-step workflows, emit a `workflowId` or `correlationId` linking logs/traces/events.
+- Never assume the first ID is 1 or that the database is always empty.
+- Distinguish correlation ID (tracing) from idempotency key (preventing duplicate creation).
+- Control parallel tests, datasources, and transaction isolation.
 
-Có thể instrument log theo dạng:
+You can instrument logs like this:
 
 ~~~text
 orderId=...
@@ -921,42 +921,42 @@ lastFailure=...
 elapsedWaitMs=...
 ~~~
 
-Đây là mẫu **log do ứng dụng tự bổ sung**, không phải những field Spring Modulith tự ghi sẵn nguyên dạng. Không log thông tin nhạy cảm không cần thiết.
+This is an **application-added logging pattern**, not fields Spring Modulith logs verbatim by default. Avoid logging unnecessary sensitive information.
 
-## 17. Chọn test type theo bằng chứng muốn thu
+## 17. Choosing the Test Type for the Evidence You Want
 
-| Mệnh đề | Test phù hợp | Assertion | Điều chưa chứng minh |
+| Claim | Suitable test | Assertion | Unproven |
 | --- | --- | --- | --- |
-| Producer chọn đúng event theo nghiệp vụ | Unit test | Event factory/decision | Event infrastructure |
-| Producer thực publish `OrderPlaced` | `@ApplicationModuleTest` + `PublishedEvents` | Type, payload | Consumer execution |
-| Consumer chạy sau commit | Integration với transaction và listener | Side effect sau commit | Durable restart |
-| Task thật sự đã lưu | Integration DB + Awaitility | Public query đọc task | External shipping job |
-| Event trùng không nhân side effect | Concurrency/reliability | Unique effect và failure handling | Mọi lỗi production |
-| Publication được phục hồi qua restart | Durable registry/recovery test | Pending → recovered | Broker ngoài nếu chưa test |
-| HTTP client thấy kết quả | `@SpringBootTest(RANDOM_PORT)` | Response + eventual state | Browser hoặc dịch vụ ngoài |
-| Module dependency hợp lệ | `ApplicationModules.verify()` | Không có vi phạm API/vòng | Behavior của listener |
-| PostgreSQL constraint đúng | Testcontainers với PostgreSQL | Transaction/unique constraint thật | External provider |
+| Producer selects right event per business rules | Unit test | Event factory/decision | Event infrastructure |
+| Producer actually publishes `OrderPlaced` | `@ApplicationModuleTest` + `PublishedEvents` | Type, payload | Consumer execution |
+| Consumer runs after commit | Integration with transactions and listener | Post-commit side effect | Durable restart |
+| Task is truly persisted | DB integration + Awaitility | Public query reads task | External shipping job |
+| Duplicate events do not multiply side effects | Concurrency/reliability | Unique effect and failure handling | All production faults |
+| Publications recover across restarts | Durable registry/recovery test | Pending → recovered | External broker if untested |
+| HTTP client observes outcome | `@SpringBootTest(RANDOM_PORT)` | Response + eventual state | Browser or external services |
+| Module dependencies are valid | `ApplicationModules.verify()` | No API violations/cycles | Listener behavior |
+| PostgreSQL constraints behave properly | Testcontainers with PostgreSQL | Real transactions/unique constraints | External provider |
 
-Spring Modulith còn có tiện ích `Scenario` hỗ trợ một số kịch bản kiểm thử sự kiện trong module test. Hãy dùng đúng API theo phiên bản đang dùng và **lựa chọn điều kiện chờ tương ứng với mệnh đề**. Chờ thấy một event không tự thay cho chờ side effect của consumer đã commit.
+Spring Modulith also provides a `Scenario` utility supporting certain event-testing scenarios in module tests. Use the API matching your version and **choose wait conditions matching your claim**. Waiting to observe an event does not substitute for waiting for the consumer's committed side effect.
 
-## 18. Ranh giới kiến trúc của typed event giữa các module
+## 18. Architectural Boundaries of Typed Events Across Modules
 
-Runtime event thường chảy từ `orders` sang `fulfillment`, nhưng dependency tĩnh trong Java là `fulfillment → orders` vì listener import kiểu `OrderPlaced`.
+Runtime events often flow from `orders` to `fulfillment`, yet the static Java dependency is `fulfillment → orders` because the listener imports `OrderPlaced`.
 
-Được phép:
+Allowed:
 
 ~~~java
 import com.example.shop.orders.OrderPlaced;
 ~~~
 
-Không hợp lệ theo ranh giới mặc định:
+Illegal under default boundaries:
 
 ~~~java
-// Consumer không được import JPA implementation của producer.
+// Consumer must not import the producer's JPA implementation.
 import com.example.shop.orders.internal.persistence.OrderEntity;
 ~~~
 
-Bài architecture verification:
+Architecture verification test:
 
 **`src/test/java/com/example/shop/ModuleArchitectureTest.java`**
 
@@ -975,9 +975,9 @@ class ModuleArchitectureTest {
 }
 ~~~
 
-`ApplicationModules.verify()` giúp phát hiện vòng phụ thuộc, tham chiếu ngoài module API và vi phạm whitelist `allowedDependencies` nếu khai báo. Nó **không** kiểm tra listener đã chạy hoặc DB đã commit.
+`ApplicationModules.verify()` detects dependency cycles, references outside module APIs, and `allowedDependencies` whitelist violations if declared. It does **not** verify that listeners ran or DB changes committed.
 
-Nếu `fulfillment` chỉ được phép phụ thuộc `orders`, có thể khai báo:
+If `fulfillment` may only depend on `orders`, declare:
 
 ~~~java
 @ApplicationModule(allowedDependencies = "orders")
@@ -986,13 +986,13 @@ package com.example.shop.fulfillment;
 import org.springframework.modulith.ApplicationModule;
 ~~~
 
-Cập nhật giới hạn này theo kiến trúc được review, không tự mở whitelist chỉ để test xanh. Nếu dùng `@NamedInterface` cho event package riêng, phải cấu hình tên interface và dependency tương ứng.
+Update this boundary through reviewed architectural decisions; never open the whitelist just to make a test pass. If using `@NamedInterface` for a dedicated event package, configure the interface name and corresponding dependency.
 
-## 19. Database và Testcontainers: khi transaction semantics thuộc rủi ro
+## 19. Databases and Testcontainers: When Transaction Semantics Are a Risk
 
-H2 có thể đủ cho bài module/integration minh họa. Nhưng SQL dialect, locking, isolation và unique constraint của PostgreSQL/MySQL có thể khác H2.
+H2 may suffice for illustrative module/integration examples. However, SQL dialects, locking, isolation levels, and unique constraints in PostgreSQL/MySQL can differ from H2.
 
-Khung Testcontainers:
+Testcontainers skeleton:
 
 ~~~java
 package com.example.shop;
@@ -1013,16 +1013,16 @@ class FulfillmentPostgresIntegrationTest {
     static PostgreSQLContainer<?> postgres =
             new PostgreSQLContainer<>("postgres:16-alpine");
 
-    // Inject OrderCommands và FulfillmentQueries;
-    // dùng cùng oracle consumer như mục 10.
+    // Inject OrderCommands and FulfillmentQueries;
+    // use the same consumer oracle as in section 10.
 }
 ~~~
 
-Đây là **khung cấu hình**, cần test method và dependency Spring Boot Testcontainers, Testcontainers Jupiter/PostgreSQL, JDBC driver, container runtime. `@ServiceConnection` hỗ trợ từ Spring Boot 3.1+, kiểm tra version tương thích.
+This is a **configuration skeleton**; it still needs test methods and Spring Boot Testcontainers, Testcontainers Jupiter/PostgreSQL, JDBC driver, and container runtime dependencies. `@ServiceConnection` is supported from Spring Boot 3.1+; verify compatible versions.
 
-Nếu production dùng Flyway/Liquibase, test quan trọng nên chạy migration thật. Khi test recovery qua restart, storage persistent phải sống qua giai đoạn tắt/bật application.
+If production uses Flyway/Liquibase, key tests should run real migrations. When testing recovery across restarts, persistent storage must outlive stopping and restarting the application.
 
-### Cấu hình dependency minh họa
+### Illustrative Dependency Configuration
 
 ~~~kotlin
 dependencies {
@@ -1033,7 +1033,7 @@ dependencies {
     testImplementation("org.springframework.modulith:spring-modulith-starter-test")
     testRuntimeOnly("com.h2database:h2")
 
-    // Khi cần:
+    // When needed:
     // testImplementation("org.awaitility:awaitility")
     // testImplementation("org.springframework.boot:spring-boot-testcontainers")
     // testImplementation("org.testcontainers:junit-jupiter")
@@ -1046,28 +1046,28 @@ tasks.test {
 }
 ~~~
 
-Đây là đoạn dependencies minh họa, **chưa phải build script đầy đủ**, và không tự bật adapter Event Publication Registry bền vững.
+This is an illustrative dependency snippet, **not a complete build script**, and does not automatically enable a durable Event Publication Registry adapter.
 
-## 20. Troubleshooting: event có nhưng consumer không thành công
+## 20. Troubleshooting: Event Exists, Consumer Did Not Succeed
 
-| Triệu chứng | Nguyên nhân có thể | Hướng điều tra |
+| Symptom | Possible cause | Investigation path |
 | --- | --- | --- |
-| `PublishedEvents` có event, không có task | Consumer không bootstrap/không đăng ký | Kiểm tra context và listener annotation |
-| Consumer chạy trước T1 commit | `@Async @EventListener` không có AFTER_COMMIT | Xem transaction phase |
-| Test `@Transactional` không kích hoạt listener | Test rollback, không có commit | Để transaction producer commit thật |
-| Listener được gọi, task không thấy | T2 rollback, SQL lỗi, query sai ID | Kiểm tra exception, DB và correlation |
-| Plain listener làm producer fail | Lỗi được phát sinh qua dispatch đồng bộ | Kiểm tra multicaster/error handling |
-| Async listener lỗi nhưng HTTP vẫn trả thành công | Lỗi không truyền lại request producer | Quan sát log/registry/business state |
-| Transactional listener không chạy khi publish ngoài T1 | Không có transaction để attach | Xem fallback hoặc tạo transaction |
-| Registry completed, external job còn chạy | Listener chỉ enqueue | Theo dõi receipt terminal |
-| Event duplicate làm listener lỗi | Unique conflict không được xử lý | Upsert/duplicate recovery |
-| Awaitility timeout ngẫu nhiên | Executor, DB hoặc shared fixture | Chờ điều kiện theo đúng ID, log chi tiết |
-| H2 xanh, PostgreSQL lỗi | Dialect/isolation/constraint khác | Testcontainers production-like |
-| Integration xanh nhưng architecture đỏ | Import vượt package API | Sửa dependency, giữ `verify()` |
+| `PublishedEvents` has event, no task | Consumer not bootstrapped/not registered | Check context and listener annotations |
+| Consumer runs before T1 commits | `@Async @EventListener` without AFTER_COMMIT | Inspect transaction phase |
+| `@Transactional` test does not trigger listener | Test rolls back; no commit | Let producer transaction commit for real |
+| Listener invoked, no task visible | T2 rolled back, SQL error, wrong query ID | Check exceptions, DB, and correlation |
+| Plain listener breaks producer | Error raised during synchronous dispatch | Check multicaster/error handling |
+| Async listener fails yet HTTP still succeeds | Error does not propagate to producer request | Inspect logs/registry/business state |
+| Transactional listener skips outside T1 | No transaction to attach to | Check fallback or create transaction |
+| Registry completed, external job still running | Listener only enqueued | Track terminal receipt |
+| Duplicate event breaks listener | Unhandled unique conflict | Upsert/duplicate recovery |
+| Flaky Awaitility timeouts | Executor, DB, or shared fixture | Wait on exact ID, log details |
+| H2 passes, PostgreSQL fails | Different dialect/isolation/constraints | Production-like Testcontainers |
+| Integration passes, architecture fails | Import crosses API package | Fix dependency, keep `verify()` |
 
-Khi test timeout, đừng chỉ tăng `atMost`. Cần xác nhận T1 commit, event đã publish, listener đăng ký/chạy, T2 commit và query đúng ID; nếu có registry thì kiểm tra pending/completed theo semantics của adapter.
+When a test times out, do not merely increase `atMost`. Confirm T1 committed, the event was published, the listener was registered/invoked, T2 committed, and the query checks the right ID; if a registry is present, inspect pending/completed state per adapter semantics.
 
-## 21. Quality gate CI theo từng ranh giới bằng chứng
+## 21. CI Quality Gates by Evidence Boundary
 
 ~~~mermaid
 flowchart LR
@@ -1076,93 +1076,93 @@ flowchart LR
     P --> C["After-commit consumer integration"]
     C --> R["Retry / idempotency / recovery"]
     R --> E["Critical HTTP E2E"]
-    E --> G{"Các gate bắt buộc xanh?"}
-    G -- "Có" --> M["Merge/release"]
-    G -- "Không" --> F["Điều tra và sửa"]
+    E --> G{"Required gates green?"}
+    G -- "Yes" --> M["Merge/release"]
+    G -- "No" --> F["Investigate and fix"]
 ~~~
 
-| Gate | Bằng chứng | Khi nào chạy |
+| Gate | Evidence | When to run |
 | --- | --- | --- |
-| Unit | Quy tắc quyết định publish và validation | Mọi PR |
-| `ApplicationModules.verify()` | Dependency/package hợp lệ | Mọi PR, bắt buộc |
-| `@ApplicationModuleTest` + `PublishedEvents` | Producer phát đúng event/payload | Mọi PR có ảnh hưởng event |
-| Consumer integration | Listener hậu commit tạo side effect thật | Các luồng nghiệp vụ trọng yếu |
-| Reliability/registry | Retry, duplicate, durable recovery | Khi hệ thống cam kết tính tin cậy |
-| PostgreSQL/Testcontainers | Transaction/constraint như production | Khi database semantics quan trọng |
-| HTTP E2E | Client quan sát luồng qua entry point | Chọn hành trình thiết yếu |
+| Unit | Publish decision rules and validation | Every PR |
+| `ApplicationModules.verify()` | Valid dependencies/packages | Every PR, mandatory |
+| `@ApplicationModuleTest` + `PublishedEvents` | Producer emits expected event/payload | Every PR affecting events |
+| Consumer integration | After-commit listener creates real side effects | Critical business flows |
+| Reliability/registry | Retries, duplicates, durable recovery | When system promises reliability |
+| PostgreSQL/Testcontainers | Production-like transactions/constraints | When database semantics matter |
+| HTTP E2E | Client observes flow via entry point | Selected critical journeys |
 
-Tách job nhanh và job hạ tầng có thể giảm thời gian phản hồi, nhưng test bắt buộc phải thực sự được chạy trước merge/release theo chính sách. Không dùng producer test xanh để bỏ qua consumer integration test.
+Separating fast jobs from infrastructure jobs can improve feedback speed, but mandatory tests must actually run before merge/release per policy. Do not use passing producer tests to skip consumer integration tests.
 
-### Tiêu chí kết luận “đã được kiểm thử”
+### Criteria for Concluding “Tested”
 
-Một báo cáo CI tốt nêu rõ: **event nào được publish**, **listener nào được kích hoạt**, **side effect nào được quan sát sau commit**, **ID nào được đối chiếu**, **failure mode nào được thử**, và **những điều chưa được chứng minh**. Đừng chỉ báo “async test passed” khi assertion mới kiểm tra một callback.
+A good CI report states clearly: **which event was published**, **which listener was triggered**, **which post-commit side effect was observed**, **which ID was correlated**, **which failure modes were exercised**, and **what remains unproven**. Never report “async test passed” when assertions only checked a callback.
 
-## 22. Bài thực hành
+## 22. Practice Exercises
 
-### Bài A — Phân biệt các mốc
+### Exercise A — Distinguish the Milestones
 
-Sắp xếp và mô tả mối liên hệ giữa producer publish, dispatch, T1 commit, listener invocation, T2 commit và business completion. Với từng mốc, cho biết assertion hoặc nguồn dữ liệu quan sát được.
+Order and describe the relationship between producer publish, dispatch, T1 commit, listener invocation, T2 commit, and business completion. For each milestone, name an observable assertion or data source.
 
-### Bài B — So sánh annotation
+### Exercise B — Compare Annotations
 
-Đổi `@ApplicationModuleListener` thành `@EventListener` đồng bộ, rồi `@Async @EventListener` trong nhánh thực hành. Phân tích thứ tự thực thi và khả năng listener chạy trước commit. Khôi phục cơ chế đáp ứng yêu cầu nghiệp vụ.
+Switch `@ApplicationModuleListener` to synchronous `@EventListener`, then to `@Async @EventListener` in a practice branch. Analyze execution order and whether the listener can run before commit. Restore the mechanism that satisfies business requirements.
 
-### Bài C — Negative control cho publisher
+### Exercise C — Negative Control for Publisher
 
-Tạm bỏ `publisher.publishEvent(...)` rồi chạy `OrderPublicationTest`. Test phải đỏ. Khôi phục, thử đổi event payload thành sai ID và xác nhận assertion phát hiện.
+Temporarily remove `publisher.publishEvent(...)` and run `OrderPublicationTest`. The test must fail. Restore it, try changing the event payload to the wrong ID, and confirm the assertion catches it.
 
-### Bài D — Negative control cho consumer
+### Exercise D — Negative Control for Consumer
 
-Tạm bỏ `@ApplicationModuleListener` hoặc gây lỗi trong listener. Producer test với `PublishedEvents` có thể vẫn xanh, nhưng `OrdersFulfillmentIntegrationTest` phải không quan sát được task thành công. Giải thích vì sao không mâu thuẫn.
+Temporarily remove `@ApplicationModuleListener` or inject an error inside the listener. The producer test with `PublishedEvents` can still pass, while `OrdersFulfillmentIntegrationTest` must fail to observe the task. Explain why there is no contradiction.
 
-### Bài E — Chặn callback có kiểm soát
+### Exercise E — Controlled Callback Blocking
 
-Dùng hai latch hoặc một controlled port như mục 11. Xác nhận callback đã bắt đầu trong khi side effect chưa commit; release và chờ task xuất hiện. Không dùng `Thread.sleep` đoán trước và luôn release trong `finally`.
+Use two latches or a controlled port as in section 11. Verify the callback has started while the side effect has not yet committed; release and wait for the task to appear. Never use a fixed `Thread.sleep` guess, and always release in `finally`.
 
-### Bài F — Rollback sau publish
+### Exercise F — Rollback After Publish
 
-Dùng `TransactionTemplate` để tạo T1, phát event và rollback. Xác nhận row producer không commit; sau đó thiết kế bằng chứng listener AFTER_COMMIT không xử lý side effect sai. Giải thích vì sao một assertion âm ngay lập tức chưa đủ.
+Use `TransactionTemplate` to start T1, publish the event, and roll back. Confirm the producer row does not commit; then design evidence that the `AFTER_COMMIT` listener does not process an invalid side effect. Explain why an immediate negative assertion is insufficient.
 
-### Bài G — Giao lại và recovery
+### Exercise G — Redelivery and Recovery
 
-Cho cùng `OrderPlaced` được xử lý hai lần tuần tự rồi đồng thời, test không có side effect trùng và handler không retry vô hạn vì unique violation. Nếu có persistent registry, giả lập consumer failure và thử resubmit/restart theo adapter.
+Have the same `OrderPlaced` processed twice sequentially and then concurrently; verify no duplicate side effects occur and the handler does not retry indefinitely on unique violations. If a persistent registry is configured, simulate a consumer failure and test resubmission/restart per adapter.
 
-### Bài H — Bảo vệ public event API
+### Exercise H — Protect Public Event API
 
-Chạy `ApplicationModules.verify()`. Cố ý import `orders.internal.persistence.OrderEntity` từ `fulfillment`, xác nhận architecture test đỏ; sửa thành chỉ dùng `orders.OrderPlaced`.
+Run `ApplicationModules.verify()`. Intentionally import `orders.internal.persistence.OrderEntity` from `fulfillment`, verify the architecture test fails, and fix it to use only `orders.OrderPlaced`.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. `publishEvent(...)` trả về có luôn nghĩa listener đã hoàn tất không?
-2. Vì sao với `@EventListener` đồng bộ, callback có thể chạy trước khi `publishEvent(...)` trả về?
-3. `@Async` có bảo đảm listener chờ T1 commit không?
-4. `@TransactionalEventListener(AFTER_COMMIT)` có tự tạo transaction ghi DB mới không?
-5. `@ApplicationModuleListener` có tự bảo đảm event sống qua restart hoặc exactly-once delivery không?
-6. `PublishedEvents` và integration test phía consumer trả lời hai câu hỏi gì?
-7. Vì sao listener invoked không phải consumer committed?
-8. Vì sao registry completed không nhất thiết là external job completed?
-9. Unique constraint có tự làm handler an toàn trước duplicate delivery đồng thời không?
-10. Tại sao architecture test vẫn cần dù integration test xanh?
+1. Does `publishEvent(...)` returning always mean listeners have finished?
+2. Why can a synchronous `@EventListener` callback run before `publishEvent(...)` returns?
+3. Does `@Async` guarantee the listener waits for T1 to commit?
+4. Does `@TransactionalEventListener(AFTER_COMMIT)` automatically create a new DB write transaction?
+5. Does `@ApplicationModuleListener` automatically guarantee events survive restarts or exactly-once delivery?
+6. What two distinct questions do `PublishedEvents` and consumer-side integration tests answer?
+7. Why is listener invoked not equivalent to consumer committed?
+8. Why is registry completed not necessarily external job completed?
+9. Does a unique constraint alone make a handler safe under concurrent duplicate delivery?
+10. Why are architecture tests still required even when integration tests pass?
 
-## 23. Checklist trước khi kết luận listener đã xử lý xong
+## 23. Checklist Before Concluding a Listener Has Finished Processing
 
-- [ ] Đã xác định mệnh đề là published, invoked, committed hay business completed.
-- [ ] Biết rõ loại listener, transaction phase và thread/executor được dùng.
-- [ ] Producer publication test chỉ được dùng làm bằng chứng publish.
-- [ ] Consumer integration test chạy listener thật và quan sát state sau commit.
-- [ ] Assertion dùng đúng correlation ID của lần chạy.
-- [ ] Test hậu commit không bị transaction rollback mặc định của test bao ngoài.
-- [ ] Test async chờ điều kiện có timeout, không dựa vào `Thread.sleep` cố định.
-- [ ] Có negative control cho quên publish và listener bị bỏ đăng ký.
-- [ ] Rollback và listener failure được kiểm tra ở đúng pha.
-- [ ] Idempotency/retry được kiểm tra nếu event có thể được giao lại.
-- [ ] Durable publication chỉ kết luận khi adapter/storage/restart đã được test.
-- [ ] Registry completion và business completion không bị đánh đồng.
-- [ ] Public event API và allowed dependency được bảo vệ bằng `ApplicationModules.verify()`.
-- [ ] Các test quan trọng có trong CI và không bị skip.
+- [ ] Identified whether the claim is published, invoked, committed, or business completed.
+- [ ] Explicitly know the listener type, transaction phase, and thread/executor used.
+- [ ] Producer publication tests are used only as evidence of publication.
+- [ ] Consumer integration tests run the real listener and observe post-commit state.
+- [ ] Assertions use the exact correlation ID of the current run.
+- [ ] After-commit tests are not wrapped by a default rollback test transaction.
+- [ ] Async tests wait on conditions with timeouts rather than fixed `Thread.sleep`.
+- [ ] Negative controls exist for forgotten publication and unregistered listeners.
+- [ ] Rollback and listener failures are tested in the proper phase.
+- [ ] Idempotency/retries are tested if events can be redelivered.
+- [ ] Durable publication is claimed only after testing the adapter, storage, and restarts.
+- [ ] Registry completion and business completion are not conflated.
+- [ ] Public event APIs and allowed dependencies are protected by `ApplicationModules.verify()`.
+- [ ] Critical tests run in CI and are not skipped.
 
-## 24. Ghi nhớ
+## 24. Key Takeaways
 
-**Event publication** là producer công bố một tín hiệu; **listener execution** là consumer được kích hoạt để xử lý tín hiệu đó. Listener đồng bộ có thể chạy ngay trong lời gọi publish; listener bất đồng bộ thường chạy sau đó; listener hậu commit phụ thuộc trạng thái transaction. **Không tín hiệu publish, scheduling hay callback started nào tự chứng minh side effect consumer đã commit.**
+**Event publication** is the producer emitting a signal; **listener execution** is the consumer being triggered to process that signal. Synchronous listeners can run right inside the publish call; asynchronous listeners usually run later; after-commit listeners depend on transaction outcome. **No publish signal, scheduling event, or callback-started signal proves on its own that a consumer's side effect has committed.**
 
-Với Spring Modulith, dùng `@ApplicationModuleTest` + `PublishedEvents` để xác minh producer, integration test với `@ApplicationModuleListener`, Awaitility và database để xác minh consumer, và test reliability khi cần retry, duplicate hoặc phục hồi qua restart. Kết hợp `ApplicationModules.verify()` cùng quality gate CI để bảo vệ **cả hành vi sự kiện lẫn ranh giới kiến trúc module**.
+In Spring Modulith, use `@ApplicationModuleTest` + `PublishedEvents` to verify the producer, integration tests with `@ApplicationModuleListener`, Awaitility, and the database to verify the consumer, and reliability tests when retries, duplicates, or restart recovery are required. Combine `ApplicationModules.verify()` with CI quality gates to protect **both event behavior and module architectural boundaries**.

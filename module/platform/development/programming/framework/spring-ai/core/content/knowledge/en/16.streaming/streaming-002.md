@@ -1,44 +1,44 @@
-# Nhận Flux<String> qua ChatClient
+# Receiving Flux<String> via ChatClient
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích sự khác nhau giữa gọi mô hình đồng bộ và nhận nội dung theo luồng.
-- Dùng `ChatClient.stream().content()` để nhận `Flux<String>`.
-- Trả luồng văn bản đến client qua Spring WebFlux và Server-Sent Events (SSE).
-- Hiểu subscription, backpressure, cancellation và cách kết thúc một luồng.
-- Xử lý lỗi, timeout và trường hợp kết nối bị ngắt sau khi đã gửi một phần nội dung.
-- Kiểm thử luồng reactive và quan sát hoạt động streaming trong ứng dụng Spring Boot.
+- Explain the difference between calling a model synchronously and receiving content as a stream.
+- Use `ChatClient.stream().content()` to receive `Flux<String>`.
+- Return a text stream to clients via Spring WebFlux and Server-Sent Events (SSE).
+- Understand subscription, backpressure, cancellation, and how a stream terminates.
+- Handle errors, timeouts, and cases where the connection drops after partial content has been sent.
+- Test reactive streams and observe streaming operations in a Spring Boot application.
 
-## 1. Streaming là gì?
+## 1. What is Streaming?
 
-Với lời gọi đồng bộ, ứng dụng chờ mô hình hoàn tất rồi mới nhận toàn bộ câu trả lời. Cách này đơn giản nhưng người dùng phải đợi đến khi model sinh xong.
+With a synchronous call, the application waits for the model to finish before receiving the entire answer. This approach is simple, but the user has to wait until the model completes generation.
 
-Streaming cho phép ứng dụng nhận các phần nội dung khi mô hình đang sinh. Thay vì đợi toàn bộ response, ứng dụng có thể chuyển từng phần đến giao diện để hiển thị dần. Cách này hữu ích với câu trả lời dài, trợ lý hội thoại hoặc giao diện cần phản hồi sớm.
+Streaming allows the application to receive content chunks while the model is generating. Instead of waiting for the full response, the application can forward each chunk to the UI for progressive display. This is useful for long answers, conversational assistants, or interfaces that need early feedback.
 
-Trong Spring AI, `ChatClient` cung cấp API streaming:
+In Spring AI, `ChatClient` provides a streaming API:
 
 ```java
 Flux<String> chunks = chatClient.prompt()
-        .user("Giải thích Spring AI bằng các bước ngắn gọn.")
+        .user("Explain Spring AI in concise steps.")
         .stream()
         .content();
 ```
 
-`stream()` bắt đầu một request theo chế độ streaming và `content()` trả về `Flux<String>`. Mỗi phần tử là một đoạn nội dung được nhận từ luồng. Một phần tử không nhất thiết tương ứng với một từ hoặc một token hoàn chỉnh; ranh giới chunk phụ thuộc model, provider, adapter và cách truyền dữ liệu.
+`stream()` initiates a request in streaming mode, and `content()` returns a `Flux<String>`. Each element is a segment of content received from the stream. An element does not necessarily correspond to a word or a complete token; chunk boundaries depend on the model, provider, adapter, and transport mechanism.
 
-## 2. Flux<String> trong Reactor
+## 2. Flux<String> in Reactor
 
-`Flux<T>` là một publisher của Project Reactor có thể phát không, một hoặc nhiều phần tử rồi kết thúc bằng tín hiệu hoàn tất hoặc lỗi. Với `Flux<String>`, mỗi phần tử là một đoạn văn bản.
+`Flux<T>` is a Project Reactor publisher that can emit zero, one, or many elements and then terminate with a completion or error signal. With `Flux<String>`, each element is a text segment.
 
-Ba loại tín hiệu chính:
+Three main signal types:
 
-- `onNext(value)`: có một chunk văn bản mới.
-- `onComplete()`: luồng kết thúc bình thường.
-- `onError(error)`: luồng kết thúc do lỗi.
+- `onNext(value)`: a new text chunk is available.
+- `onComplete()`: the stream completed normally.
+- `onError(error)`: the stream terminated due to an error.
 
-Publisher là lazy theo cách dùng thông thường: việc tạo `Flux` chưa đồng nghĩa request đã được thực thi. Request bắt đầu khi có subscriber đăng ký, chẳng hạn khi WebFlux ghi response ra mạng hoặc khi một test dùng `StepVerifier` subscribe.
+Publishers are lazy in standard usage: creating a `Flux` does not mean the request has been executed yet. Execution begins when a subscriber subscribes, such as when WebFlux writes the response to the network or when a test subscribes using `StepVerifier`.
 
 ```mermaid
 sequenceDiagram
@@ -46,23 +46,23 @@ sequenceDiagram
     participant W as WebFlux controller
     participant S as Streaming service
     participant M as Chat model/provider
-    C->>W: Gửi yêu cầu
-    W->>S: Gọi streamAnswer()
-    S-->>W: Trả Flux<String>
-    W->>M: Subscribe và gửi request streaming
-    loop Khi model sinh nội dung
-        M-->>W: Chunk văn bản
-        W-->>C: Gửi chunk
+    C->>W: Send request
+    W->>S: Call streamAnswer()
+    S-->>W: Return Flux<String>
+    W->>M: Subscribe and send streaming request
+    loop While model generates content
+        M-->>W: Text chunk
+        W-->>C: Send chunk
     end
-    M-->>W: Hoàn tất hoặc lỗi
-    W-->>C: Kết thúc response stream
+    M-->>W: Complete or error
+    W-->>C: End response stream
 ```
 
-Vì `Flux` có thể phát nhiều phần tử theo thời gian, ứng dụng có thể xử lý từng chunk thay vì đợi một chuỗi hoàn chỉnh.
+Because `Flux` can emit multiple elements over time, the application can process each chunk instead of waiting for a complete string.
 
-## 3. Tạo streaming service bằng ChatClient
+## 3. Creating a Streaming Service with ChatClient
 
-Ví dụ service nhận một câu hỏi và trả về `Flux<String>`:
+Example service that accepts a question and returns `Flux<String>`:
 
 ```java
 import org.slf4j.Logger;
@@ -85,9 +85,9 @@ public class StreamingAssistant {
     public Flux<String> streamAnswer(String question) {
         return chatClient.prompt()
                 .system("""
-                        Bạn là trợ lý kỹ thuật.
-                        Trả lời bằng tiếng Việt, rõ ràng và theo từng ý.
-                        Nếu không đủ dữ liệu, hãy nói rõ giới hạn.
+                        You are a technical assistant.
+                        Answer in English, clearly and point by point.
+                        If there is insufficient data, clearly state the limitations.
                         """)
                 .user(question)
                 .stream()
@@ -96,13 +96,13 @@ public class StreamingAssistant {
 }
 ```
 
-Service không gọi `subscribe()` và không gom các chunk thành một chuỗi. Nó trả publisher cho tầng gọi phía trên quyết định cách tiêu thụ. Cách này giữ được tính reactive và cho phép framework quản lý subscription, cancellation cùng vòng đời response.
+The service does not call `subscribe()` and does not collect the chunks into a single string. It returns the publisher to the calling layer above to decide how to consume it. This preserves reactivity and lets the framework manage subscription, cancellation, and the response lifecycle.
 
-Không gọi `.block()` trong luồng xử lý WebFlux để chờ kết quả streaming. Việc block làm mất lợi ích reactive và có thể chiếm thread cần thiết để xử lý các tín hiệu khác.
+Do not call `.block()` in a WebFlux processing pipeline to wait for streaming results. Blocking negates reactive benefits and can occupy threads needed to process other signals.
 
-## 4. Trả Flux<String> qua HTTP bằng WebFlux
+## 4. Returning Flux<String> over HTTP with WebFlux
 
-Một controller WebFlux có thể trả `Flux<String>` với content type `text/event-stream` để gửi nội dung theo Server-Sent Events:
+A WebFlux controller can return `Flux<String>` with content type `text/event-stream` to send content via Server-Sent Events:
 
 ```java
 import jakarta.validation.Valid;
@@ -138,41 +138,41 @@ public class StreamingController {
 }
 ```
 
-Ví dụ này dành cho ứng dụng Spring WebFlux, có dependency WebFlux và Bean Validation phù hợp. Request là JSON `POST`, response là luồng SSE. Nếu dự án đang dùng Spring MVC, cần xác nhận stack web và cơ chế streaming của MVC; không nên giả định chỉ cần đổi return type là mọi cấu hình MVC sẽ hoạt động giống WebFlux.
+This example is intended for a Spring WebFlux application with the appropriate WebFlux and Bean Validation dependencies. The request is a JSON `POST`, and the response is an SSE stream. If your project uses Spring MVC, verify the web stack and MVC streaming mechanisms; do not assume simply changing the return type will make all MVC configurations behave identically to WebFlux.
 
-Framework mã hóa từng phần tử `String` thành dữ liệu SSE. Client nhận các event liên tiếp cho đến khi luồng hoàn tất hoặc kết nối đóng. Với client trình duyệt, `EventSource` nguyên bản chỉ hỗ trợ GET; nếu cần POST kèm JSON body, có thể dùng `fetch()` với `ReadableStream` hoặc một thư viện SSE hỗ trợ POST.
+The framework encodes each `String` element as SSE data. The client receives consecutive events until the stream completes or the connection closes. For browser clients, native `EventSource` only supports GET; if you need POST with a JSON body, you can use `fetch()` with `ReadableStream` or an SSE library that supports POST.
 
-## 5. Streaming khác với trả một chuỗi hoàn chỉnh
+## 5. How Streaming Differs from Returning a Complete String
 
-Hai cách gọi thường gặp:
+Two common ways of calling:
 
 ```java
-// Chờ kết quả hoàn chỉnh
+// Wait for the complete result
 String answer = chatClient.prompt()
         .user(question)
         .call()
         .content();
 
-// Nhận các đoạn nội dung khi chúng được sinh
+// Receive content chunks as they are generated
 Flux<String> answerStream = chatClient.prompt()
         .user(question)
         .stream()
         .content();
 ```
 
-| Tiêu chí | `call().content()` | `stream().content()` |
+| Criterion | `call().content()` | `stream().content()` |
 | --- | --- | --- |
-| Kiểu kết quả | `String` | `Flux<String>` |
-| Thời điểm nhận nội dung | Sau khi model hoàn tất response | Trong khi model đang sinh |
-| Xử lý | Dễ dùng khi cần toàn bộ nội dung | Xử lý từng chunk theo thời gian |
-| Hủy giữa chừng | Không có publisher để cancel ở tầng gọi | Subscriber có thể cancel subscription |
-| Giao diện HTTP | Thường trả response hoàn chỉnh | Có thể phát SSE hoặc stream body |
+| Return type | `String` | `Flux<String>` |
+| When content is received | After the model completes the response | While the model is generating |
+| Processing | Easy to use when the full content is needed | Processes each chunk over time |
+| Mid-stream cancellation | No publisher to cancel at the caller layer | Subscriber can cancel the subscription |
+| HTTP interface | Usually returns a complete response | Can emit SSE or a streaming body |
 
-Streaming không nhất thiết làm tổng thời gian model sinh xong ngắn hơn. Lợi ích chính là giảm thời gian chờ đến chunk đầu tiên và cho phép giao diện hiển thị tiến độ nội dung.
+Streaming does not necessarily make total model generation time shorter. Its main benefit is reducing time to the first chunk and allowing the UI to display content progressively.
 
-## 6. Ghép các chunk thành một chuỗi khi cần
+## 6. Combining Chunks into a Single String When Needed
 
-Có lúc ứng dụng muốn nhận stream nhưng một bước xử lý tiếp theo vẫn cần toàn bộ nội dung. Có thể gom các phần tử bằng Reactor:
+Sometimes an application wants to receive a stream, yet a subsequent processing step still needs the entire content. You can aggregate the elements using Reactor:
 
 ```java
 import reactor.core.publisher.Mono;
@@ -182,19 +182,19 @@ Mono<String> completeAnswer = assistant.streamAnswer(question)
         .map(StringBuilder::toString);
 ```
 
-`collect(...)` chỉ phát kết quả sau khi luồng hoàn tất. Vì vậy, cách này không còn cung cấp lợi ích hiển thị từng chunk cho bước tiêu thụ cuối cùng. Nó hữu ích khi cần lưu bản hoàn chỉnh, chạy validation sau sinh hoặc chuyển kết quả sang API chỉ nhận chuỗi.
+`collect(...)` only emits the result after the stream completes. Therefore, this approach no longer provides progressive chunk display benefits to the final consumer. It is useful when saving a complete copy, running post-generation validation, or passing the result to an API that only accepts a string.
 
-Nếu cần cả hiển thị dần và lưu nội dung hoàn chỉnh, hãy thiết kế một pipeline có chủ đích để quan sát từng chunk và tích lũy nội dung trong giới hạn bộ nhớ. Không nên mặc định lưu toàn bộ câu trả lời dài vô hạn.
+If you need both progressive display and saving the complete content, design a deliberate pipeline that observes each chunk and accumulates content within memory bounds. Do not store unboundedly long answers by default.
 
-## 7. Subscription, backpressure và cancellation
+## 7. Subscription, Backpressure, and Cancellation
 
-Reactor dùng subscription để điều khiển việc tiêu thụ publisher. Subscriber có thể yêu cầu số phần tử cần nhận thông qua demand. Đây là cơ chế backpressure giúp phối hợp tốc độ phát và tốc độ tiêu thụ.
+Reactor uses a subscription to control publisher consumption. A subscriber can request the number of elements it wants to receive via demand. This is the backpressure mechanism that coordinates emission rate and consumption rate.
 
-Trong WebFlux, framework quản lý subscription khi ghi response. Ứng dụng thường không cần tự gọi `request(n)` hoặc `subscribe()`.
+In WebFlux, the framework manages the subscription while writing the response. Applications typically do not need to call `request(n)` or `subscribe()` themselves.
 
-Nếu client đóng tab hoặc ngắt kết nối, subscription có thể bị hủy. Cancellation nên được truyền ngược qua pipeline để adapter dừng đọc response và giải phóng tài nguyên mạng khi được hỗ trợ. Mức độ dừng request phía provider phụ thuộc adapter, HTTP client và dịch vụ; không nên giả định model đã ngừng xử lý ngay lập tức.
+If the client closes the tab or disconnects, the subscription may be cancelled. Cancellation should propagate upstream through the pipeline so the adapter stops reading the response and releases network resources when supported. The extent to which the provider-side request stops depends on the adapter, HTTP client, and service; do not assume the model stops processing immediately.
 
-Có thể quan sát cancellation mà không ghi nội dung nhạy cảm:
+You can observe cancellation without logging sensitive content:
 
 ```java
 public Flux<String> streamAnswer(String question) {
@@ -206,20 +206,20 @@ public Flux<String> streamAnswer(String question) {
 }
 ```
 
-`doOnCancel` là hook quan sát, không phải nơi để thực hiện công việc blocking. Nếu cần cleanup tài nguyên riêng, dùng các operator lifecycle phù hợp và bảo đảm cleanup không chặn event loop.
+`doOnCancel` is an observation hook, not a place to perform blocking work. If dedicated resource cleanup is needed, use appropriate lifecycle operators and ensure cleanup does not block the event loop.
 
-## 8. Xử lý lỗi trong một luồng streaming
+## 8. Error Handling in a Streaming Flow
 
-Lỗi có thể xảy ra trước chunk đầu tiên hoặc sau khi một phần nội dung đã được gửi. Ví dụ:
+Errors can occur before the first chunk or after partial content has already been sent. For example:
 
-- API key sai hoặc model không có quyền truy cập.
-- Provider trả rate limit hoặc lỗi máy chủ.
-- Kết nối mạng bị ngắt giữa chừng.
-- Provider trả chunk sai định dạng.
-- Client đóng kết nối khi model vẫn đang sinh.
-- Request vượt timeout hoặc giới hạn dịch vụ.
+- Invalid API key or lack of permission for the model.
+- Provider returns a rate limit or server error.
+- Network connection drops mid-stream.
+- Provider returns a malformed chunk.
+- Client closes the connection while the model is still generating.
+- Request exceeds a timeout or service limit.
 
-Có thể quan sát lỗi ở cuối publisher:
+Errors can be observed at the end of the publisher:
 
 ```java
 public Flux<String> streamAnswer(String question) {
@@ -233,28 +233,28 @@ public Flux<String> streamAnswer(String question) {
 }
 ```
 
-Không ghi toàn bộ prompt, response, API key hoặc header xác thực vào log. Dùng correlation ID, provider/model ID, loại lỗi và thời điểm để điều tra.
+Do not log full prompts, responses, API keys, or authentication headers. Use a correlation ID, provider/model ID, error type, and timestamp for investigation.
 
-### Lỗi sau khi đã gửi một phần nội dung
+### Errors After Sending Partial Content
 
-Khi response HTTP đã bắt đầu và một số chunk đã đến client, server thường không thể đổi status code thành một lỗi HTTP mới như lúc chưa gửi body. Nếu publisher kết thúc bằng `onError`, client có thể chỉ thấy stream bị ngắt sau một phần câu trả lời.
+Once the HTTP response has started and some chunks have reached the client, the server typically cannot change the status code to a new HTTP error as it could before sending the body. If the publisher terminates with `onError`, the client might only see the stream break after part of the answer.
 
-Nếu client cần phân biệt hoàn tất, lỗi và dữ liệu, nên định nghĩa giao thức event rõ ràng, ví dụ các loại `delta`, `completed` và `error`, thay vì trộn thông báo lỗi vào cùng chuỗi văn bản. Có thể dùng `Flux<ServerSentEvent<StreamEvent>>` cho một API SSE có kiểu dữ liệu riêng. Cần thống nhất schema event giữa server và client.
+If the client needs to distinguish completion, errors, and data, define an explicit event protocol—for example, `delta`, `completed`, and `error` types—instead of mixing error messages into the text stream. You can use `Flux<ServerSentEvent<StreamEvent>>` for a typed SSE API. The event schema must be agreed upon between server and client.
 
-Không tự động retry toàn bộ stream sau khi đã phát một phần nội dung nếu điều đó có thể khiến người dùng nhận hai bản trả lời nối vào nhau. Nếu retry được cho phép, cần phát một định danh attempt mới hoặc reset nội dung ở client theo giao thức đã thiết kế.
+Do not automatically retry the entire stream after partial content has been emitted if doing so could cause the user to receive two answers concatenated together. If retries are permitted, emit a new attempt identifier or reset client content according to the designed protocol.
 
-## 9. Timeout và giới hạn luồng
+## 9. Timeouts and Stream Limits
 
-Streaming cần có giới hạn vận hành rõ ràng:
+Streaming requires clear operational limits:
 
-- Timeout kết nối và timeout đọc response ở HTTP client/provider.
-- Giới hạn thời gian không có chunk mới.
-- Giới hạn output token và kích thước prompt.
-- Giới hạn số request streaming đồng thời theo người dùng hoặc tenant.
-- Giới hạn tổng thời gian của phiên stream theo yêu cầu sản phẩm.
-- Chính sách cleanup khi client ngắt kết nối.
+- Connection timeouts and response read timeouts at the HTTP client/provider level.
+- Idle timeout when no new chunks arrive.
+- Limits on output tokens and prompt size.
+- Limits on concurrent streaming requests per user or tenant.
+- Total stream session duration limits according to product requirements.
+- Cleanup policies when the client disconnects.
 
-Ví dụ dùng Reactor `timeout` để kết thúc nếu không có tín hiệu trong khoảng thời gian cấu hình:
+Example using Reactor `timeout` to terminate if no signal arrives within the configured duration:
 
 ```java
 import java.time.Duration;
@@ -266,13 +266,13 @@ return chatClient.prompt()
         .timeout(Duration.ofSeconds(30));
 ```
 
-Trong ví dụ này, `timeout(Duration)` áp dụng giới hạn thời gian chờ tín hiệu theo semantics của Reactor; nó thường được dùng để phát hiện stream im lặng quá lâu. Nó không thay thế timeout kết nối hoặc timeout tổng của provider. Cấu hình HTTP client và giới hạn nghiệp vụ cần được thiết lập riêng.
+In this example, `timeout(Duration)` applies a per-signal wait timeout according to Reactor semantics; it is commonly used to detect streams that stay silent too long. It does not replace connection timeouts or overall provider timeouts. HTTP client settings and business limits must be configured separately.
 
-Timeout phải phù hợp với độ dài tác vụ và thời gian phản hồi của provider. Một giá trị quá ngắn sẽ ngắt các câu trả lời dài hợp lệ; giá trị quá lớn có thể giữ tài nguyên lâu khi provider gặp sự cố.
+Timeouts must match the task length and provider response time. A value that is too short will cut off valid long answers; a value that is too large can hold resources too long when the provider experiences issues.
 
-## 10. Kiểm thử Flux bằng StepVerifier
+## 10. Testing Flux with StepVerifier
 
-`StepVerifier` của Reactor Test cho phép kiểm tra các tín hiệu của publisher mà không cần chạy server thật:
+Reactor Test's `StepVerifier` lets you verify publisher signals without running a real server:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -295,61 +295,61 @@ class StreamingContractTest {
     @Test
     void propagatesStreamError() {
         Flux<String> chunks = Flux.concat(
-                Flux.just("Một phần nội dung"),
+                Flux.just("Partial content"),
                 Flux.error(new IllegalStateException("provider failure")));
 
         StepVerifier.create(chunks)
-                .expectNext("Một phần nội dung")
+                .expectNext("Partial content")
                 .expectError(IllegalStateException.class)
                 .verify();
     }
 }
 ```
 
-Hai test này kiểm tra hợp đồng Reactor: thứ tự chunk, tín hiệu hoàn tất và tín hiệu lỗi. Chúng chưa chứng minh Spring AI adapter hoặc provider thật đang phát stream đúng.
+These two tests verify the Reactor contract: chunk ordering, completion signal, and error signal. They do not yet prove that the Spring AI adapter or a real provider streams properly.
 
-Với integration test, dùng endpoint stub hoặc môi trường provider test để xác minh request có bật streaming, chunk được giải mã đúng, response kết thúc và cancellation được xử lý. Có thể dùng `WebTestClient` để kiểm tra content type SSE và body của endpoint WebFlux.
+For integration tests, use a stub endpoint or test provider environment to verify that the request enables streaming, chunks are decoded correctly, the response terminates, and cancellation is handled. You can use `WebTestClient` to verify the SSE content type and body of a WebFlux endpoint.
 
-## 11. Những điều cần chú ý khi hiển thị nội dung streaming
+## 11. Considerations When Displaying Streaming Content
 
-Chunk có thể kết thúc ở giữa từ, câu hoặc ký tự hiển thị tùy cách mã hóa và phân đoạn. Client nên nối các phần tử theo đúng thứ tự thay vì giả định mỗi chunk là một câu hoàn chỉnh.
+Chunks may end mid-word, mid-sentence, or mid-character depending on encoding and segmentation. Clients should append elements in order rather than assuming each chunk is a complete sentence.
 
-Một số lưu ý giao diện:
+Some UI considerations:
 
-- Giữ đúng thứ tự chunk khi cập nhật nội dung.
-- Hiển thị trạng thái đang sinh và trạng thái hoàn tất riêng biệt.
-- Cho phép người dùng hủy request khi không còn cần câu trả lời.
-- Xử lý kết nối bị ngắt và cho phép bắt đầu request mới theo chính sách.
-- Không diễn giải chunk cuối cùng là kết luận đã được xác minh.
-- Tránh render HTML tùy ý từ nội dung model; encode hoặc sanitize theo ngữ cảnh.
+- Preserve chunk order when updating content.
+- Display generating state and completed state distinctly.
+- Allow users to cancel the request when they no longer need the answer.
+- Handle dropped connections and allow starting a new request according to policy.
+- Do not interpret the final chunk as a verified conclusion.
+- Avoid rendering arbitrary HTML from model output; encode or sanitize appropriately for the context.
 
-Streaming cũng có giới hạn về kiểm duyệt và validation: nội dung đã gửi đến client không thể thu hồi dễ dàng. Nếu tác vụ cần kiểm tra toàn bộ câu trả lời trước khi hiển thị, hãy buffer, validate rồi mới trả response hoàn chỉnh thay vì stream trực tiếp.
+Streaming also has limitations for moderation and validation: content already sent to the client cannot be easily recalled. If a task requires checking the entire answer before display, buffer and validate it first, then return the complete response instead of streaming directly.
 
-## 12. Bảo mật và quyền riêng tư
+## 12. Security and Privacy
 
-Một stream có thể mang dữ liệu nội bộ trong thời gian dài. Cần:
+A stream may carry internal data over an extended period. You should:
 
-- Xác thực và phân quyền trước khi gọi model.
-- Giới hạn kích thước câu hỏi và dữ liệu context.
-- Không gửi dữ liệu không cần thiết đến provider.
-- Không ghi API key, token xác thực hoặc nội dung nhạy cảm vào log.
-- Áp dụng quota và concurrency limit để tránh một người dùng mở quá nhiều stream.
-- Cấu hình CORS, TLS và chính sách truy cập endpoint phù hợp.
-- Đóng subscription và giải phóng tài nguyên khi client hủy kết nối.
+- Authenticate and authorize before calling the model.
+- Limit question size and context data.
+- Avoid sending unnecessary data to the provider.
+- Avoid logging API keys, authentication tokens, or sensitive content.
+- Apply quotas and concurrency limits to prevent a single user from opening too many streams.
+- Configure appropriate CORS, TLS, and endpoint access policies.
+- Close subscriptions and release resources when the client disconnects.
 
-Nếu dùng reverse proxy hoặc API gateway, kiểm tra cấu hình buffering, idle timeout và giới hạn response. Proxy buffer có thể khiến client nhận tất cả nội dung cùng lúc, làm mất lợi ích streaming.
+If using a reverse proxy or API gateway, check buffering settings, idle timeouts, and response limits. Proxy buffering can cause the client to receive all content at once, defeating the benefit of streaming.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-`ChatClient.stream().content()` trả về `Flux<String>` chứa các chunk văn bản trong khi mô hình sinh nội dung. Publisher chỉ thực thi khi được subscribe; WebFlux có thể quản lý subscription và chuyển các chunk thành SSE cho HTTP client.
+`ChatClient.stream().content()` returns a `Flux<String>` containing text chunks while the model generates content. The publisher only executes when subscribed to; WebFlux can manage the subscription and convert chunks into SSE for HTTP clients.
 
-Không block hoặc tự subscribe trong service. Hãy để cancellation và backpressure đi qua pipeline, đặt timeout và giới hạn tài nguyên phù hợp, xử lý rõ lỗi xảy ra sau khi đã gửi một phần response. Kiểm thử bằng `StepVerifier` cho hợp đồng reactive và integration test cho adapter/provider. Streaming cải thiện thời điểm người dùng nhận được nội dung, nhưng không tự bảo đảm câu trả lời đúng hoặc an toàn để hiển thị trước khi kiểm tra.
+Do not block or manually subscribe inside the service. Let cancellation and backpressure flow through the pipeline, set appropriate timeouts and resource limits, and explicitly handle errors occurring after partial responses have been sent. Test with `StepVerifier` for the reactive contract and integration tests for the adapter/provider. Streaming improves when users receive content, but it does not by itself guarantee an accurate or safe answer to display without verification.
 
-## Câu hỏi tự kiểm tra
+## Self-Check Questions
 
-1. `ChatClient.stream().content()` trả về kiểu dữ liệu nào và mỗi phần tử biểu diễn điều gì?
-2. Vì sao tạo `Flux` chưa có nghĩa request đến provider đã bắt đầu?
-3. WebFlux dùng `text/event-stream` để truyền nội dung đến client như thế nào?
-4. Backpressure và cancellation có vai trò gì trong streaming?
-5. Vì sao lỗi xảy ra sau chunk đầu tiên khó chuyển thành một HTTP status lỗi mới?
-6. `StepVerifier` kiểm tra được những tín hiệu nào và cần loại integration test nào để xác minh provider thật?
+1. What data type does `ChatClient.stream().content()` return, and what does each element represent?
+2. Why does creating a `Flux` not mean the request to the provider has started?
+3. How does WebFlux use `text/event-stream` to deliver content to clients?
+4. What roles do backpressure and cancellation play in streaming?
+5. Why is an error occurring after the first chunk difficult to turn into a new HTTP error status?
+6. What signals can `StepVerifier` test, and what kind of integration test is needed to verify a real provider?

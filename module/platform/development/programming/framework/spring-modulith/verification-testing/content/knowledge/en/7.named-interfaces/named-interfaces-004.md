@@ -1,55 +1,55 @@
-# Giới hạn kiểu được phép xuất qua API
+# Limiting the types allowed to be exported through an API
 
-Một application module trong Spring Modulith chỉ nên công bố **những kiểu thực sự cần cho module khác sử dụng**. Cách thiết kế này giảm phụ thuộc vào chi tiết triển khai, giữ hợp đồng ổn định khi thay database hoặc thuật toán nghiệp vụ, đồng thời tạo ranh giới có thể kiểm chứng bằng `ApplicationModules.verify()`.
+An application module in Spring Modulith should expose **only the types genuinely needed by other modules**. This design reduces coupling to implementation details, keeps contracts stable when changing databases or business algorithms, and creates boundaries verifiable by `ApplicationModules.verify()`.
 
-Bài học thuộc chương **Named interfaces** của **SPRING_MODULITH_VERIFICATION_TESTING**: rèn kỹ năng kiểm chứng ranh giới kiến trúc với `ApplicationModules`, quy tắc phụ thuộc, `@ApplicationModuleTest`, kiểm thử sự kiện, database/tích hợp và quality gate trong CI. Trọng tâm ở đây là **hạn chế tập hợp kiểu được công bố** (*exported/public API types*) và bảo vệ tập hợp đó qua các lần thay đổi.
+This lesson belongs to the **Named interfaces** chapter of **SPRING_MODULITH_VERIFICATION_TESTING**: building skills in verifying architectural boundaries with `ApplicationModules`, dependency rules, `@ApplicationModuleTest`, event testing, database/integration tests, and CI quality gates. The focus here is **restricting the set of exposed types** (*exported/public API types*) and protecting that set across changes.
 
-Trong ngữ cảnh này, “xuất qua API” nghĩa là **đưa kiểu Java vào phần giao diện kiến trúc mà module khác có thể phụ thuộc hợp lệ**. Nó không có nghĩa tự sinh REST endpoint, Java module descriptor `exports`, bean Spring hoặc cơ chế kiểm soát truy cập lúc chạy.
+In this context, "exported through an API" means **placing a Java type into the architectural interface that other modules may validly depend on**. It does not mean automatically generating REST endpoints, Java module descriptor `exports`, Spring beans, or runtime access control mechanisms.
 
-## 1. Vì sao cần giới hạn kiểu được công bố?
+## 1. Why limit exposed types?
 
-Giả sử hệ thống có hai application module:
+Suppose a system has two application modules:
 
-- `catalog`: quản lý sản phẩm, giá và quy tắc tính ưu đãi.
-- `checkout`: cần biết mức giá hiện hành và khả năng bán để tính đơn hàng.
+- `catalog`: manages products, pricing, and promotion rules.
+- `checkout`: needs to know current prices and sellability to calculate orders.
 
-Nếu `checkout` tham chiếu trực tiếp `catalog.internal.ProductEntity`, `ProductRepository` hoặc `DiscountCalculator`, thay đổi bảng dữ liệu hay thuật toán trong `catalog` sẽ kéo theo thay đổi ở `checkout`.
+If `checkout` directly references `catalog.internal.ProductEntity`, `ProductRepository`, or `DiscountCalculator`, changing database tables or algorithms in `catalog` will force changes in `checkout`.
 
-Mục tiêu tốt hơn là `catalog` chỉ công bố hai kiểu:
+A better goal is for `catalog` to expose only two types:
 
-1. `CatalogOffers`: hợp đồng tra cứu báo giá theo SKU.
-2. `OfferQuote`: bản dữ liệu đọc chứa các trường tối thiểu cho `checkout`.
+1. `CatalogOffers`: the contract for looking up price quotes by SKU.
+2. `OfferQuote`: the read model containing minimal fields for `checkout`.
 
-Các kiểu persistence và triển khai được giữ trong `catalog.internal`, để `catalog` tự chuyển dữ liệu nội bộ thành `OfferQuote`.
+Persistence and implementation types stay inside `catalog.internal`, letting `catalog` convert internal data into `OfferQuote` itself.
 
-| Kiểu | Có nên đưa vào API công bố? | Lý do |
+| Type | Include in exposed API? | Reason |
 | --- | --- | --- |
-| `CatalogOffers` | **Có** | Module khác cần gọi một năng lực nghiệp vụ có ý nghĩa |
-| `OfferQuote` | **Có** | Xuất hiện trong chữ ký public của hợp đồng, là dữ liệu tiêu thụ hợp lệ |
-| `ProductEntity` (JPA entity) | **Không** | Gắn với persistence, quan hệ lazy loading và cấu trúc lưu trữ |
-| `ProductRepository` | **Không** | Mở quyền thao tác dữ liệu và ràng buộc người gọi với Spring Data |
-| `DiscountCalculator` | **Không** nếu chỉ được sử dụng nội bộ | Là thuật toán có thể thay đổi mà không đổi hợp đồng |
-| `ProductController` | **Không** trong API module dùng nội bộ, nếu không có nhu cầu đặc biệt | Là adapter HTTP, không cần trở thành hợp đồng gọi chéo module |
+| `CatalogOffers` | **Yes** | Other modules need to call a meaningful business capability |
+| `OfferQuote` | **Yes** | Appears in the public contract signature; valid consumer data |
+| `ProductEntity` (JPA entity) | **No** | Tied to persistence, lazy-loading associations, and storage schema |
+| `ProductRepository` | **No** | Opens data manipulation operations and couples callers to Spring Data |
+| `DiscountCalculator` | **No** if only used internally | An algorithm that can change without changing the contract |
+| `ProductController` | **No** in an internal module API, absent special need | An HTTP adapter; does not need to be a cross-module call contract |
 
-Các quyết định này xuất phát từ **nhu cầu của module tiêu thụ**, không đơn thuần từ việc kiểu có modifier `public`.
+These decisions stem from **consuming module needs**, not merely from whether a type has the `public` modifier.
 
-## 2. Ba lớp kiểm soát khác nhau
+## 2. Three distinct layers of control
 
-Spring Modulith bổ sung một lớp quy tắc kiến trúc bên trên khả năng truy cập của Java:
+Spring Modulith adds an architectural rule layer on top of Java's accessibility rules:
 
-| Lớp | Cấu hình/cơ chế | Câu hỏi được trả lời |
+| Layer | Configuration/mechanism | Question answered |
 | --- | --- | --- |
-| **Java** | `public`, `protected`, package-private, `private` | Mã Java có quyền tham chiếu tên kiểu theo luật ngôn ngữ không? |
-| **API của module cung cấp** | Package gốc, `@NamedInterface`, phạm vi closed/open module | Module sở hữu đã công bố kiểu này như một phần API chưa? |
-| **Quy tắc module tiêu thụ** | `@ApplicationModule(allowedDependencies = ...)` | Module gọi có được phụ thuộc vào API đã công bố đó không? |
+| **Java** | `public`, `protected`, package-private, `private` | Is Java code permitted to reference the type name under language rules? |
+| **Providing module API** | Root package, `@NamedInterface`, closed/open module scope | Has the owning module exposed this type as part of its API? |
+| **Consuming module rules** | `@ApplicationModule(allowedDependencies = ...)` | Is the calling module allowed to depend on that exposed API? |
 
-Trong một **closed application module** (lựa chọn thông thường), các kiểu public ở **package gốc** thuộc API mặc định (*unnamed interface*). Các **subpackage** chưa được công bố là phần nội bộ theo quy tắc kiến trúc, dù có class `public`. Với subpackage muốn trở thành API, có thể đánh dấu bằng `@NamedInterface`.
+In a **closed application module** (the standard choice), `public` types in the **root package** belong to the default API (*unnamed interface*). Unexposed **subpackages** are internal by architectural rule, even if they contain `public` classes. A subpackage intended to become an API can be marked with `@NamedInterface`.
 
-Vì vậy, làm một kiểu `public` chỉ giải quyết mức **Java**. Việc công bố named interface chỉ giải quyết mức **module cung cấp**. Muốn mối phụ thuộc cụ thể được chấp nhận, module tiêu thụ còn phải thỏa các giới hạn `allowedDependencies` nếu đã khai báo.
+Therefore, making a type `public` only addresses the **Java** layer. Exposing a named interface only addresses the **providing module** layer. For a specific dependency to be accepted, the consuming module must also satisfy any `allowedDependencies` constraints if declared.
 
-## 3. Thiết kế package để chỉ công bố đúng kiểu cần thiết
+## 3. Structuring packages to expose only the necessary types
 
-Một cấu trúc rõ ràng:
+A clear layout:
 
 ```text
 com.acme.shop
@@ -58,8 +58,8 @@ com.acme.shop
 │   ├── api/
 │   │   └── offers/
 │   │       ├── package-info.java   ← @NamedInterface("offers")
-│   │       ├── CatalogOffers.java  ← kiểu công bố #1
-│   │       └── OfferQuote.java     ← kiểu công bố #2
+│   │       ├── CatalogOffers.java  ← exposed type #1
+│   │       └── OfferQuote.java     ← exposed type #2
 │   └── internal/
 │       ├── ProductEntity.java
 │       ├── ProductRepository.java
@@ -70,24 +70,24 @@ com.acme.shop
     └── CheckoutPricingService.java
 ```
 
-Chỉ đặt `CatalogOffers` và `OfferQuote` trong package `catalog.api.offers`. File `src/main/java/com/acme/shop/catalog/api/offers/package-info.java`:
+Place only `CatalogOffers` and `OfferQuote` in the `catalog.api.offers` package. File `src/main/java/com/acme/shop/catalog/api/offers/package-info.java`:
 
 ```java
 /**
- * API tra cứu báo giá và khả năng bán dành cho các module khác.
+ * Quote and availability lookup API for other modules.
  *
- * <p>Chỉ công bố CatalogOffers và OfferQuote. Entity, repository,
- * chính sách chiết khấu và cơ chế lưu trữ thuộc catalog.internal.
+ * <p>Exposes only CatalogOffers and OfferQuote. Entities, repositories,
+ * discount policies, and storage mechanisms belong to catalog.internal.
  */
 @org.springframework.modulith.NamedInterface("offers")
 package com.acme.shop.catalog.api.offers;
 ```
 
-Tên `offers` là tên **named interface**. Bên tiêu thụ có thể khai báo quyền đối với nó bằng chuỗi **`catalog::offers`**. Đây là tên module cộng tên giao diện, không phải đường dẫn Java package.
+The name `offers` is the **named interface** name. Consumers can declare permission for it using the string **`catalog::offers`**. This is the module name plus interface name, not a Java package path.
 
-> **Lưu ý về phạm vi:** Khi đánh dấu một package bằng `@NamedInterface`, các kiểu đủ điều kiện nằm trong package đó được xem là API được công bố. Vì vậy, nếu sau này một người thêm class public `CatalogDebugHelper` vào chính package `catalog.api.offers`, họ đã có nguy cơ **mở rộng tập hợp kiểu API**, dù không sửa `package-info.java`. Không nên coi một package đã đánh dấu là nơi chứa tùy ý mọi lớp liên quan.
+> **Scope note:** When annotating a package with `@NamedInterface`, eligible types in that package are treated as exposed API. Thus, if someone later adds a public `CatalogDebugHelper` class to `catalog.api.offers`, they risk **expanding the API surface**, even without editing `package-info.java`. Do not treat an annotated package as a catch-all folder for related classes.
 
-### Viết hợp đồng bằng kiểu dữ liệu ổn định
+### Writing contracts with stable data types
 
 ```java
 // src/main/java/com/acme/shop/catalog/api/offers/OfferQuote.java
@@ -96,7 +96,7 @@ package com.acme.shop.catalog.api.offers;
 import java.math.BigDecimal;
 import java.util.Currency;
 
-/** Dữ liệu báo giá tối thiểu được công bố cho các module tiêu thụ. */
+/** Minimal quote data exposed to consuming modules. */
 public record OfferQuote(
         String sku,
         BigDecimal amount,
@@ -111,17 +111,17 @@ package com.acme.shop.catalog.api.offers;
 
 import java.util.Optional;
 
-/** Tra cứu báo giá mà không tiết lộ cách catalog tính giá/lưu dữ liệu. */
+/** Quote lookup without revealing how catalog calculates prices or stores data. */
 public interface CatalogOffers {
 
-    /** Không tìm thấy SKU thì trả về Optional.empty(). */
+    /** Returns Optional.empty() when the SKU is not found. */
     Optional<OfferQuote> findBySku(String sku);
 }
 ```
 
-Đầu vào là `String`, đầu ra gồm `Optional` và `OfferQuote` cùng các kiểu JDK (`BigDecimal`, `Currency`). Không có tham số nào bắt buộc `checkout` import `ProductEntity` hoặc `ProductRepository`. Trong hệ thống thực tế, cần bổ sung quy tắc xác thực SKU, tính nhất quán giá và thời hạn hiệu lực báo giá, rồi viết test hành vi tương ứng.
+The input is `String`, and the output consists of `Optional`, `OfferQuote`, and JDK types (`BigDecimal`, `Currency`). No parameter forces `checkout` to import `ProductEntity` or `ProductRepository`. In a real system, add rules for SKU validation, price consistency, and quote validity windows, and write corresponding behavioral tests.
 
-Một implementation của `CatalogOffers` có thể nằm **hoàn toàn trong module cung cấp**:
+An implementation of `CatalogOffers` can reside **entirely inside the providing module**:
 
 ```java
 // src/main/java/com/acme/shop/catalog/internal/DefaultCatalogOffers.java
@@ -139,8 +139,8 @@ class DefaultCatalogOffers implements CatalogOffers {
 
     @Override
     public Optional<OfferQuote> findBySku(String sku) {
-        // Giá cố định để minh họa; thực tế module catalog tự dùng
-        // repository và chính sách định giá của chính nó.
+        // Fixed price for illustration; in practice, the catalog module uses
+        // its own repository and pricing policies.
         return Optional.of(new OfferQuote(
                 sku,
                 new BigDecimal("149000"),
@@ -151,16 +151,16 @@ class DefaultCatalogOffers implements CatalogOffers {
 }
 ```
 
-Class implementation ở đây còn để **package-private**, nên Java cũng giảm khả năng tham chiếu trực tiếp từ ngoài package. Spring vẫn có thể quản lý bean với annotation `@Service`; module khác inject qua `CatalogOffers`. Trong thực tế, có thể phải dùng `public` cho một số kiểu nội bộ vì framework hoặc Java API yêu cầu; việc đặt chúng ở `catalog.internal` và kiểm chứng kiến trúc vẫn bảo vệ ranh giới module.
+Here the implementation class is also **package-private**, so Java reduces the likelihood of direct references from outside the package. Spring can still manage the bean via `@Service`; other modules inject it through `CatalogOffers`. In practice, some internal types may need to be `public` because frameworks or Java APIs require it; placing them in `catalog.internal` and running architectural verification still protects the module boundary.
 
-## 4. Chặn rò rỉ kiểu nội bộ qua chữ ký API
+## 4. Preventing internal type leaks through API signatures
 
-Đây là lỗi phổ biến hơn việc cố ý import repository: giao diện nhìn có vẻ công khai nhưng trả về kiểu thuộc phần nội bộ.
+This mistake is more common than intentionally importing a repository: an interface looks public yet returns a type from internal packages.
 
-Ví dụ **sai về thiết kế**:
+**Flawed design** example:
 
 ```java
-// catalog/api/offers/CatalogOffers.java — KHÔNG NÊN DÙNG
+// catalog/api/offers/CatalogOffers.java — DO NOT USE
 package com.acme.shop.catalog.api.offers;
 
 import com.acme.shop.catalog.internal.ProductEntity;
@@ -171,9 +171,9 @@ public interface CatalogOffers {
 }
 ```
 
-Dù `CatalogOffers` nằm ở package đã công bố, người tiêu thụ phải phụ thuộc vào `ProductEntity` để đọc kết quả. Điều này khiến API bị khóa vào JPA mapping, quan hệ entity và chi tiết lưu trữ.
+Even though `CatalogOffers` lives in an exposed package, consumers must depend on `ProductEntity` to read the result. This locks the API into JPA mappings, entity associations, and persistence details.
 
-Cách xử lý là **ánh xạ kết quả nội bộ sang DTO công bố**:
+The fix is to **map internal results to an exposed DTO**:
 
 ```java
 public interface CatalogOffers {
@@ -181,51 +181,51 @@ public interface CatalogOffers {
 }
 ```
 
-Tương tự, kiểm tra mọi phần của chữ ký public:
+Similarly, check every part of a public signature:
 
-| Vị trí có thể làm rò rỉ kiểu | Ví dụ cần cảnh giác | Hướng thiết kế phù hợp |
+| Place where types can leak | Example to watch out for | Appropriate design direction |
 | --- | --- | --- |
-| Tham số | `reserve(ProductEntity entity)` | Tham số công khai như `sku`, `quantity` hoặc command DTO |
-| Kiểu trả về | `ProductEntity find(...)` | `OfferQuote`, `Optional<OfferQuote>` |
-| Kiểu trong generic | `List<ProductEntity>`, `Page<ProductEntity>` | `List<OfferQuote>`, trang dữ liệu ở contract nếu thật sự cần |
-| Ngoại lệ checked | `throws InternalPricingException` | Hợp đồng lỗi được công bố hoặc một kiểu lỗi nghiệp vụ ổn định |
-| Inheritance/public method | API `extends InternalRepository` | Chỉ kế thừa các hợp đồng thực sự thuộc API |
-| Event payload | `OrderPaid(ProductEntity entity)` | Sự kiện dạng giá trị, chỉ mang các trường cần thiết |
+| Parameters | `reserve(ProductEntity entity)` | Public parameters like `sku`, `quantity`, or a command DTO |
+| Return type | `ProductEntity find(...)` | `OfferQuote`, `Optional<OfferQuote>` |
+| Generic type arguments | `List<ProductEntity>`, `Page<ProductEntity>` | `List<OfferQuote>`, contract page representation if truly needed |
+| Checked exceptions | `throws InternalPricingException` | Exposed error contract or a stable domain exception type |
+| Inheritance/public methods | API `extends InternalRepository` | Inherit only contracts that genuinely belong to the API |
+| Event payloads | `OrderPaid(ProductEntity entity)` | Value-based events carrying only necessary fields |
 
-Tính “công khai” của một kiểu không kéo theo quyền sử dụng hợp lệ cho **mọi kiểu xuất hiện trong chữ ký** của nó. Những kiểu tùy chỉnh được dùng làm tham số, kết quả, payload hoặc kiểu generic cũng cần thuộc API thích hợp, hoặc là kiểu Java/thư viện dùng chung đã được lựa chọn có chủ đích.
+A type's "public" status does not automatically grant valid usage for **every type appearing in its signature**. Custom types used as parameters, return values, payloads, or generic type arguments must also belong to an appropriate API, or be shared Java/library types chosen deliberately.
 
-Các kiểu `record` thường thuận tiện để biểu diễn DTO vì mang ngữ nghĩa dữ liệu rõ ràng. Tuy nhiên, `record` chỉ **bất biến nông**: nếu trường là collection hoặc đối tượng mutable thì vẫn phải bảo vệ trạng thái, chẳng hạn sao chép danh sách bằng `List.copyOf(...)` khi thiết kế hợp đồng.
+`record` types are often convenient for representing DTOs because they convey clear data semantics. However, a `record` is only **shallowly immutable**: if a field is a collection or mutable object, you must still protect state, such as copying lists with `List.copyOf(...)` when designing the contract.
 
-## 5. Không đặt implementation vào package API chỉ vì nó cần được Spring quét
+## 5. Do not place implementations in API packages just for Spring scanning
 
-Một lầm tưởng là mọi `@Service` phải ở package công khai thì Spring mới inject được bean đó sang module khác. Spring quét bean theo cấu hình component scanning; **khả năng tạo/inject bean** và **tập hợp kiểu được công bố cho module khác** là hai việc khác nhau.
+A common myth is that every `@Service` must live in a public package for Spring to inject that bean into another module. Spring scans beans according to component scanning configuration; **the ability to create/inject a bean** and **the set of types exposed to other modules** are two separate concerns.
 
-Thiết kế nên theo chiều:
+Design should flow in this direction:
 
 ```mermaid
 flowchart LR
-    subgraph C["catalog — module cung cấp"]
+    subgraph C["catalog — providing module"]
         API["offers: CatalogOffers + OfferQuote"]
         IMPL["internal: DefaultCatalogOffers"]
         DB["internal: ProductRepository / ProductEntity"]
         IMPL -->|"implements"| API
         IMPL --> DB
     end
-    subgraph H["checkout — module tiêu thụ"]
+    subgraph H["checkout — consuming module"]
         SVC["CheckoutPricingService"]
     end
     SVC -->|"catalog::offers"| API
-    SVC -. "không được phụ thuộc" .-> IMPL
-    SVC -. "không được phụ thuộc" .-> DB
+    SVC -. "dependency not allowed" .-> IMPL
+    SVC -. "dependency not allowed" .-> DB
 ```
 
-`DefaultCatalogOffers` và repository được giữ ở phía `catalog`. Chỉ các kiểu `CatalogOffers`, `OfferQuote` là hợp đồng trao đổi. Khi đổi implementation từ JPA sang JDBC hoặc sang một adapter khác, `checkout` không phải sửa import.
+`DefaultCatalogOffers` and the repository remain on `catalog`'s side. Only `CatalogOffers` and `OfferQuote` form the exchange contract. When changing the implementation from JPA to JDBC or another adapter, `checkout` does not need to change any imports.
 
-Nếu một class có nhiều vai trò, hãy tách interface hợp đồng khỏi implementation thay vì di chuyển implementation lên package gốc hoặc package named interface.
+If a class plays multiple roles, separate the contract interface from its implementation rather than moving the implementation into the root package or a named interface package.
 
-## 6. Giới hạn quyền phụ thuộc của module tiêu thụ
+## 6. Restricting dependency permissions of the consuming module
 
-Công bố kiểu ở `catalog::offers` mới xử lý **bên cung cấp**. Bên `checkout` có thể giới hạn chính xác API mình được sử dụng trong `src/main/java/com/acme/shop/checkout/package-info.java`:
+Exposing types in `catalog::offers` only handles the **provider side**. On `checkout`'s side, you can restrict the exact API it may use in `src/main/java/com/acme/shop/checkout/package-info.java`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -234,7 +234,7 @@ Công bố kiểu ở `catalog::offers` mới xử lý **bên cung cấp**. Bên
 package com.acme.shop.checkout;
 ```
 
-Một service tiêu thụ:
+A consuming service:
 
 ```java
 // src/main/java/com/acme/shop/checkout/CheckoutPricingService.java
@@ -260,28 +260,28 @@ public class CheckoutPricingService {
 }
 ```
 
-Bây giờ có hai câu hỏi kiểm tra mỗi khi `checkout` muốn import kiểu từ `catalog`: **kiểu đó có thuộc API của `catalog` không?** và **`checkout` có được phép phụ thuộc vào phần API ấy không?**
+Now two verification questions apply whenever `checkout` wants to import a type from `catalog`: **does that type belong to `catalog`'s API?** and **is `checkout` permitted to depend on that part of the API?**
 
-| Tham chiếu từ `checkout` | Kết quả với `allowedDependencies = "catalog::offers"` | Lý do |
+| Reference from `checkout` | Result with `allowedDependencies = "catalog::offers"` | Reason |
 | --- | --- | --- |
-| `catalog.api.offers.CatalogOffers` | **Hợp lệ** | Thuộc named interface được công bố và được cho phép |
-| `catalog.api.offers.OfferQuote` | **Hợp lệ** | Thuộc cùng named interface |
-| `catalog.internal.ProductEntity` | **Vi phạm** | Kiểu nội bộ của closed module |
-| `catalog.internal.ProductRepository` | **Vi phạm** | Repository không nằm trong API công bố |
-| Một kiểu public ở package gốc `catalog` | **Vi phạm trong cấu hình này** | Thuộc API mặc định nhưng `checkout` chỉ được dùng `catalog::offers` |
-| Một kiểu thuộc `catalog::events` (nếu có) | **Vi phạm trong cấu hình này** | Named interface khác không được liệt kê |
+| `catalog.api.offers.CatalogOffers` | **Valid** | Belongs to the exposed named interface and is allowed |
+| `catalog.api.offers.OfferQuote` | **Valid** | Belongs to the same named interface |
+| `catalog.internal.ProductEntity` | **Violation** | Internal type of a closed module |
+| `catalog.internal.ProductRepository` | **Violation** | Repository is not part of the exposed API |
+| A public type in `catalog`'s root package | **Violation in this setup** | Belongs to the default API, but `checkout` may only use `catalog::offers` |
+| A type in `catalog::events` (if present) | **Violation in this setup** | Different named interface not listed |
 
-Không khai báo `allowedDependencies` thì module tiêu thụ thường vẫn được dùng **những API đã công bố** ở các module khác (miễn không vi phạm quy tắc khác), nhưng nó vẫn không được phép chọc vào các kiểu nội bộ của closed module. `allowedDependencies` là cách **thu hẹp tập hợp quyền phụ thuộc** của module tiêu thụ; nó không tự đưa kiểu nội bộ sang API của module cung cấp.
+Without declaring `allowedDependencies`, a consuming module can generally use **exposed APIs** of other modules (unless other rules are violated), yet it still cannot reach into internal types of closed modules. `allowedDependencies` is a way to **narrow the consuming module's allowed dependencies**; it does not promote an internal type into the providing module's API.
 
-### Tránh mở rộng quyền bằng wildcard không cần thiết
+### Avoid widening permissions with unnecessary wildcards
 
-Các lựa chọn như `catalog::*` hoặc `catalog::**` cho phép tham chiếu nhiều phần API hơn một named interface cụ thể. Nếu nhu cầu duy nhất là báo giá, khai báo `catalog::offers` rõ ràng hơn và khiến việc thêm phụ thuộc mới đòi hỏi quyết định thiết kế. Đừng đổi sang wildcard chỉ để một phép kiểm chứng kiến trúc hết báo lỗi.
+Options like `catalog::*` or `catalog::**` allow referencing broader parts of the API than a single specific named interface. If the sole need is price quotes, declaring `catalog::offers` is clearer and ensures adding new dependencies requires an explicit design decision. Do not switch to wildcards just to silence an architecture verification failure.
 
-Cũng cần giữ **package gốc** của module gọn gàng: public types ở package gốc thuộc API mặc định, nên đặt các implementation bên trong package gốc sẽ vô tình tăng phạm vi API dù không dùng `@NamedInterface`.
+Also keep the module's **root package** clean: public types in the root package belong to the default API, so putting implementations inside the root package unintentionally expands the API surface even without `@NamedInterface`.
 
-## 7. Kiểm chứng bằng `ApplicationModules.verify()`
+## 7. Verifying with `ApplicationModules.verify()`
 
-Sau khi thiết kế API, viết một test kiến trúc JUnit:
+After designing the API, write a JUnit architecture test:
 
 ```java
 // src/test/java/com/acme/shop/ModulithArchitectureTest.java
@@ -299,93 +299,93 @@ class ModulithArchitectureTest {
 }
 ```
 
-`ShopApplication` là lớp `@SpringBootApplication` ở `com.acme.shop`, bao quanh các package module. Ví dụ giả định dự án đã thêm dependencies Spring Modulith và JUnit thích hợp.
+`ShopApplication` is the `@SpringBootApplication` class in `com.acme.shop`, enclosing the module packages. The example assumes the project includes the appropriate Spring Modulith and JUnit dependencies.
 
-`verify()` kiểm chứng những ràng buộc kiến trúc cốt lõi, trong đó có phụ thuộc hợp lệ qua API module, `allowedDependencies` và việc không có vòng phụ thuộc module. Nó hoạt động ở **mức cấu trúc**, không cần thực thi truy vấn database hay khởi tạo toàn bộ ứng dụng để kiểm tra hợp đồng lớp/package.
+`verify()` checks core architectural constraints, including valid dependencies through module APIs, `allowedDependencies`, and the absence of module dependency cycles. It operates at the **structural level**, without executing database queries or booting the full application to verify class/package contracts.
 
-Để nhìn rõ cơ chế, làm một thí nghiệm có kiểm soát:
+To see the mechanism clearly, run a controlled experiment:
 
-1. **Baseline:** chỉ dùng `CatalogOffers` và `OfferQuote` từ `checkout`. Test kiến trúc phải đạt nếu phần còn lại của hệ thống cũng tuân thủ quy tắc.
-2. **Thử vi phạm nội bộ:** để một kiểu `catalog.internal.ProductRepository` là `public` nhằm cho phép Java import, rồi import trực tiếp từ `checkout`. Test kiến trúc phải phát hiện quyền phụ thuộc không hợp lệ.
-3. **Thử rút quyền công bố:** tạm bỏ `@NamedInterface("offers")` khỏi package `catalog.api.offers`. Khi đó kiểu ở subpackage chưa được công bố sẽ không còn là API của closed module.
-4. **Thử rút quyền tiêu thụ:** khôi phục annotation, nhưng đổi `allowedDependencies` của `checkout` thành chỉ `catalog::events` (giả sử named interface đó đã tồn tại). Import `CatalogOffers` lúc này vi phạm danh sách cho phép.
-5. **Thử lộ DTO nội bộ:** cố tình thay chữ ký `CatalogOffers` để trả về `ProductEntity`. Đọc lại bề mặt API và xem các module tiêu thụ bị kéo theo phụ thuộc nội bộ ra sao; bổ sung kiểm tra chữ ký/hợp đồng khi cần.
-6. **Khôi phục mã:** trả lại cấu trúc đúng và chạy lại test cho tới khi đạt.
+1. **Baseline:** use only `CatalogOffers` and `OfferQuote` from `checkout`. The architecture test should pass if the rest of the system obeys the rules.
+2. **Test an internal violation:** make a `catalog.internal.ProductRepository` type `public` so Java allows the import, then import it directly from `checkout`. The architecture test must detect the invalid dependency.
+3. **Test revoking exposure:** temporarily remove `@NamedInterface("offers")` from `catalog.api.offers`. Types in the unexposed subpackage cease to be part of the closed module's API.
+4. **Test revoking consumption permission:** restore the annotation, but change `checkout`'s `allowedDependencies` to only `catalog::events` (assuming such a named interface exists). Importing `CatalogOffers` now violates the allowlist.
+5. **Test leaking an internal DTO:** intentionally change `CatalogOffers`'s signature to return `ProductEntity`. Re-examine the API surface and observe how consumers get pulled into internal dependencies; add signature/contract checks where needed.
+6. **Restore code:** return to the valid structure and re-run the test until it passes.
 
-Các dòng trên mô tả **kỳ vọng của bài thực hành**, không phải kết quả thực thi trong repository này. Khi thử vi phạm, phân biệt lỗi biên dịch do Java visibility với lỗi module boundary do Spring Modulith. Nếu `ProductRepository` là package-private thì Java sẽ chặn trước; muốn thử phép kiểm chứng kiến trúc, dùng một kiểu public nội bộ giả lập.
+The items above describe **practice expectations**, not execution output in this repository. When testing violations, distinguish Java visibility compile errors from Spring Modulith module boundary errors. If `ProductRepository` is package-private, Java blocks it first; to test architectural verification, use a simulated public internal type.
 
-### Phép kiểm chứng không thay thế rà soát thiết kế API
+### Verification does not replace API design review
 
-`verify()` có thể phát hiện các tham chiếu chéo module sai, nhưng không tự quyết định `OfferQuote` có **quá nhiều trường**, một kiểu Java public có **thực sự cần xuất**, hay DTO có đáp ứng chính sách **bảo mật dữ liệu** không. Những quyết định này cần review mã, tài liệu hợp đồng và test hành vi. Khi dùng chữ ký API phức tạp hoặc generic, nên bổ sung các bài kiểm tra thích hợp nếu muốn kiểm soát toàn bộ hợp đồng đầu vào/đầu ra.
+`verify()` can catch invalid cross-module references, yet cannot decide by itself whether `OfferQuote` has **too many fields**, whether a public Java type **truly needs exporting**, or whether a DTO satisfies **data security** policies. Those decisions require code review, contract documentation, and behavioral tests. When using complex or generic API signatures, add appropriate tests if you want full control over input/output contracts.
 
-## 8. Kết hợp kiểm thử hành vi và quality gate CI
+## 8. Combining behavioral testing and CI quality gates
 
-Trong lộ trình kiểm chứng kiến trúc, giới hạn tập hợp kiểu được công bố là một phần của bộ chất lượng hoàn chỉnh:
+Within the architectural verification track, limiting the set of exposed types is one part of a complete quality suite:
 
-| Loại kiểm thử | Câu hỏi | Ví dụ gắn với `catalog::offers` |
+| Test type | Question | Example tied to `catalog::offers` |
 | --- | --- | --- |
-| `ApplicationModules.verify()` | Có module nào phụ thuộc sai vào kiểu nội bộ hay vượt `allowedDependencies` không? | `checkout` không được import `ProductEntity` |
-| `@ApplicationModuleTest` | Module trong phạm vi kiểm thử có cung cấp đúng bean và hành vi dự kiến không? | `CatalogOffers` có bean hiện thực và trả dữ liệu đúng |
-| Test database/repository | Ánh xạ dữ liệu có chính xác không? | Entity được chuyển sang `OfferQuote` mà không lộ persistence |
-| Test sự kiện | Event công bố có payload phù hợp và được xử lý đúng không? | Kiểu event công khai chỉ gồm dữ liệu cần tiêu thụ |
-| Test tích hợp | Các module phối hợp đúng qua hợp đồng được công bố không? | Checkout tính giá từ catalog qua interface |
-| CI quality gate | Có thay đổi nào làm sai ranh giới hoặc hành vi không? | Chặn hợp nhất khi test kiến trúc hoặc test hành vi thất bại |
+| `ApplicationModules.verify()` | Does any module improperly depend on internal types or exceed `allowedDependencies`? | `checkout` cannot import `ProductEntity` |
+| `@ApplicationModuleTest` | Does the module within test scope provide expected beans and behavior? | `CatalogOffers` has an implementing bean and returns valid data |
+| Database/repository tests | Is data mapping accurate? | Entities map to `OfferQuote` without leaking persistence |
+| Event tests | Do exposed events have appropriate payloads and get handled properly? | Public event types carry only data consumers need |
+| Integration tests | Do modules collaborate properly via exposed contracts? | Checkout calculates pricing from catalog via the interface |
+| CI quality gate | Did a change break boundaries or behavior? | Block merge when architecture or behavioral tests fail |
 
-Nếu test JUnit ở trên được đưa vào test suite chính, lệnh ví dụ `./gradlew test` (hoặc `gradlew.bat test` trên Windows) có thể chạy cùng các bài test khác. Với Maven, có thể dùng `mvn test`. Pipeline CI phải coi bài test thất bại là **quality gate thất bại**, thay vì chỉ in cảnh báo.
+If the JUnit test above is part of the main test suite, a command like `./gradlew test` (or `gradlew.bat test` on Windows) runs it alongside other tests. With Maven, `mvn test` can be used. The CI pipeline must treat a failing test as a **failed quality gate**, rather than merely printing a warning.
 
-Đối với event, cũng áp dụng nguyên tắc hạn chế kiểu: payload công khai nên chứa giá trị/định danh cần thiết; không gửi entity JPA hoặc adapter nội bộ qua ranh giới. `ApplicationModules.verify()` kiểm chứng **quan hệ phụ thuộc**; test event mới kiểm chứng việc phát/nhận, transaction và xử lý lại sự kiện.
+For events, apply the same type-limiting principle: public payloads should contain necessary values/identifiers; never send JPA entities or internal adapters across boundaries. `ApplicationModules.verify()` verifies **dependency relationships**; event tests verify publishing/receiving, transactions, and event reprocessing.
 
-## 9. Các sai lầm thường gặp
+## 9. Common mistakes
 
-**“Chỉ cần để interface public, mọi kiểu liên quan sẽ hợp lệ.”** Sai. Người tiêu thụ còn phải xử lý các kiểu tham số, trả về, generic và ngoại lệ được công bố. Nếu chữ ký phụ thuộc `ProductEntity`, API bị rò rỉ phần nội bộ.
+**"Just make the interface public and all related types are fine."** False. Consumers must also handle parameter, return, generic, and exception types declared in the API. If the signature depends on `ProductEntity`, the API leaks internals.
 
-**“Đánh dấu package API một lần rồi thêm bao nhiêu class public cũng được.”** Sai về quản trị hợp đồng. Thêm kiểu public mới trong package đã công bố có thể vô tình mở rộng bề mặt phụ thuộc; cần xem thay đổi đó có đúng vai trò API không.
+**"Mark the API package once and add as many public classes as you want."** Bad contract governance. Adding new public classes inside an already-exposed package can accidentally widen the dependency surface; verify whether each addition truly belongs in the API role.
 
-**“Đưa `ProductRepository` lên package gốc để test kiến trúc hết lỗi.”** Không giải quyết nguyên nhân. Package gốc là API mặc định; chuyển repository lên đó có thể vô tình biến chi tiết persistence thành hợp đồng công khai.
+**"Move `ProductRepository` up to the root package so the architecture test passes."** Does not fix the root cause. The root package is the default API; moving a repository there can accidentally turn persistence details into a public contract.
 
-**“Chỉ cần `allowedDependencies` ở module tiêu thụ.”** Không đủ. `allowedDependencies` không biến một kiểu nằm trong package nội bộ thành kiểu đã được module cung cấp công bố.
+**"Only `allowedDependencies` on the consuming module is needed."** Insufficient. `allowedDependencies` does not turn a type inside an internal package into one exposed by the providing module.
 
-**“Spring bean phải nằm trong package có `@NamedInterface`.”** Không đúng. Bean có thể ở `internal`; module tiêu thụ sử dụng nó thông qua interface công bố được Spring inject.
+**"Spring beans must live in a package with `@NamedInterface`."** Incorrect. Beans can live in `internal`; consuming modules use them through the exposed interface injected by Spring.
 
-**“Đổi sang open module để không cần kiểm soát kiểu.”** Open module nới ranh giới truy cập cho trường hợp chuyển đổi hệ thống cũ. Nó không thích hợp làm cách né việc thiết kế hợp đồng chặt chẽ cho module mới.
+**"Switch to an open module so you don't have to control types."** Open modules relax access boundaries for incremental legacy migrations. They are unsuitable as a way to evade strict contract design for new modules.
 
-**“`verify()` đạt là đủ để biết API an toàn và đúng nghiệp vụ.”** Không đúng. Cần review kiểu dữ liệu công bố, test behavior, quyền truy cập dữ liệu và các bài test tích hợp.
+**"A passing `verify()` means the API is safe and business-correct."** Incorrect. You still need to review exposed data types, test behavior, check data access controls, and run integration tests.
 
-## 10. Checklist khi review một kiểu được đề xuất công bố
+## 10. Checklist when reviewing a type proposed for exposure
 
-Trước khi đưa một kiểu Java vào named interface hoặc package gốc của module, trả lời:
+Before placing a Java type into a named interface or a module's root package, answer:
 
-1. **Ai sử dụng?** Có module tiêu thụ thực sự và một nhu cầu nghiệp vụ rõ ràng không?
-2. **Nó thuộc trách nhiệm nào?** Tên và package API có thể hiện đúng một nhóm năng lực cụ thể không?
-3. **Nó có làm lộ triển khai?** Chữ ký có tham chiếu entity JPA, repository, adapter, lớp cấu hình hoặc kiểu dữ liệu nội bộ không?
-4. **Dữ liệu có tối thiểu không?** DTO/event có chứa thông tin thừa hoặc dữ liệu nhạy cảm không nên phân phối không?
-5. **Có ổn định không?** Nếu đổi schema database hoặc thuật toán nội bộ, người tiêu thụ có phải đổi mã không?
-6. **Quyền tiêu thụ có hẹp không?** Có thể chỉ cho phép `catalog::offers` thay vì toàn bộ `catalog` không?
-7. **Có kiểm chứng hồi quy không?** Test kiến trúc, module, database, event và tích hợp liên quan đã bảo vệ hợp đồng chưa?
+1. **Who uses it?** Is there a real consuming module and a clear business need?
+2. **Which responsibility does it belong to?** Do the API name and package accurately represent a specific group of capabilities?
+3. **Does it expose implementation details?** Does its signature reference JPA entities, repositories, adapters, configuration classes, or internal data types?
+4. **Is the data minimal?** Does the DTO/event contain extra fields or sensitive data that should not be distributed?
+5. **Is it stable?** If the database schema or internal algorithm changes, will consumers have to change their code?
+6. **Is consumption permission narrow?** Can you allow only `catalog::offers` rather than all of `catalog`?
+7. **Is there regression verification?** Do architecture, module, database, event, and relevant integration tests protect the contract?
 
-Nếu câu trả lời cho câu 1 là “không”, thường nên giữ kiểu ở `internal` cho tới khi có nhu cầu thật. Nếu câu 3 là “có”, hãy thiết kế một DTO hoặc interface ở API thay vì xuất implementation.
+If the answer to question 1 is "no", generally keep the type in `internal` until a genuine need arises. If the answer to question 3 is "yes", design an API DTO or interface instead of exporting the implementation.
 
-## 11. Bài thực hành: thu nhỏ API của `catalog`
+## 11. Practice exercise: shrinking `catalog`'s API
 
-Giả sử ban đầu package `catalog` có năm kiểu `public`: `ProductEntity`, `ProductRepository`, `DiscountCalculator`, `CatalogOffers`, `OfferQuote`. Do để cả năm ở package gốc, chúng đều có nguy cơ được nhìn nhận là API mặc định của module.
+Suppose the `catalog` package initially contains five `public` types: `ProductEntity`, `ProductRepository`, `DiscountCalculator`, `CatalogOffers`, and `OfferQuote`. Because all five sit in the root package, all of them risk being treated as the module's default API.
 
-Thực hành một refactor kiến trúc:
+Perform an architectural refactoring:
 
-1. **Phân loại trách nhiệm:** xác định hai kiểu phải được module khác sử dụng (`CatalogOffers`, `OfferQuote`); ba kiểu còn lại là chi tiết nội bộ.
-2. **Sắp xếp lại package:** đưa hai kiểu hợp đồng vào `catalog.api.offers` và các kiểu còn lại vào `catalog.internal`. Đảm bảo chữ ký của hợp đồng không nhắc đến kiểu nội bộ.
-3. **Công bố đúng package:** tạo `package-info.java` với `@NamedInterface("offers")`; thêm JavaDoc giải thích mục đích và giới hạn.
-4. **Giới hạn người tiêu thụ:** trong `checkout`, đặt `allowedDependencies = "catalog::offers"`; bỏ các import `catalog.internal.*`.
-5. **Chạy `verify()`:** kiểm tra baseline hợp lệ; sau đó cố tình import một kiểu public nội bộ để xem test phát hiện vi phạm.
-6. **Thêm kiểm thử hành vi:** test một SKU tồn tại, SKU không tồn tại và ánh xạ giá/đơn vị tiền; nếu có database thật, xác minh mapping từ entity sang DTO.
-7. **Khóa quy tắc trong CI:** đưa test vào pipeline. Trong code review, thử thêm một helper public vào `catalog.api.offers` và giải thích vì sao cần chuyển nó ra `internal` nếu người tiêu thụ không cần.
+1. **Classify responsibilities:** identify the two types other modules must use (`CatalogOffers`, `OfferQuote`); the remaining three are internal details.
+2. **Reorganize packages:** move the two contract types into `catalog.api.offers` and the rest into `catalog.internal`. Ensure contract signatures never mention internal types.
+3. **Expose the right package:** create `package-info.java` with `@NamedInterface("offers")`; add JavaDoc explaining purpose and boundaries.
+4. **Restrict the consumer:** in `checkout`, set `allowedDependencies = "catalog::offers"`; remove `catalog.internal.*` imports.
+5. **Run `verify()`:** verify the valid baseline; then deliberately import a public internal type to watch the test catch the violation.
+6. **Add behavioral tests:** test an existing SKU, a missing SKU, and price/currency mapping; if backed by a real database, verify entity-to-DTO mapping.
+7. **Lock rules in CI:** include the test in the pipeline. During code review, try adding a public helper to `catalog.api.offers` and explain why it should move to `internal` if consumers do not need it.
 
-**Tiêu chí đạt:** `checkout` chỉ import `CatalogOffers` và `OfferQuote`; repository/entity không lộ qua chữ ký API; `ApplicationModules.verify()` nhận diện được phụ thuộc sai; việc sửa implementation nội bộ không buộc đổi mã ở module tiêu thụ.
+**Completion criteria:** `checkout` imports only `CatalogOffers` and `OfferQuote`; repositories/entities are absent from API signatures; `ApplicationModules.verify()` catches invalid dependencies; modifying internal implementations does not force code changes in consuming modules.
 
-## 12. Ghi nhớ
+## 12. Takeaways
 
-**Giới hạn kiểu xuất qua API** cần làm từ phía module cung cấp: chọn những kiểu hợp đồng thực sự cần thiết, đặt trong package được công bố bằng `@NamedInterface`, giữ entity/repository/adapter trong `internal`, và tránh để kiểu nội bộ rò rỉ qua tham số hoặc giá trị trả về. Phía module tiêu thụ tiếp tục hạn chế quyền bằng `allowedDependencies`. `ApplicationModules.verify()` giúp chặn phụ thuộc sai trong CI; `@ApplicationModuleTest`, test sự kiện, database và tích hợp bảo đảm hành vi của phần API được công bố.
+**Limiting types exported through an API** starts on the providing module's side: choose only essential contract types, place them in packages exposed with `@NamedInterface`, keep entities/repositories/adapters in `internal`, and prevent internal types from leaking via parameters or return values. On the consuming module's side, restrict permissions further with `allowedDependencies`. `ApplicationModules.verify()` blocks invalid dependencies in CI; `@ApplicationModuleTest`, event, database, and integration tests guarantee the behavior of the exposed API.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Modulith Reference — Fundamentals, mục Named Interfaces](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
+- [Spring Modulith Reference — Fundamentals, Named Interfaces section](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith Reference — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)

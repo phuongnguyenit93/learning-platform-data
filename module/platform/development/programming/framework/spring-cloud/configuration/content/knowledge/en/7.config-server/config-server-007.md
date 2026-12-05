@@ -1,16 +1,16 @@
-# Đánh giá phạm vi sử dụng Config Server nhúng trong ứng dụng khác
+# Evaluating the Scope of Embedding Config Server in Another Application
 
-## 1. Config Server nhúng là gì?
+## 1. What Is an Embedded Config Server?
 
-Spring Cloud Config Server có thể chạy như một ứng dụng Spring Boot độc lập hoặc được bật bên trong một ứng dụng Spring Boot đã tồn tại. Ở mô hình thứ hai, ứng dụng host thêm dependency Config Server và đặt `@EnableConfigServer` lên lớp cấu hình chính. Các endpoint cung cấp cấu hình khi đó chạy trong cùng tiến trình và máy chủ HTTP với các API hiện có của ứng dụng host.
+Spring Cloud Config Server can run as a standalone Spring Boot application or be enabled inside an existing Spring Boot application. In the second model, the host application adds the Config Server dependency and places `@EnableConfigServer` on its main configuration class. The configuration-serving endpoints then run in the same process and HTTP server alongside the host application's existing APIs.
 
-Ví dụ, một ứng dụng `platform-admin` đang cung cấp API quản trị nội bộ có thể đồng thời phục vụ cấu hình cho `order-service`, `payment-service` và `inventory-service`. Config Server vẫn đọc Git backend và trả về `Environment` theo application, profile và label. Điểm khác biệt nằm ở cách triển khai: chức năng Config Server chia sẻ vòng đời, tài nguyên, mạng và bảo mật với ứng dụng host.
+For example, a `platform-admin` application providing internal admin APIs could simultaneously serve configuration for `order-service`, `payment-service`, and `inventory-service`. Config Server still reads the Git backend and returns an `Environment` by application, profile, and label. The difference lies in deployment: Config Server functionality shares its lifecycle, resources, network, and security with the host application.
 
-Nhúng Config Server không có nghĩa là các ứng dụng client tự động nhận cấu hình. Client vẫn phải được cấu hình để gọi endpoint của ứng dụng host, và host phải sẵn sàng phục vụ các yêu cầu đó.
+Embedding Config Server does not mean client applications receive configuration automatically. Clients still must be configured to call the host application's endpoints, and the host must be ready to serve those requests.
 
-## 2. Hai cách triển khai
+## 2. Two Deployment Models
 
-### Config Server chạy độc lập
+### Standalone Config Server
 
 ```mermaid
 flowchart LR
@@ -20,9 +20,9 @@ flowchart LR
     S --> I[inventory-service]
 ```
 
-Config Server có tiến trình, deployment, tài nguyên và chính sách bảo mật riêng. Các dịch vụ nghiệp vụ gọi đến nó qua mạng.
+Config Server has its own process, deployment, resources, and security policy. Business services call it over the network.
 
-### Config Server nhúng trong ứng dụng host
+### Config Server Embedded in a Host Application
 
 ```mermaid
 flowchart LR
@@ -32,15 +32,15 @@ flowchart LR
     H --> I[inventory-service]
 ```
 
-Ứng dụng host vừa xử lý nghiệp vụ riêng vừa cung cấp endpoint Config Server. Các client gọi cùng địa chỉ host, nhưng dùng các đường dẫn endpoint Config Server theo application/profile/label.
+The host application handles its own business logic while also exposing Config Server endpoints. Clients call the same host address, using Config Server endpoint paths by application/profile/label.
 
-Hai mô hình đều có thể dùng Git backend, profile, label, xác thực và Spring Cloud Bus. Việc lựa chọn cần dựa trên yêu cầu về mức độ sẵn sàng, phạm vi truy cập, quy mô client, quyền sở hữu và vòng đời triển khai.
+Both models can use Git backends, profiles, labels, authentication, and Spring Cloud Bus. The choice should be based on availability requirements, access scope, client scale, ownership, and deployment lifecycle.
 
-## 3. Bật Config Server trong ứng dụng Spring Boot hiện có
+## 3. Enabling Config Server in an Existing Spring Boot Application
 
-Ứng dụng host cần dependency `spring-cloud-config-server`. Các dependency Spring Boot và Spring Cloud phải dùng phiên bản tương thích theo release train; nên quản lý phiên bản bằng Spring Cloud BOM.
+The host application needs the `spring-cloud-config-server` dependency. Spring Boot and Spring Cloud dependencies must use compatible versions according to the release train; manage versions with the Spring Cloud BOM.
 
-Giả sử ứng dụng hiện tại có lớp main như sau:
+Suppose the existing application has the following main class:
 
 ```java
 @SpringBootApplication
@@ -51,7 +51,7 @@ public class PlatformAdminApplication {
 }
 ```
 
-Để bật Config Server, thêm `@EnableConfigServer`:
+To enable Config Server, add `@EnableConfigServer`:
 
 ```java
 @SpringBootApplication
@@ -63,7 +63,7 @@ public class PlatformAdminApplication {
 }
 ```
 
-Sau khi khởi động, ứng dụng host vẫn phục vụ các controller nghiệp vụ vốn có và đồng thời có các endpoint Config Server. Ví dụ cấu hình runtime cho host:
+After startup, the host application continues serving its existing business controllers while also exposing Config Server endpoints. Example runtime configuration for the host:
 
 ```yaml
 server:
@@ -90,9 +90,9 @@ management:
         include: health,info
 ```
 
-Trong ví dụ, `server.port` là cổng chung cho HTTP server của `platform-admin`, gồm API nghiệp vụ và endpoint Config Server. `spring.cloud.config.server.git.*` là cấu hình runtime để host đọc repository. Các file Git mà host phục vụ cho client cần được tổ chức theo application/profile; chúng không tự trở thành cấu hình runtime của `platform-admin`.
+In this example, `server.port` is the shared port for `platform-admin`'s HTTP server, covering both business APIs and Config Server endpoints. `spring.cloud.config.server.git.*` is the runtime configuration telling the host how to read the repository. The Git files the host serves to clients must be organized by application/profile; they do not automatically become `platform-admin`'s own runtime configuration.
 
-Một client có thể trỏ đến host như sau:
+A client can point to the host like this:
 
 ```yaml
 spring:
@@ -104,88 +104,88 @@ spring:
     import: "configserver:${CONFIG_SERVER_URI}"
 ```
 
-Trong môi trường triển khai, `CONFIG_SERVER_URI` trỏ đến địa chỉ của `platform-admin`, chẳng hạn `https://platform-admin.internal`. Client gọi endpoint theo application/profile/label để lấy cấu hình.
+In the deployment environment, `CONFIG_SERVER_URI` points to `platform-admin`'s address, such as `https://platform-admin.internal`. The client calls the endpoint by application/profile/label to retrieve configuration.
 
-## 4. Khi nào nhúng Config Server là hợp lý?
+## 4. When Is Embedding Config Server Reasonable?
 
-Mô hình nhúng có thể phù hợp trong các tình huống sau:
+The embedded model can fit in the following situations:
 
-- **Môi trường học tập hoặc thử nghiệm**: giảm số ứng dụng phải khởi chạy, giúp người học tập trung vào Git backend, endpoint và Config Client.
-- **Công cụ quản trị nội bộ quy mô nhỏ**: host vốn là ứng dụng quản trị nền tảng, chỉ một nhóm nhỏ dịch vụ cần lấy cấu hình và cùng một nhóm chịu trách nhiệm vận hành.
-- **Giai đoạn chuyển đổi**: một ứng dụng hiện có tạm thời cung cấp Config Server trong lúc tổ chức tách dần dịch vụ cấu hình độc lập.
-- **Hệ thống nhỏ có yêu cầu sẵn sàng tương đồng**: host và chức năng Config Server có cùng lịch triển khai, cùng vùng mạng, cùng người sở hữu và có thể chấp nhận chung một miền lỗi.
+- **Learning or experimentation environments**: reduces the number of applications to launch, helping learners focus on the Git backend, endpoints, and Config Clients.
+- **Small-scale internal admin tools**: the host is already a platform administration app, only a small group of services fetch configuration, and the same team owns operations.
+- **Transition phases**: an existing application temporarily provides Config Server while the organization gradually extracts an independent configuration service.
+- **Small systems with matching availability requirements**: the host and Config Server functionality share the same deployment schedule, network zone, owners, and can accept a shared failure domain.
 
-Trong các trường hợp này, việc dùng chung một tiến trình có thể giảm chi phí triển khai, số địa chỉ dịch vụ và công việc vận hành. Đổi lại, nhóm phát triển cần chấp nhận rằng lỗi hoặc lần bảo trì của host có thể làm gián đoạn khả năng lấy cấu hình của các client.
+In these cases, sharing a single process can reduce deployment overhead, service addresses, and operational work. In return, the development team must accept that host failures or maintenance windows can interrupt clients' ability to fetch configuration.
 
-## 5. Khi nào nên dùng Config Server độc lập?
+## 5. When Should You Use a Standalone Config Server?
 
-Nên ưu tiên triển khai riêng khi Config Server là hạ tầng dùng chung quan trọng hoặc có yêu cầu vận hành khác với ứng dụng host.
+Prefer a dedicated deployment when Config Server is critical shared infrastructure or has operational requirements distinct from the host application.
 
-| Điều kiện | Lý do nên tách riêng |
+| Condition | Reason to Separate |
 |---|---|
-| Nhiều dịch vụ và nhiều nhóm cùng phụ thuộc | Có thể quản lý tài nguyên, quyền truy cập và lịch bảo trì theo vai trò hạ tầng. |
-| Config Server cần mức sẵn sàng cao hơn host | Sự cố hoặc triển khai host không làm gián đoạn điểm cung cấp cấu hình chung. |
-| Host có lưu lượng nghiệp vụ biến động mạnh | Tải API nghiệp vụ không làm cạnh tranh tài nguyên với các yêu cầu lấy cấu hình. |
-| Cấu hình chứa dữ liệu nhạy cảm hoặc nhiều miền tin cậy | Dễ thiết lập mạng, danh tính, phân quyền và audit riêng. |
-| Host thường xuyên triển khai hoặc scale theo nghiệp vụ | Thay đổi số instance và lịch phát hành host không tác động trực tiếp đến tầng cấu hình. |
-| Cần mở rộng hoặc bảo trì độc lập | Có thể nâng cấp Spring Cloud Config, Git backend và chính sách cache riêng. |
+| Multiple services and multiple teams depend on it | Resources, access permissions, and maintenance windows can be managed according to its infrastructure role. |
+| Config Server needs higher availability than the host | Host incidents or deployments do not disrupt the shared configuration endpoint. |
+| Host experiences volatile business traffic | Business API load does not contend for resources with configuration fetch requests. |
+| Configuration contains sensitive data or spans multiple trust domains | Easier to establish dedicated networking, identity, authorization, and auditing. |
+| Host frequently deploys or scales based on business demand | Changes in host instance count and release schedule do not directly affect the configuration layer. |
+| Independent scaling or maintenance is needed | Spring Cloud Config, the Git backend, and caching policies can be upgraded independently. |
 
-Một Config Server dùng chung thường là thành phần hạ tầng có ảnh hưởng rộng. Tách riêng giúp tổ chức kiểm soát thay đổi và sự cố theo đúng phạm vi của dịch vụ cấu hình.
+A shared Config Server is typically an infrastructure component with wide impact. Separating it lets the organization control changes and incidents within the configuration service's own scope.
 
-## 6. Các ràng buộc khi chia sẻ tiến trình và HTTP server
+## 6. Constraints of Sharing a Process and HTTP Server
 
-Khi Config Server được nhúng, các thành phần sau được chia sẻ với ứng dụng host:
+When Config Server is embedded, the following are shared with the host application:
 
-- **Vòng đời tiến trình**: host khởi động thì Config Server khởi động; host dừng hoặc crash thì endpoint cấu hình cũng ngừng phục vụ.
-- **Cổng và servlet context**: API nghiệp vụ và endpoint Config Server dùng cùng HTTP server, cổng và cấu hình context path. Cần tránh xung đột route và kiểm soát rõ đường dẫn public/internal.
-- **Tài nguyên**: CPU, heap, thread pool, connection pool và giới hạn mạng được chia sẻ. Một đợt tải cao ở API host có thể ảnh hưởng thời gian phản hồi Config Server.
-- **Dependency và nâng cấp**: dependency Spring Cloud Config có thể ảnh hưởng dependency graph, auto-configuration và tương thích của toàn ứng dụng host.
-- **Security chain**: quy tắc xác thực và phân quyền của host phải bao phủ đúng endpoint Config Server. Không để việc thêm endpoint cấu hình vô tình mở rộng bề mặt truy cập.
-- **Lịch phát hành**: thay đổi mã nguồn hoặc cấu hình runtime của host có thể buộc triển khai lại cả chức năng Config Server.
+- **Process lifecycle**: when the host starts, Config Server starts; when the host stops or crashes, configuration endpoints stop serving.
+- **Port and servlet context**: business APIs and Config Server endpoints share the same HTTP server, port, and context path configuration. Avoid route collisions and control public/internal paths explicitly.
+- **Resources**: CPU, heap, thread pools, connection pools, and network limits are shared. A traffic spike on the host API can affect Config Server response times.
+- **Dependencies and upgrades**: Spring Cloud Config dependencies can affect the dependency graph, auto-configuration, and compatibility of the entire host application.
+- **Security chain**: the host's authentication and authorization rules must properly cover Config Server endpoints. Do not let adding configuration endpoints accidentally widen the attack surface.
+- **Release schedule**: changes to the host's source code or runtime configuration may force redeploying Config Server functionality as well.
 
-Ví dụ, nếu `platform-admin` có lưu lượng API tăng mạnh, các request lấy cấu hình từ `order-service` và `payment-service` có thể phải chờ thread hoặc tài nguyên mà API quản trị đang sử dụng. Có thể tăng tài nguyên hoặc tách pool theo thiết kế, nhưng khi yêu cầu cô lập trở nên phức tạp, triển khai Config Server riêng thường dễ vận hành hơn.
+For example, if `platform-admin` experiences a surge in API traffic, configuration requests from `order-service` and `payment-service` may end up waiting on threads or resources consumed by the admin API. You can increase resources or isolate pools by design, but once isolation requirements grow complex, deploying a dedicated Config Server is usually easier to operate.
 
-Lưu ý về cổng quản trị: cấu hình `management.server.port` có thể tách các endpoint Actuator sang một cổng khác, nhưng không tự động chuyển endpoint Config Server sang cổng đó. Endpoint Config Server vẫn thuộc HTTP server của ứng dụng host, trừ khi có kiến trúc proxy hoặc định tuyến riêng.
+Note on management ports: setting `management.server.port` can separate Actuator endpoints onto a different port, but it does not automatically move Config Server endpoints to that port. Config Server endpoints remain on the host application's HTTP server unless a separate proxy or routing architecture is used.
 
-## 7. Tác động đến scale và tính sẵn sàng
+## 7. Impact on Scaling and Availability
 
-Nếu ứng dụng host chạy nhiều instance sau load balancer, mỗi instance cũng là một Config Server instance. Cần bảo đảm các instance có cấu hình backend tương đương và có thể truy cập Git ổn định.
+If the host application runs multiple instances behind a load balancer, every instance is also a Config Server instance. Ensure all instances share equivalent backend configuration and have reliable access to Git.
 
-Một số vấn đề cần đánh giá:
+Key aspects to evaluate:
 
-1. **Tải Git**: các instance có thể clone hoặc fetch repository theo cơ chế backend. Cần tính đến số lần truy cập, cache local và hành vi khi Git chậm hoặc mất kết nối.
-2. **Tính nhất quán**: nếu các instance đang giữ bản clone/cache khác nhau trong lúc repository thay đổi, cần kiểm chứng chúng trả về revision nào. Dùng label cố định và quan sát revision giúp giảm mơ hồ.
-3. **Readiness**: host có thể phục vụ API nghiệp vụ nhưng chưa đọc được Git. Cần quyết định readiness của toàn host có phụ thuộc backend cấu hình hay không, dựa trên việc các client có thể tiếp tục hoạt động với dữ liệu đã cache hay không.
-4. **Triển khai cuốn chiếu**: khi host được nâng cấp nhiều instance, phải bảo đảm client không nhận phản hồi khác nhau ngoài dự kiến trong khoảng thời gian rollout.
-5. **Khả năng chịu lỗi**: nếu host là điểm cung cấp cấu hình duy nhất, cần có nhiều instance, load balancing, health check và phương án khôi phục.
+1. **Git load**: instances may clone or fetch the repository depending on the backend mechanism. Account for request volume, local caching, and behavior when Git is slow or unreachable.
+2. **Consistency**: if instances hold different clones/caches while the repository changes, verify which revision they return. Using fixed labels and observing revisions reduces ambiguity.
+3. **Readiness**: the host may be able to serve business APIs while failing to read Git. Decide whether overall host readiness should depend on the configuration backend, based on whether clients can continue operating with cached data.
+4. **Rolling deployments**: when upgrading multiple host instances, ensure clients do not receive unexpected differing responses during rollout.
+5. **Fault tolerance**: if the host is the sole configuration provider, ensure multiple instances, load balancing, health checks, and a recovery plan are in place.
 
-Việc nhúng không tự làm giảm khả năng scale. Tuy nhiên, scale host theo tải nghiệp vụ cũng đồng thời scale Config Server, dù nhu cầu hai loại tải có thể rất khác nhau. Ngược lại, nếu scale host xuống thấp vào ban đêm, số instance Config Server cũng giảm theo.
+Embedding does not inherently prevent scaling. However, scaling the host for business traffic also scales Config Server, even though the two workloads may have very different demands. Conversely, scaling the host down at night reduces Config Server instance count as well.
 
-## 8. Bảo mật khi Config Server dùng chung ứng dụng host
+## 8. Security When Config Server Shares a Host Application
 
-Endpoint Config Server có thể trả về nhiều thuộc tính nội bộ. Nếu repository chứa giá trị đã giải mã, người gọi có quyền đọc có thể nhận được các giá trị đó. Vì vậy, bảo vệ endpoint là yêu cầu bắt buộc.
+Config Server endpoints can return many internal properties. If the repository contains decrypted values, any caller with read access can obtain those values. Protecting the endpoints is therefore mandatory.
 
-Khi nhúng, cần rà soát:
+When embedding, review:
 
-- **Xác thực và phân quyền**: chỉ danh tính client được phép mới được gọi endpoint; nếu các client có phạm vi khác nhau, phải kiểm tra quyền theo application/profile ở phía server.
-- **HTTPS và mạng nội bộ**: hạn chế endpoint trong mạng dịch vụ hoặc qua gateway có chính sách phù hợp; không công khai chỉ vì host đã có API public.
-- **Security filter chain**: kiểm tra matcher và thứ tự filter của ứng dụng host. Một quy tắc cho API nghiệp vụ có thể vô tình chặn Config Client hoặc mở quá rộng endpoint cấu hình.
-- **Actuator**: chỉ expose endpoint cần thiết. Các endpoint như `env`, `configprops` và thông tin chẩn đoán có thể làm lộ giá trị nhạy cảm.
-- **Git credentials**: service account mà host dùng để đọc Git chỉ có quyền tối thiểu và được cấp từ secret manager hoặc môi trường triển khai.
-- **Khóa mã hóa**: khóa giải mã của Spring Cloud Config được lưu và cấp độc lập; không đưa vào repository mà host phân phối.
-- **Audit**: ghi nhận danh tính, thời điểm, application/profile/label được yêu cầu ở mức đủ để điều tra mà không log toàn bộ giá trị cấu hình nhạy cảm.
+- **Authentication and authorization**: only authorized client identities may call the endpoints; if clients have different scopes, enforce server-side authorization by application/profile.
+- **HTTPS and internal networking**: restrict endpoints to the service network or via a gateway with proper policies; do not expose them publicly just because the host already has public APIs.
+- **Security filter chain**: inspect matchers and filter ordering in the host application. A rule written for business APIs could accidentally block Config Clients or leave configuration endpoints too open.
+- **Actuator**: expose only necessary endpoints. Endpoints such as `env`, `configprops`, and diagnostic details can leak sensitive values.
+- **Git credentials**: the service account used by the host to read Git should have least-privilege access and be supplied from a secret manager or deployment environment.
+- **Encryption keys**: Spring Cloud Config decryption keys must be stored and provisioned independently; never place them in the repository distributed by the host.
+- **Auditing**: record identity, timestamp, and requested application/profile/label at sufficient detail for investigation without logging full sensitive configuration values.
 
-Nếu host phục vụ cả API cho người dùng bên ngoài và endpoint cấu hình cho service nội bộ, cần tách miền truy cập qua mạng, gateway hoặc policy phù hợp. Chỉ thêm một URL khó đoán không phải là biện pháp bảo mật.
+If the host serves both external user APIs and internal service configuration endpoints, separate access domains using network boundaries, gateways, or appropriate policies. Simply choosing an obscure URL is not a security control.
 
-## 9. Tránh phụ thuộc bootstrap vòng lặp
+## 9. Avoiding Circular Bootstrap Dependencies
 
-Config Server nhúng trong host có thể phục vụ cấu hình cho các ứng dụng khác. Nhưng nếu chính host lại khai báo Config Client để lấy cấu hình từ endpoint Config Server mà nó đang tự cung cấp, sẽ có phụ thuộc vòng.
+An embedded Config Server in a host can serve configuration to other applications. However, if the host itself declares a Config Client to fetch configuration from the very Config Server endpoint it provides, a circular dependency arises.
 
-Trong quá trình khởi động, Config Data được nạp trước khi ứng dụng mở HTTP server và endpoint Config Server sẵn sàng. Host không thể gọi endpoint của chính nó để lấy cấu hình cần cho bước khởi động đó.
+During startup, Config Data is loaded before the application opens its HTTP server and makes Config Server endpoints ready. The host cannot call its own endpoint to obtain configuration needed for that startup phase.
 
-Nếu host cần lấy cấu hình từ xa, có thể dùng một Config Server upstream độc lập. Khi đó host là Config Client của upstream và đồng thời là Config Server phục vụ các client downstream. Cần có bootstrap settings độc lập như địa chỉ upstream, application name, profile và thông tin xác thực để host có thể kết nối trước khi endpoint downstream hoạt động.
+If the host needs remote configuration, you can use an independent upstream Config Server. In that setup, the host acts as a Config Client of the upstream server while serving as a Config Server for downstream clients. Independent bootstrap settings—such as the upstream address, application name, profile, and credentials—are required so the host can connect before its downstream endpoints become active.
 
-Ví dụ sơ đồ:
+Example diagram:
 
 ```mermaid
 flowchart LR
@@ -195,93 +195,93 @@ flowchart LR
     H --> C2[Downstream client B]
 ```
 
-Đây là mô hình hai vai trò có chủ đích. Nó khác với việc host gọi chính URL của mình trong `spring.config.import`. Nếu không có upstream hoặc nguồn bootstrap độc lập, hãy cấp cấu hình khởi động của host qua file triển khai, biến môi trường hoặc secret manager.
+This is an intentional dual-role pattern. It differs from the host calling its own URL in `spring.config.import`. If there is no upstream server or independent bootstrap source, supply the host's startup configuration through deployment files, environment variables, or a secret manager.
 
-## 10. Tổ chức repository và cấu hình runtime
+## 10. Organizing Repositories and Runtime Configuration
 
-Khi nhúng Config Server, vẫn phải phân biệt cấu hình runtime của host với cấu hình được host phục vụ cho client.
+When embedding Config Server, you still must separate the host's own runtime configuration from the configuration the host serves to clients.
 
-| Vị trí | Ví dụ | Mục đích |
+| Location | Examples | Purpose |
 |---|---|---|
-| Cấu hình runtime của host | `server.port`, `spring.cloud.config.server.git.uri`, credentials, TLS | Điều khiển ứng dụng host và Config Server nhúng. |
-| Git repository downstream | `application.yml`, `order-service-prod.yml` | Cung cấp property source cho các Config Client. |
-| Bootstrap của host nếu là client upstream | `spring.config.import`, application name, profile, upstream credentials | Cho phép host lấy cấu hình ban đầu từ upstream. |
+| Host runtime configuration | `server.port`, `spring.cloud.config.server.git.uri`, credentials, TLS | Controls the host application and embedded Config Server. |
+| Downstream Git repository | `application.yml`, `order-service-prod.yml` | Provides property sources for Config Clients. |
+| Host bootstrap if acting as an upstream client | `spring.config.import`, application name, profile, upstream credentials | Allows the host to fetch initial configuration from upstream. |
 
-Không đưa Git URI, Git credential, khóa mã hóa hoặc thông tin xác thực endpoint của host vào file cấu hình dùng chung mà mọi client có thể đọc. Repository downstream nên chỉ chứa cấu hình cần thiết cho các ứng dụng nhận cấu hình.
+Do not place Git URIs, Git credentials, encryption keys, or the host's endpoint authentication details into shared configuration files readable by all clients. The downstream repository should contain only the configuration needed by consuming applications.
 
-Nên chọn cấu trúc repository phù hợp với số lượng dịch vụ. Có thể dùng file phẳng, thư mục `{application}` và `common`, hoặc nhiều repository theo pattern. `search-paths` hỗ trợ tìm kiếm file nhưng không thay thế phân quyền. Nếu có nhiều nhóm hoặc tenant, cần tách repository hoặc áp dụng authorization theo danh tính client.
+Choose a repository structure suited to the number of services. You can use flat files, `{application}` and `common` directories, or multiple repositories matched by pattern. `search-paths` assists file lookup but does not replace authorization. If multiple teams or tenants exist, separate repositories or enforce authorization by client identity.
 
-## 11. Checklist ra quyết định
+## 11. Decision Checklist
 
-Trước khi nhúng Config Server vào ứng dụng hiện có, hãy trả lời:
+Before embedding Config Server into an existing application, answer these questions:
 
-| Câu hỏi | Nếu câu trả lời là có | Hướng đánh giá |
+| Question | If Yes | Assessment Guidance |
 |---|---|---|
-| Host vốn là dịch vụ quản trị nội bộ? | Cùng nhóm người dùng và người vận hành | Có thể phù hợp với mô hình nhúng. |
-| Chỉ một số ít client phụ thuộc? | Phạm vi ảnh hưởng nhỏ | Mô hình nhúng có thể đơn giản và tiết kiệm. |
-| Host và Config Server có cùng yêu cầu sẵn sàng? | Lịch bảo trì và downtime tương đồng | Có thể chấp nhận chung vòng đời. |
-| Host thường xuyên scale hoặc deploy độc lập? | Tải và lịch triển khai biến động | Cân nhắc tách để cô lập vận hành. |
-| Config Server là dependency trọng yếu của nhiều hệ thống? | Nhiều nhóm không cùng sở hữu host | Ưu tiên dịch vụ Config Server riêng. |
-| Host có API public hoặc miền tin cậy khác? | Endpoint cấu hình cần bảo vệ nghiêm ngặt | Tách network, gateway hoặc triển khai riêng. |
-| Host cần tự lấy cấu hình từ chính endpoint nó cung cấp? | Có nguy cơ bootstrap cycle | Thiết kế upstream độc lập hoặc nguồn bootstrap khác. |
+| Is the host already an internal administrative service? | Shared users and operators | May fit the embedded model. |
+| Do only a small number of clients depend on it? | Small blast radius | Embedded model can be simple and cost-effective. |
+| Do the host and Config Server share availability requirements? | Similar maintenance windows and downtime tolerance | Sharing a lifecycle may be acceptable. |
+| Does the host scale or deploy frequently and independently? | Volatile load and release cadence | Consider separating for operational isolation. |
+| Is Config Server a critical dependency for many systems? | Multiple teams not owning the host | Prefer a dedicated Config Server service. |
+| Does the host expose public APIs or span another trust domain? | Configuration endpoints require strict protection | Isolate networks, gateways, or deploy separately. |
+| Does the host need to fetch configuration from the endpoint it serves? | Risk of bootstrap cycle | Design an independent upstream or another bootstrap source. |
 
-Không quyết định chỉ dựa trên việc có thể thêm `@EnableConfigServer`. Hãy so sánh miền lỗi, quyền truy cập, lưu lượng, vòng đời phát hành và trách nhiệm vận hành của hai chức năng.
+Do not decide based solely on how easy it is to add `@EnableConfigServer`. Compare failure domains, access control, traffic patterns, release lifecycles, and operational responsibilities of both functions.
 
-## 12. Lộ trình tách Config Server nhúng thành dịch vụ độc lập
+## 12. Roadmap for Extracting an Embedded Config Server into a Standalone Service
 
-Nếu mô hình nhúng ban đầu không còn đáp ứng yêu cầu, có thể tách dần:
+If the initial embedded model no longer meets requirements, you can extract it incrementally:
 
-1. **Tạo ứng dụng Config Server riêng**: chuyển dependency, `@EnableConfigServer` và cấu hình Git backend sang ứng dụng mới.
-2. **Giữ nguyên repository và quy ước endpoint**: bảo đảm application/profile/label vẫn ánh xạ đến cùng file và revision.
-3. **Bảo vệ server mới**: cấu hình TLS, xác thực, phân quyền, Git credentials và khóa giải mã độc lập.
-4. **Kiểm thử song song**: gọi cùng application/profile/label ở cả host cũ và server mới; so sánh property source và revision.
-5. **Chuyển client theo từng nhóm**: cập nhật `spring.config.import` hoặc bootstrap URI của client, triển khai và theo dõi lỗi lấy cấu hình.
-6. **Xác nhận không còn client phụ thuộc host cũ**: kiểm tra log truy cập và danh sách client đã chuyển.
-7. **Gỡ chức năng nhúng**: chỉ bỏ `@EnableConfigServer` và dependency sau khi client đã dùng server mới và có kế hoạch rollback.
+1. **Create a standalone Config Server application**: move the dependency, `@EnableConfigServer`, and Git backend configuration to the new application.
+2. **Keep the repository and endpoint conventions unchanged**: ensure application/profile/label still map to the same files and revisions.
+3. **Secure the new server**: configure TLS, authentication, authorization, Git credentials, and independent decryption keys.
+4. **Verify in parallel**: query the same application/profile/label on both the old host and the new server; compare property sources and revisions.
+5. **Migrate clients in groups**: update each client's `spring.config.import` or bootstrap URI, deploy, and monitor for configuration fetch errors.
+6. **Confirm no clients still depend on the old host**: inspect access logs and the list of migrated clients.
+7. **Remove embedded functionality**: remove `@EnableConfigServer` and the dependency only after clients are using the new server and a rollback plan is in place.
 
-Không đổi đồng thời repository, label và endpoint trong một lần chuyển nếu không cần thiết. Giữ nguyên nguồn dữ liệu và label trong giai đoạn chuyển giúp xác định sự khác biệt đến từ endpoint hay từ nội dung cấu hình.
+Avoid changing the repository, label, and endpoint simultaneously during a migration unless necessary. Keeping the data source and label unchanged during migration makes it easy to tell whether differences come from the endpoint or from configuration content.
 
-## 13. Bài thực hành
+## 13. Hands-On Exercise
 
-### Bước 1: Bật Config Server trong host app
+### Step 1: Enable Config Server in a Host App
 
-Chọn một ứng dụng Spring Boot nội bộ, thêm dependency Config Server và `@EnableConfigServer`. Cấu hình Git URI, default label và search path từ môi trường triển khai.
+Choose an internal Spring Boot application, add the Config Server dependency and `@EnableConfigServer`. Configure the Git URI, default label, and search paths from the deployment environment.
 
-**Kết quả cần đạt:** host khởi động được, API hiện có vẫn hoạt động và endpoint Config Server trả về cấu hình.
+**Expected outcome:** the host starts cleanly, existing APIs continue working, and Config Server endpoints return configuration.
 
-### Bước 2: Kết nối một Config Client
+### Step 2: Connect a Config Client
 
-Tạo hoặc dùng một ứng dụng `order-service`, khai báo `spring.config.import` trỏ đến host, tên ứng dụng và profile. Gọi endpoint theo application/profile/label để đối chiếu.
+Create or use an `order-service` application, configure `spring.config.import` pointing to the host, along with the application name and profile. Query the endpoint by application/profile/label to cross-check.
 
-**Kết quả cần đạt:** client nhận đúng property source từ Git thông qua host.
+**Expected outcome:** the client receives the right property sources from Git through the host.
 
-### Bước 3: Đánh giá tải và vòng đời
+### Step 3: Evaluate Load and Lifecycle
 
-Chạy nhiều instance host sau load balancer, thử restart/rolling deployment và quan sát khả năng truy cập endpoint cấu hình. Kiểm tra log Git và revision mà từng instance trả về.
+Run multiple host instances behind a load balancer, test restarts/rolling deployments, and observe configuration endpoint availability. Inspect Git logs and the revision returned by each instance.
 
-**Kết quả cần đạt:** xác định ảnh hưởng của scale, restart và backend Git đến client.
+**Expected outcome:** identify how scaling, restarts, and the Git backend affect clients.
 
-### Bước 4: Kiểm tra bảo mật
+### Step 4: Verify Security
 
-Bật xác thực endpoint, giới hạn danh tính được phép đọc cấu hình và thử truy cập bằng danh tính không có quyền. Kiểm tra các endpoint Actuator và log để bảo đảm không lộ secret.
+Enable endpoint authentication, restrict which identities may read configuration, and test access using an unauthorized identity. Inspect Actuator endpoints and logs to ensure no secrets are exposed.
 
-**Kết quả cần đạt:** chứng minh endpoint Config Server chỉ được truy cập theo policy đã định.
+**Expected outcome:** prove Config Server endpoints are accessible only according to the defined policy.
 
-### Bước 5: Thử nghiệm tách server
+### Step 5: Practice Server Extraction
 
-Dựng Config Server độc lập dùng cùng repository và label. Gọi cùng endpoint ở hai server, so sánh phản hồi rồi chuyển một client thử nghiệm sang server mới.
+Stand up a standalone Config Server using the same repository and label. Query the same endpoint on both servers, compare responses, and migrate a test client to the new server.
 
-**Kết quả cần đạt:** hiểu quy trình di chuyển từ mô hình nhúng sang dịch vụ cấu hình độc lập.
+**Expected outcome:** understand the migration workflow from an embedded model to a standalone configuration service.
 
-## 14. Tự kiểm tra
+## 14. Self-Check
 
-1. Thêm `@EnableConfigServer` vào ứng dụng hiện có làm thay đổi vai trò của ứng dụng như thế nào?
-2. Khi nhúng, API nghiệp vụ và endpoint Config Server chia sẻ những tài nguyên nào?
-3. Trường hợp nào phù hợp với mô hình nhúng? Trường hợp nào nên tách riêng?
-4. Vì sao `management.server.port` không tự tách endpoint Config Server sang cổng quản trị?
-5. Host chạy nhiều instance sẽ ảnh hưởng thế nào đến tải Git và tính nhất quán cấu hình?
-6. Vì sao host không thể gọi chính endpoint Config Server của nó để lấy cấu hình cần trong giai đoạn bootstrap?
-7. Cần bảo vệ những gì khi host vừa có API public vừa phục vụ cấu hình nội bộ?
-8. Những bước nào giúp tách Config Server nhúng mà không làm thay đổi nội dung cấu hình của client?
+1. How does adding `@EnableConfigServer` to an existing application change its role?
+2. When embedded, which resources do business APIs and Config Server endpoints share?
+3. Which situations fit the embedded model, and which call for separation?
+4. Why does `management.server.port` not automatically move Config Server endpoints to the management port?
+5. How does running multiple host instances affect Git load and configuration consistency?
+6. Why cannot the host call its own Config Server endpoint to obtain configuration needed during bootstrap?
+7. What must be protected when a host serves both public APIs and internal configuration?
+8. What steps allow extracting an embedded Config Server without altering client configuration content?
 
-Khi hoàn thành bài thực hành, người học có thể đánh giá đúng lợi ích và giới hạn của Config Server nhúng, lựa chọn mô hình triển khai theo yêu cầu thực tế và lập kế hoạch tách riêng khi hệ thống cần vòng đời, bảo mật hoặc khả năng sẵn sàng độc lập.
+Upon completing the exercise, learners can accurately weigh the benefits and limitations of an embedded Config Server, select a deployment model aligned with real requirements, and plan extraction whenever the system needs an independent lifecycle, security boundary, or availability guarantee.

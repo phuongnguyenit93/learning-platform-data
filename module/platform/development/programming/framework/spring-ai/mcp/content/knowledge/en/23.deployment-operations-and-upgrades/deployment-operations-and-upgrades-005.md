@@ -1,53 +1,53 @@
-# Mở rộng ngang theo yêu cầu session của phiên bản giao thức
+# Horizontal Scaling Based on Protocol Version Session Requirements
 
-## Bối cảnh và mục tiêu
+## Context and Objectives
 
-Trong **Spring AI MCP** (`SPRING_AI_MCP`), ứng dụng Spring AI dùng MCP Client để lấy tools, resources, prompts và tích hợp lời gọi công cụ vào `ChatClient`. Khi nhiều người dùng cùng gọi các MCP tools, một MCP Server có thể cần **mở rộng ngang (horizontal scaling)** từ một tiến trình lên nhiều replicas phía sau load balancer. Nhưng tăng `replicas` không tự bảo đảm đúng giao thức: một request có thể phụ thuộc **session lưu tại replica trước** hoặc đã được thiết kế **stateless theo phiên bản mới**.
+In **Spring AI MCP** (`SPRING_AI_MCP`), a Spring AI application uses an MCP Client to consume tools, resources, and prompts and integrate tool calls into `ChatClient`. When many users invoke MCP tools concurrently, an MCP Server may need **horizontal scaling** from a single process to multiple replicas behind a load balancer. However, increasing `replicas` does not automatically guarantee protocol correctness: a request may depend on a **session stored on a previous replica**, or it may already be **stateless under a newer revision**.
 
-Bài trong chương **Triển khai, vận hành và nâng cấp** hướng dẫn quyết định **session affinity, stateless operation, distributed state và failover** dựa trên chính xác phiên bản MCP đang sử dụng. Kịch bản xuyên suốt là `orders-mcp`, server có `get_order_status` (chỉ đọc) và `create_return_request` (có side effect), phục vụ nhiều `ChatClient`.
+This lesson in the **Deployment, Operations, and Upgrades** chapter guides decisions on **session affinity, stateless operation, distributed state, and failover** based on the exact MCP protocol version in use. Our running scenario is `orders-mcp`, a server providing `get_order_status` (read-only) and `create_return_request` (side-effecting), serving multiple `ChatClient` instances.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt MCP **handshake era (`2025-11-25` và trước)** với **modern stateless (`2026-07-28`)**.
-2. Giải thích cơ chế `initialize`, `Mcp-Session-Id`, HTTP 400/404, `DELETE`, sticky routing và SSE của legacy.
-3. Quyết định khi nào dùng session affinity, owner directory, Spring AI `STATELESS` hoặc `MODERN`.
-4. Thiết kế modern `_meta`, `server/discover`, MRTR sealed `requestState` và `subscriptions/listen` qua nhiều replicas.
-5. Lưu business state qua explicit handles/shared database thay vì vô tình gắn với process.
-6. Thiết kế rollout, graceful drain, authentication/tenant isolation, concurrency, idempotency và quan sát hệ thống.
-7. Kiểm thử cross-pod, failover, protocol mismatch, continuation, catalog consistency và crash sau commit.
+1. Distinguish the MCP **handshake era (`2025-11-25` and earlier)** from **modern stateless (`2026-07-28`)**.
+2. Explain `initialize`, `Mcp-Session-Id`, HTTP 400/404, `DELETE`, sticky routing, and legacy SSE mechanics.
+3. Decide when to use session affinity, an owner directory, Spring AI `STATELESS`, or `MODERN`.
+4. Design modern `_meta`, `server/discover`, MRTR sealed `requestState`, and `subscriptions/listen` across multiple replicas.
+5. Store business state via explicit handles and shared databases rather than accidentally coupling it to a process.
+6. Design rollouts, graceful draining, authentication/tenant isolation, concurrency, idempotency, and observability.
+7. Test cross-pod calls, failover, protocol mismatches, continuations, catalog consistency, and crash-after-commit recovery.
 
-> **Mốc giao thức phải nhớ:** MCP `2026-07-28` đã phát hành, **bỏ `initialize` và protocol-level session**, mỗi request tự mang thông tin cần thiết. Spring AI có `STATELESS` (một biến thể triển khai server stateless cho legacy) và `MODERN` (hỗ trợ revision `2026-07-28`); **chúng không đồng nghĩa**. MCP Java SDK hiện đại có dòng hỗ trợ modern từ 2.2.0 theo tài liệu chính thức, nhưng phải kiểm hỗ trợ cụ thể trong dependency/BOM của dự án. Không áp quy tắc session của 2025 cho 2026 hoặc ngược lại.
+> **Key Protocol Milestone:** MCP `2026-07-28` has been released, **removing `initialize` and protocol-level sessions** so each request carries everything it needs. Spring AI provides `STATELESS` (a stateless server deployment variant for legacy) and `MODERN` (supporting the `2026-07-28` revision); **they are not the same thing**. The modern MCP Java SDK added modern support starting in 2.2.0 per official docs, though you must verify support in your project's actual dependencies/BOM. Never apply 2025 session rules to 2026 or vice versa.
 
-## 1. Bản đồ phiên bản: yêu cầu session khác nhau
+## 1. Version Map: Different Session Requirements
 
-| Khía cạnh | MCP `2025-11-25` và handshake-era | MCP `2026-07-28` modern |
+| Aspect | MCP `2025-11-25` & Handshake Era | MCP `2026-07-28` Modern |
 | --- | --- | --- |
-| Bắt đầu kết nối logic | `initialize` → `notifications/initialized` | **Không** có handshake initialize |
-| Khám phá capabilities | `InitializeResult` | `server/discover` nếu client muốn |
-| Session giao thức | HTTP server **có thể** cấp `Mcp-Session-Id` | Đã **loại bỏ** `Mcp-Session-Id` |
-| Protocol version | Negotiated khi initialize; HTTP version header theo contract | Mỗi request có version trong `_meta` và header HTTP |
-| Client capabilities | Trao đổi trong initialize | Trong `_meta` từng request |
+| Logical connection start | `initialize` → `notifications/initialized` | **No** initialize handshake |
+| Capability discovery | `InitializeResult` | `server/discover` if the client wants it |
+| Protocol session | HTTP server **may** issue `Mcp-Session-Id` | **`Mcp-Session-Id` removed** |
+| Protocol version | Negotiated during initialize; HTTP version header per contract | Every request carries version in `_meta` and HTTP header |
+| Client capabilities | Exchanged during initialize | Included in `_meta` per request |
 | Server-to-client input | Legacy server-to-client requests/streams | MRTR: `input_required` + `inputResponses` |
-| HTTP transport | POST; GET SSE nếu hỗ trợ | POST với JSON hoặc short-lived SSE response |
-| Thông báo cập nhật | Legacy notification, GET SSE nếu có | `subscriptions/listen` |
-| SSE resumability | `Last-Event-ID` nếu implementation hỗ trợ | Không dùng cơ chế legacy `Last-Event-ID` |
-| Scale-out | Nếu giữ session trong process, cần affinity/khôi phục state | Request giao thức có thể đến bất kỳ pod nào |
-| State nghiệp vụ | Có thể lưu ở DB hoặc session; không nên lệ thuộc process | Explicit handle + shared durable storage |
+| HTTP transport | POST; GET SSE if supported | POST returning JSON or short-lived SSE response |
+| Update notifications | Legacy notifications, GET SSE if supported | `subscriptions/listen` |
+| SSE resumability | `Last-Event-ID` if implementation supports it | Legacy `Last-Event-ID` mechanism not used |
+| Scale-out | If sessions live in-process, requires affinity/state recovery | Protocol requests can hit any pod |
+| Business state | May live in DB or session; avoid process coupling | Explicit handles + shared durable storage |
 
-**Hai khẳng định sai:** “MCP luôn cần sticky sessions” và “cứ dùng HTTP là MCP tự stateless”. Phải xác định **protocol revision + server transport implementation + capabilities** từ các phiên bản thật.
+**Two false claims:** "MCP always requires sticky sessions" and "using HTTP makes MCP automatically stateless." You must check the **actual protocol revision + server transport implementation + capabilities** for your real versions.
 
-### 1.1. MCP session khác HTTP connection và business session
+### 1.1. MCP Sessions Differ from HTTP Connections and Business Sessions
 
-- **MCP protocol session:** phiên logic giữa MCP Client/Server trong handshake-era, có thể có session ID trên HTTP.
-- **HTTP/TCP connection hoặc SSE stream:** kênh truyền; một MCP session legacy có thể đi qua nhiều HTTP requests/streams.
-- **Business state:** giỏ hàng, draft, đơn hàng, job và approval; có thể tiếp tục tồn tại **trong modern không session**.
-- **ChatClient conversation:** lịch sử hội thoại và vòng model–tool; không đồng nghĩa với MCP session hay ID của user.
+- **MCP protocol session:** logical session between MCP Client and Server in the handshake era, optionally identified via an HTTP session ID.
+- **HTTP/TCP connection or SSE stream:** transport channel; a single legacy MCP session may span many HTTP requests/streams.
+- **Business state:** shopping carts, drafts, orders, jobs, and approvals; these can persist **even in sessionless modern mode**.
+- **`ChatClient` conversation:** chat history and model–tool loops; distinct from MCP sessions or user IDs.
 
-Không dùng `Mcp-Session-Id` hoặc JSON-RPC `id` để phân quyền nghiệp vụ thay actor đã xác thực.
+Never use `Mcp-Session-Id` or JSON-RPC `id` for business authorization in place of an authenticated actor.
 
-## 2. Legacy Streamable HTTP: session được cấp thế nào?
+## 2. Legacy Streamable HTTP: How Sessions Are Issued
 
-Client `2025-11-25` có thể khởi tạo:
+A `2025-11-25` client may initialize:
 
 ~~~http
 POST /mcp HTTP/1.1
@@ -58,7 +58,7 @@ Accept: application/json, text/event-stream
 {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"support-app","version":"1.0"}}}
 ~~~
 
-Server **có thể** phản hồi với session ID trong HTTP response chứa `InitializeResult`:
+The server **may** respond with a session ID in the HTTP response carrying `InitializeResult`:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -68,7 +68,7 @@ Mcp-Session-Id: opaque-7c19
 {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-11-25","capabilities":{"tools":{}},"serverInfo":{"name":"orders-mcp","version":"1.0"}}}
 ~~~
 
-Session ID ở đây chỉ để minh họa; production cần ID khó đoán, hợp lệ theo spec, không tiết lộ nội bộ. Nếu server **đã cấp** ID, client phải gửi lại trên các HTTP requests tiếp theo:
+The session ID here is illustrative; production requires unpredictable, spec-compliant IDs that reveal no internal details. If the server **issues** an ID, the client must include it on subsequent HTTP requests:
 
 ~~~http
 POST /mcp HTTP/1.1
@@ -80,23 +80,23 @@ Accept: application/json, text/event-stream
 {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_order_status","arguments":{"orderId":"ORD-101"}}}
 ~~~
 
-Đây là phần `tools/call` sau khi client đã hoàn thành `notifications/initialized`. Không phải mọi server legacy đều cấp header session; nếu không cấp thì client **không tự sinh** một giá trị và coi đó là ID do server sở hữu.
+This `tools/call` occurs after the client sends `notifications/initialized`. Not every legacy server issues a session header; if none is issued, the client **must not fabricate** one and treat it as server-owned.
 
-### 2.1. Phân biệt 400, 404 và 405
+### 2.1. Distinguishing 400, 404, and 405
 
-| Tình huống `2025-11-25` | Hành vi giao thức | Ứng xử |
+| `2025-11-25` Scenario | Protocol Behavior | Handling |
 | --- | --- | --- |
-| Server yêu cầu session nhưng thiếu header (ngoài initialize) | Server **nên** trả HTTP 400 | Kiểm client/proxy và lifecycle |
-| Session đã chấm dứt/không tồn tại | Server **phải** trả HTTP 404 | Client **phải** khởi tạo lại `initialize` không mang ID cũ |
-| Client gửi `DELETE` để kết thúc session | Có thể trả 405 nếu không hỗ trợ | Không coi 405 là backend tool failure |
+| Server requires session but header missing (outside initialize) | Server **should** return HTTP 400 | Inspect client/proxy and lifecycle |
+| Session terminated or non-existent | Server **must** return HTTP 404 | Client **must** re-run `initialize` without the old ID |
+| Client sends `DELETE` to end session | May return 405 if unsupported | Do not treat 405 as a backend tool failure |
 
-**404 vì session expired** không giống 404 do path sai. Phân loại dựa trên HTTP context, session header và phase, không retry vô hạn cùng ID đã chết.
+**404 due to an expired session** is not the same as 404 from a wrong URL path. Classify using HTTP context, session headers, and lifecycle phase; never infinitely retry with a dead session ID.
 
-### 2.2. Mất session không chứng minh nghiệp vụ thất bại
+### 2.2. Losing a Session Does Not Prove Business Failure
 
-Nếu `create_return_request` đã commit trên server trước khi proxy cắt response, client có thể mất session và nhận 404 ở lần kế tiếp. **Không được suy “transaction đã rollback”**. Cần idempotency/status lookup ở backend để biết kết quả.
+If `create_return_request` committed on the server before a proxy severed the response, the client may lose its session and receive 404 on the next call. **Never assume "the transaction rolled back".** Query backend idempotency/status records to confirm the outcome.
 
-## 3. Vì sao load balancing round-robin có thể làm hỏng legacy?
+## 3. Why Round-Robin Load Balancing Breaks Legacy Mode
 
 ~~~mermaid
 sequenceDiagram
@@ -110,28 +110,28 @@ sequenceDiagram
     C->>LB: tools/call + S7
     LB->>B: Round-robin
     B-->>C: 404 unknown session
-    Note over C: B không biết S7 do A lưu trong memory
+    Note over C: B does not know S7 stored in A's memory
 ~~~
 
-Nếu MCP Server giữ session runtime trong tiến trình, request S7 đến pod-B sẽ không tìm thấy runtime session đã được tạo ở pod-A. Tăng từ 1 lên 3 replicas có thể **giảm độ tin cậy**, dù mọi pod đều healthy.
+If the MCP Server keeps runtime sessions in process memory, a request carrying `S7` routed to `pod-B` will not find the runtime session created on `pod-A`. Scaling from 1 to 3 replicas can **reduce reliability** even while every pod is healthy.
 
-### 3.1. Cần chia sẻ những loại state nào?
+### 3.1. Which Types of State Must Be Shared?
 
-| State | Ví dụ | Có chuyển qua Redis key-value là xong? |
+| State | Example | Solved by Redis Key-Value Alone? |
 | --- | --- | --- |
-| Mapping session ID → owner | `S7 → pod-A` | Có thể làm session-aware router |
-| Negotiated protocol/capabilities | Context của SDK session | Chỉ khi SDK hỗ trợ khôi phục từ store |
-| HTTP SSE stream đang mở | Socket thuộc pod-A | **Không**; socket không dịch chuyển qua Redis |
-| Pending elicitation/sampling | Server-to-client exchange | Cần session-aware runtime design |
-| Progress/event replay | Events cho một SSE stream | Cần event store và replay semantics |
-| Business return draft | `draftId` | Nên lưu shared backend |
-| Idempotency record | Key + payload + outcome | Nên lưu shared durable/transactional store |
+| Session ID → owner mapping | `S7 → pod-A` | Enables building a session-aware router |
+| Negotiated protocol/capabilities | SDK session context | Only if the SDK supports restoring from a store |
+| Open HTTP SSE stream | Socket owned by `pod-A` | **No**; live sockets do not move via Redis |
+| Pending elicitation/sampling | Server-to-client exchange | Requires session-aware runtime design |
+| Progress/event replay | Events for an SSE stream | Requires an event store and replay semantics |
+| Business return draft | `draftId` | Should live in a shared backend |
+| Idempotency record | Key + payload + outcome | Should live in a shared durable/transactional store |
 
-**Redis ghi session ID không tự đồng bộ state của SDK hoặc di chuyển open SSE connection**. Chọn routing hoặc transport có implementation thích hợp.
+**Writing a session ID to Redis does not synchronize SDK state or migrate open SSE sockets.** Choose routing or transports with appropriate implementations.
 
-## 4. Chiến lược A: session affinity cho server legacy
+## 4. Strategy A: Session Affinity for Legacy Servers
 
-Trong mô hình này, mọi HTTP requests có session S7 được route về owner pod-A, kể cả POST, GET/SSE và DELETE nếu được dùng:
+In this model, all HTTP requests carrying session `S7` are routed to owner `pod-A`, including POST, GET/SSE, and DELETE if used:
 
 ~~~mermaid
 flowchart TD
@@ -142,19 +142,19 @@ flowchart TD
     Gateway -.-> C["pod-C does not own S7"]
 ~~~
 
-**Ưu điểm:** tương thích khi runtime giữ session in-memory; ít sửa handler. **Nhược điểm:** pinning làm lệch tải, active SSE streams khó drain, pod crash làm mất phiên và scale-down cần special policy.
+**Pros:** compatible when the runtime keeps sessions in memory; minimal handler changes. **Cons:** pinning skews load, active SSE streams are hard to drain, pod crashes destroy sessions, and scale-down needs special policies.
 
-### 4.1. Cookie affinity có đủ không?
+### 4.1. Are Sticky Cookies Enough?
 
-Một ingress có thể hỗ trợ sticky cookies, nhưng MCP Client SDK **không bắt buộc** phải quản lý cookie giống trình duyệt. Nếu client không gửi cookie từ initialize sang `tools/call` hoặc GET SSE, affinity thất bại. Vì vậy **test với client SDK thật** trước khi chọn cookie-based routing.
+An ingress may support sticky cookies, yet an MCP Client SDK is **not required** to behave like a browser cookie jar. If the client fails to send the cookie from `initialize` onto `tools/call` or GET SSE, affinity breaks. Always **test with the real Client SDK** before choosing cookie-based routing.
 
-### 4.2. Không hash tùy ý session ID tới pods
+### 4.2. Never Arbitrarily Hash Session IDs to Pods
 
-Giả sử pod-A cấp một session ID ngẫu nhiên. Việc route `hash(sessionId) % replicaCount` **không đảm bảo** chọn A. Cần **session owner directory** hoặc định dạng ID có owner/shard được tạo theo thiết kế an toàn. Một header chưa được xác thực không tự được dùng làm permission.
+Suppose `pod-A` issues a random session ID. Routing via `hash(sessionId) % replicaCount` **does not guarantee** landing back on `A`. You need a **session owner directory** or a securely designed shard-encoded ID format. An unauthenticated header must never be treated as authorization.
 
-## 5. Chiến lược B: session-aware gateway có owner directory
+## 5. Strategy B: Session-Aware Gateway with an Owner Directory
 
-Một gateway do đội platform triển khai có thể lưu mapping:
+A platform-operated gateway can maintain a mapping:
 
 ~~~text
 On initialize response from pod-A:
@@ -172,24 +172,24 @@ On expired/unknown S7:
     allow client to reinitialize without old ID
 ~~~
 
-Đây là **pseudocode ứng dụng**, không phải chức năng mặc định của Kubernetes Service hay Spring AI starter.
+This is **application pseudocode**, not a built-in feature of Kubernetes Service or a Spring AI starter.
 
-Các điểm cần kiểm:
+Things to verify:
 
-- Session mapping có TTL, owner generation và cleanup khi server kết thúc session.
-- Khi pod owner chết, mapping bị invalid; không pin vĩnh viễn vào endpoint không tồn tại.
-- Gắn owner lookup với principal/tenant/context đã được xác thực.
-- Không dùng raw session ID làm metric label; tránh logging raw session IDs/secrets.
-- Có đường xử lý rolling drain cho old sessions, new sessions và network partition.
-- Gateway không giả vờ khôi phục một session runtime mà SDK không hỗ trợ.
+- Session mappings have TTLs, owner generations, and cleanup on session termination.
+- When an owner pod dies, its mappings invalidate; never pin permanently to dead endpoints.
+- Bind owner lookups to authenticated principals/tenants/contexts.
+- Never use raw session IDs as metric labels; keep raw session IDs and secrets out of logs.
+- Handle rolling drains for existing sessions, new sessions, and network partitions.
+- The gateway must not pretend to reconstruct runtime session state unsupported by the SDK.
 
-### 5.1. Chia sẻ session ở tầng SDK có dễ không?
+### 5.1. Is SDK-Layer Session Sharing Easy?
 
-Phải xác minh SDK transport có extension/shared session store **với đầy đủ runtime semantics**. Một cache ghi `sessionId → metadata` chưa đủ cho open streams, pending server-to-client requests, progress và per-client state. Nếu không có distributed session implementation tương thích, **session affinity** có thể an toàn/đơn giản hơn.
+Verify whether the SDK transport provides a shared session store extension **with full runtime semantics**. Caching `sessionId → metadata` is not enough for open streams, pending server-to-client requests, progress updates, and per-client state. Without a compatible distributed session implementation, **session affinity** can be safer and simpler.
 
-## 6. Chiến lược C: Spring AI `STATELESS` cho legacy
+## 6. Strategy C: Spring AI `STATELESS` for Legacy
 
-Spring AI có mode HTTP `STATELESS` hướng tới request/response không giữ session qua các lần gọi, phù hợp cloud-native:
+Spring AI provides a `STATELESS` HTTP server mode geared toward request/response execution without cross-call sessions for cloud-native deployments:
 
 ~~~yaml
 spring:
@@ -200,19 +200,19 @@ spring:
         protocol: STATELESS
 ~~~
 
-`STATELESS` trong Spring AI là **mode của starter**, khác `MODERN` theo revision `2026-07-28`. Trong các phiên bản server stateless được tài liệu hỗ trợ:
+`STATELESS` in Spring AI is a **starter mode**, distinct from `MODERN` per the `2026-07-28` revision. In documented stateless server builds:
 
-- Không duy trì MCP session giữa các requests.
-- Có thể phục vụ tools/resources/prompts mang tính request-local.
-- Có hạn chế đối với server-to-client message requests (ví dụ elicitation, sampling, ping ở giao thức cũ).
-- Không thể giữ business state quan trọng trong field của một singleton/pod mà mong replica khác đọc được.
-- Cần test client/SDK support và khả năng stream/notification đúng use case.
+- No MCP session is retained across requests.
+- Serves request-local tools/resources/prompts.
+- Has limitations for server-to-client message requests (such as legacy elicitation, sampling, or ping).
+- Cannot store critical business state in singleton/pod fields and expect another replica to read it.
+- Must test client/SDK support and stream/notification needs for your exact use case.
 
-Đừng tự coi property `protocol: STATELESS` là cơ chế authentication, distributed transaction hay hỗ trợ toàn bộ features của `STREAMABLE`.
+Never mistake `protocol: STATELESS` for authentication, distributed transactions, or full feature parity with `STREAMABLE`.
 
-## 7. Legacy SSE, Last-Event-ID và session routing
+## 7. Legacy SSE, `Last-Event-ID`, and Session Routing
 
-Trong handshake-era, Streamable HTTP có thể dùng GET/SSE và POST response streams. Khi server hỗ trợ resumability, client có thể gửi `Last-Event-ID` để khôi phục đúng stream:
+In the handshake era, Streamable HTTP can use GET/SSE and POST response streams. When the server supports resumability, clients may send `Last-Event-ID` to resume the right stream:
 
 ~~~http
 GET /mcp HTTP/1.1
@@ -222,24 +222,24 @@ MCP-Protocol-Version: 2025-11-25
 Last-Event-ID: stream-3-event-57
 ~~~
 
-**Đây là ví dụ legacy**, không bảo đảm mọi SDK/server đã có event store. Nếu resume được hỗ trợ:
+**This is a legacy example**; not every SDK/server provides an event store. When resumption is supported:
 
-1. Server phải giữ/retrieve events và nhận diện đúng originating stream.
-2. Không replay một event sang session/stream/tenant khác.
-3. Event IDs và retention phải phù hợp timeout/reconnect.
-4. Không gửi lại cùng message qua nhiều streams không đúng contract.
-5. Việc đứt stream không mặc nhiên nghĩa là client đã cancel operation.
+1. The server persists/retrieves events and identifies the exact originating stream.
+2. Never replay an event to another session, stream, or tenant.
+3. Event IDs and retention match timeout/reconnect windows.
+4. Never re-send the same message across multiple streams outside the contract.
+5. A dropped stream does not automatically mean the client canceled the operation.
 
-Với pod-A đang giữ SSE socket, Redis có thể lưu events nhưng **không di chuyển socket**. Một client reconnect sang pod-B chỉ hoạt động nếu SDK/replay architecture thật sự hỗ trợ.
+When `pod-A` holds the SSE socket, Redis can store events yet **cannot transfer the socket**. Reconnecting to `pod-B` works only if the SDK and replay architecture truly support cross-pod resumption.
 
-**Modern `2026-07-28` đã bỏ cơ chế resume `Last-Event-ID` kiểu legacy.** Không áp cùng test resume cho hai eras; khi modern stream đứt, xử lý outcome và tái gửi request theo idempotency/authorization policy, không giả định có stream replay.
+**Modern `2026-07-28` removed legacy `Last-Event-ID` resumption.** Do not apply identical resume tests across both eras; when a modern stream drops, resolve the outcome and re-issue requests per idempotency/authorization policy rather than assuming stream replay.
 
-## 8. Spring AI cấu hình legacy Streamable HTTP
+## 8. Spring AI Configuration for Legacy Streamable HTTP
 
-Ví dụ với WebMVC starter:
+Example with the WebMVC starter:
 
 ~~~xml
-<!-- Cần Spring AI BOM / Spring Boot version phù hợp -->
+<!-- Requires matching Spring AI BOM / Spring Boot version -->
 <dependency>
   <groupId>org.springframework.ai</groupId>
   <artifactId>spring-ai-starter-mcp-server-webmvc</artifactId>
@@ -259,9 +259,9 @@ spring:
           mcp-endpoint: /mcp
 ~~~
 
-Server `STREAMABLE` dùng các phương thức/transport legacy theo version được hỗ trợ. **Nó không tự bật session-aware ingress hoặc distributed session store**. Nếu dùng WebFlux, chọn starter `spring-ai-starter-mcp-server-webflux` và xử lý reactive/non-blocking phù hợp; `type: SYNC/ASYNC` thay đổi lập trình model, không phải lựa chọn session routing.
+A `STREAMABLE` server uses legacy transport/protocol mechanics per your supported version. **It does not automatically enable session-aware ingress or a distributed session store.** If using WebFlux, choose `spring-ai-starter-mcp-server-webflux` with proper reactive/non-blocking handling; `type: SYNC/ASYNC` changes the programming model, not session routing.
 
-Client legacy theo cấu hình được tài liệu mô tả có thể dùng:
+Documented legacy client configuration can look like:
 
 ~~~yaml
 spring:
@@ -275,13 +275,13 @@ spring:
               endpoint: /mcp
 ~~~
 
-Không chèn một `Mcp-Session-Id` tĩnh bằng WebClient filter. **Transport MCP Client phải quản lý initialize/headers/lifecycle**, rồi gateway route theo owner nếu server cấp session ID.
+Never inject a static `Mcp-Session-Id` via a WebClient filter. **The MCP Client transport must manage initialize/headers/lifecycle**, while the gateway routes by owner when the server issues a session ID.
 
-## 9. Modern 2026-07-28: mỗi request tự mô tả
+## 9. Modern `2026-07-28`: Every Request Is Self-Describing
 
-Trong modern, **không có `initialize`, `notifications/initialized` hay `Mcp-Session-Id`**. Client có thể gọi `server/discover` để học capabilities/versions, nhưng đó không phải handshake tạo phiên.
+In modern mode, **there is no `initialize`, `notifications/initialized`, or `Mcp-Session-Id`**. Clients can call `server/discover` to learn capabilities and versions, though that is not a session-creating handshake.
 
-Ví dụ một modern request rút gọn:
+Abbreviated modern request example:
 
 ~~~http
 POST /mcp HTTP/1.1
@@ -295,7 +295,7 @@ Mcp-Name: get_order_status
 {"jsonrpc":"2.0","id":101,"method":"tools/call","params":{"name":"get_order_status","arguments":{"orderId":"ORD-101"},"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{},"io.modelcontextprotocol/clientInfo":{"name":"support-app","version":"1.0"}}}}
 ~~~
 
-Response minh họa khi tool hoàn tất:
+Illustrative response when a tool completes:
 
 ~~~json
 {
@@ -306,29 +306,29 @@ Response minh họa khi tool hoàn tất:
     "content": [
       {
         "type": "text",
-        "text": "Đơn ORD-101 đang được vận chuyển."
+        "text": "Order ORD-101 is in transit."
       }
     ]
   }
 }
 ~~~
 
-`resultType: complete` của modern phân biệt với `input_required` khi cần thêm thông tin. Không thêm `resultType` như yêu cầu bắt buộc của mọi legacy `2025-11-25` response.
+Modern `resultType: complete` contrasts with `input_required` when additional input is needed. Do not add `resultType` as a mandatory expectation for legacy `2025-11-25` responses.
 
-### 9.1. Per-request metadata và HTTP headers
+### 9.1. Per-Request Metadata and HTTP Headers
 
-| Vị trí | Trường | Ý nghĩa |
+| Location | Field | Meaning |
 | --- | --- | --- |
-| HTTP | `MCP-Protocol-Version` | Phiên bản, phải khớp `_meta` |
-| HTTP | `Mcp-Method` | Tên JSON-RPC method, phục vụ routing |
-| HTTP khi áp dụng | `Mcp-Name` | Tool/prompt/resource tương ứng |
-| `params._meta` | `io.modelcontextprotocol/protocolVersion` | Version cho request |
-| `params._meta` | `io.modelcontextprotocol/clientCapabilities` | Client capabilities liên quan |
-| `params._meta` | `io.modelcontextprotocol/clientInfo` | Client identity metadata, nếu gửi |
+| HTTP | `MCP-Protocol-Version` | Protocol version; must match `_meta` |
+| HTTP | `Mcp-Method` | JSON-RPC method name, aids routing |
+| HTTP (when applicable) | `Mcp-Name` | Target tool/prompt/resource name |
+| `params._meta` | `io.modelcontextprotocol/protocolVersion` | Request protocol version |
+| `params._meta` | `io.modelcontextprotocol/clientCapabilities` | Relevant client capabilities |
+| `params._meta` | `io.modelcontextprotocol/clientInfo` | Client identity metadata, if sent |
 
-Server cần kiểm **header/body agreement**. Modern `HeaderMismatch` (`-32020`) không phải business authorization error. `Mcp-Method`/`Mcp-Name` giúp gateway route, **không tự cấp quyền** hoặc đảm bảo caller được phép truy cập tool.
+The server must verify **header/body agreement**. Modern `HeaderMismatch` (`-32020`) is not a business authorization error. `Mcp-Method`/`Mcp-Name` assist gateway routing—they **do not grant permissions** or prove the caller can invoke the tool.
 
-### 9.2. Round-robin trong modern
+### 9.2. Round-Robin in Modern Mode
 
 ~~~mermaid
 sequenceDiagram
@@ -345,11 +345,11 @@ sequenceDiagram
     B-->>C: Tool result
 ~~~
 
-**Protocol không đòi sticky routing**, vì mỗi request tự chứa version/capabilities. Nhưng nếu pod-A giữ business draft trong RAM và pod-B không truy cập được, ứng dụng vẫn lỗi. Modern giải quyết **protocol session requirement**, không tự đồng bộ database, authentication policy, secrets hoặc business transactions.
+**The protocol requires no sticky routing**, because every request carries its own version and capabilities. However, if `pod-A` keeps a business draft in RAM and `pod-B` cannot access it, the app still fails. Modern solves **the protocol-session requirement**, not database synchronization, auth policies, secrets, or business transactions.
 
-## 10. Modern MRTR: yêu cầu shared request-state secret
+## 10. Modern MRTR: Shared Request-State Secret Requirement
 
-Modern dùng **Multi Round-Trip Requests (MRTR)** để yêu cầu thêm client input mà không cần server-initiated request qua một session. Handler có thể trả `resultType: input_required`, chứa yêu cầu elicitation và `requestState` đã được server niêm phong; client gửi `inputResponses` ở lần gọi sau.
+Modern uses **Multi Round-Trip Requests (MRTR)** to request further client input without requiring server-initiated requests over a persistent session. A handler may return `resultType: input_required` containing an elicitation prompt and a server-sealed `requestState`; the client submits `inputResponses` on the follow-up call.
 
 ~~~mermaid
 sequenceDiagram
@@ -360,16 +360,16 @@ sequenceDiagram
     C->>LB: tools/call draft_return
     LB->>A: Forward
     A-->>C: input_required + sealed requestState
-    Note over C: UI ghi nhận input/confirmation hợp lệ
+    Note over C: UI collects valid input/confirmation
     C->>LB: tools/call with inputResponses + requestState
     LB->>B: Forward
     B->>B: Verify state, actor and domain policy
     B-->>C: complete result
 ~~~
 
-Trong Spring AI modern server được tài liệu mô tả, có property `spring.ai.mcp.server.modern.request-state-secret`. Khi không cấu hình, server có thể tạo khóa ngẫu nhiên **theo instance**: pod-B **không thể** xác thực `requestState` do pod-A phát và continuation phải quay lại A. Điều này làm xuất hiện **affinity requirement ở mức implementation dù modern protocol stateless**.
+In documented Spring AI modern servers, there is a `spring.ai.mcp.server.modern.request-state-secret` property. When unconfigured, the server may generate a random **per-instance** key: `pod-B` **cannot** verify a `requestState` sealed by `pod-A`, forcing continuations back to `A`. That reintroduces an **implementation-level affinity requirement despite a stateless modern protocol**.
 
-Ví dụ cấu hình secrets chung:
+Example shared secret configuration:
 
 ~~~yaml
 spring:
@@ -382,45 +382,45 @@ spring:
           request-state-ttl: 10m
 ~~~
 
-Thư viện/tài liệu hiện hành có yêu cầu khóa `request-state-secret` tối thiểu 32 bytes cho phương án này; dùng secret manager hoặc Kubernetes Secret, cấp quyền đọc hẹp. Các replicas phải sử dụng **khóa tương thích**, có kế hoạch rotation/TTL và kiểm API SDK thực tế.
+Current library docs require at least 32 bytes for `request-state-secret` in this mechanism; inject via a secret manager or Kubernetes Secret with tight read permissions. All replicas must share **compatible keys** with a rotation/TTL plan, verified against your actual SDK API.
 
-**Không nhầm sealed requestState với business approval:** tiếp tục kiểm principal, tenant, object, xác nhận người dùng và hiệu lực ở round thứ hai. Nếu secret đổi khi rolling deploy, pending continuations có thể thất bại; không tự giả định SDK hỗ trợ multi-key keyring.
+**Never confuse a sealed `requestState` with business approval:** still verify principal, tenant, object ownership, user confirmation, and validity on the second round. If the secret rotates mid-rollout, pending continuations can fail; never assume the SDK supports a multi-key keyring automatically.
 
-### 10.1. MRTR không được dùng làm thăm dò có side effect
+### 10.1. Never Use MRTR as a Side-Effecting Probe
 
-Khi test pod-A → pod-B, dùng fixture an toàn. Nếu tool tạo refund, bắt buộc giữ idempotency, confirmation và transaction; việc continuation được xác nhận crypto **không cho phép** chạy thao tác tài chính tùy tiện.
+When testing `pod-A → pod-B`, use safe fixtures. If a tool issues refunds, keep idempotency, confirmation, and transactions intact; cryptographic verification of a continuation **never authorizes** bypassing financial guardrails.
 
-## 11. Modern subscriptions/listen và cache catalog
+## 11. Modern `subscriptions/listen` and Catalog Caching
 
-Modern sử dụng `subscriptions/listen` cho các notifications theo subscribe/notify (như list changed/resource updated); không dùng legacy GET SSE session để broadcast tự do. Một listen request có thể có response stream kéo dài:
+Modern uses `subscriptions/listen` for subscribe/notify updates (such as list-changed or resource-updated notifications), rather than legacy GET SSE sessions broadcasting freely. A listen request can hold an open response stream:
 
-- Stream hiện mở thuộc **instance đang giữ HTTP response đó**.
-- Khi pod chết hoặc connection ngắt, client cần **re-subscribe** theo contract/SDK, không tự chuyển socket sang pod khác.
-- Nếu pod-B thay đổi catalog nhưng subscription đang ở pod-A, cần shared event bus hoặc cơ chế phân phối events xuyên replicas để subscriber nhận đúng.
-- Events và subscriptions phải có lifecycle, authorization, TTL/limits và bảo vệ cross-tenant.
-- Reverse proxy idle timeout/keepalive phải phù hợp với long-lived streams; graceful shutdown phải xử lý streams.
+- That open stream belongs to **the instance holding the HTTP response**.
+- If the pod dies or the connection drops, the client must **re-subscribe** per contract/SDK; sockets do not migrate between pods.
+- If `pod-B` updates the catalog while a subscriber listens on `pod-A`, a shared event bus or cross-replica distribution mechanism is needed so subscribers receive updates.
+- Events and subscriptions require lifecycles, authorization, TTLs/caps, and cross-tenant isolation.
+- Reverse proxy idle timeouts/keepalives must accommodate long-lived streams, and graceful shutdown must drain streams cleanly.
 
-### 11.1. Modern cache hints
+### 11.1. Modern Cache Hints
 
-`tools/list`, `prompts/list` và `resources/list` có thể mang `ttlMs` và `cacheScope` theo modern revision. Khi scale-out:
+`tools/list`, `prompts/list`, and `resources/list` may include `ttlMs` and `cacheScope` under the modern revision. During scale-out:
 
-1. Các replicas phải công bố schemas tương thích trong thời gian mixed-version rollout.
-2. `PUBLIC` chỉ áp dụng nếu dữ liệu thực sự công khai; tenant-specific catalog phải có scope riêng.
-3. TTL/cache invalidation cần nhất quán với event notifications và quyền.
-4. Catalog cache không thay server-side authorization tại `tools/call`.
+1. Replicas must expose compatible schemas during mixed-version rollouts.
+2. Use `PUBLIC` only when data is genuinely public; tenant-specific catalogs require private scoping.
+3. Cache TTLs/invalidation must stay consistent with event notifications and permissions.
+4. Catalog caching never replaces server-side authorization during `tools/call`.
 
-**Modern stateless không đồng nghĩa không có streaming**: streams thuộc từng request, không phải protocol-level session. Legacy `Last-Event-ID` và modern `subscriptions/listen` là các cơ chế khác nhau.
+**Modern statelessness does not mean zero streaming**: streams are scoped to individual requests rather than protocol-level sessions. Legacy `Last-Event-ID` and modern `subscriptions/listen` are distinct mechanisms.
 
-## 12. Business state phải nằm ở explicit handles/shared backend
+## 12. Business State Must Live in Explicit Handles and Shared Backends
 
-Ví dụ một quy trình hoàn trả:
+Example return workflow:
 
 ~~~text
 prepare_return(orderId) -> {"draftId":"DRAFT-42"}
 submit_return(draftId, idempotencyKey) -> {"returnRequestId":"RET-98"}
 ~~~
 
-`draftId` là **application handle**, không phải `Mcp-Session-Id`. Mỗi replica cần lấy draft bằng ID từ shared backend rồi **kiểm actor/tenant/ownership/expiry/state** trước khi đọc hoặc cập nhật.
+`draftId` is an **application handle**, not `Mcp-Session-Id`. Every replica loads the draft by ID from the shared backend and **verifies actor, tenant, ownership, expiry, and state** before reading or updating it.
 
 ~~~text
 return_draft:
@@ -442,9 +442,9 @@ idempotency_record:
   result_reference
 ~~~
 
-Đây là **domain schema gợi ý**, không phải MCP schema. Với nhiều replicas, cần unique constraints/optimistic locking hoặc transaction/lease thích hợp; `ConcurrentHashMap` trong một JVM không đủ bảo vệ chống double-submit.
+This is a **suggested domain schema**, not an MCP schema. Across multiple replicas, enforce unique constraints, optimistic locking, or transactions/leases; an in-JVM `ConcurrentHashMap` cannot prevent double-submits.
 
-### 12.1. Java service minh họa
+### 12.1. Illustrative Java Service
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -477,11 +477,11 @@ public class ReturnDraftService {
 }
 ~~~
 
-`ReturnDraftRepository`, `ReturnDraft`, `ReturnPolicy`, `AuthenticatedActor`, `ReturnDraftView` và exception đều là **types do ứng dụng định nghĩa**, cần triển khai thật. Đoạn code minh họa vì sao không dựa vào session map SDK để lấy business object. Với write operation phải có confirmation, idempotency, concurrency controls và audit.
+`ReturnDraftRepository`, `ReturnDraft`, `ReturnPolicy`, `AuthenticatedActor`, `ReturnDraftView`, and the exception are **application-defined types** requiring real implementations. This snippet illustrates why you never look up business objects from an SDK session map. Write operations additionally require confirmation, idempotency, concurrency controls, and auditing.
 
-## 13. Cấu hình Spring AI MCP Server và Client modern
+## 13. Configuring Modern Spring AI MCP Server and Client
 
-Theo tài liệu Spring AI hỗ trợ MCP revision `2026-07-28`, một WebMVC server có thể dùng:
+Per Spring AI docs supporting MCP revision `2026-07-28`, a WebMVC server may use:
 
 ~~~yaml
 spring:
@@ -499,9 +499,9 @@ spring:
           list-ttl: 0
 ~~~
 
-Chọn starter `spring-ai-starter-mcp-server-webmvc` hoặc `spring-ai-starter-mcp-server-webflux` phù hợp execution model. Spring AI modern dùng API SDK mới, nên phải khóa Spring AI/MCP Java SDK phiên bản tương thích và test đăng ký `@McpTool`/`@McpResource`/`@McpPrompt` qua transport thật.
+Pick `spring-ai-starter-mcp-server-webmvc` or `spring-ai-starter-mcp-server-webflux` matching your execution model. Spring AI modern relies on newer SDK APIs, so pin compatible Spring AI and MCP Java SDK versions and test `@McpTool`/`@McpResource`/`@McpPrompt` registration over the real transport.
 
-Client modern ở các Spring AI versions có property này:
+A modern client in Spring AI versions supporting this property can use:
 
 ~~~yaml
 spring:
@@ -516,26 +516,26 @@ spring:
               protocol: MODERN
 ~~~
 
-Điểm cần chú ý:
+Key points to watch:
 
-- `protocol: MODERN` là **lựa chọn phiên bản** ở connection, không phải chỉ thị “bỏ session bằng cách xóa header” đối với server legacy.
-- Với modern, client không chờ `initialize` và server không được yêu cầu `Mcp-Session-Id`.
-- Nếu Spring AI starter cũ không nhận property này, **không suy** rằng client đã chuyển sang modern.
-- `request-state-secret` phải lấy từ secret manager, không để literal trong source control.
-- `server/discover` và mọi client capabilities cần được kiểm theo version, không giả định toàn bộ MCP SDKs tự động fallback cùng cách.
-- Kết nối qua TLS, kiểm authority/audience/Origin và domain authorization độc lập với transport session.
+- `protocol: MODERN` is a **connection protocol choice**, not a directive to "strip session headers" when talking to a legacy server.
+- In modern mode, clients do not wait for `initialize` and servers must not require `Mcp-Session-Id`.
+- If an older Spring AI starter ignores this property, **do not assume** the client switched to modern.
+- Fetch `request-state-secret` from a secret manager; never hardcode literals in source control.
+- Verify `server/discover` and client capabilities per version; never assume all MCP SDKs fall back identically.
+- Connect over TLS and enforce authority, audience, Origin, and domain authorization independently of transport sessions.
 
-### 13.1. Modern có thể chạy STDIO không?
+### 13.1. Can Modern Run Over STDIO?
 
-Có thể, với starter/SDK hỗ trợ. Tuy nhiên **STDIO không phải HTTP round-robin load balancing**: client/host khởi chạy tiến trình và giao tiếp qua pipes. Mở rộng ngang STDIO là mở rộng số host/processes hoặc chuyển use case sang HTTP service được điều phối. Ở modern, một STDIO process không được suy rằng mọi requests qua nó cùng một conversation/session.
+Yes, with supporting starters/SDKs. However, **STDIO is not HTTP round-robin load balancing**: the client/host spawns a child process and talks over pipes. Scaling STDIO horizontally means scaling host processes or shifting the workload to an orchestrated HTTP service. Even in modern mode, never assume every request passing over an STDIO process belongs to the same conversation or user session.
 
-### 13.2. Không lấy chỉ số initialize làm thước đo modern
+### 13.2. Do Not Judge Modern Health by `initialize` Metrics
 
-Một dashboard có `initialize_success_rate=0` có thể **bình thường với modern**, vì protocol bỏ initialize. Đo `server/discover` (nếu dùng), per-request validation, model tool calls, in-flight operations, errors và business outcomes.
+A dashboard showing `initialize_success_rate=0` can be **completely normal in modern mode**, because the protocol omits `initialize`. Measure `server/discover` (if used), per-request validation, model tool calls, in-flight operations, errors, and business outcomes instead.
 
-## 14. Version-aware gateway khi phục vụ cả legacy và modern
+## 14. Version-Aware Gateway When Serving Both Legacy and Modern
 
-Trong giai đoạn nâng cấp, có thể có hai nhóm clients cùng tồn tại. Một kiến trúc dễ kiểm là tách endpoints hoặc pools:
+During a migration, both client eras may coexist. A clean, testable architecture separates endpoints or pools:
 
 ~~~mermaid
 flowchart TD
@@ -547,26 +547,26 @@ flowchart TD
     Modern --> DB
 ~~~
 
-Ví dụ `/mcp/legacy` và `/mcp/modern` là **đường dẫn gợi ý**, không phải endpoints mặc định mà Spring AI sinh ra cùng lúc. Nếu cùng một endpoint phải nói hai eras, cần SDK/server/gateway **thực sự hỗ trợ** version negotiation/routing và bộ integration tests đầy đủ.
+Paths such as `/mcp/legacy` and `/mcp/modern` are **suggested routes**, not endpoints automatically created simultaneously by Spring AI. If a single endpoint must speak both eras, verify the SDK/server/gateway **genuinely supports** version negotiation/routing and back it with thorough integration tests.
 
-### 14.1. Quy tắc điều phối theo loại request
+### 14.1. Dispatch Rules by Request Type
 
-| Request | Quy tắc hợp lý |
+| Request | Sound Rule |
 | --- | --- |
-| Legacy `initialize` chưa có session ID | Chọn replica có thể nhận phiên mới |
-| Legacy request mang session ID | Route về owner hoặc distributed session runtime tương thích |
-| Legacy không có ID nhưng server yêu cầu | Không tự gán session; từ chối theo policy |
-| Legacy session unknown/expired | 404/reinitialize, không thử random pod |
-| Modern `2026-07-28` POST hợp lệ | Any healthy compatible replica |
-| Modern MRTR continuation | Any replica **nếu** sealed-state secret và backend tương thích |
-| Modern `subscriptions/listen` | Duy trì response stream của một request, re-subscribe khi đứt |
-| Body/header/version mismatch | Reject, không silent downgrade |
+| Legacy `initialize` without session ID | Pick a replica able to accept a new session |
+| Legacy request carrying session ID | Route to owner or compatible distributed session runtime |
+| Legacy missing ID when server requires it | Do not auto-assign a session; reject per policy |
+| Legacy session unknown/expired | Return 404 / reinitialize; never try a random pod |
+| Valid modern `2026-07-28` POST | Any healthy compatible replica |
+| Modern MRTR continuation | Any replica **provided** sealed-state secret and backend state match |
+| Modern `subscriptions/listen` | Keep single-request response stream; re-subscribe on disconnect |
+| Body/header/version mismatch | Reject; never silently downgrade |
 
-Gateway phải bảo toàn security context và kiểm đúng resource endpoint. Với modern, `Mcp-Method`/`Mcp-Name` là headers thuận tiện cho routing/metering **nhưng server phải xác minh chúng khớp JSON body**. Một header tự khai `Mcp-Name: approve_refund` không phải authorization cho tool đó.
+The gateway must preserve security context and verify the target resource endpoint. In modern mode, `Mcp-Method`/`Mcp-Name` are convenient headers for routing/metering, **yet the server must verify they match the JSON body**. A self-asserted `Mcp-Name: approve_refund` header does not authorize that tool.
 
-### 14.2. Tránh routing dựa trên cookie không được client gửi
+### 14.2. Avoid Routing on Cookies That Clients Never Send
 
-Nếu legacy dùng session-affinity cookie, chạy một test MCP Client thật:
+If legacy uses session-affinity cookies, run a real MCP Client test:
 
 ~~~text
 initialize on A
@@ -579,22 +579,22 @@ GET/SSE (if enabled)
   -> verify target pod and stream continuity
 ~~~
 
-Nếu transport SDK không giữ cookies giữa các thao tác, cần owner-aware routing dựa trên session mapping hoặc thay mô hình. **Không kết luận “ingress sticky đã bật” đồng nghĩa session routing đã đúng**.
+If the transport SDK drops cookies between calls, use owner-aware routing via session mapping or change the architecture. **Never assume "ingress sticky cookies enabled" means session routing works.**
 
-### 14.3. Khác biệt giữa session owner và pod health
+### 14.3. Distinguishing Session Owners from Pod Health
 
-Owner directory có thể vẫn trỏ `S7 → pod-A` ngay khi pod-A OOM/restart. Khi kiểm:
+An owner directory may still point `S7 → pod-A` right after `pod-A` OOMs or restarts. Verify:
 
-1. Owner còn nhận traffic được không?
-2. Session S7 còn thực sự tồn tại ở server không?
-3. Pod-A có restart cùng tên nhưng state đã mất không?
-4. Có route nhầm S7 sang generation mới không?
+1. Can the owner still accept traffic?
+2. Does session `S7` still genuinely exist on the server?
+3. Did `pod-A` restart under the same name with wiped in-memory state?
+4. Could `S7` accidentally be routed to a new pod generation?
 
-Dùng **pod UID/instance generation và lease TTL** thay vì chỉ IP/name khi phù hợp; không ủy thác việc xác nhận session tồn tại cho một cache được cập nhật chậm.
+Use **pod UIDs/instance generations and lease TTLs** rather than IP/name alone where appropriate; never trust a stale cache to confirm session existence.
 
-## 15. Kubernetes: deployment mẫu cho modern ba replicas
+## 15. Kubernetes: Sample Three-Replica Modern Deployment
 
-Ví dụ này dành cho **modern stateless HTTP**. Image, resource budgets, secrets và endpoints là giả lập; cần thay bằng cấu hình đã xác minh tại môi trường thật:
+This example targets **modern stateless HTTP**. Images, resource budgets, secrets, and endpoints are illustrative; replace them with verified environment configs:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -660,34 +660,34 @@ spec:
       targetPort: http
 ~~~
 
-**Những gì YAML này chưa làm:**
+**What this YAML does NOT provide:**
 
-- Không tạo Kubernetes Secret; phải provision với key length và access policy phù hợp.
-- Không tự bật Spring Boot Actuator readiness/liveness probes; nếu endpoints không tồn tại, toàn bộ pods có thể không ready.
-- Không tạo OAuth/TLS/Origin/DNS rebinding policy, NetworkPolicy, rate limits hoặc ingress.
-- Không tạo HPA; `replicas: 3` là ba bản sao cố định.
-- Không bảo đảm business state được shared, transactions idempotent hay SSE streams được chuyển sau crash.
-- Không bảo đảm image được ký/pin digest. Production cần supply-chain policy và secret rotation.
+- Does not create the Kubernetes Secret; provision it with valid key length and tight RBAC.
+- Does not enable Spring Boot Actuator readiness/liveness probes automatically; if those endpoints are missing, all pods will stay unready.
+- Does not configure OAuth, TLS, Origin/DNS rebinding defenses, NetworkPolicies, rate limits, or Ingress.
+- Does not configure HPA; `replicas: 3` is a fixed replica count.
+- Does not guarantee shared business state, idempotent transactions, or SSE survival across crashes.
+- Does not guarantee signed/digest-pinned images; production requires supply-chain controls and secret rotation.
 
-**Không áp nguyên mẫu lên legacy `STREAMABLE` có in-memory session.** Kubernetes Service round-robin không có hiểu biết về `Mcp-Session-Id` và có thể gây 404. Cần chọn owner-aware router/affinity hoặc chuyển sang mode/protocol phù hợp.
+**Never apply this exact template to legacy `STREAMABLE` with in-memory sessions.** Kubernetes Service round-robin knows nothing about `Mcp-Session-Id` and will trigger 404s. Add owner-aware routing/affinity or switch to an appropriate mode/protocol.
 
-### 15.1. Scale based on more than CPU
+### 15.1. Scale on More Than CPU
 
-Các chỉ số nên xét:
+Consider metrics such as:
 
-- Số active in-flight tool calls và bulkhead rejections.
+- Active in-flight tool calls and bulkhead rejections.
 - p95/p99 MCP handler latency.
-- DB pool saturation, queue length và downstream rate limits.
-- Open legacy sessions theo pod.
-- Số SSE/subscription streams đang mở.
-- Memory/GC, CPU, process restarts và errors.
-- Business success rate và unknown-outcome writes.
+- DB pool saturation, queue lengths, and downstream rate limits.
+- Open legacy sessions per pod.
+- Open SSE/subscription streams.
+- Memory/GC, CPU, process restarts, and error rates.
+- Business success rate and unknown-outcome writes.
 
-HPA custom metrics cần metrics adapter/configuration thật; không tự có chỉ vì Spring AI/Actuator. Với legacy affinity, scale-down phải hiểu **active sessions**, không chỉ CPU.
+HPA custom metrics require real metrics adapters/configs; they do not appear automatically from Spring AI/Actuator. With legacy affinity, scale-down must respect **active sessions**, not just CPU.
 
-## 16. Graceful draining và rolling shutdown
+## 16. Graceful Draining and Rolling Shutdown
 
-Khi deployment muốn xóa pod-A:
+When a deployment needs to terminate `pod-A`:
 
 ~~~text
 Legacy stateful:
@@ -705,19 +705,19 @@ Modern:
   MRTR continuation survives only if keys/backend state match
 ~~~
 
-**Readiness=false không tự là session draining.** Một ingress có thể ngừng route **cả phiên cũ** đến pod vừa bị loại khỏi endpoints. Nếu legacy cần giữ session trong drain window, phải có gateway behavior riêng cho existing sessions, hoặc chấp nhận mất session/reinitialize như một trade-off đã test.
+**`Readiness=false` is not session draining.** An ingress may immediately stop routing **existing sessions too** once the pod leaves endpoints. If legacy mode needs sessions preserved during draining, configure gateway handling specifically for existing sessions, or treat session drop/reinitialize as a tested trade-off.
 
-### 16.1. Pod crash khác planned drain
+### 16.1. Pod Crashes Differ from Planned Drains
 
-Planned drain có thời gian/notifications để phục hồi; crash/OOM/node loss có thể làm mất in-memory sessions, SSE responses và pending tasks ngay lập tức. Không hứa “zero-downtime” chỉ vì `terminationGracePeriodSeconds` lớn. Cần kiểm trường hợp **SIGKILL**/node failure và kết quả backend state.
+Planned drains provide time and notifications for clean recovery; crashes, OOMs, or node losses destroy in-memory sessions, SSE responses, and pending tasks instantaneously. Never promise "zero downtime" solely because `terminationGracePeriodSeconds` is high. Test **`SIGKILL`/node failures** and verify backend state.
 
-### 16.2. Khi một action đang ghi dữ liệu
+### 16.2. When an Action Is Writing Data
 
-Với `create_return_request`, một pod có thể bị dừng sau COMMIT nhưng trước response. Client modern có thể retry ở pod-B; client legacy có thể phải reinitialize trước. **Cả hai cần shared idempotency/outcome reconciliation**, không chỉ session pinning.
+With `create_return_request`, a pod may die right after `COMMIT` but before sending the response. A modern client can retry on `pod-B`; a legacy client may need to reinitialize first. **Both require shared idempotency and outcome reconciliation**, not just session pinning.
 
-## 17. Rolling upgrades, canary và compatibility
+## 17. Rolling Upgrades, Canaries, and Compatibility
 
-Chuyển handshake-era sang modern là **breaking wire-level migration**:
+Migrating from the handshake era to modern is a **breaking wire-level migration**:
 
 ~~~text
 Stage 0: inventory clients, sessions, tools and protocol versions
@@ -730,19 +730,19 @@ Stage 6: migrate clients by cohorts
 Stage 7: drain legacy sessions, then decommission legacy pool
 ~~~
 
-### 17.1. Ma trận compatibility
+### 17.1. Compatibility Matrix
 
 | Client | Legacy `STREAMABLE` | Legacy `STATELESS` | `MODERN` |
 | --- | --- | --- | --- |
-| `2025-11-25`-only | Có thể tương thích theo handshake/SDK | Có thể nếu client/feature set phù hợp | Không tự tương thích |
-| `2026-07-28`-only | Không tự tương thích | Không tự tương thích | Tương thích khi version/capabilities đúng |
-| Dual-era SDK client | Cần chọn legacy mode | Cần mode stateless legacy phù hợp | Cần chọn modern/negotiation hợp lệ |
+| `2025-11-25`-only | Compatible per handshake/SDK | Compatible if client/feature set aligns | Not automatically compatible |
+| `2026-07-28`-only | Not automatically compatible | Not automatically compatible | Compatible when versions/capabilities align |
+| Dual-era SDK client | Requires selecting legacy mode | Requires legacy stateless mode | Requires selecting valid modern/negotiation |
 
-Bảng là **nguyên tắc**, không cam kết về mọi bản SDK. Có SDK hỗ trợ auto negotiation/downgrade có kiểm soát, SDK khác cần cấu hình explicit. Kiểm connection mode của **mỗi client đã deploy** chứ không suy từ version Spring Boot.
+This table states **principles**, not guarantees for every SDK release. Some SDKs offer controlled negotiation/downgrades while others require explicit configuration. Verify the connection mode of **each deployed client** rather than inferring from Spring Boot version.
 
-### 17.2. Tránh schema drift giữa pods
+### 17.2. Preventing Schema Drift Across Pods
 
-Ví dụ:
+Example:
 
 ~~~text
 tools/list -> pod A:
@@ -752,56 +752,56 @@ tools/call -> pod B:
   create_return_request(reasonCode: enum)
 ~~~
 
-Nếu catalog/contract khác nhau, modern round-robin có thể gây invalid args dù không còn session. Legacy cũng có thể gặp khi reinitialize sang version khác. Lựa chọn:
+If catalogs/contracts diverge, modern round-robin can trigger invalid arguments even without sessions. Legacy hits the same issue when reinitializing onto a newer version. Options:
 
-- Giữ backward-compatible handlers và catalog trong mixed-version window.
-- Version-aware routing tới homogeneous pools.
-- Revalidate `tools/list` cache khi metadata thay đổi.
-- Contract tests `list on A → call on B`.
-- Canaries theo tenant/client cohort; không đổi schema nhạy cảm bất ngờ.
+- Maintain backward-compatible handlers and catalogs during mixed-version windows.
+- Route by version to homogeneous pools.
+- Revalidate `tools/list` caches whenever metadata changes.
+- Run `list on A → call on B` contract tests.
+- Canary by tenant/client cohort; never make surprise breaking schema edits.
 
-### 17.3. MRTR secret và version rotation
+### 17.3. MRTR Secret and Version Rotation
 
-Khi pods dùng secret khác, continuation `input_required` từ A sang B có thể bị từ chối. Nếu SDK hỗ trợ key-ring, giữ khóa cũ trong một grace period; nếu **không hỗ trợ**, có thể cần làm mới các pending workflows một cách rõ ràng. Không log sealed state, không dùng plaintext secret trong image hoặc ConfigMap công khai.
+If pods hold different secrets, an `input_required` continuation from A to B will be rejected. If the SDK supports a key ring, retain the old key during a grace period; if **unsupported**, explicitly refresh pending workflows. Never log sealed state, and never store plaintext secrets in images or public ConfigMaps.
 
-### 17.4. Lỗi version không phải lý do bỏ qua auth
+### 17.4. Version Errors Never Justify Bypassing Auth
 
-Modern `-32022 UnsupportedProtocolVersion` và legacy negotiation failures phải được xử lý bằng compatibility policy minh bạch. Không downgrade để vượt token audience, Origin hoặc authorization; không gửi credentials của một resource sang server khác không được cấp phép.
+Modern `-32022 UnsupportedProtocolVersion` and legacy negotiation failures must follow a transparent compatibility policy. Never downgrade to bypass token audiences, Origin checks, or authorization, and never send credentials scoped for one resource to another unauthorized server.
 
-## 18. Bảo mật qua mọi replica
+## 18. Security Across Every Replica
 
-`Mcp-Session-Id` ở legacy là session identifier, **không phải access token cấp quyền**. `clientInfo`, `clientCapabilities` và `Mcp-Name` ở modern cũng không tự tạo quyền. Trên cả hai eras:
+`Mcp-Session-Id` in legacy is a session identifier, **not a bearer authorization token**. Modern `clientInfo`, `clientCapabilities`, and `Mcp-Name` do not grant permissions either. Across both eras:
 
-1. Xác thực caller trong HTTP transport qua cơ chế phù hợp (ví dụ OAuth2 Resource Server).
-2. Kiểm token issuer, audience, thời hạn, scope và principal theo policy.
-3. Kiểm tenant/object authorization trên **mỗi `tools/call`**.
-4. Kiểm Origin/DNS rebinding/TLS boundaries ở đúng lớp.
-5. Không cho user tự đổi tenant trong tool arguments để mở rộng quyền.
-6. Kiểm resource URI, confirmation và idempotency với side-effect tools.
-7. Không tin route header tự khai nếu không kiểm khớp body.
-8. Giữ cùng một policy và cùng key material cần thiết trên các pods.
+1. Authenticate callers on HTTP transport via an appropriate mechanism (e.g., OAuth2 Resource Server).
+2. Validate token issuer, audience, expiry, scopes, and principal per policy.
+3. Enforce tenant/object authorization on **every `tools/call`**.
+4. Enforce Origin, DNS rebinding, and TLS boundaries at the right layers.
+5. Never allow users to swap tenants inside tool arguments to escalate privileges.
+6. Enforce resource URIs, confirmations, and idempotency on side-effecting tools.
+7. Never trust self-asserted routing headers without verifying body agreement.
+8. Keep policies and required key material consistent across all pods.
 
-### 18.1. Session hijacking/misrouting
+### 18.1. Session Hijacking / Misrouting
 
-Legacy session owner directory cần:
+A legacy session owner directory requires:
 
-- Session IDs khó đoán/không tiết lộ.
-- Binding với authenticated principal/tenant và TTL theo policy.
-- Invalidation khi session đã terminated hoặc owner generation đổi.
-- Không trả tenant-specific data qua session của user khác.
-- Không gắn raw session ID vào metric labels.
+- Unpredictable, opaque session IDs.
+- Binding to authenticated principal/tenant and policy-defined TTLs.
+- Immediate invalidation on session termination or owner generation change.
+- Never leaking tenant-specific data across another user's session.
+- Never attaching raw session IDs to metric labels.
 
-Một access token hết hạn giữa session **vẫn phải bị từ chối ở request mới**. Sticky routing không phải xác thực.
+An access token expiring mid-session **must still be rejected on the next request**. Sticky routing is not authentication.
 
-### 18.2. MRTR không thay confirmation
+### 18.2. MRTR Does Not Replace Confirmation
 
-Một `requestState` niêm phong có thể chứng minh server đã phát state trước, nhưng **không tự chứng minh một người đã xác nhận hoàn tiền**. Vẫn phải kiểm approval record gắn actor/operation/object, TTL, segregation of duties và idempotency.
+A sealed `requestState` proves the server previously emitted that state, **not that an authorized human confirmed a refund**. You must still verify the approval record bound to actor/operation/object, TTL, segregation of duties, and idempotency.
 
-### 18.3. Request headers modern cần validation
+### 18.3. Modern Request Headers Require Validation
 
-Gateway dùng `Mcp-Method` và `Mcp-Name` để meter hoặc route theo nhóm tools phải chặn spoofing và bảo toàn canonical headers. Backend modern cần phát hiện header khác JSON-RPC `method`/`params.name`, không cho giả alias để tới pool có đặc quyền cao hơn.
+Gateways using `Mcp-Method` and `Mcp-Name` to meter or route by tool group must block spoofing and preserve canonical headers. Modern backends must catch headers differing from JSON-RPC `method`/`params.name`, preventing alias spoofing to higher-privilege pools.
 
-## 19. Idempotency và trạng thái sau khi pod đột ngột chết
+## 19. Idempotency and State After Sudden Pod Crashes
 
 ~~~mermaid
 sequenceDiagram
@@ -820,9 +820,9 @@ sequenceDiagram
     B-->>C: Stored logical result
 ~~~
 
-Idempotency key phải bind với **trusted actor, tenant, operation, normalized payload** và được lưu durable. Nếu cùng key nhưng payload khác, reject. Nếu operation đang in-progress, trả trạng thái pending/controlled retry; không chạy hai transactions đồng thời trên hai pods.
+The idempotency key must bind to **trusted actor, tenant, operation, and normalized payload** in durable storage. If the same key arrives with a different payload, reject it. If the operation is in-progress, return pending or conflict per policy; never run two concurrent transactions across two pods.
 
-### 19.1. Gợi ý policy
+### 19.1. Suggested Policy
 
 ~~~text
 start logical operation
@@ -838,11 +838,11 @@ start logical operation
   -> reply
 ~~~
 
-Đây là pseudocode; transaction/order of locks, rollback, external payment calls và outbox cần implementation thật. Không tự retry write tools chỉ vì `Mcp-Session-Id` hết hạn hoặc modern request stream bị cắt.
+This is pseudocode; real implementations must handle lock ordering, rollbacks, external payment calls, and outboxes. Never automatically retry write tools solely because `Mcp-Session-Id` expired or a modern request stream dropped.
 
-### 19.2. Long-running jobs và task handles
+### 19.2. Long-Running Jobs and Task Handles
 
-Thay vì giữ session chỉ để theo dõi báo cáo dài:
+Instead of holding a session open just to monitor a slow report:
 
 ~~~text
 start_report(parameters) -> jobId
@@ -850,30 +850,30 @@ get_report_status(jobId) -> PENDING | COMPLETE | FAILED
 read_report(jobId) -> authorized result
 ~~~
 
-Backend job store cần TTL, tenant scoping, leases/fencing và retry budget. Nếu dùng **Tasks extension** ở modern, kiểm SDK/capabilities thật; không giả định mọi MCP Server tự hỗ trợ `tasks/*`.
+The backend job store needs TTLs, tenant scoping, leases/fencing, and retry budgets. If using the modern **Tasks extension**, verify actual SDK/capability support; never assume every MCP Server supports `tasks/*`.
 
-### 19.3. Cancellation không bảo đảm rollback
+### 19.3. Cancellation Does Not Guarantee Rollback
 
-Đứt SSE stream, HTTP timeout hoặc client cancellation không tự dừng backend. Khi pod chết, external job có thể vẫn chạy; cần worker lease fencing, idempotency và reconciliation. Một response lỗi **không chứng minh** database không commit.
+Dropped SSE streams, HTTP timeouts, or client cancellations do not automatically halt backend work. If a pod dies, external jobs may keep running; use worker lease fencing, idempotency, and reconciliation. An error response **does not prove** the database failed to commit.
 
-## 20. Quan sát hệ thống và chọn SLO cho từng era
+## 20. Observability and Era-Specific SLOs
 
-| Metric (tên minh họa) | Ý nghĩa |
+| Metric (Illustrative Name) | Meaning |
 | --- | --- |
-| `mcp_requests_total{era,method,outcome}` | Lưu lượng/lỗi theo revision |
-| `mcp_legacy_sessions_active{pod}` | Số phiên legacy còn trong pod |
-| `mcp_legacy_session_route_miss_total` | Session bị route nhầm owner |
-| `mcp_legacy_reinitializations_total` | Client tạo lại session sau 404 |
+| `mcp_requests_total{era,method,outcome}` | Traffic and errors by revision |
+| `mcp_legacy_sessions_active{pod}` | Active legacy sessions per pod |
+| `mcp_legacy_session_route_miss_total` | Sessions misrouted away from owner |
+| `mcp_legacy_reinitializations_total` | Client reinitializations after 404 |
 | `mcp_sse_open_streams{pod}` | Long-lived streams/subscriptions |
-| `mcp_inflight_requests{pod,tool_group}` | Concurrency/capacity |
-| `mcp_mrtr_continuation_reject_total` | Secret/TTL/authorization mismatch |
-| `mcp_catalog_schema_mismatch_total` | Chênh lệch contract giữa pods |
-| `mcp_unknown_write_outcome_total` | Side-effect outcome chưa rõ |
+| `mcp_inflight_requests{pod,tool_group}` | Concurrency and capacity |
+| `mcp_mrtr_continuation_reject_total` | Secret/TTL/authorization mismatches |
+| `mcp_catalog_schema_mismatch_total` | Contract drift across pods |
+| `mcp_unknown_write_outcome_total` | Side-effecting writes with unknown outcome |
 | `mcp_tool_duration_seconds` | Latency p50/p95/p99 |
 | `mcp_retry_attempts_total` | Retry amplification |
-| `mcp_pod_drain_duration_seconds` | Chi phí thời gian rolling shutdown |
+| `mcp_pod_drain_duration_seconds` | Time cost of rolling shutdowns |
 
-Các tên là **custom metrics minh họa**, không khẳng định Spring AI/MCP Java SDK đã xuất mặc định. Dùng labels low-cardinality; raw userId, orderId, bearer token, session ID, MRTR sealed state và request ID không phù hợp metrics labels.
+These are **illustrative custom metrics**, not guaranteed defaults exported by Spring AI/MCP Java SDK. Keep labels low-cardinality; raw `userId`, `orderId`, bearer tokens, session IDs, MRTR sealed state, and request IDs do not belong in metric labels.
 
 ### 20.1. Tracing
 
@@ -888,64 +888,64 @@ HTTP user request
   -> ChatClient final response
 ~~~
 
-Ghi span và correlation ID, nhưng không đưa raw tool arguments/PII vào logs. JSON-RPC `id` chỉ ghép request-response, không phải global tracing ID.
+Record spans and correlation IDs without logging raw tool arguments or PII. JSON-RPC `id` correlates request–response pairs on a connection, not global distributed traces.
 
-### 20.2. SLO khác nhau
+### 20.2. Different SLOs
 
-Với **legacy stateful**: initialize success, 404 session miss/reinitialize rate, SSE continuity, drain duration và active sessions quan trọng.
+For **legacy stateful**: initialize success rate, 404 session miss/reinitialize rate, SSE continuity, drain duration, and active sessions matter most.
 
-Với **modern stateless**: per-request protocol validation, cross-pod latency, MRTR continuation rate, subscription reconnect, catalog cache correctness và business consistency quan trọng. Một chỉ số “số session modern = 0” **là điều bình thường**, không phải lỗi.
+For **modern stateless**: per-request protocol validation, cross-pod latency, MRTR continuation success rate, subscription reconnects, catalog cache accuracy, and business consistency matter most. Seeing "modern sessions = 0" **is expected**, not an error.
 
-## 21. Ma trận kiểm thử 44 ca về session và scale-out
+## 21. 44-Case Test Matrix for Sessions and Scale-Out
 
-| ID | Tình huống | Kết quả mong đợi |
+| ID | Scenario | Expected Outcome |
 | --- | --- | --- |
-| H01 | Legacy initialize trên A, server cấp S7 | Client nhận session header S7 |
-| H02 | Legacy tools/list với S7 đến A | Thành công |
-| H03 | S7 bị route tới B không biết S7 | Bị từ chối/404 session expired |
-| H04 | Legacy thiếu header khi server yêu cầu | HTTP 400 theo contract |
-| H05 | Legacy request mang ID expired trả 404 | Client reinitialize không mang ID cũ |
-| H06 | Legacy DELETE supported | Session cleanup |
-| H07 | Legacy DELETE unsupported | 405 được xử lý |
-| H08 | Legacy SSE GET đúng owner | Events đúng client |
-| H09 | Legacy SSE bị cắt, server không có event store | Không giả replay thành công |
-| H10 | Legacy Last-Event-ID hỗ trợ | Chỉ replay đúng stream |
-| H11 | Hai sessions cùng một connection pool | Không trộn messages |
-| H12 | Cookie affinity không được SDK gửi | Integration test phát hiện |
-| H13 | Owner directory stale sau restart | TTL/generation invalidation |
-| H14 | Pod-A crash giữa read-only tool | Lỗi bounded và cleanup |
-| H15 | Pod-A crash sau write commit | Không double-submit |
-| H16 | New initialize khi A đang draining | Không tạo phiên mới tại A |
-| H17 | Old session trong drain window | Route đúng owner hoặc fail/reinitialize rõ |
-| H18 | Spring AI STATELESS read-only tool | Hoạt động không nhờ session memory |
-| H19 | STATELESS dùng capability legacy không hỗ trợ | Test phát hiện |
-| H20 | Modern tools/list trên pod-A | Success với per-request _meta |
-| H21 | Modern tools/call trên pod-B | Success không cần MCP session ID |
-| H22 | Modern server/discover | Trả supported versions/capabilities |
-| H23 | Modern gửi initialize thay discover | Không được coi thành handshake hợp lệ |
-| H24 | Modern thiếu required _meta fields | Bị từ chối theo contract |
-| H25 | Modern HTTP version khác body _meta | Header mismatch |
-| H26 | Modern Mcp-Method khác JSON body | Error HeaderMismatch |
-| H27 | Modern Mcp-Name khác params.name | Error HeaderMismatch |
-| H28 | Modern resultType=complete | Được parse đúng |
-| H29 | Modern MRTR A→B, shared secret | Continuation thành công |
-| H30 | MRTR secret khác nhau giữa A/B | Continuation bị từ chối |
-| H31 | MRTR requestState bị sửa hoặc hết hạn | Bị từ chối |
-| H32 | MRTR actor/tenant thay đổi giữa rounds | Không bypass quyền |
-| H33 | Modern subscriptions/listen stream mất | Re-subscribe theo protocol |
-| H34 | Event từ B đến subscriber ở A | Shared event bus khi cần |
-| H35 | Mixed-version pods tools/list/schema drift | Contract test phát hiện |
-| H36 | Legacy client vào modern-only endpoint | Fail/route tương thích rõ |
-| H37 | Modern client vào legacy-only endpoint | Fail/route tương thích rõ |
-| H38 | Modern 3 replicas dùng shared backend | Business state nhất quán |
-| H39 | Hai replicas submit một draft đồng thời | Idempotency/constraint ngăn trùng |
-| H40 | Client token hết hạn khi reconnect | 401/403 theo policy, không bypass |
-| H41 | Session ID của tenant khác bị phát lại | Không trả dữ liệu |
-| H42 | Catalog cache của tenant A dùng ở B | Không leak |
-| H43 | HPA scale-down có active legacy sessions | Policy tránh mất phiên ngoài ý muốn |
-| H44 | Rollout/rollback, shutdown | Không orphan streams/jobs hoặc secrets |
+| H01 | Legacy `initialize` on A, server issues `S7` | Client receives session header `S7` |
+| H02 | Legacy `tools/list` with `S7` hits A | Succeeds |
+| H03 | `S7` routed to B unaware of `S7` | Rejected / 404 session expired |
+| H04 | Legacy missing header when server requires it | HTTP 400 per contract |
+| H05 | Legacy request with expired ID returns 404 | Client reinitializes without old ID |
+| H06 | Legacy `DELETE` supported | Session cleaned up |
+| H07 | Legacy `DELETE` unsupported | 405 handled cleanly |
+| H08 | Legacy SSE GET hits right owner | Events delivered to right client |
+| H09 | Legacy SSE drops, server lacks event store | Does not fake replay success |
+| H10 | Legacy `Last-Event-ID` supported | Replays strictly within matching stream |
+| H11 | Two sessions share one connection pool | Zero cross-message mixing |
+| H12 | Sticky cookie ignored by SDK | Caught by integration test |
+| H13 | Owner directory stale after restart | TTL/generation invalidation |
+| H14 | `pod-A` crashes mid read-only tool | Bounded error and cleanup |
+| H15 | `pod-A` crashes after write commit | Zero double-submit |
+| H16 | New `initialize` while A is draining | No new session assigned to A |
+| H17 | Existing session during drain window | Routed to owner or clean expire/reinit |
+| H18 | Spring AI `STATELESS` read-only tool | Works without session memory |
+| H19 | `STATELESS` used with unsupported legacy feature | Caught by test |
+| H20 | Modern `tools/list` on `pod-A` | Succeeds with per-request `_meta` |
+| H21 | Modern `tools/call` on `pod-B` | Succeeds without MCP session ID |
+| H22 | Modern `server/discover` | Returns supported versions/capabilities |
+| H23 | Modern receives `initialize` instead of discover | Rejected as invalid handshake |
+| H24 | Modern missing required `_meta` fields | Rejected per contract |
+| H25 | Modern HTTP version conflicts with body `_meta` | Header mismatch error |
+| H26 | Modern `Mcp-Method` conflicts with JSON body | `HeaderMismatch` error |
+| H27 | Modern `Mcp-Name` conflicts with `params.name` | `HeaderMismatch` error |
+| H28 | Modern `resultType=complete` | Parsed accurately |
+| H29 | Modern MRTR A→B with shared secret | Continuation succeeds |
+| H30 | MRTR secret differs between A and B | Continuation rejected |
+| H31 | MRTR `requestState` tampered or expired | Rejected |
+| H32 | MRTR actor/tenant changes between rounds | Cannot bypass permissions |
+| H33 | Modern `subscriptions/listen` stream drops | Re-subscribes per protocol |
+| H34 | Event on B for subscriber on A | Delivered via shared event bus when needed |
+| H35 | Mixed-version pods `tools/list`/schema drift | Caught by contract test |
+| H36 | Legacy client hits modern-only endpoint | Clear failure or versioned routing |
+| H37 | Modern client hits legacy-only endpoint | Clear failure or versioned routing |
+| H38 | Modern 3 replicas with shared backend | Consistent business state |
+| H39 | Two replicas submit same draft concurrently | Idempotency/constraints prevent duplicates |
+| H40 | Client token expires on reconnect | 401/403 per policy; zero bypass |
+| H41 | Tenant B replays Tenant A's session ID | Zero data leaked |
+| H42 | Tenant A catalog cache used by Tenant B | Zero leaks |
+| H43 | HPA scale-down with active legacy sessions | Policy prevents abrupt session loss |
+| H44 | Rollout/rollback, shutdown | Zero orphan streams, jobs, or secrets |
 
-### 21.1. Test ép chuyển pod
+### 21.1. Forced Cross-Pod Test
 
 **Legacy:**
 
@@ -958,7 +958,7 @@ Với **modern stateless**: per-request protocol validation, cross-pod latency, 
 6. Expect gateway forwards to A and succeeds.
 ~~~
 
-Nếu bước 3 vẫn thành công, kiểm server có đang chạy `STATELESS` hay một shared-session implementation không; hoặc ingress vẫn route lại A.
+If step 3 still succeeds, check whether the server is running `STATELESS`, using a shared-session runtime, or if the ingress still routed back to A.
 
 **Modern:**
 
@@ -971,13 +971,13 @@ Nếu bước 3 vẫn thành công, kiểm server có đang chạy `STATELESS` h
 6. Kill A and verify authorized read continues on B/C.
 ~~~
 
-### 21.2. Test dữ liệu bên dưới chứ không chỉ HTTP 200
+### 21.2. Assert Underlying Data, Not Just HTTP 200
 
-Mỗi test nên kiểm HTTP status, JSON-RPC result/error, `CallToolResult.isError` khi liên quan, target pod, số requests nhận được và **DB state**. Đặc biệt timeout sau commit có thể trả HTTP failure nhưng business operation đã thành công.
+Every test should assert HTTP status, JSON-RPC result/error, `CallToolResult.isError` where applicable, target pod, request counts, and **DB state**. Especially for timeout-after-commit, HTTP may report failure while the business operation succeeded.
 
-## 22. Java thuần: một policy router dễ unit test
+## 22. Plain Java: A Unit-Testable Policy Router
 
-Đoạn Java dưới là **chính sách điều phối minh họa**, không phải API MCP Java SDK, bộ giải mã HTTP hoặc gateway production:
+The Java snippet below is an **illustrative routing policy**, not an MCP Java SDK API, HTTP parser, or production gateway:
 
 ~~~java
 import java.util.Optional;
@@ -1038,9 +1038,9 @@ final class McpRoutingPolicy {
 }
 ~~~
 
-**Giới hạn của ví dụ:** policy giả định pool legacy **bắt buộc có session ID** sau initialize, không áp cho server legacy không cấp session hoặc `STATELESS`. Nó chỉ nhận hai version, không parse/validate JSON-RPC body/headers, chưa xác thực caller, chưa theo dõi owner lease hay routing vào sockets/SSE. Modern case vẫn cần reject method không hợp protocol (như `initialize`) ở tầng decoder/server. Không đưa lớp này thẳng vào gateway production.
+**Limitations of this example:** this policy assumes the legacy pool **requires a session ID** after initialize, so it does not apply to legacy servers that issue no sessions or run `STATELESS`. It recognizes only two versions, does not parse/validate JSON-RPC bodies/headers, authenticates no callers, and tracks no owner leases or SSE socket routing. Modern mode still needs decoders/servers to reject out-of-protocol methods (such as `initialize`). Never drop this class straight into a production gateway.
 
-### 22.1. JUnit 5 kiểm tra nhánh định tuyến
+### 22.1. JUnit 5 Routing Branch Tests
 
 ~~~java
 import java.util.Map;
@@ -1121,31 +1121,31 @@ class McpRoutingPolicyTest {
 }
 ~~~
 
-Các tests này không chứng minh Spring AI transport đã khởi tạo session hay ingress đã route đúng. Production cần parser/validator, auth, mapping và network integration tests với MCP SDK thật.
+These tests do not prove Spring AI transports initialized sessions or that the ingress routed properly. Production requires real parsers/validators, auth, owner mapping, and network integration tests with the real MCP SDK.
 
-### 22.2. Phải thêm các integration assertions
+### 22.2. Required Integration Assertions
 
-- Proxy giữ đúng `MCP-Protocol-Version` và `_meta`.
-- Modern `Mcp-Method`/`Mcp-Name` khớp JSON body; mismatches bị chặn.
-- Legacy owner lookup đúng sau pod restart và generation update.
-- Các requests đã authenticated vẫn giữ đúng principal/tenant khi proxy.
-- GET/SSE legacy không được route nhầm vào replica khác.
-- MRTR continuation có thể chạy cross-pod khi cấu hình secret chung.
-- No false success/no double commit khi pod chết trong tool call.
+- Proxy preserves `MCP-Protocol-Version` and `_meta`.
+- Modern `Mcp-Method`/`Mcp-Name` match the JSON body; mismatches are blocked.
+- Legacy owner lookups recover properly across pod restarts and generation changes.
+- Authenticated requests retain exact principal/tenant through the proxy.
+- Legacy GET/SSE never misroutes to another replica.
+- MRTR continuations work cross-pod when configured with a shared secret.
+- Zero false successes and zero double commits when a pod crashes mid-tool-call.
 
-## 23. Bài thực hành: tăng orders-mcp từ một lên ba pods
+## 23. Lab: Scaling `orders-mcp` from One to Three Pods
 
-**Mục tiêu:** so sánh hai deployments `STREAMABLE` (legacy có session) và `MODERN`, chạy lỗi có kiểm soát, chứng minh an toàn/độ tin cậy với ba replicas.
+**Goal:** compare two deployments—`STREAMABLE` (legacy with sessions) and `MODERN`—inject controlled faults, and prove safety and reliability across three replicas.
 
-### Bước 1. Chuẩn bị fixtures
+### Step 1. Prepare Fixtures
 
-- Pin versions Java/Spring Boot/Spring AI/MCP Java SDK hỗ trợ các modes cần kiểm.
-- Tạo test database orders `ORD-A-1` thuộc tenant A, `ORD-B-1` thuộc tenant B.
-- Công bố `get_order_status` và `create_return_request` có idempotency.
-- Dùng fake credentials và auth policy giống nhau trên mọi pod.
-- Chuẩn bị reverse proxy test cho phép ép request tới A/B/C và đo per-pod request count.
+- Pin Java/Spring Boot/Spring AI/MCP Java SDK versions supporting the target modes.
+- Seed test database orders `ORD-A-1` for tenant A and `ORD-B-1` for tenant B.
+- Expose `get_order_status` and idempotent `create_return_request`.
+- Configure identical test credentials and auth policies across all pods.
+- Set up a test reverse proxy capable of forcing requests to A/B/C and counting per-pod requests.
 
-### Bước 2. Baseline legacy một pod
+### Step 2. Single-Pod Legacy Baseline
 
 ~~~text
 initialize
@@ -1155,19 +1155,19 @@ tools/call get_order_status
 close / terminate session
 ~~~
 
-Ghi negotiated protocol version, liệu server có phát `Mcp-Session-Id` hay không, đúng format/tool result và cleanup. **Không tự tạo session ID nếu server không cấp**.
+Record the negotiated protocol version, whether the server issued `Mcp-Session-Id`, exact tool output formats, and cleanup. **Never fabricate a session ID if the server does not issue one.**
 
-### Bước 3. Chứng minh 404 khi route nhầm owner
+### Step 3. Prove 404 on Wrong-Owner Routing
 
-Chạy ít nhất hai replicas giữ session riêng. Ép initialize tới A, gọi `tools/list` với S7 tới B. Kiểm 404/session rejection theo implementation; bật affinity rồi xác nhận request tới A thành công. Nếu không tái hiện được, xác minh server thật có stateful sessions, không đang chạy `STATELESS` hoặc owner mapping vô tình có sẵn.
+Run at least two replicas with separate in-memory sessions. Force `initialize` to A, then send `tools/list` with `S7` to B. Verify 404/session rejection per implementation; enable affinity and confirm requests to A succeed. If unable to reproduce, verify the server truly holds stateful sessions rather than running `STATELESS` or accidentally sharing state.
 
-### Bước 4. Test legacy drain
+### Step 4. Test Legacy Drain
 
-Cho A vào draining khi có session active; kiểm không tạo phiên mới tại A, nhưng phiên cũ vẫn được route đúng trong window hoặc client nhận expired/reinitialize có kiểm soát. Thử SSE GET và cleanup nếu đã bật.
+Put A into draining while a session is active; verify no new sessions land on A, while existing sessions still route properly within the drain window or clients handle controlled expiration/reinitialization. Test SSE GET and cleanup if enabled.
 
-### Bước 5. Modern với ba replicas
+### Step 5. Modern with Three Replicas
 
-Cấu hình `MODERN` server/client ở endpoint riêng. Thử:
+Configure a `MODERN` server/client on a separate endpoint. Test:
 
 ~~~text
 server/discover (optional)
@@ -1176,110 +1176,110 @@ tools/call get_order_status -> pod-B
 prompts/list -> pod-C
 ~~~
 
-Không có initialize/MCP session ID. Xác minh headers và `_meta` theo `2026-07-28` trong cả requests.
+Zero `initialize` or MCP session IDs. Verify `2026-07-28` headers and `_meta` across all requests.
 
-### Bước 6. MRTR trên hai pods
+### Step 6. MRTR Across Two Pods
 
-Một tool test dùng `input_required`, `requestState` và `inputResponses`. Round đầu ở A, continuation ở B phải thành công khi dùng cùng secret. Thử negative cases với secret khác, state bị sửa, TTL hết và actor/tenant sai. **Không dùng nghiệp vụ tài chính thật** để thực hiện fault injection.
+Have a test tool use `input_required`, `requestState`, and `inputResponses`. Round 1 on A and continuation on B must succeed when sharing the secret. Test negative cases: mismatched secrets, tampered state, expired TTL, and changed actor/tenant. **Never use real financial operations** for fault injection.
 
-### Bước 7. Crash sau DB commit
+### Step 7. Crash After DB Commit
 
-Gửi `create_return_request` với idempotency key; sau commit của pod-A, cắt connection/kill pod-A trước response. Trên pod-B, tra trạng thái và xác nhận **một** logical mutation, không rollback suy đoán hoặc tạo thêm bản ghi.
+Send `create_return_request` with an idempotency key; after `pod-A` commits, cut the connection or kill `pod-A` before it responds. On `pod-B`, query status and confirm **one** logical mutation—no guessed rollback and no duplicate record.
 
-### Bước 8. Mixed-version catalog
+### Step 8. Mixed-Version Catalog
 
-Thử list tool trên pod-A, call trên pod-B khi các pods chạy bản build khác nhau. Phải giữ backward-compatible schema hoặc version-route tới pool đồng nhất. Không silent-cast arguments sai kiểu để “giữ hoạt động”.
+List tools on `pod-A` and call on `pod-B` while pods run different builds. Maintain backward-compatible schemas or version-route to homogeneous pools. Never silently coerce mismatched argument types just to "keep it running".
 
-### Bước 9. Security và observability
+### Step 9. Security and Observability
 
-- Access token thiếu/sai audience bị từ chối trên mọi pod.
-- Session ID/`requestState` không được sử dụng thay authentication.
-- Tenant A không đọc được object tenant B.
-- Cache catalog/notifications không leak dữ liệu riêng.
-- Metrics phân biệt modern/legacy, không log raw tokens hoặc session IDs.
-- Thu p95 latency, in-flight requests và session route misses.
+- Missing or wrong-audience access tokens are rejected on every pod.
+- Session IDs and `requestState` never substitute for authentication.
+- Tenant A cannot read Tenant B's objects.
+- Catalog/notification caches never leak private data.
+- Metrics separate modern vs. legacy; zero raw tokens or session IDs in logs.
+- Capture p95 latency, in-flight requests, and session route misses.
 
-### Bước 10. Báo cáo bằng chứng
+### Step 10. Evidence Report
 
-| Tiêu chí | Bằng chứng |
+| Criterion | Evidence |
 | --- | --- |
-| Protocol/BOM compatibility | Version và mode mỗi endpoint |
-| Legacy session behavior | Initialize response headers, 400/404, owner route |
-| Legacy drain | New/old session routing và kết thúc có kiểm soát |
-| Modern cross-pod | tools/list/tools/call trên nhiều pods, không session |
-| Modern MRTR | Shared request-state secret và continuation |
-| Modern subscriptions | Re-subscribe/event bus nếu bật |
-| Auth/tenant | Không bypass giữa pods |
-| Data consistency | Exactly one logical return request sau crash |
-| Catalog/schema | Không mixed-version drift không tương thích |
+| Protocol/BOM compatibility | Version and mode per endpoint |
+| Legacy session behavior | Initialize response headers, 400/404, owner routing |
+| Legacy drain | New/old session routing and controlled termination |
+| Modern cross-pod | `tools/list`/`tools/call` across pods, zero sessions |
+| Modern MRTR | Shared request-state secret and continuation |
+| Modern subscriptions | Re-subscribe / event bus if enabled |
+| Auth/tenant | Zero cross-pod bypasses |
+| Data consistency | Exactly one logical return request after crash |
+| Catalog/schema | Zero incompatible mixed-version drift |
 | Capacity | p95, active calls, replica load |
-| Cleanup | Không orphan streams/jobs/processes/secrets |
+| Cleanup | Zero orphan streams, jobs, processes, or secrets |
 
-**Tiêu chí hoàn thành:** bạn chứng minh bằng request traces và backend state rằng **session routing đúng theo era**, các replica phục vụ requests an toàn, failover không tạo side effect trùng, và rolling upgrades không âm thầm thay đổi hợp đồng hoặc quyền người dùng.
+**Completion criteria:** prove via request traces and backend state that **session routing matches the protocol era**, replicas serve requests safely, failover causes zero duplicate side effects, and rolling upgrades never silently break contracts or user permissions.
 
-## 24. Bảng xử lý sự cố vận hành
+## 24. Operational Troubleshooting Table
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| Legacy `tools/call` trả 404 khi thêm replicas | Sai pod owner | Session routing/affinity |
-| Legacy trả 400 sau initialize | Header session bị strip/mất | MCP Client/proxy logs đã lọc |
-| Sticky cookie bật nhưng không hiệu quả | MCP SDK không giữ cookie | Test POST/GET thực |
-| Owner mapping sống nhưng pod đã restart | Stale owner generation | TTL/lease/invalidation |
-| Legacy SSE mất message khi rollover | Stream đóng, không có event replay | Event store/Last-Event-ID nếu hỗ trợ |
-| `STATELESS` chạy nhưng elicitation không làm việc | Mode thiếu legacy feature đó | Chọn compatible transport/mode |
-| Modern từ chối initialize | Legacy client gọi nhầm endpoint | Chọn đúng client protocol/URL |
-| Modern lỗi HeaderMismatch `-32020` | Headers không khớp body | Proxy rewrite/version metadata |
-| Modern MRTR continuation ở pod B fail | Secret khác pod A | Shared secret, TTL, rotation |
-| Modern gọi request thành công nhưng draft mất | Business state lưu pod memory | Durable DB + explicit handle |
-| Modern subscriptions/listen mất events | Subscriber trên A, event tại B | Shared pub/sub và re-subscribe |
-| tools/list một schema, tools/call schema khác | Mixed-version replicas | Canary/contract test/route generation |
-| Ready probes luôn fail | Actuator endpoints không có | Bật/config Spring health probes |
-| Scale-down cắt phiên đang xử lý | Readiness làm mất routing old sessions | Draining strategy riêng |
-| Khi failover xuất hiện duplicate return | Retry không idempotent | Transactional dedup/reconciliation |
-| Session còn mà user token expired | Nhầm session với auth | Verify token mỗi request |
-| Modern pod A OK, B trả 403 | Policy/clock/issuer khác nhau | Auth config parity |
-| Chỉ có STDIO nhưng bật HTTP Service | Nhầm transport với network | Chọn HTTP deployment hoặc host scaling |
-| HPA tăng pods nhưng p95 xấu hơn | DB bottleneck/queue, sticky imbalance | Backend metrics + capacity tests |
+| Legacy `tools/call` returns 404 after adding replicas | Wrong pod owner | Session routing/affinity |
+| Legacy returns 400 after initialize | Session header stripped/dropped | Sanitized MCP Client/proxy logs |
+| Sticky cookie enabled but ineffective | MCP SDK ignores cookies | Test real POST/GET traffic |
+| Owner mapping alive though pod restarted | Stale owner generation | TTL/lease/invalidation |
+| Legacy SSE loses messages on rollover | Stream closed without event replay | Event store/`Last-Event-ID` if supported |
+| `STATELESS` runs yet elicitation fails | Mode omits that legacy feature | Pick compatible transport/mode |
+| Modern rejects `initialize` | Legacy client calling wrong endpoint | Match client protocol/URL |
+| Modern returns `HeaderMismatch` `-32020` | Headers conflict with body | Proxy rewrites / version metadata |
+| Modern MRTR continuation fails on `pod-B` | Secret differs from `pod-A` | Shared secret, TTL, rotation |
+| Modern request succeeds yet draft vanishes | Business state stored in pod memory | Durable DB + explicit handles |
+| Modern `subscriptions/listen` misses events | Subscriber on A, event on B | Shared pub/sub and re-subscribe |
+| `tools/list` schema differs from `tools/call` | Mixed-version replicas | Canary/contract tests/generation routing |
+| Ready probes always fail | Missing Actuator endpoints | Enable/configure Spring health probes |
+| Scale-down severs active sessions | Readiness breaks routing for existing sessions | Dedicated draining strategy |
+| Failover creates duplicate returns | Non-idempotent retries | Transactional dedup/reconciliation |
+| Session valid while user token expired | Confusing session with auth | Validate token per request |
+| Modern `pod-A` OK, `pod-B` returns 403 | Divergent policies, clocks, or issuers | Auth config parity |
+| Only STDIO available yet HTTP Service enabled | Confusing transport with networking | Switch to HTTP deployment or host scaling |
+| HPA adds pods yet p95 worsens | DB bottleneck/queues, sticky imbalance | Backend metrics + capacity tests |
 
-### 24.1. Runbook 10 câu hỏi
+### 24.1. 10-Question Runbook
 
 ~~~text
-1. Protocol revision hiện tại: 2025 handshake hay 2026 modern?
-2. Spring AI server mode: STREAMABLE, STATELESS hay MODERN?
-3. Có initialize hoặc server/discover? Có session ID thật không?
-4. Gateway route đúng owner/era/healthy replica không?
-5. HTTP headers, _meta và JSON body có khớp?
-6. Có SSE legacy, subscriptions modern hoặc MRTR continuation?
-7. Shared secrets, database, idempotency, TTL có đồng bộ không?
-8. Schema catalog, auth policy và clocks có giống giữa pods?
-9. Lỗi đến từ HTTP, JSON-RPC, tool result hay backend?
-10. Cross-pod, crash-after-commit và rolling tests đã PASS chưa?
+1. Active protocol revision: 2025 handshake or 2026 modern?
+2. Spring AI server mode: STREAMABLE, STATELESS, or MODERN?
+3. Initialize or server/discover? Is a real session ID issued?
+4. Does the gateway route to the right owner/era/healthy replica?
+5. Do HTTP headers, _meta, and JSON body match?
+6. Are legacy SSE, modern subscriptions, or MRTR continuations active?
+7. Are shared secrets, database, idempotency, and TTLs synchronized?
+8. Do schema catalogs, auth policies, and clocks match across pods?
+9. Did the error originate in HTTP, JSON-RPC, tool result, or backend?
+10. Did cross-pod, crash-after-commit, and rolling tests PASS?
 ~~~
 
-Không xử lý 404 session sai pod bằng cách tắt auth, không xử lý MRTR secret mismatch bằng retry vô hạn, không xử lý schema drift bằng việc xóa validation.
+Never fix wrong-pod 404 session errors by disabling auth, never fix MRTR secret mismatches with infinite retries, and never fix schema drift by deleting validation.
 
-## 25. Tổng kết
+## 25. Summary
 
-- **Version MCP quyết định kiến trúc session.** `2025-11-25` và handshake-era có initialize và có thể có HTTP session ID; `2026-07-28` modern bỏ handshake/session.
-- Legacy stateful server giữ session trong memory cần **affinity/session owner routing** hoặc session store/runtime có khả năng phục hồi thật. Round-robin có thể dẫn đến 404.
-- **`Mcp-Session-Id` không tự là token xác thực**. Khi session expired, client reinitialize theo contract; dữ liệu nghiệp vụ có thể vẫn đã commit.
-- Spring AI `STATELESS` là mode legacy stateless; `MODERN` là revision 2026 có wire contract riêng.
-- Modern `_meta` và HTTP version/method/name headers cho phép **per-request routing**, miễn server validate và các replicas xử lý backend state nhất quán.
-- Modern MRTR vẫn cần **shared sealing secret** trong implementation Spring AI nếu continuation ở pod khác; không phải mọi trạng thái được đồng bộ tự động.
-- `subscriptions/listen` có response stream sống ở một instance, phải re-subscribe khi đứt và dùng shared events khi cần.
-- Legacy `Last-Event-ID` chỉ có tác dụng khi server hỗ trợ resumability; không áp semantics đó cho modern.
-- **Business state** cần explicit handles, shared DB/queue, tenant authorization, concurrency control và idempotency.
-- HPA, rolling upgrade, health, readiness và drain phải xem active sessions/streams và backend load; không chỉ đếm pods.
-- **Bảo mật vẫn ở mỗi request**, dù legacy có sticky session hay modern không session.
-- Khi timeout/crash sau commit, **không retry mù write tools** và không tự báo rollback.
-- Nâng cấp cần version-aware routing/endpoints, schema compatibility, MRTR secret plan, canary và rollback.
-- **Bằng chứng thực** là integration tests cross-pod/failover/auth/schema/data, không phải YAML `replicas: 3`.
+- **MCP version dictates session architecture.** `2025-11-25` and the handshake era use `initialize` and optional HTTP session IDs; `2026-07-28` modern eliminates both.
+- Legacy stateful servers holding in-memory sessions need **affinity/session owner routing** or a truly recoverable runtime/store. Round-robin causes 404s.
+- **`Mcp-Session-Id` is never an auth token.** When a session expires, clients reinitialize per contract; business mutations may already have committed.
+- Spring AI `STATELESS` is a legacy stateless mode; `MODERN` targets the 2026 revision with its own wire contract.
+- Modern `_meta` and HTTP version/method/name headers enable **per-request routing**, provided the server validates them and replicas share consistent backend state.
+- Modern MRTR still requires a **shared sealing secret** in Spring AI implementations for cross-pod continuations; not everything synchronizes automatically.
+- `subscriptions/listen` pins its response stream to one instance, requiring re-subscription on drops and shared event buses when needed.
+- Legacy `Last-Event-ID` works only when the server supports resumability; never apply those semantics to modern mode.
+- **Business state** requires explicit handles, shared DBs/queues, tenant authorization, concurrency control, and idempotency.
+- HPA, rolling upgrades, health, readiness, and draining must account for active sessions/streams and backend load—not just pod counts.
+- **Security applies per request**, whether legacy sticky sessions or sessionless modern mode.
+- On timeout/crash after commit, **never blindly retry write tools** and never assume rollback.
+- Upgrades require version-aware routing/endpoints, schema compatibility, an MRTR secret plan, canaries, and rollbacks.
+- **Real proof** comes from cross-pod, failover, auth, schema, and data integration tests—not `replicas: 3` in YAML.
 
-**Tài liệu tham khảo chính để đối chiếu giao thức và phiên bản:**
+**Primary Reference Documentation for Protocol and Version Verification:**
 
-- MCP `2025-11-25` Streamable HTTP, session management và resumability: https://modelcontextprotocol.io/specification/2025-11-25/basic/transports
-- MCP `2026-07-28` core, statelessness và per-request `_meta`: https://modelcontextprotocol.io/specification/2026-07-28/basic
-- Thông báo phát hành MCP `2026-07-28`: https://blog.modelcontextprotocol.io/posts/2026-07-28/
+- MCP `2025-11-25` Streamable HTTP, session management, and resumability: https://modelcontextprotocol.io/specification/2025-11-25/basic/transports
+- MCP `2026-07-28` core, statelessness, and per-request `_meta`: https://modelcontextprotocol.io/specification/2026-07-28/basic
+- MCP `2026-07-28` release announcement: https://blog.modelcontextprotocol.io/posts/2026-07-28/
 - Spring AI MCP Server Boot Starter: https://docs.spring.io/spring-ai/reference/api/mcp/mcp-server-boot-starter-docs.html
 - Spring AI Streamable HTTP Server: https://docs.spring.io/spring-ai/reference/api/mcp/mcp-streamable-http-server-boot-starter-docs.html
 - Spring AI Stateless HTTP Server: https://docs.spring.io/spring-ai/reference/api/mcp/mcp-stateless-server-boot-starter-docs.html
@@ -1288,4 +1288,4 @@ Không xử lý 404 session sai pod bằng cách tắt auth, không xử lý MRT
 - MCP Java SDK modern: https://java.sdk.modelcontextprotocol.io/latest/server-modern/
 - Kubernetes Deployment/rolling updates: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/
 
-Khi triển khai production, **khóa versions thực**, đối chiếu khả năng của đúng Spring AI/MCP Java SDK artifact và test protocol era đang phục vụ; không dùng một quy tắc sticky session cho tất cả các MCP servers chỉ vì chúng cùng dùng HTTP.
+In production, **pin exact versions**, verify the capabilities of your exact Spring AI/MCP Java SDK artifacts, and test the protocol era you serve; never apply one blanket sticky-session rule to all MCP servers merely because they all speak HTTP.

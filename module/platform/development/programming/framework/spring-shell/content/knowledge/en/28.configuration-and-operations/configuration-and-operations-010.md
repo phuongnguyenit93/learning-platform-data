@@ -1,60 +1,60 @@
-# Đóng context, kết nối và executor khi kết thúc
+# Closing Context, Connections, and Executors on Shutdown
 
-Một command Spring Shell có thể kết thúc sau vài giây, nhưng tiến trình Java vẫn còn sống vì connection pool, HTTP client, scheduler hoặc executor chưa được dừng. Ngược lại, nếu đóng `ApplicationContext` quá sớm, command đang chạy có thể mất repository, connection hoặc service mà nó cần để hoàn tất.
+A Spring Shell command may finish in a few seconds, yet the Java process stays alive because a connection pool, HTTP client, scheduler, or executor was never stopped. Conversely, closing the `ApplicationContext` too early can strip running commands of the repositories, connections, or services they need to finish.
 
-Quản lý shutdown đúng nghĩa là xác định ai sở hữu từng tài nguyên, ngừng nhận công việc mới, chờ công việc đang chạy kết thúc trong thời hạn hợp lý rồi đóng tài nguyên theo thứ tự phụ thuộc. Spring Framework cung cấp lifecycle callbacks, `Lifecycle` và `SmartLifecycle`; Spring Boot đăng ký shutdown hook cho application context và hỗ trợ cấu hình executor. Bài viết áp dụng các cơ chế đó cho CLI chạy một lần, REPL tương tác và tác vụ nền.
+Proper shutdown management means knowing who owns each resource, stopping new work intake, waiting for in-flight work to finish within a reasonable deadline, and then closing resources in dependency order. Spring Framework provides lifecycle callbacks, `Lifecycle`, and `SmartLifecycle`; Spring Boot registers a shutdown hook for the application context and supports executor configuration. This article applies those mechanisms to one-shot CLIs, interactive REPLs, and background tasks.
 
-## 1. Một lần shutdown gồm những giai đoạn nào?
+## 1. What Stages Make Up a Shutdown?
 
-Khi người dùng kết thúc CLI hoặc hệ điều hành gửi tín hiệu dừng, ứng dụng cần thực hiện các bước có thứ tự:
+When a user exits the CLI or the OS sends a stop signal, the application should perform ordered steps:
 
 ```text
-Người dùng gõ quit / process nhận SIGTERM
+User types quit / process receives SIGTERM
                  |
                  v
-       Ngừng nhận command mới
+       Stop accepting new commands
                  |
                  v
-       Ngừng tạo task/schedule mới
+       Stop creating new tasks/schedules
                  |
                  v
-       Chờ task đang chạy hoàn tất
-          hoặc hủy khi hết hạn
+       Wait for running tasks to finish
+          or cancel on timeout
                  |
                  v
-       Đóng client, connection pool,
-       executor và resource của bean
+       Close clients, connection pools,
+       executors, and bean resources
                  |
                  v
-       Spring ApplicationContext đóng
+       Spring ApplicationContext closes
                  |
                  v
-            JVM kết thúc
+             JVM exits
 ```
 
-Không phải mọi CLI đều cần một quy trình shutdown phức tạp. Một command chạy đồng bộ, không tạo thread nền và chỉ dùng các bean Spring-managed thường có thể dựa vào shutdown hook mặc định. Nhưng khi command khởi chạy import/export nền, mở socket, tạo executor hoặc giữ connection pool, cần thiết kế lifecycle rõ ràng.
+Not every CLI needs a complex shutdown sequence. A synchronous command that spawns no background threads and uses only Spring-managed beans can usually rely on the default shutdown hook. However, when commands launch background imports/exports, open sockets, create executors, or hold connection pools, an explicit lifecycle design is necessary.
 
-## 2. Phân biệt context, bean và resource
+## 2. Distinguishing Context, Beans, and Resources
 
-`ApplicationContext` là container sở hữu các singleton bean. Khi context đóng, Spring gọi các callback hủy bean theo lifecycle. Từng bean có thể sở hữu một hoặc nhiều tài nguyên:
+`ApplicationContext` is the container owning singleton beans. When the context closes, Spring invokes bean destruction callbacks according to lifecycle rules. Each bean may own one or more resources:
 
-| Đối tượng | Ví dụ | Ai nên đóng? |
+| Object | Example | Who Should Close It? |
 |---|---|---|
-| `ApplicationContext` | Container của Spring Shell/Spring Boot | Bootstrap code hoặc shutdown hook do Spring đăng ký |
-| Connection đang mượn | JDBC `Connection` lấy từ pool | Code mở connection hoặc Spring transaction infrastructure |
-| Connection pool | HikariCP `DataSource` | Spring bean sở hữu pool |
-| HTTP client/socket | `CloseableHttpClient`, client kết nối broker | Bean tạo và sở hữu client |
-| Executor | `ThreadPoolTaskExecutor`, `ExecutorService` | Spring bean hoặc component tạo executor |
-| Scheduled task | `ScheduledFuture`, polling loop | Component sở hữu task và scheduler |
-| File/stream theo command | `InputStream`, `Reader`, `Writer` | Command/service mở tài nguyên đó |
+| `ApplicationContext` | Spring Shell/Spring Boot container | Bootstrap code or the shutdown hook registered by Spring |
+| Borrowed connection | JDBC `Connection` obtained from a pool | Code opening the connection or Spring transaction infrastructure |
+| Connection pool | HikariCP `DataSource` | Spring bean owning the pool |
+| HTTP client/socket | `CloseableHttpClient`, broker client | Bean creating and owning the client |
+| Executor | `ThreadPoolTaskExecutor`, `ExecutorService` | Spring bean or component creating the executor |
+| Scheduled task | `ScheduledFuture`, polling loop | Component owning the task and scheduler |
+| Per-command file/stream | `InputStream`, `Reader`, `Writer` | Command/service opening that resource |
 
-Nguyên tắc quan trọng là một tài nguyên chỉ có một nơi chịu trách nhiệm đóng. Nếu Spring đã quản lý lifecycle của bean, không đóng cùng bean đó thêm lần nữa từ command hoặc một bean khác.
+A key principle is that each resource has a single owner responsible for closing it. If Spring already manages a bean's lifecycle, do not close that same bean again from a command or another bean.
 
-## 3. Spring Boot đã đăng ký shutdown hook
+## 3. Spring Boot Already Registers a Shutdown Hook
 
-Với ứng dụng khởi động bằng `SpringApplication.run(...)`, Spring Boot đăng ký shutdown hook cho `ApplicationContext` theo mặc định. Khi JVM đi vào quá trình shutdown bình thường, hook gọi đóng context; Spring sau đó gọi lifecycle stop và destruction callbacks của singleton bean.
+For applications started via `SpringApplication.run(...)`, Spring Boot registers a shutdown hook for the `ApplicationContext` by default. When the JVM enters normal shutdown, the hook triggers context closure; Spring then runs lifecycle stop and destruction callbacks on singleton beans.
 
-Ví dụ main thông thường:
+Typical main class:
 
 ```java
 import org.springframework.boot.SpringApplication;
@@ -69,13 +69,13 @@ public class CatalogCliApplication {
 }
 ```
 
-Với cách khởi động này, không cần tự thêm một shutdown hook khác để gọi `context.close()`. Hai hook cùng đóng một context có thể gây khó hiểu về thứ tự và lỗi đóng lặp.
+With this startup approach, do not add another shutdown hook calling `context.close()`. Two hooks closing the same context create ordering ambiguity and duplicate-close errors.
 
-Shutdown hook xử lý việc JVM kết thúc bình thường, chẳng hạn người dùng nhấn Ctrl+C hoặc process nhận tín hiệu dừng mà JVM xử lý. Nó không thể chạy khi process bị kết thúc cưỡng bức như `kill -9`, `Runtime.halt()` hoặc máy mất điện. Vì vậy, dữ liệu quan trọng vẫn phải được ghi/checkpoint thường xuyên; không để tính toàn vẹn của dữ liệu phụ thuộc hoàn toàn vào hook cuối cùng.
+Shutdown hooks handle normal JVM termination, such as pressing Ctrl+C or receiving a stop signal handled by the JVM. They cannot run when the process is forcibly terminated via `kill -9`, `Runtime.halt()`, or power loss. Therefore, critical data must still be persisted/checkpointed regularly; never rely solely on the final hook for data integrity.
 
-## 4. Khi tự tạo ApplicationContext, phải đóng context do mình sở hữu
+## 4. When Creating an ApplicationContext Manually, Close the Context You Own
 
-Nếu tạo Spring context trực tiếp thay vì dùng `SpringApplication.run`, hãy đóng nó bằng `try-with-resources` hoặc đăng ký shutdown hook. Ví dụ dùng `AnnotationConfigApplicationContext`:
+If you construct a Spring context directly instead of using `SpringApplication.run`, close it with `try-with-resources` or register a shutdown hook. Example using `AnnotationConfigApplicationContext`:
 
 ```java
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
@@ -90,11 +90,11 @@ public class StandaloneCliLauncher {
 }
 ```
 
-`AnnotationConfigApplicationContext` triển khai `AutoCloseable`, nên khi thoát khỏi khối `try`, context được đóng và các bean singleton nhận destruction callback.
+`AnnotationConfigApplicationContext` implements `AutoCloseable`, so exiting the `try` block closes the context and triggers destruction callbacks on singleton beans.
 
-Nếu ứng dụng phải sống sau khi `main()` trả về, có thể gọi `context.registerShutdownHook()` thay cho việc đóng ngay. Không dùng cả hai cách một cách máy móc: chọn một bên sở hữu vòng đời context.
+If the application must remain alive after `main()` returns, call `context.registerShutdownHook()` instead of closing immediately. Do not combine both approaches blindly: pick one owner for the context lifecycle.
 
-Với Spring Boot, nếu launcher cần tự quyết định thời điểm đóng context, có thể tắt hook mặc định và đóng context trong `try`:
+With Spring Boot, if a launcher needs to decide directly when the context closes, disable the default hook and close the context inside `try`:
 
 ```java
 import org.springframework.boot.SpringApplication;
@@ -109,37 +109,37 @@ public class OneShotLauncher {
         application.setRegisterShutdownHook(false);
 
         try (ConfigurableApplicationContext context = application.run(args)) {
-            // Spring Shell runner hoặc ApplicationRunner xử lý command trong quá trình run.
-            // Context sẽ đóng khi launcher thoát khỏi khối try.
+            // Spring Shell runner or ApplicationRunner handles commands during run.
+            // Context closes when the launcher exits the try block.
         }
     }
 }
 ```
 
-Chỉ dùng cách này khi launcher thực sự sở hữu context. Không tắt shutdown hook nếu không có code khác bảo đảm context sẽ được đóng. Với ứng dụng REPL, context phải sống trong toàn bộ phiên shell và chỉ đóng sau khi phiên kết thúc.
+Use this pattern only when the launcher truly owns the context. Never disable the shutdown hook unless other code guarantees the context will be closed. For REPL applications, the context must stay alive for the entire shell session and close only after the session ends.
 
-## 5. Không đóng ApplicationContext từ một command thông thường
+## 5. Do Not Close ApplicationContext from an Ordinary Command
 
-Một command Spring Shell là một lần thực thi bên trong ứng dụng. Trong interactive mode, sau khi command trả kết quả, shell còn tiếp tục nhận lệnh khác. Nếu command tự gọi `applicationContext.close()`, các bean khác có thể bị hủy trong khi shell vẫn đang chạy.
+A Spring Shell command is a single execution inside the application. In interactive mode, after a command returns its result, the shell continues accepting further commands. If a command calls `applicationContext.close()` itself, other beans may be destroyed while the shell is still running.
 
-Ví dụ không nên làm:
+Anti-pattern to avoid:
 
 ```java
 @Command
 public String importData() {
     importService.run();
-    applicationContext.close(); // Đóng toàn bộ ứng dụng từ giữa command
+    applicationContext.close(); // Closes the entire application mid-command
     return "Done";
 }
 ```
 
-Hãy để command trả kết quả và để shell runner/launcher điều khiển thời điểm process kết thúc. Chỉ một thành phần ở tầng bootstrap hoặc lifecycle của ứng dụng mới nên sở hữu thao tác đóng context.
+Let commands return their results and let the shell runner/launcher control when the process exits. Only a component at the bootstrap or application lifecycle layer should own context closure.
 
-Nếu cần một command `quit`, command đó nên yêu cầu shell dừng vòng lặp theo cơ chế của runner. Sau khi runner kết thúc, JVM/launcher mới đóng context và resource. Không biến một command nghiệp vụ như `import`, `export` hoặc `status` thành nơi quản lý lifecycle toàn ứng dụng.
+If a `quit` command is needed, that command should request the shell loop to stop using the runner's mechanism. After the runner finishes, the JVM/launcher closes the context and resources. Never turn a business command such as `import`, `export`, or `status` into an application-wide lifecycle controller.
 
-## 6. Dùng `@PreDestroy` cho cleanup của bean
+## 6. Using `@PreDestroy` for Bean Cleanup
 
-Spring khuyến nghị `@PreDestroy` cho công việc dọn dẹp vì class không phải implement interface Spring-specific. Khi context đóng, Spring gọi method này cho singleton bean trước khi hoàn tất destruction.
+Spring recommends `@PreDestroy` for cleanup work because the class does not have to implement a Spring-specific interface. When the context closes, Spring invokes this method on singleton beans before completing destruction.
 
 ```java
 import jakarta.annotation.PreDestroy;
@@ -156,28 +156,28 @@ public class TemporaryWorkspace {
 
     @PreDestroy
     void cleanup() {
-        // Xóa file tạm do bean này tạo và sở hữu.
+        // Delete temporary files created and owned by this bean.
     }
 }
 ```
 
-`@PreDestroy` phù hợp để:
+`@PreDestroy` is well suited for:
 
-- Hủy subscription hoặc listener do bean đăng ký.
-- Dừng polling loop do bean sở hữu.
-- Xóa file tạm hoặc giải phóng lock do bean tạo.
-- Đóng client ngoài mà bean tự khởi tạo và quản lý.
-- Ghi checkpoint cuối cùng nếu thao tác đó có giới hạn thời gian và an toàn.
+- Cancelling subscriptions or listeners registered by the bean.
+- Stopping polling loops owned by the bean.
+- Removing temporary files or releasing locks created by the bean.
+- Closing external clients created and managed by the bean.
+- Writing a final checkpoint if that operation is time-bounded and safe.
 
-Không dùng callback này để thực hiện công việc kéo dài, cần người dùng nhập hoặc phụ thuộc vào một bean đã bị đóng. Cleanup nên ngắn, có timeout và có thể chạy an toàn khi khởi động thất bại một phần.
+Do not use this callback for long-running work, tasks requiring user input, or logic depending on an already-closed bean. Cleanup should be short, bounded by timeouts, and safe to run even after partial startup failures.
 
-Với Spring Framework 6/7 và Spring Boot 3/4, dùng `jakarta.annotation.PreDestroy`. Dự án Spring cũ dùng `javax.annotation.PreDestroy`; import phải phù hợp với major version đang chạy.
+With Spring Framework 6/7 and Spring Boot 3/4, use `jakarta.annotation.PreDestroy`. Older Spring projects used `javax.annotation.PreDestroy`; imports must match the running major version.
 
-## 7. `@Bean(destroyMethod)` và đóng tài nguyên tự động
+## 7. `@Bean(destroyMethod)` and Automatic Resource Closing
 
-Khi khai báo bean bằng Java configuration, Spring mặc định suy luận public method `close()` hoặc `shutdown()` để làm destruction callback. Vì vậy, một bean triển khai `AutoCloseable` hoặc có public `close()` thường được đóng khi context đóng.
+When declaring beans via Java configuration, Spring by default infers public `close()` or `shutdown()` methods as destruction callbacks. Thus, a bean implementing `AutoCloseable` or having a public `close()` method is normally closed when the context closes.
 
-Ví dụ client do ứng dụng sở hữu:
+Example application-owned client:
 
 ```java
 @Configuration(proxyBeanMethods = false)
@@ -192,9 +192,9 @@ public class ClientConfiguration {
 }
 ```
 
-Có thể bỏ `destroyMethod = "close"` nếu muốn dùng cơ chế suy luận mặc định, nhưng khai báo rõ giúp người đọc thấy bean này sở hữu client và phải đóng nó.
+You can omit `destroyMethod = "close"` to rely on default inference, though declaring it explicitly signals to readers that this bean owns the client and must close it.
 
-Nếu resource được quản lý bên ngoài, không để Spring đóng nhầm. Ví dụ một `DataSource` lấy từ JNDI có vòng đời do application server quản lý:
+If a resource is externally managed, prevent Spring from closing it accidentally. For example, a `DataSource` obtained from JNDI has its lifecycle managed by the application server:
 
 ```java
 @Bean(destroyMethod = "")
@@ -203,15 +203,15 @@ DataSource dataSource() throws NamingException {
 }
 ```
 
-`destroyMethod = ""` tắt cơ chế suy luận `close()`/`shutdown()`. Dùng nó cho resource có lifecycle do container bên ngoài sở hữu; không áp dụng cho connection pool do chính ứng dụng tạo.
+`destroyMethod = ""` disables `close()`/`shutdown()` inference. Use it for resources whose lifecycle belongs to an external container; never apply it to connection pools created by the application itself.
 
-Không cấu hình cả `@PreDestroy` gọi `client.close()` và `@Bean(destroyMethod = "close")` cho cùng một object nếu cả hai callback cùng thực hiện một lần đóng. Chọn một cơ chế duy nhất.
+Do not configure both a `@PreDestroy` calling `client.close()` and `@Bean(destroyMethod = "close")` on the same object if both callbacks would perform a close. Choose a single mechanism.
 
-## 8. Quản lý JDBC Connection và DataSource đúng phạm vi
+## 8. Managing JDBC Connections and DataSource in the Right Scope
 
-`DataSource` là connection factory, thường bao bọc connection pool. Nó có vòng đời dài bằng application context. Một JDBC `Connection` được mượn từ pool lại có vòng đời ngắn: thường chỉ trong một thao tác hoặc transaction.
+`DataSource` is a connection factory, usually wrapping a connection pool. It lives as long as the application context. A JDBC `Connection` borrowed from the pool has a short lifetime: typically a single operation or transaction.
 
-Khi dùng JDBC thuần ngoài Spring transaction, đóng connection bằng try-with-resources:
+When using plain JDBC outside a Spring transaction, close the connection with try-with-resources:
 
 ```java
 try (Connection connection = dataSource.getConnection();
@@ -224,29 +224,29 @@ try (Connection connection = dataSource.getConnection();
 }
 ```
 
-Với `JdbcTemplate` hoặc Spring Data, để framework quản lý việc lấy/trả connection. `JdbcTemplate` và `DataSourceUtils` phối hợp với transaction manager, giữ connection gắn với transaction và giải phóng đúng lúc.
+With `JdbcTemplate` or Spring Data, let the framework manage borrowing and returning connections. `JdbcTemplate` and `DataSourceUtils` coordinate with the transaction manager, keeping connections bound to transactions and releasing them at the right time.
 
-Nếu phải dùng `DataSourceUtils` trực tiếp, gọi `releaseConnection()` trong `finally`:
+If you must use `DataSourceUtils` directly, call `releaseConnection()` in `finally`:
 
 ```java
 Connection connection = DataSourceUtils.getConnection(dataSource);
 try {
-    // Thực hiện JDBC operation; connection có thể đang gắn với transaction.
+    // Perform JDBC operation; connection may be bound to a transaction.
 }
 finally {
     DataSourceUtils.releaseConnection(connection, dataSource);
 }
 ```
 
-Không gọi `connection.close()` tùy tiện trên connection do `DataSourceUtils` lấy trong transaction. `releaseConnection()` biết connection có đang được transaction giữ hay không.
+Do not arbitrarily call `connection.close()` on a connection obtained via `DataSourceUtils` inside a transaction. `releaseConnection()` knows whether the connection is held by an active transaction.
 
-Không giữ `Connection` trong field của singleton bean hoặc mở connection trong constructor rồi giữ đến khi context đóng. Cách đó làm cạn pool, gây rò connection khi command lỗi và phá vỡ quản lý transaction.
+Never store a `Connection` in a singleton bean field or open a connection in a constructor and hold it until context shutdown. That exhausts the pool, leaks connections on command failures, and breaks transaction management.
 
-## 9. Đóng connection pool khi context đóng
+## 9. Closing Connection Pools When the Context Closes
 
-Nếu dùng HikariCP hoặc pool khác do ứng dụng tạo, để pool là Spring bean. Spring Boot auto-configured `DataSource` sẽ được quản lý cùng application context. Khi context đóng, pool đóng và giải phóng các physical connection.
+If using HikariCP or another application-created pool, register the pool as a Spring bean. A Spring Boot auto-configured `DataSource` is managed alongside the application context. When the context closes, the pool shuts down and releases physical connections.
 
-Ví dụ tự khai báo Hikari pool:
+Example manually declaring a Hikari pool:
 
 ```java
 @Configuration(proxyBeanMethods = false)
@@ -265,15 +265,15 @@ public class DatabaseConfiguration {
 }
 ```
 
-Trong ứng dụng thực tế, nên dùng cấu hình `spring.datasource.*` và auto-configuration của Spring Boot nếu không có yêu cầu đặc biệt. Ví dụ trên minh họa ownership: bean tạo pool, nên bean/context đóng pool.
+In real applications, prefer `spring.datasource.*` configuration and Spring Boot auto-configuration unless special requirements dictate otherwise. The example above illustrates ownership: the bean creates the pool, so the bean/context closes the pool.
 
-Đừng gọi `dataSource.close()` sau mỗi command. Đóng pool khi toàn bộ ứng dụng kết thúc, không phải khi một command hoặc một transaction kết thúc. Với JNDI DataSource, lifecycle thuộc application server và cần tắt destroy inference như phần trước.
+Never call `dataSource.close()` after every command. Close the pool when the whole application terminates, not when a command or transaction finishes. For JNDI DataSources, the lifecycle belongs to the application server and destroy inference must be disabled as shown earlier.
 
-## 10. Đóng HTTP client, broker client và file resource
+## 10. Closing HTTP Clients, Broker Clients, and File Resources
 
-Các client kết nối bên ngoài cũng nên được khai báo thành bean nếu dùng xuyên suốt nhiều command. Khi đó, một bean sở hữu client và Spring đóng nó lúc context shutdown.
+External clients should also be declared as beans if shared across commands. One bean owns the client, and Spring closes it at context shutdown.
 
-Ví dụ client có `close()`:
+Example client with `close()`:
 
 ```java
 @Configuration(proxyBeanMethods = false)
@@ -286,7 +286,7 @@ public class RemoteClientConfiguration {
 }
 ```
 
-Nếu command chỉ mở file hoặc stream trong một lần chạy, dùng try-with-resources trong command/service thay vì giữ resource đến khi context đóng:
+If a command opens a file or stream for a single execution, use try-with-resources inside the command/service instead of holding the resource until context shutdown:
 
 ```java
 public ImportSummary importFile(Path file) throws IOException {
@@ -296,30 +296,30 @@ public ImportSummary importFile(Path file) throws IOException {
 }
 ```
 
-Phân biệt rõ:
+Distinguish clearly:
 
-- Resource ngắn hạn của một command: đóng khi command kết thúc.
-- Client/pool dùng chung của ứng dụng: đóng khi context kết thúc.
-- Resource do application server hoặc container khác sở hữu: không tự đóng nếu hợp đồng lifecycle không giao quyền cho ứng dụng.
+- Short-lived per-command resource: close when the command finishes.
+- Application-wide shared client/pool: close when the context closes.
+- Resource owned by an application server or external container: do not close it yourself unless the lifecycle contract delegates ownership to the application.
 
-## 11. Dừng Executor trước khi đóng các dependency
+## 11. Stopping Executors Before Closing Dependencies
 
-Executor có thể còn task đang chạy khi người dùng yêu cầu thoát. Nếu đóng database pool hoặc HTTP client trước khi task hoàn tất, task đang chạy có thể thất bại khi truy cập dependency đã đóng.
+An executor may still have tasks running when the user requests exit. If a database pool or HTTP client is closed before tasks finish, running tasks can fail trying to access closed dependencies.
 
-Một trình tự hợp lý:
+A sensible sequence:
 
-1. Ngừng nhận command hoặc job mới.
-2. Ngừng scheduler/poller phát sinh task mới.
-3. Gọi `shutdown()` để executor từ chối task mới nhưng cho task đã nhận chạy tiếp.
-4. Chờ trong thời hạn xác định.
-5. Nếu hết hạn, gọi `shutdownNow()` để gửi interrupt tới task đang chạy và lấy các task còn trong queue.
-6. Sau khi worker dừng, đóng HTTP client, connection pool và resource mà worker sử dụng.
+1. Stop accepting new commands or jobs.
+2. Stop schedulers/pollers from generating new tasks.
+3. Call `shutdown()` so the executor rejects new tasks while letting already-submitted tasks continue.
+4. Wait up to a defined timeout.
+5. If the timeout expires, call `shutdownNow()` to interrupt running tasks and drain queued tasks.
+6. Once workers have stopped, close HTTP clients, connection pools, and resources used by workers.
 
-Task nền phải có điểm kiểm tra interrupt và timeout cho I/O. `shutdownNow()` chỉ gửi interrupt; nó không thể buộc một task bỏ qua interrupt hoặc đang mắc kẹt trong native call phải kết thúc ngay lập tức.
+Background tasks must include interrupt checks and I/O timeouts. `shutdownNow()` only sends interrupts; it cannot force a task that ignores interrupts or is stuck in a blocking native call to exit immediately.
 
-## 12. Dùng ThreadPoolTaskExecutor do Spring quản lý
+## 12. Using Spring-Managed ThreadPoolTaskExecutor
 
-Với task executor dùng chung, ưu tiên `ThreadPoolTaskExecutor` được khai báo thành bean. Spring quản lý khởi tạo và shutdown của executor.
+For shared task executors, prefer `ThreadPoolTaskExecutor` declared as a bean. Spring manages initialization and shutdown of the executor.
 
 ```java
 import java.util.concurrent.ThreadPoolExecutor;
@@ -346,13 +346,13 @@ public class CliExecutorConfiguration {
 }
 ```
 
-Không gọi `initialize()` trong factory method: Spring gọi lifecycle initialization cho bean sau khi tạo. Cũng không cần thêm `@PreDestroy` gọi `shutdown()` lần nữa; `ThreadPoolTaskExecutor` đã có lifecycle management.
+Do not call `initialize()` inside the factory method: Spring runs lifecycle initialization on the bean after creation. Also do not add a `@PreDestroy` calling `shutdown()` again; `ThreadPoolTaskExecutor` already implements lifecycle management.
 
-`setWaitForTasksToCompleteOnShutdown(true)` yêu cầu executor chờ task đã nhận hoàn tất trong giai đoạn shutdown. `setAwaitTerminationSeconds(20)` giới hạn thời gian chờ. Chọn timeout dựa trên thời lượng task và thời gian process manager cho phép; không để một tác vụ không giới hạn giữ process mãi mãi.
+`setWaitForTasksToCompleteOnShutdown(true)` instructs the executor to wait for accepted tasks to finish during shutdown. `setAwaitTerminationSeconds(20)` caps the wait duration. Choose timeouts based on task duration and what the process manager permits; never let an unbounded task keep the process alive forever.
 
-## 13. Khi tự tạo ExecutorService trong một bean
+## 13. When Creating a Private ExecutorService Inside a Bean
 
-Nếu bean tự tạo executor riêng và không chia sẻ nó với Spring executor khác, bean đó phải tự đóng executor của mình. Ví dụ:
+If a bean creates its own private executor and does not share it with other Spring executors, that bean must close its executor itself. Example:
 
 ```java
 import jakarta.annotation.PreDestroy;
@@ -387,28 +387,28 @@ public class LocalExportWorker {
 }
 ```
 
-`shutdown()` ngừng nhận task mới nhưng vẫn cho task đã submit hoàn tất. Nếu hết 20 giây, `shutdownNow()` yêu cầu interrupt. Khi thread gọi shutdown bị interrupt, code khôi phục interrupt flag sau khi gửi yêu cầu dừng.
+`shutdown()` stops accepting new tasks while letting submitted tasks finish. If 20 seconds elapse, `shutdownNow()` sends interrupts. If the thread running shutdown is interrupted, the code restores the interrupt flag after requesting shutdown.
 
-Nếu executor là bean riêng, có thể để Spring suy luận `shutdown()` làm destroy method hoặc khai báo `@Bean(destroyMethod = "shutdown")`. Khi cần chờ task hoàn tất, dùng một abstraction hỗ trợ await termination như `ThreadPoolTaskExecutor` hoặc một bean lifecycle riêng. Không để hai bean cùng sở hữu một `ExecutorService` rồi cùng đóng nó.
+If the executor is its own bean, you can let Spring infer `shutdown()` as the destroy method or declare `@Bean(destroyMethod = "shutdown")`. When you need to await task completion, use an abstraction supporting await termination such as `ThreadPoolTaskExecutor` or a dedicated lifecycle bean. Never let two beans co-own an `ExecutorService` and both try to close it.
 
-## 14. SmartLifecycle cho worker cần dừng theo phase
+## 14. SmartLifecycle for Workers Requiring Phased Shutdown
 
-`@PreDestroy` phù hợp với cleanup ngắn sau khi context bắt đầu hủy bean. Với một worker chạy nền cần ngừng nhận việc, hoàn tất công việc đang xử lý và báo lại khi đã dừng, `SmartLifecycle` cung cấp giao thức stop bất đồng bộ:
+`@PreDestroy` works well for brief cleanup once context bean destruction begins. For a background worker that must stop accepting work, finish in-progress items, and signal once stopped, `SmartLifecycle` provides an asynchronous stop protocol:
 
-- `isAutoStartup()` xác định worker có tự khởi động khi context refresh hay không.
-- `start()` bắt đầu worker.
-- `stop(Runnable callback)` yêu cầu worker dừng và gọi callback sau khi thực sự dừng.
-- `getPhase()` quy định thứ tự start/stop tương đối với các bean lifecycle khác.
+- `isAutoStartup()` controls whether the worker starts automatically on context refresh.
+- `start()` starts the worker.
+- `stop(Runnable callback)` tells the worker to stop and invokes the callback once it has actually stopped.
+- `getPhase()` defines start/stop ordering relative to other lifecycle beans.
 
-Phase nhỏ được start trước và stop sau; phase lớn được start sau và stop trước. Ví dụ scheduler tạo task cho worker: scheduler nên dừng nhận lịch mới trước, sau đó worker hoàn tất queue, cuối cùng connection pool được đóng.
+Lower phases start earlier and stop later; higher phases start later and stop earlier. For example, when a scheduler feeds tasks to a worker: the scheduler should stop scheduling new work first, then the worker drains its queue, and finally the connection pool closes.
 
-Trong `stop(Runnable callback)`, không gọi callback ngay khi mới gửi tín hiệu dừng nếu worker vẫn còn đang chạy. Chỉ gọi callback sau khi worker đã hoàn tất hoặc đã hủy theo chính sách. Lifecycle processor chờ callback trong thời hạn cho mỗi phase; nếu callback không được gọi, shutdown sẽ phải chờ đến timeout.
+In `stop(Runnable callback)`, do not invoke the callback immediately upon sending the stop signal if the worker is still running. Invoke the callback only after the worker has finished or cancelled according to policy. The lifecycle processor waits for callbacks per phase up to a timeout; if the callback is never invoked, shutdown stalls until the timeout expires.
 
-`Lifecycle` thông thường chỉ cung cấp `start()`/`stop()` đồng bộ và không tự động start ở thời điểm refresh. Dùng `SmartLifecycle` khi cần auto-start, phase ordering và stop có thời hạn. Không triển khai `SmartLifecycle` chỉ để đóng một file đơn giản; `@PreDestroy` hoặc `@Bean(destroyMethod=...)` là đủ.
+Plain `Lifecycle` provides only synchronous `start()`/`stop()` and does not auto-start on refresh. Use `SmartLifecycle` when you need auto-start, phase ordering, and timed stops. Do not implement `SmartLifecycle` merely to close a simple file; `@PreDestroy` or `@Bean(destroyMethod=...)` suffices.
 
-## 15. Cấu hình timeout shutdown
+## 15. Configuring Shutdown Timeout
 
-Spring Framework `DefaultLifecycleProcessor` chờ các `SmartLifecycle` bean trong từng phase. Spring Boot cho phép cấu hình timeout:
+Spring Framework's `DefaultLifecycleProcessor` waits on `SmartLifecycle` beans in each phase. Spring Boot allows configuring the timeout:
 
 ```yaml
 spring:
@@ -416,25 +416,25 @@ spring:
     timeout-per-shutdown-phase: 20s
 ```
 
-Timeout này áp dụng cho mỗi shutdown phase, không phải một giới hạn tổng duy nhất cho toàn bộ shutdown. Nếu có nhiều phase, thời gian chờ cộng dồn có thể dài hơn một giá trị timeout.
+This timeout applies per shutdown phase, not as a single overall limit for the entire shutdown. With multiple phases, total wait time can exceed a single timeout value.
 
-Spring Boot còn có graceful shutdown cho embedded web server. Cơ chế đó dành cho ứng dụng web: ngừng nhận request mới và chờ request đang xử lý trong grace period. CLI non-web không có web server để drain request; cần tập trung vào shell session, worker, executor và tài nguyên mà ứng dụng tự tạo.
+Spring Boot also offers graceful shutdown for embedded web servers. That mechanism targets web applications: stopping new requests and waiting for active requests during a grace period. A non-web CLI has no web server draining requests; focus instead on the shell session, workers, executors, and application-created resources.
 
-Hãy phối hợp timeout của Spring với timeout của systemd, container orchestrator hoặc service manager. Nếu process manager chỉ cho 10 giây nhưng Spring chờ 30 giây, process có thể bị kill trước khi cleanup hoàn tất.
+Align Spring timeouts with systemd, container orchestrator, or service manager timeouts. If the process manager allows only 10 seconds while Spring waits 30 seconds, the process may be killed before cleanup completes.
 
-## 16. Xử lý lệnh quit và tín hiệu dừng trong CLI
+## 16. Handling `quit` and Stop Signals in a CLI
 
-Trong interactive shell, lệnh `quit`/`exit` yêu cầu shell kết thúc vòng lặp. Sau khi runner kết thúc, ứng dụng mới bước vào giai đoạn đóng context. Không nên đóng connection pool hoặc executor ngay trong command `quit` nếu shell còn cần các bean đó để ghi thông báo cuối hoặc hoàn tất runner.
+In an interactive shell, `quit`/`exit` tells the shell to exit its loop. Only after the runner finishes does the application enter context shutdown. Do not close connection pools or executors inside the `quit` command if the shell still needs those beans to print a final message or finish the runner.
 
-Với CLI non-interactive chạy một command rồi thoát, `SpringApplication.run(...)` thường trả context sau khi runner hoàn tất. Khi `main()` trả về và JVM shutdown, hook mặc định đóng context. Nếu có non-daemon thread nền, JVM vẫn có thể sống; khi đó phải dừng worker hoặc chọn chế độ một lần có quyền sở hữu context rõ ràng.
+For non-interactive CLIs that run one command and exit, `SpringApplication.run(...)` typically returns the context once the runner completes. When `main()` returns and the JVM shuts down, the default hook closes the context. If non-daemon background threads remain, the JVM may stay alive; in that case, stop workers or use a one-shot mode with explicit context ownership.
 
-Khi nhận `SIGTERM`, nên ngừng nhận việc mới và chạy lifecycle shutdown. Tránh bắt signal rồi gọi `Runtime.halt()` hoặc `System.exit()` từ một thread worker trước khi Spring hoàn tất cleanup. `System.exit()` khởi động quá trình JVM shutdown và hook có thể chạy; `Runtime.halt()` bỏ qua shutdown hook và destruction callbacks.
+Upon receiving `SIGTERM`, stop accepting new work and run lifecycle shutdown. Avoid catching the signal and calling `Runtime.halt()` or `System.exit()` from a worker thread before Spring completes cleanup. `System.exit()` triggers JVM shutdown where hooks can run; `Runtime.halt()` skips shutdown hooks and destruction callbacks altogether.
 
-## 17. Kiểm thử việc đóng context và resource
+## 17. Testing Context and Resource Shutdown
 
-Nên kiểm thử callback cleanup ở mức Spring context, không chỉ kiểm tra command in ra “Goodbye”.
+Test cleanup callbacks at the Spring context level rather than only verifying that a command prints "Goodbye".
 
-Ví dụ xác nhận `@PreDestroy` được gọi khi context đóng:
+Example verifying `@PreDestroy` runs when the context closes:
 
 ```java
 import jakarta.annotation.PreDestroy;
@@ -455,7 +455,7 @@ class ContextShutdownTests {
             CleanupProbe probe = context.getBean(CleanupProbe.class);
             assertThat(probe.isClosed()).isFalse();
         }
-        // Context đã đóng sau khi thoát try-with-resources.
+        // Context is closed after exiting try-with-resources.
         assertThat(CleanupProbe.closed.get()).isTrue();
     }
 
@@ -482,65 +482,65 @@ class ContextShutdownTests {
 }
 ```
 
-Trong test suite thực tế, reset static state trước mỗi test hoặc dùng probe instance được giữ lại để tránh test phụ thuộc thứ tự.
+In a real test suite, reset static state before each test or use a retained probe instance to avoid order-dependent tests.
 
-Ma trận kiểm thử nên gồm:
+A test matrix should include:
 
-| Trường hợp | Điều cần xác nhận |
+| Case | What to Verify |
 |---|---|
-| Đóng context bình thường | `@PreDestroy` và destroy method được gọi |
-| Command đang chạy khi nhận quit | Command được kết thúc hoặc hủy theo timeout |
-| Executor có queue | Task đã nhận được xử lý hoặc được báo là bị hủy |
-| Task không kết thúc đúng hạn | Timeout được kích hoạt và interrupt được gửi |
-| DataSource pool | Pool đóng một lần sau khi worker đã dừng |
-| JNDI DataSource | Spring không đóng resource do container ngoài sở hữu |
-| HTTP/broker client | Client được đóng sau khi task không còn dùng |
-| Context test cache | Test không tự đóng context do Spring TestContext quản lý |
-| SIGTERM | Shutdown hook/lifecycle chạy và process thoát trong grace period |
-| SIGKILL hoặc process crash | Không giả định cleanup callback sẽ chạy; checkpoint bảo vệ dữ liệu |
+| Normal context close | `@PreDestroy` and destroy methods are invoked |
+| Command running when quit arrives | Command completes or cancels per timeout |
+| Executor with queued work | Accepted tasks complete or are reported cancelled |
+| Task fails to finish on time | Timeout triggers and interrupt is sent |
+| DataSource pool | Pool closes once after workers have stopped |
+| JNDI DataSource | Spring does not close the externally owned resource |
+| HTTP/broker client | Client closes once tasks no longer use it |
+| Cached test context | Tests do not manually close contexts managed by Spring TestContext |
+| SIGTERM | Shutdown hook/lifecycle runs and process exits within grace period |
+| SIGKILL or process crash | Do not assume cleanup callbacks run; checkpoints protect data |
 
-## 18. Các lỗi thường gặp
+## 18. Common Mistakes
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| JVM không thoát sau khi command hoàn tất | Executor, scheduler hoặc thread non-daemon vẫn chạy | Dừng worker và đóng executor khi context shutdown |
-| Command kế tiếp lỗi sau khi chạy `quit` | Command nghiệp vụ đã đóng context quá sớm | Chỉ launcher/runner sở hữu thao tác đóng context |
-| Connection pool đóng hai lần | `@PreDestroy` và destroy method cùng đóng một pool | Chọn một lifecycle owner và một callback |
-| Connection bị rò | Mở JDBC connection nhưng không release trong mọi nhánh | Dùng JdbcTemplate hoặc try-with-resources đúng phạm vi |
-| Transaction lỗi sau khi đóng connection | Đóng connection do transaction manager đang giữ | Dùng `DataSourceUtils.releaseConnection()` hoặc JdbcTemplate |
-| Worker mất kết nối khi đang hoàn tất | Pool/client đóng trước executor | Dừng producer, chờ worker, rồi đóng dependency |
-| Shutdown chờ vô hạn | Task block I/O không có timeout hoặc bỏ qua interrupt | Đặt timeout I/O, kiểm tra interrupt và giới hạn thời gian chờ |
-| Task bị mất khi thoát | `shutdownNow()` hủy task đang queue mà không lưu checkpoint | Dùng `shutdown()` trước, checkpoint và xử lý task bị hủy rõ ràng |
-| JNDI DataSource bị đóng ngoài ý muốn | Spring suy luận `close()` cho resource do server quản lý | Khai báo `@Bean(destroyMethod = "")` |
-| Cleanup không chạy khi kill process | Process bị kết thúc cưỡng bức | Dùng shutdown bình thường và lưu tiến độ định kỳ |
-| `SmartLifecycle` shutdown timeout | `stop(Runnable)` không gọi callback | Gọi callback sau khi worker thực sự dừng |
-| Test đóng nhầm context dùng chung | Tự gọi `close()` trên context do test framework cache | Để Spring TestContext quản lý hoặc dùng `@DirtiesContext` đúng phạm vi |
+| JVM does not exit after command finishes | Executor, scheduler, or non-daemon thread still running | Stop workers and close executors on context shutdown |
+| Subsequent commands fail after `quit` | Business command closed context prematurely | Only launcher/runner owns closing the context |
+| Connection pool closed twice | Both `@PreDestroy` and destroy method close the pool | Choose a single lifecycle owner and callback |
+| Connection leak | Opened JDBC connection not released in all paths | Use JdbcTemplate or properly scoped try-with-resources |
+| Transaction fails after connection close | Closed a connection held by transaction manager | Use `DataSourceUtils.releaseConnection()` or JdbcTemplate |
+| Worker loses connection while finishing | Pool/client closed before executor | Stop producers, await workers, then close dependencies |
+| Shutdown hangs indefinitely | Task blocked on untimed I/O or ignoring interrupts | Configure I/O timeouts, check interrupts, and cap wait time |
+| Queued tasks lost on exit | `shutdownNow()` discarded queued tasks without checkpointing | Call `shutdown()` first, checkpoint, and handle cancelled tasks explicitly |
+| JNDI DataSource closed unexpectedly | Spring inferred `close()` on server-managed resource | Declare `@Bean(destroyMethod = "")` |
+| Cleanup skipped on process kill | Process terminated forcibly | Use normal shutdown and save progress periodically |
+| `SmartLifecycle` shutdown timeout | `stop(Runnable)` never invoked the callback | Invoke callback once the worker actually stops |
+| Test accidentally closes shared context | Manually calling `close()` on context cached by test framework | Let Spring TestContext manage it or scope `@DirtiesContext` properly |
 
-## 19. Checklist trước khi phát hành CLI
+## 19. CLI Pre-Release Checklist
 
-- [ ] Đã xác định thành phần nào sở hữu `ApplicationContext`.
-- [ ] Spring Boot shutdown hook được giữ bật nếu launcher không tự đóng context.
-- [ ] Không command nghiệp vụ nào tự đóng context dùng chung.
-- [ ] Mỗi resource có đúng một nơi chịu trách nhiệm đóng.
-- [ ] `@PreDestroy` hoặc `@Bean(destroyMethod)` được dùng cho bean cần cleanup.
-- [ ] Resource do JNDI/application server quản lý không bị Spring đóng nhầm.
-- [ ] JDBC connection được trả về pool sau từng operation/transaction.
-- [ ] DataSource pool chỉ đóng khi context kết thúc.
-- [ ] HTTP/broker client được đóng sau khi task sử dụng chúng đã dừng.
-- [ ] Scheduler ngừng phát task mới trước khi executor kết thúc.
-- [ ] Executor có chính sách chờ, timeout và xử lý interrupt rõ ràng.
-- [ ] Worker dài hạn dùng `SmartLifecycle` nếu cần phase ordering và async stop.
-- [ ] Timeout Spring phù hợp với timeout của service manager/container.
-- [ ] Có test xác nhận callback destroy, executor termination và pool lifecycle.
-- [ ] Có checkpoint để bảo vệ dữ liệu khi process bị kill đột ngột.
+- [ ] Identified which component owns the `ApplicationContext`.
+- [ ] Spring Boot shutdown hook kept enabled unless the launcher closes the context itself.
+- [ ] No business command closes the shared context.
+- [ ] Each resource has exactly one owner responsible for closing it.
+- [ ] `@PreDestroy` or `@Bean(destroyMethod)` used for beans needing cleanup.
+- [ ] JNDI/application-server-managed resources are not closed by Spring.
+- [ ] JDBC connections are returned to the pool after each operation/transaction.
+- [ ] DataSource pool closes only when the context closes.
+- [ ] HTTP/broker clients close after tasks using them have stopped.
+- [ ] Schedulers stop dispatching new tasks before executors shut down.
+- [ ] Executors have clear wait policies, timeouts, and interrupt handling.
+- [ ] Long-lived workers use `SmartLifecycle` when phase ordering and async stops are needed.
+- [ ] Spring timeouts align with service manager/container timeouts.
+- [ ] Tests verify destroy callbacks, executor termination, and pool lifecycle.
+- [ ] Checkpoints protect data if the process is killed abruptly.
 
-## Tài liệu tham khảo
+## References
 
-1. [Spring Framework – Customizing the Nature of a Bean](https://docs.spring.io/spring-framework/reference/core/beans/factory-nature.html) – `@PreDestroy`, destroy method inference, `Lifecycle`, `SmartLifecycle` và shutdown hook.
-2. [Spring Framework – Using the `@Bean` Annotation](https://docs.spring.io/spring-framework/reference/core/beans/java/bean-annotation.html) – lifecycle callbacks và `destroyMethod`.
-3. [Spring Framework – Controlling Database Connections](https://docs.spring.io/spring-framework/reference/data-access/jdbc/connections.html) – `DataSource`, `DataSourceUtils`, connection pool và transaction-aware connection.
-4. [Spring Boot – Task Execution and Scheduling](https://docs.spring.io/spring-boot/reference/features/task-execution-and-scheduling.html) – executor/scheduler auto-configuration và `ThreadPoolTaskExecutor`.
-5. [Spring Boot – `SpringApplication` API](https://docs.spring.io/spring-boot/api/java/org/springframework/boot/SpringApplication.html) – `setRegisterShutdownHook` và shutdown hook mặc định.
-6. [Spring Boot – Graceful Shutdown](https://docs.spring.io/spring-boot/reference/web/graceful-shutdown.html) – graceful shutdown của embedded web server và timeout theo phase.
+1. [Spring Framework – Customizing the Nature of a Bean](https://docs.spring.io/spring-framework/reference/core/beans/factory-nature.html) – `@PreDestroy`, destroy method inference, `Lifecycle`, `SmartLifecycle`, and shutdown hooks.
+2. [Spring Framework – Using the `@Bean` Annotation](https://docs.spring.io/spring-framework/reference/core/beans/java/bean-annotation.html) – lifecycle callbacks and `destroyMethod`.
+3. [Spring Framework – Controlling Database Connections](https://docs.spring.io/spring-framework/reference/data-access/jdbc/connections.html) – `DataSource`, `DataSourceUtils`, connection pools, and transaction-aware connections.
+4. [Spring Boot – Task Execution and Scheduling](https://docs.spring.io/spring-boot/reference/features/task-execution-and-scheduling.html) – executor/scheduler auto-configuration and `ThreadPoolTaskExecutor`.
+5. [Spring Boot – `SpringApplication` API](https://docs.spring.io/spring-boot/api/java/org/springframework/boot/SpringApplication.html) – `setRegisterShutdownHook` and the default shutdown hook.
+6. [Spring Boot – Graceful Shutdown](https://docs.spring.io/spring-boot/reference/web/graceful-shutdown.html) – graceful shutdown for embedded web servers and per-phase timeouts.
 
-Một CLI kết thúc an toàn khi mọi công việc mới đã được chặn, task đang chạy đã hoàn tất hoặc được hủy có kiểm soát, rồi resource được đóng theo đúng thứ tự sở hữu và phụ thuộc. Hãy để Spring quản lý lifecycle của bean, đóng connection theo từng operation, chờ executor trong giới hạn thời gian và chỉ để launcher hoặc shutdown hook đóng `ApplicationContext`.
+A CLI shuts down safely when new work is blocked, running tasks finish or cancel cleanly, and resources close in proper ownership and dependency order. Let Spring manage bean lifecycles, close connections per operation, await executors with bounded timeouts, and let only the launcher or shutdown hook close the `ApplicationContext`.

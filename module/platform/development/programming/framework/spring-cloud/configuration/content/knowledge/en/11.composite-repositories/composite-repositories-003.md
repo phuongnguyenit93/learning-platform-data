@@ -1,41 +1,41 @@
-# Thứ tự repository và xử lý trùng khóa bằng order
+# Repository Order and Resolving Overlapping Keys with Order
 
-Một hệ thống có thể cần nhiều nguồn cấu hình: repository Git dùng chung cho các dịch vụ, repository riêng cho từng ứng dụng, hoặc một kho bí mật như Vault. Spring Cloud Config Server có thể kết hợp nhiều `EnvironmentRepository` để tạo một Environment response. Khi các nguồn cùng khai báo một khóa, thứ tự repository quyết định giá trị nào được ưu tiên.
+A system may require multiple configuration sources: a shared Git repository for services, a dedicated repository per application, or a secret store like Vault. Spring Cloud Config Server can combine multiple `EnvironmentRepository` instances to produce a single Environment response. When sources declare the same key, repository order determines which value takes precedence.
 
-Với composite repository, thứ tự khai báo trong danh sách `spring.cloud.config.server.composite` quyết định độ ưu tiên: repository đứng trước có ưu tiên cao hơn và ghi đè giá trị trùng từ repository đứng sau. Khi kết hợp các backend theo profile riêng như Git và Vault, thuộc tính `order` điều khiển thứ tự; số `order` càng nhỏ thì độ ưu tiên càng cao. Hiểu đúng hai cách cấu hình này giúp tránh tình trạng một giá trị dùng chung vô tình ghi đè cấu hình riêng của ứng dụng, hoặc ngược lại.
+With a composite repository, the declaration order in the `spring.cloud.config.server.composite` list determines precedence: an earlier repository has higher precedence and overrides overlapping values from later repositories. When combining backends via separate profiles such as Git and Vault, the `order` property controls ordering; a smaller `order` value means higher precedence. Understanding both configuration styles helps prevent shared values from accidentally overriding application-specific configuration, or vice versa.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của `CompositeEnvironmentRepository` trong Config Server.
-- Cấu hình nhiều repository cùng loại trong composite profile.
-- Sắp xếp ưu tiên bằng thứ tự danh sách composite và thuộc tính `order`.
-- Dự đoán kết quả khi nhiều repository cùng khai báo một khóa.
-- Đọc `propertySources` để xác định nguồn cung cấp giá trị hiệu lực.
-- Kiểm soát label, lỗi backend, bí mật và thay đổi cấu hình trong môi trường nhiều repository.
+- Explain the role of `CompositeEnvironmentRepository` in Config Server.
+- Configure multiple repositories of the same type under the composite profile.
+- Arrange precedence using composite list order and the `order` property.
+- Predict the outcome when multiple repositories declare the same key.
+- Read `propertySources` to identify which source supplies the effective value.
+- Control labels, backend failures, secrets, and configuration changes in a multi-repository environment.
 
-## 1. Vì sao cần kết hợp nhiều repository?
+## 1. Why Combine Multiple Repositories?
 
-Giả sử tổ chức có nhiều dịch vụ Spring Boot. Nhóm nền tảng duy trì các thiết lập dùng chung như logging, tracing và timeout mặc định. Mỗi nhóm sản phẩm có repository riêng để quản lý endpoint và cấu hình nghiệp vụ. Thông tin xác thực lại được lưu trong Vault.
+Suppose an organization runs multiple Spring Boot services. The platform team maintains shared settings such as logging, tracing, and default timeouts. Each product team has its own repository to manage endpoints and business configuration. Credentials are stored in Vault.
 
-Nếu chỉ dùng một repository lớn, quyền review và phát hành cấu hình có thể trở nên khó quản lý. Nếu mỗi dịch vụ tự duy trì toàn bộ cấu hình, các thiết lập chung dễ bị sao chép và lệch nhau. Kết hợp repository cho phép phân chia quyền sở hữu dữ liệu nhưng vẫn cung cấp một Environment thống nhất cho Config Client.
+Using a single giant repository can make review permissions and configuration releases hard to manage. Having each service maintain all its own configuration leads to duplicated and drifting shared settings. Combining repositories allows separating data ownership while still providing a unified Environment for the Config Client.
 
-Ví dụ các nguồn:
+Example sources:
 
-| Repository | Nội dung | Chủ sở hữu |
+| Repository | Contents | Owner |
 |---|---|---|
-| `platform-config` | Logging, tracing, timeout và thuộc tính nền | Nhóm nền tảng |
-| `catalog-config` | Endpoint tìm kiếm, cache và cấu hình nghiệp vụ của catalog | Nhóm Catalog |
-| Vault | Mật khẩu database, token và khóa bí mật | Nhóm bảo mật/vận hành |
+| `platform-config` | Logging, tracing, timeouts, and baseline properties | Platform team |
+| `catalog-config` | Search endpoints, caching, and catalog business configuration | Catalog team |
+| Vault | Database passwords, tokens, and secret keys | Security/operations team |
 
-Config Server truy vấn các repository theo application, profile và label, sau đó ghép các `propertySources` thành một Environment response. Mã ứng dụng vẫn đọc cùng một khóa qua `Environment` hoặc `@ConfigurationProperties`.
+Config Server queries the repositories by application, profile, and label, then merges the `propertySources` into one Environment response. Application code still reads the same keys through `Environment` or `@ConfigurationProperties`.
 
-## 2. Composite Environment Repository là gì?
+## 2. What Is a Composite Environment Repository?
 
-`EnvironmentRepository` là abstraction mà Config Server sử dụng để lấy cấu hình cho một application, profile và label. Composite repository kết hợp kết quả từ nhiều repository thành một Environment duy nhất.
+`EnvironmentRepository` is the abstraction Config Server uses to fetch configuration for an application, profile, and label. A composite repository combines results from multiple repositories into a single Environment.
 
-Khi cần nhiều repository, có thể kích hoạt profile `composite` và khai báo danh sách backend trong `spring.cloud.config.server.composite`:
+When multiple repositories are needed, you can activate the `composite` profile and declare the backend list under `spring.cloud.config.server.composite`:
 
 ```yaml
 spring:
@@ -51,13 +51,13 @@ spring:
             uri: https://git.example.internal/catalog/catalog-config.git
 ```
 
-Ví dụ dùng hai Git repository. Có thể kết hợp các loại repository được Spring Cloud Config hỗ trợ, chẳng hạn Git, SVN hoặc native. Trường `type` cho biết backend nào cần được tạo cho từng phần tử.
+This example uses two Git repositories. You can combine any repository types supported by Spring Cloud Config, such as Git, SVN, or native. The `type` field specifies which backend should be created for each entry.
 
-Trong composite profile, thứ tự các phần tử trong danh sách là thứ tự ưu tiên. Repository đầu tiên có ưu tiên cao nhất. Nếu hai repository cùng có khóa `catalog.search.timeout`, giá trị trong repository đầu tiên được dùng; nếu repository đầu tiên không có khóa đó, giá trị có thể được lấy từ repository tiếp theo.
+Under the composite profile, the order of entries in the list is the precedence order. The first repository has the highest precedence. If both repositories contain the key `catalog.search.timeout`, the value from the first repository is used; if the first repository does not contain that key, the value can be taken from the next repository.
 
-## 3. Thứ tự danh sách composite quyết định precedence
+## 3. Composite List Order Determines Precedence
 
-Giả sử hai repository chứa các giá trị sau:
+Suppose two repositories contain the following values:
 
 ```yaml
 # platform-config/application.yml
@@ -75,7 +75,7 @@ catalog:
     base-url: https://search.prod.internal
 ```
 
-Với cấu hình composite:
+With this composite configuration:
 
 ```yaml
 spring:
@@ -91,24 +91,24 @@ spring:
             uri: https://git.example.internal/platform/platform-config.git
 ```
 
-`catalog-config` đứng trước nên `catalog.search.timeout` có giá trị `2s`. Khóa `catalog.search.retry-count` không có trong repository riêng, vì vậy có thể nhận giá trị `2` từ `platform-config`. Khóa `catalog.search.base-url` chỉ có ở repository Catalog nên được lấy từ nguồn đó.
+`catalog-config` comes first, so `catalog.search.timeout` resolves to `2s`. The key `catalog.search.retry-count` is absent from the team repository, so it can receive the value `2` from `platform-config`. The key `catalog.search.base-url` only exists in the Catalog repository, so it comes from that source.
 
-Nếu đổi thứ tự danh sách, `platform-config` sẽ đứng trước và `catalog.search.timeout` trở thành `3s`. Vì thế, chỉ một thay đổi thứ tự repository cũng có thể làm thay đổi hành vi của nhiều ứng dụng dù nội dung các tệp không đổi.
+If you reverse the list order, `platform-config` comes first and `catalog.search.timeout` becomes `3s`. Therefore, even a single repository-order change can alter the behavior of many applications without changing any file contents.
 
 ```text
-Ưu tiên cao
+High priority
     1. catalog-config   -> timeout = 2s
     2. platform-config  -> timeout = 3s
-Ưu tiên thấp
+Low priority
 
-Kết quả: catalog.search.timeout = 2s
+Result: catalog.search.timeout = 2s
 ```
 
-Nên đặt repository chứa cấu hình chuyên biệt của ứng dụng trước repository cung cấp giá trị nền khi muốn ứng dụng có quyền ghi đè mặc định chung. Nếu tổ chức muốn một nguồn chính sách chung có quyền ưu tiên cao hơn, hãy đặt nguồn đó trước và ghi rõ quy tắc trong tài liệu vận hành.
+Place repositories holding application-specific configuration before repositories providing baseline values when you want applications to be able to override shared defaults. If the organization wants a shared policy source to hold higher priority, place that source first and document the rule in operations documentation.
 
-## 4. Dùng order khi kích hoạt các backend theo profile riêng
+## 4. Using Order When Enabling Backends via Separate Profiles
 
-Composite profile phù hợp khi cần nhiều repository, kể cả nhiều repository cùng loại. Nếu cần kết hợp các backend khác loại, ví dụ một Git repository và một Vault server, có thể kích hoạt các profile backend tương ứng và đặt `order` cho từng repository.
+The composite profile fits when you need multiple repositories, including multiple repositories of the same type. If you need to combine backends of different types—such as a Git repository and a Vault server—you can activate their respective backend profiles and set `order` for each repository.
 
 ```yaml
 spring:
@@ -129,53 +129,53 @@ spring:
           order: 1
 ```
 
-Trong ví dụ này, Vault có `order: 1` và Git có `order: 2`. Số nhỏ hơn có độ ưu tiên cao hơn, vì vậy giá trị trùng trong Vault được ưu tiên hơn giá trị từ Git. Nếu muốn Git thắng khi trùng khóa, đặt Git có số `order` nhỏ hơn Vault.
+In this example, Vault has `order: 1` and Git has `order: 2`. Smaller numbers have higher priority, so overlapping values in Vault take precedence over values from Git. If you want Git to win on key collisions, give Git a smaller `order` number than Vault.
 
-Hai cách sắp xếp cần được phân biệt:
+Distinguish between the two ordering approaches:
 
-| Cách cấu hình | Phạm vi | Quy tắc ưu tiên |
+| Configuration Method | Scope | Precedence Rule |
 |---|---|---|
-| `spring.cloud.config.server.composite` | Danh sách repository trong composite profile | Phần tử đứng trước có ưu tiên cao hơn. |
-| `order` | Các repository được kích hoạt bằng profile backend tương ứng | Số `order` nhỏ hơn có ưu tiên cao hơn. |
+| `spring.cloud.config.server.composite` | Repository list under the composite profile | Earlier entries have higher precedence. |
+| `order` | Repositories activated via their respective backend profiles | Smaller `order` numbers have higher precedence. |
 
-Hãy dùng các giá trị `order` khác nhau để tránh cấu hình mơ hồ. Không suy luận rằng `order` trong ví dụ Git/Vault là field cần đặt cho từng phần tử của danh sách composite; với composite profile, quy tắc được tài liệu hóa là thứ tự khai báo trong danh sách.
+Use distinct `order` values to avoid ambiguous configuration. Do not assume that `order` in the Git/Vault example is a field to set on each entry of the composite list; with the composite profile, the documented rule is declaration order in the list.
 
-Nếu composite có Vault, request đến Config Server cần mang Vault token theo cơ chế xác thực đã cấu hình. Token phải được cấp an toàn cho client hoặc lớp gọi API; không ghi token vào repository hay log.
+If the setup includes Vault, requests to Config Server must carry a Vault token according to the configured authentication mechanism. Tokens must be provisioned securely to clients or API callers; never record tokens in repositories or logs.
 
-## 5. Hiểu cách xử lý khóa trùng
+## 5. Understanding How Overlapping Keys Are Resolved
 
-Khi Config Server ghép các repository, mỗi repository có thể trả về một hoặc nhiều `PropertySource`. Những nguồn này được sắp xếp theo độ ưu tiên. Nguồn đứng trước trong Environment response được kiểm tra trước khi Spring phân giải một khóa.
+When Config Server merges repositories, each repository can return one or more `PropertySource` entries. These sources are ordered by precedence. Sources appearing earlier in the Environment response are checked first when Spring resolves a key.
 
-Ví dụ:
+Example:
 
-| Khóa | Repository ưu tiên cao | Repository ưu tiên thấp | Kết quả |
+| Key | High-Priority Repository | Low-Priority Repository | Result |
 |---|---|---|---|
 | `catalog.search.timeout` | `2s` | `3s` | `2s` |
-| `catalog.search.retry-count` | Không khai báo | `2` | `2` |
-| `catalog.search.base-url` | `https://search.prod.internal` | Không khai báo | `https://search.prod.internal` |
-| `logging.level.root` | Không khai báo | `INFO` | `INFO` |
+| `catalog.search.retry-count` | Not declared | `2` | `2` |
+| `catalog.search.base-url` | `https://search.prod.internal` | Not declared | `https://search.prod.internal` |
+| `logging.level.root` | Not declared | `INFO` | `INFO` |
 
-Spring không cộng, nối chuỗi hoặc hợp nhất giá trị của một khóa đơn giữa các repository. Với một khóa trùng, nguồn có ưu tiên cao nhất quyết định giá trị. Các khóa không trùng vẫn được lấy từ những repository còn lại.
+Spring does not add, concatenate, or merge values of a single scalar key across repositories. For an overlapping key, the highest-priority source decides the value. Non-overlapping keys are still pulled from the remaining repositories.
 
-Điều này cho phép chia cấu hình thành hai lớp:
+This lets you split configuration into two layers:
 
-- Repository nền cung cấp giá trị mặc định cho các ứng dụng.
-- Repository riêng cung cấp hoặc ghi đè các giá trị dành cho một ứng dụng hay profile cụ thể.
+- A baseline repository provides default values across applications.
+- A dedicated repository provides or overrides values for a specific application or profile.
 
-Không nên khai báo cùng một khóa ở nhiều nơi nếu không có chủ đích. Mỗi khóa quan trọng cần có một nguồn sở hữu rõ ràng, và việc ghi đè phải được review như thay đổi hành vi ứng dụng.
+Avoid declaring the same key in multiple places unintentionally. Every important key should have a clear owning source, and overrides should be reviewed like application behavior changes.
 
-## 6. Đọc propertySources để xác nhận thứ tự
+## 6. Reading propertySources to Confirm Order
 
-Gọi Environment endpoint của Config Server với application, profile và label cần kiểm tra:
+Call Config Server's Environment endpoint with the application, profile, and label to inspect:
 
 ```bash
 curl -H "Accept: application/json" \
   http://localhost:8888/catalog-service/prod/release-2026-11
 ```
 
-Phản hồi thường có các trường `name`, `profiles`, `label`, `version` và `propertySources`. Mỗi phần tử `propertySources` có tên nguồn cùng map `source` chứa các khóa.
+The response typically includes `name`, `profiles`, `label`, `version`, and `propertySources`. Each `propertySources` entry has a source name and a `source` map containing keys.
 
-Ví dụ minh họa thứ tự:
+Example illustrating order:
 
 ```json
 {
@@ -200,15 +200,15 @@ Ví dụ minh họa thứ tự:
 }
 ```
 
-Trong ví dụ, nguồn Catalog đứng trước và có ưu tiên cao hơn nguồn Platform. Khi hai nguồn cùng có `catalog.search.timeout`, kết quả là `2s`. Khi kiểm tra cấu hình, hãy xem cả tên nguồn lẫn thứ tự; chỉ tìm thấy khóa trong JSON chưa đủ để biết giá trị nào thắng.
+In this example, the Catalog source comes first and has higher priority than the Platform source. When both sources contain `catalog.search.timeout`, the result is `2s`. When inspecting configuration, examine both source names and their order; simply finding a key in the JSON is not enough to know which value wins.
 
-Environment response của Config Server là cấu hình mà server tổng hợp. Config Client vẫn có thể có nguồn cấu hình cục bộ và các nguồn có độ ưu tiên khác. Nếu giá trị cuối cùng trong ứng dụng khác response, cần kiểm tra `Environment` ở client và các nguồn ghi đè cục bộ.
+The Config Server Environment response is the configuration aggregated by the server. A Config Client may still have local configuration sources and sources with other precedence levels. If the final value in the application differs from the response, inspect the client's `Environment` and local overrides.
 
-## 7. Profile và label phải phù hợp giữa các repository
+## 7. Profiles and Labels Must Align Across Repositories
 
-Config Server yêu cầu các repository phục vụ cùng một application, profile và label. Với composite environment, các repository cần có label tương thích. Nếu request dùng label `release-2026-11` nhưng một repository không có nhánh hoặc tag tương ứng, toàn bộ yêu cầu composite có thể thất bại.
+Config Server asks repositories to serve the same application, profile, and label. In a composite environment, repositories need compatible labels. If a request uses label `release-2026-11` but one repository lacks the corresponding branch or tag, the entire composite request may fail.
 
-Ví dụ, nếu hai Git repository cùng tham gia composite, hãy duy trì tag phát hành cùng tên ở cả hai:
+For example, if two Git repositories participate in a composite, maintain a release tag with the same name in both:
 
 ```text
 platform-config:
@@ -218,17 +218,17 @@ catalog-config:
   release-2026-11 -> commit f4e5d6c
 ```
 
-Hai tag có thể trỏ đến commit khác nhau vì mỗi repository quản lý nội dung riêng; điều quan trọng là label được yêu cầu phải tồn tại và đại diện cho một bộ phát hành tương thích ở tất cả nguồn. Nên tạo tag qua pipeline phát hành để tránh quên một repository.
+The two tags can point to different commits because each repository manages its own contents; what matters is that the requested label exists and represents a compatible release set across all sources. Create tags through a release pipeline to avoid missing a repository.
 
-Với composite environment, mọi repository tham gia cần hỗ trợ label được yêu cầu. Nếu request dùng label `release-2026-11` nhưng một repository không có branch/tag tương ứng hoặc backend đó không thể phân giải label, toàn bộ request có thể thất bại. Kiểm tra label trên tất cả backend trước khi phát hành.
+In a composite environment, every participating repository needs to support the requested label. If a request specifies label `release-2026-11` but one repository has no matching branch/tag or that backend cannot resolve the label, the whole request may fail. Verify labels across all backends before releasing.
 
-Profile cũng phải được thiết kế nhất quán. Nếu ứng dụng yêu cầu `prod`, mỗi repository cần cung cấp cấu hình theo profile đó khi có dữ liệu tương ứng. Repository không có khóa cho một profile vẫn có thể đóng góp các khóa dùng chung; tuy nhiên, không nên dựa vào cấu hình thiếu ở một backend quan trọng.
+Profiles must also be designed consistently. If an application requests `prod`, each repository should provide configuration under that profile where applicable. A repository without keys for a profile can still contribute shared keys; however, do not rely on missing configuration in a critical backend.
 
-## 8. Xử lý khi một repository bị lỗi
+## 8. Handling When a Repository Fails
 
-Theo hành vi mặc định, lỗi khi truy xuất một repository trong composite có thể làm toàn bộ Environment request thất bại. Điều này giúp tránh trả về một bộ cấu hình thiếu một phần mà ứng dụng tưởng là đầy đủ.
+Under default behavior, an error accessing one repository in a composite can fail the entire Environment request. This avoids returning a partially missing configuration that an application mistakes for complete.
 
-Có thể cấu hình `spring.cloud.config.server.fail-on-composite-error: false` để composite tiếp tục khi một repository lỗi:
+You can configure `spring.cloud.config.server.fail-on-composite-error: false` so the composite continues when a repository fails:
 
 ```yaml
 spring:
@@ -238,81 +238,81 @@ spring:
         fail-on-composite-error: false
 ```
 
-Chỉ nên tắt fail-on-composite-error khi ứng dụng có thể hoạt động an toàn nếu thiếu một nguồn. Ví dụ, một repository metrics không bắt buộc có thể được xem là tùy chọn; repository chứa endpoint database hoặc chính sách bảo mật thường không nên bị bỏ qua âm thầm.
+Only disable `fail-on-composite-error` when applications can operate safely if a source is missing. For example, an optional metrics repository might be considered non-essential; a repository holding database endpoints or security policies should usually not be skipped silently.
 
-Nếu cho phép tiếp tục khi một backend lỗi, cần có log và metric cho biết nguồn nào không truy cập được, đồng thời xác định rõ những khóa nào bị thiếu. Không coi một response HTTP thành công là bằng chứng rằng tất cả repository đã được đọc thành công.
+If continuing when a backend fails is permitted, ensure logs and metrics identify which source became unreachable and clearly track which keys are missing. Do not treat a successful HTTP response as proof that all repositories were read successfully.
 
-## 9. Thiết kế thứ tự repository có chủ đích
+## 9. Designing Repository Order Intentionally
 
-Trước khi đặt thứ tự, hãy xác định chủ sở hữu và mục đích của từng lớp cấu hình:
+Before setting the order, identify the owner and purpose of each configuration layer:
 
-| Lớp | Nội dung nên quản lý | Quy tắc ghi đè gợi ý |
+| Layer | Recommended Contents | Suggested Override Rule |
 |---|---|---|
-| Chính sách tổ chức | Quy tắc bắt buộc, thiết lập bảo mật dùng chung | Chỉ đặt ưu tiên cao nếu tổ chức cần áp dụng đồng nhất. |
-| Cấu hình riêng ứng dụng | URL, timeout, feature và tham số nghiệp vụ | Thường ưu tiên cao hơn giá trị mặc định dùng chung. |
-| Cấu hình nền | Logging, metrics và giá trị mặc định | Ưu tiên thấp để ứng dụng có thể tùy chỉnh. |
-| Secret store | Password, token và khóa bí mật | Tách khỏi Git; quy định rõ nguồn thắng khi trùng khóa. |
+| Organizational policy | Mandatory rules, shared security settings | Place at high priority only if the organization requires uniform enforcement. |
+| Application-specific config | URLs, timeouts, features, and business parameters | Usually higher priority than shared default values. |
+| Baseline config | Logging, metrics, and default values | Low priority so applications can customize. |
+| Secret store | Passwords, tokens, and secret keys | Separate from Git; clearly define which source wins on key collisions. |
 
-Một quy ước phổ biến là đặt cấu hình riêng ứng dụng trước cấu hình nền để giá trị ứng dụng thắng, còn secret store cung cấp các khóa nhạy cảm riêng. Nếu tổ chức muốn chính sách bảo mật không thể bị ứng dụng ghi đè, hãy thiết kế lớp chính sách với ưu tiên cao hơn và kiểm thử hành vi ở Config Client.
+A common convention is placing application-specific configuration before baseline configuration so application values win, while the secret store provides dedicated sensitive keys. If the organization wants security policies that applications cannot override, design the policy layer with higher priority and test the behavior in Config Client.
 
-Không nên dùng precedence như một cơ chế phân quyền. `order` quyết định giá trị nào thắng khi nhiều nguồn có cùng khóa; nó không ngăn một client đọc repository mà nó đã được cấp quyền truy cập. Xác thực và phân quyền vẫn phải được thiết kế độc lập.
+Do not use precedence as an authorization mechanism. `order` decides which value wins when multiple sources contain the same key; it does not stop a client from reading a repository it already has access to. Authentication and authorization must still be designed independently.
 
-## 10. Những lỗi thường gặp
+## 10. Common Errors
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Giá trị chung ghi đè cấu hình riêng | Thứ tự composite đặt repository chung lên trước | Đổi thứ tự danh sách hoặc xác định lại chủ sở hữu khóa. |
-| `order` không có tác dụng như dự kiến | Nhầm `order` với thứ tự danh sách composite hoặc đặt số lớn cho nguồn cần ưu tiên | Xác định kiểu cấu hình đang dùng; số nhỏ hơn có ưu tiên cao hơn khi dùng `order`. |
-| Environment request thất bại | Một repository lỗi hoặc không hỗ trợ label được yêu cầu | Kiểm tra log từng backend, quyền truy cập và label. |
-| Một số khóa bị thiếu | Repository chứa khóa không được truy cập hoặc profile không khớp | Kiểm tra `propertySources`, application và profile. |
-| Config Server trả đúng nhưng client dùng giá trị khác | Nguồn cấu hình cục bộ ghi đè nguồn từ xa | Kiểm tra Environment và thứ tự PropertySource phía client. |
-| Vault từ chối request | Thiếu token hoặc token hết hạn/không đủ quyền | Cấp token đúng phạm vi và kiểm tra chính sách Vault. |
+| Shared value overrides team config | Composite order places shared repository first | Reorder the list or redefine key ownership. |
+| `order` does not work as expected | Confusing `order` with composite list order or setting a large number for the high-priority source | Check which config style is used; smaller numbers mean higher priority when using `order`. |
+| Environment request fails | A repository errored or does not support the requested label | Check per-backend logs, access permissions, and labels. |
+| Some keys are missing | The repository holding those keys was not accessed or the profile did not match | Check `propertySources`, application, and profile. |
+| Config Server returns the right value but client uses another | Local configuration source overrides remote source | Inspect client-side Environment and PropertySource order. |
+| Vault rejects the request | Missing token, expired token, or insufficient permissions | Provision a properly scoped token and inspect Vault policies. |
 
-Khi điều tra, nên bắt đầu từ response của Config Server, xác nhận từng repository có mặt và xem thứ tự `propertySources`. Sau đó mới kiểm tra nguồn cục bộ phía client. Tránh thay đổi đồng thời nội dung nhiều repository và thứ tự ưu tiên vì sẽ khó xác định nguyên nhân.
+When investigating, start with the Config Server response, confirm each repository is present, and inspect `propertySources` order. Only then inspect local client-side sources. Avoid changing contents across multiple repositories and priority order simultaneously, as it makes root-cause isolation difficult.
 
-## 11. Kiểm thử thứ tự và xử lý trùng khóa
+## 11. Testing Precedence and Key Collision Handling
 
-Một bộ kiểm thử tích hợp cho composite repository nên xác minh tối thiểu:
+An integration test suite for a composite repository should verify at minimum:
 
-1. Config Server khởi động với đúng profile repository, ví dụ `composite` hoặc `git,vault`.
-2. Mọi backend có thể truy cập và hỗ trợ application, profile, label cần kiểm tra.
-3. Mỗi repository có ít nhất một khóa riêng để xác nhận dữ liệu được kết hợp.
-4. Hai repository có cùng một khóa với giá trị khác nhau để xác nhận nguồn ưu tiên cao hơn thắng.
-5. Khi một repository không có khóa, giá trị từ repository thấp hơn vẫn được cung cấp.
-6. Khi một repository không truy cập được, kiểm tra hành vi fail-fast hoặc chính sách tiếp tục đã cấu hình.
-7. Config Client nhận đúng giá trị cuối cùng sau khi các nguồn cục bộ được tính đến.
+1. Config Server starts with the right repository profile, such as `composite` or `git,vault`.
+2. Every backend is reachable and supports the target application, profile, and label.
+3. Each repository has at least one unique key to confirm data is combined.
+4. Two repositories share a key with different values to confirm the higher-priority source wins.
+5. When a repository lacks a key, the value from the lower-priority repository is still supplied.
+6. When a repository is unreachable, verify fail-fast behavior or the configured continuation policy.
+7. Config Client receives the expected final value after local sources are factored in.
 
-Ví dụ kiểm thử precedence:
+Example precedence test:
 
 ```text
-Repository A (priority cao): app.timeout = 2s
-Repository B (priority thấp): app.timeout = 5s
+Repository A (high priority): app.timeout = 2s
+Repository B (low priority): app.timeout = 5s
 Repository B: app.retry-count = 3
 
-Kỳ vọng Environment:
+Expected Environment:
 app.timeout = 2s
 app.retry-count = 3
 ```
 
-Nên giữ một bài test cố định cho thứ tự repository. Khi ai đó đổi vị trí một backend hoặc sửa `order`, test sẽ phát hiện nếu kết quả của khóa quan trọng thay đổi.
+Keep a dedicated test pinned to repository order. When someone moves a backend or modifies `order`, the test will catch any change to critical key results.
 
-## 12. Bảo vệ dữ liệu và quản trị thay đổi
+## 12. Data Protection and Change Governance
 
-Kết hợp nhiều repository không làm giảm yêu cầu bảo mật. Mỗi nguồn cần quyền đọc riêng, và phản hồi Environment có thể tổng hợp dữ liệu từ tất cả nguồn mà client được phép truy cập.
+Combining multiple repositories does not reduce security requirements. Each source needs its own read permissions, and the Environment response can aggregate data from every source the client is authorized to read.
 
-- Dùng secret store cho mật khẩu, token và khóa bí mật; không đưa chúng vào Git.
-- Cấp quyền đọc từng repository theo workload và nhóm ứng dụng.
-- Với Vault, giới hạn token theo path và policy; không dùng token quản trị chung.
-- Bảo vệ Config Server bằng TLS và xác thực client.
-- Không ghi toàn bộ `propertySources` vào log nếu có thể chứa secret.
-- Review thay đổi về thứ tự repository như thay đổi mã nguồn vì một dòng YAML có thể đổi giá trị hiệu lực của nhiều dịch vụ.
-- Gắn label/revision phát hành rõ ràng cho các repository và có quy trình rollback đồng bộ.
+- Use a secret store for passwords, tokens, and secret keys; never put them in Git.
+- Grant per-repository read permissions scoped by workload and application group.
+- With Vault, scope tokens by path and policy; avoid shared admin tokens.
+- Protect Config Server with TLS and client authentication.
+- Do not log full `propertySources` if they may contain secrets.
+- Review changes to repository order like source-code changes because one YAML line can alter effective values across many services.
+- Tag clear release labels/revisions across repositories and maintain a synchronized rollback procedure.
 
-Một thay đổi thứ tự có thể thay đổi nhiều khóa cùng lúc. Vì vậy, pull request thay đổi danh sách composite hoặc `order` cần nêu rõ khóa nào có khả năng bị ảnh hưởng, ứng dụng nào sử dụng chúng và cách xác minh sau triển khai.
+A single order change can alter many keys at once. Therefore, pull requests modifying the composite list or `order` should clearly state which keys may be affected, which applications consume them, and how to verify after deployment.
 
-## 13. Ví dụ tổng hợp
+## 13. Comprehensive Example
 
-`catalog-service` cần cấu hình riêng, cấu hình nền của tổ chức và một số secret. Nhóm nền tảng và nhóm Catalog dùng hai Git repository; secret được lấy từ Vault. Một cấu hình minh họa dùng composite cho hai Git repository:
+`catalog-service` needs its own configuration, organizational baseline configuration, and several secrets. The platform team and Catalog team use two Git repositories; secrets are retrieved from Vault. An illustrative configuration using composite for the two Git repositories:
 
 ```yaml
 spring:
@@ -328,23 +328,23 @@ spring:
             uri: https://git.example.internal/platform/platform-config.git
 ```
 
-Trong trường hợp này, repository Catalog đứng trước để giá trị riêng ứng dụng thắng cấu hình nền khi trùng khóa. Nếu cần kết hợp thêm Vault, có thể chuyển sang cấu hình các backend theo profile tương ứng và đặt `order` rõ ràng, hoặc thiết kế cách kết hợp phù hợp với phiên bản Spring Cloud Config đang sử dụng. Cần bảo đảm label tương thích giữa các nguồn và xác thực Vault cho từng request.
+In this case, the Catalog repository comes first so application-specific values beat baseline configuration on key collisions. If you also need to combine Vault, you can switch to configuring backends via their respective profiles and setting explicit `order` values, or design a combination approach compatible with your Spring Cloud Config version. Ensure labels are compatible across sources and Vault authentication is provided per request.
 
-Khi truy vấn `/catalog-service/prod/release-2026-11`, Config Server tổng hợp cấu hình cho application `catalog-service`, profile `prod` và label `release-2026-11`. Nhóm kiểm tra Environment response để xác nhận `catalog-config` đứng trước `platform-config`, các khóa nghiệp vụ có giá trị đúng và các khóa mặc định vẫn được lấy từ nguồn nền. Sau đó, kiểm tra Config Client để chắc chắn không có nguồn cục bộ ghi đè ngoài dự kiến.
+When querying `/catalog-service/prod/release-2026-11`, Config Server aggregates configuration for application `catalog-service`, profile `prod`, and label `release-2026-11`. The team checks the Environment response to confirm `catalog-config` precedes `platform-config`, business keys hold the right values, and default keys still come from the baseline source. Afterward, inspect the Config Client to ensure no local source overrides values unexpectedly.
 
-## 14. Những điểm cần ghi nhớ
+## 14. Key Takeaways
 
-- Composite Environment Repository kết hợp nhiều `EnvironmentRepository` thành một Environment response.
-- Với profile `composite`, repository được khai báo trước trong danh sách có ưu tiên cao hơn.
-- Khi kích hoạt các backend theo profile riêng, `order` điều khiển precedence; số nhỏ hơn có ưu tiên cao hơn.
-- Khóa trùng được giải quyết bằng nguồn có ưu tiên cao nhất; khóa không trùng vẫn được lấy từ các nguồn còn lại.
-- Các repository cần hỗ trợ label tương thích; thiếu label ở một nguồn có thể làm request composite thất bại.
-- Lỗi một backend mặc định có thể làm cả composite request thất bại; chỉ cho phép bỏ qua lỗi khi ứng dụng có thể hoạt động an toàn.
-- Kiểm tra `propertySources`, xác thực mọi backend và review thay đổi thứ tự như thay đổi hành vi ứng dụng.
+- A Composite Environment Repository combines multiple `EnvironmentRepository` instances into a single Environment response.
+- Under the `composite` profile, repositories declared earlier in the list have higher precedence.
+- When enabling backends via separate profiles, `order` controls precedence; smaller numbers have higher priority.
+- Overlapping keys are resolved by the highest-priority source; non-overlapping keys are still pulled from remaining sources.
+- Repositories must support compatible labels; a missing label in one source can fail the composite request.
+- A failure in one backend can fail the entire composite request by default; only allow skipping errors when applications can run safely.
+- Inspect `propertySources`, authenticate every backend, and review order changes as application-behavior changes.
 
-Thiết kế thứ tự repository rõ ràng giúp tổ chức chia quyền sở hữu cấu hình mà vẫn tạo được một Environment nhất quán cho mỗi ứng dụng. Khi kiểm soát được precedence, label và lỗi backend, nhóm có thể mở rộng Config Server sang nhiều nguồn mà vẫn dự đoán được giá trị cuối cùng mà Spring Boot Client nhận được.
+Designing repository order deliberately allows organizations to split configuration ownership while still producing a consistent Environment for every application. When precedence, labels, and backend failures are controlled, teams can scale Config Server across multiple sources and still predict the final values Spring Boot Clients receive.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Cloud Config – Composite Environment Repositories](https://docs.spring.io/spring-cloud-config/reference/server/environment-repository/composite-repositories.html)
 - [Spring Cloud Config – Environment Repository](https://docs.spring.io/spring-cloud-config/reference/server/environment-repository.html)

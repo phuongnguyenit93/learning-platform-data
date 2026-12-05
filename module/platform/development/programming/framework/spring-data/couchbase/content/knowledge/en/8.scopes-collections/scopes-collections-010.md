@@ -1,22 +1,22 @@
-# Tách repository hoặc Template cho nhiều bucket trong Spring Data Couchbase
+# Separating Repositories or Templates for Multiple Buckets in Spring Data Couchbase
 
-Khi phát triển một hệ thống với **Spring Data Couchbase**, việc tổ chức dữ liệu không dừng ở scope và collection. Có những trường hợp **đơn hàng đang hoạt động**, **sự kiện kiểm toán** và **dữ liệu lưu trữ** cần dùng những **bucket khác nhau** để áp dụng chính sách tài nguyên, quyền truy cập hoặc vòng đời vận hành khác nhau. Khi đó, chỉ đổi `@Scope`, `@Collection` hay gọi `inScope()` là **chưa đủ**: ứng dụng phải chọn đúng **CouchbaseClientFactory**, **CouchbaseTemplate** hoặc **repository được ánh xạ tới bucket tương ứng**.
+When developing a system with **Spring Data Couchbase**, data organization does not stop at scopes and collections. There are cases where **active orders**, **audit events**, and **archived data** must reside in **different buckets** to enforce distinct resource allocations, access permissions, or operational lifecycles. In those scenarios, changing `@Scope`, `@Collection`, or calling `inScope()` is **not enough**: the application must select the right **`CouchbaseClientFactory`**, **`CouchbaseTemplate`**, or **repository mapped to the corresponding bucket**.
 
-Bài thuộc chương **Scope và Collection** của module `SPRING_DATA_COUCHBASE`. Chúng ta sẽ xây dựng một kiến trúc truy cập nhiều bucket, giải thích các API Spring Data để ánh xạ repository, tách Template ở tầng service và mở rộng sang reactive. Phần cuối phân tích SQL++, chỉ mục, TTL, CAS, giao dịch, phân quyền và các tình huống kiểm thử để không đọc/ghi nhầm bucket.
+This lesson belongs to the **Scopes and Collections** chapter of the `SPRING_DATA_COUCHBASE` module. We will design a multi-bucket access architecture, explain Spring Data APIs for mapping repositories, separate Templates at the service layer, and extend the pattern to reactive flows. The final sections analyze SQL++, indexes, TTL, CAS, transactions, authorization, and testing scenarios so you never read from or write to the wrong bucket.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **chọn bucket** với **chọn scope/collection**.
-- Hiểu vì sao một `CouchbaseClientFactory` gắn với một bucket.
-- Tạo Template riêng cho từng bucket và inject bằng `@Qualifier`.
-- Sử dụng `RepositoryOperationsMapping` với `map`, `mapEntity` và `setDefault`.
-- Biết vai trò của `@EnableCouchbaseRepositories(couchbaseTemplateRef = ...)` trong một chiến lược thay thế.
-- Thiết kế routing an toàn, kể cả khi một entity có nhiều repository hoặc khi dùng API reactive.
-- Đánh giá hệ quả của nhiều bucket đối với index, quyền, consistency, expiry, CAS, transaction và quá trình migration.
+- Distinguish **bucket selection** from **scope/collection selection**.
+- Understand why one `CouchbaseClientFactory` is bound to one bucket.
+- Create separate Templates per bucket and inject them via `@Qualifier`.
+- Use `RepositoryOperationsMapping` with `map`, `mapEntity`, and `setDefault`.
+- Understand the role of `@EnableCouchbaseRepositories(couchbaseTemplateRef = ...)` as an alternative strategy.
+- Design safe routing, even when one entity has multiple repositories or when using reactive APIs.
+- Evaluate the impact of multiple buckets on indexes, permissions, consistency, expiry, CAS, transactions, and migration.
 
-## 1. Khi nào cần tách bucket?
+## 1. When Should You Separate Buckets?
 
-Giả sử một nền tảng bán hàng có ba nhóm dữ liệu:
+Suppose an e-commerce platform has three data groups:
 
 ```text
 Couchbase cluster
@@ -34,49 +34,49 @@ Couchbase cluster
         └── collection: orders_history
 ```
 
-Ví dụ yêu cầu nghiệp vụ:
+Example business requirements:
 
-| Dữ liệu | Keyspace | Đặc tính nổi bật |
+| Data | Keyspace | Notable Characteristics |
 | --- | --- | --- |
-| Đơn hàng hiện hành | `shop-live.commerce.orders` | Đọc/ghi thường xuyên, có yêu cầu phản hồi nhanh. |
-| Khách hàng | `shop-live.commerce.customers` | Dữ liệu nghiệp vụ cần kiểm soát quyền. |
-| Audit event | `shop-audit.operations.audit_events` | Ghi bổ sung, truy vấn kiểm toán, chính sách giữ dữ liệu riêng. |
-| Đơn hàng lịch sử | `shop-archive.archive.orders_history` | Ít ghi, truy vấn theo giai đoạn, vòng đời lưu trữ khác. |
+| Active orders | `shop-live.commerce.orders` | Frequent reads/writes, low-latency requirements. |
+| Customers | `shop-live.commerce.customers` | Business data requiring access control. |
+| Audit events | `shop-audit.operations.audit_events` | Append-heavy writes, audit queries, distinct retention policy. |
+| Historical orders | `shop-archive.archive.orders_history` | Infrequent writes, periodic queries, distinct storage lifecycle. |
 
-Tách bucket có thể hữu ích khi cần các cấu hình **cấp bucket** khác nhau như tài nguyên lưu trữ, replica, expiry mặc định, cơ chế backup, mức quota hoặc quyền. Nhưng **không nên tách bucket chỉ vì xuất hiện thêm một Java entity**. Nếu hai nhóm dữ liệu dùng chung chính sách tài nguyên và vận hành, các scope/collection riêng trong một bucket có thể đơn giản hơn.
+Separating buckets is useful when distinct **bucket-level** settings are required—such as storage resources, replicas, default expiry, backup schedules, quotas, or permissions. However, **never create a separate bucket just because another Java entity was added**. If two datasets share the same resource and operational policies, separate scopes/collections inside one bucket are usually simpler.
 
-### Sự khác nhau giữa nhiều collection và nhiều bucket
+### Differences Between Multiple Collections and Multiple Buckets
 
-| Việc muốn làm | Cách triển khai |
+| What You Want to Do | How to Implement |
 | --- | --- |
-| Cùng bucket, chuyển từ `commerce.orders` sang `archive.orders_history` | `@Scope/@Collection`, `inScope/inCollection` hoặc `withScope/withCollection`. |
-| Chuyển từ `shop-live` sang `shop-audit` | Chọn **client factory/Template/repository ánh xạ bucket khác**. |
-| Truy vấn SQL++ từ nhiều collection | Có thể dùng keyspace đầy đủ trong query và quyền phù hợp. |
-| Di chuyển dữ liệu sang bucket khác | Cần **quy trình copy/migrate**; đổi mapping không tự di chuyển. |
+| Same bucket, switch from `commerce.orders` to `archive.orders_history` | `@Scope/@Collection`, `inScope/inCollection`, or `withScope/withCollection`. |
+| Switch from `shop-live` to `shop-audit` | Select a **client factory/Template/repository mapped to the other bucket**. |
+| Query SQL++ across multiple collections | Use full keyspaces in the query with appropriate permissions. |
+| Move data to another bucket | Requires a **copy/migrate workflow**; changing mappings does not move data. |
 
-**Giới hạn cốt lõi:** `inScope("operations")` và `inCollection("audit_events")` chỉ chọn scope/collection **bên trong bucket đang gắn với Template**. Chúng không thay đổi `shop-live` thành `shop-audit`.
+**Core limitation:** `inScope("operations")` and `inCollection("audit_events")` only select a scope/collection **within the bucket already bound to the Template**. They do not turn `shop-live` into `shop-audit`.
 
-## 2. Các thành phần Spring Data tham gia chọn bucket
+## 2. Spring Data Components Involved in Bucket Selection
 
-Một thao tác repository/Template thường đi qua các thành phần:
+A repository/Template operation typically passes through these components:
 
 ```mermaid
 flowchart TD
-    A["Service / Repository call"] --> B{"Repository hay Template?"}
-    B -->|Repository| C["RepositoryOperationsMapping / cấu hình repository"]
-    B -->|Template| D["CouchbaseTemplate được inject"]
+    A["Service / Repository call"] --> B{"Repository or Template?"}
+    B -->|Repository| C["RepositoryOperationsMapping / repository config"]
+    B -->|Template| D["Injected CouchbaseTemplate"]
     C --> D
     D --> E["CouchbaseClientFactory"]
-    E --> F["Bucket đã gắn với factory"]
-    F --> G["Scope + Collection được mapping/chọn"]
-    G --> H["KV hoặc SQL++"]
+    E --> F["Bucket bound to factory"]
+    F --> G["Mapped/selected Scope + Collection"]
+    G --> H["KV or SQL++"]
 ```
 
 ### 2.1. CouchbaseClientFactory
 
-`CouchbaseClientFactory` là abstraction Spring Data sử dụng để truy cập các đối tượng Couchbase SDK đã được quản lý. Theo Javadoc của Spring Data Couchbase, **một client factory được gắn với một bucket**.
+`CouchbaseClientFactory` is the Spring Data abstraction used to access managed Couchbase SDK objects. According to the Spring Data Couchbase Javadoc, **one client factory is bound to one bucket**.
 
-Có thể hình dung:
+You can picture it as:
 
 ```text
 CouchbaseClientFactory(shop-live)  -> bucket shop-live
@@ -84,31 +84,31 @@ CouchbaseClientFactory(shop-audit) -> bucket shop-audit
 CouchbaseClientFactory(shop-archive) -> bucket shop-archive
 ```
 
-Một factory có thể cung cấp scope mặc định hoặc tạo biến thể theo scope, nhưng **`withScope()` trên factory không phải `withBucket()`**.
+A factory can provide a default scope or produce scope-specific variants, but **`withScope()` on a factory is not `withBucket()`**.
 
-### 2.2. CouchbaseTemplate và ReactiveCouchbaseTemplate
+### 2.2. CouchbaseTemplate and ReactiveCouchbaseTemplate
 
-`CouchbaseTemplate` sử dụng factory và converter để thực hiện mapping entity. Nếu Template được tạo bằng factory của `shop-audit`, thao tác của nó nhắm tới bucket `shop-audit`.
+`CouchbaseTemplate` uses a factory and converter to perform entity mapping. If a Template is constructed with the `shop-audit` factory, its operations target the `shop-audit` bucket.
 
-`ReactiveCouchbaseTemplate` giữ vai trò tương tự trong mô hình reactive, với kết quả như `Mono` và `Flux`.
+`ReactiveCouchbaseTemplate` plays the analogous role in the reactive model, returning `Mono` and `Flux`.
 
 ### 2.3. RepositoryOperationsMapping
 
-Repository Spring Data không nhất thiết dùng cùng Template. `RepositoryOperationsMapping` quyết định **repository interface hoặc domain entity nào được hỗ trợ bởi CouchbaseOperations nào**.
+Spring Data repositories do not all have to use the same Template. `RepositoryOperationsMapping` determines **which repository interface or domain entity is backed by which `CouchbaseOperations`**.
 
-Có ba cách chọn:
+There are three ways to map:
 
-- `map(RepositoryInterface.class, operations)`: ánh xạ cho **một repository interface cụ thể**.
-- `mapEntity(Entity.class, operations)`: ánh xạ cho **những repository chưa được map trực tiếp** nhưng dùng entity đó.
-- `setDefault(operations)`: thay Template mặc định cho những repository chưa có mapping riêng.
+- `map(RepositoryInterface.class, operations)`: maps **a specific repository interface**.
+- `mapEntity(Entity.class, operations)`: maps **repositories without a direct mapping** that manage that entity.
+- `setDefault(operations)`: replaces the default Template for repositories with no specific mapping.
 
-Đây là **thứ tự chọn Template/bucket cho repository**. Nó khác với thứ tự chọn **scope/collection bên trong bucket** thông qua annotation hoặc fluent API.
+This is the **Template/bucket selection order for repositories**. It is separate from the **scope/collection selection order within a bucket** via annotations or fluent APIs.
 
-## 3. Định nghĩa entity và repository cho từng bucket
+## 3. Defining Entities and Repositories for Each Bucket
 
-Đầu tiên tạo các entity đơn giản. Ví dụ Java dùng cấu trúc package minh họa `example.shop`; trong dự án thật nên đặt trong package phù hợp với quy tắc kiến trúc.
+First, create simple entities. The Java examples use the illustrative package `example.shop`; in real projects, place them according to your architecture conventions.
 
-### 3.1. Đơn hàng hiện hành ở bucket shop-live
+### 3.1. Active Orders in the shop-live Bucket
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -129,7 +129,7 @@ public class OrderDocument {
 
     public OrderDocument() {}
 
-    // Constructor, getters và setters được lược bỏ.
+    // Constructors, getters, and setters omitted.
 }
 ```
 
@@ -146,7 +146,7 @@ public interface OrderRepository
 }
 ```
 
-### 3.2. Sự kiện kiểm toán ở bucket shop-audit
+### 3.2. Audit Events in the shop-audit Bucket
 
 ```java
 import java.time.Instant;
@@ -169,7 +169,7 @@ public class AuditEventDocument {
 
     public AuditEventDocument() {}
 
-    // Constructor, getters và setters được lược bỏ.
+    // Constructors, getters, and setters omitted.
 }
 ```
 
@@ -191,20 +191,20 @@ public interface AuditEventRepository
 }
 ```
 
-**Lưu ý:** hai annotation `@Scope` và `@Collection` của Spring Data Couchbase thuộc package `org.springframework.data.couchbase.repository`, **không phải** `org.springframework.data.couchbase.core.mapping`.
+**Note:** Spring Data Couchbase's `@Scope` and `@Collection` annotations belong to `org.springframework.data.couchbase.repository`, **not** `org.springframework.data.couchbase.core.mapping`.
 
-Với cấu hình các repository dùng đúng bucket:
+When repositories are configured to use the right buckets:
 
 | Repository | Entity | Bucket | Scope | Collection |
 | --- | --- | --- | --- | --- |
 | `OrderRepository` | `OrderDocument` | `shop-live` | `commerce` | `orders` |
 | `AuditEventRepository` | `AuditEventDocument` | `shop-audit` | `operations` | `audit_events` |
 
-Điểm quyết định tên **bucket** nằm ở Template được ánh xạ cho repository; annotation entity chỉ chọn scope/collection.
+What determines the **bucket** name is the Template mapped to the repository; entity annotations only select the scope/collection.
 
-## 4. Cấu hình mặc định trong Spring Boot: một bucket trước
+## 4. Default Configuration in Spring Boot: One Bucket First
 
-Một ứng dụng Spring Boot thông thường có thể cấu hình bucket chính:
+A typical Spring Boot application can configure the primary bucket:
 
 ```yaml
 spring:
@@ -217,45 +217,45 @@ spring:
       bucket-name: shop-live
 ```
 
-Cấu hình này chọn bucket chính `shop-live`. Nó **không** có nghĩa Spring Boot sẽ tự nhận nhiều bucket khác chỉ bằng cách viết thêm một danh sách tên bucket mà không định nghĩa factory/Template tương ứng.
+This configuration selects the primary bucket `shop-live`. It does **not** mean Spring Boot will automatically detect extra buckets simply by listing more bucket names without defining their corresponding factories/Templates.
 
-Trong thiết kế nhiều bucket:
+In a multi-bucket design:
 
-1. Chọn một bucket mặc định cho những repository chưa định tuyến riêng.
-2. Tạo ClientFactory và Template riêng cho các bucket bổ sung.
-3. Ánh xạ các repository cần thiết tới Template đúng bucket.
-4. Nếu service gọi Template trực tiếp, inject rõ theo tên bean.
+1. Pick one default bucket for repositories without custom routing.
+2. Create dedicated ClientFactories and Templates for additional buckets.
+3. Map the required repositories to the Templates bound to the right buckets.
+4. If services call Templates directly, inject them explicitly by bean name.
 
-Với ứng dụng đã extends `AbstractCouchbaseConfiguration`, nó có phương thức `getBucketName()` cho bucket mặc định; việc tạo thêm Template/factory nằm trong cấu hình Java. Hãy chọn **một chiến lược cấu hình nhất quán** với cách Spring Boot của dự án đang quản lý các bean để tránh tạo bean trùng hoặc autoconfiguration bị ghi đè ngoài ý muốn.
+When an application extends `AbstractCouchbaseConfiguration`, it defines `getBucketName()` for the default bucket; additional Templates/factories are created in Java configuration. Choose **one configuration strategy consistent** with how Spring Boot manages beans in your project to avoid duplicate beans or unintended auto-configuration overrides.
 
-## 5. Cách 1: RepositoryOperationsMapping cho các bucket khác nhau
+## 5. Approach 1: RepositoryOperationsMapping for Different Buckets
 
-Đây là cơ chế được Spring Data Couchbase tài liệu hóa trực tiếp cho trường hợp repository đa bucket.
+This is the mechanism directly documented by Spring Data Couchbase for multi-bucket repositories.
 
-### 5.1. Hook chính thức
+### 5.1. Official Hook
 
-Khi dùng `AbstractCouchbaseConfiguration`, override hook:
+When using `AbstractCouchbaseConfiguration`, override the hook:
 
 ```java
 @Override
 protected void configureRepositoryOperationsMapping(
         RepositoryOperationsMapping mapping) {
 
-    // Ánh xạ repository/entity sang CouchbaseOperations ở bucket khác.
+    // Map repository/entity to CouchbaseOperations on another bucket.
 }
 ```
 
-Gói import:
+Import package:
 
 ```java
 import org.springframework.data.couchbase.repository.config.RepositoryOperationsMapping;
 ```
 
-Hook nhận mapping có **Template mặc định** cho các repository. Bạn bổ sung các mapping cần thiết; không phải tự tạo lại toàn bộ hạ tầng repository.
+The hook receives a mapping pre-populated with the **default Template** for repositories. You add the mappings you need without rebuilding the entire repository infrastructure manually.
 
-### 5.2. Ví dụ cấu hình minh họa hoàn chỉnh
+### 5.2. Complete Illustrative Configuration Example
 
-Ví dụ sau cố ý dùng `shop-live` làm bucket mặc định và tạo Template thứ hai cho `shop-audit`. Nó đi theo cấu trúc API mà tài liệu Spring Data Couchbase mô tả; khi đưa vào dự án cần đối chiếu cấu hình bảo mật, bean lifecycle và phiên bản Spring Data đang sử dụng.
+The example below intentionally uses `shop-live` as the default bucket and creates a second Template for `shop-audit`. It follows the API structure described in Spring Data Couchbase documentation; when adapting to a real project, verify security configuration, bean lifecycles, and your Spring Data version.
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -296,7 +296,7 @@ public class MultiBucketCouchbaseConfig
     protected void configureRepositoryOperationsMapping(
             RepositoryOperationsMapping mapping) {
 
-        // Factory này được gắn với bucket shop-audit.
+        // This factory is bound to the shop-audit bucket.
         CouchbaseClientFactory auditFactory =
             new SimpleCouchbaseClientFactory(
                 getConnectionString(),
@@ -310,30 +310,30 @@ public class MultiBucketCouchbaseConfig
                 new MappingCouchbaseConverter()
             );
 
-        // Ưu tiên ánh xạ riêng cho AuditEventRepository.
+        // Specific mapping for AuditEventRepository takes precedence.
         mapping.map(AuditEventRepository.class, auditOperations);
 
-        // OrderRepository và các repository chưa map:
-        // tiếp tục dùng template mặc định của shop-live.
+        // OrderRepository and other unmapped repositories:
+        // continue using the default template for shop-live.
     }
 }
 ```
 
-**Quan trọng khi đưa code vào production:**
+**Important for production:**
 
-- Ví dụ tạo factory/template trực tiếp trong hook để thể hiện đúng cơ chế ánh xạ; dự án thực nên quản lý **lifecycle** của factory/connection, dùng chung converter được cấu hình với custom conversions/callbacks/encryption nếu cần, và kiểm tra ngữ nghĩa của Spring Boot autoconfiguration.
-- Không hardcode username/password thực tế. Có thể dùng secret manager hoặc cấu hình Spring theo môi trường.
-- Đừng đặt tên helper tùy ý trùng `couchbaseTemplate` hoặc `couchbaseClientFactory` nếu nó có thể đụng cơ chế tạo bean mặc định.
-- Nếu bạn đã định nghĩa thêm Template khác bằng `@Bean`, cần tránh vô tình tạo **hai** Template không đồng bộ cho cùng bucket mà không có chủ đích.
-- Chuẩn bị các bucket, scope, collection và quyền trước; hook này không tự provision chúng.
+- The example constructs factory/template inside the hook directly to highlight the mapping mechanism; real projects should manage factory/connection **lifecycles**, reuse a converter configured with custom conversions/callbacks/encryption if needed, and verify Spring Boot auto-configuration semantics.
+- Never hardcode real usernames/passwords. Use a secrets manager or environment-specific Spring configuration.
+- Do not name helper beans `couchbaseTemplate` or `couchbaseClientFactory` arbitrarily if they could collide with default bean creation.
+- If you also define extra Templates via `@Bean`, avoid accidentally creating **two** out-of-sync Templates for the same bucket unintentionally.
+- Provision buckets, scopes, collections, and permissions beforehand; this hook does not provision them automatically.
 
-### 5.3. map, mapEntity và setDefault: khác nhau thế nào?
+### 5.3. map, mapEntity, and setDefault: How Do They Differ?
 
-Giả sử hệ thống có cả `OrderRepository`, `AuditEventRepository` và `AuditSearchRepository`.
+Suppose the system has `OrderRepository`, `AuditEventRepository`, and `AuditSearchRepository`.
 
 ```java
-// auditOps và liveOps là các CouchbaseOperations đã cấu hình.
-// Các dòng minh họa được đặt trong configureRepositoryOperationsMapping.
+// auditOps and liveOps are configured CouchbaseOperations instances.
+// Illustrative lines placed inside configureRepositoryOperationsMapping.
 
 mapping.map(
     AuditEventRepository.class, auditOps
@@ -343,32 +343,32 @@ mapping.mapEntity(
     AuditEventDocument.class, auditOps
 );
 
-// Chỉ cần gọi khi muốn đổi default cho phần còn lại:
+// Call only when changing the default for the remaining repositories:
 mapping.setDefault(liveOps);
 ```
 
-Thứ tự giải quyết mapping cho repository:
+Mapping resolution order for a repository:
 
-| Ưu tiên | Cơ chế | Ví dụ |
+| Precedence | Mechanism | Example |
 | --- | --- | --- |
-| **1** | `map(Repository.class, operations)` | `AuditEventRepository` dùng `auditOps`. |
-| **2** | `mapEntity(Entity.class, operations)` | Các repository chưa map, dùng `AuditEventDocument`, sẽ dùng `auditOps`. |
-| **3** | `setDefault(operations)` | Những repository chưa có mapping riêng dùng `liveOps`. |
+| **1** | `map(Repository.class, operations)` | `AuditEventRepository` uses `auditOps`. |
+| **2** | `mapEntity(Entity.class, operations)` | Unmapped repositories using `AuditEventDocument` will use `auditOps`. |
+| **3** | `setDefault(operations)` | Repositories without a specific mapping use `liveOps`. |
 
-Chúng ta có thể diễn giải nguyên tắc bằng hàm quyết định:
+We can express the rule as a decision function:
 
 ```text
-Khi tạo một repository:
-  Nếu repository interface có mapping cụ thể -> chọn operations đó.
-  Ngược lại nếu entity type có mapping           -> chọn operations của entity.
-  Cuối cùng                                     -> operations mặc định.
+When creating a repository:
+  If the repository interface has a specific mapping -> choose those operations.
+  Else if the entity type has a mapping              -> choose the entity's operations.
+  Otherwise                                          -> default operations.
 ```
 
-Đây là thứ tự **chọn Template và bucket**, không phải thứ tự ưu tiên của `@Scope`/`@Collection`. Sau khi bucket đã được chọn, Spring Data mới tiếp tục sử dụng mapping scope/collection của thao tác tương ứng.
+This is the **Template and bucket selection** order, not the precedence order of `@Scope`/`@Collection`. Only after the bucket has been chosen does Spring Data apply the operation's scope/collection mapping.
 
-### 5.4. Cùng một entity ở nhiều repository
+### 5.4. Sharing One Entity Across Multiple Repositories
 
-Nếu một kiểu entity được dùng cho repository dữ liệu hiện hành và repository dữ liệu lịch sử, `mapEntity` không đủ để phân biệt hai repository vì cả hai chia sẻ entity class. Hãy dùng `map` theo **interface**:
+If one entity type is used for both an active-data repository and an archival-data repository, `mapEntity` cannot distinguish the two repositories because both share the same entity class. Use `map` by **interface**:
 
 ```java
 mapping.map(
@@ -380,17 +380,17 @@ mapping.map(
 );
 ```
 
-Điều này cho phép cùng `OrderDocument` ánh xạ đến bucket khác nhau **qua hai repository khác nhau**, với điều kiện document ở hai nơi có schema và metadata mapping phù hợp.
+This lets the same `OrderDocument` map to different buckets **through two different repositories**, provided documents in both locations have compatible schemas and mapping metadata.
 
-Cần kiểm tra thêm `@Scope`/`@Collection` của entity và repository: cùng entity có thể được dùng lại, nhưng tên scope/collection ở các bucket có thể khác nhau.
+Also verify `@Scope`/`@Collection` on the entity and repositories: the same entity can be reused, though scope/collection names in the two buckets may differ.
 
-## 6. Cách 2: Bean CouchbaseTemplate riêng cho từng bucket
+## 6. Approach 2: Separate CouchbaseTemplate Beans per Bucket
 
-Trong các service không muốn dựa vào repository mapping, có thể tạo Template theo tên rõ ràng, rồi dùng `@Qualifier`.
+In services that prefer not to rely on repository mapping, you can create explicitly named Templates and inject them with `@Qualifier`.
 
-### 6.1. Tạo factory và Template bổ sung
+### 6.1. Creating Additional Factories and Templates
 
-Ví dụ dưới đây dùng một `Cluster` SDK đã được Spring quản lý, tạo hai factory gắn với hai bucket. Các converter và translation service được lấy từ cấu hình Spring Data hiện có.
+The example below uses a Spring-managed SDK `Cluster` to create two factories bound to two buckets. Converters and translation services are injected from existing Spring Data configuration.
 
 ```java
 import com.couchbase.client.java.Cluster;
@@ -444,11 +444,11 @@ public class ExtraBucketTemplatesConfig {
 }
 ```
 
-**Đọc kỹ giới hạn của ví dụ:** cần có bean `Cluster`, `MappingCouchbaseConverter` và `TranslationService` từ hạ tầng Spring Data, cũng như chính sách quản lý lifecycle cho các factory. Nếu dự án dựa hoàn toàn vào autoconfiguration, việc tự thêm `CouchbaseClientFactory` có thể thay đổi điều kiện tạo bean mặc định. Hãy cấu hình đầy đủ, kiểm tra context và tránh tình trạng có nhiều bean cùng kiểu nhưng không có qualifier; đoạn code minh họa cách **ràng buộc một factory với một bucket**, không phải cấu hình Boot độc lập cho mọi dự án.
+**Read the example's constraints carefully:** it requires `Cluster`, `MappingCouchbaseConverter`, and `TranslationService` beans from Spring Data infrastructure, along with a lifecycle management policy for the factories. If a project relies completely on auto-configuration, manually adding `CouchbaseClientFactory` beans may alter default bean conditions. Configure completely, verify the context, and avoid having multiple unqualified beans of the same type; this snippet demonstrates **binding one factory to one bucket**, not a standalone Boot setup for every project.
 
-Với các dự án dùng `AbstractCouchbaseConfiguration`, nhiều bean mặc định đã được tạo từ lớp này. Không nên thêm một cấu hình thứ hai để tạo lại `Cluster` hoặc một `couchbaseTemplate` mới cùng tên mà không xác định rõ trách nhiệm.
+For projects using `AbstractCouchbaseConfiguration`, many default beans are already created by that base class. Do not add a second configuration class recreating `Cluster` or another `couchbaseTemplate` with the same name without clearly defining ownership.
 
-### 6.2. Inject Template đúng bucket bằng @Qualifier
+### 6.2. Injecting the Right Bucket's Template with @Qualifier
 
 ```java
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -489,19 +489,19 @@ public class TwoBucketStore {
 }
 ```
 
-Khi service gọi `liveTemplate` thì bucket là `shop-live`. Khi gọi `auditTemplate` thì bucket là `shop-audit`. Hai lời gọi tự chọn scope/collection **bên trong bucket của Template tương ứng**.
+When the service calls `liveTemplate`, the bucket is `shop-live`. When it calls `auditTemplate`, the bucket is `shop-audit`. Both calls select scope/collection **inside their respective Template's bucket**.
 
-### 6.3. Vì sao không chỉ @Primary?
+### 6.3. Why Not Rely Solely on @Primary?
 
-Với hai Template cùng kiểu, chỉ dựa vào `@Primary` có thể khiến một service vô tình inject Template của bucket mặc định khi quên qualifier. Với các đường ghi nhạy cảm (audit, archive), tốt hơn nên inject **tường minh theo tên hoặc wrapper chuyên trách**.
+With two Templates of the same type, relying solely on `@Primary` makes it easy for a service to accidentally inject the default bucket's Template if a qualifier is forgotten. For sensitive write paths (audit, archive), prefer injecting **explicitly by name or via dedicated wrappers**.
 
-Ví dụ có thể định nghĩa interface cấp nghiệp vụ `AuditStore` và chỉ expose phương thức ghi audit, thay vì đưa raw `CouchbaseTemplate` ra khắp hệ thống.
+For example, you can define a domain-level `AuditStore` interface exposing only audit write methods rather than exposing a raw `CouchbaseTemplate` everywhere in the codebase.
 
-## 7. Một lựa chọn khác: @EnableCouchbaseRepositories theo từng package
+## 7. Another Option: @EnableCouchbaseRepositories per Package
 
-Spring Data Couchbase hỗ trợ thuộc tính `couchbaseTemplateRef` trên `@EnableCouchbaseRepositories`. Nó chỉ tên bean `CouchbaseTemplate` mà nhóm repository được quét sẽ dùng.
+Spring Data Couchbase supports the `couchbaseTemplateRef` attribute on `@EnableCouchbaseRepositories`. It specifies the bean name of the `CouchbaseTemplate` that the scanned group of repositories will use.
 
-Ví dụ cấu trúc package:
+Example package layout:
 
 ```text
 example.shop
@@ -515,7 +515,7 @@ example.shop
     └── AuditRepositoriesConfiguration.java
 ```
 
-Cấu hình nhóm live:
+Configuration for the live group:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -530,7 +530,7 @@ public class LiveRepositoriesConfiguration {
 }
 ```
 
-Cấu hình nhóm audit:
+Configuration for the audit group:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -545,32 +545,32 @@ public class AuditRepositoriesConfiguration {
 }
 ```
 
-Với cách này, các repository phải được đặt trong **package không chồng lấn**. Nếu cùng một interface bị quét từ nhiều cấu hình, có thể xảy ra bean trùng hoặc wiring không như dự kiến.
+With this approach, repositories must reside in **non-overlapping packages**. If the same interface is scanned by multiple configurations, duplicate beans or unexpected wiring can occur.
 
-**Hai chiến lược cần phân biệt:**
+**Two strategies to distinguish:**
 
-- `RepositoryOperationsMapping` phù hợp khi muốn điều khiển mapping theo **interface/entity** trong cấu hình Spring Data.
-- `couchbaseTemplateRef` phù hợp khi muốn điều khiển theo **nhóm package repository**.
+- `RepositoryOperationsMapping` fits when you want to control mapping per **interface/entity** inside Spring Data configuration.
+- `couchbaseTemplateRef` fits when you want to control mapping per **repository package group**.
 
-Không nên tự động kết hợp cả hai chỉ để “chắc chắn hơn” khi chưa hiểu cách mỗi cơ chế đăng ký repository. Hãy chọn một chiến lược nhất quán, xác định repo nào thuộc bucket nào và có integration test kiểm chứng. Khi dùng `@EnableCouchbaseRepositories` thủ công trong Spring Boot, cần kiểm tra autoconfiguration mặc định đã back off hoặc được thu hẹp phù hợp để tránh quét trùng.
+Do not blindly combine both "just to be safer" without understanding how each mechanism registers repositories. Pick one consistent strategy, document which repositories belong to which bucket, and verify with integration tests. When using `@EnableCouchbaseRepositories` manually in Spring Boot, ensure default auto-configuration backs off or is narrowed appropriately to avoid duplicate scanning.
 
-## 8. Reactive: tách ReactiveCouchbaseTemplate và repository mapping
+## 8. Reactive: Separating ReactiveCouchbaseTemplate and Repository Mapping
 
-Với luồng xử lý Reactive, `ReactiveCouchbaseTemplate` cũng cần factory gắn với bucket tương ứng. Việc chỉ đổi kiểu trả về thành `Mono`/`Flux` không làm bucket tự đổi.
+For Reactive processing flows, `ReactiveCouchbaseTemplate` also needs a factory bound to its corresponding bucket. Changing the return type to `Mono`/`Flux` does not change the bucket automatically.
 
-Ví dụ tạo Reactive Template:
+Example creating a Reactive Template:
 
 ```java
 import org.springframework.data.couchbase.core.ReactiveCouchbaseTemplate;
 
-// auditFactory, converter và translationService đã cấu hình.
+// auditFactory, converter, and translationService are already configured.
 ReactiveCouchbaseTemplate reactiveAuditTemplate =
     new ReactiveCouchbaseTemplate(
         auditFactory, converter, translationService
     );
 ```
 
-Khi dùng `AbstractCouchbaseConfiguration`, hook dành cho repository reactive là:
+When using `AbstractCouchbaseConfiguration`, the hook for reactive repositories is:
 
 ```java
 @Override
@@ -584,15 +584,15 @@ protected void configureReactiveRepositoryOperationsMapping(
 }
 ```
 
-Trong ví dụ trên, `reactiveAuditTemplate` là biến tham chiếu đến `ReactiveCouchbaseTemplate` đã được khởi tạo/quản lý, và cần import:
+In the snippet above, `reactiveAuditTemplate` references an initialized/managed `ReactiveCouchbaseTemplate`, and requires importing:
 
 ```java
 import org.springframework.data.couchbase.repository.config.ReactiveRepositoryOperationsMapping;
 ```
 
-Tương tự imperative mapping, API reactive cũng có `map`, `mapEntity` và `setDefault` theo phiên bản được hỗ trợ. Khi thiết kế application context, cần quản lý bean reactive riêng và xác minh hook nhận đúng Template.
+Like imperative mapping, the reactive API also supports `map`, `mapEntity`, and `setDefault` in supported versions. When designing the application context, manage reactive beans separately and verify the hook receives the right Template.
 
-Repository reactive:
+Reactive repository:
 
 ```java
 import org.springframework.data.couchbase.repository.ReactiveCouchbaseRepository;
@@ -605,7 +605,7 @@ public interface ReactiveAuditEventRepository
 }
 ```
 
-Service dùng Template reactive đã được inject:
+Service using the injected reactive Template:
 
 ```java
 import reactor.core.publisher.Mono;
@@ -619,20 +619,20 @@ public Mono<AuditEventDocument> loadAudit(String id) {
 }
 ```
 
-Để tránh rò ngữ cảnh, không lưu Template mutable theo “bucket hiện tại” cho các request đồng thời. Tốt hơn nên tạo và inject những Template bucket-specific bất biến theo cấu hình, hoặc định tuyến request qua một registry tập bucket được phép và các bean tương ứng.
+To prevent context leakage, never store a mutable "current bucket" Template across concurrent requests. Prefer creating and injecting immutable bucket-specific Templates per configuration, or routing requests through a registry of allowed buckets and their corresponding beans.
 
-**Lưu ý về thực thi reactive:** `Mono` và `Flux` cần được tiêu thụ trong pipeline Reactor; việc chỉ tạo publisher không xác nhận thao tác đã ghi/đọc xong. Không lạm dụng `block()` trong event loop.
+**Note on reactive execution:** `Mono` and `Flux` must be consumed within a Reactor pipeline; merely constructing a publisher does not confirm a write/read has finished. Avoid abusing `block()` on the event loop.
 
-## 9. Một entity dùng nhiều bucket: cần quyết định theo nơi truy cập
+## 9. One Entity Across Multiple Buckets: Decide by Access Path
 
-Một vấn đề phổ biến là document đơn hàng hiện hành và lịch sử có schema gần giống nhau, nhưng ở hai bucket:
+A common problem is active and historical order documents sharing nearly identical schemas while living in two buckets:
 
 ```text
 shop-live.commerce.orders
 shop-archive.archive.orders_history
 ```
 
-Có thể sử dụng cùng `OrderDocument` cho cả hai repo:
+The same `OrderDocument` can be used for both repositories:
 
 ```java
 public interface CurrentOrderRepository
@@ -644,23 +644,23 @@ public interface ArchivedOrderRepository
 }
 ```
 
-Sau đó dùng mapping repository-interface:
+Then use repository-interface mapping:
 
 ```java
 mapping.map(CurrentOrderRepository.class, liveOperations);
 mapping.map(ArchivedOrderRepository.class, archiveOperations);
 ```
 
-**Vấn đề phải xem xét:** nếu entity có annotation `@Scope("commerce")`, `@Collection("orders")`, các giá trị này có thể vẫn được dùng trên repo archive dù Template đã chuyển bucket. Kết quả có thể là repo archive thử truy cập `shop-archive.commerce.orders`, trong khi resource thật sự là `shop-archive.archive.orders_history`.
+**Issue to watch out for:** if the entity has `@Scope("commerce")` and `@Collection("orders")`, those values may still be used on the archive repository even though its Template switched buckets. The archive repository could try accessing `shop-archive.commerce.orders`, whereas the real resource is `shop-archive.archive.orders_history`.
 
-Giải pháp là chọn một trong các cách:
+Solve this by choosing one of these options:
 
-- Đặt scope/collection ở từng repository interface để ghi đè entity khi cần.
-- Dùng các entity chuyên biệt (`CurrentOrderDocument`, `ArchivedOrderDocument`) khi schema hoặc vòng đời đã tách đáng kể.
-- Với thao tác Template cụ thể, đặt `inScope()/inCollection()`.
-- Đảm bảo tất cả các tổ hợp bucket/scope/collection được kiểm thử.
+- Place scope/collection on each repository interface to override the entity when needed.
+- Use dedicated entities (`CurrentOrderDocument`, `ArchivedOrderDocument`) once schemas or lifecycles diverge significantly.
+- For specific Template operations, specify `inScope()/inCollection()`.
+- Ensure every bucket/scope/collection combination is tested.
 
-Ví dụ trên repo archive:
+Example on the archive repository:
 
 ```java
 import org.springframework.data.couchbase.repository.Scope;
@@ -673,13 +673,13 @@ public interface ArchivedOrderRepository
 }
 ```
 
-Điều này minh họa sự độc lập giữa hai việc: mapping **repository → bucket** và mapping **repository/entity → scope + collection**.
+This illustrates the independence between two concerns: mapping **repository → bucket** and mapping **repository/entity → scope + collection**.
 
-## 10. Tại sao DynamicProxyable không giải quyết việc đổi bucket?
+## 10. Why Doesn't DynamicProxyable Solve Bucket Switching?
 
-`DynamicProxyable<RepositoryType>` bổ sung các phương thức như `withScope()` và `withCollection()`. Chúng phục vụ việc chọn scope/collection khi đã có repository được gắn với một Template/bucket.
+`DynamicProxyable<RepositoryType>` adds methods such as `withScope()` and `withCollection()`. They serve to select scope/collection once a repository is already bound to a Template/bucket.
 
-Ví dụ:
+Example:
 
 ```java
 OrderRepository selected = orderRepository
@@ -687,25 +687,25 @@ OrderRepository selected = orderRepository
     .withCollection("orders");
 ```
 
-Giả sử `OrderRepository` đã được map tới `shop-live`. Chuỗi trên vẫn ở bucket `shop-live`; nó **không** có khả năng tự chuyển sang `shop-audit` chỉ vì scope hoặc collection có cùng tên.
+Suppose `OrderRepository` is mapped to `shop-live`. The chain above stays in the `shop-live` bucket; it has **no** ability to switch to `shop-audit` merely because a scope or collection shares a name.
 
-Nếu cần định tuyến theo bucket một cách có chủ đích, service nên chọn **repository/Template được cấu hình cho bucket tương ứng**, sau đó chọn scope/collection nếu cần.
+If deliberate bucket-level routing is required, the service should select **the repository/Template configured for the corresponding bucket**, and then select scope/collection if needed.
 
-### Không nhận bucket name tùy ý từ request
+### Never Accept Arbitrary Bucket Names from Requests
 
-Ví dụ sai:
+Wrong example:
 
 ```java
-// Không an toàn và cũng không phải cách đổi bucket của repository:
+// Unsafe and not how a repository changes buckets:
 String requestedBucket = request.getBucketName();
-// Sau đó cố ghép requestedBucket vào scope/collection.
+// Then trying to concatenate requestedBucket into scope/collection.
 ```
 
-Cần ánh xạ nghiệp vụ từ giá trị được phép (ví dụ `LIVE`, `AUDIT`, `ARCHIVE`) sang đúng bean/repository đã được quản lý và kiểm tra quyền truy cập trước khi thực thi.
+Map business-allowed values (such as `LIVE`, `AUDIT`, `ARCHIVE`) to the exact managed bean/repository and enforce authorization before executing.
 
-## 11. SQL++ và chỉ mục trong kiến trúc nhiều bucket
+## 11. SQL++ and Indexes in a Multi-Bucket Architecture
 
-SQL++ có thể tham chiếu collection bằng đường dẫn đầy đủ:
+SQL++ can reference collections via their full paths:
 
 ```sql
 SELECT META(o).id AS documentId, o.status
@@ -719,13 +719,13 @@ FROM `shop-audit`.`operations`.`audit_events` AS a
 WHERE a.actorId = "user::42";
 ```
 
-Dùng dấu backtick cho tên `shop-live` vì chứa dấu gạch nối. Câu query có tên keyspace đầy đủ **không phụ thuộc vào query context để chọn collection đó**.
+Wrap `shop-live` in backticks because it contains a hyphen. A query using a full keyspace name **does not depend on query context to select that collection**.
 
-### Query context không phải lựa chọn bucket của Template
+### Query Context Is Not Template Bucket Selection
 
-Trên Java SDK, bạn có thể chạy `scope.query(...)` trong context của bucket/scope được chọn, hoặc `cluster.query(...)` với keyspace đầy đủ. Điều này không thay đổi factory gắn với `CouchbaseTemplate` của Spring Data.
+In the Java SDK, you can run `scope.query(...)` within the context of a chosen bucket/scope, or `cluster.query(...)` with a full keyspace. Neither alters the factory bound to Spring Data's `CouchbaseTemplate`.
 
-Đặc biệt với `@Query` tự viết:
+Especially with custom `@Query`:
 
 ```java
 @Query("SELECT META(a).id AS id, a.actorId " +
@@ -734,9 +734,9 @@ Trên Java SDK, bạn có thể chạy `scope.query(...)` trong context của bu
 List<AuditEventDocument> findAuditByActorId(String actorId);
 ```
 
-Nếu người viết hardcode `FROM` theo bucket cụ thể, việc thay Template/repository mapping không tự thay đường dẫn SQL++ này. Với query ánh xạ entity, nên ưu tiên query derivation hoặc các SpEL hỗ trợ như `#{#n1ql.selectEntity}` và `#{#n1ql.filter}` để Spring Data xây dựng phần SELECT/FROM và điều kiện mapping phù hợp.
+If an author hardcodes `FROM` to a specific bucket, changing the Template/repository mapping will not automatically rewrite that SQL++ path. For entity-mapped queries, prefer query derivation or supported SpEL expressions like `#{#n1ql.selectEntity}` and `#{#n1ql.filter}` so Spring Data generates the appropriate SELECT/FROM and mapping conditions.
 
-### Chỉ mục theo đúng keyspace
+### Indexes on the Exact Keyspace
 
 ```sql
 CREATE INDEX ix_live_orders_status
@@ -746,53 +746,53 @@ CREATE INDEX ix_audit_actor
 ON `shop-audit`.`operations`.`audit_events`(actorId);
 ```
 
-Index ở `shop-live.commerce.orders` không tự được dùng cho `shop-audit.operations.audit_events`. Cần kiểm tra các query do repository sinh ra bằng `EXPLAIN` và tạo index phù hợp ở bucket/collection thực tế.
+An index on `shop-live.commerce.orders` is not automatically used for `shop-audit.operations.audit_events`. Inspect repository-generated queries with `EXPLAIN` and create suitable indexes in the actual bucket/collection.
 
-**KV và SQL++ khác nhau:** `findById` thường dựa trên key/value và không cần secondary index; finder theo thuộc tính thường dùng SQL++ và cần chỉ mục. Đừng đánh đồng lỗi index với lỗi định tuyến bucket.
+**KV and SQL++ differ:** `findById` typically uses key/value lookup and needs no secondary index; property-based finders generally use SQL++ and require indexes. Do not mistake an index error for a bucket-routing error.
 
-## 12. Vận hành: RBAC, expiry, CAS, transaction và backup
+## 12. Operations: RBAC, Expiry, CAS, Transactions, and Backups
 
-### 12.1. RBAC: phân quyền theo bucket và phạm vi con
+### 12.1. RBAC: Permissions by Bucket and Sub-Scopes
 
-Tài khoản chạy Order Service có thể được cấp quyền đọc/ghi trong `shop-live`; Audit Service có thể được cấp quyền ghi hạn chế trong `shop-audit`. Nếu một ứng dụng dùng chung credential có quyền trên cả hai bucket, DB RBAC không tự ngăn developer gọi sai Template ở code.
+The account running the Order Service can be granted read/write permissions on `shop-live`; the Audit Service can be granted append-restricted permissions on `shop-audit`. If an application uses a shared credential holding permissions on both buckets, DB RBAC alone will not stop a developer from calling the wrong Template in code.
 
-Nên kết hợp:
+Combine these practices:
 
-1. Tài khoản Couchbase có quyền tối thiểu theo bucket/scope/collection.
-2. Service sử dụng bean/repository đã được kiểm tra và đóng gói sau một interface nghiệp vụ.
-3. Khi có route động, xác thực và kiểm tra authorization trước khi chọn bucket.
-4. Audit thông tin bucket/scope/collection thực tế được truy cập, không đưa token/secrets vào log.
+1. Grant Couchbase accounts least-privilege permissions per bucket/scope/collection.
+2. Have services use vetted beans/repositories encapsulated behind domain interfaces.
+3. When dynamic routing exists, authenticate and authorize before picking a bucket.
+4. Audit the actual bucket/scope/collection accessed, without logging tokens or secrets.
 
-### 12.2. TTL/expiry theo chính sách bucket
+### 12.2. TTL/Expiry Under Bucket Policies
 
-Tách bucket có thể phù hợp khi dữ liệu audit, cache hoặc session cần những chính sách lưu giữ khác nhau. Tuy nhiên:
+Separating buckets fits well when audit, cache, or session data need different retention policies. However:
 
-- Expiry có thể được đặt ở cấp document, collection hoặc theo chính sách bucket, tùy phiên bản/cấu hình.
-- Thay bucket hoặc Template **không tự chuyển expiry** của document từ nơi cũ.
-- Nếu collection đích có chính sách `maxTTL` khác, hành vi expiry khi ghi lại có thể khác.
-- Dữ liệu audit quan trọng cần chính sách retention phù hợp; không áp TTL ngắn chỉ vì nằm trong bucket riêng.
+- Expiry can be set at the document level, collection level, or via bucket policy depending on version/configuration.
+- Switching buckets or Templates **does not transfer expiry** from a document in the old location.
+- If the target collection has a different `maxTTL` policy, expiry behavior on re-write may change.
+- Critical audit data requires an appropriate retention policy; never apply short TTLs simply because it lives in a separate bucket.
 
-### 12.3. CAS và optimistic locking
+### 12.3. CAS and Optimistic Locking
 
-CAS gắn với **phiên bản của document tại keyspace cụ thể**. Hai document cùng ID ở `shop-live.commerce.orders` và `shop-archive.archive.orders_history` không có cùng CAS.
+CAS is tied to **a document's version at a specific keyspace**. Two documents with the same ID in `shop-live.commerce.orders` and `shop-archive.archive.orders_history` do not share CAS.
 
-Spring Data hỗ trợ `@Version` để thực hiện optimistic locking theo trường hợp sử dụng. Nhưng không thể dùng CAS của bản live như bằng chứng update bản archive đang giữ cùng phiên bản.
+Spring Data supports `@Version` for optimistic locking per use case. However, you cannot use the live record's CAS as proof that updating the archived copy preserves the same version.
 
-### 12.4. Giao dịch giữa nhiều bucket
+### 12.4. Transactions Across Multiple Buckets
 
-Đừng mặc định rằng gọi `save()` trên hai repository ở hai bucket tạo thành một transaction nguyên tử. Cần dùng API transaction đúng phiên bản, kiểm tra điều kiện hỗ trợ khi thao tác trên nhiều collection/bucket và xử lý retry, idempotency.
+Never assume calling `save()` on two repositories in two buckets forms an atomic transaction. Use the version-appropriate transaction API, verify support requirements when touching multiple collections/buckets, and handle retries and idempotency.
 
-Nếu hai bucket ở **hai Couchbase cluster khác nhau**, không giả định có một transaction Couchbase nguyên tử bao phủ cả hai cluster. Đối với quy trình phân tán, có thể cần pattern **outbox, saga hoặc eventual consistency** theo yêu cầu nghiệp vụ.
+If two buckets reside on **two different Couchbase clusters**, never assume a single atomic Couchbase transaction spans both clusters. For distributed workflows, you may need **outbox, saga, or eventual consistency** patterns depending on business requirements.
 
-### 12.5. Backup và phục hồi
+### 12.5. Backup and Recovery
 
-Tách bucket có thể hỗ trợ chính sách quản trị phù hợp, nhưng cách backup/restore thực tế phụ thuộc Couchbase Server/Capella và công cụ được vận hành. Cần kiểm tra phạm vi backup, index definitions, cluster credentials và thời điểm phục hồi trước khi tuyên bố một bucket có thể khôi phục hoàn toàn độc lập.
+Separating buckets can support aligned governance policies, yet actual backup/restore behavior depends on Couchbase Server/Capella and operational tooling. Verify backup scope, index definitions, cluster credentials, and recovery point objectives before claiming a bucket can be restored completely independently.
 
-## 13. Cùng cluster và khác cluster: hai bài toán khác nhau
+## 13. Same Cluster vs. Different Clusters: Two Different Problems
 
-### 13.1. Nhiều bucket trong cùng Couchbase cluster
+### 13.1. Multiple Buckets in the Same Couchbase Cluster
 
-Một `Cluster` SDK có thể được chia sẻ cho nhiều `SimpleCouchbaseClientFactory`, mỗi factory gắn với bucket riêng:
+A single SDK `Cluster` can be shared across multiple `SimpleCouchbaseClientFactory` instances, each bound to its own bucket:
 
 ```java
 CouchbaseClientFactory liveFactory =
@@ -806,11 +806,11 @@ CouchbaseClientFactory auditFactory =
     );
 ```
 
-Khi sử dụng cùng cluster, kết nối cơ sở và environment có thể được quản lý tập trung. Nhưng tài khoản dùng cho cluster cần đủ quyền với từng bucket mà ứng dụng truy cập.
+When using the same cluster, base connections and the environment can be managed centrally. However, the cluster credential must hold sufficient permissions for every bucket the application accesses.
 
-### 13.2. Bucket thuộc hai Couchbase cluster khác nhau
+### 13.2. Buckets Belonging to Two Different Couchbase Clusters
 
-Nếu audit nằm trên cluster khác, cần **hai đối tượng Cluster hoặc hai cấu hình client độc lập**, có connection string, xác thực, lifecycle và policy riêng.
+If audit resides on a separate cluster, you need **two `Cluster` instances or two independent client configurations**, each with its own connection string, authentication, lifecycle, and policies.
 
 ```text
 Cluster A                 Cluster B
@@ -819,13 +819,13 @@ Cluster A                 Cluster B
       liveTemplate             auditTemplate
 ```
 
-Không nên đưa tên bucket của cluster B vào factory gắn với Cluster A rồi kỳ vọng nó kết nối sang cluster khác. Đây là việc lựa chọn **cluster trước, bucket sau**, rồi scope/collection.
+Never pass Cluster B's bucket name to a factory bound to Cluster A and expect it to connect across clusters. Selection happens **cluster first, bucket second**, then scope/collection.
 
-Về độ tin cậy, các thao tác ở hai cluster có thể có độ trễ, timeout và trạng thái mạng độc lập. Cần giải pháp retry có kiểm soát, idempotency và quan sát lỗi riêng cho từng luồng.
+For reliability, operations against two clusters have independent latencies, timeouts, and network states. Implement controlled retries, idempotency, and separate error observability per flow.
 
-## 14. Bài toán thực tế: ghi đơn hàng và phát sinh audit event
+## 14. Practical Scenario: Writing an Order and Emitting an Audit Event
 
-Một service nhận yêu cầu cập nhật trạng thái đơn hàng và cần ghi audit event. Một cách tổ chức code:
+A service receives a request to update an order status and must record an audit event. One code structure:
 
 ```java
 @Service
@@ -858,24 +858,24 @@ public class OrderCommandService {
 }
 ```
 
-Đoạn mã chỉ minh họa hai repository được cấu hình tới hai bucket. Các getter/setter của entity được lược bỏ ở phần model trước đó. **Không coi ví dụ này là workflow production có transaction hoàn chỉnh**: nếu lưu order thành công nhưng ghi audit thất bại, hệ thống có trạng thái một phần.
+This snippet illustrates two repositories configured for two buckets. Entity getters/setters were omitted in the earlier model section. **Do not treat this example as a complete production transactional workflow**: if saving the order succeeds while writing the audit event fails, the system ends up in a partial state.
 
-Nếu audit là yêu cầu bắt buộc, phải thiết kế cơ chế đảm bảo phát sự kiện đáng tin cậy: ví dụ transactional outbox hoặc cơ chế xử lý bất đồng bộ với retry/idempotency. Mức độ nhất quán và tính nguyên tử phải được xác định theo giới hạn của hạ tầng được chọn.
+If auditing is mandatory, design a reliable event-emission mechanism—such as a transactional outbox or asynchronous processing with retries and idempotency. Consistency and atomicity guarantees must match the limits of your chosen infrastructure.
 
-### Checklist kiểm soát ngay ở tầng service
+### Immediate Service-Layer Verification Checklist
 
-- Repository order map tới `shop-live`.
-- Repository audit map tới `shop-audit`.
-- `@Scope/@Collection` của từng entity trỏ tới scope/collection tồn tại ở bucket tương ứng.
-- Index/permission được chuẩn bị cho các query finder.
-- Lệnh ghi có timeout/retry và cơ chế xử lý partial failure phù hợp.
-- Log không chứa credential, thông tin thanh toán hay dữ liệu người dùng không cần thiết.
+- Order repository maps to `shop-live`.
+- Audit repository maps to `shop-audit`.
+- `@Scope/@Collection` on each entity points to an existing scope/collection in its respective bucket.
+- Indexes and permissions are provisioned for query finders.
+- Write calls have appropriate timeouts/retries and partial-failure handling.
+- Logs exclude credentials, payment details, and unnecessary user data.
 
-## 15. Kiểm thử để phát hiện mapping sai bucket
+## 15. Testing to Catch Wrong-Bucket Mappings
 
-Integration test nên chạy với hai bucket thực sự tồn tại trong môi trường test, không chỉ mock repository. Một chiến lược đơn giản là lưu cùng document ID vào hai keyspace khác nhau với giá trị phân biệt.
+Integration tests should run against two real buckets in the test environment, not solely mocked repositories. A simple strategy is storing the same document ID in two different keyspaces with distinguishing values.
 
-Ví dụ:
+Example:
 
 ```text
 shop-live.commerce.orders
@@ -887,47 +887,47 @@ shop-archive.archive.orders_history
   status: ARCHIVED
 ```
 
-Sau đó kiểm tra:
+Then verify:
 
-1. `CurrentOrderRepository.findById("order::1001")` trả `CONFIRMED`.
-2. `ArchivedOrderRepository.findById("order::1001")` trả `ARCHIVED`.
-3. Ghi trên repository archive không đổi nội dung ở live.
-4. Template được inject với `@Qualifier("auditCouchbaseTemplate")` không thể vô tình đọc `shop-live` chỉ vì entity có cùng tên collection.
-5. Query finder theo thuộc tính dùng index đúng bucket/collection, không trả lỗi Query Service.
-6. Thiếu role trên bucket audit dẫn tới lỗi quyền phù hợp, không fallback sang bucket live.
-7. Khi cấu hình sai tên bucket hoặc thiếu bean Template, application context phải thất bại rõ ràng hoặc test phải phát hiện trước khi nhận lưu lượng.
-8. Đường reactive cũng phải định tuyến vào bucket mong muốn và được kiểm tra bằng subscriber thích hợp.
+1. `CurrentOrderRepository.findById("order::1001")` returns `CONFIRMED`.
+2. `ArchivedOrderRepository.findById("order::1001")` returns `ARCHIVED`.
+3. Writing via the archive repository does not alter the record in live.
+4. A Template injected with `@Qualifier("auditCouchbaseTemplate")` cannot accidentally read `shop-live` just because an entity shares a collection name.
+5. Property-based query finders use indexes in the right bucket/collection without Query Service errors.
+6. Missing a role on the audit bucket produces an appropriate permission error rather than falling back to the live bucket.
+7. When a bucket name is misconfigured or a Template bean is missing, application context startup fails clearly or tests catch it before serving traffic.
+8. Reactive paths also route to the intended bucket and are verified with proper subscribers.
 
-**Đặc biệt quan trọng:** nếu có `RepositoryOperationsMapping` với nhiều mức, hãy tạo test có repository-specific mapping, entity mapping và default; kiểm tra đúng thứ tự lựa chọn:
+**Especially important:** when using `RepositoryOperationsMapping` with multiple levels, write tests covering repository-specific mapping, entity mapping, and default; verify the exact resolution order:
 
 ```text
 repo-specific map -> entity map -> default operations
 ```
 
-Không đánh đồng thứ tự này với thứ tự `inScope()/withScope()/@Scope`. Một thứ tự chọn **Template/bucket**, thứ tự còn lại chọn **scope/collection**.
+Do not conflate this order with the `inScope()/withScope()/@Scope` precedence order. One selects the **Template/bucket**; the other selects the **scope/collection**.
 
-## 16. Các lỗi phổ biến và cách khắc phục
+## 16. Common Issues and How to Fix Them
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Đã gắn `@Scope("operations")` nhưng audit vẫn ghi vào bucket live. | Annotation chỉ đổi scope, không đổi bucket. | Tạo Template/factory audit và ánh xạ repository hoặc inject Template đúng bucket. |
-| Dùng `withCollection("audit_events")` nhưng không thấy audit. | Repository vẫn ở bucket mặc định. | Kiểm tra `RepositoryOperationsMapping` và bucket của factory. |
-| Một repository ở bucket sai dù `mapEntity` được cấu hình. | Có `map(Repository.class, ...)` ưu tiên cao hơn. | Kiểm tra thứ tự resolve mapping. |
-| `@EnableCouchbaseRepositories` có hai cấu hình nhưng tạo repository trùng. | `basePackages` chồng lấn hoặc autoconfiguration quét lại. | Thu hẹp package quét và kiểm tra tên bean/ref. |
-| Có nhiều `CouchbaseTemplate`, startup báo ambiguous injection. | Không có qualifier hoặc primary rõ ràng. | Inject theo `@Qualifier`, thiết kế default nhất quán. |
-| Cấu hình thêm factory làm default Template biến mất. | Điều kiện của Spring Boot autoconfiguration thay đổi khi có bean tùy chỉnh. | Kiểm tra bean graph; khi cần khai báo đầy đủ hạ tầng Couchbase. |
-| `findById` hoạt động nhưng finder SQL++ lỗi. | Thiếu index ở bucket mới hoặc thiếu quyền Query. | Xem query/EXPLAIN, tạo index ở keyspace hiệu lực. |
-| `@Query` vẫn đọc bucket cũ. | SQL++ tự viết hardcode `FROM`. | Dùng SpEL hoặc sửa đường dẫn, kiểm tra câu query cuối cùng. |
-| Ghi vào bucket archive không xóa bản live. | Đổi Template không phải migration. | Thực hiện copy/move có đối soát và kế hoạch rollback. |
-| Đọc cùng ID ở hai bucket cho kết quả khác. | Mỗi bucket/collection có không gian key riêng. | Xác minh keyspace và yêu cầu nghiệp vụ. |
-| Dữ liệu một bucket có expiry khác dự kiến. | Bucket/collection đích có chính sách TTL khác. | Kiểm tra `maxTTL` và expiry lúc ghi. |
-| Audit ghi thất bại sau khi order thành công. | Hai lệnh độc lập không tự nguyên tử. | Thiết kế transaction hỗ trợ hoặc outbox/saga. |
-| Reactive repo trả `Mono` nhưng không thấy thao tác. | Publisher chưa được tiêu thụ; hoặc mapping reactive riêng chưa được cấu hình. | Kiểm tra subscription và `configureReactiveRepositoryOperationsMapping`. |
-| Một bucket nằm trên cluster khác nhưng vẫn dùng chung Cluster. | Factory gắn nhầm cluster. | Dùng cấu hình client riêng và quản lý lifecycle tương ứng. |
+| Added `@Scope("operations")`, yet audit still writes to the live bucket. | Annotation only changes scope, not bucket. | Create an audit Template/factory and map the repository or inject the right bucket's Template. |
+| Called `withCollection("audit_events")` but cannot find audit records. | Repository is still on the default bucket. | Check `RepositoryOperationsMapping` and the factory's bucket. |
+| A repository hits the wrong bucket despite `mapEntity` being configured. | A higher-precedence `map(Repository.class, ...)` exists. | Check mapping resolution order. |
+| `@EnableCouchbaseRepositories` has two configs and creates duplicate repositories. | Overlapping `basePackages` or auto-configuration rescanning. | Narrow scanned packages and check bean/ref names. |
+| Multiple `CouchbaseTemplate` beans cause ambiguous injection on startup. | Missing qualifier or clear primary. | Inject with `@Qualifier` and design a consistent default. |
+| Adding a custom factory causes the default Template to disappear. | Spring Boot auto-configuration conditions change when custom beans exist. | Inspect the bean graph; declare required Couchbase infrastructure explicitly when needed. |
+| `findById` works, while SQL++ finders fail. | Missing index in the new bucket or missing Query permissions. | Inspect the query/`EXPLAIN` and create indexes on the effective keyspace. |
+| `@Query` still reads the old bucket. | Custom SQL++ hardcodes `FROM`. | Use SpEL or fix the path, and inspect the final generated query. |
+| Writing to the archive bucket does not delete the live record. | Switching Templates is not a migration. | Execute verified copy/move steps with a rollback plan. |
+| Reading the same ID across two buckets yields different results. | Each bucket/collection has its own keyspace. | Verify keyspaces and business requirements. |
+| Data in one bucket has an unexpected expiry. | Target bucket/collection has a different TTL policy. | Check `maxTTL` and write-time expiry. |
+| Audit write fails after order save succeeds. | Two independent commands are not atomic. | Design supported transactions or outbox/saga patterns. |
+| Reactive repo returns `Mono` without executing the operation. | Publisher was never consumed; or reactive mapping was not configured separately. | Verify subscription and `configureReactiveRepositoryOperationsMapping`. |
+| A bucket lives on another cluster while sharing the same `Cluster` bean. | Factory is bound to the wrong cluster. | Use separate client configuration and manage its lifecycle properly. |
 
-## 17. Bài tập đọc code
+## 17. Code-Reading Exercises
 
-Giả sử bucket mặc định `shop-live` có `commerce.orders` và bucket thứ hai `shop-audit` có `operations.audit_events`. Một cấu hình có:
+Suppose default bucket `shop-live` contains `commerce.orders` and second bucket `shop-audit` contains `operations.audit_events`. A configuration defines:
 
 ```java
 @Override
@@ -940,25 +940,25 @@ protected void configureRepositoryOperationsMapping(
 }
 ```
 
-Trong đó `auditOperations` là `CouchbaseTemplate` gắn với `shop-audit`.
+where `auditOperations` is a `CouchbaseTemplate` bound to `shop-audit`.
 
-**Câu 1:** `OrderRepository.findById(id)` dùng bucket nào nếu không có mapping bổ sung?
+**Question 1:** Which bucket does `OrderRepository.findById(id)` use if no extra mapping exists?
 
-**Đáp án:** bucket mặc định `shop-live`, với scope/collection còn lại được chọn từ entity/repository/config.
+**Answer:** The default bucket `shop-live`, with scope/collection chosen from entity/repository/config.
 
-**Câu 2:** `AuditEventRepository.findById(id)` dùng bucket nào?
+**Question 2:** Which bucket does `AuditEventRepository.findById(id)` use?
 
-**Đáp án:** `shop-audit`, vì repo-specific mapping chọn `auditOperations`.
+**Answer:** `shop-audit`, because the repo-specific mapping selects `auditOperations`.
 
-**Câu 3:** Gắn `@Scope("operations")` cho `AuditEventDocument` nhưng bỏ mapping audit đi thì có chắc đọc được `shop-audit` không?
+**Question 3:** If you add `@Scope("operations")` to `AuditEventDocument` but remove the audit mapping, is it guaranteed to read `shop-audit`?
 
-**Đáp án:** Không. Annotation scope không đổi bucket; repository có thể tiếp tục dùng `shop-live.operations.audit_events` nếu Template mặc định là live.
+**Answer:** No. Scope annotations do not switch buckets; the repository may continue targeting `shop-live.operations.audit_events` if the default Template is live.
 
-**Câu 4:** Hai repository dùng cùng `OrderDocument` nhưng cần hai bucket khác nhau. Dùng `mapEntity(OrderDocument.class, ops)` có đủ phân biệt chúng không?
+**Question 4:** Two repositories share `OrderDocument` yet need two different buckets. Is `mapEntity(OrderDocument.class, ops)` enough to distinguish them?
 
-**Đáp án:** Không nếu cả hai chia sẻ domain entity. Hãy dùng `map(CurrentOrderRepository.class, liveOps)` và `map(ArchivedOrderRepository.class, archiveOps)`.
+**Answer:** No, because both share the domain entity. Use `map(CurrentOrderRepository.class, liveOps)` and `map(ArchivedOrderRepository.class, archiveOps)`.
 
-**Câu 5:** Một lệnh Template:
+**Question 5:** Given a Template call:
 
 ```java
 auditTemplate.findById(AuditEventDocument.class)
@@ -967,51 +967,50 @@ auditTemplate.findById(AuditEventDocument.class)
     .one("audit::1");
 ```
 
-**Hỏi:** Bucket nào được sử dụng?
+**Question:** Which bucket is used?
 
-**Đáp án:** bucket đã gắn với `auditTemplate`, tức `shop-audit`. `inScope/inCollection` không chọn bucket.
+**Answer:** The bucket bound to `auditTemplate`, namely `shop-audit`. `inScope/inCollection` do not select buckets.
 
-**Câu 6:** Một finder SQL++ trên `shop-audit.operations.audit_events` bị lỗi index, nhưng KV `findById` hoạt động. Cần kiểm tra gì?
+**Question 6:** A SQL++ finder on `shop-audit.operations.audit_events` fails with an index error, while KV `findById` works. What should you check?
 
-**Đáp án:** tạo secondary index phù hợp **trên collection trong bucket audit**, kiểm tra Query Service/RBAC và câu SQL++ thực tế.
+**Answer:** Create an appropriate secondary index **on the collection in the audit bucket**, and verify Query Service/RBAC and the actual SQL++ query.
 
-**Câu 7:** Ghi thành công vào live rồi ghi audit thất bại. Việc dùng hai Template có tự rollback lệnh live không?
+**Question 7:** Writing to live succeeds and then writing to audit fails. Does using two Templates automatically roll back the live write?
 
-**Đáp án:** Không. Hai lệnh không tự tạo transaction; cần thiết kế cơ chế bảo đảm nhất quán dựa trên khả năng của hạ tầng và yêu cầu nghiệp vụ.
+**Answer:** No. Two separate commands do not create a transaction; design consistency guarantees based on infrastructure capabilities and business requirements.
 
-**Câu 8:** Dùng `scope.query()` của Couchbase Java SDK trên bucket audit có tự đổi ánh xạ `OrderRepository` của Spring Data không?
+**Question 8:** Does calling Couchbase Java SDK's `scope.query()` on the audit bucket automatically change Spring Data's `OrderRepository` mapping?
 
-**Đáp án:** Không. Đó là hai đường truy cập độc lập; repository được chọn bucket từ hạ tầng Spring Data.
+**Answer:** No. They are two independent access paths; the repository resolves its bucket from Spring Data infrastructure.
 
-## 18. Checklist trước khi triển khai đa bucket
+## 18. Pre-Deployment Multi-Bucket Checklist
 
-1. **Mục tiêu tách bucket:** xác định nhu cầu tài nguyên, backup, retention, quyền hoặc tách cluster; không tách chỉ vì khác Java class.
-2. **Mô hình dữ liệu:** ghi rõ bucket.scope.collection cho từng entity, repository và nghiệp vụ.
-3. **Client factory:** mỗi factory gắn đúng bucket; nếu khác cluster thì có cấu hình client phù hợp.
-4. **Template:** tạo và quản lý Template theo bucket, converter, translation service, lifecycle.
-5. **Repository routing:** chọn `RepositoryOperationsMapping` hoặc `couchbaseTemplateRef` theo cấu trúc code, tránh trùng quét.
-6. **Mức ưu tiên:** test `map` trước `mapEntity`, rồi fallback/default.
-7. **Scope/collection:** xác minh annotation/fluent API vẫn trỏ tới collection có thật trong bucket đã chọn.
-8. **Dependency injection:** dùng qualifier; kiểm tra application context và tránh bean ambiguous.
-9. **SQL++ và index:** kiểm tra câu query thực tế và index/RBAC trên từng keyspace.
-10. **Security:** account chỉ được cấp quyền cần thiết; không nhận bucket name tự do từ request.
-11. **Vòng đời dữ liệu:** kiểm tra expiry, CAS và các chính sách bucket khác nhau.
-12. **Transaction/workflow:** xử lý partial failure, retries và idempotency khi dùng nhiều bucket/cluster.
-13. **Testing:** test cùng ID ở hai bucket, thao tác KV/query/reactive và quyền thiếu.
-14. **Migration:** chuẩn bị quy trình copy, xác minh dữ liệu, cutover và rollback nếu thay đổi cấu trúc cũ.
+1. **Reason for splitting buckets:** confirm resource, backup, retention, permission, or cluster separation needs; do not split just for a different Java class.
+2. **Data model:** document `bucket.scope.collection` explicitly for every entity, repository, and domain flow.
+3. **Client factories:** ensure each factory binds to the right bucket; if on different clusters, configure separate clients.
+4. **Templates:** create and manage Templates per bucket with proper converters, translation services, and lifecycles.
+5. **Repository routing:** choose `RepositoryOperationsMapping` or `couchbaseTemplateRef` per codebase layout, avoiding overlapping scans.
+6. **Precedence:** test `map` before `mapEntity`, then fallback/default.
+7. **Scope/collection:** verify annotations/fluent APIs still point to real collections inside the selected bucket.
+8. **Dependency injection:** use qualifiers; inspect the application context and prevent ambiguous beans.
+9. **SQL++ and indexes:** inspect actual queries and verify indexes/RBAC on every keyspace.
+10. **Security:** grant accounts only required permissions; never accept arbitrary bucket names from requests.
+11. **Data lifecycle:** check expiry, CAS, and differing bucket policies.
+12. **Transactions/workflows:** handle partial failures, retries, and idempotency across multiple buckets/clusters.
+13. **Testing:** test identical IDs across two buckets, KV/query/reactive paths, and missing permissions.
+14. **Migration:** prepare copy workflows, data verification, cutover, and rollback when changing legacy structures.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Bucket được quyết định bởi ClientFactory/Template hoặc ánh xạ repository; scope và collection được chọn bên trong bucket đó.** Vì thế, `@Scope`, `@Collection`, `inScope` và `withScope` không thay thế cấu hình đa bucket. Khi nhiều repository cần những bucket khác nhau, dùng `RepositoryOperationsMapping.map/mapEntity/setDefault` hoặc tách package quét repository với `couchbaseTemplateRef`; khi service dùng Template trực tiếp, inject rõ bean bằng `@Qualifier`. Luôn kiểm tra quyền, index, TTL, CAS, transaction và quy trình migrate trên đúng bucket.
+**The bucket is determined by the `ClientFactory`/Template or repository mapping; scope and collection are selected inside that bucket.** Consequently, `@Scope`, `@Collection`, `inScope`, and `withScope` do not replace multi-bucket configuration. When multiple repositories need different buckets, use `RepositoryOperationsMapping.map/mapEntity/setDefault` or separate repository scanning packages with `couchbaseTemplateRef`; when services use Templates directly, inject beans explicitly with `@Qualifier`. Always verify permissions, indexes, TTL, CAS, transactions, and migration steps on the right bucket.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Data Couchbase — Installation & Configuration: Configuring Multiple Buckets](https://docs.spring.io/spring-data/couchbase/reference/couchbase/configuration.html): hook `configureRepositoryOperationsMapping` và `configureReactiveRepositoryOperationsMapping` cùng ví dụ đa bucket.
-- [Spring Data Couchbase — RepositoryOperationsMapping Javadoc](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/repository/config/RepositoryOperationsMapping.html): quy tắc `map`, `mapEntity`, `setDefault` và `resolve`.
-- [Spring Data Couchbase — CouchbaseClientFactory Javadoc](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/CouchbaseClientFactory.html): một factory gắn với một bucket.
-- [Spring Data Couchbase — SimpleCouchbaseClientFactory Javadoc](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/SimpleCouchbaseClientFactory.html): constructor cho cluster, bucket và scope.
-- [Spring Data Couchbase — EnableCouchbaseRepositories Javadoc](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/repository/config/EnableCouchbaseRepositories.html): thuộc tính `couchbaseTemplateRef` và `basePackages`.
-- [Spring Data Couchbase — CouchbaseTemplate Javadoc](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/core/CouchbaseTemplate.html): constructor và fluent operations.
-- [Spring Data Couchbase — ReactiveCouchbaseTemplate Javadoc](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/core/ReactiveCouchbaseTemplate.html): cấu hình Template reactive.
-- [Spring Data Couchbase — Collection Support](https://docs.spring.io/spring-data/couchbase/reference/couchbase/collections.html): các cách chọn scope/collection và thứ tự ưu tiên.
-
+- [Spring Data Couchbase — Installation & Configuration: Configuring Multiple Buckets](https://docs.spring.io/spring-data/couchbase/reference/couchbase/configuration.html): `configureRepositoryOperationsMapping` and `configureReactiveRepositoryOperationsMapping` hooks with multi-bucket examples.
+- [Spring Data Couchbase — RepositoryOperationsMapping Javadoc](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/repository/config/RepositoryOperationsMapping.html): rules for `map`, `mapEntity`, `setDefault`, and `resolve`.
+- [Spring Data Couchbase — CouchbaseClientFactory Javadoc](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/CouchbaseClientFactory.html): one factory bound to one bucket.
+- [Spring Data Couchbase — SimpleCouchbaseClientFactory Javadoc](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/SimpleCouchbaseClientFactory.html): constructors for cluster, bucket, and scope.
+- [Spring Data Couchbase — EnableCouchbaseRepositories Javadoc](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/repository/config/EnableCouchbaseRepositories.html): `couchbaseTemplateRef` and `basePackages` attributes.
+- [Spring Data Couchbase — CouchbaseTemplate Javadoc](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/core/CouchbaseTemplate.html): constructors and fluent operations.
+- [Spring Data Couchbase — ReactiveCouchbaseTemplate Javadoc](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/core/ReactiveCouchbaseTemplate.html): reactive Template configuration.
+- [Spring Data Couchbase — Collection Support](https://docs.spring.io/spring-data/couchbase/reference/couchbase/collections.html): scope/collection selection mechanisms and precedence order.

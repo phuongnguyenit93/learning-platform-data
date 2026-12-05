@@ -1,22 +1,22 @@
-# Ghi nhận thay đổi dữ liệu qua KeyValueEvent
+# Recording Data Changes via KeyValueEvent
 
-## Bối cảnh và mục tiêu
+## Context and Objective
 
-Một ứng dụng quản lý khách hàng cần ghi nhận các thay đổi dữ liệu để hỗ trợ audit, theo dõi vận hành và điều tra sự cố. Khi khách hàng được thêm, cập nhật hoặc xóa, ứng dụng cần lưu lại thao tác, keyspace, ID và ảnh chụp những trường nghiệp vụ cần thiết.
+A customer management application needs to record data changes to support auditing, operational monitoring, and incident investigation. When a customer is added, updated, or deleted, the application needs to store the operation, keyspace, ID, and a snapshot of the relevant business fields.
 
-Spring Data KeyValue cung cấp `KeyValueEvent` để thông báo về các thao tác do `KeyValueTemplate` thực hiện. Các event này được phát qua Spring `ApplicationEventPublisher`; ứng dụng có thể đăng ký listener bằng `@EventListener`. `KeyValueTemplate.setEventTypesToPublish(...)` cho phép chọn những loại event được phát.
+Spring Data KeyValue provides `KeyValueEvent` to notify listeners about operations performed by `KeyValueTemplate`. These events are published through Spring's `ApplicationEventPublisher`; applications can register listeners with `@EventListener`. `KeyValueTemplate.setEventTypesToPublish(...)` lets you choose which event types are published.
 
-Capstone này xây dựng một luồng hoàn chỉnh cho keyspace `customers`:
+This capstone builds a complete flow for the `customers` keyspace:
 
-1. Cấu hình `KeyValueTemplate` với Map adapter và chỉ bật event sau insert, update, delete.
-2. Tạo entity `Customer` và service thao tác qua `KeyValueOperations`.
-3. Lắng nghe event, lọc đúng keyspace và entity type.
-4. Chuyển payload thành snapshot bất biến rồi ghi vào audit recorder.
-5. Kiểm thử chuỗi tạo, cập nhật và xóa để xác nhận audit entry được tạo đúng.
+1. Configure `KeyValueTemplate` with the Map adapter and enable only after-insert, after-update, and after-delete events.
+2. Create the `Customer` entity and a service operating through `KeyValueOperations`.
+3. Listen for events, filtering by the exact keyspace and entity type.
+4. Convert the payload into an immutable snapshot and write it to an audit recorder.
+5. Test the create, update, and delete sequence to verify audit entries are created properly.
 
-Trong ví dụ, audit recorder dùng bộ nhớ để tập trung vào cách hoạt động của event. Dữ liệu audit này sẽ mất khi ứng dụng khởi động lại; phần cuối trình bày cách chuyển sang lưu trữ bền vững.
+In the example, the audit recorder uses memory to focus on how events work. This audit data will be lost when the application restarts; the end of the guide explains how to move to durable storage.
 
-## 1. Kiến trúc của bài thực hành
+## 1. Architecture of the Practice Exercise
 
 ```mermaid
 flowchart TD
@@ -30,28 +30,28 @@ flowchart TD
     H --> I[Audit entries in memory]
 ```
 
-`KeyValueTemplate` vừa thực hiện thao tác dữ liệu qua adapter, vừa phát các `KeyValueEvent` được cấu hình. Listener nhận event và ghi audit record vào một thành phần riêng. Audit recorder không ghi ngược vào cùng template, nhờ đó tránh tạo chuỗi event lặp lại khi lưu chính audit record.
+`KeyValueTemplate` both performs data operations through the adapter and publishes configured `KeyValueEvent`s. The listener receives events and writes audit records into a separate component. The audit recorder does not write back through the same template, avoiding a recursive chain of events when saving audit records themselves.
 
-Các lớp có trách nhiệm riêng:
+Each class has a distinct responsibility:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| `Customer` | Entity được lưu trong keyspace `customers` |
-| `CustomerService` | Thực hiện create, update, delete qua `KeyValueOperations` |
-| `KeyValueTemplate` | Điều phối thao tác và phát event được cho phép |
-| `CustomerAuditListener` | Lọc và diễn giải event của Customer |
-| `CustomerAuditRecorder` | Lưu audit entry đã được chuẩn hóa |
-| `CustomerSnapshot` | Ảnh chụp bất biến của dữ liệu được phép ghi audit |
+| `Customer` | Entity stored in the `customers` keyspace |
+| `CustomerService` | Performs create, update, and delete via `KeyValueOperations` |
+| `KeyValueTemplate` | Coordinates operations and publishes allowed events |
+| `CustomerAuditListener` | Filters and interprets Customer events |
+| `CustomerAuditRecorder` | Stores normalized audit entries |
+| `CustomerSnapshot` | Immutable snapshot of data permitted for auditing |
 
-## 2. Cấu hình KeyValueTemplate và event allowlist
+## 2. Configuring KeyValueTemplate and the Event Allowlist
 
-Chỉ cần ghi nhận các thay đổi dữ liệu thành công, do đó cấu hình ba event sau:
+Only successful data changes need to be recorded, so configure these three events:
 
-- `AfterInsertEvent`: sau khi insert một entity.
-- `AfterUpdateEvent`: sau khi update một entity.
-- `AfterDeleteEvent`: sau khi xóa một entity.
+- `AfterInsertEvent`: after inserting an entity.
+- `AfterUpdateEvent`: after updating an entity.
+- `AfterDeleteEvent`: after deleting an entity.
 
-Không bật `AfterGetEvent` vì đọc dữ liệu không phải thay đổi cần audit trong bài này. Các event `Before...` cũng chưa cần thiết vì audit cần phản ánh kết quả thao tác.
+Do not enable `AfterGetEvent` because reading data is not a change that requires auditing in this exercise. `Before...` events are also unnecessary because the audit needs to reflect the outcome of the operation.
 
 ```java
 import java.util.Set;
@@ -81,17 +81,17 @@ public class KeyValueConfiguration {
 }
 ```
 
-Spring quản lý `KeyValueTemplate` như bean và cung cấp `ApplicationEventPublisher` thông qua cơ chế aware của template. Service có thể inject `KeyValueOperations`, vì `KeyValueTemplate` triển khai interface này.
+Spring manages `KeyValueTemplate` as a bean and supplies `ApplicationEventPublisher` through the template's aware mechanism. The service can inject `KeyValueOperations` because `KeyValueTemplate` implements that interface.
 
-Nếu ứng dụng gọi CRUD qua repository, cấu hình Map repository phải tham chiếu đúng bean template này, ví dụ `@EnableMapRepositories(keyValueTemplateRef = "keyValueTemplate")`. Khi repository dùng một template khác, event allowlist cấu hình ở bean trên sẽ không tự áp dụng cho thao tác của repository đó. Trong capstone, service gọi `KeyValueOperations` trực tiếp để làm rõ đường đi của từng thao tác.
+If the application performs CRUD through repositories, the Map repository configuration must reference this exact template bean, for example `@EnableMapRepositories(keyValueTemplateRef = "keyValueTemplate")`. When a repository uses a different template, the event allowlist configured on the bean above will not automatically apply to that repository's operations. In this capstone, the service calls `KeyValueOperations` directly to make the execution path of each operation explicit.
 
-Event được phát bởi các thao tác qua `KeyValueTemplate`. Nếu code gọi trực tiếp `KeyValueAdapter` hoặc client native, luồng đó bỏ qua template và không tự phát các `KeyValueEvent` của template.
+Events are published by operations going through `KeyValueTemplate`. If code calls `KeyValueAdapter` or a native client directly, that path bypasses the template and does not automatically emit template `KeyValueEvent`s.
 
-Nếu cần ghi nhận thao tác xóa toàn bộ keyspace, có thể bổ sung `KeyValueEvent.AfterDropKeySpaceEvent.class`. Event đó biểu thị thao tác drop keyspace; nó không tương đương với một event delete riêng cho từng entity.
+If you need to record dropping an entire keyspace, you can add `KeyValueEvent.AfterDropKeySpaceEvent.class`. That event represents a drop-keyspace operation; it is not equivalent to an individual delete event for each entity.
 
-## 3. Tạo entity Customer
+## 3. Creating the Customer Entity
 
-Entity có ID tường minh và keyspace cố định:
+The entity has an explicit ID and a fixed keyspace:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -141,11 +141,11 @@ public class Customer {
 }
 ```
 
-`@KeySpace("customers")` xác định namespace lưu trữ; `@Id` đánh dấu thuộc tính được dùng làm key. Trong capstone, ID được cấp từ service để các ví dụ dễ theo dõi.
+`@KeySpace("customers")` defines the storage namespace; `@Id` marks the property used as the key. In this capstone, the ID is assigned by the service so the examples are easy to follow.
 
-## 4. Tạo CustomerService sử dụng KeyValueOperations
+## 4. Creating CustomerService Using KeyValueOperations
 
-Service sử dụng các thao tác tường minh của KeyValue API. Cách này giúp nhìn thấy chính xác thao tác nào làm phát event:
+The service uses the explicit operations of the KeyValue API. This makes it clear exactly which operation triggers each event:
 
 ```java
 import java.util.UUID;
@@ -189,7 +189,7 @@ public class CustomerService {
 }
 ```
 
-`CustomerNotFoundException` là exception runtime do ứng dụng định nghĩa, ví dụ:
+`CustomerNotFoundException` is an application-defined runtime exception, for example:
 
 ```java
 public class CustomerNotFoundException extends RuntimeException {
@@ -200,13 +200,13 @@ public class CustomerNotFoundException extends RuntimeException {
 }
 ```
 
-`insert(id, customer)` tạo entry mới; `update(id, customer)` thay value tại key; `delete(id, Customer.class)` xóa một entity và trả về value đã xóa hoặc `null` nếu không tìm thấy.
+`insert(id, customer)` creates a new entry; `update(id, customer)` replaces the value at the key; `delete(id, Customer.class)` deletes an entity and returns the deleted value or `null` if not found.
 
-Khi update, service tạo một object mới thay vì sửa trực tiếp object vừa đọc. Điều này giúp event update có thể mang giá trị trước và sau rõ ràng hơn, tránh làm thay đổi object cũ qua cùng một tham chiếu trước khi template ghi value mới.
+When updating, the service creates a new object rather than mutating the object just read. This allows update events to carry clearer before and after values, avoiding mutating the old object via the same reference before the template writes the new value.
 
-## 5. Định nghĩa audit snapshot và audit entry
+## 5. Defining the Audit Snapshot and Audit Entry
 
-Không nên lưu trực tiếp toàn bộ entity vào audit log. Entity có thể chứa field nhạy cảm hoặc object mutable. Thay vào đó, chọn một số field được phép ghi nhận và sao chép thành record bất biến:
+Do not store the entire entity directly in the audit log. An entity may contain sensitive fields or mutable objects. Instead, select the fields permitted to be recorded and copy them into an immutable record:
 
 ```java
 public record CustomerSnapshot(
@@ -216,7 +216,7 @@ public record CustomerSnapshot(
 }
 ```
 
-Audit entry lưu thao tác, keyspace, key, thời điểm và snapshot trước/sau:
+The audit entry records the action, keyspace, key, timestamp, and before/after snapshots:
 
 ```java
 import java.time.Instant;
@@ -231,21 +231,21 @@ public record CustomerAuditEntry(
 }
 ```
 
-Quy ước của bài:
+Exercise conventions:
 
 | Event | `action` | `before` | `after` |
 | --- | --- | --- | --- |
-| `AfterInsertEvent` | `INSERT` | `null` | Snapshot vừa insert |
-| `AfterUpdateEvent` | `UPDATE` | Snapshot trước update | Snapshot hiện tại |
-| `AfterDeleteEvent` | `DELETE` | Snapshot vừa xóa | `null` |
+| `AfterInsertEvent` | `INSERT` | `null` | Newly inserted snapshot |
+| `AfterUpdateEvent` | `UPDATE` | Snapshot before update | Current snapshot |
+| `AfterDeleteEvent` | `DELETE` | Newly deleted snapshot | `null` |
 
-`before` hoặc `after` có thể null nếu adapter/event không cung cấp payload tương ứng. Listener phải xử lý trường hợp này thay vì giả định mọi event luôn có đầy đủ object.
+`before` or `after` may be null if the adapter/event does not supply the corresponding payload. The listener must handle that case instead of assuming every event always includes complete objects.
 
-## 6. Tạo audit recorder
+## 6. Creating the Audit Recorder
 
-Recorder dùng `ConcurrentLinkedQueue` để nhận event từ nhiều thread. `CustomerAuditEntry` và `CustomerSnapshot` là record bất biến nên sau khi được thêm vào queue, listener không cần chia sẻ entity mutable với consumer khác.
+The recorder uses `ConcurrentLinkedQueue` to receive events from multiple threads. `CustomerAuditEntry` and `CustomerSnapshot` are immutable records, so once added to the queue, the listener does not share mutable entities with other consumers.
 
-Tách hợp đồng sink khỏi implementation để sau này có thể thay queue bằng database hoặc message sink:
+Separate the sink contract from its implementation so the queue can later be replaced with a database or message sink:
 
 ```java
 public interface CustomerAuditSink {
@@ -280,11 +280,11 @@ public class CustomerAuditRecorder implements CustomerAuditSink {
 }
 ```
 
-Queue an toàn cho thao tác thêm/đọc đồng thời ở cấp collection. Nó không tạo transaction, không bảo đảm thứ tự nghiệp vụ toàn cục giữa nhiều thread và không lưu dữ liệu qua lần restart. Bài dùng nó làm audit sink đơn giản cho môi trường thực hành.
+The queue is thread-safe for concurrent appends and reads at the collection level. It does not create transactions, guarantee global business ordering across multiple threads, or persist data across restarts. This exercise uses it as a simple audit sink for the practice environment.
 
-## 7. Viết CustomerAuditListener
+## 7. Writing CustomerAuditListener
 
-Listener chỉ xử lý event thuộc keyspace `customers` và entity type `Customer`. Nó snapshot payload ngay khi nhận event:
+The listener handles only events belonging to the `customers` keyspace and the `Customer` entity type. It snapshots the payload as soon as it receives the event:
 
 ```java
 import java.time.Instant;
@@ -376,35 +376,35 @@ public class CustomerAuditListener {
 }
 ```
 
-Các API được dùng trong listener:
+APIs used in the listener:
 
-- `getKeyspace()` lấy keyspace bị ảnh hưởng.
-- `getType()` lấy kiểu entity liên quan tới event.
-- `getKey()` lấy key của thao tác.
-- `getPayload()` lấy value được event tham chiếu trong event insert/delete.
-- `before()` và `after()` của `AfterUpdateEvent` lần lượt trả value trước và sau cập nhật.
-- `getTimestamp()` được kế thừa từ `ApplicationEvent`.
+- `getKeyspace()` retrieves the affected keyspace.
+- `getType()` retrieves the entity type associated with the event.
+- `getKey()` retrieves the operation's key.
+- `getPayload()` retrieves the value referenced by insert/delete events.
+- `before()` and `after()` on `AfterUpdateEvent` return the values before and after the update, respectively.
+- `getTimestamp()` is inherited from `ApplicationEvent`.
 
-`getPayload()` của một số event và `before()`/`after()` của update có thể trả null. Hàm `snapshot` xử lý điều đó bằng cách trả null khi payload không phải `Customer`.
+`getPayload()` on some events and `before()`/`after()` on update may return null. The `snapshot` method handles this by returning null when the payload is not a `Customer`.
 
-## 8. Vì sao phải lọc keyspace và entity type?
+## 8. Why Filter by Keyspace and Entity Type?
 
-Một `KeyValueTemplate` có thể phục vụ nhiều kiểu entity và nhiều keyspace. Nếu listener chỉ nhận `AfterInsertEvent<?>` rồi ghi audit mọi payload, nó có thể ghi cả dữ liệu không thuộc nghiệp vụ khách hàng.
+A single `KeyValueTemplate` can serve multiple entity types and multiple keyspaces. If a listener simply accepts `AfterInsertEvent<?>` and audits every payload, it could record data that does not belong to the customer domain.
 
-Điều kiện sau giới hạn đúng phạm vi:
+The following condition narrows the scope properly:
 
 ```java
 return "customers".equals(keyspace)
         && Customer.class.isAssignableFrom(type);
 ```
 
-Keyspace giúp phân biệt namespace; type giúp phân biệt kiểu entity. Kết hợp cả hai làm rõ ý định của listener và giảm phụ thuộc vào tên class hoặc payload cast tùy tiện.
+Keyspace distinguishes the namespace; type distinguishes the entity class. Combining both clarifies the listener's intent and reduces reliance on class names or arbitrary payload casts.
 
-Không nên chỉ kiểm tra `event.getKeyspace().contains("customer")`; so sánh chính xác keyspace đã cấu hình để tránh nhận nhầm namespace có tên gần giống.
+Do not check only `event.getKeyspace().contains("customer")`; compare against the exact configured keyspace to avoid matching similarly named namespaces by mistake.
 
-## 9. Luồng event khi create, update và delete
+## 9. Event Flow for Create, Update, and Delete
 
-Với allowlist hiện tại, các thao tác được xử lý như sau:
+With the current allowlist, operations are processed as follows:
 
 ```mermaid
 sequenceDiagram
@@ -440,11 +440,11 @@ sequenceDiagram
     T-->>S: deleted customer
 ```
 
-Before event không được bật trong cấu hình hiện tại. Event after được phát sau khi thao tác adapter tương ứng hoàn tất; listener ghi lại trạng thái quan sát được tại thời điểm đó.
+Before events are not enabled in the current configuration. After events are published once the corresponding adapter operation finishes; the listener records the state observed at that point.
 
-## 10. Kiểm thử tích hợp cho toàn bộ luồng
+## 10. Integration Testing the Full Flow
 
-Test cần chạy trong Spring application context để template nhận publisher và listener được đăng ký như bean:
+Tests must run inside a Spring application context so the template receives the publisher and the listener is registered as a bean:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -500,7 +500,7 @@ class CustomerAuditIntegrationTest {
 }
 ```
 
-Test dùng ID được trả về từ `create`, do đó update và delete tác động đúng entity vừa tạo. Nếu muốn test tự kiểm soát ID, có thể bổ sung overload nhận ID:
+The test uses the ID returned from `create`, so update and delete affect the exact entity just created. If you want tests to control the ID directly, you can add an overload accepting the ID:
 
 ```java
 public Customer create(String id, String fullName, String email) {
@@ -509,123 +509,123 @@ public Customer create(String id, String fullName, String email) {
 }
 ```
 
-Sau đó test gọi `customerService.create(id, "An Nguyen", "an@example.com")` trước khi update và delete. Đây là cách thuận tiện để test xác định chính xác entity cần theo dõi.
+Then the test calls `customerService.create(id, "An Nguyen", "an@example.com")` before updating and deleting. This makes it convenient for tests to pinpoint the exact entity being tracked.
 
-Test giả định application event multicaster chạy đồng bộ theo cấu hình mặc định. Nếu ứng dụng bật async listener hoặc dùng multicaster bất đồng bộ, cần đồng bộ test bằng latch/awaitility thay vì đọc recorder ngay sau lời gọi service.
+The test assumes the application event multicaster runs synchronously under the default configuration. If the application enables async listeners or uses an asynchronous multicaster, synchronize the test using a latch or Awaitility instead of reading the recorder immediately after the service call.
 
-## 11. Kiểm thử event filter
+## 11. Testing the Event Filter
 
-Ngoài test luồng CRUD, cần xác nhận chỉ những event type được chọn mới được phát:
+In addition to testing the CRUD flow, verify that only the selected event types are published:
 
-| Thao tác | Event type | Có được phát? |
+| Operation | Event type | Published? |
 | --- | --- | --- |
-| Insert Customer | `AfterInsertEvent` | Có |
-| Update Customer | `AfterUpdateEvent` | Có |
-| Delete Customer | `AfterDeleteEvent` | Có |
-| Find Customer by ID | `AfterGetEvent` | Không |
-| Trước insert | `BeforeInsertEvent` | Không |
-| Xóa toàn keyspace | `AfterDropKeySpaceEvent` | Không trong cấu hình hiện tại |
+| Insert Customer | `AfterInsertEvent` | Yes |
+| Update Customer | `AfterUpdateEvent` | Yes |
+| Delete Customer | `AfterDeleteEvent` | Yes |
+| Find Customer by ID | `AfterGetEvent` | No |
+| Before insert | `BeforeInsertEvent` | No |
+| Drop entire keyspace | `AfterDropKeySpaceEvent` | No in current config |
 
-Có thể thêm test với publisher mock để xác nhận allowlist hoặc kiểm tra audit recorder không có entry `GET` sau khi service đọc entity. Cần nhớ service update có gọi `findById`, nhưng event get không nằm trong allowlist nên audit recorder không nhận event đọc.
+You can add a test with a mock publisher to verify the allowlist or check that the audit recorder contains no `GET` entry after the service reads an entity. Remember that the update service method calls `findById`, yet because the get event is not in the allowlist, the audit recorder receives no read event.
 
-## 12. Không tạo vòng lặp khi lưu audit record
+## 12. Avoiding Infinite Loops When Saving Audit Records
 
-Một lỗi thường gặp là listener nhận `AfterInsertEvent` rồi ghi audit record bằng chính `KeyValueTemplate` đang phát event:
+A common mistake is having a listener receive `AfterInsertEvent` and then write the audit record using the same `KeyValueTemplate` that is publishing events:
 
 ```text
 AfterInsert(Customer)
-  -> listener ghi AuditEntry bằng template
+  -> listener writes AuditEntry using template
       -> AfterInsert(AuditEntry)
-          -> listener ghi AuditEntry tiếp
+          -> listener writes AuditEntry again
               -> ...
 ```
 
-Listener trong capstone ghi vào `CustomerAuditRecorder`, một thành phần riêng không dùng template. Nếu cần lưu audit vào KeyValue store, hãy dùng template khác có event publishing tắt hoặc dùng một sink độc lập. Ngoài ra, listener phải lọc keyspace và entity type để không xử lý event của chính audit entity.
+The listener in this capstone writes to `CustomerAuditRecorder`, a separate component that does not use the template. If you need to store audits in a KeyValue store, use a separate template with event publishing disabled or use an independent sink. Additionally, the listener must filter by keyspace and entity type so it does not process events from the audit entity itself.
 
-Không nên dựa vào điều kiện keyspace duy nhất để chống vòng lặp nếu sau này cấu hình thêm event types hoặc đổi keyspace. Tách audit sink và lọc entity type là cách làm rõ ràng hơn.
+Do not rely solely on a keyspace check to prevent loops if additional event types are configured or keyspaces change later. Separating the audit sink and filtering by entity type is a cleaner approach.
 
-## 13. Before event và After event
+## 13. Before Events and After Events
 
-Spring Data KeyValue định nghĩa các event trước và sau cho get, insert, update, delete và drop keyspace.
+Spring Data KeyValue defines before and after events for get, insert, update, delete, and drop keyspace.
 
-| Nhóm | Ví dụ | Khi nào dùng |
+| Group | Examples | When to use |
 | --- | --- | --- |
-| Before | `BeforeInsertEvent`, `BeforeUpdateEvent`, `BeforeDeleteEvent` | Quan sát ý định thao tác hoặc thực hiện kiểm tra trước khi adapter chạy |
-| After | `AfterInsertEvent`, `AfterUpdateEvent`, `AfterDeleteEvent` | Ghi nhận kết quả sau thao tác adapter |
+| Before | `BeforeInsertEvent`, `BeforeUpdateEvent`, `BeforeDeleteEvent` | Observe intended operations or perform checks before the adapter runs |
+| After | `AfterInsertEvent`, `AfterUpdateEvent`, `AfterDeleteEvent` | Record the outcome after the adapter operation |
 
-Before event không tự cung cấp cơ chế hủy thao tác theo kiểu validation interceptor. Nếu listener ném exception trong luồng đồng bộ, exception có thể ảnh hưởng caller, nhưng không nên dùng cách này thay cho validation/service policy được thiết kế rõ ràng.
+Before events do not inherently provide an operation-cancellation mechanism like a validation interceptor. If a listener throws an exception in a synchronous flow, the exception can propagate to the caller, but this should not be used in place of explicitly designed validation or service policies.
 
-After event phù hợp hơn cho audit kết quả, nhưng không có nghĩa event đã được commit vào một transaction bền vững. Spring Data KeyValue event là application event trong process; nó không tự tạo transaction, outbox hoặc message delivery guarantee.
+After events are better suited for auditing outcomes, though they do not mean the event was committed inside a durable transaction. A Spring Data KeyValue event is an in-process application event; it does not provide transactions, an outbox, or message delivery guarantees on its own.
 
-## 14. Lỗi listener và kết quả ghi dữ liệu
+## 14. Listener Errors and Data Write Outcomes
 
-Với application event multicaster đồng bộ mặc định, listener thường chạy trong luồng gọi `publishEvent`. Nếu listener ném exception, exception có thể quay lại caller. Vì after event được phát sau thao tác adapter, dữ liệu có thể đã được ghi dù service nhận exception từ listener.
+With the default synchronous application event multicaster, listeners typically execute on the thread calling `publishEvent`. If a listener throws an exception, that exception can propagate back to the caller. Because after events are emitted after the adapter operation, the data may already have been written even though the service receives an exception from the listener.
 
-Do đó:
+Therefore:
 
-- Giữ listener ngắn, ít phụ thuộc và không thực hiện HTTP call chậm trong cùng luồng ghi.
-- Không giả định exception từ listener đồng nghĩa thao tác adapter chưa thành công.
-- Nếu audit là yêu cầu bắt buộc, cần thiết kế cách xử lý lỗi ghi audit rõ ràng và có thể đối soát.
-- Nếu listener được chạy bất đồng bộ, chấp nhận event đến trễ và thứ tự xử lý có thể khác thứ tự thao tác ban đầu.
+- Keep listeners short, with minimal dependencies, and do not make slow HTTP calls on the write thread.
+- Do not assume an exception from a listener means the adapter operation failed.
+- If auditing is mandatory, design clear audit-write error handling and reconciliation.
+- If listeners run asynchronously, accept that events arrive with delay and processing order may differ from the original operation order.
 
-## 15. Giới hạn của audit trong bộ nhớ
+## 15. Limitations of In-Memory Auditing
 
-`CustomerAuditRecorder` dùng `ConcurrentLinkedQueue` chỉ để minh họa. Các giới hạn:
+`CustomerAuditRecorder` uses `ConcurrentLinkedQueue` for demonstration purposes only. Its limitations include:
 
-- Audit entry mất khi JVM dừng hoặc ứng dụng restart.
-- Không có transaction chung giữa dữ liệu Customer và audit entry.
-- Không bảo đảm event delivery exactly-once.
-- Không tự đồng bộ audit giữa nhiều application instance.
-- Thứ tự entry giữa nhiều thread có thể phản ánh thứ tự listener nhận event, không nhất thiết là thứ tự nghiệp vụ toàn cục.
-- Nếu listener lỗi hoặc process dừng ở thời điểm không thuận lợi, audit có thể thiếu.
+- Audit entries are lost when the JVM stops or the application restarts.
+- There is no shared transaction between Customer data and audit entries.
+- There is no exactly-once event delivery guarantee.
+- Audits are not automatically synchronized across multiple application instances.
+- Entry ordering across multiple threads may reflect listener receipt order rather than global business order.
+- If a listener fails or the process stops at an unfortunate moment, audit entries may be missing.
 
-Không dùng in-memory event log làm bằng chứng audit pháp lý hoặc nguồn dữ liệu duy nhất cho nghiệp vụ quan trọng.
+Do not use an in-memory event log as legal audit evidence or the sole source of truth for critical business workflows.
 
-## 16. Nâng cấp sang audit bền vững
+## 16. Upgrading to Durable Auditing
 
-Nếu cần lưu audit lâu dài, thay `CustomerAuditRecorder` bằng một `CustomerAuditSink` có backend bền vững. Có thể dùng database riêng, message broker hoặc outbox tùy yêu cầu.
+If long-term audit storage is needed, replace `CustomerAuditRecorder` with a `CustomerAuditSink` backed by durable storage. Depending on requirements, this can be a dedicated database, a message broker, or an outbox.
 
-`CustomerAuditListener` chỉ phụ thuộc `CustomerAuditSink`; `CustomerAuditRecorder` là implementation trong bộ nhớ cho bài thực hành. Có thể thay implementation bằng database/message sink trong môi trường production mà không đổi logic diễn giải event.
+`CustomerAuditListener` depends only on `CustomerAuditSink`; `CustomerAuditRecorder` is the in-memory implementation for this exercise. You can swap in a database or message sink in production without changing the event interpretation logic.
 
-Nếu cần bảo đảm dữ liệu chính và audit được ghi nguyên tử, application event đơn thuần không đủ. Dùng transaction/outbox ở backend hỗ trợ transaction hoặc cơ chế atomic tương ứng. Nếu backend KeyValue không có transaction, hãy công bố rõ khả năng mất một trong hai bản ghi và thiết kế retry/reconciliation.
+If primary data and audit records must be written atomically, application events alone are not enough. Use a transaction/outbox in a transaction-capable backend or an equivalent atomic mechanism. If the KeyValue backend lacks transactions, explicitly document the possibility of losing one of the two writes and design retries/reconciliation.
 
-Nếu dùng một `KeyValueTemplate` riêng để lưu audit, cấu hình event publishing rỗng cho template đó để tránh audit insert lại tạo `AfterInsertEvent`. Đồng thời, bảo đảm audit keyspace có chính sách retention, access control và tránh lưu dữ liệu nhạy cảm không cần thiết.
+If using a separate `KeyValueTemplate` to store audits, configure empty event publishing on that template so audit inserts do not generate `AfterInsertEvent`s. Also ensure the audit keyspace has retention policies and access controls, and avoid storing unnecessary sensitive data.
 
-## 17. Bulk operation và drop keyspace
+## 17. Bulk Operations and Dropping a Keyspace
 
-Capstone chỉ audit thao tác trên từng customer. Nếu gọi thao tác xóa toàn bộ entity type, template có thể phát `AfterDropKeySpaceEvent` thay vì phát một `AfterDeleteEvent` riêng cho mỗi key.
+This capstone only audits operations on individual customers. When an operation deletes an entire entity type, the template may publish `AfterDropKeySpaceEvent` instead of publishing an individual `AfterDeleteEvent` per key.
 
-Nếu nghiệp vụ yêu cầu audit từng entity bị xóa, cần thiết kế luồng đọc ID/payload trước khi xóa hoặc dùng khả năng change stream/audit native của backend. Không giả định một bulk delete luôn tạo một event cho mỗi record.
+If business rules require auditing each deleted entity individually, design a flow that reads IDs/payloads before deletion or use the backend's native change-stream/audit features. Do not assume a bulk delete always emits one event per record.
 
-## 18. Bảo vệ dữ liệu trong audit
+## 18. Protecting Data in Audits
 
-Audit record có thể chứa thông tin cá nhân hoặc dữ liệu nhạy cảm. Trước khi ghi, xác định:
+Audit records may contain personal information or sensitive data. Before writing, decide:
 
-- Field nào cần thiết để điều tra thay đổi.
-- Field nào phải loại bỏ hoặc che bớt, ví dụ token, password, secret hoặc dữ liệu thanh toán.
-- Ai được phép đọc audit record.
-- Thời gian lưu giữ và cách xóa theo chính sách.
-- Cách bảo vệ tính toàn vẹn và khả năng truy vết của audit store.
+- Which fields are required to investigate changes.
+- Which fields must be omitted or masked, such as tokens, passwords, secrets, or payment details.
+- Who is authorized to read audit records.
+- Retention duration and policy-based deletion rules.
+- How to protect the integrity and traceability of the audit store.
 
-Capstone chỉ snapshot `id`, `fullName` và `email` để minh họa. Ứng dụng thực tế cần điều chỉnh theo nguyên tắc tối thiểu hóa dữ liệu.
+The capstone snapshots only `id`, `fullName`, and `email` for illustration. Real applications must adapt this according to data minimization principles.
 
-## 19. Bài tập mở rộng
+## 19. Extension Exercises
 
-1. Bổ sung `AfterDropKeySpaceEvent` và ghi một audit entry `DROP_KEYSPACE`.
-2. Thêm field `status` cho Customer và xác nhận update event ghi cả snapshot trước/sau.
-3. Thêm filter theo keyspace khác để chứng minh listener bỏ qua event không thuộc Customer.
-4. Thay in-memory recorder bằng một audit store bền vững.
-5. Cấu hình event publishing tắt trên audit template riêng.
-6. Thêm kiểm thử listener lỗi và xác định caller quan sát kết quả thế nào.
-7. Thử bật async event listener và kiểm tra cách đồng bộ test, thứ tự và retry.
+1. Add `AfterDropKeySpaceEvent` and record a `DROP_KEYSPACE` audit entry.
+2. Add a `status` field to Customer and verify that update events record both before and after snapshots.
+3. Add a filter for another keyspace to prove the listener ignores events not belonging to Customer.
+4. Replace the in-memory recorder with a durable audit store.
+5. Configure disabled event publishing on a dedicated audit template.
+6. Add a test where the listener throws an error and determine what outcome the caller observes.
+7. Try enabling an async event listener and examine how to handle test synchronization, ordering, and retries.
 
-## Kết luận
+## Conclusion
 
-`KeyValueEvent` cho phép ứng dụng quan sát các thao tác do `KeyValueTemplate` thực hiện. Bằng cách cấu hình `setEventTypesToPublish` với `AfterInsertEvent`, `AfterUpdateEvent` và `AfterDeleteEvent`, listener có thể ghi lại các thay đổi Customer mà không phải đặt logic audit rải rác trong từng service method.
+`KeyValueEvent` allows an application to observe operations executed by `KeyValueTemplate`. By configuring `setEventTypesToPublish` with `AfterInsertEvent`, `AfterUpdateEvent`, and `AfterDeleteEvent`, a listener can record Customer changes without scattering audit logic across every service method.
 
-Một luồng audit tốt cần lọc đúng keyspace và entity type, snapshot payload ngay khi nhận event, xử lý null an toàn và tránh ghi audit ngược qua cùng template đang phát event. Event after phản ánh thao tác adapter đã hoàn tất, nhưng application event trong bộ nhớ không bảo đảm transaction, delivery exactly-once hay durability. Khi audit trở thành yêu cầu nghiệp vụ quan trọng, hãy thay in-memory recorder bằng sink bền vững và dùng outbox/transaction hoặc cơ chế atomic phù hợp với backend.
+A solid audit flow filters by exact keyspace and entity type, snapshots payloads upon receiving events, handles nulls safely, and avoids writing audits back through the same event-publishing template. After events reflect completed adapter operations, yet in-memory application events do not guarantee transactions, exactly-once delivery, or durability. When auditing becomes a critical business requirement, replace the in-memory recorder with a durable sink and use an outbox/transaction or atomic mechanism suited to the backend.
 
-## Tài liệu tham khảo
+## References
 
 - [KeyValueEvent API](https://docs.spring.io/spring-data/keyvalue/reference/api/java/org/springframework/data/keyvalue/core/event/KeyValueEvent.html)
 - [KeyValueEvent.AfterInsertEvent API](https://docs.spring.io/spring-data/keyvalue/reference/api/java/org/springframework/data/keyvalue/core/event/KeyValueEvent.AfterInsertEvent.html)

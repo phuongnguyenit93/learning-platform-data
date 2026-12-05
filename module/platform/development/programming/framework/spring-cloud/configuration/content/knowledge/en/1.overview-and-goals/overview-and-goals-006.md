@@ -1,19 +1,19 @@
-# Phân biệt thay đổi lúc khởi động, làm mới khi chạy và triển khai lại
+# Distinguishing Startup Changes, Runtime Refresh, and Redeployment
 
-Trong một hệ thống có nhiều ứng dụng Spring Boot, cấu hình thường được quản lý tập trung bằng Spring Cloud Config. Các ứng dụng lấy cấu hình từ Config Server; Config Server đọc dữ liệu từ một nguồn như Git và trả về các property phù hợp với tên ứng dụng, profile và label mà client yêu cầu.
+In a system with multiple Spring Boot applications, configuration is commonly managed centrally using Spring Cloud Config. Applications fetch configuration from Config Server; Config Server reads data from a source such as Git and returns properties matching the application name, profile, and label requested by the client.
 
-Khi một giá trị trong Git thay đổi, ứng dụng đang chạy không tự động thay đổi theo. Ứng dụng chỉ sử dụng giá trị mới khi nó đọc lại cấu hình và thành phần đang sử dụng giá trị đó có khả năng nhận thay đổi. Vì vậy, trước khi áp dụng một thay đổi, cần xác định nó thuộc một trong ba thời điểm: nạp lúc khởi động, làm mới trong tiến trình đang chạy, hay cần triển khai lại.
+When a value in Git changes, running applications do not automatically change along with it. An application uses the new value only when it reloads configuration and the component consuming that value is capable of accepting the change. Therefore, before applying a change, determine which of three timing categories it belongs to: loaded at startup, refreshed within the running process, or requiring redeployment.
 
-## 1. Cấu hình đi từ Git đến ứng dụng như thế nào?
+## 1. How Does Configuration Flow from Git to the Application?
 
-Spring Cloud Config tách nơi lưu cấu hình khỏi mã nguồn của từng ứng dụng:
+Spring Cloud Config separates where configuration is stored from each application's source code:
 
-- **Git** lưu các tệp cấu hình theo ứng dụng và môi trường, chẳng hạn `order-service.yml`, `order-service-prod.yml` hoặc `application-prod.yml`.
-- **Config Server** lấy nội dung từ Git, kết hợp cấu hình chung với cấu hình riêng theo ứng dụng, profile và label, rồi cung cấp chúng qua HTTP.
-- **Config Client** gửi yêu cầu đến Config Server và đưa các property nhận được vào `Environment` của Spring.
-- **Các bean** đọc property từ `Environment` khi được tạo, được bind hoặc được làm mới.
+- **Git** stores configuration files by application and environment, such as `order-service.yml`, `order-service-prod.yml`, or `application-prod.yml`.
+- **Config Server** reads contents from Git, merges shared configuration with application-, profile-, and label-specific configuration, and serves them over HTTP.
+- **Config Client** sends requests to Config Server and adds the received properties into Spring's `Environment`.
+- **Beans** read properties from `Environment` when they are created, bound, or refreshed.
 
-Ví dụ, một client có thể khai báo thông tin kết nối Config Server bằng Config Data API của Spring Boot:
+For example, a client can declare Config Server connection details using Spring Boot's Config Data API:
 
 ```properties
 spring.application.name=order-service
@@ -22,59 +22,59 @@ spring.cloud.config.profile=prod
 spring.cloud.config.label=main
 ```
 
-`spring.application.name`, profile và label quyết định bộ cấu hình mà client yêu cầu. `optional:` cho phép ứng dụng tiếp tục khởi động nếu Config Server không truy cập được; chỉ dùng tùy chọn này khi ứng dụng có giá trị dự phòng phù hợp và việc khởi động thiếu cấu hình từ xa là chấp nhận được. Nếu cấu hình từ Config Server là bắt buộc, hãy bỏ `optional:` để lỗi kết nối được phát hiện ngay khi khởi động.
+`spring.application.name`, profile, and label determine the configuration set the client requests. `optional:` lets the application continue starting if Config Server is unreachable; use this option only when the application has appropriate fallback values and starting without remote configuration is acceptable. If configuration from Config Server is mandatory, omit `optional:` so connection errors are detected immediately at startup.
 
-Với Spring Boot 2.4 trở lên, cách khai báo phổ biến là `spring.config.import`. Các ứng dụng dùng cơ chế bootstrap cũ có thể cần `bootstrap.yml` và bootstrap starter. Cần chọn cách nạp cấu hình tương thích với phiên bản Spring Boot và Spring Cloud mà dự án đang sử dụng.
+With Spring Boot 2.4 and later, the common declaration is `spring.config.import`. Applications using the legacy bootstrap mechanism may require `bootstrap.yml` and the bootstrap starter. Choose the configuration loading approach compatible with the Spring Boot and Spring Cloud versions your project uses.
 
-Luồng tổng quát:
+Overall flow:
 
 ```mermaid
 flowchart TD
-    A[Thay đổi và commit cấu hình vào Git] --> B[Spring Cloud Config Server đọc nguồn Git]
-    B --> C{Ứng dụng tiếp nhận cấu hình khi nào?}
-    C -->|Khởi động tiến trình mới| D[Nạp Environment trước khi tạo bean]
-    C -->|Nhận lệnh refresh| E[Cập nhật Environment trong tiến trình]
-    D --> F[Bean sử dụng giá trị cấu hình]
-    E --> G[Rebind hoặc tạo lại bean được hỗ trợ]
+    A[Modify and commit configuration to Git] --> B[Spring Cloud Config Server reads Git source]
+    B --> C{When does the application receive configuration?}
+    C -->|Start a new process| D[Load Environment before creating beans]
+    C -->|Receive refresh command| E[Update Environment inside the process]
+    D --> F[Beans use configuration values]
+    E --> G[Rebind or recreate supported beans]
     G --> F
-    F --> H[Ứng dụng xử lý yêu cầu]
+    F --> H[Application handles requests]
 ```
 
-Một commit chỉ cập nhật nguồn cấu hình. Nó không tự khởi động lại tiến trình, không tự gọi refresh trên mọi client và cũng không đảm bảo mọi bean đang chạy sẽ thay đổi.
+A commit only updates the configuration source. It does not automatically restart processes, call refresh on every client, or guarantee that every running bean will change.
 
-## 2. Thay đổi lúc khởi động
+## 2. Startup Changes
 
-Ở lần khởi động, Config Client đọc cấu hình từ Config Server và Spring xây dựng `Environment` trước khi hoàn tất việc tạo các bean của ứng dụng. Các bean sau đó nhận giá trị từ `Environment` thông qua `@Value`, `@ConfigurationProperties` hoặc cơ chế cấu hình khác.
+At startup, Config Client reads configuration from Config Server and Spring builds the `Environment` before finishing creation of application beans. Beans then receive values from `Environment` via `@Value`, `@ConfigurationProperties`, or other configuration mechanisms.
 
-Nếu cấu hình trong Git thay đổi sau khi ứng dụng đã khởi động, tiến trình hiện tại vẫn giữ trạng thái đã nạp cho đến khi có cơ chế cập nhật phù hợp. Khởi động lại tiến trình khiến client thực hiện lại bước lấy cấu hình và các bean được tạo theo giá trị mới.
+If configuration in Git changes after the application has started, the current process keeps the loaded state until an appropriate update mechanism runs. Restarting the process causes the client to re-execute the configuration fetch step and beans are created with the new values.
 
-Những thay đổi thường phù hợp với cách nạp lúc khởi động gồm:
+Changes typically suited to startup loading include:
 
-- Cổng HTTP, địa chỉ bind hoặc một số thiết lập mạng được máy chủ đọc khi tạo server.
-- Cấu hình SSL, chứng chỉ hoặc kết nối hạ tầng được khởi tạo một lần.
-- Các lựa chọn ảnh hưởng đến việc tạo bean, auto-configuration hoặc điều kiện đăng ký bean, chẳng hạn `@ConditionalOnProperty`.
-- Cấu hình của thread pool, connection pool hoặc client bên ngoài khi thư viện sử dụng không hỗ trợ cập nhật trực tiếp.
-- Những property được đọc một lần trong constructor hoặc trong quá trình khởi tạo và không có cơ chế rebind hay tái cấu hình.
+- HTTP port, bind address, or network settings read by the server when creating the server.
+- SSL configuration, certificates, or infrastructure connections initialized once.
+- Options affecting bean creation, auto-configuration, or bean registration conditions, such as `@ConditionalOnProperty`.
+- Thread pool, connection pool, or external client settings when the underlying library does not support live updates.
+- Properties read once inside a constructor or during initialization without a rebind or reconfiguration mechanism.
 
-Đây là các ví dụ điển hình, không phải danh sách cố định. Một thành phần có thể hỗ trợ thay đổi nóng nếu ứng dụng hoặc thư viện cung cấp API cấu hình lại an toàn. Ngược lại, chỉ đổi property trong `Environment` không có nghĩa một socket, pool hay bean đã được khởi tạo sẽ tự thay đổi.
+These are typical examples, not a fixed list. A component may support hot changes if the application or library exposes a safe reconfiguration API. Conversely, merely changing a property in `Environment` does not mean an already-initialized socket, pool, or bean will change on its own.
 
-**Cách áp dụng:** cập nhật cấu hình trong Git, kiểm tra đúng ứng dụng/profile/label, sau đó khởi động lại ứng dụng hoặc thực hiện rolling restart các instance. Nếu chỉ thay đổi dữ liệu cấu hình và artifact vẫn tương thích, có thể khởi động lại cùng phiên bản ứng dụng mà không cần tạo image hay phát hành mã nguồn mới.
+**How to apply:** update the configuration in Git, verify the right application/profile/label, and then restart the application or perform a rolling restart of instances. If only configuration data changed and the artifact remains compatible, you can restart the exact same application version without building a new image or releasing new source code.
 
-## 3. Làm mới cấu hình khi ứng dụng đang chạy
+## 3. Refreshing Configuration While the Application Is Running
 
-Làm mới khi chạy (runtime refresh) cho phép một ứng dụng đang hoạt động đọc lại cấu hình và cập nhật những bean có hỗ trợ. Cách này giảm nhu cầu khởi động lại, nhưng không áp dụng được cho mọi property.
+Runtime refresh allows an active application to reload configuration and update supported beans. This reduces the need for restarts, though it does not apply to every property.
 
-Quá trình thường gồm các bước:
+The process typically involves these steps:
 
-1. Thay đổi cấu hình và commit vào đúng nhánh hoặc tag Git.
-2. Config Server có thể đọc được phiên bản cấu hình mới.
-3. Gửi sự kiện refresh đến client hoặc phát một sự kiện qua Spring Cloud Bus.
-4. Client cập nhật `Environment` và thực hiện rebind hoặc làm mới các bean thuộc phạm vi được hỗ trợ.
-5. Kiểm tra hành vi thực tế của ứng dụng sau khi refresh.
+1. Modify configuration and commit to the right Git branch or tag.
+2. Config Server can read the new configuration version.
+3. Send a refresh event to the client or broadcast an event via Spring Cloud Bus.
+4. The client updates `Environment` and performs rebinding or refreshes beans in supported scopes.
+5. Verify actual application behavior after the refresh.
 
-### 3.1. Làm mới một ứng dụng bằng Actuator
+### 3.1. Refreshing a Single Application with Actuator
 
-Ứng dụng có thể sử dụng Spring Boot Actuator cùng Spring Cloud Context để cung cấp endpoint refresh. Ví dụ cấu hình expose endpoint:
+An application can use Spring Boot Actuator together with Spring Cloud Context to expose a refresh endpoint. Example configuration to expose the endpoint:
 
 ```yaml
 management:
@@ -84,17 +84,17 @@ management:
         include: health,info,refresh
 ```
 
-Sau khi cấu hình endpoint và bảo vệ quyền truy cập, có thể gửi yêu cầu:
+After configuring the endpoint and securing access, you can send a request:
 
 ```bash
 curl -X POST http://localhost:8080/actuator/refresh
 ```
 
-Endpoint này yêu cầu client làm mới cấu hình trong tiến trình hiện tại. Kết quả trả về có thể liệt kê các key được nhận diện là đã thay đổi. Kết quả đó không chứng minh mọi thành phần phụ thuộc vào các key đều đã được tái cấu hình thành công; cần kiểm tra thêm log, trạng thái và hành vi của ứng dụng.
+This endpoint instructs the client to refresh configuration in the current process. The response can list keys detected as changed. That result does not prove every component depending on those keys has been reconfigured successfully; also check logs, status, and application behavior.
 
-### 3.2. Bean nào nhận được thay đổi?
+### 3.2. Which Beans Receive Changes?
 
-Với bean dùng `@Value`, giá trị thường được gán khi bean được tạo. Nếu bean là singleton thông thường, việc cập nhật `Environment` không tự gán lại field đã inject. Có thể dùng `@RefreshScope` để Spring tạo lại target của bean khi refresh:
+For beans using `@Value`, values are usually assigned when the bean is created. If the bean is a regular singleton, updating `Environment` does not automatically re-inject fields. `@RefreshScope` can be used so Spring recreates the bean target on refresh:
 
 ```java
 @RestController
@@ -111,70 +111,70 @@ public class WelcomeController {
 }
 ```
 
-Khi refresh thành công, target của bean trong refresh scope được loại khỏi cache. Lần gọi tiếp theo qua proxy sẽ tạo target mới và inject giá trị hiện tại. Vì vậy, thao tác tạo lại target có thể diễn ra khi bean được dùng tiếp, chứ không nhất thiết ngay trong thời điểm gửi yêu cầu refresh.
+When a refresh succeeds, the target of a refresh-scoped bean is evicted from its cache. The next call through the proxy creates a new target and injects the current values. Therefore, target recreation may occur when the bean is next used, rather than necessarily at the exact moment the refresh request is sent.
 
-Với `@ConfigurationProperties`, Spring Cloud có cơ chế rebind các bean cấu hình được quản lý phù hợp. Ví dụ, một bean có setter có thể nhận lại giá trị cho các thuộc tính có thể thay đổi. Với cấu hình bất biến, constructor-bound hoặc bean có trạng thái khởi tạo phức tạp, cần kiểm tra khả năng rebind và tác động phụ trước khi dựa vào refresh. Nếu bean hoặc thư viện không hỗ trợ cập nhật an toàn, hãy khởi động lại ứng dụng.
+With `@ConfigurationProperties`, Spring Cloud provides a mechanism to rebind properly managed configuration beans. For example, a bean with setters can receive updated values for mutable properties. For immutable, constructor-bound configurations or beans with complex initialization state, verify rebind capability and side effects before relying on refresh. If a bean or library does not support safe updates, restart the application.
 
-Không nên gắn `@RefreshScope` đại trà cho mọi bean. Việc tạo lại bean có thể mở lại kết nối, khởi tạo tài nguyên hoặc làm mất trạng thái nội bộ. Chỉ áp dụng cho những thành phần có vòng đời phù hợp và đã được kiểm tra khi tái tạo.
+Do not attach `@RefreshScope` indiscriminately to every bean. Recreating beans can reopen connections, reinitialize resources, or lose internal state. Apply it only to components with a suitable lifecycle that have been tested for recreation.
 
-### 3.3. Làm mới nhiều ứng dụng bằng Spring Cloud Bus
+### 3.3. Refreshing Multiple Applications with Spring Cloud Bus
 
-Khi nhiều instance cùng dùng Config Server, gọi `/actuator/refresh` trên từng instance sẽ khó quản lý. Spring Cloud Bus phát sự kiện qua một message broker để các ứng dụng đã tham gia bus cùng nhận sự kiện refresh.
+When multiple instances share Config Server, calling `/actuator/refresh` on each instance individually becomes hard to manage. Spring Cloud Bus broadcasts an event over a message broker so applications connected to the bus all receive the refresh event.
 
-Các bước triển khai thường gồm:
+Implementation steps typically include:
 
-- Thêm tích hợp Bus tương ứng với broker đang dùng, chẳng hạn RabbitMQ hoặc Kafka.
-- Cấu hình các client kết nối cùng hệ thống message broker.
-- Expose endpoint `busrefresh` qua Actuator và bảo vệ endpoint.
-- Gửi một yêu cầu refresh để phát sự kiện đến các instance tham gia bus.
+- Adding the Bus integration matching the broker in use, such as RabbitMQ or Kafka.
+- Configuring clients to connect to the same message broker system.
+- Exposing the `busrefresh` endpoint via Actuator and securing the endpoint.
+- Sending a refresh request to broadcast the event to instances participating in the bus.
 
-Ví dụ yêu cầu gửi đến một instance có endpoint được cấu hình:
+Example request sent to an instance with the endpoint configured:
 
 ```bash
 curl -X POST http://localhost:8080/actuator/busrefresh
 ```
 
-Bus phân phối sự kiện refresh; mỗi client vẫn phải đọc được cấu hình mới và có bean hỗ trợ cập nhật thì thay đổi mới có hiệu lực. Bus không biến một property chỉ đọc lúc khởi động thành property có thể thay đổi nóng. Cũng cần theo dõi lỗi kết nối broker, instance không nhận sự kiện và kết quả refresh ở từng ứng dụng.
+The bus distributes the refresh event; each client must still be able to read the new configuration and have beans supporting updates for the change to take effect. The bus does not turn a startup-only property into a hot-reloadable property. Also monitor broker connection errors, instances failing to receive events, and refresh outcomes on each application.
 
-### 3.4. Bảo vệ endpoint và dữ liệu cấu hình
+### 3.4. Securing Endpoints and Configuration Data
 
-Các endpoint `refresh` và `busrefresh` có thể làm thay đổi hành vi của ứng dụng, do đó không nên mở công khai. Chỉ expose endpoint cần thiết, giới hạn truy cập bằng cơ chế xác thực và phân quyền, đồng thời giới hạn mạng có thể gọi endpoint. Không đưa thông tin nhạy cảm vào log hoặc response kiểm tra cấu hình.
+The `refresh` and `busrefresh` endpoints can alter application behavior, so they must not be left open publicly. Expose only necessary endpoints, restrict access with authentication and authorization, and limit which networks can call them. Do not write sensitive information into logs or configuration inspection responses.
 
-Không lưu mật khẩu, token hay private key dạng rõ trong repository Git. Ưu tiên secret manager như Vault hoặc dịch vụ quản lý bí mật của nền tảng triển khai; nếu dùng cơ chế mã hóa của Spring Cloud Config, cần quản lý khóa mã hóa riêng và bảo vệ các endpoint liên quan. Quyền đọc repository và Config Server cũng phải được giới hạn theo môi trường và ứng dụng.
+Do not store plain-text passwords, tokens, or private keys in the Git repository. Prefer a secret manager such as Vault or the deployment platform's secret management service; if using Spring Cloud Config's encryption mechanism, manage encryption keys separately and protect related endpoints. Repository and Config Server read permissions must also be scoped by environment and application.
 
-## 4. Khi nào cần triển khai lại?
+## 4. When Is Redeployment Needed?
 
-Triển khai lại (redeployment) là đưa một phiên bản ứng dụng hoặc cấu hình triển khai mới vào môi trường chạy. Tùy nền tảng, thao tác này có thể tạo container mới, thay image, cập nhật manifest, thay biến môi trường hoặc thực hiện rolling deployment.
+Redeployment means introducing a new application version or deployment configuration into the runtime environment. Depending on the platform, this may create new containers, replace images, update manifests, change environment variables, or execute a rolling deployment.
 
-Triển khai lại thường cần thiết khi:
+Redeployment is typically necessary when:
 
-- Mã nguồn thay đổi, có endpoint hoặc nghiệp vụ mới, hoặc cần sửa lỗi trong ứng dụng.
-- Dependency, thư viện, JDK, image hoặc artifact được nâng cấp.
-- Thay đổi cấu hình triển khai do nền tảng quản lý, chẳng hạn biến môi trường, secret mount, tài nguyên CPU/bộ nhớ hoặc tham số của container.
-- Thay đổi cấu hình mà ứng dụng chỉ đọc lúc khởi động và quy trình vận hành yêu cầu tạo instance mới.
-- Cần thay đổi cấu trúc bean, điều kiện auto-configuration hoặc tài nguyên không thể tái cấu hình an toàn trong tiến trình hiện tại.
+- Source code changes, adding new endpoints or business logic, or fixing application bugs.
+- Dependencies, libraries, JDK, base image, or artifacts are upgraded.
+- Platform-managed deployment configuration changes, such as environment variables, secret mounts, CPU/memory resources, or container arguments.
+- Configuration that the application reads only at startup changes and operational procedures require creating new instances.
+- Bean structure, auto-configuration conditions, or resources that cannot be safely reconfigured in the current process must change.
 
-Triển khai lại thường kéo theo việc khởi động instance mới. Trong quá trình đó, Config Client lấy cấu hình theo application, profile và label đã khai báo. Với thay đổi chỉ nằm trong Git, không nhất thiết phải phát hành artifact mới: có thể rolling restart cùng artifact để các instance nạp lại cấu hình. Nếu thay đổi image, mã nguồn hoặc manifest, cần triển khai phiên bản tương ứng.
+Redeployment usually entails starting new instances. During startup, Config Client fetches configuration according to the declared application, profile, and label. For changes residing solely in Git, releasing a new artifact is not strictly required: you can perform a rolling restart with the same artifact so instances reload configuration. If the image, source code, or manifest changed, deploy the corresponding version.
 
-Nên ưu tiên rolling deployment khi hệ thống cần duy trì khả năng phục vụ. Cần kiểm tra readiness/liveness, khả năng tương thích giữa phiên bản cũ và mới, cũng như thứ tự chuyển traffic để tránh làm gián đoạn toàn bộ instance.
+Prefer rolling deployments when the system must maintain availability. Check readiness/liveness probes, compatibility between old and new versions, and traffic-shifting order to avoid disrupting all instances at once.
 
-## 5. Bảng quyết định phương thức áp dụng
+## 5. Decision Matrix for Choosing the Application Method
 
-| Loại thay đổi | Phương thức thường dùng | Lý do và điểm cần kiểm tra |
+| Change type | Common method | Reason and verification points |
 |---|---|---|
-| Nội dung thông báo, ngưỡng nghiệp vụ hoặc feature flag được thiết kế để cập nhật nóng | Runtime refresh | Bean phải nhận rebind hoặc nằm trong refresh scope; kiểm tra giá trị sau refresh. |
-| Giá trị `@Value` trong singleton thông thường | Khởi động lại, hoặc thiết kế lại bean để hỗ trợ refresh | Field đã inject không tự đổi chỉ vì `Environment` thay đổi. |
-| Cổng server, SSL hoặc tài nguyên được tạo lúc khởi động | Khởi động lại | Thành phần hạ tầng thường đã khởi tạo từ giá trị cũ. |
-| Property điều khiển việc tạo bean hoặc auto-configuration | Khởi động lại | Điều kiện tạo bean thường được đánh giá trong quá trình khởi tạo context. |
-| Mã nguồn, dependency hoặc image | Triển khai lại | Tiến trình cần chạy artifact mới. |
-| Biến môi trường, manifest hoặc cấu hình do nền tảng triển khai quản lý | Cập nhật deployment và triển khai lại | Giá trị thường được cấp cho process/container khi tạo instance. |
-| Một cấu hình runtime cần đồng bộ trên nhiều instance | Spring Cloud Bus nếu bean hỗ trợ refresh | Cần broker, endpoint được bảo vệ và theo dõi tất cả client. |
+| Message text, business thresholds, or feature flags designed for hot updates | Runtime refresh | Beans must support rebinding or be in refresh scope; verify values after refresh. |
+| `@Value` fields in an ordinary singleton | Restart, or redesign the bean to support refresh | Injected fields do not automatically change just because `Environment` changes. |
+| Server port, SSL, or resources created at startup | Restart | Infrastructure components are usually already initialized from the old values. |
+| Properties controlling bean creation or auto-configuration | Restart | Bean creation conditions are usually evaluated during context initialization. |
+| Source code, dependencies, or image | Redeploy | Processes need to run the new artifact. |
+| Environment variables, manifests, or deployment-platform configuration | Update deployment and redeploy | Values are typically supplied to the process/container when instances are created. |
+| Runtime configuration needing synchronization across many instances | Spring Cloud Bus if beans support refresh | Requires a broker, secured endpoints, and monitoring across all clients. |
 
-Đây là quy tắc định hướng. Quyết định cuối cùng phụ thuộc vào cách ứng dụng đọc property và khả năng cập nhật của thư viện đang sử dụng.
+These are guiding rules. The final decision depends on how the application reads properties and the update capabilities of the libraries in use.
 
-## 6. Ví dụ chọn đúng cách áp dụng
+## 6. Example of Choosing the Right Application Method
 
-Giả sử `order-service` đang chạy với profile `prod`, label `main`. Config Server cung cấp tệp `order-service-prod.yml`:
+Suppose `order-service` is running with profile `prod`, label `main`. Config Server serves the file `order-service-prod.yml`:
 
 ```yaml
 welcome:
@@ -187,34 +187,34 @@ server:
   port: 8080
 ```
 
-Xét ba thay đổi sau:
+Consider the following three changes:
 
-**Thay đổi thông báo chào mừng.** Nếu controller dùng `@RefreshScope` như ví dụ trên, có thể commit thông báo mới rồi gọi refresh. Nếu có nhiều instance và tất cả đều tham gia Bus, có thể phát sự kiện qua `busrefresh`. Sau đó gửi request đến từng instance hoặc kiểm tra qua giám sát tập trung để xác nhận thông báo đã đổi.
+**Changing the welcome message.** If the controller uses `@RefreshScope` as in the example above, you can commit the new message and call refresh. If there are multiple instances and all participate in the Bus, you can broadcast an event via `busrefresh`. Then send a request to individual instances or check centralized monitoring to confirm the message changed.
 
-**Thay đổi timeout checkout.** Nếu `checkout.timeout-seconds` được bind vào bean `@ConfigurationProperties` có khả năng rebind và thành phần thực thi đọc giá trị mới từ bean đó, runtime refresh có thể đủ. Nếu timeout đã được sao chép vào một HTTP client hoặc pool chỉ khởi tạo một lần, cần tái cấu hình client bằng API phù hợp hoặc khởi động lại ứng dụng. Việc property xuất hiện trong response refresh không chứng minh timeout của client đã thay đổi.
+**Changing the checkout timeout.** If `checkout.timeout-seconds` is bound to a rebindable `@ConfigurationProperties` bean and the executing component reads the updated value from that bean, a runtime refresh may suffice. If the timeout was copied into an HTTP client or pool initialized once, you need to reconfigure the client via an appropriate API or restart the application. Seeing the property appear in the refresh response does not prove the client's timeout actually changed.
 
-**Đổi `server.port`.** Server thường đã bind socket vào cổng khi khởi động. Refresh `Environment` không tự chuyển socket sang cổng mới. Cần khởi động lại instance, đồng thời cập nhật health check, service discovery, load balancer hoặc cấu hình triển khai liên quan nếu chúng cũng dùng cổng đó.
+**Changing `server.port`.** The server usually binds its socket to the port at startup. Refreshing `Environment` does not move the socket to a new port. You must restart instances while also updating health checks, service discovery, load balancers, or related deployment configs if they use that port as well.
 
-Nếu thay đổi là thêm một endpoint mới vào `order-service`, cập nhật cấu hình Git không thể tạo ra mã xử lý endpoint. Cần build artifact mới và triển khai phiên bản ứng dụng mới.
+If the change is adding a new endpoint to `order-service`, updating Git configuration cannot generate the code that handles the endpoint. You must build a new artifact and deploy a new application version.
 
-## 7. Quy trình vận hành một thay đổi cấu hình
+## 7. Operational Workflow for a Configuration Change
 
-Một quy trình có kiểm soát giúp tránh trường hợp commit thành công nhưng ứng dụng vẫn dùng giá trị cũ:
+A controlled workflow helps avoid cases where a commit succeeds yet the application still uses the old value:
 
-1. **Xác định đích cấu hình.** Kiểm tra `spring.application.name`, profile đang hoạt động và label Git của từng client. Đảm bảo sửa đúng tệp và đúng nhánh/tag mà client đang đọc.
-2. **Kiểm tra nguồn giá trị.** Xem xét cấu hình chung, cấu hình riêng theo ứng dụng và các nguồn có độ ưu tiên cao hơn như biến môi trường, JVM system property hoặc command-line argument. Property từ Config Server có thể bị ghi đè tùy thứ tự property source và chính sách override; không kết luận giá trị hiệu lực chỉ từ nội dung Git.
-3. **Phân loại thay đổi.** Xác định bean hoặc thành phần nào sử dụng property. Chọn runtime refresh nếu có cơ chế rebind/tạo lại an toàn; chọn restart nếu giá trị được dùng lúc khởi tạo; chọn redeploy nếu cần artifact hoặc deployment spec mới.
-4. **Áp dụng theo phạm vi.** Với runtime refresh, gửi sự kiện đến đúng client hoặc qua Bus. Với restart/redeploy, triển khai theo chiến lược phù hợp, chẳng hạn rolling update.
-5. **Xác minh kết quả.** Kiểm tra log refresh, trạng thái instance, giá trị hiệu lực theo cách an toàn và hành vi nghiệp vụ. Theo dõi lỗi kết nối, readiness, tỷ lệ lỗi và độ trễ sau thay đổi.
-6. **Chuẩn bị rollback.** Lưu lại commit cấu hình trước đó. Nếu thay đổi gây lỗi, đưa cấu hình về phiên bản đã biết là tốt rồi refresh hoặc restart theo đúng loại property. Nếu mã nguồn hoặc deployment spec cũng thay đổi, rollback cả phiên bản triển khai tương ứng.
+1. **Identify the target configuration.** Verify `spring.application.name`, active profiles, and Git label of each client. Ensure you edit the right file and the right branch/tag that the client reads.
+2. **Verify value sources.** Check shared configuration, application-specific configuration, and higher-precedence sources such as environment variables, JVM system properties, or command-line arguments. Properties from Config Server can be overridden depending on property source order and override policies; do not conclude effective values from Git contents alone.
+3. **Classify the change.** Identify which beans or components consume the property. Choose runtime refresh if a safe rebind/recreation mechanism exists; choose restart if values are used at initialization; choose redeploy if a new artifact or deployment spec is needed.
+4. **Apply within scope.** For runtime refresh, send the event to the target clients or via Bus. For restart/redeploy, roll out using an appropriate strategy, such as a rolling update.
+5. **Verify results.** Check refresh logs, instance status, effective values safely, and business behavior. Monitor connection errors, readiness, error rates, and latency after the change.
+6. **Prepare for rollback.** Record the previous configuration commit. If the change causes errors, restore configuration to a known-good version and then refresh or restart according to the property type. If source code or deployment specs also changed, roll back the corresponding deployment version as well.
 
-## 8. Các lỗi thường gặp
+## 8. Common Pitfalls
 
-- **Commit Git nhưng không thấy ứng dụng đổi:** client chưa nhận refresh, chưa khởi động lại, Config Server chưa đọc được commit mới hoặc client đang dùng profile/label khác.
-- **Refresh trả về thành công nhưng hành vi không đổi:** bean không hỗ trợ rebind, singleton vẫn giữ giá trị đã inject, hoặc thư viện đã sao chép property vào tài nguyên được tạo lúc khởi động.
-- **Một số instance đổi, một số instance không đổi:** chỉ refresh một phần client, message broker có sự cố, instance chưa tham gia Bus hoặc các instance đang đọc label/profile khác nhau.
-- **Giá trị trong Git đúng nhưng giá trị hiệu lực khác:** biến môi trường, JVM property, command-line argument hoặc property source có độ ưu tiên cao hơn đang ghi đè.
-- **Ứng dụng khởi động được khi Config Server lỗi nhưng dùng cấu hình thiếu:** client đang dùng `optional:configserver:` và không có bộ giá trị dự phòng an toàn.
-- **Refresh làm gián đoạn một chức năng:** bean bị tạo lại có trạng thái hoặc tài nguyên cần đóng/mở theo trình tự riêng; cần đánh giá vòng đời trước khi dùng refresh scope.
+- **Committed to Git, but the application does not change:** the client has not received a refresh, has not restarted, Config Server has not read the new commit yet, or the client uses a different profile/label.
+- **Refresh returns success, but behavior does not change:** the bean does not support rebinding, a singleton retains injected values, or a library copied the property into a resource created at startup.
+- **Some instances update while others do not:** only a subset of clients was refreshed, the message broker had an issue, instances have not joined the Bus, or instances are reading different labels/profiles.
+- **Value in Git is correct, but effective value differs:** an environment variable, JVM property, command-line argument, or higher-precedence property source is overriding it.
+- **Application starts when Config Server fails, but runs with missing config:** the client uses `optional:configserver:` without a safe fallback value set.
+- **Refresh disrupts a feature:** a recreated bean holds state or resources that require an explicit close/open sequence; evaluate its lifecycle before using refresh scope.
 
-Khi quản trị cấu hình tập trung, hãy coi Git là nơi quản lý phiên bản cấu hình, Config Server là nơi phân phối, còn refresh/restart/redeploy là các cơ chế áp dụng thay đổi có vòng đời khác nhau. Phân loại đúng property và xác minh sau khi áp dụng giúp nhiều ứng dụng Spring Boot nhận cấu hình nhất quán, có thể truy vết và có đường rollback rõ ràng.
+When governing centralized configuration, treat Git as the place for configuration versioning, Config Server as the distribution point, and refresh/restart/redeploy as change-application mechanisms with distinct lifecycles. Classifying properties properly and verifying after applying changes helps multiple Spring Boot applications receive consistent, traceable configuration with a clear rollback path.

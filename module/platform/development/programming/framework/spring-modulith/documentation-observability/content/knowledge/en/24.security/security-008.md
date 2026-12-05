@@ -1,44 +1,44 @@
-# Giới hạn quyền đọc Actuator
+# Restricting Actuator read permissions
 
-## Mục tiêu học tập
+## Learning objectives
 
-Trong học phần **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**, Spring Modulith giúp mô tả ranh giới application module và quan sát tương tác giữa các phần trong ứng dụng Spring Boot. Actuator cung cấp endpoint quản trị để kiểm tra health, metrics, cấu hình và trạng thái runtime. Những endpoint này có thể tiết lộ thông tin nội bộ hoặc cho phép thay đổi hành vi ứng dụng, vì vậy cần giới hạn quyền đọc và quyền thao tác theo vai trò.
+In the **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY** module, Spring Modulith helps describe application module boundaries and observe interactions between parts of a Spring Boot application. Actuator provides administrative endpoints to inspect health, metrics, configuration, and runtime state. These endpoints can reveal internal information or allow changing application behavior, so read and operational permissions must be restricted by role.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt endpoint access, exposure, authentication, authorization và network restriction.
-2. Dùng access level `none`, `read-only` và `unrestricted` của Spring Boot 4.2.
-3. Cấu hình `management.endpoints.access.default` và `management.endpoints.access.max-permitted`.
-4. Chỉ expose các Actuator endpoints cần cho health check, metrics và monitoring.
-5. Bảo vệ HTTP Actuator endpoints bằng Spring Security và role riêng cho đội vận hành.
-6. Hiểu tác động của custom `SecurityFilterChain` lên auto-configuration của Spring Boot.
-7. Bảo vệ thông tin nhạy cảm từ `env`, `configprops`, `health`, `heapdump` và endpoint chẩn đoán.
-8. Tách management port, giới hạn network access và cấu hình JMX phù hợp.
-9. Kiểm tra quyền bằng HTTP requests và kiểm thử tự động.
-10. Kết hợp bảo mật Actuator với module graph, metrics và tracing của Spring Modulith.
+1. Distinguish endpoint access, exposure, authentication, authorization, and network restriction.
+2. Use the `none`, `read-only`, and `unrestricted` access levels of Spring Boot 4.2.
+3. Configure `management.endpoints.access.default` and `management.endpoints.access.max-permitted`.
+4. Expose only the Actuator endpoints needed for health checks, metrics, and monitoring.
+5. Protect HTTP Actuator endpoints using Spring Security and dedicated roles for operations teams.
+6. Understand the impact of a custom `SecurityFilterChain` on Spring Boot auto-configuration.
+7. Protect sensitive information from `env`, `configprops`, `health`, `heapdump`, and diagnostic endpoints.
+8. Separate the management port, restrict network access, and configure JMX appropriately.
+9. Verify permissions using HTTP requests and automated tests.
+10. Combine Actuator security with Spring Modulith's module graph, metrics, and tracing.
 
-**Bối cảnh:** Module graph cho biết cấu trúc application module; Actuator cung cấp thông tin runtime; metrics và tracing giúp quan sát hiệu năng, lỗi và tương tác giữa module. Bảo vệ Actuator giúp thông tin vận hành chỉ đến đúng người và hệ thống được phép truy cập.
+**Context:** The module graph shows application module structure; Actuator provides runtime information; metrics and tracing help observe performance, errors, and interactions between modules. Securing Actuator ensures operational data reaches only authorized people and systems.
 
-> **Phạm vi phiên bản:** Các thuộc tính `management.endpoint.<id>.access`, `management.endpoints.access.default` và `management.endpoints.access.max-permitted` được minh họa theo Spring Boot 4.2. Các dòng Spring Boot cũ hơn có thể chưa hỗ trợ access-level model này; khi đó cần dựa vào exposure allowlist và Spring Security. Luôn kiểm tra reference guide theo BOM của dự án.
+> **Version scope:** The properties `management.endpoint.<id>.access`, `management.endpoints.access.default`, and `management.endpoints.access.max-permitted` are illustrated per Spring Boot 4.2. Older Spring Boot lines may not support this access-level model; in those cases, rely on an exposure allowlist and Spring Security. Always check the reference guide matching your project's BOM.
 
-## 1. Vì sao phải giới hạn quyền đọc Actuator?
+## 1. Why must Actuator read permissions be restricted?
 
-Actuator cung cấp endpoint có ích cho vận hành, nhưng dữ liệu trả về có thể tiết lộ:
+Actuator provides useful endpoints for operations, but returned data can reveal:
 
-- tên bean, package, class và cấu trúc ứng dụng;
-- mapping HTTP và route nội bộ;
-- tên meter, tag và lưu lượng metrics;
-- trạng thái database, broker, cache và dependency;
-- cấu hình ứng dụng hoặc thông tin môi trường;
-- loggers và mức log hiện tại;
-- thread dump, heap dump hoặc nội dung log file;
-- thông tin session nếu ứng dụng dùng Spring Session.
+- bean names, packages, classes, and application structure;
+- HTTP mappings and internal routes;
+- meter names, tags, and metrics traffic;
+- database, broker, cache, and dependency status;
+- application configuration or environment information;
+- loggers and current log levels;
+- thread dumps, heap dumps, or log file contents;
+- session details if the application uses Spring Session.
 
-Một số endpoint còn có thao tác ghi hoặc xóa, ví dụ thay đổi log level, shutdown ứng dụng hoặc xóa session. Nếu mở các endpoint này cho mọi client, người truy cập có thể thu thập thông tin kiến trúc, gây gián đoạn dịch vụ hoặc đọc dữ liệu không cần thiết.
+Some endpoints also have write or delete operations, such as changing log levels, shutting down the application, or deleting sessions. Opening these endpoints to all clients allows visitors to gather architectural details, disrupt services, or read unnecessary data.
 
-### 1.1. Ví dụ trong ứng dụng Spring Modulith
+### 1.1. Example in a Spring Modulith application
 
-Giả sử ứng dụng có các module:
+Suppose an application has these modules:
 
 ~~~text
 shop
@@ -48,87 +48,87 @@ shop
 └── shipping
 ~~~
 
-Đội vận hành muốn Prometheus đọc metrics và health checker kiểm tra trạng thái ứng dụng. Họ không cần mọi người dùng API có quyền xem danh sách Spring beans, đọc cấu hình runtime, tải heap dump, thay đổi log level hoặc shutdown service.
+The operations team wants Prometheus to scrape metrics and a health checker to check application health. They do not need every API user to have permission to view the Spring bean list, read runtime configuration, download heap dumps, change log levels, or shut down the service.
 
-Nên tách quyền theo mục đích:
+Permissions should be separated by purpose:
 
-| Chủ thể | Nhu cầu hợp lý |
+| Actor | Reasonable need |
 | --- | --- |
-| Load balancer / platform probe | Đọc health endpoint cần thiết. |
-| Prometheus | Đọc endpoint metrics đã expose. |
-| Developer / operator | Đọc endpoint chẩn đoán được cấp quyền. |
-| Administrator | Thao tác quản trị đặc biệt nếu quy trình cho phép. |
-| API client thông thường | Không có quyền truy cập Actuator nội bộ. |
+| Load balancer / platform probe | Read the required health endpoint. |
+| Prometheus | Read exposed metrics endpoints. |
+| Developer / operator | Read authorized diagnostic endpoints. |
+| Administrator | Special administrative operations if process permits. |
+| Ordinary API client | No access to internal Actuator endpoints. |
 
-## 2. Năm lớp cần phân biệt
+## 2. Five layers to distinguish
 
-Bảo vệ Actuator hiệu quả cần hiểu các lớp khác nhau:
+Protecting Actuator effectively requires understanding distinct layers:
 
-| Lớp | Câu hỏi | Cơ chế |
+| Layer | Question | Mechanism |
 | --- | --- | --- |
-| **Endpoint access** | Endpoint có được phép hoạt động và cung cấp operation nào? | `management.endpoint.<id>.access`, `management.endpoints.access.*`. |
-| **Exposure** | Endpoint có được xuất qua HTTP hoặc JMX không? | `management.endpoints.web.exposure.*`, `management.endpoints.jmx.exposure.*`. |
-| **Authentication** | Ai đang gửi request? | HTTP Basic, OAuth2 Resource Server, LDAP, OIDC hoặc identity provider. |
-| **Authorization** | Người đã đăng nhập có quyền gì? | Role/authority trong Spring Security. |
-| **Network boundary** | Kết nối đến management server có được phép từ nguồn đó không? | Management port/address, firewall, security group, Kubernetes NetworkPolicy, mTLS. |
+| **Endpoint access** | Is the endpoint allowed to be active and which operations does it offer? | `management.endpoint.<id>.access`, `management.endpoints.access.*`. |
+| **Exposure** | Is the endpoint published over HTTP or JMX? | `management.endpoints.web.exposure.*`, `management.endpoints.jmx.exposure.*`. |
+| **Authentication** | Who is sending the request? | HTTP Basic, OAuth2 Resource Server, LDAP, OIDC, or identity provider. |
+| **Authorization** | What permissions does the authenticated caller have? | Roles/authorities in Spring Security. |
+| **Network boundary** | Are connections to the management server allowed from that source? | Management port/address, firewall, security group, Kubernetes NetworkPolicy, mTLS. |
 
-Một endpoint có thể được cho phép ở lớp access nhưng không expose qua HTTP. Ngược lại, endpoint đã expose vẫn có thể yêu cầu authentication/authorization. Management port riêng cũng không tự tạo ra role hoặc kiểm tra danh tính.
+An endpoint can be permitted at the access layer yet not exposed over HTTP. Conversely, an exposed endpoint can still require authentication/authorization. A separate management port also does not automatically create roles or verify identity.
 
 ~~~mermaid
 flowchart TD
-    A["HTTP request tới /actuator/..."] --> B{"Network cho phép kết nối?"}
-    B -->|"Không"| X["Chặn ở firewall / network policy"]
-    B -->|"Có"| C{"Endpoint được expose?"}
-    C -->|"Không"| Y["Không có route HTTP"]
-    C -->|"Có"| D{"Endpoint access cho phép?"}
-    D -->|"Không"| Z["Endpoint không khả dụng"]
-    D -->|"Có"| E{"Authentication hợp lệ?"}
-    E -->|"Không"| U["401 Unauthorized"]
-    E -->|"Có"| F{"Có role/authority?"}
-    F -->|"Không"| V["403 Forbidden"]
-    F -->|"Có"| G["Thực thi read operation được phép"]
+    A["HTTP request to /actuator/..."] --> B{"Does network allow connection?"}
+    B -->|"No"| X["Blocked at firewall / network policy"]
+    B -->|"Yes"| C{"Is endpoint exposed?"}
+    C -->|"No"| Y["No HTTP route"]
+    C -->|"Yes"| D{"Does endpoint access allow?"}
+    D -->|"No"| Z["Endpoint unavailable"]
+    D -->|"Yes"| E{"Valid authentication?"}
+    E -->|"No"| U["401 Unauthorized"]
+    E -->|"Yes"| F{"Has role/authority?"}
+    F -->|"No"| V["403 Forbidden"]
+    F -->|"Yes"| G["Execute permitted read operation"]
 ~~~
 
-## 3. Access level trong Spring Boot 4.2
+## 3. Access levels in Spring Boot 4.2
 
-Spring Boot 4.2 cung cấp ba access levels:
+Spring Boot 4.2 provides three access levels:
 
-| Access level | Ý nghĩa |
+| Access level | Meaning |
 | --- | --- |
-| `none` | Không cho phép endpoint access. Endpoint không khả dụng và bị loại khỏi application context. |
-| `read-only` | Chỉ cho phép các thao tác đọc. |
-| `unrestricted` | Cho phép các thao tác mà endpoint hỗ trợ, gồm read/write/delete nếu có. |
+| `none` | Disallows endpoint access. The endpoint is unavailable and excluded from the application context. |
+| `read-only` | Allows read operations only. |
+| `unrestricted` | Allows all operations supported by the endpoint, including read/write/delete if present. |
 
-Mặc định, access của phần lớn endpoint là unrestricted; `shutdown` và `heapdump` có mặc định riêng hạn chế hơn. Nếu muốn chính sách opt-in, nên khai báo rõ endpoint nào được phép hoạt động.
+By default, most endpoints have `unrestricted` access; `shutdown` and `heapdump` have more restrictive defaults. If you want an opt-in policy, declare explicitly which endpoints are allowed to operate.
 
-### 3.1. Read-only có nghĩa gì?
+### 3.1. What does read-only mean?
 
-Với endpoint dựa trên `@Endpoint`, `@JmxEndpoint` hoặc `@WebEndpoint`:
+For endpoints based on `@Endpoint`, `@JmxEndpoint`, or `@WebEndpoint`:
 
-- thao tác đọc là method có `@ReadOperation`;
-- thao tác ghi là method có `@WriteOperation`;
-- thao tác xóa là method có `@DeleteOperation`.
+- read operations are methods annotated with `@ReadOperation`;
+- write operations are methods annotated with `@WriteOperation`;
+- delete operations are methods annotated with `@DeleteOperation`.
 
-Với `@ControllerEndpoint` và `@RestControllerEndpoint`, read-only tương ứng với request mapping xử lý `GET` và `HEAD`. Với `@ServletEndpoint`, read-only cũng tương ứng `GET` và `HEAD`.
+For `@ControllerEndpoint` and `@RestControllerEndpoint`, `read-only` corresponds to request mappings handling `GET` and `HEAD`. For `@ServletEndpoint`, `read-only` also corresponds to `GET` and `HEAD`.
 
-Vì vậy, endpoint `loggers` có thể cho phép đọc logger levels nhưng không cho phép thay đổi level qua operation ghi khi access bị giới hạn ở read-only.
+Therefore, the `loggers` endpoint may allow reading logger levels while disallowing level changes via write operations when access is restricted to `read-only`.
 
-### 3.2. Read-only không có nghĩa dữ liệu luôn an toàn
+### 3.2. Read-only does not mean data is always safe
 
-Một endpoint GET có thể trả về thông tin nhạy cảm. Ví dụ:
+A GET endpoint can still return sensitive information. For example:
 
-- `env` và `configprops` có thể mô tả cấu hình;
-- `beans` tiết lộ cấu trúc nội bộ;
-- `mappings` tiết lộ route;
-- `heapdump` có thể chứa dữ liệu trong bộ nhớ;
-- `logfile` có thể chứa thông tin cá nhân hoặc token bị ghi nhầm;
-- `prometheus` có thể tiết lộ tên module, dependency và hoạt động hệ thống.
+- `env` and `configprops` can describe configuration;
+- `beans` reveals internal structure;
+- `mappings` reveals routes;
+- `heapdump` can contain in-memory data;
+- `logfile` can contain personal data or accidentally logged tokens;
+- `prometheus` can reveal module names, dependencies, and system activity.
 
-Do đó, read-only giới hạn **khả năng thay đổi trạng thái**, không thay thế authentication, authorization, sanitization và network isolation.
+Therefore, `read-only` restricts **state-changing capabilities**; it does not replace authentication, authorization, sanitization, and network isolation.
 
-## 4. Dùng max-permitted để giới hạn toàn ứng dụng
+## 4. Using max-permitted to restrict the entire application
 
-Thuộc tính:
+The property:
 
 ~~~yaml
 management:
@@ -137,19 +137,19 @@ management:
       max-permitted: read-only
 ~~~
 
-đặt mức quyền tối đa cho tất cả Actuator endpoints. Nó có độ ưu tiên cao hơn access mặc định hoặc access riêng của từng endpoint.
+sets the maximum permission ceiling for all Actuator endpoints. It takes precedence over default access or per-endpoint access settings.
 
-Có thể hiểu:
+This means:
 
-- `max-permitted: none`: không endpoint nào khả dụng;
-- `max-permitted: read-only`: tối đa chỉ đọc;
-- `max-permitted: unrestricted`: không đặt trần thấp hơn ở cấp ứng dụng.
+- `max-permitted: none`: no endpoints are available;
+- `max-permitted: read-only`: at most read-only;
+- `max-permitted: unrestricted`: no lower cap is imposed at the application level.
 
-Nếu một endpoint riêng được cấu hình `unrestricted` nhưng `max-permitted` là `read-only`, quyền thực tế vẫn bị giới hạn ở read-only.
+If an individual endpoint is configured as `unrestricted` while `max-permitted` is `read-only`, effective permissions remain capped at `read-only`.
 
-### 4.1. Access default theo hướng opt-in
+### 4.1. Opt-in default access
 
-Để mặc định từ chối tất cả endpoint rồi mở từng endpoint cần thiết:
+To deny all endpoints by default and enable only needed ones:
 
 ~~~yaml
 management:
@@ -169,20 +169,20 @@ management:
       access: read-only
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- `default: none` khiến endpoint không được khai báo riêng không khả dụng;
-- `health`, `metrics` và `prometheus` được bật ở mức read-only;
-- `max-permitted: read-only` bảo đảm không endpoint nào vượt quá quyền đọc;
-- `exposure.include` chỉ đưa ba endpoint đó ra HTTP.
+- `default: none` makes undeclared endpoints unavailable;
+- `health`, `metrics`, and `prometheus` are enabled as `read-only`;
+- `max-permitted: read-only` guarantees no endpoint exceeds read permissions;
+- `exposure.include` publishes only those three endpoints over HTTP.
 
-Endpoint `prometheus` cần dependency `micrometer-registry-prometheus`. Nếu ứng dụng không dùng Prometheus, bỏ endpoint này khỏi allowlist.
+The `prometheus` endpoint requires the `micrometer-registry-prometheus` dependency. If the application does not use Prometheus, omit this endpoint from the allowlist.
 
-## 5. Exposure là lớp riêng với access
+## 5. Exposure is a separate layer from access
 
-Mặc định Spring Boot chỉ expose endpoint `health` qua HTTP và JMX. Muốn thêm endpoint phải cấu hình `include` hoặc `exclude`.
+By default, Spring Boot only exposes the `health` endpoint over HTTP and JMX. To add endpoints, configure `include` or `exclude`.
 
-Ví dụ chỉ expose health và metrics qua HTTP:
+Example exposing only health and metrics over HTTP:
 
 ~~~yaml
 management:
@@ -192,7 +192,7 @@ management:
         include: "health,metrics"
 ~~~
 
-Nếu muốn loại một endpoint khỏi danh sách dù nó có trong include:
+If you want to exclude an endpoint even when included by a broader rule:
 
 ~~~yaml
 management:
@@ -203,13 +203,13 @@ management:
         exclude: "env,beans,heapdump,logfile"
 ~~~
 
-Thuộc tính `exclude` có ưu tiên cao hơn `include`. Ký tự `*` trong YAML phải đặt trong dấu nháy.
+`exclude` takes precedence over `include`. The `*` character in YAML must be enclosed in quotes.
 
-### 5.1. Không dùng include all như cấu hình mặc định
+### 5.1. Do not use include all as a default configuration
 
-Mở tất cả endpoint có thể tạo ra bề mặt quản trị lớn. Nếu cần một endpoint mới, hãy thêm đúng ID vào allowlist và review dữ liệu nó trả về.
+Opening all endpoints creates a large administrative surface. When a new endpoint is needed, add its exact ID to the allowlist and review the data it returns.
 
-Ví dụ một monitoring agent chỉ cần:
+For example, a monitoring agent may only need:
 
 ~~~yaml
 management:
@@ -219,22 +219,22 @@ management:
         include: "health,prometheus"
 ~~~
 
-Không cần expose `env`, `beans`, `mappings`, `loggers`, `heapdump` hoặc `shutdown` cho Prometheus.
+There is no need to expose `env`, `beans`, `mappings`, `loggers`, `heapdump`, or `shutdown` for Prometheus.
 
-### 5.2. Access và exposure có quan hệ thế nào?
+### 5.2. How do access and exposure relate?
 
-Một endpoint chỉ khả dụng khi access được cho phép **và** endpoint được expose qua công nghệ tương ứng. `access: read-only` không tự làm endpoint xuất hiện trên HTTP; `exposure.include` cũng không tự cấp quyền cho người dùng.
+An endpoint is available only when access is permitted **and** the endpoint is exposed over the corresponding technology. `access: read-only` does not by itself make an endpoint appear on HTTP; `exposure.include` does not by itself grant permissions to users.
 
-| Access | HTTP exposure | Kết quả |
+| Access | HTTP exposure | Result |
 | --- | --- | --- |
-| `none` | Có trong include | Endpoint vẫn không khả dụng. |
-| `read-only` | Không trong include | Không truy cập qua HTTP. |
-| `read-only` | Có trong include | Có thể gọi thao tác đọc nếu security/network cho phép. |
-| `unrestricted` | Có trong include | Endpoint có thể cung cấp mọi operation mà endpoint hỗ trợ, subject to security. |
+| `none` | Present in include | Endpoint remains unavailable. |
+| `read-only` | Not in include | Not accessible over HTTP. |
+| `read-only` | Present in include | Read operations can be called if security/network allow. |
+| `unrestricted` | Present in include | Endpoint can provide any operation it supports, subject to security. |
 
-## 6. Cấu hình tối thiểu cho monitoring chỉ đọc
+## 6. Minimal configuration for read-only monitoring
 
-Một ví dụ cho service cần health và Prometheus:
+An example for a service needing health and Prometheus:
 
 ~~~groovy
 dependencies {
@@ -243,7 +243,7 @@ dependencies {
 }
 ~~~
 
-Cấu hình:
+Configuration:
 
 ~~~yaml
 management:
@@ -262,11 +262,11 @@ management:
       access: read-only
 ~~~
 
-Cấu hình này tập trung vào hai nhu cầu: health endpoint phục vụ probe và Prometheus endpoint phục vụ scrape. Prometheus scrape credentials/network access cần được cấu hình ở hạ tầng. Nếu dùng Spring Security, endpoint vẫn cần được bảo vệ theo policy phù hợp.
+This configuration focuses on two needs: the health endpoint for probes and the Prometheus endpoint for scraping. Prometheus scrape credentials/network access must be configured in infrastructure. If Spring Security is used, endpoints still must be protected according to policy.
 
-### 6.1. Khi cần thêm metrics diagnostics
+### 6.1. When metrics diagnostics are also needed
 
-Endpoint `metrics` hữu ích khi developer kiểm tra meter của một instance:
+The `metrics` endpoint is useful when developers inspect meters on an instance:
 
 ~~~yaml
 management:
@@ -286,15 +286,15 @@ management:
       access: read-only
 ~~~
 
-Chỉ mở `metrics` cho nhóm vận hành nếu có nhu cầu. Nó cung cấp tên meter và các tag/measurement, có thể tiết lộ một phần cấu trúc ứng dụng.
+Only open `metrics` to the operations team if needed. It exposes meter names and tags/measurements, which can reveal part of the application structure.
 
-## 7. Bảo vệ Actuator bằng Spring Security
+## 7. Protecting Actuator with Spring Security
 
-Access-level properties không xác định **ai** được đọc endpoint. Để giới hạn theo người dùng hoặc service account, dùng Spring Security.
+Access-level properties do not determine **who** may read an endpoint. To restrict by user or service account, use Spring Security.
 
-Khi `spring-boot-starter-security` có trên classpath và chưa có custom `SecurityFilterChain`, Spring Boot tự bảo vệ các Actuator endpoints khác `health`. Nếu ứng dụng khai báo custom `SecurityFilterChain`, auto-configuration security mặc định của Boot sẽ nhường quyền kiểm soát cho cấu hình của ứng dụng.
+When `spring-boot-starter-security` is on the classpath and no custom `SecurityFilterChain` exists, Spring Boot automatically protects Actuator endpoints other than `health`. If the application declares a custom `SecurityFilterChain`, Boot's default security auto-configuration yields control to the application's configuration.
 
-### 7.1. Dependency
+### 7.1. Dependencies
 
 ~~~groovy
 dependencies {
@@ -303,9 +303,9 @@ dependencies {
 }
 ~~~
 
-### 7.2. Phân quyền theo role trong Spring Boot 4.2
+### 7.2. Role-based authorization in Spring Boot 4.2
 
-Ví dụ sau yêu cầu role `ACTUATOR_READER` cho mọi Actuator endpoint ngoại trừ health, endpoint health được cho phép truy cập không cần đăng nhập:
+The following example requires role `ACTUATOR_READER` for all Actuator endpoints except health, which is permitted without login:
 
 ~~~java
 package com.example.shop.security;
@@ -345,33 +345,33 @@ class ActuatorSecurityConfiguration {
 }
 ~~~
 
-Giải thích:
+Explanation:
 
-- `EndpointRequest.toAnyEndpoint()` tạo matcher theo Actuator endpoint mapping, kể cả khi base path thay đổi.
-- `EndpointRequest.to("health")` khớp endpoint health và các subpaths của nó.
-- `hasRole("ACTUATOR_READER")` yêu cầu authority `ROLE_ACTUATOR_READER`.
-- `@Order(1)` đặt chain Actuator trước chain ứng dụng.
-- Chain thứ hai áp dụng cho request còn lại của ứng dụng.
+- `EndpointRequest.toAnyEndpoint()` creates a matcher for Actuator endpoint mappings, even if the base path changes.
+- `EndpointRequest.to("health")` matches the health endpoint and its subpaths.
+- `hasRole("ACTUATOR_READER")` requires the `ROLE_ACTUATOR_READER` authority.
+- `@Order(1)` places the Actuator chain before the application chain.
+- The second chain applies to the remaining application requests.
 
-Đây là ví dụ Spring MVC/Servlet theo package Spring Boot 4.2. Nếu ứng dụng đã có cấu hình OAuth2 Resource Server, form login hoặc policy riêng, hãy tích hợp matcher Actuator vào cấu trúc hiện có và giữ nguyên các quy tắc bảo vệ application routes. Với WebFlux, dùng `SecurityWebFilterChain` và matcher reactive tương ứng.
+This is a Spring MVC/Servlet example using Spring Boot 4.2 packages. If the application already configures OAuth2 Resource Server, form login, or custom policies, integrate the Actuator matcher into the existing structure and preserve rules protecting application routes. For WebFlux, use `SecurityWebFilterChain` and the corresponding reactive matcher.
 
-### 7.3. Vì sao cần chain thứ hai?
+### 7.3. Why is a second chain needed?
 
-Khi có custom `SecurityFilterChain` bean, Spring Boot security auto-configuration không còn tự tạo toàn bộ policy mặc định. Nếu chỉ khai báo chain có matcher `EndpointRequest.toAnyEndpoint()`, các request ngoài Actuator không được chain đó xử lý.
+When a custom `SecurityFilterChain` bean exists, Spring Boot security auto-configuration stops creating the entire default policy. If you declare only a chain with `EndpointRequest.toAnyEndpoint()`, non-Actuator requests are not handled by that chain.
 
-Vì vậy cần một chain khác cho phần ứng dụng, hoặc điều chỉnh cấu hình bảo mật hiện có để bao phủ toàn bộ routes. Không để một khoảng trống authorization khi thêm cấu hình riêng cho Actuator.
+Therefore, you need another chain for the application routes, or adjust your existing security configuration to cover all routes. Never leave an authorization gap when adding custom security configuration for Actuator.
 
-### 7.4. Tài khoản vận hành
+### 7.4. Operations accounts
 
-Role `ACTUATOR_READER` phải được cấp từ authentication provider mà ứng dụng sử dụng, ví dụ identity provider/SSO, LDAP, OAuth2 Resource Server với scope/authority được ánh xạ, service account dành riêng cho monitoring hoặc user store nội bộ trong môi trường phát triển.
+The `ACTUATOR_READER` role must be issued by the authentication provider used by the application, such as an identity provider/SSO, LDAP, OAuth2 Resource Server with mapped scopes/authorities, a dedicated monitoring service account, or an internal user store in development environments.
 
-Không dùng tài khoản quản trị chung cho Prometheus, developer và health probe. Không commit mật khẩu thật vào repository hoặc `application.yml`.
+Do not share a single administrative account across Prometheus, developers, and health probes. Never commit real passwords to repositories or `application.yml`.
 
-## 8. Đọc health nhưng giới hạn chi tiết
+## 8. Reading health while limiting details
 
-Health endpoint thường cần cho load balancer hoặc platform probe. Tuy nhiên, health details có thể tiết lộ tên dependency, trạng thái database, broker hoặc thông tin nội bộ.
+The health endpoint is commonly needed by load balancers or platform probes. However, health details can disclose dependency names, database status, brokers, or internal information.
 
-Cấu hình mặc định an toàn:
+Safe default configuration:
 
 ~~~yaml
 management:
@@ -381,7 +381,7 @@ management:
       show-components: never
 ~~~
 
-Nếu đội vận hành cần xem chi tiết sau khi xác thực:
+If operations teams need details after authenticating:
 
 ~~~yaml
 management:
@@ -392,23 +392,23 @@ management:
       roles: "ACTUATOR_READER"
 ~~~
 
-Với `when-authorized`, Spring Boot chỉ hiển thị details/components cho người dùng đã xác thực và có một trong các role được cấu hình. Nếu không khai báo roles, mọi authenticated user có thể được coi là authorized cho phần chi tiết theo cấu hình mặc định.
+With `when-authorized`, Spring Boot displays details/components only to authenticated users holding one of the configured roles. If no roles are declared, any authenticated user may be considered authorized for details under default configuration.
 
-Không bật `always` trên endpoint health có thể truy cập công khai nếu details chứa tên host, dependency hoặc thông tin triển khai không cần thiết.
+Do not enable `always` on a publicly accessible health endpoint if details contain hostnames, dependencies, or unnecessary deployment details.
 
-## 9. Sanitization cho env và configprops
+## 9. Sanitization for env and configprops
 
-Các endpoint `env`, `configprops` và `quartz` có thể trả về giá trị nhạy cảm. Spring Boot mặc định sanitize các giá trị này thành `******`.
+The `env`, `configprops`, and `quartz` endpoints can return sensitive values. Spring Boot masks these values as `******` by default.
 
-Có ba lựa chọn `show-values`:
+There are three `show-values` options:
 
-| Giá trị | Hành vi |
+| Value | Behavior |
 | --- | --- |
-| `never` | Luôn che giá trị. |
-| `always` | Hiển thị cho mọi người có quyền truy cập endpoint, nếu không có `SanitizingFunction` khác áp dụng. |
-| `when-authorized` | Chỉ hiển thị cho người dùng đã xác thực và có role phù hợp. |
+| `never` | Always masks values. |
+| `always` | Shows values to anyone authorized to access the endpoint, unless another `SanitizingFunction` applies. |
+| `when-authorized` | Shows values only to authenticated users holding a matching role. |
 
-Ví dụ chỉ role `ACTUATOR_ADMIN` được xem giá trị gốc ở endpoint `env`:
+Example allowing only role `ACTUATOR_ADMIN` to view raw values on the `env` endpoint:
 
 ~~~yaml
 management:
@@ -418,43 +418,43 @@ management:
       roles: "ACTUATOR_ADMIN"
 ~~~
 
-Cấu hình trên không tự expose endpoint `env`; vẫn phải quyết định có thêm nó vào exposure allowlist hay không. Nếu không có nhu cầu điều tra giá trị cấu hình, giữ `show-values: never` và không expose endpoint này.
+This configuration does not expose the `env` endpoint by itself; you still must decide whether to include it in the exposure allowlist. If there is no need to inspect configuration values, keep `show-values: never` and leave the endpoint unexposed.
 
-### 9.1. Sanitization không thay thế quyền truy cập
+### 9.1. Sanitization does not replace access control
 
-Ngay cả khi giá trị đã được che, endpoint vẫn có thể tiết lộ tên property, nguồn cấu hình, profile hoặc cấu trúc deployment. Chỉ expose `env`/`configprops` khi có nhu cầu rõ và role phù hợp.
+Even when values are masked, endpoints can still reveal property names, configuration sources, profiles, or deployment structure. Expose `env`/`configprops` only when there is a clear need and proper role restriction.
 
-Có thể đăng ký `SanitizingFunction` để bổ sung quy tắc che các key nhạy cảm riêng của ứng dụng. Cần kiểm thử cả tên property, biến môi trường và nguồn cấu hình tùy chỉnh.
+You can register a `SanitizingFunction` to add masking rules for application-specific sensitive keys. Test property names, environment variables, and custom configuration sources.
 
-## 10. Endpoint nào cần thận trọng?
+## 10. Which endpoints require caution?
 
-| Endpoint | Thông tin/tác động | Cách tiếp cận |
+| Endpoint | Information/impact | Recommended approach |
 | --- | --- | --- |
-| `health` | Trạng thái ứng dụng và dependency details. | Có thể expose cho probe; mặc định ẩn details. |
-| `info` | Build, git hoặc metadata tùy ứng dụng cung cấp. | Chỉ expose các field không nhạy cảm. |
-| `metrics` | Tên meter, measurements và tags. | Chỉ cho monitoring/operator cần thiết. |
-| `prometheus` | Toàn bộ metrics được export. | Cho phép scrape từ monitoring network/service account. |
-| `beans` | Danh sách bean và cấu trúc Spring context. | Hạn chế cho diagnostics. |
-| `conditions` | Điều kiện auto-configuration và lý do match. | Chỉ operator/developer. |
-| `mappings` | HTTP routes và handler mappings. | Không expose công khai. |
-| `env` | Property và nguồn cấu hình. | Giữ sanitization; hạn chế role. |
-| `configprops` | Các `@ConfigurationProperties`. | Giữ sanitization; hạn chế role. |
-| `loggers` | Đọc và thay đổi log levels. | Nếu chỉ cần xem, giới hạn read-only. |
-| `threaddump` | Stack traces của thread. | Hạn chế truy cập và retention. |
-| `heapdump` | Snapshot bộ nhớ có thể chứa dữ liệu runtime nhạy cảm. | Không expose HTTP rộng rãi. |
-| `logfile` | Nội dung log file. | Bảo vệ như dữ liệu vận hành có thể chứa PII/secret. |
-| `sessions` | Đọc/xóa session nếu Spring Session được dùng. | Quyền rất hạn chế; không mở cho monitoring. |
-| `shutdown` | Yêu cầu tắt ứng dụng. | Disabled mặc định; không expose cho reader. |
+| `health` | Application status and dependency details. | Can expose for probes; hide details by default. |
+| `info` | Build, git, or custom application metadata. | Expose only non-sensitive fields. |
+| `metrics` | Meter names, measurements, and tags. | Restrict to required monitoring/operators. |
+| `prometheus` | All exported metrics. | Allow scraping from monitoring network/service account. |
+| `beans` | Bean list and Spring context structure. | Restrict to diagnostics. |
+| `conditions` | Auto-configuration conditions and match reasons. | Operators/developers only. |
+| `mappings` | HTTP routes and handler mappings. | Do not expose publicly. |
+| `env` | Properties and configuration sources. | Keep sanitization; restrict roles. |
+| `configprops` | `@ConfigurationProperties` beans. | Keep sanitization; restrict roles. |
+| `loggers` | Read and modify log levels. | If viewing only is needed, restrict to `read-only`. |
+| `threaddump` | Thread stack traces. | Restrict access and retention. |
+| `heapdump` | Memory snapshot that may contain sensitive runtime data. | Do not expose broadly over HTTP. |
+| `logfile` | Log file contents. | Protect like operational data potentially containing PII/secrets. |
+| `sessions` | Read/delete sessions if Spring Session is used. | Very restricted permissions; do not open to monitoring. |
+| `shutdown` | Requests application shutdown. | Disabled by default; do not expose to readers. |
 
-### 10.1. Read-only vẫn có thể nhạy cảm
+### 10.1. Read-only can still be sensitive
 
-`heapdump` là thao tác đọc theo HTTP GET nhưng có thể chứa nội dung bộ nhớ như token, object nghiệp vụ hoặc dữ liệu cá nhân. `read-only` không biến endpoint này thành dữ liệu công khai an toàn.
+`heapdump` is an HTTP GET read operation, yet it can contain memory contents such as tokens, business objects, or personal data. `read-only` does not turn this endpoint into safe public data.
 
-Với endpoint có mức độ nhạy cảm cao, hãy dùng `access: none` hoặc không expose qua HTTP, đồng thời chỉ cho phép quy trình thu thập có kiểm soát khi thực sự cần.
+For highly sensitive endpoints, use `access: none` or leave them unexposed over HTTP, allowing only controlled collection procedures when truly necessary.
 
-## 11. Giới hạn thao tác ghi bằng max-permitted
+## 11. Limiting write operations with max-permitted
 
-Một ứng dụng có thể expose endpoint `loggers` để operator đọc logger levels. Nếu chỉ muốn đọc, dùng:
+An application may expose the `loggers` endpoint so operators can read logger levels. If only reading is desired, use:
 
 ~~~yaml
 management:
@@ -466,23 +466,23 @@ management:
       access: read-only
 ~~~
 
-`max-permitted` đặt trần read-only cho mọi endpoint; cấu hình riêng `loggers.access` thể hiện rõ ý định ở endpoint này.
+`max-permitted` sets a read-only ceiling for every endpoint; setting `loggers.access` individually makes intent explicit on this endpoint.
 
-Các thao tác ghi như thay đổi log level hoặc thao tác xóa không được phép ở access level read-only. Nếu một endpoint không có read operation thì read-only có thể khiến endpoint đó không khả dụng.
+Write operations such as changing log levels or delete operations are disallowed at the `read-only` access level. If an endpoint has no read operation, `read-only` may render that endpoint unavailable.
 
-### 11.1. Shutdown cần được giữ disabled
+### 11.1. Keep shutdown disabled
 
-Endpoint `shutdown` bị disabled mặc định. Không bật chỉ để thử nghiệm trên một service đang phục vụ traffic. Nếu có quy trình graceful shutdown, ưu tiên cơ chế orchestrator/platform và lifecycle quản trị phù hợp.
+The `shutdown` endpoint is disabled by default. Do not enable it merely to test on a service handling live traffic. When graceful shutdown is needed, prefer orchestrator/platform mechanisms and proper administrative lifecycle controls.
 
-### 11.2. CSRF và thao tác thay đổi trạng thái
+### 11.2. CSRF and state-changing operations
 
-Spring Security bật CSRF protection mặc định. Các Actuator operations dùng `POST`, `PUT` hoặc `DELETE` có thể trả 403 nếu request không có CSRF token hợp lệ. `read-only` cũng loại bỏ khả năng thực hiện write operations ở tầng endpoint access.
+Spring Security enables CSRF protection by default. Actuator operations using `POST`, `PUT`, or `DELETE` may return 403 if requests lack a valid CSRF token. `read-only` also eliminates the ability to run write operations at the endpoint access layer.
 
-Không tắt CSRF toàn cục chỉ để làm một endpoint quản trị hoạt động. Nếu service chỉ nhận request từ non-browser clients và cần policy CSRF khác, cấu hình phạm vi cụ thể theo Spring Security reference guide.
+Do not disable CSRF globally just to make an administrative endpoint work. If a service accepts requests solely from non-browser clients and needs a different CSRF policy, configure the exact scope per the Spring Security reference guide.
 
-## 12. Tách management port và network boundary
+## 12. Separating the management port and network boundary
 
-Có thể chạy management endpoints trên một port riêng:
+Management endpoints can run on a separate port:
 
 ~~~yaml
 server:
@@ -493,7 +493,7 @@ management:
     port: 8081
 ~~~
 
-Nếu management listener chỉ nên nhận kết nối từ loopback:
+If the management listener should only accept loopback connections:
 
 ~~~yaml
 management:
@@ -502,21 +502,21 @@ management:
     address: 127.0.0.1
 ~~~
 
-Khi bind `127.0.0.1`, chỉ tiến trình có thể truy cập loopback của cùng network namespace mới kết nối được. Prometheus chạy ở pod/container khác sẽ không truy cập được địa chỉ này nếu không có proxy/sidecar phù hợp.
+When bound to `127.0.0.1`, only processes able to reach loopback in the same network namespace can connect. Prometheus running in another pod/container cannot reach this address without a suitable proxy/sidecar.
 
-Trong Kubernetes hoặc môi trường container, dùng service/network nội bộ cho monitoring, giới hạn nguồn truy cập bằng NetworkPolicy/firewall, không publish management port ra public ingress và xác thực service account hoặc mTLS nếu nền tảng yêu cầu.
+In Kubernetes or containerized environments, use an internal service/network for monitoring, restrict sources with NetworkPolicy/firewalls, do not publish the management port through a public ingress, and authenticate service accounts or use mTLS if required by the platform.
 
-Management port riêng giúp phân tách route/port, nhưng không thay thế authorization. Nếu port đó vẫn được route công khai, Actuator vẫn cần được bảo vệ.
+A separate management port separates routes/ports, but it does not replace authorization. If that port is still publicly routable, Actuator still needs protection.
 
 ### 12.1. Management SSL
 
-Khi management port riêng, có thể cấu hình TLS riêng bằng `management.server.ssl.*`. Nếu ứng dụng chính dùng HTTPS, hãy quyết định rõ management endpoint có cần TLS độc lập hay được bảo vệ qua một lớp proxy nội bộ.
+With a separate management port, dedicated TLS can be configured via `management.server.ssl.*`. If the main application uses HTTPS, decide explicitly whether management endpoints need standalone TLS or are protected behind an internal proxy layer.
 
-Không coi việc management server dùng HTTP là an toàn chỉ vì port không phổ biến; network path và trust boundary mới quyết định ai có thể truy cập.
+Do not assume a management server using HTTP is safe merely because the port is uncommon; network paths and trust boundaries determine who can reach it.
 
-## 13. HTTP exposure và JMX exposure là hai cấu hình
+## 13. HTTP exposure and JMX exposure are two separate configurations
 
-Ví dụ chỉ expose health qua HTTP nhưng mở thêm metrics qua JMX:
+Example exposing only health over HTTP while also opening metrics over JMX:
 
 ~~~yaml
 management:
@@ -529,11 +529,11 @@ management:
         include: "health,metrics"
 ~~~
 
-Quyền truy cập endpoint có thể áp dụng theo access model; exposure lại được cấu hình riêng cho từng công nghệ. Nếu JMX remote được bật, cần bảo vệ connector, authentication, authorization và network. Không giả định HTTP firewall tự bảo vệ JMX.
+Endpoint access can be enforced via the access model; exposure is configured separately per technology. If remote JMX is enabled, protect the connector, authentication, authorization, and network. Do not assume an HTTP firewall automatically protects JMX.
 
-## 14. Kiểm tra bằng HTTP requests
+## 14. Testing with HTTP requests
 
-Giả sử management server chạy ở `localhost:8081` và đã expose `health,metrics,prometheus`.
+Assume the management server runs on `localhost:8081` and exposes `health,metrics,prometheus`.
 
 ### 14.1. Health endpoint
 
@@ -541,218 +541,218 @@ Giả sử management server chạy ở `localhost:8081` và đã expose `health
 curl -i http://localhost:8081/actuator/health
 ~~~
 
-Nếu health được permitAll và exposure bật, request có thể trả 200 cùng trạng thái health. Nội dung chi tiết phụ thuộc `show-details` và `show-components`.
+If health is `permitAll` and exposure is enabled, the request can return 200 with health status. Detailed content depends on `show-details` and `show-components`.
 
-### 14.2. Endpoint metrics không có credentials
+### 14.2. Metrics endpoint without credentials
 
 ~~~bash
 curl -i http://localhost:8081/actuator/metrics
 ~~~
 
-Nếu endpoint yêu cầu role và request chưa xác thực, kết quả thường là 401 Unauthorized.
+If the endpoint requires a role and the request is unauthenticated, the result is typically `401 Unauthorized`.
 
-### 14.3. Đọc bằng tài khoản operator
+### 14.3. Reading with an operator account
 
 ~~~bash
 curl -i -u "$ACTUATOR_USER:$ACTUATOR_PASSWORD" \
   http://localhost:8081/actuator/metrics
 ~~~
 
-Trong môi trường thực, lấy credentials từ secret manager hoặc biến môi trường được bảo vệ. Không ghi password vào lịch sử shell, script commit hoặc log.
+In real environments, obtain credentials from a secret manager or protected environment variables. Never record passwords in shell history, committed scripts, or logs.
 
-### 14.4. Thử thao tác ghi
+### 14.4. Attempting a write operation
 
-Nếu endpoint `loggers` được expose và access chỉ read-only, thử request ghi phải không thực hiện thay đổi log level. Kiểm tra response theo mapping của endpoint/version và xác minh logger level vẫn giữ nguyên.
+If the `loggers` endpoint is exposed and access is `read-only`, attempting a write request must not change the log level. Inspect the response according to endpoint/version mappings and verify the logger level stays unchanged.
 
-### 14.5. Phân biệt các HTTP status
+### 14.5. Distinguishing HTTP status codes
 
-| Kết quả | Ý nghĩa thường gặp |
+| Result | Common meaning |
 | --- | --- |
-| 200 | Request được phép và operation hoàn tất. |
-| 401 | Chưa xác thực hoặc credentials không hợp lệ. |
-| 403 | Đã xác thực nhưng không có authority cần thiết, hoặc CSRF chặn thao tác. |
-| 404 | Endpoint không expose/khả dụng hoặc route không tồn tại. |
-| 405 | HTTP method không được endpoint hỗ trợ, ví dụ write operation không có trong read-only mapping. |
+| 200 | Request allowed and operation completed. |
+| 401 | Unauthenticated or invalid credentials. |
+| 403 | Authenticated without required authority, or CSRF blocked the operation. |
+| 404 | Endpoint not exposed/unavailable or route does not exist. |
+| 405 | HTTP method not supported by endpoint, e.g. write operation absent from read-only mapping. |
 
-Không dựa duy nhất vào status code để xác minh policy; hãy kiểm tra endpoint access, exposure, security chain và dữ liệu trả về.
+Do not rely solely on status codes to verify policy; inspect endpoint access, exposure, security chains, and returned payloads.
 
-## 15. Kiểm thử quyền Actuator tự động
+## 15. Automated testing of Actuator permissions
 
-Nên có test cho ít nhất các trường hợp:
+Tests should cover at least these cases:
 
-| Người gọi | Request | Kết quả mong đợi |
+| Caller | Request | Expected result |
 | --- | --- | --- |
-| Anonymous | `GET /actuator/health` | Được phép nếu health được public theo policy. |
-| Anonymous | `GET /actuator/metrics` | Bị từ chối nếu endpoint yêu cầu authentication. |
-| Authenticated user không có role | `GET /actuator/metrics` | 403. |
-| `ACTUATOR_READER` | `GET /actuator/metrics` | 200 nếu endpoint được expose và access read-only. |
-| `ACTUATOR_READER` | Write operation của `loggers` | Không thể thay đổi logger level. |
-| `ACTUATOR_READER` | `GET /actuator/env` khi env không expose | Không truy cập được. |
-| `ACTUATOR_ADMIN` | `GET /actuator/env` với `show-values: when-authorized` | Chỉ thấy giá trị gốc nếu endpoint được expose, role khớp và không có sanitization rule khác che giá trị. |
+| Anonymous | `GET /actuator/health` | Allowed if health is public per policy. |
+| Anonymous | `GET /actuator/metrics` | Denied if endpoint requires authentication. |
+| Authenticated user without role | `GET /actuator/metrics` | 403. |
+| `ACTUATOR_READER` | `GET /actuator/metrics` | 200 if endpoint is exposed and access is `read-only`. |
+| `ACTUATOR_READER` | Write operation on `loggers` | Cannot modify logger level. |
+| `ACTUATOR_READER` | `GET /actuator/env` when env is unexposed | Not accessible. |
+| `ACTUATOR_ADMIN` | `GET /actuator/env` with `show-values: when-authorized` | Sees raw values only if endpoint is exposed, role matches, and no other sanitization rule masks them. |
 
-Có thể dùng Spring Security MockMvc test với `@WithMockUser(roles = "ACTUATOR_READER")` hoặc request post-processors phù hợp. Nếu kiểm tra endpoint thực qua mạng, thêm integration test cho management port và authentication provider.
+You can use Spring Security MockMvc tests with `@WithMockUser(roles = "ACTUATOR_READER")` or suitable request post-processors. If testing live endpoints over the network, add integration tests for the management port and authentication provider.
 
-### 15.1. Kiểm thử cả cấu hình sai
+### 15.1. Testing misconfigurations as well
 
-Thử xác nhận:
+Verify that:
 
-- `include: "*"` không vô tình xuất hiện trong production profile;
-- endpoint nhạy cảm không được expose;
-- role reader không thể gọi write operation;
-- chain ứng dụng vẫn bảo vệ routes không thuộc Actuator;
-- health details không bị lộ;
-- `env`/`configprops` vẫn sanitize;
-- Prometheus chỉ scrape từ nguồn được phép;
-- management port không mở qua public ingress.
+- `include: "*"` does not accidentally appear in the production profile;
+- sensitive endpoints are not exposed;
+- reader roles cannot invoke write operations;
+- the application chain still protects non-Actuator routes;
+- health details are not leaked;
+- `env`/`configprops` remain sanitized;
+- Prometheus scrapes only from permitted sources;
+- the management port is not opened through public ingress.
 
-## 16. Spring Modulith và thông tin Actuator
+## 16. Spring Modulith and Actuator information
 
-Spring Modulith có thể cung cấp module graph hoặc thông tin module qua Actuator integration khi starter/endpoint tương ứng được cấu hình. Module graph có thể tiết lộ tên application modules, cấu trúc package/module, quan hệ dependency và một phần thiết kế nội bộ của hệ thống.
+Spring Modulith can provide the module graph or module information via Actuator integration when the corresponding starter/endpoint is configured. The module graph can reveal application module names, package/module structure, dependency relationships, and part of the system's internal design.
 
-Đây là thông tin hữu ích cho developer và operator, nhưng không nhất thiết cần cho người dùng API hoặc monitoring agent chỉ scrape metrics.
+This is useful information for developers and operators, but not necessarily needed by API users or monitoring agents that only scrape metrics.
 
-Nếu expose endpoint liên quan đến Modulith, hãy xác định endpoint ID thực tế theo phiên bản starter, thêm ID đó vào allowlist thay vì mở tất cả endpoints, đặt access read-only, yêu cầu role operator/developer và kiểm tra payload không chứa thông tin không nên công khai.
+If exposing a Modulith-related endpoint, identify the exact endpoint ID for your starter version, add that ID to an allowlist instead of opening all endpoints, set access to `read-only`, require an operator/developer role, and inspect the payload to ensure it contains no information that should not be public.
 
-Module entry spans, metrics và tracing backend cũng có thể tiết lộ tên module, method hoặc dependency. Bảo vệ Actuator không tự bảo vệ Zipkin, Prometheus, Grafana, log store hoặc OpenTelemetry Collector; mỗi hệ thống cần policy riêng.
+Module entry spans, metrics, and tracing backends can also disclose module names, methods, or dependencies. Securing Actuator does not automatically secure Zipkin, Prometheus, Grafana, log stores, or OpenTelemetry Collector; each system needs its own policy.
 
-## 17. Khác biệt khi dùng Spring Boot 3.x
+## 17. Differences when using Spring Boot 3.x
 
-Các property access-level trong bài thuộc mô hình Spring Boot 4.2. Với các dòng 3.x chưa có `management.endpoints.access.max-permitted` hoặc `management.endpoint.<id>.access`, không sao chép cấu hình này rồi kỳ vọng nó có tác dụng.
+The access-level properties in this lesson belong to the Spring Boot 4.2 model. For 3.x lines that do not yet have `management.endpoints.access.max-permitted` or `management.endpoint.<id>.access`, do not copy these settings expecting them to take effect.
 
-Ở các phiên bản cũ hơn, hãy kết hợp allowlist `management.endpoints.web.exposure.include`, `management.endpoints.web.exposure.exclude`, Spring Security `SecurityFilterChain` và `EndpointRequest`, network restriction/management port, cùng sanitization và health detail properties có sẵn ở release đó.
+In older versions, combine the allowlists `management.endpoints.web.exposure.include` and `management.endpoints.web.exposure.exclude`, Spring Security `SecurityFilterChain` and `EndpointRequest`, network restrictions/management ports, and the sanitization and health detail properties available in that release.
 
-Package của `EndpointRequest` cũng thay đổi giữa các major version. Trong Spring Boot 4.2, ví dụ Servlet ở bài này dùng:
+The `EndpointRequest` package also changed between major versions. In Spring Boot 4.2, the Servlet example in this lesson uses:
 
 ~~~java
 import org.springframework.boot.security.autoconfigure.actuate.web.servlet.EndpointRequest;
 ~~~
 
-Các dòng Boot 3.x phổ biến dùng package cũ:
+Common Boot 3.x lines use the older package:
 
 ~~~java
 import org.springframework.boot.actuate.autoconfigure.security.servlet.EndpointRequest;
 ~~~
 
-Hãy xem API Javadoc theo version đang dùng trước khi nâng cấp hoặc copy code.
+Consult the API Javadoc for your exact version before upgrading or copying code.
 
-## 18. Những sai lầm thường gặp
+## 18. Common mistakes
 
-### 18.1. Chỉ đặt read-only rồi nghĩ endpoint đã an toàn
+### 18.1. Setting read-only and assuming the endpoint is safe
 
-Read-only chỉ giới hạn operation ghi/xóa. Người có quyền GET vẫn có thể đọc thông tin cấu trúc, metrics hoặc heap dump nếu endpoint được expose.
+`read-only` only restricts write/delete operations. Callers with GET access can still read structural information, metrics, or heap dumps if the endpoint is exposed.
 
-### 18.2. Chỉ cấu hình Spring Security mà quên exposure
+### 18.2. Configuring Spring Security while forgetting exposure
 
-Một endpoint không expose qua HTTP không thể được truy cập bằng HTTP dù user có role. Ngược lại, expose không có nghĩa mọi user đều được phép đọc.
+An endpoint not exposed over HTTP cannot be accessed over HTTP even if a user holds the role. Conversely, exposure does not mean every user is allowed to read it.
 
-### 18.3. Thêm custom SecurityFilterChain nhưng quên application chain
+### 18.3. Adding a custom SecurityFilterChain and forgetting the application chain
 
-Spring Boot backs off security auto-configuration khi custom chain được khai báo. Cần bảo vệ cả Actuator và application routes.
+Spring Boot backs off security auto-configuration when a custom chain is declared. Both Actuator and application routes must be protected.
 
-### 18.4. Dùng include all cho tiện
+### 18.4. Using include all for convenience
 
-Mở tất cả endpoints có thể làm lộ `env`, `beans`, `mappings`, `heapdump`, `logfile` hoặc endpoint có thao tác thay đổi. Dùng allowlist tối thiểu.
+Opening all endpoints can expose `env`, `beans`, `mappings`, `heapdump`, `logfile`, or state-changing endpoints. Use a minimal allowlist.
 
 ### 18.5. Public health details
 
-Health status thường đủ cho probe. Dependency details có thể tiết lộ database, broker, hostname hoặc topology. Chỉ hiển thị khi cần và có role.
+Health status is usually enough for probes. Dependency details can reveal databases, brokers, hostnames, or topology. Show details only when needed and authorized by role.
 
-### 18.6. Cho Prometheus quyền quản trị
+### 18.6. Giving Prometheus admin permissions
 
-Prometheus thường chỉ cần GET endpoint metrics. Không cấp role có thể thay đổi loggers, shutdown hoặc xóa sessions cho service account scrape.
+Prometheus typically only needs GET access to metrics endpoints. Never grant roles capable of changing loggers, shutting down the app, or deleting sessions to a scraping service account.
 
-### 18.7. Coi management port riêng là cơ chế authentication
+### 18.7. Treating a separate management port as authentication
 
-Port riêng chỉ phân tách listener. Nếu port vẫn có thể truy cập từ mạng không tin cậy, endpoint vẫn cần security policy và network controls.
+A separate port only isolates the listener. If the port remains reachable from untrusted networks, endpoints still need security policies and network controls.
 
-### 18.8. Tắt CSRF toàn cục để sửa 403
+### 18.8. Disabling CSRF globally to fix a 403
 
-403 có thể do CSRF hoặc thiếu authority. Xác định nguyên nhân trước khi thay policy. Với mục tiêu chỉ đọc, giữ endpoint ở read-only sẽ loại bỏ nhu cầu thao tác ghi từ client.
+A 403 can come from CSRF or a missing authority. Identify the cause before changing policy. For read-only goals, keeping endpoints at `read-only` removes the need for write operations from clients.
 
-## 19. Quy trình thiết kế policy cho Actuator
+## 19. Process for designing an Actuator policy
 
-1. Liệt kê endpoint cần cho health probe, monitoring và diagnostics.
-2. Xác định endpoint nào chỉ cần GET/HEAD.
-3. Dùng `management.endpoints.access.default: none` để bắt đầu từ trạng thái opt-in nếu dùng Boot 4.2.
-4. Đặt `management.endpoints.access.max-permitted: read-only` nếu ứng dụng không cần write operations từ Actuator.
-5. Expose allowlist riêng cho HTTP và JMX.
-6. Gán role riêng cho operator và service account.
-7. Giữ `env`/`configprops` sanitized; health details ở chế độ phù hợp.
-8. Tách management port/address và giới hạn network.
-9. Kiểm thử anonymous, reader, admin và write operations.
-10. Kiểm tra các hệ thống telemetry khác như Prometheus, tracing backend và log store.
-11. Ghi lại owner, mục đích, thời hạn và runbook cho mỗi endpoint được mở.
+1. List endpoints needed for health probes, monitoring, and diagnostics.
+2. Identify which endpoints only need GET/HEAD.
+3. Use `management.endpoints.access.default: none` to start from an opt-in baseline if using Boot 4.2.
+4. Set `management.endpoints.access.max-permitted: read-only` if the application does not need write operations from Actuator.
+5. Expose separate allowlists for HTTP and JMX.
+6. Assign dedicated roles to operators and service accounts.
+7. Keep `env`/`configprops` sanitized; set health details appropriately.
+8. Separate the management port/address and restrict network access.
+9. Test anonymous, reader, admin, and write operations.
+10. Review downstream telemetry systems such as Prometheus, tracing backends, and log stores.
+11. Document owner, purpose, duration, and runbook for every opened endpoint.
 
 ~~~mermaid
 flowchart TD
-    A["Liệt kê nhu cầu vận hành"] --> B["Chọn endpoint tối thiểu"]
+    A["List operational needs"] --> B["Select minimal endpoints"]
     B --> C["Access default = none"]
     C --> D["Max permitted = read-only"]
-    D --> E["Expose allowlist HTTP/JMX"]
+    D --> E["Expose HTTP/JMX allowlists"]
     E --> F["Role-based authorization"]
     F --> G["Network / TLS boundary"]
     G --> H["Test anonymous, reader, admin"]
-    H --> I["Review payload và audit policy"]
+    H --> I["Review payloads and audit policy"]
 ~~~
 
-## 20. Checklist bảo vệ Actuator
+## 20. Actuator protection checklist
 
-- [ ] Đã xác định phiên bản Spring Boot và property access tương ứng.
-- [ ] Đã phân biệt endpoint access với HTTP/JMX exposure.
-- [ ] Đã đặt access default theo nguyên tắc opt-in nếu phù hợp.
-- [ ] Đã giới hạn `max-permitted` ở `read-only` khi không cần write operations.
-- [ ] Đã expose allowlist tối thiểu thay vì `*`.
-- [ ] `health` không hiển thị details/components công khai ngoài nhu cầu.
-- [ ] `env`, `configprops` và endpoint nhạy cảm giữ sanitization.
-- [ ] Đã bảo vệ metrics/Prometheus bằng role hoặc network policy.
-- [ ] Đã cấu hình Spring Security role riêng cho Actuator reader.
-- [ ] Custom SecurityFilterChain vẫn bảo vệ application routes.
-- [ ] Đã kiểm tra CSRF và write/delete operations.
-- [ ] Management port/address chỉ truy cập từ mạng được phép.
-- [ ] JMX exposure và remote connector được bảo vệ riêng.
-- [ ] Không expose `heapdump`, `logfile`, `sessions` hoặc `shutdown` nếu không có nhu cầu được duyệt.
-- [ ] Đã kiểm thử 401, 403, 404/405 và nội dung response.
-- [ ] Các hệ thống Prometheus, tracing backend và log store có policy riêng.
-- [ ] Có owner và runbook cho từng endpoint được expose.
+- [ ] Verified Spring Boot version and corresponding access properties.
+- [ ] Distinguished endpoint access from HTTP/JMX exposure.
+- [ ] Set default access to opt-in where appropriate.
+- [ ] Capped `max-permitted` at `read-only` when write operations are unnecessary.
+- [ ] Exposed a minimal allowlist instead of `*`.
+- [ ] `health` does not expose details/components publicly beyond need.
+- [ ] `env`, `configprops`, and sensitive endpoints keep sanitization enabled.
+- [ ] Protected metrics/Prometheus via roles or network policy.
+- [ ] Configured a dedicated Spring Security role for Actuator readers.
+- [ ] Custom `SecurityFilterChain` still protects application routes.
+- [ ] Verified CSRF and write/delete operations.
+- [ ] Management port/address reachable only from permitted networks.
+- [ ] JMX exposure and remote connector protected separately.
+- [ ] `heapdump`, `logfile`, `sessions`, and `shutdown` unexposed without an approved need.
+- [ ] Tested 401, 403, 404/405, and response payloads.
+- [ ] Prometheus, tracing backend, and log store each have separate policies.
+- [ ] Owner and runbook exist for each exposed endpoint.
 
-## 21. Bài tập tự luyện
+## 21. Self-practice exercises
 
-1. **Khái niệm:** Phân biệt endpoint access, exposure, authentication và authorization.
-2. **Access level:** `none`, `read-only` và `unrestricted` khác nhau thế nào?
-3. **Cấu hình:** Viết YAML để chỉ cho phép đọc `health`, `metrics` và `prometheus`, đồng thời đặt `max-permitted: read-only`.
-4. **Exposure:** Vì sao endpoint có access read-only nhưng không nằm trong HTTP exposure allowlist vẫn không truy cập được qua HTTP?
-5. **Spring Security:** `EndpointRequest.toAnyEndpoint()` và `hasRole("ACTUATOR_READER")` làm nhiệm vụ gì?
-6. **Filter chain:** Vì sao cần chain thứ hai cho application routes khi thêm custom `SecurityFilterChain` chỉ match Actuator?
-7. **Health:** Khi nào dùng `show-details: when-authorized` thay cho `never`?
-8. **Sanitization:** `env.show-values: when-authorized` kết hợp `roles` có tác dụng gì?
-9. **Threat model:** Vì sao `heapdump` vẫn nhạy cảm dù chỉ có HTTP GET?
-10. **Network:** Management port riêng có thay thế authentication không? Hãy mô tả một network policy phù hợp.
-11. **JMX:** Vì sao cấu hình HTTP exposure không tự bảo vệ JMX?
-12. **CSRF:** Một POST tới Actuator trả 403. Làm thế nào phân biệt lỗi CSRF với thiếu role?
-13. **Spring Modulith:** Vì sao module graph nên được giới hạn cho developer/operator?
-14. **Nâng cấp:** Một ứng dụng Boot 3.x không nhận `management.endpoints.access.max-permitted`. Cần xử lý thế nào?
-15. **Kiểm thử:** Thiết kế test xác minh reader có thể GET metrics nhưng không thể thay đổi log level.
+1. **Concepts:** Distinguish endpoint access, exposure, authentication, and authorization.
+2. **Access levels:** How do `none`, `read-only`, and `unrestricted` differ?
+3. **Configuration:** Write YAML allowing read-only access to `health`, `metrics`, and `prometheus`, while setting `max-permitted: read-only`.
+4. **Exposure:** Why is an endpoint with `read-only` access that is absent from the HTTP exposure allowlist still unreachable over HTTP?
+5. **Spring Security:** What do `EndpointRequest.toAnyEndpoint()` and `hasRole("ACTUATOR_READER")` do?
+6. **Filter chains:** Why is a second chain needed for application routes when adding a custom `SecurityFilterChain` matching only Actuator?
+7. **Health:** When should `show-details: when-authorized` be used instead of `never`?
+8. **Sanitization:** What is the effect of combining `env.show-values: when-authorized` with `roles`?
+9. **Threat model:** Why is `heapdump` still sensitive despite supporting only HTTP GET?
+10. **Network:** Does a separate management port replace authentication? Describe an appropriate network policy.
+11. **JMX:** Why does configuring HTTP exposure not automatically protect JMX?
+12. **CSRF:** A POST to Actuator returns 403. How do you distinguish a CSRF failure from a missing role?
+13. **Spring Modulith:** Why should the module graph be restricted to developers/operators?
+14. **Upgrading:** A Boot 3.x application does not recognize `management.endpoints.access.max-permitted`. How should you handle this?
+15. **Testing:** Design a test verifying that a reader can GET metrics but cannot change log levels.
 
-## 22. Tổng kết
+## 22. Summary
 
-Giới hạn quyền đọc Actuator cần kết hợp nhiều lớp:
+Restricting Actuator read permissions requires combining multiple layers:
 
-- **Endpoint access** quyết định endpoint có khả dụng và operation nào được phép.
-- **Exposure** quyết định endpoint xuất qua HTTP hoặc JMX.
-- **Authentication/authorization** xác định ai được truy cập.
-- **Network boundary** giới hạn nguồn có thể kết nối.
-- **Sanitization** giảm nguy cơ lộ giá trị nhạy cảm trong response.
+- **Endpoint access** decides whether an endpoint is available and which operations are permitted.
+- **Exposure** decides whether an endpoint is published over HTTP or JMX.
+- **Authentication/authorization** determines who is allowed access.
+- **Network boundary** restricts which sources can connect.
+- **Sanitization** reduces the risk of exposing sensitive values in responses.
 
-Với Spring Boot 4.2, `management.endpoints.access.default: none` tạo chính sách opt-in; `management.endpoints.access.max-permitted: read-only` đặt trần quyền đọc cho toàn ứng dụng. Sau đó, expose đúng allowlist và dùng Spring Security role riêng cho operator/monitoring.
+With Spring Boot 4.2, `management.endpoints.access.default: none` establishes an opt-in baseline; `management.endpoints.access.max-permitted: read-only` sets a read-only ceiling across the application. Next, expose the exact allowlist and use dedicated Spring Security roles for operators/monitoring.
 
-Trong ứng dụng Spring Modulith, module graph, metrics và observability spans là tài sản vận hành có giá trị nhưng cũng có thể tiết lộ kiến trúc nội bộ. Chỉ cấp quyền cho người và hệ thống có nhu cầu, đồng thời bảo vệ riêng Prometheus, tracing backend và log store. Mục tiêu là để đội vận hành có đủ dữ liệu chẩn đoán trong khi quyền thao tác và phạm vi thông tin vẫn được kiểm soát.
+In a Spring Modulith application, the module graph, metrics, and observability spans are valuable operational assets that can also reveal internal architecture. Grant access only to people and systems with a genuine need, and separately secure Prometheus, tracing backends, and log stores. The goal is to give operations teams sufficient diagnostic data while keeping operational powers and information scope under control.
 
-### Tài liệu tham khảo chính thức
+### Official references
 
-1. [Spring Boot 4.2 — Endpoints: Access levels, exposure và security](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html).
-2. [Spring Boot 4.2 — Spring Security: custom SecurityFilterChain và EndpointRequest](https://docs.spring.io/spring-boot/reference/web/spring-security.html).
-3. [Spring Boot 4.2 — Monitoring and Management over HTTP: management port, address và SSL](https://docs.spring.io/spring-boot/reference/actuator/monitoring.html).
+1. [Spring Boot 4.2 — Endpoints: Access levels, exposure and security](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html).
+2. [Spring Boot 4.2 — Spring Security: custom SecurityFilterChain and EndpointRequest](https://docs.spring.io/spring-boot/reference/web/spring-security.html).
+3. [Spring Boot 4.2 — Monitoring and Management over HTTP: management port, address and SSL](https://docs.spring.io/spring-boot/reference/actuator/monitoring.html).
 4. [Spring Boot — Actuator Endpoint API](https://docs.spring.io/spring-boot/api/rest/actuator/index.html).
 5. [Spring Security — Servlet Authorization](https://docs.spring.io/spring-security/reference/servlet/authorization/authorize-http-requests.html).
 6. [Spring Security — CSRF Protection](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html).
-7. [Spring Modulith — Production-ready Features: Module Actuator và Observability](https://docs.spring.io/spring-modulith/reference/production-ready.html).
+7. [Spring Modulith — Production-ready Features: Module Actuator and Observability](https://docs.spring.io/spring-modulith/reference/production-ready.html).

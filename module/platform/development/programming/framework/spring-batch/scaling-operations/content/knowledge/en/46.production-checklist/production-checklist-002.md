@@ -1,91 +1,91 @@
-# Đã kiểm tra thread safety trước khi chạy Spring Batch trên production
+# Thread Safety Verified Before Running Spring Batch in Production
 
-Một Spring Batch job có thể chạy đúng khi xử lý tuần tự nhưng **đọc sai dữ liệu, mất bản ghi, ghi trùng hoặc không thể restart** khi bật nhiều thread. Lỗi không nhất thiết hiện ra dưới dạng exception: race condition có thể chỉ làm số đếm, thứ tự hoặc checkpoint bị lệch. Vì thế, mục **“Đã kiểm tra thread safety”** trong checklist production chỉ được đánh dấu hoàn tất khi có bằng chứng rằng mọi component và trạng thái chia sẻ đều an toàn trong **kiểu mở rộng thực tế** đang triển khai.
+A Spring Batch job can run correctly when processing sequentially yet **read corrupt data, drop records, write duplicates, or fail to restart** once multiple threads are enabled. Failures do not necessarily surface as exceptions: race conditions may simply skew counts, ordering, or checkpoints. Therefore, the **"Thread safety verified"** item on a production checklist can only be marked complete when there is evidence that every component and shared state is safe under the **actual scaling model** being deployed.
 
-Trong module **SPRING_BATCH_SCALING_OPERATIONS**, workload lớn có thể được mở rộng bằng multi-threaded step, parallel steps, partitioning, remote partitioning hoặc remote chunking. Bài này đưa ra quy trình rà soát, ví dụ Java, phương pháp thử tải và tiêu chí chấp nhận để hệ thống vừa tăng throughput vừa giữ đúng dữ liệu, retry/restart và khả năng vận hành.
+In the **SPRING_BATCH_SCALING_OPERATIONS** module, large workloads can be scaled using multi-threaded steps, parallel steps, partitioning, remote partitioning, or remote chunking. This guide provides a review workflow, Java examples, load-testing methods, and acceptance criteria so the system increases throughput while preserving data correctness, retry/restart capability, and operability.
 
-## 1. Thế nào là thread safety trong một Batch job?
+## 1. What Does Thread Safety Mean in a Batch Job?
 
-**Thread-safe** nghĩa là khi nhiều thread truy cập một đối tượng theo đúng contract được hỗ trợ, chương trình vẫn duy trì các bất biến của đối tượng và cho ra kết quả hợp lệ. Trong Spring Batch, điều này cần được xem ở **ba tầng khác nhau**:
+**Thread-safe** means that when multiple threads access an object according to its supported contract, the program preserves object invariants and produces valid results. In Spring Batch, this must be examined across **three distinct layers**:
 
-1. **Đối tượng Java:** có hay không có biến mutable được nhiều thread đọc/ghi, cấu trúc dữ liệu không an toàn hoặc thư viện không hỗ trợ truy cập đồng thời.
-2. **Trạng thái xử lý Batch:** cursor, vị trí file, page offset, `ExecutionContext`, số item đã commit và thông tin restart có được quản lý nhất quán không.
-3. **Tài nguyên và side effect:** connection, transaction, file đầu ra, khóa DB, API, message broker và dữ liệu đích có đáp ứng khi nhiều worker cùng hoạt động không.
+1. **Java objects:** whether mutable fields are read/written by multiple threads, whether unsafe data structures are used, or whether libraries lack concurrent access support.
+2. **Batch processing state:** whether cursors, file positions, page offsets, `ExecutionContext`, committed item counts, and restart metadata are managed consistently.
+3. **Resources and side effects:** whether connections, transactions, output files, DB locks, APIs, message brokers, and target data hold up when multiple workers run concurrently.
 
-Có thể **an toàn ở tầng Java nhưng vẫn sai nghiệp vụ**. Ví dụ sử dụng `AtomicLong` để phát sinh số thứ tự giữa 8 thread sẽ tránh race trên biến đếm, nhưng số thứ tự đó không bảo đảm đúng thứ tự đầu vào, bền vững qua crash hoặc đồng nhất với checkpoint. Tương tự, một writer dùng `ConcurrentHashMap` an toàn với thao tác map riêng lẻ vẫn có thể ghi trùng vào database nếu thiếu ràng buộc duy nhất và giao thức retry đúng.
+Code can be **safe at the Java level yet still wrong at the business level**. For example, using an `AtomicLong` to generate sequence numbers across 8 threads prevents a race on the counter variable, but those sequence numbers are not guaranteed to match input order, survive crashes, or align with checkpoints. Similarly, a writer using a `ConcurrentHashMap` that is safe for individual map operations can still insert duplicates into a database without unique constraints and a proper retry protocol.
 
-### Ví dụ một lỗi khó phát hiện
+### Example of a Subtle Bug
 
-Một singleton `ItemProcessor` giữ biến `currentCustomerId` và `runningTotal` để tính tổng từng khách hàng. Với một Step tuần tự, code có thể cho kết quả đúng nếu input được sắp xếp. Khi bật nhiều thread:
+A singleton `ItemProcessor` holds `currentCustomerId` and `runningTotal` fields to accumulate totals per customer. On a sequential Step, the code may produce right answers if the input is sorted. Once multiple threads are enabled:
 
-- Thread A đặt `currentCustomerId = 100`.
-- Thread B đặt `currentCustomerId = 200`.
-- Thread A cộng tiền của khách 100 vào tổng đang thuộc khách 200.
-- Job vẫn có thể báo `COMPLETED`, nhưng dữ liệu đã sai.
+- Thread A sets `currentCustomerId = 100`.
+- Thread B sets `currentCustomerId = 200`.
+- Thread A adds customer 100's amount into the total currently associated with customer 200.
+- The job may still report `COMPLETED`, yet the data is corrupted.
 
-**Cách xử lý đúng** phụ thuộc nghiệp vụ: biến processor thành phép biến đổi độc lập theo item, chia dữ liệu theo khóa khách hàng với ranh giới không chồng lấn, hoặc thực hiện bước tổng hợp được đồng bộ và kiểm soát transaction. Chỉ đặt `synchronized` quanh phương thức có thể che race nhưng biến phần xử lý thành tuần tự, không giải quyết mọi vấn đề về ordering/checkpoint.
+**The proper fix** depends on business logic: turn the processor into a stateless per-item transformation, partition data by customer key with non-overlapping boundaries, or perform aggregation in a synchronized, transaction-controlled step. Simply placing `synchronized` around the method may hide the race while serializing processing, and still fails to solve ordering or checkpoint issues.
 
-## 2. Xác định chính xác mô hình chạy song song
+## 2. Identify the Exact Parallel Execution Model
 
-Trước khi audit từng bean, cần trả lời **cái gì đang thực sự chạy đồng thời?** Các mô hình có phạm vi chia sẻ khác nhau.
+Before auditing each bean, answer: **what is actually running concurrently?** Different models have different sharing scopes.
 
-| Mô hình | Đơn vị chạy đồng thời | Điểm cần kiểm tra |
+| Model | Concurrent Execution Unit | Key Points to Inspect |
 | --- | --- | --- |
-| **Multi-threaded step** | Nhiều chunk trong **cùng một `StepExecution`** | Các callback reader/processor/writer có thể truy cập đồng thời; trạng thái checkpoint và thứ tự xử lý cần kiểm tra đặc biệt |
-| **Parallel steps** | Nhiều `StepExecution` của các Step khác nhau | Singleton bean, file, DB table, khóa nghiệp vụ, pool và listener có thể được dùng chung giữa các Step |
-| **Local partitioning** | Nhiều worker `StepExecution`, thường trên các thread của cùng JVM | Reader/writer được tạo riêng cho từng partition; không chồng lấn dữ liệu, state/checkpoint độc lập; singleton vẫn có thể dùng chung |
-| **Remote partitioning** | Các worker Step chạy trên nhiều process/node | Tính độc lập của worker, giao partition, redelivery, trạng thái JobRepository, side effect và idempotency |
-| **Remote chunking** | Chunk được gửi qua message đến các worker | Tác vụ nhận lại, trùng message, thứ tự kết quả, retry và tính an toàn khi nhiều message được xử lý đồng thời |
+| **Multi-threaded step** | Multiple chunks within the **same `StepExecution`** | Reader/processor/writer callbacks can be invoked concurrently; checkpoint state and processing order require special scrutiny |
+| **Parallel steps** | Multiple `StepExecution` instances of different Steps | Singleton beans, files, DB tables, business keys, pools, and listeners may be shared across Steps |
+| **Local partitioning** | Multiple worker `StepExecution` instances, usually on threads in the same JVM | Dedicated reader/writer created per partition; non-overlapping data, independent state/checkpoints; singletons can still be shared |
+| **Remote partitioning** | Worker Steps running across multiple processes/nodes | Worker independence, partition assignment, redelivery, JobRepository state, side effects, and idempotency |
+| **Remote chunking** | Chunks sent over messaging to workers | Re-delivery, duplicate messages, result ordering, retries, and safety under concurrent message processing |
 
-**Điểm thường bị hiểu sai:** `@StepScope` nghĩa là **một instance theo `StepExecution`**, không phải một instance cho mỗi thread. Với multi-threaded step, nhiều thread có thể cùng sử dụng một bean step-scoped vì chúng thuộc cùng `StepExecution`. Với partitioning, mỗi worker partition thường có `StepExecution` riêng, nên `@StepScope` là cách phù hợp để tạo reader có trạng thái riêng cho từng partition.
+**A common misconception:** `@StepScope` means **one instance per `StepExecution`**, not one instance per thread. In a multi-threaded step, multiple threads share the same step-scoped bean because they belong to the same `StepExecution`. In partitioning, each worker partition normally has its own `StepExecution`, making `@StepScope` appropriate for creating a dedicated stateful reader per partition.
 
 ```mermaid
 flowchart TB
-    A["Chọn chiến lược mở rộng"] --> B{"Kiểu thực thi?"}
-    B -->|"Multi-threaded step"| C["Cùng StepExecution\nRà soát callback và state dùng chung"]
-    B -->|"Parallel steps"| D["Nhiều StepExecution\nRà soát singleton và tài nguyên giao nhau"]
-    B -->|"Partitioning"| E["StepExecution từng partition\nRà soát StepScope và phạm vi dữ liệu"]
-    B -->|"Remote worker"| F["Nhiều process/message\nRà soát redelivery và idempotency"]
-    C --> G["Kiểm thử đồng thời + restart + đối soát"]
+    A["Choose scaling strategy"] --> B{"Execution model?"}
+    B -->|"Multi-threaded step"| C["Same StepExecution\nAudit callbacks and shared state"]
+    B -->|"Parallel steps"| D["Multiple StepExecutions\nAudit singletons and overlapping resources"]
+    B -->|"Partitioning"| E["Per-partition StepExecution\nAudit StepScope and data boundaries"]
+    B -->|"Remote worker"| F["Multiple processes/messages\nAudit redelivery and idempotency"]
+    C --> G["Concurrency + restart + reconciliation tests"]
     D --> G
     E --> G
     F --> G
 ```
 
-Không nên kết luận một component an toàn chỉ vì một lần benchmark 8 thread không ném exception. Thread safety phải được đánh giá bằng **contract của component, thiết kế trạng thái và kiểm thử có đối soát dữ liệu**.
+Do not conclude a component is safe simply because one 8-thread benchmark did not throw an exception. Thread safety must be evaluated through **component contracts, state design, and testing with data reconciliation**.
 
-## 3. Lập bản đồ đối tượng và trạng thái chia sẻ
+## 3. Map Objects and Shared State
 
-Với mỗi Step, lập bảng kiểm kê cho tất cả bean thuộc tuyến xử lý: `ItemReader`, `ItemProcessor`, `ItemWriter`, `ItemStream`, listener, service, client, transaction helper, cache, logger tùy chỉnh và các thành phần dùng để điều phối.
+For each Step, build an inventory table covering every bean in the processing pipeline: `ItemReader`, `ItemProcessor`, `ItemWriter`, `ItemStream`, listeners, services, clients, transaction helpers, caches, custom loggers, and coordination components.
 
-| Thành phần | Dấu hiệu cần xem | Hướng xử lý thường dùng |
+| Component | Signals to Inspect | Common Remedies |
 | --- | --- | --- |
-| Reader có cursor/offset/page index | `read()` thay đổi vị trí nội bộ; `open/update/close` quản lý checkpoint | Một reader mỗi partition; hoặc sử dụng giải pháp đồng bộ phù hợp sau khi đánh giá giới hạn restart |
-| Processor có field mutable | Bộ đếm, bộ tích lũy, parser, collection, biến `lastProcessedId` | Làm stateless; dùng immutable value object hoặc trạng thái riêng theo partition |
-| Writer giữ buffer/cache | Danh sách chờ flush, writer file, đối tượng session/connection | Writer an toàn đồng thời hoặc mỗi partition một writer riêng; commit/flush đúng transaction |
-| Service singleton | Mutable list/map, mutable formatter, trạng thái tạm theo request | Không giữ state theo item trên singleton; dùng cấu trúc phù hợp và kiểm tra tính nguyên tử của nghiệp vụ |
-| Listener/interceptor | Có thể được gọi từ nhiều thread trong Step | Timer/counter an toàn; không ghi field chung thiếu đồng bộ |
-| `ExecutionContext` | Chứa offset/last ID hoặc dữ liệu checkpoint | Để lifecycle Batch quản lý; tránh nhiều thread sửa cùng key dựa trên giả định thứ tự |
-| Database client | `DataSource` pool thường chia sẻ được; một `Connection` / cursor cụ thể không dùng chung tùy tiện | Mỗi transaction lấy connection phù hợp; kiểm tra pool và isolation |
-| File/output destination | Nhiều worker ghi chung file, cùng object key, cùng bảng đích | File riêng theo partition rồi merge, hoặc cơ chế ghi đồng thời được chứng minh an toàn |
-| Message/API client | Thư viện client có contract về concurrency; timeout/retry | Xem contract của client, idempotency key, rate limit và giới hạn in-flight |
+| Reader with cursor/offset/page index | `read()` mutates internal position; `open/update/close` manage checkpoints | One reader per partition; or use an appropriate synchronized solution after assessing restart limitations |
+| Processor with mutable fields | Counters, accumulators, parsers, collections, `lastProcessedId` fields | Make stateless; use immutable value objects or partition-isolated state |
+| Writer holding buffers/caches | Pending flush lists, file writers, session/connection objects | Concurrency-safe writer or one writer per partition; flush/commit aligned with transactions |
+| Singleton service | Mutable lists/maps, mutable formatters, temporary per-request state | Keep no per-item state on singletons; use thread-safe structures and verify business atomicity |
+| Listener/interceptor | May be called from multiple threads within a Step | Thread-safe timers/counters; never write shared fields without synchronization |
+| `ExecutionContext` | Holds offset/last ID or checkpoint data | Let Batch lifecycle manage it; avoid multiple threads mutating the same key with ordering assumptions |
+| Database client | A `DataSource` pool is typically shareable; a specific `Connection` / cursor must not be shared arbitrarily | Acquire connection per transaction; check pool sizing and isolation |
+| File/output destination | Multiple workers writing to the same file, object key, or target table | Separate files per partition then merge, or a proven concurrency-safe write mechanism |
+| Message/API client | Client library concurrency contract; timeouts/retries | Verify client contract, idempotency keys, rate limits, and in-flight caps |
 
-Trong bảng audit, không chỉ ghi “thread-safe: yes/no”. Cần ghi **tại sao**: class/bean scope, ai gọi, số thread tối đa, field nào mutable, cách xử lý khi crash, và bằng chứng test hoặc tài liệu API. Khi không xác định được contract thread safety của một thư viện, phải coi đó là vấn đề chưa được đóng.
+In the audit table, do not just write "thread-safe: yes/no". Document **why**: class/bean scope, callers, max threads, which fields are mutable, crash behavior, and test evidence or API documentation. Whenever a library's thread-safety contract cannot be confirmed, treat it as an open issue.
 
-### Câu hỏi bắt buộc cho mỗi component
+### Mandatory Questions for Every Component
 
-1. **Ai sở hữu state?** State được tạo cho item, chunk, thread, StepExecution, JobExecution hay toàn ứng dụng?
-2. **Có đường ghi từ nhiều thread không?** Bao gồm callback chính, listener, retry, skip, timer và shutdown hook.
-3. **Phép biến đổi có phụ thuộc thứ tự không?** Nếu có, mô hình song song có giữ được thứ tự đó không?
-4. **State có phải checkpoint không?** Nếu crash sau commit hay rollback, liệu giá trị được ghi vào `ExecutionContext` có còn đại diện đúng?
-5. **Transaction bao phủ side effect nào?** DB write, file, HTTP và message có thể thuộc các giao thức commit khác nhau.
-6. **Dữ liệu đích có idempotent không?** Khi cùng item/chunk được thực thi lại, kết quả có bị nhân đôi không?
+1. **Who owns the state?** Is state scoped to an item, chunk, thread, StepExecution, JobExecution, or the entire application?
+2. **Are there write paths from multiple threads?** Include main callbacks, listeners, retries, skips, timers, and shutdown hooks.
+3. **Does the transformation depend on order?** If so, does the parallel model preserve that order?
+4. **Is the state a checkpoint?** If a crash happens after commit or rollback, does the value persisted in `ExecutionContext` still accurately represent progress?
+5. **Which side effects are covered by the transaction?** DB writes, files, HTTP calls, and messages may follow different commit protocols.
+6. **Is the target destination idempotent?** When the same item/chunk is re-executed, will results be duplicated?
 
-## 4. Phân biệt stateless, immutable và thread-safe
+## 4. Distinguish Stateless, Immutable, and Thread-Safe
 
-Cách giảm rủi ro hiệu quả nhất là thiết kế đường xử lý như một phép biến đổi **stateless**: dữ liệu đầu ra chỉ phụ thuộc dữ liệu đầu vào và cấu hình bất biến, không phụ thuộc field được viết bởi lời gọi trước.
+The most effective way to reduce risk is designing the processing pipeline as a **stateless** transformation: output depends solely on input data and immutable configuration, never on fields written by previous invocations.
 
-### Ví dụ processor an toàn khi gọi đồng thời
+### Example of a Concurrency-Safe Processor
 
 ```java
 import java.math.BigDecimal;
@@ -99,7 +99,7 @@ record NormalizedOrder(long id, LocalDate date, BigDecimal amount) {}
 public final class NormalizeOrderProcessor
         implements ItemProcessor<RawOrder, NormalizedOrder> {
 
-    // DateTimeFormatter là immutable và dùng đồng thời được.
+    // DateTimeFormatter is immutable and safe for concurrent use.
     private static final DateTimeFormatter DATE_FORMAT =
             DateTimeFormatter.ISO_LOCAL_DATE;
 
@@ -115,9 +115,9 @@ public final class NormalizeOrderProcessor
 }
 ```
 
-Mỗi lời gọi tạo giá trị kết quả mới; không có field thay đổi giữa các lần `process()`. `record` và `BigDecimal` trong ví dụ là immutable. Để kết luận toàn bộ processor an toàn, vẫn cần kiểm tra các dependency được gọi bên trong (ví dụ formatter custom, repository hoặc cache).
+Each invocation produces a new output value; no fields change between `process()` calls. Both `record` and `BigDecimal` in this example are immutable. To declare the entire processor safe, you must still audit any dependencies called inside it (such as custom formatters, repositories, or caches).
 
-### Ví dụ anti-pattern
+### Anti-Pattern Example
 
 ```java
 import java.text.SimpleDateFormat;
@@ -135,29 +135,29 @@ public final class UnsafeDateProcessor implements ItemProcessor<String, Date> {
 }
 ```
 
-`SimpleDateFormat` có trạng thái mutable và không được thiết kế để dùng chung giữa nhiều thread. Một singleton processor như trên có thể xử lý sai hoặc ném exception bất thường khi chạy đồng thời. Có thể thay bằng `DateTimeFormatter`, hoặc tạo parser độc lập theo lời gọi nếu phù hợp.
+`SimpleDateFormat` holds mutable internal state and is not designed to be shared across threads. A singleton processor like this can silently corrupt parsed dates or throw unexpected exceptions under concurrency. Replace it with `DateTimeFormatter`, or instantiate a dedicated parser per call if needed.
 
-**Lưu ý:** `synchronized` chỉ bảo vệ đoạn code được đồng bộ và có thể làm giảm throughput. Nó không tự giải quyết shared mutable state ở dependency khác, tính đúng đắn của transaction, ordering hay checkpoint. `ThreadLocal` có thể tách một số dữ liệu theo thread nhưng dễ gây rò rỉ trạng thái khi thread pool tái sử dụng thread; đồng thời không thay thế `StepExecution` hoặc context của Batch.
+**Note:** `synchronized` only guards the synchronized block and can degrade throughput. It does not automatically fix shared mutable state in other dependencies, transaction correctness, ordering, or checkpoints. `ThreadLocal` can isolate certain per-thread data, but risks state leaks when thread pools reuse threads, and it does not replace `StepExecution` or Batch context.
 
-## 5. Audit ItemReader và cơ chế checkpoint
+## 5. Audit ItemReader and Checkpoint Mechanisms
 
-Reader là một trong các nguồn lỗi lớn nhất khi bật multi-threaded step vì nhiều implementation giữ trạng thái như cursor, số hàng, số trang hoặc vị trí file.
+Readers are one of the biggest sources of bugs when enabling a multi-threaded step because many implementations maintain state such as cursors, row counts, page numbers, or file positions.
 
-### 5.1. Đọc tuần tự an toàn không đồng nghĩa đọc song song an toàn
+### 5.1. Safe Sequential Reading Does Not Mean Safe Parallel Reading
 
-Những điểm cần xem theo implementation thực tế:
+Points to examine against the actual implementation:
 
-- Reader có giữ `ResultSet`/cursor, `currentItemCount` hoặc iterator không?
-- Có lời gọi `read()` chồng lấn giữa các thread không?
-- `ItemStream.open()`, `update()` và `close()` được gọi khi nào so với các lần `read()`?
-- `ExecutionContext` được cập nhật bằng trạng thái nào, và trạng thái đó có phù hợp với **phần dữ liệu đã commit** không?
-- Nếu item được đọc trước nhưng chunk chứa nó rollback, restart có thể đọc lại đúng tập item chưa commit không?
+- Does the reader hold a `ResultSet`/cursor, `currentItemCount`, or iterator?
+- Can `read()` calls overlap across threads?
+- When are `ItemStream.open()`, `update()`, and `close()` invoked relative to `read()` calls?
+- What state is written to `ExecutionContext`, and does that state match the **actually committed data**?
+- If an item is read ahead and its chunk rolls back, will a restart re-read the exact set of uncommitted items?
 
-Một decorator như `SynchronizedItemStreamReader` có thể tuần tự hóa truy cập `read()` cho delegate phù hợp, nhưng **không được xem là đảm bảo restartability** của multi-threaded step. Thứ tự item đã đọc và thứ tự chunk hoàn tất/commit có thể khác nhau; một checkpoint theo vị trí đọc không nhất thiết mô tả đúng tất cả item đã commit. Tài liệu của Spring Batch cũng cảnh báo về giới hạn restart khi dùng một số reader đồng bộ trong mô hình xử lý này. Cần chứng minh cơ chế restart bằng thử nghiệm lỗi giữa chừng.
+A decorator such as `SynchronizedItemStreamReader` can serialize `read()` access for a compatible delegate, but **must not be assumed to guarantee restartability** in a multi-threaded step. The order in which items are read and the order in which chunks complete and commit can diverge; a read-position checkpoint does not necessarily describe all committed items accurately. Spring Batch documentation also warns about restart limitations when using synchronized readers in this execution model. Restart behavior must be proven via mid-run failure tests.
 
-### 5.2. Partition reader có trạng thái riêng
+### 5.2. Partition Readers with Isolated State
 
-Với dữ liệu chia partition không chồng lấn, mỗi worker Step có thể nhận tập đầu vào và reader riêng. Ví dụ Spring Batch 5+:
+With non-overlapping partitioned data, each worker Step can receive its own input slice and dedicated reader. Spring Batch 5+ example:
 
 ```java
 import javax.sql.DataSource;
@@ -197,266 +197,266 @@ public JdbcCursorItemReader<RawOrder> partitionReader(
 }
 ```
 
-Đoạn trên là ví dụ cấu hình bean, giả định `RawOrder` đã được khai báo và phần staging đã có `bucket_id`. `@StepScope` tạo một reader theo từng **worker StepExecution**, nên có state riêng trong local/remote partitioning. Để restart đúng, vẫn phải bảo đảm:
+This snippet is an example bean configuration assuming `RawOrder` is declared and the staging table already contains `bucket_id`. `@StepScope` creates one reader per **worker StepExecution**, giving each partition isolated state in local or remote partitioning. For correct restarts, you must still ensure:
 
-- Phạm vi dữ liệu mỗi bucket **không giao nhau** và bao phủ toàn bộ batch.
-- `batchId`, số bucket, quy tắc hash và snapshot dữ liệu không thay đổi khi restart job instance.
-- `ORDER BY id` dùng một khóa xác định, duy nhất trong phạm vi được đọc.
-- Nguồn dữ liệu không chèn/xóa làm thay đổi vị trí checkpoint khi job đang chạy hoặc restart; nếu không đảm bảo được, cân nhắc checkpoint theo khóa/bảng điều phối công việc.
+- Each bucket's data range is **disjoint** and covers the entire batch.
+- `batchId`, bucket count, hash rule, and data snapshot remain unchanged across restarts of the job instance.
+- `ORDER BY id` uses a deterministic key that is unique within the read scope.
+- The source data does not undergo inserts/deletes that shift checkpoint positions during execution or restart; otherwise, consider key-based checkpoints or a work-coordination table.
 
-**Không áp dụng lập luận này cho multi-threaded step chỉ bằng cách thêm `@StepScope`:** nhiều thread trong cùng StepExecution vẫn sử dụng cùng reader.
+**Do not apply this reasoning to a multi-threaded step simply by adding `@StepScope`:** multiple threads in the same StepExecution still share the same reader.
 
-## 6. Audit ItemProcessor, ItemWriter và listener
+## 6. Audit ItemProcessor, ItemWriter, and Listeners
 
 ### ItemProcessor
 
-Đối với processor, ưu tiên:
+For processors, prefer:
 
-- Chỉ sử dụng biến cục bộ trong `process()` và dependency immutable/thread-safe.
-- Không giữ `lastItem`, `currentTenant`, buffer hoặc tổng cộng dồn trong singleton processor nếu nhiều thread truy cập.
-- Nếu gọi API, giới hạn concurrency, timeout và retry; client có thể hỗ trợ multi-thread nhưng API đích vẫn có rate limit.
-- Việc filter bằng cách trả `null` phải độc lập với thứ tự hoặc trạng thái từ lời gọi khác, trừ khi có cơ chế bảo vệ đúng thiết kế.
+- Using only local variables inside `process()` and immutable/thread-safe dependencies.
+- Never storing `lastItem`, `currentTenant`, buffers, or running totals on a singleton processor accessed by multiple threads.
+- When calling APIs, capping concurrency, timeouts, and retries; the client library may be thread-safe while the target API still enforces rate limits.
+- Filtering by returning `null` must be independent of ordering or state from prior calls, unless explicitly protected by design.
 
 ### ItemWriter
 
-Writer cần được kiểm tra ở cả API Java và side effect:
+Writers must be checked for both Java API safety and side effects:
 
-- Có giữ buffer mutable, writer file, stream hoặc session để nhiều thread dùng chung không?
-- Có thể có hai chunk ghi cùng một khóa nghiệp vụ hoặc cùng một đoạn file không?
-- Có cơ chế idempotency hoặc unique constraint khi retry sau lỗi không rõ commit thành công?
-- Có cấu hình transaction phù hợp với DB, và có side effect nằm ngoài transaction (HTTP, file, queue) không?
-- Có đồng bộ writer mà vô tình làm toàn bộ Step trở về tuần tự hoặc tạo lock contention không?
+- Does it hold mutable buffers, file writers, streams, or sessions shared across threads?
+- Can two chunks write the same business key or the same file segment?
+- Is there an idempotency mechanism or unique constraint when retrying after an ambiguous commit error?
+- Are DB transactions configured properly, and are there non-transactional side effects (HTTP, files, queues)?
+- Does synchronizing the writer accidentally serialize the entire Step or create lock contention?
 
-Ví dụ: 8 worker cùng upsert vào bảng tổng hợp theo `account_id` có thể tranh chấp lock hoặc ghi đè logic nếu cập nhật dựa trên giá trị đọc trước đó. Một câu SQL atomic, locking/optimistic locking hoặc phân vùng theo account có thể cần thiết tùy bài toán. `synchronized` trong một JVM không bảo vệ khi worker chuyển sang nhiều JVM.
+For example, 8 workers upserting into a summary table by `account_id` may contend on locks or overwrite logic if updates rely on previously read values. An atomic SQL statement, pessimistic/optimistic locking, or partitioning by account may be necessary depending on the problem. `synchronized` inside one JVM provides no protection once workers span multiple JVMs.
 
-### Listener và helper
+### Listeners and Helpers
 
-Các callback như `ItemReadListener`, `ItemProcessListener`, `ItemWriteListener` hoặc `ChunkListener` có thể chạy trong các thread liên quan đến xử lý chunk. Tránh ghi vào `ArrayList`, `HashMap`, counter kiểu `long++` hoặc bean singleton mutable không đồng bộ. Khi đo metric, dùng bộ đếm/timer thread-safe của thư viện; không coi bộ đếm tự viết là số liệu có thể khôi phục sau crash.
+Callbacks such as `ItemReadListener`, `ItemProcessListener`, `ItemWriteListener`, or `ChunkListener` can run on threads involved in chunk processing. Avoid writing to unsynchronized `ArrayList`, `HashMap`, `long++` counters, or mutable singleton beans. For metrics, use thread-safe library counters/timers; never treat in-memory custom counters as crash-recoverable data.
 
-Một `AtomicLong` dùng cho số lượng callback **có thể đủ an toàn ở mức cộng đếm**, nhưng vẫn chỉ là bộ đếm trong RAM. Nó không phải số item đã commit, không tồn tại sau restart và không thay thế `StepExecution.readCount`, `writeCount` hay dữ liệu đối soát ở đích.
+An `AtomicLong` counting callback invocations **may be safe for basic counting**, but remains an in-memory counter only. It does not represent committed items, does not survive restarts, and does not replace `StepExecution.readCount`, `writeCount`, or target-side reconciliation.
 
-## 7. Phân biệt an toàn của database với an toàn của bean
+## 7. Distinguish Database Safety from Bean Safety
 
-Trong nhiều ứng dụng Spring, bean `DataSource`/connection pool được dùng chung theo thiết kế; điều này khác với việc **chia sẻ một `Connection`, `ResultSet`, `EntityManager` hoặc cursor mutable cụ thể** giữa các worker.
+In many Spring applications, a `DataSource`/connection pool bean is shared by design; that is very different from **sharing a specific `Connection`, `ResultSet`, `EntityManager`, or mutable cursor** across workers.
 
-Một số yêu cầu cần kiểm tra:
+Checklist items to verify:
 
-| Điểm kiểm tra | Vì sao cần |
+| Check Item | Why It Matters |
 | --- | --- |
-| Transaction được tạo đúng theo chunk và thread thực thi | Trạng thái transaction thường gắn với context thực thi; không truyền connection/session tùy tiện sang thread khác |
-| Mỗi worker dùng reader/cursor độc lập | Tránh tranh chấp vị trí đọc và lifecycle |
-| Connection pool đủ cho tổng số Step/worker đang chạy | Nếu cạn pool, tất cả worker có thể chờ hoặc timeout dù code Java thread-safe |
-| Lock/isolation phù hợp với nghiệp vụ | Tránh lost update, deadlock và phantom/snapshot khác kỳ vọng |
-| Truy vấn có index và phân hoạch dữ liệu rõ ràng | Nhiều worker quét lại cùng dữ liệu có thể làm DB nghẽn |
-| Khóa nghiệp vụ/unique constraint ở dữ liệu đích | Hạn chế ghi trùng khi retry/restart hoặc message bị giao lại |
+| Transactions created properly per chunk and execution thread | Transaction state is typically bound to the execution context; never pass connections/sessions arbitrarily across threads |
+| Each worker uses an independent reader/cursor | Prevents contention on read positions and lifecycle |
+| Connection pool sized for all concurrent Steps/workers | If the pool is exhausted, all workers wait or time out even when Java code is thread-safe |
+| Lock/isolation level matches business requirements | Prevents lost updates, deadlocks, and unexpected phantom/snapshot reads |
+| Indexed queries and clean data partitioning | Multiple workers re-scanning the same data can saturate the DB |
+| Business keys/unique constraints on target data | Prevents duplicate writes on retry, restart, or message redelivery |
 
-Ví dụ một job có 12 partition đồng thời, mỗi partition dùng một connection để đọc bằng cursor và có thể thêm connection cho transaction ghi hoặc metadata. **Không được mặc định pool 12 connection là đủ**; phải đo số connection đồng thời, thời gian chờ lấy connection và luồng truy cập JobRepository, writer, reader thực tế.
+For example, a job with 12 concurrent partitions where each uses a connection for cursor reading plus connections for write transactions or metadata: **never assume a 12-connection pool is enough**; measure peak concurrent connections, connection wait times, and actual access flows across JobRepository, writers, and readers.
 
-Đặt giới hạn executor, database pool và API concurrency theo tài nguyên chung của ứng dụng. Một code path thread-safe nhưng chạy 200 thread vào database chỉ chịu được 20 connection sẽ gây quá tải chứ không tạo thêm năng lực.
+Cap executors, database pools, and API concurrency according to shared system limits. A thread-safe code path pushing 200 threads onto a database that handles 20 connections creates overload rather than extra throughput.
 
-## 8. Kiểm tra theo từng kiến trúc mở rộng
+## 8. Checks by Scaling Architecture
 
-### 8.1. Multi-threaded step
+### 8.1. Multi-Threaded Step
 
-Đây là tình huống cần thận trọng nhất với reader có trạng thái. Những thread chạy chunk khác nhau có thể gọi reader, processor, writer và listener của cùng một StepExecution.
+This model requires the greatest care with stateful readers. Threads processing different chunks can invoke the reader, processor, writer, and listeners of the same StepExecution.
 
-**Tiêu chí kiểm tra:**
+**Verification criteria:**
 
-1. Reader có hỗ trợ truy cập đồng thời hoặc có cách tuần tự hóa chính xác không?
-2. Việc đọc trước một item rồi commit chunk khác trước có làm sai checkpoint không?
-3. Writer và processor dùng chung có thật sự reentrant không?
-4. Có phụ thuộc vào thứ tự item hay thứ tự commit không?
-5. Sau restart, tập item ở đích có đúng khi một số chunk đã commit và một số chunk đang dở?
+1. Does the reader support concurrent access or have a proper serialization mechanism?
+2. Can reading an item ahead and committing a different chunk earlier corrupt the checkpoint?
+3. Are the shared writer and processor genuinely reentrant?
+4. Is there any dependency on item order or commit order?
+5. After restart, is the target item set exact when some chunks committed and others were in flight?
 
-Nếu không chứng minh được điểm 2 và 5 với reader đang dùng, nên cân nhắc **partitioning theo phạm vi dữ liệu cố định** hoặc một cơ chế phân phối công việc khác có khả năng restart rõ ràng hơn.
+If items 2 and 5 cannot be proven with your current reader, consider **fixed-range partitioning** or another distribution model with clear restart semantics.
 
-### 8.2. Parallel steps
+### 8.2. Parallel Steps
 
-Mỗi Step có StepExecution riêng, nhưng vẫn có thể dùng chung một singleton repository, output file, service hoặc bảng dữ liệu. Các Step cần có phạm vi đầu vào/đầu ra và ràng buộc dữ liệu rõ ràng.
+Each Step has its own StepExecution, yet Steps may still share a singleton repository, output file, service, or database table. Steps need clear input/output boundaries and data constraints.
 
-**Ví dụ lỗi:** hai Step cùng ghi một file CSV bằng một writer singleton không có điều phối thứ tự. Có thể xảy ra dòng bị xen kẽ hoặc dữ liệu ghi không hoàn chỉnh. Cách thường dễ kiểm tra hơn là mỗi Step ghi một file riêng, sau đó chạy bước merge khi cả hai hoàn tất thành công.
+**Failure example:** two Steps writing to the same CSV file through a singleton writer without ordering coordination can interleave lines or produce incomplete output. An easier-to-verify approach is having each Step write a separate file, followed by a merge step once both complete successfully.
 
-### 8.3. Local partitioning
+### 8.3. Local Partitioning
 
-Mỗi worker partition nên có reader/writer state riêng, đầu vào không chồng lấn, tên partition ổn định để Spring Batch liên kết trạng thái khi restart.
+Each worker partition should have isolated reader/writer state, non-overlapping inputs, and stable partition names so Spring Batch can re-associate state on restart.
 
-**Ví dụ:** partition theo `floorMod(hash(orderId), 32)`. 32 bucket là tập công việc logic, còn 8 thread là mức đồng thời. Dù chỉ chạy 8 thread, mỗi bucket cần được ánh xạ nhất quán theo cùng khóa, cùng thuật toán và cùng số bucket xuyên suốt vòng đời job instance.
+**Example:** partitioning via `floorMod(hash(orderId), 32)`. The 32 buckets form the logical work units, while 8 threads control concurrency. Even with 8 threads, each bucket must map consistently using the same key, algorithm, and bucket count throughout the job instance's lifecycle.
 
-Kiểm tra một bucket lỗi rồi restart xem chỉ những phần việc cần thiết được xử lý lại và đầu ra không trùng. Việc một item thuộc đúng một partition **không** bảo đảm chỉ có một lần thực thi callback: rollback/retry vẫn có thể chạy lại.
+Force a failure in one bucket and restart to verify that only the required work is re-processed and outputs are not duplicated. Assigning an item to a single partition **does not** guarantee single callback execution: rollbacks and retries can still replay it.
 
-### 8.4. Remote partitioning và remote chunking
+### 8.4. Remote Partitioning and Remote Chunking
 
-Khi chuyển việc sang nhiều JVM:
+When distributing work across multiple JVMs:
 
-- Không còn cơ chế `synchronized`/`ReentrantLock` trong một process để bảo vệ dữ liệu ở process khác.
-- Message có thể được gửi lại sau timeout hoặc lỗi xác nhận; cần xác định delivery semantics của broker/hệ điều phối.
-- Worker phải có cấu hình và logic tương thích, khóa idempotency/unique key rõ ràng.
-- Cần giới hạn số message/partition đang xử lý và hàng đợi, quan sát việc nghẽn theo từng worker.
-- Trạng thái job/partition và dữ liệu đầu ra phải được kiểm tra sau restart, worker crash hoặc network partition.
+- In-process `synchronized`/`ReentrantLock` no longer protects data across different processes.
+- Messages can be redelivered after timeouts or ack failures; understand broker/orchestrator delivery semantics.
+- Workers must run compatible configurations and logic, with explicit idempotency/unique keys.
+- Cap in-flight messages/partitions and queue backlog, and monitor bottlenecks per worker.
+- Verify job/partition state and final output after restarts, worker crashes, or network partitions.
 
-**Nguyên tắc:** thread safety ở phạm vi JVM là **điều kiện cần của một số mô hình**, nhưng tính đúng đắn phân tán còn phụ thuộc tính bất biến của dữ liệu, transaction, giao nhận message, idempotency và cách đối soát.
+**Principle:** JVM-level thread safety is a **necessary condition for several models**, while distributed correctness also depends on data immutability, transactions, message delivery semantics, idempotency, and reconciliation.
 
-## 9. Chiến lược kiểm thử thread safety trước production
+## 9. Pre-Production Thread Safety Testing Strategy
 
-Code review không đủ. Cần kiểm tra các giả định dưới áp lực đồng thời và lỗi chủ động. Thực hiện trên dữ liệu thử đại diện, độc lập với dữ liệu production.
+Code review alone is insufficient. Assumptions must be tested under concurrent load and deliberate fault injection on a representative test dataset isolated from production.
 
-### 9.1. Chuẩn bị bộ dữ liệu có thể đối chiếu
+### 9.1. Prepare a Reconcilable Dataset
 
-Tạo tập đầu vào cố định với:
+Build a fixed input dataset containing:
 
-- Khóa item duy nhất, phân bố đều và một số khóa “nóng”.
-- Bản ghi hợp lệ, bản ghi bị filter, bản ghi phát sinh retry/skip theo chính sách.
-- Trường nghiệp vụ có thể tính tổng/checksum độc lập để phát hiện sai lệch.
-- Mỗi bản ghi có ID ổn định để biết item nào thiếu, trùng hoặc bị gán sai kết quả.
+- Unique item keys, evenly distributed plus several "hot" keys.
+- Valid records, filtered records, and records triggering retry/skip policies.
+- Business fields suitable for independent sums/checksums to detect discrepancies.
+- Stable IDs on every record so missing, duplicate, or mismatched items can be traced.
 
-Kỳ vọng đầu ra cần được tính từ một **oracle độc lập**, chẳng hạn chạy tuần tự đáng tin cậy hoặc phép tính dữ liệu tham chiếu. Không xác nhận đúng dữ liệu chỉ bằng việc `BatchStatus.COMPLETED`.
+Expected outputs should come from an **independent oracle**, such as a trusted sequential run or reference computation. Never validate data accuracy solely from `BatchStatus.COMPLETED`.
 
-### 9.2. Chạy các ma trận concurrency
+### 9.2. Run a Concurrency Test Matrix
 
-| Lần thử | Điều kiện | Điều cần chứng minh |
+| Test Case | Condition | What Must Be Proven |
 | --- | --- | --- |
-| Baseline | 1 worker, dữ liệu cố định | Tính đúng đắn và thông lượng tham chiếu |
-| Concurrency thấp | 2–4 worker | Kết quả bằng baseline, không xuất hiện lỗi chia sẻ |
-| Concurrency mục tiêu | Số thread/partition dự kiến production | Không mất/trùng item, tài nguyên trong giới hạn |
-| Burst hoặc cao hơn mục tiêu có kiểm soát | Tăng số tác vụ đồng thời, chờ DB/API | Hệ thống báo quá tải rõ ràng, không phá dữ liệu |
-| Retry/rollback | Cố ý lỗi ở processor/writer | Tập dữ liệu đầu ra đúng sau retry theo chính sách |
-| Restart | Dừng job/worker giữa chừng rồi chạy lại | Checkpoint và output khớp kỳ vọng |
-| Giao lại message | Với kiến trúc phân tán | Tác vụ trùng không sinh side effect trùng |
-| Chạy lặp nhiều lần | Khởi động job mới trên snapshot tương đương | Không có lỗi không ổn định, không rò rỉ tài nguyên |
+| Baseline | 1 worker, fixed dataset | Correctness and reference throughput |
+| Low concurrency | 2–4 workers | Results match baseline, no sharing bugs appear |
+| Target concurrency | Planned production thread/partition count | No missing/duplicate items, resources within limits |
+| Burst or controlled overload | Higher concurrency, slow DB/API waits | System signals overload cleanly without corrupting data |
+| Retry/rollback | Intentional failures in processor/writer | Final output dataset matches retry/skip policies |
+| Restart | Kill job/worker mid-run then restart | Checkpoints and outputs match expectations |
+| Message redelivery | For distributed architectures | Duplicate deliveries produce no duplicate side effects |
+| Repeated runs | Launch fresh jobs on equivalent snapshots | No flaky failures, no resource leaks |
 
-Với test concurrency, nên dùng đồng bộ thời điểm bắt đầu giữa các thread, ví dụ `CountDownLatch` hoặc `CyclicBarrier`, để tăng xác suất các thao tác xảy ra chồng lấn. Các test ngẫu nhiên đơn lẻ **không chứng minh tuyệt đối** không có race; cần kết hợp code review, contract API, test stress lặp và đối soát.
+In concurrency tests, synchronize thread start times using `CountDownLatch` or `CyclicBarrier` to increase the likelihood of overlapping operations. Isolated ad-hoc tests **do not prove absolute absence of races**; combine code review, API contracts, repeated stress tests, and data reconciliation.
 
-### 9.3. Đối soát kết quả
+### 9.3. Reconcile Results
 
-Giả sử input có N item với khóa duy nhất, K item được filter theo quy tắc và S item bị skip theo chính sách. Với workload đơn giản mỗi item hợp lệ tạo một output, số lượng output kỳ vọng là:
+Suppose the input has N items with unique keys, K items filtered by business rules, and S items skipped by policy. For a simple workload where each valid item yields one output, the expected output count is:
 
 \[
 N_{\text{output}} = N - K - S
 \]
 
-Công thức chỉ đúng nếu mỗi item được tính một lần vào từng tập, không có thao tác nhân bản/hợp nhất output và không có side effect khác. Đối với ETL có join, aggregate hoặc một input sinh nhiều output, phải định nghĩa quy tắc kiểm tra riêng.
+This formula holds only when each item is counted once across sets, there is no output fan-out or aggregation, and there are no other side effects. For ETL jobs with joins, aggregations, or one-to-many outputs, define custom verification rules.
 
-Các số cần đối chiếu:
+Numbers to reconcile:
 
-- Số khóa duy nhất đầu vào và đầu ra; khóa thiếu hoặc khóa không mong đợi.
-- Số bản ghi đầu ra trùng khóa nghiệp vụ.
-- Tổng lượng tiền/tổng số lượng/checksum theo nhóm.
-- `readCount`, `writeCount`, `filterCount`, `skipCount`, `commitCount`, `rollbackCount` của StepExecution, với cách hiểu đúng khi có retry.
-- Số lần gọi callback thực tế, số lỗi và retry, đo riêng với số item đã commit.
+- Unique input keys vs. unique output keys; missing or unexpected keys.
+- Duplicate business keys in the output dataset.
+- Group-level totals for amounts, quantities, or checksums.
+- `StepExecution` `readCount`, `writeCount`, `filterCount`, `skipCount`, `commitCount`, `rollbackCount`, interpreted accurately in the presence of retries.
+- Actual callback invocation counts, failures, and retries, measured separately from committed item counts.
 
-**Không suy ra thread safety chỉ từ tổng count:** hai item bị hoán đổi hoặc một bản ghi sai giá trị vẫn có thể giữ tổng số hàng đúng.
+**Never infer thread safety from total row counts alone:** two swapped items or one miscalculated record can still leave the total row count intact.
 
-### 9.4. Tiêm lỗi vào các thời điểm khó
+### 9.4. Inject Faults at Difficult Boundaries
 
-Nên thử lỗi tại nhiều điểm:
+Test failures across multiple points:
 
-1. Sau khi đọc item nhưng trước khi processor kết thúc.
-2. Trong lúc writer đang chạy.
-3. Sau side effect ngoài transaction nhưng trước khi cập nhật checkpoint.
-4. Trước hoặc sau commit của chunk.
-5. Khi một partition hoàn thành nhưng partition khác còn chạy.
-6. Khi manager, worker JVM hoặc broker mất kết nối.
+1. After reading an item but before the processor finishes.
+2. While the writer is executing.
+3. After a non-transactional side effect but before updating the checkpoint.
+4. Immediately before or after a chunk commit.
+5. When one partition has finished while another is still running.
+6. When the manager, worker JVM, or broker loses connectivity.
 
-Với từng thử nghiệm, kiểm tra trạng thái JobRepository, tập dữ liệu cuối cùng và cách restart. Một lỗi chỉ xuất hiện lúc rollback/commit đảo thứ tự thường sẽ bị bỏ sót nếu chỉ chạy đường thành công.
+For each fault test, inspect `JobRepository` state, the final output dataset, and restart behavior. Bugs that occur only during out-of-order commits or rollbacks are typically missed if you only test the happy path.
 
-## 10. Đo độ tranh chấp và chi phí của thread safety
+## 10. Measure Contention and the Cost of Thread Safety
 
-Một thay đổi an toàn về mặt đồng bộ có thể làm mất lợi ích mở rộng. Ví dụ khóa toàn bộ `read()` và `write()` trên một monitor duy nhất có thể khiến 16 thread phần lớn đứng chờ.
+A synchronization change that makes code safe can also erase scaling gains. For example, locking all `read()` and `write()` calls on a single monitor can leave 16 threads spending most of their time waiting.
 
-Các số liệu cần quan sát cùng một khoảng thời gian:
+Metrics to observe over the same time window:
 
-| Chỉ số | Dùng để phát hiện |
+| Metric | Used to Detect |
 | --- | --- |
-| Wall-clock và throughput (item/s) | Lợi ích thực khi tăng thread/partition |
-| CPU sử dụng, GC pause, allocation rate | CPU saturation hoặc áp lực bộ nhớ |
-| Thread state, blocked/waited time, lock contention | Nhiều thread chờ monitor/lock thay vì xử lý |
-| Reader/processor/writer latency | Pha nào chiếm thời gian và có tăng khi concurrency tăng |
-| Queue wait, active worker, rejected tasks | Backpressure hoặc executor nghẽn |
-| DB connection wait, deadlock, lock wait, commit latency | Nút thắt nằm ngoài JVM |
-| Retry, skip, rollback, trạng thái restart | Tính đúng đắn khi lỗi và chi phí xử lý lại |
-| Data reconciliation (missing/duplicate/mismatch) | Kết quả nghiệp vụ có còn đúng không |
+| Wall-clock time and throughput (items/s) | Actual speedup gained by adding threads/partitions |
+| CPU usage, GC pauses, allocation rate | CPU saturation or memory pressure |
+| Thread states, blocked/waited time, lock contention | Threads waiting on monitors/locks instead of doing work |
+| Reader/processor/writer latency | Which stage dominates runtime and whether it degrades as concurrency grows |
+| Queue wait, active workers, rejected tasks | Backpressure or executor bottlenecks |
+| DB connection waits, deadlocks, lock waits, commit latency | Bottlenecks outside the JVM |
+| Retries, skips, rollbacks, restart states | Correctness under failure and reprocessing cost |
+| Data reconciliation (missing/duplicate/mismatch) | Whether business outputs remain accurate |
 
-**Phân biệt thời gian cộng dồn với wall-clock:** khi 8 thread cùng chạy, tổng thời gian processor theo từng lời gọi có thể lớn hơn thời gian thực Step hoàn tất. Điều này bình thường; không lấy tổng timer chia wall-clock để suy ra phần trăm thời gian riêng một Step trong mô hình song song.
+**Distinguish cumulative time from wall-clock time:** when 8 threads run concurrently, the sum of per-call processor durations can exceed total Step wall-clock duration. This is normal; do not divide summed timers by wall-clock time to claim a Step's percentage share in parallel execution.
 
-Nếu throughput không tăng từ 4 lên 8 thread, xem CPU, database, connection pool và lock. Không tự kết luận do Java không thread-safe. Ngược lại, throughput tăng không có nghĩa dữ liệu đúng; phải qua đối soát.
+If throughput stops scaling from 4 to 8 threads, check CPU, database, connection pools, and locks—do not blindly blame Java thread-safety overhead. Conversely, higher throughput does not mean data is valid; reconciliation is still mandatory.
 
-## 11. Mẫu bảng đánh giá production
+## 11. Production Assessment Template
 
-Dùng bảng này trong review trước khi bật tính năng scaling. Mỗi hàng cần **bằng chứng** có thể xem lại (PR, kết quả test, dashboard, log, tài liệu hoặc truy vấn đối soát). Không ghi PASS chỉ từ nhận định “đã dùng `@StepScope`”.
+Use this table during reviews before enabling scaling features. Every row requires verifiable **evidence** (PRs, test results, dashboards, logs, docs, or reconciliation queries). Never mark PASS based only on "we used `@StepScope`".
 
-| Hạng mục | Tiêu chí PASS | Bằng chứng cần lưu |
+| Category | PASS Criterion | Evidence to Retain |
 | --- | --- | --- |
-| Mô hình chạy | Đã ghi chính xác kiểu multi-thread/parallel/partition/remote và trần concurrency | Cấu hình Step, executor, sơ đồ topology |
-| Reader state | Không chia sẻ state không an toàn; checkpoint sau lỗi vẫn hợp lệ | Code review, test restart khi chunk chưa commit |
-| Processor | Stateless hoặc shared state đã được bảo vệ đầy đủ | Review field/dependency, kết quả stress test |
-| Writer | Thread-safe theo contract hoặc tách instance; output chống trùng | Code review, unique key, test retry |
-| Bean scopes | `@StepScope`/singleton/`@JobScope` được dùng theo đúng đối tượng sở hữu state | Danh sách bean và phạm vi StepExecution thực tế |
-| Listener và metric | Không có shared mutable state không an toàn, metric chịu được concurrency | Review listener, log và dashboard |
-| Dữ liệu partition | Mỗi item thuộc đúng phạm vi, không chồng lấn, snapshot ổn định | Partition predicate, counts/checksums theo partition |
-| Transaction | Không chia sẻ connection/session không an toàn; commit/rollback xác định | Transaction config, kiểm thử lỗi ở ranh giới commit |
-| Retry/restart | Chạy lại không làm thiếu/trùng hoặc sai kết quả nghiệp vụ | Báo cáo test crash/restart và đối soát |
-| Remote delivery (nếu có) | Duplicate/redelivery có phương án xử lý | Test giao lại message, idempotency design |
-| Resource limits | Tổng số worker/pool/connection trong giới hạn đo được | Load test, pool wait, CPU, DB metrics |
-| Rollback plan | Có cách ngừng scaling và chạy lại an toàn | Runbook, phương án quay về cấu hình đã xác minh |
+| Execution model | Exact multi-thread/parallel/partition/remote type and concurrency caps documented | Step config, executor config, topology diagram |
+| Reader state | No unsafe shared state; checkpoints remain valid after failure | Code review, restart test with uncommitted chunk |
+| Processor | Stateless or shared state fully protected | Field/dependency review, stress test results |
+| Writer | Thread-safe by contract or isolated instances; duplicate-safe output | Code review, unique keys, retry tests |
+| Bean scopes | `@StepScope`/singleton/`@JobScope` match actual state ownership | Bean list and actual `StepExecution` scopes |
+| Listeners & metrics | No unsafe shared mutable state; metrics handle concurrency | Listener review, logs, and dashboards |
+| Partition data | Every item maps to a valid, non-overlapping range on a stable snapshot | Partition predicates, per-partition counts/checksums |
+| Transactions | No unsafe connection/session sharing; deterministic commit/rollback | Transaction config, commit-boundary fault tests |
+| Retry/restart | Re-runs cause no missing/duplicate records or wrong business totals | Crash/restart test report and reconciliation |
+| Remote delivery (if used) | Duplicates/redeliveries handled cleanly | Redelivery test, idempotency design |
+| Resource limits | Total workers/pools/connections within measured bounds | Load tests, pool waits, CPU, DB metrics |
+| Rollback plan | Ability to disable scaling and re-run safely | Runbook, fallback to verified configuration |
 
-### Checklist kiểm tra cuối cùng
+### Final Verification Checklist
 
-- [ ] Đã xác định rõ mọi `StepExecution` và đường gọi callback có thể song song.
-- [ ] Đã rà soát mutable field của reader, processor, writer, listener và dependency chia sẻ.
-- [ ] Không nhầm `@StepScope` với một instance cho mỗi thread.
-- [ ] Mỗi reader có state dùng đúng phạm vi; checkpoint được thử qua rollback/restart.
-- [ ] Không chia sẻ tùy tiện `Connection`, `ResultSet`, `EntityManager` hoặc file handle mutable.
-- [ ] Writer có giao thức idempotency/unique constraint tương ứng với retry và nguồn message.
-- [ ] Đã kiểm tra source partition không chồng lấn và giữ cùng snapshot khi restart.
-- [ ] Đã so sánh output với baseline/đặc tả nghiệp vụ tại concurrency mục tiêu.
-- [ ] Đã thử chủ động lỗi sau side effect, giữa commit, khi worker crash.
-- [ ] Đã đo throughput, lock contention, DB wait, GC và backlog.
-- [ ] Có bằng chứng PASS cho từng mục và người phụ trách xác nhận.
-- [ ] Đã xác định điều kiện ngừng rollout khi có dấu hiệu sai dữ liệu.
+- [ ] Every `StepExecution` and concurrent callback path is clearly identified.
+- [ ] Mutable fields across readers, processors, writers, listeners, and shared dependencies are audited.
+- [ ] `@StepScope` is not confused with one instance per thread.
+- [ ] Stateful readers use the proper scope; checkpoints are tested across rollbacks and restarts.
+- [ ] Mutable `Connection`, `ResultSet`, `EntityManager`, or file handles are not shared arbitrarily.
+- [ ] Writers enforce idempotency/unique constraints aligned with retries and message sources.
+- [ ] Source partitions are verified non-overlapping and maintain the same snapshot on restart.
+- [ ] Outputs are reconciled against baseline/business specs at target concurrency.
+- [ ] Faults are actively injected after side effects, mid-commit, and during worker crashes.
+- [ ] Throughput, lock contention, DB waits, GC, and backlogs are measured.
+- [ ] PASS evidence and an accountable owner are recorded for every item.
+- [ ] Rollout halt criteria are defined in case data anomalies appear.
 
-## 12. Điều kiện chặn phát hành và cách xử lý khi phát hiện lỗi
+## 12. Release Blockers and Handling Discovered Bugs
 
-**Không đánh dấu “Đã kiểm tra thread safety” là hoàn tất** nếu còn một trong các dấu hiệu:
+**Do not mark "Thread safety verified" complete** if any of these conditions remain:
 
-- Reader mutable đang được dùng chung giữa nhiều thread mà không có contract an toàn/chưa thử restart.
-- Có mutable field trong singleton processor/writer/listener không xác định chủ sở hữu.
-- Một số partition có thể xử lý cùng item hoặc cùng khóa ghi mà không có bảo vệ.
-- Retry hoặc restart đã tạo dữ liệu trùng/thiếu hoặc làm thay đổi tổng nghiệp vụ.
-- Không có khả năng đối soát đầu ra hoặc thiếu log/tracing để truy ra partition bị lỗi.
-- Tăng concurrency gây deadlock/timeout kéo dài, hết connection pool hoặc hỏng dữ liệu dưới tải thực.
+- A mutable reader is shared across threads without a safety contract or restart verification.
+- Mutable fields exist in a singleton processor/writer/listener without clear ownership.
+- Partitions can process the same item or write the same key without protection.
+- Retries or restarts produce duplicate/missing data or alter business totals.
+- Output cannot be reconciled, or logs/tracing cannot pinpoint a failing partition.
+- Higher concurrency triggers sustained deadlocks/timeouts, pool exhaustion, or data corruption under realistic load.
 
-Khi phát hiện sự cố trong rollout:
+When an issue is detected during rollout:
 
-1. **Dừng việc nhận thêm job hoặc giảm mức đồng thời** theo runbook và khả năng điều phối.
-2. Ghi nhận `jobExecutionId`, StepExecution, cấu hình concurrency, input snapshot và trạng thái dữ liệu đã commit.
-3. Đối soát tập dữ liệu đích, xác định phần việc cần xử lý lại; không bấm restart liên tục khi chưa biết writer có idempotent không.
-4. Quay về cấu hình an toàn đã được xác minh nếu có thể, xử lý dữ liệu bất nhất theo quy trình nghiệp vụ.
-5. Bổ sung test tái hiện, sửa nguyên nhân, thử cả đường thành công và lỗi trước khi rollout lại.
+1. **Halt new job launches or reduce concurrency** according to the runbook and orchestration controls.
+2. Capture `jobExecutionId`, `StepExecution`, concurrency config, input snapshot, and committed data state.
+3. Reconcile the target dataset and identify work needing reprocessing; never trigger repeated restarts without confirming whether the writer is idempotent.
+4. Fall back to a verified safe configuration if possible, and remediate inconsistent data per business procedures.
+5. Add a reproducing test, fix the root cause, and test both happy and failure paths before rolling out again.
 
-Giảm concurrency là biện pháp hạn chế rủi ro trong lúc xử lý, **không phải bằng chứng** rằng race condition đã được sửa.
+Lowering concurrency mitigates risk during incident response, **not proof** that a race condition has been fixed.
 
-## 13. Ví dụ quyết định go/no-go
+## 13. Example Go/No-Go Decision
 
-Một job nhập 10 triệu giao dịch đang chạy với local partitioning: 32 bucket, 8 worker đồng thời. Trước phát hành, nhóm có:
+A job importing 10 million transactions runs with local partitioning: 32 buckets, 8 concurrent workers. Before release, the team has:
 
-- Reader `@StepScope` riêng cho mỗi partition, dùng `batchId` và `bucketId` cố định; mọi bucket có phạm vi dữ liệu rời nhau.
-- Processor stateless; writer thực hiện upsert theo khóa nghiệp vụ duy nhất, đã kiểm tra rollback và retry.
-- Test với 1, 4 và 8 worker cho cùng số lượng khóa, cùng checksum nghiệp vụ; không có bản ghi thiếu/trùng.
-- Test kill một worker giữa lúc đang ghi, sau restart dữ liệu cuối vẫn khớp baseline.
-- Metric cho thấy database pool và lock wait vẫn nằm trong giới hạn vận hành.
+- A `@StepScope` reader dedicated per partition using fixed `batchId` and `bucketId`; all buckets cover disjoint data ranges.
+- A stateless processor; a writer performing upserts by unique business key, verified under rollbacks and retries.
+- Tests with 1, 4, and 8 workers producing identical key counts and business checksums, with zero missing or duplicate records.
+- A kill test terminating a worker mid-write, where final post-restart data matches the baseline.
+- Metrics confirming database pool usage and lock waits remain within operational thresholds.
 
-Khi các bằng chứng này đúng với code, dữ liệu và cấu hình đang chuẩn bị phát hành, có thể đánh dấu mục thread safety là **PASS có bằng chứng**, đồng thời tiếp tục giám sát trong rollout.
+When this evidence matches the exact code, dataset, and configuration slated for release, the thread safety check can be marked **PASS with evidence**, while continuing monitoring during rollout.
 
-Ngược lại, nếu có một singleton writer giữ `ArrayList` làm buffer dùng chung mà chưa đồng bộ và chưa test crash/restart, thì dù 8 worker chạy nhanh hơn 3 lần, kết luận vẫn là **NO-GO** cho production cho tới khi xử lý và chứng minh tính đúng đắn.
+Conversely, if a singleton writer maintains a shared `ArrayList` buffer without synchronization or crash/restart testing, then even if 8 workers run 3x faster, the decision remains **NO-GO** for production until fixed and proven correct.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-1. Tại sao `@StepScope` không tự làm một reader an toàn trong multi-threaded step?
-2. Một `AtomicLong` đếm số item đã xử lý có thể thay thế checkpoint Spring Batch không? Vì sao?
-3. Parallel steps dùng chung một singleton service giữ field `currentTenant`. Rủi ro nằm ở đâu?
-4. Trong partitioning, dữ liệu rời nhau nhưng writer ghi ra API không có idempotency key. Khi worker crash sau side effect, điều gì xảy ra?
-5. Một processor dùng `SimpleDateFormat` dạng singleton. Hãy sửa theo hướng stateless và giải thích.
-6. Vì sao cần test lỗi giữa lúc commit và so sánh checksum nghiệp vụ, thay vì chỉ xác nhận `BatchStatus.COMPLETED`?
-7. Nếu tăng từ 8 lên 16 worker không tăng throughput nhưng DB lock wait tăng, bạn sẽ xử lý vấn đề thế nào?
+1. Why does `@StepScope` not automatically make a reader safe in a multi-threaded step?
+2. Can an `AtomicLong` counting processed items replace a Spring Batch checkpoint? Why or why not?
+3. Parallel steps share a singleton service holding a `currentTenant` field. Where is the risk?
+4. In partitioning, data ranges are disjoint, but the writer calls an API without an idempotency key. What happens if a worker crashes right after the side effect?
+5. A processor uses `SimpleDateFormat` as a singleton field. Refactor it to be stateless and explain why.
+6. Why must you test mid-commit failures and compare business checksums rather than merely checking `BatchStatus.COMPLETED`?
+7. If scaling from 8 to 16 workers yields no throughput gain while DB lock waits rise, how do you diagnose and resolve it?
 
-**Ghi nhớ:** thread safety trong Spring Batch Scaling Operations phải được đánh giá trên **bean, trạng thái Batch, dữ liệu và transaction**, theo đúng mô hình chạy song song đang triển khai. Kết luận “đã kiểm tra” cần có code review, stress/restart test, đối soát dữ liệu và số đo tài nguyên. Chỉ triển khai khi tốc độ cao hơn mà dữ liệu vẫn đúng và có thể phục hồi sau lỗi.
+**Remember:** thread safety in Spring Batch Scaling Operations must be evaluated across **beans, Batch state, data, and transactions**, matching the exact parallel execution model deployed. Marking "verified" requires code review, stress/restart testing, data reconciliation, and resource metrics. Deploy only when higher speed preserves data integrity and fault recovery.

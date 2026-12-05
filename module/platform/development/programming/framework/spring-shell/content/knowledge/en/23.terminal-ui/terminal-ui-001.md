@@ -1,32 +1,32 @@
-# Phạm vi của TerminalUI và khác biệt với dòng lệnh tuần tự
+# Scope of TerminalUI and Differences from Sequential Command Lines
 
-Spring Shell thường được dùng như một REPL: người dùng nhập một command, shell phân tích tên lệnh và option, thực thi rồi hiển thị kết quả trước khi nhận dòng tiếp theo. Cách làm này phù hợp với thao tác quản trị, tra cứu và tự động hóa. Tuy nhiên, một số ứng dụng cần màn hình có nhiều vùng cùng lúc, danh sách có thể chọn, thanh trạng thái, hộp thoại, focus và xử lý phím liên tục. Với nhu cầu đó, Spring Shell 3.x cung cấp Terminal UI API.
+Spring Shell is commonly used as a REPL: the user enters a command, the shell parses the command name and options, executes it, and displays the result before accepting the next line. This approach works well for administrative operations, lookups, and automation. However, some applications require a screen with multiple simultaneous regions, selectable lists, status bars, dialogs, focus management, and continuous key handling. For these needs, Spring Shell 3.x provides the Terminal UI API.
 
-`TerminalUI` là đối tượng điều phối một giao diện terminal theo mô hình view và event loop. Nó kết nối terminal, sự kiện bàn phím/chuột, cây view và việc vẽ lại màn hình. Một view có thể chứa nhiều view con; các view nhận focus và xử lý sự kiện riêng. Vì vậy, Terminal UI có cách vận hành gần với một ứng dụng giao diện hơn là một command chỉ in kết quả ra terminal.
+`TerminalUI` is the coordinator for a terminal interface built on a view and event-loop model. It connects the terminal, keyboard/mouse events, the view tree, and screen redraws. A view can contain multiple child views; views receive focus and handle their own events. Because of this, Terminal UI operates more like a GUI application than a command that simply prints output to the terminal.
 
-Bài này xác định phạm vi của TerminalUI và cách chọn giữa ba mức tương tác:
+This lesson defines the scope of TerminalUI and how to choose among three levels of interaction:
 
-- **Command REPL:** một dòng lệnh được phân tích và thực thi theo lượt.
-- **ComponentFlow:** một wizard gồm các bước nhập hoặc chọn theo thứ tự.
-- **TerminalUI:** một màn hình tương tác có nhiều view, layout và event loop.
+- **Command REPL:** a command line is parsed and executed turn by turn.
+- **ComponentFlow:** a wizard consisting of sequential input or selection steps.
+- **TerminalUI:** an interactive screen with multiple views, layouts, and an event loop.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích `TerminalUI`, `View`, `EventLoop` và `ViewService` làm nhiệm vụ gì.
-- Phân biệt giao diện màn hình với command line tuần tự.
-- Nhận biết các view có sẵn như `GridView`, `ListView`, `MenuView`, `InputView`, `ProgressView` và `DialogView`.
-- Khởi tạo `TerminalUI`, gắn root view và chạy event loop.
-- Hiểu khi nào nên dùng `ViewComponent` cho một view không chiếm toàn màn hình.
-- Chọn đúng công cụ giữa REPL, `ComponentFlow` và TerminalUI.
-- Nhận biết yêu cầu của terminal tương tác và cách dự phòng cho chế độ non-interactive.
+- Explain the responsibilities of `TerminalUI`, `View`, `EventLoop`, and `ViewService`.
+- Distinguish screen-based interfaces from sequential command lines.
+- Recognize built-in views such as `GridView`, `ListView`, `MenuView`, `InputView`, `ProgressView`, and `DialogView`.
+- Initialize `TerminalUI`, attach a root view, and run the event loop.
+- Understand when to use `ViewComponent` for a view that does not occupy the full screen.
+- Choose the right tool among REPL, `ComponentFlow`, and TerminalUI.
+- Identify the requirements of an interactive terminal and fallback strategies for non-interactive mode.
 
-> Nội dung sử dụng API Spring Shell 3.3.x trong package `org.springframework.shell.component.view` và `org.springframework.shell.component.view.control`. Đây là API Terminal UI của Spring Shell 3.x, không phải API HTML/web UI.
+> This content uses the Spring Shell 3.3.x API in the `org.springframework.shell.component.view` and `org.springframework.shell.component.view.control` packages. This is the Spring Shell 3.x Terminal UI API, not an HTML/web UI API.
 
-## 1. Command REPL và TerminalUI giải quyết hai kiểu tương tác
+## 1. Command REPL and TerminalUI Solve Two Styles of Interaction
 
-Trong REPL, người dùng nhập một dòng rồi nhấn Enter. Shell nhận đầu vào, phân tích command và argument, gọi phương thức tương ứng, xử lý kết quả và trở lại prompt. Mỗi command thường là một thao tác độc lập.
+In a REPL, the user enters a line and presses Enter. The shell receives the input, parses the command and arguments, invokes the corresponding method, handles the result, and returns to the prompt. Each command is usually an independent operation.
 
-Ví dụ:
+For example:
 
 ~~~text
 shell:>orders list --status OPEN
@@ -34,76 +34,76 @@ shell:>orders show --id 1024
 shell:>orders close --id 1024
 ~~~
 
-TerminalUI dùng một màn hình tồn tại trong suốt một vòng tương tác. Thay vì nhập command cho mỗi hành động, người dùng có thể di chuyển focus giữa các vùng, chọn một dòng trong danh sách, mở dialog hoặc xem tiến độ ở một view khác.
+TerminalUI uses a screen that persists across an interaction session. Instead of typing a command for every action, the user can move focus between regions, select a row in a list, open a dialog, or monitor progress in another view.
 
-Ví dụ bố cục của một màn hình quản lý đơn hàng:
+Example layout of an order management screen:
 
 ~~~text
 +----------------------------------------------------------------+
 | ORDERS       Dashboard   Orders   Customers   Settings         |
 +-------------------------------+--------------------------------+
-| Danh sách đơn hàng             | Chi tiết đơn hàng              |
-| > #1024  OPEN   Nguyễn An      | Mã: 1024                       |
-|   #1023  PAID   Trần Bình      | Khách hàng: Nguyễn An          |
-|   #1022  OPEN   Lê Chi         | Trạng thái: OPEN               |
-|                                |                                |
-|                                | [Mở] [Đóng] [Hủy]              |
-+--------------------------------+--------------------------------+
-| ↑↓ Di chuyển   Enter Mở   Esc Quay lại          Đang kết nối    |
+| Order List                    | Order Details                  |
+| > #1024  OPEN   Nguyen An     | ID: 1024                       |
+|   #1023  PAID   Tran Binh     | Customer: Nguyen An            |
+|   #1022  OPEN   Le Chi        | Status: OPEN                   |
+|                               |                                |
+|                               | [Open] [Close] [Cancel]        |
++-------------------------------+--------------------------------+
+| ↑↓ Move   Enter Open   Esc Back                  Connecting    |
 +----------------------------------------------------------------+
 ~~~
 
-Trong ví dụ, danh sách và vùng chi tiết cùng xuất hiện. Người dùng chuyển focus, chọn một đơn hàng và kích hoạt hành động mà không cần quay lại prompt sau mỗi thao tác.
+In this example, the list and details pane appear together. The user switches focus, selects an order, and triggers an action without returning to the prompt after each operation.
 
-| Khía cạnh | Command REPL | TerminalUI |
+| Aspect | Command REPL | TerminalUI |
 |---|---|---|
-| Đơn vị tương tác | Một dòng command | Một màn hình gồm nhiều view |
-| Luồng điều khiển | Nhập → phân tích → chạy → hiển thị → prompt | Event loop nhận sự kiện và cập nhật view |
-| Điều hướng | Tên command, option, argument | Focus, phím tắt, sự kiện bàn phím/chuột |
-| Bố cục | Văn bản kết quả tuần tự | Grid, menu, list, dialog, status bar |
-| Trạng thái | Thường nằm trong tham số/kết quả command | View và model giữ trạng thái trong phiên UI |
-| Tự động hóa | Phù hợp với script và pipe | Cần terminal tương tác để sử dụng đầy đủ |
+| Unit of interaction | A single command line | A screen composed of multiple views |
+| Control flow | Input → parse → run → display → prompt | Event loop receives events and updates views |
+| Navigation | Command names, options, arguments | Focus, shortcuts, keyboard/mouse events |
+| Layout | Sequential text output | Grid, menu, list, dialog, status bar |
+| State | Typically lives in command parameters/results | Views and models hold state during the UI session |
+| Automation | Well suited for scripts and pipes | Requires an interactive terminal for full use |
 
-TerminalUI không thay thế parser, command catalog, help hoặc cơ chế hoàn thành option của Spring Shell. Nó cung cấp một lớp giao diện khác để trình bày và điều khiển tương tác.
+TerminalUI does not replace Spring Shell's parser, command catalog, help, or option completion mechanism. It provides an additional UI layer for presenting and controlling interaction.
 
-## 2. Ba mức tương tác trong Spring Shell
+## 2. Three Levels of Interaction in Spring Shell
 
-Không phải ứng dụng nào cũng cần xây dựng màn hình nhiều vùng. Spring Shell có các mức trừu tượng khác nhau:
+Not every application needs to build a multi-region screen. Spring Shell provides different levels of abstraction:
 
-| Nhu cầu | Công cụ | Cách hoạt động |
+| Need | Tool | How It Works |
 |---|---|---|
-| Chạy một thao tác và trả kết quả | `@ShellMethod` hoặc `CommandRegistration` | Người dùng gọi command, shell thực thi và hiển thị kết quả |
-| Thu thập một nhóm đầu vào theo từng bước | `ComponentFlow` | Chạy wizard gồm input, confirmation và selector |
-| Duy trì màn hình có nhiều vùng và tương tác liên tục | `TerminalUI` | Event loop điều phối view, focus, key/mouse và redraw |
+| Run an operation and return a result | `@ShellMethod` or `CommandRegistration` | The user invokes a command; the shell executes it and displays the result |
+| Collect a set of inputs step by step | `ComponentFlow` | Runs a wizard consisting of input, confirmation, and selector prompts |
+| Maintain a multi-region screen with continuous interaction | `TerminalUI` | An event loop coordinates views, focus, key/mouse input, and redraws |
 
-Ví dụ cùng một nghiệp vụ tạo dự án:
+Example using the same project-creation workflow:
 
-- Với REPL: `project create --name billing --region ap-southeast-1`.
-- Với `ComponentFlow`: hỏi tên, chọn region, xác nhận rồi trả kết quả.
-- Với TerminalUI: hiển thị danh sách dự án, vùng chi tiết và menu hành động trong cùng màn hình.
+- With REPL: `project create --name billing --region ap-southeast-1`.
+- With `ComponentFlow`: prompt for name, select region, confirm, and return the result.
+- With TerminalUI: display the project list, details pane, and action menu on the same screen.
 
-`ComponentFlow` phù hợp khi người dùng cần hoàn thành một quy trình nhập liệu ngắn. TerminalUI phù hợp khi người dùng cần quan sát và điều khiển nhiều phần trạng thái trong cùng một phiên. Nếu chỉ cần một danh sách hoặc bảng kết quả rồi quay lại prompt, command REPL thường đơn giản hơn.
+`ComponentFlow` fits when the user needs to complete a short input workflow. TerminalUI fits when the user needs to observe and control multiple pieces of state within the same session. If you only need a list or table of results before returning to the prompt, a command REPL is usually simpler.
 
-## 3. TerminalUI là bộ điều phối màn hình
+## 3. TerminalUI as the Screen Coordinator
 
-`TerminalUI` được tạo với một `org.jline.terminal.Terminal`. Nó cung cấp các khả năng chính:
+`TerminalUI` is created with an `org.jline.terminal.Terminal`. It provides the following core capabilities:
 
-- Giữ root view của ứng dụng.
-- Tạo và quản lý `EventLoop`.
-- Điều phối sự kiện bàn phím và chuột.
-- Quản lý focus và modal view.
-- Chuyển cấu hình `ThemeResolver`, tên theme và `ViewService` xuống view.
-- Vẽ lại toàn bộ màn hình khi trạng thái thay đổi.
-- Chạy vòng lặp tương tác cho tới khi có yêu cầu thoát.
+- Holding the application's root view.
+- Creating and managing the `EventLoop`.
+- Dispatching keyboard and mouse events.
+- Managing focus and modal views.
+- Passing the `ThemeResolver`, theme name, and `ViewService` configuration down to views.
+- Redrawing the entire screen when state changes.
+- Running the interaction loop until an exit is requested.
 
-Sơ đồ thành phần:
+Component diagram:
 
 ~~~mermaid
 flowchart TD
     A[Terminal / JLine] <--> B[TerminalUI]
     B <--> C[EventLoop]
     B --> D[Root View]
-    D --> E[View con: Grid / List / Input]
+    D --> E[Child Views: Grid / List / Input]
     D --> F[Menu / Status bar]
     D --> G[Modal / Dialog]
     C --> H[Key events]
@@ -114,30 +114,30 @@ flowchart TD
     J --> A
 ~~~
 
-`TerminalUI` không phải là một view. Nó là đối tượng điều phối; `View` mới là thành phần hiển thị nội dung. Mỗi view có thể vẽ nội dung, chứa view con, nhận focus và đăng ký handler cho phím hoặc chuột.
+`TerminalUI` is not a view itself. It is the coordinator; `View` is the component that renders content. Each view can draw content, contain child views, receive focus, and register handlers for keys or mouse input.
 
-## 4. View và cây giao diện
+## 4. Views and the UI Tree
 
-Interface `View` là hợp đồng cơ sở cho các thành phần hiển thị. Một view có thể tự vẽ và chứa không hoặc nhiều view con. Các view thường dùng:
+The `View` interface is the base contract for visual components. A view can render itself and contain zero or more child views. Commonly used views:
 
-| View | Vai trò |
+| View | Role |
 |---|---|
-| `BoxView` | Vùng nội dung có thể có đường viền và tiêu đề |
-| `GridView` | Bố trí view con theo hàng/cột |
-| `AppView` | Khung ứng dụng gồm vùng chính, menu bar, status bar và hệ thống modal |
-| `MenuBarView` | Hiển thị các mục menu theo chiều ngang |
-| `MenuView` | Hiển thị menu hoặc submenu |
-| `ListView` | Danh sách dọc có lựa chọn |
-| `InputView` | Vùng nhập văn bản |
-| `ButtonView` | Nút có thể kích hoạt |
-| `DialogView` | Hộp thoại có nội dung và nút thao tác |
-| `ProgressView` | Thanh hoặc chỉ báo tiến độ |
-| `StatusBarView` | Hiển thị các mục trạng thái theo chiều ngang |
-| `WindowView` | Vùng cửa sổ chứa nội dung khác |
+| `BoxView` | Content area that can have a border and title |
+| `GridView` | Arranges child views by rows and columns |
+| `AppView` | Application frame with main area, menu bar, status bar, and modal system |
+| `MenuBarView` | Displays menu items horizontally |
+| `MenuView` | Displays a menu or submenu |
+| `ListView` | Vertical selectable list |
+| `InputView` | Text input area |
+| `ButtonView` | Activatable button |
+| `DialogView` | Dialog box with content and action buttons |
+| `ProgressView` | Progress bar or indicator |
+| `StatusBarView` | Displays status items horizontally |
+| `WindowView` | Window container holding other content |
 
-`AppView` là một lựa chọn thuận tiện để tổ chức màn hình ứng dụng. Constructor nhận ba view: vùng chính, menu bar và status bar. AppView quản lý thêm modal window system để hiển thị dialog hoặc vùng phủ khi cần.
+`AppView` is a convenient choice for organizing an application screen. Its constructor accepts three views: the main area, the menu bar, and the status bar. `AppView` also manages a modal window system to display dialogs or overlays when needed.
 
-Ví dụ khung giao diện:
+Example UI frame:
 
 ~~~java
 import org.springframework.shell.component.view.control.AppView;
@@ -147,7 +147,7 @@ import org.springframework.shell.component.view.control.StatusBarView;
 import org.springframework.shell.component.view.control.View;
 
 GridView mainView = new GridView();
-mainView.setTitle("Quản lý đơn hàng");
+mainView.setTitle("Order Management");
 
 MenuBarView menuBar = MenuBarView.of();
 StatusBarView statusBar = new StatusBarView();
@@ -155,11 +155,11 @@ StatusBarView statusBar = new StatusBarView();
 View rootView = new AppView(mainView, menuBar, statusBar);
 ~~~
 
-Ví dụ này tạo bộ khung với vùng nội dung chính, menu bar rỗng và status bar. Ứng dụng thực tế sẽ thêm view con vào `GridView`, tạo menu item và status item theo nghiệp vụ.
+This example builds a frame with a main content area, an empty menu bar, and a status bar. A real application will add child views to `GridView` and create menu items and status items according to business requirements.
 
-### GridView và bố cục thích ứng
+### GridView and Adaptive Layout
 
-`GridView` là container để đặt view theo tọa độ hàng/cột. Phương thức `addItem(...)` nhận view, vị trí, số hàng/cột chiếm dụng và kích thước màn hình tối thiểu để áp dụng bố cục đó.
+`GridView` is a container for placing views at row/column coordinates. The `addItem(...)` method accepts a view, position, row/column span, and minimum screen dimensions required to apply that layout.
 
 ~~~java
 GridView grid = new GridView();
@@ -167,53 +167,53 @@ grid.setTitle("Dashboard");
 grid.setColumnSize(2, -3);
 ~~~
 
-`setColumnSize(...)` điều khiển cách phân phối chiều rộng:
+`setColumnSize(...)` controls how width is distributed:
 
-- Giá trị lớn hơn 0 là chiều rộng tuyệt đối của cột.
-- Giá trị nhỏ hơn hoặc bằng 0 biểu thị tỷ lệ phần không gian còn lại.
-- Giá trị `-3` nhận phần rộng gấp ba lần cột `-1`.
+- Values greater than 0 specify an absolute column width.
+- Values less than or equal to 0 represent a proportion of the remaining space.
+- A value of `-3` receives three times the width of a `-1` column.
 
-Có thể thêm cùng một view ở nhiều vị trí với các ngưỡng kích thước tối thiểu khác nhau. Cách này cho phép bố cục dùng một cột khi terminal hẹp và nhiều cột khi màn hình đủ rộng.
+You can add the same view at multiple positions with different minimum size thresholds. This allows the layout to use a single column on narrow terminals and multiple columns when the screen is wide enough.
 
-## 5. EventLoop và sự kiện tương tác
+## 5. EventLoop and Interactive Events
 
-`EventLoop` là trung tâm điều phối sự kiện trong vòng đời của component. Nó nhận các Spring `Message` và cung cấp các luồng sự kiện chuyên biệt như:
+`EventLoop` is the event dispatch hub during a component's lifecycle. It receives Spring `Message` instances and provides specialized event streams such as:
 
-- `keyEvents()` cho sự kiện bàn phím.
-- `mouseEvents()` cho sự kiện chuột.
-- `viewEvents(...)` cho sự kiện do view phát ra.
-- `signalEvents()` và `systemEvents()` cho các loại sự kiện tương ứng.
+- `keyEvents()` for keyboard events.
+- `mouseEvents()` for mouse events.
+- `viewEvents(...)` for events emitted by views.
+- `signalEvents()` and `systemEvents()` for their respective event types.
 
-View có thể cung cấp `KeyHandler`, `MouseHandler` và hotkey handler. `TerminalUI` gắn event loop và `ViewService` vào view khi cấu hình cây giao diện.
+A view can provide a `KeyHandler`, `MouseHandler`, and hotkey handler. `TerminalUI` wires the event loop and `ViewService` into views when configuring the UI tree.
 
-Ví dụ luồng tương tác:
+Example interaction flow:
 
-1. Người dùng nhấn phím mũi tên xuống.
-2. Terminal/JLine chuyển thao tác thành key event.
-3. Event loop chuyển event tới handler của view đang có focus.
-4. Handler cập nhật mục được chọn.
-5. View yêu cầu redraw để phản ánh trạng thái mới.
+1. The user presses the Down arrow key.
+2. Terminal/JLine translates the action into a key event.
+3. The event loop forwards the event to the handler of the currently focused view.
+4. The handler updates the selected item.
+5. The view requests a redraw to reflect the new state.
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant T as Terminal/JLine
     participant E as EventLoop
-    participant V as View đang focus
+    participant V as Focused View
     participant S as Screen
-    U->>T: Nhấn phím Down
+    U->>T: Press Down key
     T->>E: KeyEvent
-    E->>V: Chuyển sự kiện
-    V->>V: Cập nhật selection
-    V->>S: Yêu cầu vẽ lại
-    S-->>U: Hiển thị dòng được chọn
+    E->>V: Dispatch event
+    V->>V: Update selection
+    V->>S: Request redraw
+    S-->>U: Display selected row
 ~~~
 
-Không nên xử lý mọi thao tác bằng cách đọc trực tiếp `System.in` bên cạnh TerminalUI. Terminal và event loop đã quản lý luồng nhập; một reader khác có thể tranh chấp input và khiến phím bấm bị mất hoặc xử lý sai.
+You should not handle interactions by reading `System.in` directly alongside TerminalUI. The terminal and event loop already manage the input stream; another reader can contend for input and cause key presses to be lost or misprocessed.
 
-## 6. Khởi tạo TerminalUI và chạy màn hình
+## 6. Initializing TerminalUI and Running a Screen
 
-Có thể tạo `TerminalUI` trực tiếp hoặc dùng `TerminalUIBuilder`. Builder cho phép cung cấp customizer, `ThemeResolver` và tên theme. Sau khi tạo UI, gắn root view và gọi `run()`:
+You can create `TerminalUI` directly or use `TerminalUIBuilder`. The builder lets you provide a customizer, a `ThemeResolver`, and a theme name. After creating the UI, attach the root view and call `run()`:
 
 ~~~java
 import org.jline.terminal.Terminal;
@@ -237,15 +237,15 @@ public void showDashboard(
 }
 ~~~
 
-`setRoot(rootView, true)` yêu cầu root view dùng chế độ toàn màn hình. `run()` bắt đầu event loop và chặn thread gọi cho tới khi vòng lặp kết thúc. Nếu không muốn chiếm toàn bộ terminal, có thể đặt `fullScreen` thành `false` hoặc tùy biến vùng hiển thị bằng các hàm `setNonfullScreenViewRect(...)` và `setFullScreenViewRect(...)`.
+`setRoot(rootView, true)` instructs the root view to use full-screen mode. `run()` starts the event loop and blocks the calling thread until the loop terminates. If you do not want to occupy the entire terminal, you can set `fullScreen` to `false` or customize the display area with `setNonfullScreenViewRect(...)` and `setFullScreenViewRect(...)`.
 
-Khi UI chạy, ứng dụng không nên tiếp tục in các dòng log tùy tiện vào cùng terminal vì output đó có thể phá bố cục màn hình. Dùng view, status bar hoặc cơ chế thông báo của UI để cập nhật thông tin đang hiển thị.
+While the UI is running, the application should not continue printing arbitrary log lines to the same terminal, as that output can corrupt the screen layout. Use views, the status bar, or the UI's notification mechanism to update displayed information.
 
-## 7. Chạy một view không chiếm toàn màn hình bằng ViewComponent
+## 7. Running a Non-Fullscreen View with ViewComponent
 
-Không phải mọi view đều cần một ứng dụng toàn màn hình. Spring Shell 3.x có `ViewComponent` để chạy view trong chế độ non-fullscreen. Nó có thể chạy đồng bộ bằng `runBlocking()` hoặc bất đồng bộ bằng `runAsync()`.
+Not every view needs a full-screen application. Spring Shell 3.x provides `ViewComponent` to run a view in non-fullscreen mode. It can run synchronously via `runBlocking()` or asynchronously via `runAsync()`.
 
-`ViewComponentBuilder` nhận `TerminalUIBuilder`, `ViewComponentExecutor` và `Terminal`, sau đó tạo `ViewComponent` cho một view:
+`ViewComponentBuilder` accepts a `TerminalUIBuilder`, `ViewComponentExecutor`, and `Terminal`, then creates a `ViewComponent` for a view:
 
 ~~~java
 import org.jline.terminal.Terminal;
@@ -269,39 +269,39 @@ public void showInlineView(Terminal terminal, View view) throws Exception {
 }
 ~~~
 
-`ViewComponent` phù hợp khi command cần hiển thị một view trong vùng terminal thông thường rồi trả quyền điều khiển về shell. Executor có thể được quản lý bằng try-with-resources vì nó triển khai `AutoCloseable`.
+`ViewComponent` is appropriate when a command needs to display a view in the regular terminal area and then return control to the shell. The executor can be managed with try-with-resources because it implements `AutoCloseable`.
 
-Với `runAsync()`, kết quả trả về là `ViewComponentRun`, cho phép theo dõi trạng thái hoặc yêu cầu hủy lượt chạy. Dùng chế độ bất đồng bộ khi command cần tiếp tục phối hợp với công việc khác trong khi view đang hoạt động; cần xác định rõ ai sở hữu executor và khi nào đóng nó.
+With `runAsync()`, the return value is a `ViewComponentRun`, which allows tracking status or requesting cancellation of the run. Use asynchronous mode when the command needs to continue coordinating other work while the view is active; make sure it is clear who owns the executor and when it should be closed.
 
-## 8. Khi nào chọn TerminalUI thay vì ComponentFlow?
+## 8. When to Choose TerminalUI Instead of ComponentFlow?
 
-Hai API đều hỗ trợ tương tác, nhưng phục vụ độ phức tạp khác nhau:
+Both APIs support interactivity, but they serve different levels of complexity:
 
-| Tiêu chí | ComponentFlow | TerminalUI |
+| Criterion | ComponentFlow | TerminalUI |
 |---|---|---|
-| Mục tiêu | Wizard nhập liệu theo bước | Ứng dụng màn hình tương tác |
-| Bố cục | Thường một component tại một thời điểm | Nhiều view cùng xuất hiện |
-| Điều hướng | Thứ tự bước và nhánh tiếp theo | Focus, phím, chuột, menu, modal |
-| Trạng thái | Context của từng component và flow result | Trạng thái của view và model ứng dụng |
-| Tùy biến | Template/renderer của component | Cây view, layout, event handler và theme |
-| Độ phức tạp | Thấp đến trung bình | Trung bình đến cao |
+| Goal | Step-by-step input wizard | Interactive screen-based application |
+| Layout | Usually one component at a time | Multiple views displayed simultaneously |
+| Navigation | Step order and next branch | Focus, keys, mouse, menus, modals |
+| State | Context per component and flow result | View state and application model |
+| Customization | Component templates/renderers | View tree, layout, event handlers, and theme |
+| Complexity | Low to medium | Medium to high |
 
-Chọn `ComponentFlow` khi cần hỏi tên, chọn một môi trường và xác nhận. Chọn TerminalUI khi người dùng cần xem danh sách và chi tiết cùng lúc, thao tác qua nhiều vùng, cập nhật tiến độ hoặc mở dialog trong một màn hình tồn tại lâu.
+Choose `ComponentFlow` when you need to ask for a name, select an environment, and confirm. Choose TerminalUI when the user needs to view a list and details at the same time, interact across multiple regions, update progress, or open dialogs in a long-lived screen.
 
-Không cần xây dựng TerminalUI chỉ để hỏi một câu xác nhận hoặc chọn một giá trị. Những trường hợp đó đã có component tương tác mức cao hơn.
+There is no need to build a TerminalUI just to ask a single confirmation question or pick one value. Higher-level interactive components already exist for those cases.
 
-## 9. TerminalUI và vòng lặp command của Spring Shell
+## 9. TerminalUI and Spring Shell's Command Loop
 
-Spring Shell REPL và TerminalUI có thể dùng chung terminal, nhưng có hai vòng lặp điều khiển khác nhau:
+Spring Shell's REPL and TerminalUI can share a terminal, but they are two distinct control loops:
 
-| Vòng lặp | Trách nhiệm |
+| Loop | Responsibility |
 |---|---|
-| Shell REPL | Đọc dòng command, parse, tìm command, bind argument, thực thi và hiển thị kết quả |
-| TerminalUI EventLoop | Nhận sự kiện key/mouse, cập nhật view, quản lý focus/modal và redraw |
+| Shell REPL | Reads command lines, parses, looks up commands, binds arguments, executes, and displays results |
+| TerminalUI EventLoop | Receives key/mouse events, updates views, manages focus/modals, and redraws |
 
-Một ứng dụng có thể khởi chạy một màn hình UI từ command. Khi màn hình đóng, phương thức command tiếp tục hoặc kết thúc và shell có thể hiển thị prompt trở lại. Khi thiết kế tích hợp, cần xác định rõ ai điều khiển terminal tại từng thời điểm và tránh để hai vòng lặp cùng đọc input đồng thời.
+An application can launch a UI screen from a command. When the screen closes, the command method resumes or finishes, and the shell can display the prompt again. When designing this integration, clearly define who controls the terminal at any given moment and avoid having both loops read input simultaneously.
 
-Ví dụ luồng gọi:
+Example call flow:
 
 ~~~text
 shell:>dashboard
@@ -310,118 +310,118 @@ shell:>dashboard
 TerminalUI.run()
         |
         v
-Người dùng thao tác trong màn hình
+User interacts with the screen
         |
         v
-Event loop kết thúc
+Event loop ends
         |
         v
-Command trả kết quả
+Command returns result
         |
         v
 shell:>
 ~~~
 
-TerminalUI không tự biến các phím bấm thành command Spring Shell. Nếu người dùng chọn mục Orders trong menu, handler của view phải cập nhật màn hình hoặc gọi service tương ứng. Nếu muốn thực thi một command shell, ứng dụng cần chủ động tích hợp với command layer theo thiết kế riêng.
+TerminalUI does not automatically translate key presses into Spring Shell commands. If the user selects Orders in a menu, the view's handler must update the screen or call the corresponding service. If you want to execute a shell command, the application must explicitly integrate with the command layer by design.
 
-## 10. Yêu cầu terminal và chế độ non-interactive
+## 10. Terminal Requirements and Non-Interactive Mode
 
-TerminalUI cần một terminal có khả năng tương tác để nhận phím, vẽ lại vùng hiển thị và quản lý cursor. Các môi trường như CI, scheduler, pipe hoặc redirect output thường không cung cấp trải nghiệm TTY đầy đủ.
+TerminalUI requires an interactive terminal capable of receiving keys, redrawing display regions, and managing the cursor. Environments such as CI, schedulers, pipes, or redirected output typically do not provide a full TTY experience.
 
-Trước khi khởi chạy UI, ứng dụng nên xác định command đang chạy trong môi trường tương tác hay tự động. Khi không có terminal tương tác:
+Before launching the UI, the application should determine whether the command is running in an interactive or automated environment. When no interactive terminal is available:
 
-- Trả kết quả dạng văn bản thuần.
-- Cung cấp option để chọn mục hoặc truyền giá trị trực tiếp.
-- Dùng bảng, JSON hoặc CSV cho kết quả có cấu trúc.
-- Không chờ phím bấm hoặc mở dialog.
-- Giữ exit code có ý nghĩa cho tiến trình gọi.
+- Return plain text output.
+- Provide options to select items or pass values directly.
+- Use tables, JSON, or CSV for structured output.
+- Do not wait for key presses or open dialogs.
+- Keep exit codes meaningful for the calling process.
 
-Ví dụ, thay vì yêu cầu người dùng mở menu để chọn trạng thái:
+For example, instead of requiring the user to open a menu to choose a status:
 
 ~~~text
 orders browse
 ~~~
 
-command tự động nên nhận trạng thái qua option:
+an automated command should accept the status via an option:
 
 ~~~text
 orders list --status OPEN --page 0 --size 50
 ~~~
 
-Không nên giả định terminal hỗ trợ chuột. Các thao tác quan trọng cần có phím điều hướng hoặc phím tắt tương ứng để vẫn dùng được trên terminal chỉ hỗ trợ bàn phím.
+Do not assume the terminal supports mouse input. Important operations should have corresponding navigation keys or keyboard shortcuts so they remain usable on keyboard-only terminals.
 
-## 11. Vòng đời và dọn dẹp tài nguyên
+## 11. Lifecycle and Resource Cleanup
 
-Một TerminalUI có thể giữ event loop, view, subscription và tài nguyên terminal trong suốt phiên chạy. Khi màn hình kết thúc, cần bảo đảm:
+A TerminalUI may hold an event loop, views, subscriptions, and terminal resources throughout a session. When the screen ends, ensure that:
 
-- Event loop và subscription gắn với view được giải phóng.
-- Tác vụ nền hoặc timer không tiếp tục phát event cho view đã bị hủy.
-- Executor do ứng dụng tạo được đóng đúng lúc.
-- Modal và focus được đưa về trạng thái hợp lệ trước khi thoát.
-- Không để terminal ở chế độ raw hoặc trạng thái cursor ẩn sau khi command kết thúc.
-- Command không tiếp tục ghi dữ liệu vào terminal trong khi UI đang chiếm quyền hiển thị.
+- The event loop and subscriptions attached to views are released.
+- Background tasks or timers do not continue emitting events to destroyed views.
+- Executors created by the application are closed in a timely manner.
+- Modals and focus are restored to a valid state before exiting.
+- The terminal is not left in raw mode or with a hidden cursor after the command finishes.
+- Commands do not continue writing data to the terminal while the UI holds display control.
 
-`AbstractView` cung cấp `onDestroy(...)` để đăng ký `Disposable` cần được dispose khi view kết thúc. Dùng cơ chế này cho subscription hoặc tác vụ reactive có vòng đời gắn với view. Với executor, dùng lifecycle bean hoặc try-with-resources nếu phạm vi sở hữu ngắn.
+`AbstractView` provides `onDestroy(...)` to register a `Disposable` that should be disposed when the view ends. Use this mechanism for subscriptions or reactive tasks whose lifecycle is tied to the view. For executors, use lifecycle beans or try-with-resources when ownership scope is short.
 
-Không giữ một subscription toàn cục vô thời hạn nếu nó chỉ phục vụ một màn hình. Khi người dùng đóng màn hình, mọi công việc chỉ dành cho màn hình đó cũng cần dừng hoặc được chuyển giao rõ ràng.
+Do not keep a global subscription alive indefinitely if it only serves a single screen. When the user closes the screen, any work dedicated solely to that screen should also stop or be cleanly handed off.
 
-## 12. Lỗi thường gặp
+## 12. Common Issues
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Màn hình không xuất hiện | Chưa gọi `setRoot(...)` hoặc `run()` | Gắn root view trước khi chạy event loop |
-| UI chiếm toàn terminal ngoài ý muốn | `setRoot(view, true)` bật fullscreen | Dùng `false` hoặc `ViewComponent` cho view non-fullscreen |
-| Phím bấm không điều khiển view | View chưa có handler hoặc chưa được focus | Kiểm tra key handler, focus và event loop |
-| Màn hình bị vỡ khi command khác in output | Nhiều thành phần cùng ghi vào terminal | Chỉ để UI quản lý output khi event loop đang chạy |
-| Dialog không đóng hoặc không nhận focus | Chưa dùng `ViewService`/modal hoặc handler chưa phát sự kiện đúng | Kiểm tra `setModal`, focus và view event |
-| UI chạy nhưng không cập nhật | View thay đổi model nhưng chưa redraw hoặc event không tới handler | Kiểm tra dispatch, event loop và redraw |
-| Ứng dụng không kết thúc sau khi đóng view | Subscription, executor hoặc tác vụ nền còn hoạt động | Dispose tài nguyên theo vòng đời view và đóng executor |
-| UI không hoạt động trong CI | Không có TTY hoặc input tương tác | Dùng command option và output thuần |
-| Chuột không dùng được | Terminal hoặc môi trường không hỗ trợ mouse reporting | Cung cấp key binding thay thế |
-| Khó kiểm thử vì UI chiếm màn hình | Logic nghiệp vụ gắn chặt với view | Tách service/model khỏi view và kiểm thử event handler riêng |
+| Screen does not appear | `setRoot(...)` or `run()` was not called | Attach the root view before running the event loop |
+| UI occupies the full terminal unexpectedly | `setRoot(view, true)` enables fullscreen | Use `false` or `ViewComponent` for non-fullscreen views |
+| Key presses do not control the view | View has no handler or does not have focus | Check key handlers, focus, and the event loop |
+| Screen layout breaks when another command prints output | Multiple components write to the terminal at once | Let only the UI manage output while the event loop is running |
+| Dialog does not close or receive focus | `ViewService`/modal is not used or handler does not emit the right event | Check `setModal`, focus, and view events |
+| UI runs but does not update | View modifies the model without redrawing or events do not reach the handler | Check dispatch, event loop, and redraw calls |
+| Application does not exit after closing the view | Subscriptions, executors, or background tasks are still active | Dispose resources along with the view lifecycle and close executors |
+| UI does not work in CI | No TTY or interactive input available | Use command options and plain output |
+| Mouse does not work | Terminal or environment does not support mouse reporting | Provide alternative key bindings |
+| Hard to test because UI takes over the screen | Business logic is tightly coupled to views | Separate services/models from views and test event handlers independently |
 
-## 13. Checklist chọn đúng phạm vi
+## 13. Checklist for Choosing the Right Scope
 
-- Dùng command REPL cho thao tác một lần có input và output rõ ràng.
-- Dùng `ComponentFlow` cho wizard nhập liệu theo bước.
-- Dùng `TerminalUI` khi cần nhiều vùng hiển thị, focus, key/mouse và event loop.
-- Dùng `AppView` khi cần khung main/menu/status/modal.
-- Dùng `GridView` để bố trí view con theo kích thước terminal.
-- Gắn root view và cấu hình theme trước khi gọi `run()`.
-- Xác định fullscreen hay non-fullscreen.
-- Dùng `ViewComponent` cho một view không chiếm toàn màn hình.
-- Không để REPL và TerminalUI đồng thời đọc cùng terminal.
-- Có phương án text/script khi không có TTY.
-- Giải phóng subscription, executor và tài nguyên theo vòng đời view.
-- Tách logic nghiệp vụ khỏi view để dễ kiểm thử.
+- Use command REPL for single-shot operations with clear inputs and outputs.
+- Use `ComponentFlow` for step-by-step input wizards.
+- Use `TerminalUI` when multiple display regions, focus, key/mouse input, and an event loop are needed.
+- Use `AppView` when you need a main/menu/status/modal frame.
+- Use `GridView` to lay out child views according to terminal size.
+- Attach the root view and configure the theme before calling `run()`.
+- Decide between fullscreen and non-fullscreen mode.
+- Use `ViewComponent` for a view that does not occupy the whole screen.
+- Do not let REPL and TerminalUI read from the same terminal simultaneously.
+- Provide a text/script fallback when no TTY is available.
+- Release subscriptions, executors, and resources along with the view lifecycle.
+- Separate business logic from views for easier testing.
 
-## 14. Bài tập thực hành
+## 14. Practice Exercise
 
-Tạo một màn hình `orders dashboard` đơn giản:
+Create a simple `orders dashboard` screen:
 
-1. Tạo `GridView` làm vùng nội dung chính.
-2. Dùng `AppView` ghép vùng chính, `MenuBarView` và `StatusBarView`.
-3. Tạo `TerminalUI` qua `TerminalUIBuilder`, đặt theme và gắn root view.
-4. Chạy `TerminalUI.run()` trong một command `dashboard`.
-5. Thêm `ListView` hiển thị đơn hàng và một view chi tiết.
-6. Bố trí hai view trong `GridView`; dùng `setColumnSize(...)` để vùng chi tiết rộng hơn danh sách.
-7. Đăng ký handler cho phím điều hướng và chọn một dòng.
-8. Khi dòng được chọn thay đổi, cập nhật vùng chi tiết và yêu cầu redraw.
-9. Thêm một `DialogView` để xác nhận thao tác đóng đơn hàng.
-10. Đóng event loop và xác nhận command trả về prompt.
-11. Tạo một command khác hiển thị view không fullscreen bằng `ViewComponent.runBlocking()`.
-12. Chạy ứng dụng trong môi trường không có TTY và cung cấp command `orders list --status OPEN` làm đường đi thay thế.
+1. Create a `GridView` as the main content area.
+2. Use `AppView` to combine the main area, `MenuBarView`, and `StatusBarView`.
+3. Create `TerminalUI` via `TerminalUIBuilder`, set a theme, and attach the root view.
+4. Run `TerminalUI.run()` inside a `dashboard` command.
+5. Add a `ListView` displaying orders and a details view.
+6. Arrange both views in `GridView`; use `setColumnSize(...)` so the details area is wider than the list.
+7. Register handlers for navigation keys and selecting a row.
+8. When the selected row changes, update the details area and request a redraw.
+9. Add a `DialogView` to confirm closing an order.
+10. Close the event loop and verify the command returns to the prompt.
+11. Create another command that displays a non-fullscreen view using `ViewComponent.runBlocking()`.
+12. Run the application in a non-TTY environment and provide the `orders list --status OPEN` command as a fallback path.
 
-Khi hoàn thành, hãy giải thích vì sao màn hình dashboard cần TerminalUI, còn thao tác liệt kê đơn hàng có thể dùng command REPL.
+Once finished, explain why the dashboard screen needs TerminalUI while listing orders can use a command REPL.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Shell 3.3 – TerminalUI API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/view/TerminalUI.html): vai trò điều phối terminal, event loop, root view, modal và redraw.
-- [Spring Shell 3.3 – TerminalUIBuilder API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/view/TerminalUIBuilder.html): xây dựng và cấu hình TerminalUI.
-- [Spring Shell 3.3 – View API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/view/control/View.html): hợp đồng view, focus, key/mouse handler và event loop.
-- [Spring Shell 3.3 – EventLoop API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/view/event/EventLoop.html): điều phối sự kiện trong vòng đời component.
-- [Spring Shell 3.3 – View controls](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/view/control/package-summary.html): các view tích hợp như AppView, GridView, ListView, MenuView, DialogView và ProgressView.
-- [Spring Shell 3.3 – AppView API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/view/control/AppView.html): vùng chính, menu bar, status bar và modal window system.
-- [Spring Shell 3.3 – GridView API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/view/control/GridView.html): bố cục theo hàng/cột và kích thước thích ứng.
-- [Spring Shell 3.3 – ViewComponent API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/ViewComponent.html): thực thi view trong chế độ non-fullscreen, blocking hoặc asynchronous.
-- [Spring Shell 3.3 – ViewComponentBuilder API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/ViewComponentBuilder.html): tạo ViewComponent từ terminal, builder và executor.
+- [Spring Shell 3.3 – TerminalUI API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/view/TerminalUI.html): role in coordinating the terminal, event loop, root view, modals, and redraws.
+- [Spring Shell 3.3 – TerminalUIBuilder API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/view/TerminalUIBuilder.html): building and configuring TerminalUI.
+- [Spring Shell 3.3 – View API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/view/control/View.html): view contract, focus, key/mouse handlers, and event loop.
+- [Spring Shell 3.3 – EventLoop API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/view/event/EventLoop.html): dispatching events in the component lifecycle.
+- [Spring Shell 3.3 – View controls](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/view/control/package-summary.html): built-in views such as AppView, GridView, ListView, MenuView, DialogView, and ProgressView.
+- [Spring Shell 3.3 – AppView API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/view/control/AppView.html): main region, menu bar, status bar, and modal window system.
+- [Spring Shell 3.3 – GridView API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/view/control/GridView.html): row/column layout and adaptive sizing.
+- [Spring Shell 3.3 – ViewComponent API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/ViewComponent.html): executing a view in non-fullscreen, blocking, or asynchronous mode.
+- [Spring Shell 3.3 – ViewComponentBuilder API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/ViewComponentBuilder.html): creating a ViewComponent from terminal, builder, and executor.

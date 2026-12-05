@@ -1,59 +1,59 @@
-# Mã hóa biểu diễn định danh trong cookie và sự khác nhau với mã hóa bảo mật
+# Identifier Encoding in Cookies and How It Differs from Cryptographic Encryption
 
-Trong ứng dụng dùng Spring Session, cookie thường chứa **session ID** để trình duyệt gửi lại trong những request tiếp theo. Giá trị này là mã định danh phiên, không phải toàn bộ dữ liệu người dùng. Các thuộc tính session được lưu phía máy chủ trong repository như Redis hoặc JDBC.
+In an application using Spring Session, the cookie typically holds a **session ID** for the browser to send back on subsequent requests. This value is a session identifier, not the entire user data. Session attributes are stored on the server side in a repository such as Redis or JDBC.
 
-Spring Session có thể chuyển session ID thành dạng Base64 trước khi ghi vào cookie. Đây là **mã hóa biểu diễn dữ liệu (encoding)**: nó thay đổi cách biểu diễn chuỗi để phù hợp với định dạng cookie. Base64 không che giấu nội dung, không cần khóa bí mật và không bảo vệ giá trị khỏi việc bị đọc hoặc sửa. Điều này khác hoàn toàn với **mã hóa bảo mật (encryption)**, vốn dùng khóa mật mã để bảo vệ tính bí mật của dữ liệu.
+Spring Session can convert the session ID into Base64 form before writing it to the cookie. This is **data representation encoding**: it changes the string representation to suit the cookie format. Base64 does not hide content, requires no secret key, and does not protect the value from being read or modified. This is completely different from **cryptographic encryption**, which uses cryptographic keys to protect data confidentiality.
 
-Phân biệt đúng hai khái niệm giúp tránh một lỗi thiết kế nguy hiểm: nhìn thấy chuỗi cookie khó đọc rồi cho rằng session ID đã được mã hóa an toàn. Session ID vẫn là thông tin xác thực dạng bearer token; ai lấy được một ID hợp lệ có thể thử sử dụng phiên tương ứng. Vì vậy, cần dựa vào ID khó đoán, HTTPS, cookie flags, quản lý vòng đời và kiểm soát truy cập kho session.
+Distinguishing these two concepts properly helps avoid a dangerous design mistake: seeing an unreadable-looking cookie string and assuming the session ID has been securely encrypted. A session ID remains a bearer credential; anyone who obtains a valid ID can attempt to use the corresponding session. Therefore, rely on unpredictable IDs, HTTPS, cookie flags, lifecycle management, and access control on the session store.
 
-## 1. Cookie chứa session ID, không chứa toàn bộ session
+## 1. The Cookie Holds the Session ID, Not the Entire Session
 
-Trong mô hình Spring Session phía máy chủ, luồng thông thường như sau:
+In the server-side Spring Session model, the typical flow is as follows:
 
-1. Ứng dụng tạo một session và repository cấp hoặc lưu một định danh.
-2. `HttpSessionIdResolver` xác định cách chuyển định danh qua HTTP. Với cookie, thành phần thường dùng là `CookieHttpSessionIdResolver`.
-3. `CookieHttpSessionIdResolver` dùng `CookieSerializer` để ghi session ID vào `Set-Cookie` trong response.
-4. Trình duyệt lưu cookie và gửi lại trong các request phù hợp với domain, path, `Secure` và `SameSite`.
-5. Ở request tiếp theo, resolver đọc giá trị cookie, giải mã biểu diễn nếu cần và đưa session ID cho Spring Session tìm session trong repository.
+1. The application creates a session and the repository issues or stores an identifier.
+2. `HttpSessionIdResolver` determines how the identifier is transmitted over HTTP. For cookies, the commonly used component is `CookieHttpSessionIdResolver`.
+3. `CookieHttpSessionIdResolver` uses `CookieSerializer` to write the session ID into `Set-Cookie` in the response.
+4. The browser stores the cookie and sends it back on requests matching the domain, path, `Secure`, and `SameSite`.
+5. On the next request, the resolver reads the cookie value, decodes the representation if needed, and hands the session ID to Spring Session to look up the session in the repository.
 
 ```mermaid
 flowchart TD
-    A[Ứng dụng tạo session] --> B[SessionRepository lưu trạng thái]
+    A[Application creates session] --> B[SessionRepository saves state]
     A --> C[Session ID]
-    C --> D[CookieSerializer: biểu diễn Base64]
-    D --> E[Set-Cookie gửi tới trình duyệt]
-    E --> F[Trình duyệt gửi cookie ở request sau]
-    F --> G[CookieSerializer giải biểu diễn]
-    G --> H[Session ID gốc]
-    H --> I[SessionRepository tìm session]
-    I --> J[Ứng dụng dùng HttpSession]
+    C --> D[CookieSerializer: Base64 representation]
+    D --> E[Set-Cookie sent to browser]
+    E --> F[Browser sends cookie on subsequent request]
+    F --> G[CookieSerializer decodes representation]
+    G --> H[Original Session ID]
+    H --> I[SessionRepository looks up session]
+    I --> J[Application uses HttpSession]
 ```
 
-Ví dụ, repository có thể lưu session với ID `session-123`. Cookie serializer có thể biểu diễn chuỗi đó thành `c2Vzc2lvbi0xMjM=` bằng Base64. Khi nhận cookie, serializer giải biểu diễn để lấy lại `session-123`. Đây chỉ là ví dụ minh họa: ID thực tế phải khó đoán và được sinh bởi cơ chế phù hợp, không nên dùng một chuỗi tuần tự dễ đoán như `session-123`.
+For example, the repository might store a session with ID `session-123`. The cookie serializer can represent that string as `c2Vzc2lvbi0xMjM=` using Base64. When receiving the cookie, the serializer decodes the representation to recover `session-123`. This is only an illustrative example: real IDs must be unpredictable and generated by an appropriate mechanism, never a predictable sequential string like `session-123`.
 
-Điểm cần nhớ là cookie mang **định danh**. Các thuộc tính như `app.user.context`, `app.cart.id` hoặc trạng thái quy trình vẫn nằm trong repository. Nếu ứng dụng tự đưa dữ liệu cá nhân hay quyền truy cập vào cookie, đó là một thiết kế khác và phải đánh giá riêng về bảo mật, kích thước, tính toàn vẹn và khả năng thu hồi.
+The point to remember is that the cookie carries an **identifier**. Attributes such as `app.user.context`, `app.cart.id`, or workflow state remain in the repository. If an application puts personal data or permissions directly into a cookie, that is a different design and must be evaluated separately for security, size, integrity, and revocability.
 
-## 2. Encoding là gì?
+## 2. What Is Encoding?
 
-Encoding chuyển dữ liệu từ một dạng biểu diễn sang dạng khác theo một quy tắc công khai. Người nhận có thể khôi phục dữ liệu ban đầu bằng quy tắc ngược mà không cần khóa bí mật.
+Encoding transforms data from one representation to another using a public rule. Anyone receiving it can recover the original data using the inverse rule without any secret key.
 
-Base64 biểu diễn các byte bằng một tập ký tự văn bản. Base64 URL-safe dùng bảng ký tự phù hợp hơn với ngữ cảnh URL và cookie; cách xử lý padding phụ thuộc implementation. Mục đích của việc dùng Base64 trong cookie là làm cho giá trị session ID có một dạng truyền tải phù hợp và nhất quán với serializer.
+Base64 represents bytes using a text character set. URL-safe Base64 uses a character alphabet better suited to URL and cookie contexts; padding handling depends on the implementation. The purpose of using Base64 in cookies is to give the session ID a transport-friendly format consistent with the serializer.
 
-Một số đặc điểm:
+Key characteristics:
 
-- Không có khóa bí mật.
-- Bất kỳ ai có giá trị Base64 đều có thể giải mã nó.
-- Dữ liệu sau khi encode thường dài hơn dữ liệu gốc.
-- Không có kiểm tra tính toàn vẹn; người dùng có thể sửa chuỗi rồi encode lại.
-- Không ngăn việc sao chép cookie sang một trình duyệt hoặc máy khác.
+- There is no secret key.
+- Anyone who has the Base64 value can decode it.
+- Encoded data is typically longer than the original data.
+- There is no integrity check; a user can modify the string and re-encode it.
+- It does not prevent copying the cookie to another browser or machine.
 
-Do đó, Base64 là kỹ thuật biểu diễn, không phải cơ chế bảo vệ thông tin. Nó có thể giúp tránh ký tự không phù hợp với cookie nhưng không làm session ID trở nên bí mật.
+Therefore, Base64 is a representation technique, not an information-protection mechanism. It may help avoid characters unsuitable for cookies, but it does not make the session ID secret.
 
-## 3. Cấu hình biểu diễn cookie trong Spring Session
+## 3. Configuring Cookie Representation in Spring Session
 
-Trong Spring Session Servlet, `HttpSessionIdResolver` quyết định cách truyền session ID. `CookieHttpSessionIdResolver` dùng `CookieSerializer` để tuần tự hóa và giải tuần tự hóa cookie. `DefaultCookieSerializer` là implementation phổ biến, cho phép cấu hình tên cookie, path, domain, thời hạn, cờ bảo mật và tùy chọn Base64.
+In Spring Session Servlet, `HttpSessionIdResolver` determines how the session ID is transmitted. `CookieHttpSessionIdResolver` uses `CookieSerializer` to serialize and deserialize cookies. `DefaultCookieSerializer` is the standard implementation allowing configuration of cookie name, path, domain, lifetime, security flags, and Base64 option.
 
-Ví dụ cấu hình rõ ràng việc dùng Base64:
+Example explicitly configuring Base64 usage:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -84,174 +84,174 @@ public class SessionCookieConfiguration {
 }
 ```
 
-`setUseBase64Encoding(true)` yêu cầu serializer biểu diễn giá trị cookie bằng Base64 theo cách implementation hỗ trợ. Trong nhiều phiên bản, Base64 encoding đã được bật mặc định; khai báo tường minh giúp ý định cấu hình dễ đọc hơn. Hãy kiểm tra API của đúng phiên bản Spring Session trong dự án vì các thuộc tính serializer có thể thay đổi theo phiên bản.
+`setUseBase64Encoding(true)` instructs the serializer to represent the cookie value in Base64 in the manner supported by the implementation. In many versions, Base64 encoding is already enabled by default; declaring it explicitly makes configuration intent clearer. Check the API for your exact Spring Session version because serializer properties may vary across versions.
 
-Các thiết lập trong ví dụ có mục đích khác nhau:
+The settings in the example serve different purposes:
 
-| Thiết lập | Mục đích | Có phải encryption không? |
+| Setting | Purpose | Is It Encryption? |
 |---|---|---|
-| `setUseBase64Encoding(true)` | Biểu diễn session ID dưới dạng Base64 | Không |
-| `setUseHttpOnlyCookie(true)` | Ngăn JavaScript phía trình duyệt đọc cookie qua `document.cookie` | Không |
-| `setUseSecureCookie(true)` | Chỉ gửi cookie qua kết nối HTTPS | Không |
-| `setSameSite("Lax")` | Hạn chế một số request liên site gửi cookie tự động | Không |
-| `setCookieName(...)` | Chọn tên cookie | Không |
-| `setCookiePath(...)` | Giới hạn path mà trình duyệt gửi cookie | Không |
+| `setUseBase64Encoding(true)` | Represent the session ID in Base64 | No |
+| `setUseHttpOnlyCookie(true)` | Prevent browser-side JavaScript from reading the cookie via `document.cookie` | No |
+| `setUseSecureCookie(true)` | Send the cookie only over HTTPS connections | No |
+| `setSameSite("Lax")` | Restrict certain cross-site requests from automatically sending the cookie | No |
+| `setCookieName(...)` | Choose the cookie name | No |
+| `setCookiePath(...)` | Restrict the paths for which the browser sends the cookie | No |
 
-`HttpOnly`, `Secure` và `SameSite` là các biện pháp bảo vệ cookie trong trình duyệt và khi truyền tải. Chúng không mã hóa nội dung cookie và không thay thế việc bảo vệ session ID.
+`HttpOnly`, `Secure`, and `SameSite` are cookie protections in the browser and in transit. They do not encrypt the cookie contents and do not replace protecting the session ID.
 
-## 4. Encoding, encryption, hashing và signing khác nhau thế nào?
+## 4. How Do Encoding, Encryption, Hashing, and Signing Differ?
 
-Các thuật ngữ này thường bị gọi chung là “mã hóa”, nhưng chúng giải quyết những vấn đề khác nhau:
+These terms are often grouped casually under "encoding/encryption," yet they solve different problems:
 
-| Kỹ thuật | Có thể khôi phục dữ liệu gốc? | Có cần bí mật/khóa? | Mục tiêu chính | Ví dụ |
+| Technique | Can Recover Original Data? | Requires Secret/Key? | Primary Goal | Example |
 |---|---|---|---|---|
-| Encoding | Có, bằng quy tắc công khai | Không | Biểu diễn dữ liệu theo định dạng khác | Base64, URL encoding |
-| Encryption | Có, nếu có khóa giải mã hợp lệ | Có | Bảo mật tính bí mật | AES-GCM |
-| Hashing | Không theo cách thực tế | Không cần khóa trong hash thông thường | Tạo dấu vân tay dữ liệu, so sánh hoặc lưu verifier | SHA-256 |
-| Signing / HMAC | Không dùng chữ ký để khôi phục dữ liệu | Có khóa bí mật hoặc khóa ký | Phát hiện sửa đổi và xác minh nguồn tạo | HMAC-SHA-256 |
+| Encoding | Yes, via a public rule | No | Represent data in another format | Base64, URL encoding |
+| Encryption | Yes, with the valid decryption key | Yes | Protect confidentiality | AES-GCM |
+| Hashing | Not practically | No key required in standard hashing | Produce a data fingerprint, compare or store a verifier | SHA-256 |
+| Signing / HMAC | Signature is not used to recover data | Secret key or signing key | Detect tampering and verify origin | HMAC-SHA-256 |
 
-### 4.1. Encoding không tạo bí mật
+### 4.1. Encoding Creates No Secrecy
 
-Với Base64, người quan sát cookie có thể giải mã để đọc session ID. Không cần biết cấu hình nội bộ hay khóa bí mật nào. Nếu cookie chứa `userId`, role hoặc dữ liệu cá nhân, Base64 không che giấu các giá trị đó.
+With Base64, anyone observing the cookie can decode it to read the session ID. No internal configuration or secret key is needed. If a cookie contains `userId`, roles, or personal data, Base64 does not conceal those values.
 
-### 4.2. Encryption bảo vệ tính bí mật
+### 4.2. Encryption Protects Confidentiality
 
-Encryption dùng thuật toán mật mã và khóa để biến dữ liệu rõ thành ciphertext. Người không có khóa phù hợp không thể khôi phục dữ liệu một cách thực tế.
+Encryption uses a cryptographic algorithm and key to transform plaintext into ciphertext. Anyone without the proper key cannot practically recover the data.
 
-Nếu một hệ thống thực sự cần đặt dữ liệu có tính bí mật trong cookie, phải dùng cơ chế mã hóa đã được kiểm chứng và có xác thực toàn vẹn, chẳng hạn authenticated encryption như AES-GCM. Cần quản lý nonce, khóa, phiên bản định dạng và luân chuyển khóa đúng cách. Không tự thiết kế thuật toán hoặc ghép AES và hash theo cách tùy tiện.
+If a system genuinely needs to store confidential data inside a cookie, it must use a vetted mechanism with integrity authentication, such as authenticated encryption like AES-GCM. Nonces, keys, format versioning, and key rotation must be managed properly. Do not invent custom algorithms or combine AES and hashes ad hoc.
 
-Với Spring Session dùng repository phía máy chủ, thông thường không cần tự mã hóa session ID trong cookie. Session ID nên là một định danh ngẫu nhiên, không chứa thông tin nghiệp vụ; HTTPS bảo vệ dữ liệu trên đường truyền. Encryption không thay thế `Secure`, và mã hóa cookie cũng không ngăn kẻ đánh cắp cookie sử dụng ciphertext như một bearer credential nếu máy chủ vẫn chấp nhận nó.
+With Spring Session using a server-side repository, there is normally no need to encrypt the session ID inside the cookie yourself. The session ID should be a random identifier containing no business information; HTTPS protects data in transit. Encryption does not replace `Secure`, and encrypting the cookie also does not stop someone who steals the cookie from using the ciphertext as a bearer credential if the server still accepts it.
 
-### 4.3. Hashing là một chiều
+### 4.3. Hashing Is One-Way
 
-Hashing tạo ra một giá trị dấu vân tay từ dữ liệu. Không có phép giải mã để lấy lại session ID từ hash. Nếu thiết kế một hệ thống lưu hash của token ở server, luồng tạo, tra cứu và thu hồi phải được thiết kế nhất quán: client giữ token gốc, server tính hash để tìm verifier.
+Hashing generates a fingerprint value from data. There is no decryption operation to retrieve the session ID from a hash. If designing a system that stores token hashes on the server, creation, lookup, and revocation flows must be designed consistently: the client holds the raw token, and the server hashes it to look up the verifier.
 
-Spring Session tiêu chuẩn nhận session ID để tra cứu repository. Không tự hash ID ở một lớp controller hoặc resolver mà không có repository tương ứng; làm như vậy khiến ID được gửi lên không khớp với khóa session đang lưu.
+Standard Spring Session expects the session ID to query the repository. Do not hash the ID yourself in a controller or resolver without a matching repository design; doing so causes the submitted ID not to match the stored session key.
 
-### 4.4. Signing bảo vệ tính toàn vẹn
+### 4.4. Signing Protects Integrity
 
-Signing hoặc HMAC gắn một chữ ký xác thực vào dữ liệu. Server kiểm tra chữ ký để phát hiện dữ liệu đã bị sửa hoặc không được tạo bởi bên nắm khóa. Chữ ký không che giấu dữ liệu: người đọc cookie vẫn có thể nhìn thấy payload nếu payload không được mã hóa.
+Signing or HMAC attaches an authentication tag/signature to data. The server verifies the signature to detect whether data was altered or not created by the party holding the key. A signature does not hide data: anyone reading the cookie can still see the payload if the payload is not encrypted.
 
-Đối với session ID ngẫu nhiên được tra cứu trong repository, một ID giả mạo thường chỉ dẫn đến kết quả không tìm thấy. Tuy nhiên, signing có thể hữu ích cho cookie tự chứa dữ liệu hoặc khi giao thức yêu cầu xác minh nguồn tạo. HMAC không ngăn việc sao chép nguyên vẹn một cookie hợp lệ; để giảm replay hoặc thu hồi, vẫn cần thời hạn, nonce/ID duy nhất, trạng thái server-side hoặc cơ chế phù hợp.
+For a random session ID looked up in a repository, a forged ID usually just results in not found. However, signing can be useful for self-contained cookies or when a protocol requires verifying the issuer. HMAC does not prevent replaying an intact valid cookie; to mitigate replay or enable revocation, you still need expiration, unique nonces/IDs, server-side state, or appropriate mechanisms.
 
-## 5. DefaultCookieSerializer không phải lớp mã hóa bảo mật
+## 5. DefaultCookieSerializer Is Not a Security Encryption Layer
 
-`DefaultCookieSerializer` chịu trách nhiệm định dạng giá trị cookie và các thuộc tính cookie. Tùy chọn Base64 của nó là encoding. Không nên hiểu việc bật Base64 là:
+`DefaultCookieSerializer` is responsible for formatting the cookie value and cookie attributes. Its Base64 option is encoding. Enabling Base64 must not be mistaken for:
 
-- Mã hóa session ID bằng khóa bí mật.
-- Ký cookie để chống sửa đổi.
-- Xác minh cookie được phát hành bởi server nào.
-- Ngăn kẻ khác đọc hoặc sao chép cookie.
-- Ngăn replay một session ID còn hiệu lực.
+- Encrypting the session ID with a secret key.
+- Signing the cookie against tampering.
+- Verifying which server issued the cookie.
+- Preventing others from reading or copying the cookie.
+- Preventing replay of a valid session ID.
 
-Nếu yêu cầu hệ thống cần chữ ký hoặc encryption cho cookie, cần chọn một cơ chế bảo vệ riêng có tài liệu rõ ràng và tích hợp đúng với quy trình đọc/ghi cookie. Không sửa chuỗi Base64 bằng cách thêm một phép biến đổi tự chế rồi gọi đó là encryption.
+If system requirements call for cookie signing or encryption, choose a dedicated, well-documented protection mechanism and integrate it properly with the cookie read/write lifecycle. Do not alter a Base64 string by adding a homemade transformation and call it encryption.
 
-Một nguyên tắc quan trọng: session ID là thông tin xác thực dạng bearer. Bất kỳ ai có ID hợp lệ đều có thể thử sử dụng phiên đó, bất kể giá trị được hiển thị dưới dạng ký tự bình thường hay Base64. Bảo vệ ID bằng cách sinh ngẫu nhiên đủ mạnh, truyền qua HTTPS, hạn chế nơi lưu, tránh ghi log và thu hồi khi logout.
+An essential principle: a session ID is a bearer credential. Anyone possessing a valid ID can try to use that session, regardless of whether the value is displayed in plain characters or Base64. Protect the ID through cryptographically strong random generation, HTTPS transport, restricting where it is stored, avoiding logging it, and revoking it on logout.
 
-## 6. Vì sao không nên đưa dữ liệu người dùng vào cookie?
+## 6. Why Should User Data Not Be Placed in the Cookie?
 
-Với Spring Session server-side, cookie chỉ cần một định danh. Nếu đưa role, email, user ID hoặc thông tin quyền vào cookie rồi Base64, người dùng có thể giải mã và đọc chúng. Nếu sửa payload rồi encode lại, server cũng không có cách phát hiện sửa đổi chỉ bằng Base64.
+With server-side Spring Session, the cookie only needs an identifier. If you place roles, email, user ID, or permission details in a cookie and only Base64-encode them, users can decode and read them. If they alter the payload and re-encode it, the server has no way to detect tampering with Base64 alone.
 
-Đặt dữ liệu nghiệp vụ vào cookie còn tạo thêm các vấn đề:
+Putting business data into cookies creates additional issues:
 
-- Cookie được gửi trong nhiều request, làm tăng kích thước request và tải mạng.
-- Dữ liệu có thể cũ khi quyền, hồ sơ hoặc trạng thái tài khoản thay đổi.
-- Người dùng có thể sao chép cookie sang thiết bị khác.
-- Việc thu hồi một bản sao cookie khó hơn khi dữ liệu tự chứa toàn bộ trạng thái.
-- Dữ liệu nhạy cảm có thể bị lộ qua công cụ debug, proxy, log hoặc extension của trình duyệt.
+- Cookies are sent on many requests, increasing request size and network overhead.
+- Data can become stale when permissions, profiles, or account status change.
+- Users can copy cookies to another device.
+- Revoking a copied cookie is harder when the data is self-contained.
+- Sensitive data can leak through debugging tools, proxies, logs, or browser extensions.
 
-Hãy lưu dữ liệu session ở repository phía server và chỉ đặt session ID trong cookie. Khi request cần quyền truy cập, kiểm tra quyền trên tài nguyên và trạng thái tài khoản hiện hành; không tin một giá trị role do client gửi lại.
+Keep session data in the server-side repository and put only the session ID in the cookie. When a request requires authorization, check permissions against the resource and current account state; do not trust a role value sent back by the client.
 
-## 7. Bảo vệ session ID dù cookie được Base64
+## 7. Protecting the Session ID Even When the Cookie Is Base64-Encoded
 
-Vì session ID là bearer credential, bảo vệ nó ở mọi giai đoạn:
+Because the session ID is a bearer credential, protect it at every stage:
 
-1. **Sinh ID khó đoán:** dùng cơ chế tạo ID ngẫu nhiên mật mã của Spring Session/repository. Không dùng số tăng dần, email, user ID hoặc timestamp.
-2. **Truyền qua HTTPS:** bật cookie `Secure` ở môi trường HTTPS và cấu hình TLS ở reverse proxy đúng cách.
-3. **Bật `HttpOnly`:** hạn chế JavaScript đọc cookie; điều này giảm một đường lấy cắp cookie qua XSS nhưng không ngăn mọi hậu quả của XSS.
-4. **Chọn `SameSite`:** dùng chính sách phù hợp với luồng ứng dụng và SSO; vẫn cần cơ chế chống CSRF phù hợp.
-5. **Giới hạn domain và path:** chỉ chia sẻ cookie với những host/path thực sự cần thiết.
-6. **Đổi session ID sau xác thực hoặc thay đổi đặc quyền:** giảm nguy cơ session fixation; dùng cơ chế bảo vệ session fixation của Spring Security khi tích hợp.
-7. **Invalidate khi logout:** kết thúc phiên ở repository và yêu cầu resolver xóa cookie đúng tên, path và domain.
-8. **Không ghi ID vào log:** che hoặc loại bỏ cookie và session ID khỏi access log, tracing, exception log và hệ thống phân tích.
-9. **Giới hạn thời gian:** cấu hình idle timeout và, nếu cần, absolute timeout; cookie persistent không thay thế timeout server-side.
+1. **Generate unpredictable IDs:** use Spring Session/repository's cryptographically random ID generator. Never use sequential numbers, emails, user IDs, or timestamps.
+2. **Transmit over HTTPS:** enable `Secure` cookies in HTTPS environments and configure TLS properly on the reverse proxy.
+3. **Enable `HttpOnly`:** restrict JavaScript from reading the cookie; this reduces one XSS cookie-theft vector though it does not stop all consequences of XSS.
+4. **Choose `SameSite`:** use a policy matching application and SSO flows; appropriate CSRF protection is still required.
+5. **Restrict domain and path:** share cookies only with hosts/paths that genuinely need them.
+6. **Rotate the session ID after authentication or privilege changes:** reduces session fixation risk; use Spring Security's session fixation protection when integrating.
+7. **Invalidate on logout:** end the session in the repository and let the resolver delete the cookie with the exact name, path, and domain.
+8. **Do not write IDs to logs:** mask or strip cookies and session IDs from access logs, tracing, exception logs, and analytics systems.
+9. **Limit lifetime:** configure idle timeout and, if needed, absolute timeout; persistent cookies do not replace server-side timeouts.
 
-Base64 không làm yếu các biện pháp trên, nhưng cũng không thay thế bất kỳ biện pháp nào trong số đó.
+Base64 does not weaken these controls, nor does it replace any of them.
 
-## 8. Có nên tắt Base64 encoding?
+## 8. Should Base64 Encoding Be Disabled?
 
-`DefaultCookieSerializer` có tùy chọn `setUseBase64Encoding(false)` ở các phiên bản cung cấp API này. Khi tắt, serializer có thể ghi session ID theo dạng trực tiếp, tùy định dạng và giới hạn ký tự cookie của implementation.
+`DefaultCookieSerializer` provides `setUseBase64Encoding(false)` in versions exposing this API. When disabled, the serializer may write the session ID directly, subject to the implementation's format and cookie character restrictions.
 
-Chỉ cân nhắc tắt encoding khi có yêu cầu tương thích rõ ràng, ví dụ một hệ thống trung gian cần định dạng cookie cụ thể. Trước khi tắt, cần xác minh:
+Consider disabling encoding only when there is a clear compatibility requirement, such as an intermediary system expecting a specific cookie format. Before disabling it, verify:
 
-- Session ID chỉ chứa ký tự được phép trong cookie theo chuẩn và theo các proxy/browser thực tế.
-- Không có ký tự cần escape hoặc cách diễn giải khác nhau giữa các thành phần.
-- Mọi instance dùng cùng cấu hình serializer.
-- Cookie cũ được xử lý trong giai đoạn chuyển đổi.
-- Không có lớp khác encode hoặc decode thêm lần nữa.
+- The session ID contains only characters permitted in cookies by standards and real proxies/browsers.
+- No characters require escaping or are interpreted differently across components.
+- Every instance uses the same serializer configuration.
+- Old cookies are handled during the transition period.
+- No other layer encodes or decodes an extra time.
 
-Việc bật/tắt Base64 làm thay đổi cách đọc giá trị cookie. Nếu một trình duyệt còn cookie cũ được encode theo cấu hình trước, instance mới có thể giải mã sai hoặc không tìm được session. Khi đổi cấu hình, hãy lập kế hoạch hết hạn/xóa cookie cũ, triển khai đồng bộ trên mọi instance và kiểm thử luồng chuyển đổi. Đây là thay đổi định dạng giao thức giữa client và server.
+Enabling or disabling Base64 changes how the cookie value is read. If a browser still holds an old cookie encoded under the previous setting, a new instance may decode it incorrectly or fail to find the session. When changing this setting, plan to expire/delete old cookies, deploy consistently across all instances, and test the transition flow. This is a protocol format change between client and server.
 
-Không tự Base64 encode session ID trước khi đặt vào `HttpSession` hoặc trước khi repository lưu. Nếu serializer đã bật Base64, làm như vậy có thể tạo double encoding: trình duyệt gửi một giá trị được encode hai lần, serializer chỉ giải một lần và repository nhận ID không khớp.
+Do not Base64-encode the session ID yourself before putting it into `HttpSession` or before the repository saves it. If the serializer already has Base64 enabled, doing so causes double encoding: the browser sends a twice-encoded value, the serializer decodes only once, and the repository receives a mismatched ID.
 
-## 9. Signing hoặc encryption có cần cho session cookie không?
+## 9. Is Signing or Encryption Needed for Session Cookies?
 
-Với mô hình session ID ngẫu nhiên và dữ liệu lưu server-side, Base64 chủ yếu là định dạng truyền tải. Nếu kẻ tấn công thay đổi ID, repository thường không tìm thấy phiên tương ứng; nếu họ đánh cắp ID thật, việc ký thêm cookie không ngăn họ replay cookie nguyên vẹn.
+In a model with random session IDs and server-side storage, Base64 is primarily a transport format. If an attacker alters an ID, the repository typically finds no matching session; if they steal a real ID, adding a signature to the cookie does not stop them from replaying the intact cookie.
 
-Vì vậy, ưu tiên các kiểm soát sau:
+Therefore, prioritize these controls:
 
-- ID có entropy đủ lớn và được tạo bằng bộ sinh số ngẫu nhiên an toàn.
-- TLS/HTTPS cho toàn bộ luồng có cookie xác thực.
-- `Secure`, `HttpOnly`, `SameSite`, CSRF protection và chính sách domain/path.
-- Đổi ID sau đăng nhập, đổi quyền và các điểm chuyển trạng thái xác thực quan trọng.
-- Hủy session phía server khi logout, khóa tài khoản hoặc phát hiện xâm nhập.
-- Bảo vệ Redis/JDBC bằng mạng riêng, xác thực, phân quyền tối thiểu và mã hóa kết nối khi cần.
+- IDs with sufficient entropy generated by a cryptographically secure random generator.
+- TLS/HTTPS for all flows carrying authentication cookies.
+- `Secure`, `HttpOnly`, `SameSite`, CSRF protection, and domain/path policies.
+- Rotating IDs after login, privilege changes, and key authentication state transitions.
+- Destroying server-side sessions on logout, account lock, or detected intrusion.
+- Securing Redis/JDBC with private networking, authentication, least-privilege permissions, and encrypted connections when needed.
 
-Nếu dùng cookie tự chứa như JWT, bài toán khác đi: cần xác minh chữ ký, issuer, audience, expiration và thuật toán được phép; nếu payload cần bí mật thì cần encryption riêng. Không nên áp dụng cách bảo vệ JWT cho session ID opaque rồi cho rằng hai loại cookie có cùng semantics.
+If using self-contained cookies like JWTs, the problem changes: you must verify signature, issuer, audience, expiration, and allowed algorithms; if the payload must remain confidential, dedicated encryption is required. Do not apply JWT protections to opaque session IDs and assume both cookie types share the same semantics.
 
-## 10. Kiểm thử encoding và bảo mật cookie
+## 10. Testing Encoding and Cookie Security
 
-Kiểm thử cần xác minh cả cách biểu diễn lẫn cách ứng dụng dùng session:
+Tests must verify both representation and how the application uses the session:
 
-| Trường hợp | Cách kiểm tra | Kết quả mong đợi |
+| Case | How to Test | Expected Result |
 |---|---|---|
-| Encoding bật | Tạo session và quan sát `Set-Cookie` | Giá trị cookie có dạng Base64 theo serializer; không phải dữ liệu session đầy đủ |
-| Round-trip | Gửi lại cookie ở request kế tiếp | Serializer giải biểu diễn và repository tìm đúng session |
-| Encoding tắt | Kiểm tra với ID chỉ chứa ký tự an toàn | Cookie giữ đúng giá trị theo cấu hình và vẫn round-trip |
-| Cookie bị sửa | Thay đổi một phần giá trị cookie | Không được tự động ánh xạ sang session của người khác; lỗi/không tìm thấy được xử lý an toàn |
-| Cookie bị sao chép | Dùng cookie hợp lệ trên client khác trong test | Xác nhận session là bearer credential và các chính sách thu hồi/thời hạn có hiệu lực |
-| Cookie flags | Kiểm tra header `Set-Cookie` | `Secure`, `HttpOnly`, `SameSite`, `Path` và `Domain` đúng chính sách |
-| Đăng xuất | Logout rồi gửi lại cookie cũ | Session đã invalidate và không thể dùng lại |
-| Nhiều instance | Tạo cookie ở instance A, gửi tới B | Cả hai dùng cùng serializer và đọc được cùng session |
-| Đổi cấu hình encoding | Dùng cookie tạo bởi phiên bản/cấu hình cũ | Có kế hoạch tương thích hoặc buộc đăng nhập lại có kiểm soát |
-| Logging | Kiểm tra access log và tracing | Không ghi giá trị session ID hoặc cookie xác thực ở dạng rõ |
+| Encoding enabled | Create session and observe `Set-Cookie` | Cookie value is Base64-formatted per serializer; not full session data |
+| Round-trip | Resend cookie on next request | Serializer decodes representation and repository finds the same session |
+| Encoding disabled | Test with IDs containing only safe characters | Cookie retains configured value and still round-trips |
+| Tampered cookie | Alter part of the cookie value | Must not map to another user's session; errors/not-found handled safely |
+| Copied cookie | Use valid cookie on another client in test | Confirms session is a bearer credential and revocation/timeout policies take effect |
+| Cookie flags | Inspect `Set-Cookie` header | `Secure`, `HttpOnly`, `SameSite`, `Path`, and `Domain` match policy |
+| Logout | Log out then resend old cookie | Session is invalidated and cannot be reused |
+| Multiple instances | Create cookie on instance A, send to B | Both use the same serializer and read the same session |
+| Changing encoding config | Use cookie created by old version/config | Compatible transition plan or controlled re-login |
+| Logging | Inspect access logs and tracing | Plaintext session ID or authentication cookie values are not logged |
 
-Có thể dùng `MockMvc` để kiểm tra header cookie và hành vi controller, nhưng cần integration test với Spring Session và repository thật để xác minh ID được giải biểu diễn đúng và tìm thấy session ở nhiều instance. Không chỉ kiểm tra rằng cookie “trông khó đọc”; phải kiểm tra round-trip và khả năng thu hồi phiên.
+You can use `MockMvc` to verify cookie headers and controller behavior, but integration tests with Spring Session and a real repository are needed to confirm IDs decode properly and sessions are found across multiple instances. Do not check merely that the cookie "looks unreadable"; verify round-trips and session revocation.
 
-## 11. Lỗi thường gặp và cách xử lý
+## 11. Common Errors and Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Cookie trông như chuỗi ngẫu nhiên nhưng người dùng nghĩ đã được mã hóa | Nhầm Base64 với encryption | Giải thích rõ encoding; bảo vệ ID bằng TLS và kiểm soát session |
-| Request luôn tạo session mới | Serializer hai instance cấu hình khác nhau hoặc giải mã không khớp | Đồng bộ cookie serializer và cấu hình deployment |
-| Cookie được encode hai lần | Ứng dụng tự encode ID trước khi Spring Session serialize | Chỉ lưu ID gốc; để serializer xử lý cookie |
-| Tắt Base64 làm cookie không hoạt động | ID chứa ký tự không phù hợp hoặc client/proxy xử lý khác nhau | Kiểm tra định dạng cookie và bật lại encoding nếu không có lý do tương thích bắt buộc |
-| Sau deploy người dùng bị logout hàng loạt | Thay đổi encoding hoặc tên cookie làm cookie cũ không đọc được | Triển khai migration có kiểm soát hoặc hết hạn cookie cũ có chủ đích |
-| Kẻ khác có thể dùng cookie đã sao chép | Session ID bị lộ; Base64 không ngăn replay | Thu hồi session, rút ngắn timeout, bảo vệ log, HTTPS và cookie flags |
-| Người dùng đọc được dữ liệu trong cookie | Đã đặt payload cá nhân vào cookie và chỉ encode Base64 | Chuyển dữ liệu về server-side hoặc dùng cơ chế mã hóa đã kiểm chứng nếu thật sự cần |
-| Cookie sửa được mà server không phát hiện | Chỉ dùng encoding, không có cơ chế integrity | Thiết kế token có chữ ký hoặc dùng session ID opaque tra cứu server-side phù hợp |
+| Cookie looks like a random string so team assumes it is encrypted | Confusing Base64 with encryption | Clarify encoding; protect ID with TLS and session controls |
+| Requests always create a new session | Two instances have mismatched serializer configs or decoding mismatch | Synchronize cookie serializer and deployment configuration |
+| Cookie is double-encoded | Application encodes ID itself before Spring Session serializes it | Store only raw ID; let serializer handle cookie formatting |
+| Disabling Base64 breaks cookies | ID contains unsafe characters or client/proxy handles them differently | Check cookie format and re-enable encoding unless strictly required |
+| Users are logged out en masse after deploy | Changing encoding or cookie name makes old cookies unreadable | Run a controlled migration or intentionally expire old cookies |
+| Someone else can use a copied cookie | Session ID leaked; Base64 does not prevent replay | Revoke session, shorten timeouts, protect logs, HTTPS, and cookie flags |
+| Users can read data inside the cookie | Personal payload was put into cookie and only Base64-encoded | Move data server-side or use vetted encryption if truly required |
+| Cookie can be modified without server detection | Using encoding only with no integrity mechanism | Design signed tokens or use opaque session IDs looked up server-side |
 
-## 12. Quy trình thiết kế cookie session
+## 12. Session Cookie Design Workflow
 
-Khi cấu hình cookie cho Spring Session, thực hiện theo thứ tự:
+When configuring cookies for Spring Session, proceed in order:
 
-1. Xác định cookie chỉ mang session ID; lưu thuộc tính người dùng trong repository phía server.
-2. Chọn `HttpSessionIdResolver` phù hợp, thường là `CookieHttpSessionIdResolver` cho ứng dụng trình duyệt.
-3. Cấu hình `DefaultCookieSerializer` với tên, path, domain, thời hạn và encoding rõ ràng.
-4. Bật `Secure`, `HttpOnly` và `SameSite` theo kiến trúc triển khai; dùng HTTPS.
-5. Không tự encode session ID trước khi đưa vào session/repository.
-6. Đảm bảo mọi instance dùng cùng cấu hình cookie serializer và tương thích định dạng khi rolling update.
-7. Đổi session ID sau xác thực, invalidate khi logout và tránh ghi ID vào log.
-8. Kiểm thử round-trip, cookie flags, cookie bị sửa, logout và truy cập qua nhiều instance.
+1. Ensure the cookie carries only the session ID; store user attributes in the server-side repository.
+2. Choose the appropriate `HttpSessionIdResolver`, usually `CookieHttpSessionIdResolver` for browser applications.
+3. Configure `DefaultCookieSerializer` with explicit name, path, domain, lifetime, and encoding.
+4. Enable `Secure`, `HttpOnly`, and `SameSite` per deployment architecture; use HTTPS.
+5. Do not encode the session ID yourself before placing it into the session/repository.
+6. Ensure every instance uses the same cookie serializer configuration and maintains format compatibility during rolling updates.
+7. Rotate the session ID after authentication, invalidate on logout, and avoid logging IDs.
+8. Test round-trips, cookie flags, tampered cookies, logout, and access across multiple instances.
 
-Base64 trong `DefaultCookieSerializer` chỉ là cách biểu diễn session ID để truyền trong cookie. Encryption bảo vệ tính bí mật bằng khóa; signing/HMAC bảo vệ tính toàn vẹn; hashing tạo dấu vân tay một chiều. Với Spring Session server-side, thiết kế thường dùng là session ID ngẫu nhiên, opaque, được truyền qua HTTPS trong cookie có cờ bảo mật, còn dữ liệu session nằm trong repository chia sẻ. Hiểu đúng vai trò của từng kỹ thuật giúp tránh dựa vào một chuỗi Base64 để bảo vệ thông tin xác thực.
+Base64 in `DefaultCookieSerializer` is simply a way of representing the session ID for cookie transmission. Encryption protects confidentiality with a key; signing/HMAC protects integrity; hashing creates a one-way fingerprint. With server-side Spring Session, the standard design is a random, opaque session ID transmitted over HTTPS in a cookie with security flags, while session data resides in a shared repository. Understanding the exact role of each technique avoids relying on a Base64 string to protect credentials.

@@ -1,34 +1,34 @@
-# Mô phỏng API nhà cung cấp, lỗi mạng và thời gian chờ
+# Simulating Provider APIs, Network Failures, and Timeouts
 
-## Mục tiêu và bối cảnh
+## Objectives and Context
 
-Spring Cloud Service Broker thường gọi API của nhà cung cấp để tạo database, cấp user, cấu hình queue, tạo bucket hoặc thu hồi quyền truy cập. Những API này nằm ngoài tiến trình broker và có thể chậm, mất kết nối, trả lỗi tạm thời hoặc hoàn tất side effect nhưng response không tới được broker.
+Spring Cloud Service Broker routinely calls provider APIs to create databases, provision users, configure queues, create buckets, or revoke access permissions. These APIs run outside the broker process and can be slow, drop connections, return transient errors, or complete a side effect while the response never reaches the broker.
 
-Nếu chỉ kiểm thử với mock method trả về thành công, ta chưa biết broker có xử lý đúng khi provider trả 429/503, đóng socket giữa chừng, trả JSON sai định dạng hoặc timeout sau khi đã tạo tài nguyên hay không. Một broker cần kiểm thử cả phản hồi bình thường lẫn các lỗi xảy ra trên đường truyền và tại backend.
+If you test only with mocked methods returning success, you will not know whether the broker behaves properly when the provider returns 429/503, closes sockets mid-stream, returns malformed JSON, or times out after creating a resource. A broker must be tested against both normal responses and faults across the wire and at the backend.
 
-Bài học này hướng dẫn mô phỏng API provider, lỗi mạng và thời gian chờ để kiểm tra service broker một cách có kiểm soát. Nội dung bao gồm provider stub, contract test, WireMock/MockWebServer, fault injection, timeout ở nhiều tầng, retry an toàn, idempotency và trạng thái operation của Open Service Broker API (OSB API).
+This lesson guides you through simulating provider APIs, network faults, and timeouts to test a service broker in a controlled manner. Topics include provider stubs, contract tests, WireMock/MockWebServer, fault injection, multi-layer timeouts, safe retries, idempotency, and Open Service Broker API (OSB API) operation states.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Tách provider adapter khỏi logic nghiệp vụ để dễ thay thế backend trong test.
-- Dựng HTTP stub có thể trả response thành công, lỗi hoặc chậm.
-- Mô phỏng connect timeout, read timeout, reset connection, HTTP 429/5xx và payload lỗi.
-- Kiểm tra timeout, retry, backoff, circuit breaker và bulkhead.
-- Phân biệt request thất bại với kết quả backend chưa xác định.
-- Xác minh operation bất đồng bộ và endpoint last_operation.
-- Kiểm thử rằng retry không tạo tài nguyên trùng hoặc làm lộ credentials.
-- Thiết kế test ổn định, có thể chạy lặp lại trong CI.
+- Decouple provider adapters from business logic so backends are easily swappable in tests.
+- Spin up HTTP stubs that return success, error, or delayed responses.
+- Simulate connect timeouts, read timeouts, connection resets, HTTP 429/5xx, and malformed payloads.
+- Verify timeouts, retries, backoff, circuit breakers, and bulkheads.
+- Distinguish failed requests from unknown backend outcomes.
+- Verify asynchronous operations and the `last_operation` endpoint.
+- Test that retries neither create duplicate resources nor leak credentials.
+- Design stable, repeatable tests suitable for CI.
 
-## 1. Vì sao phải mô phỏng provider API?
+## 1. Why Simulate Provider APIs?
 
-Một service broker có hai ranh giới chính:
+A service broker has two primary boundaries:
 
-- Ranh giới OSB API giữa Cloud Foundry/Kubernetes hoặc platform khác với broker.
-- Ranh giới provider API giữa broker và hệ thống thực sự cấp phát tài nguyên.
+- The OSB API boundary between Cloud Foundry/Kubernetes or another platform and the broker.
+- The provider API boundary between the broker and the system actually provisioning resources.
 
-Một test chỉ mock CloudProviderClient.createDatabase() thường bỏ qua các lỗi HTTP client, serialization, TLS, connection pool, timeout và response parsing. Ngược lại, test chỉ gọi provider stub mà không đi qua application service sẽ không chứng minh broker cập nhật operation hoặc trả response OSB đúng.
+A test that merely mocks `CloudProviderClient.createDatabase()` typically bypasses HTTP client bugs, serialization, TLS, connection pools, timeouts, and response parsing. Conversely, a test that calls a provider stub without passing through the application service cannot prove the broker updates operations or returns valid OSB responses.
 
-Cần kết hợp nhiều lớp kiểm thử:
+Multiple test layers should be combined:
 
 ~~~mermaid
 flowchart TD
@@ -42,28 +42,28 @@ flowchart TD
     E -->|Faults| X[Timeout / 429 / 503 / Disconnect]
 ~~~
 
-Provider stub mô phỏng hợp đồng HTTP mà broker sử dụng. Fault proxy mô phỏng vấn đề đường truyền. Broker database và operation endpoint cho biết ứng dụng đã xử lý kết quả lỗi như thế nào.
+The provider stub simulates the HTTP contract the broker uses. The fault proxy simulates transport issues. The broker database and operation endpoint reveal how the application handled failure outcomes.
 
-### 1.1. Những tình huống cần kiểm thử
+### 1.1. Scenarios That Must Be Tested
 
-| Tình huống | Điều cần xác minh |
+| Scenario | What to Verify |
 |---|---|
-| Provider trả 200/201 | Broker parse response và lưu external resource ID |
-| Provider trả 400 | Broker phân loại lỗi cấu hình/request, không retry vô hạn |
-| Provider trả 401/403 | Broker phát hiện credentials/quyền của chính broker có vấn đề |
-| Provider trả 404 | Broker xử lý resource không tồn tại theo ngữ cảnh |
-| Provider trả 409 | Broker xử lý xung đột hoặc resource đã tồn tại |
-| Provider trả 429 | Broker tôn trọng rate limit và Retry-After |
-| Provider trả 500/502/503/504 | Broker retry có giới hạn nếu thao tác an toàn |
-| DNS/connect failure | Broker không treo request vô hạn |
-| Response chậm | Timeout được áp dụng ở đúng tầng |
-| Connection bị reset | Broker phân loại lỗi và phục hồi an toàn |
-| Response JSON sai | Broker không đánh dấu operation thành công |
-| Backend hoàn tất nhưng response mất | Broker tra cứu kết quả trước khi tạo lại tài nguyên |
+| Provider returns 200/201 | Broker parses response and saves external resource ID |
+| Provider returns 400 | Broker classifies configuration/request error and avoids infinite retries |
+| Provider returns 401/403 | Broker detects issues with its own broker credentials/permissions |
+| Provider returns 404 | Broker handles missing resources appropriately for the context |
+| Provider returns 409 | Broker handles conflicts or pre-existing resources |
+| Provider returns 429 | Broker respects rate limits and `Retry-After` |
+| Provider returns 500/502/503/504 | Broker performs bounded retries if the operation is safe |
+| DNS/connect failure | Broker does not hang requests indefinitely |
+| Slow response | Timeouts are enforced at the proper layers |
+| Connection reset | Broker classifies errors and recovers safely |
+| Invalid response JSON | Broker does not mark the operation succeeded |
+| Backend completes but response is lost | Broker looks up the outcome before re-creating the resource |
 
-## 2. Tách provider adapter để có thể thay thế backend trong test
+## 2. Decoupling Provider Adapters for Swappable Test Backends
 
-Application service không nên phụ thuộc trực tiếp vào HTTP client hoặc SDK cụ thể. Hãy định nghĩa một interface thể hiện nghiệp vụ broker cần:
+Application services should not depend directly on a specific HTTP client or SDK. Define an interface expressing the business capabilities the broker needs:
 
 ~~~java
 public interface ProviderDatabaseGateway {
@@ -84,9 +84,9 @@ public interface ProviderDatabaseGateway {
 }
 ~~~
 
-Implementation production dùng WebClient hoặc SDK provider. Trong test, có thể thay bằng HTTP stub hoặc fake implementation giữ trạng thái backend trong bộ nhớ.
+The production implementation uses `WebClient` or a provider SDK. In tests, swap it for an HTTP stub or a fake implementation holding backend state in memory.
 
-Application service tiếp tục điều phối operation:
+The application service continues orchestrating operations:
 
 ~~~java
 public Mono<ProvisionResult> provision(
@@ -106,15 +106,15 @@ public Mono<ProvisionResult> provision(
 }
 ~~~
 
-Đây là ví dụ rút gọn. Trong broker thực tế, request key phải ổn định qua retry, operation và resource identity phải được lưu bền vững, và kết quả backend cần được commit trước khi operation được đánh dấu hoàn tất.
+This is a simplified example. In a real broker, request keys must remain stable across retries, operations and resource identities must be persisted durably, and backend outcomes must commit before marking an operation complete.
 
-Tách adapter giúp test application service mà không cần biết provider dùng HTTP, SDK hay một giao thức khác. Đồng thời, HTTP integration test có thể kiểm tra riêng adapter với một server giả.
+Decoupling adapters allows testing application services without knowing whether the provider uses HTTP, an SDK, or another protocol. At the same time, HTTP integration tests can verify the adapter independently against a mock server.
 
-## 3. Dùng WireMock để mô phỏng API provider
+## 3. Using WireMock to Simulate Provider APIs
 
-WireMock dựng một HTTP server trong test và cho phép khai báo response theo method, path, header hoặc request body. Test có thể điều khiển status code, response body, header và độ trễ.
+WireMock spins up an HTTP server in tests and lets you declare responses matched by method, path, headers, or request body. Tests can control status codes, response bodies, headers, and latency.
 
-Một stub trả database đã tạo:
+A stub returning a created database:
 
 ~~~java
 stubFor(post(urlEqualTo("/v1/databases"))
@@ -130,7 +130,7 @@ stubFor(post(urlEqualTo("/v1/databases"))
                     """)));
 ~~~
 
-Một stub trả lỗi tạm thời:
+A stub returning a transient error:
 
 ~~~java
 stubFor(post(urlEqualTo("/v1/databases"))
@@ -145,7 +145,7 @@ stubFor(post(urlEqualTo("/v1/databases"))
                     """)));
 ~~~
 
-Một stub trả rate limit:
+A stub returning a rate limit:
 
 ~~~java
 stubFor(post(urlEqualTo("/v1/databases"))
@@ -159,11 +159,11 @@ stubFor(post(urlEqualTo("/v1/databases"))
                     """)));
 ~~~
 
-Các ví dụ dùng API Java của WireMock. Dependency, package và cách khởi động server phụ thuộc phiên bản WireMock mà project chọn. Có thể dùng WireMock extension của JUnit hoặc khởi động server theo port động trong test.
+Examples use WireMock's Java API. Exact dependencies, packages, and server startup depend on the WireMock version chosen by the project. You can use WireMock's JUnit extension or start the server on a dynamic port inside tests.
 
-### 3.1. Kiểm tra request broker gửi tới provider
+### 3.1. Verifying Requests Sent by the Broker to the Provider
 
-Stub không chỉ trả response; nó còn có thể xác minh broker gửi đúng dữ liệu:
+Stubs do more than return responses; they can also verify the broker sent accurate payloads:
 
 ~~~java
 verify(postRequestedFor(urlEqualTo("/v1/databases"))
@@ -172,21 +172,21 @@ verify(postRequestedFor(urlEqualTo("/v1/databases"))
         .withRequestBody(matchingJsonPath("$.storageGb", equalTo("100"))));
 ~~~
 
-Kiểm tra thêm:
+Verify additionally:
 
-- Authorization header đúng với cơ chế provider yêu cầu.
-- Idempotency key ổn định giữa các lần retry.
-- Resource name hoặc tenant tag được gửi đúng.
-- Broker không gửi parameters không được phép.
-- Không có secret trong URL hoặc query string nếu provider không yêu cầu.
+- `Authorization` header matches the mechanism required by the provider.
+- Idempotency key remains stable across retries.
+- Resource names or tenant tags are transmitted accurately.
+- The broker does not send disallowed parameters.
+- No secrets appear in URLs or query strings unless required by the provider.
 
-Không ghi toàn bộ request header/body ra log test nếu fixture chứa credentials. Dùng placeholder và dữ liệu giả.
+Never dump full request headers/bodies to test logs if fixtures contain credentials. Use placeholders and dummy data.
 
-### 3.2. MockWebServer là lựa chọn khác
+### 3.2. `MockWebServer` as an Alternative
 
-OkHttp MockWebServer cũng cung cấp HTTP server giả, hàng đợi response và khả năng kiểm tra request đã nhận. Nó phù hợp khi muốn kiểm soát request/response theo thứ tự mà không cần khai báo nhiều mapping.
+OkHttp `MockWebServer` also provides a mock HTTP server, queued responses, and request recording inspection. It works well when you want to control ordered request/response sequences without declaring many mappings.
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ~~~java
 mockWebServer.enqueue(
@@ -201,25 +201,25 @@ mockWebServer.enqueue(
 URI providerUri = mockWebServer.url("/").uri();
 ~~~
 
-Adapter nhận base URL của server test thay vì endpoint provider thật. Sau khi gọi adapter, test có thể lấy recorded request để xác minh method, path, header và body.
+The adapter receives the test server's base URL instead of the real provider endpoint. After invoking the adapter, tests can retrieve recorded requests to verify methods, paths, headers, and bodies.
 
-Chọn WireMock hoặc MockWebServer theo nhu cầu của nhóm. Không cần dùng cả hai nếu chúng cung cấp cùng một khả năng cho cùng loại test.
+Pick WireMock or `MockWebServer` based on your team's needs. Avoid using both if they provide identical capabilities for the same test category.
 
-## 4. Mô phỏng response lỗi và payload bất thường
+## 4. Simulating Error Responses and Malformed Payloads
 
-Provider có thể trả response không đúng kỳ vọng. Test cần kiểm tra adapter xử lý cả HTTP status lẫn nội dung body.
+Providers may return unexpected responses. Tests must verify the adapter handles both HTTP statuses and body contents.
 
-| Fault fixture | Ví dụ | Kỳ vọng |
+| Fault Fixture | Example | Expectation |
 |---|---|---|
-| Body JSON thiếu field | Không có external ID | Không đánh dấu provision thành công |
-| Content-Type sai | Trả text/plain thay vì JSON | Lỗi protocol/decoding được phân loại |
-| JSON sai cú pháp | Body bị cắt hoặc malformed | Không lưu resource reference giả |
-| Field sai kiểu | port là chuỗi không hợp lệ | Parse/validation failure |
-| Body quá lớn | Response vượt giới hạn | Bị giới hạn và xử lý an toàn |
-| Header thiếu | Không có request ID hoặc version bắt buộc | Adapter xử lý theo contract |
-| Status không dự kiến | 3xx hoặc 418 | Không tự coi là thành công |
+| JSON body missing fields | Missing external ID | Do not mark provisioning succeeded |
+| Wrong `Content-Type` | Returns `text/plain` instead of JSON | Protocol/decoding error is classified |
+| Invalid JSON syntax | Truncated or malformed body | Do not save fake resource references |
+| Field wrong type | `port` is an invalid string | Parse/validation failure |
+| Oversized body | Response exceeds limit | Bounded and handled safely |
+| Missing header | Missing mandatory request ID or version | Adapter handles per contract |
+| Unexpected status | `3xx` or `418` | Do not treat automatically as success |
 
-Ví dụ test response body lỗi:
+Example testing a malformed response body:
 
 ~~~java
 stubFor(post(urlEqualTo("/v1/databases"))
@@ -229,28 +229,28 @@ stubFor(post(urlEqualTo("/v1/databases"))
                 .withBody("{ invalid-json ")));
 ~~~
 
-HTTP status 201 không đủ để kết luận resource đã được broker quản lý thành công. Nếu body không thể parse hoặc thiếu external ID cần thiết, broker phải giữ trạng thái lỗi/không xác định và thực hiện reconciliation khi có thể.
+HTTP status 201 alone is not enough to conclude a resource is managed successfully by the broker. If the body cannot be parsed or lacks the required external ID, the broker must preserve an error/unknown state and perform reconciliation when possible.
 
-Không để decoder exception bị biến thành null rồi lưu operation SUCCEEDED.
+Never allow a decoder exception to collapse into `null` and then save an operation as `SUCCEEDED`.
 
-## 5. Phân biệt các loại timeout
+## 5. Distinguishing Timeout Types
 
-Một request tới provider có thể chờ ở nhiều giai đoạn. Đặt một timeout tổng là chưa đủ để hiểu nguyên nhân.
+A provider request can stall at several stages. Setting a single overall timeout is insufficient to diagnose root causes.
 
-| Timeout | Thời điểm | Ví dụ nguyên nhân |
+| Timeout | Stage | Example Causes |
 |---|---|---|
-| DNS resolution timeout | Phân giải hostname | DNS chậm hoặc không truy cập được |
-| Connection pool acquire timeout | Chờ lấy connection | Pool cạn hoặc request đang chờ quá nhiều |
-| Connect timeout | Thiết lập TCP/TLS connection | Provider không phản hồi hoặc network route lỗi |
-| TLS handshake timeout | Bắt tay TLS | Certificate hoặc endpoint có vấn đề |
-| Response/read timeout | Chờ dữ liệu phản hồi hoặc khoảng thời gian không có dữ liệu | Provider xử lý chậm hoặc socket bị treo |
-| Overall request timeout | Tổng thời gian pipeline | Request vượt deadline nghiệp vụ |
+| DNS resolution timeout | Hostname resolution | Slow or unreachable DNS |
+| Connection pool acquire timeout | Waiting for a connection | Pool exhausted or too many queued requests |
+| Connect timeout | Establishing TCP/TLS connection | Unresponsive provider or broken network route |
+| TLS handshake timeout | TLS negotiation | Certificate or endpoint issues |
+| Response/read timeout | Waiting for response bytes or idle gap | Slow provider processing or hung socket |
+| Overall request timeout | Total pipeline duration | Request exceeds business deadline |
 
-Timeout nên phù hợp với operation. Một request đọc metadata có thể cần deadline ngắn; một lệnh tạo resource có thể có thời gian provider dài hơn nhưng nên được điều phối bằng async operation thay vì giữ HTTP request mở lâu.
+Timeouts should match the operation. A metadata read may need a tight deadline; a resource creation command may take longer at the provider but should be orchestrated as an async operation rather than holding an HTTP request open.
 
-### 5.1. Cấu hình timeout cho WebClient với Reactor Netty
+### 5.1. Configuring `WebClient` Timeouts with Reactor Netty
 
-Ví dụ cấu hình:
+Configuration example:
 
 ~~~java
 ConnectionProvider connectionProvider =
@@ -275,9 +275,9 @@ WebClient providerWebClient =
                 .build();
 ~~~
 
-Các giá trị chỉ là ví dụ. Hãy chọn connection limit theo quota provider và năng lực broker. Cấu hình timeout của client cần được kiểm tra với phiên bản Reactor Netty đang dùng.
+Values are illustrative. Size connection limits based on provider quotas and broker capacity. Client timeout settings should be tested against the exact Reactor Netty version in use.
 
-Có thể đặt thêm deadline cho reactive pipeline:
+An additional deadline can be applied to the reactive pipeline:
 
 ~~~java
 return providerWebClient.post()
@@ -288,40 +288,40 @@ return providerWebClient.post()
         .timeout(Duration.ofSeconds(6));
 ~~~
 
-Timeout Reactor giới hạn thời gian subscription chờ kết quả. Nó không bảo đảm server đã dừng xử lý request hoặc side effect backend đã bị hủy. Vì vậy cần cấu hình timeout ở HTTP client và thiết kế idempotency/reconciliation cho thao tác thay đổi tài nguyên.
+A Reactor timeout caps how long the subscription waits for results. It does not guarantee the server stopped processing or canceled backend side effects. Therefore, configure HTTP client timeouts and design idempotency/reconciliation for mutating operations.
 
-### 5.2. Đừng dùng một timeout cho mọi provider
+### 5.2. Do Not Use One Timeout for Every Provider
 
-Timeout cần tính đến:
+Timeouts should account for:
 
-- SLA và latency thực tế của provider.
-- Số lượng request đồng thời.
-- Connection pool và pending acquire.
-- Loại thao tác read/create/delete.
-- Deadline tổng của request OSB.
-- Chính sách retry và backoff.
-- Thời gian platform hoặc worker có thể chờ.
+- Provider SLA and real latency.
+- Concurrent request volume.
+- Connection pool size and pending acquire limits.
+- Operation type (read/create/delete).
+- Overall OSB request deadline.
+- Retry and backoff policy.
+- How long the platform or worker can wait.
 
-Nếu timeout quá ngắn, broker tạo retry không cần thiết. Nếu quá dài, thread/connection và operation bị chiếm dụng, làm tăng queueing và giảm throughput.
+If timeouts are too short, the broker generates unnecessary retries. If too long, threads/connections and operations stay pinned, increasing queueing and reducing throughput.
 
-## 6. Mô phỏng lỗi mạng bằng fault injection
+## 6. Simulating Network Faults via Fault Injection
 
-HTTP stub mô phỏng response có kiểm soát. Fault proxy hoặc network fault injection giúp mô phỏng lỗi ở tầng truyền tải, nơi provider không gửi được một response HTTP hoàn chỉnh.
+HTTP stubs simulate controlled responses. Fault proxies or network fault injection simulate transport-layer failures where the provider fails to deliver a complete HTTP response.
 
-Các lỗi nên thử:
+Faults to test:
 
-- Tăng latency giữa broker và provider.
-- Ngắt kết nối trước khi request tới provider.
-- Reset connection sau khi request đã được gửi.
-- Chỉ gửi một phần response rồi đóng socket.
-- Làm connection pool bị cạn.
-- Chặn route hoặc mô phỏng DNS failure.
-- Làm TLS handshake thất bại.
-- Tạo packet delay hoặc packet loss trong môi trường staging.
+- Adding latency between the broker and provider.
+- Dropping connections before the request reaches the provider.
+- Resetting connections after the request has been sent.
+- Sending a partial response and closing the socket.
+- Exhausting the connection pool.
+- Blocking routes or simulating DNS failures.
+- Failing TLS handshakes.
+- Introducing packet delay or packet loss in staging environments.
 
 ### 6.1. Toxiproxy
 
-Toxiproxy là công cụ tạo proxy có thể thêm toxic để mô phỏng latency, timeout, giới hạn băng thông hoặc gián đoạn kết nối. Trong integration test, broker trỏ tới proxy; proxy chuyển tiếp tới provider stub.
+Toxiproxy creates a proxy capable of injecting toxics to simulate latency, timeouts, bandwidth caps, or connection drops. In integration tests, the broker points to the proxy; the proxy forwards to the provider stub.
 
 ~~~mermaid
 flowchart LR
@@ -330,41 +330,41 @@ flowchart LR
     P -. latency / timeout / disconnect .-> S
 ~~~
 
-Ví dụ cấu hình test:
+Example test setup:
 
-1. Khởi động provider stub.
-2. Khởi động Toxiproxy trong Testcontainers hoặc môi trường test.
-3. Tạo proxy từ cổng broker test tới provider stub.
-4. Cấu hình WebClient dùng địa chỉ proxy.
-5. Bật toxic latency hoặc timeout.
-6. Gửi request từ service broker.
-7. Xác minh timeout, retry, operation state và số side effect.
-8. Gỡ toxic sau test để không ảnh hưởng case tiếp theo.
+1. Start the provider stub.
+2. Start Toxiproxy via Testcontainers or the test environment.
+3. Create a proxy from the broker test port to the provider stub.
+4. Configure `WebClient` to target the proxy address.
+5. Enable a latency or timeout toxic.
+6. Send a request from the service broker.
+7. Verify timeouts, retries, operation state, and side-effect count.
+8. Remove the toxic afterward so subsequent cases remain unaffected.
 
-Toxiproxy chỉ nên được dùng trong môi trường kiểm thử được kiểm soát. Không bật fault injection tùy tiện trên provider production.
+Toxiproxy should be used only in controlled test environments. Never enable arbitrary fault injection against production providers.
 
-### 6.2. DNS và TLS fault
+### 6.2. DNS and TLS Faults
 
-DNS failure có thể được mô phỏng bằng hostname không phân giải được hoặc một DNS test environment. TLS failure có thể dùng certificate hết hạn, hostname mismatch hoặc CA không được tin cậy trong test.
+DNS failures can be simulated with unresolvable hostnames or a test DNS environment. TLS failures can use expired certificates, hostname mismatches, or untrusted test CAs.
 
-Không tắt xác minh certificate trong production chỉ để test chạy qua. Test phải chứng minh broker từ chối certificate không hợp lệ và không gửi credentials tới endpoint không đáng tin cậy.
+Never disable certificate verification in production just to make tests pass. Tests must prove the broker rejects invalid certificates and never sends credentials to untrusted endpoints.
 
-## 7. Retry phải dựa trên loại lỗi và tính idempotent
+## 7. Retries Must Depend on Error Type and Idempotency
 
-Retry có thể cải thiện khả năng phục hồi, nhưng retry sai có thể nhân đôi side effect. Broker cần phân loại lỗi trước khi quyết định.
+Retries can improve resilience, but retrying the wrong call can double side effects. The broker must classify errors before deciding.
 
-| Lỗi | Retry tự động |
+| Error | Automatic Retry |
 |---|---|
-| DNS/connect failure trước khi gửi request | Có thể retry có giới hạn |
-| HTTP 429 | Có, tôn trọng Retry-After và quota |
-| HTTP 500/502/503/504 | Có thể retry nếu operation an toàn |
-| HTTP 400/401/403 | Không retry mù quáng |
-| HTTP 409 | Đọc trạng thái/tra cứu resource trước khi quyết định |
-| Invalid JSON/schema | Không retry cùng response; cần xử lý contract |
-| Timeout sau khi gửi create | Kết quả chưa xác định; tra cứu trước khi retry |
-| Cancellation | Không tự kết luận backend đã rollback |
+| DNS/connect failure before sending request | Bounded retry allowed |
+| HTTP 429 | Yes, respecting `Retry-After` and quotas |
+| HTTP 500/502/503/504 | Retry allowed if operation is safe |
+| HTTP 400/401/403 | Never retry blindly |
+| HTTP 409 | Read state/look up resource before deciding |
+| Invalid JSON/schema | Do not retry identical response; handle contract issue |
+| Timeout after sending create | Outcome unknown; look up before retrying |
+| Cancellation | Do not assume backend rolled back |
 
-Ví dụ retry cho một thao tác read-only:
+Example retry for a read-only operation:
 
 ~~~java
 return providerGateway.find(resourceId)
@@ -376,59 +376,59 @@ return providerGateway.find(resourceId)
         );
 ~~~
 
-Không áp dụng trực tiếp mẫu này cho mọi lệnh create/delete. Với create, chỉ retry khi provider hỗ trợ idempotency key hoặc broker có thể tra cứu resource bằng request key ổn định.
+Do not apply this pattern blindly to every create/delete command. For creates, retry only when the provider supports idempotency keys or the broker can look up resources via a stable request key.
 
-### 7.1. Exponential backoff và Retry-After
+### 7.1. Exponential Backoff and `Retry-After`
 
-Backoff làm khoảng chờ tăng dần sau mỗi lần thử. Jitter thêm độ ngẫu nhiên để nhiều broker instance không retry cùng thời điểm sau một sự cố provider.
+Backoff increases the wait interval after each attempt. Jitter adds randomness so multiple broker instances do not retry simultaneously after a provider outage.
 
-Nếu provider trả Retry-After, broker nên tôn trọng giá trị đó trong giới hạn deadline và chính sách vận hành. Không retry dồn dập khi nhận 429 vì điều đó làm provider quá tải hơn.
+If the provider returns `Retry-After`, the broker should respect it within operational deadlines and policies. Never hammer a provider with tight retries upon receiving 429, as that worsens overload.
 
-Cần giới hạn:
+Bound the following:
 
-- Số lần retry.
-- Tổng thời gian retry.
-- Số request retry đồng thời.
-- Số operation đang chờ.
-- Ngân sách retry theo provider hoặc tenant.
+- Retry attempt count.
+- Total retry duration.
+- Concurrent retry requests.
+- Pending operations waiting for retry.
+- Per-provider or per-tenant retry budgets.
 
-### 7.2. Timeout không đồng nghĩa thao tác thất bại
+### 7.2. Timeouts Do Not Mean Failed Operations
 
-Một tình huống quan trọng:
+An important scenario:
 
-1. Broker gửi POST create database.
-2. Provider tạo database thành công.
-3. Response bị mất trên mạng.
-4. Broker nhận timeout.
-5. Worker retry.
+1. Broker sends POST create database.
+2. Provider creates the database successfully.
+3. Response is lost on the network.
+4. Broker sees a timeout.
+5. Worker retries.
 
-Broker không biết database đã được tạo hay chưa. Đây là trạng thái kết quả chưa xác định (unknown outcome).
+The broker does not know whether the database was created. This is an unknown-outcome state.
 
-Cách xử lý:
+How to handle it:
 
-- Dùng idempotency key ổn định cho request create nếu provider hỗ trợ.
-- Nếu không, dùng resource name hoặc metadata tag ổn định.
-- Tra cứu provider theo request key hoặc external reference trước khi gửi create lần nữa.
-- Nếu resource tồn tại và owner khớp, lưu external ID và tiếp tục.
-- Nếu chưa tồn tại, retry theo policy.
-- Nếu không thể xác minh, giữ operation ở trạng thái cần reconciliation.
+- Use a stable idempotency key on create requests if supported by the provider.
+- Otherwise, use a stable resource name or metadata tag.
+- Query the provider by request key or external reference before sending create again.
+- If the resource exists and ownership matches, persist the external ID and continue.
+- If confirmed absent, retry per policy.
+- If unverifiable, keep the operation awaiting reconciliation.
 
-Không tạo một idempotency key mới cho mỗi lần retry. Điều đó khiến provider hiểu mỗi lần là một yêu cầu mới.
+Never generate a new idempotency key on every retry. Doing so causes the provider to treat each attempt as a brand-new request.
 
-## 8. Kiểm thử operation bất đồng bộ của OSB API
+## 8. Testing OSB API Asynchronous Operations
 
-Provision, update và deprovision có thể cần xử lý bất đồng bộ. Nếu platform gửi accepts_incomplete=true và broker không thể hoàn tất trong request, broker có thể lưu operation, trả 202 Accepted cùng operation token rồi tiếp tục xử lý ở worker.
+Provision, update, and deprovision may require async handling. When the platform sends `accepts_incomplete=true` and the broker cannot finish inline, the broker can save the operation, return `202 Accepted` with an operation token, and continue in a worker.
 
-Trong test cần xác minh:
+Tests must verify:
 
-1. Operation và yêu cầu công việc được ghi bền vững trước response 202.
-2. Worker gọi provider qua adapter.
-3. Provider trả lỗi tạm thời thì operation chuyển RETRY_WAIT hoặc trạng thái nội bộ tương đương.
-4. Provider phục hồi thì worker retry với cùng idempotency key.
-5. Khi thành công, broker cập nhật instance và operation.
-6. last_operation phản ánh in progress, succeeded hoặc failed đúng thời điểm.
+1. Operation and job request are persisted durably before the `202` response.
+2. Worker calls the provider through the adapter.
+3. Transient provider errors move the operation to `RETRY_WAIT` or equivalent internal state.
+4. When the provider recovers, the worker retries with the same idempotency key.
+5. Upon success, the broker updates the instance and operation.
+6. `last_operation` reflects `in progress`, `succeeded`, or `failed` at the right times.
 
-Ví dụ test logic với provider stub trả 503 rồi 201:
+Example test logic with a provider stub returning 503 then 201:
 
 ~~~java
 stubFor(post(urlEqualTo("/v1/databases"))
@@ -448,21 +448,21 @@ stubFor(post(urlEqualTo("/v1/databases"))
                     """)));
 ~~~
 
-Test cần dùng clock/retry scheduler phù hợp để không phải chờ thời gian dài. Sau khi worker hoàn tất, gọi last_operation và xác nhận trạng thái succeeded, external resource ID được lưu và số lần tạo backend phù hợp với idempotency policy.
+Tests should use an appropriate clock/retry scheduler to avoid waiting long real durations. After the worker finishes, call `last_operation` and confirm `succeeded`, the external resource ID is persisted, and the backend creation count matches idempotency policy.
 
-### 8.1. Phân biệt lỗi trước và sau khi trả 202
+### 8.1. Distinguishing Errors Before and After Returning 202
 
-Nếu lỗi xảy ra trước khi broker chấp nhận operation, broker có thể trả HTTP error tương ứng. Nếu broker đã trả 202, response ban đầu không thể đổi thành 503 sau đó.
+If an error happens before the broker accepts the operation, the broker can return the corresponding HTTP error. Once the broker returns 202, that initial response can no longer become a 503 later.
 
-Lỗi phát sinh trong worker phải được lưu vào operation và trả qua last_operation. Không tạo một response HTTP mới cho request đã kết thúc.
+Errors arising inside the worker must be saved to the operation and exposed via `last_operation`. Never synthesize a new HTTP response for an already-completed request.
 
-Bind và unbind trong OSB API chuẩn là thao tác đồng bộ. Không dùng test async provision để suy ra rằng mọi thao tác binding đều có operation token và polling giống nhau.
+Bind and unbind in the standard OSB API are synchronous operations. Do not extrapolate from async provision tests to assume every binding operation shares the same operation token and polling flow.
 
-## 9. Kiểm thử timeout và cancellation
+## 9. Testing Timeouts and Cancellation
 
-Timeout test cần xác minh cả thời gian phản hồi và side effect backend.
+Timeout tests must verify both response latency and backend side effects.
 
-Ví dụ provider stub cố tình trả chậm:
+Example intentionally slow provider stub:
 
 ~~~java
 stubFor(get(urlEqualTo("/v1/databases/db-test-100"))
@@ -475,46 +475,46 @@ stubFor(get(urlEqualTo("/v1/databases/db-test-100"))
                     """)));
 ~~~
 
-Nếu client timeout sau ba giây, test xác nhận:
+If the client times out after three seconds, tests verify:
 
-- Application nhận timeout exception được phân loại.
-- Request không treo vô hạn.
-- Không đánh dấu operation thành công khi chưa có kết quả.
-- Không retry thao tác không an toàn.
-- Metrics ghi nhận timeout.
-- Connection hoặc task được giải phóng theo khả năng của client.
+- The application receives a classified timeout exception.
+- The request does not hang indefinitely.
+- Operations are not marked succeeded without a result.
+- Unsafe operations are not retried blindly.
+- Metrics record the timeout.
+- Connections or tasks are released as supported by the client.
 
-Với lệnh create, cần test riêng tình huống provider đã tạo resource nhưng response chậm hơn timeout. Có thể dùng stub stateful để ghi nhận side effect rồi trì hoãn response. Sau timeout, broker phải lookup resource trước khi quyết định create lại.
+For create commands, separately test when the provider creates the resource while the response exceeds the timeout. Use a stateful stub that records the side effect before delaying the response. After timeout, the broker must look up the resource before deciding to create again.
 
-Cancellation ở Reactor chỉ dừng việc chờ subscription theo cơ chế của client. Một số blocking SDK hoặc provider vẫn tiếp tục xử lý. Test phải xác minh broker không coi client disconnect là bằng chứng backend đã rollback.
+Cancellation in Reactor only stops waiting on the subscription on the client side. Some blocking SDKs or providers continue executing. Tests must verify the broker does not treat client disconnection as proof of backend rollback.
 
-## 10. Circuit breaker và bulkhead khi provider liên tục lỗi
+## 10. Circuit Breakers and Bulkheads on Repeated Provider Failures
 
-Nếu provider liên tục timeout hoặc trả 503, broker có thể tạo nhiều request thất bại và làm cạn connection pool. Circuit breaker tạm ngừng gọi provider sau ngưỡng lỗi; bulkhead giới hạn số lời gọi đồng thời.
+If a provider repeatedly times out or returns 503, the broker can accumulate failing requests and exhaust connection pools. A circuit breaker temporarily halts provider calls past a failure threshold; a bulkhead caps concurrent calls.
 
-Các trạng thái circuit breaker thường gồm:
+Typical circuit breaker states:
 
-- CLOSED: cho phép request đi qua.
-- OPEN: từ chối nhanh trong thời gian chờ.
-- HALF_OPEN: cho phép một số probe để xác định provider đã phục hồi chưa.
+- `CLOSED`: allows requests through.
+- `OPEN`: fails fast during the wait window.
+- `HALF_OPEN`: permits a few probes to check whether the provider recovered.
 
-Trong test:
+In tests:
 
-1. Stub provider trả liên tục 503.
-2. Gửi đủ số request để breaker mở.
-3. Xác nhận request tiếp theo bị fail fast mà không gọi provider.
-4. Cho provider trả 200 sau thời gian open.
-5. Xác nhận half-open probe thành công và breaker đóng lại.
+1. Stub the provider to return repeated 503s.
+2. Send enough requests to trip the breaker open.
+3. Confirm subsequent requests fail fast without calling the provider.
+4. Switch the provider to return 200 after the open window.
+5. Confirm half-open probes succeed and the breaker closes again.
 
-Bulkhead test nên xác minh số request đồng thời không vượt giới hạn. Khi quá giới hạn, broker trả hoặc lưu lỗi quá tải theo policy thay vì tạo hàng đợi không kiểm soát.
+Bulkhead tests should verify concurrent calls do not exceed the cap. When overloaded, the broker returns or records overload errors per policy instead of growing unbounded queues.
 
-Không dùng circuit breaker để thay thế retry hoặc operation persistence. Nó là cơ chế bảo vệ dependency, còn operation record vẫn là nguồn sự thật cho tiến độ lifecycle.
+Do not use a circuit breaker to replace retries or operation persistence. It is a dependency protection mechanism, whereas the operation record remains the source of truth for lifecycle progress.
 
-## 11. Kiểm thử provider contract và schema
+## 11. Testing Provider Contracts and Schemas
 
-Provider stub phải phản ánh đúng hợp đồng mà adapter mong đợi. Nếu stub chỉ trả những field mà test tự nghĩ ra, test có thể xanh dù provider thật đã thay đổi schema.
+Provider stubs must reflect the exact contract the adapter expects. If stubs return only fields invented by the test author, tests may stay green even after the real provider changes its schema.
 
-Nên lưu các fixture response đại diện:
+Keep representative response fixtures:
 
 - Create success.
 - Resource lookup success.
@@ -522,32 +522,32 @@ Nên lưu các fixture response đại diện:
 - Not found.
 - Rate limited.
 - Authentication failure.
-- Temporary unavailable.
+- Temporarily unavailable.
 - Validation error.
 - Malformed response.
 
-Nếu provider có OpenAPI specification hoặc contract chính thức, dùng nó để kiểm tra request/response schema. Khi provider thay đổi API version, chạy contract test để phát hiện mismatch trước khi deploy broker.
+If the provider publishes an OpenAPI specification or formal contract, use it to validate request/response schemas. Whenever the provider changes API versions, run contract tests to catch mismatches before deploying the broker.
 
-Không biến fixture thành bản sao cứng của mọi chi tiết provider nếu adapter chỉ cần một phần dữ liệu. Nhưng các field quan trọng như external ID, status, endpoint và credentials reference cần được xác minh.
+Do not turn fixtures into rigid copies of every provider detail if the adapter uses only a subset of fields. However, critical fields like external IDs, statuses, endpoints, and credential references must be verified.
 
-### 11.1. Contract test khác với unit test
+### 11.1. Contract Tests vs. Unit Tests
 
-| Loại test | Kiểm tra gì |
+| Test Type | What It Verifies |
 |---|---|
-| Unit test | Phân loại exception, retry policy, mapping dữ liệu |
-| Adapter integration test | HTTP method, URL, headers, serialization, status handling |
-| Provider contract test | Request/response khớp contract đã thỏa thuận |
-| OSB API test | Endpoint broker trả status/body theo OSB API |
-| End-to-end test | Platform flow từ provision tới bind và deprovision |
-| Fault injection test | Broker phục hồi khi network/provider lỗi |
+| Unit test | Exception classification, retry policies, data mapping |
+| Adapter integration test | HTTP methods, URLs, headers, serialization, status handling |
+| Provider contract test | Requests/responses match the agreed contract |
+| OSB API test | Broker endpoints return statuses/bodies per OSB API |
+| End-to-end test | Platform flow from provision through bind to deprovision |
+| Fault injection test | Broker recovery under network/provider faults |
 
-Không cần gọi provider production trong CI để chứng minh adapter hoạt động. Dùng stub/contract fixture để test lặp lại được; kiểm thử live provider có thể chạy ở môi trường riêng với tài khoản và resource thử nghiệm.
+You do not need to call production providers in CI to prove adapters work. Use stubs/contract fixtures for repeatable tests; live provider testing can run in a separate environment with sandbox accounts and test resources.
 
-## 12. Dùng thời gian ảo để kiểm thử retry và backoff
+## 12. Using Virtual Time to Test Retries and Backoff
 
-Nếu retry policy dùng Reactor Retry.backoff, test có thể phải chờ thực tế. Reactor Test cung cấp StepVerifier.withVirtualTime để kiểm soát thời gian trong pipeline hỗ trợ scheduler ảo.
+If a retry policy uses Reactor `Retry.backoff`, tests might otherwise wait real clock time. Reactor Test provides `StepVerifier.withVirtualTime` to control time in pipelines supporting virtual schedulers.
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ~~~java
 StepVerifier.withVirtualTime(() ->
@@ -564,60 +564,60 @@ StepVerifier.withVirtualTime(() ->
 .verifyComplete();
 ~~~
 
-Ví dụ minh họa cần đặt việc tạo publisher bên trong supplier của withVirtualTime để scheduler được thay thế trước khi pipeline được dựng. Với HTTP client hoặc scheduler tự quản lý, virtual time có thể không điều khiển được socket timeout thật; dùng stub delay hoặc fault proxy trong integration test cho trường hợp đó.
+Illustrative examples must construct the publisher inside `withVirtualTime`'s supplier so the scheduler is substituted before the pipeline is assembled. For HTTP clients or custom schedulers, virtual time may not control real socket timeouts; use stub delays or a fault proxy in integration tests for those cases.
 
-Virtual time hữu ích để kiểm tra số lần thử và lịch backoff mà không làm CI phải chờ lâu. Không dùng nó để kết luận TCP, TLS hoặc DNS hoạt động đúng; những điều đó cần test ở tầng mạng.
+Virtual time is valuable for verifying attempt counts and backoff schedules without slowing down CI. Never use it to conclude TCP, TLS, or DNS work properly; those require network-layer tests.
 
-## 13. Bảo mật trong test provider
+## 13. Security in Provider Tests
 
-Provider request có thể chứa API token, client secret hoặc thông tin tenant. Test cần xác nhận broker không làm lộ dữ liệu khi lỗi xảy ra.
+Provider requests may carry API tokens, client secrets, or tenant information. Tests must confirm the broker never exposes such data when failures occur.
 
-Các kiểm tra:
+Checks:
 
-- Authorization header không xuất hiện trong log.
-- Error response gửi platform không chứa provider token.
-- Exception message được sanitize trước khi lưu description.
-- Fixture chỉ dùng credentials giả.
-- Không commit file .env hoặc secret thật.
-- TLS certificate verification không bị tắt trong cấu hình production.
-- Request body không chứa field ngoài schema.
-- Provider stub không mở cổng ra mạng ngoài nếu không cần.
+- `Authorization` headers do not appear in logs.
+- Error responses sent to the platform contain no provider tokens.
+- Exception messages are sanitized before persisting descriptions.
+- Fixtures use only dummy credentials.
+- Never commit `.env` files or real secrets.
+- TLS certificate verification is never disabled in production configurations.
+- Request bodies contain no out-of-schema fields.
+- Provider stubs do not bind external network ports unnecessarily.
 
-Khi test lỗi 401/403 từ provider, phải phân biệt credentials của broker dùng với provider với credentials của platform dùng với broker. Provider từ chối broker không có nghĩa platform caller chưa được xác thực.
+When testing 401/403 errors from the provider, distinguish credentials the broker uses with the provider from credentials the platform uses with the broker. A provider rejecting the broker does not mean the platform caller was unauthenticated.
 
-## 14. Ma trận test lỗi provider và mạng
+## 14. Provider and Network Failure Test Matrix
 
-Một ma trận giúp không bỏ sót tình huống:
+A matrix prevents missed edge cases:
 
-| Nhóm | Fault | Kỳ vọng ở broker |
+| Category | Fault | Expected Broker Behavior |
 |---|---|---|
-| HTTP | 400 | Lưu lỗi cuối hoặc trả validation/dependency error phù hợp |
-| HTTP | 401/403 | Cảnh báo credentials/quyền provider; không retry mù quáng |
-| HTTP | 404 | Phân biệt resource không tồn tại với endpoint sai |
-| HTTP | 409 | Lookup trạng thái và xử lý duplicate/conflict |
-| HTTP | 429 | Backoff, tôn trọng Retry-After |
-| HTTP | 500/502/503/504 | Retry có giới hạn nếu thao tác idempotent |
-| Network | DNS failure | Timeout/failure có kiểm soát |
-| Network | Connect refused | Không treo request |
-| Network | Connection reset | Phân loại kết quả; lookup nếu có side effect |
-| Network | Read timeout | Không giả định create đã thất bại |
-| Network | TLS validation error | Từ chối kết nối, không gửi secret |
-| Payload | Invalid JSON | Không đánh dấu thành công |
-| Payload | Missing external ID | Giữ operation ở trạng thái lỗi/unknown |
-| Load | Pool exhausted | Bulkhead/backpressure bảo vệ broker |
-| Recovery | Provider phục hồi | Retry hoặc reconciliation hoàn tất đúng một resource |
+| HTTP | 400 | Persist terminal error or return appropriate validation/dependency error |
+| HTTP | 401/403 | Alert on provider credentials/permissions; never retry blindly |
+| HTTP | 404 | Distinguish missing resource from wrong endpoint |
+| HTTP | 409 | Look up state and handle duplicate/conflict |
+| HTTP | 429 | Back off, respect `Retry-After` |
+| HTTP | 500/502/503/504 | Bounded retry if operation is idempotent |
+| Network | DNS failure | Controlled timeout/failure |
+| Network | Connect refused | Do not hang request |
+| Network | Connection reset | Classify outcome; look up if side effect possible |
+| Network | Read timeout | Do not assume create failed |
+| Network | TLS validation error | Reject connection, send no secrets |
+| Payload | Invalid JSON | Do not mark succeeded |
+| Payload | Missing external ID | Keep operation in error/unknown state |
+| Load | Pool exhausted | Bulkhead/backpressure protects broker |
+| Recovery | Provider recovers | Retry or reconciliation completes exactly one resource |
 
-Với mỗi case, kiểm tra cả ba lớp:
+For every case, inspect all three layers:
 
-1. HTTP response hoặc operation state mà platform nhìn thấy.
-2. Bản ghi instance/operation trong broker database.
-3. Side effect và resource thực tế trong provider stub.
+1. HTTP response or operation state visible to the platform.
+2. Instance/operation records in the broker database.
+3. Actual side effects and resources in the provider stub.
 
-Chỉ kiểm tra status code là chưa đủ. Một request trả 503 nhưng đã tạo hai database vẫn là test thất bại.
+Checking only the status code is insufficient. A request returning 503 after creating two databases is still a failed test.
 
-## 15. Tổ chức test trong Spring Boot
+## 15. Organizing Tests in Spring Boot
 
-Một cấu trúc test có thể gồm:
+A suggested test structure:
 
 ~~~text
 src/test/java/
@@ -638,25 +638,25 @@ src/test/java/
       ProviderFixtures.java
 ~~~
 
-Đây là cấu trúc gợi ý; hãy dùng convention của project hiện tại.
+This is a suggested layout; follow your current project's conventions.
 
-Dùng @SpringBootTest cho integration test cần application context thật. Dùng WebTestClient để gọi endpoint WebFlux và WireMock/MockWebServer cho provider API. Nếu database hoặc queue cần kiểm thử thực, có thể dùng Testcontainers để khởi động dependency cô lập.
+Use `@SpringBootTest` for integration tests needing a real application context. Use `WebTestClient` for WebFlux endpoints and WireMock/`MockWebServer` for provider APIs. When real databases or queues need testing, use Testcontainers to launch isolated dependencies.
 
-Mỗi test nên:
+Every test should:
 
-- Dùng port động.
-- Dùng resource ID duy nhất.
-- Reset stub mapping và request journal giữa các case.
-- Dọn container/proxy sau test.
-- Không phụ thuộc thứ tự chạy test.
-- Không dùng sleep cố định nếu có thể dùng polling assertion hoặc virtual time.
-- Giới hạn tổng thời gian để test không treo CI.
+- Use dynamic ports.
+- Use unique resource IDs.
+- Reset stub mappings and request journals between cases.
+- Clean up containers/proxies after tests.
+- Avoid depending on test execution order.
+- Avoid fixed sleeps whenever polling assertions or virtual time can be used.
+- Bound total execution time so tests never hang CI.
 
-### 15.1. Kiểm tra số side effect
+### 15.1. Verifying Side-Effect Counts
 
-Đối với provision, hãy đếm số lần provider nhận lệnh create và số resource thực sự được tạo. Với retry hợp lệ, nhiều HTTP attempt có thể xảy ra nhưng chỉ được tạo một resource logic.
+For provisioning, count both how many times the provider received create commands and how many resources were actually created. With valid retries, multiple HTTP attempts may occur while only one logical resource is created.
 
-Ví dụ:
+Example:
 
 ~~~java
 verify(lessThanOrEqualTo(3),
@@ -666,45 +666,45 @@ assertThat(providerState.resources())
         .containsOnlyKeys("db-test-100");
 ~~~
 
-Cú pháp verify cụ thể phụ thuộc WireMock và fake provider state mà test sử dụng. Điều quan trọng là phân biệt số lần HTTP request với số tài nguyên cuối cùng. Idempotency có thể cho phép nhiều lần gửi request nhưng chỉ một side effect.
+Exact verify syntax depends on the WireMock version and fake provider state used by tests. What matters is distinguishing HTTP request count from final resource count. Idempotency may permit multiple request transmissions while ensuring at most one side effect.
 
-## 16. Những lỗi kiểm thử thường gặp
+## 16. Common Testing Pitfalls
 
-- **Chỉ mock method Java:** bỏ qua serialization, HTTP status, header và timeout thật.
-- **Dùng provider production trong unit test:** test phụ thuộc mạng, quota và dữ liệu thật.
-- **Stub chỉ có response thành công:** không kiểm tra failure mode.
-- **Chỉ đặt Reactor timeout:** bỏ qua connect/read timeout và tác vụ backend vẫn tiếp tục.
-- **Retry mọi exception:** có thể tạo resource trùng hoặc lặp lỗi permanent.
-- **Dùng idempotency key mới mỗi lần retry:** provider không nhận ra cùng operation.
-- **Coi timeout là thất bại chắc chắn:** có thể bỏ sót resource đã được tạo.
-- **Không kiểm tra last_operation:** operation async có thể bị kẹt dù API ban đầu trả 202.
-- **Không kiểm tra side effect:** test status xanh nhưng backend giả đã tạo duplicate.
-- **Không reset WireMock/Toxiproxy:** test phụ thuộc thứ tự hoặc gây flaky.
-- **Dùng sleep cố định:** test chậm và không ổn định trên CI.
-- **Tắt TLS verification để test dễ chạy:** che giấu lỗi bảo mật.
-- **Ghi token vào test log:** làm lộ secret dù chỉ ở môi trường CI.
+- **Mocking only Java methods:** skips serialization, HTTP statuses, headers, and real timeouts.
+- **Using production providers in unit tests:** couples tests to network, quotas, and live data.
+- **Stubbing only happy-path responses:** fails to exercise failure modes.
+- **Setting only a Reactor timeout:** ignores connect/read timeouts while backend work continues.
+- **Retrying every exception:** can create duplicate resources or repeat permanent errors.
+- **Generating a new idempotency key per retry:** provider fails to recognize the same operation.
+- **Treating timeouts as definite failures:** can miss already-created resources.
+- **Skipping `last_operation` checks:** async operations can stall even though the API returned 202.
+- **Skipping side-effect checks:** status assertions pass while the fake backend created duplicates.
+- **Forgetting to reset WireMock/Toxiproxy:** causes order-dependent or flaky tests.
+- **Using fixed sleeps:** makes CI slow and unstable.
+- **Disabling TLS verification to make tests pass:** hides security vulnerabilities.
+- **Logging tokens in test logs:** leaks secrets even in CI environments.
 
-## 17. Quy trình xây dựng bộ test fault-tolerance
+## 17. Workflow for Building a Fault-Tolerance Test Suite
 
-Khi tích hợp một provider mới hoặc thay đổi HTTP client, hãy triển khai theo thứ tự:
+When integrating a new provider or modifying the HTTP client, proceed in order:
 
-1. Xác định provider contract và các operation broker sử dụng.
-2. Tách provider adapter khỏi application service.
-3. Dựng stub cho success, validation error, authentication error và transient failure.
-4. Kiểm tra method, URL, header, body và response parsing.
-5. Cấu hình connection pool, connect timeout, response timeout và deadline tổng.
-6. Thêm test response chậm, connection reset, DNS/TLS failure hoặc fault proxy.
-7. Phân loại lỗi retryable và permanent.
-8. Dùng idempotency key ổn định cho side effect có thể được retry.
-9. Kiểm thử kết quả unknown sau timeout bằng lookup/reconciliation.
-10. Kiểm thử circuit breaker, bulkhead và rate limit nếu có.
-11. Kiểm thử OSB operation và last_operation cho workflow async.
-12. Kiểm tra audit/log không lộ credentials.
-13. Chạy integration test lặp lại và xác nhận cleanup test resource.
-14. Theo dõi timeout, retry, provider latency và operation age trong môi trường staging.
+1. Define the provider contract and the operations the broker invokes.
+2. Separate the provider adapter from the application service.
+3. Build stubs for success, validation errors, auth errors, and transient failures.
+4. Verify HTTP methods, URLs, headers, bodies, and response parsing.
+5. Configure connection pools, connect timeouts, response timeouts, and overall deadlines.
+6. Add tests for slow responses, connection resets, DNS/TLS failures, or fault proxies.
+7. Classify retryable vs. permanent errors.
+8. Use stable idempotency keys for retryable side effects.
+9. Test unknown outcomes after timeouts using lookup/reconciliation.
+10. Test circuit breakers, bulkheads, and rate limits where present.
+11. Test OSB operations and `last_operation` for async workflows.
+12. Verify audits/logs expose no credentials.
+13. Run integration tests repeatedly and confirm test resource cleanup.
+14. Monitor timeouts, retries, provider latency, and operation age in staging environments.
 
-## Kết luận
+## Conclusion
 
-Mô phỏng provider API và lỗi mạng giúp kiểm tra hành vi thực tế của service broker khi dependency chậm, mất kết nối hoặc trả kết quả bất thường. WireMock và MockWebServer phù hợp để kiểm tra HTTP contract; Toxiproxy hoặc fault injection phù hợp để mô phỏng lỗi truyền tải; virtual time giúp kiểm tra retry/backoff mà không chờ lâu.
+Simulating provider APIs and network faults tests how a service broker actually behaves when dependencies slow down, drop connections, or return anomalous results. WireMock and `MockWebServer` fit HTTP contract testing; Toxiproxy or fault injection fit transport-level failure simulation; virtual time verifies retry/backoff schedules without long waits.
 
-Trong Spring Cloud Service Broker, cần kiểm tra cả response OSB, operation state và side effect ở provider. Timeout không chứng minh thao tác chưa xảy ra; retry chỉ an toàn khi có idempotency key ổn định hoặc cơ chế lookup/reconciliation. Khi kết hợp adapter tách biệt, timeout ở nhiều tầng, retry có giới hạn, fault injection và test phục hồi, broker sẽ giữ được trạng thái nhất quán ngay cả khi provider hoặc mạng gặp sự cố.
+In Spring Cloud Service Broker, verify OSB responses, operation state, and provider side effects together. A timeout does not prove an operation never happened; retries are safe only with stable idempotency keys or lookup/reconciliation mechanisms. Combining decoupled adapters, multi-layer timeouts, bounded retries, fault injection, and recovery tests ensures the broker maintains consistent state even when providers or networks fail.

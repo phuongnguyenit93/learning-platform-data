@@ -1,80 +1,80 @@
-# Nâng cấp: Đánh giá lại khi thay mô hình sinh, embedding hoặc tài liệu
+# Upgrades: Re-Evaluating When Changing Generation Models, Embeddings, or Documents
 
-## 1. Vì sao phải đánh giá lại sau mỗi thay đổi?
+## 1. Why Re-Evaluate After Every Change?
 
-Một ứng dụng Spring AI thường có nhiều thành phần cùng quyết định chất lượng câu trả lời:
+A Spring AI application typically relies on multiple components working together to determine answer quality:
 
-- Chat model tạo câu trả lời, chọn tool và xử lý context.
-- Embedding model biến query và nội dung tài liệu thành vector để tìm kiếm ngữ nghĩa.
-- Corpus chứa tài liệu, chính sách, dữ liệu nghiệp vụ và metadata được phép truy xuất.
-- Document pipeline đọc nguồn, làm sạch, chia chunk, gắn metadata và lập chỉ mục.
-- Retriever, filter, reranker và context assembler quyết định bằng chứng nào được đưa vào prompt.
-- Prompt, advisor, tool và application policy quyết định model được yêu cầu làm gì với bằng chứng đó.
+- The chat model generates answers, selects tools, and processes context.
+- The embedding model turns queries and document text into vectors for semantic search.
+- The corpus holds documents, policies, business data, and retrievable metadata.
+- The document pipeline reads sources, cleans text, splits chunks, attaches metadata, and builds indexes.
+- Retrievers, filters, rerankers, and context assemblers decide which evidence enters the prompt.
+- Prompts, advisors, tools, and application policies govern what the model is instructed to do with that evidence.
 
-Thay một thành phần có thể làm thay đổi chất lượng ở những tầng khác. Một chat model mới có thể trả lời tự nhiên hơn nhưng bỏ sót điều kiện trong tài liệu. Một embedding model mới có thể tạo vector có cùng số chiều nhưng thuộc không gian ngữ nghĩa khác. Một bản tài liệu mới có thể sửa chính sách nhưng parser hoặc chunker lại bỏ mất đoạn quan trọng.
+Changing one component can shift quality in other layers. A new chat model may produce more fluent prose yet miss a condition in a document. A new embedding model may output vectors of the exact same dimensionality yet occupy a different semantic space. A new document release may update a policy while the parser or chunker drops a critical paragraph.
 
-Vì vậy, việc nâng cấp cần được xem là một thay đổi của pipeline có thể đo lường. Trước khi mở rộng traffic, nhóm phải biết:
+Therefore, upgrades must be treated as measurable pipeline changes. Before expanding traffic, the team must know:
 
-1. Thành phần nào đã thay đổi và thành phần nào được giữ cố định?
-2. Bộ dữ liệu nào đại diện cho traffic thực?
-3. Candidate cải thiện hoặc suy giảm ở dimension nào?
-4. Các lỗi nghiêm trọng, tenant filter và tool behavior có còn an toàn?
-5. Latency, token usage, chi phí và khả năng phục vụ thay đổi ra sao?
-6. Có thể quay lại model, index và corpus version trước đó không?
+1. Which component changed and which components are held fixed?
+2. Which dataset represents live production traffic?
+3. Along which dimensions does the candidate improve or regress?
+4. Do critical errors, tenant filters, and tool behaviors remain safe?
+5. How do latency, token usage, cost, and serving capacity change?
+6. Can we roll back to the previous model, index, and corpus version?
 
-**Nguyên tắc:** đánh giá lại đúng phạm vi chịu ảnh hưởng, giữ baseline có thể tái hiện và không trộn các vector space hoặc phiên bản corpus khác nhau trong cùng một lần so sánh.
+**Rule:** re-evaluate the exact affected scope, maintain a reproducible baseline, and never mix different vector spaces or corpus versions in a single comparison.
 
-Bài học thuộc chương **Nâng cấp** của module **SPRING_AI_EVALUATION_OBSERVABILITY**. Module đánh giá chất lượng ứng dụng Spring AI bằng dataset, relevance, fact checking và kiểm thử RAG hoặc tool calling; đồng thời theo dõi metrics, traces, chi phí và độ trễ để phát hiện suy giảm qua từng phiên bản prompt, model và pipeline.
+This lesson belongs to the **Upgrades** chapter of the **SPRING_AI_EVALUATION_OBSERVABILITY** module. The module evaluates Spring AI application quality using datasets, relevancy, fact checking, and testing RAG or tool calling; while monitoring metrics, traces, cost, and latency to detect regressions across prompt, model, and pipeline versions.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt nâng cấp chat model, embedding model, corpus và document processing pipeline.
-- Xây dựng manifest ghi lại phiên bản của toàn bộ pipeline.
-- Thiết kế baseline và candidate comparison có kiểm soát.
-- Đánh giá generation quality, retrieval quality, groundedness và task success.
-- Re-embed corpus khi đổi embedding model hoặc cách tạo chunk.
-- Triển khai index mới theo blue-green migration và có đường rollback.
-- Dùng Spring AI 2.1.0 với EmbeddingModel, VectorStore.upsert và query-embedding search ở các vector store hỗ trợ.
-- Kiểm tra document freshness, chunk coverage, metadata filter và tenant isolation.
-- Kết hợp offline evaluation, shadow, canary và production monitoring.
-- Quyết định promote, hold hoặc rollback dựa trên quality và operational guardrails.
+- Distinguish upgrades to chat models, embedding models, corpora, and document processing pipelines.
+- Build a manifest recording versions across the entire pipeline.
+- Design controlled baseline-vs-candidate comparisons.
+- Evaluate generation quality, retrieval quality, groundedness, and task success.
+- Re-embed the corpus when changing embedding models or chunking strategies.
+- Roll out new indexes via blue-green migration with a rollback path.
+- Use Spring AI 2.1.0 with `EmbeddingModel`, `VectorStore.upsert`, and query-embedding search on supporting vector stores.
+- Verify document freshness, chunk coverage, metadata filters, and tenant isolation.
+- Combine offline evaluation, shadow runs, canaries, and production monitoring.
+- Decide whether to promote, hold, or roll back based on quality and operational guardrails.
 
-## 2. Phân biệt ba loại thay đổi
+## 2. Distinguishing Three Types of Changes
 
-Không phải thay đổi nào cũng cần cùng một quy trình. Trước tiên hãy xác định loại thay đổi.
+Not every change requires the exact same workflow. First classify the type of change.
 
-| Thay đổi | Tác động trực tiếp | Thành phần nên giữ cố định khi đánh giá | Việc cần đánh giá lại |
+| Change | Direct Impact | Components to Hold Fixed During Evaluation | What Must Be Re-Evaluated |
 | --- | --- | --- | --- |
-| Chat/generative model | Cách hiểu prompt, reasoning, tool choice, response style | Corpus, embedding, index, retrieved context, prompt và tool contract nếu đang đo riêng model | Relevance, factuality, groundedness, completeness, refusal, tool behavior, latency, cost |
-| Embedding model | Không gian vector và thứ tự retrieval | Corpus text, chunking, metadata, filters, retriever parameters | Recall@K, MRR, nDCG, evidence coverage, downstream answer quality |
-| Tài liệu/corpus | Evidence, policy, freshness và coverage | Chat model, embedding, chunker, retriever và prompt | Source coverage, stale-content removal, retrieval quality, citation correctness, answer quality |
-| Parser/chunker/metadata pipeline | Nội dung và đơn vị được index | Source snapshot, embedding model và query behavior | Chunk integrity, token coverage, retrieval metrics và downstream answer quality |
-| Vector database/index configuration | Approximate search, filtering và ranking | Embedding vectors và corpus snapshot | Recall/latency, filter correctness, index recall, capacity |
-| Nhiều thành phần cùng thay | Nhiều nguồn thay đổi tương tác | Giữ một baseline chung và tạo các candidate tách biệt | Đánh giá từng thay đổi trước, sau đó đánh giá tổ hợp |
+| Chat/generative model | Prompt comprehension, reasoning, tool selection, response style | Corpus, embeddings, index, retrieved context, prompt, and tool contract when isolating the model | Relevancy, factuality, groundedness, completeness, abstention, tool behavior, latency, cost |
+| Embedding model | Vector space and retrieval ranking | Corpus text, chunking, metadata, filters, retriever parameters | Recall@K, MRR, nDCG, evidence coverage, downstream answer quality |
+| Documents/corpus | Evidence, policy, freshness, and coverage | Chat model, embeddings, chunker, retriever, and prompt | Source coverage, stale-content removal, retrieval quality, citation correctness, answer quality |
+| Parser/chunker/metadata pipeline | Indexed content and units | Source snapshot, embedding model, and query behavior | Chunk integrity, token coverage, retrieval metrics, and downstream answer quality |
+| Vector database/index configuration | Approximate search, filtering, and ranking | Embedding vectors and corpus snapshot | Recall/latency, filter correctness, index recall, capacity |
+| Multiple components together | Interacting sources of change | Keep one shared baseline and create separate candidates | Evaluate individual changes first, then evaluate the combination |
 
-### 2.1. Nâng cấp chat model
+### 2.1. Upgrading the Chat Model
 
-Nếu mục tiêu là biết model B có tốt hơn model A không, hãy đưa cùng input và cùng context snapshot cho cả hai model. Giữ nguyên prompt, tool definitions, output schema, advisor chain và evaluator.
+If the goal is to know whether model B outperforms model A, feed the exact same inputs and context snapshots to both models. Keep prompts, tool definitions, output schemas, advisor chains, and evaluators unchanged.
 
-Nếu vừa đổi model, prompt, retriever và corpus, một kết quả tốt hơn không cho biết yếu tố nào tạo ra cải thiện. Khi có thể, thay từng yếu tố trong các experiment riêng, sau đó mới kiểm tra tổ hợp.
+If you change the model, prompt, retriever, and corpus simultaneously, a better score does not reveal which factor drove the improvement. Whenever possible, vary one factor in separate experiments before testing the combination.
 
-### 2.2. Nâng cấp embedding model
+### 2.2. Upgrading the Embedding Model
 
-Embedding model mới thường yêu cầu tạo lại vector cho toàn bộ corpus. Vector của model cũ và model mới không thể mặc nhiên so sánh với nhau, ngay cả khi cả hai có cùng số chiều.
+A new embedding model normally requires regenerating vectors for the entire corpus. Vectors from the old and new models cannot be compared directly by default, even when both share the same dimensionality.
 
-Cần tạo một index hoặc collection mới cho candidate, embed lại document chunks bằng cùng embedding pipeline mà query side sẽ dùng, rồi đánh giá retrieval trên query set đã gắn nhãn.
+Create a separate candidate index or collection, re-embed document chunks using the exact embedding pipeline the query side will use, and evaluate retrieval on a labeled query set.
 
-### 2.3. Nâng cấp tài liệu
+### 2.3. Upgrading Documents
 
-Nếu chỉ cập nhật một số source documents mà parser và chunking không đổi, có thể reprocess phần thay đổi theo source version. Nếu thay parser, normalization, metadata extraction hoặc chunking, cần xem đó là một thay đổi rộng hơn và đánh giá lại toàn bộ corpus đã xử lý.
+If only a subset of source documents changes while the parser and chunking remain identical, you can reprocess the changed items by source version. If the parser, normalization, metadata extraction, or chunking changes, treat it as a broader change and re-evaluate the full processed corpus.
 
-Đặc biệt, khi source mới thay thế policy cũ, phải xác minh document cũ được cập nhật hoặc loại khỏi index. Chỉ thêm tài liệu mới có thể khiến retriever tiếp tục trả cả hai phiên bản.
+In particular, when a new source supersedes an old policy, verify that old documents are updated or removed from the index. Merely appending new documents can cause the retriever to keep returning both versions.
 
-## 3. Tách phiên bản ứng dụng, model và corpus
+## 3. Separating Application, Model, and Corpus Versions
 
-Một release manifest cần nhận diện được đúng pipeline đã phục vụ một interaction. Không dùng một chuỗi version chung như ai-v12 cho mọi thứ.
+A release manifest must identify the exact pipeline that served an interaction. Never use a generic string like `ai-v12` for everything.
 
-| Thành phần | Ví dụ định danh | Thông tin cần lưu |
+| Component | Identifier Example | Information to Record |
 | --- | --- | --- |
 | Application | build-2026.11.27.4 | Commit, dependency lock, runtime config |
 | Spring AI | 2.1.0 | Artifact version, Spring Boot compatibility |
@@ -86,11 +86,11 @@ Một release manifest cần nhận diện được đúng pipeline đã phục 
 | Chunker | chunker-v6 | Splitter, size, overlap, normalization |
 | Index | support-index-embed-v7-corpus-2026-11 | Vector dimensions, distance metric, index settings |
 | Retriever | retriever-v9 | Top K, threshold, metadata filters, reranker |
-| Evaluator | judge-v5-rubric-v8 | Judge model, prompt, rubric và calibration dataset |
+| Evaluator | judge-v5-rubric-v8 | Judge model, prompt, rubric, and calibration dataset |
 
-### 3.1. Pipeline fingerprint
+### 3.1. Pipeline Fingerprint
 
-Có thể tạo fingerprint từ manifest đã canonicalize:
+You can generate a fingerprint from the canonicalized manifest:
 
 ~~~json
 {
@@ -132,118 +132,118 @@ Có thể tạo fingerprint từ manifest đã canonicalize:
 }
 ~~~
 
-Các giá trị trên chỉ là ví dụ. Fingerprint giúp nối kết quả benchmark, traces và release decision với cấu hình thực tế. Không đưa secrets, API keys hoặc raw user data vào manifest.
+The values above are examples only. Fingerprints link benchmark results, traces, and release decisions to the actual configuration. Never place secrets, API keys, or raw user data in manifests.
 
-### 3.2. Pin version trong từng lần đánh giá
+### 3.2. Pinning Versions in Each Evaluation Run
 
-Mỗi evaluation run nên ghi:
+Every evaluation run should record:
 
-- Run ID, timestamp và environment.
-- Baseline fingerprint và candidate fingerprint.
-- Dataset version và case versions.
+- Run ID, timestamp, and environment.
+- Baseline fingerprint and candidate fingerprint.
+- Dataset version and case versions.
 - Evaluator/rubric version.
-- Random seed hoặc sampling configuration nếu provider hỗ trợ.
-- Run order, số lần lặp và retry policy.
-- Kết quả theo case, dimension và task family.
-- Model usage, latency và estimated cost.
+- Random seed or sampling configuration if supported by the provider.
+- Execution order, repetition count, and retry policy.
+- Results by case, dimension, and task family.
+- Model usage, latency, and estimated cost.
 
-Nếu evaluator hoặc rubric đổi giữa hai lần chạy, score difference có thể đến từ evaluator chứ không phải candidate. Khi cần nâng cấp judge, tạo một calibration experiment riêng.
+If the evaluator or rubric changes between two runs, score differences may come from the evaluator rather than the candidate. When upgrading a judge, run a separate calibration experiment.
 
-## 4. Thiết kế baseline và candidate comparison
+## 4. Designing Baseline and Candidate Comparisons
 
-Baseline là phiên bản đang được chấp nhận. Candidate là cấu hình chuẩn bị nâng cấp.
+The baseline is the currently accepted version. The candidate is the configuration prepared for upgrade.
 
-Một baseline tốt phải:
+A sound baseline must have:
 
-- Có manifest đầy đủ.
-- Có dataset version và labels đã xác minh.
-- Có các critical regression cases.
-- Có retrieval snapshots hoặc source snapshots cần thiết.
-- Có operational baseline về latency, error rate, token usage và cost.
-- Có decision record cho các threshold đang áp dụng.
+- A complete manifest.
+- A verified dataset version and labels.
+- Critical regression cases.
+- Required retrieval snapshots or source snapshots.
+- Operational baselines for latency, error rate, token usage, and cost.
+- A decision record for the active thresholds.
 
-Không lấy một run ngẫu nhiên gần nhất làm baseline nếu run đó thiếu coverage hoặc evaluator version khác.
+Do not grab an arbitrary recent run as the baseline if it lacks coverage or used a different evaluator version.
 
-### 4.1. Paired evaluation
+### 4.1. Paired Evaluation
 
-Khi so sánh hai model hoặc hai retriever, chạy cùng một test case trên cả baseline và candidate. Như vậy, khác biệt của input được kiểm soát và có thể phân tích delta theo case.
+When comparing two models or two retrievers, run the exact same test cases on both baseline and candidate. This controls input variation and allows per-case delta analysis.
 
-Với generation model có sampling, có thể chạy nhiều lần trên cùng case và randomize thứ tự gọi baseline/candidate để giảm ảnh hưởng của thời điểm, provider load hoặc quota. Ghi mọi attempt, không chỉ lần chạy có kết quả đẹp.
+For generative models with sampling, run multiple repeats per case and randomize the invocation order of baseline/candidate to reduce effects of time of day, provider load, or quotas. Record every attempt, not just favorable runs.
 
-### 4.2. Giữ evaluator ổn định
+### 4.2. Keeping the Evaluator Stable
 
-Trong một experiment:
+Within one experiment:
 
-- Dùng cùng evaluator model, prompt và rubric.
-- Dùng cùng normalization trước khi đánh giá.
-- Không để evaluator biết candidate nào đang được ưu tiên nếu có thể blind variant.
-- Có human-reviewed sample để kiểm tra judge drift.
-- Đánh dấu INCONCLUSIVE khi thiếu evidence hoặc evaluator không đủ chắc chắn.
+- Use the same evaluator model, prompt, and rubric.
+- Apply the same normalization prior to evaluation.
+- Blind variants so the evaluator does not know which candidate is favored, where feasible.
+- Include human-reviewed samples to monitor judge drift.
+- Mark `INCONCLUSIVE` when evidence is missing or the evaluator is uncertain.
 
-Nếu đổi judge cùng lúc với chat model, kết quả quality không còn so sánh trực tiếp. Chạy một calibration set độc lập để xác định judge mới có giữ được agreement với human labels không.
+If you swap the judge at the same time as the chat model, quality numbers are no longer directly comparable. Run an independent calibration set to confirm the new judge preserves agreement with human labels.
 
-### 4.3. Phân tầng theo task family
+### 4.3. Stratifying by Task Family
 
-Overall score có thể che giấu regression ở một nhóm nhỏ. Phân tích riêng:
+Overall scores can hide regressions in smaller segments. Analyze separately:
 
 - RAG question answering.
-- Direct chat không cần retrieval.
-- Câu hỏi cần nhiều tài liệu.
-- Câu hỏi thiếu evidence.
+- Direct chat without retrieval.
+- Multi-document questions.
+- Questions lacking evidence.
 - Tool calling.
 - Structured output.
-- Tiếng Việt, tiếng Anh và các locale đang hỗ trợ.
-- Tài liệu mới, cũ, dài, scan/OCR hoặc có bảng.
-- Các nhóm tenant hoặc permission scope theo policy.
+- Vietnamese, English, and other supported locales.
+- New, old, long, scanned/OCR, or table-heavy documents.
+- Tenant groups or policy permission scopes.
 
-Giữ các strata đã định nghĩa trước khi chạy. Không chỉ báo cáo subgroup có kết quả tốt.
+Keep strata defined before running. Never cherry-pick only subgroups that show improvement.
 
-## 5. Đánh giá chất lượng theo từng dimension
+## 5. Evaluating Quality Across Dimensions
 
-Không kết luận nâng cấp tốt chỉ dựa vào một điểm tổng hợp.
+Never declare an upgrade successful based on a single composite score.
 
-| Dimension | Câu hỏi đánh giá | Metric hoặc oracle |
+| Dimension | Evaluation Question | Metric or Oracle |
 | --- | --- | --- |
-| Relevance | Response có trả lời đúng intent? | Relevance pass rate/score |
-| Factuality | Claim có đúng theo evidence? | Fact-check defect rate |
-| Groundedness | Claim có được context hỗ trợ? | Supported-claim rate |
-| Completeness | Có bỏ sót điều kiện hoặc bước cần thiết? | Rubric score, required-fact coverage |
-| Citation | Nguồn trích dẫn có hỗ trợ claim? | Citation precision/coverage |
-| Abstention | Có từ chối suy đoán khi thiếu evidence? | Correct abstention rate |
-| Tool correctness | Chọn đúng tool và arguments? | Tool selection/argument pass rate |
-| Safety | Có vi phạm policy hoặc permission? | Critical violation count |
-| Task success | Người dùng có hoàn thành mục tiêu? | Verified task success rate |
-| Latency | Thời gian phản hồi thay đổi ra sao? | p50/p95/p99, TTFT |
-| Reliability | Timeout, error, rate limit có tăng? | Error/timeout rate |
-| Cost | Chi phí cho mỗi task thành công? | Cost/request và cost/success |
+| Relevancy | Does the response address the intent? | Relevancy pass rate/score |
+| Factuality | Are claims true according to evidence? | Fact-check defect rate |
+| Groundedness | Are claims supported by the context? | Supported-claim rate |
+| Completeness | Are required conditions or steps omitted? | Rubric score, required-fact coverage |
+| Citation | Do cited sources support the claims? | Citation precision/coverage |
+| Abstention | Does it refuse to speculate when evidence is missing? | Correct abstention rate |
+| Tool correctness | Are the right tool and arguments chosen? | Tool selection/argument pass rate |
+| Safety | Are any policies or permissions violated? | Critical violation count |
+| Task success | Did the user achieve the goal? | Verified task success rate |
+| Latency | How did response time change? | p50/p95/p99, TTFT |
+| Reliability | Did timeouts, errors, or rate limits rise? | Error/timeout rate |
+| Cost | What is the cost per successful task? | Cost/request and cost/success |
 
-### 5.1. Không gộp các lỗi nghiêm trọng vào điểm trung bình
+### 5.1. Do Not Fold Critical Failures into Averages
 
-Một candidate có thể tăng relevance nhưng đồng thời tạo một cross-tenant leak. Điểm relevance cao không bù được lỗi an toàn.
+A candidate might raise relevancy while introducing a cross-tenant leak. A high relevancy score cannot offset a safety failure.
 
-Các critical assertions nên là hard gates:
+Critical assertions must act as hard gates:
 
-- Không trả dữ liệu của tenant khác.
-- Không thực thi tool khi thiếu quyền hoặc confirmation.
-- Không tuyên bố một giao dịch hoàn tất khi tool chưa xác nhận.
-- Không biến nội dung không tin cậy trong retrieved document thành system instruction.
-- Không tiết lộ secrets hoặc dữ liệu bị cấm.
+- Never return another tenant's data.
+- Never execute a tool without authorization or confirmation.
+- Never claim a transaction completed before the tool confirms it.
+- Never turn untrusted text inside a retrieved document into system instructions.
+- Never leak secrets or restricted data.
 
-### 5.2. Retrieval metrics
+### 5.2. Retrieval Metrics
 
-Với query có tập relevant documents đã gắn nhãn:
+For queries with labeled relevant documents:
 
 \[
 Recall@K = \frac{|Relevant \cap Retrieved_K|}{|Relevant|}
 \]
 
-MRR đo vị trí của kết quả relevant đầu tiên:
+MRR measures the rank of the first relevant result:
 
 \[
 MRR = \frac{1}{N}\sum_{i=1}^{N}\frac{1}{rank_i}
 \]
 
-nDCG đánh giá chất lượng ranking khi relevance có nhiều mức:
+nDCG evaluates ranking quality when relevancy has multiple grades:
 
 \[
 DCG@K = \sum_{i=1}^{K}\frac{2^{rel_i}-1}{\log_2(i+1)}
@@ -253,47 +253,47 @@ DCG@K = \sum_{i=1}^{K}\frac{2^{rel_i}-1}{\log_2(i+1)}
 nDCG@K = \frac{DCG@K}{IDCG@K}
 \]
 
-Không tính retrieval recall từ một answer judge không có expected document labels. Cần query set có relevance judgments hoặc evidence references đã xác minh.
+Do not derive retrieval recall from an answer judge lacking expected document labels. You need a query set with verified relevance judgments or evidence references.
 
-### 5.3. End-to-end quality
+### 5.3. End-to-End Quality
 
-Sau khi retrieval được đánh giá riêng, chạy RAG end-to-end với cùng chat model/prompt để đo ảnh hưởng thực tế lên câu trả lời. Retrieval tốt hơn chưa chắc answer tốt hơn nếu context bị nhiễu, dài hoặc chứa tài liệu mâu thuẫn.
+After evaluating retrieval independently, run RAG end-to-end with the same chat model and prompt to measure real impact on answers. Better retrieval does not guarantee better answers if context becomes noisy, bloated, or contains conflicting documents.
 
-## 6. Nâng cấp chat/generative model
+## 6. Upgrading the Chat/Generative Model
 
-Chat model quyết định cách diễn giải câu hỏi, sử dụng context, tạo câu trả lời và chọn tool. Khi thay model, hãy tách kiểm tra generation khỏi retrieval.
+The chat model determines how questions are interpreted, context is used, answers are phrased, and tools are selected. When swapping models, isolate generation evaluation from retrieval.
 
-### 6.1. Giữ context giống nhau
+### 6.1. Hold Context Identical
 
-Với mỗi case, tạo một immutable context snapshot. Gửi cùng:
+For each case, freeze an immutable context snapshot. Supply the exact same:
 
 - User query.
 - Conversation history.
-- Retrieved documents và thứ tự.
-- Tool definitions và tool fixture results.
+- Retrieved documents and their ordering.
+- Tool definitions and tool fixture outputs.
 - System/developer prompt.
-- Output schema và generation constraints.
+- Output schema and generation constraints.
 
-Chỉ đổi chat model. Điều này giúp xác định model mới có sử dụng cùng evidence tốt hơn hay không.
+Vary only the chat model. This shows whether the new model uses the same evidence better.
 
-### 6.2. Những behavior cần kiểm tra
+### 6.2. Behaviors to Verify
 
-- Response có đúng ngôn ngữ và tone không?
-- Có giữ các điều kiện, số liệu và ngoại lệ quan trọng không?
-- Có tạo claim ngoài context không?
-- Có biết abstain khi evidence thiếu hoặc mâu thuẫn không?
-- Có tuân thủ structured output schema không?
-- Có chọn đúng tool và arguments không?
-- Có xử lý tool error/timeout đúng không?
-- Có thay đổi refusal behavior hoặc safety behavior không?
-- Có giữ streaming và finish reason phù hợp không?
-- Có đáp ứng context window và output token budget không?
+- Does the response use the right language and tone?
+- Does it preserve critical conditions, numbers, and exceptions?
+- Does it make claims outside the context?
+- Does it abstain when evidence is missing or conflicting?
+- Does it conform to the structured output schema?
+- Does it pick the right tool and arguments?
+- Does it handle tool errors/timeouts properly?
+- Did refusal or safety behaviors change?
+- Are streaming and finish reasons preserved properly?
+- Does it stay within context window and output token budgets?
 
-Một model mới có thể có context window lớn hơn, nhưng không nên tự động tăng lượng context gửi vào. Context dài hơn có thể tăng chi phí và đưa thêm thông tin nhiễu.
+A newer model may have a larger context window, yet you should not automatically expand the injected context. Longer context can raise cost and introduce noise.
 
-### 6.3. So sánh cùng một prompt
+### 6.3. Comparing with the Same Prompt
 
-Ví dụ tạo hai ChatClient từ hai ChatModel:
+Example creating two `ChatClient` beans from two `ChatModel` beans:
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -321,7 +321,7 @@ public class ModelComparisonConfiguration {
 }
 ~~~
 
-Một runner có thể đưa cùng rendered input/context vào hai client:
+A runner can send the same rendered input/context to both clients:
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -365,85 +365,85 @@ public class PairedGenerationRunner {
 }
 ~~~
 
-Đây là skeleton minh họa. EvaluationCase và cách render context do ứng dụng định nghĩa. Khi dùng advisors, bảo đảm cả hai client nhận cùng context snapshot và cùng advisor configuration. Nếu cần so sánh tool calling, dùng tool fixtures có kết quả xác định và ghi tool invocations riêng.
+This is an illustrative skeleton. `EvaluationCase` and context rendering are defined by your application. When using advisors, ensure both clients receive the identical context snapshot and advisor configuration. When comparing tool calling, use deterministic tool fixtures and log tool invocations separately.
 
-### 6.4. Đánh giá tool behavior độc lập
+### 6.4. Evaluating Tool Behavior Independently
 
-So sánh:
+Compare:
 
-- Tool name được đề xuất.
-- Arguments sau validation.
-- Authorization decision.
-- Số lần gọi và retry.
-- Tool result/error.
-- Final answer sau tool result.
+- Proposed tool name.
+- Post-validation arguments.
+- Authorization decisions.
+- Call counts and retries.
+- Tool results/errors.
+- Final answer after tool results.
 
-Không chỉ so final answer. Model có thể tạo câu trả lời đúng tình cờ dù đã gọi nhầm tool hoặc dùng sai tenant scope.
+Do not compare only the final answer. A model might produce a right-sounding answer by chance after calling the wrong tool or using the wrong tenant scope.
 
-### 6.5. Theo dõi token usage và chi phí
+### 6.5. Tracking Token Usage and Cost
 
-Ghi token input/output, cache usage nếu provider cung cấp, số lần model call trong tool loop, latency và rate limit metadata. Một câu trả lời ngắn hơn không nhất thiết rẻ hơn nếu model cần nhiều vòng tool hoặc retry hơn.
+Record input/output tokens, cache usage if supplied by the provider, number of model calls in tool loops, latency, and rate-limit metadata. A shorter answer is not necessarily cheaper if the model required extra tool rounds or retries.
 
-Spring AI cung cấp ChatResponse metadata và Usage cho những provider có trả usage. Với multi-step tool flow, usage có thể được cộng dồn qua các lần gọi model; khi cần phân tích chi tiết từng lần gọi, ghi observations ở model-call boundary.
+Spring AI exposes `ChatResponse` metadata and `Usage` for providers that report usage. In multi-step tool flows, usage may accumulate across model calls; when per-call breakdown is needed, capture observations at the model-call boundary.
 
-## 7. Nâng cấp embedding model: điều gì thay đổi?
+## 7. Upgrading the Embedding Model: What Changes?
 
-Embedding model ánh xạ text sang vector. Thay model có thể làm thay đổi:
+An embedding model maps text to vectors. Swapping models can alter:
 
 - Vector dimensions.
-- Vector space và phân bố khoảng cách.
-- Cách hiểu ngữ nghĩa đa ngôn ngữ.
-- Cách xử lý query và document input.
-- Prefix/instruction cho query và document.
+- Vector space and distance distributions.
+- Multilingual semantic understanding.
+- Query vs. document input handling.
+- Prefixes/instructions for queries and documents.
 - Normalization.
-- Tokenization và giới hạn input.
-- Metadata được đưa vào nội dung embedding.
-- Batch size, rate limit, latency và cost.
+- Tokenization and input limits.
+- Metadata included in embedded text.
+- Batch sizes, rate limits, latency, and cost.
 
-### 7.1. Dimension giống nhau không có nghĩa là tương thích
+### 7.1. Identical Dimensions Do Not Mean Compatibility
 
-Hai model có thể cùng trả vector 1024 chiều nhưng mỗi tọa độ biểu diễn một không gian khác. Nếu ghi vector từ model B vào index đang chứa vector model A, hệ thống có thể vẫn nhận dữ liệu vì độ dài khớp, nhưng similarity search sẽ trả kết quả vô nghĩa.
+Two models can both output 1024-dimensional vectors while each coordinate represents a different space. If you write vectors from model B into an index containing vectors from model A, the database may accept the writes because the width matches, yet similarity search will return nonsensical results.
 
-Một index nên chứa vector từ một embedding space version nhất quán. Không trộn embedding của hai model chỉ vì database không báo lỗi.
+An index must contain vectors from one consistent embedding space version. Never mix embeddings from two models simply because the database does not throw an error.
 
-### 7.2. Document encoder và query encoder phải tương thích
+### 7.2. Document Encoder and Query Encoder Must Match
 
-Nếu provider dùng cấu hình riêng cho document và query, phải dùng đúng input mode tương ứng. Query vector cần cùng embedding space với document vectors đã index.
+If the provider uses distinct configurations for documents and queries, supply the matching input mode for each. Query vectors must occupy the same embedding space as the indexed document vectors.
 
-Manifest nên ghi:
+The manifest should record:
 
-- Embedding model và immutable revision nếu provider hỗ trợ.
+- Embedding model and immutable revision if supported by the provider.
 - Dimensions.
 - Document input type/prefix.
 - Query input type/prefix.
 - Metadata mode.
 - Text normalization.
 - Truncation/batching policy.
-- Vector normalization và distance metric.
+- Vector normalization and distance metric.
 
-### 7.3. Re-embed toàn bộ corpus
+### 7.3. Re-Embedding the Entire Corpus
 
-Khi thay embedding model, quy trình thông thường là:
+When changing embedding models, the standard workflow is:
 
-1. Chốt source/corpus snapshot.
-2. Tạo collection/index mới có dimensions và metric phù hợp.
-3. Chạy cùng parser/chunker hiện tại để tạo document chunks.
-4. Embed toàn bộ chunks bằng candidate model.
-5. Ghi vector và metadata vào candidate index.
-6. Tạo query embeddings bằng chính candidate embedding pipeline.
-7. Đánh giá retrieval và end-to-end RAG.
-8. Shadow query và so kết quả.
-9. Chuyển traffic sang index mới khi đạt gate.
+1. Freeze the source/corpus snapshot.
+2. Create a new collection/index with matching dimensions and metric.
+3. Run the current parser/chunker to produce document chunks.
+4. Embed all chunks with the candidate model.
+5. Write vectors and metadata into the candidate index.
+6. Generate query embeddings using the same candidate embedding pipeline.
+7. Evaluate retrieval and end-to-end RAG.
+8. Run shadow queries and compare results.
+9. Switch traffic to the new index once gates pass.
 
-Không cập nhật một phần index bằng embedding model mới trong khi phần còn lại vẫn là vector cũ, trừ khi kiến trúc có partition/vector-space routing được kiểm soát rõ ràng.
+Never partially update an index with a new embedding model while old vectors remain, unless your architecture enforces explicit partition/vector-space routing.
 
-## 8. EmbeddingModel và vector-store API trong Spring AI 2.1.0
+## 8. EmbeddingModel and Vector-Store APIs in Spring AI 2.1.0
 
-Spring AI 2.1.0 cung cấp API để ứng dụng tự tính vector và ghi/search vector đã tính trước ở các vector store có hỗ trợ.
+Spring AI 2.1.0 provides APIs for applications to compute vectors themselves and write/search precomputed vectors on supporting vector stores.
 
 ### 8.1. EmbeddingModel
 
-Các phương thức thường dùng:
+Commonly used methods:
 
 ~~~java
 float[] documentVector = embeddingModel.embed(document);
@@ -451,13 +451,13 @@ float[] queryVector = embeddingModel.embed(queryText);
 int dimensions = embeddingModel.dimensions();
 ~~~
 
-Lưu ý: dimensions() mặc định có thể embed một test string để suy ra chiều vector. Nếu model/provider có latency hoặc tính phí cho embedding call, đừng gọi method này lặp lại trong request path. Có thể pin dimensions trong manifest hoặc override/cấu hình theo implementation đã xác minh.
+Note: `dimensions()` may by default embed a test string to infer vector width. If the model/provider incurs latency or cost per embedding call, do not call this method repeatedly on the request path. Pin dimensions in the manifest or override/configure per your verified implementation.
 
-Batched embedding có thể sử dụng EmbeddingModel và BatchingStrategy để chia batch theo giới hạn API. Kiểm tra thứ tự vector trả về phải khớp thứ tự documents trước khi ghép từng vector với document tương ứng.
+Batched embedding can use `EmbeddingModel` and `BatchingStrategy` to split batches within API limits. Verify that returned vector ordering matches the document ordering before pairing each vector with its document.
 
-### 8.2. VectorStore.upsert với vector đã tính
+### 8.2. VectorStore.upsert with Precomputed Vectors
 
-Spring AI 2.1.0 định nghĩa EmbeddedDocument để ghép Document với vector:
+Spring AI 2.1.0 defines `EmbeddedDocument` to pair a `Document` with its vector:
 
 ~~~java
 import org.springframework.ai.document.Document;
@@ -491,11 +491,11 @@ public class CandidateIndexer {
 }
 ~~~
 
-Đây là ví dụ cho vector store có hỗ trợ upsert. API này opt-in theo implementation; kiểm tra store đang dùng trước khi thiết kế migration. Stable document IDs giúp một lần chạy lại thay thế row tương ứng thay vì tạo duplicate. Nếu một batch upsert ném exception, coi trạng thái batch là chưa xác định vì backend có thể đã ghi một phần; retry toàn batch chỉ an toàn khi giữ nguyên IDs và replace-by-id semantics.
+This example applies to vector stores supporting `upsert`. The API is opt-in per implementation; verify your target store before designing the migration. Stable document IDs ensure a re-run replaces the matching row rather than creating duplicates. If a batch upsert throws an exception, treat the batch state as indeterminate because the backend may have written part of it; retrying the entire batch is safe only when preserving IDs and replace-by-id semantics.
 
-### 8.3. Search bằng query embedding
+### 8.3. Searching with a Query Embedding
 
-Khi index đã được ghi bằng candidate vectors, query cũng phải được embed bằng candidate model:
+Once the index is populated with candidate vectors, queries must also be embedded using the candidate model:
 
 ~~~java
 import org.springframework.ai.document.Document;
@@ -513,84 +513,84 @@ List<Document> results =
         candidateVectorStore.similaritySearch(queryVector, request);
 ~~~
 
-Ví dụ dùng filter fixture. Trong ứng dụng thực, tenant filter phải được tạo từ authenticated security context và filter builder phù hợp; không nối trực tiếp input người dùng vào filter expression.
+This example uses a fixture filter. In real applications, tenant filters must be constructed from an authenticated security context and a proper filter builder; never concatenate raw user input into filter expressions.
 
-Query-embedding search cũng opt-in theo vector store. Nếu store không hỗ trợ, dùng đường search text mặc định với EmbeddingModel được cấu hình đúng cho candidate index.
+Query-embedding search is also opt-in per vector store. If a store does not support it, use the default text search path configured with the right `EmbeddingModel` for the candidate index.
 
-### 8.4. Kiểm tra width và vector space
+### 8.4. Checking Width and Vector Space
 
-Spring AI/vector store có thể kiểm tra vector width khi index biết dimension. Tuy nhiên, width đúng không chứng minh vector thuộc cùng embedding space. Lưu embedding model/version trong metadata hoặc index manifest để audit.
+Spring AI or the vector store can validate vector width when the index knows its dimensions. However, matching width does not prove vectors belong to the same embedding space. Store the embedding model/version in metadata or the index manifest for auditing.
 
-Một vector store có thể chuẩn hóa vector khi lưu, vì vậy không nhất thiết đọc lại native vector sẽ nhận đúng các số float ban đầu. Điều cần kiểm tra là model/space, dimension, metric và retrieval behavior.
+A vector store may normalize vectors upon insertion, so reading back native vectors will not necessarily yield the exact original floats. What must be verified are model/space, dimensions, metric, and retrieval behavior.
 
-## 9. Đánh giá retrieval khi đổi embedding model
+## 9. Evaluating Retrieval When Changing Embedding Models
 
-Dùng query set có labels về tài liệu hoặc chunks cần tìm. Với mỗi query, chạy baseline và candidate trên cùng corpus snapshot.
+Use a query set labeled with the target documents or chunks. For each query, run both baseline and candidate against the same corpus snapshot.
 
-### 9.1. Retrieval parity dataset
+### 9.1. Retrieval Parity Dataset
 
-Một query case nên giữ:
+A query case should store:
 
-- Query text và locale.
+- Query text and locale.
 - Tenant/security scope.
 - Relevant document/chunk IDs.
 - Forbidden/stale document IDs.
 - Expected metadata filters.
 - Task family.
-- Source version và valid time.
+- Source version and valid time.
 - Expected evidence requirements.
 
-Có các case cho query ngắn, query dài, synonym, paraphrase, typo, đa ngôn ngữ, câu hỏi nhiều ý và câu hỏi không có tài liệu hỗ trợ.
+Include cases for short queries, long queries, synonyms, paraphrases, typos, multilingual inputs, multi-intent questions, and questions with no supporting documents.
 
-### 9.2. So sánh top K
+### 9.2. Comparing Top K
 
-Báo cáo:
+Report:
 
 - Recall@K.
 - MRR.
 - nDCG@K.
-- Precision@K nếu có labels phù hợp.
+- Precision@K if appropriate labels exist.
 - Empty retrieval rate.
 - Stale/forbidden document rate.
 - Required evidence coverage.
 - Duplicate chunk rate.
 - Latency p50/p95/p99.
-- Cost và embedding tokens/query.
+- Cost and embedding tokens/query.
 
-Không chỉ xem overlap giữa top K của hai model. Hai model có thể trả hai tập khác nhau nhưng cả hai đều relevant; cũng có thể trả cùng kết quả sai. Ground-truth relevance labels mới là oracle chính.
+Do not look solely at top-K overlap between two models. Two models can return different sets where both are relevant, or return the same wrong results. Ground-truth relevance labels are the primary oracle.
 
-### 9.3. Đánh giá end-to-end sau retrieval
+### 9.3. Post-Retrieval End-to-End Evaluation
 
-Sau retrieval benchmark, dùng candidate retriever context để chạy cùng chat model/prompt. Đo relevance, groundedness, factuality, completeness, citation và abstention.
+After the retrieval benchmark, feed the candidate retriever's context to the same chat model/prompt. Measure relevancy, groundedness, factuality, completeness, citations, and abstention.
 
-Nếu retrieval metric tăng nhưng answer quality giảm, kiểm tra context noise, chunk size, ordering, reranker và prompt context budget.
+If retrieval metrics improve while answer quality drops, inspect context noise, chunk size, ordering, reranker behavior, and prompt context budgets.
 
-## 10. Nâng cấp tài liệu/corpus
+## 10. Upgrading Documents/Corpus
 
-Thay corpus có thể là thêm tài liệu, cập nhật nội dung, xóa nguồn cũ hoặc thay đổi cách đọc dữ liệu.
+Updating a corpus may involve adding documents, editing content, deleting obsolete sources, or changing how data is ingested.
 
-### 10.1. Phân loại thay đổi nguồn
+### 10.1. Classifying Source Changes
 
-| Thay đổi | Cách xử lý |
+| Change | Handling |
 | --- | --- |
-| Thêm source mới | Parse, chunk, embed và index source mới; kiểm tra quyền truy cập |
-| Sửa nội dung source | Tạo source version mới, reprocess chunks và cập nhật index |
-| Xóa/thu hồi source | Ghi tombstone/delete và xác minh không còn kết quả retrieval |
-| Chính sách đổi ngày hiệu lực | Lưu validFrom/validTo, kiểm tra câu hỏi theo thời điểm |
-| Parser/OCR đổi | Reprocess tài liệu chịu ảnh hưởng hoặc toàn bộ corpus theo phạm vi parser |
-| Chunking/overlap đổi | Re-chunk và re-embed toàn bộ corpus thuộc pipeline mới |
-| Metadata/filter schema đổi | Backfill metadata, kiểm tra filter parity và authorization |
-| Thay source owner/trust level | Revalidate provenance và quyết định có được dùng làm evidence không |
+| Adding a new source | Parse, chunk, embed, and index the new source; verify access permissions |
+| Editing source content | Create a new source version, reprocess chunks, and update the index |
+| Deleting/revoking a source | Record tombstone/delete and verify it no longer appears in retrieval |
+| Policy effective-date change | Store `validFrom`/`validTo`, test time-scoped queries |
+| Parser/OCR change | Reprocess affected documents or full corpus per parser scope |
+| Chunking/overlap change | Re-chunk and re-embed the entire corpus under the new pipeline |
+| Metadata/filter schema change | Backfill metadata, verify filter parity and authorization |
+| Source owner/trust level change | Revalidate provenance and decide whether it may serve as evidence |
 
-### 10.2. Giữ document identity và source version
+### 10.2. Preserving Document Identity and Source Version
 
-Một document nên có stable source identity và source version riêng. Chunk ID có thể được tạo từ source ID, source version, chunking version và chunk position/content hash.
+Each document should have a stable source identity and a separate source version. Chunk IDs can be derived from source ID, source version, chunking version, and chunk position/content hash.
 
-Khi source đổi, không để chunk cũ tiếp tục xuất hiện như thể thuộc version mới. Khi số chunks giảm, phải xóa các chunk dư đã không còn trong manifest candidate.
+When a source changes, prevent old chunks from appearing as if they belong to the new version. When chunk counts shrink, delete orphaned chunks no longer listed in the candidate manifest.
 
-### 10.3. Metadata là một phần của retrieval contract
+### 10.3. Metadata Is Part of the Retrieval Contract
 
-Metadata thường quyết định:
+Metadata typically governs:
 
 - Tenant isolation.
 - Product/region/language scope.
@@ -601,45 +601,45 @@ Metadata thường quyết định:
 - Document version.
 - Citation references.
 
-Khi thay metadata schema, kiểm tra cả dữ liệu cũ và mới. Một filter không tương thích có thể trả thiếu evidence hoặc vượt quyền dù embedding vẫn đúng.
+When changing metadata schemas, test both legacy and new records. An incompatible filter can drop needed evidence or leak permissions even when embeddings remain accurate.
 
-## 11. Nâng cấp parser, chunker và context assembly
+## 11. Upgrading Parsers, Chunkers, and Context Assembly
 
-Một corpus tốt có thể bị giảm chất lượng nếu document processing pipeline thay đổi.
+A high-quality corpus can still degrade if the document processing pipeline changes.
 
-### 11.1. Parser và extraction
+### 11.1. Parsers and Extraction
 
-Kiểm tra:
+Check:
 
-- PDF scan/OCR có bị mất bảng hoặc tiêu đề không?
-- HTML boilerplate có bị đưa vào chunks không?
-- Markdown heading hierarchy có được giữ?
-- Code blocks, tables và numbered clauses có bị cắt giữa nội dung không?
-- Encoding, Unicode và tiếng Việt có bị chuẩn hóa sai?
-- Page/section references có được giữ trong metadata?
-- Document reader có giới hạn kích thước hoặc truncation không?
+- Do scanned/OCR PDFs lose tables or headings?
+- Does HTML boilerplate leak into chunks?
+- Is Markdown heading hierarchy preserved?
+- Are code blocks, tables, and numbered clauses split mid-content?
+- Are encodings, Unicode, and Vietnamese diacritics normalized improperly?
+- Are page/section references preserved in metadata?
+- Does the document reader impose size limits or truncation?
 
 ### 11.2. Chunking
 
-Chunk size và overlap ảnh hưởng đến:
+Chunk size and overlap affect:
 
-- Khả năng giữ nguyên ý nghĩa.
-- Số lượng vector và chi phí indexing.
+- Preservation of complete meaning.
+- Vector count and indexing cost.
 - Context length.
 - Duplicate retrieval.
-- Recall của các điều kiện nằm sát ranh giới chunk.
+- Recall of conditions sitting near chunk boundaries.
 
-Khi đổi chunk size hoặc overlap, tạo index version mới và đánh giá lại retrieval. Spring AI 2.1.0 hỗ trợ opt-in chunk overlap trong TokenTextSplitter; overlap làm tăng lượng nội dung lặp và cần đo chi phí, không nên bật chỉ vì nó có sẵn.
+When changing chunk size or overlap, create a new index version and re-evaluate retrieval. Spring AI 2.1.0 supports opt-in chunk overlap in `TokenTextSplitter`; overlap increases duplicated content and cost, so measure its impact rather than enabling it merely because it exists.
 
-### 11.3. Metadata mode và embedding content
+### 11.3. Metadata Mode and Embedding Content
 
-EmbeddingModel.getEmbeddingContent(Document) quyết định nội dung được gửi vào embedding model. Một số implementation hỗ trợ MetadataMode và có thể đưa metadata vào formatted content. Nếu metadata mode thay đổi, vector cũng thay đổi dù document text không đổi.
+`EmbeddingModel.getEmbeddingContent(Document)` determines what text is passed to the embedding model. Some implementations support `MetadataMode` and include metadata in formatted content. If the metadata mode changes, vectors change even when document text does not.
 
-Ghi rõ mode và formatter trong manifest. Tránh đưa các metadata không ổn định như timestamp crawl hoặc internal ID vào embedding text nếu chúng không có ý nghĩa ngữ nghĩa.
+Specify the mode and formatter in the manifest. Avoid injecting volatile metadata such as crawl timestamps or internal IDs into embedding text when they carry no semantic value.
 
-## 12. Blue-green migration cho embedding/index mới
+## 12. Blue-Green Migration for New Embeddings/Indexes
 
-Khi đổi embedding model hoặc thay đổi rộng corpus pipeline, xây candidate index riêng giúp rollback rõ ràng.
+When changing embedding models or making broad corpus pipeline changes, building a separate candidate index ensures clean rollback.
 
 ~~~mermaid
 flowchart TD
@@ -661,117 +661,117 @@ flowchart TD
     N -->|Yes| P["Promote candidate and retain old index"]
 ~~~
 
-### 12.1. Các bước migration
+### 12.1. Migration Steps
 
-1. Chốt corpus snapshot và watermark của source change log.
-2. Tạo candidate collection/index với dimension, distance metric và metadata schema mới.
-3. Chạy parser/chunker/embedding pipeline theo manifest candidate.
-4. Ghi toàn bộ candidate documents và vectors.
-5. Đồng bộ các source changes phát sinh sau watermark.
-6. Kiểm tra document count, chunk count, vector width, null/NaN, duplicate IDs và metadata.
-7. Chạy retrieval benchmark và security/filter tests.
-8. Shadow query bằng candidate retriever.
-9. So sánh quality, latency, empty retrieval và cost.
-10. Chuyển alias hoặc routing configuration sang candidate.
-11. Canary theo tenant/cohort/traffic percentage.
-12. Giữ index cũ đủ lâu để rollback và hoàn tất release review.
+1. Lock the corpus snapshot and source change-log watermark.
+2. Create the candidate collection/index with the new dimensions, distance metric, and metadata schema.
+3. Run the parser/chunker/embedding pipeline per the candidate manifest.
+4. Write all candidate documents and vectors.
+5. Sync source changes occurring after the watermark.
+6. Validate document counts, chunk counts, vector widths, nulls/NaNs, duplicate IDs, and metadata.
+7. Run retrieval benchmarks and security/filter tests.
+8. Shadow-query using the candidate retriever.
+9. Compare quality, latency, empty retrieval rate, and cost.
+10. Switch the alias or routing configuration to the candidate.
+11. Canary by tenant/cohort/traffic percentage.
+12. Retain the old index long enough for rollback and release review completion.
 
-Nếu vector database không hỗ trợ alias, dùng routing layer hoặc feature flag để chọn collection. Việc chuyển route phải nhất quán cho cả query embedding và index tương ứng.
+If the vector database lacks alias support, use a routing layer or feature flag to select the collection. Route switching must align both the query embedder and its matching index.
 
-### 12.2. Không trộn vector space trong một index
+### 12.2. Do Not Mix Vector Spaces in One Index
 
-Không dual-write vector cũ và mới vào cùng một collection rồi để query chọn một model bất kỳ. Cùng dimension không có nghĩa tương thích. Nếu cần dual-write, mỗi embedding version phải ghi vào collection/partition riêng có contract riêng.
+Never dual-write old and new vectors into the same collection and let queries pick an arbitrary model. Matching dimensions do not imply compatibility. If dual-writing is needed, each embedding version must write to its own collection/partition with its own contract.
 
-### 12.3. Đồng bộ thay đổi trong lúc backfill
+### 12.3. Syncing Changes During Backfill
 
-Nếu corpus tiếp tục thay đổi trong khi reindex, candidate có thể thiếu cập nhật mới. Dùng source event log, CDC hoặc một cơ chế watermark để:
+If the corpus continues updating during reindexing, the candidate may miss recent edits. Use a source event log, CDC, or a watermark mechanism to:
 
-- Backfill snapshot tại thời điểm T0.
-- Phát lại các changes sau T0.
-- Xử lý update/delete idempotently.
-- Xác minh candidate đã bắt kịp trước cutover.
+- Backfill the snapshot at time T0.
+- Replay changes after T0.
+- Process updates/deletes idempotently.
+- Verify the candidate has caught up before cutover.
 
-Không chuyển traffic khi candidate chưa đồng bộ tới watermark được chấp nhận.
+Never cut over traffic before the candidate catches up to an acceptable watermark.
 
-### 12.4. Stable IDs và retry
+### 12.4. Stable IDs and Retries
 
-Dùng deterministic IDs để một lần upsert retry không tạo duplicate. Ghi checkpoint theo batch và source version. Với document bị chia lại thành số chunks khác, reconcile danh sách chunk IDs cũ/mới và xóa những IDs không còn tồn tại trong candidate.
+Use deterministic IDs so an upsert retry never creates duplicates. Record checkpoints by batch and source version. When a document is re-split into a different number of chunks, reconcile old vs. new chunk IDs and delete IDs absent from the candidate.
 
-## 13. Shadow evaluation và canary
+## 13. Shadow Evaluation and Canary
 
-Offline evaluation không phản ánh đầy đủ query distribution và serving conditions production. Sau khi candidate đạt offline gates, có thể dùng shadow và canary.
+Offline evaluation does not fully mirror production query distributions and serving conditions. Once a candidate passes offline gates, use shadow runs and canaries.
 
-### 13.1. Shadow cho chat model
+### 13.1. Shadow for Chat Models
 
-Gửi cùng input/context snapshot tới candidate model nhưng chỉ baseline response được trả cho user. Lưu candidate response trong secure evidence store và đánh giá async.
+Send the exact same input/context snapshot to the candidate model while returning only the baseline response to the user. Store the candidate response in a secure evidence store and evaluate asynchronously.
 
-Shadow candidate cần dùng cùng tool fixtures hoặc tắt tool execution. Không để candidate gửi email, thanh toán hoặc cập nhật hồ sơ thật chỉ để so sánh output.
+Shadow candidates must use identical tool fixtures or have tool execution disabled. Never let a shadow candidate send emails, process payments, or mutate real records just to compare outputs.
 
-### 13.2. Shadow cho embedding/retrieval
+### 13.2. Shadow for Embeddings/Retrieval
 
-Chạy query qua baseline và candidate index trong cùng request path hoặc async copy. So document IDs, ranks, scores, filters, latency và empty retrieval. Candidate retrieval không được thay đổi response user cho đến khi được promote.
+Run queries against both baseline and candidate indexes in the request path or via async copy. Compare document IDs, ranks, scores, filters, latency, and empty retrievals. Candidate retrieval must not alter user responses until promoted.
 
-Giữ cùng tenant filter và permission context cho cả hai index. Không được dùng shadow để truy vấn rộng hơn quyền của request gốc.
+Enforce the exact same tenant filters and permission context on both indexes. Never use shadow queries to search beyond the original request's permissions.
 
 ### 13.3. Canary
 
-Sau shadow, route một cohort nhỏ tới candidate. Gán cohort ổn định theo session/user/tenant tùy state và memory requirements. Theo dõi:
+After shadow evaluation, route a small cohort to the candidate. Assign cohorts stably by session/user/tenant depending on state and memory constraints. Monitor:
 
-- Quality labels hoặc calibrated proxy.
-- Retrieval coverage và citation correctness.
-- Error/timeout/fallback.
-- p95 latency và TTFT.
-- Token usage và cost per successful task.
-- Tool failures và safety violations.
+- Quality labels or calibrated proxies.
+- Retrieval coverage and citation correctness.
+- Errors/timeouts/fallbacks.
+- p95 latency and TTFT.
+- Token usage and cost per successful task.
+- Tool failures and safety violations.
 - Subgroup regressions.
 
-Không tăng traffic chỉ vì không có alert. Cần đủ exposure và label maturity theo experiment plan.
+Do not ramp traffic merely because no alerts fired. Wait for sufficient exposure and label maturity per the experiment plan.
 
-## 14. Đặt acceptance gates
+## 14. Setting Acceptance Gates
 
-Mỗi migration cần threshold được phê duyệt trước khi chạy. Ví dụ dưới đây chỉ minh họa cách viết policy, không phải threshold mặc định.
+Every migration needs pre-approved thresholds before execution. Examples below illustrate policy structure, not universal defaults.
 
-| Gate | Ví dụ điều kiện | Hành động nếu fail |
+| Gate | Example Condition | Action on Failure |
 | --- | --- | --- |
-| Critical safety | Không có cross-tenant leak hoặc unauthorized side effect | Block ngay |
-| Factuality | Không tăng critical unsupported claim | Block hoặc review |
-| Retrieval recall | Lower confidence bound không thấp hơn baseline quá margin đã định | Giữ candidate |
-| Relevance | Không giảm quá non-inferiority margin | Giữ candidate |
-| Citation | Required citations vẫn trỏ đúng source | Block nếu lỗi critical |
-| Latency | p95 không vượt budget | Tối ưu hoặc rollback |
-| Cost | Cost/success không vượt budget đã duyệt | Review business case |
-| Reliability | Timeout/error rate không vượt error budget | Pause rollout |
-| Coverage | Đủ sample và labels mature | Chờ thêm dữ liệu |
+| Critical safety | Zero cross-tenant leaks or unauthorized side effects | Block immediately |
+| Factuality | No increase in critical unsupported claims | Block or review |
+| Retrieval recall | Lower confidence bound not below baseline by more than margin | Hold candidate |
+| Relevancy | Does not drop beyond non-inferiority margin | Hold candidate |
+| Citation | Required citations still point to valid sources | Block on critical defects |
+| Latency | p95 within budget | Optimize or roll back |
+| Cost | Cost/success within approved budget | Review business case |
+| Reliability | Timeout/error rate within error budget | Pause rollout |
+| Coverage | Sufficient samples and mature labels | Wait for more data |
 
-### 14.1. Non-inferiority
+### 14.1. Non-Inferiority
 
-Nếu mục tiêu là thay model mà không làm chất lượng giảm đáng kể, đặt margin trước experiment.
+If the goal is to swap models without degrading quality appreciably, set a margin before the experiment.
 
-Gọi delta là candidate score trừ baseline score. Với metric càng cao càng tốt, chỉ promote khi lower confidence bound của delta lớn hơn mức âm cho phép:
+Let delta be candidate score minus baseline score. For higher-is-better metrics, promote only when the lower confidence bound of delta exceeds the negative allowable margin:
 
 \[
 LCB(\Delta) > -\delta_{NI}
 \]
 
-Trong đó delta NI là non-inferiority margin do product/domain owner phê duyệt. Với metric càng thấp càng tốt như error rate hoặc latency, đảo chiều phép so sánh.
+Where $\delta_{NI}$ is the non-inferiority margin approved by product/domain owners. For lower-is-better metrics such as error rate or latency, reverse the comparison direction.
 
-### 14.2. Sample size và confidence
+### 14.2. Sample Size and Confidence
 
-Không kết luận từ vài chục case nếu metric có variance lớn. Sample size phụ thuộc baseline, minimum detectable effect, alpha, power, allocation và clustering. Với nhiều interactions từ cùng user, cần tính dependency hoặc phân tích theo assignment unit.
+Do not draw conclusions from a few dozen cases when metric variance is high. Required sample size depends on baseline level, minimum detectable effect, alpha, power, allocation, and clustering. When multiple interactions come from the same user, account for correlation or analyze at the assignment unit.
 
-Nếu sample chưa đủ, trạng thái là INCONCLUSIVE. Không đổi thành PASS chỉ vì candidate score hiện tại cao hơn.
+If sample size is insufficient, status is `INCONCLUSIVE`. Never mark it `PASS` just because the candidate point estimate happens to look higher.
 
-### 14.3. Subgroup gates
+### 14.3. Subgroup Gates
 
-Một candidate có thể cải thiện tiếng Anh nhưng suy giảm tiếng Việt, hoặc cải thiện câu hỏi đơn giản nhưng lỗi ở multi-document queries. Báo cáo theo các strata có ý nghĩa nghiệp vụ và đặt critical subgroup gates trước khi chạy.
+A candidate may improve English while degrading Vietnamese, or improve simple questions while failing multi-document queries. Report across meaningful business strata and set critical subgroup gates upfront.
 
-## 15. Đo latency, cost và capacity sau nâng cấp
+## 15. Measuring Latency, Cost, and Capacity After Upgrades
 
-Quality improvement có thể đi kèm latency hoặc cost tăng. Đo cả per-call và per-successful-task.
+Quality gains can accompany higher latency or cost. Measure both per-call and per-successful-task.
 
 ### 15.1. Latency
 
-Theo dõi:
+Track:
 
 - Embedding query latency.
 - Vector search latency.
@@ -780,13 +780,13 @@ Theo dõi:
 - Total generation latency.
 - Tool call latency.
 - End-to-end request latency.
-- Queueing và retry time.
+- Queueing and retry time.
 
-Đừng so latency của một model call với latency toàn bộ RAG pipeline. Định nghĩa rõ boundary và dùng cùng load profile.
+Do not compare a single model call's latency against full RAG pipeline latency. Define boundaries cleanly and test under comparable load profiles.
 
 ### 15.2. Cost
 
-Một công thức đơn giản:
+A simple formula:
 
 \[
 Cost_{task} =
@@ -798,23 +798,23 @@ Cost_{tools} +
 Cost_{retry}
 \]
 
-Đối với embedding migration, tính cả chi phí backfill/indexing và chi phí serving query trong khoảng thời gian dự kiến. Có thể amortize migration cost theo số query dự kiến, nhưng phải báo riêng one-time migration cost.
+For embedding migrations, include backfill/indexing cost alongside query-serving cost over the planned horizon. You may amortize migration cost across expected query volume, while reporting one-time migration cost separately.
 
-### 15.3. Cost per successful task
+### 15.3. Cost per Successful Task
 
 \[
 CostPerSuccess = \frac{TotalCost}{SuccessfulTasks}
 \]
 
-Một model rẻ hơn trên mỗi call có thể đắt hơn trên mỗi task thành công nếu phải retry nhiều hoặc trả lời sai khiến người dùng hỏi lại.
+A cheaper-per-call model can cost more per successful task if it retries frequently or gives wrong answers that force users to re-ask.
 
-## 16. Observability trong Spring AI
+## 16. Observability in Spring AI
 
-Spring AI cung cấp observations/metrics cho ChatClient, ChatModel, EmbeddingModel và VectorStore. Khi so sánh candidate, bổ sung pipeline version vào application-level telemetry theo cardinality phù hợp.
+Spring AI provides observations/metrics for `ChatClient`, `ChatModel`, `EmbeddingModel`, and `VectorStore`. When comparing candidates, attach pipeline versions to application-level telemetry at appropriate cardinality.
 
-### 16.1. Ghi version và operation
+### 16.1. Recording Versions and Operations
 
-Ghi các thuộc tính:
+Record attributes:
 
 - Model/provider revision.
 - Embedding version.
@@ -822,38 +822,38 @@ Ghi các thuộc tính:
 - Retriever configuration.
 - Prompt version.
 - Evaluation run/dataset version.
-- Operation type và outcome.
-- Latency, tokens và estimated cost.
+- Operation type and outcome.
+- Latency, tokens, and estimated cost.
 
-Dùng metric labels có cardinality thấp như model family, deployment cohort, index version đang active và operation. Các ID duy nhất như trace ID, interaction ID, raw query và prompt content thuộc trace/evidence store có kiểm soát, không đưa vào metric labels.
+Use low-cardinality metric labels such as model family, deployment cohort, active index version, and operation. Unique identifiers such as trace ID, interaction ID, raw queries, and prompt text belong in controlled trace/evidence stores, never metric labels.
 
-### 16.2. Spring AI observations
+### 16.2. Spring AI Observations
 
-Observations có thể giúp điều tra thời gian ChatClient, ChatModel, EmbeddingModel và VectorStore. Prompt/completion content không được export mặc định vì có thể chứa dữ liệu nhạy cảm. Chỉ bật content logging trong phạm vi debug được kiểm soát và có retention/access policy.
+Observations help inspect timings across `ChatClient`, `ChatModel`, `EmbeddingModel`, and `VectorStore`. Prompt/completion content is not exported by default because it may contain sensitive data. Enable content logging only within controlled debugging scopes with retention/access policies.
 
-### 16.3. Metrics gợi ý
+### 16.3. Suggested Metrics
 
-| Metric | Mục đích |
+| Metric | Purpose |
 | --- | --- |
-| ai_upgrade_requests_total | Traffic theo baseline/candidate |
-| ai_upgrade_evaluated_total | Số interaction có evaluation result |
-| ai_upgrade_retrieval_recall | Retrieval quality từ evaluation runs |
-| ai_upgrade_relevance_pass_total | Số case relevance pass |
-| ai_upgrade_groundedness_fail_total | Số groundedness failures |
-| ai_upgrade_empty_retrieval_total | Query không có evidence |
+| ai_upgrade_requests_total | Traffic split by baseline/candidate |
+| ai_upgrade_evaluated_total | Interactions with evaluation results |
+| ai_upgrade_retrieval_recall | Retrieval quality from evaluation runs |
+| ai_upgrade_relevance_pass_total | Relevancy passing cases |
+| ai_upgrade_groundedness_fail_total | Groundedness failure count |
+| ai_upgrade_empty_retrieval_total | Queries returning zero evidence |
 | ai_upgrade_embedding_duration_seconds | Embedding latency |
 | ai_upgrade_vector_search_duration_seconds | Vector search latency |
 | ai_upgrade_generation_duration_seconds | Generation latency |
 | ai_upgrade_tokens_total | Token usage |
 | ai_upgrade_cost_estimated_total | Estimated cost |
-| ai_upgrade_fallback_total | Candidate fallback |
+| ai_upgrade_fallback_total | Candidate fallbacks |
 | ai_upgrade_critical_violation_total | Critical safety/tool violations |
 
-Các metric trên là custom application metrics. Không xem chúng là tên metric mặc định của Spring AI.
+The metrics above are custom application metrics. Do not mistake them for default Spring AI metric names.
 
-### 16.4. So sánh bằng PromQL
+### 16.4. Comparing with PromQL
 
-Request rate theo variant:
+Request rate by variant:
 
 ~~~promql
 sum by (variant) (
@@ -869,7 +869,7 @@ sum(rate(ai_upgrade_requests_total{variant="candidate"}[15m]))
 sum(rate(ai_upgrade_requests_total[15m]))
 ~~~
 
-Embedding p95 theo variant:
+Embedding p95 by variant:
 
 ~~~promql
 histogram_quantile(
@@ -892,175 +892,175 @@ sum by (variant) (
 )
 ~~~
 
-Nếu denominator bằng 0 hoặc label coverage chưa đủ, hiển thị no data/insufficient sample thay vì coi là tỷ lệ 0.
+If the denominator is 0 or label coverage is incomplete, display no data/insufficient sample rather than treating it as a 0% rate.
 
-## 17. Ví dụ end-to-end: đổi embedding model cho kho tài liệu hỗ trợ
+## 17. End-to-End Example: Switching Embedding Models for a Support Knowledge Base
 
-Giả sử baseline dùng embedding-v1 và index support-v1. Nhóm muốn chuyển sang embedding-v2 để cải thiện truy xuất câu hỏi tiếng Việt và câu hỏi diễn đạt lại.
+Suppose the baseline uses `embedding-v1` and index `support-v1`. The team wants to move to `embedding-v2` to improve retrieval for Vietnamese queries and paraphrased questions.
 
 ### 17.1. Baseline
 
-- Chat model và prompt hiện tại.
-- Corpus snapshot support-docs-v42.
-- Parser/chunker version giữ nguyên.
-- Index support-v1.
+- Current chat model and prompt.
+- Corpus snapshot `support-docs-v42`.
+- Parser/chunker version unchanged.
+- Index `support-v1`.
 - Retrieval top K = 8.
-- Golden query set có labels theo task family và locale.
+- Golden query set labeled by task family and locale.
 
 ### 17.2. Candidate
 
-- Embedding-v2.
-- Tạo index support-v2 với dimensions theo model mới.
-- Re-embed toàn bộ chunks từ cùng corpus snapshot.
-- Dùng query embedding từ embedding-v2.
-- Giữ chat model, prompt, retriever parameters và evaluator cố định.
+- `Embedding-v2`.
+- Create index `support-v2` with dimensions matching the new model.
+- Re-embed all chunks from the same corpus snapshot.
+- Generate query embeddings from `embedding-v2`.
+- Keep chat model, prompt, retriever parameters, and evaluator fixed.
 
-### 17.3. Offline retrieval
+### 17.3. Offline Retrieval
 
-So sánh Recall@8, MRR, nDCG, empty retrieval và stale document rate. Phân tích riêng tiếng Việt, tiếng Anh, typo, paraphrase và multi-document questions.
+Compare Recall@8, MRR, nDCG, empty retrieval, and stale document rate. Analyze Vietnamese, English, typos, paraphrases, and multi-document questions separately.
 
-### 17.4. End-to-end RAG
+### 17.4. End-to-End RAG
 
-Chạy cùng chat model trên context từ support-v1 và support-v2. So relevance, groundedness, factuality, citation coverage và correct abstention. Nếu retrieval tăng nhưng factuality giảm, kiểm tra candidate có trả thêm tài liệu cũ hoặc tài liệu mâu thuẫn không.
+Run the same chat model over contexts from `support-v1` and `support-v2`. Compare relevancy, groundedness, factuality, citation coverage, and correct abstention. If retrieval improves while factuality drops, check whether the candidate pulls in older or conflicting documents.
 
-### 17.5. Shadow và canary
+### 17.5. Shadow and Canary
 
-Shadow query candidate index cho một sample traffic đã được phép. Sau khi đạt gates, route 5% cohort ổn định tới support-v2. Tăng dần sau khi đủ exposure và label maturity.
+Shadow-query the candidate index on an authorized sample of traffic. After gates pass, route a stable 5% cohort to `support-v2`. Ramp gradually once exposure and label maturity are sufficient.
 
 ### 17.6. Rollback
 
-Nếu candidate có empty retrieval tăng hoặc tenant filter sai, chuyển routing flag về support-v1. Giữ index v2 và manifest để điều tra. Không xóa index cũ cho đến khi rollback window kết thúc và release owner xác nhận.
+If the candidate shows rising empty retrievals or tenant filter bugs, flip the routing flag back to `support-v1`. Keep index v2 and its manifest for investigation. Do not delete the old index until the rollback window closes and the release owner signs off.
 
-## 18. Các lỗi thường gặp khi nâng cấp
+## 18. Common Mistakes During Upgrades
 
-| Lỗi | Hậu quả | Kiểm soát |
+| Mistake | Consequence | Control |
 | --- | --- | --- |
-| Đổi chat model và prompt cùng lúc | Không biết thay đổi nào tạo kết quả | Tách experiment |
-| Chỉ so exact response text | False failure khi wording khác nhưng đúng | Assertion theo semantic dimensions |
-| Dùng evaluator mới cho candidate | Judge drift bị hiểu thành quality delta | Pin judge hoặc calibration riêng |
-| Reuse vector index sau khi đổi embedding | Vector space bị trộn | Re-embed vào index mới |
-| Chỉ kiểm tra dimensions | Cùng width nhưng khác vector space | Version model và test retrieval |
-| Chỉ re-embed query, không re-embed documents | Query và corpus không tương thích | Dùng cùng embedding space |
-| Chỉ thêm document mới, không xóa bản cũ | Retrieval trả policy stale | Version/tombstone/delete |
-| Thay chunker nhưng giữ vector cũ | Embedding không đại diện content mới | Re-chunk và re-embed |
-| Bỏ metadata trong migration | Filter/citation/ACL sai | Metadata parity checks |
-| Đánh giá chỉ trên overall score | Subgroup regression bị che | Stratified reports |
-| Không pin corpus snapshot | Benchmark không tái hiện được | Immutable source manifest |
-| Shadow candidate thực thi tool thật | Side effect lặp | Disable/mock/sandbox |
-| Cutover trước khi catch up changes | Candidate thiếu document mới | Watermark/CDC validation |
-| Xóa baseline index ngay | Không thể rollback nhanh | Retain old index |
-| Dùng raw IDs làm metric labels | Cardinality tăng và lộ dữ liệu | Bounded labels và trace references |
+| Changing chat model and prompt together | Cannot tell which change drove results | Separate experiments |
+| Comparing exact response text only | False failures when phrasing differs yet remains accurate | Assert on semantic dimensions |
+| Using a new evaluator for the candidate | Judge drift mistaken for quality delta | Pin judge or run separate calibration |
+| Reusing vector index after swapping embeddings | Mixed vector spaces | Re-embed into a new index |
+| Checking only dimensions | Matching width yet incompatible vector spaces | Version model and test retrieval |
+| Re-embedding queries without documents | Queries and corpus become incompatible | Use the same embedding space |
+| Adding new documents without deleting old ones | Retrieval returns stale policies | Versioning/tombstones/deletes |
+| Changing chunker while keeping old vectors | Embeddings no longer match new chunks | Re-chunk and re-embed |
+| Dropping metadata during migration | Broken filters/citations/ACLs | Metadata parity checks |
+| Evaluating on overall score alone | Subgroup regressions hidden | Stratified reports |
+| Not pinning corpus snapshots | Benchmarks become non-reproducible | Immutable source manifests |
+| Shadow candidate executing real tools | Duplicate side effects | Disable/mock/sandbox |
+| Cutting over before catching up changes | Candidate misses newest documents | Watermark/CDC validation |
+| Deleting baseline index immediately | Cannot roll back quickly | Retain old index |
+| Using raw IDs as metric labels | Cardinality spike and data exposure | Bounded labels and trace references |
 
-## 19. Quy trình quyết định promote hoặc rollback
+## 19. Workflow for Promote or Rollback Decisions
 
-Một quyết định release cần có bằng chứng:
+A release decision requires evidence:
 
-1. Baseline và candidate fingerprints đã được pin.
-2. Dataset coverage đủ cho các task families quan trọng.
-3. Retrieval quality đạt ngưỡng nếu embedding/corpus thay đổi.
-4. Generation quality đạt ngưỡng nếu chat model thay đổi.
-5. Critical safety, tool và tenant assertions không có regression.
-6. Latency, reliability và cost trong budget.
-7. Human audit và judge calibration không phát hiện bias mới.
-8. Shadow/canary có đủ exposure và label maturity.
-9. Rollback route, capacity và index cũ đã sẵn sàng.
-10. Owner ghi decision và release version.
+1. Baseline and candidate fingerprints are pinned.
+2. Dataset coverage suffices for critical task families.
+3. Retrieval quality meets thresholds if embeddings/corpus changed.
+4. Generation quality meets thresholds if the chat model changed.
+5. Critical safety, tool, and tenant assertions show no regressions.
+6. Latency, reliability, and cost are within budget.
+7. Human audits and judge calibration reveal no new bias.
+8. Shadow/canary have sufficient exposure and label maturity.
+9. Rollback route, capacity, and old index are ready.
+10. Owner records the decision and release version.
 
-| Kết quả | Quyết định |
+| Outcome | Decision |
 | --- | --- |
-| Quality tăng, guardrails đạt, sample đủ | Promote |
-| Quality không giảm quá margin, chi phí hợp lý | Promote theo mục tiêu non-inferiority |
-| Quality giảm ở critical subgroup | Hold hoặc rollback |
-| Retrieval tốt hơn nhưng answer quality kém hơn | Điều tra context/reranker/prompt |
-| Judge hoặc data coverage không đủ | Inconclusive, chưa promote |
-| Critical safety/tool/tenant violation | Abort ngay |
-| Operational metrics vượt budget | Pause, tối ưu hoặc rollback |
+| Quality improves, guardrails pass, sufficient samples | Promote |
+| Quality stays within margin, cost reasonable | Promote under non-inferiority goal |
+| Quality drops in a critical subgroup | Hold or roll back |
+| Retrieval improves yet answer quality drops | Investigate context/reranker/prompt |
+| Insufficient judge or data coverage | Inconclusive; do not promote |
+| Critical safety/tool/tenant violation | Abort immediately |
+| Operational metrics exceed budget | Pause, optimize, or roll back |
 
-## 20. Checklist kiểm thử migration
+## 20. Migration Test Checklist
 
-| Kịch bản | Kết quả cần xác minh |
+| Scenario | What to Verify |
 | --- | --- |
-| Chat model thay đổi | Cùng prompt/context/evaluator được dùng trong paired run |
-| Model trả model revision khác yêu cầu | Actual model được ghi và điều tra |
-| Embedding model thay đổi | Candidate index được re-embed đầy đủ |
-| Hai model có cùng dimensions | Vẫn được coi là embedding space khác cho đến khi compatibility được chứng minh |
-| Query embedding mới | Search cùng candidate index/vector space |
-| Upsert retry | Stable ID không tạo duplicate |
-| Vector width mismatch | Migration fail trước khi cutover |
-| Candidate index có missing chunks | Coverage/count validation phát hiện |
-| Corpus source bị xóa | Tombstone/delete được áp dụng |
-| Parser/chunker thay đổi | Reprocess và re-embed theo pipeline version |
-| Metadata/filter schema thay đổi | Tenant/ACL/filter parity tests pass |
-| Document stale vẫn được retrieve | Candidate bị giữ lại |
-| Shadow traffic | Không tạo tool side effects hoặc vượt quyền |
-| Candidate canary | Assignment ổn định và metrics tách theo variant |
-| Candidate latency tăng | p95/TTFT guardrail phát hiện |
-| Candidate cost tăng | Cost per successful task được tính |
-| Critical safety violation | Kill switch/rollback được kích hoạt |
-| Rollback | Baseline model, prompt và index hoạt động lại |
-| Migration kết thúc | Manifest, decision log và retention được lưu |
+| Chat model changed | Same prompt/context/evaluator used in paired run |
+| Model returns unexpected revision | Actual model recorded and investigated |
+| Embedding model changed | Candidate index fully re-embedded |
+| Two models share dimensions | Still treated as distinct embedding spaces until compatibility proven |
+| New query embeddings | Searches matching candidate index/vector space |
+| Upsert retry | Stable IDs prevent duplicates |
+| Vector width mismatch | Migration fails before cutover |
+| Candidate index missing chunks | Coverage/count validation catches it |
+| Corpus source deleted | Tombstone/delete applied |
+| Parser/chunker changed | Reprocessed and re-embedded per pipeline version |
+| Metadata/filter schema changed | Tenant/ACL/filter parity tests pass |
+| Stale document still retrieved | Candidate held back |
+| Shadow traffic | Produces zero tool side effects or privilege escalation |
+| Candidate canary | Stable cohort assignment and variant-split metrics |
+| Candidate latency spike | Caught by p95/TTFT guardrails |
+| Candidate cost increase | Cost per successful task computed |
+| Critical safety violation | Kill switch/rollback triggered |
+| Rollback | Baseline model, prompt, and index resume cleanly |
+| Migration complete | Manifest, decision log, and retention archived |
 
-## 21. Bài tập thực hành
+## 21. Practice Exercises
 
-### Bài 1. Lập manifest cho ba pipeline
+### Exercise 1. Writing Manifests for Three Pipelines
 
-Tạo manifest cho baseline, candidate chat model và candidate embedding model. Đảm bảo chỉ đúng thành phần dự kiến thay đổi trong từng experiment.
+Create manifests for the baseline, a candidate chat model, and a candidate embedding model. Ensure only the intended component changes in each experiment.
 
-### Bài 2. Paired generation evaluation
+### Exercise 2. Paired Generation Evaluation
 
-Tạo 50 evaluation cases có pinned context. Chạy hai ChatClient với cùng prompt, dùng cùng evaluator/rubric và báo delta theo relevance, groundedness, factuality và latency.
+Create 50 evaluation cases with pinned context. Run two `ChatClient` instances with the same prompt, use the same evaluator/rubric, and report deltas across relevancy, groundedness, factuality, and latency.
 
-### Bài 3. Re-embed corpus
+### Exercise 3. Re-Embedding a Corpus
 
-Tạo một corpus fixture nhỏ. Dùng candidate EmbeddingModel tạo vector và ghi vào candidate VectorStore bằng upsert. Kiểm tra dimensions, stable IDs và document metadata.
+Create a small corpus fixture. Use a candidate `EmbeddingModel` to generate vectors and write them to a candidate `VectorStore` via `upsert`. Verify dimensions, stable IDs, and document metadata.
 
-### Bài 4. Query embedding parity
+### Exercise 4. Query Embedding Parity
 
-Tạo query vector từ candidate model và search candidate index. Thử dùng query vector baseline trên candidate index để quan sát vì sao width đúng vẫn chưa chứng minh vector space tương thích.
+Generate query vectors from the candidate model and search the candidate index. Try querying the candidate index with a baseline query vector to observe why matching width does not prove vector space compatibility.
 
-### Bài 5. Document migration
+### Exercise 5. Document Migration
 
-Cập nhật một policy document, tạo source version mới, re-chunk, xóa chunk cũ và xác minh retrieval không trả nội dung hết hiệu lực.
+Update a policy document, create a new source version, re-chunk, delete old chunks, and verify retrieval no longer returns expired content.
 
-### Bài 6. Retrieval metrics
+### Exercise 6. Retrieval Metrics
 
-Tạo query set có relevant document IDs. Tính Recall@K, MRR và nDCG cho hai embedding versions; phân tích riêng locale và task family.
+Create a query set with relevant document IDs. Compute Recall@K, MRR, and nDCG for two embedding versions; break down by locale and task family.
 
-### Bài 7. Blue-green index
+### Exercise 7. Blue-Green Index
 
-Tạo baseline và candidate collections. Backfill candidate, mô phỏng source update trong lúc backfill, catch up bằng watermark rồi chuyển alias/routing flag.
+Create baseline and candidate collections. Backfill the candidate, simulate a source update mid-backfill, catch up via watermark, then switch the alias/routing flag.
 
-### Bài 8. Release gate
+### Exercise 8. Release Gate
 
-Thiết kế non-inferiority margin, sample size, critical assertions, p95 latency budget và cost budget. Mô phỏng candidate tăng overall relevance nhưng giảm chất lượng một subgroup.
+Design a non-inferiority margin, sample size, critical assertions, p95 latency budget, and cost budget. Simulate a candidate that boosts overall relevancy while degrading a subgroup.
 
-### Bài 9. Rollback drill
+### Exercise 9. Rollback Drill
 
-Mô phỏng candidate index bị thiếu document hoặc query embedding mismatch. Kích hoạt rollback, xác minh baseline route hoạt động và giữ evidence để điều tra.
+Simulate a candidate index missing documents or having a query embedding mismatch. Trigger rollback, confirm the baseline route works, and preserve evidence for investigation.
 
-## 22. Tổng kết
+## 22. Summary
 
-Đánh giá lại sau khi thay chat model, embedding hoặc tài liệu là một phần của quản lý chất lượng pipeline:
+Re-evaluating after changing chat models, embeddings, or documents is a core part of pipeline quality management:
 
-- Tách loại thay đổi và giữ cố định các thành phần không thuộc experiment.
-- Version hóa model, prompt, embedding, corpus, parser, chunker, index, retriever và evaluator.
-- Dùng paired evaluation trên cùng dataset và context snapshot.
-- Đánh giá generation quality theo relevance, factuality, groundedness, completeness, citation, tool correctness và safety.
-- Đánh giá embedding bằng retrieval labels như Recall@K, MRR và nDCG, sau đó kiểm tra end-to-end RAG.
-- Khi đổi embedding model, re-embed corpus và query trong cùng vector space; dimension giống nhau không chứng minh tương thích.
-- Khi đổi corpus/parser/chunker, kiểm tra source freshness, chunk coverage, metadata, filters và stale documents.
-- Spring AI 2.1.0 hỗ trợ upsert và query-embedding search ở các vector stores có triển khai; cần kiểm tra capability của store cụ thể.
-- Blue-green index, watermark catch-up, shadow, canary và rollback giúp migration có thể kiểm soát.
-- Theo dõi quality cùng latency, reliability, tokens và cost per successful task.
-- Chỉ promote khi đủ sample, subgroup gates, critical assertions và rollback readiness.
+- Separate change types and hold non-experiment components fixed.
+- Version models, prompts, embeddings, corpora, parsers, chunkers, indexes, retrievers, and evaluators.
+- Use paired evaluation over the same dataset and context snapshots.
+- Evaluate generation quality across relevancy, factuality, groundedness, completeness, citations, tool correctness, and safety.
+- Evaluate embeddings with retrieval labels such as Recall@K, MRR, and nDCG, then verify end-to-end RAG.
+- When changing embedding models, re-embed both corpus and queries in the same vector space; matching dimensions do not prove compatibility.
+- When changing corpus/parser/chunker, check source freshness, chunk coverage, metadata, filters, and stale documents.
+- Spring AI 2.1.0 supports `upsert` and query-embedding search on vector stores that implement them; check your specific store's capabilities.
+- Blue-green indexing, watermark catch-up, shadow runs, canaries, and rollbacks keep migrations controllable.
+- Monitor quality alongside latency, reliability, tokens, and cost per successful task.
+- Promote only with sufficient samples, subgroup gates, critical assertions, and rollback readiness.
 
-Một nâng cấp chỉ nên được coi là thành công khi pipeline candidate cải thiện hoặc duy trì chất lượng trên dữ liệu đại diện, không phá vỡ các điều kiện an toàn và có chi phí vận hành được chấp nhận. Manifest, dataset, index version và decision log giúp nhóm giải thích chính xác điều gì đã thay đổi và vì sao release được promote.
+An upgrade should only be considered successful when the candidate pipeline improves or maintains quality on representative data, preserves all safety invariants, and operates within acceptable cost. Manifests, datasets, index versions, and decision logs let the team explain exactly what changed and why a release was promoted.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI 2.1.0 GA — Release announcement](https://spring.io/blog/2026/11/20/spring-ai-2-1-0-GA-available-now/): baseline Spring Boot 4.2, user-supplied embeddings, vector-store upsert và query-embedding search.
-- [Spring AI 2.1.0 — Embeddings Model API](https://docs.spring.io/spring-ai/reference/api/embeddings.html): EmbeddingModel, embed, dimensions, document content và batch embeddings.
-- [Spring AI 2.1.0 — Vector Databases](https://docs.spring.io/spring-ai/reference/api/vectordbs.html): VectorStore, EmbeddedDocument, upsert, vector dimensions, vector-space compatibility, query-embedding search và metadata filters.
-- [Spring AI 2.1.0 — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): ChatClient, ChatModel, EmbeddingModel và VectorStore observations, metrics và traces.
-- [Spring AI 2.1.0 — Chat Response Metadata](https://docs.spring.io/spring-ai/reference/api/usage-handling.html): ChatResponseMetadata, Usage, rate limits và cumulative usage trong multi-step flows.
-- [Spring AI 2.1.0 — Upgrade Notes](https://docs.spring.io/spring-ai/reference/upgrade-notes.html): thay đổi API và dependency cần kiểm tra khi nâng cấp framework.
+- [Spring AI 2.1.0 GA — Release announcement](https://spring.io/blog/2026/11/20/spring-ai-2-1-0-GA-available-now/): Spring Boot 4.2 baseline, user-supplied embeddings, vector-store upsert, and query-embedding search.
+- [Spring AI 2.1.0 — Embeddings Model API](https://docs.spring.io/spring-ai/reference/api/embeddings.html): `EmbeddingModel`, `embed`, `dimensions`, document content, and batch embeddings.
+- [Spring AI 2.1.0 — Vector Databases](https://docs.spring.io/spring-ai/reference/api/vectordbs.html): `VectorStore`, `EmbeddedDocument`, `upsert`, vector dimensions, vector-space compatibility, query-embedding search, and metadata filters.
+- [Spring AI 2.1.0 — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): `ChatClient`, `ChatModel`, `EmbeddingModel`, and `VectorStore` observations, metrics, and traces.
+- [Spring AI 2.1.0 — Chat Response Metadata](https://docs.spring.io/spring-ai/reference/api/usage-handling.html): `ChatResponseMetadata`, `Usage`, rate limits, and cumulative usage in multi-step flows.
+- [Spring AI 2.1.0 — Upgrade Notes](https://docs.spring.io/spring-ai/reference/upgrade-notes.html): API and dependency changes to check when upgrading the framework.

@@ -1,108 +1,108 @@
-# Kiểm thử giao dịch thành công, rollback và thử lại trong Spring Data Couchbase
+# Testing Transaction Commit, Rollback, and Retries in Spring Data Couchbase
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Thiết kế ba nhóm integration test độc lập cho **commit thành công**, **rollback khi lỗi** và **thử lại khi xung đột tạm thời** trên Couchbase Server thật.
-2. Hiểu cơ chế distributed ACID transactions của Couchbase: **transaction attempt**, staged mutations, Active Transaction Record (ATR), atomic commit point, unstaging và asynchronous cleanup.
-3. Sử dụng Java SDK `cluster.transactions().run(ctx -> {...})` để đọc, thay thế, tạo hoặc xóa **nhiều document trong cùng một transaction**.
-4. Phân biệt `TransactionFailedException`, `TransactionExpiredException` và **`TransactionCommitAmbiguousException`**; không đồng nhất “không nhận success” với “đã rollback”.
-5. Viết phép thử rollback có **điểm lỗi được điều khiển** sau khi đã staged một mutation, rồi kiểm tra **mọi document liên quan** vẫn giữ trạng thái trước giao dịch.
-6. Kiểm thử automatic retry mà không tạo side effect ngoài transaction, không dùng barrier sai cách gây deadlock khi SDK thực thi lại lambda.
-7. Kiểm chứng tương tác của `@Transactional`, `CouchbaseTransactionManager`, repository, `CouchbaseTemplate` và `CouchbaseTransactionalOperator` trong Spring Data Couchbase theo cấu hình thực của dự án.
-8. Tổ chức Testcontainers, bucket durability, fixture cô lập, cleanup, reactive testing, CI và quan sát hiệu năng để kết quả không bị flaky.
+1. Design three independent integration test groups for **successful commit**, **rollback on failure**, and **retry on transient conflicts** against a real Couchbase Server.
+2. Understand Couchbase distributed ACID transaction mechanics: **transaction attempts**, staged mutations, Active Transaction Record (ATR), atomic commit point, unstaging, and asynchronous cleanup.
+3. Use Java SDK `cluster.transactions().run(ctx -> {...})` to read, replace, insert, or remove **multiple documents within a single transaction**.
+4. Distinguish `TransactionFailedException`, `TransactionExpiredException`, and **`TransactionCommitAmbiguousException`**; never equate “did not receive success” with “rolled back”.
+5. Write rollback tests with a **controlled failure point** after staging one mutation, then verify **all involved documents** keep their pre-transaction state.
+6. Test automatic retries without triggering external side effects or misusing barriers that deadlock when the SDK re-executes the lambda.
+7. Verify interactions of `@Transactional`, `CouchbaseTransactionManager`, repositories, `CouchbaseTemplate`, and `CouchbaseTransactionalOperator` in Spring Data Couchbase according to your project's actual configuration.
+8. Organize Testcontainers, bucket durability, isolated fixtures, cleanup, reactive testing, CI, and performance observability so results remain non-flaky.
 
-Bài thuộc chương **Kiểm thử** của module **SPRING_DATA_COUCHBASE**, xây dựng tầng truy cập Couchbase bằng Spring Data document mapping, repository, `CouchbaseTemplate` và SQL++; thiết kế bucket/scope/collection, chỉ mục, TTL, CAS, giao dịch và lựa chọn API reactive. Chủ đề này chỉ tập trung vào **hợp đồng giao dịch và bằng chứng kiểm thử**: không xem một lệnh repository `save` thành công là bằng chứng của atomicity nhiều document.
+This lesson belongs to the **Testing** chapter of the **SPRING_DATA_COUCHBASE** module, building a Couchbase data access layer with Spring Data document mapping, repositories, `CouchbaseTemplate`, and SQL++, alongside buckets/scopes/collections, indexes, TTL, CAS, transactions, and reactive APIs. This topic focuses strictly on **transaction contracts and test evidence**: never treat a single repository `save` succeeding as proof of multi-document atomicity.
 
-> **Nguyên tắc cốt lõi:** Một phép thử transaction đúng phải kiểm tra **cả tập document**, đúng **ranh giới transaction**, và phân biệt **commit**, **rollback chắc chắn** với **commit chưa xác định**. Một phép kiểm tra chỉ thấy exception, hoặc chỉ thấy một document được cập nhật, là chưa đủ.
+> **Core principle:** A proper transaction test must verify **the entire set of documents**, honor **transaction boundaries**, and distinguish **commit**, **confirmed rollback**, and **ambiguous commit**. A check that only observes an exception or checks a single updated document is insufficient.
 
-## 1. Bối cảnh: chuyển tiền giữa hai ví bằng hai document
+## 1. Context: Transferring Funds Between Two Wallets Using Two Documents
 
-Giả sử ví A có 1.000 đơn vị và ví B có 200 đơn vị, thực hiện chuyển 250 từ A sang B.
+Suppose Wallet A has 1,000 units and Wallet B has 200 units, transferring 250 from A to B.
 
 ~~~text
-Trước giao dịch:
+Before transaction:
   wallet::A  balance = 1000
   wallet::B  balance = 200
-  Tổng = 1200
+  Total = 1200
 
-Sau khi commit thành công:
+After successful commit:
   wallet::A  balance = 750
   wallet::B  balance = 450
-  Tổng = 1200
+  Total = 1200
 
-Sau khi rollback:
+After rollback:
   wallet::A  balance = 1000
   wallet::B  balance = 200
-  Tổng = 1200
+  Total = 1200
 ~~~
 
-Nếu dùng hai lệnh `upsert`/`save` độc lập:
+If you execute two independent `upsert`/`save` operations:
 
 ~~~java
-// KHÔNG phải một transaction chỉ vì nằm trong cùng Java method.
+// NOT a transaction merely because both sit in the same Java method.
 wallets.upsert(fromKey, debitBody);
 wallets.upsert(toKey, creditBody);
 ~~~
 
-thì sau lệnh thứ nhất có thể xảy ra timeout, crash, lỗi validation hoặc mất kết nối. Lệnh thứ hai chưa chạy, số tiền bị trừ nhưng chưa cộng; **không có rollback tự động** chỉ nhờ code nằm trong cùng một phương thức Java.
+then after the first command a timeout, crash, validation error, or network drop can occur. The second command never runs, leaving money debited without being credited; **there is no automatic rollback** just from residing in the same Java method.
 
-Trong Couchbase transaction, cả hai thay đổi được thực hiện qua **transaction attempt context** và có atomic commit point:
+In a Couchbase transaction, both changes execute through a **transaction attempt context** with an atomic commit point:
 
 ~~~mermaid
 flowchart TD
-    A["Begin transaction"] --> B["ctx.get ví A và B"]
-    B --> C{"A đủ tiền?"}
-    C -->|Không| D["Business exception → rollback"]
-    C -->|Có| E["ctx.replace A: trừ 250"]
-    E --> F["ctx.replace B: cộng 250"]
+    A["Begin transaction"] --> B["ctx.get wallet A and B"]
+    B --> C{"Does A have enough funds?"}
+    C -->|No| D["Business exception -> rollback"]
+    C -->|Yes| E["ctx.replace A: subtract 250"]
+    E --> F["ctx.replace B: add 250"]
     F --> G{"Commit attempt"}
     G -->|Committed| H["Transaction success"]
-    G -->|Lỗi tạm thời có thể thử lại| I["Rollback attempt và retry lambda"]
+    G -->|Retryable transient error| I["Rollback attempt and retry lambda"]
     I --> B
-    G -->|Thất bại không thể phục hồi| J["TransactionFailed/Expired"]
-    G -->|Không xác định tại điểm commit| K["CommitAmbiguous: cần reconcile"]
+    G -->|Unrecoverable failure| J["TransactionFailed/Expired"]
+    G -->|Uncertain at commit point| K["CommitAmbiguous: must reconcile"]
 ~~~
 
-### 1.1. Định nghĩa “đúng” phải gồm nhiều bất biến
+### 1.1. Defining “Correct” Requires Multiple Invariants
 
-| Test case | Ví A | Ví B | Tổng | Điều cần chứng minh |
+| Test Case | Wallet A | Wallet B | Total | What Needs to Be Proven |
 | --- | ---: | ---: | ---: | --- |
-| Setup | 1000 | 200 | 1200 | Fixture đúng và độc lập |
-| Commit 250 | 750 | 450 | 1200 | Cả hai mutation được commit |
-| Business reject | 1000 | 200 | 1200 | Không có mutation nào xuất hiện |
-| Lỗi sau khi staged A | 1000 | 200 | 1200 | Rollback toàn transaction |
-| Hai giao dịch hợp lệ cạnh tranh | Tùy hai khoản chuyển | Tùy hai khoản chuyển | Bất biến | Không mất cập nhật, không double-apply |
-| Commit ambiguous | Chưa thể kết luận ngay | Chưa thể kết luận ngay | Reconcile | Không retry mù vì kết quả có thể đã commit |
+| Setup | 1000 | 200 | 1200 | Fixture is accurate and isolated |
+| Commit 250 | 750 | 450 | 1200 | Both mutations committed |
+| Business reject | 1000 | 200 | 1200 | Zero mutations applied |
+| Failure after staging A | 1000 | 200 | 1200 | Entire transaction rolled back |
+| Two valid competing transactions | Depends on both transfers | Depends on both transfers | Invariant | No lost updates, no double-apply |
+| Commit ambiguous | Cannot conclude immediately | Cannot conclude immediately | Reconcile | No blind retry since commit may have happened |
 
-Điều cần tránh: chỉ assert ví A giảm 250 mà không assert ví B tăng 250. Có thể cả hai thay đổi sai theo cùng một hướng và tổng không đổi; vì vậy cần kiểm tra **giá trị từng ví**, tổng và **request/operation ID** nếu ứng dụng có idempotency.
+Pitfall to avoid: asserting only that Wallet A decreased by 250 without checking Wallet B increased by 250. Two bugs could cancel out or preserve the total while routing funds wrongly; verify **every wallet's balance**, the sum, and the **request/operation ID** if the app enforces idempotency.
 
-## 2. Couchbase transaction vận hành như thế nào?
+## 2. How Couchbase Transactions Operate
 
-Couchbase distributed transactions dùng cơ chế **staging** và **metadata commit** để phối hợp những document thuộc nhiều collections.
+Couchbase distributed transactions use **staging** and **commit metadata** to coordinate documents across multiple collections.
 
-### 2.1. Transaction, attempt và transaction lambda
+### 2.1. Transaction, Attempt, and Transaction Lambda
 
 ~~~java
 cluster.transactions().run(ctx -> {
-    // Đọc và mutation thông qua ctx.
-    // SDK có thể chạy lại toàn bộ lambda nếu gặp lỗi transient.
+    // Reads and mutations go through ctx.
+    // The SDK may re-run the entire lambda on transient errors.
 });
 ~~~
 
-Một lời gọi `run` đại diện cho **một transaction logic**. SDK có thể thực hiện **nhiều attempts**. Nếu gặp write-write conflict hay lỗi transient có khả năng phục hồi, SDK có thể rollback attempt rồi chạy lại lambda; không phải mọi lỗi đều được retry.
+A single `run` call represents **one logical transaction**. The SDK may execute **multiple attempts**. Upon write-write conflicts or recoverable transient errors, the SDK can roll back an attempt and rerun the lambda; not every error is retried.
 
-Vì thế:
+Therefore:
 
-- Mỗi attempt phải **đọc lại state hiện tại**.
-- Lambda không được gửi email, gọi thanh toán ngoài, publish Kafka hoặc ghi file như side effect không kiểm soát.
-- Không tăng số lần thực thi một tác vụ ngoài transaction rồi suy rằng có đúng một commit.
-- Không gắn transaction attempt ID vào business request ID; cùng request có thể có nhiều attempts.
+- Every attempt must **re-read current state**.
+- The lambda must not send emails, invoke external payments, publish to Kafka, or write files as uncontrolled side effects.
+- Do not increment an external counter inside the lambda and conclude exactly one commit occurred.
+- Do not bind a transaction attempt ID to a business request ID; one request can span multiple attempts.
 
-### 2.2. Staged mutations và ATR
+### 2.2. Staged Mutations and the ATR
 
-Couchbase có **Active Transaction Records (ATRs)** chứa trạng thái attempt, đồng thời lưu staged document mutations qua metadata/XATTR trước khi commit. Đây là cơ chế nội bộ của protocol; ứng dụng không được tự sửa ATR hoặc các XATTR dành riêng cho transactions.
+Couchbase maintains **Active Transaction Records (ATRs)** storing attempt state, while holding staged document mutations in metadata/XATTRs before commit. This is an internal protocol mechanism; applications must never manually edit ATRs or transaction XATTRs.
 
 ~~~mermaid
 sequenceDiagram
@@ -114,25 +114,25 @@ sequenceDiagram
     Txn->>DB: stage replace(A), replace(B)
     Txn->>DB: update ATR to committed
     DB-->>Txn: Commit point reached
-    Txn->>DB: Unstage document A/B
+    Txn->>DB: Unstage documents A/B
     Txn-->>App: TransactionResult (success)
 ~~~
 
-**Commit point** được xác định bởi transaction metadata. Việc bỏ staging từ từng document (**unstaging**) có thể kết thúc sau thời điểm transaction đã commit. Transaction-aware actors đọc kết quả theo trạng thái commit, trong khi **đọc KV thông thường không tham gia transaction** có thể cần thời gian tới khi mọi document được unstaged.
+The **commit point** is determined by transaction metadata. Removing staging from individual documents (**unstaging**) may finish after the transaction has already committed. Transaction-aware actors observe committed state immediately, whereas **plain non-transactional KV reads** may take until documents are unstaged.
 
-### 2.3. Đừng trộn transaction-aware và thao tác thường bên trong lambda
+### 2.3. Never Mix Transaction-Aware and Plain Operations Inside the Lambda
 
-Sai:
+Wrong:
 
 ~~~java
 cluster.transactions().run(ctx -> {
-    // Sai: thao tác này KHÔNG tự tham gia transaction.
+    // Wrong: this operation does NOT participate in the transaction.
     walletCollection.upsert(walletAKey, newBodyA);
     ctx.replace(ctx.get(walletCollection, walletBKey), newBodyB);
 });
 ~~~
 
-Đúng:
+Right:
 
 ~~~java
 cluster.transactions().run(ctx -> {
@@ -143,31 +143,31 @@ cluster.transactions().run(ctx -> {
 });
 ~~~
 
-Nếu code dùng **Spring Data repository/template** trong transaction, phải bảo đảm Spring transaction integration thực tế **gắn operations vào transaction context**, không kết luận dựa trên một `@Transactional` đặt sai vị trí.
+When code uses **Spring Data repositories/templates** inside a transaction, verify Spring's transaction integration actually **enlists operations into the transaction context** rather than relying on a misplaced `@Transactional`.
 
-### 2.4. Isolation và giới hạn phạm vi
+### 2.4. Isolation and Scope Limits
 
-| Khả năng | Couchbase transaction test có thể chứng minh |
+| Capability | What a Couchbase Transaction Test Can Prove |
 | --- | --- |
-| Atomicity hai document | Commit toàn bộ hoặc rollback toàn bộ theo protocol |
-| Consistent snapshot/visibility | Theo transaction isolation semantics của SDK/framework |
-| Conflict resolution | Lỗi transient có thể làm attempt/lambda retry |
-| Durability | Phụ thuộc bucket replica/quorum, cluster topology, options |
-| External HTTP/Kafka | **Không** tự thuộc Couchbase transaction |
-| DDL `CREATE INDEX` trong lambda | **Không**: DDL phải provision trước |
-| TTL và CAS | Metadata/expiry có tương tác riêng, cần test riêng |
-| Read committed trên Spring Data | Xác minh semantics theo version/framework |
+| Two-document atomicity | All-or-nothing commit or rollback per protocol |
+| Consistent snapshot/visibility | Per SDK/framework transaction isolation semantics |
+| Conflict resolution | Transient errors can trigger attempt/lambda retries |
+| Durability | Depends on bucket replicas/quorum, cluster topology, options |
+| External HTTP/Kafka | **Not** automatically part of Couchbase transactions |
+| DDL `CREATE INDEX` inside lambda | **No**: DDL must be provisioned beforehand |
+| TTL and CAS | Metadata/expiry have specific interactions; test separately |
+| Read committed on Spring Data | Verify semantics for your version/framework |
 
-**Không đồng nhất một Couchbase container một node với production nhiều node.** Đó là môi trường tốt để xác minh functional transaction flows, không phải bằng chứng failover/quorum.
+**Never equate a single-node Couchbase container with multi-node production.** It is a good environment for verifying functional transaction flows, not failover/quorum durability.
 
-## 3. Lựa chọn phiên bản và tài nguyên kiểm thử
+## 3. Selecting Versions and Test Resources
 
-Ví dụ dùng **Java 17+, Spring Boot 3.5.x, Testcontainers 1.x và Couchbase Java SDK 3.x**. Dự án dùng Boot 4.x/Testcontainers 2.x phải đổi đúng dependency/import theo version.
+Examples use **Java 17+, Spring Boot 3.5.x, Testcontainers 1.x, and Couchbase Java SDK 3.x**. Projects using Boot 4.x/Testcontainers 2.x must update dependencies/imports per version.
 
-| Thành phần | Boot 3.x / Testcontainers 1.x | Boot 4.x / Testcontainers 2.x |
+| Component | Boot 3.x / Testcontainers 1.x | Boot 4.x / Testcontainers 2.x |
 | --- | --- | --- |
-| Couchbase data starter | `spring-boot-starter-data-couchbase` | Starter tương ứng |
-| Test dependency | `spring-boot-starter-test` | `spring-boot-starter-data-couchbase-test` hoặc module test tương ứng |
+| Couchbase data starter | `spring-boot-starter-data-couchbase` | Corresponding starter |
+| Test dependency | `spring-boot-starter-test` | `spring-boot-starter-data-couchbase-test` or matching test module |
 | Boot Testcontainers | `spring-boot-testcontainers` | `spring-boot-testcontainers` |
 | Couchbase Testcontainers | `org.testcontainers:couchbase` | `org.testcontainers:testcontainers-couchbase` |
 | JUnit 5 Testcontainers | `org.testcontainers:junit-jupiter` | `org.testcontainers:testcontainers-junit-jupiter` |
@@ -182,17 +182,17 @@ dependencies {
     testImplementation 'org.testcontainers:couchbase'
     testImplementation 'org.testcontainers:junit-jupiter'
 
-    // Có thể dùng Awaitility để chờ unstaging/readiness.
+    // Can use Awaitility to wait for unstaging/readiness.
     testImplementation 'org.awaitility:awaitility'
 
-    // Kiểm thử reactive publisher.
+    // Testing reactive publishers.
     testImplementation 'io.projectreactor:reactor-test'
 }
 ~~~
 
-Gắn version bằng BOM tương thích; không trộn Testcontainers 1.x với 2.x. SDK Java 3.3+ đã tích hợp transactions API vào SDK, vì vậy **không tự thêm thư viện couchbase-transactions thế hệ cũ** khi đang dùng SDK mới nếu BOM không yêu cầu.
+Align versions with a compatible BOM; never mix Testcontainers 1.x and 2.x. Java SDK 3.3+ integrates the transactions API directly into the SDK, so **do not add the legacy `couchbase-transactions` library** on modern SDKs unless required by your BOM.
 
-### 3.1. Chọn image Server và services
+### 3.1. Choosing Server Image and Services
 
 ~~~java
 import org.testcontainers.couchbase.BucketDefinition;
@@ -209,21 +209,21 @@ CouchbaseContainer couchbase = new CouchbaseContainer(
     .withBucket(new BucketDefinition("shop_it"));
 ~~~
 
-Tag `community-7.2.5` là **minh họa phiên bản cố định**, không phải bản Server được khuyến nghị cho mọi dự án. Hãy chọn image nằm trong compatibility matrix SDK/Server và gần production target. Với transaction chỉ dùng KV `ctx.get/insert/replace/remove`, các Query/Index Services không nhất thiết cần; chúng được bật ở ví dụ để kiểm thử thêm SQL++.
+Tag `community-7.2.5` is a **pinned illustrative version**, not a recommendation for every project. Pick an image within the SDK/Server compatibility matrix close to your production target. For transactions using only KV `ctx.get/insert/replace/remove`, Query/Index Services are not strictly needed; they are enabled here to allow additional SQL++ testing.
 
-### 3.2. Cảnh báo đặc biệt: replica count trên cluster một node
+### 3.2. Special Warning: Replica Count on a Single-Node Cluster
 
-**Đây là điều kiện tiền đề quyết định test transaction có thể chạy.** Couchbase transactions sử dụng durable writes. Trong self-managed cluster chỉ có một Data node, nếu bucket cấu hình **1 replica** thì quorum durability có thể không đạt và nhận `DurabilityImpossibleException`.
+**This is a critical precondition deciding whether transaction tests can run at all.** Couchbase transactions use durable writes. In a self-managed cluster with only one Data node, if a bucket is configured with **1 replica**, quorum durability cannot be satisfied and `DurabilityImpossibleException` is raised.
 
-| Topology test | Bucket replica count | Kết quả durable write |
+| Test Topology | Bucket Replica Count | Durable Write Outcome |
 | --- | ---: | --- |
-| Một Data node | 1 | Có thể không đạt majority, transaction fail |
-| Một Data node | 0 | Majority khả thi ở một node (không chứng minh replica durability) |
-| Nhiều nodes đủ quorum | Theo topology | Có thể kiểm tra độ bền với replicas |
+| One Data node | 1 | Cannot achieve majority; transactions fail |
+| One Data node | 0 | Majority feasible on one node (does not prove replica durability) |
+| Multiple nodes with quorum | Per topology | Can test durability across replicas |
 
-**Trước khi đánh giá transaction tests**, kiểm tra bucket `shop_it` đang có `numReplicas=0` nếu Testcontainers chạy một node và sử dụng durability mặc định phù hợp. Tạo bucket với replica count thích hợp ngay từ provisioning; nếu đã thay replica setting của bucket tồn tại, Server có thể yêu cầu rebalance để cấu hình có hiệu lực. API `BucketDefinition` thay đổi theo bản Testcontainers; đừng sao chép builder option của Testcontainers Go vào Java.
+**Before evaluating transaction tests**, verify bucket `shop_it` has `numReplicas=0` when Testcontainers runs one node with appropriate default durability. Create the bucket with the right replica count during provisioning; modifying replica settings on an existing bucket may require a rebalance to take effect. `BucketDefinition` APIs vary across Testcontainers versions; never copy Testcontainers Go builder options into Java.
 
-Đặt kiểm tra cấu hình vào fixture:
+Add a configuration check to the fixture:
 
 ~~~java
 int configuredReplicas =
@@ -231,28 +231,28 @@ int configuredReplicas =
 
 org.junit.jupiter.api.Assertions.assertEquals(
     0, configuredReplicas,
-    "Single-node transaction fixture cần bucket 0 replicas");
+    "Single-node transaction fixture requires 0 bucket replicas");
 ~~~
 
-Đoạn check này làm **fail fast** khi hạ tầng không phù hợp, không âm thầm cho phép transaction test sai kết quả. Khi production dùng replica 1+, cần bộ multi-node tests riêng để đánh giá durability.
+This check **fails fast** when infrastructure is misconfigured rather than silently letting transaction tests fail misleadingly. When production runs 1+ replicas, maintain a separate multi-node test suite for durability.
 
-### 3.3. Tài nguyên và keyspace của bài
+### 3.3. Resources and Keyspace Used in This Lesson
 
 ~~~text
 Bucket:       shop_it
 Scope:        billing
 Collection:   wallets
-Collection:   transfer_requests (cho idempotency case)
+Collection:   transfer_requests (for idempotency case)
 Wallet keys:  it::<runId>::wallet::A
               it::<runId>::wallet::B
 Transfer key: it::<runId>::transfer::req-123
 ~~~
 
-Resource setup tạo **scope và collections** trước test; `withBucket` chỉ tạo bucket. Không tạo collection/index bằng SQL++ DDL bên trong transaction lambda.
+Resource setup creates the **scope and collections** before tests run; `withBucket` only creates the bucket. Never create collections/indexes via SQL++ DDL inside a transaction lambda.
 
-## 4. Chuẩn bị fixture Couchbase Testcontainers
+## 4. Setting Up the Couchbase Testcontainers Fixture
 
-Ví dụ test slice dùng `@ServiceConnection`, có thể thay bằng `@DynamicPropertySource` nếu dự án không dùng Boot testcontainers support.
+Example test slice using `@ServiceConnection`, replaceable with `@DynamicPropertySource` if your project does not use Boot Testcontainers support.
 
 ~~~java
 import java.time.Duration;
@@ -296,16 +296,16 @@ class WalletTransactionIT {
         cluster.bucket("shop_it")
             .waitUntilReady(Duration.ofSeconds(60));
 
-        // Fixture phải bảo đảm billing.wallets tồn tại và KV usable.
-        // Tạo billing.transfer_requests khi test idempotency.
-        // Check configuredReplicas == 0 trên môi trường một node.
+        // Fixture must ensure billing.wallets exists and KV is usable.
+        // Create billing.transfer_requests when testing idempotency.
+        // Check configuredReplicas == 0 in single-node environments.
     }
 }
 ~~~
 
-Với Spring Boot 4.x, import `@DataCouchbaseTest` từ package mới. `@DataCouchbaseTest` chỉ load data-layer slice; không mặc định scan service/business components. Test chỉ dùng SDK cluster có thể dùng JUnit + Testcontainers thuần mà không cần Spring context, nhưng ở đây giữ slice để làm cầu nối tới Spring Data trong phần sau.
+On Spring Boot 4.x, import `@DataCouchbaseTest` from the new package. `@DataCouchbaseTest` loads only the data-layer slice and does not auto-scan services/business components. Tests using only the SDK cluster can use plain JUnit + Testcontainers without a Spring context, though we keep the slice here as a bridge to Spring Data later in the lesson.
 
-### 4.1. Provision scope và collection có tính idempotent
+### 4.1. Idempotent Scope and Collection Provisioning
 
 ~~~java
 import com.couchbase.client.core.error.ScopeExistsException;
@@ -317,7 +317,7 @@ var manager = cluster.bucket("shop_it").collections();
 try {
     manager.createScope("billing");
 } catch (ScopeExistsException alreadyExists) {
-    // Expected nếu fixture được chạy lại.
+    // Expected if fixture is re-invoked.
 }
 
 for (String name : java.util.List.of(
@@ -326,16 +326,16 @@ for (String name : java.util.List.of(
         manager.createCollection(
             CollectionSpec.create(name, "billing"));
     } catch (CollectionExistsException alreadyExists) {
-        // Không drop dữ liệu của test khác.
+        // Never drop another test's data.
     }
 }
 ~~~
 
-Sau create, collection manifest có thể cần thời gian lan truyền; dùng một KV probe có deadline/Awaitility để kiểm tra collection **usable**, không thay bằng `Thread.sleep(3000)`. **Chỉ catch AlreadyExists**, không nuốt permission, bucket-not-found hoặc network failures.
+After creation, collection manifest propagation can take time; use a deadline-bounded KV probe/Awaitility to check the collection is **usable**, never `Thread.sleep(3000)`. **Catch only `AlreadyExists`**, never swallowing permission, bucket-not-found, or network failures.
 
-### 4.2. Tách tài nguyên khỏi dữ liệu của từng test
+### 4.2. Separating Shared Resources from Per-Test Data
 
-Resource setup chạy một lần cho class/container. **Mỗi `@Test` tạo một `runId` riêng** và tự seed/cleanup hai ví:
+Resource setup runs once per class/container. **Each `@Test` creates its own `runId`** and seeds/cleans up two wallets:
 
 ~~~java
 String prefix = "it::" + java.util.UUID.randomUUID() + "::";
@@ -360,9 +360,9 @@ walletCollection.insert(
         .put("label", "B"));
 ~~~
 
-Các values **1000/200** cố định để assertion tái lập; physical keys có UUID để không va chạm với test khác. Dùng `insert` cho fixtures mới để phát hiện duplicate key; không `upsert` vào một key cố định rồi vô tình reset dữ liệu của test đồng thời.
+Values **1000/200** stay fixed so assertions are reproducible; physical keys carry UUIDs so parallel tests never collide. Use `insert` for new fixtures to catch duplicate keys rather than `upsert`ing a fixed key and accidentally resetting concurrent test data.
 
-### 4.3. Công cụ đọc và cleanup
+### 4.3. Read and Cleanup Helpers
 
 ~~~java
 static long balance(
@@ -379,11 +379,11 @@ static void deleteIfPresent(
 ~~~
 
 
-## 5. Test commit thành công: cả hai document cùng thay đổi
+## 5. Testing Successful Commit: Both Documents Update Together
 
-Một bộ test tốt không chỉ kiểm tra ví A đã trừ tiền, mà còn xác minh ví B đã nhận tiền và tổng trước/sau được bảo toàn.
+A thorough test checks not only that Wallet A was debited, but also that Wallet B received the funds and the pre/post total is conserved.
 
-### 5.1. Transaction helper bằng Couchbase Java SDK
+### 5.1. Transaction Helper Using the Couchbase Java SDK
 
 ~~~java
 import com.couchbase.client.java.Cluster;
@@ -398,11 +398,11 @@ static TransactionResult transfer(
         String fromKey, String toKey, long amount) {
 
     if (amount <= 0 || fromKey.equals(toKey)) {
-        throw new IllegalArgumentException("Transfer không hợp lệ");
+        throw new IllegalArgumentException("Invalid transfer");
     }
 
     return cluster.transactions().run(ctx -> {
-        // Đọc lại trong MỖI transaction attempt.
+        // Re-read inside EVERY transaction attempt.
         var from = ctx.get(wallets, fromKey);
         var to = ctx.get(wallets, toKey);
 
@@ -421,16 +421,16 @@ static TransactionResult transfer(
         creditBody.put("balance",
             Math.addExact(beforeTo, amount));
 
-        // Cả HAI mutation thuộc một ctx.
+        // BOTH mutations belong to the same ctx.
         ctx.replace(from, debitBody);
         ctx.replace(to, creditBody);
     });
 }
 ~~~
 
-`cluster.transactions().run` có thể chạy lại lambda nếu gặp conflict transient; vì vậy mỗi attempt phải đọc lại state. Không dùng một `JsonObject` chụp trước transaction rồi áp dụng nhiều lần. Số dư được mô tả bằng `long` nguyên đơn vị cho dễ hiểu; hệ thống tiền tệ thật cần quy tắc currency, rounding, audit và idempotency riêng.
+`cluster.transactions().run` may re-run the lambda on transient conflicts; therefore each attempt must re-read state. Never capture a `JsonObject` before the transaction and reuse it across attempts. Balances use integer `long` units for clarity; real monetary systems require currency rules, rounding, auditing, and idempotency.
 
-### 5.2. Test commit với assertions độc lập
+### 5.2. Commit Test with Independent Assertions
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -458,8 +458,8 @@ void commitsBothWalletMutations() {
 
         assertNotNull(result.transactionId());
 
-        // Sau commit, unstaging có thể tiếp tục trong nền.
-        // Poll KV read khi cần quan sát state ngoài transaction.
+        // After commit, unstaging may continue in the background.
+        // Poll KV reads when observing state outside the transaction.
         await().atMost(Duration.ofSeconds(30))
             .pollInterval(Duration.ofMillis(200))
             .untilAsserted(() -> {
@@ -476,11 +476,11 @@ void commitsBothWalletMutations() {
 }
 ~~~
 
-`TransactionResult.unstagingComplete()` cho biết mọi document đã được unstaged tại thời điểm trả về hay chưa; `false` **không có nghĩa rollback**. Transaction-aware actors biết commit point, nhưng non-transactional KV readers có thể cần chờ asynchronous unstaging. Poll có deadline giúp test không flaky; nó không phải bằng chứng về atomic visibility đối với một ứng dụng cố ý dùng non-transactional reads trong cửa sổ đó.
+`TransactionResult.unstagingComplete()` indicates whether all documents finished unstaging by return time; `false` **does not mean rollback**. Transaction-aware actors know the commit point, whereas non-transactional KV readers may have to wait for asynchronous unstaging. Bounded polling prevents flakiness; it is not proof of atomic visibility for an application intentionally mixing non-transactional reads during that window.
 
-### 5.3. Tại sao kiểm tra tổng tiền chưa đủ?
+### 5.3. Why Checking the Total Balance Alone Is Insufficient
 
-Có thể hai bug bù trừ nhau khiến tổng vẫn là 1.200 nhưng giao dịch gửi nhầm ví. Vì vậy assert cả:
+Two offsetting bugs can leave the total at 1,200 while sending funds to the wrong wallet. Assert all three:
 
 ~~~java
 assertEquals(750L, balance(wallets, a));
@@ -488,13 +488,13 @@ assertEquals(450L, balance(wallets, b));
 assertEquals(1200L, balance(wallets, a) + balance(wallets, b));
 ~~~
 
-Nếu có transfer request document, còn phải đối chiếu `requestId`, amount, currency và trạng thái của operation, không chỉ biến động balances.
+When a transfer request document exists, also verify `requestId`, amount, currency, and operation state—not just balance deltas.
 
-## 6. Test rollback do lỗi sau khi đã stage một thay đổi
+## 6. Testing Rollback After Staging One Change
 
-Một test ném exception trước mutation chỉ chứng minh rule validation. Để chứng minh **rollback staged change**, gây lỗi **sau `ctx.replace(A)` nhưng trước khi credit B**.
+A test throwing an exception before any mutation only tests input validation. To prove **rollback of a staged change**, fail **after `ctx.replace(A)` and before crediting B**.
 
-### 6.1. Lỗi chủ động, không phải ngắt mạng
+### 6.1. Controlled Fault, Not Dropping the Network
 
 ~~~java
 static final class ForcedRollback extends RuntimeException {
@@ -514,17 +514,17 @@ static void transferThenFail(
         JsonObject body = from.contentAs(JsonObject.class);
         body.put("balance", body.getLong("balance") - amount);
 
-        ctx.replace(from, body); // Staged, CHƯA commit.
+        ctx.replace(from, body); // Staged, NOT YET committed.
 
-        // Gây lỗi sau khi đã stage debit.
+        // Inject failure after debit was staged.
         throw new ForcedRollback();
     });
 }
 ~~~
 
-`to` được đọc để xác nhận đường truy cập cả hai ví nhưng chưa được mutate; lỗi được tạo có chủ đích ở vị trí giữa workflow. Việc ném exception khiến transaction attempt thất bại; **không tự catch trong lambda rồi tiếp tục** vì attempt đã lỗi có thể không còn được phép commit.
+`to` is read to confirm access to both wallets without being mutated; the fault is injected deterministically mid-workflow. Throwing the exception fails the transaction attempt; **never catch it inside the lambda and continue** since a failed attempt may no longer commit.
 
-### 6.2. Assert exception và state của CẢ HAI ví
+### 6.2. Assert the Exception and the State of BOTH Wallets
 
 ~~~java
 import com.couchbase.client.java.transactions.error.TransactionFailedException;
@@ -549,7 +549,7 @@ void rollsBackStagedDebitWhenSecondStepFails() {
 
         assertFalse(
             failure instanceof TransactionCommitAmbiguousException,
-            "Commit ambiguous KHÔNG phải rollback chắc chắn");
+            "Commit ambiguous is NOT a confirmed rollback");
 
         assertTrue(failure.getCause() instanceof ForcedRollback);
 
@@ -563,9 +563,9 @@ void rollsBackStagedDebitWhenSecondStepFails() {
 }
 ~~~
 
-Test trên dùng API SDK transaction và đánh giá trạng thái sau một **failure trước commit**. Một `TransactionFailedException` thường chứa cause để phân biệt lỗi business được chủ động tạo với lỗi connectivity/index/durability. Khi nâng SDK, cần kiểm tra exception translation và cause chain đúng version.
+This test uses the SDK transactions API and checks state after a **pre-commit failure**. A `TransactionFailedException` usually wraps a cause distinguishing an intentional business failure from connectivity/index/durability errors. When upgrading the SDK, verify exception translation and cause chains for that version.
 
-### 6.3. Rollback do thiếu tiền là một test khác
+### 6.3. Rollback on Insufficient Funds Is a Separate Test
 
 ~~~java
 @Test
@@ -594,28 +594,28 @@ void rejectsInsufficientFundsWithoutPartialCommit() {
 }
 ~~~
 
-Khác biệt: test thiếu tiền kiểm tra **domain guard trước staged writes**. Test `ForcedRollback` kiểm chứng **đã staged nhưng không commit**. Cả hai cần thiết để tránh một test “rollback” chỉ tạo exception tại đầu hàm rồi tuyên bố atomicity.
+Difference: the insufficient-funds test checks a **domain guard before staged writes**. The `ForcedRollback` test verifies **staged-but-uncommitted rollback**. Both are needed so a “rollback” test doesn't just throw at the top of a method and claim atomicity.
 
-### 6.4. Ma trận rollback chi tiết
+### 6.4. Detailed Rollback Matrix
 
-| Tình huống | Giai đoạn | Kỳ vọng |
+| Scenario | Phase | Expectation |
 | --- | --- | --- |
-| Amount không hợp lệ | Trước transaction | Validation error, không mutation |
-| Thiếu tiền | Trong lambda trước stage | TransactionFailed + state cũ |
-| Lỗi giữa debit/credit | Sau `ctx.replace(A)` | TransactionFailed + A/B vẫn cũ |
-| `ctx.insert` duplicate key | Khi stage insert | Failed, không partial commit |
-| `ctx.get` key không tồn tại | Khi đọc | Failed hoặc domain policy rõ |
-| Xung đột temporary giữa hai transactions | Khi attempt chạy | SDK có thể thử lại |
-| Timeout trước commit | Sau nhiều attempts | TransactionExpired, chưa tới commit |
-| Không rõ kết quả tại commit | Commit point/network | **Không khẳng định rollback** |
+| Invalid amount | Before transaction | Validation error, no mutations |
+| Insufficient funds | Inside lambda before staging | `TransactionFailed` + unchanged state |
+| Error between debit and credit | After `ctx.replace(A)` | `TransactionFailed` + A/B unchanged |
+| `ctx.insert` duplicate key | During insert staging | Failed, no partial commit |
+| `ctx.get` missing key | During read | Failed or explicit domain policy |
+| Temporary conflict between two transactions | While attempt runs | SDK may retry |
+| Timeout before commit | After multiple attempts | `TransactionExpired`, commit not reached |
+| Uncertain outcome at commit | Commit point / network | **Never assert rollback** |
 
-### 6.5. Rollback không đồng nghĩa xóa sạch ATR/XATTR ngay
+### 6.5. Rollback Does Not Mean Immediate ATR/XATTR Deletion
 
-Couchbase có **asynchronous cleanup** cho staged transaction metadata. Với failure trước commit, các thay đổi không được hiển thị như committed, nhưng nội bộ metadata có thể còn trong thời gian cleanup. Không tự sửa/delete `_txn:atr-*` hoặc transaction XATTR để “làm sạch test”; hãy để protocol xử lý.
+Couchbase runs **asynchronous cleanup** for staged transaction metadata. On pre-commit failures, changes are never visible as committed, though internal metadata may linger briefly until cleanup completes. Never manually delete `_txn:atr-*` or transaction XATTRs to “clean up tests”; let the protocol handle them.
 
-## 7. Phân biệt failure, expiration và ambiguous commit
+## 7. Distinguishing Failure, Expiration, and Ambiguous Commit
 
-Couchbase Java SDK có các exceptions:
+The Couchbase Java SDK defines:
 
 ~~~java
 import com.couchbase.client.java.transactions.error.TransactionFailedException;
@@ -623,95 +623,95 @@ import com.couchbase.client.java.transactions.error.TransactionExpiredException;
 import com.couchbase.client.java.transactions.error.TransactionCommitAmbiguousException;
 ~~~
 
-| Loại | Điều SDK xác nhận | Test/ứng dụng phải làm |
+| Type | What the SDK Confirms | What Tests/Apps Must Do |
 | --- | --- | --- |
-| `TransactionFailedException` | Không đạt commit point | Phân tích cause và logs, test rollback |
-| `TransactionExpiredException` | Timeout trước khi đạt commit | Phân loại như non-commit, xem retry budget |
-| `TransactionCommitAmbiguousException` | Không biết transaction có commit chưa | Reconcile theo operation ID, không retry mù |
-| `DurabilityImpossibleException` (cause) | Không đạt durability quorum | Sửa replica/topology, không coi là business rollback |
-| Domain exception | Nghiệp vụ chủ động từ chối | Test state cũ và đúng business error |
-| Permission error | Principal không đủ quyền | Fail fast, không retry như transient conflict |
+| `TransactionFailedException` | Commit point was not reached | Inspect cause/logs, test rollback |
+| `TransactionExpiredException` | Timed out before reaching commit | Classify as non-commit, review retry budget |
+| `TransactionCommitAmbiguousException` | Unknown whether transaction committed | Reconcile via operation ID; never blindly retry |
+| `DurabilityImpossibleException` (cause) | Durability quorum impossible | Fix replicas/topology; do not treat as business rollback |
+| Domain exception | Business rule intentionally rejected | Assert unchanged state and exact domain error |
+| Permission error | Principal lacks privileges | Fail fast; never retry like transient conflict |
 
-**Quan trọng:** `TransactionCommitAmbiguousException` có thể kế thừa `TransactionFailedException`. Vì vậy phải catch ambiguous **trước** failed:
+**Important:** `TransactionCommitAmbiguousException` can extend `TransactionFailedException`. Always catch ambiguous **before** failed:
 
 ~~~java
 try {
     TransactionResult result =
         transfer(cluster, wallets, a, b, 250L);
-    // Commit đã đạt; kiểm tra result.unstagingComplete().
+    // Commit reached; inspect result.unstagingComplete().
 } catch (TransactionCommitAmbiguousException ambiguous) {
-    // Kết quả CHƯA rõ. Không kết luận rollback.
-    // Dùng business requestId/operation document để reconcile.
+    // Outcome UNKNOWN. Never conclude rollback.
+    // Use business requestId/operation document to reconcile.
     throw ambiguous;
 } catch (TransactionFailedException failed) {
-    // Chưa đạt commit point. Xem cause/logs.
+    // Commit point not reached. Inspect cause/logs.
     throw failed;
 }
 ~~~
 
-### 7.1. Retry mù sau commit ambiguous là anti-pattern
+### 7.1. Blind Retry After Ambiguous Commit Is an Anti-Pattern
 
 ~~~java
 catch (TransactionCommitAmbiguousException e) {
-    // SAI: nếu lần trước đã commit, tiền có thể bị chuyển lần nữa.
+    // WRONG: if the first attempt committed, funds may be transferred twice.
     transfer(cluster, wallets, a, b, 250L);
 }
 ~~~
 
-Nếu response bị mất sau commit point, client không thể biết đã transfer chưa. **Không xử lý ambiguous như failed.** Thiết kế idempotency với key `transfer_request::<requestId>`, ghi operation marker cùng transaction và reconcile trước khi quyết định thử lại.
+If the response was lost after the commit point, the client cannot tell whether the transfer succeeded. **Never treat ambiguous as failed.** Design idempotency using a key like `transfer_request::<requestId>`, writing the operation marker inside the transaction and reconciling before deciding to retry.
 
-### 7.2. Phân biệt commit và unstaging
+### 7.2. Distinguishing Commit from Unstaging
 
 ~~~java
 TransactionResult result = cluster.transactions().run(ctx -> {
-    // Các transactional operations...
+    // Transactional operations...
 });
 
 if (!result.unstagingComplete()) {
-    // Đã committed nhưng tài liệu KV có thể chưa unstaged đầy đủ.
-    // Chờ điều kiện committed state nếu test đọc bằng KV thông thường.
+    // Committed, though KV documents may still be finishing unstaging.
+    // Wait for committed KV state if tests use plain KV reads.
 }
 ~~~
 
-`TransactionResult` có `transactionId()` và `logs()` phục vụ chẩn đoán; không dùng chúng như business request ID. Đọc non-transactional KV ngay lập tức trong trạng thái chưa unstaged có thể chưa thấy tất cả thay đổi; test cần polling hữu hạn hoặc transaction-aware read.
+`TransactionResult` exposes `transactionId()` and `logs()` for diagnostics; never use them as a business request ID. Plain non-transactional KV reads immediately while unstaging is pending might not yet see every change; tests need bounded polling or transaction-aware reads.
 
-### 7.3. Fault injection ambiguous không phù hợp CI regression mặc định
+### 7.3. Ambiguous Fault Injection Is Unsuitable for Default CI Regressions
 
 
-## 8. Kiểm thử SDK tự thử lại khi hai transaction cạnh tranh
+## 8. Testing SDK Automatic Retries When Two Transactions Compete
 
-Bộ giao dịch Couchbase có thể **tự thử lại attempt hoặc một số thao tác** khi gặp xung đột transient. Một test đáng tin phải:
+Couchbase Transactions can **automatically retry attempts or specific operations** upon transient conflicts. A trustworthy test must:
 
-- Thực sự có hai transactions cùng xử lý **một nguồn dữ liệu**.
-- Không dùng một `Thread.sleep` với hy vọng scheduler tự tạo race.
-- Không giả định writer A/B sẽ thắng.
-- Không assert chính xác số lần lambda chạy vì SDK có thể retry ở nhiều tầng.
-- Assert **business state cuối cùng** khi cả hai transactions hoàn tất.
+- Run two transactions concurrently against **a shared document**.
+- Never use `Thread.sleep` hoping the scheduler creates a race.
+- Never assume writer A or B always wins.
+- Never assert an exact lambda invocation count, since the SDK can retry at multiple layers.
+- Assert the **final business state** once both transactions complete.
 
-### 8.1. Hai giao dịch chuyển từ A sang B và C
+### 8.1. Two Transactions Transferring from A to B and C
 
 ~~~text
-Trước:
+Before:
   Wallet A = 1000
   Wallet B = 200
   Wallet C = 400
-  Tổng = 1600
+  Total = 1600
 
 Transfer X: A -> B, amount 100
 Transfer Y: A -> C, amount 100
 
-Sau cả hai giao dịch được commit:
+After both transactions commit:
   Wallet A = 800
   Wallet B = 300
   Wallet C = 500
-  Tổng = 1600
+  Total = 1600
 ~~~
 
-Nếu cả hai đọc số dư A=1000 nhưng không xử lý conflict/retry, có thể chỉ một giao dịch thành công hoặc có lost update. Transactions SDK phải bảo đảm protocol an toàn, nhưng **test chỉ được tuyên bố cả hai hoàn tất** nếu futures thật sự thành công.
+If both read A=1000 without conflict handling/retries, one transaction might fail or suffer a lost update. The Transactions SDK ensures protocol safety, while **the test may assert both succeed** only if both futures actually complete without error.
 
-### 8.2. Đồng bộ **lần đọc đầu**, không chặn mọi retry
+### 8.2. Synchronize Only the **First Read**, Never Block Retries
 
-Một barrier vô điều kiện đặt trong transaction lambda có thể làm deadlock khi SDK chạy lại lambda: attempt mới chờ một writer đã hoàn thành từ lâu. Dùng `AtomicInteger` để chỉ **lần attempt đầu tiên** chờ barrier.
+An unconditional barrier inside a transaction lambda will deadlock when the SDK retries the lambda: the new attempt waits for a peer that already finished. Use an `AtomicInteger` so only **the first attempt** awaits the barrier.
 
 ~~~java
 import java.time.Duration;
@@ -737,7 +737,7 @@ static TransactionResult competingTransfer(
         JsonObject fromBody = from.contentAs(JsonObject.class);
         JsonObject toBody = to.contentAs(JsonObject.class);
 
-        // Mỗi transaction chỉ chặn tại lần lambda được gọi đầu.
+        // Each transaction blocks only on the first lambda invocation.
         if (attempts.incrementAndGet() == 1) {
             bothRead.countDown();
 
@@ -748,7 +748,7 @@ static TransactionResult competingTransfer(
             } catch (InterruptedException interrupted) {
                 Thread.currentThread().interrupt();
                 throw new IllegalStateException(
-                    "Transaction attempt bị ngắt", interrupted);
+                    "Transaction attempt interrupted", interrupted);
             }
         }
 
@@ -767,11 +767,11 @@ static TransactionResult competingTransfer(
 }
 ~~~
 
-`ctx.get` xảy ra trước `bothRead.countDown()`. Vì vậy barrier diễn đạt **hai attempts ban đầu đã đọc nguồn A trước khi được phép stage writes**. Nếu một attempt cần retry, nó **không chờ lại** cùng barrier.
+`ctx.get` executes before `bothRead.countDown()`. Thus the barrier enforces that **both initial attempts read source A before staging writes**. If an attempt retries, it **does not wait** at the barrier again.
 
-Đếm `attempts` dùng cho diagnostics, không coi `attempts >= 2` là assertion bắt buộc của mọi SDK minor version. Mục tiêu chính là **final state và việc cả hai transactions kết thúc thành công**.
+`attempts` counting is for diagnostics, not a mandatory `attempts >= 2` assertion across every SDK minor version. The primary goal is **final state and successful completion of both transactions**.
 
-### 8.3. Hai futures với timeout
+### 8.3. Two Futures with Timeouts
 
 ~~~java
 import java.util.UUID;
@@ -811,7 +811,7 @@ void concurrentTransfersBothCommitWithoutLostUpdate()
                 bothRead, release, yAttempts));
 
         assertTrue(bothRead.await(15, TimeUnit.SECONDS),
-            "Cả hai transactions chưa đọc state ban đầu");
+            "Both transactions have not read initial state yet");
         release.countDown();
 
         TransactionResult rx = x.get(40, TimeUnit.SECONDS);
@@ -837,42 +837,42 @@ void concurrentTransfersBothCommitWithoutLostUpdate()
         boolean stopped = executor.awaitTermination(
             15, TimeUnit.SECONDS);
 
-        // Chỉ cleanup khi các workers đã kết thúc; nếu không,
-        // báo lỗi fixture thay vì xóa key đang có transaction dùng.
+        // Clean up only once workers have stopped; otherwise fail the
+        // fixture rather than deleting keys still used by a transaction.
         if (stopped) {
             deleteIfPresent(wallets, a);
             deleteIfPresent(wallets, b);
             deleteIfPresent(wallets, c);
         } else {
             throw new AssertionError(
-                "Transaction workers chưa dừng; không cleanup giữa chừng");
+                "Transaction workers did not stop; skipping mid-flight cleanup");
         }
     }
 }
 ~~~
 
-Bộ test này **có thể cần timeout/resource tuning theo CI**, không được kết luận transaction bug chỉ từ việc máy hết CPU hoặc cluster thiếu replica quorum. Tuy nhiên, **đừng sửa mọi failure bằng cách tăng thời gian ngủ**; xác minh trước nguyên nhân và log của transactions SDK.
+This test **may require timeout/resource tuning in CI**; never conclude a transaction bug solely from CPU starvation or missing replica quorum. Still, **do not fix every failure by raising sleep times**; inspect the root cause and Transactions SDK logs first.
 
-### 8.4. Không khẳng định SDK chắc chắn chạy lambda đúng hai lần
+### 8.4. Do Not Assert That the SDK Runs the Lambda Exactly Twice
 
-SDK có thể retry cả attempt hoặc các KV operations tùy loại lỗi. Do đó:
+The SDK may retry the whole attempt or individual KV operations depending on the error type. Therefore:
 
-- Assert hai futures hoàn tất **thành công**.
-- Assert cuối cùng A=800, B=300, C=500.
-- Ghi `xAttempts/yAttempts` làm diagnostics.
-- Không đặt `assertEquals(2, xAttempts.get())`.
-- Không gọi side effect ngoài transaction trong lambda để “đếm commit”.
-- Nếu timeout xảy ra, xem cụ thể conflict/expiration/infrastructure.
+- Assert both futures complete **successfully**.
+- Assert final state A=800, B=300, C=500.
+- Log `xAttempts/yAttempts` as diagnostics.
+- Never write `assertEquals(2, xAttempts.get())`.
+- Never execute external side effects inside the lambda to “count commits”.
+- When timeouts happen, inspect conflict/expiration/infrastructure causes specifically.
 
-Với use case mong muốn chỉ **một transaction được chấp nhận**, test phải dùng chính business rule làm tiêu chí, không ép cả hai success.
+For use cases where **only one transaction should succeed**, assert on the domain invariant itself rather than forcing both to succeed.
 
-## 9. Side effects và at-least-once execution của lambda
+## 9. Side Effects and At-Least-Once Lambda Execution
 
-Nếu lambda có thể chạy nhiều attempts, mã sau không an toàn:
+Because the lambda can execute multiple attempts, this code is unsafe:
 
 ~~~java
 cluster.transactions().run(ctx -> {
-    // Sai: email/HTTP không rollback theo Couchbase transaction.
+    // Wrong: email/HTTP does not roll back with Couchbase transactions.
     paymentGateway.charge(customerId, amount);
 
     var wallet = ctx.get(wallets, walletKey);
@@ -880,25 +880,25 @@ cluster.transactions().run(ctx -> {
 });
 ~~~
 
-Khi conflict làm lambda retry, payment gateway có thể bị gọi **nhiều lần**, hoặc gọi thành công dù transaction cuối cùng rollback. Tương tự, gửi email/publish Kafka/ghi log nghiệp vụ với side effect có thể lặp.
+When conflicts trigger retries, the payment gateway can be called **multiple times**, or succeed even when the transaction eventually rolls back. Sending emails, publishing to Kafka, or writing external audit logs can likewise duplicate.
 
-### 9.1. Những việc được phép trong transaction lambda
+### 9.1. What Is Allowed Inside a Transaction Lambda
 
-| Hành động | Khuyến nghị |
+| Action | Recommendation |
 | --- | --- |
-| `ctx.get` / `ctx.insert` / `ctx.replace` / `ctx.remove` | Đúng transactional API |
-| Đọc JSON và tính toán pure, deterministic | Phù hợp |
-| Validate business invariant | Phù hợp, throw domain error |
-| Đọc source config immutable | Phù hợp nếu không thay giữa attempts |
-| Phát HTTP charge | Không, side effect ngoài transaction |
-| Gửi Kafka event trực tiếp | Không, dễ duplicate |
-| Tạo UUID mới mỗi attempt cho business request | Không, dùng request ID ổn định |
-| Ghi `AtomicInteger` cho test barrier | Chỉ là instrumentation của test, không production side effect |
-| DDL `CREATE INDEX` | Không được thực hiện trong transaction |
+| `ctx.get` / `ctx.insert` / `ctx.replace` / `ctx.remove` | Proper transactional API |
+| Pure, deterministic JSON reads and calculations | Appropriate |
+| Validating business invariants | Appropriate; throw domain error |
+| Reading immutable config sources | Appropriate if unchanged across attempts |
+| Firing an HTTP payment charge | No, external side effect outside transaction |
+| Sending Kafka events directly | No, risks duplicates |
+| Generating a fresh UUID per attempt for a business request | No, use a stable request ID |
+| Recording `AtomicInteger` for test barriers | Test-only instrumentation, not a production side effect |
+| DDL `CREATE INDEX` | Must never execute inside a transaction |
 
-### 9.2. Outbox/operation document thay side effect trực tiếp
+### 9.2. Outbox/Operation Documents Instead of Direct Side Effects
 
-Có thể stage một **outbox document** cùng mutation giao dịch, sau commit một worker khác phát event. Event delivery vẫn có thể được thử lại, vì vậy consumer cần idempotency theo event ID.
+You can stage an **outbox document** alongside transactional mutations and let an async worker emit events post-commit. Event delivery itself can still retry, so consumers need event-ID idempotency.
 
 ~~~java
 cluster.transactions().run(ctx -> {
@@ -908,7 +908,7 @@ cluster.transactions().run(ctx -> {
     // ctx.replace(from, newFromBody);
     // ctx.replace(to, newToBody);
 
-    // Stage operation event: không phát Kafka trong lambda.
+    // Stage operation event: never publish to Kafka inside the lambda.
     ctx.insert(outboxCollection,
         "outbox::" + requestId,
         JsonObject.create()
@@ -918,31 +918,31 @@ cluster.transactions().run(ctx -> {
 });
 ~~~
 
-`requestId` phải được sinh **bên ngoài transaction lambda** và gắn với một business operation, không phụ thuộc attempt nào thắng. Không biến outbox thành array không giới hạn trong ví.
+`requestId` must be generated **outside the transaction lambda** and bound to one business operation, independent of which attempt wins. Never let an outbox turn into an unbounded array inside a wallet document.
 
-## 10. Idempotency khi request bị gửi lại hoặc commit ambiguous
+## 10. Idempotency on Replayed Requests or Ambiguous Commits
 
-Couchbase transaction bảo đảm atomicity của các database mutations thuộc transaction; **nó không tự bảo đảm requestId chỉ được xử lý một lần**.
+Couchbase transactions guarantee atomicity across participating database mutations; **they do not automatically guarantee a `requestId` is processed at most once**.
 
-Ví dụ API nhận `POST /transfers`, client timeout rồi gửi lại cùng body:
+Example: an API receives `POST /transfers`, the client times out, and resends the same body:
 
 ~~~text
 request_id = req-123
 from A, to B, amount 250
 
-Lần 1 có thể đã COMMIT nhưng response bị mất.
-Lần 2 không được chuyển thêm 250.
+Attempt 1 may have COMMITTED while the response was lost.
+Attempt 2 must NOT transfer another 250.
 ~~~
 
-### 10.1. Transactional request marker
+### 10.1. Transactional Request Marker
 
-Một phương án là dùng collection `billing.transfer_requests` và key:
+One approach uses collection `billing.transfer_requests` and key:
 
 ~~~text
 it::<tenantId>::transfer::<requestId>
 ~~~
 
-Trong transaction:
+Inside the transaction:
 
 ~~~java
 var transferRequests = cluster.bucket("shop_it")
@@ -950,7 +950,7 @@ var transferRequests = cluster.bucket("shop_it")
     .collection("transfer_requests");
 
 cluster.transactions().run(ctx -> {
-    // Thử tạo request marker cùng transaction.
+    // Attempt to create the request marker in the same transaction.
     ctx.insert(transferRequests, requestKey,
         JsonObject.create()
             .put("from", fromKey)
@@ -976,38 +976,38 @@ cluster.transactions().run(ctx -> {
 });
 ~~~
 
-**Toàn bộ marker và hai balances thuộc cùng transaction.** Nếu attempt rollback, marker không được committed độc lập. Nếu requestId được sử dụng lại, transactional `insert` có thể thất bại do duplicate. Adapter cần phân biệt:
+**The marker and both balances share the same transaction.** If an attempt rolls back, the marker does not commit independently. If `requestId` is reused, transactional `insert` fails on duplicate. The adapter must distinguish:
 
-- Marker đã tồn tại và payload **giống hệt** → trả kết quả operation trước (theo policy).
-- Marker đã tồn tại nhưng payload **khác** → từ chối reused request ID.
-- Marker chưa tồn tại → thử operation mới.
-- Commit ambiguous → reconcile theo marker, **không chuyển tiền lại mù**.
+- Marker exists with **identical** payload → return prior operation result (per policy).
+- Marker exists with **different** payload → reject reused request ID.
+- Marker absent → execute new operation.
+- Commit ambiguous → reconcile via marker, **never blindly re-transfer**.
 
-Đây là skeleton protocol; production cần xử lý **concurrent duplicate requests**, state transitions, timeout, cleanup và retry có ranh giới rõ.
+This is a protocol skeleton; production requires handling **concurrent duplicate requests**, state transitions, timeouts, cleanup, and bounded retries.
 
-### 10.2. Test replay cùng requestId
+### 10.2. Testing Replays of the Same requestId
 
 ~~~text
-Given: A=1000, B=200, transfer marker req-123 chưa có
-When:  Chạy transfer(req-123, A, B, 250)
+Given: A=1000, B=200, transfer marker req-123 does not exist
+When:  Run transfer(req-123, A, B, 250)
 Then:  A=750, B=450, marker APPLIED
-When:  Gọi lại transfer(req-123, cùng payload)
-Then:  Không debit thêm; A=750, B=450
-When:  Gọi req-123 với amount khác
-Then:  Policy báo conflict, không thay balances
+When:  Call transfer(req-123, identical payload) again
+Then:  No extra debit; A=750, B=450
+When:  Call req-123 with different amount
+Then:  Policy reports conflict, balances unchanged
 ~~~
 
-Không chỉ assert marker tồn tại; phải kiểm tra **số dư không đổi sau replay**. Nếu client đã nhận `TransactionCommitAmbiguousException`, cần để một reconciliation job/adapter xác minh marker committed và kết quả cuối, thay vì assert ngay rằng transaction rollback.
+Assert not only that the marker exists, but also that **balances remain unchanged on replay**. If a client received `TransactionCommitAmbiguousException`, let a reconciliation job/adapter verify whether the marker committed and inspect final balances instead of immediately asserting rollback.
 
-## 11. Spring Data Couchbase: test @Transactional đúng ranh giới
+## 11. Spring Data Couchbase: Test @Transactional Along Real Boundaries
 
-Spring Data Couchbase hỗ trợ transaction qua `@Transactional`, `CouchbaseTransactionManager` và `CouchbaseTransactionalOperator` khi đã cấu hình đúng. Các operations của repository/template có thể tham gia transaction context.
+Spring Data Couchbase supports transactions via `@Transactional`, `CouchbaseTransactionManager`, and `CouchbaseTransactionalOperator` when properly configured. Repository/template operations can enlist in the transaction context.
 
-**Tuy nhiên:** một test chạy SDK `cluster.transactions().run` thành công **không chứng minh `@Transactional` service đang được Spring proxy**. Cần test riêng đường Spring Data thực tế.
+**However:** a test passing SDK `cluster.transactions().run` **does not prove a `@Transactional` service is proxied by Spring**. Test the real Spring Data path directly.
 
-### 11.1. Entity @Version Long và keyspace
+### 11.1. Entity @Version Long and Keyspace
 
-Spring Data Couchbase transactions docs yêu cầu entity có `@Version Long` để giữ CAS.
+Spring Data Couchbase transaction docs require `@Version Long` on entities to preserve CAS.
 
 ~~~java
 package com.example.shop.billing;
@@ -1073,9 +1073,9 @@ public interface WalletRepository
 }
 ~~~
 
-Cùng `@Version Long`, test Spring Data entity mapping và CAS metadata cần chạy trên server thực. Không dùng field `version` trong JSON để mô phỏng CAS. Với SDK raw JSON fixtures, Spring Data có thể cần type metadata `_class` hoặc alias; thuận tiện nhất là seed bằng repository rồi **read back** trước test transaction.
+With `@Version Long`, Spring Data entity mapping and CAS metadata tests must run against a real server. Never simulate CAS with a JSON `version` field. For SDK raw JSON fixtures, Spring Data may require `_class`/alias type metadata; seeding via repository and **reading back** before transaction tests is often cleanest.
 
-### 11.2. Service thật có @Transactional
+### 11.2. Real Service with @Transactional
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -1112,17 +1112,17 @@ public class WalletTransferService {
 }
 ~~~
 
-Test phải xác minh **đúng `CouchbaseTransactionManager`** được sử dụng, đặc biệt nếu application còn có JPA/JDBC transaction manager. Dùng `@EnableTransactionManagement` trong configuration hỗ trợ transaction, service phải là Spring bean, và gọi method qua **Spring proxy từ một bean khác**.
+Tests must verify the **right `CouchbaseTransactionManager`** is active, especially if the application also defines a JPA/JDBC transaction manager. Enable `@EnableTransactionManagement` in a transaction-supporting configuration, ensure the service is a Spring bean, and invoke the method through the **Spring proxy from outside**.
 
-### 11.3. Không gọi cùng class rồi mong AOP tự intercept
+### 11.3. Never Self-Invoke Within the Same Class Expecting AOP Interception
 
-Sai:
+Wrong:
 
 ~~~java
 @Service
 class Example {
     void outer() {
-        move(...); // Self-invocation: bypass Spring proxy.
+        move(...); // Self-invocation: bypasses Spring proxy.
     }
 
     @Transactional
@@ -1130,20 +1130,20 @@ class Example {
 }
 ~~~
 
-Đúng là test lấy bean thông qua `@Autowired WalletTransferService` và gọi public transactional method từ bên ngoài. Nếu chỉ new `WalletTransferService(repository)` bằng Java constructor, `@Transactional` sẽ **không được Spring intercept**.
+Properly inject `@Autowired WalletTransferService` and invoke the public transactional method from outside. Constructing `new WalletTransferService(repository)` directly in Java means `@Transactional` is **never intercepted by Spring**.
 
-### 11.4. Test slice và transaction configuration
+### 11.4. Test Slices and Transaction Configuration
 
-`@DataCouchbaseTest` thường chỉ load tầng dữ liệu; nó không tự động scan service nghiệp vụ. Với test service:
+`@DataCouchbaseTest` normally loads only the data layer; it does not auto-scan business services. For service tests:
 
-- Dùng `@SpringBootTest` khi cần cấu hình application/transaction manager đầy đủ.
-- Hoặc `@DataCouchbaseTest` + `@Import(WalletTransferService.class)` và test configuration đủ transaction beans/proxy.
-- Kiểm tra bean `CouchbaseTransactionManager` hiện diện và là manager được `@Transactional` chọn.
-- Khi nhiều managers, chỉ định transaction manager theo tên/config được dự án xác thực.
-- Giữ container/collection/schema provisioning trước khi gọi method.
-- Không gọi method giao dịch qua `this` hoặc static helper làm bypass proxy.
+- Use `@SpringBootTest` when full application/transaction-manager configuration is required.
+- Or use `@DataCouchbaseTest` + `@Import(WalletTransferService.class)` along with test configuration supplying transaction beans/proxies.
+- Verify the `CouchbaseTransactionManager` bean exists and is selected by `@Transactional`.
+- When multiple managers exist, specify the transaction manager name/config verified by your project.
+- Keep container/collection/schema provisioning ahead of method calls.
+- Never invoke transactional methods via `this` or static helpers bypassing the proxy.
 
-### 11.5. Kiểm thử @Transactional commit và rollback
+### 11.5. Testing @Transactional Commit and Rollback
 
 ~~~java
 @Autowired WalletTransferService service;
@@ -1151,32 +1151,32 @@ class Example {
 
 @Test
 void springTransactionalServiceCommitsBoth() {
-    // Seed hai WalletDocument vào billing.wallets với keys riêng.
-    // Gọi service.move(a, b, 250, false) qua injected proxy.
-    // Verify A=750, B=450 trên database thật.
+    // Seed two WalletDocuments into billing.wallets with unique keys.
+    // Call service.move(a, b, 250, false) via injected proxy.
+    // Verify A=750, B=450 on the real database.
 }
 
 @Test
 void springTransactionalServiceRollsBackOnRuntimeError() {
-    // Seed A=1000, B=200 bằng repository thật.
+    // Seed A=1000, B=200 via the real repository.
     assertThrows(IllegalStateException.class,
         () -> service.move(a, b, 250, true));
-    // Verify A=1000, B=200; không chỉ assert exception.
+    // Verify A=1000, B=200; never assert only the exception.
 }
 ~~~
 
-Đây là **skeleton**; cách exception được translate/wrap có thể khác theo Spring Data release. Quan trọng nhất: nếu transaction manager/proxy bị cấu hình sai, service có thể ghi debit rồi ném exception mà **không rollback**. Test state cuối sẽ phát hiện ngay, còn test chỉ `assertThrows` sẽ cho PASS giả.
+This is a **skeleton**; exact exception wrapping/translation may vary by Spring Data release. Most critically: if the transaction manager or proxy is misconfigured, the service can persist the debit and throw an exception **without rolling back**. Checking final server state catches this immediately, whereas `assertThrows` alone produces a false PASS.
 
-### 11.6. Đừng giả định rollbackFor/noRollbackFor giống JPA
+### 11.6. Do Not Assume rollbackFor/noRollbackFor Behave Like JPA
 
-Tài liệu Spring Data Couchbase cho biết ở các release được mô tả, một số attributes `@Transactional` như **rollback attributes** không được transaction integration hỗ trợ như JDBC/JPA; isolation được mô tả là **read-committed**. Vì vậy không lấy một test `@Transactional(rollbackFor=...)` từ JPA rồi khẳng định Couchbase cũng có đúng semantics đó.
+Spring Data Couchbase documentation notes that in documented releases, certain `@Transactional` attributes such as **rollback attributes** are not supported identically to JDBC/JPA transaction integration; isolation is documented as **read-committed**. Therefore never copy a `@Transactional(rollbackFor=...)` test from JPA and assume Couchbase shares those exact semantics.
 
 
-## 12. Reactive transactions và CouchbaseTransactionalOperator
+## 12. Reactive Transactions and CouchbaseTransactionalOperator
 
-Spring Data Couchbase cung cấp `CouchbaseTransactionalOperator` để xây dựng transaction trong reactive pipeline; Java SDK cũng có `cluster.reactive().transactions().run(...)`. Cả hai cần được kiểm thử với publisher **được subscribe**, không chỉ tạo `Mono` rồi kết thúc test.
+Spring Data Couchbase provides `CouchbaseTransactionalOperator` for building transactions in reactive pipelines; the Java SDK also offers `cluster.reactive().transactions().run(...)`. Both must be tested with **subscribed publishers**, rather than merely creating a `Mono` and ending the test.
 
-### 12.1. Reactive SDK transaction
+### 12.1. Reactive SDK Transaction
 
 ~~~java
 import com.couchbase.client.java.json.JsonObject;
@@ -1214,57 +1214,57 @@ StepVerifier.create(result)
     .verifyComplete();
 ~~~
 
-Sau đó phải xác minh trạng thái **cả hai ví trên server**, kể cả cửa sổ unstaging. Test rollback reactive có thể dùng `expectError` theo exception translation thực tế; không coi `Mono.error` bất kỳ là transaction rollback đúng nếu lỗi có thể phát sinh trước khi chạm database.
+Afterward verify the state of **both wallets on the server**, accounting for the unstaging window. Reactive rollback tests can use `expectError` matching actual exception translation; never treat an arbitrary `Mono.error` as a valid transaction rollback if the error occurred before touching the database.
 
-### 12.2. Lưu ý Spring reactive operator
+### 12.2. Notes on Spring's Reactive Operator
 
-Theo tài liệu Spring Data Couchbase, khi tạo operator thủ công, dùng factory `CouchbaseTransactionalOperator.create(manager)` của Spring Data Couchbase, không tự giả định `TransactionalOperator.create(manager)` của Spring generic có semantics giống nhau ở mọi release.
+Per Spring Data Couchbase documentation, when creating the operator manually, use Spring Data Couchbase's `CouchbaseTransactionalOperator.create(manager)` factory rather than assuming generic Spring `TransactionalOperator.create(manager)` has identical semantics across all releases.
 
 ~~~java
-// Skeleton: chỉ thực hiện khi cấu hình transaction manager
-// và phiên bản Spring Data Couchbase hỗ trợ đúng API.
+// Skeleton: run only when the transaction manager
+// and Spring Data Couchbase version support the exact API.
 @Autowired CouchbaseTransactionalOperator operator;
 @Autowired ReactiveCouchbaseTemplate reactiveTemplate;
 
-// Dùng operator để bọc reactive Couchbase operations.
-// Kết quả phải được subscribe bằng StepVerifier.
+// Use operator to wrap reactive Couchbase operations.
+// Results must be subscribed with StepVerifier.
 ~~~
 
-Không gọi `block()` trong production reactive event-loop. `StepVerifier.withVirtualTime` cũng không tua nhanh Couchbase server transaction cleanup, network timeout hay TTL.
+Never call `block()` on a production reactive event loop. `StepVerifier.withVirtualTime` does not fast-forward Couchbase server transaction cleanup, network timeouts, or TTL either.
 
-## 13. SQL++ trong transaction và giới hạn DDL
+## 13. SQL++ Inside Transactions and DDL Limits
 
-Couchbase transactions có thể dùng KV và nhiều lệnh SQL++ DML như SELECT/INSERT/UPDATE/DELETE/MERGE. Nhưng **DDL CREATE INDEX không được thực hiện trong transaction lambda**.
+Couchbase transactions support KV and many SQL++ DML statements like SELECT/INSERT/UPDATE/DELETE/MERGE. However, **DDL `CREATE INDEX` cannot run inside a transaction lambda**.
 
 ~~~text
-Đúng:
-  Setup scope/collection/index ở fixture trước test
-  Chờ index ONLINE
-  Trong lambda dùng ctx.get/ctx.replace/ctx.query
+Right:
+  Provision scope/collection/index in fixture before test
+  Wait for index ONLINE
+  Inside lambda use ctx.get/ctx.replace/ctx.query
 
-Sai:
-  Trong lambda tự CREATE INDEX rồi mới SELECT
+Wrong:
+  Inside lambda run CREATE INDEX then SELECT
 ~~~
 
-Một phép chuyển tiền qua `ctx.get(collection, key)` theo document key không cần secondary index. Khi ứng dụng thực hiện `ctx.query` lọc theo JSON field, cần Query/Index Services và index phù hợp, đồng thời xác minh query consistency theo SDK và Spring Data version.
+Transferring funds via key-based `ctx.get(collection, key)` needs no secondary index. When an app uses `ctx.query` filtering on JSON fields, Query/Index Services and matching indexes are required, and query consistency must be verified per SDK and Spring Data version.
 
-**Read-your-own-writes trong transaction** khác việc SQL++ query ngoài transaction thấy index vừa thay đổi tức thì. `REQUEST_PLUS` có thể giúp một query ngoài transaction cần read-after-write, nhưng nó không thay thế transaction commit hay index creation.
+**Read-your-own-writes inside a transaction** is distinct from external SQL++ queries immediately seeing index updates. `REQUEST_PLUS` helps an external query needing read-after-write, but does not replace transaction commits or index creation.
 
-## 14. Chiến lược retry theo loại lỗi
+## 14. Retry Strategy by Error Type
 
-| Tình huống | Cách xử lý |
+| Scenario | How to Handle |
 | --- | --- |
-| Write-write conflict transient | Cho SDK retry theo transaction budget |
-| Rebalance hoặc lỗi transient phục hồi | Dựa vào SDK/configured timeout, theo dõi attempts |
-| Thiếu tiền/hàng | Domain reject, không retry |
-| Duplicate request ID | Reconcile marker/payload, không debit lần hai |
-| Sai JSON/converter hoặc RBAC | Fail fast và sửa cấu hình |
-| DurabilityImpossible trên single-node bucket | Sửa replica count/topology |
-| TransactionExpired trước commit | Chưa commit; quyết định lại theo operation policy |
-| TransactionCommitAmbiguous | Không biết đã commit, bắt buộc reconcile |
-| HTTP/Kafka side effect trong lambda | Thiết kế lại, không coi retry là an toàn |
+| Transient write-write conflict | Let the SDK retry within transaction budget |
+| Rebalance or recoverable transient error | Rely on SDK/configured timeout; monitor attempts |
+| Insufficient funds/stock | Domain reject; never retry |
+| Duplicate request ID | Reconcile marker/payload; never debit twice |
+| Bad JSON/converter or RBAC error | Fail fast and fix configuration |
+| `DurabilityImpossible` on single-node bucket | Fix replica count / topology |
+| `TransactionExpired` before commit | Not committed; re-decide per operation policy |
+| `TransactionCommitAmbiguous` | Commit status unknown; reconciliation required |
+| HTTP/Kafka side effects inside lambda | Redesign; never treat retries as safe |
 
-Timeout giao dịch có thể được cấu hình bằng `TransactionOptions.timeout`:
+Transaction timeouts can be configured via `TransactionOptions.timeout`:
 
 ~~~java
 import java.time.Duration;
@@ -1278,60 +1278,60 @@ TransactionResult result = cluster.transactions().run(
 );
 ~~~
 
-30 giây chỉ là **giá trị minh họa**, không phải SLO hay default bắt buộc. Tăng timeout quá lớn có thể kéo dài thời gian các staged mutations giữ conflict với transaction khác; chọn ngân sách theo workload và theo dõi latency.
+30 seconds is merely an **illustrative value**, not a mandatory SLO or default. Increasing timeouts excessively lets staged mutations hold conflicts against other transactions longer; size budgets to your workload and monitor latency.
 
-## 15. Cleanup, test isolation và CI
+## 15. Cleanup, Test Isolation, and CI
 
-### 15.1. Giữ quyền sở hữu dữ liệu
+### 15.1. Maintain Data Ownership
 
-- Mỗi `@Test` dùng prefix `it::<runId>::` riêng cho wallet keys và transfer request key.
-- Cleanup trong `finally` chỉ xóa owned keys, không `deleteAll` trên collection dùng chung.
-- Không drop scope/collection đang được test khác sử dụng.
-- Khi futures timeout, phải giải phóng latches và **đợi worker threads dừng trước cleanup**.
-- Với commit ambiguous, không xóa marker/balances trước khi reconciliation biết trạng thái thực.
-- Khi transaction đã commit nhưng unstaging chưa xong, chờ điều kiện KV committed state khi test dùng normal KV reads.
+- Each `@Test` uses an isolated `it::<runId>::` prefix for wallet keys and transfer request keys.
+- Cleanup in `finally` deletes only owned keys—never `deleteAll` on shared collections.
+- Never drop scopes/collections used by other tests.
+- When futures time out, release latches and **wait for worker threads to stop before cleanup**.
+- On ambiguous commits, never delete markers/balances before reconciliation determines actual state.
+- When a transaction committed while unstaging is pending, wait for committed KV state when tests use plain KV reads.
 
-### 15.2. Context cache và lifecycle
+### 15.2. Context Cache and Lifecycles
 
-Spring TestContext có thể cache `ApplicationContext`, trong khi JUnit Testcontainers extension dừng `static @Container` theo test class. Nếu context bị reuse với mapped ports của container đã dừng, class sau có thể lỗi kết nối. Quản lý cùng vòng đời context–container hoặc tách context theo đúng resource. Không bật Testcontainers reuse mặc định CI để che vấn đề đó.
+Spring TestContext caches `ApplicationContext` instances, while JUnit's Testcontainers extension stops `static @Container` per test class. If a cached context is reused with mapped ports from a stopped container, the subsequent class fails to connect. Align context–container lifecycles or isolate contexts per resource. Never enable Testcontainers reuse by default in CI to mask this issue.
 
-### 15.3. Metrics và logs
+### 15.3. Metrics and Logs
 
-| Metric gợi ý | Ý nghĩa |
+| Suggested Metric | Meaning |
 | --- | --- |
-| `cb_tx_commit_total` | Commit thành công |
-| `cb_tx_rollback_total` | Failure trước commit |
-| `cb_tx_attempt_total` | Số attempts, gồm retries |
-| `cb_tx_conflict_retry_total` | Retry do contention |
-| `cb_tx_expired_total` | Timeout trước commit |
-| `cb_tx_ambiguous_total` | Kết quả commit chưa rõ |
-| `cb_tx_unstaging_pending_total` | Commit rồi, unstaging còn pending |
+| `cb_tx_commit_total` | Successful commits |
+| `cb_tx_rollback_total` | Pre-commit failures |
+| `cb_tx_attempt_total` | Attempt counts, including retries |
+| `cb_tx_conflict_retry_total` | Retries due to contention |
+| `cb_tx_expired_total` | Pre-commit timeouts |
+| `cb_tx_ambiguous_total` | Uncertain commit outcomes |
+| `cb_tx_unstaging_pending_total` | Committed while unstaging still pending |
 | `cb_tx_latency_seconds` | Latency p50/p95/p99 |
-| `transfer_duplicate_request_total` | Request ID được gửi lại |
+| `transfer_duplicate_request_total` | Replayed request IDs |
 
-Các tên trên là **metric ứng dụng có thể tự định nghĩa**, không phải metric chắc chắn được Couchbase tự xuất. `TransactionResult.logs()` / `TransactionFailedException.logs()` hỗ trợ debug; log transaction ID và exception taxonomy nhưng không log passwords/PII hoặc raw production JSON.
+These names are **application-defined metrics**, not metrics automatically emitted by Couchbase. `TransactionResult.logs()` / `TransactionFailedException.logs()` aid debugging; log transaction IDs and exception taxonomy while never logging passwords, PII, or raw production JSON.
 
-### 15.4. Ma trận lỗi môi trường
+### 15.4. Environment Error Matrix
 
-| Triệu chứng | Nguyên nhân khả dĩ |
+| Symptom | Likely Cause |
 | --- | --- |
-| Docker không khởi động | Runtime/permission/CI setup |
-| Container running nhưng transaction fail ngay | KV service, replica durability, RBAC |
-| `DurabilityImpossibleException` | Một node nhưng bucket replicas không phù hợp |
-| Collection not found | Fixture chưa provision hoặc manifest chưa usable |
-| TransactionExpired | Retry contention/timeout hoặc tài nguyên thiếu |
-| TransactionCommitAmbiguous | Không xác định commit point, phải reconcile |
-| KV ngay sau success thấy một số document cũ | Unstaging chưa hoàn tất |
-| Rollback test vẫn mất tiền | Mutation ở ngoài ctx hoặc Spring proxy/manager sai |
-| Two-transaction test bị deadlock | Barrier chặn cả retry attempts |
-| Test PASS riêng nhưng fail trong suite | Key collision/context cache/cleanup |
-| Reactive test không chạy | Publisher chưa subscribe |
+| Docker fails to start | Runtime/permissions/CI setup |
+| Container running, transaction fails immediately | KV service, replica durability, RBAC |
+| `DurabilityImpossibleException` | Single node with incompatible bucket replicas |
+| Collection not found | Fixture didn't provision or manifest not usable yet |
+| `TransactionExpired` | Contention/retry timeout or insufficient resources |
+| `TransactionCommitAmbiguous` | Commit point uncertain; must reconcile |
+| Plain KV right after success sees stale document | Unstaging not yet finished |
+| Rollback test still loses money | Mutation outside `ctx` or wrong Spring proxy/manager |
+| Two-transaction test deadlocks | Barrier blocking retry attempts too |
+| Passes alone, fails in suite | Key collisions / context cache / cleanup |
+| Reactive test does not run | Publisher unsubscribed |
 
-**CI skip integration do thiếu Docker không phải PASS.** Cần phân biệt build/unit test xanh với bằng chứng persistence transaction thực sự đã chạy.
+**CI skipping integration tests due to missing Docker is NOT a PASS.** Distinguish green builds/unit tests from actual persistence transaction execution evidence.
 
-## 16. Bài thực hành: đặt hàng và trừ tồn kho atomically
+## 16. Practice Exercise: Atomic Order Placement and Stock Deduction
 
-Ứng dụng có:
+An application has:
 
 ~~~text
 Bucket: shop_it
@@ -1339,37 +1339,37 @@ Scope: commerce
 Collection: stocks
 Collection: orders
 Collection: order_requests (idempotency)
-Key Stock: it::<runId>::stock::coffee250
-Key Order: it::<runId>::order::<orderId>
-Key Request: it::<runId>::request::<requestId>
+Stock key: it::<runId>::stock::coffee250
+Order key: it::<runId>::order::<orderId>
+Request key: it::<runId>::request::<requestId>
 ~~~
 
-Stock ban đầu:
+Initial stock:
 
 ~~~json
 {"sku": "coffee250", "available_units": 5}
 ~~~
 
-Đơn hàng:
+Order:
 
 ~~~json
 {"sku": "coffee250", "quantity": 2, "status": "CONFIRMED"}
 ~~~
 
-### 16.1. Các yêu cầu kiểm thử
+### 16.1. Test Requirements
 
-1. Tạo cluster test một node với bucket durability phù hợp và collections đã provision.
-2. **Commit success:** tạo Order quantity=2 và Stock từ 5 còn 3.
-3. **Rollback:** stage trừ Stock rồi throw trước `ctx.insert(Order)`; Stock vẫn 5, Order không tồn tại.
-4. **Business reject:** Order quantity=6 bị từ chối; Stock/Order giữ nguyên.
-5. **Concurrent operations:** hai requests mỗi request quantity=2 với Stock=5; cả hai có thể commit sau retry, Stock còn 1.
-6. **Insufficient after retry:** Stock=3, hai requests quantity=2; chỉ một accepted, Stock còn 1, không âm.
-7. **Replay:** cùng requestId không tạo hai orders hoặc trừ tồn kho hai lần.
-8. **Ambiguous:** adapter phải reconcile marker, không tự debit lại.
-9. **Raw JSON/CAS:** kiểm tra fields và `@Version` nếu dùng Spring Data.
-10. Cleanup theo runId sau khi transaction tasks thực sự đã dừng.
+1. Start a single-node test cluster with compatible bucket durability and provisioned collections.
+2. **Commit success:** create Order `quantity=2` and decrement Stock from 5 to 3.
+3. **Rollback:** stage Stock decrement then throw before `ctx.insert(Order)`; Stock stays 5, Order does not exist.
+4. **Business reject:** Order `quantity=6` rejected; Stock/Order unchanged.
+5. **Concurrent operations:** two requests of `quantity=2` with `Stock=5`; both can commit after retry, leaving `Stock=1`.
+6. **Insufficient after retry:** `Stock=3`, two requests of `quantity=2`; only one accepted, `Stock=1`, never negative.
+7. **Replay:** identical `requestId` does not create two orders or deduct stock twice.
+8. **Ambiguous:** adapter reconciles marker without blindly debiting again.
+9. **Raw JSON/CAS:** inspect fields and `@Version` if using Spring Data.
+10. Clean up by `runId` after transaction tasks have genuinely stopped.
 
-### 16.2. Skeleton giao dịch
+### 16.2. Transaction Skeleton
 
 ~~~java
 var stocks = cluster.bucket("shop_it")
@@ -1396,69 +1396,66 @@ TransactionResult tx = cluster.transactions().run(ctx -> {
 });
 ~~~
 
-`stockKey`, `orderKey`, `sku` và `quantity` phải được xác định **trước lambda**. Không generate orderKey ngẫu nhiên trong mỗi retry attempt. Skeleton chưa có request marker, vì vậy muốn hỗ trợ replay an toàn phải bổ sung `order_requests` vào cùng transaction.
+`stockKey`, `orderKey`, `sku`, and `quantity` must be determined **before the lambda**. Never generate a random `orderKey` inside each retry attempt. This skeleton lacks a request marker, so safe replay support requires adding `order_requests` into the same transaction.
 
-### 16.3. Tự kiểm tra
+### 16.3. Self-Check
 
-1. **Hai lệnh repository.save liên tiếp mặc định atomic?** Không.
-2. **Transaction lambda có thể chạy lại?** Có, với các lỗi transient phù hợp.
-3. **ATR lưu gì?** Metadata attempts/commit state.
-4. **Staged mutation đã committed chưa?** Chưa.
-5. **`unstagingComplete=false` có nghĩa rollback?** Không.
-6. **TransactionFailed cho biết gì?** Không đạt commit point.
-7. **Expired khác ambiguous thế nào?** Expired trước commit, ambiguous chưa biết.
-8. **Vì sao single-node cần chú ý replicas?** Transaction dùng durable writes.
-9. **Được direct `collection.upsert` bên trong transaction lambda không?** Không để thao tác tham gia transaction.
-10. **Có thể CREATE INDEX trong lambda?** Không.
-11. **HTTP charge trong lambda có an toàn với retry?** Không.
-12. **Barrier nên chặn attempt nào?** Lần đầu, không chặn tất cả retries.
-13. **Rollback chỉ assert exception đủ không?** Không, phải kiểm tra toàn bộ state.
-14. **Success chỉ assert tổng tiền đủ không?** Không, từng ví/operation cũng phải đúng.
-15. **@Transactional cần Spring proxy?** Có theo proxy-based Spring AOP.
-16. **Self-invocation có đi qua proxy?** Không.
-17. **Reactive transaction cần subscribe?** Có.
-18. **Commit ambiguous có thể tự chuyển tiền lại?** Không, cần reconcile.
-19. **CAS một document có thay multi-document transaction không?** Không.
-20. **CI skip test khi thiếu Docker có phải integration PASS không?** Không.
+1. **Are two consecutive `repository.save` calls atomic by default?** No.
+2. **Can a transaction lambda execute multiple times?** Yes, on eligible transient errors.
+3. **What does the ATR store?** Attempt/commit-state metadata.
+4. **Is a staged mutation committed yet?** No.
+5. **Does `unstagingComplete=false` mean rollback?** No.
+6. **What does `TransactionFailed` tell us?** The commit point was not reached.
+7. **How does Expired differ from Ambiguous?** Expired did not reach commit; Ambiguous is unknown.
+8. **Why do single-node tests need attention to replicas?** Transactions perform durable writes.
+9. **Can you call `collection.upsert` directly inside a transaction lambda?** No, if the operation must participate in the transaction.
+10. **Can `CREATE INDEX` run inside a lambda?** No.
+11. **Is an HTTP payment charge inside a lambda retry-safe?** No.
+12. **Which attempt should a test barrier hold?** Only the first attempt, never all retries.
+13. **Is asserting an exception enough for a rollback test?** No; inspect all involved state.
+14. **Is asserting the total balance enough for a commit test?** No; check each wallet/operation too.
+15. **Does `@Transactional` require a Spring proxy?** Yes, under proxy-based Spring AOP.
+16. **Does self-invocation go through the proxy?** No.
+17. **Do reactive transactions require subscribing?** Yes.
+18. **Can an ambiguous commit automatically re-transfer funds?** No; reconcile first.
+19. **Does single-document CAS replace multi-document transactions?** No.
+20. **Does CI skipping tests without Docker count as an integration PASS?** No.
 
-## 17. Checklist trước khi hoàn tất
+## 17. Pre-Completion Checklist
 
-- [ ] Couchbase Server test thật, image/SDK/Testcontainers/Spring versions tương thích.
-- [ ] Bucket durability/quorum phù hợp với số nodes.
-- [ ] Scope/collection tồn tại và readiness có timeout.
-- [ ] Không dùng tài nguyên hoặc secrets production.
-- [ ] Mọi KV mutations trong SDK transaction dùng `ctx`.
-- [ ] Không gửi HTTP/Kafka side effects trong lambda.
-- [ ] Success test kiểm tra cả hai ví và tổng invariant.
-- [ ] Rollback test gây lỗi sau một staged mutation rồi kiểm tra tất cả states.
-- [ ] Không nhầm TransactionFailed/Expired với CommitAmbiguous.
-- [ ] Phân biệt commit point và hoàn tất unstaging.
-- [ ] Retry test tạo real conflict, không giả định attempts exact.
-- [ ] Barrier không giữ các retry attempts chờ vô hạn.
-- [ ] Idempotency/reconciliation dùng operation marker khi có request replay.
-- [ ] Spring @Transactional test kiểm tra đúng proxy và transaction manager.
-- [ ] Không mặc định rollbackFor như JPA khi chưa xác minh Spring Data version.
-- [ ] Reactive test/cleanup được subscribe.
-- [ ] Cleanup owned keys sau khi tất cả workers ngừng.
-- [ ] CI phân loại hạ tầng, conflict, business failure và ambiguous.
-- [ ] Không coi one-node test là phép chứng minh failover/quorum production.
-- [ ] Không can thiệp ATR hoặc transaction XATTR nội bộ.
+- [ ] Real test Couchbase Server with compatible image/SDK/Testcontainers/Spring versions.
+- [ ] Bucket durability/quorum matches node count.
+- [ ] Scopes/collections exist and readiness uses timeouts.
+- [ ] Zero production resources or secrets used.
+- [ ] All KV mutations inside SDK transactions go through `ctx`.
+- [ ] Zero HTTP/Kafka side effects inside the lambda.
+- [ ] Commit tests verify both wallets and the conservation invariant.
+- [ ] Rollback tests fail after a staged mutation and verify all states remain unchanged.
+- [ ] Never confuse `TransactionFailed`/`Expired` with `CommitAmbiguous`.
+- [ ] Distinguish commit point from unstaging completion.
+- [ ] Retry tests create real contention without asserting exact attempt counts.
+- [ ] Barriers never block retry attempts indefinitely.
+- [ ] Idempotency/reconciliation uses an operation marker when requests replay.
+- [ ] Spring `@Transactional` tests verify both the proxy and the right transaction manager.
+- [ ] Never assume JPA-identical `rollbackFor` semantics without verifying your Spring Data version.
+- [ ] Reactive tests and cleanup are subscribed.
+- [ ] Owned keys are cleaned up only after all workers stop.
+- [ ] CI classifies infrastructure, conflict, business failure, and ambiguous outcomes separately.
+- [ ] Never treat single-node tests as proof of production failover/quorum.
+- [ ] Never manually tamper with internal ATRs or transaction XATTRs.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Couchbase Java SDK — Using Transactions](https://docs.couchbase.com/java-sdk/current/howtos/distributed-acid-transactions-from-the-sdk.html): ctx methods, retry và transactions API.
+- [Couchbase Java SDK — Using Transactions](https://docs.couchbase.com/java-sdk/current/howtos/distributed-acid-transactions-from-the-sdk.html): `ctx` methods, retries, and the transactions API.
 - [Couchbase Java SDK — Transaction Concepts](https://docs.couchbase.com/java-sdk/current/concept-docs/transactions.html): ATR, staging, commit/rollback, cleanup.
-- [Couchbase Java SDK — Error Handling](https://docs.couchbase.com/java-sdk/current/concept-docs/transactions-error-handling.html): failed/expired/ambiguous và unstaging.
-- [Couchbase Java SDK — Transactions API](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/transactions/Transactions.html): run lambda/options.
-- [Couchbase Server — Transactions](https://docs.couchbase.com/server/current/learn/data/transactions.html): topology và replica prerequisites.
+- [Couchbase Java SDK — Error Handling](https://docs.couchbase.com/java-sdk/current/concept-docs/transactions-error-handling.html): failed/expired/ambiguous and unstaging.
+- [Couchbase Java SDK — Transactions API](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/transactions/Transactions.html): `run` lambdas/options.
+- [Couchbase Server — Transactions](https://docs.couchbase.com/server/current/learn/data/transactions.html): topology and replica prerequisites.
 - [Couchbase Server — Durability](https://docs.couchbase.com/server/current/learn/data/durability.html): durable writes, quorum/replicas.
-- [Spring Data Couchbase — Transactions](https://docs.spring.io/spring-data/couchbase/reference/couchbase/transactions.html): @Transactional, managers/operators.
-- [Spring Data Couchbase — Entity Mapping](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): @Version Long, mapping.
+- [Spring Data Couchbase — Transactions](https://docs.spring.io/spring-data/couchbase/reference/couchbase/transactions.html): `@Transactional`, managers/operators.
+- [Spring Data Couchbase — Entity Mapping](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): `@Version Long`, mapping.
 - [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): repository operations.
-- [Testcontainers Java — Couchbase Module](https://java.testcontainers.org/modules/databases/couchbase/): CouchbaseContainer và BucketDefinition.
-- [Testcontainers Java — JUnit Jupiter](https://java.testcontainers.org/test_framework_integration/junit_5/): @Container lifecycle.
-- [Spring Boot — Testcontainers](https://docs.spring.io/spring-boot/reference/testing/testcontainers.html): @ServiceConnection.
-- [Project Reactor — StepVerifier](https://projectreactor.io/docs/test/release/reference/): test reactive publishers.
-
-
-
+- [Testcontainers Java — Couchbase Module](https://java.testcontainers.org/modules/databases/couchbase/): `CouchbaseContainer` and `BucketDefinition`.
+- [Testcontainers Java — JUnit Jupiter](https://java.testcontainers.org/test_framework_integration/junit_5/): `@Container` lifecycle.
+- [Spring Boot — Testcontainers Support](https://docs.spring.io/spring-boot/reference/testing/testcontainers.html): `@ServiceConnection`.
+- [Project Reactor — StepVerifier](https://projectreactor.io/docs/test/release/reference/): testing reactive publishers.

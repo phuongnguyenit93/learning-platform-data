@@ -1,49 +1,49 @@
-# Phân quyền và tenant ở ranh giới dịch vụ
+# Authorization and Tenant Isolation at Service Boundaries
 
-## 1. Bài toán: đăng nhập đúng vẫn có thể đọc sai dữ liệu
+## 1. The Problem: A Valid Login Can Still Read the Wrong Data
 
-Một nền tảng bán hàng cung cấp API cho nhiều cửa hàng (*tenant*). Người dùng của cửa hàng A gọi:
+A sales platform exposes APIs to multiple stores (*tenants*). A user from store A calls:
 
 ```http
 GET /api/orders/order-482?tenantId=store-B
 Authorization: Bearer <access-token-of-user-in-store-A>
 ```
 
-Người dùng đã đăng nhập hợp lệ, nhưng điều đó **không có nghĩa** họ được xem đơn của `store-B`. Nếu Controller chuyển thẳng `tenantId` và `orderId` sang `repository.findById`, hoặc Service chỉ kiểm tra “đã authenticated”, ứng dụng có thể mắc lỗi **Broken Object Level Authorization (BOLA/IDOR)**.
+The user is validly authenticated, yet that **does not mean** they are permitted to view `store-B`'s order. If the Controller forwards `tenantId` and `orderId` straight to `repository.findById`, or if the Service checks only "is authenticated," the application suffers from **Broken Object Level Authorization (BOLA/IDOR)**.
 
-Những biến thể khó phát hiện hơn:
+Subtler variants include:
 
-- `GET /api/orders` trả đúng 20 đơn thuộc cửa hàng A, nhưng `totalElements` tính trên **toàn cluster** làm lộ số đơn của B.
-- Bộ lọc động ghép `tenantId = A AND status = PAID OR status = SHIPPED`; nhánh `OR` có thể đưa đơn của B vào kết quả.
-- `DELETE /api/orders/{id}` dùng `deleteById` theo ID đoán được mà không đọc và kiểm tra owner.
-- Một event từ queue mang `tenantId` chưa được kiểm chứng khiến background worker ghi vào collection hoặc cache của tenant khác.
-- Một người là thành viên hai tenant có thể **chủ động chuyển tenant đang làm việc**, nhưng client không thể tự cấp quyền đối với tenant thứ ba.
-- Document đúng tenant nhưng thuộc **khách hàng/chi nhánh khác** mà actor không được xem.
+- `GET /api/orders` returns 20 orders belonging to store A, yet `totalElements` counts **cluster-wide**, leaking store B's order volume.
+- Dynamic filters build `tenantId = A AND status = PAID OR status = SHIPPED`; the `OR` branch leaks store B's orders.
+- `DELETE /api/orders/{id}` calls `deleteById` on a guessable ID without reading and checking the owner.
+- A queue event carries an unverified `tenantId`, tricking a background worker into writing to another tenant's collection or cache.
+- A user belonging to two tenants can **actively switch working tenants**, yet the client must never grant itself access to a third tenant.
+- A document belongs to the right tenant but to **another customer or branch** the actor is not authorized to view.
 
-Bài học thuộc chương **Thiết kế ứng dụng** trong module **SPRING_DATA_COUCHBASE**: xây dựng tầng truy cập Couchbase với document mapping, repository, `CouchbaseTemplate`, SQL++, tổ chức bucket/scope/collection, chỉ mục, TTL, CAS, giao dịch và reactive. Trọng tâm là đặt **authentication, authorization, tenant selection và data-scoping** ở đúng ranh giới, đồng thời bảo vệ **mọi đường đọc/ghi**.
+This lesson belongs to the **Application Design** chapter in **SPRING_DATA_COUCHBASE**: building the Couchbase access layer with document mapping, repositories, `CouchbaseTemplate`, SQL++, bucket/scope/collection layout, indexes, TTL, CAS, transactions, and reactive APIs. Here we focus on placing **authentication, authorization, tenant selection, and data scoping** at the right boundaries while protecting **every read and write path**.
 
-**Mục tiêu học tập:**
+**Learning objectives:**
 
-1. Phân biệt xác thực danh tính, kiểm tra quyền nghiệp vụ và phân vùng dữ liệu theo tenant.
-2. Thiết kế đường đi từ principal đáng tin cậy tới `AuthorizedTenantScope` và application service.
-3. Tránh IDOR qua `findById`, `deleteById`, `@Query`, `CouchbaseTemplate`, raw SQL++, count, pagination và JOIN.
-4. Đối chiếu các mô hình multi-tenancy trong Couchbase, phạm vi RBAC và cách chọn keyspace an toàn.
-5. Tích hợp CAS, transaction, TTL, soft delete và outbox mà không bỏ sót điều kiện phân quyền.
-6. Hiểu cách truyền security/tenant context trong reactive pipeline và background job.
-7. Kiểm thử cross-tenant access, resource ownership, cache leakage, query injection và concurrent requests.
+1. Distinguish identity authentication, business permission checks, and tenant data partitioning.
+2. Design the flow from a trusted principal to `AuthorizedTenantScope` and application services.
+3. Prevent IDOR across `findById`, `deleteById`, `@Query`, `CouchbaseTemplate`, raw SQL++, counts, pagination, and JOINs.
+4. Compare Couchbase multi-tenancy models, RBAC scopes, and safe keyspace selection.
+5. Integrate CAS, transactions, TTL, soft deletes, and outbox without omitting authorization predicates.
+6. Propagate security and tenant context cleanly in reactive pipelines and background jobs.
+7. Test cross-tenant access, resource ownership, cache leakage, query injection, and concurrent requests.
 
-> **Phạm vi:** Ví dụ dùng Java 17+, Spring Security hiện đại, Spring Data Couchbase và Java SDK 3.x với phiên bản tương thích. Những class minh họa ở package khác nhau cần đặt trong các file Java riêng. Bài tập trung vào **application design**; JWT validation, chính sách identity provider và authorization provider cụ thể phải được cấu hình, kiểm thử theo hệ thống đang triển khai.
+> **Scope:** Examples use Java 17+, modern Spring Security, Spring Data Couchbase, and Java SDK 3.x with compatible versions. Illustrative classes in separate packages belong in separate Java files. This lesson focuses on **application design**; JWT validation, identity providers, and concrete authorization policies must be configured and tested for your deployment.
 
-## 2. Bốn lớp bảo vệ không được gộp làm một
+## 2. Four Protective Layers That Must Not Collapse Into One
 
-| Lớp | Câu hỏi phải trả lời | Ví dụ kiểm tra | Cơ chế không thay thế được nó |
+| Layer | Question to answer | Example checks | What cannot replace it |
 | --- | --- | --- | --- |
-| **Authentication** | Người gọi thực sự là ai? | JWT signature, issuer, audience, expiry, principal | Chỉ có `tenantId` trong body |
-| **Tenant authorization** | Actor có được thao tác trong tenant đang chọn? | Membership/role còn hiệu lực, service identity được cấp | Document có field `tenant_id` |
-| **Resource authorization** | Actor được xem/sửa **đơn cụ thể** nào trong tenant? | Ownership, team, branch, policy/state | Quyền truy cập bucket/scope |
-| **Storage authorization** | Backend credential được phép làm gì với Couchbase? | RBAC quyền read/write/query trên keyspace cần thiết | `@PreAuthorize` ở HTTP |
+| **Authentication** | Who is the caller really? | JWT signature, issuer, audience, expiry, principal | A `tenantId` in request body |
+| **Tenant authorization** | May the actor operate in the selected tenant? | Active membership/roles, granted service identity | A `tenant_id` field on documents |
+| **Resource authorization** | Which **specific orders** in the tenant may the actor read/edit? | Ownership, team, branch, policy/state | Bucket/scope access privileges |
+| **Storage authorization** | What is the backend credential allowed to do in Couchbase? | RBAC read/write/query privileges on required keyspaces | HTTP `@PreAuthorize` |
 
-Một ứng dụng có RBAC chặt ở Couchbase nhưng dùng **một service account có quyền đọc mọi document** vẫn phải kiểm tra tenant/owner trong application. Ngược lại, một Service có policy tốt nhưng credential database quá rộng làm tăng tác động nếu xuất hiện injection hoặc credential leak.
+An app with tight Couchbase RBAC that connects via **one service account able to read all documents** must still enforce tenant and owner checks in the application. Conversely, a Service with sound policies backed by an overly broad database credential magnifies blast radius if injection or credential leaks happen.
 
 ```mermaid
 flowchart TB
@@ -59,27 +59,27 @@ flowchart TB
     RBAC -. "Storage guardrail" .-> DATA
 ```
 
-### 2.1. Thông tin đã xác thực khác thông tin do client *yêu cầu*
+### 2.1. Authenticated Information Differs From Client-*Requested* Information
 
-Giả sử API cho phép người dùng đổi cửa hàng đang thao tác bằng header:
+Suppose an API lets users switch active stores via a header:
 
 ```http
 X-Tenant-ID: store-02
 ```
 
-Header đó chỉ là **requested tenant**, không phải bằng chứng user có quyền. Server cần:
+That header is only the **requested tenant**, never proof of permission. The server must:
 
-1. Xác thực token/session và nhận diện actor từ nguồn đáng tin.
-2. Kiểm tra actor hiện là thành viên/được ủy quyền với `store-02`.
-3. Kiểm tra action cụ thể, ví dụ `ORDER_READ`, `ORDER_DELETE`, `CUSTOMER_EXPORT`.
-4. Với thao tác theo document, kiểm tra tiếp **owner, branch, customer, trạng thái**.
-5. Tạo một scope nội bộ đã được xác minh và truyền nó đến Service/repository adapter.
+1. Authenticate the token/session and extract the actor from a trusted source.
+2. Verify the actor holds active membership/authorization for `store-02`.
+3. Verify the specific action, such as `ORDER_READ`, `ORDER_DELETE`, or `CUSTOMER_EXPORT`.
+4. For document-level actions, further check **owner, branch, customer, and state**.
+5. Construct a verified internal scope and pass it to Services and repository adapters.
 
-Nếu token có danh sách `tenants` hoặc `roles`, chỉ tin claim **sau khi** token được kiểm tra cryptographic signature/issuer/audience/expiry và claim contract. Tùy yêu cầu thu hồi quyền tức thì, membership/role trong token có thể đã cũ: cần policy lookup hoặc cache có TTL/invalidations và kiểm tra token lifetime.
+If tokens carry `tenants` or `roles` claims, trust those claims **only after** verifying cryptographic signature, issuer, audience, expiry, and claim contracts. Depending on immediate revocation needs, claims in tokens can go stale; use policy lookups or short-TTL caches with invalidations alongside token lifetimes.
 
-### 2.2. Vai trò không tự cấp quyền trên mọi tài nguyên
+### 2.2. Roles Do Not Automatically Grant Access to Every Resource
 
-Người dùng có `role=MANAGER` trong cửa hàng A chưa chắc được xem customer VIP do một bộ phận khác quản lý. Có thể cần:
+A user with `role=MANAGER` in store A is not necessarily allowed to inspect VIP customers managed by another department. You may need:
 
 ```text
 allow(actor, READ_ORDER, order) =
@@ -91,22 +91,22 @@ allow(actor, READ_ORDER, order) =
          OR order.branchId IN actor.allowedBranchIds)
 ```
 
-Đây là kết hợp **RBAC** (role/action) và **ABAC** (thuộc tính actor/resource). Chính sách phải có **mặc định từ chối** (*deny by default*) và mọi thuộc tính quyền phải đến từ authority đáng tin. Không tin `allowedCustomerIds` được gửi trong query string chỉ vì nó có dạng `List<String>`.
+This combines **RBAC** (roles/actions) and **ABAC** (actor/resource attributes). Policies must **deny by default**, and every entitlement attribute must come from a trusted authority. Never trust `allowedCustomerIds` passed in a query string merely because it parses as `List<String>`.
 
-## 3. Tenant được phân tách ở đâu trong Couchbase?
+## 3. Where Are Tenants Isolated in Couchbase?
 
-Không có một chiến lược tổ chức tenant tối ưu cho mọi ứng dụng. Các phương án:
+No single tenant layout is optimal for all applications. Common options:
 
-| Mô hình | Tổ chức dữ liệu | Điểm mạnh | Trách nhiệm / giới hạn |
+| Model | Data layout | Strengths | Responsibilities / limits |
 | --- | --- | --- | --- |
-| **Shared collection, tenant field** | Tất cả `orders` trong `shop.sales.orders`, có `tenant_id` | Đơn giản, thuận tiện phân tích và scale nhiều tenant nhỏ | Phải lọc tenant ở **mọi** query/KV path; index có tenant prefix |
-| **Collection per tenant** | `tenantA.orders`, `tenantB.orders` trong scope được cấu hình | Có thể cấp RBAC theo collection và điều phối lưu trữ | Số lượng collection/DDL/connection, routing, migrations và giới hạn cluster |
-| **Scope/bucket per tenant** | Mỗi tenant có keyspace riêng | Isolation, quota/operability tùy yêu cầu | Tốn quản trị, số keyspace, index, credential/cluster topology |
-| **Cluster per tenant/tenant group** | Cluster riêng | Isolation mạnh hơn ở ranh giới vận hành | Chi phí, deployment, backup, routing và multi-region |
+| **Shared collection, tenant field** | All `orders` in `shop.sales.orders` with `tenant_id` | Simple, convenient for analytics and scaling many small tenants | Must filter by tenant on **every** query/KV path; indexes carry tenant prefix |
+| **Collection per tenant** | `tenantA.orders`, `tenantB.orders` in a configured scope | Supports per-collection RBAC and storage isolation | Collection counts, DDL/connections, routing, migrations, cluster limits |
+| **Scope/bucket per tenant** | Dedicated keyspace per tenant | Stronger isolation, quotas, and operability per tenant | Admin overhead, keyspace/index counts, credential/cluster topology |
+| **Cluster per tenant / group** | Separate clusters | Stronger isolation at operational boundaries | Cost, deployment, backups, routing, multi-region overhead |
 
-Trong **shared collection**, Couchbase RBAC trên `shop.sales.orders` không tự giới hạn một credential ở `tenant_id = store-01`. App cần predicate và key validation. Trong mô hình nhiều collection, truy cập collection sai vẫn có thể lộ dữ liệu nếu selector được client điều khiển mà không xác thực quyền.
+In a **shared collection**, Couchbase RBAC on `shop.sales.orders` does not restrict a credential to `tenant_id = store-01`. Applications still need predicates and key validation. In multi-collection models, querying the wrong collection can still leak data if selectors are client-controlled without authorization.
 
-### 3.1. Scope/collection không đồng nghĩa tenant
+### 3.1. Scope and Collection Do Not Equal Tenant
 
 ```java
 @Document
@@ -117,18 +117,18 @@ public class OrderDocument {
 }
 ```
 
-Hai annotation trên chỉ xác định **keyspace mapping**, không tự inject filter `tenantId` vào `findAll` hay `findById`. Nếu mọi tenant chung collection `orders`, chúng vẫn cần tenant predicate và ID validation.
+These two annotations specify **keyspace mapping** only; they do not inject `tenantId` filters into `findAll` or `findById`. When tenants share the `orders` collection, you still need tenant predicates and ID validation.
 
-### 3.2. Không cho client tự định danh keyspace trong SQL++
+### 3.2. Never Let Clients Choose Keyspace Identifiers in SQL++
 
 ```java
-// KHÔNG NÊN:
+// DO NOT DO THIS:
 String collection = request.getParameter("collection");
 String sql = "SELECT * FROM `shop`.`sales`.`"
         + collection + "` WHERE ...";
 ```
 
-SQL++ named parameters bind **giá trị**, không tự thay các thành phần identifier/keyspace. Chọn tenant-specific keyspace qua **mapping/registry được server quản lý**, sau khi membership/authorization được kiểm chứng, và chỉ chấp nhận identifier nằm trong allowlist đã triển khai:
+SQL++ named parameters bind **values**, not keyspace identifiers. Select tenant-specific keyspaces through a **server-managed mapping/registry** after membership and authorization succeed, accepting only allowlisted deployed identifiers:
 
 ```text
 requestedTenant: "store-02" (untrusted selection)
@@ -139,23 +139,23 @@ bucket/scope/collection + CouchbaseClientFactory/template
        ↓ prepared query, bound values
 ```
 
-Không xây tên bucket/collection bằng cách thay bất kỳ chuỗi client nào vào query; cần kiểm tra cả thao tác tenant move/migrate, rename scope và các tenant đã bị ngưng hoạt động.
+Never build bucket or collection names by concatenating client strings into queries; also handle tenant moves/migrations, scope renames, and suspended tenants.
 
-### 3.3. ID phân vùng tenant để giảm nhầm key, không dùng làm authorization
+### 3.3. Tenant-Prefixed IDs Reduce Key Collisions, Not Authorization Risks
 
-Ví dụ một document ID có namespace:
+Example namespaced document ID:
 
 ```text
 order::store-01::ORD-1024
 ```
 
-ID chứa tenant giúp routing, audit và tránh đụng key giữa tenant trong cùng collection. Nhưng prefix **không phải chứng minh quyền**: client có thể đoán hoặc tự tạo `order::store-02::ORD-1024`. Sau KV get vẫn cần đối chiếu tenant trong body và quyền theo resource.
+Including the tenant in the ID aids routing, auditing, and preventing key collisions across tenants in a shared collection. Yet prefixes **are not proof of authorization**: clients can guess or submit `order::store-02::ORD-1024`. After KV gets, verify the body's tenant and resource permissions.
 
-Nếu tenant ID hoặc business ID chứa dấu phân tách, dùng format canonical/length-prefix hoặc digest; kiểm tra giới hạn byte ID. Không ghép raw ID tùy ý tạo ambiguity hoặc lộ dữ liệu cá nhân vào document key.
+If tenant IDs or business IDs can contain delimiters, use canonical/length-prefixed encoding or digests and check key byte limits. Never concatenate raw IDs arbitrarily in ways that create ambiguity or leak personal data in document keys.
 
-## 4. Mô hình danh tính và scope được cấp quyền
+## 4. Identity Model and Authorized Scope
 
-Đường đi thiết kế:
+Design flow:
 
 ```text
 Trusted principal ──> tenant selection request
@@ -169,27 +169,27 @@ Trusted principal ──> tenant selection request
                        Data access port
 ```
 
-### 4.1. Những kiểu dữ liệu nên tách riêng
+### 4.1. Types to Keep Separate
 
 ```java
 package com.example.shop.security;
 
 import java.util.Set;
 
-/** Principal đã được authentication framework xác thực. */
+/** Principal already verified by the authentication framework. */
 public record AuthenticatedActor(
         String subjectId,
         Set<String> globalAuthorities
 ) {
     public AuthenticatedActor {
         if (subjectId == null || subjectId.isBlank()) {
-            throw new IllegalArgumentException("subjectId rỗng");
+            throw new IllegalArgumentException("Blank subjectId");
         }
         globalAuthorities = Set.copyOf(globalAuthorities);
     }
 }
 
-/** Kết quả kiểm tra membership/role trong tenant, không phải HTTP DTO. */
+/** Result of tenant membership/role checks, not an HTTP DTO. */
 public record AuthorizedTenantScope(
         String tenantId,
         String actorId,
@@ -199,7 +199,7 @@ public record AuthorizedTenantScope(
     public AuthorizedTenantScope {
         if (tenantId == null || tenantId.isBlank()
                 || actorId == null || actorId.isBlank()) {
-            throw new IllegalArgumentException("Scope không hợp lệ");
+            throw new IllegalArgumentException("Invalid scope");
         }
         permittedActions = Set.copyOf(permittedActions);
         permittedBranches = Set.copyOf(permittedBranches);
@@ -207,11 +207,11 @@ public record AuthorizedTenantScope(
 }
 ```
 
-Đặt **hai public record trong hai file Java riêng**. Đây là kiểu dữ liệu cho application, không phải security mechanism: ai cũng có thể `new AuthorizedTenantScope(...)` trong cùng ứng dụng nếu API cho phép. **Độ tin cậy đến từ việc Service chỉ nhận scope qua authorization gateway và không expose đường vòng**; có thể hạn chế constructor/package visibility, dùng opaque capability có factory được kiểm soát hoặc luôn kiểm tra policy tại điểm dùng, tùy mức đe dọa.
+Place **both public records in separate Java files**. These are application data types, not security barriers by themselves: code inside the same application could invoke `new AuthorizedTenantScope(...)` if left open. **Trust comes from Services accepting scopes only via the authorization gateway with no bypass paths**; restrict constructor/package visibility, use an opaque capability factory, or re-verify policies at enforcement points depending on your threat model.
 
-`globalAuthorities` không tự biến thành quyền trên mọi tenant. `permittedActions` và `permittedBranches` phải là **kết quả policy**, không sao chép request body của user.
+`globalAuthorities` never grant blanket permissions across every tenant. `permittedActions` and `permittedBranches` must come from **policy evaluation**, never copied from user request bodies.
 
-### 4.2. Tenant policy port
+### 4.2. Tenant Policy Port
 
 ```java
 package com.example.shop.security;
@@ -224,19 +224,19 @@ public interface TenantMembershipPolicy {
 }
 ```
 
-Implementation truy vấn authoritative membership/role store hoặc permission service có chính sách cache/TTL rõ ràng. Nó phải:
+Implementations query an authoritative membership/role store or permission service with explicit cache/TTL policies. They must:
 
-- Từ chối tenant không tồn tại, bị suspend hoặc actor không còn membership.
-- Từ chối action không thuộc quyền của actor trong tenant đó.
-- Xác nhận actor đang hoạt động, không chỉ thuộc danh sách role cũ trong token.
-- Trả branch/customer constraints cần thiết để truy vấn dữ liệu trước pagination.
-- Ghi audit những denial quan trọng mà không lộ token/PII.
+- Reject nonexistent or suspended tenants, or actors lacking active membership.
+- Reject actions outside the actor's permissions in that tenant.
+- Verify the actor is currently active, not merely relying on stale roles inside a token.
+- Return branch/customer constraints required to filter data prior to pagination.
+- Audit significant denials without logging tokens or PII.
 
-Nếu actor được quyền quản trị **nhiều tenant**, mỗi request vẫn cần một **scope tenant tường minh** hoặc một authorization cho cross-tenant report riêng. Đừng biến `role=SUPER_ADMIN` thành điều kiện `WHERE 1=1` trong query dành cho người dùng thường.
+If an actor administers **multiple tenants**, each request still requires an **explicit tenant scope** or a dedicated cross-tenant reporting authorization. Never turn `role=SUPER_ADMIN` into `WHERE 1=1` inside normal user queries.
 
-## 5. Chọn tenant ở HTTP boundary: yêu cầu khác quyền
+## 5. Selecting Tenant at the HTTP Boundary: Request vs. Permission
 
-Ví dụ dùng Spring MVC và một Resource Server có JWT hợp lệ do Spring Security kiểm tra:
+Example using Spring MVC and a Resource Server validating JWTs via Spring Security:
 
 ```java
 package com.example.shop.orders.api;
@@ -274,7 +274,7 @@ public class OrderController {
 }
 ```
 
-`OrderSearchResponse` là DTO API do dự án định nghĩa, **không phải entity Couchbase**. `JwtActorMapper` cũng là component ứng dụng; nó chỉ chuyển từ một `Authentication` đã được Spring Security xác thực. Ví dụ an toàn ở phía mapper:
+`OrderSearchResponse` is a project-defined API DTO, **not a Couchbase entity**. `JwtActorMapper` is an application component converting an `Authentication` already verified by Spring Security. Safe mapper example:
 
 ```java
 package com.example.shop.security;
@@ -290,7 +290,7 @@ public class JwtActorMapper {
         if (!(authentication instanceof JwtAuthenticationToken jwt)
                 || !authentication.isAuthenticated()) {
             throw new IllegalArgumentException(
-                    "Chưa có principal JWT đã xác thực");
+                    "No authenticated JWT principal");
         }
         var authorities = jwt.getAuthorities().stream()
                 .map(a -> a.getAuthority())
@@ -301,39 +301,39 @@ public class JwtActorMapper {
 }
 ```
 
-**Điều kiện tiên quyết quan trọng:** `Authentication` chỉ đáng tin nếu filter chain đã cấu hình **JWT resource server verification** (chữ ký/JWKS, issuer, audience, expiry, thuật toán được chấp nhận, policy revocation khi cần). Mã mapper không tự thực hiện cryptographic validation. Cấu hình JWT issuer/audience là phần security configuration bắt buộc, nhưng không nên nhúng secret vào tutorial hay dựa vào một token decode thuần túy.
+**Critical prerequisite:** `Authentication` is trustworthy only if the filter chain enforces **JWT resource server verification** (signature/JWKS, issuer, audience, expiry, accepted algorithms, and revocation policy where required). Mapper code does not perform cryptographic validation itself. Configuring JWT issuer/audience is mandatory security configuration—never hardcode secrets or rely on unverified Base64 token decoding.
 
-### 5.1. Bảo vệ endpoint không đủ để bảo vệ resource
+### 5.1. Endpoint Security Alone Does Not Protect Resources
 
 ```java
 @PreAuthorize("hasAuthority('SCOPE_orders.read')")
 public OrderSearchResponse list(...) { ... }
 ```
 
-Method security như trên hữu ích để giới hạn **khả năng chung** của user, nhưng chưa trả lời:
+Method security helps gate **coarse capabilities**, yet cannot answer:
 
-- `orders.read` có phải quyền trong `store-01` hay chỉ là scope chung?
-- User có được xem **tất cả** order hay chỉ order trong branch A?
-- User đã bị thu hồi membership từ khi JWT được phát hành?
-- Một `orderId` thuộc tenant B liệu vẫn có thể bị truy xuất?
+- Does `orders.read` apply to `store-01` or is it only a generic OAuth scope?
+- May the user see **all** orders or only branch A's orders?
+- Was the user's membership revoked after the JWT was issued?
+- Could an `orderId` belonging to tenant B still be fetched?
 
-Vì vậy cần **policy cấp tenant/action và policy cấp resource** ở application service, không chỉ một annotation HTTP.
+You still need **tenant/action policies and resource-level policies** in application services, not just HTTP annotations.
 
-### 5.2. Những lựa chọn thiết kế endpoint
+### 5.2. Endpoint Design Choices
 
-| Giao diện | Ý nghĩa của tenant | Cần xác minh |
+| Surface | Tenant meaning | Must verify |
 | --- | --- | --- |
-| `/tenants/{tenantId}/orders` | Tenant được client yêu cầu qua path | Membership/action; path không cấp quyền |
-| `X-Tenant-ID` | Tenant đang chọn trong UI | Membership/action |
-| Tenant trong token claim | Danh tính/tenant được issuer xác nhận tại lúc token phát hành | Chữ ký/issuer/audience, claim freshness và action |
-| Subdomain `store-01.example` | Host routing/tenant selection | Host header/proxy trust, membership |
-| mTLS/service identity | Service-to-service tenant context | Quyền delegation, source attestation, scope cụ thể |
+| `/tenants/{tenantId}/orders` | Tenant requested via path | Membership/action; path grants zero authority |
+| `X-Tenant-ID` | Selected working tenant in UI | Membership/action |
+| Tenant in token claim | Identity/tenant attested by issuer at token mint time | Signature/issuer/audience, claim freshness, action |
+| Subdomain `store-01.example` | Host routing / tenant selection | Host header / proxy trust, membership |
+| mTLS / service identity | Service-to-service tenant context | Delegation authority, source attestation, concrete scope |
 
-**Không lấy mặc định tenant từ một field bất kỳ chỉ vì client gửi nhiều bản sao giống nhau.** Nếu path, header và body đều có tenant, nên chọn **một nguồn selection đã định nghĩa**, kiểm tra các field thừa có thể gây ambiguity, và từ chối trường hợp mâu thuẫn thay vì ưu tiên tùy tiện.
+**Never pick a tenant arbitrarily from one field when clients send multiple copies.** If path, header, and body all carry tenant fields, designate **one authoritative selection source**, validate redundant fields, and reject mismatches rather than picking one arbitrarily.
 
-## 6. Application service là điểm kiểm soát quyền và scope
+## 6. Application Services Are the Checkpoint for Permissions and Scopes
 
-Từ Controller, chuyển actor và **tenant được yêu cầu** sang Service. Service gọi membership policy để cấp scope:
+From the Controller, pass the actor and **requested tenant** to the Service. The Service invokes the membership policy to obtain a scope:
 
 ```java
 package com.example.shop.orders.application;
@@ -367,14 +367,14 @@ public class OrderSearchService {
 
         if (page < 0 || size < 1 || size > 100
                 || (long) page * size > 10_000L) {
-            throw new IllegalArgumentException("Phân trang không hợp lệ");
+            throw new IllegalArgumentException("Invalid pagination");
         }
 
         String status = validateStatus(requestedStatus);
         var matches = orderReads.listVisible(
                 scope, status, PageRequest.of(page, size));
 
-        // Map application read model -> API DTO, không trả OrderDocument.
+        // Map application read model -> API DTO; never return OrderDocument.
         return OrderSearchResponse.from(matches);
     }
 
@@ -382,15 +382,15 @@ public class OrderSearchService {
         if (requested == null) return null;
         return switch (requested) {
             case "NEW", "PAID", "SHIPPED", "CANCELLED" -> requested;
-            default -> throw new IllegalArgumentException("Status sai");
+            default -> throw new IllegalArgumentException("Invalid status");
         };
     }
 }
 ```
 
-`OrderReadPort` là port application; `OrderSearchResponse.from(...)` là mapper minh họa. `membership.authorize` phải kiểm tra cả **actor, tenant, action** và xây ràng buộc branch/customer từ nguồn được cấp quyền. Không tin `scope` chỉ vì nó có kiểu `AuthorizedTenantScope` nếu code khác có thể tự tạo kiểu này.
+`OrderReadPort` is an application port; `OrderSearchResponse.from(...)` is an illustrative mapper. `membership.authorize` must verify **actor, tenant, and action** and construct branch/customer constraints from an authorized source. Never trust `scope` solely because its type is `AuthorizedTenantScope` if untrusted code can instantiate it directly.
 
-### 6.1. Hợp đồng port không có biến “bỏ tenant filter”
+### 6.1. Port Contracts Must Have No "Skip Tenant Filter" Flag
 
 ```java
 package com.example.shop.orders.application;
@@ -419,39 +419,39 @@ public record OrderSummary(
         long totalMinor) {}
 ```
 
-Interface và record ở trên thuộc **hai file Java riêng**. Không thêm boolean `skipTenantFilter` vào method như một đường tắt “dành cho admin”. Với báo cáo cross-tenant thực sự, tạo **port và action riêng** (`CrossTenantOrderReportPort`), cấp service identity/authorization phù hợp và log audit.
+The interface and record belong in **two separate Java files**. Never add a boolean `skipTenantFilter` parameter as an "admin shortcut." For legitimate cross-tenant reporting, create a **separate port and action** (`CrossTenantOrderReportPort`) with dedicated service identities, authorization, and audit logging.
 
-### 6.2. Ràng buộc chi nhánh có thể là tập trống
+### 6.2. Branch Constraints Can Be an Empty Set
 
-Quy tắc ở đây:
+Rule here:
 
 ```text
-scope.permittedActions chứa ORDER_READ_ALL_BRANCHES
-    -> được xem mọi branch trong tenant
+scope.permittedActions contains ORDER_READ_ALL_BRANCHES
+    -> allowed to view all branches in the tenant
 
-ngược lại:
-    -> chỉ được xem order.branchId trong permittedBranches
-       (tập rỗng nghĩa là KHÔNG thấy document nào)
+otherwise:
+    -> allowed to view only order.branchId in permittedBranches
+       (an empty set means ZERO documents visible)
 ```
 
-**Đừng biến tập branch rỗng thành “bỏ điều kiện branch”**: đó là lỗi escalation rất nguy hiểm. Tương tự, `customerIds=[]` từ policy có thể nghĩa là user không có khách hàng nào được xem, không phải “mọi khách hàng”.
+**Never turn an empty branch set into "omit the branch filter"**: that is a severe privilege-escalation bug. Likewise, `customerIds=[]` from policy means the user can see zero customers, not "all customers."
 
-### 6.3. Trả 403 hay 404 cho tài nguyên ngoài phạm vi?
+### 6.3. Return 403 or 404 for Out-of-Scope Resources?
 
-Với yêu cầu truy xuất một ID cụ thể, nhiều hệ thống cố tình trả **404 Not Found** khi tài nguyên không tồn tại **hoặc caller không được phép biết nó tồn tại**, để giảm nguy cơ enumeration. Một số endpoint admin lại chọn 403 với audit chi tiết.
+When fetching a specific ID, many systems intentionally return **404 Not Found** both when a resource does not exist and when **the caller lacks permission to know it exists**, reducing enumeration risk. Some admin endpoints choose `403` with detailed auditing.
 
-Điểm cần bảo đảm:
+Ensure:
 
-- Không đưa tenant ID, customer email hoặc owner khác vào error body.
-- Response timing và lỗi kỹ thuật không giúp dễ dàng dò tài nguyên.
-- Không trả dữ liệu rồi mới kiểm tra permission sau serialization.
-- Có audit nội bộ cho denial để điều tra, nhưng không log nguyên JWT/PII.
+- Never leak tenant IDs, customer emails, or other owners in error bodies.
+- Error timing and technical details do not facilitate resource probing.
+- Never return data and check permissions only after serialization.
+- Log denials internally for investigation without dumping raw JWTs or PII.
 
-API contract quyết định mã HTTP, nhưng **không** thay đổi yêu cầu kiểm tra quyền trước khi trả dữ liệu.
+The API contract chooses the status code, yet **never** changes the requirement to authorize before returning data.
 
-## 7. Entity mapping và định danh an toàn theo tenant
+## 7. Entity Mapping and Safe Tenant-Scoped Identifiers
 
-Một Order trong shared collection `shop.sales.orders`:
+An Order in shared collection `shop.sales.orders`:
 
 ```java
 package com.example.shop.orders.persistence;
@@ -492,15 +492,15 @@ public class OrderDocument {
     private Long version;
 
     public OrderDocument() {}
-    // Constructor/getters/setters mapping cần thiết trong file thật.
+    // Mapping constructors/getters/setters needed in real files.
 }
 ```
 
-**`@Scope` và `@Collection` chỉ chọn keyspace; `@Version` chỉ ánh xạ CAS.** Không annotation nào tự đưa `tenant_id` hoặc `branch_id` vào mọi query/DELETE/UPDATE. Bộ lọc ứng dụng vẫn phải bắt buộc theo policy.
+**`@Scope` and `@Collection` only pick the keyspace; `@Version` only maps CAS.** Neither annotation injects `tenant_id` or `branch_id` into queries, DELETEs, or UPDATEs. Application filters remain mandatory per policy.
 
-### 7.1. Document key có thể ghép tenant và public ID
+### 7.1. Document Keys Can Combine Tenant and Public ID
 
-Ví dụ:
+Example:
 
 ```text
 publicOrderId = ORD-482
@@ -509,7 +509,7 @@ trustedTenant = store-01
 document key = order::store-01::ORD-482
 ```
 
-Chỉ nhận public ID đã validate định dạng và kết hợp với **trusted tenant**:
+Accept only format-validated public IDs combined with the **trusted tenant**:
 
 ```java
 public final class OrderKeys {
@@ -521,30 +521,30 @@ public final class OrderKeys {
                 || !trustedTenant.matches("[A-Za-z0-9_-]{1,64}")
                 || publicOrderId == null
                 || !publicOrderId.matches("[A-Za-z0-9_-]{1,80}")) {
-            throw new IllegalArgumentException("ID sai định dạng");
+            throw new IllegalArgumentException("Invalid ID format");
         }
         return "order::" + trustedTenant + "::" + publicOrderId;
     }
 }
 ```
 
-Ví dụ giả định policy tenant ID chỉ cho ký tự ASCII không có dấu `::`. Với tenant ID UUID hoặc Unicode, phải định nghĩa encoding/canonicalization khác. Không biến việc giữ prefix đúng thành “mặc nhiên an toàn”: **sau khi đọc document phải so `doc.tenantId` và quyền owner/branch** vì dữ liệu có thể bị ghi sai, migrate nhầm hoặc bị sửa bởi một đường ghi legacy.
+This example assumes tenant IDs allow only ASCII characters without `::`. For UUID or Unicode tenant IDs, define explicit encoding/canonicalization. Never treat a valid key prefix as "automatically safe": **after reading the document, verify `doc.tenantId` and owner/branch permissions**, since legacy data, migration bugs, or legacy writers could cause key/body mismatches.
 
-### 7.2. Đọc theo KV là nơi dễ xuất hiện IDOR
+### 7.2. KV Reads Are a Frequent Source of IDOR
 
 ```java
-// KHÔNG AN TOÀN:
+// UNSAFE:
 return repository.findById(requestedId).orElseThrow();
 ```
 
-Repository không biết actor hiện tại. Một adapter bảo vệ theo key và nội dung:
+The repository does not know the current actor. A key-and-content-guarded adapter:
 
 ```java
 public OrderSummary getVisibleById(
         AuthorizedTenantScope scope, String publicOrderId) {
 
     if (!scope.permittedActions().contains("ORDER_READ")) {
-        throw new AccessDeniedException("Thiếu quyền đọc");
+        throw new AccessDeniedException("Missing read permission");
     }
 
     String key = OrderKeys.documentId(
@@ -572,13 +572,13 @@ public OrderSummary getVisibleById(
 }
 ```
 
-Đây là method trong một persistence adapter inject `OrderRepository`; `OrderNotFoundException` do dự án định nghĩa, còn `AccessDeniedException` dùng kiểu của Spring Security. **Giả định** scope được tạo bởi một `TenantMembershipPolicy` đáng tin; adapter vẫn kiểm tra lại action `ORDER_READ` theo nguyên tắc phòng thủ nhiều lớp. Nếu quyền còn hạn chế theo customer/order ownership, thêm điều kiện đó **trước khi trả summary**, không chỉ branch.
+This method lives in a persistence adapter injecting `OrderRepository`; `OrderNotFoundException` is project-defined, and `AccessDeniedException` uses Spring Security's type. **Assuming** `scope` was minted by a trusted `TenantMembershipPolicy`, the adapter still double-checks `ORDER_READ` for defense in depth. If per-customer/order ownership restrictions apply, enforce them **before returning the summary**, not only branch checks.
 
-Trong code thật, các phương thức `getBranchId`, `getLifecycleState` ... phải được khai báo trong entity. Không trả `OrderDocument` trực tiếp để tránh lộ `@Version`, schema metadata và các field nội bộ.
+In real code, `getBranchId`, `getLifecycleState`, etc. must be declared on the entity. Never return `OrderDocument` directly so `@Version`, schema metadata, and internal fields stay hidden.
 
-## 8. Truy vấn danh sách: mọi nhánh phải mang tenant và quyền
+## 8. List Queries: Every Branch Must Carry Tenant and Permission Predicates
 
-Với shared collection `shop.sales.orders`, một truy vấn **chỉ có filter status** là không an toàn:
+In a shared `shop.sales.orders` collection, a query **filtering only status** is unsafe:
 
 ```sql
 SELECT *
@@ -586,7 +586,7 @@ FROM `shop`.`sales`.`orders` AS o
 WHERE o.status = $status;
 ```
 
-Truy vấn cần ít nhất tenant, trạng thái hiển thị và giới hạn quyền theo chi nhánh/khách hàng:
+Queries need at least tenant, visibility lifecycle, and branch/customer restrictions:
 
 ```sql
 SELECT META(o).id AS documentId,
@@ -600,11 +600,11 @@ ORDER BY o.created_at_ms DESC, META(o).id DESC
 LIMIT $size OFFSET $offset;
 ```
 
-`$allBranches`, `$branches` và `$tenantId` phải được **tạo từ server-side authorization result**, không lấy từ HTTP query hoặc body. `$status` có thể đến từ client **sau whitelist validation**. Nếu scope không có `ORDER_READ_ALL_BRANCHES` và danh sách branch rỗng, trả **không có hàng nào**, không tự bỏ predicate.
+`$allBranches`, `$branches`, and `$tenantId` must be **derived from server-side authorization results**, never HTTP query params or bodies. `$status` can come from clients **after allowlist validation**. If `scope` lacks `ORDER_READ_ALL_BRANCHES` and the branch list is empty, return **zero rows** rather than omitting the predicate.
 
-### 8.1. Quy tắc nhóm `OR` đặc biệt quan trọng
+### 8.1. `OR` Grouping Rules Are Critical
 
-Ví dụ sai:
+Wrong example:
 
 ```sql
 WHERE o.tenant_id = $tenantId
@@ -612,21 +612,21 @@ WHERE o.tenant_id = $tenantId
    OR o.status = "SHIPPED"
 ```
 
-Do ưu tiên toán tử, query có thể tương đương:
+Due to operator precedence, this evaluates like:
 
 ```sql
 WHERE (o.tenant_id = $tenantId AND o.status = "PAID")
    OR (o.status = "SHIPPED")
 ```
 
-Nhánh thứ hai không ràng tenant. Đúng:
+The second branch lacks tenant filtering. Correct:
 
 ```sql
 WHERE o.tenant_id = $tenantId
   AND (o.status = "PAID" OR o.status = "SHIPPED")
 ```
 
-Khi có quyền chi nhánh, predicate đầy đủ phải giữ dạng:
+With branch permissions, the full predicate must preserve the shape:
 
 ```text
 tenantConstraint
@@ -634,9 +634,9 @@ tenantConstraint
   AND (optionalFilterA OR optionalFilterB)
 ```
 
-Không viết kiểu `(tenant AND branch AND A) OR B` khi B chỉ là điều kiện status.
+Never write `(tenant AND branch AND A) OR B` when `B` is merely a status filter.
 
-### 8.2. Java SDK SQL++: chỉ bind values, không lấy boolean quyền từ client
+### 8.2. Java SDK SQL++: Bind Values Only; Never Take Permission Booleans from Clients
 
 ```java
 import com.couchbase.client.java.Cluster;
@@ -656,7 +656,7 @@ public Page<OrderSummary> listVisible(
         Pageable pageable) {
 
     if (!scope.permittedActions().contains("ORDER_READ")) {
-        throw new AccessDeniedException("Thiếu quyền đọc");
+        throw new AccessDeniedException("Missing read permission");
     }
     boolean allBranches = scope.permittedActions()
             .contains("ORDER_READ_ALL_BRANCHES");
@@ -666,7 +666,7 @@ public Page<OrderSummary> listVisible(
     if (pageable.isUnpaged()
             || pageable.getPageSize() > 100
             || pageable.getOffset() > 10_000L) {
-        throw new IllegalArgumentException("Trang quá lớn");
+        throw new IllegalArgumentException("Page too large");
     }
 
     JsonArray branches = JsonArray.create();
@@ -719,7 +719,7 @@ public Page<OrderSummary> listVisible(
         String docId = row.getString("documentId");
         if (!docId.startsWith(prefix)) {
             throw new IllegalStateException(
-                    "Sai key namespace trong dữ liệu");
+                    "Unexpected key namespace in data");
         }
         mapped.add(new OrderSummary(
                 docId.substring(prefix.length()),
@@ -734,28 +734,28 @@ public Page<OrderSummary> listVisible(
 }
 ```
 
-Đây là method minh họa nằm trong adapter inject `Cluster` và implementation của `OrderReadPort`; class `AccessDeniedException` có thể là `org.springframework.security.access.AccessDeniedException`. Code dùng hai **query executions** độc lập, không cam kết snapshot chung. Production cần policy status validation đầu vào (Service ở mục 6), tenant/branch membership còn hiệu lực, mapping khi dữ liệu cũ thiếu field, query timeout/scan consistency và metrics phù hợp.
+This illustrative method belongs in an adapter injecting `Cluster` and implementing `OrderReadPort`; `AccessDeniedException` can be `org.springframework.security.access.AccessDeniedException`. It executes two independent **query calls** without a shared snapshot guarantee. Production needs status validation (Service in section 6), active tenant/branch checks, handling of legacy missing fields, query timeouts/scan consistency, and metrics.
 
-Trong môi trường **yêu cầu chặn ngay truy vấn thấy dữ liệu đã đổi quyền hoặc soft delete**, cân nhắc `scanConsistency(QueryScanConsistency.REQUEST_PLUS)` cho các query SQL++ liên quan, với đánh đổi latency. Đừng lạm dụng nó thay cho kiểm tra quyền: index consistency **không kiểm chứng actor được phép**.
+In environments **requiring newly revoked permissions or soft deletes to hide records immediately**, consider `scanConsistency(QueryScanConsistency.REQUEST_PLUS)` on relevant SQL++ queries, trading off latency. Never mistake it for authorization: index consistency **does not verify actor permissions**.
 
-Một policy cấp customer ngoài branch phải được thêm vào `fromWhere`, **không được** lọc bớt `mapped` sau khi đã `LIMIT/OFFSET`. Ví dụ `customer_id IN $authorizedCustomerIds` với danh sách do policy cung cấp. Đừng truyền hàng vạn ID vào SQL++ nếu hệ thống có mô hình quyền phức tạp; cân nhắc read model/ACL index hay entitlement service có thiết kế nhất quán và scale được.
+Per-customer rules beyond branches must also go into `fromWhere`, **never** filtering `mapped` after `LIMIT/OFFSET`. For example, `customer_id IN $authorizedCustomerIds` supplied by policy. Avoid passing tens of thousands of IDs into SQL++ if permissions are complex; design a scalable read model, ACL index, or entitlement service instead.
 
-### 8.3. Count và pagination là một phần của ranh giới bảo mật
+### 8.3. Counts and Pagination Are Part of the Security Boundary
 
-Nếu trang list lọc tenant A, nhưng count tính trên mọi tenant:
+If the list query filters tenant A, while count runs across all tenants:
 
 ```sql
--- Sai: làm lộ metadata và sai total pages.
+-- Wrong: leaks metadata and produces wrong page totals.
 SELECT RAW COUNT(1)
 FROM `shop`.`sales`.`orders` AS o
 WHERE o.status = "PAID";
 ```
 
-thì dù response items không chứa đơn của B, `totalElements` vẫn có thể tiết lộ activity của tenant khác. Query trang và count phải có **cùng predicate tenant, state, branch, customer và filter**. Các thao tác `EXISTS`, `COUNT`, aggregation, facet/search suggestions, exports cũng là kênh quan sát dữ liệu, không chỉ `SELECT` trả entity.
+even though response items omit B's orders, `totalElements` leaks activity levels of other tenants. Both page and count queries must apply **identical tenant, state, branch, customer, and filter predicates**. `EXISTS`, `COUNT`, aggregations, facets/search suggestions, and exports are all data-observation channels—not just entity `SELECT`s.
 
-Nếu không cần tổng số, có thể trả `Slice` với `size+1` thay count. Nhưng cách này vẫn phải lọc quyền **trước** phân trang và dùng order ổn định để tránh trùng trang. Không dùng `size`/offset tùy ý từ client; đặt trần và cân nhắc keyset pagination khi offset sâu.
+If totals are unnecessary, return `Slice` with `size + 1` instead of counting. Even then, apply permission filters **before** pagination with deterministic sorting to avoid page duplicates. Never accept unbounded `size`/offset from clients; cap them and consider keyset pagination for deep pages.
 
-### 8.4. Index giúp hiệu năng, không tạo row-level security
+### 8.4. Indexes Improve Performance, Not Row-Level Security
 
 ```sql
 CREATE INDEX ix_orders_tenant_branch_time
@@ -766,7 +766,7 @@ ON `shop`.`sales`.`orders`(
 );
 ```
 
-Index này có thể phù hợp với query tenant + branch, nhưng nếu query cho manager không lọc branch, planner có thể cần index khác:
+This index fits tenant + branch queries, whereas a manager query unfiltered by branch may need a different index:
 
 ```sql
 CREATE INDEX ix_orders_tenant_state_time
@@ -777,13 +777,13 @@ ON `shop`.`sales`.`orders`(
 );
 ```
 
-Không tạo index cho mọi tổ hợp một cách cơ học. Hãy chạy `EXPLAIN` với **SQL++ thực tế** (cả type discriminator do Spring Data có thể thêm), kiểm tra index scan/sort/fetch, số tenant và phân bố branch, rồi đo p95/p99. **Không coi index prefix tenant là permission policy**: một query thiếu `WHERE tenant_id = ...` vẫn có thể quét dữ liệu ngoài scope nếu credential cho phép.
+Do not mechanically create indexes for every combination. Run `EXPLAIN` against **actual SQL++** (including any Spring Data type discriminator), check index scans/sorts/fetches, tenant and branch cardinality, and measure p95/p99 latency. **Never treat a tenant-prefixed index as a permission policy**: a query omitting `WHERE tenant_id = ...` can still scan cross-tenant data if the DB credential allows it.
 
-## 9. Spring Data repository, `@Query`, Template và fragment
+## 9. Spring Data Repositories, `@Query`, Template, and Fragments
 
-Các abstraction Spring Data giúp giảm SQL++ thủ công, nhưng **không biến repository mặc định thành tenant-aware**.
+Spring Data abstractions reduce boilerplate SQL++, yet **do not automatically make repositories tenant-aware**.
 
-### 9.1. Derived query: tenant phải là một phần của chữ ký
+### 9.1. Derived Queries: Tenant Must Be Part of the Signature
 
 ```java
 import org.springframework.data.couchbase.repository.CouchbaseRepository;
@@ -797,11 +797,11 @@ public interface OrderRepository
 }
 ```
 
-Derived method trên có tenant và lifecycle, nhưng vẫn **chưa đủ** nếu actor chỉ được xem một subset branch/customer. Không trao quyền gọi derived method này trực tiếp cho Controller; Service/adapter chịu trách nhiệm thêm điều kiện quyền được cấp và map về DTO an toàn.
+This derived method includes tenant and lifecycle, yet remains **insufficient** if the actor can view only specific branches/customers. Never expose derived methods directly to Controllers; Services/adapters enforce full entitlement predicates and map safely to DTOs.
 
-### 9.2. Repository `@Query` cần đúng tên JSON và type filter
+### 9.2. Repository `@Query` Needs Accurate JSON Names and Type Filters
 
-Ví dụ pattern của Spring Data Couchbase:
+Spring Data Couchbase pattern example:
 
 ```java
 import org.springframework.data.couchbase.repository.Query;
@@ -819,11 +819,11 @@ public interface OrderRepository
 }
 ```
 
-`#{#n1ql.selectEntity}` và `#{#n1ql.filter}` là cú pháp Spring Data Couchbase dùng hỗ trợ entity selection/type filtering; **phải kiểm chứng đúng theo dependency version và mapping `@Field` của dự án**. `tenant_id` ở string SQL++ là **JSON stored field**, không phải property Java `tenantId`. Các giá trị `$1`, `$2` được binding thay vì nối string input.
+`#{#n1ql.selectEntity}` and `#{#n1ql.filter}` are Spring Data Couchbase SpEL placeholders for entity selection and type filtering; **verify exact behavior against your dependency version and `@Field` mappings**. `tenant_id` in the SQL++ string is the **stored JSON field**, not the Java property `tenantId`. Values `$1` and `$2` use parameter binding rather than string concatenation.
 
-Đây vẫn chỉ là method dành cho phạm vi **có quyền xem mọi branch**. Nếu actor bị hạn chế branch, không dùng nó rồi lọc sau khi đã trả `List`; xây method/query riêng có predicate branch trước khi phân trang.
+This method still assumes permission to view **all branches**. If an actor is branch-restricted, never call it and filter the returned `List` afterward; write a dedicated method/query filtering branches prior to pagination.
 
-### 9.3. `CouchbaseTemplate` và `QueryCriteria`
+### 9.3. `CouchbaseTemplate` and `QueryCriteria`
 
 ```java
 import org.springframework.data.couchbase.core.CouchbaseTemplate;
@@ -846,13 +846,13 @@ var result = template.findByQuery(OrderDocument.class)
         .all();
 ```
 
-Ví dụ này chỉ dùng được khi actor **không** có quyền `ORDER_READ_ALL_BRANCHES`, có danh sách branch không rỗng và application đã xác minh `ORDER_READ`. Nếu tập branch rỗng, nên trả empty result **trước query**, không vô tình bỏ `in(...)`. Nếu cần OR giữa nhiều lựa chọn, kiểm tra grouping `QueryCriteria` theo phiên bản, để `tenant AND branch AND (A OR B)`, không đưa OR vượt khỏi policy.
+This example applies only when the actor **lacks** `ORDER_READ_ALL_BRANCHES`, has a non-empty branch set, and has passed `ORDER_READ` authorization. If the branch set is empty, return empty results **before querying** rather than accidentally dropping `in(...)`. When combining `OR` criteria, inspect how your version's `QueryCriteria` groups parentheses so `tenant AND branch AND (A OR B)` holds without leaking outside policy.
 
-**Đường truy vấn thực cần kiểm thử với `@Field` alias**: ở Criteria có thể dùng property Java để converter mapping, nhưng SQL++ string phải dùng key JSON. Tránh trộn dấu tên property, path nested và tên field API trong cùng một expression mà không xem query được sinh ra.
+**Verify query paths with `@Field` aliases**: Criteria often uses Java property names mapped by converters, whereas raw SQL++ strings use JSON keys. Avoid mixing property names, nested paths, and API field names without inspecting generated SQL++.
 
-### 9.4. Repository fragment là nơi đóng gói query động
+### 9.4. Repository Fragments Encapsulate Dynamic Queries
 
-Khi filter thay đổi theo UI, có thể tạo:
+When filters vary by UI controls, define:
 
 ```java
 public interface ScopedOrderSearchFragment {
@@ -874,20 +874,20 @@ ScopedOrderSearchFragmentImpl
   builds NEW Query per invocation
 ```
 
-Ở implementation, tạo query riêng cho page/count với **cùng** tenant/action/branch/filter, không lưu `Query` mutable trong singleton, không nhận `QueryCriteria` trực tiếp từ Controller, và không để caller truyền `whereSql` tự do. Trên hệ thống yêu cầu tách domain/storage, bọc fragment bên trong `OrderReadPort` adapter để Service không thấy `OrderDocument`.
+In the implementation, construct separate queries for page and count sharing **identical** tenant/action/branch/filter predicates, never store mutable `Query` instances in singletons, never accept `QueryCriteria` from Controllers, and never accept raw `whereSql` from callers. In architectures isolating domain from storage, wrap the fragment inside an `OrderReadPort` adapter so Services never see `OrderDocument`.
 
-## 10. Đường ghi: kiểm tra quyền trước mutation và bảo vệ race bằng CAS
+## 10. Write Paths: Authorize Before Mutating and Guard Races with CAS
 
-Một lỗi nghiêm trọng là nghĩ rằng ghi chỉ cần biết key:
+A serious mistake is thinking writes need only a key:
 
 ```java
-// KHÔNG AN TOÀN: không kiểm tra tenant/resource ownership.
+// UNSAFE: no tenant or resource ownership check.
 repository.deleteById(documentId);
 ```
 
-Với shared collection, cả `deleteById`, `save`, `upsert`, `replace`, `remove` và `mutateIn` cần **authorization trước khi ghi**. Ngoài tenant, còn có trạng thái domain, quyền theo branch/customer và precondition phiên bản.
+In a shared collection, `deleteById`, `save`, `upsert`, `replace`, `remove`, and `mutateIn` all require **authorization prior to mutation**. Beyond tenant, enforce domain state, branch/customer permissions, and version preconditions.
 
-### 10.1. Một command sửa địa chỉ được cấp quyền
+### 10.1. An Authorized Address-Change Command
 
 ```java
 public record ChangeShippingAddressCommand(
@@ -898,7 +898,7 @@ public record ChangeShippingAddressCommand(
 ) {}
 ```
 
-Không tin `requestedTenantId` là đã được cấp quyền. Service:
+Never trust `requestedTenantId` as already authorized. Service flow:
 
 ```text
 AuthenticatedActor
@@ -912,7 +912,7 @@ Domain.validateStateTransition/changeAddress
 Updated document / outbox intent
 ```
 
-Ví dụ adapter dùng Spring Data:
+Adapter example using Spring Data:
 
 ```java
 import org.springframework.dao.OptimisticLockingFailureException;
@@ -923,7 +923,7 @@ public void updateShippingAddress(
         String newAddress) {
 
     if (!scope.permittedActions().contains("ORDER_EDIT")) {
-        throw new AccessDeniedException("Thiếu quyền chỉnh đơn");
+        throw new AccessDeniedException("Missing edit permission");
     }
 
     String key = OrderKeys.documentId(
@@ -939,61 +939,61 @@ public void updateShippingAddress(
     }
     if (!"NEW".equals(doc.getStatus())
             || !"ACTIVE".equals(doc.getLifecycleState())) {
-        throw new IllegalStateException("Order không cho phép sửa");
+        throw new IllegalStateException("Order cannot be edited");
     }
 
     doc.setShippingAddress(newAddress);
     try {
-        repository.save(doc); // @Version -> CAS nếu mapping đúng.
+        repository.save(doc); // @Version -> CAS if mapping matches.
     } catch (OptimisticLockingFailureException conflict) {
-        // Đọc lại, kiểm tra lại permission/state rồi mới quyết định
-        // retry có giới hạn hoặc trả conflict cho caller.
+        // Re-read, re-check permissions/state, then decide between
+        // bounded retry or returning conflict to the caller.
         throw conflict;
     }
 }
 ```
 
-Đây là code minh họa một method trong persistence adapter; entity mẫu mục 7 cần thêm `shippingAddress` getter/setter nếu triển khai. Nó cố ý **fail-closed** khi branch không thuộc scope. Nếu policy cho manager sửa mọi branch, phải dùng một quyền **ORDER_EDIT_ALL_BRANCHES** được cấp tường minh thay vì tận dụng cờ `ORDER_READ_ALL_BRANCHES` (quyền đọc không tự cấp quyền sửa).
+This illustrates one method inside a persistence adapter; section 7's entity needs `shippingAddress` getters/setters when implemented. It intentionally **fails closed** when the branch is outside scope. If managers can edit across all branches, require an explicit **ORDER_EDIT_ALL_BRANCHES** permission rather than reusing `ORDER_READ_ALL_BRANCHES` (read permission never implies write permission).
 
-**Một điểm quan trọng:** cả khi `doc.tenantId` và `scope.tenantId` khớp, caller vẫn có thể không được phép thay đổi order này. Ví dụ order đã giao, order gắn customer không thuộc phạm vi hoặc người dùng chỉ có quyền xem. Kiểm tra quyền **theo action và resource** không thể thay bằng một so sánh tenant.
+**Key point:** even when `doc.tenantId` matches `scope.tenantId`, the caller may still lack permission to modify that specific order—e.g., already shipped, belonging to an out-of-scope customer, or read-only role. **Action and resource checks** cannot be replaced by comparing tenants alone.
 
-### 10.2. CAS chỉ chống lost update, không phải giấy phép truy cập
+### 10.2. CAS Prevents Lost Updates, Not Unauthorized Access
 
-`@Version` ánh xạ Couchbase CAS để xác định document có thay đổi từ lúc đọc hay không. Nó **không** kiểm tra actor hiện có quyền edit. Sau CAS conflict:
+`@Version` maps Couchbase CAS to detect whether a document changed since it was read. It **does not** verify whether the current actor holds edit rights. After a CAS conflict:
 
-1. Đọc lại entity theo key đáng tin.
-2. Xác minh tenant và quyền resource của actor **trên trạng thái mới**.
-3. Kiểm tra trạng thái nghiệp vụ, command ID và điều kiện `If-Match` nếu API yêu cầu.
-4. Chỉ retry giới hạn khi phép biến đổi còn hợp lệ.
+1. Re-read the entity using a trusted key.
+2. Re-verify the actor's tenant and resource permissions **against the new state**.
+3. Check business status, command ID, and `If-Match` if required by the API.
+4. Perform bounded retries only if the transformation remains valid.
 
-Không xử lý conflict bằng cách bỏ CAS rồi `upsert`: điều đó có thể ghi đè một lần xóa mềm, thay owner hoặc khôi phục đơn đã bị khóa.
+Never resolve conflicts by dropping CAS and calling `upsert`: that can overwrite a soft delete, change owners, or resurrect a locked order.
 
-### 10.3. Soft delete, TTL và trạng thái quyền
+### 10.3. Soft Delete, TTL, and Permission States
 
-Khi soft-delete, Service cần kiểm tra `ORDER_DELETE`, state transition, tenant và resource; cập nhật `lifecycle_state="DELETED"` bằng CAS. Đường GET thông thường phải lọc `DELETED`, còn endpoint audit/admin có quyền riêng.
+On soft delete, the Service verifies `ORDER_DELETE`, state transitions, tenant, and resource ownership, then updates `lifecycle_state="DELETED"` with CAS. Standard GET paths filter out `DELETED`, while audit/admin endpoints have separate permissions.
 
-TTL **không thực thi permission check** khi document hết hạn. Với document cần archive, legal hold hoặc hoàn tiền trước purge, thiết kế workflow riêng; không dùng `@Document(expiry=...)` như một command `DELETE` đã được phân quyền. Khi mutation giữ hoặc thay TTL, cũng cần ghi nhận audit và tránh rút ngắn thời hạn lưu ngoài chính sách của tenant.
+TTL **never performs permission checks** on document expiration. For records requiring archival, legal holds, or refunds prior to purging, build explicit workflows rather than using `@Document(expiry=...)` as an authorized `DELETE` command. When mutations keep or modify TTLs, record audits and avoid shortening retention below tenant policy.
 
-### 10.4. Idempotency key không thay thế authorization
+### 10.4. Idempotency Keys Do Not Replace Authorization
 
-Lệnh tạo/hủy có thể mang `Idempotency-Key` để retry an toàn. Một người đoán được key của user khác **không được phép** đọc receipt/result hoặc điều khiển workflow. Receipt key nên có scope:
+Create/cancel commands can carry `Idempotency-Key` for safe retries. Someone guessing another user's key **must never** read receipts/results or drive workflows. Scope receipt keys by:
 
 ```text
 tenant + actor/resource scope + operation + idempotencyKey
 ```
 
-Sau duplicate key, trước khi replay phải xác minh actor được phép và payload fingerprint/owner khớp. Không dùng `catch (DocumentExistsException) { return previousResult; }` mà bỏ qua quyền. Dedupe và authorization là hai lớp độc lập.
+On duplicate keys, verify actor permissions, payload fingerprint, and owner before replaying. Never write `catch (DocumentExistsException) { return previousResult; }` without authorization checks. Deduplication and authorization are two independent layers.
 
-## 11. JOIN, nested arrays, aggregation và projection cũng cần cùng scope
+## 11. JOINs, Nested Arrays, Aggregations, and Projections Need the Same Scope
 
-Một query trên nhiều collection có thể tạo rò dữ liệu dù bảng chính đã lọc tenant.
+Multi-collection queries can still leak data even when the primary collection filters by tenant.
 
-### 11.1. JOIN phải gắn điều kiện tenant ở các phía
+### 11.1. JOINs Must Constrain Tenants on All Sides
 
-Giả sử Order chứa `customer_id` chỉ duy nhất **trong mỗi tenant**, còn Customer cũng có `tenant_id`. Một JOIN không đủ an toàn:
+Suppose Order carries a `customer_id` unique only **per tenant**, and Customer also carries `tenant_id`. An unsafe JOIN:
 
 ```sql
--- KHÔNG đủ nếu customer_id có thể trùng giữa tenant.
+-- INSUFFICIENT if customer_id can collide across tenants.
 SELECT o.status, c.email
 FROM `shop`.`sales`.`orders` AS o
 JOIN `shop`.`sales`.`customers` AS c
@@ -1001,7 +1001,7 @@ JOIN `shop`.`sales`.`customers` AS c
 WHERE o.tenant_id = $tenantId;
 ```
 
-Điều kiện JOIN đúng hơn:
+Safer JOIN predicate:
 
 ```sql
 SELECT o.status, c.email
@@ -1014,13 +1014,13 @@ WHERE o.tenant_id = $tenantId
   AND ($allBranches = TRUE OR o.branch_id IN $branches);
 ```
 
-**Còn thiếu gì?** Nếu email là dữ liệu cá nhân cần quyền `CUSTOMER_PII_READ`, cùng tenant vẫn chưa cho phép trả `c.email`. Cần policy/projection riêng, hoặc query chỉ lấy thông tin được cấp quyền. Không lấy toàn bộ document Customer rồi xóa field trong mapper một cách không nhất quán.
+**What is still missing?** If `email` is personal data requiring `CUSTOMER_PII_READ`, matching tenant alone does not authorize returning `c.email`. Apply field-level projections/policies so queries fetch only authorized fields rather than loading entire Customer documents and inconsistently stripping fields in mappers.
 
-Khi dùng `JOIN ... ON KEYS` theo document ID, nhớ rằng ID không tự cấp quyền: kiểm tra cả `c.tenant_id = o.tenant_id` hoặc một invariant key/owner được chứng minh và validation tương ứng.
+When using `JOIN ... ON KEYS` by document ID, remember IDs do not grant authorization: still verify `c.tenant_id = o.tenant_id` or proven key/owner invariants and validation.
 
-### 11.2. `ANY`/nested document phải giữ điều kiện trên đúng phần tử
+### 11.2. `ANY` / Nested Documents Must Bind Conditions to the Same Element
 
-Ví dụ tìm order có line item SKU:
+Finding orders containing a line item SKU:
 
 ```sql
 WHERE o.tenant_id = $tenantId
@@ -1032,9 +1032,9 @@ WHERE o.tenant_id = $tenantId
       END;
 ```
 
-Một query có `ANY` cho SKU và `ANY` khác cho quantity có thể khớp trên **hai line items khác nhau**. Đây là lỗi logic độc lập với tenant, nhưng khi kết hợp `OR` còn có thể bỏ qua tenant filter. Bind values, validate SKU/quantity, và test cùng một document có nhiều item.
+Using one `ANY` for SKU and a separate `ANY` for quantity can match across **two different line items**. That is a logic bug independent of tenant, and when mixed with `OR`, it can also bypass tenant filters. Bind values, validate SKU/quantity, and test with multi-item documents.
 
-### 11.3. Aggregation không vô hại
+### 11.3. Aggregations Are Not Harmless
 
 ```sql
 SELECT o.status, COUNT(1) AS count
@@ -1045,80 +1045,80 @@ WHERE o.tenant_id = $tenantId
 GROUP BY o.status;
 ```
 
-Nếu một báo cáo đếm đơn tất cả tenant rồi chỉ trả tổng, nó vẫn có thể lộ doanh số/tần suất hoạt động của tenant khác. **Aggregate, count, sum, distinct, autocomplete/facets, EXPORT và search index** đều phải thuộc permission policy, không chỉ trả danh sách entity.
+A report counting orders across all tenants and returning only totals still leaks sales volume and activity of other tenants. **Aggregations, counts, sums, distinct values, autocomplete/facets, exports, and search indexes** all fall under permission policies—not just entity listings.
 
-### 11.4. Query truy xuất admin nên tách hẳn
+### 11.4. Keep Admin Queries Strictly Separate
 
 ```text
 OrderReadPort.listVisibleForTenant(...)
-    ↳ bắt tenant+resource constraints
+    ↳ enforces tenant + resource constraints
 
 AdminAuditPort.listDeletedAcrossTenants(...)
-    ↳ action AUDIT_CROSS_TENANT được cấp riêng
-    ↳ credential/keyspace/policy riêng nếu cần
+    ↳ separately granted AUDIT_CROSS_TENANT action
+    ↳ dedicated credentials/keyspace/policy if needed
     ↳ audit reason, paging cap, approval workflow
 ```
 
-Không thêm một header `X-Admin: true` hoặc `skipTenant=true` vào API người dùng thường. Admin route cũng phải kiểm tra principal, quyền action, tenant scope, reason và logging theo chính sách.
+Never add an `X-Admin: true` header or `skipTenant=true` parameter to regular user APIs. Admin routes must also verify principals, action permissions, tenant scopes, reasons, and logging per policy.
 
-## 12. Couchbase RBAC là lớp phòng thủ bổ sung
+## 12. Couchbase RBAC Is an Additional Defense Layer
 
-Couchbase Server có các quyền theo RBAC để truy cập data/query trên bucket/scope/collection, cùng các quyền quản trị/quan sát riêng. Về nguyên tắc:
+Couchbase Server provides RBAC roles governing data/query access at bucket/scope/collection granularity alongside administrative/observability roles. As a rule:
 
-- Cấp cho **application service account** quyền tối thiểu cần thiết trên keyspace nó sở hữu.
-- Không dùng cluster administrator credentials cho API CRUD.
-- Tách service account đọc báo cáo khỏi writer/purge nếu kiến trúc yêu cầu.
-- Quyền tạo/drop index, cấu hình bucket và backup nên thuộc **deployment/operations identity**, không mở cho user-facing service.
-- Bật TLS, kiểm soát secrets, network access, rotation và audit theo security requirements.
+- Grant **application service accounts** least-privilege permissions on only the keyspaces they own.
+- Never use cluster-administrator credentials for API CRUD traffic.
+- Separate report-reading service accounts from writers/purgers where architecture warrants it.
+- Keep index DDL, bucket configuration, and backup privileges under **deployment/operations identities**, never user-facing services.
+- Enable TLS and enforce secret management, network controls, rotation, and auditing per security requirements.
 
-### 12.1. Một credential dùng chung không tạo row-level tenant isolation
+### 12.1. A Shared Credential Does Not Create Row-Level Tenant Isolation
 
 ```text
-RBAC: service-order được READ/WRITE shop.sales.orders
+RBAC: service-order has READ/WRITE on shop.sales.orders
 
 Order A: tenant_id = store-01
 Order B: tenant_id = store-02
 ```
 
-Credential có quyền đọc collection thường có khả năng đọc cả A/B; Couchbase RBAC **không tự thêm predicate `tenant_id`** vào SQL++ hoặc SDK KV request. Trong shared collection, Service phải kiểm tra quyền tenant và mọi path phải thêm filter/đối chiếu tenant.
+A credential authorized to read the collection can physically read both A and B; Couchbase RBAC **never injects `tenant_id` predicates** into SQL++ or SDK KV calls. In shared collections, Services must enforce tenant permissions and every path must filter/check tenant.
 
-Nếu tổ chức cần isolation cứng hơn bằng storage privileges, cân nhắc collection/scope/bucket per tenant hoặc cluster per tenant **theo quy mô thực tế và giới hạn server**. Nhưng tenant router vẫn phải đáng tin; không cho client tùy ý chọn credential của tenant khác.
+If your organization requires hard storage-privilege isolation, evaluate collection/scope/bucket-per-tenant or cluster-per-tenant **against actual scale and server limits**. Even then, tenant routing must stay trustworthy—never let clients pick another tenant's credential.
 
-### 12.2. Không để Service tự suy quyền Couchbase bằng role của user
+### 12.2. Never Derive Couchbase Privileges Directly from End-User Roles
 
-Một JWT có `role=SALES_MANAGER` không có nghĩa backend nên chuyển nguyên chuỗi role đó thành Couchbase RBAC role hoặc quyền chọn bucket. Thường application sử dụng **service identity** kết nối Couchbase; policy ứng dụng thực thi authorization theo actor và thuộc tính domain.
+A JWT carrying `role=SALES_MANAGER` does not mean the backend should map that string directly to a Couchbase RBAC role or bucket selector. Applications typically connect using a **service identity**, while application policies enforce actor and domain authorization.
 
-Trong một số hệ thống cần delegated access tới nhiều keyspace, có thể thiết kế credential/connection riêng theo tenant, nhưng credential selection phải dựa trên **authorized tenant registry** và quản lý pool/secret lifecycle an toàn; không tạo dynamic admin user mỗi HTTP request.
+Where architectures require delegated per-tenant keyspace credentials, drive selection through an **authorized tenant registry** with safe connection-pool and secret lifecycle management—never mint dynamic admin users per HTTP request.
 
-### 12.3. Connection/template routing phải cùng tenant với query
+### 12.3. Connection/Template Routing Must Match the Query's Tenant
 
-Nếu ứng dụng có nhiều `CouchbaseClientFactory`/`CouchbaseTemplate` hoặc nhiều cluster, một lỗi wiring có thể khiến SQL++ đúng predicate nhưng chạy trên **cluster khác**. Cần test:
+If an application holds multiple `CouchbaseClientFactory` / `CouchbaseTemplate` beans or multiple clusters, a wiring bug can run a correctly predicated SQL++ query against **the wrong cluster**. Test that:
 
-1. Authorized tenant A được route đúng cluster/bucket/scope/collection.
-2. Tenant B dùng context khác không bị route nhầm do singleton mutable `currentTenant`.
-3. Rebalance/migration tenant được thực hiện bằng một mapping version có kiểm soát.
-4. Cache của tenant registry được invalidated khi tenant move/suspend.
-5. Credentials bị thu hồi/rotate không tự khiến service fallback sang admin credential.
+1. Authorized tenant A routes to the right cluster/bucket/scope/collection.
+2. Tenant B under a different context is never misrouted via a mutable singleton `currentTenant`.
+3. Tenant rebalances/migrations follow versioned mappings cleanly.
+4. Tenant registry caches invalidate when tenants move or suspend.
+5. Revoked/rotated credentials never silently fall back to admin credentials.
 
-**Không lưu `tenantId` trong field mutable của một singleton repository/Template** rồi đổi nó theo request. Template có thể được reuse theo cấu hình, nhưng selector/tenant scope phải được truyền rõ, không có state rò qua thread/reactive subscription.
+**Never store `tenantId` in a mutable field on a singleton repository or Template** and mutate it per request. Templates can be reused per configuration, while tenant selectors/scopes must be passed explicitly with zero leakage across threads or reactive subscriptions.
 
-## 13. Reactive WebFlux: tenant scope phải đi cùng publisher, không cùng Thread
+## 13. Reactive WebFlux: Tenant Scope Travels With the Publisher, Not the Thread
 
-Với Spring WebFlux, nhiều request có thể đi qua cùng event-loop thread theo thời gian. Không thiết kế:
+In Spring WebFlux, multiple requests share event-loop threads over time. Never design:
 
 ```java
-// KHÔNG AN TOÀN:
+// UNSAFE:
 static final ThreadLocal<String> TENANT = new ThreadLocal<>();
 TENANT.set(requestedTenant);
 
-return reactiveRepository.findAll(); // nhiều async boundaries
+return reactiveRepository.findAll(); // crosses async boundaries
 ```
 
-ThreadLocal không đảm bảo ngữ cảnh đúng qua các operator `flatMap`, `publishOn`, `subscribeOn` hay các callback tương tác I/O. Nếu code giữ tenant trong static/singleton mutable field, request A/B có thể ghi đè context nhau.
+`ThreadLocal` breaks across `flatMap`, `publishOn`, `subscribeOn`, and I/O callbacks. Storing tenant in static or singleton mutable fields lets concurrent requests A and B overwrite each other's context.
 
-### 13.1. Lấy security context theo Reactor
+### 13.1. Obtaining Security Context in Reactor
 
-Spring Security WebFlux có `ReactiveSecurityContextHolder` để làm việc với Reactor Context:
+Spring Security WebFlux provides `ReactiveSecurityContextHolder` backed by Reactor Context:
 
 ```java
 import org.springframework.security.core.Authentication;
@@ -1133,7 +1133,7 @@ public Mono<OrderSearchResponse> searchReactive(
 
     return ReactiveSecurityContextHolder.getContext()
             .switchIfEmpty(Mono.error(
-                    new AccessDeniedException("Không có security context")))
+                    new AccessDeniedException("Missing security context")))
             .map(ctx -> ctx.getAuthentication())
             .map(jwtActorMapper::from)
             .flatMap(actor ->
@@ -1147,15 +1147,15 @@ public Mono<OrderSearchResponse> searchReactive(
 }
 ```
 
-`reactiveMembership` là **port reactive** trả `Mono<AuthorizedTenantScope>`; `reactiveOrders` trả `Mono<Page<OrderSummary>>` hoặc page model của ứng dụng. Các helper đã xuất hiện ở những ví dụ trước; phải cấu hình Spring Security WebFlux đúng và chuyển DAO/permission lookup sang non-blocking API thực sự. `map(jwtActorMapper::from)` giả định authentication object là loại JWT đã xác thực; nếu hệ thống dùng mTLS/session, thay adapter tương ứng.
+`reactiveMembership` is a **reactive port** returning `Mono<AuthorizedTenantScope>`; `reactiveOrders` returns `Mono<Page<OrderSummary>>` or an application page model. Helpers match earlier examples; configure Spring Security WebFlux properly and back DAO/permission lookups with genuinely non-blocking APIs. `map(jwtActorMapper::from)` assumes an authenticated JWT principal; swap the adapter for mTLS or sessions.
 
-**Không coi Reactor Context là authorization authority** nếu một library/worker bất kỳ có thể tự đặt `tenantId` string vào context. Reactor Context là cơ chế **truyền ngữ cảnh**, không xác minh tính hợp lệ. Phải sinh scope sau khi kiểm tra principal/membership/action.
+**Never treat Reactor Context itself as an authorization authority** if arbitrary libraries or workers can write raw `tenantId` strings into the context. Reactor Context is only a **context-propagation mechanism**, not verification. Derive scopes only after verifying principal, membership, and action.
 
-### 13.2. `Mono.defer` giúp tránh dùng query mutable chung, không cấp quyền
+### 13.2. `Mono.defer` Avoids Sharing Mutable Queries, Not Authorization Checks
 
 ```java
 return Mono.defer(() -> {
-    // Dùng scope đã được authorize cho subscription hiện tại.
+    // Use the scope already authorized for the current subscription.
     var query = newScopedQuery(scope, filter);
     return reactiveTemplate.findByQuery(OrderDocument.class)
             .matching(query)
@@ -1164,41 +1164,41 @@ return Mono.defer(() -> {
 });
 ```
 
-Hàm `newScopedQuery` phải tạo **đối tượng Query mới** và luôn thêm tenant/resource predicates. `Mono.defer` không ngăn một caller độc hại tự tạo `AuthorizedTenantScope`; đó vẫn là trách nhiệm của authorization boundary. Nếu publisher bị subscribe lại do `retryWhen`, cần re-evaluate permission theo policy nếu membership có thể bị thu hồi trong quá trình chờ.
+`newScopedQuery` must construct a **fresh Query object** and always include tenant/resource predicates. `Mono.defer` does not stop buggy callers from constructing `AuthorizedTenantScope` manually; the authorization boundary still owns that. When `retryWhen` re-subscribes a publisher, re-evaluate permissions per policy if membership could be revoked during the wait.
 
-### 13.3. Không đổi blocking thành reactive bằng cách bọc `Mono.just`
+### 13.3. Never Turn Blocking Into Reactive by Wrapping `Mono.just`
 
 ```java
-// Sai: truy vấn blocking đã được thực thi ngay.
+// Wrong: the blocking query already executed eagerly.
 return Mono.just(blockingTemplate
         .findByQuery(OrderDocument.class)
         .matching(query)
         .all());
 ```
 
-Với WebFlux, dùng `ReactiveCouchbaseTemplate`, `ReactiveCouchbaseRepository` hoặc SDK reactive API. Nếu buộc gọi blocking permission provider, phải có thiết kế scheduler/timeout và quan sát tải; không block event-loop thread hoặc lấy kết quả bằng `.block()` trong request path.
+In WebFlux, use `ReactiveCouchbaseTemplate`, `ReactiveCouchbaseRepository`, or reactive SDK APIs. If you must call a blocking permission provider, isolate it on a bounded scheduler with timeouts and metrics—never block event-loop threads or call `.block()` on request paths.
 
-### 13.4. Hai subscription và retry không được chia sẻ tenant query
+### 13.4. Concurrent Subscriptions and Retries Must Not Share Tenant Queries
 
-Một test cần tạo:
+Write tests exercising:
 
 ```text
 Publisher A: actor A, tenant store-01, branch B1
 Publisher B: actor B, tenant store-02, branch B1
 
-subscribe A và B đồng thời nhiều lần
-  → A chỉ thấy documents store-01
-  → B chỉ thấy documents store-02
-  → không có Query/params từ B xuất hiện trong A
+Subscribe A and B concurrently many times
+  → A sees only store-01 documents
+  → B sees only store-02 documents
+  → zero Query/params from B ever appear in A
 ```
 
-Không lưu `Query`, `JsonObject params` hoặc `currentTenant` mutable trong singleton reactive adapter. Chỉ cache **bản mô tả query bất biến** hoặc prepared SQL++ cố định nếu cần; params phải được tạo cho từng invocation/subscription.
+Never cache mutable `Query`, `JsonObject params`, or `currentTenant` inside singleton reactive adapters. Cache only **immutable query templates** or fixed prepared SQL++ if needed; create parameters fresh per invocation/subscription.
 
-## 14. Background jobs, queue consumers và service-to-service delegation
+## 14. Background Jobs, Queue Consumers, and Service-to-Service Delegation
 
-Một HTTP request có principal từ Resource Server; một worker không có user JWT đi kèm nhưng vẫn cần **actor identity và tenant/action scope được xác minh**.
+HTTP requests receive principals from a Resource Server; background workers lack user JWTs yet still require **verified actor identities and tenant/action scopes**.
 
-### 14.1. Event envelope mang tenant để route, không tự cấp quyền
+### 14.1. Event Envelopes Carry Tenant for Routing, Not Self-Authorization
 
 ```json
 {
@@ -1212,16 +1212,16 @@ Một HTTP request có principal từ Resource Server; một worker không có u
 }
 ```
 
-`tenant_id` ở đây là **routing claim trong event**. Consumer chỉ tin nó sau khi:
+`tenant_id` here is a **routing claim in the event**. Consumers trust it only after:
 
-- Xác minh producer/service identity theo transport (mTLS, broker ACL, signature/authorization).
-- Kiểm tra producer được phép phát event loại đó và chọn tenant này.
-- Tra resource theo key đã định tuyến và đối chiếu `tenant_id` trong document.
-- Kiểm tra event ID/revision/state để chống duplicate, out-of-order và replay.
+- Verifying producer/service identity at the transport layer (mTLS, broker ACLs, signatures/authorization).
+- Confirming that producer is authorized to emit that event type and target that tenant.
+- Looking up the resource by routed key and cross-checking `tenant_id` inside the document.
+- Checking event ID/revision/state to prevent duplicates, out-of-order updates, and replays.
 
-Nếu message broker cho bất kỳ producer nào publish vào cùng topic, không được dùng `event.tenant_id` trực tiếp để tạo Couchbase key hoặc chuyển tiền. Phải có trust contract/ACL và lệnh xử lý có scope được cấp.
+If any producer can publish to a shared broker topic, never use `event.tenant_id` directly to derive Couchbase keys or transfer funds. Require trust contracts/ACLs and scoped command execution.
 
-### 14.2. Service identity không tự cho phép mọi hành động
+### 14.2. Service Identities Do Not Automatically Grant Every Action
 
 ```text
 HTTP actor: user-17 ── ORDER_READ in store-01
@@ -1229,152 +1229,152 @@ Queue actor: payments-service ── ORDER_MARK_PAID in tenant X
 Purge actor: retention-worker ── PURGE_OLD_ORDERS in approved scope
 ```
 
-Mỗi loại identity có **action policy riêng**. Không viết chung `if (actor.isService()) return allow;`: bất kỳ worker bị lộ credential có thể xóa toàn bộ dữ liệu.
+Each identity class has its own **action policy**. Never write `if (actor.isService()) return allow;`: a compromised worker credential could wipe all data.
 
-Đối với service delegation (ví dụ API A gọi API B thay người dùng), cần quyết định rõ:
+For service delegation (e.g., API A calling API B on behalf of a user), define explicitly:
 
-1. Ai đang thực hiện hành động thực sự (*service actor*)?
-2. Người dùng gốc là ai (*on-behalf-of actor*)?
-3. Tenant/resource scope nào được phép chuyển tiếp?
-4. Downstream kiểm chứng được delegation qua token exchange/mTLS/signed context không?
-5. Quyền người dùng gốc có bị thu hồi giữa lúc queue chờ xử lý không?
+1. Who executes the call (*service actor*)?
+2. Who is the originating user (*on-behalf-of actor*)?
+3. Which tenant/resource scope may be forwarded?
+4. Can downstream verify delegation via token exchange, mTLS, or signed context?
+5. Could the originating user's permissions be revoked while queued?
 
-Không sao chép nguyên header `X-Tenant-ID` từ inbound HTTP sang mọi outbound call mà bỏ qua quyền của service downstream.
+Never blindly forward inbound `X-Tenant-ID` headers to every outbound call without downstream authorization.
 
-### 14.3. Outbox và transaction phải gắn tenant vào bất biến ghi
+### 14.3. Outbox and Transactions Must Preserve Tenant Invariants on Write
 
-Khi `OrderService` thay trạng thái đơn và tạo `OrderPaid` outbox event:
+When `OrderService` updates order status and records an `OrderPaid` outbox event:
 
 ```text
 Transaction:
   read Order (tenant=store-01, id=ORD-482)
   authorize actor + state transition
   replace Order with CAS
-  insert Outbox event (tenant=store-01, order ID + event ID stable)
+  insert Outbox event (tenant=store-01, stable order ID + event ID)
 Commit
 ```
 
-Nếu transaction có callback retry, **không** gọi HTTP/payment/email bên trong; callback có thể chạy lại. Mọi read/mutation trong transaction phải dùng collection/key phù hợp và cùng tenant policy; một transaction hỗ trợ nhiều document **không tự ngăn** developer ghi nhầm document tenant khác.
+If transactions may retry callbacks, **never** make HTTP, payment, or email calls inside them. Every read/mutation inside the transaction must target verified collections/keys under the same tenant policy; Couchbase multi-document transactions **do not automatically prevent** developers from accidentally editing another tenant's document.
 
-Khi commit ambiguous, đối soát theo **stable key/command ID và đúng tenant**, không tạo ID khác hoặc replay kết quả của tenant khác. Outbox consumer cũng phải kiểm tra owner và event ID; at-least-once delivery không tự bảo đảm exactly-once effect.
+On commit ambiguity, reconcile using **the stable key/command ID and exact tenant**, never minting new IDs or replaying another tenant's result. Outbox consumers must also check owner and event ID; at-least-once delivery never guarantees exactly-once effects automatically.
 
-### 14.4. Scheduled jobs có thể cần quyền cross-tenant nhưng phải giới hạn
+### 14.4. Scheduled Jobs May Need Cross-Tenant Access, Strictly Bounded
 
-Ví dụ retention worker quét tất cả tenant để purge document đã soft-delete. Không tái sử dụng `OrderReadPort.listVisible` với `scope=null` để “bỏ filter”. Tạo job port riêng với service account, điều kiện tenant/retention/legal hold, batch size, audit, rate limits, recheck CAS và runbook.
+For instance, a retention worker scanning all tenants to purge soft-deleted documents. Never reuse `OrderReadPort.listVisible` with `scope=null` as a "skip filter" hack. Build a dedicated job port with its own service account, tenant/retention/legal-hold predicates, batch limits, auditing, rate limits, CAS rechecks, and runbooks.
 
-Nếu job có phân vùng tenant, ghi `tenantId` cùng cursor/checkpoint. Không resume một checkpoint của tenant A rồi áp lên tenant B. Keyspace/collection routing từ job manifest phải qua registry đã được kiểm chứng, không dùng path từ message bất kỳ.
+When jobs partition by tenant, store `tenantId` alongside cursors/checkpoints. Never resume tenant A's checkpoint against tenant B. Route keyspaces/collections from job manifests through a verified registry rather than arbitrary message paths.
 
-## 15. Cache, search, exports và logs cũng có thể vượt ranh giới tenant
+## 15. Caches, Search, Exports, and Logs Can Also Cross Tenant Boundaries
 
-Ngay cả khi SQL++ đã đúng, một lớp cache hoặc search index không phân vùng tenant có thể tạo lỗ hổng.
+Even with airtight SQL++, an unpartitioned cache or search index creates leaks.
 
-### 15.1. Cache key phải phản ánh quyền ảnh hưởng đến kết quả
+### 15.1. Cache Keys Must Reflect Every Permission Affecting Results
 
 ```text
-KHÔNG AN TOÀN:
+UNSAFE:
   cacheKey = "order:list:" + status
 
-CẦN XEM XÉT:
+CONSIDER:
   cacheKey = tenantId + actor/policyScopeVersion
              + branchSetHash + status + page + size + sort
 ```
 
-Nếu user A chỉ được xem branch B1 và user B được xem B1+B2 trong cùng tenant, cache theo **tenant duy nhất** có thể trả kết quả của B cho A. Cache key có thể dùng **authorization scope hash/version** thay vì raw branch IDs để tránh lộ thông tin nhạy cảm và key quá dài, nhưng phải có invalidation khi membership/permissions thay đổi.
+If user A can view branch B1 while user B views B1+B2 in the same tenant, caching by **tenant alone** leaks B's data to A. Cache keys can hash **authorization scope versions** instead of raw branch IDs to avoid leaking sensitive metadata or oversized keys, paired with invalidation when memberships or permissions change.
 
-Với CDN/API gateway caching, kiểm tra `Cache-Control`, `Vary`, private/public response và session/tenant switching. Không để một response chứa đơn khách hàng được cache công khai chỉ vì HTTP GET có status 200.
+For CDN/API gateway caching, check `Cache-Control`, `Vary`, private vs. public headers, and tenant-switching flows. Never let a customer-order response be cached publicly simply because HTTP GET returned `200`.
 
-### 15.2. Search index và read model phải có cùng scope
+### 15.2. Search Indexes and Read Models Must Share the Same Scope
 
-Một hệ thống đồng bộ Couchbase sang Elasticsearch/OpenSearch hoặc vector/search backend cần mang `tenantId`, branch/ACL metadata và document revision, đồng thời:
+Systems syncing Couchbase to Elasticsearch/OpenSearch or vector/search backends must propagate `tenantId`, branch/ACL metadata, and document revisions, and must:
 
-- Lọc quyền trong search query trước phân trang/facets.
-- Không để field PII ngoài khả năng kiểm soát quyền bị index tùy tiện.
-- Xử lý soft-delete/revoke bằng event, tombstone hoặc reconciliation.
-- Chấp nhận và đo lag; nếu yêu cầu chặn truy cập ngay, dùng source-of-truth authorization check tại read path.
+- Filter permissions inside search queries before pagination and facets.
+- Avoid indexing sensitive PII fields beyond access-control boundaries.
+- Handle soft deletes and revocations via events, tombstones, or reconciliation.
+- Budget and monitor sync lag; if immediate revocation is required, verify authorization against the source of truth on reads.
 
-Nếu dùng SQL++/FTS hoặc một plugin search khác, **quyền keyspace của backend không thay permission policy của tài liệu**. Search suggestions, autocomplete và facets đều có thể lộ sự tồn tại của dữ liệu.
+Whether using SQL++/FTS or external search engines, **backend index privileges never replace document-level permission policies**. Search suggestions, autocomplete, and facets can all leak existence.
 
-### 15.3. CSV/Excel exports và background report
+### 15.3. CSV/Excel Exports and Background Reports
 
-Một export lớn thường chạy bất đồng bộ. Permission lúc **tạo job** có thể khác permission khi **download file**:
+Large exports usually run asynchronously. Permissions at **job creation** may differ from permissions at **file download**:
 
-1. Người tạo có quyền export các tenant/branch được chọn lúc enqueue.
-2. Worker chạy bằng service identity, sử dụng scope đã được ký/kiểm chứng và có hạn.
-3. Trước khi phát file, xác minh phạm vi dữ liệu export thực tế.
-4. Khi download, kiểm tra quyền hiện tại của actor đối với export và object storage key.
-5. Link tải file có TTL, không lộ tenant khác qua tên file hoặc predictable ID.
-6. Khi membership bị thu hồi giữa các bước, xác định policy cancel/recheck.
+1. Verify the creator is authorized for the selected tenants/branches at enqueue time.
+2. Run the worker under a service identity using a signed/verified bounded scope.
+3. Verify actual exported data scope before finalizing the file.
+4. At download time, re-check the actor's current permissions on the export and object-storage key.
+5. Give download links short TTLs and avoid exposing other tenants in filenames or predictable IDs.
+6. Define cancel/recheck policies if membership is revoked mid-job.
 
-Không dùng một token tải file vĩnh viễn chỉ vì kết quả SQL++ đã lọc tenant đúng lúc bắt đầu job.
+Never issue permanent download tokens merely because the initial SQL++ query filtered tenant properly at job start.
 
-### 15.4. Telemetry và error handling
+### 15.4. Telemetry and Error Handling
 
-Log/tracing nên ghi các trường an toàn như `requestId`, `tenantRef` đã ẩn danh, `action`, `decision`, `policyVersion`, `resourceType`; tránh token raw, password, email, full SQL++ parameters hoặc toàn bộ document.
+Logs and traces should record safe fields such as `requestId`, anonymized `tenantRef`, `action`, `decision`, `policyVersion`, and `resourceType`; omit raw tokens, passwords, emails, full SQL++ parameters, and full documents.
 
-Metrics không nên có **raw tenantId/actorId** làm label vô hạn nếu số tenant lớn; dùng các nhãn bounded như operation, error class, region, tenant tier hoặc sampling. Alert các trường hợp nghi ngờ:
+Metrics should avoid **unbounded raw `tenantId`/`actorId` labels** when tenant counts are large; use bounded labels like operation, error class, region, tenant tier, or sampling. Alert on suspicious signals:
 
-- `tenant.denied` tăng bất thường.
-- `kv.tenant_mismatch` khác 0.
-- `query.no_tenant_predicate` qua lint/observability test.
-- `query.cross_tenant_result` qua canary/integration checks.
+- Spikes in `tenant.denied`.
+- Non-zero `kv.tenant_mismatch`.
+- `query.no_tenant_predicate` from lint/observability checks.
+- `query.cross_tenant_result` from canary/integration checks.
 - `cache.authorization_scope_mismatch`.
-- `membership.stale_cache_age` cao.
+- High `membership.stale_cache_age`.
 
-Không ghi quá nhiều dữ liệu nhạy cảm chỉ để debug một sự cố phân quyền.
+Never dump sensitive customer records into logs merely to debug an authorization incident.
 
-## 16. Kiểm thử phân quyền theo hai tenant và nhiều mức quyền
+## 16. Testing Authorization Across Two Tenants and Multiple Permission Tiers
 
-Chỉ có test “token hợp lệ gọi API trả 200” **không chứng minh** tenant isolation. Cần dữ liệu đối chứng: hai tenant có **cùng publicOrderId, status, branch name**, một user thuộc cả hai tenant nhưng có quyền khác nhau, user bị thu hồi membership, service actor và document bị ghi sai tenant.
+A test checking "valid token calls API and gets 200" **does not prove** tenant isolation. You need symmetric adversarial fixtures: two tenants with **identical `publicOrderId`, status, and branch names**, a user belonging to both tenants with differing roles, a revoked user, service actors, and a document with mismatched key/body tenant.
 
-### 16.1. Fixture tối thiểu
+### 16.1. Minimum Fixture Set
 
-| ID | Tenant | Branch | Status | Lifecycle | Tình huống |
+| ID | Tenant | Branch | Status | Lifecycle | Scenario |
 | --- | --- | --- | --- | --- | --- |
-| A1 | store-A | B1 | PAID | ACTIVE | User A xem được |
-| A2 | store-A | B2 | PAID | ACTIVE | User A không có quyền branch B2 |
-| A3 | store-A | B1 | SHIPPED | ACTIVE | Bộ lọc trạng thái |
-| A4 | store-A | B1 | PAID | DELETED | Không được hiện ở list thường |
-| B1 | **store-B** | B1 | PAID | ACTIVE | Tenant khác, branch trùng tên |
-| B2 | **store-B** | B2 | SHIPPED | ACTIVE | Tenant khác, status khác |
-| X | key chứa store-A | B1 | PAID | ACTIVE nhưng body `tenant_id=store-B` | Phát hiện key/body mismatch |
-| L | store-A | MISSING | PAID | ACTIVE | Field quyền branch thiếu |
+| A1 | store-A | B1 | PAID | ACTIVE | User A can view |
+| A2 | store-A | B2 | PAID | ACTIVE | User A lacks permission for branch B2 |
+| A3 | store-A | B1 | SHIPPED | ACTIVE | Status filter test |
+| A4 | store-A | B1 | PAID | DELETED | Must not appear in normal listings |
+| B1 | **store-B** | B1 | PAID | ACTIVE | Other tenant, identical branch name |
+| B2 | **store-B** | B2 | SHIPPED | ACTIVE | Other tenant, different status |
+| X | key has store-A | B1 | PAID | ACTIVE yet body `tenant_id=store-B` | Detects key/body mismatch |
+| L | store-A | MISSING | PAID | ACTIVE | Missing branch permission field |
 
-Fixture A1 và B1 có thể cùng `publicOrderId = ORD-482` nhưng lưu dưới **hai document key khác nhau**:
+Fixtures A1 and B1 can share `publicOrderId = ORD-482` while stored under **two separate document keys**:
 
 ```text
 order::store-A::ORD-482
 order::store-B::ORD-482
 ```
 
-Khi user A gọi `GET /orders/ORD-482`, hệ thống phải route/validate theo store-A, không lấy đại một ID từ toàn collection. Khi user A đoán được full key của store-B, không được cho dùng full key đó như `publicOrderId`.
+When user A calls `GET /orders/ORD-482`, routing/validation must scope to store-A rather than blindly fetching any matching ID across the collection. If user A guesses store-B's full key, reject passing a raw internal key as `publicOrderId`.
 
-### 16.2. Ma trận kiểm thử bắt buộc
+### 16.2. Mandatory Test Matrix
 
-| Actor và request | Kỳ vọng | Lỗi được phát hiện |
+| Actor and request | Expectation | Bug caught |
 | --- | --- | --- |
-| User A chọn tenant A, chỉ branch B1 | Chỉ A1/A3 tùy status | Branch scope |
-| User A chọn tenant B khi không có membership | Deny **trước data I/O** | Trust header/path |
-| User A đoán ID của B1 | Không nhận nội dung/metadata B1 | KV IDOR |
-| User A có token cũ sau khi bị revoke | Theo revocation policy: deny sau khi authority cập nhật | Stale membership cache/JWT |
-| User A lọc `PAID OR SHIPPED` | Không thấy B1/B2 | OR precedence |
-| Status chứa SQL injection payload | Validation error, không đổi SQL++ | Input concatenation |
-| User A yêu cầu sort `META().id` tùy ý | Từ chối/whitelist sort | Identifier injection |
-| User A gọi list và count | Total chỉ tính authorized rows | Metadata leakage |
-| User A gọi aggregation theo status | Count không gồm B1/B2 | Aggregate leakage |
-| User A gọi JOIN Customer | Không ghép customer tenant B | Cross-tenant JOIN |
-| Order có key A nhưng body tenant B | Fail closed + audit | Key/body mismatch |
-| Order branch MISSING khi user chỉ có B1 | Deny/không xuất hiện | Null/MISSING privilege escalation |
-| Order DELETED | Không hiện ở read API thường | Lifecycle bypass |
-| User có quyền READ nhưng không EDIT | Write bị deny | Action confusion |
-| User có quyền EDIT, không DELETE | Soft/hard delete bị deny | Delete privilege escalation |
-| Admin cross-tenant có quyền cấp riêng | Chỉ chạy qua admin port/audit | Unscoped backdoor |
-| Cache A/B dùng cùng status/page | Không nhận cache response của actor/tenant khác | Cache poisoning |
-| Hai reactive subscriptions A/B song song | Không lẫn tenant params | Mutable shared context |
-| Export quyền đã revoke trước download | Deny theo export policy | Stale export access |
+| User A selects tenant A, branch B1 only | Only A1/A3 depending on status | Branch scoping |
+| User A selects tenant B without membership | Denied **before data I/O** | Trusting headers/paths |
+| User A guesses B1's ID | Receives no B1 content/metadata | KV IDOR |
+| User A uses stale token after revocation | Denied per revocation SLA after authority updates | Stale membership cache/JWT |
+| User A filters `PAID OR SHIPPED` | Neither B1 nor B2 appears | `OR` precedence bug |
+| Status contains SQL injection payload | Validation fails; SQL++ unaltered | Input concatenation |
+| User A requests arbitrary sort `META().id` | Rejected / server allowlist enforced | Identifier injection |
+| User A calls list and count | Totals count only authorized rows | Metadata leakage |
+| User A queries status aggregation | Counts exclude B1/B2 | Aggregate leakage |
+| User A runs Customer JOIN | Never joins tenant B's customer | Cross-tenant JOIN |
+| Order has key A yet body tenant B | Fails closed + audits | Key/body mismatch |
+| Order branch MISSING when user has only B1 | Denied / excluded | Null/MISSING escalation |
+| Order DELETED | Absent from standard read APIs | Lifecycle bypass |
+| User has READ without EDIT | Write denied | Action confusion |
+| User has EDIT without DELETE | Soft/hard delete denied | Delete escalation |
+| Cross-tenant admin with granted role | Runs only via audited admin port | Unscoped backdoor |
+| Caches A/B share status/page | Never serves another actor/tenant's cached response | Cache poisoning |
+| Concurrent reactive subscriptions A/B | Zero cross-tenant param mixing | Mutable shared state |
+| Export permission revoked before download | Download denied per export policy | Stale export access |
 
-**Giá trị lớn nhất của dataset này là tính đối xứng:** nếu hai tenant đều có branch B1 và status PAID, một query thiếu tenant sẽ **không** được “may mắn” trả đúng vì dữ liệu tenant B không có trường hợp tương tự.
+**The core value of this dataset is symmetry:** when both tenants share branch B1 and status PAID, a query missing tenant predicates will **never** pass "by luck" just because tenant B lacked matching data.
 
-### 16.3. Unit test: không được gọi data port khi thiếu membership
+### 16.3. Unit Test: Never Invoke Data Ports When Membership Fails
 
 ```java
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -1399,9 +1399,9 @@ void deniedTenantNeverReachesOrderPort() {
 }
 ```
 
-Đoạn này nằm trong một class JUnit + Mockito có `membership`, `service`, `orderReads` được khởi tạo/inject; không phải file Java độc lập. Unit test cho policy nên bổ sung trường hợp **empty branch set**, user suspended, role chỉ READ, token claim lỗi, chuyển tenant hợp lệ khi user thuộc cả hai tenant.
+This snippet belongs inside a JUnit + Mockito test class with `membership`, `service`, and `orderReads` wired; it is not a standalone Java file. Expand policy unit tests to cover **empty branch sets**, suspended users, READ-only roles, malformed token claims, and valid tenant switching when a user belongs to both tenants.
 
-### 16.4. Unit test: public key có tenant namespace rõ
+### 16.4. Unit Test: Public Keys Have Clear Tenant Namespacing
 
 ```java
 import static org.assertj.core.api.Assertions.*;
@@ -1417,17 +1417,17 @@ void samePublicOrderIdNeverResolvesToSameKeyAcrossTenants() {
 }
 ```
 
-Test key giúp tránh nhầm routing, **không** thay integration test kiểm tra `doc.tenantId` và quyền. Nếu hệ thống dùng hash/length-prefix thay vì prefix rõ, kiểm tra key builder bằng test vector đúng version.
+Key tests prevent routing mistakes, yet **do not** replace integration tests checking `doc.tenantId` and permissions. If using hashed/length-prefixed keys instead of plain prefixes, test key builders with versioned vectors.
 
-### 16.5. Integration test qua repository/Template/SQL++ thực
+### 16.5. Integration Tests Against Real Repository/Template/SQL++
 
-Trong `@SpringBootTest` hoặc Testcontainers phù hợp, seed A1–B2 và:
+In `@SpringBootTest` or Testcontainers, seed A1–B2 and run:
 
 ```java
 @Test
 void countAndRowsAreScopedToAuthorizedBranch() {
-    // Given: fixture đã seed trong collection của test,
-    // index ONLINE và consistency đã được kiểm soát.
+    // Given: fixtures seeded in test collection,
+    // index ONLINE, and scan consistency controlled.
     AuthorizedTenantScope scope = testPolicy
             .authorized("user-A", "store-A", "ORDER_READ",
                     java.util.Set.of("B1"));
@@ -1442,210 +1442,210 @@ void countAndRowsAreScopedToAuthorizedBranch() {
 }
 ```
 
-Đây là **integration-test skeleton**: fixture IDs phải khớp naming convention, các helper `testPolicy`/adapter cần triển khai, phải dọn đúng IDs sau test. Trong dataset này A1 là public ID minh họa; nếu lưu `ORD-A1` thì assert đúng ID được seed. Để chứng minh phân quyền thực, cần thêm test **qua Service thật**, không chỉ tạo `AuthorizedTenantScope` bằng test helper rồi gọi adapter.
+This is an **integration-test skeleton**: fixture IDs must match your naming conventions, `testPolicy`/adapters must be wired, and exact seeded IDs must be cleaned up afterward. Here `A1` is an illustrative public ID; if you stored `ORD-A1`, assert that exact ID. To prove true end-to-end authorization, add tests **through the real Service** rather than only constructing `AuthorizedTenantScope` via test helpers.
 
-Với `@Field` alias, raw SDK fixture có thể thiếu Spring Data type discriminator (`_class`). So sánh query thực và mapping; không nhầm một document không được Template trả vì type filter với một document bị permission policy chặn.
+With `@Field` aliases, raw SDK fixtures may lack Spring Data's type discriminator (`_class`). Compare actual queries and mappings so you do not mistake a document filtered out by type discriminator for one blocked by permission policies.
 
-### 16.6. Unit và integration test phải phân biệt quyền được cấp với data filter
+### 16.6. Unit and Integration Tests Must Distinguish Granted Entitlements from Data Filters
 
-Hai trường hợp cần test **riêng**:
+Test two cases **separately**:
 
-1. User **không có membership tenant B** → bị deny trước mọi query, dù collection rỗng.
-2. User có membership B nhưng **không có branch nào được xem** → kết quả list/count rỗng, không tự mở quyền mọi branch.
+1. User **lacks membership in tenant B** → denied before any query, even if the collection is empty.
+2. User holds membership in B yet **zero authorized branches** → empty list/count result, never falling back to all branches.
 
-Một implementation dễ sai:
+Common buggy implementation:
 
 ```java
 if (allowedBranches.isEmpty()) {
-    // Sai: bỏ điều kiện branch để query tất cả trong tenant.
+    // Wrong: drops branch predicate and queries everything in the tenant.
     return findByTenantId(tenantId);
 }
 ```
 
-**Fail-closed** khi tập entitlement rỗng là một invariant cần test rõ.
+**Fail-closed** on empty entitlement sets is an invariant that must be explicitly tested.
 
-### 16.7. Test quyền sửa phải có concurrency
+### 16.7. Write-Permission Tests Must Exercise Concurrency
 
-Hai request:
+Two requests:
 
 ```text
-A: actor có EDIT, đọc order CAS V1
-B: actor có DELETE, soft-delete order, ghi CAS V2
-A: cố ghi address với CAS V1
+A: actor with EDIT reads order at CAS V1
+B: actor with DELETE soft-deletes order, writes CAS V2
+A: attempts to update address with CAS V1
 ```
 
-Kỳ vọng A nhận optimistic-lock conflict, **đọc lại và không được sửa document đã DELETED**. Không bỏ CAS để “thành công”; sau mỗi retry phải kiểm tra state/authorization hiện hành.
+Expect A to receive an optimistic-lock conflict, **re-read, and be refused editing a `DELETED` document**. Never bypass CAS "to succeed"; after every retry, re-check current state and authorization.
 
-Thêm tình huống membership/branch ownership đổi giữa read và write. Nếu business yêu cầu quyền không bị thay đổi trong cửa sổ đó, cần authorization policy/version check hoặc transaction/guard phối hợp; chỉ CAS của Order không bảo vệ một membership document riêng vừa bị sửa.
+Also test membership or branch ownership changing between read and write. If business rules forbid writes when permissions change in that window, enforce policy/version checks or coordinated transactions/guards—Order's CAS alone does not protect a separately edited membership document.
 
-### 16.8. Reactive test concurrency giữa hai scope
+### 16.8. Reactive Concurrency Tests Across Two Scopes
 
 ```text
-Tạo hai Mono/Flux với hai actor:
+Create two Mono/Flux flows with two actors:
   A -> tenant A, branches {B1}
   B -> tenant B, branches {B1,B2}
 
-Subscribe đồng thời, lặp 100 lần:
-  A không thấy document tenant B
-  B không thấy document tenant A
-  query parameters của hai subscription độc lập
+Subscribe concurrently, repeat 100 times:
+  A never sees tenant B documents
+  B never sees tenant A documents
+  query parameters remain isolated across subscriptions
 ```
 
-`StepVerifier` xác minh emission/error; integration tests với Query Service mới chứng minh WHERE được bind đúng. Không dùng `Thread.sleep` làm bằng chứng race đã xảy ra; dùng barrier/latches/test hooks để đảm bảo hai request thực sự overlap.
+`StepVerifier` verifies emissions and errors; integration tests with the Query Service prove `WHERE` clauses bind cleanly. Never rely on `Thread.sleep` to claim races occurred; use barriers/latches/test hooks to guarantee real overlap.
 
-## 17. Policy freshness, tenant migration và tình huống lỗi vận hành
+## 17. Policy Freshness, Tenant Migration, and Operational Failure Modes
 
-### 17.1. Quyền bị thu hồi sau khi đã cấp JWT
+### 17.1. Permissions Revoked After a JWT Was Issued
 
-Nếu JWT chứa membership/roles có thời hạn 60 phút, user bị xóa khỏi tenant sau phút thứ 5, những request sau đó có được xem dữ liệu tiếp không?
+If a JWT carries membership/roles valid for 60 minutes and a user is removed from the tenant at minute 5, should subsequent requests still access data?
 
-Câu trả lời phụ thuộc **hợp đồng revocation**:
+The answer depends on your **revocation contract**:
 
-- Nếu chấp nhận quyền có thể trễ tối đa thời hạn token, phải công bố và đánh giá rủi ro.
-- Nếu yêu cầu thu hồi gần thời gian thực, query authority/member store hoặc dùng cache với TTL ngắn, event invalidation, token/session revocation.
-- Với thao tác nhạy cảm (PURGE, EXPORT, PAYMENT_REFUND), có thể cần **fresh authorization** trước commit, không chỉ token claim lúc login.
-- Đo `authorization.cache_age` và test user mất membership trong lúc export/job còn chạy.
+- If staleness up to token lifetime is accepted, document and assess that risk explicitly.
+- If near-real-time revocation is required, query the membership/authority store or use short-TTL caches, event invalidations, and token/session revocation.
+- For high-sensitivity operations (`PURGE`, `EXPORT`, `PAYMENT_REFUND`), perform **fresh authorization checks** before committing rather than trusting login-time claims.
+- Track `authorization.cache_age` and test users losing membership while exports/jobs are running.
 
-Không gọi membership service ở mọi document trong một trang lớn theo cách N+1 nếu có thể tính scope/entitlements trước query. Tuy nhiên, **đừng tối ưu caching bằng cách loại bỏ kiểm tra quyền**.
+Do not issue N+1 membership calls for every row in a large page when scopes/entitlements can be resolved once before querying. Yet **never optimize caching by skipping permission checks**.
 
-### 17.2. Tenant suspend, transfer và move cluster
+### 17.2. Tenant Suspension, Transfers, and Cluster Moves
 
-Khi tenant bị khóa hoặc migrate từ cluster X sang Y:
+When suspending a tenant or migrating from cluster X to Y:
 
-1. Chặn command mới theo tenant lifecycle state.
-2. Drain/điều phối các write đang chạy, bảo vệ CAS/idempotency.
-3. Cập nhật registry routing có version; không để hai writer độc lập cùng claim một source of truth.
-4. Rebuild/index/catch-up ở đích, xác minh tenant + resource ACL.
-5. Invalidate cache theo tenant và credentials/template selectors.
-6. Kiểm tra outbox/consumer checkpoint không trỏ lại cluster cũ ngoài ý muốn.
+1. Block new commands per tenant lifecycle state.
+2. Drain/coordinate in-flight writes, preserving CAS and idempotency.
+3. Update routing registries with version numbers; never let two independent writers claim the same source of truth.
+4. Rebuild indexes and catch up at the destination, verifying tenant + resource ACLs.
+5. Invalidate tenant-scoped caches and credential/template selectors.
+6. Ensure outbox and consumer checkpoints do not accidentally point back to the old cluster.
 
-Việc tenant move không được biến user B thành member của tenant A chỉ vì path/cluster name đã đổi. Tenant identity phải **ổn định theo nghiệp vụ**, còn keyspace routing có thể thay đổi qua registry.
+Moving a tenant must never turn user B into a member of tenant A just because a path or cluster name changed. Tenant identity stays **business-stable**, while keyspace routing evolves via the registry.
 
-### 17.3. Legacy documents không có `tenant_id`
+### 17.3. Legacy Documents Lacking `tenant_id`
 
-Trong shared collection, một document thiếu `tenant_id` là **unknown ownership**, không mặc định thuộc tenant hiện tại:
+In a shared collection, a document missing `tenant_id` has **unknown ownership**—never assume it belongs to the current caller's tenant:
 
 ```sql
--- Không dùng cho API thông thường:
+-- Never use in regular APIs:
 WHERE o.tenant_id = $tenantId
    OR o.tenant_id IS MISSING
 ```
 
-Nhánh OR có thể cho user A xem toàn bộ dữ liệu legacy. Đúng hơn:
+That `OR` branch lets user A read all legacy records. Instead:
 
-1. Cách ly dữ liệu legacy hoặc chỉ đọc từ admin migration pipeline.
-2. Đối chiếu owner bằng nguồn đáng tin: key namespace, historical mapping, audit.
-3. Backfill `tenant_id` bằng CAS/transaction với kiểm tra provenance.
-4. Chạy invariant test/cross-tenant query trước khi bật đọc mới.
-5. Không gán tenant từ client request trong migration chỉ vì document thiếu field.
+1. Isolate legacy records or read them strictly from an admin migration pipeline.
+2. Resolve owners from trusted provenance: key namespaces, historical mappings, audits.
+3. Backfill `tenant_id` with CAS/transactions after verifying provenance.
+4. Run invariant and cross-tenant query tests before enabling normal reads.
+5. Never assign tenant from a client request during migration just because a document lacked the field.
 
-### 17.4. Rollout policy mới cần tương thích và fail-closed
+### 17.4. Policy Rollouts Must Be Compatible and Fail-Closed
 
-Ví dụ v1 có role `ORDER_READ` mọi branch, v2 phân quyền từng branch. Nếu triển khai Service v2 nhưng worker/adapter v1 vẫn đọc không có branch filter, ranh giới đã hỏng.
+Suppose v1 had `ORDER_READ` for all branches while v2 introduces per-branch restrictions. Deploying Service v2 while a v1 worker or adapter still reads without branch filters breaks the boundary.
 
-Quy trình:
+Process:
 
-- Inventory mọi writer/reader (Controller, scheduled job, SDK scripts, report/export, cache/search).
-- Có policy version và feature flag được kiểm soát, không mở quyền trong quá trình migrate.
-- Tạo API contract/permission tests dùng chung giữa các entrypoints.
-- Dừng hoặc nâng cấp đường đọc legacy không an toàn trước khi bật policy mới.
-- Có audit về kết quả authorization và cách rollback mà không tiết lộ dữ liệu.
+- Inventory all writers and readers (Controllers, scheduled jobs, SDK scripts, reports/exports, caches/search).
+- Version policies and use controlled feature flags that never widen access mid-migration.
+- Share API contract and permission test suites across entrypoints.
+- Retire or upgrade unsafe legacy read paths before enabling the stricter policy.
+- Audit authorization outcomes and plan rollbacks without exposing data.
 
-Không sửa riêng một Controller rồi kết luận toàn ứng dụng đã tenant-safe nếu còn SDK scripts hoặc admin endpoint truy vấn không ràng buộc.
+Never patch one Controller and declare the whole application tenant-safe while legacy SDK scripts or unscoped admin endpoints remain live.
 
-## 18. Troubleshooting: điều tra sai scope trước khi tối ưu query
+## 18. Troubleshooting: Check Scope Bugs Before Optimizing Queries
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng kiểm tra |
+| Symptom | Possible causes | How to check |
 | --- | --- | --- |
-| User tenant A đọc được ID của B | `findById` dùng raw key, không check body tenant/ownership | Kiểm tra OrderKeys và policy sau KV get |
-| List chỉ có A nhưng `totalElements` quá lớn | Count query thiếu predicate tenant/branch | So WHERE của page và count |
-| Trạng thái SHIPPED lọt từ tenant khác | `OR` không được nhóm | Xem SQL++ cuối và test fixture tenant khác |
-| Cùng user đổi tenant, thấy cache kết quả cũ | Cache key thiếu tenant/permission version | Kiểm tra key, `Vary`, invalidation |
-| Branch MISSING được coi là “không cần lọc” | Fallback null/empty list thành all access | Fail-closed, schema remediation |
-| `@PreAuthorize` cho qua nhưng API vẫn lỗi quyền | Method role chung, thiếu membership/resource policy | Kiểm tra từng lớp authN/authZ |
-| Document có key prefix A nhưng body tenant B | Legacy data/migration bug, ghi sai tenant | Quarantine, kiểm tra writer và invariant |
-| `@Query` trả khác raw SQL++ | Type discriminator, `@Field` aliases, collection mapping | In SQL++ cuối an toàn, so converter/fixture |
-| Raw SQL++ thấy Customer tenant B trong JOIN | Join theo `customer_id` không kèm tenant | Thêm điều kiện equality tenant ở JOIN |
-| GET by ID đúng, list sai | KV path có check; query path thiếu/nhầm tenant filter | Integration test cả hai path |
-| User bị revoke mà vẫn gọi được | JWT/permission cache stale | Revocation SLA, invalidation, token lifetime |
-| Manager không thấy branch nào | Policy cấp `ORDER_READ_ALL_BRANCHES` nhưng adapter chỉ dùng set | Phân biệt allBranches với empty branch set |
-| Unauthorized export file bị tải lại | Download route không re-authorize | Kiểm tra signed URL/access policy |
-| Reactive data lẫn tenant | ThreadLocal/static mutable state, Query reused | Reactor Context, immutable scope, per-subscription Query |
-| Consumer ghi sang tenant khác | Tin `tenantId` trong event thiếu producer verification | Broker ACL, service identity, resource verification |
-| Query timeout sau khi thêm permission filter | Index/sort không phù hợp, entitlement list quá lớn | `EXPLAIN`, index, read model, metrics |
-| Admin truy cập mọi tenant dù không có nhiệm vụ | Dùng shared bypass flag/credential quá rộng | Admin port riêng, approval/audit/RBAC |
-| Tenant move cluster rồi query sai dữ liệu | Registry/template/cache routing stale | Kiểm tra mapping version, refresh caches |
+| Tenant A user reads B's ID | `findById` uses raw key without checking body tenant/ownership | Inspect `OrderKeys` and post-KV-get policies |
+| List shows only A, yet `totalElements` is too large | Count query omits tenant/branch predicates | Compare page and count `WHERE` clauses |
+| `SHIPPED` orders leak from another tenant | Unparenthesized `OR` | Inspect generated SQL++ and run cross-tenant fixtures |
+| Same user switches tenants and sees stale cached data | Cache key omits tenant/permission version | Check cache keys, `Vary`, invalidation |
+| Missing branch treated as "no filter needed" | Fallback turns null/empty set into all access | Enforce fail-closed and remediate schema |
+| `@PreAuthorize` passes yet API still violates permissions | Coarse method role lacks membership/resource policy | Trace every authN/authZ layer |
+| Document has key prefix A yet body tenant B | Legacy data/migration bug or bad write | Quarantine, audit writers, enforce invariants |
+| `@Query` differs from raw SQL++ | Type discriminator, `@Field` aliases, collection mapping | Safely print final SQL++, compare converters/fixtures |
+| Raw SQL++ joins tenant B's Customer | JOIN matches `customer_id` without tenant | Add tenant equality to JOIN `ON` clause |
+| GET by ID works; list leaks or fails | KV path checks scope; query path omits/misfilters tenant | Integration test both paths |
+| Revoked user still calls API | Stale JWT or permission cache | Check revocation SLA, invalidation, token TTL |
+| Manager sees zero branches | Policy grants `ORDER_READ_ALL_BRANCHES` while adapter checks only set | Handle `allBranches` separately from empty branch set |
+| Unauthorized export gets downloaded | Download route skips re-authorization | Enforce signed URLs and fresh access checks |
+| Reactive responses mix tenants | `ThreadLocal`/static mutable state or reused `Query` | Use Reactor Context, immutable scopes, per-subscription Queries |
+| Consumer writes to wrong tenant | Trusted `tenantId` in event without verifying producer | Enforce broker ACLs, service identity, resource verification |
+| Queries time out after adding permission filters | Suboptimal index/sort or oversized entitlement list | Inspect `EXPLAIN`, indexes, read models, metrics |
+| Admin accesses all tenants unnecessarily | Shared bypass flag or overly broad credential | Dedicated admin port, approvals, audits, RBAC |
+| Tenant cluster move reads stale data | Stale registry/template/cache routing | Check mapping versions and flush caches |
 
-### 18.1. Quy trình điều tra một báo cáo cross-tenant leak
+### 18.1. Steps to Investigate a Cross-Tenant Leak Report
 
-1. **Giới hạn tác động:** tạm chặn đường truy cập nghi ngờ, thu hồi credential/route nếu cần, không tiếp tục export dữ liệu nhạy cảm.
-2. **Tái hiện an toàn:** dùng fixture tenant A/B và account test có role tương ứng; tránh đọc thêm dữ liệu khách hàng thật khi không cần.
-3. **Truy identity:** xác định authenticated subject, issuer/audience, tenant selection, membership và action policy đã áp dụng.
-4. **Truy service:** scope được mint tại đâu? Có đường code nào tự tạo `AuthorizedTenantScope` không qua policy?
-5. **Truy dữ liệu:** exact document key, keyspace, `tenant_id` trong body, SQL++ WHERE/JOIN, type discriminator, count/export/cache.
-6. **Truy thời gian:** permission revocation, cache TTL, index lag, transaction hoặc tenant migration đang diễn ra?
-7. **Sửa và kiểm chứng:** thêm test tái hiện và phủ các đường query khác (KV, list, count, JOIN, aggregation, worker).
-8. **Audit và khắc phục:** ghi nhận phạm vi ảnh hưởng, xử lý theo incident/privacy process; không chỉ sửa một câu SQL++ rồi đóng sự cố.
+1. **Contain impact:** temporarily disable the suspect route/path and revoke compromised credentials/routes without exporting more sensitive data.
+2. **Reproduce safely:** use tenant A/B fixtures and test accounts with matching roles instead of querying extra real customer data unnecessarily.
+3. **Trace identity:** verify authenticated subject, issuer/audience, tenant selection, membership, and action policy evaluated.
+4. **Trace service:** where was `AuthorizedTenantScope` minted? Can any code path construct it outside the policy?
+5. **Trace data:** exact document keys, keyspaces, `tenant_id` in bodies, SQL++ `WHERE`/`JOIN`, type discriminators, counts, exports, caches.
+6. **Trace timing:** permission revocation, cache TTLs, index lag, in-flight transactions, or tenant migrations?
+7. **Fix and verify:** add regression tests covering all paths (KV, list, count, JOIN, aggregation, workers).
+8. **Audit and remediate:** document blast radius and follow incident/privacy procedures—never just patch one SQL++ string and close the ticket.
 
-Đừng đổ lỗi cho Couchbase index khi một query thiếu tenant/branch predicate từ đầu. Ngược lại, nếu mutation đã soft-delete thành công nhưng danh sách còn thấy tạm thời, cần phân biệt **index lag** với **authorization bug**, rồi chọn consistency theo SLA và sensitivity.
+Never blame Couchbase indexes when a query omitted tenant/branch predicates from the start. Conversely, if a soft-delete mutation succeeded and a list temporarily still displays it, distinguish **index lag** from an **authorization bug**, then pick scan consistency aligned with SLA and sensitivity.
 
-## 19. Checklist trước khi merge
+## 19. Pre-Merge Checklist
 
-### 19.1. Identity và ranh giới Service
+### 19.1. Identity and Service Boundaries
 
-1. Endpoint và background job đều xác minh actor identity từ nguồn tin cậy?
-2. JWT có kiểm tra chữ ký, issuer, audience, expiry và policy revocation phù hợp?
-3. Header/path/subdomain tenant chỉ dùng để **select**, không tự cấp quyền?
-4. Service gọi membership/action policy trước khi dùng data port?
-5. Phạm vi branch/customer/order được dẫn xuất từ **authority**, không copy request input?
-6. User thuộc nhiều tenant vẫn chọn một scope rõ ràng mỗi request?
-7. Có phương án cho service identity, delegation và admin cross-tenant riêng?
-8. Không dùng kiểu `AuthorizedTenantScope` như bằng chứng duy nhất nếu nó có thể được tạo tự do ở đường không tin cậy?
+1. Do both HTTP endpoints and background jobs verify actor identities from trusted sources?
+2. Are JWT signatures, issuers, audiences, expiries, and revocation policies enforced?
+3. Are tenant headers/paths/subdomains used strictly for **selection**, never self-authorization?
+4. Do Services call membership/action policies before invoking data ports?
+5. Are branch/customer/order scopes derived from an **authority**, never copied from request inputs?
+6. Must multi-tenant users still select one explicit scope per request?
+7. Are service identities, delegation, and cross-tenant admin paths handled separately?
+8. Is `AuthorizedTenantScope` protected from untrusted instantiation outside the authorization gateway?
 
-### 19.2. Data access
+### 19.2. Data Access
 
-1. Tất cả đường `findById`, `deleteById`, `save`, `replace`, `mutateIn` có tenant + resource authorization?
-2. Key builder lấy tenant đã authorize, validate ID; KV read kiểm tra **body tenant**?
-3. Query list, page, count, aggregation, JOIN, nested `ANY`, export, search đều có policy predicate?
-4. `OR` được nhóm sao cho tenant/resource constraints áp dụng trên **mọi nhánh**?
-5. Tập entitlement rỗng nghĩa là không có data, không bị diễn giải thành `ALL`?
-6. Sort/field/keyspace identifiers do server whitelist, values dùng parameter binding?
-7. `@Field` alias, `@Query` SpEL, type discriminator, collection routing được test theo version?
-8. Page/count có cùng quyền và filter; không lọc quyền sau `LIMIT/OFFSET`?
-9. Index và scan consistency phù hợp nhưng **không thay thế** permission checks?
+1. Do all `findById`, `deleteById`, `save`, `replace`, and `mutateIn` paths enforce tenant + resource authorization?
+2. Do key builders take authorized tenants and validate IDs, and do KV reads verify **body tenant**?
+3. Do list, page, count, aggregation, JOIN, nested `ANY`, export, and search paths enforce policy predicates?
+4. Are `OR` clauses parenthesized so tenant/resource predicates apply to **every branch**?
+5. Do empty entitlement sets return zero data rather than expanding to `ALL`?
+6. Are sort/field/keyspace identifiers server-allowlisted, with values bound as parameters?
+7. Are `@Field` aliases, `@Query` SpEL placeholders, type discriminators, and collection routing tested for your version?
+8. Do page and count queries share permissions and filters, with zero post-`LIMIT`/`OFFSET` permission filtering?
+9. Are indexes and scan consistency properly tuned without mistaking them for permission checks?
 
-### 19.3. Ghi dữ liệu và consistency
+### 19.3. Writes and Consistency
 
-1. Action READ, EDIT, DELETE, EXPORT, REFUND, PURGE được phân biệt, không dùng READ để cấp WRITE?
-2. Ghi có CAS/`@Version`, state transition, retry giới hạn và reauthorize khi cần?
-3. Soft delete/TTL không làm mất dữ liệu theo retention hoặc legal hold?
-4. Transaction/outbox mang tenant chính xác, dùng stable command/event ID, không gọi external API trong callback retry?
-5. Idempotency receipt kiểm tra scope/fingerprint/owner trước khi replay?
-6. Worker purge/admin có service identity, audit reason và batch/checkpoint riêng?
-7. Khả năng fail-closed khi tenant/branch fields `NULL`/`MISSING`, membership service lỗi hoặc registry mất liên lạc?
+1. Are `READ`, `EDIT`, `DELETE`, `EXPORT`, `REFUND`, and `PURGE` distinct, with `READ` never granting `WRITE`?
+2. Do writes enforce CAS/`@Version`, state transitions, bounded retries, and re-authorization when needed?
+3. Do soft deletes and TTLs avoid prematurely deleting records under retention or legal hold?
+4. Do transactions and outboxes carry exact tenants, stable command/event IDs, and zero external calls inside retryable callbacks?
+5. Do idempotency receipts verify scope, fingerprint, and owner before replaying?
+6. Do purge/admin workers use dedicated service identities, audit reasons, and batch/checkpoint isolation?
+7. Does the system fail closed if tenant/branch fields are `NULL`/`MISSING`, membership services error, or registries are unreachable?
 
-### 19.4. Hạ tầng và vận hành
+### 19.4. Infrastructure and Operations
 
-1. Couchbase service account theo least privilege, không dùng cluster admin trong user-facing service?
-2. TLS, secrets rotation, network access và audit được triển khai?
-3. Multi-tenant shared vs isolated keyspace được chọn có chủ đích, không tuyên bố RBAC tạo row-level filter?
-4. Tenant registry/keyspace cache có version/invalidation khi move/suspend?
-5. Cache/CDN/search/export áp dụng cùng tenant và authorization scope, kể cả khi quyền bị thu hồi?
-6. Có alert cho tenant mismatch, cache scope mismatch, deny spike, worker unauthorized, migration legacy?
-7. Integration tests dùng tối thiểu hai tenant có cùng status/public ID/branch, quyền khác nhau?
-8. Có security review và runbook incident ứng với mức nhạy cảm của dữ liệu?
+1. Do Couchbase service accounts follow least privilege, with zero cluster-admin credentials in user-facing services?
+2. Are TLS, secret rotation, network access controls, and auditing enabled?
+3. Was shared vs. isolated keyspace chosen deliberately without assuming RBAC enforces row-level filtering?
+4. Do tenant registry/keyspace caches support versioning and invalidation on moves/suspensions?
+5. Do caches, CDNs, search indexes, and exports enforce the same tenant/authorization scopes, including revocations?
+6. Are alerts set for tenant mismatches, cache scope mismatches, denial spikes, unauthorized workers, and legacy migration issues?
+7. Do integration tests exercise at least two tenants sharing identical status/public ID/branch values with differing permissions?
+8. Are security reviews and incident runbooks in place matching data sensitivity?
 
-## 20. Bài tập thực hành
+## 20. Practice Exercises
 
-### Bài 1 — Phân biệt authentication và authorization
+### Exercise 1 — Distinguishing Authentication from Authorization
 
-Một API có Spring Security xác minh JWT hợp lệ, trong token có `sub=user-01`. User này yêu cầu `X-Tenant-ID: store-99`, một tenant không thuộc về họ. Tại sao JWT hợp lệ **không** cho phép query `store-99`? Hãy mô tả các bước từ HTTP boundary đến application.
+An API validates a JWT via Spring Security containing `sub=user-01`. The user sends `X-Tenant-ID: store-99`, a tenant they do not belong to. Why does a valid JWT **not** allow querying `store-99`? Trace the steps from the HTTP boundary to the application.
 
-**Đáp án gợi ý:** authentication chỉ chứng minh identity. Server phải kiểm tra membership của `user-01` trong `store-99`, action `ORDER_READ`, resource scope và tenant routing. Chỉ tạo `AuthorizedTenantScope` sau khi pass policy; bị deny thì không gọi `OrderReadPort`.
+**Suggested answer:** authentication proves only identity. The server must check `user-01`'s membership in `store-99`, action `ORDER_READ`, resource scope, and tenant routing. Mint `AuthorizedTenantScope` only after passing policy; if denied, never call `OrderReadPort`.
 
-### Bài 2 — Sửa lỗi IDOR qua `findById`
+### Exercise 2 — Fixing an IDOR in `findById`
 
-Code hiện có:
+Current code:
 
 ```java
 @GetMapping("/{id}")
@@ -1654,142 +1654,142 @@ public OrderDocument get(@PathVariable String id) {
 }
 ```
 
-Viết lại flow an toàn dùng principal, requested tenant, `OrderKeys.documentId`, so `doc.tenantId` và branch/customer quyền. Vì sao `id` có tiền tố tenant vẫn chưa đủ làm authorization?
+Rewrite the flow safely using principal, requested tenant, `OrderKeys.documentId`, `doc.tenantId` check, and branch/customer permissions. Why is a tenant-prefixed `id` still insufficient for authorization?
 
-**Gợi ý:** client có thể đoán/gửi ID của tenant khác; data legacy hoặc bug có thể làm key/body mismatch. Trả DTO allowlist, không trả entity/CAS. Chọn policy 404/403 không tiết lộ thông tin ngoài scope.
+**Hint:** clients can guess or submit another tenant's ID; legacy data or bugs can cause key/body mismatches. Return an allowlisted DTO instead of entity/CAS, and pick a `404`/`403` policy that avoids leaking out-of-scope details.
 
-### Bài 3 — `OR` làm bỏ qua tenant
+### Exercise 3 — `OR` Bypassing Tenant Filters
 
-Phân tích và sửa:
+Analyze and fix:
 
 ```sql
 WHERE tenant_id = $tenantId AND status = "PAID"
    OR status = "SHIPPED"
 ```
 
-Tạo fixture có `store-A` PAID và `store-B` SHIPPED để chứng minh lỗi.
+Create fixtures with `store-A` PAID and `store-B` SHIPPED to demonstrate the leak.
 
-**Đáp án:**
+**Answer:**
 
 ```sql
 WHERE tenant_id = $tenantId
   AND (status = "PAID" OR status = "SHIPPED")
 ```
 
-Sau đó thêm predicate lifecycle/branch/customer cùng mức `AND` bên ngoài dấu ngoặc.
+Then append lifecycle/branch/customer predicates at the top `AND` level outside the parentheses.
 
-### Bài 4 — Tập entitlement rỗng
+### Exercise 4 — Empty Entitlement Sets
 
-Membership policy trả `permittedBranches=[]` và không cấp `ORDER_READ_ALL_BRANCHES`. Adapter nên trả dữ liệu nào? Vì sao code `if (branches.isEmpty()) skipBranchFilter` là một lỗ hổng?
+The membership policy returns `permittedBranches=[]` without `ORDER_READ_ALL_BRANCHES`. What should the adapter return? Why is `if (branches.isEmpty()) skipBranchFilter` a vulnerability?
 
-**Đáp án:** kết quả rỗng. Tập rỗng là **không có tài nguyên được cấp**, không phải wildcard. Chỉ `ORDER_READ_ALL_BRANCHES` được policy cấp tường minh mới cho phép không ràng branch.
+**Answer:** an empty result. An empty set means **zero granted resources**, not a wildcard. Only an explicitly granted `ORDER_READ_ALL_BRANCHES` permission allows omitting branch constraints.
 
-### Bài 5 — Quyền theo resource so với quyền theo tenant
+### Exercise 5 — Resource Permissions vs. Tenant Permissions
 
-Actor có `ORDER_READ` trong tenant A nhưng chỉ được xem khách hàng C-42. Một query `WHERE tenant_id=A` trả 100 đơn, Service lọc C-42 sau khi lấy page 20 đơn. Điều gì sai với kết quả trang và `totalElements`? Hãy đưa customer constraints vào SQL++ **trước** `LIMIT/OFFSET`.
+An actor has `ORDER_READ` in tenant A but may view only customer `C-42`. A `WHERE tenant_id=A` query returns 100 orders, and the Service filters `C-42` after fetching a 20-item page. What breaks in the page contents and `totalElements`? Push customer constraints into SQL++ **before** `LIMIT/OFFSET`.
 
-### Bài 6 — JOIN sai khi ID chỉ duy nhất theo tenant
+### Exercise 6 — Broken JOIN When IDs Are Unique Only Per Tenant
 
-Customer `C-1` xuất hiện trong cả tenant A và tenant B. Một query JOIN Order–Customer chỉ dựa `customer_id`. Hãy viết điều kiện JOIN an toàn và xem xét riêng quyền đọc field email.
+Customer `C-1` exists in both tenant A and tenant B. An Order–Customer JOIN matches only `customer_id`. Write the safe JOIN condition and address field-level permissions for reading `email`.
 
-**Gợi ý:** `o.tenant_id = c.tenant_id AND o.customer_id = c.customer_id`, thêm tenant/branch filters của Order và policy cho PII của Customer.
+**Hint:** `o.tenant_id = c.tenant_id AND o.customer_id = c.customer_id`, plus Order tenant/branch filters and Customer PII policies.
 
-### Bài 7 — Derived query, `@Query` hay fragment?
+### Exercise 7 — Derived Query, `@Query`, or Fragment?
 
-Cho ba yêu cầu: (a) tìm đơn PAID của tenant đã authorize; (b) tìm theo tập trạng thái, branch và khoảng ngày động; (c) thống kê doanh thu toàn hệ thống cho auditor. Bạn chọn derived method, `@Query`, fragment hay adapter/report port chuyên biệt?
+Given three needs: (a) find `PAID` orders in an authorized tenant; (b) search by dynamic statuses, branches, and date ranges; (c) compute system-wide revenue stats for an auditor. Choose among derived methods, `@Query`, fragments, or dedicated adapters/report ports.
 
-**Đáp án gợi ý:** (a) derived/`@Query` có tenant rõ và quyền branch phù hợp; (b) fragment + Template/SQL++ parameterized xây criteria mới mỗi request; (c) port auditor riêng, action/credential/audit policy riêng, không dùng flag bypass trên method thông thường.
+**Suggested answer:** (a) derived/`@Query` with explicit tenant and suitable branch constraints; (b) fragment + parameterized Template/SQL++ constructing fresh criteria per request; (c) dedicated auditor port with separate action, credentials, and audit policy—never a bypass flag on normal methods.
 
-### Bài 8 — COUNT rò metadata
+### Exercise 8 — `COUNT` Leaking Metadata
 
-API list lọc tenant A và branch B1, nhưng count chỉ lọc tenant A. Trang trả 5 đơn, total lại 900. Vì sao đây vừa là lỗi UX vừa có thể là thông tin không được phép tiết lộ? Viết hai query có **cùng from/where** và giải thích Page vs Slice.
+A list API filters tenant A and branch B1, yet `count` filters only tenant A. The page returns 5 orders while total reports 900. Explain why this is both a UX bug and an information leak. Write two queries sharing **identical `FROM`/`WHERE`** and compare `Page` vs. `Slice`.
 
-### Bài 9 — Ghi bằng CAS sau khi quyền thay đổi
+### Exercise 9 — Writing with CAS After Permissions Change
 
-User A đọc Order lúc thuộc branch B1, rồi manager chuyển Order sang B2 trước khi A ghi note. Một `repository.save` dùng CAS cũ sẽ ra sao? Nếu A re-read sau conflict, cần kiểm tra lại điều gì?
+User A reads an Order belonging to branch B1, then a manager moves the Order to B2 before A updates a note. What happens when `repository.save` submits the old CAS? If A re-reads after the conflict, what must be re-checked?
 
-**Gợi ý:** CAS conflict ngăn lost update; khi đọc lại, kiểm tra tenant, resource ownership/branch, action permission, state transition và If-Match. Không dùng `upsert` bỏ CAS để ép ghi.
+**Hint:** CAS conflict prevents the lost update; on re-read, re-check tenant, resource ownership/branch, action permission, state transitions, and `If-Match`. Never force writes using CAS-less `upsert`.
 
-### Bài 10 — Cache nhiều tenant và branch
+### Exercise 10 — Multi-Tenant and Branch Caching
 
-Hai user cùng tenant nhưng được phép xem số branch khác nhau. Cache key chỉ gồm `tenantId + status + page`. Một user có quyền rộng gọi trước, user quyền hẹp gọi sau. Điều gì xảy ra? Thiết kế key/invalidation tối thiểu và lưu ý JWT/member revocation.
+Two users in the same tenant view different branch sets. The cache key uses only `tenantId + status + page`. The broader-privileged user calls first, followed by the restricted user. What happens? Design minimal keys/invalidation and note JWT/membership revocation implications.
 
-### Bài 11 — Worker tin event tenant
+### Exercise 11 — Worker Trusting Event Tenants
 
-Một queue consumer đọc:
+A queue consumer reads:
 
 ```json
 {"event_type":"OrderPaid","tenant_id":"store-B","order_id":"ORD-1"}
 ```
 
-Producer chưa được xác thực. Có thể gọi `OrderKeys.documentId("store-B","ORD-1")` và ghi `PAID` ngay không? Viết các bước xác thực producer, quyền action của service, lookup ownership, dedupe event ID và transaction/outbox khi cần.
+The producer is unauthenticated. May the worker call `OrderKeys.documentId("store-B","ORD-1")` and write `PAID` right away? Outline steps to authenticate the producer, check service action rights, verify ownership, deduplicate event IDs, and wrap in transactions/outbox where needed.
 
-**Đáp án:** không. `tenant_id` trong event là dữ liệu chưa tin cậy cho đến khi transport/producer được xác thực và được phép phát lệnh đó. Resource tenant/state/CAS cũng phải được xác minh, event phải có ID/revision đủ để chống duplicate/replay.
+**Answer:** no. `tenant_id` in an event is untrusted until transport/producer identity and permission to emit that command are verified. Also verify resource tenant/state/CAS and enforce event ID/revision deduplication.
 
-### Bài 12 — Reactive context
+### Exercise 12 — Reactive Context
 
-Một `ThreadLocal<String> currentTenant` được set ở WebFilter, Service dùng `flatMap`/SDK reactive. Nêu hai nguy cơ khi request A/B cùng chạy. Viết lại dùng `ReactiveSecurityContextHolder`, membership policy reactive và scope bất biến truyền tới adapter. Test hai subscriptions đồng thời.
+A `ThreadLocal<String> currentTenant` is set in a `WebFilter` while the Service uses `flatMap` and the reactive SDK. Name two hazards when requests A and B run concurrently. Rewrite using `ReactiveSecurityContextHolder`, reactive membership policy, and an immutable scope passed to the adapter. Test two concurrent subscriptions.
 
-### Bài 13 — Dữ liệu legacy thiếu tenant
+### Exercise 13 — Legacy Documents Missing Tenant
 
-Một document cũ không có `tenant_id`. Developer muốn query:
+An old document lacks `tenant_id`. A developer proposes:
 
 ```sql
 WHERE tenant_id = $tenantId OR tenant_id IS MISSING
 ```
 
-Vì sao đây là nguy cơ rò toàn bộ legacy documents? Đề xuất backfill từ owner mapping đáng tin, CAS và quarantine; tránh dựa vào tenant do request hiện tại gửi.
+Why does this risk leaking all legacy documents? Propose a backfill from trusted owner mappings, CAS, and quarantine rather than trusting the current request's tenant.
 
-### Bài 14 — Tenant per collection
+### Exercise 14 — Tenant Per Collection
 
-Một doanh nghiệp muốn mỗi tenant có collection riêng. Điều này có làm mất nhu cầu application authorization không? Hãy phân tích: keyspace selector, credential RBAC, tenant registry, API path/header, multi-tenant admin report, limits/maintenance và shared services.
+An enterprise wants a separate collection per tenant. Does that remove the need for application authorization? Analyze keyspace selectors, credential RBAC, tenant registries, API paths/headers, multi-tenant admin reports, cluster limits/maintenance, and shared services.
 
-**Gợi ý:** isolation storage tốt hơn nhưng routing vẫn có thể chọn nhầm collection nếu client được điều khiển selector; Resource policy và operator access vẫn phải được kiểm tra.
+**Hint:** storage isolation improves, yet routing can still pick the wrong collection if clients influence selectors; resource policies and operator access still require enforcement.
 
-### Bài 15 — Truy vấn có `NULL/MISSING`
+### Exercise 15 — Queries with `NULL`/`MISSING`
 
-Một số Order legacy thiếu `branch_id`; user chỉ được xem B1. Hãy dự đoán `o.branch_id IN $branches` với branch MISSING và vì sao **không** được mặc định “MISSING = all branches”. Nêu policy migration khi `branch_id` thực sự là optional.
+Some legacy Orders lack `branch_id`; a user may view only B1. Predict how `o.branch_id IN $branches` evaluates when branch is `MISSING` and explain why you must **never** treat `"MISSING = all branches"`. Outline a migration policy when `branch_id` is genuinely optional.
 
-### Bài 16 — Tạo ma trận test end-to-end
+### Exercise 16 — Building an End-to-End Test Matrix
 
-Viết một bài integration test với hai tenant A/B đều có `publicOrderId=ORD-482`, mỗi tenant có branch B1, một document DELETED và user có READ nhưng không DELETE. Assert:
+Write an integration test with two tenants A/B both having `publicOrderId=ORD-482`, each having branch B1, one `DELETED` document, and a user with `READ` but not `DELETE`. Assert:
 
-1. `GET` theo ID chỉ trả đúng tenant và đúng quyền.
-2. List/count không gồm tenant khác, branch khác hoặc DELETED.
-3. Đổi query status sang nhánh `OR` vẫn không rò tenant.
-4. `DELETE` bị chặn trước mutation.
-5. Backend service identity dùng đúng keyspace và không gọi admin bypass.
-6. Nếu dùng WebFlux, hai subscription đồng thời không dùng chung params.
+1. `GET` by ID returns only the matching tenant and authorized record.
+2. List/count exclude other tenants, other branches, and `DELETED` items.
+3. Switching status filters to an `OR` branch still never leaks across tenants.
+4. `DELETE` is rejected prior to mutation.
+5. Backend service identity hits the right keyspace without admin bypasses.
+6. With WebFlux, two concurrent subscriptions never share query params.
 
-## 21. Tổng kết
+## 21. Conclusion
 
-**Tenant isolation không phải một bộ lọc tùy chọn; nó là bất biến của mọi đường truy cập dữ liệu.** Trước khi đưa một request tới `CouchbaseRepository`, `CouchbaseTemplate` hoặc SDK, Service phải biết **ai đang gọi, họ được phép làm gì, trong tenant nào, với loại tài nguyên nào**.
+**Tenant isolation is not an optional filter; it is an invariant across every data-access path.** Before forwarding any request to `CouchbaseRepository`, `CouchbaseTemplate`, or the SDK, the Service must know **who is calling, what action they are permitted to perform, in which tenant, and on which resources**.
 
-Thiết kế có thể tin cậy khi:
+A design is trustworthy when:
 
-- Authentication xác thực identity; membership/action/resource policy tạo scope từ authority đáng tin, không từ header/client tự khai.
-- Cả **KV ID lookup** và **SQL++ list/count/JOIN/aggregation** luôn ràng buộc tenant, quyền resource và trạng thái hiển thị.
-- Dữ liệu entitlement rỗng mặc định **không cho phép**; `OR` luôn được nhóm sau predicate bắt buộc.
-- `@Field`/keyspace mapping, CAS, TTL, index và transaction được sử dụng đúng vai trò, không bị nhầm thành authorization.
-- Couchbase RBAC hạn chế backend service account, nhưng trong shared collection **không tự cấp row-level tenant filtering**.
-- Reactive context, worker, cache, search, export và outbox đều giữ scope đã xác thực; không chia sẻ mutable `currentTenant` giữa requests.
-- Có kiểm thử nhiều tenant với **dữ liệu trùng public ID/branch/status** để chứng minh cách ly, cùng fault injection cho revoke, CAS conflict, tenant move và background jobs.
+- Authentication verifies identity; membership/action/resource policies mint scopes from trusted authorities, never client-asserted headers.
+- Both **KV ID lookups** and **SQL++ list/count/JOIN/aggregation** queries always enforce tenant, resource permissions, and visibility state.
+- Empty entitlement sets **deny by default**; `OR` clauses are always grouped inside mandatory predicates.
+- `@Field`/keyspace mappings, CAS, TTL, indexes, and transactions stay within their proper roles rather than being mistaken for authorization.
+- Couchbase RBAC constrains backend service accounts, yet in shared collections **never provides automatic row-level tenant filtering**.
+- Reactive contexts, workers, caches, search indexes, exports, and outboxes preserve verified scopes with zero mutable `currentTenant` shared across requests.
+- Multi-tenant tests use **colliding public IDs/branches/statuses** to prove isolation, alongside fault injection for revocations, CAS conflicts, tenant moves, and background jobs.
 
-Với các thao tác nhạy cảm như xóa, hoàn tiền, export hoặc purge, không đủ để “query đúng tenant”: phải kiểm tra **action và resource policy**, tính mới của quyền, tiền điều kiện và audit. Bảo mật nhiều tenant là một **chuỗi bất biến xuyên tầng**, không phải một annotation hoặc một index riêng lẻ.
+For sensitive actions like delete, refund, export, or purge, "querying the right tenant" is insufficient: verify **action and resource policies**, permission freshness, preconditions, and audits. Multi-tenant security is a **cross-layer chain of invariants**, never a single annotation or index.
 
-## 22. Tài liệu tham khảo chính thức
+## 22. Official Reference Documentation
 
-- [Spring Security — OAuth2 Resource Server JWT](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html): xác thực token, issuer, audience và security integration.
+- [Spring Security — OAuth2 Resource Server JWT](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html): token validation, issuer, audience, and security integration.
 - [Spring Security — Authorize HTTP Requests](https://docs.spring.io/spring-security/reference/servlet/authorization/authorize-http-requests.html): route authorization, request matching, defense-in-depth.
-- [Spring Security — Reactive Authorization](https://docs.spring.io/spring-security/reference/reactive/authorization/authorize-http-requests.html): bảo vệ request với WebFlux.
-- [Spring Security — Method Security](https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html): `@PreAuthorize` và method-level authorization.
+- [Spring Security — Reactive Authorization](https://docs.spring.io/spring-security/reference/reactive/authorization/authorize-http-requests.html): securing WebFlux requests.
+- [Spring Security — Method Security](https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html): `@PreAuthorize` and method-level authorization.
 - [Spring Data Couchbase — Entity Mapping](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): `@Id`, `@Field`, `@Scope`, `@Collection`, `@Version`.
 - [Spring Data Couchbase — Template Operations](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html): `CouchbaseTemplate`, `Query`/`QueryCriteria`.
-- [Spring Data Couchbase — Repository Query Methods](https://docs.spring.io/spring-data/couchbase/reference/repositories/query-methods-details.html): derived/`@Query`, paging và sorting.
+- [Spring Data Couchbase — Repository Query Methods](https://docs.spring.io/spring-data/couchbase/reference/repositories/query-methods-details.html): derived/`@Query`, paging, and sorting.
 - [Spring Data Couchbase — Custom Repository Implementations](https://docs.spring.io/spring-data/couchbase/reference/repositories/custom-implementations.html): repository fragment composition.
-- [Couchbase Server — Authorization Overview](https://docs.couchbase.com/server/current/learn/security/authorization-overview.html): RBAC và phạm vi quyền trên dữ liệu.
-- [Couchbase Java SDK — SQL++ Queries](https://docs.couchbase.com/java-sdk/current/howtos/sqlpp-queries-with-sdk.html): parameter binding, query consistency và Query Service.
-- [Couchbase Java SDK — KV Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): key lookup, CAS và mutation.
-- [Couchbase Server — Indexing Overview](https://docs.couchbase.com/server/current/indexes/indexing-overview.html): secondary indexes và `EXPLAIN`.
-- [OWASP API Security Top 10 — API1:2023 Broken Object Level Authorization](https://owasp.org/API-Security/editions/2023/en/0xa1-broken-object-level-authorization/): threat model IDOR/BOLA.
-- [OWASP Cheat Sheet — Authorization](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html): deny by default, least privilege, test authorization.
+- [Couchbase Server — Authorization Overview](https://docs.couchbase.com/server/current/learn/security/authorization-overview.html): RBAC and data privilege scopes.
+- [Couchbase Java SDK — SQL++ Queries](https://docs.couchbase.com/java-sdk/current/howtos/sqlpp-queries-with-sdk.html): parameter binding, scan consistency, and the Query Service.
+- [Couchbase Java SDK — KV Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): key lookups, CAS, and mutations.
+- [Couchbase Server — Indexing Overview](https://docs.couchbase.com/server/current/indexes/indexing-overview.html): secondary indexes and `EXPLAIN`.
+- [OWASP API Security Top 10 — API1:2023 Broken Object Level Authorization](https://owasp.org/API-Security/editions/2023/en/0xa1-broken-object-level-authorization/): IDOR/BOLA threat model.
+- [OWASP Cheat Sheet — Authorization](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html): deny by default, least privilege, authorization testing.

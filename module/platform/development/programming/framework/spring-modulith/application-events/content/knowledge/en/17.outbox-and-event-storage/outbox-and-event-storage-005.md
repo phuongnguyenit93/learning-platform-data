@@ -1,45 +1,45 @@
-# Xóa hoặc lưu lịch sử
+# Deleting or Archiving History
 
-Trong module SPRING_MODULITH_APPLICATION_EVENTS, application events giúp các module Spring Modulith giao tiếp qua sự kiện, giảm phụ thuộc trực tiếp và giữ ranh giới nghiệp vụ rõ ràng. Event Publication Registry lưu trạng thái giao sự kiện tới listener để ứng dụng có thể nhận biết publication đã hoàn tất hay còn dang dở. Khi hệ thống chạy lâu, số bản ghi này tăng dần; vì vậy cần quyết định bản ghi nào được xóa, bản ghi nào cần lưu và lịch sử nào phải được đưa sang kho riêng.
+In the SPRING_MODULITH_APPLICATION_EVENTS module, application events help Spring Modulith modules communicate via events, reducing direct dependencies and maintaining clear business boundaries. The Event Publication Registry stores event delivery status to listeners so the application can tell whether a publication is completed or still incomplete. As the system runs over time, the number of these records grows; therefore, you must decide which records can be deleted, which should be retained, and which history must be moved to a separate store.
 
-Nguyên tắc quan trọng là chọn chính sách theo mục đích của dữ liệu. Lịch sử phục vụ vận hành và khôi phục giao sự kiện có vòng đời khác với lịch sử nghiệp vụ phục vụ kiểm toán hoặc tra cứu.
+The key principle is to choose policies based on the data's purpose. Operational history used for recovering event delivery has a different lifecycle from business history used for auditing or lookup.
 
-## 1. Phân biệt lịch sử giao sự kiện và lịch sử nghiệp vụ
+## 1. Distinguishing Event Delivery History from Business History
 
-| Loại dữ liệu | Mục đích | Chính sách phù hợp |
+| Data type | Purpose | Appropriate policy |
 | --- | --- | --- |
-| Event Publication Registry | Theo dõi publication của event tới từng listener target; nhận biết publication đã hoàn tất hay còn chưa hoàn tất để hỗ trợ khôi phục | Giữ publication chưa hoàn tất; giữ publication hoàn tất trong một khoảng thời gian vận hành rồi có thể xóa |
-| Audit log hoặc kho lịch sử nghiệp vụ | Trả lời ai đã làm gì, vào thời điểm nào, đối tượng nghiệp vụ thay đổi ra sao | Lưu theo yêu cầu nghiệp vụ, kiểm toán, pháp lý và chính sách bảo vệ dữ liệu |
-| Event store phục vụ replay | Lưu event có định danh và phiên bản schema để dựng lại trạng thái hoặc phát lại theo quy trình đã kiểm soát | Quản lý như một kho dữ liệu riêng, có versioning, quyền truy cập và chính sách lưu trữ rõ ràng |
+| Event Publication Registry | Track event publications to each listener target; identify whether a publication is completed or still incomplete to support recovery | Retain incomplete publications; retain completed publications for an operational window and then delete them |
+| Audit log or business history store | Answer who did what, at what time, and how the business entity changed | Retain according to business, audit, regulatory, and data protection requirements |
+| Event store for replay | Store events with identifiers and schema versions to rebuild state or replay through a controlled workflow | Manage as a separate data store with versioning, access control, and explicit retention policies |
 
-Event Publication Registry là cơ chế theo dõi độ tin cậy của việc giao sự kiện. Một event có thể được gửi tới nhiều listener, và mỗi publication target cần có trạng thái xử lý tương ứng. Khi listener xử lý thành công, publication được đánh dấu hoàn tất. Nếu listener lỗi hoặc tiến trình dừng giữa chừng, publication chưa hoàn tất có thể được dùng cho quá trình kiểm tra và phát lại.
+The Event Publication Registry is a reliability-tracking mechanism for event delivery. An event may be sent to multiple listeners, and each publication target needs its corresponding processing state. When a listener succeeds, the publication is marked completed. If a listener fails or the process stops partway through, incomplete publications can be used for inspection and resubmission.
 
-Registry không nên được xem là sổ kiểm toán nghiệp vụ hoặc event store dài hạn. Mục tiêu của registry là theo dõi việc giao và xử lý event. Bản ghi có thể bị xóa theo chính sách retention; cấu trúc payload cũng có thể thay đổi khi ứng dụng nâng cấp. Nếu nghiệp vụ cần biết lịch sử thay đổi trong nhiều năm hoặc cần replay có kiểm soát, hãy lưu dữ liệu đó trong một mô hình riêng.
+The registry should not be treated as a business audit ledger or a long-term event store. Its purpose is to track event delivery and processing. Records may be deleted per retention policies; payload structures may also change as the application upgrades. If the business needs multi-year change history or controlled replay, store that data in a dedicated model.
 
-## 2. Quyết định khi nào xóa và khi nào giữ
+## 2. Deciding When to Delete and When to Keep
 
-Chỉ đưa publication đã hoàn tất vào diện dọn dẹp. Publication chưa hoàn tất cần được giữ lại cho tới khi listener xử lý thành công hoặc đội vận hành giải quyết rõ ràng nguyên nhân. Không đánh dấu hoàn tất thủ công chỉ để làm sạch bảng, vì thao tác đó có thể che giấu một event chưa được xử lý.
+Include only completed publications in cleanup scope. Incomplete publications must be kept until the listener succeeds or the operations team explicitly resolves the root cause. Do not manually mark publications completed just to clean up the table, because doing so can hide an unprocessed event.
 
-Thời gian giữ publication hoàn tất nên dài hơn khoảng thời gian mà đội vận hành thường cần để điều tra sự cố. Hãy cân nhắc thời gian phát hiện lỗi, thời gian khôi phục dịch vụ, thời gian hỗ trợ người dùng và yêu cầu đối soát. Ví dụ 30 ngày có thể là điểm bắt đầu cho một hệ thống, nhưng không phải giá trị mặc định phù hợp với mọi nghiệp vụ.
+Retention duration for completed publications should exceed the time the operations team typically needs to investigate incidents. Consider error detection time, service recovery time, user support timelines, and reconciliation requirements. For example, 30 days can be a starting point for one system, though it is not a universal default suitable for every business domain.
 
-| Trạng thái | Điều kiện | Hành động |
+| Status | Condition | Action |
 | --- | --- | --- |
-| Đã hoàn tất, còn trong retention | Listener đã xử lý thành công và bản ghi vẫn nằm trong cửa sổ điều tra | Tiếp tục giữ trong registry |
-| Đã hoàn tất, quá retention | Không còn nhu cầu khôi phục hoặc điều tra từ registry | Xóa; nếu cần dấu vết dài hạn thì lưu bản ghi phù hợp sang kho lịch sử riêng trước |
-| Chưa hoàn tất | Listener lỗi, chưa chạy, hoặc ứng dụng dừng trước khi ghi nhận hoàn tất | Giữ lại, theo dõi tuổi bản ghi, retry hoặc điều tra |
-| Cần kiểm toán hoặc replay dài hạn | Có yêu cầu nghiệp vụ độc lập với vòng đời giao sự kiện | Lưu vào audit log hoặc event store riêng; không phụ thuộc vào retention của registry |
+| Completed, within retention | Listener processed successfully and record is still inside the investigation window | Keep in the registry |
+| Completed, past retention | No longer needed for recovery or investigation from the registry | Delete; if long-term trail is required, archive appropriate records to a separate history store first |
+| Incomplete | Listener failed, has not run, or application stopped before completion was recorded | Keep, monitor record age, retry, or investigate |
+| Long-term audit or replay required | Business requirement independent of event delivery lifecycle | Store in a separate audit log or event store; do not depend on registry retention |
 
-Trước khi đặt retention, hãy trả lời ba câu hỏi:
+Before setting retention, answer three questions:
 
-1. Trong bao lâu đội vận hành cần tra cứu publication đã hoàn tất để điều tra sự cố?
-2. Khi một listener ngừng hoạt động lâu hơn dự kiến, khoảng thời gian retry và xử lý thủ công là bao lâu?
-3. Có yêu cầu lưu payload hoặc metadata vì kiểm toán, đối soát hay replay không?
+1. How long does the operations team need to inspect completed publications for incident investigation?
+2. When a listener stays down longer than expected, what is the retry and manual remediation window?
+3. Is there a requirement to store payloads or metadata for auditing, reconciliation, or replay?
 
-Nếu câu trả lời thứ ba là có, hãy xác định rõ trường dữ liệu cần giữ. Không sao chép toàn bộ payload theo thói quen nếu chỉ cần event ID, loại event, thời điểm, listener target và kết quả xử lý. Payload có thể chứa dữ liệu cá nhân hoặc thông tin nghiệp vụ nhạy cảm.
+If the third answer is yes, explicitly define which fields must be retained. Do not copy entire payloads by habit if only event ID, event type, timestamp, listener target, and processing outcome are needed. Payloads may contain personal data or sensitive business information.
 
-## 3. Dọn dẹp publication hoàn tất bằng Spring Modulith
+## 3. Cleaning Up Completed Publications with Spring Modulith
 
-Spring Modulith cung cấp EventPublicationRegistry để quản lý vòng đời publication. Có thể đặt lịch dọn dẹp định kỳ và gọi phương thức xóa publication đã hoàn tất cũ hơn một khoảng thời gian. Ví dụ sau minh họa một tác vụ chạy mỗi ngày; giá trị retention được cấu hình theo môi trường:
+Spring Modulith provides EventPublicationRegistry to manage publication lifecycles. You can schedule periodic cleanup and invoke the method to delete completed publications older than a given duration. The example below illustrates a daily job; retention is configured per environment:
 
 ~~~java
 import java.time.Duration;
@@ -70,7 +70,7 @@ class CompletedPublicationCleanup {
 }
 ~~~
 
-Ví dụ cấu hình:
+Configuration example:
 
 ~~~yaml
 app:
@@ -80,45 +80,45 @@ app:
     cleanup-cron: '0 0 3 * * *'
 ~~~
 
-Ứng dụng cần bật scheduling bằng cấu hình phù hợp, chẳng hạn @EnableScheduling. Trong môi trường nhiều instance, mỗi instance có thể kích hoạt cùng lịch. Nếu tác vụ có chi phí lớn hoặc yêu cầu chỉ một instance thực hiện tại một thời điểm, hãy dùng cơ chế khóa phân tán hoặc leader election phù hợp với hạ tầng.
+The application must enable scheduling via appropriate configuration, such as @EnableScheduling. In a multi-instance environment, each instance may trigger the same schedule. If the job is expensive or requires only one instance running at a time, use distributed locking or leader election suited to your infrastructure.
 
-Phương thức xóa của registry được thiết kế cho publication đã hoàn tất. Tránh tự viết lệnh DELETE trực tiếp trên bảng lưu publication vì thao tác SQL có thể bỏ qua quy tắc trạng thái hoặc chi tiết triển khai của persistence provider. Hãy dùng API mà phiên bản Spring Modulith của ứng dụng cung cấp.
+The registry's deletion method is designed for completed publications. Avoid writing direct SQL DELETE statements against the publication storage table because raw SQL can bypass state rules or persistence provider implementation details. Use the API provided by your application's Spring Modulith version.
 
-## 4. Lưu trữ lịch sử trước khi xóa
+## 4. Archiving History Before Deletion
 
-Khi có yêu cầu lưu dấu vết dài hạn, hãy xây dựng bước archive độc lập trước tác vụ purge:
+When long-term audit trails are required, build an independent archive step prior to the purge job:
 
-1. Xác định mục đích lưu: kiểm toán, đối soát, phân tích vận hành hay replay. Mỗi mục đích cần tập trường dữ liệu và thời hạn khác nhau.
-2. Chọn metadata ổn định, ví dụ event ID, event type, thời điểm phát sinh, publication target, thời điểm hoàn tất, correlation ID và kết quả xử lý. Chỉ lưu payload khi có lý do cụ thể.
-3. Ghi dữ liệu vào kho lưu trữ riêng với quyền truy cập, mã hóa và thời hạn lưu phù hợp.
-4. Xác minh số lượng bản ghi, định danh và khả năng đọc lại dữ liệu đã archive.
-5. Chỉ sau khi archive thành công mới cho phép tác vụ retention xóa publication tương ứng khỏi registry.
+1. Identify the storage purpose: auditing, reconciliation, operational analytics, or replay. Each purpose requires different field sets and retention periods.
+2. Select stable metadata, such as event ID, event type, timestamp of occurrence, publication target, completion timestamp, correlation ID, and processing outcome. Store payloads only for a specific reason.
+3. Write the data to a separate store with appropriate access controls, encryption, and retention limits.
+4. Verify record counts, identifiers, and readability of archived data.
+5. Only after archiving succeeds should the retention job be allowed to delete the corresponding publications from the registry.
 
-Archive metadata không tự động tạo ra khả năng replay. Nếu cần phát lại event, kho lưu trữ phải giữ payload có thể giải mã, định danh event, phiên bản schema và quy trình replay có kiểm soát. Listener được gọi lại phải có tính idempotent hoặc có cơ chế chống xử lý trùng, vì replay có thể khiến cùng một nghiệp vụ được gửi tới listener nhiều lần.
+Archiving metadata does not automatically enable replay. If events must be replayed, the archive must retain decodable payloads, event identifiers, schema versions, and a controlled replay workflow. Re-invoked listeners must be idempotent or have deduplication safeguards, since replay can cause the same business operation to be delivered to a listener multiple times.
 
-Với audit log, hãy mô hình hóa sự kiện theo ngôn ngữ nghiệp vụ. Ví dụ, thay vì chỉ lưu rằng một listener đã hoàn tất, audit record nên mô tả hành động nghiệp vụ như đơn hàng được xác nhận, người thực hiện và đối tượng bị tác động. Điều này giúp lịch sử vẫn có ý nghĩa ngay cả khi cấu trúc event nội bộ hoặc danh sách listener thay đổi.
+For audit logs, model events in business language. For instance, instead of merely recording that a listener completed, an audit record should describe the business action such as an order being confirmed, the actor, and the affected entity. This keeps history meaningful even if internal event structures or listener lists change.
 
-## 5. Quan sát và xử lý ngoại lệ
+## 5. Observability and Exception Handling
 
-Dọn dẹp là một tác vụ vận hành nên cần được quan sát như các tác vụ nền khác. Theo dõi tối thiểu:
+Cleanup is an operational job and should be observed like any other background task. Monitor at a minimum:
 
-- Số publication chưa hoàn tất và tuổi của publication chưa hoàn tất lâu nhất.
-- Số publication đã hoàn tất đang được giữ trong registry và dung lượng lưu trữ.
-- Thời điểm chạy cleanup gần nhất, trạng thái thành công/thất bại và thời gian chạy.
-- Số bản ghi đã archive hoặc xóa, nếu tầng lưu trữ cung cấp số liệu này.
-- Lỗi khi archive hoặc cleanup, để có thể dừng purge và điều tra.
+- Count of incomplete publications and age of the oldest incomplete publication.
+- Count of completed publications retained in the registry and storage volume.
+- Timestamp of the last cleanup run, success/failure status, and execution duration.
+- Count of archived or deleted records, if the storage layer exposes these metrics.
+- Errors during archiving or cleanup, so purging can halt for investigation.
 
-Đặt cảnh báo khi publication chưa hoàn tất vượt quá ngưỡng tuổi phù hợp với SLA xử lý. Khi cleanup thất bại, giữ nguyên dữ liệu và thử lại sau khi xử lý nguyên nhân. Log nên ưu tiên event ID, event type, target và correlation ID; tránh ghi toàn bộ payload vào log vì có thể làm lộ dữ liệu nhạy cảm.
+Alert when incomplete publications exceed age thresholds aligned with processing SLAs. When cleanup fails, preserve data intact and retry after resolving the root cause. Logs should prioritize event ID, event type, target, and correlation ID; avoid logging full payloads since they may expose sensitive data.
 
-## 6. Những sai lầm cần tránh
+## 6. Pitfalls to Avoid
 
-- Xóa mọi publication cũ theo ngày phát hành mà không kiểm tra trạng thái hoàn tất.
-- Rút ngắn retention dưới thời gian cần thiết để phát hiện, retry và điều tra sự cố.
-- Đánh dấu publication chưa xử lý thành hoàn tất chỉ để giảm số lượng bản ghi.
-- Dùng Event Publication Registry làm nguồn lịch sử kiểm toán dài hạn.
-- Xóa publication trước khi xác minh bản archive đã được ghi và đọc lại thành công.
-- Replay từ archive mà không kiểm tra phiên bản schema và tính idempotent của listener.
+- Deleting all old publications by publication date without checking completion status.
+- Shortening retention below the time needed to detect, retry, and investigate incidents.
+- Marking unprocessed publications as completed solely to reduce row counts.
+- Using the Event Publication Registry as a long-term audit history source.
+- Deleting publications before verifying that archive copies were written and read back successfully.
+- Replaying from an archive without verifying schema versions and listener idempotency.
 
-## Kết luận
+## Conclusion
 
-Giữ publication chưa hoàn tất cho tới khi xử lý xong; giữ publication hoàn tất đủ lâu cho nhu cầu vận hành rồi dọn dẹp theo retention. Khi cần lịch sử dài hạn, hãy archive dữ liệu nghiệp vụ cần thiết vào kho riêng trước khi xóa. Cách phân chia này giúp Event Publication Registry tiếp tục phục vụ việc giao sự kiện đáng tin cậy, đồng thời bảo đảm yêu cầu kiểm toán, đối soát và replay có nơi lưu trữ phù hợp.
+Keep incomplete publications until processing finishes; keep completed publications long enough for operational needs and then clean them up per retention policy. When long-term history is needed, archive necessary business data into a separate store before deleting. This separation lets the Event Publication Registry continue serving reliable event delivery while ensuring auditing, reconciliation, and replay requirements have an appropriate storage home.

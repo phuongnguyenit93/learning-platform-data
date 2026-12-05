@@ -1,10 +1,10 @@
-# Đọc thuộc tính vận hành và kiểm tra quyền máy chủ
+# Reading Operational Attributes and Checking Server Permissions
 
-## 1. Vấn đề: tại sao tìm được người dùng nhưng không thấy metadata?
+## 1. The Problem: Why Can I Find a User but Not See Metadata?
 
-Trong **Spring Data LDAP**, ứng dụng truy cập dịch vụ thư mục LDAP qua `LdapRepository`, ánh xạ entry thành object Java bằng ODM hoặc dùng `LdapTemplate` để truy vấn trực tiếp. Người học thường tìm được các thuộc tính `uid`, `cn`, `sn`, `mail` nhưng lại không thấy thời gian tạo, thời gian chỉnh sửa, danh tính đã sửa hoặc mã định danh entry.
+In **Spring Data LDAP**, an application accesses an LDAP directory service via `LdapRepository`, maps entries to Java objects with ODM, or uses `LdapTemplate` to query directly. Learners often find attributes such as `uid`, `cn`, `sn`, and `mail`, yet do not see creation time, modification time, who modified the entry, or the entry identifier.
 
-Ví dụ, một bản ghi người dùng có:
+For example, a user record has:
 
 ```ldif
 dn: uid=linh,ou=people,dc=example,dc=org
@@ -18,166 +18,166 @@ sn: Nguyen
 mail: linh@example.org
 ```
 
-Đối với một số directory, máy chủ còn duy trì metadata như `createTimestamp`, `modifyTimestamp`, `creatorsName`, `modifiersName` hoặc `entryUUID`. Các trường này thường là **thuộc tính vận hành** (*operational attributes*), không được trả về theo cùng cơ chế mặc định với thuộc tính ứng dụng thông thường.
+On some directories, the server also maintains metadata such as `createTimestamp`, `modifyTimestamp`, `creatorsName`, `modifiersName`, or `entryUUID`. These fields are typically **operational attributes**, which are not returned through the same default mechanism as ordinary application attributes.
 
-Tuy nhiên, việc yêu cầu metadata thành công **không có nghĩa** tài khoản ứng dụng được phép xem mọi thuộc tính. LDAP server quyết định quyền truy cập thực tế dựa trên **danh tính bind**, subtree, attribute, thao tác và các chính sách riêng của hệ thống. Bài học này tập trung vào hai năng lực liên quan:
+However, requesting metadata successfully **does not mean** the application account is allowed to view every attribute. The LDAP server decides actual access based on the **bind identity**, subtree, attribute, operation, and system-specific policies. This lesson focuses on two related skills:
 
-1. **Yêu cầu và đọc đúng thuộc tính vận hành** qua LDAP Search, `LdapTemplate` và các API Java.
-2. **Kiểm tra quyền máy chủ một cách có bằng chứng**, không nhầm dữ liệu bị ẩn với dữ liệu không tồn tại, không biến lỗi quyền thành kết quả rỗng.
+1. **Requesting and reading operational attributes properly** via LDAP Search, `LdapTemplate`, and Java APIs.
+2. **Verifying server permissions with evidence**, without confusing hidden data for nonexistent data or turning permission errors into empty results.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **user attributes** và **operational attributes**, cùng tác dụng của `*`, `+` và danh sách tên thuộc tính tường minh.
-- Đọc metadata vận hành bằng `ldapsearch`, `LdapTemplate`/`LdapQueryBuilder` và `SearchControls` của JNDI.
-- Hiểu ý nghĩa của Root DSE và cách kiểm tra khả năng hỗ trợ `+` mà không suy diễn rằng một server đã cấp quyền đọc.
-- Xác minh tài khoản bind đang dùng, phân biệt quyền **search**, **compare**, **read** và **write** theo chính sách của LDAP server.
-- Thiết kế kiểm thử **cho phép** và **từ chối** trên directory thử nghiệm, với DN, filter và kết nối an toàn.
-- Phát hiện tình huống kết quả rỗng, thuộc tính bị bỏ qua, sai base DN, lỗi schema/ACL hoặc mất kết nối.
+- Distinguish **user attributes** from **operational attributes**, along with the effect of `*`, `+`, and explicit attribute name lists.
+- Read operational metadata using `ldapsearch`, `LdapTemplate`/`LdapQueryBuilder`, and JNDI `SearchControls`.
+- Understand the role of Root DSE and how to check `+` support without inferring that a server has granted read permission.
+- Verify the active bind account and distinguish **search**, **compare**, **read**, and **write** permissions under LDAP server policies.
+- Design **allow** and **deny** tests on a test directory with safe DNs, filters, and connections.
+- Diagnose empty results, omitted attributes, wrong base DNs, schema/ACL errors, or connection failures.
 
-## 2. Thuộc tính thông thường và thuộc tính vận hành
+## 2. Regular Attributes vs. Operational Attributes
 
-LDAP entry gồm các cặp tên attribute và một hoặc nhiều giá trị. Phân loại attribute phụ thuộc vào định nghĩa schema, **không** phụ thuộc vào việc tên có trông giống metadata hay không.
+An LDAP entry consists of attribute name pairs and one or more values. Attribute classification depends on the schema definition, **not** on whether a name looks like metadata.
 
-| Nhóm | Ví dụ | Mục đích | Điểm cần chú ý |
+| Category | Examples | Purpose | Key notes |
 | --- | --- | --- | --- |
-| **User attributes** | `uid`, `cn`, `sn`, `mail`, `telephoneNumber` | Dữ liệu người dùng/ứng dụng. | Thường được yêu cầu khi không chỉ định danh sách thuộc tính. |
-| **Operational attributes** | `createTimestamp`, `modifyTimestamp` | Thời điểm server tạo hoặc sửa entry. | Thường phải yêu cầu rõ bằng tên hoặc cơ chế `+`. |
-| **Operational attributes** | `creatorsName`, `modifiersName` | DN danh tính liên quan đến thao tác tạo/sửa. | Có thể bị che bởi ACL hoặc không có trên một số triển khai. |
-| **Operational attributes** | `entryUUID` | Định danh entry theo cơ chế LDAP được server hỗ trợ. | Không mặc định đồng nhất với `objectGUID` của Active Directory. |
-| **Operational attributes** | `structuralObjectClass`, `subschemaSubentry`, `hasSubordinates` | Metadata cấu trúc/schema hoặc trạng thái cây. | Mức hỗ trợ và quyền đọc tùy server. |
-| **Directory-specific attributes** | `whenCreated`, `whenChanged`, `objectGUID`, `uSNChanged` | Thông tin phổ biến trong một số directory, đặc biệt Active Directory. | Không tự suy ra chúng đều thuộc cùng loại `operational` trong mọi schema. |
+| **User attributes** | `uid`, `cn`, `sn`, `mail`, `telephoneNumber` | User/application data. | Typically requested when no attribute list is specified. |
+| **Operational attributes** | `createTimestamp`, `modifyTimestamp` | When the server created or modified the entry. | Usually must be requested explicitly by name or via `+`. |
+| **Operational attributes** | `creatorsName`, `modifiersName` | Identity DN associated with creation/modification. | May be hidden by ACLs or absent on some implementations. |
+| **Operational attributes** | `entryUUID` | Entry identifier under a server-supported LDAP mechanism. | Do not assume it is identical to Active Directory's `objectGUID`. |
+| **Operational attributes** | `structuralObjectClass`, `subschemaSubentry`, `hasSubordinates` | Structural/schema metadata or tree state. | Support and read permissions depend on the server. |
+| **Directory-specific attributes** | `whenCreated`, `whenChanged`, `objectGUID`, `uSNChanged` | Common information in certain directories, especially Active Directory. | Do not assume they all fall under the same `operational` category across every schema. |
 
-Các thuộc tính `createTimestamp` và `modifyTimestamp` thường có dạng **Generalized Time** như `20261126100530Z`. Đừng mặc định chúng là `LocalDateTime`, cũng đừng loại bỏ ký hiệu múi giờ; parser phải tuân định dạng thực tế và biến thể được server trả về.
+`createTimestamp` and `modifyTimestamp` typically use **Generalized Time** format such as `20261126100530Z`. Do not assume they are `LocalDateTime`, and do not strip the timezone designator; your parser must follow the actual format and variants returned by the server.
 
-### 2.1. Không phải metadata nào cũng có thể sửa
+### 2.1. Not all metadata can be modified
 
-Những thuộc tính do directory **duy trì tự động** thường bị hạn chế hoặc không cho client tự ghi, dù ứng dụng có thể đọc. Không dùng `LdapTemplate.modifyAttributes` để “sửa” `createTimestamp` hay `entryUUID`; việc máy chủ trả lỗi là hành vi phù hợp với mô hình dữ liệu. Thay đổi quyền read cũng không tự cấp quyền write.
+Attributes **automatically maintained** by the directory are usually restricted or cannot be written directly by clients, even when the application can read them. Do not use `LdapTemplate.modifyAttributes` to "edit" `createTimestamp` or `entryUUID`; the server returning an error is expected behavior under the data model. Having read permission does not automatically grant write permission either.
 
-Ngược lại, `description` tuy đôi khi dùng ghi chú vận hành vẫn là user attribute trong nhiều schema. Hãy kiểm tra schema và tài liệu server thay vì phân loại theo tên.
+Conversely, `description`, though sometimes used for operational notes, is a user attribute in many schemas. Check the schema and server documentation instead of classifying by name.
 
-### 2.2. Metadata không phải lịch sử kiểm toán đầy đủ
+### 2.2. Metadata is not a complete audit log
 
-`modifiersName` và `modifyTimestamp` cho biết thông tin **lần thay đổi được server ghi nhận theo contract của nó**, không phải toàn bộ danh sách ai đã sửa gì, khi nào, với giá trị trước/sau. Nếu mọi request đều bind bằng một **service account**, `modifiersName` có thể phản ánh tài khoản dịch vụ, không phản ánh người dùng HTTP đã yêu cầu hành động.
+`modifiersName` and `modifyTimestamp` reflect information about **the change recorded by the server under its contract**, not a full history of who changed what, when, and with before/after values. If every request binds using a shared **service account**, `modifiersName` may reflect the service account rather than the HTTP user who requested the action.
 
-Để kiểm toán đầy đủ, cần cơ chế audit server/ứng dụng riêng với chính sách lưu giữ và bảo vệ dữ liệu phù hợp.
+For full auditing, you need a dedicated server/application audit mechanism with appropriate retention and data protection policies.
 
-## 3. Chọn thuộc tính trả về trong LDAP Search
+## 3. Selecting Returning Attributes in LDAP Search
 
-Theo LDAPv3 và RFC 3673, danh sách `attributes` của SearchRequest có ngữ nghĩa riêng:
+Per LDAPv3 and RFC 3673, the `attributes` list in a SearchRequest has specific semantics:
 
-| Cách yêu cầu | Ý nghĩa | Điều không được suy diễn |
+| Request style | Meaning | What must not be assumed |
 | --- | --- | --- |
-| Không chỉ định attributes | Theo LDAPv3, yêu cầu **all user attributes**. | Không có nghĩa yêu cầu toàn bộ operational attributes. |
-| `*` | Yêu cầu toàn bộ **user attributes**. | Không thay cho `+`. |
-| `+` | Yêu cầu **operational attributes** khi server hỗ trợ RFC 3673. | Không bảo đảm tất cả đều được trả nếu ACL hoặc giới hạn khác áp dụng. |
-| `*` và `+` | Yêu cầu cả user và operational attributes. | Không bỏ qua chính sách access control. |
-| `uid`, `cn`, `createTimestamp` | Chỉ yêu cầu các tên attribute được liệt kê. | Server có thể không trả attribute vắng mặt hoặc không được phép đọc. |
-| `1.1` khi dùng riêng | Yêu cầu **không trả attribute nào** (chỉ nhận entry/DN và kết quả search). | Không phải một attribute có tên `1.1`. |
+| No attributes specified | Per LDAPv3, requests **all user attributes**. | Does not mean requesting all operational attributes. |
+| `*` | Requests all **user attributes**. | Does not substitute for `+`. |
+| `+` | Requests **operational attributes** when the server supports RFC 3673. | Does not guarantee all are returned if ACLs or other limits apply. |
+| `*` and `+` | Requests both user and operational attributes. | Does not bypass access control policies. |
+| `uid`, `cn`, `createTimestamp` | Requests only the listed attribute names. | The server may omit attributes that are absent or not permitted to read. |
+| `1.1` used alone | Requests **no attributes** (receiving only the entry/DN and search result). | Not an attribute named `1.1`. |
 
-Điểm tinh tế từ **RFC 3673**: server có thể không hỗ trợ `+`, hoặc có một số operational attributes tốn kém chỉ trả **khi yêu cầu đích danh**, ngay cả khi đã có `+`. Bên cạnh đó, **quyền đọc** vẫn áp dụng; không thấy metadata không đủ để kết luận thuộc tính không tồn tại.
+A subtle detail from **RFC 3673**: a server may not support `+`, or certain expensive operational attributes may only be returned **when requested explicitly by name**, even when `+` is present. Moreover, **read permissions** still apply; not seeing metadata is not enough to conclude an attribute does not exist.
 
-### 3.1. So sánh bốn truy vấn
+### 3.1. Comparing four queries
 
-Giả sử user `uid=linh` tồn tại:
+Suppose user `uid=linh` exists:
 
 ```bash
-# Chỉ các user attributes:
+# Only user attributes:
 ldapsearch -LLL -x -H "ldaps://ldap.example.org:636" \
   -D "uid=svc-reader,ou=service-accounts,dc=example,dc=org" -W \
   -b "uid=linh,ou=people,dc=example,dc=org" -s base \
   "(objectClass=*)" "*"
 
-# Chỉ yêu cầu operational attributes:
+# Request operational attributes only:
 ldapsearch -LLL -x -H "ldaps://ldap.example.org:636" \
   -D "uid=svc-reader,ou=service-accounts,dc=example,dc=org" -W \
   -b "uid=linh,ou=people,dc=example,dc=org" -s base \
   "(objectClass=*)" "+"
 
-# Yêu cầu cả hai nhóm:
+# Request both groups:
 ldapsearch -LLL -x -H "ldaps://ldap.example.org:636" \
   -D "uid=svc-reader,ou=service-accounts,dc=example,dc=org" -W \
   -b "uid=linh,ou=people,dc=example,dc=org" -s base \
   "(objectClass=*)" "*" "+"
 
-# Tập trung vào các tên metadata cụ thể:
+# Focus on specific metadata attribute names:
 ldapsearch -LLL -x -H "ldaps://ldap.example.org:636" \
   -D "uid=svc-reader,ou=service-accounts,dc=example,dc=org" -W \
   -b "uid=linh,ou=people,dc=example,dc=org" -s base \
   "(objectClass=*)" uid cn createTimestamp modifyTimestamp entryUUID
 ```
 
-Trong ví dụ:
+In this example:
 
-- `-x` yêu cầu simple authentication; `-D` chỉ định **bind DN**; `-W` yêu cầu nhập secret qua prompt, tránh viết trực tiếp secret trong command line.
-- `-b` chỉ định **DN đầy đủ** vì `ldapsearch` truy vấn trực tiếp server.
-- `-s base` chỉ kiểm tra đúng một entry, không quét cả subtree.
-- Dấu nháy quanh `*`/`+` là để shell không diễn giải ký tự đặc biệt.
-- Server thực tế có thể không trả mọi thuộc tính trong ví dụ, kể cả khi truy vấn đúng.
+- `-x` requests simple authentication; `-D` specifies the **bind DN**; `-W` prompts for the secret interactively, avoiding placing secrets directly on the command line.
+- `-b` specifies the **full DN** because `ldapsearch` queries the server directly.
+- `-s base` inspects only that single entry without scanning the subtree.
+- Quotes around `*`/`+` prevent the shell from expanding special characters.
+- A real server may not return every attribute shown in the example, even when the query is valid.
 
-Không thực hiện những lệnh này với tài khoản quản trị trên directory production chỉ để “xem cho đủ metadata”. Hãy thử trước với bind account có phạm vi quyền như ứng dụng cần dùng.
+Do not run these commands with an administrative account against a production directory just to "see all metadata." Test first with a bind account scoped to the permissions the application needs.
 
-## 4. Phân biệt kết quả không có attribute với lỗi quyền
+## 4. Distinguishing Missing Attributes from Permission Errors
 
-Khi mapper nhận `Attributes attrs`, nếu `attrs.get("modifyTimestamp") == null`, có **nhiều khả năng**:
+When a mapper receives `Attributes attrs`, if `attrs.get("modifyTimestamp") == null`, there are **several possibilities**:
 
-1. Entry đang được truy vấn không có thuộc tính đó.
-2. Client không yêu cầu thuộc tính đó, ví dụ chỉ yêu cầu `*`.
-3. Server không hỗ trợ tên attribute hoặc không hỗ trợ cơ chế `+` mong muốn.
-4. Attribute có nhưng ACL chặn đọc và server chọn cách **không trả về**.
-5. Truy vấn nhắm sai DN, OU hoặc server, nên đang xem một entry khác.
-6. Mapping/returning-attributes đã giới hạn dữ liệu trước khi vào mapper.
+1. The queried entry does not have that attribute.
+2. The client did not request that attribute, for example requesting only `*`.
+3. The server does not support the attribute name or the requested `+` mechanism.
+4. The attribute exists, but an ACL blocks reading and the server chooses **not to return it**.
+5. The query targeted the wrong DN, OU, or server, so it is inspecting a different entry.
+6. Mapping/returning-attributes filtered out the data before reaching the mapper.
 
-Chỉ riêng `null` không phân biệt được các khả năng này. **Cần kiểm tra có cấu trúc**, từ DN, danh tính bind, thuộc tính yêu cầu, quyền đến kết quả so sánh dưới một tài khoản test có thẩm quyền.
+`null` alone cannot distinguish among these possibilities. **Structured verification is needed**, checking the DN, bind identity, requested attributes, permissions, and comparative results under an authorized test account.
 
-### 4.1. Search thấy entry không đồng nghĩa đọc được mọi field
+### 4.1. Being able to search an entry does not mean being able to read every field
 
-LDAP server có thể phân biệt quyền tìm kiếm và quyền đọc. Với một số ACL, client có thể:
+An LDAP server can separate search permissions from read permissions. Under some ACLs, a client can:
 
-- **Search** theo `uid` để biết entry phù hợp.
-- Nhận **DN** của entry nhưng không được đọc `mail` hay `creatorsName`.
-- **Compare** một giá trị theo quyền riêng mà không được phép lấy toàn bộ giá trị.
-- Bị từ chối **Modify** dù có thể đọc.
+- **Search** by `uid` to discover that an entry matches.
+- Receive the entry's **DN** while being denied read access to `mail` or `creatorsName`.
+- **Compare** a value under separate permission without being allowed to retrieve the full value.
+- Be denied **Modify** even when able to read.
 
-Các hành vi cụ thể khác nhau giữa OpenLDAP, Active Directory và những LDAP server khác. Không mặc định quyền `search` kéo theo quyền `read`, hay quyền `read` kéo theo `write`.
+Exact behavior differs across OpenLDAP, Active Directory, and other LDAP servers. Never assume `search` implies `read`, or `read` implies `write`.
 
-### 4.2. Không có dữ liệu không đồng nghĩa lỗi LDAP
+### 4.2. No data does not equal an LDAP error
 
-| Hiện tượng | Có thể có nghĩa | Cách phân biệt |
+| Symptom | Possible meaning | How to distinguish |
 | --- | --- | --- |
-| Search trả `[]` | Không khớp filter, sai search base/scope, hoặc quyền search không đủ. | Kiểm tra trên LDAP test với cùng filter/base và principal khác được phép. |
-| Entry có DN, nhưng thiếu `modifyTimestamp` | Chưa yêu cầu, server không trả, attribute vắng mặt hoặc ACL ẩn. | Thử yêu cầu **đúng tên** và so sánh quyền. |
-| `insufficientAccessRights` (LDAP code 50) | Thao tác bị ACL từ chối. | Đối chiếu quyền theo DN, attribute, operation và bind identity. |
-| `noSuchObject` (code 32) | Base/entry không tồn tại hoặc bị che theo chính sách server. | Kiểm tra DN thật, quyền traverse và OU. |
-| `invalidCredentials` (code 49) | Bind DN/password/cơ chế xác thực không hợp lệ. | Kiểm tra secret và principal; không kết luận search ACL sai. |
-| `undefinedAttributeType` (code 17) | Tên attr không được schema nhận biết ở thao tác tương ứng. | Kiểm tra schema và khả năng server. |
-| `CommunicationException`/TLS error | Không kết nối/không duy trì được kênh LDAP. | Kiểm tra URL, certificate, DNS, timeout; đây không phải “không có metadata”. |
+| Search returns `[]` | Filter mismatch, wrong search base/scope, or insufficient search permission. | Test on a test LDAP with the same filter/base and another permitted principal. |
+| Entry has DN, but lacks `modifyTimestamp` | Not requested, not returned by server, attribute absent, or hidden by ACL. | Try requesting **by exact name** and compare permissions. |
+| `insufficientAccessRights` (LDAP code 50) | Operation denied by ACL. | Check permissions by DN, attribute, operation, and bind identity. |
+| `noSuchObject` (code 32) | Base/entry does not exist or is hidden by server policy. | Verify real DN, traverse permissions, and OU. |
+| `invalidCredentials` (code 49) | Invalid bind DN/password/auth mechanism. | Check secret and principal; do not blame search ACLs. |
+| `undefinedAttributeType` (code 17) | Attribute name is unrecognized by the schema for that operation. | Verify schema and server capabilities. |
+| `CommunicationException`/TLS error | Cannot connect/maintain LDAP channel. | Check URL, certificates, DNS, timeouts; this is not "missing metadata." |
 
-Một phương thức service **không nên tự động trả “user không tồn tại” chỉ vì thiếu một operational attribute**. Nếu metadata là điều kiện bắt buộc để nghiệp vụ hoạt động, phải báo lỗi có cấu trúc hoặc đánh dấu trạng thái không xác định, không tự tạo giá trị giả.
+A service method **should not automatically return "user does not exist" simply because an operational attribute is missing**. If metadata is mandatory for business logic, raise a structured error or mark the state as unknown rather than fabricating placeholder values.
 
-## 5. Xác minh Root DSE và tính năng máy chủ
+## 5. Verifying Root DSE and Server Capabilities
 
-LDAP **Root DSE** là entry đặc biệt tại **DN rỗng** (`""`). Nó có thể cung cấp thông tin như:
+The LDAP **Root DSE** is a special entry at the **empty DN** (`""`). It can expose information such as:
 
-| Attribute Root DSE | Ý nghĩa điển hình |
+| Root DSE Attribute | Typical meaning |
 | --- | --- |
-| `namingContexts` | Các naming context mà server công bố. |
-| `supportedLDAPVersion` | Các phiên bản LDAP protocol được công bố. |
-| `supportedControl` | Danh sách OID control server công bố hỗ trợ. |
-| `supportedExtension` | Danh sách extended operation được công bố. |
-| `supportedFeatures` | Danh sách LDAP features được công bố. |
-| `subschemaSubentry` | DN entry chứa thông tin schema mà server công bố. |
+| `namingContexts` | Naming contexts advertised by the server. |
+| `supportedLDAPVersion` | LDAP protocol versions advertised. |
+| `supportedControl` | List of control OIDs advertised as supported by the server. |
+| `supportedExtension` | List of advertised extended operations. |
+| `supportedFeatures` | List of advertised LDAP features. |
+| `subschemaSubentry` | Entry DN containing schema information advertised by the server. |
 
-RFC 3673 khuyến nghị server hỗ trợ `+` công bố feature OID:
+RFC 3673 recommends that servers supporting `+` advertise the feature OID:
 
 ```text
 1.3.6.1.4.1.4203.1.5.1
 ```
 
-Đây là **feature OID** trong `supportedFeatures`, **không phải LDAP control OID**. Không tìm OID này trong `supportedControl` rồi kết luận server không hỗ trợ `+`. Và ngay cả khi feature được công bố, server vẫn có thể che các attribute vận hành theo ACL.
+This is a **feature OID** in `supportedFeatures`, **not an LDAP control OID**. Do not look for this OID in `supportedControl` and conclude the server does not support `+`. And even when the feature is advertised, the server may still hide operational attributes via ACLs.
 
-### 5.1. Kiểm tra bằng ldapsearch
+### 5.1. Checking with ldapsearch
 
 ```bash
 ldapsearch -LLL -x \
@@ -188,11 +188,11 @@ ldapsearch -LLL -x \
   supportedFeatures supportedControl supportedExtension
 ```
 
-Root DSE có thể cho đọc ẩn danh hoặc yêu cầu xác thực tùy policy; nếu anonymous không đủ quyền, dùng `-D ... -W` phù hợp. Cũng không được giả định mọi Root DSE của mọi server đều trả tất cả thuộc tính trong ví dụ.
+The Root DSE may allow anonymous reads or require authentication depending on policy; if anonymous lacks permission, use `-D ... -W` appropriately. Nor should you assume every server's Root DSE returns all attributes in the example.
 
-**Lưu ý về base DN:** `spring.ldap.base=dc=example,dc=org` là đường dẫn gốc của các thao tác Spring LDAP thông thường. Truy vấn Root DSE yêu cầu **DN rỗng tại gốc server**, không phải DN rỗng *tương đối* rồi bị gắn tiếp `dc=example,dc=org`. Khi cần đọc Root DSE, nên dùng LDAP client/JNDI context riêng **không gắn non-empty base DN**.
+**Note on base DN:** `spring.ldap.base=dc=example,dc=org` sets the root path for normal Spring LDAP operations. Querying the Root DSE requires **an empty DN at the server root**, not a *relative* empty DN that gets `dc=example,dc=org` appended. When reading the Root DSE, use a separate LDAP client/JNDI context **without a non-empty base DN attached**.
 
-### 5.2. Ví dụ JNDI đọc Root DSE
+### 5.2. JNDI example reading the Root DSE
 
 ```java
 import java.util.Hashtable;
@@ -232,11 +232,11 @@ public class RootDseReader {
 }
 ```
 
-Đây là **mã minh họa cho một môi trường đã cấu hình truststore và có biến môi trường credential hợp lệ**. Không in toàn bộ Root DSE/credentials vào log ở production; `supportedFeatures` xuất hiện hay không cũng không chứng minh service account đọc được `createTimestamp` của người dùng.
+This is **sample code for an environment with a configured truststore and valid credential environment variables**. Do not print the full Root DSE or credentials into production logs; the presence or absence of `supportedFeatures` also does not prove the service account can read a user's `createTimestamp`.
 
-## 6. Spring LDAP: yêu cầu operational attributes bằng LdapTemplate
+## 6. Spring LDAP: Requesting Operational Attributes with LdapTemplate
 
-Với Spring Boot, `spring-boot-starter-data-ldap` cung cấp hạ tầng Spring LDAP. Ví dụ:
+With Spring Boot, `spring-boot-starter-data-ldap` provides the Spring LDAP infrastructure. Example:
 
 ```yaml
 spring:
@@ -247,9 +247,9 @@ spring:
     password: ${LDAP_BIND_PASSWORD}
 ```
 
-Mặc định ở ví dụ, `ContextSource` có base DN `dc=example,dc=org`. Vì vậy `LdapTemplate` nhận **DN tương đối** như `ou=people` hoặc `uid=linh,ou=people`.
+In the example, `ContextSource` defaults to base DN `dc=example,dc=org`. Thus `LdapTemplate` takes **relative DNs** such as `ou=people` or `uid=linh,ou=people`.
 
-### 6.1. Cách đơn giản: tìm bằng filter an toàn, yêu cầu tên cụ thể
+### 6.1. Simple approach: search with a safe filter and request explicit names
 
 ```java
 package com.example.directory;
@@ -319,19 +319,19 @@ public class DirectoryMetadataService {
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `query().base("ou=people")` giới hạn vùng tìm kiếm tương đối với base DN đã cấu hình.
-- `.where("uid").is(uid)` xây **LDAP filter an toàn** cho giá trị đầu vào; không ghép `"(uid=" + uid + ")"` thủ công.
-- `.attributes(...)` yêu cầu rõ các tên user và operational attributes. Đây là **projection**, không cấp thêm quyền.
-- `AttributesMapper` nhận những giá trị server **thực sự trả**; một field bị thiếu vẫn có thể là `null`. Không diễn giải `null` thành “chưa từng sửa”.
-- `createTimestamp` và `modifyTimestamp` ở đây được giữ dưới dạng `String` để không giả định parser/format server. `entryUUID` cũng là string khi server trả ở dạng attribute thông thường, nhưng khác với giá trị nhị phân như `objectGUID` trên một số directory.
+- `query().base("ou=people")` limits the search area relative to the configured base DN.
+- `.where("uid").is(uid)` builds a **safe LDAP filter** for the input value; do not manually concatenate `"(uid=" + uid + ")"`.
+- `.attributes(...)` explicitly requests the user and operational attribute names. This is **projection**, not permission escalation.
+- `AttributesMapper` receives the values the server **actually returned**; a missing field can still be `null`. Do not interpret `null` as "never modified."
+- `createTimestamp` and `modifyTimestamp` are kept as `String` here to avoid assuming a server parser/format. `entryUUID` is also a string when returned as a regular attribute, unlike binary values such as `objectGUID` on some directories.
 
-Trong ứng dụng thật, nên kiểm tra `uid` có thực sự được trả khi nghiệp vụ đòi hỏi hay không. Quyết định xử lý entry vắng hoặc bị ẩn phải dựa trên yêu cầu sản phẩm và quyền read/search thực tế.
+In a real application, check whether `uid` was actually returned if business logic requires it. Deciding how to handle missing or hidden entries must reflect product requirements and actual read/search permissions.
 
-### 6.2. Yêu cầu `*` và `+` qua LdapQueryBuilder
+### 6.2. Requesting `*` and `+` via LdapQueryBuilder
 
-Nếu đang chẩn đoán metadata trong LDAP test:
+When diagnosing metadata in a test LDAP:
 
 ```java
 List<Attributes> entries = ldapTemplate.search(
@@ -343,13 +343,13 @@ List<Attributes> entries = ldapTemplate.search(
 );
 ```
 
-Đoạn này yêu cầu cả user attributes và operational attributes theo RFC 3673. Nhưng **không nên sử dụng `*` và `+` cho mọi HTTP request** khi chỉ cần vài field: có thể làm lộ hoặc tải về nhiều metadata không cần thiết, gây chi phí và khó kiểm soát chính sách bảo mật.
+This snippet requests both user attributes and operational attributes per RFC 3673. However, **do not use `*` and `+` on every HTTP request** when only a few fields are needed: it can expose or transfer unnecessary metadata, add overhead, and complicate security policy enforcement.
 
-Một số directory không trả các operational attributes đắt đỏ trừ khi được yêu cầu theo tên; nếu cần một thuộc tính cụ thể, dùng `.attributes("uid", "modifyTimestamp")` hoặc cơ chế tương đương.
+Some directories omit expensive operational attributes unless requested by name; if you need a specific attribute, use `.attributes("uid", "modifyTimestamp")` or an equivalent mechanism.
 
-### 6.3. Dùng SearchControls cho truy vấn chính xác một entry
+### 6.3. Using SearchControls to query an exact single entry
 
-Khi đã biết DN và muốn đọc duy nhất entry đó, có thể dùng `SearchControls.OBJECT_SCOPE`:
+When you already know the DN and want to read only that entry, you can use `SearchControls.OBJECT_SCOPE`:
 
 ```java
 import java.util.List;
@@ -378,13 +378,13 @@ List<Attributes> results = ldapTemplate.search(
 );
 ```
 
-Ở đây `userDn` là DN **tương đối** với `ContextSource`. `OBJECT_SCOPE` là chỉ kiểm tra entry tại chính DN đó; nó khác `SUBTREE_SCOPE` khi tìm trong một OU nhiều entry. Việc truyền danh sách `returningAttributes` không “nâng quyền” tài khoản bind.
+Here `userDn` is a DN **relative** to `ContextSource`. `OBJECT_SCOPE` inspects only the entry at that exact DN; it differs from `SUBTREE_SCOPE` when searching across an OU with many entries. Passing `returningAttributes` does not "elevate" the bind account's permissions.
 
-> **Lưu ý về API:** chỉ sử dụng các overload `LdapTemplate.search` phù hợp phiên bản Spring LDAP đang chạy. `LdapQueryBuilder.attributes(...)` và overload `search(..., SearchControls, AttributesMapper)` là hai cách diễn đạt projection/truy vấn; không cần dùng cả hai cho cùng lời gọi.
+> **API note:** only use `LdapTemplate.search` overloads compatible with your Spring LDAP version. `LdapQueryBuilder.attributes(...)` and `search(..., SearchControls, AttributesMapper)` are two ways to express projection/queries; there is no need to mix both in the same call.
 
-## 7. Spring Data LDAP Repository và ODM có vai trò gì?
+## 7. What Role Do Spring Data LDAP Repositories and ODM Play?
 
-Spring Data LDAP mapping một entry thành Java object:
+Spring Data LDAP maps an entry to a Java object:
 
 ```java
 import javax.naming.Name;
@@ -416,7 +416,7 @@ public class DirectoryPerson {
     private String mail;
 
     public DirectoryPerson() {}
-    // Bổ sung getter/setter trong project thực hành.
+    // Add getters/setters in the practice project.
 }
 ```
 
@@ -432,20 +432,20 @@ public interface DirectoryPersonRepository
 }
 ```
 
-Repository/ODM thuận tiện cho CRUD và truy vấn người dùng, nhưng:
+Repositories/ODM are convenient for CRUD and user queries, but:
 
-1. `findByUid` chỉ mô tả truy vấn theo property `uid`, **không** tự cam kết trả mọi operational attribute.
-2. Các attribute do server quản lý thường là **read-only**. Không thêm field metadata vào entity rồi mặc định `save()` được phép ghi chúng.
-3. Một entity có `@Entry.base` không phải ranh giới bảo mật. Nếu principal bind có quyền lớn, code khác vẫn có thể truy cập ngoài vùng dự định.
-4. Khi muốn một bản chụp metadata chỉ để kiểm tra, dùng `LdapTemplate` với **projection rõ ràng** và DTO riêng thường giúp kiểm soát tốt hơn.
+1. `findByUid` only expresses a query by the `uid` property and does **not** guarantee returning every operational attribute.
+2. Server-managed attributes are typically **read-only**. Do not add metadata fields to an entity and assume `save()` is allowed to write them.
+3. An entity's `@Entry.base` is not a security boundary. If the bind principal holds broad permissions, other code can still access areas outside the intended region.
+4. When you want a read-only metadata snapshot for inspection, using `LdapTemplate` with an **explicit projection** and a dedicated DTO usually gives better control.
 
-Không nhầm ID `@Id Name` trong ODM với `entryUUID` do LDAP server cung cấp. DN có thể thay đổi khi rename/move, còn UUID do server cấp có mục đích khác; những chi tiết đồng bộ giữa chúng phụ thuộc server.
+Do not confuse `@Id Name` in ODM with `entryUUID` provided by the LDAP server. A DN can change on rename/move, whereas server-assigned UUIDs serve a different purpose; synchronization details between them depend on the server.
 
-## 8. Kiểm tra chính xác tài khoản mà LDAP server nhận diện
+## 8. Verifying the Exact Account Recognized by the LDAP Server
 
-Trong nhiều ứng dụng, người dùng HTTP được xác thực bằng Spring Security, nhưng các lời gọi `LdapTemplate` lại dùng một **service bind DN** chung. Khi truy cập bị chặn, phải biết **LDAP principal thật**, không suy ra nó từ người dùng đang đăng nhập vào API.
+In many applications, HTTP users are authenticated via Spring Security, while `LdapTemplate` calls use a shared **service bind DN**. When access is denied, you must identify the **actual LDAP principal**, rather than inferring it from the user logged into the API.
 
-### 8.1. Kiểm tra cấu hình phía Spring
+### 8.1. Checking Spring configuration
 
 ```yaml
 spring:
@@ -456,13 +456,13 @@ spring:
     password: ${LDAP_BIND_PASSWORD}
 ```
 
-Kiểm tra biến môi trường, active profile, bean `ContextSource` tự tạo, connection pool và việc ứng dụng có nhiều `LdapTemplate` được cấu hình với **bind identity khác nhau** hay không.
+Check environment variables, active profiles, custom `ContextSource` beans, connection pools, and whether the application configures multiple `LdapTemplate` instances with **different bind identities**.
 
-**Tuyệt đối không log password** để debug. Nếu cần chẩn đoán danh tính, log một alias an toàn như `ldapPrincipal=people-reader` thay vì in đầy đủ secret hay file cấu hình.
+**Never log passwords** for debugging. If you need to diagnose identity, log a safe alias such as `ldapPrincipal=people-reader` instead of printing secrets or raw config files.
 
-### 8.2. Dùng ldapwhoami
+### 8.2. Using ldapwhoami
 
-Nếu LDAP client và server hỗ trợ **Who Am I? Extended Operation**:
+If the LDAP client and server support the **Who Am I? Extended Operation**:
 
 ```bash
 ldapwhoami -x \
@@ -470,56 +470,56 @@ ldapwhoami -x \
   -D "uid=svc-reader,ou=service-accounts,dc=example,dc=org" -W
 ```
 
-Ví dụ response có thể là:
+An example response might be:
 
 ```text
 dn:uid=svc-reader,ou=service-accounts,dc=example,dc=org
 ```
 
-Đây là cách xác minh **authorization identity** server thấy sau bind, nếu server hỗ trợ operation và principal có quyền dùng nó. Không suy ra một danh tính xác thực thành công sẽ có quyền search/write ở mọi OU.
+This verifies the **authorization identity** the server sees after bind, if the server supports the operation and the principal is allowed to invoke it. Do not assume a successfully authenticated identity has search/write permissions across every OU.
 
-### 8.3. Quyền search, compare, read và write
+### 8.3. Search, compare, read, and write permissions
 
-| Khả năng | Ví dụ kiểm tra | Điều cần hiểu |
+| Capability | Example check | What to understand |
 | --- | --- | --- |
-| Bind/authenticate | `ldapwhoami` hoặc thao tác bind hợp lệ | Xác thực thành công **không** bao gồm quyền đọc. |
-| Search | `ldapsearch -b ou=people "(uid=linh)"` | Có thể biết kết quả khớp nhưng không đọc được mọi attribute. |
-| Compare | `ldapcompare DN "uid:linh"` | Có thể biết đúng/sai một giá trị; không đồng nghĩa đọc toàn bộ giá trị. |
-| Read | Yêu cầu `uid`, `mail`, `modifyTimestamp` | Thường bị giới hạn theo DN/attribute và danh tính bind. |
-| Modify | `ldapmodify` trong directory test | Bị chặn đối với read-only account, ngay cả khi Search thành công. |
-| Delete/Rename | Thao tác thay đổi entry/đường dẫn | Có thể cần quyền riêng ở entry/parent theo directory. |
+| Bind/authenticate | `ldapwhoami` or a valid bind operation | Successful authentication does **not** include read permission. |
+| Search | `ldapsearch -b ou=people "(uid=linh)"` | Can confirm a match without being able to read every attribute. |
+| Compare | `ldapcompare DN "uid:linh"` | Can verify true/false for a value; not synonymous with reading all values. |
+| Read | Request `uid`, `mail`, `modifyTimestamp` | Typically restricted by DN/attribute and bind identity. |
+| Modify | `ldapmodify` on a test directory | Blocked for read-only accounts, even when Search succeeds. |
+| Delete/Rename | Operations changing entry/path | May require distinct permissions on entry/parent depending on the directory. |
 
-Thang quyền chi tiết và ý nghĩa cụ thể phụ thuộc LDAP server; OpenLDAP, Active Directory và các directory khác có mô hình ACL/ACI khác nhau. Đừng viết ứng dụng dựa trên giả định “được search thì nhất định được read”.
+Exact permission tiers and meanings depend on the LDAP server; OpenLDAP, Active Directory, and other directories have different ACL/ACI models. Never write application code assuming "searchable means readable."
 
-## 9. Cách kiểm tra quyền server an toàn, có thể tái lập
+## 9. Safe, Reproducible Server Permission Testing
 
-### 9.1. Chuẩn bị ma trận kiểm chứng
+### 9.1. Preparing a verification matrix
 
-Giả sử tài khoản `svc-reader` chỉ cần:
+Suppose account `svc-reader` only needs to:
 
-- Tìm theo `uid` dưới `ou=people`.
-- Đọc `uid`, `cn` và `mail`.
-- Đọc `modifyTimestamp` **nếu được phê duyệt**, phục vụ kiểm tra thay đổi.
-- **Không** được sửa email, xóa user hoặc truy cập `ou=service-accounts`.
+- Search by `uid` under `ou=people`.
+- Read `uid`, `cn`, and `mail`.
+- Read `modifyTimestamp` **if approved**, for change detection.
+- **Not** modify email, delete users, or access `ou=service-accounts`.
 
-Ma trận:
+Matrix:
 
-| Test | Kỳ vọng cho reader | Mức kiểm chứng |
+| Test | Expectation for reader | Verification level |
 | --- | --- | --- |
-| Bind qua TLS | Thành công với secret hợp lệ. | Xác thực và bảo mật kênh. |
-| Search `(uid=linh)` trong `ou=people` | Trả entry phù hợp. | Search + phạm vi DN. |
-| Read `cn`/`mail` | Trả giá trị nếu được ACL cho phép. | Read theo attribute. |
-| Read `modifyTimestamp` | Trả hoặc không trả theo policy đã định. | Operational attribute + ACL. |
-| Search subtree ngoài phạm vi | Bị chặn hoặc không nhìn thấy dữ liệu. | Phân vùng truy cập. |
-| Modify `mail` trên user thử nghiệm | Bị từ chối. | Negative test quyền write. |
-| Delete user thử nghiệm | Bị từ chối. | Negative test quyền delete. |
-| Đọc thuộc tính mật khẩu | Không lộ giá trị. | Bảo vệ attribute nhạy cảm. |
+| Bind over TLS | Succeeds with valid secret. | Authentication and transport security. |
+| Search `(uid=linh)` in `ou=people` | Returns matching entry. | Search + DN scope. |
+| Read `cn`/`mail` | Returns values if allowed by ACL. | Per-attribute read. |
+| Read `modifyTimestamp` | Returned or omitted per defined policy. | Operational attribute + ACL. |
+| Subtree search outside scope | Blocked or returns no data. | Access partitioning. |
+| Modify `mail` on test user | Denied. | Negative test for write permission. |
+| Delete test user | Denied. | Negative test for delete permission. |
+| Read password attribute | Does not expose value. | Sensitive attribute protection. |
 
-Test quyền cần xác minh **kết quả thực tế**, không chỉ việc Java method có được gọi. Với read bị chặn, server đôi khi trả **thiếu attribute hoặc không có entry** thay vì ném exception. Với write bị chặn, thường có LDAP result code **50 (insufficientAccessRights)**, nhưng cách bọc exception phụ thuộc API và server.
+Permission tests must verify **actual outcomes**, not merely that a Java method ran. When reads are blocked, servers sometimes return **missing attributes or no entries** rather than throwing an exception. When writes are blocked, LDAP result code **50 (`insufficientAccessRights`)** is common, though exception wrapping depends on the API and server.
 
-### 9.2. Đối chiếu cùng DN, filter, thuộc tính và server
+### 9.2. Comparing with identical DN, filter, attributes, and server
 
-Khi reader không thấy `modifyTimestamp`, người vận hành có thể đối chiếu với một **tài khoản kiểm thử có thẩm quyền** (trên directory test):
+When `reader` cannot see `modifyTimestamp`, operators can compare against an **authorized test account** (on a test directory):
 
 ```text
 Reader:
@@ -527,24 +527,24 @@ Reader:
   base: uid=linh,ou=people,dc=example,dc=org
   scope: base
   attrs: uid,modifyTimestamp
-  result: uid có; modifyTimestamp bị thiếu
+  result: uid present; modifyTimestamp missing
 
 Auditor/test identity:
   host: ldap-test.example.org:636
   base: uid=linh,ou=people,dc=example,dc=org
   scope: base
   attrs: uid,modifyTimestamp
-  result: uid có; modifyTimestamp có
+  result: uid present; modifyTimestamp present
 
-Giả thuyết hợp lý: khác biệt quyền read attribute.
-Vẫn phải xem ACL và các rule riêng của server để xác nhận.
+Reasonable hypothesis: difference in attribute read permission.
+Still check ACLs and server-specific rules to confirm.
 ```
 
-**Đừng tự chuyển ứng dụng production sang admin bind** chỉ để metadata hiện ra. Thay vào đó, người quản trị directory cần xác định quyền được phê duyệt rồi cập nhật ACL tối thiểu và kiểm thử lại.
+**Never switch the production application to an admin bind** just to make metadata appear. Instead, directory administrators should confirm approved permissions, update minimal ACLs, and re-test.
 
-### 9.3. Công cụ ldapcompare
+### 9.3. The ldapcompare tool
 
-Ví dụ trên directory test:
+Example on a test directory:
 
 ```bash
 ldapcompare -x \
@@ -553,11 +553,11 @@ ldapcompare -x \
   "uid=linh,ou=people,dc=example,dc=org" "uid:linh"
 ```
 
-Nếu server trả compare true/false, điều đó chứng minh khả năng **compare trong điều kiện cụ thể**, không chứng minh service account có quyền đọc `uid` dưới mọi ngữ cảnh. Một kết quả bị từ chối cũng có thể là do ACL hoặc loại attribute và chính sách server.
+If the server returns compare true/false, that proves **compare** capability under those conditions, not that the service account can read `uid` in every context. A denied result may also stem from ACLs, attribute type, and server policies.
 
-### 9.4. Không thử ghi trái phép lên dữ liệu thật
+### 9.4. Never test unauthorized writes on real data
 
-Để kiểm chứng read-only account bị chặn khi sửa, chỉ dùng **entry test riêng** và directory test:
+To verify that a read-only account is blocked from modifying entries, use only a **dedicated test entry** and a test directory:
 
 ```ldif
 dn: uid=lab-user,ou=people,dc=example,dc=org
@@ -573,13 +573,13 @@ ldapmodify -x \
   -f forbidden-modify.ldif
 ```
 
-Kỳ vọng: server **từ chối** Modify; kiểm tra bằng identity được phép xác nhận `mail` của fixture **không đổi**. Nếu lệnh thành công, ACL của reader đã quá rộng, cần dừng và sửa chính sách trên test server. Không thực hiện test này trên entry người thật hay production.
+Expected: the server **denies** Modify; verify with an authorized identity that the fixture's `mail` **did not change**. If the command succeeds, `reader`'s ACLs are too broad—stop and fix the policy on the test server. Never run this test on real user entries or production.
 
-## 10. Integration test Spring LDAP với hai mức quyền
+## 10. Spring LDAP Integration Tests with Two Permission Levels
 
-Unit test có thể mock repository và assert service gọi đúng query. Nhưng unit test **không thể chứng minh** server áp ACL, trả operational attributes hoặc hỗ trợ `+`. Cần integration test với LDAP server/ACL thật và credentials thử nghiệm.
+Unit tests can mock repositories and assert that the service calls the right query. However, unit tests **cannot prove** that the server enforces ACLs, returns operational attributes, or supports `+`. You need integration tests against a real LDAP server/ACL configuration with test credentials.
 
-Giả sử Spring Test có bean `readerLdapTemplate` cấu hình tài khoản chỉ đọc, entry fixture `uid=lab-reader` đã tồn tại. Ví dụ JUnit 5:
+Suppose Spring Test has a `readerLdapTemplate` bean configured with a read-only account and fixture entry `uid=lab-reader` exists. JUnit 5 example:
 
 ```java
 package com.example.directory;
@@ -625,8 +625,8 @@ class OperationalAttributeAccessIT {
         );
 
         assertThat(names).containsExactly("lab-reader");
-        // modifyTimestamp có/không tùy ACL được duyệt:
-        // kiểm chứng riêng với test data và policy của server.
+        // Whether modifyTimestamp is present depends on approved ACLs:
+        // verify separately with test data and server policy.
     }
 
     @Test
@@ -647,48 +647,48 @@ class OperationalAttributeAccessIT {
 }
 ```
 
-Test này yêu cầu:
+This test requires:
 
-- Directory test có OU và entry fixture; không chạy trên production.
-- Tài khoản reader có quyền search/read `uid`; **không** có quyền write `mail`.
-- Kết quả expected dựa trên ACL thật, không áp dụng vô điều kiện cho mọi LDAP server.
-- Kiểm tra riêng `modifyTimestamp` khi chính sách yêu cầu nó được phép đọc; field vắng không mặc nhiên là test failure.
-- Sau một negative modify test, xác minh trạng thái entry bằng tài khoản test có thẩm quyền.
+- A test directory with the OU and fixture entry; never run against production.
+- The `reader` account has search/read permission for `uid`, and **no** write permission for `mail`.
+- Expected outcomes reflect real ACLs rather than applying unconditionally to every LDAP server.
+- Explicitly check `modifyTimestamp` when policy dictates it should be readable; an absent field is not automatically a test failure.
+- After a negative modify test, verify the fixture entry's state with an authorized test account.
 
-## 11. Hiểu quyền server không đồng nghĩa phát hiện “effective rights” tự động
+## 11. Understanding Server Permissions Does Not Mean Automatic "Effective Rights" Detection
 
-Không có một API `LdapRepository.hasPermission(dn, "modify")` phổ quát và đáng tin cậy cho mọi LDAP directory. Các server có thể cung cấp **effective rights controls**, ACI introspection hoặc công cụ quản trị riêng, nhưng đó là **tính năng tùy sản phẩm**, không nằm trong CRUD repository chuẩn.
+There is no universal, reliable `LdapRepository.hasPermission(dn, "modify")` API across all LDAP directories. Servers may offer **effective rights controls**, ACI introspection, or vendor admin tools, but those are **product-specific features**, not part of standard CRUD repositories.
 
-| Cách kiểm tra | Giá trị | Giới hạn |
+| Inspection method | Value | Limitations |
 | --- | --- | --- |
-| Xem ACL/ACI/server policy | Biết nguyên nhân và phạm vi quyền theo cấu hình. | Cần quyền quản trị/đọc policy và hiểu rule inheritance. |
-| Thử một thao tác **được phép** | Chứng minh đường đi làm việc trong hoàn cảnh cụ thể. | Không bao quát mọi DN/attribute. |
-| Negative test trên fixture riêng | Phát hiện quyền quá rộng. | Không được thực hiện trên dữ liệu production. |
-| Server-specific effective rights | Có thể thấy quyền hiệu lực mà server hỗ trợ công bố. | Phụ thuộc vendor, OID, ACL và phiên bản; không phải chuẩn chung. |
-| Đọc Root DSE `supportedControl` | Biết server công bố control nào. | Công bố tính năng **không** đồng nghĩa được phép sử dụng hoặc có quyền đọc dữ liệu. |
+| Inspect ACLs/ACIs/server policy | Explains the cause and configured permission scope. | Requires admin/policy-read access and understanding rule inheritance. |
+| Attempt an **allowed** operation | Proves the path works under specific conditions. | Does not generalize to every DN/attribute. |
+| Negative test on a dedicated fixture | Detects overly broad permissions. | Must never be run against production data. |
+| Server-specific effective rights | May expose effective permissions advertised by a supporting server. | Depends on vendor, OID, ACLs, and version; not a universal standard. |
+| Read Root DSE `supportedControl` | Shows which controls the server advertises. | Advertising a feature does **not** mean permission to use it or read data. |
 
-Một ACL có thể cho phép đọc `uid` tại một entry nhưng cấm `uid` tại nhánh khác. Kiểm tra một user thành công không cho phép kết luận tài khoản reader “có quyền đọc mọi user”.
+An ACL may allow reading `uid` on one entry while forbidding `uid` in another branch. Succeeding on one user does not mean the reader account "can read all users."
 
-### 11.1. Quyền được xét ở thời điểm thao tác
+### 11.1. Permissions are evaluated at operation time
 
-Giữa hai lần gọi `LdapTemplate`, quyền có thể thay đổi do quản trị viên sửa ACL, entry được chuyển OU, token/security group thay đổi hoặc ứng dụng đổi bind identity. Vì vậy:
+Between two `LdapTemplate` calls, permissions can change because an administrator edits an ACL, an entry moves to another OU, tokens/security groups change, or the application switches bind identities. Therefore:
 
-- Không cache vô hạn kết quả “đã được phép”.
-- Không thay thế ACL server bằng cờ Boolean lưu trong ứng dụng.
-- Khi thao tác bị từ chối, giữ nguyên lỗi nghiệp vụ/backend phù hợp và không tăng quyền tự động.
-- Với nhiều endpoint LDAP hoặc failover, kiểm tra quyền trên server đang thực sự phục vụ request.
+- Do not cache "authorized" results indefinitely.
+- Do not replace server ACLs with a boolean flag stored in the application.
+- When an operation is denied, preserve the appropriate business/backend error and never auto-escalate privileges.
+- With multiple LDAP endpoints or failover, check permissions on the server actually serving the request.
 
-## 12. Kiểm tra thuộc tính operational khi dùng Active Directory
+## 12. Checking Operational Attributes When Using Active Directory
 
-Không được giả định mọi directory đều dùng `entryUUID`, `createTimestamp` và `modifyTimestamp`. Ví dụ một số triển khai Active Directory thường làm việc với:
+Do not assume every directory uses `entryUUID`, `createTimestamp`, and `modifyTimestamp`. For instance, Active Directory deployments commonly work with:
 
-- `whenCreated`, `whenChanged`: thời điểm theo mô hình attribute của Active Directory.
-- `objectGUID`: định danh đối tượng thường được nhận dưới dạng dữ liệu **binary**, cần chuyển đổi theo format của AD.
-- `uSNChanged`: số phiên bản thay đổi theo semantics của domain controller, không phải timestamp và không nên dùng như số phiên bản toàn cục của mọi DC.
+- `whenCreated`, `whenChanged`: timestamps under Active Directory's attribute model.
+- `objectGUID`: object identifier typically received as **binary** data, requiring conversion per AD format.
+- `uSNChanged`: change sequence number following domain controller semantics, not a timestamp and not a global version across all DCs.
 
-Các thuộc tính này **không được tự coi là tương đương về schema, cách trả dữ liệu hay quyền** với `entryUUID`/`modifyTimestamp` trên OpenLDAP. Hãy đọc Root DSE, schema và tài liệu server cụ thể; yêu cầu rõ tên attribute, so sánh kết quả bằng bind identity được cấp và xử lý kiểu dữ liệu chính xác.
+These attributes **must not be assumed equivalent in schema, encoding, or permissions** to `entryUUID`/`modifyTimestamp` on OpenLDAP. Read the Root DSE, schema, and specific server documentation; request attribute names explicitly, compare results under the granted bind identity, and handle data types accurately.
 
-Nếu ứng dụng phải hỗ trợ nhiều vendor, nên xây lớp adapter/DTO:
+If the application must support multiple vendors, build an adapter/DTO layer:
 
 ```text
 LDAP server A: entryUUID, modifyTimestamp
@@ -699,99 +699,99 @@ LDAP server B: objectGUID, whenChanged
            id, modifiedAt
 ```
 
-Lớp adapter chỉ nên biến đổi dữ liệu khi đã xác định được semantics và độ tin cậy; không gán `0` hoặc ngày hiện tại cho metadata không đọc được vì có thể làm hỏng quá trình đồng bộ.
+The adapter layer should transform values only once semantics and reliability are established; never substitute `0` or the current date for unreadable metadata, as that can corrupt synchronization.
 
-## 13. Bảo mật thông tin metadata và hiệu năng search
+## 13. Metadata Security and Search Performance
 
-### 13.1. Vì sao operational attributes có thể nhạy cảm?
+### 13.1. Why can operational attributes be sensitive?
 
-`creatorsName` và `modifiersName` có thể tiết lộ DN của nhân sự, service account, OU nội bộ hoặc quy trình quản trị. `entryUUID` có thể hỗ trợ liên kết dữ liệu giữa các hệ thống. `subschemaSubentry` hay Root DSE có thể lộ metadata của hạ tầng.
+`creatorsName` and `modifiersName` can reveal staff DNs, service accounts, internal OUs, or administrative workflows. `entryUUID` can help correlate records across systems. `subschemaSubentry` or the Root DSE can expose infrastructure metadata.
 
-Vì vậy:
+Therefore:
 
-- Chỉ yêu cầu **attribute cần thiết** cho nghiệp vụ.
-- Không trả raw `Attributes` hoặc `*`/`+` trực tiếp qua REST cho người dùng cuối.
-- Áp dụng ACL theo **bind identity và attribute** trên LDAP server.
-- Dùng DTO allowlist và phân quyền HTTP như lớp bảo vệ bổ sung, **không thay cho ACL**.
-- Không log hàng loạt full DN, email, metadata hay userPassword trong dữ liệu chẩn đoán.
+- Request only **necessary attributes** for the business case.
+- Never return raw `Attributes` or `*`/`+` directly over REST to end users.
+- Enforce ACLs by **bind identity and attribute** on the LDAP server.
+- Use DTO allowlists and HTTP authorization as defense-in-depth, **never as a replacement for ACLs**.
+- Avoid logging batches of full DNs, emails, metadata, or `userPassword` in diagnostic output.
 
-### 13.2. Tối ưu search
+### 13.2. Optimizing searches
 
-Không chạy `subtree search` với `(objectClass=*)` và `*`/`+` trên toàn directory chỉ để xem “có những gì”. Điều này có thể trả rất nhiều entry và attribute, đụng giới hạn server hoặc làm chậm dịch vụ.
+Do not run a `subtree search` with `(objectClass=*)` and `*`/`+` across the entire directory just to see "what exists." That can return huge numbers of entries and attributes, hit server limits, or degrade service performance.
 
-Thay vào đó:
+Instead:
 
-1. Chọn **base DN hẹp**, ví dụ `ou=people`.
-2. Dùng filter theo UID, thuộc tính có index phù hợp và `LdapQueryBuilder` để escape dữ liệu.
-3. Chỉ yêu cầu `uid`, `modifyTimestamp` hoặc đúng các attribute cần dùng.
-4. Dùng `OBJECT_SCOPE` khi đã biết DN; không cần quét cả subtree.
-5. Thiết lập time limit/count limit phù hợp; với tìm kiếm lớn, cân nhắc LDAP paging controls và connection lifecycle, không mặc định `Pageable` của JPA áp dụng.
-6. Quan sát kết quả bất thường: số entry, thời gian, thiếu field, lỗi quyền, timeout.
+1. Choose a **narrow base DN**, such as `ou=people`.
+2. Filter by UID or appropriately indexed attributes and use `LdapQueryBuilder` to escape input.
+3. Request only `uid`, `modifyTimestamp`, or the exact attributes needed.
+4. Use `OBJECT_SCOPE` when the DN is known; no need to scan the whole subtree.
+5. Set appropriate time/count limits; for large searches, consider LDAP paging controls and connection lifecycle rather than assuming JPA `Pageable` applies.
+6. Monitor anomalies: entry counts, latency, missing fields, permission errors, timeouts.
 
-Quyền **không** phải công cụ tiết kiệm băng thông. Mục tiêu là cấp quyền tối thiểu ở server và thiết kế projection/search nhỏ ở client, đồng thời.
+Permissions are **not** a bandwidth-saving tool. The goal is least privilege on the server combined with tight projections/searches on the client.
 
-## 14. Quy trình chẩn đoán từng bước
+## 14. Step-by-Step Diagnostic Workflow
 
-Khi `LdapTemplate` không trả `modifyTimestamp` hoặc một thuộc tính vận hành khác:
+When `LdapTemplate` fails to return `modifyTimestamp` or another operational attribute:
 
-1. **Xác nhận entry thực:** dùng `ldapsearch -b FULL_DN -s base` trên directory test với tài khoản có quyền kiểm tra; ghi lại DN.
-2. **Xác nhận base DN của Spring:** `spring.ldap.base=dc=example,dc=org` nghĩa là code thường truyền `uid=linh,ou=people`, không lặp full DN.
-3. **Xác nhận request projection:** mặc định thường chỉ user attributes; cần thêm `modifyTimestamp` hoặc `+`.
-4. **Xác nhận Root DSE/capability:** kiểm tra `supportedFeatures` OID RFC 3673 và tài liệu server, nhưng đừng suy luận khả năng đọc.
-5. **Xác nhận principal:** kiểm tra `LDAP_BIND_DN`/`ContextSource`, `ldapwhoami` nếu hỗ trợ; tránh nhầm HTTP user với bind user.
-6. **So sánh cùng truy vấn dưới account được phép:** cùng endpoint, DN, scope, filter, danh sách attribute; khác nhau chỉ ở identity.
-7. **Kiểm tra ACL:** search, read theo OU/entry/attribute; một số server ẩn attribute thay vì ném exception.
-8. **Kiểm tra vendor/schema:** thuộc tính có tên khác hoặc không tồn tại trên server? Attribute binary hay string?
-9. **Kiểm thử âm tính ở directory test:** tài khoản reader phải bị chặn Modify và truy cập subtree nhạy cảm.
-10. **Sửa đúng lớp:** projection, mapping, bind config, ACL tối thiểu hoặc adapter vendor; không dùng admin credential để “chữa” mọi lỗi.
+1. **Verify the real entry:** run `ldapsearch -b FULL_DN -s base` on the test directory with an inspection-authorized account; record the DN.
+2. **Verify Spring's base DN:** `spring.ldap.base=dc=example,dc=org` means code usually passes `uid=linh,ou=people`, without repeating the full DN.
+3. **Verify request projection:** defaults usually return only user attributes; add `modifyTimestamp` or `+`.
+4. **Verify Root DSE/capability:** check `supportedFeatures` for the RFC 3673 OID and server docs, without inferring read access.
+5. **Verify the principal:** check `LDAP_BIND_DN`/`ContextSource` and `ldapwhoami` if supported; avoid confusing the HTTP user with the bind user.
+6. **Compare the same query under an authorized account:** same endpoint, DN, scope, filter, and attribute list; differing only in identity.
+7. **Inspect ACLs:** search and read rules per OU/entry/attribute; some servers hide attributes rather than throwing exceptions.
+8. **Check vendor/schema:** does the attribute have another name or not exist on this server? Is it binary or string?
+9. **Run negative tests on the test directory:** the reader account must be blocked from Modify and sensitive subtrees.
+10. **Fix the right layer:** projection, mapping, bind config, minimal ACLs, or vendor adapter; never use admin credentials to "fix" every issue.
 
-### Bảng nhận biết nguyên nhân nhanh
+### Quick Root-Cause Identification Table
 
-| Triệu chứng | Khả năng ưu tiên kiểm tra | Không nên làm |
+| Symptom | Top areas to check | What not to do |
 | --- | --- | --- |
-| `uid` có nhưng `modifyTimestamp` không có | Projection, ACL, server feature. | Kết luận entry chưa từng được sửa. |
-| `+` không trả gì | Server không hỗ trợ, ACL, hoặc attribute cần yêu cầu tên riêng. | Tự cho rằng server có lỗi nặng. |
-| Search user trả danh sách rỗng | Filter, scope, base DN, ACL search. | Mặc định tạo lại user cùng DN. |
-| Bind thành công nhưng Modify bị cấm | Quyền read/search có, write không có. | Nâng tài khoản lên admin. |
-| Root DSE được đọc nhưng entry không thấy | Root DSE và entry có ACL riêng. | Suy ra có quyền đọc mọi dữ liệu. |
-| Lỗi TLS hoặc `CommunicationException` | Kênh truyền/certificate/timeout. | Trả `404 user not found`. |
-| `objectGUID` không parse được thành string | Dữ liệu binary/vendored attribute. | Ép `(String)` vô điều kiện. |
+| `uid` present but `modifyTimestamp` missing | Projection, ACLs, server feature. | Conclude the entry was never modified. |
+| `+` returns nothing | Server unsupported, ACLs, or attribute requires explicit name. | Assume the server is severely broken. |
+| User search returns empty list | Filter, scope, base DN, search ACL. | Blindly recreate the user at the same DN. |
+| Bind succeeds but Modify is forbidden | Read/search granted, write not granted. | Elevate the account to admin. |
+| Root DSE readable but entries invisible | Root DSE and entries have separate ACLs. | Infer read access to all data. |
+| TLS error or `CommunicationException` | Transport/certificate/timeout. | Return `404 user not found`. |
+| `objectGUID` fails to parse as string | Binary/vendor-specific attribute. | Cast unconditionally to `(String)`. |
 
-## 15. Bài tập ứng dụng và checklist
+## 15. Practice Exercises and Checklist
 
-### Bài tập
+### Exercises
 
-1. Với entry `uid=linh`, viết ba lệnh `ldapsearch` yêu cầu (a) user attributes, (b) operational attributes, (c) chỉ `uid` và `modifyTimestamp`. Dự đoán kết quả nếu reader chỉ có quyền đọc `uid`.
-2. Giải thích vì sao `*` và `+` không giống nhau; tại sao kết quả `+` có thể không chứa một operational attribute dù server hỗ trợ RFC 3673?
-3. Viết phương thức Spring LDAP tìm một user theo UID và trả DTO `{uid, createdAt, modifiedAt}`; dùng `LdapQueryBuilder` và xử lý field bị thiếu.
-4. Tạo truy vấn `OBJECT_SCOPE` cho DN cụ thể bằng `SearchControls`; so sánh phạm vi và chi phí với `SUBTREE_SCOPE` trên `ou=people`.
-5. Dùng `ldapwhoami` để xác nhận identity của service account; thiết kế test chứng minh có quyền search nhưng không có quyền Modify trên fixture.
-6. So sánh `entryUUID` trên một directory với `objectGUID` của Active Directory; nêu lý do không nên ép cả hai theo một kiểu string đơn giản.
-7. Một ứng dụng nhận `modifyTimestamp=null`, nhưng tài khoản auditor đọc được metadata. Hãy phân tích các bước phân biệt lỗi projection và lỗi ACL, không dùng admin bind trong production.
-8. Giải thích vì sao kết quả `supportedControl` hoặc `supportedFeatures` của Root DSE không phải bằng chứng service account được phép sửa entry.
+1. For entry `uid=linh`, write three `ldapsearch` commands requesting (a) user attributes, (b) operational attributes, and (c) only `uid` and `modifyTimestamp`. Predict the output if `reader` only has read permission on `uid`.
+2. Explain why `*` and `+` are not equivalent; why might `+` omit an operational attribute even when the server supports RFC 3673?
+3. Write a Spring LDAP method that finds a user by UID and returns a `{uid, createdAt, modifiedAt}` DTO; use `LdapQueryBuilder` and handle missing fields.
+4. Create an `OBJECT_SCOPE` query for a specific DN using `SearchControls`; compare its scope and cost with `SUBTREE_SCOPE` on `ou=people`.
+5. Use `ldapwhoami` to confirm the service account's identity; design a test proving it has search permission but no Modify permission on a fixture.
+6. Compare `entryUUID` on a directory with Active Directory's `objectGUID`; explain why both should not be forced into one simple string format.
+7. An application receives `modifyTimestamp=null`, yet an auditor account can read the metadata. Outline the steps to distinguish a projection bug from an ACL restriction without using an admin bind in production.
+8. Explain why Root DSE `supportedControl` or `supportedFeatures` results do not prove a service account is allowed to modify entries.
 
-### Checklist nghiệm thu
+### Acceptance Checklist
 
-- [ ] Hiểu DN, RDN, base DN và vị trí của entry trong LDAP tree.
-- [ ] Phân biệt được user attributes và operational attributes.
-- [ ] Biết cách yêu cầu `*`, `+` và tên attribute tường minh.
-- [ ] Không đồng nhất `null`/missing attribute với “không có quyền”.
-- [ ] Không đồng nhất search kết quả rỗng với “entry chắc chắn không tồn tại”.
-- [ ] Kiểm tra được Root DSE và hiểu phạm vi của `supportedFeatures`.
-- [ ] Sử dụng `LdapTemplate`/`LdapQueryBuilder` để đọc metadata an toàn.
-- [ ] Hiểu khác biệt giữa permission của HTTP principal và LDAP bind identity.
-- [ ] Có test được phép và test bị từ chối trên directory thử nghiệm.
-- [ ] Không dùng tài khoản admin, kết nối plaintext hoặc raw metadata rộng trong ứng dụng production.
+- [ ] Understand DN, RDN, base DN, and entry position in the LDAP tree.
+- [ ] Distinguish user attributes from operational attributes.
+- [ ] Know how to request `*`, `+`, and explicit attribute names.
+- [ ] Do not equate `null`/missing attribute with "no permission."
+- [ ] Do not equate an empty search result with "entry definitely does not exist."
+- [ ] Can inspect the Root DSE and understand the scope of `supportedFeatures`.
+- [ ] Use `LdapTemplate`/`LdapQueryBuilder` to read metadata safely.
+- [ ] Understand the difference between an HTTP principal's permissions and the LDAP bind identity.
+- [ ] Have allow and deny tests on a test directory.
+- [ ] Avoid admin accounts, plaintext connections, or broad raw metadata exposure in production applications.
 
-## 16. Tài liệu tham khảo
+## 16. References
 
-- [RFC 4511 — LDAP Protocol](https://www.rfc-editor.org/rfc/rfc4511): SearchRequest, trả attribute, LDAP result code và thao tác directory.
-- [RFC 4512 — LDAP Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512): phân loại attribute theo schema, operational attributes và Root DSE.
-- [RFC 3673 — All Operational Attributes](https://www.rfc-editor.org/rfc/rfc3673): `+`, giới hạn trả kết quả và feature OID.
-- [RFC 4530 — LDAP entryUUID Operational Attribute](https://www.rfc-editor.org/rfc/rfc4530): thuộc tính `entryUUID`.
-- [RFC 4532 — LDAP Who Am I? Operation](https://www.rfc-editor.org/rfc/rfc4532): xác định authorization identity sau bind.
-- [RFC 4513 — LDAP Authentication Methods and Security Mechanisms](https://www.rfc-editor.org/rfc/rfc4513): bind và bảo mật giao tiếp.
-- [Spring LDAP — Advanced Queries](https://docs.spring.io/spring-ldap/reference/query-builder-advanced.html): `LdapQueryBuilder`, search scope và attributes projection.
-- [Spring LDAP — LdapTemplate API](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/LdapTemplate.html): `search`, `AttributesMapper` và `SearchControls`.
-- [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/): ODM và repository, phạm vi sử dụng với LDAP.
-- [OpenLDAP Administrator's Guide — Access Control](https://www.openldap.org/doc/admin24/access-control.html): quyền search/read/write, rule ACL và hiệu ứng khi quyền không đủ.
+- [RFC 4511 — LDAP Protocol](https://www.rfc-editor.org/rfc/rfc4511): SearchRequest, returning attributes, LDAP result codes, and directory operations.
+- [RFC 4512 — LDAP Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512): schema attribute classification, operational attributes, and Root DSE.
+- [RFC 3673 — All Operational Attributes](https://www.rfc-editor.org/rfc/rfc3673): `+`, return limitations, and feature OID.
+- [RFC 4530 — LDAP entryUUID Operational Attribute](https://www.rfc-editor.org/rfc/rfc4530): the `entryUUID` attribute.
+- [RFC 4532 — LDAP Who Am I? Operation](https://www.rfc-editor.org/rfc/rfc4532): determining authorization identity after bind.
+- [RFC 4513 — LDAP Authentication Methods and Security Mechanisms](https://www.rfc-editor.org/rfc/rfc4513): bind and transport security.
+- [Spring LDAP — Advanced Queries](https://docs.spring.io/spring-ldap/reference/query-builder-advanced.html): `LdapQueryBuilder`, search scope, and attribute projection.
+- [Spring LDAP — LdapTemplate API](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/LdapTemplate.html): `search`, `AttributesMapper`, and `SearchControls`.
+- [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/): ODM and repositories, usage scope with LDAP.
+- [OpenLDAP Administrator's Guide — Access Control](https://www.openldap.org/doc/admin24/access-control.html): search/read/write permissions, ACL rules, and effects of insufficient permissions.

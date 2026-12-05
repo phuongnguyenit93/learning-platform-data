@@ -1,25 +1,25 @@
-# Liên kết hội thoại, request MCP và lời gọi dịch vụ bằng correlation ID
+# Correlating Conversations, MCP Requests, and Service Calls with Correlation IDs
 
-> **Mục tiêu bài học:** Thiết kế khả năng truy vết một yêu cầu của người dùng đi qua **Spring AI `ChatClient` → model/tool callback → MCP Client → MCP Server → backend**. Bạn sẽ phân biệt `conversationId`, `turnId`, `toolCallId`, `MCP JSON-RPC id`, `traceId`/`spanId`, `correlationId` và `businessOperationId`; biết chọn nơi sinh và lan truyền chúng, nối logs–traces–metrics mà không lộ dữ liệu nhạy cảm, kiểm soát fan-out/retry/async và kiểm thử chứng cứ trên cả STDIO lẫn Streamable HTTP.
+> **Lesson goal:** Design end-to-end traceability for a user request flowing through **Spring AI `ChatClient` → model/tool callback → MCP Client → MCP Server → backend**. You will distinguish between `conversationId`, `turnId`, `toolCallId`, `MCP JSON-RPC id`, `traceId`/`spanId`, `correlationId`, and `businessOperationId`; know where to generate and propagate them; connect logs, traces, and metrics without leaking sensitive data; handle fan-out, retries, and async execution; and verify evidence on both STDIO and Streamable HTTP.
 
-**Vị trí bài học:** Bài thuộc chương **Quan sát hệ thống và tối ưu hiệu năng** của module **SPRING_AI_MCP**. Spring AI cho phép ứng dụng AI dùng Model Context Protocol để truy cập **tools, resources và prompts** theo hợp đồng thống nhất; xây MCP Server/Client, tích hợp `ChatClient`, chọn transport, kiểm soát quyền và thử các tình huống lỗi. Muốn tìm nguyên nhân tool chậm, trả lỗi hoặc bị gọi hai lần, chúng ta cần biết **lời gọi nào thuộc lượt hội thoại nào, qua Server nào và tạo tác dụng gì ở backend**.
+**Lesson placement:** This lesson belongs to the **Observability and Performance Optimization** chapter of the **SPRING_AI_MCP** module. Spring AI enables AI applications to use the Model Context Protocol to access **tools, resources, and prompts** under a unified contract—building MCP Servers/Clients, integrating `ChatClient`, choosing transports, enforcing permissions, and testing failure scenarios. To diagnose why a tool is slow, fails, or is invoked twice, we need to know **which call belongs to which conversation turn, went through which Server, and produced what side effect in the backend**.
 
-**Phạm vi kỹ thuật:** Ví dụ về Micrometer Observation, Spring Security, Spring AI và MCP Java SDK biểu diễn **kiến trúc tích hợp**. API callback/transport hook, cấu hình auto-observation, metric names và khả năng truyền trace context thay đổi theo phiên bản. Các tên như `app.mcp.observability.*`, `ConversationContext` hoặc `McpExecutionTraceContext` là **kiểu/cấu hình do ứng dụng định nghĩa**, không phải chuẩn bắt buộc của MCP. Khi triển khai phải đối chiếu phiên bản dependency đã khóa và quan sát HTTP/STDIO thật.
+**Technical scope:** Examples involving Micrometer Observation, Spring Security, Spring AI, and the MCP Java SDK illustrate **integration architecture**. Callback/transport hook APIs, auto-observation configuration, metric names, and trace context propagation capabilities vary across versions. Names such as `app.mcp.observability.*`, `ConversationContext`, or `McpExecutionTraceContext` are **application-defined types/configurations**, not mandatory MCP standards. When implementing, always check against your pinned dependency versions and observe actual HTTP/STDIO traffic.
 
-## 1. Bài toán: “Đơn hàng bị kiểm tra hai lần là vì sao?”
+## 1. The Problem: “Why Was the Order Checked Twice?”
 
-Người dùng hỏi:
+A user asks:
 
-> “Đơn OD-104 đang ở đâu và nếu giao chậm thì áp dụng chính sách nào?”
+> “Where is order OD-104 right now, and if delivery is delayed, which policy applies?”
 
-Host có `ChatClient` và hai MCP Servers:
+The Host has `ChatClient` and two MCP Servers:
 
 ```text
 orders-mcp:  orders_get_status(orderId)
 policy-mcp:  policy_search_documents(query)
 ```
 
-Một lượt hỏi có thể diễn ra như sau:
+A single turn might unfold as follows:
 
 ```text
 HTTP POST /chat
@@ -29,43 +29,43 @@ HTTP POST /chat
       │   │   └─ Orders Service: GET /orders/OD-104
       │   └─ Policy MCP: tools/call id=3
       │       └─ Search Service: POST /documents/search
-      └─ model response: câu trả lời tổng hợp
+      └─ model response: synthesized answer
 ```
 
-Khi người dùng phàn nàn “mất 12 giây và tool Orders bị gọi hai lần”, bạn cần trả lời:
+When a user complains, “it took 12 seconds and the Orders tool was called twice,” you need to answer:
 
-- Hai lần gọi Orders thuộc **cùng user turn** hay hai lượt hỏi khác nhau?
-- Tool có bị model đề nghị hai lần, hay một lần gọi đã bị **HTTP retry**?
-- JSON-RPC `id=7` là request nào, trên **connection** nào?
-- Thời gian chậm do model, queue tại Host, khởi tạo MCP Client, MCP Server, DB hay downstream HTTP?
-- Lời gọi thứ hai có làm phát sinh tác dụng phụ không?
-- Có được phép tra log theo `orderId` hay cần một ID không chứa dữ liệu cá nhân?
+- Did the two Orders calls belong to the **same user turn** or two different turns?
+- Did the model propose the tool twice, or was a single call **retried over HTTP**?
+- Which request is JSON-RPC `id=7`, and on which **connection**?
+- Was the latency caused by the model, queueing at the Host, MCP Client initialization, the MCP Server, the DB, or downstream HTTP?
+- Did the second call cause any side effects?
+- Are we allowed to search logs by `orderId`, or do we need an ID that contains no personal data?
 
-**Không đủ** nếu logs chỉ ghi: `INFO calling orders_get_status`. Cần một thiết kế tương quan theo nhiều cấp và giới hạn tin cậy.
+Logs that merely say `INFO calling orders_get_status` are **not enough**. You need a multi-layered correlation design with explicit trust boundaries.
 
-## 2. Correlation ID là gì và không phải là gì?
+## 2. What Is a Correlation ID and What Is It Not?
 
-**Correlation ID** là mã định danh do hệ thống dùng để nối những sự kiện thuộc cùng một phạm vi nghiệp vụ/kỹ thuật. Nó hữu ích khi truy vấn logs, tra traces và điều tra lỗi.
+A **correlation ID** is an identifier used by a system to link events belonging to the same business or technical scope. It is useful for querying logs, inspecting traces, and investigating errors.
 
-Không phải mọi ID đều cùng ý nghĩa. Một ID đúng tại tầng JSON-RPC có thể hoàn toàn không phù hợp làm ID của cuộc hội thoại.
+Not all IDs carry the same meaning. An ID that is valid at the JSON-RPC layer can be completely inappropriate as a conversation ID.
 
-| ID | Phạm vi | Ai sinh/điều khiển? | Dùng để |
+| ID | Scope | Who generates/controls it? | Used for |
 | --- | --- | --- | --- |
-| **`conversationId`** | Một hội thoại kéo dài nhiều lượt. | Host/ứng dụng đáng tin. | Liên hệ các turn, lịch sử/hỗ trợ người dùng. |
-| **`turnId`** | Một lượt user → assistant. | Host. | Gom tool calls, model requests, retries của một lượt. |
-| **`hostRequestId`** | Một HTTP/API request vào Host. | Gateway/Host. | Tìm log của lần gọi HTTP cụ thể. |
-| **`modelToolCallId`** | Một đề nghị tool do model/provider phát. | Model provider/adapter. | Liên hệ đề nghị tool với tool result của model protocol. |
-| **`toolExecutionId`** | Một lần Host thực thi callback/tool. | Host. | Theo dõi admission, authorization, timeout, retries. |
-| **`mcpConnectionId`** | Một kết nối Client–Server được cấu hình. | Registry đáng tin của Host. | Biết tool được gửi đến Server nào. |
-| **`mcpRpcRequestId`** | Một request JSON-RPC trên MCP connection/session. | Bên phát request. | Ghép request/response, `notifications/cancelled`. |
-| **`traceId`** | Một distributed trace. | Hệ tracing, có thể nối từ upstream đáng tin. | Gom spans giữa các thành phần. |
-| **`spanId`** | Một hoạt động/span trong một trace. | Tracer. | Xác định duration, parent–child, lỗi của từng bước. |
-| **`backendRequestId`** | Một request downstream cụ thể. | Service/gateway đích. | Tra log API/DB/gateway ở backend. |
-| **`businessOperationId`** | Một hành động nghiệp vụ bền vững. | Application/backend. | Idempotency, đối soát giao dịch, async job status. |
+| **`conversationId`** | A multi-turn conversation. | Trusted Host/application. | Linking turns, history, and user support. |
+| **`turnId`** | A single user → assistant turn. | Host. | Grouping tool calls, model requests, and retries within one turn. |
+| **`hostRequestId`** | A single HTTP/API request to the Host. | Gateway/Host. | Finding logs for a specific HTTP call. |
+| **`modelToolCallId`** | A tool proposal emitted by the model/provider. | Model provider/adapter. | Matching a tool proposal with its tool result in the model protocol. |
+| **`toolExecutionId`** | A single Host execution of a callback/tool. | Host. | Tracking admission, authorization, timeout, and retries. |
+| **`mcpConnectionId`** | A configured Client–Server connection. | Host's trusted registry. | Knowing which Server a tool was sent to. |
+| **`mcpRpcRequestId`** | A single JSON-RPC request on an MCP connection/session. | Request initiator. | Matching request/response and `notifications/cancelled`. |
+| **`traceId`** | A distributed trace. | Tracing system, optionally linked from a trusted upstream. | Grouping spans across components. |
+| **`spanId`** | A single operation/span inside a trace. | Tracer. | Determining duration, parent–child hierarchy, and per-step errors. |
+| **`backendRequestId`** | A specific downstream request. | Target service/gateway. | Searching API/DB/gateway logs in the backend. |
+| **`businessOperationId`** | A durable business action. | Application/backend. | Idempotency, transaction reconciliation, and async job status. |
 
-**Điểm quan trọng:** Một `traceId` không phải `conversationId`. Một hội thoại dài thường có **nhiều traces**, một trace cho mỗi turn hoặc request. Ngược lại, một turn có thể tạo nhiều child spans và đôi khi nhiều traces liên kết nếu chạy qua hàng đợi/batch.
+**Key takeaway:** A `traceId` is not a `conversationId`. A long conversation typically has **many traces**, one per turn or request. Conversely, a single turn can create many child spans and sometimes multiple linked traces if it runs through queues or batch jobs.
 
-### 2.1. Ví dụ một chuỗi ID có ý nghĩa
+### 2.1. Example of a Meaningful ID Chain
 
 ```text
 conversationId     = conv-demo-2f8d
@@ -78,24 +78,24 @@ toolExecutionId     = exec-demo-102
 mcpConnectionId     = orders-prod
 mcpRpcRequestId     = 7
 backendRequestId    = svc-req-demo-44
-businessOperationId = none (tool chỉ đọc)
+businessOperationId = none (read-only tool)
 ```
 
-Các giá trị đều là **fixture giả**, không phải định danh hệ thống thật.
+All values above are **dummy fixtures**, not real system identifiers.
 
-### 2.2. Hai loại ID dễ bị dùng sai
+### 2.2. Two IDs Commonly Misused
 
-**JSON-RPC `id`** chỉ dùng để ghép request với response **trong bối cảnh kết nối/protocol**. Client của Orders và Client của Policy **đều có thể sử dụng `id=7`**. Nếu tra logs chỉ bằng số 7, bạn có thể ghép sai hai Server.
+**JSON-RPC `id`** only serves to match a request with its response **within the context of a connection/protocol**. Both the Orders Client and the Policy Client **can use `id=7`**. If you query logs using only the number `7`, you may correlate the wrong Server.
 
-**`modelToolCallId`** do model provider cấp cho câu trả lời tool-calling. Nó **không phải** JSON-RPC request ID của MCP Client. Tầng Spring AI có thể biến một đề nghị tool thành một hoặc nhiều attempt thực thi qua adapter; cần `toolExecutionId` riêng để nối.
+**`modelToolCallId`** is assigned by the model provider in a tool-calling response. It is **not** the MCP Client's JSON-RPC request ID. The Spring AI layer may turn one tool proposal into one or more execution attempts via an adapter; a separate `toolExecutionId` is needed to link them.
 
-## 3. Phân biệt log correlation và distributed tracing
+## 3. Distinguishing Log Correlation from Distributed Tracing
 
-**Log correlation** trả lời: “Những log entries nào cùng liên quan tới một request/turn/tool execution?”
+**Log correlation** answers: “Which log entries belong to the same request, turn, or tool execution?”
 
-**Distributed tracing** trả lời: “Những hoạt động nào là con của hoạt động nào, mất bao lâu, lỗi ở bước nào?”
+**Distributed tracing** answers: “Which operations are children of which, how long did each take, and which step failed?”
 
-**Metrics** trả lời: “Tình trạng chung có thay đổi không — latency p95, error rate, số calls in-flight, số retries?”
+**Metrics** answer: “Has overall system health changed—p95 latency, error rate, in-flight calls, retry counts?”
 
 ```mermaid
 flowchart LR
@@ -113,25 +113,25 @@ flowchart LR
     S4 -.-> M
 ```
 
-**Một span có `traceId` + `spanId`; các spans cùng trace có thể có parent–child hoặc links.** Logs thường bổ sung các business-oriented IDs như `conversationId` và `toolExecutionId` để bạn tra trực tiếp bằng ID hỗ trợ khách hàng mà không phải đoán trace.
+**A span has a `traceId` + `spanId`; spans in the same trace can have parent–child relationships or links.** Logs often add business-oriented IDs such as `conversationId` and `toolExecutionId` so you can look up events directly using a customer support ID without guessing the trace.
 
-### 3.1. Nên dùng cả ID “ổn định” và trace ID
+### 3.1. Use Both “Stable” IDs and Trace IDs
 
-Một `conversationId` tồn tại qua nhiều lần refresh, thậm chí nhiều ngày; nó giúp xem lịch sử.
+A `conversationId` persists across page refreshes or even multiple days; it helps inspect conversation history.
 
-Một `traceId` thường tồn tại trong khoảng thời gian của **một request/workflow trace**; nó giúp xem cây latency. Gắn `conversationId` như **log field** hoặc span attribute có kiểm soát, không thay trace ID bằng conversation ID.
+A `traceId` typically spans the lifetime of **one request/workflow trace**; it helps inspect the latency tree. Attach `conversationId` as a **log field** or controlled span attribute rather than replacing the trace ID with the conversation ID.
 
-### 3.2. Correlation không tự chứng minh quan hệ nhân quả
+### 3.2. Correlation Does Not Automatically Prove Causality
 
-Hai events cùng `conversationId` không chắc thuộc cùng một tool call. Một vài thao tác nền có thể chạy sau khi turn đã hoàn thành. Ngược lại, hai events có trace IDs khác nhau vẫn có thể thuộc cùng một `businessOperationId` nếu chạy qua queue và hồi phục sau restart.
+Two events with the same `conversationId` do not necessarily belong to the same tool call. Some background operations may run after the turn has already finished. Conversely, two events with different trace IDs can still belong to the same `businessOperationId` if execution goes through a queue and recovers after a restart.
 
-Muốn giải thích chính xác, cần **các ID theo tầng + parent/span links + trạng thái nghiệp vụ** chứ không “copy cùng một string vào tất cả các field”.
+To explain behavior accurately, you need **layered IDs + parent/span links + business state**, rather than “copying the same string into every field.”
 
-## 4. Vẽ cây hoạt động cho một lượt hỏi có hai tool
+## 4. Drawing the Activity Tree for a Turn with Two Tools
 
 ```mermaid
 sequenceDiagram
-    actor U as Người dùng
+    actor U as User
     participant H as Spring AI Host
     participant M as Model
     participant C1 as Orders MCP Client
@@ -142,7 +142,7 @@ sequenceDiagram
     U->>H: Chat turn (conversationId, turnId)
     H->>H: Start trace + host span
     H->>M: Model request
-    M-->>H: tool calls: Orders và Policy
+    M-->>H: tool calls: Orders and Policy
     par Orders branch
         H->>C1: Execute tool (toolExecutionId=A)
         C1->>S1: tools/call (MCP id=7)
@@ -154,18 +154,18 @@ sequenceDiagram
         C2->>S2: tools/call (MCP id=7)
         S2-->>C2: JSON-RPC response id=7
     end
-    H->>M: Tool results, tổng hợp
+    H->>M: Tool results, synthesize
     M-->>H: Answer
-    H-->>U: Kết quả và request reference
+    H-->>U: Result and request reference
 ```
 
-Hai Server cùng có `id=7` **không hề mâu thuẫn**. Mỗi nhánh phải được phân biệt bởi `mcpConnectionId`/session và `toolExecutionId`, còn tracing quan sát quan hệ cha/con hoặc links khi context propagation được hỗ trợ.
+Both Servers having `id=7` is **not a conflict at all**. Each branch must be distinguished by `mcpConnectionId`/session and `toolExecutionId`, while tracing observes parent/child relationships or links when context propagation is supported.
 
-### 4.1. Phạm vi một turn và một model call
+### 4.1. Scope of a Turn vs. a Model Call
 
-Một turn có thể gọi model nhiều lần: lần đầu model đề xuất tool, Host chạy tool, sau đó model sinh câu trả lời. Nếu log chỉ có `modelRequestId` mà không có `turnId`, các model requests thuộc cùng turn có thể khó ghép.
+A turn may call the model multiple times: first the model proposes tools, the Host runs the tools, and then the model generates the final answer. If logs only record `modelRequestId` without `turnId`, model requests belonging to the same turn become hard to group.
 
-Gợi ý:
+Suggested structure:
 
 ```text
 turnId
@@ -176,29 +176,29 @@ turnId
     assistant answer
 ```
 
-Một `modelToolCallId` có thể thiếu hoặc khác cấu trúc tùy provider. Cần fallback bằng `toolExecutionId` do Host tạo, không tự bịa “ID chính thức của model” từ timestamp.
+A `modelToolCallId` may be missing or structured differently depending on the provider. Always fall back to a Host-generated `toolExecutionId`, and never fabricate an “official model ID” from a timestamp.
 
-## 5. Đường đi giữa các tầng: ID nào phải được giữ ở đâu?
+## 5. Flow Across Layers: Which IDs Must Be Preserved Where?
 
-| Ranh giới | Nên giữ | Không nên giả định |
+| Boundary | Should preserve | Should not assume |
 | --- | --- | --- |
-| Browser → Spring AI Host | Authenticated session, `conversationId`, new `turnId`, request/trace context. | Client tự điền userId/trace header là đáng tin. |
-| Host → `ChatClient` | Turn context, observation/span hiện hành. | Một prompt tự mang trace context xuống tool. |
-| Model → ToolCallback | Model tool-call ID nếu provider cung cấp, cùng `toolExecutionId` mới. | Model tự tạo/ủy quyền correlation ID. |
-| ToolCallback → MCP Client | Connection identity, tool execution context, deadline. | JSON-RPC ID bằng model tool-call ID. |
-| MCP Client → Server qua HTTP | W3C trace context qua transport hook nếu tương thích, auth riêng. | Tất cả SDK tự truyền mọi custom header. |
-| MCP Client → Server qua STDIO | JSON-RPC `id`, process/connection identity; có thể cần bridge riêng cho trace. | STDIO có HTTP headers hoặc env theo từng request. |
-| MCP Server → downstream HTTP | Tracing propagation qua HTTP client/observation đã cấu hình. | `tools/call` tự làm backend cùng trace nếu context chưa được nối. |
-| Server → DB/job | Span/activity, backend job ID, idempotency ID nếu tác vụ ghi. | DB tự hiểu conversation ID. |
-| Backend → Host response | Outcome, backend request/job reference đã được phép lộ. | Một tool result thành công chứng minh toàn bộ workflow đã kết thúc. |
+| Browser → Spring AI Host | Authenticated session, `conversationId`, new `turnId`, request/trace context. | That client-supplied userId/trace headers are trustworthy. |
+| Host → `ChatClient` | Turn context, active observation/span. | That a prompt carries trace context down to tools on its own. |
+| Model → ToolCallback | Model tool-call ID if provided by the provider, plus a new `toolExecutionId`. | That the model creates or delegates a correlation ID. |
+| ToolCallback → MCP Client | Connection identity, tool execution context, deadline. | That the JSON-RPC ID equals the model tool-call ID. |
+| MCP Client → Server over HTTP | W3C trace context via transport hook if compatible, separate auth. | That all SDKs automatically forward every custom header. |
+| MCP Client → Server over STDIO | JSON-RPC `id`, process/connection identity; may need a dedicated bridge for tracing. | That STDIO has HTTP headers or per-request env vars. |
+| MCP Server → downstream HTTP | Tracing propagation via configured HTTP client/observation. | That `tools/call` automatically shares a trace with the backend without context wiring. |
+| Server → DB/job | Span/activity, backend job ID, idempotency ID for write operations. | That the DB understands conversation IDs on its own. |
+| Backend → Host response | Outcome, permitted backend request/job reference. | That a successful tool result proves the entire workflow has finished. |
 
-**Bắt buộc phân biệt:** Correlation là **dữ liệu phục vụ quan sát**; authorization/identity có nguồn tin cậy riêng. `traceparent` hay `X-Correlation-ID` không phải bằng chứng một người có quyền đọc đơn hàng.
+**Mandatory distinction:** Correlation is **observability data**; authorization/identity has its own source of truth. `traceparent` or `X-Correlation-ID` is not proof that a user is allowed to read an order.
 
-## 6. Tạo context ở biên Spring AI Host
+## 6. Creating Context at the Spring AI Host Boundary
 
-Ví dụ một Spring Boot API nhận câu hỏi và tạo `turnId` mới. Context phải đến từ **lớp Host đáng tin**; user gửi một string tự xưng “admin conversation” không có nghĩa Host phải chấp nhận nó.
+Consider a Spring Boot API receiving a question and creating a new `turnId`. Context must come from the **trusted Host layer**; a user sending a string claiming “admin conversation” does not mean the Host should accept it.
 
-### 6.1. DTO tối giản (kiểu ứng dụng, không phải SDK)
+### 6.1. Minimal DTO (Application Type, Not SDK)
 
 ```java
 import java.util.UUID;
@@ -216,30 +216,30 @@ public record ConversationContext(
 }
 ```
 
-Ứng dụng có thể có conversation IDs được lưu persistent, không cần luôn tạo mới. `newOpaqueId` chỉ là ví dụ sinh ID không suy ra người dùng/đơn hàng từ string.
+An application may have persisted conversation IDs rather than always creating new ones. `newOpaqueId` is merely an example of generating an ID from which neither the user nor the order can be inferred.
 
-### 6.2. Ai sở hữu `conversationId`?
+### 6.2. Who Owns `conversationId`?
 
-Phương án thường gặp:
+A common pattern:
 
-1. Host tạo một conversation khi người dùng bắt đầu và lưu quyền sở hữu.
-2. Các lượt sau Client gửi conversation reference.
-3. Host kiểm tra user/tenant **có quyền với conversation đó**.
-4. Host tạo `turnId` mới cho mỗi lượt.
-5. Conversation ID chỉ được dùng làm **tham chiếu**, không cho phép truy cập lịch sử nếu thiếu xác thực/authorization.
+1. The Host creates a conversation when the user starts and stores ownership.
+2. Subsequent turns send the conversation reference from the Client.
+3. The Host verifies that the user/tenant **is authorized for that conversation**.
+4. The Host creates a new `turnId` for each turn.
+5. The conversation ID is used only as a **reference**, never granting access to history without authentication/authorization.
 
-**Không dùng conversation ID như bearer token**. Một người đoán hoặc lấy được conversation ID không được phép xem nội dung hội thoại của người khác.
+**Do not use a conversation ID as a bearer token.** Someone who guesses or obtains a conversation ID must not be allowed to view another user's conversation content.
 
-### 6.3. Ví dụ controller Spring Boot (rút gọn)
+### 6.3. Simplified Spring Boot Controller Example
 
 ```java
-// Application-specific API; các service/record do dự án định nghĩa.
+// Application-specific API; services/records are defined by the project.
 @PostMapping("/chat")
 public ResponseEntity<ChatResponse> chat(
         @RequestBody ChatRequest input,
         Authentication authentication) {
 
-    // Authentication được Spring Security xác thực trước đó.
+    // Authentication was previously verified by Spring Security.
     String principalId = authentication.getName();
     String conversationId = conversationAccess.requireOwned(
             input.conversationId(), authentication);
@@ -256,11 +256,11 @@ public ResponseEntity<ChatResponse> chat(
 }
 ```
 
-Đây là **ví dụ ghép kiến trúc**, không đầy đủ imports, validation và CSRF. Không suy ra từ code rằng một method `conversationAccess.requireOwned` hoặc `chatWorkflow.answer` là API Spring AI có sẵn.
+This is an **architectural composition example**, omitting full imports, validation, and CSRF handling. Do not infer from this code that `conversationAccess.requireOwned` or `chatWorkflow.answer` are built-in Spring AI APIs.
 
-## 7. Truyền ID trong logs: MDC hữu ích nhưng có giới hạn
+## 7. Propagating IDs in Logs: MDC Is Useful but Has Limits
 
-Với ứng dụng Java đồng bộ, **SLF4J MDC** cho phép gắn trường log với thread hiện tại:
+In synchronous Java applications, **SLF4J MDC** lets you bind log fields to the current thread:
 
 ```java
 import org.slf4j.MDC;
@@ -279,9 +279,9 @@ void handleTurn(ConversationContext context) {
 }
 ```
 
-Các trường `conversationId`, `turnId` là dữ liệu log; không ghi nội dung prompt hoặc access token vào MDC.
+Fields like `conversationId` and `turnId` are log metadata; do not put prompt contents or access tokens into MDC.
 
-### 7.1. Ví dụ structured log
+### 7.1. Structured Log Example
 
 ```json
 {
@@ -300,29 +300,29 @@ Các trường `conversationId`, `turnId` là dữ liệu log; không ghi nội 
 }
 ```
 
-Đây là log **được thiết kế cho bài học**, không phải định dạng mặc định của Spring Boot. Log framework cần được cấu hình để đưa MDC/tracing fields vào JSON/console format.
+This log format is **designed for this lesson**, not Spring Boot's default output. Your logging framework must be configured to include MDC/tracing fields in its JSON or console layout.
 
-### 7.2. MDC không tự đi qua mọi thread
+### 7.2. MDC Does Not Automatically Cross Every Thread Boundary
 
-MDC thường là thread-local. Khi công việc chuyển sang `@Async`, `ExecutorService` hoặc Reactor, **MDC có thể mất** hoặc tệ hơn là **rò sang request khác** nếu context không được clear/restore.
+MDC is typically thread-local. When work moves to `@Async`, `ExecutorService`, or Reactor, **MDC can be lost** or, worse, **leak into another request** if context is not cleared/restored.
 
-Tránh:
+Avoid:
 
 ```java
 MDC.put("turnId", context.turnId());
 executor.submit(() -> callMcpTool());
-// Không chắc task chạy trên thread này hoặc nhận MDC tương ứng.
+// No guarantee the task runs on this thread or receives the corresponding MDC.
 ```
 
-Thay vào đó:
+Instead:
 
-- Truyền một `ConversationContext` được xác thực **tường minh** tới operation.
-- Dùng context propagation utilities/TaskDecorator/Micrometer context-propagation phù hợp.
-- Với reactive, dùng Reactor `Context` và tích hợp context propagation đã được kiểm thử.
-- Trong worker thread, restore/clear MDC trong `finally`.
-- Không dùng `InheritableThreadLocal` như giải pháp tổng quát cho thread pools.
+- Pass an authenticated `ConversationContext` **explicitly** to the operation.
+- Use appropriate context propagation utilities, `TaskDecorator`, or Micrometer context-propagation.
+- For reactive flows, use Reactor `Context` and tested context propagation integration.
+- In worker threads, restore/clear MDC in a `finally` block.
+- Do not rely on `InheritableThreadLocal` as a general solution for thread pools.
 
-### 7.3. Ví dụ wrapper executor bảo toàn MDC theo snapshot
+### 7.3. Example Executor Wrapper Preserving MDC via Snapshot
 
 ```java
 import org.slf4j.MDC;
@@ -353,13 +353,13 @@ static Executor mdcPropagating(Executor delegate) {
 }
 ```
 
-**Giới hạn quan trọng:** Wrapper này chỉ truyền **MDC logging map**, không mặc định truyền **OpenTelemetry/Micrometer trace context, SecurityContext, Reactor Context** hoặc quyền truy cập. Với trace thực sự, dùng propagation API tương ứng. Không lấy dữ liệu có quyền từ MDC vì MDC có thể được gán trong logging context mà không có chứng thực.
+**Important limitation:** This wrapper only propagates the **MDC logging map**; it does not automatically propagate **OpenTelemetry/Micrometer trace context, `SecurityContext`, Reactor `Context`**, or access permissions. For real distributed traces, use the corresponding propagation API. Never read privileged data from MDC, since MDC can be set in logging contexts without authentication guarantees.
 
-## 8. Micrometer Observation và tracing trong Spring Boot
+## 8. Micrometer Observation and Tracing in Spring Boot
 
-Với Spring Boot/Spring AI, hướng triển khai phổ biến là tận dụng **Micrometer Observation** cho các hoạt động có thời lượng và **Micrometer Tracing** (bridge tới OpenTelemetry hoặc Brave tùy stack) cho distributed traces.
+With Spring Boot and Spring AI, the standard approach is to leverage **Micrometer Observation** for timed operations and **Micrometer Tracing** (bridged to OpenTelemetry or Brave depending on your stack) for distributed traces.
 
-Một luồng logic:
+A typical logical flow:
 
 ```text
 ObservationRegistry
@@ -372,20 +372,20 @@ Meters (counters, timers, gauges)
   -> metrics backend / dashboard / alerts
 ```
 
-**Cảnh báo:** Không phải mọi version của Spring AI MCP Client tự tạo span cho mỗi `tools/call`. Nếu muốn span **từ Host tool callback đến MCP Server** thì cần xác minh instrumentation hiện hữu, sau đó bổ sung phần thiếu; không tạo hai spans trùng nếu SDK đã quan sát cùng operation.
+**Warning:** Not every version of the Spring AI MCP Client automatically creates a span for each `tools/call`. If you want spans **from the Host tool callback through to the MCP Server**, verify what instrumentation already exists first, then fill in any gaps; avoid creating duplicate spans when the SDK already observes the same operation.
 
-### 8.1. Dependencies/khả năng thường cần
+### 8.1. Commonly Needed Dependencies/Capabilities
 
 ```text
 spring-boot-starter-actuator
-micrometer-tracing-bridge-otel    (nếu dùng OpenTelemetry bridge)
-OTLP exporter hoặc instrumentation/exporter phù hợp backend
-MCP Java SDK / Spring AI MCP starter đã chọn
+micrometer-tracing-bridge-otel    (when using the OpenTelemetry bridge)
+OTLP exporter or an instrumentation/exporter matching your backend
+Selected MCP Java SDK / Spring AI MCP starter
 ```
 
-Chỉ là **danh mục khả năng để thiết kế**, không phải bộ artifact và BOM bất biến cho mọi Spring Boot release. Phải khóa phiên bản tương thích; không thêm nhiều tracing bridges cùng lúc một cách vô ý.
+This is only a **capability checklist for design**, not an immutable artifact list and BOM for every Spring Boot release. Lock compatible versions and do not accidentally add multiple tracing bridges at once.
 
-### 8.2. Ví dụ cấu hình mức ứng dụng
+### 8.2. Application-Level Configuration Example
 
 ```yaml
 management:
@@ -393,7 +393,7 @@ management:
     sampling:
       probability: 0.1
 
-# Đây là policy app TỰ ĐỊNH NGHĨA, không phải Spring AI property.
+# This is a CUSTOM app-defined policy, not a Spring AI property.
 app:
   mcp:
     observability:
@@ -403,9 +403,9 @@ app:
       metrics-per-connection: true
 ```
 
-`management.tracing.sampling.probability` là một cấu hình Spring Boot phổ biến trong những phiên bản hỗ trợ Micrometer tracing, nhưng cách cấu hình OTLP exporter, endpoint và auto-instrumentation **cần xem đúng release**. `app.mcp.observability` hoàn toàn chưa có tác dụng nếu ứng dụng không bind và dùng nó.
+`management.tracing.sampling.probability` is a standard Spring Boot property in versions supporting Micrometer Tracing, though how you configure the OTLP exporter, endpoint, and auto-instrumentation **depends on your specific release**. `app.mcp.observability` has no effect unless your application binds and reads it.
 
-### 8.3. Tạo custom Observation cho một tool execution
+### 8.3. Creating a Custom Observation for a Tool Execution
 
 ```java
 import io.micrometer.observation.Observation;
@@ -413,7 +413,7 @@ import io.micrometer.observation.ObservationRegistry;
 
 public final class ObservedMcpToolExecutor {
     private final ObservationRegistry registry;
-    private final ToolInvoker delegate; // interface ứng dụng, không phải SDK
+    private final ToolInvoker delegate; // application interface, not SDK
 
     public ObservedMcpToolExecutor(
             ObservationRegistry registry, ToolInvoker delegate) {
@@ -442,21 +442,21 @@ public final class ObservedMcpToolExecutor {
 }
 ```
 
-Các kiểu `ToolInvoker`, `ToolRequest`, `ToolResult` là **abstractions của ứng dụng**, không phải MCP/Spring AI classes. Mẫu trên mô tả **một operation đồng bộ**. Nếu `delegate.invoke` chỉ **khởi chạy bất đồng bộ** rồi trả ngay, `observation.stop()` phải được gắn vào **completion/cancel/failure thực sự**, không dừng span ngay tại thời điểm dispatch.
+Types like `ToolInvoker`, `ToolRequest`, and `ToolResult` are **application abstractions**, not MCP or Spring AI classes. The pattern above models **a synchronous operation**. If `delegate.invoke` only **dispatches asynchronously** and returns immediately, `observation.stop()` must be tied to **actual completion, cancellation, or failure**, rather than stopping the span at dispatch time.
 
-**Điểm cần nhớ:** Low-cardinality tags chỉ nên chứa tập giá trị **có giới hạn**. `request.approvedToolName()` và `trustedConnectionId()` phải lấy từ registry/configuration đáng tin, không phải arbitrary string từ model. Không đặt `conversationId`, raw `orderId` hay raw `query` làm low-cardinality metric tags.
+**Key reminder:** Low-cardinality tags must only hold a **bounded** set of values. `request.approvedToolName()` and `trustedConnectionId()` must come from a trusted registry/configuration, not arbitrary strings from the model. Never put `conversationId`, raw `orderId`, or raw `query` into low-cardinality metric tags.
 
-### 8.4. Thêm event/attribute mà không sinh metric nổ cardinality
+### 8.4. Adding Events/Attributes Without Metric Cardinality Explosion
 
-Một trace span có thể chứa `toolExecutionId` hoặc `turnId` dưới dạng **high-cardinality diagnostic attributes** nếu chính sách cho phép và đã cân nhắc dữ liệu cá nhân. Nhưng việc đưa mọi giá trị unique sang **metrics dimensions** sẽ gây tăng số chuỗi thời gian không giới hạn.
+A trace span may carry `toolExecutionId` or `turnId` as **high-cardinality diagnostic attributes** if policy permits and personal data rules are respected. Moving every unique value into **metrics dimensions**, however, will cause unbounded time-series growth.
 
-**Trace span attribute và metric label có mô hình chi phí/giới hạn khác nhau**. Không biến correlation ID thành label trên counter chỉ để “dễ tìm”.
+**Trace span attributes and metric labels have different cost and cardinality models.** Never turn a correlation ID into a label on a counter just to make it “easy to search.”
 
-## 9. W3C Trace Context qua MCP Streamable HTTP
+## 9. W3C Trace Context over MCP Streamable HTTP
 
-Khi MCP Client gọi MCP Server qua HTTP, distributed tracing thường truyền ngữ cảnh bằng chuẩn **W3C Trace Context**, với header `traceparent` và, nếu cần, `tracestate`.
+When an MCP Client calls an MCP Server over HTTP, distributed tracing typically propagates context using the **W3C Trace Context** standard, via the `traceparent` header and, when needed, `tracestate`.
 
-Ví dụ:
+Example:
 
 ```http
 POST /mcp HTTP/1.1
@@ -469,7 +469,7 @@ traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01
 {"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"orders_get_status","arguments":{"orderId":"OD-104"}}}
 ```
 
-Ý nghĩa `traceparent`:
+Meaning of `traceparent`:
 
 ```text
 version   = 00
@@ -478,45 +478,45 @@ parent-id = 00f067aa0ba902b7 (16 hex chars)
 flags     = 01 (sampled flag)
 ```
 
-**Không có quy tắc “JSON-RPC `id` phải bằng trace ID”.** JSON-RPC `id=7` ghép response; `traceparent` nối trace across HTTP hop.
+**There is no rule that “JSON-RPC `id` must equal the trace ID.”** JSON-RPC `id=7` matches the response; `traceparent` links the trace across the HTTP hop.
 
-### 9.1. Ai inject header?
+### 9.1. Who Injects the Header?
 
-MCP Client transport HTTP có thể sử dụng HTTP library/instrumentation của hệ thống để inject `traceparent`, **nếu** transport thực tế nhận tracing context và không xóa headers. Điều này phụ thuộc Spring AI/MCP SDK version và customizers:
+The MCP Client HTTP transport can use your system's HTTP library/instrumentation to inject `traceparent`, **provided** the transport actually receives the tracing context and does not strip headers. This depends on your Spring AI/MCP SDK version and customizers:
 
-1. Tạo active observation/span ở Host trước khi gọi tool.
-2. Đảm bảo transport thực sự dùng HTTP client có W3C propagator.
-3. Inject trace context **vào HTTP request tới đúng MCP Server**.
-4. MCP Server trích xuất header ở inbound HTTP, tạo child span nếu phù hợp.
-5. Khi Server gọi downstream, HTTP client tiếp tục inject context theo policy.
+1. Start an active observation/span in the Host before calling the tool.
+2. Ensure the transport actually uses an HTTP client configured with a W3C propagator.
+3. Inject trace context **into the HTTP request sent to the target MCP Server**.
+4. Have the MCP Server extract the header on inbound HTTP and create a child span as appropriate.
+5. When the Server calls downstream services, ensure its HTTP client continues injecting context according to policy.
 
-Không có bước (2) hoặc (4), bạn có thể thấy **hai traces rời nhau** dù tool call vẫn thành công. Cần kiểm chứng **trên request/trace thực tế**, không chỉ vì dependency tracing đã được thêm.
+Without step (2) or (4), you may end up with **two disconnected traces** even though the tool call succeeds. Verify this **on actual requests and traces**, not just because a tracing dependency was added.
 
-### 9.2. `X-Correlation-ID` là một header ứng dụng tùy chọn
+### 9.2. `X-Correlation-ID` Is an Optional Application Header
 
-Một số tổ chức muốn có một mã hỗ trợ tra log riêng:
+Some organizations want a separate support/log-lookup ID:
 
 ```http
 X-Correlation-ID: corr-demo-2a41
 ```
 
-Header này **không phải điều kiện bắt buộc của MCP** hay W3C Trace Context. Có thể dùng nếu:
+This header is **not required by MCP** or W3C Trace Context. It can be used if:
 
-- Gateway/Host sinh hoặc chuẩn hóa giá trị đáng tin;
-- Downstream được cấu hình rõ để giữ header;
-- Mã không chứa PII/secret và có giới hạn độ dài/ký tự;
-- Không dùng nó để cấp quyền;
-- Không trộn nó với JSON-RPC `id`.
+- The Gateway/Host generates or normalizes a trusted value;
+- Downstream services are explicitly configured to preserve the header;
+- The ID contains no PII/secrets and enforces length/character constraints;
+- It is never used for authorization decisions;
+- It is never confused with JSON-RPC `id`.
 
-Không tin một correlation header do Internet client gửi vô điều kiện; nó có thể bị dùng để giả mạo log/traces hoặc chèn ký tự điều khiển. Biên tin cậy nên **validate hoặc tạo mới** theo policy.
+Never blindly trust a correlation header sent by an Internet client; it could be used to forge logs/traces or inject control characters. The trust boundary should **validate or regenerate** it according to policy.
 
-### 9.3. Tracing headers không phải bearer token
+### 9.3. Tracing Headers Are Not Bearer Tokens
 
-`traceparent` và `X-Correlation-ID` giúp quan sát, **không xác thực hay ủy quyền**. Chúng không thay `Authorization: Bearer`, validation issuer/audience/scope và quyền đọc dữ liệu ở Server.
+`traceparent` and `X-Correlation-ID` support observability; they **do not authenticate or authorize**. They cannot replace `Authorization: Bearer`, issuer/audience/scope validation, or data access checks on the Server.
 
-## 10. STDIO không có HTTP headers: nối trace ra sao?
+## 10. STDIO Has No HTTP Headers: How Do You Link Traces?
 
-Đây là ranh giới kỹ thuật thường bị đánh giá sai.
+This is a technical boundary that is frequently misjudged.
 
 ```text
 Spring AI Host
@@ -526,21 +526,21 @@ Spring AI Host
          └── stderr ← logs          ← Server process
 ```
 
-STDIO **không có HTTP `traceparent` header**. Khởi chạy một MCP Server process với biến môi trường `TRACE_ID=...` cũng **không giải quyết** bài toán per-request khi **một process dùng chung cho nhiều tool calls/tenants**.
+STDIO **has no HTTP `traceparent` header**. Spawning an MCP Server process with an environment variable like `TRACE_ID=...` also **does not solve** per-request correlation when **a single process is shared across multiple tool calls or tenants**.
 
-### 10.1. Ba mức có thể triển khai
+### 10.1. Three Possible Implementation Levels
 
-| Mức | Thiết kế | Kết quả quan sát |
+| Level | Design | Observability Outcome |
 | --- | --- | --- |
-| **A. Host-only tracing** | Host span kết thúc tại MCP Client SDK; Server logs riêng. | Biết thời gian chờ ở Host, nhưng không có distributed trace nối vào Server. |
-| **B. Log correlation bên Server** | Client/Server có cơ chế truyền/request metadata được hai phía hỗ trợ hoặc Server ghi connection + JSON-RPC ID; tìm mapping ở Host. | Có thể đối chiếu sự kiện, nhưng trace tree không nhất thiết nối tự động. |
-| **C. Full cross-process tracing** | Sử dụng một **protocol-compatible context propagation bridge** do cả hai đầu/SDK hỗ trợ, được kiểm thử cho từng request. | Server có thể tạo span con của Host và tiếp tục trace xuống backend. |
+| **A. Host-only tracing** | Host span ends at the MCP Client SDK; Server logs separately. | Shows wait time at the Host, but no distributed trace extending into the Server. |
+| **B. Server-side log correlation** | Client/Server use mutually supported request metadata, or Server logs connection + JSON-RPC ID; mapping is looked up on Host. | Allows correlating events, though the trace tree is not necessarily linked automatically. |
+| **C. Full cross-process tracing** | Uses a **protocol-compatible context propagation bridge** supported by both sides/SDKs and tested per request. | Server can create a child span of the Host and continue the trace to the backend. |
 
-**Không nên bịa một trường JSON-RPC top-level `traceId` tùy ý rồi coi là MCP chuẩn.** Những MCP extensions/metadata hợp lệ, nếu sử dụng, phải phù hợp **phiên bản giao thức và cơ chế SDK**; có bảo vệ tránh làm hỏng tương thích, bảo mật và namespace.
+**Do not invent an arbitrary top-level JSON-RPC `traceId` field and treat it as standard MCP.** Any MCP extensions or metadata, if used, must conform to **the protocol version and SDK mechanisms**, with safeguards for compatibility, security, and namespacing.
 
-### 10.2. Tương quan thực dụng khi chưa có bridge
+### 10.2. Pragmatic Correlation Without a Bridge
 
-Nếu không truyền được W3C trace context qua STDIO:
+If W3C trace context cannot be propagated over STDIO:
 
 ```text
 Host log:
@@ -556,24 +556,24 @@ Server log:
   tool=orders_get_status
 ```
 
-Bạn có thể điều tra theo **connection/process instance + RPC ID + thời gian** khi logs được thiết kế tương ứng. Nhưng đừng tự tuyên bố chúng là **một trace duy nhất** nếu không có propagation thực tế.
+You can investigate by **connection/process instance + RPC ID + timestamp** when logs are designed consistently. Just do not claim they form **a single unified trace** if actual propagation does not exist.
 
-Với Server STDIO chung cho nhiều users, tránh dùng environment variables làm kênh per-user identity hoặc trace context. Chúng có thể được tất cả requests trong cùng process nhìn thấy.
+For an STDIO Server shared across multiple users, avoid using environment variables as a channel for per-user identity or trace context. Those variables are visible to every request inside the same process.
 
-### 10.3. stdout sạch, stderr chẩn đoán
+### 10.3. Clean stdout, Diagnostic stderr
 
-MCP Server STDIO phải ghi **chỉ thông điệp JSON-RPC hợp lệ** lên stdout. Nếu instrument/log:
+An STDIO MCP Server must write **only valid JSON-RPC messages** to stdout. When instrumenting or logging:
 
 ```text
 stdout: {"jsonrpc":"2.0","id":42,"result":{...}}
 stderr: {"level":"INFO","traceId":"...", "event":"tool.completed"}
 ```
 
-Log correlation IDs trên stdout sẽ phá framing ngay cả khi đó là JSON đẹp. Hãy cấu hình logger/appender sang **stderr** hoặc collector riêng. Không dùng `redirectErrorStream(true)` ở phía Host vì sẽ trộn stderr vào stdout.
+Logging correlation IDs to stdout will break framing even if the output is valid JSON. Configure your logger/appender to write to **stderr** or a separate collector. Do not use `redirectErrorStream(true)` on the Host side, as it mixes stderr into stdout.
 
-## 11. ToolCallbackProvider và điểm quan sát lý tưởng
+## 11. `ToolCallbackProvider` and the Ideal Observation Point
 
-Spring AI có thể biến MCP tool definitions thành callbacks cho `ChatClient`. Một vị trí hữu ích để đo là **biên giữa Host và callback**:
+Spring AI can turn MCP tool definitions into callbacks for `ChatClient`. A very useful place to measure is the **boundary between the Host and the callback**:
 
 ```text
 ChatClient/model tool proposal
@@ -589,7 +589,7 @@ Observed + policy-enforcing callback wrapper
   └─ close span, release resources
 ```
 
-Điểm này thấy được **một lần thực thi tool logic**. Nếu HTTP transport bên dưới retry ba lần, nên có thêm **attempt spans** để phân biệt:
+This point captures **one logical tool execution**. If the underlying HTTP transport retries three times, you should also record **attempt spans** to distinguish them:
 
 ```text
 app.mcp.tool.execute (logical execution)
@@ -598,11 +598,11 @@ app.mcp.tool.execute (logical execution)
   └─ mcp.rpc.attempt #3 → success
 ```
 
-Không đo mỗi attempt thành “một tool action” khi tính số lần model chủ động đề nghị tool, và không báo một tool ghi được phép retry nếu chưa xác minh replay safety/idempotency.
+Do not count each attempt as “one tool action” when measuring how often the model proposed a tool, and do not mark a write tool as retryable unless replay safety/idempotency is verified.
 
-### 11.1. Đừng công bố correlation fields như arguments của tool
+### 11.1. Do Not Expose Correlation Fields as Tool Arguments
 
-Chống ví dụ:
+Anti-pattern:
 
 ```json
 {
@@ -615,34 +615,34 @@ Chống ví dụ:
 }
 ```
 
-Model có thể tạo/biến đổi arguments. `traceId` và `principalId` đáng tin phải đến từ **Host/tracing/security context**, không phải schema mà model tự điền.
+The model can fabricate or alter arguments. Trusted `traceId` and `principalId` must come from the **Host/tracing/security context**, not from a schema filled in by the model.
 
-Một hệ thống có thể có trường correlation nghiệp vụ trong tool contract nếu được thiết kế minh bạch, nhưng **không được coi trường do model cung cấp là nguồn tin cậy** và không đặt principal/permission vào đó.
+A system may include a business correlation field in a tool contract if explicitly designed, but **values supplied by the model must never be treated as a trusted source**, and principals/permissions must never be placed there.
 
-### 11.2. Tool names và collisions
+### 11.2. Tool Names and Collisions
 
-Hai MCP Servers có thể công bố tool cùng tên `search`. Nếu observation chỉ ghi:
+Two MCP Servers might expose a tool with the same name, `search`. If an observation only records:
 
 ```text
 tool.name=search
 ```
 
-thì metric/trace khó phân biệt Server nào chậm. Nên gắn `mcp.connection=policy-prod` hoặc một **server key từ registry**. Nhưng không dùng `serverInfo.name` tự khai bởi Server chưa được tin như một ID bảo mật.
+then metrics/traces cannot easily tell which Server was slow. Attach `mcp.connection=policy-prod` or a **registry-assigned server key**. Never use an untrusted Server's self-reported `serverInfo.name` as a security identifier.
 
-### 11.3. Cẩn thận auto-observation trùng
+### 11.3. Watch Out for Duplicate Auto-Observation
 
-Nếu Spring AI hoặc MCP SDK version đã tạo observation cho một lời gọi, wrapper bổ sung có thể khiến metrics đếm hai lần. Phân biệt:
+If your Spring AI or MCP SDK version already creates an observation for a call, adding another wrapper may double-count metrics. Distinguish between:
 
 - Host-level logical tool execution;
 - MCP Client transport request;
 - MCP Server handler execution;
 - Downstream service request.
 
-Mỗi span phản ánh **một công việc riêng**, có tên nhất quán. Đừng thêm một wrapper chỉ để tạo bản sao của span đã có.
+Each span should represent **a distinct piece of work** with consistent naming. Do not add a wrapper that simply duplicates an existing span.
 
-## 12. Bên MCP Server: làm gì để trace đi tiếp tới backend?
+## 12. On the MCP Server Side: Propagating Traces to the Backend
 
-MCP Server nhận `tools/call`, kiểm tra schema/quyền, gọi business service và trả `CallToolResult`. Đây là nơi cần một server-side span:
+The MCP Server receives `tools/call`, checks schema/permissions, calls business services, and returns `CallToolResult`. This is where a server-side span belongs:
 
 ```text
 mcp.server.tool.handle
@@ -652,9 +652,9 @@ mcp.server.tool.handle
    └─ serialize_result
 ```
 
-Với Streamable HTTP, Server có thể nhận W3C trace context từ inbound HTTP request thông qua Spring Web MVC/WebFlux/tracing instrumentation **nếu đã cấu hình**. Với STDIO, cần bridge riêng hoặc local trace theo quy định mục 10.
+Over Streamable HTTP, the Server can extract W3C trace context from inbound HTTP requests via Spring Web MVC/WebFlux/tracing instrumentation **if configured**. Over STDIO, use a dedicated bridge or local trace as described in section 10.
 
-### 12.1. Đo duration nào là chính xác?
+### 12.1. Which Duration Measurement Is Accurate?
 
 **Client-side latency**:
 
@@ -662,7 +662,7 @@ Với Streamable HTTP, Server có thể nhận W3C trace context từ inbound HT
 T_client = time(receive MCP result) - time(send/queue tool request)
 ```
 
-Nó có thể bao gồm queue, marshaling/serialization, transport, startup session, network và Server processing.
+This may include queueing, marshaling/serialization, transport, session startup, network time, and Server processing.
 
 **Server-side latency**:
 
@@ -670,17 +670,17 @@ Nó có thể bao gồm queue, marshaling/serialization, transport, startup sess
 T_server = time(handler completes) - time(handler starts)
 ```
 
-Nó thường tập trung vào xử lý trong Server và backend. Không được **lấy T_client − T_server** rồi khẳng định chính xác đó là “network latency”, nhất là khi clocks khác nhau, queue/stream/retry không khớp boundaries.
+This focuses on Server and backend processing. Do not **compute `T_client − T_server`** and claim it is exact “network latency,” especially when clocks differ or queueing, streaming, and retries misalign boundaries.
 
-### 12.2. Tracing không thay authorization
+### 12.2. Tracing Does Not Replace Authorization
 
-Một trace span có `tenantId=A` không chứng minh request đã được xác thực là tenant A. Server phải lấy identity từ authentication context tin cậy; tracing chỉ có thể ghi lại **kết quả kiểm tra** dưới dạng thuộc tính đã được phép.
+A trace span tagged `tenantId=A` does not prove the request was authenticated as tenant A. The Server must obtain identity from a trusted authentication context; tracing may only record **the check result** as an allowed attribute.
 
-Với kết nối dùng service account, Host có thể biết user cuối, nhưng Server có thể **chỉ biết service identity**. Không suy ra Server đã phân quyền theo người dùng chỉ vì Host ghi `principalId` vào log.
+On connections using a service account, the Host may know the end user while the Server **only knows the service identity**. Do not assume the Server enforced per-user authorization merely because the Host logged `principalId`.
 
-## 13. Mở rộng tracing xuống HTTP, DB và hàng đợi
+## 13. Extending Tracing to HTTP, DB, and Queues
 
-Một MCP tool gọi:
+An MCP tool calls:
 
 ```text
 Orders MCP Server
@@ -691,48 +691,48 @@ Orders MCP Server
 
 ### 13.1. Downstream HTTP
 
-Khi Server sử dụng HTTP client đã được Spring instrumentation hỗ trợ và đang có active span, nó có thể inject `traceparent`. Kiểm tra:
+When the Server uses an HTTP client supported by Spring instrumentation with an active span, it can inject `traceparent`. Verify:
 
-- Đúng HTTP client thực tế có tracing filter/interceptor.
-- Header được gửi **tới endpoint tin cậy** theo policy.
-- Request/sensitive headers được redact trong logs.
-- Span kết thúc khi HTTP exchange thực sự kết thúc, kể cả lỗi/timeout.
-- Retry tạo những attempt spans đủ chẩn đoán nhưng không nhân đôi metric nghiệp vụ.
+- The actual HTTP client instance has the tracing filter/interceptor attached.
+- Headers are sent **only to trusted endpoints** per policy.
+- Request/sensitive headers are redacted in logs.
+- Spans close when the HTTP exchange actually finishes, including on errors/timeouts.
+- Retries produce diagnostic attempt spans without duplicating business metrics.
 
 ### 13.2. JDBC
 
-Server có thể ghi DB span với operation/type, query latency và error category, **không nhất thiết ghi raw SQL với values**. Câu SQL chứa `orderId`/token/PII không nên được ghi nguyên vẹn lên trace backend nếu không có chính sách dữ liệu phù hợp.
+The Server can record DB spans with operation/type, query latency, and error category **without necessarily logging raw SQL with literal values**. SQL statements containing `orderId`, tokens, or PII should not be shipped verbatim to the trace backend unless governed by an appropriate data policy.
 
-Một query rất chậm cần so sánh p95/p99 của DB duration và MCP handler duration; đừng chỉ nhìn một tổng thời gian của ChatClient.
+For very slow queries, compare the p95/p99 of DB duration against MCP handler duration rather than looking only at total `ChatClient` elapsed time.
 
-### 13.3. Async jobs và trace links
+### 13.3. Async Jobs and Trace Links
 
-Nếu tool khởi chạy export dài:
+If a tool kicks off a long export:
 
 ```text
 Host request trace A
   -> MCP Server accepts export job
      -> jobId=job-demo-104
 
-Sau đó:
+Later:
   background worker trace B
      -> export pages
      -> upload result
 ```
 
-Ở đây worker có thể bắt đầu **sau khi request A đã kết thúc**. Nếu propagation qua queue có khả năng lưu trace context, worker có thể tạo span liên quan theo thiết kế; nếu workflow đủ rời rạc, **span link** giữa trace A và trace B thường hợp lý hơn ép toàn bộ background job làm một child span kéo dài bất định.
+Here, the worker may start **after request A has already ended**. If queue propagation supports storing trace context, the worker can create a linked span by design; when the workflow is decoupled enough, a **span link** between trace A and trace B is usually much better than forcing the entire background job into an indefinitely long child span.
 
-`jobId` là ID nghiệp vụ để đối soát, **không phải** thay thế trace ID. Nếu có thể, lưu mapping an toàn:
+`jobId` is a business ID for reconciliation, **not** a substitute for a trace ID. Where appropriate, store a secure mapping:
 
 ```text
 jobId → initiating turnId/traceId + initiating principal/tenant reference
 ```
 
-Mapping này phải được bảo vệ theo authorization, không được suy ra chỉ từ những log công khai.
+This mapping must be protected by authorization and never inferred solely from public logs.
 
-## 14. Retry: cùng một ý định nhưng nhiều request MCP
+## 14. Retries: One Intent, Multiple MCP Requests
 
-Ví dụ:
+Example:
 
 ```text
 turnId=turn-013
@@ -741,33 +741,33 @@ toolExecutionId=exec-102
   └─ attempt=2; MCP JSON-RPC id=8; success
 ```
 
-Một **toolExecutionId** có thể đi qua **nhiều transport attempts**; mỗi attempt có `mcpRpcRequestId`/request ID khác nhau. Cần mô tả rõ trong telemetry:
+One **`toolExecutionId`** can span **multiple transport attempts**, each with a different `mcpRpcRequestId`/request ID. Represent this clearly in telemetry:
 
-| Thuộc tính | Giá trị | Ý nghĩa |
+| Attribute | Value | Meaning |
 | --- | --- | --- |
-| `toolExecutionId` | `exec-102` | Một ý định thực thi logic. |
-| `attempt` | `1`, `2` | Thử truyền/gọi lần thứ mấy. |
-| `mcpRpcRequestId` | `7`, `8` | ID request JSON-RPC từng lần. |
-| `result` | timeout, success | Kết quả mỗi attempt. |
-| `businessOperationId` | Giữ nguyên nếu nghiệp vụ ghi/idempotent | Liên kết giao dịch và chống thực thi lặp. |
+| `toolExecutionId` | `exec-102` | One logical execution intent. |
+| `attempt` | `1`, `2` | Transport/invocation attempt number. |
+| `mcpRpcRequestId` | `7`, `8` | JSON-RPC request ID for each attempt. |
+| `result` | timeout, success | Outcome of each attempt. |
+| `businessOperationId` | Preserved for write/idempotent ops | Transaction correlation and duplicate-execution prevention. |
 
-**Đặc biệt:** Với tool ghi, request đầu có thể đã commit dù Client timeout. Correlation giúp điều tra nhưng **không tự biến retry thành an toàn**. Phải có idempotency key và trạng thái nguồn trước khi thử lại.
+**Especially important:** For write tools, the first request may have already committed even if the Client timed out. Correlation aids investigation, **but does not make retries safe on its own**. You must have an idempotency key and check source-of-truth state before retrying.
 
-### 14.1. Trường `attempt` không phải do MCP chuẩn hóa
+### 14.1. The `attempt` Field Is Not Standardized by MCP
 
-`attempt` là thuộc tính observability do Host/transport wrapper thiết kế. Không đưa nó vào `tools/call.arguments` rồi bắt model phải giữ đúng. Nó cần được xác định bởi **retry controller** đáng tin.
+`attempt` is an observability attribute designed by your Host/transport wrapper. Do not put it in `tools/call.arguments` and expect the model to maintain it accurately. It must be tracked by a trusted **retry controller**.
 
-### 14.2. Cancellation cũng cần ghép đúng request
+### 14.2. Cancellation Must Also Match the Exact Request
 
-Nếu Client gửi `notifications/cancelled` để hủy MCP request `id=7`, đó là **request 7 trên connection tương ứng**. `toolExecutionId` hoặc `traceId` không phải giá trị thay thế cho `params.requestId`. Lưu mapping đủ để hủy đúng attempt đang chạy.
+If the Client sends `notifications/cancelled` to cancel MCP request `id=7`, that refers to **request 7 on the corresponding connection**. Neither `toolExecutionId` nor `traceId` substitutes for `params.requestId`. Keep enough mapping to cancel the exact in-flight attempt.
 
-## 15. Fan-out và hội thoại có nhiều users
+## 15. Fan-Out and Multi-User Conversations
 
-Một Spring AI Host có thể phục vụ hàng trăm cuộc hội thoại cùng lúc, mỗi turn tạo nhiều tools, mỗi Server dùng một kết nối chung.
+A single Spring AI Host can serve hundreds of concurrent conversations, each turn invoking multiple tools, with each Server sharing a connection.
 
-### 15.1. Không đặt “current conversation ID” trong singleton
+### 15.1. Never Store “Current Conversation ID” in a Singleton
 
-Chống ví dụ:
+Anti-pattern:
 
 ```java
 public class GlobalTraceState {
@@ -775,17 +775,17 @@ public class GlobalTraceState {
 }
 ```
 
-Khi hai requests chạy đồng thời, giá trị có thể bị ghi đè, làm logs/trace của A bị gán cho B. Đó vừa là lỗi observability, vừa có thể dẫn tới sai authorization nếu developer dùng field này để quyết định quyền.
+When two requests run concurrently, the value gets overwritten, attributing A's logs/traces to B. This is both an observability bug and a potential authorization flaw if a developer ever reads that field to make access decisions.
 
-Thay bằng:
+Instead, use:
 
 - Context per request/turn.
 - Trace context per async task.
-- Explicit arguments cho các operation không tự bảo toàn context.
-- Gỡ context khi task kết thúc.
-- Concurrency tests cho hai principal/tenants.
+- Explicit arguments for operations that do not automatically preserve context.
+- Context cleanup when a task finishes.
+- Concurrency tests covering two principals/tenants.
 
-### 15.2. Một trace có nhiều child spans chạy song song
+### 15.2. One Trace with Multiple Parallel Child Spans
 
 ```mermaid
 flowchart TD
@@ -799,34 +799,34 @@ flowchart TD
     B1 --> B2["Policy Server search"]
 ```
 
-Hai spans Orders và Policy có thể **chồng thời gian**. Không cộng thời gian của chúng rồi cho rằng tổng bằng wall-clock latency của turn; cần nhìn critical path và thời gian chờ tổng hợp.
+The Orders and Policy spans can **overlap in time**. Do not sum their durations and assume the total equals the turn's wall-clock latency; inspect the critical path and overall wait time.
 
-### 15.3. Connection ID phải ổn định nhưng không phải session secret
+### 15.3. Connection IDs Must Be Stable, Not Session Secrets
 
-`orders-prod` nên là tên do cấu hình Host cấp, đủ phân biệt Server. Một `Mcp-Session-Id` trên HTTP có thể được dùng trong transport lifecycle nhưng **không phải** công khai hỗ trợ tra log hoặc bằng chứng authentication; tránh log raw session IDs nếu có thể nhạy cảm. Khi reconnect, cần thêm connection instance/session generation nội bộ nếu muốn phân biệt các lần sử dụng lại JSON-RPC ID.
+`orders-prod` should be a Host-configured name sufficient to identify the Server. An HTTP `Mcp-Session-Id` may be used in the transport lifecycle, but it is **not** a public log-lookup handle or proof of authentication; avoid logging raw session IDs if they may be sensitive. On reconnect, add an internal connection-instance or session-generation identifier if you need to distinguish reused JSON-RPC IDs.
 
-## 16. Khi trace context bị mất: nơi nào dễ gặp nhất?
+## 16. Where Trace Context Most Commonly Gets Lost
 
-| Vị trí | Nguyên nhân | Biện pháp |
+| Location | Cause | Mitigation |
 | --- | --- | --- |
-| Controller → executor | ThreadLocal/MDC không theo thread mới. | Truyền context, TaskDecorator/context propagation, restore/clear. |
-| `ChatClient` → ToolCallback | Adapter không mở/duy trì observation trong callback. | Instrument callback boundary, test active trace context. |
-| MCP Client → HTTP | HTTP library không được tracing instrument hoặc header bị lọc. | Wire test `traceparent`, gắn đúng interceptor. |
-| MCP Client → STDIO | Không có HTTP headers; không có context bridge. | Giữ host-side trace + mapping; bridge tương thích nếu cần. |
-| MCP Server → HTTP service | Outbound HTTP client không inject context. | Instrument HTTP client, validate downstream extraction. |
-| MCP Server → background job | Queue không truyền context hoặc worker chạy sau lâu. | Lưu metadata/trace link đúng policy, không dùng singleton. |
-| Timeout/cancellation | Span đóng trước backend completion hoặc leak. | State-aware completion và cleanup. |
-| HTTP retry | Attempt có trace/span/ID mới, không có mapping logic. | Giữ `toolExecutionId`, đánh dấu attempt. |
+| Controller → executor | ThreadLocal/MDC does not follow new threads. | Pass context explicitly, use `TaskDecorator`/context propagation, restore/clear. |
+| `ChatClient` → ToolCallback | Adapter does not open/maintain an observation inside the callback. | Instrument the callback boundary and test active trace context. |
+| MCP Client → HTTP | HTTP library lacks tracing instrumentation or headers are filtered out. | Wire-test `traceparent`, attach the right interceptor. |
+| MCP Client → STDIO | No HTTP headers; no context bridge. | Keep host-side trace + mapping; add a compatible bridge if needed. |
+| MCP Server → HTTP service | Outbound HTTP client does not inject context. | Instrument HTTP client and validate downstream extraction. |
+| MCP Server → background job | Queue drops context or worker runs much later. | Persist metadata/trace link per policy; never use a singleton. |
+| Timeout/cancellation | Span closes before backend completion or leaks. | State-aware completion and cleanup. |
+| HTTP retry | New attempt gets a new trace/span/ID without logical mapping. | Preserve `toolExecutionId` and tag `attempt`. |
 
-**Đặc biệt với Reactor:** `ThreadLocal` MDC không tự đi qua mọi scheduler boundary. Dùng Reactor `Context` và cơ chế Micrometer context propagation được bật/kiểm thử theo phiên bản. Đừng coi `contextWrite` tự biến một field trong Reactor Context thành W3C propagation header nếu HTTP transport chưa có hook.
+**Especially with Reactor:** `ThreadLocal` MDC does not automatically cross every scheduler boundary. Use Reactor `Context` and Micrometer context propagation enabled and tested for your specific version. Do not assume `contextWrite` automatically turns a Reactor Context field into a W3C propagation header unless the HTTP transport has the proper hook.
 
-### 16.1. Reactor context mẫu
+### 16.1. Reactor Context Example
 
 ```java
 import reactor.core.publisher.Mono;
 import reactor.util.context.Context;
 
-// chatWorkflow là service ứng dụng trả Mono<ChatResponse>.
+// chatWorkflow is an application service returning Mono<ChatResponse>.
 Mono<ChatResponse> answerReactive(
         ChatRequest input, ConversationContext conversation) {
 
@@ -837,55 +837,55 @@ Mono<ChatResponse> answerReactive(
 }
 ```
 
-Điều này chỉ đưa metadata vào **Reactor Context**. Code trong downstream publisher phải **đọc Context** hoặc dùng integration context propagation đúng cách. Nó **không tự** cập nhật mọi log MDC, SecurityContext, MCP JSON-RPC message hoặc HTTP tracing header.
+This only places metadata into **Reactor `Context`**. Code in downstream publishers must **read `Context`** or use proper context-propagation integration. It does **not automatically** update every log MDC, `SecurityContext`, MCP JSON-RPC message, or HTTP tracing header.
 
-## 17. Log an toàn: một correlation ID không cho phép ghi mọi dữ liệu
+## 17. Safe Logging: A Correlation ID Is Not License to Log Everything
 
-Một trace có giá trị không cần chứa toàn bộ hội thoại. MCP tools có thể trả địa chỉ, số tài khoản, file, email, token hoặc nội dung nội bộ.
+A useful trace does not need to contain the entire conversation. MCP tools can return addresses, account numbers, files, emails, tokens, or internal content.
 
-### 17.1. Nên ghi và không nên ghi
+### 17.1. What to Log vs. What Not to Log
 
-| Có thể ghi có kiểm soát | Không nên ghi nguyên văn |
+| Safe to log under policy | Should not be logged verbatim |
 | --- | --- |
-| `traceId`, `spanId`, `turnId`, `toolExecutionId` | Access token, refresh token, API key, cookie, authorization code. |
-| Tên tool **được duyệt**, connection ID, operation category | Toàn bộ prompt hội thoại hoặc tool arguments chứa dữ liệu nhạy cảm. |
-| Duration, timeout category, retry attempt count | File content, resource body, JSON-RPC payload chứa PII. |
-| HTTP status, MCP error category, `isError` outcome | Raw `Authorization` header hoặc DB credentials. |
-| Output byte count, item count, sanitized result size | Toàn bộ tool result hoặc model answer không được phân loại dữ liệu. |
-| Business operation reference đã được bảo vệ | Bất kỳ ID định danh trực tiếp nào không được phép lưu/tra. |
+| `traceId`, `spanId`, `turnId`, `toolExecutionId` | Access tokens, refresh tokens, API keys, cookies, authorization codes. |
+| **Approved** tool name, connection ID, operation category | Full conversation prompts or tool arguments containing sensitive data. |
+| Duration, timeout category, retry attempt count | File contents, resource bodies, JSON-RPC payloads containing PII. |
+| HTTP status, MCP error category, `isError` outcome | Raw `Authorization` headers or DB credentials. |
+| Output byte count, item count, sanitized result size | Full tool results or model answers without data classification. |
+| Protected business operation reference | Any direct identifying ID not permitted for storage/lookup. |
 
-**Tránh đặt raw `orderId`, email, query hoặc prompt vào span name.** Span name và metric tags thường được giữ trong telemetry pipeline lâu và hiển thị rộng hơn dữ liệu nghiệp vụ.
+**Avoid putting raw `orderId`, emails, queries, or prompts in span names.** Span names and metric tags are often retained longer in telemetry pipelines and exposed more broadly than business data.
 
-### 17.2. “Hashed ID” chưa chắc vô danh
+### 17.2. A “Hashed ID” Is Not Automatically Anonymous
 
-Hash một email mà không có salt/secret có thể bị đối chiếu bằng từ điển. Nếu cần liên kết dữ liệu nhạy cảm, dùng mã opaque được tạo ở Host hoặc tokenization/HMAC theo chính sách; quản lý khóa, rotation và quyền truy cập. Không đưa trực tiếp userId/tenantId trong metric tags nếu cardinality và privacy không cho phép.
+Hashing an email without a salt/secret can be reversed via dictionary attacks. When you need to correlate sensitive identifiers, use a Host-generated opaque ID or policy-backed tokenization/HMAC with managed keys, rotation, and access controls. Do not put `userId`/`tenantId` directly in metric tags if cardinality and privacy forbid it.
 
-### 17.3. Chặn log injection qua headers
+### 17.3. Preventing Log Injection via Headers
 
-Client có thể gửi `X-Correlation-ID` chứa ký tự xuống dòng hoặc chuỗi cực dài để phá log. Gateway/Host phải validate length/charset hoặc tạo mới, dùng structured logging, tránh nối chuỗi trực tiếp thành log line.
+A client might send an `X-Correlation-ID` containing newlines or an excessively long string to corrupt logs. The Gateway/Host must validate length and character set or regenerate it, use structured logging, and avoid raw string concatenation into log lines.
 
-## 18. Metrics nào giúp tối ưu hiệu năng MCP?
+## 18. Which Metrics Help Optimize MCP Performance?
 
-Traces giúp chẩn đoán một case; metrics giúp thấy xu hướng toàn hệ thống.
+Traces help diagnose a single case; metrics reveal system-wide trends.
 
-| Metric đề xuất (ứng dụng tự định nghĩa) | Loại | Ý nghĩa |
+| Suggested Metric (application-defined) | Type | Meaning |
 | --- | --- | --- |
-| `app_mcp_tool_calls_total` | Counter | Số lần thực thi tool logic theo kết quả. |
-| `app_mcp_tool_duration_seconds` | Timer/histogram | Latency theo tool, Server/connection và outcome. |
-| `app_mcp_transport_attempts_total` | Counter | Số attempts/retries trong transport. |
-| `app_mcp_transport_errors_total` | Counter | Lỗi timeout, connection, protocol, HTTP auth. |
-| `app_mcp_inflight_calls` | Gauge | Số tool calls đang chạy. |
-| `app_mcp_response_bytes` | Distribution summary | Kích thước response. |
-| `app_mcp_queue_wait_seconds` | Timer | Độ trễ chờ permit/queue trước dispatch. |
-| `app_mcp_cancel_requested_total` | Counter | Lần yêu cầu hủy. |
-| `app_mcp_unknown_outcome_total` | Counter | Tác vụ có side effect chưa rõ kết quả. |
-| `app_chat_turn_duration_seconds` | Timer | End-to-end duration của user turn. |
+| `app_mcp_tool_calls_total` | Counter | Logical tool executions by outcome. |
+| `app_mcp_tool_duration_seconds` | Timer/histogram | Latency by tool, Server/connection, and outcome. |
+| `app_mcp_transport_attempts_total` | Counter | Transport attempts/retries. |
+| `app_mcp_transport_errors_total` | Counter | Timeout, connection, protocol, and HTTP auth errors. |
+| `app_mcp_inflight_calls` | Gauge | Currently running tool calls. |
+| `app_mcp_response_bytes` | Distribution summary | Response payload sizes. |
+| `app_mcp_queue_wait_seconds` | Timer | Delay waiting for a permit/queue before dispatch. |
+| `app_mcp_cancel_requested_total` | Counter | Cancellation requests issued. |
+| `app_mcp_unknown_outcome_total` | Counter | Side-effecting operations with unknown outcome. |
+| `app_chat_turn_duration_seconds` | Timer | End-to-end duration of a user turn. |
 
-Các tên trên chỉ là **gợi ý thiết kế**, không phải metric mặc định do Spring AI phát hành. Micrometer có naming conventions/exporters khác nhau, nên tên hiển thị ở Prometheus/OTLP có thể thay đổi.
+These names are **design suggestions**, not built-in metrics emitted by Spring AI. Micrometer uses different naming conventions/exporters, so actual metric names in Prometheus/OTLP may differ.
 
-### 18.1. Tránh nổ cardinality
+### 18.1. Avoiding Cardinality Explosion
 
-**Nên dùng tag có tập giá trị hữu hạn:**
+**Use tags with a bounded set of values:**
 
 ```text
 tool.name = orders_get_status | policy_search_documents
@@ -894,25 +894,25 @@ outcome = success | tool_error | transport_error | cancelled | unknown
 transport = stdio | streamable_http
 ```
 
-**Không nên dùng metric tags:**
+**Do not use as metric tags:**
 
 ```text
-conversationId = unique mỗi hội thoại
-turnId = unique mỗi lượt
-traceId = unique mỗi trace
-orderId = unique mỗi đơn
-query = free-text do model/user tạo
+conversationId = unique per conversation
+turnId = unique per turn
+traceId = unique per trace
+orderId = unique per order
+query = free-text generated by model/user
 ```
 
-Những ID unique phù hợp hơn cho **log search/trace diagnostics** với retention/quyền truy cập phù hợp, không phải label của mỗi time series.
+Unique IDs belong in **log search and trace diagnostics** with appropriate retention and access controls, not as labels on every time series.
 
-### 18.2. p95 không phải latency của mọi request
+### 18.2. p95 Is Not the Latency of Every Request
 
-Ví dụ `p95=800 ms` nghĩa là khoảng 95% quan sát nằm **không quá** mức này trong phân phối/khung đo tương ứng, không phải “mọi request đều dưới 800 ms”. Khi service có ít traffic, p99 có thể biến động nhiều. Hãy phân tích count, histogram resolution và thời gian cửa sổ trước khi kết luận regression.
+For example, `p95=800 ms` means roughly 95% of observations fall **at or below** that threshold within the measured distribution/window, not that “every request takes under 800 ms.” Under low traffic, p99 can fluctuate wildly. Always inspect sample counts, histogram bucket resolution, and time windows before declaring a regression.
 
-## 19. Đọc trace để phát hiện nút thắt
+## 19. Reading Traces to Spot Bottlenecks
 
-Một trace giả định:
+A hypothetical trace:
 
 ```text
 Host turn:                         10,000 ms
@@ -926,23 +926,23 @@ Host turn:                         10,000 ms
   Model final completion:           1,400 ms
 ```
 
-Nút thắt nổi bật là **Orders DB query**, không phải `ChatClient` khởi tạo hay Policy MCP. Tuy nhiên, các durations ở đây là **minh họa**, không bảo đảm cộng chính xác đến 10.000 ms vì có thể có overhead và hoạt động song song.
+The standout bottleneck is **Orders DB query**, not `ChatClient` initialization or Policy MCP. Note that these durations are **illustrative** and are not guaranteed to sum exactly to 10,000 ms due to overhead and parallel execution.
 
-### 19.1. Kỹ thuật phân tích theo critical path
+### 19.1. Critical-Path Analysis Technique
 
-1. Xác nhận span Host bao phủ đúng user turn.
-2. Phân biệt thời gian model tạo đề nghị tool với thời gian thực thi tool.
-3. Nhìn các child spans có overlap hay nối tiếp.
-4. Kiểm tra queue wait, connect/read timeout và số retries.
-5. Với MCP Server chậm, xuống span backend HTTP/DB.
-6. Nếu Server spans thiếu do propagation, ghi rõ **visibility gap**; không gán toàn bộ chênh lệch cho network.
-7. Ưu tiên sửa operation chiếm critical path thay vì tối ưu nhánh không ảnh hưởng tổng latency.
+1. Confirm the Host span covers the entire user turn.
+2. Separate the time spent by the model proposing tools from tool execution time.
+3. Check whether child spans overlap or run sequentially.
+4. Inspect queue wait, connect/read timeouts, and retry counts.
+5. For a slow MCP Server, drill down into backend HTTP/DB spans.
+6. If Server spans are missing due to broken propagation, document a **visibility gap**; do not blame the entire difference on the network.
+7. Prioritize fixing operations on the critical path rather than optimizing a branch that does not affect total latency.
 
-### 19.2. Tách start-up latency và steady-state latency
+### 19.2. Separating Startup Latency from Steady-State Latency
 
-Với STDIO, lần kết nối đầu có thể cần spawn JVM, load Spring Boot, initialize và list tools. Nếu test trộn startup với steady-state tool latency, p95 có thể sai mục tiêu.
+With STDIO, the first connection may have to spawn a JVM, boot Spring Boot, run `initialize`, and list tools. If benchmarks mix startup with steady-state tool latency, p95 will mislead your targets.
 
-Gợi ý đo riêng:
+Consider measuring separately:
 
 ```text
 mcp.stdio.process.spawn
@@ -951,109 +951,109 @@ mcp.tools.list
 mcp.tool.execute
 ```
 
-Với HTTP, còn có DNS/TLS/connect/session startup. Không cứ thấy tool đầu tiên chậm là do handler nghiệp vụ.
+Over HTTP, there is also DNS, TLS, connection setup, and session startup. Never assume a slow first tool call is caused by business handler logic.
 
-## 20. Sampling và retention: khi không có trace vẫn điều tra được?
+## 20. Sampling and Retention: Can You Still Investigate Without a Trace?
 
-Không thể lưu mọi trace mãi mãi với mọi payload. Spring/Micrometer/OpenTelemetry pipelines có thể áp **sampling** (head-based, tail-based theo collector/stack) và retention.
+You cannot keep every trace with every payload forever. Spring/Micrometer/OpenTelemetry pipelines often apply **sampling** (head-based or tail-based depending on collector/stack) and retention limits.
 
-### 20.1. Sampling không nên phá correlation
+### 20.1. Sampling Must Not Break Correlation
 
-Nếu một request không được sample:
+When a request is not sampled:
 
-- Metrics vẫn nên ghi số calls/latency/error đúng policy.
-- Logs có thể giữ `hostRequestId`/`turnId` và có thể cả trace ID tùy implementation.
-- Không nên trả cho người dùng một “trace URL” mà chắc chắn không có dữ liệu ở backend.
-- Khi incident khó tái hiện, có thể tăng sampling **có kiểm soát** trong thời gian ngắn hoặc theo policy, tránh thu thập PII ồ ạt.
+- Metrics should still record call counts, latency, and errors per policy.
+- Logs can retain `hostRequestId`/`turnId` and possibly the trace ID depending on the implementation.
+- Never return a “trace URL” to users when no trace data exists in the backend.
+- For hard-to-reproduce incidents, increase sampling **in a controlled way** temporarily or by policy, without mass-collecting PII.
 
-**Không phải mọi tracing SDK có cùng bảo đảm gắn trace ID vào logs của request unsampled**. Test thật với cấu hình sampling của dự án.
+**Not every tracing SDK guarantees injecting a trace ID into logs for unsampled requests.** Test with your project's actual sampling configuration.
 
-### 20.2. Không sample theo nội dung prompt nhạy cảm
+### 20.2. Do Not Sample Based on Sensitive Prompt Contents
 
-Nếu cần tăng độ quan sát cho errors, nên dựa vào **error category, latency, tenant tier không nhạy cảm hoặc chính sách vận hành**, không thu gom full conversation/tool payload chỉ vì trace bị lỗi.
+When raising observability for errors, key off **error category, latency, non-sensitive tenant tier, or operational policy**, rather than capturing full conversation/tool payloads just because a trace errored.
 
-### 20.3. Retention theo nhu cầu
+### 20.3. Retention Aligned with Business Needs
 
-Một `conversationId` có thể tồn tại lâu hơn traces, và backend job có thể tồn tại nhiều ngày. Khi trace đã bị xóa theo retention, hệ thống vẫn nên có **audit/operation status reference** theo nhu cầu nghiệp vụ, không phụ thuộc trace backend làm nguồn lưu trạng thái giao dịch.
+A `conversationId` can outlive traces, and backend jobs may run or remain relevant for days. Once traces expire per retention, the system still needs an **audit/operation status reference** for business needs rather than relying on the trace backend as the source of truth for transaction state.
 
-## 21. Kiểm thử end-to-end correlation không cần model thật
+## 21. Testing End-to-End Correlation Without a Real Model
 
-Thiết kế một **fake MCP Server** và **mock downstream Orders API** để xác minh ngữ cảnh qua đường thực tế.
+Design a **fake MCP Server** and a **mock downstream Orders API** to verify context propagation along the real execution path.
 
-### 21.1. Test HTTP propagation
+### 21.1. Testing HTTP Propagation
 
 ```text
 Given:
-  Spring AI Host nhận request với turnId=turn-demo-013
+  Spring AI Host receives a request with turnId=turn-demo-013
   Host MCP connection = orders-prod
-  HTTP MCP transport có tracing propagator
-  Mock Orders MCP Server ghi inbound traceparent
+  HTTP MCP transport has a tracing propagator
+  Mock Orders MCP Server records inbound traceparent
 
 When:
-  Host chạy orders_get_status một lần
+  Host executes orders_get_status once
 
 Then:
-  Host có toolExecutionId riêng
-  Outbound MCP HTTP request có traceparent hợp lệ nếu transport được cấu hình
-  MCP JSON-RPC id được dùng để ghép đúng response
-  Server tạo span có liên hệ trace với Host (nếu được instrument)
-  Downstream Orders API có trace context tương ứng
-  Không có token/PII trong log/trace attributes
+  Host has a distinct toolExecutionId
+  Outbound MCP HTTP request carries a valid traceparent if transport is configured
+  MCP JSON-RPC id is used to match the correct response
+  Server creates a span linked to the Host's trace (if instrumented)
+  Downstream Orders API receives the corresponding trace context
+  No tokens/PII appear in log/trace attributes
 ```
 
-Không nhất thiết assert toàn bộ `spanId` bằng một giá trị cố định, vì tracer sinh mới theo request. Thay vào đó, assert **quan hệ trace ID/parent–child/span links** tùy kết nối và exporter đang dùng.
+You do not need to assert that every `spanId` equals a hardcoded value, since tracers generate new IDs per request. Instead, assert **trace ID, parent–child, or span-link relationships** appropriate to your transport and exporter.
 
-### 21.2. Test STDIO khi chưa có propagation bridge
+### 21.2. Testing STDIO Without a Propagation Bridge
 
 ```text
 Given:
-  Host tạo trace H và toolExecutionId=exec-A
-  MCP Server chạy child process qua STDIO
-  Một process phục vụ nhiều requests
+  Host creates trace H and toolExecutionId=exec-A
+  MCP Server runs as a child process over STDIO
+  One process serves multiple requests
 
 When:
-  Host gửi tools/call id=42
+  Host sends tools/call id=42
 
 Then:
-  STDIO stdout chỉ có JSON-RPC hợp lệ
-  Server stderr log ghi id=42 + connection/process identity
-  Host log ghi exec-A -> connection + id=42
-  Không khẳng định Server traceId == Host traceId nếu không có bridge
+  STDIO stdout contains only valid JSON-RPC
+  Server stderr log records id=42 + connection/process identity
+  Host log records exec-A -> connection + id=42
+  Do not assert Server traceId == Host traceId without a bridge
 ```
 
-Nếu bổ sung bridge theo version SDK đã kiểm thử, test thêm **context propagation end-to-end**, đồng thời xác minh extension không phá JSON-RPC và không trộn identity giữa requests concurrent.
+If you add a bridge supported by your tested SDK version, add an **end-to-end context propagation** test while verifying that the extension does not break JSON-RPC or mix identities across concurrent requests.
 
-### 21.3. Test nhiều tool cùng `rpcId`
+### 21.3. Testing Multiple Tools with the Same `rpcId`
 
-Cho:
+Given:
 
 ```text
 orders-prod: tools/call id=7
 policy-prod: tools/call id=7
 ```
 
-Kỳ vọng: hai execution records khác nhau, đúng connection/source, đúng trace/span branches, không join log chỉ vì giá trị `7` trùng.
+Expected: two distinct execution records, accurate connection/source attribution, separate trace/span branches, and no log-joining solely because `7` collided.
 
-### 21.4. Test mất context khi executor/reaction đổi thread
+### 21.4. Testing Context Loss on Executor/Reactor Thread Switches
 
-Tạo hai requests song song:
+Run two concurrent requests:
 
 ```text
 User A → turn-A → executor thread-1 → Orders tool
 User B → turn-B → executor thread-2 → Policy tool
 ```
 
-Kỳ vọng:
+Expected:
 
-- Không có logs của A chứa `turn-B` hoặc ngược lại.
-- MDC được restore/clear sau từng task.
-- Trace parent giữ đúng nếu propagation được cấu hình.
-- Authorization không dựa vào `MDC.get("principalId")`.
-- Cancel request A không xóa context đang dùng của B.
+- No log entry for A contains `turn-B` or vice versa.
+- MDC is restored/cleared after every task.
+- Trace parent is preserved when propagation is configured.
+- Authorization does not rely on `MDC.get("principalId")`.
+- Cancelling request A does not wipe the context in use by B.
 
-### 21.5. Test retries
+### 21.5. Testing Retries
 
-Giả lập attempt 1 timeout, attempt 2 thành công:
+Simulate attempt 1 timing out and attempt 2 succeeding:
 
 ```text
 toolExecutionId = exec-A
@@ -1065,187 +1065,187 @@ Assert:
 
 - Logical execution count = 1.
 - Attempt count = 2.
-- Hai attempt spans có error/outcome riêng.
-- Trace/log mapping không gộp nhầm `id=42` và `id=43`.
-- Nếu tool ghi, không retry khi thiếu idempotency/reconciliation.
+- Both attempt spans carry distinct errors/outcomes.
+- Trace/log mappings do not conflate `id=42` and `id=43`.
+- For write tools, retries do not run without idempotency/reconciliation.
 
-## 22. Ma trận kiểm thử correlation, security và hiệu năng
+## 22. Correlation, Security, and Performance Test Matrix
 
-| ID | Kịch bản | Kỳ vọng |
+| ID | Scenario | Expected Behavior |
 | --- | --- | --- |
-| T01 | Một conversation có hai lượt hỏi. | Cùng conversationId, khác turnId. |
-| T02 | Một turn gọi model hai lần. | Cùng turnId, phân biệt model request IDs. |
-| T03 | Model đề nghị hai tools. | Mỗi tool có toolExecutionId riêng. |
-| T04 | Hai MCP Servers có JSON-RPC id=7. | Phân biệt bằng connection/session. |
-| T05 | MCP Client retry request. | Giữ logical execution, ghi attempt và RPC ID mới. |
-| T06 | Tool result đến sau user cancel. | Không gán result sang turn khác. |
-| T07 | Tool ghi timeout sau commit. | Có businessOperationId/idempotency để đối soát. |
-| T08 | HTTP transport hỗ trợ W3C propagation. | Server trích xuất `traceparent` và trace liên kết. |
-| T09 | HTTP transport không inject header. | Test phát hiện trace đứt, không khẳng định tự động. |
-| T10 | Server gọi downstream HTTP. | Client library inject context nếu đã instrument. |
-| T11 | STDIO không có propagation bridge. | Chỉ có mapping/logs; không giả định cùng trace ID. |
-| T12 | STDIO Server log ra stdout. | Test fail protocol violation, chuyển log stderr. |
-| T13 | STDIO Server log stderr. | Protocol hoạt động, diagnostics tách riêng. |
-| T14 | User-supplied X-Correlation-ID rất dài/ký tự lạ. | Validate hoặc thay mới, không log injection. |
-| T15 | Tool result chứa prompt injection yêu cầu đổi trace. | Không thay IDs hoặc security context tin cậy. |
-| T16 | Client gửi principalId=admin trong arguments. | Không coi là identity có quyền. |
-| T17 | Hai tenants chạy song song. | Không lẫn MDC, trace data, token, cache. |
-| T18 | Async executor không propagate MDC. | Test phát hiện thiếu field; sửa context propagation. |
-| T19 | Reactor đổi scheduler. | Context/tracing giữ đúng khi cấu hình, không dựa thread-local. |
-| T20 | Observation đóng ngay lúc async dispatch. | Test phát hiện duration sai; đóng tại completion. |
-| T21 | Auto-observation và custom wrapper cùng đo một span. | Phát hiện trùng metric/trace, phân biệt logical/attempt. |
-| T22 | Metrics dùng traceId làm label. | Policy review từ chối high cardinality. |
-| T23 | Span chứa raw prompt/Authorization token. | Redaction/security test fail. |
-| T24 | Trace sampling thấp. | Metrics vẫn đủ; log correlation theo policy. |
-| T25 | HTTP 401 trước MCP handler. | Trace/log phân biệt auth transport lỗi với tool error. |
-| T26 | MCP JSON-RPC error nhưng HTTP 200. | Không gộp vào lỗi mạng. |
-| T27 | `CallToolResult.isError=true`. | Outcome tool_error, không báo success. |
-| T28 | Orders DB query chậm. | Có visibility xuống downstream span hoặc ghi gap rõ. |
-| T29 | Fan-out hai tools chạy song song. | Không cộng duration chồng nhau thành wall time. |
-| T30 | Child STDIO process restart và tái sử dụng ID. | Connection instance/generation phân biệt. |
-| T31 | MCP Server trả job ACCEPTED. | Job ID và trace link cho xử lý async. |
-| T32 | Job hoàn tất sau retention trace ban đầu. | Có business status/audit độc lập với trace. |
-| T33 | Cancel notification dùng `requestId`. | ID đúng JSON-RPC request, không dùng turnId. |
-| T34 | User hỏi support về request reference. | Có thể tra logs mà không mở toàn nội dung chat. |
-| T35 | Log lưu request body/PII để debug. | Data classification và redaction ngăn lộ. |
-| T36 | Một tenant tạo nhiều conversations liên tục. | Metric dimensions hữu hạn, observability không quá tải. |
+| T01 | One conversation with two turns. | Same conversationId, different turnId. |
+| T02 | One turn calls the model twice. | Same turnId, distinct model request IDs. |
+| T03 | Model proposes two tools. | Each tool gets its own toolExecutionId. |
+| T04 | Two MCP Servers use JSON-RPC id=7. | Distinguished by connection/session. |
+| T05 | MCP Client retries a request. | Preserves logical execution, logs attempt and new RPC ID. |
+| T06 | Tool result arrives after user cancellation. | Never attributed to another turn. |
+| T07 | Write tool times out after committing. | Has businessOperationId/idempotency for reconciliation. |
+| T08 | HTTP transport supports W3C propagation. | Server extracts `traceparent` and links trace. |
+| T09 | HTTP transport fails to inject header. | Test catches broken trace instead of assuming auto-propagation. |
+| T10 | Server calls downstream HTTP. | Client library injects context if instrumented. |
+| T11 | STDIO without a propagation bridge. | Mapping/logs only; does not assume identical trace ID. |
+| T12 | STDIO Server logs to stdout. | Test fails on protocol violation; move logs to stderr. |
+| T13 | STDIO Server logs to stderr. | Protocol works cleanly; diagnostics stay separate. |
+| T14 | User-supplied X-Correlation-ID is huge or malformed. | Validated or regenerated; no log injection. |
+| T15 | Tool result contains prompt injection trying to alter trace. | Cannot alter trusted IDs or security context. |
+| T16 | Client sends principalId=admin in arguments. | Never treated as an authorized identity. |
+| T17 | Two tenants execute concurrently. | No cross-leakage of MDC, trace data, tokens, or caches. |
+| T18 | Async executor fails to propagate MDC. | Test detects missing fields; fix context propagation. |
+| T19 | Reactor switches schedulers. | Context/tracing preserved via config, not thread-locals. |
+| T20 | Observation closes right at async dispatch. | Test catches wrong duration; close on completion. |
+| T21 | Auto-observation and custom wrapper measure the same span. | Detects duplicate metrics/traces; separates logical/attempt. |
+| T22 | Metrics use traceId as a label. | Policy review rejects high cardinality. |
+| T23 | Span contains raw prompt/Authorization token. | Redaction/security test fails. |
+| T24 | Low trace sampling rate. | Metrics stay complete; log correlation follows policy. |
+| T25 | HTTP 401 before reaching MCP handler. | Trace/logs distinguish transport auth failure from tool error. |
+| T26 | MCP JSON-RPC error with HTTP 200. | Not misclassified as a network failure. |
+| T27 | `CallToolResult.isError=true`. | Recorded as tool_error, not success. |
+| T28 | Orders DB query is slow. | Visibility into downstream span or explicit gap documented. |
+| T29 | Fan-out runs two tools in parallel. | Overlapping durations are not summed as wall time. |
+| T30 | Child STDIO process restarts and reuses IDs. | Connection instance/generation distinguishes sessions. |
+| T31 | MCP Server returns job ACCEPTED. | Job ID and trace link recorded for async processing. |
+| T32 | Job finishes after initial trace retention expires. | Business status/audit remains independent of trace retention. |
+| T33 | Cancel notification uses `requestId`. | Matches exact JSON-RPC request ID, not turnId. |
+| T34 | User asks support about a request reference. | Support can look up logs without exposing full chat content. |
+| T35 | Logs capture request body/PII for debugging. | Data classification and redaction prevent exposure. |
+| T36 | One tenant continuously creates many conversations. | Metric dimensions stay bounded; observability avoids overload. |
 
-## 23. Bài thực hành: nối ChatClient → MCP Orders → backend
+## 23. Hands-On Lab: Wiring `ChatClient` → MCP Orders → Backend
 
-**Bối cảnh:** Xây một ví dụ Spring AI Host dùng `ChatClient` và MCP Client gọi tool đọc đơn hàng. MCP Orders Server có:
+**Context:** Build a sample Spring AI Host using `ChatClient` and an MCP Client calling a read-only order tool. The MCP Orders Server exposes:
 
 ```text
 orders_get_status(orderId: string)
 ```
 
-Server gọi backend:
+The Server calls a backend:
 
 ```text
 GET https://orders-api.example.internal/orders/{orderId}
 ```
 
-Hãy triển khai **hai chế độ**: (A) MCP Streamable HTTP với trace propagation qua HTTP khi được instrument; (B) MCP STDIO với log mapping khi chưa có bridge.
+Implement **two modes**: (A) MCP Streamable HTTP with trace propagation over HTTP when instrumented; (B) MCP STDIO with log mapping when no bridge is present.
 
-### 23.1. Nhiệm vụ
+### 23.1. Tasks
 
-**Bước 1 — Định nghĩa IDs:** Host tạo `conversationId` và `turnId`; mỗi lần chạy callback tạo `toolExecutionId`; connection ID lấy từ registry. Giữ modelToolCallId khi provider cung cấp.
+**Step 1 — Define IDs:** Have the Host generate `conversationId` and `turnId`; generate `toolExecutionId` per callback execution; obtain the connection ID from the registry. Preserve `modelToolCallId` when provided by the model provider.
 
-**Bước 2 — Xây log context:** Gắn `conversationId`, `turnId`, `hostRequestId` vào structured logs. Dùng MDC cho request đồng bộ và truyền context tường minh cho async.
+**Step 2 — Build log context:** Attach `conversationId`, `turnId`, and `hostRequestId` to structured logs. Use MDC for synchronous requests and explicit context propagation for async work.
 
-**Bước 3 — Tạo observation:** Bao một tool execution bằng `ObservationRegistry`; low-cardinality tags chỉ gồm connection/tool/outcome phù hợp. Không đặt traceId, orderId, conversationId vào metric labels.
+**Step 3 — Create observations:** Wrap a tool execution with `ObservationRegistry`; keep low-cardinality tags limited to connection/tool/outcome. Never put `traceId`, `orderId`, or `conversationId` in metric labels.
 
-**Bước 4 — Đo client tool latency:** Ghi thời gian Host chờ MCP result và phân loại success, tool error, transport error, cancellation, timeout.
+**Step 4 — Measure client tool latency:** Record how long the Host waits for an MCP result and classify outcomes into success, tool error, transport error, cancellation, and timeout.
 
-**Bước 5 — HTTP tracing:** Cấu hình HTTP client/server instrumentation của MCP transport để truyền `traceparent`, xác minh trên mock HTTP endpoint. Không giả định auto-config đủ nếu request thật thiếu header.
+**Step 5 — HTTP tracing:** Configure MCP transport HTTP client/server instrumentation to propagate `traceparent`, and verify against a mock HTTP endpoint. Do not assume auto-configuration suffices if actual requests lack the header.
 
-**Bước 6 — Backend tracing:** MCP Orders Server gọi Orders API với active trace context và downstream HTTP tracing. Xác minh parent/child hoặc links phù hợp.
+**Step 6 — Backend tracing:** Have the MCP Orders Server call the Orders API with an active trace context and downstream HTTP tracing. Verify parent/child relationships or links.
 
-**Bước 7 — STDIO:** Chạy Server local qua stdin/stdout. Không in logging lên stdout; ghi `connection/process identity + JSON-RPC id` ở Server logs và mapping ở Host logs.
+**Step 7 — STDIO:** Run the Server locally over stdin/stdout. Never log to stdout; log `connection/process identity + JSON-RPC id` in Server logs and the mapping in Host logs.
 
-**Bước 8 — Fan-out:** Thêm Policy MCP, cho hai Servers nhận cùng JSON-RPC `id=7`. Chứng minh logs không lẫn Server/tool execution.
+**Step 8 — Fan-out:** Add Policy MCP and send JSON-RPC `id=7` to both Servers. Prove logs never mix up Servers or tool executions.
 
-**Bước 9 — Retry:** Giả lập Orders API trả timeout một lần rồi success. Phân biệt logical tool execution và transport attempts; không đếm một lần model đề xuất thành hai lần tool do model gọi.
+**Step 9 — Retries:** Simulate the Orders API timing out once then succeeding. Separate logical tool execution from transport attempts; do not count one model tool proposal as two model-initiated tool calls.
 
-**Bước 10 — Async context:** Di chuyển một tool qua executor/Reactor scheduler, kiểm tra `turnId` và trace context không mất/lẫn giữa hai users.
+**Step 10 — Async context:** Move one tool onto an executor/Reactor scheduler and verify `turnId` and trace context are neither lost nor leaked between two users.
 
-**Bước 11 — Privacy:** Test không có Bearer token, email, raw order data, prompt hoặc full tool results trong telemetry ngoài chính sách cho phép.
+**Step 11 — Privacy:** Test that no Bearer tokens, emails, raw order data, prompts, or full tool results appear in telemetry outside approved policy.
 
-**Bước 12 — Dashboard:** Lập biểu đồ count/error/latency p95 theo connection/tool, số retries và số in-flight calls; phát hiện DB bottleneck từ trace.
+**Step 12 — Dashboard:** Chart count, errors, and p95 latency by connection/tool, retry counts, and in-flight calls; identify a DB bottleneck from a trace.
 
-**Bước 13 — Incident drill:** Cho tool Orders chậm 6 giây và Policy nhanh 0,4 giây. Tìm đúng trace/turn, giải thích critical path, phân biệt startup với steady-state latency.
+**Step 13 — Incident drill:** Make the Orders tool take 6 seconds and Policy take 0.4 seconds. Locate the exact trace/turn, explain the critical path, and distinguish startup from steady-state latency.
 
-**Bước 14 — Cleanup:** Khi user cancel, gỡ MDC/observations/listeners, ghi outcome trung thực. Nếu tool ghi có side effect chưa rõ, dùng job/businessOperationId để đối soát, không dựa trace ID.
+**Step 14 — Cleanup:** On user cancellation, clean up MDC, observations, and listeners, and record an honest outcome. If a write tool has an unknown side effect, reconcile via job/`businessOperationId` rather than relying on the trace ID.
 
-### 23.2. Tiêu chí hoàn thành
+### 23.2. Completion Criteria
 
-| Tiêu chí | Bằng chứng |
+| Criterion | Evidence |
 | --- | --- |
-| ID phân tầng | Conversation/turn/tool execution/RPC/trace/span khác vai trò. |
-| Source chính xác | Có connection ID và RPC ID; không ghép nhầm Server. |
-| HTTP propagation | `traceparent` được gửi/trích xuất thật nếu đã bật. |
-| STDIO | stdout sạch JSON-RPC, stderr log và mapping theo request. |
-| Spring AI | `ChatClient`/`ToolCallbackProvider` có observation đúng biên. |
-| Async | Không mất/lẫn context giữa threads hoặc subscribers. |
-| Retry | Logical execution và attempt được tách. |
-| Business safety | Idempotency và đối soát độc lập với trace. |
-| Performance | Có p95/errors, phân biệt tool latency và backend latency. |
-| Privacy | Không ghi secrets/PII/raw payload ngoài quyền. |
-| Thực chứng | Test mock transport/Server và trace exporter, không chỉ nhìn text model. |
+| Layered IDs | Conversation, turn, tool execution, RPC, trace, and span serve distinct roles. |
+| Accurate attribution | Connection ID and RPC ID present; Servers never conflated. |
+| HTTP propagation | `traceparent` actually sent and extracted when enabled. |
+| STDIO | Clean JSON-RPC on stdout, logs on stderr, and per-request mapping. |
+| Spring AI | `ChatClient`/`ToolCallbackProvider` instrumented at the proper boundary. |
+| Async | No context lost or leaked across threads or subscribers. |
+| Retries | Logical execution and attempts separated. |
+| Business safety | Idempotency and reconciliation independent of tracing. |
+| Performance | p95/errors tracked; tool latency separated from backend latency. |
+| Privacy | No unauthorized secrets/PII/raw payloads logged. |
+| Empirical verification | Tested with mock transport/Server and trace exporter, not just model output text. |
 
-## 24. Câu hỏi tự kiểm tra
+## 24. Self-Check Questions
 
-**1. Có thể dùng `conversationId` làm `traceId` cho cả hội thoại không?**
+**1. Can `conversationId` be used as the `traceId` for an entire conversation?**
 
-Không nên. Conversation có thể kéo dài nhiều turn, còn distributed trace thường theo một request/workflow. Dùng `conversationId` để liên hệ nhiều traces thay vì thay trace ID.
+No. A conversation can span many turns, whereas a distributed trace typically covers one request/workflow. Use `conversationId` to link multiple traces rather than replacing the trace ID.
 
-**2. Hai MCP Servers cùng có JSON-RPC `id=7` có phải lỗi giao thức?**
+**2. Is it a protocol error if two MCP Servers both use JSON-RPC `id=7`?**
 
-Không. ID được ghép trong phạm vi request/connection; cần kết hợp `mcpConnectionId` và session/generation để phân biệt.
+No. IDs are scoped to a request/connection; combine them with `mcpConnectionId` and session/generation to tell them apart.
 
-**3. `modelToolCallId` có chắc là `mcpRpcRequestId` không?**
+**3. Is `modelToolCallId` guaranteed to equal `mcpRpcRequestId`?**
 
-Không. Model provider và MCP JSON-RPC ở hai giao thức khác nhau; Host cần ánh xạ qua `toolExecutionId`.
+No. The model provider and MCP JSON-RPC belong to two different protocols; the Host should map them via `toolExecutionId`.
 
-**4. Nếu bật Micrometer tracing, mọi MCP STDIO Server sẽ tự có cùng traceId với Host?**
+**4. If Micrometer tracing is enabled, will every STDIO MCP Server automatically share the Host's `traceId`?**
 
-Không. STDIO không có HTTP headers; cần bridge tương thích hoặc chấp nhận hai traces/logs liên kết qua mapping theo connection/RPC ID.
+No. STDIO has no HTTP headers; you need a compatible bridge or accept two traces/logs linked by connection and RPC ID mapping.
 
-**5. `X-Correlation-ID` có phải header chuẩn bắt buộc của MCP không?**
+**5. Is `X-Correlation-ID` a mandatory standard MCP header?**
 
-Không. Đây là header tùy chọn của ứng dụng. W3C Trace Context dùng `traceparent`/`tracestate` trong các transport có HTTP hỗ trợ.
+No. It is an optional application header. W3C Trace Context uses `traceparent`/`tracestate` on HTTP-capable transports.
 
-**6. Có nên đặt `traceId`, `conversationId` và `orderId` vào metrics labels không?**
+**6. Should `traceId`, `conversationId`, and `orderId` be placed in metric labels?**
 
-Không. Chúng có cardinality cao và có thể nhạy cảm. Dùng tags có tập giá trị nhỏ, giữ IDs cho logs/traces theo chính sách.
+No. They have high cardinality and may be sensitive. Use bounded-cardinality tags and keep unique IDs in logs/traces according to policy.
 
-**7. Vì sao không dùng `MDC.get("principalId")` làm căn cứ phân quyền?**
+**7. Why shouldn't `MDC.get("principalId")` be used as the basis for authorization?**
 
-Vì MDC phục vụ logging, có thể bị thiếu hoặc bị gán sai khi context propagation lỗi. Identity phải lấy từ authentication/authorization context đáng tin.
+Because MDC is for logging and can be missing or misbound if context propagation fails. Identity must come from a trusted authentication/authorization context.
 
-**8. Nếu Host thấy tool latency 6,5 giây và Server handler 6 giây, có thể kết luận network latency 0,5 giây?**
+**8. If the Host observes 6.5 seconds of tool latency and the Server handler reports 6 seconds, can we conclude network latency is 0.5 seconds?**
 
-Không chắc. Boundaries khác nhau, queue/serialization/retry/clocks có thể ảnh hưởng. Cần spans chi tiết hơn và xem critical path.
+Not necessarily. Boundaries differ, and queueing, serialization, retries, or clock skew can affect the difference. You need finer-grained spans and critical-path analysis.
 
-**9. Một tool thực thi hai attempts sau timeout nên tính là mấy lời đề nghị từ model?**
+**9. If a tool executes two attempts after a timeout, how many model proposals should be counted?**
 
-Nếu model chỉ đề nghị một lần, logical model tool call là một; transport có hai attempts. Metrics phải phân biệt hai loại đếm này.
+If the model proposed the tool once, the logical model tool call count is one, while transport attempts equal two. Metrics must distinguish these two counters.
 
-**10. Vì sao phải giữ `businessOperationId` nếu đã có traceId?**
+**10. Why keep `businessOperationId` if you already have `traceId`?**
 
-Trace ID phục vụ quan sát; business operation ID phục vụ trạng thái/idempotency/đối soát hành động bền vững, kể cả sau khi trace bị xóa.
+Trace IDs serve observability; business operation IDs support durable state, idempotency, and transaction reconciliation, even after traces expire.
 
-**11. Nếu một span không xuất hiện do sampling, có chắc tool chưa được gọi?**
+**11. If a span does not appear due to sampling, does that mean the tool was never called?**
 
-Không. Sampling có thể bỏ spans. Cần đối chiếu logs, metrics và bằng chứng nghiệp vụ phù hợp.
+No. Sampling can drop spans. Cross-check logs, metrics, and appropriate business records.
 
-**12. Một logger STDIO in JSON log lên stdout có được không nếu parse JSON thành công?**
+**12. Can an STDIO logger print JSON logs to stdout as long as they parse as valid JSON?**
 
-Không. STDIO stdout dành cho **MCP JSON-RPC messages hợp lệ**, không phải mọi chuỗi JSON. Log đi stderr/collector.
+No. STDIO stdout is reserved for **valid MCP JSON-RPC messages**, not arbitrary JSON lines. Send logs to stderr or a dedicated collector.
 
-**13. Nếu cả Orders và Policy tool calls chạy song song, có được cộng durations của chúng thành tổng latency của turn?**
+**13. If both Orders and Policy tool calls run in parallel, can we add their durations to get the turn's total latency?**
 
-Không. Các spans có thể overlap; cần xem wall time và critical path.
+No. Overlapping spans do not add up to wall time; examine wall-clock duration and the critical path.
 
-**14. Vì sao không đưa `traceId` vào arguments cho model tự điền?**
+**14. Why shouldn't `traceId` be exposed in tool arguments for the model to fill in?**
 
-Vì model arguments không phải nguồn tracing context tin cậy. Host/tracer sinh và truyền correlation metadata qua adapter/transport đáng tin.
+Because model arguments are not a trusted source of tracing context. The Host/tracer must generate and propagate correlation metadata through trusted adapters and transports.
 
-**15. `traceparent` có thể thay OAuth Bearer token không?**
+**15. Can `traceparent` replace an OAuth Bearer token?**
 
-Không. Trace context không xác thực/ủy quyền và không chứng minh quyền truy cập tài nguyên.
+No. Trace context neither authenticates nor authorizes, and it does not prove access rights to any resource.
 
-**16. Khi tool trả `CallToolResult.isError=true` nhưng HTTP status là 200, nên ghi outcome gì?**
+**16. When a tool returns `CallToolResult.isError=true` with HTTP status 200, what outcome should be recorded?**
 
-Ghi **tool_error** theo semantics của MCP, không tự coi success chỉ vì transport HTTP thành công.
+Record **`tool_error`** per MCP semantics rather than marking success simply because HTTP transport succeeded.
 
-**17. Khi chạy `@Async` hoặc Reactor, vì sao context có thể mất?**
+**17. Why can context be lost when running with `@Async` or Reactor?**
 
-Vì MDC/ThreadLocal thường gắn với thread hiện tại; async và reactive có thể chuyển thread. Cần context propagation phù hợp, truyền metadata tường minh và test dưới concurrency.
+Because MDC/`ThreadLocal` is bound to the current thread, while async and reactive pipelines can switch threads. Proper context propagation, explicit metadata passing, and concurrency testing are required.
 
-**18. Điều gì chứng minh đã nối distributed trace qua MCP HTTP?**
+**18. What proves that a distributed trace is actually connected across MCP HTTP?**
 
-Có **bằng chứng request thật mang `traceparent`**, Server trích xuất đúng và tracing backend thấy quan hệ spans/links phù hợp; chỉ thêm dependency không đủ.
+**Evidence that real requests carry `traceparent`**, the Server extracts it properly, and the tracing backend displays the expected span/link relationships; simply adding dependencies is not enough.
 
 ---
 
-**Ghi nhớ:** Muốn truy ra “một câu hỏi đã kích hoạt công cụ nào và chậm ở đâu”, đừng dùng một ID cho mọi việc. Hãy giữ **`conversationId` cho lịch sử, `turnId` cho lượt hỏi, `toolExecutionId` cho một lần thực thi logic, `mcpConnectionId` + JSON-RPC `id` cho request MCP, `traceId`/`spanId` cho distributed tracing, `businessOperationId` cho giao dịch bền vững**. Trên **HTTP**, kiểm chứng W3C `traceparent` thật sự được inject/extract; trên **STDIO**, không giả định có header hoặc auto-propagation. Kết hợp **logs có correlation, spans theo đúng boundaries và metrics low-cardinality**, bảo vệ PII/credential, thử fan-out/retries/async và giữ authorization/idempotency tách biệt với telemetry. Chỉ khi theo dõi được cả **Host → MCP → backend** bằng chứng thực, hệ thống mới đủ thông tin để phân tích lỗi và tối ưu hiệu năng có cơ sở.
+**Takeaway:** To trace “which question triggered which tool and where it slowed down,” never rely on a single ID for everything. Keep **`conversationId` for history, `turnId` for a turn, `toolExecutionId` for one logical execution, `mcpConnectionId` + JSON-RPC `id` for MCP requests, `traceId`/`spanId` for distributed tracing, and `businessOperationId` for durable transactions**. Over **HTTP**, verify that W3C `traceparent` is truly injected and extracted; over **STDIO**, never assume HTTP headers or automatic propagation exist. Combine **correlated logs, properly scoped spans, and low-cardinality metrics**, protect PII and credentials, test fan-out, retries, and async flows, and keep authorization and idempotency separate from telemetry. Only when you have real evidence across **Host → MCP → backend** will your system have the visibility needed for root-cause error analysis and principled performance optimization.

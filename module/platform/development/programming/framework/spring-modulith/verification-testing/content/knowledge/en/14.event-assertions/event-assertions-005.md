@@ -1,82 +1,82 @@
-# Kiểm tra payload và dữ liệu nguồn
+# Verifying Payload and Source Data
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong chương **Event assertions** của học phần **Spring Modulith Verification & Testing**, chúng ta kiểm chứng hợp đồng giao tiếp giữa các application module bằng sự kiện. Kiểm tra một event đã được phát mới trả lời được câu hỏi **“có event hay không?”**; để ngăn hồi quy nghiệp vụ, cần hỏi tiếp **“payload có đúng dữ liệu nguồn hay không?”**.
+In the **Event assertions** chapter of the **Spring Modulith Verification & Testing** module, we verify the communication contract between application modules via events. Checking that an event was published only answers **"was an event emitted?"**; to prevent business regressions, we must ask **"does the payload match the source data?"**.
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt dữ liệu đầu vào, trạng thái domain sau xử lý, trạng thái đã lưu trong database và payload của event.
-- Dùng `@ApplicationModuleTest`, `PublishedEvents.ofType(…)` và `matching(…)` để tìm đúng event của giao dịch cần kiểm tra.
-- Xác minh đồng thời **sự tồn tại, số lượng, khóa tương quan, nội dung từng trường** và **tính nhất quán với dữ liệu nguồn**.
-- Viết kiểm thử với Spring Data JPA để đối chiếu payload `OrderPaid` với entity `PurchaseOrder` sau transaction.
-- Phát hiện event có ID của thực thể khác, tiền tệ sai, trạng thái cũ, dữ liệu bị làm tròn sai hoặc trường lấy nhầm từ request.
-- Hiểu giới hạn của assertion payload khi xử lý bất đồng bộ, transaction rollback và Event Publication Registry.
+- Distinguish input data, post-processing domain state, database-persisted state, and event payload.
+- Use `@ApplicationModuleTest`, `PublishedEvents.ofType(…)`, and `matching(…)` to locate the exact event for the transaction under test.
+- Simultaneously verify **existence, count, correlation key, field-by-field content**, and **consistency with source data**.
+- Write Spring Data JPA tests that reconcile an `OrderPaid` payload against the `PurchaseOrder` entity after a transaction.
+- Detect events carrying another entity's ID, wrong currency, stale status, improperly rounded amounts, or fields copied mistakenly from a request.
+- Understand the limitations of payload assertions when asynchronous processing, transaction rollbacks, and the Event Publication Registry are involved.
 
-## 1. Vì sao kiểm tra loại event là chưa đủ?
+## 1. Why Checking Event Type Is Not Enough
 
-Giả sử module `orders` ghi nhận thanh toán thành công của một đơn hàng và phát `OrderPaid` cho module hóa đơn và thông báo. Test sau trông có vẻ hợp lý:
+Suppose the `orders` module records successful payment for an order and publishes `OrderPaid` for the invoicing and notification modules. The following test looks reasonable:
 
 ```java
 orderPaymentService.pay(orderId);
 assertThat(events.ofType(OrderPaid.class)).hasSize(1);
 ```
 
-Nó xác minh có đúng một `OrderPaid` trong tập sự kiện đã quan sát, nhưng **không phát hiện** một số lỗi rất thực tế:
+It verifies there is exactly one `OrderPaid` in the observed events, yet **fails to catch** several very real bugs:
 
-| Lỗi payload | Vì sao nguy hiểm? |
+| Payload bug | Why is it dangerous? |
 | --- | --- |
-| `event.orderId()` là ID đơn khác | Module nhận xử lý sai giao dịch |
-| `event.customerId()` lấy từ tham số request thay vì đơn đã lưu | Có thể ghi hóa đơn cho sai khách |
-| `event.amount()` bị làm tròn hoặc nhân sai hệ số | Sai doanh thu, hóa đơn và đối soát |
-| `event.currency()` là `USD` trong khi đơn là `VND` | Giá trị tiền bị diễn giải sai |
-| `event.status()` vẫn là `NEW` dù đơn đã thanh toán | Consumer nhận thông tin trạng thái cũ |
-| Event giữ tham chiếu tới JPA entity mutable | Payload có thể đổi sau publish, phụ thuộc lazy loading hoặc vòng đời persistence context |
+| `event.orderId()` belongs to a different order | Receiving module processes the wrong transaction |
+| `event.customerId()` is taken from a request parameter instead of the saved order | Invoice could be issued to the wrong customer |
+| `event.amount()` is rounded or multiplied by the wrong factor | Incorrect revenue, invoices, and reconciliation |
+| `event.currency()` is `USD` while the order is `VND` | Monetary amount is misinterpreted |
+| `event.status()` is still `NEW` even though the order is paid | Consumer receives stale status information |
+| Event holds a reference to a mutable JPA entity | Payload can mutate after publishing, or depend on lazy loading / persistence context lifecycle |
 
-Một event được coi là đúng hợp đồng khi nó mang **đúng loại, đúng giao dịch, đúng số lần và đúng dữ liệu có ý nghĩa nghiệp vụ**.
+An event fulfills its contract only when it has the **right type, right transaction, right count, and accurate business data**.
 
-> Trong bài này, “dữ liệu nguồn” là dữ liệu đáng tin cậy để quyết định payload phải có giá trị gì: fixture đầu vào đã được kiểm soát, trạng thái domain sau khi thực thi quy tắc nghiệp vụ, và dữ liệu đọc từ repository sau ranh giới transaction phù hợp. Không mặc định mọi giá trị do client gửi lên đều là nguồn sự thật.
+> In this lesson, "source data" means reliable data determining what values a payload must have: controlled input fixtures, domain state after applying business rules, and data read back from a repository across an appropriate transaction boundary. Do not assume every client-supplied value is the source of truth.
 
-## 2. Mô hình đối chiếu: từ nguồn đến event
+## 2. Reconciliation Model: From Source to Event
 
-Một phép kiểm payload vững cần xác định **nguồn chuẩn của từng trường**.
+A solid payload check needs to identify the **authoritative source for each field**.
 
 ```mermaid
 flowchart LR
-    A["Test fixture: orderId, customerId, total, currency"] --> B["PurchaseOrder lưu trong DB"]
+    A["Test fixture: orderId, customerId, total, currency"] --> B["PurchaseOrder saved in DB"]
     B --> C["OrderPaymentService.pay(orderId)"]
-    C --> D["Entity chuyển NEW → PAID"]
+    C --> D["Entity transitions NEW → PAID"]
     D --> E["publishEvent(OrderPaid snapshot)"]
-    E --> F["PublishedEvents trong test"]
+    E --> F["PublishedEvents in test"]
     D --> G["Transaction commit"]
-    G --> H["Repository đọc lại entity"]
-    A -.-> I["Assertions độc lập"]
+    G --> H["Repository reloads entity"]
+    A -.-> I["Independent assertions"]
     F --> I
     H --> I
 ```
 
-Test nên kiểm tra hai quan hệ bổ sung:
+The test should check two complementary relationships:
 
-1. **Payload ↔ fixture kỳ vọng:** Event phải khớp những giá trị nghiệp vụ do test chủ động thiết lập, chẳng hạn `expectedCustomerId`, `expectedAmount` và `expectedCurrency`.
-2. **Payload ↔ dữ liệu đã lưu:** Event phải khớp entity đọc lại từ repository, với trạng thái sau nghiệp vụ (`PAID`), không phải trạng thái trước đó (`NEW`).
+1. **Payload ↔ expected fixture:** The event must match business values explicitly set up by the test, such as `expectedCustomerId`, `expectedAmount`, and `expectedCurrency`.
+2. **Payload ↔ persisted data:** The event must match the entity reloaded from the repository, with the post-operation status (`PAID`), not the prior status (`NEW`).
 
-Chỉ so payload với entity có thể bỏ sót một **lỗi chung**: nếu cả database và event cùng chứa sai `customerId` do một phép gán lỗi, hai đối tượng vẫn “khớp nhau”. Vì vậy, cần thêm một **oracle độc lập** từ fixture hoặc quy tắc nghiệp vụ.
+Comparing the payload only against the entity can miss a **common-mode bug**: if both the database and the event store the wrong `customerId` due to a buggy assignment, the two objects still "match". Thus, an **independent oracle** from the test fixture or business rules is needed as well.
 
-### 2.1. Bảng nguồn chân lý cho từng trường
+### 2.1. Source-of-Truth Table per Field
 
-| Trường của `OrderPaid` | Nguồn kỳ vọng | Assertion chính |
+| `OrderPaid` field | Expected source | Primary assertion |
 | --- | --- | --- |
-| `orderId` | Định danh đơn do test tạo và dùng để gọi `pay` | Bằng `expectedOrderId` và ID của entity |
-| `customerId` | Chủ sở hữu đơn đã lưu, không lấy trực tiếp từ client ở bước thanh toán | Bằng `expectedCustomerId` và `persisted.customerId` |
-| `amount` | Tổng tiền của đơn đã được xác thực | So sánh giá trị số với `expectedAmount` và `persisted.total` |
-| `currency` | Đồng tiền được chấp nhận của đơn | Bằng `expectedCurrency` và `persisted.currency` |
-| `status` | Trạng thái **sau** khi trả tiền thành công | Bằng `OrderStatus.PAID` và `persisted.status` |
+| `orderId` | Order identifier created by test and passed to `pay` | Equals `expectedOrderId` and entity ID |
+| `customerId` | Saved order owner, not taken directly from the client at payment step | Equals `expectedCustomerId` and `persisted.customerId` |
+| `amount` | Validated order total | Numeric comparison against `expectedAmount` and `persisted.total` |
+| `currency` | Accepted currency of the order | Equals `expectedCurrency` and `persisted.currency` |
+| `status` | Status **after** successful payment | Equals `OrderStatus.PAID` and `persisted.status` |
 
-Nếu hệ thống có khuyến mãi, thuế, phí hoặc quy đổi tiền tệ, nguồn kỳ vọng phải phản ánh **quy tắc tính giá đã được xác nhận**, không đơn thuần copy lại các trường trong request.
+If the system applies promotions, taxes, fees, or currency conversion, the expected source must reflect the **verified pricing rule**, not merely copy request fields.
 
-## 3. Chuẩn bị môi trường kiểm thử
+## 3. Preparing the Test Environment
 
-Ví dụ dùng Java 17+, Spring Boot, Spring Data JPA, Spring Modulith, JUnit Jupiter và AssertJ. Bộ phụ thuộc liên quan (Maven; phiên bản quản lý qua Spring Boot/Spring Modulith BOM của dự án):
+The example uses Java 17+, Spring Boot, Spring Data JPA, Spring Modulith, JUnit Jupiter, and AssertJ. Relevant dependencies (Maven; versions managed via your project's Spring Boot / Spring Modulith BOM):
 
 ```xml
 <dependency>
@@ -97,15 +97,15 @@ Ví dụ dùng Java 17+, Spring Boot, Spring Data JPA, Spring Modulith, JUnit Ju
 </dependency>
 ```
 
-Ví dụ giả định ứng dụng Spring Boot được cấu hình để quét package `com.example.shop` và test dùng một datasource H2 có schema chứa bảng `purchase_orders`. Trong dự án thật, hãy áp dụng migration (Flyway/Liquibase) hoặc cấu hình tạo schema phù hợp với profile test; đoạn mã không giả định rằng H2 luôn có thể thay thế database production.
+The example assumes a Spring Boot application configured to scan `com.example.shop` and tests using an H2 datasource whose schema contains a `purchase_orders` table. In a real project, apply migrations (Flyway/Liquibase) or schema generation matching your test profile; the snippet does not assume H2 can always replace your production database.
 
-Đặt test trong package `com.example.shop.orders`, tương ứng với application module cần kiểm chứng. `@ApplicationModuleTest` mặc định chỉ khởi động module được chọn, nên các repository/service của module phải có trong phạm vi bootstrap hoặc được cấu hình bằng test fixture thích hợp.
+Place tests in package `com.example.shop.orders`, matching the application module under verification. `@ApplicationModuleTest` defaults to starting only the selected module, so the module's repositories/services must be within bootstrap scope or provided with suitable test fixtures.
 
-## 4. Xây dựng ví dụ: nguồn dữ liệu PurchaseOrder và event OrderPaid
+## 4. Building the Example: Source Data PurchaseOrder and Event OrderPaid
 
-### 4.1. Trạng thái nghiệp vụ và entity
+### 4.1. Business Status and Entity
 
-Tệp `OrderStatus.java`:
+File `OrderStatus.java`:
 
 ```java
 package com.example.shop.orders;
@@ -116,7 +116,7 @@ public enum OrderStatus {
 }
 ```
 
-Tệp `PurchaseOrder.java`:
+File `PurchaseOrder.java`:
 
 ```java
 package com.example.shop.orders;
@@ -152,7 +152,7 @@ public class PurchaseOrder {
     private OrderStatus status = OrderStatus.NEW;
 
     protected PurchaseOrder() {
-        // JPA yêu cầu constructor không tham số.
+        // JPA requires a no-arg constructor.
     }
 
     public PurchaseOrder(
@@ -184,11 +184,11 @@ public class PurchaseOrder {
 }
 ```
 
-Entity này chứa dữ liệu **đã được chấp nhận và lưu cho đơn hàng**. API thanh toán trong ví dụ chỉ nhận `orderId`, sau đó tải entity; nó không cho client tùy ý chỉ định lại `customerId` hoặc `total`.
+This entity holds **accepted and persisted data for the order**. The payment API in this example only accepts `orderId` and loads the entity; it does not allow the client to arbitrarily override `customerId` or `total`.
 
-### 4.2. Event là snapshot của dữ liệu tại thời điểm phát
+### 4.2. Event as a Snapshot of Data at Publish Time
 
-Tệp `OrderPaid.java`:
+File `OrderPaid.java`:
 
 ```java
 package com.example.shop.orders;
@@ -205,9 +205,9 @@ public record OrderPaid(
 }
 ```
 
-`OrderPaid` dùng `record` với các giá trị có thể so sánh độc lập. Không đưa toàn bộ `PurchaseOrder` (JPA entity có trạng thái thay đổi và quan hệ lazy) vào payload. Event nên là **snapshot** các trường cần thiết, đồng thời không lộ thông tin không thuộc hợp đồng công khai giữa module.
+`OrderPaid` uses a `record` with independently comparable values. Do not put the entire `PurchaseOrder` (a JPA entity with mutable state and lazy relationships) into the payload. An event should be a **snapshot** of required fields without exposing data outside the public inter-module contract.
 
-Tệp `OrderRepository.java`:
+File `OrderRepository.java`:
 
 ```java
 package com.example.shop.orders;
@@ -220,9 +220,9 @@ public interface OrderRepository
 }
 ```
 
-### 4.3. Service tải dữ liệu nguồn, thay đổi trạng thái, rồi publish
+### 4.3. Service Loads Source Data, Changes State, Then Publishes
 
-Tệp `OrderPaymentService.java`:
+File `OrderPaymentService.java`:
 
 ```java
 package com.example.shop.orders;
@@ -254,7 +254,7 @@ public class OrderPaymentService {
 
         order.markPaid();
 
-        // Snapshot được tạo từ entity sau thay đổi trạng thái.
+        // Snapshot is built from the entity after the state transition.
         publisher.publishEvent(new OrderPaid(
                 order.getId(),
                 order.getCustomerId(),
@@ -265,13 +265,13 @@ public class OrderPaymentService {
 }
 ```
 
-`@Transactional` đặt thay đổi trạng thái vào transaction. Khi phương thức kết thúc bình thường, JPA flush và commit dữ liệu theo cấu hình transaction thực tế. Đối với entity đang managed, JPA dirty checking ghi thay đổi `status` mà không nhất thiết cần gọi `save` lần nữa.
+`@Transactional` places the state transition inside a transaction. When the method finishes normally, JPA flushes and commits data according to actual transaction configuration. For a managed entity, JPA dirty checking writes the `status` change without necessarily calling `save` again.
 
-Lưu ý về thời điểm: `publishEvent(…)` trong ví dụ chạy **trước commit**. `PublishedEvents` có thể quan sát một event ngay cả khi transaction sau đó bị rollback. Vì vậy, kết luận “event đã phát” và “dữ liệu nguồn đã commit thành công” cần hai phép kiểm khác nhau.
+Note on timing: `publishEvent(…)` in this example runs **before commit**. `PublishedEvents` can observe an event even if the transaction later rolls back. Therefore, concluding "the event was published" and "the source data committed successfully" require two distinct checks.
 
-## 5. Test đối chiếu payload với dữ liệu nguồn
+## 5. Tests Reconciling Payload Against Source Data
 
-Đặt lớp `OrderPayloadAssertionsTests.java` trong `src/test/java/com/example/shop/orders`:
+Place `OrderPayloadAssertionsTests.java` in `src/test/java/com/example/shop/orders`:
 
 ```java
 package com.example.shop.orders;
@@ -300,7 +300,7 @@ class OrderPayloadAssertionsTests {
     void eventPayloadMatchesFixtureAndPersistedOrder(
             PublishedEvents events) {
 
-        // Given: tạo nguồn dữ liệu độc lập với service.
+        // Given: create source data independently of the service.
         UUID expectedOrderId = UUID.randomUUID();
         UUID expectedCustomerId = UUID.randomUUID();
         BigDecimal expectedAmount = new BigDecimal("125000.00");
@@ -312,10 +312,10 @@ class OrderPayloadAssertionsTests {
                 expectedAmount,
                 expectedCurrency));
 
-        // When: service tải entity và chuyển sang PAID.
+        // When: service loads the entity and transitions it to PAID.
         orderPaymentService.pay(expectedOrderId);
 
-        // Then (1): dữ liệu đã lưu đúng với fixture và nghiệp vụ.
+        // Then (1): persisted data matches fixture and business rules.
         PurchaseOrder persisted = orders.findById(expectedOrderId)
                 .orElseThrow();
         assertThat(persisted.getId()).isEqualTo(expectedOrderId);
@@ -328,12 +328,12 @@ class OrderPayloadAssertionsTests {
         assertThat(persisted.getStatus())
                 .isEqualTo(OrderStatus.PAID);
 
-        // Then (2): tìm đúng event bằng khóa tương quan.
+        // Then (2): find the exact event using the correlation key.
         var matchingEvents = events.ofType(OrderPaid.class)
                 .matching(event ->
                         expectedOrderId.equals(event.orderId()));
 
-        // Then (3): payload khớp fixture VÀ entity sau xử lý.
+        // Then (3): payload matches fixture AND post-processing entity.
         assertThat(matchingEvents)
                 .hasSize(1)
                 .allSatisfy(event -> {
@@ -400,31 +400,31 @@ class OrderPayloadAssertionsTests {
 }
 ```
 
-### 5.1. Vì sao cần cả `hasSize(1)` và `allSatisfy(…)`?
+### 5.1. Why Are Both `hasSize(1)` and `allSatisfy(…)` Needed?
 
-- `hasSize(1)` khẳng định **đúng một** `OrderPaid` với `orderId` mong đợi. Nếu event bị thiếu hoặc bị phát trùng, test fail.
-- `allSatisfy(…)` kiểm tra mọi trường của từng event đã lọc. Nếu phát đúng một event nhưng `amount`, `currency` hoặc `customerId` sai, test fail.
-- Nếu **chỉ** dùng `allSatisfy(…)` trên tập rỗng, phép kiểm có thể pass do không có phần tử nào vi phạm. Do đó không bỏ assertion về sự hiện diện hoặc số lượng.
+- `hasSize(1)` asserts **exactly one** `OrderPaid` with the expected `orderId`. If the event is missing or published twice, the test fails.
+- `allSatisfy(…)` checks every field of each filtered event. If exactly one event is published but `amount`, `currency`, or `customerId` is wrong, the test fails.
+- If you **only** use `allSatisfy(…)` on an empty set, the check can pass because no element violates the predicate. Therefore, never omit the presence or count assertion.
 
-### 5.2. Vì sao cần đọc lại repository?
+### 5.2. Why Reload from the Repository?
 
-`PublishedEvents` chỉ cho biết dữ liệu mà event mang theo. Nó không tự khẳng định transaction đã commit hoặc entity đã đổi sang trạng thái `PAID`. Đọc lại `OrderRepository` sau khi lời gọi service hoàn tất giúp xác minh tầng persistence.
+`PublishedEvents` only tells you what data the event carried. It does not by itself assert that the transaction committed or that the entity changed to `PAID`. Reloading `OrderRepository` after the service call completes verifies the persistence layer.
 
-Test đang dùng service `@Transactional` và không đặt `@Transactional` ở toàn bộ phương thức test. Điều này giúp khi `pay(…)` trả về thành công, transaction của service thông thường đã commit, rồi repository được đọc trong một lời gọi mới. Nếu dự án cấu hình transaction bao ngoài test, rollback tự động hoặc xử lý bất đồng bộ, cần chủ động xác định ranh giới commit và cách kiểm tra dữ liệu.
+The test uses a `@Transactional` service without putting `@Transactional` on the entire test method. This ensures that when `pay(…)` returns normally, the service transaction has typically committed, and the repository is queried in a fresh call. If your project wraps tests in an outer transaction with automatic rollback or uses asynchronous processing, explicitly identify the commit boundary and how data is inspected.
 
-Một phép so sánh payload với repository chỉ có giá trị khi hiểu rõ **thời điểm đọc**. Event mô tả một thay đổi đã xảy ra ở thời điểm T, còn entity có thể tiếp tục thay đổi tại T+1. Không nên giả định event lịch sử luôn bằng trạng thái mới nhất của entity.
+Comparing a payload against a repository is only valid when you understand **read timing**. An event describes a change that occurred at time T, whereas the entity may continue changing at T+1. Do not assume a historical event always matches the entity's latest state.
 
-### 5.3. Vì sao test giữ fixture kỳ vọng độc lập?
+### 5.3. Why Does the Test Keep an Independent Expected Fixture?
 
-Giả sử một lập trình viên vô tình sửa cả logic lưu trữ và logic phát event để cùng lấy `customerId` của một đơn khác. Nếu chỉ so `event.customerId()` với `persisted.customerId`, test vẫn pass. Assertion thứ ba với `expectedCustomerId` từ fixture khiến test phát hiện lỗi.
+Suppose a developer accidentally changes both persistence logic and event-publishing logic to pull `customerId` from another order. If the test only compares `event.customerId()` against `persisted.customerId`, it will still pass. The third assertion against `expectedCustomerId` from the fixture makes the test catch the bug.
 
-Việc kiểm tra theo **hai nguồn kỳ vọng độc lập** đặc biệt hữu ích với dữ liệu tài chính, danh tính khách hàng, trạng thái bảo mật và các trường đã trải qua biến đổi nghiệp vụ.
+Verifying against **two independent sources of expectation** is especially valuable for financial data, customer identities, security state, and fields that undergo business transformations.
 
-## 6. Lọc đúng event trước khi so payload
+## 6. Filter the Exact Event Before Checking Payload
 
-Nếu một test phát nhiều event, đừng chọn event đầu tiên một cách tùy ý. `PublishedEvents` có thể chứa các event từ những hành động khác nhau trong cùng phương thức test.
+If a test publishes multiple events, do not arbitrarily pick the first one. `PublishedEvents` may hold events from different actions within the same test method.
 
-Ví dụ, test kích hoạt thanh toán cho đơn A và B:
+For example, a test triggers payment for orders A and B:
 
 ```java
 orderPaymentService.pay(orderA);
@@ -440,52 +440,52 @@ assertThat(eventsForB).hasSize(1);
 assertThat(events.ofType(OrderPaid.class)).hasSize(2);
 ```
 
-Đoạn mã giả định cả hai đơn đã được chuẩn bị trong repository và các biến `orderA`, `orderB`, `orderPaymentService`, `events` có sẵn trong test. Hai assertion riêng theo ID đảm bảo không xảy ra trường hợp “đơn A phát hai event, đơn B không có event” nhưng tổng số vẫn bằng 2.
+This snippet assumes both orders have been prepared in the repository and that `orderA`, `orderB`, `orderPaymentService`, and `events` are available in the test. Two separate per-ID assertions prevent a case where "order A emits two events, order B emits none" while the total still equals 2.
 
-Không lọc bằng một trường quá rộng như `currency == "VND"` khi có nhiều đơn cùng tiền tệ. Trường có tính phân biệt cao như `orderId` giúp assertion gắn với chính giao dịch mà test đã kích hoạt.
+Do not filter by an overly broad field such as `currency == "VND"` when multiple orders share the same currency. A highly selective field like `orderId` ties the assertion to the exact transaction the test triggered.
 
-## 7. Kỹ thuật kiểm tra từng kiểu dữ liệu payload
+## 7. Techniques for Checking Each Payload Data Type
 
-| Kiểu dữ liệu | Cách so sánh gợi ý | Lưu ý |
+| Data type | Recommended comparison | Note |
 | --- | --- | --- |
-| `UUID` / `String` | `isEqualTo(expected)` hoặc `expected.equals(actual)` | Không dùng `==` với object |
-| `enum` | `isEqualTo(OrderStatus.PAID)` | So đúng trạng thái nghiệp vụ |
-| `BigDecimal` | `isEqualByComparingTo(expected)` | So giá trị số, không ép bằng scale |
-| `Instant` / `OffsetDateTime` | So với `Clock` cố định hoặc khoảng thời gian hợp lý | Tránh kỳ vọng chính xác theo đồng hồ máy |
-| Danh sách item | So nội dung theo khóa hoặc theo thứ tự nếu hợp đồng có quy định | Không giả định ordering nếu nguồn không bảo đảm |
-| DTO lồng nhau | `extracting(…)`, `satisfies(…)` hoặc `usingRecursiveComparison()` | Chỉ so những trường thuộc hợp đồng |
-| Dữ liệu đã chuẩn hóa | So với kết quả áp dụng quy tắc nghiệp vụ độc lập | Ví dụ chuẩn hóa mã tiền, mã vùng, thuế suất |
+| `UUID` / `String` | `isEqualTo(expected)` or `expected.equals(actual)` | Never use `==` on objects |
+| `enum` | `isEqualTo(OrderStatus.PAID)` | Verify the exact business status |
+| `BigDecimal` | `isEqualByComparingTo(expected)` | Compares numeric value without enforcing scale |
+| `Instant` / `OffsetDateTime` | Compare against a fixed `Clock` or reasonable time window | Avoid exact expectations against system clock |
+| Item lists | Compare content by key or by order if required by contract | Do not assume ordering if source does not guarantee it |
+| Nested DTOs | `extracting(…)`, `satisfies(…)`, or `usingRecursiveComparison()` | Only compare fields belonging to the contract |
+| Normalized data | Compare against independently applied business rules | E.g., currency code normalization, region codes, tax rates |
 
-### 7.1. BigDecimal: giá trị và scale
+### 7.1. BigDecimal: Numeric Value and Scale
 
-`new BigDecimal("125000.0").equals(new BigDecimal("125000.00"))` là `false` vì scale khác nhau. Nhưng:
+`new BigDecimal("125000.0").equals(new BigDecimal("125000.00"))` is `false` because their scales differ. However:
 
 ```java
 assertThat(new BigDecimal("125000.0"))
         .isEqualByComparingTo(new BigDecimal("125000.00"));
 ```
 
-Assertion trên pass vì so giá trị số. Khi scale cũng là một phần hợp đồng serialization hoặc định dạng kế toán, cần assert riêng scale hoặc cách chuẩn hóa được quy định; không tự bỏ qua scale trong mọi tình huống.
+This assertion passes because it compares numeric value. When scale itself is part of the serialization or accounting format contract, assert scale or the prescribed normalization explicitly; do not blindly ignore scale in every situation.
 
-### 7.2. Thời gian và dữ liệu biến đổi
+### 7.2. Time and Derived Data
 
-Nếu `OrderPaid` có `occurredAt`, đừng kiểm tra bằng `Instant.now()` gọi sau khi event đã phát: việc hai lần đọc đồng hồ khác nhau khiến test dao động. Hướng tốt hơn là inject `java.time.Clock` vào publisher, dùng `Clock.fixed(…)` trong test và so với `Instant` cố định.
+If `OrderPaid` includes `occurredAt`, do not check it with `Instant.now()` called after the event was published: two different clock reads make the test flaky. A better approach is injecting `java.time.Clock` into the publisher, using `Clock.fixed(…)` in tests, and comparing against the fixed `Instant`.
 
-Với các biến đổi như giảm giá, thuế hoặc quy đổi tiền tệ, hãy viết expectation dựa trên **quy tắc đã định nghĩa**. Nếu service và test cùng gọi một hàm tính sai mà không có kỳ vọng độc lập, test có thể bỏ lọt lỗi logic.
+For transformations such as discounts, taxes, or currency conversions, write expectations based on **defined rules**. If both the service and the test call the same buggy calculation helper without an independent expectation, the test can let logic bugs slip through.
 
-### 7.3. Giá trị `null` và thông tin nhạy cảm
+### 7.3. `null` Values and Sensitive Data
 
-Không mặc định mọi field `null` là hợp lệ. Nếu hợp đồng quy định `customerId` luôn tồn tại, hãy assert `isNotNull()` hoặc `isEqualTo(expectedCustomerId)`. Ngược lại, không đưa mật khẩu, token, thông tin thanh toán nhạy cảm hay toàn bộ entity vào event chỉ để test tiện; payload nên chứa dữ liệu tối thiểu mà module tiêu thụ cần.
+Do not treat `null` fields as valid by default. If the contract states `customerId` must always be present, assert `isNotNull()` or `isEqualTo(expectedCustomerId)`. Conversely, do not include passwords, tokens, sensitive payment credentials, or entire entities in an event merely for test convenience; the payload should contain the minimal data needed by consuming modules.
 
-## 8. Payload là snapshot, không phải tham chiếu tới entity có thể thay đổi
+## 8. Payloads Are Snapshots, Not References to Mutable Entities
 
-Hãy xem hai cách công bố sau:
+Compare these two publishing approaches:
 
 ```java
-// Không nên: event mang thẳng entity mutable/JPA proxy.
+// Avoid: event directly carries a mutable entity/JPA proxy.
 publisher.publishEvent(new OrderPaidEntityEvent(order));
 
-// Nên: event mang snapshot của các trường hợp đồng.
+// Prefer: event carries a snapshot of the contract fields.
 publisher.publishEvent(new OrderPaid(
         order.getId(),
         order.getCustomerId(),
@@ -494,98 +494,98 @@ publisher.publishEvent(new OrderPaid(
         order.getStatus()));
 ```
 
-Khi event giữ nguyên tham chiếu đến entity và entity bị sửa sau publish, listener có thể đọc một phiên bản dữ liệu khác so với thời điểm event được tạo. Điều này còn tạo coupling qua các entity/lazy relationship giữa module. Snapshot giúp việc đối chiếu payload rõ ràng, dễ serialize và thuận tiện cho consumer độc lập.
+When an event retains a reference to an entity and the entity is modified after publishing, a listener can read a different version of the data than existed when the event was created. This also creates coupling through entity/lazy relationships across modules. Snapshots make payload reconciliation clear, easy to serialize, and convenient for independent consumers.
 
-Một snapshot phù hợp nên:
+A good snapshot should:
 
-1. Gồm các trường nghiệp vụ có ý nghĩa với consumer, có quy ước tên và đơn vị đo rõ ràng.
-2. Dùng kiểu dữ liệu ổn định và có thể kiểm tra độc lập.
-3. Chỉ phản ánh những thay đổi đã được xác định bởi nghiệp vụ tại thời điểm phát.
-4. Được version hóa hoặc có chiến lược tương thích khi hợp đồng payload cần thay đổi.
+1. Include domain fields meaningful to consumers, with clear naming and unit conventions.
+2. Use stable data types that can be verified independently.
+3. Reflect only changes confirmed by business rules at publish time.
+4. Be versioned or have a compatibility strategy when the payload contract needs to evolve.
 
-Tính bất biến của `record` ngăn gán lại tham chiếu field, nhưng nếu field tham chiếu đến đối tượng mutable (ví dụ `List` có thể sửa), vẫn cần defensive copy. `UUID`, `String`, `BigDecimal` và `enum` trong `OrderPaid` là lựa chọn ổn định cho ví dụ này.
+The immutability of a `record` prevents reassigning field references, yet if a field references a mutable object (such as a modifiable `List`), a defensive copy is still required. `UUID`, `String`, `BigDecimal`, and `enum` in `OrderPaid` are stable choices for this example.
 
-## 9. Phân biệt kiểm thử payload với listener và transaction
+## 9. Distinguishing Payload Testing from Listeners and Transactions
 
-`PublishedEvents` được dùng để xác minh **event đã được phát và dữ liệu event mang theo**. Nó không khẳng định một listener khác đã xử lý xong event hoặc rằng Event Publication Registry đã đánh dấu publication hoàn tất.
+`PublishedEvents` is used to verify **that an event was published and what data it carried**. It does not assert that another listener finished processing the event or that the Event Publication Registry marked the publication completed.
 
-| Câu hỏi | Cách kiểm chứng phù hợp |
+| Question | Appropriate verification |
 | --- | --- |
-| `OrderPaymentService` có phát đúng `OrderPaid`? | `PublishedEvents.ofType(OrderPaid.class)` |
-| Payload có đúng ID, tiền, trạng thái? | `matching(…)`, `hasSize(1)`, `allSatisfy(…)` |
-| Đơn đã lưu `PAID` sau nghiệp vụ? | Đọc lại `OrderRepository` ở ranh giới transaction phù hợp |
-| Listener `AFTER_COMMIT` đã lập hóa đơn? | Test tích hợp, kiểm tra invoice sau commit |
-| Listener bất đồng bộ đã hoàn tất? | `Scenario` hoặc điều kiện chờ side effect |
-| Publication đã được registry theo dõi/hoàn tất? | Kiểm thử Event Publication Registry và cấu hình listener liên quan |
-| Module có phụ thuộc sai vào nội bộ module khác? | `ApplicationModules.verify()` |
+| Did `OrderPaymentService` publish `OrderPaid`? | `PublishedEvents.ofType(OrderPaid.class)` |
+| Does the payload have the right ID, amount, status? | `matching(…)`, `hasSize(1)`, `allSatisfy(…)` |
+| Was the order saved as `PAID` after the operation? | Reload `OrderRepository` across an appropriate transaction boundary |
+| Did the `AFTER_COMMIT` listener issue an invoice? | Integration test checking the invoice after commit |
+| Did the asynchronous listener finish? | `Scenario` or wait condition for side effects |
+| Was the publication tracked/completed by the registry? | Event Publication Registry tests and related listener configuration |
+| Does the module improperly depend on internals of another module? | `ApplicationModules.verify()` |
 
-Đặc biệt, khi `@TransactionalEventListener(phase = AFTER_COMMIT)` được sử dụng, việc listener chạy phụ thuộc vào commit. Một test mặc định rollback transaction có thể vẫn thấy event trong `PublishedEvents` nhưng listener `AFTER_COMMIT` chưa chạy. Muốn kiểm chứng kết quả listener, hãy dùng transaction thật có commit và test trạng thái sau đó.
+In particular, when `@TransactionalEventListener(phase = AFTER_COMMIT)` is used, listener execution depends on commit. A test that rolls back its transaction by default may still see the event in `PublishedEvents` even though the `AFTER_COMMIT` listener never ran. To verify listener outcomes, use a real committing transaction and inspect the state afterward.
 
-### 9.1. Published event trước rollback
+### 9.1. Events Published Before Rollback
 
-Giả sử service phát `OrderPaid` rồi có lỗi khiến transaction rollback. Một event vẫn có thể được bộ ghi nhận trong test quan sát vì `publishEvent(…)` đã được gọi, trong khi database không lưu trạng thái `PAID`. Không nên suy ra transaction thành công chỉ vì `PublishedEvents` chứa event.
+Suppose the service publishes `OrderPaid` and then an error causes the transaction to roll back. An event may still be observed by the test capturer because `publishEvent(…)` was already called, while the database does not save the `PAID` status. Never infer transaction success solely because `PublishedEvents` contains the event.
 
-Nếu yêu cầu hệ thống là **chỉ công bố sự kiện có ý nghĩa cho consumer sau khi commit**, cần thiết kế cơ chế event theo transaction, listener phase phù hợp hoặc publication registry/outbox theo kiến trúc. Kiểm thử payload và kiểm thử giao dịch phải được tổ chức để phát hiện hai lớp lỗi này.
+If the system requirement is **to publish events meaningful to consumers only after commit**, design transaction-aware event mechanisms, suitable listener phases, or a publication registry/outbox per your architecture. Payload tests and transaction tests must be structured to catch both classes of bugs.
 
-### 9.2. Payload qua message broker
+### 9.2. Payloads Over a Message Broker
 
-Một Spring application event cũng chưa chắc là message đã được gửi thành công qua Kafka/RabbitMQ hay transport khác. Nếu downstream sử dụng bản serialized, cần kiểm thử thêm mapping từ domain event sang message DTO, schema compatibility, key, header và định dạng số/ thời gian; các assertion trên `PublishedEvents` chỉ xem object Java tại phía phát.
+A Spring application event also does not guarantee that a message was successfully sent over Kafka/RabbitMQ or another transport. If downstream consumers rely on a serialized representation, also test mapping from domain event to message DTO, schema compatibility, keys, headers, and numeric/time formatting; assertions on `PublishedEvents` only inspect Java objects on the publishing side.
 
-## 10. Lỗi thường gặp và cách chẩn đoán
+## 10. Common Pitfalls and Diagnostics
 
-| Hiện tượng | Nguyên nhân khả dĩ | Cách sửa |
+| Symptom | Possible cause | How to fix |
 | --- | --- | --- |
-| Test pass dù event mang sai `customerId` | Chỉ kiểm tra `ofType` và số lượng | Assert field với fixture kỳ vọng và repository |
-| Event sai tiền nhưng so event với entity vẫn pass | Cùng một lỗi biến đổi xuất hiện ở cả hai nơi | Bổ sung oracle độc lập từ quy tắc/fixture |
-| Test pass dù không có event | Chỉ gọi `allSatisfy` trên tập rỗng | Thêm `hasSize(1)` |
-| Test đọc event của đơn khác | Không lọc theo khóa tương quan | Dùng `matching(e -> expectedOrderId.equals(e.orderId()))` |
-| So `BigDecimal` cho kết quả không mong đợi | Dùng `equals` với scale khác nhau | Dùng `isEqualByComparingTo` khi hợp đồng chỉ so giá trị số |
-| Payload đúng nhưng DB vẫn `NEW` | Transaction rollback/chưa commit, hoặc logic persistence sai | Xác định ranh giới transaction, đọc repository lại |
-| Payload thay đổi khi sửa entity | Event giữ tham chiếu tới entity mutable | Phát record/DTO snapshot |
-| Test dao động vì timestamp | So với `Instant.now()` trong thời điểm khác | Inject `Clock` có thể điều khiển |
-| Test event pass nhưng hóa đơn chưa tạo | Listener async hoặc `AFTER_COMMIT` chưa xong | Dùng `Scenario` và assertion kết quả của listener |
+| Test passes even with wrong `customerId` in event | Only checked `ofType` and count | Assert fields against expected fixture and repository |
+| Event has wrong amount yet event-vs-entity comparison passes | Same transformation bug appears in both places | Add an independent oracle from rules/fixture |
+| Test passes when no events exist | Only called `allSatisfy` on an empty set | Add `hasSize(1)` |
+| Test reads event from a different order | Did not filter by correlation key | Use `matching(e -> expectedOrderId.equals(e.orderId()))` |
+| `BigDecimal` comparison gives unexpected result | Used `equals` with different scales | Use `isEqualByComparingTo` when contract compares numeric value |
+| Payload is right but DB is still `NEW` | Transaction rolled back / not committed, or broken persistence logic | Check transaction boundaries, reload repository |
+| Payload mutates when entity is edited | Event holds reference to mutable entity | Publish a snapshot record/DTO |
+| Test flakes on timestamp | Compared against `Instant.now()` at a different moment | Inject a controllable `Clock` |
+| Event test passes but invoice not created | Async or `AFTER_COMMIT` listener not finished | Use `Scenario` and assertions on listener outcomes |
 
-## 11. Bài thực hành
+## 11. Hands-on Exercise
 
-Từ bộ ví dụ `PurchaseOrder` / `OrderPaid` ở trên:
+Using the `PurchaseOrder` / `OrderPaid` example above:
 
-1. **Đúng payload:** tạo đơn VND có `total = 125000.00`, chuyển sang `PAID`, khẳng định duy nhất một `OrderPaid` khớp với fixture và repository.
-2. **Sai customer:** cố ý sửa publisher để dùng một `UUID.randomUUID()` thay cho `order.getCustomerId()`. Xác minh test fail, rồi hoàn tác.
-3. **Sai tiền:** cố ý thêm `BigDecimal.ONE` vào `amount` của event, nhưng giữ database đúng. Test phải chỉ ra trường `amount` sai.
-4. **Sai trạng thái:** chuyển dòng tạo snapshot lên trước `order.markPaid()`. Test phải phát hiện `event.status() == NEW` trong khi expected và database là `PAID`.
-5. **Nhánh lỗi:** dùng đơn có `total = 0`; kiểm tra transaction không đổi trạng thái và không phát `OrderPaid`.
-6. **Hai đơn:** gọi thanh toán cho hai đơn khác ID, assert đúng một event cho mỗi ID, không nhầm khách hàng hoặc tiền giữa hai đơn.
-7. **Giao dịch và listener:** nếu dự án có listener `AFTER_COMMIT`, thêm test tích hợp xác minh hóa đơn được tạo sau commit, dùng điều kiện chờ khi listener chạy bất đồng bộ.
+1. **Correct payload:** create a VND order with `total = 125000.00`, transition it to `PAID`, and assert a single `OrderPaid` matching both the fixture and the repository.
+2. **Wrong customer:** intentionally modify the publisher to use `UUID.randomUUID()` instead of `order.getCustomerId()`. Verify the test fails, then revert.
+3. **Wrong amount:** intentionally add `BigDecimal.ONE` to the event's `amount` while keeping the database accurate. The test must pinpoint the wrong `amount` field.
+4. **Wrong status:** move snapshot creation above `order.markPaid()`. The test must catch `event.status() == NEW` while expected and database are `PAID`.
+5. **Error branch:** use an order with `total = 0`; verify the transaction does not change state and does not publish `OrderPaid`.
+6. **Two orders:** invoke payment for two orders with different IDs, asserting exactly one event per ID without mixing customers or amounts between them.
+7. **Transactions and listeners:** if your project has an `AFTER_COMMIT` listener, add an integration test verifying the invoice is created after commit, using a wait condition if the listener runs asynchronously.
 
-**Tiêu chí hoàn thành:** mọi lỗi cố ý ở ID, customer, amount, status hoặc số lần phát đều làm ít nhất một test thất bại. Sau khi hoàn tác mã lỗi, bộ test pass với dữ liệu nguồn đúng.
+**Completion criteria:** every intentional bug in ID, customer, amount, status, or publication count fails at least one test. After reverting the buggy code, the test suite passes against accurate source data.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Knowledge Check
 
-**Câu 1.** `assertThat(events.ofType(OrderPaid.class)).hasSize(1)` đã chứng minh payload đúng chưa?
+**Question 1.** Does `assertThat(events.ofType(OrderPaid.class)).hasSize(1)` prove the payload is correct?
 
-**Trả lời:** Chưa. Nó chỉ kiểm tra số event thuộc loại `OrderPaid`. Cần lọc theo `orderId` và assert các trường trong event.
+**Answer:** Not yet. It only checks the number of events of type `OrderPaid`. You need to filter by `orderId` and assert the event's fields.
 
-**Câu 2.** Vì sao chỉ so `event.amount()` với `persisted.total` vẫn có thể bỏ sót lỗi?
+**Question 2.** Why can comparing only `event.amount()` with `persisted.total` still miss bugs?
 
-**Trả lời:** Nếu cả hai cùng bị tính sai từ một lỗi chung, chúng vẫn bằng nhau. Nên xác minh thêm giá trị kỳ vọng độc lập từ fixture hoặc quy tắc giá.
+**Answer:** If both were miscalculated by the same shared bug, they would still be equal. You should also verify against an independent expected value from a fixture or pricing rule.
 
-**Câu 3.** Sau lời gọi service, `PublishedEvents` có `OrderPaid` nhưng database không lưu `PAID`. Có thể kết luận transaction đã commit không?
+**Question 3.** After a service call, `PublishedEvents` contains `OrderPaid`, yet the database does not have `PAID` saved. Can you conclude the transaction committed?
 
-**Trả lời:** Không. Event có thể đã được phát trước khi transaction rollback. Cần kiểm tra trạng thái persistence sau ranh giới commit.
+**Answer:** No. The event may have been published before the transaction rolled back. You must check persistence state across the commit boundary.
 
-**Câu 4.** Đưa thẳng JPA entity vào event có rủi ro gì?
+**Question 4.** What are the risks of putting a JPA entity directly inside an event?
 
-**Trả lời:** Event giữ dữ liệu mutable và có thể phụ thuộc persistence context/lazy relationship. Snapshot bất biến giúp hợp đồng rõ ràng, ổn định, ít coupling.
+**Answer:** The event holds mutable data and can depend on the persistence context or lazy relationships. Immutable snapshots keep contracts clear, stable, and loosely coupled.
 
-**Câu 5.** `ApplicationModules.verify()` thay thế test payload được không?
+**Question 5.** Can `ApplicationModules.verify()` replace payload testing?
 
-**Trả lời:** Không. Nó kiểm tra quy tắc phụ thuộc giữa các module ở cấp kiến trúc. Kiểm tra payload là kiểm thử hành vi runtime trong `@ApplicationModuleTest`. Hai loại test bổ sung cho nhau trong CI.
+**Answer:** No. It checks inter-module dependency rules at the architectural level. Payload verification is runtime behavior testing in `@ApplicationModuleTest`. Both test types complement each other in CI.
 
-## Kết luận
+## Conclusion
 
-Để kiểm tra payload và dữ liệu nguồn trong Spring Modulith, hãy chuẩn bị dữ liệu kỳ vọng rõ ràng, kích hoạt nghiệp vụ trong `@ApplicationModuleTest`, dùng `PublishedEvents` chọn đúng event theo loại và `orderId`, rồi kiểm tra **đúng một event** với các trường khớp fixture và trạng thái domain đã lưu. Đặt các assertion ở ranh giới transaction phù hợp và phân biệt publish event với xử lý listener. Kết hợp test payload với kiểm tra database, `Scenario` (khi cần chờ side effect) và `ApplicationModules.verify()` giúp quality gate CI ngăn đồng thời sai hợp đồng event, sai dữ liệu và vi phạm kiến trúc.
+To verify payloads and source data in Spring Modulith, prepare clear expected data, trigger business logic in `@ApplicationModuleTest`, use `PublishedEvents` to select the right event by type and `orderId`, and verify **exactly one event** whose fields match both the fixture and the persisted domain state. Place assertions at appropriate transaction boundaries and distinguish event publishing from listener processing. Combining payload tests with database checks, `Scenario` (when waiting for side effects), and `ApplicationModules.verify()` allows CI quality gates to prevent event contract errors, data bugs, and architectural violations simultaneously.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html)
 - [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html)

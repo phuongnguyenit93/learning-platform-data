@@ -1,58 +1,58 @@
-# Tách cấu hình directory khỏi logic nghiệp vụ trong Spring LDAP
+# Separating Directory Configuration from Business Logic in Spring LDAP
 
-Một ứng dụng dùng LDAP thường cần kết nối tới máy chủ thư mục, xác thực tài khoản dịch vụ, chọn base DN, tìm entry theo filter và chuyển dữ liệu thành đối tượng Java. Nếu tất cả công việc đó nằm trong một lớp nghiệp vụ, mỗi lần đổi LDAP server, cấu trúc OU, thông tin bind hoặc cơ chế TLS đều có nguy cơ kéo theo sửa logic và kiểm thử lại toàn bộ chức năng.
+An application using LDAP typically needs to connect to a directory server, authenticate a service account, pick a base DN, search entries by filter, and convert data into Java objects. If all of that lives inside a business class, every change to the LDAP server, OU structure, bind credentials, or TLS mechanism risks forcing business-logic edits and retesting the entire feature.
 
-Trong chương **JNDI và Spring** của module **Spring LDAP**, mục tiêu là xây dựng ranh giới rõ ràng: **cấu hình directory nằm ở tầng hạ tầng, thao tác LDAP nằm trong adapter, còn nghiệp vụ chỉ phụ thuộc vào một giao diện mô tả dữ liệu mình cần**. Spring LDAP cung cấp `ContextSource`, `LdapTemplate`, `LdapClient` và cơ chế ánh xạ đối tượng (ODM) để thực hiện ranh giới này trên nền JNDI.
+In the **JNDI and Spring** chapter of the **Spring LDAP** module, the goal is to establish a clean boundary: **directory configuration lives in the infrastructure layer, LDAP operations live in an adapter, and business logic depends only on an interface describing the data it needs**. Spring LDAP provides `ContextSource`, `LdapTemplate`, `LdapClient`, and Object-Directory Mapping (ODM) to enforce this boundary on top of JNDI.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt trách nhiệm của JNDI, `ContextSource`, `LdapTemplate` và service nghiệp vụ.
-- Đưa địa chỉ LDAP, bind DN, mật khẩu, base DN và nhánh dữ liệu vào cấu hình ngoài code.
-- Thiết kế một giao diện `EmployeeDirectory` để nghiệp vụ không phụ thuộc trực tiếp vào LDAP.
-- Viết adapter dùng `LdapTemplate`, filter builder và mapping dữ liệu.
-- Kiểm thử service bằng fake/mocking mà không cần LDAP server; kiểm thử adapter riêng trên một directory thử nghiệm.
-- Quản lý thay đổi giữa các môi trường, TLS, quyền bind, lỗi kết nối và cấu trúc DN mà không làm rối nghiệp vụ.
+- Distinguish the responsibilities of JNDI, `ContextSource`, `LdapTemplate`, and business services.
+- Externalize LDAP addresses, bind DN, password, base DN, and data branches outside code.
+- Design an `EmployeeDirectory` interface so business logic does not depend directly on LDAP.
+- Write an adapter using `LdapTemplate`, query/filter builders, and data mapping.
+- Unit-test services with fakes/mocks without needing an LDAP server, while integration-testing the adapter separately against a test directory.
+- Handle environment changes, TLS, bind permissions, connection errors, and DN structures without cluttering business logic.
 
-## 1. Vì sao cần tách cấu hình directory?
+## 1. Why Separate Directory Configuration?
 
-Giả sử tính năng hiển thị hồ sơ nhân viên có yêu cầu đơn giản: “Tìm tài khoản theo `uid` và trả tên hiển thị cùng các địa chỉ email”. Trong thực tế, truy vấn còn phụ thuộc:
+Suppose an employee profile display feature has a simple requirement: "Look up an account by `uid` and return the display name along with email addresses." In practice, the query also depends on:
 
-| Thông tin hạ tầng | Ví dụ | Tần suất/nguồn thay đổi |
+| Infrastructure Detail | Example | Change Frequency / Source |
 | --- | --- | --- |
-| LDAP endpoint | `ldaps://ldap.example.org:636` | Theo môi trường, chuyển server hoặc failover |
-| Bind DN | `cn=app-reader,ou=service,dc=example,dc=org` | Theo tài khoản dịch vụ |
-| Bind credential | Mật khẩu hoặc secret của service account | Xoay vòng bí mật, triển khai |
-| ContextSource base | `dc=example,dc=org` | Theo cấu trúc directory |
-| Nhánh tìm người dùng | `ou=people` | Theo cách tổ chức OU |
-| Kết nối/TLS | LDAPS hoặc StartTLS, truststore, timeout | Theo chính sách vận hành |
-| Quyền truy cập | Chỉ được đọc `uid`, `cn`, `displayName`, `mail` | ACL trên LDAP server |
+| LDAP endpoint | `ldaps://ldap.example.org:636` | Per environment, server migration, or failover |
+| Bind DN | `cn=app-reader,ou=service,dc=example,dc=org` | Per service account |
+| Bind credential | Password or secret of the service account | Secret rotation, deployment |
+| ContextSource base | `dc=example,dc=org` | Per directory structure |
+| User search branch | `ou=people` | Per OU organization |
+| Connection/TLS | LDAPS or StartTLS, truststore, timeouts | Per operational policy |
+| Access permissions | Read access limited to `uid`, `cn`, `displayName`, `mail` | ACLs on the LDAP server |
 
-Những thông tin đó **không phải quy tắc nghiệp vụ** “đọc hồ sơ nhân viên”. Đặt chúng rải rác trong lớp service gây ra các vấn đề:
+None of these are **business rules** for "reading an employee profile". Scattering them inside service classes causes several issues:
 
-1. Đổi môi trường làm phải biên dịch hoặc sửa code thay vì cập nhật cấu hình.
-2. Một số lớp sử dụng base DN này, lớp khác dùng base DN khác; truy vấn cho kết quả thiếu hoặc sai nhánh.
-3. Mật khẩu và URL nội bộ dễ bị đưa vào repository, log hoặc thông báo lỗi.
-4. Service phải khởi tạo và đóng `DirContext`, bắt `NamingException`, xử lý escape filter; code nghiệp vụ khó đọc.
-5. Bài unit test đơn giản cũng phải dựng LDAP server hoặc mock các API hạ tầng sâu.
+1. Switching environments requires recompiling or editing code instead of updating configuration.
+2. Different classes use different base DNs, leading to missing results or queries against the wrong branch.
+3. Passwords and internal URLs easily leak into repositories, logs, or error messages.
+4. Services have to open and close `DirContext`, catch `NamingException`, and escape filters, obscuring business logic.
+5. Even simple unit tests must spin up an LDAP server or mock low-level infrastructure APIs.
 
-**Mục tiêu tách lớp** là chuyển những việc này tới nơi có trách nhiệm phù hợp, đồng thời giữ yêu cầu nghiệp vụ có ý nghĩa rõ ràng, ví dụ `findByUid(uid)`.
+**The goal of layering** is to move these concerns to components with the right responsibility while keeping business requirements clear and expressive, such as `findByUid(uid)`.
 
-## 2. Phân chia vai trò: JNDI, Spring LDAP và nghiệp vụ
+## 2. Dividing Roles: JNDI, Spring LDAP, and Business Logic
 
-**JNDI (Java Naming and Directory Interface)** là API Java cho dịch vụ tên/thư mục. Với LDAP, nó cung cấp các lớp như `DirContext`, `SearchControls`, `Attributes` và `NamingException`. Nếu dùng JNDI trực tiếp, ứng dụng phải quản lý kết nối/context, thông số môi trường và nhiều chi tiết truy vấn.
+**JNDI (Java Naming and Directory Interface)** is Java's API for naming and directory services. For LDAP, it supplies classes such as `DirContext`, `SearchControls`, `Attributes`, and `NamingException`. Using JNDI directly forces the application to manage connections/contexts, environment parameters, and low-level query mechanics.
 
-**Spring LDAP** xây thêm lớp trừu tượng trên JNDI:
+**Spring LDAP** builds higher-level abstractions over JNDI:
 
-| Thành phần | Trách nhiệm chính | Nên đặt ở đâu? |
+| Component | Primary Responsibility | Where Should It Live? |
 | --- | --- | --- |
-| `ContextSource` / `LdapContextSource` | Cấu hình, tạo LDAP context để thao tác; quản lý base, endpoint, bind và môi trường JNDI | Cấu hình hạ tầng |
-| `LdapTemplate` | Thực thi lookup/search/bind/modify; quản lý vòng đời context và chuyển đổi lỗi theo Spring LDAP | LDAP adapter/repository |
-| `LdapClient` | API client ở các phiên bản Spring LDAP hỗ trợ, dùng để diễn đạt thao tác directory | LDAP adapter |
-| ODM | Ánh xạ entry và attribute sang đối tượng Java | LDAP adapter/model hạ tầng |
-| `EmployeeDirectory` | Hợp đồng nghiệp vụ cần đọc dữ liệu gì | Giao diện của ứng dụng |
-| `EmployeeService` | Quy tắc nghiệp vụ dựa trên hồ sơ nhân viên | Tầng service |
+| `ContextSource` / `LdapContextSource` | Configures and creates LDAP contexts; manages base, endpoint, bind, and JNDI environment | Infrastructure configuration |
+| `LdapTemplate` | Executes lookup/search/bind/modify; manages context lifecycles and translates errors to Spring LDAP exceptions | LDAP adapter/repository |
+| `LdapClient` | Client API in supported Spring LDAP versions for expressing directory operations | LDAP adapter |
+| ODM | Maps entries and attributes to Java objects | LDAP adapter / infrastructure model |
+| `EmployeeDirectory` | Business contract specifying what data needs to be read | Application interface |
+| `EmployeeService` | Business rules operating on employee profiles | Service layer |
 
-Một cách tổ chức dependency:
+One way to organize dependencies:
 
 ```mermaid
 flowchart TD
@@ -66,15 +66,15 @@ flowchart TD
     H --> D
 ```
 
-**Hướng phụ thuộc của code:** service biết `EmployeeDirectory`; adapter hiện thực giao diện đó và biết Spring LDAP. Nhờ vậy service không cần biết DN đầy đủ, port, mật khẩu, filter hay `DirContext`.
+**Dependency direction:** the service knows `EmployeeDirectory`; the adapter implements that interface and knows Spring LDAP. Thus the service knows nothing about full DNs, ports, passwords, filters, or `DirContext`.
 
-Điều này không đồng nghĩa che giấu hoàn toàn lỗi hạ tầng: ứng dụng vẫn cần biết truy vấn thất bại khi server không sẵn sàng. Tuy nhiên, việc **dịch lỗi và quyết định chính sách xử lý** có thể được bố trí ở ranh giới rõ ràng thay vì xen trong từng quy tắc nghiệp vụ.
+This does not mean hiding infrastructure errors completely: the application still needs to know when a query fails because the server is unavailable. However, **error translation and handling policies** can be placed at a clean boundary rather than interleaved into every business rule.
 
-## 3. Cấu hình LDAP bằng Spring Boot
+## 3. Configuring LDAP with Spring Boot
 
-Ví dụ sau giả định Spring Boot có hỗ trợ tự cấu hình Spring LDAP, và ứng dụng sử dụng bản Spring LDAP tương thích. Cần có dependency cung cấp Spring LDAP và phần auto-configuration tương ứng (chẳng hạn Spring Boot starter cho LDAP data). Với Spring Framework không dùng Boot, có thể tạo `LdapContextSource` và `LdapTemplate` bằng Java configuration.
+The example below assumes Spring Boot supports Spring LDAP auto-configuration and the application uses a compatible Spring LDAP version. You need the dependencies providing Spring LDAP and its corresponding auto-configuration (such as the Spring Boot LDAP data starter). For plain Spring Framework without Boot, you can define `LdapContextSource` and `LdapTemplate` via Java configuration.
 
-Tệp `application.yml`:
+`application.yml` file:
 
 ```yaml
 spring:
@@ -88,33 +88,33 @@ directory:
   people-base: ${LDAP_PEOPLE_BASE:ou=people}
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `spring.ldap.urls` là endpoint của LDAP server. Ví dụ dùng LDAPS; thông tin thật do hạ tầng cung cấp.
-- `spring.ldap.base` là **base context** của các thao tác LDAP trong ứng dụng.
-- `spring.ldap.username` thường là **bind DN đầy đủ** dùng để xác thực service account; nó khác với DN tương đối dùng trong `LdapTemplate.search`.
-- `spring.ldap.password` được lấy từ biến môi trường hoặc secret store do môi trường triển khai cung cấp.
-- `directory.people-base` là cấu hình riêng của **ứng dụng**, biểu diễn nhánh người dùng **tương đối** với base context. Đây không phải thuộc tính cấu hình chuẩn của Spring LDAP; chúng ta sẽ tự bind nó vào một class.
+- `spring.ldap.urls` is the LDAP server endpoint. The example uses LDAPS; real endpoints are supplied by infrastructure.
+- `spring.ldap.base` is the **base context** for LDAP operations in the application.
+- `spring.ldap.username` is typically the **full bind DN** used to authenticate the service account; it differs from relative DNs passed to `LdapTemplate.search`.
+- `spring.ldap.password` comes from an environment variable or secret store supplied by the deployment environment.
+- `directory.people-base` is an **application-specific** setting representing the user branch **relative** to the base context. This is not a standard Spring LDAP property; we bind it into our own class.
 
-Với ví dụ trên, đường dẫn thật mà adapter tìm kiếm là:
+With the example above, the effective path queried by the adapter is:
 
 ```text
 ContextSource base: dc=example,dc=org
 Search base:        ou=people
-DN search base:     ou=people,dc=example,dc=org
+Search base DN:     ou=people,dc=example,dc=org
 ```
 
-Nếu cần chuyển người dùng sang `ou=staff,dc=example,dc=org` ở môi trường khác, ứng dụng có thể cập nhật `LDAP_PEOPLE_BASE=ou=staff` trong môi trường đó. Nhưng nếu cấu trúc entry, schema hoặc nhu cầu tìm kiếm đổi, code adapter và kiểm thử tích hợp vẫn có thể cần điều chỉnh. **Tách cấu hình không loại bỏ mọi thay đổi code.**
+If users move to `ou=staff,dc=example,dc=org` in another environment, the application can update `LDAP_PEOPLE_BASE=ou=staff` in that environment. However, if entry structure, schema, or query needs change, adapter code and integration tests may still require updates. **Separating configuration does not eliminate all code changes.**
 
-> Các giá trị `example.org` chỉ để minh họa. Trên hệ thống thật phải cấu hình chứng chỉ tin cậy và xác minh danh tính server cho TLS. Đừng chấp nhận mọi chứng chỉ hoặc chuyển sang LDAP không mã hóa để khắc phục lỗi kết nối.
+> The `example.org` values are for illustration only. Production systems must configure trusted certificates and verify server identity for TLS. Never accept all certificates or fall back to unencrypted LDAP to work around connection errors.
 
-## 4. Tổ chức code để nghiệp vụ không phụ thuộc LDAP
+## 4. Organizing Code So Business Logic Stays Independent of LDAP
 
-Ví dụ triển khai bằng Java 17 và Spring Boot 3+ dưới đây chia thành các file/lớp riêng. Mục đích là minh họa ranh giới các tầng. Giả định server có entry người dùng với `uid`, `displayName` và `mail`, và tài khoản bind có quyền đọc.
+The Java 17 and Spring Boot 3+ implementation below separates concerns into distinct files/classes to illustrate layer boundaries. It assumes the server holds user entries with `uid`, `displayName`, and `mail`, and the bind account has read permissions.
 
-### 4.1. Định nghĩa dữ liệu và hợp đồng nghiệp vụ
+### 4.1. Defining Data Models and Business Contracts
 
-Đầu tiên là đối tượng hồ sơ mà ứng dụng sử dụng:
+First is the profile record used by the application:
 
 ```java
 // DirectoryEmployee.java
@@ -129,7 +129,7 @@ public record DirectoryEmployee(
 ) {}
 ```
 
-Sau đó định nghĩa một giao diện mô tả thao tác cần thiết:
+Next, define an interface describing the required operation:
 
 ```java
 // EmployeeDirectory.java
@@ -142,11 +142,11 @@ public interface EmployeeDirectory {
 }
 ```
 
-Hợp đồng này **không** chứa `LdapTemplate`, `SearchControls`, `LdapName` hay `NamingException`. Nó nói lên điều nghiệp vụ cần: tìm hồ sơ theo mã đăng nhập. `Optional.empty()` biểu diễn trường hợp không tìm thấy; lỗi kết nối hoặc thiếu quyền **không nên âm thầm chuyển thành không tìm thấy**.
+This contract contains **no** `LdapTemplate`, `SearchControls`, `LdapName`, or `NamingException`. It expresses what the business needs: finding a profile by login ID. `Optional.empty()` represents "not found"; connectivity or permission failures **must not silently turn into not found**.
 
-### 4.2. Bind cấu hình nhánh thư mục vào class riêng
+### 4.2. Binding Directory Branch Configuration to a Dedicated Class
 
-Ta giữ cấu hình `directory.people-base` ở tầng tích hợp:
+Keep `directory.people-base` in the integration layer:
 
 ```java
 // DirectorySettings.java
@@ -158,7 +158,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 public record DirectorySettings(String peopleBase) {}
 ```
 
-Đăng ký class cấu hình:
+Register the configuration properties class:
 
 ```java
 // DirectoryConfiguration.java
@@ -172,11 +172,11 @@ import org.springframework.context.annotation.Configuration;
 public class DirectoryConfiguration {}
 ```
 
-Spring Boot bind `directory.people-base` vào `DirectorySettings.peopleBase()`. Với cấu hình khác nhau theo môi trường, giá trị này có thể thay đổi mà không phải sửa lớp service. Trong hệ thống lớn hơn, có thể thêm validation để từ chối cấu hình thiếu/rỗng hoặc nằm ngoài nhánh được phép trước khi ứng dụng nhận traffic.
+Spring Boot binds `directory.people-base` into `DirectorySettings.peopleBase()`. Across different environments, this value can vary without touching service classes. In larger systems, add validation to reject missing/blank values or out-of-scope branches before the application accepts traffic.
 
-### 4.3. Viết LDAP adapter bằng `LdapTemplate`
+### 4.3. Writing the LDAP Adapter with `LdapTemplate`
 
-Adapter là nơi biết thuộc tính LDAP, DN tương đối, filter và cách ánh xạ giá trị:
+The adapter is where LDAP attributes, relative DNs, filters, and value mapping live:
 
 ```java
 // SpringLdapEmployeeDirectory.java
@@ -240,19 +240,19 @@ public class SpringLdapEmployeeDirectory implements EmployeeDirectory {
 }
 ```
 
-Từng quyết định trong adapter có mục đích:
+Each decision in the adapter is intentional:
 
-1. `settings.peopleBase()` chọn nhánh tìm theo cấu hình, không viết cứng `ou=people` trong service.
-2. `where(...).is(...)` và `and(...).is(...)` tạo filter có giá trị được escape thông qua API query builder; không nối chuỗi từ `uid` bên ngoài.
-3. `getStringAttributes("mail")` giữ **toàn bộ giá trị email** khi `mail` là thuộc tính nhiều giá trị; không suy ra “email chính” từ thứ tự trả về.
-4. `displayName` là attribute LDAP riêng, có thể vắng mặt; adapter giữ `null` để tầng nghiệp vụ/giao diện quyết định fallback.
-5. Trả `Optional.empty()` khi không có entry; nếu nhiều entry khớp cùng `uid` trong phạm vi tìm, phát tín hiệu lỗi thay vì âm thầm lấy phần tử đầu tiên. DN có tính duy nhất, nhưng `uid` **không tự động được bảo đảm duy nhất trên toàn subtree**.
+1. `settings.peopleBase()` picks the search branch from configuration instead of hardcoding `ou=people` in services.
+2. `where(...).is(...)` and `and(...).is(...)` build a filter with values escaped via the query builder API rather than concatenating external `uid` strings.
+3. `getStringAttributes("mail")` preserves **all email values** when `mail` is multi-valued, without inferring a "primary email" from return order.
+4. `displayName` is a distinct LDAP attribute that may be absent; the adapter preserves `null` so the business/UI layer decides fallback behavior.
+5. Returns `Optional.empty()` when no entry exists; if multiple entries match the same `uid` within the search scope, it signals an error instead of silently picking the first item. DNs are unique, whereas `uid` **is not automatically guaranteed unique across an entire subtree**.
 
-Ví dụ này chủ ý đặt filter/ánh xạ trong adapter. Nếu LDAP server có nhánh người dùng khác hoặc dùng attribute thay thế cho `uid`, thay đổi cần tập trung tại tầng tích hợp và hợp đồng có thể giữ nguyên nếu ý nghĩa dữ liệu không đổi.
+This example deliberately keeps filters and mapping inside the adapter. If an LDAP server uses a different people branch or an alternative attribute for `uid`, changes stay localized to the integration layer while the contract remains intact if data semantics do not change.
 
-### 4.4. Nghiệp vụ chỉ gọi interface
+### 4.4. Business Services Call Only the Interface
 
-Lớp service không biết server, bind account, DN hoặc cách filter được xây:
+The service class knows nothing about servers, bind accounts, DNs, or how filters are built:
 
 ```java
 // EmployeeProfileService.java
@@ -281,29 +281,29 @@ public class EmployeeProfileService {
 }
 ```
 
-Logic ở đây chỉ quan tâm đến hồ sơ và yêu cầu có email liên hệ. Nếu chuyển sang một loại directory khác hoặc thay adapter bằng dữ liệu mô phỏng trong test, service vẫn làm việc với cùng `EmployeeDirectory`.
+The logic here cares only about profiles and whether a contact email exists. If the system switches to a different directory backend or swaps in fake data during tests, the service continues working against the exact same `EmployeeDirectory`.
 
-## 5. Điểm cần phân biệt: base context, search base, DN và bind DN
+## 5. Key Distinctions: Base Context, Search Base, DN, and Bind DN
 
-Đây là nguồn lỗi rất thường gặp khi tách cấu hình khỏi code. Bốn giá trị có mục đích khác nhau:
+This is a very common source of bugs when separating configuration from code. These values serve distinct purposes:
 
-| Giá trị | Ví dụ | Ý nghĩa |
+| Value | Example | Meaning |
 | --- | --- | --- |
-| LDAP URL | `ldaps://ldap.example.org:636` | Máy chủ và giao thức kết nối |
-| Bind DN | `cn=app-reader,ou=service,dc=example,dc=org` | Danh tính service account để xác thực |
-| ContextSource base | `dc=example,dc=org` | Gốc tương đối cho các thao tác của client |
-| Search base | `ou=people` | Nhánh tìm của một truy vấn, tương đối với ContextSource base |
-| Entry DN tương đối | `uid=lan,ou=people` | Tên entry dùng khi lookup/bind/modify qua ContextSource đó |
+| LDAP URL | `ldaps://ldap.example.org:636` | Server host and connection protocol |
+| Bind DN | `cn=app-reader,ou=service,dc=example,dc=org` | Service account identity for authentication |
+| ContextSource base | `dc=example,dc=org` | Relative root for client operations |
+| Search base | `ou=people` | Target branch for a query, relative to ContextSource base |
+| Relative entry DN | `uid=lan,ou=people` | Entry name used for lookup/bind/modify via that ContextSource |
 
-Nếu `ContextSource.base` đã là `dc=example,dc=org`, truyền cả `uid=lan,ou=people,dc=example,dc=org` vào một thao tác của `LdapTemplate` thường khiến hậu tố base bị áp dụng lần nữa và trỏ sai entry. Ngược lại, khi cấu hình base rỗng thì DN của thao tác cần chứa đường dẫn thích hợp từ gốc của context đó.
+If `ContextSource.base` is already `dc=example,dc=org`, passing the full `uid=lan,ou=people,dc=example,dc=org` to an `LdapTemplate` operation usually causes the base suffix to be applied twice and point to the wrong entry. Conversely, when the configured base is empty, operation DNs must include the full path from that context's root.
 
-**Search base không cùng nghĩa với search scope.** Search base xác định nơi bắt đầu, scope quyết định tìm chính base, con trực tiếp hay toàn cây con. Ví dụ adapter đang dùng query builder với base `ou=people`; nếu người dùng được tổ chức thành nhiều OU con, cần xác nhận phạm vi tìm kiếm của query thực sự bao phủ những OU đó. Đừng nhầm thay `people-base` với thay cách tìm kiếm sâu hay nông.
+**Search base does not mean search scope.** Search base defines where to start, while scope decides whether to search only the base itself, direct children, or the entire subtree. For instance, the adapter uses the query builder with base `ou=people`; if users are organized into multiple child OUs, verify that the query's search scope actually covers those OUs. Never confuse changing `people-base` with changing search depth.
 
-## 6. Khi nào nên cấu hình `ContextSource` bằng Java?
+## 6. When Should `ContextSource` Be Configured in Java?
 
-Nếu dùng Spring Boot và cấu hình LDAP đơn giản, thuộc tính `spring.ldap.*` thường đủ để Boot tạo các bean tương ứng trong điều kiện auto-configuration được kích hoạt. Khi cần kiểm soát JNDI environment, nhiều directory, chiến lược xác thực khác nhau hoặc điều khiển vòng đời riêng, ứng dụng có thể định nghĩa bean `LdapContextSource` thủ công.
+When using Spring Boot with straightforward LDAP settings, `spring.ldap.*` properties are usually sufficient for Boot to create the corresponding beans when auto-configuration is enabled. When you need fine-grained control over the JNDI environment, multiple directories, distinct authentication strategies, or custom lifecycles, define an `LdapContextSource` bean manually.
 
-Ví dụ minh họa độc lập với Boot auto-configuration:
+Standalone example independent of Boot auto-configuration:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -330,57 +330,57 @@ public class ManualLdapConfiguration {
 }
 ```
 
-Đây là ví dụ để thấy **wiring** giữa hai bean; **không dùng literal mật khẩu** trong triển khai thực tế. Nếu áp dụng Java configuration, hãy inject giá trị đã được nạp từ môi trường/secret store vào bean; cấu hình TLS, truststore và timeout tương ứng. Đồng thời tránh vô tình tạo **hai bean `ContextSource` hoặc `LdapTemplate` cạnh tranh** khi vừa dùng Boot auto-configuration vừa cấu hình thủ công.
+This example shows **wiring** between the two beans; **never use a literal password** in real deployments. If using Java configuration, inject values loaded from the environment or secret store into the bean, and configure TLS, truststore, and timeouts accordingly. Also avoid accidentally creating **two competing `ContextSource` or `LdapTemplate` beans** by mixing Boot auto-configuration with manual configuration.
 
-Điểm cốt lõi không nằm ở việc chọn YAML hay Java config: **chỉ lớp cấu hình tạo/chỉ định `ContextSource`**; service nghiệp vụ không cần tự tạo `InitialDirContext` hoặc truy xuất `Hashtable` môi trường JNDI.
+The core takeaway is not YAML vs. Java config: **only the configuration layer creates/specifies `ContextSource`**; business services never construct `InitialDirContext` or touch JNDI `Hashtable` environments.
 
-## 7. Tách cấu hình để dễ triển khai giữa các môi trường
+## 7. Separating Configuration for Clean Multi-Environment Deployment
 
-Một thiết kế thường gặp là giữ file cấu hình mặc định không chứa bí mật và dùng biến môi trường/config management cho giá trị từng môi trường:
+A common design keeps default config files free of secrets and supplies per-environment values via environment variables or configuration management:
 
-| Thuộc tính | Development | Staging | Production |
+| Property | Development | Staging | Production |
 | --- | --- | --- | --- |
-| `LDAP_URL` | Server test/embedded LDAP | Server staging | Endpoint production |
-| `LDAP_BASE` | Cây test riêng | Cây staging | Base DN production |
-| `LDAP_BIND_DN` | Tài khoản test chỉ đọc | Tài khoản staging | Tài khoản dịch vụ production có quyền tối thiểu |
-| `LDAP_BIND_PASSWORD` | Secret test | Secret staging | Secret từ hệ thống quản lý bí mật |
-| `LDAP_PEOPLE_BASE` | OU demo | OU staging | OU chứa người dùng production |
+| `LDAP_URL` | Test/embedded LDAP server | Staging server | Production endpoint |
+| `LDAP_BASE` | Isolated test tree | Staging tree | Production base DN |
+| `LDAP_BIND_DN` | Read-only test account | Staging account | Least-privilege production service account |
+| `LDAP_BIND_PASSWORD` | Test secret | Staging secret | Secret from secret management system |
+| `LDAP_PEOPLE_BASE` | Demo OU | Staging OU | Production users OU |
 
-**Các nguyên tắc vận hành:**
+**Operational principles:**
 
-- Cấu hình được quản lý bên ngoài artefact ứng dụng; mật khẩu và khóa không đưa vào Git, thông báo lỗi hoặc trace.
-- Dùng LDAPS hoặc StartTLS phù hợp và xác minh chứng chỉ máy chủ, hostname và CA tin cậy; tránh tắt kiểm tra chứng chỉ.
-- Tài khoản bind chỉ được cấp quyền LDAP cần thiết; tài khoản chỉ đọc không nên có quyền sửa entry.
-- Đặt timeout kết nối/đọc hợp lý ở tầng JNDI/LDAP client theo khả năng thư viện và yêu cầu hệ thống. Hai thuộc tính JNDI provider thường được dùng là `com.sun.jndi.ldap.connect.timeout` và `com.sun.jndi.ldap.read.timeout` (giá trị mili giây), nhưng cách cấu hình chúng tùy cách tạo `ContextSource`.
-- Kiểm tra chính sách pooling theo phiên bản và cấu hình đang dùng. Reuse kết nối có thể ảnh hưởng vòng đời bind hoặc TLS; không mặc định bật một tùy chọn JNDI pooling mà chưa kiểm thử với LDAPS/StartTLS và thiết kế xác thực.
-- Khi xoay vòng credential, bảo đảm ứng dụng có cách tải lại hoặc khởi động lại cấu hình thích hợp; thay secret phía hạ tầng không luôn tự cập nhật kết nối đang tồn tại.
+- Manage configuration outside application artifacts; never commit passwords or keys into Git, error messages, or traces.
+- Use LDAPS or StartTLS appropriately and verify server certificates, hostnames, and trusted CAs; avoid disabling certificate checks.
+- Grant the bind account only necessary LDAP permissions; read-only accounts must not have entry-modification rights.
+- Set sensible connect/read timeouts at the JNDI/LDAP client layer per library capabilities and system requirements. Two commonly used JNDI provider properties are `com.sun.jndi.ldap.connect.timeout` and `com.sun.jndi.ldap.read.timeout` (in milliseconds), configured according to how `ContextSource` is created.
+- Validate pooling policies for your exact library version and setup. Connection reuse can affect bind or TLS lifecycles; do not blindly enable a JNDI pooling option without testing against LDAPS/StartTLS and your authentication design.
+- When rotating credentials, ensure the application has a mechanism to reload configuration or restart appropriately; updating a secret in infrastructure does not always refresh existing open connections automatically.
 
-Trong hệ thống nhiều LDAP tenant, có thể xây nhiều adapter với các `ContextSource` được cấu hình riêng. Tránh để tầng nghiệp vụ tự chọn URL hoặc bind credential từ dữ liệu request không được kiểm soát.
+In multi-tenant LDAP systems, you can build multiple adapters backed by separately configured `ContextSource` instances. Avoid letting the business layer pick URLs or bind credentials directly from unvalidated request data.
 
-## 8. Phân biệt lỗi directory với trạng thái nghiệp vụ
+## 8. Distinguishing Directory Errors from Business States
 
-Với giao diện `findByUid(uid)`, có ít nhất bốn tình huống:
+With `findByUid(uid)`, there are at least four scenarios:
 
-| Tình huống | Cách hiểu | Hướng xử lý |
+| Scenario | Interpretation | Handling Direction |
 | --- | --- | --- |
-| Có đúng một entry | Truy vấn thành công | Trả `Optional.of(profile)` |
-| Không có entry khớp | Tìm kiếm hoàn tất nhưng không tìm thấy | Trả `Optional.empty()` |
-| Có nhiều entry khớp | `uid` không duy nhất trong phạm vi hoặc filter chưa đủ chọn lọc | Báo lỗi dữ liệu/thiết kế truy vấn; không tự chọn phần tử đầu |
-| Lỗi kết nối, TLS, quyền hoặc schema | Truy vấn không hoàn tất như dự kiến | Giữ trạng thái lỗi hạ tầng và xử lý phù hợp |
+| Exactly one entry | Query succeeded | Return `Optional.of(profile)` |
+| No matching entry | Search completed with no match | Return `Optional.empty()` |
+| Multiple matching entries | `uid` is not unique in scope or filter is too broad | Report data/query-design error; do not pick the first item silently |
+| Connection, TLS, permission, or schema error | Query did not complete as expected | Preserve infrastructure error state and handle appropriately |
 
-Spring LDAP chuyển nhiều lỗi JNDI thành các exception kiểu runtime trong họ lỗi LDAP của Spring. Adapter nên bắt **những loại lỗi cụ thể mà ứng dụng thực sự xử lý được** (chẳng hạn lỗi không tìm thấy với lookup hoặc lỗi thiếu quyền), để phần còn lại được xử lý bởi chính sách lỗi chung của ứng dụng. **Không** viết `catch (Exception ex) { return Optional.empty(); }`: điều đó biến LDAP outage thành “không có nhân viên”.
+Spring LDAP translates many JNDI errors into runtime exceptions in Spring's LDAP exception hierarchy. Adapters should catch **only specific errors the application can genuinely handle** (such as not-found on a lookup or specific permission checks), letting the rest flow to the application's global error-handling policy. **Never** write `catch (Exception ex) { return Optional.empty(); }`: that turns an LDAP outage into "no employee found".
 
-Việc đặt retry ở đâu cũng là một quyết định kiến trúc. Timeout tạm thời có thể cần retry với giới hạn và backoff; lỗi chứng chỉ, thiếu quyền hoặc schema sai thường không được sửa bằng retry. Nếu retry, phải chú ý số request đồng thời để tránh tăng tải LDAP server trong lúc sự cố.
+Where retries live is also an architectural decision. Transient timeouts may warrant bounded retries with backoff; certificate errors, missing permissions, or schema violations are generally not fixed by retrying. When retrying, control concurrency to avoid amplifying load on an already struggling LDAP server.
 
-Với các thao tác cập nhật entry, càng cần phân biệt lỗi dữ liệu/schema, thiếu quyền và lỗi mạng. Không chạy lại mù quáng lệnh ghi khi không biết server đã áp dụng thao tác hay chưa. Tầng tích hợp có trách nhiệm quản lý điều này và phơi bày trạng thái đủ rõ cho nghiệp vụ.
+For entry-update operations, distinguishing data/schema errors, permission failures, and network errors is even more critical. Never blindly replay a write command without knowing whether the server already applied it. The integration layer is responsible for managing this and surfacing clear states to business logic.
 
-## 9. Kiểm thử độc lập từng tầng
+## 9. Testing Layers Independently
 
-Việc tách interface mang lại hai loại kiểm thử khác nhau:
+Splitting out the interface enables two distinct testing strategies:
 
-### 9.1. Unit test service không cần LDAP server
+### 9.1. Unit-Testing Services Without an LDAP Server
 
-Kiểm thử service bằng implementation giả của `EmployeeDirectory` hoặc mock. Ví dụ với JUnit 5, một fake đơn giản:
+Test services using a fake implementation of `EmployeeDirectory` or a mock. Example with JUnit 5 using a simple fake:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -412,40 +412,40 @@ class EmployeeProfileServiceTest {
 }
 ```
 
-Hai test xác minh hành vi nghiệp vụ thông qua interface, không phụ thuộc endpoint, DN, TLS hay account bind.
+Both tests verify business behavior through the interface, independent of endpoints, DNs, TLS, or bind accounts.
 
-### 9.2. Integration test adapter với LDAP thật/embedded LDAP
+### 9.2. Integration-Testing the Adapter Against Real or Embedded LDAP
 
-Để kiểm tra `SpringLdapEmployeeDirectory`, cần một directory test có schema và dữ liệu phù hợp. Các tình huống quan trọng:
+To verify `SpringLdapEmployeeDirectory`, you need a test directory with matching schemas and data. Key test cases:
 
-1. **Cấu hình:** base DN và `people-base` kết hợp đúng; query không nhân đôi hậu tố.
-2. **Kết quả:** tìm đúng `uid`, không tìm thấy trả rỗng; nhiều entry cùng `uid` được xử lý rõ ràng.
-3. **Mapping:** `displayName` tùy chọn và `mail` nhiều giá trị được đọc đầy đủ; không dựa vào thứ tự các value.
-4. **Escape:** `uid` chứa dấu `*`, `(`, `)` hoặc dấu gạch chéo ngược không làm đổi ý nghĩa filter.
-5. **Đường đi và quyền:** account bind chỉ đọc có thể truy vấn nhưng không sửa entry; lỗi quyền được báo đúng.
-6. **Kết nối:** cấu hình TLS/truststore sai dẫn đến lỗi xác thực kết nối; sửa chứng chỉ phải giúp kết nối thành công.
-7. **Thay đổi môi trường:** cùng build ứng dụng chạy với base, URL và credential test khác khi thay cấu hình.
+1. **Configuration:** base DN and `people-base` combine properly; queries do not duplicate suffixes.
+2. **Results:** matching `uid` is found, missing `uid` returns empty, and multiple entries with the same `uid` are handled explicitly.
+3. **Mapping:** optional `displayName` and multi-valued `mail` are read completely without relying on value order.
+4. **Escaping:** `uid` containing `*`, `(`, `)`, or backslashes does not alter filter semantics.
+5. **Paths and permissions:** a read-only bind account can query but cannot modify entries; permission failures surface properly.
+6. **Connectivity:** invalid TLS/truststore settings trigger connection authentication errors; fixing certificates restores connectivity.
+7. **Environment switching:** the same application build works with different test bases, URLs, and credentials via configuration changes alone.
 
-Khi kiểm thử LDAP, cần phân biệt **unit test của logic** với **integration test của adapter**. Chỉ mock `LdapTemplate` không chứng minh filter, mapping, schema hay DN hoạt động với directory server thật. Embedded LDAP có thể khác production về schema, ACL, index, paging hoặc pooling; các rủi ro đó cần kiểm thử trên môi trường đại diện nếu chúng ảnh hưởng chức năng.
+When testing LDAP, distinguish **logic unit tests** from **adapter integration tests**. Mocking `LdapTemplate` alone does not prove filters, mapping, schemas, or DNs work against a real directory server. Embedded LDAP may differ from production in schemas, ACLs, indexes, paging, or pooling; test those risks in a representative environment whenever they affect functionality.
 
-## 10. Các lỗi thiết kế thường gặp
+## 10. Common Design Mistakes
 
-| Hiện tượng | Nguyên nhân | Cách khắc phục |
+| Symptom | Cause | Remedy |
 | --- | --- | --- |
-| Mỗi service tự tạo `InitialDirContext` | Kết nối và bind bị trộn trong nghiệp vụ | Đưa thao tác directory vào adapter, dùng `ContextSource` và `LdapTemplate` |
-| Code chứa hostname, DN và password | Cấu hình không được tách khỏi build | Dùng properties, environment và secret store |
-| Query dùng DN đầy đủ dù đã cấu hình `spring.ldap.base` | Base bị lặp, tên không đúng | Dùng DN/search base tương đối với `ContextSource` |
-| Giao diện nghiệp vụ trả thẳng `DirContextOperations` | Hạ tầng rò rỉ vào business API | Trả DTO/record theo nhu cầu ứng dụng |
-| Gọi `search` bằng filter nối chuỗi | Có thể sai escaping và filter injection | Dùng `LdapQueryBuilder`/filter builder |
-| Luôn lấy kết quả đầu tiên | `uid` không đảm bảo duy nhất ở mọi nhánh | Xác định tính duy nhất và xử lý nhiều kết quả |
-| Mọi lỗi LDAP bị đổi thành “không tìm thấy” | Đánh mất tình trạng outage/ACL/schema | Phân biệt lỗi hạ tầng với `Optional.empty()` |
-| Test service phải khởi động LDAP server | Business service phụ thuộc trực tiếp thư viện LDAP | Đưa dependency thành interface, test adapter riêng |
-| Đổi nhánh `ou=people` làm sửa nhiều service | DN hardcode phân tán | Gom path ở cấu hình và adapter |
-| Tắt xác minh TLS cho môi trường chạy thật | Chữa lỗi kết nối bằng cách hạ an toàn | Cấu hình chứng chỉ tin cậy và tên server đúng |
+| Every service creates `InitialDirContext` | Connection and bind mixed into business logic | Move directory ops into an adapter using `ContextSource` and `LdapTemplate` |
+| Code contains hostnames, DNs, and passwords | Config not separated from build | Use properties, environment variables, and secret stores |
+| Queries pass full DNs despite `spring.ldap.base` | Base duplicated, invalid target name | Use DNs/search bases relative to `ContextSource` |
+| Business interface returns `DirContextOperations` directly | Infrastructure leaks into business API | Return application-tailored DTOs/records |
+| Calling `search` with concatenated filter strings | Escaping bugs and filter injection risk | Use `LdapQueryBuilder`/filter builders |
+| Always picking the first result | `uid` is not guaranteed unique across all branches | Enforce uniqueness or handle multiple results explicitly |
+| All LDAP errors turned into "not found" | Masks outages/ACL/schema failures | Distinguish infrastructure errors from `Optional.empty()` |
+| Service tests must start an LDAP server | Business service depends directly on LDAP library | Abstract behind an interface and test the adapter separately |
+| Changing `ou=people` forces edits across many services | Hardcoded DNs scattered throughout code | Centralize paths in configuration and adapter |
+| Disabling TLS verification in live environments | Fixing connection errors by lowering security | Configure trusted certificates and valid server hostnames |
 
-## 11. Tình huống thực tế: directory thay đổi cấu trúc OU
+## 11. Real-World Scenario: Directory Restructures Its OUs
 
-Ban đầu ứng dụng dùng:
+Initially, the application uses:
 
 ```text
 ContextSource base: dc=example,dc=org
@@ -453,7 +453,7 @@ People search base: ou=people
 Entry: uid=lan,ou=people,dc=example,dc=org
 ```
 
-Sau thay đổi tổ chức, nhân viên được chuyển xuống nhánh:
+Following a reorganization, employees move under a new branch:
 
 ```text
 ContextSource base: dc=example,dc=org
@@ -461,22 +461,22 @@ People search base: ou=employees
 Entry: uid=lan,ou=employees,dc=example,dc=org
 ```
 
-Nếu mọi thành phần nghiệp vụ chỉ gọi `employeeDirectory.findByUid("lan")`, thay đổi chính tập trung ở `LDAP_PEOPLE_BASE` và kiểm thử tầng adapter. Service như `EmployeeProfileService` không cần biết OU mới.
+If all business components simply call `employeeDirectory.findByUid("lan")`, the change is localized to `LDAP_PEOPLE_BASE` and adapter-layer tests. Services like `EmployeeProfileService` need not know the new OU.
 
-Tuy nhiên, nếu cấu trúc mới trở thành:
+However, if the new structure becomes:
 
 ```text
 uid=lan,ou=hanoi,ou=employees,dc=example,dc=org
 uid=hoa,ou=hochiminh,ou=employees,dc=example,dc=org
 ```
 
-thì phải xác nhận **search scope** bao phủ các OU con. Nếu từng request biết địa điểm, adapter có thể chọn nhánh cụ thể theo danh sách hợp lệ; nếu không biết địa điểm, có thể cần subtree search với filter chọn lọc và giới hạn phù hợp. Chỉ thay tên OU trong cấu hình chưa chắc đủ để đáp ứng yêu cầu nếu độ sâu hoặc mô hình dữ liệu đã đổi.
+then you must verify that the **search scope** covers child OUs. If each request knows the location, the adapter can target a specific branch from an allowlist; if location is unknown, a subtree search with selective filters and limits may be needed. Changing an OU name in configuration alone may not suffice if tree depth or data models have changed.
 
-Nếu công ty chuyển hẳn sang một loại nguồn dữ liệu khác, implementation `EmployeeDirectory` có thể được thay thế. Điều này chỉ dễ dàng khi giao diện nghiệp vụ đã mô tả **ngữ nghĩa dữ liệu** mà không ràng buộc vào các lớp JNDI.
+If the organization later migrates to an entirely different data source, the `EmployeeDirectory` implementation can be swapped out. That remains straightforward only if the business interface models **data semantics** without coupling to JNDI classes.
 
-## 12. Bài thực hành tự kiểm tra
+## 12. Self-Check Practice Exercise
 
-Cho ứng dụng có cấu hình:
+Given an application configured with:
 
 ```yaml
 spring:
@@ -489,7 +489,7 @@ directory:
   people-base: ou=people
 ```
 
-Các entry:
+Entries:
 
 ```ldif
 dn: uid=lan,ou=people,dc=example,dc=org
@@ -502,53 +502,53 @@ mail: lan@example.org
 mail: lan.work@example.org
 ```
 
-**Câu hỏi:**
+**Questions:**
 
-1. Trong cấu hình trên, giá trị nào là bind DN, giá trị nào là base context và giá trị nào là search base tương đối?
-2. Với yêu cầu tìm `uid=lan`, tầng service có nên biết `ou=people` hoặc mật khẩu bind không? Vì sao?
-3. Nếu dịch vụ LDAP chuyển sang endpoint khác nhưng schema giữ nguyên, nên sửa đâu?
-4. Nếu `mail` có hai giá trị, adapter có nên dùng `getStringAttribute("mail")` để tạo `List<String>` không?
-5. Nếu LDAP server mất kết nối, có nên trả `Optional.empty()` như trường hợp không tìm thấy user không?
-6. Nếu `uid=lan` có thể tồn tại dưới hai OU, việc lấy phần tử đầu tiên từ `search` có an toàn không?
-7. Một unit test của `EmployeeProfileService` cần kết nối LDAP server thật không? Kiểm thử nào mới xác nhận được DN và schema?
+1. In the configuration above, which value is the bind DN, which is the base context, and which is the relative search base?
+2. For looking up `uid=lan`, should the service layer know `ou=people` or the bind password? Why?
+3. If the LDAP service moves to a different endpoint while keeping the same schema, where should changes be made?
+4. When `mail` has two values, should the adapter use `getStringAttribute("mail")` to build `List<String>`?
+5. If the LDAP server drops the connection, should `Optional.empty()` be returned as if the user were not found?
+6. If `uid=lan` can exist under two OUs, is taking the first result from `search` safe?
+7. Does a unit test of `EmployeeProfileService` require a real LDAP server? Which test verifies DNs and schemas?
 
-**Đáp án:**
+**Answers:**
 
-1. Bind DN là `cn=test-reader,ou=service,dc=example,dc=org`; base context là `dc=example,dc=org`; search base tương đối là `ou=people`.
-2. Không. Service chỉ nên gọi `EmployeeDirectory`, còn DN, thông tin bind và truy vấn ở adapter/cấu hình. Điều này giúp thay hạ tầng mà ít ảnh hưởng nghiệp vụ.
-3. Cập nhật `spring.ldap.urls` hoặc biến môi trường tương ứng, cùng các chứng chỉ/tin cậy TLS nếu cần; kiểm tra lại kết nối.
-4. Không. Với attribute nhiều giá trị, dùng `getStringAttributes("mail")` để lấy đầy đủ và xử lý trường hợp vắng mặt.
-5. Không. Mất kết nối là lỗi hạ tầng, không chứng minh account không tồn tại.
-6. Không. Cần quy định unique trong phạm vi hoặc xử lý tình huống nhiều entry khớp một cách tường minh.
-7. Không cần cho unit test service; dùng fake/mock `EmployeeDirectory`. Integration test adapter với LDAP test mới giúp xác minh DN, search filter, schema và mapping.
+1. Bind DN is `cn=test-reader,ou=service,dc=example,dc=org`; base context is `dc=example,dc=org`; relative search base is `ou=people`.
+2. No. The service should only call `EmployeeDirectory`, while DNs, bind info, and queries stay in the adapter/configuration. This allows swapping infrastructure with minimal impact on business logic.
+3. Update `spring.ldap.urls` or the corresponding environment variable, along with TLS certificates/trust settings if needed, then re-verify connectivity.
+4. No. For multi-valued attributes, use `getStringAttributes("mail")` to retrieve all values and handle absent cases.
+5. No. A dropped connection is an infrastructure error, not proof that the account does not exist.
+6. No. Either enforce uniqueness within scope or handle multiple matching entries explicitly.
+7. Not for the service unit test; use a fake/mock `EmployeeDirectory`. An adapter integration test against a test LDAP server verifies DNs, search filters, schemas, and mapping.
 
-## 13. Checklist áp dụng vào dự án
+## 13. Project Adoption Checklist
 
-Trước khi đưa chức năng tích hợp LDAP vào môi trường thật, kiểm tra:
+Before promoting LDAP integration into live environments, verify:
 
-| Câu hỏi | Điều kiện mong đợi |
+| Question | Expected Condition |
 | --- | --- |
-| Service có phụ thuộc `DirContext` hay `LdapTemplate` không? | Service chỉ biết interface/DTO của ứng dụng |
-| Endpoint, bind DN, mật khẩu ở đâu? | Config bên ngoài code, secret được bảo vệ |
-| Base context và search base đã phân biệt chưa? | Có quy ước DN tương đối thống nhất |
-| Filter nhận input động có an toàn? | Dùng query/filter builder, kiểm soát tên attribute |
-| Tài khoản bind có đủ và đúng quyền? | Theo nguyên tắc quyền tối thiểu, ACL do server thực thi |
-| Có TLS và chứng chỉ đúng? | LDAPS/StartTLS, kiểm chứng server phù hợp |
-| Lỗi “không tìm thấy” và lỗi hạ tầng có khác nhau? | Có trạng thái xử lý riêng, không nuốt exception |
-| Có xử lý attribute tùy chọn/nhiều giá trị? | Mapping rõ ràng, không dựa vào thứ tự value |
-| Có unit test và integration test? | Test business độc lập, test adapter trên LDAP đại diện |
-| Có kiểm soát timeout, kết quả lớn và thay đổi môi trường? | Giới hạn/quan sát truy vấn, cấu hình và kế hoạch vận hành rõ |
+| Does the service depend on `DirContext` or `LdapTemplate`? | Service knows only application interfaces/DTOs |
+| Where are endpoint, bind DN, and password stored? | Externalized config outside code, secrets protected |
+| Are base context and search base cleanly separated? | Consistent relative DN conventions |
+| Are filters accepting dynamic input safe? | Uses query/filter builders and controlled attribute names |
+| Does the bind account have exact least-privilege rights? | Follows least privilege, ACLs enforced by server |
+| Are TLS and certificates configured properly? | LDAPS/StartTLS with proper server verification |
+| Are "not found" and infrastructure errors separated? | Distinct handling states, never swallowing exceptions |
+| Are optional and multi-valued attributes handled? | Explicit mapping, not relying on value order |
+| Are both unit tests and integration tests present? | Isolated business tests, adapter tested against representative LDAP |
+| Are timeouts, large results, and environment changes controlled? | Query limits/observability, config, and clear operational plan |
 
-## 14. Ghi nhớ và tài liệu tham khảo
+## 14. Key Takeaways and References
 
-**Tách cấu hình directory khỏi logic nghiệp vụ** là thiết kế quan trọng khi làm việc với Spring LDAP. `ContextSource` chịu trách nhiệm kết nối và ngữ cảnh; `LdapTemplate` hoặc `LdapClient` thực hiện các thao tác thư mục; adapter ánh xạ entry thành dữ liệu có ý nghĩa với ứng dụng; service chỉ gọi một interface nghiệp vụ. Cấu hình endpoint, bind, base context, nhánh tìm kiếm, TLS và quyền truy cập được quản lý ở tầng phù hợp.
+**Separating directory configuration from business logic** is an essential architectural pattern when working with Spring LDAP. `ContextSource` manages connectivity and context; `LdapTemplate` or `LdapClient` executes directory operations; adapters map entries into application-meaningful data; and services call only a business interface. Endpoints, binds, base contexts, search branches, TLS, and access permissions are governed in their proper layers.
 
-Cách tổ chức này giúp đổi môi trường, kiểm thử và xử lý sự cố có ranh giới rõ ràng. Khi schema, cấu trúc OU hay yêu cầu nghiệp vụ thay đổi, vẫn cần đánh giá tác động trên adapter và hợp đồng dữ liệu, thay vì giả định đổi một biến cấu hình sẽ giải quyết mọi trường hợp.
+This structure establishes clear boundaries for environment switching, testing, and troubleshooting. Whenever schemas, OU layouts, or business requirements evolve, still assess impacts on the adapter and data contract rather than assuming a single configuration variable solves every case.
 
-Đọc thêm:
+Further reading:
 
-- [Spring LDAP Reference Documentation](https://docs.spring.io/spring-ldap/reference/): `ContextSource`, `LdapTemplate`, `LdapClient` và ODM.
-- [Spring Boot LDAP integration](https://docs.spring.io/spring-boot/reference/data/nosql.html#data.nosql.ldap): cấu hình và auto-configuration cho LDAP trong Spring Boot.
-- [RFC 4511 — LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511): bind, search, scope và kết quả LDAP.
-- [RFC 4515 — String Representation of LDAP Search Filters](https://www.rfc-editor.org/rfc/rfc4515): biểu diễn và escaping filter.
-- [JNDI API — DirContext](https://docs.oracle.com/en/java/javase/17/docs/api/java.naming/javax/naming/directory/DirContext.html): API thư mục của Java mà Spring LDAP xây dựng phía trên.
+- [Spring LDAP Reference Documentation](https://docs.spring.io/spring-ldap/reference/): `ContextSource`, `LdapTemplate`, `LdapClient`, and ODM.
+- [Spring Boot LDAP integration](https://docs.spring.io/spring-boot/reference/data/nosql.html#data.nosql.ldap): LDAP configuration and auto-configuration in Spring Boot.
+- [RFC 4511 — LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511): LDAP bind, search, scope, and results.
+- [RFC 4515 — String Representation of LDAP Search Filters](https://www.rfc-editor.org/rfc/rfc4515): filter syntax and escaping.
+- [JNDI API — DirContext](https://docs.oracle.com/en/java/javase/17/docs/api/java.naming/javax/naming/directory/DirContext.html): Java's directory API upon which Spring LDAP builds.

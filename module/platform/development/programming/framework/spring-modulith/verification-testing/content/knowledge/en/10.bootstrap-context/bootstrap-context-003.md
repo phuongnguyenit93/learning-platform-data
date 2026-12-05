@@ -1,66 +1,66 @@
-# Bean test configuration và vị trí khai báo
+# Test Configuration Beans and Where to Declare Them
 
-## 1. Vấn đề: bean phục vụ kiểm thử nên được khai báo ở đâu?
+## 1. The Problem: Where Should Test-Only Beans Be Declared?
 
-Khi chạy `@ApplicationModuleTest` trong Spring Modulith, một module nghiệp vụ thường cần các cộng tác viên như cổng truy vấn sản phẩm, bộ phát sinh thời gian, repository hoặc adapter tích hợp. Một số cộng tác viên nằm bên ngoài phạm vi module đang kiểm thử. Nếu Spring không tìm thấy bean tương ứng, `ApplicationContext` có thể khởi động thất bại trước khi một phương thức `@Test` được thực thi.
+When running `@ApplicationModuleTest` in Spring Modulith, a business module often needs collaborators such as a product query port, a time provider, a repository, or an integration adapter. Some collaborators lie outside the scope of the module under test. If Spring cannot find a corresponding bean, the `ApplicationContext` may fail to start before any `@Test` method runs.
 
-`@TestConfiguration` của Spring Boot cho phép **đăng ký những bean chỉ phục vụ kiểm thử**: ví dụ clock cố định, fake gateway, adapter in-memory hoặc cấu hình fixture. Điểm cần hiểu là **nơi đặt lớp cấu hình và cách nhập cấu hình quyết định bài test nào nhận bean đó**. Đặt một class trong `src/test/java` không tự bảo đảm Spring nạp class ấy; tương tự, đặt nó trong package của module cũng không bảo đảm phù hợp với ranh giới kiểm thử.
+Spring Boot's `@TestConfiguration` lets you **register beans dedicated exclusively to testing**: such as a fixed clock, a fake gateway, an in-memory adapter, or fixture configuration. The key point to understand is that **where you place the configuration class and how you import it determine which tests receive those beans**. Putting a class in `src/test/java` does not guarantee Spring loads it; similarly, placing it in a module package does not guarantee it aligns with test boundaries.
 
-Trong module học `SPRING_MODULITH_VERIFICATION_TESTING`, ta dùng kiến thức này để kiểm thử hành vi bằng `@ApplicationModuleTest`, giữ ranh giới kiến trúc có thể kiểm chứng bằng `ApplicationModules`, và triển khai quality gate CI ngăn phụ thuộc không hợp lệ hoặc hồi quy tích hợp.
+In the `SPRING_MODULITH_VERIFICATION_TESTING` learning module, we use this knowledge to test behavior with `@ApplicationModuleTest`, keep architectural boundaries verifiable with `ApplicationModules`, and implement CI quality gates that prevent invalid dependencies or integration regressions.
 
-Sau bài này, bạn cần trả lời được bốn câu hỏi: bean test được tạo bởi lớp cấu hình nào, lớp đó được phát hiện bằng cách nào, phạm vi module test có bị mở rộng không, và bài test đang kiểm chứng hành vi thật hay hành vi của một test double?
+After this lesson, you should be able to answer four questions: which configuration class creates a test bean, how that class is discovered, whether the module test scope was expanded, and whether the test is verifying real behavior or the behavior of a test double.
 
-## 2. Ba loại cấu hình và ý nghĩa của chúng
+## 2. Three Types of Configuration and Their Roles
 
-| Thành phần | Vai trò chính | Cách dùng điển hình |
+| Component | Primary role | Typical usage |
 | --- | --- | --- |
-| `@Configuration` trong `src/main/java` | Cấu hình bean của ứng dụng ở runtime | Cấu hình service, adapter, repository hoặc infrastructure dùng thật |
-| `@TestConfiguration` trong `src/test/java` | Cung cấp bean bổ sung dành riêng cho test | Fake gateway, clock cố định, cấu hình test-specific |
-| `@MockitoBean` trên trường hoặc cấp lớp kiểm thử | Ghi đè hoặc tạo mock theo khả năng Spring Test hỗ trợ | Cô lập một dependency và định nghĩa hành vi qua Mockito |
+| `@Configuration` in `src/main/java` | Configures runtime application beans | Configures real services, adapters, repositories, or infrastructure |
+| `@TestConfiguration` in `src/test/java` | Provides additional test-specific beans | Fake gateways, fixed clocks, test-specific configuration |
+| `@MockitoBean` on a field or test class level | Overrides or creates mocks as supported by Spring Test | Isolates a dependency and defines behavior via Mockito |
 
-`@TestConfiguration` là một biến thể chuyên dụng của `@Configuration`, nhưng khác ở cách Spring Boot xử lý trong bài kiểm thử. Nó được thiết kế để **bổ sung cấu hình test cùng cấu hình ứng dụng đang được bootstrap**. Lớp `@TestConfiguration` cấp cao nhất (*top-level*) thường không được Spring Boot tự động nhặt lên bằng component scan mặc định; muốn dùng phải nhập rõ, chẳng hạn qua `@Import`.
+`@TestConfiguration` is a specialized variant of `@Configuration`, differing in how Spring Boot processes it during tests. It is designed to **supplement the test configuration alongside the bootstrapped application configuration**. A *top-level* `@TestConfiguration` class is usually not picked up automatically by Spring Boot's default component scan; to use it, you must import it explicitly, for example via `@Import`.
 
-Ngược lại, một lớp `@TestConfiguration` **lồng tĩnh (*static nested*) trong lớp test** thường được Spring Boot nhận diện và bổ sung tự động cho test đó. Đây là lý do hai class cùng mang `@TestConfiguration` nhưng đặt ở hai vị trí lại cho kết quả khác nhau.
+By contrast, a **`static` nested `@TestConfiguration` class inside a test class** is typically detected by Spring Boot and automatically added to that test. This is why two classes both annotated with `@TestConfiguration` produce different results depending on where they are placed.
 
-Một bean có kiểu Java thuộc module khác vẫn có thể là **test bean** nếu nó được tạo bởi `@TestConfiguration` của bài test. Ví dụ bean fake implement `CatalogReader` (API của `catalog`) được khai báo trong test `orders` không chứng minh rằng implementation thật của module `catalog` đã được nạp.
+A bean whose Java type belongs to another module can still be a **test bean** if it is created by the test's `@TestConfiguration`. For instance, a fake bean implementing `CatalogReader` (an API of `catalog`) declared inside an `orders` test does not prove that the real implementation from the `catalog` module was loaded.
 
-### Mô hình các lớp cấu hình
+### Configuration Class Model
 
 ```mermaid
 flowchart TD
-    T[OrdersModuleTest\n@ApplicationModuleTest] --> B[Context module orders]
+    T[OrdersModuleTest\n@ApplicationModuleTest] --> B[orders module context]
     T --> N[Nested @TestConfiguration]
     T -.->|@Import| S[Top-level @TestConfiguration]
-    N --> X[Bean fake hoặc Clock]
-    S --> Y[Bean fake dùng chung]
-    B --> O[Bean nghiệp vụ orders]
+    N --> X[Fake bean or Clock]
+    S --> Y[Shared fake bean]
+    B --> O[orders business beans]
     X --> B
     Y --> B
 ```
 
-Trong sơ đồ, cấu hình lồng được liên kết với lớp test; cấu hình top-level cần nhập tường minh. Bean tạo ra được đăng ký vào **cùng `ApplicationContext` của bài test**, không phải một container con tách biệt cho từng fake.
+In this diagram, the nested configuration is tied to the test class; the top-level configuration requires explicit importing. Created beans are registered into the **same `ApplicationContext` of the test**, not into a separate child container per fake.
 
-## 3. Tình huống thực tế: test module `orders` phụ thuộc API của `catalog`
+## 3. Practical Scenario: Testing the `orders` Module Depending on `catalog`'s API
 
-Giả sử cấu trúc ứng dụng như sau:
+Suppose the application layout is:
 
 ```text
 src/main/java/com/example/shop/
 ├── ShopApplication.java                  // @SpringBootApplication
 ├── orders/
-│   └── CheckoutService.java              // @Service, thuộc module orders
+│   └── CheckoutService.java              // @Service, belongs to orders module
 └── catalog/
-    ├── CatalogReader.java                // public API của module catalog
-    └── DatabaseCatalogReader.java        // implementation thật của catalog
+    ├── CatalogReader.java                // public API of catalog module
+    └── DatabaseCatalogReader.java        // real implementation of catalog
 
 src/test/java/com/example/shop/
 ├── orders/
 │   └── CheckoutModuleTest.java
 └── testsupport/
-    └── CatalogStubConfiguration.java     // tùy chọn dùng chung nhiều bài test
+    └── CatalogStubConfiguration.java     // optional, shared across multiple tests
 ```
 
-Giả sử package con của `com.example.shop` là các application module. API được module `catalog` công bố:
+Suppose direct sub-packages of `com.example.shop` are application modules. The API published by the `catalog` module:
 
 ```java
 package com.example.shop.catalog;
@@ -70,7 +70,7 @@ public interface CatalogReader {
 }
 ```
 
-Bean nghiệp vụ của module `orders` dùng API ấy:
+The `orders` module business bean using that API:
 
 ```java
 package com.example.shop.orders;
@@ -96,13 +96,13 @@ public class CheckoutService {
 }
 ```
 
-Ta muốn kiểm tra điều kiện chấp nhận đơn hàng **bên trong `orders`**, chưa muốn truy cập cơ sở dữ liệu của `catalog`. `@ApplicationModuleTest` có `BootstrapMode.STANDALONE` theo mặc định, nên module nghiệp vụ `catalog` không tự được nạp. Nếu không tạo một bean `CatalogReader` khác cho test, constructor của `CheckoutService` không có dependency để tiêm và việc bootstrap có thể thất bại với `UnsatisfiedDependencyException`.
+We want to test order acceptance conditions **inside `orders`**, without hitting `catalog`'s database yet. `@ApplicationModuleTest` defaults to `BootstrapMode.STANDALONE`, so the `catalog` business module is not loaded automatically. Without supplying a substitute `CatalogReader` bean for the test, `CheckoutService`'s constructor has no dependency to inject and bootstrapping can fail with `UnsatisfiedDependencyException`.
 
-Việc bổ sung một test bean vào context ở đây là có chủ đích: `CheckoutService` vẫn là bean thật của module mục tiêu, còn `CatalogReader` được thay thế bằng một implementation đơn giản chỉ dành cho kiểm thử.
+Adding a test bean to the context here is intentional: `CheckoutService` remains the real bean of the target module, while `CatalogReader` is replaced by a simple test-only implementation.
 
-## 4. Cách 1: `@TestConfiguration` lồng ngay trong lớp kiểm thử
+## 4. Approach 1: `@TestConfiguration` Nested Directly Inside the Test Class
 
-Khi fake chỉ phục vụ **một lớp test**, cách dễ theo dõi nhất là đặt cấu hình `static` ngay bên trong lớp đó:
+When a fake serves only **a single test class**, the clearest approach is placing a `static` configuration class right inside that test class:
 
 ```java
 package com.example.shop.orders;
@@ -117,7 +117,7 @@ import org.springframework.modulith.test.ApplicationModuleTest;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-@ApplicationModuleTest // mode mặc định: STANDALONE
+@ApplicationModuleTest // default mode: STANDALONE
 class CheckoutModuleTest {
 
     @Autowired
@@ -147,22 +147,22 @@ class CheckoutModuleTest {
 }
 ```
 
-Giải thích cách bootstrap:
+How bootstrapping works:
 
-1. `@ApplicationModuleTest` chọn `orders` làm module mục tiêu từ package chứa test.
-2. Spring Boot nhận diện lớp **static nested** `LocalCatalogConfiguration` là cấu hình test bổ sung.
-3. `@Bean` đăng ký một `CatalogReader` fake. Object lambda đáp ứng interface, không cần `@Component`.
-4. Spring tạo `CheckoutService` thật và tiêm fake vào constructor. Hai assertion kiểm tra nhánh chấp nhận và từ chối.
+1. `@ApplicationModuleTest` selects `orders` as the target module based on the test's package.
+2. Spring Boot recognizes the **static nested** class `LocalCatalogConfiguration` as supplemental test configuration.
+3. `@Bean` registers a fake `CatalogReader`. The lambda object satisfies the interface without needing `@Component`.
+4. Spring creates the real `CheckoutService` and injects the fake into its constructor. The two assertions verify the acceptance and rejection branches.
 
-`proxyBeanMethods = false` phù hợp với cấu hình chỉ cung cấp các bean độc lập, không gọi chéo các phương thức `@Bean` theo kiểu cần proxy. Nó giúp tránh hành vi proxy không cần thiết, nhưng không phải điều kiện bắt buộc để một `@TestConfiguration` hoạt động.
+`proxyBeanMethods = false` fits configurations that only provide independent beans without cross-calling `@Bean` methods in a way that requires proxying. It avoids unnecessary proxy behavior, though it is not strictly mandatory for a `@TestConfiguration` to work.
 
-Chữ `static` quan trọng: lớp cấu hình lồng tĩnh không giữ một instance của lớp test bên ngoài. Điều này phù hợp cách Spring Boot tìm và tạo cấu hình cho `ApplicationContext`. Nếu cố khai báo nested configuration không tĩnh, bạn có thể gặp vấn đề tạo instance hoặc cấu hình không được nhận diện như dự kiến.
+The `static` keyword matters: a static nested configuration class does not hold an instance of the enclosing test class. This matches how Spring Boot discovers and instantiates configurations for `ApplicationContext`. Declaring a non-static nested configuration can lead to instantiation issues or prevent the configuration from being picked up as expected.
 
-**Khi nào chọn?** Cấu hình nhỏ, có ý nghĩa riêng cho một lớp test, đọc test là thấy ngay mọi bean fake. Cách này giảm khả năng vô tình dùng lại fake không phù hợp ở bài kiểm thử khác.
+**When to choose this?** Small configurations tailored to a single test class, making every fake bean immediately visible when reading the test. This reduces the risk of accidentally reusing an unsuitable fake in other tests.
 
-## 5. Cách 2: Cấu hình top-level và `@Import`
+## 5. Approach 2: Top-Level Configuration and `@Import`
 
-Khi cùng một fake hữu ích cho nhiều bài test, có thể tách nó thành lớp top-level trong `src/test/java`:
+When the same fake is useful across multiple tests, you can extract it into a top-level class in `src/test/java`:
 
 ```java
 // src/test/java/com/example/shop/testsupport/CatalogStubConfiguration.java
@@ -182,7 +182,7 @@ public class CatalogStubConfiguration {
 }
 ```
 
-Sau đó test nào cần fake thì nhập cấu hình bằng `@Import`:
+Then any test that needs the fake imports the configuration with `@Import`:
 
 ```java
 package com.example.shop.orders;
@@ -210,41 +210,41 @@ class CheckoutWithSharedStubTest {
 }
 ```
 
-Hai cách trên là **hai phương án thay thế nhau**, không nên cùng nhập cả `LocalCatalogConfiguration` và `CatalogStubConfiguration` vào một context chỉ để tạo cùng một `CatalogReader`: rất dễ sinh hai bean trùng kiểu hoặc trùng tên.
+These two approaches are **alternatives**; do not import both `LocalCatalogConfiguration` and `CatalogStubConfiguration` into the same context just to create the same `CatalogReader`, as that easily produces duplicate beans of the same type or name.
 
-Đặt `CatalogStubConfiguration` trong `com.example.shop.testsupport` giúp người đọc hiểu đây là hỗ trợ kiểm thử dùng chung. Tuy nhiên, vị trí package **không tự tạo hiệu lực**. Với top-level `@TestConfiguration`, việc `@Import(CatalogStubConfiguration.class)` là tín hiệu rõ ràng cho Spring biết lớp test này cần các bean của cấu hình đó. Kể cả khi đặt lớp top-level ngay dưới package `com.example.shop.orders`, vẫn không nên trông chờ component scan thông thường tự phát hiện nó.
+Placing `CatalogStubConfiguration` in `com.example.shop.testsupport` signals to readers that it is shared test support. However, package placement **does not activate it automatically**. With a top-level `@TestConfiguration`, `@Import(CatalogStubConfiguration.class)` is the explicit signal telling Spring this test class needs the beans from that configuration. Even if you place the top-level class directly under `com.example.shop.orders`, do not rely on regular component scanning to auto-discover it.
 
-Trong hầu hết trường hợp, nên để cấu hình chỉ dành cho kiểm thử trong `src/test/java` để không vô tình đóng gói bean fake vào artifact sản xuất. Việc chuyển test configuration sang module dùng chung cần một cơ chế tái sử dụng test code phù hợp với tổ chức build của dự án; chỉ di chuyển file vào một package khác chưa bảo đảm mọi module build đều truy cập được.
+In most cases, keep test-only configurations inside `src/test/java` so fake beans are never accidentally packaged into production artifacts. Moving test configurations into a shared module requires a test-code reuse mechanism compatible with your project's build layout; simply moving a file into another package does not guarantee every build module can access it.
 
-## 6. Quy tắc chọn vị trí khai báo
+## 6. Rules for Choosing Where to Declare Configuration
 
-| Vị trí | Cách được nạp trong test | Nên dùng khi | Điều cần tránh |
+| Location | How it is loaded in tests | When to use | What to avoid |
 | --- | --- | --- | --- |
-| `static` nested `@TestConfiguration` trong lớp test | Spring Boot nhận diện và thêm vào cấu hình của test đó | Fake/fixture dành riêng cho một test class | Nhầm với nested `@Configuration` thông thường hoặc quên `static` |
-| Top-level `@TestConfiguration` cạnh lớp test trong `src/test/java` | Thường cần `@Import` rõ ràng | Tách cấu hình lớn cho dễ đọc | Tưởng cùng package thì tự được quét |
-| Top-level `@TestConfiguration` ở `src/test/java/.../testsupport` | `@Import` tại từng test cần dùng | Nhiều test dùng chung fake ổn định | Chia sẻ mutable singleton làm test ảnh hưởng lẫn nhau |
-| `@Configuration` trong `src/main/java` | Đi theo điều kiện/cơ chế cấu hình runtime | Bean sản xuất thực sự cần cho ứng dụng | Đưa fake kiểm thử vào đường chạy production |
-| `@Bean` thông qua một `@TestConfiguration` đã được nạp | Spring đăng ký bean do phương thức trả về | Clock, fake gateway, adapter nhẹ | Đặt `@Bean` trong class không được nạp rồi kỳ vọng Spring tự thấy |
+| `static` nested `@TestConfiguration` in test class | Spring Boot detects and adds it to that test's configuration | Fake/fixture dedicated to a single test class | Confusing it with regular nested `@Configuration` or forgetting `static` |
+| Top-level `@TestConfiguration` next to test class in `src/test/java` | Usually requires explicit `@Import` | Splitting out large configuration for readability | Assuming same package means automatic scanning |
+| Top-level `@TestConfiguration` in `src/test/java/.../testsupport` | `@Import` on each test that needs it | Multiple tests sharing a stable fake | Sharing a mutable singleton causing order-dependent test interference |
+| `@Configuration` in `src/main/java` | Follows runtime configuration conditions/mechanisms | Real production beans needed by the application | Putting test fakes on production code paths |
+| `@Bean` inside a loaded `@TestConfiguration` | Spring registers the bean returned by the method | Clocks, fake gateways, lightweight adapters | Putting `@Bean` in an unloaded class and expecting Spring to find it |
 
-Một điểm dễ nhầm trong Spring Boot test: **nested `@Configuration` thông thường** không có cùng ý nghĩa với nested `@TestConfiguration`. Với cơ chế phát hiện cấu hình của `@SpringBootTest`, nested `@Configuration` có thể được dùng **thay** cấu hình chính mà Boot lẽ ra tìm được, còn nested `@TestConfiguration` được dùng **bổ sung** cho cấu hình ứng dụng. `@ApplicationModuleTest` xây dựng trên Spring Boot test, nên để thêm vài bean kiểm thử, ưu tiên `@TestConfiguration` theo ý định này.
+A common point of confusion in Spring Boot tests: **plain nested `@Configuration`** does not mean the same thing as nested `@TestConfiguration`. With `@SpringBootTest` configuration discovery, a nested `@Configuration` can be used **instead of** the primary configuration Boot would otherwise locate, whereas a nested `@TestConfiguration` is used **in addition to** the application configuration. `@ApplicationModuleTest` builds on Spring Boot test, so to add a few test beans, prefer `@TestConfiguration` in line with this intent.
 
-Nếu bạn dùng `@ContextConfiguration(classes = ...)` hoặc chỉnh các `classes` bootstrap, hãy xem lại cấu hình nguồn được chọn: đây là cơ chế rộng hơn việc bổ sung một fake. Một thay đổi cấu hình nguồn có thể khiến phạm vi scan và các bean của context khác hẳn kỳ vọng của module test.
+If you use `@ContextConfiguration(classes = ...)` or customize bootstrap `classes`, re-check the selected source configuration: that mechanism is broader than adding a fake. Changing the source configuration can make component-scan scope and context beans differ significantly from module test expectations.
 
-## 7. Test configuration có vượt qua ranh giới module không?
+## 7. Does Test Configuration Cross Module Boundaries?
 
-Đặt fake trong test module **không sửa đồ thị phụ thuộc production**. Tuy vậy, việc nhập một cấu hình test hoặc một class từ module ngoài vẫn có thể khiến `ApplicationContext` chứa bean ngoài tập module mà `BootstrapMode` vốn chọn. Đó là đặc điểm của **cấu hình test bổ sung**; cần dùng có chủ đích.
+Putting a fake in a module test **does not alter the production dependency graph**. Still, importing a test configuration or a class from an external module can cause the `ApplicationContext` to contain beans outside the module set selected by `BootstrapMode`. That is a characteristic of **supplemental test configuration**; use it deliberately.
 
-Giả sử `orders` có phụ thuộc trực tiếp lên API công khai của `catalog`, như `CatalogReader`:
+Suppose `orders` has a direct dependency on `catalog`'s public API, such as `CatalogReader`:
 
 ```mermaid
 flowchart LR
-    O[orders] -->|API CatalogReader| C[catalog]
-    F[TestConfiguration fake] -.->|cung cấp bean CatalogReader| O
+    O[orders] -->|CatalogReader API| C[catalog]
+    F[TestConfiguration fake] -.->|provides CatalogReader bean| O
 ```
 
-Ở `STANDALONE`, Spring Modulith chỉ chọn module nghiệp vụ `orders`. Bean fake do test cung cấp giải quyết dependency của `CheckoutService`. Nó **không chứng minh** adapter `DatabaseCatalogReader` thật đã được tạo, cũng không kiểm chứng cơ sở dữ liệu của `catalog`.
+In `STANDALONE`, Spring Modulith selects only the `orders` business module. The test-supplied fake bean satisfies `CheckoutService`'s dependency. It **does not prove** that the real `DatabaseCatalogReader` adapter was created, nor does it verify `catalog`'s database.
 
-Khi muốn kiểm thử tương tác thật với `catalog`, có thể chuyển sang:
+When you want to test real interaction with `catalog`, switch to:
 
 ```java
 import org.springframework.modulith.test.ApplicationModuleTest;
@@ -252,27 +252,27 @@ import org.springframework.modulith.test.ApplicationModuleTest.BootstrapMode;
 
 @ApplicationModuleTest(mode = BootstrapMode.DIRECT_DEPENDENCIES)
 class CheckoutWithCatalogIntegrationTest {
-    // Kiểm thử với adapter thật nếu catalog là dependency trực tiếp
-    // và hạ tầng liên quan đã được cấu hình đầy đủ.
+    // Test with the real adapter if catalog is a direct dependency
+    // and the relevant infrastructure is fully configured.
 }
 ```
 
-`DIRECT_DEPENDENCIES` chọn module mục tiêu cùng các module nó phụ thuộc **trực tiếp**; `ALL_DEPENDENCIES` còn bao gồm phụ thuộc **bắc cầu**. Cả hai khác với việc `@Import` một vài bean tùy ý. Nếu vô tình `@Import` cấu hình production quét rộng hoặc kéo hàng loạt service ngoài module, hãy xem lại ý định của bài test thay vì coi đó là cách thiết lập module test mặc định.
+`DIRECT_DEPENDENCIES` selects the target module plus its **direct** dependencies; `ALL_DEPENDENCIES` also includes **transitive** dependencies. Both differ from arbitrarily `@Import`-ing a few beans. If you accidentally `@Import` a broadly scanning production configuration or pull in numerous external services, reconsider the test's intent rather than treating it as the default way to set up module tests.
 
-**Quy tắc thực hành:** `@TestConfiguration` là công cụ chủ động tạo dependency cho một bài test, còn `BootstrapMode` là công cụ chọn **phạm vi application module** để bootstrap. Hai cơ chế có thể kết hợp nhưng không thay thế ý nghĩa của nhau.
+**Rule of thumb:** `@TestConfiguration` is a tool for proactively supplying dependencies for a test, whereas `BootstrapMode` is a tool for selecting **the application module scope** to bootstrap. The two mechanisms can be combined, but they do not replace each other's roles.
 
-## 8. Khi nào dùng fake từ `@TestConfiguration`, khi nào dùng mock?
+## 8. When to Use a Fake from `@TestConfiguration` vs. a Mock?
 
-Một fake là implementation đơn giản có hành vi xác định, ví dụ catalog chỉ nhận `SKU-001`. Một mock do Mockito quản lý cho phép chỉ định kết quả và kiểm tra lời gọi. Cả hai đều tạo điều kiện cô lập module mục tiêu, nhưng phù hợp những nhu cầu khác nhau.
+A fake is a simple implementation with deterministic behavior—for example, a catalog accepting only `SKU-001`. A mock managed by Mockito lets you stub return values per call and verify invocations. Both isolate the target module, yet fit different needs.
 
-| Nhu cầu | Cách chọn hợp lý |
+| Need | Reasonable choice |
 | --- | --- |
-| Một dependency có thể mô phỏng bằng logic đơn giản, ít trạng thái | `@Bean` fake trong `@TestConfiguration` |
-| Muốn quy định kết quả khác nhau ở mỗi test hoặc verify interaction | `@MockitoBean` và `given(...).willReturn(...)` / `verify(...)` |
-| Cần Clock cố định, serializer, adapter test dùng chung | `@TestConfiguration` với các bean tương ứng |
-| Muốn kiểm chứng wiring/transaction thật giữa các module | Nạp dependency thật bằng bootstrap mode phù hợp và chuẩn bị hạ tầng tích hợp |
+| A dependency easily modeled with simple, low-state logic | Fake `@Bean` in `@TestConfiguration` |
+| Varying outcomes per test method or verifying interactions | `@MockitoBean` with `given(...).willReturn(...)` / `verify(...)` |
+| Shared fixed Clock, serializer, or test adapter | `@TestConfiguration` with the corresponding beans |
+| Verifying real wiring/transactions across modules | Load real dependencies with the appropriate bootstrap mode and prepare integration infrastructure |
 
-Ví dụ thay thế fake bằng mock ở các phiên bản Spring Framework có `@MockitoBean` (Spring Framework 6.2 trở lên):
+Example replacing a fake with a mock on Spring Framework versions supporting `@MockitoBean` (Spring Framework 6.2+):
 
 ```java
 package com.example.shop.orders;
@@ -305,19 +305,19 @@ class CheckoutWithMockTest {
 }
 ```
 
-`@MockitoBean` có thể thay bean tương ứng trong context hoặc tạo mock khi không có bean phù hợp, tùy quy tắc override của Spring Test. Với phiên bản Spring Boot cũ hơn có thể gặp annotation `@MockBean`; cần dùng annotation tương thích với phiên bản stack của dự án. Một mock cũng là **bean trong test context**, nhưng không phải implementation production của module ngoài.
+`@MockitoBean` can replace a matching bean in the context or create a mock when none exists, according to Spring Test override rules. Older Spring Boot versions may use the `@MockBean` annotation; use the annotation compatible with your project's stack version. A mock is also **a bean in the test context**, not a production implementation of an external module.
 
-Không nên khai báo đồng thời `@MockitoBean CatalogReader` và fake `@Bean CatalogReader` khi không có lý do cụ thể: test dễ khó hiểu vì bean nào được thay thế, tên nào được chọn và assertion đang chạy trên mock hay fake.
+Avoid declaring both `@MockitoBean CatalogReader` and a fake `@Bean CatalogReader` simultaneously without a concrete reason: it becomes unclear which bean is replaced, which name wins, and whether assertions exercise the mock or the fake.
 
-## 9. Xử lý hai bean cùng kiểu hoặc cùng tên
+## 9. Handling Two Beans of the Same Type or Name
 
-Một lỗi thực tế thường gặp khi thêm `@TestConfiguration` là có nhiều ứng viên cho một dependency:
+A common real-world snag when adding `@TestConfiguration` is ending up with multiple candidates for a dependency:
 
-- **Trùng kiểu:** hai bean `Clock` tồn tại trong context; injection theo kiểu có thể báo `NoUniqueBeanDefinitionException` nếu không có cách chọn rõ ràng.
-- **Trùng tên:** hai phương thức `@Bean` cùng tên `clock` có thể gây lỗi bean definition override; cấu hình Spring Boot thường không cho phép override ngầm định.
-- **Sai điều kiện:** bean chỉ đăng ký khi profile/condition thỏa, khiến test ở máy hoặc CI nạp khác nhau.
+- **Duplicate type:** two `Clock` beans exist in the context; type-based injection can fail with `NoUniqueBeanDefinitionException` if there is no clear selection rule.
+- **Duplicate name:** two `@Bean` methods both named `clock` can trigger bean definition override errors; Spring Boot typically disables implicit overriding by default.
+- **Condition mismatch:** a bean only registers when a profile/condition holds, causing tests to load differently locally versus on CI.
 
-Nếu bài test cần **ưu tiên một bean mới có kiểu giống bean production**, có thể đặt tên riêng và dùng `@Primary`:
+If a test needs to **prioritize a new bean sharing a type with a production bean**, give it a distinct name and mark it `@Primary`:
 
 ```java
 import org.springframework.boot.test.context.TestConfiguration;
@@ -340,13 +340,13 @@ static class FixedTimeConfiguration {
 }
 ```
 
-Đây là **lớp nested dùng bên trong một test class**, được rút gọn để tập trung vào phương thức bean. `@Primary` chỉ giúp ưu tiên khi có nhiều candidate tiêm theo kiểu; nó **không xử lý đụng tên bean**, và không có nghĩa production bean đã bị xóa. Nếu cần thay hẳn một bean cụ thể, dùng cơ chế mock override/test bean phù hợp hoặc cấu hình profile/condition minh bạch. Tránh bật cho phép bean definition overriding trên toàn dự án chỉ để che xung đột chưa được hiểu.
+This is a **nested class used inside a test class**, abbreviated to focus on the bean method. `@Primary` only sets preference when multiple candidates match by type; it **does not resolve bean-name collisions**, and it does not delete the production bean. If you need to replace a specific bean outright, use an appropriate mock override/test-bean mechanism or clear profile/condition configuration. Avoid enabling global bean definition overriding just to mask unexamined conflicts.
 
-Khi fake giữ trạng thái có thể thay đổi, lưu ý Spring Test **cache `ApplicationContext`** giữa những test có cấu hình tương thích. Một singleton fake lưu trạng thái từ test trước có thể làm kết quả phụ thuộc thứ tự. Ưu tiên fake bất biến/stateless; nếu cần trạng thái, reset trong `@BeforeEach` hoặc dùng setup cô lập có chủ đích. Không nên dùng `@DirtiesContext` cho mọi bài test chỉ vì việc dọn trạng thái chưa rõ ràng.
+When a fake holds mutable state, keep in mind that Spring Test **caches `ApplicationContext`** across tests with compatible configurations. A stateful singleton fake retaining state from a previous test can make test outcomes order-dependent. Prefer immutable/stateless fakes; if state is necessary, reset it in `@BeforeEach` or use deliberate isolation. Avoid adding `@DirtiesContext` to every test merely because state cleanup wasn't thought through.
 
-## 10. Kiểm chứng đúng bean trong context
+## 10. Verifying the Right Bean in the Context
 
-Có thể inject `ApplicationContext` để xem bean nào đã được đăng ký, nhưng cần diễn giải kết quả theo **nguồn đăng ký** chứ không chỉ theo package của kiểu Java:
+You can inject `ApplicationContext` to inspect which beans were registered, but interpret the result by **registration source** rather than solely by the package of the Java type:
 
 ```java
 package com.example.shop.orders;
@@ -385,21 +385,21 @@ class BeanVisibilityTest {
 }
 ```
 
-Assertion `.hasSize(1)` giả định không có cấu hình bổ sung khác đăng ký `CatalogReader` trong context test này. Trong một dự án có nhiều test configurations, cần kiểm tra danh sách bean trước khi chốt kỳ vọng.
+The `.hasSize(1)` assertion assumes no other supplemental configuration registers a `CatalogReader` in this test context. In a project with multiple test configurations, check the bean list before locking in expectations.
 
-Một phép kiểm tra bean tồn tại không đủ để khẳng định hành vi bên ngoài: đối tượng trả về có thể là fake. Hãy kiểm tra class của bean, định nghĩa bean (`BeanFactory`/`BeanDefinition`) và cấu hình `@Import` khi cần truy nguyên. Những bean kiểu `DataSource`, `ApplicationContext` hay transaction manager thường là thành phần hạ tầng; chúng không có nghĩa tất cả module nghiệp vụ đã được nạp.
+Checking that a bean exists is not enough to assert external behavior: the returned object could be a fake. Inspect the bean's class, bean definition (`BeanFactory`/`BeanDefinition`), and `@Import` setup when tracing origin. Beans such as `DataSource`, `ApplicationContext`, or transaction managers are typically infrastructure components; they do not mean all business modules were loaded.
 
-## 11. Kiểm thử sự kiện và cơ sở dữ liệu: không để test config che lỗi tích hợp
+## 11. Testing Events and Databases: Don't Let Test Config Hide Integration Bugs
 
-**Sự kiện:** Một fake listener trong `@TestConfiguration` có thể ghi lại các event mà module mục tiêu phát ra, phục vụ assertion nội bộ. Spring Modulith Test cũng hỗ trợ công cụ kiểm tra các event đã phát như `PublishedEvents`. Nhưng nếu `notifications` là module khác, fake listener không chứng minh listener **thật** của `notifications` hoạt động. Muốn xác nhận luồng nghiệp vụ liên module, phải có bài test chứa bean listener thật và điều kiện giao dịch/event phù hợp.
+**Events:** A fake listener in `@TestConfiguration` can record events emitted by the target module for internal assertions. Spring Modulith Test also provides utilities for inspecting published events, such as `PublishedEvents`. However, if `notifications` is another module, a fake listener does not prove the **real** listener in `notifications` works. To confirm cross-module business flows, write a test containing the real listener bean and proper transaction/event conditions.
 
-**Cơ sở dữ liệu:** Test configuration có thể cung cấp `Clock`, fake repository hoặc adapter in-memory để cô lập logic. Khi cần kiểm chứng JPA repository, migration, transaction và dữ liệu thật, bài test phải khởi tạo hạ tầng test phù hợp (profile test, database/container, schema, fixture, cleanup). `@TestConfiguration` không tự tạo database và cũng không tự làm một module test trở thành integration test có dữ liệu thực. Nếu vô tình cung cấp fake repository trong bài test được gọi là “database integration”, assertion có thể chạy xanh trong khi kết nối thực đã hỏng.
+**Database:** A test configuration can provide a `Clock`, fake repository, or in-memory adapter to isolate logic. When you need to verify JPA repositories, migrations, transactions, and real data, the test must initialize proper test infrastructure (test profile, database/container, schema, fixtures, cleanup). `@TestConfiguration` neither creates a database nor turns a module test into a real-data integration test. Accidentally supplying a fake repository in a test labeled “database integration” can leave assertions passing while real connectivity is broken.
 
-**Ranh giới:** Nếu một bài `@ApplicationModuleTest` ở `STANDALONE` cần quá nhiều fake phức tạp, đó là tín hiệu để xem lại mục tiêu test, mức độ kết dính của module và việc có cần thêm một bài kiểm thử tích hợp với `DIRECT_DEPENDENCIES` hoặc `ALL_DEPENDENCIES` hay không. Mở rộng context phải đi cùng assertion tích hợp có ý nghĩa.
+**Boundaries:** If an `@ApplicationModuleTest` in `STANDALONE` needs too many intricate fakes, take it as a signal to review the test's objective, module coupling, and whether you should add an integration test using `DIRECT_DEPENDENCIES` or `ALL_DEPENDENCIES`. Expanding the context must go hand in hand with meaningful integration assertions.
 
-## 12. Quality gate CI: xác minh kiến trúc và bootstrap độc lập
+## 12. CI Quality Gate: Verify Architecture and Bootstrapping Independently
 
-Một test chạy xanh nhờ fake vẫn có thể bỏ sót một phụ thuộc code không hợp lệ giữa các module. Vì vậy cần một test kiến trúc riêng:
+A test passing with fakes can still overlook an illegal code dependency between modules. Therefore, maintain a dedicated architecture test:
 
 ```java
 import com.example.shop.ShopApplication;
@@ -415,48 +415,48 @@ class ModuleArchitectureTest {
 }
 ```
 
-| Phép kiểm tra CI | Câu hỏi được trả lời | Điểm không thay thế được |
+| CI check | Question answered | What it cannot replace |
 | --- | --- | --- |
-| `ApplicationModules.verify()` | Những quan hệ phụ thuộc module có tuân thủ ranh giới kiến trúc không? | Không khởi động `ApplicationContext` để kiểm tra bean test/bean thật. |
-| `@ApplicationModuleTest` với fake hoặc mock | Bean module mục tiêu có bootstrap được và logic nội bộ có đúng không? | Không xác nhận adapter bên ngoài và cơ sở dữ liệu thật. |
-| Module test mở rộng/integration test | Các bean thật, dữ liệu và event tích hợp có vận hành theo assertion không? | Không tự quét tất cả quan hệ phụ thuộc code về mặt kiến trúc. |
+| `ApplicationModules.verify()` | Do module dependency relationships comply with architectural boundaries? | Does not start an `ApplicationContext` to check test or production beans. |
+| `@ApplicationModuleTest` with fakes or mocks | Can the target module's beans bootstrap, and is internal logic correct? | Does not verify external adapters or a real database. |
+| Expanded module test / integration test | Do real beans, data, and event integrations operate according to assertions? | Does not statically scan all architectural code dependencies across modules. |
 
-Đặt các phép kiểm tra vào pipeline build phù hợp để mỗi lỗi được báo đúng tầng. Ví dụ: lỗi dependency kiến trúc cần sửa hướng sử dụng module, `UnsatisfiedDependencyException` cần xem bootstrap mode và test configuration, còn lỗi assertion tích hợp cần điều tra hạ tầng/dữ liệu/event. Không nên thêm fake vào test kiến trúc chỉ để làm cảnh báo biến mất: hai loại kiểm chứng có nhiệm vụ khác nhau.
+Place these checks at appropriate stages in your build pipeline so failures are reported at the right layer. For instance: architectural dependency errors require fixing module usage direction, `UnsatisfiedDependencyException` points to bootstrap mode and test configuration, and integration assertion failures warrant investigating infrastructure/data/events. Never add fakes to an architecture test just to silence warnings: the two verification types serve distinct responsibilities.
 
-## 13. Checklist chẩn đoán khi bean test không xuất hiện
+## 13. Diagnostic Checklist When a Test Bean Is Missing
 
-Khi `@ApplicationModuleTest` không thấy bean từ test configuration, hãy thực hiện lần lượt:
+When `@ApplicationModuleTest` cannot see a bean from a test configuration, work through these steps in order:
 
-1. **Xác định đúng loại class:** class được đánh dấu `@TestConfiguration`, `@Configuration` hay chỉ là class Java không có annotation?
-2. **Xác nhận vị trí:** class `@TestConfiguration` là `static nested` trong test hay top-level ở file riêng? Với top-level, test đã khai báo `@Import` chưa?
-3. **Xem scope module:** `@ApplicationModuleTest` đang chọn mode nào và bean cần thiết có phải của một module chưa được nạp không?
-4. **Kiểm tra khai báo `@Bean`:** phương thức có được đăng ký không, có tên bean trùng, nhiều ứng viên cùng kiểu, profile hoặc condition ngăn bean xuất hiện không?
-5. **Xem test override:** có `@MockitoBean`, cấu hình fake khác hoặc `@Primary` khiến bạn nhận nhầm bean không?
-6. **Đọc nguyên nhân sâu nhất của lỗi khởi động:** thiếu bean nghiệp vụ, thiếu DataSource, lỗi migration hoặc thiếu thư viện test là các vấn đề khác nhau.
-7. **Xác nhận mục tiêu của assertion:** đang kiểm chứng `CheckoutService` với fake, hay đang kiểm chứng adapter `DatabaseCatalogReader` thật? Chọn loại test cho đúng.
+1. **Confirm the class annotation:** is the class annotated with `@TestConfiguration`, `@Configuration`, or is it a plain Java class without annotations?
+2. **Verify placement:** is the `@TestConfiguration` class `static nested` inside the test, or top-level in its own file? If top-level, did the test declare `@Import`?
+3. **Check module scope:** which mode is `@ApplicationModuleTest` using, and does the needed bean belong to an unloaded module?
+4. **Inspect the `@Bean` declaration:** is the method registered, are there duplicate bean names or multiple candidates of the same type, or are profiles/conditions preventing registration?
+5. **Check test overrides:** is `@MockitoBean`, another fake configuration, or `@Primary` causing you to pick up a different bean than expected?
+6. **Read the deepest cause of startup failure:** a missing business bean, missing DataSource, migration error, or missing test library are distinct issues.
+7. **Confirm the assertion target:** are you verifying `CheckoutService` with a fake, or verifying the real `DatabaseCatalogReader` adapter? Choose the matching test style.
 
-### Những ngộ nhận thường gặp
+### Common Misconceptions
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 | --- | --- |
-| “Đặt top-level `@TestConfiguration` cùng package test là đủ.” | Cấu hình top-level thường cần `@Import` tường minh; vị trí package không tự động nạp cấu hình. |
-| “Cứ có class trong `src/test/java` thì Spring tạo bean.” | Phải có cơ chế đăng ký (`@Bean`, override, import, nested configuration được nhận diện...). |
-| “Bean fake kiểu `CatalogReader` nghĩa là module `catalog` đã bootstrap.” | Test configuration có thể đăng ký fake dù implementation production của `catalog` không được nạp. |
-| “`@Primary` thay thế và xóa bean cũ.” | `@Primary` chỉ ưu tiên một candidate khi injection; bean cũ vẫn có thể tồn tại. |
-| “Cấu hình test có thể import mọi service mà không ảnh hưởng ranh giới.” | `@Import` có thể nạp thêm thành phần ngoài phạm vi dự định; cần kiểm tra lại mục tiêu kiểm thử. |
-| “Một bài module test có mock chạy xanh là đủ cho CI.” | Còn cần `ApplicationModules.verify()` và integration test cho những luồng bên ngoài thiết yếu. |
+| “Placing a top-level `@TestConfiguration` in the test's package is enough.” | Top-level configurations typically require explicit `@Import`; package location does not auto-load them. |
+| “Any class in `src/test/java` gets turned into a bean by Spring.” | There must be a registration mechanism (`@Bean`, override, import, recognized nested configuration, etc.). |
+| “A fake bean of type `CatalogReader` means the `catalog` module bootstrapped.” | Test configuration can register a fake even when `catalog`'s production implementation is not loaded. |
+| “`@Primary` replaces and deletes the old bean.” | `@Primary` only gives precedence during type-based injection; the old bean may still exist. |
+| “Test configuration can import any service without affecting scope.” | `@Import` can load components outside the intended scope; re-check the test's goal. |
+| “One passing module test with mocks is enough for CI.” | You still need `ApplicationModules.verify()` and integration tests for essential external flows. |
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-Check Exercise
 
-Cho module `orders` gọi `CatalogReader` của `catalog`, và một bài `@ApplicationModuleTest` trong package `com.example.shop.orders` chạy mặc định `STANDALONE`:
+Given module `orders` calling `CatalogReader` from `catalog`, and an `@ApplicationModuleTest` in package `com.example.shop.orders` running with default `STANDALONE`:
 
-1. Nếu tạo `src/test/java/com/example/shop/testsupport/CatalogStubConfiguration.java` với `@TestConfiguration`, cần thêm annotation nào trên test để chắc chắn cấu hình top-level được dùng?
-2. Nếu chuyển cấu hình đó thành lớp `static nested` trong test, có cần `@Import` chỉ để nhận diện cấu hình lồng này không?
-3. Khi `CheckoutService` tiêm `CatalogReader` fake, bài test có kiểm chứng `DatabaseCatalogReader` thật hay database của `catalog` không?
-4. Nếu context chứa cả production `Clock` và `fixedTestClock`, `@Primary` có tác dụng gì và không giải quyết được lỗi nào?
-5. Khi muốn kiểm chứng interaction giữa `orders` và `catalog` thật, nên xem xét thay đổi nào ngoài `@TestConfiguration`?
-6. Kiểm tra nào phát hiện phụ thuộc code đi vào phần internal của một module khác, dù unit/module test dùng fake đều chạy xanh?
+1. If you create `src/test/java/com/example/shop/testsupport/CatalogStubConfiguration.java` with `@TestConfiguration`, which annotation must be added to the test to ensure the top-level configuration is used?
+2. If you convert that configuration into a `static nested` class inside the test, do you need `@Import` solely for Spring Boot to recognize this nested configuration?
+3. When `CheckoutService` injects the fake `CatalogReader`, does the test verify the real `DatabaseCatalogReader` or `catalog`'s database?
+4. If the context contains both a production `Clock` and `fixedTestClock`, what does `@Primary` do, and which error does it NOT solve?
+5. When you want to verify interaction between `orders` and the real `catalog`, what change should you consider besides `@TestConfiguration`?
+6. Which check detects a code dependency reaching into another module's internals even when all unit/module tests using fakes pass?
 
-**Đáp án gợi ý:** (1) `@Import(CatalogStubConfiguration.class)`; (2) thông thường không, Spring Boot tự nhận diện nested `@TestConfiguration`; (3) không, đó là fake; (4) ưu tiên chọn clock khi injection theo kiểu, không xử lý xung đột **trùng tên bean**; (5) chuyển sang phạm vi module phụ thuộc phù hợp và chuẩn bị hạ tầng/dữ liệu tích hợp; (6) `ApplicationModules.of(ShopApplication.class).verify()` với các quy tắc module được thiết lập.
+**Suggested answers:** (1) `@Import(CatalogStubConfiguration.class)`; (2) normally no, Spring Boot automatically detects nested `@TestConfiguration`; (3) no, it is a fake; (4) it prioritizes which clock is chosen during type-based injection, and does not resolve **bean-name collisions**; (5) switch to an appropriate dependent-module scope and set up integration infrastructure/data; (6) `ApplicationModules.of(ShopApplication.class).verify()` with configured module rules.
 
-**Ghi nhớ:** vị trí khai báo `@TestConfiguration` quyết định **cách nạp** cấu hình test; `BootstrapMode` quyết định **các module ứng dụng được chọn**; `ApplicationModules.verify()` quyết định **quan hệ kiến trúc có hợp lệ**. Giữ ba quyết định này tường minh giúp xây dựng module test nhanh, dễ đọc và đủ tin cậy để đưa vào quality gate CI.
+**Takeaway:** Where you declare `@TestConfiguration` determines **how** test configuration is loaded; `BootstrapMode` determines **which application modules** are selected; `ApplicationModules.verify()` determines **whether architectural relationships are valid**. Keeping these three decisions explicit produces module tests that are fast, readable, and trustworthy enough for CI quality gates.

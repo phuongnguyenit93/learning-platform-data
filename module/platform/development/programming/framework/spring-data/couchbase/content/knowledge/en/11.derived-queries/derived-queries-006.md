@@ -1,25 +1,25 @@
-# Điều kiện null, thiếu trường và giới hạn suy diễn từ tên phương thức
+# Null Conditions, Missing Fields, and Limits of Method-Name Inference
 
-Trong **SPRING_DATA_COUCHBASE**, truy vấn dẫn xuất (*derived query*) giúp diễn đạt điều kiện tìm document ngay trong tên phương thức repository. Nhưng khi dữ liệu là JSON, có một khác biệt quyết định kết quả: **một trường tồn tại với giá trị `null`** và **một trường hoàn toàn không tồn tại** là hai trạng thái khác nhau. SQL++ của Couchbase phân biệt **`NULL`** với **`MISSING`**, còn tên phương thức Java không phải lúc nào cũng biểu đạt được toàn bộ quy tắc xử lý hai trạng thái đó.
+In **SPRING_DATA_COUCHBASE**, derived queries allow expressing document lookup conditions directly in repository method names. However, when data is stored as JSON, there is a decisive distinction: **a field that exists with value `null`** and **a field that does not exist at all** are two different states. Couchbase SQL++ distinguishes **`NULL`** from **`MISSING`**, whereas Java method names cannot always express every rule for handling both states.
 
-Bài thuộc chương **Truy vấn dẫn xuất**, tập trung vào **điều kiện null, thiếu trường và giới hạn suy diễn từ tên phương thức**. Các ví dụ kết hợp document mapping, repository và SQL++ trong tầng truy cập Couchbase; đồng thời chỉ ra tác động của bucket/scope/collection, index, TTL, CAS, giao dịch và lựa chọn API reactive đến tính đúng đắn cũng như hiệu năng. Khi điều kiện vượt quá khả năng biểu đạt rõ ràng của derived query, bài hướng dẫn chuyển sang `@Query` hoặc `CouchbaseTemplate`.
+This lesson belongs to the **Derived Queries** chapter and focuses on **null conditions, missing fields, and limits of method-name inference**. The examples combine document mapping, repositories, and SQL++ within the Couchbase data access layer, while highlighting the impact of bucket/scope/collection, indexes, TTL, CAS, transactions, and reactive API choices on both correctness and performance. When conditions exceed what derived queries can express clearly, the lesson guides you toward `@Query` or `CouchbaseTemplate`.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt giá trị `NULL`, giá trị `MISSING` và giá trị hiện hữu như chuỗi rỗng, `false`, `0` hay mảng rỗng trong JSON.
-2. Hiểu vai trò của các biểu thức SQL++ `IS NULL`, `IS MISSING`, `IS NOT MISSING`, `IS VALUED` và `IS NOT VALUED`.
-3. Nhận biết ý định của `IsNull` và `IsNotNull` trong tên phương thức repository, đồng thời kiểm chứng khả năng hỗ trợ/ngữ nghĩa thực tế của Spring Data Couchbase.
-4. Giải thích vì sao truyền tham số Java `null` vào điều kiện bằng nhau không đủ để định nghĩa chính sách xử lý field vắng mặt.
-5. Viết bộ lọc đúng cho object lồng nhau, mảng, dữ liệu không đồng nhất và bộ lọc tùy chọn.
-6. Nhận biết giới hạn của parser derived query khi cần dấu ngoặc, `MISSING`, điều kiện động hoặc hàm SQL++ đặc thù.
-7. Đánh giá index, kiểu trả về, phân trang và consistency cho truy vấn có trường thiếu.
-8. Tạo bộ test bao phủ các trạng thái JSON dễ gây sai kết quả.
+1. Distinguish `NULL`, `MISSING`, and present values such as empty strings, `false`, `0`, or empty arrays in JSON.
+2. Understand the role of the SQL++ expressions `IS NULL`, `IS MISSING`, `IS NOT MISSING`, `IS VALUED`, and `IS NOT VALUED`.
+3. Recognize the intent of `IsNull` and `IsNotNull` in repository method names, while verifying actual support and semantics in Spring Data Couchbase.
+4. Explain why passing a Java `null` argument to an equality condition is insufficient to define a policy for absent fields.
+5. Write accurate filters for nested objects, arrays, heterogeneous data, and optional filters.
+6. Recognize the limits of the derived query parser when parentheses, `MISSING`, dynamic conditions, or specialized SQL++ functions are needed.
+7. Evaluate indexes, return types, pagination, and consistency for queries involving missing fields.
+8. Build a test suite covering JSON states that commonly cause wrong results.
 
-## 2. Bối cảnh dữ liệu: một collection có document không đồng nhất
+## 2. Data Context: A Collection with Heterogeneous Documents
 
-Giả sử hệ thống quản lý khách hàng lưu document ở bucket `app`, scope `crm`, collection `customers`. Mẫu dữ liệu đầu tiên:
+Suppose a customer management system stores documents in bucket `app`, scope `crm`, collection `customers`. First sample document:
 
 ```json
 {
@@ -33,9 +33,9 @@ Giả sử hệ thống quản lý khách hàng lưu document ở bucket `app`, 
 }
 ```
 
-Các document khác có thể thiếu `primary_phone`, thiếu toàn bộ `profile` hoặc không có `tags`. Điều này xảy ra trong hệ thống NoSQL khi dữ liệu được ghi qua các phiên bản ứng dụng khác nhau, các trường bổ sung theo thời gian, hoặc quy tắc cập nhật chỉ chạm tới một phần nội dung.
+Other documents may omit `primary_phone`, omit the entire `profile`, or have no `tags`. This happens in NoSQL systems when data is written across different application versions, fields are added over time, or update rules touch only part of the payload.
 
-Khai báo entity tham khảo:
+Reference entity declaration:
 
 ```java
 package example.crm;
@@ -71,10 +71,10 @@ public class Customer {
     private List<String> tags;
 
     protected Customer() {
-        // Dành cho document mapper.
+        // For the document mapper.
     }
 
-    // Constructor nghiệp vụ và getters/setters lược bỏ.
+    // Business constructors and getters/setters omitted.
 }
 
 class Profile {
@@ -84,94 +84,94 @@ class Profile {
 
     protected Profile() {}
 
-    // Getters/setters lược bỏ.
+    // Getters/setters omitted.
 }
 ```
 
-Ở đây:
+Here:
 
-- Property Java `primaryPhone` ánh xạ tới trường JSON `primary_phone`.
-- Property Java `profile.city` ánh xạ tới JSON `profile.city`.
-- `@Id` ánh xạ document ID của Couchbase, không có nghĩa trong JSON luôn tồn tại field `id`.
-- Cách Spring Data lưu một property Java bằng `null` (giữ field với JSON null hay bỏ field) còn phụ thuộc mapping, converter và cách ghi của ứng dụng. Phải **xem document JSON thật** trước khi kết luận.
+- Java property `primaryPhone` maps to JSON field `primary_phone`.
+- Java property `profile.city` maps to JSON `profile.city`.
+- `@Id` maps the Couchbase document ID; it does not mean an `id` field always exists inside JSON.
+- How Spring Data persists a Java `null` property (keeping the field as JSON `null` or omitting the field) also depends on mapping, converters, and how the application writes documents. Always **inspect real JSON documents** before drawing conclusions.
 
-## 3. Năm trường hợp JSON phải tách biệt
+## 3. Five JSON Cases That Must Be Separated
 
-Xét năm document cùng collection:
+Consider five documents in the same collection:
 
 ```json
-// c01: tồn tại và có giá trị chuỗi
+// c01: field exists with a string value
 {"status": "ACTIVE", "primary_phone": "0900000001"}
 ```
 
 ```json
-// c02: field tồn tại với JSON null
+// c02: field exists with JSON null
 {"status": "ACTIVE", "primary_phone": null}
 ```
 
 ```json
-// c03: field không tồn tại
+// c03: field does not exist
 {"status": "ACTIVE"}
 ```
 
 ```json
-// c04: field tồn tại nhưng là chuỗi rỗng
+// c04: field exists but is an empty string
 {"status": "ACTIVE", "primary_phone": ""}
 ```
 
 ```json
-// c05: field tồn tại nhưng có kiểu sai so với entity
+// c05: field exists but has the wrong type compared to the entity
 {"status": "ACTIVE", "primary_phone": 12345}
 ```
 
-Các đoạn `// c01`–`// c05` chỉ là chú thích trình bày cho ví dụ, không thuộc JSON hợp lệ nếu chép nguyên vào Couchbase; ID document có thể là `c01` đến `c05` tương ứng.
+The `// c01`–`// c05` lines are presentation comments for the examples, not valid JSON if pasted verbatim into Couchbase; document IDs can be `c01` through `c05` respectively.
 
-| Document | Kiểm tra trên JSON | Trạng thái |
+| Document | JSON inspection | State |
 | --- | --- | --- |
-| `c01` | Field tồn tại, kiểu chuỗi, có nội dung | Giá trị hiện hữu |
-| `c02` | Field tồn tại, giá trị JSON null | `NULL` |
-| `c03` | Không có khóa `primary_phone` | `MISSING` |
-| `c04` | Field tồn tại, giá trị `""` | Giá trị chuỗi rỗng, **không phải null** |
-| `c05` | Field tồn tại, giá trị số | Giá trị hiện hữu nhưng **khác kiểu mong đợi** |
+| `c01` | Field exists, string type, has content | Present value |
+| `c02` | Field exists, JSON null value | `NULL` |
+| `c03` | No `primary_phone` key | `MISSING` |
+| `c04` | Field exists, value `""` | Empty string value, **not null** |
+| `c05` | Field exists, numeric value | Present value, **different from expected type** |
 
-Điểm quan trọng: `NULL` không đồng nghĩa `MISSING`; và cả hai không đồng nghĩa chuỗi rỗng, `false`, `0` hay `[]`. Trong Java, một property `String` có thể nhận `null` sau khi ánh xạ từ nhiều tình huống JSON khác nhau, vì vậy chỉ nhìn object Java sau mapping có thể không còn đủ thông tin để phân biệt dữ liệu gốc.
+Key point: `NULL` is not synonymous with `MISSING`; and neither is synonymous with an empty string, `false`, `0`, or `[]`. In Java, a `String` property can receive `null` after mapping from several different JSON situations, so looking only at the mapped Java object may no longer provide enough information to distinguish the underlying data.
 
-## 4. Các toán tử SQL++ dành cho `NULL` và `MISSING`
+## 4. SQL++ Operators for `NULL` and `MISSING`
 
-SQL++ có các phép kiểm tra rõ ràng cho giá trị null và trường thiếu. Dưới đây là cách viết minh họa trực tiếp trên collection:
+SQL++ has explicit checks for null values and missing fields. Below are illustrative queries directly against the collection:
 
 ```sql
--- Chỉ field có giá trị JSON null.
+-- Only fields with a JSON null value.
 SELECT META(c).id AS docId
 FROM `app`.`crm`.`customers` AS c
 WHERE c.`primary_phone` IS NULL;
 
--- Field hoàn toàn không tồn tại.
+-- Field does not exist at all.
 SELECT META(c).id AS docId
 FROM `app`.`crm`.`customers` AS c
 WHERE c.`primary_phone` IS MISSING;
 
--- Field có tồn tại, kể cả khi giá trị là null.
+-- Field exists, even when its value is null.
 SELECT META(c).id AS docId
 FROM `app`.`crm`.`customers` AS c
 WHERE c.`primary_phone` IS NOT MISSING;
 
--- Field có giá trị, không phải null hoặc missing.
+-- Field has a value, neither null nor missing.
 SELECT META(c).id AS docId
 FROM `app`.`crm`.`customers` AS c
 WHERE c.`primary_phone` IS VALUED;
 
--- Field không có giá trị hữu dụng theo cặp trạng thái null/missing.
+-- Field has no usable value across the null/missing pair.
 SELECT META(c).id AS docId
 FROM `app`.`crm`.`customers` AS c
 WHERE c.`primary_phone` IS NOT VALUED;
 ```
 
-### 4.1. Bảng kết quả cần nhớ
+### 4.1. Result Table to Remember
 
-Theo năm document ở mục 3:
+Based on the five documents in Section 3:
 
-| Điều kiện | `c01` chuỗi | `c02` NULL | `c03` MISSING | `c04` `""` | `c05` số |
+| Condition | `c01` string | `c02` NULL | `c03` MISSING | `c04` `""` | `c05` number |
 | --- | :---: | :---: | :---: | :---: | :---: |
 | `IS NULL` | ✗ | ✓ | ✗ | ✗ | ✗ |
 | `IS MISSING` | ✗ | ✗ | ✓ | ✗ | ✗ |
@@ -179,37 +179,37 @@ Theo năm document ở mục 3:
 | `IS VALUED` | ✓ | ✗ | ✗ | ✓ | ✓ |
 | `IS NOT VALUED` | ✗ | ✓ | ✓ | ✗ | ✗ |
 
-**`IS VALUED` không có nghĩa là chuỗi không rỗng hoặc có đúng kiểu dữ liệu.** Nó chỉ loại hai trạng thái `NULL` và `MISSING`. Vì vậy `c04` với `""` và `c05` với số `12345` vẫn được xem là có giá trị theo phép kiểm tra này.
+**`IS VALUED` does not mean a non-empty string or the right data type.** It only excludes the two states `NULL` and `MISSING`. Therefore `c04` with `""` and `c05` with `12345` are still considered valued by this check.
 
-Khi nghiệp vụ định nghĩa “đã cung cấp số điện thoại” là một **chuỗi hợp lệ, không rỗng**, cần kiểm tra thêm kiểu/định dạng. Một biểu thức `IS VALUED` đơn lẻ chưa đáp ứng yêu cầu.
+When business rules define "phone number provided" as a **valid, non-empty string**, you must also check type and format. A standalone `IS VALUED` expression does not satisfy that requirement.
 
-### 4.2. Vì sao không viết `= NULL`?
+### 4.2. Why Not Write `= NULL`?
 
-Trong SQL++, việc so sánh với `NULL` không tương đương với phép kiểm tra `IS NULL`. SQL++ xử lý `NULL`/`MISSING` theo logic giá trị đặc biệt; các biểu thức so sánh có thể truyền trạng thái unknown/null/missing vào kết quả và không được xem là `true` trong `WHERE`.
+In SQL++, comparing with `NULL` is not equivalent to checking `IS NULL`. SQL++ evaluates `NULL`/`MISSING` using special multi-valued logic; comparison expressions can propagate unknown/null/missing into the result and are not treated as `true` in `WHERE`.
 
-**Nên viết:**
+**Prefer writing:**
 
 ```sql
 WHERE c.`primary_phone` IS NULL
 ```
 
-**Tránh coi câu sau là phép kiểm tra null đúng nghĩa:**
+**Avoid treating the following as a proper null check:**
 
 ```sql
 WHERE c.`primary_phone` = NULL
 ```
 
-Tương tự, điều kiện `c.primary_phone != "0900000001"` không phải cách bao quát đáng tin cậy cả trường null và thiếu. Nếu cần “khác số này **hoặc** chưa có điện thoại”, phải diễn đạt các nhánh rõ ràng.
+Likewise, `c.primary_phone != "0900000001"` is not a reliable way to cover both null and missing fields. If you need "different from this number **or** no phone yet," express both branches explicitly.
 
-### 4.3. `IS NOT NULL` và `IS VALUED` không nên đánh đồng
+### 4.3. Do Not Equate `IS NOT NULL` with `IS VALUED`
 
-Muốn tìm **không phải null cũng không thiếu**, dùng phép kiểm tra diễn đạt rõ cả hai trạng thái như `IS VALUED`, hoặc kiểm tra đồng thời trạng thái null và missing theo logic tương đương. Không suy luận chỉ từ chữ `NotNull` trong tên Java rằng nó bắt buộc đồng nghĩa `IS VALUED` trên Couchbase.
+To find **neither null nor missing**, use an operator that explicitly checks both states such as `IS VALUED`, or check both null and missing states with equivalent logic. Do not infer solely from the word `NotNull` in a Java method name that it is guaranteed to equate to `IS VALUED` in Couchbase.
 
-Đây là lý do cần xem SQL++ thực tế khi framework phát sinh điều kiện; cách đặt tên theo khái niệm “không null” có thể chưa chứa toàn bộ ý định nghiệp vụ “trường có tồn tại và có dữ liệu”.
+This is why you should inspect the actual SQL++ generated by the framework; naming a method around "not null" may not capture the full business intent of "the field exists and holds data."
 
-## 5. Truy vấn dẫn xuất với `IsNull` và `IsNotNull`
+## 5. Derived Queries with `IsNull` and `IsNotNull`
 
-Trong hệ sinh thái Spring Data, các tên phương thức thường gặp để biểu đạt null là:
+In the Spring Data ecosystem, common method names for expressing null checks are:
 
 ```java
 package example.crm;
@@ -220,7 +220,7 @@ import org.springframework.data.couchbase.repository.CouchbaseRepository;
 public interface CustomerRepository
         extends CouchbaseRepository<Customer, String> {
 
-    // Cần kiểm chứng keyword trên phiên bản Spring Data Couchbase dùng thật.
+    // Verify keyword support on your actual Spring Data Couchbase version.
     List<Customer> findByPrimaryPhoneIsNull();
 
     List<Customer> findByPrimaryPhoneIsNotNull();
@@ -231,20 +231,20 @@ public interface CustomerRepository
 }
 ```
 
-Phân tích cách đặt tên:
+Analyzing the naming:
 
-| Chữ ký | Ý định thể hiện |
+| Signature | Expressed intent |
 | --- | --- |
-| `findByPrimaryPhoneIsNull()` | Tìm entity có `primaryPhone` null theo cách backend hỗ trợ. |
-| `findByPrimaryPhoneIsNotNull()` | Tìm entity có `primaryPhone` không null theo cách backend hỗ trợ. |
-| `findByStatusAndPrimaryPhoneIsNull(status)` | Kết hợp trạng thái bằng giá trị đầu vào với điều kiện null. |
-| `findByStatusAndPrimaryPhoneIsNotNull(status)` | Kết hợp trạng thái với điều kiện không null. |
+| `findByPrimaryPhoneIsNull()` | Finds entities with null `primaryPhone` as supported by the backend. |
+| `findByPrimaryPhoneIsNotNull()` | Finds entities with non-null `primaryPhone` as supported by the backend. |
+| `findByStatusAndPrimaryPhoneIsNull(status)` | Combines status equality with a null condition. |
+| `findByStatusAndPrimaryPhoneIsNotNull(status)` | Combines status equality with a non-null condition. |
 
-`IsNull` và `IsNotNull` là những keyword của ngữ pháp derived query nói chung. **Phải xác minh khả năng hỗ trợ, cách dịch SQL++ và trường hợp `MISSING` của Spring Data Couchbase phiên bản thực tế.** Không tự suy ra rằng mọi keyword của JPA có cùng ngữ nghĩa trong Couchbase.
+`IsNull` and `IsNotNull` are keywords in the general derived-query grammar. **You must verify support, SQL++ translation, and `MISSING` handling in your actual Spring Data Couchbase version.** Do not assume every JPA keyword carries identical semantics in Couchbase.
 
-Bài toán: “Tìm khách hàng chưa cung cấp số điện thoại, bao gồm cả document cũ chưa từng có field” có yêu cầu chính xác là **`NULL OR MISSING`**. Chỉ nhìn tên `findByPrimaryPhoneIsNull()` chưa đủ để chứng minh hàm trả đúng cả hai trường hợp.
+The requirement "find customers who have not provided a phone number, including legacy documents that never had the field" specifically requires **`NULL OR MISSING`**. Looking at the name `findByPrimaryPhoneIsNull()` alone is not enough to prove the method returns both cases.
 
-Một câu SQL++ diễn đạt đúng ý định đó:
+A SQL++ query expressing that exact intent:
 
 ```sql
 SELECT META(c).id AS docId
@@ -252,46 +252,46 @@ FROM `app`.`crm`.`customers` AS c
 WHERE c.`primary_phone` IS NOT VALUED;
 ```
 
-Nếu yêu cầu “chỉ lấy field lưu rõ null, loại document thiếu field”, dùng `IS NULL`. Nếu yêu cầu “chỉ lấy document chưa có khóa”, dùng `IS MISSING`. Đừng thay thế ba nghiệp vụ này bằng cùng một tên phương thức.
+If the requirement is "only fields explicitly stored as null, excluding documents missing the field," use `IS NULL`. If the requirement is "only documents lacking the key," use `IS MISSING`. Do not substitute a single method name for all three business rules.
 
-## 6. Truyền `null` vào tham số phương thức là chuyện khác
+## 6. Passing `null` as a Method Argument Is a Different Matter
 
-Xét phương thức lấy theo giá trị:
+Consider a value-lookup method:
 
 ```java
 List<Customer> findByPrimaryPhone(String phone);
 ```
 
-Lời gọi:
+The call:
 
 ```java
 repository.findByPrimaryPhone(null);
 ```
 
-không mang hợp đồng rõ ràng như `findByPrimaryPhoneIsNull()`. Cách xử lý tham số `null` có thể phụ thuộc module Spring Data, phiên bản, khả năng binding và cách query creator sinh predicate.
+does not carry as clear a contract as `findByPrimaryPhoneIsNull()`. How a `null` argument is handled can depend on the Spring Data module, version, parameter binding, and how the query creator builds predicates.
 
-Không nên giả định `findByPrimaryPhone(null)` chắc chắn được chuyển thành `IS NULL`, cũng không nên dựa vào nó để tìm cả `NULL` và `MISSING`.
+Do not assume `findByPrimaryPhone(null)` is guaranteed to translate into `IS NULL`, nor rely on it to match both `NULL` and `MISSING`.
 
-Nếu input do người dùng gửi đến có thể null, tầng service cần phân biệt:
+If user-supplied input can be null, the service layer must distinguish:
 
-- **Không nhập điều kiện:** bỏ bộ lọc `primaryPhone` khỏi câu truy vấn.
-- **Yêu cầu tìm giá trị null:** dùng điều kiện `IS NULL` phù hợp.
-- **Yêu cầu tìm field vắng mặt:** dùng `IS MISSING`.
-- **Yêu cầu tìm chưa có giá trị:** dùng `IS NOT VALUED` nếu nghiệp vụ gộp null và missing.
-- **Yêu cầu tìm số cụ thể:** dùng điều kiện bằng giá trị chuỗi đã kiểm tra định dạng.
+- **No filter entered:** omit the `primaryPhone` filter from the query.
+- **Request to find null values:** use the appropriate `IS NULL` condition.
+- **Request to find absent fields:** use `IS MISSING`.
+- **Request to find unset values:** use `IS NOT VALUED` if business rules combine null and missing.
+- **Request to find a specific number:** use equality with a validated string value.
 
-Những trạng thái này là **năm yêu cầu khác nhau**. Chúng cần API hoặc tham số biểu đạt rõ ý định, thay vì truyền cùng một `null` và để repository đoán.
+These states represent **five distinct requirements**. They need APIs or parameters that express intent explicitly, rather than passing the same `null` and leaving the repository to guess.
 
-## 7. Phân biệt `null` trong Java với cách lưu JSON
+## 7. Distinguishing Java `null` from JSON Storage
 
-Với entity ở mục 2, ứng dụng có thể viết:
+With the entity from Section 2, an application might write:
 
 ```java
 customer.setPrimaryPhone(null);
 repository.save(customer);
 ```
 
-Nhưng document JSON tạo ra phải được **kiểm tra thực tế**. Converter, chính sách ghi field null, cách cập nhật toàn document hay thao tác chỉnh một field có thể ảnh hưởng trạng thái trên Couchbase:
+However, the resulting JSON document must be **verified in practice**. Converters, null-field persistence policies, full-document updates, or single-field mutations can all affect the stored state in Couchbase:
 
 ```json
 {
@@ -299,21 +299,21 @@ Nhưng document JSON tạo ra phải được **kiểm tra thực tế**. Conver
 }
 ```
 
-và:
+and:
 
 ```json
 {}
 ```
 
-đều có thể khiến property Java nhận `null` sau khi đọc, nhưng SQL++ `IS NULL` và `IS MISSING` phân biệt chúng.
+can both cause the Java property to read back as `null`, yet SQL++ `IS NULL` and `IS MISSING` tell them apart.
 
-Vì vậy, một hệ thống cần phân biệt “người dùng chủ động xóa số điện thoại” với “dữ liệu cũ chưa có trường điện thoại” nên lưu quy ước trạng thái có chủ đích, kiểm tra JSON và dùng API cập nhật tương thích. Có thể chọn một field trạng thái riêng nếu nghiệp vụ cần lịch sử và ngữ nghĩa rõ hơn việc suy ra từ null.
+Therefore, a system that needs to distinguish "user intentionally removed phone number" from "legacy data never had a phone field" should store an intentional status convention, inspect persisted JSON, and use compatible update APIs. You can also introduce a dedicated status field if business rules need clearer history and semantics than inferring from null.
 
-Không nên dùng `Optional<String>` trong entity như một cách chắc chắn để bảo tồn sự khác biệt `NULL`/`MISSING` nếu mapping không hỗ trợ. `Optional` trong **kiểu trả về repository** mô tả khả năng có hoặc không có entity kết quả, khác hoàn toàn với trạng thái một field bên trong entity.
+Do not rely on `Optional<String>` inside an entity as a guaranteed way to preserve the `NULL`/`MISSING` distinction unless mapping explicitly supports it. `Optional` as a **repository return type** describes whether a result entity exists, which is completely different from the state of a field inside an entity.
 
-## 8. Điều kiện null kết hợp với `And` và `Or`
+## 8. Null Conditions Combined with `And` and `Or`
 
-Ví dụ yêu cầu “khách hàng ACTIVE có field `primary_phone` lưu null”:
+Example requirement: "ACTIVE customers whose `primary_phone` field stores null":
 
 ```sql
 SELECT META(c).id AS docId
@@ -322,13 +322,13 @@ WHERE c.`status` = "ACTIVE"
   AND c.`primary_phone` IS NULL;
 ```
 
-Nếu keyword hỗ trợ và sinh đúng ý định, một chữ ký derived query tương ứng có thể là:
+If the keyword is supported and generates the intended query, a corresponding derived query signature might be:
 
 ```java
 List<Customer> findByStatusAndPrimaryPhoneIsNull(String status);
 ```
 
-Nhưng yêu cầu “khách hàng ACTIVE **và** (phone null **hoặc** missing)” cần nhóm khác:
+However, "ACTIVE customers **and** (phone is null **or** missing)" requires different grouping:
 
 ```sql
 SELECT META(c).id AS docId
@@ -340,28 +340,28 @@ WHERE c.`status` = "ACTIVE"
   );
 ```
 
-Có thể viết ngắn hơn với `IS NOT VALUED`:
+This can be written more concisely with `IS NOT VALUED`:
 
 ```sql
 WHERE c.`status` = "ACTIVE"
   AND c.`primary_phone` IS NOT VALUED
 ```
 
-### 8.1. Cẩn trọng với nhóm `Or`
+### 8.1. Be Careful with `Or` Grouping
 
-Một tên phương thức dài như:
+A long method name such as:
 
 ```java
 findByStatusAndPrimaryPhoneIsNullOrEmail(...)
 ```
 
-có thể dễ bị hiểu là `status = ? AND (phone IS NULL OR email = ?)`, trong khi cách phân tích nhánh `And`/`Or` của Spring Data nói chung tương ứng với `(status = ? AND phone IS NULL) OR email = ?`. Hai biểu thức này khác nhau đáng kể: biểu thức sau có thể chọn document không ACTIVE nếu email khớp.
+can easily be misread as `status = ? AND (phone IS NULL OR email = ?)`, whereas Spring Data's general `And`/`Or` branch parsing corresponds to `(status = ? AND phone IS NULL) OR email = ?`. These two expressions differ substantially: the latter can match non-ACTIVE documents if `email` matches.
 
-Khi cần dấu ngoặc phức tạp, logic xử lý `MISSING` hoặc nhiều nhánh tùy chọn, viết SQL++ tường minh qua `@Query` thường dễ kiểm chứng hơn tên phương thức dài.
+When complex parentheses, `MISSING` logic, or multiple optional branches are needed, writing explicit SQL++ via `@Query` is usually much easier to verify than a long method name.
 
-## 9. Object lồng nhau: thiếu object cha khác thiếu field con
+## 9. Nested Objects: Missing Parent Differs from Missing Child
 
-Giả sử cần tìm khách hàng theo `profile.city`. Xét các document:
+Suppose you need to search customers by `profile.city`. Consider these documents:
 
 ```json
 {"profile": {"city": "HANOI"}}
@@ -383,41 +383,41 @@ Giả sử cần tìm khách hàng theo `profile.city`. Xét các document:
 {}
 ```
 
-Các trạng thái:
+The states:
 
-1. Có `profile` và `city` với giá trị `HANOI`.
-2. Có `profile` và `city` rõ ràng là null.
-3. Có `profile`, nhưng thiếu khóa `city`.
-4. `profile` tồn tại nhưng null.
-5. Không có trường `profile`.
+1. `profile` and `city` exist with value `HANOI`.
+2. `profile` exists and `city` is explicitly null.
+3. `profile` exists, but key `city` is absent.
+4. `profile` exists but is null.
+5. No `profile` field at all.
 
-Derived query cho đường dẫn Java có thể dùng dấu `_` để chỉ rõ property path:
+Derived queries for Java paths can use `_` to explicitly mark the property path:
 
 ```java
-// Chỉ dùng nếu query creator của Couchbase hỗ trợ
-// đúng tổ hợp nested property và keyword cần thiết.
+// Use only if Couchbase's query creator supports
+// the exact nested property and keyword combination needed.
 List<Customer> findByProfile_CityIsNull();
 List<Customer> findByProfile_City(String city);
 ```
 
-Tuy nhiên, `findByProfile_CityIsNull()` không tự nói rõ phải xử lý thế nào nếu **cha `profile` null hoặc missing**. SQL++ thao tác trên biểu thức đường dẫn `c.profile.city`, và tình huống thiếu cha/con có thể cho kết quả khác với trường con tồn tại nhưng null.
+However, `findByProfile_CityIsNull()` does not by itself clarify how to treat cases where **the parent `profile` is null or missing**. SQL++ evaluates the path expression `c.profile.city`, and missing parent/child situations can behave differently from an existing child field set to null.
 
-Nếu nghiệp vụ là “chưa từng thiết lập hồ sơ”, cần kiểm tra **trường `profile` ở gốc**; còn “đã có hồ sơ nhưng chưa điền thành phố” cần ràng buộc cả trạng thái của cha và con:
+If the business rule is "never set up a profile," check **the root `profile` field**; whereas "has a profile object but has not filled in city" requires constraining both parent and child states:
 
 ```sql
--- Chỉ minh họa ý định đã có profile dạng object,
--- nhưng không có giá trị city.
+-- Illustrates intent: profile exists as an object,
+-- but city has no value.
 SELECT META(c).id AS docId
 FROM `app`.`crm`.`customers` AS c
 WHERE c.`profile` IS OBJECT
   AND c.`profile`.`city` IS NOT VALUED;
 ```
 
-Trước khi dùng các phép kiểm tra kiểu/đường dẫn, hãy thử câu SQL++ với dữ liệu thật. Với dữ liệu không đồng nhất hoặc converter tùy chỉnh, có thể cần biểu thức chặt chẽ hơn để xác định đúng các trạng thái.
+Before relying on type/path checks, test the SQL++ against real data. With heterogeneous data or custom converters, stricter expressions may be required to identify each state accurately.
 
-## 10. Mảng rỗng, field thiếu và điều kiện trên phần tử mảng
+## 10. Empty Arrays, Missing Fields, and Conditions on Array Elements
 
-Giả sử field `tags` có thể là:
+Suppose the `tags` field can be:
 
 ```json
 {"tags": ["VIP", "ACTIVE"]}
@@ -435,32 +435,32 @@ Giả sử field `tags` có thể là:
 {}
 ```
 
-Đây là bốn trạng thái khác nhau:
+These are four distinct states:
 
-- `["VIP", "ACTIVE"]`: mảng có phần tử.
-- `[]`: mảng tồn tại nhưng **rỗng**, không phải null/missing.
-- `null`: field tồn tại nhưng không có giá trị.
-- Không có `tags`: `MISSING`.
+- `["VIP", "ACTIVE"]`: non-empty array.
+- `[]`: array exists but is **empty**, not null/missing.
+- `null`: field exists without a value.
+- No `tags`: `MISSING`.
 
-Câu hỏi “khách hàng chưa có tag” có thể mang nhiều ý nghĩa: chỉ mảng rỗng; null hoặc missing; hay gộp tất cả trạng thái không có tag nào. Đừng suy luận một từ khóa `IsEmpty` hoặc `IsNull` của derived query sẽ bao quát đủ mọi trường hợp ở backend Couchbase.
+The question "customers with no tags" can mean several things: only an empty array; null or missing; or all states with zero tags combined. Do not assume an `IsEmpty` or `IsNull` derived query keyword covers every case on the Couchbase backend.
 
-SQL++ có thể mô tả điều kiện rõ ràng. Ví dụ:
+SQL++ can express each condition explicitly. For example:
 
 ```sql
--- Field tags tồn tại và là mảng rỗng.
+-- Field tags exists and is an empty array.
 SELECT META(c).id AS docId
 FROM `app`.`crm`.`customers` AS c
 WHERE c.`tags` = [];
 
--- Field tags là null hoặc missing.
+-- Field tags is null or missing.
 SELECT META(c).id AS docId
 FROM `app`.`crm`.`customers` AS c
 WHERE c.`tags` IS NOT VALUED;
 ```
 
-Nếu cần tìm phần tử mảng có giá trị cụ thể, dùng toán tử/biểu thức SQL++ thích hợp với **phần tử mảng**, không nhầm với `IN` khi lọc một field vô hướng theo tập tham số.
+If you need to find an array element with a specific value, use SQL++ operators/expressions designed for **array elements**, rather than confusing them with `IN` for checking a scalar field against an input set.
 
-Ví dụ ý định “mảng tags có phần tử bằng VIP”:
+Example intent: "the `tags` array contains an element equal to VIP":
 
 ```sql
 SELECT META(c).id AS docId
@@ -470,30 +470,30 @@ WHERE ANY tag IN c.`tags`
       END;
 ```
 
-Với mảng object, các predicate cần được nhóm trên **cùng một phần tử**. Đây là tình huống mà `@Query`/`CouchbaseTemplate` giúp thể hiện rõ hơn so với việc ghép keyword trong tên phương thức.
+For arrays of objects, predicates must be scoped to **the same element**. This is a scenario where `@Query`/`CouchbaseTemplate` expresses intent far more clearly than chaining keywords in a method name.
 
-## 11. Vì sao tên phương thức không thay thế được toàn bộ SQL++?
+## 11. Why Method Names Cannot Replace Full SQL++
 
-Spring Data parser có thể suy luận **cấu trúc điều kiện phổ biến** từ tên method, nhưng không phải mọi biểu thức SQL++ đều diễn đạt được. Các giới hạn thực tế gồm:
+The Spring Data parser can infer **common condition structures** from method names, but not every SQL++ expression can be represented. Practical limitations include:
 
-| Nhu cầu | Vấn đề khi chỉ dùng derived query |
+| Requirement | Issue with using derived queries alone |
 | --- | --- |
-| Tách `NULL` và `MISSING` | Keyword `IsNull` không đương nhiên định nghĩa đủ hai trạng thái. |
-| Kiểm tra field có mặt và có đúng kiểu | Cần `IS NOT MISSING`, `IS VALUED` và/hoặc kiểm tra kiểu dữ liệu. |
-| Nhóm nhiều nhánh `And`/`Or` có ngoặc | Dễ diễn giải sai thứ tự nhóm điều kiện. |
-| Bộ lọc tùy chọn theo input runtime | Tên method cố định dẫn tới nhiều tổ hợp overload. |
-| Mảng object với nhiều điều kiện trên cùng phần tử | Thường cần `ANY ... SATISFIES` hoặc truy vấn mảng đặc thù. |
-| Chuẩn hóa hoặc chuyển kiểu trước so sánh | Cần hàm SQL++ và index tương ứng. |
-| `JOIN`, `UNNEST`, `GROUP BY`, aggregate | Vượt khỏi ngữ nghĩa derived query đơn giản. |
-| Tùy chỉnh projection, query options và consistency | Có thể cần API truy vấn rõ ràng hơn. |
+| Separating `NULL` and `MISSING` | The `IsNull` keyword does not inherently cover or separate both states. |
+| Checking field presence and exact type | Requires `IS NOT MISSING`, `IS VALUED`, and/or type checks. |
+| Grouping multiple `And`/`Or` branches with parentheses | Easy to misinterpret condition grouping order. |
+| Optional filters driven by runtime inputs | Fixed method names lead to combinatorial overloads. |
+| Arrays of objects with multiple predicates on one element | Usually requires `ANY ... SATISFIES` or specialized array queries. |
+| Normalization or type casting before comparison | Requires SQL++ functions and matching indexes. |
+| `JOIN`, `UNNEST`, `GROUP BY`, aggregations | Beyond simple derived query semantics. |
+| Custom projections, query options, and consistency | May require a more explicit query API. |
 
-Ví dụ: một màn hình tìm kiếm cho phép chọn “Tất cả”, “Có điện thoại”, “Chưa có điện thoại”. Thay vì truyền `null` cho cùng một method `findByPrimaryPhone(...)`, hãy định nghĩa rõ ba trạng thái bộ lọc ở service, từ đó chọn truy vấn tương ứng.
+For example: a search screen offers "All", "Has phone", and "No phone". Instead of passing `null` into the same `findByPrimaryPhone(...)` method, model the three filter states explicitly in the service layer and select the corresponding query.
 
-## 12. Khi nào dùng `@Query` và khi nào dùng `CouchbaseTemplate`?
+## 12. When to Use `@Query` vs. `CouchbaseTemplate`?
 
-### 12.1. `@Query` cho truy vấn có cấu trúc cố định
+### 12.1. `@Query` for Fixed-Structure Queries
 
-Nếu nghiệp vụ luôn cần “khách hàng ACTIVE có điện thoại null hoặc missing”, câu SQL++ có thể được diễn đạt minh bạch:
+If business rules always need "ACTIVE customers whose phone is null or missing," the SQL++ query can be written transparently:
 
 ```sql
 SELECT c.*
@@ -502,13 +502,13 @@ WHERE c.`status` = $status
   AND c.`primary_phone` IS NOT VALUED;
 ```
 
-Khi tích hợp vào `@Query` của **Spring Data Couchbase**, phải dùng đúng cú pháp binding, projection và metadata/discriminator do phiên bản thư viện cung cấp. Không nên chép nguyên ví dụ SQL++ trên vào annotation rồi giả định entity sẽ tự ánh xạ đúng trên mọi phiên bản.
+When integrating into **Spring Data Couchbase** `@Query`, use the exact binding, projection, and metadata/discriminator syntax required by your library version. Do not copy the illustrative SQL++ above verbatim into the annotation and assume entities will map properly across all versions.
 
-Ưu điểm của truy vấn tường minh là người đọc thấy ngay `IS NOT VALUED` thay vì phải suy đoán `IsNull` bao gồm những trạng thái nào.
+The advantage of an explicit query is that readers immediately see `IS NOT VALUED` instead of guessing which states `IsNull` covers.
 
-### 12.2. `CouchbaseTemplate` cho bộ lọc động
+### 12.2. `CouchbaseTemplate` for Dynamic Filters
 
-Ví dụ request có thể chứa các bộ lọc:
+For example, a request might carry filters such as:
 
 ```json
 {
@@ -518,28 +518,28 @@ Ví dụ request có thể chứa các bộ lọc:
 }
 ```
 
-Trong đó `phoneFilter` là một enum nghiệp vụ:
+Where `phoneFilter` is a business enum:
 
-| Giá trị | Ý nghĩa truy vấn |
+| Value | Query meaning |
 | --- | --- |
-| `ANY` | Không áp dụng điều kiện cho phone. |
-| `PRESENT` | Phone có giá trị (`IS VALUED`), có thể thêm kiểm tra kiểu/chuỗi rỗng theo quy tắc. |
-| `EXPLICIT_NULL` | Chỉ field có `NULL`. |
-| `MISSING` | Chỉ document không có field. |
-| `UNSET` | Gộp `NULL` và `MISSING`. |
+| `ANY` | Apply no condition on phone. |
+| `PRESENT` | Phone has a value (`IS VALUED`), optionally adding type/non-empty checks per rules. |
+| `EXPLICIT_NULL` | Only fields with `NULL`. |
+| `MISSING` | Only documents lacking the field. |
+| `UNSET` | Combines `NULL` and `MISSING`. |
 
-Tầng service nên kiểm tra enum và dựng truy vấn phù hợp bằng API query động (`CouchbaseTemplate` hoặc cơ chế xây query khác được phiên bản hỗ trợ). Cần binding tham số cho giá trị người dùng và áp dụng chính sách truy cập dữ liệu ở cùng một nơi.
+The service layer should inspect the enum and build the appropriate query using a dynamic query API (`CouchbaseTemplate` or another query-building mechanism supported by your version). Bind user-supplied values as parameters and enforce data-access policies in one place.
 
-Nếu số trường tùy chọn tăng, một phương thức derived query riêng cho mỗi tổ hợp sẽ khó bảo trì hơn một bộ xây dựng điều kiện có cấu trúc. Tuy vậy, với truy vấn cố định đơn giản như `findByStatus("ACTIVE")`, derived query vẫn là lựa chọn gọn và dễ đọc.
+As the number of optional fields grows, maintaining a separate derived query method for every combination becomes harder than using a structured query builder. Even so, for simple fixed queries like `findByStatus("ACTIVE")`, derived queries remain concise and readable.
 
-## 13. Index và `EXPLAIN` khi field có thể bị thiếu
+## 13. Indexes and `EXPLAIN` When Fields May Be Missing
 
-Truy vấn theo trường JSON thường chạy qua SQL++ và **secondary index**. Nhưng khi các document thiếu một trường, cách index chứa hoặc bỏ qua chúng có thể ảnh hưởng khả năng lập kế hoạch và tập kết quả.
+Queries on JSON fields typically run via SQL++ and **secondary indexes**. However, when documents lack a field, how indexes include or omit them can affect query planning and result sets.
 
-Giả sử hệ thống thường tìm khách hàng ACTIVE có điện thoại được cung cấp. Một index minh họa dành cho bộ lọc theo trạng thái và số điện thoại:
+Suppose the system frequently finds ACTIVE customers with a provided phone number. An illustrative index for filtering by status and phone number:
 
 ```sql
--- Ví dụ định hướng, không phải index tối ưu phổ quát.
+-- Directional example, not a universally optimal index.
 CREATE INDEX ix_customers_status_phone
 ON `app`.`crm`.`customers`(
     `status`,
@@ -547,9 +547,9 @@ ON `app`.`crm`.`customers`(
 );
 ```
 
-**Cảnh báo thiết kế:** nếu một index có field ở vị trí đầu và nhiều document thiếu field đó, chúng có thể không xuất hiện trong index theo cấu trúc và quy tắc của phiên bản Couchbase. Truy vấn cần tìm `IS MISSING` có thể phải dùng chiến lược index khác với truy vấn giá trị cụ thể. Một số phiên bản Couchbase có tùy chọn xử lý `MISSING` trong index; phải đối chiếu tài liệu phiên bản server thực tế và kiểm tra kế hoạch, không tự giả định tất cả index lưu trường thiếu như giá trị null.
+**Design warning:** if an index leads with a field and many documents lack that field, those documents may not appear in the index depending on the structure and rules of your Couchbase version. A query looking for `IS MISSING` may require a different indexing strategy from a query for concrete values. Some Couchbase versions offer options to include `MISSING` in indexes; consult your actual server version documentation and inspect execution plans rather than assuming all indexes store missing fields like null values.
 
-### 13.1. `EXPLAIN` cho hai truy vấn có mục tiêu khác nhau
+### 13.1. `EXPLAIN` for Two Queries with Different Goals
 
 ```sql
 EXPLAIN
@@ -567,67 +567,67 @@ WHERE c.`status` = "ACTIVE"
   AND c.`primary_phone` IS MISSING;
 ```
 
-Hai truy vấn nhìn giống nhau về filter status, nhưng yêu cầu truy cập index khác: một truy vấn tìm field có giá trị, truy vấn kia tìm field không tồn tại.
+Both queries look similar in their status filter, yet have different index access requirements: one searches for valued fields, while the other searches for absent fields.
 
-Quy trình kiểm tra:
+Verification workflow:
 
-1. Lấy SQL++ thực tế do Spring Data sinh ra, gồm điều kiện type discriminator nếu có.
-2. Chạy `EXPLAIN` và so sánh index được chọn cho `IS VALUED`, `IS NULL` và `IS MISSING`.
-3. Đối chiếu với tập document thử nghiệm có trường vắng mặt; không chỉ đo thời gian chạy.
-4. Kiểm tra số phần tử scan, fetch, sort, chi phí count khi phân trang.
-5. Thiết kế index hỗ trợ đường truy cập **thật sự thường gặp**, cân bằng với chi phí ghi và tài nguyên vận hành.
+1. Capture the actual SQL++ generated by Spring Data, including any entity-type discriminator predicate.
+2. Run `EXPLAIN` and compare the chosen indexes for `IS VALUED`, `IS NULL`, and `IS MISSING`.
+3. Cross-check against a test dataset containing absent fields; do not measure execution time alone.
+4. Inspect scanned item counts, fetch stages, sorts, and count overhead during pagination.
+5. Design indexes for **genuinely frequent** access paths, balancing write overhead and operational resources.
 
-`PRIMARY INDEX` có thể giúp chạy một số truy vấn tổng quát trong môi trường thử nghiệm nhưng không thay thế kế hoạch secondary index được thiết kế theo workload. Không tạo index cho mọi phương thức một cách máy móc.
+A `PRIMARY INDEX` may help run ad-hoc queries in test environments, but it does not replace secondary indexes tailored to the workload. Do not create an index mechanically for every method.
 
-## 14. Count, exists, phân trang và kiểu trả về
+## 14. Count, Exists, Pagination, and Return Types
 
-Với nghiệp vụ kiểm kê dữ liệu thiếu, đôi khi chỉ cần số lượng thay vì toàn bộ document:
+For missing-data auditing tasks, sometimes only the count is needed rather than full documents:
 
 ```java
-// Các keyword cần được kiểm tra trên phiên bản Couchbase thực tế.
+// Verify keyword support on your actual Couchbase version.
 long countByStatusAndPrimaryPhoneIsNull(String status);
 
 boolean existsByStatusAndPrimaryPhoneIsNull(String status);
 ```
 
-Tuy nhiên, nếu nghiệp vụ muốn tính cả `NULL` và `MISSING`, việc chỉ dùng `IsNull` có thể đếm thiếu. Phải kiểm tra SQL++ hoặc dùng truy vấn `IS NOT VALUED` tường minh.
+However, if business rules require counting both `NULL` and `MISSING`, using `IsNull` alone can undercount. Inspect the SQL++ or use an explicit `IS NOT VALUED` query.
 
-| Kiểu trả về | Sử dụng | Lưu ý |
+| Return type | Usage | Notes |
 | --- | --- | --- |
-| `List<Customer>` | Muốn xử lý tập khách hàng. | Có thể tải rất nhiều document thiếu field. |
-| `Page<Customer>` | Cần hiển thị theo trang và tổng số. | Có thể phát sinh query count. |
-| `long` với `countBy...` | Chỉ cần số lượng. | Phải đảm bảo điều kiện đếm đúng trạng thái null/missing. |
-| `boolean` với `existsBy...` | Chỉ cần biết có kết quả. | Không tự chứng minh mọi document đều đáp ứng quy ước dữ liệu. |
-| `Optional<Customer>` | Khi bộ lọc đảm bảo tối đa một document. | Không nên dùng để lấy một document bất kỳ trong tập nhiều bản ghi thiếu dữ liệu. |
+| `List<Customer>` | Want to process the set of customers. | May load a huge number of documents lacking the field. |
+| `Page<Customer>` | Need paged display and total count. | May trigger a count query. |
+| `long` with `countBy...` | Only need the count. | Must ensure the condition counts the right null/missing states. |
+| `boolean` with `existsBy...` | Only checking whether a match exists. | Does not by itself prove all documents meet data conventions. |
+| `Optional<Customer>` | When the filter guarantees at most one document. | Should not be used to fetch an arbitrary document from many incomplete records. |
 
-Khi truy vấn có thể trả hàng trăm nghìn document, dùng phân trang hoặc luồng dữ liệu phù hợp; đừng lấy hết vào bộ nhớ chỉ để hiển thị trang đầu. Việc sắp xếp dựa trên trường có nhiều `NULL`/`MISSING` cũng cần kiểm thử thứ tự thực tế trong SQL++, và bổ sung khóa phụ xác định nếu muốn trang ổn định.
+When a query may return hundreds of thousands of documents, use pagination or appropriate streaming; never pull everything into memory just to render the first page. Sorting on a field with many `NULL`/`MISSING` values should also be tested for actual SQL++ ordering, with a deterministic tie-breaker key added if stable pages are required.
 
-## 15. Consistency, TTL, CAS, giao dịch và reactive
+## 15. Consistency, TTL, CAS, Transactions, and Reactive
 
-### 15.1. Vừa cập nhật field nhưng truy vấn chưa thấy
+### 15.1. Field Updated Just Now, Not Yet Seen by Query
 
-Couchbase có đường key-value và cơ chế index/truy vấn SQL++ riêng. Sau khi cập nhật `primary_phone`:
+Couchbase maintains separate key-value and SQL++ indexing/querying paths. After updating `primary_phone`:
 
 ```text
-save(customer)                      -> ghi document thành công
-findById(customer.id)               -> truy cập bằng khóa ID
-findByPrimaryPhoneIsNull()          -> SQL++ và index, nếu keyword được hỗ trợ
+save(customer)                      -> document write succeeds
+findById(customer.id)               -> lookup by ID key
+findByPrimaryPhoneIsNull()          -> SQL++ and index, if keyword is supported
 ```
 
-Truy vấn derived query có thể chưa phản ánh ngay thay đổi khi index chưa kịp cập nhật ở mức nhất quán không đợi chỉ mục. Nếu quy trình nghiệp vụ yêu cầu tìm ngay document vừa sửa, cần xem xét query scan consistency thích hợp (ví dụ mức tương đương `REQUEST_PLUS` nếu phiên bản SDK/Spring Data cho phép) hoặc đọc theo ID.
+A derived query may not immediately reflect changes while the index has not caught up under a consistency level that does not wait for indexes. If the business flow must immediately locate a newly modified document, consider an appropriate query scan consistency level (such as `REQUEST_PLUS` equivalent if supported by your SDK/Spring Data version) or read by ID.
 
-Đừng nhầm **sai khác do index chưa cập nhật** với **sai khác do `NULL`/`MISSING`**. Khi debug, hãy so sánh bản JSON đọc theo ID, SQL++ thực thi và mức consistency đang cấu hình.
+Do not confuse **discrepancies from index lag** with **discrepancies from `NULL`/`MISSING`**. When debugging, compare the JSON read by ID, the executed SQL++, and the configured consistency level.
 
-### 15.2. TTL, CAS và transaction
+### 15.2. TTL, CAS, and Transactions
 
-- **TTL:** Document đã hết hạn có thể không còn được chọn bởi bất kỳ điều kiện null/missing nào; tình trạng thiếu kết quả không nhất thiết do tên method.
-- **CAS/optimistic locking:** Tìm thấy một khách hàng có phone missing rồi cập nhật phone không đảm bảo tránh xung đột với người khác đang sửa document. Cần cơ chế kiểm soát cập nhật đồng thời và xử lý retry theo nghiệp vụ.
-- **Giao dịch:** Một chuỗi `findBy...` rồi `save(...)` không tự có tính nguyên tử. Nếu quy trình chuẩn hóa dữ liệu thiếu liên quan nhiều document, phải đánh giá API transaction và giới hạn hỗ trợ của Couchbase/Spring Data.
-- **Collection:** Derived query lấy đích từ mapping/cấu hình bucket/scope/collection; tìm trong nhầm collection có thể làm bạn tưởng mọi field đều missing vì không có document đúng đối tượng.
+- **TTL:** Expired documents can no longer be matched by any null/missing condition; missing results are not necessarily caused by method naming.
+- **CAS/optimistic locking:** Finding a customer with a missing phone and then updating it does not protect against conflicts with another concurrent modifier. Use concurrency control and business-appropriate retry logic.
+- **Transactions:** A `findBy...` followed by `save(...)` sequence is not inherently atomic. If a data-normalization workflow touches multiple documents, evaluate Couchbase/Spring Data transaction APIs and their support limits.
+- **Collection:** Derived queries take their target from bucket/scope/collection mapping and configuration; querying the wrong collection can make it look like every field is missing simply because the expected documents aren't there.
 
-### 15.3. API reactive không thay đổi ngữ nghĩa null/missing
+### 15.3. Reactive API Does Not Change Null/Missing Semantics
 
-Với repository reactive, phương thức vẫn thể hiện cùng điều kiện nhưng trả các kiểu Reactor:
+In a reactive repository, methods express the same conditions while returning Reactor types:
 
 ```java
 import org.springframework.data.couchbase.repository.ReactiveCouchbaseRepository;
@@ -636,7 +636,7 @@ import reactor.core.publisher.Flux;
 public interface ReactiveCustomerRepository
         extends ReactiveCouchbaseRepository<Customer, String> {
 
-    // Xác minh hỗ trợ keyword trên phiên bản đang dùng.
+    // Verify keyword support on the version in use.
     Flux<Customer> findByPrimaryPhoneIsNull();
 
     Flux<Customer> findByStatusAndPrimaryPhoneIsNotNull(
@@ -645,11 +645,11 @@ public interface ReactiveCustomerRepository
 }
 ```
 
-`Flux<Customer>` cho phép tiêu thụ nhiều kết quả theo cách reactive. Nó không tự thay đổi SQL++ sinh ra, không làm `MISSING` thành `NULL` và không thay thế index. Với ứng dụng reactive end-to-end, tránh gọi `block()` trên đường xử lý yêu cầu nếu không có thiết kế phù hợp.
+`Flux<Customer>` allows consuming multiple results reactively. It does not change the generated SQL++, turn `MISSING` into `NULL`, or eliminate index needs. For end-to-end reactive applications, avoid calling `block()` on the request-handling path without an intentional isolation design.
 
-## 16. Bài tập: chọn đúng điều kiện trước khi viết repository
+## 16. Practice Exercise: Choose the Right Condition Before Writing the Repository
 
-Giả sử một collection có dữ liệu:
+Suppose a collection holds this dataset:
 
 | ID | `status` | `primary_phone` | `profile` |
 | --- | --- | --- | --- |
@@ -661,9 +661,9 @@ Giả sử một collection có dữ liệu:
 | `c06` | ACTIVE | `12345` | `null` |
 | `c07` | SUSPENDED | `MISSING` | `{"city":"DANANG"}` |
 
-Các dấu `MISSING` trong bảng mang nghĩa **không có khóa** trong JSON, không phải chuỗi literal `"MISSING"`.
+`MISSING` markers in the table indicate **the key is absent** from JSON, not the literal string `"MISSING"`.
 
-### Bài A — Tìm điện thoại được lưu rõ null
+### Exercise A — Find phones explicitly stored as null
 
 SQL++:
 
@@ -671,9 +671,9 @@ SQL++:
 WHERE c.`primary_phone` IS NULL
 ```
 
-Tập ID kỳ vọng: `{c02}`.
+Expected ID set: `{c02}`.
 
-### Bài B — Tìm document thiếu hẳn field điện thoại
+### Exercise B — Find documents missing the phone field altogether
 
 SQL++:
 
@@ -681,64 +681,64 @@ SQL++:
 WHERE c.`primary_phone` IS MISSING
 ```
 
-Tập ID kỳ vọng: `{c03, c07}`.
+Expected ID set: `{c03, c07}`.
 
-### Bài C — Tìm khách hàng ACTIVE chưa có giá trị điện thoại
+### Exercise C — Find ACTIVE customers with no phone value yet
 
-Quy tắc nghiệp vụ: null **hoặc** missing, nhưng không xem chuỗi rỗng là chưa có giá trị trong bài này.
+Business rule: null **or** missing, while not treating empty strings as unset in this exercise.
 
 ```sql
 WHERE c.`status` = "ACTIVE"
   AND c.`primary_phone` IS NOT VALUED
 ```
 
-Tập ID kỳ vọng: `{c02, c03}`.
+Expected ID set: `{c02, c03}`.
 
-Nếu nghiệp vụ muốn **chuỗi rỗng cũng là chưa cung cấp**, phải thêm điều kiện `primary_phone = ""`, và tập ID thành `{c02, c03, c05}`. Không dùng cùng một bộ lọc cho hai chính sách mà không ghi rõ.
+If business rules consider **empty strings as not provided either**, add `primary_phone = ""`, making the ID set `{c02, c03, c05}`. Do not reuse the same filter for both policies without documenting it explicitly.
 
-### Bài D — Tìm khách hàng có field điện thoại hiện hữu
+### Exercise D — Find customers with a present phone field
 
 ```sql
 WHERE c.`primary_phone` IS VALUED
 ```
 
-Tập ID kỳ vọng: `{c01, c04, c05, c06}`. Kết quả này có cả chuỗi rỗng và số `12345`; do đó `IS VALUED` chưa phải ràng buộc “số điện thoại hợp lệ”.
+Expected ID set: `{c01, c04, c05, c06}`. This includes the empty string and the number `12345`; thus `IS VALUED` is not yet a "valid phone number" constraint.
 
-### Bài E — Khác biệt của field lồng nhau
+### Exercise E — Nested field distinction
 
-Yêu cầu: chỉ lấy document có `profile` là object và `profile.city` bằng null **hoặc** missing.
+Requirement: select only documents where `profile` is an object and `profile.city` is null **or** missing.
 
 ```sql
 WHERE c.`profile` IS OBJECT
   AND c.`profile`.`city` IS NOT VALUED
 ```
 
-Tập ID kỳ vọng: `{c03, c04}`. `c05` có profile missing, `c06` có profile null nên không khớp điều kiện “profile là object”.
+Expected ID set: `{c03, c04}`. `c05` has a missing profile and `c06` has a null profile, so neither satisfies "profile is an object."
 
-### Bài F — Tự thiết kế API tìm dữ liệu thiếu
+### Exercise F — Design a missing-data filter API yourself
 
-Thiết kế một lựa chọn lọc điện thoại cho UI gồm: Tất cả, Có giá trị, Null rõ ràng, Thiếu field, Chưa có giá trị (null hoặc thiếu), Chuỗi rỗng. Với mỗi lựa chọn:
+Design a UI phone filter selector with options: All, Has Value, Explicit Null, Missing Field, Unset (null or missing), and Empty String. For each option:
 
-1. Viết một điều kiện SQL++ phản ánh đúng ý định.
-2. Xác định có thể dùng derived query an toàn hay cần `@Query`/`CouchbaseTemplate`.
-3. Kiểm thử trên bảng `c01`–`c07` và trên dữ liệu vừa được cập nhật.
-4. Dùng `EXPLAIN` để kiểm tra liệu index dự kiến có hỗ trợ truy vấn missing hay không.
+1. Write a SQL++ condition that accurately reflects the intent.
+2. Determine whether a derived query can be used safely or if `@Query`/`CouchbaseTemplate` is needed.
+3. Test against `c01`–`c07` and against newly updated documents.
+4. Use `EXPLAIN` to verify whether your planned index supports missing-field queries.
 
-### Bảng kiểm trước khi triển khai
+### Pre-Deployment Checklist
 
-| Câu hỏi | Vì sao quan trọng |
+| Check question | Why it matters |
 | --- | --- |
-| Field null hay hoàn toàn missing? | `IS NULL` và `IS MISSING` là hai điều kiện khác nhau. |
-| Chuỗi rỗng, `false`, `0`, `[]` có ý nghĩa gì? | Chúng là giá trị hiện hữu, không mặc nhiên là null. |
-| Query dùng `IsNull` có thực sự sinh đúng SQL++? | Khả năng hỗ trợ và ngữ nghĩa phụ thuộc phiên bản. |
-| Có đang truyền tham số Java `null` để “bỏ filter” không? | Null input không biểu diễn rõ ý định nghiệp vụ. |
-| Có object cha bị null/missing không? | Điều kiện nested field cần xử lý từng cấp nếu cần. |
-| Có mảng hoặc nhiều kiểu dữ liệu trong cùng field? | `IsNull` một mình không diễn đạt đủ nghiệp vụ. |
-| Index có bao phủ các document thiếu field không? | Một số cấu trúc index không lưu giá trị missing của khóa. |
-| Có cần count/page hoặc query consistency không? | Đảm bảo tải lớn và đọc ngay sau ghi đúng yêu cầu. |
+| Is the field null or completely missing? | `IS NULL` and `IS MISSING` are two different conditions. |
+| What do empty strings, `false`, `0`, and `[]` mean? | They are present values, not automatically null. |
+| Does a query using `IsNull` actually generate the right SQL++? | Support and semantics depend on the version. |
+| Are you passing Java `null` to "skip a filter"? | A null argument does not express business intent clearly. |
+| Can parent objects be null/missing? | Nested field conditions must handle each level if needed. |
+| Are there arrays or mixed types in the same field? | `IsNull` alone cannot express the business logic. |
+| Does the index cover documents missing the field? | Some index structures do not index missing key values. |
+| Are count/pagination or query consistency needed? | Protects against large payloads and stale reads after writes. |
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-Trong Couchbase, **`NULL` là giá trị được lưu rõ ràng**, còn **`MISSING` nghĩa là không tồn tại field**. `IS NULL`, `IS MISSING`, `IS VALUED` và `IS NOT VALUED` cho phép diễn đạt những điều kiện riêng biệt trong SQL++; chuỗi rỗng, số 0, `false` và mảng rỗng vẫn là các giá trị hiện hữu.
+In Couchbase, **`NULL` is an explicitly stored value**, whereas **`MISSING` means the field does not exist**. `IS NULL`, `IS MISSING`, `IS VALUED`, and `IS NOT VALUED` allow expressing distinct conditions in SQL++; empty strings, `0`, `false`, and empty arrays remain present values.
 
-Derived query rất hiệu quả cho điều kiện đơn giản, nhưng tên phương thức `IsNull`/`IsNotNull` **không tự chứng minh** rằng truy vấn bao quát đúng null, missing và các trạng thái nghiệp vụ. Cần kiểm chứng trên **phiên bản Spring Data Couchbase**, đối chiếu JSON thực, SQL++ sinh ra và index. Khi logic yêu cầu xử lý field thiếu, object lồng nhau, mảng, kiểu dữ liệu hoặc nhiều bộ lọc tùy chọn, dùng `@Query` hoặc `CouchbaseTemplate` để biểu đạt chính xác hơn. Thiết kế đúng còn phải tính đến collection đích, phân trang, TTL, CAS, transaction, reactive và độ mới của index sau khi ghi.
+Derived queries are very effective for simple conditions, but `IsNull`/`IsNotNull` method names **do not prove on their own** that a query handles null, missing, and business states properly. Verify against your **Spring Data Couchbase version**, real JSON documents, generated SQL++, and indexes. When logic requires handling missing fields, nested objects, arrays, mixed types, or optional filters, use `@Query` or `CouchbaseTemplate` for more exact expression. A sound design also accounts for target collections, pagination, TTL, CAS, transactions, reactive flows, and index freshness after writes.

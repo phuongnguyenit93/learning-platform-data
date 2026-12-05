@@ -1,50 +1,50 @@
-# Version sự kiện và phát hiện sự kiện đến sai thứ tự
+# Event Versioning and Detecting Out-of-Order Events
 
-Trong hệ thống bất đồng bộ dùng **RabbitMQ và Spring AMQP**, message có thể đến consumer khác thứ tự mà nghiệp vụ tạo ra. Nguyên nhân không chỉ nằm ở broker: có thể có nhiều publisher, nhiều consumer, `prefetch`, xử lý song song, retry, requeue, dead-letter hoặc một worker gửi lại sự kiện cũ sau khi mất kết nối.
+In asynchronous systems built with **RabbitMQ and Spring AMQP**, messages can arrive at consumers in a different order than the business originated them. The cause does not lie solely in the broker: there may be multiple publishers, multiple consumers, `prefetch`, parallel processing, retries, requeues, dead-lettering, or a worker re-emitting an old event after losing its connection.
 
-Một giải pháp nền tảng là gắn **phiên bản sự kiện theo từng đối tượng nghiệp vụ** (thường gọi `aggregateVersion`) vào mỗi message. Consumer lưu phiên bản cuối đã áp dụng, so sánh phiên bản đến và quyết định **áp dụng ngay, bỏ qua bản trùng, chờ phiên bản còn thiếu hoặc cách ly sự kiện mâu thuẫn**.
+A foundational solution is to attach a **per-business-entity event version** (often called `aggregateVersion`) to every message. The consumer persists the last applied version, compares the incoming version against it, and decides whether to **apply immediately, skip a duplicate, wait for a missing version, or quarantine a conflicting event**.
 
-Bài thuộc chương **Thứ tự và đồng thời** của module **SPRING_AMQP**. Ví dụ kết hợp `RabbitTemplate`, `@RabbitListener`, exchange, queue, binding, xác nhận ACK/NACK, retry, dead-letter và dữ liệu bền vững để xử lý sự kiện đến sai thứ tự mà vẫn có thể phục hồi khi hệ thống lỗi.
+This lesson belongs to the **Ordering and Concurrency** chapter of the **SPRING_AMQP** module. Examples combine `RabbitTemplate`, `@RabbitListener`, exchanges, queues, bindings, ACK/NACK confirmations, retries, dead-lettering, and durable storage to handle out-of-order events while remaining recoverable across failures.
 
-## 1. Ví dụ: cập nhật tồn kho không theo thứ tự
+## 1. Example: Out-of-Order Inventory Updates
 
-Giả sử sản phẩm `P-100` bắt đầu có số lượng tồn kho bằng 0. Dịch vụ nguồn phát ba sự kiện thay đổi tồn kho:
+Suppose product `P-100` starts with an inventory quantity of 0. The source service emits three inventory-change events:
 
-| Sự kiện | `eventId` | `aggregateId` | `aggregateVersion` | Thay đổi | Tồn kho sau khi áp dụng đúng thứ tự |
+| Event | `eventId` | `aggregateId` | `aggregateVersion` | Delta | Inventory After Ordered Application |
 |---|---|---|---:|---:|---:|
-| Nhập hàng | `e1` | `P-100` | 1 | +10 | 10 |
-| Xuất hàng | `e2` | `P-100` | 2 | −3 | 7 |
-| Nhập thêm | `e3` | `P-100` | 3 | +7 | 14 |
+| Stock receipt | `e1` | `P-100` | 1 | +10 | 10 |
+| Stock shipment | `e2` | `P-100` | 2 | −3 | 7 |
+| Restock | `e3` | `P-100` | 3 | +7 | 14 |
 
-Nếu consumer nhận lần lượt `e2, e3, e1, e2`, bản sao `e2` xuất hiện lần nữa sau cùng:
+If the consumer receives `e2, e3, e1, e2` in sequence, with a duplicate `e2` appearing again at the end:
 
 ```text
-Thứ tự ở dịch vụ nguồn:       e1(v1) ---- e2(v2) ---- e3(v3)
+Source service order:        e1(v1) ---- e2(v2) ---- e3(v3)
                                              |
-Thứ tự tới consumer:         e2(v2) -> e3(v3) -> e1(v1) -> e2(v2)
+Consumer arrival order:      e2(v2) -> e3(v3) -> e1(v1) -> e2(v2)
                                |         |         |         |
                                v         v         v         v
-Consumer lastVersion=0       GAP(1)    GAP(1)    ÁP DỤNG    TRÙNG
-                               |         |      v1,v2,v3       |
-                               v         v         |           v
-                          Lưu tạm    Lưu tạm   last=3       Bỏ qua
+Consumer lastVersion=0       GAP(1)    GAP(1)    APPLY      DUP
+                               |         |      v1,v2,v3     |
+                               v         v         |         v
+                             Buffer    Buffer    last=3    Skip
                                                  stock=14
 ```
 
-Vì phép cộng trừ trong ví dụ có thể cho cùng kết quả nếu đổi thứ tự, lỗi **thứ tự** đôi khi bị che khuất. Trong hệ thống thật, nhiều hành động không hoán đổi được, chẳng hạn:
+Because addition and subtraction in this example can yield the same sum regardless of order, **ordering** bugs are sometimes masked. In real systems, many actions are non-commutative, such as:
 
-- `OrderCreated → OrderPaid → OrderCancelled`: nhận `Cancelled` trước `Created` có thể khiến state machine sai hoặc thất lạc quyết định nghiệp vụ.
-- `BalanceReserved → BalanceReleased`: giải phóng tiền trước khi đặt giữ tiền có thể làm số dư khả dụng không hợp lệ.
-- `AccountEnabled → AccountDisabled`: áp dụng sự kiện cũ sau sự kiện mới có thể bật lại tài khoản ngoài ý muốn.
-- Sự kiện delta `+10` và `-3` có thể bị kiểm tra điều kiện nghiệp vụ (`quantity >= 0`) khác nhau tùy thứ tự.
+- `OrderCreated → OrderPaid → OrderCancelled`: receiving `Cancelled` before `Created` can corrupt the state machine or lose a business decision.
+- `BalanceReserved → BalanceReleased`: releasing funds before placing a hold can produce an invalid available balance.
+- `AccountEnabled → AccountDisabled`: applying an older event after a newer one can unintentionally re-enable an account.
+- Delta events `+10` and `−3` may trigger different business invariant checks (`quantity >= 0`) depending on order.
 
-**Vấn đề cần giải:** Consumer phải nhận ra **lỗ hổng phiên bản** (version gap) và không được xem mọi sự kiện khác `eventId` là hợp lệ để áp dụng ngay.
+**Problem to solve:** Consumers must recognize a **version gap** and must not treat every unseen `eventId` as valid to apply immediately.
 
-## 2. Phân biệt các loại định danh và phiên bản
+## 2. Distinguishing Identifier and Version Types
 
-### 2.1. Bốn trường quan trọng
+### 2.1. Four Critical Fields
 
-Một sự kiện miền (domain event) nên có những thông tin tối thiểu sau:
+A domain event should include at least the following information:
 
 ```json
 {
@@ -60,62 +60,62 @@ Một sự kiện miền (domain event) nên có những thông tin tối thiể
 }
 ```
 
-| Trường | Câu hỏi trả lời | Quy tắc |
+| Field | Question Answered | Rule |
 |---|---|---|
-| `eventId` | Đây là lần thay đổi/event logic nào? | **Giữ nguyên** khi relay retry hoặc broker redeliver; dùng chống xử lý trùng |
-| `aggregateId` | Sự kiện thuộc đối tượng nghiệp vụ nào? | Căn cứ để xét thứ tự **trong cùng một aggregate** |
-| `aggregateVersion` | Sau thay đổi này, aggregate đang ở phiên bản mấy? | Tăng **đơn điệu theo aggregate** trong transaction nghiệp vụ; consumer dùng phát hiện gap |
-| `schemaVersion` | Payload tuân theo cấu trúc dữ liệu phiên bản nào? | Dùng để parse/migrate JSON; **không** phản ánh thứ tự sự kiện |
+| `eventId` | Which logical mutation/event is this? | **Keep identical** across relay retries or broker redeliveries; used for deduplication |
+| `aggregateId` | Which business entity does the event belong to? | Scope for enforcing order **within the same aggregate** |
+| `aggregateVersion` | After this change, what version is the aggregate at? | Increments **monotonically per aggregate** in the business transaction; consumers use it to detect gaps |
+| `schemaVersion` | Which data structure version does the payload follow? | Used to parse/migrate JSON; does **not** reflect event order |
 
-`occurredAt` hỗ trợ vận hành, truy vết và đo trễ nhưng **không thay `aggregateVersion` để sắp thứ tự**: đồng hồ các máy có thể lệch, timestamp có thể trùng nhau, thời điểm tạo object Java khác thời điểm DB commit.
+`occurredAt` aids operations, tracing, and lag measurement, yet **never replaces `aggregateVersion` for ordering**: machine clocks can drift, timestamps can collide, and Java object creation time differs from DB commit time.
 
-Ví dụ: `schemaVersion=2` và `aggregateVersion=37` có nghĩa **định dạng message ở bản 2** nhưng **đối tượng nghiệp vụ đã thay đổi 37 lần**. Nhầm hai trường này sẽ làm logic gap/dedup sai.
+For example, `schemaVersion=2` and `aggregateVersion=37` mean **the message format is version 2** while **the business entity has changed 37 times**. Confusing these two fields breaks gap/dedup logic.
 
-### 2.2. Phạm vi đúng của version
+### 2.2. Proper Scope of Version
 
-`aggregateVersion` thường chỉ có ý nghĩa **trên một aggregateId**, không phải số thứ tự toàn hệ thống:
+`aggregateVersion` is normally meaningful only **within one `aggregateId`**, not as a system-wide sequence number:
 
 ```text
 Product A:  A(v1) -> A(v2) -> A(v3)
 Product B:  B(v1) -> B(v2) -> B(v3)
                     \
-                     Có thể xử lý A và B song song
-                     nhưng phải kiểm soát thứ tự trong A, trong B
+                     A and B can process in parallel,
+                     but order must be enforced within A and within B
 ```
 
-Version của A và B có thể trùng nhau hoàn toàn, vì vậy khóa dedup/ordering phải bao gồm `aggregateId`. Đừng so sánh `A(v3)` với `B(v2)` để kết luận B đến trễ.
+Versions of A and B can collide completely, so dedup/ordering keys must include `aggregateId`. Never compare `A(v3)` with `B(v2)` to conclude B arrived late.
 
-Quy ước phiên bản là lựa chọn domain:
+Versioning conventions are a domain choice:
 
-1. Nếu **mỗi thay đổi trạng thái phát đúng một sự kiện**, version có thể tăng 1 trên mỗi thay đổi.
-2. Nếu **một transaction phát nhiều sự kiện cho một aggregate**, chỉ dùng `aggregateVersion` có thể khiến các event cùng version. Khi đó cần thêm `eventSequence` riêng hoặc thiết kế một envelope mang tất cả thay đổi của version đó.
-3. Nếu chỉ phát **một phần** thay đổi, version nguồn có thể bỏ qua những bước không phát event; consumer không thể đòi nhận mọi số liên tiếp trừ khi hợp đồng bảo đảm mọi version đều có sự kiện.
-4. Nếu dữ liệu được **snapshot/rebuild**, cần xác định version khởi đầu từ snapshot và quy tắc tiếp nhận message cũ.
+1. If **each state change emits exactly one event**, the version can increment by 1 per change.
+2. If **one transaction emits multiple events for an aggregate**, using only `aggregateVersion` gives those events the same version. Add a separate `eventSequence` or design an envelope carrying all changes for that version.
+3. If only **a subset** of changes emit events, source versions may skip steps that emit nothing; consumers cannot expect strictly contiguous integers unless the contract guarantees every version has an event.
+4. If data is **snapshotted/rebuilt**, define the starting version from the snapshot and rules for handling older messages.
 
-Trong phần thực hành, ta dùng hợp đồng rõ ràng: **mỗi thao tác điều chỉnh tồn kho phát đúng một sự kiện, version tăng chính xác 1**, bắt đầu từ version 0.
+In the hands-on section, we use a clear contract: **each inventory adjustment emits exactly one event, incrementing version by exactly 1**, starting from version 0.
 
-## 3. Vì sao RabbitMQ không tự bảo đảm thứ tự nghiệp vụ?
+## 3. Why Doesn't RabbitMQ Guarantee Business Ordering Automatically?
 
-Một queue RabbitMQ có thứ tự enqueue/delivery theo các quy tắc của broker, nhưng điều đó **không phải cam kết mọi tác dụng phụ ở consumer luôn hoàn tất theo thứ tự phiên bản nghiệp vụ**.
+A RabbitMQ queue orders enqueues and deliveries according to broker rules, yet that **does not promise consumer side effects always complete in business version order**.
 
-### 3.1. Các nguồn làm đảo thứ tự
+### 3.1. Sources of Order Inversion
 
-| Nguyên nhân | Biểu hiện |
+| Cause | Symptom |
 |---|---|
-| Nhiều producer/channel | Hai event được tạo theo thứ tự DB nhưng đến exchange từ hai kết nối khác nhau theo thứ tự khác |
-| Message relay của transactional outbox chạy song song | Worker gửi v2 trước khi worker đang retry v1 |
-| Queue có nhiều consumer | Consumer A nhận v1 nhưng xử lý chậm; consumer B hoàn tất v2 trước |
-| `prefetch > 1` và xử lý async | Nhiều delivery chưa ACK; completion hoặc tác dụng phụ có thể lệch thứ tự |
-| `basic.nack`/`basic.reject` với requeue | Message thất bại có thể được giao lại sau khi message mới hơn đã được xử lý |
-| TTL, retry queue, dead-letter và replay DLQ | Message cũ quay về queue làm việc sau một khoảng trễ |
-| Message priority, chuyển queue hoặc restart | Thứ tự delivery có thể khác FIFO đơn giản |
-| Network timeout và publisher retry | Một publish cũ có thể được gửi lại sau publish mới; gây duplicate hoặc đến muộn |
+| Multiple producers/channels | Two events created in DB order arrive at the exchange over two connections in reversed order |
+| Parallel transactional outbox relays | A worker sends v2 while another worker is still retrying v1 |
+| Multiple consumers on a queue | Consumer A receives v1 and runs slowly; Consumer B finishes v2 first |
+| `prefetch > 1` with async processing | Multiple deliveries unacked; completions or side effects happen out of order |
+| `basic.nack`/`basic.reject` with requeue | A failed message can be redelivered after newer messages were processed |
+| TTL, retry queues, dead-letter, and DLQ replay | An old message returns to the work queue after a delay |
+| Message priority, queue moves, or restarts | Delivery order can diverge from simple FIFO |
+| Network timeouts and publisher retries | An older publish can be resent after a newer publish; causes duplicates or late arrivals |
 
-Một queue duy nhất và một consumer xử lý tuần tự làm giảm mạnh nguy cơ đảo thứ tự **ở đường delivery bình thường**. Tuy nhiên, cần xử lý redelivery, duplicate, khôi phục sau lỗi và thứ tự phát từ phía producer. Tối ưu hiệu năng bằng nhiều consumer thường làm yêu cầu thứ tự trở thành bài toán cần giải ở tầng ứng dụng.
+A single queue with one synchronous sequential consumer sharply reduces order inversion **on the normal delivery path**. Still, you must handle redeliveries, duplicates, error recovery, and producer-side emission order. Optimizing throughput with multiple consumers turns ordering into an application-layer problem.
 
-### 3.2. Single Active Consumer và phân vùng theo khóa
+### 3.2. Single Active Consumer and Key Partitioning
 
-RabbitMQ có cơ chế **Single Active Consumer (SAC)**: một queue có nhiều consumer đăng ký nhưng tại một thời điểm broker chọn một consumer đang active để nhận delivery. Cấu hình queue có thể dùng argument `x-single-active-consumer=true` khi tạo queue:
+RabbitMQ provides **Single Active Consumer (SAC)**: multiple consumers register on a queue, yet the broker picks only one active consumer at a time to receive deliveries. Queue setup can use argument `x-single-active-consumer=true` at declaration time:
 
 ```java
 Queue ordered = QueueBuilder.durable("stock.adjusted.serial")
@@ -123,28 +123,28 @@ Queue ordered = QueueBuilder.durable("stock.adjusted.serial")
         .build();
 ```
 
-SAC có ích khi cần serialize tiêu thụ của **một queue**, nhưng không bảo đảm message **được publish** theo version đúng hoặc ngăn callback của listener tự đẩy việc xử lý sang nhiều thread và hoàn tất lệch thứ tự. Ngoài ra, requeue/replay vẫn đòi idempotency.
+SAC helps serialize consumption on **one queue**, but does not ensure messages **are published** in version order or stop a listener callback from offloading work to multiple threads and finishing out of order. Moreover, requeues/replays still require idempotency.
 
-Khi cần mở rộng throughput đồng thời giữ thứ tự **theo sản phẩm**, có thể chia message vào các queue/partition ổn định theo `hash(aggregateId) % N`, xử lý tuần tự từng partition, hoặc dùng một routing layer bảo đảm cùng key vào cùng queue. Việc thay N, chuyển partition, failover và nhiều producer đều cần chính sách tương ứng. Phân vùng là **tối ưu luồng**, còn đối chiếu `aggregateVersion` là **bảo vệ tính đúng đắn**.
+When throughput must scale while preserving order **per product**, partition messages into stable queues/shards via `hash(aggregateId) % N`, processing each partition sequentially, or use a routing layer that sends the same key to the same queue. Changing `N`, moving partitions, failover, and multiple producers all require corresponding policies. Partitioning is **stream optimization**, whereas checking `aggregateVersion` is **correctness protection**.
 
-## 4. Phát hành version đúng dưới cập nhật đồng thời
+## 4. Issuing Correct Versions Under Concurrent Updates
 
-### 4.1. Không tăng version chỉ bằng biến Java
+### 4.1. Never Increment Versions in a Java Variable Alone
 
-Giả sử hai instance cùng đọc version 7 và đều thực hiện:
+Suppose two instances both read version 7 and execute:
 
 ```java
-long nextVersion = currentVersion + 1; // cả hai cùng tính ra 8
+long nextVersion = currentVersion + 1; // both compute 8
 rabbitTemplate.convertAndSend("stock.events", "stock.adjusted", ...);
 ```
 
-Hai message khác nhau cùng mang `aggregateVersion=8`. Consumer lúc này không thể xác định thứ tự đúng chỉ từ version; đó là **xung đột phiên bản nguồn**.
+Two distinct messages both carry `aggregateVersion=8`. The consumer can no longer tell the true order from version alone; this is a **source version conflict**.
 
-Version phải gắn với **transaction commit** của trạng thái nguồn. Thực tế thường dùng optimistic locking (`UPDATE ... WHERE version = expectedVersion`), row lock (`SELECT ... FOR UPDATE`), hoặc event store có unique constraint trên `(aggregate_id, sequence)`.
+Versions must bind to the source state's **transaction commit**. In practice, use optimistic locking (`UPDATE ... WHERE version = expectedVersion`), row locks (`SELECT ... FOR UPDATE`), or an event store with a unique constraint on `(aggregate_id, sequence)`.
 
-### 4.2. Ví dụ PostgreSQL: atomic update và outbox
+### 4.2. PostgreSQL Example: Atomic Update and Outbox
 
-Ta có một bảng nguồn và bảng outbox. Mỗi cập nhật thành công chỉ tăng version một lần:
+We maintain a source table and an outbox table. Each successful update increments version once:
 
 ```sql
 CREATE TABLE stock_source (
@@ -167,9 +167,9 @@ CREATE TABLE stock_outbox (
 );
 ```
 
-Unique constraint `(aggregate_id, aggregate_version)` phù hợp với **hợp đồng một sự kiện cho mỗi thay đổi** ở bài này; nếu dự án cho phép nhiều event cùng version phải thiết kế thêm sequence/event ordinal thay vì sao chép constraint nguyên xi.
+The unique constraint `(aggregate_id, aggregate_version)` matches **this lesson's one-event-per-change contract**; if a project allows multiple events per version, add a sequence/event ordinal rather than copying the constraint verbatim.
 
-Payload Java:
+Java payload:
 
 ```java
 public record StockAdjusted(
@@ -181,7 +181,7 @@ public record StockAdjusted(
 }
 ```
 
-Code service thực hiện update có kiểm tra version và ghi outbox trong **cùng transaction database**:
+Service code performing the version-checked update and outbox insert in **the same database transaction**:
 
 ```java
 @Service
@@ -210,7 +210,7 @@ public class StockCommandService {
 
         if (updated != 1) {
             throw new OptimisticLockingFailureException(
-                    "Version đã thay đổi hoặc điều chỉnh không hợp lệ");
+                    "Version changed or invalid adjustment");
         }
 
         StockAdjusted event = new StockAdjusted(
@@ -230,7 +230,7 @@ public class StockCommandService {
                 event.aggregateVersion(),
                 mapper.writeValueAsString(event));
         } catch (JsonProcessingException ex) {
-            throw new IllegalStateException("Không tạo được JSON event", ex);
+            throw new IllegalStateException("Failed to serialize event JSON", ex);
         }
 
         return event;
@@ -238,103 +238,103 @@ public class StockCommandService {
 }
 ```
 
-Các import chính: `java.util.UUID`, `java.time.Instant`, `org.springframework.jdbc.core.JdbcTemplate`, `org.springframework.transaction.annotation.Transactional`, `org.springframework.dao.OptimisticLockingFailureException`, `org.springframework.stereotype.Service`, `com.fasterxml.jackson.databind.ObjectMapper` và `com.fasterxml.jackson.core.JsonProcessingException`.
+Main imports: `java.util.UUID`, `java.time.Instant`, `org.springframework.jdbc.core.JdbcTemplate`, `org.springframework.transaction.annotation.Transactional`, `org.springframework.dao.OptimisticLockingFailureException`, `org.springframework.stereotype.Service`, `com.fasterxml.jackson.databind.ObjectMapper`, and `com.fasterxml.jackson.core.JsonProcessingException`.
 
-Với hai request đều kỳ vọng version 7:
+When two requests both expect version 7:
 
-- Transaction A update được một row, tạo event version 8 và ghi outbox.
-- Transaction B không cập nhật được row vì version nguồn đã đổi; B rollback và phải đọc lại trạng thái mới trước khi quyết định thử lại, **không tự publish một event version 8 khác**.
-- Nếu việc insert outbox lỗi, cả update quantity lẫn version đều rollback.
-- Message relay chỉ publish các outbox row **đã commit**, giữ nguyên `eventId` và `aggregateVersion` qua mọi lần retry.
+- Transaction A updates one row, creates event version 8, and writes to the outbox.
+- Transaction B updates zero rows because the source version changed; B rolls back and must re-read the new state before deciding to retry, **never emitting another version 8 event**.
+- If inserting into the outbox fails, both the quantity update and version increment roll back.
+- The message relay publishes only **committed** outbox rows, keeping `eventId` and `aggregateVersion` identical across every retry.
 
-**Ghi chú:** Nếu transaction có thể cập nhật state nhưng không tạo event vì điều kiện khác, hợp đồng “mỗi version có đúng một event” phải được giữ nhất quán. Version không thể tự lấp các sự kiện mà producer cố tình không phát.
+**Note:** if a transaction can update state without emitting an event under certain conditions, the "one event per version" contract must be preserved consistently. Version logic cannot fill in events the producer intentionally skipped.
 
-### 4.3. Không dùng thứ tự của ID hoặc timestamp thay version
+### 4.3. Do Not Use ID Order or Timestamps Instead of Versions
 
-`UUID.randomUUID()` không thể dùng để suy thứ tự. Timestamp `occurredAt` có thể bị clock skew, trùng nhau hoặc được tạo trước commit. Ngay cả sequence ID toàn cục do database cấp cũng không nhất thiết phản ánh **thứ tự commit** khi nhiều transaction cạnh tranh. Cần định nghĩa rõ thứ tự **theo aggregate** ở nguồn và cưỡng chế nó bằng transaction/locking.
+`UUID.randomUUID()` cannot be used to infer order. Timestamp `occurredAt` suffers from clock skew, collisions, or pre-commit capture. Even a database-wide sequence ID does not necessarily reflect **commit order** under concurrent transactions. Define per-aggregate ordering explicitly at the source and enforce it via transactions/locking.
 
-## 5. Thuật toán phát hiện duplicate, gap và conflict ở consumer
+## 5. Algorithm to Detect Duplicates, Gaps, and Conflicts at the Consumer
 
-Consumer duy trì `lastAppliedVersion` cho từng `aggregateId`. Khi nhận message version `v`, so với phiên bản cuối đã áp dụng `last`:
+The consumer tracks `lastAppliedVersion` per `aggregateId`. When receiving a message with version `v`, compare against the last applied version `last`:
 
-| Điều kiện | Phân loại | Hành động an toàn |
+| Condition | Classification | Safe Action |
 |---|---|---|
-| `v == last + 1` | Đúng phiên bản tiếp theo | Áp dụng sự kiện, lưu version mới và dấu vết event trong **một DB transaction** |
-| `v > last + 1` | **Gap / đến trước** | Lưu vào **pending store bền vững** hoặc defer có backoff; không áp dụng nếu cần tuần tự |
-| `v <= last` và event/version đã xử lý khớp | **Duplicate hoặc late arrival** | Bỏ qua tác dụng phụ và ACK |
-| `v <= last` nhưng event ID/payload không khớp lịch sử cùng version | **Conflict** | Báo động/cách ly; không âm thầm ACK như duplicate hợp lệ |
-| `v == last + 1` nhưng payload/schema sai | **Invalid/poison event** | Không tăng version; retry/DLQ theo chính sách |
-| `aggregateId` chưa có state/snapshot | **Thiếu baseline** | Tạo state ban đầu đã định nghĩa hoặc yêu cầu snapshot, không giả định v1 là hợp lệ cho mọi aggregate |
+| `v == last + 1` | Exact next version | Apply event, store new version and event marker in **one DB transaction** |
+| `v > last + 1` | **Gap / early arrival** | Save to a **durable pending store** or defer with backoff; do not apply if sequentiality is required |
+| `v <= last` and previously processed event/version match | **Duplicate or late arrival** | Skip side effects and ACK |
+| `v <= last` yet event ID/payload differs from recorded history at that version | **Conflict** | Alert/quarantine; never silently ACK as a valid duplicate |
+| `v == last + 1` yet payload/schema is invalid | **Invalid/poison event** | Do not increment version; retry/DLQ per policy |
+| `aggregateId` has no state/snapshot yet | **Missing baseline** | Initialize defined starting state or require snapshot; do not assume v1 is valid for every aggregate |
 
-Để tránh nhầm lẫn, **`eventId` và `aggregateVersion` là hai trục khác nhau**. Một event có thể bị gửi lại với cùng ID; hai event khác ID nhưng cùng aggregate version lại là mâu thuẫn theo hợp đồng bài này.
+To avoid confusion, **`eventId` and `aggregateVersion` are two orthogonal axes**. One event can be redelivered with the same ID; two events with different IDs claiming the same aggregate version represent a conflict under this lesson's contract.
 
-Đoạn pseudocode cốt lõi:
+Core pseudocode:
 
 ```text
 handle(event):
-    lock state của event.aggregateId
+    lock state of event.aggregateId
     last = state.lastAppliedVersion
 
     if event.version <= last:
-        kiểm tra applied ledger và eventId
-        nếu trùng hợp lệ: return SUCCESS
-        nếu mâu thuẫn: quarantine / alert
+        check applied ledger and eventId
+        if valid duplicate: return SUCCESS
+        if conflict: quarantine / alert
 
     else:
-        lưu event vào pending bền vững, kiểm tra trùng version
-        while tồn tại pending event có version = last + 1:
+        insert event into durable pending store, checking version collision
+        while pending event exists with version = last + 1:
             apply domain change
-            lưu eventId + version vào applied ledger
-            xóa pending vừa áp dụng
+            record eventId + version in applied ledger
+            delete applied pending row
             last = last + 1
 
     commit DB transaction
-    ACK delivery sau khi commit thành công
+    ACK delivery after successful commit
 ```
 
-**Vì sao phải lock state?** Nếu hai listener cùng đọc `last=4`, một listener áp dụng v5 còn listener kia xử lý v6 hoặc v5 khác, các thao tác phải được serialize theo aggregate. Có thể dùng `SELECT ... FOR UPDATE` trong PostgreSQL hoặc optimistic compare-and-swap với retry. Chỉ để một biến `ConcurrentHashMap<UUID, Long>` trong JVM không đủ khi có nhiều replicas và không bền sau restart.
+**Why lock state?** If two listeners both read `last=4`, with one applying v5 while the other handles v6 or another v5, operations must serialize per aggregate. Use `SELECT ... FOR UPDATE` in PostgreSQL or optimistic compare-and-swap with retries. Keeping a `ConcurrentHashMap<UUID, Long>` in JVM memory fails across multiple replicas and does not survive restarts.
 
-## 6. Hai chiến lược khi gặp một khoảng trống phiên bản
+## 6. Two Strategies When Encountering a Version Gap
 
-### 6.1. Giữ message ở broker và retry có delay
+### 6.1. Hold the Message at the Broker and Retry With Delay
 
-Khi nhận `v=9` nhưng `last=7`, consumer có thể báo lỗi có kiểm soát để message thử lại sau đó. **Không nên `basicNack(requeue=true)` liên tục**: message có thể được giao lại ngay trong vòng nóng, làm tăng CPU và cản trở các message khác.
+Upon receiving `v=9` while `last=7`, the consumer can signal a controlled failure so the message retries later. **Do not call `basicNack(requeue=true)` continuously**: the message redelivers immediately in a hot loop, burning CPU and blocking other messages.
 
-Nếu dùng retry queue với TTL + DLX hoặc application republish:
+If using a TTL + DLX retry queue or application republishing:
 
-- Giới hạn tổng số lần retry và dùng backoff.
-- Giữ nguyên `eventId` và `aggregateVersion` khi publish lại.
-- Đảm bảo message v8 bị thiếu có cơ hội đến consumer.
-- Sau deadline, đưa sự kiện vào parking queue/đầu mối điều tra, **không coi nó là đã áp dụng**.
-- Theo dõi việc requeue/republish có thể làm đảo thứ tự nhiều hơn, không được mặc định rằng retry tự giải quyết ordering.
+- Bound total retry attempts and use backoff.
+- Preserve `eventId` and `aggregateVersion` when republishing.
+- Ensure the missing v8 message has a path to reach the consumer.
+- Past the deadline, move the event to a parking queue/investigation endpoint; **do not treat it as applied**.
+- Track whether requeues/republishes introduce more reordering; never assume retries solve ordering automatically.
 
-**Lưu ý:** Cần cân nhắc ACK của delivery nguồn khi republish, publisher confirms/returns và tính idempotent. Trong lúc publish thành công nhưng ACK thất bại có thể có nhiều bản cùng event.
+**Note:** account for ACKing the source delivery on republish, publisher confirms/returns, and idempotency. If republish succeeds yet ACK fails, multiple copies of the same event may exist.
 
-### 6.2. Lưu event đến trước vào pending store của consumer
+### 6.2. Buffer Early Arrivals in the Consumer's Pending Store
 
-Thay vì retry vô hạn ở RabbitMQ, consumer có thể **ghi event tới sớm vào DB** như một sự kiện `PENDING` rồi ACK delivery nguồn sau khi commit DB. Khi version thiếu xuất hiện, consumer xử lý tất cả pending liên tiếp.
+Instead of retrying endlessly in RabbitMQ, the consumer can **persist early events into the DB** as `PENDING` events and ACK the source delivery after the DB commit. Once the missing version arrives, the consumer drains all consecutive pending versions.
 
-Ưu điểm: tránh nóng queue; message v9 không phải giữ broker unacked trong thời gian dài. Nhược điểm: phải vận hành **pending store**, giám sát những gap không được lấp, giới hạn backlog và có cơ chế đối soát/replay.
+Pros: avoids queue hot loops; v9 does not stay unacked at the broker for long periods. Cons: you must operate a **pending store**, monitor unfilled gaps, cap backlog, and provide reconciliation/replay tooling.
 
-Ví dụ:
+Example:
 
 ```text
 last = 4
-nhận v6   -> lưu PENDING(v6), ACK
-nhận v7   -> lưu PENDING(v7), ACK
-nhận v5   -> apply(v5), apply(v6), apply(v7), commit, ACK
-nhận lại v6 -> lookup applied ledger, bỏ qua, ACK
+receive v6       -> store PENDING(v6), ACK
+receive v7       -> store PENDING(v7), ACK
+receive v5       -> apply(v5), apply(v6), apply(v7), commit, ACK
+receive v6 again -> lookup applied ledger, skip, ACK
 ```
 
-**Điểm không thể bỏ:** Nếu chỉ giữ v6/v7 trong RAM rồi ACK, ứng dụng crash sẽ làm mất chúng. Cần ghi pending trong **transaction DB** và chỉ ACK sau commit.
+**Non-negotiable point:** if you only hold v6/v7 in RAM and ACK, an application crash loses them. Persist pending events inside a **DB transaction** and ACK only after commit.
 
-Phần tiếp theo xây chiến lược pending bền vững bằng Java và Spring AMQP.
+The next section implements a durable pending strategy in Java and Spring AMQP.
 
-## 7. Ví dụ end-to-end: consumer lưu pending và áp dụng theo version
+## 7. End-to-End Example: Consumer Buffering Pending Events and Applying in Version Order
 
-Chúng ta xử lý `StockAdjusted` từ `RabbitTemplate` qua exchange `stock.events` và queue `stock.projector`. Consumer ghi projection tồn kho trong PostgreSQL và dùng bảng pending/applied để phát hiện out-of-order, duplicate và conflict.
+We process `StockAdjusted` events from `RabbitTemplate` via exchange `stock.events` and queue `stock.projector`. The consumer writes an inventory projection in PostgreSQL and uses pending/applied tables to detect out-of-order arrivals, duplicates, and conflicts.
 
-### 7.1. Schema cho projection, pending và applied ledger
+### 7.1. Schema for Projection, Pending, and Applied Ledger
 
 ```sql
 CREATE TABLE stock_projection (
@@ -364,17 +364,17 @@ CREATE INDEX stock_pending_oldest_idx
     ON stock_pending_events (received_at, product_id);
 ```
 
-- `stock_projection.last_version` lưu **version đã thực sự áp dụng**, không phải version lớn nhất từng nhìn thấy.
-- `stock_pending_events` giữ payload tối thiểu đủ để áp dụng khi gap được lấp.
-- `stock_applied_events` lưu cặp version/event ID đã áp dụng, giúp phát hiện redelivery hợp lệ và xung đột từ producer.
-- Unique key ngăn hai sự kiện khác nhau cùng `aggregateId + aggregateVersion` xuất hiện như hai pending events “hợp lệ”.
-- Khi dọn bảng applied vì retention, không thể phát hiện mọi xung đột lịch sử; cần quy tắc snapshot/compaction và phạm vi dedup rõ ràng.
+- `stock_projection.last_version` stores **the last actually applied version**, not the highest version ever seen.
+- `stock_pending_events` holds the minimal payload needed to apply once the gap closes.
+- `stock_applied_events` records applied version/event ID pairs, catching valid redeliveries and producer conflicts.
+- Unique keys stop two different events sharing `aggregateId + aggregateVersion` from sitting as two "valid" pending events.
+- If pruning the applied table for retention, historical conflicts can no longer all be detected; define snapshot/compaction rules and clear deduplication windows.
 
-Trong hệ thống thật, bổ sung `eventType`, `schemaVersion`, checksum/payload, original headers và trạng thái điều tra để phát hiện xung đột dữ liệu kể cả khi event ID được tái sử dụng sai. Ví dụ này tập trung vào đúng cấu trúc `StockAdjusted` gồm ID/version/delta.
+In production systems, add `eventType`, `schemaVersion`, payload checksum, original headers, and investigation status to catch payload conflicts even if an event ID is misused. This example focuses strictly on `StockAdjusted` with ID/version/delta.
 
-### 7.2. Code lưu event đến trước và drain các version liên tiếp
+### 7.2. Code Buffering Early Events and Draining Consecutive Versions
 
-Phương thức dưới đây giữ lock trên `stock_projection` của **một sản phẩm**; nhiều sản phẩm vẫn có thể được xử lý đồng thời. Cả insert pending, apply delta, ghi applied ledger và cập nhật version diễn ra trong một DB transaction.
+The method below locks `stock_projection` for **one product**; other products can still process concurrently. Inserting pending, applying deltas, writing the applied ledger, and updating the version all execute within a single DB transaction.
 
 ```java
 @Service
@@ -392,17 +392,17 @@ public class StockProjectionService {
         if (event.eventId() == null
                 || event.productId() == null
                 || event.aggregateVersion() < 1) {
-            throw new IllegalArgumentException("Event thiếu ID/version");
+            throw new IllegalArgumentException("Event missing ID/version");
         }
 
-        // Tạo dòng state ban đầu; không tự thay đổi version nếu đã tồn tại.
+        // Create initial state row; do not alter version if it already exists.
         jdbc.update("""
             INSERT INTO stock_projection (product_id, quantity, last_version)
             VALUES (?, 0, 0)
             ON CONFLICT (product_id) DO NOTHING
             """, event.productId());
 
-        // Serialize consumer cùng aggregate qua row lock của PostgreSQL.
+        // Serialize consumers for the same aggregate via PostgreSQL row lock.
         Long last = jdbc.queryForObject("""
             SELECT last_version
             FROM stock_projection
@@ -411,7 +411,7 @@ public class StockProjectionService {
             """, Long.class, event.productId());
 
         if (last == null) {
-            throw new IllegalStateException("Không tìm thấy projection");
+            throw new IllegalStateException("Projection not found");
         }
 
         if (event.aggregateVersion() <= last) {
@@ -425,10 +425,10 @@ public class StockProjectionService {
 
             if (previouslyApplied.size() == 1
                     && previouslyApplied.get(0).equals(event.eventId())) {
-                return; // Duplicate/stale hợp lệ: không áp dụng lần thứ hai.
+                return; // Valid duplicate/stale delivery: do not apply again.
             }
             throw new IllegalStateException(
-                    "Xung đột eventId tại version đã áp dụng");
+                    "eventId conflict at already-applied version");
         }
 
         int inserted = jdbc.update("""
@@ -456,7 +456,7 @@ public class StockProjectionService {
                     || !existing.get(0).eventId().equals(event.eventId())
                     || existing.get(0).delta() != event.delta()) {
                 throw new IllegalStateException(
-                        "Hai nội dung khác nhau tại cùng một version");
+                        "Two different payloads at the same version");
             }
         }
 
@@ -473,7 +473,7 @@ public class StockProjectionService {
                 event.productId(), next);
 
             if (ready.isEmpty()) {
-                break; // Có gap hoặc đã drain hết các version sẵn có.
+                break; // Gap reached or all contiguous versions drained.
             }
 
             Pending pending = ready.get(0);
@@ -503,15 +503,15 @@ public class StockProjectionService {
 }
 ```
 
-Các import chính: `java.util.UUID`, `java.util.List`, `org.springframework.jdbc.core.JdbcTemplate`, `org.springframework.stereotype.Service` và `org.springframework.transaction.annotation.Transactional`.
+Main imports: `java.util.UUID`, `java.util.List`, `org.springframework.jdbc.core.JdbcTemplate`, `org.springframework.stereotype.Service`, and `org.springframework.transaction.annotation.Transactional`.
 
-Với event v3 đến trước v1, `stock_pending_events` lưu v3 và `last_version` vẫn bằng 0. Khi v1 đến, nó được áp dụng; nếu v2 chưa tới, v3 vẫn nằm pending. Khi v2 tới, vòng `while` áp dụng lần lượt v2 rồi v3 trong **cùng DB transaction**, bất kể thứ tự delivery ban đầu.
+When v3 arrives before v1, `stock_pending_events` stores v3 while `last_version` remains 0. When v1 arrives, it is applied; if v2 has not arrived yet, v3 stays pending. When v2 arrives, the `while` loop applies v2 then v3 sequentially in **the same DB transaction**, regardless of initial delivery order.
 
-**Tại sao không cập nhật `last_version = max(last_version, v)`?** Làm vậy khi nhận v3 trước v1 sẽ ghi last=3, khiến consumer coi v1/v2 là stale; projection mất các thay đổi còn thiếu. Version chỉ được tăng **sau khi áp dụng đủ sự kiện liền trước**.
+**Why not set `last_version = max(last_version, v)`?** Doing so when receiving v3 before v1 would set last=3, causing the consumer to treat v1/v2 as stale; the projection would permanently lose the missing updates. Version may advance **only after all preceding events have been applied**.
 
-**Điểm cần điều chỉnh trong hệ thống thực:** Hàm `while` có thể drain quá nhiều sự kiện pending trong một transaction dài. Nên giới hạn batch/transaction, dùng cơ chế tiếp tục xử lý khi còn pending, phân loại những sự kiện có validation lỗi và theo dõi lock contention. Ví dụ cố ý đơn giản để quan sát tính đúng đắn.
+**Production adjustment needed:** the `while` loop can drain too many pending events in a single long transaction. Cap batch/transaction size, schedule continuation when pending items remain, classify validation failures, and monitor lock contention. This example is intentionally simple to demonstrate correctness.
 
-### 7.3. Rabbit topology và listener Spring AMQP
+### 7.3. Rabbit Topology and Spring AMQP Listener
 
 ```java
 @Configuration
@@ -578,15 +578,15 @@ public class StockProjectionListener {
 }
 ```
 
-Các kiểu cần import: `org.springframework.amqp.core.*`, `org.springframework.amqp.rabbit.annotation.EnableRabbit`, `org.springframework.amqp.rabbit.annotation.RabbitListener`, `org.springframework.amqp.rabbit.connection.ConnectionFactory`, `org.springframework.amqp.rabbit.config.SimpleRabbitListenerContainerFactory`, `org.springframework.context.annotation.Bean`, `org.springframework.context.annotation.Configuration`, `org.springframework.stereotype.Component`, `com.fasterxml.jackson.databind.ObjectMapper`, `com.fasterxml.jackson.core.JsonProcessingException`.
+Required imports: `org.springframework.amqp.core.*`, `org.springframework.amqp.rabbit.annotation.EnableRabbit`, `org.springframework.amqp.rabbit.annotation.RabbitListener`, `org.springframework.amqp.rabbit.connection.ConnectionFactory`, `org.springframework.amqp.rabbit.config.SimpleRabbitListenerContainerFactory`, `org.springframework.context.annotation.Bean`, `org.springframework.context.annotation.Configuration`, `org.springframework.stereotype.Component`, `com.fasterxml.jackson.databind.ObjectMapper`, and `com.fasterxml.jackson.core.JsonProcessingException`.
 
-**Điểm quan trọng về acknowledgment:** Khi `StockProjectionService.accept` đi qua Spring proxy và **commit DB thành công**, listener trả về bình thường và container ở `AUTO` mode có thể ACK message. Nếu DB lỗi và ném exception lên listener, container xử lý fail/reject tùy cấu hình. ACK của RabbitMQ **không nằm trong một transaction nguyên tử** với PostgreSQL; sau commit DB nhưng trước ACK, crash có thể khiến message được giao lại. `stock_applied_events` và pending unique keys làm việc replay an toàn.
+**Key note on acknowledgement:** Once `StockProjectionService.accept` passes through the Spring proxy and **commits the DB successfully**, the listener returns normally and the container in `AUTO` mode ACKs the message. If the DB fails and throws up to the listener, the container handles failure/rejection per config. RabbitMQ ACK **is not inside an atomic transaction** with PostgreSQL; a crash after DB commit but before ACK can trigger redelivery. `stock_applied_events` and pending unique keys make replay safe.
 
-Trong ví dụ, `defaultRequeueRejected(false)` ngăn requeue nóng cho lỗi không xử lý được; với DLX hợp lệ, message có thể vào `stock.projector.dead`. Để dùng trong production, cần **retry hữu hạn có backoff cho lỗi DB tạm thời**, phân biệt poison/conflict với lỗi hạ tầng, và quy trình điều tra DLQ. Một event gap **không bị reject** trong code này: nó được lưu bền vững rồi ACK.
+In this example, `defaultRequeueRejected(false)` prevents hot requeues on unhandled errors; with a valid DLX, messages route to `stock.projector.dead`. For production, add **bounded backoff retries for transient DB errors**, distinguish poison/conflict errors from infrastructure errors, and establish a DLQ investigation workflow. A gap event **is not rejected** in this code: it is durably stored and then ACKed.
 
-### 7.4. Mặt phát event dùng RabbitTemplate
+### 7.4. Publishing Events With RabbitTemplate
 
-Relay lấy JSON từ outbox đã commit và gửi với cùng event ID qua mọi lần retry:
+The relay reads JSON from the committed outbox and sends with the same event ID across all retries:
 
 ```java
 rabbitTemplate.convertAndSend(
@@ -603,22 +603,22 @@ rabbitTemplate.convertAndSend(
         });
 ```
 
-Đây là **đoạn minh họa publish**. Khi triển khai relay thật, cần publisher confirms, mandatory returns khi có nguy cơ unroutable, retry và chỉ đánh dấu outbox `SENT` sau khi publish được xác nhận phù hợp. `convertAndSend` trả về bình thường **không bảo đảm** message đã đến queue đích; timeout confirm cũng không chứng minh broker chưa nhận message. Retry vì thế phải giữ `eventId`/`aggregateVersion` ổn định.
+This is **an illustrative publish snippet**. In a real relay, use publisher confirms, mandatory returns when unroutable messages are a risk, retries, and mark the outbox `SENT` only after proper confirmation. `convertAndSend` returning normally **does not guarantee** the message reached the target queue; a confirm timeout also does not prove the broker never received the message. Retries must therefore keep `eventId`/`aggregateVersion` stable.
 
-## 8. Khôi phục khi phiên bản bị thiếu quá lâu
+## 8. Recovering When a Version Is Missing for Too Long
 
-Lưu event tới sớm vào pending store giải quyết việc **đến sai thứ tự tạm thời**. Nhưng nếu v5 thực sự bị mất, các event v6, v7, ... có thể mắc kẹt lâu dài.
+Buffering early arrivals in a pending store solves **temporary out-of-order delivery**. However, if v5 is genuinely lost, v6, v7, ... can remain stuck indefinitely.
 
-Một quy trình vận hành cần có:
+An operational procedure should include:
 
-1. **Phát hiện gap:** tìm product có pending version nhỏ nhất `min_pending_version > last_version + 1`.
-2. **Theo dõi tuổi gap:** đo từ `received_at` đầu tiên và phát cảnh báo nếu vượt SLA, ví dụ nhiều phút tùy nghiệp vụ.
-3. **Đối soát với nguồn:** query event store hoặc outbox nguồn theo `aggregateId` và version bị thiếu, so sánh `eventId`/checksum. Nếu nguồn có sự kiện v5, replay đúng sự kiện gốc với cùng ID.
-4. **Sử dụng snapshot có version khi cần:** nếu event lịch sử đã được compact, lấy snapshot có revision được xác nhận, cập nhật projection theo quy tắc reconciliation rồi chỉ drain pending version sau snapshot.
-5. **Cách ly xung đột:** nếu cùng aggregate/version xuất hiện hai payload khác nhau, dừng áp dụng trên aggregate đó và điều tra; không chọn ngẫu nhiên message “đến sau” hoặc “đến trước”.
-6. **Giới hạn tài nguyên:** đặt quota số pending events và thời gian lưu; vượt ngưỡng phải cảnh báo/backpressure, không xóa im lặng.
+1. **Gap detection:** find products whose lowest pending version satisfies `min_pending_version > last_version + 1`.
+2. **Gap age tracking:** measure from the earliest `received_at` and alert on SLA breaches, e.g., several minutes depending on domain.
+3. **Source reconciliation:** query the source event store or outbox by `aggregateId` and missing version, comparing `eventId`/checksum. If the source has v5, replay the exact original event with the same ID.
+4. **Versioned snapshots when needed:** if historical events were compacted, fetch a verified versioned snapshot, update the projection per reconciliation rules, and drain only pending versions after the snapshot.
+5. **Conflict quarantine:** if two different payloads appear for the same aggregate/version, halt applying to that aggregate and investigate; never arbitrarily pick the "later" or "earlier" message.
+6. **Resource caps:** enforce quotas on pending event count and retention; alert/apply backpressure when exceeded rather than silently deleting.
 
-SQL kiểm tra gap minh họa cho PostgreSQL:
+Illustrative gap-detection SQL for PostgreSQL:
 
 ```sql
 SELECT
@@ -634,140 +634,139 @@ HAVING MIN(e.aggregate_version) > p.last_version + 1
 ORDER BY oldest_pending_at;
 ```
 
-Một số event pending có thể đến đủ version nhưng chưa được drain vì lần trước gặp lỗi DB; cần thêm kiểm tra `MIN(aggregate_version) = last_version + 1` để tự kích hoạt drain lại, thay vì chỉ cảnh báo thiếu event.
+Some pending events may already form a contiguous sequence yet remain undrained because a previous run hit a DB error; also check `MIN(aggregate_version) = last_version + 1` to re-trigger draining automatically rather than only alerting on missing events.
 
-## 9. Không phải mọi loại event đều cần buffer nghiêm ngặt
+## 9. Not Every Event Type Requires Strict Buffering
 
-Việc chọn chiến lược phụ thuộc **ngữ nghĩa payload**, không chỉ phiên bản:
+Choosing a strategy depends on **payload semantics**, not just versions:
 
-| Kiểu sự kiện | Ví dụ | Cách xử lý thường thích hợp |
+| Event Kind | Example | Usually Appropriate Handling |
 |---|---|---|
-| **Delta / command-result phụ thuộc trước đó** | `StockAdjusted(delta=-3)` | Áp dụng version liên tiếp; buffer gap |
-| **Snapshot đầy đủ, latest-state-wins** | `ProductProfileSnapshot(version=12, fullState=...)` | Có thể bỏ snapshot version thấp hơn và áp dụng version cao nhất nếu hợp đồng cho phép |
-| **Event state-machine** | `OrderPaid`, `OrderCancelled` | Kiểm tra transition + version; buffer/reconcile khi gap |
-| **Sự kiện độc lập, giao hoán** | `ViewCountIncrement` có event ID riêng | Có thể xử lý khác thứ tự, nhưng vẫn dedup theo event ID |
-| **Sự kiện đa aggregate** | Chuyển tiền giữa hai tài khoản | Version riêng từng aggregate **chưa đủ** mô tả một thứ tự toàn hệ thống; cần transaction/workflow và liên kết correlation |
+| **Delta / state-dependent command result** | `StockAdjusted(delta=-3)` | Apply strictly consecutive versions; buffer gaps |
+| **Full snapshot, latest-state-wins** | `ProductProfileSnapshot(version=12, fullState=...)` | Can skip lower-version snapshots and apply highest version if contract allows |
+| **State-machine event** | `OrderPaid`, `OrderCancelled` | Validate transition + version; buffer/reconcile on gaps |
+| **Independent, commutative event** | `ViewCountIncrement` with unique event ID | Can execute out of order, still deduplicate by event ID |
+| **Multi-aggregate event** | Transfer between two accounts | Single-aggregate versions **are insufficient** to define total system order; requires workflows/transactions and correlation IDs |
 
-Ví dụ với snapshot đầy đủ, nếu consumer nhận v7 sau khi đã áp dụng snapshot v8, có thể bỏ qua v7 **nếu** v8 bao trùm mọi trạng thái cần thiết. Nhưng với delta, bỏ v7 khiến projection bị thiếu dữ liệu; không được áp dụng quy tắc latest-wins cho tất cả sự kiện.
+For full snapshots, if a consumer receives v7 after already applying snapshot v8, it can skip v7 **if** v8 encompasses all required state. For deltas, skipping v7 loses data permanently; never apply latest-wins blindly to every event type.
 
-Nếu domain có nhiều loại event trong cùng stream, cần xử lý `eventType`, payload schema và các transition hợp lệ; chỉ nhìn `aggregateVersion` có thể chưa đủ.
+If a domain carries multiple event types in the same stream, inspect `eventType`, payload schema, and valid transitions; `aggregateVersion` alone may not be enough.
 
-## 10. Retry, DLQ và ordering: cần điều phối đồng thời
+## 10. Retries, DLQ, and Ordering: Coordinating Concurrency
 
-### 10.1. Sự kiện đến muộn khác với sự kiện hỏng
+### 10.1. Late Events Differ From Broken Events
 
-**Gap** nghĩa là có event hợp lệ nhưng đang thiếu phiên bản trước; **poison** nghĩa là payload không thể xử lý, schema không hợp lệ, hoặc tạo xung đột version. Hai lỗi cần đường xử lý khác nhau:
+A **gap** means a valid event arrived while its predecessor is still missing; a **poison** message means an unprocessable payload, invalid schema, or version conflict. Both need distinct paths:
 
-- Gap tạm thời: buffer bền vững hoặc delayed retry; không liên tục requeue nóng.
-- Database tạm hỏng: retry có giới hạn/backoff; giữ idempotency; nếu hết retry cần cảnh báo/parking.
-- Event không hợp đồng: đưa vào DLQ/quarantine kèm metadata, không tăng `last_version`.
-- Duplicate đã được ghi nhận: ACK bình thường, tăng bộ đếm duplicate.
-- Conflict cùng version: cảnh báo mức cao và cần đối soát nguồn, không tự bỏ qua như duplicate.
+- Temporary gap: durable buffer or delayed retry; never spin in a hot requeue loop.
+- Transient DB outage: bounded retry with backoff; maintain idempotency; alert/park once retries exhaust.
+- Contract-violating event: route to DLQ/quarantine with metadata, without advancing `last_version`.
+- Known duplicate: ACK normally and increment duplicate counter.
+- Same-version conflict: high-severity alert and source reconciliation; never ignore as a duplicate.
 
-### 10.2. Không tự động tăng version khi đưa vào DLQ
+### 10.2. Never Auto-Advance Version When Sending to DLQ
 
-Giả sử v5 bị chuyển DLQ còn v6/v7 nằm pending. Consumer **không được** “nhảy” `last_version` từ 4 lên 7 chỉ để hết backlog: điều đó làm mất tác dụng của v5 nếu sau này replay. Có thể chọn chính sách skip một sự kiện **sau quyết định nghiệp vụ rõ ràng và audit đầy đủ**, nhưng đó là reconciliation có kiểm soát, không phải xử lý lỗi tự động.
+Suppose v5 is sent to the DLQ while v6/v7 sit pending. The consumer **must not** "jump" `last_version` from 4 to 7 just to clear backlog: that erases v5's effect if it is replayed later. Skipping an event is valid only **after an explicit business decision and full audit**, which is controlled reconciliation, not automatic error handling.
 
-Khi replay từ DLQ, hãy giữ `eventId`, `aggregateId`, `aggregateVersion` nguyên bản, bảo đảm không áp dụng tác dụng phụ lần hai và theo dõi sự kiện từ nguồn đến projection.
+When replaying from a DLQ, preserve original `eventId`, `aggregateId`, and `aggregateVersion`, verify side effects are not applied twice, and trace the event from source to projection.
 
-## 11. Quan sát đồng thời và thứ tự trong hệ thống
+## 11. Observing Concurrency and Ordering in Production
 
-Để biết queue đang đảo thứ tự hay consumer đang xử lý thiếu event, cần kết hợp metrics của Spring AMQP, RabbitMQ và database:
+To tell whether a queue is inverting order or a consumer is missing events, combine metrics from Spring AMQP, RabbitMQ, and the database:
 
-| Metric / dữ liệu | Giải thích |
+| Metric / Data | Explanation |
 |---|---|
-| `stock_event_gap_total` | Số lần gặp event version vượt `last + 1` |
-| `stock_event_duplicate_total` | Số event đã áp dụng bị giao lại |
-| `stock_event_conflict_total` | Số mâu thuẫn `eventId`/version hoặc payload |
-| `stock_pending_events_count` | Backlog pending chưa áp dụng |
-| `stock_oldest_gap_age_seconds` | Khoảng thời gian thiếu phiên bản lâu nhất |
-| `stock_projection_version_lag` | Chênh lệch version nguồn mới nhất với projection |
-| `stock_projection_apply_latency` | Thời gian từ `occurredAt` đến lúc consumer commit apply |
-| `rabbitmq_messages_ready / unacknowledged` | Message ở queue đang đợi hoặc chưa ACK |
-| `rabbitmq_redelivered_total` | Số lần giao lại; chỉ báo khả năng duplicate và ordering biến động |
-| `spring_listener_processing_time` | Thời gian listener chạy, phụ thuộc DB lock/preload |
-| `db_lock_wait_duration` | Cạnh tranh row lock khi nhiều consumer xử lý cùng aggregate |
+| `stock_event_gap_total` | Count of events arriving with version > `last + 1` |
+| `stock_event_duplicate_total` | Count of already-applied events redelivered |
+| `stock_event_conflict_total` | Count of `eventId`/version or payload conflicts |
+| `stock_pending_events_count` | Pending backlog not yet applied |
+| `stock_oldest_gap_age_seconds` | Age of the oldest unresolved version gap |
+| `stock_projection_version_lag` | Difference between latest source version and projection |
+| `stock_projection_apply_latency` | Time from `occurredAt` to consumer apply commit |
+| `rabbitmq_messages_ready / unacknowledged` | Queued ready or unacked messages |
+| `rabbitmq_redelivered_total` | Redeliveries; indicator of duplicate and ordering churn |
+| `spring_listener_processing_time` | Listener duration, sensitive to DB locks/preloads |
+| `db_lock_wait_duration` | Row-lock contention when multiple consumers touch the same aggregate |
 
-Log có thể gồm `eventId`, `aggregateId`, `aggregateVersion`, `lastAppliedVersion`, `correlationId` và loại quyết định: `APPLIED`, `BUFFERED`, `DUPLICATE`, `CONFLICT`. Không gán aggregate ID hoặc event ID vào metric label có cardinality cao; dùng structured logs/tracing để tra cứu từng sự kiện.
+Logs can include `eventId`, `aggregateId`, `aggregateVersion`, `lastAppliedVersion`, `correlationId`, and decision class: `APPLIED`, `BUFFERED`, `DUPLICATE`, `CONFLICT`. Never put high-cardinality aggregate IDs or event IDs into metric labels; use structured logs/traces to look up individual events.
 
-Một biểu đồ hữu ích là **last applied version theo thời gian**: đối với mỗi aggregate, đường version phải không giảm, không nhảy qua gap chưa được xử lý. Queue throughput cao **không đồng nghĩa** projection đang theo kịp dữ liệu nguồn.
+A helpful chart is **last applied version over time**: for every aggregate, the version curve must be non-decreasing and must never leap across an unresolved gap. High queue throughput **does not mean** projections are keeping up with source data.
 
-## 12. Bài thực hành kiểm chứng
+## 12. Verification Labs
 
-Dùng PostgreSQL + RabbitMQ + Spring Boot, tạo queue và projection theo mục 7. Test bằng event ID cố định, mỗi event có `aggregateVersion` và delta. Các thao tác quan sát nên kiểm tra **cả database và message ACK/DLQ**, không chỉ log console.
+Using PostgreSQL + RabbitMQ + Spring Boot, create the queue and projection from Section 7. Test with fixed event IDs, each carrying `aggregateVersion` and `delta`. Verification steps should inspect **both the database and message ACK/DLQ state**, not only console logs.
 
-### Thực hành 1 — Thứ tự đúng
+### Lab 1 — Correct Order
 
-Gửi v1(+10), v2(−3), v3(+7) theo thứ tự. Kỳ vọng `stock_projection.quantity=14`, `last_version=3`, bảng pending rỗng, bảng applied có ba event.
+Send v1(+10), v2(−3), v3(+7) in order. Expect `stock_projection.quantity=14`, `last_version=3`, empty pending table, and three rows in applied events.
 
-### Thực hành 2 — Giao sai thứ tự
+### Lab 2 — Out-of-Order Delivery
 
-Gửi **v2 trước, sau đó v3, rồi v1**. Khi mới nhận v2/v3, DB phải có hai pending row, `last_version=0`. Sau v1, consumer drain v1/v2/v3 và đạt `quantity=14`, `last_version=3`, pending rỗng.
+Send **v2 first, then v3, then v1**. After receiving v2/v3, the DB must show two pending rows and `last_version=0`. After v1, the consumer drains v1/v2/v3 to reach `quantity=14`, `last_version=3`, and an empty pending table.
 
-### Thực hành 3 — Giao lại message cũ
+### Lab 3 — Old Message Redelivered
 
-Gửi lại đúng v2 với cùng `eventId` và delta. Kỳ vọng listener ACK mà không cập nhật quantity/version lần nữa; metric duplicate tăng.
+Resend the exact v2 with identical `eventId` and delta. Expect the listener to ACK without updating quantity/version again; duplicate metric increments.
 
-### Thực hành 4 — Mâu thuẫn version
+### Lab 4 — Version Conflict
 
-Gửi một event khác có cùng `aggregateId`/version 2 nhưng `eventId` khác. Consumer phải phát hiện conflict, không thay thế event đã áp dụng và không sửa projection; message đi theo chính sách quarantine/DLQ, log có correlation để điều tra.
+Send a different event sharing `aggregateId`/version 2 but with a different `eventId`. The consumer must detect the conflict, neither replacing the applied event nor modifying the projection; the message follows quarantine/DLQ policy with correlation logged for investigation.
 
-### Thực hành 5 — Xử lý đồng thời
+### Lab 5 — Concurrent Processing
 
-Cấu hình nhiều consumer và `prefetchCount>1`. Publish v1..v100 nhưng chủ động làm chậm một số message. Kỳ vọng version projection **không vượt quá các version liên tiếp đã áp dụng**. Khi các gap cuối cùng được lấp, projection đạt version 100; quan sát tăng lock waits và thời gian pending.
+Configure multiple consumers and `prefetchCount>1`. Publish v1..v100 while intentionally slowing down selected messages. Expect projection version **never to overtake missing contiguous versions**. Once remaining gaps fill, projection reaches version 100; observe increased lock waits and pending duration.
 
-### Thực hành 6 — Crash sau commit nhưng trước ACK
+### Lab 6 — Crash After Commit Before ACK
 
-Cho `StockProjectionService.accept` commit DB thành công rồi mô phỏng mất connection/channel trước khi ACK. Sau broker redelivery, unique ledger phải khiến event được nhận dạng là duplicate; không tăng quantity hai lần.
+Let `StockProjectionService.accept` commit to the DB and simulate connection/channel loss before ACK. Upon broker redelivery, the unique ledger must recognize the event as duplicate; quantity must not increment twice.
 
-### Thực hành 7 — Phiên bản vĩnh viễn bị thiếu
+### Lab 7 — Permanently Missing Version
 
-Gửi v1 và v3 nhưng cố ý không gửi v2. Consumer giữ v3 pending, `last_version` dừng ở 1. Sau ngưỡng SLA, cảnh báo gap xuất hiện. Replay v2 từ outbox/event store nguồn với **cùng event ID**, projection drain tiếp tới v3.
+Send v1 and v3 while intentionally withholding v2. The consumer holds v3 pending with `last_version` stopped at 1. After the SLA threshold, a gap alert fires. Replay v2 from the source outbox/event store with **the same event ID**; the projection drains forward to v3.
 
-### Thực hành 8 — Kiểm tra optimistic locking ở producer
+### Lab 8 — Checking Optimistic Locking at the Producer
 
-Hai thread gọi `StockCommandService.adjust` với cùng `expectedVersion`. Chỉ một thao tác cập nhật và insert outbox thành công ở phiên bản kế tiếp; thao tác còn lại phải đọc lại trạng thái rồi retry nếu hợp lệ. Không được tạo hai sự kiện khác nhau cùng `(aggregateId, aggregateVersion)`.
+Have two threads call `StockCommandService.adjust` with the same `expectedVersion`. Only one update and outbox insert succeeds at the next version; the other must re-read state before retrying if still valid. Two distinct events must never be created with the same `(aggregateId, aggregateVersion)`.
 
-**Tiêu chí đạt:** Version nguồn tăng theo transaction commit; consumer không apply vượt gap; duplicate không tạo tác dụng phụ; conflict được quan sát/cách ly; restart và redelivery không làm sai projection; gap quá hạn có đường đối soát.
+**Pass criteria:** source version advances only on committed transactions; consumer never applies past a gap; duplicates cause no side effects; conflicts are observed/quarantined; restarts and redeliveries never corrupt projections; overdue gaps have a reconciliation path.
 
-## 13. Những nhầm lẫn thường gặp
+## 13. Common Mistakes
 
-- **“Queue FIFO nên không cần version.”** FIFO không tự giải quyết concurrent publishers, consumers, retries, delayed deliveries và thứ tự tác dụng phụ.
-- **“`eventId` là số thứ tự.”** UUID định danh một event; không mô tả thứ tự thay đổi theo aggregate.
-- **“`schemaVersion` chính là `aggregateVersion`.”** Schema version dùng diễn giải payload; aggregate version dùng kiểm tra thứ tự state transitions.
-- **“Đến v10 thì cứ đặt `lastVersion=10`.”** Nếu event là delta, làm vậy có thể bỏ mất tác dụng của các phiên bản chưa đến.
-- **“Gặp gap, cứ NACK requeue ngay đến khi hết.”** Dễ tạo retry loop nóng; không bảo đảm message thiếu sẽ đến đúng lúc.
-- **“Lưu pending trong memory rồi ACK là an toàn.”** Process crash sẽ làm mất event đã ACK. Pending phải được commit bền vững trước ACK.
-- **“Cùng version nhưng eventId khác vẫn là duplicate.”** Với hợp đồng một event cho mỗi version, đó là conflict cần điều tra.
-- **“Publisher confirm ACK nghĩa là consumer đã xử lý đúng thứ tự.”** Confirm chỉ phản ánh broker xử lý publish, không phải commit DB downstream.
-- **“Một thread listener đủ để có exactly-once.”** Sau broker crash/connection loss, event vẫn có thể được redeliver; idempotent consumer luôn cần.
-- **“Event timestamp đủ để tái tạo thứ tự.”** Đồng hồ không tạo ra thứ tự commit đáng tin cậy trên nhiều máy.
+- **"Queue is FIFO, so versions aren't needed."** FIFO does not solve concurrent publishers, consumers, retries, delayed deliveries, or side-effect order.
+- **"`eventId` is a sequence number."** UUIDs identify a single event; they do not describe per-aggregate change order.
+- **"`schemaVersion` equals `aggregateVersion`."** Schema version describes payload format; aggregate version tracks state-transition order.
+- **"When v10 arrives, just set `lastVersion=10`."** For delta events, doing so silently drops the effects of earlier unreceived versions.
+- **"On a gap, immediately NACK requeue until resolved."** Easily creates a hot retry loop and does not ensure the missing message arrives in time.
+- **"Storing pending events in memory and ACKing is safe."** A process crash loses ACKed events. Pending events must commit durably before ACK.
+- **"Same version with a different eventId is still a duplicate."** Under a one-event-per-version contract, that is a conflict requiring investigation.
+- **"Publisher confirm ACK means the consumer processed in order."** Confirms reflect broker publish handling only, not downstream DB commits.
+- **"One listener thread is enough for exactly-once."** After broker crashes or connection drops, events can still redeliver; idempotent consumers are always required.
+- **"Event timestamps are enough to reconstruct order."** Clocks do not produce reliable commit ordering across machines.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-1. Sự khác nhau giữa `eventId`, `aggregateVersion` và `schemaVersion` là gì?
-2. Nếu `lastVersion=5` và nhận `v=7`, consumer có nên áp dụng ngay không? Trường hợp nào ngoại lệ?
-3. Nếu đã áp dụng `v=7` rồi nhận lại chính event v6, làm sao phân biệt duplicate hợp lệ với conflict?
-4. Vì sao hai event cùng aggregate có thể đến khác thứ tự mặc dù đều đi qua một RabbitMQ exchange?
-5. Làm thế nào để hai producer không tự phát hai event khác nhau cùng version 8?
-6. Vì sao cần đặt insert pending, apply projection và ghi applied ledger vào cùng DB transaction?
-7. Sau DB commit nhưng trước RabbitMQ ACK, mất kết nối có hậu quả gì và cơ chế nào xử lý?
-8. Nếu version 4 mãi không đến, có nên tự tăng `lastVersion` từ 3 lên 5 để giải phóng pending không?
+1. What are the differences among `eventId`, `aggregateVersion`, and `schemaVersion`?
+2. If `lastVersion=5` and `v=7` arrives, should the consumer apply it immediately? What are the exceptions?
+3. If `v=7` is already applied and an event claiming version 6 arrives, how do you distinguish a valid duplicate from a conflict?
+4. Why can two events for the same aggregate arrive out of order even when both pass through one RabbitMQ exchange?
+5. How do you prevent two producers from independently emitting two different events with version 8?
+6. Why must pending insert, projection update, and applied-ledger insert live in the same DB transaction?
+7. What happens if a connection drops after DB commit but before RabbitMQ ACK, and which mechanism handles it?
+8. If version 4 never arrives, should you manually bump `lastVersion` from 3 to 5 to clear pending events?
 
-**Đáp án gợi ý:** (1) ID xác định sự kiện; aggregateVersion xác định thứ tự trạng thái theo aggregate; schemaVersion mô tả định dạng payload. (2) Không với delta/state-machine cần thứ tự, có thể với full snapshot latest-wins theo hợp đồng. (3) Đối chiếu ledger version/eventId. (4) Nhiều publisher, queue/consumer song song, retry/requeue/TTL. (5) Cập nhật source bằng optimistic lock/transaction và outbox chung DB. (6) Tránh trạng thái pending/applied không nhất quán khi crash. (7) Có thể redelivery, consumer phải idempotent. (8) Không, chỉ reconciliation có quyết định nghiệp vụ/audit mới cho phép skip.
+**Suggested answers:** (1) ID identifies the event; `aggregateVersion` tracks per-aggregate state order; `schemaVersion` describes payload format. (2) No for ordered deltas/state machines; possibly yes for latest-wins full snapshots per contract. (3) Check the version/eventId ledger. (4) Multiple publishers, parallel queues/consumers, retries/requeues/TTL. (5) Update source via optimistic lock/transaction with a shared-DB outbox. (6) Prevents inconsistent pending/applied state on crash. (7) Redelivery can occur; consumer must be idempotent. (8) No; only formal business/audit reconciliation authorizes skipping.
 
-## 15. Tổng kết
+## 15. Summary
 
-**Version sự kiện** là công cụ để kiểm tra thứ tự **theo aggregate**, trong khi `eventId` dùng nhận diện bản trùng và `schemaVersion` dùng mô tả cấu trúc message. Producer phải sinh version trong transaction cập nhật trạng thái, lý tưởng là ghi outbox cùng transaction để lưu ý định gửi bền vững. RabbitMQ và Spring AMQP giúp chuyển message và ACK/NACK, nhưng các cơ chế này **không tự bảo đảm** tác dụng phụ nghiệp vụ hoàn tất theo thứ tự khi có retry và concurrency.
+**Event versioning** is the mechanism for validating **per-aggregate** order, while `eventId` detects duplicates and `schemaVersion` describes message structure. Producers must generate versions inside the state-mutating transaction—ideally recording an outbox row in the same transaction to persist publish intent reliably. RabbitMQ and Spring AMQP transport messages and manage ACKs/NACKs, yet **do not automatically guarantee** business side effects complete in order under retries and concurrency.
 
-Consumer cần phát hiện **event đúng tiếp theo, gap, duplicate, conflict**, lưu pending bền vững hoặc retry với backoff, chỉ tăng `lastAppliedVersion` khi các event được áp dụng liên tiếp trong một DB transaction. Để xây hệ thống bất đồng bộ đáng tin cậy, hãy kết hợp versioning, idempotency, giới hạn song song theo khóa, DLQ/reconciliation và quan sát backlog/gap theo SLA.
+Consumers must distinguish **the exact next event, gaps, duplicates, and conflicts**, durably buffer pending events or retry with backoff, and advance `lastAppliedVersion` only when contiguous events apply within a DB transaction. To build reliable asynchronous systems, combine versioning, idempotency, keyed concurrency limits, DLQ/reconciliation, and SLA monitoring of backlog and gaps.
 
-### Tài liệu tham khảo
+### References
 
-- [RabbitMQ — Queues](https://www.rabbitmq.com/docs/queues): đặc tính thứ tự và các trường hợp nhiều consumer/requeue ảnh hưởng đến delivery.
-- [RabbitMQ — Consumers](https://www.rabbitmq.com/docs/consumers): consumer acknowledgements, Single Active Consumer, xử lý delivery.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): phân biệt confirm phía publisher với ACK phía consumer và redelivery.
-- [Spring AMQP — Listener Concurrency](https://docs.spring.io/spring-amqp/reference/amqp/listener-concurrency.html): cấu hình `concurrentConsumers`, `maxConcurrentConsumers` và các container.
-- [Spring AMQP — Receiving Messages](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages.html): `@RabbitListener`, listener container và cách nhận message.
-- [Microservices.io — Transactional Outbox](https://microservices.io/patterns/data/transactional-outbox): ghi event intent trong DB transaction và vấn đề relay/duplicate.
-
+- [RabbitMQ — Queues](https://www.rabbitmq.com/docs/queues): ordering characteristics and how multiple consumers/requeues affect delivery.
+- [RabbitMQ — Consumers](https://www.rabbitmq.com/docs/consumers): consumer acknowledgements, Single Active Consumer, and delivery handling.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): distinguishing publisher confirms from consumer ACKs and redelivery.
+- [Spring AMQP — Listener Concurrency](https://docs.spring.io/spring-amqp/reference/amqp/listener-concurrency.html): configuring `concurrentConsumers`, `maxConcurrentConsumers`, and containers.
+- [Spring AMQP — Receiving Messages](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages.html): `@RabbitListener`, listener containers, and message consumption.
+- [Microservices.io — Transactional Outbox](https://microservices.io/patterns/data/transactional-outbox): recording event intent inside DB transactions and relay/duplicate considerations.

@@ -1,32 +1,32 @@
-# Sai thứ tự thông điệp hoặc lỗi schema và dialect JDBC
+# Wrong Message Ordering or JDBC Schema and Dialect Errors
 
-Một ứng dụng dùng `MessageChatMemoryAdvisor` có thể gặp hai lỗi dễ nhầm với lỗi mô hình: **trợ lý dường như đọc sai thứ tự hội thoại**, hoặc **mọi lời gọi bắt đầu lỗi sau khi đổi database/nâng Spring AI**. Người dùng thấy một câu trả lời vô lý; kỹ sư lại thấy trong log các thông báo như *column sequence_id does not exist*, *table not found*, *bad SQL grammar* hay *unsupported database*. Cách xử lý đúng không phải lập tức đổi prompt, tăng `maxMessages` hoặc xóa sạch bảng.
+An application using `MessageChatMemoryAdvisor` can run into two bugs easily mistaken for model issues: **the assistant appears to read the conversation out of order**, or **every call starts failing after changing databases or upgrading Spring AI**. Users see nonsensical answers; engineers see log messages such as *column sequence_id does not exist*, *table not found*, *bad SQL grammar*, or *unsupported database*. The right response is not immediately rewriting the prompt, raising `maxMessages`, or wiping the table.
 
-Trong module **SPRING_AI_MEMORY_ADVISORS**, chúng ta học cách giữ ngữ cảnh với `ChatMemory`, `ChatMemoryRepository`, các Advisor gắn `ChatClient`, cửa sổ thông điệp, bộ nhớ ngữ nghĩa bằng `VectorStore`, đồng thời kiểm soát quyền riêng tư, chi phí và tính nhất quán. Bài thuộc chương **Chẩn đoán lỗi**, tập trung vào **sai thứ tự thông điệp hoặc lỗi schema và dialect JDBC**: cách cô lập nguyên nhân, đọc evidence từ repository và database, kiểm tra migration `sequence_id`, khớp driver/dialect/schema, khôi phục an toàn và ngăn lỗi tái diễn bằng Testcontainers.
+In the **SPRING_AI_MEMORY_ADVISORS** module, we learn how to retain context with `ChatMemory`, `ChatMemoryRepository`, `ChatClient`-attached Advisors, message windows, semantic memory via `VectorStore`, and how to control privacy, cost, and consistency. This lesson belongs to the **Troubleshooting** chapter and focuses on **wrong message ordering or JDBC schema and dialect errors**: how to isolate root causes, gather evidence from the repository and database, verify `sequence_id` migrations, align driver/dialect/schema, recover safely, and prevent regressions with Testcontainers.
 
-**Sau bài này**, bạn sẽ biết:
+**After this lesson**, you will know how to:
 
-- Phân biệt sai thứ tự **lưu trong DB**, sai thứ tự **trả về từ repository**, sự khác nhau do **window/Advisor**, và việc **model diễn giải sai lịch sử**.
-- Chẩn đoán sự thay đổi từ `timestamp` sang `sequence_id` của JDBC Chat Memory từ Spring AI 2.0.
-- Kiểm tra chính xác `DataSource`, schema, dialect, script `schema-@@platform@@.sql`, quyền database và migration version.
-- Dùng truy vấn SQL **chỉ đọc** để quan sát dữ liệu trước khi thay đổi hoặc xóa bất cứ thứ gì.
-- Xử lý các lỗi thường gặp của PostgreSQL, MySQL/MariaDB, SQL Server và những khác biệt hỗ trợ ở Session Memory 2.1.
-- Thiết kế test thứ tự, schema migration, restart ứng dụng và concurrency có thể tái lập.
-- Phân loại tình huống lỗi kỹ thuật với dữ liệu đã bị ghi sai, tránh làm rò hay mất lịch sử người dùng.
+- Distinguish wrong ordering **stored in the DB**, wrong ordering **returned by the repository**, differences caused by **window/Advisor**, and the **model misinterpreting history**.
+- Diagnose the shift from `timestamp` to `sequence_id` in JDBC Chat Memory starting in Spring AI 2.0.
+- Accurately inspect `DataSource`, schema, dialect, `schema-@@platform@@.sql` scripts, database permissions, and migration versions.
+- Use **read-only** SQL queries to inspect data before modifying or deleting anything.
+- Handle common errors on PostgreSQL, MySQL/MariaDB, SQL Server, and support differences in Session Memory 2.1.
+- Design reproducible tests for ordering, schema migration, application restarts, and concurrency.
+- Separate technical bugs from miswritten data, avoiding user history leaks or loss.
 
-> **Phạm vi phiên bản:** Bài tham chiếu Spring AI **2.1.0** và [Upgrade Notes chính thức](https://docs.spring.io/spring-ai/reference/upgrade-notes.html). Từ 2.1.0, `ChatMemory`, `ChatMemoryRepository`, `MessageWindowChatMemory` và `MessageChatMemoryAdvisor` đã **deprecated**, dự kiến gỡ ở 3.0.0; hướng mới là **Session Memory** với `JdbcSessionRepository`. `VectorStoreChatMemoryAdvisor` không thuộc nhóm deprecated. Bài vẫn hướng dẫn JDBC Chat Memory vì đây là nơi thường gặp lỗi cột `sequence_id` khi nâng cấp. **Không chạy SQL sửa schema trên production chỉ dựa vào đoạn ví dụ**: sao lưu, kiểm tra bản schema, review migration và chạy trên staging trước.
+> **Version scope:** This lesson references Spring AI **2.1.0** and the [official Upgrade Notes](https://docs.spring.io/spring-ai/reference/upgrade-notes.html). Starting in 2.1.0, `ChatMemory`, `ChatMemoryRepository`, `MessageWindowChatMemory`, and `MessageChatMemoryAdvisor` are **deprecated** and scheduled for removal in 3.0.0; the new direction is **Session Memory** with `JdbcSessionRepository`. `VectorStoreChatMemoryAdvisor` is not deprecated. This lesson still covers JDBC Chat Memory because that is where `sequence_id` column errors commonly surface during upgrades. **Never run schema-altering SQL in production based solely on sample snippets**: back up, check schema versions, review migrations, and test on staging first.
 
-## 1. Bản đồ nguyên nhân: sai thứ tự chưa chắc do SQL
+## 1. Cause Map: Out-of-Order Messages Are Not Necessarily SQL
 
-Một cuộc trò chuyện có thể đi qua nhiều lớp:
+A conversation passes through several layers:
 
 ```mermaid
 flowchart TD
-    U["HTTP / UI với conversationId"] --> C["ChatClient + MessageChatMemoryAdvisor"]
+    U["HTTP / UI with conversationId"] --> C["ChatClient + MessageChatMemoryAdvisor"]
     C --> W["MessageWindowChatMemory"]
     W --> R["JdbcChatMemoryRepository"]
     R --> D[("SPRING_AI_CHAT_MEMORY\nDataSource + SQL dialect")]
-    C --> P["Prompt đưa tới ChatModel"]
+    C --> P["Prompt sent to ChatModel"]
     P --> L["LLM"]
     L --> O["Output / streaming UI"]
     X["Tool loop / retry / concurrent requests"] -.-> C
@@ -34,33 +34,33 @@ flowchart TD
     T["schema migration / driver / permissions"] -.-> D
 ```
 
-Nếu thông điệp “B” đứng trước “A” trong UI, có ít nhất năm khả năng:
+If message “B” appears before “A” in the UI, there are at least five possibilities:
 
-1. **UI stream bị trộn:** hai request có thể phát chunk vào cùng một message bubble hoặc renderer sắp sai.
-2. **Sai `conversationId`:** request đọc nhầm cuộc chat khác; ID không phải bằng chứng quyền sở hữu.
-3. **Window/Advisor đã chọn lại ngữ cảnh:** `MessageWindowChatMemory` loại lượt cũ hoặc `MessageChatMemoryAdvisor` ghép system/current user khác với dự đoán.
-4. **Repository/DB trả sai thứ tự:** cột `sequence_id`, query `ORDER BY`, migration hoặc dữ liệu bị ghi chồng có vấn đề.
-5. **LLM hiểu nhầm:** thứ tự prompt đúng nhưng model diễn giải logic hội thoại không chính xác.
+1. **Mixed UI streams:** two requests emit chunks into the same message bubble or the renderer sorts wrongly.
+2. **Wrong `conversationId`:** the request reads a different conversation; an ID is not proof of ownership.
+3. **Window/Advisor reshaped context:** `MessageWindowChatMemory` evicted older turns or `MessageChatMemoryAdvisor` assembled system/current user differently from expectations.
+4. **Repository/DB returned wrong order:** `sequence_id` column, `ORDER BY` query, migration, or overwritten writes are broken.
+5. **LLM misread:** prompt ordering is right yet the model misinterprets conversation logic.
 
-**Nguyên tắc chẩn đoán:** tìm **lớp đầu tiên** mà thứ tự không còn đúng. Đừng thay model, sửa dữ liệu và tăng window cùng lúc; khi đó sẽ không biết thay đổi nào giải quyết vấn đề.
+**Diagnostic rule:** locate the **first layer** where order breaks. Never swap models, edit data, and widen the window simultaneously; otherwise you will not know which change fixed it.
 
-### Thang kiểm tra từ dưới lên
+### Bottom-Up Verification Ladder
 
-| Bằng chứng | Cách kiểm tra | Có thể kết luận |
+| Evidence | How to check | What you can conclude |
 | --- | --- | --- |
-| SQL trong DB | Truy vấn theo `conversation_id`, `ORDER BY sequence_id`. | Thứ tự các hàng mà database đang giữ. |
-| Repository | `findByConversationId(id)`. | Thứ tự và nội dung sau deserialize của adapter. |
-| ChatMemory | `chatMemory.get(id)`. | Cửa sổ thông điệp thực sự được memory cung cấp. |
-| Prompt | Spy/fake `ChatModel` ghi các `Message` gửi vào model. | Advisor đã ghép history/current request thế nào. |
-| Output | `ChatResponse`, HTTP stream, frontend. | Model/UI đã hiển thị gì, **không** tự chứng minh thứ tự DB. |
+| SQL in DB | Query by `conversation_id`, `ORDER BY sequence_id` | The row order actually held by the database |
+| Repository | `findByConversationId(id)` | Order and content after adapter deserialization |
+| ChatMemory | `chatMemory.get(id)` | The active message window provided by memory |
+| Prompt | Spy/fake `ChatModel` recording `Message`s sent to the model | How the Advisor assembled history and current request |
+| Output | `ChatResponse`, HTTP stream, frontend | What model/UI displayed—**does not** prove DB order |
 
-Nếu DB đúng nhưng `chatMemory.get` thiếu câu đầu tiên, vấn đề có thể là **window eviction hợp lệ**, không phải SQL. Nếu prompt đúng nhưng model trả lời sai, cần đánh giá model và prompt design riêng.
+If the DB is right while `chatMemory.get` lacks the first turn, it may be **valid window eviction**, not SQL. If the prompt is right while the model answers wrongly, evaluate model and prompt design separately.
 
-## 2. Thay đổi nền tảng: sequence_id thay cho timestamp
+## 2. Foundational Change: sequence_id Replaces timestamp
 
-**JDBC Chat Memory từ Spring AI 2.0** sử dụng cột `sequence_id` để xác định **vị trí thông điệp trong một conversation**. Trước đó, sắp xếp thường dựa vào `timestamp`. Nhưng độ chính xác timestamp không giống nhau giữa các hệ quản trị — trên MySQL/MariaDB, cấu hình `TIMESTAMP` mặc định có thể chỉ chính xác đến **một giây**. Hai message được ghi trong cùng giây có timestamp bằng nhau, nên thứ tự khi chỉ `ORDER BY timestamp` **không được bảo đảm**.
+**JDBC Chat Memory since Spring AI 2.0** uses a `sequence_id` column to determine **message position within a conversation**. Previously, sorting often relied on `timestamp`. However, timestamp precision varies across databases—on MySQL/MariaDB, default `TIMESTAMP` precision can be only **one second**. Two messages written within the same second share identical timestamps, so `ORDER BY timestamp` alone **cannot guarantee ordering**.
 
-Ví dụ:
+Example:
 
 ```text
 conversation_id = C1
@@ -73,63 +73,63 @@ U2      | 2026-11-28 08:00:01    | 2
 A2      | 2026-11-28 08:00:02    | 3
 ```
 
-`timestamp` phù hợp khi muốn **hiển thị lúc message được tạo**; `sequence_id` phù hợp để **đưa message cho LLM đúng thứ tự**. Một chỉ số thời gian không mặc nhiên là một thứ tự tổng đầy đủ.
+`timestamp` is suitable for **displaying when a message was created**; `sequence_id` is suitable for **feeding messages to the LLM in order**. A wall-clock timestamp is not automatically a total order.
 
-Theo docs Spring AI, `JdbcChatMemoryRepository` đọc **oldest → newest**, dựa trên `sequence_id`. Cột `timestamp` vẫn tồn tại và được đưa vào metadata của message dưới khóa `JdbcChatMemoryRepository.CONVERSATION_TS` kiểu `Instant`.
+Per Spring AI docs, `JdbcChatMemoryRepository` reads **oldest → newest** using `sequence_id`. The `timestamp` column still exists and is populated into message metadata under key `JdbcChatMemoryRepository.CONVERSATION_TS` of type `Instant`.
 
-### Tác động quan trọng khi nâng từ Spring AI 1.x
+### Key Impacts When Upgrading From Spring AI 1.x
 
-- Bảng `SPRING_AI_CHAT_MEMORY` cũ **thiếu `sequence_id`**: SQL mới có thể báo *column not found* hoặc *invalid column name*.
-- Có cột nhưng chưa **backfill**: bản ghi cũ có `NULL` ở `sequence_id` hoặc không sắp xếp đúng.
-- Backfill theo timestamp khi có tie: **không thể khôi phục chắc chắn thứ tự gốc** chỉ dựa vào những timestamp giống nhau; cần nguồn thứ tự đáng tin khác nếu có.
-- Chưa có index `SPRING_AI_CHAT_MEMORY_CONVERSATION_ID_SEQUENCE_ID_IDX`: truy vấn vẫn có thể đúng nhưng chậm, tùy SQL và kích thước bảng.
-- Sau khi đọc lại, message có thêm metadata `CONVERSATION_TS`: test dùng `Message.equals` để so với object vừa tạo có thể fail dù text và role đúng.
+- Old `SPRING_AI_CHAT_MEMORY` table **lacks `sequence_id`**: new SQL fails with *column not found* or *invalid column name*.
+- Column exists without **backfill**: legacy rows have `NULL` in `sequence_id` or sort improperly.
+- Backfilling by timestamp with ties: **original order cannot be reliably recovered** solely from identical timestamps; use another authoritative ordering source if available.
+- Missing index `SPRING_AI_CHAT_MEMORY_CONVERSATION_ID_SEQUENCE_ID_IDX`: queries may remain correct yet slow, depending on SQL and table size.
+- After readback, messages carry extra `CONVERSATION_TS` metadata: tests using `Message.equals` against freshly constructed objects may fail even though text and role match.
 
-Đừng sửa bằng cách “sort mọi message theo timestamp ở tầng Java”. Cách đó có thể **phá** thứ tự `sequence_id` vốn đã đúng.
+Never fix ordering by “sorting all messages by timestamp in Java”. That can **break** `sequence_id` ordering that was already right.
 
-## 3. Checklist 60 giây trước khi đụng database
+## 3. 60-Second Checklist Before Touching the Database
 
-Khi gặp lỗi trong runtime, ghi nhận **thông tin kỹ thuật tối thiểu**:
+When hitting a runtime error, record **minimal technical metadata**:
 
-1. **Spring AI BOM/version**: 1.x, 2.0.x hay 2.1.x? Có module repository cũ còn nằm trong classpath không?
-2. **Backend và JDBC URL** (che password/host nhạy cảm): PostgreSQL, MySQL/MariaDB, SQL Server, HSQLDB, Oracle hay khác?
-3. **Repository bean thực tế**: `JdbcChatMemoryRepository` hay `InMemoryChatMemoryRepository`? Có nhiều `DataSource` hay bean override không?
-4. **Conversation scope**: ID nào được server **xác thực quyền sở hữu**; có hai request đang dùng cùng ID không?
-5. **Loại lỗi**: startup schema, câu SQL khi đọc, câu SQL khi ghi, hoặc chỉ là câu trả lời model “không nhớ”?
-6. **Khác biệt môi trường**: local H2 pass nhưng production PostgreSQL/MySQL fail? Đã chạy Flyway/Liquibase ở DB này chưa?
-7. **Message count và thứ tự theo ba lớp**: DB → `ChatMemoryRepository` → `ChatMemory`.
-8. **Chuỗi nguyên nhân exception**: root `SQLException`, SQLState/vender error code, không chỉ dòng `BadSqlGrammarException` bên ngoài.
-9. **Schema version**: có `sequence_id`, index và các cột từ bản Spring AI đang dùng không?
-10. **Trạng thái an toàn**: có backup/snapshot trước khi cân nhắc backfill hoặc đổi migration không?
+1. **Spring AI BOM/version**: 1.x, 2.0.x, or 2.1.x? Are old repository modules still on the classpath?
+2. **Backend and JDBC URL** (redacting passwords/sensitive hosts): PostgreSQL, MySQL/MariaDB, SQL Server, HSQLDB, Oracle, or other?
+3. **Actual repository bean**: `JdbcChatMemoryRepository` or `InMemoryChatMemoryRepository`? Multiple `DataSource`s or bean overrides?
+4. **Conversation scope**: which ID had **server-verified ownership**; are two requests sharing one ID?
+5. **Failure category**: startup schema, read SQL, write SQL, or just the model replying “I don't remember”?
+6. **Environment difference**: passes on local H2 yet fails on production PostgreSQL/MySQL? Did Flyway/Liquibase run against this DB?
+7. **Message counts and order across three layers**: DB → `ChatMemoryRepository` → `ChatMemory`.
+8. **Exception cause chain**: root `SQLException`, SQLState/vendor error code, not just the outer `BadSqlGrammarException`.
+9. **Schema version**: are `sequence_id`, index, and columns from your Spring AI version present?
+10. **Safety state**: do you have a backup/snapshot before considering a backfill or migration change?
 
-Các thông tin trên có thể được lưu thành **incident metadata đã khử nhạy cảm**; không đổ toàn bộ prompt, lịch sử người dùng, mật khẩu JDBC hoặc document RAG vào log.
+Store the above as **sanitized incident metadata**; never dump full prompts, user histories, JDBC passwords, or RAG documents into logs.
 
-## 4. Ma trận triệu chứng → nguyên nhân → cách kiểm chứng
+## 4. Symptom → Cause → First Verification Matrix
 
-| Triệu chứng | Nguyên nhân khả dĩ | Bước kiểm tra đầu tiên |
+| Symptom | Likely cause | First verification step |
 | --- | --- | --- |
-| `column "sequence_id" does not exist` | App mới đọc schema 1.x. | `information_schema.columns`; migration history. |
-| `relation "spring_ai_chat_memory" does not exist` | Chưa init bảng, kết nối sai DB/schema hoặc sai `search_path`. | `current_database/current_schema`, bảng và migrations. |
-| `Table '...SPRING_AI_CHAT_MEMORY' doesn't exist` (MySQL) | Sai database, quyền, schema init mặc định `embedded`. | `SELECT DATABASE()`, `information_schema.tables`. |
-| `invalid object name` (SQL Server) | Sai default schema/database hoặc table không tồn tại. | `DB_NAME()`, `SCHEMA_NAME()`, quyền và tên bảng. |
-| `BadSqlGrammarException` | Dialect không khớp DB, cột thiếu, tên reserved/quote sai. | Root SQLException + SQL thực tế đã redact. |
-| `Cannot determine dialect` / `IllegalStateException` | JDBC URL/metadata không nhận diện backend; DB chưa hỗ trợ. | `DatabaseMetaData`, driver, builder dialect. |
-| `permission denied` | DB user thiếu `SELECT/INSERT/UPDATE/DELETE` hay quyền schema. | User, grants, role và schema; không dùng superuser để che lỗi. |
-| `DuplicateKeyException` / conflict | Sequence trùng, race ghi đồng thời hoặc migration sai. | Query duplicate theo `conversation_id, sequence_id`; thread/attempt IDs. |
-| Câu sau đứng trước câu trước | Sort theo timestamp/Java hoặc dữ liệu sequence lỗi. | SQL `ORDER BY sequence_id` và repository readback. |
-| Lịch sử tự dưng mất câu cũ | `MessageWindowChatMemory` evict whole turn, TTL/clear, sai ID. | So repository trực tiếp với `memory.get`. |
-| Tool response biến mất | JDBC ChatMemory cũ không hỗ trợ lưu tool calls/results. | Kiểm tra message type và bản API; cân nhắc Session Memory. |
-| App restart mất memory | Dùng in-memory bean, kết nối DB khác hoặc schema bị reset. | Bean class, JDBC URL, container/schema lifecycle. |
-| Hai lượt đồng thời bị đè | Tranh chấp read–modify–write cùng conversation. | Logs theo requestId và test race có barrier. |
-| `Message.equals` fail sau round-trip | Metadata thêm `CONVERSATION_TS`. | So `type/text` và metadata cần thiết riêng. |
+| `column "sequence_id" does not exist` | New app reading 1.x schema | `information_schema.columns`; migration history |
+| `relation "spring_ai_chat_memory" does not exist` | Table uninitialized, wrong DB/schema, or wrong `search_path` | `current_database/current_schema`, tables, and migrations |
+| `Table '...SPRING_AI_CHAT_MEMORY' doesn't exist` (MySQL) | Wrong database, permissions, default `embedded` init | `SELECT DATABASE()`, `information_schema.tables` |
+| `invalid object name` (SQL Server) | Wrong default schema/database or missing table | `DB_NAME()`, `SCHEMA_NAME()`, permissions, and table name |
+| `BadSqlGrammarException` | Dialect/DB mismatch, missing column, bad reserved-word/quoting | Root SQLException + redacted actual SQL |
+| `Cannot determine dialect` / `IllegalStateException` | Unrecognized JDBC URL/metadata; unsupported DB | `DatabaseMetaData`, driver, builder dialect |
+| `permission denied` | DB user lacks `SELECT/INSERT/UPDATE/DELETE` or schema rights | User, grants, role, and schema; never use superuser to mask errors |
+| `DuplicateKeyException` / conflict | Duplicate sequence, concurrent write race, or bad migration | Query duplicates on `conversation_id, sequence_id`; thread/attempt IDs |
+| Later message appears before earlier one | Sorted by timestamp/Java or corrupt sequence data | SQL `ORDER BY sequence_id` and repository readback |
+| History suddenly drops older turns | `MessageWindowChatMemory` whole-turn eviction, TTL/clear, wrong ID | Compare repository directly against `memory.get` |
+| Tool response vanished | Legacy JDBC ChatMemory omits tool calls/results | Check message type and API version; consider Session Memory |
+| App restart loses memory | In-memory bean, different DB connection, or schema reset | Bean class, JDBC URL, container/schema lifecycle |
+| Two concurrent turns overwrite | Read–modify–write contention on one conversation | Logs by `requestId` and barrier-based race test |
+| `Message.equals` fails after round-trip | Added `CONVERSATION_TS` metadata | Compare `type/text` and required metadata explicitly |
 
-**Không lấy một exception class bên ngoài làm kết luận.** `BadSqlGrammarException` có thể bọc lỗi “missing column”, “wrong table”, hoặc SQL dành cho hệ quản trị khác. Root cause và thông tin DB mới giúp chọn hướng sửa.
+**Never jump to conclusions from the outer exception class alone.** `BadSqlGrammarException` can wrap “missing column”, “wrong table”, or SQL written for another database engine. Root cause and DB metadata guide the fix.
 
-## 5. Kiểm tra repository đang thực sự dùng
+## 5. Checking Which Repository Is Actually Active
 
-Nếu ứng dụng khởi động nhưng “quên” mọi thứ sau restart, có khả năng Spring AI đang dùng `InMemoryChatMemoryRepository`. Theo docs, Spring AI **tự cấu hình in-memory** nếu không có repository persistent khác.
+If the app boots yet “forgets” everything on restart, Spring AI may be using `InMemoryChatMemoryRepository`. Per docs, Spring AI **auto-configures in-memory** when no other persistent repository exists.
 
-### Java: kiểm tra loại bean trong môi trường kiểm thử
+### Java: Checking Bean Types in a Test Environment
 
 ```java
 import org.springframework.ai.chat.memory.ChatMemoryRepository;
@@ -151,38 +151,38 @@ public final class MemoryWiringProbe {
 }
 ```
 
-Đoạn probe này chỉ nên chạy trong lab/debug có kiểm soát. Nếu có nhiều bean cùng interface, `getBean(...)` có thể ném `NoUniqueBeanDefinitionException`; hãy xem **bean name và qualifier** trong cấu hình ứng dụng. Class name tự nó không chứng minh kết nối đúng DB.
+Run this probe only in controlled lab/debug sessions. If multiple beans implement the same interface, `getBean(...)` can throw `NoUniqueBeanDefinitionException`; check **bean names and qualifiers** in app config. Class name alone does not prove it connects to the right DB.
 
-### Dependency cần có đối với JDBC Chat Memory cũ
+### Required Dependencies for Legacy JDBC Chat Memory
 
 ```groovy
 dependencies {
     implementation 'org.springframework.ai:spring-ai-starter-model-chat-memory-repository-jdbc'
-    runtimeOnly 'org.postgresql:postgresql' // Nếu DB là PostgreSQL
+    runtimeOnly 'org.postgresql:postgresql' // If DB is PostgreSQL
 }
 ```
 
-Nếu bạn chỉ có `spring-boot-starter-jdbc` nhưng không có JDBC Chat Memory starter hoặc chưa khai báo repository bean, đừng mặc nhiên nghĩ `ChatMemory` đã ghi xuống SQL. Nếu có cả starter JDBC và một bean in-memory tự định nghĩa, hãy kiểm tra auto-configuration/backoff và lựa chọn bean thực tế.
+If you only have `spring-boot-starter-jdbc` without the JDBC Chat Memory starter or a repository bean, never assume `ChatMemory` writes to SQL. If both the JDBC starter and a custom in-memory bean exist, check auto-configuration backoff and actual bean selection.
 
-Một lưu ý nữa: legacy `ChatMemory` và mới `SessionService` dùng **bảng khác nhau**. Thêm `spring-ai-starter-model-session-jdbc` không tự di chuyển bản ghi cũ.
+Another note: legacy `ChatMemory` and new `SessionService` use **different tables**. Adding `spring-ai-starter-model-session-jdbc` does not automatically migrate legacy rows.
 
-## 6. Cấu hình ba thuộc tính schema JDBC quan trọng
+## 6. Configuring Three Key JDBC Schema Properties
 
-Spring AI JDBC Chat Memory cung cấp:
+Spring AI JDBC Chat Memory provides:
 
-| Property | Vai trò | Giá trị mặc định theo docs 2.1 |
+| Property | Role | Default per 2.1 docs |
 | --- | --- | --- |
-| `spring.ai.chat.memory.repository.jdbc.initialize-schema` | Thời điểm chạy script khởi tạo. | `embedded`. |
-| `spring.ai.chat.memory.repository.jdbc.schema` | Đường dẫn script schema. | `classpath:org/springframework/ai/chat/memory/repository/jdbc/schema-@@platform@@.sql`. |
-| `spring.ai.chat.memory.repository.jdbc.platform` | Chọn tên platform thay cho placeholder `@@platform@@`. | Tự nhận diện. |
+| `spring.ai.chat.memory.repository.jdbc.initialize-schema` | When to run the init script | `embedded` |
+| `spring.ai.chat.memory.repository.jdbc.schema` | Path to schema script | `classpath:org/springframework/ai/chat/memory/repository/jdbc/schema-@@platform@@.sql` |
+| `spring.ai.chat.memory.repository.jdbc.platform` | Platform name substituting `@@platform@@` | Auto-detected |
 
-`initialize-schema` nhận:
+`initialize-schema` accepts:
 
-- `embedded`: khởi tạo khi Spring nhận ra database **embedded**; **không** tự tạo bảng cho PostgreSQL production.
-- `always`: chạy script khởi tạo trên startup — hữu ích cho **Testcontainers DB trống** hoặc development có kiểm soát; **không** dùng thay migration production.
-- `never`: không chạy initializer của Spring AI; dùng khi schema do **Flyway/Liquibase/migration riêng** quản lý.
+- `embedded`: initializes when Spring detects an **embedded** database; **does not** create tables for production PostgreSQL.
+- `always`: runs the init script on startup—useful for **empty Testcontainers DBs** or controlled development; **never** use as a substitute for production migrations.
+- `never`: skips Spring AI's initializer; use when **Flyway/Liquibase/custom migrations** manage the schema.
 
-Ví dụ profile test với PostgreSQL Testcontainer mới:
+Example test profile for a fresh PostgreSQL Testcontainer:
 
 ```yaml
 spring:
@@ -198,9 +198,9 @@ spring:
             initialize-schema: always
 ```
 
-**Lưu ý:** URL/password là **ví dụ cấu hình của một môi trường lab**, không phải URL từ Testcontainers; với Testcontainers hãy dùng `postgres.getJdbcUrl()` vì host port thay đổi theo từng lần chạy. Trong code nguồn, cấu hình password bằng secret manager/environment, không commit credential. Trong file Markdown này, ký hiệu `${MEMORY_DB_PASSWORD}` có ý nghĩa placeholder Spring Boot.
+**Note:** URL/password are **lab config examples**, not live Testcontainers values; with Testcontainers, bind `postgres.getJdbcUrl()` because host ports vary per run. In source code, supply passwords via a secret manager or environment variables—never commit credentials. In this Markdown file, `${MEMORY_DB_PASSWORD}` represents a Spring Boot placeholder.
 
-Với production có Flyway:
+For production with Flyway:
 
 ```yaml
 spring:
@@ -214,57 +214,57 @@ spring:
     enabled: true
 ```
 
-Điều này **không** tự tạo migration. Bạn phải đảm bảo Flyway đang chạy đúng schema và file SQL đã được review áp dụng trước khi repository thực hiện truy vấn.
+This **does not** create migrations automatically. Ensure Flyway targets the right schema and reviewed SQL scripts apply before the repository executes queries.
 
-### Hai initializer không phải một thứ
+### Two Initializers Are Not the Same Thing
 
-- `spring.ai.chat.memory.repository.jdbc.initialize-schema` điều khiển **Spring AI JDBC Chat Memory schema**.
-- `spring.sql.init.mode` điều khiển **SQL initialization của Spring Boot**, thường cho `schema.sql`/`data.sql`.
-- `spring.flyway.*` / `spring.liquibase.*` là các cơ chế migration khác.
+- `spring.ai.chat.memory.repository.jdbc.initialize-schema` controls the **Spring AI JDBC Chat Memory schema**.
+- `spring.sql.init.mode` controls **Spring Boot SQL initialization**, typically `schema.sql`/`data.sql`.
+- `spring.flyway.*` / `spring.liquibase.*` are separate migration engines.
 
-Nếu bật đồng thời nhiều initializer trên cùng bảng, có thể gặp lỗi “relation already exists”, init sai thứ tự hoặc thay schema không nhất quán. Hãy chọn **một chủ sở hữu schema** cho production.
+Enabling multiple initializers against the same table can trigger “relation already exists”, out-of-order init, or inconsistent schemas. Pick **one schema owner** for production.
 
-## 7. Kiểm tra database, schema và search_path trước khi nghi dialect
+## 7. Checking Database, Schema, and search_path Before Blaming Dialect
 
-Một JDBC URL có thể trỏ đúng máy chủ nhưng **sai database/schema**. PostgreSQL có `search_path`; SQL Server có default schema; MySQL/MariaDB dùng database name trong URL.
+A JDBC URL can reach the right host yet land on the **wrong database/schema**. PostgreSQL uses `search_path`; SQL Server uses a default schema; MySQL/MariaDB selects the database name in the URL.
 
-### PostgreSQL: các câu SQL chỉ đọc
+### PostgreSQL: Read-Only Inspection Queries
 
-Chạy dưới **cùng DB user** và **cùng database URL** mà ứng dụng sử dụng; trên production tuân thủ quyền read-only:
+Run as the **exact DB user** and against the **exact database URL** used by the app; in production, enforce read-only privileges:
 
 ```sql
--- 1) Đang kết nối vào đâu?
+-- 1) Where are we connected?
 SELECT current_database() AS db_name,
        current_schema() AS current_schema,
        current_user AS db_user,
        current_setting('search_path') AS search_path;
 
--- 2) Tên bảng thực tế trong search path hiện tại?
+-- 2) Actual table resolved in the current search path?
 SELECT to_regclass('spring_ai_chat_memory') AS memory_table;
 
--- 3) Bảng này nằm trong schema nào?
+-- 3) Which schema holds this table?
 SELECT table_schema, table_name
 FROM information_schema.tables
 WHERE lower(table_name) = 'spring_ai_chat_memory'
 ORDER BY table_schema;
 
--- 4) Kiểu dữ liệu và nullable columns trong bảng:
+-- 4) Data types and nullable columns in the table:
 SELECT table_schema, table_name, column_name, data_type,
        is_nullable, ordinal_position
 FROM information_schema.columns
 WHERE lower(table_name) = 'spring_ai_chat_memory'
 ORDER BY table_schema, ordinal_position;
 
--- 5) Index có thực sự tồn tại ở schema đang dùng?
+-- 5) Does the index actually exist in the active schema?
 SELECT schemaname, tablename, indexname, indexdef
 FROM pg_indexes
 WHERE lower(tablename) = 'spring_ai_chat_memory'
 ORDER BY schemaname, indexname;
 ```
 
-Các truy vấn trên **không sửa dữ liệu**, phù hợp bước khảo sát. Nếu bảng ở schema `app_memory` nhưng `search_path` chỉ có `public`, câu SQL `SELECT ... FROM SPRING_AI_CHAT_MEMORY` có thể lỗi dù bảng tồn tại.
+These queries **do not modify data**, making them safe for inspection. If the table lives in `app_memory` while `search_path` contains only `public`, `SELECT ... FROM SPRING_AI_CHAT_MEMORY` fails even though the table exists.
 
-### MySQL/MariaDB: các câu tương đương
+### MySQL/MariaDB: Equivalent Queries
 
 ```sql
 SELECT DATABASE() AS selected_database, CURRENT_USER() AS db_user;
@@ -286,24 +286,24 @@ WHERE lower(TABLE_NAME) = 'spring_ai_chat_memory'
 ORDER BY TABLE_SCHEMA, INDEX_NAME, SEQ_IN_INDEX;
 ```
 
-MySQL/MariaDB có hành vi phân biệt hoa/thường của table name phụ thuộc OS và `lower_case_table_names`. Không áp nguyên cơ chế quoting của PostgreSQL sang MySQL; dùng metadata hiện có và script vendor tương ứng.
+MySQL/MariaDB table-name case sensitivity depends on OS and `lower_case_table_names`. Never copy PostgreSQL identifier quoting blindly to MySQL; rely on actual metadata and vendor-specific scripts.
 
-### SQL Server và Oracle
+### SQL Server and Oracle
 
-- SQL Server: kiểm tra `DB_NAME()`, `SCHEMA_NAME()`, `INFORMATION_SCHEMA.COLUMNS` hoặc catalog `sys.tables/sys.schemas`; đừng giả định default schema là `dbo` cho mọi user.
-- Oracle: tên định danh không quote thường được chuẩn hóa chữ hoa; kiểm tra `USER_TABLES`/`ALL_TAB_COLUMNS` và quyền truy cập; số kiểu `NUMBER(19)` cho sequence cần khớp script của dialect.
-- HSQLDB/H2: test local có thể khởi động được, nhưng không được dùng kết quả ở H2 để kết luận syntax và lock/sequence behavior giống PostgreSQL, MySQL hay Oracle.
+- SQL Server: check `DB_NAME()`, `SCHEMA_NAME()`, `INFORMATION_SCHEMA.COLUMNS`, or `sys.tables/sys.schemas`; never assume every user's default schema is `dbo`.
+- Oracle: unquoted identifiers normalize to uppercase; check `USER_TABLES`/`ALL_TAB_COLUMNS` and grants; `NUMBER(19)` for sequences must match the dialect script.
+- HSQLDB/H2: local tests may boot cleanly, yet never use H2 results to assume syntax, locking, or sequence behavior matches PostgreSQL, MySQL, or Oracle.
 
-**Không dùng quyền superuser để “sửa” một lỗi schema không rõ nguyên nhân.** Cần xác định schema đúng rồi cấp đặc quyền nhỏ nhất.
+**Never use superuser credentials to “fix” an undiagnosed schema error.** Identify the right schema and grant least-privilege access.
 
-## 8. Kiểm tra dữ liệu và thứ tự bằng truy vấn chỉ đọc
+## 8. Checking Data and Ordering With Read-Only Queries
 
-Sau khi xác nhận cột `sequence_id` tồn tại, đọc **một conversation thử nghiệm đã có quyền**.
+Once `sequence_id` is confirmed present, inspect **one authorized test conversation**.
 
 ### PostgreSQL
 
 ```sql
--- Thay ID bằng ID giả/đã được cấp quyền; dùng bind parameter ở code Java.
+-- Replace ID with a synthetic/authorized ID; use bind parameters in Java code.
 SELECT conversation_id, sequence_id, "timestamp", type,
        LEFT(content, 80) AS content_preview
 FROM SPRING_AI_CHAT_MEMORY
@@ -311,9 +311,9 @@ WHERE conversation_id = 'lab-conversation-001'
 ORDER BY sequence_id ASC;
 ```
 
-**Lưu ý schema/column:** tên cột cho loại message và nội dung (`type`, `content`) phải được xác nhận từ **schema script/version cụ thể** của ứng dụng trước khi chạy câu trên. Nếu schema đang dùng đặt khác, bắt đầu bằng `information_schema.columns`, không tự tạo column rồi cho rằng repository sai.
+**Schema/column note:** verify exact column names for message type and content (`type`, `content`) against your application's **actual schema script/version** before running the query. If your schema names them differently, check `information_schema.columns` first instead of inventing columns or blaming the repository.
 
-Để giảm rủi ro khi điều tra dữ liệu thật, **không SELECT nội dung plaintext**. Thay bằng chỉ role/sequence/timestamp/count hoặc dùng dữ liệu lab riêng. Ví dụ an toàn hơn:
+To minimize risk on real data, **never SELECT plaintext content**. Inspect only role/sequence/timestamp/counts or use isolated lab data. Safer example:
 
 ```sql
 SELECT conversation_id, sequence_id, "timestamp"
@@ -322,21 +322,21 @@ WHERE conversation_id = 'lab-conversation-001'
 ORDER BY sequence_id ASC;
 ```
 
-### Phát hiện sequence trùng, thiếu, không đều
+### Detecting Duplicate, Missing, or Gapped Sequences
 
 ```sql
--- Những sequence_id trùng trong cùng conversation.
+-- Duplicate sequence_id within the same conversation.
 SELECT conversation_id, sequence_id, COUNT(*) AS duplicates
 FROM SPRING_AI_CHAT_MEMORY
 GROUP BY conversation_id, sequence_id
 HAVING COUNT(*) > 1;
 
--- Có bản ghi chưa được backfill?
+-- Any un-backfilled rows?
 SELECT COUNT(*) AS missing_sequence
 FROM SPRING_AI_CHAT_MEMORY
 WHERE sequence_id IS NULL;
 
--- Xem MIN/MAX + số bản ghi để kiểm tra gaps (không tự sửa).
+-- Check MIN/MAX + row count for gaps (read-only, do not alter).
 SELECT conversation_id,
        COUNT(*) AS rows_count,
        MIN(sequence_id) AS min_seq,
@@ -346,9 +346,9 @@ GROUP BY conversation_id
 ORDER BY rows_count DESC;
 ```
 
-**Cẩn trọng:** một gap trong `sequence_id` **không tự chứng minh dữ liệu bị mất**, vì thuật toán repository có thể xây lại sequence khi `saveAll`/window eviction hoặc thay phiên bản. Hãy kiểm tra contract của implementation đang chạy và history nghiệp vụ trước khi suy ra mất dữ liệu.
+**Caution:** a gap in `sequence_id` **does not by itself prove data loss**, because repository logic may rebuild sequences during `saveAll`, window eviction, or version changes. Check your active implementation's contract and business history before inferring data loss.
 
-### Nhận diện timestamp tie của schema cũ
+### Detecting Timestamp Ties From Legacy Schemas
 
 ```sql
 SELECT conversation_id, "timestamp",
@@ -359,11 +359,11 @@ HAVING COUNT(*) > 1
 ORDER BY messages_at_same_time DESC;
 ```
 
-Hai hàng timestamp bằng nhau **không phải lỗi nếu `sequence_id` đã xác định đúng thứ tự**. Chúng chỉ trở nên quan trọng khi migration/backfill thiếu nguồn thứ tự đáng tin.
+Two rows sharing a timestamp **are not a bug if `sequence_id` establishes the right order**. They matter only when a migration/backfill lacks a reliable ordering source.
 
-## 9. So sánh SQL với ChatMemoryRepository và ChatMemory
+## 9. Comparing SQL vs. ChatMemoryRepository vs. ChatMemory
 
-Nếu SQL đúng nhưng lịch sử trả về bị đổi, hãy cô lập adapter và policy memory.
+If SQL is ordered properly yet returned history looks wrong, isolate the adapter and memory policy.
 
 ```java
 import java.util.List;
@@ -382,7 +382,7 @@ public final class MemoryOrderProbe {
     }
 
     public void inspectAuthorizedConversation(String authorizedId) {
-        // Chỉ dùng ID của cuộc trò chuyện test hoặc đã check owner.
+        // Use only a test conversation ID or an ownership-verified ID.
         List<Message> fromRepository =
                 repository.findByConversationId(authorizedId);
         List<Message> fromMemory = memory.get(authorizedId);
@@ -392,7 +392,7 @@ public final class MemoryOrderProbe {
 
         for (int i = 0; i < fromMemory.size(); i++) {
             Message m = fromMemory.get(i);
-            // Không in raw m.getText() hoặc m.getMetadata() ở production.
+            // Never print raw m.getText() or m.getMetadata() in production.
             System.out.println("memory[" + i + "].type=" +
                     m.getMessageType());
         }
@@ -400,11 +400,11 @@ public final class MemoryOrderProbe {
 }
 ```
 
-Class này **không tự xác thực chủ sở hữu ID**. Phải kiểm tra ở service trước khi gọi. Nên chạy với dữ liệu giả/đã phê duyệt và chỉ ghi role/count.
+This class **does not verify ID ownership itself**. Enforce authorization in the service beforehand. Run it with synthetic/approved data and log only roles and counts.
 
-Nếu `repository.findByConversationId` trả 12 message còn `memory.get` chỉ còn 6, xác minh có một **`MessageWindowChatMemory`** đã thực hiện eviction hoặc chính repository được gọi bằng context khác. Nếu SQL sắp sai nhưng repository sắp đúng, adapter có thể tự sắp xếp; vẫn cần xác minh correctness theo contract, không chỉ nhìn UI.
+If `repository.findByConversationId` returns 12 messages while `memory.get` returns 6, check whether `MessageWindowChatMemory` performed eviction or the repository was queried under a different context. If SQL is unsorted yet the repository sorts in memory, verify contract compliance rather than trusting the UI.
 
-### Test phải kiểm tra thứ tự chứ không chỉ kích thước
+### Tests Must Assert Order, Not Just Size
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -415,10 +415,10 @@ import org.springframework.ai.chat.messages.*;
 String id = java.util.UUID.randomUUID().toString();
 
 chatMemory.add(id, List.of(
-        new UserMessage("U1: chọn PostgreSQL"),
-        new AssistantMessage("A1: đã ghi nhận"),
-        new UserMessage("U2: hỏi tiếp"),
-        new AssistantMessage("A2: dùng JDBC")));
+        new UserMessage("U1: choose PostgreSQL"),
+        new AssistantMessage("A1: noted"),
+        new UserMessage("U2: follow-up"),
+        new AssistantMessage("A2: use JDBC")));
 
 List<Message> stored = chatMemory.get(id);
 
@@ -430,21 +430,21 @@ assertEquals(List.of(
         MessageType.ASSISTANT),
         stored.stream().map(Message::getMessageType).toList());
 
-assertEquals("U1: chọn PostgreSQL", stored.get(0).getText());
-assertEquals("A1: đã ghi nhận", stored.get(1).getText());
-assertEquals("U2: hỏi tiếp", stored.get(2).getText());
-assertEquals("A2: dùng JDBC", stored.get(3).getText());
+assertEquals("U1: choose PostgreSQL", stored.get(0).getText());
+assertEquals("A1: noted", stored.get(1).getText());
+assertEquals("U2: follow-up", stored.get(2).getText());
+assertEquals("A2: use JDBC", stored.get(3).getText());
 ```
 
-`chatMemory` là fixture được tạo với JDBC repository thật (không phải memory in-memory), `maxMessages >= 4` và conversation ID riêng. Để kết luận persistence, đóng context/repository rồi đọc lại qua **instance mới**.
+`chatMemory` is a fixture wired with a real JDBC repository (not in-memory), `maxMessages >= 4`, and its own conversation ID. To prove persistence, close the context/repository and read back through a **new instance**.
 
-## 10. Khi thiếu sequence_id: làm migration đúng quy trình
+## 10. When sequence_id Is Missing: Migrating Properly
 
-Đây là lỗi phổ biến khi nâng Spring AI **1.x → 2.0/2.1**. Upgrade Notes đưa ra một ví dụ migration **PostgreSQL**:
+This is common when upgrading Spring AI **1.x → 2.0/2.1**. Upgrade Notes provide a **PostgreSQL** migration example:
 
 ```sql
--- Dành cho migration review/kiểm thử sau backup,
--- KHÔNG chạy trực tiếp trên production mà chưa kiểm tra schema.
+-- For migration review/testing after backup;
+-- DO NOT run directly in production without inspecting schema.
 ALTER TABLE SPRING_AI_CHAT_MEMORY
     ADD COLUMN sequence_id BIGINT;
 
@@ -468,79 +468,79 @@ CREATE INDEX SPRING_AI_CHAT_MEMORY_CONVERSATION_ID_SEQUENCE_ID_IDX
     ON SPRING_AI_CHAT_MEMORY (conversation_id, sequence_id);
 ```
 
-Đây là **mẫu migration do tài liệu Spring AI cung cấp**, áp dụng cho PostgreSQL trên schema cũ phù hợp. Nó không phải SQL chung cho MySQL/MariaDB/SQL Server/Oracle. Trong code migration thực tế, **chạy đúng một lần** theo versioned Flyway/Liquibase và xác nhận mỗi câu lệnh sau khi hoàn tất.
+This is a **migration template from Spring AI docs**, intended for PostgreSQL on a compatible legacy schema. It is not universal SQL for MySQL/MariaDB/SQL Server/Oracle. In real migrations, **execute exactly once** via versioned Flyway/Liquibase and verify each step afterward.
 
-### Vì sao cần cân nhắc timestamp tie trước khi backfill?
+### Why Consider Timestamp Ties Before Backfilling?
 
-`ROW_NUMBER() OVER (PARTITION BY conversation_id ORDER BY "timestamp")` tạo các số khác nhau, nhưng nếu hai hàng cùng timestamp, **thứ tự giữa chúng không được định nghĩa** bởi expression này. PostgreSQL có thể chọn một thứ tự thực thi; migration sẽ gán sequence theo thứ tự đó, **không chứng minh** nó là thứ tự gửi ban đầu.
+`ROW_NUMBER() OVER (PARTITION BY conversation_id ORDER BY "timestamp")` assigns distinct numbers, yet when two rows share a timestamp, **relative order between them is undefined** by that expression. PostgreSQL picks an execution order and assigns sequences accordingly—**with no guarantee** it matches original submission order.
 
-Nếu cần bảo tồn dữ liệu hội thoại quan trọng:
+When preserving critical conversation data:
 
-1. Tạm dừng writer/đặt maintenance window hoặc sử dụng chiến lược zero-downtime có kiểm soát.
-2. Sao lưu và kiểm tra khôi phục backup.
-3. Dùng SQL chỉ đọc ở mục 8 để thống kê timestamp trùng theo conversation.
-4. Nếu có **message ID, transaction log, audit event hoặc thứ tự nghiệp vụ** đáng tin, dùng chúng để làm tie-breaker.
-5. Nếu không có, thừa nhận không thể tái tạo toàn bộ thứ tự gốc bằng một phép sort timestamp thuần túy; quyết định chính sách dữ liệu với chủ hệ thống.
-6. Chạy migration trên bản clone/staging, kiểm tra role pairs/turn boundaries và readback bằng repository mới.
-7. Review index, cardinality, locks/downtime rồi mới phát hành migration production.
+1. Pause writers / schedule a maintenance window or use a controlled zero-downtime strategy.
+2. Back up and verify backup restoration.
+3. Use read-only SQL from section 8 to count timestamp ties per conversation.
+4. If reliable **message IDs, transaction logs, audit events, or business sequence numbers** exist, use them as tie-breakers.
+5. If none exist, acknowledge pure timestamp sorting cannot guarantee recovering original order; align on data policy with system owners.
+6. Run the migration on a staging clone, check role pairs/turn boundaries, and read back with the new repository.
+7. Review index, cardinality, and locks/downtime before releasing to production.
 
-`ctid` trong script là **định danh vật lý hàng của PostgreSQL trong thời điểm thực thi**, dùng để nối kết quả backfill; **không phải business primary key bền vững** và không nên trở thành khóa nhận diện message trong ứng dụng. Không áp cú pháp `ctid` cho database khác.
+`ctid` in the script is **PostgreSQL's physical row identifier at execution time**, used to join backfill results; it is **not a durable business primary key** and must never become an application message identifier. Never use `ctid` syntax on other databases.
 
-### Nên thêm constraint gì?
+### Which Constraints Should Be Added?
 
-Doc mô tả cột `sequence_id` và index `conversation_id, sequence_id`, không đồng nghĩa mọi phiên bản đều tạo **UNIQUE constraint** cho cặp này. Trước khi thêm unique index:
+Docs specify the `sequence_id` column and index on `(conversation_id, sequence_id)`, which does not mean every version enforces a **UNIQUE constraint** on that pair. Before adding a unique index:
 
-- Xem script schema chuẩn của đúng phiên bản.
-- Xem repository có bao giờ hợp lệ khi dùng lại sequence sau window eviction không.
-- Kiểm tra dữ liệu hiện có và race.
-- Thử với `saveAll`, `clear`, retry và concurrent writes trên Testcontainers.
+- Check the official schema script for your exact version.
+- Check whether the repository ever reuses sequences after window eviction.
+- Audit existing rows and concurrency races.
+- Test with `saveAll`, `clear`, retries, and concurrent writes on Testcontainers.
 
-**Đừng tự thêm unique constraint chỉ vì muốn “sửa order” mà chưa biết contract**; một thay đổi schema không tương thích có thể làm mọi ghi mới thất bại.
+**Never add a unique constraint just to “fix ordering” without verifying the contract**; an incompatible constraint can break all new writes.
 
-## 11. Một chiến lược migration an toàn cho production
+## 11. Safe Production Migration Strategy
 
 ```mermaid
 flowchart TD
-    I["Phát hiện schema version cũ"] --> B["Backup + khả năng restore"]
-    B --> R["Audit read-only: columns/index/timestamp ties"]
-    R --> M{"Có nguồn thứ tự đáng tin?"}
-    M -- "Có" --> O["Backfill theo business order"]
-    M -- "Không" --> C["Đánh giá rủi ro & tie-break policy"]
-    O --> S["Apply migration trên staging clone"]
+    I["Detect legacy schema version"] --> B["Backup + verified restore"]
+    B --> R["Read-only audit: columns/indexes/timestamp ties"]
+    R --> M{"Reliable ordering source exists?"}
+    M -- "Yes" --> O["Backfill using business order"]
+    M -- "No" --> C["Assess risk & tie-break policy"]
+    O --> S["Apply migration on staging clone"]
     C --> S
     S --> T["Test JDBC repository + Advisor + restart"]
-    T --> Q{"Đạt contract?"}
-    Q -- "Không" --> F["Sửa migration/test; không release"]
-    Q -- "Có" --> P["Triển khai theo kế hoạch + đo/giám sát"]
+    T --> Q{"Passes contract?"}
+    Q -- "No" --> F["Fix migration/tests; do not release"]
+    Q -- "Yes" --> P["Deploy per plan + measure/monitor"]
 ```
 
-**Checklist theo từng lần nâng phiên bản:**
+**Checklist per version upgrade:**
 
-- Chốt version Spring AI/Boot/JDBC driver/database tương thích.
-- Chốt tên schema/table/column và custom schema script (nếu có).
-- Ghi migration vào lịch sử Flyway/Liquibase, **không chạy thủ công ngoài hệ thống quản lý version**.
-- Không trộn hai version app dùng khác schema trong cùng deployment nếu chúng không tương thích; cần kế hoạch rollout/rollback.
-- Không drop bảng `SPRING_AI_CHAT_MEMORY` trong production để “cho app tự tạo lại”.
-- Khi rollback app, chú ý schema nâng cấp có thể không còn phù hợp driver/repository cũ; xác định chiến lược rollback thực tế.
-- Dùng Testcontainers trên **schema cũ có dữ liệu** chứ không chỉ DB trống.
-- Đo SQL errors, pool exhaustion và memory readback sau triển khai.
+- Lock compatible versions of Spring AI / Boot / JDBC driver / database.
+- Verify schema/table/column names and custom schema scripts (if any).
+- Record migrations in Flyway/Liquibase history; **never run ad-hoc SQL outside version control**.
+- Do not mix two incompatible app versions against one schema without a rollout/rollback plan.
+- Never drop `SPRING_AI_CHAT_MEMORY` in production “to let the app recreate it”.
+- On app rollback, remember the upgraded schema may break older drivers/repositories; plan realistic rollback steps.
+- Run Testcontainers against a **populated legacy schema**, not only an empty DB.
+- Monitor SQL errors, pool exhaustion, and memory readback after deployment.
 
-Trong development với DB không có dữ liệu giá trị, có thể xóa và tạo lại bảng theo script mới để thử nhanh, nhưng **đó là reset dữ liệu**, không phải migration bảo toàn conversation.
+In dev environments with disposable data, you can drop and recreate tables from the new script for quick iteration, **knowing that is a data reset**, not a conversation-preserving migration.
 
-## 12. Dialect là gì và vì sao sai dialect gây lỗi khó hiểu?
+## 12. What Is a Dialect and Why Does a Wrong Dialect Cause Cryptic Errors?
 
-`JdbcChatMemoryRepositoryDialect` định nghĩa SQL mà repository dùng để **select/insert/delete messages**. Các database có khác biệt về:
+`JdbcChatMemoryRepositoryDialect` defines the SQL used by the repository to **select/insert/delete messages**. Databases differ in:
 
-- Cú pháp pagination, identifier quoting, kiểu thời gian/JSON/text.
-- Xử lý tên cột giống keyword (như `timestamp`).
-- Ký hiệu bind parameter, cách batch write, identity/sequence.
-- Tên bảng/schema có phân biệt chữ hoa/thường hay không.
-- Mức hỗ trợ transactional DDL và khóa.
-- SQL state/error codes.
+- Pagination syntax, identifier quoting, and timestamp/JSON/text types.
+- Handling keyword-like column names (such as `timestamp`).
+- Bind parameter syntax, batch writes, and identity/sequences.
+- Case sensitivity of table/schema names.
+- Transactional DDL and locking support.
+- SQLState and vendor error codes.
 
-Theo docs Chat Memory 2.1, JDBC ChatMemory có các dialect dựng sẵn cho **PostgreSQL, MySQL/MariaDB, SQL Server, HSQLDB và Oracle**. Cần phân biệt với **JDBC Session Memory 2.1**: dialect được liệt kê riêng, hiện hỗ trợ **PostgreSQL, MySQL/MariaDB, SQL Server và H2**. Một backend có ChatMemory dialect không có nghĩa đã có Session JDBC dialect tương ứng.
+Per Chat Memory 2.1 docs, JDBC ChatMemory includes built-in dialects for **PostgreSQL, MySQL/MariaDB, SQL Server, HSQLDB, and Oracle**. Distinguish this from **JDBC Session Memory 2.1**: dialects are listed separately and currently support **PostgreSQL, MySQL/MariaDB, SQL Server, and H2**. Having a ChatMemory dialect for a database does not guarantee a Session JDBC dialect exists in the same version.
 
-### Chọn dialect từ DataSource
+### Selecting a Dialect From DataSource
 
 ```java
 import javax.sql.DataSource;
@@ -549,7 +549,7 @@ import org.springframework.ai.chat.memory.repository.jdbc.JdbcChatMemoryReposito
 import org.springframework.ai.chat.memory.repository.jdbc.JdbcChatMemoryRepositoryDialect;
 import org.springframework.jdbc.core.JdbcTemplate;
 
-// jdbcTemplate đã gắn ĐÚNG DataSource.
+// jdbcTemplate is bound to the RIGHT DataSource.
 DataSource dataSource = jdbcTemplate.getDataSource();
 
 JdbcChatMemoryRepositoryDialect dialect =
@@ -562,9 +562,9 @@ ChatMemoryRepository repository =
                 .build();
 ```
 
-Đoạn này minh họa API `JdbcChatMemoryRepositoryDialect.from(DataSource)`, **không thay thế** việc xác thực đúng DB user/schema. Nếu `getDataSource()` trả `null` trong cấu hình tùy chỉnh, phải lấy `DataSource` đã inject trực tiếp; không tự tạo JDBC connection string để đoán dialect.
+This demonstrates `JdbcChatMemoryRepositoryDialect.from(DataSource)`, **not a substitute** for verifying the DB user/schema. If `getDataSource()` returns `null` in a custom setup, retrieve the injected `DataSource` directly; never craft synthetic JDBC strings to guess a dialect.
 
-Nếu cần override có chủ đích cho PostgreSQL:
+If an explicit PostgreSQL override is required:
 
 ```java
 import org.springframework.ai.chat.memory.repository.jdbc.PostgresChatMemoryRepositoryDialect;
@@ -576,25 +576,25 @@ ChatMemoryRepository repo =
                 .build();
 ```
 
-**Chỉ override khi database thực sự là PostgreSQL** và đã xác minh lý do auto-detection sai. Không chọn Postgres dialect để kết nối MySQL chỉ vì bản query PostgreSQL “trông ngắn hơn”.
+**Override only when the database is genuinely PostgreSQL** and you know why auto-detection failed. Never pick the Postgres dialect for MySQL just because Postgres queries “look shorter”.
 
-### Custom database
+### Custom Databases
 
-Nếu một hệ quản trị không được hỗ trợ, cần implement interface `JdbcChatMemoryRepositoryDialect` **và** schema/migration phù hợp, sau đó chạy contract tests về:
+If a database engine is unsupported, implement `JdbcChatMemoryRepositoryDialect` **and** matching schema/migrations, then run contract tests covering:
 
-- Round-trip USER/ASSISTANT, message ordering, Unicode/metadata.
+- USER/ASSISTANT round-trips, message ordering, Unicode/metadata.
 - `saveAll` semantics, `findByConversationId`, delete/clear.
-- Khả năng rollback khi ghi lỗi, transaction consistency.
-- Quoting, schema qualification, concurrency và index.
-- Chạy lại trên Testcontainers hoặc database vendor thật.
+- Rollback on write failure and transaction consistency.
+- Quoting, schema qualification, concurrency, and indexing.
+- Re-running against Testcontainers or the real vendor database.
 
-Không suy rằng đổi `spring.ai.chat.memory.repository.jdbc.platform` thành một tên tùy ý sẽ tự sinh ra **dialect implementation** mới. Property `platform` hỗ trợ **chọn script schema**; dialect xử lý **SQL runtime** là một vấn đề khác.
+Never assume changing `spring.ai.chat.memory.repository.jdbc.platform` to a custom name generates a new **dialect implementation**. The `platform` property selects the **schema script**; the **runtime SQL dialect** is a separate concern.
 
-## 13. Đọc chính xác root SQLException và metadata của driver
+## 13. Reading Root SQLExceptions and Driver Metadata Accurately
 
-Khi có lỗi SQL, người xử lý cần biết **database thực**, **JDBC driver thực** và **SQLState**.
+When SQL fails, responders need the **real database**, **real JDBC driver**, and **SQLState**.
 
-Ví dụ helper Java chỉ dùng ở lab/diagnostic:
+Java helper for lab/diagnostics only:
 
 ```java
 import javax.sql.DataSource;
@@ -623,33 +623,33 @@ public final class JdbcEnvironmentProbe {
 }
 ```
 
-Không in `connection.getMetaData().getURL()` nguyên vẹn vào log khi JDBC URL chứa username/password hoặc host nhạy cảm. Dùng dữ liệu trên để kiểm tra mapping dialect và driver version.
+Never print `connection.getMetaData().getURL()` verbatim when the JDBC URL contains usernames, passwords, or sensitive hosts. Use the metadata above to verify dialect mapping and driver version.
 
-### Nhìn vào SQLState theo nhóm
+### Reading SQLState by Class
 
-| SQLState class (thường gặp) | Ý nghĩa tổng quát | Hướng điều tra |
+| Common SQLState class | General meaning | Investigation direction |
 | --- | --- | --- |
-| `08` | Connection exception. | Network, auth, pool, TLS, DB availability. |
-| `22` | Data exception. | Giá trị quá dài, kiểu/encoding, dữ liệu serialize. |
-| `23` | Integrity constraint violation. | Unique/FK/NOT NULL, duplicate writes, migration. |
-| `40` | Transaction rollback/serialization. | Deadlock, concurrent transactions, retry có kiểm soát. |
-| `42` | Syntax/access rule violation. | Thiếu bảng/cột, quoting, quyền, sai SQL dialect. |
+| `08` | Connection exception | Network, auth, pool, TLS, DB availability |
+| `22` | Data exception | Oversized value, type/encoding, serialized data |
+| `23` | Integrity constraint violation | Unique/FK/NOT NULL, duplicate writes, migration |
+| `40` | Transaction rollback/serialization | Deadlock, concurrent transactions, controlled retry |
+| `42` | Syntax/access rule violation | Missing table/column, quoting, permissions, wrong SQL dialect |
 
-Đây là **nhóm SQLState tiêu chuẩn**, nhưng driver/vendor có thể cung cấp mã chi tiết khác và Spring `DataAccessException` thường đã map lỗi. Hãy truy nguyên `getCause()` đến `SQLException` mà không log toàn bộ bind parameters hay câu chat. Lỗi `42` có thể là quyền (access) chứ không chỉ syntax.
+These are **standard SQLState classes**, though drivers/vendors add specific codes and Spring `DataAccessException` often translates them. Unwrap `getCause()` down to `SQLException` without logging bind parameters or chat text. Class `42` can indicate access permissions, not solely syntax.
 
-### Không lạm dụng logging SQL
+### Do Not Overuse SQL Logging
 
-Bật mọi SQL statement và bind parameters có thể làm lộ `conversation_id` và **nội dung chat**. Khi debug production, ưu tiên:
+Logging every SQL statement and bind parameter can expose `conversation_id` and **chat content**. In production debugging, prefer:
 
-- Chỉ tên operation, lỗi vendor code, trạng thái migration.
-- SQL đã loại bỏ literals/parameters.
-- Backend, schema name (nếu chính sách cho phép), correlation ID.
-- Số message trước/sau và thời gian xử lý.
-- Tắt SQL debug chi tiết sau khi sự cố kết thúc.
+- Operation name, vendor error code, migration status.
+- SQL stripped of literals/parameters.
+- Backend, schema name (if policy permits), correlation ID.
+- Before/after message counts and execution duration.
+- Disabling verbose SQL debugging once the incident ends.
 
-## 14. Một lỗi rất giống sai SQL: MessageWindowChatMemory eviction
+## 14. A Bug That Looks Like Bad SQL: MessageWindowChatMemory Eviction
 
-`MessageWindowChatMemory` mặc định giữ tối đa **20 đối tượng Message** theo docs. Từ Spring AI 2.0, khi phải evict, window giữ **ranh giới lượt hội thoại**: nó cắt tại `UserMessage` mới thay vì giữa một chuỗi user–assistant–tool.
+`MessageWindowChatMemory` keeps up to **20 Message objects** by default per docs. Since Spring AI 2.0, when evicting, the window preserves **turn boundaries**: it cuts at a fresh `UserMessage` rather than splitting a user–assistant–tool sequence.
 
 ```text
 History:
@@ -657,56 +657,56 @@ History:
 
 maxMessages = 3
 
-Cắt đơn thuần 3 phần tử cuối -> A2, U3, A3   (sai ranh giới lượt)
-Cắt theo UserMessage         -> U3, A3       (hợp lệ, chỉ 2 message)
+Naive last 3 elements -> A2, U3, A3   (breaks turn boundary)
+Cut at UserMessage    -> U3, A3       (valid, only 2 messages)
 ```
 
-Kết quả **ít hơn `maxMessages` là có thể đúng**. Nếu app chỉ thấy `U3,A3` mà SQL adapter hoàn toàn đúng, đừng tăng `sequence_id` hoặc sửa index để “khôi phục” `U1`; dữ liệu cũ có thể đã bị repository window loại khỏi active history theo policy.
+Returning **fewer than `maxMessages`** can be completely valid. If the app sees only `U3, A3` while the SQL adapter is healthy, never manipulate `sequence_id` or indexes to “bring back” `U1`; older data was evicted from active history per window policy.
 
-Những điểm cần kiểm tra:
+Points to verify:
 
-- `maxMessages` là **số message**, không phải số lượt và không phải token budget.
-- `SystemMessage` thường được bảo toàn khi window evict theo thiết kế.
-- Khi một turn lớn hơn window, phần non-system có thể bị evict hết, tùy ranh giới.
-- `ChatMemory` là context window, **không phải sổ lịch sử hội thoại đầy đủ**. Nếu sản phẩm cần transcript bất biến để audit, cần kho history nghiệp vụ riêng hoặc kiến trúc Session Memory theo contract.
+- `maxMessages` counts **messages**, not turns and not token budgets.
+- `SystemMessage` is typically preserved during eviction by design.
+- When a single turn exceeds the window, all non-system messages may be evicted to respect boundaries.
+- `ChatMemory` is a context window, **not a full conversation ledger**. If your product needs an immutable transcript for auditing, use a dedicated business history store or Session Memory architecture per contract.
 
-## 15. Một lỗi rất giống sai thứ tự: ghi đồng thời cùng conversation
+## 15. A Bug That Looks Like Bad Ordering: Concurrent Writes on One Conversation
 
-Giả sử hai HTTP request dùng cùng `conversationId`:
+Suppose two HTTP requests share a `conversationId`:
 
 ```text
-T1: đọc [U1,A1]
-T2: đọc [U1,A1]
-T1: thêm [U2,A2] rồi lưu
-T2: thêm [U3,A3] rồi lưu
+T1: reads [U1,A1]
+T2: reads [U1,A1]
+T1: appends [U2,A2] and saves
+T2: appends [U3,A3] and saves
 
-Hệ quả có thể: lost update, lượt bị xen kẽ hoặc
-history không tương ứng với thứ tự người dùng thực sự gửi.
+Possible outcome: lost update, interleaved turns, or
+history not matching the order the user actually sent.
 ```
 
-`sequence_id` giúp **sắp xếp các hàng đã lưu**, không tự đảm bảo thứ tự nghiệp vụ khi **hai writer cùng xử lý**. Nếu repository thực hiện read–modify–write, một writer có thể ghi đè snapshot của writer còn lại tùy transaction và schema. **Một kết quả SQL sắp đúng các hàng còn lại không chứng minh đã không mất lượt.**
+`sequence_id` **orders saved rows**; it does not enforce business ordering when **two writers execute concurrently**. If the repository performs read–modify–write, one writer can overwrite the other's snapshot depending on transactions and schema. **SQL sorting remaining rows cleanly does not prove no turn was lost.**
 
-Phòng ngừa:
+Prevention:
 
-1. Áp **một ChatClient call đang hoạt động trên mỗi conversation/session** nếu yêu cầu nhất quán lượt.
-2. Gắn `requestId/turnId/attemptId`, không dùng `conversationId` làm idempotency key cho mọi lượt.
-3. Dùng queue hoặc per-conversation serialization ở tầng service; khi scale đa instance cần coordination phân tán.
-4. Với operation nghiệp vụ có side effect, dùng idempotency/transaction riêng.
-5. Kiểm tra lost update bằng concurrency test có barrier và DB thật.
-6. Nếu retry, không gọi lại toàn `ChatClient` mù quáng khi `UserMessage`/tool có thể đã ghi.
+1. Allow **one active ChatClient call per conversation/session** when turn consistency is required.
+2. Attach `requestId/turnId/attemptId`; never use `conversationId` as a per-turn idempotency key.
+3. Use queues or per-conversation serialization at the service layer; across multiple instances, use distributed coordination.
+4. For side-effecting operations, use dedicated idempotency/transactions.
+5. Test lost updates using barrier-synchronized concurrency tests against a real DB.
+6. On retries, never blindly re-run the entire `ChatClient` call when `UserMessage`/tools may already have written.
 
-### Dấu hiệu race trong log an toàn
+### Race Symptoms in Safe Logs
 
-- Hai request IDs cùng conversation (ở dạng hash/token nội bộ) có khoảng thời gian thực thi chồng nhau.
-- Lỗi constraint hoặc transaction conflict xảy ra ngẫu nhiên dưới tải.
-- Message count giảm sau khi writer khác lưu snapshot mới.
-- Assistant cuối liên quan tới question chưa hiện ở UI.
+- Two request IDs on the same conversation (hashed/tokenized internally) have overlapping execution windows.
+- Constraint errors or transaction conflicts appear randomly under load.
+- Message count drops after another writer saves a new snapshot.
+- Final assistant reply references a question not yet shown in the UI.
 
-Không dùng `Thread.sleep(...)` ở controller như một “khóa” tạm thời. Giới hạn concurrency phải có cơ chế đồng bộ thực sự và test được.
+Never use `Thread.sleep(...)` in a controller as a makeshift “lock”. Concurrency limits require real synchronization mechanisms and tests.
 
-## 16. Test thứ tự trên JDBC thật với Testcontainers
+## 16. Testing Ordering on Real JDBC With Testcontainers
 
-H2 không đủ để kiểm tra những lỗi PostgreSQL/MySQL/SQL Server riêng. Dùng Testcontainers đúng loại database. Ví dụ cho **Spring Boot 3.x + Testcontainers 1.x**, với PostgreSQL (khi dùng Testcontainers 2.x phải đổi module/package tương ứng):
+H2 is not enough to catch PostgreSQL/MySQL/SQL Server-specific bugs. Use Testcontainers for the exact database engine. Example for **Spring Boot 3.x + Testcontainers 1.x** with PostgreSQL (if using Testcontainers 2.x, adjust modules/packages accordingly):
 
 ```groovy
 dependencies {
@@ -719,7 +719,7 @@ dependencies {
 }
 ```
 
-### JUnit: kiểm tra sequence và restart
+### JUnit: Testing Sequence and Restart
 
 ```java
 import java.util.List;
@@ -780,68 +780,68 @@ class JdbcOrderIT {
 }
 ```
 
-Đây mới là **một context + database thật**, chưa chứng minh survive application restart. Mở thêm context B trên cùng DB container (không dừng DB), đặt `initialize-schema=never`, đọc cùng conversation ID và so lại role/text/order. Với schema JDBC ChatMemory PostgreSQL thông thường, `conversation_id` là `VARCHAR(36)` nên các ví dụ dùng **UUID.toString() đúng 36 ký tự**, không tự thêm tiền tố dài làm lỗi vượt kích thước cột. Khi cần test migration, hãy **nạp schema cũ có message** rồi chạy migration thay vì chỉ tạo DB mới đã đúng schema.
+This tests **one context + real database**; it does not yet prove surviving an application restart. Open a second context B against the same running DB container (without stopping the DB), set `initialize-schema=never`, read the same conversation ID, and verify roles/text/order again. With typical PostgreSQL JDBC ChatMemory schemas, `conversation_id` is `VARCHAR(36)`, so examples use a **36-character `UUID.toString()`** rather than adding long prefixes that overflow the column. When testing migrations, **seed the old schema with messages** and run the migration rather than only starting with an already-updated empty DB.
 
-**Quan trọng:** trước khi chạy test này, chắc rằng Spring Boot application test đã có Jdbc Chat Memory auto-config và không có `ChatMemory` in-memory bean override. Test suite cũng không nên có migration khác dùng `DROP TABLE` khi restart.
+**Important:** before running this test, ensure the Spring Boot test application has JDBC Chat Memory auto-configuration enabled and no in-memory `ChatMemory` bean overriding it. Also ensure no test migration runs `DROP TABLE` on restart.
 
-### Test tie timestamp
+### Timestamp Tie Test
 
-Tạo nhiều message trong khoảng rất ngắn và kiểm tra thứ tự đọc lại. Không dùng `Thread.sleep(1)` để “sửa” một tie; từ Spring AI 2.0, hợp đồng JDBC phải dựa trên `sequence_id`. Test này chỉ pass chắc khi backend phù hợp schema mới và adapter đang dùng đúng dialect.
+Insert multiple messages within a tiny window and verify readback order. Never use `Thread.sleep(1)` to “fix” a tie; starting in Spring AI 2.0, the JDBC contract must rely on `sequence_id`. This test passes reliably only when the backend matches the new schema and the adapter uses the right dialect.
 
-## 17. Kiểm tra DataSource nhiều bean và transaction boundary
+## 17. Checking Multiple DataSource Beans and Transaction Boundaries
 
-Một ứng dụng Spring Boot có thể có:
+A Spring Boot application may contain:
 
-- `DataSource` chính cho nghiệp vụ.
-- `DataSource` thứ hai cho memory.
-- Flyway chạy với credentials/schema khác.
-- `JdbcTemplate` của `JdbcChatMemoryRepository` trỏ vào `DataSource` không phải DataSource được migration.
+- A primary business `DataSource`.
+- A secondary memory `DataSource`.
+- Flyway running under different credentials/schema.
+- `JdbcChatMemoryRepository`'s `JdbcTemplate` pointing to a different `DataSource` than the one Flyway migrated.
 
-Khi đó schema có thể đã được tạo **ở DB A**, còn runtime lại query **DB B**. Đây là nguyên nhân đặc biệt thường bị bỏ qua khi thấy “schema đã có rồi” trong database console.
+In that setup, the schema may exist **in DB A** while runtime queries **DB B**. This is frequently overlooked when someone checks a database console and sees “the table is already there”.
 
-Cách xác nhận:
+How to verify:
 
-1. In **bean names và class** của `DataSource`/`JdbcTemplate` qua Spring Actuator/diagnostic an toàn.
-2. Lấy `DatabaseMetaData` từ **chính DataSource được repository dùng**, không từ DataSource được inject ngẫu nhiên ở controller.
-3. Đối chiếu `current_database()/current_schema()` của kết nối runtime và Flyway.
-4. Đối chiếu user/role và grants trên bảng.
-5. Kiểm tra `@Primary`, `@Qualifier` và auto-configuration conditions.
-6. Với schema dùng chung, xác định transaction manager thực sự quản lý các thao tác memory; không giả định `@Transactional` ở service bao trùm mọi DataSource khác nhau.
+1. Print **bean names and classes** of `DataSource`/`JdbcTemplate` via safe Spring Actuator/diagnostics.
+2. Fetch `DatabaseMetaData` from the **exact DataSource used by the repository**, not a DataSource injected casually into a controller.
+3. Compare `current_database()/current_schema()` between the runtime connection and Flyway.
+4. Compare DB users/roles and table grants.
+5. Inspect `@Primary`, `@Qualifier`, and auto-configuration conditions.
+6. With shared schemas, check which transaction manager actually wraps memory operations; never assume `@Transactional` on a service spans separate DataSources automatically.
 
-Một transaction đã commit ở repository A không thể rollback chỉ bằng `try/catch` trong Advisor B nếu chúng dùng transaction manager khác. Không “chữa” lost update bằng cách tăng mức isolation toàn ứng dụng mà không thử lock contention và performance.
+A committed transaction on repository A cannot be rolled back by a `try/catch` in Advisor B if they use different transaction managers. Never “fix” lost updates by raising isolation levels app-wide without testing lock contention and throughput.
 
-## 18. Khi nâng phiên bản: sửa dependency và schema phải đi cùng nhau
+## 18. Upgrading Versions: Dependencies and Schemas Must Move Together
 
-Spring AI đã thay đổi tên module/auto-configuration ở nhiều mốc phiên bản. Chẩn đoán một lỗi JDBC sau nâng cấp cần nhìn **cả dependency tree, Java package, configuration prefix và schema**.
+Spring AI renamed modules and auto-configurations across releases. Diagnosing a post-upgrade JDBC failure requires checking the **dependency tree, Java packages, configuration prefixes, and schema together**.
 
-| Dấu hiệu | Khả năng | Bước làm |
+| Symptom | Possibility | Action |
 | --- | --- | --- |
-| Class `JdbcChatMemoryRepository` không tìm thấy | Tên artifact/package đổi giữa 1.x–2.x. | Kiểm tra dependency và imports theo BOM. |
-| App compile nhưng dùng in-memory | JDBC starter/bean không có hoặc bị override. | Inspect bean type và auto-config report. |
-| Cột `sequence_id` bị thiếu | Database còn schema 1.x. | Versioned migration + backfill + index. |
-| Startup chạy nhầm script | `schema`/`platform` không khớp database. | Kiểm tra resolved resource và JDBC metadata. |
-| Code cũ `ChatMemory.DEFAULT_CONVERSATION_ID` lỗi compile | Từ 2.0 conversation ID cần tường minh. | Cấp ID từ authenticated session/user và check owner. |
-| `Message.equals` test fail sau round-trip | JDBC thêm timestamp metadata. | So role/text/metadata theo contract. |
-| `ToolResponseMessage` không xuất hiện | Legacy JDBC repository lọc tool calls/results. | Dùng Session Memory nếu cần tool log. |
-| Chuyển sang Session Memory đọc rỗng | Session JDBC không đọc bảng ChatMemory. | Lập migration dữ liệu riêng, không chỉ đổi Advisor. |
+| `JdbcChatMemoryRepository` class not found | Artifact/package renamed between 1.x–2.x | Check dependencies and imports against BOM |
+| App compiles yet runs in-memory | JDBC starter/bean missing or overridden | Inspect bean type and auto-config report |
+| `sequence_id` column missing | Database still on 1.x schema | Versioned migration + backfill + index |
+| Startup runs wrong script | `schema`/`platform` mismatches database | Check resolved resource and JDBC metadata |
+| Old `ChatMemory.DEFAULT_CONVERSATION_ID` fails compile | Since 2.0, conversation ID must be explicit | Issue ID from authenticated session/user and check owner |
+| `Message.equals` test fails after round-trip | JDBC adds timestamp metadata | Compare role/text/metadata per contract |
+| `ToolResponseMessage` missing | Legacy JDBC repository filters tool calls/results | Use Session Memory if tool logs are needed |
+| Switching to Session Memory reads empty | Session JDBC does not read ChatMemory tables | Plan dedicated data migration, not just swapping Advisors |
 
-Cần tránh cách “giải quyết” bằng cách giữ cả hai starter legacy/new cùng active và cùng xử lý một request mà chưa có sơ đồ owner của memory: có thể tạo **duplicate writes, double retrieval hoặc rối transaction**.
+Avoid “solving” upgrades by leaving both legacy and new starters active on the same request without clear memory ownership: that can trigger **duplicate writes, double retrieval, or tangled transactions**.
 
-## 19. Session Memory 2.1: schema và dialect là hệ thống khác
+## 19. Session Memory 2.1: A Different Schema and Dialect System
 
-Spring AI 2.1 khuyến nghị **Session Memory**. Đây là một **event log append-only** và active view, không phải biến thể giữ nguyên bảng legacy `SPRING_AI_CHAT_MEMORY`.
+Spring AI 2.1 recommends **Session Memory**. It is an **append-only event log** and active view, not a tweak keeping the legacy `SPRING_AI_CHAT_MEMORY` table.
 
-JDBC Session có ba bảng:
+JDBC Session uses three tables:
 
-| Bảng | Dữ liệu |
+| Table | Data |
 | --- | --- |
-| `AI_SESSION` | Session ID, timestamps, metadata JSON, `event_version`. |
-| `AI_SESSION_INDEX` | Các thuộc tính metadata được index để tìm session. |
-| `AI_SESSION_EVENT` | Event log, có `seq` được database cấp và payload message/parts. |
+| `AI_SESSION` | Session ID, timestamps, JSON metadata, `event_version` |
+| `AI_SESSION_INDEX` | Indexed metadata attributes for session lookup |
+| `AI_SESSION_EVENT` | Event log with DB-assigned `seq` and message/parts payload |
 
-`JdbcSessionRepository` có dialect riêng, theo docs Spring AI 2.1: **PostgreSQL, MySQL/MariaDB, SQL Server, H2**. **Oracle/HSQLDB** có thể được hỗ trợ ở ChatMemory legacy nhưng **chưa chắc có Session JDBC dialect dựng sẵn** ở cùng version.
+`JdbcSessionRepository` has its own dialects, supporting per Spring AI 2.1 docs: **PostgreSQL, MySQL/MariaDB, SQL Server, H2**. **Oracle/HSQLDB** may work in legacy ChatMemory yet **not necessarily have a built-in Session JDBC dialect** in the same version.
 
-### Cấu hình Session JDBC khác prefix legacy
+### Session JDBC Configuration Differs From Legacy Prefixes
 
 ```yaml
 spring:
@@ -852,189 +852,188 @@ spring:
           initialize-schema: never
 ```
 
-`spring.ai.session.repository.jdbc.initialize-schema` thuộc **Session Memory**, không phải `spring.ai.chat.memory.repository.jdbc.initialize-schema`. Dùng sai prefix sẽ khiến initializer không chạy theo ý muốn.
+`spring.ai.session.repository.jdbc.initialize-schema` belongs to **Session Memory**, not `spring.ai.chat.memory.repository.jdbc.initialize-schema`. Using the wrong prefix prevents initialization from behaving as expected.
 
-Theo docs Session JDBC, property `spring.ai.session.repository.jdbc.continue-on-error` có default là `true` trong auto-configuration. Vì vậy **không kết luận schema đã đúng chỉ vì ứng dụng vẫn startup**. Trong test hoặc quy trình deployment, nên kiểm tra migration state, lỗi init và các bảng/cột cần thiết; có thể cấu hình fail-fast theo môi trường nếu được framework/version hỗ trợ.
+Per Session JDBC docs, `spring.ai.session.repository.jdbc.continue-on-error` defaults to `true` in auto-configuration. So **never assume the schema is healthy just because the app booted**. In tests and deployments, verify migration status, init errors, and required tables/columns; configure fail-fast per environment if supported by your version.
 
-### Hai khái niệm sequence đừng nhầm
+### Two Sequence Concepts Not to Confuse
 
 | Legacy ChatMemory | Session Memory 2.1 |
 | --- | --- |
-| `SPRING_AI_CHAT_MEMORY.sequence_id`. | `AI_SESSION_EVENT.seq` do DB cấp. |
-| Chỉ định vị trí các message được lưu trong một conversation. | Thứ tự event thuộc event log append-only. |
-| Có thể bị tác động khi window eviction/rewrite theo implementation. | Compaction thêm boundary event, không xóa sự kiện gốc. |
-| `timestamp` là metadata thời điểm message. | `created_at`/event sequence và metadata có contract riêng. |
-| Không lưu đầy đủ tool messages. | JDBC Session giữ message parts, tool calls/results theo event codec. |
+| `SPRING_AI_CHAT_MEMORY.sequence_id` | DB-assigned `AI_SESSION_EVENT.seq` |
+| Positions stored messages within a conversation | Event order in an append-only event log |
+| Can change during window eviction/rewrites per implementation | Compaction appends a boundary event without deleting original events |
+| `timestamp` is message timestamp metadata | `created_at`/event sequence and metadata follow a separate contract |
+| Does not persist all tool messages | JDBC Session stores message parts and tool calls/results via event codec |
 
-**Không chạy migration thêm `sequence_id` vào `AI_SESSION_EVENT`** chỉ vì đọc một lỗi từ legacy repository; Session JDBC đã có `seq` riêng. Cần xác định rõ **repository class nào đang thực thi** trước khi sửa bất kỳ table.
+**Never run a migration adding `sequence_id` to `AI_SESSION_EVENT`** after reading a legacy repository error; Session JDBC already has its own `seq`. Verify **which repository class is actually running** before altering any table.
 
-### Concurrency của Session
+### Session Concurrency
 
-`AI_SESSION.event_version` hỗ trợ optimistic concurrency cho các thao tác append/compaction. Nếu có version conflict, đó không phải “sai order do thiếu cột sequence_id”; phải xem retry/serialization của Session Service. Tài liệu vẫn khuyến cáo **một ChatClient call đang chạy tại một thời điểm cho mỗi session**, để tránh tool events bị đan xen.
+`AI_SESSION.event_version` supports optimistic concurrency for append/compaction operations. A version conflict is not “bad ordering from a missing `sequence_id` column”; inspect `SessionService` retry/serialization. Docs still recommend **one active ChatClient call at a time per session** to prevent interleaved tool events.
 
-## 20. Không nhầm schema lỗi với message filtering của tool
+## 20. Do Not Mistake Tool-Message Filtering for a Schema Bug
 
-Legacy `JdbcChatMemoryRepository` không hỗ trợ lưu tool call messages. Theo docs 2.1:
+Legacy `JdbcChatMemoryRepository` does not support persisting tool call messages. Per 2.1 docs:
 
-- Một `AssistantMessage` chứa tool calls có thể bị lọc khi save.
-- `ToolResponseMessage` không được lưu như message history legacy.
-- Một `MessageChatMemoryAdvisor` ngoài vòng tool thường chỉ ghi user và final assistant.
-- Việc thiếu phần trung gian sau readback **không tự là lỗi schema hoặc ORDER BY**.
+- An `AssistantMessage` containing tool calls may be filtered out on save.
+- `ToolResponseMessage` is not saved in legacy message history.
+- An outer-loop `MessageChatMemoryAdvisor` usually writes only the user and final assistant messages.
+- Missing intermediate steps on readback **is not by itself a schema or `ORDER BY` error**.
 
-Nếu yêu cầu của sản phẩm là replay lịch sử tool đầy đủ, dùng `SessionMemoryAdvisor` và `JdbcSessionRepository` phù hợp, hoặc một event log nghiệp vụ có contract rõ ràng. Cố “sửa” bằng thêm cột JSON tự chế vào bảng legacy mà không đổi serializer/repository sẽ **không làm adapter tự hiểu tool calls**.
+If the product requires replaying full tool history, use `SessionMemoryAdvisor` and a compatible `JdbcSessionRepository`, or a dedicated business event log with an explicit contract. Trying to “fix” it by adding custom JSON columns to the legacy table without changing serializers/repositories **will not teach the adapter to understand tool calls**.
 
-### Khác biệt message cuối với UI streaming
+### Difference Between Final Stored Message and Streaming UI
 
-Một stream có thể đã gửi cho frontend nhiều chunk trước khi memory commit assistant. Nếu upstream lỗi, DB có thể chỉ chứa user; nếu browser đóng tab muộn, DB có thể đã lưu đủ. **Dữ liệu UI hiển thị ≠ dữ liệu đã commit**. Khi test message order, tách riêng trạng thái delivery và persistence, không dựa vào ảnh chụp màn hình làm nguồn sự thật.
+A stream may emit many chunks to the frontend before memory commits the assistant reply. If upstream errors, the DB may hold only the user message; if the browser closes the tab late, the DB may have saved everything. **UI-displayed data ≠ committed data**. When testing message order, decouple delivery state from persistence—never rely on screenshots as truth.
 
-## 21. Xử lý dữ liệu đang sai thứ tự: sửa logic trước khi sửa hàng
+## 21. Handling Out-of-Order Data: Fix Logic Before Touching Rows
 
-Khi chứng minh SQL đang giữ thứ tự sai, cần phân biệt:
+Once SQL is confirmed to hold out-of-order rows, distinguish:
 
-- **Sai vì code query thiếu `ORDER BY`**: sửa dialect/repository hoặc query path. Không động vào dữ liệu chưa có bằng chứng sai.
-- **Sai vì backfill thiếu thứ tự gốc**: cần audit/khôi phục từ source thứ tự đáng tin, hoặc đánh dấu phần lịch sử có thứ tự không chắc chắn.
-- **Sai vì race lost update**: bổ sung serialization/idempotency/transaction policy. Sắp xếp lại các message còn tồn tại không hồi sinh dữ liệu đã mất.
-- **Sai do window policy**: điều chỉnh maxMessages/compaction hoặc dùng store transcript chính thức; không sửa `sequence_id`.
-- **Sai do frontend**: gắn `requestId/sequence` cho SSE events, không rewrite database.
-- **Sai do wrong conversation ID**: sửa authorization, mapping ID; đây có thể là **sự cố an toàn dữ liệu**, không chỉ bug UX.
+- **Wrong because query lacks `ORDER BY`**: fix the dialect/repository or query path. Do not mutate data without proof it is corrupt.
+- **Wrong because backfill lacked original order**: audit/recover from an authoritative ordering source, or mark uncertain historical ranges.
+- **Wrong because of lost-update races**: add serialization/idempotency/transaction policies. Reordering surviving messages cannot resurrect lost turns.
+- **Wrong because of window policy**: tune `maxMessages`/compaction or use a dedicated transcript store; do not alter `sequence_id`.
+- **Wrong because of frontend**: attach `requestId/sequence` to SSE events; do not rewrite the database.
+- **Wrong because of conversation ID**: fix authorization and ID mapping; this can be a **data security incident**, not merely a UX bug.
 
-### Những việc không nên làm trong incident
+### What Never to Do During an Incident
 
-1. Không chạy `DELETE FROM SPRING_AI_CHAT_MEMORY` như một bước debug.
-2. Không dùng `UPDATE sequence_id = ...` thủ công trên production khi chưa có nguồn thứ tự đáng tin.
-3. Không đặt `initialize-schema=always` để thử chữa lỗi thiếu cột ở database đã có dữ liệu.
-4. Không bỏ mọi authorization hoặc cho phép query toàn bảng để “xem có message không”.
-5. Không log raw transcript của người dùng để dò thứ tự.
-6. Không retry request có tool side effect khi chưa có idempotency/state.
-7. Không sửa schema của Session JDBC bằng script cho legacy ChatMemory.
-8. Không triển khai code mới và migration riêng rẽ khi có nhiều phiên bản app chạy đồng thời mà chưa có migration rollout plan.
+1. Never run `DELETE FROM SPRING_AI_CHAT_MEMORY` as a debugging step.
+2. Never run manual `UPDATE sequence_id = ...` in production without a trusted ordering source.
+3. Never set `initialize-schema=always` to patch missing columns in an already populated database.
+4. Never disable authorization or dump the entire table “to see if messages are there”.
+5. Never log raw user transcripts to inspect ordering.
+6. Never retry side-effecting tool requests without idempotency/state checks.
+7. Never patch Session JDBC schemas using legacy ChatMemory scripts.
+8. Never roll out incompatible new app code and schema migrations separately across live instances without a rollout plan.
 
-## 22. Bài thực hành A: phân loại lỗi schema và dialect
+## 22. Lab A: Classifying Schema and Dialect Errors
 
-**Mục tiêu:** dùng PostgreSQL Testcontainer trong lab để phân biệt ba lỗi: bảng không tồn tại, cột `sequence_id` thiếu, và dialect/query không hợp.
+**Objective:** use a PostgreSQL Testcontainer in a lab to distinguish three failures: missing table, missing `sequence_id` column, and dialect/query mismatch.
 
-Chuẩn bị ứng dụng test Spring AI JDBC Chat Memory, Docker/Testcontainers và một schema **do môi trường thử nghiệm quản lý**. Không thử phá schema production.
+Prepare a test Spring AI JDBC Chat Memory app, Docker/Testcontainers, and a schema **managed by the test environment**. Never experiment on production schemas.
 
-### Các bước
+### Steps
 
-1. Tạo **DB trống** trong PostgreSQL Testcontainer.
-2. Boot ứng dụng với `initialize-schema=never` và **chưa chạy migration**: thực hiện `memory.add(...)`/`get(...)`; quan sát exception thiếu bảng.
-3. Đóng context; dùng script schema chính thức đúng bản Spring AI để tạo bảng (hoặc bật initializer `always` trong **một boot mới trên DB trống**).
-4. Boot lại với `initialize-schema=never`: ghi U1/A1, assert `get(id)` đúng.
-5. Tạo một **fixture schema 1.x** ở **database test khác** không có `sequence_id`, có vài message; khởi động repository 2.x để quan sát root SQLException.
-6. Đọc `information_schema.columns` và `pg_indexes` để xác nhận cột/index thiếu.
-7. Sao lưu fixture, áp migration versioned trên database test; đọc lại các message bằng repository 2.x.
-8. Tạo hai message có timestamp bằng nhau ở fixture cũ, ghi nhận giới hạn khôi phục thứ tự khi không có business sequence.
-9. Test một custom dialect cố tình không khớp PostgreSQL trong **lab** (hoặc dùng query stub sai) để thấy lỗi SQL khác với lỗi schema.
-10. Trả lại DB test về trạng thái sạch bằng việc **hủy container test**, không chạy cleanup trên môi trường khác.
+1. Start an **empty DB** in a PostgreSQL Testcontainer.
+2. Boot the app with `initialize-schema=never` and **no migrations run**: call `memory.add(...)`/`get(...)`; observe the missing-table exception.
+3. Close the context; apply the official schema script for your Spring AI version (or set `always` on a **fresh boot against an empty DB**).
+4. Reboot with `initialize-schema=never`: write U1/A1, assert `get(id)` succeeds.
+5. Create a **1.x schema fixture** in a **separate test database** without `sequence_id` and seed a few messages; boot the 2.x repository to observe the root SQLException.
+6. Query `information_schema.columns` and `pg_indexes` to confirm the missing column and index.
+7. Back up the fixture, apply a versioned migration on the test DB, and read messages back with the 2.x repository.
+8. Insert two rows with identical timestamps in the legacy fixture and note the limits of order recovery without a business sequence.
+9. Test an intentionally mismatched custom dialect against PostgreSQL in the **lab** (or a broken query stub) to contrast SQL errors with schema errors.
+10. Clean up by **destroying the test container**, never running cleanup against other environments.
 
-**Điều kiện đạt:** mỗi lỗi có evidence từ SQLState/root cause, schema metadata và repository, không kết luận chỉ từ tên exception.
+**Pass criteria:** each failure is backed by SQLState/root cause, schema metadata, and repository evidence—never guessed solely from exception names.
 
-## 23. Bài thực hành B: xác minh thứ tự qua các tầng
+## 23. Lab B: Verifying Ordering Across All Layers
 
-**Mục tiêu:** chứng minh JDBC ChatMemory trả U1,A1,U2,A2 theo đúng thứ tự sau restart và phân biệt window eviction.
+**Objective:** prove JDBC ChatMemory returns U1, A1, U2, A2 in order across restarts and distinguish window eviction.
 
-1. Khởi động PostgreSQL Testcontainer, bật schema init trên DB trống.
-2. Tạo conversation ID riêng cho test, ghi lần lượt U1,A1,U2,A2.
-3. Đọc trực tiếp SQL `ORDER BY sequence_id`, ghi lại dãy số và thứ tự.
-4. `ChatMemoryRepository.findByConversationId(id)`: assert role/text, thời gian theo metadata nếu cần.
-5. `ChatMemory.get(id)`: assert kết quả với `maxMessages >= 4`.
-6. Dùng fake ChatModel/spy để capture danh sách `Message` sau Advisor; xác minh prompt gửi tới model có đúng history.
-7. Đóng `ApplicationContext` A, giữ container PostgreSQL vẫn chạy.
-8. Khởi động `ApplicationContext` B với cùng DB URL và `initialize-schema=never`; đọc lại và so dãy U1,A1,U2,A2.
-9. Tạo fixture thứ hai với `maxMessages=3` rồi thêm đủ lịch sử; quan sát cut theo `UserMessage`, không kết luận JDBC sai vì số message nhỏ hơn 3.
-10. Chạy hai request đồng thời cùng conversation; ghi nhận race/lost updates nếu có. Bổ sung serialization rồi thử lại.
-11. Đo số lần gọi `ChatMemoryRepository` và latency; không in plaintext vào logs production.
-12. Kết thúc bằng kiểm tra xóa đúng conversation, không xóa các conversation test khác.
+1. Start a PostgreSQL Testcontainer with schema init enabled on the empty DB.
+2. Create a dedicated test conversation ID and write U1, A1, U2, A2 sequentially.
+3. Query SQL directly with `ORDER BY sequence_id`, recording sequence numbers and order.
+4. Call `ChatMemoryRepository.findByConversationId(id)`: assert roles/text and timestamp metadata if needed.
+5. Call `ChatMemory.get(id)`: assert results with `maxMessages >= 4`.
+6. Use a fake ChatModel/spy to capture the `Message` list after the Advisor; verify the model prompt contains the right history.
+7. Close `ApplicationContext` A while keeping the PostgreSQL container running.
+8. Boot `ApplicationContext` B against the same DB URL with `initialize-schema=never`; read back and verify U1, A1, U2, A2.
+9. Build a second fixture with `maxMessages=3` and add enough turns; observe cutting at `UserMessage` without blaming JDBC for returning fewer than 3 messages.
+10. Run two concurrent requests on one conversation; observe race/lost updates if present, then add serialization and retest.
+11. Measure `ChatMemoryRepository` call counts and latency without printing plaintext in production logs.
+12. End by testing deletion of that single conversation without touching other test conversations.
 
-### Bảng kết quả
+### Results Table
 
-| Lớp | Kết quả cần ghi nhận | Điều kiện PASS |
+| Layer | Evidence to record | PASS condition |
 | --- | --- | --- |
-| PostgreSQL SQL | `sequence_id` và timestamps. | Dữ liệu hợp lệ, đọc theo seq tăng. |
-| JDBC repository | Dãy role/text. | Đúng contract oldest → newest. |
-| MessageWindowChatMemory | Cửa sổ active. | Đúng maxMessages/whole-turn eviction. |
-| Advisor prompt | History + current user. | Đúng ID và thứ tự mong đợi. |
-| Application B sau restart | History từ DB còn sống. | Không mất/nhân đôi do boot. |
-| Concurrency test | Dữ liệu sau hai writers. | Phù hợp chính sách serialize/idempotency. |
+| PostgreSQL SQL | `sequence_id` and timestamps | Valid rows, ascending sequence |
+| JDBC repository | Role/text sequence | Matches oldest → newest contract |
+| MessageWindowChatMemory | Active window | Honors `maxMessages` / whole-turn eviction |
+| Advisor prompt | History + current user | Right ID and expected ordering |
+| Application B post-restart | DB history intact | No loss or duplication on boot |
+| Concurrency test | State after two writers | Matches serialization/idempotency policy |
 
-## 24. Bài thực hành C: kiểm tra Session Memory 2.1
+## 24. Lab C: Verifying Session Memory 2.1
 
-Tạo một test configuration riêng với `spring-ai-starter-model-session-jdbc`, tránh bean legacy cùng tham gia khi không có nhu cầu.
+Create an isolated test configuration with `spring-ai-starter-model-session-jdbc`, keeping legacy beans out unless intentionally needed.
 
-1. Chọn PostgreSQL/H2/MySQL/MariaDB/SQL Server theo dialect **Session JDBC** thực tế được hỗ trợ.
-2. Dựng `AI_SESSION`, `AI_SESSION_INDEX`, `AI_SESSION_EVENT` bằng migration/schema Session phù hợp.
-3. Tạo session riêng bằng `SessionService`/`CreateSessionRequest` theo API version, ghi một user message và assistant message.
-4. Khởi động lại ứng dụng với cùng DB; đọc `getMessages(id)` và `getActiveMessages(id)`.
-5. Ghi tool call/response qua Session Advisors hoặc test fixture; xác minh replay message parts đúng.
-6. Thử compaction: active view thay đổi, log gốc vẫn giữ event và `COMPACTION` boundary.
-7. Thử hai writers, quan sát `event_version`/optimistic concurrency mà không làm mất sự kiện.
-8. Bật `continue-on-error=false` ở **môi trường thử** nếu muốn fail fast lúc init (kiểm tra cấu hình version), cố tình dùng schema thiếu một cột trong fixture và xác nhận phát hiện rõ.
-9. Đọc SQL metadata để thấy khác biệt `seq` của Session và `sequence_id` của legacy.
-10. Kiểm tra quyền tenant/session trước khi đọc event log.
+1. Choose PostgreSQL/H2/MySQL/MariaDB/SQL Server per actually supported **Session JDBC** dialects.
+2. Create `AI_SESSION`, `AI_SESSION_INDEX`, and `AI_SESSION_EVENT` via proper Session migrations/schemas.
+3. Create an isolated session via `SessionService`/`CreateSessionRequest` per API version, and write a user and assistant message.
+4. Restart the app against the same DB; read `getMessages(id)` and `getActiveMessages(id)`.
+5. Record a tool call/response via Session Advisors or test fixtures; verify message parts replay accurately.
+6. Trigger compaction: active view changes while original log retains events and the `COMPACTION` boundary.
+7. Run two writers and observe `event_version`/optimistic concurrency without losing events.
+8. Set `continue-on-error=false` in a **test environment** if testing fail-fast init (check version support), intentionally drop a column in a fixture, and verify clear detection.
+9. Inspect SQL metadata to contrast Session `seq` with legacy `sequence_id`.
+10. Enforce tenant/session authorization before reading event logs.
 
-Nếu bạn tự viết `SessionRepository`, có thể dùng `AbstractSessionRepositoryContractTests` từ `spring-ai-test` để kiểm tra contract của adapter, nhưng **vẫn cần bài restart test với database thật** cho hệ thống của mình.
+If implementing a custom `SessionRepository`, you can use `AbstractSessionRepositoryContractTests` from `spring-ai-test` to validate adapter contracts, while **still running a real-database restart test** for your system.
 
-## 25. Checklist phòng ngừa khi deploy
+## 25. Pre-Deploy Prevention Checklist
 
-| Hạng mục | Trước khi release cần xác nhận |
+| Item | Confirm before release |
 | --- | --- |
-| Dependency/BOM | Spring AI, Boot, JDBC driver, dialect version đã chốt và tương thích. |
-| DataSource | App/repository/migration trỏ cùng backend/schema dự kiến. |
-| Schema | Đúng bảng/cột/index, `sequence_id` nếu dùng JDBC ChatMemory 2.x. |
-| Migration | Versioned, có backup, staging clone, review timestamp ties. |
-| Init mode | `never` ở production khi migrations quản lý; không bật initializer song song. |
-| Ordering | Integration test SQL/repository/ChatMemory/prompt đúng từ cũ → mới. |
-| Turn/window | Test `maxMessages`, SystemMessage, whole-turn eviction. |
-| Conversation scope | ID được xác minh chủ sở hữu; không dùng `default` chung. |
-| Concurrency | Một lượt đang hoạt động/session hoặc cơ chế coordination phù hợp. |
-| Retry/idempotency | Không nhân đôi user/assistant hoặc tool effects. |
-| Session Memory | Phân biệt ba bảng và dialect/`seq`/`event_version` của Session JDBC. |
-| Tool support | Không dùng legacy ChatMemory làm event log tool hoàn chỉnh. |
-| Security | Không log plaintext, bind params, credentials, tài liệu RAG nhạy cảm. |
-| Observability | Metrics lỗi SQL theo SQLState/backend, latency get/save, migration events. |
-| Restart | Test app B dùng cùng DB và đọc lại messages qua instance mới. |
-| Rollback | Rõ điều kiện tương thích schema giữa bản app cũ/mới. |
+| Dependencies/BOM | Spring AI, Boot, JDBC driver, dialect versions pinned and compatible |
+| DataSource | App, repository, and migrations point to the same backend/schema |
+| Schema | Tables/columns/indexes intact; `sequence_id` present for JDBC ChatMemory 2.x |
+| Migrations | Versioned, backed up, tested on staging clone, timestamp ties reviewed |
+| Init mode | `never` in production when migrations manage schema; no competing initializers |
+| Ordering | Integration tests confirm oldest → newest across SQL/repository/ChatMemory/prompt |
+| Turn/window | Tested `maxMessages`, `SystemMessage`, whole-turn eviction |
+| Conversation scope | Ownership verified per ID; no shared `default` |
+| Concurrency | One active turn per conversation/session or proper coordination |
+| Retry/idempotency | No duplicate user/assistant writes or repeated tool side effects |
+| Session Memory | Distinguish the three Session JDBC tables, dialects, `seq`, and `event_version` |
+| Tool support | Legacy ChatMemory is not used as a complete tool event log |
+| Security | Never log plaintext, bind params, credentials, or sensitive RAG docs |
+| Observability | SQL error metrics by SQLState/backend, get/save latency, migration events |
+| Restart | App B tested reading messages back via a fresh instance on the same DB |
+| Rollback | Schema compatibility clearly understood between old and new app versions |
 
-## 26. Câu hỏi tự kiểm tra
+## 26. Self-Check Questions
 
-1. Tại sao một câu trả lời model sai không tự chứng minh dữ liệu JDBC đã bị sắp sai?
-2. Trong Spring AI 2.0+, cột nào được dùng để xác định message order ở JDBC ChatMemory?
-3. Vì sao `timestamp` có thể không đủ để sắp xếp khi nhiều message được ghi trong một giây?
-4. Khi backfill `sequence_id` từ timestamp tie, có đảm bảo phục hồi đúng thứ tự gốc không?
-5. `JdbcChatMemoryRepository.CONVERSATION_TS` mang kiểu dữ liệu gì, và vì sao `Message.equals` có thể đổi kết quả sau round-trip?
-6. Khác biệt giữa `initialize-schema=embedded`, `always` và `never`?
-7. Vì sao bật `always` không nên là cách sửa mọi schema lỗi trên production?
-8. `spring.ai.chat.memory.repository.jdbc.platform` và `JdbcChatMemoryRepositoryDialect` xử lý những phần việc khác nhau nào?
-9. Làm sao xác định chính xác `DataSource` mà memory repository đang dùng khi hệ thống có nhiều bean?
-10. Khi PostgreSQL báo *relation does not exist*, những điều gì cần kiểm tra ngoài việc table thực sự chưa tạo?
-11. SQLState class `42` có thể xuất hiện trong những lỗi nào?
-12. Vì sao legacy JDBC ChatMemory và Session Memory 2.1 không dùng chung bảng?
-13. Các bảng `AI_SESSION`, `AI_SESSION_INDEX`, `AI_SESSION_EVENT` mang nhiệm vụ gì?
-14. `sequence_id` ở ChatMemory khác `seq` ở Session JDBC thế nào?
-15. `event_version` trong Session Memory giúp giải quyết vấn đề gì?
-16. Vì sao một cột `sequence_id` và index đúng vẫn không loại bỏ lost updates khi hai request cùng ghi conversation?
-17. Tại sao `maxMessages=3` có thể chỉ trả hai message?
-18. Vì sao test bằng H2 có thể pass nhưng MySQL/PostgreSQL production lại lỗi dialect hoặc locking?
-19. Khi một `ToolResponseMessage` không xuất hiện trong legacy JDBC history, có luôn là lỗi SQL không?
-20. Vì sao cần capture prompt bằng fake ChatModel sau khi repository đã pass?
-21. Testcontainers cần giữ thành phần nào còn sống khi khởi động lại `ApplicationContext`?
-22. Những kiểm chứng nào phải thực hiện trước khi thêm một UNIQUE constraint trên `conversation_id, sequence_id`?
-23. Khi SQL đã đúng nhưng UI hiển thị trộn nội dung, nên kiểm tra định danh nào cho từng request/stream?
-24. Khi user bấm xóa lịch sử nhưng stream còn đang chạy, có thể có lỗi nào?
-25. Những thông tin nào nên ghi log trong lúc điều tra JDBC mà không gây rò rỉ nội dung chat?
+1. Why does a wrong model answer not by itself prove JDBC rows were sorted wrongly?
+2. In Spring AI 2.0+, which column determines message ordering in JDBC ChatMemory?
+3. Why can `timestamp` fall short for sorting when multiple messages are written in one second?
+4. When backfilling `sequence_id` across timestamp ties, is original submission order guaranteed?
+5. What data type does `JdbcChatMemoryRepository.CONVERSATION_TS` carry, and why can `Message.equals` change after a round-trip?
+6. What is the difference between `initialize-schema=embedded`, `always`, and `never`?
+7. Why shouldn't `always` be used to fix every schema error in production?
+8. What distinct responsibilities do `spring.ai.chat.memory.repository.jdbc.platform` and `JdbcChatMemoryRepositoryDialect` handle?
+9. How do you verify the exact `DataSource` used by the memory repository when multiple beans exist?
+10. When PostgreSQL reports *relation does not exist*, what else should you check besides whether the table exists?
+11. Which kinds of errors can SQLState class `42` represent?
+12. Why don't legacy JDBC ChatMemory and Session Memory 2.1 share the same tables?
+13. What roles do `AI_SESSION`, `AI_SESSION_INDEX`, and `AI_SESSION_EVENT` serve?
+14. How does `sequence_id` in ChatMemory differ from `seq` in Session JDBC?
+15. What problem does `event_version` solve in Session Memory?
+16. Why don't a valid `sequence_id` column and index eliminate lost updates when two requests write concurrently to one conversation?
+17. Why can `maxMessages=3` return only two messages?
+18. Why can H2 tests pass while production MySQL/PostgreSQL fails on dialect or locking?
+19. When a `ToolResponseMessage` is absent from legacy JDBC history, is it always a SQL bug?
+20. Why capture prompts with a fake ChatModel even after repository tests pass?
+21. Which component must Testcontainers keep running while restarting `ApplicationContext`?
+22. What checks are needed before adding a `UNIQUE` constraint on `(conversation_id, sequence_id)`?
+23. When SQL is right yet UI displays mixed content, which identifiers should be checked per request/stream?
+24. When a user clicks delete while a stream is still running, what failure can happen?
+25. Which facts should be logged during JDBC troubleshooting without leaking chat content?
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI 2.1 — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): `JdbcChatMemoryRepository`, `sequence_id`, timestamp metadata, supported dialects, schema properties, window eviction và tool message limitations.
-- [Spring AI — Upgrade Notes 2.0/2.1](https://docs.spring.io/spring-ai/reference/upgrade-notes.html): migration `sequence_id` PostgreSQL, MySQL timestamp precision, message equality thay đổi, conversation ID bắt buộc và deprecation.
-- [Spring AI 2.1 — JDBC Session Repository](https://docs.spring.io/spring-ai/reference/api/session/jdbc.html): `AI_SESSION`, `AI_SESSION_INDEX`, `AI_SESSION_EVENT`, dialects, `event_version`, schema options.
-- [Spring AI 2.1 — Session Memory](https://docs.spring.io/spring-ai/reference/api/session.html): event log, `SessionService`, active view và chuyển đổi API.
-- [Spring AI 2.1 — Session ChatClient Integration](https://docs.spring.io/spring-ai/reference/api/session/chat-client.html): `SessionMemoryAdvisor`/`SessionTurnAdvisor` và ranh giới tool/concurrency.
-- [Spring AI 2.1 — ChatClient](https://docs.spring.io/spring-ai/reference/api/chatclient.html): Advisor context, conversation IDs và cơ chế prompt.
-- [Spring Boot — Database Initialization](https://docs.spring.io/spring-boot/reference/how-to/data-initialization.html): Spring SQL initializer, Flyway/Liquibase và source of truth schema.
-- [Spring Boot — Testcontainers](https://docs.spring.io/spring-boot/reference/testing/testcontainers.html): connection details, lifecycle và integration tests.
-- [Testcontainers for Java — JDBC Databases](https://java.testcontainers.org/modules/databases/jdbc/): PostgreSQL test database và connection properties.
-- [PostgreSQL — Information Schema](https://www.postgresql.org/docs/current/information-schema.html): kiểm tra cấu trúc bảng/cột mà không chỉnh dữ liệu.
-- [PostgreSQL — Window Functions](https://www.postgresql.org/docs/current/tutorial-window.html): ý nghĩa `ROW_NUMBER`, `PARTITION BY` và `ORDER BY` trong backfill.
-
+- [Spring AI 2.1 — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): `JdbcChatMemoryRepository`, `sequence_id`, timestamp metadata, supported dialects, schema properties, window eviction, and tool message limitations.
+- [Spring AI — Upgrade Notes 2.0/2.1](https://docs.spring.io/spring-ai/reference/upgrade-notes.html): PostgreSQL `sequence_id` migration, MySQL timestamp precision, message equality changes, mandatory conversation IDs, and deprecation.
+- [Spring AI 2.1 — JDBC Session Repository](https://docs.spring.io/spring-ai/reference/api/session/jdbc.html): `AI_SESSION`, `AI_SESSION_INDEX`, `AI_SESSION_EVENT`, dialects, `event_version`, and schema options.
+- [Spring AI 2.1 — Session Memory](https://docs.spring.io/spring-ai/reference/api/session.html): event log, `SessionService`, active view, and API migration.
+- [Spring AI 2.1 — Session ChatClient Integration](https://docs.spring.io/spring-ai/reference/api/session/chat-client.html): `SessionMemoryAdvisor`/`SessionTurnAdvisor` and tool/concurrency boundaries.
+- [Spring AI 2.1 — ChatClient](https://docs.spring.io/spring-ai/reference/api/chatclient.html): Advisor context, conversation IDs, and prompt mechanics.
+- [Spring Boot — Database Initialization](https://docs.spring.io/spring-boot/reference/how-to/data-initialization.html): Spring SQL initializer, Flyway/Liquibase, and schema source of truth.
+- [Spring Boot — Testcontainers](https://docs.spring.io/spring-boot/reference/testing/testcontainers.html): connection details, lifecycle, and integration tests.
+- [Testcontainers for Java — JDBC Databases](https://java.testcontainers.org/modules/databases/jdbc/): PostgreSQL test databases and connection properties.
+- [PostgreSQL — Information Schema](https://www.postgresql.org/docs/current/information-schema.html): inspecting table/column structure without modifying data.
+- [PostgreSQL — Window Functions](https://www.postgresql.org/docs/current/tutorial-window.html): `ROW_NUMBER`, `PARTITION BY`, and `ORDER BY` semantics in backfills.

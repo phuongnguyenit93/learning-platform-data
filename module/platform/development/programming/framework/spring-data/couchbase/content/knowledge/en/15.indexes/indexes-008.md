@@ -1,55 +1,55 @@
-# Cấu hình tạo chỉ mục tự động và ranh giới với triển khai production trong Spring Data Couchbase
+# Automatic Index Creation Configuration and Production Deployment Boundaries in Spring Data Couchbase
 
-Trong giai đoạn phát triển, người học thường muốn thêm `@QueryIndexed` vào entity, khởi động ứng dụng và có ngay chỉ mục cho repository query. Spring Data Couchbase có cơ chế **tạo chỉ mục tự động từ metadata mapping** trong những phiên bản và cấu hình hỗ trợ. Tuy nhiên, khi hệ thống có nhiều instance, nhiều collection và dữ liệu lớn, việc để mỗi lần khởi động ứng dụng có khả năng yêu cầu thay đổi index sẽ ảnh hưởng đến quyền truy cập, hiệu năng, thứ tự triển khai và khả năng xử lý sự cố.
+During development, learners often want to add `@QueryIndexed` to an entity, start the application, and immediately have an index for repository queries. Spring Data Couchbase offers an **automatic index creation mechanism from mapping metadata** in supported versions and configurations. However, when a system runs multiple instances, multiple collections, and large datasets, letting every application startup potentially request index changes impacts permissions, performance, deployment ordering, and incident response.
 
-Bài thuộc chương **Chỉ mục** của module **SPRING_DATA_COUCHBASE**. Mục tiêu là thiết lập ranh giới rõ giữa **quản lý index thuận tiện ở local/test** và **quản lý index có kiểm soát trong production**, gắn với document mapping, repository, `CouchbaseTemplate`, SQL++, thiết kế bucket/scope/collection, truy vấn reactive, TTL, CAS, giao dịch và tính nhất quán.
+This lesson belongs to the **Indexes** chapter of the **SPRING_DATA_COUCHBASE** module. Its goal is to establish a clear boundary between **convenient index management in local/test** and **controlled index management in production**, tied to document mapping, repositories, `CouchbaseTemplate`, SQL++, bucket/scope/collection design, reactive queries, TTL, CAS, transactions, and consistency.
 
-Các ví dụ mô tả nguyên tắc dành cho **phiên bản Spring Data Couchbase có hỗ trợ `@QueryIndexed`, `@CompositeQueryIndex` và `autoIndexCreation()`**. Tên API, các quyền cần có và hành vi bootstrap phải được đối chiếu với **phiên bản cụ thể** của ứng dụng. Đặc biệt, không giả định có một thuộc tính Spring Boot chung cho mọi phiên bản chỉ vì thấy cờ bật trong ví dụ.
+The examples describe principles for **Spring Data Couchbase versions supporting `@QueryIndexed`, `@CompositeQueryIndex`, and `autoIndexCreation()`**. Exact API names, required privileges, and bootstrap behavior must be checked against your application's **specific version**. In particular, do not assume a single universal Spring Boot property applies across all versions just because an example shows a toggle flag.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt khai báo annotation, cấu hình tạo chỉ mục, quá trình build index và việc Query Service chọn index.
-2. Bật hoặc tắt `autoIndexCreation()` trong cấu hình Spring Data Couchbase theo môi trường được kiểm soát.
-3. Hiểu vì sao automatic index creation phù hợp với bài thực hành nhưng có rủi ro khi nhiều instance cùng khởi động trên production.
-4. Lập quy trình triển khai chỉ mục theo từng bước: thiết kế DDL, tạo, đợi sẵn sàng, kiểm tra `EXPLAIN`, chuyển truy vấn và thu hồi index cũ.
-5. Kiểm tra tên keyspace, trạng thái index, quyền, sai lệch schema, performance và tính nhất quán sau khi thay đổi.
+1. Distinguish annotation declarations, index creation configuration, the index build process, and Query Service index selection.
+2. Enable or disable `autoIndexCreation()` in Spring Data Couchbase configuration in controlled environments.
+3. Understand why automatic index creation fits hands-on exercises well yet carries risks when multiple instances start concurrently in production.
+4. Establish a step-by-step index rollout workflow: design DDL, create, wait for readiness, verify `EXPLAIN`, switch queries, and retire old indexes.
+5. Verify keyspace names, index state, permissions, schema drift, performance, and consistency after changes.
 
-## 2. Bốn trạng thái khác nhau của một chỉ mục
+## 2. Four Distinct States of an Index
 
-Điều quan trọng nhất là không gộp bốn trạng thái thành một:
+The most important rule is never to collapse these four states into one:
 
-| Trạng thái | Bằng chứng cần có | Điều **chưa** thể kết luận |
+| State | Required Evidence | What You **Cannot** Conclude Yet |
 | --- | --- | --- |
-| **Đã khai báo** | Entity có `@QueryIndexed` hoặc `@CompositeQueryIndex` | Chưa biết Couchbase đã có index |
-| **Đã yêu cầu tạo** | Cơ chế auto-index hoạt động hoặc migration phát DDL thành công | Chưa chắc index build xong |
-| **Đã sẵn sàng** | `system:indexes` cho thấy trạng thái khả dụng, thường là `online` | Chưa chắc optimizer dùng index |
-| **Đã được dùng hiệu quả** | `EXPLAIN` và metrics cho thấy index được chọn, scan/Fetch/sort phù hợp | Chưa chắc lợi ích đọc bù được chi phí ghi và vận hành |
+| **Declared** | Entity has `@QueryIndexed` or `@CompositeQueryIndex` | Do not know whether Couchbase has the index |
+| **Creation requested** | Auto-index mechanism ran or migration issued DDL successfully | Do not know if index building has finished |
+| **Ready** | `system:indexes` shows an available state, typically `online` | Not guaranteed the optimizer uses the index |
+| **Used effectively** | `EXPLAIN` and metrics confirm index selection and proper scan/`Fetch`/sort | Not guaranteed read gains outweigh write and operational costs |
 
-Vòng đời khái quát:
+Overview lifecycle:
 
 ```mermaid
 flowchart TD
-    A["Annotation trên entity hoặc file DDL"] --> B["Bật cơ chế triển khai / chạy migration"]
-    B --> C["Yêu cầu CREATE INDEX trên đúng collection"]
-    C --> D["Index Service build và đồng bộ index"]
-    D --> E["Kiểm tra state: online"]
-    E --> F["EXPLAIN trên SQL++ thực tế"]
-    F --> G["Đo scan, Fetch, Order và latency"]
-    G --> H{"Đủ hiệu năng và chi phí chấp nhận?"}
-    H -->|Có| I["Đưa vào sử dụng và giám sát"]
-    H -->|Không| J["Điều chỉnh thiết kế index / query"]
+    A["Entity annotation or DDL file"] --> B["Enable deployment mechanism / run migration"]
+    B --> C["Issue CREATE INDEX on the right collection"]
+    C --> D["Index Service builds and syncs the index"]
+    D --> E["Verify state: online"]
+    E --> F["EXPLAIN on actual SQL++"]
+    F --> G["Measure scan, Fetch, Order, and latency"]
+    G --> H{"Sufficient performance and acceptable cost?"}
+    H -->|Yes| I["Put into use and monitor"]
+    H -->|No| J["Adjust index / query design"]
     J --> C
 ```
 
-Khi repository gọi `findById(id)` với document ID đã biết, Spring Data Couchbase thường dùng KV operation: lời gọi này **không cần GSI/primary index của Query Service**. Các index trong bài phục vụ **SQL++ theo thuộc tính**, chẳng hạn `findByTenantIdAndStatus(...)` hoặc một truy vấn từ `CouchbaseTemplate`.
+When a repository calls `findById(id)` with a known document ID, Spring Data Couchbase typically uses a KV operation: that call **does not need a Query Service GSI/primary index**. The indexes in this lesson serve **property-based SQL++**, such as `findByTenantIdAndStatus(...)` or a `CouchbaseTemplate` query.
 
-## 3. Mô hình ví dụ: một collection và hai mẫu truy vấn
+## 3. Illustrative Model: One Collection and Two Query Patterns
 
-Hệ thống đơn hàng dùng:
+The order system uses:
 
-| Thành phần | Giá trị ví dụ |
+| Component | Example Value |
 | --- | --- |
 | Bucket | `commerce` |
 | Scope | `sales` |
@@ -70,17 +70,17 @@ Document:
 }
 ```
 
-`_class` minh họa discriminator của entity; cách lưu thực tế phụ thuộc cấu hình và `@TypeAlias`. `createdAt` trong ví dụ là chuỗi ISO-8601 UTC nhất quán để mô phỏng truy vấn thời gian. Nếu Java lưu `Instant` theo bộ converter khác, cần xem biểu diễn JSON thực trước khi đưa trường này vào index.
+`_class` illustrates the entity discriminator; actual storage depends on configuration and `@TypeAlias`. `createdAt` in the example is a consistent UTC ISO-8601 string simulating time-based queries. If Java stores `Instant` via another converter, inspect the actual JSON representation before indexing this field.
 
-Hai truy vấn nghiệp vụ:
+Two business queries:
 
 ```sql
--- Tìm đơn của một khách hàng
+-- Find orders for a customer
 SELECT META(o).id AS id, o.customerId, o.status
 FROM `commerce`.`sales`.`orders` AS o
 WHERE o.customerId = "C-42";
 
--- Danh sách đơn theo tenant và trạng thái, mới nhất trước
+-- List orders by tenant and status, newest first
 SELECT META(o).id AS id, o.tenantId, o.status, o.createdAt
 FROM `commerce`.`sales`.`orders` AS o
 WHERE o.tenantId = "T-A" AND o.status = "PAID"
@@ -88,11 +88,11 @@ ORDER BY o.createdAt DESC
 LIMIT 20;
 ```
 
-Chỉ mục đơn theo `customerId` và chỉ mục ghép `(tenantId, status, createdAt DESC)` là những ứng viên ban đầu. Tên collection, giá trị kiểu và các điều kiện bổ sung của Spring Data phải được xác minh trên SQL++ thực.
+A single-field index on `customerId` and a composite index `(tenantId, status, createdAt DESC)` are initial candidates. Collection name, type values, and extra Spring Data conditions must be verified against the real SQL++.
 
-## 4. Khai báo index trong model: annotation làm được những gì?
+## 4. Declaring Indexes in the Model: What Can Annotations Do?
 
-Trong Spring Data Couchbase có hỗ trợ, `@QueryIndexed` đánh dấu field cho secondary index và `@CompositeQueryIndex` khai báo index ghép trên entity. Ví dụ:
+In supported Spring Data Couchbase versions, `@QueryIndexed` marks a field for a secondary index and `@CompositeQueryIndex` declares a composite index on an entity. Example:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -123,11 +123,11 @@ public class SalesOrder {
     private String createdAt;
     private long total;
 
-    // Constructor, getter, setter được lược bỏ.
+    // Constructors, getters, and setters omitted.
 }
 ```
 
-Về mục tiêu truy vấn, chúng tương ứng gần với DDL sau:
+In query intent, they correspond roughly to this DDL:
 
 ```sql
 CREATE INDEX ix_orders_customer
@@ -139,26 +139,26 @@ ON `commerce`.`sales`.`orders`(
 );
 ```
 
-Hai câu SQL++ này chỉ minh họa **ý định** của annotation; không nên khẳng định framework luôn phát đúng chuỗi DDL hoặc tên index như minh họa. Tên và biểu thức index thực tế phải đọc từ `system:indexes` trong môi trường chạy.
+These two SQL++ statements only illustrate the **intent** of the annotations; do not assume the framework always emits these exact DDL strings or names. Actual index names and expressions must be read from `system:indexes` in the running environment.
 
-### 4.1. Annotation là mô tả, không phải migration đầy đủ
+### 4.1. Annotations Are Declarations, Not Complete Migrations
 
-`@QueryIndexed` và `@CompositeQueryIndex` hỗ trợ những cấu hình index được API trình bày. Chúng không bao quát mọi tính năng và chính sách vận hành của Index Service:
+`@QueryIndexed` and `@CompositeQueryIndex` support the index configurations exposed by the API. They do not cover all Index Service features and operational policies:
 
-- Index có điều kiện `WHERE status = "OPEN"` hoặc `WHERE _class = "salesOrder"` cần kiểm soát **predicate**; thường phù hợp với SQL++ DDL trực tiếp.
-- Index trên mảng có biểu thức `DISTINCT ARRAY ... FOR ... IN ... END`, `ALL ARRAY` hoặc `FLATTEN_KEYS` thường cần thiết kế và kiểm chứng riêng.
-- Covering index, expression index, thứ tự sắp xếp phức tạp hoặc các tùy chọn build/replica có thể đòi hỏi DDL mà annotation không diễn đạt đầy đủ.
-- Xóa, đổi tên, thay thế index cũ theo phiên bản ứng dụng **không nên suy ra** chỉ từ việc sửa annotation rồi khởi động lại.
+- Conditional indexes like `WHERE status = "OPEN"` or `WHERE _class = "salesOrder"` need **predicate** control; usually better suited to direct SQL++ DDL.
+- Array indexes with `DISTINCT ARRAY ... FOR ... IN ... END`, `ALL ARRAY`, or `FLATTEN_KEYS` usually need separate design and verification.
+- Covering indexes, expression indexes, complex sort orders, or build/replica options may require DDL that annotations cannot fully express.
+- Dropping, renaming, or replacing old indexes across application versions **should not be inferred** merely from editing annotations and restarting.
 
-Quan trọng hơn, **index do annotation tạo và index do script tạo đều là index thực trên Couchbase**. Sau khi chúng tồn tại, Query Service chọn đường truy cập theo SQL++ và kế hoạch tối ưu, không dựa trên nguồn gốc tạo index.
+More importantly, **annotation-created indexes and script-created indexes are both real indexes in Couchbase**. Once they exist, the Query Service chooses access paths based on SQL++ and optimizer plans, not on how the index was created.
 
-## 5. Bật `autoIndexCreation()` trong môi trường phù hợp
+## 5. Enabling `autoIndexCreation()` in Appropriate Environments
 
-### 5.1. Mặc định tắt và cần bật chủ động
+### 5.1. Disabled by Default and Must Be Explicitly Enabled
 
-Theo mô hình cấu hình Spring Data Couchbase có hỗ trợ, automatic index creation **không bật mặc định**. Dù entity có `@QueryIndexed`, ứng dụng chưa chắc tạo index nếu chưa bật cơ chế này.
+Under the supported Spring Data Couchbase configuration model, automatic index creation is **disabled by default**. Even when an entity has `@QueryIndexed`, the application will not create indexes unless this mechanism is enabled.
 
-Một cách thường gặp là override hook trong lớp kế thừa `AbstractCouchbaseConfiguration`:
+A common approach is overriding the hook in a class extending `AbstractCouchbaseConfiguration`:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -166,8 +166,8 @@ import org.springframework.data.couchbase.config.AbstractCouchbaseConfiguration;
 
 @Configuration
 public class CouchbaseConfig extends AbstractCouchbaseConfiguration {
-    // Các phương thức cấu hình kết nối và bucket bắt buộc
-    // của AbstractCouchbaseConfiguration được lược bỏ.
+    // Required connection and bucket configuration methods
+    // of AbstractCouchbaseConfiguration omitted.
 
     @Override
     protected boolean autoIndexCreation() {
@@ -176,13 +176,13 @@ public class CouchbaseConfig extends AbstractCouchbaseConfiguration {
 }
 ```
 
-Đây là **đoạn trích**, chưa phải cấu hình đầy đủ có thể chạy độc lập. Ứng dụng cần kết nối, thông tin xác thực, bucket và cách cấu hình repository phù hợp phiên bản đang sử dụng.
+This is an **excerpt**, not a complete runnable standalone configuration. The application needs connection details, credentials, bucket settings, and repository configuration matching its version.
 
-**Chú ý với Spring Boot:** không tạo thêm một lớp `AbstractCouchbaseConfiguration` tùy ý nếu ứng dụng đã dùng auto-configuration hoặc cấu hình Couchbase riêng. Cần xác định **lớp cấu hình thực sự được kích hoạt** và hook được hỗ trợ ở phiên bản tương ứng.
+**Note for Spring Boot:** do not arbitrarily create an extra `AbstractCouchbaseConfiguration` class if the application already uses auto-configuration or custom Couchbase config. Identify **the active configuration class** and the hook supported by your version.
 
-### 5.2. Không hardcode `true` cho mọi môi trường
+### 5.2. Do Not Hardcode `true` for All Environments
 
-Khi muốn dùng cùng mã nguồn cho local và production, có thể dùng **một cờ cấu hình do ứng dụng tự định nghĩa**:
+To share the same codebase across local and production, you can use an **application-defined configuration flag**:
 
 ```java
 import org.springframework.core.env.Environment;
@@ -206,9 +206,9 @@ public abstract class EnvironmentAwareCouchbaseConfig
 }
 ```
 
-Đây là **mẫu cho việc đọc một property tự định nghĩa**, chưa phải cấu hình khởi tạo đầy đủ. Cấu hình thực của dự án có thể áp dụng cùng ý tưởng bằng một bean hoặc lớp cấu hình khác đang điều khiển index creation. Property `app.couchbase.create-query-indexes` **không được khẳng định là property có sẵn của Spring Boot**.
+This is a **pattern for reading a custom property**, not a complete startup configuration. Your project's real configuration can apply the same idea using whichever bean or config class controls index creation. The property `app.couchbase.create-query-indexes` is **not claimed to be a built-in Spring Boot property**.
 
-Ví dụ hai cấu hình môi trường:
+Example of two environment configurations:
 
 ```yaml
 # application-local.yml
@@ -224,40 +224,40 @@ app:
     create-query-indexes: false
 ```
 
-Nếu dùng profile Spring, phải xác minh profile nào thực sự active và thứ tự ưu tiên các nguồn property. Mục tiêu là để local/test có thể chủ động tạo index, còn production dùng quy trình triển khai DDL riêng.
+When using Spring profiles, verify which profile is actually active and the property source precedence order. The goal is letting local/test proactively create indexes while production uses a dedicated DDL deployment process.
 
-### 5.3. Một nguồn cấu hình, một nguồn quản lý index
+### 5.3. One Configuration Source, One Index Management Source
 
-Trong một dự án vừa có Spring Boot auto-configuration, vừa có cấu hình Couchbase thủ công, việc thêm override không đúng chỗ có thể làm cờ không được áp dụng hoặc tạo bean trùng. Vì vậy, trước khi kết luận auto-index bật:
+In a project combining Spring Boot auto-configuration with manual Couchbase configuration, placing an override in the wrong spot can leave the flag ignored or cause duplicate beans. Before concluding auto-index is enabled:
 
-1. Xác định phiên bản Spring Data Couchbase và cách khởi tạo `CouchbaseTemplate`/repository.
-2. Tìm lớp cấu hình thực sự điều khiển mapping và index creation của ứng dụng.
-3. Xác nhận nguồn property/profile và giá trị runtime.
-4. Kiểm tra kết quả ở Couchbase, thay vì chỉ dựa vào log “application started”.
+1. Verify your Spring Data Couchbase version and how `CouchbaseTemplate`/repositories are initialized.
+2. Locate the configuration class that actually controls application mapping and index creation.
+3. Confirm property/profile sources and runtime values.
+4. Check results in Couchbase rather than relying solely on an "application started" log line.
 
-Khi production sử dụng migration SQL++, cơ chế đó nên là **nguồn quản lý index đã thống nhất**. Không để cấu hình tự tạo index của ứng dụng vô tình cạnh tranh với pipeline triển khai.
+When production uses SQL++ migrations, that mechanism should be the **single agreed source of index management**. Never let application auto-index creation accidentally compete with deployment pipelines.
 
-## 6. Những điều kiện cần trước khi tự tạo index thành công
+## 6. Prerequisites Before Auto-Index Creation Succeeds
 
-Tạo index là **thao tác trên hệ thống Couchbase**, không chỉ là tác vụ nội bộ của Spring Data. Các điều kiện thường cần gồm:
+Creating an index is a **Couchbase system operation**, not merely an internal Spring Data task. Typical prerequisites include:
 
-| Điều kiện | Nếu chưa đáp ứng thì sao? |
+| Prerequisite | What Happens If Unmet? |
 | --- | --- |
-| Kết nối được đến cụm | Ứng dụng không thể phát yêu cầu tạo index |
-| Bucket/scope/collection đúng tên và đã tồn tại | Lệnh tạo trên sai keyspace thất bại hoặc không phục vụ repository thật |
-| Có Query/Index Service và tài nguyên cho build | Việc tạo/build index có thể không hoàn thành đúng kỳ vọng |
-| Tài khoản có quyền quản lý index trên phạm vi cần thiết | Có thể nhận lỗi phân quyền khi yêu cầu DDL |
-| Entity/index metadata nằm trong phạm vi được framework xử lý | Annotation trên class không được quét có thể không tạo index |
-| Tên index không xung đột không mong muốn | DDL có thể lỗi hoặc index hiện tại khác cấu trúc mong muốn |
-| Quá trình build hoàn tất | Truy vấn chưa thể dùng index nếu chưa ở trạng thái khả dụng |
+| Cluster connectivity | Application cannot issue index creation requests |
+| Matching bucket/scope/collection exists | Creation on wrong keyspace fails or fails to serve real repositories |
+| Query/Index Service and build resources available | Index creation/build may fail to complete as expected |
+| Account has index management privileges on target scope | DDL requests may fail with authorization errors |
+| Entity/index metadata lies within framework scan scope | Annotations on unscanned classes may create no indexes |
+| Index name has no unintended collision | DDL may error or an existing index may differ from desired structure |
+| Build process completes | Queries cannot use the index until it reaches a usable state |
 
-**Phạm vi quyền:** ứng dụng đọc/ghi document có thể không cần quyền tạo index. Ngược lại, cơ chế tự tạo index cần khả năng thực hiện các thao tác DDL tương ứng. Trên production, nên phân tách **tài khoản runtime** với **tài khoản triển khai index** để giới hạn quyền và giảm rủi ro thao tác ngoài ý muốn.
+**Privilege scope:** an application reading/writing documents may not need index-creation privileges. Conversely, automatic index creation needs permission to run the corresponding DDL operations. In production, separate the **runtime account** from the **index deployment account** to restrict privileges and reduce unintended changes.
 
-### 6.1. Không đồng nhất “lệnh tạo thành công” với “index online”
+### 6.1. Do Not Equate "Create Command Succeeded" with "Index Online"
 
-Index cần thời gian để build từ dữ liệu hiện có và duy trì các mutation liên quan. Với collection lớn, việc tạo index tiêu thụ CPU, bộ nhớ, I/O và tài nguyên Index Service. Một câu lệnh DDL được chấp nhận chưa bảo đảm tất cả truy vấn đã có thể sử dụng index mới.
+Indexes need time to build over existing data and catch up with mutations. On large collections, building an index consumes CPU, memory, I/O, and Index Service resources. An accepted DDL statement does not guarantee all queries can immediately use the new index.
 
-Một query kiểm tra metadata:
+Metadata check query:
 
 ```sql
 SELECT name, state, is_primary, index_key, condition
@@ -267,11 +267,11 @@ WHERE bucket_id = "commerce"
   AND keyspace_id = "orders";
 ```
 
-Kiểm tra tên, thứ tự khóa, predicate và trạng thái `online` (hoặc trạng thái khả dụng tương đương trên phiên bản đang dùng). Nếu index chưa sẵn sàng, cần chẩn đoán build/permissions/capacity trước khi kích hoạt code phụ thuộc index.
+Inspect the name, key order, predicate, and `online` state (or equivalent available state on your version). If the index is not ready, diagnose build/permissions/capacity before enabling code that depends on it.
 
-### 6.2. Tên và ánh xạ field có thể lệch
+### 6.2. Field Names and Mappings Can Drift
 
-Ví dụ Java dùng:
+Java example using:
 
 ```java
 import org.springframework.data.couchbase.core.mapping.Field;
@@ -280,55 +280,55 @@ import org.springframework.data.couchbase.core.mapping.Field;
 private String createdAt;
 ```
 
-Khi annotation composite dùng chuỗi `"createdAt DESC"`, phải xác minh index thực có tạo trên **key JSON `created_at`** hay không. Không nên giả định mapping và chuỗi biểu thức index luôn được xử lý như nhau ở mọi phiên bản/framework.
+When a composite annotation uses the string `"createdAt DESC"`, verify whether the actual index is created on **JSON key `created_at`**. Do not assume mapping and index expression strings are resolved identically across all versions/frameworks.
 
-So sánh `index_key` từ `system:indexes` với câu SQL++ do ứng dụng thực thi. Tương tự, `@TypeAlias` có thể thay đổi giá trị `_class`, ảnh hưởng điều kiện query và partial index.
+Compare `index_key` from `system:indexes` against the SQL++ executed by the application. Similarly, `@TypeAlias` can change `_class` values, affecting query conditions and partial indexes.
 
-## 7. Vì sao tự tạo index trong production cần thận trọng?
+## 7. Why Does Auto-Index Creation Require Caution in Production?
 
-Giả sử hệ thống có 12 instance Spring Boot cùng khởi động khi triển khai. Mỗi instance có thể bắt đầu quá trình bootstrap repository và xử lý metadata chỉ mục. Khi tất cả đều có quyền DDL, những vấn đề sau cần được kiểm soát:
+Suppose 12 Spring Boot instances start up together during a deployment. Each instance may run repository bootstrap and process index metadata. When every instance holds DDL privileges, these issues must be controlled:
 
-- **Yêu cầu tạo trùng:** nhiều instance phát hiện chưa có index và cùng yêu cầu tạo. Dù hệ thống/framework có cách xử lý một số tình huống trùng, không nên mặc định quá trình đó hoàn toàn không có race hoặc không phát sinh log lỗi.
-- **Thời điểm bất định:** index có thể đang build khi phiên bản ứng dụng mới bắt đầu nhận lưu lượng truy vấn.
-- **Rủi ro năng lực cụm:** một index lớn được build trong giờ cao điểm có thể tranh tài nguyên với các query/ghi đang phục vụ người dùng.
-- **Quyền runtime quá rộng:** chỉ để tạo index lúc startup mà mọi instance luôn có quyền DDL là một quyết định cần cân nhắc.
-- **Khó kiểm soát thay đổi:** code và index thực tế có thể lệch do thay đổi annotation, bản phát hành rollback hoặc môi trường khác nhau.
-- **Khó quy trách nhiệm:** khi index được tạo bởi startup thay vì pipeline có bản ghi triển khai, việc truy vết lúc tạo và lý do thay đổi trở nên khó hơn.
+- **Duplicate creation requests:** multiple instances detect a missing index and simultaneously request creation. Even if the system/framework handles some duplicate cases, do not assume the process is completely race-free or error-log-free.
+- **Unpredictable timing:** the index may still be building when the new application version begins receiving traffic.
+- **Cluster capacity risk:** building a large index during peak hours can contend for resources with live user queries and writes.
+- **Overly broad runtime privileges:** granting DDL permissions to every runtime instance just for startup index creation is a decision requiring scrutiny.
+- **Harder change tracking:** code and actual indexes can drift due to annotation edits, release rollbacks, or environment differences.
+- **Harder accountability:** when indexes are created by app startup instead of a logged deployment pipeline, tracing when and why changes occurred becomes harder.
 
-Không phải mọi rủi ro đều chắc chắn xảy ra, nhưng chúng khiến việc biến startup thành bước migration trở nên khó vận hành ở production.
+Not every risk occurs in every setup, but together they make turning app startup into a migration step difficult to operate safely in production.
 
-### 7.1. Không nên dựa vào startup để sửa mọi loại sai lệch
+### 7.1. Do Not Rely on App Startup to Fix Every Type of Drift
 
-Hãy phân biệt:
+Distinguish these changes:
 
-| Thay đổi trong mã | Điều cần xử lý ở Couchbase |
+| Code Change | What Must Be Handled in Couchbase |
 | --- | --- |
-| Thêm annotation index mới | Cần tạo/index build và kiểm tra truy vấn |
-| Đổi thứ tự `fields` của composite index | Có thể cần index mới; không giả định index cũ được sửa ngay |
-| Đổi `name` | Có thể phát sinh index mang tên mới trong khi tên cũ vẫn tồn tại |
-| Xóa annotation | Không suy ra index đã được xóa khỏi Couchbase |
-| Đổi field JSON bằng `@Field` | Cần đánh giá lại index cũ, SQL++ và dữ liệu legacy |
-| Đổi collection/scope | Cần index trên keyspace mới; index ở keyspace cũ không theo sang |
+| Adding a new index annotation | Index creation/build and query verification |
+| Changing `fields` order in `@CompositeQueryIndex` | May need a new index; do not assume the old index is altered in-place |
+| Changing `name` | May create an index with the new name while the old one remains |
+| Removing an annotation | Does not mean the index was dropped from Couchbase |
+| Renaming a JSON field via `@Field` | Must re-evaluate old indexes, SQL++, and legacy data |
+| Changing collection/scope | Needs indexes on the new keyspace; old keyspace indexes do not move |
 
-Một quy trình migration có kiểm soát xử lý các thay đổi này rõ ràng hơn, đặc biệt khi phải duy trì nhiều phiên bản ứng dụng chạy song song.
+A controlled migration workflow handles these changes cleanly, especially when multiple application versions must run concurrently.
 
-### 7.2. Tài khoản runtime và tài khoản triển khai
+### 7.2. Runtime Account vs. Deployment Account
 
-Mô hình vận hành thường được khuyến nghị:
+Commonly recommended operational model:
 
 ```text
-Pipeline triển khai (quyền DDL được giới hạn)
-    └── tạo / build / kiểm tra index
-           └── xác nhận trạng thái online + kế hoạch truy vấn
-                 └── triển khai hoặc bật tính năng ứng dụng
-                       └── runtime account: chỉ quyền cần thiết cho đọc/ghi/query
+Deployment pipeline (restricted DDL privileges)
+    └── create / build / verify index
+           └── confirm online state + query plan
+                 └── deploy or enable application feature
+                       └── runtime account: only permissions needed for read/write/query
 ```
 
-Tên quyền cụ thể thay đổi theo cấu hình phân quyền/version Couchbase; hãy cấp đúng các privilege quản lý index trên phạm vi cần thao tác theo tài liệu của môi trường. Tránh cấp quyền quản trị toàn cụm chỉ để phục vụ một bước tạo index.
+Exact permission names vary by Couchbase RBAC configuration and version; grant only the index management privileges required on the target scope per your environment documentation. Avoid granting cluster-wide admin rights solely for an index creation step.
 
-## 8. Quy trình triển khai index cho production
+## 8. Index Rollout Workflow for Production
 
-Giả sử tính năng mới cần xem danh sách đơn hàng theo `tenantId`, `status` và `createdAt DESC`. Chỉ mục mới:
+Suppose a new feature needs an order list by `tenantId`, `status`, and `createdAt DESC`. New index:
 
 ```sql
 CREATE INDEX ix_orders_tenant_status_created_v2
@@ -339,34 +339,34 @@ ON `commerce`.`sales`.`orders`(
 );
 ```
 
-Để triển khai an toàn, có thể tiến hành theo sáu giai đoạn dưới đây.
+To roll out safely, you can follow the six phases below.
 
-### Giai đoạn 1 — Phân tích workload và lập migration
+### Phase 1 — Analyze Workload and Author Migration
 
-Trước khi tạo index, tập hợp câu SQL++ thực sự được repository/`@Query`/`CouchbaseTemplate` gửi, gồm:
+Before creating the index, collect the actual SQL++ sent by repositories/`@Query`/`CouchbaseTemplate`, including:
 
-- Predicate `WHERE`, điều kiện kiểu entity `_class`, tham số SQL++, điều kiện tenant và soft-delete.
-- `ORDER BY`, `LIMIT`, phân trang và các phép `JOIN`/`UNNEST` nếu có.
-- Projection `SELECT`: trả toàn entity hay chỉ một số trường.
-- Tần suất gọi, mục tiêu độ trễ, cardinality và tỷ lệ ghi.
+- `WHERE` predicates, `_class` entity type conditions, SQL++ parameters, tenant conditions, and soft-delete flags.
+- `ORDER BY`, `LIMIT`, pagination, and any `JOIN`/`UNNEST` clauses.
+- `SELECT` projection: full entity or selected fields only.
+- Call frequency, latency targets, cardinality, and write ratio.
 
-Chọn thứ tự khóa từ các mẫu đó. Với `tenantId = ? AND status = ? ORDER BY createdAt DESC`, index có các khóa bằng ở đầu và khóa thời gian ở sau là ứng viên. Nếu truy vấn bỏ `tenantId` hoặc chỉ lọc thời gian, index cần thiết kế/đánh giá khác.
+Derive key order from these patterns. For `tenantId = ? AND status = ? ORDER BY createdAt DESC`, an index with equality keys first and the timestamp key afterward is a strong candidate. If queries omit `tenantId` or filter only by time, design and evaluate a different index.
 
-Lưu DDL trong hệ thống quản lý thay đổi của dự án cùng lý do tạo, owner, endpoint sử dụng, ngày triển khai và cách xác nhận. Dùng tên index có chủ ý như `_v2` khi cần thay thế index cũ mà không làm gián đoạn truy vấn.
+Store the DDL in your project's change management system along with rationale, owner, target endpoints, rollout date, and verification plan. Use intentional versioning like `_v2` when replacing an old index without disrupting active queries.
 
-### Giai đoạn 2 — Thử trên dữ liệu và môi trường đại diện
+### Phase 2 — Test on Representative Data and Environments
 
-Trên staging, tạo index, đợi build hoàn tất và kiểm tra `system:indexes`. Dữ liệu thử nên có tenant lớn/nhỏ, trạng thái phổ biến/hiếm, số document và tỷ lệ cập nhật đủ gần production để đo được ảnh hưởng.
+In staging, create the index, wait for the build to complete, and check `system:indexes`. Test data should include large/small tenants, common/rare statuses, document counts, and mutation rates close enough to production to measure impact.
 
-Nếu có khác biệt đáng kể về phiên bản Couchbase, topology Index Service, quyền hoặc tính năng, kết quả staging chỉ mang tính định hướng. Cần chuẩn bị kế hoạch theo điều kiện cụm production thực tế.
+If there are substantial differences in Couchbase version, Index Service topology, permissions, or features, staging results are only directional. Plan around real production cluster conditions.
 
-### Giai đoạn 3 — Tạo index khi tải cho phép
+### Phase 3 — Create the Index When Load Permits
 
-Chạy DDL qua tài khoản/đường triển khai đã được phép. Xác định trước tài nguyên cần thiết, khung thời gian thay đổi và chỉ số cần giám sát trong lúc build. Couchbase có thể hỗ trợ cách xây dựng index trì hoãn để gom nhiều index cùng build trong các phiên bản/cấu hình phù hợp; chỉ áp dụng tùy chọn đó nếu nhóm đã kiểm tra cú pháp và giới hạn của cụm đang dùng.
+Execute DDL through the authorized deployment account/pipeline. Identify needed resources, change window, and build metrics to watch beforehand. Couchbase may support deferred index building to build multiple indexes together in supported versions/configs; only use that option after verifying syntax and limits on your cluster.
 
-Việc xây dựng index cần được theo dõi đến trạng thái khả dụng. Nếu build thất bại hoặc tài nguyên cụm vượt ngưỡng chấp nhận, xử lý tình trạng đó trước khi chuyển tính năng.
+Monitor index building until it reaches an available state. If the build fails or cluster resource usage crosses acceptable thresholds, resolve that before switching on the feature.
 
-### Giai đoạn 4 — Xác nhận kế hoạch SQL++ trước khi chuyển truy vấn
+### Phase 4 — Verify SQL++ Plans Before Switching Queries
 
 `EXPLAIN`:
 
@@ -381,58 +381,58 @@ ORDER BY o.createdAt DESC
 LIMIT 20;
 ```
 
-Tìm trong kết quả:
+Look for these in the output:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| `IndexScan` hoặc `IndexScan3` | Truy vấn đang chọn index nào? |
-| `spans` | Có giới hạn được theo hai khóa bằng không? |
-| `Fetch` | Có cần lấy JSON gốc vì projection/điều kiện chưa đủ trong index không? |
-| `Order` | Có cần sort bổ sung, hay tận dụng thứ tự index? |
-| `covers` | Các trường nào có thể được lấy từ index? |
-| `Limit` | Có đẩy giới hạn kết quả vào kế hoạch phù hợp không? |
+| `IndexScan` or `IndexScan3` | Which index is the query selecting? |
+| `spans` | Is it narrowed by both equality keys? |
+| `Fetch` | Does it need to fetch original JSON because projection/conditions are not covered? |
+| `Order` | Does it need extra sorting, or can it reuse index order? |
+| `covers` | Which fields can be read directly from the index? |
+| `Limit` | Is the result limit pushed into the plan appropriately? |
 
-Tên operator cụ thể có thể thay đổi theo phiên bản Couchbase. Trên query thực tế do Spring Data phát ra có thể có điều kiện `_class` hoặc projection khác ví dụ SQL++ viết tay; **phải chạy lại `EXPLAIN` trên câu thực tế**.
+Exact operator names can vary across Couchbase versions. On real queries emitted by Spring Data, `_class` conditions or projections may differ from hand-written SQL++ examples; **always rerun `EXPLAIN` on the real statement**.
 
-### Giai đoạn 5 — Triển khai ứng dụng theo thứ tự phụ thuộc
+### Phase 5 — Deploy the Application in Dependency Order
 
-Với tính năng chỉ chạy ổn khi index mới tồn tại, thứ tự phù hợp thường là:
+For features that only perform properly once the new index exists, the typical safe order is:
 
-1. Chuẩn bị DDL/index và kiểm tra build thành công.
-2. Xác nhận Query Service nhìn thấy index, `EXPLAIN` và các chỉ số cơ bản đạt yêu cầu.
-3. Triển khai phiên bản ứng dụng hoặc bật feature flag truy vấn mới.
-4. Theo dõi query latency, timeout, thời gian chờ, scan và tác động lên Index Service.
+1. Prepare DDL/index and verify the build completes.
+2. Confirm the Query Service sees the index, and `EXPLAIN` plus baseline metrics meet targets.
+3. Deploy the application version or enable the new query feature flag.
+4. Monitor query latency, timeouts, wait times, scans, and Index Service load.
 
-Nếu ứng dụng phải dùng index cũ trong giai đoạn chuyển tiếp, duy trì cả hai index trong một thời gian có kiểm soát. Đừng xóa chỉ mục cũ khi vẫn có phiên bản ứng dụng hoặc endpoint dùng nó.
+If older app versions must keep using the old index during rollout, maintain both indexes for a controlled transition window. Never drop the old index while any running app version or endpoint still depends on it.
 
-### Giai đoạn 6 — Thu hồi chỉ mục cũ sau khi xác minh
+### Phase 6 — Retire Old Indexes After Verification
 
-Xác định truy vấn nào còn dùng index cũ qua kế hoạch truy vấn và metrics quan sát. Chỉ khi không còn phụ thuộc, mới cân nhắc:
+Verify which queries still use the old index via execution plans and observed metrics. Only when zero dependencies remain should you consider:
 
 ```sql
--- Chỉ chạy sau khi xác minh không còn phụ thuộc:
+-- Run only after verifying no dependencies remain:
 DROP INDEX `commerce`.`sales`.`orders`.`ix_orders_old`;
 ```
 
-**Lưu ý:** Ví dụ `DROP INDEX` chỉ là thao tác mô tả vòng đời quản trị, không phải bước phải chạy trong bài thực hành. Thay đổi destructive này cần đặt trong quy trình triển khai đã phê duyệt, với kế hoạch khôi phục nếu ứng dụng còn phụ thuộc index cũ.
+**Note:** This `DROP INDEX` example illustrates lifecycle governance, not a required step in the hands-on exercise. Destructive changes belong inside an approved deployment process with a recovery plan in case an application still relies on the old index.
 
-## 9. Rollback ứng dụng không đồng nghĩa rollback index
+## 9. Application Rollback Does Not Mean Index Rollback
 
-Giả sử đã tạo index `_v2`, rồi triển khai phiên bản ứng dụng mới nhưng phải rollback code. Khi đó:
+Suppose you created `_v2`, deployed the new application release, and then had to roll back the code. In that scenario:
 
-- **Rollback code:** đưa truy vấn trở lại phiên bản cũ hoặc tắt feature flag.
-- **Rollback index:** là quyết định riêng; có thể giữ index mới tạm thời nếu không gây áp lực đáng kể, hoặc gỡ sau khi đã xác minh không còn ai dùng.
-- **Rollback dữ liệu:** nếu migration cũng đổi tên field hay định dạng document, phải có chiến lược tương thích dữ liệu; index không tự chuyển đổi JSON.
+- **Code rollback:** reverts queries to the previous version or disables the feature flag.
+- **Index rollback:** is a separate decision; you can keep the new index temporarily if it imposes negligible load, or drop it after confirming nothing uses it.
+- **Data rollback:** if the migration also renamed fields or changed document formats, you need a data compatibility strategy; indexes do not transform JSON automatically.
 
-Không tự động gỡ index mới chỉ vì rollback ứng dụng, vì phiên bản khác hoặc một báo cáo đang chạy có thể đã bắt đầu sử dụng nó. Trước khi thay index hiện hữu, xác định rõ index mới/old có thể tồn tại song song bao lâu và tiêu chí để gỡ.
+Do not automatically drop the new index just because app code rolled back, since another service version or running report might already be using it. Before replacing an existing index, define how long old and new indexes can coexist and the criteria for removal.
 
-Nếu migration tạo index thất bại, cần dừng việc bật phần code phụ thuộc index, ghi nhận lỗi và sửa DDL/capacity/permissions. Không dùng primary index làm phương án thay thế âm thầm cho một endpoint có SLA nghiêm ngặt chỉ để “query chạy được”.
+If an index migration fails, hold off enabling code that relies on it, log the failure, and fix the DDL, capacity, or permissions. Never silently fall back to a primary index on an endpoint with strict SLAs just to "make the query run."
 
-## 10. Quan hệ giữa index lifecycle và Spring Data Couchbase
+## 10. Relationship Between Index Lifecycle and Spring Data Couchbase
 
-### 10.1. Repository và `@Query`
+### 10.1. Repositories and `@Query`
 
-Repository minh họa:
+Illustrative repository:
 
 ```java
 import java.util.List;
@@ -453,125 +453,125 @@ public interface SalesOrderRepository
 }
 ```
 
-Derived query và `@Query` đều có thể dùng SQL++ để tìm theo thuộc tính. Chỉ mục do annotation tạo hay migration tạo không làm thay đổi cách SQL++ được optimizer tối ưu. `#{#n1ql.filter}` có thể đưa vào điều kiện theo loại entity; một composite index không bao phủ `_class` có thể có plan khác SQL++ minh họa.
+Both derived queries and `@Query` can use SQL++ to search by properties. Whether an index came from annotations or migrations does not change how the optimizer optimizes SQL++. `#{#n1ql.filter}` may inject an entity type condition; a composite index that does not cover `_class` may produce a different plan than illustrative SQL++.
 
-Khi chạy quá trình thay index, cần kiểm tra **cả các method repository hiện có** và truy vấn mới. Chỉ tối ưu theo một câu SQL++ viết tay có thể bỏ sót các điều kiện mapping mà Spring Data tự thêm.
+During index transitions, check **both existing repository methods** and new queries. Optimizing solely around one hand-written SQL++ statement can overlook mapping conditions injected by Spring Data.
 
 ### 10.2. `CouchbaseTemplate`
 
-`CouchbaseTemplate` được dùng khi cần query linh hoạt, projection hoặc các điều kiện phức tạp. Nếu template thực thi SQL++, nó vẫn phụ thuộc index thực tế của Query Service. Do đó quy trình migration phải bao quát cả SQL++ phát sinh từ template, không chỉ method repository.
+`CouchbaseTemplate` is used when flexible queries, projections, or complex predicates are needed. If the template executes SQL++, it still depends on real Query Service indexes. Hence, migration workflows must account for SQL++ emitted by templates as well, not just repository methods.
 
-Nếu truy vấn chọn một projection nhỏ (ví dụ ID, `status` và `createdAt`), có thể cân nhắc index bao phủ để giảm `Fetch`. Nếu template/repository trả toàn bộ entity chứa mảng lớn, index có cùng `WHERE` chưa chắc cover được `SELECT`; đo plan và dữ liệu thực tế.
+If a query selects a small projection (such as ID, `status`, and `createdAt`), consider a covering index to reduce `Fetch`. If the template/repository returns full entities containing large arrays, an index covering `WHERE` will likely still not cover `SELECT`; verify both plans and real data.
 
-### 10.3. API reactive
+### 10.3. Reactive APIs
 
-`ReactiveCouchbaseRepository` và template reactive hỗ trợ I/O bất đồng bộ và backpressure, nhưng một SQL++ query vẫn cần index thích hợp. Tự tạo index khi startup không giúp một truy vấn reactive đang quét quá nhiều index entry trở nên tối ưu.
+`ReactiveCouchbaseRepository` and reactive templates support asynchronous I/O and backpressure, yet SQL++ queries still require appropriate indexes. Auto-creating indexes on startup does not optimize a reactive query scanning too many index entries.
 
-Trong môi trường nhiều instance reactive, số truy vấn đồng thời có thể lớn: cần kiểm soát thời điểm build index, giám sát Query/Index Service và không để bootstrap tự tạo index bất ngờ ngay khi tăng số replica.
+In multi-instance reactive environments, concurrent query volume can be high: control when indexes build, monitor Query/Index Services, and prevent bootstrap from unexpectedly creating indexes during replica scale-outs.
 
-## 11. Tính nhất quán, TTL, CAS và giao dịch nằm ở đâu?
+## 11. Where Do Consistency, TTL, CAS, and Transactions Fit?
 
-### 11.1. Index online chưa đồng nghĩa truy vấn luôn thấy mutation mới nhất
+### 11.1. An Online Index Does Not Mean Queries Always See the Latest Mutation
 
-GSI được Couchbase duy trì bất đồng bộ so với thao tác KV. Sau khi `repository.save(order)` hoàn tất, SQL++ có thể tạm chưa thấy trạng thái vừa cập nhật nếu mức scan consistency không đòi hỏi chờ index bắt kịp.
+Couchbase maintains GSIs asynchronously relative to KV operations. After `repository.save(order)` completes, SQL++ may temporarily miss the updated state if scan consistency does not require waiting for the index to catch up.
 
-| Scan consistency | Ảnh hưởng thực tế |
+| Scan Consistency | Practical Impact |
 | --- | --- |
-| `NOT_BOUNDED` | Không chờ index bắt kịp mutation ở thời điểm truy vấn; thường ít chờ nhưng có thể đọc dữ liệu cũ |
-| `REQUEST_PLUS` | Đợi index bắt kịp các mutation liên quan tại thời điểm truy vấn; tính mới tốt hơn nhưng có thể tăng latency |
+| `NOT_BOUNDED` | Does not wait for indexes to catch up with mutations at query time; typically lower wait time, though results may be stale |
+| `REQUEST_PLUS` | Waits for indexes to catch up with relevant mutations at query time; fresher results, though latency may increase |
 
-Đây là vấn đề **nhất quán của truy vấn**, tách biệt với việc index đã được tạo hay build thành công. Để đọc lại chính document vừa ghi theo ID đã biết, KV `findById` là đường truy cập trực tiếp.
+This is a **query consistency** concern, separate from whether an index has been created or built successfully. To read back a just-written document by its known ID, KV `findById` is the direct path.
 
-### 11.2. TTL và cập nhật index
+### 11.2. TTL and Index Updates
 
-Document có TTL sẽ hết hạn theo chính sách vòng đời dữ liệu. Index phải được cập nhật để phản ánh insert/update/delete/expiry, nhưng annotation `@QueryIndexed` không phải cơ chế thiết lập TTL và không làm TTL nhanh hơn. Khi tự tạo nhiều index, lượng công việc duy trì có thể tăng cả lúc document được xóa/hết hạn.
+Documents with TTL expire according to data lifecycle policies. Indexes must update to reflect inserts, updates, deletes, and expirations, yet `@QueryIndexed` is not a TTL mechanism and does not speed up TTL expiration. Creating many indexes automatically also increases maintenance work when documents are deleted or expire.
 
-### 11.3. CAS và giao dịch
+### 11.3. CAS and Transactions
 
-CAS dùng để phát hiện xung đột cập nhật document; giao dịch phục vụ các nhóm thao tác cần nguyên tử theo cơ chế Couchbase. Chúng là cơ chế ghi và đảm bảo nghiệp vụ, không thay thế index SQL++.
+CAS detects concurrent document update conflicts; transactions provide atomicity across groups of operations under Couchbase's transaction protocol. They are write and business-integrity mechanisms, not replacements for SQL++ indexes.
 
-Ví dụ đơn chuyển `OPEN → PAID` có thể cần CAS để tránh ghi đè cạnh tranh. Index theo `status` phải phản ánh sự thay đổi đó và SQL++ vẫn chịu mức scan consistency. Không nên suy rằng việc tạo index tự động giải quyết lỗi nhất quán hoặc cạnh tranh cập nhật.
+For example, an `OPEN → PAID` order transition may require CAS to avoid concurrent overwrites. An index on `status` must reflect that update, and SQL++ remains subject to scan consistency. Do not assume creating an index automatically resolves consistency or write-concurrency issues.
 
-## 12. Chẩn đoán sự cố tạo index và triển khai
+## 12. Troubleshooting Index Creation and Deployment Issues
 
-| Hiện tượng | Giả thuyết cần xác minh | Hướng xử lý |
+| Symptom | Hypothesis to Verify | Resolution |
 | --- | --- | --- |
-| Có `@QueryIndexed` nhưng không có index | Cờ auto-index chưa bật trong cấu hình đang dùng, entity không được xử lý | Xác minh hook/runtime, log và `system:indexes` |
-| App báo thiếu quyền lúc tạo index | Runtime account không có quyền DDL cần thiết | Chỉ cấp quyền ở môi trường cần auto-create, hoặc chuyển DDL sang pipeline |
-| Index xuất hiện trên collection khác | Mapping scope/collection hoặc bucket không khớp | So sánh annotation, cấu hình và `system:indexes` |
-| Sau đổi `@Field`, index không dùng | Tên field JSON và index key bị lệch | Đọc `index_key` và SQL++ thực |
-| Index vừa tạo nhưng repository vẫn lỗi | Index chưa build/`online` hoặc query cần index khác | Kiểm tra trạng thái, `EXPLAIN` và predicate |
-| Nhiều instance cùng khởi động tạo log lỗi DDL | Yêu cầu tạo trùng hoặc xung đột bootstrap | Tách deployment index khỏi runtime, kiểm soát một nguồn tạo |
-| Query chạy được nhưng chậm | Index thiếu khóa dẫn đầu hoặc phải `Fetch`/`Order` nhiều | Phân tích spans, Query Profile và thiết kế lại khóa |
-| Sau rollback code, index “thừa” | Vòng đời schema và code đã tách nhau | Xác minh phụ thuộc và cleanup theo kế hoạch |
-| Index mới quá lớn, ghi chậm | Nhiều trường/biểu thức index hoặc build chiếm tài nguyên | Đo kích thước, chi phí ghi; điều chỉnh chiến lược |
-| Query trả trạng thái cũ sau `save` | GSI cập nhật bất đồng bộ và consistency mặc định | Cân nhắc `REQUEST_PLUS` hoặc đọc KV theo ID |
+| `@QueryIndexed` present, yet no index exists | Auto-index flag disabled in active config, or entity unscanned | Verify active hook/runtime, logs, and `system:indexes` |
+| App reports missing privileges when creating indexes | Runtime account lacks required DDL permissions | Grant permissions only where auto-create is intended, or move DDL to pipeline |
+| Index appears on a different collection | Scope/collection or bucket mapping mismatch | Compare annotations, config, and `system:indexes` |
+| After editing `@Field`, index goes unused | JSON field name and index key diverged | Check `index_key` and actual SQL++ |
+| Index just created, yet repository still fails | Index not built/`online` yet, or query needs a different index | Check state, `EXPLAIN`, and predicates |
+| Multiple starting instances log DDL errors | Duplicate creation requests or bootstrap conflict | Separate index deployment from runtime; enforce one creation source |
+| Query runs, yet is slow | Index lacks leading key or performs heavy `Fetch`/`Order` | Analyze spans, Query Profile, and redesign keys |
+| After code rollback, index is "left over" | Schema and code lifecycles are decoupled | Verify dependencies and clean up per plan |
+| New index is huge and writes slow down | Too many indexed fields/expressions or build resource contention | Measure size and write cost; adjust strategy |
+| Query returns stale status after `save` | Asynchronous GSI updates and default consistency | Consider `REQUEST_PLUS` or KV lookup by ID |
 
-### Chẩn đoán theo trình tự
+### Step-by-Step Diagnosis
 
-1. **Kiểm tra metadata entity và cấu hình:** có đúng annotation, hook và profile không?
-2. **Kiểm tra Couchbase:** đúng bucket/scope/collection, quyền và trạng thái Index Service không?
-3. **Kiểm tra index thật:** tên, thứ tự `index_key`, `condition` và `state` có khớp không?
-4. **Kiểm tra query thật:** derived repository/`@Query`/template thực sự gửi SQL++ nào?
-5. **Kiểm tra optimizer:** index scan, spans, fetch, sort, limit có phù hợp không?
-6. **Kiểm tra workload:** số entry quét, tỷ lệ ghi và tài nguyên cụm có đáp ứng không?
+1. **Check entity metadata and configuration:** are annotations, hooks, and profiles active as expected?
+2. **Check Couchbase:** are bucket/scope/collection, permissions, and Index Service health right?
+3. **Check the real index:** do name, `index_key` order, `condition`, and `state` match?
+4. **Check the real query:** what SQL++ do derived repositories/`@Query`/templates actually send?
+5. **Check the optimizer:** are index scan, spans, fetch, sort, and limit appropriate?
+6. **Check the workload:** can cluster resources handle scanned entry counts and write rates?
 
-Không nên sửa đồng thời quá nhiều index khi chưa xác định nguyên nhân gốc: một index “sai thứ tự” và một index “chưa online” cần các phương án xử lý rất khác nhau.
+Never modify many indexes at once before finding the root cause: a "wrong key order" index and a "not yet online" index require completely different fixes.
 
-## 13. Bài thực hành: chuyển từ auto-index local sang migration production
+## 13. Practice Exercise: Moving from Local Auto-Index to Production Migration
 
-Giả sử nhóm đang phát triển trang “Danh sách đơn theo tenant”, cần query nhanh trên `commerce.sales.orders`. Có hai nhánh thực hành: local và quy trình staging/production giả lập.
+Suppose your team is building a "Tenant Order List" page requiring fast queries on `commerce.sales.orders`. There are two practice tracks: local and simulated staging/production.
 
-### Nhánh A — Local: quan sát annotation và auto-index
+### Track A — Local: Observing Annotations and Auto-Index
 
-1. Tạo collection thử nghiệm `commerce.sales.orders` và dữ liệu đơn hàng có `tenantId`, `status`, `createdAt`.
-2. Khai báo `@CompositeQueryIndex(name = "ix_orders_tenant_status_created", fields = {"tenantId", "status", "createdAt DESC"})` trên entity.
-3. Bật `autoIndexCreation()` trong lớp cấu hình thực sự được sử dụng, chỉ cho profile local/test.
-4. Khởi động ứng dụng một lần và xem kết quả `system:indexes`; xác nhận index có đúng khóa và trạng thái.
-5. Chạy `EXPLAIN` trên SQL++ tương đương repository; kiểm tra `IndexScan`, `Fetch`, `Order`.
+1. Create a test collection `commerce.sales.orders` with order data containing `tenantId`, `status`, and `createdAt`.
+2. Declare `@CompositeQueryIndex(name = "ix_orders_tenant_status_created", fields = {"tenantId", "status", "createdAt DESC"})` on the entity.
+3. Enable `autoIndexCreation()` in the actually active configuration class, scoped strictly to local/test profiles.
+4. Start the application once and inspect `system:indexes`; confirm the index has the expected keys and state.
+5. Run `EXPLAIN` on the repository-equivalent SQL++; inspect `IndexScan`, `Fetch`, and `Order`.
 
-Quan sát thêm trường hợp bỏ điều kiện `tenantId` khỏi truy vấn: index với `tenantId` dẫn đầu có thể không còn là lựa chọn tốt. Kết luận phải dựa trên plan thực tế.
+Also test dropping the `tenantId` condition from the query: an index leading with `tenantId` may no longer be a good fit. Always base conclusions on the actual execution plan.
 
-### Nhánh B — Staging/production giả lập: quản lý index qua DDL
+### Track B — Simulated Staging/Production: Managing Indexes via DDL
 
-1. Đặt `app.couchbase.create-query-indexes: false` trong cấu hình sử dụng ở môi trường giả lập.
-2. Đưa câu DDL `CREATE INDEX` vào một migration có tên/version và mô tả phạm vi triển khai.
-3. Dùng tài khoản có quyền tạo index để chạy migration vào đúng collection.
-4. Đợi index `online` và kiểm tra `EXPLAIN` trên SQL++ thật.
-5. Sau khi index sẵn sàng, bật endpoint/tính năng mới; theo dõi Query Profile.
-6. Nếu thay thế một index cũ, xác nhận không còn query phụ thuộc trước khi lên kế hoạch gỡ.
+1. Set `app.couchbase.create-query-indexes: false` in the configuration used by the simulated environment.
+2. Put the `CREATE INDEX` DDL into a named/versioned migration describing the deployment scope.
+3. Use an account with index-creation privileges to run the migration against the target collection.
+4. Wait for the index to become `online` and verify `EXPLAIN` on the real SQL++.
+5. Once the index is ready, enable the new endpoint/feature; monitor Query Profile.
+6. If replacing an old index, verify zero queries still depend on it before scheduling removal.
 
-### Mẫu checklist phát hành một index
+### Sample Index Release Checklist
 
-| Hạng mục | Câu hỏi kiểm chứng |
+| Item | Verification Question |
 | --- | --- |
-| **DDL** | Đúng tên index, keyspace, thứ tự khóa, predicate và projection cần phục vụ? |
-| **Quyền** | Pipeline có quyền tạo/build index; runtime không mang quyền dư thừa? |
-| **Dữ liệu** | Đã xét phân bố tenant/status, kích thước và tỷ lệ mutation? |
-| **Build** | Index đạt trạng thái khả dụng, không còn lỗi build? |
-| **Query** | `EXPLAIN` trên truy vấn Spring Data thực có chọn index mong đợi? |
-| **Hiệu năng** | Có số liệu về scan, `Fetch`, `Order`, latency và chi phí ghi? |
-| **Chuyển đổi** | Có trình tự deploy tính năng sau index và giữ tương thích với code cũ? |
-| **Rollback** | Biết cách tắt truy vấn mới, giữ/gỡ index theo phụ thuộc thực tế? |
-| **Giám sát** | Có người theo dõi Index/Query Service và endpoint sau deploy? |
+| **DDL** | Are index name, keyspace, key order, predicate, and required projection accurate? |
+| **Permissions** | Does the pipeline have build/create privileges while runtime holds no excess DDL rights? |
+| **Data** | Were tenant/status distributions, sizes, and mutation rates accounted for? |
+| **Build** | Did the index reach a usable state with zero build errors? |
+| **Query** | Does `EXPLAIN` on the real Spring Data query pick the expected index? |
+| **Performance** | Do you have measurements for scan, `Fetch`, `Order`, latency, and write cost? |
+| **Rollout** | Is the feature deployed after the index while maintaining compatibility with older code? |
+| **Rollback** | Do you know how to disable the new query and keep/drop the index based on real dependencies? |
+| **Monitoring** | Is someone watching Index/Query Services and the endpoint post-deploy? |
 
-Checklist trên dùng để luyện tư duy vận hành; quy trình triển khai chính thức của tổ chức có thể thêm bước kiểm thử, phân quyền và phê duyệt phù hợp.
+This checklist trains operational thinking; an organization's formal release process may add testing, access control, and approval gates.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-1. Vì sao một entity có `@QueryIndexed` chưa chứng minh Couchbase đã tạo index?
-2. `autoIndexCreation()` bật có đồng nghĩa mọi index đã `online` trước khi ứng dụng nhận request không?
-3. Vì sao không nên giữ quyền tạo index trên mọi runtime instance của ứng dụng production chỉ để dùng annotation?
-4. Nếu sửa thứ tự `fields` trong `@CompositeQueryIndex`, vì sao cần kiểm tra index cũ và có thể cần migration mới?
-5. Làm thế nào để xác nhận index được tạo trên đúng bucket/scope/collection?
-6. Tại sao phải chạy `EXPLAIN` trên câu SQL++ thực do repository phát ra, gồm cả bộ lọc `_class`?
-7. Sau khi index mới `online`, điều gì còn cần đo trước khi tuyên bố truy vấn được tối ưu?
-8. Nêu trình tự triển khai index trước khi bật một endpoint phụ thuộc vào index đó.
-9. Khi rollback ứng dụng, tại sao không nên tự động `DROP INDEX` ngay?
-10. Vì sao chỉ mục tự tạo không thay thế TTL, CAS, giao dịch hoặc scan consistency?
+1. Why does an entity having `@QueryIndexed` not prove Couchbase has created the index?
+2. Does enabling `autoIndexCreation()` mean every index is already `online` before the application serves requests?
+3. Why shouldn't every production runtime instance retain index-creation privileges just to support annotations?
+4. If you change `fields` order in `@CompositeQueryIndex`, why must you inspect the old index and potentially author a new migration?
+5. How can you confirm an index was created on the right bucket/scope/collection?
+6. Why must you run `EXPLAIN` on the actual SQL++ emitted by the repository, including `_class` filters?
+7. Once a new index is `online`, what else must be measured before declaring the query optimized?
+8. Describe the rollout order for an index before enabling an endpoint that depends on it.
+9. During an application rollback, why shouldn't you automatically run `DROP INDEX` immediately?
+10. Why do auto-created indexes not replace TTL, CAS, transactions, or scan consistency?
 
-## 15. Kết luận
+## 15. Conclusion
 
-Spring Data Couchbase có thể hỗ trợ tạo secondary index từ annotation khi cấu hình tự tạo index được bật. Cơ chế này giúp dựng nhanh môi trường local/test và học mối quan hệ giữa entity, repository và SQL++. Tuy nhiên, **khai báo annotation, tạo index, build hoàn tất và tối ưu truy vấn là bốn trạng thái độc lập cần xác minh**.
+Spring Data Couchbase can support creating secondary indexes from annotations when automatic index creation is enabled. This mechanism speeds up local/test setup and helps learners see the relationship between entities, repositories, and SQL++. However, **annotation declaration, index creation, build completion, and query optimization are four independent states that must each be verified**.
 
-Ở production, nên quản lý index như một phần của quá trình thay đổi hệ thống: DDL được version hóa, quyền triển khai được phân tách, index được build và xác nhận trước khi bật code phụ thuộc, kế hoạch `EXPLAIN` và số liệu Query Profile được kiểm tra, index cũ chỉ được thu hồi sau khi xác minh không còn phụ thuộc. Cách tiếp cận này giúp tầng dữ liệu **SPRING_DATA_COUCHBASE** đạt hiệu năng và tính nhất quán phù hợp mà vẫn kiểm soát được chi phí vận hành.
+In production, manage indexes as part of system change control: version DDL, separate deployment permissions, build and verify indexes before enabling dependent code, inspect `EXPLAIN` plans and Query Profile metrics, and drop old indexes only after verifying zero dependencies remain. This approach helps the **SPRING_DATA_COUCHBASE** data layer achieve strong performance and consistency while keeping operational costs under control.

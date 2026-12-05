@@ -1,31 +1,31 @@
-# Kiểm thử TTL và xóa dữ liệu theo phạm vi cột hoặc partition trong Spring Data Cassandra
+# Testing TTL and Column- or Partition-Scoped Deletion in Spring Data Cassandra
 
-**TTL (time to live)** và **DELETE** đều có thể khiến dữ liệu không còn xuất hiện trong kết quả `SELECT` của Apache Cassandra, nhưng chúng không tương đương với thao tác giải phóng dữ liệu vật lý ngay lập tức. TTL được áp lên các cell được ghi, khiến chúng hết hạn sau một khoảng thời gian; DELETE tạo thông tin xóa (*tombstone*) cho phạm vi được chỉ định. Tombstone phải tồn tại đủ lâu để replica chưa nhận mutation cũ không làm dữ liệu đã xóa xuất hiện lại.
+**TTL (time to live)** and **DELETE** can both cause data to disappear from Apache Cassandra `SELECT` results, yet neither equals immediate physical disk reclamation. TTL applies to written cells, causing them to expire after a duration; DELETE writes deletion metadata (*tombstones*) for the specified scope. Tombstones must persist long enough so replicas that missed earlier mutations do not cause deleted data to reappear.
 
-Với **Spring Data Cassandra**, developer có thể gặp TTL qua `CassandraTemplate`/`CassandraOperations`, các write options, `@TimeToLive` ở những phiên bản hỗ trợ, hoặc thông qua CQL `USING TTL`. Xóa có thể diễn ra ở cấp cột, hàng, một khoảng clustering hoặc cả partition; API repository như `deleteById` chỉ có ý nghĩa khi xem đúng cấu trúc primary key của entity. Kiểm thử cần làm rõ **phạm vi biến mất của dữ liệu**, **metadata TTL/tombstone**, **sự hội tụ giữa replica** và **chi phí đọc/ghi**.
+With **Spring Data Cassandra**, developers encounter TTL via `CassandraTemplate`/`CassandraOperations`, write options, `@TimeToLive` in supporting releases, or CQL `USING TTL`. Deletions can occur at column, row, clustering-range, or entire-partition scope; repository APIs like `deleteById` only make sense when inspecting the entity's exact primary key structure. Testing must clarify **what scope disappeared**, **TTL/tombstone metadata**, **replica convergence**, and **read/write cost**.
 
-Bài thuộc chương **TTL và tombstone** của module `SPRING_DATA_CASSANDRA`. Nó kết hợp entity mapping, repository, CassandraTemplate, `CqlTemplate`, CQL/Java Driver, cách thiết kế bảng theo truy vấn, partition key, consistency, paging và kiểm soát hiệu năng trong mô hình dữ liệu phân tán.
+This lesson belongs to the **TTL and tombstones** chapter of the `SPRING_DATA_CASSANDRA` module. It combines entity mapping, repositories, `CassandraTemplate`, `CqlTemplate`, CQL/Java Driver, query-driven table design, partition keys, consistency, paging, and performance control in distributed data models.
 
-> **Nguyên tắc trọng tâm:** Khi nói “đã xóa”, hãy xác định **xóa cell, xóa row, xóa một vùng clustering hay xóa partition**. Khi nói “TTL đã hết”, hãy kiểm tra **cell nào thực sự có TTL**; không giả định toàn bộ row hoặc partition luôn hết hạn cùng lúc. Không dùng sự vắng mặt trong một lần `SELECT` làm bằng chứng rằng tombstone đã được compact và giải phóng khỏi mọi replica.
+> **Core principle:** When saying "deleted", specify **cell delete, row delete, clustering-range delete, or partition delete**. When saying "TTL expired", verify **which cells actually had a TTL**; never assume the whole row or partition expires together. Never use absence in a single `SELECT` as proof that tombstones were compacted and purged from all replicas.
 
-## 1. Mục tiêu học tập và những câu hỏi cần trả lời
+## 1. Learning Objectives and Questions to Answer
 
-Sau bài này, người học cần giải thích và thực hiện được:
+After this lesson, learners should be able to explain and implement:
 
-1. TTL áp dụng trên dữ liệu nào, bắt đầu và kết thúc như thế nào?
-2. CQL `TTL(column)` khác `WRITETIME(column)` và cột nghiệp vụ `expires_at` ở đâu?
-3. `DELETE column`, `DELETE row` và `DELETE partition` ảnh hưởng những bản ghi nào?
-4. Vì sao DELETE hoặc TTL hết hạn tạo tombstone thay vì xóa sạch ngay trên đĩa?
-5. Vì sao `gc_grace_seconds`, compaction, repair và sự cố replica liên quan đến rủi ro dữ liệu “sống lại”?
-6. Những thao tác Spring Data nào phù hợp để ghi TTL hoặc xóa đúng phạm vi?
-7. Kiểm thử tự động thế nào khi TTL phụ thuộc đồng hồ và replica có thể phản hồi không đồng thời?
-8. Làm sao đánh giá tombstone, read latency và truy vấn theo partition/clustering ở môi trường thực?
+1. Which data TTL applies to, and how it starts and ends.
+2. How CQL `TTL(column)` differs from `WRITETIME(column)` and a business `expires_at` column.
+3. Which records `DELETE column`, `DELETE row`, and `DELETE partition` affect.
+4. Why DELETE or TTL expiration creates tombstones instead of erasing disk bytes immediately.
+5. Why `gc_grace_seconds`, compaction, repair, and replica outages relate to data "resurrection" risks.
+6. Which Spring Data operations fit writing TTL or deleting at the right scope.
+7. How to write automated tests when TTL depends on clocks and replicas may not respond simultaneously.
+8. How to evaluate tombstones, read latency, and partition/clustering queries in real environments.
 
-Hai nhóm kiểm thử phải tách biệt: **kiểm thử hành vi CQL/ứng dụng** (đọc thấy hay không thấy cột/hàng/partition) và **kiểm thử vận hành phân tán** (replica, compaction, repair, storage). Một lab một node có thể chứng minh semantics cơ bản nhưng không chứng minh khả năng chịu lỗi của cluster RF=3.
+Two test categories must stay separate: **CQL/application behavior tests** (whether a column/row/partition is visible on reads) and **distributed operations tests** (replicas, compaction, repair, storage). A single-node lab proves basic semantics, not fault tolerance of an RF=3 cluster.
 
-## 2. Thiết kế bảng ví dụ có partition và clustering key rõ ràng
+## 2. Example Table with Clear Partition and Clustering Keys
 
-Hệ thống thu thập sự kiện thiết bị theo ngày. Một API cần lấy các sự kiện mới nhất của một thiết bị trong một ngày. Bảng theo truy vấn:
+A system collects device events by day. An API fetches the latest events for one device on one day. Query-driven table:
 
 ```sql
 CREATE TABLE events_by_device_day (
@@ -44,14 +44,14 @@ CREATE TABLE events_by_device_day (
 AND default_time_to_live = 0;
 ```
 
-Trong schema này:
+In this schema:
 
-- **Partition key** là cặp `(device_id, event_day)`. Một partition chứa sự kiện của một thiết bị trong một ngày.
-- **Clustering columns** là `occurred_at` và `event_id`. Chúng phân biệt hàng và tạo thứ tự thời gian trong partition.
-- **Regular columns** là `payload`, `note`, `severity`. Có thể ghi TTL hoặc xóa riêng từng cột này.
-- `default_time_to_live = 0` nghĩa là bảng **không áp TTL mặc định**; chỉ những mutation yêu cầu TTL tường minh mới hết hạn theo TTL đó.
+- **Partition key** is `(device_id, event_day)`. One partition holds one device's events for one day.
+- **Clustering columns** are `occurred_at` and `event_id`. They distinguish rows and provide time ordering inside the partition.
+- **Regular columns** are `payload`, `note`, and `severity`. Each can carry TTL or be deleted independently.
+- `default_time_to_live = 0` means the table **applies no default TTL**; only mutations specifying an explicit TTL expire on that schedule.
 
-Ví dụ đường đọc tốt:
+Example of a clean read path:
 
 ```sql
 SELECT occurred_at, event_id, payload, note, severity
@@ -61,11 +61,11 @@ WHERE device_id = ?
 LIMIT 20;
 ```
 
-Đây là truy vấn theo **đủ partition key**, dùng clustering order để lấy 20 sự kiện gần nhất. Không phải một truy vấn tổng hợp mọi thiết bị/ngày. Nếu muốn lọc `severity > 3` trên toàn bộ hệ thống, TTL hay DELETE không giúp tạo đường truy cập mới; vẫn phải thiết kế bảng hoặc công cụ tìm kiếm phù hợp.
+This query uses the **complete partition key** and clustering order to fetch the 20 newest events. It is not a cross-device/cross-day aggregation query. If you want to filter `severity > 3` cluster-wide, neither TTL nor DELETE creates that access path; you still need an appropriate table or search engine.
 
-### Hai hàng trong một partition
+### Two Rows in One Partition
 
-Trong lab, dùng ID đơn giản:
+In the lab, use simple IDs:
 
 ```text
 Partition: (device_id = D1, event_day = 2026-11-25)
@@ -85,13 +85,13 @@ Clustering row R2:
   severity    = 4
 ```
 
-Khi xóa `payload` của R1, `note` và `severity` của R1 vẫn phải còn. Khi xóa R1, R2 vẫn phải còn. Khi xóa **partition** `(D1, 2026-11-25)`, cả R1 lẫn R2 phải không còn được nhìn thấy theo semantics đọc bình thường.
+When deleting `payload` from R1, R1's `note` and `severity` must remain. When deleting R1, R2 must remain. When deleting **partition** `(D1, 2026-11-25)`, neither R1 nor R2 should remain visible under normal read semantics.
 
-## 3. TTL trong Cassandra hoạt động ở cấp cell
+## 3. TTL in Cassandra Operates at Cell Level
 
-TTL được đặt trong **giây** bằng CQL `USING TTL n` cho những mutation hỗ trợ. Thông thường, TTL áp dụng lên các cell **được mutation ấy ghi**, không tự gắn lên mọi cột của row hoặc mọi row khác trong partition.
+TTL is specified in **seconds** using CQL `USING TTL n` on supported mutations. Normally, TTL applies to cells **written by that mutation**, without automatically attaching to every column in the row or other rows in the partition.
 
-Ví dụ ghi dữ liệu ban đầu **không có TTL**:
+Example writing initial data **without TTL**:
 
 ```sql
 INSERT INTO events_by_device_day (
@@ -108,7 +108,7 @@ INSERT INTO events_by_device_day (
 );
 ```
 
-Sau đó chỉ ghi lại `payload` với TTL 60 giây:
+Then rewrite only `payload` with a 60-second TTL:
 
 ```sql
 UPDATE events_by_device_day
@@ -120,22 +120,22 @@ WHERE device_id = 11111111-1111-1111-1111-111111111111
   AND event_id = aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa1;
 ```
 
-Kết quả mong đợi:
+Expected outcome:
 
-- `payload` có TTL và sẽ hết hạn sau khoảng 60 giây theo cơ chế Cassandra.
-- `note` và `severity` **không bị gắn TTL chỉ vì chúng ở cùng row**.
-- Partition key và clustering key **không phải** các cell dữ liệu thông thường có thể đặt TTL để một “khóa tự hết hạn”.
-- Sau khi `payload` hết hạn, row vẫn có thể được đọc vì `note` và `severity` vẫn sống.
+- `payload` gets a TTL and will expire after ~60 seconds under Cassandra mechanics.
+- `note` and `severity` **do not get a TTL merely by sharing the same row**.
+- Partition keys and clustering keys are **not** regular data cells you put a TTL on so a "key self-expires".
+- After `payload` expires, the row remains readable because `note` and `severity` stay live.
 
-Điểm cuối rất quan trọng: một cột biến mất không chứng minh toàn bộ hàng đã bị xóa. Nếu một row không còn regular/static cell hoặc row liveness phù hợp, khả năng row xuất hiện sau TTL còn phụ thuộc cách mutation tạo row marker và schema; đừng tự đặt giả định “chỉ một TTL luôn xóa trọn row” khi các cell có TTL khác nhau.
+That final point is critical: one column disappearing does not prove the entire row was deleted. If a row has no regular/static cells or row liveness marker left, whether it appears after TTL depends on how mutations created row markers and schema details; never assume "one TTL always wipes the whole row" when cells have different TTLs.
 
-### TTL không phải thời điểm sự kiện
+### TTL Is Not Event Time
 
-TTL được tính theo semantics ghi và thời hạn sống do Cassandra lưu, không phải phép tự động `occurred_at + n` dựa trên ngày sự kiện. Một sự kiện đến muộn vẫn có thể tồn tại thêm 60 giây kể từ lần mutation gắn TTL. Nếu nghiệp vụ muốn retention dựa trên **thời điểm sự kiện**, cần thiết kế chính sách tính TTL/cửa sổ lưu giữ có kiểm soát, không đơn giản ghi `USING TTL 60` cho mọi sự kiện.
+TTL is evaluated from write semantics and stored expiration metadata, not automatically computed as `occurred_at + n` from the event date. A late-arriving event can still live 60 seconds from the TTL-tagged mutation. If business rules require retention anchored to **event occurrence time**, design explicit TTL calculation / retention window policies instead of blindly passing `USING TTL 60` for every event.
 
-## 4. Cú pháp USING TTL cho INSERT và UPDATE
+## 4. `USING TTL` Syntax for `INSERT` and `UPDATE`
 
-### INSERT có TTL cho những giá trị được ghi
+### `INSERT` with TTL on Written Values
 
 ```sql
 INSERT INTO events_by_device_day (
@@ -153,9 +153,9 @@ INSERT INTO events_by_device_day (
 USING TTL 120;
 ```
 
-Các regular cells được ghi trong lệnh INSERT có thể nhận TTL 120 giây. Khi cả những cell tạo khả năng nhìn thấy hàng đã hết hạn, hàng có thể không còn xuất hiện trong kết quả đọc. Để kiểm chứng, xem `TTL(payload)`, `TTL(note)` và `TTL(severity)` **trước khi hết hạn**.
+Regular cells written by this `INSERT` receive a 120-second TTL. Once all cells keeping the row visible expire, the row stops appearing in read results. To verify, inspect `TTL(payload)`, `TTL(note)`, and `TTL(severity)` **before expiration**.
 
-### UPDATE một số cột với TTL
+### `UPDATE` of Selected Columns with TTL
 
 ```sql
 UPDATE events_by_device_day
@@ -168,11 +168,11 @@ WHERE device_id = 11111111-1111-1111-1111-111111111111
   AND event_id = aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa1;
 ```
 
-`payload` và `severity` trong mutation này nhận TTL, nhưng `note` không bị ghi lại. Nếu `note` có giá trị sống, nó vẫn còn sau khi hai cell kia hết hạn.
+`payload` and `severity` in this mutation receive TTL, while `note` is not rewritten. If `note` holds a live value, it survives after the other two cells expire.
 
-### USING TTL 0 và ghi đè TTL
+### `USING TTL 0` and Overwriting TTL
 
-Với một cột đã được ghi TTL trước đó, một mutation mới với TTL 0 có thể được dùng để **ghi lại giá trị không có TTL tường minh**:
+For a column previously written with TTL, a new mutation with TTL 0 can **rewrite the value without an explicit TTL**:
 
 ```sql
 UPDATE events_by_device_day
@@ -184,13 +184,13 @@ WHERE device_id = 11111111-1111-1111-1111-111111111111
   AND event_id = aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa1;
 ```
 
-Đây **không** phải lệnh “hủy lịch hết hạn của toàn row” mà là **ghi lại** cell `payload` theo mutation mới. Với bảng có `default_time_to_live` khác 0, cần kiểm tra quy tắc tương tác giữa TTL tường minh và table default theo phiên bản Cassandra; không áp dụng máy móc ví dụ `default_time_to_live = 0` sang bảng có retention mặc định.
+This is **not** a command to "cancel expiration for the whole row", but rather **rewriting** the `payload` cell in a new mutation. On tables with non-zero `default_time_to_live`, verify interaction rules between explicit TTL and table defaults for your Cassandra version; never blindly transpose a `default_time_to_live = 0` example onto a table with default retention.
 
-**Không gắn TTL lên counter** hoặc primary-key components như một cột thường. Cassandra có giới hạn riêng về TTL với collection, static columns và từng loại mutation; cần kiểm tra CQL và hành vi được hỗ trợ của phiên bản triển khai.
+**Never attach TTL to counters** or primary-key components as if they were regular columns. Cassandra has specific TTL limitations for collections, static columns, and mutation types; verify CQL and supported behavior on your deployed version.
 
-## 5. TTL(column), WRITETIME(column) và những gì SELECT có thể chứng minh
+## 5. `TTL(column)`, `WRITETIME(column)`, and What `SELECT` Can Prove
 
-Cassandra cung cấp hàm `TTL(column)` để xem **số giây TTL còn lại** của một cell đang sống và hàm `WRITETIME(column)` để xem **write timestamp** ở độ phân giải microsecond khi được hỗ trợ.
+Cassandra offers `TTL(column)` to view **remaining TTL seconds** of a live cell, and `WRITETIME(column)` to view its **write timestamp** at microsecond resolution where supported.
 
 ```sql
 SELECT payload,
@@ -207,23 +207,23 @@ WHERE device_id = 11111111-1111-1111-1111-111111111111
   AND event_id = aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa1;
 ```
 
-Khi vừa gắn `TTL 60` cho `payload`:
+Right after setting `TTL 60` on `payload`:
 
-| Cột | `TTL(column)` kỳ vọng | Ý nghĩa |
+| Column | Expected `TTL(column)` | Meaning |
 |---|---|---|
-| `payload` | Một số dương giảm dần, thường gần 60 lúc mới ghi | Cell có expiration |
-| `note` | `null` (nếu không có TTL) | Cell được giữ không giới hạn bởi TTL |
-| `severity` | `null` nếu trước đó không có TTL; số dương nếu UPDATE đã gắn TTL | TTL phụ thuộc mutation gần nhất thắng xung đột |
+| `payload` | Counting-down positive integer, typically near 60 right after write | Cell has expiration |
+| `note` | `null` (if no TTL) | Cell is not bounded by TTL |
+| `severity` | `null` if never given TTL; positive integer if UPDATE set TTL | TTL reflects latest winning mutation |
 
-Không assert `TTL(payload) = 60` một cách cứng nhắc: giữa thời điểm ghi, mạng, coordinator và lúc SELECT, một số giây có thể đã trôi qua. Với integration test, hãy kiểm tra **`0 < TTL(payload) <= configuredTTL`** khi cell còn sống và không ghi lại.
+Never rigidly assert `TTL(payload) = 60`: between write execution, network, coordinator, and `SELECT`, seconds may elapse. In integration tests, assert **`0 < TTL(payload) <= configuredTTL`** while the cell is live and unrefreshed.
 
-Sau khi hết TTL, `payload` không còn được thấy như một cell sống; nếu các cột khác vẫn tồn tại, row vẫn có thể được trả về nhưng `payload` sẽ là null/vắng dữ liệu theo mapping. **`TTL(payload) = null` một mình không đủ chứng minh cell đã hết hạn**, vì cell không có TTL hoặc đã biến mất cũng có thể trả null; phải kiểm tra **giá trị cell và ngữ cảnh**.
+After TTL expires, `payload` stops appearing as a live cell; if other columns persist, the row still returns with `payload` as null/absent per mapping. **`TTL(payload) = null` alone does not prove the cell expired**, since non-TTL or never-written cells also return null; inspect both **cell value and context**.
 
-`WRITETIME` không phải giá trị cột `occurred_at` hay `updated_at`, và các hàm này không tạo audit history. Không dùng `WRITETIME` lên partition/clustering key hoặc các kiểu không hỗ trợ như thể mọi thuộc tính entity đều là cell regular.
+`WRITETIME` is not `occurred_at` or `updated_at`, and these functions do not build audit history. Never call `WRITETIME` on partition/clustering keys or unsupported types as if every entity property were a regular cell.
 
-## 6. Bảng có default_time_to_live: tác dụng và giới hạn
+## 6. Tables with `default_time_to_live`: Effect and Limits
 
-Cassandra cho phép đặt TTL mặc định ở **table schema**:
+Cassandra supports setting a default TTL in the **table schema**:
 
 ```sql
 CREATE TABLE events_with_retention (
@@ -236,29 +236,29 @@ CREATE TABLE events_with_retention (
 ) WITH default_time_to_live = 86400;
 ```
 
-`86400` giây bằng một ngày. Các giá trị được ghi vào bảng chịu chính sách mặc định theo semantics của server, trừ khi statement đặt TTL tường minh theo quy tắc hỗ trợ của phiên bản. Những điểm cần nhớ:
+`86400` seconds equals one day. Values written to this table inherit the default policy per server semantics unless the statement sets an explicit TTL allowed by your version. Remember:
 
-- Table default **không phải** một background job chạy `DELETE FROM ...` mỗi 24 giờ.
-- TTL ở bảng hoặc cell không có nghĩa Cassandra đã loại bỏ vật lý tất cả SSTable liên quan ngay sau hạn.
-- Một mutation mới có thể thay đổi TTL của **những cell mà nó ghi**, không tự cập nhật toàn bộ lịch sử TTL của những cột khác.
-- Sự có mặt của `default_time_to_live` không biến cột `event_day` thành dữ liệu tự xóa theo lịch ngày.
-- Đổi default TTL trên một bảng đang có dữ liệu cần đánh giá tác động với **dữ liệu cũ, dữ liệu mới, row liveness và phiên bản server**; không coi schema change là một thao tác retroactive đơn giản.
+- Table default is **not** a background job running `DELETE FROM ...` every 24 hours.
+- TTL on a table or cell does not mean Cassandra physically drops all related SSTables the instant expiration hits.
+- A new mutation changes TTL only on **the cells it writes**, without updating prior TTL history on other columns.
+- Having `default_time_to_live` does not make `event_day` auto-delete by calendar schedule.
+- Altering default TTL on an existing table requires evaluating impact on **old data, new data, row liveness, and server version**; never treat schema edits as simple retroactive updates.
 
-Không nên thử thay `default_time_to_live` của bảng production chỉ để mô phỏng hết hạn nhanh. Trong lab, dùng **bảng khác hoặc keyspace test** để so sánh TTL explicit với table default.
+Never alter `default_time_to_live` on a production table just to simulate fast expiration. In labs, use a **separate table or test keyspace** to contrast explicit TTL with table defaults.
 
-## 7. DELETE có nhiều phạm vi, không phải một lệnh đồng nhất
+## 7. `DELETE` Has Multiple Scopes, Not One Uniform Operation
 
-Cassandra có thể lưu thông tin xóa ở các mức khác nhau. Với bảng `events_by_device_day`:
+Cassandra stores deletion info at multiple granularities. For `events_by_device_day`:
 
-| Phạm vi xóa | Điều kiện khóa | Tác động logic |
+| Deletion Scope | Key Condition | Logical Effect |
 |---|---|---|
-| **Một cột (cell)** | Đủ primary key xác định row + tên regular column | Cột bị xóa; các cột khác của row có thể còn |
-| **Một row** | Đủ partition key và toàn bộ clustering key | Những cell/hàng tại clustering key ấy bị xóa |
-| **Một khoảng clustering** | Đủ partition key, điều kiện range clustering hợp lệ | Những row trong khoảng bị xóa theo range tombstone |
-| **Cả partition** | Đủ partition key, không ràng buộc clustering row riêng | Mọi row trong partition bị xóa về mặt logic |
-| **Toàn bảng** | `TRUNCATE`/`DROP TABLE` | Phạm vi lớn và semantics khác; **không phải** DELETE một partition |
+| **One column (cell)** | Complete row primary key + regular column name | Column deleted; other columns in row can survive |
+| **One row** | Full partition key and complete clustering key | Cells/row at that clustering key are deleted |
+| **Clustering range** | Full partition key + valid clustering range condition | Rows in the range deleted via range tombstone |
+| **Entire partition** | Full partition key, no single-row clustering restriction | All rows in partition logically deleted |
+| **Entire table** | `TRUNCATE`/`DROP TABLE` | Broad scope and different semantics; **not** a partition DELETE |
 
-Sơ đồ:
+Diagram:
 
 ```mermaid
 flowchart TD
@@ -267,14 +267,14 @@ flowchart TD
     B --> D["payload"]
     B --> E["note"]
     B --> F["severity"]
-    G["DELETE payload WHERE full key"] -. "Tác động cell" .-> D
-    H["DELETE WHERE full key"] -. "Tác động row" .-> B
-    I["DELETE WHERE partition key"] -. "Tác động mọi row" .-> A
+    G["DELETE payload WHERE full key"] -. "Affects cell" .-> D
+    H["DELETE WHERE full key"] -. "Affects row" .-> B
+    I["DELETE WHERE partition key"] -. "Affects all rows" .-> A
 ```
 
-**Điều kiện chính là primary key**, không phải số hàng đang xuất hiện trong kết quả SELECT. Với composite partition key `(device_id, event_day)`, chỉ cung cấp `device_id` là thiếu khóa, không phải “xóa toàn bộ ngày của thiết bị”. Nếu thật sự cần xóa lịch sử nhiều ngày, ứng dụng phải liệt kê/điều phối các bucket tương ứng hoặc thiết kế quy trình retention theo bucket.
+**Scope is determined by the primary key**, not how many rows happen to appear in `SELECT`. With composite partition key `(device_id, event_day)`, passing only `device_id` is incomplete—not "delete all days for this device". To truly erase multi-day history, the application must enumerate/coordinate matching day buckets or design bucketed retention workflows.
 
-## 8. Xóa đúng một cột, không đụng các cột còn lại
+## 8. Deleting Exactly One Column Without Touching Others
 
 CQL:
 
@@ -287,7 +287,7 @@ WHERE device_id = 11111111-1111-1111-1111-111111111111
   AND event_id = aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa1;
 ```
 
-Lệnh nhắm tới **regular column `payload` của một row**. Nếu row còn `note` và `severity`, đọc row theo full key vẫn trả các giá trị ấy:
+This targets the **regular column `payload` of one row**. If the row still has `note` and `severity`, reading by full key still returns those values:
 
 ```sql
 SELECT payload, note, severity
@@ -298,20 +298,20 @@ WHERE device_id = 11111111-1111-1111-1111-111111111111
   AND event_id = aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa1;
 ```
 
-**Kỳ vọng:** `payload` null/vắng; `note = 'important'`; `severity` vẫn bằng giá trị sống được ghi gần nhất.
+**Expected:** `payload` is null/absent; `note = 'important'`; `severity` retains its latest written live value.
 
-Một số trường hợp dễ nhầm:
+Common pitfalls:
 
-- `DELETE payload ...` là **mutation xóa**, không phải gán một chuỗi rỗng.
-- `UPDATE ... SET payload = null` trong Cassandra có thể tạo thông tin xóa thay vì lưu một Java null như giá trị bình thường; cách converter/driver xử lý null và UNSET phải được kiểm tra riêng.
-- Khi cả row chỉ có một cell sống, xóa cell ấy có thể khiến row không còn xuất hiện; nhưng đó **không** có nghĩa đã chạy partition delete.
-- `DELETE payload` không cho phép xóa primary-key column bằng cách coi nó là regular column.
+- `DELETE payload ...` is a **delete mutation**, not assigning an empty string.
+- `UPDATE ... SET payload = null` in Cassandra can create deletion metadata instead of storing Java null like a normal value; verify how converters/drivers treat `null` vs `UNSET`.
+- If a row had only one live cell left, deleting that cell may make the row vanish from reads, yet that **does not** mean a partition delete ran.
+- `DELETE payload` does not permit deleting primary-key columns as if they were regular columns.
 
-Nếu bảng có **static column**, thao tác xóa static cell có quy tắc phạm vi khóa riêng vì static cell sống ở cấp partition; không suy luận từ ví dụ regular-column ở đây. Nên xây bài test tách biệt cho static column nếu dự án sử dụng.
+If a table has **static columns**, deleting a static cell follows separate key-scope rules because static cells live at partition scope; do not extrapolate from regular-column examples here. Build dedicated tests for static columns if used.
 
-## 9. Xóa một row bằng toàn bộ primary key
+## 9. Deleting One Row Using the Complete Primary Key
 
-Với bảng có hai clustering columns:
+For a table with two clustering columns:
 
 ```sql
 DELETE FROM events_by_device_day
@@ -321,9 +321,9 @@ WHERE device_id = 11111111-1111-1111-1111-111111111111
   AND event_id = aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa1;
 ```
 
-Đây là **row delete**. Nó tác động row R1 xác định bởi cả `occurred_at` và `event_id`; **không nên làm mất** row R2 có timestamp khác, dù cùng `device_id + event_day`.
+This is a **row delete**. It targets row R1 identified by both `occurred_at` and `event_id`; it **must not remove** row R2 at a different timestamp, even within the same `device_id + event_day`.
 
-Kiểm tra bằng truy vấn một partition:
+Verify by querying the partition:
 
 ```sql
 SELECT occurred_at, event_id, payload, note, severity
@@ -332,13 +332,13 @@ WHERE device_id = 11111111-1111-1111-1111-111111111111
   AND event_day = '2026-11-25';
 ```
 
-Sau row delete, kỳ vọng R1 không còn trong kết quả bình thường, R2 vẫn có mặt nếu chưa hết TTL hoặc bị xóa trước đó.
+After row delete, expect R1 absent from normal results while R2 remains (unless expired or previously deleted).
 
-**Cảnh báo:** trong Cassandra, một `UPDATE`/`DELETE` trên primary key chưa có sẵn có thể tạo mutation/tombstone mà không báo lỗi “không tìm thấy row”. Không coi việc DELETE không ném exception là bằng chứng row trước đó đã tồn tại. Nếu nghiệp vụ yêu cầu điều kiện tồn tại, phải dùng quy trình/conditional statement thích hợp với đánh đổi LWT.
+**Warning:** in Cassandra, an `UPDATE`/`DELETE` on a non-existent primary key can write a mutation/tombstone without throwing a "row not found" error. Never treat a non-throwing DELETE as proof the row existed beforehand. If existence checks are required, use conditional statements/LWT with their associated trade-offs.
 
-## 10. Xóa cả partition bằng đúng partition key
+## 10. Deleting an Entire Partition Using the Exact Partition Key
 
-Phạm vi rộng hơn:
+Broader scope:
 
 ```sql
 DELETE FROM events_by_device_day
@@ -346,9 +346,9 @@ WHERE device_id = 11111111-1111-1111-1111-111111111111
   AND event_day = '2026-11-25';
 ```
 
-Câu lệnh xác định **một partition** theo hai thành phần partition key và không đặt điều kiện clustering cụ thể. Mọi clustering row trong partition đó sẽ bị che bởi **partition deletion marker/tombstone** theo timestamp mutation và semantics Cassandra.
+This statement specifies **one partition** via both partition key components and omits clustering constraints. Every clustering row in that partition is shadowed by a **partition deletion marker/tombstone** according to mutation timestamp and Cassandra semantics.
 
-Kiểm tra:
+Verify:
 
 ```sql
 SELECT occurred_at, event_id, payload
@@ -357,19 +357,19 @@ WHERE device_id = 11111111-1111-1111-1111-111111111111
   AND event_day = '2026-11-25';
 ```
 
-**Kỳ vọng:** không có row sống được trả về nếu không có mutation mới hơn hoặc dữ liệu bất thường. Nhưng thao tác này **không** xóa partition `(D1, 2026-11-24)` hoặc `(D2, 2026-11-25)`.
+**Expected:** zero live rows returned unless newer writes or abnormal state exist. However, this **does not** delete partitions `(D1, 2026-11-24)` or `(D2, 2026-11-25)`.
 
-Một sai lầm nghiêm trọng là nhầm lệnh xóa cả partition với việc xóa một row theo repository:
+A severe mistake is confusing a partition delete with a repository row delete:
 
-- `deleteById(new CompositeKey(...))` thường phải có **đầy đủ khóa của một row**, tùy entity mapping.
-- Muốn xóa tất cả clustering rows thuộc `device_id + event_day`, phải dùng **CQL partition delete rõ ràng** hoặc một API phù hợp đã được kiểm chứng.
-- Không để một method `deleteDay(deviceId)` bỏ qua `event_day` rồi giả định sẽ xóa đúng một ngày.
+- `deleteById(new CompositeKey(...))` generally expects **a full row's key**, per entity mapping.
+- To delete all clustering rows under `device_id + event_day`, use an **explicit CQL partition delete** or a verified equivalent API.
+- Never write a `deleteDay(deviceId)` method that omits `event_day` expecting to delete one day.
 
-**Không dùng `TRUNCATE` để xóa một partition.** `TRUNCATE events_by_device_day` tác động **toàn bảng**, và là thao tác vận hành nguy hiểm khác về phạm vi và phục hồi.
+**Never use `TRUNCATE` to delete a partition.** `TRUNCATE events_by_device_day` wipes the **entire table**, carrying vastly different operational scope and recovery risk.
 
-## 11. Xóa một khoảng clustering: range tombstone
+## 11. Deleting a Clustering Range: Range Tombstones
 
-Khi cần xóa những sự kiện cũ hơn một mốc trong **một partition xác định**, một số dạng DELETE hỗ trợ điều kiện khoảng trên clustering columns:
+When deleting events older than a cutoff within **one specific partition**, certain `DELETE` forms support range predicates on clustering columns:
 
 ```sql
 DELETE FROM events_by_device_day
@@ -378,80 +378,80 @@ WHERE device_id = 11111111-1111-1111-1111-111111111111
   AND occurred_at < '2026-11-25T09:00:00Z';
 ```
 
-Ý đồ là xóa các clustering rows trong partition ngày `2026-11-25` có `occurred_at` nhỏ hơn 09:00. Với primary key `((device_id, event_day), occurred_at, event_id)`, `occurred_at` là clustering column đầu tiên, nên range theo cột đó là một mẫu phù hợp về cấu trúc. **Khả năng hỗ trợ biến thể DELETE range và ràng buộc prefix cụ thể cần xác minh trên Cassandra version đang chạy**; không mở rộng thành một bộ lọc tùy ý trên cột thường.
+The intent is deleting clustering rows in the `2026-11-25` partition with `occurred_at` before 09:00. With `((device_id, event_day), occurred_at, event_id)`, `occurred_at` is the first clustering column, so a range on it matches the structural prefix. **Exact support for DELETE range variants and prefix rules must be verified on your running Cassandra version**; never extrapolate to arbitrary filters on regular columns.
 
-Một range tombstone có thể che phủ nhiều row mà không cần lưu từng lệnh xóa row riêng biệt. Nhưng việc đọc các partition có nhiều range tombstone vẫn có thể tốn chi phí, đặc biệt khi kết hợp TTL, compaction và số lượng SSTable lớn.
+A range tombstone can shadow many rows without storing per-row deletion markers. Still, reading partitions packed with range tombstones can be expensive, especially combined with TTLs, compaction, and many SSTables.
 
-**Phân biệt:**
+**Distinguish:**
 
-- `DELETE payload WHERE full row key`: xóa một regular cell.
-- `DELETE WHERE full row key`: xóa row.
-- `DELETE WHERE partition key + clustering range`: xóa một vùng row trong partition, nếu cú pháp hợp lệ.
-- `DELETE WHERE partition key only`: xóa toàn partition.
+- `DELETE payload WHERE full row key`: deletes one regular cell.
+- `DELETE WHERE full row key`: deletes one row.
+- `DELETE WHERE partition key + clustering range`: deletes a row slice within the partition, when valid.
+- `DELETE WHERE partition key only`: deletes the entire partition.
 
-Không dùng `ALLOW FILTERING` để “đổi” một điều kiện DELETE trái primary key thành truy vấn hợp lệ; thay vào đó, thiết kế retention theo bucket/partition rõ ràng.
+Never use `ALLOW FILTERING` to "force" an invalid primary-key `DELETE` condition; instead, model retention cleanly with buckets/partitions.
 
-## 12. Tombstone được tạo và được thu hồi như thế nào?
+## 12. How Tombstones Are Created and Reclaimed
 
-Một tombstone là thông tin ghi nhận dữ liệu đã bị xóa hoặc đã hết hạn, để replica/SSTable cũ không tự đưa dữ liệu đó trở lại trong quá trình đọc và hội tụ.
+A tombstone records deleted or expired state so older replicas/SSTables do not reintroduce old data during reads and convergence.
 
 ```mermaid
 flowchart TD
-    A["Ghi cell với TTL / DELETE"] --> B["Mutation và metadata được lưu"]
-    B --> C{"TTL hết hạn hoặc DELETE?"}
-    C -->|Có| D["Dữ liệu không còn được trả như live cell"]
-    D --> E["Tombstone vẫn tham gia đọc/hòa giải"]
-    E --> F["Repair/hội tụ replica, điều kiện compaction"]
-    F --> G{"Đủ điều kiện purge an toàn?"}
-    G -->|Chưa| E
-    G -->|Rồi| H["Compaction có thể loại bỏ tombstone & dữ liệu bị che"]
+    A["Write cell with TTL / DELETE"] --> B["Mutation and metadata persisted"]
+    B --> C{"TTL expired or DELETE?"}
+    C -->|Yes| D["Data no longer returned as live cell"]
+    D --> E["Tombstone participates in reads/reconciliation"]
+    E --> F["Repair/replica convergence, compaction conditions"]
+    F --> G{"Safe to purge?"}
+    G -->|Not yet| E
+    G -->|Yes| H["Compaction can drop tombstone & shadowed data"]
 ```
 
-Không nên hiểu sơ đồ là một timer đảm bảo sau `TTL + gc_grace_seconds` giây tombstone chắc chắn biến mất. Cassandra còn phải thỏa **điều kiện compaction, quan hệ giữa các SSTable, replica và repair**, phụ thuộc chiến lược compaction, phiên bản và cấu hình.
+Do not interpret this diagram as a timer guaranteeing tombstones vanish after `TTL + gc_grace_seconds` seconds. Cassandra must also satisfy **compaction conditions, SSTable relationships, replica states, and repair rules**, depending on compaction strategy, version, and configuration.
 
-Ví dụ một cell hết TTL nhưng vẫn còn metadata/liveness/tombstone trong SSTable. Một `SELECT` không trả cell sống **không chứng minh** không gian đĩa của cell đã được thu hồi. Dung lượng đĩa chỉ thực sự giảm hoặc được tái sử dụng sau quá trình compaction/thao tác lưu trữ thích hợp.
+For instance, an expired cell can leave metadata/liveness/tombstones inside SSTables. `SELECT` returning no live cells **does not prove** the cell's disk space was reclaimed. Disk usage drops or gets reused only after appropriate compaction/storage operations.
 
-### Tombstone không phải một loại duy nhất
+### Tombstones Come in Multiple Forms
 
-| Loại hoặc phạm vi khái niệm | Nguồn thường gặp | Ảnh hưởng |
+| Conceptual Type or Scope | Common Source | Effect |
 |---|---|---|
-| Cell tombstone | Xóa riêng một cột | Che giá trị cell cũ |
-| Row deletion marker | Xóa row theo full primary key | Che dữ liệu row tương ứng |
-| Range tombstone | Xóa một dải clustering rows | Che nhiều row theo clustering range |
-| Partition deletion marker | Xóa theo partition key, không ràng buộc clustering | Che các row thuộc partition |
-| Expiring cell / TTL tombstone | TTL kết thúc | Giá trị hết hạn bị coi là không còn sống |
+| Cell tombstone | Deleting a single column | Shadows old cell value |
+| Row deletion marker | Deleting a row by full primary key | Shadows corresponding row data |
+| Range tombstone | Deleting a clustering slice | Shadows rows across the clustering range |
+| Partition deletion marker | Deleting by partition key without clustering bounds | Shadows rows in that partition |
+| Expiring cell / TTL tombstone | TTL finishes | Expired value treated as no longer live |
 
-Chi tiết biểu diễn nội bộ khác nhau theo loại mutation/phiên bản lưu trữ. Mục tiêu của bảng là **phân biệt phạm vi logic**, không khẳng định mỗi loại luôn chiếm đúng một tombstone vật lý trong mọi SSTable.
+Internal representations vary across mutation types and storage versions. This table aims to **distinguish logical scopes**, not claim each type always equals one physical tombstone record in every SSTable.
 
-## 13. gc_grace_seconds, repair và nguy cơ zombie data
+## 13. `gc_grace_seconds`, Repair, and Zombie Data Risk
 
-Mục đích lịch sử của `gc_grace_seconds` là hỗ trợ việc giữ dấu xóa đủ lâu để replica chưa nhận DELETE có thời gian hội tụ thông qua những cơ chế như repair. Nếu xóa tombstone quá sớm, một replica cũ còn giữ giá trị sống có thể gửi lại giá trị ấy trong quá trình đồng bộ và khiến dữ liệu đã xóa xuất hiện lại — hiện tượng **zombie data**.
+The historical purpose of `gc_grace_seconds` is retaining deletion markers long enough for replicas that missed a `DELETE` to converge via mechanisms like repair. If tombstones purge too early, a stale replica holding live data can send it back during sync and cause deleted data to reappear — **zombie data**.
 
-Ví dụ:
+Example:
 
 ```text
-Replica R1: nhận DELETE state=X, giữ tombstone tại timestamp T
-Replica R2: tạm offline, còn dữ liệu state=X cũ
-R1: tombstone bị purge trước khi R2 nhận được DELETE
-R2: trở lại và trao đổi dữ liệu với R1
+Replica R1: receives DELETE state=X, holds tombstone at timestamp T
+Replica R2: temporarily offline, still holds old state=X
+R1: tombstone purges before R2 receives DELETE
+R2: rejoins and exchanges data with R1
 
-Nếu các điều kiện gây lỗi hội tụ xảy ra:
-  dữ liệu cũ từ R2 có thể tái xuất hiện.
+If convergence safeguards fail:
+  old data from R2 can reappear.
 ```
 
-**Không tự giảm `gc_grace_seconds` xuống 0 trong production** chỉ để thấy đĩa giảm nhanh. Trong một số kiến trúc, phiên bản và quy trình có điều kiện riêng cho việc quản lý tombstone, nhưng quyết định phải căn cứ vào RF, thời gian node offline, repair cadence, compaction, TTL pattern và hướng dẫn vận hành của bản Cassandra thực tế.
+**Never set `gc_grace_seconds` to 0 in production** merely to watch disk shrink faster. Certain architectures, versions, and workflows have specialized tombstone rules, yet decisions must account for RF, node outage durations, repair cadence, compaction, TTL patterns, and version-specific operations guides.
 
-Hinted handoff **không thay thế anti-entropy repair** cho mọi sự cố kéo dài. Cần lập lịch repair, xác minh trạng thái node và theo dõi tombstone trước khi thay đổi retention/garbage collection.
+Hinted handoff **does not replace anti-entropy repair** across extended outages. Schedule repairs, verify node health, and monitor tombstones before changing retention/GC settings.
 
-### Kiểm thử một node không kiểm chứng zombie
+### Single-Node Tests Cannot Prove Zombie Safety
 
-Một lab RF=1 có thể thấy `DELETE` che dữ liệu và TTL hết hạn; nó không thể chứng minh replica nào đã nhận dấu xóa hoặc repair có đủ khả năng ngăn zombie data. Kiểm thử đó cần **cluster riêng với RF > 1**, lịch node offline/repair có kiểm soát và đo đạc đúng, không gây lỗi giả trên production.
+An RF=1 lab shows `DELETE` hiding data and TTL expiring; it cannot prove which replicas received markers or whether repair prevents zombie data. That requires a **dedicated cluster with RF > 1**, controlled offline/repair drills, and proper measurements—never synthetic fault injection on production.
 
-## 14. Write timestamp, thứ tự mutation và DELETE
+## 14. Write Timestamps, Mutation Ordering, and `DELETE`
 
-Cassandra hòa giải các giá trị cạnh tranh dựa trên **write timestamp** ở độ phân giải microsecond. Khi một DELETE có timestamp cao hơn mutation trước đó, tombstone có thể che giá trị cũ. Ngược lại, một mutation hợp lệ có timestamp cao hơn sau DELETE có thể tạo dữ liệu sống trở lại.
+Cassandra reconciles competing values via **write timestamps** at microsecond precision. When a `DELETE` carries a higher timestamp than an earlier mutation, its tombstone shadows the old value. Conversely, a valid newer mutation with an even higher timestamp after `DELETE` makes data live again.
 
-Ví dụ chỉ làm trong lab:
+Lab-only example:
 
 ```sql
 UPDATE events_by_device_day
@@ -470,42 +470,42 @@ WHERE device_id = 11111111-1111-1111-1111-111111111111
   AND event_id = aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa1;
 ```
 
-Sau DELETE, một bản ghi note mới có timestamp `1760000000000150` (thấp hơn tombstone) không nên thắng. **Thứ tự request đến coordinator không phải thứ tự nghiệp vụ tuyệt đối.**
+After `DELETE`, a new `note` write with timestamp `1760000000000150` (lower than the tombstone) must not win. **Request arrival order at the coordinator is not an absolute business ordering.**
 
-**Lưu ý cực kỳ quan trọng cho lab:** Khi đã dùng `USING TIMESTAMP` cố định, không trộn ngẫu nhiên với writes do driver tạo timestamp hiện tại, rồi dự đoán kết quả dựa trên thời điểm chạy. Nếu timestamp thủ công thấp hơn giá trị trước đó, mutation “mới chạy” có thể không được thấy. Các ca test timestamp nên tạo bảng/keyspace riêng hoặc dùng khóa hoàn toàn mới và chọn một quy tắc timestamp nhất quán.
+**Crucial lab note:** Once using fixed `USING TIMESTAMP` values, never mix them randomly with driver-generated wall-clock timestamps and expect run order to dictate results. If a manual timestamp is lower than a prior value, a "newly executed" mutation stays invisible. Timestamp tests should use dedicated tables/keyspaces or fresh keys with one consistent timestamp rule.
 
-TTL và timestamp giải quyết hai việc khác nhau:
+TTL and timestamps solve two different problems:
 
-- **TTL** xác định khi nào cell hết hạn theo semantics expiration.
-- **Write timestamp** quyết định giá trị nào được giữ khi có mutation cạnh tranh.
+- **TTL** decides when a cell expires under expiration semantics.
+- **Write timestamp** decides which value wins under competing mutations.
 
-Một cell đã hết TTL không tự trở thành “trạng thái dữ liệu trước đó”; TTL không làm hồi sinh phiên bản cũ dưới cell. Nếu cần lưu lịch sử, hãy thiết kế bảng event/history riêng.
+An expired cell never reverts to "the previous data state"; TTL does not resurrect older versions underneath a cell. If history tracking is needed, design a dedicated event/history table.
 
-## 15. Consistency và tính đúng đắn của kiểm thử TTL/DELETE
+## 15. Consistency and Correctness of TTL/DELETE Tests
 
-Cùng một DELETE hoặc TTL update có thể được quan sát khác nhau nếu read/write dùng CL quá yếu trong lúc replica chưa hội tụ.
+The same `DELETE` or TTL update can be observed differently if reads/writes use overly weak CL before replicas converge.
 
-| Bối cảnh | Điều cần biết |
+| Context | What to Know |
 |---|---|
-| Write `LOCAL_ONE`, read `LOCAL_ONE` ngay | Có thể không thấy mutation mới nếu read chọn replica chưa nhận ghi |
-| Write `LOCAL_QUORUM`, read `LOCAL_QUORUM` trong cùng DC RF=3 | Có giao nhau về tập replica dưới những giả định phù hợp; vẫn cần xét timestamp, concurrency |
-| Read ở DC2 sau write local tại DC1 | Không suy ra data đã hội tụ ở DC2 ngay |
-| Cluster RF=1 | Không thể mô phỏng quorum hoặc replica lag |
-| Đọc qua nhiều trang trong một partition | Paging state không phải snapshot bất biến của dữ liệu |
+| Write `LOCAL_ONE`, read `LOCAL_ONE` right away | May miss new mutation if read hits an un-updated replica |
+| Write `LOCAL_QUORUM`, read `LOCAL_QUORUM` in same RF=3 DC | Replica sets overlap under healthy assumptions; still account for timestamps and concurrency |
+| Read in DC2 right after local write in DC1 | Do not assume DC2 converged instantaneously |
+| RF=1 cluster | Cannot simulate quorum or replica lag |
+| Reading across pages in one partition | Paging state is not an immutable data snapshot |
 
-**TTL test chỉ dùng `SELECT` một lần ngay sau write ở CL=ONE rất dễ báo false negative.** Nếu đang test semantics của TTL, hãy:
+**A TTL test doing one `SELECT` right after a CL=ONE write easily yields false negatives.** When testing TTL semantics:
 
-1. Xác định keyspace/RF và chọn CL phù hợp mục tiêu.
-2. Ghi bằng một mutation có key cố định, verify giá trị được đọc thấy trước khi đợi TTL.
-3. Dùng polling với deadline thay vì một giấc ngủ cố định ngắn.
-4. Kiểm tra kết quả sau expiry, phân biệt cell biến mất với row/partition biến mất.
-5. Khi cần, đo trace/replica convergence trong lab nhiều node riêng.
+1. Check keyspace/RF and pick CL fitting the test objective.
+2. Write with fixed keys and verify the value is readable before waiting for TTL.
+3. Use bounded polling with a deadline instead of a short fixed sleep.
+4. Check post-expiry outcomes, distinguishing column disappearance from row/partition disappearance.
+5. When needed, verify tracing/replica convergence in a dedicated multi-node lab.
 
-Không mặc định `LOCAL_QUORUM` làm TTL mạnh hơn hoặc tombstone được purge nhanh hơn; CL xác định điều kiện phản hồi, không chạy compaction thay bạn.
+Never assume `LOCAL_QUORUM` makes TTL expire faster or tombstones purge sooner; CL controls response rules, not compaction.
 
-## 16. Spring Data Cassandra: mô hình entity và composite key
+## 16. Spring Data Cassandra: Entity and Composite Key Model
 
-Mapping bảng ví dụ sang Java:
+Mapping the example table to Java:
 
 ```java
 import java.io.Serializable;
@@ -537,7 +537,7 @@ public class DeviceEventKey implements Serializable {
         type = PrimaryKeyType.CLUSTERED, ordering = Ordering.DESCENDING)
     private UUID eventId;
 
-    // Constructor, getters/setters, equals/hashCode theo key semantics.
+    // Constructor, getters/setters, equals/hashCode per key semantics.
 }
 ```
 
@@ -563,11 +563,11 @@ public class DeviceEvent {
     @Column("severity")
     private Integer severity;
 
-    // Constructor, getter/setter; chú ý field null khi update.
+    // Constructor, getters/setters; watch null fields on updates.
 }
 ```
 
-Một repository với ID đúng kiểu composite key:
+A repository typed with the composite key ID:
 
 ```java
 import org.springframework.data.cassandra.repository.CassandraRepository;
@@ -577,31 +577,31 @@ public interface DeviceEventRepository
 }
 ```
 
-**Hệ quả quan trọng:** `deleteById(DeviceEventKey)` nhắm vào **một row**, vì key class chứa **cả partition key và clustering columns**. Nó không phải API để xóa mọi row của `deviceId + eventDay`.
+**Important consequence:** `deleteById(DeviceEventKey)` targets **one row**, because the key class includes **both partition key and clustering columns**. It is not an API to delete every row for `deviceId + eventDay`.
 
-Các lớp Java được rút gọn có chủ đích để nhấn vào mapping; khi đưa vào project, cần constructor và accessor phù hợp mapping framework, `equals/hashCode` cho key và test round-trip. Với bảng thực tế dùng static columns hoặc UDT, phạm vi mutation/TTL có những chi tiết riêng cần kiểm tra thêm.
+These Java classes are intentionally condensed to highlight mapping; in real projects, provide constructors and accessors matching the mapping framework, `equals/hashCode` on keys, and round-trip tests. For real tables using static columns or UDTs, mutation/TTL scopes have additional details requiring verification.
 
-## 17. Spring Data write options, @TimeToLive và những giới hạn phiên bản
+## 17. Spring Data Write Options, `@TimeToLive`, and Version Limits
 
-Spring Data Cassandra có các API hỗ trợ cấu hình TTL cho mutation được mapping. Các đường sử dụng thường gặp gồm:
+Spring Data Cassandra provides APIs to configure TTL for mapped mutations. Common write paths include:
 
-| Đường ghi | Vai trò | Cần lưu ý |
+| Write Path | Role | Things to Watch |
 |---|---|---|
-| `CassandraOperations.insert(entity)` | Ghi entity, dùng các default theo mapping/driver | Không mặc định mọi field luôn có TTL |
-| `InsertOptions` | TTL và các tùy chọn insert theo phiên bản hỗ trợ | TTL áp dụng cho các cell được insert |
-| `UpdateOptions` | Tùy chọn update theo API hỗ trợ | Không tự biến update toàn entity thành update một cột |
-| `@TimeToLive` | Metadata TTL trên một thuộc tính của entity ở bản Spring Data hỗ trợ | Cần kiểm tra annotation/property type và write behavior cụ thể |
-| `CqlOperations` / `CqlTemplate` | Thực thi CQL có `USING TTL ?` rõ ràng | Phù hợp khi muốn chỉ ghi một hoặc vài cột |
-| `CqlSession` | Prepared/bound statement ở Java Driver | Kiểm soát CQL, TTL, consistency, paging và timeout |
+| `CassandraOperations.insert(entity)` | Inserts entity using mapping/driver defaults | Does not automatically attach TTL to all fields |
+| `InsertOptions` | TTL and insert options in supported versions | TTL applies to inserted cells |
+| `UpdateOptions` | Update options in supported APIs | Does not automatically turn whole-entity updates into single-column updates |
+| `@TimeToLive` | TTL metadata on an entity property in supporting Spring Data versions | Verify annotation/property types and exact write behavior |
+| `CqlOperations` / `CqlTemplate` | Executes explicit CQL with `USING TTL ?` | Ideal when writing only one or a few columns |
+| `CqlSession` | Prepared/bound statements in Java Driver | Full control over CQL, TTL, consistency, paging, and timeouts |
 
-Một ví dụ ý đồ dùng builder cho insert trong các bản hỗ trợ:
+Example intent using the insert builder in supporting releases:
 
 ```java
 import java.time.Duration;
 import org.springframework.data.cassandra.core.CassandraOperations;
 import org.springframework.data.cassandra.core.InsertOptions;
 
-// Kiểm tra đúng builder/overload của Spring Data Cassandra đang dùng.
+// Verify exact builder/overloads for your Spring Data Cassandra version.
 InsertOptions options = InsertOptions.builder()
     .ttl(Duration.ofSeconds(120))
     .build();
@@ -609,24 +609,24 @@ InsertOptions options = InsertOptions.builder()
 operations.insert(event, options);
 ```
 
-`event` là một `DeviceEvent` hoàn chỉnh có khóa hợp lệ. **Đoạn này chủ yếu minh họa điểm cấu hình TTL ở tầng entity**; cú pháp/overload phải được đối chiếu Javadoc của phiên bản thư viện thực tế. Không đoán rằng một cách ghi entity có TTL bằng `InsertOptions` sẽ chỉ đặt TTL lên `payload`: entity có thể chứa nhiều regular columns và converter có thể ghi nhiều giá trị.
+`event` is a complete `DeviceEvent` with a valid key. **This mainly illustrates entity-level TTL configuration**; verify exact syntax/overloads in the Javadoc of your project's library version. Never assume inserting an entity with `InsertOptions` sets TTL only on `payload`: the entity has multiple regular columns and the converter may write multiple values.
 
-Khi yêu cầu “chỉ `payload` có TTL, `note` phải giữ”, dùng một lệnh `UPDATE ... USING TTL ? SET payload = ? WHERE full-key` sẽ rõ hơn.
+When requirements say "only `payload` gets TTL while `note` persists", an explicit `UPDATE ... USING TTL ? SET payload = ? WHERE full-key` is much clearer.
 
-### Vì sao null và UNSET là chi tiết dễ gây lỗi?
+### Why Null and `UNSET` Are Common Pitfalls
 
-Nếu entity có `payload = null` và service gọi `save(entity)` hoặc `update(entity)`, hành vi SQL/CQL sinh ra phụ thuộc mapping, converter và quy tắc xử lý null/unset. Cassandra phân biệt:
+If an entity has `payload = null` and a service calls `save(entity)` or `update(entity)`, the emitted SQL/CQL depends on mapping, converters, and null/unset rules. Cassandra distinguishes:
 
-- **NULL**: có thể tạo mutation xóa cell/tombstone.
-- **UNSET**: thường có ý nghĩa “không ghi cột này” ở những statement/driver phiên bản hỗ trợ.
+- **NULL**: can emit a cell deletion/tombstone mutation.
+- **UNSET**: typically means "do not write this column" in supporting statements/driver versions.
 
-Không suy ra rằng “field null nghĩa là để nguyên cột” khi chưa kiểm tra. Với bảng có TTL và tombstone, một update toàn entity không chủ ý có thể làm tăng tombstones hoặc ghi đè TTL của các cột khác. Cần chọn update đúng cột và có integration test trên version thực.
+Never assume "a null field means leave the column untouched" without verifying. On tables with TTLs and tombstones, an unintended whole-entity update can inflate tombstones or overwrite TTLs on unrelated columns. Prefer column-targeted updates verified with integration tests on your actual version.
 
-## 18. CqlOperations: API rõ ràng cho xóa cột và partition
+## 18. `CqlOperations`: Explicit API for Column and Partition Deletion
 
-`CqlOperations` nằm ở lớp CQL của Spring Data Cassandra (implementation thông dụng là `CqlTemplate`), phù hợp khi thao tác theo **phạm vi khóa CQL cụ thể** thay vì mơ hồ ở mức mapped entity.
+`CqlOperations` sits at Spring Data Cassandra's CQL layer (commonly implemented by `CqlTemplate`), fitting operations scoped by **exact CQL keys** rather than ambiguous mapped-entity saves.
 
-Một DAO ví dụ:
+Example DAO:
 
 ```java
 import java.time.Instant;
@@ -690,15 +690,15 @@ public class EventMaintenanceDao {
 }
 ```
 
-Ví dụ dùng overload `CqlOperations.execute(String, Object... args)` trên các phiên bản hỗ trợ: Spring có thể prepare/bind các tham số; cần đối chiếu Javadoc đúng dependency. Các biến `deviceId`, `day`, `occurredAt`, `eventId` phải được validate và thuộc phạm vi dữ liệu actor có quyền thao tác.
+This uses `CqlOperations.execute(String, Object... args)` in supporting versions: Spring prepares/binds arguments; verify Javadoc for your dependency. Validate `deviceId`, `day`, `occurredAt`, and `eventId` and authorize actor ownership.
 
-**Ba method xóa có phạm vi rất khác nhau** dù cùng bắt đầu bằng `DELETE`. Đặc biệt `deleteDayPartition` là một thao tác phá hủy toàn bộ sự kiện của một thiết bị trong một ngày; không nên công khai như endpoint thường chỉ cần xóa một event.
+**These three delete methods have vastly different scopes** even though all start with `DELETE`. In particular, `deleteDayPartition` wipes all events for a device on an entire day; never expose it alongside ordinary single-event delete endpoints.
 
-**Idempotency:** gọi lại một DELETE với cùng khóa thường có thể chấp nhận ở mức logic “không còn dữ liệu”, nhưng mỗi lần mutation mới có thể mang timestamp mới và tạo thêm thông tin xóa. Với retry sau timeout, cần chính sách ID và timestamp phù hợp, không chỉ giả định mọi DELETE luôn không có tác dụng phụ.
+**Idempotency:** re-executing a `DELETE` with the same key is typically acceptable logically ("data remains absent"), yet each new mutation can carry a fresh timestamp and emit extra deletion state. For post-timeout retries, define clear ID and timestamp policies rather than assuming every `DELETE` is completely side-effect-free.
 
-## 19. Java Driver prepared statements và một bài test tích hợp có polling
+## 19. Java Driver Prepared Statements and a Polling Integration Test
 
-Với Java Driver 4.x, có thể prepare trước mẫu CQL:
+With Java Driver 4.x, pre-prepare CQL templates:
 
 ```java
 import java.time.Instant;
@@ -748,11 +748,11 @@ public final class TtlDriverDao {
 }
 ```
 
-Đây là DAO minh họa, giả định đã có một row chứa `note = 'important'` **không TTL** và có khóa đúng. Phương thức `payloadHasExpired` chứng minh một trường hợp cụ thể: cell payload không còn sống trong khi note vẫn còn. Nó **không** phân biệt được “payload chưa từng có” với “payload đã hết hạn” nếu không có bước xác minh dữ liệu **trước** khi đợi.
+This illustrative DAO assumes an existing row holding `note = 'important'` **without TTL** at the matching key. `payloadHasExpired` checks one specific condition: `payload` is no longer live while `note` survives. It **cannot** distinguish "payload never existed" from "payload expired" unless data was verified **before** waiting.
 
-### Integration test tránh sleep cố định
+### Integration Tests Should Avoid Fixed Sleeps
 
-Nếu dự án có thư viện Awaitility và Cassandra test riêng, mẫu tư duy:
+If your project uses Awaitility and a dedicated Cassandra test instance, follow this pattern:
 
 ```java
 import static org.awaitility.Awaitility.await;
@@ -763,36 +763,36 @@ import org.junit.jupiter.api.Test;
 
 @Test
 void onlyPayloadExpiresAndNoteSurvives() {
-    // Setup: seed row có note="important", không TTL và payload="initial".
-    // verify row trước khi update, sử dụng full primary key.
+    // Setup: seed row with note="important" (no TTL) and payload="initial".
+    // Verify row before update, using full primary key.
 
     dao.setPayload(12, "temporary", deviceId, day, occurredAt, eventId);
 
-    // Trước khi hết hạn phải xác nhận payload thật sự được ghi.
+    // Before expiration, confirm payload was actually written.
     assertEquals("temporary", readPayloadByFullKey());
 
     await()
         .atMost(Duration.ofSeconds(45))
         .pollInterval(Duration.ofSeconds(1))
         .untilAsserted(() -> {
-            // readPayloadByFullKey() nên trả null khi cell hết TTL.
+            // readPayloadByFullKey() should return null once cell TTL expires.
             assertEquals(null, readPayloadByFullKey());
             assertEquals("important", readNoteByFullKey());
         });
 }
 ```
 
-Đây là **khung test**: cần đặt bên trong một test class thực tế, khai báo `dao`/`deviceId`/`day`/`occurredAt`/`eventId` và các helper, seed dữ liệu và có dependency Awaitility. Không coi đoạn rút gọn là file Java chạy độc lập.
+This is a **test skeleton**: place it inside an actual test class declaring `dao`/`deviceId`/`day`/`occurredAt`/`eventId` and helpers, seeding data, with Awaitility on the classpath. Do not treat this excerpt as a standalone runnable Java file.
 
-Tại sao dùng polling? TTL có độ phân giải theo giây và timing thực phụ thuộc lúc mutation được nhận, node clock và network. Một `Thread.sleep(12_000)` rồi assert ngay có thể tạo test flakiness. Polling có deadline, kết quả trước/sau rõ ràng sẽ bền hơn khi chạy CI.
+Why poll? TTL has second-level granularity, and exact expiry depends on write receipt time, node clocks, and network latency. Doing `Thread.sleep(12_000)` then asserting immediately causes flaky tests. Bounded-deadline polling with clear before/after checks holds up much better in CI.
 
-**Đừng dùng TTL quá ngắn** như 1 giây cho integration test có startup và request overhead biến động lớn; giá trị 10–30 giây thường giúp bài test dễ quan sát hơn, dù thời lượng chạy dài hơn.
+**Avoid overly short TTLs** like 1 second in integration tests with variable startup and request overhead; 10–30 seconds makes behavior reliably observable despite slightly longer test duration.
 
-## 20. Bài lab: kiểm chứng riêng TTL, DELETE cell, row, partition
+## 20. Lab: Independently Verifying TTL, Cell Delete, Row Delete, and Partition Delete
 
-Chỉ thực hành trên **keyspace lab có thể xóa**, không sử dụng keyspace production hoặc keyspace dùng chung. Để tránh test ảnh hưởng lẫn nhau, **mỗi ca phải dùng ID hoặc partition mới**, thay vì ghi lại vào khóa từng nhận tombstone timestamp cao từ ca trước.
+Practice only in a **disposable lab keyspace**—never in production or shared keyspaces. To keep tests from interfering with one another, **each test case must use fresh IDs or partitions**, rather than rewriting keys carrying high tombstone timestamps from earlier runs.
 
-### 20.1. Chuẩn bị keyspace và bảng
+### 20.1. Preparing the Keyspace and Table
 
 ```sql
 CREATE KEYSPACE IF NOT EXISTS ttl_lab
@@ -817,15 +817,15 @@ CREATE TABLE IF NOT EXISTS ttl_lab.events_by_device_day (
 AND default_time_to_live = 0;
 ```
 
-`dc1` và RF=1 chỉ là cấu hình cho Cassandra test một node nếu node thực có DC tên `dc1`. Trong cluster RF>1, đặt RF phù hợp topology, replication strategy và consistency đã lựa chọn. **Không bật các schema action mang tính phá hủy** như `RECREATE_DROP_UNUSED` trên keyspace có dữ liệu ngoài lab.
+`dc1` and RF=1 are only for a single-node Cassandra test instance whose DC is named `dc1`. On RF>1 clusters, set RF to match topology, replication strategy, and chosen consistency. **Never enable destructive schema actions** like `RECREATE_DROP_UNUSED` on keyspaces holding non-lab data.
 
-Để các câu query tiếp theo ngắn, chọn keyspace trong cqlsh:
+To keep subsequent queries short, select the keyspace in `cqlsh`:
 
 ```sql
 USE ttl_lab;
 ```
 
-### 20.2. Seed hai hàng trong cùng partition
+### 20.2. Seed Two Rows in the Same Partition
 
 ```sql
 INSERT INTO events_by_device_day (
@@ -851,7 +851,7 @@ INSERT INTO events_by_device_day (
 );
 ```
 
-Kiểm tra có đúng hai hàng:
+Verify both rows exist:
 
 ```sql
 SELECT occurred_at, event_id, payload, note, severity
@@ -860,9 +860,9 @@ WHERE device_id = 11111111-1111-1111-1111-111111111111
   AND event_day = '2026-11-25';
 ```
 
-**Kỳ vọng:** R1 và R2 cùng thuộc partition ngày, theo clustering order mới nhất trước. Nếu đã chạy lab trước đó cùng ID thì trạng thái có thể khác vì dữ liệu/tombstone cũ; hãy làm sạch **đúng keyspace lab** và dùng ID mới để có baseline đáng tin cậy.
+**Expected:** R1 and R2 share the daily partition, ordered newest first by clustering order. If you ran earlier labs with the same IDs, old data/tombstones can alter state; clean **only the lab keyspace** and use fresh IDs for a reliable baseline.
 
-### 20.3. Ca TTL chỉ một cột
+### 20.3. Single-Column TTL Case
 
 ```sql
 UPDATE events_by_device_day
@@ -874,7 +874,7 @@ WHERE device_id = 11111111-1111-1111-1111-111111111111
   AND event_id = aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa1;
 ```
 
-Ngay sau khi ghi, đọc:
+Immediately after writing, read:
 
 ```sql
 SELECT payload, TTL(payload) AS payload_ttl_s,
@@ -886,13 +886,13 @@ WHERE device_id = 11111111-1111-1111-1111-111111111111
   AND event_id = aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa1;
 ```
 
-**Kỳ vọng trước hạn:** `payload = 'temporary-r1'`, `payload_ttl_s` dương, `note = 'important-r1'` và `note_ttl_s = null`.
+**Expected before expiration:** `payload = 'temporary-r1'`, `payload_ttl_s` is positive, `note = 'important-r1'`, and `note_ttl_s = null`.
 
-Sau khi đã quá 30 giây và quá trình đọc thấy expiration, chạy lại cùng SELECT. **Kỳ vọng:** `payload` null, nhưng `note` và `severity` vẫn còn, R1 vẫn có thể đọc được. Không cần đợi compaction để kiểm chứng logical expiry.
+After 30 seconds pass and reads reflect expiration, re-run the same `SELECT`. **Expected:** `payload` is null, while `note` and `severity` persist and R1 remains readable. You do not need to wait for compaction to verify logical expiry.
 
-### 20.4. Ca DELETE chỉ một cột
+### 20.4. Single-Column `DELETE` Case
 
-Trong **một row mới hoặc sau khi seed lại một test độc lập**:
+On a **fresh row or after re-seeding an isolated test**:
 
 ```sql
 DELETE note
@@ -903,7 +903,7 @@ WHERE device_id = 11111111-1111-1111-1111-111111111111
   AND event_id = aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa2;
 ```
 
-Đọc R2:
+Read R2:
 
 ```sql
 SELECT payload, note, severity
@@ -914,9 +914,9 @@ WHERE device_id = 11111111-1111-1111-1111-111111111111
   AND event_id = aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa2;
 ```
 
-**Kỳ vọng:** `note` không còn; `payload` và `severity` của R2 không bị xóa chỉ vì chúng nằm trong cùng row.
+**Expected:** `note` is gone; R2's `payload` and `severity` are not deleted just because they sit in the same row.
 
-### 20.5. Ca DELETE một row
+### 20.5. Single-Row `DELETE` Case
 
 ```sql
 DELETE FROM events_by_device_day
@@ -926,9 +926,9 @@ WHERE device_id = 11111111-1111-1111-1111-111111111111
   AND event_id = aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa1;
 ```
 
-Kiểm tra cả partition: **R1 biến mất, R2 vẫn còn** (nếu R2 chưa bị xóa). Không dùng `DELETE payload` để mô phỏng row delete.
+Check the whole partition: **R1 vanishes, R2 remains** (assuming R2 wasn't deleted). Never use `DELETE payload` to simulate a row delete.
 
-### 20.6. Ca DELETE cả partition
+### 20.6. Full-Partition `DELETE` Case
 
 ```sql
 DELETE FROM events_by_device_day
@@ -936,130 +936,130 @@ WHERE device_id = 11111111-1111-1111-1111-111111111111
   AND event_day = '2026-11-25';
 ```
 
-Sau lệnh này, truy vấn partition mục 20.2 phải không còn row sống. Hãy thử seed **một partition khác** như `(D1, 2026-11-26)` hoặc `(D2, 2026-11-25)` và xác minh nó **không bị tác động**. Đây là bước quan trọng để phát hiện nhầm phạm vi DELETE.
+After this statement, querying the partition from Section 20.2 must return zero live rows. Seed **another partition** such as `(D1, 2026-11-26)` or `(D2, 2026-11-25)` and verify it is **unaffected**. This step is vital for catching accidental DELETE scope bugs.
 
-### Bảng kỳ vọng tóm tắt
+### Summary Expectation Table
 
-| Thao tác | R1.payload | R1.note | R2 |
+| Operation | R1.payload | R1.note | R2 |
 |---|---|---|---|
-| Sau seed | `initial-r1` | `important-r1` | Còn nguyên |
-| TTL 30 chỉ cho R1.payload, trước hạn | `temporary-r1` | `important-r1` | Còn nguyên |
-| TTL hết, chưa xóa khác | null | `important-r1` | Còn nguyên |
-| DELETE R2.note | Như trạng thái TTL hiện tại | `important-r1` | R2 còn nhưng note null |
-| DELETE toàn R1 | Không còn row R1 | Không còn row R1 | R2 còn |
-| DELETE partition | Không còn row R1 | Không còn row R1 | Không còn row R2 |
+| After seed | `initial-r1` | `important-r1` | Intact |
+| TTL 30 only on R1.payload, pre-expiry | `temporary-r1` | `important-r1` | Intact |
+| TTL expired, no other deletes | null | `important-r1` | Intact |
+| DELETE R2.note | Per current TTL state | `important-r1` | R2 survives with note null |
+| DELETE entire R1 | Row R1 gone | Row R1 gone | R2 survives |
+| DELETE partition | Row R1 gone | Row R1 gone | Row R2 gone |
 
-Dòng mô tả phụ thuộc **thứ tự thao tác lab** ở trên. Với test tự động, nên dùng key riêng cho mỗi case để không bị ảnh hưởng từ timing TTL, tombstone timestamp hoặc test khác.
+These rows depend on the **sequence of lab steps** above. In automated tests, give each case its own keys so TTL timing, tombstone timestamps, and other tests never interfere.
 
-## 21. Negative tests: phải kiểm tra cả những gì không được phép
+## 21. Negative Tests: Also Verify What Must Be Disallowed
 
-Ngoài kiểm thử “xóa thành công”, cần test những yêu cầu có thể làm mất dữ liệu ngoài ý muốn:
+Beyond "successful deletion", test requests that could accidentally destroy data:
 
-1. **Thiếu một thành phần composite partition key:** chỉ có `device_id`, không có `event_day`; ứng dụng không được âm thầm xóa mọi ngày.
-2. **Thiếu clustering key khi định xóa một row:** service nhận `event_id` nhưng không có `occurred_at`; không được đổi sang xóa partition để “cho chạy”.
-3. **Thiếu authorization:** user không sở hữu `device_id`; câu DELETE phải bị chặn trước tầng Cassandra.
-4. **TTL âm/bằng 0/quá lớn:** API có hợp đồng rõ, không âm thầm biến thành “xóa ngay” hay “lưu vĩnh viễn” nếu đó không phải ý định.
-5. **Row không tồn tại:** DELETE có thể không trả lỗi; cần semantics nghiệp vụ riêng nếu API phân biệt 404 và xóa idempotent.
-6. **Ghi đè sau tombstone:** mutation mới có timestamp thấp hơn dấu xóa không làm cell sống lại.
-7. **TTL không áp lên cột còn lại:** kiểm tra `TTL(note)` null và `note` vẫn đọc được.
-8. **Thao tác trên nhiều bucket:** xóa một `event_day` không xóa ngày kế cận.
-9. **Retry sau timeout:** kiểm tra không chuyển nhầm từ column delete sang partition delete.
-10. **Bảng production:** cấm tự dùng `TRUNCATE`/`DROP TABLE` thay DELETE theo khóa.
+1. **Missing composite partition key component:** only `device_id` provided, missing `event_day`; the app must never silently wipe all days.
+2. **Missing clustering key when deleting one row:** service receives `event_id` without `occurred_at`; never fall back to deleting the partition just to "make it run".
+3. **Missing authorization:** user does not own `device_id`; `DELETE` must be blocked before reaching Cassandra.
+4. **Negative / zero / huge TTL:** API enforces clear contracts rather than silently turning them into "delete now" or "keep forever" unintentionally.
+5. **Non-existent row:** `DELETE` may return no error; enforce explicit business semantics if the API distinguishes 404 from idempotent delete.
+6. **Overwrite after tombstone:** a newer mutation with a lower timestamp than the deletion marker must not resurrect the cell.
+7. **TTL does not leak to sibling columns:** verify `TTL(note)` is null and `note` remains readable.
+8. **Multi-bucket isolation:** deleting one `event_day` does not touch adjacent days.
+9. **Retry after timeout:** verify retries never accidentally widen from column delete to partition delete.
+10. **Production tables:** forbid using `TRUNCATE`/`DROP TABLE` in place of keyed deletes.
 
-Khi test lỗi CQL hoặc input sai, hãy xác định lỗi nằm ở **validation tầng service**, **binding/mapping**, **quy tắc primary key của Cassandra** hay **consistency/replica**. Không chỉ assert một thông báo exception dạng chuỗi dễ thay đổi theo phiên bản.
+When testing CQL errors or bad input, identify whether failure belongs to **service validation**, **binding/mapping**, **Cassandra primary-key rules**, or **consistency/replicas**. Never assert brittle exception text that varies across versions.
 
-## 22. Tombstone ảnh hưởng paging và hiệu năng như thế nào?
+## 22. How Do Tombstones Affect Paging and Performance?
 
-Một truy vấn có `LIMIT 20` chỉ yêu cầu **tối đa 20 live rows**, chứ không hứa Cassandra chỉ xem 20 entry vật lý trong memtable/SSTable. Nếu hàng ngàn row đã hết TTL hoặc bị DELETE xen giữa các row đang sống, Cassandra có thể phải đọc nhiều tombstone để tìm đủ 20 row hợp lệ.
+A query with `LIMIT 20` requests **at most 20 live rows**, not a promise Cassandra checks only 20 physical entries in memtables/SSTables. If thousands of expired or deleted rows sit interleaved with live rows, Cassandra may traverse many tombstones to find 20 valid rows.
 
-Ví dụ partition ngày có 100.000 sự kiện nhưng 99% `payload` đã hết TTL và phần lớn row không còn dữ liệu sống. Một query đọc 20 row mới nhất có thể phát sinh chi phí đáng kể do:
+For example, a daily partition holds 100,000 events, yet 99% of `payload` values expired and most rows hold no live data. Reading the 20 latest rows can incur significant cost from:
 
-- Nhiều SSTable chứa các phiên bản cell/tombstone khác nhau.
-- Tombstone range/row/partition cần được áp trong quá trình đọc.
-- TTL áp không đồng nhất khiến row vẫn còn sống nhờ một cell, dù phần lớn dữ liệu đã hết hạn.
-- Compaction chưa thu hồi dữ liệu bị che.
-- Hot partition hoặc nhiều request cùng đọc một bucket lớn.
+- Multiple SSTables containing differing cell/tombstone versions.
+- Range/row/partition tombstones applied during reads.
+- Non-uniform TTLs keeping rows alive via one remaining cell even though most data expired.
+- Uncompacted shadowed data.
+- Hot partitions or heavy concurrent reads on one large bucket.
 
-Các biện pháp thiết kế thường quan trọng hơn việc chỉ thay `LIMIT`:
+Design measures matter far more than tweaking `LIMIT`:
 
-| Vấn đề | Hướng giải quyết |
+| Problem | Direction |
 |---|---|
-| Partition quá rộng | Bucket theo ngày/giờ hoặc shard hợp lý; giới hạn khối lượng mỗi partition |
-| TTL nhiều và đồng loạt | Đánh giá retention pattern, write amplification và compaction strategy |
-| Cần xóa cả ngày | Thiết kế partition theo ngày để DELETE có phạm vi rõ |
-| Nhiều range tombstones | Tránh dồn quá nhiều xóa khoảng vào các partition cực lớn |
-| Dữ liệu cũ tồn lưu lâu | Vận hành compaction/repair và theo dõi tombstone |
-| Đọc mọi partition | Thiết kế bảng theo access pattern; không lạm dụng `ALLOW FILTERING` |
-| Danh sách dài | Dùng paging state/page size đúng cơ chế, giới hạn response |
-| Xóa/TTL trên nhiều projection | Xây quy trình đồng bộ, reconciliation và quan sát riêng |
+| Overly wide partition | Bucket by day/hour or shard appropriately; cap partition size |
+| Heavy simultaneous TTLs | Evaluate retention patterns, write amplification, and compaction strategy |
+| Need to delete whole days | Partition by day so DELETE has an exact scope |
+| Excessive range tombstones | Avoid piling range deletes into giant partitions |
+| Stale data lingering long | Manage compaction/repair and monitor tombstones |
+| Scanning all partitions | Design tables around access patterns; avoid `ALLOW FILTERING` |
+| Long lists | Use proper paging state/page sizes and cap responses |
+| Deletions/TTLs across projections | Build dedicated sync, reconciliation, and monitoring |
 
-Compaction strategy như TWCS có thể phù hợp một số workload dữ liệu time-series với TTL, nhưng yêu cầu cửa sổ thời gian, cách dữ liệu đến muộn và timestamp phải được kiểm chứng kỹ. Không chỉ bật một strategy vì thấy nhiều tombstone.
+Compaction strategies like TWCS can fit certain TTL-enabled time-series workloads, yet time windows, late-arrival handling, and timestamps must be carefully validated. Never enable a strategy solely because you see many tombstones.
 
-## 23. Quan sát hệ thống: những chỉ số cần thu thập
+## 23. System Observability: Metrics to Collect
 
-Để biết DELETE/TTL gây tải thực tế ra sao, dùng công cụ vận hành của phiên bản Cassandra và driver đang chạy:
+To see the real load imposed by DELETE/TTL, use tools matching your running Cassandra and driver versions:
 
-- **Read latency p50/p95/p99** theo table, statement và partition key hotspot (không log dữ liệu nhạy cảm).
-- **Tombstones scanned per read** và warning/failure do tombstone threshold nếu Cassandra có metric/log tương ứng.
-- **SSTable count, compaction pending, disk usage, live/total space** để hiểu chưa thu hồi vật lý.
-- **Partition size** và số clustering rows, đặc biệt với partition nóng.
-- **Node up/down, hinted handoff, repair status** khi RF>1.
-- **Write latency, timeout, retry** cho mutation TTL/DELETE.
-- **TTLs thực tế của live cells**, được kiểm chứng có chọn lọc bằng `TTL(column)`.
+- **Read latency p50/p95/p99** by table, statement, and partition-key hotspots (without logging sensitive data).
+- **Tombstones scanned per read** and tombstone-threshold warnings/failures if exposed by Cassandra metrics/logs.
+- **SSTable counts, pending compactions, disk usage, live/total space** to understand uncollected physical storage.
+- **Partition sizes** and clustering row counts, especially for hot partitions.
+- **Node up/down, hinted handoff, repair status** when RF>1.
+- **Write latency, timeouts, retries** on TTL/DELETE mutations.
+- **Actual TTLs on live cells**, selectively verified via `TTL(column)`.
 
-Các lệnh như `nodetool tablestats`, `nodetool compactionstats`, metrics của Cassandra/Prometheus và log server có thể giúp theo dõi; cú pháp/metric cụ thể tùy phiên bản, **không nhất thiết có một cột “số tombstone đang tồn tại” chính xác từ một query CQL đơn giản**.
+Commands like `nodetool tablestats`, `nodetool compactionstats`, Cassandra/Prometheus metrics, and server logs aid monitoring; exact syntax/metrics vary by version, and **there is rarely an exact "live tombstone count" column from a simple CQL query**.
 
-Đừng chạy `COUNT(*)` toàn bảng hoặc scan một lượng lớn partition trên production để “đếm tombstones”. Không dùng `DESCRIBE TABLE` làm bằng chứng storage đã compact; lệnh đó chỉ xem schema.
+Never run full-table `COUNT(*)` or scan huge numbers of partitions in production to "count tombstones". Never use `DESCRIBE TABLE` as proof storage compacted—it shows schema only.
 
-## 24. Một số hiểu nhầm điển hình
+## 24. Typical Misconceptions
 
-| Nhận định | Đúng hay sai? | Giải thích |
+| Claim | True or False? | Explanation |
 |---|---|---|
-| “TTL 30 nghĩa là xóa cả partition sau 30 giây.” | **Sai** | TTL gắn với những cell được mutation ghi |
-| “TTL(column) trả null là chắc chắn vừa hết hạn.” | **Sai** | Cell không có TTL hoặc không tồn tại cũng có thể null |
-| “DELETE một cột xóa luôn mọi cột của row.” | **Sai** | Cell deletion có phạm vi riêng |
-| “DELETE theo partition key chỉ xóa row mới nhất.” | **Sai** | Nhắm tới toàn partition |
-| “deleteById(compositeKey) là xóa cả partition.” | **Sai** | Key gồm clustering columns biểu diễn một row |
-| “Sau DELETE, disk space giảm ngay.” | **Sai** | Tombstone, SSTable và compaction có lifecycle riêng |
-| “LIMIT 20 luôn chỉ cần đọc 20 giá trị vật lý.” | **Sai** | Có thể phải vượt tombstone mới tìm đủ live rows |
-| “Giảm gc_grace_seconds về 0 luôn tốt hơn.” | **Sai** | Có rủi ro zombie khi replica không hội tụ |
-| “Consistency QUORUM làm TTL hết hạn sớm hơn.” | **Sai** | CL và TTL giải quyết hai chuyện khác nhau |
-| “Một lần SELECT rỗng chứng minh mọi replica đã xóa sạch.” | **Sai** | Logical read không chứng minh purge vật lý |
-| “Update entity với null luôn giữ nguyên column trong DB.” | **Sai** | Cần kiểm tra NULL/UNSET và converter |
-| “DELETE không lỗi nghĩa là row trước đó có tồn tại.” | **Sai** | Cassandra mutation không mặc định báo missing row |
-| “Row delete và TRUNCATE có phạm vi như nhau.” | **Sai** | TRUNCATE tác động toàn table |
-| “TTL hết hạn tự làm sống lại phiên bản cell trước đó.” | **Sai** | TTL không phải version stack để undo |
+| "TTL 30 deletes the whole partition after 30 seconds." | **False** | TTL attaches to cells written by the mutation |
+| "`TTL(column)` returning null proves it just expired." | **False** | Non-TTL or non-existent cells also return null |
+| "Deleting one column deletes every column in the row." | **False** | Cell deletion has its own scope |
+| "Deleting by partition key deletes only the newest row." | **False** | Targets the entire partition |
+| "`deleteById(compositeKey)` deletes the entire partition." | **False** | Key includes clustering columns representing one row |
+| "After DELETE, disk usage drops immediately." | **False** | Tombstones, SSTables, and compaction have their own lifecycles |
+| "`LIMIT 20` always reads at most 20 physical values." | **False** | May traverse many tombstones to find 20 live rows |
+| "Lowering `gc_grace_seconds` to 0 is always better." | **False** | Risks zombie data if replicas fail to converge |
+| "`QUORUM` consistency makes TTL expire sooner." | **False** | CL and TTL solve two unrelated problems |
+| "One empty `SELECT` proves every replica wiped everything." | **False** | Logical reads do not prove physical purging |
+| "Updating an entity with null always keeps the DB column." | **False** | Must check NULL/UNSET and converters |
+| "A DELETE without errors means the row existed beforehand." | **False** | Cassandra mutations do not report missing rows by default |
+| "Row delete and `TRUNCATE` share the same scope." | **False** | `TRUNCATE` wipes the entire table |
+| "TTL expiration restores the cell's previous version." | **False** | TTL is not a version stack with undo |
 
-## 25. Checklist trước khi triển khai tính năng TTL hoặc xóa dữ liệu
+## 25. Checklist Before Shipping TTL or Data-Deletion Features
 
-1. **Access pattern:** bảng có partition key/clustering key phù hợp thao tác cần xóa không?
-2. **Phạm vi chính xác:** cell, row, range hay partition; method/API có tên thể hiện đúng phạm vi?
-3. **Authorization:** actor có quyền thao tác đúng thiết bị/tenant/bucket không?
-4. **TTL ở đâu:** table default, InsertOptions, UpdateOptions, annotation hay CQL tường minh?
-5. **Cột còn lại:** có cell nào phải tồn tại lâu hơn không; đã test TTL riêng từng cột?
-6. **Thời gian:** TTL tính bằng giây; dùng polling test, tránh assert thời điểm hết hạn đúng tuyệt đối.
-7. **Writetime:** có hiểu sự cạnh tranh giữa ghi mới, xóa và mutation với timestamp cao/thấp?
-8. **Null/UNSET:** mapper có gây tombstone ngoài dự kiến khi ghi entity thiếu field?
-9. **Retry/idempotency:** khi timeout, có lặp mutation an toàn và giữ nguyên khóa không?
-10. **Replicas:** RF/CL đủ để kiểm thử semantics và hội tụ chưa?
-11. **Tombstone lifecycle:** có repair cadence, gc grace, compaction phù hợp?
-12. **Hiệu năng:** partition size, số row, tombstone-scanned, paging, p95/p99 đã được đo chưa?
-13. **Retention:** default TTL thay đổi có ảnh hưởng dữ liệu cũ/mới và đồng bộ projection không?
-14. **Đảm bảo không phá hủy:** test tách biệt, không dùng production `TRUNCATE`/`DROP`.
-15. **Schema và phiên bản:** API Spring Data Cassandra, driver và CQL DELETE/TTL được thử với dependency thực tế?
-16. **Observability:** log chỉ chứa mã query/ID an toàn, không tiết lộ payload nhạy cảm?
-17. **Hậu kiểm:** sau khi xóa, kiểm tra đúng những gì biến mất **và** những gì phải còn.
-18. **Kế hoạch phục hồi:** hiểu rủi ro xóa nhầm partition và khả năng backup/restore phù hợp.
+1. **Access pattern:** do the table's partition/clustering keys fit the required deletion operations?
+2. **Exact scope:** cell, row, range, or partition; do method/API names reflect the exact scope?
+3. **Authorization:** is the actor authorized for the specific device/tenant/bucket?
+4. **Where TTL is set:** table default, `InsertOptions`, `UpdateOptions`, annotations, or explicit CQL?
+5. **Remaining columns:** must any cells live longer; were per-column TTLs tested separately?
+6. **Timing:** TTL uses seconds; use polling tests and avoid asserting exact wall-clock expiration instants.
+7. **Writetime:** do you understand competition among new writes, deletes, and higher/lower timestamps?
+8. **Null/UNSET:** can the mapper create unexpected tombstones when saving partial entities?
+9. **Retry/idempotency:** on timeout, are mutations safely retried with identical keys?
+10. **Replicas:** are RF/CL sufficient for testing semantics and convergence?
+11. **Tombstone lifecycle:** are repair cadence, GC grace, and compaction aligned?
+12. **Performance:** have partition sizes, row counts, scanned tombstones, paging, and p95/p99 been measured?
+13. **Retention:** do default TTL changes impact old/new data and projection sync?
+14. **Non-destructive safeguards:** are tests isolated without production `TRUNCATE`/`DROP`?
+15. **Schema and versions:** are Spring Data Cassandra, driver, and CQL DELETE/TTL behaviors verified on real dependencies?
+16. **Observability:** do logs use safe query codes/IDs without exposing sensitive payloads?
+17. **Post-verification:** after deletion, verify both what disappeared **and** what had to stay.
+18. **Recovery plan:** do you understand accidental partition-delete risks and suitable backup/restore procedures?
 
-**Kết luận:** Với Spring Data Cassandra, kiểm thử TTL và DELETE phải bắt đầu từ **cấu trúc primary key** và **phạm vi mutation**. TTL chỉ làm những cell được gắn TTL hết hạn; `DELETE column` nhắm tới cell, `DELETE` với full primary key nhắm tới row, còn `DELETE` với partition key đầy đủ mà không có clustering key nhắm tới **cả partition**. Các hành động này tạo/duy trì tombstone theo cơ chế Cassandra, không bảo đảm giải phóng đĩa tức thì. Một hệ thống đúng cần **query-driven data model**, thực hiện statement phù hợp qua CassandraTemplate/CqlTemplate hoặc Driver, kiểm thử thời gian với polling, bảo vệ authorization, và vận hành cẩn trọng compaction, repair, consistency và paging.
+**Conclusion:** With Spring Data Cassandra, testing TTL and `DELETE` must start from the **primary key structure** and **mutation scope**. TTL expires only TTL-tagged cells; `DELETE column` targets a cell, `DELETE` with a full primary key targets a row, and `DELETE` with a full partition key and no clustering keys targets the **entire partition**. These actions create/retain tombstones under Cassandra's rules and do not guarantee immediate disk reclamation. A sound system relies on a **query-driven data model**, proper statements via `CassandraTemplate`/`CqlTemplate` or the driver, polling-based timing tests, authorization guards, and disciplined management of compaction, repair, consistency, and paging.
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Cassandra — CQL Data Manipulation](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/dml.html): `INSERT`/`UPDATE` với TTL, `DELETE`, clustering restrictions.
-- [Apache Cassandra — CQL Data Definition](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/ddl.html): primary key và `default_time_to_live`.
-- [Apache Cassandra — Tombstones](https://cassandra.apache.org/doc/stable/cassandra/managing/operating/compaction/tombstones.html): khái niệm tombstone và tác động đến vận hành.
-- [Apache Cassandra — Repair](https://cassandra.apache.org/doc/stable/cassandra/managing/operating/repair.html): đồng bộ replica, anti-entropy repair.
-- [Spring Data Cassandra — Mapping](https://docs.spring.io/spring-data/cassandra/reference/object-mapping.html): `@Table`, `@PrimaryKeyClass` và object mapping.
-- [Spring Data Cassandra — Template API](https://docs.spring.io/spring-data/cassandra/reference/cassandra/template.html): thao tác insert, update, delete ở tầng entity.
-- [Spring Data Cassandra — CQL Template](https://docs.spring.io/spring-data/cassandra/reference/cassandra/cql-template.html): `CqlOperations`, bind statement và query API.
-- [Java Driver — Prepared statements](https://apache.github.io/cassandra-java-driver/4.18.1/core/statements/prepared/): chuẩn bị statement và bind parameters.
+- [Apache Cassandra — CQL Data Manipulation](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/dml.html): `INSERT`/`UPDATE` with TTL, `DELETE`, clustering restrictions.
+- [Apache Cassandra — CQL Data Definition](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/ddl.html): primary keys and `default_time_to_live`.
+- [Apache Cassandra — Tombstones](https://cassandra.apache.org/doc/stable/cassandra/managing/operating/compaction/tombstones.html): tombstone concepts and operational impact.
+- [Apache Cassandra — Repair](https://cassandra.apache.org/doc/stable/cassandra/managing/operating/repair.html): replica synchronization, anti-entropy repair.
+- [Spring Data Cassandra — Mapping](https://docs.spring.io/spring-data/cassandra/reference/object-mapping.html): `@Table`, `@PrimaryKeyClass`, and object mapping.
+- [Spring Data Cassandra — Template API](https://docs.spring.io/spring-data/cassandra/reference/cassandra/template.html): entity-level insert, update, and delete operations.
+- [Spring Data Cassandra — CQL Template](https://docs.spring.io/spring-data/cassandra/reference/cassandra/cql-template.html): `CqlOperations`, statement binding, and query APIs.
+- [Java Driver — Prepared statements](https://apache.github.io/cassandra-java-driver/4.18.1/core/statements/prepared/): preparing statements and binding parameters.

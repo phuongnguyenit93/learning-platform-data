@@ -1,44 +1,44 @@
-# Checklist kiểm thử Spring HATEOAS
+# Spring HATEOAS Testing Checklist
 
-## Mục tiêu
+## Objectives
 
-Checklist này giúp bạn kiểm tra một REST API dùng Spring HATEOAS từ response HTTP đến khả năng điều hướng của client. Nó có thể được dùng khi viết test mới, rà soát endpoint hiện có hoặc chuẩn bị phát hành phiên bản API.
+This checklist helps you verify a REST API built with Spring HATEOAS, from HTTP responses to client navigability. It can be used when writing new tests, reviewing existing endpoints, or preparing an API release.
 
-Một endpoint HATEOAS được kiểm thử đầy đủ cần đáp ứng ba điều:
+A thoroughly tested HATEOAS endpoint must satisfy three requirements:
 
-1. Dữ liệu và quy tắc nghiệp vụ trả về đúng.
-2. Representation công bố đúng relation, href, URI template và affordance theo hợp đồng.
-3. Các link dẫn đến endpoint có thể truy cập và tuân theo chính sách xác thực, phân quyền.
+1. Returned data and business rules are accurate.
+2. Representations advertise the right relations, hrefs, URI templates, and affordances per the contract.
+3. Links point to reachable endpoints that enforce authentication and authorization policies.
 
-Kiểm thử chỉ xác nhận 200 OK chưa đủ để bảo vệ hợp đồng hypermedia.
+Tests that only assert `200 OK` are not sufficient to protect the hypermedia contract.
 
-## 1. Xác định phạm vi trước khi viết test
+## 1. Define Scope Before Writing Tests
 
-Trước tiên, lập danh sách endpoint và khả năng điều hướng mà mỗi endpoint phải công bố. Không phải endpoint nào cũng cần mọi loại link.
+First, list the endpoints and navigation capabilities each endpoint must advertise. Not every endpoint needs every type of link.
 
-| Loại endpoint | Những nội dung cần kiểm tra |
+| Endpoint type | What to verify |
 |---|---|
-| Chi tiết tài nguyên | Dữ liệu, self, relation đến tài nguyên liên quan, link hành động nếu có |
-| Collection | Các phần tử, relation của từng phần tử, link collection |
-| Collection phân trang | Metadata trang, link first, prev, self, next, last theo trạng thái |
-| Search | URI template, biến tìm kiếm, filter và sort được hỗ trợ |
-| Search suggestion | Link gợi ý, giới hạn kết quả, link search trên từng gợi ý |
-| Hành động nghiệp vụ | Affordance hoặc action link theo trạng thái, quyền và điều kiện nghiệp vụ |
+| Resource detail | Data, self, relations to related resources, action links if any |
+| Collection | Elements, per-element relations, collection links |
+| Paginated collection | Page metadata, state-dependent first, prev, self, next, last links |
+| Search | URI template, supported search variables, filters, and sorting |
+| Search suggestion | Suggestion links, result limits, search link on each suggestion |
+| Business action | Affordances or action links per state, permissions, and business conditions |
 
-Với mỗi endpoint, ghi lại media type, relation bắt buộc, biến URI template, trạng thái HTTP dự kiến và các điều kiện khiến link xuất hiện hoặc biến mất. Đây là cơ sở để kiểm thử nhất quán giữa controller, assembler và client.
+For each endpoint, record the media type, required relations, URI template variables, expected HTTP statuses, and conditions causing links to appear or disappear. This forms the basis for consistent testing across controllers, assemblers, and clients.
 
-## 2. Kiểm tra HTTP và media type
+## 2. Verify HTTP and Media Types
 
-Bắt đầu bằng những thuộc tính cơ bản của response:
+Start with basic response properties:
 
-- [ ] Endpoint trả về đúng status HTTP cho trường hợp thành công.
-- [ ] Content-Type tương thích với media type đã công bố, ví dụ application/hal+json.
-- [ ] Request có header Accept phù hợp nhận được representation mong muốn.
-- [ ] Request có media type không được hỗ trợ nhận phản hồi theo chính sách API, thường là 406 Not Acceptable.
-- [ ] Lỗi validation, không tìm thấy tài nguyên và lỗi nghiệp vụ có status cùng cấu trúc lỗi nhất quán.
-- [ ] Response không vô tình để lộ stack trace, thông tin nội bộ hoặc dữ liệu không thuộc hợp đồng.
+- [ ] Endpoint returns the right HTTP status for success cases.
+- [ ] Content-Type is compatible with the advertised media type, e.g., application/hal+json.
+- [ ] Requests with a matching Accept header receive the expected representation.
+- [ ] Requests with an unsupported media type receive a response per API policy, typically 406 Not Acceptable.
+- [ ] Validation errors, resource-not-found, and business errors return consistent statuses and error structures.
+- [ ] Responses do not accidentally leak stack traces, internal details, or non-contract data.
 
-Ví dụ kiểm tra response HAL bằng MockMvc:
+Example verifying a HAL response with MockMvc:
 
 ~~~java
 mockMvc.perform(
@@ -50,38 +50,38 @@ mockMvc.perform(
     .andExpect(jsonPath("$._links.self.href").exists());
 ~~~
 
-Test này kiểm tra media type và sự hiện diện của link self. Hãy bổ sung assertion cho dữ liệu nghiệp vụ và các relation bắt buộc của endpoint.
+This test checks the media type and presence of the self link. Add assertions for business data and required relations of the endpoint.
 
-## 3. Kiểm tra cấu trúc representation
+## 3. Verify Representation Structure
 
-Chọn kiểu representation phù hợp với dữ liệu trả về và xác minh cấu trúc JSON sau tuần tự hóa.
+Choose the representation type matching the returned data and verify the serialized JSON structure.
 
-- [ ] Tài nguyên đơn được biểu diễn đúng, thường qua EntityModel.
-- [ ] Collection được biểu diễn đúng, thường qua CollectionModel hoặc PagedModel.
-- [ ] Dữ liệu nghiệp vụ có các trường cần thiết và kiểu dữ liệu đúng.
-- [ ] Các link nằm trong _links.
-- [ ] Các tài nguyên nhúng, nếu có, nằm trong _embedded và dùng relation đúng.
-- [ ] Collection rỗng vẫn có cấu trúc hợp lệ và không gây lỗi tuần tự hóa.
-- [ ] Không có trường nội bộ, dữ liệu nhạy cảm hoặc thuộc tính không được phép xuất hiện trong response.
-- [ ] Tên relation của phần tử nhúng ổn định theo cấu hình của API.
+- [ ] Single resources are properly represented, typically via EntityModel.
+- [ ] Collections are properly represented, typically via CollectionModel or PagedModel.
+- [ ] Business data has the required fields and correct data types.
+- [ ] Links are located inside _links.
+- [ ] Embedded resources, if present, are inside _embedded and use the right relations.
+- [ ] Empty collections have valid structure and do not cause serialization errors.
+- [ ] No internal fields, sensitive data, or disallowed properties appear in the response.
+- [ ] Relation names for embedded items are stable according to the API configuration.
 
-Tên key trong _embedded có thể phụ thuộc relation provider hoặc cấu hình của ứng dụng. Test nên xác nhận tên relation mà API thực sự công bố, thay vì giả định mọi collection đều có cùng một key.
+Key names inside `_embedded` may depend on the relation provider or application configuration. Tests should verify the relation names actually advertised by the API rather than assuming every collection uses the same key.
 
-## 4. Kiểm tra relation và href
+## 4. Verify Relations and Hrefs
 
-Với từng link bắt buộc, kiểm tra cả relation và URI đích.
+For each required link, check both the relation and the target URI.
 
-- [ ] Link self trỏ đến đúng tài nguyên hiện tại.
-- [ ] Link đến tài nguyên liên quan chứa đúng định danh.
-- [ ] Relation chuẩn dùng đúng tên theo hợp đồng, chẳng hạn self, search hoặc relation điều hướng trang.
-- [ ] Relation mở rộng dùng đúng URI đã công bố.
-- [ ] Relation không đổi ý nghĩa giữa các endpoint.
-- [ ] Href không chứa ID rỗng, ID của tài nguyên khác hoặc query parameter sai.
-- [ ] Link không bị trùng lặp ngoài chủ đích.
-- [ ] Href phản ánh đúng context path, scheme và host theo cấu hình triển khai.
-- [ ] Không có link trỏ đến route đã bị xóa hoặc chưa được triển khai.
+- [ ] Self link points accurately to the current resource.
+- [ ] Links to related resources contain the accurate identifiers.
+- [ ] Standard relations use the exact contract names, such as self, search, or pagination relations.
+- [ ] Extension relations use the exact published URIs.
+- [ ] Relations do not change meaning across endpoints.
+- [ ] Hrefs do not contain empty IDs, IDs of other resources, or wrong query parameters.
+- [ ] Links are not unintentionally duplicated.
+- [ ] Hrefs reflect the right context path, scheme, and host for the deployment configuration.
+- [ ] No links point to removed or unimplemented routes.
 
-Đối với relation mở rộng bằng URI, hãy đọc JSON bằng JsonNode để truy cập key relation đầy đủ. Cách này tránh nhầm relation URI với một thuộc tính JSON thông thường.
+For extension relations using URIs, read the JSON using `JsonNode` to access the full relation key. This avoids mistaking a relation URI for a regular JSON property.
 
 ~~~java
 MvcResult result = mockMvc.perform(
@@ -109,23 +109,23 @@ assertThat(customerHref).isNotBlank();
 assertThat(customerHref).contains("/api/customers/");
 ~~~
 
-Ví dụ trên xác nhận relation và href của khách hàng. Hãy thay URI relation bằng định danh mà API của bạn đã công bố.
+The example above verifies the customer relation and href. Replace the relation URI with the identifier published by your API.
 
-Không nên hard-code host hoặc port tuyệt đối trong assertion nếu chúng thay đổi theo môi trường test. Có thể kiểm tra path, query parameter và relation; với kiểm thử tích hợp, hãy dùng href nhận được từ response để thực hiện bước điều hướng tiếp theo.
+Do not hard-code absolute hosts or ports in assertions if they vary by test environment. Check paths, query parameters, and relations; in integration tests, use the href obtained from the response to perform the next navigation step.
 
-## 5. Kiểm tra URI template
+## 5. Verify URI Templates
 
-Link có tham số chưa biết trước phải được đánh dấu là template. Hãy xác nhận biến được công bố khớp với tham số mà endpoint thực sự hỗ trợ.
+Links with parameters not known ahead of time must be marked as templated. Confirm that advertised variables match parameters actually supported by the endpoint.
 
-- [ ] Link template có templated: true.
-- [ ] Href chứa đúng tên biến, ví dụ q, page, size, sort hoặc category.
-- [ ] Không công bố biến mà endpoint không xử lý.
-- [ ] Giá trị mặc định và giới hạn của tham số được áp dụng đúng.
-- [ ] Giá trị có dấu cách, Unicode, dấu &, dấu + hoặc ký tự đặc biệt được mã hóa đúng khi mở rộng template.
-- [ ] Client có thể mở rộng template bằng thư viện URI template phù hợp.
-- [ ] Đổi tên query parameter được xem là thay đổi hợp đồng và có test bảo vệ.
+- [ ] Templated links have templated: true.
+- [ ] Href contains the exact variable names, e.g., q, page, size, sort, or category.
+- [ ] Do not advertise variables that the endpoint does not process.
+- [ ] Parameter defaults and bounds are properly enforced.
+- [ ] Values containing spaces, Unicode, &, +, or special characters are properly encoded when expanding templates.
+- [ ] Clients can expand templates using a compliant URI template library.
+- [ ] Renaming query parameters is treated as a contract change with protective tests.
 
-Ví dụ kiểm tra link search:
+Example verifying a search link:
 
 ~~~java
 mockMvc.perform(
@@ -138,159 +138,158 @@ mockMvc.perform(
         .value(containsString("{?q")));
 ~~~
 
-Nếu endpoint hỗ trợ thêm category, page và size, hãy xác nhận các biến đó cũng xuất hiện trong template. Khi có thể, kiểm thử mở rộng URI bằng một URI template processor thực tế và gọi endpoint bằng URI đã mở rộng.
+If the endpoint also supports category, page, and size, confirm those variables appear in the template as well. Whenever possible, test URI expansion with a real URI template processor and call the endpoint using the expanded URI.
 
-## 6. Kiểm tra collection và pagination
+## 6. Verify Collections and Pagination
 
-Với collection phân trang, link điều hướng phụ thuộc vị trí của trang hiện tại.
+For paginated collections, navigation links depend on the current page's position.
 
-| Trường hợp | Điều cần xác nhận |
+| Case | What to verify |
 |---|---|
-| Trang đầu, còn trang sau | Có self, first, next, last; không có prev |
-| Trang giữa | Có self, first, prev, next, last |
-| Trang cuối | Có self, first, prev, last; không có next |
-| Chỉ có một trang | Link điều hướng phản ánh đúng quy tắc API |
-| Collection rỗng | Metadata trang và link được biểu diễn nhất quán |
-| Page size thay đổi | Metadata và href phản ánh page size đã yêu cầu |
+| First page, more pages exist | Has self, first, next, last; no prev |
+| Middle page | Has self, first, prev, next, last |
+| Last page | Has self, first, prev, last; no next |
+| Single page only | Navigation links reflect the exact API rules |
+| Empty collection | Page metadata and links are consistently represented |
+| Changed page size | Metadata and href reflect the requested page size |
 
-Các điểm kiểm tra bổ sung:
+Additional checkpoints:
 
-- [ ] page.number, page.size, page.totalElements và page.totalPages khớp dữ liệu.
-- [ ] Link next và prev thay đổi đúng theo trang hiện tại.
-- [ ] Link giữ lại filter và sort đang áp dụng.
-- [ ] Page size được giới hạn theo chính sách.
-- [ ] Trang vượt phạm vi được xử lý theo hợp đồng, ví dụ trả collection rỗng hoặc lỗi đã định nghĩa.
-- [ ] Các phần tử trong _embedded có relation và link riêng theo yêu cầu.
+- [ ] page.number, page.size, page.totalElements, and page.totalPages match the data.
+- [ ] Next and prev links change accurately with the current page.
+- [ ] Links preserve active filters and sorting.
+- [ ] Page size is capped according to policy.
+- [ ] Out-of-range pages are handled per contract, e.g., returning an empty collection or a defined error.
+- [ ] Items in _embedded have their own relations and links as required.
 
-Không nên yêu cầu next luôn tồn tại. Sự hiện diện của link phải phản ánh khả năng điều hướng thực tế tại trang hiện tại.
+Do not assert that `next` always exists. Link presence must reflect actual navigability at the current page.
 
-## 7. Kiểm tra sorting, filtering và search suggestion
+## 7. Verify Sorting, Filtering, and Search Suggestions
 
-Với endpoint search và filter:
+For search and filter endpoints:
 
-- [ ] Template chỉ công bố các tham số được hỗ trợ.
-- [ ] Giá trị sort hợp lệ tạo thứ tự kết quả đúng.
-- [ ] Sort field không hợp lệ được từ chối hoặc chuẩn hóa theo hợp đồng.
-- [ ] Filter được giữ lại khi chuyển trang.
-- [ ] Kết quả search phù hợp với từ khóa và phạm vi truy cập.
-- [ ] Không có kết quả trả về collection hợp lệ.
-- [ ] Kết quả suggestion có giới hạn số lượng theo yêu cầu.
-- [ ] Từng suggestion có link search với từ khóa đã được điền đúng.
-- [ ] Ký tự đặc biệt trong từ khóa không làm hỏng href.
-- [ ] Từ khóa quá ngắn, rỗng hoặc quá dài được xử lý theo chính sách API.
+- [ ] Templates only advertise supported parameters.
+- [ ] Valid sort values produce the expected result ordering.
+- [ ] Invalid sort fields are rejected or normalized per contract.
+- [ ] Filters are preserved when moving between pages.
+- [ ] Search results match the keyword and access scope.
+- [ ] Zero results still return a valid collection.
+- [ ] Suggestion results are capped at the required limit.
+- [ ] Each suggestion has a search link pre-filled with the exact keyword.
+- [ ] Special characters in keywords do not break hrefs.
+- [ ] Too-short, empty, or overly long keywords are handled per API policy.
 
-Search và suggestions là hai khả năng khác nhau. Hãy kiểm tra relation tương ứng riêng biệt, đồng thời xác nhận link search trên một suggestion dẫn đến truy vấn có giá trị được chọn.
+Search and suggestions are two distinct capabilities. Test their corresponding relations separately, and confirm that the search link on a suggestion leads to a query with the selected value.
 
-## 8. Kiểm tra affordance và link hành động
+## 8. Verify Affordances and Action Links
 
-Affordance có thể mô tả phương thức HTTP và dữ liệu đầu vào cho hành động. Kiểm thử phải gắn với trạng thái nghiệp vụ và media type mà API sử dụng.
+Affordances can describe the HTTP method and input data for an action. Tests must align with business state and the media type used by the API.
 
-- [ ] Hành động chỉ xuất hiện khi tài nguyên đủ điều kiện.
-- [ ] Hành động biến mất khi trạng thái không còn cho phép.
-- [ ] Metadata mô tả đúng phương thức HTTP.
-- [ ] Kiểu dữ liệu và các trường đầu vào phản ánh endpoint thực tế.
-- [ ] Media type được dùng để biểu diễn affordance đúng với cấu hình, ví dụ HAL-FORMS khi API sử dụng định dạng đó.
-- [ ] Request thực hiện hành động vẫn được kiểm tra quyền và trạng thái ở server.
-- [ ] Client không thể thực hiện hành động trái phép chỉ bằng cách tự tạo request đến href.
+- [ ] Action only appears when the resource qualifies.
+- [ ] Action disappears when state no longer permits it.
+- [ ] Metadata accurately describes the HTTP method.
+- [ ] Input data types and fields reflect the actual endpoint.
+- [ ] The media type used to represent affordances matches configuration, e.g., HAL-FORMS when the API uses that format.
+- [ ] Action execution requests still verify permissions and state on the server.
+- [ ] Clients cannot perform unauthorized actions simply by crafting requests to the href.
 
-Ví dụ, đơn hàng PENDING có thể công bố khả năng hủy. Đơn hàng SHIPPED hoặc CANCELLED không nên công bố affordance hủy nếu nghiệp vụ không cho phép. Dù link bị ẩn, endpoint vẫn phải tự kiểm tra điều kiện khi nhận request.
+For example, a `PENDING` order may advertise a cancel capability. A `SHIPPED` or `CANCELLED` order should not advertise a cancel affordance if business rules forbid it. Even when the link is hidden, the endpoint must still verify conditions upon receiving a request.
 
-Với HAL-FORMS, hãy kiểm tra cấu trúc template theo media type đã chọn. Không áp dụng assertion về _templates cho response HAL JSON thông thường nếu API không công bố affordance ở định dạng đó.
+With HAL-FORMS, verify the template structure according to the chosen media type. Do not apply assertions about `_templates` to plain HAL JSON responses if the API does not advertise affordances in that format.
 
-## 9. Kiểm tra khả năng theo link đến endpoint đích
+## 9. Verify Following Links to Target Endpoints
 
-Một href hợp lệ về cú pháp vẫn có thể trỏ đến endpoint không hoạt động. Hãy kiểm tra điều hướng ở mức integration test:
+A syntactically valid href can still point to a broken endpoint. Verify navigation at the integration test level:
 
-- [ ] Link self mở đúng tài nguyên.
-- [ ] Link quan hệ mở đúng tài nguyên liên quan.
-- [ ] Link collection mở được collection.
-- [ ] Link search sau khi mở rộng template trả kết quả đúng.
-- [ ] Link hành động dẫn đến endpoint đúng và tạo kết quả nghiệp vụ dự kiến.
-- [ ] Link không dẫn đến redirect ngoài dự kiến hoặc route lỗi.
-- [ ] Các endpoint đích áp dụng đúng xác thực, phân quyền và validation.
+- [ ] Self link opens the right resource.
+- [ ] Relationship links open the right related resources.
+- [ ] Collection link opens the collection.
+- [ ] Search link after template expansion returns accurate results.
+- [ ] Action links lead to the right endpoint and produce the expected business outcome.
+- [ ] Links do not lead to unexpected redirects or error routes.
+- [ ] Target endpoints enforce proper authentication, authorization, and validation.
 
-Một cách kiểm thử tốt là lấy href trực tiếp từ response rồi dùng nó cho request tiếp theo trong test. Như vậy, test xác minh chính luồng điều hướng mà client sẽ thực hiện thay vì tự dựng URL từ một quy ước bên ngoài.
+A good testing practice is extracting the href directly from the response and using it for the next request in the test. This verifies the exact navigation flow a client executes rather than constructing URLs from an external convention.
 
-## 10. Kiểm tra bảo mật và quyền truy cập
+## 10. Verify Security and Access Control
 
-- [ ] Người dùng chưa xác thực không truy cập được tài nguyên cần bảo vệ.
-- [ ] Người dùng không có quyền không nhìn thấy hoặc không thể thực hiện hành động trái phép theo chính sách API.
-- [ ] Href không làm lộ dữ liệu nhạy cảm qua query parameter.
-- [ ] Link theo tenant hoặc người dùng phản ánh đúng phạm vi dữ liệu.
-- [ ] Cache không trả representation riêng tư cho người dùng khác.
-- [ ] Endpoint đích kiểm tra quyền độc lập với việc link có xuất hiện hay không.
-- [ ] Thông báo lỗi không tiết lộ dữ liệu hoặc thông tin nội bộ không cần thiết.
+- [ ] Unauthenticated users cannot access protected resources.
+- [ ] Unauthorized users do not see or cannot execute forbidden actions per API policy.
+- [ ] Hrefs do not leak sensitive data via query parameters.
+- [ ] Tenant- or user-scoped links reflect the proper data boundary.
+- [ ] Caches do not serve private representations to other users.
+- [ ] Target endpoints enforce authorization independently of whether links appear.
+- [ ] Error messages do not expose unnecessary internal data or details.
 
-Hãy viết test cho ít nhất một người dùng có quyền và một người dùng không có quyền ở các endpoint quan trọng. Nếu API ẩn relation theo quyền, kiểm tra cả nội dung _links lẫn phản hồi khi người dùng gọi trực tiếp endpoint đích.
+Write tests for at least one authorized user and one unauthorized user on critical endpoints. If the API hides relations based on permissions, test both `_links` contents and the response when a user calls the target endpoint directly.
 
-## 11. Kiểm tra tiến hóa hợp đồng
+## 11. Verify Contract Evolution
 
-Relation và URI template là một phần hợp đồng mà client có thể phụ thuộc. Khi thay đổi API:
+Relations and URI templates are part of the contract clients may depend on. When changing the API:
 
-- [ ] Relation hiện có giữ nguyên ý nghĩa.
-- [ ] Relation mở rộng giữ nguyên URI định danh.
-- [ ] Relation mới được bổ sung theo cách client cũ có thể bỏ qua.
-- [ ] Không xóa relation mà client hiện tại đang sử dụng nếu chưa có lộ trình chuyển đổi.
-- [ ] Thay đổi path mapping không làm href sai.
-- [ ] Thay đổi tên query parameter có test và tài liệu cập nhật.
-- [ ] Thay đổi media type hoặc cấu trúc embedded có test hợp đồng tương ứng.
-- [ ] Client vẫn có thể đi theo các relation quan trọng sau khi nâng cấp server.
+- [ ] Existing relations keep the same meaning.
+- [ ] Extension relations keep their identifying URIs.
+- [ ] New relations are added in a way older clients can ignore.
+- [ ] Relations actively used by clients are not removed without a migration path.
+- [ ] Path mapping changes do not break hrefs.
+- [ ] Query parameter renames have updated tests and documentation.
+- [ ] Media type or embedded structure changes have matching contract tests.
+- [ ] Clients can still follow critical relations after upgrading the server.
 
-Một test hợp đồng có thể lưu lại các relation bắt buộc và cấu trúc quan trọng của response. Khi triển khai thay đổi, test sẽ phát hiện relation bị xóa, đổi tên hoặc trỏ đến URI sai.
+A contract test can capture required relations and key response structures. When deploying changes, the test detects removed, renamed, or misdirected links.
 
-## 12. Chọn cấp độ kiểm thử
+## 12. Choose Testing Levels
 
-Không cần dùng một loại test cho mọi vấn đề. Hãy phân bổ theo mục tiêu:
+No single test type needs to cover every concern. Distribute tests by goal:
 
-| Cấp độ | Phạm vi phù hợp | Ví dụ |
+| Level | Appropriate scope | Example |
 |---|---|---|
-| Unit test assembler | Quy tắc tạo representation và điều kiện thêm link | self, customer, cancel |
-| Web layer test | Mapping, status, media type và JSON hypermedia | @WebMvcTest với MockMvc |
-| Integration test | Service, repository, serializer và endpoint đích | @SpringBootTest và MockMvc |
-| Contract test | Quan hệ và cấu trúc client phụ thuộc | Relation, template, HAL shape |
-| Security test | Quyền xem tài nguyên và thực hiện hành động | Người dùng có quyền/không có quyền |
+| Assembler unit test | Representation building rules and conditional link logic | self, customer, cancel |
+| Web layer test | Mappings, status, media type, and hypermedia JSON | @WebMvcTest with MockMvc |
+| Integration test | Services, repositories, serializers, and target endpoints | @SpringBootTest and MockMvc |
+| Contract test | Relationships and structures clients rely on | Relations, templates, HAL shape |
+| Security test | Permissions to view resources and execute actions | Authorized/unauthorized users |
 
-Unit test assembler hữu ích khi logic tạo link có nhiều nhánh. Tuy nhiên, link phụ thuộc mapping Spring MVC nên cần ít nhất một test ở web layer để xác nhận href thực tế. Integration test cần thiết khi muốn chứng minh client có thể đi hết luồng từ link này đến link tiếp theo.
+Assembler unit tests are helpful when link-building logic has many branches. However, links that depend on Spring MVC mappings need at least one web layer test to verify actual hrefs. Integration tests are needed to prove a client can traverse a full flow from one link to the next.
 
-## 13. Checklist trước khi phát hành
+## 13. Pre-Release Checklist
 
-Dùng danh sách này như cổng rà soát cuối cùng. Chỉ đánh dấu mục đã được xác nhận bằng test hoặc bằng kiểm tra response thực tế.
+Use this list as a final review gate. Only check off items verified by tests or actual response inspection.
 
-- [ ] Status HTTP và media type đúng.
-- [ ] Dữ liệu representation đúng và không lộ trường ngoài hợp đồng.
-- [ ] Link self trỏ đúng tài nguyên.
-- [ ] Tất cả relation bắt buộc xuất hiện đúng tên.
-- [ ] Relation mở rộng dùng URI ổn định.
-- [ ] Href có ID, path và query parameter chính xác.
-- [ ] URI template có templated: true và đủ biến.
-- [ ] Collection và pagination có link điều hướng đúng theo trạng thái trang.
-- [ ] Search, filter, sort và suggestion được kiểm tra với đầu vào biên.
-- [ ] Affordance chỉ xuất hiện khi hành động khả dụng.
-- [ ] Endpoint đích của các link có thể truy cập.
-- [ ] Xác thực và phân quyền được kiểm tra ở endpoint đích.
-- [ ] Cache và dữ liệu riêng tư được xử lý đúng.
-- [ ] Hợp đồng relation và media type có test bảo vệ.
-- [ ] Các test quan trọng chạy thành công trong pipeline phát hành.
+- [ ] HTTP status and media type are accurate.
+- [ ] Representation data is accurate and exposes no non-contract fields.
+- [ ] Self link points to the right resource.
+- [ ] All required relations appear with exact names.
+- [ ] Extension relations use stable URIs.
+- [ ] Hrefs have accurate IDs, paths, and query parameters.
+- [ ] URI templates have templated: true and complete variables.
+- [ ] Collections and pagination have navigation links matching page state.
+- [ ] Search, filtering, sorting, and suggestions are tested with boundary inputs.
+- [ ] Affordances appear only when actions are available.
+- [ ] Target endpoints of links are reachable.
+- [ ] Authentication and authorization are enforced at target endpoints.
+- [ ] Caching and private data are handled properly.
+- [ ] Relation and media type contracts are protected by tests.
+- [ ] Critical tests pass in the release pipeline.
 
-## 14. Bài tập tự đánh giá
+## 14. Self-Assessment Exercise
 
-Một endpoint GET /api/orders/{id} trả về đơn hàng với link self, customer, items và cancel. Link cancel chỉ có khi đơn hàng đang ở trạng thái PENDING. Endpoint danh sách có phân trang và link search dạng URI template.
+An endpoint `GET /api/orders/{id}` returns an order with `self`, `customer`, `items`, and `cancel` links. The `cancel` link is only present when the order is in the `PENDING` state. The list endpoint supports pagination and a URI-templated `search` link.
 
-Hãy lập bộ test bao gồm:
+Design a test suite covering:
 
-1. Kiểm tra status và HAL media type của endpoint chi tiết.
-2. Kiểm tra relation và href của self, customer, items.
-3. Kiểm tra cancel xuất hiện với đơn hàng PENDING và biến mất khi trạng thái không cho phép.
-4. Kiểm tra endpoint hủy vẫn từ chối request không đủ quyền hoặc không đủ điều kiện.
-5. Kiểm tra link next và prev ở trang đầu, trang giữa và trang cuối.
-6. Kiểm tra URI template search có đủ biến và mở rộng được với từ khóa chứa ký tự đặc biệt.
-7. Lấy href từ response và theo link để xác nhận endpoint đích hoạt động.
+1. Verifying the status and HAL media type of the detail endpoint.
+2. Verifying the relations and hrefs for `self`, `customer`, and `items`.
+3. Verifying `cancel` appears for `PENDING` orders and disappears when state forbids it.
+4. Verifying the cancel endpoint still rejects requests lacking permissions or preconditions.
+5. Verifying `next` and `prev` links on the first, middle, and last pages.
+6. Verifying the `search` URI template has all required variables and expands properly with keywords containing special characters.
+7. Extracting hrefs from responses and following links to confirm target endpoints work.
 
-Bài làm đạt yêu cầu khi test bảo vệ cả dữ liệu nghiệp vụ lẫn hợp đồng hypermedia, đồng thời chứng minh các link được công bố có thể sử dụng an toàn.
+Your solution meets the standard when tests protect both business data and the hypermedia contract, while proving that advertised links can be safely traversed.
 
-## Kết luận
+## Conclusion
 
-Kiểm thử Spring HATEOAS cần xác nhận response đúng về dữ liệu, media type và khả năng điều hướng. Relation phải có ý nghĩa ổn định, href phải trỏ đến endpoint hợp lệ, URI template phải công bố đúng biến, pagination phải phản ánh vị trí trang và affordance phải khớp điều kiện nghiệp vụ.
+Spring HATEOAS testing must verify that responses are accurate in data, media type, and navigability. Relations must carry stable meaning, hrefs must point to valid endpoints, URI templates must advertise accurate variables, pagination must reflect page position, and affordances must match business conditions.
 
-Hãy kết hợp unit test assembler, MockMvc, integration test, contract test và security test theo rủi ro của từng endpoint. Khi các kiểm tra này được duy trì trong pipeline, nhóm phát triển có thể thay đổi controller và cấu trúc triển khai mà vẫn bảo vệ được hợp đồng hypermedia mà client đang sử dụng.
-
+Combine assembler unit tests, MockMvc, integration tests, contract tests, and security tests proportional to each endpoint's risk. When these checks are maintained in the pipeline, the development team can refactor controllers and deployment structures while preserving the hypermedia contract clients rely on.

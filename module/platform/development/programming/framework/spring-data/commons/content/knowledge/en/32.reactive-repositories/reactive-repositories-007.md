@@ -1,15 +1,15 @@
-# Giới hạn Page, count, Sort và Pageable theo triển khai
+# Page, count, Sort, and Pageable Limits by Implementation
 
-## 1. Reactive không tự biến mọi truy vấn thành một Page
+## 1. Reactive Does Not Automatically Turn Every Query into a Page
 
-Trong chương **Repository reactive** của module **SPRING_DATA_COMMONS**, cần phân biệt hai lớp:
+In the **Reactive Repositories** chapter of the **SPRING_DATA_COMMONS** module, two layers must be distinguished:
 
-- Các abstraction dùng chung như `Page`, `Slice`, `Pageable` và `Sort`.
-- Khả năng thực thi truy vấn, phân trang và đếm của một module lưu trữ cụ thể.
+- Shared abstractions such as `Page`, `Slice`, `Pageable`, and `Sort`.
+- The query, pagination, and counting capabilities of a specific storage module.
 
-Một kiểu dữ liệu có mặt trong Spring Data Commons không có nghĩa mọi reactive repository đều hỗ trợ dùng kiểu đó ở mọi chữ ký phương thức.
+A data type existing in Spring Data Commons does not mean every reactive repository supports using that type in every method signature.
 
-Ví dụ, ba kết quả sau có ý nghĩa khác nhau:
+For example, these three results mean different things:
 
 ~~~java
 Flux<Product> content;
@@ -17,77 +17,77 @@ Mono<Long> total;
 Mono<Page<Product>> response;
 ~~~
 
-`content` là luồng sản phẩm. `total` là một kết quả đếm. `response` là một đối tượng trang có thể được service tự ghép từ nội dung và metadata.
+`content` is a stream of products. `total` is a count result. `response` is a page object that a service may assemble itself from content and metadata.
 
-Không nên suy rằng chỉ cần khai báo một derived query trả `Mono<Page<Product>>` là framework tự thực hiện cả query nội dung và query đếm cho mọi reactive store.
+Do not assume that merely declaring a derived query returning `Mono<Page<Product>>` causes the framework to execute both a content query and a count query for every reactive store.
 
-Mục tiêu của bài là xác định rõ phần nào thuộc hợp đồng chung, phần nào phải do ứng dụng điều phối và phần nào phụ thuộc triển khai của kho dữ liệu.
+The goal of this lesson is to clarify what belongs to the common contract, what must be orchestrated by the application, and what depends on the data store implementation.
 
-## 2. Mỗi abstraction mô tả điều gì?
+## 2. What Does Each Abstraction Describe?
 
-| Abstraction | Mô tả | Không tự bảo đảm |
+| Abstraction | Description | Does Not Guarantee by Itself |
 | --- | --- | --- |
-| `Sort` | Các thuộc tính và chiều sắp xếp | Store hỗ trợ mọi thuộc tính, null ordering hoặc collation được yêu cầu |
-| `Pageable` | Yêu cầu vị trí trang, kích thước và sort; có thể biểu diễn yêu cầu không phân trang | Repository tự thực thi được mọi dạng paging |
-| `Page<T>` | Nội dung trang cùng metadata tổng số phần tử và số trang | Total được truy vấn chính xác, rẻ hoặc cùng snapshot với nội dung |
-| `Slice<T>` | Một phần nội dung cùng thông tin còn phần tiếp theo hay không | Có tổng số phần tử hoặc cho phép nhảy tới trang cuối |
-| `Flux<T>` | Luồng từ không đến nhiều phần tử | Có sẵn tổng số phần tử hay metadata phân trang |
-| `Mono<Long>` từ count | Một kết quả đếm khi publisher được thực thi | Count có cùng bộ lọc hoặc cùng thời điểm quan sát với query nội dung |
+| `Sort` | Properties and sort directions | Store supports every requested property, null ordering, or collation |
+| `Pageable` | Requests page position, size, and sort; can represent an unpaged request | Repository can execute every form of paging automatically |
+| `Page<T>` | Page content together with total element count and page count metadata | Total is queried accurately, cheaply, or from the same snapshot as content |
+| `Slice<T>` | A slice of content along with whether a next slice exists | Has total element count or allows jumping to the last page |
+| `Flux<T>` | Stream of zero to many elements | Includes total element count or pagination metadata |
+| `Mono<Long>` from count | One count result when the publisher executes | Count shares the exact filter or observation point as the content query |
 
-`Pageable` là mô tả yêu cầu. `Page` và `Slice` là mô tả kết quả. Không nên coi một đối số `Pageable` là lời hứa rằng kết quả sẽ là `Page`.
+`Pageable` describes a request. `Page` and `Slice` describe a result. Do not treat a `Pageable` argument as a promise that the result will be a `Page`.
 
-### 2.1. PageImpl là một đối tượng kết quả
+### 2.1. PageImpl Is a Result Object
 
-Ứng dụng có thể tạo:
+The application can construct:
 
 ~~~java
 Page<Product> page =
         new PageImpl<>(content, pageable, total);
 ~~~
 
-Lúc này, `content`, `pageable` và `total` phải được cung cấp bởi code của ứng dụng. Constructor không tự gửi query tới database.
+Here, `content`, `pageable`, and `total` must be supplied by application code. The constructor does not send queries to the database itself.
 
-Đóng gói dữ liệu vào `PageImpl` cũng không làm hai query đã chạy ở những thời điểm khác nhau trở thành một snapshot nhất quán.
+Wrapping data in `PageImpl` also does not turn two queries run at different times into a consistent snapshot.
 
-### 2.2. Reactive Page vẫn cần gom nội dung của một trang
+### 2.2. A Reactive Page Still Needs to Collect One Page's Content
 
-Nếu API trả một `Mono<Page<T>>`, nó thường phải chờ có nội dung trang và metadata cần thiết trước khi phát đối tượng kết quả.
+If an API returns `Mono<Page<T>>`, it typically must wait for the page content and required metadata before emitting the result object.
 
-Đây khác với một `Flux<T>` có thể phát từng phần tử. Việc chọn `Page` là một lựa chọn về hình dạng response, không phải cách duy nhất để một API reactive trả danh sách.
+This differs from a `Flux<T>`, which can emit element by element. Choosing `Page` is a response-shape choice, not the only way for a reactive API to return a list.
 
-## 3. Các interface reactive không sao chép nguyên API đồng bộ
+## 3. Reactive Interfaces Do Not Copy the Synchronous API Verbatim
 
-Các chữ ký tiêu biểu cần nhận diện:
+Representative signatures to recognize:
 
-| Hợp đồng | Method tiêu biểu | Kết quả |
+| Contract | Representative Method | Result |
 | --- | --- | --- |
 | `ReactiveCrudRepository<T, ID>` | `findAll()` | `Flux<T>` |
 | `ReactiveCrudRepository<T, ID>` | `count()` | `Mono<Long>` |
 | `ReactiveSortingRepository<T, ID>` | `findAll(Sort sort)` | `Flux<T>` |
-| Query method của module có hỗ trợ | Method nhận `Pageable` | Thường dùng luồng nội dung theo khả năng của module |
+| Supporting module query method | Method accepting `Pageable` | Typically streams content per module capabilities |
 
-Không nên mặc định `ReactiveCrudRepository` có sẵn một method `findAll(Pageable)` trả kết quả như repository phân trang đồng bộ.
+Do not assume `ReactiveCrudRepository` already has a `findAll(Pageable)` method returning results like a synchronous paging repository.
 
-Cũng không nên suy rằng chỉ kế thừa sorting repository là chắc chắn đã có mọi CRUD method. Cần chọn đúng interface của module hoặc kết hợp các interface cần thiết theo API của phiên bản đang dùng.
+Also do not assume that merely extending the sorting repository guarantees having all CRUD methods. Choose the right module interface or combine the required interfaces per the API of the version in use.
 
-Ví dụ, một interface cụ thể của R2DBC hoặc reactive MongoDB có thể tập hợp nhiều khả năng. Việc tổng hợp đó thuộc interface module, không làm mọi repository khác có cùng API.
+For instance, a store-specific interface for R2DBC or reactive MongoDB may aggregate several capabilities. That aggregation belongs to the module interface; it does not give every other repository the same API.
 
-### 3.1. Kiểu bọc reactive không tự bổ sung khả năng query
+### 3.1. Reactive Wrapper Types Do Not Automatically Add Query Capabilities
 
-Các khai báo như sau không phải công thức dùng chung cho mọi module:
+Declarations like the following are not universal formulas across all modules:
 
 ~~~java
 Mono<Page<Product>> findByCategory(String category, Pageable page);
 Flux<Page<Product>> findByCategory(String category, Pageable page);
 ~~~
 
-Phải kiểm tra query method và return type mà module hỗ trợ. Reactive repository có thể hỗ trợ nhận `Pageable` để giới hạn nội dung nhưng không hỗ trợ tự sinh một kết quả `Page` với total.
+Check the query methods and return types supported by the module. A reactive repository might support accepting `Pageable` to bound content without supporting automatic generation of a `Page` result with a total.
 
-Ngược lại, một **service do ứng dụng viết** hoàn toàn có thể trả `Mono<Page<Product>>` bằng cách tự điều phối query. Hai trường hợp này không mâu thuẫn.
+Conversely, an **application-written service** can certainly return `Mono<Page<Product>>` by orchestrating queries itself. These two facts do not conflict.
 
-## 4. Pageable có thể chỉ áp dụng limit và offset
+## 4. Pageable May Apply Only Limit and Offset
 
-Một derived query được module hỗ trợ có thể có dạng:
+A module-supported derived query might look like:
 
 ~~~java
 Flux<Product> findByCategoryAndActiveTrue(
@@ -95,40 +95,40 @@ Flux<Product> findByCategoryAndActiveTrue(
         Pageable pageable);
 ~~~
 
-Theo hợp đồng của query đó, framework có thể chuyển yêu cầu trang thành giới hạn số dòng, vị trí bắt đầu và sort tương ứng của store.
+According to that query's contract, the framework can translate the page request into a store row limit, starting position, and sort.
 
-Điều này chưa tự cung cấp:
+This does not by itself provide:
 
-- Tổng số sản phẩm thỏa điều kiện.
-- Tổng số trang.
-- Một truy vấn count bổ sung.
-- Snapshot chung giữa nội dung và một query khác.
+- Total number of products matching the condition.
+- Total number of pages.
+- An additional count query.
+- A shared snapshot between content and another query.
 
-Ví dụ, nhận được 20 phần tử với page size 20 không cho biết toàn bộ tập dữ liệu có 20, 21 hay hàng triệu phần tử.
+For example, receiving 20 elements with a page size of 20 does not tell you whether the full dataset has 20, 21, or millions of elements.
 
-### 4.1. Vị trí trang và offset
+### 4.1. Page Position and Offset
 
-Với phân trang theo offset:
+With offset-based pagination:
 
 ~~~text
 offset = pageNumber × pageSize
 ~~~
 
-`PageRequest` dùng chỉ số trang bắt đầu từ 0. Trang số 2, kích thước 20 có offset 40.
+`PageRequest` uses 0-based page numbering. Page 2 with size 20 has offset 40.
 
-Ứng dụng nên xác định rõ quy ước API nếu giao diện hiển thị trang bắt đầu từ 1. Không trừ hoặc cộng 1 tùy tiện ở nhiều lớp.
+The application should define a clear API convention if the UI displays 1-based page numbers. Do not subtract or add 1 inconsistently across multiple layers.
 
-### 4.2. Unpaged không phải một kích thước trang rất lớn
+### 4.2. Unpaged Is Not a Very Large Page Size
 
-`Pageable` có thể biểu diễn yêu cầu không phân trang. Không phải mọi method xử lý pageable đều nên gọi `getOffset()` hoặc `getPageSize()` mà bỏ qua trạng thái đó.
+`Pageable` can represent an unpaged request. Not every method handling a pageable should call `getOffset()` or `getPageSize()` while ignoring that state.
 
-Nếu endpoint bắt buộc phân trang, nên xác thực yêu cầu và chỉ tạo `PageRequest` có giới hạn. Nếu cho phép unpaged, phải có nhánh xử lý và hợp đồng tài nguyên riêng.
+If an endpoint requires pagination, validate the request and only construct bounded `PageRequest` instances. If unpaged requests are permitted, define a dedicated handling branch and resource contract.
 
-## 5. Count là một truy vấn có phạm vi và chi phí riêng
+## 5. Count Is a Query with Its Own Scope and Cost
 
-`repository.count()` thường đếm toàn bộ entity trong phạm vi repository, không tự mang lại các điều kiện đã dùng ở một query nội dung khác.
+`repository.count()` typically counts all entities in the repository's scope, without automatically carrying over filters used in another content query.
 
-Ví dụ sai về ý nghĩa:
+A semantically flawed example:
 
 ~~~java
 Flux<Product> content =
@@ -137,89 +137,89 @@ Flux<Product> content =
 Mono<Long> total = repository.count();
 ~~~
 
-Nếu repository còn chứa sản phẩm thuộc nhóm khác hoặc đã ngừng hoạt động, total không tương ứng nội dung đang phân trang.
+If the repository also contains products from other categories or inactive products, `total` does not match the paginated content.
 
-Một count phù hợp cần cùng điều kiện nghiệp vụ:
+An appropriate count needs the same business predicates:
 
 ~~~java
 Mono<Long> countByCategoryAndActiveTrue(String category);
 ~~~
 
-Ngoài category và active, còn phải xét tenant, quyền truy cập, xóa mềm và mọi bộ lọc khác của endpoint.
+Beyond category and active status, you must also consider tenant, access permissions, soft deletes, and every other endpoint filter.
 
-### 5.1. Đếm tập kết quả nào?
+### 5.1. Which Result Set Is Being Counted?
 
-Với query đơn giản, total có thể là số entity thỏa predicate. Với join, distinct, group hoặc projection phức tạp, cần xác định đơn vị được đếm.
+For simple queries, total may be the number of entities satisfying the predicate. With joins, distinct, grouping, or complex projections, determine the unit being counted.
 
-Ví dụ, một sản phẩm có ba dòng liên quan có thể xuất hiện ba lần trong kết quả join thô. `COUNT(*)` trên phép join không tự là số sản phẩm duy nhất.
+For example, a product with three related rows can appear three times in a raw join result. `COUNT(*)` over the join is not automatically the count of distinct products.
 
-Count của một truy vấn nhóm cũng có thể cần đếm số nhóm thay vì số dòng nguồn. Không sao chép một count đơn giản vào mọi custom query.
+The count of a grouped query may also need to count groups rather than source rows. Do not copy a naive count into every custom query.
 
-### 5.2. Flux.count khác repository count
+### 5.2. Flux.count Differs from Repository Count
 
-Xét:
+Consider:
 
 ~~~java
 repository.findByCategoryAndActiveTrue(category, pageable)
         .count();
 ~~~
 
-Phép `count()` của Reactor đếm số phần tử được luồng đó phát. Nếu query đã bị giới hạn theo trang, nó thường chỉ đếm nội dung của trang, không phải tổng tập kết quả trước phân trang.
+Reactor's `count()` counts the elements emitted by that stream. If the query was already page-limited, it typically counts only the page's content, not the total dataset prior to pagination.
 
-Ngược lại, gọi `findAll().count()` có thể yêu cầu đọc toàn bộ luồng dữ liệu để đếm. Nó không tự được tối ưu thành một câu count tại store chỉ vì cuối pipeline có operator tên `count`.
+Conversely, calling `findAll().count()` can require reading the entire data stream to count it. It is not automatically optimized into a store-side count query merely because the pipeline ends with an operator named `count`.
 
-Khi cần count tại database, dùng API hoặc query count phù hợp với module.
+When a database-level count is needed, use a count API or query supported by the module.
 
-### 5.3. Reactive không làm count miễn phí
+### 5.3. Reactive Does Not Make Count Free
 
-Reactive giúp mô tả và điều phối I/O theo mô hình không blocking phù hợp. Nó không loại bỏ công việc mà database phải làm để xác định số lượng.
+Reactive helps describe and coordinate I/O under a suitable non-blocking model. It does not eliminate the work the database must do to determine the count.
 
-Count chính xác trên một tập lớn có thể phải duyệt nhiều entry, xử lý predicate hoặc thực hiện một kế hoạch riêng. Index có thể giúp, nhưng không nên mặc định mọi count đều là một lần đọc metadata có chi phí cố định.
+An exact count over a large set may require scanning many entries, evaluating predicates, or running a separate execution plan. Indexes can help, but do not assume every count is a fixed-cost metadata lookup.
 
-Nếu dùng giá trị ước lượng, cache hoặc metadata thống kê, phải mô tả đúng đó là một total ước lượng hoặc có độ trễ. Không trình bày như total chính xác của cùng query mà thiếu hợp đồng rõ ràng.
+If using estimates, cached counts, or statistical metadata, clearly document that the total is an estimate or may lag. Do not present it as an exact total of the same query without an explicit contract.
 
-## 6. Sort cần được store dịch và hỗ trợ
+## 6. Sort Must Be Translated and Supported by the Store
 
-`Sort` mô tả thuộc tính và chiều sắp xếp, ví dụ:
+`Sort` describes properties and directions, for example:
 
 ~~~java
 Sort sort = Sort.by(Sort.Direction.DESC, "createdAt")
         .and(Sort.by(Sort.Direction.DESC, "id"));
 ~~~
 
-Việc thực thi còn phụ thuộc:
+Execution also depends on:
 
-- Mapping giữa tên property trong model và field hoặc cột lưu trữ.
-- Khả năng sắp xếp theo field đó của store.
-- Index và query plan.
-- Quy tắc null, collation và kiểu dữ liệu.
-- Hình dạng query, chẳng hạn join hoặc projection có alias.
+- Mapping between model property names and stored fields or columns.
+- The store's ability to sort by that field.
+- Indexes and query plans.
+- Null handling rules, collation, and data types.
+- Query shape, such as joins or aliased projections.
 
-Không tự coi một tên field trong DTO là một property persistence hợp lệ.
+Do not assume a DTO field name is automatically a valid persistence property.
 
-### 6.1. Cần khóa phân biệt khi phân trang
+### 6.1. A Tie-Breaker Key Is Needed When Paginating
 
-Nếu chỉ sort theo `createdAt`, nhiều sản phẩm có thể cùng timestamp. Store không bắt buộc trả các dòng bằng nhau theo một thứ tự ổn định khác mà ứng dụng chưa chỉ định.
+If sorting only by `createdAt`, multiple products may share the same timestamp. The store is not obligated to return tied rows in a consistent order unspecified by the application.
 
-Thêm một khóa phân biệt phù hợp, chẳng hạn `id`, giúp xác định thứ tự giữa các dòng cùng thời gian trong tập dữ liệu được quan sát.
+Adding a suitable tie-breaker key, such as `id`, establishes deterministic order among rows with the same timestamp in the observed dataset.
 
-Điều này chưa ngăn mọi dịch chuyển trang khi dữ liệu bị thêm hoặc xóa giữa hai request. Thứ tự xác định và snapshot ổn định là hai yêu cầu khác nhau.
+This does not prevent page drift when data is inserted or deleted between requests. Deterministic ordering and a stable snapshot are two different requirements.
 
-### 6.2. Kiểm soát sort từ client
+### 6.2. Controlling Client-Supplied Sort
 
-Một API nên ánh xạ các khóa sort được cho phép sang property đã biết. Không truyền nguyên một chuỗi bất kỳ từ client vào mọi loại query.
+An API should map allowed sort keys to known properties. Do not pass an arbitrary client string into every query.
 
-Ngoài tính hợp lệ, còn cần kiểm soát chi phí. Một property được mapping đúng nhưng không có đường truy vấn hiệu quả vẫn có thể gây sort lớn.
+Beyond validity, control cost as well. A properly mapped property without an efficient access path can still trigger a large sort.
 
-Các tùy chọn như bỏ qua hoa thường hoặc null ordering cũng cần được đối chiếu với module và store; một hint trong abstraction không tự trở thành tính năng được mọi backend thực hiện giống nhau.
+Options such as case-insensitivity or null ordering must also be verified against the module and store; a hint in the abstraction does not automatically become a feature executed identically by every backend.
 
-## 7. Ví dụ R2DBC: service tự ghép Page từ nội dung và count
+## 7. R2DBC Example: Service Composing Page from Content and Count
 
-Ví dụ sau dùng Spring Data R2DBC, Reactor và Java hỗ trợ `record`. Mỗi public type được đặt trong một file riêng. Ứng dụng cung cấp connection factory, mapping và quét repository phù hợp.
+The following example uses Spring Data R2DBC, Reactor, and Java with `record` support. Each public type is placed in its own file. The application supplies the connection factory, mapping, and appropriate repository scanning.
 
-Điểm cần thấy là repository trả `Flux` và `Mono<Long>`, còn service tạo `Page`. Ví dụ không tuyên bố mọi reactive store hỗ trợ nguyên các chữ ký này.
+The key point is that the repository returns `Flux` and `Mono<Long>`, while the service constructs `Page`. The example does not claim every reactive store supports these exact signatures verbatim.
 
-### 7.1. Entity và dữ liệu trả về
+### 7.1. Entity and Return Data
 
 ~~~java
 import java.math.BigDecimal;
@@ -258,7 +258,7 @@ public record ProductView(
 }
 ~~~
 
-### 7.2. Repository có query nội dung và query count riêng
+### 7.2. Repository with Separate Content and Count Queries
 
 ~~~java
 import org.springframework.data.domain.Pageable;
@@ -278,9 +278,9 @@ public interface ProductRepository
 }
 ~~~
 
-Hai method dùng cùng category và cùng điều kiện active. Sort và giới hạn trang chỉ áp dụng cho query nội dung; query total không đếm riêng phần đã bị cắt theo trang.
+Both methods use the same category and active conditions. Sort and page limits apply only to the content query; the total query does not count only the page-sliced subset.
 
-### 7.3. Service giới hạn đầu vào và ghép kết quả
+### 7.3. Service Validating Input and Assembling the Result
 
 ~~~java
 import java.util.Objects;
@@ -362,52 +362,52 @@ public class ProductPageService {
 }
 ~~~
 
-Giới hạn 100 là một chính sách minh họa của endpoint, không phải giới hạn chung của Spring Data.
+The limit of 100 is an illustrative endpoint policy, not a global Spring Data limit.
 
-`Mono.defer` đặt việc tạo pipeline và xác thực trong lúc publisher được subscribe. Method không tự gọi `subscribe()` hay `block()` để lấy dữ liệu.
+`Mono.defer` places pipeline construction and validation at the time the publisher is subscribed to. The method does not call `subscribe()` or `block()` itself to fetch data.
 
-`collectList()` ở đây gom **nội dung trang đã được giới hạn tại query**. Nó không phải cách tải toàn bộ repository rồi cắt trong bộ nhớ.
+`collectList()` here collects **the page content already bounded by the query**. It is not loading the entire repository and slicing in memory.
 
-Code chạy query count sau khi nội dung đã được gom. Đây là lựa chọn điều phối dễ thấy, không phải một bảo đảm hai query đọc cùng snapshot.
+The code runs the count query after the content has been collected. This is a straightforward orchestration choice, not a guarantee that the two queries read the same snapshot.
 
-## 8. Hai query có thể quan sát hai trạng thái dữ liệu
+## 8. Two Queries Can Observe Two Data States
 
-Giả sử:
+Suppose:
 
 ~~~text
-t0: query nội dung lấy 20 sản phẩm.
-t1: một transaction khác thêm hoặc xóa sản phẩm.
-t2: query count đọc tổng số mới.
+t0: content query fetches 20 products.
+t1: another transaction inserts or deletes products.
+t2: count query reads the new total.
 ~~~
 
-Nội dung và total có thể đều đúng đối với từng lần đọc nhưng không mô tả một ảnh chụp chung.
+Both content and total can be accurate for their respective reads without describing a single shared snapshot.
 
-Đổi thứ tự count trước, nội dung sau chỉ đổi chiều khoảng trống; không tự loại bỏ nó.
+Reversing the order to count first, content second only flips the direction of the gap; it does not eliminate it.
 
-Nếu API chấp nhận dữ liệu đang thay đổi và total mang tính tức thời, có thể mô tả hợp đồng đó. Nếu cần một snapshot chung, phải kiểm tra khả năng transaction, isolation hoặc snapshot read của store.
+If the API tolerates live-changing data and an approximate point-in-time total, document that contract. If a shared snapshot is required, inspect the store's transaction, isolation, or snapshot-read capabilities.
 
-### 8.1. Có transaction chưa chắc là cùng snapshot cho mọi câu lệnh
+### 8.1. Having a Transaction Does Not Guarantee the Same Snapshot for Every Statement
 
-Mức cô lập và hành vi database quyết định hai câu lệnh trong transaction nhìn thấy gì. Không nên chỉ thêm `@Transactional` rồi mặc định mọi lần đọc đều nhìn cùng một phiên bản dữ liệu.
+Isolation level and database behavior determine what two statements inside a transaction see. Do not just add `@Transactional` and assume every read observes the exact same data version.
 
-Trong ứng dụng reactive, cũng phải dùng hạ tầng transaction reactive phù hợp và giữ các publisher trong đúng pipeline/ngữ cảnh. Tự mở một subscription phụ có thể phá ranh giới cần kiểm soát.
+In a reactive application, you must also use compatible reactive transaction infrastructure and keep publishers within the proper pipeline/context. Opening an extra manual subscription can break the controlled boundary.
 
-### 8.2. Mono.zip không làm hai query trở thành một query nguyên tử
+### 8.2. Mono.zip Does Not Turn Two Queries into One Atomic Query
 
-Ứng dụng có thể ghép một publisher nội dung với một publisher count bằng `Mono.zip`. Việc ghép này không tự bảo đảm:
+An application can combine a content publisher and a count publisher using `Mono.zip`. That composition does not guarantee:
 
-- Cùng transaction hoặc cùng connection.
-- Cùng snapshot.
-- Hai câu lệnh được chạy song song thật sự.
-- Driver cho phép mọi cách chạy đồng thời trên một connection giao dịch.
+- Same transaction or same connection.
+- Same snapshot.
+- Truly parallel execution of both statements.
+- That the driver permits concurrent commands on a single transactional connection.
 
-Nếu dùng một connection trong reactive transaction, cần đối chiếu khả năng điều phối của driver. Không dùng `zip` như một mẹo mặc định để vừa tăng tốc vừa đạt tính nhất quán.
+When using a single connection inside a reactive transaction, verify the driver's scheduling capabilities. Do not use `zip` as a default trick expecting both speedup and consistency.
 
-## 9. Trang rỗng không có nghĩa total bằng 0
+## 9. An Empty Page Does Not Mean Total Equals 0
 
-Một yêu cầu có offset vượt phần cuối tập kết quả có thể nhận nội dung rỗng dù tập dữ liệu vẫn có nhiều phần tử.
+A request with an offset beyond the end of the result set can receive empty content even though the dataset still contains many elements.
 
-Ví dụ:
+For example:
 
 ~~~text
 total = 35
@@ -417,28 +417,28 @@ offset = 50
 content = []
 ~~~
 
-Trả total bằng 0 chỉ vì `content` rỗng sẽ diễn giải sai toàn bộ tập dữ liệu.
+Returning a total of 0 merely because `content` is empty misrepresents the entire dataset.
 
-Điều này cũng quan trọng khi tối ưu count. Có thể có những trường hợp suy ra total từ nội dung và vị trí trang theo một hợp đồng nhất định, nhưng không được áp dụng một quy tắc “trang rỗng thì total 0” cho mọi trang.
+This also matters when optimizing counts. There may be cases where total can be inferred from content and page position under a defined contract, but never apply an "empty page implies total 0" rule to all pages.
 
-### 9.1. Không che lỗi count bằng một total giả
+### 9.1. Do Not Mask Count Errors with a Fake Total
 
-Mẫu sau làm mất ý nghĩa của metadata:
+This pattern destroys the meaning of metadata:
 
 ~~~java
 repository.countByCategoryAndActiveTrue(category)
         .onErrorReturn(0L);
 ~~~
 
-Nếu count lỗi do kết nối, quyền truy cập hoặc query không hợp lệ, giá trị 0 không phải câu trả lời chính xác.
+If the count fails due to connectivity, permissions, or an invalid query, `0` is not the correct answer.
 
-Có thể chọn trả lỗi cho response cần total, hoặc thiết kế một kiểu response cho phép total không có/không xác định. Không giả vờ đã biết total bằng một fallback thuận tiện.
+You can choose to fail responses requiring a total, or design a response type allowing total to be absent/unknown. Do not pretend the total is known by returning a convenient fallback.
 
-## 10. Slice có thể bỏ nhu cầu count toàn bộ
+## 10. Slice Can Eliminate the Need for a Full Count
 
-Nếu giao diện chỉ cần “có trang tiếp theo không”, một hợp đồng giống `Slice` có thể phù hợp hơn `Page`.
+If the UI only needs to know "is there a next page", a `Slice`-like contract may fit better than `Page`.
 
-Kỹ thuật phổ biến là yêu cầu thêm một phần tử:
+A common technique is to request one extra element:
 
 ~~~text
 offset     = page × size
@@ -446,39 +446,39 @@ fetchLimit = size + 1
 
 rows       = query(offset, fetchLimit)
 hasNext    = rows.size > size
-content    = size phần tử đầu tiên, hoặc ít hơn nếu hết dữ liệu
+content    = first size elements, or fewer if data runs out
 ~~~
 
-Không cần một query total chỉ để biết có phần tiếp theo ở thời điểm đọc.
+No total query is needed just to know whether a next slice exists at read time.
 
-### 10.1. Bẫy đổi page size khi lấy phần tử dư
+### 10.1. Pitfall of Changing Page Size to Fetch the Extra Element
 
-Không nên đơn giản thay:
+Do not simply replace:
 
 ~~~java
 PageRequest.of(page, size);
 ~~~
 
-bằng:
+with:
 
 ~~~java
 PageRequest.of(page, size + 1);
 ~~~
 
-rồi cho rằng offset vẫn đúng.
+and assume the offset stays right.
 
-Với page 2, size 20:
+For page 2, size 20:
 
 ~~~text
-offset cần giữ       = 2 × 20 = 40
-offset sau đổi size  = 2 × 21 = 42
+offset to preserve         = 2 × 20 = 40
+offset after changing size = 2 × 21 = 42
 ~~~
 
-Nếu query nhận độc lập offset và limit, có thể giữ offset 40 và lấy tối đa 21 dòng. Nếu dùng một abstraction khác để biểu diễn yêu cầu, phải bảo đảm nó thực sự giữ nguyên quy tắc vị trí.
+If the query accepts offset and limit independently, you can keep offset 40 and fetch up to 21 rows. If using another abstraction to represent the request, verify that it genuinely preserves the offset rule.
 
-### 10.2. Phải thực thi giới hạn tại store khi có thể
+### 10.2. Enforce Limits at the Store When Possible
 
-Một query tùy biến theo dialect có thể biểu diễn ý định:
+A dialect-specific custom query can express the intent:
 
 ~~~sql
 SELECT id, category, active, price, created_at
@@ -489,15 +489,15 @@ ORDER BY created_at DESC, id DESC
 LIMIT :fetchLimit OFFSET :offset
 ~~~
 
-Đây là mẫu SQL cho dialect có cú pháp tương ứng, không phải câu query di động cho mọi backend. Cách bind limit/offset và mapping kết quả cần theo API của module và driver đang dùng.
+This is a SQL pattern for a dialect with matching syntax, not a portable query for every backend. Binding limit/offset and mapping results must follow the API of the module and driver in use.
 
-Sau khi gom tối đa `size + 1` dòng, ứng dụng có thể tạo `SliceImpl` với pageable gốc và `hasNext` đã xác định.
+After collecting up to `size + 1` rows, the application can construct `SliceImpl` with the original pageable and the computed `hasNext`.
 
-Slice giảm nhu cầu count, nhưng không tự loại bỏ chi phí offset lớn hoặc thay đổi dữ liệu giữa các request.
+`Slice` reduces the need for counts, but does not eliminate high-offset cost or data changes between requests.
 
-## 11. Phân trang trong Flux không luôn là phân trang tại database
+## 11. Paging in Flux Is Not Always Database Paging
 
-Các đoạn code sau cần được hiểu đúng:
+The following snippets must be understood accurately:
 
 ~~~java
 repository.findAll()
@@ -512,21 +512,21 @@ repository.findAll()
         .take(size);
 ~~~
 
-`skip`, `take` và `sort` ở đây là operator trên luồng kết quả. Không nên mặc định chúng được dịch ngược thành `OFFSET`, `LIMIT` và `ORDER BY` của query nguồn.
+`skip`, `take`, and `sort` here are operators on the result stream. Do not assume they are reverse-translated into `OFFSET`, `LIMIT`, and `ORDER BY` on the source query.
 
-Đặc biệt, sort của Flux cần gom dữ liệu để sắp xếp theo comparator. Nó khác với yêu cầu `Sort` được module chuyển vào truy vấn store.
+In particular, sorting on `Flux` must buffer data to sort with the comparator. It differs from passing a `Sort` request that the module translates into a store query.
 
-Backpressure có thể điều tiết demand và cách nhận dữ liệu theo khả năng của driver. Nó không tự thay thế predicate, index hoặc giới hạn logic của truy vấn.
+Backpressure can pace demand and reception according to driver capabilities. It does not replace predicates, indexes, or logical query limits.
 
-Nếu endpoint cần đúng một cửa sổ nhỏ của một tập lớn, ưu tiên đưa điều kiện, sort và giới hạn vào query được store thực thi.
+If an endpoint needs only a small window of a large dataset, prefer pushing predicates, sorting, and limits into the store-executed query.
 
-## 12. Offset lớn có thể cần một cách truy cập khác
+## 12. Large Offsets May Require a Different Access Pattern
 
-Ngay cả khi chỉ trả 20 phần tử, một query ở offset rất lớn có thể phải bỏ qua nhiều dòng hoặc thực hiện công việc đáng kể tại store.
+Even when returning only 20 elements, a query at a very large offset may have to skip many rows or perform substantial work at the store.
 
-Nếu chỉ cần đi tiếp theo một thứ tự, có thể xem xét keyset/cursor pagination theo khả năng backend.
+If you only need to advance sequentially in a deterministic order, consider keyset/cursor pagination per backend capabilities.
 
-Ví dụ với thứ tự giảm dần theo `created_at`, sau đó `id`, query tiếp theo có thể có ý tưởng:
+For example, ordering descending by `created_at` and then `id`, the next query can follow this idea:
 
 ~~~sql
 SELECT id, category, active, price, created_at
@@ -541,120 +541,120 @@ ORDER BY created_at DESC, id DESC
 LIMIT :fetchLimit
 ~~~
 
-Ví dụ giả định các khóa sort có quy tắc so sánh phù hợp và không có null chưa được xử lý. Với thứ tự khác, predicate cursor cũng phải thay đổi tương ứng.
+The example assumes the sort keys have compatible comparison rules and no unhandled nulls. For different sort orders, the cursor predicate must change accordingly.
 
-Cursor cần giữ đủ khóa phân biệt, bộ lọc liên quan và quy tắc xác thực của API. Nó không tự cho tổng số trang hay khả năng nhảy tới một page number tùy ý.
+A cursor must preserve sufficient tie-breaker keys, relevant filters, and API validation rules. It does not automatically provide total page counts or arbitrary page-number jumps.
 
-Các abstraction scrolling của Commons, nếu được dùng, vẫn cần được đối chiếu khả năng triển khai của module. Không suy rằng có một kiểu cursor là mọi store đã thực hiện cùng chiến lược.
+Commons scrolling abstractions, if used, must still be checked against module implementation support. Do not infer that because a cursor type exists, every store implements the same strategy.
 
-## 13. Derived query và query viết tay có thể có giới hạn khác nhau
+## 13. Derived Queries and Hand-Written Queries Can Have Different Limits
 
-Một module có thể hiểu `Pageable` ở derived query nhưng không tự thêm paging hoặc sort động vào mọi query string do người dùng viết.
+A module may understand `Pageable` on derived queries yet not automatically inject paging or dynamic sorting into every user-written query string.
 
-Với `@Query`, custom repository hoặc template API, cần xác định:
+With `@Query`, custom repositories, or template APIs, determine:
 
-1. Special parameter nào thực sự được nhận diện.
-2. Query có được framework viết lại hay không.
-3. Sort đã có sẵn trong query hay do framework bổ sung.
-4. Limit/offset cần bind tường minh hay được module áp dụng.
-5. Count có phải một query riêng với logic tương đương hay không.
+1. Which special parameters are actually recognized.
+2. Whether the query is rewritten by the framework.
+3. Whether sorting is already in the query or appended by the framework.
+4. Whether limit/offset must be bound explicitly or are applied by the module.
+5. Whether count requires a separate query with equivalent logic.
 
-Không truyền thêm `Pageable` vào chữ ký rồi coi một câu SQL hoặc một truy vấn document bất kỳ đã tự được phân trang.
+Do not simply add `Pageable` to a method signature and assume an arbitrary SQL statement or document query is automatically paginated.
 
-Nếu sort động được xây vào query viết tay, hãy dùng ánh xạ các biểu thức được cho phép. Giá trị bind và tên cột/biểu thức query là các thành phần có cách xử lý khác nhau; không nối nguyên chuỗi sort chưa được kiểm soát.
+If dynamic sorting is built into hand-written queries, use a mapping of allowed expressions. Bound values and query column/expression names are handled differently; never concatenate raw unvalidated sort strings.
 
-## 14. Đối chiếu theo nhóm triển khai
+## 14. Comparing by Implementation Group
 
-| Nhóm triển khai | Cách đặt câu hỏi đúng |
+| Implementation Group | Right Questions to Ask |
 | --- | --- |
-| Spring Data Commons | Interface có mô tả capability này không, hay chỉ cung cấp kiểu dữ liệu dùng chung? |
-| Spring Data R2DBC | Derived query, query string và dialect đang dùng áp dụng sort/limit/offset ra sao; count được viết như thế nào? |
-| Reactive MongoDB | Query method hoặc template áp dụng sort, skip, limit thế nào; count có cùng filter và loại count phù hợp không? |
-| Backend dùng paging state, chẳng hạn Cassandra | Có thể đi theo trạng thái phân trang của backend hay thực sự hỗ trợ nhảy offset tùy ý? |
-| Module tìm kiếm hoặc backend khác | Metadata total, ngưỡng/độ chính xác của total và abstraction kết quả riêng có hợp đồng gì? |
+| Spring Data Commons | Does the interface declare this capability, or only provide shared data types? |
+| Spring Data R2DBC | How do derived queries, query strings, and the active dialect apply sort/limit/offset; how is count written? |
+| Reactive MongoDB | How do query methods or templates apply sort, skip, and limit; does count use the same filter and appropriate count type? |
+| Backends using paging state, such as Cassandra | Can it advance along the backend's paging state, or does it actually support arbitrary offset jumps? |
+| Search modules or other backends | What contracts govern total metadata, total thresholds/accuracy, and dedicated result abstractions? |
 
-Đây là các điểm cần đối chiếu, không phải tuyên bố mọi module có cùng method và cùng return type.
+These are points to verify, not a claim that every module has the same methods and return types.
 
-Ví dụ, không lấy khả năng SQL `LIMIT/OFFSET` làm giả định cho một backend vốn phân trang bằng continuation token hoặc paging state. Cũng không tự coi một total do hệ thống tìm kiếm trả về là count chính xác vô điều kiện của mọi tập dữ liệu.
+For example, do not take SQL `LIMIT/OFFSET` capability as an assumption for a backend that paginates using continuation tokens or paging state. Likewise, do not treat a total returned by a search engine as an unconditionally exact count for every dataset.
 
-Khi mở rộng repository hoặc dùng custom implementation, ghi rõ capability đã cung cấp. Một interface tự khai báo method có tên quen thuộc không làm backend tự có khả năng tương ứng.
+When extending repositories or writing custom implementations, document the exact capabilities provided. Declaring a method with a familiar name on an interface does not grant the backend the corresponding capability.
 
-## 15. Count và sort cần được đánh giá cùng query plan
+## 15. Count and Sort Must Be Evaluated Alongside the Query Plan
 
-Một trang nội dung có thể nhanh nhờ index đáp ứng filter và sort, trong khi count tương ứng vẫn chiếm phần lớn thời gian response.
+A content page may be fast because an index satisfies the filter and sort, while the corresponding count still takes most of the response time.
 
-Ngược lại, count có thể nhanh nhưng sort theo một field khác làm query nội dung phải xử lý nhiều dữ liệu.
+Conversely, count may be fast while sorting by another field forces the content query to process a large amount of data.
 
-Với ví dụ sản phẩm, một index kết hợp liên quan category, active, createdAt và id có thể là hướng đánh giá theo query shape. Nó không phải lời bảo đảm hiệu năng cho mọi database, phân bố dữ liệu hoặc cách sắp xếp.
+In the product example, a composite index covering `category`, `active`, `createdAt`, and `id` may be a candidate to evaluate for that query shape. It is not a performance guarantee across all databases, data distributions, or sort orders.
 
-Các câu hỏi thực tế:
+Practical questions:
 
-- Có thể dùng index cho điều kiện và thứ tự đang chọn không?
-- Page size và offset được giới hạn ra sao?
-- Count chạy trên bao nhiêu dữ liệu và có thể bị gọi lại quá thường xuyên không?
-- Có thật sự cần total ở mọi request không?
-- Khi dữ liệu tăng, có cần Slice hoặc cursor không?
+- Can an index serve the chosen predicates and sort order?
+- How are page size and offset bounded?
+- How much data does count scan, and can it be triggered too frequently?
+- Is total genuinely needed on every request?
+- As data grows, are `Slice` or cursor pagination needed?
 
-Nếu cache count, khóa cache phải phản ánh đúng phạm vi dữ liệu, bao gồm tenant và các điều kiện truy cập liên quan. Cache total không được làm lộ hoặc trộn số lượng giữa các phạm vi người dùng.
+If caching counts, the cache key must reflect the exact data scope, including tenant and relevant access conditions. Count caches must never leak or mix totals across user scopes.
 
-## 16. Các tình huống cần kiểm chứng
+## 16. Scenarios to Verify
 
-Bảng sau là tiêu chí thiết kế kiểm thử, không phải báo cáo đã chạy kiểm thử cho một phiên bản hoặc database cụ thể:
+The following table lists test design criteria, not a report of tests executed on a specific version or database:
 
-| Tình huống | Kết quả cần quan sát |
+| Scenario | Outcome to Observe |
 | --- | --- |
-| Query category đang hoạt động | Nội dung và count dùng cùng predicate |
-| Có nhiều category và dữ liệu inactive | Total không bị lấy từ count toàn repository |
-| Trang đầu không có dữ liệu | Metadata phản ánh đúng tập kết quả |
-| Offset vượt cuối tập kết quả | Nội dung rỗng không tự làm total thành 0 |
-| Nhiều dòng cùng khóa sort chính | Khóa phân biệt tạo thứ tự xác định theo hợp đồng |
-| Page size bằng 0, âm hoặc vượt giới hạn | Bị từ chối trước khi thực hiện query không hợp lệ |
-| Sort key không được cho phép | Không biến thành query tùy ý |
-| Count phát sinh lỗi | Không âm thầm trả total giả |
-| Có ghi đồng thời giữa content và count | Hành vi phù hợp hợp đồng nhất quán đã chọn |
-| Slice lấy dư một phần tử | Giữ đúng offset gốc và tính `hasNext` chính xác |
-| Custom query nhận Pageable | Xác nhận limit/offset/sort thực sự được áp dụng |
-| Đổi module hoặc dialect | Kiểm chứng lại return type và special parameter được hỗ trợ |
+| Query an active category | Content and count use the same predicate |
+| Multiple categories and inactive data exist | Total is not taken from a full-repository count |
+| First page has no data | Metadata accurately reflects the empty result set |
+| Offset exceeds end of result set | Empty content does not turn total into 0 |
+| Multiple rows share primary sort key | Tie-breaker key produces deterministic order per contract |
+| Page size is 0, negative, or exceeds limit | Rejected before executing an invalid query |
+| Disallowed sort key | Does not become an arbitrary query |
+| Count produces an error | Does not silently return a fake total |
+| Concurrent writes between content and count | Behavior matches the chosen consistency contract |
+| Slice fetches one extra element | Preserves original offset and computes `hasNext` accurately |
+| Custom query accepts Pageable | Confirm limit/offset/sort are actually applied |
+| Switching modules or dialects | Re-verify supported return types and special parameters |
 
-Unit test với repository mock có thể kiểm tra service truyền cùng category hoặc chặn sort không hợp lệ. Nó không đủ chứng minh module đã dịch pageable thành query đúng hoặc database dùng một query plan hiệu quả.
+Unit tests with a mocked repository can verify that a service passes the same category or rejects invalid sort keys. They are not sufficient to prove the module translated `Pageable` into the right query or that the database uses an efficient query plan.
 
-Đối với khả năng query của repository, cần kiểm chứng bằng store/driver phù hợp. Đối với reactive pipeline, cần phân biệt việc tạo publisher với việc subscribe và hoàn tất xử lý.
+For repository query capabilities, verify against a real store/driver. For reactive pipelines, distinguish creating the publisher from subscribing and completing processing.
 
-## 17. Những cách diễn giải cần tránh
+## 17. Interpretations to Avoid
 
-**“Có Pageable thì luôn có Page.”**
+**"Having Pageable always gives you Page."**
 
-Pageable có thể chỉ điều khiển phần nội dung. Metadata tổng số cần một nguồn riêng theo hợp đồng triển khai.
+`Pageable` may control only the content portion. Total metadata requires a separate source per the implementation contract.
 
-**“Đổi Page thành Mono<Page> là có reactive pagination tự động.”**
+**"Changing Page to Mono<Page> gives automatic reactive pagination."**
 
-Kiểu bọc không tự làm query factory hỗ trợ return type đó. Service có thể tự ghép Page, nhưng repository generated query phải theo khả năng module.
+Wrapper types do not make query factories support that return type automatically. A service can assemble a `Page` itself, whereas repository-generated queries must follow module capabilities.
 
-**“Flux.count luôn là COUNT tại database.”**
+**"Flux.count is always a database COUNT."**
 
-Đó là operator đếm phần tử được phát bởi luồng. Một repository count query là một đường thực thi khác.
+It is an operator counting elements emitted by the stream. A repository count query is a different execution path.
 
-**“Reactive thì không cần quan tâm count chậm.”**
+**"With reactive, slow counts do not matter."**
 
-Mô hình I/O không loại bỏ chi phí truy vấn tại backend.
+The I/O model does not eliminate query execution cost at the backend.
 
-**“Sort của Flux và Sort của query là cùng một việc.”**
+**"Flux sorting and query Sort are the same thing."**
 
-Một bên xử lý luồng ở ứng dụng; bên kia có thể được store thực thi. Vị trí xử lý quyết định lượng dữ liệu phải đọc và bộ nhớ cần dùng.
+One processes the stream in the application; the other can be executed by the store. Where sorting runs determines how much data is read and how much memory is needed.
 
-**“Chạy content và count bằng zip thì luôn nhất quán hơn.”**
+**"Running content and count with zip is always more consistent."**
 
-Zip ghép kết quả publisher, không tự cung cấp transaction, snapshot hoặc khả năng chạy nhiều câu lệnh đồng thời trên một connection.
+`zip` combines publisher results; it does not provide transactions, snapshots, or concurrent multi-statement execution on a single connection.
 
-## 18. Tự kiểm tra kiến thức
+## 18. Self-Check Questions
 
-1. Tại sao một method trả `Flux<Product>` và nhận `Pageable` có thể không cung cấp total?
-2. Khi nào `Mono<Page<ProductView>>` là kết quả hợp lệ do service tạo, nhưng không phải một return type được query method của module tự hỗ trợ?
-3. Vì sao `repository.count()` có thể sai khi dùng cho một query đã lọc tenant, category hoặc trạng thái?
-4. `Flux.count()` sau một query đã phân trang đang đếm tập dữ liệu nào?
-5. Vì sao cần thêm khóa phân biệt vào sort khi nhiều dòng có cùng timestamp?
-6. Điều gì sai khi đổi size 20 thành 21 nhưng giữ page number để lấy phần tử dư cho Slice?
-7. Vì sao một trang rỗng ở offset lớn không chứng minh toàn bộ tập kết quả rỗng?
-8. Những giả định nào cần kiểm tra lại khi chuyển từ R2DBC sang một reactive store khác?
+1. Why might a method returning `Flux<Product>` and accepting `Pageable` not provide a total?
+2. When is `Mono<Page<ProductView>>` a valid result constructed by a service, yet not a return type automatically supported by a module's query method?
+3. Why can `repository.count()` be wrong when used alongside a query filtered by tenant, category, or status?
+4. Which dataset does `Flux.count()` after a paginated query actually count?
+5. Why add a tie-breaker key to `Sort` when multiple rows share the same timestamp?
+6. What goes wrong if you change size from 20 to 21 while keeping the same page number to fetch the extra element for a `Slice`?
+7. Why does an empty page at a large offset not prove the entire result set is empty?
+8. Which assumptions must be re-checked when moving from R2DBC to another reactive store?
 
-Thiết kế phân trang reactive cần bắt đầu từ khả năng của repository và backend: xác định query nội dung, nguồn total nếu cần, thứ tự và ranh giới nhất quán. Các abstraction của Commons giúp biểu diễn hợp đồng đó; chúng không tự thay thế phần triển khai và kiểm chứng tại store.
+Reactive pagination design must start from repository and backend capabilities: define the content query, the source of total if needed, ordering, and consistency boundaries. Commons abstractions help express that contract; they do not replace store-level implementation and verification.

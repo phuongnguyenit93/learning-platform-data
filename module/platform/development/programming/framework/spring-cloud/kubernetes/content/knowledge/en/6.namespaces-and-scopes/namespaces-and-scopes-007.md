@@ -1,45 +1,45 @@
-# Phân biệt phạm vi theo namespace và phạm vi toàn cluster
+# Distinguishing Namespace Scope from Cluster-Wide Scope
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Kubernetes có resource thuộc một namespace và resource thuộc toàn cluster. Phân biệt hai phạm vi này là điều kiện để viết đúng API request, manifest, RBAC rule, discovery scope và runbook. Nếu nhầm phạm vi, client có thể gửi namespace vào resource cluster-scoped, cấp ClusterRoleBinding quá rộng hoặc tưởng rằng một Service ở namespace này có thể được đọc như Service ở namespace khác.
+Kubernetes has resources that belong to a single namespace and resources that belong to the entire cluster. Distinguishing these two scopes is essential for writing correct API requests, manifests, RBAC rules, discovery scopes, and runbooks. If scopes are confused, a client might send a namespace for a cluster-scoped resource, grant an overly broad ClusterRoleBinding, or assume a Service in one namespace can be read just like a Service in another namespace.
 
-Bài thuộc chương **Namespace và phạm vi** của module **SPRING_CLOUD_KUBERNETES**. Module học tích hợp ứng dụng Spring với Kubernetes qua DiscoveryClient, ConfigMap, Secret, Spring Cloud LoadBalancer và Configuration Watcher; đồng thời thực hành phân quyền RBAC, cập nhật cấu hình, theo dõi sức khỏe Pod và lựa chọn tính năng Spring Cloud Kubernetes thực sự cần cho triển khai.
+This lesson belongs to the **Namespaces and Scopes** chapter of the **SPRING_CLOUD_KUBERNETES** module. The module covers integrating Spring applications with Kubernetes via DiscoveryClient, ConfigMap, Secret, Spring Cloud LoadBalancer, and Configuration Watcher, while practicing RBAC authorization, configuration updates, Pod health monitoring, and selecting the Spring Cloud Kubernetes features actually needed for deployment.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt namespaced resource và cluster-scoped resource.
-- Xác định scope từ kind, API discovery hoặc CRD schema.
-- Đọc đúng API path và cách dùng kubectl cho mỗi phạm vi.
-- Thiết kế Role, RoleBinding, ClusterRole và ClusterRoleBinding theo quyền tối thiểu.
-- Hiểu tác động của scope đến Spring Cloud Kubernetes, discovery, ConfigMap và Secret.
-- Chẩn đoán lỗi NotFound, Forbidden và request sai namespace.
+- Distinguish namespaced resources from cluster-scoped resources.
+- Determine scope from kind, API discovery, or CRD schemas.
+- Read the right API path and kubectl usage for each scope.
+- Design Roles, RoleBindings, ClusterRoles, and ClusterRoleBindings following least privilege.
+- Understand how scope affects Spring Cloud Kubernetes, discovery, ConfigMaps, and Secrets.
+- Diagnose NotFound, Forbidden, and wrong-namespace requests.
 
-## 1. Scope là một phần của hợp đồng API
+## 1. Scope is part of the API contract
 
-Một resource Kubernetes có thể được định danh theo:
+A Kubernetes resource can be identified by:
 
     group + version + resource + namespace + name
 
-Với resource namespaced, namespace là một phần identity. Với resource cluster-scoped, namespace không tồn tại trong identity.
+For namespaced resources, namespace is part of the identity. For cluster-scoped resources, namespace does not exist in the identity.
 
-Ví dụ:
+For example:
 
     team-a/order-service
     team-b/order-service
 
-Hai object trên có thể cùng tên nhưng khác namespace. Ngược lại, một Node tên worker-01 là object ở cấp cluster; không có team-a/worker-01.
+The two objects above can share the same name while differing in namespace. Conversely, a Node named worker-01 is a cluster-level object; there is no team-a/worker-01.
 
-| Phạm vi | Identity | Ví dụ |
+| Scope | Identity | Examples |
 | --- | --- | --- |
 | Namespaced | namespace + name | Pod, Service, ConfigMap, Secret, Deployment |
-| Cluster-scoped | name trên toàn cluster | Node, Namespace, PersistentVolume, CRD |
+| Cluster-scoped | name across the entire cluster | Node, Namespace, PersistentVolume, CRD |
 
-Scope không chỉ ảnh hưởng nơi lưu object. Nó ảnh hưởng API URL, RBAC, kubectl, discovery, cleanup, quota và blast radius của thao tác.
+Scope affects more than just where an object is stored. It affects API URLs, RBAC, kubectl, discovery, cleanup, quotas, and the blast radius of operations.
 
-## 2. Resource namespaced
+## 2. Namespaced resources
 
-Các resource thường namespaced:
+Resources that are typically namespaced:
 
 - Deployment;
 - Pod;
@@ -49,11 +49,11 @@ Các resource thường namespaced:
 - ServiceAccount;
 - Role;
 - RoleBinding;
-- Endpoint hoặc EndpointSlice;
+- Endpoints or EndpointSlice;
 - Job;
 - HorizontalPodAutoscaler.
 
-Ví dụ manifest:
+Example manifest:
 
     apiVersion: v1
     kind: Service
@@ -61,21 +61,21 @@ Ví dụ manifest:
       name: inventory
       namespace: team-a
 
-Service inventory ở team-a khác Service inventory ở team-b. Client cần truyền đúng namespace hoặc dùng DNS có namespace.
+The inventory Service in team-a is different from the inventory Service in team-b. Clients must pass the right namespace or use namespaced DNS.
 
-API path khái quát của resource namespaced:
+General API path of a namespaced resource:
 
     /apis/<group>/<version>/namespaces/<namespace>/<resource>
 
-Resource lõi thường có dạng:
+Core resources typically take the form:
 
     /api/v1/namespaces/<namespace>/pods
 
-Người dùng không nên tự nối URL nếu thư viện đã cung cấp typed API, nhưng cần hiểu namespace nằm trong path.
+Users should not manually concatenate URLs when a library provides a typed API, yet they still need to understand how the namespace fits into the path.
 
-## 3. Resource cluster-scoped
+## 3. Cluster-scoped resources
 
-Một số resource không thuộc namespace:
+Some resources do not belong to a namespace:
 
 - Namespace;
 - Node;
@@ -87,51 +87,51 @@ Một số resource không thuộc namespace:
 - PriorityClass;
 - APIService.
 
-Một resource cluster-scoped có tên duy nhất trong cluster:
+A cluster-scoped resource has a unique name within the cluster:
 
     worker-01
     team-a
     order-service.example.io
 
-API path khái quát:
+General API path:
 
     /apis/<group>/<version>/<resource>
 
-Không có đoạn namespaces/<namespace>. Thêm namespace vào resource cluster-scoped không biến nó thành namespaced.
+There is no namespaces/<namespace> segment. Adding a namespace to a cluster-scoped resource does not make it namespaced.
 
-Thao tác cluster-scoped thường có blast radius lớn. Sửa StorageClass có thể ảnh hưởng nhiều workload, xóa CRD có thể ảnh hưởng tất cả custom object, còn sửa ClusterRoleBinding có thể thay đổi quyền toàn cluster.
+Cluster-scoped operations usually have a large blast radius. Modifying a StorageClass can affect many workloads, deleting a CRD can affect all custom objects, and modifying a ClusterRoleBinding can alter permissions across the entire cluster.
 
-## 4. Xác định scope từ API discovery và CRD
+## 4. Determining scope from API discovery and CRDs
 
-API discovery cung cấp group, version, resource name, kind, namespaced true hoặc false và verbs hỗ trợ. Khi code hỗ trợ resource động, nên kiểm tra discovery hoặc catalog được quản lý thay vì hard-code mọi scope.
+API discovery provides group, version, resource name, kind, whether namespaced is true or false, and supported verbs. When code handles resources dynamically, inspect discovery or a managed catalog instead of hardcoding every scope.
 
-Với CRD, đọc schema:
+For a CRD, read its schema:
 
     spec:
       scope: Namespaced
 
-hoặc:
+or:
 
     spec:
       scope: Cluster
 
-Cần phân biệt hai lớp:
+Distinguish two layers:
 
-1. CRD definition là resource cluster-scoped.
-2. Instance của custom resource có thể namespaced hoặc cluster-scoped theo spec.scope.
+1. The CRD definition itself is a cluster-scoped resource.
+2. Instances of the custom resource can be namespaced or cluster-scoped according to spec.scope.
 
-Không suy ra scope chỉ từ tên kind hoặc tên file manifest.
+Do not infer scope solely from the kind name or manifest filename.
 
-## 5. kubectl và scope
+## 5. kubectl and scope
 
-Ví dụ lệnh namespaced:
+Examples of namespaced commands:
 
     kubectl get pods -n team-a
     kubectl get service inventory -n team-a
     kubectl get configmap order-service-config -n team-a
     kubectl get deployment order-service -n team-a
 
-Ví dụ lệnh cluster-scoped:
+Examples of cluster-scoped commands:
 
     kubectl get nodes
     kubectl get namespaces
@@ -139,18 +139,18 @@ Ví dụ lệnh cluster-scoped:
     kubectl get storageclasses
     kubectl get customresourcedefinitions
 
-Tùy chọn -n chỉ xác định phạm vi request của kubectl. Nó không biến resource cluster-scoped thành namespaced và không thay đổi scope của object.
+The -n option only defines the scope of kubectl's request. It does not turn a cluster-scoped resource into a namespaced one and does not change the object's scope.
 
-Trước khi kết luận NotFound:
+Before concluding NotFound:
 
-1. Xác định kind và API group.
-2. Xác định namespaced hay cluster-scoped.
-3. Kiểm tra context và quyền.
-4. Gọi đúng lệnh có hoặc không có namespace.
+1. Identify the kind and API group.
+2. Determine whether it is namespaced or cluster-scoped.
+3. Check the context and permissions.
+4. Run the appropriate command with or without a namespace.
 
-## 6. RBAC theo scope
+## 6. RBAC by scope
 
-Role là namespaced object, mô tả quyền trong một namespace:
+A Role is a namespaced object describing permissions within a single namespace:
 
     apiVersion: rbac.authorization.k8s.io/v1
     kind: Role
@@ -162,9 +162,9 @@ Role là namespaced object, mô tả quyền trong một namespace:
         resources: ["configmaps"]
         verbs: ["get"]
 
-Role trên không cấp quyền đọc ConfigMap team-b và không cấp quyền resource cluster-scoped.
+The Role above does not grant permission to read team-b ConfigMaps and does not grant permissions for cluster-scoped resources.
 
-ClusterRole là cluster-scoped object. Nó có thể mô tả quyền cho resource cluster-scoped hoặc được bind vào một namespace bằng RoleBinding:
+A ClusterRole is a cluster-scoped object. It can describe permissions for cluster-scoped resources or be bound into a single namespace via a RoleBinding:
 
     apiVersion: rbac.authorization.k8s.io/v1
     kind: ClusterRole
@@ -175,9 +175,9 @@ ClusterRole là cluster-scoped object. Nó có thể mô tả quyền cho resour
         resources: ["services"]
         verbs: ["get", "list"]
 
-ClusterRole không tự cấp quyền cho ai. Quyền có hiệu lực thông qua RoleBinding hoặc ClusterRoleBinding.
+A ClusterRole does not grant permissions to anyone on its own. Permissions take effect through a RoleBinding or ClusterRoleBinding.
 
-RoleBinding là namespaced và có thể tham chiếu ClusterRole để giới hạn quyền vào namespace của binding:
+A RoleBinding is namespaced and can reference a ClusterRole to constrain permissions to the binding's namespace:
 
     kind: RoleBinding
     metadata:
@@ -187,153 +187,153 @@ RoleBinding là namespaced và có thể tham chiếu ClusterRole để giới h
       kind: ClusterRole
       name: inventory-reader
 
-ClusterRoleBinding gán ClusterRole ở phạm vi cluster. Chỉ dùng khi có yêu cầu rõ và được review.
+A ClusterRoleBinding binds a ClusterRole at cluster scope. Use it only when explicitly required and reviewed.
 
-| Object | Scope của object | Quyền có thể áp dụng |
+| Object | Object scope | Applicable permissions |
 | --- | --- | --- |
-| Role | Namespace | Resource trong namespace đó |
-| ClusterRole | Cluster | Resource cluster-scoped hoặc được bind hẹp |
-| RoleBinding | Namespace | Gán Role hoặc ClusterRole trong namespace binding |
-| ClusterRoleBinding | Cluster | Gán ClusterRole trên toàn cluster |
+| Role | Namespace | Resources within that namespace |
+| ClusterRole | Cluster | Cluster-scoped resources or narrowly bound |
+| RoleBinding | Namespace | Binds a Role or ClusterRole within the binding's namespace |
+| ClusterRoleBinding | Cluster | Binds a ClusterRole across the entire cluster |
 
-## 7. Spring Cloud Kubernetes và scope
+## 7. Spring Cloud Kubernetes and scope
 
-Discovery có thể đọc Service, Endpoint hoặc EndpointSlice trong namespace hiện tại, một namespace cố định, nhiều namespace hoặc toàn cluster. Phạm vi càng rộng, yêu cầu RBAC và cache càng lớn.
+Discovery can read Services, Endpoints, or EndpointSlices in the current namespace, a fixed namespace, multiple namespaces, or cluster-wide. The broader the scope, the larger the RBAC and cache requirements.
 
-Nếu hai namespace cùng có Service inventory, discovery multi-namespace cần metadata namespace để không trộn instance. Chỉ service ID inventory là chưa đủ nếu name không unique trên toàn cluster.
+If two namespaces both have an inventory Service, multi-namespace discovery needs namespace metadata so instances are not mixed. The service ID inventory alone is not enough if names are not unique cluster-wide.
 
-ConfigMap và Secret là namespaced. Spring Cloud Kubernetes config integration cần biết resource nằm ở đâu. Tên order-service-config trong team-a khác tên cùng loại ở team-b.
+ConfigMaps and Secrets are namespaced. The Spring Cloud Kubernetes config integration needs to know where the resources reside. The name order-service-config in team-a is different from the same name in team-b.
 
-Configuration Watcher cũng cần watch đúng namespace và resource. Watch ConfigMap team-a không tự nhận event ConfigMap team-b.
+Configuration Watcher also needs to watch the right namespace and resources. Watching team-a ConfigMaps does not automatically receive events for team-b ConfigMaps.
 
-LoadBalancer nhận service ID từ discovery hoặc dùng DNS Service. Scope nằm ở nguồn instance hoặc DNS, không tự phát sinh từ LoadBalancer. Khi đổi discovery scope, kiểm tra cache, namespace metadata và NetworkPolicy.
+LoadBalancer receives service IDs from discovery or uses Service DNS. Scope originates from the instance source or DNS, not from LoadBalancer itself. When changing discovery scope, verify caching, namespace metadata, and NetworkPolicies.
 
-## 8. Cross-namespace request
+## 8. Cross-namespace requests
 
-Cross-namespace không chỉ là thêm namespace vào tên. Cần kiểm tra:
+Cross-namespace access is more than just adding a namespace to a name. Check:
 
-- resource đích có namespaced không;
-- client dùng API method đúng không;
-- ServiceAccount có quyền tại namespace đích không;
-- NetworkPolicy cho phép đường nghiệp vụ;
-- DNS hoặc API endpoint đúng;
-- dữ liệu có được phép vượt boundary không;
-- retry và cache có phân biệt namespace không.
+- whether the target resource is namespaced;
+- whether the client uses the right API method;
+- whether the ServiceAccount has permissions in the target namespace;
+- whether NetworkPolicy allows the business traffic path;
+- whether DNS or the API endpoint is correct;
+- whether data is allowed to cross the boundary;
+- whether retries and caches distinguish namespaces.
 
-Ví dụ, ứng dụng team-a đọc ConfigMap team-b qua API cần RoleBinding ở team-b cho identity của team-a. Role ở team-a không đủ.
+For example, an application in team-a reading a team-b ConfigMap via the API needs a RoleBinding in team-b for team-a's identity. A Role in team-a is not sufficient.
 
-Nếu chỉ gọi Service team-b bằng DNS, RBAC đọc API có thể không cần, nhưng NetworkPolicy và authentication của service đích vẫn cần.
+If merely calling a team-b Service via DNS, API read RBAC may not be needed, yet NetworkPolicy and authentication at the target service are still required.
 
 ## 9. Custom Resource Definition
 
-CRD là cluster-scoped vì nó định nghĩa loại resource trong toàn cluster:
+A CRD is cluster-scoped because it defines a resource type across the entire cluster:
 
     kind: CustomResourceDefinition
     metadata:
       name: widgets.example.io
 
-Custom object do CRD tạo có thể Namespaced hoặc Cluster tùy schema. Client cần dùng đúng API path và RBAC cho cả discovery CRD lẫn instance.
+Custom objects created from the CRD can be Namespaced or Cluster depending on the schema. Clients need the right API path and RBAC for both CRD discovery and instances.
 
-Không cấp quyền sửa CRD cho ứng dụng chỉ cần đọc custom object. Xóa CRD có thể ảnh hưởng tất cả instance và controller liên quan.
+Do not grant CRD modification permissions to an application that only needs to read custom objects. Deleting a CRD can affect all related instances and controllers.
 
-## 10. Namespace và cleanup
+## 10. Namespace and cleanup
 
-Namespace deletion có thể kích hoạt cleanup resource namespaced. Đây là khác biệt lớn so với xóa một Pod hoặc ConfigMap.
+Namespace deletion can trigger cleanup of namespaced resources. This is a major difference compared to deleting a single Pod or ConfigMap.
 
-OwnerReference cũng có scope rule. Object owner và dependent phải tuân theo quan hệ scope được Kubernetes cho phép. Khi client tạo resource phụ, cần xác định owner, dùng UID thật, hiểu propagation policy và đánh giá blast radius.
+OwnerReferences also have scope rules. Owner and dependent objects must follow the scope relationships allowed by Kubernetes. When a client creates child resources, identify the owner, use the real UID, understand propagation policies, and evaluate the blast radius.
 
-Thao tác cluster-scoped cần quy trình review nghiêm hơn thay đổi hẹp trong namespace.
+Cluster-scoped operations require a stricter review process than narrow changes within a namespace.
 
-## 11. Chẩn đoán lỗi theo scope
+## 11. Diagnosing errors by scope
 
 ### NotFound
 
-Kiểm tra kind, API version, plural resource name, namespace, resource scope và việc object đã bị xóa hay chưa. NotFound do gọi sai scope khác với NotFound vì object thật sự không tồn tại.
+Check kind, API version, plural resource name, namespace, resource scope, and whether the object was deleted. NotFound caused by calling the wrong scope differs from NotFound because the object genuinely does not exist.
 
 ### Forbidden
 
-Kiểm tra identity đầy đủ, Role hoặc ClusterRole, RoleBinding hay ClusterRoleBinding, binding namespace, resource scope, verb và apiGroup.
+Check the full identity, Role or ClusterRole, RoleBinding vs. ClusterRoleBinding, binding namespace, resource scope, verb, and apiGroup.
 
-### Discovery rỗng
+### Empty discovery
 
-Kiểm tra namespace discovery, Service selector, endpoint Ready và quyền list/watch. Discovery rỗng không phải lúc nào là lỗi client; có thể không có backend trong scope đã chọn.
+Check the discovery namespace, Service selector, Ready endpoints, and list/watch permissions. Empty discovery is not always a client bug; there may simply be no backends in the selected scope.
 
-### ConfigMap hoặc Secret không được đọc
+### ConfigMap or Secret cannot be read
 
-Kiểm tra resource namespace, reference của Pod, config integration scope, ServiceAccount và quyền get/list/watch.
+Check the resource namespace, Pod references, config integration scope, ServiceAccount, and get/list/watch permissions.
 
-## 12. Capability matrix theo phạm vi
+## 12. Capability matrix by scope
 
-| Use case | Scope thường gặp | Quyền cần cân nhắc |
+| Use case | Typical scope | Permissions to consider |
 | --- | --- | --- |
-| Gọi Service trong namespace hiện tại | Namespaced | Không nhất thiết cần API read nếu dùng DNS |
-| Discovery Service nhiều namespace | Namespaced ở nhiều nơi | get/list/watch theo namespace |
-| Đọc ConfigMap của ứng dụng | Namespaced | get hoặc list/watch tại namespace đích |
-| Đọc Node để phân tích placement | Cluster-scoped | get/list Node |
-| Đọc CRD definition | Cluster-scoped | get CRD |
-| Đọc custom object namespaced | Theo scope CRD | Quyền tại namespace instance |
-| Quản lý Namespace | Cluster-scoped | create/update/delete Namespace |
+| Call a Service in the current namespace | Namespaced | API read not necessarily needed if using DNS |
+| Discover Services across multiple namespaces | Namespaced in multiple places | get/list/watch per namespace |
+| Read the application's ConfigMap | Namespaced | get or list/watch in the target namespace |
+| Read Nodes for placement analysis | Cluster-scoped | get/list Node |
+| Read CRD definitions | Cluster-scoped | get CRD |
+| Read namespaced custom objects | Per CRD scope | Permissions in the instance's namespace |
+| Manage Namespaces | Cluster-scoped | create/update/delete Namespace |
 
-Chọn capability nhỏ nhất. Ứng dụng nghiệp vụ thường không cần quyền cluster-scoped.
+Choose the smallest capability. Business applications rarely need cluster-scoped permissions.
 
-## 13. Những hiểu nhầm thường gặp
+## 13. Common misconceptions
 
-**Mọi resource đều có namespace.** Node, Namespace, CRD, PersistentVolume và nhiều resource khác cluster-scoped.
+**Every resource has a namespace.** Nodes, Namespaces, CRDs, PersistentVolumes, and many other resources are cluster-scoped.
 
-**ClusterRole luôn mở toàn cluster.** ClusterRole là object cluster-scoped, nhưng có thể được RoleBinding bind trong một namespace.
+**A ClusterRole always opens up the entire cluster.** A ClusterRole is a cluster-scoped object, but it can be bound within a single namespace by a RoleBinding.
 
-**Role ở team-a đọc được team-b nếu ServiceAccount cùng tên.** ServiceAccount là namespaced; cùng tên không cùng identity.
+**A Role in team-a can read team-b if the ServiceAccount has the same name.** ServiceAccounts are namespaced; identical names are not the same identity.
 
-**CRD và custom object có cùng scope.** CRD definition cluster-scoped; instance phụ thuộc spec.scope.
+**A CRD and its custom objects share the same scope.** The CRD definition is cluster-scoped; instances depend on spec.scope.
 
-**Thêm -n vào lệnh là resource chuyển sang namespace đó.** -n chỉ xác định phạm vi request của kubectl.
+**Adding -n to a command moves the resource to that namespace.** -n only specifies the scope of kubectl's request.
 
-**Discovery toàn cluster chỉ cần bật một property.** Còn cần API scope, cache, RBAC, dữ liệu metadata và đánh giá blast radius.
+**Cluster-wide discovery only requires toggling one property.** You also need API scope, caching, RBAC, metadata handling, and a blast-radius assessment.
 
-**Gọi Service cross-namespace cần ClusterRole.** Gọi qua DNS và đọc API là hai việc khác nhau. NetworkPolicy và service authentication có thể đủ cho đường gọi, còn API read mới cần RBAC tương ứng.
+**Calling a Service cross-namespace requires a ClusterRole.** Calling via DNS and reading the API are two different things. NetworkPolicy and service authentication may suffice for the call path, whereas API reads require corresponding RBAC.
 
-## 14. Checklist phân biệt scope
+## 14. Scope distinction checklist
 
-- [ ] Đã xác định group, version, kind và resource plural.
-- [ ] Đã biết resource namespaced hay cluster-scoped.
-- [ ] API path có hoặc không có namespace đúng theo scope.
-- [ ] kubectl command dùng -n đúng chỗ.
-- [ ] Role và RoleBinding dùng cho quyền hẹp.
-- [ ] ClusterRoleBinding chỉ dùng khi có lý do rõ.
-- [ ] CRD definition và custom instance được đánh giá riêng.
-- [ ] Discovery scope được ghi rõ.
-- [ ] ConfigMap và Secret được đọc đúng namespace.
-- [ ] Cross-namespace request có RBAC và NetworkPolicy phù hợp.
-- [ ] Runbook ghi rõ blast radius của thao tác cluster-scoped.
+- [ ] Group, version, kind, and plural resource identified.
+- [ ] Determined whether the resource is namespaced or cluster-scoped.
+- [ ] API path includes or omits namespace matching the scope.
+- [ ] kubectl commands use -n where appropriate.
+- [ ] Roles and RoleBindings used for narrow permissions.
+- [ ] ClusterRoleBinding used only with explicit justification.
+- [ ] CRD definition and custom instances evaluated separately.
+- [ ] Discovery scope explicitly documented.
+- [ ] ConfigMaps and Secrets read from the right namespace.
+- [ ] Cross-namespace requests have appropriate RBAC and NetworkPolicies.
+- [ ] Runbook documents the blast radius of cluster-scoped operations.
 
-## 15. Tự kiểm tra mức độ hiểu
+## 15. Self-check for understanding
 
-**Câu 1: Điểm khác nhau cốt lõi giữa namespaced và cluster-scoped là gì?**
+**Question 1: What is the core difference between namespaced and cluster-scoped?**
 
-Resource namespaced có identity gồm namespace và name. Resource cluster-scoped có name duy nhất trên toàn cluster và không nhận namespace trong API path.
+A namespaced resource has an identity consisting of namespace and name. A cluster-scoped resource has a cluster-wide unique name and does not take a namespace in the API path.
 
-**Câu 2: Role và ClusterRole khác nhau thế nào?**
+**Question 2: How do Role and ClusterRole differ?**
 
-Role là resource trong namespace và mô tả quyền theo phạm vi namespace. ClusterRole là resource cluster-scoped và có thể mô tả quyền cluster hoặc được bind hẹp bằng RoleBinding.
+A Role is a resource inside a namespace and describes permissions within that namespace's scope. A ClusterRole is a cluster-scoped resource and can describe cluster permissions or be narrowly bound via a RoleBinding.
 
-**Câu 3: RoleBinding có thể tham chiếu ClusterRole không?**
+**Question 3: Can a RoleBinding reference a ClusterRole?**
 
-Có. Khi RoleBinding nằm trong một namespace, ClusterRole được áp dụng theo phạm vi binding đó, không tự biến thành ClusterRoleBinding toàn cluster.
+Yes. When the RoleBinding resides in a namespace, the ClusterRole is applied within that binding's scope and does not turn into a cluster-wide ClusterRoleBinding.
 
-**Câu 4: Vì sao ứng dụng discovery nhiều namespace cần cẩn thận hơn?**
+**Question 4: Why do multi-namespace discovery applications need extra care?**
 
-Nó cần quyền và cache rộng hơn, đồng thời cùng service name có thể xuất hiện ở nhiều namespace. Nếu thiếu metadata namespace, client có thể chọn nhầm instance.
+They require broader permissions and caches, and the same service name can appear in multiple namespaces. Without namespace metadata, the client can select the wrong instance.
 
-**Câu 5: CRD có phải luôn namespaced không?**
+**Question 5: Are CRDs always namespaced?**
 
-Không. CRD definition là cluster-scoped, còn instance có thể Namespaced hoặc Cluster theo schema CRD.
+No. The CRD definition is cluster-scoped, while instances can be Namespaced or Cluster according to the CRD schema.
 
-**Câu 6: 403 khi đọc resource team-b dù Pod ở team-a cần kiểm tra gì?**
+**Question 6: What should be checked on a 403 when reading a team-b resource from a Pod in team-a?**
 
-Kiểm tra identity ServiceAccount team-a, Role hoặc ClusterRole, binding tại team-b, resource scope và verb get/list/watch. Role chỉ ở team-a thường không đủ.
+Check the team-a ServiceAccount identity, Role or ClusterRole, binding in team-b, resource scope, and get/list/watch verbs. A Role only in team-a is usually insufficient.
 
-## Kết luận
+## Conclusion
 
-Namespaced và cluster-scoped là hai hợp đồng khác nhau về identity, API path, RBAC và blast radius. Pod, Service, ConfigMap, Secret và Deployment thường thuộc namespace; Node, Namespace, CRD definition và PersistentVolume thường thuộc toàn cluster. Custom resource cần đọc schema để xác định instance scope.
+Namespaced and cluster-scoped represent two different contracts for identity, API paths, RBAC, and blast radius. Pods, Services, ConfigMaps, Secrets, and Deployments are usually namespaced; Nodes, Namespaces, CRD definitions, and PersistentVolumes are usually cluster-scoped. Custom resources require reading the schema to determine instance scope.
 
-Trong Spring Cloud Kubernetes, scope ảnh hưởng trực tiếp đến discovery, ConfigMap, Secret, watcher và load balancing. Hãy xác định scope trước khi viết client hoặc cấp quyền, dùng RoleBinding khi có thể, giữ discovery trong namespace cần thiết và chỉ mở rộng cluster-wide khi có yêu cầu được chứng minh.
+In Spring Cloud Kubernetes, scope directly impacts discovery, ConfigMaps, Secrets, watchers, and load balancing. Identify the scope before writing clients or granting permissions, use RoleBindings whenever possible, keep discovery within necessary namespaces, and expand cluster-wide only with proven justification.

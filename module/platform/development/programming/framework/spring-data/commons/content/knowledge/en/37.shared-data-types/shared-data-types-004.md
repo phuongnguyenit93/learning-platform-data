@@ -1,12 +1,12 @@
-# Distance, Metric và quy ước đơn vị
+# Distance, Metric, and unit conventions
 
-Một chức năng tìm cửa hàng trong bán kính 500 mét có thể cho kết quả sai hàng nghìn lần nếu một lớp hiểu số 500 là mét, còn lớp khác hiểu nó là kilômét. Lỗi này vẫn có thể biên dịch, truy vấn vẫn chạy và dữ liệu trả về vẫn trông hợp lý nếu chỉ quan sát một vài bản ghi.
+A feature that searches for stores within a 500-meter radius can produce results that are off by a factor of a thousand if one layer interprets 500 as meters while another interprets it as kilometers. Such a bug still compiles, the query still runs, and the returned data can still look plausible if you only inspect a few records.
 
-Trong chương **Kiểu dữ liệu dùng chung** của **Spring Data Commons**, `Distance`, `Metric` và `Metrics` giúp biểu diễn giá trị khoảng cách cùng quy ước đơn vị. Chúng cung cấp abstraction để các module tích hợp, nhưng không tự làm mọi kho dữ liệu dùng chung hệ tọa độ, phép đo hoặc giao thức truy vấn geo. Bài học tập trung vào cách giữ ngữ nghĩa đơn vị từ API qua service đến module lưu trữ.
+In the **Shared Data Types** chapter of **Spring Data Commons**, `Distance`, `Metric`, and `Metrics` represent a distance value along with its unit convention. They provide an abstraction for integrating modules, but they do not automatically make every data store share the same coordinate system, measurement formula, or geo query protocol. This lesson focuses on preserving unit semantics from the API through the service layer to the storage module.
 
-## 1. Distance gồm giá trị và Metric
+## 1. Distance consists of a value and a Metric
 
-Các kiểu thuộc package `org.springframework.data.geo`:
+The types belong to the `org.springframework.data.geo` package:
 
 ```java
 import org.springframework.data.geo.Distance;
@@ -19,22 +19,22 @@ System.out.println(radius.getValue());
 System.out.println(radius.getMetric());
 ```
 
-`radius` mô tả giá trị 5 theo metric kilômét. Hai thành phần phải được hiểu cùng nhau:
+`radius` describes the value 5 in the kilometers metric. Both components must be interpreted together:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| `getValue()` | Trị số trong metric hiện tại |
-| `getMetric()` | Quy ước metric đi kèm trị số |
-| `getNormalizedValue()` | Trị số đã chuẩn hóa theo multiplier của metric |
-| `in(targetMetric)` | Tạo biểu diễn khoảng cách theo metric đích tương thích |
+| `getValue()` | Numeric value in the current metric |
+| `getMetric()` | Metric convention accompanying the numeric value |
+| `getNormalizedValue()` | Value normalized according to the metric's multiplier |
+| `in(targetMetric)` | Creates a distance representation in a compatible target metric |
 
-Chỉ lấy `getValue()` rồi truyền tiếp như một `double` làm mất thông tin đơn vị. Một biến tên `distance` chứa số 5 không thể tự nói đó là 5 km, 5 mile hay một giá trị trung lập theo ngữ cảnh.
+Extracting only `getValue()` and passing it along as a `double` loses the unit information. A variable named `distance` holding the number 5 cannot tell on its own whether it means 5 km, 5 miles, or a context-neutral value.
 
-`Distance` là một đối tượng biểu diễn đại lượng khoảng cách. Việc tạo `Distance` không tự tính khoảng cách giữa hai điểm, không tự truy vấn database và không tự xác định hệ tọa độ của dữ liệu.
+`Distance` is a value object representing a distance quantity. Constructing a `Distance` does not compute the distance between two points, query a database, or determine the coordinate system of the data.
 
-## 2. Metric là quy ước chuyển đổi, Metrics là các lựa chọn có sẵn
+## 2. Metric is a conversion convention; Metrics provides built-in options
 
-`Metric` mô tả thông tin phục vụ quy đổi, trong đó có multiplier và tên viết tắt. `Metrics` cung cấp các metric thông dụng:
+`Metric` describes metadata for unit conversion, including a multiplier and an abbreviation. `Metrics` provides common built-in metrics:
 
 ```java
 Metric kilometers = Metrics.KILOMETERS;
@@ -42,47 +42,47 @@ Metric miles = Metrics.MILES;
 Metric neutral = Metrics.NEUTRAL;
 ```
 
-Ví dụ:
+Example:
 
 ```java
 Distance fiveKilometers = new Distance(5, Metrics.KILOMETERS);
 Distance threeMiles = new Distance(3, Metrics.MILES);
 ```
 
-Không nên coi `Metric` chỉ là nhãn hiển thị. Multiplier tham gia vào phép chuẩn hóa và chuyển đổi. Hai implementation có cùng abbreviation nhưng multiplier khác nhau không tự có cùng ý nghĩa số học.
+`Metric` should not be treated merely as a display label. Its multiplier participates in normalization and conversion. Two implementations with the same abbreviation but different multipliers do not automatically have the same numeric meaning.
 
-Ngược lại, tên viết tắt cũng không phải một parser nhận mọi chuỗi từ HTTP. Một request gửi `unit=km` cần có quy tắc của ứng dụng để ánh xạ chuỗi đó sang metric được hỗ trợ.
+Conversely, the abbreviation is not a parser for arbitrary HTTP strings either. A request sending `unit=km` needs an application rule to map that string to a supported metric.
 
-Cơ chế này không phải một hệ thống đơn vị vật lý có kiểm tra chiều ở mức kiểu Java. Ứng dụng vẫn phải giữ nhất quán về ý nghĩa của các metric và cách module sử dụng chúng.
+This mechanism is not a physical unit system with dimensional checking at the Java type level. The application must still maintain consistency regarding the meaning of metrics and how the module uses them.
 
-## 3. NEUTRAL không mặc định là mét
+## 3. NEUTRAL does not default to meters
 
-Hai cách tạo sau cần được phân biệt:
+The following two constructions must be distinguished:
 
 ```java
 Distance explicit = new Distance(500, Metrics.KILOMETERS);
 Distance neutral = new Distance(500);
 ```
 
-Constructor chỉ có trị số dùng metric trung lập. Không có căn cứ để kết luận `new Distance(500)` luôn mang nghĩa 500 mét.
+The value-only constructor uses the neutral metric. There is no basis for concluding that `new Distance(500)` always means 500 meters.
 
-Metric trung lập hữu ích khi đơn vị do ngữ cảnh hoặc thao tác cụ thể quy định. Tuy nhiên, phải có hợp đồng rõ ràng ở nơi sử dụng. Tùy module, mô hình dữ liệu và phép toán, một trị số thô có thể được hiểu theo đơn vị của tọa độ, theo quy ước truy vấn hoặc theo một dạng chuẩn hóa khác.
+The neutral metric is useful when the unit is determined by a specific context or operation. However, there must be a clear contract at the usage site. Depending on the module, data model, and operation, a raw numeric value may be interpreted in coordinate units, according to query conventions, or in some other normalized form.
 
-Các nhận định sau không an toàn khi chưa biết ngữ cảnh:
+The following assumptions are unsafe without knowing the context:
 
 ```text
-Distance(500) chắc chắn là 500 m.
-Distance(1) chắc chắn là 1 km.
-NEUTRAL tự đọc hệ tọa độ để biết đơn vị.
+Distance(500) definitely means 500 m.
+Distance(1) definitely means 1 km.
+NEUTRAL automatically inspects the coordinate system to determine the unit.
 ```
 
-Nếu API công khai nhận mét nhưng tầng truy vấn chọn kilômét, hãy chuyển 500 mét thành `new Distance(0.5, Metrics.KILOMETERS)` một cách tường minh.
+If the public API accepts meters while the query layer uses kilometers, convert 500 meters explicitly into `new Distance(0.5, Metrics.KILOMETERS)`.
 
-Việc gắn nhãn rõ ràng ở biên ứng dụng giúp tránh truyền một giá trị trung lập qua nhiều lớp rồi để lớp cuối tự đoán đơn vị.
+Attaching an explicit unit at the application boundary avoids passing a neutral value across multiple layers and leaving the final layer to guess the unit.
 
-## 4. Giá trị chuẩn hóa được tính như thế nào?
+## 4. How is the normalized value calculated?
 
-Cơ chế của `Distance` sử dụng multiplier theo ý tưởng:
+`Distance` uses a multiplier mechanism conceptually structured as:
 
 ```text
 normalizedValue = value / sourceMetric.multiplier
@@ -90,11 +90,11 @@ normalizedValue = value / sourceMetric.multiplier
 targetValue = normalizedValue × targetMetric.multiplier
 ```
 
-Với các metric địa lý tiêu chuẩn, multiplier gắn với quy ước chuẩn hóa khoảng cách của thư viện; nó không chỉ là các số 1, 1000 như một bảng quy đổi mét/kilômét thông thường.
+For standard geographic metrics, the multiplier is tied to the library's distance normalization convention; it is not simply numbers like 1 and 1000 as in an ordinary meter/kilometer conversion table.
 
-Trong cách diễn giải địa lý cầu tương ứng, giá trị chuẩn hóa liên hệ với khoảng cách góc theo mô hình và hệ số mà metric sử dụng. Không đọc `getNormalizedValue()` rồi mặc định đó là số mét.
+In the corresponding spherical geographic interpretation, the normalized value relates to angular distance according to the model and factor used by the metric. Do not read `getNormalizedValue()` and assume it is a count of meters.
 
-Ví dụ:
+Example:
 
 ```java
 Distance radius = new Distance(5, Metrics.KILOMETERS);
@@ -103,13 +103,13 @@ double kilometers = radius.getValue();
 double normalized = radius.getNormalizedValue();
 ```
 
-Hai biến có ý nghĩa khác nhau. Biến thứ nhất là 5 theo metric km; biến thứ hai đã đi qua phép chia multiplier và không còn là trị số 5 km để hiển thị trực tiếp.
+The two variables have different meanings. The first is 5 in the km metric; the second has been divided by the multiplier and is no longer a 5 km number suitable for direct display.
 
-Module lưu trữ có thể cần trị số chuẩn hóa hoặc có converter riêng. Ứng dụng cần sử dụng đúng API của module, không tự truyền `normalized` vào mọi truy vấn geo chỉ vì nó có tên là chuẩn hóa.
+A storage module may need the normalized value or have its own converter. The application must use the module's appropriate API rather than passing `normalized` into every geo query simply because it is named normalized.
 
-## 5. Chuyển đổi bằng in thay vì đổi nhãn
+## 5. Convert using `in` instead of relabeling
 
-Chuyển kilômét sang mile:
+Converting kilometers to miles:
 
 ```java
 Distance original = new Distance(5, Metrics.KILOMETERS);
@@ -119,24 +119,24 @@ System.out.println(original.getValue());
 System.out.println(converted.getValue());
 ```
 
-Trị số đầu vẫn là 5 km. Trị số sau xấp xỉ 3,107 mile theo phép quy đổi của metric.
+The first value remains 5 km. The second is approximately 3.107 miles according to the metric conversion.
 
-Cách sau chỉ tạo một đại lượng khác, không phải phép đổi đơn vị:
+The following only creates a different quantity, not a unit conversion:
 
 ```java
-// 5 mile, không phải 5 km đã được đổi sang mile.
+// 5 miles, not 5 km converted to miles.
 Distance relabeled = new Distance(original.getValue(), Metrics.MILES);
 ```
 
-Phép chuyển đổi cần điều chỉnh trị số, không chỉ thay nhãn. `in(...)` trả biểu diễn ở metric đích; không nên giả định biến gốc đã tự được đổi metric nếu không dùng kết quả trả về.
+Conversion must adjust the numeric value, not just swap the label. `in(...)` returns a representation in the target metric; do not assume the original variable changed its metric if you ignore the return value.
 
-Đổi qua lại có thể tạo sai số số thực nhỏ. Khi kiểm chứng giá trị, nên đưa về cùng metric và dùng sai số chấp nhận phù hợp, thay vì so sánh tuyệt đối hai số `double` sau nhiều phép quy đổi.
+Converting back and forth can introduce small floating-point errors. When verifying values, convert to the same metric and use an appropriate tolerance rather than exact equality of two `double` numbers after multiple conversions.
 
-Không dùng giá trị đã làm tròn phục vụ hiển thị để quyết định lại ranh giới tìm kiếm. Cần giữ độ chính xác tính toán cho truy vấn và chỉ làm tròn ở lớp biểu diễn nếu hợp đồng yêu cầu.
+Do not use display-rounded values to re-determine search boundaries. Keep full calculation precision for queries and round only at the presentation layer if required by the contract.
 
-## 6. Chuẩn hóa đơn vị ngay tại biên API
+## 6. Normalize units right at the API boundary
 
-Một hợp đồng HTTP rõ ràng có thể yêu cầu cả trị số và đơn vị:
+An explicit HTTP contract can require both value and unit:
 
 ```json
 {
@@ -147,9 +147,9 @@ Một hợp đồng HTTP rõ ràng có thể yêu cầu cả trị số và đơ
 }
 ```
 
-Ứng dụng chọn kilômét làm quy ước nội bộ, đồng thời công bố chỉ nhận `m`, `km` và `mi`.
+The application chooses kilometers as its internal convention while declaring that it only accepts `m`, `km`, and `mi`.
 
-Ví dụ bộ chuẩn hóa dùng cú pháp Java hiện đại:
+Example normalizer using modern Java syntax:
 
 ```java
 import java.util.Locale;
@@ -164,10 +164,10 @@ final class SearchRadiusPolicy {
     static Distance toKilometers(Double value, String unit) {
         if (value == null || !Double.isFinite(value) || value <= 0) {
             throw new InvalidRadiusException(
-                    "Bán kính phải là số hữu hạn lớn hơn 0");
+                    "Radius must be a finite number greater than 0");
         }
         if (unit == null || unit.isBlank()) {
-            throw new InvalidRadiusException("Phải chỉ rõ đơn vị bán kính");
+            throw new InvalidRadiusException("Radius unit must be specified");
         }
 
         String normalizedUnit = unit.strip().toLowerCase(Locale.ROOT);
@@ -178,7 +178,7 @@ final class SearchRadiusPolicy {
             case "mi" -> new Distance(value, Metrics.MILES)
                     .in(Metrics.KILOMETERS);
             default -> throw new InvalidRadiusException(
-                    "Đơn vị được hỗ trợ: m, km, mi");
+                    "Supported units: m, km, mi");
         };
 
         double kilometers = radius.getValue();
@@ -186,7 +186,7 @@ final class SearchRadiusPolicy {
                 || kilometers <= 0
                 || kilometers > MAX_RADIUS_KM) {
             throw new InvalidRadiusException(
-                    "Bán kính sau quy đổi phải lớn hơn 0 và không vượt 50 km");
+                    "Converted radius must be greater than 0 and not exceed 50 km");
         }
 
         return radius;
@@ -201,38 +201,38 @@ final class InvalidRadiusException extends RuntimeException {
 }
 ```
 
-Giới hạn 50 km là chính sách minh họa, không phải giới hạn của Spring Data Commons. Ví dụ chọn từ chối bán kính 0; một nghiệp vụ khác có thể cho phép 0 nếu đã xác định ý nghĩa và khả năng truy vấn tương ứng.
+The 50 km cap is an illustrative policy, not a Spring Data Commons limit. The example chooses to reject a radius of 0; another business case might allow 0 if its meaning and corresponding query behavior are defined.
 
-Kiểm tra sau quy đổi bảo vệ hợp đồng nội bộ trước giá trị quá lớn, tràn số hoặc giá trị quá nhỏ bị mất độ chính xác khi đổi đơn vị. Đừng chỉ dựa vào việc constructor `Distance` tạo được object để kết luận input phù hợp nghiệp vụ.
+Post-conversion checks protect the internal contract against overly large values, overflow, or tiny values that lose precision during unit conversion. Do not rely merely on the `Distance` constructor succeeding to conclude that the input is valid for business rules.
 
-Ở tầng HTTP, `InvalidRadiusException` cần được ánh xạ thành lỗi đầu vào theo chính sách API. Không bắt mọi lỗi geo/database rồi chuyển thành cùng một lỗi “đơn vị không hợp lệ”.
+At the HTTP layer, `InvalidRadiusException` should be mapped to an input error according to API policy. Do not catch all geo/database errors and turn them into the same "invalid unit" error.
 
-## 7. Kiểm tra giới hạn sau khi thống nhất đơn vị
+## 7. Check limits after unifying units
 
-Giả sử chính sách cho phép tối đa 50 km. Hai request sau có thể tương đương về độ lớn dù trị số rất khác:
+Suppose policy permits at most 50 km. The following two requests are equivalent in magnitude despite very different numeric values:
 
 ```text
 value=1000, unit=m
 value=1, unit=km
 ```
 
-Nếu chỉ so sánh trị số thô `value <= 50`, request 1000 m bị từ chối trong khi request 1 km được nhận. Ngược lại, một request theo mile có thể vượt giới hạn km dù trị số nhìn nhỏ hơn 50.
+If you only compare the raw value `value <= 50`, the 1000 m request is rejected while the 1 km request is accepted. Conversely, a request in miles can exceed the km limit even though its numeric value looks smaller than 50.
 
-Trình tự hợp lý:
+A sensible sequence:
 
-1. Kiểm tra có trị số, có đơn vị và trị số hữu hạn.
-2. Ánh xạ đơn vị theo tập được hỗ trợ.
-3. Chuyển về quy ước nội bộ.
-4. Áp dụng giới hạn nghiệp vụ trên cùng quy ước đó.
-5. Truyền `Distance` với metric tường minh vào lớp truy vấn.
+1. Check that value and unit are present and value is finite.
+2. Map the unit against the supported set.
+3. Convert to the internal convention.
+4. Apply business limits in that same convention.
+5. Pass `Distance` with an explicit metric into the query layer.
 
-Không nên dựa vào tên biến, ngôn ngữ giao diện hoặc một mặc định không được công bố để quyết định đơn vị. Nếu muốn mặc định, hãy ghi rõ mặc định ấy trong hợp đồng API và dùng nhất quán.
+Do not rely on variable names, UI language, or an undocumented default to decide the unit. If a default is desired, document that default explicitly in the API contract and use it consistently.
 
-## 8. Có thể định nghĩa Metric mét, nhưng cần hiểu phạm vi
+## 8. You can define a meter Metric, but understand its scope
 
-`Metrics` không phải một bảng liệt kê mọi đơn vị có thể tồn tại. Có thể triển khai `Metric` riêng khi cần phép quy đổi tương thích.
+`Metrics` is not an exhaustive enumeration of every possible unit. You can implement a custom `Metric` when compatible conversions are needed.
 
-Ví dụ metric mét dựa trên cùng hệ quy đổi với kilômét:
+Example of a meter metric based on the same conversion scale as kilometers:
 
 ```java
 import org.springframework.data.geo.Metric;
@@ -254,24 +254,24 @@ enum ExtraMetric implements Metric {
 }
 ```
 
-Khi đó:
+Then:
 
 ```java
 Distance meters = new Distance(500, ExtraMetric.METERS);
 Distance kilometers = meters.in(Metrics.KILOMETERS);
 ```
 
-Trị số đích là khoảng 0,5 km theo phép quy đổi tương ứng.
+The target value is about 0.5 km under the corresponding conversion.
 
-Điểm quan trọng là multiplier phải cùng nền chuẩn hóa với các metric dùng để quy đổi. Chỉ trả abbreviation `m` mà chọn multiplier tùy ý không tạo ra metric mét đúng nghĩa.
+The crucial point is that the multiplier must share the same normalization base as the metrics used in conversion. Merely returning the abbreviation `m` with an arbitrary multiplier does not create a meaningful meter metric.
 
-Metric tùy biến hoạt động trong phép toán `Distance` không đồng nghĩa mọi module, converter, serializer hoặc giao thức của kho dữ liệu đều hiểu nó. Cần xác nhận khả năng hỗ trợ trước khi truyền metric mới vào một truy vấn cụ thể.
+A custom metric working in `Distance` operations does not mean every module, converter, serializer, or data store protocol understands it. Confirm support before passing a new metric into a specific query.
 
-Với API chỉ cần nhận mét từ người dùng, cách đổi sang `Metrics.KILOMETERS` ngay ở biên như phần 6 thường đơn giản hơn việc yêu cầu cả chuỗi tích hợp nhận biết metric mới.
+For an API that only needs to accept meters from users, converting to `Metrics.KILOMETERS` right at the boundary as in section 6 is usually simpler than requiring the entire integration pipeline to recognize a new metric.
 
-## 9. Distance không xác định hệ tọa độ của Point
+## 9. Distance does not determine the coordinate system of Point
 
-Ví dụ một điểm:
+Example of a point:
 
 ```java
 import org.springframework.data.geo.Point;
@@ -279,25 +279,25 @@ import org.springframework.data.geo.Point;
 Point origin = new Point(106.7009, 10.7769);
 ```
 
-`Point` biểu diễn các giá trị x và y. Ý nghĩa kinh độ/vĩ độ, hệ quy chiếu và thứ tự tọa độ cần được xác định bởi hợp đồng của ứng dụng và module.
+`Point` represents x and y values. Whether they mean longitude/latitude, the coordinate reference system, and axis order must be defined by the application and module contracts.
 
-Không được suy ra rằng:
+Do not infer that:
 
 ```text
-Point luôn có tọa độ theo mét.
-Khoảng cách giữa hai Point có thể lấy bằng hiệu tọa độ rồi gắn KILOMETERS.
-Distance mang metric km sẽ tự chuyển mọi Point sang một hệ tọa độ phù hợp.
+Point always has coordinates in meters.
+The distance between two Points can be obtained by coordinate differences labeled as KILOMETERS.
+A Distance with the km metric will automatically convert any Point to an appropriate coordinate system.
 ```
 
-Với dữ liệu kinh độ/vĩ độ, một độ không phải một khoảng cách mét cố định ở mọi vị trí và mọi hướng. Với hệ tọa độ phẳng đã chiếu, đơn vị có thể là mét nhưng vẫn cần biết chính xác hệ quy chiếu và phép toán đang dùng.
+With longitude/latitude data, one degree is not a fixed meter distance at every location and direction. With a projected planar coordinate system, the unit might be meters, yet you still must know the exact reference system and operation being used.
 
-`Distance` không tự cung cấp CRS hoặc SRID cho toàn bộ truy vấn. Nếu backend yêu cầu các thông tin đó, ứng dụng phải cấu hình và truyền dữ liệu đúng theo API của backend/module.
+`Distance` does not automatically supply a CRS or SRID for the overall query. If the backend requires those details, the application must configure and pass the data according to the backend/module API.
 
-Đổi đơn vị khoảng cách và đổi hệ tọa độ là hai thao tác khác nhau. Đổi 500 m sang 0,5 km không chuyển một cặp kinh độ/vĩ độ thành tọa độ phẳng.
+Converting distance units and transforming coordinate systems are two distinct operations. Converting 500 m to 0.5 km does not turn a longitude/latitude pair into planar coordinates.
 
-## 10. Tích hợp với truy vấn geo của module
+## 10. Integrating with a module's geo queries
 
-Một hợp đồng ứng dụng có thể giữ rõ kiểu đầu vào:
+An application contract can keep input types explicit:
 
 ```java
 import java.util.List;
@@ -312,32 +312,32 @@ interface NearbyShopReader {
 }
 ```
 
-Đây là **port của ứng dụng minh họa**, không phải interface có sẵn được Spring Data tự triển khai. Adapter của module cần thực hiện truy vấn geo bằng repository, template hoặc API phù hợp.
+This is an **illustrative application port**, not a built-in interface automatically implemented by Spring Data. The module adapter must perform the geo query using an appropriate repository, template, or API.
 
-Service có thể gọi:
+The service can call:
 
 ```java
 Distance radius = SearchRadiusPolicy.toKilometers(500.0, "m");
 List<GeoResult<Shop>> matches = nearbyShopReader.findNearby(origin, radius);
 ```
 
-Adapter cần biết:
+The adapter needs to know:
 
-| Câu hỏi | Vì sao cần xác định |
+| Question | Why it must be determined |
 |---|---|
-| Backend có hỗ trợ near/within mong muốn không? | Commons không tự cung cấp mọi phép toán geo |
-| Dữ liệu dùng mô hình tọa độ nào? | Ảnh hưởng cách đo và tạo truy vấn |
-| Query nhận đơn vị hoặc trị số chuẩn hóa nào? | Tránh truyền nhầm `getValue()` và `getNormalizedValue()` |
-| Index và mapping geo đã đúng chưa? | Chữ ký Java không tự tạo đúng khả năng thực thi |
-| Khoảng cách kết quả dùng metric gì? | Cần biểu diễn và so sánh đúng đơn vị |
+| Does the backend support the desired near/within operation? | Commons does not provide every geo operation itself |
+| Which coordinate model does the data use? | Affects measurement and query generation |
+| Which unit or normalized value does the query expect? | Avoids mixing up `getValue()` and `getNormalizedValue()` |
+| Are geo indexes and mappings configured properly? | A Java signature does not create execution support |
+| Which metric do result distances use? | Required to represent and compare in the right unit |
 
-Một số module có derived query geo hoặc converter nhận `Distance`; một số trường hợp cần template, fragment hoặc truy vấn riêng. Không đặt một tên phương thức `Near` trên mọi repository rồi suy ra module đã hỗ trợ nó.
+Some modules provide geo derived queries or converters accepting `Distance`; other cases require a template, fragment, or custom query. Do not add a `Near` method name to every repository and assume the module supports it.
 
-Đặc biệt, API gốc của một kho dữ liệu có thể nhận mét cho một toán tử, nhưng một API hoặc kiểu tọa độ khác lại có quy ước khác. Khi dùng abstraction Spring Data, phải đối chiếu đúng tầng chuyển đổi đang áp dụng.
+In particular, a data store's native API might accept meters for one operator while another API or coordinate type has a different convention. When using Spring Data abstractions, verify the exact conversion layer being applied.
 
-## 11. Giữ metric của khoảng cách kết quả
+## 11. Preserving the metric of result distances
 
-`GeoResult<T>` có thể đi kèm `Distance` cho một đối tượng kết quả. Khi tạo response, không nên chỉ gửi một số không có đơn vị:
+`GeoResult<T>` can accompany a result object with a `Distance`. When building a response, avoid sending just a unitless number:
 
 ```json
 {
@@ -346,7 +346,7 @@ Một số module có derived query geo hoặc converter nhận `Distance`; mộ
 }
 ```
 
-Client không biết 0,48 là km, mile hay một trị số khác. Một hợp đồng rõ hơn:
+The client does not know whether 0.48 is km, miles, or another value. A clearer contract:
 
 ```json
 {
@@ -358,7 +358,7 @@ Client không biết 0,48 là km, mile hay một trị số khác. Một hợp �
 }
 ```
 
-DTO có thể chuẩn hóa về km nếu adapter đã cung cấp metric địa lý tương thích và được hợp đồng chấp nhận:
+A DTO can normalize to km if the adapter provided a compatible geographic metric and the contract permits it:
 
 ```java
 import org.springframework.data.geo.Distance;
@@ -370,7 +370,7 @@ record DistanceView(double value, String unit) {
         if (distance.getMetric() != Metrics.KILOMETERS
                 && distance.getMetric() != Metrics.MILES) {
             throw new IllegalArgumentException(
-                    "Ví dụ response chỉ nhận khoảng cách đã xác định là km hoặc mi");
+                    "Response example only accepts distances defined as km or mi");
         }
 
         Distance kilometers = distance.in(Metrics.KILOMETERS);
@@ -379,33 +379,33 @@ record DistanceView(double value, String unit) {
 }
 ```
 
-Giới hạn metric trong ví dụ là một lựa chọn hợp đồng. Nếu ứng dụng hỗ trợ metric khác, cần mở rộng chính sách có chủ đích.
+Restricting metrics in the example is a contract choice. If the application supports other metrics, extend the policy intentionally.
 
-Nếu adapter nhận một trị số thô được backend quy định là mét, hãy chuyển nó thành metric tường minh theo hợp đồng adapter trước khi tạo DTO. Không lấy `Distance` trung lập rồi gọi `in(KILOMETERS)` như thể `NEUTRAL` tự mang nghĩa mét.
+If the adapter receives a raw number defined by the backend as meters, convert it to an explicit metric according to the adapter contract before building the DTO. Do not take a neutral `Distance` and call `in(KILOMETERS)` as though `NEUTRAL` inherently meant meters.
 
-Cách JSON mặc định serialize trực tiếp một kiểu thư viện không nhất thiết là schema API mà ứng dụng muốn duy trì. DTO giúp công bố trị số, đơn vị và chính sách làm tròn một cách rõ ràng.
+How a JSON library serializes a framework type directly by default is not necessarily the API schema the application wants to maintain. DTOs make values, units, and rounding policies explicit.
 
-## 12. Bán kính và khoảng cách trả về là hai vai trò
+## 12. Search radius and returned distance serve two distinct roles
 
-Một request dùng bán kính 5 km, nhưng mỗi cửa hàng có thể cách điểm gốc 0,48 km, 1,2 km hoặc 4,9 km. Không điền bán kính request vào trường khoảng cách của từng kết quả.
+A request may use a 5 km radius, while each store can be 0.48 km, 1.2 km, or 4.9 km away from the origin. Do not populate each result's distance field with the request's radius.
 
-Cần phân biệt:
+Distinguish between:
 
-| Đại lượng | Ý nghĩa |
+| Quantity | Meaning |
 |---|---|
-| Bán kính tìm kiếm | Giới hạn/phạm vi truy vấn do người dùng yêu cầu |
-| Khoảng cách đến từng kết quả | Giá trị do phép đo hoặc truy vấn xác định cho đối tượng đó |
-| Khoảng cách trung bình nếu có | Đại lượng tổng hợp của một tập kết quả theo hợp đồng cụ thể |
+| Search radius | Query limit/scope requested by the user |
+| Distance to each result | Value determined by measurement or query for that item |
+| Average distance if present | Aggregate quantity across a result set under a specific contract |
 
-Đơn vị bán kính và đơn vị hiển thị kết quả có thể khác nếu có quy đổi rõ ràng. Ví dụ API nhận mét, service dùng km và giao diện hiển thị mile.
+The radius unit and the result display unit may differ if there is an explicit conversion. For example, the API accepts meters, the service uses km, and the UI displays miles.
 
-Tuy nhiên, mỗi lần đổi cần giữ được ý nghĩa của nguồn. Một giá trị backend đã chuẩn hóa không được gắn nhãn là khoảng cách kết quả theo km chỉ vì bán kính request dùng km.
+However, every conversion must preserve the source meaning. A backend-normalized value must not be labeled as a result distance in km merely because the request radius uses km.
 
-Nếu kho dữ liệu tính khoảng cách theo mô hình cầu hoặc một phép xấp xỉ khác, kết quả không tự là độ dài đường đi trên mạng đường bộ. `Distance` không biến khoảng cách địa lý thành quãng đường lái xe hay thời gian di chuyển.
+If the data store computes distance using a spherical model or another approximation, the result is not automatically road-network path length. `Distance` does not turn geographic distance into driving distance or travel time.
 
-## 13. So sánh, làm tròn và ranh giới tìm kiếm
+## 13. Comparing, rounding, and search boundaries
 
-Khi so sánh các trị số bằng mã ứng dụng, trước hết cần thống nhất metric:
+When comparing values in application code, unify the metric first:
 
 ```java
 Distance limit = new Distance(5, Metrics.KILOMETERS);
@@ -415,91 +415,91 @@ double candidateKm = candidate.in(Metrics.KILOMETERS).getValue();
 boolean within = candidateKm <= limit.getValue();
 ```
 
-Ví dụ chỉ minh họa so sánh số học giữa hai khoảng cách đã có ý nghĩa tương thích. Nó không thay thế phép kiểm tra địa lý của backend hoặc chính sách sai số ở ranh giới.
+This example only illustrates numeric comparison between two distances that already share compatible semantics. It does not replace the backend's geographic check or boundary tolerance policy.
 
-Không so sánh trực tiếp `3 <= 5` rồi kết luận chỉ vì trị số 3 mile nhỏ hơn trị số 5 km. Các con số phải ở cùng đơn vị trước khi so sánh bằng toán tử số học thông thường.
+Do not compare `3 <= 5` directly and draw a conclusion merely because the number 3 miles is smaller than the number 5 km. Numbers must be in the same unit before comparing with ordinary arithmetic operators.
 
-Đối với điểm gần đúng ranh giới bán kính, cần hiểu phép đo, độ chính xác lưu trữ và chính sách bao gồm biên của toán tử truy vấn. Không tự thêm một epsilon tùy ý rồi coi đó là cách sửa mọi sai lệch geo.
+For points near the radius boundary, understand the measurement formula, storage precision, and the query operator's boundary-inclusion policy. Do not add an arbitrary epsilon and treat it as a universal fix for geo discrepancies.
 
-Việc làm tròn để hiển thị cũng cần được công bố. Nếu một kết quả được làm tròn từ giá trị gần 0,500 km xuống một số hiển thị, client không nên dùng số đã làm tròn để suy ngược chính xác kết luận inclusion của truy vấn.
+Rounding for display must also be documented. If a result is rounded from near 0.500 km to a display figure, the client should not use the rounded display number to reverse-engineer exact query inclusion.
 
-Giữ giá trị đủ chính xác trong tính toán; làm tròn ở response hoặc giao diện khi có yêu cầu, và dùng cùng một quy tắc hiển thị cho các kết quả tương đương.
+Keep sufficient precision during computation; round in the response or UI when required, and apply the same display rule to equivalent results.
 
-## 14. Những lỗi thường gặp
+## 14. Common mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 |---|---|---|
-| Dùng `new Distance(500)` để diễn tả mét mà không có hợp đồng | Backend có thể hiểu một đơn vị khác | Chuyển sang metric tường minh trước truy vấn |
-| Đổi metric bằng cách giữ nguyên trị số | 5 km thành 5 mile | Dùng phép chuyển đổi `in(...)` phù hợp |
-| Hiển thị `getNormalizedValue()` như mét | Trị số và nhãn không cùng nghĩa | Hiển thị `getValue()` sau khi đổi về metric công khai |
-| So sánh số km với số mile | Kết luận bán kính sai | Chuẩn hóa về cùng metric |
-| Truyền `getValue()` vào API gốc không cùng đơn vị | Query quá rộng hoặc quá hẹp | Đặt quy tắc chuyển đổi ở adapter |
-| Metric tùy biến chỉ đổi abbreviation | Phép quy đổi sai | Dùng multiplier tương thích và xác nhận module hỗ trợ |
-| Cho rằng Point tự có CRS | Sai cách hiểu tọa độ | Công bố hệ tọa độ và quy ước của module |
-| Làm tròn trước khi truy vấn | Thay đổi ranh giới tìm kiếm | Giữ độ chính xác đến bước biểu diễn |
-| Lấy bán kính request làm distance của mọi kết quả | Response sai ý nghĩa | Dùng khoảng cách thật của từng kết quả |
-| Công khai số distance không có đơn vị | Client phải tự đoán | Trả trị số cùng đơn vị hoặc schema có quy ước rõ |
+| Using `new Distance(500)` to express meters without a contract | Backend may interpret a different unit | Convert to an explicit metric before querying |
+| Changing metric while keeping the same numeric value | 5 km becomes 5 miles | Use the appropriate `in(...)` conversion |
+| Displaying `getNormalizedValue()` as meters | Value and label disagree | Display `getValue()` after converting to the public metric |
+| Comparing km numbers directly with mile numbers | Wrong radius conclusions | Normalize to the same metric |
+| Passing `getValue()` into a native API with a different unit | Query too wide or too narrow | Place conversion rules in the adapter |
+| Custom metric changing only the abbreviation | Wrong conversions | Use a compatible multiplier and confirm module support |
+| Assuming Point carries a CRS | Misinterpreted coordinates | Document coordinate system and module conventions |
+| Rounding before querying | Shifts search boundaries | Preserve precision until the presentation step |
+| Using request radius as every result's distance | Semantically wrong response | Use each result's actual distance |
+| Exposing unitless distance numbers | Clients must guess the unit | Return value with unit or a clearly defined schema |
 
-Một lỗi đơn vị thường không tạo exception. Vì vậy, chỉ kiểm tra “query không lỗi” hoặc “có dữ liệu trả về” là chưa đủ để xác nhận hợp đồng đã đúng.
+A unit mismatch usually does not throw an exception. Therefore, verifying only that "the query succeeded without errors" or "some records were returned" is insufficient to confirm the contract is right.
 
-## 15. Tình huống kiểm chứng hợp đồng đơn vị
+## 15. Scenarios for verifying the unit contract
 
-Các tình huống học tập hữu ích:
+Useful learning scenarios:
 
-| Đầu vào/điều kiện | Kỳ vọng cần xác định |
+| Input/condition | Expected behavior to define |
 |---|---|
-| 500 m | Quy đổi thành 0,5 km theo chính sách nội bộ |
-| 1 km và 1000 m | Tạo phạm vi tương đương sau quy đổi |
-| 1 mi | Quy đổi xấp xỉ 1,609 km theo metric tương ứng |
-| Thiếu đơn vị | Từ chối hoặc dùng mặc định đã công bố, không tự đoán |
-| Đơn vị không được hỗ trợ | Phản hồi lỗi đầu vào có chủ đích |
-| Số âm hoặc 0 | Theo chính sách bán kính đã chọn |
-| NaN/vô cực nếu xuất hiện ở biên nội bộ | Không đi vào truy vấn như bán kính hợp lệ |
-| Giá trị vượt giới hạn sau quy đổi | Từ chối theo cùng một đơn vị chuẩn |
-| Kết quả trả metric trung lập | Adapter phải xác định ý nghĩa trước khi tạo response |
-| Điểm gần ranh giới | Đối chiếu đúng mô hình và ngữ nghĩa toán tử backend |
-| Metric tùy biến | Kiểm chứng phép đổi và khả năng hỗ trợ của chuỗi tích hợp |
+| 500 m | Converts to 0.5 km per internal policy |
+| 1 km and 1000 m | Produce equivalent scope after conversion |
+| 1 mi | Converts to approximately 1.609 km per metric |
+| Missing unit | Reject or use documented default, never guess |
+| Unsupported unit | Return an intentional input error |
+| Negative or 0 | Follow the chosen radius policy |
+| NaN/infinity if appearing at internal boundary | Never enter query as a valid radius |
+| Value exceeding limit after conversion | Reject under the same standard unit |
+| Result returns neutral metric | Adapter must resolve semantics before building response |
+| Point near boundary | Cross-check against backend model and operator semantics |
+| Custom metric | Verify conversion and integration chain support |
 
-Với các cặp input tương đương, nên so sánh giá trị sau quy đổi trong sai số chấp nhận phù hợp. Với kết quả truy vấn, cần dùng dữ liệu có vị trí và khoảng cách đã được xác định theo mô hình của backend, không chỉ so sánh số lượng bản ghi.
+For equivalent input pairs, compare converted values within an appropriate tolerance. For query results, use test data whose locations and distances are determined under the backend's model, not just record counts.
 
-Các tình huống này cũng cần giữ nguyên bộ lọc tenant/quyền. Chuẩn hóa bán kính đúng không tự bảo đảm truy vấn chỉ đọc dữ liệu được phép xem.
+These scenarios must also preserve tenant/permission filters. Normalizing radius correctly does not by itself guarantee the query only reads authorized data.
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-check exercises
 
-### Tình huống 1: Request gửi radius=500 nhưng không có unit
+### Scenario 1: Request sends radius=500 without a unit
 
-Frontend hiểu mét, backend tạo `new Distance(500)`.
+The frontend assumes meters; the backend creates `new Distance(500)`.
 
-**Phân tích:** hợp đồng đơn vị đang thiếu. `NEUTRAL` không tự là mét. Cần công bố đơn vị, chuẩn hóa ở biên và truyền metric rõ ràng vào đường truy vấn.
+**Analysis:** the unit contract is missing. `NEUTRAL` does not automatically mean meters. Document the unit, normalize at the boundary, and pass an explicit metric into the query path.
 
-### Tình huống 2: Đổi 5 km thành mile bằng constructor mới
+### Scenario 2: Converting 5 km to miles with a new constructor
 
-Mã dùng `new Distance(old.getValue(), Metrics.MILES)`.
+The code uses `new Distance(old.getValue(), Metrics.MILES)`.
 
-**Phân tích:** mã đã tạo 5 mile. Để giữ cùng độ dài biểu diễn, phải dùng phép quy đổi thích hợp như `old.in(Metrics.MILES)`.
+**Analysis:** the code created 5 miles. To preserve the represented length, use the proper conversion such as `old.in(Metrics.MILES)`.
 
-### Tình huống 3: Gửi normalizedValue trong response với nhãn m
+### Scenario 3: Sending normalizedValue in the response labeled as m
 
-Nhóm phát triển cho rằng chuẩn hóa luôn có nghĩa chuẩn hóa về mét.
+The team assumes normalized always means normalized to meters.
 
-**Phân tích:** giá trị chuẩn hóa của `Distance` dựa trên multiplier, không phải cam kết đơn vị mét. Cần đổi sang metric công khai và lấy trị số trong metric đó.
+**Analysis:** `Distance`'s normalized value is based on the metric's multiplier, not a guarantee of meters. Convert to the public metric and read the numeric value in that metric.
 
-### Tình huống 4: Metric mét mới tạo hoạt động trong phép in nhưng query lỗi
+### Scenario 4: A newly created meter Metric works in `in(...)` but the query fails
 
-Adapter backend không xử lý metric mới như dự kiến.
+The backend adapter does not handle the new metric as expected.
 
-**Phân tích:** khả năng quy đổi của Commons và khả năng tích hợp module là hai điều kiện khác nhau. Có thể chuẩn hóa sang metric tiêu chuẩn trước khi gọi adapter, hoặc bổ sung hỗ trợ có chủ đích.
+**Analysis:** Commons' conversion capability and module integration support are two separate conditions. Normalize to a standard metric before calling the adapter, or add explicit adapter support.
 
-### Tình huống 5: Hai tọa độ chênh nhau 0,01 nên gọi đó là 0,01 km
+### Scenario 5: Two coordinates differ by 0.01, so it is labeled 0.01 km
 
-Dữ liệu thực tế là kinh độ/vĩ độ.
+The actual data is longitude/latitude.
 
-**Phân tích:** độ tọa độ không thể đổi thành km chỉ bằng cách gắn nhãn. Cần phép đo phù hợp với hệ tọa độ và mô hình địa lý được chọn.
+**Analysis:** coordinate degrees cannot be turned into km simply by attaching a label. Use a measurement appropriate to the chosen coordinate system and geographic model.
 
-### Tình huống 6: Kết quả cách 480 m được trả distance=500 vì request tìm trong 500 m
+### Scenario 6: A result 480 m away is returned with distance=500 because the request searched within 500 m
 
-Response dùng lại bán kính đầu vào.
+The response reuses the input radius.
 
-**Phân tích:** bán kính là giới hạn truy vấn, còn distance của kết quả là khoảng cách đến đối tượng đó. Phải giữ riêng nguồn và ý nghĩa của hai đại lượng.
+**Analysis:** radius is the query limit, whereas result distance is the distance to that specific item. Keep the source and meaning of the two quantities separate.
 
-Dùng `Distance` hiệu quả bắt đầu từ việc giữ trị số và metric đi cùng nhau. Hãy thống nhất đơn vị ở biên, phân biệt trị số hiện tại với giá trị chuẩn hóa, và để adapter của module xử lý đúng quy ước geo trước khi công khai kết quả với đơn vị rõ ràng.
+Using `Distance` effectively starts with keeping the numeric value and metric together. Standardize units at the boundary, distinguish the current value from the normalized value, and let the module adapter handle geo conventions properly before exposing results with explicit units.

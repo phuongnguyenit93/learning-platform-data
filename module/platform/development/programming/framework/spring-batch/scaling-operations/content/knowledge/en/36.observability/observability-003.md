@@ -1,27 +1,27 @@
-# Log theo partition name trong Spring Batch
+# Logging by Partition Name in Spring Batch
 
-> **Chương:** Observability
+> **Chapter:** Observability
 >
-> **Module:** SPRING_BATCH_SCALING_OPERATIONS — Mở rộng Spring Batch cho workload dữ liệu lớn bằng multi-threaded step, parallel steps, partitioning và mô hình xử lý phân tán; đo nút thắt, bảo đảm thread safety, retry/restart, vận hành job và lựa chọn kiến trúc phù hợp tài nguyên.
+> **Module:** SPRING_BATCH_SCALING_OPERATIONS — Scaling Spring Batch for large-data workloads with multi-threaded steps, parallel steps, partitioning, and distributed processing models; measuring bottlenecks, ensuring thread safety, handling retry/restart, operating jobs, and choosing an architecture suited to available resources.
 
-Khi một job có 16 partition chạy song song, dòng log `"Processing order"` không còn đủ để xác định **worker nào đã xử lý**, **phần dữ liệu nào bị ảnh hưởng** và **kết quả thuộc lần chạy/restart nào**. Nếu chỉ dựa vào thread name hoặc timestamp, một incident có thể mất hàng giờ để khoanh vùng. **Log theo partition name** giúp gắn ngữ cảnh của từng phần việc vào các sự kiện đọc, xử lý, ghi, rollback và hoàn tất worker step.
+When a job runs 16 partitions in parallel, a log line like `"Processing order"` is no longer enough to identify **which worker processed it**, **which slice of data was affected**, and **which run or restart produced the outcome**. Relying solely on thread names or timestamps can turn incident triage into hours of guesswork. **Logging by partition name** attaches each work slice's context to read, process, write, rollback, and worker step completion events.
 
-Tuy vậy, một log có `partitionName` không tự trở thành log đáng tin cậy: phải biết partition key lấy từ đâu, phân biệt nó với `StepExecutionId`, **truyền context qua thread/broker đúng cách**, cleanup `MDC` khi thread được tái sử dụng và tránh in dữ liệu nhạy cảm.
+However, merely having a `partitionName` field in logs does not automatically make logs trustworthy: you must know where the partition key comes from, distinguish it from `StepExecutionId`, **propagate context across threads/brokers properly**, clean up `MDC` when threads are reused, and avoid printing sensitive data.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `jobName`, `JobInstanceId`, `JobExecutionId`, `StepExecutionId`, `stepName` và `partitionName` trong Spring Batch.
-2. Thiết kế **structured logging** để truy vấn theo partition, worker, input snapshot, status, error code mà không ghép chuỗi log khó phân tích.
-3. Gắn context bằng `StepExecutionListener` và SLF4J `MDC`; biết chính xác nơi cần **dọn MDC** khi kết thúc.
-4. Truyền MDC đến **chunk threads** với `TaskDecorator` và nạp lại correlation trong **remote workers**, không giả định `ThreadLocal` tự đi qua executor hoặc broker.
-5. Thiết kế log cho skip/retry/rollback/restart, tránh báo sai “đã commit” và không làm ngập log khi dữ liệu lỗi hàng loạt.
-6. Kiểm thử partition context không bị cross-talk và dùng log phối hợp `JobRepository`, metrics, tracing để điều tra sự cố vận hành.
+1. Distinguish `jobName`, `JobInstanceId`, `JobExecutionId`, `StepExecutionId`, `stepName`, and `partitionName` in Spring Batch.
+2. Design **structured logging** to query by partition, worker, input snapshot, status, and error code without fragile string concatenation.
+3. Attach context via `StepExecutionListener` and SLF4J `MDC`; know exactly where to **clear MDC** on completion.
+4. Propagate MDC to **chunk threads** with `TaskDecorator` and re-bind correlation in **remote workers**, without assuming `ThreadLocal` crosses executors or brokers automatically.
+5. Design logs for skip/retry/rollback/restart, avoiding false “committed” messages and log floods during mass record failures.
+6. Test partition context against cross-talk and combine logs with `JobRepository`, metrics, and tracing to investigate production incidents.
 
-## 1. Bài toán vận hành: log của 16 worker trộn nhau
+## 1. The Operational Problem: Logs from 16 Workers Interleaved
 
-Giả sử manager chia 4 triệu đơn hàng thành 16 partition. Một phần chạy trên máy A, phần khác ở các worker pods B, C và D.
+Suppose the manager splits 4 million orders into 16 partitions. Some run on machine A, while others run on worker pods B, C, and D.
 
 ~~~text
 2026-11-26 10:00:01 INFO  Processing batch
@@ -30,15 +30,15 @@ Giả sử manager chia 4 triệu đơn hàng thành 16 partition. Một phần 
 2026-11-26 10:00:03 INFO  Processing batch
 ~~~
 
-Các dòng này không giúp trả lời:
+These lines fail to answer:
 
-- Database timeout thuộc **partition nào**?
-- Nó xảy ra ở `JobExecution` đầu hay lần **restart**?
-- Partition đó đọc **file/range/tenant** nào?
-- Lỗi có khiến worker `FAILED`, hay chunk được retry rồi thành công?
-- Cần replay phần việc nào mà không chạy lại partition đã `COMPLETED`?
+- Which **partition** hit the database timeout?
+- Did it happen in the initial `JobExecution` or during a **restart**?
+- Which **file/range/tenant** was that partition reading?
+- Did the error cause the worker to become `FAILED`, or was the chunk retried and succeeded?
+- Which slice of work needs to be replayed without re-running `COMPLETED` partitions?
 
-Một log có cấu trúc tốt hơn:
+A better structured log:
 
 ~~~text
 time=2026-11-26T10:00:02Z level=ERROR
@@ -52,54 +52,54 @@ errorCode=DB_CONNECTION_TIMEOUT
 message="Chunk transaction rolled back"
 ~~~
 
-Đây là **mẫu sự kiện minh họa**, không phải kết quả mặc định của Spring Batch hoặc một format Logback tự sinh. Các trường phải được cấu hình/ghi rõ và một phần metadata cần được ứng dụng cung cấp.
+This is an **illustrative event sample**, not default Spring Batch output or an automatically generated Logback format. Fields must be explicitly configured/logged, and part of the metadata must be supplied by the application.
 
-## 2. Các định danh không được đánh đồng
+## 2. Identifiers That Must Not Be Equated
 
-| Trường | Ý nghĩa | Có ổn định qua restart? | Dùng cho |
+| Field | Meaning | Stable across restarts? | Used for |
 | --- | --- | --- | --- |
-| `jobName` | Tên job, ví dụ `ordersImport` | Có | Gom nhóm loại pipeline |
-| `JobInstanceId` | Một `JobInstance` được xác định theo job name + identifying parameters | **Có** khi restart cùng instance | Liên kết lịch sử của cùng công việc logic |
-| `JobExecutionId` | Một **lượt thực thi** của JobInstance | Không; restart tạo execution mới | Điều tra một lần chạy |
-| `StepExecutionId` | Một **lượt chạy step/worker step** | Có thể đổi khi restart | Tra metadata/checkpoint/counters của worker |
-| `stepName` | Tên step execution | Thường ổn định theo kế hoạch partition | Tra `StepExecution`, cấu trúc step |
-| `partitionName` | **Logical partition key** do `Partitioner` trả về | **Nên ổn định** nếu input plan giữ nguyên | Ghép log các lần chạy/retry của cùng phần việc |
-| `workerId` | Pod/host/process/container đang thực hiện | Có thể đổi | Điều tra node, pool, sự cố hạ tầng |
-| `sourceVersion` | Phiên bản snapshot/manifest input | Phải bất biến trong cùng kế hoạch | Đối soát dữ liệu và replay |
-| `correlationId` | ID luồng trao đổi request/reply/message | Theo hợp đồng transport | Theo dấu một request qua các thành phần |
+| `jobName` | Job name, e.g., `ordersImport` | Yes | Grouping pipeline types |
+| `JobInstanceId` | A `JobInstance` identified by job name + identifying parameters | **Yes** when restarting the same instance | Linking history of the same logical job |
+| `JobExecutionId` | One **execution attempt** of a JobInstance | No; restart creates a new execution | Investigating a single run |
+| `StepExecutionId` | One **step/worker step execution** | Can change on restart | Looking up worker metadata/checkpoints/counters |
+| `stepName` | Step execution name | Usually stable according to partition plan | Looking up `StepExecution`, step structure |
+| `partitionName` | **Logical partition key** returned by `Partitioner` | **Should be stable** if input plan stays the same | Correlating logs across runs/retries of the same slice |
+| `workerId` | Pod/host/process/container executing the work | Can change | Investigating nodes, pools, infrastructure issues |
+| `sourceVersion` | Input snapshot/manifest version | Must be immutable within the same plan | Data reconciliation and replay |
+| `correlationId` | Request/reply/message exchange flow ID | Per transport contract | Tracing a request across components |
 
-**Quan trọng:** `partitionName` là **tên phân vùng logic**, không phải `StepExecutionId`, thread name hoặc process ID. Partition `partition-0007` có thể được một worker khác xử lý trong lần restart nhưng vẫn biểu diễn **cùng miền dữ liệu**.
+**Important:** `partitionName` is the **logical partition name**, not `StepExecutionId`, thread name, or process ID. Partition `partition-0007` may be handled by a different worker on restart while still representing the **same data range**.
 
-### Step name có luôn chứa partition name không?
+### Does the Step Name Always Contain the Partition Name?
 
-Trong các cấu hình partitioning quen thuộc, worker `StepExecution` thường có tên dạng:
+In familiar partitioning setups, a worker `StepExecution` typically has a name like:
 
 ~~~text
 ordersWorker:partition-0007
 ~~~
 
-Đây là **quy ước tên do cơ chế splitter tạo trong mô hình đó**, không nên mặc định mọi kiến trúc hoặc mọi adapter remote đều lưu đúng định dạng này. Một step không partitioned chỉ có tên step; một ứng dụng có thể custom splitter/naming.
+This is a **naming convention produced by the splitter mechanism in that model**, and you should not assume every architecture or remote adapter stores this exact format. A non-partitioned step only has the step name; an application may customize its splitter/naming.
 
-**Cách chắc chắn:** lấy `stepExecution.getStepName()` làm `stepName`, và chủ động đưa `partitionName` vào `ExecutionContext` từ `Partitioner` để có **field riêng**. Tránh suy partition key bằng `split(":")` trên chuỗi tên step: đổi naming convention sẽ làm log sai hoặc vỡ parser.
+**Reliable approach:** use `stepExecution.getStepName()` for `stepName`, and explicitly place `partitionName` into `ExecutionContext` from `Partitioner` so it has a **dedicated field**. Avoid deriving the partition key via `split(":")` on the step name string: changing the naming convention will corrupt logs or break parsers.
 
-## 3. Thiết kế log schema trước khi thêm MDC
+## 3. Designing the Log Schema Before Adding MDC
 
-Đối với Batch, nên có **schema ngữ nghĩa nhất quán**, dù đầu ra là JSON hoặc log text có `key=value`.
+For Batch workloads, maintain a **consistent semantic schema**, whether the output is JSON or `key=value` text logs.
 
-| Nhóm | Trường gợi ý | Ghi chú |
+| Group | Suggested fields | Notes |
 | --- | --- | --- |
-| Thời gian | `timestamp`, `level` | UTC và chuẩn thời gian nhất quán |
-| Pipeline | `service`, `jobName`, `jobInstanceId`, `jobExecutionId` | Phân biệt loại job và lần chạy |
-| Worker | `stepName`, `stepExecutionId`, `partitionName`, `workerId` | Tương quan metadata và node |
-| Dữ liệu | `sourceVersion`, `fileId` hoặc `rangeId` | Không log nguyên payload/PII |
-| Sự kiện | `event`, `phase`, `outcome` | Từ vựng có kiểm soát |
-| Lỗi | `errorCode`, `exceptionType`, `retryable` | Nhóm nguyên nhân thay vì chỉ message tự do |
-| Tương quan | `traceId`, `spanId`, `correlationId`, `messageId` | Có nếu tracing/broker thực sự cung cấp |
-| Đo lường | `readCount`, `writeCount`, `skipCount`, `rollbackCount`, `elapsedMs` | Chọn sự kiện tóm tắt phù hợp |
+| Time | `timestamp`, `level` | UTC and consistent timestamp format |
+| Pipeline | `service`, `jobName`, `jobInstanceId`, `jobExecutionId` | Distinguish job types and runs |
+| Worker | `stepName`, `stepExecutionId`, `partitionName`, `workerId` | Correlate metadata and nodes |
+| Data | `sourceVersion`, `fileId` or `rangeId` | Never log full payloads/PII |
+| Event | `event`, `phase`, `outcome` | Controlled vocabulary |
+| Error | `errorCode`, `exceptionType`, `retryable` | Categorize root causes instead of free-text messages only |
+| Correlation | `traceId`, `spanId`, `correlationId`, `messageId` | Included when tracing/broker actually provides them |
+| Measurements | `readCount`, `writeCount`, `skipCount`, `rollbackCount`, `elapsedMs` | Choose appropriate summary events |
 
-Các trường có ý nghĩa khác nhau nên **không dùng chung tên**. Ví dụ `jobExecutionId` không được gán bằng `JobInstanceId`; `partitionName` không được mặc định bằng `workerId`.
+Fields with different meanings must **not share the same name**. For example, `jobExecutionId` must never be set to `JobInstanceId`; `partitionName` must never default to `workerId`.
 
-### Bộ event names nên cố định
+### Fixed Set of Event Names
 
 ~~~text
 job_started / job_finished
@@ -111,11 +111,11 @@ worker_disconnected / reply_timeout
 partition_restarted / reconciliation_mismatch
 ~~~
 
-Lựa chọn tên tùy hệ thống, nhưng nên duy trì như một **log contract**. Dashboard/alert theo `event=chunk_rollback` đáng tin hơn tìm kiếm chuỗi message tiếng Anh bị thay đổi khi refactor.
+Exact names depend on your system, but maintain them as a **log contract**. Dashboards/alerts on `event=chunk_rollback` are far more reliable than searching for English message strings that change during refactoring.
 
-## 4. Partitioner gắn partition name vào ExecutionContext
+## 4. Partitioner Putting Partition Name into ExecutionContext
 
-`Partitioner.partition(gridSize)` trả về một `Map<String, ExecutionContext>`. **Key của map** là logical partition name; các giá trị trong context chứa tham số phạm vi cho worker.
+`Partitioner.partition(gridSize)` returns a `Map<String, ExecutionContext>`. The **map key** is the logical partition name; values inside the context hold the range parameters for the worker.
 
 ~~~java
 import java.util.LinkedHashMap;
@@ -130,7 +130,7 @@ public final class FilePartitioner implements Partitioner {
     public Map<String, ExecutionContext> partition(int gridSize) {
         Map<String, ExecutionContext> result = new LinkedHashMap<>();
 
-        // Ví dụ: danh sách file đã được chốt trong manifest input.
+        // Example: list of files finalized in the input manifest.
         for (int i = 0; i < gridSize; i++) {
             String name = "partition-%04d".formatted(i);
             ExecutionContext context = new ExecutionContext();
@@ -144,25 +144,25 @@ public final class FilePartitioner implements Partitioner {
 }
 ~~~
 
-Đoạn code minh họa Java 17/Spring Batch 5.x. Trong production, không được **tự giả định có đúng `gridSize` file**; `Partitioner` phải dựa trên manifest/range thật đã chốt, xử lý file ít/nhiều hơn gridSize, gắn tenant và bảo đảm không trùng/bỏ sót dữ liệu. `sourceVersion` nên đến từ tham số/snapshot thật thay vì hardcode.
+This snippet illustrates Java 17/Spring Batch 5.x. In production, do not **blindly assume there are exactly `gridSize` files**; `Partitioner` must work from a finalized real manifest/range, handle fewer or more files than `gridSize`, include tenant context if applicable, and guarantee no duplicate or missed data. `sourceVersion` should come from a real parameter/snapshot rather than being hardcoded.
 
-### Vì sao lưu partitionName hai nơi?
+### Why Store partitionName in Two Places?
 
 ~~~text
 partition map key    : partition-0007
 ExecutionContext key : partitionName = partition-0007
-Worker StepExecution : ordersWorker:partition-0007 (trong cấu hình phổ biến)
+Worker StepExecution : ordersWorker:partition-0007 (in common configurations)
 ~~~
 
-Map key cho splitter xác định phân vùng logic; `ExecutionContext` cung cấp field rõ ràng cho listener/reader và cho remote worker nhận từ metadata. Đây là **quy ước ứng dụng** giúp tránh parse tên step.
+The map key lets the splitter identify logical partitions; `ExecutionContext` gives listeners/readers and remote workers an explicit field from metadata. This is an **application convention** that avoids parsing the step name.
 
-**Không** sinh `partitionName = UUID.randomUUID()` ở mỗi restart. Nếu cùng logical partition thay tên và thay range, log không còn hỗ trợ truy vết hoặc khôi phục checkpoint đáng tin cậy.
+**Do not** generate `partitionName = UUID.randomUUID()` on every restart. If the same logical partition changes its name and range, logs can no longer reliably support tracing or checkpoint recovery.
 
-## 5. MDC là gì và giúp gì cho log?
+## 5. What Is MDC and How Does It Help Logging?
 
-SLF4J cung cấp `MDC` (*Mapped Diagnostic Context*) để gắn cặp `key=value` vào **ngữ cảnh của thread hiện tại** khi logging backend hỗ trợ. Logback thường xuất các giá trị này bằng `%X{key}` trong pattern hoặc qua structured encoder.
+SLF4J provides `MDC` (*Mapped Diagnostic Context*) to attach `key=value` pairs to the **current thread's context** when supported by the logging backend. Logback typically outputs these values via `%X{key}` in patterns or through a structured encoder.
 
-Ví dụ:
+Example:
 
 ~~~java
 import org.slf4j.MDC;
@@ -172,22 +172,22 @@ log.info("Worker started");
 MDC.remove("partitionName");
 ~~~
 
-Với cấu hình backend phù hợp, log có thể được gắn `partitionName=partition-0007` mà không cần đưa chuỗi đó vào mọi `log.info(...)`.
+With proper backend configuration, logs can automatically carry `partitionName=partition-0007` without embedding that string in every `log.info(...)` call.
 
-### Những giới hạn cần hiểu
+### Limitations to Understand
 
-- MDC **không phải kho dữ liệu nghiệp vụ**: nó hỗ trợ logging, không quyết định partition/restart.
-- MDC của backend thông dụng dựa trên **thread-local context**, không mặc định truyền an toàn sang thread khác.
-- Thread pool **tái sử dụng thread**. Nếu quên dọn MDC, worker kế tiếp có thể mang `partitionName` của worker trước.
-- MDC **không đi qua message broker hoặc network** trừ khi có cơ chế chuyển context trong message headers/payload.
-- Nếu một event bắt buộc phải có identity chính xác để audit, hãy lưu identity đó trong **business record/quarantine**, không chỉ trông chờ MDC có mặt trong log.
-- MDC có thể trống ở `JobLauncher`, manager flow, background task hoặc thread ngoài phạm vi step; log schema cần thể hiện `null/unknown` đúng nghĩa chứ không tự bịa partition.
+- MDC is **not a business data store**: it assists logging, not partition or restart decisions.
+- Common backend MDC implementations rely on **thread-local context** and do not automatically propagate safely to other threads.
+- Thread pools **reuse threads**. If you forget to clear MDC, the next worker may inherit the previous worker's `partitionName`.
+- MDC **does not cross message brokers or networks** unless a mechanism passes context in message headers/payloads.
+- If an event requires exact identity for auditing, persist that identity in the **business record/quarantine**, rather than relying solely on MDC appearing in logs.
+- MDC can be empty in `JobLauncher`, manager flows, background tasks, or threads outside step scope; the log schema should represent `null/unknown` honestly rather than fabricating a partition.
 
-## 6. Gắn MDC trong lifecycle của worker step
+## 6. Binding MDC in the Worker Step Lifecycle
 
-Một nơi hợp lý để tạo context cho log lifecycle là `StepExecutionListener` đăng ký trên **worker step**. Từ `StepExecution`, ta lấy metadata có thật; `partitionName` được truyền qua `ExecutionContext`.
+A natural place to establish lifecycle log context is a `StepExecutionListener` registered on the **worker step**. From `StepExecution`, we read authoritative metadata; `partitionName` is passed via `ExecutionContext`.
 
-### 6.1. Listener minh họa
+### 6.1. Illustrative Listener
 
 ~~~java
 import org.slf4j.Logger;
@@ -251,7 +251,7 @@ public final class PartitionLoggingListener
                 step.getWriteCount(),
                 step.getSkipCount(),
                 step.getRollbackCount());
-            return null; // Không thay đổi ExitStatus của framework.
+            return null; // Do not alter the framework's ExitStatus.
         } finally {
             for (String key : KEYS) {
                 MDC.remove(key);
@@ -261,17 +261,17 @@ public final class PartitionLoggingListener
 }
 ~~~
 
-**Đặc điểm của ví dụ:** Listener **không chứa field mutable theo partition** nên có thể dùng một singleton cho nhiều worker nếu callback chạy theo thread riêng. Khi `afterStep` chạy theo vòng đời bình thường, nó dọn các khóa mà listener đã tạo. Đoạn này minh họa cách gắn ngữ cảnh **trên thread thực thi callbacks**; không có nghĩa tất cả log ở thread khác tự động nhận được MDC.
+**Characteristics of this example:** The listener **holds no mutable per-partition fields**, so a single singleton can serve multiple workers as long as callbacks run on separate threads. When `afterStep` runs under normal lifecycle execution, it cleans up the keys the listener added. This demonstrates binding context **on the thread executing the callbacks**; it does not imply that logs on other threads automatically receive MDC.
 
-**Các ràng buộc quan trọng:**
+**Important constraints:**
 
-1. Đăng ký listener ở **worker step**, không chỉ ở manager `PartitionStep`; manager không xử lý từng item của worker.
-2. Các tên `KEYS` là namespace do ứng dụng sở hữu. Nếu interceptor khác đã dùng những MDC keys đó, không nên xóa/ghi đè mù; hãy dùng namespace riêng hoặc cơ chế lưu/phục hồi context theo scope.
-3. Nếu process bị kill cứng, `afterStep` không nhất thiết chạy. Mỗi task/thread reuse vẫn cần cleanup độc lập.
-4. Nếu `beforeStep` ném exception giữa chừng, cần cơ chế cleanup thích hợp trong framework/adapter; production có thể đóng gói việc bind MDC theo `try/finally` tại ranh giới thực thi.
-5. Không giữ `StepExecution`/`ExecutionContext` trong **field singleton mutable** rồi dùng từ những worker khác.
+1. Register the listener on the **worker step**, not only on the manager `PartitionStep`; the manager does not process individual worker items.
+2. The `KEYS` names belong to an application-owned namespace. If other interceptors already use those MDC keys, do not blindly delete/overwrite them; use a dedicated namespace or scoped save/restore.
+3. If the process is hard-killed, `afterStep` will not run. Task/thread reuse still requires independent cleanup.
+4. If `beforeStep` throws halfway through, proper cleanup in the framework/adapter is needed; in production, consider wrapping MDC binding in `try/finally` at the execution boundary.
+5. Never store `StepExecution`/`ExecutionContext` in a **mutable singleton field** and read it from other workers.
 
-### 6.2. Đăng ký listener
+### 6.2. Registering the Listener
 
 ~~~java
 import org.springframework.batch.core.Step;
@@ -299,14 +299,14 @@ Step ordersWorkerStep(
 }
 ~~~
 
-`OrderRow`, reader và writer là phần ứng dụng phải định nghĩa; listener cần được tạo thành bean hoặc cung cấp qua cấu hình. Với partitioning, builder này mô tả **worker step** được `PartitionHandler` điều phối, không phải manager step. Đoạn mã hướng tới Spring Batch 5.x và chưa phải ứng dụng độc lập có thể chạy ngay.
+`OrderRow`, reader, and writer must be defined by the application; the listener needs to be declared as a bean or supplied via configuration. In partitioning, this builder describes the **worker step** orchestrated by `PartitionHandler`, not the manager step. The code targets Spring Batch 5.x and is not a standalone runnable application.
 
-## 7. Xuất partitionName trong Logback
+## 7. Emitting partitionName in Logback
 
-Nếu dùng Spring Boot với Logback, có thể cấu hình encoder pattern để đọc MDC:
+If using Spring Boot with Logback, configure the encoder pattern to read MDC:
 
 ~~~xml
-<!-- Ví dụ file logback-spring.xml, không phải file được tạo trong bài. -->
+<!-- Example logback-spring.xml file, not a file created in this lesson. -->
 <configuration>
     <include resource="org/springframework/boot/logging/logback/defaults.xml"/>
     <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
@@ -325,9 +325,9 @@ Nếu dùng Spring Boot với Logback, có thể cấu hình encoder pattern đ�
 </configuration>
 ~~~
 
-Đoạn này minh họa cách `%X{partitionName}` lấy dữ liệu từ MDC. Một số renderer sẽ giữ khoảng trắng/xuống dòng trong pattern; khi dùng production, hãy cấu hình pattern **một dòng**, hoặc ưu tiên JSON có fields riêng. Spring Boot/Logback version và cấu hình ứng dụng có thể khác; cần kiểm tra encoder đang hoạt động thực tế.
+This illustrates how `%X{partitionName}` extracts data from MDC. Some renderers preserve whitespace/newlines inside patterns; in production, configure a **single-line** pattern or prefer JSON with dedicated fields. Exact behavior may vary by Spring Boot/Logback version and application config; verify the active encoder in practice.
 
-### Vì sao structured JSON thường dễ truy vấn hơn?
+### Why Is Structured JSON Usually Easier to Query?
 
 ~~~json
 {
@@ -345,9 +345,9 @@ Nếu dùng Spring Boot với Logback, có thể cấu hình encoder pattern đ�
 }
 ~~~
 
-Đây là **schema đích**, không phải JSON mà Logback tự sinh nếu chỉ thêm `MDC.put`. Cần lựa chọn encoder/structured logging capability tương thích Spring Boot/Logback đang sử dụng và kiểm tra rằng MDC keys được xuất thành fields như mong đợi.
+This is the **target schema**, not JSON that Logback emits automatically simply from adding `MDC.put`. Choose an encoder/structured logging capability compatible with your Spring Boot/Logback version and verify that MDC keys are emitted as fields as expected.
 
-Trong backend log search, tìm theo field:
+In a log search backend, filter by field:
 
 ~~~text
 jobExecutionId = 502
@@ -355,25 +355,25 @@ AND partitionName = "partition-0007"
 AND level IN ("WARN", "ERROR")
 ~~~
 
-Đây là **pseudo-query**, không phải cú pháp chung của OpenSearch, Elasticsearch, Loki, Splunk hay Datadog. Mỗi backend có ngôn ngữ query riêng.
+This is a **pseudo-query**, not universal syntax for OpenSearch, Elasticsearch, Loki, Splunk, or Datadog. Each backend has its own query language.
 
-## 8. Multi-threaded step: MDC không tự đi sang chunk threads
+## 8. Multi-threaded Step: MDC Does Not Travel Automatically to Chunk Threads
 
-Đây là tình huống dễ sai nhất. `beforeStep` thường chạy ở thread điều phối step. Nếu thêm `TaskExecutor` để các chunks chạy song song, từng chunk có thể được thực thi trên **thread pool khác**:
+This is the easiest mistake to make. `beforeStep` usually runs on the step coordinator thread. If you add a `TaskExecutor` to run chunks in parallel, each chunk may execute on a **different thread pool thread**:
 
 ~~~mermaid
 flowchart TB
     S["Step thread<br/>beforeStep: MDC partition-0007"] --> E["TaskExecutor"]
-    E --> A["chunk thread A<br/>MDC có thể rỗng"]
-    E --> B["chunk thread B<br/>MDC có thể rỗng"]
-    E --> C["chunk thread C<br/>MDC có thể còn context cũ<br/>nếu cleanup sai"]
+    E --> A["chunk thread A<br/>MDC may be empty"]
+    E --> B["chunk thread B<br/>MDC may be empty"]
+    E --> C["chunk thread C<br/>MDC may retain stale context<br/>if cleanup is wrong"]
 ~~~
 
-Vì vậy, thấy đúng MDC ở `partition_started` **không chứng minh** log của `ItemProcessor`, `ItemWriter` hay listener chạy trong chunk thread có `partitionName` đúng.
+Therefore, seeing the right MDC on `partition_started` **does not prove** that logs from `ItemProcessor`, `ItemWriter`, or listeners running on chunk threads have the right `partitionName`.
 
-### 8.1. Truyền MDC bằng TaskDecorator
+### 8.1. Propagating MDC with TaskDecorator
 
-Với `ThreadPoolTaskExecutor` của Spring Framework, có thể dùng `TaskDecorator` để **copy MDC tại thời điểm task được submit**, rồi **phục hồi context trước đó trong finally**:
+With Spring Framework's `ThreadPoolTaskExecutor`, you can use a `TaskDecorator` to **copy MDC at task submission time**, and **restore the previous context in `finally`**:
 
 ~~~java
 import java.util.Map;
@@ -418,17 +418,17 @@ ThreadPoolTaskExecutor batchChunkExecutor() {
 }
 ~~~
 
-**Tính chất của ví dụ:**
+**Properties of this example:**
 
-- Context được copy **lúc submit**, không phải lúc bean `ThreadPoolTaskExecutor` được tạo.
-- `previous` được phục hồi ngay cả khi task ném exception.
-- Các worker tasks chạy đồng thời có bản sao MDC riêng, không dùng chung một `Map` mutable.
-- Thread name `batch-chunk-...` là hỗ trợ debug, **không phải** partition name.
-- Ví dụ không cấu hình rejection policy/shutdown/retry; cần sizing và graceful shutdown phù hợp workload thật.
+- Context is copied **at submission time**, not when the `ThreadPoolTaskExecutor` bean is created.
+- `previous` is restored even if the task throws an exception.
+- Concurrent worker tasks get their own copy of MDC rather than sharing a mutable `Map`.
+- The `batch-chunk-...` thread name aids debugging and **is not** the partition name.
+- This example does not configure rejection policy/shutdown/retry; size and configure graceful shutdown to fit your real workload.
 
-Đoạn này dành cho task thực sự chạy qua **executor đã được trang bị decorator**. Nếu code dùng `CompletableFuture` mặc định, executor khác, scheduler, Reactor hoặc thư viện tự tạo thread, MDC cần propagation tương ứng; không tự lan sang những đường thực thi đó.
+This applies only to tasks actually executed through the **decorated executor**. If code uses the default `CompletableFuture` pool, another executor, a scheduler, Reactor, or a library that spawns its own threads, MDC requires corresponding propagation; it will not automatically carry over into those execution paths.
 
-### 8.2. Gắn executor vào multi-threaded worker step
+### 8.2. Attaching the Executor to a Multi-threaded Worker Step
 
 ~~~java
 @Bean
@@ -450,93 +450,93 @@ Step multiThreadedOrdersWorkerStep(
 }
 ~~~
 
-**Lưu ý về Spring Batch 5.x:** API builder và tùy chọn multi-threaded step phụ thuộc phiên bản đang dùng; kiểm tra chữ ký cụ thể trên phiên bản dự án. Hơn nữa, khi chạy multi-threaded chunks trong **cùng một `StepExecution`**, reader/writer có state phải được đánh giá thread safety và checkpoint; thêm `TaskDecorator` **chỉ giải quyết MDC**, không làm `JdbcCursorItemReader` hay `FlatFileItemReader` tự nhiên thread-safe.
+**Spring Batch 5.x note:** Builder APIs and multi-threaded step options depend on the exact version in use; verify method signatures against your project version. Moreover, when running multi-threaded chunks within the **same `StepExecution`**, stateful readers/writers must be evaluated for thread safety and checkpointing; adding a `TaskDecorator` **only solves MDC**, and does not make `JdbcCursorItemReader` or `FlatFileItemReader` inherently thread-safe.
 
-### 8.3. Phân biệt executor của local partitioning
+### 8.3. Distinguishing the Local Partitioning Executor
 
-Nếu manager dùng `TaskExecutorPartitionHandler`, executor gửi **worker step tasks**. MDC tại manager thread được copy lúc submit thường **chưa có** partitionName cụ thể. Khi worker `beforeStep` chạy, listener mới biết partitionName từ `StepExecution.getExecutionContext()` và ghi MDC trên worker thread.
+If the manager uses `TaskExecutorPartitionHandler`, its executor dispatches **worker step tasks**. MDC on the manager thread copied at submission time usually **does not yet contain** a specific `partitionName`. When the worker's `beforeStep` runs, the listener reads `partitionName` from `StepExecution.getExecutionContext()` and writes MDC onto the worker thread.
 
-Nếu **bên trong worker step** còn dùng executor khác cho chunks, cần propagation tiếp từ worker step thread sang các chunk threads. Một decorator ở executor của manager **không tự bao phủ** executor nội bộ của chunk.
+If **inside the worker step** you also use another executor for chunks, you must propagate from the worker step thread to those chunk threads as well. A decorator on the manager's executor **does not automatically cover** the internal chunk executor.
 
-## 9. Remote partitioning: MDC không đi qua JVM
+## 9. Remote Partitioning: MDC Does Not Cross JVMs
 
-Trong remote partitioning, manager phân chia công việc và gửi worker `StepExecution`/request tới tiến trình khác qua middleware. MDC của manager nằm trong thread/process manager; nó **không đi cùng request qua network** chỉ vì bạn gọi `MDC.put(...)`.
+In remote partitioning, the manager splits work and sends worker `StepExecution`/requests to other processes over middleware. The manager's MDC lives inside the manager thread/process; it **does not travel with requests over the network** simply because you called `MDC.put(...)`.
 
 ~~~mermaid
 flowchart LR
     M["Manager JVM<br/>MDC manager fields"] --> B["Message broker"]
     B --> W["Remote worker JVM"]
-    W --> X["Nhận StepExecution/context<br/>bind MDC tại worker"]
+    W --> X["Receive StepExecution/context<br/>bind MDC on worker"]
     X --> L["Structured logs<br/>partitionName + execution IDs"]
     W --> R["Worker reply + correlation"]
     R --> M
 ~~~
 
-### Nguồn context đáng tin ở remote worker
+### Reliable Context Sources on a Remote Worker
 
-- `StepExecution.getStepName()`: tên step execution do framework cung cấp.
-- `StepExecution.getExecutionContext()`: metadata partition/range/file do ứng dụng/partitioner đưa vào.
-- `StepExecution.getJobExecution()`: định danh execution khi worker có metadata phù hợp.
-- Message headers: `correlationId`, trace context hoặc request identity **nếu adapter tích hợp truyền qua**.
-- Worker runtime: hostname/pod/container ID theo môi trường triển khai.
+- `StepExecution.getStepName()`: step execution name supplied by the framework.
+- `StepExecution.getExecutionContext()`: partition/range/file metadata supplied by the application/partitioner.
+- `StepExecution.getJobExecution()`: execution identifiers when the worker has the relevant metadata.
+- Message headers: `correlationId`, trace context, or request identity **if passed through by the integration adapter**.
+- Worker runtime: hostname/pod/container ID from the deployment environment.
 
-**Không** đọc `MDC.get("partitionName")` ở worker và mặc định nó đã được manager chuyển qua broker. Worker phải **tái tạo context** từ StepExecution/envelope thực sự nhận được, rồi dọn khi hoàn tất.
+**Do not** call `MDC.get("partitionName")` on a worker and assume the manager sent it across the broker. The worker must **reconstruct context** from the actual `StepExecution`/envelope it receives, and clean up when done.
 
-### Manager log gì? Worker log gì?
+### What Should the Manager Log? What Should the Worker Log?
 
-| Thành phần | Sự kiện nên log | Identity quan trọng |
+| Component | Events to log | Key identities |
 | --- | --- | --- |
 | **Manager** | Partition plan, request dispatched, timeout, reply received, restart decision | JobExecution, logical partition, request/correlation ID |
 | **Worker** | Partition started, chunk progress, skip, rollback, partition finished | StepExecution, partitionName, source snapshot, workerId |
 | **Broker adapter** | Publish failure, redelivery, reply correlation, DLQ | Message ID, correlation ID, attempt/headers |
-| **JobRepository/monitoring** | Execution state và counters | JobInstance/JobExecution/StepExecution IDs |
+| **JobRepository/monitoring** | Execution state and counters | JobInstance/JobExecution/StepExecution IDs |
 
-Một **timeout ở manager** không chứng minh worker failed; worker có thể đã commit nhưng mất reply. Log nên biểu diễn `reply_timeout` hoặc `status_unknown`, không tự ghi `partition_failed` khi chưa có bằng chứng.
+A **timeout on the manager** does not prove the worker failed; the worker may have committed while the reply was lost. Logs should record `reply_timeout` or `status_unknown`, rather than asserting `partition_failed` without evidence.
 
-## 10. Phân biệt partition key, request ID và attempt khi retry/restart
+## 10. Distinguishing Partition Key, Request ID, and Attempt on Retry/Restart
 
-Giả sử partition `partition-0007` chạy lỗi, rồi restart:
+Suppose partition `partition-0007` fails and is then restarted:
 
 ~~~text
-JobInstanceId     = 100         (không đổi)
-JobExecutionId    = 502         (lần chạy đầu)
+JobInstanceId     = 100         (unchanged)
+JobExecutionId    = 502         (first run)
 StepExecutionId   = 719
 partitionName     = partition-0007
 
-JobExecutionId    = 503         (restart cùng JobInstance)
+JobExecutionId    = 503         (restart of same JobInstance)
 StepExecutionId   = 743
-partitionName     = partition-0007 (không đổi)
+partitionName     = partition-0007 (unchanged)
 ~~~
 
-Nếu truy vấn log theo `StepExecutionId=719`, bạn chỉ xem **attempt cũ**. Truy vấn theo `JobInstanceId=100 AND partitionName=partition-0007` mới giúp ghép lịch sử **logic partition** xuyên restart. Tuy nhiên, vẫn cần `sourceVersion` nếu nhiều snapshot/job sử dụng tên partition giống nhau.
+If you query logs by `StepExecutionId=719`, you only see the **old attempt**. Querying by `JobInstanceId=100 AND partitionName=partition-0007` stitches together the **logical partition's** history across restarts. However, you still need `sourceVersion` if multiple snapshots/jobs reuse the same partition names.
 
-### Dùng log để trả lời ba câu hỏi khác nhau
+### Using Logs to Answer Three Distinct Questions
 
-| Câu hỏi | Field nên dùng |
+| Question | Fields to use |
 | --- | --- |
-| “Lần chạy nào lỗi?” | `jobExecutionId` và `stepExecutionId` |
-| “Partition logic nào bị ảnh hưởng xuyên restart?” | `jobInstanceId` + `partitionName` + `sourceVersion` |
-| “Message/reply cụ thể nào không tới?” | `correlationId` + broker `messageId`/request ID |
+| “Which run failed?” | `jobExecutionId` and `stepExecutionId` |
+| “Which logical partition was affected across restarts?” | `jobInstanceId` + `partitionName` + `sourceVersion` |
+| “Which specific message/reply never arrived?” | `correlationId` + broker `messageId`/request ID |
 
-**Không** sinh `correlationId` mới mỗi lần retry nếu nghiệp vụ cần nối nhiều attempts của **cùng request logic**; có thể dùng thêm `attemptId` riêng để phân biệt lần gửi. Các ID có vai trò khác nhau và cần được định nghĩa trong hợp đồng message.
+**Do not** generate a new `correlationId` on every retry if the business flow needs to tie multiple attempts to the **same logical request**; you can use a separate `attemptId` to distinguish deliveries. Each ID has a distinct role and should be defined in the message contract.
 
-## 11. Log tại read/process/write mà không làm ngập hệ thống
+## 11. Logging During Read/Process/Write Without Flooding the System
 
-Trong job xử lý hàng triệu records, log mỗi item ở `INFO` có thể tốn CPU, I/O và làm ngập backend log.
+In jobs processing millions of records, logging every item at `INFO` wastes CPU and I/O and overwhelms the logging backend.
 
-### Khuyến nghị theo cấp độ
+### Recommendations by Log Level
 
-| Mức | Sự kiện | Ví dụ |
+| Level | Events | Examples |
 | --- | --- | --- |
-| `INFO` | Khởi động/kết thúc partition, tiến độ định kỳ, tổng kết counters | `partition_started`, `partition_finished` |
-| `WARN` | Item lỗi có chủ đích được skip, retry bất thường, chất lượng giảm | `item_skipped` với reasonCode |
-| `ERROR` | Worker thất bại, retry exhausted, không ghi được audit, trạng thái không rõ | `partition_failed`, `external_result_unknown` |
-| `DEBUG` | Thông tin chẩn đoán chi tiết ở mẫu nhỏ | Bước xử lý/chunk trace, query timing |
-| `TRACE` | Debug tạm thời theo chính sách vận hành | Không bật đại trà cho data volume lớn |
+| `INFO` | Partition start/finish, periodic progress, counter summaries | `partition_started`, `partition_finished` |
+| `WARN` | Intentionally skipped faulty items, abnormal retries, quality degradation | `item_skipped` with reasonCode |
+| `ERROR` | Worker failure, retries exhausted, audit write failure, unknown status | `partition_failed`, `external_result_unknown` |
+| `DEBUG` | Detailed diagnostics on small samples | Processing steps/chunk trace, query timing |
+| `TRACE` | Temporary debugging under operational policy | Never enable broadly for high data volumes |
 
-**Cần phân biệt:** Một item được skip theo chính sách có thể là sự kiện `WARN` nhưng **không** làm worker `FAILED`. Ngược lại, timeout API có thể chỉ là **attempt thất bại** đang retry; không log thành sự cố `ERROR` lặp lại hàng nghìn lần khi policy còn đang xử lý.
+**Important distinction:** An item skipped under policy may be a `WARN` event without making the worker `FAILED`. Conversely, an API timeout might just be a **failed attempt** being retried; do not emit thousands of repeated `ERROR` incidents while retry policy is still handling it.
 
-### Log message với fields được kiểm soát
+### Logging Messages with Controlled Fields
 
 ~~~java
 private static final Logger log =
@@ -553,11 +553,11 @@ public OutputOrder process(InputOrder item) {
 }
 ~~~
 
-`InputOrder`, `OutputOrder`, `normalize`, `InvalidOrderRecordException` và imports là các thành phần ví dụ; đoạn này không phải class hoàn chỉnh. Trong production, nếu item cuối cùng được **retry/skip**, log WARN ngay trong processor có thể xuất hiện **nhiều lần cho cùng item**. Vì vậy **log phát hiện validation attempt** và **log item thực sự được skip** phải mang event names khác nhau.
+`InputOrder`, `OutputOrder`, `normalize`, `InvalidOrderRecordException`, and imports are illustrative components; this snippet is not a complete class. In production, if an item is eventually **retried/skipped**, a `WARN` logged directly inside the processor can appear **multiple times for the same item**. Therefore, **logs detecting a validation attempt** and **logs for an item actually skipped** must use distinct event names.
 
-### Khi nào log item_skipped?
+### When to Log item_skipped?
 
-`SkipListener` có callback `onSkipInRead`, `onSkipInProcess` và `onSkipInWrite`. Chúng phản ánh quyết định skip của fault-tolerant step (theo lifecycle của framework), khác với mọi lần exception xuất hiện.
+`SkipListener` provides `onSkipInRead`, `onSkipInProcess`, and `onSkipInWrite` callbacks. They reflect the fault-tolerant step's skip decision (following the framework lifecycle), unlike every raw exception occurrence.
 
 ~~~java
 import org.slf4j.Logger;
@@ -601,31 +601,31 @@ public final class OrderSkipLogListener
 }
 ~~~
 
-**Không xem log này là quarantine bền vững.** Với read skip, framework không truyền item nên `sourceKey` có thể chưa xác định; muốn sửa/replay cần lưu file + logical record position trong **durable audit/quarantine** thích hợp. Code ở trên **không nên được dùng để tự động nuốt mọi lỗi hạ tầng**: chỉ loại exception đã được policy cho skip mới kích hoạt các callback khi framework xác nhận skip.
+**Do not treat these logs as a durable quarantine.** On a read skip, the framework passes no item, so `sourceKey` may be unknown; to repair/replay, store the file + logical record position in an appropriate **durable audit/quarantine**. The code above **must not be used to silently swallow infrastructure failures**: only exception types permitted by the skip policy trigger these callbacks once the framework confirms the skip.
 
-### Đếm đúng thay vì log mỗi record
+### Count Accurately Instead of Logging Every Record
 
-- Counter của `StepExecution` cho biết read/write/skip/rollback của **execution**.
-- Metric aggregation cho biết tỷ lệ lỗi, latency và throughput theo job/partition group.
-- Durable quarantine cho biết **item nguồn nào** thực sự cần sửa.
-- Log dùng để nối các sự kiện và nguyên nhân trong thời gian vận hành.
+- `StepExecution` counters report read/write/skip/rollback for the **execution**.
+- Metric aggregation reports error rates, latency, and throughput by job/partition group.
+- Durable quarantine records **which source item** actually needs fixing.
+- Logs tie operational events and root causes together over time.
 
-Ba nguồn này bổ sung nhau; **số dòng log WARN không bằng số item lỗi duy nhất**, đặc biệt sau rollback/restart.
+These sources complement one another; **the number of `WARN` log lines does not equal the number of unique failed items**, especially after rollbacks/restarts.
 
-## 12. Log chunk progress đúng ranh giới commit
+## 12. Logging Chunk Progress at the Real Commit Boundary
 
-`ItemWriter.write(...)` được gọi trong quá trình chunk và có thể được gọi lại sau rollback. Do đó:
+`ItemWriter.write(...)` is called during chunk processing and may be called again after a rollback. Thus:
 
 ~~~java
-// Không nên khẳng định đã commit chỉ vì writer vừa chạy:
+// Do not assert committed just because the writer just ran:
 log.info("event=chunk_committed");
 ~~~
 
-Log trong writer nên dùng tên sự kiện đúng như `write_attempted` hoặc `writer_completed`, vì transaction có thể **rollback sau đó**.
+Logs inside a writer should use accurate event names such as `write_attempted` or `writer_completed`, because the transaction may **roll back afterward**.
 
 ### ChunkListener.afterChunk
 
-Trong chunk-oriented step chuẩn, `afterChunk` chạy sau khi **chunk transaction hoàn tất thành công**. Đây là nơi phù hợp để log một sự kiện `chunk_committed`, với caveat về transaction manager:
+In a standard chunk-oriented step, `afterChunk` runs after the **chunk transaction completes successfully**. This is the appropriate place to log a `chunk_committed` event, with caveats depending on the transaction manager:
 
 ~~~java
 import org.slf4j.Logger;
@@ -662,30 +662,30 @@ public final class ChunkProgressLogListener
 }
 ~~~
 
-Các counters trong `StepExecution` là **tích lũy theo execution**, không phải số item riêng của chunk vừa commit. Đừng dùng một dòng `afterChunk` để kết luận mọi HTTP/Kafka side effects đã commit atomically với database.
+Counters on `StepExecution` are **cumulative per execution**, not the item count of just the chunk that committed. Do not use a single `afterChunk` line to assume that all HTTP/Kafka side effects committed atomically with the database.
 
-Nếu log mỗi chunk ở `INFO` tạo quá nhiều sự kiện, có thể log **định kỳ theo thời gian**, mỗi N chunks hoặc chuyển tóm tắt sang metric. Mọi cách sampling phải tránh làm mất **các sự kiện lỗi nghiêm trọng**.
+If logging every chunk at `INFO` produces too many events, log **periodically by time**, every N chunks, or move summaries to metrics. Any sampling strategy must avoid dropping **critical error events**.
 
-## 13. Log lỗi hệ thống mà không nhầm với item bị skip
+## 13. Logging System Failures Without Confusing Them with Skipped Items
 
-Một lỗi DB/network có thể xảy ra ở 50 workers cùng lúc. Nếu mỗi worker log toàn bộ stack trace cho mọi retry attempt, backend logging dễ quá tải, làm chậm recovery và che mất root cause.
+A DB/network outage can hit 50 workers simultaneously. If every worker dumps a full stack trace on every retry attempt, the logging backend easily overloads, slowing recovery and obscuring the root cause.
 
-### Tách attempt, exhausted và failure
+### Separating Attempt, Exhausted, and Failure
 
-| Event | Ý nghĩa | Log level gợi ý |
+| Event | Meaning | Suggested log level |
 | --- | --- | --- |
-| `retry_scheduled` | Sẽ thử lại exception retryable | `DEBUG` hoặc aggregate metric |
-| `retry_exhausted` | Đã hết budget cho operation | `WARN/ERROR` theo mức ảnh hưởng |
-| `partition_failed` | Worker StepExecution không hoàn tất | `ERROR` với exception/counters |
-| `reply_timeout` | Manager chưa nhận phản hồi từ worker | `WARN`; **không** kết luận worker chưa commit |
-| `reconciliation_needed` | External effect ở trạng thái chưa xác nhận | `ERROR` hoặc alert nghiệp vụ |
-| `partition_finished` | Worker step kết thúc với status/ExitStatus cụ thể | `INFO` hoặc `ERROR` nếu FAILED |
+| `retry_scheduled` | Will retry a retryable exception | `DEBUG` or aggregate metric |
+| `retry_exhausted` | Retry budget exhausted for the operation | `WARN/ERROR` depending on impact |
+| `partition_failed` | Worker StepExecution did not complete | `ERROR` with exception/counters |
+| `reply_timeout` | Manager has not received a reply from worker | `WARN`; **do not** assume worker did not commit |
+| `reconciliation_needed` | External effect is in an unconfirmed state | `ERROR` or business alert |
+| `partition_finished` | Worker step ended with a specific status/ExitStatus | `INFO` or `ERROR` if FAILED |
 
-Khi sự cố diện rộng, nên dùng **reasonCode chuẩn**, rate limit hoặc sampling cho những sự kiện lặp và giữ **một vài stack trace đầy đủ** cho nguyên nhân gốc. Không sampling mù các record audit bắt buộc.
+During widespread incidents, use standardized **`reasonCode` values**, rate limiting, or sampling for repeated events while preserving **a few full stack traces** for the root cause. Never blindly sample mandatory audit records.
 
-### Không log sai thời điểm
+### Do Not Log at the Wrong Moment
 
-Một log `"write succeeded"` ở cuối `ItemWriter.write` chỉ chứng minh method đã trả về, **không** chứng minh transaction commit. `"message sent"` chỉ chứng minh producer client đã nhận một kết quả, không nhất thiết consumer downstream đã xử lý. Tên event phải thể hiện mốc có thật:
+A `"write succeeded"` log at the end of `ItemWriter.write` only proves the method returned, **not** that the transaction committed. `"message sent"` only proves the producer client received a result, not necessarily that the downstream consumer processed it. Event names must reflect real milestones:
 
 ~~~text
 writer_returned
@@ -695,41 +695,41 @@ broker_publish_acknowledged
 downstream_operation_confirmed
 ~~~
 
-## 14. Log trong local partitioning và parallel steps
+## 14. Logging in Local Partitioning and Parallel Steps
 
-### Local partitioning
+### Local Partitioning
 
-Nhiều worker step chạy trong **một JVM**, có thể chung logging backend nhưng khác threads. Một singleton `PartitionLoggingListener` **không giữ mutable currentPartition** có thể an toàn khi bind MDC ngay trên worker thread; tuy nhiên mọi component dùng chung state vẫn cần kiểm tra thread safety.
+Multiple worker steps run inside **one JVM**, sharing the logging backend while running on different threads. A singleton `PartitionLoggingListener` **without a mutable `currentPartition` field** can safely bind MDC directly on each worker thread; however, any component sharing state must still be audited for thread safety.
 
-Nếu listener để field `String currentPartitionName` rồi `beforeStep` ghi vào đó, Worker B có thể ghi đè context của Worker A. Tránh:
+If the listener holds a `String currentPartitionName` field and `beforeStep` writes to it, Worker B can overwrite Worker A's context. Avoid this:
 
 ~~~java
 // Anti-pattern:
-private String currentPartitionName; // Singleton mutable!
+private String currentPartitionName; // Mutable singleton!
 
 public void beforeStep(StepExecution step) {
     currentPartitionName = step.getStepName();
 }
 ~~~
 
-Dùng StepExecution/ExecutionContext tại thời điểm event, MDC ở thread hiện hành với cleanup, hoặc `@StepScope` để lấy metadata bất biến từng worker. `@StepScope` không có nghĩa thread-safety tự động cho **multi-threaded chunks cùng StepExecution**.
+Read `StepExecution`/`ExecutionContext` at event time, use MDC on the current thread with cleanup, or use `@StepScope` for immutable per-worker metadata. `@StepScope` does not imply automatic thread safety for **multi-threaded chunks sharing the same StepExecution**.
 
-### Parallel steps
+### Parallel Steps
 
-Khi chạy hai flows/steps song song, cả hai có thể có cùng `partitionName` dạng `partition-0001` nếu mỗi step có partitioner riêng. Vì thế, **partitionName một mình chưa phải global identifier**; log phải đi cùng `jobInstanceId`, `stepName` hoặc ít nhất manager/worker step identity.
+When running two flows/steps in parallel, both can share identical `partitionName` values like `partition-0001` if each step has its own partitioner. Therefore, **`partitionName` alone is not a global identifier**; logs must carry `jobInstanceId`, `stepName`, or at least manager/worker step identity.
 
 ~~~text
 job=ordersImport step=ordersWorkerA:partition-0001
 job=ordersImport step=ordersWorkerB:partition-0001
 ~~~
 
-Hai phần việc trên khác nhau dù partition key giống nhau.
+These two slices are distinct even though the partition key looks identical.
 
-## 15. Quan sát rollback, restart và item replay
+## 15. Observing Rollbacks, Restarts, and Item Replays
 
-Một worker có thể `FAILED` sau khi nhiều chunks đã commit. Khi restart, `JobExecutionId` và `StepExecutionId` mới; cùng logical partition được tiếp tục theo checkpoint khi cấu hình restart hợp lệ.
+A worker may end `FAILED` after committing several chunks. On restart, `JobExecutionId` and `StepExecutionId` are newly issued; the same logical partition resumes from its checkpoint when restart configuration is valid.
 
-### Sự kiện nên có
+### Expected Events
 
 ~~~text
 event=partition_started jobInstanceId=100
@@ -750,50 +750,50 @@ event=partition_finished jobExecutionId=503
   stepExecutionId=743 status=COMPLETED
 ~~~
 
-Đây là mẫu lifecycle log **giả định**; nếu process bị kill, dòng `partition_finished` có thể không tồn tại. Khi đó `JobRepository`, worker heartbeat, container lifecycle và broker state là những nguồn bổ sung cần đối chiếu.
+This is a **hypothetical** lifecycle log sample; if the process is killed, `partition_finished` may never be emitted. In that case, `JobRepository`, worker heartbeats, container lifecycle events, and broker state are additional sources to cross-check.
 
-### Dùng metadata thay vì đoán từ log
+### Use Metadata Instead of Guessing from Logs
 
-`StepExecution` có counters/status, `ExecutionContext` giữ checkpoint. Log có thể bị mất hoặc gửi lặp nếu collector lỗi. Không dùng số dòng `chunk_committed` làm sổ cái chính xác cho số business records đã commit; đối soát với `JobRepository` và hệ thống đích.
+`StepExecution` holds counters/status, and `ExecutionContext` holds checkpoints. Logs can be dropped or duplicated if a collector fails. Never treat the count of `chunk_committed` log lines as the authoritative ledger of committed business records; reconcile with `JobRepository` and the target system.
 
-Đặc biệt, nếu writer dùng upsert/idempotent no-op khi replay, `writeCount` của framework **không nhất thiết bằng số hàng mới** ở database. Log chỉ giúp hiểu đường chạy, không thay thế unique business key.
+In particular, if a writer performs idempotent upserts/no-ops on replay, the framework's `writeCount` **does not necessarily equal the number of newly inserted rows** in the database. Logs help explain the execution path, not replace unique business keys.
 
-## 16. Bảo vệ dữ liệu nhạy cảm và chi phí log
+## 16. Protecting Sensitive Data and Controlling Log Costs
 
-Logging là một kênh dữ liệu có retention, quyền truy cập và khả năng xuất ra bên ngoài. Khi tăng số worker, một lỗi lập trình log toàn item có thể nhân lượng dữ liệu nhạy cảm lên nhiều lần.
+Logging is a data channel with retention policies, access controls, and external export paths. As you scale up worker counts, a bug that logs entire items can multiply sensitive data exposure many times over.
 
-### Không nên log
+### Do Not Log
 
-- Mật khẩu, token, credential, session cookie, header `Authorization`.
-- Số thẻ, dữ liệu tài khoản nhạy cảm, tên/ngày sinh/địa chỉ đầy đủ, raw record chứa PII.
-- Full exception message của client/SQL nếu có thể chứa secret hoặc SQL parameters nhạy cảm.
-- Payload lớn của mỗi message/chunk hoặc toàn bộ `ExecutionContext`.
+- Passwords, tokens, credentials, session cookies, `Authorization` headers.
+- Card numbers, sensitive account data, full names/dates of birth/addresses, raw records containing PII.
+- Full client/SQL exception messages if they can leak secrets or sensitive SQL parameters.
+- Large payloads of individual messages/chunks or the entire `ExecutionContext`.
 
-### Thay bằng gì?
+### Log Instead
 
-- `sourceKey` **được phép log** theo chính sách và không chứa PII trực tiếp; nếu nhạy cảm, dùng token/hash có quản lý.
-- `errorCode` có danh mục, `exceptionType`, phase và partition.
-- `fileId`/`sourceVersion` hoặc stable range ID để tra record qua kho audit được phân quyền.
-- Thống kê lỗi theo nhóm, kèm một sample đủ để điều tra thay vì dump dữ liệu.
+- A `sourceKey` **permitted for logging** by policy that contains no direct PII; if sensitive, use a managed token/hash.
+- Cataloged `errorCode`, `exceptionType`, phase, and partition.
+- `fileId`/`sourceVersion` or stable range ID to look up records through an access-controlled audit store.
+- Grouped error statistics, accompanied by a sufficient sample for investigation instead of raw data dumps.
 
-**MDC chỉ là metadata, nhưng vẫn có thể chứa dữ liệu nhạy cảm.** Đừng đưa tenant names/email/customer IDs vào MDC nếu log backend có phạm vi truy cập rộng; chọn mã nội bộ theo policy.
+**MDC is metadata, yet it can still leak sensitive data.** Never put tenant names/emails/customer IDs into MDC if the log backend has broad access permissions; choose policy-approved internal codes.
 
-### Cardinality trong log và metrics
+### Cardinality in Logs and Metrics
 
-Log backend thường cho phép tìm theo nhiều trường có cardinality cao, nhưng index/storage của `stepExecutionId` hoặc source IDs vẫn tốn chi phí. Với **metrics time series**, tránh dùng `sourceKey`, `stepExecutionId` hoặc từng partition ID không giới hạn làm labels vì có thể sinh hàng triệu series.
+Log backends generally support querying across many high-cardinality fields, though indexing/storing `stepExecutionId` or source IDs still incurs cost. For **metrics time series**, avoid using `sourceKey`, `stepExecutionId`, or unbounded individual partition IDs as labels because they can spawn millions of series.
 
-Một cách phân tầng:
+A clean tiering approach:
 
-| Dữ liệu | Nơi lưu |
+| Data | Storage location |
 | --- | --- |
-| Log event có job/partition/execution IDs | Centralized logs với retention có kiểm soát |
-| Throughput, latency, error rate | Metrics với label cardinality thấp |
-| Một operation/item lỗi cần replay | Durable audit/quarantine/ledger |
-| Quan hệ request qua nhiều service | Distributed tracing khi có propagation thật |
+| Log events with job/partition/execution IDs | Centralized logs with controlled retention |
+| Throughput, latency, error rate | Metrics with low-cardinality labels |
+| Failed operation/item needing replay | Durable audit/quarantine/ledger |
+| Request relationships across services | Distributed tracing when real propagation is in place |
 
-## 17. Liên kết logging với metrics và tracing
+## 17. Connecting Logging with Metrics and Tracing
 
-Không nên biến một tool thành nguồn chân lý cho mọi câu hỏi:
+Never make a single tool the source of truth for every question:
 
 ~~~mermaid
 flowchart TB
@@ -809,34 +809,34 @@ flowchart TB
     B --> I
 ~~~
 
-### Gắn trace context thế nào?
+### How Is Trace Context Attached?
 
-Nếu dùng Micrometer Tracing/OpenTelemetry với Spring Boot phiên bản phù hợp, `traceId`/`spanId` có thể được thêm tự động hoặc qua logging configuration. Nhưng để trace đi qua **manager → broker → remote worker → downstream API**, cần instrumentation và **context propagation qua message headers** thực sự được hỗ trợ/cấu hình.
+When using Micrometer Tracing/OpenTelemetry with a compatible Spring Boot version, `traceId`/`spanId` may be added automatically or via logging configuration. However, for a trace to flow across **manager → broker → remote worker → downstream API**, you need instrumentation and **context propagation via message headers** that is actually supported and configured.
 
-**Không** giả định manager và remote worker sẽ có cùng trace ID nếu chỉ bật tracing dependency. Trong một số hệ thống, mỗi attempt/worker có span/trace riêng và liên hệ với request gốc qua link/correlation ID. Cần thiết kế cách nối log theo **job/partition identities** ngay cả khi không có distributed trace liên tục.
+**Do not** assume the manager and remote workers share the same trace ID just by adding tracing dependencies. In some setups, each attempt/worker gets its own span/trace and links back to the parent request via links/correlation IDs. Always design log correlation around **job/partition identities** even when continuous distributed traces are unavailable.
 
-### Metrics quan trọng
+### Key Metrics
 
-| Metric / tín hiệu | Mục đích |
+| Metric / signal | Purpose |
 | --- | --- |
-| Worker active/completed/failed | Theo dõi phân tán và tiến độ |
-| Read/write items per second | Throughput theo job/step |
-| Chunk commit/rollback rate | Phát hiện lỗi transaction hoặc retry storm |
-| `readSkipCount` / `processSkipCount` / `writeSkipCount` | Phân loại lỗi dữ liệu |
-| Retry attempts và exhausted | Đo sự cố ngoài transaction |
-| Broker request/reply latency, redelivery, DLQ depth | Định vị lỗi remote |
-| CPU, heap, connection pool, queue depth | Đo bottleneck thực |
-| Reconciliation mismatch và quarantine backlog | Chất lượng và tiến độ khắc phục |
+| Active/completed/failed workers | Track distribution and progress |
+| Read/write items per second | Throughput per job/step |
+| Chunk commit/rollback rate | Detect transaction errors or retry storms |
+| `readSkipCount` / `processSkipCount` / `writeSkipCount` | Classify data errors |
+| Retry attempts and exhausted count | Measure transient issues outside transactions |
+| Broker request/reply latency, redelivery, DLQ depth | Pinpoint remote bottlenecks |
+| CPU, heap, connection pool, queue depth | Measure real resource bottlenecks |
+| Reconciliation mismatch and quarantine backlog | Data quality and remediation progress |
 
-Đừng cộng manager counters và worker counters một cách mù để báo số records duy nhất. Sử dụng `JobRepository` đúng semantics của partitioning và business output cho kết quả cuối.
+Do not blindly sum manager counters and worker counters to report unique processed records. Use `JobRepository` with accurate partitioning semantics and business outputs for final totals.
 
-## 18. Kiểm thử MDC và log context
+## 18. Testing MDC and Log Context
 
-Một bài test log tốt không chỉ kiểm tra “có log”. Nó cần chứng minh **đúng partition**, **đúng attempt** và **không rò context**.
+A good logging test does more than check that “something was logged.” It proves the **right partition**, the **right attempt**, and **no context leakage**.
 
-### 18.1. Unit test listener với StepExecution
+### 18.1. Unit Testing the Listener with StepExecution
 
-Spring Batch Test cung cấp `MetaDataInstanceFactory` để tạo metadata phục vụ test:
+Spring Batch Test provides `MetaDataInstanceFactory` to create test metadata:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -879,24 +879,24 @@ class PartitionLoggingListenerTest {
 }
 ~~~
 
-Ví dụ dùng JUnit 5, `spring-batch-test` và backend SLF4J MDC phù hợp. Test này xác nhận **thread hiện tại**, chưa xác nhận propagation đến executor threads hoặc log encoder thực sự xuất fields.
+This example uses JUnit 5, `spring-batch-test`, and a compatible SLF4J MDC backend. This test verifies the **current thread**; it does not yet verify propagation to executor threads or that the log encoder actually emits the fields.
 
-### 18.2. Test TaskDecorator không làm rò context
+### 18.2. Testing TaskDecorator Against Context Leaks
 
-Kịch bản tối thiểu:
+Minimum test scenario:
 
-1. Thread A đặt `partitionName=partition-0001`, submit task qua **decorated executor**.
-2. Thread B đặt `partitionName=partition-0002`, submit task cùng executor.
-3. Mỗi task dùng `MDC.get("partitionName")` và trả lại kết quả.
-4. Assert task A nhìn `0001`, task B nhìn `0002`.
-5. Submit task tiếp theo **không có MDC**, assert context không mang tên partition cũ.
-6. Gây exception trong task rồi submit lại, assert `finally` đã cleanup.
+1. Thread A sets `partitionName=partition-0001` and submits a task through the **decorated executor**.
+2. Thread B sets `partitionName=partition-0002` and submits a task to the same executor.
+3. Each task reads `MDC.get("partitionName")` and returns the result.
+4. Assert task A sees `0001` and task B sees `0002`.
+5. Submit a subsequent task **with no MDC**, and assert the context does not carry the old partition name.
+6. Throw an exception inside a task, submit another task afterward, and assert `finally` performed cleanup.
 
-Phải chạy test với **thread pool thực sự** và pool size nhỏ để ép tái sử dụng threads. Tránh một `new Thread()` riêng cho mỗi task: nó không kiểm tra được leak qua thread pool.
+Run this test with a **real thread pool** and a small pool size to force thread reuse. Avoid spawning a fresh `new Thread()` per task: it fails to test leaks across a thread pool.
 
-### 18.3. Test log encoder và schema
+### 18.3. Testing the Log Encoder and Schema
 
-Kiểm tra một `partition_started` log chứa:
+Verify that a `partition_started` log contains:
 
 ~~~text
 jobName
@@ -905,92 +905,92 @@ jobExecutionId
 stepExecutionId
 stepName
 partitionName
-sourceVersion (nếu được cung cấp)
+sourceVersion (if provided)
 event
 timestamp / level
 ~~~
 
-Nếu dùng JSON logging, parse record và assert fields, không so khớp chuỗi log đầy đủ phụ thuộc timestamp/thread. Nếu dùng Logback test appender, test cũng cần kiểm tra **MDC snapshot gắn với logging event**, không lấy MDC từ test thread sau khi sự kiện đã kết thúc.
+If using JSON logging, parse the record and assert fields rather than matching full raw strings tied to timestamps/threads. If using a Logback test appender, assert against the **MDC snapshot attached to the logging event**, not by reading MDC from the test thread after the event has completed.
 
-### 18.4. Test manager/worker remote
+### 18.4. Testing Remote Manager/Worker
 
-| Kịch bản | Điều phải chứng minh |
+| Scenario | What must be proven |
 | --- | --- |
-| Manager gửi request partition 0007 | Worker nhận đúng partition context |
-| Remote worker khác JVM | Log worker có partitionName dù manager MDC không được chia sẻ |
-| Broker redelivery | Request được nối đúng correlation và business key |
-| Worker crash rồi restart | Same partitionName, **new execution IDs** |
-| Reply đến trễ | Log thể hiện attempt/correlation; không tuyên bố worker thất bại khi trạng thái chưa rõ |
-| Hai partitions chạy cùng pod | Không trộn MDC/ExecutionContext |
-| Hai chunk threads dùng cùng StepExecution | Mỗi thread nhận context đúng mà không làm reader stateful trở nên unsafe |
-| Thread pool tái sử dụng | Không giữ partitionName của task trước |
-| Log broker không có partition | Không tự điền “last partition” từ singleton mutable |
-| JobRepository unavailable | Log vẫn cho phép điều tra ID đã biết, không coi log là checkpoint |
+| Manager sends request for partition 0007 | Worker receives the right partition context |
+| Remote worker in another JVM | Worker logs contain `partitionName` even though manager MDC is not shared |
+| Broker redelivery | Request links properly by correlation and business key |
+| Worker crash then restart | Same `partitionName`, **new execution IDs** |
+| Late reply | Logs record attempt/correlation; do not declare worker failed when state is unknown |
+| Two partitions running on the same pod | No mixing of MDC/`ExecutionContext` |
+| Two chunk threads sharing the same StepExecution | Each thread receives proper context without making stateful readers unsafe |
+| Thread pool reuse | Does not retain `partitionName` from the prior task |
+| Broker log without partition | Does not auto-fill “last partition” from a mutable singleton |
+| JobRepository unavailable | Logs still allow investigating known IDs; logs are not treated as checkpoints |
 
-### 18.5. Test restart có dữ liệu
+### 18.5. Testing Restart with Real Data
 
-Chạy một partition cho vài chunks commit, gây lỗi rồi restart cùng `JobInstance`:
+Run a partition until several chunks commit, trigger a failure, then restart the same `JobInstance`:
 
-- Kiểm tra hai `JobExecutionId` khác nhau nhưng **cùng logical partitionName**.
-- Đối chiếu `StepExecution` status và checkpoint với log lifecycle.
-- Không đếm số lần `partition_started` là số business record đã ghi.
-- Kiểm tra writer dùng idempotency key ổn định để replay không tạo output trùng.
-- Nếu worker bị kill cứng, test phải chấp nhận **không có log partition_finished** và dùng metadata/heartbeat để phát hiện.
+- Verify two distinct `JobExecutionId` values with the **same logical `partitionName`**.
+- Cross-check `StepExecution` status and checkpoints against lifecycle logs.
+- Do not count `partition_started` occurrences as committed business records.
+- Verify the writer uses stable idempotency keys so replays do not produce duplicate outputs.
+- If a worker is hard-killed, the test must accept **no `partition_finished` log** and use metadata/heartbeats for detection.
 
-## 19. Truy vấn và dashboard phục vụ sự cố
+## 19. Queries and Dashboards for Incident Triage
 
-### Tình huống A: Một file chậm bất thường
+### Scenario A: One File Is Unusually Slow
 
-Tìm các `partition_started`/`partition_finished` cùng `fileId` và tính thời gian xử lý; đối chiếu `readCount`/`writeCount`, throughput, DB lock wait và input size. Có thể partition bị skew vì file lớn hơn các file còn lại, không hẳn thread pool thiếu.
+Find `partition_started`/`partition_finished` events with the same `fileId` and compute duration; compare `readCount`/`writeCount`, throughput, DB lock waits, and input size. The partition may suffer from data skew because its file is larger than the rest, rather than an undersized thread pool.
 
-### Tình huống B: Worker thất bại khi DB timeout
+### Scenario B: Worker Fails on DB Timeout
 
-1. Lọc `jobExecutionId` và `partitionName` trong thời gian lỗi.
-2. Xem `chunk_rollback`, `retry_exhausted`, `partition_finished` nếu có.
-3. Đối chiếu `JobRepository` cho `FAILED` StepExecution và số chunk commit.
-4. Kiểm tra datasource pool, DB failover và lock wait.
-5. Khôi phục dependency rồi restart phần việc cần thiết; **không skip lỗi DB** chỉ để job hoàn tất.
+1. Filter by `jobExecutionId` and `partitionName` around the failure window.
+2. Inspect `chunk_rollback`, `retry_exhausted`, and `partition_finished` if present.
+3. Query `JobRepository` for the `FAILED` StepExecution and committed chunk count.
+4. Check datasource pool metrics, DB failovers, and lock waits.
+5. Restore the dependency and restart the affected work; **never skip DB errors** just to force job completion.
 
-### Tình huống C: Remote reply timeout
+### Scenario C: Remote Reply Timeout
 
-Không kết luận “worker không làm gì” chỉ vì manager log `reply_timeout`. Tìm cùng `correlationId` tại worker, đối chiếu business output/operation IDs và `StepExecution`. Worker có thể đã commit nhưng reply mất. Replay phải bảo đảm idempotency.
+Do not assume “the worker did nothing” just because the manager logged `reply_timeout`. Search for the same `correlationId` on workers, cross-check business outputs/operation IDs and `StepExecution`. The worker may have committed while the reply was lost. Replays must guarantee idempotency.
 
-### Tình huống D: Skip tăng theo partition
+### Scenario D: Skips Spike on a Specific Partition
 
-Nhóm `item_skipped` theo `partitionName`/`errorCode` và so với số input tương ứng. Nếu chỉ 1 tenant/file có tỷ lệ lỗi cao, tổng lỗi toàn job có thể che mất vấn đề cục bộ. Dữ liệu để sửa/replay vẫn phải lấy từ **quarantine**, không từ chuỗi log bị sampling.
+Group `item_skipped` by `partitionName`/`errorCode` and compare against the corresponding input volume. If only one tenant/file has a high error rate, job-wide error totals can mask the localized issue. Data for repair/replay must still come from **quarantine**, not from sampled log lines.
 
-## 20. Runbook: kiểm tra log partition khi production chậm hoặc lỗi
+## 20. Runbook: Checking Partition Logs When Production Is Slow or Failing
 
-1. **Chốt identity:** JobInstance, JobExecution, manager step, worker step, partitionName, source snapshot/file/range.
-2. **Xác minh phạm vi:** Có bao nhiêu worker đang active, `COMPLETED`, `FAILED` hoặc `STOPPED`? Có worker cũ chưa thoát không?
-3. **Kiểm tra context:** Log có đúng partitionName và workerId hay bị trống/lẫn? MDC có được truyền qua executor/broker đúng cách không?
-4. **So khớp metadata:** Từ `JobRepository` lấy status, counters và `ExecutionContext`; không suy luận từ log text đơn lẻ.
-5. **Định vị bottleneck:** CPU, DB pool, lock wait, broker latency, chunk rollback, file skew và executor queue.
-6. **Phân loại lỗi:** Data validation (có thể skip) khác DB/network timeout (retry/fail/reconcile).
-7. **Kiểm tra side effect:** Có chunk commit nhưng manager chưa nhận reply? Business operation có unique key không?
-8. **Giảm log noise:** Dùng summary event/metrics, kiểm tra sampling và tránh stack trace lặp quá mức.
-9. **Khôi phục có kiểm soát:** Restart đúng `JobInstance`/partition, giữ partition mapping và snapshot; không sửa JobRepository metadata tùy tiện.
-10. **Đối soát trước publish:** Input keys, output unique IDs, skip/filter/quarantine, pending/unknown và trạng thái hệ thống đích.
-11. **Bổ sung test:** Reproduce context leak, executor reuse, reply loss hoặc crash window vừa gặp.
+1. **Lock in identity:** JobInstance, JobExecution, manager step, worker step, partitionName, source snapshot/file/range.
+2. **Verify scope:** How many workers are active, `COMPLETED`, `FAILED`, or `STOPPED`? Are any stale workers still running?
+3. **Verify context:** Do logs carry accurate `partitionName` and `workerId`, or are they blank/mixed? Is MDC propagating properly across executors/brokers?
+4. **Match metadata:** Pull status, counters, and `ExecutionContext` from `JobRepository`; do not infer state from isolated log lines.
+5. **Pinpoint bottlenecks:** CPU, DB pool, lock waits, broker latency, chunk rollbacks, file skew, and executor queues.
+6. **Classify errors:** Separate data validation errors (potentially skippable) from DB/network timeouts (retry/fail/reconcile).
+7. **Check side effects:** Did chunks commit without the manager receiving replies? Do business operations have unique keys?
+8. **Reduce log noise:** Use summary events/metrics, verify sampling, and prevent excessive repeated stack traces.
+9. **Controlled recovery:** Restart the exact `JobInstance`/partition while keeping partition mapping and snapshot unchanged; never edit JobRepository metadata arbitrarily.
+10. **Reconcile before publishing:** Input keys, unique output IDs, skip/filter/quarantine counts, pending/unknown items, and target system state.
+11. **Add tests:** Reproduce the context leak, executor reuse bug, reply loss, or crash window encountered.
 
-### Checklist triển khai
+### Implementation Checklist
 
-| Hạng mục | Điều kiện đạt |
+| Item | Passing criteria |
 | --- | --- |
-| Logical partition key | Được cấp từ `Partitioner`, ổn định qua restart |
-| Step metadata | Log phân biệt JobInstance, JobExecution, StepExecution |
-| MDC lifecycle | Bind trên worker thread, cleanup sau step/task |
-| Executor propagation | Có `TaskDecorator` hoặc cơ chế tương đương cho đúng executor |
-| Remote propagation | Worker tái tạo identity từ StepExecution/message, không dựa vào manager MDC |
-| Structured log | `partitionName`, `event`, `status`, `errorCode` truy vấn được |
-| Log semantics | Không coi writer return là commit, manager timeout là worker failed |
-| Volume và PII | Không log payload nhạy cảm; sampling/retention hợp lý |
-| Reconciliation | `JobRepository` và business ledger là nguồn kiểm chứng |
-| Test | Concurrency, thread reuse, remote redelivery, restart có đủ |
+| Logical partition key | Issued by `Partitioner`, stable across restarts |
+| Step metadata | Logs distinguish JobInstance, JobExecution, StepExecution |
+| MDC lifecycle | Bound on worker thread, cleaned up after step/task |
+| Executor propagation | `TaskDecorator` or equivalent applied on the right executor |
+| Remote propagation | Worker reconstructs identity from StepExecution/message rather than manager MDC |
+| Structured logs | `partitionName`, `event`, `status`, `errorCode` are queryable |
+| Log semantics | Writer return is not treated as commit; manager timeout is not treated as worker failed |
+| Volume and PII | No sensitive payloads logged; sensible sampling/retention |
+| Reconciliation | `JobRepository` and business ledger serve as verification sources |
+| Tests | Concurrency, thread reuse, remote redelivery, and restarts covered |
 
-## 21. Bài tập tình huống
+## 21. Case Study Exercise
 
-Job xử lý **8 triệu records**, manager tạo 16 partitions bằng `TaskExecutorPartitionHandler`. Worker step lại chạy **multi-threaded chunks** trên một `ThreadPoolTaskExecutor` khác. Team thêm một singleton listener:
+A job processes **8 million records**, with the manager creating 16 partitions via `TaskExecutorPartitionHandler`. The worker step also runs **multi-threaded chunks** on a separate `ThreadPoolTaskExecutor`. The team adds a singleton listener:
 
 ~~~java
 private String currentPartition;
@@ -1001,38 +1001,38 @@ public void beforeStep(StepExecution step) {
 }
 ~~~
 
-Sau vài giờ, dashboard xuất hiện các biểu hiện:
+After a few hours, the dashboard exhibits these symptoms:
 
-- Log `partition_started` có tên đúng, nhưng log trong processor **không có** partitionName.
-- Một số log processor mang partitionName của **worker trước** trên cùng thread pool.
-- Manager báo timeout cho `partition-0005`, trong khi worker sau đó ghi `COMPLETED`.
-- Khi restart, `StepExecutionId` thay đổi nên query log theo ID cũ không tìm thấy attempts mới.
-- Hệ thống bật `DEBUG` cho mọi item và volume log tăng mạnh, khiến throughput giảm.
+- `partition_started` logs have the right name, but logs inside the processor **have no** `partitionName`.
+- Some processor logs carry the `partitionName` of a **previous worker** on the same thread pool.
+- The manager logs a timeout for `partition-0005`, while the worker later logs `COMPLETED`.
+- After a restart, `StepExecutionId` changes so querying logs by the old ID misses the new attempts.
+- The system enabled `DEBUG` for every item, causing log volume to surge and throughput to drop.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Vì sao mutable singleton `currentPartition` có thể gây cross-talk?
-2. Vì sao `beforeStep` đã gọi `MDC.put` mà processor trên chunk threads vẫn thiếu partitionName?
-3. `TaskDecorator` cần được gắn lên executor nào trong kiến trúc này?
-4. Trong `finally` của decorator phải phục hồi những gì?
-5. Vì sao không thể kết luận worker failed chỉ từ manager reply timeout?
-6. Cần dùng ID nào để nối lịch sử một logical partition xuyên restart?
-7. Làm sao giảm log volume mà vẫn giữ bằng chứng lỗi và khả năng đối soát?
+1. Why can the mutable singleton field `currentPartition` cause cross-talk?
+2. Why does the processor on chunk threads still miss `partitionName` even though `beforeStep` called `MDC.put`?
+3. Which executor needs a `TaskDecorator` attached in this architecture?
+4. What must be restored in the decorator's `finally` block?
+5. Why can't you conclude a worker failed solely from a manager reply timeout?
+6. Which IDs should be used to link a logical partition's history across restarts?
+7. How can you cut log volume while preserving error evidence and reconciliation capability?
 
-**Định hướng trả lời:** Không giữ partition state trong field mutable của singleton. Bind từ `StepExecution/ExecutionContext` vào MDC theo worker và dọn context khi kết thúc; dùng `TaskDecorator` của **chunk executor** để copy/restoring MDC cho thread pool, ngoài decorator ở manager nếu cần. Remote worker phải tái tạo context từ metadata/message. Timeout có thể xảy ra sau worker commit nên phải kiểm tra `JobRepository`, correlation và business output. Dùng `jobInstanceId + logical partitionName (+ sourceVersion)` để nối các attempts, còn `stepExecutionId` dùng cho một execution cụ thể. Log tóm tắt per partition/chunk, metric throughput/error-rate và durable quarantine thay cho dump tất cả items.
+**Answer guidance:** Never hold partition state in a mutable singleton field. Bind from `StepExecution/ExecutionContext` to MDC per worker and clean up on completion; attach a `TaskDecorator` on the **chunk executor** to copy/restore MDC for the thread pool, in addition to any manager decorator if needed. Remote workers must reconstruct context from metadata/messages. Timeouts can happen after worker commit, so verify `JobRepository`, correlation, and business outputs. Use `jobInstanceId + logical partitionName (+ sourceVersion)` to stitch attempts together, and `stepExecutionId` for one specific execution. Log per-partition/chunk summaries, emit throughput/error-rate metrics, and use durable quarantine instead of dumping every item.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): multi-threaded step, parallel steps và partitioning.
-- [Spring Batch Reference — Partitioning](https://docs.spring.io/spring-batch/reference/scalability.html#partitioning): `Partitioner`, `ExecutionContext`, `PartitionHandler` và worker `StepExecution`.
-- [Spring Batch Reference — Intercepting Step Execution](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/intercepting-execution.html): `StepExecutionListener`, `ChunkListener` và `SkipListener`.
+- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): multi-threaded steps, parallel steps, and partitioning.
+- [Spring Batch Reference — Partitioning](https://docs.spring.io/spring-batch/reference/scalability.html#partitioning): `Partitioner`, `ExecutionContext`, `PartitionHandler`, and worker `StepExecution`.
+- [Spring Batch Reference — Intercepting Step Execution](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/intercepting-execution.html): `StepExecutionListener`, `ChunkListener`, and `SkipListener`.
 - [Spring Batch Reference — JobRepository and Metadata](https://docs.spring.io/spring-batch/reference/schema-appendix.html): JobExecution/StepExecution/counters.
-- [Spring Batch Reference — Configuring a Step for Restart](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/restart.html): checkpoint và restart.
-- [Spring Integration Reference](https://docs.spring.io/spring-integration/reference/): messaging/correlation trong remote processing.
-- [SLF4J Manual — MDC](https://www.slf4j.org/manual.html): logging API và diagnostic context.
-- [Logback Manual — MDC](https://logback.qos.ch/manual/mdc.html): `MDC`, cấu hình `%X{}` và thread-local behavior.
-- [Spring Framework API — TaskDecorator](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/core/task/TaskDecorator.html): hook trang bị context cho executor task.
-- [Spring Framework Reference — Task Execution and Scheduling](https://docs.spring.io/spring-framework/reference/integration/scheduling.html): `TaskExecutor` và thread pools.
-- [Micrometer Tracing Reference](https://docs.micrometer.io/tracing/reference/): tracing/correlation ID theo instrumentation.
+- [Spring Batch Reference — Configuring a Step for Restart](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/restart.html): checkpoints and restarts.
+- [Spring Integration Reference](https://docs.spring.io/spring-integration/reference/): messaging/correlation in remote processing.
+- [SLF4J Manual — MDC](https://www.slf4j.org/manual.html): logging API and diagnostic context.
+- [Logback Manual — MDC](https://logback.qos.ch/manual/mdc.html): `MDC`, `%X{}` configuration, and thread-local behavior.
+- [Spring Framework API — TaskDecorator](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/core/task/TaskDecorator.html): context decoration hook for executor tasks.
+- [Spring Framework Reference — Task Execution and Scheduling](https://docs.spring.io/spring-framework/reference/integration/scheduling.html): `TaskExecutor` and thread pools.
+- [Micrometer Tracing Reference](https://docs.micrometer.io/tracing/reference/): tracing/correlation IDs via instrumentation.
 
-> **Ghi nhớ:** Log theo partition name hiệu quả khi **partition key là logical identity ổn định**, có đủ JobInstance/JobExecution/StepExecution context và được **bind/propagate/cleanup đúng thread/process boundary**. Với Spring Batch song song hoặc phân tán, hãy kết hợp structured logs, `JobRepository`, metrics/tracing và business reconciliation để thấy cả tiến độ lẫn tính đúng — không dựa vào MDC, tên thread hay số dòng log như nguồn chân lý duy nhất.
+> **Key takeaway:** Logging by partition name works effectively when the **partition key is a stable logical identity**, carries sufficient JobInstance/JobExecution/StepExecution context, and is **bound/propagated/cleaned up at the right thread/process boundaries**. In parallel or distributed Spring Batch, combine structured logs, `JobRepository`, metrics/tracing, and business reconciliation to observe both progress and correctness — never rely on MDC, thread names, or log line counts as the sole source of truth.

@@ -1,67 +1,67 @@
-﻿# Phiên theo người dùng, theo trình duyệt và theo thiết bị
+﻿# Sessions by User, Browser, and Device
 
-Một người dùng có thể đăng nhập cùng lúc trên máy tính cá nhân, điện thoại, máy tính bảng và nhiều trình duyệt. Spring Session lưu mỗi phiên HTTP trong một repository dùng chung như Redis hoặc JDBC; Spring Security khôi phục danh tính đã xác thực và áp dụng chính sách truy cập cho từng request. Để quản lý nhiều lần đăng nhập đúng cách, cần phân biệt ba góc nhìn: phiên thuộc về người dùng nào, phiên được sử dụng qua browser profile nào và phiên được gắn nhãn cho thiết bị nào.
+A user can be logged in simultaneously on a personal computer, phone, tablet, and multiple browsers. Spring Session stores each HTTP session in a shared repository such as Redis or JDBC; Spring Security restores the authenticated identity and applies access policies for each request. To manage multiple logins properly, three perspectives must be distinguished: which user the session belongs to, which browser profile the session is used through, and which device the session is labeled for.
 
-Một session ID nhận diện một phiên cụ thể, không nhận diện chắc chắn một người dùng vật lý hay một thiết bị. Các tab trong cùng browser profile thường chia sẻ cookie và do đó dùng chung phiên. Hai browser profile khác nhau trên cùng máy thường có cookie jar riêng và có thể tạo hai phiên độc lập. Một người dùng có thể có nhiều phiên; một phiên cũng có thể được dùng trên nhiều thiết bị nếu credential bị sao chép. Vì vậy, ứng dụng phải thiết kế việc liệt kê, giới hạn và thu hồi phiên dựa trên principal và metadata đáng tin cậy, thay vì suy ra thiết bị chỉ từ session ID.
+A session ID identifies a specific session, not reliably a physical user or a device. Tabs within the same browser profile typically share cookies and therefore share the same session. Two different browser profiles on the same machine typically have separate cookie jars and can create two independent sessions. One user can have multiple sessions; a single session can also be used across multiple devices if the credential is copied. Therefore, applications must design session listing, limiting, and revocation based on the principal and trusted metadata, rather than inferring the device solely from the session ID.
 
-## 1. Phân biệt user, browser profile, device và session
+## 1. Distinguishing user, browser profile, device, and session
 
-Các khái niệm liên quan nhưng không đồng nhất:
+Related but distinct concepts:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| User / principal | Danh tính tài khoản đã xác thực | Tài khoản có mã nội bộ U-1042 |
-| Browser profile | Không gian cookie và storage của một profile trình duyệt | Chrome profile cá nhân, Firefox profile công việc |
-| Device | Thiết bị vật lý hoặc client ứng dụng | Laptop, điện thoại, tablet |
-| Session | Một ngữ cảnh HTTP stateful được server lưu | Phiên đăng nhập có session ID riêng |
-| Session ID | Credential định danh phiên được gửi qua cookie/header | Giá trị cookie SESSION |
-| Device metadata | Thông tin mô tả client gắn với một phiên | Nhãn “Laptop công việc”, loại client “web” |
+| User / principal | Authenticated account identity | Account with internal ID U-1042 |
+| Browser profile | Cookie and storage space of a browser profile | Personal Chrome profile, work Firefox profile |
+| Device | Physical device or application client | Laptop, phone, tablet |
+| Session | A server-stored stateful HTTP context | Login session with its own session ID |
+| Session ID | Session-identifying credential sent via cookie/header | SESSION cookie value |
+| Device metadata | Descriptive client information attached to a session | Label "Work Laptop", client type "web" |
 
-Một tài khoản có thể có nhiều session ID cùng lúc. Mỗi session thường có thời điểm tạo, thời điểm truy cập gần nhất, timeout và thuộc tính riêng. Session có thể tồn tại trước khi đăng nhập, ví dụ để lưu giỏ hàng ẩn danh; do đó session không mặc nhiên đồng nghĩa với phiên đăng nhập.
+An account can have multiple session IDs at the same time. Each session typically has its own creation time, last accessed time, timeout, and attributes. A session can exist before login—for example, to store an anonymous shopping cart—so a session is not automatically synonymous with a login session.
 
-Một browser profile có thể mở nhiều tab. Các tab cùng origin và cùng cookie scope thường gửi cùng cookie session. Việc mở tab mới không tự tạo một phiên độc lập. Nếu người dùng đăng xuất trong một tab, các tab còn lại thường cũng mất phiên khi gửi request tiếp theo vì cookie đã bị xóa hoặc session phía server đã bị invalidate.
+A browser profile can open multiple tabs. Tabs with the same origin and the same cookie scope typically send the same session cookie. Opening a new tab does not automatically create an independent session. If the user logs out in one tab, the remaining tabs will typically also lose the session on the next request because the cookie was deleted or the server-side session was invalidated.
 
-Cùng một thiết bị nhưng dùng profile khác hoặc browser khác thường có cookie jar riêng, do đó có thể có session độc lập. Ngược lại, nếu người dùng sao chép cookie hoặc dùng chung profile trên nhiều thiết bị, cùng một session ID có thể được gửi từ nhiều nơi. Session ID không phải bằng chứng về phần cứng.
+The same device using a different profile or a different browser typically has a separate cookie jar, and therefore can have independent sessions. Conversely, if the user copies cookies or shares a profile across multiple devices, the same session ID can be sent from multiple places. A session ID is not hardware proof.
 
-## 2. Một người dùng có thể có nhiều phiên đăng nhập
+## 2. One user can have multiple login sessions
 
-Trong mô hình stateful authentication, Spring Security lưu SecurityContext của người dùng trong HttpSession. Khi người dùng đăng nhập từ browser profile khác, ứng dụng thường tạo hoặc sử dụng một session khác, với session ID khác.
+In the stateful authentication model, Spring Security stores the user's SecurityContext in HttpSession. When the user logs in from a different browser profile, the application typically creates or uses another session, with a different session ID.
 
-Ví dụ:
+Example:
 
-| Người dùng | Client | Session ID | Thời điểm tạo |
+| User | Client | Session ID | Created at |
 |---|---|---|---|
 | alice | Laptop / Chrome profile A | S-A | 08:10 |
-| alice | Phone / app mobile | S-B | 09:25 |
+| alice | Phone / mobile app | S-B | 09:25 |
 | alice | Laptop / Firefox profile B | S-C | 10:40 |
 
-Cả ba phiên có thể cùng thuộc principal alice, nhưng có vòng đời và trạng thái độc lập. Logout phiên S-B không nhất thiết làm mất S-A hoặc S-C. Muốn đăng xuất tất cả thiết bị, ứng dụng phải tìm và thu hồi tất cả phiên của principal.
+All three sessions can belong to the same principal alice, yet have independent lifecycles and states. Logging out session S-B does not necessarily terminate S-A or S-C. To log out all devices, the application must find and revoke all sessions of the principal.
 
-Một phiên đăng nhập thường được tạo hoặc trở thành phiên đã xác thực sau khi authentication thành công. Spring Security có thể thay đổi session ID để phòng session fixation. Ứng dụng cần để framework thực hiện việc đổi ID và để client nhận cookie/header mới. Không tự gán cùng một session ID cho nhiều thiết bị hoặc tự tạo ID từ user ID.
+A login session is typically created or becomes an authenticated session after authentication succeeds. Spring Security can change the session ID to prevent session fixation. The application needs to let the framework perform the ID rotation and let the client receive the new cookie/header. Do not manually assign the same session ID to multiple devices or derive the ID from the user ID.
 
-## 3. Các tab và browser profile chia sẻ phiên ra sao?
+## 3. How tabs and browser profiles share sessions
 
-Cookie được trình duyệt quản lý theo các thuộc tính như host/domain, path, Secure và SameSite. Các tab thuộc cùng profile dùng chung cookie jar. Do đó, nếu cookie SESSION có cùng phạm vi, request từ các tab thường gửi cùng session ID.
+Cookies are managed by the browser according to attributes such as host/domain, path, Secure, and SameSite. Tabs belonging to the same profile share a cookie jar. Therefore, if the SESSION cookie has the same scope, requests from different tabs typically send the same session ID.
 
-| Thao tác của người dùng | Hành vi thường thấy |
+| User action | Typical behavior |
 |---|---|
-| Mở thêm tab trong cùng profile | Dùng cùng cookie và session hiện tại |
-| Mở cửa sổ mới cùng profile | Thường dùng cùng cookie jar và session |
-| Mở cửa sổ riêng tư/incognito | Dùng kho cookie riêng biệt trong phiên riêng tư |
-| Mở browser khác | Thường có cookie jar riêng |
-| Dùng profile khác trong cùng browser | Cookie jar tách biệt |
-| Xóa cookie hoặc dữ liệu site | Client mất session ID; server-side session có thể còn đến khi hết hạn |
-| Sao chép cookie sang client khác | Có thể sử dụng cùng session nếu server chấp nhận ID |
+| Open another tab in the same profile | Uses the same cookie and current session |
+| Open a new window in the same profile | Typically uses the same cookie jar and session |
+| Open a private/incognito window | Uses a separate cookie store for the private session |
+| Open a different browser | Typically has a separate cookie jar |
+| Use a different profile in the same browser | Isolated cookie jar |
+| Clear cookies or site data | Client loses the session ID; server-side session may remain until expiration |
+| Copy cookie to another client | Can use the same session if the server accepts the ID |
 
-Đây là hành vi phổ biến của browser, nhưng chi tiết phụ thuộc browser, profile, chế độ riêng tư và cấu hình cookie. Ứng dụng không nên dựa vào số tab để đếm số phiên đăng nhập.
+This is common browser behavior, though details depend on the browser, profile, private mode, and cookie configuration. Applications should not rely on tab count to count login sessions.
 
-Nếu yêu cầu là “mỗi thiết bị chỉ có một phiên”, hãy định nghĩa rõ “thiết bị” trong sản phẩm. Một lựa chọn thực tế là mỗi browser profile hoặc mỗi cài đặt mobile app có một device registration ID riêng. Đây là khái niệm do ứng dụng quản lý; nó không tự động được cung cấp bởi HttpSession.
+If the requirement is "only one session per device", clearly define what "device" means in the product. A practical option is for each browser profile or each mobile app installation to have its own device registration ID. This is an application-managed concept; it is not automatically provided by HttpSession.
 
-## 4. Tìm tất cả phiên theo principal
+## 4. Finding all sessions by principal
 
-Để liệt kê phiên của một người dùng, repository cần hỗ trợ tìm theo chỉ mục principal. Spring Session cung cấp FindByIndexNameSessionRepository và hằng số PRINCIPAL_NAME_INDEX_NAME cho mục đích này.
+To list a user's sessions, the repository needs to support lookup by the principal index. Spring Session provides FindByIndexNameSessionRepository and the constant PRINCIPAL_NAME_INDEX_NAME for this purpose.
 
-Ví dụ truy vấn:
+Query example:
 
 ~~~java
 Map<String, ? extends Session> findUserSessions(
@@ -75,19 +75,19 @@ Map<String, ? extends Session> findUserSessions(
 }
 ~~~
 
-Map trả về có session ID làm key và Session làm value. Ứng dụng có thể đọc thời điểm tạo, thời điểm truy cập gần nhất, thời gian không hoạt động tối đa và các thuộc tính metadata đã lưu.
+The returned Map has the session ID as the key and Session as the value. The application can read the creation time, last accessed time, maximum inactive interval, and stored metadata attributes.
 
-Chỉ mục principal thường được xây dựng từ thông tin Authentication trong session bằng PrincipalNameIndexResolver hoặc resolver tương ứng của repository. Trong cấu hình thông thường, principal name gắn với Authentication.getName(). Nếu ứng dụng dùng principal tùy chỉnh, username có thể thay đổi hoặc nhiều tenant có thể trùng username, cần xác định một định danh ổn định và duy nhất.
+The principal index is typically built from the Authentication information in the session using PrincipalNameIndexResolver or the repository's corresponding resolver. In a standard configuration, the principal name corresponds to Authentication.getName(). If the application uses a custom principal, usernames can change, or multiple tenants can share the same username, a stable and unique identifier must be defined.
 
-Không dùng display name hoặc email có thể đổi làm khóa quản lý lâu dài nếu hệ thống có một user ID bất biến. Có thể tùy chỉnh IndexResolver để lập chỉ mục theo định danh chuẩn, nhưng cần bảo đảm các instance cùng dùng một quy tắc và dữ liệu đã được lưu tương thích.
+Do not use a display name or mutable email as a long-term management key if the system has an immutable user ID. You can customize IndexResolver to index by the canonical identifier, but ensure all instances use the same rule and existing stored data is compatible.
 
-## 5. Cấu hình SessionRegistry dùng chung giữa nhiều instance
+## 5. Configuring a shared SessionRegistry across multiple instances
 
-Spring Security có SessionRegistry để hỗ trợ quản lý phiên và kiểm soát số lần đăng nhập đồng thời. SessionRegistryImpl mặc định lưu thông tin trong bộ nhớ của một JVM. Trong triển khai nhiều instance, registry cục bộ của node A không tự biết các phiên chỉ được tạo trên node B.
+Spring Security has SessionRegistry to support session management and concurrent login control. The default SessionRegistryImpl stores information in a single JVM's memory. In a multi-instance deployment, node A's local registry does not automatically know about sessions created only on node B.
 
-Spring Session cung cấp SpringSessionBackedSessionRegistry để dựa vào FindByIndexNameSessionRepository. Nhờ đó, việc tìm phiên theo principal dựa trên repository dùng chung thay vì danh sách chỉ tồn tại trong một JVM.
+Spring Session provides SpringSessionBackedSessionRegistry backed by FindByIndexNameSessionRepository. As a result, looking up sessions by principal relies on the shared repository rather than a list that exists only in a single JVM.
 
-Ví dụ cấu hình bean:
+Bean configuration example:
 
 ~~~java
 @Bean
@@ -97,7 +97,7 @@ SpringSessionBackedSessionRegistry<? extends Session> sessionRegistry(
 }
 ~~~
 
-Sau đó dùng registry trong cấu hình Spring Security:
+Then use the registry in the Spring Security configuration:
 
 ~~~java
 @Bean
@@ -118,15 +118,15 @@ SecurityFilterChain securityFilterChain(
 }
 ~~~
 
-Ví dụ minh họa giới hạn ba phiên đồng thời cho mỗi principal. Cần xác minh repository đang dùng triển khai FindByIndexNameSessionRepository và index principal thực sự được cập nhật khi Authentication được lưu. Không phải mọi implementation SessionRepository đều hỗ trợ truy vấn theo principal.
+The example illustrates limiting to three concurrent sessions per principal. Verify that the repository in use implements FindByIndexNameSessionRepository and that the principal index is actually updated when Authentication is saved. Not every SessionRepository implementation supports querying by principal.
 
-Nếu dùng SessionRegistryImpl cục bộ, cần xem xét HttpSessionEventPublisher để registry nhận biết session bị hủy và loại bỏ thông tin tương ứng. Khi dùng SpringSessionBackedSessionRegistry, trạng thái được đọc từ repository; hãy theo tài liệu tích hợp của phiên bản Spring Session/Spring Security đang chạy thay vì sao chép cấu hình event của registry cục bộ một cách máy móc.
+If using local SessionRegistryImpl, consider HttpSessionEventPublisher so the registry knows when a session is destroyed and removes the corresponding entry. When using SpringSessionBackedSessionRegistry, state is read from the repository; follow the integration documentation of your Spring Session/Spring Security version rather than mechanically copying local registry event configuration.
 
-## 6. Chính sách khi vượt giới hạn đăng nhập
+## 6. Policies when login limits are exceeded
 
-Spring Security cho phép giới hạn số phiên đồng thời bằng maximumSessions. Khi đạt giới hạn, ứng dụng cần quyết định từ chối lần đăng nhập mới hay cho phép đăng nhập mới và làm phiên cũ hết hiệu lực.
+Spring Security allows limiting concurrent sessions via maximumSessions. When the limit is reached, the application must decide whether to reject the new login or allow it and expire the old session.
 
-Ví dụ cho phép đăng nhập mới và đánh dấu phiên cũ hết hiệu lực:
+Example allowing a new login and marking the old session as expired:
 
 ~~~java
 http.sessionManagement(session -> session
@@ -135,7 +135,7 @@ http.sessionManagement(session -> session
 );
 ~~~
 
-Ví dụ từ chối lần đăng nhập mới khi đã đủ số phiên:
+Example rejecting a new login when the session limit is reached:
 
 ~~~java
 http.sessionManagement(session -> session
@@ -144,29 +144,29 @@ http.sessionManagement(session -> session
 );
 ~~~
 
-Ý nghĩa sản phẩm cần được giải thích rõ:
+The product semantics must be clearly explained:
 
-| Chính sách | Khi đã đủ số phiên | Trải nghiệm |
+| Policy | When session limit is reached | Experience |
 |---|---|---|
-| Cho login mới | Phiên cũ có thể bị đánh dấu expired theo chiến lược registry | Thiết bị mới vào được, thiết bị cũ bị yêu cầu xác thực lại ở request sau |
-| Ngăn login mới | Authentication mới bị từ chối | Người dùng phải đăng xuất một phiên cũ trước |
-| Không giới hạn | Không áp dụng concurrency limit | Thuận tiện nhưng cần chính sách thu hồi và giám sát riêng |
+| Allow new login | Older session may be marked expired per registry strategy | New device gets in; old device is prompted to re-authenticate on the next request |
+| Prevent new login | New authentication is rejected | User must log out an older session first |
+| Unlimited | No concurrency limit applied | Convenient, but requires separate revocation and monitoring policies |
 
-Khi dùng giới hạn phiên, cần cấu hình SessionRegistry tương thích và kiểm thử hành vi khi request được xử lý trên nhiều instance. Đừng giả định cấu hình maximumSessions với registry trong bộ nhớ sẽ tự tạo giới hạn toàn cụm.
+When using session limits, configure a compatible SessionRegistry and test behavior when requests are handled across multiple instances. Do not assume that configuring maximumSessions with an in-memory registry will automatically enforce a cluster-wide limit.
 
-Nếu cần thông báo thân thiện như “Bạn đã đăng nhập trên ba thiết bị”, hãy xử lý kết quả vượt giới hạn bằng authentication failure/expired strategy phù hợp. Không hiển thị session ID hoặc dữ liệu nhạy cảm trong thông báo.
+If a friendly message such as "You are already logged in on three devices" is needed, handle the limit-exceeded outcome with an appropriate authentication failure/expired strategy. Do not expose session IDs or sensitive data in messages.
 
-## 7. Gắn metadata trình duyệt và thiết bị vào session
+## 7. Attaching browser and device metadata to a session
 
-Spring Session không tự xác định phần cứng của client. Ứng dụng có thể lưu metadata mô tả client trong session sau khi đăng nhập thành công, ví dụ:
+Spring Session does not automatically determine client hardware. The application can store descriptive client metadata in the session after a successful login, for example:
 
-- Loại client: web, Android, iOS hoặc desktop.
-- Nhãn do người dùng đặt: “Laptop công ty”, “Điện thoại cá nhân”.
-- Thời điểm đăng ký phiên.
-- User-Agent đã được rút gọn thành browser/OS family.
-- Thông tin khu vực gần đúng nếu sản phẩm thực sự cần và có chính sách riêng.
+- Client type: web, Android, iOS, or desktop.
+- User-defined label: "Company Laptop", "Personal Phone".
+- Session registration timestamp.
+- Summarized User-Agent parsed into browser/OS family.
+- Approximate region information if the product truly requires it and has a dedicated policy.
 
-Ví dụ lưu metadata:
+Example of storing metadata:
 
 ~~~java
 public void attachClientMetadata(
@@ -182,54 +182,54 @@ public void attachClientMetadata(
 }
 ~~~
 
-Hãy gọi logic này sau khi xác thực thành công hoặc trong authentication success handler phù hợp. Nếu Spring Security thay đổi session ID khi login, kiểm tra metadata có được giữ qua chiến lược session fixation đã cấu hình hay không. Không giả định mọi thuộc tính tùy chỉnh luôn được chuyển trong mọi chiến lược.
+Invoke this logic after successful authentication or in an appropriate authentication success handler. If Spring Security rotates the session ID on login, check whether metadata is preserved across the configured session fixation strategy. Do not assume all custom attributes are always carried over under every strategy.
 
-Nhãn thiết bị do client gửi chỉ là mô tả để người dùng nhận biết; cần giới hạn độ dài, loại bỏ ký tự điều khiển và không dùng nó làm căn cứ cấp quyền. User-Agent có thể bị giả mạo hoặc thay đổi khi browser cập nhật. Không xem nó là định danh thiết bị duy nhất.
+Client-supplied device labels are purely descriptive for user recognition; enforce length limits, strip control characters, and never use them as a basis for authorization. User-Agent can be spoofed or change when a browser updates. Do not treat it as a unique device identifier.
 
-## 8. Device registration ID và giới hạn của fingerprint
+## 8. Device registration ID and limitations of fingerprinting
 
-Nếu sản phẩm cần nhận diện một cài đặt ứng dụng hoặc browser profile qua nhiều lần đăng nhập, có thể tạo một device registration record riêng. Record có thể có ID ngẫu nhiên do server cấp, được lưu ở client trong kho phù hợp và liên kết với tài khoản sau khi xác thực.
+If the product needs to recognize an application installation or browser profile across multiple logins, a separate device registration record can be created. The record can have a server-issued random ID, stored on the client in an appropriate store and linked to the account after authentication.
 
-Mô hình ví dụ:
+Example model:
 
     User account
        |
        +-- Device registration D-01
        |       |
        |       +-- Session S-101
-       |       +-- Session S-102 (nếu chính sách cho phép)
+       |       +-- Session S-102 (if policy allows)
        |
        +-- Device registration D-02
                |
                +-- Session S-201
 
-Định danh device registration khác session ID:
+A device registration identifier differs from a session ID:
 
-- Device registration có thể tồn tại qua nhiều phiên đăng nhập.
-- Session ID thường thay đổi khi logout, hết hạn hoặc session fixation protection.
-- Một device registration có thể có nhiều session theo chính sách.
-- Xóa device registration có thể kéo theo thu hồi tất cả session liên kết.
+- A device registration can persist across multiple login sessions.
+- A session ID typically changes on logout, expiration, or session fixation protection.
+- One device registration may have multiple sessions depending on policy.
+- Deleting a device registration can trigger revocation of all linked sessions.
 
-Không nên tạo fingerprint xâm lấn từ canvas, font, plugin, độ phân giải màn hình hoặc các đặc điểm phần cứng để nhận diện thiết bị. Fingerprint có thể sai, dễ thay đổi, khó giải thích và ảnh hưởng quyền riêng tư. Nếu cần device registration, hãy dùng ID ngẫu nhiên có mục đích rõ ràng, thông báo cho người dùng và cho phép họ xóa thiết bị đã đăng ký.
+Do not build invasive fingerprints from canvas, fonts, plugins, screen resolution, or hardware characteristics to identify devices. Fingerprints can be inaccurate, volatile, hard to explain, and impact privacy. If device registration is needed, use a random ID with a clear purpose, inform the user, and allow them to remove registered devices.
 
-Không dùng device ID làm credential duy nhất để xác thực. Người dùng có thể sao chép hoặc mất thiết bị; xác thực vẫn cần dựa trên cơ chế đăng nhập/token phù hợp.
+Do not use a device ID as the sole credential for authentication. Users may copy or lose a device; authentication still needs to rely on an appropriate login/token mechanism.
 
-## 9. Hiển thị danh sách phiên và thiết bị đã đăng nhập
+## 9. Displaying the list of logged-in sessions and devices
 
-Một trang “Thiết bị đang đăng nhập” thường cần hiển thị thông tin dễ hiểu thay vì session ID:
+A "Logged-in Devices" page typically needs to display human-readable information instead of raw session IDs:
 
-| Trường hiển thị | Nguồn phù hợp |
+| Display field | Appropriate source |
 |---|---|
-| Tên thiết bị | Metadata do người dùng đặt hoặc device registration |
-| Loại client | Metadata ứng dụng |
-| Browser/OS | User-Agent đã phân tích ở mức khái quát |
-| Đăng nhập lúc | Thời điểm tạo session hoặc device registration |
-| Hoạt động gần nhất | Session.getLastAccessedTime() |
-| Hết hạn sau | Session.getMaxInactiveInterval() kết hợp last access |
-| Phiên hiện tại | So sánh session ID hiện tại với ID trong kết quả |
-| Hành động | Logout phiên này hoặc thu hồi phiên khác |
+| Device name | User-defined metadata or device registration |
+| Client type | Application metadata |
+| Browser/OS | High-level parsed User-Agent |
+| Logged in at | Session or device registration creation time |
+| Last activity | Session.getLastAccessedTime() |
+| Expires after | Session.getMaxInactiveInterval() combined with last access |
+| Current session | Comparing the current session ID with IDs in the result |
+| Action | Log out this session or revoke another session |
 
-Ví dụ service tạo dữ liệu hiển thị từ repository:
+Example service producing display data from the repository:
 
 ~~~java
 Map<String, ? extends Session> sessions =
@@ -250,19 +250,19 @@ List<SessionSummary> summaries = sessions.values().stream()
         .toList();
 ~~~
 
-Đây là mã minh họa; SessionSummary cần được định nghĩa theo ứng dụng và không nên trả session ID đầy đủ về giao diện nếu không cần. Với thao tác logout một phiên cụ thể, server cần xác minh phiên đó thuộc principal hiện tại trước khi xóa.
+This is illustrative code; SessionSummary should be defined per the application and should not return the full session ID to the UI unless necessary. For logging out a specific session, the server must verify that the session belongs to the current principal before deleting it.
 
-Nếu repository trả về nhiều phiên, thứ tự có thể không phải thứ tự đăng nhập. Hãy sắp xếp theo lastAccessedTime hoặc creationTime trong service. Các phiên hết hạn hoặc dữ liệu index cũ cần được xử lý theo semantics của repository.
+If the repository returns multiple sessions, the order may not match login order. Sort by lastAccessedTime or creationTime in the service. Expired sessions or stale index data must be handled according to the repository's semantics.
 
-## 10. Logout một phiên, một thiết bị hoặc tất cả thiết bị
+## 10. Logging out a single session, a device, or all devices
 
-Ba hành động này khác nhau:
+These three actions are distinct:
 
-- Logout phiên hiện tại: invalidate HttpSession đang gắn với request.
-- Logout một phiên khác: xóa session ID cụ thể sau khi xác minh quyền sở hữu.
-- Logout tất cả thiết bị: tìm toàn bộ session của principal hoặc device registrations rồi thu hồi chúng.
+- Log out current session: invalidate the HttpSession attached to the current request.
+- Log out another session: delete a specific session ID after verifying ownership.
+- Log out all devices: find all sessions of the principal or device registrations and revoke them.
 
-Ví dụ thu hồi một phiên cụ thể sau khi đã xác minh phiên thuộc principal:
+Example revoking a specific session after verifying it belongs to the principal:
 
 ~~~java
 public void revokeSession(
@@ -281,7 +281,7 @@ public void revokeSession(
 }
 ~~~
 
-Ví dụ thu hồi tất cả phiên của một principal:
+Example revoking all sessions of a principal:
 
 ~~~java
 public void revokeAllSessions(String principalName) {
@@ -297,150 +297,150 @@ public void revokeAllSessions(String principalName) {
 }
 ~~~
 
-Các ví dụ cần được gọi từ service có kiểm tra quyền. Không nhận principalName tùy ý từ request body để xóa phiên của người khác; lấy principal hiện tại từ SecurityContext hoặc xác minh quyền quản trị. Không cho phép người dùng truyền một session ID bất kỳ rồi xóa mà không kiểm tra ownership.
+These examples must be called from a service with authorization checks. Never accept an arbitrary principalName from a request body to delete someone else's sessions; obtain the current principal from SecurityContext or verify administrative privileges. Never allow a user to pass an arbitrary session ID and delete it without an ownership check.
 
-Với logout phiên hiện tại, dùng logout flow của Spring Security và invalidateHttpSession theo cấu hình. Việc xóa cookie chỉ dọn credential ở client; repository phải xóa phiên phía server để thu hồi thực sự.
+For logging out the current session, use Spring Security's logout flow and invalidateHttpSession as configured. Clearing the cookie only cleans up the client-side credential; the repository must delete the server-side session for true revocation.
 
-## 11. Logout theo device registration
+## 11. Logging out by device registration
 
-Nếu ứng dụng có bảng device registration riêng, có thể liên kết session với device ID. Khi người dùng chọn “Đăng xuất thiết bị này”, service tìm tất cả session gắn với device registration và xóa chúng. Khi chọn “Xóa thiết bị”, service có thể đánh dấu registration bị revoked rồi thu hồi các session liên quan.
+If the application has a dedicated device registration table, sessions can be linked to a device ID. When the user chooses "Log out this device", the service finds all sessions attached to the device registration and deletes them. When choosing "Remove device", the service can mark the registration as revoked and then revoke the associated sessions.
 
-Mô hình dữ liệu gợi ý:
+Suggested data model:
 
-| Bảng/collection | Trường | Mục đích |
+| Table/collection | Fields | Purpose |
 |---|---|---|
-| UserDevice | deviceId, userId, label, clientType, createdAt, revokedAt | Danh sách client đã đăng ký |
-| DeviceSessionLink (nếu cần) | deviceId, sessionId, createdAt | Liên kết device với từng session |
-| Spring Session repository | session ID, principal index, attributes | Trạng thái phiên HTTP |
+| UserDevice | deviceId, userId, label, clientType, createdAt, revokedAt | List of registered clients |
+| DeviceSessionLink (if needed) | deviceId, sessionId, createdAt | Links devices to individual sessions |
+| Spring Session repository | session ID, principal index, attributes | HTTP session state |
 
-Không nhất thiết phải tạo bảng liên kết riêng nếu metadata session đủ đáp ứng. Nhưng nếu device registration phải tồn tại qua nhiều lần đăng nhập và cần trạng thái revoked độc lập với session, một record nghiệp vụ riêng sẽ rõ ràng hơn.
+A separate link table is not strictly necessary if session metadata is sufficient. However, if a device registration must persist across multiple logins and requires a revoked status independent of sessions, a separate domain record is clearer.
 
-Khi xóa device, không chỉ xóa record mà bỏ các session đang hoạt động. Nên đánh dấu revoked trước, chặn việc tạo phiên mới từ device đó theo policy, rồi thu hồi session hiện có. Nếu request đang chạy, nó có thể đã tải session trước thời điểm thu hồi; với thao tác nhạy cảm, cần kiểm tra trạng thái device/account ở các điểm authorization quan trọng.
+When removing a device, do not just delete the record while leaving active sessions untouched. Mark it revoked first, block new session creation from that device per policy, and then revoke existing sessions. If a request is already in flight, it may have loaded the session before revocation; for sensitive operations, check device/account status at critical authorization points.
 
-## 12. Quản lý phiên đồng thời và giới hạn theo tài khoản
+## 12. Concurrent session management and account-level limits
 
-Giới hạn số phiên theo principal hữu ích khi sản phẩm có yêu cầu “tối đa N thiết bị đăng nhập”. Spring Security maximumSessions thường giới hạn số session của principal. Tuy nhiên, “số session” và “số device” không luôn giống nhau.
+Limiting sessions per principal is useful when the product requires "at most N logged-in devices". Spring Security's maximumSessions typically limits the number of sessions for a principal. However, "session count" and "device count" are not always identical.
 
-Ví dụ một browser profile có thể tạo nhiều session qua các lần đăng nhập, trong khi một device registration có thể liên kết nhiều session. Nếu yêu cầu là tối đa ba browser profile, giới hạn số session có thể gần đúng nhưng không bảo đảm chính xác. Nếu yêu cầu là một device registration chỉ có một session hoạt động, cần kiểm tra device ID và thu hồi session cũ theo logic nghiệp vụ.
+For example, a browser profile may create multiple sessions across logins, while a device registration may be linked to multiple sessions. If the requirement is at most three browser profiles, a session limit may be an approximation rather than an exact guarantee. If the requirement is that one device registration has only one active session, check the device ID and revoke older sessions via business logic.
 
-Một số mô hình:
+Some patterns:
 
-| Yêu cầu | Cách triển khai |
+| Requirement | Implementation approach |
 |---|---|
-| Tối đa 3 phiên cho một tài khoản | Spring Security maximumSessions + shared SessionRegistry |
-| Chỉ một phiên cho tài khoản | maximumSessions(1), quyết định từ chối login mới hay hết hiệu lực phiên cũ |
-| Tối đa 1 session cho mỗi device registration | Tìm session theo principal và device ID, thu hồi session cũ |
-| Logout mọi thiết bị | Tìm tất cả session theo principal và xóa |
-| Chỉ hiển thị danh sách thiết bị | Principal index + metadata đã kiểm duyệt |
-| Thu hồi khi tài khoản bị khóa | Đánh dấu account disabled/revoked và xóa session; kiểm tra trạng thái tài khoản theo policy |
+| Max 3 sessions for an account | Spring Security maximumSessions + shared SessionRegistry |
+| Single session for an account | maximumSessions(1), decide whether to reject new login or expire old session |
+| Max 1 session per device registration | Find sessions by principal and device ID, revoke old session |
+| Log out all devices | Find all sessions by principal and delete them |
+| Display device list only | Principal index + sanitized metadata |
+| Revoke when account is locked | Mark account disabled/revoked and delete sessions; check account status per policy |
 
-Không dùng IP address làm device ID hoặc khóa giới hạn. Người dùng có thể đổi mạng, dùng VPN, đi qua NAT hoặc mạng di động; nhiều người cũng có thể chung một IP.
+Do not use an IP address as a device ID or limiting key. Users can switch networks, use VPNs, go through NAT, or use mobile networks; multiple people can also share a single IP.
 
-## 13. Xử lý race condition khi nhiều login đồng thời
+## 13. Handling race conditions during concurrent logins
 
-Hai login cùng một tài khoản có thể xảy ra gần như đồng thời trên hai instance. Cả hai request có thể truy vấn số phiên hiện tại trước khi phiên mới được lưu, rồi cùng kết luận rằng còn chỗ. Nếu giới hạn là hai, kết quả có thể tạm thời vượt giới hạn.
+Two logins for the same account can occur almost simultaneously on two instances. Both requests may query the current session count before the new session is saved, and both conclude there is still room. If the limit is two, the result may temporarily exceed the limit.
 
-Shared SessionRegistry giúp các node nhìn cùng dữ liệu, nhưng không tự biến chuỗi “đếm rồi tạo phiên” thành một transaction nguyên tử trên mọi repository. Hành vi cụ thể phụ thuộc Spring Security, repository và cách session được lưu.
+A shared SessionRegistry lets nodes see the same data, but it does not automatically turn the "count then create session" sequence into an atomic transaction across every repository. Exact behavior depends on Spring Security, the repository, and how sessions are saved.
 
-Nếu giới hạn là yêu cầu bảo mật hoặc cấp phép nghiêm ngặt:
+If the limit is a strict security or licensing requirement:
 
-- Kiểm thử hai hoặc nhiều login song song qua các instance khác nhau.
-- Dùng một cơ chế đồng bộ/claim theo account nếu repository không bảo đảm thao tác nguyên tử.
-- Có thể dùng database constraint hoặc distributed coordination phù hợp với hạ tầng.
-- Sau khi xác thực thành công, xác nhận session được index theo principal.
-- Có tác vụ đối soát để phát hiện vượt giới hạn và áp dụng policy.
-- Xác định rõ thứ tự ưu tiên khi thu hồi phiên: phiên cũ nhất, ít hoạt động nhất hay phiên do người dùng chọn.
+- Test two or more parallel logins across different instances.
+- Use a per-account synchronization/claim mechanism if the repository does not guarantee atomic operations.
+- Use a database constraint or distributed coordination suited to your infrastructure if appropriate.
+- After successful authentication, confirm the session is indexed by principal.
+- Have a reconciliation job to detect limit overruns and apply the policy.
+- Clearly define eviction priority when revoking sessions: oldest session, least recently active, or user-selected.
 
-Không dùng SessionRegistry làm distributed lock trừ khi implementation cam kết semantics đó. Registry được thiết kế để tra cứu và hỗ trợ concurrency control; không nên suy ra mọi thao tác là transaction nguyên tử giữa các node.
+Do not use SessionRegistry as a distributed lock unless the implementation explicitly guarantees those semantics. The registry is designed for lookup and concurrency control support; do not assume every operation is an atomic transaction across nodes.
 
-## 14. Expiration, last access và dữ liệu phiên cũ
+## 14. Expiration, last access, and stale session data
 
-Mỗi session có timeout riêng. Một người dùng có thể có nhiều session với thời điểm truy cập và thời hạn khác nhau. Một phiên đang hoạt động không có nghĩa mọi phiên khác của cùng người dùng cũng được gia hạn.
+Each session has its own timeout. A user can have multiple sessions with different access times and expiration deadlines. One active session does not extend all other sessions of the same user.
 
-Danh sách thiết bị nên hiển thị lastAccessedTime và trạng thái phù hợp, nhưng cần hiểu repository cập nhật thời điểm này khi nào. Một session có thể hết hạn ở server trước khi browser xóa cookie. Cookie còn tồn tại không làm session hết hạn sống lại.
+The device list should display lastAccessedTime and an appropriate status, but it is important to understand when the repository updates this timestamp. A session may expire on the server before the browser deletes the cookie. A lingering cookie does not revive an expired session.
 
-Repository index cũng cần được xử lý theo cơ chế của implementation. Redis, JDBC và các repository khác có cách dọn session hết hạn và phát sự kiện khác nhau. Nếu trang thiết bị cần dữ liệu chính xác, hãy xác minh session còn tồn tại và chưa hết hạn trước khi hiển thị hoặc cho phép thu hồi.
+Repository indexes also need to be handled according to the implementation's mechanism. Redis, JDBC, and other repositories differ in how they clean up expired sessions and emit events. If the device page requires accurate data, verify that the session still exists and has not expired before displaying it or allowing revocation.
 
-Không lưu device registry chỉ trong session nếu sản phẩm cần danh sách thiết bị tồn tại sau khi session hết hạn. Metadata trong session biến mất cùng session; record thiết bị cần vòng đời riêng.
+Do not store the device registry solely inside the session if the product needs the device list to survive session expiration. Metadata inside a session disappears with the session; device records need their own lifecycle.
 
-## 15. Bảo mật và quyền riêng tư của danh sách phiên
+## 15. Security and privacy of the session list
 
-Trang quản lý phiên là chức năng nhạy cảm vì nó cho phép xem và thu hồi các credential đang hoạt động.
+The session management page is a sensitive feature because it allows viewing and revoking active credentials.
 
-Các nguyên tắc:
+Principles:
 
-- Chỉ người dùng đã xác thực mới xem được phiên của chính họ.
-- Tài khoản quản trị chỉ được xem phiên người khác theo quyền và mục đích rõ ràng.
-- Không trả session ID đầy đủ ra giao diện nếu không cần.
-- Không ghi cookie, session ID hoặc raw authorization header vào log.
-- Không coi User-Agent, IP hoặc device label là bằng chứng xác thực.
-- Giới hạn dữ liệu nhận dạng thiết bị và thời gian lưu theo chính sách riêng tư.
-- Bảo vệ endpoint revoke bằng CSRF nếu dùng cookie session.
-- Xác minh ownership của session trước khi xóa.
-- Khi tài khoản bị khóa hoặc nghi ngờ bị chiếm quyền, có thể yêu cầu thu hồi tất cả phiên.
-- Ghi audit event về hành động thu hồi nhưng tránh lưu credential thô.
+- Only authenticated users may view their own sessions.
+- Administrative accounts may only view others' sessions under explicit permissions and clear purpose.
+- Do not return the full session ID to the UI unless necessary.
+- Do not log cookies, session IDs, or raw authorization headers.
+- Do not treat User-Agent, IP, or device labels as proof of authentication.
+- Limit device-identifying data and retention periods according to privacy policies.
+- Protect revoke endpoints with CSRF when using cookie-based sessions.
+- Verify session ownership before deletion.
+- When an account is locked or suspected of compromise, allow requiring revocation of all sessions.
+- Record audit events for revocation actions while avoiding logging raw credentials.
 
-IP address có thể hữu ích cho cảnh báo đăng nhập bất thường, nhưng không nên dùng làm định danh thiết bị cố định. Nếu lưu IP, hãy xác định thời hạn, mục đích và quy tắc truy cập dữ liệu.
+IP addresses can be useful for unusual login alerts, but should not be used as a permanent device identifier. If storing IPs, define retention limits, purpose, and data access rules.
 
-## 16. Kiểm thử nhiều phiên qua nhiều trình duyệt và instance
+## 16. Testing multiple sessions across browsers and instances
 
-Một bộ kiểm thử tốt cần mô phỏng nhiều cookie jar độc lập. Dùng cùng một cookie jar cho mọi request chỉ kiểm tra một phiên; không chứng minh được quản lý nhiều đăng nhập.
+A good test suite needs to simulate multiple independent cookie jars. Using the same cookie jar for every request only tests a single session; it does not prove multiple login management works.
 
-Các tình huống nên kiểm thử:
+Scenarios to test:
 
-1. Đăng nhập alice trong browser profile A và ghi nhận session A.
-2. Đăng nhập alice trong browser profile B với cookie jar riêng và xác nhận session B khác session A.
-3. Mở hai tab trong profile A và xác nhận cả hai dùng cùng session A.
-4. Đăng nhập cùng principal từ mobile client và xác nhận phiên thứ ba được tìm thấy theo principal.
-5. Truy vấn principal index và xác nhận danh sách chứa các session đang hoạt động.
-6. Kiểm tra metadata device label/type hiển thị đúng nhưng không làm lộ session ID.
-7. Logout session B và xác nhận A, C vẫn hoạt động.
-8. Logout tất cả phiên alice và xác nhận các ID đã thu hồi không khôi phục Authentication.
-9. Kiểm tra maximumSessions khi đạt giới hạn theo cả hai chính sách.
-10. Gửi hai login đồng thời qua hai instance để phát hiện vượt giới hạn.
-11. Kiểm tra session ID rotation sau login và xác nhận browser dùng cookie mới.
-12. Để một session hết hạn và xác nhận danh sách thiết bị không xem nó là active.
-13. Thu hồi session của user khác và xác nhận request bị từ chối do ownership check.
-14. Kiểm tra session registry khi instance restart hoặc node khác xử lý request.
-15. Kiểm tra log/audit không chứa session ID hoặc credential.
+1. Log in as alice in browser profile A and record session A.
+2. Log in as alice in browser profile B with a separate cookie jar and verify session B differs from session A.
+3. Open two tabs in profile A and verify both use the same session A.
+4. Log in with the same principal from a mobile client and verify the third session is found by principal.
+5. Query the principal index and verify the list contains the active sessions.
+6. Verify device label/type metadata displays correctly without exposing the session ID.
+7. Log out session B and verify A and C remain active.
+8. Log out all sessions of alice and verify the revoked IDs no longer restore Authentication.
+9. Test maximumSessions when the limit is reached under both policies.
+10. Send two concurrent logins across two instances to detect limit overruns.
+11. Verify session ID rotation after login and confirm the browser uses the new cookie.
+12. Let a session expire and verify the device list no longer treats it as active.
+13. Attempt to revoke another user's session and verify the request is rejected due to the ownership check.
+14. Verify session registry behavior when an instance restarts or another node handles requests.
+15. Verify logs/audits do not contain session IDs or credentials.
 
-Với Spring Security có thể dùng MockMvc và các request session/cookie riêng để kiểm tra filter chain. Với Redis/JDBC, cần integration test dùng repository thật hoặc môi trường tương thích. Với browser profile, có thể dùng hai cookie jar độc lập trong test client hoặc hai browser context. Với nhiều instance, định tuyến request đến node A và B để xác nhận registry và repository dùng chung.
+With Spring Security, MockMvc and separate session/cookie requests can be used to test the filter chain. With Redis/JDBC, integration tests using a real repository or compatible environment are needed. For browser profiles, use two independent cookie jars in the test client or two browser contexts. For multiple instances, route requests to nodes A and B to verify the shared registry and repository.
 
-## 17. Chẩn đoán sự cố thường gặp
+## 17. Diagnosing common issues
 
-| Hiện tượng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | What to check |
 |---|---|---|
-| Hai tab cùng browser được tính thành hai thiết bị | Đếm tab hoặc tạo session mới ngoài ý muốn | Kiểm tra cookie jar và endpoint tạo session |
-| Hai browser profile dùng chung một phiên | Cookie được chia sẻ/sao chép hoặc domain/path scope quá rộng | Kiểm tra browser storage và cookie attributes |
-| Một user đăng nhập trên node A nhưng không xuất hiện ở node B | Registry cục bộ hoặc repository/index không dùng chung | Kiểm tra SpringSessionBackedSessionRegistry và principal index |
-| Session không xuất hiện trong danh sách principal | Authentication chưa được lưu hoặc resolver không trích principal | Kiểm tra SecurityContext và IndexResolver |
-| Logout một thiết bị làm logout tất cả | Service xóa theo principal thay vì session ID | Kiểm tra target session ownership và deleteById |
-| Logout tất cả nhưng một phiên vẫn hoạt động | Có login đồng thời hoặc session mới được tạo trong lúc thu hồi | Kiểm tra race và account-level revocation |
-| Giới hạn session bị vượt | Registry không chia sẻ hoặc check/create không nguyên tử | Kiểm thử concurrency giữa các node |
-| Thiết bị hiển thị sai tên | Tin User-Agent hoặc label client như định danh cứng | Dùng device registration ID và cho phép người dùng đổi nhãn |
-| Phiên hết hạn vẫn hiện trong UI | Dữ liệu index/metadata chưa được đối soát | Xác minh repository và timeout trước khi hiển thị |
+| Two tabs in the same browser are counted as two devices | Counting tabs or unintentionally creating new sessions | Check the cookie jar and session-creating endpoints |
+| Two browser profiles share one session | Cookie was shared/copied or domain/path scope is too broad | Check browser storage and cookie attributes |
+| A user logs in on node A but does not appear on node B | Local registry or unshared repository/index | Check SpringSessionBackedSessionRegistry and principal index |
+| Session does not appear in principal list | Authentication not saved or resolver does not extract principal | Check SecurityContext and IndexResolver |
+| Logging out one device logs out all devices | Service deletes by principal instead of session ID | Check target session ownership and deleteById |
+| Logging out all leaves one session active | Concurrent login or new session created during revocation | Check race conditions and account-level revocation |
+| Session limit exceeded | Unshared registry or non-atomic check/create | Test concurrency across nodes |
+| Device displays wrong name | Trusting User-Agent or client label as a hard identifier | Use device registration ID and let users rename labels |
+| Expired session still shows in UI | Index/metadata not reconciled | Verify repository and timeout before displaying |
 
-Khi điều tra, tách bốn câu hỏi: principal có được xác định đúng không; repository có tìm đủ session không; metadata client có đáng tin ở mức mô tả không; thao tác revoke có xác minh ownership và xóa đúng session không.
+When investigating, separate four questions: is the principal identified correctly; does the repository find all sessions; is client metadata trusted only at a descriptive level; does the revoke operation verify ownership and delete the right session.
 
-## 18. Quy trình thiết kế chức năng quản lý thiết bị
+## 18. Workflow for designing device management
 
-Khi xây dựng trang “Các phiên đăng nhập”, nên làm theo trình tự:
+When building a "Login Sessions" page, follow this sequence:
 
-1. Chọn định danh principal bất biến và duy nhất.
-2. Xác nhận repository triển khai FindByIndexNameSessionRepository và principal index được cập nhật.
-3. Dùng SpringSessionBackedSessionRegistry nếu cần concurrency control chia sẻ giữa nhiều instance.
-4. Xác định sản phẩm đếm session, browser profile hay device registration.
-5. Lưu metadata tối thiểu sau khi đăng nhập thành công.
-6. Liệt kê session theo principal và tạo DTO hiển thị đã loại bỏ credential nhạy cảm.
-7. Xây dựng endpoint revoke một phiên với ownership check.
-8. Xây dựng endpoint revoke all sessions và xử lý login đồng thời.
-9. Nếu cần quản lý thiết bị dài hạn, lưu device registration riêng khỏi HttpSession.
-10. Kiểm thử cookie jar độc lập, nhiều tab, nhiều instance, session fixation, expiration và logout.
-11. Theo dõi số session theo principal, lỗi index, số lần revoke và login bị từ chối.
-12. Xác định chính sách khi tài khoản đổi mật khẩu, bị khóa hoặc phát hiện đăng nhập bất thường.
+1. Choose an immutable and unique principal identifier.
+2. Confirm the repository implements FindByIndexNameSessionRepository and the principal index is updated.
+3. Use SpringSessionBackedSessionRegistry if shared concurrency control across multiple instances is needed.
+4. Decide whether the product counts sessions, browser profiles, or device registrations.
+5. Store minimal metadata after successful login.
+6. List sessions by principal and build a display DTO with sensitive credentials stripped.
+7. Build an endpoint to revoke a single session with an ownership check.
+8. Build an endpoint to revoke all sessions and handle concurrent logins.
+9. If long-term device management is needed, store device registrations separately from HttpSession.
+10. Test independent cookie jars, multiple tabs, multiple instances, session fixation, expiration, and logout.
+11. Monitor session count per principal, index errors, revocation counts, and rejected logins.
+12. Define policies for password changes, account locks, or unusual login detection.
 
-Nếu chỉ cần giới hạn số lần đăng nhập, Spring Security concurrency control có thể đủ. Nếu cần danh sách thiết bị dài hạn, nhãn người dùng, revoke theo thiết bị hoặc cảnh báo đăng nhập, nên có model device registration riêng và dùng Spring Session như lớp lưu trạng thái phiên.
+If only limiting login counts is needed, Spring Security concurrency control may suffice. If a persistent device list, user labels, per-device revocation, or login alerts are needed, maintain a dedicated device registration model and use Spring Session as the session state storage layer.
 
-## Kết luận
+## Conclusion
 
-Phiên theo người dùng được xác định qua principal index; phiên theo browser profile phụ thuộc cookie jar; còn phiên theo thiết bị cần metadata hoặc device registration do ứng dụng quản lý. Một người dùng có thể có nhiều session ID, nhiều tab trong cùng profile thường dùng chung session, và session ID không phải định danh phần cứng. Hãy dùng FindByIndexNameSessionRepository để tìm phiên theo principal, SpringSessionBackedSessionRegistry cho concurrency control nhiều instance, xác minh ownership trước khi revoke, và tách device registration khỏi session nếu cần quản lý thiết bị lâu dài. Kiểm thử nhiều cookie jar, session fixation, logout riêng lẻ/toàn bộ và login đồng thời để bảo đảm hành vi đúng trong môi trường phân tán.
+Sessions by user are identified via the principal index; sessions by browser profile depend on the cookie jar; and sessions by device require application-managed metadata or device registrations. A single user can have multiple session IDs, multiple tabs in the same profile typically share a session, and a session ID is not a hardware identifier. Use FindByIndexNameSessionRepository to look up sessions by principal, SpringSessionBackedSessionRegistry for multi-instance concurrency control, verify ownership before revoking, and separate device registrations from sessions when long-term device management is required. Test multiple cookie jars, session fixation, individual/full logout, and concurrent logins to ensure correct behavior in a distributed environment.

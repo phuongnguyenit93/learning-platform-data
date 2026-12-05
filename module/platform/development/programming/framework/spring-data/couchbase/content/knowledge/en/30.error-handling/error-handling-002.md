@@ -1,20 +1,20 @@
-# Tài liệu không tồn tại, khóa trùng và xung đột phiên bản trong Spring Data Couchbase
+# Document Not Found, Duplicate Keys, and Version Conflicts in Spring Data Couchbase
 
-> **Mục tiêu:** Phân biệt **document không tồn tại**, **document key đã tồn tại** và **CAS/phiên bản đã thay đổi**; hiểu chúng được biểu diễn bằng kết quả rỗng hay ngoại lệ ở Spring Data Couchbase và Couchbase Java SDK; thiết kế các thao tác tạo–đọc–sửa–xóa không ghi đè ngoài ý muốn; sử dụng `@Version`, CAS, giới hạn retry và idempotency; xử lý tình huống timeout khiến kết quả ghi chưa xác định.
+> **Goal:** Distinguish **document not found**, **document key already exists**, and **changed CAS/version**; understand how they are represented as empty results or exceptions in Spring Data Couchbase and the Couchbase Java SDK; design create–read–update–delete operations that avoid unintended overwrites; use `@Version`, CAS, bounded retries, and idempotency; and handle timeouts where write outcomes remain unknown.
 
-Trong module **SPRING_DATA_COUCHBASE**, tầng truy cập dữ liệu sử dụng Java entity mapping, Repository, `CouchbaseTemplate` và truy vấn **SQL++** (tên cũ: N1QL). Document được lưu trong **bucket/scope/collection**, có metadata **ID, CAS và expiry/TTL**. Khi biết ID, thao tác Key/Value (KV) thường phù hợp; khi lọc theo trường JSON, Query Service và secondary index được sử dụng. Với công việc nhiều document, ứng dụng còn phải cân nhắc transaction và API reactive.
+In the **SPRING_DATA_COUCHBASE** module, the data access layer uses Java entity mapping, Repositories, `CouchbaseTemplate`, and **SQL++** (formerly N1QL) queries. Documents are stored in a **bucket/scope/collection** with **ID, CAS, and expiry/TTL** metadata. When the ID is known, Key/Value (KV) operations are typically appropriate; when filtering by JSON fields, the Query Service and secondary indexes are used. For multi-document workflows, applications must also consider transactions and reactive APIs.
 
-Ba tình huống sau dễ bị nhầm là một “database conflict”:
+The following three scenarios are easily conflated into a single "database conflict":
 
-1. **Không tồn tại:** caller yêu cầu đọc/sửa/xóa một document key nhưng key không có ở collection đích.
-2. **Khóa trùng:** caller yêu cầu **tạo mới** với một key nhưng đã có document cùng key trong collection đó.
-3. **Xung đột phiên bản:** caller đã đọc phiên bản cũ, nhưng document bị sửa bởi luồng khác trước khi caller ghi theo CAS.
+1. **Not found:** the caller requests to read/update/delete a document key, but that key does not exist in the target collection.
+2. **Duplicate key:** the caller requests to **create** a document with a key, but a document with the same key already exists in that collection.
+3. **Version conflict:** the caller read an older version, but another thread modified the document before the caller wrote with CAS.
 
-Chúng có **hành vi và cách phục hồi khác nhau**. Ví dụ: document không tồn tại có thể trả `Optional.empty()`; trùng key khi `insert` là lỗi chính sách tạo mới; CAS mismatch phải xử lý bằng **đọc lại và tính lại nghiệp vụ**, không phải bỏ điều kiện CAS.
+They have **different behaviors and recovery paths**. For example, a missing document may return `Optional.empty()`; a duplicate key on `insert` is a creation-policy error; a CAS mismatch must be handled by **re-reading and recomputing business logic**, not by removing the CAS check.
 
-## 1. Cùng một key, ba ý nghĩa khác nhau
+## 1. Same Key, Three Different Meanings
 
-Giả sử hệ thống có bucket `catalog`, scope `commerce` và collection `products`. Document:
+Suppose the system has bucket `catalog`, scope `commerce`, and collection `products`. Document:
 
 **ID (metadata):** `product::KB-101`
 
@@ -22,7 +22,7 @@ Giả sử hệ thống có bucket `catalog`, scope `commerce` và collection `p
 {
   "_class": "catalog-product",
   "sku": "KB-101",
-  "name": "Bàn phím cơ TKL",
+  "name": "TKL Mechanical Keyboard",
   "category": "keyboard",
   "price": 1450000,
   "stock": 12,
@@ -31,9 +31,9 @@ Giả sử hệ thống có bucket `catalog`, scope `commerce` và collection `p
 }
 ```
 
-Một document thứ hai có ID `product::MS-202`, category `mouse`, stock `0` và thuộc cùng tenant. Còn `product::UNKNOWN` **không tồn tại** trong collection này. Trường `_class` trên chỉ minh họa alias type do Spring Data có thể lưu; type key thực tế phụ thuộc converter.
+A second document has ID `product::MS-202`, category `mouse`, stock `0`, and belongs to the same tenant. Meanwhile, `product::UNKNOWN` **does not exist** in this collection. The `_class` field above merely illustrates a type alias that Spring Data may persist; the actual type key depends on the converter.
 
-### Định nghĩa entity
+### Entity definition
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -73,11 +73,11 @@ public class Product {
     public void setStock(Integer stock) { this.stock = stock; }
     public String getTenantId() { return tenantId; }
 
-    // Thêm getter/setter cần thiết cho các trường còn lại.
+    // Add getters/setters as needed for the remaining fields.
 }
 ```
 
-Bucket `catalog` được chọn trong cấu hình ứng dụng. `@Scope` và `@Collection` điều hướng tới `commerce.products`. `@Id` là key Couchbase, không nhất thiết là một field `id` bên trong JSON; `@Version` liên kết với metadata **CAS**, không phải một trường JSON version do ta tự tăng.
+Bucket `catalog` is selected in application configuration. `@Scope` and `@Collection` route to `commerce.products`. `@Id` is the Couchbase key, not necessarily an `id` field inside the JSON; `@Version` binds to **CAS** metadata, not a JSON version field that you increment manually.
 
 Repository:
 
@@ -89,36 +89,36 @@ public interface ProductRepository
 }
 ```
 
-### Kết quả của các thao tác theo ID
+### Outcomes of ID-based operations
 
-| Thao tác | Document không có | Document đã có | CAS đã cũ |
+| Operation | Document absent | Document present | Stale CAS |
 | --- | --- | --- | --- |
-| `repository.findById(id)` | `Optional.empty()` theo hợp đồng Repository | Trả `Optional<Product>` | Không ghi nên không có CAS conflict |
-| SDK `collection.get(id)` | `DocumentNotFoundException` | Trả `GetResult` với body và CAS | Không ghi nên không có CAS conflict |
-| SDK `collection.insert(id, body)` | Thường tạo mới | `DocumentExistsException` | Insert không dùng CAS kỳ vọng từ một lần đọc cũ |
-| SDK `collection.replace(id, body)` | `DocumentNotFoundException` | Thay body nếu không yêu cầu CAS | `CasMismatchException` khi truyền CAS không khớp |
-| SDK `collection.remove(id)` | `DocumentNotFoundException` | Xóa nếu không yêu cầu CAS | `CasMismatchException` khi truyền CAS không khớp |
-| `repository.save(entity)` có `@Version` | Phụ thuộc new/existing state và mapping | Có thể tạo/lưu theo hợp đồng Repository | `OptimisticLockingFailureException` khi version cũ không còn hợp lệ |
+| `repository.findById(id)` | `Optional.empty()` per Repository contract | Returns `Optional<Product>` | No write, so no CAS conflict |
+| SDK `collection.get(id)` | `DocumentNotFoundException` | Returns `GetResult` with body and CAS | No write, so no CAS conflict |
+| SDK `collection.insert(id, body)` | Normally creates new | `DocumentExistsException` | Insert does not use an expected CAS from an earlier read |
+| SDK `collection.replace(id, body)` | `DocumentNotFoundException` | Replaces body if no CAS specified | `CasMismatchException` when passing a mismatched CAS |
+| SDK `collection.remove(id)` | `DocumentNotFoundException` | Removes if no CAS specified | `CasMismatchException` when passing a mismatched CAS |
+| `repository.save(entity)` with `@Version` | Depends on new/existing state and mapping | May create/save per Repository contract | `OptimisticLockingFailureException` when stale version is no longer valid |
 
-**Lưu ý:** bảng diễn tả hành vi KV SDK phổ biến và ý nghĩa repository; ngoại lệ quan sát được từ Spring Data có thể đã qua **exception translation**. Không giả định mọi `DocumentNotFoundException` hay `DocumentExistsException` luôn ánh xạ thành một lớp Spring cố định trên mọi phiên bản.
+**Note:** this table illustrates common KV SDK behavior and repository semantics; exceptions observed from Spring Data may have passed through **exception translation**. Do not assume every `DocumentNotFoundException` or `DocumentExistsException` always maps to a fixed Spring class across all versions.
 
-## 2. Chọn đúng keyspace trước khi kết luận “không tồn tại”
+## 2. Verify the Right Keyspace Before Concluding "Not Found"
 
-Document key có phạm vi trong **collection**. Hai collection `catalog.commerce.products` và `catalog.archive.products` có thể chứa cùng key `product::KB-101` nhưng là **hai document độc lập**.
+Document keys are scoped to a **collection**. Two collections `catalog.commerce.products` and `catalog.archive.products` can both hold key `product::KB-101` as **two independent documents**.
 
 ```text
 catalog
 ├── commerce
 │   └── products
-│       └── product::KB-101  (Product đang hoạt động)
+│       └── product::KB-101  (Active Product)
 └── archive
     └── products
-        └── product::KB-101  (Product lịch sử)
+        └── product::KB-101  (Historical Product)
 ```
 
-Nếu Repository gắn `@Scope("commerce")` nhưng một đoạn SDK lại mở `scope("archive")`, chúng có thể trả kết quả khác nhau dù dùng cùng ID.
+If a Repository binds `@Scope("commerce")` while a piece of SDK code opens `scope("archive")`, they can return different results even with the same ID.
 
-SDK mở đúng collection:
+Opening the right collection with the SDK:
 
 ```java
 import com.couchbase.client.java.Cluster;
@@ -129,15 +129,15 @@ Collection products = cluster.bucket("catalog")
     .collection("products");
 ```
 
-Trước khi tìm lỗi timeout, retry hoặc mapping, cần xác định **đúng bucket/scope/collection, document key, quyền và TTL**.
+Before chasing timeouts, retries, or mapping bugs, verify the **bucket/scope/collection, document key, permissions, and TTL**.
 
-### Document có thể “biến mất” vì TTL
+### Documents can "disappear" due to TTL
 
-Document có expiry/TTL có thể hết hạn. Sau khi hết hạn, lần đọc sau có thể coi như không tồn tại. Đây là hành vi **vòng đời dữ liệu** chứ không nhất thiết là lỗi mạng. Ví dụ job tạm, session hoặc giỏ hàng hết hạn có thể được thiết kế như vậy.
+Documents with expiry/TTL can expire. After expiration, subsequent reads treat them as non-existent. This is **data lifecycle** behavior, not necessarily a network error. Ephemeral jobs, sessions, or expiring carts are often designed this way.
 
-Không tự khôi phục document từ dữ liệu stale chỉ vì trước đó từng đọc được. Nếu cần giữ lịch sử, phải thiết kế dữ liệu audit/archival riêng.
+Do not automatically recreate a document from stale data just because it was readable earlier. If history must be retained, design dedicated audit/archival storage.
 
-### Khi tìm qua SQL++ thì sao?
+### What about querying via SQL++?
 
 ```sql
 SELECT META(p).id AS documentId, p.sku
@@ -145,56 +145,56 @@ FROM `catalog`.`commerce`.`products` AS p
 WHERE p.sku = "KB-101";
 ```
 
-Truy vấn trả **0 hàng** khi không có document khớp. Nhưng kết quả rỗng không luôn chứng minh document key không tồn tại:
+The query returns **0 rows** when no document matches. However, an empty result does not always prove the document key does not exist:
 
-- SQL++ đang lọc theo `sku` chứ không đọc theo key;
-- có thể đang truy vấn nhầm collection hoặc thiếu query context;
-- `@Query` của Spring Data có `#{#n1ql.filter}` lọc discriminator;
-- secondary index có thể chưa phản ánh ghi mới, tùy scan consistency.
+- SQL++ is filtering by `sku`, not performing a key lookup;
+- you may be querying the wrong collection or missing query context;
+- Spring Data's `@Query` includes `#{#n1ql.filter}` to filter by discriminator;
+- secondary indexes may not yet reflect recent writes, depending on scan consistency.
 
-Nếu đã biết chính xác ID và chỉ cần đọc một document, KV `findById` hoặc SDK `get` thường trực tiếp hơn việc suy luận từ query theo thuộc tính.
+If you already know the exact ID and only need to read one document, KV `findById` or SDK `get` is usually more direct than inferring existence from an attribute query.
 
-## 3. Ngoại lệ gốc của SDK và ngoại lệ Spring Data
+## 3. Native SDK Exceptions and Spring Data Exceptions
 
-Hệ thống ngoại lệ Spring Data/Couchbase có hai tầng:
+The Spring Data/Couchbase exception system has two layers:
 
-| Loại | Java package | Điểm xuất hiện thường gặp |
+| Type | Java package | Where it commonly appears |
 | --- | --- | --- |
-| `DocumentNotFoundException` | `com.couchbase.client.core.error` | SDK `get`, `replace`, `remove` với key không tồn tại |
-| `DocumentExistsException` | `com.couchbase.client.core.error` | SDK `insert` với key đã tồn tại |
-| `CasMismatchException` | `com.couchbase.client.core.error` | SDK replace/remove với CAS cũ |
-| `CouchbaseException` | `com.couchbase.client.core.error` | Lớp cha của nhiều lỗi SDK; có thể chứa `ErrorContext` |
-| `DataAccessException` | `org.springframework.dao` | Họ ngoại lệ truy cập dữ liệu được Spring thống nhất |
-| `OptimisticLockingFailureException` | `org.springframework.dao` | Spring Data phát hiện version conflict khi lưu entity |
+| `DocumentNotFoundException` | `com.couchbase.client.core.error` | SDK `get`, `replace`, `remove` with a non-existent key |
+| `DocumentExistsException` | `com.couchbase.client.core.error` | SDK `insert` with an existing key |
+| `CasMismatchException` | `com.couchbase.client.core.error` | SDK replace/remove with a stale CAS |
+| `CouchbaseException` | `com.couchbase.client.core.error` | Base class for many SDK errors; may contain `ErrorContext` |
+| `DataAccessException` | `org.springframework.dao` | Spring's unified data access exception family |
+| `OptimisticLockingFailureException` | `org.springframework.dao` | Spring Data detects a version conflict when saving an entity |
 
-Spring Data có `CouchbaseExceptionTranslator` để dịch một số ngoại lệ phù hợp sang họ `DataAccessException`. **Không có bảo đảm một-một** rằng SDK `DocumentExistsException` luôn trở thành `DuplicateKeyException` hoặc SDK `DocumentNotFoundException` luôn trở thành cùng một Spring subclass. Khi xây logic xử lý, phải xác minh **đường API và phiên bản dependency**.
+Spring Data provides `CouchbaseExceptionTranslator` to translate eligible exceptions into the `DataAccessException` family. **There is no one-to-one guarantee** that SDK `DocumentExistsException` always becomes `DuplicateKeyException` or SDK `DocumentNotFoundException` always becomes the same Spring subclass. When building handling logic, verify the **API path and dependency version**.
 
-Một ngoại lệ domain như `ProductNotFoundException` hoặc `ProductAlreadyExistsException` là do **ứng dụng tự định nghĩa**, không phải tên bắt buộc từ SDK.
+Domain exceptions like `ProductNotFoundException` or `ProductAlreadyExistsException` are **application-defined**, not mandatory names from the SDK.
 
-### Sơ đồ quyết định
+### Decision diagram
 
 ```mermaid
 flowchart TD
-    A["Thao tác với Product"] --> B{"Mục đích?"}
-    B -->|Đọc| C["findById / get"]
-    B -->|Tạo mới| D["insert hoặc đường create đã xác định"]
-    B -->|Sửa hiện có| E["load → thay đổi → save/replace CAS"]
-    C --> F{"Có document?"}
-    F -->|Không| G["Domain Not Found"]
-    F -->|Có| H["Trả Product"]
-    D --> I{"Key đã tồn tại?"}
-    I -->|Có| J["Duplicate / kiểm tra idempotency"]
-    I -->|Không| K["Tạo thành công"]
-    E --> L{"CAS còn khớp?"}
-    L -->|Không| M["Version Conflict / reconcile"]
-    L -->|Có| N["Ghi thành công"]
+    A["Operation on Product"] --> B{"Intent?"}
+    B -->|Read| C["findById / get"]
+    B -->|Create new| D["insert or designated create path"]
+    B -->|Update existing| E["load → modify → save/replace CAS"]
+    C --> F{"Document present?"}
+    F -->|No| G["Domain Not Found"]
+    F -->|Yes| H["Return Product"]
+    D --> I{"Key already exists?"}
+    I -->|Yes| J["Duplicate / check idempotency"]
+    I -->|No| K["Create succeeded"]
+    E --> L{"CAS still matches?"}
+    L -->|No| M["Version Conflict / reconcile"]
+    L -->|Yes| N["Write succeeded"]
 ```
 
-Sơ đồ giả định request và response đủ rõ. Khi xảy ra **ambiguous timeout**, không đi thẳng tới nhánh thành công hoặc thất bại; phải đối soát trạng thái ghi trước khi quyết định.
+This diagram assumes clear requests and responses. When an **ambiguous timeout** occurs, do not jump straight to the success or failure branch; reconcile the write state before deciding.
 
-## 4. Trường hợp 1 — Document không tồn tại
+## 4. Case 1 — Document Does Not Exist
 
-### Spring Data Repository: `Optional.empty()` không phải exception
+### Spring Data Repository: `Optional.empty()` is not an exception
 
 ```java
 import java.util.Optional;
@@ -203,13 +203,13 @@ Optional<Product> product =
     productRepository.findById("product::UNKNOWN");
 
 if (product.isEmpty()) {
-    // Không có document theo kết quả đọc qua Repository.
+    // No document found according to Repository read result.
 }
 ```
 
-`CrudRepository.findById` trả `Optional<T>`. Đây là hợp đồng biểu diễn **kết quả vắng mặt bình thường**, không có nghĩa Spring Data đã ném `DocumentNotFoundException` rồi yêu cầu caller bắt lỗi.
+`CrudRepository.findById` returns `Optional<T>`. This contract represents a **normal absent result**; it does not mean Spring Data threw `DocumentNotFoundException` and expects the caller to catch it.
 
-Nếu use case *yêu cầu* document phải tồn tại, service có thể chuyển `Optional.empty()` thành lỗi domain:
+If the use case *requires* the document to exist, the service can turn `Optional.empty()` into a domain error:
 
 ```java
 public Product requireProduct(String id) {
@@ -218,9 +218,9 @@ public Product requireProduct(String id) {
 }
 ```
 
-`ProductNotFoundException` là class ứng dụng tự định nghĩa. Sự vắng mặt không tự là sự cố hệ thống; có thể là `404` của endpoint truy cập một tài nguyên, còn API tìm kiếm danh sách thường trả `[]`.
+`ProductNotFoundException` is an application-defined class. Absence by itself is not a system failure; it may be `404` on a single-resource endpoint, while list/search APIs typically return `[]`.
 
-### SDK trực tiếp: `DocumentNotFoundException`
+### Direct SDK: `DocumentNotFoundException`
 
 ```java
 import com.couchbase.client.java.Collection;
@@ -241,17 +241,17 @@ public ProductSummary requireFromKv(Collection products, String id) {
 }
 ```
 
-Giả sử DTO được khai báo:
+Assuming the DTO is declared as:
 
 ```java
 public record ProductSummary(String sku, String name) {}
 ```
 
-Với `collection.get`, SDK phát `DocumentNotFoundException` nếu key không tồn tại. Đoạn SDK ở trên **không** sử dụng Spring Data converter; body được đọc thành `JsonObject` rồi dựng DTO. Nó cũng không tự bảo đảm quyền tenant khi caller cung cấp bất kỳ document ID.
+With `collection.get`, the SDK throws `DocumentNotFoundException` if the key does not exist. The SDK snippet above **does not** use the Spring Data converter; the body is read as a `JsonObject` and mapped into a DTO. It also does not automatically enforce tenant authorization when a caller supplies an arbitrary document ID.
 
-### `exists` trước `get` có loại bỏ lỗi không?
+### Does calling `exists` before `get` eliminate the error?
 
-Không. Ví dụ:
+No. For example:
 
 ```java
 boolean exists = products.exists(id).exists();
@@ -260,40 +260,40 @@ if (exists) {
 }
 ```
 
-Giữa `exists` và `get`, một request khác có thể xóa hoặc thay đổi expiry. Vì vậy, `get` **vẫn có thể báo not found**; đây là race condition kiểu *time-of-check to time-of-use (TOCTOU)*. Nếu chỉ cần lấy document, **thực hiện `get` một lần và xử lý kết quả** thường hợp lý hơn.
+Between `exists` and `get`, another request can delete the document or change its expiry. Thus, `get` **can still report not found**; this is a *time-of-check to time-of-use (TOCTOU)* race condition. If you just need to fetch the document, **performing a single `get` and handling the outcome** is generally cleaner.
 
-`exists` có ích khi thật sự chỉ cần một câu trả lời tồn tại hay không, nhưng không nên dùng nó như khóa hay cam kết về trạng thái tương lai.
+`exists` is useful when you genuinely only need an existence boolean, not as a lock or guarantee about future state.
 
-### `replace` và `remove` trên document thiếu
+### `replace` and `remove` on a missing document
 
 ```java
 products.replace("product::UNKNOWN", newBody);
 products.remove("product::UNKNOWN");
 ```
 
-Nếu key không tồn tại, SDK KV thường ném `DocumentNotFoundException`. Đây khác `upsert`, vốn có thể tạo document mới. Vì vậy, **không đổi `replace` sang `upsert` chỉ để tránh not found** khi nghiệp vụ yêu cầu *chỉ được sửa document hiện hữu*.
+If the key does not exist, the KV SDK typically throws `DocumentNotFoundException`. This differs from `upsert`, which can create a new document. Therefore, **do not switch `replace` to `upsert` just to avoid not found** when business rules require *updating only an existing document*.
 
-Với REST `DELETE /products/{id}`, hệ thống có thể chọn hai hợp đồng hợp lệ:
+For REST `DELETE /products/{id}`, a system can choose either of two valid contracts:
 
-- **Strict:** document không tồn tại → trả `404` để người dùng biết ID không có.
-- **Idempotent absence:** sau khi xác minh quyền và phạm vi, trạng thái “không còn document” được xem là đã đạt, có thể trả `204` kể cả request lặp.
+- **Strict:** document does not exist → return `404` so the caller knows the ID was absent.
+- **Idempotent absence:** after verifying permissions and scope, the post-condition "document no longer exists" is considered satisfied, returning `204` even on repeated calls.
 
-Chọn một hợp đồng rõ ràng và áp dụng nhất quán. Không catch mọi lỗi rồi coi như đã xóa: `DocumentNotFoundException` khác timeout hay thiếu quyền.
+Pick a clear contract and apply it consistently. Do not catch all errors and pretend deletion succeeded: `DocumentNotFoundException` is not the same as a timeout or missing permission.
 
-### Khi `findById` rỗng là điều bất thường
+### When an empty `findById` is unexpected
 
 Checklist:
 
-1. ID có đúng prefix/case/encoding không? `product::KB-101` khác `product::kb-101`.
-2. Bucket/scope/collection có chính xác không?
-3. Document đã hết TTL hoặc bị xóa bởi job nào không?
-4. Caller có quyền đọc keyspace không? Quyền bị từ chối phải báo lỗi, không nên giả empty.
-5. Vừa tạo document nhưng ghi có `AmbiguousTimeoutException` không? Nếu có, cần đối soát kết quả trước.
-6. Có đang nhầm `findById` KV với `@Query` SQL++ dùng type filter/index không?
+1. Does the ID have the exact prefix/case/encoding? `product::KB-101` differs from `product::kb-101`.
+2. Are the bucket/scope/collection correct?
+3. Did the document expire via TTL or get deleted by a job?
+4. Does the caller have permission to read the keyspace? Permission denials must error, not masquerade as empty.
+5. Was the document just created with an `AmbiguousTimeoutException`? If so, reconcile first.
+6. Are you confusing KV `findById` with a SQL++ `@Query` using type filters/indexes?
 
-## 5. Trường hợp 2 — Khóa trùng khi tạo mới
+## 5. Case 2 — Duplicate Keys During Creation
 
-Với Couchbase KV, `insert(id, body)` có ý nghĩa **tạo mới khi key chưa tồn tại**:
+In Couchbase KV, `insert(id, body)` means **create only when the key does not exist**:
 
 ```java
 import com.couchbase.client.java.json.JsonObject;
@@ -301,32 +301,32 @@ import com.couchbase.client.core.error.DocumentExistsException;
 
 JsonObject body = JsonObject.create()
     .put("sku", "KB-101")
-    .put("name", "Bàn phím cơ TKL")
+    .put("name", "TKL Mechanical Keyboard")
     .put("price", 1450000);
 
 try {
     products.insert("product::KB-101", body);
 } catch (DocumentExistsException ex) {
-    // Chỉ riêng lỗi trùng key của lệnh create.
+    // Specific to duplicate-key errors on create.
     throw new ProductAlreadyExistsException("product::KB-101", ex);
 }
 ```
 
-Vì ID `product::KB-101` đã có trong dữ liệu mẫu, SDK báo `DocumentExistsException`. SDK không cần kiểm tra `sku`, `name` hay các trường body: **khóa document trong collection** mới quyết định uniqueness cho `insert`.
+Because `product::KB-101` already exists in the sample dataset, the SDK throws `DocumentExistsException`. The SDK does not inspect `sku`, `name`, or other body fields: the **document key within the collection** alone governs uniqueness for `insert`.
 
-### Document key là unique, còn field `sku` thì sao?
+### Document keys are unique, but what about the `sku` field?
 
-Document ID `product::KB-101` khác ID `product::another-key`, dù cả hai body có `"sku": "KB-101"`. Couchbase không tự áp đặt rằng **mọi giá trị field JSON `sku` là duy nhất** chỉ vì chúng cùng tên.
+Document ID `product::KB-101` differs from ID `product::another-key`, even if both bodies contain `"sku": "KB-101"`. Couchbase does not automatically enforce that **every `sku` JSON field value is unique** just because the field shares a name.
 
-Nếu SKU phải duy nhất, có thể:
+If SKUs must be unique, you can:
 
-- Chọn quy ước document key ổn định từ SKU, như `product::<SKU>`, và dùng `insert` để loại trùng tại **đúng keyspace**.
-- Dùng một document khóa/lookup riêng và transaction khi ràng buộc liên quan nhiều document.
-- Thiết kế cơ chế uniqueness theo khả năng Couchbase và workflow đang dùng, thay vì chỉ `SELECT` trước rồi tin kết quả.
+- Choose a deterministic document key convention derived from the SKU, such as `product::<SKU>`, and rely on `insert` to deduplicate in the **exact keyspace**.
+- Use a dedicated lock/lookup document and transactions when uniqueness spans multiple documents.
+- Design uniqueness enforcement around Couchbase's capabilities and your workflow, rather than running `SELECT` first and trusting its result.
 
-**Đừng dùng `SELECT ... WHERE sku = ...` rồi `INSERT` như một cơ chế khóa duy nhất.** Hai request có thể cùng thấy không có SKU ở bước đọc, sau đó cùng insert hai key khác nhau.
+**Do not use `SELECT ... WHERE sku = ...` followed by `INSERT` as a uniqueness mechanism.** Two requests can both observe no SKU during the read step and then both insert two different keys.
 
-### Tại sao `exists` rồi `insert` vẫn có thể trùng?
+### Why can `exists` followed by `insert` still collide?
 
 ```mermaid
 sequenceDiagram
@@ -338,63 +338,63 @@ sequenceDiagram
     B->>CB: exists("product::KB-999")
     CB-->>B: false
     A->>CB: insert("product::KB-999")
-    CB-->>A: Thành công
+    CB-->>A: Success
     B->>CB: insert("product::KB-999")
     CB-->>B: DocumentExistsException
 ```
 
-Đây là kết quả **mong muốn**: chính lệnh `insert` là thao tác tạo có tính nguyên tử theo key, giúp một request thắng và request còn lại nhận conflict. Có thể dùng `exists` để tối ưu UX, nhưng **vẫn bắt đúng ngoại lệ ở thao tác insert**.
+This is the **desired** outcome: `insert` itself is atomic by key, ensuring one request wins and the other receives a conflict. You can use `exists` for UX hints, but you **must still handle the exception on `insert`**.
 
-### `upsert` không thay thế hợp đồng “create only”
+### `upsert` does not replace a "create only" contract
 
 ```java
 products.upsert("product::KB-101", body);
 ```
 
-`upsert` sẽ tạo mới nếu chưa có, hoặc **thay thế body** nếu key đã tồn tại. Nó không còn biểu đạt chính sách “không ghi đè product đã có”.
+`upsert` creates a document if absent, or **replaces the body** if the key already exists. It no longer enforces the "do not overwrite existing products" policy.
 
-So sánh:
+Comparison:
 
-| Yêu cầu | SDK KV phù hợp | Hành vi khi key đã có |
+| Requirement | Appropriate KV SDK op | Behavior when key exists |
 | --- | --- | --- |
-| Tạo mới, không đụng dữ liệu cũ | `insert` | `DocumentExistsException` |
-| Đồng bộ toàn bộ snapshot theo ID | `upsert`, nếu nghiệp vụ cho phép | Thay thế body |
-| Chỉ sửa document hiện hữu | `replace`, nên xét CAS | Ghi trên document hiện có |
-| Chỉ sửa một path trong body | `mutateIn`/sub-document API nếu phù hợp | Không thay toàn body |
-| Đọc hiện trạng theo ID | `get` | Trả body/CAS |
+| Create new without touching existing data | `insert` | `DocumentExistsException` |
+| Sync full snapshot by ID | `upsert`, if business rules allow | Replaces body |
+| Modify existing document only | `replace`, consider CAS | Writes to existing document |
+| Modify a single path in the body | `mutateIn`/sub-document API if appropriate | Does not replace the entire body |
+| Read current state by ID | `get` | Returns body/CAS |
 
-Nếu chỉ muốn cập nhật giá, thay toàn document bằng `upsert` với body `{"price": 1500000}` có thể làm mất `tenantId`, `category` và discriminator. Đây là **mất dữ liệu do chọn sai thao tác**, không phải lỗi xử lý ngoại lệ.
+If you only want to update the price, replacing the whole document via `upsert` with `{"price": 1500000}` can wipe out `tenantId`, `category`, and the discriminator. That is **data loss from choosing the wrong operation**, not an exception-handling bug.
 
-### `repository.save` có tương đương `insert` không?
+### Is `repository.save` equivalent to `insert`?
 
-Không nên coi là tương đương. Repository `save` dùng state/mapping của entity để quyết định đường ghi, và có thể liên quan `@Version`. API này nhằm **lưu entity**, không mang thông điệp create-only rõ bằng KV `insert`.
+They should not be treated as equivalent. Repository `save` uses entity state/mapping to decide the write path and may involve `@Version`. This API is meant for **persisting entities**, and does not convey create-only semantics as explicitly as KV `insert`.
 
-Nếu nghiệp vụ bắt buộc “chỉ tạo nếu key chưa tồn tại”, hãy dùng API create/insert có hợp đồng rõ trong Spring Data/`CouchbaseTemplate` của phiên bản đang dùng hoặc một adapter KV `insert` có mapping, thay vì dựa vào phỏng đoán về `save`.
+If business rules mandate "create only if the key does not exist", use a create/insert API with an explicit contract in your Spring Data/`CouchbaseTemplate` version or a mapped KV `insert` adapter, rather than relying on assumptions about `save`.
 
-### Conflict chưa chắc là sự cố độc lập
+### A conflict is not necessarily an isolated failure
 
-Với request tạo tài nguyên có **idempotency key**, lần gọi đầu có thể thành công, nhưng client mất response. Lần gọi lại với **cùng key** nhận `DocumentExistsException`. Lúc này cần xác minh request thứ hai có **cùng payload/owner/operation ID** với lần đầu không:
+For resource creation requests carrying an **idempotency key**, the first call may have succeeded while the client lost the response. A retry with the **same key** hits `DocumentExistsException`. You must verify whether the second request shares the **same payload/owner/operation ID** as the first:
 
-- Nếu đúng là request lặp đã được xử lý → trả lại kết quả đã ghi theo contract.
-- Nếu là người khác hoặc payload khác dùng cùng key → trả conflict.
-- Nếu không có đủ thông tin để xác minh → không tự xem như thành công.
+- If it is genuinely a replay of an already-processed request → return the recorded result per contract.
+- If a different user or different payload reused the key → return conflict.
+- If insufficient information exists to verify → do not blindly treat it as success.
 
-Không để một caller dò sự tồn tại của key thuộc tenant khác qua thông báo conflict chi tiết.
+Do not let a caller probe the existence of another tenant's keys via detailed conflict messages.
 
-## 6. Trường hợp 3 — CAS và xung đột phiên bản
+## 6. Case 3 — CAS and Version Conflicts
 
-**CAS (Compare And Swap)** là metadata của document Couchbase. Mỗi khi document bị mutation, CAS thay đổi; giá trị này đóng vai trò **token phiên bản opaque** để kiểm tra dữ liệu có bị luồng khác sửa kể từ lần đọc trước hay không.
+**CAS (Compare And Swap)** is metadata on a Couchbase document. Every mutation changes the CAS; this value acts as an **opaque version token** to check whether another thread modified the data since the last read.
 
-Không nên hiểu CAS là:
+Do not think of CAS as:
 
-- timestamp chuẩn nghiệp vụ;
-- số lần document được sửa;
-- một `Long` có thể tự `++` để dự đoán phiên bản tiếp theo;
-- một khóa phân quyền hay chữ ký xác thực.
+- a business timestamp;
+- an edit counter for the document;
+- a `Long` you can `++` to predict the next version;
+- an authorization key or cryptographic signature.
 
-CAS là token dành cho **equality check**, do Couchbase Server quản lý.
+CAS is a token for **equality checks**, managed by Couchbase Server.
 
-### Ví dụ xung đột hai request
+### Example of a two-request conflict
 
 ```mermaid
 sequenceDiagram
@@ -406,14 +406,14 @@ sequenceDiagram
     B->>C: GET product::KB-101
     C-->>B: price=1450000, CAS=C1
     A->>C: REPLACE price=1500000, expected CAS=C1
-    C-->>A: Thành công, CAS=C2
+    C-->>A: Success, CAS=C2
     B->>C: REPLACE price=1300000, expected CAS=C1
     C-->>B: CasMismatchException
 ```
 
-Không có CAS, request B có thể ghi đè thay đổi của A bằng bản document cũ, gây **lost update**. Với CAS đúng, B nhận conflict và phải quyết định: tải lại, tính lại hoặc trả lỗi để người dùng giải quyết.
+Without CAS, request B could overwrite A's update with stale document state, causing a **lost update**. With proper CAS, B receives a conflict and must decide: reload, recompute, or return an error for the user to resolve.
 
-### CAS trong Couchbase Java SDK
+### CAS in the Couchbase Java SDK
 
 ```java
 import com.couchbase.client.java.Collection;
@@ -441,18 +441,18 @@ public void changePriceWithCas(
             body,
             ReplaceOptions.replaceOptions().cas(expectedCas)
         );
-        // saved.cas() là CAS mới; không tự cộng số vào expectedCas.
+        // saved.cas() is the new CAS; do not increment expectedCas manually.
     } catch (CasMismatchException ex) {
         throw new ProductVersionConflictException(id, ex);
     }
 }
 ```
 
-Mã này giả định service đã kiểm tra **quyền sửa document** và body có kiểu phù hợp. Nếu `get` không tìm thấy document, SDK có thể ném `DocumentNotFoundException` **trước khi vào khối try/catch CAS**. Nếu document bị xóa sau `get` nhưng trước `replace`, thao tác cuối có thể trả not found thay vì CAS mismatch.
+This code assumes the service already verified **write permissions** and that the body has the expected schema. If `get` finds no document, the SDK throws `DocumentNotFoundException` **before entering the CAS try/catch block**. If the document is deleted after `get` but before `replace`, the final call may return not found instead of CAS mismatch.
 
-### CAS khi xóa
+### CAS on removal
 
-`remove` cũng có thể kèm expected CAS:
+`remove` can also carry an expected CAS:
 
 ```java
 import com.couchbase.client.java.kv.RemoveOptions;
@@ -464,18 +464,18 @@ products.remove(
 );
 ```
 
-Nếu document bị sửa sau `get`, xóa với CAS cũ có thể báo `CasMismatchException`. Nếu document đã bị xóa, có thể nhận `DocumentNotFoundException`. Đây là hai trường hợp **khác nhau về ý nghĩa**:
+If the document was modified after `get`, removing with the stale CAS throws `CasMismatchException`. If the document was already deleted, you may receive `DocumentNotFoundException`. These two outcomes carry **distinct meanings**:
 
-| Kết quả | Cách hiểu |
+| Outcome | Interpretation |
 | --- | --- |
-| Remove thành công | Đã xóa đúng phiên bản đọc được |
-| `CasMismatchException` | Document còn nhưng version đã thay đổi, không nên xóa “bằng mọi giá” |
-| `DocumentNotFoundException` | Tại lúc remove, key không còn tồn tại |
-| `AmbiguousTimeoutException` | Không thể kết luận chắc request đã xóa hay chưa |
+| Remove succeeded | Deleted the exact version that was read |
+| `CasMismatchException` | Document still exists with a newer version; do not delete "at all costs" |
+| `DocumentNotFoundException` | By the time remove ran, the key no longer existed |
+| `AmbiguousTimeoutException` | Cannot conclude whether the request performed the delete |
 
-### Spring Data `@Version` và optimistic locking
+### Spring Data `@Version` and optimistic locking
 
-`@Version` trên entity `Product` ở phần 1 hỗ trợ **optimistic locking** bằng CAS. Khi Spring Data Repository/Template đọc entity, field `version` được nạp từ CAS của document; khi `save`, Spring Data kiểm soát việc ghi theo version đó.
+`@Version` on the `Product` entity from section 1 enables **optimistic locking** via CAS. When a Spring Data Repository/Template reads an entity, the `version` field is populated from the document's CAS; on `save`, Spring Data enforces that version.
 
 ```java
 import org.springframework.dao.OptimisticLockingFailureException;
@@ -498,21 +498,21 @@ public Product updatePriceThroughRepository(
 }
 ```
 
-Đây là đường **đọc → sửa → lưu** do Spring Data quản lý. Lỗi Spring `OptimisticLockingFailureException` có ý nghĩa domain tương tự SDK `CasMismatchException`, nhưng **không cùng loại Java** và chỉ xuất hiện khi điều kiện mapping/optimistic locking phù hợp.
+This is a Spring Data-managed **read → modify → save** flow. Spring's `OptimisticLockingFailureException` carries similar domain meaning to SDK `CasMismatchException`, though they are **not the same Java class** and depend on proper mapping/optimistic locking configuration.
 
-Không sửa `product.setVersion(product.getVersion() + 1)`. CAS là token opaque, **không phải counter**. Nếu cần hiển thị lịch sử phiên bản dạng số thứ tự hoặc timestamp, dùng một field nghiệp vụ riêng có quy tắc cập nhật rõ.
+Never call `product.setVersion(product.getVersion() + 1)`. CAS is an opaque token, **not a counter**. If you need to display sequential version numbers or timestamps, maintain a separate business field with explicit update rules.
 
-### Trường hợp thao tác không dùng CAS
+### Operations without CAS
 
-SDK `replace(id, body)` không có `ReplaceOptions.cas(...)` có thể ghi đè một phiên bản mới hơn do luồng khác vừa lưu. Đây có thể là hành vi cho phép trong một tác vụ quản trị nhất định, nhưng **không được dùng như cách “xử lý xung đột” tự động** trong thao tác nghiệp vụ thông thường.
+SDK `replace(id, body)` without `ReplaceOptions.cas(...)` can overwrite a newer version saved by another thread. That may be acceptable in certain administrative tasks, but **must never be used as an automatic "conflict resolution" shortcut** in normal business operations.
 
-Tương tự, `upsert` là lựa chọn thay thế body theo key, không mặc nhiên là read-modify-write có optimistic locking.
+Similarly, `upsert` is a key-based body replacement, not an optimistic-locking read-modify-write.
 
-## 7. Một retry CAS đúng phải làm gì?
+## 7. What Must a Proper CAS Retry Do?
 
-Chỉ gọi lại `save` hoặc `replace` với **cùng bản body và expected CAS cũ** không giải quyết conflict. Đối với nhiều use case, phải **đọc lại trạng thái mới rồi tái áp dụng ý định nghiệp vụ**.
+Merely calling `save` or `replace` again with **the same body and stale expected CAS** does not resolve a conflict. For many use cases, you must **re-read the latest state and re-apply the business intent**.
 
-Ví dụ một thao tác *đặt giá tuyệt đối* có thể được phép tải lại và đặt lại giá:
+For example, an *absolute price-setting* operation may safely reload and re-apply the requested price:
 
 ```java
 import java.time.Duration;
@@ -531,10 +531,10 @@ public void replacePriceWithBoundedRetry(
 
     int maxAttempts = 3;
     for (int attempt = 1; attempt <= maxAttempts; attempt++) {
-        GetResult current = products.get(id);  // Đọc MỚI mỗi lần.
+        GetResult current = products.get(id);  // Read FRESH every attempt.
         JsonObject body = current.contentAsObject();
 
-        // Trước khi ghi, kiểm tra lại quyền/trạng thái nghiệp vụ.
+        // Re-check permissions/business state before writing.
         validateCanChangePrice(body);
         body.put("price", requestedPrice);
 
@@ -549,60 +549,60 @@ public void replacePriceWithBoundedRetry(
             if (attempt == maxAttempts) {
                 throw new ProductVersionConflictException(id, ex);
             }
-            // Thử lại bằng lần GET mới, không tái dùng CAS cũ.
+            // Retry with a fresh GET, never reusing the stale CAS.
         }
     }
 }
 ```
 
-`validateCanChangePrice(body)` là hàm **do ứng dụng triển khai** để kiểm tra trạng thái, tenant, quyền và những invariant trước khi ghi; code nhằm minh họa vòng retry bounded. Trong môi trường tải cao, cân nhắc **backoff/jitter** theo chính sách, deadline tổng và metric conflict. Nếu nghiệp vụ không cho phép retry tự động, trả `409` ngay sau CAS conflict.
+`validateCanChangePrice(body)` is an **application-implemented** function that verifies status, tenant, permissions, and invariants before writing; the code illustrates a bounded retry loop. In high-contention environments, consider policy-appropriate **backoff/jitter**, overall deadlines, and conflict metrics. If business rules forbid automatic retries, return `409` immediately on a CAS conflict.
 
-### “Đặt giá” khác “trừ tồn kho”
+### "Set price" vs. "deduct stock"
 
-Với giá mong muốn `1500000`, retry sau khi tải lại có thể hợp lý nếu quyền và trạng thái vẫn cho phép. Với tồn kho:
+For a target price of `1500000`, retrying after reload may make sense if permissions and status still allow it. For inventory:
 
 ```text
-stock mới = stock hiện tại - số lượng đặt
+new stock = current stock - ordered quantity
 ```
 
-phải đọc lại `stock` mới và kiểm tra `stock >= quantity` ở **mỗi** attempt. Nếu yêu cầu này có thể đã thành công rồi client không nhận được phản hồi, thực hiện lại phép trừ sẽ gây **trừ hai lần**. Do đó:
+you must re-read the current `stock` and re-check `stock >= quantity` on **every** attempt. Furthermore, if a request may have succeeded while the client missed the response, repeating the deduction risks **double deduction**. Therefore:
 
-- CAS conflict được xác nhận có thể retry toàn chu trình sau khi xét nghiệp vụ.
-- **Ambiguous timeout không phải CAS conflict**, cần đối soát idempotency trước khi retry.
-- Khi đặt hàng liên quan nhiều document, đánh giá **transaction**, outbox/idempotency và khả năng retry logic theo SDK.
+- A confirmed CAS conflict can retry the full cycle when business logic allows.
+- **An ambiguous timeout is not a CAS conflict**; it requires idempotency reconciliation before retrying.
+- When ordering spans multiple documents, evaluate **transactions**, outbox/idempotency, and SDK transaction retry rules.
 
-### Bất biến của vòng retry CAS
+### Invariants of a CAS retry loop
 
-1. Mỗi attempt đọc document và CAS **mới**.
-2. Mỗi attempt kiểm tra lại quyền/tenant và điều kiện nghiệp vụ.
-3. Chỉ retry các lỗi được xác định là **CAS conflict**, không gộp mọi `CouchbaseException` vào một vòng.
-4. Có **số lần tối đa** và **deadline tổng**.
-5. Không gửi email, thanh toán, publish event bất idempotent trong phần có thể thực thi lặp.
-6. Khi thất bại, trả conflict hoặc trạng thái đối soát phù hợp, **không xóa CAS** để cố ghi thành công.
+1. Every attempt reads a **fresh** document and CAS.
+2. Every attempt re-validates permissions/tenant and business preconditions.
+3. Only retry confirmed **CAS conflict** errors; do not lump every `CouchbaseException` into the loop.
+4. Enforce a **maximum attempt count** and **overall deadline**.
+5. Do not send emails, charge payments, or publish non-idempotent events inside code that can re-execute.
+6. Upon exhaustion, return conflict or an appropriate reconciliation status—**never strip CAS** to force a write through.
 
-## 8. Not found, duplicate và version conflict trong REST API
+## 8. Not Found, Duplicate, and Version Conflicts in REST APIs
 
-Một REST API nên công khai lỗi **nghiệp vụ**, không phải tên subclass SDK:
+A REST API should expose **business** errors, not SDK subclass names:
 
-| Endpoint minh họa | Tình huống | HTTP status gợi ý | Có nên retry nguyên request? |
+| Illustrative endpoint | Scenario | Suggested HTTP status | Retry same request as-is? |
 | --- | --- | --- | --- |
-| `GET /products/{id}` | Document không tồn tại | `404 Not Found` | Không trừ khi có lý do sẽ xuất hiện lại |
-| `POST /products` | Document key đã tồn tại và request khác | `409 Conflict` | Không; sửa input/ID hoặc giải quyết trùng |
-| `PUT /products/{id}` | Version/CAS đã cũ | `409 Conflict` hoặc `412 Precondition Failed` nếu dùng điều kiện HTTP phù hợp | Tải lại, xử lý xung đột |
-| `PUT /products/{id}` | ID không tồn tại trong hợp đồng “chỉ cập nhật” | `404 Not Found` | Không tự upsert |
-| `DELETE /products/{id}` | Key đã bị xóa | `404` hoặc `204` tùy contract idempotent | Xác định hợp đồng |
-| Bất kỳ mutation | Ambiguous timeout | Trạng thái không xác định, API có thể `202` với mã đối soát | **Không retry mù** |
+| `GET /products/{id}` | Document does not exist | `404 Not Found` | No, unless expected to appear later |
+| `POST /products` | Document key exists and request differs | `409 Conflict` | No; fix input/ID or resolve duplicate |
+| `PUT /products/{id}` | Stale version/CAS | `409 Conflict` or `412 Precondition Failed` with HTTP preconditions | Reload and resolve conflict |
+| `PUT /products/{id}` | ID absent under "update-only" contract | `404 Not Found` | Do not silently upsert |
+| `DELETE /products/{id}` | Key already deleted | `404` or `204` depending on idempotency contract | Define contract explicitly |
+| Any mutation | Ambiguous timeout | Unknown state; API may return `202` with reconciliation ID | **Do not retry blindly** |
 
-`412 Precondition Failed` phù hợp khi API có contract `If-Match`/ETag và điều kiện HTTP không còn khớp. **Không tự coi CAS số của Couchbase là một timestamp hay ETag public có thể suy luận**; nếu muốn dùng ETag, thiết kế biểu diễn opaque và kiểm soát quyền.
+`412 Precondition Failed` fits APIs that support `If-Match`/ETag contracts and find that the HTTP precondition no longer matches. **Do not expose raw numeric Couchbase CAS as a guessable timestamp or public ETag**; if using ETags, design an opaque encoding with access control.
 
-Trong trường hợp người dùng không có quyền biết tài nguyên có tồn tại hay không, ứng dụng có thể dùng `404` thay vì tiết lộ bằng `403`/`409` tùy chính sách authorization. Việc bọc lỗi không thay thế kiểm tra quyền trên từng document.
+When a user is not authorized to know whether a resource exists, an application may return `404` instead of leaking existence via `403`/`409`, depending on authorization policy. Error wrapping never replaces per-document authorization checks.
 
-## 9. Lớp domain: không để exception SDK tràn ra controller
+## 9. Domain Layer: Keep SDK Exceptions Out of Controllers
 
-Để một API hoạt động ổn định dù thay adapter từ Repository sang SDK, service có thể dùng những loại lỗi domain có ý nghĩa riêng:
+To keep an API stable even when switching adapters between Repository and SDK, services can use dedicated domain error types:
 
 ```java
-// Mỗi public class thuộc một file Java riêng trong dự án thực.
+// Each public class belongs in its own Java file in a real project.
 public class ProductNotFoundException extends RuntimeException {
     public ProductNotFoundException(String id) {
         super("Product not found");
@@ -638,9 +638,9 @@ public class WriteOutcomeUnknownException extends RuntimeException {
 }
 ```
 
-Các class trên **không phải class có sẵn của Spring Data**. Phần code được nhóm lại để so sánh, **không phải một file Java duy nhất có thể biên dịch nguyên trạng**. Trong hệ thống production, nên thêm mã lỗi ổn định và giữ `cause`, nhưng không đưa raw document ID/stack trace vào thông điệp HTTP công khai.
+These classes are **not built-in Spring Data classes**. They are grouped here for comparison, **not as a single Java file meant to compile verbatim**. In production systems, add stable error codes and preserve `cause`, while keeping raw document IDs and stack traces out of public HTTP messages.
 
-### Adapter SDK phân loại riêng từng nhánh
+### SDK adapter classifying each branch explicitly
 
 ```java
 import com.couchbase.client.java.Collection;
@@ -670,9 +670,9 @@ public class ProductKvGateway {
 }
 ```
 
-**Thứ tự catch quan trọng**: catch subclass cụ thể trước `CouchbaseException`. Ví dụ trên không thay cho quy trình đối soát: khi trả `WriteOutcomeUnknownException`, hệ thống cần gắn command ID/idempotency key và theo dõi outcome đến khi có bằng chứng rõ.
+**Catch order matters**: catch specific subclasses before `CouchbaseException`. This example does not replace a reconciliation workflow: when throwing `WriteOutcomeUnknownException`, the system must attach a command ID/idempotency key and track the outcome until confirmed.
 
-### Service Spring Data có thể kiểm thử độc lập
+### Independently testable Spring Data service
 
 ```java
 import org.springframework.dao.OptimisticLockingFailureException;
@@ -702,12 +702,12 @@ public class ProductWriteService {
 }
 ```
 
-Service này làm nền cho unit test ở phần sau. Nó cố ý **không tự retry** CAS. Khi thực tế cần kiểm tra tenant, trạng thái bán hàng hay authorization, các điều kiện đó phải được đặt trong service/gateway và đánh giá lại phù hợp, chứ không thể chỉ dựa vào ID do caller truyền.
+This service forms the basis for the unit tests later in this article. It intentionally **does not auto-retry** CAS conflicts. When real requirements demand tenant, catalog-status, or authorization checks, place and re-evaluate those checks inside the service/gateway rather than trusting caller-supplied IDs.
 
-### Không bắt tất cả `RuntimeException` thành “not found”
+### Do not turn every `RuntimeException` into "not found"
 
 ```java
-// Không đúng: lỗi mạng, quyền, converter đều biến thành 404.
+// Incorrect: network, permission, and converter errors all become 404.
 try {
     return productRepository.findById(id).orElse(null);
 } catch (RuntimeException ex) {
@@ -715,9 +715,9 @@ try {
 }
 ```
 
-Đoạn phản diện làm hệ thống khó chẩn đoán và khiến caller tin rằng sản phẩm không tồn tại khi cluster gặp sự cố. Hãy để `DataAccessException`/SDK failure được phân loại thích hợp hoặc chuyển sang lỗi domain hạ tầng có `cause`; **chỉ “not found” khi thao tác thực sự xác nhận vắng mặt**.
+This anti-pattern hinders diagnostics and misleads callers into believing a product does not exist during a cluster outage. Let `DataAccessException`/SDK failures be classified properly or translated into infrastructure domain errors preserving `cause`; **report "not found" only when the operation confirms absence**.
 
-### `@RestControllerAdvice` dùng `ProblemDetail`
+### `@RestControllerAdvice` using `ProblemDetail`
 
 ```java
 import org.springframework.http.HttpStatus;
@@ -766,46 +766,46 @@ public class ProductExceptionHandler {
 }
 ```
 
-Đây là handler tối giản cho các lỗi xác định, không phải quy tắc tuyệt đối rằng **mọi** `ProductStorageException` đều là 503: lỗi schema/cấu hình có thể yêu cầu 500 và can thiệp vận hành. `WriteOutcomeUnknownException` cần handler/contract riêng, ví dụ trả một **operation ID** để đối soát thay vì thông báo dứt khoát thất bại.
+This is a minimal handler for well-defined errors, not an absolute rule that **every** `ProductStorageException` is a 503: schema/configuration errors may require 500 and operator intervention. `WriteOutcomeUnknownException` needs its own handler/contract—for example returning an **operation ID** for reconciliation instead of claiming definite failure.
 
-### Tại sao không trả `ex.getMessage()`?
+### Why never return `ex.getMessage()`?
 
-Message SDK/ErrorContext có thể chứa bucket, scope, collection, document ID, endpoint hoặc query text. Những thông tin này phục vụ chẩn đoán nội bộ, không nên gửi cho HTTP caller. Trả **mã lỗi và thông điệp công khai do ứng dụng kiểm soát**, giữ trace ID để đội vận hành tìm log chi tiết.
+SDK messages/`ErrorContext` may contain bucket, scope, collection, document IDs, endpoints, or query text. Such details are for internal diagnosis and must not be sent to HTTP callers. Return **application-controlled error codes and public messages**, keeping a trace ID for operators to locate detailed logs.
 
-## 10. Xung đột phiên bản và `If-Match` trong HTTP
+## 10. Version Conflicts and `If-Match` in HTTP
 
-Nhiều giao diện cho người dùng sửa Product theo mô hình:
+Many UIs edit Products using this flow:
 
-1. Client tải Product cùng một token phiên bản (ETag/opaque revision).
-2. Client sửa giá hoặc tên.
-3. Client gửi `PUT/PATCH` kèm `If-Match` cho version đã thấy.
-4. Server so sánh điều kiện và chỉ ghi nếu phiên bản vẫn phù hợp.
+1. Client loads the Product along with a version token (ETag/opaque revision).
+2. Client edits the price or name.
+3. Client sends `PUT/PATCH` with `If-Match` for the observed version.
+4. Server checks the precondition and writes only if the version still matches.
 
-Nếu version không còn khớp, server có thể trả `412 Precondition Failed` (theo hợp đồng HTTP conditional request) thay vì tự ghi đè. Nếu hệ thống không triển khai `If-Match` mà dùng quy tắc domain, `409 Conflict` thường được chọn cho optimistic locking conflict.
+If the version no longer matches, the server can return `412 Precondition Failed` (per HTTP conditional request semantics) rather than silently overwriting. If the system uses domain rules instead of `If-Match`, `409 Conflict` is commonly chosen for optimistic locking conflicts.
 
-**Không được đưa CAS như một “số thời gian” để client tự cộng.** Nếu chuyển CAS thành ETag, biểu diễn phải là **opaque token** với quy tắc encode/decode, kiểm tra quyền, định danh resource và quản lý đời sống rõ ràng.
+**Never expose CAS as a "timestamp/number" for clients to increment.** If wrapping CAS as an ETag, represent it as an **opaque token** with clear encoding/decoding, permission checks, resource binding, and lifecycle rules.
 
-### Tránh nhầm PUT với upsert “luôn tạo”
+### Avoid confusing PUT with an "always create" upsert
 
-HTTP `PUT` có thể mang các semantics tạo/thay thế tùy contract API, nhưng trong ứng dụng này có thể quyết định **chỉ cập nhật Product đã tồn tại**. Khi đó, `replace` KV với CAS hoặc `save` của entity đã được đọc là hợp đồng phù hợp hơn một lệnh `upsert` vô điều kiện.
+HTTP `PUT` can carry create-or-replace semantics depending on API design, but this application may enforce **update existing Product only**. In that case, KV `replace` with CAS or `save` on a loaded entity matches the contract far better than an unconditional `upsert`.
 
-Client cần biết:
+Clients need to distinguish:
 
-- `404`: tài nguyên không có trong phạm vi được phép;
-- `409`/`412`: tài nguyên có thể đã đổi kể từ lần client đọc;
-- `503`/operation pending: hệ thống không thể xác nhận kết quả hoặc tạm unavailable.
+- `404`: resource does not exist within permitted scope;
+- `409`/`412`: resource may have changed since the client last read it;
+- `503`/operation pending: system cannot confirm outcome or is temporarily unavailable.
 
-Đừng rút gọn cả ba thành “Lưu không thành công, hãy thử lại ngay”.
+Do not collapse all three into "Save failed, please try again immediately."
 
-## 11. Timeout mơ hồ: lỗi thứ tư dễ bị lẫn với conflict
+## 11. Ambiguous Timeouts: A Fourth Error Easily Confused with Conflict
 
-Giả sử `products.insert("product::KB-900", body)` được gửi tới server, server có thể đã tạo document nhưng response bị mất. SDK có thể ném:
+Suppose `products.insert("product::KB-900", body)` is sent to the server; the server may have created the document, yet the response is lost. The SDK may throw:
 
 ```java
 com.couchbase.client.core.error.AmbiguousTimeoutException
 ```
 
-Khi dùng durable write, một tình huống tương tự có thể biểu diễn bằng `DurabilityAmbiguousException`. Đây **không** phải `DocumentExistsException`, **không** phải `CasMismatchException` và cũng **không chứng minh document chưa được tạo**.
+With durable writes, a similar situation may surface as `DurabilityAmbiguousException`. This is **not** `DocumentExistsException`, **not** `CasMismatchException`, and **does not prove the document was not created**.
 
 ```mermaid
 sequenceDiagram
@@ -813,47 +813,47 @@ sequenceDiagram
     participant App
     participant CB as Couchbase
     Client->>App: POST /products (idempotencyKey=K1)
-    App->>CB: INSERT với key ổn định cho K1
-    CB->>CB: Có thể ghi thành công
-    CB--xApp: Mất response
+    App->>CB: INSERT with stable key for K1
+    CB->>CB: May have written successfully
+    CB--xApp: Lost response
     App-->>Client: Outcome unknown, operation=K1
-    Client->>App: Tra cứu lại trạng thái K1
-    App->>CB: GET theo key/mutation record
-    CB-->>App: Trạng thái hiện tại
-    App-->>Client: Confirm/reconcile theo contract
+    Client->>App: Poll status for K1
+    App->>CB: GET by key/mutation record
+    CB-->>App: Current state
+    App-->>Client: Confirm/reconcile per contract
 ```
 
-### Tại sao retry mù tạo trùng?
+### Why do blind retries cause duplicates?
 
-Nếu sau timeout, client gọi lại tạo Product với **một random ID khác**, có thể có hai document cho cùng một SKU. Nếu client dùng cùng ID, lần hai có thể gặp `DocumentExistsException` — cần đối chiếu xem đây là **kết quả của lần trước** hay key thuộc một request khác.
+If after a timeout, the client retries creating the Product with **another random ID**, two documents can be created for the same SKU. If the client reuses the same ID, the second call may hit `DocumentExistsException`—requiring reconciliation to tell whether it is the **result of the first attempt** or a key owned by a different request.
 
-Một cơ chế idempotency đầy đủ cần:
+A complete idempotency mechanism requires:
 
-- key ổn định cho **mỗi hành động logic**, không chỉ mỗi TCP/HTTP request;
-- kiểm tra owner/tenant/loại thao tác;
-- kiểm tra payload hoặc request fingerprint nếu tái sử dụng key;
-- record trạng thái bền vững khi có nhiều bước/side effect;
-- thời hạn lưu idempotency record đủ dài cho cửa sổ retry;
-- cơ chế đối soát khi outcome còn ambiguous.
+- a stable key per **logical action**, not per TCP/HTTP attempt;
+- verification of owner/tenant/operation type;
+- payload or request fingerprint validation if keys are reused;
+- durable state records when multiple steps/side effects exist;
+- retention window for idempotency records covering the retry horizon;
+- reconciliation workflow when outcomes remain ambiguous.
 
-Chỉ gọi `exists(id)` rồi thấy document tồn tại **chưa đủ** để kết luận nó được tạo bởi chính request này nếu ID có thể bị chia sẻ hoặc payload khác. Cần ràng buộc rõ request ID/owner/hash theo thiết kế.
+Calling `exists(id)` and seeing a document is **not enough** to conclude this request created it if IDs could collide or payloads differ. Bind request ID/owner/hash explicitly in your design.
 
-### Ambiguous khác unambiguous timeout
+### Ambiguous vs. unambiguous timeouts
 
-| SDK exception | Điều có thể kết luận | Điều không được suy ra |
+| SDK exception | What can be concluded | What must NOT be inferred |
 | --- | --- | --- |
-| `AmbiguousTimeoutException` | SDK không xác định được mutation có tác dụng phụ hay chưa | “Chắc chắn chưa ghi” |
-| `UnambiguousTimeoutException` | SDK tin rằng thao tác không hoàn tất thành công | “Retry luôn an toàn cho cả nghiệp vụ” |
-| `DocumentExistsException` | Insert nhận kết quả key đã có | “Key chắc chắn do request khác tạo” |
-| `CasMismatchException` | CAS yêu cầu không còn khớp | “Có thể bỏ CAS rồi ghi lại không mất dữ liệu” |
+| `AmbiguousTimeoutException` | SDK cannot tell whether the mutation caused side effects | "Definitely not written" |
+| `UnambiguousTimeoutException` | SDK believes the operation did not complete successfully | "Retrying is always business-safe" |
+| `DocumentExistsException` | Insert saw an existing key | "Another request definitely created it" |
+| `CasMismatchException` | Supplied CAS no longer matches | "Drop CAS and overwrite without losing data" |
 
-SDK có retry strategy nội bộ. Retry thêm ở tầng service phải có **deadline tổng, số lần tối đa, backoff/jitter** và phân loại tính idempotent; không gọi `while(true)` trên một mutation khi chưa biết outcome.
+The SDK has an internal retry strategy. Any additional service-layer retries must enforce **overall deadlines, max attempts, backoff/jitter**, and idempotency checks; never run `while(true)` over a mutation with an unknown outcome.
 
-## 12. Reactive Repository và SDK: empty khác error
+## 12. Reactive Repositories and SDK: Empty Differs from Error
 
-Trong Spring Data Couchbase reactive, lỗi không nhất thiết được ném ngay khi gọi phương thức tạo publisher; nó được gửi dưới dạng **error signal** khi subscribe. Điều này thay đổi nơi bắt/xử lý lỗi, **không thay đổi ý nghĩa** not found, duplicate hay CAS conflict.
+In reactive Spring Data Couchbase, errors are not necessarily thrown synchronously when constructing a publisher; they are emitted as **error signals** upon subscription. This changes where errors are caught/handled, **not the meaning** of not found, duplicates, or CAS conflicts.
 
-### Reactive Repository: `Mono.empty()` cho not found
+### Reactive Repository: `Mono.empty()` for not found
 
 ```java
 import reactor.core.publisher.Mono;
@@ -873,19 +873,19 @@ public Mono<Product> requireProductReactive(String id) {
 }
 ```
 
-Ở đây `Mono.empty()` là kết quả hợp lệ khi không tìm thấy document; `switchIfEmpty` chỉ áp dụng nhánh domain not found trong trường hợp đó.
+Here `Mono.empty()` is the valid result when a document is absent; `switchIfEmpty` applies the domain not-found branch only in that case.
 
-**Phản diện:**
+**Anti-pattern:**
 
 ```java
-// Không đúng: lỗi kết nối, quyền, converter cũng biến thành not found.
+// Incorrect: connectivity, permission, and converter errors also become not found.
 return reactiveProductRepository.findById(id)
     .onErrorResume(ex -> Mono.empty());
 ```
 
-`onErrorResume` dùng để xử lý **error signal**, còn `switchIfEmpty` dùng để xử lý **publisher không phát giá trị**. Không dùng hai thứ này thay cho nhau.
+`onErrorResume` handles **error signals**, while `switchIfEmpty` handles **publishers that emit no items**. Do not use one in place of the other.
 
-### Reactive Repository: conflict khi save
+### Reactive Repository: conflicts on save
 
 ```java
 import reactor.core.publisher.Mono;
@@ -913,11 +913,11 @@ public Mono<Product> changePriceReactive(String id, long price) {
 }
 ```
 
-Mã này không tự retry CAS. Nếu phiên bản đã cũ, kết quả error signal được chuyển sang domain conflict. Thử lại ở **bên ngoài** toàn bộ luồng đọc–sửa–lưu chỉ được cân nhắc khi nghiệp vụ cho phép và có giới hạn số lần.
+This code does not automatically retry CAS conflicts. If the version is stale, the error signal is mapped to a domain conflict. Retrying **outside** the full read–modify–save pipeline should only be considered when business rules allow and with bounded attempts.
 
-### SDK reactive: một nguồn exception khác
+### Reactive SDK: a different exception source
 
-SDK cung cấp `ReactiveCollection`:
+The SDK provides `ReactiveCollection`:
 
 ```java
 import com.couchbase.client.java.ReactiveCollection;
@@ -942,56 +942,56 @@ public Mono<ProductSummary> readSdkReactive(
 }
 ```
 
-Trong SDK reactive, một document không tồn tại thường phát **`DocumentNotFoundException`** qua error signal, không phải `Mono.empty()` như hợp đồng `ReactiveCrudRepository.findById`. Nếu một adapter đã tự dịch ngoại lệ, ứng dụng cần xem loại lỗi cuối cùng thay vì catch nhầm một tầng.
+In the reactive SDK, a missing document typically emits **`DocumentNotFoundException`** via the error signal, rather than `Mono.empty()` as in `ReactiveCrudRepository.findById`. If an adapter performs its own exception translation, inspect the final emitted type instead of catching the wrong layer.
 
-### Không dùng `retry()` vô hạn cho mutation
+### Never use unbounded `retry()` on mutations
 
 ```java
-// Nguy hiểm nếu một mutation có thể đã được áp dụng.
+// Dangerous if a mutation may already have been applied.
 return products.insert(id, body).retry();
 ```
 
-Khi một lần ghi đã có tác dụng phụ nhưng bị timeout mơ hồ, retry có thể gây `DocumentExistsException` hoặc tạo tác dụng phụ khác ở workflow. Hãy dùng SDK retry strategy, idempotency/reconciliation và retry budget; không tự thêm `retry()` cho mọi publisher vì muốn “ổn định”.
+When a write succeeded with side effects before an ambiguous timeout, retrying can trigger `DocumentExistsException` or duplicate workflow side effects. Rely on SDK retry strategies, idempotency/reconciliation, and retry budgets; never slap `retry()` onto every publisher for "stability".
 
-## 13. SQL++ và `@Query`: kết quả rỗng không chứng minh key thiếu
+## 13. SQL++ and `@Query`: Empty Results Do Not Prove a Missing Key
 
-Spring Data Repository `findById` thường sử dụng đường KV; một `@Query` lọc theo category hoặc SKU chạy qua **Query/Index Service**.
+Spring Data Repository `findById` normally uses the KV path; a `@Query` filtering by category or SKU runs through the **Query/Index Service**.
 
 ```java
 import java.util.List;
 import org.springframework.data.couchbase.repository.Query;
 import org.springframework.data.repository.query.Param;
 
-// Khai báo bên trong ProductRepository.
+// Declared inside ProductRepository.
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} "
      + "AND sku = $sku")
 List<Product> findBySku(@Param("sku") String sku);
 ```
 
-Với một document được lưu từ SDK/Workbench thiếu type discriminator mà `#{#n1ql.filter}` yêu cầu, phương thức trên có thể trả **danh sách rỗng**, ngay cả khi `findById(id)` thấy document. Các nguyên nhân khác gồm sai keyspace, dữ liệu vừa ghi chưa xuất hiện qua index hoặc `sku` không khớp.
+For a document saved via SDK/Workbench without the type discriminator required by `#{#n1ql.filter}`, this method may return an **empty list**, even when `findById(id)` finds the document. Other causes include wrong keyspace, newly written data not yet visible in the index depending on scan consistency, or a non-matching `sku`.
 
-### So sánh hai đường truy cập
+### Comparing the two access paths
 
-| Câu hỏi | KV `get/findById` | SQL++ `@Query` |
+| Question | KV `get/findById` | SQL++ `@Query` |
 | --- | --- | --- |
-| Biết document ID | Dùng trực tiếp theo key | Có thể làm, nhưng thường không cần |
-| Lọc theo field JSON | Không phải nhiệm vụ chính | Là thế mạnh của Query Service |
-| Không thấy document | Missing key/TTL/sai collection/quyền | Có thể do bộ lọc, discriminator, index freshness |
-| CAS metadata | `GetResult.cas()` hoặc `@Version` qua mapper | Cần phép chiếu tương thích khi trả full entity |
-| Yêu cầu index | KV theo key không cần secondary index | Truy vấn theo thuộc tính thường cần index |
-| Consistency | Đọc KV theo document key | Có scan consistency của Query Service |
+| Document ID known | Direct key lookup | Possible, but usually unnecessary |
+| Filter by JSON fields | Not its primary job | Core strength of the Query Service |
+| Document not seen | Missing key/TTL/wrong collection/permissions | Could be filters, discriminator, index freshness |
+| CAS metadata | `GetResult.cas()` or `@Version` via mapper | Requires compatible projection when returning full entities |
+| Index requirement | KV by key needs no secondary index | Attribute queries usually need indexes |
+| Consistency | KV read by document key | Depends on Query Service scan consistency |
 
-**Không sửa lỗi “Query trả rỗng” bằng cách bắt ngoại lệ not found**: query không có hàng là một kết quả bình thường, còn SDK KV `get` missing là exception. Hãy phân tích điều kiện và độ mới index.
+**Do not "fix" an empty Query by catching not-found exceptions**: a query matching zero rows is a normal result, whereas missing SDK KV `get` throws an exception. Analyze query predicates and index freshness instead.
 
-### `REQUEST_PLUS` không giải quyết CAS conflict
+### `REQUEST_PLUS` does not solve CAS conflicts
 
-Một Query Service chạy với `NOT_BOUNDED` có thể chưa nhìn thấy document vừa ghi. `REQUEST_PLUS` yêu cầu index bắt kịp những thay đổi trước lúc query bắt đầu, đổi lại có thể tăng độ trễ.
+A Query Service query running with `NOT_BOUNDED` may not yet see a recently written document. `REQUEST_PLUS` instructs the index to catch up to mutations before the query begins, at the cost of higher latency.
 
-Tuy nhiên, hai request cùng đọc một Product rồi lưu với `@Version` cũ vẫn có thể xung đột; **scan consistency không biến nhiều thao tác thành một transaction** và không thay cơ chế CAS.
+However, two requests reading the same Product and saving with a stale `@Version` can still conflict; **scan consistency does not turn multiple operations into a transaction** and does not replace CAS.
 
-### SQL++ DML không mặc nhiên có `@Version`
+### SQL++ DML does not automatically enforce `@Version`
 
-Ví dụ:
+For example:
 
 ```sql
 UPDATE `catalog`.`commerce`.`products` AS p
@@ -1002,90 +1002,90 @@ RETURNING META(p).id AS documentId,
           p.price AS newPrice;
 ```
 
-Đây là câu SQL++ cập nhật field theo điều kiện; nó **không tự dùng CAS đã nạp vào Java entity** hoặc gọi các callback Repository. Nếu nghiệp vụ cần optimistic locking theo bản đọc cũ, phải thiết kế phiên bản/transaction phù hợp; thường ưu tiên KV replace với CAS hoặc `repository.save` của entity có `@Version`.
+This is a conditional SQL++ field update; it **does not automatically use a CAS loaded into a Java entity** or trigger Repository callbacks. If business logic requires optimistic locking against an earlier read, design appropriate versioning/transactions—typically favoring KV `replace` with CAS or `repository.save` on an entity with `@Version`.
 
-Không dùng `UPDATE` qua SQL++ để “lách” conflict rồi vô tình ghi đè người vừa lưu. Nếu thực sự muốn last-write-wins, phải ghi rõ chính sách nghiệp vụ và hậu quả.
+Do not use SQL++ `UPDATE` to "bypass" conflicts and accidentally overwrite another writer. If last-write-wins is genuinely intended, document the business policy and its consequences explicitly.
 
-### SQL++ DML không có `RETURNING`
+### SQL++ DML without `RETURNING`
 
-Một `UPDATE/DELETE` không có `RETURNING` có thể không trả hàng dữ liệu dù đã có mutation. Vì vậy, **không kết luận có 0 document bị ảnh hưởng chỉ từ danh sách row rỗng**. Dùng query metadata/metrics phù hợp hoặc thiết kế kết quả `RETURNING` rõ ràng, đồng thời xác định trước phạm vi type/tenant.
+An `UPDATE/DELETE` without `RETURNING` may return zero result rows even when mutations occurred. Therefore, **never conclude 0 documents were affected solely from an empty row list**. Inspect query metadata/metrics or design explicit `RETURNING` projections while restricting type/tenant scope upfront.
 
-## 14. Transaction, nhiều document và giới hạn của CAS
+## 14. Transactions, Multiple Documents, and CAS Limits
 
-CAS bảo vệ **một document** khỏi lost update khi thao tác được đặt expected CAS. Nhưng một nghiệp vụ có thể phải đồng thời:
+CAS protects **a single document** against lost updates when operations supply an expected CAS. Yet a business action may need to atomically:
 
-- giảm tồn kho của Product;
-- tạo Order;
-- tạo Reservation/Payment intent;
-- ghi audit hoặc phát sự kiện.
+- deduct Product stock;
+- create an Order;
+- create a Reservation/Payment intent;
+- write an audit record or emit an event.
 
-Nếu một bước thành công và bước khác thất bại, chỉ thêm CAS trên Product **không** tự bảo đảm toàn bộ công việc nguyên tử. Cần xem xét **Couchbase transactions**, thiết kế trạng thái nghiệp vụ và cơ chế idempotency.
+If one step succeeds and another fails, CAS on Product alone **does not** make the overall workflow atomic. Evaluate **Couchbase transactions**, business state machines, and idempotency mechanisms.
 
-### Một tình huống đặt hàng
+### An ordering scenario
 
-Hai request cùng muốn đặt 8 sản phẩm khi stock = 12:
+Two requests both want to order 8 units when stock = 12:
 
 ```text
-Ban đầu: stock = 12
-Request A: đặt 8
-Request B: đặt 8
+Initial: stock = 12
+Request A: order 8
+Request B: order 8
 
-Nếu cả hai đều đọc stock 12 rồi ghi stock 4 không CAS,
-cả hai có thể tưởng đặt thành công dù chỉ còn 4 trong document.
+If both read stock 12 and write stock 4 without CAS,
+both may think the order succeeded even though only 4 remain in the document.
 ```
 
-Với CAS, chỉ một thao tác ghi dựa trên CAS cũ được chấp nhận; request còn lại phải đọc lại stock 4 rồi kết luận **không đủ 8 sản phẩm**. Tuy nhiên, nếu một Order đã được tạo ở document khác trước khi CAS thất bại, workflow vẫn cần rollback/compensation/transaction.
+With CAS, only one write against the old CAS succeeds; the other must re-read stock 4 and conclude **insufficient stock for 8 units**. However, if an Order was already created in another document before the CAS check failed, the workflow still requires rollback/compensation/transactions.
 
-### Khi transaction retry logic
+### When transactions retry logic
 
-Các API transaction có thể **thử lại attempt** theo quy tắc riêng. Không đặt side effect ngoài DB không idempotent (gửi email, thanh toán, publish event) trong đoạn có thể được thực thi lặp mà không dùng outbox/idempotency. Cũng không coi một timeout transaction là bằng chứng tuyệt đối toàn bộ thao tác đã rollback.
+Transaction APIs may **retry attempts** according to their own rules. Do not place non-idempotent external side effects (sending emails, charging cards, publishing events) inside code that can re-execute without outbox/idempotency protection. Likewise, do not treat a transaction timeout as absolute proof that every operation rolled back.
 
-### TTL/expiry trong quy trình đa bước
+### TTL/expiry in multi-step workflows
 
-Nếu Product hoặc Reservation có TTL, document có thể hết hạn giữa các bước. `DocumentNotFoundException` có thể là hệ quả hết hạn thay vì ID sai. Khi dùng `replace`/`upsert` hoặc SQL++ DML, cần xem **chính sách giữ expiry** của API/phiên bản để tránh vô tình thay đổi thời gian sống.
+If a Product or Reservation has a TTL, a document can expire mid-workflow. `DocumentNotFoundException` may reflect expiration rather than a wrong ID. When using `replace`/`upsert` or SQL++ DML, check the **preserve-expiry policy** of your API/version so you do not inadvertently reset lifetimes.
 
-**CAS không giữ document khỏi TTL**, và TTL không thay thế cơ chế version conflict.
+**CAS does not protect documents from TTL**, and TTL does not replace version conflict checks.
 
-## 15. Bảng chẩn đoán khi nhận lỗi production
+## 15. Production Error Diagnostic Table
 
-| Triệu chứng | Khả năng cần xét | Kiểm tra trước khi sửa |
+| Symptom | Possibilities to check | Check before fixing |
 | --- | --- | --- |
-| `findById` trả empty | Key thật không có, TTL hết hạn, sai collection | ID, bucket/scope/collection, expiry |
-| SDK `get` ném `DocumentNotFoundException` | Key không tồn tại tại thời điểm đọc | Phân biệt missing với lỗi quyền/timeout |
-| `replace` báo not found | Document bị xóa sau khi đọc hoặc gọi nhầm key | Keyspace, race với delete, TTL |
-| `remove` lần 2 báo not found | Document đã bị xóa bởi request trước | Xem hợp đồng DELETE idempotent |
-| `insert` báo `DocumentExistsException` | Key đã tồn tại | Duplicate thật hay retry sau ambiguous success |
-| Hai record có cùng `sku` | ID khác nhau nhưng body trùng SKU | Quy ước ID và cơ chế uniqueness domain |
-| `save` báo `OptimisticLockingFailureException` | Entity có `@Version` stale | Chu trình đọc–sửa–lưu, không tự sửa CAS |
-| SDK `replace` báo `CasMismatchException` | Expected CAS không khớp hiện tại | Đọc lại current, tính lại nghiệp vụ |
-| SDK `remove` báo CAS mismatch | Document bị thay đổi sau khi đọc | Có nên xóa bản mới hơn hay trả conflict? |
-| Cập nhật thành công nhưng dữ liệu luồng A bị ghi đè | `replace`/`upsert` không kiểm tra CAS | Bổ sung optimistic locking và test concurrent writes |
-| Ghi timeout rồi client retry tạo hai Order | Outcome ambiguous, không có idempotency | Key ổn định, audit, reconciliation |
-| Query theo SKU không tìm thấy nhưng `get` tìm được | Filter, discriminator, index freshness | `#n1ql.filter`, scope, consistency |
-| Vừa lưu xong, SQL++ SELECT chưa thấy | Index chưa phản ánh ghi mới | KV theo ID hoặc scan consistency thích hợp |
-| Không có index, query chậm/lỗi | Secondary index thiếu/sai collection | `EXPLAIN` và quyền/index |
-| Không đọc được nhưng SDK báo authentication | Credential/RBAC của ứng dụng | Không chuyển thành HTTP 404/401 tùy tiện |
-| Reactive API trả empty dù cluster lỗi | Code dùng `onErrorResume(... Mono.empty())` quá rộng | Giữ error signal, dùng `switchIfEmpty` |
-| CAS conflict tăng mạnh | Nhiều writer trên cùng key, retry quá dày | Metric contention, giới hạn concurrency/backoff |
-| Ứng dụng trả raw exception message | Lộ keyspace/endpoint/ID từ SDK | Dùng mã lỗi public, trace ID, mask context |
-| Document vừa bị xóa lại xuất hiện | Upsert không kiểm tra tồn tại, retry/migration | Audit mutation, policy create/update |
-| `@Version` không hoạt động như kỳ vọng | Converter/mapping, thao tác ngoài Repository | Kiểm tra entity và đường ghi thật |
+| `findById` returns empty | Key genuinely absent, TTL expired, wrong collection | ID, bucket/scope/collection, expiry |
+| SDK `get` throws `DocumentNotFoundException` | Key did not exist at read time | Distinguish missing from auth/timeout errors |
+| `replace` reports not found | Document deleted after read or wrong key | Keyspace, race with delete, TTL |
+| Second `remove` reports not found | Document already deleted by prior request | Check idempotent DELETE contract |
+| `insert` throws `DocumentExistsException` | Key already exists | True duplicate vs. retry after ambiguous success |
+| Two records share the same `sku` | Different IDs with duplicate SKU in body | ID convention and domain uniqueness checks |
+| `save` throws `OptimisticLockingFailureException` | Entity has stale `@Version` | Read–modify–save cycle; do not edit CAS manually |
+| SDK `replace` throws `CasMismatchException` | Expected CAS differs from current | Reload current, recompute business logic |
+| SDK `remove` throws CAS mismatch | Document modified after read | Delete newer version or return conflict? |
+| Update succeeds but thread A's data overwritten | `replace`/`upsert` skipped CAS | Add optimistic locking and concurrency tests |
+| Write timed out, client retry created two Orders | Ambiguous outcome without idempotency | Stable key, audit, reconciliation |
+| Query by SKU finds nothing while `get` finds it | Filter, discriminator, index freshness | `#n1ql.filter`, scope, consistency |
+| Just saved, SQL++ SELECT does not see it | Index has not caught up to recent write | KV by ID or appropriate scan consistency |
+| Missing index, query slow/failing | Secondary index absent/wrong collection | `EXPLAIN` and index/permissions |
+| Read fails with SDK authentication error | Application credentials/RBAC issue | Do not map blindly to HTTP 404/401 |
+| Reactive API returns empty despite cluster failure | Broad `onErrorResume(... Mono.empty())` | Preserve error signal, use `switchIfEmpty` |
+| CAS conflicts spike | High contention on same key, aggressive retries | Contention metrics, concurrency/backoff limits |
+| App returns raw exception messages | Exposes keyspace/endpoint/ID from SDK | Public error codes, trace ID, mask context |
+| Deleted document reappears | Unconditional upsert, retries/migrations | Audit mutations, create/update policy |
+| `@Version` not behaving as expected | Converter/mapping, writes outside Repository | Inspect entity and actual write path |
 
-### Quy trình phân loại trong 60 giây đầu
+### First-60-seconds triage workflow
 
-1. **Xác định thao tác**: `findById`, `insert`, `replace`, `remove`, `save` hay `@Query`.
-2. **Xác định API**: Spring Data Repository/`CouchbaseTemplate` hay raw Java SDK; đồng bộ hay reactive?
-3. **Đọc exception thật**: `Optional.empty()` khác `DocumentNotFoundException`, `CasMismatchException` khác `DocumentExistsException`.
-4. **Kiểm tra side effect**: thao tác đọc hay ghi? Có `AmbiguousTimeoutException` không?
-5. **Xác định phạm vi**: bucket/scope/collection, tenant, document ID, TTL, type discriminator.
-6. **Kiểm tra phiên bản**: expected CAS từ lần đọc nào, có writer khác hoặc job nền không?
-7. **Chọn hành động**: not found, conflict, retry bounded, reconciliation hay xử lý sự cố hạ tầng.
+1. **Identify the operation**: `findById`, `insert`, `replace`, `remove`, `save`, or `@Query`.
+2. **Identify the API**: Spring Data Repository/`CouchbaseTemplate` or raw Java SDK; synchronous or reactive?
+3. **Read the actual exception**: `Optional.empty()` differs from `DocumentNotFoundException`; `CasMismatchException` differs from `DocumentExistsException`.
+4. **Check side effects**: read or write? Was there an `AmbiguousTimeoutException`?
+5. **Verify scope**: bucket/scope/collection, tenant, document ID, TTL, type discriminator.
+6. **Check versioning**: which read supplied expected CAS; are other writers or background jobs active?
+7. **Choose the action**: not found, conflict, bounded retry, reconciliation, or infrastructure remediation.
 
-Không bắt đầu bằng cách tăng timeout, bỏ CAS hoặc đổi `insert` thành `upsert` khi chưa biết nguyên nhân. Những thay đổi ấy có thể che lỗi nhưng **làm suy yếu tính đúng đắn dữ liệu**.
+Never start by raising timeouts, dropping CAS, or switching `insert` to `upsert` before understanding the cause. Such workarounds may silence errors while **undermining data correctness**.
 
-## 16. `ErrorContext`, logging và metrics
+## 16. `ErrorContext`, Logging, and Metrics
 
-SDK `CouchbaseException` có thể chứa `ErrorContext`. Đây là thông tin **chẩn đoán**, không phải contract domain. Context có thể `null` và chi tiết khác nhau theo request/phiên bản.
+SDK `CouchbaseException` can carry an `ErrorContext`. This is **diagnostic** information, not a domain contract. Context may be `null`, and its fields vary by request and SDK version.
 
 ```java
 import com.couchbase.client.core.error.CouchbaseException;
@@ -1097,32 +1097,32 @@ public void recordFailure(
     String contextType =
         context == null ? "none" : context.getClass().getSimpleName();
 
-    // Trong dự án thực: dùng logger có trace ID và masking.
+    // In production: use a logger with trace ID and masking.
     System.err.println("operation=" + operation
         + ", errorType=" + ex.getClass().getSimpleName()
         + ", contextType=" + contextType);
 }
 ```
 
-Mã minh họa cố ý không in `context.toString()` vì một số thông tin có thể chứa document ID, endpoint, câu SQL++ hoặc dữ liệu nội bộ. Trong hệ thống thật, dùng logger/tracing tập trung, lọc thông tin nhạy cảm và kiểm soát quyền xem log.
+This sample intentionally avoids printing `context.toString()` because it may contain document IDs, endpoints, SQL++ statements, or internal data. In production systems, use centralized logging/tracing, scrub sensitive fields, and restrict log access.
 
-### Các chỉ số nên quan sát
+### Metrics worth monitoring
 
-| Metric/trace field | Ý nghĩa |
+| Metric/trace field | Meaning |
 | --- | --- |
-| `kv_get_not_found_total` | Tỷ lệ thiếu key khi đọc |
-| `kv_insert_duplicate_total` | Có tăng request trùng/idempotency retry không? |
-| `cas_conflict_total` | Mức cạnh tranh cập nhật trên document |
-| `mutation_ambiguous_total` | Các write cần đối soát |
-| `mutation_reconciliation_pending` | Số kết quả chưa rõ còn tồn |
-| `db_operation_latency` | P95/P99 của KV và Query |
-| `sdk_retry_total` | SDK/application đang phải thử lại bao nhiêu? |
-| `query_index_errors_total` | Lỗi index/query context |
-| `http_conflict_total` | Số conflict công khai cho client |
+| `kv_get_not_found_total` | Rate of missing keys on reads |
+| `kv_insert_duplicate_total` | Are duplicate requests/idempotency retries rising? |
+| `cas_conflict_total` | Write contention level on documents |
+| `mutation_ambiguous_total` | Writes requiring reconciliation |
+| `mutation_reconciliation_pending` | Remaining unresolved ambiguous outcomes |
+| `db_operation_latency` | P95/P99 for KV and Query |
+| `sdk_retry_total` | How much are the SDK/application retrying? |
+| `query_index_errors_total` | Index/query context failures |
+| `http_conflict_total` | Conflicts surfaced to clients |
 
-Đây là **tên metric đề xuất**, không phải các metric có sẵn mặc định trong mọi SDK/Spring Boot. Tránh đưa raw ID, email, tenant hoặc query literal làm label metric vì rủi ro lộ dữ liệu và cardinality quá cao.
+These are **suggested metric names**, not defaults built into every SDK/Spring Boot setup. Avoid placing raw IDs, emails, tenants, or query literals in metric labels due to leak risks and cardinality explosion.
 
-### Thông tin tối thiểu cho một incident
+### Minimum details for an incident record
 
 ```text
 traceId      = <correlation id>
@@ -1134,24 +1134,24 @@ retryCount   = 2
 httpOutcome  = 409
 ```
 
-Không ghi token, credential, body JSON đầy đủ hay ID gắn với cá nhân vào log nếu không được cho phép. Sử dụng `ErrorContext` để điều tra **có kiểm soát**, không gửi context nguyên văn cho HTTP caller.
+Never log tokens, credentials, full JSON bodies, or personal identifiers unless authorized. Use `ErrorContext` for **controlled** investigation, never sending raw context to HTTP callers.
 
-### Tại sao không parse exception message?
+### Why never parse exception messages?
 
 ```java
-// Không dùng: message là thông tin chẩn đoán không ổn định.
+// Do not use: message text is unstable diagnostic output.
 if (ex.getMessage().contains("already exists")) {
     // ...
 }
 ```
 
-Thông điệp có thể đổi theo SDK version, server response hoặc ngôn ngữ. Dùng **exception class**, SDK error category/contract được tài liệu hóa hoặc một enum domain lỗi do ứng dụng định nghĩa.
+Messages can change across SDK versions, server responses, or locales. Rely on **exception classes**, documented SDK error categories/contracts, or application-defined error enums.
 
-## 17. Kiểm thử: chứng minh behavior chứ không chỉ kiểm tra text
+## 17. Testing: Prove Behavior, Not Just Text
 
-Để một tầng xử lý lỗi đáng tin, cần kiểm thử cả **mapping exception trong service** và **tính nguyên tử của các KV operations**. Unit test không thể thay thế hoàn toàn integration test cạnh tranh với Couchbase.
+To keep an error-handling layer reliable, test both **service-level exception mapping** and **atomicity of KV operations**. Unit tests cannot fully replace concurrency integration tests against Couchbase.
 
-### Unit test: Optional empty thành domain not found
+### Unit test: Optional empty to domain not found
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -1180,7 +1180,7 @@ class ProductNotFoundTest {
 }
 ```
 
-Test trên xác minh một **nhánh logic Java**; tốt hơn nữa là kiểm tra **service thật** để bảo đảm exception được chuyển đúng tại biên ứng dụng, không chỉ dựa trên `Optional.orElseThrow` của Java.
+This test verifies a **Java logic branch**; even better is testing the **actual service** to ensure translation occurs at the application boundary rather than testing Java's `Optional.orElseThrow` directly.
 
 ### Unit test: Spring optimistic locking conflict
 
@@ -1217,20 +1217,20 @@ class ProductVersionConflictTest {
 }
 ```
 
-`ProductWriteService` trong test trên là service application cần có phương thức `changePrice` bắt lỗi Spring và ném domain conflict; nếu copy bài vào dự án, cần cài đặt class đó. Unit test này **không chứng minh** bản Couchbase/Spring Data thực tế đã ném đúng class trong mọi đường gọi.
+`ProductWriteService` in this test is the application service whose `changePrice` method catches Spring's exception and throws a domain conflict; if adopting this in a project, implement that class. This unit test **does not prove** that the real Couchbase/Spring Data version throws that exact class across every call path.
 
-### Integration test: CAS thật bằng hai bản đọc
+### Integration test: real CAS using two reads
 
-Kịch bản cần chạy trên collection test riêng:
+Scenario to run on an isolated test collection:
 
-1. `insert` document thử nghiệm với một key duy nhất.
-2. Gọi `get` hai lần, nhận hai `GetResult` với cùng CAS ban đầu.
-3. `replace` từ bản A với CAS ban đầu, xác nhận thành công.
-4. `replace` từ bản B với CAS cũ, xác nhận `CasMismatchException`.
-5. Đọc lại document, xác minh nội dung của A **không bị ghi đè**.
-6. Thử xóa bằng CAS cũ và so sánh hành vi.
+1. `insert` a test document with a unique key.
+2. Call `get` twice, obtaining two `GetResult` instances with the same initial CAS.
+3. `replace` from instance A with the initial CAS and confirm success.
+4. `replace` from instance B with the stale CAS and assert `CasMismatchException`.
+5. Re-read the document and verify A's content **was not overwritten**.
+6. Attempt `remove` with the stale CAS and compare behavior.
 
-Đây là kiểm thử có tính quyết định nếu làm theo thứ tự, không cần phụ thuộc vào race timing của hai thread. Khi test concurrency song song thực sự, dùng barrier để đồng bộ hai request nhưng **không khẳng định request cụ thể nào luôn thắng**.
+This test is deterministic when executed sequentially, without relying on two threads racing. When running true parallel concurrency tests, use a barrier to align requests, but **never assert which specific request wins**.
 
 ### Integration test: duplicate key
 
@@ -1238,7 +1238,7 @@ Kịch bản cần chạy trên collection test riêng:
 String id = "test::unique-product-001";
 JsonObject body = JsonObject.create().put("sku", "TEST-001");
 
-products.insert(id, body);   // Lần đầu: phải thành công.
+products.insert(id, body);   // First call: must succeed.
 
 assertThrows(
     DocumentExistsException.class,
@@ -1246,125 +1246,125 @@ assertThrows(
 );
 ```
 
-Đây là đoạn trong một test đã chuẩn bị `products`, `assertThrows` và các import tương ứng. Cần cleanup key test theo hợp đồng và xác định không dùng key chung giữa các test chạy song song.
+This snippet assumes a test setup providing `products`, `assertThrows`, and the corresponding imports. Clean up test keys per contract and ensure parallel tests do not share keys.
 
-### Không “kiểm thử” ambiguous timeout bằng đoán
+### Do not "test" ambiguous timeouts by guessing
 
-Fault injection mạng có thể tạo `AmbiguousTimeoutException`, `RequestCanceledException` hoặc phản hồi thành công tùy thời điểm. Không có cam kết một lần cắt kết nối chắc chắn phát ra đúng class ngoại lệ cần thử. Nên kiểm tra workflow idempotency/reconciliation bằng **test double được điều khiển** cho nhánh ambiguous, và kiểm thử lỗi mạng trong môi trường cách ly.
+Network fault injection may yield `AmbiguousTimeoutException`, `RequestCanceledException`, or a successful response depending on timing. There is no guarantee that cutting a connection once will trigger one specific exception class. Test idempotency/reconciliation workflows using **controlled test doubles** for ambiguous branches, and test real network faults in isolated environments.
 
-## 18. Bộ test hồi quy tối thiểu cho một Product service
+## 18. Minimum Regression Test Suite for a Product Service
 
-| Test case | Kết quả mong muốn |
+| Test case | Expected outcome |
 | --- | --- |
-| `findById` với key thiếu | Empty hoặc domain 404 theo tầng đang test |
-| `get` SDK với key thiếu | `DocumentNotFoundException` |
-| `replace` SDK với key thiếu | `DocumentNotFoundException` |
-| `remove` SDK với key thiếu | `DocumentNotFoundException` |
-| `insert` lần đầu | Tạo mới một document |
-| `insert` lặp cùng key | `DocumentExistsException`, không overwrite |
-| `upsert` cùng key | Được phép thay body chỉ khi contract cho phép |
-| `replace` với CAS đúng | Thành công, trả CAS mới |
-| `replace` với CAS stale | `CasMismatchException` |
-| `remove` với CAS stale | Conflict hoặc not found tùy thay đổi đồng thời |
-| `save` Spring entity có `@Version` stale | `OptimisticLockingFailureException` khi mapping hỗ trợ |
-| Retry CAS có giới hạn | Nạp lại/cập nhật theo nghiệp vụ hoặc kết thúc conflict |
-| Timeout mơ hồ khi insert | Không tạo một key mới cho cùng request, kích hoạt đối soát |
-| Document hết TTL | Missing theo contract; không tự retry vô hạn |
-| Document ở scope khác | Được coi độc lập với key cùng tên |
-| SQL++ thiếu discriminator | Query có thể rỗng dù KV get thấy document |
-| Reactive `Mono.empty` | Chỉ được đổi thành domain not found |
-| Reactive SDK missing | Xử lý error signal `DocumentNotFoundException` |
-| API conflict | Trả status/message public không lộ SDK context |
-| Tenant khác gọi sửa/xóa | Không sửa dữ liệu dù biết document key |
+| `findById` with missing key | Empty or domain 404 depending on layer tested |
+| SDK `get` with missing key | `DocumentNotFoundException` |
+| SDK `replace` with missing key | `DocumentNotFoundException` |
+| SDK `remove` with missing key | `DocumentNotFoundException` |
+| First `insert` | Creates one new document |
+| Repeated `insert` with same key | `DocumentExistsException`, no overwrite |
+| `upsert` with same key | Allowed to replace body only if contract permits |
+| `replace` with valid CAS | Succeeds, returns new CAS |
+| `replace` with stale CAS | `CasMismatchException` |
+| `remove` with stale CAS | Conflict or not found depending on concurrent changes |
+| `save` Spring entity with stale `@Version` | `OptimisticLockingFailureException` when mapping supports it |
+| Bounded CAS retry | Reloads/updates per business rules or ends in conflict |
+| Ambiguous timeout on insert | Does not allocate a new key for the same request; triggers reconciliation |
+| TTL-expired document | Missing per contract; no infinite retries |
+| Document in another scope | Treated independently from identically named key |
+| SQL++ missing discriminator | Query may return empty even though KV get sees document |
+| Reactive `Mono.empty` | Converted only to domain not found |
+| Reactive SDK missing | Handles `DocumentNotFoundException` error signal |
+| API conflict | Returns public status/message without exposing SDK context |
+| Another tenant attempts edit/delete | Cannot modify data even when knowing the document key |
 
-Một bộ test đầy đủ còn cần invalid input, quyền, batch operations, cancellation và sự cố cluster. Những kịch bản liệt kê là **đề xuất để người học thực hành**, không phải các test đã chạy khi viết bài.
+A complete suite also covers invalid inputs, permissions, batch operations, cancellations, and cluster incidents. These scenarios are **recommended exercises for learners**, not tests executed while authoring this article.
 
-## 19. Bài thực hành có đáp án
+## 19. Hands-On Exercises with Answers
 
-Các bài sau giả định Product `product::KB-101` ban đầu có `price = 1450000`, `stock = 12` và thuộc tenant `shop-a`. Những bài có ghi dữ liệu phải thực hiện **độc lập trên collection test đã khôi phục trạng thái gốc**, trừ khi mô tả rõ một chuỗi thao tác.
+The following exercises assume Product `product::KB-101` starts with `price = 1450000`, `stock = 12`, and belongs to tenant `shop-a`. Write exercises should run **independently on a test collection reset to its initial state**, unless a sequence of steps is explicitly specified.
 
-### Bài 1 — Repository không thấy document
+### Exercise 1 — Repository cannot find document
 
-**Đầu bài:** `repository.findById("product::UNKNOWN")` trả `Optional.empty()`. Có nên catch `DocumentNotFoundException` để trả 404 không?
+**Prompt:** `repository.findById("product::UNKNOWN")` returns `Optional.empty()`. Should we catch `DocumentNotFoundException` to return 404?
 
-**Đáp án:** Không cần catch SDK exception cho nhánh này. Hợp đồng Repository trả `Optional.empty()` khi không tìm thấy. Service dùng `orElseThrow(() -> new ProductNotFoundException(id))` nếu endpoint yêu cầu một tài nguyên cụ thể. Không nhầm kết quả trống với lỗi kết nối.
+**Answer:** No SDK exception needs to be caught for this branch. The Repository contract returns `Optional.empty()` when absent. The service uses `orElseThrow(() -> new ProductNotFoundException(id))` if the endpoint requires a specific resource. Never confuse an empty result with a connectivity error.
 
-### Bài 2 — SDK không thấy document
+### Exercise 2 — SDK cannot find document
 
-**Đầu bài:** `products.get("product::UNKNOWN")` phát `DocumentNotFoundException`.
+**Prompt:** `products.get("product::UNKNOWN")` throws `DocumentNotFoundException`.
 
-**Đáp án:** Adapter SDK có thể catch class này và đổi sang domain not found. Nếu ứng dụng có đường Repository và SDK, nên nhất quán ở **domain boundary**, không nhất thiết ném cùng một loại exception ở tầng thấp.
+**Answer:** The SDK adapter can catch this class and translate it into domain not found. If the application uses both Repository and SDK paths, align them at the **domain boundary** rather than forcing identical low-level exceptions.
 
-### Bài 3 — Trùng key hai request
+### Exercise 3 — Two requests collide on a new key
 
-**Đầu bài:** A và B cùng chạy `insert("product::KB-999", body)` với key chưa có.
+**Prompt:** A and B concurrently run `insert("product::KB-999", body)` for a non-existent key.
 
-**Đáp án:** Một request có thể tạo document; request còn lại nhận `DocumentExistsException`. Không cần chạy `exists` trước để bảo đảm nguyên tử; `insert` đã có contract create-only. Cần xử lý request trùng theo chính sách domain/idempotency.
+**Answer:** One request creates the document; the other receives `DocumentExistsException`. Calling `exists` beforehand is unnecessary for atomicity; `insert` already enforces create-only semantics. Handle duplicate requests per domain/idempotency policy.
 
-### Bài 4 — Field `sku` trùng nhưng document ID khác
+### Exercise 4 — Duplicate `sku` field but different document IDs
 
-**Đầu bài:** `product::KB-101` và `product::random-876` cùng chứa `sku = "KB-101"`. Couchbase có tự từ chối document thứ hai không?
+**Prompt:** `product::KB-101` and `product::random-876` both have `sku = "KB-101"`. Does Couchbase automatically reject the second document?
 
-**Đáp án:** Không chỉ vì field body `sku` trùng. `insert` kiểm tra **document key** trong collection. Muốn bảo đảm uniqueness của SKU, nên quy ước key theo SKU hoặc thiết kế ràng buộc domain/lookup/transaction khác. `SELECT` kiểm tra SKU rồi insert key ngẫu nhiên không tránh race.
+**Answer:** Not solely because the `sku` body field matches. `insert` enforces uniqueness on the **document key** within the collection. To guarantee SKU uniqueness, derive keys from the SKU or design another domain/lookup/transaction constraint. Querying SKU with `SELECT` and inserting under a random key does not prevent races.
 
-### Bài 5 — Có nên dùng upsert sửa giá?
+### Exercise 5 — Should `upsert` be used to update price?
 
-**Đầu bài:** Developer muốn đổi giá KB-101 bằng `upsert("product::KB-101", {"price": 1500000})`.
+**Prompt:** A developer wants to update KB-101's price with `upsert("product::KB-101", {"price": 1500000})`.
 
-**Đáp án:** Không nếu cần giữ các field khác. `upsert` thay document body, có thể làm mất discriminator, tenant, SKU, stock và field khác. Dùng read-modify-write với CAS, hoặc một API sub-document/`CouchbaseTemplate` phù hợp với yêu cầu cập nhật.
+**Answer:** Not if other fields must be preserved. `upsert` replaces the document body, risking loss of discriminator, tenant, SKU, stock, and other fields. Use read-modify-write with CAS, or a sub-document/`CouchbaseTemplate` API suited to partial updates.
 
-### Bài 6 — Xác định CAS stale
+### Exercise 6 — Identifying stale CAS
 
-**Đầu bài:** Request A và B đọc cùng CAS `C1`. A replace thành công và nhận CAS `C2`; B replace với CAS `C1`.
+**Prompt:** Requests A and B both read CAS `C1`. A replaces successfully and gets CAS `C2`; B replaces with CAS `C1`.
 
-**Đáp án:** B nhận `CasMismatchException` ở SDK, hoặc `OptimisticLockingFailureException` khi đi qua Spring Data mapping `@Version`. B phải giải quyết conflict, không được tự đặt CAS `C2` nếu chưa đọc lại body và quyền/trạng thái.
+**Answer:** B receives `CasMismatchException` in the SDK, or `OptimisticLockingFailureException` when going through Spring Data `@Version` mapping. B must resolve the conflict and must not manually inject CAS `C2` without re-reading the body and permissions/state.
 
-### Bài 7 — Tính tồn kho sau retry CAS
+### Exercise 7 — Recomputing stock after CAS retry
 
-**Đầu bài:** Ban đầu stock 12. A bán 8 và lưu stock 4 thành công. B cũng muốn bán 8, đang giữ bản đọc stock 12/CAS cũ và bị CAS mismatch.
+**Prompt:** Initial stock is 12. A sells 8 and saves stock 4. B also wants to sell 8, holds a stale read of stock 12/old CAS, and hits a CAS mismatch.
 
-**Đáp án:** Nếu B tải lại, sẽ thấy stock 4; nghiệp vụ phải trả **không đủ hàng**, không được tự ghi stock -4. CAS giúp loại lost update, nhưng logic kiểm tra tồn kho vẫn phải được đánh giá lại mỗi attempt. Nếu Order B đã tạo trước đó, cần transaction/compensation.
+**Answer:** When B reloads, it sees stock 4; business logic must report **insufficient stock**, not write stock `-4`. CAS prevents lost updates, but inventory validation must still be re-evaluated on every attempt. If B's Order was already created beforehand, transactions/compensation are needed.
 
-### Bài 8 — Xóa dựa trên version
+### Exercise 8 — Version-checked deletion
 
-**Đầu bài:** Người dùng tải Product và nhấn xóa. Trong lúc đó, người khác đổi price. Nên dùng `remove(id)` hay `remove(id, cas)`?
+**Prompt:** A user loads a Product and clicks delete. Meanwhile, someone else updates its price. Should we use `remove(id)` or `remove(id, cas)`?
 
-**Đáp án:** Nếu giao diện muốn bảo đảm xóa **đúng bản người dùng đã xem**, dùng `remove` với expected CAS có ý nghĩa hơn. CAS mismatch trả conflict; không tự xóa bản mới hơn. Nếu nghiệp vụ quy định “xóa bất kể sửa đổi mới”, cần xác nhận rõ quyền và chính sách trước khi dùng xóa không CAS.
+**Answer:** If the UI intends to delete **the exact version the user saw**, `remove` with expected CAS makes more sense. A CAS mismatch returns conflict instead of deleting the newer revision. If business rules specify "delete regardless of newer edits", confirm authorization and policy explicitly before using non-CAS removal.
 
-### Bài 9 — Phân biệt 404 và 409
+### Exercise 9 — Distinguishing 404 and 409
 
-**Đầu bài:** API cập nhật Product theo ID, Product không có; một request khác Product còn nhưng CAS stale.
+**Prompt:** An update-by-ID API receives a request where the Product is missing; another request targets an existing Product with a stale CAS.
 
-**Đáp án:** ID không tồn tại theo contract chỉ-update → thường `404`. CAS stale → `409` hoặc `412` nếu sử dụng HTTP conditional request `If-Match`. Không trả 404 cho conflict phiên bản hoặc trả 409 cho mọi document thiếu.
+**Answer:** Missing ID under an update-only contract → typically `404`. Stale CAS → `409`, or `412` when using HTTP conditional `If-Match`. Never return 404 for version conflicts or 409 for all missing documents.
 
-### Bài 10 — Timeout ambiguous sau insert
+### Exercise 10 — Ambiguous timeout after insert
 
-**Đầu bài:** SDK phát `AmbiguousTimeoutException` sau khi gửi insert Product. Client định gọi lại với ID ngẫu nhiên khác.
+**Prompt:** The SDK throws `AmbiguousTimeoutException` after sending a Product insert. The client plans to retry with another random ID.
 
-**Đáp án:** Không được tạo key mới ngay. Giữ **idempotency key** ổn định, kiểm tra trạng thái mutation theo key/record, xác nhận owner/payload và chỉ cho retry nếu biết cách đảm bảo không tạo hai tài nguyên cho cùng yêu cầu. Nếu chưa rõ, lưu trạng thái đối soát.
+**Answer:** Do not generate a new key immediately. Keep a stable **idempotency key**, inspect mutation state by key/record, verify owner/payload, and allow retry only when guaranteed not to create two resources for one request. If still uncertain, record a reconciliation state.
 
-### Bài 11 — Không có key trong SQL++ nhưng KV lại có
+### Exercise 11 — Missing in SQL++ yet present in KV
 
-**Đầu bài:** `repository.findById("product::KB-101")` thấy document; `@Query` `WHERE sku = "KB-101"` trả rỗng.
+**Prompt:** `repository.findById("product::KB-101")` finds the document; `@Query` `WHERE sku = "KB-101"` returns empty.
 
-**Đáp án:** Kiểm tra `#n1ql.filter` (discriminator), bucket/scope/collection, tên field trong JSON/`@Field`, index và scan consistency. `@Query` rỗng không tự đồng nghĩa document key thiếu.
+**Answer:** Check `#n1ql.filter` (discriminator), bucket/scope/collection, JSON field names/`@Field`, indexes, and scan consistency. An empty `@Query` does not prove the document key is missing.
 
-### Bài 12 — Vì sao reactive code che lỗi?
+### Exercise 12 — Why does reactive code hide errors?
 
-**Đầu bài:**
+**Prompt:**
 
 ```java
 return reactiveProductRepository.findById(id)
     .onErrorResume(ex -> Mono.empty());
 ```
 
-**Đáp án:** Mọi lỗi hạ tầng, quyền hoặc mapping bị biến thành empty. Đúng cho nhánh không tìm thấy là dùng `switchIfEmpty(Mono.error(new ProductNotFoundException(id)))` trên Publisher của Repository; giữ `onErrorMap` cho các loại lỗi cụ thể như optimistic locking.
+**Answer:** All infrastructure, permission, or mapping errors are silently converted to empty. For the missing-document branch, use `switchIfEmpty(Mono.error(new ProductNotFoundException(id)))` on the Repository Publisher; keep `onErrorMap` for specific types like optimistic locking.
 
-### Bài 13 — Viết test CAS không phụ thuộc timing
+### Exercise 13 — Writing a timing-independent CAS test
 
-**Yêu cầu:** Kiểm tra hai bản đọc cùng CAS, sau đó một replace thành công, replace còn lại thất bại.
+**Prompt:** Verify two reads observe the same CAS, then one replace succeeds and the second fails.
 
-**Đáp án:**
+**Answer:**
 
 ```java
 GetResult first = products.get(id);
@@ -1387,138 +1387,138 @@ assertThrows(
 );
 ```
 
-Đặt đoạn trong test đã khai báo `products` và `id`, import JUnit/SDK. Cuối test, đọc lại Product và xác minh giá **1500000**; đó mới là chứng cứ không bị ghi đè. Không so sánh giá trị CAS theo lớn/nhỏ, chỉ kiểm tra equality/mismatch.
+Place this inside a test with `products` and `id` declared and JUnit/SDK imports present. At the end of the test, re-read the Product and assert price **1500000**; that proves no overwrite occurred. Never compare CAS values with `<` or `>`, only equality/mismatch.
 
-### Bài 14 — Chọn cách xử lý conflict trong giao diện
+### Exercise 14 — Choosing UI conflict handling
 
-**Đầu bài:** Hai quản trị viên mở trang Product, một người đổi giá, người còn lại đổi tên. User thứ hai gặp `OptimisticLockingFailureException`.
+**Prompt:** Two admins open a Product page; one updates the price, the other edits the name. The second user hits `OptimisticLockingFailureException`.
 
-**Đáp án:** Trả `409`/`412` với thông điệp tải lại. Nếu ứng dụng hỗ trợ merge field có kiểm soát, phải tải bản mới và quyết định thay đổi tên của user thứ hai có thể kết hợp với giá vừa sửa không; không tự ghi cả object stale vì có thể ghi đè giá. Đây là bài toán **merge domain**, không chỉ retry exception.
+**Answer:** Return `409`/`412` with a reload prompt. If the application supports controlled field merging, reload the latest version and decide whether the second user's name edit can be combined with the new price; never force-save the stale object, which would overwrite the price. This is a **domain merge** problem, not just retrying an exception.
 
-### Bài 15 — Lỗi không tồn tại do TTL
+### Exercise 15 — Not found caused by TTL
 
-**Đầu bài:** Document phiên tạm sống 15 phút được tìm thấy lúc 10:00, nhưng `get` lúc 10:20 báo not found.
+**Prompt:** A 15-minute session document was found at 10:00, but `get` at 10:20 reports not found.
 
-**Đáp án:** Có thể document đã hết TTL; đây là hành vi hợp lệ. Không tự tăng timeout/retry vì “đã từng tồn tại”. Kiểm tra expiry metadata và lifecycle khi cần audit.
+**Answer:** The document likely expired via TTL; this is valid behavior. Do not raise timeouts or retry merely because "it used to exist". Inspect expiry metadata and lifecycle rules if auditing is needed.
 
-### Bài 16 — Class ngoại lệ nào cần catch?
+### Exercise 16 — Which exception classes to catch?
 
-**Đầu bài:** Service dùng cả `ProductRepository.save` và `products.replace(...cas(...))`.
+**Prompt:** A service uses both `ProductRepository.save` and `products.replace(...cas(...))`.
 
-**Đáp án:** Với Repository, logic optimistic locking chủ yếu catch `OptimisticLockingFailureException` (Spring). Với raw SDK, catch `CasMismatchException`. Trong adapter nên chuyển cả hai sang một domain error version conflict, nhưng không giả định SDK tự dịch qua Spring Data translator.
+**Answer:** For the Repository, optimistic locking logic primarily catches `OptimisticLockingFailureException` (Spring). For raw SDK, catch `CasMismatchException`. An adapter can translate both into one domain version-conflict error, without assuming the raw SDK automatically goes through Spring Data's translator.
 
-### Bài 17 — Khi nào retry đọc–sửa–ghi?
+### Exercise 17 — When to retry read–modify–write?
 
-**Đầu bài:** Một phép update giá tuyệt đối nhận `CasMismatchException`. Có được thử lại ngay không?
+**Prompt:** An absolute price update receives `CasMismatchException`. Can it retry immediately?
 
-**Đáp án:** Có thể nếu nghiệp vụ cho phép và implementation thực hiện **GET mới, kiểm tra lại quyền/trạng thái, tạo body mới, replace với CAS mới**. Có retry limit, deadline và backoff. Không áp dụng mù cho `stock - 1` sau ambiguous timeout.
+**Answer:** Yes, if business rules permit and the implementation performs a **fresh GET, re-checks permissions/state, builds a fresh body, and calls replace with the new CAS**, bounded by retry limits, deadlines, and backoff. Do not apply blindly to `stock - 1` after an ambiguous timeout.
 
-### Bài 18 — Kiểm soát tenant trên đường KV
+### Exercise 18 — Tenant enforcement on the KV path
 
-**Đầu bài:** Caller `shop-b` biết document ID `product::KB-101` của `shop-a` và gọi endpoint sửa price. Chỉ dùng CAS có đủ an toàn không?
+**Prompt:** Caller `shop-b` knows `shop-a`'s document ID `product::KB-101` and calls the price-update endpoint. Is CAS alone secure enough?
 
-**Đáp án:** Không. CAS chỉ kiểm soát version, **không kiểm tra authorization**. Service phải kiểm tra quyền/tenant trên document ở thời điểm đọc và trước khi ghi theo chính sách phù hợp. Không trả thông tin raw key/CAS để lộ dữ liệu tenant khác; nếu cần, áp dụng mô hình keyspace/access control.
+**Answer:** No. CAS only enforces version concurrency, **not authorization**. The service must verify tenant/permissions on the document at read time and before writing per policy. Do not leak raw keys/CAS of other tenants; apply keyspace isolation or access control as needed.
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-Check Questions
 
-1. **`findById` Repository không thấy key trả gì?** Thường `Optional.empty()`.
-2. **`collection.get(id)` không thấy key thường ném gì?** `DocumentNotFoundException`.
-3. **`insert(id, body)` khi key đã tồn tại ném gì?** `DocumentExistsException`.
-4. **`replace` với CAS stale ném gì?** `CasMismatchException`.
-5. **`@Version` trong Spring Data Couchbase liên quan metadata nào?** CAS.
-6. **CAS có phải số lần document được sửa không?** Không, là token opaque.
-7. **`replace` thiếu CAS có thể gây gì?** Lost update/ghi đè thay đổi của writer khác.
-8. **`upsert` có giữ mọi field cũ khi body chỉ chứa price?** Không; nó có thể thay toàn bộ body.
-9. **`exists` rồi `insert` có tránh race không?** Không; `insert` vẫn phải xử lý duplicate.
-10. **Hai document khác ID có thể cùng `sku` không?** Có nếu không có cơ chế uniqueness domain.
-11. **`save` Repository có luôn tương đương KV `insert` không?** Không.
-12. **CAS conflict có retry bằng đúng body cũ/CAS cũ được không?** Không; cần tải lại và tính lại nghiệp vụ.
-13. **`DocumentExistsException` sau retry có chắc do request khác không?** Không; request trước có thể đã ghi thành công.
-14. **`AmbiguousTimeoutException` có chứng minh ghi thất bại không?** Không.
-15. **`Mono.empty()` có giống error signal không?** Không.
-16. **SQL++ Query không có hàng có chứng minh document key không tồn tại không?** Không.
-17. **`REQUEST_PLUS` có thay CAS không?** Không; nó liên quan độ mới index.
-18. **CAS có bảo đảm toàn bộ transaction nhiều document không?** Không.
-19. **TTL có thể gây not found không?** Có, khi document hết hạn.
-20. **HTTP code nào thường dùng cho version conflict?** `409` hoặc `412` khi hợp đồng `If-Match` phù hợp.
-21. **Có nên log raw `ErrorContext` cho mọi request không?** Không, vì có thể chứa dữ liệu nhạy cảm.
-22. **Muốn xóa đúng bản người dùng đã xem, cần gì?** Xóa có CAS/điều kiện phiên bản và kiểm tra quyền.
+1. **What does Repository `findById` return when a key is absent?** Typically `Optional.empty()`.
+2. **What does `collection.get(id)` typically throw when a key is absent?** `DocumentNotFoundException`.
+3. **What does `insert(id, body)` throw when the key already exists?** `DocumentExistsException`.
+4. **What does `replace` with a stale CAS throw?** `CasMismatchException`.
+5. **Which Couchbase metadata does `@Version` in Spring Data Couchbase correspond to?** CAS.
+6. **Is CAS a count of document edits?** No, it is an opaque token.
+7. **What can `replace` without CAS cause?** Lost updates / overwriting another writer's changes.
+8. **Does `upsert` keep old fields when the body only contains price?** No; it can replace the entire body.
+9. **Does `exists` followed by `insert` prevent races?** No; `insert` must still handle duplicates.
+10. **Can two documents with different IDs share the same `sku`?** Yes, unless domain uniqueness is enforced.
+11. **Is Repository `save` always equivalent to KV `insert`?** No.
+12. **Can a CAS conflict be retried using the exact same old body and stale CAS?** No; reload and recompute business logic.
+13. **Is `DocumentExistsException` after a retry guaranteed to come from another request?** No; the earlier attempt may have succeeded.
+14. **Does `AmbiguousTimeoutException` prove a write failed?** No.
+15. **Is `Mono.empty()` the same as an error signal?** No.
+16. **Does a SQL++ query returning zero rows prove the document key is missing?** No.
+17. **Does `REQUEST_PLUS` replace CAS?** No; it controls index freshness.
+18. **Does CAS make a multi-document transaction atomic?** No.
+19. **Can TTL cause not found?** Yes, when the document expires.
+20. **Which HTTP status codes are commonly used for version conflicts?** `409`, or `412` with an appropriate `If-Match` contract.
+21. **Should raw `ErrorContext` be logged for every request?** No, as it may contain sensitive data.
+22. **What is needed to delete the exact version the user viewed?** Removal guarded by CAS/version precondition and authorization checks.
 
-## 21. Ca lỗi tổng hợp: mất giá mới vì “sửa lỗi version” bằng upsert
+## 21. Comprehensive Case Study: Losing a New Price by "Fixing a Version Error" with Upsert
 
-### Bối cảnh
+### Background
 
-Ứng dụng có hai màn hình cùng chỉnh sửa một Product:
+An application has two screens editing the same Product concurrently:
 
-- Nhân viên bán hàng A cập nhật `price` từ 1.450.000 lên 1.550.000.
-- Quản lý kho B đang mở một bản Product cũ và chỉ muốn sửa `stock` từ 12 xuống 10.
+- Sales associate A updates `price` from 1,450,000 to 1,550,000.
+- Warehouse manager B has an older Product view open and only wants to update `stock` from 12 to 10.
 
-Hai người đã đọc cùng một bản có CAS `C1`. A ghi trước với CAS và thành công, server trả CAS `C2`. B ghi bản cũ với `@Version`/CAS `C1` và bị conflict.
+Both read the same snapshot with CAS `C1`. A writes first with CAS and succeeds; the server returns CAS `C2`. B submits its older snapshot with `@Version`/CAS `C1` and hits a conflict.
 
-Developer sửa lỗi bằng cách bỏ `@Version` hoặc dùng `upsert(id, bodyB)` với body của B vì nghĩ “chỉ muốn lưu stock”. Kết quả, body của B vẫn có `price = 1.450.000` nên **ghi đè mất giá mới** của A, dù B không có ý định sửa giá.
+A developer "fixes" the error by removing `@Version` or calling `upsert(id, bodyB)` with B's body, thinking "we only want to save stock". Because B's body still has `price = 1,450,000`, it **overwrites A's new price**, even though B never intended to touch price.
 
-### Phân tích nguyên nhân
+### Root-cause analysis
 
-| Hành động | Kết quả | Đánh giá |
+| Action | Outcome | Assessment |
 | --- | --- | --- |
-| A lưu với CAS `C1` | Thành công, giá 1.550.000 và CAS mới | Đúng |
-| B lưu với CAS `C1` | Xung đột phiên bản | **Đúng**: bảo vệ thay đổi của A |
-| B bỏ CAS và upsert body cũ | Có thể ghi đè giá của A | **Sai**: che lost update |
-| B tải lại Product mới, chỉ đổi stock | Giữ giá 1.550.000, stock còn 10 | Phù hợp nếu đã xác minh quyền và invariant |
+| A saves with CAS `C1` | Succeeds, price 1,550,000 and new CAS | Correct |
+| B saves with CAS `C1` | Version conflict | **Correct**: protects A's change |
+| B drops CAS and upserts stale body | Overwrites A's price | **Wrong**: hides a lost update |
+| B reloads latest Product, edits only stock | Keeps price 1,550,000, stock becomes 10 | Appropriate once permissions and invariants are verified |
 
-### Quy trình sửa
+### Fix workflow
 
-1. Giữ optimistic locking ở mọi đường ghi cần chống lost update.
-2. Khi B nhận conflict, kiểm tra xem yêu cầu sửa stock có được phép **merge** với giá mới của A không.
-3. Nếu được phép, tải lại Product với CAS hiện tại, chỉ áp dụng trường `stock` được yêu cầu và kiểm tra invariant.
-4. Lưu với CAS mới. Nếu vẫn bị writer khác sửa, thực hiện retry **hữu hạn** hoặc trả conflict.
-5. Kiểm thử concurrency để chứng minh giá mới của A không bị ghi đè.
+1. Keep optimistic locking on all write paths that must prevent lost updates.
+2. When B hits a conflict, check whether the stock edit is allowed to **merge** with A's new price.
+3. If allowed, reload the Product with its current CAS, apply only the requested `stock` field, and re-check invariants.
+4. Save with the new CAS. If another writer modified it again, perform a **bounded** retry or return conflict.
+5. Add concurrency tests proving A's updated price is never overwritten.
 
-Nếu có cả cập nhật Order/Reservation, việc chỉ cập nhật Product có CAS không đủ; cân nhắc transaction và idempotency cho toàn luồng nghiệp vụ.
+If Orders/Reservations are also updated, CAS on Product alone is insufficient; evaluate transactions and idempotency across the full workflow.
 
-### Khi vừa xảy ra ambiguous timeout
+### What if an ambiguous timeout also occurs?
 
-Giả sử lần B thử lại với CAS mới đã gửi thành công nhưng response bị mất. Hệ thống **không thể kết luận ngay** B chưa sửa stock. Không tiếp tục trừ stock lần hai. Cần đối soát theo key/document và command ID hoặc idempotency record, rồi xác định trạng thái cuối.
+Suppose B's retry with the new CAS succeeded on the server, but the response was lost. The system **cannot immediately assume** B failed to update stock. Never deduct stock a second time. Reconcile via key/document and command ID or idempotency record to establish the final state.
 
-### Bốn bất biến cần bảo vệ
+### Four invariants to protect
 
-1. **Không tạo trùng tài nguyên** khi lệnh create có cùng idempotency key.
-2. **Không ghi đè thay đổi của người khác** chỉ vì một request dùng body cũ.
-3. **Không lặp side effect** khi timeout không xác định được trạng thái.
-4. **Không bỏ qua quyền truy cập** khi thực hiện retry hoặc reconciliation.
+1. **Never create duplicate resources** for create commands sharing an idempotency key.
+2. **Never overwrite someone else's changes** just because a request holds a stale body.
+3. **Never repeat side effects** when a timeout leaves the outcome unknown.
+4. **Never bypass access checks** during retries or reconciliation.
 
-## 22. Checklist áp dụng trong dự án
+## 22. Project Adoption Checklist
 
-- [ ] Xác định **bucket/scope/collection và ID** trước khi đánh giá not found.
-- [ ] Phân biệt Repository `Optional.empty()` với SDK `DocumentNotFoundException`.
-- [ ] Dùng `insert` cho create-only, xử lý `DocumentExistsException` và idempotency.
-- [ ] Không đổi `insert` thành `upsert` để “sửa lỗi trùng” nếu ghi đè chưa được phép.
-- [ ] Không kiểm tra `exists` rồi tin thao tác phía sau sẽ không race.
-- [ ] Dùng `@Version`/CAS cho các cập nhật cần chống lost update.
-- [ ] Không tự tính CAS hay ghi đè không CAS để né conflict.
-- [ ] Khi retry CAS, **đọc lại + kiểm tra lại nghiệp vụ** trên mỗi attempt.
-- [ ] Tách `AmbiguousTimeoutException` khỏi CAS/duplicate; có đối soát/idempotency.
-- [ ] Bảo vệ quyền/tenant ở cả đường KV và SQL++, không chỉ theo type discriminator.
-- [ ] Xác định rõ HTTP 404, 409, 412, 503 và response cho trạng thái chưa xác định.
-- [ ] Reactive: phân biệt `Mono.empty()` với `Mono.error(...)`; không nuốt lỗi.
-- [ ] Có giới hạn retry, deadline, backoff và metrics conflict/outcome-unknown.
-- [ ] Kiểm thử cạnh tranh với hai bản đọc/CAS cố ý khác nhau.
-- [ ] Kiểm tra expiry/TTL và query consistency nếu “document vừa có đã mất”.
-- [ ] Log exception class và trace ID, không lộ raw `ErrorContext` ra API.
+- [ ] Verify **bucket/scope/collection and ID** before concluding not found.
+- [ ] Distinguish Repository `Optional.empty()` from SDK `DocumentNotFoundException`.
+- [ ] Use `insert` for create-only flows, handling `DocumentExistsException` and idempotency.
+- [ ] Never convert `insert` to `upsert` to "fix duplicate errors" unless overwrites are explicitly permitted.
+- [ ] Never run `exists` and assume the subsequent operation is race-free.
+- [ ] Use `@Version`/CAS for updates that must prevent lost updates.
+- [ ] Never manually compute CAS or drop CAS just to bypass conflicts.
+- [ ] On CAS retries, **reload + re-validate business rules** on every attempt.
+- [ ] Separate `AmbiguousTimeoutException` from CAS/duplicate errors; implement reconciliation/idempotency.
+- [ ] Enforce authorization/tenant checks on both KV and SQL++ paths, not just type discriminators.
+- [ ] Define clear HTTP 404, 409, 412, 503, and unknown-outcome responses.
+- [ ] Reactive: distinguish `Mono.empty()` from `Mono.error(...)`; never swallow errors.
+- [ ] Enforce retry limits, deadlines, backoff, and conflict/outcome-unknown metrics.
+- [ ] Write concurrency tests using two intentionally distinct reads/CAS values.
+- [ ] Check expiry/TTL and query consistency when "a previously present document disappears".
+- [ ] Log exception classes and trace IDs; never leak raw `ErrorContext` to API clients.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Spring Data Couchbase — Entity Mapping](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): `@Id`, `@Version` và optimistic locking theo CAS.
-- [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): Repository, `findById`, `save`, truy vấn và mapping.
-- [Spring Data Couchbase — Template Operations](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html): `CouchbaseTemplate` và hoạt động truy cập document.
-- [Spring Framework — DataAccessException](https://docs.spring.io/spring-framework/reference/data-access/dao.html): hệ ngoại lệ truy cập dữ liệu của Spring.
-- [Couchbase Java SDK — Data Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): `get`, `insert`, `upsert`, `replace`, `remove` và CAS.
-- [Couchbase Java SDK — Handling Errors](https://docs.couchbase.com/java-sdk/current/howtos/error-handling.html): timeout ambiguous/unambiguous, retry, idempotency và `ErrorContext`.
-- [Couchbase Java SDK — Error Messages](https://docs.couchbase.com/java-sdk/current/ref/error-codes.html): `DocumentNotFound`, `DocumentExists`, `CasMismatch` và các loại lỗi gốc.
-- [Couchbase Java SDK — Sub-Document Operations](https://docs.couchbase.com/java-sdk/current/howtos/subdocument-operations.html): thao tác trên các path JSON khi không cần thay toàn document.
-- [Couchbase Java SDK — SQL++ Queries](https://docs.couchbase.com/java-sdk/current/howtos/n1ql-queries-with-sdk.html): Query Service, query parameters, index và consistency.
-- [Couchbase Java SDK — Distributed Transactions](https://docs.couchbase.com/java-sdk/current/howtos/distributed-acid-transactions-from-the-sdk.html): giao dịch và retry trong luồng nhiều document.
-- [Project Reactor — Handling Errors](https://projectreactor.io/docs/core/release/reference/coreFeatures/error-handling.html): `switchIfEmpty`, `onErrorMap` và phân biệt empty/error signal.
-- [Spring Framework — Error Responses](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-ann-rest-exceptions.html): `ProblemDetail` và lỗi REST.
+- [Spring Data Couchbase — Entity Mapping](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): `@Id`, `@Version`, and CAS-based optimistic locking.
+- [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): Repositories, `findById`, `save`, queries, and mapping.
+- [Spring Data Couchbase — Template Operations](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html): `CouchbaseTemplate` and document access operations.
+- [Spring Framework — DataAccessException](https://docs.spring.io/spring-framework/reference/data-access/dao.html): Spring's data access exception hierarchy.
+- [Couchbase Java SDK — Data Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): `get`, `insert`, `upsert`, `replace`, `remove`, and CAS.
+- [Couchbase Java SDK — Handling Errors](https://docs.couchbase.com/java-sdk/current/howtos/error-handling.html): ambiguous/unambiguous timeouts, retries, idempotency, and `ErrorContext`.
+- [Couchbase Java SDK — Error Messages](https://docs.couchbase.com/java-sdk/current/ref/error-codes.html): `DocumentNotFound`, `DocumentExists`, `CasMismatch`, and native error categories.
+- [Couchbase Java SDK — Sub-Document Operations](https://docs.couchbase.com/java-sdk/current/howtos/subdocument-operations.html): operating on JSON paths without replacing the whole document.
+- [Couchbase Java SDK — SQL++ Queries](https://docs.couchbase.com/java-sdk/current/howtos/n1ql-queries-with-sdk.html): Query Service, query parameters, indexes, and consistency.
+- [Couchbase Java SDK — Distributed Transactions](https://docs.couchbase.com/java-sdk/current/howtos/distributed-acid-transactions-from-the-sdk.html): transactions and retries in multi-document flows.
+- [Project Reactor — Handling Errors](https://projectreactor.io/docs/core/release/reference/coreFeatures/error-handling.html): `switchIfEmpty`, `onErrorMap`, and separating empty from error signals.
+- [Spring Framework — Error Responses](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-ann-rest-exceptions.html): `ProblemDetail` and REST error handling.
 
-**Ghi nhớ:** Trong Spring Data Couchbase, **document không tồn tại**, **document key trùng** và **version/CAS xung đột** là ba tình huống **khác nhau về nguyên nhân và cách xử lý**. Repository `findById` thường biểu diễn vắng mặt bằng `Optional.empty()`, còn SDK KV `get` dùng `DocumentNotFoundException`; SDK `insert` với key trùng phát `DocumentExistsException`; SDK `replace/remove` với CAS cũ phát `CasMismatchException`, trong khi Spring Data `@Version` có thể phát `OptimisticLockingFailureException`. Không dùng `upsert`/bỏ CAS để che conflict. Khi retry, tải lại và tính lại nghiệp vụ; khi timeout mơ hồ, **đối soát thay vì kết luận ghi thất bại**. Luôn kết hợp kiểm tra quyền, TTL, index/consistency, transaction và idempotency với mục đích của thao tác.
+**Key takeaway:** In Spring Data Couchbase, **document not found**, **duplicate document key**, and **version/CAS conflict** are three **distinct scenarios in cause and handling**. Repository `findById` typically signals absence with `Optional.empty()`, whereas SDK KV `get` throws `DocumentNotFoundException`; SDK `insert` on a duplicate key throws `DocumentExistsException`; SDK `replace/remove` with a stale CAS throws `CasMismatchException`, while Spring Data `@Version` can raise `OptimisticLockingFailureException`. Never use `upsert` or strip CAS to hide conflicts. When retrying, reload and recompute business rules; when facing an ambiguous timeout, **reconcile rather than assuming the write failed**. Always pair authorization, TTL, index/consistency, transaction, and idempotency checks with the operation's intent.

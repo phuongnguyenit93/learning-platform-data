@@ -1,27 +1,27 @@
-# Phân biệt `saveAll` với truy vấn ghi theo lô bằng `UNWIND`
+# Comparing `saveAll` with Batch Write Queries Using `UNWIND`
 
-Khi cần ghi hàng trăm hoặc hàng nghìn node vào Neo4j, có hai cách tiếp cận thường gặp trong Spring Data Neo4j (SDN): dùng `saveAll(...)` của repository để lưu các entity theo mô hình domain, hoặc gửi một danh sách parameter vào một câu Cypher dùng `UNWIND`. Hai cách đều có thể ghi nhiều bản ghi, nhưng khác nhau về abstraction, khả năng ánh xạ graph, lifecycle của entity, cách kiểm soát query và ranh giới transaction.
+When writing hundreds or thousands of nodes into Neo4j, two common approaches in Spring Data Neo4j (SDN) are using a repository's `saveAll(...)` to persist domain entities, or passing a list parameter into a Cypher query using `UNWIND`. Both approaches can write many records, yet they differ in abstraction level, graph mapping capabilities, entity lifecycle hooks, query control, and transaction boundaries.
 
-`saveAll` phù hợp khi dữ liệu đầu vào đã là các entity và cần SDN quản lý mapping node/relationship, version, auditing và callback. `UNWIND` phù hợp khi cần kiểm soát câu lệnh ghi, chỉ cập nhật một tập field xác định hoặc gửi nhiều hàng dữ liệu trong một lần gọi Cypher. `UNWIND` tự nó không chia một query thành nhiều transaction; nếu cần chia nhỏ transaction, phải chọn cách chunk ở ứng dụng hoặc dùng `CALL { ... } IN TRANSACTIONS` với đúng loại transaction.
+`saveAll` fits well when inputs are already domain entities and you want SDN to manage node/relationship mapping, versioning, auditing, and callbacks. `UNWIND` fits when you want direct control over the write statement, only update a specific subset of fields, or send many rows in a single Cypher call. By itself, `UNWIND` does not split a query into multiple transactions; if transaction batching is needed, you must chunk at the application layer or use `CALL { ... } IN TRANSACTIONS` with the appropriate transaction mode.
 
-## 1. `saveAll` và `UNWIND` giải quyết hai bài toán khác nhau
+## 1. `saveAll` and `UNWIND` Solve Two Different Problems
 
-| Tiêu chí | `repository.saveAll(...)` | `UNWIND $rows` |
+| Criterion | `repository.saveAll(...)` | `UNWIND $rows` |
 | --- | --- | --- |
-| Đầu vào | Iterable các domain entity | List/map parameter do ứng dụng chuẩn bị |
-| Mục tiêu | Lưu entity và graph liên quan theo mapping SDN | Thực thi một Cypher tùy chỉnh trên nhiều dòng dữ liệu |
-| Mapping node/relationship | SDN dựa trên metadata entity | Lập trình viên viết rõ `CREATE`, `MERGE`, `MATCH`, relationship |
-| Lifecycle SDN | Đi qua entity persistence path, bao gồm callback và auditing được cấu hình | Không tự chạy entity callback/auditing của SDN cho các node được query ghi trực tiếp |
-| Version `@Version` | SDN xử lý theo persistence mapping | Tự viết predicate/version update nếu cần optimistic locking |
-| Kết quả | Danh sách entity đã lưu | Record hoặc `ResultSummary` do query trả về |
-| Kiểm soát Cypher | SDN sinh query theo graph mapping | Kiểm soát trực tiếp câu Cypher và các field được cập nhật |
-| Phù hợp | CRUD domain, graph có quan hệ và lifecycle phong phú | Import dữ liệu phẳng, upsert theo key, cập nhật hàng loạt có quy tắc rõ |
+| Input | Iterable of domain entities | List/map parameter prepared by the application |
+| Goal | Persist entities and related graphs via SDN mapping | Execute custom Cypher across multiple input rows |
+| Node/relationship mapping | SDN driven by entity metadata | Developer explicitly writes `CREATE`, `MERGE`, `MATCH`, relationships |
+| SDN lifecycle | Goes through entity persistence path, including configured callbacks and auditing | Does not automatically run SDN entity callbacks/auditing for nodes written directly by query |
+| `@Version` handling | Handled by SDN persistence mapping | Must manually write version predicates/updates for optimistic locking |
+| Result | List of saved entities | Records or `ResultSummary` returned by the query |
+| Cypher control | SDN generates queries from graph mapping | Direct control over Cypher statement and updated fields |
+| Best suited for | Domain CRUD, graphs with rich relationships and lifecycle hooks | Flat data imports, key-based upserts, rule-driven bulk updates |
 
-Không nên chọn `UNWIND` chỉ vì tên `saveAll` có chữ “all”. API `saveAll` cam kết lưu nhiều entity, kể cả graph liên quan, và trả về các entity đã lưu. API không cam kết rằng mọi phiên bản SDN sẽ phát đúng một câu Cypher `UNWIND`, cũng không cam kết một số lượng query cố định. Chiến lược persistence cụ thể phụ thuộc mapping và phiên bản framework. Khi yêu cầu hiệu năng phụ thuộc số round trip hoặc hình dạng query, hãy đo trên đúng phiên bản SDN và mô hình dữ liệu của ứng dụng.
+Do not choose `UNWIND` simply because `saveAll` has "all" in its name. The `saveAll` API promises to save multiple entities, including related graphs, and return the persisted entities. It does not promise that every SDN version emits a single `UNWIND` Cypher statement, nor does it guarantee a fixed query count. The exact persistence strategy depends on mapping and framework version. When performance requirements depend on round-trip count or query shape, measure on your exact SDN version and application data model.
 
-## 2. Mô hình entity dùng cho ví dụ
+## 2. Example Entity Model
 
-Giả sử ứng dụng quản lý sản phẩm với business key `sku`:
+Suppose an application manages products with business key `sku`:
 
 ```java
 import java.math.BigDecimal;
@@ -65,7 +65,7 @@ public interface ProductRepository extends Neo4jRepository<Product, String> {
 }
 ```
 
-Vì `sku` là business ID do ứng dụng gán, trường `@Version` kiểu `Long` giúp SDN phân biệt entity mới (`version == null`) với entity đã được persist. Business key cần uniqueness constraint trong Neo4j:
+Because `sku` is an application-assigned business ID, the `Long` `@Version` field helps SDN distinguish new entities (`version == null`) from already-persisted ones. The business key needs a uniqueness constraint in Neo4j:
 
 ```cypher
 CREATE CONSTRAINT product_sku_unique IF NOT EXISTS
@@ -73,11 +73,11 @@ FOR (p:Product)
 REQUIRE p.sku IS UNIQUE
 ```
 
-Constraint giúp Neo4j kiểm tra tính duy nhất và hỗ trợ lookup theo key. `MERGE` không thay thế uniqueness constraint trong môi trường có ghi đồng thời.
+The constraint lets Neo4j enforce uniqueness and accelerates key lookups. `MERGE` does not replace a uniqueness constraint under concurrent writes.
 
-## 3. Dùng `saveAll` khi đầu vào là domain entity
+## 3. Using `saveAll` When Input Consists of Domain Entities
 
-Khi đã có danh sách `Product`, cách tự nhiên nhất là truyền trực tiếp vào repository:
+When you already have a list of `Product` instances, the most natural approach is passing them directly to the repository:
 
 ```java
 import java.util.List;
@@ -101,35 +101,35 @@ public class ProductImportService {
 }
 ```
 
-`SimpleNeo4jRepository.saveAll(...)` được đánh dấu `@Transactional`. Khi được gọi qua Spring repository proxy, các thao tác trong lần gọi `saveAll` tham gia một transaction theo propagation mặc định; nếu có transaction bên ngoài thì method tham gia transaction đó. Nếu một lỗi làm transaction rollback, các thay đổi trong transaction đó không được commit riêng lẻ từng entity.
+`SimpleNeo4jRepository.saveAll(...)` is annotated with `@Transactional`. When invoked through the Spring repository proxy, operations within a `saveAll` call participate in a single transaction per default propagation; if an outer transaction already exists, the method joins it. If an error rolls back the transaction, changes within that transaction are not committed per entity individually.
 
-`saveAll` hữu ích khi SDN cần biết toàn bộ cấu trúc entity:
+`saveAll` is valuable when SDN must be aware of the full entity structure:
 
-- Xác định node mới hay node đã tồn tại dựa trên ID/version.
-- Ánh xạ các property của entity sang node.
-- Duyệt các association được khai báo trong domain model và lưu relationship liên quan.
-- Áp dụng `@Version` cho optimistic locking.
-- Chạy auditing và entity callback đã cấu hình trong persistence lifecycle.
-- Trả về danh sách entity đã lưu, bao gồm các giá trị do persistence layer quản lý.
+- Determining new vs. existing nodes from ID/version.
+- Mapping entity properties onto nodes.
+- Traversing associations declared in the domain model and saving related relationships.
+- Applying `@Version` for optimistic locking.
+- Running auditing and entity callbacks configured in the persistence lifecycle.
+- Returning the list of saved entities, including persistence-managed values.
 
-Điều này giúp code nghiệp vụ đơn giản hơn. Đổi lại, ứng dụng giao việc tạo query và xử lý graph cho SDN; không thể giả định một lời gọi `saveAll` tương đương một `UNWIND` đơn giản trên một label.
+This keeps business code concise. In return, the application delegates query generation and graph processing to SDN; you cannot assume one `saveAll` call translates into a single simple `UNWIND` over one label.
 
-## 4. `saveAll` có phải là một bulk query duy nhất không?
+## 4. Is `saveAll` Always a Single Bulk Query?
 
-Không nên suy luận số query từ tên method. Hợp đồng công khai của `Neo4jOperations.saveAll(Iterable)` mô tả việc lưu nhiều instance entity, bao gồm các entity liên quan. Hợp đồng đó không hứa rằng framework luôn gộp tất cả entity thành một query `UNWIND` duy nhất.
+Do not infer query counts from the method name. The public contract of `Neo4jOperations.saveAll(Iterable)` specifies saving multiple entity instances, including related entities. That contract does not promise the framework always collapses all entities into a single `UNWIND` query.
 
-Kết quả thực thi phụ thuộc vào graph mapping, ví dụ:
+Actual execution depends on graph mapping, for instance:
 
-- Entity chỉ có scalar properties có thể tạo ra workload khác với entity có nhiều relationship.
-- Entity mới và entity đã tồn tại có quy tắc persistence khác nhau.
-- Association có thể kéo theo thao tác trên các node/relationship liên quan.
-- Callback, auditing, version và custom mapping có thể làm thay đổi dữ liệu cần bind.
+- Entities with only scalar properties can produce a different workload than entities with many relationships.
+- New entities and existing entities follow different persistence rules.
+- Associations may trigger operations on related nodes/relationships.
+- Callbacks, auditing, versioning, and custom mappings can alter the bound data.
 
-Vì vậy, hãy xem `saveAll` là API lưu nhiều domain entity trong một transaction boundary, không phải cam kết về một hình dạng Cypher hoặc số round trip cố định. Nếu cần biết framework thực thi bao nhiêu statement trong phiên bản đang dùng, bật query logging/driver metrics trong môi trường kiểm thử hoặc quan sát query log của Neo4j.
+Therefore, treat `saveAll` as an API for saving multiple domain entities within one transaction boundary, not as a guarantee of a fixed Cypher shape or round-trip count. If you need to know how many statements your SDN version emits, enable query logging/driver metrics in a test environment or inspect Neo4j's query log.
 
-## 5. Dùng `UNWIND` để ghi nhiều hàng trong một câu Cypher
+## 5. Using `UNWIND` to Write Many Rows in One Cypher Query
 
-`UNWIND` biến một list parameter thành nhiều dòng để các clause phía sau xử lý từng phần tử. Thay vì gửi một query cho mỗi sản phẩm, ứng dụng gửi một query với parameter `$rows`:
+`UNWIND` expands a list parameter into rows so subsequent clauses process each element. Instead of sending one query per product, the application sends a single query with a `$rows` parameter:
 
 ```cypher
 UNWIND $rows AS row
@@ -139,7 +139,7 @@ SET p.name = row.name,
 RETURN count(*) AS processedRows
 ```
 
-Ứng dụng chuẩn bị dữ liệu parameter:
+The application prepares the parameter list:
 
 ```java
 import java.math.BigDecimal;
@@ -162,7 +162,7 @@ for (ProductInput input : inputs) {
 }
 ```
 
-Sau đó bind list vào `Neo4jClient`:
+Then bind the list to `Neo4jClient`:
 
 ```java
 import java.util.List;
@@ -202,15 +202,15 @@ public class ProductBulkWriter {
 }
 ```
 
-`UNWIND` giúp giảm số lần round trip từ ứng dụng xuống database: một parameter list được gửi trong một lần gọi query thay vì một lần gọi cho từng row. Các giá trị được truyền dưới dạng query parameter, không ghép chuỗi trực tiếp vào Cypher; cách này vừa an toàn hơn vừa giúp database tái sử dụng query plan. Ví dụ chuyển `BigDecimal` sang `double` chỉ phù hợp khi chấp nhận độ chính xác số thực; với tiền tệ cần chính xác tuyệt đối, nên truyền số nguyên theo đơn vị nhỏ nhất hoặc lưu biểu diễn decimal theo quy ước đã thống nhất.
+`UNWIND` reduces round trips between application and database: one parameter list is sent in a single query call instead of one call per row. Values are passed as query parameters rather than concatenated into Cypher strings; this is both safer and allows query plan reuse. Converting `BigDecimal` to `double` in the example is only suitable when floating-point precision is acceptable; for monetary values requiring exact precision, pass integers in the smallest currency unit or store a decimal representation per an agreed convention.
 
-### `UNWIND` không đảm bảo thứ tự row
+### `UNWIND` Does Not Guarantee Row Order
 
-Neo4j không bảo đảm thứ tự các dòng được tạo bởi `UNWIND`. Nếu thứ tự xử lý có ý nghĩa, phải dùng `ORDER BY` phù hợp. Đặc biệt, tránh gửi nhiều row có cùng `sku` nhưng giá trị khác nhau rồi kỳ vọng row cuối cùng trong list luôn thắng. Hãy deduplicate dữ liệu ở ứng dụng hoặc xác định quy tắc chọn bản ghi trước khi gửi.
+Neo4j does not guarantee the order of rows produced by `UNWIND`. If processing order matters, apply an explicit `ORDER BY`. In particular, avoid sending multiple rows with the same `sku` and differing values while expecting the last row in the list to always win. Deduplicate in the application or establish a clear selection rule before sending.
 
-## 6. Ghi node và relationship bằng `UNWIND`
+## 6. Writing Nodes and Relationships with `UNWIND`
 
-`UNWIND` không chỉ ghi node. Có thể gửi danh sách cạnh và tạo relationship theo business key:
+`UNWIND` is not limited to nodes. You can pass a list of edges and create relationships by business key:
 
 ```cypher
 UNWIND $rows AS row
@@ -222,35 +222,35 @@ SET r.quantity = row.quantity,
 RETURN count(*) AS processedRows
 ```
 
-Mỗi row mô tả một relationship cần tạo. Query dùng `MATCH` để tìm hai đầu node, rồi `MERGE` relationship theo key nghiệp vụ. Cần có uniqueness constraint/index phù hợp cho `Customer.customerId`, `Product.sku` và key của relationship nếu nghiệp vụ yêu cầu duy nhất.
+Each row describes a relationship to create/update. The query uses `MATCH` to locate both endpoint nodes, then `MERGE`s the relationship by business key. Ensure appropriate uniqueness constraints/indexes exist on `Customer.customerId`, `Product.sku`, and the relationship key if business rules require uniqueness.
 
-Lưu ý: nếu một đầu node không tồn tại, `MATCH` làm row đó biến mất khỏi pipeline; query vẫn có thể hoàn tất thành công nhưng `processedRows` nhỏ hơn số input. So sánh số dòng đã xử lý với số dòng đầu vào hoặc trả thêm danh sách row lỗi để ứng dụng phát hiện dữ liệu tham chiếu thiếu.
+Note: if either endpoint node does not exist, `MATCH` drops that row from the pipeline; the query can still succeed, yet `processedRows` will be smaller than the input size. Compare processed row counts against input counts or return unmatched rows so the application detects missing reference data.
 
-Nếu phải tạo node và relationship cùng lúc, có thể dùng một query `UNWIND` với các `MERGE` node trước rồi `MERGE` relationship sau. Tuy nhiên, query sẽ khó đọc và khó xử lý lỗi hơn khi có nhiều loại quan hệ; chia thành các bước có ranh giới rõ ràng thường dễ vận hành hơn.
+If both nodes and relationships must be created together, you can write an `UNWIND` query that `MERGE`s nodes first and then `MERGE`s relationships. However, the query gets harder to read and debug when multiple relationship types are involved; separating steps with clear boundaries is usually easier to operate.
 
-## 7. `UNWIND` là một query batch, chưa phải transaction batching
+## 7. `UNWIND` Is Query Batching, Not Transaction Batching
 
-Đây là điểm rất dễ nhầm:
+This is a very common point of confusion:
 
 ```cypher
 UNWIND $rows AS row
 CREATE (:Product {sku: row.sku, name: row.name})
 ```
 
-Toàn bộ list `$rows` được xử lý bởi một câu query. Nếu query chạy trong một transaction, mọi thay đổi của query thuộc cùng transaction đó. `UNWIND` không tự chia 10.000 row thành 10 transaction nhỏ.
+The entire `$rows` list is processed by one query. If that query runs inside a transaction, all changes belong to that same transaction. `UNWIND` does not automatically split 10,000 rows into 10 smaller transactions.
 
-Với batch vừa phải, một query `UNWIND` đơn giản thường hiệu quả vì chỉ cần một lần gửi query và một transaction. Với batch rất lớn, một transaction duy nhất có thể giữ nhiều transaction state, lock và dữ liệu chưa commit trong bộ nhớ. Khi đó cần chia nhỏ.
+For moderate batches, a single `UNWIND` query is usually efficient because it takes only one query call and one transaction. For very large batches, a single transaction can hold substantial transaction state, locks, and uncommitted data in memory. In that case, break it into smaller units.
 
-Có hai cách chính:
+There are two main ways:
 
-1. Ứng dụng chia input thành các chunk, gửi từng chunk bằng một lần gọi `UNWIND` trong transaction riêng.
-2. Dùng `CALL { ... } IN TRANSACTIONS OF n ROWS` để Neo4j chia input rows thành các inner transaction.
+1. Chunk the input in the application, sending each chunk via an `UNWIND` call in its own transaction.
+2. Use `CALL { ... } IN TRANSACTIONS OF n ROWS` so Neo4j splits input rows into inner transactions.
 
-Hai cách có ranh giới commit khác nhau và không thể thay thế nhau một cách máy móc.
+The two approaches have different commit boundaries and cannot be swapped mechanically.
 
-## 8. Chunk ở tầng ứng dụng
+## 8. Chunking at the Application Layer
 
-Chunking ở ứng dụng dễ tích hợp với `Neo4jClient`, Spring transaction và quy trình retry. Ví dụ chia danh sách thành các nhóm 500 row:
+Application-layer chunking integrates easily with `Neo4jClient`, Spring transactions, and retry workflows. Example splitting a list into groups of 500 rows:
 
 ```java
 import java.util.List;
@@ -283,7 +283,7 @@ public class ChunkedProductImportService {
 }
 ```
 
-`ProductChunkWriter` là bean riêng; method `@Transactional` của nó được gọi qua Spring proxy nên mỗi lần gọi tạo một transaction riêng:
+`ProductChunkWriter` is a separate bean; its `@Transactional` method is invoked through the Spring proxy so each call starts its own transaction:
 
 ```java
 import java.util.List;
@@ -308,17 +308,17 @@ public class ProductChunkWriter {
 }
 ```
 
-`ProductBulkWriter` dùng `Neo4jClient` được SDN cấu hình với cùng `Driver` mà `Neo4jTransactionManager` sử dụng. Nhờ vậy query `UNWIND` tham gia transaction đang mở bởi `ProductChunkWriter`; nếu client dùng một Driver độc lập, query có thể chạy ngoài transaction đó.
+`ProductBulkWriter` uses the `Neo4jClient` configured by SDN with the same `Driver` used by `Neo4jTransactionManager`. Thus the `UNWIND` query participates in the transaction opened by `ProductChunkWriter`; if the client used a standalone Driver, the query could run outside that transaction.
 
-Không chuyển `importProducts` sang `@Transactional` nếu mục tiêu là commit từng chunk riêng: khi đó các lời gọi `REQUIRED` của `writeChunk` sẽ tham gia transaction ngoài. Nếu cần transaction cho toàn bộ import, hãy đặt transaction ở service import và bỏ transaction riêng từng chunk. Nếu cần điều khiển programmatic, có thể dùng `TransactionTemplate` với transaction manager Neo4j.
+Do not annotate `importProducts` with `@Transactional` if the goal is committing each chunk independently: with `REQUIRED` propagation, `writeChunk` calls would join the outer transaction. If you want one transaction for the entire import, place `@Transactional` on the import service and remove per-chunk transactions. If you need programmatic control, use `TransactionTemplate` with the Neo4j transaction manager.
 
-Mỗi chunk commit độc lập. Nếu chunk thứ tư thất bại, các chunk đầu đã commit vẫn tồn tại; ứng dụng cần lưu tiến độ để tiếp tục từ vị trí phù hợp.
+Each chunk commits independently. If the fourth chunk fails, the first three committed chunks remain persisted; the application should store progress to resume from the right position.
 
-Kích thước 500 chỉ là ví dụ ban đầu. Hãy đo với kích thước 100, 500, 1.000 hoặc lớn hơn tùy kích thước payload, số thao tác trên mỗi row, index, network và heap. Chunk quá nhỏ làm tăng round trip; chunk quá lớn làm tăng transaction state và thời gian giữ lock.
+A size of 500 is merely a starting point. Measure with sizes of 100, 500, 1,000, or higher depending on payload size, work per row, indexes, network, and heap. Chunks that are too small increase round trips; chunks that are too large increase transaction state and lock hold times.
 
-## 9. Dùng `CALL { ... } IN TRANSACTIONS` cho import lớn
+## 9. Using `CALL { ... } IN TRANSACTIONS` for Large Imports
 
-Cypher hỗ trợ inner transaction batching:
+Cypher supports inner transaction batching:
 
 ```cypher
 UNWIND $rows AS row
@@ -329,34 +329,34 @@ CALL (row) {
 } IN TRANSACTIONS OF 500 ROWS
 ```
 
-Neo4j gom 500 input rows cho mỗi inner transaction rồi commit trước khi xử lý batch tiếp theo. Batch cuối có thể ít hơn 500 row.
+Neo4j groups 500 input rows per inner transaction and commits before moving to the next batch. The final batch may contain fewer than 500 rows.
 
-Cú pháp variable scope `CALL (row) { ... }` được hỗ trợ từ Neo4j 5.23. Với server cũ hơn, dùng cú pháp import biến qua `WITH` bên trong subquery theo phiên bản Cypher tương ứng.
+The variable scoping syntax `CALL (row) { ... }` is supported starting in Neo4j 5.23. On older servers, import variables via `WITH` inside the subquery according to your Cypher version.
 
-Điểm quan trọng về transaction:
+Important transaction points:
 
-- `CALL { ... } IN TRANSACTIONS` yêu cầu query chạy trong implicit/auto-commit transaction.
-- Không đặt query này bên trong một Spring `@Transactional` method đang mở explicit transaction; Neo4j sẽ từ chối cấu trúc transaction đó.
-- Các inner transaction đã commit sẽ không bị rollback nếu một batch sau thất bại.
-- Nếu cần all-or-nothing cho toàn bộ dữ liệu, dùng một transaction thông thường và chấp nhận chi phí bộ nhớ/lock, hoặc thiết kế quy trình staging/validation/compensation phù hợp.
-- Có thể dùng `ON ERROR CONTINUE`, `BREAK`, `FAIL` hoặc `RETRY` tùy chính sách xử lý lỗi; cần ghi nhận row/batch thất bại để có thể sửa và chạy lại.
+- `CALL { ... } IN TRANSACTIONS` requires the query to run in an implicit/auto-commit transaction.
+- Do not run this query inside a Spring `@Transactional` method with an active explicit transaction; Neo4j will reject that transaction setup.
+- Already-committed inner transactions will not be rolled back if a later batch fails.
+- If all-or-nothing atomicity is required across the entire dataset, use a regular single transaction and accept the memory/lock cost, or design an appropriate staging/validation/compensation workflow.
+- You can use `ON ERROR CONTINUE`, `BREAK`, `FAIL`, or `RETRY` depending on error-handling policy; record failed rows/batches so they can be fixed and re-run.
 
-Đây là lựa chọn tốt cho import lớn, nhưng phải kiểm tra API thực thi hỗ trợ implicit transaction và không bọc nó trong transaction Spring đang hoạt động. Nếu gọi từ application code, dùng cơ chế chạy auto-commit phù hợp với Neo4j Driver/Neo4jClient và phiên bản đang triển khai.
+This is a strong option for large imports, provided you verify the execution API supports implicit transactions and is not wrapped in an active Spring transaction. When calling from application code, use an auto-commit execution mechanism appropriate for your Neo4j Driver/Neo4jClient version.
 
-## 10. Lifecycle: `saveAll` có, custom `UNWIND` phải tự xử lý
+## 10. Lifecycle: `saveAll` Provides It, Custom `UNWIND` Must Handle It Manually
 
-Khi dùng `saveAll`, SDN biết entity type và mapping metadata. Khi tự viết `UNWIND`, Neo4j chỉ nhận Cypher và parameter map; nó không biết các annotation Java trên class.
+When using `saveAll`, SDN knows the entity types and mapping metadata. When writing custom `UNWIND`, Neo4j receives only Cypher and a parameter map; it has no knowledge of Java annotations on entity classes.
 
-| Tính năng | `saveAll` | Custom `UNWIND` |
+| Feature | `saveAll` | Custom `UNWIND` |
 | --- | --- | --- |
-| `@CreatedBy`, `@CreatedDate` | Được auditing infrastructure xử lý trong SDN persistence path | Tự set các property cần thiết trong Cypher/parameter |
-| `@LastModifiedBy`, `@LastModifiedDate` | Được auditing infrastructure xử lý | Tự cập nhật |
-| `@Version` | SDN kiểm tra và cập nhật version | Tự thiết kế kiểm tra version và xử lý conflict |
-| `BeforeBindCallback` | Được gọi trong lifecycle tương ứng | Không tự gọi |
-| Mapping association | SDN dựa trên metadata entity | Tự viết `MATCH`/`MERGE` relationship |
-| Entity state detection | Dựa trên ID/version metadata | Tự định nghĩa `CREATE` hay `MERGE` |
+| `@CreatedBy`, `@CreatedDate` | Handled by auditing infrastructure in SDN persistence path | Manually set required properties in Cypher/parameters |
+| `@LastModifiedBy`, `@LastModifiedDate` | Handled by auditing infrastructure | Manually update |
+| `@Version` | SDN checks and increments version | Manually design version checks and conflict handling |
+| `BeforeBindCallback` | Invoked at the appropriate lifecycle stage | Not automatically invoked |
+| Association mapping | SDN driven by entity metadata | Manually write relationship `MATCH`/`MERGE` |
+| Entity state detection | Based on ID/version metadata | Manually choose `CREATE` vs. `MERGE` |
 
-Nếu custom query cần giữ metadata audit, hãy truyền actor/time đã xác thực và set tường minh:
+If a custom query needs to maintain audit metadata, pass a verified actor/timestamp and set them explicitly:
 
 ```cypher
 UNWIND $rows AS row
@@ -368,20 +368,20 @@ SET p.name = row.name,
     p.lastModifiedAt = datetime()
 ```
 
-Ví dụ này minh họa việc tự ghi audit properties. Nếu actor phải đáng tin cậy, ứng dụng phải lấy actor từ security context/service identity, không lấy trực tiếp từ input client. Nếu cần logic phức tạp, hãy tách audit event thành node riêng thay vì chỉ giữ metadata lần sửa gần nhất.
+This example illustrates setting audit properties manually. If `actor` must be trustworthy, the application must source it from the security context/service identity, never directly from client input. If complex audit logic is needed, model audit events as separate nodes rather than only tracking last-modified metadata.
 
-Với optimistic locking, custom query phải kiểm tra expected version và xử lý những row không khớp. Không chỉ tăng `p.version` một cách mù quáng; nếu có nhiều transaction cạnh tranh cùng update một node, cần bảo đảm thao tác kiểm tra version và cập nhật được bảo vệ bởi locking strategy phù hợp. Nếu không muốn tự quản lý những chi tiết này, hãy dùng SDN entity persistence path.
+For optimistic locking, a custom query must validate the expected version and handle mismatched rows. Do not blindly increment `p.version`; if concurrent transactions compete to update the same node, ensure the version check and update are protected by an appropriate locking strategy. If you do not want to manage these details manually, use SDN's entity persistence path.
 
-## 11. Chọn `CREATE`, `MERGE` và index đúng cách
+## 11. Choosing `CREATE`, `MERGE`, and Indexes Properly
 
-Trong batch write, lựa chọn clause ảnh hưởng trực tiếp tới hiệu năng:
+In batch writes, clause selection directly affects performance:
 
-- `CREATE` tạo node/relationship mới và phù hợp khi input đã được xác nhận chưa tồn tại.
-- `MERGE` tìm hoặc tạo theo pattern; phù hợp upsert nhưng cần key có index/constraint để lookup hiệu quả.
-- `MATCH` chỉ tìm entity có sẵn; nếu không khớp, row bị loại khỏi pipeline.
-- `SET` cập nhật property; gán `null` cho property sẽ xóa property đó trong Neo4j.
+- `CREATE` inserts new nodes/relationships and fits when inputs are guaranteed not to exist yet.
+- `MERGE` matches or creates a pattern; it fits upserts, but requires indexed/constrained keys for fast lookups.
+- `MATCH` only finds existing entities; unmatched rows drop out of the pipeline.
+- `SET` updates properties; assigning `null` to a property removes that property in Neo4j.
 
-Ví dụ `MERGE` theo business key:
+Example `MERGE` by business key:
 
 ```cypher
 UNWIND $rows AS row
@@ -390,11 +390,11 @@ SET p.name = row.name,
     p.price = row.price
 ```
 
-Nếu mọi row đều là sản phẩm mới và đã có kiểm soát trùng lặp ở upstream, `CREATE` có thể tránh chi phí kiểm tra tồn tại của `MERGE`. Tuy nhiên, nếu input có thể được gửi lại hoặc có key đã tồn tại, `CREATE` sẽ sinh duplicate nếu không có constraint ngăn chặn. Hãy chọn theo semantics nghiệp vụ, không chọn chỉ dựa vào benchmark nhỏ.
+If every row is guaranteed to be a new product and duplicates are already prevented upstream, `CREATE` avoids `MERGE`'s existence check overhead. However, if inputs might be replayed or keys already exist, `CREATE` will produce duplicates unless blocked by a constraint. Choose based on business semantics, not just a micro-benchmark.
 
-### Xử lý property null
+### Handling Null Properties
 
-Trong Cypher, `SET p.description = null` xóa property `description`. Nếu null trong payload có nghĩa “không cập nhật field này”, cần truyền cờ hiện diện hoặc tách các nhóm update thay vì set mọi field một cách mù quáng:
+In Cypher, `SET p.description = null` deletes the `description` property. If `null` in a payload means "do not update this field", pass presence flags or split update groups rather than blindly overwriting every field:
 
 ```cypher
 UNWIND $rows AS row
@@ -406,27 +406,27 @@ SET p.name = row.name,
     END
 ```
 
-Trong ví dụ, `updateDescription` phân biệt “không gửi field” với “muốn xóa field bằng null”.
+In this example, `updateDescription` distinguishes "field omitted" from "explicitly clear field with null".
 
-## 12. Xử lý lỗi, retry và idempotency
+## 12. Error Handling, Retries, and Idempotency
 
-Một batch ghi cần được thiết kế để có thể chạy lại an toàn:
+A batch write should be designed to be safe to re-run:
 
-- Dùng business key có uniqueness constraint.
-- Dùng `MERGE` khi semantics là upsert và xác định rõ property nào được cập nhật.
-- Dùng import ID hoặc batch ID để theo dõi tiến độ.
-- Nếu chunk commit độc lập, lưu checkpoint sau mỗi chunk đã commit.
-- Phân biệt lỗi dữ liệu không hợp lệ với lỗi transient như deadlock hoặc mất kết nối.
-- Chỉ retry lỗi transient và giới hạn số lần retry.
-- Đảm bảo một request retry không tạo duplicate relationship hoặc ghi đè dữ liệu mới hơn ngoài ý muốn.
+- Use business keys backed by uniqueness constraints.
+- Use `MERGE` when semantics are upsert and clarify which properties get updated.
+- Use an import ID or batch ID to track progress.
+- When chunks commit independently, save a checkpoint after each committed chunk.
+- Separate invalid-data errors from transient errors such as deadlocks or connection drops.
+- Retry only transient errors and cap retry attempts.
+- Ensure a retried request never creates duplicate relationships or overwrites newer data unintentionally.
 
-Với `CALL { ... } IN TRANSACTIONS`, `ON ERROR CONTINUE` có thể cho phép các batch sau tiếp tục, nhưng ứng dụng phải đọc status/error và lưu lại các row thất bại. Khi một inner transaction thất bại, toàn bộ row thuộc batch đó có thể rollback cùng nhau; không giả định chỉ row gây lỗi bị loại bỏ.
+With `CALL { ... } IN TRANSACTIONS`, `ON ERROR CONTINUE` allows subsequent batches to proceed, though the application must read statuses/errors and record failed rows. When an inner transaction fails, all rows in that batch roll back together; do not assume only the offending row was skipped.
 
-Với `saveAll`, một optimistic locking failure trên entity có `@Version` phải được xử lý theo cơ chế Spring Data. Không retry bằng object stale; tải lại entity hoặc trả conflict theo nghiệp vụ.
+With `saveAll`, an optimistic locking failure on a `@Version` entity must be handled via Spring Data's conflict mechanism. Do not retry with stale objects; reload the entity or return a conflict per business rules.
 
-## 13. Reactive `saveAll` và `UNWIND`
+## 13. Reactive `saveAll` and `UNWIND`
 
-SDN reactive repository cung cấp `saveAll(Publisher<S>)` trả về `Flux<S>`. Ví dụ:
+SDN reactive repositories provide `saveAll(Publisher<S>)` returning `Flux<S>`. Example:
 
 ```java
 Flux<Product> saved = reactiveProductRepository.saveAll(
@@ -436,9 +436,9 @@ Flux<Product> saved = reactiveProductRepository.saveAll(
 return saved.collectList();
 ```
 
-Publisher cho phép compose với Reactor và kiểm soát luồng tiêu thụ. Tuy nhiên, việc nhận `Flux` không có nghĩa SDN sẽ chuyển cả publisher thành một câu `UNWIND` duy nhất.
+A publisher integrates cleanly with Reactor and backpressure. However, accepting a `Flux` does not imply SDN converts the entire publisher into a single `UNWIND` statement.
 
-Reactive custom query có thể bind một list parameter tương tự imperative:
+A reactive custom query can bind a list parameter just like the imperative version:
 
 ```java
 import java.util.List;
@@ -471,67 +471,67 @@ public class ReactiveProductBulkWriter {
 }
 ```
 
-Hãy compose publisher này trong transaction reactive nếu cần kết hợp với các thao tác khác. Không gọi `subscribe()` bên trong service để tách query khỏi transaction context.
+Compose this publisher inside a reactive transaction when combining it with other operations. Do not call `subscribe()` inside a service and detach the query from the transaction context.
 
-## 14. Đo hiệu năng công bằng
+## 14. Fair Performance Measurement
 
-Không có một con số batch size tối ưu cho mọi graph. Khi so sánh `saveAll` và `UNWIND`, giữ các điều kiện thử nghiệm giống nhau:
+There is no single optimal batch size for every graph. When comparing `saveAll` and `UNWIND`, keep test conditions uniform:
 
-1. Cùng số row, cùng payload và cùng graph schema.
-2. Cùng uniqueness constraint/index và cùng trạng thái cache.
-3. Cùng ranh giới transaction hoặc ghi rõ số transaction khác nhau.
-4. Đo tổng thời gian, throughput, p95 latency, heap, transaction memory và số lần gọi query.
-5. Chạy nhiều vòng sau khi warm up, không kết luận từ một lần chạy.
-6. Kiểm tra dữ liệu cuối cùng, số node/relationship và tính đúng đắn sau mỗi cách ghi.
+1. Same row count, same payload, and same graph schema.
+2. Same uniqueness constraints/indexes and same cache state.
+3. Same transaction boundaries, or explicitly document differing transaction counts.
+4. Measure total duration, throughput, p95 latency, heap, transaction memory, and query invocation count.
+5. Run multiple warm-up and measurement iterations rather than drawing conclusions from a single run.
+6. Verify final database contents, node/relationship counts, and correctness after each write approach.
 
-Với custom Cypher, dùng `EXPLAIN` để xem kế hoạch và `PROFILE` để đo operator thực tế. Đảm bảo lookup theo business key sử dụng index/constraint thay vì label scan không cần thiết. Với `saveAll`, bật query logging/driver metrics trong môi trường kiểm thử để quan sát query mà phiên bản SDN đang dùng thực sự phát ra.
+For custom Cypher, use `EXPLAIN` to inspect the plan and `PROFILE` to measure actual operators. Ensure business-key lookups use indexes/constraints rather than unnecessary label scans. For `saveAll`, enable query logging/driver metrics in a test environment to observe the queries your SDN version actually issues.
 
-### Các chỉ số nên theo dõi
+### Metrics to Monitor
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Rows/second | Throughput ghi |
-| p50/p95 latency | Thời gian hoàn thành request/batch |
-| Query round trips | Chi phí giao tiếp ứng dụng/database |
-| Transaction duration | Thời gian giữ transaction và lock |
-| Heap/transaction memory | Nguy cơ tăng bộ nhớ với batch lớn |
-| Lock wait/deadlock | Cạnh tranh khi nhiều batch ghi cùng node |
-| Retry count | Tần suất lỗi transient hoặc conflict |
-| Rows accepted/rejected | Mức độ đầy đủ và chất lượng dữ liệu |
+| Rows/second | Write throughput |
+| p50/p95 latency | Request/batch completion time |
+| Query round trips | Application/database communication cost |
+| Transaction duration | How long transactions and locks are held |
+| Heap/transaction memory | Memory pressure risk on large batches |
+| Lock wait/deadlock | Contention when concurrent batches modify overlapping nodes |
+| Retry count | Frequency of transient errors or conflicts |
+| Rows accepted/rejected | Data completeness and quality |
 
-## 15. Chọn cách nào cho từng tình huống?
+## 15. Which Approach Fits Each Scenario?
 
-| Tình huống | Lựa chọn nên cân nhắc | Lý do |
+| Scenario | Approach to Consider | Reason |
 | --- | --- | --- |
-| Lưu danh sách entity domain có relationship | `repository.saveAll` | SDN quản lý graph mapping và lifecycle |
-| Import bảng dữ liệu phẳng, chỉ có vài field | `UNWIND` | Một parameter list và một câu Cypher rõ ràng |
-| Upsert theo business key | `UNWIND` + `MERGE` + constraint hoặc `saveAll` | Chọn theo nhu cầu lifecycle và mapping |
-| Cập nhật một tập field có quy tắc cụ thể | Custom `UNWIND` | Không cần hydrate toàn bộ entity graph |
-| Cần auditing, callbacks, version do SDN quản lý | `saveAll` | Giữ nguyên persistence lifecycle |
-| Tạo hàng triệu node từ file/import job | `LOAD CSV` hoặc `UNWIND` kết hợp `CALL ... IN TRANSACTIONS` | Chia inner transaction và kiểm soát bộ nhớ |
-| Ghi các chunk độc lập từ application worker | Chunked `UNWIND` theo transaction | Checkpoint/retry theo chunk |
-| Reactive domain persistence | `ReactiveNeo4jRepository.saveAll` | Compose publisher và lifecycle SDN |
+| Saving domain entities with relationships | `repository.saveAll` | SDN handles graph mapping and lifecycle |
+| Importing flat tabular data with a few fields | `UNWIND` | One parameter list and one clear Cypher statement |
+| Business-key upserts | `UNWIND` + `MERGE` + constraint or `saveAll` | Choose based on lifecycle and mapping needs |
+| Rule-based updates to a subset of fields | Custom `UNWIND` | Avoids hydrating the entire entity graph |
+| Requiring SDN-managed auditing, callbacks, versioning | `saveAll` | Preserves full persistence lifecycle |
+| Loading millions of nodes from files/import jobs | `LOAD CSV` or `UNWIND` with `CALL ... IN TRANSACTIONS` | Splits inner transactions and controls memory |
+| Writing independent chunks from application workers | Chunked `UNWIND` per transaction | Per-chunk checkpointing and retries |
+| Reactive domain persistence | `ReactiveNeo4jRepository.saveAll` | Publisher composition and SDN lifecycle |
 
-## 16. Checklist trước khi triển khai batch write
+## 16. Pre-Implementation Checklist for Batch Writes
 
-1. Xác định đầu vào là domain entity hay row data đã được chuẩn hóa.
-2. Nếu cần graph mapping, callbacks, auditing hoặc `@Version`, ưu tiên `saveAll`.
-3. Nếu dùng `UNWIND`, xác định rõ `CREATE`, `MERGE`, `MATCH` và relationship semantics.
-4. Tạo uniqueness constraint/index cho business key trước khi import.
-5. Dùng parameter binding; không nối dữ liệu người dùng vào chuỗi Cypher.
-6. Nhớ rằng `UNWIND` đơn lẻ vẫn là một query/transaction, không tự chia batch commit.
-7. Chọn chunk size bằng benchmark và kiểm tra heap/transaction duration.
-8. Nếu dùng `CALL IN TRANSACTIONS`, chạy bằng implicit transaction và không bọc trong `@Transactional` explicit.
-9. Xác định rõ atomicity: toàn bộ batch hay từng chunk được commit độc lập.
-10. Thiết kế idempotency, checkpoint và retry cho import có thể chạy lại.
-11. Đếm số row thực sự được xử lý; phát hiện row bị loại bởi `MATCH`.
-12. Kiểm thử dữ liệu cuối cùng và các trường hợp lỗi giữa chừng.
+1. Determine whether inputs are domain entities or normalized row data.
+2. If graph mapping, callbacks, auditing, or `@Version` are needed, favor `saveAll`.
+3. If using `UNWIND`, explicitly define `CREATE`, `MERGE`, `MATCH`, and relationship semantics.
+4. Create uniqueness constraints/indexes on business keys prior to import.
+5. Use parameter binding; never concatenate user data into Cypher strings.
+6. Remember a standalone `UNWIND` is still one query/transaction and does not split batch commits.
+7. Pick chunk sizes via benchmarking and monitor heap/transaction duration.
+8. If using `CALL IN TRANSACTIONS`, run via implicit transactions without wrapping in explicit `@Transactional`.
+9. Define atomicity clearly: whole batch vs. independent per-chunk commits.
+10. Design idempotency, checkpoints, and retries for re-runnable imports.
+11. Count actual processed rows; detect rows dropped by `MATCH`.
+12. Test final data state and mid-run failure scenarios.
 
-## Kết luận
+## Conclusion
 
-`saveAll` là API persistence cho nhiều domain entity: SDN quản lý graph mapping, association và các lifecycle feature như auditing, callback, version. API không hứa một query `UNWIND` duy nhất hay số statement cố định. `UNWIND $rows` là cách gửi nhiều row vào một câu Cypher để giảm round trip và kiểm soát trực tiếp thao tác ghi; đổi lại, ứng dụng phải tự quản lý mapping, auditing, version và relationship. `UNWIND` không tự chia transaction. Với batch lớn, hãy chunk ở ứng dụng hoặc dùng `CALL { ... } IN TRANSACTIONS` trong implicit transaction, hiểu rõ mỗi batch commit độc lập và thiết kế checkpoint/retry. Lựa chọn cuối cùng nên dựa trên lifecycle cần giữ, hình dạng graph, ranh giới atomicity và benchmark thực tế.
+`saveAll` is a persistence API for multiple domain entities: SDN manages graph mapping, associations, and lifecycle features such as auditing, callbacks, and versioning. The API does not guarantee a single `UNWIND` query or a fixed statement count. `UNWIND $rows` sends multiple rows inside one Cypher query to reduce round trips and control write operations directly; in return, the application manages mapping, auditing, versioning, and relationships itself. `UNWIND` does not split transactions automatically. For large batches, chunk in the application or use `CALL { ... } IN TRANSACTIONS` in implicit transactions, understanding that each batch commits independently and requires checkpointing/retries. The final choice should reflect required lifecycle hooks, graph shape, atomicity boundaries, and real benchmarks.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j 8.1.2 API — `Neo4jTemplate.saveAll`](https://docs.spring.io/spring-data/neo4j/reference/api/java/org/springframework/data/neo4j/core/Neo4jTemplate.html)
 - [Spring Data Neo4j 8.1.2 API — `SimpleNeo4jRepository.saveAll`](https://docs.spring.io/spring-data/data-neo4j/reference/api/java/org/springframework/data/neo4j/repository/support/SimpleNeo4jRepository.html)

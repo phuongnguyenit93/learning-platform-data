@@ -1,31 +1,31 @@
-# Điều chỉnh fetch size
+# Tuning Fetch Size
 
-Khi Spring Batch đọc hàng triệu bản ghi từ database, một cấu hình nhỏ như `fetchSize=50` hay `fetchSize=2000` có thể tác động đáng kể đến **số đợt trao đổi với JDBC driver/database, thời gian đọc, bộ nhớ đang giữ, độ trễ lấy dòng đầu tiên và áp lực lên connection pool**. Nhưng tăng fetch size không đồng nghĩa đọc nhanh hơn trong mọi hoàn cảnh: JDBC chỉ định nghĩa đây là **gợi ý cho driver**; driver, chế độ transaction/cursor, loại query, network và số worker song song quyết định hành vi thực tế. Đặc biệt, với PostgreSQL, đặt `fetchSize` dương nhưng để connection ở auto-commit có thể khiến driver không sử dụng server-side cursor như kỳ vọng.
+When Spring Batch reads millions of records from a database, a small setting like `fetchSize=50` versus `fetchSize=2000` can noticeably impact **round-trips with the JDBC driver/database, read time, retained memory, time-to-first-row latency, and pressure on the connection pool**. Yet raising fetch size does not guarantee faster reads in all situations: JDBC defines it strictly as a **driver hint**; the driver, transaction/cursor mode, query shape, network, and parallel worker count determine actual behavior. In PostgreSQL specifically, setting a positive `fetchSize` while leaving the connection in auto-commit mode can prevent the driver from using a server-side cursor as expected.
 
-**Điều chỉnh fetch size** là bài học thuộc chương **Tối ưu cấu hình** của module **SPRING_BATCH_SCALING_OPERATIONS**, chuyên mở rộng Spring Batch cho workload dữ liệu lớn bằng multi-threaded step, parallel steps, partitioning và những mô hình xử lý phân tán thích hợp; đo bottleneck, bảo đảm thread safety, retry/restart và vận hành theo tài nguyên thực. Mục tiêu là chọn `fetchSize` **bằng quan sát có kiểm soát**, thay vì sao chép một con số rồi gọi đó là tối ưu.
+**Tuning Fetch Size** belongs to the **Configuration Tuning** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module, which focuses on scaling Spring Batch for large data workloads through multi-threaded steps, parallel steps, partitioning, and appropriate distributed processing models; measuring bottlenecks, guaranteeing thread safety, retry/restart behavior, and sizing to real resources. The goal is choosing `fetchSize` **through controlled observation** rather than copying a number and calling it optimal.
 
-> **Thông điệp chính:** `fetchSize` ảnh hưởng đến cách **JDBC ResultSet lấy dữ liệu**; `chunkSize` ảnh hưởng đến **đơn vị transaction/commit**; `pageSize` ảnh hưởng đến **kích thước truy vấn paging**; `gridSize` ảnh hưởng đến **cách chia partition**. Chúng liên quan về tài nguyên nhưng **không thay thế nhau**.
+> **Key message:** `fetchSize` governs how the **JDBC `ResultSet` fetches rows**; `chunkSize` governs the **transaction/commit unit**; `pageSize` governs **paging query batch size**; `gridSize` governs **partition splitting**. They share resource interactions, yet **none substitutes for another**.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích ý nghĩa của JDBC `Statement.setFetchSize(int)` và các trường hợp driver có thể bỏ qua gợi ý.
-2. Phân biệt `fetchSize` với chunk/commit interval, JDBC batch write size, paging pageSize, partition gridSize, executor queue và HTTP/broker prefetch.
-3. Cấu hình `JdbcCursorItemReader` bằng Spring Batch 5.x/Java 17+, hiểu vòng đời mở cursor, đọc hàng và đóng resources.
-4. Biết vì sao **PostgreSQL cursor mode** cần xác minh transaction/auto-commit và vì sao các driver MySQL, Oracle, SQL Server có hành vi riêng.
-5. Giải thích đánh đổi giữa network round-trips, first-row latency, heap/direct memory, DB cursor lifetime và connection occupancy.
-6. Tính **ngân sách bộ nhớ cho nhiều readers/partitions** thay vì chỉ ước lượng một cursor.
-7. Đo throughput đọc, committed business throughput, p95/p99 read latency và worker/DB pool contention.
-8. Benchmark sweep các fetch sizes với input snapshot bất biến, cùng SQL/query plan, chunk, grid, concurrency và output sink.
-9. Duy trì đúng **checkpoint, thread safety, skip/retry/restart và idempotent writer** khi tối ưu reader.
-10. Phân tích kết quả benchmark để lựa chọn điểm cân bằng theo SLO, tài nguyên và workload thực tế.
+1. Explain JDBC `Statement.setFetchSize(int)` and cases where a driver may ignore the hint.
+2. Distinguish `fetchSize` from chunk/commit interval, JDBC batch write size, paging `pageSize`, partition `gridSize`, executor queues, and HTTP/broker prefetch.
+3. Configure `JdbcCursorItemReader` in Spring Batch 5.x/Java 17+, understanding cursor opening, row iteration, and resource closing lifecycles.
+4. Understand why **PostgreSQL cursor mode** requires verifying transaction/auto-commit state and why MySQL, Oracle, and SQL Server drivers behave differently.
+5. Explain trade-offs among network round-trips, first-row latency, heap/direct memory, DB cursor lifetime, and connection occupancy.
+6. Calculate **memory budgets across multiple concurrent readers/partitions** instead of sizing for a single cursor.
+7. Measure read throughput, committed business throughput, p95/p99 read latency, and worker/DB pool contention.
+8. Run a controlled benchmark sweep across fetch sizes with an immutable input snapshot, fixed SQL/query plan, chunk, grid, concurrency, and output sink.
+9. Preserve accurate **checkpoints, thread safety, skip/retry/restart, and idempotent writers** while optimizing readers.
+10. Analyze benchmark results to pick a balanced operating point matching SLAs, resources, and real workloads.
 
-**Tình huống xuyên suốt:** Job `customerSettlementImport` đọc 5 triệu records từ PostgreSQL staging; mỗi record khoảng 1 KiB, xử lý biến đổi và ghi vào một bảng output với unique business key. Manager có thể chạy 1 worker hoặc partition thành 8 worker StepExecutions. Một lần chạy dùng `fetchSize=0` (giá trị có semantics phụ thuộc driver), lần khác dùng `100`, `500`, `2000` hoặc `10000`. Mục tiêu không chỉ là số records đọc trên giây, mà là **business output đúng, JobExecution hoàn tất, p99 ổn định và memory không vượt giới hạn**.
+**Running scenario:** Job `customerSettlementImport` reads 5 million records from PostgreSQL staging; each record is roughly 1 KiB, transformed, and written to an output table with a unique business key. The manager may run 1 worker or partition into 8 worker `StepExecution`s. One run uses `fetchSize=0` (whose semantics depend on the driver), while others test `100`, `500`, `2000`, or `10000`. The goal is not merely records read per second, but **accurate business outputs, completed `JobExecution`s, stable p99, and memory staying within bounds**.
 
-## 2. JDBC fetch size hoạt động ở tầng nào?
+## 2. Where does JDBC fetch size operate?
 
-Theo mô hình JDBC, ứng dụng mở `Connection`, tạo `Statement/PreparedStatement`, thực thi query để nhận `ResultSet` rồi gọi `ResultSet.next()` để duyệt. Driver có thể **đệm** nhiều rows từ server rồi trả cho từng lời gọi `next()`:
+Under the JDBC model, the application opens a `Connection`, creates a `Statement/PreparedStatement`, executes a query to obtain a `ResultSet`, and calls `ResultSet.next()` to iterate. The driver may **buffer** multiple rows from the server and serve each `next()` call from memory:
 
 ~~~mermaid
 flowchart LR
@@ -36,7 +36,7 @@ flowchart LR
     W --> O[("Business output DB")]
 ~~~
 
-`Statement.setFetchSize(F)` cho driver biết một **mục tiêu/gợi ý về số rows lấy mỗi lượt**, nhưng **không yêu cầu mọi driver phải gửi đúng F rows trong mỗi TCP packet**. Một driver có thể đệm toàn bộ result, dùng server cursor, tối ưu theo bytes hoặc bỏ qua gợi ý trong một số mode.
+`Statement.setFetchSize(F)` gives the driver a **target/hint for how many rows to fetch per trip**, yet **does not require every driver to transmit exactly F rows per TCP packet**. A driver may buffer the entire result, use a server cursor, optimize by bytes, or ignore the hint in certain modes.
 
 ~~~java
 try (Connection con = dataSource.getConnection();
@@ -53,144 +53,144 @@ try (Connection con = dataSource.getConnection();
     try (ResultSet rs = ps.executeQuery()) {
         while (rs.next()) {
             long id = rs.getLong("record_id");
-            // xử lý mỗi row theo contract ứng dụng
+            // process each row per application contract
         }
     }
 }
 ~~~
 
-Đoạn trên minh họa **JDBC thuần**, chưa phải một Spring Batch job. Nó không bảo đảm server-side cursor trên tất cả drivers. Với PostgreSQL, `autoCommit` của connection và cursor settings phải phù hợp; chỉ có `setFetchSize(500)` không đủ.
+The snippet above shows **plain JDBC**, not a Spring Batch job. It does not guarantee server-side cursors across all drivers. With PostgreSQL, connection `autoCommit` and cursor conditions must align; calling `setFetchSize(500)` alone is not enough.
 
-## 3. Phân biệt sáu tham số thường bị nhầm
+## 3. Distinguishing six commonly confused parameters
 
-| Tham số | Đơn vị | Phạm vi tác động | Không bảo đảm |
+| Parameter | Unit | Scope of effect | Does NOT guarantee |
 | --- | --- | --- | --- |
-| **`fetchSize`** | Rows/gợi ý | Driver lấy rows từ `ResultSet` | Số rows một commit |
-| **`chunkSize`** | Items/chunk | Spring Batch chunk transaction/checkpoint | Driver fetch theo đúng chunk |
-| **`pageSize`** | Rows/trang query | Paging reader tạo query/giới hạn page | Driver đệm chính xác pageSize |
-| **JDBC batch write** | SQL parameter sets/đợt | Writer gộp `batchUpdate`/round-trips | Chunk size hoặc fetch size |
-| **`gridSize`** | Logical partitions | Partition mapping/manager dispatch | Active workers = gridSize |
-| **Executor/pool size** | Threads/connections | Mức đồng thời thực và tài nguyên | Worker luôn tiến hành được SQL |
+| **`fetchSize`** | Rows/hint | Driver fetching rows from `ResultSet` | Rows per commit |
+| **`chunkSize`** | Items/chunk | Spring Batch chunk transaction/checkpoint | Driver fetching per exact chunk |
+| **`pageSize`** | Rows/query page | Paging reader query construction/page limit | Driver buffering exact `pageSize` |
+| **JDBC batch write** | SQL parameter sets/batch | Writer grouping `batchUpdate`/round-trips | Chunk size or fetch size |
+| **`gridSize`** | Logical partitions | Partition mapping/manager dispatch | Active workers = `gridSize` |
+| **Executor/pool size** | Threads/connections | Real concurrency and resource capacity | Workers can always make SQL progress |
 
-Ví dụ: `fetchSize=500`, `chunkSize=100`, `gridSize=8`, executor tối đa 4 threads. Khi đã mở 4 worker readers, mỗi driver có thể có buffer gần 500 rows, nhưng worker commit theo từng 100 items; 8 partitions **không** bắt buộc chạy đồng thời. Thứ tự commit các worker StepExecutions cũng có thể đảo.
+Example: `fetchSize=500`, `chunkSize=100`, `gridSize=8`, executor max 4 threads. Once 4 worker readers open, each driver may buffer around 500 rows while workers commit every 100 items; the 8 partitions do **not** necessarily run simultaneously. Commit order across worker `StepExecution`s may also interleave.
 
-**Một lỗi phổ biến:** tăng `fetchSize` rồi dự đoán số commits giảm. Số commits chủ yếu liên quan `chunkSize` và xử lý skip/retry/transaction policy, không phải fetch hint.
+**Common mistake:** raising `fetchSize` and expecting commit counts to drop. Commit count depends primarily on `chunkSize` and skip/retry/transaction policies, not the fetch hint.
 
-## 4. Tại sao fetch size có thể cải thiện throughput?
+## 4. Why can fetch size improve throughput?
 
-Giả sử database lưu 2 triệu rows cho một cursor. Nếu driver **thực sự dùng fetch size làm số rows mỗi fetch group**, số nhóm lý tưởng:
+Suppose a database holds 2 million rows for a cursor. If the driver **actually uses fetch size as the row count per fetch group**, the ideal number of groups is:
 
 \[
 K(F)=\left\lceil\frac{N}{F}\right\rceil
 \]
 
-Với `N=2.000.000`:
+With `N=2,000,000`:
 
-| Fetch size F | Số fetch groups lý tưởng | Nhận xét |
+| Fetch size F | Ideal fetch groups | Notes |
 | ---: | ---: | --- |
-| 50 | 40.000 | Nhiều lần lấy dữ liệu nhỏ |
-| 100 | 20.000 | Giảm một nửa số nhóm so F=50 |
-| 500 | 4.000 | Có thể che network RTT tốt hơn |
-| 2.000 | 1.000 | Giảm thêm overhead |
-| 10.000 | 200 | Lợi ích giảm dần, buffer lớn |
+| 50 | 40,000 | Many tiny data fetches |
+| 100 | 20,000 | Cuts group count in half vs. F=50 |
+| 500 | 4,000 | Better hides network RTT |
+| 2,000 | 1,000 | Further reduces overhead |
+| 10,000 | 200 | Diminishing returns, larger buffers |
 
-Nếu mỗi round-trip có overhead độc lập 2 ms (giả định thuần lý tưởng) thì `40.000 × 2ms = 80s` cho F=50, còn `1.000 × 2ms = 2s` cho F=2000. **Không được hiểu đây là elapsed thực tế hoặc bảo đảm 78s speedup**: protocol pipelining, cursor mode, bandwidth, serialization, CPU, row mapping, DB query plan, transmission bytes và transaction scheduling đều ảnh hưởng. Một driver fetch toàn bộ rows ngay từ đầu thì `K(F)` không mô tả network behavior.
+If each round-trip had an independent 2 ms overhead (purely idealized assumption), `40,000 × 2ms = 80s` for F=50 versus `1,000 × 2ms = 2s` for F=2000. **Do not read this as real elapsed time or a guaranteed 78s speedup**: protocol pipelining, cursor modes, bandwidth, serialization, CPU, row mapping, DB query plans, transmitted bytes, and transaction scheduling all affect runtime. If a driver fetches the entire result set upfront, `K(F)` does not describe network behavior at all.
 
-**Bài học:** fetch size nhỏ có thể lãng phí round-trips khi network RTT đáng kể; fetch size lớn hơn có thể amortize fixed overhead, nhưng không thể vượt giới hạn CPU, bandwidth, disk hay business writer.
+**Lesson:** small fetch sizes waste round-trips when network RTT is significant; larger fetch sizes amortize fixed overhead, yet cannot bypass CPU, bandwidth, disk, or business writer bottlenecks.
 
-## 5. Tại sao fetch size lớn lại có chi phí?
+## 5. Why does a large fetch size carry costs?
 
-- **Driver/client memory:** nhiều rows/column values cùng được đệm, cộng overhead Java objects/bytes và khả năng copy.
-- **Time-to-first-row:** nếu driver đợi đủ block lớn hoặc truy vấn/sort tốn thời gian, row đầu có thể xuất hiện trễ hơn; cách hoạt động cụ thể phụ thuộc driver.
-- **Network burst:** mỗi lần fetch có thể truyền nhiều bytes, gây spikes hoặc backpressure.
-- **Long-running cursor/transaction:** reader cursor sống lâu giữ connection, snapshot và server resources, bất kể fetch block size.
-- **GC:** nhiều objects tạo/giữ trong heap; tail GC pause có thể tăng.
-- **Partition multiplication:** F lớn × nhiều active readers làm tổng memory/connection pressure tăng.
-- **Workload skew:** một số rows 2 KiB, một số 2 MiB; chỉ đếm rows không đủ dự báo memory.
+- **Driver/client memory:** more rows/column values buffered together, plus Java object/byte overhead and potential copies.
+- **Time-to-first-row:** if the driver waits for a large block or the query/sort takes time, the first row may arrive later; exact behavior is driver-dependent.
+- **Network bursts:** each fetch transmits more bytes, creating traffic spikes or backpressure.
+- **Long-running cursors/transactions:** a long-lived reader cursor holds connections, snapshots, and server resources regardless of fetch block size.
+- **GC:** more objects allocated/retained on the heap; tail GC pauses may climb.
+- **Partition multiplication:** large F × many active readers multiplies total memory and connection pressure.
+- **Workload skew:** some rows are 2 KiB while others are 2 MiB; counting rows alone fails to predict memory.
 
-**Không kết luận “fetchSize=10000 thì JVM giữ đúng 10.000 records”**. Nó là hint; driver có thể sử dụng internal buffers, conversion copies hoặc server cursor với behavior khác. Muốn biết thực sự phải đo heap, allocation, resultset traffic và driver fetch events.
+**Never conclude "fetchSize=10000 means the JVM holds exactly 10,000 records."** It is a hint; drivers may use internal buffers, conversion copies, or server cursors with different behavior. Measure heap, allocations, result-set traffic, and driver fetch events to know for sure.
 
-## 6. Ước lượng sơ bộ ngân sách bộ nhớ
+## 6. Rough memory budget estimation
 
-Một ước lượng thô:
+A coarse estimate:
 
 \[
 M_{\text{driver-buffers}} \approx
 W_{\text{active-readers}} \times F \times B_{\text{row}}
 \]
 
-Với 8 readers đồng thời, F=2.000, kích thước dữ liệu serialized trung bình 1 KiB:
+With 8 concurrent readers, F=2,000, and average serialized row size 1 KiB:
 
 \[
-8 \times 2.000 \times 1\text{ KiB} \approx 15{,}6\text{ MiB}
+8 \times 2,000 \times 1\text{ KiB} \approx 15.6\text{ MiB}
 \]
 
-Đây **không phải tổng heap cần thiết**: cộng Java object/driver overhead, column decoding, item buffering, `ItemProcessor` objects, writer chunk buffer, JDBC write batch, metadata, GC headroom và các connection/network buffers. Nếu rows có JSON/blob kích thước lớn, giới hạn memory theo `row bytes p95/p99` thay vì mean.
+This is **not the total heap required**: add Java object/driver overhead, column decoding, item buffering, `ItemProcessor` objects, writer chunk buffers, JDBC write batches, metadata, GC headroom, and connection/network buffers. If rows carry large JSON/blobs, budget memory using `row bytes p95/p99` rather than the mean.
 
-**Khi gridSize tăng nhưng worker threads giữ nguyên**, số active readers có thể không tăng; khi tăng cả pool hoặc remote nodes, tổng memory across workers tăng. Chỉ benchmark F cùng lúc với worker count trong pha đa biến đã lên kế hoạch, không gán toàn bộ chênh lệch cho fetch size.
+**When `gridSize` grows while worker threads stay fixed**, active readers may stay constant; when scaling pools or remote nodes too, aggregate memory across workers rises. Only benchmark F alongside worker count in a planned multi-variable phase rather than blaming or crediting fetch size for everything.
 
-## 7. Đọc cursor khác đọc paging
+## 7. Cursor reading differs from paging reading
 
-Spring Batch cung cấp các kiểu database reader thường gặp:
+Spring Batch provides common database reader types:
 
-| Reader | Cách đọc | Vai trò fetchSize | Liên hệ với restart |
+| Reader | Reading mechanism | Role of `fetchSize` | Restart relationship |
 | --- | --- | --- | --- |
-| `JdbcCursorItemReader` | Một `ResultSet` được duyệt tuần tự qua cursor | Hint cho JDBC statement khi lấy rows | Lưu vị trí/read count theo `ExecutionContext` |
-| `JdbcPagingItemReader` | Nhiều SQL queries theo trang, có sort key | Có thể chỉ ảnh hưởng việc driver lấy rows **trong từng page**, tùy version/driver | Restart cần stable sort key và source snapshot |
-| `JpaPagingItemReader` | ORM query theo pages | Khác JDBC direct fetch hint; phụ thuộc JPA provider | Paging/EntityManager lifecycle riêng |
-| File reader | Đọc stream/file | **Không có JDBC fetchSize** | File position/resource identity |
-| Remote API reader | Gọi HTTP/SDK | API page/batch size riêng | Token/cursor/ETag, không phải JDBC `Statement` |
+| `JdbcCursorItemReader` | Single `ResultSet` traversed sequentially via cursor | Hint to JDBC statement when fetching rows | Stores position/read count in `ExecutionContext` |
+| `JdbcPagingItemReader` | Multiple paged SQL queries with sort key | May only affect driver row fetching **within each page**, depending on version/driver | Restart requires stable sort keys and source snapshot |
+| `JpaPagingItemReader` | Paged ORM queries | Distinct from raw JDBC fetch hint; depends on JPA provider | Dedicated paging/`EntityManager` lifecycle |
+| File reader | Stream/file reading | **No JDBC `fetchSize`** | File position/resource identity |
+| Remote API reader | HTTP/SDK calls | Dedicated API page/batch size | Token/cursor/ETag, not JDBC `Statement` |
 
-**Quan trọng:** nếu sử dụng `JdbcPagingItemReader` với `pageSize=200`, một `fetchSize=2000` (nếu reader/builder/version cho cấu hình) **không làm một SQL page query trả 2.000 rows**. Page query vẫn do paging provider/SQL quyết định; fetch hint có thể ít hoặc không có tác dụng khi mỗi page đã nhỏ.
+**Important:** when using `JdbcPagingItemReader` with `pageSize=200`, setting `fetchSize=2000` (where supported by reader/builder/version) **does not make one SQL page query return 2,000 rows**. Page queries are still governed by the paging provider/SQL; fetch hints have little or no effect when each page is already small.
 
-## 8. Cursor: read()/next() liên tục, commit theo chunk
+## 8. Cursor: continuous read()/next(), chunked commits
 
 ~~~text
 Open reader / execute SELECT
-    ├─ driver fetch một nhóm rows
-    ├─ reader.read() trả item 1
-    ├─ reader.read() trả item 2
+    ├─ driver fetches a batch of rows
+    ├─ reader.read() returns item 1
+    ├─ reader.read() returns item 2
     ├─ ...
     ├─ chunk(200) -> writer / transaction commit
-    ├─ reader đọc tiếp từ ResultSet còn mở
-    └─ cursor close khi step hoàn tất/được cleanup
+    ├─ reader continues from the still-open ResultSet
+    └─ cursor closes on step completion/cleanup
 ~~~
 
-Trong Spring Batch `JdbcCursorItemReader`, reader thông thường giữ cursor trong lifecycle của StepExecution; vòng đời cursor connection có thể **khác** transaction connection dùng để commit từng chunk. Không mặc định mỗi chunk commit sẽ đóng cursor, cũng không mặc định chunk transaction đang active đủ làm PostgreSQL cursor hoạt động ở server mode.
+In Spring Batch's `JdbcCursorItemReader`, the reader normally keeps its cursor open for the `StepExecution` lifecycle; the cursor connection lifecycle may **differ** from the transaction connection committing each chunk. Never assume every chunk commit closes the cursor, nor assume an active chunk transaction automatically enables PostgreSQL server-side cursor mode.
 
-**Khi tách cursor connection và business transaction**, phải tính connection occupancy và nguồn consistency. Khi dùng `useSharedExtendedConnection`/`ExtendedConnectionDataSourceProxy`, semantics giữ cursor qua commit, holdability và driver behavior phải được kiểm tra kỹ; không bật flag chỉ để tăng throughput.
+**When separating the cursor connection from business transactions**, account for connection occupancy and snapshot consistency. When using `useSharedExtendedConnection`/`ExtendedConnectionDataSourceProxy`, thoroughly verify cursor retention across commits, holdability, and driver behavior; never flip flags blindly just for throughput.
 
-## 9. PostgreSQL: fetch size phụ thuộc cursor mode
+## 9. PostgreSQL: fetch size depends on cursor mode
 
-Với **PostgreSQL JDBC driver (pgjdbc)**, driver có thể dùng server-side cursor/portal để fetch từng nhóm rows **khi thỏa các điều kiện phù hợp**. Các điểm cần kiểm:
+With the **PostgreSQL JDBC driver (pgjdbc)**, the driver can use a server-side cursor/portal to fetch row blocks **when proper conditions are met**. Verify:
 
-1. `Statement/PreparedStatement.setFetchSize(F)` với **F dương**.
-2. Connection đang **không ở auto-commit mode** cho cơ chế cursor fetch phù hợp (cùng với transaction lifecycle hợp lệ).
-3. Statement/resultset type/holdability, query shape và driver behavior đáp ứng điều kiện; cấu hình đặc biệt có thể làm driver chọn materialize toàn bộ.
-4. Transaction vẫn được quản lý/đóng đúng, không giữ transaction/snapshot lâu vô ý.
-5. Benchmark xác nhận **driver đang fetch nhiều nhóm** bằng evidence (driver logs/test instrumentation, network behavior và heap), chứ không chỉ xem `getFetchSize()` trả giá trị mong muốn.
+1. `Statement/PreparedStatement.setFetchSize(F)` with **positive F**.
+2. The connection is **not in auto-commit mode** for the corresponding cursor fetch mechanism (with a valid transaction lifecycle).
+3. Statement/result-set type/holdability, query shape, and driver behavior meet requirements; certain settings cause the driver to materialize the entire result.
+4. Transactions are still managed/closed cleanly without inadvertently holding long-lived transactions/snapshots.
+5. Benchmarks verify **the driver is actually fetching in batches** via evidence (driver logs/test instrumentation, network patterns, and heap), rather than just checking `getFetchSize()`.
 
-**Cạm bẫy:** ứng dụng gọi `setFetchSize(500)` nhưng connection vẫn `autoCommit=true`; driver có thể lấy toàn bộ kết quả vì không dùng server cursor như kỳ vọng. Thay fetchSize từ 500 lên 2000 trong tình huống này có thể **không tạo khác biệt đáng kể**.
+**Trap:** an app calls `setFetchSize(500)` while the connection remains `autoCommit=true`; the driver may fetch the entire result at once instead of using a server cursor. Changing `fetchSize` from 500 to 2000 in this case may **make no noticeable difference**.
 
-**Không khuyên đặt global Hikari `autoCommit=false` một cách mù quáng**: điều đó thay đổi transaction semantics cho những consumers khác. Trước tiên kiểm connection mà **reader thực sự mở**, cách Spring Batch quản lý cursor/step transaction, driver version và kiến trúc datasource/transaction; chọn chiến lược phù hợp và test commit/rollback/restart.
+**Never blindly set global Hikari `autoCommit=false`**: that alters transaction semantics for every other consumer. First inspect the connection that the **reader actually opens**, how Spring Batch manages cursor/step transactions, driver version, and datasource/transaction architecture; choose a fitting strategy and test commit/rollback/restart.
 
-## 10. MySQL, Oracle, SQL Server: không áp một quy tắc chung
+## 10. MySQL, Oracle, SQL Server: do not apply one universal rule
 
-| Hệ/driver | Điều cần hiểu khi tuning | Kiểm tra thực tế |
+| Engine/driver | What to understand when tuning | Practical verification |
 | --- | --- | --- |
-| **PostgreSQL pgjdbc** | Positive fetch size + điều kiện cursor/transaction | Có server cursor? autoCommit connection lúc reader mở? |
-| **MySQL Connector/J** | Có các chế độ streaming/cursor fetching khác nhau; với cursor fetching thường cần cấu hình như `useCursorFetch`, server prepared statements và fetch size dương theo driver version | Cấu hình effective URL/driver, heap và network; không mặc định auto-streaming |
-| **Oracle JDBC** | Row prefetch/fetch-size behavior phụ thuộc driver, column types, query/resultset và defaults | Driver tracing, per-query latency, memory |
-| **Microsoft SQL Server JDBC** | Adaptive buffering/response buffering và fetch size semantics riêng | Client buffer/driver settings, server and client metrics |
-| **JPA/Hibernate** | EntityManager/persistence context/ORM fetch strategy tham gia | Không nhầm JDBC fetch size với association fetch/join batching |
+| **PostgreSQL pgjdbc** | Positive fetch size + cursor/transaction conditions | Is a server cursor active? Connection `autoCommit` when reader opens? |
+| **MySQL Connector/J** | Has distinct streaming/cursor modes; cursor fetching usually requires settings like `useCursorFetch`, server prepared statements, and positive fetch size per driver version | Effective URL/driver flags, heap, and network; do not assume auto-streaming |
+| **Oracle JDBC** | Row prefetch/fetch-size behavior depends on driver, column types, query/resultset, and defaults | Driver tracing, per-query latency, memory |
+| **Microsoft SQL Server JDBC** | Dedicated adaptive buffering/response buffering and fetch-size semantics | Client buffer/driver settings, server and client metrics |
+| **JPA/Hibernate** | `EntityManager`/persistence context/ORM fetch strategies participate | Do not confuse JDBC fetch size with association fetch/join batching |
 
-**MySQL đặc biệt:** một số driver/version có kỹ thuật streaming cũ dùng fetchSize đặc biệt như `Integer.MIN_VALUE`, khác cursor-based fetching. **Không copy mẹo này sang PostgreSQL, Oracle, Spring Batch builder hoặc production mà không đọc đúng driver behavior.** Nó có thể giữ connection/resultset occupied và gây ràng buộc khi thực thi thêm statements.
+**MySQL note:** some driver versions support an older streaming technique using special fetchSize values like `Integer.MIN_VALUE`, distinct from cursor-based fetching. **Never copy this trick to PostgreSQL, Oracle, Spring Batch builders, or production without verifying exact driver behavior.** It can tie up connections/result sets and restrict executing additional statements.
 
-**Không dùng sự thành công trên H2 để kết luận fetchSize=500 tối ưu cho PostgreSQL.** H2 là lựa chọn cho unit correctness; benchmark I/O/cursor phải dùng DB/driver sát production, chẳng hạn PostgreSQL Testcontainers cho integration và môi trường staging có network/IO thực tế cho performance.
+**Never use success on H2 to conclude `fetchSize=500` is optimal for PostgreSQL.** H2 is for unit correctness; I/O and cursor benchmarks must use production-like DBs/drivers, such as PostgreSQL Testcontainers for integration and staging with real network/I/O for performance.
 
-## 11. Spring Batch 5.x: cấu hình JdbcCursorItemReader
+## 11. Spring Batch 5.x: configuring JdbcCursorItemReader
 
-Ví dụ một reader lấy `fetchSize` từ cấu hình ứng dụng và range từ `ExecutionContext` của **worker StepExecution**:
+Example reader pulling `fetchSize` from app configuration and range bounds from the **worker `StepExecution`'s `ExecutionContext`**:
 
 ~~~java
 import java.math.BigDecimal;
@@ -247,17 +247,17 @@ JdbcCursorItemReader<StagedPayment> stagedPaymentReader(
 }
 ~~~
 
-**Ý nghĩa:**
+**Meaning:**
 
-- `.fetchSize(fetchSize)` truyền fetch hint tới JDBC cursor reader; nó **không đổi số items/chunk**.
-- `.name(...)` quan trọng khi lưu ItemStream state; với nhiều reader instances cùng ExecutionContext, tên phải tránh trùng không mong muốn.
-- `@StepScope` cho worker reader riêng khi chạy partitioning; không dùng một singleton cursor reader mutable trên nhiều worker threads.
-- `batchKey/sourceVersion` xác định snapshot cần đọc; `startInclusive/endExclusive` là hai cận **nửa mở**. Partitioner phải đưa cả bốn giá trị vào worker ExecutionContext.
-- `ORDER BY record_id` chỉ đáng tin cho checkpoint nếu record_id unique trong phạm vi `(batch_key,source_version)`, nguồn bất biến, và reader/driver hỗ trợ restart đúng.
+- `.fetchSize(fetchSize)` passes the fetch hint to the JDBC cursor reader; it **does not change items/chunk**.
+- `.name(...)` matters for `ItemStream` state keys; when multiple readers share an `ExecutionContext`, names must avoid accidental collisions.
+- `@StepScope` gives each partition worker its own reader; never share one mutable singleton cursor reader across worker threads.
+- `batchKey/sourceVersion` pin the source snapshot; `startInclusive/endExclusive` are **half-open** bounds. The partitioner must populate all four values in each worker's `ExecutionContext`.
+- `ORDER BY record_id` is reliable for checkpoints only if `record_id` is unique within `(batch_key,source_version)`, the source is immutable, and the reader/driver supports clean restarts.
 
-**Mã cần ghép với application thực:** bảng `staged_settlement` (mục 23), `Partitioner`, `DataSource`, imports, domain transform, transaction manager và JobRepository là phần còn lại của project. Đây là ví dụ Spring Batch 5.x, không khẳng định mọi legacy builder/version có cùng chữ ký phương thức.
+**Wiring into a real application:** the `staged_settlement` table (Section 23), `Partitioner`, `DataSource`, imports, domain transforms, transaction manager, and `JobRepository` belong to the rest of the project. This targets Spring Batch 5.x and does not imply every legacy builder/version shares identical signatures.
 
-## 12. Đặt fetchSize trong cấu hình, không hardcode khi sweep
+## 12. Externalize fetchSize in config rather than hardcoding during sweeps
 
 ~~~yaml
 app:
@@ -266,24 +266,24 @@ app:
       fetch-size: 500
       chunk-size: 200
 
-# Những thuộc tính dưới đây là application-defined,
-# không phải tên property Spring Batch tự nhận ở mọi phiên bản.
+# The properties below are application-defined,
+# not Spring Batch built-in property names across every version.
 ~~~
 
-Chọn một dải thử rõ ràng:
+Choose an explicit test sweep:
 
 ~~~text
 fetchSize ∈ {50, 100, 500, 2000, 5000, 10000}
-chunkSize = 200, cố định ở pha benchmark fetch.
-gridSize  = 4, cố định ở pha đầu.
-executor  = 4 active workers, cố định ở pha đầu.
+chunkSize = 200, fixed during the fetch benchmark phase.
+gridSize  = 4, fixed in phase 1.
+executor  = 4 active workers, fixed in phase 1.
 ~~~
 
-Trong thí nghiệm **cô lập fetch size**, thay một biến `fetchSize` nhưng giữ SQL, index, dataset, network RTT, JDBC driver, reader implementation, step retry policy và pool sizing giống nhau. Nếu đổi cả `chunkSize` từ 200 lên 2000, hiệu quả của giảm commit overhead sẽ bị nhầm là do fetch size.
+In an **isolated fetch-size experiment**, vary only `fetchSize` while holding SQL, indexes, dataset, network RTT, JDBC driver, reader implementation, step retry policy, and pool sizing constant. If you also change `chunkSize` from 200 to 2000, gains from reduced commit overhead get misattributed to fetch size.
 
-**Không nhất thiết thử mọi giá trị trên production**; dải này là điểm bắt đầu cho benchmark nhỏ/staging. Có thể dùng tìm kiếm thưa rồi tinh chỉnh quanh vùng đạt SLO để giảm chi phí thử nghiệm.
+**You do not need to test every value in production**; this range is a starting sweep for small/staging benchmarks. You can use sparse search followed by refinement around the SLA-compliant region to cut test cost.
 
-## 13. Một worker Step có chunkSize độc lập
+## 13. A worker Step with an independent chunkSize
 
 ~~~java
 @Bean
@@ -305,16 +305,16 @@ Step importWorkerStep(
 }
 ~~~
 
-Với `fetchSize=500` và `chunkSize=200`, driver **có thể** fetch trước vài trăm rows và worker commit mỗi 200 items. Với `fetchSize=50`, một chunk 200 items **có thể** trải qua nhiều fetch groups. Đây chỉ là hình dung nếu driver thực sự dùng fetch-size buffering; không được suy số network trips chính xác từ tỉ lệ `chunkSize/fetchSize`.
+With `fetchSize=500` and `chunkSize=200`, the driver **may** prefetch several hundred rows while the worker commits every 200 items. With `fetchSize=50`, a 200-item chunk **may** span multiple fetch groups. This is purely a mental model when fetch-size buffering is active; never deduce exact network round-trips from `chunkSize/fetchSize`.
 
-**Transaction boundary:** `ItemWriter.write` được gọi trong chunk transaction nhưng lời gọi trả về chưa nhất thiết có DB commit; đếm business effects phải dựa vào transaction outcome/ledger/reconciliation. Reader cursor connection có thể độc lập khỏi chunk transaction và tiếp tục giữ result set khi một chunk rollback.
+**Transaction boundary:** `ItemWriter.write` executes within the chunk transaction, yet returning from `write` does not guarantee DB commit yet; count business effects from transaction outcomes/ledgers/reconciliation. The reader cursor connection may remain independent of chunk transactions and keep holding its result set if a chunk rolls back.
 
-## 14. JdbcPagingItemReader: phân biệt pageSize và fetchSize
+## 14. JdbcPagingItemReader: distinguishing pageSize and fetchSize
 
-Một paging reader thường tạo nhiều SQL queries với `LIMIT`/keyset semantics theo `PagingQueryProvider`. Hai knobs:
+A paging reader emits multiple SQL queries with `LIMIT`/keyset semantics via a `PagingQueryProvider`. Two knobs exist:
 
-- `pageSize`: số rows mà **mỗi trang truy vấn** yêu cầu theo provider.
-- `fetchSize`: nếu API/driver hỗ trợ, hint cho cách JDBC fetch rows **bên trong kết quả trang đó**.
+- `pageSize`: how many rows **each page query** requests from the provider.
+- `fetchSize`: where supported by API/driver, a hint for how JDBC fetches rows **within that page's result set**.
 
 ~~~text
 JdbcPagingItemReader(pageSize=250)
@@ -322,10 +322,10 @@ JdbcPagingItemReader(pageSize=250)
    Query page 2: max ~250 rows
    Query page 3: max ~250 rows
 
-fetchSize=2000 không biến page 1 thành 2000 rows.
+fetchSize=2000 does not turn page 1 into 2000 rows.
 ~~~
 
-Đây là mẫu cấu hình Spring Batch 5.x theo query provider:
+Spring Batch 5.x configuration pattern with a query provider:
 
 ~~~java
 @Bean
@@ -349,24 +349,24 @@ JdbcPagingItemReader<StagedPayment> pagingReader(
 }
 ~~~
 
-**Chưa đầy đủ:** `PagingQueryProvider` phải được cấu hình `SELECT/FROM/WHERE` và **unique sort key**, cộng các query parameters cho `batchKey`/range/snapshot. Không lấy example thiếu provider rồi dùng như production reader. `JdbcPagingItemReader` không nên được coi là “cursor reader nhưng fetch size bằng page size”.
+**Incomplete snippet:** `PagingQueryProvider` must configure `SELECT/FROM/WHERE`, a **unique sort key**, and query parameters for `batchKey`/range/snapshot. Never deploy an example missing a provider as a production reader. Do not treat `JdbcPagingItemReader` as "a cursor reader whose fetch size equals `pageSize`."
 
-**Khi benchmark paging:** nên ưu tiên sweep `pageSize` trong một pha riêng, đo SQL query count/plan và memory; chỉ thử driver fetch size nếu API/version/provider có đường cấu hình thực và instrumentation chứng minh nó có ảnh hưởng.
+**When benchmarking paging:** sweep `pageSize` first in its own phase, measuring SQL query counts/plans and memory; only test driver fetch size if the API/version/provider exposes it and instrumentation confirms an actual effect.
 
-## 15. Quan hệ fetch size – page size – chunk size qua ví dụ
+## 15. Relationship among fetch size, page size, and chunk size by example
 
-| Cấu hình | Tác động đáng kể | Rủi ro |
+| Configuration | Primary significant effect | Risk |
 | --- | --- | --- |
-| Cursor F=50, chunk=200 | Nhiều fetch groups nhỏ nếu driver streaming | Round-trips/latency |
-| Cursor F=500, chunk=200 | Có thể đệm dữ liệu của nhiều chunks | Memory/connection cursor |
-| Cursor F=5000, chunk=200 | Ít fetch groups hơn nếu supported | Memory/GC, time-to-first |
-| Paging page=100, chunk=200 | Một chunk có thể đọc qua nhiều pages | SQL query overhead |
-| Paging page=1000, chunk=200 | Một page có thể nuôi vài chunks | Buffer/page memory |
-| Paging page=1000, fetch=50 | Driver có thể fetch nhiều nhóm trong mỗi page | Tùy provider/driver |
+| Cursor F=50, chunk=200 | Many small fetch groups if driver streams | Round-trips/latency |
+| Cursor F=500, chunk=200 | Can buffer data spanning multiple chunks | Memory/cursor connection |
+| Cursor F=5000, chunk=200 | Fewer fetch groups if supported | Memory/GC, time-to-first-row |
+| Paging page=100, chunk=200 | One chunk may span multiple pages | SQL query overhead |
+| Paging page=1000, chunk=200 | One page can feed several chunks | Buffer/page memory |
+| Paging page=1000, fetch=50 | Driver may fetch multiple groups within each page | Provider/driver dependent |
 
-**Sai lầm cần tránh:** cố đặt cả ba bằng `1000` chỉ để “đồng bộ kích thước”. Mỗi con số phục vụ một **tầng khác nhau**; giá trị phù hợp có thể khác hoàn toàn nếu data row sizes/RTT/DB CPU/transaction cost khác nhau.
+**Mistake to avoid:** setting all three to `1000` just to "synchronize sizes." Each number serves a **different layer**; optimal values can differ dramatically depending on row size, RTT, DB CPU, and transaction cost.
 
-## 16. Partitions nhân số active cursors
+## 16. Partitions multiply active cursors
 
 Spring Batch local partitioning:
 
@@ -384,11 +384,11 @@ flowchart TD
     DB --> CP["Connection pool + DB server resources"]
 ~~~
 
-Với `gridSize=8`, executor tối đa 4, **tối đa khoảng bốn StepExecutions active ở một thời điểm** trong mô hình local này; các partitions còn lại có thể chờ. Nếu tăng executor lên 8, tổng driver buffering và số server cursors/connections cũng có thể tăng.
+With `gridSize=8` and executor max 4, **at most roughly four `StepExecution`s run concurrently** in this local model; remaining partitions wait. Raising executor threads to 8 increases total driver buffering and active server cursors/connections accordingly.
 
-**Benchmark fetch size một cách công bằng:** giữ active workers không đổi trong pha đầu. Chỉ sau khi tìm dải F phù hợp với một worker mới kiểm `F × workers`, vì giới hạn tốt nhất với W=1 có thể tạo memory/DB pressure khi W=16.
+**Benchmark fetch size fairly:** hold active workers constant in phase 1. Only after narrowing candidate F on one worker should you test `F × workers`, because an F that works fine at W=1 can trigger memory or DB pool exhaustion at W=16.
 
-## 17. Cấu hình executor và grid chỉ minh họa
+## 17. Illustrative executor and grid configuration
 
 ~~~java
 @Bean
@@ -415,106 +415,106 @@ TaskExecutorPartitionHandler partitionHandler(
 }
 ~~~
 
-**Lưu ý:** `gridSize` là hint số partitions gửi tới `Partitioner`, không tự tăng max threads. Nếu mỗi worker giữ một cursor connection, có thể thiếu connection khi DB pool quá nhỏ; nếu writer/JobRepository sử dụng datasource riêng, phải tính **tất cả các pools**. Không có một công thức `Hikari.maximumPoolSize=gridSize` đúng mọi dự án.
+**Note:** `gridSize` is a partition-count hint passed to `Partitioner`; it does not raise max threads. If each worker holds a cursor connection, too small a DB pool causes starvation; if writers/`JobRepository` use separate datasources, budget **every pool**. There is no universal `Hikari.maximumPoolSize=gridSize` formula.
 
-## 18. Server cursor giữ tài nguyên tới khi nào?
+## 18. How long do server cursors hold resources?
 
-Đọc kiểu cursor thường có lifecycle dài:
+Cursor reading typically has a long lifecycle:
 
 ~~~text
 StepExecution start
     → reader.open()
-    → connection / statement / resultset được mở
-    → reader.read() lặp trong nhiều chunk transactions
-    → worker kết thúc hoặc lỗi
+    → connection / statement / resultset opened
+    → reader.read() loops across many chunk transactions
+    → worker finishes or errors
     → reader.close() / cleanup
 ~~~
 
-Hệ quả vận hành có thể gồm:
+Operational consequences can include:
 
-- Connection bị giữ lâu hơn thời gian một chunk commit.
-- Server cursor/portal/transaction snapshot có lifetime liên quan tới reader và driver.
-- Một query `ORDER BY` lớn có thể cần sort và tạm dùng disk, bất kể fetchSize.
-- Nếu worker bị pause do CPU/DB writer, reader cursor vẫn có thể chiếm connection mà không fetch gì.
-- Khi manager chạy nhiều partitions, các worker readers có thể giữ nhiều connections đồng thời.
+- Connections held far longer than a single chunk commit.
+- Server cursors/portals/transaction snapshots tied to reader and driver lifetimes.
+- Large `ORDER BY` queries requiring sorts and temp disk spill regardless of `fetchSize`.
+- If a worker stalls on CPU or DB writes, the reader cursor still occupies its connection while fetching nothing.
+- With many partitions, worker readers hold many connections simultaneously.
 
-**Đừng điều chỉnh fetchSize để “giải phóng connection sớm”**: fetchSize chỉ tác động fetching; kết thúc connection/cursor sớm phải thay reader lifecycle/architecture (paging, sharding, ngắn transaction, pre-materialized snapshot) nếu cần.
+**Do not tune `fetchSize` hoping to "release connections early"**: `fetchSize` only alters fetching; freeing connections/cursors sooner requires changing reader lifecycle/architecture (paging, sharding, shorter transactions, pre-materialized snapshots) when needed.
 
-## 19. Đọc dữ liệu lớn: SELECT columns/row mapping cũng rất quan trọng
+## 19. Reading large rows: SELECT columns and row mapping matter too
 
-Một SELECT kiểu:
+A `SELECT` such as:
 
 ~~~sql
 SELECT * FROM huge_payment_staging
 WHERE batch_key = :batchKey;
 ~~~
 
-có thể mang theo **JSON/BLOB/TEXT rất lớn** dù processor chỉ cần ID và amount. Fetch size 500 trên rows 50 KiB đệm dữ liệu khác hẳn 500 rows 300 B.
+can pull **massive JSON/BLOB/TEXT columns** even when the processor only needs ID and amount. Fetching 500 rows of 50 KiB behaves completely differently from 500 rows of 300 B.
 
-**Nên:**
+**Recommendations:**
 
-1. Chỉ `SELECT` columns thực sự cần cho business transformation.
-2. Dùng indexed predicate theo `batchKey`, range và stable sort key.
-3. Nếu LOBs lớn, cân nhắc fetch tách hoặc API streaming phù hợp, đo row size và JDBC driver handling.
-4. Profile `RowMapper`: parsing JSON/BigDecimal/date conversion có thể chiếm CPU dù network không nghẽn.
-5. Đo kích thước row p50/p95/p99, tránh giả định mọi row bằng kích thước trung bình.
-6. Với phân vùng sparse/skewed, đo actual rows/partition, không chỉ range width.
+1. `SELECT` only the columns actually needed for business transformation.
+2. Use indexed predicates on `batchKey`, range bounds, and stable sort keys.
+3. For huge LOBs, consider split fetches or streaming APIs; measure row sizes and JDBC driver handling.
+4. Profile `RowMapper`: JSON parsing, `BigDecimal`, or date conversions can burn CPU even when the network is uncongested.
+5. Measure p50/p95/p99 row sizes rather than assuming every row matches the average.
+6. With sparse/skewed partitions, measure actual rows/partition, not just key-range width.
 
-**Fetch size không sửa được SQL query plan tệ.** Nếu database đang full-scan/sort hàng triệu rows vì thiếu index đúng, thay F từ 200 sang 2000 không chữa nguyên nhân.
+**Fetch size cannot fix a bad SQL query plan.** If the database full-scans or sorts millions of rows due to a missing index, raising F from 200 to 2000 will not cure the root cause.
 
-## 20. Snapshot consistency khi cursor chạy lâu
+## 20. Snapshot consistency during long-running cursors
 
-Một reader chỉ có thể restart/chạy song song đáng tin khi source identity ổn định. Những vấn đề thường gặp:
+A reader can only restart and parallelize reliably when source identity is stable. Common hazards:
 
-- Input rows bị insert/update/delete khi worker đang đọc.
-- Trong READ COMMITTED, hai queries/pages có thể nhìn những trạng thái khác nhau nếu source mutable.
-- Cursor và paging có snapshot semantics khác nhau tùy DB isolation, transaction và reader lifecycle.
-- Tăng F không biến một nguồn đang thay đổi thành immutable snapshot.
-- Retry sau rollback có thể xử lý lại cùng row; writer phải idempotent.
+- Input rows inserted, updated, or deleted while workers read.
+- Under `READ COMMITTED`, two queries/pages can observe different states on a mutable source.
+- Cursors and paging have distinct snapshot semantics depending on DB isolation, transactions, and reader lifecycles.
+- Raising F does not turn a mutating table into an immutable snapshot.
+- Retries after rollback can reprocess the same row; writers must be idempotent.
 
-**Ví dụ:** recordId 101 bị xóa và một recordId 102 mới thêm trong lúc paging. Nếu reader dùng offset-based pagination mà không có stable snapshot, dữ liệu có thể bị dịch vị trí và tạo **skip/duplicate**. Đây không phải lỗi do fetchSize, nhưng benchmark fetch trên nguồn mutable sẽ không thể so sánh công bằng.
+**Example:** `recordId` 101 is deleted and a new `recordId` 102 is inserted during paging. If a reader uses offset pagination without a stable snapshot, rows shift and cause **skips or duplicates**. This is not a `fetchSize` bug, yet benchmarking fetch on a mutable source ruins comparability.
 
-**Phương án:** snapshot staging table/file/object manifest bất biến kèm version, stable sort key, partition bounds cố định và business reconciliation. Với PostgreSQL có thể lựa chọn transaction/snapshot thích hợp nhưng phải cân nhắc long-lived snapshots/connection pressure; đừng tăng transaction lifetime vô hạn chỉ để dễ benchmark.
+**Solution:** immutable staging tables/files/object manifests with versions, stable sort keys, fixed partition bounds, and business reconciliation. On PostgreSQL, appropriate transaction/snapshot isolation is an option, weighed against long-lived snapshot/connection pressure—never extend transaction lifetimes indefinitely just for easier benchmarks.
 
-## 21. Restart/checkpoint không phụ thuộc một giá trị fetchSize
+## 21. Restarts/checkpoints do not rely on a specific fetchSize
 
-`JdbcCursorItemReader` là `ItemStream` có thể lưu read position/state trong `ExecutionContext` khi `saveState(true)`. **FetchSize không phải offset checkpoint**; nó chỉ gợi ý số rows lấy trong một lần. Nếu worker commit 1.000 logical items, rồi crash khi driver đã prefetch 2.000 rows, việc driver có thể đã đệm thêm rows **không có nghĩa 2.000 rows đã được business commit**.
+`JdbcCursorItemReader` is an `ItemStream` that saves its read position/state in `ExecutionContext` when `saveState(true)` is set. **`fetchSize` is not the checkpoint offset**; it only hints how many rows to fetch at a time. If a worker commits 1,000 logical items and crashes after the driver prefetched 2,000 rows, client buffering **does not mean 2,000 rows were business-committed**.
 
 ~~~text
-Cursor fetch buffer có thể đã đưa rows 1..2000 vào client.
-Worker xử lý/chunk commit rows 1..1000.
-Worker JVM chết ở row 1050.
+Cursor fetch buffer may have delivered rows 1..2000 to client.
+Worker processes/chunk-commits rows 1..1000.
+Worker JVM dies at row 1050.
 
-Restart phải dựa committed checkpoint/source snapshot,
-không dựa vào "bao nhiêu rows JDBC đã fetch về RAM".
+Restart must rely on committed checkpoints/source snapshots,
+not on "how many rows JDBC fetched into RAM."
 ~~~
 
-**Điểm cần kiểm:**
+**Checks:**
 
-1. StepExecution metadata/chunk checkpoint update theo semantics của JobRepository/transaction manager.
-2. Cursor reader position được phục hồi đúng khi `open(ExecutionContext)` ở JobExecution mới.
-3. Một số rows có thể được **process lại** khi checkpoint và business DB commit không hoàn toàn atomic; writer phải replay-safe.
-4. Với nhiều partitions, mỗi worker `StepExecution` có state riêng; không chia một mutable cursor reader.
-5. Input snapshot/version, range bounds, sort key phải **giữ nguyên** giữa failure và restart.
-6. Không đổi partitioning strategy/gridSize trên cùng JobInstance chỉ vì benchmark fetch size mới nhanh hơn.
+1. `StepExecution` metadata/chunk checkpoints update per `JobRepository`/transaction manager semantics.
+2. Cursor reader position restores cleanly during `open(ExecutionContext)` in the new `JobExecution`.
+3. Some rows may be **reprocessed** if checkpoints and business DB commits are not strictly atomic; writers must be replay-safe.
+4. Across multiple partitions, each worker `StepExecution` keeps isolated state; never share one mutable cursor reader.
+5. Input snapshot/version, range bounds, and sort keys must stay **unchanged** between failure and restart.
+6. Never change partitioning strategy/`gridSize` on the same `JobInstance` simply because a new fetch-size benchmark ran faster.
 
-**Không khẳng định `saveState(true)` tự tạo exactly-once business effects.** Nó chỉ tham gia checkpoint/restart framework; độc lập với idempotency của sink và distributed delivery.
+**Never claim `saveState(true)` alone guarantees exactly-once business effects.** It participates in framework checkpoint/restart, independent of sink idempotency and distributed delivery.
 
-## 22. FetchSize khác transaction/rollback blast radius
+## 22. FetchSize vs. transaction/rollback blast radius
 
-Giả sử `chunkSize=200`, `fetchSize=2000`. Một chunk thất bại ở item thứ 180 có thể rollback theo fault-tolerant step policy; nó **không mặc định rollback cả 2000 rows driver đã đọc trước**. Ngược lại, khi `chunkSize=2000` và `fetchSize=200`, một chunk có thể chứa work từ nhiều nhóm fetch nhưng transaction lớn hơn.
+Suppose `chunkSize=200` and `fetchSize=2000`. A chunk failing at item 180 rolls back per fault-tolerant step policy; it **does not automatically roll back all 2000 prefetched rows**. Conversely, with `chunkSize=2000` and `fetchSize=200`, one chunk spans multiple fetch batches inside a much larger transaction.
 
-| Thay đổi | Tác động trực tiếp chính | Rủi ro |
+| Change | Primary direct impact | Risk |
 | --- | --- | --- |
-| Tăng `fetchSize` | Driver cursor/network buffering | Heap, first-row latency, server cursor behavior |
-| Tăng `chunkSize` | Số items/transaction commit | Lock duration, rollback/retry blast radius |
-| Tăng `pageSize` | Rows/page query và paging state | Paging buffer/query cost |
-| Tăng `gridSize` | Số logical partitions | Metadata/skew/coordination |
-| Tăng worker pool | Số requests/cursors concurrent | DB connection, CPU, GC, locks |
+| Raise `fetchSize` | Driver cursor/network buffering | Heap, first-row latency, server cursor behavior |
+| Raise `chunkSize` | Items per transaction commit | Lock duration, rollback/retry blast radius |
+| Raise `pageSize` | Rows per page query and paging state | Page buffers/query cost |
+| Raise `gridSize` | Logical partition count | Metadata/skew/coordination |
+| Raise worker pool | Concurrent requests/cursors | DB connections, CPU, GC, locks |
 
-**Đừng dùng `fetchSize` làm cách sửa lỗi transaction timeout** khi gốc vấn đề là writer lock contention. Nếu fetch hoạt động rất nhanh nhưng commit chậm, DB writer chứ không phải fetch hint có thể là bottleneck.
+**Never use `fetchSize` to fix transaction timeouts** caused by writer lock contention. If fetching is fast while commits stall, the DB writer rather than the fetch hint is the bottleneck.
 
-## 23. SQL fixture cho benchmark có thể tái hiện
+## 23. SQL fixture for reproducible benchmarks
 
 ~~~sql
 CREATE TABLE staged_settlement (
@@ -537,14 +537,14 @@ CREATE TABLE settlement_output (
     PRIMARY KEY (benchmark_run, batch_key, source_version, record_id)
 );
 
--- PRIMARY KEY của source đã tạo index B-tree bao gồm
--- (batch_key, source_version, record_id); kiểm execution plan
--- trước khi thêm index khác.
+-- Source PRIMARY KEY already creates a B-tree index covering
+-- (batch_key, source_version, record_id); inspect execution plans
+-- before adding extra indexes.
 ~~~
 
-**Tại sao output có `benchmark_run`?** Mỗi run benchmark chạy trên cùng source snapshot nhưng ghi **một output namespace riêng**, tránh lần chạy sau chỉ làm duplicate no-op khiến throughput có vẻ nhanh hơn. Trong production, business key/idempotency key nên dựa trên **logical effect** và source/version, không phải random benchmark run; `benchmark_run` chỉ là isolation của môi trường test.
+**Why include `benchmark_run` on output?** Each benchmark run reads the identical source snapshot while writing to **an isolated output namespace**, preventing subsequent runs from becoming duplicate no-ops that appear artificially fast. In production, business/idempotency keys belong to **logical effects** and source/version, not random benchmark run IDs; `benchmark_run` is strictly for test isolation.
 
-### SQL reader phải xác định source version
+### Reader SQL must pin source version
 
 ~~~sql
 SELECT batch_key, record_id, amount
@@ -556,11 +556,11 @@ WHERE batch_key = :batchKey
 ORDER BY record_id;
 ~~~
 
-`JdbcCursorItemReader` ở mục 11 đã truyền cả `sourceVersion` từ worker ExecutionContext; partitioner phải gắn snapshot version bất biến từ JobParameters/manifest vào từng worker. Không được lọc mỗi `batchKey` rồi hy vọng mọi dòng thuộc đúng source snapshot.
+`JdbcCursorItemReader` in Section 11 passes `sourceVersion` from the worker `ExecutionContext`; the partitioner must propagate the immutable snapshot version from `JobParameters`/manifest to every worker. Never filter solely by `batchKey` and hope every row matches the right snapshot.
 
-## 24. Idempotent writer trước khi benchmark
+## 24. Idempotent writer before benchmarking
 
-Ví dụ một phép biến đổi thuần `netAmount=amount * 0.95` được làm tròn theo quy tắc ứng dụng; writer PostgreSQL có thể dùng conflict handling:
+Suppose a pure transformation `netAmount=amount * 0.95` rounded per business rules; a PostgreSQL writer might use conflict handling:
 
 ~~~sql
 INSERT INTO settlement_output
@@ -573,60 +573,60 @@ ON CONFLICT (benchmark_run, batch_key, source_version, record_id)
 DO NOTHING;
 ~~~
 
-**Đây chỉ là một phần của idempotency.** Nếu có output key trùng nhưng `netAmount` hoặc `payloadHash` khác, `DO NOTHING` có thể che lỗi; production và benchmark correctness gate phải **so sánh giá trị hiện hữu với expected**, hoặc dùng transactional business operation ledger/conditional UPSERT có conflict detection. Trong giao dịch cập nhật số dư, chỉ đơn thuần `DO NOTHING` vào một bảng phụ cũng không đủ trừ khi cùng transaction bảo vệ business effect.
+**This is only part of idempotency.** If a duplicate key arrives with a different `netAmount` or `payloadHash`, `DO NOTHING` silently hides bugs; production and benchmark correctness gates must **compare existing values against expected ones**, or use a transactional business operation ledger/conditional `UPSERT` with conflict detection. In balance-updating transactions, `DO NOTHING` on an auxiliary table is insufficient unless the same transaction guards the business effect.
 
-**Quan trọng cho benchmark:** `readCount` và `writeCount` không phải luôn là **new committed logical rows**; một writer có thể skip/no-op/conflict. Chỉ đánh giá configuration speedup từ những runs có **input-output equality** theo contract.
+**Important for benchmarks:** `readCount` and `writeCount` do not always equal **newly committed logical rows**; a writer can skip/no-op/conflict. Only measure configuration speedup across runs passing **input-output equality** per contract.
 
-## 25. Thiết kế benchmark fetchSize có kiểm soát
+## 25. Designing a controlled fetchSize benchmark
 
-| Yếu tố | Cố định ở pha đầu | Vì sao |
+| Factor | Held constant in phase 1 | Why |
 | --- | --- | --- |
-| Source | Snapshot 5 triệu rows, cùng key/value/checksum | Không đổi workload |
-| SQL | Cùng WHERE/ORDER BY và query plan | Không nhầm index optimization |
-| JDBC driver | Cùng version/cursor settings | Behavior fetch hint không đổi |
-| Reader | `JdbcCursorItemReader` | Không trộn paging/cursor |
-| Chunk | `chunkSize=200` | Số commit/rollback blast radius ổn định |
-| Partitions | `gridSize=4`, ranges cố định | Partition scheduling ổn định |
-| Workers | 4 active threads | Số active cursors ổn định |
-| DB pool | Cùng limit và pool configuration | So cùng contention |
-| Network | Cùng RTT/bandwidth/topology | Round-trip cost tương đương |
-| Writer | Cùng business SQL và target layout | Output timing so sánh được |
-| Error policy | Cùng retry/skip/fail | Không nhầm retry amplification |
-| Candidate F | 50, 100, 500, 2000, 5000, 10000 | Biến độc lập |
+| Source | 5M-row snapshot, identical keys/values/checksum | Constant workload |
+| SQL | Identical `WHERE`/`ORDER BY` and query plan | Avoid confusing index gains |
+| JDBC driver | Identical version/cursor flags | Consistent fetch-hint behavior |
+| Reader | `JdbcCursorItemReader` | Avoid mixing paging/cursors |
+| Chunk | `chunkSize=200` | Stable commit frequency/rollback scope |
+| Partitions | `gridSize=4`, fixed ranges | Stable partition scheduling |
+| Workers | 4 active threads | Constant active cursor count |
+| DB pool | Identical limits and pool config | Equal pool contention |
+| Network | Identical RTT/bandwidth/topology | Comparable round-trip costs |
+| Writer | Identical business SQL and target layout | Comparable output timing |
+| Error policy | Identical retry/skip/fail rules | Avoid confusing retry amplification |
+| Candidate F | 50, 100, 500, 2000, 5000, 10000 | Independent variable |
 
-**Thứ tự thực hiện:** preflight → warm-up có ghi nhận → một cấu hình F → đối soát → lưu metrics/run report → cleanup/isolate output → cấu hình khác. Lặp lại nhiều lần, **đảo/randomize thứ tự các giá trị F** để tránh cold cache bias; chọn số lần lặp theo variability.
+**Execution order:** preflight → recorded warm-up → one F config → reconciliation → save metrics/run report → cleanup/isolate output → next config. Repeat multiple times and **alternate/randomize F order** to avoid cold-cache bias; choose repetitions based on observed variance.
 
-Không nhất thiết phải reset OS page cache nếu benchmark phản ánh production warm cache; nhưng cần dùng **cùng một chính sách cache** cho mọi cấu hình và báo nó minh bạch. Tắt dịch vụ khác hoặc ghi nhận background load, tránh so một run ban đêm với một run giờ cao điểm.
+You do not necessarily have to flush OS page caches if benchmarks mirror warm-cache production; simply apply **the exact same cache policy** to every config and document it clearly. Shut down competing services or log background load, avoiding comparisons between midnight runs and peak-hour runs.
 
-## 26. Đo đúng những mốc thời gian
+## 26. Measuring the right timing milestones
 
 ~~~text
 Job start
   Reader open + execute SELECT
     First ResultSet.next / first item ready
-      Subsequent read() durations (fetch groups có thể nằm ở đây)
+      Subsequent read() durations (fetch groups appear here)
         ItemProcessor
           ItemWriter SQL + transaction commit
             StepExecution complete
               Reconciliation/publication complete
 ~~~
 
-Tối thiểu nên đo:
+Measure at minimum:
 
-- `reader.open.duration` và **time-to-first-item**: fetch buffer lớn/sort/query startup có làm chậm dòng đầu?
-- `reader.read.duration` (histogram sample hoặc aggregate): thời gian `read()` bao gồm những lúc driver chờ nhóm tiếp theo.
-- `worker.chunk.duration`: end-to-end chunk time, phân biệt reader/processor/writer.
-- `db.connection.acquire.duration` và `db.query/commit.duration`: có nghẽn DB pool/lock không?
-- `job.makespan`: toàn job/validation/publication theo SLA.
-- `business.committed.records_per_sec` và p95/p99 latencies: không chỉ `readCount/s`.
-- `heap.used/alloc_rate/gc.pause`, RSS, direct/native memory nếu driver có buffers ngoài heap.
-- `active.readers`, `open.connections`, `executor.queued`, broker queue age nếu remote.
+- `reader.open.duration` and **time-to-first-item**: do large fetch buffers/sorts/query startup delay the first row?
+- `reader.read.duration` (sampled or aggregated histogram): `read()` latency including waits for the next driver fetch batch.
+- `worker.chunk.duration`: end-to-end chunk time, separating reader/processor/writer.
+- `db.connection.acquire.duration` and `db.query/commit.duration`: are DB pools or locks bottlenecking?
+- `job.makespan`: full job/validation/publication against SLAs.
+- `business.committed.records_per_sec` and p95/p99 latencies: not just `readCount/s`.
+- `heap.used/alloc_rate/gc.pause`, RSS, and direct/native memory if drivers allocate off-heap buffers.
+- `active.readers`, `open.connections`, `executor.queued`, plus broker queue age if remote.
 
-**Không cộng p99 reader + p99 writer rồi gọi là p99 end-to-end:** các observations ở percentile tail có thể thuộc những chunks khác nhau. Dùng instrumentation cùng request/chunk identity và histograms theo định nghĩa.
+**Never add reader p99 + writer p99 and call it end-to-end p99:** tail observations may come from completely different chunks. Use instrumentation scoped to chunk/request identity and proper histograms.
 
-## 27. Cách đo thời gian read() mà không ghi log mỗi record
+## 27. Measuring read() duration without per-record logging
 
-Với job hàng triệu rows, log/timer per item với high-cardinality tags có thể làm benchmark bị chi phối bởi observability. Một adapter thu **aggregates** (minh họa, không ghi business state):
+On multi-million-row jobs, per-item logging or timers with high-cardinality tags can make observability dominate benchmark cost. An aggregating adapter (illustrative, holding no business state):
 
 ~~~java
 final class TimedItemReader<T> implements ItemStreamReader<T> {
@@ -675,26 +675,26 @@ final class TimedItemReader<T> implements ItemStreamReader<T> {
 }
 ~~~
 
-Đoạn minh họa dùng `ItemStreamReader` và `ExecutionContext` của Spring Batch; cần imports/exception signatures đúng version. **Không đồng nghĩa `totalReadNanos()` là network time:** nó bao gồm `RowMapper`, driver decode và mọi thứ trong `delegate.read()`. `LongAdder` aggregates làm giảm contention khi nhiều threads ghi cùng counter nhưng **reader delegate vẫn không tự thread-safe**; wrapper phải ở đúng StepScope/per worker, không dùng một cursor singleton chia sẻ giữa threads.
+This snippet uses Spring Batch's `ItemStreamReader` and `ExecutionContext`; match imports and exception signatures to your version. **Do not equate `totalReadNanos()` with pure network time:** it includes `RowMapper`, driver decoding, and everything inside `delegate.read()`. `LongAdder` reduces contention when threads update counters, yet **the delegate reader is still not thread-safe**; place the wrapper inside `@StepScope`/per-worker rather than sharing one singleton cursor across threads.
 
-**Hạn chế:** các aggregate counters trên **không tự reset giữa benchmark runs** nếu reuse bean instance; tạo reader/wrapper mới cho mỗi run và lấy snapshot cuối step. Cần đo riêng first-row/open duration và timeouts; không dùng `System.nanoTime()` của một JVM so với timestamp monotonic JVM khác.
+**Limitation:** these aggregate counters **do not reset automatically between runs** if the bean is reused; instantiate a fresh reader/wrapper per run and capture snapshots at step end. Measure first-row/open duration and timeouts separately, and never compare `System.nanoTime()` across separate JVMs.
 
-## 28. PostgreSQL: xác minh chế độ fetch thực
+## 28. PostgreSQL: verifying actual fetch mode
 
-Một protocol kiểm:
+Verification protocol:
 
-1. Trong **integration environment**, dùng pgjdbc version/config đúng production và source query đại diện.
-2. Quan sát connection autoCommit/transaction state **đúng thời điểm reader.open()`, tránh suy từ transaction manager khác hoặc config global.
-3. Cài `fetchSize=100`, chạy query vài nghìn rows; đo heap/time-to-first/read durations.
-4. Cài `fetchSize=2000` trên cùng source và conditions; so server/client evidence về số nhóm fetch và memory.
-5. Nếu hai giá trị không khác gì, kiểm liệu driver có **thực sự dùng cursor mode**, hay fetch hint bị ignore/result bị materialize ngay.
-6. Khi thử cấu hình autoCommit/extended cursor, bảo đảm không làm thay đổi business commit/checkpoint semantics; chạy rollback/restart tests.
+1. In an **integration environment**, match production's pgjdbc version/config and a representative source query.
+2. Observe connection `autoCommit`/transaction state **right when `reader.open()` runs**, rather than guessing from another transaction manager or global defaults.
+3. Set `fetchSize=100`, run a few thousand rows, and measure heap, time-to-first-row, and read durations.
+4. Set `fetchSize=2000` on the identical source and conditions; compare server/client evidence of fetch batch counts and memory.
+5. If both values behave identically, check whether the driver **actually entered cursor mode** or ignored the hint and materialized everything upfront.
+6. When testing `autoCommit`/extended-cursor settings, confirm business commit/checkpoint semantics stay intact via rollback/restart tests.
 
-**Không cần và không nên bật mọi loại trace log mức DEBUG cho toàn bộ 5 triệu rows trong benchmark timing chính.** Dùng một diagnostic run nhỏ để xác minh protocol, tắt verbose logs trong performance runs vì chính log I/O có thể làm sai latency.
+**Never enable verbose DEBUG logging across all 5 million rows during main timing benchmarks.** Use a small diagnostic run to confirm wire protocol behavior, then disable verbose logs during performance runs so log I/O does not skew latencies.
 
-## 29. Testcontainers kiểm driver behavior, nhưng chưa thay load test
+## 29. Testcontainers verifies driver behavior, not full load capacity
 
-Một integration test có thể dùng PostgreSQL Testcontainers và Spring Batch reader với **source fixture vài nghìn rows**:
+An integration test can use PostgreSQL Testcontainers and a Spring Batch reader on a **fixture of a few thousand rows**:
 
 ~~~java
 @Test
@@ -712,25 +712,25 @@ void positiveFetchSizesReadSameOrderedKeys() throws Exception {
 }
 ~~~
 
-`executeReaderWithFetchSize` là **fixture helper phải tự triển khai** với database seed, reader open/read/close và connection setup. Test này chứng minh **correctness theo keys** cho hai fetch sizes, không chứng minh driver đã fetch theo blocks hay cấu hình nào nhanh hơn. Hãy test `autoCommit`/cursor conditions và protocol evidence riêng, đồng thời chạy performance ngoài CI thông thường khi có tài nguyên sát production.
+`executeReaderWithFetchSize` is a **fixture helper you must implement** with DB seeding, reader open/read/close, and connection wiring. This test proves **key-level correctness** across two fetch sizes—it does not prove block fetching occurred or which is faster. Verify `autoCommit`/cursor conditions and protocol evidence separately, and run performance tests outside standard CI with production-like resources.
 
-### Test lỗi nguồn và reader exception
+### Source-error and reader-exception tests
 
-- Query timeout khi cursor đang đọc.
-- DB connection drop giữa ResultSet.
-- Process bị kill sau vài chunks commit.
-- Reader throw exception ở một row bất thường (mapping/decimal/null).
-- Driver/server restart làm cursor không còn hợp lệ.
-- Job restart cùng JobInstance/snapshot với writer idempotent.
+- Query timeout mid-cursor read.
+- DB connection drop mid-`ResultSet`.
+- Process kill after several chunk commits.
+- Reader exception on a malformed row (mapping/decimal/null).
+- Driver/server restart invalidating the open cursor.
+- Job restart on the same `JobInstance`/snapshot with an idempotent writer.
 
-**Không dùng `skip(Exception.class)` để làm benchmark “xanh”**. Skip/fail/retry phải theo hợp đồng nghiệp vụ; nếu test chấp nhận skip, có quarantine và data-quality gate.
+**Never add `skip(Exception.class)` just to turn benchmarks "green."** Skip/fail/retry rules must honor business contracts; when skips are permitted, enforce quarantine and data-quality gates.
 
-## 30. SQL đối soát sau mọi run
+## 30. Post-run reconciliation SQL
 
-Giả sử source transformation `netAmount=ROUND(amount*0.95,2)` và một input hợp lệ sinh đúng một output:
+Assuming `netAmount=ROUND(amount*0.95,2)` and a 1-to-1 valid input-to-output mapping:
 
 ~~~sql
--- Thiếu kết quả cho source snapshot:
+-- Missing outputs for the source snapshot:
 SELECT s.record_id
 FROM staged_settlement s
 LEFT JOIN settlement_output o
@@ -742,7 +742,7 @@ WHERE s.batch_key = :batchKey
   AND s.source_version = :sourceVersion
   AND o.record_id IS NULL;
 
--- Output không thuộc source snapshot:
+-- Outputs not belonging to the source snapshot:
 SELECT o.record_id
 FROM settlement_output o
 LEFT JOIN staged_settlement s
@@ -754,7 +754,7 @@ WHERE o.benchmark_run = :benchmarkRun
   AND o.source_version = :sourceVersion
   AND s.record_id IS NULL;
 
--- Giá trị sai hoặc content hash sai:
+-- Wrong values or mismatched content hashes:
 SELECT s.record_id, s.amount, o.net_amount
 FROM staged_settlement s
 JOIN settlement_output o
@@ -770,70 +770,70 @@ WHERE o.benchmark_run = :benchmarkRun
   );
 ~~~
 
-**Kỳ vọng:** cả ba queries trả 0 rows khi mọi input đều phải xuất output và `payload_hash` có semantics thống nhất. Với filter/skip/one-to-many output, thay bằng đối soát theo **expected outcome classes** và cardinality thực; không dùng kiểm `COUNT(*)` đơn lẻ. Chỉ run có JobExecution/StepExecution outcomes hợp lệ **và** reconciliation PASS mới được đưa vào bảng benchmark quyết định cấu hình.
+**Expected result:** all three queries return 0 rows when every input produces an output and `payload_hash` semantics match. With filters/skips/one-to-many outputs, adapt checks to **expected outcome classes** and true cardinality rather than relying on bare `COUNT(*)` alone. Only runs with valid `JobExecution`/`StepExecution` status **and** PASS reconciliation enter the decision benchmark table.
 
-## 31. Bảng kết quả benchmark giả định
+## 31. Hypothetical benchmark results table
 
-**Số liệu dưới đây chỉ minh họa cách đọc kết quả**, không phải phép đo đã thực hiện hoặc cấu hình mặc định được khuyến nghị. Giả sử cùng 5 triệu records, four active readers, chunk=200, server cursor mode **đã được xác minh**, source/target state giống nhau và mọi run đều qua correctness gate:
+**Figures below solely illustrate how to read results**, not executed measurements or recommended defaults. Assume 5 million records, four active readers, chunk=200, **verified** server cursor mode, identical source/target states, and every run passing correctness gates:
 
-| Fetch size F | Median job elapsed | Business throughput | Time-to-first-item p95 | Peak JVM heap | Nhận xét |
+| Fetch size F | Median job elapsed | Business throughput | Time-to-first-item p95 | Peak JVM heap | Notes |
 | ---: | ---: | ---: | ---: | ---: | --- |
-| 50 | 1.000 s | 5.000 records/s | 60 ms | 0,9 GiB | Nhiều fetch groups |
-| 100 | 750 s | ~6.667 records/s | 75 ms | 1,0 GiB | Giảm network overhead |
-| 500 | 550 s | ~9.091 records/s | 95 ms | 1,1 GiB | Điểm cải thiện đáng kể |
-| 2.000 | 520 s | ~9.615 records/s | 140 ms | 1,5 GiB | Throughput bắt đầu bão hòa |
-| 5.000 | 525 s | ~9.524 records/s | 230 ms | 1,9 GiB | Thêm memory, ít lợi ích |
-| 10.000 | 565 s | ~8.850 records/s | 450 ms | 2,4 GiB | GC/memory pressure giả định |
+| 50 | 1,000 s | 5,000 records/s | 60 ms | 0.9 GiB | Many fetch groups |
+| 100 | 750 s | ~6,667 records/s | 75 ms | 1.0 GiB | Lower network overhead |
+| 500 | 550 s | ~9,091 records/s | 95 ms | 1.1 GiB | Significant improvement point |
+| 2,000 | 520 s | ~9,615 records/s | 140 ms | 1.5 GiB | Throughput starts saturating |
+| 5,000 | 525 s | ~9,524 records/s | 230 ms | 1.9 GiB | More memory, minimal gain |
+| 10,000 | 565 s | ~8,850 records/s | 450 ms | 2.4 GiB | Hypothetical GC/memory pressure |
 
-**Diễn giải:** F=500 hoặc F=2000 có thể là những ứng viên tốt hơn F=10000 trong ví dụ vì throughput tương đương nhưng first-row latency và memory thấp hơn. F=2000 có thể nhanh hơn F=500 khoảng 5,5% trong số liệu giả định; cần lặp lại để xem chênh lệch có **lớn hơn run-to-run variability** hay không.
+**Interpretation:** F=500 or F=2000 may outperform F=10000 here because throughput is similar while first-row latency and heap stay lower. F=2000 looks ~5.5% faster than F=500 in these hypothetical figures; repeat runs to confirm whether the gap exceeds **run-to-run variability**.
 
-**Không lấy bảng làm “định mức cấu hình chuẩn Spring Batch”.** Các driver, network, JDBC connection modes, row sizes, CPU pressure, sort cost và DB server constraints khác nhau sẽ tạo đường cong khác.
+**Never treat this table as a "standard Spring Batch tuning baseline."** Different drivers, networks, JDBC connection modes, row sizes, CPU pressure, sort costs, and DB server constraints yield different curves.
 
-## 32. Không chỉ chọn F có records/s cao nhất
+## 32. Do not simply pick the F with the highest records/s
 
-Một cấu hình hợp lệ cần qua nhiều điều kiện:
+A valid configuration must pass multiple criteria:
 
 ~~~text
 Correctness:
-  Job/Step outcomes đúng
+  Accurate Job/Step outcomes
   Input→output reconciliation PASS
-  Retry/restart không duplicate logical effects
+  Retries/restarts do not duplicate logical effects
 
 Performance:
-  Job deadline đạt
-  Committed throughput đạt
-  Time-to-first-result / p99 read/chunk latency trong SLO
+  Job deadline met
+  Committed throughput met
+  Time-to-first-result / p99 read/chunk latency within SLO
 
 Resources:
-  Heap/GC có headroom
-  DB connections và cursor pressure trong budget
-  Không gây starving cho workload khác
+  Heap/GC headroom available
+  DB connections and cursor pressure within budget
+  No starvation of co-located workloads
 ~~~
 
-**Pareto frontier:** một cấu hình không bị cấu hình khác **vừa nhanh hơn vừa ít latency/memory/resource cost hơn**, theo những tiêu chí có ý nghĩa. Nếu F=2000 nhanh hơn F=500 chỉ vài phần trăm nhưng làm heap tăng 40%, F=500 có thể là lựa chọn an toàn hơn khi production có thêm concurrency.
+**Pareto frontier:** a configuration not dominated by another that is **both faster and lower in latency/memory/resource cost** on meaningful criteria. If F=2000 beats F=500 by only a few percent while raising heap by 40%, F=500 may be the safer production choice under higher concurrency.
 
-**Quan trọng:** chọn F cho cả **steady-state** và **worst-case rows**, không chỉ average size; một vài rows chứa blobs lớn có thể đẩy memory p99 vượt ngân sách.
+**Important:** size F for both **steady-state** and **worst-case rows**, not just average row size; a handful of large-blob rows can push p99 memory past budget.
 
-## 33. Khi fetch size tăng mà không thấy speedup
+## 33. When raising fetch size produces no speedup
 
-| Quan sát | Nguyên nhân khả dĩ | Cách kiểm |
+| Observation | Likely cause | How to verify |
 | --- | --- | --- |
-| F=100 và F=2000 có heap/throughput gần hệt | Driver ignore hint / không dùng server cursor | AutoCommit/cursor config, driver protocol evidence |
-| First-row rất chậm ở cả hai F | SQL scan/sort/index kém | `EXPLAIN`, query duration, disk I/O |
-| Reader nhanh nhưng job vẫn chậm | Processor/DB writer là bottleneck | Per-stage durations, commit latency |
-| Tăng F làm heap/GC tăng nhiều | Driver buffered rows/larger payload | Allocation/heap profile, row size |
-| Tăng F làm DB pool pending tăng | Nhiều cursor connections sống lâu, pool nhỏ | Active/pending/acquisition time, reader lifecycle |
-| Thay F kéo dài StepExecution mà DB CPU thấp | Locks/idle waits/executor queue/slow consumer | Worker spans, thread states, pool metrics |
-| Paging reader đổi F không khác | Page size/query already bounded | SQL/page query count, provider behavior |
-| Remote workers không cải thiện | Network/broker/remote DB bị nghẽn | Queue age, worker CPU, DB locality |
-| p99 tăng nhưng mean ổn | Memory bursts, GC, large rows hoặc slow fetch group | Per-item/step latency histogram |
-| Repeated runs thay đổi mạnh | Cache/network/CPU interference | Randomize runs, record load, enough samples |
+| F=100 and F=2000 show nearly identical heap/throughput | Driver ignores hint / no server cursor | Inspect `autoCommit`/cursor config, driver protocol evidence |
+| First row very slow at both F values | Poor SQL scan/sort/index | `EXPLAIN`, query duration, disk I/O |
+| Reader is fast yet job stays slow | Processor/DB writer is the bottleneck | Per-stage durations, commit latency |
+| Raising F spikes heap/GC sharply | Driver buffered rows/large payloads | Allocation/heap profile, row sizes |
+| Raising F increases DB pool pending waits | Long-lived cursor connections, small pool | Active/pending/acquisition time, reader lifecycle |
+| Changing F stretches `StepExecution` with low DB CPU | Locks/idle waits/executor queue/slow consumer | Worker spans, thread states, pool metrics |
+| Paging reader ignores F changes | `pageSize`/query already bounds results | SQL/page query counts, provider behavior |
+| Remote workers show no gain | Network/broker/remote DB congested | Queue age, worker CPU, DB locality |
+| p99 spikes while mean stays steady | Memory bursts, GC, large rows, or slow fetch batch | Per-item/step latency histograms |
+| Repeated runs fluctuate wildly | Cache/network/CPU interference | Randomize runs, log load, increase sample size |
 
-**Trình tự chẩn đoán:** trước tiên chứng minh fetch hint **có tác dụng**, sau đó tìm bottleneck mới; nếu writer chiếm 90% job wall time, giảm reader time 50% chỉ có tác động nhỏ đến job elapsed. Đừng tiếp tục tăng F như một phản xạ khi DB locks đã chi phối.
+**Diagnostic order:** first prove the fetch hint **actually took effect**, then locate the new bottleneck; if the writer consumes 90% of wall time, halving reader time barely moves total elapsed time. Never keep cranking F up reflexively when DB locks already dominate.
 
-## 34. Query plan và index có thể quan trọng hơn F
+## 34. Query plans and indexes can matter far more than F
 
-Với PostgreSQL, kiểm query plan trên **test/staging snapshot**:
+In PostgreSQL, inspect the query plan on a **test/staging snapshot**:
 
 ~~~sql
 EXPLAIN (ANALYZE, BUFFERS)
@@ -846,148 +846,148 @@ WHERE batch_key = 'bench-2026-11'
 ORDER BY record_id;
 ~~~
 
-`EXPLAIN ANALYZE` **thực thi query**; với bảng lớn nó tốn tài nguyên, nên không chạy tùy tiện trên DB production trong giờ cao điểm. Tìm index range scan/heap fetch, sort/disk spill, row estimates và buffer hits/reads. Nếu query phải sort nhiều rows hoặc đọc toàn bảng, giảm network fetch groups chưa chắc giải quyết elapsed.
+`EXPLAIN ANALYZE` **actually executes the query**; on large tables it consumes significant resources, so never run it casually on production DBs during peak hours. Look for index range scans vs. heap fetches, sorts/disk spills, row estimates, and buffer hits/reads. If the query sorts millions of rows or full-scans, fewer network fetch groups will not cure elapsed time.
 
-**Phân biệt:** cost trong server và cost từ server tới client. `EXPLAIN ANALYZE` chủ yếu mô tả server execution plan; nó **không đo đầy đủ thời gian truyền/mapping toàn bộ ResultSet qua JVM**, nên vẫn cần end-to-end reader instrumentation.
+**Distinction:** server-side cost vs. server-to-client transfer cost. `EXPLAIN ANALYZE` primarily reflects the server execution plan; it **does not fully measure transmitting and mapping the `ResultSet` inside the JVM**, so end-to-end reader instrumentation remains essential.
 
-### Đọc các cột không cần thiết cũng là “fetch” thừa
+### Reading unneeded columns is wasted "fetching" too
 
-`SELECT *` có thể chuyển JSON/LOB fields mà business step không dùng. Chọn projection phù hợp, index theo filter/sort, sử dụng `RowMapper` hiệu quả; sau đó mới tuning F. Đổi projection/index là **một experiment riêng**, tránh vừa sửa SQL vừa đổi F.
+`SELECT *` pulls JSON/LOB fields unused by business logic. Use narrow projections, index filter/sort columns, keep `RowMapper` lean, and only then tune F. Changing projections or indexes is **a separate experiment**—avoid changing SQL and F in the same run.
 
-## 35. Kết hợp fetch size với concurrency sau pha cô lập
+## 35. Combining fetch size with concurrency after isolation
 
-Sau khi chọn F candidates khi workers=1 hoặc W=4 cố định, hãy lập bảng:
+After shortlisting candidate F at workers=1 or fixed W=4, build a matrix:
 
-| FetchSize | Active workers | Tổng buffer thô nếu 1 KiB/row | Câu hỏi |
+| FetchSize | Active workers | Raw buffer estimate at 1 KiB/row | Question |
 | ---: | ---: | ---: | --- |
-| 500 | 1 | ~0,49 MiB | Single-reader baseline |
-| 2000 | 1 | ~1,95 MiB | Có giảm fetch overhead? |
-| 500 | 8 | ~3,9 MiB | 8 cursors có cạnh tranh pool/DB không? |
-| 2000 | 8 | ~15,6 MiB | Heap/GC còn headroom không? |
-| 5000 | 16 | ~78,1 MiB | Row size p99 làm memory biến động ra sao? |
+| 500 | 1 | ~0.49 MiB | Single-reader baseline |
+| 2000 | 1 | ~1.95 MiB | Does it reduce fetch overhead? |
+| 500 | 8 | ~3.9 MiB | Do 8 cursors contend on pool/DB? |
+| 2000 | 8 | ~15.6 MiB | Does heap/GC still have headroom? |
+| 5000 | 16 | ~78.1 MiB | How does row-size p99 swing memory? |
 
-**Số liệu là phép nhân minh họa**, không phản ánh Java object overhead/driver buffering thực. Đừng suy luận gắn F với số records nằm trên heap bằng tỷ lệ cố định. Khi thay cả W và F, hãy thiết kế experiment đa biến rõ để phân tích **interaction**, không gọi kết quả đơn thuần là “tác động fetchSize”.
+**Numbers are illustrative multiplications**, not real Java object overhead or driver buffering. Never assume a fixed ratio between F and heap-resident rows. When varying both W and F, run a structured multi-variable experiment to analyze **interactions**, rather than attributing everything solely to `fetchSize`.
 
-Ở remote partitioning, **tổng memory là across worker JVMs**, còn shared DB/server connection pressure cộng dồn. Manager có thể hầu như không giữ ResultSet nếu workers trực tiếp đọc source; không tính toàn bộ buffer vào heap của manager.
+In remote partitioning, **total memory spreads across worker JVMs**, while shared DB/server connection pressure accumulates centrally. The manager may hold almost no `ResultSet` data if workers read the source directly; do not charge all worker buffers to manager heap.
 
-## 36. Lỗi có thể xuất hiện khi fetchSize lớn
+## 36. Failure modes to watch when fetchSize is large
 
-| Kịch bản | Cách thử an toàn | Điều phải xác minh |
+| Scenario | Safe way to test | What to verify |
 | --- | --- | --- |
-| F cực lớn + wide rows | Test fixture vài % blobs/JSON lớn | Heap/GC bounded, không OOM bất ngờ |
-| Cursor query timeout | Inject deadline nhỏ ở staging | Job FAILED/retry theo policy, không fake COMMITTED |
-| Network drop giữa fetch groups | Proxy/network fault test | Exception, cleanup, restart đúng |
-| DB restart giữa ResultSet | Kill test DB container | Reader fails, partial commits được đối soát |
-| Worker JVM kill giữa chunk | Kill child process có handshake | Replay-safe business effects |
-| Worker kill sau DB commit trước checkpoint | Failure hook có commit evidence | Idempotent writer và recovery policy |
-| Một partition có row size gấp 50× | Skewed dataset | Active reader memory/tail metrics |
-| Source version thay trong restart | Alter test staging snapshot | Detect mismatch, không đọc sai checkpoint |
-| DB connection pool cạn | Giảm pool có chủ đích | Bounded timeout/alert, không treo |
-| Multiple partition readers dùng singleton | Intentionally bad test config | Detect race/cursor corruption |
-| Driver fetch hint ignored | AutoCommit/driver mode thay ở test | Diagnostic chỉ rõ không có streaming |
-| Row mapper throw ở một item | Inject conversion error | Skip/quarantine/fail theo policy, không mất rows |
-| Paging provider sort key không unique | Duplicate sort values | Test skip/duplicate sau restart |
+| Huge F + wide rows | Fixture with a few % large blobs/JSON | Bounded heap/GC, no sudden OOM |
+| Cursor query timeout | Inject tight deadline in staging | Job `FAILED`/retried per policy, no fake `COMMITTED` |
+| Network drop between fetch groups | Proxy/network fault test | Exception, cleanup, clean restart |
+| DB restart mid-`ResultSet` | Kill test DB container | Reader fails; partial commits reconciled |
+| Worker JVM kill mid-chunk | Kill child process with handshake | Replay-safe business effects |
+| Worker kill after DB commit before checkpoint | Failure hook with commit evidence | Idempotent writer and recovery policy |
+| One partition with 50× larger rows | Skewed dataset | Active reader memory and tail metrics |
+| Source version changes on restart | Alter staging snapshot in test | Detect mismatch; never read wrong checkpoint |
+| DB pool exhausted | Intentionally shrink pool | Bounded timeout/alert, no hang |
+| Multiple partition readers sharing singleton | Intentionally bad test config | Detect race/cursor corruption |
+| Driver fetch hint ignored | Toggle `autoCommit`/driver mode in test | Diagnostics clearly expose lack of streaming |
+| `RowMapper` throws on an item | Inject conversion error | Skip/quarantine/fail per policy, zero lost rows |
+| Non-unique paging provider sort key | Duplicate sort values | Test skips/duplicates on restart |
 
-**Không coi test `throw new RuntimeException()` trong processor là thay thế cho worker JVM crash**. Khi process chết, cursor, broker ACK và StepExecution metadata có thể ở trạng thái khác. Mỗi test cần xác định **mốc lỗi và resource nào đã commit**.
+**Never treat `throw new RuntimeException()` in a processor as equivalent to a worker JVM crash.** Process crashes leave cursors, broker ACKs, and `StepExecution` metadata in very different states. Every test must specify **the exact failure point and which resources already committed**.
 
-## 37. Khi nào cần đổi kiến trúc thay vì tiếp tục tăng F?
+## 37. When to change architecture instead of raising F further
 
-Một vài dấu hiệu:
+Warning signs:
 
-1. DB server query plan hoặc source I/O là nút thắt, không phải network round-trips.
-2. Business writer/transaction commits chiếm phần lớn job elapsed.
-3. Cursor giữ connection hàng giờ khiến pool starve.
-4. Một worker đọc tuần tự cả file/bảng rất lớn, CPU khác idle.
-5. Source mutable làm checkpoint/paging không đáng tin.
-6. Remote workers gây excessive shared DB scans hoặc data locality kém.
+1. DB server query plans or source I/O are the bottleneck, not network round-trips.
+2. Business writer/transaction commits dominate job elapsed time.
+3. Long-running cursors hold connections for hours and starve the pool.
+4. One worker sequentially reads a massive file/table while other CPUs sit idle.
+5. Mutable sources break checkpoint/paging reliability.
+6. Remote workers trigger excessive shared DB scans or poor data locality.
 
-**Lựa chọn phù hợp có thể là:**
+**Better architectural alternatives:**
 
-- Index/query optimization, chỉ chọn columns cần thiết.
-- Range partitioning với `@StepScope` readers và source snapshot ổn định.
-- `JdbcPagingItemReader` với unique sort key nếu cursor connection lifetime là vấn đề.
-- Pre-materialized immutable files, object storage manifests hoặc bulk ingestion khi cần data locality/throughput.
-- Writer JDBC batching, giảm lock hot spots, stage-per-worker rồi hợp nhất dữ liệu.
-- Connection-pool/DB resource tuning theo metrics, không theo `gridSize` cứng.
+- Index/query tuning and selecting only required columns.
+- Range partitioning with `@StepScope` readers and stable source snapshots.
+- `JdbcPagingItemReader` with unique sort keys when cursor connection lifetimes are problematic.
+- Pre-materialized immutable files, object-storage manifests, or bulk ingestion when data locality/throughput demands it.
+- Writer JDBC batching, eliminating lock hot spots, staging per worker then merging.
+- Connection-pool/DB resource sizing from metrics rather than matching `gridSize` blindly.
 
-**Không chuyển sang paging chỉ vì “cursor chậm”**: paging tạo nhiều SQL queries, có thể chậm hơn/khó nhất quán nếu nguồn mutable. Benchmark lại end-to-end và fault/restart semantics cho kiến trúc mới.
+**Do not switch to paging just because "cursors are slow"**: paging executes many SQL queries and can be slower or inconsistent on mutable sources. Re-benchmark end-to-end and verify fault/restart semantics for any new architecture.
 
-## 38. Runbook: điều chỉnh fetch size nhưng job vẫn chậm
+## 38. Runbook: tuned fetch size, yet the job stays slow
 
-1. **Xác nhận symptom:** job makespan, reader time, first-row latency, p95/p99, heap hoặc DB connection waits đang xấu?
-2. **Xác nhận dữ liệu:** source snapshot/version, row size distribution, query filters, output reconciliation của run có đúng?
-3. **Kiểm actual configuration:** reader nào (`Cursor` hay `Paging`), fetchSize thực, driver version, statement/connection settings?
-4. **Nếu PostgreSQL:** cursor/transaction/autoCommit có đủ điều kiện để fetch theo groups? Có evidence chứ không chỉ property?
-5. **Kiểm SQL plan:** index range scan, ORDER BY, sort spill, LOB columns và database I/O.
-6. **Đo pipeline:** reader open/next, processor CPU, writer DB commits, JobRepository metadata và publication.
-7. **Kiểm concurrency:** active workers/cursors, executor queue, gridSize, Hikari active/pending, DB server connections.
-8. **Kiểm memory/GC:** driver buffers, allocation, large rows và RSS.
-9. **Đo network:** RTT, throughput bytes, broker/backpressure nếu remote; fetch group count khi có instrumentation.
-10. **Thử F theo sweep có kiểm soát:** giữ chunk/grid/workers/input/SQL, lặp runs và đảo thứ tự.
-11. **Chọn theo SLO/correctness:** business output đầy đủ, p99 và memory trong ngân sách, recovery test PASS.
-12. **Ghi quyết định:** F được chọn, bằng chứng, điều kiện rollback và ngưỡng rebenchmark.
+1. **Confirm the symptom:** is job makespan, reader time, first-row latency, p95/p99, heap, or DB connection wait degrading?
+2. **Verify data integrity:** are source snapshot/version, row-size distribution, query filters, and output reconciliation valid?
+3. **Verify effective config:** which reader (`Cursor` or `Paging`), actual `fetchSize`, driver version, and statement/connection settings?
+4. **If PostgreSQL:** do cursor/transaction/`autoCommit` meet batch-fetching requirements? Verify with protocol evidence, not YAML alone.
+5. **Inspect SQL plan:** index range scans, `ORDER BY`, sort spills, LOB columns, and database I/O.
+6. **Measure pipeline stages:** reader open/next, processor CPU, writer DB commits, `JobRepository` metadata, and publication.
+7. **Inspect concurrency:** active workers/cursors, executor queues, `gridSize`, Hikari active/pending, DB server connections.
+8. **Inspect memory/GC:** driver buffers, allocation rates, large rows, and RSS.
+9. **Measure network:** RTT, byte throughput, broker/backpressure if remote, and fetch group counts where instrumented.
+10. **Run controlled F sweep:** fix chunk/grid/workers/input/SQL, repeat runs, and alternate order.
+11. **Pick by SLO/correctness:** complete business output, p99 and memory within budget, recovery tests PASS.
+12. **Document decision:** selected F, evidence, rollback triggers, and re-benchmark criteria.
 
-### Tình huống A — fetchSize khác nhau nhưng elapsed y hệt
+### Scenario A — differing fetchSizes produce identical elapsed times
 
 ~~~text
 F=100:   900 s, heap 1.2 GiB
 F=5000:  895 s, heap 1.2 GiB
-PostgreSQL reader connection autoCommit=true;
-client vẫn buffer result tương tự qua hai thử nghiệm.
+PostgreSQL reader connection has autoCommit=true;
+client still buffers results similarly in both tests.
 
-=> Cần kiểm cursor mode/driver behavior.
-   Không kết luận fetchSize=5000 mặc định là tối ưu.
+=> Inspect cursor mode/driver behavior.
+   Do not conclude fetchSize=5000 is optimal.
 ~~~
 
-### Tình huống B — throughput đọc tăng nhưng job vẫn như cũ
+### Scenario B — read throughput jumps, yet total job stays flat
 
 ~~~text
 Read throughput: 30k → 60k rows/s
 Writer committed throughput: ~12k records/s
 DB lock wait p99: high
-Job elapsed: không giảm đáng kể
+Job elapsed: no meaningful drop
 
-=> Writer/DB là bottleneck. Không tiếp tục tăng F.
-   Tối ưu SQL/locking/chunk/connection budget ở pha riêng.
+=> Writer/DB is the bottleneck. Stop raising F.
+   Optimize SQL/locking/chunk/connection budgets in a separate phase.
 ~~~
 
-### Tình huống C — job nhanh hơn nhưng production OOM
+### Scenario C — job speeds up in test, then OOMs in production
 
 ~~~text
 Test: F=10000, W=1, median rows 600 B, heap OK.
 Prod: F=10000, W=16, row size p99 250 KiB.
-Heap/GC/driver buffer pressure tăng đột biến.
+Heap/GC/driver buffer pressure spikes abruptly.
 
-=> Benchmark phải xét F × active readers × row size tail.
-   Giảm F/W, hạn chế wide columns, thêm memory headroom.
+=> Benchmarks must account for F × active readers × row size tail.
+   Lower F/W, trim wide columns, add memory headroom.
 ~~~
 
-**Không chỉnh toàn cục JDBC auto-commit, query transaction isolation, datasource pool hay StepExecution metadata trong production khi chưa có thiết kế/test recovery**. Điều chỉnh fetch size là thay đổi vận hành có khả năng tác động connection behavior và performance; nhưng không nên phá semantics commit chỉ để có kết quả nhanh trong benchmark.
+**Never modify global JDBC auto-commit, query transaction isolation, datasource pools, or `StepExecution` metadata in production without design and recovery tests.** Tuning fetch size is an operational change affecting connection behavior and performance—never break commit semantics just to post faster benchmark numbers.
 
-## 39. FetchSize trong remote partitioning và remote chunking
+## 39. FetchSize in remote partitioning and remote chunking
 
-Khi chuyển từ local sang distributed processing, **reader nằm ở đâu** quyết định nơi phải cấu hình và đo `fetchSize`:
+When moving from local to distributed processing, **where the reader runs** dictates where `fetchSize` must be configured and measured:
 
-| Kiến trúc | Thông thường reader ở đâu? | Nơi fetchSize có tác động | Cần kiểm thêm |
+| Architecture | Where the reader usually runs | Where `fetchSize` takes effect | Additional checks |
 | --- | --- | --- | --- |
-| Local partitioning | Mỗi worker StepExecution trong JVM manager | Mỗi local worker reader | Executor pool, shared DB connections |
-| Remote partitioning | Mỗi worker JVM theo ExecutionContext partition | **Worker JVMs**, không phải chỉ manager | Aggregate DB connections across pods, source locality |
-| Remote chunking | Manager thường sở hữu ItemReader, gửi chunks | **Manager reader** | Manager read rate, chunk dispatch/backpressure, broker |
-| Multi-threaded step | Reader/StepExecution trong một JVM với nhiều chunks | Reader `ResultSet` nếu dùng JDBC | Shared-reader thread safety, checkpoint |
-| Parallel steps | Tùy step sở hữu reader | Từng reader bean | Flow join, shared datasource capacity |
+| Local partitioning | Each worker `StepExecution` in manager JVM | Each local worker reader | Executor pool, shared DB connections |
+| Remote partitioning | Each worker JVM per partition `ExecutionContext` | **Worker JVMs**, not just the manager | Aggregate DB connections across pods, source locality |
+| Remote chunking | Manager usually owns `ItemReader`, dispatches chunks | **Manager reader** | Manager read rate, chunk dispatch/backpressure, broker |
+| Multi-threaded step | Reader/`StepExecution` in one JVM across chunks | Reader `ResultSet` if using JDBC | Shared-reader thread safety, checkpoints |
+| Parallel steps | Whichever step owns the reader | Each individual reader bean | Flow joins, shared datasource capacity |
 
-**Remote partitioning:** đặt fetchSize chỉ trong manager application.properties có thể **không thay đổi gì** nếu worker service có config riêng và chính worker mở JDBC ResultSet. Cần kiểm effective config tại worker pods, driver/autocommit ở worker và pod memory.
+**Remote partitioning:** setting `fetchSize` only in the manager's `application.properties` may **change nothing** if worker services use separate configs and open JDBC `ResultSet`s themselves. Verify effective configs, driver/auto-commit settings, and pod memory on worker pods.
 
-**Remote chunking:** tăng fetchSize có thể làm manager reader đọc nhanh hơn nhưng worker DB writer vẫn là bottleneck; nếu dispatch không bounded, broker backlog/record-to-visible latency tăng dù readCount/s đẹp. Fetch hint không phải message chunk size hay broker prefetch.
+**Remote chunking:** raising `fetchSize` can accelerate the manager reader while worker DB writers remain the bottleneck; if dispatch is unbounded, broker backlogs and record-to-visible latency rise despite impressive `readCount/s`. Fetch hint is neither message chunk size nor broker prefetch.
 
-**Multi-threaded step:** dù fetchSize có tối ưu, một `JdbcCursorItemReader` singleton stateful thường không được chia sẻ tùy tiện cho nhiều threads. Tách reader-per-partition hoặc bảo vệ state theo thiết kế; đồng bộ đọc bằng một lock có thể hạn chế scaling và thay đổi checkpoint/restart behavior.
+**Multi-threaded step:** even with an optimal `fetchSize`, a stateful singleton `JdbcCursorItemReader` generally cannot be shared safely across threads. Isolate readers per partition or synchronize state by design; guarding reads behind one coarse lock caps scaling and alters checkpoint/restart behavior.
 
-## 40. Biểu mẫu báo cáo benchmark có thể kiểm toán
+## 40. Auditable benchmark report template
 
-Mỗi run cần ghi cấu hình effective và kết quả với **nguồn dữ liệu đã được xác nhận**, không điền con số mặc định rồi suy đoán:
+Each run must capture effective configuration and verified results from a **confirmed data source**, rather than filling in assumed defaults:
 
 ~~~yaml
-# Báo cáo minh họa, KHÔNG phải Spring Boot configuration.
+# Illustrative report, NOT a Spring Boot configuration.
 runId: fetch-benchmark-F500-run3
 experiment: cursor-fetch-size-fixed-workload
 application:
@@ -1021,99 +1021,99 @@ results:
   restartTest: "PASS/FAIL/NOT_RUN"
 ~~~
 
-**Đây là schema báo cáo tự định nghĩa**, không phải định dạng mà Spring Batch tự tạo. Khi lưu report, thêm source query/schema/index version, driver URL flags, CPU/memory limits, database topology, GC settings, network RTT, time window, raw repeated observations và mục tiêu SLO.
+**This is a custom report schema**, not a format emitted automatically by Spring Batch. When archiving reports, also include source query/schema/index versions, driver URL flags, CPU/memory limits, database topology, GC settings, network RTT, time window, raw repeated observations, and SLO targets.
 
-### Khi so hai run
+### Comparing two runs
 
-Nếu cả `fetchSize` lẫn `autoCommit` khác nhau, báo cáo phải đánh dấu **two-variable change**; không được kết luận hiệu quả do riêng F. Nếu nguồn snapshot/version khác nhau hoặc input/output reconciliation FAIL, **không dùng run đó để chọn cấu hình**.
+If both `fetchSize` and `autoCommit` differ, label the report **two-variable change**; never attribute outcomes solely to F. If source snapshot/version differs or input/output reconciliation FAILS, **exclude that run from configuration selection**.
 
-## 41. Anti-patterns khi điều chỉnh fetch size
+## 41. Fetch-size tuning anti-patterns
 
-| Sai lầm | Hậu quả | Thay bằng |
+| Mistake | Consequence | Replace with |
 | --- | --- | --- |
-| Coi `fetchSize` là số items/transaction | Kỳ vọng số commits sai | Phân biệt `chunkSize` và `fetchSize` |
-| Coi `fetchSize` là kích thước SQL paging | Kỳ vọng page query trả nhiều rows hơn | Tuning `pageSize` riêng |
-| Coi JDBC fetch là network packet count cố định | Ước lượng sai round-trips/bytes | Kiểm driver/protocol behavior |
-| Tăng F tới 100.000 mà không đo heap | GC/OOM, tail latency tăng | Sweep và kiểm row-size distribution |
-| Bỏ qua PostgreSQL autoCommit/cursor conditions | Driver có thể materialize result | Verify effective reader connection |
-| Đặt global autoCommit=false để tối ưu ngay | Đổi transaction semantics toàn ứng dụng | Thử có kiểm soát/correctness tests |
-| Copy MySQL `Integer.MIN_VALUE` sang driver khác | Nonportable/wrong streaming mode | Driver-specific documentation/config test |
-| Tính memory theo F mà quên worker concurrency | Production heap cao hơn staging | Budget theo active readers và row bytes |
-| Benchmark H2 rồi áp lên PostgreSQL | Query plan/driver behavior khác | Production-like DB/driver |
-| Đo `readCount/s` và gọi committed throughput | Bỏ qua retry/rollback/dedup | Business output reconciliation |
-| Thay F, chunk, grid, SQL cùng lúc | Không tìm được nguyên nhân | Controlled one-factor experiments |
-| Chạy lại vào target đã populated | Duplicate no-op làm throughput giả | Isolate output per run |
-| Dùng mutable staging để test restart | Checkpoint bị dịch/skip/duplicate | Immutable snapshot + stable sort key |
-| Dùng một cursor reader giữa nhiều threads | Race, corrupt cursor/ExecutionContext | `@StepScope` worker reader |
-| Nghĩ prefetch lớn = connection trả sớm | Cursor vẫn mở tới reader close | Đo lifecycle/kiến trúc reader |
-| Chỉ đo trung bình, bỏ p99 | Tail GC/large rows bị che | p50/p95/p99, heap and queue age |
-| Bật verbose SQL logging trong timing run | Log I/O làm sai benchmark | Diagnostic run riêng |
-| Không kiểm StepExecution/restart | Có thể duplicate effects sau crash | Idempotent writer + fault tests |
-| Chọn F chỉ theo một run tốt nhất | Noise/cache bias | Repeat, rotate order, variation |
-| Dùng F lớn để bù query plan tệ | Không xử lý DB scan/sort bottleneck | Index/query tuning trước |
+| Treating `fetchSize` as items/transaction | Wrong commit expectations | Distinguish `chunkSize` and `fetchSize` |
+| Treating `fetchSize` as SQL paging size | Expecting page queries to return more rows | Tune `pageSize` independently |
+| Treating JDBC fetch as fixed network packet counts | Misjudged round-trips/bytes | Check actual driver/protocol behavior |
+| Raising F to 100,000 without measuring heap | GC/OOM, rising tail latency | Sweep and inspect row-size distributions |
+| Ignoring PostgreSQL `autoCommit`/cursor conditions | Driver materializes entire result | Verify effective reader connection |
+| Setting global `autoCommit=false` blindly | Alters app-wide transaction semantics | Test controlled designs with regressions |
+| Copying MySQL `Integer.MIN_VALUE` to other drivers | Non-portable/broken streaming mode | Driver-specific docs and config tests |
+| Sizing memory from F while forgetting concurrency | Production heap far higher than staging | Budget across active readers × row bytes |
+| Benchmarking H2 and deploying to PostgreSQL | Different query plans and driver behavior | Production-like DB/driver |
+| Calling `readCount/s` committed throughput | Ignores retries/rollbacks/dedup | Business output reconciliation |
+| Changing F, chunk, grid, and SQL together | Cannot isolate root cause | Controlled one-factor experiments |
+| Re-running against a populated target | Duplicate no-ops fake higher speed | Isolate outputs per run |
+| Testing restarts on mutable staging data | Shifted checkpoints cause skips/duplicates | Immutable snapshot + stable sort key |
+| Sharing one cursor reader across threads | Races, corrupted cursors/`ExecutionContext` | `@StepScope` worker readers |
+| Assuming big prefetch frees connections early | Cursor stays open until reader closes | Measure reader lifecycle/architecture |
+| Tracking averages while ignoring p99 | Tail GC/wide rows go unseen | p50/p95/p99, heap, and queue age |
+| Enabling verbose SQL logs during timing runs | Log I/O skews benchmarks | Separate small diagnostic runs |
+| Skipping `StepExecution`/restart tests | Duplicate side effects after crashes | Idempotent writers + fault tests |
+| Picking F from a single fastest run | Noise/cache bias | Repeats, alternating order, variance |
+| Using large F to compensate for bad query plans | Fails to fix DB scan/sort bottlenecks | Tune indexes/queries first |
 
-## 42. Bài thực hành cuối bài
+## 42. End-of-lesson practice exercise
 
-**Bối cảnh:** dựng Java 17+/Spring Batch 5.x với PostgreSQL staging **bất biến**. Có nguồn 100.000 rows cho integration profile và 5 triệu rows cho performance profile. Bảng output có unique business key và writer replay-safe. Một job local partitioning có `TaskExecutorPartitionHandler`, reader `JdbcCursorItemReader` `@StepScope` và `chunkSize=200`.
+**Context:** build a Java 17+/Spring Batch 5.x app with **immutable** PostgreSQL staging. Seed 100,000 rows for the integration profile and 5 million rows for the performance profile. Output tables have unique business keys and a replay-safe writer. A local-partitioning job uses `TaskExecutorPartitionHandler`, a `@StepScope` `JdbcCursorItemReader`, and `chunkSize=200`.
 
-**Phần A — chuẩn bị correctness**
+**Part A — correctness setup**
 
-1. Tạo staging source có `batchKey/sourceVersion/recordId`, một phần records có payload lớn và phân bố sparse/skewed.
-2. Kiểm partition ranges nửa mở, không overlap/gap, query sort key unique, ItemStream reader state được lưu đúng.
-3. Với F=50 và F=2000, assert danh sách output keys/values giống hệt expected, không chỉ counts.
-4. Kill một worker giữa step, restart cùng JobInstance với snapshot và partition mapping không đổi; verify replay-safe output.
+1. Create a staging source with `batchKey/sourceVersion/recordId`, including a subset of wide-payload rows and sparse/skewed distributions.
+2. Verify half-open partition ranges with zero overlaps/gaps, unique query sort keys, and persisted `ItemStream` reader state.
+3. For F=50 and F=2000, assert output key/value lists match expected results identically, not just counts.
+4. Kill a worker mid-step, restart the same `JobInstance` with unchanged snapshot and partition map, and verify replay-safe outputs.
 
-**Phần B — xác minh driver fetch**
+**Part B — verify driver fetching**
 
-5. Dùng PostgreSQL Testcontainers/driver giống production và mở diagnostic trace ngắn; xác định autoCommit/cursor mode tại reader.
-6. So F=50/500/2000 trên query vài nghìn rows, quan sát read durations, first-row time và heap.
-7. Thử test config làm driver không dùng cursor mode; giải thích vì sao F đổi nhưng behavior khác hoặc không đổi.
-8. Không dùng diagnostic verbose logging khi đo throughput chính.
+5. Use PostgreSQL Testcontainers/production-matching driver with brief diagnostic tracing; check `autoCommit`/cursor mode on the reader connection.
+6. Compare F=50/500/2000 across a few thousand rows; observe read durations, time-to-first-row, and heap.
+7. Test a config where the driver disables cursor mode; explain why changing F alters or fails to alter behavior.
+8. Turn off verbose diagnostic logging before main throughput runs.
 
-**Phần C — performance sweep**
+**Part C — performance sweep**
 
-9. Giữ SQL/index/driver, chunk=200, grid=4, executor=4, DB pool và network cố định.
-10. Chạy F=50/100/500/2000/5000/10000, mỗi lần isolated output và source snapshot giống nhau.
-11. Đảo thứ tự/repeat runs; ghi read elapsed, first-row, job wall, committed records/s, GC/heap và DB pending.
-12. Đối soát output sau **mỗi run**; loại run sai correctness khỏi lựa chọn cấu hình.
-13. Chọn hai F candidates; so tiếp khi active workers=1/4/8 để phát hiện interaction với memory/DB pool.
-14. Chạy thêm wide-row outlier, DB disconnect, worker crash và partial chunk rollback.
+9. Hold SQL/indexes/driver, chunk=200, grid=4, executor=4, DB pool, and network constant.
+10. Run F=50/100/500/2000/5000/10000, each with isolated output and the same source snapshot.
+11. Alternate order and repeat runs; capture read elapsed, first-row time, job wall time, committed records/s, GC/heap, and DB pending waits.
+12. Reconcile outputs after **every run**; disqualify any run failing correctness.
+13. Pick two candidate F values; test at active workers=1/4/8 to uncover memory/DB pool interactions.
+14. Run additional tests for wide-row outliers, DB disconnects, worker crashes, and partial chunk rollbacks.
 
-**Phần D — quyết định**
+**Part D — decision**
 
-15. Trình bày đường cong throughput vs F cùng p99/time-to-first/memory và variability.
-16. Xác định vì sao F lớn hơn không còn giúp: driver ignore hint, network bão hòa hay writer bottleneck?
-17. Đề xuất F có **SLO, memory headroom và recovery correctness** đạt; ghi version/config và điều kiện rollback.
+15. Present throughput vs. F curves alongside p99, time-to-first-row, memory, and variance.
+16. Explain why higher F stops helping: ignored hint, saturated network, or writer bottleneck?
+17. Recommend an F meeting **SLOs, memory headroom, and recovery correctness**; document config version and rollback conditions.
 
-**Tiêu chí đạt:** có bằng chứng driver thực sự áp dụng hay bỏ qua fetch hint, benchmark công bằng, dữ liệu không thiếu/trùng, restart an toàn và quyết định tuning có căn cứ. Không chấp nhận kết luận “F=5000 tốt nhất” chỉ từ số `readCount/s` của một lần chạy.
+**Passing criteria:** concrete evidence of whether the driver honored or ignored fetch hints, fair benchmarks, zero missing/duplicate records, safe restarts, and data-backed tuning rationale. Never accept "F=5000 is best" solely from `readCount/s` of a single run.
 
-## 43. Checklist trước production
+## 43. Pre-production checklist
 
-- [ ] Xác nhận reader là `JdbcCursorItemReader`, `JdbcPagingItemReader` hay một implementation khác.
-- [ ] Phân biệt `fetchSize`, `chunkSize`, `pageSize`, writer JDBC batch, `gridSize` và executor concurrency.
-- [ ] Driver version và database loại nào đã được ghi rõ; behavior fetch hint được xác minh.
-- [ ] Với PostgreSQL, kiểm cursor/transaction/autoCommit **trên reader connection** thay vì chỉ nhìn YAML.
-- [ ] Không đổi global connection autoCommit/transaction semantics mà thiếu regression tests.
-- [ ] Reader SQL chọn columns cần thiết, có query plan/index ổn, unique sort key và stable snapshot.
-- [ ] Partitioned readers dùng `@StepScope`/state riêng; không chia mutable cursor không thread-safe.
-- [ ] Snapshot version/range được lưu ổn định trong StepExecution/ExecutionContext cho restart.
-- [ ] Fetch size được lấy từ cấu hình rõ, có range validation và ghi vào benchmark report.
-- [ ] Đã đo cả time-to-first-row, reader throughput, job elapsed và committed logical records/s.
-- [ ] Đã đo heap/GC và row size distribution, bao gồm wide-row outliers.
-- [ ] Memory budget tính theo F × active readers × bytes/row, cộng driver/JVM overhead.
-- [ ] Đã đo open cursor/connections, Hikari active/pending, timeout, DB server locks/CPU.
-- [ ] Cấu hình benchmark giữ cùng source/SQL/driver/chunk/grid/workers/network ở pha cô lập.
-- [ ] Đã kiểm paging pageSize riêng nếu sử dụng `JdbcPagingItemReader`.
-- [ ] Mỗi run có identifying JobParameters/output namespace riêng, không lặp lại một JobInstance COMPLETED.
-- [ ] Nhiều run được lặp, đảo thứ tự, báo median/variation và raw samples.
-- [ ] SQL key/value/source-version reconciliation PASS cho mọi run được chọn.
-- [ ] Writer idempotent; duplicate key khác payload được detect, không âm thầm `DO NOTHING`.
-- [ ] Retry/skip/fail và chunk commit outcome giữ đúng khi reader/cursor gặp lỗi.
-- [ ] Đã test DB disconnect, network failure, JVM crash, restart và source snapshot mismatch.
-- [ ] Remote partitioning đã kiểm fetchSize hiệu lực tại worker JVMs; remote chunking tại manager reader.
-- [ ] Không nhầm broker ACK/request dispatch với business commit và output publication.
-- [ ] Metrics/logs không tạo cardinality khổng lồ theo record IDs hoặc request IDs.
-- [ ] Có SLO throughput, p95/p99 latency, memory headroom, connection budget và runbook rollback.
-- [ ] Có lịch rebenchmark khi driver/DB/index/schema/query, row-size distribution hoặc worker concurrency thay đổi.
+- [ ] Confirmed whether reader is `JdbcCursorItemReader`, `JdbcPagingItemReader`, or another implementation.
+- [ ] Distinguished `fetchSize`, `chunkSize`, `pageSize`, writer JDBC batching, `gridSize`, and executor concurrency.
+- [ ] Recorded exact driver version and database engine; verified fetch-hint behavior.
+- [ ] For PostgreSQL, checked cursor/transaction/`autoCommit` **on the reader connection** rather than guessing from YAML.
+- [ ] Avoided changing global connection `autoCommit`/transaction semantics without full regression tests.
+- [ ] Reader SQL projects needed columns only, uses stable query plans/indexes, unique sort keys, and stable snapshots.
+- [ ] Partitioned readers use `@StepScope`/isolated state; no thread-unsafe shared mutable cursors.
+- [ ] Snapshot version/ranges persisted reliably in `StepExecution`/`ExecutionContext` for restarts.
+- [ ] Fetch size driven by explicit config with range validation and logged in benchmark reports.
+- [ ] Measured time-to-first-row, reader throughput, job elapsed time, and committed logical records/s.
+- [ ] Measured heap/GC and row-size distribution, including wide-row outliers.
+- [ ] Memory budget accounts for F × active readers × bytes/row plus driver/JVM overhead.
+- [ ] Measured open cursors/connections, Hikari active/pending, timeouts, and DB server locks/CPU.
+- [ ] Benchmark setup holds source/SQL/driver/chunk/grid/workers/network constant during isolation sweeps.
+- [ ] Evaluated paging `pageSize` separately if using `JdbcPagingItemReader`.
+- [ ] Each run uses distinct identifying `JobParameters`/output namespaces without re-running a `COMPLETED` `JobInstance`.
+- [ ] Multiple runs repeated in alternating order, reporting median/variance and raw samples.
+- [ ] SQL key/value/source-version reconciliation PASSED for every candidate run.
+- [ ] Writer is idempotent; duplicate keys with differing payloads are detected rather than silently `DO NOTHING`.
+- [ ] Retry/skip/fail and chunk commit outcomes remain accurate on reader/cursor errors.
+- [ ] Tested DB disconnects, network failures, JVM crashes, restarts, and source snapshot mismatches.
+- [ ] Verified effective `fetchSize` on worker JVMs for remote partitioning, and on the manager reader for remote chunking.
+- [ ] Never confused broker ACKs/request dispatch with business commits or output publication.
+- [ ] Metrics/logs avoid high-cardinality labels on record IDs or request IDs.
+- [ ] Defined SLOs for throughput, p95/p99 latency, memory headroom, connection budgets, and rollback runbooks.
+- [ ] Scheduled re-benchmarking whenever drivers/DB/indexes/schemas/queries, row-size distributions, or worker concurrency change.
 
-**Ghi nhớ:** **điều chỉnh fetch size** là tối ưu **JDBC result fetching**, không phải cách trực tiếp thay transaction size hay số worker. Chọn giá trị hiệu quả đòi hỏi biết **driver có thực sự streaming/cursor-fetch hay không**, đo chi phí network và memory trên workload thật, hiểu ảnh hưởng nhân với số readers đồng thời, giữ snapshot/checkpoint ổn định và đối soát business output sau retry/restart. FetchSize tốt nhất là giá trị **đạt throughput và latency SLO trong ngân sách bộ nhớ/connection, có headroom và kiểm chứng correctness**, chứ không nhất thiết là lớn nhất.
+**Key takeaway:** **tuning fetch size** optimizes **JDBC result fetching**, not transaction size or worker count directly. Picking an effective value requires knowing **whether the driver actually uses streaming/cursor-fetch**, measuring network and memory costs on real workloads, accounting for concurrency multipliers across active readers, keeping snapshots/checkpoints stable, and reconciling business outputs across retries and restarts. The best `fetchSize` is the one that **meets throughput and latency SLOs within memory and connection budgets, with headroom and verified correctness**—not necessarily the largest number.

@@ -1,41 +1,41 @@
-# Spring Modulith đăng ký metrics cho domain event
+# Spring Modulith registers metrics for domain events
 
-> **Chương:** Event metrics  
-> **Module học tập:** `SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY`  
-> **Định hướng:** Dùng Spring Modulith để sinh tài liệu ranh giới application module và quan sát tương tác giữa các phần trong ứng dụng Spring Boot. Học module graph, Actuator, event metrics, tracing và context propagation để kiểm chứng kiến trúc mô-đun khi hệ thống vận hành.  
-> **Trọng tâm:** Cơ chế đăng ký, nội dung, cách truy vấn và diễn giải đúng các counter đo **domain event publication** do Spring Modulith observability cung cấp.
+> **Chapter:** Event metrics  
+> **Learning Module:** `SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY`  
+> **Direction:** Use Spring Modulith to generate application module boundary documentation and observe interactions between parts of a Spring Boot application. Learn module graph, Actuator, event metrics, tracing, and context propagation to verify modular architecture while the system is running.  
+> **Focus:** Registration mechanism, contents, query methods, and accurate interpretation of counters measuring **domain event publication** provided by Spring Modulith observability.
 
-## 1. Tại sao cần metrics cho domain event?
+## 1. Why do we need metrics for domain events?
 
-Trong một ứng dụng Spring Boot theo kiến trúc module, `order` có thể phát `OrderCompleted` để `inventory` cập nhật kho và `notification` gửi thông báo. Khi xử lý một đợt đặt hàng lớn, nhóm vận hành cần biết:
+In a modular Spring Boot application, `order` might publish `OrderCompleted` so that `inventory` updates stock and `notification` sends alerts. When processing a large wave of orders, the operations team needs to know:
 
-- Module nào đang phát event, và các loại event nào xuất hiện?
-- Tần suất phát `OrderCompleted` có tăng đột biến hoặc giảm về 0?
-- Số event được phát trong một khoảng thời gian có phù hợp với lưu lượng nghiệp vụ?
-- Sau triển khai phiên bản mới, hệ thống còn phát loại event mà module khác phụ thuộc hay không?
+- Which modules are publishing events, and what event types are appearing?
+- Is the publication rate of `OrderCompleted` spiking unexpectedly or dropping to 0?
+- Does the number of events published over a time window match business traffic?
+- After deploying a new version, is the system still publishing the event types that other modules depend on?
 
-Spring Modulith hỗ trợ đăng ký **Micrometer Counter** cho hoạt động công bố domain event. Counter giúp nhìn **lượng và xu hướng event được phát**, cả ở mức tổng hợp lẫn theo loại sự kiện. Đây là một lớp bằng chứng runtime bổ sung cho module graph và Actuator.
+Spring Modulith supports registering **Micrometer Counters** for domain event publication activity. Counters help observe **the volume and trend of published events**, both at an aggregated level and per event type. This serves as a runtime evidence layer complementing the module graph and Actuator.
 
-Tuy nhiên, counter publish **không phải** số lượng listener hoàn thành, số giao dịch commit, số message được broker nhận, hay số bản ghi nghiệp vụ cuối cùng đúng. Bài này luôn phân biệt những khái niệm đó trước khi diễn giải số liệu.
+However, a publish counter is **not** the number of completed listeners, committed transactions, messages received by a broker, or ultimately accurate business records. This guide consistently distinguishes those concepts before interpreting numbers.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau khi học, bạn có thể:
+After studying this topic, you can:
 
-1. Giải thích cơ chế Spring Modulith ghi nhận event publication bằng Micrometer.
-2. Nhận diện đúng hai metric `module.events.published` và `module.events.published.<moduleIdentifier>.<simpleEventTypeName>`.
-3. Hiểu tag `module.event.type`, `module.identifier`, `module.name` và lý do cần giới hạn cardinality.
-4. Cấu hình dependency, Actuator, chạy một kịch bản phát event rồi đọc kết quả.
-5. Tùy biến counter của một loại event bằng `ModulithEventMetricsCustomizer` mà không tạo tag không giới hạn.
-6. Phân biệt event được phát với event được tiêu thụ hoặc hoàn tất, đồng thời đối chiếu metrics với trace, log và Event Publication Registry.
+1. Explain how Spring Modulith records event publication using Micrometer.
+2. Correctly identify the two metrics `module.events.published` and `module.events.published.<moduleIdentifier>.<simpleEventTypeName>`.
+3. Understand the tags `module.event.type`, `module.identifier`, `module.name` and why cardinality must be bounded.
+4. Configure dependencies, Actuator, run an event-publishing scenario, and read the results.
+5. Customize the counter for an event type using `ModulithEventMetricsCustomizer` without creating unbounded tags.
+6. Distinguish published events from consumed or completed events, and correlate metrics with traces, logs, and the Event Publication Registry.
 
-## 2. Domain event và phạm vi quan sát
+## 2. Domain events and observation scope
 
-### 2.1. Domain event là gì?
+### 2.1. What is a domain event?
 
-**Domain event** mô tả một sự kiện có ý nghĩa trong nghiệp vụ đã hoặc đang diễn ra: `OrderCompleted`, `InvoiceIssued`, `PaymentReceived`. Nó khác với thao tác kỹ thuật thông thường như một lời gọi nội bộ của framework, thay đổi trạng thái kết nối hay việc Spring tạo một bean.
+A **domain event** describes a meaningful business occurrence that has happened or is happening: `OrderCompleted`, `InvoiceIssued`, `PaymentReceived`. It differs from routine technical operations such as an internal framework call, a connection state change, or Spring creating a bean.
 
-Trong Spring Modulith, các module có thể cộng tác bằng cơ chế application event của Spring Framework:
+In Spring Modulith, modules can collaborate via Spring Framework's application event mechanism:
 
 ~~~java
 package com.acme.shop.order;
@@ -50,9 +50,9 @@ public record OrderCompleted(UUID orderId, Channel channel) {
 }
 ~~~
 
-Kiểu `OrderCompleted` nằm ở API mà module tiêu thụ được phép tham chiếu, thay vì package nội bộ `order.internal`. Trường `orderId` giúp liên kết event với giao dịch nghiệp vụ; `channel` là enum có tập giá trị hữu hạn, sẽ dùng trong ví dụ tùy biến metric.
+The `OrderCompleted` type resides in an API that consuming modules are allowed to reference, rather than the internal `order.internal` package. The `orderId` field helps correlate the event with a business transaction; `channel` is an enum with a finite set of values, which will be used in the metric customization example.
 
-Một publisher đơn giản:
+A simple publisher:
 
 ~~~java
 package com.acme.shop.order;
@@ -74,15 +74,15 @@ public class OrderManagement {
 
     @Transactional
     public void complete(UUID orderId, OrderCompleted.Channel channel) {
-        // Trong ứng dụng thực: kiểm tra điều kiện và cập nhật order trong DB.
+        // In a real application: validate conditions and update the order in the DB.
         events.publishEvent(new OrderCompleted(orderId, channel));
     }
 }
 ~~~
 
-Đoạn mã là **minh họa điểm publish**; một ứng dụng chạy thật cần persistence, xử lý giao dịch và kết nối các API nghiệp vụ tương ứng. `@Transactional` ở ví dụ không tự chứng minh đã có dữ liệu commit nếu phần ghi dữ liệu còn được lược bỏ.
+This snippet **illustrates a publication point**; a real running application requires persistence, transaction handling, and wiring the corresponding business APIs. `@Transactional` in the example does not by itself prove that data was committed if the data write part is omitted.
 
-### 2.2. Consumer có thể thuộc module khác
+### 2.2. Consumers may belong to other modules
 
 ~~~java
 package com.acme.shop.inventory.internal;
@@ -96,104 +96,104 @@ class OrderCompletedListener {
 
     @ApplicationModuleListener
     void on(OrderCompleted event) {
-        // Thực hiện cập nhật kho dựa trên event.orderId().
+        // Perform inventory update based on event.orderId().
     }
 }
 ~~~
 
-Một event có thể được nhiều listener xử lý. `@ApplicationModuleListener` của Spring Modulith hỗ trợ mô hình listener giao dịch và xử lý bất đồng bộ theo cơ chế của framework. Việc event được publish **không đồng nghĩa** mọi listener đã chạy hoặc chạy thành công.
+An event can be handled by multiple listeners. Spring Modulith's `@ApplicationModuleListener` supports transactional and asynchronous listener execution according to the framework's mechanism. Publishing an event **does not mean** every listener has run or succeeded.
 
-### 2.3. Sự kiện nào được ghi nhận?
+### 2.3. Which events are recorded?
 
-Tài liệu Spring Modulith mô tả việc đăng ký metrics cho các **domain event được phát trong ứng dụng** khi hỗ trợ observability đang hoạt động. Phạm vi thực tế còn tùy mô hình module, event được công cụ nhận diện và phiên bản đang dùng. Do đó:
+Spring Modulith documentation describes metric registration for **domain events published within the application** when observability support is active. The actual scope depends on the module model, which events the instrumentation recognizes, and the version in use. Therefore:
 
-- Không mặc định mọi Spring `ApplicationEvent` kỹ thuật đều là domain event cần có metric.
-- Không mặc định một bản ghi mới xuất hiện ngay khi chỉ khai báo class event mà chưa phát event.
-- Không mặc định mỗi lần HTTP request tạo đúng một event; nghiệp vụ có thể phát 0, 1 hoặc nhiều event.
+- Do not assume every technical Spring `ApplicationEvent` is a domain event that gets a metric.
+- Do not assume a new entry appears immediately upon declaring an event class without publishing an event.
+- Do not assume every HTTP request produces exactly one event; business logic may publish 0, 1, or many events.
 
-Để kiểm tra phạm vi instrument của dự án, cần dùng một loại event nghiệp vụ có thật, phát qua luồng thực tế rồi kiểm tra meter phát sinh và các tag tương ứng.
+To verify your project's instrumentation scope, use a real business event type, publish it through an actual flow, and inspect the resulting meters and corresponding tags.
 
-## 3. Spring Modulith đăng ký những metric nào?
+## 3. Which metrics does Spring Modulith register?
 
-Theo tài liệu **Spring Modulith 2.2.0 – Production-ready Features**, hỗ trợ observability cung cấp **hai loại counter** cho domain event publication:
+According to **Spring Modulith 2.2.0 – Production-ready Features** documentation, observability support provides **two types of counters** for domain event publication:
 
-| Metric | Loại | Ý nghĩa | Nhãn phân loại |
+| Metric | Type | Meaning | Classification labels |
 |---|---|---|---|
-| `module.events.published` | Counter | Ghi nhận các event publication được instrument; có thể tổng hợp hoặc lọc theo event/module | `module.event.type`, `module.identifier`, `module.name` |
-| `module.events.published.$moduleIdentifier.$simpleEventTypeName` | Counter | Counter dành riêng cho một loại event trong module; có thể bổ sung tag nghiệp vụ | `module.identifier`, `module.name` và các tag custom có cấu hình |
+| `module.events.published` | Counter | Records instrumented event publications; can be aggregated or filtered by event/module | `module.event.type`, `module.identifier`, `module.name` |
+| `module.events.published.$moduleIdentifier.$simpleEventTypeName` | Counter | Dedicated counter for a specific event type within a module; can carry additional business tags | `module.identifier`, `module.name` and configured custom tags |
 
-Ví dụ nếu event `OrderCompleted` được nhận diện thuộc module `order`, tên counter chuyên biệt có thể là:
+For example, if the `OrderCompleted` event is recognized as belonging to the `order` module, the dedicated counter name can be:
 
 ~~~text
 module.events.published.order.OrderCompleted
 ~~~
 
-Tên `order` là **module identifier** mà Spring Modulith đã xác định; nó không bắt buộc bằng tên class, tên thư mục trên filesystem hoặc tên bảng dữ liệu.
+The name `order` is the **module identifier** determined by Spring Modulith; it does not have to match a class name, filesystem directory name, or database table name.
 
-### 3.1. Counter tổng hợp `module.events.published`
+### 3.1. Aggregated counter `module.events.published`
 
-Mục đích là biết **bao nhiêu lần phát event đã được công cụ ghi nhận**. Khi các label phân tách module và loại event, nhiều chuỗi thời gian có thể cùng thuộc một metric name.
+Its purpose is to know **how many event publications the instrumentation has recorded**. When labels separate modules and event types, multiple time series can share the same metric name.
 
-Ví dụ minh họa:
+Illustrative example:
 
-| Module | Event type | Lượng publish quan sát được |
+| Module | Event type | Observed publications |
 |---|---|---:|
 | `order` | `OrderCompleted` | 12 |
 | `order` | `OrderCancelled` | 3 |
 | `payment` | `PaymentReceived` | 7 |
-| **Tổng** | **Trong phạm vi quan sát** | **22** |
+| **Total** | **Within observation scope** | **22** |
 
-Số `22` chỉ là ví dụ cộng các lượt publish được quan sát. Nó **không** chứng minh 22 event đã được xử lý thành công hoặc 22 transaction đã commit.
+The number `22` is just an example summing observed publications. It does **not** prove that 22 events were processed successfully or that 22 transactions committed.
 
-**Chú ý:** Counter trong `MeterRegistry` là số tích lũy kể từ khi series được tạo trong một process/instance. Nó thường reset khi process khởi động lại. Muốn biết tốc độ 5 phút, dùng công cụ tính `rate` hoặc `increase` trên chuỗi thời gian theo cách backend hỗ trợ.
+**Note:** A counter in `MeterRegistry` is a cumulative count since the series was created within a process/instance. It typically resets when the process restarts. To get a 5-minute rate, compute `rate` or `increase` over the time series using what your backend supports.
 
-### 3.2. Counter riêng theo module và event type
+### 3.2. Dedicated counter per module and event type
 
-Với `module.events.published.order.OrderCompleted`, dashboard có thể theo dõi trực tiếp event nghiệp vụ quan trọng. Vì mỗi event type có meter riêng, cũng có thể thêm các label **ít giá trị khác nhau** như kênh bán hàng khi thật sự cần thiết.
+With `module.events.published.order.OrderCompleted`, dashboards can directly track a critical business event. Because each event type has its own meter, you can also add labels with **few distinct values** such as sales channel when genuinely needed.
 
-Counter này và counter tổng hợp là **hai cách biểu diễn cùng hoạt động publish ở hai mức phân loại**, không phải bằng chứng rằng sự kiện bị phát hai lần. **Không cộng trực tiếp hai counter đó để tính tổng số event**: một lượt publish được ghi vào cả hai loại metric theo cơ chế instrument.
+This counter and the aggregated counter are **two representations of the same publish activity at two classification levels**, not evidence that the event was published twice. **Do not add these two counters together to compute total events**: a single publication is recorded in both metric types by the instrumentation mechanism.
 
-## 4. Tag và ý nghĩa của chúng
+## 4. Tags and their meanings
 
-### 4.1. Tag của counter tổng hợp
+### 4.1. Tags of the aggregated counter
 
-Theo tài liệu Spring Modulith:
+According to Spring Modulith documentation:
 
-| Tag | Ý nghĩa | Ví dụ diễn giải |
+| Tag | Meaning | Interpretation example |
 |---|---|---|
-| `module.event.type` | Loại event được phát | Phân biệt `OrderCompleted` và `OrderCancelled` |
-| `module.identifier` | Định danh application module | `order` |
-| `module.name` | Tên hiển thị của module | `Order` |
+| `module.event.type` | Type of event published | Distinguishes `OrderCompleted` and `OrderCancelled` |
+| `module.identifier` | Application module identifier | `order` |
+| `module.name` | Display name of the module | `Order` |
 
-Các tên trong bảng là **logical low-cardinality keys được tài liệu công bố**. Cách bộ exporter biểu diễn chúng thành nhãn, ví dụ khi xuất sang Prometheus, có thể bị chuẩn hóa theo quy ước backend.
+The names in this table are **documented logical low-cardinality keys**. How an exporter represents them as labels—for instance, when exporting to Prometheus—may be normalized according to backend conventions.
 
-Giá trị cụ thể của `module.event.type` phụ thuộc cách công cụ mô tả event trong phiên bản và mô hình thực tế; hãy xem `availableTags` trong Actuator hoặc series thực tế trước khi điền bộ lọc. Không tự giả định giá trị phải là tên Java đầy đủ hoặc simple class name.
+The exact value of `module.event.type` depends on how the instrumentation describes the event in the running version and actual model; check `availableTags` in Actuator or actual series before writing filters. Do not assume the value must be a fully qualified Java name or simple class name.
 
-### 4.2. Tag của counter riêng
+### 4.2. Tags of the dedicated counter
 
-Counter theo từng loại event có sẵn `module.identifier` và `module.name`. Tên meter đã mang phần nhận diện event type; customizer có thể bổ sung nhãn nghiệp vụ hữu hạn.
+The per-event-type counter already includes `module.identifier` and `module.name`. The meter name itself identifies the event type; a customizer can add bounded business labels.
 
-**Cần tránh high cardinality**: không đặt `orderId`, `customerId`, email, UUID, timestamp, trace ID hoặc giá trị văn bản tự do vào tag. Một giá trị mới có thể tạo một time series mới, gây tăng bộ nhớ, lưu trữ và chi phí truy vấn.
+**Avoid high cardinality**: do not put `orderId`, `customerId`, email, UUID, timestamp, trace ID, or free-form text into tags. Each new value can create a new time series, increasing memory, storage, and query cost.
 
-Ví dụ nên dùng:
+Recommended examples:
 
-- `channel=WEB|MOBILE|PARTNER`: enum hữu hạn.
-- `region=APAC|EMEA|AMER`: nhóm vùng hữu hạn nếu phù hợp nghiệp vụ.
-- `result=ACCEPTED|REJECTED`: nhóm trạng thái hữu hạn, chỉ khi metric có đúng ý nghĩa đó.
+- `channel=WEB|MOBILE|PARTNER`: finite enum.
+- `region=APAC|EMEA|AMER`: finite region group if appropriate for the domain.
+- `result=ACCEPTED|REJECTED`: finite status group, only when the metric carries that exact meaning.
 
-Ví dụ không nên dùng:
+Examples to avoid:
 
-- `order.id=2574f1...` hoặc `customer.id=...`.
-- `error.message=<nội dung lỗi tự do>`.
-- `payment.amount=<giá trị liên tục>`.
+- `order.id=2574f1...` or `customer.id=...`.
+- `error.message=<free-text-error-message>`.
+- `payment.amount=<continuous-value>`.
 
-Khi cần liên kết đến **một đơn hàng cụ thể**, hãy dùng log/trace có correlation và chính sách bảo vệ dữ liệu phù hợp.
+When you need to link to **a specific order**, use correlated logs/traces with appropriate data protection policies.
 
-## 5. Bật observability để metric được đăng ký
+## 5. Enabling observability so metrics are registered
 
-### 5.1. Thêm dependency
+### 5.1. Adding dependencies
 
-Trong ứng dụng Spring Boot đã dùng Spring Modulith và quản lý phiên bản tương thích bằng BOM, cách thuận tiện là dùng `spring-modulith-starter-insight`. Ví dụ Gradle:
+In a Spring Boot application already using Spring Modulith and managing compatible versions via a BOM, the convenient approach is `spring-modulith-starter-insight`. Gradle example:
 
 ~~~groovy
 dependencies {
@@ -201,7 +201,7 @@ dependencies {
 }
 ~~~
 
-Insight starter đưa vào các thành phần hỗ trợ Spring Modulith Actuator/observability và nền tảng Spring Boot Actuator của phiên bản tương ứng. Nếu muốn chỉ chọn phần quan sát, trong dòng Spring Modulith 2.2 có artifact chuyên biệt:
+The Insight starter brings in the components supporting Spring Modulith Actuator/observability and the corresponding Spring Boot Actuator foundation. If you only want the observability piece, in the Spring Modulith 2.2 line there is a dedicated artifact:
 
 ~~~groovy
 dependencies {
@@ -210,7 +210,7 @@ dependencies {
 }
 ~~~
 
-Ví dụ Maven với BOM đã quản lý phiên bản:
+Maven example with a version-managed BOM:
 
 ~~~xml
 <dependency>
@@ -220,13 +220,13 @@ Ví dụ Maven với BOM đã quản lý phiên bản:
 </dependency>
 ~~~
 
-**Hai cấu hình Gradle trên là các lựa chọn**, không phải chỉ dẫn phải khai báo đồng thời cả hai. Khi đã dùng Insight starter theo dependency tree phù hợp, không cần khai báo trùng `spring-modulith-observability-core`.
+**The two Gradle configurations above are alternatives**, not an instruction to declare both simultaneously. When you already use the Insight starter with the appropriate dependency tree, you do not need to also declare `spring-modulith-observability-core`.
 
-Nếu dự án dùng một dòng Spring Modulith 1.x/2.x khác, hãy kiểm tra artifact names, phiên bản Spring Boot và dependency tree thực tế. Đừng sao chép version cứng từ một bài viết khác vào dự án đang dùng BOM khác.
+If the project uses another Spring Modulith 1.x/2.x line, check artifact names, Spring Boot version, and the actual dependency tree. Do not copy hardcoded versions from another article into a project using a different BOM.
 
-### 5.2. Cấu hình endpoint để kiểm tra
+### 5.2. Configuring endpoints for inspection
 
-Ở môi trường thử nghiệm, cho phép truy cập endpoint metrics:
+In a test environment, allow access to the metrics endpoint:
 
 ~~~yaml
 management:
@@ -236,7 +236,7 @@ management:
         include: "health,info,metrics,modulith"
 ~~~
 
-Khi ứng dụng Spring Boot web chạy trên `localhost:8080` và cấu hình access/security cho phép:
+When the Spring Boot web application is running on `localhost:8080` and access/security configuration allows it:
 
 ~~~bash
 curl -i http://localhost:8080/actuator/health
@@ -244,20 +244,20 @@ curl -i http://localhost:8080/actuator/metrics
 curl -i http://localhost:8080/actuator/modulith
 ~~~
 
-Ba endpoint có nhiệm vụ khác nhau:
+The three endpoints serve different purposes:
 
-- `/actuator/health`: trạng thái health được các indicator đăng ký công bố.
-- `/actuator/metrics`: liệt kê và xem meter Micrometer đã có trong registry.
-- `/actuator/modulith`: metadata cấu trúc application modules của bản chạy; **không phải** nhật ký lượt phát event.
+- `/actuator/health`: health status published by registered indicators.
+- `/actuator/metrics`: lists and inspects Micrometer meters currently in the registry.
+- `/actuator/modulith`: structural metadata of application modules for the running build; **not** an event publication log.
 
-Spring Boot thường chỉ expose `health` qua HTTP theo mặc định; metric/modulith có thể yêu cầu explicit exposure. Với ứng dụng có Spring Security, management port, context path hoặc proxy, đường dẫn và kết quả HTTP phụ thuộc cấu hình hiện hành.
+Spring Boot typically exposes only `health` over HTTP by default; `metrics`/`modulith` may require explicit exposure. In applications with Spring Security, a management port, context path, or proxy, the path and HTTP result depend on current configuration.
 
-### 5.3. Kiểm tra trong runtime
+### 5.3. Checking at runtime
 
-Nếu application dùng Gradle, có thể kiểm tra sự hiện diện dependency trong `runtimeClasspath`:
+If the application uses Gradle, you can verify the dependency's presence in `runtimeClasspath`:
 
 ~~~bash
-# Trong repo Gradle, với ./gradlew tương ứng môi trường Unix.
+# In a Gradle repo, using ./gradlew on Unix environments.
 ./gradlew dependencies --configuration runtimeClasspath
 
 ./gradlew dependencyInsight \
@@ -265,23 +265,23 @@ Nếu application dùng Gradle, có thể kiểm tra sự hiện diện dependen
   --configuration runtimeClasspath
 ~~~
 
-Trên Windows, dùng `gradlew.bat` tương ứng. **Có artifact trong runtime classpath chỉ xác nhận điều kiện phụ thuộc**; không bảo đảm counter đã được đăng ký hoặc đã tăng. Muốn xác nhận, cần tạo event và đọc meter.
+On Windows, use `gradlew.bat` accordingly. **Having the artifact on the runtime classpath only confirms the dependency prerequisite**; it does not guarantee that counters have been registered or incremented. To confirm, you need to publish an event and read the meters.
 
-## 6. Quy trình thực hành: phát event và xem counter
+## 6. Hands-on workflow: publishing an event and viewing counters
 
-### Bước 1 – Chọn kịch bản có thể tái lập
+### Step 1 – Pick a reproducible scenario
 
-Chạy ứng dụng mẫu với một thao tác gọi `OrderManagement.complete(orderId, WEB)` có kiểm soát. Dùng dữ liệu thử và bảo đảm người dùng không đồng thời phát cùng loại event trên môi trường thử nghiệm.
+Run the sample application with a controlled call to `OrderManagement.complete(orderId, WEB)`. Use test data and ensure no other users are concurrently publishing the same event type in the test environment.
 
-Lưu ý: nếu thao tác bị retry hoặc app có nguồn publish khác, một request HTTP **có thể tương ứng nhiều publish**. Ghi log riêng để biết chính xác số lượt thực tế, không mặc định request = event.
+Note: if the operation is retried or the app has another publication source, one HTTP request **may correspond to multiple publications**. Log separately to know the exact actual count; do not assume request = event.
 
-### Bước 2 – Xem những meter hiện có
+### Step 2 – List available meters
 
 ~~~bash
 curl -s http://localhost:8080/actuator/metrics
 ~~~
 
-Một payload kiểu minh họa:
+An illustrative payload:
 
 ~~~json
 {
@@ -294,15 +294,15 @@ Một payload kiểu minh họa:
 }
 ~~~
 
-Danh sách thực tế dài/ngắn khác nhau theo ứng dụng, Micrometer registry và những event đã được instrument. Hai tên `module.events.published` chỉ xuất hiện khi cơ chế hỗ trợ đã thực sự ghi nhận chúng.
+The actual list varies in length depending on the application, Micrometer registry, and which events have been instrumented. The two `module.events.published` names only appear once instrumentation has actually recorded them.
 
-### Bước 3 – Xem counter tổng hợp
+### Step 3 – Inspect the aggregated counter
 
 ~~~bash
 curl -s http://localhost:8080/actuator/metrics/module.events.published
 ~~~
 
-Payload ví dụ:
+Example payload:
 
 ~~~json
 {
@@ -320,11 +320,11 @@ Payload ví dụ:
 }
 ~~~
 
-**Đây là dữ liệu minh họa, không phải response bắt buộc**. Trong thực tế, số `COUNT`, giá trị tag và metadata phụ thuộc số event ghi nhận, tên module và cơ chế xuất của phiên bản đang chạy.
+**This is illustrative data, not a guaranteed response**. In practice, the `COUNT` value, tag values, and metadata depend on recorded events, module names, and the running version's export behavior.
 
-### Bước 4 – Lọc theo tag được trả về
+### Step 4 – Filter by returned tags
 
-Ví dụ khi runtime trả `module.identifier=order`:
+For example, when runtime returns `module.identifier=order`:
 
 ~~~bash
 curl -G \
@@ -332,33 +332,33 @@ curl -G \
   http://localhost:8080/actuator/metrics/module.events.published
 ~~~
 
-Có thể thêm `tag=module.event.type:<giá trị-thực-tế>` sau khi quan sát `availableTags`. Dùng giá trị thực từ ứng dụng thay vì đoán định dạng event type.
+You can add `tag=module.event.type:<actual-value>` after inspecting `availableTags`. Use actual values from the application instead of guessing the event type format.
 
-Bộ lọc bằng tag giúp phân biệt event từ `order` và các module khác. **Số COUNT sau lọc là lượng phát được ghi nhận cho tổ hợp tag đó**, không phải số listener hoàn thành.
+Filtering by tag helps distinguish events from `order` versus other modules. **The filtered COUNT is the recorded publication count for that tag combination**, not the number of completed listeners.
 
-### Bước 5 – Xem counter dành riêng cho event
+### Step 5 – Inspect the event-specific counter
 
 ~~~bash
 curl -s \
   http://localhost:8080/actuator/metrics/module.events.published.order.OrderCompleted
 ~~~
 
-Tên đường dẫn trên là ví dụ với `moduleIdentifier=order` và `simpleEventTypeName=OrderCompleted`. Nếu tên khác, lấy chính xác tên từ kết quả `/actuator/metrics`.
+The path above is an example with `moduleIdentifier=order` and `simpleEventTypeName=OrderCompleted`. If the name differs, take the exact name from `/actuator/metrics`.
 
-Thử phát thêm một event cùng loại và so giá trị trước/sau. Nếu không có traffic đồng thời và không restart process, sự chênh lệch thường tương ứng số lượt event publication mà meter nhận được trong khoảng thử. **Counter tuyệt đối không phải số lượng đang chờ xử lý**.
+Try publishing one more event of the same type and compare before/after values. Without concurrent traffic or process restarts, the delta typically corresponds to the number of event publications the meter received during the test window. **A counter is definitely not the number of pending items awaiting processing**.
 
-## 7. Đếm đúng: publish, listener, commit, retry
+## 7. Counting accurately: publish, listener, commit, retry
 
-Một domain event có thể được dùng theo luồng:
+A domain event can follow this flow:
 
 ~~~mermaid
 flowchart LR
-    Order["order: phát OrderCompleted"]
+    Order["order: publish OrderCompleted"]
     Count["Counter: module.events.published"]
-    Registry["Event Publication Registry\n(nếu cấu hình)"]
+    Registry["Event Publication Registry\n(if configured)"]
     Inventory["inventory listener"]
     Notification["notification listener"]
-    Outcome["Kết quả dữ liệu"]
+    Outcome["Data outcome"]
 
     Order --> Count
     Order --> Registry
@@ -367,53 +367,53 @@ flowchart LR
     Inventory --> Outcome
 ~~~
 
-Đây là sơ đồ **khái niệm**: registry chỉ tham gia khi được cấu hình và listener thuộc phạm vi theo dõi; event của ứng dụng cũng có thể đến listener bằng cơ chế khác. Các mũi tên không mô tả thứ tự transaction/commit chi tiết.
+This is a **conceptual** diagram: the registry only participates when configured and the listener is within its tracking scope; application events can also reach listeners via other mechanisms. The arrows do not depict detailed transaction/commit ordering.
 
-### 7.1. Một lượt publish có thể có nhiều listener
+### 7.1. One publish can have multiple listeners
 
-Ví dụ:
+For example:
 
-- `OrderCompleted` phát một lần.
-- `inventory` có listener cập nhật tồn kho.
-- `notification` có listener gửi email.
-- `billing` có listener chuẩn bị hóa đơn.
+- `OrderCompleted` is published once.
+- `inventory` has a listener that updates stock.
+- `notification` has a listener that sends an email.
+- `billing` has a listener that prepares an invoice.
 
-Counter publish có thể tăng **một lần** cho event đó; số lượt gọi listener có thể là ba. Nếu một listener bị lỗi, counter vẫn phản ánh **publish**, không tự đổi thành “event failed”.
+The publish counter may increment **once** for that event; listener invocations may be three. If one listener fails, the counter still reflects **publish**, and does not automatically turn into “event failed”.
 
-### 7.2. Publish chưa đồng nghĩa transaction commit
+### 7.2. Publish does not mean transaction commit
 
-Khi publish nằm bên trong `@Transactional`, transaction có thể rollback sau khi lời gọi publish đã thực hiện. Tùy thời điểm instrumentation ghi nhận, counter có thể phản ánh lời gọi publish mà **không phải bằng chứng trạng thái cuối đã commit**.
+When publishing occurs inside `@Transactional`, the transaction can roll back after the publish call executes. Depending on when instrumentation records it, the counter may reflect the publish call rather than **proof of final committed state**.
 
-Để kiểm tra một đơn hàng hoàn tất thật, cần xem transaction/data source, kết quả lưu dữ liệu, domain log và bằng chứng xử lý tương ứng.
+To verify that an order truly completed, inspect the transaction/data source, persisted data results, domain logs, and corresponding processing evidence.
 
-### 7.3. Retry và duplicate publish là hai câu hỏi khác nhau
+### 7.3. Retry and duplicate publish are two different questions
 
-**Retry listener**: cùng event publication có thể được xử lý lại sau lỗi; counter **không mặc định tăng mỗi lần listener retry** nếu không có lần publish mới.
+**Listener retry**: the same event publication may be reprocessed after an error; the counter **does not increment by default on every listener retry** unless there is a new publish.
 
-**Publish lại**: mã nghiệp vụ gọi `publishEvent(...)` thêm lần nữa (chẳng hạn retry toàn request), counter có thể tăng cho lần phát mới nếu được instrument.
+**Re-publish**: business code calls `publishEvent(...)` again (for example, retrying the entire request); the counter may increment for the new publication if instrumented.
 
-**Nhiều instance**: mỗi instance có meter process riêng; backend tổng hợp đa instance cần xét label instance/pod, restart và khoảng thời gian đo. Đừng cộng các series đã được một recording rule tổng hợp sẵn rồi tính lại lần nữa.
+**Multiple instances**: each instance maintains its own process meter; multi-instance backend aggregation must account for instance/pod labels, restarts, and measurement windows. Do not sum series that have already been pre-aggregated by a recording rule and aggregate them again.
 
-### 7.4. Publication Registry bổ sung được gì?
+### 7.4. What does the Publication Registry add?
 
-Spring Modulith Event Publication Registry, nếu dùng backend như JDBC/JPA/MongoDB và cấu hình phù hợp, lưu thông tin publication gửi đến transactional listener được theo dõi. Tùy version, nó có thể phân biệt chờ xử lý, đang xử lý, hoàn tất, thất bại hoặc được resubmit.
+The Spring Modulith Event Publication Registry, if backed by JDBC/JPA/MongoDB and configured appropriately, stores publication records dispatched to tracked transactional listeners. Depending on the version, it can distinguish pending, processing, completed, failed, or resubmitted states.
 
-| Câu hỏi | Nguồn chứng cứ phù hợp |
+| Question | Appropriate evidence source |
 |---|---|
-| Event được instrument phát ra bao nhiêu lần? | `module.events.published` và counter riêng |
-| Event đã được giao đến transactional listener nào? | Registry khi đã cấu hình và listener thuộc phạm vi |
-| Listener có chạy, lỗi hoặc hoàn tất không? | Registry lifecycle, log, trace/span listener |
-| Giao dịch order có commit không? | Kết quả transaction và dữ liệu nghiệp vụ |
-| Vì sao sự kiện có latency lớn? | Timer/span, log tương quan, thời gian publication/consume |
-| Luồng chạy qua module nào? | Trace và module tags, đối chiếu module graph |
+| How many times was an instrumented event published? | `module.events.published` and dedicated counter |
+| Which transactional listeners had the event dispatched to them? | Registry when configured and listeners are in scope |
+| Did the listener run, fail, or complete? | Registry lifecycle, logs, listener traces/spans |
+| Did the order transaction commit? | Transaction outcome and business data |
+| Why did the event have high latency? | Timers/spans, correlated logs, publication/consumption timestamps |
+| Which modules did the flow traverse? | Traces and module tags, cross-checked against module graph |
 
-**Điểm nhấn:** Insight starter cho observability **không tự đồng nghĩa** backend Event Publication Registry bền vững đã được cấu hình. Cần kiểm tra dependency và trạng thái registry riêng.
+**Key point:** The Insight starter for observability **does not automatically mean** a persistent Event Publication Registry backend is configured. Check dependencies and registry state separately.
 
-## 8. Tùy biến metric theo loại domain event
+## 8. Customizing metrics per domain event type
 
-Spring Modulith cung cấp SPI `ModulithEventMetricsCustomizer` để thêm tag hoặc thay đổi cách tạo **counter riêng theo event type**.
+Spring Modulith provides the `ModulithEventMetricsCustomizer` SPI to add tags or alter how the **per-event-type dedicated counter** is built.
 
-Theo Spring Modulith 2.2.0, nếu muốn sử dụng API tùy biến từ mã nguồn ứng dụng, cần thêm `spring-modulith-observability-api` vào compile classpath. Với Gradle và BOM có sẵn:
+Per Spring Modulith 2.2.0, if you want to use the customization API from application source code, add `spring-modulith-observability-api` to the compile classpath. With Gradle and the BOM in place:
 
 ~~~groovy
 dependencies {
@@ -422,11 +422,11 @@ dependencies {
 }
 ~~~
 
-Không khai báo `runtimeOnly` cho API mà mã Java cần import lúc biên dịch.
+Do not declare `runtimeOnly` for an API that Java code needs to import at compile time.
 
-### 8.1. Ví dụ thêm tag có tập giá trị hữu hạn
+### 8.1. Example: adding a tag with a finite set of values
 
-Ở `OrderCompleted` đã định nghĩa `Channel` là enum gồm `WEB`, `MOBILE`, `PARTNER`. Ta có thể tách metric theo kênh:
+In `OrderCompleted`, `Channel` was defined as an enum containing `WEB`, `MOBILE`, `PARTNER`. We can split metrics by channel:
 
 ~~~java
 package com.acme.shop.config;
@@ -452,42 +452,42 @@ class EventMetricsConfiguration {
 }
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- Chỉ tùy biến counter dành cho `OrderCompleted`.
-- Mỗi lần event được instrument, tag `channel` lấy từ enum có **ba giá trị**.
-- Dashboard có thể so tốc độ event từ WEB, MOBILE và PARTNER, nếu backend đã xuất được các series.
+- Customizes only the counter dedicated to `OrderCompleted`.
+- Each time the event is instrumented, the `channel` tag comes from an enum with **three values**.
+- Dashboards can compare event rates from WEB, MOBILE, and PARTNER once the backend exports those series.
 
-**Không cần** thêm `orderId` vào tag để theo dõi một đơn hàng: điều đó tạo thêm rất nhiều series và có thể làm lộ dữ liệu không cần thiết. Nếu enum tăng không kiểm soát hoặc giá trị tag được lấy từ văn bản bên ngoài, vẫn phải đánh giá cardinality.
+**Do not** add `orderId` as a tag to track an individual order: that creates too many series and can expose unnecessary data. If an enum grows uncontrollably or tag values come from external text, you must still evaluate cardinality.
 
-### 8.2. Customizer không phải callback “listener đã thành công”
+### 8.2. A customizer is not a “listener succeeded” callback
 
-`ModulithEventMetricsCustomizer` tham gia cấu hình counter cho event được ghi nhận. Nó **không** xác nhận:
+`ModulithEventMetricsCustomizer` participates in configuring the counter for recorded events. It **does not** confirm:
 
-- Có bao nhiêu listener đã xử lý xong.
-- Có bao nhiêu retry thực sự xảy ra.
-- Trạng thái kho/đơn hàng cuối cùng chính xác hay không.
-- Event đã vào message broker hoặc được consumer bên ngoài ACK.
+- How many listeners finished processing.
+- How many retries actually occurred.
+- Whether final inventory/order state is accurate.
+- Whether the event reached a message broker or was acknowledged by external consumers.
 
-Nếu cần metric nghiệp vụ về completion hay SLA, hãy định nghĩa phép đo riêng tại điểm thật sự hoàn thành, hoặc sử dụng dữ liệu registry/lưu trữ và quy trình quan sát phù hợp. Không đổi tên counter `published` thành `processed` khi semantics vẫn là publish.
+If you need business metrics for completion or SLAs, define separate measurements at the actual completion point, or use registry/storage data and appropriate observation workflows. Do not rename a `published` counter to `processed` when its semantics remain publication.
 
-### 8.3. Tùy biến ObservationConvention khác gì?
+### 8.3. How does customizing ObservationConvention differ?
 
-Spring Modulith còn hỗ trợ `ModulithObservationConvention` để tùy biến observation ở cấp module interaction. Đây là **một extension point khác** với `ModulithEventMetricsCustomizer`.
+Spring Modulith also supports `ModulithObservationConvention` to customize observations at the module-interaction level. This is **a different extension point** from `ModulithEventMetricsCustomizer`.
 
-| Extension point | Phạm vi |
+| Extension point | Scope |
 |---|---|
-| `ModulithEventMetricsCustomizer` | Counter riêng cho domain event publication |
-| `ModulithObservationConvention` | Convention để mô tả observation của module entry, keys và tên trong phạm vi API tương ứng |
-| Custom business counter của ứng dụng | Một sự kiện nghiệp vụ khác do nhóm tự định nghĩa; phải tự quy định nơi tăng |
+| `ModulithEventMetricsCustomizer` | Dedicated counter for domain event publication |
+| `ModulithObservationConvention` | Convention describing module entry observations, keys, and names within the corresponding API scope |
+| Application custom business counter | Another business event defined by the team; you must define where it increments |
 
-Đừng thay đổi module-entry span convention chỉ để thêm một tag cho event counter nếu SPI chuyên biệt đã đáp ứng yêu cầu.
+Do not alter the module-entry span convention solely to add a tag to an event counter if the dedicated SPI already fits the requirement.
 
-## 9. Đưa event metrics lên dashboard/alert
+## 9. Bringing event metrics to dashboards and alerts
 
-### 9.1. Từ Micrometer đến hệ thống lưu trữ
+### 9.1. From Micrometer to storage systems
 
-Một kiến trúc vận hành điển hình:
+A typical operational architecture:
 
 ~~~mermaid
 flowchart LR
@@ -495,18 +495,18 @@ flowchart LR
       --> Modulith["Spring Modulith\nEvent instrumentation"]
     Modulith --> Registry["Micrometer MeterRegistry"]
     Registry --> Actuator["Actuator /metrics"]
-    Registry --> Export["Prometheus/OpenTelemetry/monitoring export\n(nếu cấu hình)"]
-    Export --> Dashboard["Grafana hoặc dashboard khác"]
-    Export --> Alert["Cảnh báo theo rate/increase"]
+    Registry --> Export["Prometheus/OpenTelemetry/monitoring export\n(if configured)"]
+    Export --> Dashboard["Grafana or other dashboard"]
+    Export --> Alert["Rate/increase-based alerts"]
 ~~~
 
-`/actuator/metrics` là endpoint kiểm tra meter trong ứng dụng, **không phải** kho lưu trữ lịch sử nhiều tháng. Để quan sát xu hướng dài hạn, hệ thống cần cấu hình exporter/registry và backend lưu chuỗi thời gian.
+`/actuator/metrics` is an endpoint for inspecting meters inside the application, **not** a multi-month historical store. To observe long-term trends, the system needs a configured exporter/registry and a time-series backend.
 
-Ví dụ cho Prometheus cần dependency `io.micrometer:micrometer-registry-prometheus`, cấu hình expose `prometheus` và hệ thống scrape phù hợp. Insight starter **không tự dựng Prometheus server**.
+For example, Prometheus requires the `io.micrometer:micrometer-registry-prometheus` dependency, exposing `prometheus`, and a scraping setup. The Insight starter **does not stand up a Prometheus server by itself**.
 
-### 9.2. Query theo tốc độ thay vì chỉ giá trị tuyệt đối
+### 9.2. Querying by rate instead of only absolute values
 
-Khi backend đã chuyển tên sang kiểu Prometheus (ví dụ `module_events_published_total`), có thể dùng mẫu query:
+Once the backend translates names into Prometheus style (for example, `module_events_published_total`), you can use a query pattern such as:
 
 ~~~promql
 sum by (module_identifier) (
@@ -514,183 +514,182 @@ sum by (module_identifier) (
 )
 ~~~
 
-Đây là **mẫu minh họa**, không bảo đảm tên metric/label đúng tuyệt đối trong mọi exporter. Hãy xem output thật của `/actuator/prometheus` hoặc metric browser vì dấu chấm, dấu gạch, suffix `_total` và tag keys có thể được chuẩn hóa theo quy tắc backend.
+This is an **illustrative pattern**, not a guarantee that metric/label names match identically across every exporter. Inspect the actual `/actuator/prometheus` output or metric browser because dots, underscores, `_total` suffixes, and tag keys can be normalized according to backend rules.
 
-- `rate(...[5m])`: ước lượng tốc độ tăng trung bình theo giây trong 5 phút, xử lý reset counter theo semantics Prometheus.
-- `increase(...[15m])`: ước lượng số lượt tăng của counter trong 15 phút.
-- `sum by (...)`: nhóm theo module sau khi đã xác nhận nhãn thực tế.
+- `rate(...[5m])`: estimates the per-second average rate of increase over 5 minutes, handling counter resets per Prometheus semantics.
+- `increase(...[15m])`: estimates the counter increase over 15 minutes.
+- `sum by (...)`: groups by module after confirming actual label names.
 
-Lấy hiệu số đơn giản giữa hai mẫu counter liên tiếp có thể sai khi instance restart hoặc bị thay đổi tập pod; backend time series thường cung cấp hàm phù hợp.
+Taking a simple difference between two consecutive counter samples can be wrong when an instance restarts or the pod set changes; time-series backends typically provide appropriate functions.
 
-### 9.3. Alert nào có ích?
+### 9.3. Which alerts are useful?
 
-Ví dụ tình huống có **kỳ vọng lưu lượng rõ ràng**:
+Examples of scenarios with **clear traffic expectations**:
 
-- Tốc độ `OrderCompleted` giảm gần về 0 trong giờ hệ thống chắc chắn phải xử lý đơn.
-- Số `PaymentReceived` tăng bất thường so với lượng giao dịch hợp lệ.
-- Sau một lần deploy, dashboard chỉ còn event của module `order` mà mất event của `payment`.
+- The `OrderCompleted` rate drops near 0 during hours when the system must definitely be processing orders.
+- `PaymentReceived` volume spikes abnormally relative to valid transactions.
+- After a deployment, the dashboard still shows events from `order` but loses events from `payment`.
 
-Các alert phải được đối chiếu với **traffic nghiệp vụ**, cửa sổ thời gian, seasonality, batch job và thay đổi phiên bản. Một khoảng thời gian không có event có thể là trạng thái bình thường nếu không có đơn hàng nào hoàn tất.
+Alerts must be evaluated against **business traffic**, time windows, seasonality, batch jobs, and version changes. A period with zero events may simply be normal if no orders completed.
 
-Để cảnh báo consumer lỗi/tồn đọng, cần metric hoặc trạng thái **riêng cho listener/registry**; không chỉ dựa trên counter published.
+To alert on consumer errors or backlogs, you need metrics or state **specific to listeners/registry**; do not rely solely on the published counter.
 
-## 10. Quan hệ với module graph, Actuator và tracing
+## 10. Relationship with module graph, Actuator, and tracing
 
-### 10.1. Module graph nói về cấu trúc, metric nói về hoạt động
+### 10.1. Module graph speaks to structure; metrics speak to activity
 
-Giả sử module graph cho biết `inventory` tham chiếu `OrderCompleted` trong API của `order`:
+Suppose the module graph shows `inventory` referencing `OrderCompleted` in `order`'s API:
 
 ~~~text
 inventory --> order  (static dependency: uses OrderCompleted)
 ~~~
 
-Khi chạy nghiệp vụ, luồng event lại có thể được kể theo hướng:
+At runtime, the event flow can be described in the opposite direction:
 
 ~~~text
 order --publish OrderCompleted--> inventory (event flow)
 ~~~
 
-Trong sơ đồ tĩnh, **consumer phụ thuộc vào kiểu event ở publisher**. Trong luồng runtime, **publisher phát event sang consumer**. Hai mũi tên khác chiều có thể đồng thời đúng vì khác ngữ nghĩa.
+In the static diagram, **the consumer depends on the event type in the publisher**. In the runtime flow, **the publisher emits the event toward the consumer**. Both opposite arrows can be simultaneously true because they carry different semantics.
 
-Counter `module.events.published` cung cấp bằng chứng rằng sự kiện được phát trong phạm vi quan sát, nhưng **không đủ để xác nhận cạnh runtime đã được thực thi đến consumer nào**.
+The `module.events.published` counter provides evidence that the event was published within the observed scope, but **is not sufficient to confirm which consumer received the runtime edge execution**.
 
-### 10.2. Actuator `modulith` và `metrics` không cùng loại dữ liệu
+### 10.2. Actuator `modulith` and `metrics` are not the same kind of data
 
-| Nguồn | Câu hỏi trả lời | Giới hạn |
+| Source | Question answered | Limitation |
 |---|---|---|
-| `/actuator/modulith` | Bản deploy có module và dependency nào? | Không lưu lượt gọi/event |
-| `/actuator/metrics` | Ứng dụng đã đăng ký meter gì và giá trị hiện tại? | Không cho trace của đơn hàng cụ thể |
-| `/actuator/prometheus` | Metrics được xuất theo format scrape nào? | Cần registry và backend để có lịch sử |
-| Trace/span | Trong một execution đã instrument, những bước nào chạy? | Sampling/instrumentation có thể khiến dữ liệu không đầy đủ |
-| Event Publication Registry | Publication gửi tới listener trong phạm vi registry đã xử lý đến đâu? | Chỉ có nếu cơ chế registry phù hợp được bật |
-| Dữ liệu nghiệp vụ | Order đã hoàn tất/tồn kho đã đổi đúng chưa? | Cần kiểm tra consistency và transaction |
+| `/actuator/modulith` | Which modules and dependencies exist in the deployed build? | Does not record call/event counts |
+| `/actuator/metrics` | Which meters has the application registered and what are their current values? | Does not give a trace for a specific order |
+| `/actuator/prometheus` | In what scrape format are metrics exported? | Needs a registry and backend for history |
+| Trace/span | Within an instrumented execution, which steps ran? | Sampling/instrumentation can leave data incomplete |
+| Event Publication Registry | How far have publications dispatched to in-scope listeners progressed? | Only available if an appropriate registry mechanism is enabled |
+| Business data | Did the order complete / did inventory change accurately? | Requires consistency and transaction checks |
 
-### 10.3. Context propagation không phải event counter
+### 10.3. Context propagation is not an event counter
 
-Nếu listener chạy trên thread khác, trace có thể thiếu liên kết đến publisher khi `trace context` không được truyền theo executor. Counter publish **vẫn có thể tăng** dù trace thiếu span consumer.
+If a listener runs on another thread, traces may lack a link back to the publisher when `trace context` is not propagated across the executor. The publish counter **can still increment** even if the trace lacks the consumer span.
 
-Vì vậy khi phát hiện “metric có nhưng trace không có”, cần kiểm tra:
+Therefore, when encountering “metric exists but trace is missing”, check:
 
-1. Event có thực sự đến listener không.
-2. Tracing/exporter và sampling có hoạt động không.
-3. Listener có nằm trong phạm vi instrument của Modulith không.
-4. Context propagation qua thread hoặc executor đã được cấu hình chưa.
-5. Mốc thời gian, build ID và correlation ID khi truy vấn có đúng không.
+1. Whether the event actually reached the listener.
+2. Whether tracing/exporter and sampling are active.
+3. Whether the listener falls within Modulith's instrumentation scope.
+4. Whether context propagation across threads or executors is configured.
+5. Whether timestamps, build ID, and correlation ID in the query are accurate.
 
-Không kết luận listener không chạy chỉ từ việc trace thiếu.
+Do not conclude a listener never ran solely from a missing trace.
 
-## 11. Tình huống thực hành: published tăng nhưng kho không đổi
+## 11. Practical scenario: published increases while inventory does not change
 
-Một hệ thống bán hàng nhận 100 lệnh hoàn tất đơn. Dashboard ghi nhận counter `module.events.published.order.OrderCompleted` tăng khoảng 100 trong khoảng thử. Tuy nhiên, tồn kho chỉ thay đổi cho 93 đơn.
+An e-commerce system receives 100 order completion commands. The dashboard shows `module.events.published.order.OrderCompleted` increasing by around 100 during the test window. However, inventory changed for only 93 orders.
 
-**Câu hỏi điều tra:** 7 đơn còn lại bị mất event, listener lỗi, thao tác bị rollback, hay lỗi cập nhật dữ liệu?
+**Investigation question:** Were the remaining 7 orders lost events, listener failures, rolled-back operations, or data update bugs?
 
-| Bước | Kiểm tra | Có thể kết luận |
+| Step | Check | What can be concluded |
 |---|---|---|
-| 1 | Xác nhận 100 lệnh hoàn tất là 100 transaction commit thật, có order ID tương ứng | Tránh nhầm request với commit |
-| 2 | Kiểm tra metric tag của module/event và sự khác biệt trước/sau | Có bao nhiêu lượt publish đã được instrument |
-| 3 | Xem Event Publication Registry nếu đã bật | Publication đến từng transactional listener đang ở trạng thái nào |
-| 4 | Xem trace/log có correlation và exception | Listener có được gọi, có retry hoặc lỗi ở bước nào |
-| 5 | Kiểm tra hàng dữ liệu tồn kho và giao dịch cập nhật | Tác dụng nghiệp vụ thực sự có đúng không |
-| 6 | Kiểm tra handling của duplicate event và idempotency | Có bỏ qua event hợp lệ hoặc xử lý lặp không |
+| 1 | Confirm the 100 completion commands were 100 real committed transactions with corresponding order IDs | Avoid confusing requests with commits |
+| 2 | Check module/event metric tags and before/after delta | How many publications were instrumented |
+| 3 | Inspect the Event Publication Registry if enabled | Current state of publications to each transactional listener |
+| 4 | Inspect correlated traces/logs and exceptions | Whether listeners were invoked, retried, or failed at which step |
+| 5 | Inspect inventory rows and update transactions | Whether actual business side effects are correct |
+| 6 | Check duplicate event handling and idempotency | Whether valid events were skipped or processed repeatedly |
 
-**Ví dụ kết luận khác nhau:**
+**Examples of different conclusions:**
 
-- **Registry có 7 publication thất bại:** nghi xử lý listener; tìm exception, recovery/retry và tính idempotent.
-- **Registry báo hoàn tất cả 100 nhưng tồn kho chỉ đúng 93:** kiểm tra logic xử lý, transaction phụ, dữ liệu, tính nhất quán và những trường hợp bị bỏ qua.
-- **Trên một instance metric tăng 100, nhưng request chạy nhiều pod:** cần truy vấn đủ instance và nhãn để tránh đọc lệch số lượng.
-- **Traces chỉ thấy 60 event:** có thể do sampling hoặc propagation; không suy ra 40 event chưa phát.
+- **Registry shows 7 failed publications:** suspect listener processing; look for exceptions, recovery/retry, and idempotency.
+- **Registry reports all 100 completed, yet inventory is only correct for 93:** inspect handler logic, secondary transactions, data, consistency, and skipped cases.
+- **Metric increased by 100 on one instance, while requests hit multiple pods:** query across all instances and labels to avoid skewed counts.
+- **Traces show only 60 events:** could be due to sampling or propagation; do not deduce 40 events were never published.
 
-**Không dùng phép tính `100 - 93 = 7` để tự động gắn nhãn “7 event bị mất”**. Hai con số đang mô tả **hai giai đoạn khác nhau** và có thể lệch vì nguyên nhân ngoài quá trình giao event.
+**Do not use `100 - 93 = 7` to automatically label “7 lost events”**. The two numbers describe **two different stages** and can diverge due to causes outside event delivery.
 
-## 12. Các lỗi cấu hình và đọc số liệu thường gặp
+## 12. Common configuration and reading mistakes
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 |---|---|---|
-| Không có `module.events.published` khi vừa startup | Chưa có event được instrument hoặc hỗ trợ observability chưa hoạt động | Thực hiện publish thử, xem dependency/classpath và meter registry |
-| Gọi `/actuator/metrics` trả 404 | Chưa expose endpoint, sai port/base path, chưa có Actuator | Kiểm tra `management.endpoints.web.exposure.include`, quyền access, Boot starter |
-| Metric tồn tại nhưng giá trị thấp hơn số HTTP request | Không phải request nào cũng publish hoặc module/event khác nhau | Dùng log số lần publish và lọc đúng event type |
-| Counter reset hoặc giảm sau deploy | Process/pod được khởi động lại, series mới | Dùng `rate`/`increase` và thông tin instance trong backend |
-| Có metric tổng hợp nhưng thiếu counter event mong đợi | Khác module ID/tên event hoặc event chưa được instrument | Xem danh sách `/actuator/metrics`, dependency, module detection |
-| Hai tên counter cùng tăng khi phát một event | Counter tổng hợp và counter riêng phản ánh hai mức đo | Không cộng cả hai thành số lượt event |
-| Thêm tag `orderId` làm dashboard chậm | High cardinality tạo quá nhiều series | Loại tag định danh duy nhất, chuyển correlation sang log/trace |
-| Counter published tăng nhưng listener lỗi | Metric publish không đo thành công consumer | Xem registry lifecycle, trace, log và dữ liệu cuối |
-| Không có dữ liệu Prometheus dù Actuator có metric | Thiếu Prometheus registry/scrape config hoặc quyền truy cập | Kiểm tra `/actuator/prometheus` và backend |
-| Metric có nhưng trace event thiếu | Tracing chưa cấu hình, sampling hoặc mất context | Kiểm tra tracer/exporter, async executor và context propagation |
-| Số ở dashboard lệch Actuator của một JVM | Dashboard gộp nhiều instance hoặc khác thời gian/labels | Xác nhận query, instance, scrape interval và range |
+| No `module.events.published` right after startup | No instrumented event published yet or observability support not active | Trigger a test publish, inspect dependencies/classpath and meter registry |
+| Calling `/actuator/metrics` returns 404 | Endpoint not exposed, wrong port/base path, missing Actuator | Check `management.endpoints.web.exposure.include`, access rules, Boot starter |
+| Metric exists but value is lower than HTTP request count | Not every request publishes or modules/events differ | Log actual publish calls and filter by the right event type |
+| Counter resets or drops after deploy | Process/pod restarted, new series | Use `rate`/`increase` and instance metadata in the backend |
+| Aggregated metric exists but expected event counter is missing | Different module ID/event name or event not instrumented | Check `/actuator/metrics` list, dependencies, module detection |
+| Two counter names increment together on one event | Aggregated counter and dedicated counter reflect two measurement levels | Do not sum both to get event count |
+| Adding `orderId` tag slows down dashboard | High cardinality creates too many series | Remove unique ID tags; move correlation to logs/traces |
+| Published counter increases while listener fails | Publish metric does not measure consumer success | Inspect registry lifecycle, traces, logs, and final data |
+| No Prometheus data despite Actuator having metrics | Missing Prometheus registry/scrape config or access permissions | Check `/actuator/prometheus` and backend |
+| Metric exists but event trace is missing | Tracing unconfigured, sampling, or lost context | Check tracer/exporter, async executor, and context propagation |
+| Dashboard numbers differ from one JVM's Actuator | Dashboard aggregates multiple instances or uses different time/labels | Verify query, instances, scrape interval, and range |
 
-## 13. Bài thực hành kiểm chứng
+## 13. Verification lab
 
-Dùng dự án Spring Boot có hai module `order` và `inventory`. Chuẩn bị một endpoint thử nghiệm gọi `OrderManagement.complete()` và một listener xử lý `OrderCompleted`. Chỉ chạy trong môi trường phát triển hoặc test:
+Use a Spring Boot project with two modules `order` and `inventory`. Prepare a test endpoint calling `OrderManagement.complete()` and a listener handling `OrderCompleted`. Run only in a development or test environment:
 
-1. Thêm Insight starter hoặc các dependency observability phù hợp và expose `metrics`.
-2. Khởi động, ghi giá trị counter hiện tại sau khi có event; nếu meter chưa có, đó có thể là trạng thái bình thường trước lần publish đầu.
-3. Phát lần lượt 3 event `OrderCompleted`, trong đó 2 event có `channel=WEB` và 1 event có `channel=MOBILE`.
-4. Xem `module.events.published` với bộ lọc module/event đúng.
-5. Xem counter riêng `module.events.published.order.OrderCompleted`.
-6. Nếu đã cấu hình customizer, so các series theo `channel`. Không dùng `orderId` làm tag.
-7. Cố ý cho một listener lỗi trong test, quan sát counter publish vẫn không tự là bằng chứng xử lý thành công.
-8. Nếu có registry, đối chiếu publication state với metric; nếu có tracing, kiểm tra span listener và context propagation.
-9. Khởi động lại ứng dụng, xác minh counter trong process mới có thể reset; dùng backend chuỗi thời gian nếu cần phân tích liên tục qua nhiều deploy.
-10. Ghi kết quả kèm phiên bản Spring Modulith, build ID, số event phát, thời gian đo và phạm vi instance.
+1. Add the Insight starter or appropriate observability dependencies and expose `metrics`.
+2. Start up, record current counter values after an event occurs; if the meter does not exist yet, that can be normal before the first publication.
+3. Publish 3 `OrderCompleted` events sequentially: 2 with `channel=WEB` and 1 with `channel=MOBILE`.
+4. Inspect `module.events.published` with the right module/event filters.
+5. Inspect the dedicated counter `module.events.published.order.OrderCompleted`.
+6. If a customizer is configured, compare series by `channel`. Do not use `orderId` as a tag.
+7. Intentionally cause a listener failure in a test and observe that the publish counter still does not act as proof of processing success.
+8. If a registry is present, cross-check publication state against metrics; if tracing is present, inspect listener spans and context propagation.
+9. Restart the application and verify that the counter in the new process can reset; use a time-series backend if continuous analysis across deployments is needed.
+10. Record results along with Spring Modulith version, build ID, number of events published, measurement window, and instance scope.
 
-### Bảng ghi kết quả gợi ý
+### Suggested results recording table
 
-| Lần thử | Số publish dự kiến | Counter tổng hợp theo event | Counter riêng | Trạng thái listener |
+| Run | Expected publishes | Aggregated counter by event | Dedicated counter | Listener status |
 |---|---:|---|---|---|
-| Trước thử | 0 mới phát | Ghi baseline | Ghi baseline | Chưa thực thi kịch bản |
-| Sau 2 event WEB | +2 | Đối chiếu độ tăng | Đối chiếu độ tăng | Xem log/registry |
-| Sau 1 event MOBILE | +1 | Đối chiếu độ tăng | Đối chiếu độ tăng | Xem log/registry |
-| Sau khi gây lỗi listener | +1 nếu có publish mới | Vẫn đo lượt publish | Vẫn đo lượt publish | Có thể failed hoặc cần retry |
+| Before test | 0 new publishes | Record baseline | Record baseline | Scenario not yet executed |
+| After 2 WEB events | +2 | Verify increment | Verify increment | Check logs/registry |
+| After 1 MOBILE event | +1 | Verify increment | Verify increment | Check logs/registry |
+| After triggering listener error | +1 if newly published | Still measures publishes | Still measures publishes | May be failed or require retry |
 
-Các ô trên là **kỳ vọng theo tình huống kiểm soát**, không phải giá trị tuyệt đối áp dụng cho mọi ứng dụng. Nếu instrument không nhận diện được event hoặc listener không thuộc registry, hãy ghi rõ kết quả và nguyên nhân thay vì kết luận hệ thống đã chạy đúng.
+The cells above represent **expectations under a controlled scenario**, not absolute values applicable to every application. If instrumentation fails to recognize the event or the listener is not part of the registry, record the actual result and cause rather than concluding the system worked properly.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-check questions
 
-**Câu 1.** `module.events.published` tăng thêm 10. Có thể nói có 10 listener xử lý thành công không?
+**Question 1.** `module.events.published` increases by 10. Can we say 10 listeners completed successfully?
 
-**Trả lời:** Không. Metric phản ánh các lượt công bố event được instrument. Một event có thể có nhiều listener, listener thất bại hoặc chưa được kích hoạt.
+**Answer:** No. The metric reflects instrumented event publications. One event may have multiple listeners, failing listeners, or listeners not yet triggered.
 
-**Câu 2.** Hai counter `module.events.published` và `module.events.published.order.OrderCompleted` cùng tăng một đơn vị sau một event. Có phải event bị phát hai lần?
+**Question 2.** Both `module.events.published` and `module.events.published.order.OrderCompleted` increment by one after a single event. Was the event published twice?
 
-**Trả lời:** Không. Đây là hai counter ở hai mức phân loại khác nhau được ghi cho cùng hoạt động publish. Cần log/trace/registry để xác định publish có bị lặp thật hay không.
+**Answer:** No. These are two counters at different classification levels recorded for the same publish activity. You need logs/traces/registry to determine whether a duplicate publish truly occurred.
 
-**Câu 3.** Có nên dùng `orderId` làm metric tag để dễ tìm một đơn hàng cụ thể?
+**Question 3.** Should `orderId` be used as a metric tag to easily look up a specific order?
 
-**Trả lời:** Không nên. Đây là giá trị cardinality cao, sẽ tạo lượng series tăng theo đơn hàng. Dùng correlation trong log/trace cho việc theo dõi từng đơn.
+**Answer:** No. That is a high-cardinality value that grows time series per order. Use correlation in logs/traces for tracking individual orders.
 
-**Câu 4.** `/actuator/modulith` và `/actuator/metrics` khác nhau ở đâu?
+**Question 4.** How do `/actuator/modulith` and `/actuator/metrics` differ?
 
-**Trả lời:** Modulith endpoint công bố metadata cấu trúc module; metrics endpoint cung cấp các meter runtime đã đăng ký. Graph tĩnh không chứng minh event đã được phát.
+**Answer:** The Modulith endpoint publishes structural module metadata; the metrics endpoint provides registered runtime meters. Static graphs do not prove events were published.
 
-**Câu 5.** Listener retry một event cũ ba lần; counter publish có bắt buộc tăng ba lần không?
+**Question 5.** A listener retries an old event three times; must the publish counter increment three times?
 
-**Trả lời:** Không. Retry listener và publish mới là hai hoạt động khác nhau. Counter publish không bắt buộc tăng nếu không phát event mới.
+**Answer:** No. Listener retry and a new publish are two distinct operations. The publish counter does not necessarily increment if no new event is published.
 
-**Câu 6.** Counter publish tăng, nhưng trace không có span listener. Kết luận listener chưa chạy có hợp lý không?
+**Question 6.** The publish counter increases, but traces lack the listener span. Is it reasonable to conclude the listener did not run?
 
-**Trả lời:** Chưa đủ căn cứ. Cần kiểm tra phạm vi instrument, tracing backend, sampling, async context propagation, log và registry.
+**Answer:** Not enough evidence. Check instrumentation scope, tracing backend, sampling, async context propagation, logs, and the registry.
 
-**Câu 7.** Muốn thêm tag `channel` hữu hạn vào metric theo event type, nên dùng extension point nào?
+**Question 7.** To add a finite `channel` tag to the per-event-type metric, which extension point should be used?
 
-**Trả lời:** `ModulithEventMetricsCustomizer`, với API artifact trong compile classpath của ứng dụng và giá trị tag được kiểm soát.
+**Answer:** `ModulithEventMetricsCustomizer`, with the API artifact on the application's compile classpath and controlled tag values.
 
-## 15. Ghi nhớ
+## 15. Takeaways
 
-- Spring Modulith đăng ký **hai nhóm counter** để đo domain event publication: `module.events.published` và counter theo `moduleIdentifier`/`simpleEventTypeName`.
-- Counter tổng hợp có tag loại event, module identifier và module name; counter riêng có thể bổ sung tag nghiệp vụ bằng `ModulithEventMetricsCustomizer`.
-- **Event được publish không đồng nghĩa event đã được xử lý thành công**, transaction đã commit hoặc dữ liệu cuối đã đúng.
-- Không cộng counter tổng hợp với counter riêng để ra tổng lượt publish, và không dùng ID riêng lẻ làm metric label.
-- Dùng Actuator để kiểm tra meter hiện có; cần backend/exporter phù hợp để xem lịch sử, tốc độ và alert.
-- Đối chiếu **module graph/Actuator** với **metrics/tracing/registry** theo đúng build, môi trường, thời gian và mục tiêu điều tra.
+- Spring Modulith registers **two counter groups** to measure domain event publication: `module.events.published` and a counter per `moduleIdentifier`/`simpleEventTypeName`.
+- The aggregated counter carries tags for event type, module identifier, and module name; the dedicated counter can add business tags via `ModulithEventMetricsCustomizer`.
+- **An event being published does not mean the event was processed successfully**, the transaction committed, or the final data is correct.
+- Do not add the aggregated counter and dedicated counter together to get total publishes, and do not use individual IDs as metric labels.
+- Use Actuator to inspect current meters; use an appropriate backend/exporter for history, rates, and alerting.
+- Cross-reference **module graph/Actuator** with **metrics/tracing/registry** matching the exact build, environment, time window, and investigation goal.
 
-## Tài liệu tham khảo
+## References
 
-1. [Spring Modulith – Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html) — Hai counter domain event, low-cardinality keys và `ModulithEventMetricsCustomizer`.
-2. [Spring Modulith – Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html) — Event publication, transactional listener và Event Publication Registry.
-3. [Spring Modulith – Observability API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/observability/package-summary.html) — SPI `ModulithEventMetricsCustomizer` và các lớp hỗ trợ.
-4. [Spring Boot – Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html) — Actuator metrics, Micrometer registry và export.
+1. [Spring Modulith – Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html) — Two domain event counters, low-cardinality keys, and `ModulithEventMetricsCustomizer`.
+2. [Spring Modulith – Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html) — Event publication, transactional listeners, and the Event Publication Registry.
+3. [Spring Modulith – Observability API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/observability/package-summary.html) — `ModulithEventMetricsCustomizer` SPI and supporting classes.
+4. [Spring Boot – Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html) — Actuator metrics, Micrometer registry, and export.
 5. [Spring Boot – Actuator Endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html) — Endpoint exposure/access.
-6. [Spring Boot – Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html) — Micrometer Observation và liên hệ metrics/tracing.
-7. [Micrometer – Concepts](https://docs.micrometer.io/micrometer/reference/concepts.html) — Counter, time series và tag cardinality.
-
+6. [Spring Boot – Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html) — Micrometer Observation and the link between metrics and tracing.
+7. [Micrometer – Concepts](https://docs.micrometer.io/micrometer/reference/concepts.html) — Counters, time series, and tag cardinality.

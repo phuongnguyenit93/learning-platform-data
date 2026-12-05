@@ -1,45 +1,45 @@
-# Giới hạn thời gian và xử lý luồng bị gián đoạn
+# Timeouts and Handling Interrupted Streams
 
-Trong module **SPRING_AI_CORE**, ứng dụng Spring Boot có thể dùng `ChatClient` hoặc `StreamingChatModel` để nhận nội dung AI theo từng phần thay vì chờ toàn bộ câu trả lời. Streaming giúp giao diện hiển thị sớm, nhưng một luồng có thể kéo dài, tạm ngừng giữa chừng, gặp lỗi mạng hoặc bị hủy khi người dùng rời trang. Vì vậy, ứng dụng cần đặt giới hạn thời gian phù hợp và phân biệt rõ luồng hoàn tất, luồng thất bại với luồng bị hủy.
+In the **SPRING_AI_CORE** module, a Spring Boot application can use `ChatClient` or `StreamingChatModel` to receive AI content incrementally instead of waiting for the entire answer. Streaming lets the UI display content early, yet a stream can run long, stall mid-way, hit a network error, or be cancelled when the user leaves the page. Therefore, the application must set appropriate timeouts and clearly distinguish completed streams, failed streams, and cancelled streams.
 
-Một phản hồi streaming đã phát ra vài chunk chưa phải là câu trả lời hoàn chỉnh. Nếu kết nối bị ngắt, phần nội dung đã gửi có thể chỉ là một đoạn. Ứng dụng phải thông báo đúng trạng thái, giải phóng tài nguyên, ghi nhận nguyên nhân và tránh lưu hoặc thực thi nội dung chưa hoàn tất như kết quả thành công.
+A streaming response that has emitted a few chunks is not yet a complete answer. If the connection drops, the content already sent may only be a fragment. The application must report the accurate status, release resources, record the cause, and avoid saving or executing incomplete content as a successful result.
 
-Sau bài học, người học có thể:
+After this lesson, you will be able to:
 
-- Phân biệt connect timeout, response/read timeout, idle timeout và overall deadline.
-- Áp dụng timeout cho luồng `Flux` từ `ChatClient.stream()`.
-- Nhận diện tín hiệu hoàn tất, lỗi và cancellation trong Reactor.
-- Xử lý client disconnect, provider failure và luồng bị ngắt giữa chừng.
-- Thiết kế sự kiện streaming thể hiện rõ trạng thái `chunk`, `complete` và `error`.
-- Retry có giới hạn mà không nối nhầm nội dung của hai lần sinh khác nhau.
-- Kiểm thử timeout, cancellation và observability cho streaming.
+- Distinguish connect timeout, response/read timeout, idle timeout, and overall deadline.
+- Apply timeouts to a `Flux` stream from `ChatClient.stream()`.
+- Recognize completion, error, and cancellation signals in Reactor.
+- Handle client disconnects, provider failures, and mid-stream interruptions.
+- Design streaming events that explicitly express `chunk`, `complete`, and `error` states.
+- Perform bounded retries without accidentally concatenating outputs from two different generation attempts.
+- Test timeouts, cancellation, and observability for streaming.
 
-## 1. Vòng đời của một luồng streaming
+## 1. Lifecycle of a Streaming Flow
 
-Với `ChatClient`, ứng dụng bắt đầu streaming bằng `.stream()` và chọn dữ liệu muốn nhận, ví dụ `.content()` để nhận các phần văn bản:
+With `ChatClient`, the application starts streaming via `.stream()` and selects the data to receive—for instance, `.content()` to receive text segments:
 
 ```java
 Flux<String> chunks = chatClient.prompt()
-    .user("Giải thích cách Spring quản lý bean theo từng bước.")
+    .user("Explain how Spring manages beans step by step.")
     .stream()
     .content();
 ```
 
-`Flux<String>` phát ra không hoặc nhiều chunk, sau đó có thể kết thúc theo một trong ba trạng thái quan trọng:
+`Flux<String>` emits zero or more chunks and then terminates in one of three key states:
 
-| Trạng thái | Ý nghĩa | Hành vi của ứng dụng |
+| State | Meaning | Application Behavior |
 |---|---|---|
-| Complete | Publisher kết thúc bình thường sau khi phát hết dữ liệu. | Có thể đánh dấu stream hoàn tất; vẫn cần kiểm tra nội dung và quy tắc nghiệp vụ. |
-| Error | Publisher kết thúc bằng lỗi, ví dụ timeout hoặc lỗi provider. | Ghi nhận lỗi, đánh dấu kết quả chưa hoàn tất và gửi trạng thái lỗi phù hợp nếu kết nối còn hoạt động. |
-| Cancel | Subscriber hủy đăng ký, thường do client ngắt kết nối hoặc tác vụ không còn cần kết quả. | Dừng công việc phía upstream nếu có thể, giải phóng tài nguyên và ghi nhận cancellation. |
+| Complete | Publisher ended normally after emitting all data. | Can mark the stream completed; still validate content and business rules. |
+| Error | Publisher ended with an error, e.g., timeout or provider error. | Record the error, mark result incomplete, and send an appropriate error status if the connection is still active. |
+| Cancel | Subscriber cancelled the subscription, typically due to client disconnect or the task no longer needing the result. | Stop upstream work if possible, release resources, and record cancellation. |
 
 ```mermaid
 stateDiagram-v2
     [*] --> Waiting
-    Waiting --> Streaming: Nhận chunk đầu tiên
-    Waiting --> Failed: Lỗi trước chunk đầu
-    Streaming --> Streaming: Nhận thêm chunk
-    Streaming --> Completed: Luồng kết thúc bình thường
+    Waiting --> Streaming: Receive first chunk
+    Waiting --> Failed: Error before first chunk
+    Streaming --> Streaming: Receive more chunks
+    Streaming --> Completed: Stream terminates normally
     Streaming --> Failed: Timeout / provider error
     Streaming --> Cancelled: Client disconnect / cancel
     Completed --> [*]
@@ -47,38 +47,38 @@ stateDiagram-v2
     Cancelled --> [*]
 ```
 
-Không đồng nhất `Cancelled` với `Completed`. Khi client hủy, ứng dụng không có bằng chứng rằng mô hình đã tạo xong câu trả lời. Tương tự, một stream phát được nhiều chunk rồi báo lỗi vẫn là kết quả chưa hoàn tất.
+Do not equate `Cancelled` with `Completed`. When the client cancels, the application has no proof that the model finished generating the answer. Likewise, a stream that emitted several chunks before failing is still an incomplete result.
 
-## 2. Phân biệt các loại giới hạn thời gian
+## 2. Distinguishing Types of Time Limits
 
-Một lần gọi mô hình đi qua nhiều lớp mạng và xử lý. Mỗi lớp có thể cần một timeout riêng:
+A model call traverses multiple network and processing layers. Each layer may need its own timeout:
 
-| Loại timeout | Giới hạn điều gì? | Ví dụ tình huống |
+| Timeout Type | What Does It Limit? | Example Scenario |
 |---|---|---|
-| Connect timeout | Thời gian thiết lập kết nối đến provider. | Không thể mở kết nối TCP/TLS trong thời gian cho phép. |
-| Response/first-byte timeout | Thời gian chờ provider bắt đầu phản hồi sau khi gửi request. | Request đã gửi nhưng provider chưa phát dữ liệu đầu tiên. |
-| Read/idle timeout | Khoảng thời gian tối đa không nhận thêm dữ liệu. | Luồng đang chạy nhưng provider hoặc mạng ngừng phát chunk quá lâu. |
-| Overall deadline | Tổng thời gian cho toàn bộ lần gọi hoặc tác vụ nghiệp vụ. | Một stream vẫn phát chunk đều nhưng kéo dài quá giới hạn sản phẩm. |
+| Connect timeout | Time to establish the connection to the provider. | Unable to open TCP/TLS connection within the allowed time. |
+| Response/first-byte timeout | Time waiting for the provider to begin responding after sending the request. | Request sent, but provider has not yet emitted initial data. |
+| Read/idle timeout | Maximum interval without receiving further data. | Stream is active, yet the provider or network stops emitting chunks for too long. |
+| Overall deadline | Total duration for the entire call or business task. | A stream emits chunks steadily yet runs beyond the product's maximum limit. |
 
-Các tên gọi và cách cấu hình chính xác phụ thuộc HTTP client, provider starter, phiên bản Spring AI và nền tảng triển khai. Không nên dùng một giá trị timeout duy nhất cho tất cả lớp.
+Exact names and configuration mechanisms depend on the HTTP client, provider starter, Spring AI version, and deployment platform. Do not apply a single timeout value across all layers.
 
-Ví dụ, connect timeout 3 giây không có nghĩa câu trả lời phải hoàn tất trong 3 giây. Nó chỉ giới hạn giai đoạn thiết lập kết nối. Tương tự, idle timeout 20 giây cho phép một stream kéo dài nhiều phút nếu cứ mỗi khoảng dưới 20 giây lại có chunk mới.
+For example, a 3-second connect timeout does not mean the answer must finish in 3 seconds. It only caps connection establishment. Similarly, a 20-second idle timeout lets a stream run for several minutes as long as a new chunk arrives at least every under-20 seconds.
 
-## 3. Cấu hình timeout ở tầng HTTP/provider
+## 3. Configuring Timeouts at the HTTP/Provider Layer
 
-Timeout ở tầng HTTP client giúp giới hạn thời gian chờ kết nối và phản hồi từ provider. Tùy starter và phiên bản Spring AI, ứng dụng có thể cấu hình các thuộc tính provider hoặc cung cấp HTTP client được tùy chỉnh cho implementation tương ứng.
+HTTP-client timeouts cap how long the client waits for connections and responses from the provider. Depending on the starter and Spring AI version, the application can configure provider properties or supply a customized HTTP client to the corresponding implementation.
 
-Khi thiết kế cấu hình, cần xác định ít nhất:
+When designing configuration, define at least:
 
-- Thời gian tối đa để thiết lập kết nối.
-- Thời gian tối đa chờ phản hồi đầu tiên.
-- Thời gian chờ đọc giữa các lần nhận dữ liệu, nếu HTTP client hỗ trợ.
-- Giới hạn tổng thời gian request nếu client/provider hỗ trợ.
-- Timeout của reverse proxy, API gateway và load balancer ở giữa client với ứng dụng.
+- Maximum time to establish a connection.
+- Maximum time to wait for the initial response.
+- Read timeout between data arrivals, if supported by the HTTP client.
+- Overall request timeout limit, if supported by the client/provider.
+- Reverse proxy, API gateway, and load balancer timeouts between clients and the application.
 
-Không sao chép tên property timeout từ một provider sang provider khác. Hãy kiểm tra tài liệu đúng starter đang sử dụng và xác nhận timeout áp dụng cho streaming response chứ không chỉ cho request không streaming. Một số cấu hình `responseTimeout` của HTTP client có thể có ý nghĩa khác nhau tùy implementation.
+Do not copy timeout property names from one provider to another. Check documentation for the exact starter in use and verify the timeout applies to streaming responses rather than only non-streaming requests. Some HTTP client `responseTimeout` settings have different semantics depending on the implementation.
 
-Ví dụ cấu hình minh họa trong `application.yml` cho các giới hạn do ứng dụng quản lý:
+Illustrative configuration in `application.yml` for application-managed limits:
 
 ```yaml
 app:
@@ -89,11 +89,11 @@ app:
       max-retry-attempts: 1
 ```
 
-Các thuộc tính `app.ai.streaming.*` ở trên là cấu hình do ứng dụng tự định nghĩa, không phải property chuẩn của Spring AI. Chúng giúp gom chính sách thời gian của tính năng tại một nơi. Phần cấu hình provider HTTP cần được thực hiện riêng theo API và HTTP client thực tế.
+The `app.ai.streaming.*` properties above are application-defined configuration, not standard Spring AI properties. They centralize the feature's timing policy in one place. Provider HTTP configuration must be handled separately according to the actual API and HTTP client.
 
-## 4. Đặt idle timeout cho Flux bằng Reactor
+## 4. Setting an Idle Timeout on Flux with Reactor
 
-Reactor cung cấp toán tử `timeout(Duration)` để phát lỗi `TimeoutException` nếu publisher không phát tín hiệu tiếp theo trong khoảng thời gian được chỉ định. Với `Flux`, khoảng thời gian này được áp dụng trước tín hiệu đầu tiên và giữa các tín hiệu tiếp theo. Vì vậy, nó phù hợp để phát hiện stream bị im lặng quá lâu.
+Reactor provides the `timeout(Duration)` operator to emit a `TimeoutException` if the publisher does not emit the next signal within the specified duration. For `Flux`, this interval applies before the first signal and between subsequent signals. Thus, it is suitable for detecting streams that go silent too long.
 
 ```java
 import java.time.Duration;
@@ -110,13 +110,13 @@ public Flux<String> streamAnswer(String question) {
 }
 ```
 
-Trong ví dụ, nếu không nhận chunk đầu tiên trong 25 giây hoặc giữa hai chunk có khoảng trống vượt 25 giây, publisher phát lỗi timeout. Giá trị 25 giây chỉ là minh họa; cần chọn dựa trên độ trễ provider, thời gian sinh dự kiến và yêu cầu trải nghiệm người dùng.
+In this example, if the first chunk is not received within 25 seconds or the gap between two chunks exceeds 25 seconds, the publisher emits a timeout error. The 25-second value is purely illustrative; choose based on provider latency, expected generation time, and UX requirements.
 
-**Lưu ý:** `Flux.timeout(Duration)` là timeout theo khoảng im lặng, không phải tổng thời lượng tối đa. Nếu mô hình phát một chunk mỗi 10 giây, stream có thể chạy lâu hơn 25 giây mà không kích hoạt toán tử này. Muốn giới hạn tổng thời gian, cần thêm overall deadline ở tầng orchestration/HTTP client hoặc một cơ chế hủy subscription riêng có thể kiểm soát và kiểm thử.
+**Note:** `Flux.timeout(Duration)` is an idle-gap timeout, not a maximum total duration. If the model emits one chunk every 10 seconds, the stream can run longer than 25 seconds without triggering this operator. To cap total duration, add an overall deadline at the orchestration/HTTP client layer or a controllable, testable subscription cancellation mechanism.
 
-## 5. Theo dõi complete, error và cancel
+## 5. Tracking Complete, Error, and Cancel
 
-`doOnError(...)` cho phép quan sát lỗi, `doOnCancel(...)` quan sát việc subscriber hủy, còn `doFinally(...)` được gọi khi luồng kết thúc bằng complete, error hoặc cancel. Có thể dùng chúng để cập nhật metric và giải phóng tài nguyên:
+`doOnError(...)` observes errors, `doOnCancel(...)` observes subscriber cancellation, and `doFinally(...)` is invoked when the stream terminates via complete, error, or cancel. You can use them to update metrics and release resources:
 
 ```java
 import java.time.Duration;
@@ -148,15 +148,15 @@ public Flux<String> streamAnswer(String requestId, String question) {
 }
 ```
 
-`streamMetrics` là thành phần do ứng dụng định nghĩa để ghi nhận trạng thái. Ví dụ minh họa cả `doOnCancel` và `doFinally`; trong triển khai thật nên bảo đảm thao tác ghi nhận idempotent để một lần cancel không bị đếm hai lần. Không ghi câu hỏi hoặc toàn bộ nội dung chunk vào log chỉ để đánh dấu trạng thái.
+`streamMetrics` is an application-defined component for recording status. The example illustrates both `doOnCancel` and `doFinally`; in production implementations, ensure recording is idempotent so a single cancellation is not counted twice. Do not log the question or full chunk content just to mark status.
 
-Nếu cần đổi lỗi Reactor thành exception của ứng dụng, có thể dùng `onErrorMap(...)`. Nếu dùng `onErrorResume(...)`, hãy chỉ chuyển sang phản hồi dự phòng khi sản phẩm có định nghĩa trạng thái đó. Không biến timeout thành một chuỗi trả lời bình thường như “Đã xử lý xong”.
+If you need to translate Reactor errors into application exceptions, use `onErrorMap(...)`. If using `onErrorResume(...)`, switch to a fallback response only when the product defines that state. Never turn a timeout into a normal-looking answer string like “Processing completed.”
 
-## 6. Client disconnect và cancellation
+## 6. Client Disconnect and Cancellation
 
-Trong ứng dụng Spring WebFlux, khi client ngắt kết nối hoặc subscriber hủy subscription, cancellation thường được truyền ngược qua chuỗi reactive đến upstream. Điều này cho phép ứng dụng dừng việc tiêu thụ kết quả và yêu cầu nguồn dữ liệu dừng nếu implementation hỗ trợ hủy.
+In a Spring WebFlux application, when a client disconnects or a subscriber cancels its subscription, cancellation typically propagates upstream through the reactive chain. This lets the application stop consuming results and request the data source to stop if the implementation supports cancellation.
 
-Ví dụ controller trả streaming response:
+Example controller returning a streaming response:
 
 ```java
 import org.springframework.http.MediaType;
@@ -187,35 +187,35 @@ public class AssistantStreamController {
 record AskRequest(String question) {}
 ```
 
-Ví dụ dùng `POST` để không đưa câu hỏi vào query string, nơi URL có thể xuất hiện trong access log hoặc lịch sử trình duyệt. Tùy giao thức và client, có thể trả `Flux<ServerSentEvent<...>>` để biểu diễn loại sự kiện rõ ràng. Nếu dùng browser `EventSource`, cần lưu ý API này thường mở kết nối GET; client dùng `fetch` có thể đọc response stream của POST.
+The example uses `POST` to avoid placing the question in the query string, where URLs can appear in access logs or browser history. Depending on the protocol and client, you can return `Flux<ServerSentEvent<...>>` to represent event types explicitly. If using browser `EventSource`, remember that API normally opens GET connections; clients using `fetch` can read a POST response stream.
 
-Khi client disconnect:
+When a client disconnects:
 
-- Không tiếp tục ghi chunk vào một response đã đóng.
-- Ghi nhận trạng thái cancellation và thời gian đã chạy.
-- Để cancellation truyền đến provider nếu HTTP client/provider hỗ trợ.
-- Giải phóng subscription, buffer và tài nguyên liên quan.
-- Không ghi nhận câu trả lời là hoàn tất.
+- Stop writing chunks to a closed response.
+- Record cancellation status and elapsed time.
+- Let cancellation propagate to the provider if supported by the HTTP client/provider.
+- Release subscriptions, buffers, and related resources.
+- Never record the answer as completed.
 
-Cancellation ở tầng ứng dụng không bảo đảm provider ngừng tính phí ngay lập tức. Việc dừng generation phía nhà cung cấp phụ thuộc khả năng hủy request và trạng thái mạng. Cần quan sát usage thực tế và hành vi của provider đang dùng.
+Application-layer cancellation does not guarantee the provider immediately stops billing. Stopping generation on the provider side depends on request cancellation support and network conditions. Monitor actual usage and the behavior of your chosen provider.
 
-## 7. Gửi trạng thái rõ ràng cho giao diện
+## 7. Sending Clear Statuses to the UI
 
-Nếu giao diện chỉ nhận một chuỗi chunk mà không có tín hiệu kết thúc, nó khó phân biệt câu trả lời hoàn chỉnh với nội dung bị ngắt. Một giao thức sự kiện có thể định nghĩa ba loại:
+If the UI only receives a sequence of chunks with no completion signal, it cannot easily tell a complete answer from an interrupted one. An event protocol can define three types:
 
-| Event | Nội dung | Ý nghĩa ở giao diện |
+| Event | Payload | Meaning in the UI |
 |---|---|---|
-| `chunk` | Phần văn bản mới. | Nối vào phần đang hiển thị với trạng thái “đang tạo”. |
-| `complete` | Tín hiệu kết thúc bình thường. | Đóng trạng thái đang tạo và cho phép lưu kết quả hoàn chỉnh sau kiểm tra. |
-| `error` | Mã lỗi và thông báo an toàn. | Đánh dấu kết quả chưa hoàn tất, hiển thị khả năng thử lại. |
+| `chunk` | New text segment. | Append to the displayed text with a “generating” state. |
+| `complete` | Normal completion signal. | Close the generating state and allow saving the complete result after validation. |
+| `error` | Error code and safe message. | Mark result incomplete and show a retry option. |
 
-Ví dụ định nghĩa event:
+Example event definition:
 
 ```java
 record AiStreamEvent(String requestId, String type, String content) {}
 ```
 
-Với Server-Sent Events, có thể phát từng loại event bằng `ServerSentEvent`:
+With Server-Sent Events, each event type can be emitted using `ServerSentEvent`:
 
 ```java
 import java.time.Duration;
@@ -242,79 +242,79 @@ Flux<ServerSentEvent<AiStreamEvent>> events(String requestId, String question) {
             .build()))
         .onErrorResume(TimeoutException.class, error -> Flux.just(
             ServerSentEvent.builder(
-                new AiStreamEvent(requestId, "error", "Luồng đã vượt thời gian chờ."))
+                new AiStreamEvent(requestId, "error", "The stream exceeded the timeout."))
                 .event("error")
                 .build()));
 }
 ```
 
-Đoạn mã minh họa cách biến chunk thành event và chỉ phát `complete` khi upstream kết thúc bình thường. Nếu timeout, `concatWith(...)` không phát event hoàn tất; `onErrorResume(...)` phát event lỗi thay thế. Trong triển khai thực tế, cần xử lý thêm lỗi provider khác timeout và dùng thông báo chung, không đưa exception hoặc thông tin nội bộ ra client.
+This code illustrates mapping chunks into events and emitting `complete` only when upstream ends normally. On timeout, `concatWith(...)` does not emit the completion event; `onErrorResume(...)` emits an error event instead. In real deployments, handle non-timeout provider errors as well and use generic messages without exposing exceptions or internal details to clients.
 
-Nếu client disconnect, subscription bị cancel nên không thể bảo đảm gửi được event `error` hoặc `complete`. Giao diện phải coi việc mất kết nối mà không nhận event `complete` là trạng thái chưa xác định/chưa hoàn tất.
+If the client disconnects, the subscription is cancelled, so emitting an `error` or `complete` event cannot be guaranteed. The UI must treat losing connection without receiving `complete` as an indeterminate/incomplete state.
 
-## 8. Phân biệt idle timeout và overall deadline
+## 8. Distinguishing Idle Timeout and Overall Deadline
 
-Hai giới hạn này giải quyết hai vấn đề khác nhau:
+These two limits solve two different problems:
 
-- **Idle timeout:** phát hiện provider ngừng phát dữ liệu quá lâu. Dùng `Flux.timeout(Duration)` để giới hạn khoảng im lặng giữa các tín hiệu.
-- **Overall deadline:** giới hạn tổng thời gian của một lần sinh, kể cả khi chunk vẫn đều đặn. Cấu hình ở tầng HTTP/provider nếu được hỗ trợ hoặc dùng bộ điều phối request có khả năng hủy subscription tại deadline.
+- **Idle timeout:** detects when the provider stops emitting data for too long. Use `Flux.timeout(Duration)` to cap silence gaps between signals.
+- **Overall deadline:** caps total duration of a generation run, even when chunks arrive steadily. Configure at the HTTP/provider layer if supported, or use a request coordinator capable of cancelling the subscription at the deadline.
 
-Ví dụ, một câu trả lời có thể phát chunk đầu sau 8 giây rồi phát chunk mới mỗi 5 giây. Idle timeout 20 giây sẽ không kích hoạt, nhưng overall deadline 60 giây vẫn cần kết thúc request nếu tổng thời gian vượt một phút.
+For example, an answer might emit its first chunk after 8 seconds and a new chunk every 5 seconds thereafter. A 20-second idle timeout will not fire, yet a 60-second overall deadline still needs to end the request if total time exceeds one minute.
 
-Khi đặt nhiều timeout, hãy xác định thứ tự và mục đích:
+When setting multiple timeouts, define their ordering and purpose:
 
-1. Connect timeout phải đủ ngắn để phát hiện kết nối không thể thiết lập.
-2. First-byte/response timeout phải đủ chỗ cho độ trễ xử lý ban đầu của model.
-3. Idle timeout phải cho phép khoảng ngắt hợp lý giữa các chunk.
-4. Overall deadline phải phù hợp với SLA của tính năng và timeout của gateway/client.
+1. Connect timeout should be short enough to detect unreachable connections.
+2. First-byte/response timeout must allow room for the model's initial processing latency.
+3. Idle timeout must tolerate reasonable pauses between chunks.
+4. Overall deadline must match the feature's SLA and gateway/client timeouts.
 
-Đừng đặt timeout ở gateway ngắn hơn giới hạn của ứng dụng nếu không có chủ đích. Nếu gateway đóng kết nối trước, ứng dụng có thể chỉ thấy cancellation trong khi người dùng nhận được một phản hồi bị cắt.
+Do not set a gateway timeout shorter than the application's limit unintentionally. If the gateway closes the connection first, the application may see only a cancellation while the user receives a truncated response.
 
-## 9. Xử lý lỗi và retry có giới hạn
+## 9. Error Handling and Bounded Retries
 
-Không phải lỗi nào cũng nên retry. Hãy phân loại trước:
+Not every error should be retried. Classify first:
 
-| Tình huống | Retry? | Lưu ý |
+| Scenario | Retry? | Notes |
 |---|---|---|
-| Lỗi mạng tạm thời trước khi nhận chunk | Có thể, với số lần giới hạn và backoff. | Kiểm tra request có an toàn để gửi lại và còn trong deadline không. |
-| Rate limit | Có thể sau thời gian chờ do provider chỉ định. | Tôn trọng `Retry-After` nếu có và giới hạn tổng số lần thử. |
-| Authentication/permission error | Không retry cùng credential. | Sửa cấu hình hoặc quyền trước khi thử lại. |
-| Invalid request/model không hỗ trợ | Không retry nguyên request. | Sửa payload, model hoặc options. |
-| Safety refusal hoặc thiếu bằng chứng | Không tự động retry để tìm câu trả lời khác. | Giữ trạng thái từ chối/không đủ thông tin theo chính sách. |
-| Client cancel | Thường không retry ở backend. | Người dùng đã dừng hoặc rời tác vụ; không tiếp tục tiêu tốn tài nguyên ngoài ý muốn. |
-| Lỗi sau khi đã phát chunk | Chỉ retry như một lần sinh mới nếu người dùng hoặc sản phẩm yêu cầu. | Không nối nội dung mới vào phần cũ như thể cùng một câu trả lời liên tục. |
+| Transient network error before receiving chunks | Possibly, with bounded attempts and backoff. | Verify the request is safe to resend and still within the deadline. |
+| Rate limit | Possibly after waiting as instructed by the provider. | Respect `Retry-After` if present and cap total attempts. |
+| Authentication/permission error | Do not retry with the same credentials. | Fix configuration or permissions before trying again. |
+| Invalid request/unsupported model | Do not retry the exact same request. | Fix payload, model, or options. |
+| Safety refusal or insufficient evidence | Do not auto-retry to fish for a different answer. | Preserve refusal/insufficient-info status per policy. |
+| Client cancel | Typically do not retry on the backend. | User stopped or left; avoid continuing unintended resource usage. |
+| Error after chunks have been emitted | Retry only as a brand-new generation if requested by user or product. | Do not append new content onto the old part as if it were one continuous answer. |
 
-Một lần sinh lại có thể cho kết quả khác do mô hình không tất định. Nếu đã phát một phần câu trả lời, giao diện nên đánh dấu phần đó là chưa hoàn tất. Khi retry, tạo attempt mới và thay thế hoặc tách riêng nội dung cũ; không ghép hai lần sinh vào một câu trả lời không phân biệt.
+A retry can produce a different result because models are non-deterministic. If part of an answer was already emitted, the UI should mark that part incomplete. When retrying, start a new attempt and replace or separate old content; never merge two generations into one undifferentiated answer.
 
-Không giả định có thể resume từ token cuối cùng. Chỉ hỗ trợ resume nếu provider và API đang dùng có cơ chế tiếp tục stream được tài liệu hóa, cùng định danh và điều kiện tương ứng. Nếu không, retry là một lần sinh mới.
+Do not assume you can resume from the last token. Only support resuming if the provider and API in use have a documented stream-resume mechanism with the required identifiers and conditions. Otherwise, a retry is a brand-new generation.
 
-## 10. Giới hạn buffer, backpressure và tài nguyên
+## 10. Buffer Limits, Backpressure, and Resources
 
-Một subscriber chậm có thể khiến dữ liệu chờ trong các buffer hoặc tạo áp lực lên hệ thống. Cần xem xét:
+A slow subscriber can cause data to wait in buffers or apply pressure to the system. Consider:
 
-- Không gom toàn bộ nội dung vào bộ nhớ nếu tính năng chỉ cần chuyển chunk đến client.
-- Nếu cần lưu kết quả hoàn chỉnh, giới hạn kích thước đầu ra và chỉ commit sau khi stream hoàn tất cùng các bước xác thực.
-- Không dùng hàng đợi không giới hạn giữa provider và client.
-- Kiểm soát số stream đồng thời theo người dùng và toàn hệ thống.
-- Áp dụng rate limit, concurrency limit và ngân sách token phù hợp.
-- Khi client chậm hoặc disconnect, hủy upstream khi có thể thay vì tiếp tục sinh vô ích.
+- Avoid buffering all content in memory if the feature only needs to stream chunks to the client.
+- If saving the complete result is needed, cap output size and commit only after the stream completes and passes validation.
+- Do not use unbounded queues between provider and client.
+- Control concurrent streams per user and system-wide.
+- Apply appropriate rate limits, concurrency limits, and token budgets.
+- When a client is slow or disconnects, cancel upstream when possible instead of continuing pointless generation.
 
-Reactor hỗ trợ backpressure thông qua Reactive Streams, nhưng khả năng provider/HTTP client dừng sinh ngay khi downstream chậm còn tùy implementation. Hãy đo số stream đang hoạt động, buffer, thời gian xử lý và lượng dữ liệu đã gửi.
+Reactor supports backpressure via Reactive Streams, but whether the provider/HTTP client stops generating immediately when downstream slows down depends on the implementation. Measure active streams, buffers, processing time, and bytes sent.
 
-## 11. Không coi partial output là kết quả nghiệp vụ
+## 11. Never Treat Partial Output as a Business Result
 
-Streaming thường thích hợp để hiển thị văn bản đang sinh. Tuy nhiên, một phần nội dung chưa được kiểm tra không nên được dùng cho hành động có tác động. Ví dụ:
+Streaming is usually great for displaying text as it is generated. However, unverified partial content must never drive side-effecting actions. For example:
 
-- Không thực hiện hoàn tiền khi chunk đầu có câu “Yêu cầu đủ điều kiện”.
-- Không lưu JSON chưa hoàn chỉnh vào bảng nghiệp vụ.
-- Không thực thi tool call nếu payload còn thiếu hoặc chưa qua kiểm tra quyền.
-- Không đánh dấu ticket đã phân loại nếu luồng chưa kết thúc và DTO chưa được validate.
+- Do not issue a refund just because the first chunk contains “Request eligible.”
+- Do not write incomplete JSON into business tables.
+- Do not execute a tool call if its payload is incomplete or has not passed permission checks.
+- Do not mark a ticket classified before the stream finishes and the DTO passes validation.
 
-Nếu cần structured output, có thể thu thập toàn bộ nội dung stream vào một bước xử lý có giới hạn, chờ complete, parse và xác thực schema/ràng buộc nghiệp vụ rồi mới chuyển cho domain service. Với dữ liệu nhạy cảm hoặc hành động rủi ro cao, nên dùng luồng đồng bộ hoặc quy trình phê duyệt phù hợp nếu việc hiển thị từng phần gây hiểu nhầm.
+If structured output is needed, collect the full stream content into a bounded processing step, wait for completion, parse and validate schema/business constraints, and only then pass it to a domain service. For sensitive data or high-risk actions, prefer synchronous flows or approval workflows if incremental display could mislead users.
 
-## 12. Kiểm thử timeout và cancellation
+## 12. Testing Timeouts and Cancellation
 
-Có thể kiểm tra hành vi của Reactor mà không cần gọi provider thật. Ví dụ dùng `StepVerifier` và virtual time để xác minh idle timeout:
+You can test Reactor behavior without calling a real provider. For example, use `StepVerifier` and virtual time to verify an idle timeout:
 
 ```java
 import java.time.Duration;
@@ -337,7 +337,7 @@ class StreamTimeoutTest {
 }
 ```
 
-Kiểm thử cancellation:
+Testing cancellation:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -365,51 +365,51 @@ class StreamCancellationTest {
 }
 ```
 
-Hai test này kiểm tra hành vi Reactor ở mức unit. Cần thêm integration test với HTTP client/provider giả lập hoặc môi trường thử nghiệm để kiểm tra connect timeout, first-byte timeout, read timeout, provider ngắt kết nối sau vài chunk và việc client disconnect được truyền đến upstream. Không cần dùng API key production cho unit test.
+These two tests verify Reactor behavior at the unit level. Add integration tests with a mocked HTTP client/provider or test environment to verify connect timeout, first-byte timeout, read timeout, provider disconnection after a few chunks, and propagation of client disconnect upstream. Do not use production API keys for unit tests.
 
-## 13. Quan sát streaming trong môi trường chạy
+## 13. Observing Streaming in Runtime Environments
 
-Mỗi lần streaming nên có một request ID và attempt ID để liên kết log, metric và trace. Những chỉ số hữu ích gồm:
+Every streaming invocation should carry a request ID and attempt ID to correlate logs, metrics, and traces. Useful metrics include:
 
-- Thời gian từ lúc nhận request đến chunk đầu tiên (*time to first token/chunk*).
-- Tổng thời gian đến khi complete.
-- Khoảng im lặng dài nhất giữa các chunk.
-- Số chunk và số byte đã phát.
-- Tỷ lệ complete, timeout, provider error và cancellation.
-- Số stream đồng thời và số stream bị giới hạn.
-- Token usage và chi phí nếu provider trả metadata cuối.
-- Số lần retry, lý do retry và attempt kết thúc cuối cùng.
+- Time from receiving the request to the first chunk (*time to first token/chunk*).
+- Total time until completion.
+- Longest silent gap between chunks.
+- Chunks and bytes emitted.
+- Rates of completion, timeout, provider error, and cancellation.
+- Concurrent streams and throttled streams.
+- Token usage and cost if the provider returns final metadata.
+- Retry count, retry reason, and final terminating attempt.
 
-Không dùng question, user ID hoặc nội dung chunk làm metric label vì cardinality cao và nguy cơ lộ dữ liệu. Ghi log mã trạng thái và metadata tối thiểu; che nội dung nhạy cảm và credential. Với stream bị cancel, usage cuối có thể không có, nên ghi nhận là chưa xác định thay vì mặc định bằng 0.
+Do not use question text, user IDs, or chunk contents as metric labels due to high cardinality and data exposure risks. Log status codes and minimal metadata; mask sensitive content and credentials. For cancelled streams, final usage may be unavailable, so record it as unknown rather than defaulting to 0.
 
-Khi điều tra sự cố, hãy đối chiếu log của ứng dụng với timeout ở gateway, HTTP client và provider. Một stream có thể bị cắt bởi proxy dù provider vẫn đang sinh, hoặc provider có thể đóng kết nối trước khi ứng dụng hết thời gian chờ. Correlation ID giúp nối các quan sát giữa các lớp.
+When investigating incidents, cross-reference application logs with gateway, HTTP client, and provider timeouts. A proxy might sever a stream even while the provider keeps generating, or the provider might close the connection before the application's timeout expires. Correlation IDs connect observations across layers.
 
-## 14. Các lỗi thường gặp
+## 14. Common Issues
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Stream không phát chunk đầu tiên | Provider xử lý lâu, mạng chậm hoặc response timeout quá ngắn. | Đo time to first chunk và cấu hình timeout đúng tầng. |
-| Stream dừng giữa câu | Idle timeout, provider/network error hoặc client disconnect. | Phân biệt error với cancel, đánh dấu nội dung partial và ghi nhận trạng thái. |
-| `timeout(Duration)` không giới hạn tổng thời gian | Publisher vẫn phát chunk trước khi hết mỗi khoảng timeout. | Đặt overall deadline riêng ở tầng orchestration/HTTP client. |
-| Client đóng kết nối nhưng model tiếp tục chạy | Cancellation không truyền được đến provider hoặc upstream. | Kiểm tra hỗ trợ cancel của HTTP client/provider và theo dõi tài nguyên. |
-| Giao diện hiển thị “hoàn tất” dù luồng bị lỗi | Ứng dụng không có event complete/error rõ ràng. | Phát trạng thái riêng và chỉ complete khi upstream hoàn tất bình thường. |
-| Retry làm nội dung lặp hoặc mâu thuẫn | Nối stream mới vào phần partial của lần trước. | Tách attempt, xóa/đánh dấu nội dung cũ và bắt đầu câu trả lời mới. |
-| Chi phí tăng sau khi người dùng rời trang | Upstream tiếp tục sinh sau khi downstream cancel. | Truyền cancellation và kiểm tra cơ chế hủy request provider. |
-| Test timeout chạy chậm hoặc thiếu ổn định | Dùng thời gian thực thay vì virtual time cho logic Reactor. | Dùng `StepVerifier.withVirtualTime` cho unit test phù hợp. |
+| Stream emits no first chunk | Slow provider processing, slow network, or response timeout too short. | Measure time to first chunk and configure timeouts at the right layer. |
+| Stream stops mid-sentence | Idle timeout, provider/network error, or client disconnect. | Distinguish error from cancel, mark content partial, and record status. |
+| `timeout(Duration)` does not cap total duration | Publisher still emits chunks before each timeout interval elapses. | Set a separate overall deadline at the orchestration/HTTP client layer. |
+| Client closes connection yet model keeps running | Cancellation does not propagate to the provider or upstream. | Check HTTP client/provider cancel support and monitor resources. |
+| UI displays “completed” even though stream failed | Application lacks explicit complete/error events. | Emit distinct statuses and mark complete only when upstream ends normally. |
+| Retry duplicates or contradicts content | Appended new stream onto previous partial content. | Separate attempts, clear/mark old content, and start a fresh answer. |
+| Costs rise after user leaves page | Upstream continues generating after downstream cancels. | Propagate cancellation and verify provider request-abort mechanisms. |
+| Timeout tests run slow or flaky | Using real wall-clock time instead of virtual time for Reactor logic. | Use `StepVerifier.withVirtualTime` for appropriate unit tests. |
 
-## 15. Checklist vận hành streaming
+## 15. Streaming Operations Checklist
 
-- [ ] Đã phân biệt connect, first-byte/response, idle và overall timeout.
-- [ ] HTTP/provider timeout được cấu hình theo đúng starter và client đang dùng.
-- [ ] `Flux.timeout(Duration)` được hiểu là giới hạn khoảng im lặng giữa các tín hiệu.
-- [ ] Overall deadline được kiểm soát riêng và có thể hủy subscription.
-- [ ] Complete, error và cancel được ghi nhận thành các trạng thái khác nhau.
-- [ ] Client disconnect truyền cancellation đến upstream khi implementation hỗ trợ.
-- [ ] Giao diện chỉ đánh dấu hoàn tất khi nhận trạng thái complete.
-- [ ] Partial output không được lưu hoặc thực thi như kết quả đã xác thực.
-- [ ] Retry có giới hạn và tạo attempt mới; không nối hai lần sinh khác nhau.
-- [ ] Buffer, concurrency và rate limit được kiểm soát.
-- [ ] Có unit test cho timeout/cancel và integration test cho provider/network failure.
-- [ ] Log, metric và trace không làm lộ nội dung nhạy cảm.
+- [ ] Distinguished connect, first-byte/response, idle, and overall timeouts.
+- [ ] HTTP/provider timeouts configured according to the exact starter and client in use.
+- [ ] `Flux.timeout(Duration)` understood as an inter-signal idle limit.
+- [ ] Overall deadline controlled separately and able to cancel the subscription.
+- [ ] Complete, error, and cancel recorded as distinct states.
+- [ ] Client disconnect propagates cancellation upstream when supported by the implementation.
+- [ ] UI marks complete only upon receiving the complete status.
+- [ ] Partial output is never saved or executed as a validated result.
+- [ ] Retries are bounded and create a new attempt; two distinct generations are never concatenated.
+- [ ] Buffers, concurrency, and rate limits are controlled.
+- [ ] Unit tests cover timeout/cancel and integration tests cover provider/network failures.
+- [ ] Logs, metrics, and traces do not expose sensitive content.
 
-Giới hạn thời gian và xử lý cancellation đúng cách giúp tính năng streaming của Spring AI phản hồi nhanh mà vẫn kiểm soát được tài nguyên và trạng thái kết quả. Khi ứng dụng phân biệt timeout theo từng tầng, theo dõi complete/error/cancel và chỉ công nhận nội dung sau khi luồng kết thúc hợp lệ, người dùng sẽ nhận được trạng thái rõ ràng hơn khi quá trình sinh bị gián đoạn.
+Properly setting time limits and handling cancellation keeps Spring AI streaming responsive while controlling resources and result states. When an application separates timeouts per layer, tracks complete/error/cancel, and validates content only after valid stream termination, users receive clearer status feedback whenever generation is interrupted.

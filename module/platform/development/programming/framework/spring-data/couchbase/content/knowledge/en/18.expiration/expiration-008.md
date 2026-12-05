@@ -1,31 +1,31 @@
-# Dữ liệu đã hết hạn và thời điểm kết quả đọc phản ánh trạng thái mới
+# Expired Data and When Read Results Reflect the New State
 
-## 1. Vấn đề: document hết hạn rồi, tại sao các cách đọc chưa luôn giống nhau?
+## 1. The Problem: Once a Document Expires, Why Don't All Reads Agree Immediately?
 
-Một giỏ hàng được đặt TTL 30 phút, một mã xác minh có hạn 5 phút và một phiên đăng nhập bị thu hồi khi người dùng đăng xuất. Chúng đều có thể dẫn đến trạng thái “không còn được sử dụng”, nhưng các tầng quan sát không nhất thiết nhìn thấy thay đổi vào đúng cùng một mili giây:
+A shopping cart has a 30-minute TTL, a verification code expires in 5 minutes, and a login session is revoked on logout. Each can lead to a "no longer usable" state, yet observation layers do not necessarily see the change at the exact same millisecond:
 
-- Một phép **Key-Value GET** trên document đã hết hạn thường trả kết quả **không tìm thấy** khi Data service kiểm tra expiry.
-- **SQL++** sử dụng Query service và thường dựa trên chỉ mục được cập nhật bất đồng bộ. Việc một index entry biến mất có thể xảy ra sau mốc document hết hạn.
-- Một **cache của ứng dụng**, HTTP cache hoặc bản sao dữ liệu ở hệ thống khác có thể vẫn giữ kết quả đã đọc trước khi document hết hạn.
-- Một request GET bắt đầu trước hạn nhưng hoàn tất sau hạn có thể trả nội dung đã hợp lệ ở thời điểm xử lý; thời gian người dùng nhận response không phải bằng chứng dữ liệu còn hiệu lực khi họ sử dụng.
+- A **Key-Value GET** on an expired document typically returns **not found** when the Data service checks expiry.
+- **SQL++** uses the Query service and typically relies on asynchronously updated indexes. An index entry disappearing can occur after the document's expiration deadline.
+- An **application cache**, HTTP cache, or data copy in another system may still hold results read before the document expired.
+- A GET request that begins before the deadline and finishes after the deadline may return content that was valid at processing time; when the user receives the response is not proof the data is still valid when they use it.
 
-Chủ đề của bài là **“Dữ liệu đã hết hạn và thời điểm kết quả đọc phản ánh trạng thái mới”**, thuộc chương **Thời gian hết hạn**, module **SPRING_DATA_COUCHBASE**. Module xây dựng tầng truy cập Couchbase bằng document mapping, repository, `CouchbaseTemplate` và truy vấn SQL++; đồng thời thiết kế bucket/scope/collection, chỉ mục, TTL, CAS, giao dịch và lựa chọn API reactive cho hiệu năng, nhất quán và vận hành.
+The topic of this lesson is **"Expired Data and When Read Results Reflect the New State,"** in the **Expiration** chapter of the **SPRING_DATA_COUCHBASE** module. The module builds the Couchbase access layer with document mapping, repositories, `CouchbaseTemplate`, and SQL++ queries; and covers bucket/scope/collection design, indexes, TTL, CAS, transactions, and reactive API choices for performance, consistency, and operability.
 
-**Sau bài này, bạn có thể:**
+**After this lesson, you will be able to:**
 
-1. Phân biệt thời điểm **hết hạn logic**, thời điểm **không đọc được qua KV** và thời điểm **dọn dẹp vật lý/index**.
-2. Giải thích ảnh hưởng của expiry pager, truy cập trực tiếp, compaction và cơ chế cập nhật index theo server version.
-3. Hiểu vì sao phép KV read và SQL++ query có thể có độ trễ quan sát khác nhau.
-4. Sử dụng các tùy chọn query scan consistency mà không nhầm chúng với bảo đảm “TTL đã được quét sạch ngay”.
-5. Xử lý kết quả `DocumentNotFoundException`, timeout và race condition một cách đúng nghiệp vụ.
-6. Thiết kế deadline nghiệp vụ cho OTP/session/reservation, không chỉ dựa vào TTL như một bộ hẹn giờ chính xác tuyệt đối.
-7. Kiểm thử expiry, cập nhật và truy vấn với polling có giới hạn, quan sát metadata và instrumentation phù hợp.
+1. Distinguish **logical expiration** time, **KV unreadability** time, and **physical/index cleanup** time.
+2. Explain the effects of the expiry pager, direct reads, compaction, and index update mechanisms across server versions.
+3. Understand why KV reads and SQL++ queries can have different visibility latencies.
+4. Use query scan consistency options without confusing them with a guarantee that "TTL has been swept clean immediately."
+5. Handle `DocumentNotFoundException`, timeouts, and race conditions in line with business logic.
+6. Design business deadlines for OTPs/sessions/reservations instead of relying solely on TTL as an exact timer.
+7. Test expiry, updates, and queries using bounded polling, metadata inspection, and proper instrumentation.
 
-Ví dụ dựa trên **Spring Boot 3.x**, **Spring Data Couchbase 5.x**, **Couchbase Java SDK 3.x** và một Couchbase Server hỗ trợ collection. Chi tiết về lịch chạy expiry pager, thời điểm index cleanup và các tùy chọn query phải được đối chiếu với **phiên bản và cấu hình thực tế**. Bài không giả định một khoảng trễ cố định cho mọi cluster.
+Examples target **Spring Boot 3.x**, **Spring Data Couchbase 5.x**, **Couchbase Java SDK 3.x**, and a collection-capable Couchbase Server. Details on expiry pager schedules, index cleanup timing, and query options must be verified against your **actual version and configuration**. This lesson does not assume a fixed delay across all clusters.
 
-## 2. Vòng đời của document có expiry
+## 2. Lifecycle of a Document with Expiry
 
-Xét một mã xác minh:
+Consider a verification code:
 
 ~~~text
 Bucket: commerce
@@ -33,7 +33,7 @@ Scope: checkout
 Collection: otp_codes
 Key: otp::u-42
 
-Nội dung JSON:
+JSON content:
 {
   "userId": "u-42",
   "failedAttempts": 0,
@@ -41,100 +41,100 @@ Nội dung JSON:
   "expiresAt": "2026-11-25T10:05:00Z"
 }
 
-Metadata trên Couchbase:
+Metadata on Couchbase:
   CAS: ...
   expiry: 2026-11-25T10:05:00Z
 ~~~
 
-Trường `expiresAt` trong JSON chỉ là dữ liệu nghiệp vụ. **Metadata expiry** mới là dữ liệu được Couchbase sử dụng cho cơ chế hết hạn document. Hai giá trị có thể được đặt nhất quán bằng code, nhưng field JSON **không tự động đặt TTL**.
+The `expiresAt` field in JSON is only business data. **Expiry metadata** is what Couchbase uses for the document expiration mechanism. The two values can be kept consistent in code, but the JSON field **does not automatically set TTL**.
 
-Một cách nhìn đơn giản:
+A simple view:
 
 ~~~mermaid
 flowchart TD
-    A["Document được ghi + expiry metadata"] --> B["Trước deadline: còn hợp lệ"]
-    B --> C["Thời gian đạt expiry deadline"]
-    C --> D["Hết hạn logic"]
-    D --> E["KV truy cập: không coi là document còn hợp lệ"]
-    D --> F["Expiry cleanup: xử lý nền / theo truy cập"]
-    F --> G["Thông báo thay đổi tới index/replica theo cơ chế server"]
-    G --> H["Index, thống kê, lưu trữ dần phản ánh thay đổi"]
+    A["Document written + expiry metadata"] --> B["Before deadline: still valid"]
+    B --> C["Time reaches expiry deadline"]
+    C --> D["Logical expiration"]
+    D --> E["KV access: no longer treated as a valid document"]
+    D --> F["Expiry cleanup: background / on-access processing"]
+    F --> G["Change notifications to index/replicas per server mechanics"]
+    G --> H["Indexes, stats, and storage gradually reflect the change"]
 ~~~
 
-Điểm quan trọng: **hết hạn logic không buộc mọi dữ liệu vật lý, mọi chỉ mục hoặc mọi cache ứng dụng được dọn ở cùng một thời điểm**. Đây là vấn đề về thứ tự quan sát giữa các tầng, không phải một lỗi lập trình Java đơn lẻ.
+Key point: **logical expiration does not force all physical bytes, every index, or every application cache to be cleaned at the exact same instant**. This is a matter of visibility ordering across layers, not a single Java programming bug.
 
-## 3. Ba “đồng hồ” thường bị nhầm
+## 3. Three "Clocks" That Are Often Confused
 
-| Mốc | Ý nghĩa | Điều không được suy ra |
+| Point | Meaning | What Must Not Be Inferred |
 | --- | --- | --- |
-| **Expiry deadline** | Thời điểm document được coi là hết hiệu lực theo metadata/server | Dữ liệu đã bị xóa vật lý khỏi mọi nơi ngay lập tức |
-| **KV observation time** | Khi một KV operation kiểm tra trạng thái và trả kết quả | Mọi query/index/cache đồng thời thấy cùng trạng thái |
-| **Index/cleanup visibility time** | Khi index và các hệ thống phụ trợ phản ánh thay đổi qua cơ chế cập nhật | Đúng bằng deadline đến từng mili giây |
+| **Expiry deadline** | Time when the document becomes invalid per metadata/server | Data is physically erased everywhere immediately |
+| **KV observation time** | When a KV operation checks state and returns a result | All queries/indexes/caches see the same state simultaneously |
+| **Index/cleanup visibility time** | When indexes and auxiliary systems reflect the change via updates | Matches the deadline to the exact millisecond |
 
-Một timeline minh họa:
+An illustrative timeline:
 
 ~~~text
-T0 = 10:00:00  Tạo document, expiry = 10:05:00
-T1 = 10:04:59  KV GET được server xử lý trước hạn → có thể thành công
-T2 = 10:05:00  Đạt expiry deadline
-T3 = 10:05:01  KV GET sau hạn → thường không tìm thấy
-T4 > T2        Dọn vật lý / cập nhật index theo cơ chế bất đồng bộ
-T5 >= T4       Các thống kê, query plan hoặc cache liên quan đã đồng bộ
+T0 = 10:00:00  Create document, expiry = 10:05:00
+T1 = 10:04:59  KV GET processed by server before deadline → may succeed
+T2 = 10:05:00  Expiry deadline reached
+T3 = 10:05:01  KV GET after deadline → typically not found
+T4 > T2        Physical cleanup / asynchronous index update
+T5 >= T4       Related stats, query plans, or caches have synchronized
 ~~~
 
-T4 và T5 **không có độ trễ cố định** trong ví dụ; chúng phụ thuộc tải, phiên bản, đường truy cập, index type và cấu hình. T1 minh họa thời điểm server xử lý request, không phải bắt buộc thời điểm client nhận response.
+T4 and T5 **have no fixed latency** in this example; they depend on load, version, access path, index type, and configuration. T1 illustrates when the server processes the request, not necessarily when the client receives the response.
 
-### 3.1. Lỗi suy luận từ thời điểm nhận response
+### 3.1. Fallacy of Inferring from Response Arrival Time
 
-Một request có thể được xử lý lúc 10:04:59.9 và trả về client lúc 10:05:00.1. Lúc người dùng nhận response, hạn đã qua, dù **kết quả đọc đã được xác định trước khi hết hạn**.
+A request can be processed at 10:04:59.9 and reach the client at 10:05:00.1. By the time the user receives the response, the deadline has passed, even though **the read result was determined before expiration**.
 
-Nếu chính sách bảo mật là “không cho sử dụng mã sau 10:05:00”, phải kiểm tra deadline tại **điểm quyết định chấp nhận mã**, không chỉ dựa vào việc một request đọc trước đó đã trả document.
+If the security policy is "do not allow using the code after 10:05:00," check the deadline at **the point of deciding to accept the code**, rather than relying solely on an earlier read having returned the document.
 
-## 4. Hết hạn logic khác với xóa vật lý
+## 4. Logical Expiration Differs from Physical Deletion
 
-Couchbase dùng cơ chế kiểm tra thời gian hết hạn khi truy cập và các tiến trình bảo trì nền để xử lý document hết hạn. Tùy server version, các cơ chế có thể liên quan đến **expiry pager**, việc đọc document và hoạt động dọn dẹp/compaction.
+Couchbase uses expiration checks on access and background maintenance processes to handle expired documents. Depending on server version, mechanisms may involve the **expiry pager**, document reads, and cleanup/compaction tasks.
 
-Cần tách hai câu:
+Separate two questions:
 
-- **“Document đã hết hạn, có nên được trả lại như dữ liệu hợp lệ không?”** Đây là vấn đề **logic expiry** và hợp đồng truy cập.
-- **“Byte cũ đã được thu hồi hoàn toàn khỏi storage, replica, index, backup chưa?”** Đây là vấn đề **thu gom và quản trị vòng đời vật lý**.
+- **"The document has expired; should it be returned as valid data?"** This is a **logical expiry** and access-contract question.
+- **"Have the old bytes been completely reclaimed from storage, replicas, indexes, and backups?"** This is a **physical collection and lifecycle governance** question.
 
-Một `get` trả `DocumentNotFoundException` sau expiry không chứng minh file lưu trữ đã giảm dung lượng hoặc mọi bản backup không còn dữ liệu. Ngược lại, dung lượng ổ đĩa chưa giảm không chứng minh KV expiry không hoạt động.
+A `get` throwing `DocumentNotFoundException` after expiry does not prove storage files have shrunk or that all backups lack the data. Conversely, disk usage not having dropped does not prove KV expiry is broken.
 
-### 4.1. Vai trò của expiry pager
+### 4.1. Role of the Expiry Pager
 
-Expiry pager là cơ chế nền giúp xử lý các item đã hết hạn mà không cần ứng dụng truy cập từng key. Chu kỳ và hành vi cụ thể có thể thay đổi theo phiên bản hoặc cài đặt cluster.
+The expiry pager is a background mechanism that processes expired items without requiring the application to touch every key. Its exact interval and behavior can vary by version or cluster settings.
 
-Không nên mã hóa kỳ vọng “pager chắc chắn chạy đúng phút thứ N” trong logic nghiệp vụ. TTL không phải cron job thực thi callback chính xác tại deadline; nó chủ yếu quản lý **khả năng tồn tại hợp lệ và vòng đời** của document.
+Do not hardcode an expectation that "the pager is guaranteed to run at exact minute N" in business logic. TTL is not a cron job firing a callback at the exact deadline; it primarily manages the **valid existence and lifecycle** of documents.
 
-### 4.2. Vì sao cleanup có thể trễ?
+### 4.2. Why Can Cleanup Be Delayed?
 
-Có nhiều lý do kỹ thuật:
+There are several technical reasons:
 
-1. Một expired document chưa bị truy cập lại bằng KV.
-2. Worker nền hoạt động theo chu kỳ và chịu tải server.
-3. Index cần nhận/thực hiện thông báo thay đổi từ Data service.
-4. Compaction và giải phóng dung lượng diễn ra trong tiến trình khác.
-5. Backup, snapshot, replica hoặc downstream cache có vòng đời dữ liệu riêng.
+1. An expired document has not been accessed again via KV.
+2. Background workers run periodically and depend on server load.
+3. Indexes must receive/apply change notifications from the Data service.
+4. Compaction and space reclamation run in separate processes.
+5. Backups, snapshots, replicas, or downstream caches have their own data lifecycles.
 
-Mỗi nguyên nhân thuộc một tầng khác nhau. Không dùng một kết quả thống kê storage để thay cho phép kiểm tra document có thể đọc được hay không.
+Each reason belongs to a different layer. Never use storage statistics as a substitute for checking whether a document is readable.
 
-## 5. KV GET: phép kiểm tra trực tiếp cho một key
+## 5. KV GET: The Direct Check for a Single Key
 
-Nếu đã biết document key, Couchbase Java SDK có thao tác đọc KV:
+If the document key is known, the Couchbase Java SDK provides KV reads:
 
 ~~~java
 import com.couchbase.client.java.Collection;
 import com.couchbase.client.java.kv.GetResult;
 
-// otpCodes trỏ tới commerce.checkout.otp_codes.
+// otpCodes points to commerce.checkout.otp_codes.
 GetResult result = otpCodes.get("otp::u-42");
 
 String userId = result.contentAsObject()
         .getString("userId");
 ~~~
 
-Khi document đã hết hạn logic tại thời điểm Data service kiểm tra, operation thường xử lý như một document **không tồn tại hợp lệ**. Java SDK có thể phát sinh `DocumentNotFoundException`.
+When the document is logically expired at the moment the Data service checks it, the operation generally treats it as a **non-validly-existing** document. The Java SDK may throw `DocumentNotFoundException`.
 
 ~~~java
 import com.couchbase.client.core.error.DocumentNotFoundException;
@@ -147,31 +147,31 @@ try {
 }
 ~~~
 
-**Không mặc định lỗi not-found có nghĩa “đã hết hạn”.** Cùng lỗi này có thể do key chưa từng được tạo, đã bị xóa có chủ đích hoặc client trỏ sai collection. Nếu cần biết *lý do* biến mất, phải có audit hoặc trạng thái nghiệp vụ bổ sung.
+**Do not assume not-found always means "expired."** The same error can occur because the key was never created, was intentionally deleted, or the client pointed to the wrong collection. If you must know *why* it vanished, add auditing or business state.
 
-### 5.1. KV GET không cần secondary index
+### 5.1. KV GET Needs No Secondary Index
 
-Một lookup theo key qua `Collection.get(id)` sử dụng Data/Key-Value service, không phụ thuộc secondary index SQL++. Vì vậy khi chẩn đoán TTL của **một document có key biết trước**, KV GET là điểm bắt đầu tự nhiên.
+A key lookup via `Collection.get(id)` uses the Data/Key-Value service and does not depend on SQL++ secondary indexes. Thus, when diagnosing TTL for **a document with a known key**, KV GET is the natural starting point.
 
-Nếu SQL++ không trả document, nhưng KV GET vẫn thành công, cần điều tra query statement, index, scan consistency, bucket/scope/collection và các mutation gần đó, không nên lập tức kết luận “TTL sai”.
+If SQL++ does not return a document while KV GET succeeds, investigate the query statement, index, scan consistency, bucket/scope/collection, and recent mutations rather than immediately blaming "broken TTL."
 
-### 5.2. Kiểm tra tồn tại với `exists`
+### 5.2. Checking Existence with `exists`
 
-SDK có thao tác KV kiểm tra sự tồn tại:
+The SDK provides a KV existence check:
 
 ~~~java
 var exists = otpCodes.exists("otp::u-42");
 
 if (!exists.exists()) {
-    // Có thể chưa từng tồn tại, đã xóa hoặc đã hết hạn.
+    // May never have existed, been deleted, or expired.
 }
 ~~~
 
-`exists` không trả nội dung JSON và không phải một phép xác minh toàn bộ trạng thái nghiệp vụ. Đặc biệt, `exists` thành công ngay trước một thao tác khác **không bảo đảm** document còn tồn tại ở thời điểm mutation tiếp theo.
+`exists` does not return JSON content and is not a full business-state verification. In particular, `exists` succeeding right before another operation **does not guarantee** the document still exists at the moment of the next mutation.
 
-## 6. Đọc metadata expiry trước khi document biến mất
+## 6. Reading Expiry Metadata Before the Document Disappears
 
-Java SDK 3.x có tùy chọn yêu cầu metadata expiry khi GET:
+Java SDK 3.x provides an option to request expiry metadata on GET:
 
 ~~~java
 import com.couchbase.client.java.kv.GetOptions;
@@ -186,44 +186,44 @@ result.expiryTime().ifPresent(deadline ->
 );
 ~~~
 
-Mục đích: kiểm tra **mốc expiry hiệu lực đã được server gắn lên document**. `expiryTime()` trong các phiên bản SDK hỗ trợ trả giá trị tùy chọn; cần kiểm tra Javadoc chính xác để hiểu khi không có expiry hoặc metadata không được trả về.
+Purpose: verify the **effective expiry timestamp attached to the document by the server**. `expiryTime()` in supporting SDK versions returns an optional value; check the exact Javadoc to understand when there is no expiry or metadata is not returned.
 
-**Giới hạn:** sau khi document đã hết hạn và KV GET trả not-found, bạn thường **không thể đọc metadata của chính document đó bằng GET bình thường**. Vì vậy, với integration test cần khẳng định deadline, hãy đọc metadata ngay **sau mutation** và **trước khi hạn hết**.
+**Limitation:** once the document has expired and KV GET returns not-found, you typically **cannot read that document's metadata via a normal GET**. Therefore, in integration tests asserting deadlines, read metadata immediately **after the mutation** and **before expiration**.
 
-### 6.1. Metadata expiry có thể bị thay đổi bởi mutation khác
+### 6.1. Expiry Metadata Can Be Altered by Other Mutations
 
-Đọc expiry lúc 10:02 không bảo đảm giá trị đó vẫn đúng lúc 10:04 nếu một request khác thực hiện:
+Reading expiry at 10:02 does not guarantee that value still holds at 10:04 if another request executes:
 
 - `touch(id, Duration.ofMinutes(30))`.
 - `getAndTouch(id, ...)`.
-- `replace` với expiry mới.
-- `upsert` đặt lại TTL.
-- Một đường `repository.save` áp metadata mapper theo semantics version.
+- `replace` with a new expiry.
+- `upsert` resetting TTL.
+- A `repository.save` path applying mapper metadata per version semantics.
 
-Muốn có một deadline không được gia hạn cho OTP, code phải kiểm soát **mọi đường ghi**, không chỉ một lần đọc metadata.
+To enforce a non-extending deadline on OTPs, code must control **all write paths**, not just read metadata once.
 
-## 7. SQL++ và KV không cùng đường quan sát
+## 7. SQL++ and KV Do Not Share the Same Observation Path
 
-SQL++ đi qua **Query service**, thường sử dụng **Global Secondary Index (GSI)** hoặc các loại chỉ mục phù hợp để xác định document cần đọc. Index có thể được cập nhật bất đồng bộ khi Data service thay đổi trạng thái document.
+SQL++ goes through the **Query service**, typically using a **Global Secondary Index (GSI)** or appropriate index types to locate documents to read. Indexes can be updated asynchronously when the Data service modifies document state.
 
-Sơ đồ:
+Diagram:
 
 ~~~mermaid
 flowchart TD
-    A["Client"] --> B{"Loại đọc?"}
+    A["Client"] --> B{"Read type?"}
     B -- "KV get(id)" --> C["Data Service / KV lookup"]
     B -- "SQL++ SELECT" --> D["Query Service"]
     D --> E["Index Service / index entries"]
-    E --> F["Có thể fetch content từ Data Service"]
-    C --> G["Kết quả KV theo thời điểm đọc"]
-    F --> H["Kết quả query theo scan + fetch + consistency"]
+    E --> F["May fetch content from Data Service"]
+    C --> G["KV result at read time"]
+    F --> H["Query result per scan + fetch + consistency"]
 ~~~
 
-Với một số query plan, index có thể đã phản ánh mọi thay đổi; với kế hoạch khác, có thể còn entry chưa được dọn hoặc cần fetch document để xác nhận. **Không khẳng định rằng mọi query đều trả row đã expired hoặc mọi query đều loại row ngay một cách đồng nhất**: kết quả thực phụ thuộc query plan, trạng thái index, cách thực thi và phiên bản server.
+With some query plans, the index may already reflect all changes; with others, stale entries may linger or a document fetch may be required to confirm. **Do not claim every query always returns expired rows or every query removes rows instantaneously and uniformly**: real behavior depends on the query plan, index state, execution path, and server version.
 
-Điều chắc chắn cho thiết kế là **SQL++ index không phải chiếc đồng hồ TTL chính xác từng mili giây**. Nếu nghiệp vụ phải kiểm tra quyền sử dụng một key ở thời điểm quyết định, ưu tiên kiểm tra trạng thái/deadline theo một đường được định nghĩa rõ, không lấy một query result rời rạc làm chứng cứ tuyệt đối.
+What is certain for design is that **SQL++ indexes are not a millisecond-accurate TTL clock**. If business logic must verify usage rights for a key at a decision point, prefer checking state/deadline along a clearly defined path instead of treating a standalone query result as absolute proof.
 
-### 7.1. Ví dụ truy vấn SQL++
+### 7.1. SQL++ Query Example
 
 ~~~sql
 SELECT META(s).id AS documentId, s.userId
@@ -231,21 +231,21 @@ FROM `commerce`.`checkout`.`sessions` AS s
 WHERE s.userId = "u-42";
 ~~~
 
-Statement này yêu cầu một index phù hợp để thực thi hiệu quả. Index không đồng nghĩa một listener tự kích hoạt chính xác khi TTL đến hạn.
+This statement requires an appropriate index to execute efficiently. An index is not a listener that fires automatically the instant a TTL expires.
 
-Một câu SQL++ SELECT không tự làm mới expiry như `getAndTouch`. Nếu ứng dụng thấy session “mất” khi query nhưng “còn” khi đọc qua một cache khác, phải xét đường truy cập và thời điểm quan sát.
+A SQL++ SELECT does not auto-refresh expiry like `getAndTouch`. If an application sees a session "missing" in a query yet "present" when reading from another cache, examine the access path and observation timestamp.
 
-## 8. Scan consistency: giải quyết độ trễ index do mutation, không phải đồng hồ TTL
+## 8. Scan Consistency: Addresses Mutation-Driven Index Lag, Not the TTL Clock
 
-Couchbase Java SDK cho phép điều khiển **scan consistency** của SQL++ query. Các lựa chọn thường gặp gồm:
+The Couchbase Java SDK lets you control the **scan consistency** of SQL++ queries. Common options include:
 
-- **`NOT_BOUNDED`:** ưu tiên độ trễ/throughput; không đợi index đuổi kịp một tập mutation cụ thể.
-- **`REQUEST_PLUS`:** yêu cầu index scan đạt mức nhất quán theo trạng thái mutation được xác định tại lúc query bắt đầu, theo contract của Query service.
-- **`AT_PLUS` hoặc nhất quán theo mutation token:** yêu cầu index nhìn thấy ít nhất một số mutation xác định, qua các API tương ứng.
+- **`NOT_BOUNDED`:** prioritizes latency/throughput; does not wait for the index to catch up to a specific set of mutations.
+- **`REQUEST_PLUS`:** requires the index scan to reach consistency with mutations determined at query start time, per the Query service contract.
+- **`AT_PLUS` or mutation-token consistency:** requires the index to observe at least a specific set of mutations, via the corresponding APIs.
 
-**Điểm rất quan trọng:** một deadline TTL đi qua chỉ vì đồng hồ dịch chuyển **không giống** client vừa phát sinh một mutation token. `REQUEST_PLUS` giúp xử lý độ trễ index đối với mutation đã có, nhưng **không hứa chạy expiry pager ngay hoặc buộc mọi con đường cleanup hoàn tất đúng deadline**.
+**Crucial point:** a TTL deadline passing simply because wall-clock time advances **is not the same** as a client emitting a mutation token. `REQUEST_PLUS` addresses index lag for existing mutations, but **does not promise to run the expiry pager immediately or force all cleanup paths to finish right at the deadline**.
 
-### 8.1. Ví dụ query `REQUEST_PLUS`
+### 8.1. `REQUEST_PLUS` Query Example
 
 ~~~java
 import com.couchbase.client.java.Cluster;
@@ -263,61 +263,61 @@ var result = cluster.query(
 );
 ~~~
 
-Khi dùng `REQUEST_PLUS`, query có thể cần chờ index, làm tăng latency. Nó có thể hữu ích cho *read-after-write* trong các luồng phù hợp, nhưng không phải phương án “bắt Query Service tự tạo expiry event tại một thời điểm”.
+With `REQUEST_PLUS`, the query may wait for the index, increasing latency. It can be helpful for *read-after-write* in suitable flows, yet it is not a way to "force the Query Service to synthesize an expiry event at a timestamp."
 
-### 8.2. Bảng chọn consistency
+### 8.2. Consistency Selection Table
 
-| Vấn đề thực tế | Lựa chọn cần đánh giá |
+| Practical Problem | Option to Evaluate |
 | --- | --- |
-| Vừa ghi document, query cần thấy mutation mới | `REQUEST_PLUS` hoặc token-based consistency |
-| Cần đọc một key ngay sau ghi | KV GET theo key, không cần GSI |
-| Document vừa chạm deadline TTL | KV/metadata và kiểm tra deadline nghiệp vụ; không kỳ vọng consistency tự dọn expiry |
-| Query dùng index đang rebuild | Kiểm tra index state, query plan và deadline/timeout |
-| Cần báo cáo có thể chấp nhận độ trễ | Có thể dùng `NOT_BOUNDED` theo SLA |
-| Cần bảo đảm quyết định nghiệp vụ ngay tại lúc commit | CAS/transaction và kiểm tra deadline; query consistency đơn lẻ không đủ |
+| Just wrote a document, query must see the new mutation | `REQUEST_PLUS` or token-based consistency |
+| Need to read one key right after writing | KV GET by key, no GSI needed |
+| Document just hit TTL deadline | KV/metadata and business deadline check; do not expect consistency to sweep expiry |
+| Query uses a rebuilding index | Check index state, query plan, and deadline/timeout |
+| Report can tolerate staleness | `NOT_BOUNDED` may fit per SLA |
+| Must guarantee business decision right at commit | CAS/transaction and deadline check; query consistency alone is insufficient |
 
-Trong những ứng dụng có yêu cầu nhất quán đặc biệt, lựa chọn cần dựa trên query plan thật, kiểm thử trên server version và dữ liệu mô phỏng, không chỉ tên enum.
+In applications with strict consistency needs, base choices on real query plans and tests against your server version and simulated data, not enum names alone.
 
-## 9. Index có thể trễ, nhưng điều đó có nghĩa gì cho người dùng?
+## 9. Indexes Can Lag, What Does That Mean for Users?
 
-Một chỉ mục có thể tạm thời chứa thông tin về key vừa hết hạn. Điều này không tự chứng minh một query đã phát ra row expired: Query service có thể thực hiện thêm bước fetch/validation, tùy plan.
+An index may temporarily hold information about a recently expired key. That alone does not prove a query emitted an expired row: the Query service may perform an extra fetch/validation step depending on the plan.
 
-Vì thế cần tách ít nhất ba quan sát:
+Therefore, separate at least three observations:
 
-1. **Index membership:** key còn trong cấu trúc index hay đã bị loại.
-2. **Query output:** câu SQL++ có trả row cho client không.
-3. **KV output:** một `get(id)` hiện tại có trả document không.
+1. **Index membership:** whether the key is still in the index structure or has been removed.
+2. **Query output:** whether the SQL++ statement returns a row to the client.
+3. **KV output:** whether a current `get(id)` returns the document.
 
-Đây là ba phép đo khác nhau. Một query được che phủ hoàn toàn bởi index (*covered query*) có đường thực thi khác một query cần fetch content; khi cần giải thích chênh lệch, xem `EXPLAIN` và thông tin vận hành phù hợp của server version.
+These are three distinct measurements. A fully index-covered query (*covered query*) has a different execution path from a query that fetches document content; when explaining discrepancies, inspect `EXPLAIN` and operational details for your server version.
 
-### 9.1. Không lấy `COUNT(*)` làm bộ đếm expired chính xác theo thời gian thực
+### 9.1. Do Not Treat `COUNT(*)` as a Real-Time Expired Counter
 
 ~~~sql
 SELECT COUNT(*) AS sessionCount
 FROM `commerce`.`checkout`.`sessions`;
 ~~~
 
-Giá trị COUNT từ query dựa trên trạng thái và consistency của query/index; nó không phải một phép đếm tức thời độc lập với cleanup, index lag và query execution.
+A COUNT value from a query reflects query/index state and consistency; it is not an instantaneous count independent of cleanup, index lag, and query execution.
 
-Nếu cần dùng số liệu này cho dashboard, nên định nghĩa độ trễ chấp nhận được và tần suất cập nhật. Không dùng nó như điều kiện bảo mật “chỉ còn đúng N phiên hợp lệ” mà không có bước xác minh chi tiết.
+If you display this metric on a dashboard, define acceptable latency and refresh intervals. Never use it as a security invariant ("exactly N valid sessions remain") without detailed verification.
 
-## 10. Kết quả đọc trước hạn có thể trở nên lỗi thời sau một khoảnh khắc
+## 10. A Pre-Expiry Read Can Become Stale Moments Later
 
-Giả sử:
+Suppose:
 
 ~~~text
-10:04:59.500  GET session thành công
-10:05:00.000  Session hết hạn
-10:05:00.300  Request bắt đầu thao tác nhạy cảm bằng dữ liệu vừa đọc
+10:04:59.500  GET session succeeds
+10:05:00.000  Session expires
+10:05:00.300  Request begins sensitive action using the just-read data
 ~~~
 
-Nếu nghiệp vụ yêu cầu “phải còn hạn tại thời điểm xác nhận”, kết quả GET thành công trước đó **không bảo đảm** phiên còn hạn ở 10:05:00.300.
+If business rules require "must still be valid at confirmation time," an earlier successful GET **does not guarantee** the session is still valid at 10:05:00.300.
 
-Điều này là một dạng **time-of-check/time-of-use (TOCTOU)**. Không thể giải quyết chỉ bằng retry GET hoặc tăng `kvTimeout`.
+This is a form of **time-of-check/time-of-use (TOCTOU)**. It cannot be solved merely by retrying GET or increasing `kvTimeout`.
 
-### 10.1. Kiểm tra deadline nghiệp vụ
+### 10.1. Checking Business Deadlines
 
-Có thể lưu `issuedAt` và `expiresAt` trong nội dung nghiệp vụ, đồng thời đặt metadata expiry để dọn dữ liệu:
+You can store `issuedAt` and `expiresAt` in business content while also setting expiry metadata for data cleanup:
 
 ~~~json
 {
@@ -328,19 +328,19 @@ Có thể lưu `issuedAt` và `expiresAt` trong nội dung nghiệp vụ, đồn
 }
 ~~~
 
-Tại **điểm sử dụng**, service kiểm tra `expiresAt` và trạng thái `revoked` theo thời gian đáng tin cậy. Couchbase expiry giúp document không còn hợp lệ theo policy server, nhưng deadline nghiệp vụ là điều kiện bổ sung cho những thao tác nhạy cảm.
+At the **point of use**, the service checks `expiresAt` and `revoked` against a reliable clock. Couchbase expiry ensures the document becomes invalid under server policy, while the business deadline serves as an extra guard for sensitive operations.
 
-Khi cần tính nhất quán dưới concurrent updates, kết hợp CAS/transaction hoặc cơ chế nghiệp vụ thích hợp để tránh việc một request dùng dữ liệu đã bị thay đổi.
+When consistency under concurrent updates is needed, combine CAS/transactions or appropriate business mechanisms so a request does not act on stale modified data.
 
-## 11. Spring Data repository: API đọc nào thực sự được gọi?
+## 11. Spring Data Repositories: Which Read API Is Actually Called?
 
-Một entity ví dụ:
+Example entity:
 
 ~~~java
 import org.springframework.data.annotation.Id;
 import org.springframework.data.couchbase.core.mapping.Document;
 
-@Document(expiry = 300) // 300 giây theo mapping phiên bản hỗ trợ
+@Document(expiry = 300) // 300 seconds per supported version mapping
 public class OtpDocument {
 
     @Id
@@ -374,15 +374,15 @@ public interface OtpRepository
 }
 ~~~
 
-Khi gọi `repository.findById(id)`, Spring Data Couchbase thường có thể sử dụng đường **Key-Value** để đọc bằng document key. Với derived query như `findByUserId(...)`, Spring Data có thể dùng **SQL++** và index phù hợp.
+When calling `repository.findById(id)`, Spring Data Couchbase can typically use the **Key-Value** path to read by document key. For a derived query such as `findByUserId(...)`, Spring Data can use **SQL++** and an appropriate index.
 
-Do đó, hai method trong cùng repository có thể không đi qua **cùng một cơ chế đọc**, nhất là khi so sánh exact-key lookup với một query predicate.
+Thus, two methods on the same repository may not take **the same read mechanism**, especially when comparing an exact-key lookup with a query predicate.
 
-**Không được coi `@Document(expiry = 300)` là bằng chứng rằng mọi query luôn thấy đúng kết quả vào đúng giây 300.** Annotation mô tả thời hạn khi mapper ghi; kết quả đọc còn phụ thuộc thời điểm thực thi và các tầng phục vụ đọc.
+**Do not treat `@Document(expiry = 300)` as proof that every query sees the exact same result at second 300.** The annotation describes lifetime when the mapper writes; read results still depend on execution timing and the serving layers.
 
-### 11.1. `findById` và derived query
+### 11.1. `findById` and Derived Queries
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.util.List;
@@ -395,20 +395,20 @@ public interface OtpSearchRepository
 }
 ~~~
 
-Cách thực thi derived method và tên trường phụ thuộc mapping/repository version. Trong các đường SQL++, cần có index thích hợp; nếu query không thấy document, bắt đầu kiểm tra keyspace, index, consistency rồi mới quy về TTL.
+Derived method execution and field naming depend on mapping/repository versions. SQL++ paths require suitable indexes; if a query fails to find a document, check keyspace, indexes, and consistency first before blaming TTL.
 
 ### 11.2. `CouchbaseTemplate`
 
-`CouchbaseTemplate` có các API thao tác entity và truy vấn tùy version. Một lời gọi template đọc entity theo ID và một lời gọi template chạy SQL++ không nên được giả định có chi phí, consistency hoặc lịch quan sát giống nhau.
+`CouchbaseTemplate` provides entity operations and query APIs depending on version. A template call reading an entity by ID and a template call running SQL++ must not be assumed to share identical cost, consistency, or visibility schedules.
 
-Khi service yêu cầu **một identity document đã biết**, ưu tiên đường KV khi thích hợp. Nếu cần tìm nhiều document theo predicate, SQL++ đúng công cụ nhưng phải hiểu yêu cầu index và độ trễ.
+When a service requires **a known document identity**, prefer the KV path where appropriate. When searching multiple documents by predicates, SQL++ is the right tool, provided you understand index requirements and latency.
 
-## 12. Document hết hạn có thể bị ghi mới lại: hiện tượng “hồi sinh”
+## 12. Expired Documents Can Be Written Anew: The "Resurrection" Phenomenon
 
-Một sai lầm logic sau khi GET trả not-found:
+A logic mistake after GET returns not-found:
 
 ~~~java
-// Ví dụ không phù hợp cho OTP đã hết hạn:
+// Inappropriate example for an expired OTP:
 try {
     otpCodes.get(otpId);
 } catch (DocumentNotFoundException ex) {
@@ -416,25 +416,25 @@ try {
 }
 ~~~
 
-`upsert` có thể tạo một document mới khi key không còn tồn tại hợp lệ. Nếu đây là OTP đã hết hạn, hành vi đó **phát hành lại mã cũ ngoài luồng xác thực**.
+`upsert` can create a new document when the key no longer validly exists. If this is an expired OTP, that behavior **reissues the old code outside the authentication flow**.
 
-Với session/OTP/reservation:
+For sessions/OTPs/reservations:
 
-1. Khi read không tìm thấy, phân loại “không tồn tại/hết hạn” theo chính sách.
-2. Không tự tạo lại cùng dữ liệu chỉ để xử lý lỗi.
-3. Nếu cần cấp mới, dùng luồng phát hành mới có authorization và identity/idempotency.
-4. Nếu đang có concurrent writers, dùng CAS hoặc transaction theo yêu cầu nhất quán.
-5. Với thao tác mutation timeout, không suy rằng server chưa ghi.
+1. When a read finds nothing, classify as "missing/expired" per policy.
+2. Never recreate the exact same data just to handle an error.
+3. If a new one must be issued, run a new issuance workflow with authorization and identity/idempotency.
+4. When concurrent writers exist, use CAS or transactions per consistency needs.
+5. On mutation timeouts, do not assume the server did not write.
 
-### 12.1. Replace khác upsert
+### 12.1. Replace Differs from Upsert
 
-`replace(id, json, ...)` yêu cầu document đang tồn tại; nếu đã hết hạn, nó thường không tạo mới. `upsert(id, json, ...)` có thể tạo mới.
+`replace(id, json, ...)` requires the document to exist; once expired, it typically does not create a new one. `upsert(id, json, ...)` can create a new one.
 
-Lựa chọn thao tác là một phần của semantics: “sửa mã còn sống” khác “tạo mã mới”. Expiry chỉ giúp dữ liệu hết hiệu lực; nó không tự bảo vệ ứng dụng khỏi một luồng upsert viết sai.
+Operation choice is part of semantics: "edit a live code" differs from "create a new code." Expiry only invalidates data; it does not protect the application from a buggy `upsert` flow.
 
-## 13. GET-AND-TOUCH có thể làm chính đồng hồ hạn thay đổi
+## 13. GET-AND-TOUCH Can Change the Expiration Clock Itself
 
-`getAndTouch` là một lệnh đọc **có tác dụng đổi expiry**:
+`getAndTouch` is a read command **that mutates expiry**:
 
 ~~~java
 import java.time.Duration;
@@ -445,86 +445,86 @@ var result = carts.getAndTouch(
 );
 ~~~
 
-Khi operation thành công, document được đọc và expiry metadata được đặt lại. Vì vậy nếu sau đó query vẫn thấy cart “sống lâu hơn”, cần kiểm tra có một đường code đang gia hạn không.
+When the operation succeeds, the document is read and its expiry metadata is reset. Therefore, if later queries still see the cart "living longer," check whether a code path is extending it.
 
-So sánh:
+Comparison:
 
-| Phép đọc | Có thể đổi expiry? |
+| Read Operation | Can Change Expiry? |
 | --- | --- |
-| SDK `get(id)` | Không theo mặc định |
-| SDK `exists(id)` | Không phải API gia hạn |
-| `getAndTouch(id, Duration)` | **Có** |
-| SQL++ SELECT thông thường | Không tự gia hạn |
-| Repository finder thông thường | Không mặc định gọi TOUCH |
-| Cache getter tùy biến | Có thể gia hạn cache TTL riêng, không đồng nghĩa Couchbase document TTL |
+| SDK `get(id)` | No by default |
+| SDK `exists(id)` | Not an extension API |
+| `getAndTouch(id, Duration)` | **Yes** |
+| Plain SQL++ SELECT | Does not auto-extend |
+| Standard repository finder | Does not call TOUCH by default |
+| Custom cache getter | May extend its own cache TTL, not Couchbase document TTL |
 
-Tránh dùng `getAndTouch` cho OTP hoặc token có thời hạn cố định. Nếu session có hard deadline, phải kiểm tra nó trước khi làm mới hạn theo chính sách, không chỉ truyền một relative Duration.
+Avoid `getAndTouch` for OTPs or fixed-lifetime tokens. If a session has a hard deadline, validate it before renewing per policy rather than blindly passing a relative `Duration`.
 
-## 14. Dữ liệu đọc từ cache ứng dụng không phải một lần đọc Couchbase
+## 14. Data Read from an Application Cache Is Not a Couchbase Read
 
-Ngoài Couchbase, hệ thống có thể có:
+Outside Couchbase, a system may have:
 
-- Spring `@Cacheable` với Caffeine hoặc Redis.
-- Cache trong gateway/API.
-- HTTP caching bằng Cache-Control/ETag.
-- Cache ở frontend hoặc CDN.
-- Bản sao dữ liệu trong search service hay analytics pipeline.
+- Spring `@Cacheable` with Caffeine or Redis.
+- Gateway/API caches.
+- HTTP caching via Cache-Control/ETag.
+- Frontend or CDN caches.
+- Data replicas in a search service or analytics pipeline.
 
-Một cache hit có thể trả dữ liệu đã từng được đọc **trước** expiry, mà không liên hệ Couchbase ở lần request hiện tại.
+A cache hit can return data read **before** expiration without contacting Couchbase on the current request.
 
 ~~~mermaid
 flowchart TD
     A["HTTP request"] --> B{"Application cache hit?"}
-    B -- "Có" --> C["Trả cached value"]
-    B -- "Không" --> D["Spring Data / SDK"]
+    B -- "Yes" --> C["Return cached value"]
+    B -- "No" --> D["Spring Data / SDK"]
     D --> E["Couchbase KV / Query"]
-    E --> F["Kết quả theo server observation"]
-    F --> G["Có thể lưu vào cache với TTL riêng"]
+    E --> F["Result per server observation"]
+    F --> G["May store in cache with separate TTL"]
 ~~~
 
-**Không đồng nhất TTL của cache với expiry metadata của Couchbase.** Nếu Couchbase TTL = 5 phút mà cache TTL = 30 phút, một client có thể thấy document qua cache dù key trên Couchbase đã hết hạn. Đây là lỗi chính sách cache, không phải bằng chứng Data service bỏ qua expiry.
+**Do not equate a cache TTL with Couchbase expiry metadata.** If Couchbase TTL = 5 minutes while cache TTL = 30 minutes, a client can see the document via the cache even after the key in Couchbase has expired. That is a cache policy bug, not proof the Data service ignored expiry.
 
-### 14.1. Cache phải có deadline riêng phù hợp
+### 14.1. Caches Must Have Appropriate Independent Deadlines
 
-Với dữ liệu nhạy cảm hoặc có expiry cố định:
+For sensitive or fixed-expiry data:
 
-1. Lưu deadline khi cache giá trị.
-2. Không trả cache hit nếu deadline đã qua.
-3. Đặt TTL cache **không vượt** thời gian còn hiệu lực theo policy.
-4. Invalidate khi logout/revoke hoặc mutation liên quan.
-5. Với quyết định quan trọng, kiểm tra trạng thái tại điểm commit, không chỉ dựa vào một cache hit cũ.
+1. Store the deadline when caching the value.
+2. Never return a cache hit if the deadline has passed.
+3. Set the cache TTL **not to exceed** the remaining valid lifetime per policy.
+4. Invalidate on logout/revoke or related mutations.
+5. For critical decisions, check state at commit time rather than relying solely on an old cache hit.
 
-Khi nhiều cache cùng tham gia, cần một sơ đồ ownership và chính sách invalidation thống nhất.
+When multiple caches exist, establish a unified ownership diagram and invalidation policy.
 
-## 15. Replica reads và quá trình lan truyền thay đổi
+## 15. Replica Reads and Change Propagation
 
-Trong cluster Couchbase, dữ liệu có thể được replicate giữa các node. Tùy đường API và cấu hình read preference, một số đường đọc có thể liên quan tới replica. Thời điểm replica nhận mutation và thời điểm server xử lý expiry có thể không trùng ngay.
+In a Couchbase cluster, data can be replicated across nodes. Depending on the API path and read-preference configuration, some reads may involve replicas. When a replica receives a mutation and when the server processes expiry may not align instantaneously.
 
-Không nên hứa rằng **một lần đọc từ node bất kỳ ở mọi cơ chế** sẽ có cùng quan sát tại một mili giây sát deadline. Đặc biệt khi ứng dụng dùng API đọc replica hoặc có cơ chế failover, cần xem contract của đường đọc đang dùng và kiểm thử.
+Do not promise that **a read from any node via any mechanism** sees the exact same state at a millisecond right next to the deadline. Especially when using replica-read APIs or failover mechanisms, inspect the contract of your read path and test it.
 
-### 15.1. Khi nào nên đọc replica?
+### 15.1. When Should Replica Reads Be Used?
 
-Việc dùng API đọc replica là một lựa chọn về availability/latency và semantics consistency. Với một session/OTP cần kiểm tra hiệu lực mạnh, đừng tự chuyển sang một đường replica read chỉ vì nhanh hoặc giảm tải mà chưa đánh giá khả năng quan sát trạng thái mới.
+Using replica-read APIs is a trade-off between availability/latency and consistency semantics. For sessions/OTPs needing strong validity checks, do not switch to replica reads just for speed or load shedding without evaluating stale-state risks.
 
-Kết quả từ replica, cache hoặc index có thể cần **validation thêm** trước hành động nhạy cảm.
+Results from replicas, caches, or indexes may require **additional validation** before sensitive actions.
 
-## 16. Đọc thất bại vì timeout khác với document hết hạn
+## 16. Read Failing Due to Timeout Differs from Document Expiration
 
-Một phép GET có thể thất bại vì nhiều lý do:
+A GET operation can fail for multiple reasons:
 
-| Tín hiệu | Kết luận an toàn |
+| Signal | Safe Conclusion |
 | --- | --- |
-| `DocumentNotFoundException` | Key không tồn tại hợp lệ ở thời điểm thao tác; có thể expired, removed hoặc chưa từng tồn tại |
-| `TimeoutException` | Không có response đúng deadline thao tác; chưa kết luận key còn hay hết |
-| `AmbiguousTimeoutException` trên mutation | Mutation có thể đã được server áp dụng hoặc chưa |
-| Authentication/authorization error | Không có quyền hoặc thông tin xác thực không hợp lệ; không phải TTL |
-| SQL++ index error | Có vấn đề Query/Index; không chứng minh document expired |
-| CAS mismatch trên replace | Document bị thay đổi so với phiên bản đọc; không phải một lỗi expiry đơn thuần |
-| Scope/collection không tồn tại | Sai keyspace hoặc provisioning; không phải TTL |
+| `DocumentNotFoundException` | Key does not validly exist at operation time; may be expired, removed, or never existed |
+| `TimeoutException` | No response within operation deadline; cannot conclude whether key is live or expired |
+| `AmbiguousTimeoutException` on mutation | Mutation may or may not have been applied by the server |
+| Authentication/authorization error | Missing permissions or invalid credentials; not TTL |
+| SQL++ index error | Query/Index problem; does not prove document expired |
+| CAS mismatch on replace | Document changed since read version; not a simple expiry error |
+| Scope/collection does not exist | Wrong keyspace or provisioning; not TTL |
 
-Đừng bắt mọi exception rồi trả “session expired”. Điều đó che giấu outage và làm sai các chỉ số nghiệp vụ.
+Do not catch every exception and return "session expired." That hides outages and corrupts business metrics.
 
-Ví dụ xử lý:
+Handling example:
 
 ~~~java
 import com.couchbase.client.core.error.DocumentNotFoundException;
@@ -536,16 +536,16 @@ try {
 } catch (DocumentNotFoundException ex) {
     return SessionStatus.NOT_FOUND_OR_EXPIRED;
 } catch (TimeoutException ex) {
-    // Đánh dấu lỗi hạ tầng / retry có giới hạn tùy use case.
+    // Mark infrastructure error / bounded retry depending on use case.
     throw ex;
 }
 ~~~
 
-Đây là đoạn minh họa cần các type `SessionStatus` và method `validateBusinessDeadline` do ứng dụng định nghĩa; **không phải** mã Java độc lập chạy được ngay.
+This snippet is illustrative and assumes application-defined `SessionStatus` and `validateBusinessDeadline`; it is **not** standalone runnable Java code.
 
-## 17. CAS và race giữa thời điểm đọc và thời điểm ghi
+## 17. CAS and Races Between Read Time and Write Time
 
-Couchbase CAS (Compare-And-Swap) cho phép kiểm soát optimistic concurrency. Một request có thể đọc document hợp lệ, sau đó document bị sửa hoặc hết hạn trước khi request cập nhật.
+Couchbase CAS (Compare-And-Swap) provides optimistic concurrency control. A request can read a valid document, after which the document is modified or expires before the request writes its update.
 
 ~~~mermaid
 sequenceDiagram
@@ -555,50 +555,50 @@ sequenceDiagram
     A->>CB: 10:04:59 GET OTP + CAS c1
     CB-->>A: JSON + CAS c1
     B->>CB: 10:04:59 UPDATE/TOUCH
-    CB-->>B: CAS mới
-    A->>CB: 10:05:01 REPLACE với CAS c1
-    alt Document đã hết hạn
+    CB-->>B: New CAS
+    A->>CB: 10:05:01 REPLACE with CAS c1
+    alt Document expired
       CB-->>A: Not found
-    else Document còn nhưng CAS đổi
+    else Document exists yet CAS changed
       CB-->>A: CAS mismatch
     end
 ~~~
 
-- **Not-found**: document không còn tồn tại hợp lệ hoặc đã bị xóa.
-- **CAS mismatch**: version document khác bản A đã đọc.
-- **Expiry**: deadline sống của document, độc lập với CAS.
-- **Transaction timeout**: giới hạn thực thi transaction, không phải document expiry.
+- **Not-found**: the document no longer validly exists or was deleted.
+- **CAS mismatch**: document version differs from what A read.
+- **Expiry**: document lifetime deadline, independent of CAS.
+- **Transaction timeout**: transaction execution limit, not document expiry.
 
-Không xử lý mọi lỗi bằng `upsert` mới nếu nghiệp vụ không cho phép hồi sinh dữ liệu.
+Do not handle every error with a new `upsert` if business logic forbids resurrecting data.
 
-### 17.1. Dùng `@Version` trong Spring Data
+### 17.1. Using `@Version` in Spring Data
 
-Spring Data Couchbase có thể dùng `@Version` để hỗ trợ optimistic locking trên entity. Điều đó giúp tránh lost update khi repository/template đi qua pipeline phù hợp. Nó **không tự bảo đảm document còn hiệu lực tới bước tiếp theo**, và không thay kiểm tra deadline nghiệp vụ.
+Spring Data Couchbase can use `@Version` to support optimistic locking on entities. This helps prevent lost updates when repositories/templates go through the right pipeline. It **does not guarantee the document stays valid until the next step**, and does not replace business deadline checks.
 
-## 18. Transaction, TTL và thời điểm ra quyết định
+## 18. Transactions, TTL, and Decision Time
 
-Một transaction có thể đọc document khi còn hiệu lực nhưng dành thời gian tính toán trước khi commit. Nếu nghiệp vụ yêu cầu “reservation chưa hết hạn tại lúc xác nhận”, phải kiểm tra deadline **tại điểm ra quyết định** và bảo vệ thao tác bằng cơ chế nhất quán phù hợp.
+A transaction may read a document while valid yet spend time computing before committing. If business rules require "reservation has not expired at confirmation time," check the deadline **at the decision point** and guard the operation with an appropriate consistency mechanism.
 
-TTL không phải cơ chế hẹn giờ tự động abort giao dịch đúng khi clock tới hạn. Các trường hợp document hết hạn/không còn tồn tại có thể dẫn tới conflict hoặc transaction failure theo API và thời điểm thực thi; cần xử lý rõ ràng.
+TTL is not a timer that automatically aborts transactions the instant the clock hits the deadline. Expired/missing documents can lead to conflicts or transaction failures depending on the API and execution timing; handle them explicitly.
 
-### 18.1. Mẫu xác nhận reservation
+### 18.1. Reservation Confirmation Pattern
 
-Logic nghiệp vụ nên biểu đạt:
+Business logic should express:
 
-1. Đọc reservation từ keyspace đúng.
-2. Kiểm tra `expiresAt`, `status` và quyền sở hữu.
-3. Kiểm tra deadline theo đồng hồ được sử dụng nhất quán.
-4. Cập nhật trạng thái bằng CAS/transaction theo thiết kế.
-5. Nếu deadline đã qua hoặc key không còn hợp lệ, trả “expired” thay vì tạo reservation mới.
-6. Đối soát kết quả khi timeout/ambiguous mutation.
+1. Read the reservation from the exact keyspace.
+2. Check `expiresAt`, `status`, and ownership.
+3. Check the deadline against a consistently used clock.
+4. Update status via CAS/transaction as designed.
+5. If the deadline has passed or the key is invalid, return "expired" instead of creating a new reservation.
+6. Reconcile outcomes on timeouts/ambiguous mutations.
 
-Cơ chế cụ thể phụ thuộc mức nhất quán yêu cầu và transaction support của server/SDK. Không tự coi một query SQL++ trả row là khóa reservation đã tồn tại an toàn.
+Exact mechanics depend on required consistency and server/SDK transaction support. Never treat a SQL++ query returning a row as a safe reservation lock.
 
-## 19. Reactive publisher và thời điểm subscription
+## 19. Reactive Publishers and Subscription Time
 
-Spring Data Couchbase có `ReactiveCouchbaseRepository`, `ReactiveCouchbaseTemplate`; SDK Java có API reactive. Dù API reactive, quy tắc expiry vẫn được server thực hiện.
+Spring Data Couchbase provides `ReactiveCouchbaseRepository` and `ReactiveCouchbaseTemplate`; the Java SDK provides a reactive API. Even with reactive APIs, expiration rules are still enforced by the server.
 
-Ví dụ KV reactive:
+Reactive KV example:
 
 ~~~java
 import com.couchbase.client.core.error.DocumentNotFoundException;
@@ -615,58 +615,58 @@ Mono<JsonObject> document =
                 );
 ~~~
 
-Điểm đáng chú ý:
+Points to note:
 
-- Publisher thường chỉ thực thi khi có subscription; thời điểm **tạo Mono** không nhất thiết là thời điểm đọc.
-- Một lần subscribe thứ hai có thể truy cập document sau TTL và nhận kết quả khác lần đầu.
-- `Mono.cache(...)` có thể giữ tín hiệu/value ở tầng Reactor; sau đó subscriber không nhất thiết tạo một KV GET mới.
-- `Mono.timeout(Duration.ofSeconds(2))` là timeout của pipeline, **không phải TTL document**.
-- Cancellation không đảm bảo server chưa thực hiện thao tác đã gửi.
+- Publishers typically execute only upon subscription; the time of **creating the `Mono`** is not necessarily the read time.
+- A second subscription may access the document after TTL and observe a different result from the first.
+- `Mono.cache(...)` can retain signals/values at the Reactor layer; subsequent subscribers will not necessarily trigger a new KV GET.
+- `Mono.timeout(Duration.ofSeconds(2))` is a pipeline timeout, **not a document TTL**.
+- Cancellation does not guarantee the server has not executed an already-sent operation.
 
-Đừng nuốt mọi lỗi thành `Mono.empty()`. Chỉ chuyển **not-found** sang trạng thái “không có dữ liệu” nếu đó là contract nghiệp vụ; timeout, RBAC và outage phải được phân loại khác.
+Do not swallow every error into `Mono.empty()`. Map only **not-found** to "absent" if that is the business contract; timeouts, RBAC errors, and outages must be classified separately.
 
-### 19.1. Hai lần subscribe có thể khác kết quả
+### 19.1. Two Subscriptions Can Yield Different Results
 
 ~~~text
-10:04:59  Subscriber A GET → document hợp lệ
-10:05:01  Subscriber B GET → key đã hết hạn, empty/not-found
+10:04:59  Subscriber A GET → valid document
+10:05:01  Subscriber B GET → key expired, empty/not-found
 ~~~
 
-Không có mâu thuẫn nếu hai subscriptions thật sự tạo hai lần đọc ở hai thời điểm khác nhau. Nếu dùng operator cache, phải hiểu lần B có thể lấy lại kết quả cũ từ publisher cache thay vì truy cập server.
+There is no contradiction when two subscriptions actually trigger two reads at two different times. If using a cache operator, remember B might receive the old cached value from the publisher cache instead of hitting the server.
 
-## 20. Thời gian đọc và vấn đề đồng hồ
+## 20. Read Timing and Clock Issues
 
-Expiry được Couchbase xử lý bằng metadata thời gian; client thường gửi `Duration` hoặc `Instant` qua SDK. Phép tính của ứng dụng có thể dùng `Clock`.
+Expiry is handled by Couchbase using time metadata; clients typically send `Duration` or `Instant` via the SDK. Application calculations can use `Clock`.
 
-### 20.1. Không so thời gian chính xác từng nano giây
+### 20.1. Do Not Compare Time to the Exact Nanosecond
 
-TTL có thể được thể hiện theo đơn vị giây trong protocol/metadata; cộng thêm network round trip và scheduling, một test so deadline bằng từng nano giây thường sẽ flaky.
+TTL may be represented in seconds in the protocol/metadata; combined with network round trips and scheduling, tests asserting deadlines to the nanosecond will generally be flaky.
 
-Nên kiểm thử với:
+Test with:
 
-- TTL đủ dài để có cửa sổ đọc trước hạn.
-- Độ dung sai phù hợp cho timestamp metadata.
-- Polling có deadline sau mốc expiry.
-- Key duy nhất, collection test được kiểm soát.
-- Đồng hồ client/server đồng bộ.
+- TTL long enough to provide a pre-expiry read window.
+- Appropriate tolerances for metadata timestamps.
+- Deadline-bounded polling after the expiry mark.
+- Unique keys and a controlled test collection.
+- Synchronized client/server clocks.
 
-### 20.2. Đồng hồ lệch và deadline nghiệp vụ
+### 20.2. Clock Skew and Business Deadlines
 
-Với một OTP có deadline tuyệt đối, service có thể tính `issuedAt.plus(Duration.ofMinutes(5))`. Nếu đồng hồ ứng dụng sai, deadline được gửi có thể ở quá khứ hoặc tương lai ngoài mong muốn.
+For an OTP with an absolute deadline, a service might compute `issuedAt.plus(Duration.ofMinutes(5))`. If the application clock is skewed, the sent deadline could lie in the past or unexpectedly far in the future.
 
-Dùng đồng bộ thời gian ở cluster/app và một `Clock` được inject trong Java để unit test được logic. Không để mỗi service dùng timezone local một cách tùy ý rồi so với một mốc UTC.
+Use clock synchronization across cluster/app hosts and an injected `Clock` in Java so logic is unit-testable. Never let each service use arbitrary local timezones and compare them against a UTC timestamp.
 
-## 21. Test TTL: ba phép kiểm tra thay vì một lần ngủ
+## 21. Testing TTL: Three Checks Instead of One Sleep
 
-Một integration test tốt cần chứng minh ba điều riêng:
+A solid integration test must prove three separate things:
 
-1. Mutation đặt **expiry metadata dự kiến**.
-2. KV read **trước hạn** thấy document hợp lệ.
-3. KV read **sau hạn** cuối cùng trả không tồn tại trong một khoảng chờ hợp lý.
+1. The mutation sets the **expected expiry metadata**.
+2. A KV read **before the deadline** sees a valid document.
+3. A KV read **after the deadline** eventually returns nonexistent within a reasonable wait window.
 
-Khi cần kiểm tra SQL++ index, đó là một bộ test **riêng**, không làm lẫn kết quả với KV TTL.
+When SQL++ indexes need testing, keep that as a **separate** test suite rather than mixing results with KV TTL.
 
-### 21.1. Tạo document test có TTL ngắn
+### 21.1. Creating a Short-TTL Test Document
 
 ~~~java
 import java.time.Duration;
@@ -684,11 +684,11 @@ testCollection.upsert(
 );
 ~~~
 
-Ngay sau mutation, đọc `withExpiry(true)` để ghi nhận deadline thực, rồi đọc content. Sử dụng collection test có `maxTTL` đã biết; nếu maxTTL 2 giây, một test kỳ vọng TTL 5 giây sẽ sai.
+Immediately after the mutation, read `withExpiry(true)` to record the actual deadline, then read content. Use a test collection with a known `maxTTL`; if `maxTTL` is 2 seconds, a test expecting a 5-second TTL will fail.
 
-### 21.2. Polling có giới hạn
+### 21.2. Bounded Polling
 
-Ví dụ với Awaitility và JUnit (phụ thuộc test thêm trong dự án):
+Example using Awaitility and JUnit (additional test dependencies in project):
 
 ~~~java
 import static org.awaitility.Awaitility.await;
@@ -705,11 +705,11 @@ await()
         });
 ~~~
 
-Phép kiểm tra dựa trên **kết quả KV** sau TTL, không dựa vào dung lượng disk. Thời gian 15 giây là ví dụ, cần điều chỉnh theo môi trường test. Nếu test quá tải hoặc có chênh lệch clock, phải chẩn đoán, không chỉ tăng thời gian ngủ vô hạn.
+The check relies on **KV results** after TTL, not disk usage. Fifteen seconds is an example and should be tuned to the test environment. If tests are overloaded or clocks skew, diagnose the cause rather than raising sleep durations indefinitely.
 
-### 21.3. Phải kiểm tra điều kiện trước hạn
+### 21.3. Must Verify the Pre-Expiry Condition
 
-Nếu test chỉ assert not-found sau 5 giây, có thể document chưa từng được ghi thành công hoặc keyspace đã sai. Vì vậy cần kiểm tra:
+If a test only asserts not-found after 5 seconds, the document might never have been written successfully or the keyspace could be wrong. Therefore, verify:
 
 ~~~java
 var initial = testCollection.get(key);
@@ -717,151 +717,151 @@ assertThat(initial.contentAsObject().getString("type"))
         .isEqualTo("ttl-test");
 ~~~
 
-Kết hợp expiry metadata readback giúp phân biệt “đã ghi và sau đó hết hạn” với “lỗi write/keyspace”.
+Combining expiry metadata readback distinguishes "written and subsequently expired" from "write/keyspace failure."
 
-## 22. Test Query consistency riêng với expiry
+## 22. Testing Query Consistency Separately from Expiry
 
-Khi muốn hiểu khoảng trễ giữa KV và SQL++:
+To understand the lag between KV and SQL++:
 
-1. Ghi một document có TTL phù hợp, lấy key duy nhất.
-2. Đảm bảo index cần thiết đã tồn tại và query plan được biết.
-3. Query `NOT_BOUNDED` hoặc cấu hình mặc định, ghi nhận kết quả.
-4. Query `REQUEST_PLUS` theo đúng API, ghi nhận kết quả và latency.
-5. Khi expiry đi qua, đọc KV để xác nhận trạng thái logic.
-6. Lặp lại query có giới hạn thời gian và quan sát khi kết quả thay đổi.
-7. Ghi rõ query có index coverage hay cần fetch; không gộp tất cả query plan.
-8. Không dùng test này làm bảo đảm rằng `REQUEST_PLUS` tự kích hoạt expiration cleanup.
+1. Write a document with an appropriate TTL using a unique key.
+2. Ensure the required index exists and the query plan is known.
+3. Query with `NOT_BOUNDED` or default settings and record results.
+4. Query with `REQUEST_PLUS` per the API and record results and latency.
+5. Once expiry passes, read KV to confirm logical state.
+6. Repeat the query within a time bound and observe when results change.
+7. Note whether the query is index-covered or needs a fetch; do not lump all query plans together.
+8. Do not treat this test as a guarantee that `REQUEST_PLUS` triggers expiration cleanup itself.
 
-**Điểm cần chứng minh không phải “SQL++ luôn trễ X giây”**. Nó là **thời điểm quan sát giữa Data/Index/Query phụ thuộc cơ chế và tải**, và ứng dụng cần chọn contract phù hợp.
+**What needs proving is not "SQL++ always lags by X seconds."** Rather, **visibility timing across Data/Index/Query depends on mechanisms and load**, and applications must choose an appropriate contract.
 
-### 22.1. Bảng quan sát mẫu
+### 22.1. Sample Observation Table
 
-| Thời điểm | KV GET | SQL++ SELECT | Điều cần điều tra |
+| Moment | KV GET | SQL++ SELECT | What to Investigate |
 | --- | --- | --- | --- |
-| Ngay sau insert | Có | Có hoặc chưa tùy index consistency | Read-after-write/index lag |
-| Trước expiry | Có | Thường kỳ vọng có nếu query/index đã cập nhật | Keyspace/query plan |
-| Ngay sau expiry | Not-found thường là kỳ vọng | Không nên giả định một hành vi tức thời duy nhất | Expiry handling, index/fetch path |
-| Sau khi cleanup/index đã theo kịp | Not-found | Không còn row hợp lệ theo contract | Kiểm tra index và server state |
-| Cache ứng dụng vẫn trả document | Không trực tiếp từ KV | Không trực tiếp từ SQL++ | TTL/invalidation cache riêng |
+| Right after insert | Present | Present or not depending on index consistency | Read-after-write / index lag |
+| Before expiry | Present | Typically expected if query/index caught up | Keyspace / query plan |
+| Right after expiry | Not-found typically expected | Do not assume a single instantaneous behavior | Expiry handling, index/fetch path |
+| After cleanup/index catches up | Not-found | No valid row per contract | Check index and server state |
+| App cache still returns document | Not directly from KV | Not directly from SQL++ | Dedicated cache TTL / invalidation |
 
-Bảng là **kịch bản kiểm thử**, không phải kết quả đo trên cluster cụ thể.
+This table is a **test scenario**, not measurements from a specific cluster.
 
-## 23. Đừng suy từ `DELETE` hay `REMOVE` sang TTL mà không kiểm tra
+## 23. Do Not Extrapolate from `DELETE` or `REMOVE` to TTL Without Testing
 
-Một API `remove(key)` tạo một mutation xóa được yêu cầu trực tiếp; thời điểm nó được ghi, replicate và index hóa có semantics riêng. Một document đến expiry vì thời gian trôi qua có thể được xử lý qua cơ chế hết hạn nền hoặc khi truy cập.
+A `remove(key)` API issues an explicitly requested delete mutation; when it is written, replicated, and indexed has its own semantics. A document reaching expiry via elapsed time can be processed by background expiration or on access.
 
-Vì vậy:
+Therefore:
 
-- Không dùng thời gian index cập nhật sau `remove` làm số đo chính xác cho thời gian dọn TTL.
-- Không dùng thành công của `remove` làm bằng chứng expired data đã được xóa khỏi backup.
-- Không coi giá trị `expiry = 0` là lệnh delete.
-- Không cho rằng `@Document(expiry)` sẽ tự chạy một callback Java khi hết hạn.
+- Do not use index update latency after `remove` as an exact measurement of TTL cleanup time.
+- Do not treat `remove` succeeding as proof that expired data was erased from backups.
+- Do not treat `expiry = 0` as a delete command.
+- Do not assume `@Document(expiry)` automatically runs a Java callback upon expiration.
 
-Nếu cần một job chính xác tại deadline (gửi thông báo, giải phóng nguồn lực, hủy đơn), hãy thiết kế **scheduler/event processing riêng**, dùng TTL như một lớp bảo vệ/dọn dẹp bổ sung.
+If you need a job at an exact deadline (sending notifications, releasing resources, canceling orders), design a **dedicated scheduler/event processor**, using TTL as an extra safety/cleanup layer.
 
-## 24. Đọc và transaction trong môi trường phân tán
+## 24. Reads and Transactions in a Distributed Environment
 
-Nếu hai service cùng quan sát document:
+If two services observe a document together:
 
 ~~~text
-Service A: đọc lúc T-50ms  → vẫn còn
-Service B: đọc lúc T+50ms  → không còn
+Service A: reads at T-50ms  → still present
+Service B: reads at T+50ms  → gone
 ~~~
 
-Hai response khác nhau có thể đúng theo **thời điểm xử lý**. Không nên cố biến TTL thành một kiểu “đồng hồ toàn cục” bảo đảm mọi client nhìn giống hệt nhau ở sát ranh giới thời gian.
+Two different responses can both be correct for their **processing timestamps**. Do not try to turn TTL into a "global clock" guaranteeing every client sees identical state right on the boundary.
 
-Nếu nghiệp vụ cần một điểm quyết định duy nhất:
+If business logic needs a single decision point:
 
-- Chuyển việc kiểm tra deadline và thay đổi trạng thái vào cùng luồng xử lý.
-- Dùng CAS/transaction/locking phù hợp với semantics Couchbase và mức nhất quán cần.
-- Bảo vệ khỏi upsert vô điều kiện tái tạo dữ liệu đã hết hạn.
-- Dùng idempotency key và lưu kết quả khi có retry.
-- Xem xét log/audit nếu cần phân biệt hết hạn với xóa có chủ đích.
+- Move deadline checking and state transition into the same processing flow.
+- Use CAS/transactions/locking matching Couchbase semantics and needed consistency.
+- Guard against unconditional upserts resurrecting expired data.
+- Use idempotency keys and store outcomes on retries.
+- Consider logs/audits if distinguishing expiration from intentional deletion matters.
 
-Không sử dụng Query service và KV xen kẽ như thể chúng luôn tạo một snapshot nhất quán tuyệt đối cho toàn bộ request.
+Do not interleave Query service and KV calls as if they always form an isolated global snapshot across the entire request.
 
-## 25. Xử lý `maxTTL` của bucket/collection
+## 25. Handling Bucket/Collection `maxTTL`
 
-Ngay cả khi client truyền `Duration.ofMinutes(30)`, server có thể có `maxTTL` 10 phút cho collection, khiến document hết hạn sớm hơn ý định ứng dụng.
+Even if the client passes `Duration.ofMinutes(30)`, the server may have a 10-minute `maxTTL` on the collection, causing the document to expire sooner than the application intended.
 
 ~~~mermaid
 flowchart LR
     A["Client expiry = 30m"] --> B["Couchbase Server"]
     C["Collection/bucket maxTTL"] --> B
-    B --> D["Metadata expiry thực tế"]
-    D --> E["KV đọc trước/sau deadline"]
+    B --> D["Actual expiry metadata"]
+    D --> E["KV reads before/after deadline"]
 ~~~
 
-Vì vậy, khi document biến mất **sớm hơn** dự kiến, kiểm tra:
+Therefore, when a document disappears **sooner** than expected, check:
 
-1. Bucket, scope và collection thực.
-2. `maxTTL` ở bucket/collection và luật kế thừa theo server version.
-3. Thao tác mutation gần nhất có `expiry(Duration)`, `expiry(Instant)` hay `preserveExpiry` không.
-4. Có lời gọi `touch`/`getAndTouch` làm mới hoặc rút ngắn hạn không.
-5. Metadata expiry thực tế đã đọc trước khi document hết hạn.
-6. Có thao tác `remove`/job cleanup khác hay không.
+1. Actual bucket, scope, and collection.
+2. `maxTTL` on bucket/collection and inheritance rules per server version.
+3. Whether the latest mutation passed `expiry(Duration)`, `expiry(Instant)`, or `preserveExpiry`.
+4. Whether any `touch`/`getAndTouch` call refreshed or shortened the deadline.
+5. Actual expiry metadata read before the document expired.
+6. Whether any `remove` or other cleanup job ran.
 
-Đừng tăng KV timeout để sửa một vấn đề expiry. Timeout chỉ điều chỉnh thời gian chờ operation, không kéo dài vòng đời document.
+Never increase KV timeout to fix an expiry issue. Timeout only adjusts operation wait time; it does not extend document lifetime.
 
-## 26. Observability: đo đúng tầng
+## 26. Observability: Measure the Right Layer
 
-Các tín hiệu vận hành nên chia theo tầng:
+Operational signals should be split by layer:
 
-| Tầng | Nên theo dõi | Không thể suy chỉ từ số liệu này |
+| Layer | What to Monitor | What Cannot Be Inferred from These Metrics Alone |
 | --- | --- | --- |
-| Data/KV | Not-found, latency, timeout, mutation errors | Lý do mọi key biến mất |
-| Expiration | Expired item counters/metrics server tương ứng | Thời điểm xóa vật lý khỏi tất cả backups |
-| Index/Query | Index state, scan latency, query errors | KV document luôn còn/đã hết hạn ở từng mili giây |
-| Cache ứng dụng | Hit/miss, TTL, invalidation | Metadata expiry thật của Couchbase |
-| Business | OTP used/expired, session revoked, reservation deadline | Chỉ số storage vật lý |
-| Concurrency | CAS conflicts, transaction retry | Quyền được gia hạn TTL |
+| Data/KV | Not-found, latency, timeouts, mutation errors | Reason why every key vanished |
+| Expiration | Relevant server expired-item counters/metrics | Exact time of physical deletion from all backups |
+| Index/Query | Index state, scan latency, query errors | Whether KV doc is live/expired at each millisecond |
+| App cache | Hit/miss, TTL, invalidations | Real Couchbase expiry metadata |
+| Business | OTP used/expired, session revoked, reservation deadline | Physical storage metrics |
+| Concurrency | CAS conflicts, transaction retries | Authority to extend TTL |
 
-Đặt dashboard/alert cho **tỷ lệ document-not-found bất thường**, đặc biệt sau khi đổi maxTTL, triển khai release mới hoặc refactor từ repository sang SDK.
+Set dashboards/alerts for **abnormal document-not-found rates**, especially after changing `maxTTL`, deploying new releases, or refactoring from repositories to the SDK.
 
-### 26.1. Không log dữ liệu nhạy cảm
+### 26.1. Do Not Log Sensitive Data
 
-Không log raw OTP, token, credential, session secret hoặc JSON chứa thông tin cá nhân chỉ để tìm lỗi TTL. Log thông tin keyspace, loại thao tác, deadline đã được làm tròn/an toàn, trạng thái lỗi và correlation ID phù hợp với policy bảo mật.
+Never log raw OTPs, tokens, credentials, session secrets, or JSON containing personal data just to debug TTL issues. Log keyspace info, operation type, safe/rounded deadlines, error status, and correlation IDs compliant with security policies.
 
-## 27. Bảng chẩn đoán sự khác biệt quan sát
+## 27. Diagnostic Table for Visibility Discrepancies
 
-| Triệu chứng | Nguyên nhân cần xét | Hướng xử lý |
+| Symptom | Cause to Investigate | Handling |
 | --- | --- | --- |
-| GET trả not-found đúng hạn nhưng disk chưa giảm | Expiry logic khác cleanup vật lý | Kiểm tra server metrics/pager/compaction |
-| Query chưa phản ánh thay đổi vừa ghi | Index lag/scan consistency | Kiểm tra `REQUEST_PLUS` hoặc mutation-token consistency |
-| Query kết quả khác KV ở sát expiry | Đường index/fetch và thời điểm quan sát khác | Kiểm tra plan, server version, metadata và timeline |
-| Spring `findById` khác derived query | KV theo ID vs SQL++ qua index | Kiểm tra đường thực thi |
-| Cache vẫn trả session đã hết hạn | Cache TTL/invalidation riêng | Giới hạn TTL cache và xác thực deadline |
-| OTP được chấp nhận sau deadline | Check-then-use hoặc gia hạn do mutation | Kiểm tra deadline tại điểm quyết định, preserve expiry |
-| GET trước hạn thành công, REPLACE sau hạn thất bại | Race với expiry | Xử lý not-found; không tự upsert |
-| Chỉ replica path trả thông tin cũ | Cơ chế replica/consistency khác | Xem contract read preference |
-| GET timeout bị báo nhầm expired | Phân loại lỗi sai | Phân biệt timeout với not-found |
-| Document mất sớm hơn TTL ứng dụng | `maxTTL` ngắn hơn hoặc expiry bị rút | Đọc policy và metadata |
-| Document sống lâu hơn expected | TOUCH/GET-AND-TOUCH hoặc update reset TTL | Kiểm tra mutation paths |
-| `expiryTime()` không đọc được sau hạn | Document không còn đọc KV | Đọc metadata ngay sau ghi trước expiry |
-| SQL++ COUNT thay đổi không đúng lúc mong đợi | Index/cleanup bất đồng bộ | Định nghĩa SLA độ trễ, tránh dùng như clock |
-| Test TTL chập chờn | Assert sát mốc, clock/rounding, keyspace | Poll có deadline, dung sai và key riêng |
+| GET returns not-found on time yet disk hasn't dropped | Logical expiry differs from physical cleanup | Check server metrics/pager/compaction |
+| Query doesn't reflect just-written change | Index lag / scan consistency | Check `REQUEST_PLUS` or mutation-token consistency |
+| Query result differs from KV near expiry | Different index/fetch path and observation timing | Check plan, server version, metadata, and timeline |
+| Spring `findById` differs from derived query | KV by ID vs. SQL++ via index | Check execution path |
+| Cache still returns expired session | Separate cache TTL/invalidation | Cap cache TTL and validate deadline |
+| OTP accepted after deadline | Check-then-use or mutation extension | Check deadline at decision point, preserve expiry |
+| Pre-expiry GET succeeds, post-expiry REPLACE fails | Race with expiry | Handle not-found; do not auto-upsert |
+| Only replica path returns stale info | Different replica/consistency mechanics | Check read-preference contract |
+| GET timeout misreported as expired | Misclassified error | Distinguish timeout from not-found |
+| Document vanishes sooner than app TTL | Shorter `maxTTL` or shortened expiry | Read policy and metadata |
+| Document lives longer than expected | TOUCH/GET-AND-TOUCH or update reset TTL | Inspect mutation paths |
+| `expiryTime()` unreadable after deadline | Document no longer readable via KV | Read metadata right after write before expiry |
+| SQL++ COUNT changes at unexpected times | Async index/cleanup | Define lag SLA, avoid using as a clock |
+| TTL test is flaky | Boundary assertions, clock/rounding, keyspace | Deadline polling, tolerances, isolated keys |
 
-### 27.1. Cây quyết định
+### 27.1. Decision Tree
 
 ~~~mermaid
 flowchart TD
-    A["Kết quả đọc không như dự kiến"] --> B{"Nguồn đọc là gì?"}
-    B -- "Ứng dụng cache" --> C["Kiểm tra cache TTL/invalidation"]
-    B -- "KV GET" --> D["Kiểm tra keyspace, metadata, deadline"]
-    B -- "SQL++" --> E["Kiểm tra index, plan, scan consistency"]
-    C --> F{"Document có hard deadline nghiệp vụ?"}
+    A["Read result differs from expectation"] --> B{"What is the read source?"}
+    B -- "Application cache" --> C["Check cache TTL/invalidation"]
+    B -- "KV GET" --> D["Check keyspace, metadata, deadline"]
+    B -- "SQL++" --> E["Check index, plan, scan consistency"]
+    C --> F{"Does doc have a business hard deadline?"}
     D --> F
     E --> F
-    F -- "Có" --> G["Xác thực deadline tại điểm quyết định"]
-    F -- "Không" --> H["So timeline mutations với expiry"]
-    G --> I["Tách not-found, timeout, CAS conflict"]
+    F -- "Yes" --> G["Validate deadline at decision point"]
+    F -- "No" --> H["Compare mutation timeline with expiry"]
+    G --> I["Separate not-found, timeout, CAS conflict"]
     H --> I
-    I --> J["Test và quan sát lại từng tầng"]
+    I --> J["Re-test and observe layer by layer"]
 ~~~
 
-## 28. Bài tập tình huống: OTP, session và dashboard
+## 28. Scenario Exercise: OTP, Sessions, and Dashboard
 
-Một ứng dụng `checkout-service` sử dụng:
+A `checkout-service` uses:
 
 ~~~text
 commerce.checkout.otp_codes
@@ -869,67 +869,66 @@ commerce.checkout.sessions
 commerce.checkout.carts
 ~~~
 
-Các yêu cầu:
+Requirements:
 
-- OTP sống 5 phút từ lúc phát hành, không gia hạn khi nhập sai.
-- Session idle TTL 20 phút, hard lifetime 8 giờ.
-- Cart có TTL 30 phút từ lần sửa cuối.
-- Dashboard vận hành dùng SQL++ đếm số session.
-- Một lớp Caffeine cache lưu session 30 phút.
-- Server collection `sessions` có `maxTTL` 10 phút.
-- Một số màn hình truy cập bằng repository finder, số khác dùng SDK `getAndTouch`.
+- OTP lives 5 minutes from issuance, not extended on wrong entries.
+- Session idle TTL is 20 minutes, hard lifetime 8 hours.
+- Cart has a 30-minute TTL from the latest edit.
+- Operations dashboard uses SQL++ to count sessions.
+- A Caffeine cache layer caches sessions for 30 minutes.
+- Server collection `sessions` has a 10-minute `maxTTL`.
+- Some screens read via repository finders, others via SDK `getAndTouch`.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Vì sao OTP GET trước hạn một chút và GET sau hạn có thể trả kết quả khác nhau?
-2. KV GET not-found có chứng minh OTP đã bị xóa vật lý khỏi backup không?
-3. Vì sao dashboard SQL++ có thể phản ánh khác KV tại một số thời điểm?
-4. `REQUEST_PLUS` có buộc expiry pager quét ngay không?
-5. Caffeine cache 30 phút có thể khiến client thấy session sau khi KV đã hết hạn như thế nào?
-6. Nếu hard lifetime là 8 giờ, tại sao `getAndTouch(id, 20m)` mỗi request chưa đủ để tuân thủ?
-7. Nếu collection maxTTL chỉ 10 phút, kỳ vọng session 20 phút cần điều chỉnh ở đâu?
-8. Một `findById` và một derived query có chắc đi qua cùng đường đọc không?
-9. Vì sao một mutation sau GET thành công có thể trả not-found khi document đã hết hạn?
-10. Thiết kế integration test riêng cho KV expiry và Query index visibility, không trộn hai phép đo.
+1. Why can an OTP GET right before the deadline and a GET right after the deadline return different results?
+2. Does a KV GET not-found prove the OTP was physically erased from backups?
+3. Why can the SQL++ dashboard reflect a different state from KV at certain moments?
+4. Does `REQUEST_PLUS` force the expiry pager to scan immediately?
+5. How can a 30-minute Caffeine cache let a client see a session after KV has expired?
+6. If the hard lifetime is 8 hours, why is `getAndTouch(id, 20m)` on every request insufficient to comply?
+7. If collection `maxTTL` is only 10 minutes, where must the 20-minute session expectation be reconciled?
+8. Are `findById` and a derived query guaranteed to use the same read path?
+9. Why can a mutation after a successful GET return not-found once the document expires?
+10. Design separate integration tests for KV expiry and Query index visibility without mixing the two measurements.
 
-**Đáp án định hướng:**
+**Guided Answers:**
 
-- KV read được đánh giá tại thời điểm server xử lý; kết quả đọc trước hạn có thể khác sau hạn.
-- Expiry logic không chứng minh purge vật lý tức thời.
-- Query/index có độ trễ cập nhật và kế hoạch thực thi riêng; `REQUEST_PLUS` chủ yếu liên quan độ trễ index theo mutation, không phải trigger expiry pager.
-- Cache TTL phải phù hợp deadline thật và cần invalidation.
-- Sliding session vẫn phải kiểm tra hard deadline.
-- maxTTL server có thể rút ngắn TTL client.
-- Integration test nên đọc metadata sau ghi, kiểm tra KV trước/sau deadline, rồi test query với scan consistency và query plan tách biệt.
+- KV reads are evaluated at server processing time; pre-deadline reads can differ from post-deadline reads.
+- Logical expiry does not prove instant physical purge.
+- Query/index has update lag and its own execution plan; `REQUEST_PLUS` addresses mutation-driven index lag, not triggering the expiry pager.
+- Cache TTL must align with real deadlines and use invalidation.
+- Sliding sessions must still enforce hard deadlines.
+- Server `maxTTL` can shorten client TTL.
+- Integration tests should read metadata after writes, check KV before/after deadlines, and test queries with separate scan consistency and query plans.
 
-## 29. Checklist trước production
+## 29. Pre-Production Checklist
 
-- [ ] Phân biệt deadline expiry logic, quan sát KV và cleanup/index visibility.
-- [ ] Không coi not-found là bằng chứng duy nhất rằng document đã “expired” thay vì deleted/never existed.
-- [ ] Không suy từ dung lượng disk rằng TTL không hoạt động.
-- [ ] Không dựa vào SQL++ COUNT hoặc index entry làm đồng hồ hết hạn chính xác từng giây.
-- [ ] Biết `findById` đi qua KV và derived query có thể dùng SQL++/index.
-- [ ] Dùng `REQUEST_PLUS` cho read-after-write phù hợp, không coi nó là trigger TTL cleanup.
-- [ ] Đã xét query plan có fetch content hay covered index.
-- [ ] Cache ứng dụng/HTTP có TTL và invalidation độc lập, không vượt deadline nghiệp vụ.
-- [ ] Đã phân biệt read từ primary KV, replica và cache.
-- [ ] Với OTP/session/reservation, kiểm tra deadline tại điểm quyết định quan trọng.
-- [ ] Không upsert vô điều kiện để hồi sinh document đã hết hạn.
-- [ ] CAS, `@Version` và transaction được dùng để quản lý cạnh tranh, không thay TTL.
-- [ ] Không nhầm KV/Query timeout với document expiry.
-- [ ] Đã xác minh `maxTTL` ở đúng bucket/collection.
-- [ ] Đọc expiry metadata ngay sau mutation khi cần chứng minh hạn đã áp.
-- [ ] Test dùng key riêng, polling có deadline và dung sai clock phù hợp.
-- [ ] Test KV và Query/index riêng, không ép một SLA không được server cam kết.
-- [ ] Theo dõi not-found, index lag, mutation timeout và cache stale reads theo tầng.
-- [ ] Không xem TTL là cam kết dữ liệu đã bị xóa vật lý khỏi mọi replica/backup.
-- [ ] Tài liệu vận hành ghi rõ thời điểm quan sát và policy retention.
+- [ ] Distinguished logical expiry deadline, KV visibility, and cleanup/index visibility.
+- [ ] Did not treat not-found as sole proof a document "expired" rather than being deleted or never existing.
+- [ ] Did not infer from disk usage that TTL is broken.
+- [ ] Did not rely on SQL++ COUNT or index entries as a second-accurate expiration clock.
+- [ ] Understood `findById` uses KV while derived queries may use SQL++/indexes.
+- [ ] Used `REQUEST_PLUS` for appropriate read-after-write, not as a TTL cleanup trigger.
+- [ ] Considered whether query plans fetch content or use covered indexes.
+- [ ] Application/HTTP caches have independent TTLs and invalidation not exceeding business deadlines.
+- [ ] Distinguished reads from primary KV, replicas, and caches.
+- [ ] For OTPs/sessions/reservations, validated deadlines at critical decision points.
+- [ ] Did not unconditionally upsert to resurrect expired documents.
+- [ ] Used CAS, `@Version`, and transactions for concurrency control, not as TTL substitutes.
+- [ ] Did not confuse KV/Query timeouts with document expiry.
+- [ ] Verified `maxTTL` on the exact bucket/collection.
+- [ ] Read expiry metadata immediately after mutations when proving applied deadlines.
+- [ ] Tests use isolated keys, deadline-bounded polling, and suitable clock tolerances.
+- [ ] Tested KV and Query/indexes separately without enforcing SLAs the server does not promise.
+- [ ] Monitored not-found, index lag, mutation timeouts, and stale cache reads by layer.
+- [ ] Did not treat TTL as a guarantee data was physically erased from all replicas/backups.
+- [ ] Operational docs clearly record observation timing and retention policies.
 
-## 30. Tổng kết
+## 30. Summary
 
-**Document hết hạn logic** không có nghĩa mọi index, cache, thống kê và byte lưu trữ đều được cập nhật vào đúng cùng một mili giây. Với key đã biết, **KV GET** là cách kiểm tra trực tiếp document còn hợp lệ ở thời điểm đọc; SQL++ dùng Query/Index service và có yêu cầu về scan consistency khác, còn cache của ứng dụng có vòng đời riêng.
+**A document expiring logically** does not mean every index, cache, statistic, and storage byte updates at the exact same millisecond. For a known key, **KV GET** is the direct way to check whether a document is still valid at read time; SQL++ uses Query/Index services with different scan consistency requirements, and application caches have their own lifecycles.
 
-`REQUEST_PLUS` và các mức consistency giúp quản lý việc index theo kịp mutation, **không biến đồng hồ TTL thành một sự kiện xóa tức thời ở mọi tầng**. Kết quả đọc còn phụ thuộc thời điểm server xử lý, race với mutation, replica read và trạng thái cache.
+`REQUEST_PLUS` and consistency levels help manage how indexes keep up with mutations; **they do not turn the TTL clock into an instantaneous deletion event across all layers**. Read results also depend on server processing time, races with mutations, replica reads, and cache state.
 
-Trong Spring Data Couchbase, kết hợp đúng repository, `CouchbaseTemplate`, SDK, SQL++, CAS, giao dịch và reactive API đòi hỏi tách **cơ chế expiry của Couchbase** khỏi **deadline nghiệp vụ cần kiểm tra tại điểm sử dụng**. Khi có test metadata, KV trước/sau hạn, query plan riêng và quan sát từng tầng, ứng dụng sẽ tránh được cả quyết định sai do dữ liệu lỗi thời lẫn kết luận sai về việc dọn dẹp document đã hết hạn.
-
+In Spring Data Couchbase, properly combining repositories, `CouchbaseTemplate`, the SDK, SQL++, CAS, transactions, and reactive APIs requires separating **Couchbase's expiry mechanism** from **business deadlines checked at the point of use**. With metadata tests, pre/post-deadline KV checks, separate query plans, and layer-by-layer observability, applications avoid both bad decisions from stale data and wrong conclusions about expired document cleanup.

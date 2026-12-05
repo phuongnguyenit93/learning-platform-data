@@ -1,50 +1,50 @@
-# Optional, danh sách và kết quả không tồn tại trong Spring Data Cassandra Repository
+# Optional, Lists, and Missing Results in Spring Data Cassandra Repositories
 
-## 1. Vì sao kiểu trả về của repository quan trọng?
+## 1. Why Do Repository Return Types Matter?
 
-Trong **Spring Data Cassandra**, repository giúp ứng dụng Java truy cập **Apache Cassandra** thông qua entity mapping và các câu truy vấn CQL. Chọn kiểu trả về đúng không chỉ là vấn đề cú pháp Java: nó thể hiện **truy vấn dự kiến có một hay nhiều hàng**, **không tìm thấy dữ liệu có phải tình huống bình thường không** và **ứng dụng cần phản hồi ra sao**.
+In **Spring Data Cassandra**, repositories let Java applications access **Apache Cassandra** through entity mapping and CQL queries. Choosing the right return type is not merely a Java syntax detail: it expresses **whether a query expects one or multiple rows**, **whether finding no data is normal**, and **how the application should respond**.
 
-Ví dụ, một hệ thống đơn hàng cung cấp hai chức năng:
+For example, an order system provides two features:
 
-- **Xem chi tiết đơn hàng theo ID:** một ID hợp lệ có thể chưa tồn tại, đã bị xóa hoặc hết hạn. Kết quả hợp lý ở Java là `Optional<OrderRow>`.
-- **Xem danh sách sự kiện của khách hàng trong một ngày:** ngày đó có thể chưa có sự kiện nào. Kết quả hợp lý là `List<CustomerEventRow>` **rỗng**, không phải một bản ghi giả hay một lỗi.
+- **View order details by ID:** a valid ID might not exist yet, may have been deleted, or may have expired. The natural Java result is `Optional<OrderRow>`.
+- **View a customer's events on a given day:** that day might have no events yet. The natural result is an **empty** `List<CustomerEventRow>`, not a placeholder record or an error.
 
-Bài này thuộc chương **Repository**, chủ đề **“Optional, danh sách và kết quả không tồn tại”** của module `SPRING_DATA_CASSANDRA`. Bên cạnh repository, những nguyên tắc tương tự cần được áp dụng khi dùng `CassandraTemplate`, truy vấn CQL trực tiếp hoặc xây dựng REST API. Chúng phải đi đôi với thiết kế bảng theo truy vấn, partition key, consistency, paging và hiệu năng của Cassandra.
+This lesson belongs to the **Repository** chapter, topic **"Optional, Lists, and Missing Results"** of the `SPRING_DATA_CASSANDRA` module. Beyond repositories, the same principles apply when using `CassandraTemplate`, direct CQL queries, or building REST APIs. They must go hand in hand with Cassandra's query-driven table design, partition keys, consistency, paging, and performance characteristics.
 
-**Sau khi học, bạn cần làm được:**
+**After this lesson, you should be able to:**
 
-1. Phân biệt `Optional<T>`, `List<T>`/`Iterable<T>`, giá trị `null` và ngoại lệ truy cập dữ liệu.
-2. Chọn kiểu trả về dựa trên số lượng kết quả hợp lệ của truy vấn, thay vì đoán từ tên phương thức.
-3. Xử lý đúng `Optional.empty()` và danh sách rỗng ở tầng service/API.
-4. Không che giấu timeout, lỗi kết nối, thiếu quyền hoặc lỗi mapping dưới dạng “không tìm thấy”.
-5. Hiểu vì sao Cassandra không thích hợp với truy vấn danh sách không giới hạn, tìm kiếm tùy ý hoặc phân trang kiểu `OFFSET`.
-6. Viết được các kiểm thử cho kết quả 0, 1, nhiều hàng và trường hợp hệ phân tán gặp lỗi.
+1. Distinguish `Optional<T>`, `List<T>`/`Iterable<T>`, `null` values, and data-access exceptions.
+2. Choose return types based on a query's valid result cardinality rather than guessing from method names.
+3. Handle `Optional.empty()` and empty lists properly in the service/API layer.
+4. Avoid masking timeouts, connection failures, missing permissions, or mapping errors as "not found".
+5. Explain why Cassandra is ill-suited to unbounded list queries, arbitrary searches, or `OFFSET`-style pagination.
+6. Write tests covering 0, 1, and multiple rows as well as distributed failure cases.
 
-## 2. Bốn loại kết quả không nên nhầm lẫn
+## 2. Four Result Categories That Must Not Be Confused
 
-| Trường hợp | Kiểu/biểu hiện ở Java | Cách hiểu |
+| Case | Java Type / Representation | Interpretation |
 | --- | --- | --- |
-| Tìm một hàng và **có** kết quả | `Optional.of(entity)` | Đã đọc được hàng phù hợp |
-| Tìm một hàng và **không có** kết quả | `Optional.empty()` | Truy vấn hoàn tất, không trả về hàng theo góc nhìn của lần đọc đó |
-| Truy vấn nhiều hàng và **không có** kết quả | `List.of()` hoặc danh sách rỗng tương đương | Truy vấn hoàn tất nhưng tập kết quả bằng 0 |
-| Cột của một hàng có giá trị thiếu | `entity.getNote() == null` nếu field cho phép null | **Hàng tồn tại**, nhưng một trường không có giá trị |
-| Lỗi mạng, timeout, truy vấn sai, mapping hỏng | **Exception** | Không có kết quả hợp lệ để kết luận dữ liệu không tồn tại |
+| Single-row lookup **finds** a match | `Optional.of(entity)` | Matching row was read |
+| Single-row lookup finds **no** match | `Optional.empty()` | Query completed; no row returned from that read's perspective |
+| Multi-row query finds **no** matches | `List.of()` or equivalent empty list | Query completed with a result set of size 0 |
+| A column in a row has a missing value | `entity.getNote() == null` if the field is nullable | **The row exists**, but one field has no value |
+| Network failure, timeout, bad query, broken mapping | **Exception** | No valid result exists to conclude data is absent |
 
-**Kết luận:** `Optional.empty()` và một `List` rỗng là **kết quả thành công ở cấp truy vấn**. Ngoại lệ là **không thể hoàn tất thao tác như mong muốn**. Không nên biến mọi ngoại lệ thành “empty”.
+**Conclusion:** `Optional.empty()` and an empty `List` are **successful query-level outcomes**. Exceptions mean **the operation could not complete as intended**. Never turn every exception into "empty".
 
-Đối với repository chuẩn, `findById(id)` trả `Optional<T>`. Với phương thức đọc danh sách tự định nghĩa, có thể chọn `List<T>` hoặc kiểu collection được Spring Data Cassandra hỗ trợ trong phiên bản đang dùng. Những kiểu đó thể hiện hợp đồng cụ thể hơn so với trả `Object` hoặc `null` không rõ nghĩa.
+For standard repositories, `findById(id)` returns `Optional<T>`. For custom list-reading methods, you can choose `List<T>` or a collection type supported by your Spring Data Cassandra version. Those types express a clearer contract than returning an ambiguous `Object` or `null`.
 
-## 3. Thiết kế bảng theo truy vấn trước khi chọn kiểu trả về
+## 3. Design Tables Around Queries Before Choosing Return Types
 
-Giả sử ứng dụng cần hai access pattern:
+Suppose an application requires two access patterns:
 
-1. `findById(orderId)`: tìm **một đơn hàng** theo khóa `order_id`.
-2. `findRecentEvents(customerId, day)`: lấy tối đa 20 sự kiện **của một khách hàng trong một ngày**, mới nhất trước.
+1. `findById(orderId)`: find **one order** by `order_id`.
+2. `findRecentEvents(customerId, day)`: fetch up to 20 events **for one customer on one day**, newest first.
 
-Hai nhu cầu khác nhau nên có hai bảng phù hợp:
+Two different needs call for two appropriate tables:
 
 ~~~sql
--- Tra cứu một đơn hàng theo định danh duy nhất.
+-- Look up one order by unique identifier.
 CREATE TABLE orders_by_id (
     order_id uuid PRIMARY KEY,
     customer_id uuid,
@@ -52,7 +52,7 @@ CREATE TABLE orders_by_id (
     note text
 );
 
--- Tra cứu danh sách sự kiện trong một partition đã biết.
+-- Look up a list of events within a known partition.
 CREATE TABLE events_by_customer_day (
     customer_id uuid,
     event_day date,
@@ -63,34 +63,34 @@ CREATE TABLE events_by_customer_day (
 ) WITH CLUSTERING ORDER BY (occurred_at DESC, event_id ASC);
 ~~~
 
-**Giải thích các khóa:**
+**Key explanation:**
 
-- `orders_by_id.order_id` là partition key của bảng đơn hàng; một ID khớp tối đa một hàng.
-- `events_by_customer_day` có **partition key tổng hợp** `(customer_id, event_day)`; mỗi ngày của mỗi khách hàng là một partition logic.
-- `occurred_at` và `event_id` là **clustering columns**, xác định từng sự kiện và thứ tự bên trong partition.
-- `event_id` giúp phân biệt các sự kiện có cùng thời điểm.
-- Việc chia partition theo ngày chỉ là lựa chọn minh họa: cần đo lưu lượng và kích thước partition. Khách hàng có hàng triệu sự kiện mỗi ngày có thể cần bucket nhỏ hơn.
+- `orders_by_id.order_id` is the orders table's partition key; one ID matches at most one row.
+- `events_by_customer_day` has a **composite partition key** `(customer_id, event_day)`; each day for each customer is a logical partition.
+- `occurred_at` and `event_id` are **clustering columns**, identifying individual events and ordering within the partition.
+- `event_id` distinguishes events occurring at the same timestamp.
+- Partitioning by day is only an illustrative choice: measure traffic and partition size. A customer generating millions of events per day may need smaller buckets.
 
-Truy vấn tương ứng:
+Corresponding queries:
 
 ~~~sql
--- Không tồn tại: trả 0 hàng; tồn tại: tối đa 1 hàng.
+-- Not found: returns 0 rows; found: at most 1 row.
 SELECT * FROM orders_by_id
 WHERE order_id = ?;
 
--- Không có sự kiện: trả 0 hàng; có thể trả nhiều hàng, tối đa 20.
+-- No events: returns 0 rows; may return multiple rows, up to 20.
 SELECT * FROM events_by_customer_day
 WHERE customer_id = ? AND event_day = ?
 LIMIT 20;
 ~~~
 
-**Không được suy luận** rằng vì một phương thức Java trả `List<T>` nên Cassandra có thể quét, lọc hoặc sắp xếp tùy ý. Truy vấn CQL vẫn cần đường truy cập dựa trên khóa hoặc một khả năng lập chỉ mục cụ thể đã được lựa chọn và kiểm chứng. Repository chỉ tạo một lớp trừu tượng lập trình trên Cassandra, không biến nó thành cơ sở dữ liệu quan hệ có `JOIN` và `OFFSET` tùy ý.
+**Never infer** that because a Java method returns `List<T>`, Cassandra can scan, filter, or sort arbitrarily. The CQL query still requires a key-based access path or a specifically chosen and verified indexing capability. Repositories only create a programming abstraction over Cassandra; they do not turn it into a relational database with arbitrary `JOIN`s and `OFFSET`s.
 
-## 4. Optional<T>: kết quả một hàng có thể vắng mặt
+## 4. Optional<T>: A Single-Row Result That May Be Absent
 
-### 4.1. Entity và repository đơn giản
+### 4.1. Simple Entity and Repository
 
-Lớp entity ánh xạ bảng `orders_by_id`:
+Entity class mapping `orders_by_id`:
 
 ~~~java
 import java.util.UUID;
@@ -136,11 +136,11 @@ import org.springframework.data.cassandra.repository.CassandraRepository;
 
 public interface OrderRepository
         extends CassandraRepository<OrderRow, UUID> {
-    // findById(UUID id) được kế thừa từ repository CRUD.
+    // findById(UUID id) is inherited from the CRUD repository.
 }
 ~~~
 
-`findById(...)` biểu thị **lookup theo toàn bộ primary key**. Ví dụ:
+`findById(...)` represents a **lookup by the full primary key**. Example:
 
 ~~~java
 UUID orderId = UUID.fromString(
@@ -156,21 +156,21 @@ if (result.isPresent()) {
 }
 ~~~
 
-Đoạn trích giả định có `orderRepository` được inject và import `java.util.Optional`. Đây là ví dụ giải thích trạng thái; trong code service thường dùng `map(...)`, `orElseThrow(...)` hoặc `orElseGet(...)` thay vì gọi `get()` không kiểm tra.
+This snippet assumes `orderRepository` is injected and `java.util.Optional` is imported. It illustrates presence checking; in service code you normally use `map(...)`, `orElseThrow(...)`, or `orElseGet(...)` rather than calling an unchecked `get()`.
 
-### 4.2. Các phép xử lý Optional nên biết
+### 4.2. Optional Operations You Should Know
 
-| Cách viết | Ý nghĩa | Khi nên dùng |
+| Usage | Meaning | When to Use |
 | --- | --- | --- |
-| `optional.map(OrderRow::getState)` | Chuyển giá trị nếu có; nếu vắng mặt vẫn là `Optional.empty()` | Lấy một thuộc tính hoặc chuyển entity sang DTO |
-| `optional.flatMap(...)` | Chuyển sang một `Optional` khác mà không lồng hai lớp Optional | Thao tác tiếp có thể không có kết quả |
-| `optional.filter(predicate)` | Giữ giá trị nếu thỏa điều kiện | Kiểm tra điều kiện sau khi lookup |
-| `optional.orElse(defaultValue)` | Dùng giá trị mặc định nếu rỗng | Giá trị dự phòng rẻ, đã sẵn có |
-| `optional.orElseGet(supplier)` | Tạo giá trị mặc định **lười** nếu rỗng | Giá trị dự phòng tốn chi phí |
-| `optional.orElseThrow(supplier)` | Phát sinh ngoại lệ nghiệp vụ nếu rỗng | Trường hợp bắt buộc phải có đơn hàng |
-| `optional.ifPresent(consumer)` | Chạy hành động khi có giá trị | Side effect đơn giản, không cần trả kết quả |
+| `optional.map(OrderRow::getState)` | Transforms the value if present; stays `Optional.empty()` if absent | Extracting a property or mapping entity to DTO |
+| `optional.flatMap(...)` | Chains into another `Optional` without nesting two `Optional` layers | Next step may also yield no result |
+| `optional.filter(predicate)` | Keeps the value only if the predicate holds | Post-lookup conditional checks |
+| `optional.orElse(defaultValue)` | Returns default value if empty | Cheap, pre-existing fallback value |
+| `optional.orElseGet(supplier)` | **Lazily** produces default value if empty | Expensive fallback value |
+| `optional.orElseThrow(supplier)` | Throws a business exception if empty | Case where the order is mandatory |
+| `optional.ifPresent(consumer)` | Runs an action when present | Simple side effect with no return value |
 
-Ví dụ chuyển sang DTO ở tầng service:
+Example mapping to a DTO in the service layer:
 
 ~~~java
 public Optional<OrderSummary> findSummary(UUID orderId) {
@@ -181,35 +181,35 @@ public Optional<OrderSummary> findSummary(UUID orderId) {
 }
 ~~~
 
-`OrderSummary` là DTO của ứng dụng. Khi đơn hàng không tồn tại, `findSummary` trả `Optional.empty()` mà không phải tạo DTO giả với `orderId = null`.
+`OrderSummary` is an application DTO. When the order does not exist, `findSummary` returns `Optional.empty()` without fabricating a dummy DTO with `orderId = null`.
 
-**Lưu ý về `orElse`:** tham số của `orElse(expensiveFallback())` được tính **ngay cả khi Optional có giá trị**, vì Java đánh giá biểu thức truyền vào phương thức trước khi gọi. Nếu fallback tốn chi phí, dùng `orElseGet(() -> expensiveFallback())`.
+**Note on `orElse`:** the argument to `orElse(expensiveFallback())` is evaluated **even when the Optional is non-empty**, because Java evaluates method arguments before invocation. If the fallback is costly, use `orElseGet(() -> expensiveFallback())`.
 
-### 4.3. Không lạm dụng get(), null hoặc dữ liệu giả
+### 4.3. Do Not Abuse get(), null, or Placeholder Objects
 
-Các cách làm không nên áp dụng:
+Patterns to avoid:
 
 ~~~java
-// Dễ gây NoSuchElementException khi thiếu hàng:
+// Risks NoSuchElementException when the row is missing:
 OrderRow a = orderRepository.findById(orderId).get();
 
-// Che mất ý nghĩa "không tồn tại" bằng một hàng giả:
+// Masks "does not exist" with a fabricated row:
 OrderRow b = orderRepository.findById(orderId)
     .orElse(new OrderRow(orderId, null, "UNKNOWN", null));
 
-// Nếu dùng Optional cho hợp đồng một hàng, tránh trả null:
+// When using Optional for a single-row contract, avoid returning null:
 Optional<OrderRow> c = null;
 ~~~
 
-`NoSuchElementException` do `Optional.get()` trên Optional rỗng không nên là cách mặc định để tạo thông báo “đơn hàng không tồn tại”. Một hàng giả cũng dễ bị ghi ngược vào Cassandra hoặc khiến ứng dụng tưởng dữ liệu thật đã tồn tại.
+`NoSuchElementException` from calling `Optional.get()` on an empty Optional should not be your default way to signal "order not found". A dummy row can also accidentally be written back to Cassandra or mislead callers into thinking real data exists.
 
-**Nguyên tắc:** dùng `Optional` cho **giá trị trả về có thể vắng mặt**, không dùng nó như cách giấu dữ liệu không hợp lệ. Với entity được Spring Data mapping, tránh tự chọn `Optional<T>` cho mọi field lưu trữ; xử lý `null`/trạng thái vắng mặt của từng cột theo đúng ngữ nghĩa domain và converter.
+**Principle:** use `Optional` for **potentially absent return values**, not to hide invalid data. On Spring Data mapped entities, avoid wrapping every stored field in `Optional<T>`; handle column `null`/absence according to domain semantics and converters.
 
-## 5. List<T>: kết quả nhiều hàng có thể là danh sách rỗng
+## 5. List<T>: A Multi-Row Result That May Be Empty
 
-### 5.1. Lớp khóa tổng hợp cho bảng sự kiện
+### 5.1. Composite Key Class for the Events Table
 
-Với bảng `events_by_customer_day`, một row cần đủ partition key và clustering columns:
+For `events_by_customer_day`, a row requires all partition key and clustering columns:
 
 ~~~java
 import java.io.Serializable;
@@ -273,9 +273,9 @@ public class CustomerEventKey implements Serializable {
 }
 ~~~
 
-**Cần đủ bốn thành phần khóa** trong `equals/hashCode` vì mọi hàng trong cùng partition có thể khác `occurred_at` hoặc `event_id`. Với CQL `timestamp`, chuẩn hóa độ chính xác của `Instant` đến **mili giây** trước khi dùng làm khóa nếu cần so sánh round-trip Java ↔ Cassandra.
+**All four key components are required** in `equals/hashCode` because rows in the same partition can differ by `occurred_at` or `event_id`. With CQL `timestamp`, normalize `Instant` precision to **milliseconds** before using it as a key if round-trip Java ↔ Cassandra comparisons are needed.
 
-### 5.2. Entity và repository trả danh sách
+### 5.2. Entity and List-Returning Repository
 
 ~~~java
 import org.springframework.data.cassandra.core.mapping.Column;
@@ -320,18 +320,18 @@ public interface CustomerEventRepository
 }
 ~~~
 
-Annotation `@Query` ở đây minh họa **truy vấn CQL cụ thể có đầy đủ partition key**. Hai tham số `?0` và `?1` được bind theo vị trí; Spring Data Cassandra hỗ trợ các cách khai báo truy vấn phụ thuộc phiên bản, vì vậy cần kiểm tra đúng API của dòng Spring Data trong dự án và chạy test tích hợp.
+The `@Query` annotation here illustrates a **concrete CQL query with the full partition key**. The two parameters `?0` and `?1` are bound positionally; Spring Data Cassandra supports query declaration styles depending on version, so check your project's Spring Data API and run integration tests.
 
-Vì bảng sắp xếp `occurred_at DESC`, truy vấn trên trả về các sự kiện mới nhất **trong partition của khách hàng và ngày được chỉ định**. `LIMIT 20` hạn chế tổng số hàng của truy vấn, tránh vô tình tải toàn bộ lịch sử vào danh sách Java. Nó **không** lấy toàn bộ lịch sử và cũng **không** tạo chức năng đọc trang thứ hai.
+Because the table orders by `occurred_at DESC`, this query returns the newest events **within the specified customer and day partition**. `LIMIT 20` caps the query's total rows, avoiding accidentally loading an entire history into a Java list. It does **not** fetch the entire history, nor does it create second-page pagination.
 
-### 5.3. Danh sách rỗng là kết quả hợp lệ
+### 5.3. An Empty List Is a Valid Outcome
 
 ~~~java
 List<CustomerEventRow> events =
     customerEventRepository.findRecentEvents(customerId, day);
 
 if (events.isEmpty()) {
-    // Không có sự kiện phù hợp tại thời điểm đọc.
+    // No matching events at read time.
     return List.of();
 }
 
@@ -340,22 +340,22 @@ return events.stream()
     .toList();
 ~~~
 
-Ví dụ nằm trong một method trả `List<EventResponse>`, đã có biến `customerId`, `day` và hàm `toResponse(...)`; `Stream.toList()` yêu cầu phiên bản Java hỗ trợ. Khi truy vấn danh sách hợp lệ nhưng không có hàng, repository Spring Data thông thường trả **collection rỗng**; API của bạn nên giữ hợp đồng đó thay vì trả `null`.
+This snippet sits inside a method returning `List<EventResponse>`, assuming `customerId`, `day`, and `toResponse(...)` exist; `Stream.toList()` requires a supporting Java version. When a valid list query finds no rows, standard Spring Data repositories return an **empty collection**; your API should preserve that contract instead of returning `null`.
 
-Với code service chung:
+In general service code:
 
-- **Một bản ghi:** `Optional<OrderRow>`, không tìm thấy là `Optional.empty()`.
-- **Nhiều bản ghi:** `List<CustomerEventRow>`, không tìm thấy là `[]`.
-- Tránh `Optional<List<CustomerEventRow>>` cho tình huống danh sách bình thường: vừa có “không có danh sách” vừa có “danh sách rỗng”, nhưng đa số nghiệp vụ không cần hai trạng thái này.
-- Tránh biến danh sách rỗng thành một entity “placeholder” có khóa `null`.
+- **Single record:** `Optional<OrderRow>`, missing is `Optional.empty()`.
+- **Multiple records:** `List<CustomerEventRow>`, missing is `[]`.
+- Avoid `Optional<List<CustomerEventRow>>` for ordinary list queries: it creates both "absent list" and "empty list", whereas most business logic has no use for two distinct empty states.
+- Avoid turning an empty list into a "placeholder" entity with a `null` key.
 
-**Lưu ý phiên bản:** những CRUD method kế thừa có thể trả `Iterable<T>` thay vì `List<T>` tùy repository interface và phiên bản Spring Data. Ví dụ phương thức `findAllById(ids)` thường trả `Iterable<T>`, và những ID không có dữ liệu không được biểu diễn thành phần tử `Optional.empty()` tương ứng trong kết quả. Khi muốn giữ chính xác thứ tự/khả năng thiếu từng ID, phải tự xây dựng cấu trúc kết quả bằng định danh ở tầng service.
+**Version note:** inherited CRUD methods may return `Iterable<T>` rather than `List<T>` depending on the repository interface and Spring Data version. For instance, `findAllById(ids)` typically returns `Iterable<T>`, and IDs without data are not represented as `Optional.empty()` placeholders in the result. When you must preserve exact input ordering or per-ID absence, build the keyed result structure in the service layer.
 
-## 6. Không tồn tại khác với cột null, dữ liệu hết hạn hoặc lỗi truy cập
+## 6. Absence Differs from Null Columns, Expired Data, or Access Errors
 
-### 6.1. Hàng không tồn tại
+### 6.1. Row Does Not Exist
 
-Với truy vấn:
+Given the query:
 
 ~~~sql
 SELECT order_id, state, note
@@ -363,11 +363,11 @@ FROM orders_by_id
 WHERE order_id = ?;
 ~~~
 
-Nếu Cassandra trả **0 hàng**, repository trả `Optional.empty()`. Nhưng kết quả đó chỉ phản ánh **lần đọc theo consistency level đã dùng**. Không nên kết luận rằng ID đó “chưa từng tồn tại ở bất kỳ replica nào” hoặc “không bao giờ có thể xuất hiện”.
+If Cassandra returns **0 rows**, the repository returns `Optional.empty()`. Yet that outcome reflects only **that read under its consistency level**. Do not conclude that the ID "never existed on any replica" or "can never appear".
 
-### 6.2. Hàng tồn tại, một trường null
+### 6.2. Row Exists, One Field Is Null
 
-Ví dụ đơn hàng đã tồn tại nhưng chưa có ghi chú:
+For example, an order exists without a note yet:
 
 ~~~text
 order_id = 11111111-1111-4111-8111-111111111111
@@ -375,35 +375,35 @@ state    = CREATED
 note     = null
 ~~~
 
-Kết quả có thể là **`Optional.of(OrderRow)`**, và `order.getNote() == null`. Đây là hai mức ý nghĩa khác nhau: một ở cấp **hàng**, một ở cấp **cột**.
+The result can be **`Optional.of(OrderRow)`**, with `order.getNote() == null`. These are two different levels of meaning: one at the **row** level, one at the **column** level.
 
-Nếu cần biểu diễn “ghi chú chưa có” ở API, có thể thiết kế DTO với trường nullable hoặc kiểu trạng thái nghiệp vụ rõ ràng. Không nên suy rằng chỉ vì một cột `null` thì cả hàng phải thành `Optional.empty()`.
+If you need to represent "no note yet" in an API, design a DTO with a nullable field or explicit business status. Never assume that because one column is `null`, the whole row becomes `Optional.empty()`.
 
-### 6.3. TTL, DELETE và tombstone
+### 6.3. TTL, DELETE, and Tombstones
 
-Cassandra hỗ trợ **TTL** và thao tác xóa. Sau khi dữ liệu hết hạn hoặc bị xóa, các lần đọc theo điều kiện thích hợp có thể không còn trả hàng đó; phía repository nhận kết quả rỗng. Trong hệ lưu trữ, các dấu xóa (**tombstone**) có thể vẫn tồn tại một thời gian và được xử lý qua compaction theo quy tắc Cassandra.
+Cassandra supports **TTL** and delete operations. After data expires or is deleted, reads matching the condition no longer return that row; the repository receives an empty result. In storage, deletion markers (**tombstones**) may remain for a period and get cleaned up during compaction per Cassandra's rules.
 
-Điều này không đồng nghĩa repository phải hiển thị tombstone như một entity “đã xóa”. Nếu nghiệp vụ cần phân biệt **chưa từng tạo**, **đã xóa**, **đã hết hạn**, hãy thiết kế thông tin trạng thái/audit riêng thay vì kỳ vọng `Optional.empty()` tự cho biết nguyên nhân.
+This does not mean the repository surfaces tombstones as a "deleted" entity. If business logic must distinguish **never created**, **deleted**, and **expired**, design explicit status/audit attributes rather than expecting `Optional.empty()` to explain the cause.
 
-### 6.4. Lỗi và kết quả không chắc chắn trong hệ phân tán
+### 6.4. Errors and Uncertain Outcomes in a Distributed System
 
-| Tình huống | Cách xử lý đúng hướng |
+| Situation | Right Way to Handle |
 | --- | --- |
-| Truy vấn hợp lệ trả 0 hàng | `Optional.empty()` hoặc danh sách rỗng |
-| Query CQL sai khóa/kiểu hoặc bảng không tồn tại | Sửa truy vấn/schema; ghi nhận ngoại lệ |
-| Client không kết nối được node phù hợp | Xử lý lỗi hạ tầng, không báo “không tìm thấy” |
-| `ReadTimeout` hoặc `Unavailable` | Xử lý theo chính sách retry/timeout và tính nhất quán |
-| Lỗi mapping/converter | Sửa entity mapping/dữ liệu hoặc migration; không biến thành rỗng |
-| Không đủ quyền đọc | Xử lý lỗi phân quyền, không thay bằng kết quả giả |
-| `WriteTimeout` khi vừa ghi rồi đọc | Trạng thái lần ghi trước có thể chưa rõ; phải xét idempotency/đối soát |
+| Valid query returns 0 rows | `Optional.empty()` or empty list |
+| CQL query has wrong key/type or missing table | Fix query/schema; record the exception |
+| Client cannot connect to suitable nodes | Handle infrastructure error; do not report "not found" |
+| `ReadTimeout` or `Unavailable` | Handle via retry/timeout and consistency policies |
+| Mapping/converter error | Fix entity mapping/data or migration; do not turn into empty |
+| Insufficient read permissions | Handle authorization error; do not substitute empty results |
+| `WriteTimeout` right before reading | Prior write state may be uncertain; apply idempotency/reconciliation |
 
-**Sai lầm nghiêm trọng:** bắt mọi `Exception` rồi trả `Optional.empty()`. Cách làm này che giấu sự cố cluster và có thể khiến HTTP trả **404 Not Found** trong khi dữ liệu thực sự tồn tại. Service nên để các lỗi kỹ thuật đi qua cơ chế phân loại/log/response thích hợp.
+**Critical mistake:** catching every `Exception` and returning `Optional.empty()`. Doing so hides cluster failures and can cause HTTP endpoints to return **404 Not Found** when the data actually exists. Services should let technical errors flow through appropriate classification, logging, and response handlers.
 
-## 7. Tầng service: thống nhất hợp đồng dữ liệu
+## 7. Service Layer: Unifying Data Contracts
 
-Repository truy cập dữ liệu, còn **service** diễn giải ý nghĩa nghiệp vụ. Có hai cách hợp lý cho lookup một hàng.
+Repositories access data, while **services** interpret business meaning. There are two clean patterns for single-row lookups.
 
-### 7.1. Trả Optional để caller quyết định
+### 7.1. Returning Optional for Callers to Decide
 
 ~~~java
 @Service
@@ -421,9 +421,9 @@ public class OrderQueryService {
 }
 ~~~
 
-Đoạn code cần import `@Service`, `Optional`, `Objects`, `UUID`. `Objects.requireNonNull` làm rõ rằng **ID null là input không hợp lệ**, không được biến thành `Optional.empty()`. Thông thường, truyền ID null vào repository có thể gây `IllegalArgumentException` theo hợp đồng API Spring Data.
+This snippet requires importing `@Service`, `Optional`, `Objects`, and `UUID`. `Objects.requireNonNull` makes explicit that a **null ID is invalid input**, never to be turned into `Optional.empty()`. Normally, passing a null ID to a repository triggers `IllegalArgumentException` per Spring Data's API contract.
 
-### 7.2. Ném ngoại lệ nghiệp vụ khi trường hợp bắt buộc
+### 7.2. Throwing a Business Exception When Required
 
 ~~~java
 public OrderRow requireOrder(UUID orderId) {
@@ -432,11 +432,11 @@ public OrderRow requireOrder(UUID orderId) {
 }
 ~~~
 
-`OrderNotFoundException` là lớp ngoại lệ **do ứng dụng định nghĩa**. Cách này phù hợp nếu bước nghiệp vụ tiếp theo không thể tiếp tục khi đơn hàng thiếu. Đừng dùng ngoại lệ cho **danh sách rỗng bình thường**, ví dụ khách hàng chưa có sự kiện nào trong ngày.
+`OrderNotFoundException` is an **application-defined** exception class. This fits cases where subsequent business steps cannot proceed without the order. Never throw exceptions for **normal empty lists**, such as a customer having zero events on a given day.
 
-**Không gọi `existsById` trước `findById` một cách máy móc**: hai lượt truy vấn tách biệt tăng round-trip và vẫn có race condition (hàng có thể thay đổi giữa hai lần đọc). Nếu cần lấy dữ liệu, đọc trực tiếp bằng `findById` thường hợp lý hơn; `existsById` phù hợp khi chỉ cần kiểm tra tồn tại và đã đánh giá chi phí.
+**Do not mechanically call `existsById` before `findById`**: two separate queries double round trips and still leave a race condition (the row can change between reads). When you need the data, reading directly with `findById` is usually better; `existsById` fits cases where you only need a presence check and have evaluated its cost.
 
-### 7.3. Hàm đọc danh sách giữ kết quả rỗng
+### 7.3. List-Reading Methods Preserve Empty Results
 
 ~~~java
 public List<CustomerEventRow> recentEvents(UUID customerId, LocalDate day) {
@@ -446,21 +446,21 @@ public List<CustomerEventRow> recentEvents(UUID customerId, LocalDate day) {
 }
 ~~~
 
-Không có dữ liệu → danh sách rỗng. Nếu yêu cầu bắt buộc phải có ít nhất một sự kiện (tình huống đặc biệt), service có thể **chủ động áp đặt quy tắc**; repository không tự biết quy tắc đó.
+No data → empty list. If a special use case strictly mandates at least one event, the service can **explicitly enforce that rule**; the repository does not know business rules on its own.
 
-## 8. REST API: 404 cho một tài nguyên, 200 [] cho danh sách
+## 8. REST API: 404 for a Single Resource, 200 [] for a List
 
-Với REST API, một cách thiết kế rõ ràng là:
+For REST APIs, a clean convention is:
 
-| HTTP request | Trường hợp | Phản hồi minh họa |
+| HTTP Request | Case | Illustrative Response |
 | --- | --- | --- |
-| `GET /orders/{orderId}` | Có đơn hàng | `200 OK` và JSON đơn hàng |
-| `GET /orders/{orderId}` | Không tìm thấy hàng | `404 Not Found` |
-| `GET /customers/{customerId}/events?day=...` | Có sự kiện | `200 OK` và JSON array |
-| `GET /customers/{customerId}/events?day=...` | Không có sự kiện | `200 OK` và `[]` |
-| Bất kỳ request nào | Lỗi Cassandra timeout/kết nối | Phản hồi lỗi hạ tầng thích hợp, thường thuộc nhóm 5xx; không trá hình thành 404 hoặc 200 [] |
+| `GET /orders/{orderId}` | Order exists | `200 OK` and order JSON |
+| `GET /orders/{orderId}` | Row not found | `404 Not Found` |
+| `GET /customers/{customerId}/events?day=...` | Events exist | `200 OK` and JSON array |
+| `GET /customers/{customerId}/events?day=...` | No events | `200 OK` and `[]` |
+| Any request | Cassandra timeout/connection error | Appropriate infrastructure error response, typically 5xx; never disguise as 404 or 200 `[]` |
 
-Ví dụ controller rút gọn:
+Concise controller example:
 
 ~~~java
 @RestController
@@ -482,9 +482,9 @@ public class OrderController {
 }
 ~~~
 
-`OrderResponse` là DTO do ứng dụng định nghĩa. Đoạn code yêu cầu import các annotation/controller class của Spring Web, `UUID`, `ResponseEntity`. Chuyển entity sang DTO giúp API kiểm soát dữ liệu trả về, thay vì vô tình lộ mọi cột được lưu.
+`OrderResponse` is an application-defined DTO. The code requires importing Spring Web annotations/controller classes, `UUID`, and `ResponseEntity`. Mapping entities to DTOs lets the API control exposed fields rather than leaking every stored column.
 
-Đối với endpoint danh sách:
+For the list endpoint:
 
 ~~~java
 @GetMapping("/customers/{id}/events")
@@ -497,83 +497,83 @@ public List<EventResponse> getEvents(
 }
 ~~~
 
-Đây là method minh họa trong một controller có `eventService` và hàm chuyển `toResponse` phù hợp. Khi đầu vào không có hàng, phương thức trả **`[]`** chứ không ném lỗi. Với API lớn, có thể trả cấu trúc gồm `items` và `nextPageToken`; khi không có item thì `items: []`, việc có token tiếp theo phụ thuộc kết quả paging thực tế.
+This illustrates a controller method backed by `eventService` and a `toResponse` mapper. When there are no rows for the input, the method returns **`[]`** instead of throwing an error. For larger APIs, you can return a wrapper containing `items` and `nextPageToken`; when there are no items, `items: []`, while any next token depends on actual paging state.
 
-**Lưu ý:** chính sách **404/200** là quyết định của API, không phải quy tắc do Cassandra áp đặt. Nếu yêu cầu quyền truy cập, ẩn thông tin tài nguyên hoặc trạng thái nghiệp vụ đặc biệt, API có thể có quy ước khác; cần mô tả rõ và nhất quán.
+**Note:** the **404/200** convention is an API design choice, not a rule imposed by Cassandra. Access-control policies, resource-hiding requirements, or special domain states may call for different conventions; document and apply them consistently.
 
-## 9. Optional và List không thay thế cơ chế phân trang
+## 9. Optional and List Do Not Replace Pagination
 
-### 9.1. Vì sao cần giới hạn truy vấn?
+### 9.1. Why Must Queries Be Bounded?
 
-Giả sử một khách hàng phát sinh hàng triệu sự kiện. Repository đọc danh sách **không giới hạn** có thể tăng:
+Suppose a customer generates millions of events. An **unbounded** repository list read can increase:
 
-- Số lượng row phải truyền qua mạng.
-- Bộ nhớ và CPU dùng để giải mã entity/convert dữ liệu.
-- Độ trễ endpoint và rủi ro timeout.
-- Số lượng tombstone cần xử lý nếu dữ liệu có TTL/xóa nhiều.
+- Rows transferred over the network.
+- Memory and CPU spent decoding entities and converting data.
+- Endpoint latency and timeout risk.
+- Tombstones traversed when data uses TTL or heavy deletes.
 
-`List<T>` là **kiểu chứa kết quả trong bộ nhớ**, không phải cơ chế truy vấn tăng dần. Câu `LIMIT 20` trong ví dụ bảo vệ một lượt đọc, nhưng nếu muốn lấy **trang kế tiếp** thì cần một cơ chế paging thực sự.
+`List<T>` is an **in-memory result container**, not an incremental query mechanism. `LIMIT 20` in the example protects a single read, yet fetching the **next page** requires a real paging mechanism.
 
-### 9.2. Cassandra paging theo trạng thái, không theo OFFSET
+### 9.2. Cassandra Paging Uses State, Not OFFSET
 
-Java driver/Cassandra dùng **paging state** để tiếp tục một truy vấn ở vị trí còn lại. Nó không có ngữ nghĩa giống “bỏ qua 1.000.000 hàng rồi lấy trang tiếp” bằng `OFFSET`. Với Spring Data Cassandra, tùy phiên bản repository có thể hỗ trợ `Slice<T>` và các API phân trang theo trạng thái; nếu phải expose cursor cho client, cần kiểm tra đúng API driver/repository và quyền sử dụng của paging state.
+The Java driver/Cassandra uses **paging state** to resume a query where it left off. It does not have semantics like "skip 1,000,000 rows and take the next page" via `OFFSET`. In Spring Data Cassandra, depending on version, repositories can support `Slice<T>` and state-based paging APIs; if exposing cursors to clients, verify the exact driver/repository API and paging-state authorization.
 
 ~~~mermaid
 flowchart LR
-    A[Client yêu cầu danh sách] --> B[CQL có partition key + giới hạn]
-    B --> C[Trang hiện tại: items]
-    C --> D{Có paging state tiếp?}
-    D -->|Có| E[Trả nextPageToken theo quy ước API]
-    E --> F[Client gửi yêu cầu trang tiếp]
+    A[Client requests list] --> B[CQL with partition key + limit]
+    B --> C[Current page: items]
+    C --> D{Next paging state exists?}
+    D -->|Yes| E[Return nextPageToken per API contract]
+    E --> F[Client requests next page]
     F --> B
-    D -->|Không| G[Kết thúc: không còn trang]
+    D -->|No| G[Done: no more pages]
 ~~~
 
-**Tránh nhầm lẫn:**
+**Avoid confusion:**
 
-1. **Danh sách rỗng** không tự giải thích vì sao có hoặc không có trang kế; cần xem metadata paging theo API đã dùng.
-2. **`LIMIT 20`** giới hạn tổng số row của *một truy vấn*, không tự phát sinh trang thứ hai.
-3. **Paging state** phải gắn với cùng câu truy vấn và tham số tương ứng; không dùng token của khách hàng/ngày này cho khách hàng/ngày khác.
-4. Tập dữ liệu **có thể thay đổi giữa hai lần đọc**. Paging không tự cung cấp snapshot bất biến khi có ghi/xóa đồng thời.
-5. `Page<T>` có tổng số trang/tổng số phần tử thường đòi hỏi đếm dữ liệu; trên Cassandra, đếm một tập lớn có thể rất đắt. Nếu chỉ cần “còn trang tiếp không”, cân nhắc `Slice<T>` hoặc API tiếp tục bằng cursor khi được hỗ trợ.
+1. **An empty list** does not by itself explain whether a next page exists; inspect paging metadata per the API in use.
+2. **`LIMIT 20`** caps total rows for *one query*; it does not generate a second page automatically.
+3. **Paging state** must stay bound to the exact same query and parameters; never reuse one customer/day's token for another customer/day.
+4. The dataset **can change between reads**. Paging does not automatically provide an immutable snapshot under concurrent writes/deletes.
+5. `Page<T>` with total pages/elements normally requires counting data; on Cassandra, counting a large dataset can be very expensive. If you only need "is there a next page?", prefer `Slice<T>` or cursor continuation when supported.
 
-Nếu bài toán cần tìm trang thứ N ngẫu nhiên và đếm chính xác tổng số kết quả dưới tải lớn, hãy xem lại yêu cầu sản phẩm và mô hình dữ liệu thay vì ép Cassandra hoạt động như truy vấn quan hệ có `OFFSET`.
+If a problem requires random jumps to page N plus exact total counts under heavy load, revisit product requirements and data models instead of forcing Cassandra to act like a relational query with `OFFSET`.
 
-## 10. Dễ nhầm nhất: kiểu trả về một hàng, nhiều hàng, số lượng và tồn tại
+## 10. Most Common Confusion: Single-Row, Multi-Row, Count, and Existence Return Types
 
-| Nhu cầu | Hợp đồng gợi ý | Ghi chú |
+| Need | Suggested Contract | Notes |
 | --- | --- | --- |
-| Tìm theo **toàn bộ primary key** | `Optional<T> findById(ID)` | Có thể rỗng; đúng đường truy cập khóa |
-| Lấy nhiều hàng theo partition key | `List<T>` hoặc dạng collection phù hợp | Có thể rỗng; cần giới hạn/paging |
-| Kiểm tra tồn tại theo ID | `boolean existsById(ID)` | Không thay thế `findById` khi cần chính dữ liệu |
-| Đọc nhiều ID cùng lúc | `Iterable<T> findAllById(ids)` theo API repository | ID không tồn tại có thể bị bỏ qua trong collection, không tương ứng vị trí đầu vào |
-| Trả một entity thẳng `T` từ query đơn | Có thể dùng theo hợp đồng/phiên bản | Xử lý `null`/quy tắc nullability và trường hợp nhiều hàng; thường ưu tiên `Optional<T>` |
-| Truy vấn theo thuộc tính không nằm trong khóa | Không mặc định có API hiệu quả | Cần bảng/index/đường truy cập phù hợp |
-| Đọc tập lớn theo trang | `Slice<T>`/cursor theo khả năng phiên bản | Không lấy tất cả rồi cắt list trong Java |
-| Đếm toàn bộ bảng lớn | Không dùng `count()` bừa bãi | Trên Cassandra, truy vấn đếm/quét có thể rất tốn kém |
+| Lookup by **full primary key** | `Optional<T> findById(ID)` | Can be empty; aligns with key access path |
+| Fetch multiple rows by partition key | `List<T>` or suitable collection type | Can be empty; requires limits/paging |
+| Check existence by ID | `boolean existsById(ID)` | Do not replace `findById` when you need the actual data |
+| Read multiple IDs at once | `Iterable<T> findAllById(ids)` per repository API | Missing IDs may be omitted from the collection without positional slots |
+| Return a direct entity `T` from a single query | Usable per contract/version | Handle `null`/nullability and multi-row exceptions; `Optional<T>` is usually preferred |
+| Query by a non-key attribute | No efficient API by default | Requires a suitable table/index/access path |
+| Read a large dataset by page | `Slice<T>`/cursor per version support | Never fetch everything and slice the list in Java |
+| Count an entire large table | Avoid careless `count()` | On Cassandra, counting/scanning can be very costly |
 
-**Một truy vấn trả tối đa một hàng không phải lúc nào cũng có nghĩa truy vấn đã đúng.** Ví dụ lấy `List` rồi gọi `get(0)` sau một truy vấn quét không có partition key không biến nó thành lookup an toàn. Nếu phương thức kỳ vọng đúng một hàng nhưng truy vấn thực tế có thể trả nhiều hàng, cần thiết kế lại điều kiện, thứ tự và ranh giới kết quả; các API chọn một kết quả có thể báo lỗi khi kích thước kết quả không đáp ứng hợp đồng.
+**A query returning at most one row does not always mean the query is sound.** For example, fetching a `List` and calling `get(0)` after a partition-less scan does not turn it into a safe lookup. When a method expects exactly one row while the underlying query could return many, redesign conditions, ordering, and result bounds; single-result APIs may throw errors if result cardinality violates the contract.
 
-Với method derived query kiểu `findBy...`, Spring Data có thể tạo CQL dựa trên property của entity, nhưng **không bảo đảm CQL sinh ra sẽ được Cassandra chấp nhận hoặc chạy hiệu quả** cho mọi tên field. Cần xác minh partition key/clustering/index và câu CQL thực tế.
+With `findBy...` derived query methods, Spring Data can generate CQL from entity properties, yet **it does not guarantee the generated CQL will be accepted or perform efficiently in Cassandra** for arbitrary field names. Always verify partition keys, clustering, indexes, and the actual CQL.
 
-## 11. Consistency và ý nghĩa của “không tìm thấy”
+## 11. Consistency and the Meaning of "Not Found"
 
-Trong một hệ phân tán, “truy vấn thành công nhưng không thấy hàng” phụ thuộc **thời điểm đọc, trạng thái replica, consistency level và các mutation đã được áp dụng**. Hãy phân biệt:
+In a distributed system, "query succeeded with no rows" depends on **read timing, replica state, consistency level, and applied mutations**. Distinguish carefully:
 
-- **Không có row trong kết quả đọc**: repository trả empty theo hợp đồng.
-- **Đọc thất bại vì không đủ replica hoặc timeout**: ngoại lệ, chưa có kết quả hợp lệ để kết luận vắng mặt.
-- **Dữ liệu vừa mới được ghi ở consistency thấp**: một lần đọc sau đó có thể chưa nhìn thấy mọi cập nhật theo mong muốn của nghiệp vụ.
-- **Dữ liệu bị xóa hoặc hết TTL**: hàng có thể không còn xuất hiện; muốn biết nguyên nhân cần audit/trạng thái khác.
+- **No row in the read result:** the repository returns empty per contract.
+- **Read failed due to insufficient replicas or timeout:** an exception; no valid result exists to conclude absence.
+- **Data was just written at low consistency:** a subsequent read may not yet see every update as business logic expects.
+- **Data was deleted or TTL-expired:** the row no longer appears; distinguishing the cause requires separate audit/status tracking.
 
-Ví dụ keyspace có **replication factor 3** trong một datacenter. Với `LOCAL_QUORUM`, thao tác đọc/ghi tương ứng cần số replica phản hồi theo quy tắc quorum (thường là **2 trong RF=3**). Điều này thay đổi bảo đảm và chi phí của yêu cầu, nhưng không nên mô tả mọi đọc luôn tuyến tính hoặc không bao giờ có trạng thái tạm thời. Chọn consistency cho **nghiệp vụ** rồi kiểm thử dưới tải và khi replica gặp lỗi.
+For example, take a keyspace with **replication factor 3** in one datacenter. With `LOCAL_QUORUM`, reads and writes require responses from a quorum of local replicas (typically **2 out of RF=3**). This alters request guarantees and costs, yet you must never describe every read as strictly linearizable or immune to transient states. Choose consistency for the **business domain** and test under load and replica failures.
 
-**Đặc biệt đối với API:** không nên tự động retry vô hạn chỉ để biến `Optional.empty()` thành kết quả có dữ liệu; cũng không được biến `ReadTimeout` thành empty. Nếu yêu cầu phải thấy dữ liệu vừa ghi, hãy làm rõ hợp đồng read-after-write, consistency level và quy trình xác nhận ghi.
+**Especially for APIs:** never retry infinitely just trying to turn `Optional.empty()` into a populated result, and never turn `ReadTimeout` into empty. If requirements demand seeing newly written data immediately, clarify the read-after-write contract, consistency level, and write confirmation flow.
 
-## 12. Kiểm thử đầy đủ các trạng thái trả về
+## 12. Testing All Return States Thoroughly
 
-Nên kiểm tra riêng **hợp đồng Java**, **mapping/CQL** và **hành vi khi Cassandra gặp lỗi**. Mock repository giúp kiểm tra logic service nhưng không chứng minh truy vấn được phép trên Cassandra.
+Test **Java contracts**, **mapping/CQL**, and **Cassandra failure behavior** separately. Mocking repositories verifies service logic, yet does not prove Cassandra permits the query.
 
-### 12.1. Unit test service với Optional
+### 12.1. Service Unit Tests with Optional
 
 ~~~java
 @Test
@@ -600,9 +600,9 @@ void existingOrderIsReturned() {
 }
 ~~~
 
-Đây là ví dụ dùng JUnit 5 và Mockito; `orderService`/`orderRepository` cần được tạo hoặc inject phù hợp trong test. Từ `isEmpty()` trên `Optional` cần Java 11 trở lên. Ví dụ kiểm tra rõ **hàng có trường `note = null`** khác với **không có hàng**.
+This example uses JUnit 5 and Mockito; `orderService`/`orderRepository` must be constructed or injected appropriately in the test. `Optional.isEmpty()` requires Java 11 or later. The test explicitly checks that **a row with `note = null`** differs from **no row**.
 
-### 12.2. Test danh sách rỗng
+### 12.2. Testing Empty Lists
 
 ~~~java
 @Test
@@ -621,9 +621,9 @@ void noEventsReturnsEmptyList() {
 }
 ~~~
 
-Test dùng mock để xác nhận **service không biến danh sách rỗng thành `null` hoặc ngoại lệ**. Với controller, thêm test HTTP: GET một ID không tồn tại trả 404; GET danh sách hợp lệ không có row trả 200 và JSON `[]`.
+This mock test verifies **the service does not convert an empty list into `null` or an exception**. For controllers, add HTTP tests: GET on a missing ID returns 404; GET on a valid list with no rows returns 200 and JSON `[]`.
 
-### 12.3. Test lỗi không được biến thành không tồn tại
+### 12.3. Testing That Errors Do Not Become "Not Found"
 
 ~~~java
 @Test
@@ -637,73 +637,73 @@ void databaseFailureMustNotLookLikeMissingOrder() {
 }
 ~~~
 
-Đây là **lỗi mô phỏng ở tầng service**, không phải lớp exception Cassandra thật. Nó kiểm tra điều quan trọng: service không bắt mọi exception rồi trả `Optional.empty()`. Ở test tích hợp/fault injection, kiểm tra cách ứng dụng chuyển lỗi driver/framework thành phản hồi lỗi hạ tầng phù hợp và không trả 404 giả.
+This is a **simulated service-layer failure**, not a real Cassandra exception class. It verifies something crucial: the service does not swallow every exception and return `Optional.empty()`. In integration/fault-injection tests, verify how the application maps driver/framework errors to proper infrastructure error responses instead of returning a false 404.
 
-### 12.4. Test tích hợp với Cassandra
+### 12.4. Integration Tests with Cassandra
 
-Trên cluster/keyspace thử nghiệm:
+On a test cluster/keyspace:
 
-1. Tạo hai bảng `orders_by_id` và `events_by_customer_day` với schema tương ứng.
-2. Với một `orderId` chưa từng ghi, gọi `findById`: kỳ vọng `Optional.empty()`.
-3. Ghi một đơn hàng có `note = null`, đọc lại: `Optional` có entity, `note` vẫn vắng mặt.
-4. Tạo hai khách hàng có sự kiện trong các ngày khác nhau. Truy vấn một cặp `customer_id + event_day` không có dữ liệu: nhận danh sách rỗng.
-5. Ghi 25 sự kiện trong cùng một partition, truy vấn `LIMIT 20`: nhận **không quá 20 hàng** và thứ tự phù hợp clustering; đừng giả định query đã trả tất cả sự kiện.
-6. Kiểm tra hai sự kiện có cùng `occurred_at` nhưng `event_id` khác nhau vẫn tồn tại độc lập.
-7. Thực hiện xóa/TTL trên dữ liệu thử nghiệm, quan sát sự thay đổi của kết quả đọc; không suy ra tombstone hiển thị trực tiếp thành entity.
-8. Thử giới hạn/failure mode của cluster theo quyền kiểm soát môi trường: timeout hoặc không đủ replica phải là lỗi riêng, không thành kết quả rỗng.
-9. Nếu có paging, kiểm tra cursor chỉ dùng lại cho đúng tham số truy vấn, không áp dụng nhầm giữa hai khách hàng.
+1. Create `orders_by_id` and `events_by_customer_day` with matching schemas.
+2. For an unwritten `orderId`, call `findById`: expect `Optional.empty()`.
+3. Write an order with `note = null`, read it back: `Optional` holds the entity while `note` remains null.
+4. Create two customers with events across different days. Query a `(customer_id, event_day)` pair with no data: receive an empty list.
+5. Write 25 events in the same partition, query with `LIMIT 20`: receive **at most 20 rows** in clustering order; do not assume the query returned all events.
+6. Verify two events sharing the same `occurred_at` with different `event_id` exist independently.
+7. Trigger deletes/TTLs on test data and observe how read results change; do not assume tombstones surface directly as entities.
+8. Test cluster limits/failure modes within environment permissions: timeouts or insufficient replicas must surface as distinct errors, not empty results.
+9. If paging is implemented, verify cursors work only with matching query parameters and cannot be mixed across two customers.
 
-Các test tích hợp kiểm tra **quy tắc CQL, mapping, partition key và kết quả thực tế**; unit test chỉ kiểm tra hợp đồng service. Chọn phiên bản Spring Boot/Spring Data Cassandra/Java driver tương thích, đặt đúng contact points/local datacenter và không chạy fault injection trên cluster production.
+Integration tests verify **CQL rules, mapping, partition keys, and real outcomes**; unit tests only verify service contracts. Pick compatible Spring Boot/Spring Data Cassandra/Java driver versions, set accurate contact points/local datacenter, and never run fault injection against production clusters.
 
-## 13. Các lỗi thường gặp và cách sửa
+## 13. Common Mistakes and How to Fix Them
 
-| Cách làm sai | Hậu quả | Hướng sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Gọi `findById(id).get()` mà không kiểm tra | `NoSuchElementException` khi không có row | Dùng `map`, `orElseThrow` hoặc xử lý empty rõ ràng |
-| Dùng `null` để biểu thị repository không có danh sách | Caller dễ gặp NPE hoặc phải kiểm tra dư thừa | Trả collection rỗng nhất quán |
-| Trả `Optional<List<T>>` cho mọi truy vấn danh sách | Hai trạng thái rỗng chồng nhau, phức tạp hợp đồng | Ưu tiên `List<T>` hoặc cursor result rõ ràng |
-| Coi một cột `null` là hàng không tồn tại | Trả 404 sai với dữ liệu có thật | Phân biệt row absence và field absence |
-| Bắt mọi exception rồi trả `Optional.empty()` | Che giấu lỗi DB, tạo 404 giả | Để lỗi đi qua handler/chính sách retry phù hợp |
-| `existsById` rồi `findById` cho mọi request | Thêm lượt đọc, vẫn có race condition | Dùng `findById` trực tiếp khi cần entity |
-| Truy vấn danh sách không `LIMIT`/paging | Nguy cơ đọc quá nhiều, tăng bộ nhớ và độ trễ | Thiết kế truy vấn giới hạn, dùng paging state |
-| Derived query trên cột bất kỳ | CQL có thể bị từ chối hoặc tốn tài nguyên | Thiết kế bảng/index theo truy vấn |
-| Dùng `Page` và đếm toàn bảng như RDBMS | Chi phí đếm lớn, kém hiệu năng | Ưu tiên `Slice`/cursor theo khả năng |
-| Coi empty là bằng chứng dữ liệu chưa từng tồn tại | Sai trong hệ có xóa, TTL, replication | Bổ sung audit/status và hiểu consistency |
-| `LIMIT 20` rồi tưởng đã có trang 2 | Mất khả năng tiếp tục kết quả | Dùng API paging phù hợp thay vì tự tăng OFFSET |
+| Calling `findById(id).get()` without checking | `NoSuchElementException` when row is missing | Use `map`, `orElseThrow`, or explicit empty handling |
+| Returning `null` from a repository/service to mean no list | Callers hit NPEs or write redundant checks | Consistently return an empty collection |
+| Returning `Optional<List<T>>` for ordinary list queries | Two overlapping empty states complicate contracts | Prefer `List<T>` or an explicit cursor result |
+| Treating a `null` column as a missing row | False 404 on real existing data | Distinguish row absence from field absence |
+| Catching all exceptions and returning `Optional.empty()` | Masks DB outages and produces false 404s | Let errors pass through proper handlers and retry policies |
+| Calling `existsById` then `findById` on every request | Extra read round trip, still has a race condition | Call `findById` directly when the entity is needed |
+| Querying lists without `LIMIT`/paging | Risk of oversized reads, memory spikes, and latency | Design bounded queries and use paging state |
+| Derived queries on arbitrary columns | CQL may be rejected or resource-intensive | Design query-driven tables/indexes |
+| Using `Page` with full-table counts like an RDBMS | Heavy counting cost and poor performance | Prefer `Slice`/cursor where supported |
+| Treating empty as proof data never existed | Wrong in systems with deletes, TTL, and replication | Add audit/status tracking and account for consistency |
+| Using `LIMIT 20` thinking it yields page 2 | Cannot continue to subsequent results | Use proper paging APIs instead of incrementing OFFSET |
 
-## 14. Bài thực hành tổng hợp
+## 14. Comprehensive Hands-On Exercise
 
-**Đề bài:** xây dựng API đọc một đơn hàng và liệt kê tối đa 20 sự kiện mới nhất của khách hàng theo ngày. API phải phân biệt rõ **không tồn tại**, **danh sách rỗng**, **cột null** và **lỗi database**.
+**Prompt:** Build an API that reads a single order and lists up to 20 of a customer's newest events per day. The API must cleanly distinguish **not found**, **empty list**, **null column**, and **database error**.
 
-Các bước:
+Steps:
 
-1. Tạo bảng `orders_by_id` và `events_by_customer_day` trên keyspace thử nghiệm phù hợp topology.
-2. Ánh xạ `OrderRow` và `CustomerEventRow`; cấu hình repository cho hai bảng.
-3. Viết service `findById(UUID)` trả `Optional<OrderRow>` và `recentEvents(UUID, LocalDate)` trả `List<CustomerEventRow>`.
-4. Áp dụng `@Query` đầy đủ partition key cho danh sách, có `LIMIT 20` và thứ tự lấy từ clustering.
-5. Tạo endpoint GET một đơn hàng: có → 200; không thấy → 404. Tạo endpoint GET danh sách: có → 200 array; không có → 200 `[]`.
-6. Ghi dữ liệu trong đó có đơn hàng có `note = null`, một khách hàng chưa có sự kiện, một khách hàng có nhiều hơn 20 sự kiện.
-7. Test các trạng thái 0/1/nhiều hàng, cột null, xóa/TTL và lỗi hạ tầng giả lập.
-8. Giải thích vì sao muốn xem các trang tiếp theo cần **paging state/cursor** và không thể lấy ngẫu nhiên trang theo `OFFSET`.
-9. Ghi rõ consistency level, ý nghĩa của lần đọc rỗng và chính sách timeout/retry.
+1. Create `orders_by_id` and `events_by_customer_day` in a topology-appropriate test keyspace.
+2. Map `OrderRow` and `CustomerEventRow`; configure repositories for both tables.
+3. Implement service methods `findById(UUID)` returning `Optional<OrderRow>` and `recentEvents(UUID, LocalDate)` returning `List<CustomerEventRow>`.
+4. Apply `@Query` with the full partition key for the list query, `LIMIT 20`, and clustering-driven ordering.
+5. Create the single-order GET endpoint: found → 200; missing → 404. Create the list GET endpoint: items → 200 array; none → 200 `[]`.
+6. Insert test data including an order with `note = null`, a customer with zero events, and a customer with more than 20 events.
+7. Test 0/1/many row states, null columns, deletes/TTL, and simulated infrastructure errors.
+8. Explain why fetching subsequent pages requires **paging state/cursors** and cannot randomly access pages by `OFFSET`.
+9. Document the consistency level, interpretation of empty reads, and timeout/retry policies.
 
-**Tiêu chí đạt:** repository và service biểu diễn đúng **một hàng tùy chọn** bằng `Optional<T>`, **nhiều hàng** bằng `List<T>` hoặc kiểu collection tương đương, và **lỗi truy cập** bằng cơ chế ngoại lệ có phân loại. Không có thao tác quét dữ liệu không giới hạn hay biến lỗi thành dữ liệu rỗng.
+**Completion criteria:** repositories and services accurately represent **an optional single row** via `Optional<T>`, **multiple rows** via `List<T>` or an equivalent collection type, and **access failures** via categorized exceptions. No unbounded scans occur and errors are never disguised as empty data.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. Tại sao `findById(...)` thích hợp với `Optional<T>` hơn là trả một entity giả?
-2. Sự khác nhau giữa `Optional.empty()` và `entity.getNote() == null` là gì?
-3. Vì sao không nên trả `Optional<List<T>>` cho truy vấn danh sách bình thường?
-4. Một phương thức truy vấn danh sách không tìm thấy row nên trả gì?
-5. Lỗi `ReadTimeout` có được chuyển thành 404 hay `[]` không? Vì sao?
-6. Tại sao `existsById` rồi `findById` liên tiếp có thể tốn thêm chi phí và vẫn không loại được race condition?
-7. `findAllById(ids)` có bảo đảm mỗi ID đầu vào sẽ xuất hiện dưới dạng một phần tử kết quả không?
-8. Vì sao phương thức repository trả `List<T>` không có nghĩa CQL được phép lọc tùy ý?
-9. Trong bảng `events_by_customer_day`, những cột nào cần xuất hiện trong điều kiện truy vấn để định vị partition?
-10. `LIMIT 20` có nghĩa là Spring Data tự lưu lại 20 hàng tiếp theo để trả trang 2 không?
-11. Vì sao `Page<T>` với total count có thể không phù hợp với Cassandra ở quy mô lớn?
-12. Nếu một đơn hàng vừa bị xóa/hết TTL, `Optional.empty()` có tự cho biết lý do không?
-13. Khi consistency level thay đổi, ý nghĩa của một lần đọc không có row cần được hiểu như thế nào?
-14. Để kiểm chứng bài học, vì sao cần cả unit test service và integration test với Cassandra?
+1. Why is `Optional<T>` better suited to `findById(...)` than returning a placeholder entity?
+2. What is the difference between `Optional.empty()` and `entity.getNote() == null`?
+3. Why should ordinary list queries not return `Optional<List<T>>`?
+4. What should a list query method return when no rows match?
+5. Should a `ReadTimeout` error be converted into 404 or `[]`? Why or why not?
+6. Why can calling `existsById` followed by `findById` incur extra cost and still fail to eliminate race conditions?
+7. Does `findAllById(ids)` guarantee each input ID appears as a result element?
+8. Why does a repository method returning `List<T>` not imply CQL can filter arbitrarily?
+9. In `events_by_customer_day`, which columns must appear in the query criteria to locate a partition?
+10. Does `LIMIT 20` mean Spring Data caches the next 20 rows to serve page 2?
+11. Why can `Page<T>` with total counts be unsuitable for Cassandra at scale?
+12. If an order was just deleted or TTL-expired, does `Optional.empty()` explain why on its own?
+13. When the consistency level changes, how should a zero-row read result be interpreted?
+14. To verify this lesson properly, why are both service unit tests and Cassandra integration tests needed?
 
-**Ghi nhớ:** **`Optional<T>` cho một hàng có thể không tồn tại; `List<T>` cho nhiều hàng có thể rỗng; exception cho truy vấn không hoàn tất hợp lệ.** Những lựa chọn này làm rõ hợp đồng Java/API nhưng không thay đổi bản chất Cassandra: truy vấn phải bám theo partition key, có giới hạn/paging hợp lý và được diễn giải trong điều kiện consistency, replication, TTL và lỗi hệ phân tán.
+**Key Takeaway:** **`Optional<T>` for a single row that may be absent; `List<T>` for multiple rows that may be empty; exceptions for queries that failed to complete validly.** These choices clarify Java/API contracts without changing Cassandra's nature: queries must align with partition keys, enforce sensible limits/paging, and be interpreted in light of consistency, replication, TTL, and distributed failures.

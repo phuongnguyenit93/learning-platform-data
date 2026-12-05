@@ -1,104 +1,104 @@
-# Chi phí phối hợp giữa các worker trong Spring Batch
+# Coordination Overhead Between Workers in Spring Batch
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Một job xử lý 20 triệu bản ghi có thể tăng tốc khi chạy nhiều worker, nhưng kết quả không tăng tuyến tính theo số worker. Manager phải chia và giao việc, các worker phải lấy dữ liệu và cập nhật trạng thái, hệ thống phải chờ phần việc chậm nhất, xử lý lỗi và kiểm soát tài nguyên chung. Phần thời gian, tài nguyên và độ phức tạp phát sinh từ các hoạt động ấy được gọi chung là **chi phí phối hợp giữa các worker** (*coordination overhead*).
+A job processing 20 million records can speed up when running across multiple workers, yet the speedup never scales linearly with worker count. A manager must split and dispatch work, workers must fetch data and update state, the system must wait on the slowest slice, handle errors, and manage shared resources. The time, resources, and complexity introduced by these activities are collectively called **coordination overhead** between workers.
 
-Bài học thuộc chương **Tổng quan scaling** của module **SPRING_BATCH_SCALING_OPERATIONS**, hướng tới mở rộng Spring Batch cho workload dữ liệu lớn bằng multi-threaded step, parallel steps, partitioning và các mô hình phân tán. Chủ đề này kết nối việc chọn kiến trúc với đo bottleneck, thread safety, retry/restart, vận hành và giới hạn tài nguyên thực tế.
+This lesson belongs to the **Scaling Overview** chapter in the **SPRING_BATCH_SCALING_OPERATIONS** module, aimed at scaling Spring Batch for large data workloads via multi-threaded steps, parallel steps, partitioning, and distributed models. This topic connects architecture choice with bottleneck measurement, thread safety, retry/restart behavior, operations, and real resource limits.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Chỉ ra những hoạt động cần phối hợp khi một JobExecution được chạy qua nhiều thread, step, partition hoặc JVM.
-- Phân biệt chi phí phối hợp với thời gian xử lý item và thời gian chờ tài nguyên chung.
-- So sánh chi phí trong multi-threaded step, parallel steps, local partitioning, remote chunking và remote partitioning.
-- Ước lượng ảnh hưởng của kích thước chunk/partition, số worker, độ lệch tải, độ trễ message và cập nhật JobRepository.
-- Đo speedup thực tế và tìm điểm mà tăng concurrency gây phản tác dụng.
-- Thiết kế dispatch, backpressure, retry/restart và idempotency để workload tăng quy mô mà vẫn đúng dữ liệu.
+- Identify which activities require coordination when a `JobExecution` runs across multiple threads, steps, partitions, or JVMs.
+- Distinguish coordination overhead from useful item processing time and shared-resource wait time.
+- Compare overhead across multi-threaded steps, parallel steps, local partitioning, remote chunking, and remote partitioning.
+- Estimate the impact of chunk/partition size, worker count, load skew, message latency, and `JobRepository` updates.
+- Measure actual speedup and locate the point where adding concurrency becomes counterproductive.
+- Design dispatch, backpressure, retry/restart, and idempotency so workloads scale cleanly while keeping data accurate.
 
-## 1. “Phối hợp giữa các worker” thực sự gồm những gì?
+## 1. What Does “Coordination Between Workers” Actually Include?
 
-Worker là đơn vị thực thi một phần việc. Tùy mô hình Spring Batch, worker có thể là thread đang chạy chunk, worker StepExecution của một partition, một flow độc lập hoặc một JVM từ xa.
+A worker is a unit executing a slice of work. Depending on the Spring Batch model, a worker can be a thread executing chunks, a partition's worker `StepExecution`, an independent flow, or a remote JVM.
 
-Phối hợp là mọi hoạt động **cần có để nhiều đơn vị cùng hoàn thành một công việc logic**:
+Coordination encompasses every activity **required for multiple units to complete one logical job together**:
 
-1. **Chia việc:** xác định item hoặc phạm vi nào thuộc worker nào.
-2. **Giao việc:** đưa chunk, yêu cầu thực thi hoặc thông tin partition đến đơn vị xử lý.
-3. **Quản lý trạng thái:** tạo, đọc và cập nhật JobExecution, StepExecution, ExecutionContext, checkpoint.
-4. **Đồng bộ kết quả:** biết phần việc nào đã hoàn thành, phần nào bị lỗi và khi nào có thể tiếp tục job.
-5. **Điều tiết tải:** không cho producer, thread pool hoặc manager cấp thêm việc vượt năng lực worker và DB.
-6. **Phục hồi:** xử lý timeout, worker chết, rollback, message gửi lại và restart mà không bỏ sót hoặc ghi trùng dữ liệu.
-7. **Quan sát:** liên kết log, metric và trace giữa các thread, process và tài nguyên chia sẻ.
+1. **Work splitting:** deciding which items or ranges belong to which worker.
+2. **Work dispatch:** delivering chunks, execution requests, or partition descriptors to processing units.
+3. **State management:** creating, reading, and updating `JobExecution`, `StepExecution`, `ExecutionContext`, and checkpoints.
+4. **Result synchronization:** knowing which slices succeeded, which failed, and when the job can proceed.
+5. **Load throttling:** preventing a producer, thread pool, or manager from dispatching work beyond worker and DB capacity.
+6. **Recovery:** handling timeouts, dead workers, rollbacks, redelivered messages, and restarts without dropping or duplicating data.
+7. **Observability:** correlating logs, metrics, and traces across threads, processes, and shared resources.
 
-Không phải mọi hoạt động đều cần truyền dữ liệu qua mạng. Trong một JVM, chi phí có thể chủ yếu nằm ở scheduling thread, lock, giao dịch và đồng bộ state. Giữa nhiều JVM, còn có serialization, broker, network, heartbeat/timeout và triển khai nhiều tiến trình.
+Not every coordination task sends data over the network. Within one JVM, overhead may stem mainly from thread scheduling, locks, transactions, and state synchronization. Across multiple JVMs, you also pay for serialization, brokers, networking, heartbeats/timeouts, and multi-process operations.
 
-### Phân biệt ba loại thời gian
+### Distinguishing Three Kinds of Time
 
-| Loại chi phí | Ví dụ | Có giảm khi thêm worker không? |
+| Cost Type | Examples | Shrinks When Adding Workers? |
 | --- | --- | --- |
-| **Xử lý hữu ích** | Đọc record, tính toán nghiệp vụ, ghi kết quả đúng | Có thể giảm trên critical path nếu chia song song tốt |
-| **Phối hợp** | Chia partition, dispatch, lưu metadata, message request/reply, join | Thường tăng theo số phần việc hoặc lượt giao tiếp |
-| **Tranh chấp/chờ đợi** | Chờ connection, DB lock, hàng đợi, worker chậm, rate limit | Có thể tăng mạnh khi thêm worker |
+| **Useful processing** | Reading records, business computation, writing valid output | Can drop along the critical path if well parallelized |
+| **Coordination** | Splitting partitions, dispatching, persisting metadata, request/reply messages, joining | Usually rises with work units or communication hops |
+| **Contention / waiting** | Connection waits, DB locks, queues, slow workers, rate limits | Can rise sharply when adding workers |
 
-Ví dụ một step mất 15 phút không đồng nghĩa 15 phút ấy đều dùng CPU xử lý item. Nếu 6 phút là chờ ghi DB, 3 phút là chờ partition cuối, thì tăng CPU worker sẽ không trực tiếp xử lý được hai khoản chờ đó.
+For instance, a 15-minute step does not mean all 15 minutes were spent burning CPU on items. If 6 minutes were spent waiting on DB writes and 3 minutes waiting on the last partition, adding worker CPU will not directly eliminate those two waits.
 
-**Ý chính:** song song mang lại lợi ích khi thời gian xử lý hữu ích giảm nhiều hơn chi phí phối hợp và tranh chấp tăng thêm.
+**Key point:** parallelism pays off when useful processing time drops by more than the added coordination and contention overhead.
 
-## 2. Cơ chế phối hợp xuất hiện ở đâu trong Spring Batch?
+## 2. Where Does Coordination Appear in Spring Batch?
 
-Các thành phần Spring Batch liên quan có trách nhiệm khác nhau:
+Each Spring Batch component plays a distinct coordination role:
 
-| Thành phần | Vai trò phối hợp |
+| Component | Coordination Role |
 | --- | --- |
-| **JobRepository** | Lưu metadata JobInstance, JobExecution, StepExecution và ExecutionContext để theo dõi và hỗ trợ restart |
-| **Job/Step** | Định nghĩa luồng điều khiển, trạng thái hoàn thành và các ranh giới xử lý |
-| **TaskExecutor** | Cấp thread để thực thi chunk, flow hoặc partition trong một JVM theo cấu hình |
-| **Partitioner** | Tạo tên partition và ExecutionContext mô tả vùng dữ liệu từng worker |
-| **PartitionHandler** | Điều phối việc thực thi các partition, tại chỗ hoặc qua cơ chế từ xa |
-| **Manager** | Chia, gửi hoặc theo dõi phần việc tùy mô hình |
-| **Worker** | Thực thi chunk hoặc worker step; báo/lưu kết quả theo cơ chế điều phối |
-| **Message middleware** | Vận chuyển yêu cầu và phản hồi trong các mô hình phân tán dùng messaging |
-| **Transaction manager** | Quản lý ranh giới transaction của chunk/step và các resource được cấu hình |
+| **`JobRepository`** | Persists `JobInstance`, `JobExecution`, `StepExecution`, and `ExecutionContext` metadata for tracking and restarts |
+| **`Job`/`Step`** | Defines control flow, completion statuses, and processing boundaries |
+| **`TaskExecutor`** | Supplies threads to execute chunks, flows, or partitions within one JVM per configuration |
+| **`Partitioner`** | Generates partition names and `ExecutionContext` descriptors for each worker's data slice |
+| **`PartitionHandler`** | Coordinates execution of partitions, either locally or via a remote mechanism |
+| **Manager** | Splits, dispatches, or tracks work depending on the model |
+| **Worker** | Executes chunks or worker steps; reports/persists results per the coordination protocol |
+| **Message middleware** | Transports requests and replies in messaging-based distributed models |
+| **Transaction manager** | Manages chunk/step transaction boundaries and configured resources |
 
-Hình dưới mô tả một trường hợp **remote partitioning** có manager, worker và JobRepository chung:
+The diagram below depicts a **remote partitioning** setup with manager, workers, and a shared `JobRepository`:
 
 ~~~mermaid
 flowchart TB
-    M["Manager JVM<br/>Partitioner + PartitionHandler"] --> Q[["Kênh điều phối / broker"]]
+    M["Manager JVM<br/>Partitioner + PartitionHandler"] --> Q[["Coordination channel / broker"]]
     Q --> W1["Worker JVM 1<br/>StepExecution A"]
     Q --> W2["Worker JVM 2<br/>StepExecution B"]
     Q --> W3["Worker JVM 3<br/>StepExecution C"]
-    W1 --> D[("DB nguồn/đích")]
+    W1 --> D[("Source/destination DB")]
     W2 --> D
     W3 --> D
-    R[("JobRepository bền vững")] --- M
+    R[("Persistent JobRepository")] --- M
     R --- W1
     R --- W2
     R --- W3
-    W1 -. "trạng thái/response" .-> M
-    W2 -. "trạng thái/response" .-> M
-    W3 -. "trạng thái/response" .-> M
+    W1 -. "status/response" .-> M
+    W2 -. "status/response" .-> M
+    W3 -. "status/response" .-> M
 ~~~
 
-Sơ đồ là mô hình khái niệm: chi tiết payload, kênh phản hồi và thứ tự cập nhật metadata phụ thuộc cấu hình Spring Batch/Spring Batch Integration. Không phải mọi mô hình đều có broker; local partitioning thường dùng TaskExecutor và không phải truyền item qua mạng.
+This is a conceptual model: exact payloads, reply channels, and metadata update sequences depend on your Spring Batch / Spring Batch Integration setup. Not every model uses a broker; local partitioning typically uses a `TaskExecutor` and ships zero items over the network.
 
-### Vì sao metadata cũng có chi phí?
+### Why Does Metadata Have Overhead Too?
 
-Mỗi partition thường có StepExecution với trạng thái riêng. Khi worker đọc/ghi chunk và checkpoint, hệ thống cần quản lý dữ liệu thực thi bền vững theo cơ chế JobRepository. Nếu chia một tập thành **hàng chục nghìn partition cực nhỏ**, số lượng StepExecution, tạo bean, cập nhật trạng thái và xử lý hoàn tất có thể thành đáng kể.
+Each partition usually has a `StepExecution` with its own state. As workers read/write chunks and checkpoints, the system must persist execution state through `JobRepository`. Splitting a dataset into **tens of thousands of tiny partitions** can make `StepExecution` creation, bean instantiation, status updates, and completion processing a substantial cost.
 
-JobRepository là công cụ bảo đảm khả năng theo dõi/restart, nhưng nó cũng dùng kết nối DB và có giới hạn throughput. Tăng worker không làm metadata store tự tăng năng lực.
+`JobRepository` guarantees traceability and restartability, yet it also consumes DB connections and has a throughput ceiling. Adding workers does not automatically scale the metadata store's capacity.
 
-## 3. Mô hình toán đơn giản của chi phí phối hợp
+## 3. A Simple Mathematical Model of Coordination Overhead
 
-Giả sử một công việc có:
+Suppose a workload has:
 
-- \(T_s\): thời gian bắt buộc tuần tự.
-- \(T_p\): thời gian thực hiện phần có thể chia song song trên một worker.
-- \(p\): số đơn vị xử lý song song.
-- \(T_c(p)\): chi phí phối hợp nằm trên đường thực thi quyết định thời gian hoàn thành.
-- \(T_w(p)\): thời gian chờ tài nguyên/worker chậm và ảnh hưởng mất cân bằng tải.
-- \(T_f(p)\): chi phí phát sinh vì lỗi, retry hoặc phục hồi.
+- \(T_s\): strictly sequential time.
+- \(T_p\): execution time of the parallelizable portion on a single worker.
+- \(p\): number of parallel processing units.
+- \(T_c(p)\): coordination overhead lying on the critical execution path.
+- \(T_w(p)\): wait time on shared resources/slow workers and load imbalance effects.
+- \(T_f(p)\): extra cost caused by failures, retries, or recovery.
 
-Một mô hình ước lượng có thể viết:
+An estimation model can be written as:
 
 \[
 T_{\mathrm{job}}(p)
@@ -106,118 +106,118 @@ T_{\mathrm{job}}(p)
 + T_c(p) + T_w(p) + T_f(p)
 \]
 
-Đây là **mô hình suy luận, không phải công thức benchmark chính xác**. Các hoạt động có thể chồng lấn nhau; khi đo cần phân loại thời gian để tránh cộng trùng. Đặc biệt, thời gian chờ DB có thể xảy ra bên trong công đoạn read/write hoặc coordination.
+This is a **reasoning model, not an exact benchmark predictor**. Activities can overlap in time; when measuring, classify time carefully to avoid double-counting. In particular, DB wait times can occur inside reading/writing as well as inside coordination.
 
-Nếu lý tưởng \(T_c=T_w=T_f=0\), kết quả gần với định luật Amdahl. Nhưng trong hệ thống thật, tăng \(p\) làm \(T_p/p\) giảm trong khi các chi phí còn lại có thể tăng.
+In the ideal limit \(T_c=T_w=T_f=0\), this reduces to Amdahl's Law. In real systems, raising \(p\) shrinks \(T_p/p\) while the remaining terms can grow.
 
-### Ví dụ minh họa
+### Illustrative Example
 
-Giả sử chạy tuần tự mất **3.720 giây**: 120 giây là phần tuần tự và 3.600 giây là phần có thể phân phối. Với 8 worker, thời gian lý tưởng là:
-
-\[
-120 + 3.600/8 = 570\ \mathrm{giây}
-\]
-
-Sau khi đo trên môi trường thử, nhóm ước tính thêm 40 giây trên critical path vì khởi tạo/điều phối, 130 giây vì chờ DB và 70 giây do partition cuối quá nặng, thêm 20 giây xử lý lại vì lỗi:
+Suppose sequential execution takes **3,720 seconds**: 120 seconds sequential and 3,600 seconds distributable. With 8 workers, ideal time is:
 
 \[
-T_{\mathrm{observed}} \approx 570+40+130+70+20=830\ \mathrm{giây}
+120 + 3\,600/8 = 570\ \mathrm{seconds}
 \]
 
-Speedup thực là:
+After measuring in a test environment, the team estimates an extra 40 seconds on the critical path from startup/coordination, 130 seconds from DB waits, 70 seconds from an oversized final partition, and 20 seconds of error reprocessing:
 
 \[
-S(8) = 3.720/830 \approx 4{,}48
+T_{\mathrm{observed}} \approx 570+40+130+70+20=830\ \mathrm{seconds}
 \]
 
-Với tám worker, tốc độ chỉ cải thiện khoảng 4,48 lần thay vì 6,53 lần lý tưởng. Các khoản thời gian trong ví dụ **được giả định không chồng lấn để minh họa**; trong đo thực tế chúng phải được gắn timestamp/trace để tránh cộng trùng.
+Actual speedup is:
 
-**Parallel efficiency** tham khảo:
+\[
+S(8) = 3\,720/830 \approx 4.48
+\]
+
+With eight workers, speed improves by about 4.48x instead of the ideal 6.53x. The durations in this example **are assumed non-overlapping for illustration**; in real measurements they must be timestamped/traced to avoid double-counting.
+
+Reference **parallel efficiency**:
 
 \[
 E(p)=\frac{S(p)}{p}
 \]
 
-Ở đây \(E(8)\approx56\%\). Efficiency không phải tiêu chí duy nhất, nhưng giúp thấy tác động của phần tuần tự, coordination và tài nguyên chung.
+Here \(E(8)\approx56\%\). Efficiency is not the sole criterion, yet it highlights the combined drag of sequential work, coordination, and shared resources.
 
-## 4. Multi-threaded step: chi phí phối hợp trong một JVM
+## 4. Multi-Threaded Step: Coordination Overhead Inside One JVM
 
-**Multi-threaded step** dùng TaskExecutor thực thi các chunk của cùng một step trên nhiều thread. Nó thường không cần broker hoặc worker JVM riêng, nên chi phí điều phối mạng thấp, nhưng có các chi phí nội bộ:
+A **multi-threaded step** uses a `TaskExecutor` to run chunks of one step across multiple threads. It usually needs no broker or separate worker JVMs, keeping network coordination low, yet introduces internal costs:
 
-- Scheduling và chuyển ngữ cảnh giữa các thread.
-- Đồng bộ truy cập ItemReader hoặc các component mutable dùng chung.
-- Nhiều transaction/chunk sử dụng connection pool, writer và DB cùng lúc.
-- Chunk hoàn tất khác thứ tự đọc; checkpoint/restart cần được kiểm chứng.
-- Lock, queue hoặc thread contention khi tạo quá nhiều thread.
-- GC và băng thông bộ nhớ của một JVM có thể bị giới hạn.
+- Thread scheduling and context switching.
+- Synchronizing access to a shared `ItemReader` or mutable components.
+- Multiple concurrent transactions/chunks hitting the connection pool, writer, and DB at once.
+- Chunks finishing out of read order; checkpoints/restarts must be verified.
+- Lock, queue, or thread contention when spawning too many threads.
+- Single-JVM GC pressure and memory bandwidth saturation.
 
 ~~~mermaid
 flowchart TB
-    S["Một Step trong một JVM"] --> T["TaskExecutor"]
+    S["One Step in one JVM"] --> T["TaskExecutor"]
     T --> A["Thread A: chunk 1"]
     T --> B["Thread B: chunk 2"]
     T --> C["Thread C: chunk 3"]
-    A --> DB[("DB chung")]
+    A --> DB[("Shared DB")]
     B --> DB
     C --> DB
 ~~~
 
-Độ phức tạp dễ bị đánh giá thấp vì việc cấu hình TaskExecutor chỉ mất vài dòng. Nếu reader giữ cursor hoặc vị trí file mutable, việc thêm thread có thể tạo race condition và sai dữ liệu. **Chỉ đồng bộ hóa read không tự bảo đảm checkpoint/restart đúng** khi chunk được commit lệch thứ tự.
+Complexity is easily underestimated because adding a `TaskExecutor` takes only a few lines. If the reader holds a mutable cursor or file position, adding threads can introduce race conditions and data corruption. **Synchronizing reads alone does not guarantee accurate checkpoints/restarts** when chunks commit out of order.
 
-**Chiến lược:** dùng số thread vừa đủ, đánh giá thread safety ở reader/processor/writer, đo connection wait và rollback, đồng thời cân nhắc partitioning nếu dữ liệu có thể chia thành những vùng độc lập.
+**Strategy:** use a moderate thread count, audit thread safety across reader/processor/writer, measure connection waits and rollbacks, and consider partitioning if data splits into independent slices.
 
-## 5. Parallel steps: chi phí phối hợp nằm ở điểm join
+## 5. Parallel Steps: Coordination Overhead Sits at the Join Point
 
-**Parallel steps** chạy nhiều flow/step độc lập qua cơ chế split với TaskExecutor. Mỗi flow có logic và metadata step riêng; chi phí chính thường là:
+**Parallel steps** run multiple independent flows/steps via a split with a `TaskExecutor`. Each flow keeps its own logic and step metadata; primary overhead typically stems from:
 
-- Xác định dependency đúng giữa các flow.
-- Khởi tạo và vận hành nhiều flow cùng lúc.
-- Chia tài nguyên DB/CPU với các step khác.
-- Chờ nhánh chậm nhất tại điểm đồng bộ (*join*).
-- Xác định trạng thái fail/restart nếu một nhánh thành công nhưng nhánh khác lỗi.
+- Defining accurate dependencies across flows.
+- Initializing and running multiple flows simultaneously.
+- Sharing DB/CPU resources across concurrent steps.
+- Waiting on the slowest branch at the synchronization point (*join*).
+- Determining fail/restart state if one branch succeeds while another fails.
 
 ~~~mermaid
 flowchart TB
     J[Job start] --> X[Split]
-    X --> F1["Flow A: 8 phút"]
-    X --> F2["Flow B: 2 phút"]
-    X --> F3["Flow C: 5 phút"]
-    F1 --> G[Join/tiếp tục]
+    X --> F1["Flow A: 8 min"]
+    X --> F2["Flow B: 2 min"]
+    X --> F3["Flow C: 5 min"]
+    F1 --> G[Join/continue]
     F2 --> G
     F3 --> G
-    G --> Z[Step tổng hợp]
+    G --> Z[Aggregation step]
 ~~~
 
-Nếu các flow độc lập và chạy đồng thời đủ tài nguyên, thời gian đến điểm join xấp xỉ **max(8, 2, 5) = 8 phút** cộng overhead. Chạy tuần tự ba flow mất khoảng 15 phút. Nhưng tăng thêm thread không làm Flow A từ 8 phút giảm xuống nếu bản thân nó không được song song hóa.
+If flows are independent and run concurrently with adequate resources, time to the join point is roughly **max(8, 2, 5) = 8 minutes** plus overhead. Running all three sequentially takes about 15 minutes. Yet adding threads will not shrink Flow A below 8 minutes unless Flow A itself is parallelized.
 
-**Khi nên chọn:** các nhánh nghiệp vụ độc lập rõ ràng. Không dùng parallel steps để chạy các step có phụ thuộc dữ liệu trực tiếp mà chưa xác định điều kiện kết thúc/đồng bộ.
+**When to choose:** business branches are clearly independent. Do not use parallel steps for steps with direct data dependencies unless termination/synchronization conditions are properly handled.
 
-## 6. Local partitioning: thêm StepExecution, giảm chia sẻ reader
+## 6. Local Partitioning: More `StepExecution`s, Less Reader Sharing
 
-Với **local partitioning**, manager tạo Map gồm **partition name → ExecutionContext**. PartitionHandler chạy các worker StepExecution trên các thread trong cùng JVM. Mỗi worker có input và checkpoint riêng, ví dụ range ID hoặc danh sách file.
+With **local partitioning**, the manager builds a `Map` of **partition name → `ExecutionContext`**. The `PartitionHandler` runs worker `StepExecution`s on threads inside the same JVM. Each worker gets its own input and checkpoint, such as an ID range or file list.
 
-Đổi lại, hệ thống phải:
+In return, the system must:
 
-- Tính ranh giới partition đủ và không chồng lấn.
-- Tạo/quản lý metadata riêng cho từng StepExecution.
-- Khởi tạo reader, processor, writer theo vòng đời phù hợp.
-- Phân phối partition lên thread đang rảnh.
-- Chờ worker chậm nhất và tổng hợp status.
-- Giữ partition name/input ổn định qua restart.
+- Compute complete, non-overlapping partition boundaries.
+- Create/manage separate metadata for each `StepExecution`.
+- Initialize readers, processors, and writers under proper lifecycle scopes.
+- Dispatch partitions onto available threads.
+- Wait for the slowest worker and aggregate status.
+- Keep partition names/inputs stable across restarts.
 
-Ví dụ 8 triệu bản ghi chia thành 8 partition. Nếu bảy partition xử lý 10 giây nhưng partition thứ tám mất 90 giây, thời gian chờ hoàn tất nhóm vẫn bị partition thứ tám chi phối. Chi phí phối hợp từ **mất cân bằng tải** có thể lớn hơn cả thời gian khởi tạo và metadata.
+For example, 8 million records split across 8 partitions: if seven finish in 10 seconds while the eighth takes 90 seconds, group completion time is still dominated by the eighth partition. Coordination loss from **load skew** can exceed initialization and metadata time combined.
 
-**Lợi ích:** khi mỗi partition có reader @StepScope theo ExecutionContext riêng, tránh được việc chia sẻ một con trỏ đọc mutable. Do đó, mặc dù cần thêm Partitioner và metadata, logic về ranh giới dữ liệu/restart thường rõ hơn so với một reader stateful chia sẻ giữa nhiều thread.
+**Benefit:** when each partition gets a `@StepScope` reader bound to its own `ExecutionContext`, sharing a mutable read pointer is avoided. Thus, despite extra `Partitioner` and metadata work, data-boundary and restart logic are often clearer than sharing one stateful reader across threads.
 
-### Partition name có giá trị vận hành
+### Partition Names Carry Operational Value
 
-Tên **partition-0**, **partition-1**... là định danh mà hệ thống dùng để gắn trạng thái StepExecution với phần việc. Nếu restart cùng JobInstance mà cách chia và tên partition thay đổi tùy ý, có nguy cơ dữ liệu đầu vào mới không còn khớp checkpoint của phần việc cũ.
+Names like **`partition-0`**, **`partition-1`**... are the identifiers Spring Batch uses to bind `StepExecution` state to work slices. If a `JobInstance` restarts and partition splits or names shift arbitrarily, new input slices may no longer match old checkpoints.
 
-Chốt high-watermark/snapshot và cách chia trước khi chạy; kiểm tra tính ổn định khi restart. Không lấy MAX(id) mới cho mỗi worker rồi thay đổi phạm vi trong cùng lần xử lý logic.
+Lock high-watermarks/snapshots and split schemes before running; verify stability across restarts. Never re-query a changing `MAX(id)` per worker and alter ranges mid-process.
 
-### Ví dụ local partitioning: số partition và số thread là hai tham số
+### Local Partitioning Example: Partition Count and Thread Count Are Separate Parameters
 
-Ví dụ Java DSL Spring Batch 5.x dưới đây chia miền ID cố định thành nhiều partition, trong khi TaskExecutor có thể chỉ có bốn thread xử lý đồng thời:
+The Spring Batch 5.x Java DSL example below splits a fixed ID domain into multiple partitions while the `TaskExecutor` may run only four threads concurrently:
 
 ~~~java
 @Bean
@@ -258,271 +258,271 @@ public Step localManagerStep(
 }
 ~~~
 
-Ví dụ giả định đã có các import, bean workerStep, partitionExecutor và hạ tầng Spring Batch tương ứng. Worker reader cần dùng **@StepScope**, nhận các giá trị minIdInclusive/maxIdExclusive qua **stepExecutionContext** và chỉ đọc miền ID đó. Cấu hình **gridSize(12)** chỉ truyền độ lớn lưới dự kiến cho Partitioner; số worker thực thi đồng thời do executor và hạ tầng giới hạn. Nếu partitionExecutor có bốn thread, có thể có 12 phần việc nhưng chỉ tối đa khoảng bốn worker step chạy đồng thời. Manager còn phải theo dõi cả 12 StepExecution, vì vậy tăng partition sẽ phát sinh thêm chi phí quản lý ngay cả khi số thread không tăng.
+This example assumes standard imports, `workerStep`, `partitionExecutor`, and Spring Batch infrastructure beans are defined. The worker reader must use **`@StepScope`**, inject `minIdInclusive`/`maxIdExclusive` from **`stepExecutionContext`**, and read only that ID slice. **`gridSize(12)`** merely passes the suggested grid size to the `Partitioner`; concurrent execution is capped by the executor and infrastructure. If `partitionExecutor` has four threads, 12 partitions exist while at most roughly four worker steps run at once. The manager still tracks all 12 `StepExecution`s, so adding partitions adds management overhead even if thread count stays fixed.
 
-## 7. Remote chunking: chi phí chuyển item qua mạng
+## 7. Remote Chunking: Overhead of Shipping Items Over the Network
 
-Trong **remote chunking**, manager thường đọc item, tạo chunk và gửi qua middleware cho các worker xử lý/ghi, rồi nhận phản hồi. Đây là mô hình có chi phí phối hợp **theo số chunk và kích thước dữ liệu vận chuyển**.
+In **remote chunking**, the manager typically reads items, builds chunks, and sends them over middleware to workers to process/write, then receives replies. Coordination cost in this model scales **with chunk count and transported payload size**.
 
 ~~~mermaid
 flowchart LR
-    SRC[("Nguồn")] --> M["Manager JVM<br/>read + tạo chunk"]
+    SRC[("Source")] --> M["Manager JVM<br/>read + build chunks"]
     M --> Q[["Broker / message channel"]]
     Q --> W1["Worker JVM A<br/>process/write"]
     Q --> W2["Worker JVM B<br/>process/write"]
-    W1 --> DEST[("Đích")]
+    W1 --> DEST[("Destination")]
     W2 --> DEST
     W1 -. "response" .-> M
     W2 -. "response" .-> M
 ~~~
 
-Các khoản chi phí:
+Cost components:
 
-1. **Serialize/deserialize** item và payload chunk.
-2. **Gửi message/nhận phản hồi**, network latency, broker throughput và persistence tùy middleware.
-3. **Ghi nhận ack, retry, timeout**, quản lý message lỗi/đến trễ.
-4. **Điều tiết inflight** khi manager đọc nhanh hơn worker ghi.
-5. **Quản lý phiên bản payload** giữa manager và worker.
-6. **Trần reader trung tâm:** mọi item đầu vào vẫn đi qua manager.
+1. **Serializing/deserializing** items and chunk payloads.
+2. **Sending messages/receiving replies**, network latency, broker throughput, and persistence depending on middleware.
+3. **Handling acks, retries, timeouts**, and failed/late messages.
+4. **In-flight throttling** when the manager reads faster than workers write.
+5. **Payload versioning** between manager and workers.
+6. **Central reader ceiling:** every input item still passes through the manager.
 
-### Số message tăng theo commit interval
+### Message Volume Grows with Smaller Commit Intervals
 
-Trong kịch bản đơn giản không lỗi và mỗi chunk mang tối đa \(c\) item, số chunk khoảng:
+In a simple error-free scenario where each chunk carries at most \(c\) items, chunk count is roughly:
 
 \[
 N_{\mathrm{chunks}} \approx \left\lceil\frac{N}{c}\right\rceil
 \]
 
-Với 2 triệu item:
+For 2 million items:
 
-| Chunk size | Chunk request xấp xỉ | Ý nghĩa |
+| Chunk Size | Approx. Chunk Requests | Implications |
 | ---: | ---: | --- |
-| 100 | 20.000 | Nhiều lượt điều phối/message |
-| 500 | 4.000 | Ít request hơn |
-| 1.000 | 2.000 | Payload mỗi request lớn hơn |
-| 5.000 | 400 | Ít request nhưng payload/retry có thể quá lớn |
+| 100 | 20,000 | Many coordination/messaging round trips |
+| 500 | 4,000 | Fewer requests |
+| 1,000 | 2,000 | Larger payload per request |
+| 5,000 | 400 | Few requests, but payload/retry size may be too large |
 
-Số message thực tế còn có response, lỗi, retry và protocol metadata. **Không** coi số chunk bằng tổng message của hệ thống.
+Actual message traffic also includes responses, errors, retries, and protocol metadata. **Do not** equate chunk count with total system messages.
 
-Nếu một item được serialize thành 2 KiB, chunk 1.000 item có dữ liệu thô khoảng **1,95 MiB**, chưa tính metadata và overhead. Kích thước này có thể vượt giới hạn message của một số hạ tầng hoặc gây allocation/GC lớn; cần đo hoặc kiểm tra cấu hình thực tế của broker.
+If one serialized item is 2 KiB, a 1,000-item chunk has roughly **1.95 MiB** of raw data before metadata and framing overhead. That size can exceed message limits on some infrastructure or cause heavy allocations/GC; measure and verify actual broker limits.
 
-### Khi nào remote chunking hợp lý?
+### When Does Remote Chunking Make Sense?
 
-Reader ở manager đủ nhanh, item không quá lớn để gửi qua mạng và phần process/write tốn tài nguyên hơn read. Nếu manager chỉ đọc được 5.000 item/s, thêm worker có tổng năng lực 30.000 item/s không tự làm read throughput tăng tới 30.000 item/s.
+When the manager's reader is fast enough, item payloads are modest over the network, and processing/writing is much heavier than reading. If the manager can read at most 5,000 items/s, adding workers with 30,000 items/s combined capacity will not raise read throughput to 30,000 items/s.
 
-## 8. Remote partitioning: chi phí điều phối theo partition
+## 8. Remote Partitioning: Per-Partition Coordination Overhead
 
-Trong **remote partitioning**, manager tạo partition và đưa yêu cầu thực thi tới worker JVM. Worker tự đọc phạm vi dữ liệu của mình theo StepExecution/ExecutionContext. Manager **không gửi toàn bộ item** qua broker như remote chunking.
+In **remote partitioning**, the manager creates partitions and sends execution requests to worker JVMs. Each worker reads its own data range using `StepExecution`/`ExecutionContext`. The manager **does not ship every item** through a broker as in remote chunking.
 
-Chi phí phối hợp thường gắn với:
+Coordination overhead typically involves:
 
-- Tạo/lưu StepExecution cho từng partition.
-- Dispatch yêu cầu và nhận/truy xuất kết quả.
-- Worker tải metadata, tạo bean @StepScope và quản lý transaction/checkpoint.
-- Quản lý worker chậm, bị lỗi hoặc không còn kết nối.
-- JobRepository dùng chung theo kiến trúc triển khai.
-- Phiên bản message, serializer/context và danh tính step.
+- Creating/persisting a `StepExecution` for each partition.
+- Dispatching requests and receiving/polling results.
+- Workers loading metadata, instantiating `@StepScope` beans, and managing transactions/checkpoints.
+- Handling slow, failed, or disconnected workers.
+- Accessing a shared `JobRepository` per deployment architecture.
+- Aligning message versions, context serializers, and step identities.
 
-Chi phí truyền dữ liệu **trên kênh điều phối** thường nhỏ hơn remote chunking nếu chỉ gửi định danh/mô tả phần việc. Nhưng **tổng tải DB nguồn** có thể lớn hơn do mỗi worker tự mở kết nối và thực thi query.
+Data transfer over **the coordination channel** is usually much smaller than in remote chunking since only work descriptors/IDs are sent. However, **total load on the source DB** can be higher because every worker opens connections and runs queries.
 
-### Local và remote partitioning khác ở đâu?
+### How Local and Remote Partitioning Differ
 
-| Tiêu chí | Local partitioning | Remote partitioning |
+| Criterion | Local Partitioning | Remote Partitioning |
 | --- | --- | --- |
-| Worker thực thi | Thread trong cùng JVM | JVM/process riêng |
-| Giao việc | PartitionHandler và TaskExecutor nội bộ | PartitionHandler/cơ chế điều phối từ xa |
-| Dữ liệu truyền trên mạng để giao việc | Thường không cần | Có yêu cầu/response hoặc metadata theo giao thức |
-| Metadata | Các worker StepExecution | Các worker StepExecution, cần chia sẻ/đồng bộ đúng giữa process |
-| Khi worker ngừng | Lỗi thread/step; JVM chết ảnh hưởng toàn bộ process | Một JVM có thể chết riêng; cần timeout và phục hồi |
-| Scale tài nguyên | CPU/heap trong một host/JVM | Có thể trải ra nhiều host |
-| Chi phí đặc trưng | Scheduling, shared pool, metadata | Thêm network, worker lifecycle, triển khai và metadata |
+| Worker execution | Threads inside the same JVM | Separate JVMs/processes |
+| Work dispatch | Internal `PartitionHandler` and `TaskExecutor` | Remote `PartitionHandler`/coordination mechanism |
+| Network dispatch traffic | Usually none | Requests/responses or protocol metadata |
+| Metadata | Worker `StepExecution`s | Worker `StepExecution`s, shared/synchronized across processes |
+| Worker failure | Thread/step error; JVM crash affects whole process | Single JVM can die; needs timeouts and recovery |
+| Resource scaling | CPU/heap within one host/JVM | Can span multiple hosts |
+| Typical overhead | Scheduling, shared pools, metadata | Adds network, worker lifecycle, deployment, and metadata load |
 
-**Điểm dễ nhầm:** remote partitioning **không** làm một database nguồn tự nhanh hơn. Nếu 12 worker cùng query một bảng chưa được index phù hợp, DB có thể bão hòa, và tổng job còn chậm hơn local partitioning với bốn thread.
+**Common misconception:** remote partitioning **does not** magically speed up a source database. If 12 workers simultaneously query an unindexed table, the DB can saturate and the job may run slower than local partitioning with four threads.
 
-## 9. Kích thước phần việc: quá nhỏ và quá lớn đều có giá
+## 9. Work Unit Size: Too Small and Too Large Both Carry a Price
 
-Kích thước chunk hoặc partition quyết định tỷ lệ giữa **công việc hữu ích** và **chi phí cấp phát/điều phối**.
+Chunk or partition size determines the ratio between **useful work** and **allocation/coordination overhead**.
 
-Giả sử một worker lặp lại các phần việc, mỗi phần cần \(t_{\mathrm{work}}\) giây xử lý và \(t_{\mathrm{coord}}\) giây phối hợp nằm trên đường thực thi của worker. Tỷ lệ chi phí trong mô hình đơn giản:
+Suppose a worker executes repeated slices, each taking \(t_{\mathrm{work}}\) seconds of processing and \(t_{\mathrm{coord}}\) seconds of coordination on the worker's critical path. The overhead fraction in this simple model is:
 
 \[
 f_{\mathrm{coord}} =
 \frac{t_{\mathrm{coord}}}{t_{\mathrm{work}}+t_{\mathrm{coord}}}
 \]
 
-Ví dụ giả định chi phí phối hợp cho một phần việc là **0,5 giây**:
+Hypothetical example assuming **0.5 seconds** of coordination overhead per work slice:
 
-| Thời gian xử lý hữu ích/phần | Phối hợp/phần | Tỷ lệ phối hợp |
+| Useful Work / Slice | Coordination / Slice | Overhead Ratio |
 | ---: | ---: | ---: |
-| 0,1 giây | 0,5 giây | 83,3% |
-| 1 giây | 0,5 giây | 33,3% |
-| 5 giây | 0,5 giây | 9,1% |
-| 30 giây | 0,5 giây | 1,6% |
+| 0.1 seconds | 0.5 seconds | 83.3% |
+| 1 second | 0.5 seconds | 33.3% |
+| 5 seconds | 0.5 seconds | 9.1% |
+| 30 seconds | 0.5 seconds | 1.6% |
 
-Số liệu chỉ minh họa, không phải chi phí mặc định của Spring Batch. Trên nhiều worker, một số thao tác có thể chồng lấn nên không được lấy tổng overhead mọi phần việc làm **wall-clock overhead** chính xác.
+These numbers are purely illustrative, not default Spring Batch costs. Across multiple workers, operations overlap, so never sum per-slice overheads to compute exact **wall-clock overhead**.
 
-Nếu partition quá nhỏ, hệ thống tốn nhiều lần tạo reader, giao việc, cập nhật StepExecution và kết thúc partition. Nếu quá lớn, worker chậm có thể giữ toàn job; rollback và restart mất nhiều công, khó cân bằng tải.
+If partitions are too small, the system spends excessive time creating readers, dispatching work, updating `StepExecution`s, and finalizing partitions. If partitions are too large, a slow worker stalls the entire job; rollbacks and restarts become costly, and load balancing suffers.
 
-### Quy tắc chọn kích thước
+### Sizing Guidelines
 
-- Thời gian thực thi mỗi partition nên đủ lớn để amortize chi phí dispatch/khởi tạo.
-- Số partition có thể **lớn hơn số worker** để worker rảnh xử lý phần tiếp theo và giảm lệch tải.
-- Không để quá nhiều partition nhỏ làm metadata/broker trở thành bottleneck.
-- Chunk size bên trong worker cần được tune riêng với partition size: một partition có thể chứa hàng nghìn chunk.
-- Cân nhắc độ dài tối đa chấp nhận được khi một partition thất bại và phải chạy lại.
+- Each partition's runtime should be large enough to amortize dispatch/initialization overhead.
+- Partition count can **exceed worker count** so idle workers pick up remaining slices and smooth out skew.
+- Avoid creating so many tiny partitions that metadata/`JobRepository` or the broker becomes a bottleneck.
+- Tune chunk size inside workers independently of partition size: a single partition can contain thousands of chunks.
+- Account for the maximum acceptable rework time if a partition fails and must rerun.
 
-Không có một tỷ lệ partition/worker hoặc một thời gian partition tối ưu cho mọi job. Cần đo thông lượng và độ phân tán thời gian xử lý từng partition.
+There is no universal partition-to-worker ratio or partition duration for all jobs. Measure throughput and per-partition execution time variance.
 
-## 10. Mất cân bằng tải và worker chậm nhất
+## 10. Load Imbalance and the Slowest Worker
 
-Trong thực tế, dữ liệu không phân bố đều. Một partition chứa 200.000 đơn hàng nhỏ, partition khác chứa 200.000 đơn hàng phải gọi dịch vụ tính thuế chậm; số record bằng nhau nhưng thời gian khác nhau.
+In practice, data is rarely uniform. One partition holds 200,000 tiny orders while another holds 200,000 orders requiring slow tax-service calls; record counts match while runtimes diverge.
 
-Với một đợt partition chạy song song, thời gian hoàn tất thường gần với **thời gian partition cuối cùng hoàn thành**, chứ không phải thời gian trung bình.
+For a batch of parallel partitions, completion time stays close to **when the last partition finishes**, not the average duration.
 
 ~~~mermaid
 flowchart TB
-    M[Manager giao bốn partition] --> A["Worker A: 2 đơn vị thời gian"]
-    M --> B["Worker B: 3 đơn vị thời gian"]
-    M --> C["Worker C: 2 đơn vị thời gian"]
-    M --> D["Worker D: 9 đơn vị thời gian"]
-    A --> J["Join chỉ hoàn tất ở mốc 9"]
+    M[Manager dispatches four partitions] --> A["Worker A: 2 time units"]
+    M --> B["Worker B: 3 time units"]
+    M --> C["Worker C: 2 time units"]
+    M --> D["Worker D: 9 time units"]
+    A --> J["Join completes only at time 9"]
     B --> J
     C --> J
     D --> J
 ~~~
 
-Sơ đồ thể hiện ba worker hoàn tất sớm và một worker giữ toàn bộ nhóm tới đơn vị thời gian 9 (thời gian mang tính minh họa). Đơn giản thêm worker có thể không cứu được trường hợp partition lớn không thể chia tiếp.
+The diagram shows three workers finishing early while one worker holds the whole group until time unit 9 (illustrative units). Simply adding workers cannot fix a single oversized partition that cannot be split further.
 
-### Cách hạn chế straggler
+### Ways to Mitigate Stragglers
 
-- Chia thành **nhiều partition vừa phải hơn số worker** để tạo cơ hội cân bằng động.
-- Chọn partition key dựa trên lượng record hoặc chi phí xử lý, không chỉ chia đều khoảng ID.
-- Theo dõi read/write count và thời gian theo từng partition.
-- Chia riêng tenant hoặc file có tải bất thường.
-- Với workload có phụ thuộc đặc biệt, xác định phần nào không thể chạy song song mà không phá vỡ thứ tự/tính nhất quán.
+- Split into **moderately more partitions than workers** to enable dynamic load balancing.
+- Choose partition keys based on record count or processing cost, not merely uniform ID spans.
+- Track read/write counts and durations per partition.
+- Isolate tenants or files with abnormal load.
+- For workloads with special ordering dependencies, identify which parts cannot run in parallel without breaking ordering/consistency.
 
-Cần phân biệt **worker chậm do dữ liệu nặng** với **worker chậm do hạ tầng** như CPU throttling, GC, disk hay connection wait. Chẩn đoán sai có thể dẫn tới chia thêm partition nhưng vẫn không giải quyết điểm nghẽn.
+Distinguish **workers slowed by heavy data** from **workers slowed by infrastructure** such as CPU throttling, GC, disk, or connection waits. Misdiagnosing the cause can lead to adding more partitions without relieving the real bottleneck.
 
-## 11. JobRepository và connection pool là tài nguyên chung
+## 11. `JobRepository` and Connection Pools Are Shared Resources
 
-Nhiều worker không chỉ đọc/ghi dữ liệu nghiệp vụ. Chúng còn cần metadata của Spring Batch để theo dõi trạng thái và restart. Trong remote partitioning, các thành phần liên quan thường phải dùng repository bền vững và truy cập nhất quán StepExecution.
+Multiple workers do more than read/write business data. They also update Spring Batch metadata for state tracking and restarts. In remote partitioning, participating components typically rely on a persistent repository with consistent `StepExecution` access.
 
-### Vì sao metadata store có thể thành bottleneck?
+### Why Can the Metadata Store Become a Bottleneck?
 
-Mỗi partition và chunk có thể phát sinh cập nhật metadata/checkpoint theo vòng đời do framework quản lý. Khi tăng số partition, số worker và tần suất commit, tổng tải lên JobRepository cũng tăng. Chi phí gồm:
+Each partition and chunk triggers lifecycle-managed metadata/checkpoint updates. As partition counts, worker counts, and commit frequencies climb, total load on `JobRepository` rises too. Costs include:
 
-- Thời gian tạo, cập nhật StepExecution và ExecutionContext.
-- Connection acquisition, transaction của metadata và I/O.
-- Tranh chấp cập nhật trạng thái hoặc phiên bản metadata.
-- Chi phí serialize trạng thái; context quá lớn hoặc chứa đối tượng phức tạp làm vấn đề nặng thêm.
-- Thời gian manager tổng hợp trạng thái nhiều worker.
+- Creating and updating `StepExecution` and `ExecutionContext`.
+- Metadata connection acquisition, transactions, and I/O.
+- Contention when updating status or metadata versions.
+- State serialization cost; oversized contexts or complex objects worsen this load.
+- Manager time spent aggregating statuses from many workers.
 
-Điều này **không có nghĩa** mỗi item đều được ghi riêng xuống JobRepository. Tần suất thực tế phụ thuộc chunk, transaction, reader state, phiên bản Spring Batch và cấu hình repository.
+This **does not mean** every single item is written individually to `JobRepository`. Actual frequency depends on chunk size, transactions, reader state, Spring Batch version, and repository settings.
 
-**Nguyên tắc:** ExecutionContext giữ thông tin điều khiển nhỏ và state checkpoint cần thiết. Không lưu toàn bộ hàng triệu item vào context để truyền dữ liệu cho worker.
+**Rule of thumb:** keep `ExecutionContext` limited to small control parameters and necessary checkpoint state. Never store millions of items inside the context to pass data to workers.
 
-### Tính tổng connection pool
+### Calculating Total Connection Pools
 
-Ví dụ manager và 6 worker JVM, mỗi worker cấu hình pool tối đa 12 kết nối, manager tối đa 8 kết nối:
+Suppose a manager and 6 worker JVMs exist, each worker configured with a max pool of 12 connections and the manager with 8:
 
 \[
 6\times12+8=80\ \mathrm{connections}
 \]
 
-Đây là **tổng hạn mức cấu hình**, không phải số kết nối đang sử dụng thực tế. DB còn phục vụ ứng dụng khác, và một số thành phần có thể dùng pool khác nhau cho business DB/JobRepository. Khi giám sát, cần đo active/idle/waiting connections ở từng pool và giới hạn toàn database.
+This is the **combined configured ceiling**, not active open connections at all times. The DB also serves other apps, and components may use separate pools for business DB vs. `JobRepository`. When monitoring, measure active/idle/waiting connections per pool alongside database-wide limits.
 
-Nếu DB chỉ chịu được mức concurrency thấp hơn, tăng worker có thể làm thời gian chờ connection hoặc lock tăng, giảm throughput và làm retry nhiều hơn.
+If the DB supports lower concurrency, adding workers can raise connection or lock wait times, lower throughput, and increase retries.
 
-## 12. Backpressure: điều tiết khi producer nhanh hơn consumer
+## 12. Backpressure: Throttling When Producer Outpaces Consumer
 
-Giả sử manager tạo phần việc với tốc độ **4.000 item/s**, trong khi worker và DB đích chỉ xử lý được **3.000 item/s**. Nếu có queue trung gian cho phép tồn đọng, backlog tăng gần:
+Suppose the manager produces work at **4,000 items/s**, while workers and the target DB sustain only **3,000 items/s**. If an intermediate queue absorbs backlog, the queue grows roughly at:
 
 \[
-4.000-3.000=1.000\ \mathrm{item/s}
+4\,000-3\,000=1\,000\ \mathrm{items/s}
 \]
 
-Sau một phút, có thể còn **60.000 item** chờ nếu tốc độ giữ nguyên. Trong remote chunking, backlog có thể xuất hiện dưới dạng message/chunk chưa được xử lý; cần quy đổi số item/message khi xem queue depth.
+After one minute, **60,000 items** can be waiting if rates hold steady. In remote chunking, backlogs appear as unprocessed messages/chunks; convert between items and messages when reading queue depth.
 
-Nếu mỗi chunk chứa 200 item, chênh lệch tạo thành khoảng **5 chunk/s** bổ sung vào backlog theo giả định trên. Queue có capacity 500 chunk sẽ đầy sau khoảng **100 giây** nếu bắt đầu rỗng, không có thay đổi tốc độ và chỉ chênh lệch ấy là nguyên nhân tăng queue.
+If each chunk holds 200 items, the mismatch adds roughly **5 chunks/s** to the backlog under these assumptions. A queue with a 500-chunk capacity fills in about **100 seconds** starting from empty, assuming constant rates and no other drain.
 
-### Biện pháp backpressure
+### Backpressure Measures
 
-- Giới hạn số chunk hoặc partition được giao đồng thời (*inflight work*).
-- Giới hạn worker concurrency, thread pool và số transaction DB.
-- Dùng queue có giới hạn, xác định rõ hành vi khi full.
-- Điều tiết manager/producer khi broker lag hoặc write latency vượt ngưỡng.
-- Retry có backoff và giới hạn, tránh tạo retry storm.
-- Giám sát queue age và thời gian hoàn tất, không chỉ độ sâu hàng đợi.
+- Cap the number of concurrently dispatched chunks or partitions (*in-flight work*).
+- Bound worker concurrency, thread pools, and DB transactions.
+- Use bounded queues with explicit full-queue behavior.
+- Throttle the manager/producer when broker lag or write latency crosses thresholds.
+- Configure bounded retries with backoff to prevent retry storms.
+- Monitor queue age and completion time, not just queue depth.
 
-Trong chunk-oriented step đồng bộ không có queue trung gian vô hạn, vòng read/process/write thường tự tạo mức điều tiết; không nên áp mô hình backlog của broker lên mọi step mà không xét kiến trúc.
+In a synchronous chunk-oriented step without an unbounded queue, the read/process/write cycle naturally throttles; do not apply broker-backlog assumptions blindly to every step without checking the architecture.
 
-**Little's law** mô tả hệ thống ổn định:
+**Little's Law** describes a stable system:
 
 \[
 L=\lambda W
 \]
 
-Với \(L\) là số công việc trung bình trong hệ thống, \(\lambda\) là tốc độ hoàn tất trung bình và \(W\) là thời gian lưu lại trung bình. Nếu throughput là 200 request/s, thời gian mỗi request trung bình 0,1 giây, số request trung bình đang tồn tại khoảng **20**. Công thức giúp suy luận về concurrency cần thiết nhưng không bảo đảm hệ thống đích có thể phục vụ 200 request/s; khi quá tải, latency có thể tăng rất nhanh.
+where \(L\) is average work items in the system, \(\lambda\) is average completion rate, and \(W\) is average time in the system. If throughput is 200 requests/s and each request averages 0.1 seconds, average in-flight requests are roughly **20**. The formula helps reason about needed concurrency, yet does not guarantee the target can sustain 200 requests/s; under overload, latency can spike rapidly.
 
-## 13. Retry, restart và idempotency làm thay đổi chi phí phối hợp
+## 13. Retries, Restarts, and Idempotency Change Coordination Overhead
 
-Một hệ thống phân tán phải tính tới tình huống **worker hoàn thành công việc nhưng manager chưa biết**.
+A distributed system must account for **a worker finishing work without the manager knowing**.
 
-Ví dụ:
+Example sequence:
 
-1. Manager giao partition P3 cho worker.
-2. Worker đọc dữ liệu, ghi chunk và commit DB.
-3. Kết nối bị gián đoạn trước khi trạng thái/response hoàn tất tới manager.
-4. Manager hoặc cơ chế restart phát hiện phần việc chưa xác định kết quả.
-5. Phần việc có thể cần kiểm tra metadata và được thử lại theo chính sách.
+1. Manager dispatches partition P3 to a worker.
+2. Worker reads data, writes chunks, and commits to the DB.
+3. Network drops before completion status/response reaches the manager.
+4. Manager or restart mechanism detects an indeterminate work outcome.
+5. The slice may require metadata inspection and policy-driven retry.
 
-Nếu writer không idempotent, phần dữ liệu đã commit có thể được ghi trùng. Metadata và ack có vai trò quan trọng nhưng không tự biến một giao dịch DB và một message xác nhận thành một giao dịch nguyên tử.
+If the writer is not idempotent, already-committed data can be written twice. Metadata and acks are essential, yet they do not turn a DB transaction and an ack message into a single atomic transaction.
 
-### Chi phí của retry
+### The Cost of Retries
 
-Retry làm tăng:
+Retries increase:
 
-- Số lần đọc/ghi và giao dịch.
-- Lượng CPU, network và broker traffic.
-- Thời gian giữ tài nguyên và contention với worker khác.
-- Số bước điều tra lỗi và đối soát.
-- Thời gian hoàn thành tới trạng thái cuối cùng.
+- Read/write operations and transactions.
+- CPU, network, and broker traffic.
+- Resource hold times and contention with other workers.
+- Error investigation and reconciliation steps.
+- Time to reach a final terminal state.
 
-Một mô hình benchmark chỉ đo lần chạy **không lỗi** sẽ bỏ qua chi phí này. Chỉ cần vài partition lớn phải chạy lại cũng có thể xóa hết lợi ích tăng tốc thu được nhờ thêm worker.
+Benchmarking only **error-free** runs misses this cost. Just a few large partitions needing re-execution can wipe out all speedup gained from extra workers.
 
-### Thiết kế để phục hồi an toàn
+### Designing for Safe Recovery
 
-- Dùng unique business key hoặc upsert có ngữ nghĩa đúng khi phù hợp.
-- Dùng idempotency key với API ngoài nếu được hỗ trợ.
-- Với side effect qua DB và message, cân nhắc transactional outbox hoặc cơ chế phối hợp phù hợp.
-- Cố định high-watermark/snapshot và ranh giới partition qua restart.
-- Đảm bảo ItemReader/ItemWriter/ItemStream xử lý checkpoint đúng.
-- Phân loại lỗi retryable và non-retryable, có giới hạn/backoff.
-- Theo dõi StepExecution ID, partition name, attempt và kết quả đối soát.
+- Use unique business keys or semantically correct upserts where appropriate.
+- Pass idempotency keys to external APIs if supported.
+- For combined DB and messaging side effects, consider transactional outboxes or proper coordination patterns.
+- Lock high-watermarks/snapshots and partition boundaries across restarts.
+- Ensure `ItemReader`/`ItemWriter`/`ItemStream` handle checkpoints properly.
+- Separate retryable errors from non-retryable ones, with caps and backoff.
+- Track `StepExecution` ID, partition name, attempt count, and reconciliation results.
 
-**Chỉ số cần quan sát:** số lượt retry, rollback, phần việc chạy lại, thời gian phục hồi và số business key cuối kỳ; không chỉ throughput khi job báo COMPLETED.
+**Key metrics to watch:** retry counts, rollbacks, reprocessed work, recovery duration, and final unique business keys—not merely throughput when a job reports `COMPLETED`.
 
-## 14. Đo chi phí phối hợp như thế nào?
+## 14. How to Measure Coordination Overhead
 
-Đừng tạo một metric chung “coordination time” rồi phỏng đoán. Nên đo những mốc có thể kiểm chứng:
+Do not invent a single vague “coordination time” metric and guess. Measure concrete, verifiable checkpoints:
 
-| Mốc / metric | Câu hỏi giải đáp |
+| Checkpoint / Metric | Question Answered |
 | --- | --- |
-| **Partition creation duration** | Manager mất bao lâu để chốt phạm vi và tạo partition? |
-| **Dispatch latency** | Từ lúc yêu cầu sẵn sàng tới khi worker nhận việc mất bao lâu? |
-| **Worker startup latency** | Worker mất bao lâu để tải StepExecution, tạo bean và bắt đầu đọc? |
-| **Queue age / broker lag** | Công việc nằm chờ bao lâu vì thiếu worker hoặc nghẽn broker? |
-| **Chunk duration** | Một chunk hoàn tất read/process/write/commit mất bao lâu? |
-| **Read/write throughput** | Có tăng công việc hữu ích không hay chỉ tăng số request? |
-| **JobRepository latency** | Metadata load/save/update có chậm khi nhiều partition? |
-| **Connection wait/lock wait** | Worker chậm vì DB dùng chung hay vì tính toán? |
-| **Partition elapsed time** | Có một vài straggler giữ job ở điểm join không? |
-| **Retry/rollback rate** | Phối hợp và contention có gây thêm lỗi không? |
-| **End-to-end job time** | Toàn bộ thay đổi có thực sự rút ngắn thời gian hoàn thành? |
+| **Partition creation duration** | How long does the manager take to lock ranges and generate partitions? |
+| **Dispatch latency** | How long from request readiness until a worker picks up the work? |
+| **Worker startup latency** | How long does a worker take to load `StepExecution`, create beans, and start reading? |
+| **Queue age / broker lag** | How long does work wait due to missing workers or broker congestion? |
+| **Chunk duration** | How long does one chunk take across read/process/write/commit? |
+| **Read/write throughput** | Is useful work increasing, or only request volume? |
+| **`JobRepository` latency** | Do metadata loads/saves/updates slow down under many partitions? |
+| **Connection wait / lock wait** | Are workers slowed by shared DB access or computation? |
+| **Partition elapsed time** | Are a few stragglers stalling the job at the join point? |
+| **Retry/rollback rate** | Are coordination and contention causing extra failures? |
+| **End-to-end job time** | Did the entire change actually shorten total completion time? |
 
-### Định danh để nối sự kiện
+### Identifiers for Correlating Events
 
-Log/trace nên có thông tin:
+Logs/traces should include fields like:
 
 ~~~text
 jobExecutionId=5812
@@ -538,208 +538,208 @@ rollbackCount=0
 status=COMPLETED
 ~~~
 
-Các giá trị trên là ví dụ. Nên thống nhất correlation ID qua manager và worker, hạn chế ghi dữ liệu nhạy cảm và kiểm soát cardinality của nhãn metric (không đưa mọi ID động làm label có số giá trị không giới hạn).
+These values are examples. Align correlation IDs across manager and workers, avoid logging sensitive data, and control metric label cardinality (do not put unbounded dynamic IDs into metric labels).
 
-### Phân tích trước và sau khi thêm worker
+### Before-and-After Analysis When Adding Workers
 
-Một phép so sánh nên giữ nguyên dataset, code, DB/index, chunk size và cấu hình pool. Thay số worker từ 2 lên 4 rồi quan sát:
+Keep dataset, code, DB/indexes, chunk size, and pool config constant. Scale workers from 2 to 4 and inspect:
 
-- Tổng throughput tăng bao nhiêu?
-- Dispatch latency/queue age có tăng không?
-- p95/p99 thời gian chunk và connection wait thay đổi thế nào?
-- Thời gian partition cuối hoàn tất giảm hay đứng yên?
-- Số retry/rollback tăng không?
-- Chi phí CPU/RAM/broker và tài nguyên DB có chấp nhận được không?
+- How much did total throughput increase?
+- Did dispatch latency or queue age rise?
+- How did p95/p99 chunk duration and connection waits change?
+- Did the last partition's finish time drop or stay flat?
+- Did retries/rollbacks climb?
+- Are CPU/RAM/broker and DB resource costs acceptable?
 
-Đo **tổng elapsed time** là quan trọng nhất; metric chi tiết giải thích vì sao nó thay đổi.
+Measuring **total elapsed time** matters most; detailed metrics explain why it changed.
 
-## 15. Benchmark điểm bão hòa của số worker
+## 15. Benchmarking the Worker Saturation Point
 
-Bảng dưới đây là **số liệu giả định** cho cùng một tập input và cùng nghiệp vụ. Mục đích là minh họa cách đọc dấu hiệu chi phí phối hợp tăng.
+The table below shows **hypothetical numbers** for the same input dataset and business logic, illustrating how rising coordination overhead appears:
 
-| Worker | Write throughput | p95 dispatch latency | DB connection wait | Speedup theo throughput |
+| Workers | Write Throughput | p95 Dispatch Latency | DB Connection Wait | Speedup by Throughput |
 | ---: | ---: | ---: | ---: | ---: |
-| 1 | 1.500 item/s | 1 ms | Thấp | 1,00× |
-| 2 | 2.700 item/s | 2 ms | Thấp | 1,80× |
-| 4 | 4.200 item/s | 8 ms | Trung bình | 2,80× |
-| 8 | 4.700 item/s | 35 ms | Cao | 3,13× |
-| 16 | 4.100 item/s | 120 ms | Rất cao | 2,73× |
+| 1 | 1,500 items/s | 1 ms | Low | 1.00× |
+| 2 | 2,700 items/s | 2 ms | Low | 1.80× |
+| 4 | 4,200 items/s | 8 ms | Medium | 2.80× |
+| 8 | 4,700 items/s | 35 ms | High | 3.13× |
+| 16 | 4,100 items/s | 120 ms | Very high | 2.73× |
 
-Giá trị **speedup theo throughput** chỉ so sánh có ý nghĩa khi cùng kiểu dữ liệu, số lượng và định nghĩa item. Với tám worker, hiệu suất tham khảo khoảng \(3{,}13/8\approx39\%\). Thêm từ 8 lên 16 worker làm throughput **giảm**, đồng thời dispatch và connection wait tăng.
+**Speedup by throughput** is only meaningful when data shape, volume, and item definitions match. At eight workers, reference efficiency is roughly \(3.13/8\approx39\%\). Scaling from 8 to 16 workers causes throughput to **drop**, while dispatch latency and connection waits climb.
 
-Các khả năng cần điều tra:
+Hypotheses to investigate:
 
-- DB đã sát giới hạn connection/CPU/lock.
-- Manager hoặc broker không cấp việc nhanh hơn.
-- Metadata update trở thành phần đáng kể.
-- Partition quá nhỏ hoặc có straggler.
-- Retry/timeouts gây thêm công việc không hữu ích.
+- The DB is near its connection/CPU/lock limit.
+- Manager or broker cannot dispatch work any faster.
+- Metadata updates have become significant.
+- Partitions are too small or stragglers exist.
+- Retries/timeouts are generating wasted rework.
 
-Kết luận thực nghiệm phải dựa trên metric đủ chi tiết; từ một bảng như trên chưa thể biết chắc thủ phạm là DB hay broker. Nhưng có thể nói rằng **16 worker không đem lại lợi ích throughput trong giả định ấy**.
+Experimental conclusions require granular metrics; a single summary table cannot prove whether the culprit is the DB or the broker. Yet it clearly shows **16 workers deliver no throughput benefit under those assumptions**.
 
-### Một quy trình benchmark có kiểm soát
+### A Controlled Benchmarking Workflow
 
-1. Chốt dữ liệu đầu vào, business key và cách đối soát output.
-2. Đo baseline một worker; tối ưu query, index, writer và commit interval trước.
-3. Tăng worker theo nấc 1 → 2 → 4 → 8 khi tài nguyên cho phép.
-4. Giữ chunk size và số partition hợp lý, thay **một biến tại một thời điểm**.
-5. Ghi metric ứng dụng, JobRepository, DB, broker và hệ thống ngoài.
-6. Thử kill worker giữa chunk, timeout và restart để đo chi phí phục hồi.
-7. Chọn vùng đạt SLA với dự phòng tài nguyên, ít rollback và dễ vận hành.
+1. Lock input data, business keys, and output reconciliation method.
+2. Measure a single-worker baseline; optimize queries, indexes, writer, and commit interval first.
+3. Scale workers in steps 1 → 2 → 4 → 8 as resources allow.
+4. Keep chunk size and partition count sensible, changing **one variable at a time**.
+5. Collect application, `JobRepository`, DB, broker, and external-system metrics.
+6. Test worker kills mid-chunk, timeouts, and restarts to measure recovery cost.
+7. Pick an operating point meeting the SLA with resource headroom, minimal rollbacks, and clean operability.
 
-## 16. Tình huống thực tế: 12 triệu đơn hàng trong 20 phút
+## 16. Real-World Scenario: 12 Million Orders in 20 Minutes
 
-Một doanh nghiệp muốn xử lý **12.000.000 đơn hàng** trong 20 phút sau khi đóng cửa sổ dữ liệu. Mức throughput đầu vào trung bình tối thiểu:
+An enterprise needs to process **12,000,000 orders** within 20 minutes after data cutoff. Minimum average input throughput:
 
 \[
 R_{\mathrm{required}} =
-\frac{12.000.000}{20\times60}
-=10.000\ \mathrm{item/s}
+\frac{12\,000\,000}{20\times60}
+=10\,000\ \mathrm{items/s}
 \]
 
-Để có dư địa cho khởi tạo, retry và bước tổng hợp, cần năng lực cao hơn mức lý tưởng này.
+To leave headroom for startup, retries, and aggregation steps, target capacity must exceed this ideal minimum.
 
-### Giai đoạn 1 — Đo giới hạn nguồn/đích
+### Phase 1 — Measure Source/Destination Limits
 
-Giả sử benchmark cho kết quả:
+Suppose benchmarking yields:
 
-| Thành phần | Năng lực đo được |
+| Component | Measured Capacity |
 | --- | ---: |
-| DB nguồn đọc qua nhiều range ID | 15.000 item/s |
-| Mỗi worker JVM xử lý nghiệp vụ | 2.500 item/s |
-| DB đích ghi với cấu hình ban đầu | 9.000 item/s |
-| DB đích sau khi tối ưu batch write | 12.500 item/s |
+| Source DB read via multiple ID ranges | 15,000 items/s |
+| Business processing per worker JVM | 2,500 items/s |
+| Target DB write with initial configuration | 9,000 items/s |
+| Target DB after batch-write optimization | 12,500 items/s |
 
-Các số liệu là **giả định**, không phải benchmark thực tế của Spring Batch. Nếu một input tạo một output, với 6 worker năng lực xử lý lý thuyết là **15.000 item/s**. Khi DB đích mới chỉ ghi 9.000 item/s, trần toàn pipeline theo mô hình không vượt 9.000 item/s; tăng worker chưa thể đáp ứng SLA.
+All figures are **hypothetical**, not an actual Spring Batch benchmark. Assuming 1:1 input-to-output, 6 workers provide **15,000 items/s** theoretical processing capacity. While the target DB writes only 9,000 items/s, the model's pipeline ceiling cannot exceed 9,000 items/s; adding workers cannot meet the SLA yet.
 
-### Giai đoạn 2 — Tối ưu đích rồi chọn remote partitioning
+### Phase 2 — Optimize Target, Then Pick Remote Partitioning
 
-Sau khi tối ưu batch write và query/index phù hợp, đích đạt 12.500 item/s. Khi đó cận trên lý tưởng:
+After optimizing batch writes and queries/indexes, the target reaches 12,500 items/s. The ideal upper bound becomes:
 
 \[
 R_{\mathrm{job}}
-\leq\min(15.000,\ 6\times2.500,\ 12.500)
-=12.500\ \mathrm{item/s}
+\leq\min(15\,000,\ 6\times2\,500,\ 12\,500)
+=12\,500\ \mathrm{items/s}
 \]
 
-Thời gian lý tưởng để xử lý 12 triệu item:
+Ideal time to process 12 million items:
 
 \[
 T_{\mathrm{ideal}}\geq
-12.000.000/12.500 = 960\ \mathrm{giây}
-=16\ \mathrm{phút}
+12\,000\,000/12\,500 = 960\ \mathrm{seconds}
+=16\ \mathrm{minutes}
 \]
 
-Còn khoảng 4 phút trước SLA để gánh overhead, tải dao động và lỗi. Chia khoảng 120 partition, trung bình 100.000 item/partition, cho 6 worker có thể là một điểm bắt đầu benchmark nếu dữ liệu phân bố đủ đều.
+That leaves roughly 4 minutes before the SLA to absorb overhead, load swings, and failures. Splitting into around 120 partitions—averaging 100,000 items/partition—across 6 workers is a reasonable benchmark starting point if data distribution is fairly even.
 
-**Vì sao remote partitioning?** Mỗi worker tự đọc range ID nên manager chỉ gửi yêu cầu phân công; phù hợp khi nguồn hỗ trợ nhiều reader và một JVM không đủ CPU. Tuy nhiên cần kiểm tra nguồn chịu được tổng 6 worker và các partition không tạo full scan.
+**Why remote partitioning?** Each worker reads its own ID range, so the manager only sends assignments; this fits when the source supports multiple concurrent readers and one JVM lacks CPU. Still, verify the source tolerates 6 concurrent workers and partitions do not trigger full scans.
 
-### Giai đoạn 3 — Đo chi phí phối hợp
+### Phase 3 — Measure Coordination Overhead
 
-Giả sử tổng thời gian hữu ích gần trần là 16 phút, còn dispatch/startup, straggler và contention đưa thời gian đo thực tế lên **18 phút**. Đây là giả định minh họa; phần chênh 2 phút phải được truy dấu trước khi quy cho riêng coordination.
+Suppose useful execution hits near the 16-minute ceiling, while dispatch/startup, stragglers, and contention push actual measured time to **18 minutes**. This is an illustrative assumption; trace that 2-minute gap before blaming coordination alone.
 
-Nếu tăng từ 6 lên 12 worker nhưng DB đích vẫn tối đa 12.500 item/s, phần xử lý worker dư thừa chỉ làm tăng khả năng tranh chấp. Cách có ích hơn có thể là cân bằng partition, giảm metadata overhead hoặc tiếp tục tối ưu đích.
+Scaling from 6 to 12 workers while the target DB still caps at 12,500 items/s leaves extra workers merely raising contention. Better levers may be balancing partitions, cutting metadata overhead, or optimizing the target further.
 
-### Giai đoạn 4 — Kiểm tra phục hồi
+### Phase 4 — Verify Recovery
 
-Kill một worker khi xử lý, sau đó restart partition chưa hoàn tất. Kiểm tra rằng:
+Kill a worker mid-processing, then restart incomplete partitions. Verify that:
 
-- Không bỏ sót hoặc ghi trùng business key.
-- Ranh giới partition và high-watermark không bị thay đổi.
-- Metadata StepExecution phản ánh đúng trạng thái.
-- Tổng thời gian phục hồi có thể được dự báo và đáp ứng SLA vận hành.
-- Queue/DB connection trở lại ổn định, không tạo retry storm.
+- No business keys are missed or duplicated.
+- Partition bounds and high-watermarks remain unchanged.
+- `StepExecution` metadata reflects true state.
+- Total recovery time is predictable and fits operational SLAs.
+- Queues/DB connections stabilize cleanly without triggering a retry storm.
 
-Trường hợp này minh họa rằng **chi phí phối hợp là biến phải đo cùng với giới hạn dữ liệu và CPU**. Giá trị của multi-process nằm ở khả năng hoàn thành đúng, ổn định trong thời hạn, không phải số worker lớn nhất.
+This scenario shows that **coordination overhead is a variable to measure alongside data and CPU limits**. The value of multi-process lies in reliable, accurate completion within deadlines—not maximizing worker count.
 
-## 17. Chọn mô hình theo mức chi phí chấp nhận được
+## 17. Choosing a Model Based on Acceptable Overhead
 
-| Nhu cầu/bottleneck | Mô hình nên xem xét | Chi phí phối hợp cần kiểm tra |
+| Need / Bottleneck | Model to Consider | Coordination Overhead to Check |
 | --- | --- | --- |
-| Một step có chunk độc lập, JVM còn dư, component an toàn luồng | Multi-threaded step | State dùng chung, scheduling, connection, checkpoint |
-| Các nhánh nghiệp vụ riêng biệt | Parallel steps | Dependency, điểm join, flow chậm nhất |
-| Một dataset chia được theo ID/file/tenant, một JVM đủ CPU | Local partitioning | Partitioner, StepExecution, lệch tải |
-| Manager đọc nhanh, process/write nặng, payload item vừa phải | Remote chunking | Serialization, broker, request/reply, queue, idempotency |
-| Một JVM thiếu CPU/RAM, worker tự đọc range độc lập | Remote partitioning | Dispatch, metadata dùng chung, worker lifecycle, DB contention |
-| DB/API nguồn hoặc đích đã bão hòa | Tối ưu đọc/ghi trước khi tăng worker | Query/index, batching, lock, quota, pool |
+| One step with independent chunks, spare JVM capacity, thread-safe components | Multi-threaded step | Shared state, scheduling, connections, checkpoints |
+| Separate business branches | Parallel steps | Dependencies, join points, slowest flow |
+| Dataset splittable by ID/file/tenant, single JVM has enough CPU | Local partitioning | `Partitioner`, `StepExecution`s, load skew |
+| Manager reads fast, process/write is heavy, moderate item payloads | Remote chunking | Serialization, broker, request/reply, queues, idempotency |
+| Single JVM lacks CPU/RAM, workers read independent ranges | Remote partitioning | Dispatch, shared metadata, worker lifecycle, DB contention |
+| Source or target DB/API is already saturated | Optimize reads/writes before adding workers | Queries/indexes, batching, locks, quotas, pools |
 
-**Các quyết định thực tế:**
+**Practical guidelines:**
 
-- Nếu worker đa số chờ DB, tăng số worker chưa chắc hữu ích.
-- Nếu manager/broker chậm khi giao nhiều chunk nhỏ, tăng kích thước phần việc trong giới hạn payload/retry có thể giúp.
-- Nếu worker cuối kéo dài job, cân bằng partition có thể hiệu quả hơn nhân thêm process.
-- Nếu rollback tăng theo concurrency, kiểm tra transaction, lock và idempotency trước.
-- Nếu JobRepository trở thành nút thắt, giảm số partition quá nhỏ và đánh giá hạ tầng metadata.
-- Nếu SLA đã đạt ổn định, cân nhắc chi phí vận hành trước khi thêm độ phức tạp phân tán.
+- If workers mostly wait on the DB, adding workers rarely helps.
+- If the manager/broker struggles dispatching many tiny chunks, increase slice size within payload/retry limits.
+- If a tail worker delays the job, rebalancing partitions often beats spawning more processes.
+- If rollbacks rise with concurrency, inspect transactions, locks, and idempotency first.
+- If `JobRepository` becomes the bottleneck, reduce tiny partitions and evaluate metadata store capacity.
+- If the SLA is already met stably, weigh operational cost before adding distributed complexity.
 
-## 18. Những nhầm lẫn thường gặp
+## 18. Common Misconceptions
 
-| Nhận định | Điều cần hiểu |
+| Claim | What to Understand |
 | --- | --- |
-| “Tăng worker từ 4 lên 8 sẽ nhanh gấp đôi.” | Phần tuần tự, coordination và tài nguyên chung giới hạn speedup. |
-| “Không qua mạng thì không có chi phí phối hợp.” | Thread scheduling, lock, transaction, StepExecution và join vẫn có chi phí. |
-| “Remote partitioning luôn ít overhead hơn remote chunking.” | Khác biệt phụ thuộc số partition, tải DB, broker, metadata và kích thước item. |
-| “Chia càng nhiều partition càng cân bằng tốt.” | Quá nhiều partition rất nhỏ làm tăng khởi tạo, dispatch và metadata. |
-| “Partition bằng số ID thì chắc có tải bằng nhau.” | Dữ liệu có khoảng trống hoặc item nặng nhẹ khác nhau. |
-| “Queue dài cho thấy hệ thống tận dụng worker tốt.” | Backlog lớn có thể chỉ là producer vượt consumer và latency tăng. |
-| “Đã ack message thì chắc chắn ghi đúng một lần.” | Ack có thể không atomic với commit DB; vẫn cần idempotency. |
-| “TaskExecutor biến job thành multi-process.” | Thread trong cùng JVM vẫn là single-process. |
-| “JobRepository không ảnh hưởng hiệu năng vì chỉ giữ trạng thái.” | Metadata cũng cần I/O, connection, transaction và có trần throughput. |
-| “Worker chết chỉ việc chạy lại toàn bộ partition.” | Cần xét checkpoint, input ổn định, writer idempotent và side effect. |
-| “Thấy CPU rảnh thì nên thêm worker.” | Worker có thể đang chờ DB, mạng, lock hoặc rate limit. |
-| “Đo throughput happy path là đủ.” | Recovery time và tính đúng sau lỗi cũng là điều kiện của scaling. |
+| “Scaling from 4 to 8 workers will double speed.” | Sequential portions, coordination, and shared resources limit speedup. |
+| “No network means zero coordination overhead.” | Thread scheduling, locks, transactions, `StepExecution`s, and joins still incur overhead. |
+| “Remote partitioning always has less overhead than remote chunking.” | Differences depend on partition count, DB load, broker, metadata, and item size. |
+| “More partitions always yield better balance.” | Excessive tiny partitions inflate initialization, dispatch, and metadata overhead. |
+| “Equal ID ranges mean equal load.” | Datasets have ID gaps or items with widely varying processing costs. |
+| “Long queues prove workers are well utilized.” | Large backlogs may simply mean producer outpaces consumers and latency climbs. |
+| “Message acked means written exactly once.” | Ack may not be atomic with DB commit; idempotency is still required. |
+| “`TaskExecutor` makes the job multi-process.” | Threads inside one JVM remain single-process. |
+| “`JobRepository` never hurts performance since it only tracks state.” | Metadata also uses I/O, connections, and transactions and has a throughput ceiling. |
+| “If a worker dies, just rerun the whole partition.” | Checkpoints, stable input, idempotent writers, and external side effects must be handled. |
+| “Idle CPU means add more workers.” | Workers may be waiting on DB, network, locks, or rate limits. |
+| “Measuring happy-path throughput is enough.” | Recovery time and post-failure correctness are also requirements of scaling. |
 
-## 19. Checklist trước khi tăng số worker
+## 19. Checklist Before Increasing Worker Count
 
-- [ ] Có baseline tuần tự và bottleneck đã được đo.
-- [ ] Đã phân biệt CPU processing, coordination, DB wait và queue wait.
-- [ ] Component dùng chung được đánh giá thread safety.
-- [ ] Có ranh giới partition/input không chồng lấn, ổn định qua restart nếu chia dữ liệu.
-- [ ] Kích thước chunk/partition đủ để giảm overhead nhưng không quá lớn khi rollback.
-- [ ] Tổng connection pool và transaction đồng thời phù hợp database.
-- [ ] JobRepository chịu được số StepExecution và cập nhật checkpoint.
-- [ ] Nếu phân tán, broker, serialization, queue capacity và timeout được đo/giới hạn.
-- [ ] Có backpressure và retry/backoff để tránh producer hoặc retry làm nghẽn đích.
-- [ ] Có metric theo JobExecution ID, StepExecution ID, partition/chunk và worker.
-- [ ] Đo thời gian partition chậm nhất, không chỉ thời gian trung bình.
-- [ ] Đã thử kill worker, mất kết nối, rollback và restart.
-- [ ] Writer idempotent và có đối soát business key.
-- [ ] Scale được xác nhận bằng end-to-end elapsed time, SLA và chi phí tài nguyên.
+- [ ] Sequential baseline and bottleneck measured.
+- [ ] Separated CPU processing, coordination, DB wait, and queue wait times.
+- [ ] Shared components audited for thread safety.
+- [ ] Non-overlapping, restart-stable partition/input boundaries defined if splitting data.
+- [ ] Chunk/partition sizes large enough to amortize overhead without making rollbacks excessive.
+- [ ] Total connection pools and concurrent transactions fit database limits.
+- [ ] `JobRepository` handles the `StepExecution` count and checkpoint updates.
+- [ ] If distributed, broker, serialization, queue capacity, and timeouts measured/bounded.
+- [ ] Backpressure and retry/backoff in place so producers or retries do not overwhelm the target.
+- [ ] Metrics tagged by `JobExecution` ID, `StepExecution` ID, partition/chunk, and worker.
+- [ ] Slowest partition time measured, not only average duration.
+- [ ] Tested worker kills, disconnects, rollbacks, and restarts.
+- [ ] Idempotent writer and business-key reconciliation in place.
+- [ ] Scaling validated by end-to-end elapsed time, SLA, and resource cost.
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-Check Questions
 
-**1. Vì sao một job có 16 worker vẫn có thể chậm hơn tám worker?**
+**1. Why can a 16-worker job still run slower than an 8-worker job?**
 
-Vì có thể tăng DB connection wait, lock contention, metadata I/O, broker queue và retry. Khi tài nguyên chung bão hòa, thêm worker chỉ làm tăng hàng chờ và số transaction cạnh tranh.
+Because DB connection waits, lock contention, metadata I/O, broker queues, and retries can increase. Once shared resources saturate, extra workers only grow queues and competing transactions.
 
-**2. Khi remote chunking dùng chunk rất nhỏ, khoản coordination nào tăng?**
+**2. When remote chunking uses tiny chunks, which coordination costs rise?**
 
-Số request/response, serialization, broker operations và việc theo dõi chunk tăng. Chunk quá lớn lại tăng payload, memory và chi phí retry, nên cần tìm điểm cân bằng qua benchmark.
+Request/response counts, serialization, broker operations, and chunk tracking all increase. Oversized chunks inflate payloads, memory, and retry cost, so find a balance via benchmarking.
 
-**3. Với local partitioning, vì sao nhiều StepExecution được tạo dù chỉ có một JVM?**
+**3. In local partitioning, why are multiple `StepExecution`s created despite running in one JVM?**
 
-Mỗi partition là phần việc độc lập với ExecutionContext và trạng thái/checkpoint riêng. Số worker thread đồng thời không nhất thiết bằng tổng số partition.
+Each partition is an independent work slice with its own `ExecutionContext` and state/checkpoint. Concurrent worker threads do not have to equal total partition count.
 
-**4. Làm sao nhận biết straggler?**
+**4. How do you spot a straggler?**
 
-Ghi thời gian thực thi, số item và trạng thái theo partition. Nếu đa số partition đã hoàn thành nhưng một số ít vẫn chạy lâu, chúng có thể quyết định thời gian job; cần phân biệt do dữ liệu lệch hay hạ tầng chậm.
+Record execution time, item counts, and statuses per partition. When most partitions finish while a few keep running long after, those stragglers can govern job duration; distinguish skewed data from slow infrastructure.
 
-**5. Khi một worker commit thành công rồi mất xác nhận, vì sao retry có thể tạo dữ liệu sai?**
+**5. When a worker commits successfully and then loses acknowledgment, why can a retry corrupt data?**
 
-Nếu manager không biết chắc kết quả, phần việc có thể được thực hiện lại. Writer không idempotent có thể tạo bản ghi trùng hoặc cộng dồn hai lần; cần khóa nghiệp vụ, checkpoint và chính sách phục hồi đúng.
+If the manager cannot confirm completion, the work unit may be re-executed. A non-idempotent writer can insert duplicates or double-count totals; business keys, checkpoints, and proper recovery policies are needed.
 
-**6. Khi nguồn đọc chỉ phục vụ 8.000 item/s, có nên tăng số worker xử lý lên gấp ba?**
+**6. When the source reader serves at most 8,000 items/s, should you triple processing workers?**
 
-Chỉ có ích nếu chính phần xử lý là nút thắt trước đó. Nếu nguồn đã đạt trần 8.000 item/s thì tăng worker xử lý không tự nâng trần toàn pipeline.
+Only if processing itself was previously the bottleneck. If the source is already capped at 8,000 items/s, adding processing workers will not raise the pipeline ceiling.
 
-**7. Trong benchmark, nên đo thời gian trung bình của worker hay tổng elapsed time?**
+**7. In benchmarks, should you measure average worker time or total elapsed time?**
 
-Cần cả hai, nhưng tổng elapsed time quyết định SLA. Thời gian trung bình và phân bố p95/p99 theo partition giúp giải thích straggler, contention và chi phí phối hợp.
+Both are needed, yet total elapsed time governs the SLA. Averages and p95/p99 per-partition distributions help explain stragglers, contention, and coordination overhead.
 
-**8. Khi nào nên tăng số partition mà không tăng số worker?**
+**8. When should you increase partition count without increasing worker count?**
 
-Khi phân bố tải không đều và một số partition lớn kéo dài job, chia thành nhiều phần vừa phải có thể cho worker rảnh nhận thêm việc. Cần cân bằng với overhead dispatch và JobRepository.
+When load is skewed and a few large partitions stretch job time, splitting into moderately more slices lets idle workers pick up extra work. Balance this against dispatch and `JobRepository` overhead.
 
 ---
 
-**Ghi nhớ:** Chi phí phối hợp giữa các worker là phần giá phải trả để chia việc, giao việc, đồng bộ trạng thái, chờ phần chậm nhất, kiểm soát tải và phục hồi lỗi. Trong Spring Batch, chi phí ấy thay đổi theo mô hình song song, số worker, kích thước chunk/partition, JobRepository, broker và năng lực đọc/ghi chung. **Tăng số worker chỉ có ý nghĩa khi tổng thời gian hoàn thành giảm và tính đúng dữ liệu được giữ vững.**
+**Key takeaway:** Coordination overhead between workers is the price paid for splitting work, dispatching slices, synchronizing state, waiting on the slowest unit, throttling load, and recovering from errors. In Spring Batch, that cost varies with the parallel model, worker count, chunk/partition size, `JobRepository`, broker, and shared read/write capacity. **Adding workers is only worthwhile when total completion time drops and data correctness holds.**

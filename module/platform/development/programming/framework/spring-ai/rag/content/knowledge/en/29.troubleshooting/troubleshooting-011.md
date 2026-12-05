@@ -1,36 +1,36 @@
-# Vòng gọi đệ quy, sai thứ tự advisor hoặc trộn lịch sử hội thoại
+# Recursive Loops, Wrong Advisor Order, or Mixed Conversation History
 
-Một request RAG có thể gọi mô hình nhiều lần, truy xuất tài liệu lặp lại hoặc đưa nhầm lịch sử của cuộc hội thoại khác vào prompt. Các triệu chứng thường thấy là response lặp, tool được gọi liên tục, retrieval chạy nhiều lần ngoài dự kiến, câu trả lời nhắc lại nội dung cũ, hai người dùng nhìn thấy cùng ngữ cảnh hoặc lỗi stack overflow khi một advisor gọi lại chính ChatClient đang xử lý nó.
+A RAG request can end up calling the model multiple times, retrieving documents repeatedly, or injecting history from another conversation into the prompt. Common symptoms include repeated responses, continuous tool calls, unexpected multiple retrieval passes, answers echoing old content, two users seeing the same context, or a stack overflow error when an advisor re-invokes the very `ChatClient` currently executing it.
 
-Trong Spring AI, cần phân biệt ba cơ chế:
+In Spring AI, distinguish three mechanisms:
 
-- **Advisor chain** là chuỗi các advisor xử lý request trước khi đến model và xử lý response khi quay ngược lại.
-- **Recursive advisor** có thể chạy lại phần chain phía sau nó nhiều lần. ToolCallingAdvisor dùng cơ chế này để thực hiện tool loop.
-- **Session memory** lưu các event của hội thoại và dựng active view cho từng lần gọi model. Session ID và thứ tự advisor quyết định lịch sử nào được đưa vào prompt.
+- **Advisor chain** is the sequence of advisors processing the request before it reaches the model and processing the response on the return path.
+- **Recursive advisor** can re-run the downstream portion of the chain multiple times. `ToolCallingAdvisor` uses this mechanism to execute the tool loop.
+- **Session memory** stores conversation events and builds the active view for each model invocation. Session ID and advisor ordering determine which history enters the prompt.
 
-Phần lớn lỗi trong chủ đề này xuất phát từ việc nhầm lẫn ranh giới giữa một lần gọi ChatClient, một vòng lặp tool và một lượt hội thoại. Bài học dùng API Session Memory và Advisor của Spring AI 2.1.0 làm mốc; nếu dự án dùng phiên bản khác, cần đối chiếu API và giá trị mặc định của đúng phiên bản đang chạy.
+Most bugs in this area stem from confusing the boundaries between a single `ChatClient` call, a tool loop, and a conversation turn. This lesson uses the Session Memory and Advisor APIs of Spring AI 2.1.0 as a baseline; if your project uses a different version, verify APIs and defaults against your exact running release.
 
-## 1. Nhận diện triệu chứng
+## 1. Recognizing Symptoms
 
-| Triệu chứng | Nguyên nhân thường gặp | Dấu hiệu xác minh |
+| Symptom | Common Cause | Verification Signal |
 |---|---|---|
-| Một câu hỏi tạo ra nhiều lần gọi model ngoài dự kiến | Advisor gọi lại ChatClient hoặc recursive loop không có điều kiện dừng | Stack trace lặp cùng advisor; số model call tăng theo cấp số nhân |
-| Tool được gọi lại dù đã có kết quả | Model tiếp tục yêu cầu tool, tool trả kết quả không giúp hoàn tất, hoặc tool loop thiếu giới hạn | Cùng tool name/arguments xuất hiện ở nhiều vòng |
-| Retrieval chạy ở mọi vòng tool | RAG advisor nằm bên trong ToolCallingAdvisor | Một request có nhiều lần similarity search |
-| Lịch sử không có trong prompt | Session ID không được truyền, memory advisor không nằm trong chain hoặc request dùng ID mới | Active view rỗng hoặc session khác |
-| Hai cuộc hội thoại bị trộn | Dùng chung session ID, conversation ID mặc định hoặc lấy ID từ client không kiểm tra | Message của principal khác xuất hiện trong cùng session |
-| User message hoặc tool result bị lặp | Vừa dùng Session Memory vừa tự append history hoặc dùng hai memory advisor | Một message xuất hiện nhiều lần trong active view |
-| Model thấy tool call nhưng không thấy tool result | Advisor/filter cắt mất một phần tool interaction | Prompt có assistant tool call nhưng thiếu tool response |
-| Request cùng session xen lẫn message | Hai ChatClient call chạy đồng thời trên cùng session | Event order không còn tương ứng với lượt người dùng |
-| Logging advisor báo thời gian sai khi stream | Xử lý sau nextStream() ngay lúc Flux mới được tạo | Log “completed” trước khi stream kết thúc |
+| One question triggers unexpected multiple model calls | Advisor calls `ChatClient` again or recursive loop lacks a stop condition | Stack trace repeats the same advisor; model call count grows rapidly |
+| Tool is called again despite already having a result | Model keeps requesting the tool, tool result fails to advance progress, or tool loop lacks a limit | Same tool name/arguments appear across multiple rounds |
+| Retrieval runs on every tool round | RAG advisor sits inside `ToolCallingAdvisor` | Single request triggers multiple similarity searches |
+| History is missing from the prompt | Session ID not passed, memory advisor absent from chain, or request creates a fresh ID | Active view is empty or belongs to a different session |
+| Two conversations get mixed | Shared session ID, default conversation ID, or trusting client-supplied ID without verification | Messages from another principal appear in the same session |
+| User message or tool result is duplicated | Using Session Memory while also appending history manually or registering two memory advisors | Single message appears multiple times in the active view |
+| Model sees tool call without tool result | Advisor/filter drops part of the tool interaction | Prompt has assistant tool call without matching tool response |
+| Concurrent requests on same session interleave messages | Two `ChatClient` calls run concurrently on the same session | Event ordering no longer matches user turns |
+| Logging advisor reports wrong duration while streaming | Running logic immediately after `nextStream()` when the `Flux` is constructed | Logs "completed" before the stream finishes |
 
-Không kết luận có vòng đệ quy vô hạn chỉ vì một request có nhiều model call. Tool loop, structured-output validation retry hoặc một recursive advisor được thiết kế đúng có thể tạo nhiều vòng hợp lệ. Cần xác định advisor nào lặp, lặp bao nhiêu lần và điều kiện nào kết thúc.
+Do not jump to concluding an infinite recursion merely because one request makes multiple model calls. A tool loop, structured-output validation retry, or properly bounded recursive advisor can legitimately execute multiple rounds. Identify which advisor loops, how many times it runs, and what condition terminates it.
 
-## 2. Advisor chain hoạt động như một stack
+## 2. The Advisor Chain Operates Like a Stack
 
-Spring AI sắp xếp advisor theo getOrder(). Giá trị số **nhỏ hơn chạy trước** khi request đi vào model. Response quay ngược qua chain nên advisor chạy trước sẽ xử lý response sau cùng.
+Spring AI orders advisors via `getOrder()`. **Lower numeric values run first** as the request heads toward the model. The response unwinds back through the chain, so the advisor that ran first processes the response last.
 
-Ví dụ chain có ba advisor A, B và C:
+Example chain with three advisors A, B, and C:
 
 ```text
 Request
@@ -60,56 +60,56 @@ A.after
 Response
 ```
 
-Vì vậy, “advisor được thực thi trước” có thể có nghĩa là phần xử lý request chạy trước, nhưng phần xử lý response của nó lại chạy sau. Nếu một advisor cần đọc dữ liệu do advisor khác bổ sung, phải xác định rõ dữ liệu đó được tạo ở chiều request hay response.
+Consequently, "the advisor executed first" can mean its request handling runs first while its response handling runs last. If one advisor needs to read data added by another advisor, clearly verify whether that data is populated on the request path or the response path.
 
-Các nguyên tắc khi đọc chain:
+Rules for reading a chain:
 
-- Giá trị order nhỏ hơn có ưu tiên cao hơn và nằm ngoài các advisor có order lớn hơn.
-- Advisor đầu tiên nhận request trước và nhận response sau.
-- Nếu hai advisor có cùng order, không nên dựa vào thứ tự ổn định giữa chúng.
-- defaultAdvisors(...) và advisor được thêm tại từng request đều tham gia chain; không suy luận thứ tự chỉ từ thứ tự viết trong builder.
-- Advisor có thể sửa request, chặn request hoặc gọi advisor tiếp theo; không phải advisor nào cũng chỉ là middleware quan sát.
+- Lower order values have higher precedence and wrap advisors with higher order values.
+- The first advisor receives the request first and receives the response last.
+- If two advisors share the exact same order, do not rely on deterministic ordering between them.
+- Both `defaultAdvisors(...)` and per-request advisors join the chain; never infer execution order solely from builder call order.
+- Advisors can modify requests, short-circuit requests, or invoke downstream advisors; not all advisors are passive observation middleware.
 
-## 3. Recursive advisor tạo ranh giới lặp
+## 3. Recursive Advisors Create Loop Boundaries
 
-Một recursive advisor có thể gọi phần chain nằm sau nó nhiều lần. CallAdvisorChain.copy(this) tạo một sub-chain bắt đầu từ các advisor sau recursive advisor hiện tại. Những advisor đứng trước nó không chạy lại trong mỗi vòng.
+A recursive advisor can execute the downstream portion of the chain multiple times. `CallAdvisorChain.copy(this)` creates a sub-chain starting from the advisors after the current recursive advisor. Advisors standing before it do not re-run on every iteration.
 
-Ví dụ, nếu thứ tự là A → Loop → B → C → Model:
+For instance, if the order is A → Loop → B → C → Model:
 
 ```text
-Lần đầu:
+First pass:
 A -> Loop -> B -> C -> Model
 
-Vòng tiếp theo do Loop khởi tạo:
+Next pass initiated by Loop:
           Loop -> B -> C -> Model
 
-Vòng tiếp theo nữa:
+Subsequent pass:
           Loop -> B -> C -> Model
 ```
 
-Advisor A chỉ chạy một lần cho request. B và C chạy trong mỗi vòng của Loop. Đây là hành vi có chủ đích, nhưng nếu B thực hiện retrieval, ghi audit hoặc gọi dịch vụ ngoài thì chi phí và tác dụng phụ cũng lặp theo.
+Advisor A runs only once for the request. B and C run on every iteration of `Loop`. This is intentional behavior, yet if B performs retrieval, writes audits, or calls external services, those costs and side effects repeat as well.
 
-ToolCallingAdvisor là recursive advisor tích hợp. Nó gửi request tới model, thực thi tool call nếu response có tool calls, nối kết quả vào lịch sử của lượt hiện tại rồi gọi lại phần chain phía sau cho đến khi điều kiện kiểm tra cho biết không còn tool call cần xử lý. StructuredOutputValidationAdvisor cũng có thể lặp lại request khi output không đạt schema.
+`ToolCallingAdvisor` is a built-in recursive advisor. It sends the request to the model, executes tool calls if the response contains them, appends results to the current turn's history, and re-invokes the downstream chain until the eligibility check indicates no more tool calls remain. `StructuredOutputValidationAdvisor` can also repeat requests when output fails schema validation.
 
-## 4. Phân biệt tool loop hợp lệ với vòng gọi đệ quy ngoài ý muốn
+## 4. Distinguishing Legitimate Tool Loops from Unintended Recursive Calls
 
-Một tool loop hợp lệ thường có dạng:
+A legitimate tool loop typically follows this pattern:
 
-1. Model nhận câu hỏi và quyết định gọi một tool.
-2. ToolCallingManager tìm và thực thi ToolCallback.
-3. Tool result được thêm vào lịch sử của lượt hiện tại.
-4. Model nhận tool result và quyết định tiếp tục gọi tool hoặc trả lời.
-5. Loop dừng khi response không còn tool call, tool được cấu hình returnDirect, hoặc giới hạn thực thi được áp dụng.
+1. The model receives the question and decides to call a tool.
+2. `ToolCallingManager` locates and executes the `ToolCallback`.
+3. The tool result is appended to the current turn's history.
+4. The model receives the tool result and decides whether to call another tool or answer.
+5. The loop stops when the response contains no tool calls, a tool specifies `returnDirect`, or execution limits trigger.
 
-Một vòng gọi ngoài ý muốn thường có dạng khác:
+An unintended loop looks different:
 
-- Advisor gọi chatClient.prompt().call() bên trong adviseCall(). Request mới lại chạy toàn bộ advisor chain, bao gồm advisor đang gọi nó.
-- Custom advisor gọi chain.nextCall() nhiều lần mà không có điều kiện retry rõ ràng.
-- Tool luôn trả về chỉ dẫn khiến model gọi lại chính tool đó.
-- Tool execution eligibility checker luôn trả true dù response không còn tool call.
-- Một advisor ghi message vào history, rồi lại đọc message vừa ghi và tự kích hoạt hành động lặp.
+- An advisor calls `chatClient.prompt().call()` inside `adviseCall()`. The new request traverses the entire advisor chain again, including the calling advisor itself.
+- A custom advisor calls `chain.nextCall()` multiple times without an explicit retry condition.
+- A tool consistently returns instructions prompting the model to call that same tool again.
+- A tool execution eligibility checker always returns `true` even when no tool calls remain in the response.
+- An advisor writes a message into history, reads back its own message, and re-triggers itself.
 
-### Ví dụ sai: gọi lại toàn bộ ChatClient từ bên trong advisor
+### Anti-Pattern: Calling the Full `ChatClient` from Inside an Advisor
 
 ```java
 @Override
@@ -117,7 +117,7 @@ public ChatClientResponse adviseCall(
         ChatClientRequest request,
         CallAdvisorChain chain) {
 
-    // Sai: request mới lại đi qua ChatClient và advisor chain này.
+    // Wrong: the new request passes back through ChatClient and this same advisor chain.
     return chatClient.prompt()
         .messages(request.prompt().getInstructions())
         .call()
@@ -125,9 +125,9 @@ public ChatClientResponse adviseCall(
 }
 ```
 
-Đoạn code tạo một lần gọi ChatClient mới thay vì tiếp tục chain hiện tại. Nếu chatClient đăng ký chính advisor này, advisor có thể gọi lại chính nó cho đến khi stack tràn hoặc request cạn tài nguyên.
+This snippet initiates a brand-new `ChatClient` call instead of continuing the active chain. If `chatClient` registers this same advisor, the advisor can call itself recursively until the stack overflows or the request exhausts resources.
 
-### Cách sửa khi chỉ cần chuyển tiếp request
+### Fix When You Only Need to Forward the Request
 
 ```java
 @Override
@@ -135,18 +135,18 @@ public ChatClientResponse adviseCall(
         ChatClientRequest request,
         CallAdvisorChain chain) {
 
-    // Xử lý trước request nếu cần.
+    // Pre-process request if needed.
     ChatClientResponse response = chain.nextCall(request);
-    // Xử lý response sau khi phần chain còn lại hoàn tất.
+    // Post-process response after the rest of the chain completes.
     return response;
 }
 ```
 
-chain.nextCall(request) tiếp tục từ advisor kế tiếp trong chain hiện tại. Nó không khởi tạo một ChatClient call mới.
+`chain.nextCall(request)` continues from the next advisor in the current chain. It does not start a new `ChatClient` call.
 
-## 5. Khi thực sự cần retry, hãy giới hạn vòng lặp
+## 5. When Retries Are Truly Needed, Bound the Loop
 
-Có những advisor cần gọi downstream chain lại, ví dụ kiểm tra structured output và yêu cầu model sửa kết quả. Khi đó, hãy tạo sub-chain bằng chain.copy(this), đặt số lần thử tối đa và điều kiện dừng rõ ràng.
+Some advisors need to re-invoke the downstream chain—for example, validating structured output and asking the model to fix errors. In that case, build a sub-chain with `chain.copy(this)`, enforce a maximum attempt count, and define clear stopping conditions.
 
 ```java
 @Override
@@ -172,50 +172,50 @@ public ChatClientResponse adviseCall(
 }
 ```
 
-needsCorrection(...) và addValidationFeedback(...) là logic của ứng dụng. Ví dụ chỉ minh họa cấu trúc recursive advisor. Mỗi vòng cần dùng kết quả của lần trước để quyết định có retry hay không; không lặp lại nguyên request vô hạn.
+`needsCorrection(...)` and `addValidationFeedback(...)` are application logic. The snippet only illustrates recursive advisor structure. Each iteration must inspect the previous result to decide whether to retry; never replay the exact same request endlessly.
 
-Các quy tắc an toàn:
+Safety rules:
 
-- Có maxRetries hoặc một giới hạn ngân sách tương đương.
-- Điều kiện dừng phải kiểm tra kết quả thực tế, không chỉ kiểm tra số lần gọi.
-- Mỗi lần retry cần thay đổi request có ý nghĩa, chẳng hạn thêm validation error.
-- Không thực hiện side effect như gửi email hoặc ghi dữ liệu trước khi biết request có phải retry hay không.
-- Nếu cần ghi audit một lần cho toàn call, đặt advisor ở ngoài recursive boundary hoặc dùng idempotency key.
-- Nếu cần quan sát từng vòng, đặt advisor ở phía trong recursive boundary.
+- Enforce `maxRetries` or an equivalent budget cap.
+- Stopping conditions must inspect actual outcomes, not just attempt counts.
+- Each retry must meaningfully update the request, such as attaching validation errors.
+- Avoid side effects like sending emails or writing records before knowing whether a request will retry.
+- To write an audit record once per full call, place the advisor outside the recursive boundary or use idempotency keys.
+- To observe individual iterations, place the advisor inside the recursive boundary.
 
-## 6. Đọc đúng thứ tự mặc định của Session Memory và ToolCallingAdvisor
+## 6. Reading Default Ordering of Session Memory and `ToolCallingAdvisor` Properly
 
-Trong Spring AI 2.1.0, SessionAdvisors tạo hai advisor có vị trí khác nhau quanh tool loop:
+In Spring AI 2.1.0, `SessionAdvisors` creates two advisors positioned differently around the tool loop:
 
-| Advisor | Order mặc định | Vị trí | Vai trò |
+| Advisor | Default Order | Position | Role |
 |---|---:|---|---|
-| SessionTurnAdvisor | Ordered.HIGHEST_PRECEDENCE + 200 | Bên ngoài tool loop | Quản lý một lượt ChatClient, session và compaction |
-| ToolCallingAdvisor | Ordered.HIGHEST_PRECEDENCE + 300 | Ranh giới recursive | Lặp model/tool cho đến khi dừng |
-| SessionMemoryAdvisor | Ordered.HIGHEST_PRECEDENCE + 1000 | Bên trong tool loop | Đọc active view và lưu message của từng vòng |
+| `SessionTurnAdvisor` | `Ordered.HIGHEST_PRECEDENCE + 200` | Outside tool loop | Manages one `ChatClient` turn, session, and compaction |
+| `ToolCallingAdvisor` | `Ordered.HIGHEST_PRECEDENCE + 300` | Recursive boundary | Loops model/tool calls until done |
+| `SessionMemoryAdvisor` | `Ordered.HIGHEST_PRECEDENCE + 1000` | Inside tool loop | Reads active view and persists each round's messages |
 
-Ordered.HIGHEST_PRECEDENCE là Integer.MIN_VALUE; vì vậy +1000 vẫn là một số âm rất nhỏ. Đừng nhầm rằng giá trị 1000 đứng trước +300 chỉ vì nhìn phần số cộng. Hãy so sánh giá trị đầy đủ.
+`Ordered.HIGHEST_PRECEDENCE` is `Integer.MIN_VALUE`; thus `+ 1000` is still a very large negative number. Do not mistake `+ 1000` for running before `+ 300` just by glancing at the offset. Compare full integer values.
 
-SessionAdvisors.builder(sessionService).build() đã lắp hai advisor với thứ tự mặc định phù hợp cho tool loop. Nếu tự tạo advisor hoặc đổi order, cần hiểu rõ hành vi sẽ thay đổi:
+`SessionAdvisors.builder(sessionService).build()` wires both advisors with default orders suited to the tool loop. If you instantiate advisors manually or alter orders, understand how behavior changes:
 
-- SessionTurnAdvisor bao quanh toàn bộ lượt, nên có thể xử lý kết quả cuối cùng của loop và compaction.
-- SessionMemoryAdvisor chạy trong từng vòng model, nên ghi cả tool call và tool result theo đúng tiến trình.
-- Chỉ có SessionMemoryAdvisor thì không có compaction do SessionTurnAdvisor quản lý.
-- Chỉ có SessionTurnAdvisor thì không lưu message hội thoại.
+- `SessionTurnAdvisor` wraps the whole turn, enabling handling of the final loop outcome and compaction.
+- `SessionMemoryAdvisor` executes inside every model round, persisting tool calls and tool results in sequence.
+- Using only `SessionMemoryAdvisor` omits compaction managed by `SessionTurnAdvisor`.
+- Using only `SessionTurnAdvisor` does not persist conversation messages.
 
-Không tự sắp xếp hai advisor theo thứ tự ngẫu nhiên hoặc cùng một order. Khi cần tùy chỉnh, giữ rõ ranh giới “một lần mỗi lượt” và “một lần mỗi vòng model”.
+Do not assign random orders or identical orders to these two advisors. When customizing, preserve the boundary between "once per turn" and "once per model round".
 
-## 7. Advisor đặt trước hay sau tool loop?
+## 7. Placing Advisors Before or After the Tool Loop
 
-Vị trí của advisor quyết định số lần nó chạy:
+An advisor's position dictates how many times it executes:
 
-| Vị trí | Số lần chạy | Phù hợp với |
+| Position | Execution Count | Best Suited For |
 |---|---|---|
-| Trước recursive advisor | Một lần cho mỗi ChatClient call | Chuẩn bị dữ liệu chung, đo thời gian toàn lượt, tạo correlation ID |
-| Sau recursive advisor | Một lần cho mỗi vòng lặp | Quan sát từng model round, xử lý tool result, bổ sung context theo vòng |
-| Bên ngoài toàn bộ SessionTurn | Có thể bao quanh toàn lượt và các xử lý session | Correlation/audit ở cấp request |
-| Bên trong SessionMemory | Chạy theo từng model round và nhìn request đã được memory advisor xử lý | Xử lý prompt theo từng vòng |
+| Before recursive advisor | Once per `ChatClient` call | Shared setup, whole-call timing, generating correlation IDs |
+| After recursive advisor | Once per loop iteration | Observing individual model rounds, processing tool results, adding per-round context |
+| Outside entire `SessionTurn` | Wraps the whole turn and session logic | Request-level correlation/auditing |
+| Inside `SessionMemory` | Runs per model round and sees memory-augmented request | Per-round prompt processing |
 
-Ví dụ advisor quan sát từng vòng tool:
+Example advisor observing each tool round:
 
 ```java
 public final class ToolRoundObserver implements CallAdvisor {
@@ -249,28 +249,28 @@ public final class ToolRoundObserver implements CallAdvisor {
 }
 ```
 
-Với ToolCallingAdvisor ở order HIGHEST_PRECEDENCE + 300, observer có order +400 nằm bên trong loop và chạy cho từng vòng. Nếu cần đo tổng thời gian của một call, đặt observer ở order nhỏ hơn +300 và đo quanh chain.nextCall(...).
+With `ToolCallingAdvisor` at order `HIGHEST_PRECEDENCE + 300`, an observer at `+ 400` sits inside the loop and runs once per round. To measure total call duration, place the observer at an order lower than `+ 300` and time around `chain.nextCall(...)`.
 
-Một advisor dùng để gửi thông báo “request đã hoàn tất” không nên đặt bên trong tool loop, nếu không thông báo có thể được phát nhiều lần.
+An advisor that sends a "request completed" notification must not sit inside the tool loop, or the notification could fire multiple times.
 
-## 8. Chẩn đoán RAG advisor chạy lặp
+## 8. Diagnosing Repeated RAG Advisor Executions
 
-QuestionAnswerAdvisor và RetrievalAugmentationAdvisor cũng là advisor trong cùng chain. Nếu chúng nằm sau ToolCallingAdvisor, chúng có thể chạy lại sau mỗi vòng tool. Điều này hữu ích khi tool result làm thay đổi câu hỏi hoặc cần retrieval mới, nhưng không cần thiết nếu retrieval chỉ cần chạy một lần cho toàn request.
+`QuestionAnswerAdvisor` and `RetrievalAugmentationAdvisor` are also advisors in the same chain. If placed after `ToolCallingAdvisor`, they can run again after every tool round. This helps when tool results alter the question or demand fresh retrieval, but is wasteful if retrieval only needs to run once for the whole request.
 
-Trước khi đổi order, trả lời hai câu hỏi:
+Before changing order, answer two questions:
 
-1. Retrieval có cần nhìn thấy tool result của vòng trước không?
-2. Retrieval có cần chạy lại sau mỗi tool call không?
+1. Does retrieval need to see tool results from the previous round?
+2. Does retrieval need to re-run after every tool call?
 
-Nếu cần retrieval mỗi vòng, giữ advisor trong loop và theo dõi số lần search. Nếu chỉ cần retrieval một lần, đặt advisor trước ToolCallingAdvisor bằng order phù hợp với phiên bản Spring AI đang dùng.
+If retrieval is needed every round, keep the advisor inside the loop and monitor search counts. If retrieval is needed only once, place the advisor before `ToolCallingAdvisor` using an order compatible with your Spring AI version.
 
-Ví dụ cấu hình vị trí nằm trước tool loop:
+Example configuring placement before the tool loop:
 
 ```java
 var retrievalAdvisor = RetrievalAugmentationAdvisor.builder()
     .documentRetriever(documentRetriever)
-    // Order phải thấp hơn ToolCallingAdvisor.DEFAULT_ORDER.
-    // Giữ nó sau SessionTurnAdvisor nếu cần nằm trong toàn bộ session turn.
+    // Order must be lower than ToolCallingAdvisor.DEFAULT_ORDER.
+    // Keep it after SessionTurnAdvisor if it needs to sit inside the full session turn.
     .order(ToolCallingAdvisor.DEFAULT_ORDER - 50)
     .build();
 
@@ -282,32 +282,32 @@ ChatClient chatClient = ChatClient.builder(chatModel)
     .build();
 ```
 
-Đoạn code minh họa ý đồ order: advisor retrieval nằm giữa SessionTurnAdvisor (+200) và ToolCallingAdvisor (+300). Xác nhận builder của RAG advisor trong đúng phiên bản dự án có hỗ trợ order(...); không dựa vào thứ tự gọi defaultAdvisors(...) để suy luận.
+This snippet illustrates ordering intent: the retrieval advisor sits between `SessionTurnAdvisor` (`+200`) and `ToolCallingAdvisor` (`+300`). Confirm that your RAG advisor builder supports `order(...)` in your exact project version; do not infer order from `defaultAdvisors(...)` argument order.
 
-Một trade-off quan trọng: SessionMemoryAdvisor mặc định nằm bên trong tool loop, nên retrieval advisor đặt trước tool loop không tự động nhận lịch sử đã được Session Memory chèn vào prompt. Nếu retrieval cần history, hãy làm rõ query trước khi gọi ChatClient bằng SessionService/Query.history() hoặc thiết kế một bước query transformation có giới hạn. Không chuyển toàn bộ memory advisor ra ngoài loop chỉ để retrieval nhìn thấy history nếu ứng dụng còn cần lưu tool interaction từng vòng.
+An important trade-off: `SessionMemoryAdvisor` sits inside the tool loop by default, so a retrieval advisor placed before the tool loop does not automatically see history injected by Session Memory into the prompt. If retrieval needs history, clarify the query before calling `ChatClient` using `SessionService`/`Query.history()` or design a bounded query transformation step. Do not move the entire memory advisor outside the loop just so retrieval sees history if the application still needs per-round tool interaction persistence.
 
-## 9. Tránh chạy hai cơ chế quản lý lịch sử cùng lúc
+## 9. Avoiding Two Concurrent History Management Mechanisms
 
-Một nguyên nhân phổ biến của lịch sử bị trộn hoặc lặp là ứng dụng vừa dùng Session Memory vừa tự quản lý message history.
+A common cause of mixed or duplicated history is using Session Memory while also managing message history manually.
 
-Không nên đồng thời:
+Do not simultaneously:
 
-- Dùng SessionAdvisors để tự động đọc và ghi message.
-- Tự append lại cùng user message/assistant response vào session sau mỗi call.
-- Đưa một bản history thủ công vào prompt trong khi Session Memory cũng chèn active view.
-- Đăng ký MessageChatMemoryAdvisor và SessionMemoryAdvisor cho cùng một conversation.
+- Use `SessionAdvisors` to automatically read and write messages.
+- Manually append the same user message/assistant response to the session after each call.
+- Pass manual history into the prompt while Session Memory also injects the active view.
+- Register both `MessageChatMemoryAdvisor` and `SessionMemoryAdvisor` for the same conversation.
 
-Điều này có thể khiến một lượt xuất hiện hai lần, tool transcript bị nhân đôi hoặc prompt có hai bản system/history khác nhau.
+Doing so can duplicate turns, double tool transcripts, or put two divergent system/history copies into the prompt.
 
-Trong Spring AI 2.1.0, MessageChatMemoryAdvisor và API ChatMemory đã deprecated để chuyển sang Session Memory. Với code mới, chọn một cơ chế quản lý lịch sử rõ ràng. Nếu đang migration, không chạy song song hai cơ chế trên cùng một luồng session trừ khi có kế hoạch chuyển dữ liệu và ranh giới trách nhiệm cụ thể.
+In Spring AI 2.1.0, `MessageChatMemoryAdvisor` and the `ChatMemory` API were deprecated in favor of Session Memory. For new code, pick one clear history management mechanism. When migrating, do not run both mechanisms concurrently on the same session stream unless you have a concrete data migration plan and strict ownership boundaries.
 
-## 10. Phân biệt lịch sử nội bộ của ToolCallingAdvisor và Session Memory
+## 10. Distinguishing `ToolCallingAdvisor` Internal History from Session Memory
 
-ToolCallingAdvisor có thể tự giữ transcript của các vòng tool trong một lượt. Khi Session Memory được đặt bên trong loop, Session Memory cũng quản lý lịch sử qua từng vòng. Nếu cả hai cùng thêm toàn bộ transcript, prompt có thể lặp message.
+`ToolCallingAdvisor` can maintain its own transcript of tool rounds within a turn. When Session Memory sits inside the loop, Session Memory also manages history across rounds. If both append the full transcript, the prompt can duplicate messages.
 
-Với auto-registered ToolCallingAdvisor, DefaultChatClient nhận biết MemoryAdvisor đặt bên trong loop và tự tắt internal conversation history để memory advisor quản lý các vòng. Nếu tự khởi tạo ToolCallingAdvisor thủ công, phải cấu hình disableInternalConversationHistory() khi memory advisor nằm bên trong loop.
+With auto-registered `ToolCallingAdvisor`, `DefaultChatClient` detects a `MemoryAdvisor` inside the loop and disables internal conversation history automatically so the memory advisor manages rounds. If instantiating `ToolCallingAdvisor` manually, you must configure `disableInternalConversationHistory()` when a memory advisor sits inside the loop.
 
-Ví dụ:
+Example:
 
 ```java
 ToolCallingAdvisor toolLoop = ToolCallingAdvisor.builder()
@@ -326,26 +326,26 @@ ChatClient chatClient = ChatClient.builder(chatModel)
     .build();
 ```
 
-Đây là cấu hình thủ công để minh họa trách nhiệm. Khi tự tạo ToolCallingAdvisor, cần bảo đảm SessionTurnAdvisor, tool loop và memory advisor có order tương ứng, đồng thời cấu hình tool manager và compaction theo ứng dụng. Với ứng dụng thông thường, ưu tiên SessionAdvisors.builder(...) để tránh phải lắp sai thứ tự.
+This is a manual configuration illustrating responsibilities. When instantiating `ToolCallingAdvisor` manually, ensure `SessionTurnAdvisor`, the tool loop, and the memory advisor have aligned orders, and configure tool manager and compaction per your application. For typical applications, prefer `SessionAdvisors.builder(...)` to avoid wiring errors.
 
-## 11. Trộn lịch sử giữa các cuộc hội thoại
+## 11. Mixed History Across Conversations
 
-Session Memory cần một session ID trên mọi request. Spring AI không dùng một session mặc định chung khi thiếu ID; thiếu session ID sẽ gây lỗi. Đây là hành vi có chủ đích vì một session dùng chung có thể làm lẫn lịch sử của nhiều người dùng.
+Session Memory requires a session ID on every request. Spring AI does not fall back to a shared default session when an ID is missing; omitting a session ID throws an error. This is deliberate because a shared session would mix history across multiple users.
 
-Các lỗi thường gặp:
+Common mistakes:
 
-| Lỗi | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Hard-code một session ID cho mọi request | Mọi người dùng cùng ghi vào một history | Tạo session riêng cho mỗi conversation |
-| Dùng user ID làm session ID cho mọi cuộc trò chuyện | Các chủ đề khác nhau của cùng người dùng bị trộn | Tạo conversation/session ID riêng; lưu owner mapping |
-| Tạo UUID mới ở mỗi request | Mỗi lượt bắt đầu với history rỗng | Lưu và dùng lại session ID của conversation |
-| Tin session ID client gửi mà không xác minh owner | Người khác có thể đọc/ghi session không thuộc họ | Resolve session từ conversation registry phía server |
-| Không gọi SessionAdvisors.session(sessionId) | Memory advisor không có session để đọc/ghi | Truyền session ID cho từng call |
-| Dùng InMemorySessionRepository trong nhiều instance production | Mỗi instance có history riêng và mất dữ liệu khi restart | Dùng JDBC hoặc repository dùng chung |
+| Hardcoding one session ID for all requests | All users write into one history | Generate a dedicated session per conversation |
+| Using user ID as session ID for all chats | Different topics from the same user get mixed | Create dedicated conversation/session IDs; store owner mapping |
+| Generating a fresh UUID on every request | Every turn starts with empty history | Persist and reuse the conversation's session ID |
+| Trusting client-sent session ID without checking owner | Another user can read/write someone else's session | Resolve session from a server-side conversation registry |
+| Forgetting to call `SessionAdvisors.session(sessionId)` | Memory advisor has no session to read/write | Pass session ID on every call |
+| Using `InMemorySessionRepository` across multiple production instances | Each instance keeps separate history and loses data on restart | Use JDBC or a shared repository |
 
-Tạo session ID ở server khi mở cuộc hội thoại. Lưu mapping conversationId -> owner/principal -> sessionId trong kho dữ liệu có kiểm soát. Với mỗi request, xác thực principal, kiểm tra quyền sở hữu conversation và lấy session ID nội bộ. Không dùng trực tiếp giá trị do client gửi làm căn cứ phân quyền.
+Generate session IDs server-side when opening a conversation. Store `conversationId -> owner/principal -> sessionId` mappings in a controlled data store. On every request, authenticate the principal, verify conversation ownership, and look up the internal session ID. Never treat a client-supplied value as authorization proof.
 
-Ví dụ:
+Example:
 
 ```java
 String sessionId = conversationRepository
@@ -358,53 +358,53 @@ String answer = chatClient.prompt()
     .content();
 ```
 
-requireOwnedSessionId(...) là logic của ứng dụng. Nó phải từ chối conversation không tồn tại hoặc không thuộc principal hiện tại. SessionAdvisors.session(...) chỉ truyền session ID vào advisor context; nó không thay thế authorization của ứng dụng.
+`requireOwnedSessionId(...)` is application logic. It must reject nonexistent conversations or conversations not owned by the current principal. `SessionAdvisors.session(...)` only passes the session ID into advisor context; it does not replace application authorization.
 
-## 12. Không chạy đồng thời hai call trên cùng session
+## 12. Never Running Two Concurrent Calls on the Same Session
 
-Session event log ghi các lượt theo thứ tự. Spring AI Session Memory yêu cầu một ChatClient call cho mỗi session tại một thời điểm. Nếu hai request cùng session chạy đồng thời, message của chúng có thể xen lẫn. Với tool call đang chờ kết quả, request thứ hai có thể khiến session xử lý một tool call chưa hoàn tất như một lượt bị bỏ dở.
+The session event log records turns sequentially. Spring AI Session Memory requires at most one `ChatClient` call per session at a time. If two requests on the same session run concurrently, their messages can interleave. With an active tool call awaiting results, the second request can cause the session to treat an unfinished tool call as an abandoned turn.
 
-Một tình huống lỗi:
+A failure scenario:
 
 ```text
-Request A: User "Tìm nguyên nhân lỗi 503"
-Request A: Assistant yêu cầu gọi tool getDeploymentStatus
+Request A: User "Find the root cause of the 503 error"
+Request A: Assistant requests calling tool getDeploymentStatus
 
-Request B: User "Còn rollback thì sao?"
-Request B: SessionTurnAdvisor thấy tool call A chưa có kết quả
+Request B: User "What about rollback?"
+Request B: SessionTurnAdvisor sees Request A's tool call has no result yet
 
-Request A: Tool result thực tế đến muộn
+Request A: Actual tool result arrives late
 ```
 
-Lịch sử có thể chứa tool call/result không còn khớp với thứ tự dự kiến. Vì vậy, hãy tuần tự hóa request theo session ID:
+History may end up with tool calls/results no longer matching expected order. Therefore, serialize requests by session ID:
 
-- Dùng keyed lock hoặc queue có key là session ID.
-- Chỉ cho một call đang thực thi trong một session.
-- Các session khác nhau vẫn có thể chạy song song.
-- Đặt timeout và xử lý queue đầy để tránh giữ request vô hạn.
-- Nếu request bị hủy, ghi nhận trạng thái turn và xử lý tool call đang chờ theo policy trước khi nhận lượt tiếp theo.
+- Use a keyed lock or queue keyed by session ID.
+- Allow only one active call executing per session.
+- Different sessions can still run in parallel.
+- Set timeouts and handle full queues to prevent holding requests indefinitely.
+- If a request is canceled, record turn status and resolve pending tool calls per policy before accepting the next turn.
 
-Không dùng một synchronized toàn cục cho mọi session nếu không cần thiết; cách đó làm giảm throughput giữa những người dùng độc lập.
+Do not use a global `synchronized` lock across all sessions unnecessarily; that degrades throughput across independent users.
 
-## 13. Giữ tool call và tool result thành một cặp
+## 13. Keeping Tool Calls and Tool Results Paired
 
-Tool call là một phần của lịch sử hội thoại. Nếu prompt có assistant message yêu cầu gọi tool nhưng thiếu tool result tương ứng, model có thể lặp lại lời gọi hoặc suy luận dựa trên một thao tác chưa hoàn tất.
+Tool calls are part of conversation history. If the prompt contains an assistant message requesting a tool call without its matching tool result, the model may repeat the call or reason over an unfinished action.
 
-Session Memory lưu tool calls và tool results để bảo toàn tool loop. EventFilter cũng có guard để không đưa một tool call vào prompt nếu thiếu counterpart của nó. Vì vậy:
+Session Memory persists both tool calls and tool results to preserve the tool loop. `EventFilter` also guards against placing a tool call into the prompt when its counterpart is missing. Therefore:
 
-- Không tự lọc bỏ tool result chỉ vì nó không phải user/assistant text.
-- Không serialize session history bằng DTO chỉ giữ UserMessage và AssistantMessage nếu ứng dụng có tool calling.
-- Không tự thêm tool result lần nữa nếu advisor đã ghi nó.
-- Với returnDirect hoặc tool loop kết thúc mà không có model round tiếp theo, SessionTurnAdvisor xử lý việc ghi tool result cuối.
-- Khi request bị dừng giữa chừng, kiểm tra session có tool call đang chờ hay không trước khi chấp nhận request tiếp theo.
+- Do not manually strip tool results merely because they are not user/assistant text.
+- Do not serialize session history through a DTO keeping only `UserMessage` and `AssistantMessage` if the application uses tool calling.
+- Do not manually add tool results a second time if the advisor already persisted them.
+- With `returnDirect` or a tool loop ending without another model round, `SessionTurnAdvisor` handles persisting the final tool result.
+- When a request aborts mid-turn, check whether the session has an unresolved tool call before accepting the next request.
 
-Nếu cần lưu lịch sử ra hệ thống khác, phải giữ đủ loại message/event và thứ tự. Không flatten tool call thành một câu văn rồi coi đó là lịch sử tương đương.
+If persisting history to an external store, preserve all message/event types and ordering. Never flatten tool calls into prose and treat that as equivalent history.
 
-## 14. Dùng state theo request, không dùng mutable field trong advisor singleton
+## 14. Using Per-Request State, Not Mutable Fields on Singleton Advisors
 
-Một advisor instance có thể được dùng cho nhiều request đồng thời. Nếu lưu currentSessionId, currentRequestId, lastResponse hoặc iteration vào mutable field của advisor, request A có thể ghi đè state của request B.
+A single advisor instance can serve many concurrent requests. Storing `currentSessionId`, `currentRequestId`, `lastResponse`, or `iteration` in mutable fields on an advisor allows request A to overwrite request B's state.
 
-Ví dụ thiết kế sai:
+Faulty design example:
 
 ```java
 public final class DebugAdvisor implements CallAdvisor {
@@ -423,33 +423,33 @@ public final class DebugAdvisor implements CallAdvisor {
 }
 ```
 
-Đây là state chia sẻ giữa các lần gọi. Kết quả có thể phụ thuộc vào request nào chạy trước hoặc thread nào ghi sau.
+This is shared mutable state across calls. Behavior can vary depending on which request ran first or which thread wrote last.
 
-Hãy giữ advisor stateless. Dữ liệu theo request nên nằm trong advisor context của ChatClientRequest/ChatClientResponse; context được truyền qua chain và được cập nhật bằng API updateContext(...). Với dữ liệu cần tồn tại qua nhiều vòng recursive, dùng session/event store hoặc context của call theo đúng vòng đời. Với dữ liệu cần tồn tại qua nhiều request, dùng repository/cache có khóa theo session/principal và có kiểm soát đồng thời.
+Keep advisors stateless. Per-request data belongs in the advisor context of `ChatClientRequest`/`ChatClientResponse`; context flows through the chain and updates via `updateContext(...)`. For state spanning recursive iterations, use the session/event store or call-scoped context following its proper lifecycle. For state spanning multiple requests, use a repository/cache keyed by session/principal with concurrency controls.
 
-Không dùng ThreadLocal để thay thế request context trong luồng reactive hoặc streaming; request có thể đổi thread khi stream được thực thi.
+Never use `ThreadLocal` as a substitute for request context in reactive or streaming flows; execution can switch threads during stream processing.
 
-## 15. Cấu hình giới hạn vòng lặp và tool execution
+## 15. Configuring Loop and Tool Execution Limits
 
-Tool loop cần có giới hạn về số lần gọi, thời gian và chi phí. Nếu model liên tục yêu cầu tool hoặc tool trả dữ liệu khiến model không thể kết thúc, một request có thể tiêu tốn nhiều token và thời gian.
+Tool loops require limits on call count, time, and cost. If the model keeps requesting tools or a tool returns data that never lets the model finish, one request can burn large amounts of tokens and time.
 
-Các biện pháp:
+Safeguards:
 
-- Cấu hình tool-call limit phù hợp trong ToolCallingManager/cơ chế tool calling của phiên bản đang dùng.
-- Đặt timeout cho tool và cho toàn request.
-- Giới hạn số lần retry của advisor kiểm tra output.
-- Dùng ToolExecutionEligibilityChecker phù hợp nếu provider có finish reason đặc thù; mặc định ToolCallingAdvisor tiếp tục khi response có tool calls.
-- Trả lỗi rõ ràng khi vượt giới hạn; không giả vờ rằng model đã hoàn tất tác vụ.
-- Ghi nhận số model round, tool call count, token usage và elapsed time.
-- Với tool có side effect, dùng idempotency key và xác nhận hành động theo policy.
+- Configure an appropriate tool-call limit in `ToolCallingManager`/your version's tool-calling mechanism.
+- Set per-tool and overall request timeouts.
+- Cap retries on output-validation advisors.
+- Use an appropriate `ToolExecutionEligibilityChecker` if your provider uses special finish reasons; by default `ToolCallingAdvisor` continues while responses contain tool calls.
+- Return a clear error when limits are exceeded; never pretend the model finished the task.
+- Record model round count, tool call count, token usage, and elapsed time.
+- For tools with side effects, use idempotency keys and confirm actions per policy.
 
-Không đặt checker luôn trả true. Checker phải kết thúc loop khi response không còn tool call hoặc khi trạng thái cho biết không được tiếp tục. Nếu thay checker, test cả response có tool call, response cuối bình thường, null response và trường hợp provider trả finish reason không như mong đợi.
+Never configure a checker that always returns `true`. The checker must end the loop when responses carry no tool calls or when state forbids continuing. When customizing the checker, test responses with tool calls, normal final responses, null responses, and unexpected provider finish reasons.
 
-## 16. Phân biệt blocking và streaming advisor
+## 16. Distinguishing Blocking and Streaming Advisors
 
-Với CallAdvisor, chain.nextCall(request) trả về response sau khi phần chain bên dưới hoàn tất. Với StreamAdvisor, chain.nextStream(request) trả về một Flux; code ngay sau lời gọi đó chạy khi stream được tạo, không phải khi toàn bộ stream đã kết thúc.
+For `CallAdvisor`, `chain.nextCall(request)` returns the response after the downstream chain completes. For `StreamAdvisor`, `chain.nextStream(request)` returns a `Flux`; code immediately following that call runs when the stream is created, not when the entire stream completes.
 
-Ví dụ sai:
+Faulty example:
 
 ```java
 @Override
@@ -458,12 +458,12 @@ public Flux<ChatClientResponse> adviseStream(
         StreamAdvisorChain chain) {
 
     Flux<ChatClientResponse> response = chain.nextStream(request);
-    audit.markCompleted(); // Sai: stream chưa chắc đã hoàn tất.
+    audit.markCompleted(); // Wrong: stream may not have completed yet.
     return response;
 }
 ```
 
-Cách làm phù hợp:
+Proper approach:
 
 ```java
 @Override
@@ -478,157 +478,157 @@ public Flux<ChatClientResponse> adviseStream(
 }
 ```
 
-Nếu cần aggregate toàn bộ response để đo usage hoặc ghi audit, dùng ChatClientMessageAggregator hoặc xử lý terminal signal phù hợp. Không block stream chỉ để chờ response nếu ứng dụng đang dùng reactive execution.
+If you need to aggregate the full response to measure usage or write audits, use `ChatClientMessageAggregator` or handle terminal signals properly. Never block the stream just to await the response when the application uses reactive execution.
 
-## 17. Quy trình chẩn đoán từng bước
+## 17. Step-by-Step Diagnostic Workflow
 
-Khi gặp vòng lặp hoặc history bị trộn, thực hiện theo thứ tự:
+When encountering loops or mixed history, proceed in order:
 
-1. **Tái hiện bằng một session test:** dùng một query cố định, một principal giả lập và một tool đơn giản.
-2. **Đếm số ChatClient call và model round:** phân biệt một call có nhiều tool round với nhiều call độc lập.
-3. **Liệt kê advisor chain:** ghi getName() và getOrder() của từng advisor sau khi cấu hình; xác định recursive boundary.
-4. **Tính số lần chạy dự kiến:** advisor trước loop chạy một lần; advisor sau loop chạy theo từng vòng.
-5. **Kiểm tra custom advisor:** tìm lời gọi chatClient.prompt() bên trong advisor, lời gọi chain.nextCall() không có giới hạn và state mutable trong field.
-6. **Kiểm tra session ID:** xác minh request nào cũng có session ID đúng và mapping owner/principal chính xác.
-7. **Kiểm tra memory mechanism:** xác nhận chỉ một cơ chế quản lý history ghi cùng conversation.
-8. **Kiểm tra tool transcript:** đối chiếu từng tool call với tool result và thứ tự event.
-9. **Kiểm tra concurrency:** gửi hai request đồng thời cùng session và xác minh queue/lock đang tuần tự hóa.
-10. **Kiểm tra streaming riêng:** đo thời điểm stream complete/error, không dùng timing của lúc Flux được tạo.
+1. **Reproduce with a test session:** use a fixed query, simulated principal, and simple tool.
+2. **Count `ChatClient` calls and model rounds:** distinguish one call with multiple tool rounds from multiple independent calls.
+3. **List the advisor chain:** print `getName()` and `getOrder()` of every configured advisor; mark the recursive boundary.
+4. **Calculate expected invocations:** advisors before the loop run once; advisors after the loop run once per round.
+5. **Audit custom advisors:** search for `chatClient.prompt()` calls inside advisors, unbounded `chain.nextCall()` loops, and mutable fields.
+6. **Verify session IDs:** confirm every request carries the right session ID and accurate owner/principal mapping.
+7. **Verify memory mechanisms:** confirm only one history mechanism writes to a given conversation.
+8. **Inspect tool transcripts:** pair every tool call with its tool result and verify event ordering.
+9. **Test concurrency:** send two concurrent requests on the same session and verify locking/queuing serializes them.
+10. **Test streaming separately:** measure completion/error signals on stream termination, not at `Flux` creation time.
 
-Thử thêm ba cấu hình test: không có tool, một tool chỉ gọi một lần, và một tool được model yêu cầu nhiều vòng. Ba cấu hình này giúp tách lỗi advisor chain khỏi lỗi tool provider hoặc model.
+Test three additional setups: no tools, a tool called once, and a tool requested across multiple rounds by the model. These three setups separate advisor chain bugs from tool provider or model bugs.
 
-## 18. Ma trận lỗi và hướng xử lý
+## 18. Error Matrix and Remediation
 
-| Quan sát | Nguyên nhân khả dĩ | Hướng xử lý |
+| Observation | Likely Cause | Remediation |
 |---|---|---|
-| Stack trace lặp cùng advisor | Advisor gọi lại ChatClient | Dùng chain.nextCall() hoặc sub-chain có giới hạn |
-| Một advisor xuất hiện N lần cho một request | Advisor nằm trong recursive boundary | Đổi order nếu chỉ cần chạy một lần |
-| RAG search lặp sau từng tool result | RAG advisor ở bên trong tool loop | Chuyển retrieval ra ngoài loop nếu không cần chạy lại |
-| Tool call lặp cùng arguments | Tool result không giúp model tiến triển hoặc loop limit thiếu | Kiểm tra output tool, schema, checker và tool-call limit |
-| Lịch sử trống mỗi lượt | Session ID thay đổi hoặc thiếu | Lấy session ID từ conversation registry |
-| Lịch sử của người khác xuất hiện | Dùng chung session ID hoặc thiếu owner check | Tách session và kiểm tra principal |
-| Message bị nhân đôi | Session Memory và manual append cùng ghi | Chọn một write path |
-| Tool result bị thiếu | Custom filter/repository loại tool event | Giữ đầy đủ tool event và kiểm tra serializer |
-| History lẫn giữa hai request cùng session | Concurrent calls | Serialize theo session ID |
-| Audit hoàn tất trước stream | Xử lý sau nextStream() ngay lập tức | Dùng doOnComplete/doFinally |
-| Token/latency tăng bất thường | Retry, RAG hoặc tool loop lặp | Đếm vòng, đặt budget và theo dõi metrics |
+| Stack trace repeats the same advisor | Advisor re-invokes `ChatClient` | Use `chain.nextCall()` or a bounded sub-chain |
+| An advisor runs N times for one request | Advisor sits inside recursive boundary | Adjust order if it should run only once |
+| RAG search repeats after every tool result | RAG advisor sits inside tool loop | Move retrieval outside loop if re-running is unnecessary |
+| Tool call repeats with identical arguments | Tool output stalls model progress or loop limit missing | Inspect tool output, schema, checker, and tool-call limit |
+| History is empty on every turn | Session ID changes or is missing | Resolve session ID from conversation registry |
+| Another user's history appears | Shared session ID or missing owner check | Isolate sessions and verify principal ownership |
+| Messages are duplicated | Both Session Memory and manual append write | Pick a single write path |
+| Tool results are missing | Custom filter/repository drops tool events | Preserve full tool events and inspect serializer |
+| History interleaves across two requests on same session | Concurrent calls | Serialize by session ID |
+| Audit marks completed before stream finishes | Logic runs immediately after `nextStream()` | Use `doOnComplete`/`doFinally` |
+| Tokens/latency spike abnormally | Retry, RAG, or tool loop repeating | Count rounds, enforce budgets, and monitor metrics |
 
-## 19. Quan sát advisor và session mà không làm lộ dữ liệu
+## 19. Observing Advisors and Sessions Without Exposing Data
 
-Spring AI cung cấp observation cho ChatClient và advisor. Có thể dùng trace để xác định advisor nào tốn thời gian và thứ tự thực thi. Nên ghi:
+Spring AI provides observations for `ChatClient` and advisors. Use traces to identify which advisors consume time and their execution order. Record:
 
-- Tên advisor và order.
-- Request/trace ID giả danh.
-- Session ID đã pseudonymize hoặc correlation ID không thể dùng để truy cập session.
-- Số model round, số tool call và số retrieval.
-- Thời gian từng advisor, tổng thời gian call và thời gian tool.
-- Số message/event trong active view.
-- Kết quả compaction và số token ước lượng.
-- Lỗi kết thúc loop, tool timeout hoặc vượt giới hạn.
+- Advisor names and orders.
+- Pseudonymized request/trace IDs.
+- Pseudonymized session IDs or correlation IDs that cannot be used to access sessions.
+- Model round count, tool call count, and retrieval count.
+- Per-advisor duration, total call duration, and tool execution time.
+- Count of messages/events in the active view.
+- Compaction outcomes and estimated tokens.
+- Loop termination errors, tool timeouts, or limit breaches.
 
-Không log toàn bộ prompt, completion, session history hoặc tool arguments nhạy cảm trong production. Prompt/completion logging thường tắt mặc định vì nội dung có thể chứa dữ liệu riêng tư. Nếu bật để điều tra, cần giới hạn môi trường, thời gian, quyền truy cập và chính sách masking.
+Do not log full prompts, completions, session history, or sensitive tool arguments in production. Prompt/completion logging is typically disabled by default because content may carry private data. If enabled for investigation, restrict environment, duration, access permissions, and masking policies.
 
-Các metric hữu ích:
+Useful metrics:
 
-| Metric | Mục đích |
+| Metric | Purpose |
 |---|---|
-| chat_client_calls_total | Số request ChatClient |
-| chat_model_rounds_per_call | Số vòng model trong mỗi call |
-| tool_calls_per_round | Số tool call mỗi vòng |
-| advisor_invocations_total | Số lần advisor chạy theo tên/order |
-| rag_retrievals_per_call | Số lần retrieval trong một call |
-| session_active_events | Số event history được đọc |
-| session_duplicate_message_detected | Dấu hiệu message bị ghi lặp |
-| session_concurrent_call_rejected | Request bị chặn/đưa vào queue do cùng session đang chạy |
-| tool_loop_limit_exceeded | Số lần vượt giới hạn tool loop |
-| advisor_retry_exhausted | Số lần hết số lần retry |
+| `chat_client_calls_total` | Total `ChatClient` requests |
+| `chat_model_rounds_per_call` | Model rounds per call |
+| `tool_calls_per_round` | Tool calls per round |
+| `advisor_invocations_total` | Advisor invocations by name/order |
+| `rag_retrievals_per_call` | Retrievals per call |
+| `session_active_events` | History events read |
+| `session_duplicate_message_detected` | Sign of duplicated message writes |
+| `session_concurrent_call_rejected` | Requests blocked/queued due to active session call |
+| `tool_loop_limit_exceeded` | Tool loop limit breaches |
+| `advisor_retry_exhausted` | Exhausted advisor retries |
 
-Giữ metric label cardinality thấp. Không gắn raw query, raw session ID, principal ID hoặc source text vào label.
+Keep metric label cardinality low. Never attach raw queries, raw session IDs, principal IDs, or source text as labels.
 
-## 20. Kiểm thử hồi quy cho thứ tự advisor
+## 20. Regression Testing Advisor Order
 
-Tạo một advisor giả lập ghi lại số lần chạy. Đặt một advisor ở trước tool loop và một advisor ở trong loop. Dùng model giả lập trả về một tool call rồi một final answer.
+Create a fake advisor that records invocation counts. Place one advisor before the tool loop and one inside the loop. Use a fake model returning one tool call followed by a final answer.
 
-Kết quả mong đợi:
+Expected results:
 
-| Advisor | Vị trí | Số lần dự kiến |
+| Advisor | Position | Expected Count |
 |---|---|---:|
-| Whole-call observer | Trước ToolCallingAdvisor | 1 |
-| Tool-round observer | Sau ToolCallingAdvisor | Số model round |
-| SessionTurnAdvisor | Bên ngoài loop | 1 |
-| SessionMemoryAdvisor | Bên trong loop | Mỗi model round |
+| Whole-call observer | Before `ToolCallingAdvisor` | 1 |
+| Tool-round observer | After `ToolCallingAdvisor` | Model round count |
+| `SessionTurnAdvisor` | Outside loop | 1 |
+| `SessionMemoryAdvisor` | Inside loop | Every model round |
 
-Test cần assert số lần chạy, không chỉ assert nội dung câu trả lời. Khi đổi order, cập nhật expected invocation count để phát hiện việc advisor vô tình đi qua recursive boundary.
+Tests must assert invocation counts, not just final answer text. Whenever changing advisor order, update expected invocation counts to catch advisors accidentally crossing the recursive boundary.
 
-## 21. Kiểm thử session isolation và lịch sử không bị trộn
+## 21. Testing Session Isolation and Unmixed History
 
-Tạo hai session riêng:
+Create two separate sessions:
 
 ```java
 String sessionA = "test-session-a";
 String sessionB = "test-session-b";
 
 chatClient.prompt()
-    .user("Dự án của tôi dùng PostgreSQL.")
+    .user("My project uses PostgreSQL.")
     .advisors(SessionAdvisors.session(sessionA))
     .call()
     .content();
 
 chatClient.prompt()
-    .user("Dự án của tôi dùng MongoDB.")
+    .user("My project uses MongoDB.")
     .advisors(SessionAdvisors.session(sessionB))
     .call()
     .content();
 ```
 
-Ở lượt tiếp theo, gửi một câu hỏi phụ thuộc history vào mỗi session. Xác minh session A chỉ chứa thông tin PostgreSQL và session B chỉ chứa thông tin MongoDB. Không chỉ kiểm tra câu trả lời cuối; nên kiểm tra active view hoặc prompt fixture mà model nhận được.
+On the next turn, send a history-dependent question to each session. Verify session A contains only PostgreSQL context and session B contains only MongoDB context. Do not check only the final answer; inspect the active view or prompt fixture received by the model.
 
-Thêm các test:
+Add tests for:
 
-- Thiếu session ID phải bị từ chối, không tự dùng session mặc định.
-- Principal B không thể dùng conversation ID thuộc principal A.
-- Hai request cùng session được tuần tự hóa.
-- Một request session khác vẫn có thể chạy đồng thời.
-- User message không bị append hai lần.
-- Tool call và tool result vẫn là cặp hợp lệ sau khi đọc history.
-- Session mới có active view rỗng.
+- Missing session ID must be rejected, never defaulting to a shared session.
+- Principal B cannot use a conversation ID owned by Principal A.
+- Two requests on the same session are serialized.
+- Requests on different sessions can run concurrently.
+- User messages are not appended twice.
+- Tool calls and tool results remain validly paired after reading history.
+- New sessions start with an empty active view.
 
-## 22. Phiên bản và persistence
+## 22. Versioning and Persistence
 
-Session Memory 2.1 lưu lịch sử như append-only event log và tạo active view cho model. SessionRepository có implementation in-memory cho test và JDBC cho production. ChatClient không tự giữ state hội thoại; advisor đọc và ghi session thông qua SessionService.
+Session Memory 2.1 stores history as an append-only event log and builds an active view for the model. `SessionRepository` provides an in-memory implementation for tests and JDBC for production. `ChatClient` does not store conversation state itself; advisors read and write sessions via `SessionService`.
 
-Các lưu ý:
+Notes:
 
-- InMemorySessionRepository không chia sẻ dữ liệu giữa instance và mất khi process restart; chỉ dùng cho test/demo.
-- Với nhiều instance production, dùng JDBC repository hoặc một repository dùng chung phù hợp.
-- Không chạy song song nhiều phiên bản schema/session adapter mà không kiểm tra tương thích event.
-- Compaction tạo boundary cho active view, không xóa log gốc.
-- Khi migration từ ChatMemory sang Session Memory, kiểm tra lại session ID, tool events, active view và advisor order.
+- `InMemorySessionRepository` does not share data across instances and loses data on process restart; use only for tests/demos.
+- For multi-instance production, use the JDBC repository or an appropriate shared repository.
+- Do not run multiple schema/session adapter versions concurrently without verifying event compatibility.
+- Compaction establishes a boundary for the active view without deleting the underlying log.
+- When migrating from `ChatMemory` to Session Memory, re-verify session IDs, tool events, active views, and advisor ordering.
 
-Nếu chỉ một instance có lịch sử đúng còn instance khác trả history rỗng, hãy kiểm tra repository backend và datasource/namespace trước khi sửa advisor order.
+If only one instance sees proper history while another instance returns empty history, inspect the repository backend and datasource/namespace before modifying advisor order.
 
-## 23. Checklist trước khi đóng sự cố
+## 23. Pre-Closure Incident Checklist
 
-- [ ] Advisor chain được liệt kê theo getOrder() thực tế.
-- [ ] Recursive boundary được xác định rõ.
-- [ ] Advisor cần chạy một lần nằm trước recursive advisor.
-- [ ] Advisor cần chạy mỗi vòng nằm sau recursive advisor.
-- [ ] Custom advisor không gọi lại ChatClient cùng chain một cách vô hạn.
-- [ ] Recursive retry có giới hạn và điều kiện dừng.
-- [ ] State theo request nằm trong advisor context/session store, không nằm trong mutable singleton field.
-- [ ] SessionTurnAdvisor và SessionMemoryAdvisor được cấu hình đúng vai trò.
-- [ ] Chỉ một cơ chế ghi conversation history được sử dụng cho mỗi luồng.
-- [ ] Session ID được tạo ở server và xác minh owner trên mọi request.
-- [ ] Mỗi session chỉ có một ChatClient call đang chạy tại một thời điểm.
-- [ ] Tool call và tool result được giữ đúng thứ tự, không bị lọc rời nhau.
-- [ ] RAG advisor chỉ chạy trong tool loop khi thực sự cần retrieval mỗi vòng.
-- [ ] Streaming advisor xử lý completion/error trên terminal signal của Flux.
-- [ ] Metrics xác nhận số vòng và số retrieval nằm trong ngân sách dự kiến.
-- [ ] Prompt/history logging không làm lộ dữ liệu nhạy cảm.
+- [ ] Advisor chain is listed by actual `getOrder()`.
+- [ ] Recursive boundaries are explicitly identified.
+- [ ] Advisors meant to run once sit before recursive advisors.
+- [ ] Advisors meant to run per round sit after recursive advisors.
+- [ ] Custom advisors never re-invoke `ChatClient` on the same chain unboundedly.
+- [ ] Recursive retries have explicit caps and stopping conditions.
+- [ ] Per-request state lives in advisor context/session store, never in mutable singleton fields.
+- [ ] `SessionTurnAdvisor` and `SessionMemoryAdvisor` are configured for their proper roles.
+- [ ] Only one conversation history writer runs per flow.
+- [ ] Session IDs are server-generated and ownership is verified on every request.
+- [ ] At most one `ChatClient` call executes per session at any time.
+- [ ] Tool calls and tool results preserve pairing and ordering without being filtered apart.
+- [ ] RAG advisors sit inside the tool loop only when per-round retrieval is genuinely needed.
+- [ ] Streaming advisors handle completion/error on `Flux` terminal signals.
+- [ ] Metrics confirm round counts and retrieval counts stay within expected budgets.
+- [ ] Prompt/history logging never exposes sensitive data.
 
-Vòng gọi lặp, advisor order sai và lịch sử bị trộn là ba vấn đề liên quan nhưng cần chẩn đoán riêng. Hãy tìm recursive boundary để biết advisor nào chạy một lần và advisor nào chạy nhiều lần; kiểm tra session ID và cơ chế ghi history để bảo đảm đúng conversation; cuối cùng xác minh concurrency và tool transcript. Khi các ranh giới này rõ ràng, pipeline RAG sẽ dễ dự đoán hơn, tránh retrieval/model call lặp không cần thiết và giữ lịch sử của từng cuộc hội thoại độc lập.
+Recursive loops, wrong advisor ordering, and mixed conversation history are three related problems that require separate diagnosis. Locate the recursive boundary to see which advisors run once vs. repeatedly; inspect session IDs and history writers to keep conversations isolated; and verify concurrency and tool transcripts. When these boundaries are clear, a RAG pipeline becomes predictable, avoids redundant retrieval/model calls, and keeps each conversation's history independent.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI 2.1.0 — Advisors API](https://docs.spring.io/spring-ai/reference/api/advisors.html)
 - [Spring AI 2.1.0 — Recursive Advisors](https://docs.spring.io/spring-ai/reference/api/advisors-recursive.html)

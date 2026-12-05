@@ -1,48 +1,48 @@
-# Cô lập clock, random và identifier trong kiểm thử Spring Modulith
+# Isolating Clocks, Randomness, and Identifiers in Spring Modulith Testing
 
-## 1. Vì sao ba nguồn không xác định này làm test thiếu tin cậy?
+## 1. Why Do These Three Sources of Nondeterminism Make Tests Unreliable?
 
-Một bài kiểm thử module có thể dùng đúng `@ApplicationModuleTest`, chuẩn bị database sạch và không chia sẻ executor, nhưng vẫn thất bại ngẫu nhiên vì ba yếu tố:
+A module test may use `@ApplicationModuleTest` properly, prepare a clean database, and avoid sharing executors, yet still fail randomly due to three factors:
 
-- **Clock (đồng hồ):** thời điểm test chạy ảnh hưởng deadline, thời gian hết hạn, lịch retry, TTL, mã ngày và bất biến thời gian.
-- **Random (nguồn ngẫu nhiên):** dữ liệu thử nghiệm, lựa chọn nhánh, thời gian backoff hoặc mã tham chiếu thay đổi giữa các lần chạy.
-- **Identifier (định danh):** ID của aggregate, event, transaction hoặc correlation bị dùng lại hay tạo không nhất quán, khiến test đọc nhầm trạng thái hoặc thông điệp.
+- **Clock:** the time at which a test runs affects deadlines, expiration windows, retry schedules, TTLs, date codes, and time invariants.
+- **Random:** test data, branch selection, backoff durations, or reference codes vary across runs.
+- **Identifier:** aggregate, event, transaction, or correlation IDs are reused or generated inconsistently, causing tests to read the wrong state or message.
 
-Ví dụ, một đơn hàng có hạn thanh toán 15 phút. Nếu test gọi `Instant.now()` khi tạo order, gọi lần nữa khi gửi event, rồi để listener bất đồng bộ xử lý, kết quả có thể khác nhau tùy thời điểm CI chạy và độ trễ scheduling. Nếu test dùng chung một `orderId` cho mọi scenario, state `PAID` từ bài trước có thể làm bài hiện tại pass **trước khi listener được gọi**.
+For example, an order has a 15-minute payment window. If a test calls `Instant.now()` when creating the order, calls it again when sending the event, and then lets an async listener process it, the outcome can vary depending on when CI runs and scheduling latency. If tests share one `orderId` across all scenarios, a `PAID` state from a prior test can make the current test pass **before the listener is even invoked**.
 
-**Cô lập clock, random và identifier** không phải cố làm mọi thứ giống production ở từng dòng code. Mục tiêu là làm **tiền đề nghiệp vụ xác định, tái hiện được lỗi, và đồng thời không tạo xung đột dữ liệu giữa những scenario độc lập**.
+**Isolating clocks, randomness, and identifiers** is not about trying to mirror production line-for-line everywhere. The goal is to make **business preconditions deterministic, failures reproducible, and independent scenarios free from data collisions**.
 
-Bài học thuộc chương *Test isolation* trong học phần `SPRING_MODULITH_VERIFICATION_TESTING`. Học phần hướng tới kiểm chứng ranh giới bằng `ApplicationModules` và quy tắc phụ thuộc module, thực hành `@ApplicationModuleTest`, event, database, integration và quality gate CI để ngăn phụ thuộc sai cũng như hồi quy.
+This lesson belongs to the *Test isolation* chapter of the `SPRING_MODULITH_VERIFICATION_TESTING` unit. The unit focuses on verifying boundaries with `ApplicationModules` and module dependency rules, practicing `@ApplicationModuleTest`, events, databases, integration testing, and CI quality gates to prevent invalid dependencies as well as regressions.
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Đưa `java.time.Clock` vào nghiệp vụ qua dependency injection và viết test thời gian cố định.
-2. Tách **business time** khỏi **thời gian thật dùng cho polling/timeout** trong `Scenario`.
-3. Dùng seed ngẫu nhiên để tái hiện input mà không để một generator mutable rò state giữa test.
-4. Thiết kế ID generator và correlation ID bảo vệ tính độc lập của dữ liệu.
-5. Phân biệt ID aggregate, ID của logical event, idempotency key và publication ID của hạ tầng.
-6. Kiểm tra interaction với transaction, JPA auditing, timestamp của database, async executor và message broker.
-7. Kết hợp các kiểm thử trên với `ApplicationModules.verify()` và CI quality gate.
+1. Inject `java.time.Clock` into business logic via dependency injection and write fixed-time tests.
+2. Separate **business time** from **real wall-clock time used for polling/timeouts** in `Scenario`.
+3. Use random seeds to reproduce inputs without letting a mutable generator leak state between tests.
+4. Design ID generators and correlation IDs that protect data independence.
+5. Distinguish aggregate IDs, logical event IDs, idempotency keys, and infrastructure publication IDs.
+6. Check interactions with transactions, JPA auditing, database timestamps, async executors, and message brokers.
+7. Combine these tests with `ApplicationModules.verify()` and CI quality gates.
 
-## 2. Cần cô lập chính xác những gì?
+## 2. What Exactly Needs Isolation?
 
-| Nguồn | Ví dụ | Hỏng test theo cách nào? | Thiết kế test |
+| Source | Example | How Does It Break Tests? | Test Design |
 | --- | --- | --- | --- |
-| Đồng hồ JVM | `Instant.now()`, `LocalDate.now()` | Qua nửa đêm; vượt deadline khi CI chậm | Inject `Clock`, cố định thời gian và zone |
-| Đồng hồ DB | `CURRENT_TIMESTAMP`, default timestamp | Khác JVM clock hoặc timezone DB | Tách phạm vi test, kiểm soát/kiểm chứng nguồn timestamp |
-| Random trong service | `RandomGenerator.nextInt()` | Không tái hiện được input làm lộ bug | Seed cục bộ, ghi seed khi fail |
-| Random dùng chung bean | Singleton `Random`/`SplittableRandom` | Các test ăn chung chuỗi pseudo-random | Mỗi scenario một generator hoặc factory |
-| Aggregate ID | `orderId`, `reservationId` | Đọc/ghi nhầm dữ liệu bài trước | ID độc lập cho từng scenario |
-| Event ID | `eventId` | Đếm event nhầm, replay nhầm | Một ID logical event, giữ nguyên khi retry |
-| Idempotency key | `transactionId` | Duplicate side effect hoặc collision | Khóa unique theo hợp đồng nghiệp vụ |
-| Consumer correlation | header, trace/correlation ID | Test bắt message của scenario khác | Mang ID xuyên event, broker và query |
-| Hạn timeout | `Duration.ofSeconds(...)` | Test treo hoặc flaky | Timeout hữu hạn dựa trên đồng hồ tiến triển thật |
+| JVM clock | `Instant.now()`, `LocalDate.now()` | Crosses midnight; misses deadlines when CI is slow | Inject `Clock`, fix time and zone |
+| DB clock | `CURRENT_TIMESTAMP`, default timestamps | Differs from JVM clock or DB timezone | Partition test scope, control/verify timestamp source |
+| Random in services | `RandomGenerator.nextInt()` | Cannot reproduce bug-triggering inputs | Local seed, log seed on failure |
+| Shared random bean | Singleton `Random`/`SplittableRandom` | Tests consume from the same pseudo-random stream | One generator or factory per scenario |
+| Aggregate ID | `orderId`, `reservationId` | Reads/writes leftover data from prior tests | Independent ID per scenario |
+| Event ID | `eventId` | Miscounts events, confuses replays | One logical event ID, preserved across retries |
+| Idempotency key | `transactionId` | Duplicate side effects or collisions | Unique key per business contract |
+| Consumer correlation | headers, trace/correlation ID | Test picks up another scenario's messages | Carry ID across events, brokers, and queries |
+| Timeout deadline | `Duration.ofSeconds(...)` | Test hangs or turns flaky | Finite timeout based on real advancing clock |
 
-**Không đồng nhất “deterministic” với “ID luôn giống nhau”.** Trong một test đơn lẻ, một ID đã cho có thể là cố định để assertion dễ đọc; nhưng giữa các test cùng database, **ID trùng nhau** lại tạo nhiễm chéo. Có thể dùng ID mới cho từng scenario, trong khi mọi phép so sánh đều sử dụng chính ID được fixture trả về.
+**Do not equate "deterministic" with "always the exact same ID."** Inside a single test, a given ID may be fixed for readable assertions; however, across tests sharing a database, **duplicate IDs** cause cross-contamination. You can generate a fresh ID per scenario while having every comparison use the exact ID returned by the fixture.
 
-## 3. Đưa `Clock` vào business logic
+## 3. Injecting `Clock` into Business Logic
 
-Lời gọi trực tiếp:
+A direct call:
 
 ```java
 if (Instant.now().isAfter(order.paymentDeadline())) {
@@ -50,9 +50,9 @@ if (Instant.now().isAfter(order.paymentDeadline())) {
 }
 ```
 
-trói nghiệp vụ vào đồng hồ hệ thống thật. Khi test ở ranh giới hết hạn, chỉ cần máy CI chạy chậm vài mili-giây là điều kiện có thể đổi khác.
+couples business logic to the real system clock. When testing near the expiration boundary, just a few milliseconds of slowness on CI can flip the condition.
 
-Thay bằng một dependency `Clock`:
+Replace it with a `Clock` dependency:
 
 ```java
 package com.example.shop.orders.internal;
@@ -73,14 +73,14 @@ class PaymentWindowPolicy {
 
     boolean canCapture(Instant deadline) {
         Instant now = clock.instant();
-        return !now.isAfter(deadline); // cho phép đúng tại deadline
+        return !now.isAfter(deadline); // allowed right at the deadline
     }
 }
 ```
 
-Ý nghĩa của điều kiện đã rõ: `now <= deadline` được phép. Một ứng dụng khác có thể chọn `now < deadline`; test phải phản ánh **hợp đồng thực tế**, không tự suy luận dấu so sánh.
+The meaning of the condition is explicit: `now <= deadline` is permitted. Another application might choose `now < deadline`; tests must reflect the **actual contract**, never guess the comparison operator.
 
-### 3.1. Bean clock trong production
+### 3.1. Clock Bean in Production
 
 ```java
 package com.example.shop;
@@ -100,11 +100,11 @@ class TimeConfiguration {
 }
 ```
 
-Clock production có vùng giờ UTC, nhưng vẫn là đồng hồ thực. Inject một clock dùng chung giúp nhiều service dùng cùng **quy tắc lấy giờ**; nếu cần lấy một snapshot thống nhất cho cả workflow, hãy lấy `Instant` một lần rồi truyền nó vào các hàm liên quan, thay vì mỗi nơi tự gọi `clock.instant()`.
+The production clock uses the UTC zone, yet remains a live clock. Injecting a shared clock lets multiple services follow the same **time-sourcing rule**; if a consistent snapshot is needed across a whole workflow, capture `Instant` once and pass it into the relevant functions instead of calling `clock.instant()` separately everywhere.
 
-### 3.2. Cố định thời gian bằng `Clock.fixed(...)`
+### 3.2. Fixing Time with `Clock.fixed(...)`
 
-Trong module test, sử dụng một cấu hình test:
+In a module test, use a test configuration:
 
 ```java
 import java.time.Clock;
@@ -129,11 +129,11 @@ class FixedTimeTestConfiguration {
 }
 ```
 
-`@Primary` giúp chọn clock của test khi context có cả clock production; test cần kiểm tra xem ứng dụng có dùng `@Qualifier` hay bean override riêng khiến `@Primary` không đủ hay không. Cấu hình trên là ví dụ cho Spring Boot/Spring Framework có dependency phù hợp, không phải API bắt buộc của Spring Modulith.
+`@Primary` selects the test clock when the context also contains the production clock; tests should check whether the application uses `@Qualifier` or custom bean overrides where `@Primary` might not suffice. This configuration is an example for Spring Boot/Spring Framework with compatible dependencies, not a mandatory Spring Modulith API.
 
-Một bean `Clock.fixed(...)` **bất biến** và an toàn khi được tái sử dụng qua Spring TestContext cache, miễn các test không kỳ vọng mỗi method có một thời gian khác.
+A `Clock.fixed(...)` bean is **immutable** and safe to reuse through the Spring TestContext cache, provided tests do not expect each method to have a different time.
 
-### 3.3. Test thuần Java cho ranh giới deadline
+### 3.3. Pure Java Unit Tests for Deadline Boundaries
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -174,21 +174,21 @@ class PaymentWindowPolicyTests {
 }
 ```
 
-Đây là bài **unit test không cần Spring context**, rất nhanh và có khả năng tái hiện tốt. Hãy kiểm tra các mốc âm/dương/bằng nhau theo **độ chính xác mà hệ thống thực sự lưu và so sánh**: nếu database hoặc API chỉ lưu đến mili-giây, test mức nanosecond tại database có thể không phản ánh dữ liệu production.
+This is a **unit test with no Spring context**, very fast and highly reproducible. Test negative/positive/equality boundaries at the **precision the system actually persists and compares**: if the database or API only stores milliseconds, nanosecond-level database tests may not reflect production data.
 
-## 4. Phân biệt `Instant`, timezone và hiển thị ngày giờ
+## 4. Distinguishing `Instant`, Timezones, and Date/Time Representation
 
-Cố định `Clock` chưa đủ nếu code lưu `LocalDateTime` mà không định nghĩa zone. Các kiểu có vai trò khác nhau:
+Fixing `Clock` is not enough if code persists `LocalDateTime` without defining a zone. Different types serve different roles:
 
-| Kiểu | Phù hợp với | Lưu ý trong test |
+| Type | Best Suited For | Notes in Tests |
 | --- | --- | --- |
-| `Instant` | Thời điểm tuyệt đối để so deadline, event timestamp | Không mang timezone hiển thị; thuận lợi cho contract xuyên module |
-| `ZonedDateTime` | Lịch/ngày giờ gắn vùng có quy tắc DST | Phải chỉ định `ZoneId` và tình huống DST |
-| `OffsetDateTime` | Thời điểm với offset cụ thể | Offset không thay thế toàn bộ quy tắc timezone vùng |
-| `LocalDateTime` | Ngày giờ địa phương không có zone | Không tự đại diện một instant duy nhất |
-| `LocalDate` | Quy tắc nghiệp vụ theo ngày | Phải hiểu ngày tính theo zone nào |
+| `Instant` | Absolute point in time for comparing deadlines, event timestamps | Carries no display timezone; convenient for cross-module contracts |
+| `ZonedDateTime` | Calendars/date-times tied to a region with DST rules | Must specify `ZoneId` and DST cases |
+| `OffsetDateTime` | Point in time with a fixed offset | An offset does not replace full regional timezone rules |
+| `LocalDateTime` | Local date-time without a zone | Does not uniquely represent an instant by itself |
+| `LocalDate` | Date-based business rules | Must clarify which zone defines the calendar date |
 
-Ví dụ, hai câu gọi:
+For example, two calls:
 
 ```java
 LocalDate todayUTC = LocalDate.now(Clock.systemUTC());
@@ -196,25 +196,25 @@ LocalDate todayHcm = LocalDate.now(
         Clock.system(ZoneId.of("Asia/Ho_Chi_Minh")));
 ```
 
-có thể cho **hai ngày khác nhau** ở thời điểm gần ranh giới ngày. Trong test, nên cố định một `Instant` và dùng `ZoneId` đúng theo nghiệp vụ; không thay đổi timezone mặc định của JVM toàn cục nếu không có cơ chế cô lập.
+can produce **two different dates** near the day boundary. In tests, fix an `Instant` and apply the business `ZoneId`; do not mutate the global JVM default timezone without an isolation mechanism.
 
-### 4.1. Kiểm tra chuyển ngày/DST có chủ đích
+### 4.1. Intentionally Testing Day Rollovers and DST
 
-Với lịch địa phương, hãy có testcase:
+For local calendars, include test cases for:
 
-- Đúng trước và sau 00:00 ở timezone của nghiệp vụ.
-- Ngày cuối tháng và đầu tháng.
-- Năm nhuận nếu dữ liệu có ngày 29/02.
-- Giờ trùng/không tồn tại tại vùng có DST, nếu liên quan.
-- Timestamp sát deadline và chênh lệch precision khi lưu DB.
+- Just before and just after 00:00 in the business timezone.
+- End of month and start of month.
+- Leap years if data includes Feb 29.
+- Overlapping/non-existent hours in DST regions, if applicable.
+- Timestamps right near deadlines and precision truncation when persisting to the DB.
 
-Không coi timezone máy CI là một phần tiền đề ngầm. Nếu một ứng dụng dùng `LocalDate.now()` không truyền clock, test đổi `user.timezone` toàn JVM có thể gây ảnh hưởng test khác chạy song song; ưu tiên inject clock và zone trong API nghiệp vụ.
+Never treat the CI machine's timezone as an implicit precondition. If an application calls `LocalDate.now()` without passing a clock, a test changing JVM-wide `user.timezone` can affect other tests running in parallel; prefer injecting clocks and zones in business APIs.
 
-## 5. Khi cần điều khiển thời gian: `Clock.offset` và clock có thể thay đổi
+## 5. When Time Must Advance: `Clock.offset` and Adjustable Clocks
 
-`Clock.fixed(...)` phù hợp với test chỉ cần một thời điểm. Muốn kiểm tra hành vi thay đổi theo thời gian trong cùng scenario, có hai cách.
+`Clock.fixed(...)` works for tests needing only a single point in time. To test behavior as time advances within the same scenario, there are two options.
 
-### 5.1. Dùng clock mới ở mỗi phép kiểm tra
+### 5.1. Use a Fresh Clock per Check
 
 ```java
 Clock before = Clock.fixed(
@@ -226,13 +226,13 @@ Clock after = Clock.fixed(
         ZoneOffset.UTC);
 ```
 
-Thay vì mutate một bean Spring, unit test có thể tạo hai instance của service với hai clock khác nhau. Cách này giúp test độc lập, phù hợp cho nhiều bài test domain.
+Instead of mutating a Spring bean, unit tests can instantiate two copies of a service with two different clocks. This keeps tests independent and fits many domain tests.
 
-`Clock.offset(baseClock, duration)` cũng có thể tạo một clock với độ lệch cố định. Nhưng **offset trên clock thực vẫn tiếp tục chạy theo thời gian thực**, không phải clock freeze. Để test xác định, dùng base `Clock.fixed(...)`.
+`Clock.offset(baseClock, duration)` can also build a clock with a fixed offset. However, **an offset over a live system clock still ticks in real time**, rather than being frozen. For deterministic tests, use a `Clock.fixed(...)` base.
 
-### 5.2. Test-only adjustable clock
+### 5.2. Test-Only Adjustable Clock
 
-Khi một integration scenario cần “tiến tới sau hạn” mà không restart context, có thể tạo một clock test có thể điều khiển:
+When an integration scenario needs to "advance past a deadline" without restarting the context, you can build a controllable test clock:
 
 ```java
 import java.time.Clock;
@@ -275,59 +275,59 @@ final class AdjustableClock extends Clock {
 }
 ```
 
-Đây là test-support class **minh họa**, không có sẵn trong Spring hoặc Spring Modulith. `AtomicReference` giúp lời đọc/ghi instant không bị rách giữa thread, nhưng **không tự tạo isolation giữa test methods**.
+This is an **illustrative test-support class**, not built into Spring or Spring Modulith. `AtomicReference` prevents torn reads/writes across threads, but **does not automatically provide isolation between test methods**.
 
-**Cảnh báo về bean singleton:** nếu `AdjustableClock` được đăng ký làm Spring singleton và hai test sử dụng lại cùng context, test A gọi `advanceTo(...)` sẽ làm thời gian của test B thay đổi. Tránh dùng chung mutable clock giữa các test song song; nếu cần, hãy tách scope/context hoặc reset có điểm đồng bộ sau khi không còn worker dùng nó.
+**Warning about singleton beans:** if `AdjustableClock` is registered as a Spring singleton and two tests reuse the same context, test A calling `advanceTo(...)` changes time for test B. Avoid sharing a mutable clock across parallel tests; if needed, separate scope/context or reset at a synchronization checkpoint after no workers are still using it.
 
-### 5.3. Thay đổi giờ nghiệp vụ không tự chạy scheduled tasks
+### 5.3. Advancing Business Time Does Not Automatically Trigger Scheduled Tasks
 
-Khi gọi `advanceTo(...)`, các đối tượng đang đọc clock đó sẽ thấy thời gian mới. Nhưng điều này **không buộc** scheduler của Spring, Quartz, Kafka retry hoặc hệ điều hành lập tức kích hoạt các task đang lên lịch bằng đồng hồ/trigger riêng.
+When `advanceTo(...)` is called, objects reading that clock observe the new time. However, this **does not force** Spring's scheduler, Quartz, Kafka retries, or OS timers to immediately fire tasks scheduled on their own clocks/triggers.
 
-Với test expiration có scheduler:
+For testing expiration with a scheduler:
 
-1. Unit test chính sách hết hạn bằng clock giả.
-2. Module test gọi **use case kiểm tra quá hạn** dưới clock kiểm soát nếu hành vi này được công khai hợp lệ.
-3. Test scheduler integration riêng kiểm tra cron/trigger thật và việc dispatch.
-4. Nếu cần virtual time toàn diện, sử dụng công cụ chuyên biệt được scheduler/reactive framework hỗ trợ; không giả định `Clock.fixed` đã điều khiển toàn bộ timer.
+1. Unit-test the expiration policy with a fake clock.
+2. In a module test, call the **overdue-check use case** under a controlled clock if that behavior is validly exposed.
+3. Write a separate scheduler integration test to verify real cron/triggers and dispatching.
+4. If comprehensive virtual time is needed, use specialized tooling supported by the scheduler/reactive framework; do not assume `Clock.fixed` controls all timers.
 
-## 6. Tách **business clock** khỏi **timeout clock**
+## 6. Separating the **Business Clock** from the **Timeout Clock**
 
-Một lỗi tinh vi là cho vòng polling của test đo thời gian bằng chính `Clock.fixed(...)` đang bị đóng băng. Nếu thuật toán timeout phụ thuộc clock đó và thời gian không đổi, điều kiện kết thúc có thể không bao giờ đạt.
+A subtle mistake is letting the test's polling loop measure elapsed wait time using the same frozen `Clock.fixed(...)`. If the timeout algorithm depended on that clock and time never advanced, the termination condition might never trigger.
 
-Spring Modulith `Scenario` cung cấp các cách chờ theo trạng thái với timeout hữu hạn. Trong test, hãy:
+Spring Modulith's `Scenario` provides state-waiting mechanisms with finite timeouts. In tests:
 
-- Inject clock giả vào **business service** để điều khiển deadline, expiration, event timestamp.
-- Để cơ chế polling/timeout của test dùng nguồn thời gian **tiến triển thực** theo implementation của thư viện.
-- Chọn timeout nhỏ nhưng có căn cứ, dựa trên độ trễ commit, async executor và read model.
-- Không dùng `Thread.sleep(...)` để giả lập “thời gian nghiệp vụ đã trôi”.
-- Không viết supplier chờ state mà tự tăng clock hoặc publish lại event mỗi lượt poll.
+- Inject the fake clock into **business services** to control deadlines, expirations, and event timestamps.
+- Let the test's polling/timeout mechanism use a **real advancing time source** per the library's implementation.
+- Pick a small but justified timeout based on commit, async executor, and read-model latency.
+- Do not use `Thread.sleep(...)` to simulate "business time has elapsed."
+- Do not write a state-polling supplier that advances the clock or republishes events on every poll attempt.
 
-Ví dụ ý nghĩa:
+Conceptual example:
 
 ```text
-Business Clock: 2026-03-01T10:00:00Z (cố định)
-    -> listener quyết định order còn hạn hay đã quá hạn.
+Business Clock: 2026-03-01T10:00:00Z (fixed)
+    -> listener decides whether the order is still within or past deadline.
 
-Wait timeout: 8 giây thực
-    -> test được phép chờ listener và DB commit.
-    -> khi không thấy state đích, test fail hữu hạn.
+Wait timeout: 8 real seconds
+    -> test is allowed to wait for listener and DB commit.
+    -> if target state does not appear, test fails in bounded time.
 ```
 
-Cả hai là những khái niệm thời gian khác nhau. *Cố định đồng hồ nghiệp vụ* không có nghĩa cho phép test chờ mãi không giới hạn.
+These are two distinct concepts of time. *Freezing the business clock* never means letting a test wait indefinitely.
 
-## 7. Random: phân biệt dữ liệu thử nghiệm với bảo mật và identity
+## 7. Randomness: Distinguishing Test Data from Security and Identity
 
-Nguồn pseudo-random thường được sử dụng để tạo số lượng, SKU giả, xác suất, backoff, coupon code hoặc ID. Các mục đích ấy không tương đương:
+Pseudo-random sources are often used to generate quantities, mock SKUs, probabilities, backoffs, coupon codes, or IDs. These purposes are not equivalent:
 
-| Mục đích | Nên dùng gì trong test? | Chú ý |
+| Purpose | What to Use in Tests? | Caution |
 | --- | --- | --- |
-| Sinh dữ liệu đa dạng nhưng tái hiện được | `RandomGenerator`/`SplittableRandom` với seed đã ghi lại | Cô lập generator cho mỗi scenario |
-| Chọn nhánh lỗi ngẫu nhiên trong test | Chạy case table/parameterized trước, random nếu thật sự có ích | Không để random quyết định test pass/fail mơ hồ |
-| Sinh ID aggregate độc lập | UUID mới hoặc ID generator test scoped | Unique giữa scenarios quan trọng hơn chuỗi pseudo-random cố định |
-| Kiểm tra backoff jitter | Truyền nguồn random hoặc hàm jitter điều khiển được | Không sleep theo jitter thật ở unit test |
-| Sinh khóa bí mật/token bảo mật | CSPRNG như `SecureRandom` trong production | **Không** dùng seed dự đoán được ở production |
+| Generate varied yet reproducible data | `RandomGenerator`/`SplittableRandom` with logged seed | Isolate generator per scenario |
+| Randomly pick failure branches in tests | Use case tables/parameterized tests first; random only if truly helpful | Do not let randomness make pass/fail ambiguous |
+| Generate independent aggregate IDs | Fresh UUID or test-scoped ID generator | Uniqueness across scenarios matters more than fixed pseudo-random sequences |
+| Test backoff jitter | Pass a controllable random source or jitter function | Do not sleep for real jitter durations in unit tests |
+| Generate secret keys/security tokens | CSPRNG like `SecureRandom` in production | **Never** use predictable seeds in production |
 
-Java 17+ có giao diện `java.util.random.RandomGenerator`. Ví dụ một testcase dùng generator cục bộ:
+Java 17+ provides `java.util.random.RandomGenerator`. Example of a test case using a local generator:
 
 ```java
 import java.util.SplittableRandom;
@@ -343,32 +343,32 @@ void handlesGeneratedQuantities() {
 }
 ```
 
-Ví dụ trên chỉ xác minh giới hạn số; một bài test tốt hơn nên dùng quantity để chạy một invariant nghiệp vụ thật. Không dùng random nếu một bảng kịch bản cố định đã bao phủ đủ các nhánh quan trọng.
+The example above only verifies numeric bounds; a better test uses the generated quantity to exercise a real business invariant. Do not use randomness if a fixed scenario table already covers all important branches.
 
-### 7.1. Seed giúp tái hiện, nhưng không đủ để bảo đảm isolation
+### 7.1. A Seed Aids Reproducibility, Not Isolation
 
 ```java
 static final Random shared = new Random(42L);
 ```
 
-Một RNG mutable dùng chung sẽ thay đổi trạng thái sau mỗi lần gọi. Test A dùng thêm một số random có thể khiến chuỗi kết quả trong test B khác đi. Khi chạy parallel, thứ tự lấy số càng khó dự đoán.
+A shared mutable RNG mutates state after every call. Test A drawing one extra random number shifts the sequence seen by test B. Under parallel runs, draw ordering becomes even less predictable.
 
-**Tốt hơn:** tạo generator mới bên trong mỗi test hoặc fixture invocation; ghi seed cùng input khi test thất bại. Nếu test generator được inject qua Spring singleton, hãy thiết kế một **factory** tạo generator riêng cho scenario, không trả cùng mutable object cho mọi method.
+**Better:** instantiate a fresh generator inside each test or fixture invocation; log the seed and input on test failure. If a test generator is injected via a Spring singleton, design a **factory** returning a dedicated generator per scenario rather than sharing one mutable object across all methods.
 
-### 7.2. Test property-based và fuzz
+### 7.2. Property-Based and Fuzz Testing
 
-Với property-based tests, random input giúp khám phá nhiều tình huống; test framework thường cung cấp seed, shrinking và cơ chế tái chạy. Khi phát hiện lỗi:
+In property-based tests, random inputs explore many scenarios; test frameworks typically supply seeds, shrinking, and rerun support. When a failure is found:
 
-1. Giữ seed/input gây lỗi trong báo cáo test.
-2. Dùng framework để thu nhỏ testcase nếu hỗ trợ.
-3. Bổ sung một regression test cố định cho invariant bị vi phạm.
-4. Không che lỗi bằng cách đổi seed cho đến khi “xanh”.
+1. Preserve the failing seed/input in the test report.
+2. Use the framework to shrink the test case if supported.
+3. Add a fixed regression test for the violated invariant.
+4. Never mask a bug by changing seeds until the build turns "green."
 
-Đừng nhầm số lượng input random lớn với kiểm thử tích hợp tốt: database transaction, listener, consumer group hoặc timeout vẫn có thể khiến test thiếu xác định dù seed đã cố định.
+Do not confuse a high volume of random inputs with good integration testing: database transactions, listeners, consumer groups, or timeouts can still introduce nondeterminism even with a fixed seed.
 
-### 7.3. Backoff jitter trong event-driven modules
+### 7.3. Backoff Jitter in Event-Driven Modules
 
-Nếu retry policy dùng jitter, nên tách **tính toán delay** khỏi **thao tác chờ**.
+If a retry policy uses jitter, separate **delay calculation** from **waiting**.
 
 ```java
 import java.time.Duration;
@@ -388,26 +388,26 @@ final class RetryDelayPolicy {
 }
 ```
 
-Test unit dùng RNG có seed riêng để kiểm tra khoảng delay hoặc test với fake generator cho giá trị cụ thể. Nhưng test integration về retry cần kiểm tra scheduler/ack/offset và idempotency riêng; không giả định một delay được tính đúng đã chứng minh retry được thực thi.
+Unit tests use an independently seeded RNG to verify delay bounds or a fake generator returning fixed values. However, retry integration tests must still verify scheduler/ack/offset and idempotency separately; never assume a correctly calculated delay proves retries actually executed.
 
-## 8. Identifier: nên điều khiển hay nên tạo mới?
+## 8. Identifiers: Should They Be Controlled or Generated Fresh?
 
-Một identifier có nhiều trách nhiệm. Bảng sau giúp tránh nhầm:
+An identifier carries multiple responsibilities. This table helps avoid confusion:
 
-| ID | Chứng minh điều gì? | Quy tắc giữa scenarios | Quy tắc khi retry |
+| ID | What Does It Identify? | Rule Across Scenarios | Rule on Retry |
 | --- | --- | --- | --- |
-| `orderId` | Aggregate order cụ thể | Mỗi scenario một order mới | Giữ nguyên khi event vẫn nhắm cùng order |
-| `eventId` | Một logical event | ID mới cho event mới | **Giữ nguyên** khi phát lại cùng logical event |
-| `transactionId` | Giao dịch nghiệp vụ/capture | Tránh trùng giữa giao dịch độc lập | Giữ nguyên để phát hiện xử lý trùng của cùng capture |
-| `correlationId` | Một workflow hoặc trace | Mỗi workflow test có correlation riêng | Có thể giữ nguyên cho những bước cùng workflow |
-| Registry publication ID | Một bản ghi publication hướng tới listener | Provider tạo/quản lý | Không tự suy bằng với `eventId` |
-| Kafka key / Rabbit routing key | Định tuyến message | Tùy hợp đồng transport | Không tự đồng nghĩa ID unique của event |
+| `orderId` | A specific order aggregate | One fresh order per scenario | Keep unchanged when the event targets the same order |
+| `eventId` | A logical event | Fresh ID for a new event | **Keep unchanged** when replaying the same logical event |
+| `transactionId` | A business/capture transaction | Avoid collisions across independent transactions | Keep unchanged to detect duplicate processing of the same capture |
+| `correlationId` | A workflow or trace | Distinct correlation per test workflow | Can remain constant across steps of the same workflow |
+| Registry publication ID | A publication record targeting a listener | Provider-generated/managed | Do not assume equal to `eventId` |
+| Kafka key / Rabbit routing key | Message routing | Per transport contract | Not synonymous with unique event ID |
 
-**Không dùng timestamp làm ID duy nhất.** Hai event có thể được tạo cùng mili-giây, nhất là khi clock đã cố định. Nếu code viết `"ORDER-" + clock.instant().toEpochMilli()`, mọi scenario có cùng frozen clock sẽ tạo cùng ID và gặp unique constraint hoặc đọc nhầm aggregate.
+**Never use a timestamp as a unique ID.** Two events can be created within the same millisecond, especially when the clock is fixed. If code computes `"ORDER-" + clock.instant().toEpochMilli()`, every scenario sharing that frozen clock generates the exact same ID and hits unique constraints or reads the wrong aggregate.
 
-### 8.1. Production ID generator
+### 8.1. Production ID Generator
 
-Một hợp đồng nhỏ giúp code nghiệp vụ tách khỏi cơ chế tạo ID:
+A small contract decouples business logic from ID generation mechanics:
 
 ```java
 // File: com/example/shop/orders/OrderIdGenerator.java
@@ -438,11 +438,11 @@ class RandomOrderIdGenerator implements OrderIdGenerator {
 }
 ```
 
-Việc thiết kế ID generator thành một interface công khai có phù hợp hay không tùy ownership: nếu chỉ module `orders` dùng nó, interface có thể nằm trong phạm vi nội bộ module thay vì đưa ra bề mặt public API. Ở đây nó được đặt ở package gốc chỉ để làm rõ contract trong ví dụ.
+Whether an ID generator should be a public interface depends on ownership: if only the `orders` module uses it, the interface can stay internal to the module rather than on the public API surface. Here it is placed in the module root package solely to clarify the contract in the example.
 
-### 8.2. Generator xác định trong unit test
+### 8.2. Deterministic Generator in Unit Tests
 
-Một test có thể cấp lần lượt ID đã biết:
+A test can dispense known IDs in sequence:
 
 ```java
 import java.util.ArrayDeque;
@@ -472,11 +472,11 @@ final class SequenceOrderIdGenerator implements OrderIdGenerator {
 }
 ```
 
-Tạo **một instance generator mới cho mỗi unit test**. `ArrayDeque` không thread-safe; ví dụ dành cho test tuần tự. Nếu một service tạo ID trên nhiều thread, cần một generator thread-safe hoặc cơ chế inject riêng cho từng scope.
+Create **a fresh generator instance per unit test**. `ArrayDeque` is not thread-safe; this example is for sequential tests. If a service generates IDs across multiple threads, use a thread-safe generator or scope-isolated injection.
 
-### 8.3. Khi nào dùng UUID mới trong integration test?
+### 8.3. When to Use Fresh UUIDs in Integration Tests?
 
-Một bài test sử dụng **database/broker chung** thường có lợi hơn nếu tạo ID mới theo từng scenario:
+A test using a **shared database/broker** generally benefits from generating fresh IDs per scenario:
 
 ```java
 UUID orderId = UUID.randomUUID();
@@ -484,54 +484,54 @@ UUID eventId = UUID.randomUUID();
 String transactionId = "CAPTURE-" + eventId;
 ```
 
-ID mới giảm xung đột dữ liệu, còn tính tái lập đạt được bằng:
+Fresh IDs reduce data contention, while reproducibility is achieved by:
 
-- Fixture tạo baseline theo tham số xác định.
-- Test lưu ID vừa tạo và dùng **nhất quán** trong stimulus, query và assertion.
-- Log correlation ID khi fail.
-- Không dựa vào việc ID có cùng giá trị giữa các lần chạy.
-- Nếu cần reproduce một lỗi cụ thể, dùng lại input/test ID trong môi trường cô lập phù hợp.
+- Fixtures creating baselines from deterministic parameters.
+- The test capturing generated IDs and using them **consistently** across stimulus, queries, and assertions.
+- Logging correlation IDs on failure.
+- Not relying on IDs having identical values across runs.
+- Replaying the exact failing inputs/test IDs in an appropriately isolated environment when reproducing a specific bug.
 
-UUID random không phải bằng chứng tuyệt đối rằng không có collision; database unique constraints vẫn là hàng rào cuối. Ngoài ra, một ID mới không tách được test nếu các bài vẫn tranh cùng SKU, account hoặc topic/consumer group.
+Random UUIDs are not absolute proof against collisions; database unique constraints remain the final guardrail. Furthermore, a fresh ID cannot isolate tests if they still contend over the same SKU, account, or topic/consumer group.
 
-## 9. Event replay: cố định ID ở đúng phạm vi
+## 9. Event Replay: Fixing IDs at the Right Scope
 
-Một test **idempotency** có chủ đích publish lại cùng logical event:
+An **idempotency** test intentionally republishes the exact same logical event:
 
 ```java
 PaymentCaptured event = new PaymentCaptured(
         eventId, orderId, transactionId, capturedAt);
 
-// Lần đầu: xử lý bình thường.
+// First attempt: normal processing.
 publisher.publishEvent(event);
 
-// Lần sau: replay cùng logical event, không tạo eventId mới.
+// Second attempt: replay the same logical event, do not create a new eventId.
 publisher.publishEvent(event);
 ```
 
-`PaymentCaptured`, `publisher` và các biến là minh họa. Để kiểm tra at-least-once delivery, cần **điểm đồng bộ cho cả hai lần xử lý**: nếu order đã `PAID` sau lần đầu, assertion ngay sau lần hai có thể pass trước khi listener thứ hai chạy.
+`PaymentCaptured`, `publisher`, and variables are illustrative. To verify at-least-once delivery, you need a **synchronization point for both processing passes**: if the order is already `PAID` after the first pass, asserting immediately after the second publish can pass before the second listener run finishes.
 
-Nếu bài test đang mô phỏng **hai capture nghiệp vụ độc lập**, phải tạo event/transaction ID mới theo hợp đồng; dùng lại ID sẽ biến bài test thành duplicate test ngoài ý định.
+If the test is simulating **two independent business captures**, generate fresh event/transaction IDs per contract; reusing IDs turns the test into an unintended duplicate test.
 
-### 9.1. Định danh cho Event Publication Registry
+### 9.1. Identifiers for the Event Publication Registry
 
-Spring Modulith Event Publication Registry theo dõi publication cho các target listener được cấu hình. Một event có thể có nhiều publication tương ứng những listener khác nhau. Do đó, test registry không nên giả định:
+The Spring Modulith Event Publication Registry tracks publications for configured listener targets. One event can have multiple publications corresponding to different listeners. Consequently, registry tests must not assume:
 
 ```text
 eventId == publicationRowId
-hoặc
-một event luôn sinh đúng một publication
+or
+one event always spawns exactly one publication
 ```
 
-Khi test registry, lọc theo logical event/correlation **và** target identifier, đồng thời tính đến retention của completed publications theo provider. Clock/ID được cố định ở business event không đồng nghĩa registry dùng chính ID đó làm primary key.
+When testing the registry, filter by logical event/correlation **and** target identifier, while accounting for completed-publication retention under your provider. Fixed clocks/IDs on business events do not mean the registry uses those exact IDs as primary keys.
 
-## 10. Một kịch bản `@ApplicationModuleTest` với clock và ID cô lập
+## 10. An `@ApplicationModuleTest` Scenario with Isolated Clock and IDs
 
-Giả sử module `payments` công bố `PaymentCaptured`; module `orders` sở hữu trạng thái thanh toán của đơn hàng và nhận event. Yêu cầu nghiệp vụ:
+Suppose the `payments` module publishes `PaymentCaptured`; the `orders` module owns order payment status and handles the event. Business requirement:
 
-> Một capture trước hạn thanh toán hợp lệ phải chuyển order từ `AWAITING_PAYMENT` thành `PAID`. Thời điểm xử lý được so với deadline bằng clock của module `orders`. Kết quả phải tham chiếu đúng event và transaction.
+> A valid capture before the payment deadline must transition the order from `AWAITING_PAYMENT` to `PAID`. Processing time is compared against the deadline using the `orders` module's clock. The outcome must reference the exact event and transaction.
 
-Các kiểu sau do **ứng dụng ví dụ tự định nghĩa** (mỗi khai báo `public` trong file Java riêng).
+The following types are **defined by the example application** (each `public` declaration in its own Java file).
 
 ```java
 // File: com/example/shop/payments/events/PaymentCaptured.java
@@ -592,10 +592,10 @@ public interface OrderQueries {
 }
 ```
 
-Fixture là test-support **do dự án triển khai**, có transaction riêng commit dữ liệu đầu vào trước stimulus:
+The fixture is a **project-implemented** test-support helper with its own transaction committing baseline data before the stimulus:
 
 ```java
-// File: test-support OrderFixture.java (minh họa)
+// File: test-support OrderFixture.java (illustrative)
 import java.time.Instant;
 import java.util.UUID;
 
@@ -604,7 +604,7 @@ interface OrderFixture {
 }
 ```
 
-Bài test trong module `orders`:
+Test in the `orders` module:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -635,7 +635,7 @@ class OrderPaymentTimingTests {
         UUID eventId = UUID.randomUUID();
         String transactionId = "CAPTURE-" + eventId;
 
-        // Baseline: order mới, chưa thanh toán.
+        // Baseline: newly created order, not yet paid.
         OrderPaymentView before =
                 queries.paymentOf(orderId).orElseThrow();
         assertThat(before.status())
@@ -666,35 +666,35 @@ class OrderPaymentTimingTests {
 }
 ```
 
-**Những giả định phải được hiện thực trong dự án:**
+**Assumptions that must be implemented in the project:**
 
-1. `FixedTimeTestConfiguration` được Spring chọn đúng `Clock` cho business service.
-2. `OrderFixture` được đăng ký vào test context, sinh `orderId` mới và **commit** baseline trước khi trả về.
-3. Listener `orders` thực sự xử lý `PaymentCaptured`, dùng `Clock` được inject để quyết định deadline, cập nhật state trong transaction phù hợp.
-4. `OrderQueries` trả DTO từ dữ liệu đã commit mà supplier có thể đọc mới mỗi lượt chờ.
-5. `Scenario.publish(...)` phải đáp ứng ngữ nghĩa listener của ứng dụng; nếu listener yêu cầu pha `AFTER_COMMIT`, cần bảo đảm event được publish trong transaction **thật sự commit**.
-6. `Duration.ofSeconds(8)` là giá trị minh họa, không phải SLA hay khuyến nghị cố định.
+1. `FixedTimeTestConfiguration` makes Spring inject the intended `Clock` into the business service.
+2. `OrderFixture` is registered in the test context, generates a fresh `orderId`, and **commits** the baseline before returning.
+3. The `orders` listener actually processes `PaymentCaptured`, uses the injected `Clock` to check the deadline, and updates state in an appropriate transaction.
+4. `OrderQueries` returns a DTO from committed data that the supplier can freshly read on each poll attempt.
+5. `Scenario.publish(...)` must match the application's listener semantics; if the listener requires `AFTER_COMMIT`, ensure the event is published in a transaction that **actually commits**.
+6. `Duration.ofSeconds(8)` is an illustrative value, not an SLA or fixed recommendation.
 
-**Điểm cô lập quan trọng:** thời gian nghiệp vụ cố định, nhưng `orderId`/`eventId` mới theo scenario. Test không cần giả định clock làm ID unique và không phụ thuộc vào một order cũ. Predicate đợi đúng state **của đúng logical event**, không phải bất kỳ đơn hàng nào đã `PAID`.
+**Key isolation point:** business time is fixed, while `orderId`/`eventId` are fresh per scenario. The test does not rely on the clock for unique IDs and does not depend on any old order. The predicate waits for the state **of the exact logical event**, not just any order that happens to be `PAID`.
 
-### 10.1. Test hết hạn nên thay gì?
+### 10.1. What Should Expiration Tests Change?
 
-Không nên “đợi 15 phút thực” để test đường quá hạn. Có thể viết unit test chính sách với `Clock.fixed(deadline.plusNanos(1))`, hoặc một module test riêng có cấu hình clock/fixture thích hợp.
+Do not "wait 15 real minutes" to test the overdue path. Write policy unit tests with `Clock.fixed(deadline.plusNanos(1))`, or a dedicated module test with matching clock/fixture configuration.
 
-Khi dùng clock test mutable để đổi giờ giữa baseline và stimulus:
+When using a mutable test clock to change time between baseline and stimulus:
 
-- Chỉ đổi giờ **trước khi** phát stimulus cần kiểm tra.
-- Tránh để một handler từ scenario khác còn chạy và đọc giờ mới.
-- Reset/tách clock đúng scope.
-- Không dùng clock nghiệp vụ để đo timeout chờ test.
+- Only change time **before** publishing the stimulus under test.
+- Prevent handlers from other scenarios from still running and reading the new time.
+- Reset/scope the clock properly.
+- Never use the business clock to measure test wait timeouts.
 
-Nếu listener có nhiều state/outcome như `PAID` hoặc `EXPIRED`, assertion cần chờ terminal state phù hợp, rồi xác minh business invariant. Không chỉ đợi `Optional.isPresent()` vì order đã tồn tại từ baseline.
+If a listener can yield multiple outcomes such as `PAID` or `EXPIRED`, assertions must wait for the matching terminal state and then verify business invariants. Do not wait merely for `Optional.isPresent()`, since the order already existed at baseline.
 
-## 11. Random/ID trong module test và kiến trúc Modulith
+## 11. Randomness/IDs in Module Tests and Modulith Architecture
 
-Một module nên công bố **hợp đồng cần thiết**, không để test của module khác import chi tiết triển khai.
+A module should expose the **necessary contracts**, without forcing tests in other modules to import implementation details.
 
-Ví dụ, module `orders` có thể định nghĩa `OrderQueries` ở public API; repository, entity, clock-aware policy và ID generator implementation nằm trong `orders.internal`. Module `payments` công bố event contract qua named interface:
+For example, the `orders` module can define `OrderQueries` on its public API; repositories, entities, clock-aware policies, and ID generator implementations stay inside `orders.internal`. The `payments` module exposes its event contract via a named interface:
 
 ```java
 // File: com/example/shop/payments/events/package-info.java
@@ -702,7 +702,7 @@ Ví dụ, module `orders` có thể định nghĩa `OrderQueries` ở public API
 package com.example.shop.payments.events;
 ```
 
-Module `orders` giới hạn dependency:
+The `orders` module restricts its dependencies:
 
 ```java
 // File: com/example/shop/orders/package-info.java
@@ -711,14 +711,14 @@ Module `orders` giới hạn dependency:
 package com.example.shop.orders;
 ```
 
-Tên module và named interface trong ví dụ phải khớp cấu trúc dự án thật. Việc inject `Clock`, `RandomGenerator` hoặc một ID factory **không được dùng làm lý do để import repository `internal` của module khác**. Với module tests:
+Module and named interface names in examples must match the real project structure. Injecting `Clock`, `RandomGenerator`, or an ID factory **must never be used as an excuse to import another module's `internal` repository**. In module tests:
 
-- Unit/domain tests có thể cấp clock/generator trực tiếp vào constructor.
-- Module test có thể dùng `@TestConfiguration` hoặc bean override hợp lệ.
-- Integration test xuyên module cần setup qua public command API hoặc test infrastructure ở phạm vi phù hợp.
-- Assertion consumer-visible nên đọc state qua public query API của module sở hữu.
+- Unit/domain tests can pass clocks/generators directly into constructors.
+- Module tests can use `@TestConfiguration` or valid bean overrides.
+- Cross-module integration tests should set up via public command APIs or appropriately scoped test infrastructure.
+- Consumer-visible assertions should read state through the owning module's public query API.
 
-Cấu trúc vẫn phải được kiểm chứng độc lập:
+Structure must still be verified independently:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -733,54 +733,54 @@ class ArchitectureVerificationTests {
 }
 ```
 
-`ShopApplication` là Spring Boot application class minh họa. `verify()` có thể phát hiện phụ thuộc trái quy tắc giữa module; nó không phát hiện mọi lỗi clock, random hoặc collision ID. Vì vậy, cần **architecture tests + behavioral tests**, không thay một loại bằng loại kia.
+`ShopApplication` is an illustrative Spring Boot application class. `verify()` catches invalid cross-module dependencies; it does not catch clock bugs, randomness issues, or ID collisions. Therefore, you need **architecture tests + behavioral tests**, rather than replacing one with the other.
 
-## 12. Transaction và đồng hồ: đừng nhầm các mốc thời gian
+## 12. Transactions and Clocks: Do Not Confuse Timestamps
 
-Trong event-driven module, có nhiều thời điểm có thể ghi nhận:
+In event-driven modules, multiple timestamps can be recorded:
 
-| Mốc | Ý nghĩa | Cách kiểm chứng |
+| Timestamp | Meaning | How to Verify |
 | --- | --- | --- |
-| `event.occurredAt` | Thời điểm nghiệp vụ producer tạo event | Assert payload producer bằng clock/hợp đồng của producer |
-| `order.paidAt` | Thời điểm order được xác nhận đã thanh toán | Assert consumer sau transaction commit |
-| `publicationDate` | Thời điểm registry ghi nhận event publication | Kiểm tra theo provider/clock thực tế, không mặc định bằng event time |
-| `transaction commit time` | Thời điểm DB ghi thay đổi có hiệu lực | Có thể khác `paidAt` và timestamp sự kiện |
-| `consumer receivedAt` | Thời điểm message/listener nhận | Phụ thuộc scheduling, broker và retry |
-| `read observedAt` | Lúc test đọc được state mới | Có thể muộn hơn commit do cache/replica |
+| `event.occurredAt` | Business time when the producer created the event | Assert producer payload using the producer's clock/contract |
+| `order.paidAt` | Time when the order was confirmed paid | Assert consumer state after transaction commit |
+| `publicationDate` | Time when the registry recorded the event publication | Check against actual provider/clock; do not assume equal to event time |
+| `transaction commit time` | Time when the DB persisted the change | Can differ from `paidAt` and event timestamp |
+| `consumer receivedAt` | Time when the message/listener received it | Depends on scheduling, broker, and retries |
+| `read observedAt` | Time when the test read the updated state | Can lag commit due to caches/replicas |
 
-**Không khẳng định tất cả timestamp phải bằng nhau.** Nếu nghiệp vụ lấy `paidAt` từ `Clock` khi handler chạy, nó khác event time khi có xử lý trễ; nếu nghiệp vụ cố ý dùng `event.occurredAt` thì kết quả khác. Test cần quyết định **mốc nào có ý nghĩa nghiệp vụ** rồi kiểm tra mốc đó.
+**Do not assert that all timestamps must be equal.** If business logic captures `paidAt` from `Clock` when the handler runs, it differs from event time under delayed processing; if business logic intentionally copies `event.occurredAt`, the result differs. Tests must decide **which timestamp carries business meaning** and assert that one.
 
-### 12.1. `@CreatedDate`, JPA auditing và DB timestamp
+### 12.1. `@CreatedDate`, JPA Auditing, and DB Timestamps
 
-Một bẫy là giả định thay bean `Clock` trong test sẽ tự động điều khiển mọi timestamp được ghi:
+A common trap is assuming replacing the `Clock` bean in tests automatically controls every recorded timestamp:
 
-- Spring Data JPA auditing qua `@CreatedDate` có thể dùng `DateTimeProvider` của auditing infrastructure, **không nhất thiết** lấy bean `Clock` bạn inject vào service.
-- Entity annotation/provider có thể dùng JVM clock của persistence provider.
-- Default cột SQL như `CURRENT_TIMESTAMP` dùng đồng hồ/database semantics.
-- Trigger, DB-side logic hoặc message broker tạo timestamp theo nguồn riêng.
+- Spring Data JPA auditing via `@CreatedDate` may use the auditing infrastructure's `DateTimeProvider`, **not necessarily** the `Clock` bean injected into your service.
+- Entity annotations/providers may use the persistence provider's JVM clock.
+- SQL column defaults such as `CURRENT_TIMESTAMP` use database clock/semantics.
+- Triggers, DB-side logic, or message brokers generate timestamps from their own sources.
 
-Vì vậy, nếu test assert chính xác `createdAt == FIXED_INSTANT`, hãy xác minh nguồn giá trị thật và cấu hình nó qua cơ chế phù hợp. Với auditing, có thể cung cấp `DateTimeProvider` dùng clock mong muốn theo cấu hình Spring Data được dự án hỗ trợ; với SQL timestamp sinh từ DB, có thể assert khoảng thời gian hợp lý hoặc dùng database/test infrastructure cho phép kiểm soát timestamp.
+Therefore, if a test asserts exact `createdAt == FIXED_INSTANT`, verify the real value source and configure it via the appropriate mechanism. For auditing, you can supply a `DateTimeProvider` backed by the desired clock per your project's Spring Data configuration; for DB-generated SQL timestamps, assert a reasonable range or use DB/test infrastructure that supports controlling time.
 
-Đừng sửa production code chỉ để mọi timestamp “trông giống” nhau nếu chúng đại diện những thời điểm khác nhau.
+Do not alter production code just to make timestamps "look identical" if they represent distinct points in time.
 
-### 12.2. Precision và so sánh timestamp
+### 12.2. Precision and Timestamp Comparison
 
-Database có thể cắt/tròn nanosecond thành microsecond hoặc millisecond. Khi API đọc ra `Instant`, việc assert equality nanosecond tuyệt đối có thể fail dù hệ thống đúng theo độ chính xác đã cam kết.
+Databases can truncate or round nanoseconds to microseconds or milliseconds. When an API reads back an `Instant`, asserting exact nanosecond equality can fail even though the system satisfies its contracted precision.
 
-Cần xác định:
+Clarify:
 
-1. Độ chính xác storage (DB driver, column type, serializer).
-2. Hợp đồng API (giữ nguyên instant hay làm tròn).
-3. Quy tắc so sánh (exact, truncated hoặc tolerance được định nghĩa).
-4. Thứ tự nghiệp vụ phải đúng (ví dụ `paidAt <= deadline`), chứ không chỉ “gần hiện tại”.
+1. Storage precision (DB driver, column type, serializer).
+2. API contract (preserves full instant or truncates/rounds).
+3. Comparison rules (exact, truncated, or defined tolerance).
+4. Required business ordering (e.g., `paidAt <= deadline`), not merely "close to now."
 
-Không dùng một tolerance quá rộng để che bug sai timezone hoặc sai deadline.
+Do not use an overly wide tolerance to hide timezone bugs or off-by-one deadline bugs.
 
-## 13. Async executor và broker: correlation ID phải đi cùng message
+## 13. Async Executors and Brokers: Correlation IDs Must Travel with Messages
 
-Khi event được xử lý trên worker thread hoặc externalized qua Kafka/RabbitMQ, mọi giả định gắn với thread phát event đều có thể không còn đúng.
+When an event is handled on a worker thread or externalized via Kafka/RabbitMQ, any assumptions tied to the publishing thread may no longer hold.
 
-Ví dụ:
+Example:
 
 ```text
 Test thread:
@@ -790,78 +790,78 @@ Test thread:
   publish PaymentCaptured(E1, O1)
 
 Executor / broker:
-  listener xử lý sau khi test thread đã trả về
-  transaction DB commit riêng
-  retry có thể mang lại E1 lần nữa
+  listener executes after the test thread has returned
+  separate DB transaction commit
+  retry may redeliver E1 again
 
 Test assertion:
-  đọc order O1
-  kiểm tra capturedEventId == E1
-  kiểm tra state và invariant
+  read order O1
+  verify capturedEventId == E1
+  verify state and invariants
 ```
 
-Không dựa vào một biến `ThreadLocal` trong test để listener biết event ID. Nếu cần correlation, hãy truyền qua **event payload hoặc message headers**; khi dùng tracing, đảm bảo context propagation theo cấu hình. Giờ nghiệp vụ của listener nên đến từ dependency rõ ràng hoặc timestamp/hợp đồng event, không dựa vào timezone/clock không kiểm soát.
+Do not rely on a `ThreadLocal` variable in tests for a listener to know an event ID. If correlation is needed, pass it through **event payloads or message headers**; when using tracing, ensure context propagation per configuration. A listener's business time should come from an explicit dependency or event timestamp/contract, not an uncontrolled timezone/clock.
 
-### 13.1. Dừng chờ theo state khác với chờ tất cả side effect xong
+### 13.1. Waiting for State Differs from Waiting for All Side Effects
 
-Một `Scenario.andWaitForStateChange(...)` có thể dừng khi order trở thành `PAID`, trong khi listener vẫn cần ghi audit, publish event downstream hoặc đánh dấu publication completed. Nếu cleanup ngay lúc đó, message cũ có thể tác động đến test khác.
+A `Scenario.andWaitForStateChange(...)` may stop as soon as the order becomes `PAID`, while the listener still needs to write an audit record, publish a downstream event, or mark publication completion. Cleaning up right at that moment can let leftover messages affect another test.
 
-Khi test cần **khẳng định không có side effect trùng**, phải chờ một tín hiệu xử lý/replay hoàn tất phù hợp trước assertion âm. Không dùng `PAID` sẵn có làm bằng chứng lần retry đã xong.
+When a test must **confirm no duplicate side effects**, wait for an appropriate processing/replay completion signal before making negative assertions. Do not treat an already-present `PAID` status as proof that the retry pass finished.
 
-### 13.2. Clock cố định không làm cho Kafka offsets hoặc RabbitMQ ack cố định
+### 13.2. A Fixed Clock Does Not Freeze Kafka Offsets or RabbitMQ Acks
 
-Broker có state riêng: Kafka topic, consumer group/offset; RabbitMQ queue, binding, ack/nack và DLQ. Inject `Clock.fixed` vào domain không tự reset các tài nguyên đó. Tương tự, seed random cố định không ngăn message của test khác chảy vào một queue dùng chung.
+Brokers maintain their own state: Kafka topics, consumer groups/offsets; RabbitMQ queues, bindings, acks/nacks, and DLQs. Injecting `Clock.fixed` into the domain does not reset those resources. Likewise, a fixed random seed does not stop another test's messages from entering a shared queue.
 
-Dùng event ID và namespace/topic/group/queue phù hợp, Testcontainers khi cần broker thật, và cleanup sau khi worker đã quiescent. Đây là các chiều isolation **độc lập** với clock và generator.
+Use event IDs and appropriate namespaces/topics/groups/queues, Testcontainers when real brokers are needed, and cleanup after workers become quiescent. These are isolation dimensions **independent** of clocks and generators.
 
-## 14. Những anti-pattern thường gặp
+## 14. Common Anti-Patterns
 
-### 14.1. Một ID sinh từ frozen timestamp
+### 14.1. Generating an ID from a Frozen Timestamp
 
 ```java
 String id = "ORDER-" + clock.instant().toEpochMilli();
 ```
 
-Nếu clock cố định, mọi lần gọi sinh cùng ID. Ngay cả với clock thật, hai lần gọi trong cùng mili-giây vẫn có thể trùng. Giải pháp: dùng ID generator có hợp đồng uniqueness phù hợp; giữ timestamp như metadata thay vì thay thế identity.
+If the clock is frozen, every call produces the exact same ID. Even with a live clock, two calls in the same millisecond can still collide. Solution: use an ID generator with an appropriate uniqueness contract; keep timestamps as metadata instead of identity.
 
-### 14.2. Một RNG static cho toàn bộ suite
+### 14.2. One Static RNG for the Entire Suite
 
 ```java
 static final Random RANDOM = new Random(42L);
 ```
 
-Chuỗi random sẽ phụ thuộc test nào gọi trước; chạy song song càng khó đoán. Tạo generator mới theo test/scenario hoặc seed độc lập theo case.
+The random sequence depends on which test runs first; parallel runs make it even less predictable. Create a fresh generator per test/scenario or use independent seeds per case.
 
-### 14.3. Assert bằng giờ hiện tại thay vì business contract
+### 14.3. Asserting Against Current Wall Time Instead of Business Contract
 
 ```java
 assertThat(saved.getCreatedAt())
         .isEqualTo(Instant.now());
 ```
 
-Lời gọi thứ hai gần như luôn khác lời gọi mà writer đã dùng; precision, thread scheduling và DB timestamp làm test flaky. Nếu cần kiểm tra thời điểm nghiệp vụ chính xác, inject clock và đọc đúng nguồn; nếu là timestamp infrastructure, định nghĩa khoảng/tolerance có căn cứ hoặc kiểm tra nguồn DB theo hợp đồng.
+The second call almost always differs from the one the writer saw; precision, thread scheduling, and DB timestamps make such tests flaky. To check exact business timestamps, inject a clock and read from the right source; for infrastructure timestamps, define a justified window/tolerance or check the DB source per contract.
 
-### 14.4. Dùng ID cố định chung để dễ đọc
+### 14.4. Sharing a Hardcoded Fixed ID for Readability
 
 ```java
 static final UUID ORDER_ID =
         UUID.fromString("00000000-0000-0000-0000-000000000001");
 ```
 
-Giá trị cố định chỉ an toàn khi test có **môi trường dữ liệu độc lập** hoặc cleanup chắc chắn, không được nhiều scenario đồng thời tái sử dụng trên cùng DB. Trong integration tests dùng chung schema, tạo UUID mới theo scenario rồi giữ biến local đến cuối test.
+Fixed values are only safe when a test has an **isolated data environment** or guaranteed cleanup, and are never safe when reused concurrently by multiple scenarios on the same DB. In integration tests sharing a schema, generate a fresh UUID per scenario and keep it in a local variable through the end of the test.
 
-### 14.5. Generator trả một ID giống nhau vô hạn
+### 14.5. A Generator Returning the Same ID Infinitely
 
 ```java
 OrderIdGenerator ids = () -> knownId;
 ```
 
-Nếu use case tạo hai order mà test double luôn trả cùng ID, test có thể fail vì unique constraint thay vì logic nghiệp vụ. Dùng sequence generator với số ID dự kiến và cho fail rõ khi hết ID; với test concurrency, dùng factory thread-safe.
+If a use case creates two orders and the test double always returns the same ID, the test can fail on a unique constraint rather than business logic. Use a sequence generator with the expected count of IDs and fail explicitly when exhausted; for concurrency tests, use a thread-safe factory.
 
-### 14.6. Polling làm thay đổi state
+### 14.6. Polling That Mutates State
 
 ```java
-// Anti-pattern: mỗi lần poll lại phát event hoặc tiến clock.
+// Anti-pattern: every poll advances the clock or republishes the event.
 () -> {
     adjustableClock.advanceTo(nextInstant);
     publisher.publishEvent(event);
@@ -869,112 +869,112 @@ Nếu use case tạo hai order mà test double luôn trả cùng ID, test có th
 }
 ```
 
-Supplier của `Scenario` có thể được gọi nhiều lần. Side effect trong supplier khiến một test tự phát nhiều event, lặp business logic và che nguyên nhân lỗi. Hãy kích hoạt stimulus **một lần**, rồi chỉ đọc state trong supplier.
+The `Scenario` supplier can be invoked repeatedly. Side effects inside the supplier cause a test to emit multiple events, repeat business logic, and obscure root causes. Trigger the stimulus **once**, then perform read-only queries inside the supplier.
 
-### 14.7. Dùng seed cố định cho mã bảo mật
+### 14.7. Using Fixed Seeds for Security Secrets
 
-Không dùng `new SecureRandom(fixedSeed)` hoặc một PRNG dự đoán được để tạo token/khóa production cho dễ test. Nếu cần test mã hóa/authentication, dùng test vectors/fixture tách khỏi cơ chế sinh bí mật production; tạo khóa và token thật bằng CSPRNG thích hợp.
+Never use `new SecureRandom(fixedSeed)` or a predictable PRNG to generate production tokens/keys for testing convenience. When testing encryption/authentication, use test vectors/fixtures separate from production secret generation; generate real keys and tokens with a proper CSPRNG.
 
-## 15. Test isolation khi chạy song song
+## 15. Test Isolation Under Parallel Execution
 
-Một suite có thể chạy tuần tự tốt nhưng fail ngẫu nhiên ở CI parallel vì:
+A suite may pass sequentially yet fail randomly in parallel CI because:
 
-- Hai test mutate cùng singleton `AdjustableClock`.
-- Nhiều test đọc chung một `RandomGenerator` mutable, làm thay đổi thứ tự giá trị.
-- Những test với frozen time tạo cùng ID dựa trên timestamp.
-- Test A đã seed một record với ID/transaction key mà B dùng lại.
-- Consumer broker thấy message từ scenario khác do dùng topic/group/queue chung.
-- One-shot event listener/test gate của test cũ chưa kết thúc.
+- Two tests mutate the same `AdjustableClock` singleton.
+- Multiple tests share one mutable `RandomGenerator`, altering the sequence of drawn values.
+- Tests running under frozen time generate identical timestamp-based IDs.
+- Test A seeded a record with an ID/transaction key that B reuses.
+- A broker consumer sees messages from another scenario due to a shared topic/group/queue.
+- A one-shot event listener/test gate from an earlier test has not finished.
 
-Một chiến lược đáng tin:
+A reliable strategy:
 
-| Nguồn | Cô lập theo method | Cô lập theo class/suite | Khi phải chạy tuần tự |
+| Source | Method-Level Isolation | Class/Suite-Level Isolation | When Sequential Execution Is Required |
 | --- | --- | --- | --- |
-| Business clock | Immutable fixed clock hoặc instance riêng | Dùng chung nếu không mutate | Mutable singleton không tách được |
-| Random | Generator mới với seed ghi được | Dùng factory chung bất biến | RNG singleton shared mutable |
-| Aggregate/event ID | ID local mới cho scenario | Namespace riêng cho environment | Cùng resource không tách được |
-| DB | Fixture riêng và cleanup có kiểm soát | Schema/container theo suite | Global truncate/shared quota |
-| Executor | Correlation ID, completion signal | Pool phù hợp và lifecycle rõ | Blocking failure injection |
-| Broker/registry | Event ID và listener target | Topic/queue/schema riêng | Resubmission quét registry chung |
+| Business clock | Immutable fixed clock or separate instances | Share if unmutated | Unpartitionable mutable singleton |
+| Random | Fresh generator with loggable seed | Shared immutable factory | Shared mutable RNG singleton |
+| Aggregate/event ID | Fresh local ID per scenario | Dedicated namespace per environment | Unpartitionable shared resource |
+| DB | Dedicated fixtures and controlled cleanup | Schema/container per suite | Global truncate/shared quota |
+| Executor | Correlation IDs, completion signals | Appropriate pool and clear lifecycle | Blocking fault injection |
+| Broker/registry | Event IDs and listener targets | Dedicated topics/queues/schemas | Resubmission scanning a shared registry |
 
-`@DirtiesContext` có thể làm mới context bị mutate nhưng **không tự reset database hoặc broker ngoài context**, và không bảo đảm async worker đã kết thúc. Hãy chọn mức cô lập theo tài nguyên, đừng dùng reset toàn context như công cụ chữa mọi lỗi.
+`@DirtiesContext` can refresh a mutated context, but **does not automatically reset external databases or brokers**, nor guarantee async workers have finished. Choose isolation levels per resource rather than using full context resets as a cure-all.
 
-## 16. Cách kiểm thử tính tái hiện trong CI
+## 16. Testing Reproducibility in CI
 
-Một quy trình CI hợp lý cho `SPRING_MODULITH_VERIFICATION_TESTING`:
+A sensible CI workflow for `SPRING_MODULITH_VERIFICATION_TESTING`:
 
-1. **Unit tests cho thời gian:** boundary trước/bằng/sau deadline, vùng giờ, precision.
-2. **Unit tests cho RNG/ID:** cùng seed → cùng chuỗi input; ID generator không trả trùng trong phạm vi yêu cầu; failure khi hết ID test.
-3. **`@ApplicationModuleTest`:** clock cố định, ID riêng, fixture commit, `Scenario` chờ state và invariant qua public API.
-4. **Failure tests:** retry/duplicate giữ cùng logical event ID; second attempt có completion signal trước khi assert side effect.
-5. **DB/broker integration:** timestamp auditing/DB, serialization, transaction visibility và consumer correlation dưới môi trường phù hợp.
-6. **Architecture gate:** `ApplicationModules.of(...).verify()` kiểm tra quan hệ phụ thuộc/named interfaces.
-7. **Isolation gate:** chạy test riêng, full suite và parallel với nhóm đủ điều kiện; thu lại seed, event ID, order ID và fixed instant khi fail.
-8. **Reporting:** timeout, state sai, dependency sai hoặc ID collision phải làm CI fail; không che flaky bằng retry mù quáng.
+1. **Time unit tests:** before/equal/after deadline boundaries, timezones, precision.
+2. **RNG/ID unit tests:** same seed → same input sequence; ID generator never duplicates within scope; explicit failure when test IDs run out.
+3. **`@ApplicationModuleTest`:** fixed clock, distinct IDs, committed fixtures, `Scenario` waiting for state and invariants via public APIs.
+4. **Failure tests:** retries/duplicates preserve the same logical event ID; the second attempt has a completion signal before asserting side effects.
+5. **DB/broker integration:** auditing/DB timestamps, serialization, transaction visibility, and consumer correlation under an appropriate environment.
+6. **Architecture gate:** `ApplicationModules.of(...).verify()` verifying dependencies/named interfaces.
+7. **Isolation gate:** run tests standalone, in the full suite, and in parallel for eligible groups; capture seeds, event IDs, order IDs, and fixed instants on failure.
+8. **Reporting:** timeouts, wrong states, invalid dependencies, or ID collisions must fail CI; never hide flakiness with blind retries.
 
-Với dự án Gradle đã cấu hình JUnit tests trong task `test`:
+With a Gradle project configuring JUnit tests in the `test` task:
 
 ```bash
 ./gradlew test
 ```
 
-Nếu integration tests/clock-sensitive scheduler tests nằm ở task riêng, pipeline phải chạy thêm các task tương ứng. Không giả định `test` đã bao gồm mọi test tích hợp.
+If integration tests or clock-sensitive scheduler tests live in separate tasks, the pipeline must run those tasks too. Do not assume `test` already includes all integration tests.
 
-### 16.1. Checklist review
+### 16.1. Review Checklist
 
-- [ ] Business code dùng clock được inject, không rải `Instant.now()` khó kiểm soát?
-- [ ] Timezone và precision được xác định rõ theo nghiệp vụ?
-- [ ] Test clock cố định có tránh mutable singleton khi chạy parallel?
-- [ ] Timeout/polling dùng một nguồn thời gian vẫn tiến triển thật?
-- [ ] Random generator được tạo theo scenario, seed được ghi khi fail?
-- [ ] Không dùng deterministic seed để tạo bí mật production?
-- [ ] Aggregate ID và event ID được phân biệt, không lấy trực tiếp từ timestamp?
-- [ ] Retry của cùng logical event giữ nguyên event ID/idempotency key?
-- [ ] Test không dùng ID cố định chung trên DB/broker chưa cô lập?
-- [ ] Fixture commit trước async listener và assertion có baseline?
-- [ ] Query API đọc đúng snapshot/ID, không phụ thuộc repository nội bộ?
-- [ ] JPA auditing và DB timestamp có được xem xét nguồn thời gian riêng?
-- [ ] CI chạy kiến trúc module cùng test hành vi?
+- [ ] Does business code use an injected clock instead of scattered `Instant.now()` calls?
+- [ ] Are timezones and precision clearly defined per business rules?
+- [ ] Does fixed test clock usage avoid mutable singletons under parallel runs?
+- [ ] Do timeouts/polling use a real advancing time source?
+- [ ] Are random generators created per scenario with seeds logged on failure?
+- [ ] Are deterministic seeds avoided for production secrets?
+- [ ] Are aggregate IDs and event IDs distinguished and never derived directly from timestamps?
+- [ ] Do retries of the same logical event preserve the event ID / idempotency key?
+- [ ] Do tests avoid sharing fixed IDs on un-isolated DBs/brokers?
+- [ ] Do fixtures commit before async listeners run, and do assertions verify a baseline?
+- [ ] Do query APIs read fresh snapshots/IDs without depending on internal repositories?
+- [ ] Are JPA auditing and DB timestamps evaluated with their own time sources?
+- [ ] Does CI run module architecture checks alongside behavioral tests?
 
-## 17. Bài thực hành
+## 17. Hands-on Exercises
 
-**Bài A — deadline:** viết `PaymentWindowPolicy` nhận `Clock` và ba unit tests tại `deadline - 1ns`, `deadline`, `deadline + 1ns`. Giải thích quy tắc `<=` hoặc `<` theo hợp đồng thực.
+**Exercise A — Deadlines:** Write `PaymentWindowPolicy` accepting a `Clock` and three unit tests at `deadline - 1ns`, `deadline`, and `deadline + 1ns`. Explain the `<=` or `<` rule according to the real contract.
 
-**Bài B — timezone:** cố định một `Instant` gần nửa đêm UTC, chuyển sang hai `ZoneId` khác nhau và xác minh `LocalDate` có thể khác nhau. Thảo luận nguy cơ dùng timezone mặc định của máy CI.
+**Exercise B — Timezones:** Fix an `Instant` near UTC midnight, convert it to two different `ZoneId`s, and verify that `LocalDate` can differ. Discuss the risks of relying on the CI machine's default timezone.
 
-**Bài C — clock mutable:** đăng ký `AdjustableClock` trong một test context, viết hai test thay đổi thời gian. Chứng minh khả năng nhiễm chéo khi reuse context; sửa bằng instance/cấu hình độc lập hoặc reset có điểm đồng bộ.
+**Exercise C — Mutable clock:** Register `AdjustableClock` in a test context and write two tests mutating time. Demonstrate cross-contamination when reusing the context; fix it with separate instances/configs or synchronized resets.
 
-**Bài D — scheduler:** tạo expiry use case với clock giả; chứng minh việc tăng `AdjustableClock` không tự buộc `@Scheduled` trigger chạy. Tách unit test chính sách expiration và integration test lịch trình.
+**Exercise D — Schedulers:** Build an expiry use case with a fake clock; demonstrate that advancing `AdjustableClock` does not automatically fire `@Scheduled` triggers. Separate expiration policy unit tests from schedule integration tests.
 
-**Bài E — random seed:** tạo generator cục bộ với seed cố định, sinh nhiều quantity rồi kiểm tra invariant reservation. Ghi seed khi fail, bổ sung regression case từ input gây lỗi.
+**Exercise E — Random seeds:** Create a local generator with a fixed seed, generate multiple quantities, and verify reservation invariants. Log the seed on failure and add a regression case from a failing input.
 
-**Bài F — shared RNG:** cho hai test dùng chung `static Random(42)` và chạy ngược thứ tự; so sánh chuỗi nhận được. Chuyển sang generator per-test để loại bỏ sự phụ thuộc.
+**Exercise F — Shared RNG:** Have two tests share a `static Random(42)` and run them in reverse order; compare the sequences observed. Switch to per-test generators to remove the dependency.
 
-**Bài G — timestamp-based IDs:** tạo hai ID bằng epoch millis dưới `Clock.fixed`, quan sát collision. Sửa bằng UUID hoặc ID generator có chính sách uniqueness; giữ timestamp làm metadata.
+**Exercise G — Timestamp-based IDs:** Generate two IDs using epoch millis under `Clock.fixed` and observe the collision. Fix it with UUIDs or an ID generator with a uniqueness policy; keep timestamps as metadata.
 
-**Bài H — duplicate event:** publish cùng `eventId` và `transactionId` hai lần trong một scenario; chờ lần xử lý lại hoàn tất rồi kiểm tra không tạo receipt/ledger entry thứ hai.
+**Exercise H — Duplicate events:** Publish the same `eventId` and `transactionId` twice in one scenario; wait for reprocessing to complete, then verify no second receipt/ledger entry is created.
 
-**Bài I — database auditing:** dùng một entity có `@CreatedDate` hoặc SQL `CURRENT_TIMESTAMP`, so sánh timestamp được lưu với `Clock.fixed` của service. Xác định nguồn timestamp thật và viết assertion đúng precision.
+**Exercise I — Database auditing:** Use an entity with `@CreatedDate` or SQL `CURRENT_TIMESTAMP`, and compare the persisted timestamp with the service's `Clock.fixed`. Identify the true timestamp source and write precision-appropriate assertions.
 
-**Bài J — module boundary:** tạo test `@ApplicationModuleTest` dùng clock cố định, ID riêng và `Scenario`; xác minh `ApplicationModules.verify()`. Thử một import `orders.internal` trái ranh giới từ module khác trong nhánh học tập, chạy architecture gate và hoàn nguyên.
+**Exercise J — Module boundaries:** Write an `@ApplicationModuleTest` using a fixed clock, distinct IDs, and `Scenario`; verify `ApplicationModules.verify()`. Try an invalid import of `orders.internal` from another module on a learning branch, run the architecture gate, and revert.
 
-**Tiêu chí đạt:** mọi test có thời điểm nghiệp vụ xác định, random input tái hiện được, identifier/correlation không nhiễm giữa scenarios, predicate chờ đúng state của đúng event, và CI bảo vệ cả module boundary lẫn hành vi.
+**Completion criteria:** Every test has deterministic business time, reproducible random inputs, non-colliding identifiers/correlations across scenarios, predicates waiting for the exact state of the exact event, and CI protecting both module boundaries and behavior.
 
-## 18. Ghi nhớ và tài liệu tham khảo
+## 18. Key Takeaways and References
 
-**Clock quyết định “khi nào”; random tạo đầu vào biến thiên; identifier quyết định “đối tượng và lần xử lý nào”.** Muốn kiểm thử Spring Modulith ổn định, phải điều khiển ba yếu tố theo *đúng scope*: freeze business clock, seed generator cục bộ nếu cần, tạo business/event ID riêng từng scenario và giữ nguyên ID khi replay một logical event.
+**Clocks govern "when"; randomness supplies varied inputs; identifiers govern "which object and which execution."** Reliable Spring Modulith testing requires controlling all three at the *right scope*: freeze the business clock, seed generators locally when needed, generate fresh business/event IDs per scenario, and preserve IDs when replaying a logical event.
 
-Không dùng frozen clock để đo timeout, không dùng timestamp làm unique ID, không dùng seed bí mật trong production, không để test mutate một clock/RNG singleton dùng chung và không suy ra JPA/DB clock bị điều khiển chỉ vì đã thay `Clock` bean. Kết hợp `@ApplicationModuleTest`, `Scenario`, public query API và `ApplicationModules.verify()` sẽ kiểm chứng được hành vi cùng ranh giới kiến trúc; quality gate CI bảo vệ tính tái hiện khi chạy cả suite.
+Never use a frozen clock to measure timeouts, never use timestamps as unique IDs, never use test seeds for production secrets, never let tests mutate a shared clock/RNG singleton, and never assume JPA/DB timestamps follow your `Clock` bean automatically. Combining `@ApplicationModuleTest`, `Scenario`, public query APIs, and `ApplicationModules.verify()` verifies both behavior and architectural boundaries; CI quality gates protect reproducibility across the whole suite.
 
-Tài liệu tham khảo:
+References:
 
 - [Java SE 21 — Clock](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/time/Clock.html): `systemUTC`, `fixed`, `offset`, `withZone`.
-- [Java SE 21 — RandomGenerator](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/random/RandomGenerator.html): interface PRNG và các thuật toán.
-- [Java SE 21 — SplittableRandom](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/SplittableRandom.html): PRNG có seed phù hợp cho test cục bộ.
-- [Java SE 21 — UUID](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/UUID.html): kiểu định danh và cách sinh UUID.
-- [Spring Modulith — Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `@ApplicationModuleTest`, `Scenario` và state change.
-- [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): `ApplicationModules.verify()` và module boundary.
-- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): event publication, listener và Event Publication Registry.
-- [Spring Framework — Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html): `@TransactionalEventListener` và commit.
-- [Spring Data JPA — Auditing](https://docs.spring.io/spring-data/jpa/reference/auditing.html): auditing timestamps và date-time provider.
-- [Spring Framework — Context Caching](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/caching.html): vòng đời và khả năng tái sử dụng test context.
+- [Java SE 21 — RandomGenerator](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/random/RandomGenerator.html): PRNG interface and algorithms.
+- [Java SE 21 — SplittableRandom](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/SplittableRandom.html): seedable PRNG suited for local tests.
+- [Java SE 21 — UUID](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/UUID.html): identifier type and UUID generation.
+- [Spring Modulith — Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `@ApplicationModuleTest`, `Scenario`, and state changes.
+- [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): `ApplicationModules.verify()` and module boundaries.
+- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): event publications, listeners, and the Event Publication Registry.
+- [Spring Framework — Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html): `@TransactionalEventListener` and commits.
+- [Spring Data JPA — Auditing](https://docs.spring.io/spring-data/jpa/reference/auditing.html): auditing timestamps and date-time providers.
+- [Spring Framework — Context Caching](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/caching.html): lifecycle and reusability of test contexts.

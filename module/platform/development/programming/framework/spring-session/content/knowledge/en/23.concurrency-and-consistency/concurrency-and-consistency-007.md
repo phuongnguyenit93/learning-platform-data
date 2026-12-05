@@ -1,60 +1,60 @@
-﻿# Đổi định danh, xóa và gia hạn phiên khi có yêu cầu đồng thời
+﻿# Session ID Rotation, Deletion, and Renewal Under Concurrent Requests
 
-Trong ứng dụng Spring Session, nhiều request có thể cùng sử dụng một HttpSession. Một request có thể đổi session ID sau khi đăng nhập, request khác đang cập nhật giỏ hàng, request thứ ba thực hiện logout và một tác vụ cleanup có thể đang xử lý phiên hết hạn. Những thao tác này có thể chồng lấn khi chúng chạy trên các thread hoặc instance khác nhau.
+In a Spring Session application, multiple requests can use the same `HttpSession` simultaneously. One request may rotate the session ID after login, another may be updating the shopping cart, a third may perform a logout, and a cleanup job may be processing expired sessions. These operations can overlap when they run on different threads or instances.
 
-Spring Session cung cấp API thống nhất để tạo, tải, lưu và xóa Session, đồng thời tích hợp với Servlet HttpSession. Tuy nhiên, việc dùng một repository chia sẻ không tự làm cho mọi chuỗi thao tác trên cùng một phiên trở thành nguyên tử. Cần hiểu rõ thứ tự thao tác, khả năng của repository, và cách ứng dụng xử lý request đang bay khi một phiên bị đổi ID, thu hồi hoặc gia hạn.
+Spring Session provides a unified API to create, load, save, and delete sessions, while integrating with Servlet `HttpSession`. However, using a shared repository does not automatically make every sequence of operations on the same session atomic. You must understand operation ordering, repository capabilities, and how the application handles in-flight requests when a session is rotated, revoked, or renewed.
 
-Bài học tập trung vào ba thao tác có ảnh hưởng trực tiếp đến tính nhất quán: đổi định danh phiên, xóa phiên và gia hạn thời gian sống. Mục tiêu là bảo đảm session ID cũ không còn được chấp nhận sau khi xoay vòng, logout không bị request cũ làm sống lại phiên, và hoạt động hợp lệ không bị cleanup xóa nhầm.
+This lesson focuses on three operations with direct consistency impact: rotating the session ID, deleting the session, and renewing session lifetime. The goal is to ensure old session IDs are no longer accepted after rotation, logout is not resurrected by stale requests, and active sessions are not mistakenly removed by cleanup.
 
-## 1. Vì sao các thao tác session có thể chạy đồng thời?
+## 1. Why Can Session Operations Run Concurrently?
 
-Trình duyệt thường gửi nhiều request song song. Ví dụ, khi một trang tải dữ liệu hồ sơ, giỏ hàng và thông báo, các request có thể cùng mang một cookie SESSION. Load balancer có thể chuyển chúng đến cùng một instance hoặc nhiều instance khác nhau.
+Browsers frequently send multiple parallel requests. For example, when a page loads profile, cart, and notification data, those requests can all carry the same `SESSION` cookie. A load balancer may route them to the same instance or to multiple different instances.
 
-Các tình huống phổ biến:
+Common scenarios:
 
-- Hai request cùng đọc một session rồi cập nhật hai thuộc tính khác nhau.
-- Request đăng nhập đổi session ID trong khi request cũ vẫn đang xử lý.
-- Người dùng logout trong khi một request ghi session chưa hoàn tất.
-- Request đang hoạt động gia hạn timeout đúng lúc tác vụ cleanup tìm phiên hết hạn.
-- Hai request cùng gia hạn session hoặc cùng gọi invalidate.
-- Một instance tải session, instance khác xóa session, rồi instance đầu tiên lưu snapshot cũ.
+- Two requests read the same session and then update two different attributes.
+- A login request rotates the session ID while an older request is still processing.
+- A user logs out while an in-flight request has not yet finished saving the session.
+- An active request renews the timeout right as a cleanup job scans for expired sessions.
+- Two requests concurrently renew the session or concurrently call invalidate.
+- One instance loads a session, another deletes it, and the first instance saves its stale snapshot.
 
-Luồng ví dụ:
+Example flow:
 
     Request A                 Request B
        |                         |
        | findById(S1)             | findById(S1)
        |                         |
-       | đổi ID thành S2          | cập nhật cart
+       | rotate ID to S2          | update cart
        | save                     | save
        |                         |
        +-----------+-------------+
                    |
-             Repository dùng chung
+             Shared repository
 
-Kết quả cuối cùng phụ thuộc vào cách repository triển khai lưu thay đổi, cách nó xử lý ID và thời điểm mỗi thao tác đến kho dữ liệu. Không thể suy ra tính nguyên tử chỉ từ việc cả hai request dùng cùng một SessionRepository.
+The final outcome depends on how the repository implements saving changes, how it handles IDs, and when each operation hits the datastore. Atomicity cannot be inferred merely because both requests use the same `SessionRepository`.
 
-## 2. Những loại định danh cần phân biệt
+## 2. Identifiers to Distinguish
 
-Khi đổi hoặc thu hồi session, cần phân biệt session ID với các định danh nghiệp vụ khác:
+When rotating or revoking a session, distinguish the session ID from other business identifiers:
 
-| Định danh | Vai trò | Có thay đổi khi xoay vòng session ID? |
+| Identifier | Role | Changes on Session ID Rotation? |
 |---|---|---|
-| Session ID | Client gửi qua cookie/header để server tìm phiên | Có |
-| Principal/user ID | Nhận diện tài khoản đã xác thực | Không |
-| Session record ID nội bộ | Khóa lưu trữ nội bộ của repository, nếu implementation có | Phụ thuộc schema/implementation |
-| Device registration ID | Định danh một cài đặt ứng dụng hoặc browser profile theo nghiệp vụ | Không nhất thiết |
-| Request/correlation ID | Theo dõi một request cụ thể | Mỗi request có thể khác |
+| Session ID | Sent by client via cookie/header so server finds the session | Yes |
+| Principal/user ID | Identifies the authenticated account | No |
+| Internal session record ID | Repository's internal storage key, if implementation has one | Depends on schema/implementation |
+| Device registration ID | Business identifier for an app installation or browser profile | Not necessarily |
+| Request/correlation ID | Tracks a specific request | Can differ per request |
 
-Session ID là bearer credential. Người có ID còn hiệu lực có thể sử dụng phiên tương ứng. Vì vậy, khi cần thay đổi ID sau xác thực hoặc nghi ngờ lộ credential, phải bảo đảm ID cũ không còn khôi phục được phiên.
+The session ID is a bearer credential. Anyone possessing a valid ID can use the corresponding session. Therefore, when rotating the ID after authentication or suspected credential exposure, ensure the old ID can no longer restore the session.
 
-Không dùng user ID làm session ID, không đưa session ID vào URL và không ghi session ID đầy đủ vào log.
+Never use a user ID as a session ID, never put session IDs in URLs, and never log full session IDs.
 
-## 3. Đổi session ID trong ứng dụng Servlet
+## 3. Rotating Session IDs in Servlet Applications
 
-Servlet API cung cấp HttpServletRequest.changeSessionId() để thay đổi ID của session hiện tại mà không cần tạo một session mới. Spring Session tích hợp với Servlet API qua SessionRepositoryFilter, vì vậy request wrapper có thể chuyển thao tác đổi ID đến session repository.
+The Servlet API provides `HttpServletRequest.changeSessionId()` to change the current session's ID without creating a brand-new session. Spring Session integrates with the Servlet API via `SessionRepositoryFilter`, so the request wrapper can delegate the ID change to the session repository.
 
-Ví dụ:
+Example:
 
 ~~~java
 @PostMapping("/account/rotate-session")
@@ -71,25 +71,25 @@ public ResponseEntity<Void> rotateSession(HttpServletRequest request) {
 }
 ~~~
 
-Đoạn mã minh họa API Servlet; trong ứng dụng thực tế, việc đổi ID sau đăng nhập nên được thực hiện bởi Spring Security session fixation protection hoặc cơ chế xác thực tương ứng. Không tạo một chuỗi ngẫu nhiên rồi tự ghi đè cookie.
+This code illustrates the Servlet API; in real applications, post-login ID rotation should be handled by Spring Security session fixation protection or the corresponding authentication mechanism. Do not generate a random string and overwrite the cookie yourself.
 
-Sau khi ID được đổi:
+After the ID changes:
 
-- Client phải nhận session ID mới trong response.
-- Request tiếp theo cần gửi ID mới.
-- ID cũ không được tiếp tục khôi phục phiên đã xoay vòng.
-- Các thuộc tính session cần giữ phải tiếp tục gắn với phiên mới theo semantics của repository.
-- Các request đang dùng ID cũ cần được xử lý theo chính sách bảo mật của ứng dụng.
+- The client must receive the new session ID in the response.
+- Subsequent requests must send the new ID.
+- The old ID must no longer restore the rotated session.
+- Preserved session attributes must remain attached to the new session per repository semantics.
+- In-flight requests carrying the old ID must be handled according to the application's security policy.
 
-Nếu ứng dụng dùng Spring Security, hãy giữ session fixation protection được bật và xác minh chiến lược phù hợp với Servlet container và phiên bản Spring Security.
+If the application uses Spring Security, keep session fixation protection enabled and verify the strategy matches your Servlet container and Spring Security version.
 
-## 4. Session fixation protection và đổi ID sau xác thực
+## 4. Session Fixation Protection and Post-Authentication Rotation
 
-Session fixation xảy ra khi kẻ tấn công khiến nạn nhân sử dụng một session ID mà kẻ tấn công đã biết trước. Nếu ứng dụng giữ nguyên ID đó sau khi nạn nhân đăng nhập, kẻ tấn công có thể tìm cách tiếp tục dùng phiên đã được xác thực.
+Session fixation happens when an attacker tricks a victim into using a session ID known to the attacker in advance. If the application keeps that same ID after the victim logs in, the attacker can attempt to reuse the now-authenticated session.
 
-Spring Security có session fixation protection. Với Servlet API hiện đại, chiến lược có thể đổi session ID hiện tại; các chiến lược khác có thể tạo session mới và chuyển các thuộc tính hợp lệ.
+Spring Security includes session fixation protection. On modern Servlet APIs, the strategy can change the current session ID; other strategies can create a new session and migrate valid attributes.
 
-Ví dụ cấu hình tường minh:
+Explicit configuration example:
 
 ~~~java
 @Bean
@@ -106,41 +106,41 @@ SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
 }
 ~~~
 
-Không cần gọi changeSessionId() thủ công trong controller sau khi Spring Security đã thực hiện session fixation protection. Đổi ID nhiều lần không cần thiết có thể gây khó khăn cho client và làm tăng khả năng response song song ghi đè cookie của nhau.
+There is no need to call `changeSessionId()` manually in a controller once Spring Security already performs session fixation protection. Unnecessary multiple rotations complicate client handling and increase the risk of parallel responses overwriting each other's cookies.
 
-Sau đăng nhập, cần kiểm thử cookie mới thực sự được trả về và request tiếp theo dùng ID mới. Cũng cần kiểm tra các thuộc tính session cần giữ như giỏ hàng hoặc locale, cùng các thuộc tính nhạy cảm không nên được giữ qua ranh giới xác thực.
+After login, test that the new cookie is actually returned and subsequent requests use the new ID. Also verify which session attributes should be kept (such as cart or locale) and which sensitive attributes should not cross the authentication boundary.
 
-## 5. Request song song có thể tạo ra race khi xoay vòng ID
+## 5. Parallel Requests Can Race During ID Rotation
 
-Giả sử browser gửi hai request cùng cookie S1:
+Suppose the browser sends two requests with cookie `S1`:
 
-1. Request A hoàn tất xác thực và đổi S1 thành S2.
-2. Request B đã tải session theo S1 trước khi A đổi ID.
-3. Request B tiếp tục cập nhật thuộc tính rồi lưu snapshot cũ.
-4. Response A và B có thể đến browser theo thứ tự khác với thứ tự xử lý.
+1. Request A completes authentication and rotates `S1` to `S2`.
+2. Request B already loaded the session under `S1` before A rotated the ID.
+3. Request B continues updating attributes and saves its stale snapshot.
+4. Responses A and B may reach the browser in a different order from processing order.
 
-Có hai nhóm rủi ro:
+There are two categories of risk:
 
-- **Rủi ro phía repository:** request cũ có thể ghi dữ liệu sau thao tác đổi ID. Hành vi cụ thể phụ thuộc repository và cách implementation xử lý Session đã tải trước đó.
-- **Rủi ro phía client:** response cũ có thể chứa Set-Cookie hoặc thông tin resolver không còn phù hợp, đến sau response đã phát ID mới.
+- **Repository-side risk:** the old request may write data after rotation. Exact behavior depends on the repository and how the implementation handles previously loaded `Session` objects.
+- **Client-side risk:** an older response may carry an obsolete `Set-Cookie` or resolver header and arrive after the response that issued the new ID.
 
-Không giả định mọi repository đều tự động giải quyết mọi race giữa request cũ và request mới. Cần kiểm thử với implementation đang dùng và tránh phát sinh request song song trong giai đoạn đăng nhập/đổi ID nếu client có thể điều phối.
+Do not assume every repository automatically resolves every race between old and new requests. Test with your actual implementation and avoid firing concurrent session-dependent requests during login/rotation if the client can coordinate them.
 
-Với thao tác xác thực, có thể khóa các hành động nhạy cảm ở client cho đến khi response login hoàn tất. Ở server, bảo đảm ID cũ bị từ chối sau rotation và không để request cũ khôi phục quyền xác thực đã bị thay đổi.
+For authentication flows, you can block sensitive client actions until the login response completes. On the server, ensure old IDs are rejected after rotation and prevent stale requests from restoring altered authentication permissions.
 
-## 6. Không tự sửa session ID trong kho dữ liệu
+## 6. Never Modify Session IDs Directly in the Datastore
 
-Không nên tự cập nhật cookie hoặc sửa key Redis/cột JDBC để đổi session ID. Repository có thể cần cập nhật metadata, index, expiration, thuộc tính liên quan và các cấu trúc nội bộ khác.
+Never manually rewrite cookies or alter Redis keys/JDBC columns to change a session ID. The repository may need to update metadata, indexes, expiration, related attributes, and other internal structures.
 
-Với JDBC, schema có thể có khóa chính nội bộ và SESSION_ID là định danh client. Với Redis, session ID thường tham gia vào key hoặc namespace của dữ liệu session. Cách lưu cụ thể thuộc implementation.
+With JDBC, the schema may have an internal primary key while `SESSION_ID` is the client identifier. With Redis, the session ID typically participates in the key or namespace of session data. Exact storage layout is an implementation detail.
 
-Hãy dùng Servlet API, Spring Security hoặc API repository được hỗ trợ. Không viết SQL cập nhật SESSION_ID, không rename Redis key bằng lệnh tùy tiện và không tự phát Set-Cookie. Thao tác thủ công có thể làm dữ liệu phụ không nhất quán hoặc khiến ID cũ vẫn tồn tại.
+Use the Servlet API, Spring Security, or supported repository APIs. Never run SQL updating `SESSION_ID`, never rename Redis keys with ad-hoc commands, and never emit manual `Set-Cookie` headers. Manual tampering can leave secondary data inconsistent or keep the old ID alive.
 
-## 7. Xóa phiên qua HttpSession và SessionRepository
+## 7. Deleting Sessions via HttpSession and SessionRepository
 
-Trong ứng dụng Servlet, cách thông thường để kết thúc phiên hiện tại là gọi HttpSession.invalidate() hoặc dùng logout flow của Spring Security.
+In Servlet applications, the standard way to end the current session is calling `HttpSession.invalidate()` or using Spring Security's logout flow.
 
-Ví dụ:
+Example:
 
 ~~~java
 @PostMapping("/logout")
@@ -155,324 +155,324 @@ public ResponseEntity<Void> logout(HttpServletRequest request) {
 }
 ~~~
 
-Spring Session filter chuyển thao tác invalidate đến repository để xóa phiên. Với Spring Security, nên dùng LogoutFilter và logout handlers để đồng thời xóa SecurityContext, invalidate session, xóa cookie và chạy các bước logout bổ sung.
+The Spring Session filter translates `invalidate` into deleting the session from the repository. With Spring Security, use `LogoutFilter` and logout handlers to simultaneously clear `SecurityContext`, invalidate the session, clear cookies, and run extra logout steps.
 
-Khi thao tác trực tiếp với repository, có thể gọi deleteById(sessionId). Cách này phù hợp với service quản trị session hoặc tác vụ thu hồi đã xác minh quyền sở hữu. Không dùng deleteById() tùy tiện từ controller nhận session ID do client cung cấp.
+When interacting directly with the repository, you can call `deleteById(sessionId)`. This fits administrative session services or verified revocation tasks. Never call `deleteById()` blindly from a controller accepting a client-supplied session ID.
 
-deleteById() là thao tác xóa theo ID. Nếu session đã không còn, nhiều implementation xử lý như no-op; hãy xác minh hợp đồng của repository cụ thể. Ứng dụng nên thiết kế logout có thể gọi lại an toàn, nhưng vẫn phải ghi nhận kết quả và audit theo yêu cầu.
+`deleteById()` deletes by ID. If the session is already gone, many implementations treat it as a no-op; verify your specific repository's contract. Applications should make logout safe to call repeatedly while still logging outcomes and auditing as required.
 
-## 8. Race giữa logout và request đang xử lý
+## 8. Races Between Logout and In-Flight Requests
 
-Một trong những race quan trọng nhất là logout đồng thời với một request đã tải session:
+One of the most critical races is logout running concurrently with a request that has already loaded the session:
 
     Request A: GET /account
        |
-       +--> tải session S1
+       +--> load session S1
        |
-       +--> xử lý nghiệp vụ
+       +--> process business logic
        |
-       +--> chuẩn bị lưu thay đổi
+       +--> prepare to save changes
 
     Request B: POST /logout
        |
        +--> invalidate S1
        |
-       +--> repository xóa S1
+       +--> repository deletes S1
 
-Nếu Request A lưu session sau khi Request B xóa, kết quả phụ thuộc semantics của repository. Một implementation có thể cập nhật lại record hoặc tạo dữ liệu mới theo cách lưu của nó; implementation khác có thể phát hiện trạng thái không còn hợp lệ. Không có bảo đảm chung rằng thao tác delete luôn thắng mọi save đang bay.
+If Request A saves the session after Request B deletes it, the outcome depends on repository semantics. One implementation might recreate or update the record depending on how it writes; another might detect the state is no longer valid. There is no universal guarantee that delete always beats an in-flight save.
 
-Vì vậy, logout phải được xem là thu hồi credential và quyền truy cập, không chỉ là xóa một object. Với thao tác nhạy cảm, cần có cơ chế kiểm tra trạng thái thu hồi ở server và không dựa hoàn toàn vào một snapshot session đã tải trước đó.
+Therefore, treat logout as revoking a credential and access rights, not merely deleting an object. For sensitive operations, check revocation status on the server rather than relying solely on a previously loaded session snapshot.
 
-Các hướng thiết kế:
+Design approaches:
 
-- Dùng session ID rotation/revocation theo API hỗ trợ.
-- Với yêu cầu nghiêm ngặt, lưu trạng thái thu hồi hoặc credential version ở nguồn dữ liệu có thẩm quyền.
-- Kiểm tra trạng thái tài khoản/session trước khi thực hiện side effect nhạy cảm.
-- Dùng optimistic version hoặc cơ chế đồng bộ riêng nếu repository cần bảo đảm thứ tự.
-- Giới hạn thời gian request và xử lý các request đã bắt đầu trước logout.
-- Kiểm thử race delete/save trên đúng repository và phiên bản triển khai.
+- Use supported APIs for session ID rotation/revocation.
+- For strict requirements, store revocation state or a credential version in an authoritative datastore.
+- Check account/session status right before executing sensitive side effects.
+- Use optimistic versioning or dedicated synchronization if the repository requires ordering guarantees.
+- Bound request execution time and handle requests that began before logout.
+- Test delete/save races against the exact repository and deployment version.
 
-Không nên hứa với người dùng rằng logout có thể hủy ngược một thao tác đã được server chấp nhận và thực hiện trước khi thu hồi hoàn tất. Các nghiệp vụ như chuyển tiền cần có transaction và authorization riêng.
+Never promise users that logout retroactively cancels an operation the server already accepted and executed before revocation completed. Workflows like money transfers require their own transactions and authorization checks.
 
-## 9. Gia hạn session là gì?
+## 9. What Is Session Renewal?
 
-Session thường hết hạn sau một khoảng thời gian không hoạt động. Mỗi session có thời điểm truy cập gần nhất và max inactive interval. Thời điểm hết hạn logic thường được xác định từ hai giá trị này.
+Sessions typically expire after a period of inactivity. Each session has a last accessed time and a max inactive interval. Logical expiration is usually derived from those two values.
 
-Trong Servlet API, có thể đặt timeout:
+In the Servlet API, you can set the timeout:
 
 ~~~java
 HttpSession session = request.getSession();
 session.setMaxInactiveInterval(30 * 60);
 ~~~
 
-Giá trị tính bằng giây; 30 phút tương ứng 1800 giây. Với Spring Boot, timeout có thể được cấu hình ở property Spring Session hoặc annotation phù hợp với repository.
+The value is in seconds; 30 minutes equals 1800 seconds. With Spring Boot, timeouts can be configured via Spring Session properties or repository-specific annotations.
 
-Gia hạn có thể diễn ra theo hai cách:
+Renewal can follow two models:
 
-- **Sliding expiration:** request hợp lệ cập nhật lastAccessedTime; thời điểm hết hạn trượt theo hoạt động mới nhất.
-- **Absolute lifetime:** phiên có tuổi thọ tối đa tính từ creationTime, không được kéo dài vô hạn chỉ vì có request liên tục.
+- **Sliding expiration:** valid requests update `lastAccessedTime`; the expiration window slides forward with recent activity.
+- **Absolute lifetime:** the session has a maximum lifespan measured from `creationTime` and cannot be extended indefinitely simply because requests keep arriving.
 
-Spring Session hỗ trợ max inactive interval. Nếu nghiệp vụ cần absolute lifetime, ứng dụng cần bổ sung policy dựa trên creationTime hoặc một mốc hết hạn tuyệt đối được lưu riêng.
+Spring Session supports `maxInactiveInterval`. If business rules require an absolute lifetime, the application must enforce a policy based on `creationTime` or a separately stored absolute expiration timestamp.
 
-## 10. Cookie Max-Age không phải server-side session TTL
+## 10. Cookie Max-Age Is Not Server-Side Session TTL
 
-Cookie session ID và dữ liệu session có hai thời hạn độc lập:
+The session ID cookie and server session data have two independent lifetimes:
 
-| Thành phần | Điều khiển |
+| Component | What It Controls |
 |---|---|
-| Cookie Max-Age/Expires | Trình duyệt giữ định danh phiên trong bao lâu |
-| HttpSession maxInactiveInterval | Server xem phiên không hoạt động trong bao lâu là hết hạn |
-| Redis key TTL / JDBC expiry metadata | Cơ chế lưu trữ và dọn dữ liệu của repository |
-| Absolute session lifetime | Chính sách bổ sung của ứng dụng nếu cần |
+| Cookie `Max-Age`/`Expires` | How long the browser retains the session identifier |
+| `HttpSession` `maxInactiveInterval` | How long of inactivity before the server considers the session expired |
+| Redis key TTL / JDBC expiry metadata | Repository storage and cleanup mechanism |
+| Absolute session lifetime | Optional additional application policy |
 
-Cookie còn tồn tại không có nghĩa session server còn hợp lệ. Session còn tồn tại trong kho cũng không giúp client khôi phục nếu browser đã mất cookie chứa ID.
+A surviving cookie does not mean the server session is still valid. A session still present in the store does not help a client recover if the browser already dropped the ID cookie.
 
-Khi gia hạn session, hãy xác định cả timeout server và cookie policy. Không kéo dài cookie vô hạn để thay cho việc gia hạn session. Không dùng thời điểm key/row bị xóa vật lý làm nguồn quyết định duy nhất về tính hợp lệ; repository cần kiểm tra expiration logic.
+When renewing sessions, align both server timeouts and cookie policies. Never set an infinite cookie lifetime in place of proper session renewal. Never treat physical key/row deletion timing as the sole source of truth for validity; the repository must evaluate expiration logic.
 
-## 11. Race giữa gia hạn và cleanup
+## 11. Races Between Renewal and Cleanup
 
-Giả sử session S1 gần hết hạn:
+Suppose session `S1` is about to expire:
 
-1. Request A tải S1 khi nó còn hợp lệ.
-2. Cleanup job hoặc TTL monitor xác định S1 đã hết hạn và xóa dữ liệu.
-3. Request A cập nhật lastAccessedTime hoặc maxInactiveInterval.
-4. Request A lưu lại session.
+1. Request A loads `S1` while it is still valid.
+2. A cleanup job or TTL monitor determines `S1` expired and deletes the data.
+3. Request A updates `lastAccessedTime` or `maxInactiveInterval`.
+4. Request A saves the session again.
 
-Nếu cleanup và save không được phối hợp nguyên tử, kết quả có thể là phiên bị xóa dù vừa có hoạt động hợp lệ, hoặc dữ liệu phiên được ghi lại sau khi đã hết hạn. Chi tiết phụ thuộc repository, cách tính expiration và cơ chế cleanup.
+If cleanup and save are not coordinated atomically, the session might be deleted despite valid recent activity, or session data might be written back after expiring. Exact details depend on the repository, expiration calculations, and cleanup mechanism.
 
-Một nguyên tắc an toàn là không gia hạn một session đã hết hạn chỉ vì một request cũ vẫn giữ object Session trong bộ nhớ. Trước khi chấp nhận thao tác gia hạn, cần bảo đảm session vẫn hợp lệ theo thời gian và trạng thái thu hồi hiện tại.
+A safe rule is never to renew an already expired session simply because an old request still holds a `Session` object in memory. Before accepting a renewal, ensure the session remains valid with respect to time and current revocation status.
 
-Đối với kho dữ liệu có TTL tự động như Redis, việc gia hạn thường cần cập nhật TTL của key cùng dữ liệu session. Với JDBC, repository lưu expiry metadata và cleanup job xóa các hàng hết hạn. Cơ chế này không giống nhau, do đó cần kiểm thử riêng.
+For datastores with automatic TTL like Redis, renewal usually requires updating the key TTL alongside session data. For JDBC, the repository stores expiry metadata and a cleanup job deletes expired rows. Because these mechanisms differ, test them separately.
 
-## 12. Gia hạn khi request đang chạy lâu
+## 12. Renewal During Long-Running Requests
 
-Một request có thể bắt đầu khi session còn hạn nhưng xử lý lâu hơn timeout. Ví dụ người dùng gửi yêu cầu xuất báo cáo, server xử lý 40 phút trong khi session timeout là 30 phút.
+A request might start while the session is valid yet run longer than the timeout. For example, a user triggers a report export that takes 40 minutes while the session timeout is 30 minutes.
 
-Không nên mặc định một request đang chạy sẽ luôn giữ session sống. Điều đó phụ thuộc thời điểm Spring Session cập nhật lastAccessedTime, repository và filter lifecycle. Nếu request cần thao tác kéo dài, cân nhắc:
+Do not assume an active long-running request will always keep the session alive. That depends on when Spring Session updates `lastAccessedTime`, the repository, and the filter lifecycle. For long-running work, consider:
 
-- Tách job dài thành background task có workflow ID.
-- Không dựa vào HttpSession làm nguồn trạng thái lâu dài.
-- Dùng credential/service authorization phù hợp cho worker.
-- Khi client cần tiếp tục, yêu cầu xác thực lại nếu session đã hết hạn.
-- Nếu cần heartbeat, thiết kế endpoint có giới hạn tần suất và kiểm tra quyền.
+- Offloading long jobs to a background task with a workflow ID.
+- Avoiding `HttpSession` as long-lived job state storage.
+- Using appropriate service/worker credentials and authorization.
+- Requiring re-authentication when the client checks back if the session has expired.
+- If a heartbeat is needed, rate-limiting the endpoint and checking permissions.
 
-Không tạo heartbeat tự động vô hạn chỉ để tránh timeout. Điều đó làm giảm hiệu quả của idle timeout và có thể giữ session bị đánh cắp sống lâu hơn.
+Never create unbounded automatic heartbeats solely to avoid timeouts. Doing so defeats idle timeouts and keeps stolen sessions alive longer.
 
-## 13. Hai request cùng cập nhật thuộc tính session
+## 13. Two Requests Updating the Same Session Attribute
 
-Một race khác xảy ra khi hai request cùng tải session và cập nhật cùng một thuộc tính:
+Another race happens when two requests load the session and update the same attribute:
 
-    Ban đầu: cartCount = 1
+    Initial: cartCount = 1
 
-    Request A đọc cartCount = 1
-    Request B đọc cartCount = 1
+    Request A reads cartCount = 1
+    Request B reads cartCount = 1
 
-    Request A ghi cartCount = 2
-    Request B ghi cartCount = 2
+    Request A writes cartCount = 2
+    Request B writes cartCount = 2
 
-    Kết quả cuối: cartCount = 2
-    Kết quả mong muốn nếu cả hai thêm một sản phẩm: cartCount = 3
+    Final result: cartCount = 2
+    Expected if both added one product: cartCount = 3
 
-Đây là lost update. Dù repository có lưu trữ chia sẻ, phép đọc-sửa-ghi không tự trở thành atomic.
+This is a lost update. Even though the repository provides shared storage, read-modify-write does not become atomic automatically.
 
-Không dùng session attribute như bộ đếm phân tán hoặc nguồn dữ liệu nghiệp vụ cần độ chính xác cao. Nếu cần cập nhật số lượng, số dư hoặc trạng thái workflow đồng thời, hãy dùng database transaction, atomic operation hoặc service chuyên dụng.
+Do not use session attributes as distributed counters or business data sources requiring high accuracy. If quantities, balances, or workflow states must update concurrently, use database transactions, atomic operations, or dedicated services.
 
-Session phù hợp hơn với trạng thái giao diện nhỏ, tùy chọn tạm thời và dữ liệu có thể chấp nhận cập nhật cuối cùng thắng nếu được thiết kế rõ.
+Sessions are better suited for small UI state, temporary preferences, and data where last-write-wins is explicitly acceptable by design.
 
-## 14. SessionRepository không cung cấp một hợp đồng CAS chung
+## 14. SessionRepository Does Not Provide a Universal CAS Contract
 
-API SessionRepository chuẩn cung cấp create, find, save và delete. Nó không định nghĩa một phương thức compare-and-set tổng quát kiểu “chỉ lưu nếu phiên bản hiện tại vẫn là version đã đọc”.
+The standard `SessionRepository` API provides `create`, `find`, `save`, and `delete`. It does not define a general compare-and-set method such as "save only if the current version still equals the version read".
 
-Do đó, không nên giả định:
+Therefore, do not assume:
 
-- Mọi repository có optimistic locking.
-- Save luôn kiểm tra phiên bản cũ.
-- Delete luôn thắng một save đồng thời.
-- Hai thay đổi thuộc tính khác nhau luôn được merge đúng.
-- Gia hạn TTL luôn nguyên tử với kiểm tra expiry.
-- Mọi event expiration được phát đúng một lần.
+- Every repository has optimistic locking.
+- `save` always checks an older version.
+- `delete` always beats a concurrent `save`.
+- Changes to two different attributes always merge cleanly.
+- TTL renewal is always atomic with expiry checks.
+- Every expiration event fires exactly once.
 
-Một implementation cụ thể có thể có cơ chế atomic update, optimistic locking hoặc transaction riêng. Hãy đọc tài liệu và kiểm tra mã nguồn đúng phiên bản trước khi dựa vào khả năng đó.
+A specific implementation may offer atomic updates, optimistic locking, or dedicated transactions. Read the documentation and inspect the source code of your exact version before relying on such capabilities.
 
-Nếu cần CAS hoặc fencing token, có thể phải xây dựng lớp điều phối nghiệp vụ hoặc repository tùy chỉnh. Không tự thêm cột version hoặc Redis script vào schema mặc định mà không có migration, kiểm thử và kế hoạch tương thích.
+If CAS or fencing tokens are needed, you may have to build a business coordination layer or a custom repository. Never add version columns or Redis scripts onto default schemas without migrations, tests, and a compatibility plan.
 
-## 15. Chiến lược kiểm soát cập nhật đồng thời
+## 15. Strategies for Controlling Concurrent Updates
 
-Chọn chiến lược theo yêu cầu dữ liệu:
+Choose a strategy based on data requirements:
 
-| Chiến lược | Cách hoạt động | Khi phù hợp |
+| Strategy | How It Works | When Appropriate |
 |---|---|---|
-| Last write wins | Ghi sau cùng quyết định giá trị | Thuộc tính UI đơn giản, ít rủi ro |
-| Optimistic locking | Lưu version và chỉ cập nhật nếu version chưa đổi | Dữ liệu cần phát hiện lost update |
-| Pessimistic/distributed lock | Một request giữ quyền cập nhật trong khoảng ngắn | Chuỗi thao tác cần tuần tự hóa |
-| Atomic store operation | Một lệnh nguyên tử ở Redis/database | Bộ đếm hoặc thay đổi đơn giản |
-| Domain transaction | Cập nhật dữ liệu nghiệp vụ bằng transaction | Tiền, đơn hàng, tồn kho, trạng thái quan trọng |
-| Idempotent command | Lặp lại cùng command không tạo side effect thứ hai | Retry và message redelivery |
+| Last write wins | The last write determines the value | Simple, low-risk UI attributes |
+| Optimistic locking | Stores a version and updates only if version hasn't changed | Data where lost updates must be detected |
+| Pessimistic/distributed lock | One request holds update rights briefly | Sequences of operations that must be serialized |
+| Atomic store operation | Single atomic command in Redis/database | Counters or simple mutations |
+| Domain transaction | Updates business data inside a transaction | Money, orders, inventory, critical state |
+| Idempotent command | Repeating the same command creates no second side effect | Retries and message redeliveries |
 
-Không dùng distributed lock cho mọi lần ghi session. Lock cần timeout, lease, xử lý chủ sở hữu chết, fencing token và quy tắc tránh deadlock. Nếu chỉ cần cập nhật một giá trị nghiệp vụ, atomic operation hoặc transaction chuyên biệt thường đơn giản và đáng tin cậy hơn.
+Do not put a distributed lock on every session write. Locks require timeouts, leases, dead-owner handling, fencing tokens, and deadlock avoidance. If you only need to update one business value, a specialized atomic operation or transaction is usually simpler and more reliable.
 
-## 16. Khác biệt cần lưu ý giữa Redis và JDBC
+## 16. Differences to Note Between Redis and JDBC
 
-Redis và JDBC có cách lưu session khác nhau:
+Redis and JDBC store sessions differently:
 
-| Khía cạnh | Spring Session Redis | Spring Session JDBC |
+| Aspect | Spring Session Redis | Spring Session JDBC |
 |---|---|---|
-| Dữ liệu | Key/hash hoặc cấu trúc Redis theo implementation | Hàng trong bảng session và bảng attributes |
-| Hết hạn | Redis TTL và metadata expiration | Expiry metadata cùng cleanup job |
-| Cập nhật | Có thể ghi delta/field theo flush/save policy | Có câu SQL cập nhật metadata và attributes |
-| Xóa | Xóa key và dữ liệu phụ theo implementation | Xóa hàng cha và dữ liệu thuộc tính theo schema |
-| Cạnh tranh | Phụ thuộc thao tác Redis, flush mode và repository | Phụ thuộc transaction, câu SQL, khóa và isolation |
-| Quan sát | TTL, keyspace và metric Redis | Query, index, lock, transaction và cleanup metrics |
+| Storage | Redis keys/hashes or structures per implementation | Rows in session and attributes tables |
+| Expiration | Redis TTL and expiration metadata | Expiry metadata plus cleanup job |
+| Updates | Can write deltas/fields per flush/save policy | SQL statements updating metadata and attributes |
+| Deletion | Deletes keys and secondary structures per implementation | Deletes parent row and attribute rows per schema |
+| Contention | Depends on Redis commands, flush mode, and repository | Depends on transactions, SQL, locks, and isolation |
+| Observability | TTL, keyspace, and Redis metrics | Queries, indexes, locks, transactions, and cleanup metrics |
 
-Không kết luận Redis luôn atomic hơn JDBC hoặc JDBC luôn an toàn hơn Redis. Atomicity của một lệnh đơn không tự bảo đảm chuỗi load-modify-save là nguyên tử. Với JDBC, transaction chỉ bảo vệ những thao tác tham gia cùng transaction manager và connection scope; nó không tự bao trùm request khác trên node khác.
+Do not conclude Redis is always more atomic than JDBC or JDBC is always safer than Redis. Atomicity of a single command does not make a load-modify-save sequence atomic. With JDBC, transactions only guard operations participating in the same transaction manager and connection scope; they do not automatically span requests on other nodes.
 
-Với Redis, một Lua script có thể gom kiểm tra version và cập nhật trong một thao tác nguyên tử, nhưng repository mặc định không nhất thiết thực hiện đúng logic nghiệp vụ mà ứng dụng cần. Nếu tùy chỉnh, phải bảo đảm tương thích với format dữ liệu Spring Session.
+With Redis, a Lua script can combine version checks and updates atomically, yet the default repository does not necessarily implement custom business rules your application requires. If customizing, ensure compatibility with Spring Session's data format.
 
-## 17. Không để request cũ làm sống lại phiên đã bị thu hồi
+## 17. Prevent Stale Requests from Resurrecting a Revoked Session
 
-Một yêu cầu bảo mật quan trọng là session đã logout hoặc bị revoke không được sống lại chỉ vì request cũ vẫn giữ object Session.
+An essential security requirement is that a logged-out or revoked session must not come back to life just because an old request still holds a `Session` object.
 
-Các biện pháp có thể áp dụng tùy mức độ yêu cầu:
+Measures depending on security requirements:
 
-- Kiểm tra session còn tồn tại và chưa hết hạn trước thao tác nhạy cảm.
-- Lưu credential version hoặc session generation ở nguồn dữ liệu có thẩm quyền.
-- Khi logout toàn bộ thiết bị, tăng account/session version để request cũ bị từ chối.
-- Dùng tombstone/revocation record có TTL dài hơn session để nhận biết ID đã bị thu hồi.
-- Dùng optimistic version hoặc atomic conditional update trong repository tùy chỉnh.
-- Giới hạn request song song ở các luồng login/logout nhạy cảm.
-- Kiểm tra account status và quyền hiện tại tại service layer.
+- Verify the session still exists and has not expired before sensitive operations.
+- Store a credential version or session generation in an authoritative datastore.
+- On global logout across all devices, increment the account/session version so stale requests are rejected.
+- Use a tombstone/revocation record with a TTL longer than session lifetime to recognize revoked IDs.
+- Use optimistic versioning or atomic conditional updates in custom repositories.
+- Limit parallel requests during sensitive login/logout flows.
+- Verify current account status and permissions at the service layer.
 
-Tombstone không phải tính năng mặc định của mọi Spring Session repository; đây là mẫu thiết kế bổ sung khi hệ thống cần bảo đảm revoke mạnh hơn. Cần xác định thời gian giữ tombstone, cách dọn và cách tránh ID cũ được tái sử dụng.
+Tombstones are not a built-in feature of every Spring Session repository; they are an additional design pattern when stronger revocation guarantees are required. Define tombstone retention, cleanup, and how old IDs are prevented from reuse.
 
-Đối với ứng dụng thông thường, invalidate session và repository semantics có thể đáp ứng yêu cầu. Đối với hệ thống có rủi ro cao, cần kiểm thử rõ race delete/save và cân nhắc cơ chế revocation riêng.
+For typical applications, invalidating the session and relying on repository semantics may suffice. For high-risk systems, explicitly test delete/save races and consider dedicated revocation tracking.
 
-## 18. Gia hạn nhưng vẫn giới hạn absolute lifetime
+## 18. Renewing While Still Enforcing an Absolute Lifetime
 
-Sliding expiration có thể khiến phiên tiếp tục tồn tại vô hạn nếu người dùng hoặc client liên tục gửi request. Nhiều ứng dụng cần giới hạn tuổi thọ tuyệt đối để yêu cầu đăng nhập lại sau một khoảng thời gian tối đa.
+Sliding expiration can keep a session alive indefinitely if a user or client keeps sending requests. Many applications need an absolute lifetime limit to require re-login after a maximum period.
 
-Có thể lưu thời điểm tạo hoặc absolute expiry trong thuộc tính session, hoặc trong một record bảo mật riêng. Khi request đến, kiểm tra cả:
+You can store creation time or absolute expiry in a session attribute or a separate security record. When a request arrives, check all of:
 
-- Idle timeout: thời gian kể từ lần hoạt động hợp lệ gần nhất.
-- Absolute timeout: thời gian kể từ khi phiên được tạo hoặc xác thực gần nhất.
-- Reauthentication age: thời gian kể từ lần xác thực mạnh gần nhất.
+- Idle timeout: time since last valid activity.
+- Absolute timeout: time since session creation or last authentication.
+- Reauthentication age: time since last strong authentication.
 
-Ví dụ chính sách:
+Policy example:
 
-- Idle timeout: 30 phút.
-- Absolute lifetime: 12 giờ.
-- Giao dịch nhạy cảm: yêu cầu xác thực lại nếu lần xác thực mạnh gần nhất quá 10 phút.
+- Idle timeout: 30 minutes.
+- Absolute lifetime: 12 hours.
+- Sensitive transactions: require re-authentication if the last strong authentication was over 10 minutes ago.
 
-Các giá trị trên chỉ là minh họa. Chọn thời hạn theo rủi ro, quy định và trải nghiệm sản phẩm. Đừng chỉ dựa vào TTL của Redis hoặc cleanup job để thực hiện absolute lifetime; phải kiểm tra policy khi request sử dụng session.
+These numbers are illustrative only. Choose limits based on risk, compliance, and product experience. Never rely solely on Redis TTL or cleanup jobs to enforce absolute lifetime; validate the policy whenever a request uses the session.
 
-## 19. Xử lý client khi session ID được đổi hoặc bị xóa
+## 19. Client Handling When a Session ID Rotates or Is Deleted
 
-Client cần phản ứng đúng với response sau rotation hoặc logout:
+Clients must react properly to responses after rotation or logout:
 
-- Khi server phát cookie mới, browser phải lưu ID mới theo đúng domain/path.
-- Request tiếp theo cần dùng ID mới.
-- Khi server invalidate session, client cần xóa cookie hoặc credential tương ứng.
-- Nếu request nhận 401/unauthorized do session hết hạn, client có thể chuyển sang luồng đăng nhập.
-- Không tự thử lại vô hạn bằng session ID cũ.
-- Không lưu session ID vào localStorage nếu có thể dùng HttpOnly cookie.
+- When the server issues a new cookie, the browser must store the new ID under the exact domain/path.
+- Subsequent requests must send the new ID.
+- When the server invalidates the session, the client must clear the corresponding cookie or credential.
+- If a request receives 401/unauthorized due to expiration, the client can transition to the login flow.
+- Never retry indefinitely with an old session ID.
+- Never store session IDs in `localStorage` when `HttpOnly` cookies can be used.
 
-Với nhiều request song song, response có thể đến sai thứ tự. Nếu hai response cùng đặt cookie, response đến sau có thể ghi đè cookie đã được cập nhật bởi response trước. Hãy tránh gửi các request phụ thuộc session trong khi login/logout/rotation đang hoàn tất; có thể điều phối phía client hoặc yêu cầu refresh state sau thao tác bảo mật.
+With parallel requests, responses can arrive out of order. If two responses both set cookies, the late response may overwrite the cookie updated by the earlier response. Avoid sending session-dependent requests while login/logout/rotation is completing; coordinate on the client or refresh state after security transitions.
 
-Không dùng sticky session để giải quyết lỗi cookie response ordering. Sticky routing không thay thế quản lý ID và không ngăn response đến sai thứ tự.
+Do not use sticky sessions to work around cookie response ordering issues. Sticky routing does not replace ID lifecycle management and does not prevent out-of-order responses.
 
-## 20. Quy trình thao tác an toàn
+## 20. Safe Operational Workflows
 
-Khi đổi ID, xóa hoặc gia hạn session, nên xác định rõ trạng thái và thứ tự:
+When rotating IDs, deleting, or renewing sessions, define state and ordering clearly:
 
-**Đổi ID**
+**ID Rotation**
 
-1. Xác thực thành công hoặc xác định lý do cần rotation.
-2. Gọi API Servlet/Spring Security được hỗ trợ.
-3. Bảo đảm repository lưu ID mới.
-4. Trả cookie/header mới cho client.
-5. Kiểm tra ID cũ không còn khôi phục được phiên.
-6. Kiểm thử request cũ đang bay và response đến sai thứ tự.
+1. Authentication succeeds or rotation trigger is confirmed.
+2. Invoke the supported Servlet/Spring Security API.
+3. Ensure the repository persists the new ID.
+4. Return the new cookie/header to the client.
+5. Verify the old ID can no longer restore the session.
+6. Test in-flight requests and out-of-order responses.
 
-**Xóa phiên**
+**Session Deletion**
 
-1. Xác minh principal và quyền thu hồi.
-2. Invalidate session hoặc dùng repository API theo đúng trường hợp.
-3. Xóa SecurityContext và credential phía client.
-4. Thu hồi remember-me token/device token nếu policy yêu cầu.
-5. Xử lý request đang bay và ngăn session cũ được dùng cho thao tác nhạy cảm.
-6. Ghi audit event không chứa session ID thô.
+1. Verify the principal and revocation authority.
+2. Invalidate the session or call the appropriate repository API.
+3. Clear `SecurityContext` and client credentials.
+4. Revoke remember-me/device tokens if policy requires.
+5. Handle in-flight requests and block stale sessions from sensitive operations.
+6. Emit an audit event without raw session IDs.
 
-**Gia hạn phiên**
+**Session Renewal**
 
-1. Xác minh session còn hợp lệ và chưa bị revoke.
-2. Cập nhật timeout/last access theo API và policy.
-3. Bảo đảm repository áp dụng TTL/expiry mới.
-4. Không vượt absolute lifetime.
-5. Không gia hạn chỉ vì một tác vụ nền không liên quan.
-6. Kiểm thử race với cleanup và request khác.
+1. Verify the session is still valid and not revoked.
+2. Update timeout/last access via supported API and policy.
+3. Ensure the repository applies the new TTL/expiry.
+4. Do not exceed absolute lifetime.
+5. Do not renew merely because of unrelated background tasks.
+6. Test races against cleanup and other requests.
 
-## 21. Kiểm thử đồng thời có chủ đích
+## 21. Deliberate Concurrency Testing
 
-Kiểm thử tuần tự không phát hiện được nhiều race. Cần tạo các request đồng thời với điểm đồng bộ rõ ràng, chẳng hạn dùng latch/barrier trong test để điều khiển thứ tự load, update, delete và save.
+Sequential tests miss many races. Launch concurrent requests with explicit synchronization points—such as latches/barriers in tests—to control the order of load, update, delete, and save.
 
-Các trường hợp nên có:
+Cases to cover:
 
-1. Hai request cùng đọc session rồi sửa cùng một thuộc tính.
-2. Hai request sửa hai thuộc tính khác nhau.
-3. Một request gọi changeSessionId trong khi request khác đang lưu session cũ.
-4. Hai response rotation/logout đến client theo thứ tự ngược.
-5. Logout xảy ra sau khi request khác đã tải session nhưng trước khi request đó save.
-6. Cleanup xóa session đúng lúc request cập nhật lastAccessedTime.
-7. Gia hạn timeout cạnh tranh với expiration.
-8. Hai request cùng gọi invalidate.
-9. Hai instance cùng tải và cập nhật một session.
-10. Session ID cũ được gửi sau rotation.
-11. Session ID đã bị xóa được dùng lại trong request sau.
-12. Kiểm tra absolute timeout dù có hoạt động liên tục.
-13. Kiểm tra retry sau lỗi mạng khi save có thể đã thành công ở store.
-14. Kiểm tra event expiration/deletion được phát và xử lý đúng số lần theo semantics repository.
+1. Two requests read the session and modify the same attribute.
+2. Two requests modify two different attributes.
+3. One request calls `changeSessionId` while another saves the old session.
+4. Two rotation/logout responses reach the client in reverse order.
+5. Logout happens after another request loaded the session but before it saves.
+6. Cleanup deletes the session right as a request updates `lastAccessedTime`.
+7. Timeout renewal races against expiration.
+8. Two requests call `invalidate` concurrently.
+9. Two instances load and update the same session concurrently.
+10. Old session ID is sent after rotation.
+11. Deleted session ID is reused in a subsequent request.
+12. Absolute timeout is enforced despite continuous activity.
+13. Retry after network error when the save may already have succeeded at the store.
+14. Expiration/deletion events fire and are processed the expected number of times per repository semantics.
 
-Dùng Redis/JDBC repository thật hoặc môi trường integration tương thích với production. Mock repository hữu ích để ép thứ tự thread nhưng không chứng minh transaction, TTL và atomicity của database/store.
+Use a real Redis/JDBC repository or production-compatible integration environment. Mock repositories are useful for forcing thread ordering, but they do not prove datastore transactions, TTLs, and atomicity.
 
-## 22. Chẩn đoán lỗi thường gặp
+## 22. Diagnosing Common Failures
 
-| Hiện tượng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | What to Check |
 |---|---|---|
-| Logout xong phiên xuất hiện lại | Request cũ save snapshot sau delete | Tái hiện race delete/save; kiểm tra revocation/version |
-| Đổi ID xong client vẫn gửi ID cũ | Response mới bị mất hoặc response cũ ghi đè cookie | Kiểm tra Set-Cookie và thứ tự response |
-| Session hết hạn dù người dùng đang hoạt động | Last access không được cập nhật hoặc request không đi qua filter | Kiểm tra filter chain và repository update |
-| Session sống lâu hơn policy | Background save/heartbeat liên tục gia hạn idle timeout | Kiểm tra nguồn gọi save và absolute lifetime |
-| Hai cập nhật cùng thuộc tính bị mất một | Lost update do load-modify-save | Dùng transaction, atomic update hoặc optimistic locking |
-| Redis key đã hết TTL nhưng request cũ ghi lại | Request cũ save sau expiration | Kiểm tra repository semantics và kiểm soát stale write |
-| JDBC cleanup xóa phiên vừa hoạt động | Cleanup và update expiry không được phối hợp như kỳ vọng | Kiểm tra SQL, transaction và thời điểm cleanup |
-| Một node thấy session, node khác không thấy | Cấu hình namespace/store khác hoặc consistency lag | Kiểm tra cấu hình và topology |
-| ID cũ vẫn truy cập được sau rotation | Repository/client path không hoàn tất rotation hoặc ID cũ còn tồn tại | Kiểm tra changeSessionId và lookup cũ |
-| Gia hạn cookie nhưng server vẫn yêu cầu login | Cookie Max-Age dài hơn session TTL | Kiểm tra hai thời hạn độc lập |
+| Session reappears after logout | Old request saves snapshot after delete | Reproduce delete/save race; check revocation/versioning |
+| Client still sends old ID after rotation | New response dropped or old response overwrote cookie | Check `Set-Cookie` and response order |
+| Session expires while user is active | Last access not updated or request bypassed filter | Check filter chain and repository updates |
+| Session outlives policy | Background saves/heartbeats keep extending idle timeout | Check callers triggering saves and absolute lifetime checks |
+| One of two updates to same attribute is lost | Lost update from load-modify-save | Use transactions, atomic updates, or optimistic locking |
+| Redis key expired TTL but old request writes it back | Old request saved after expiration | Check repository semantics and guard stale writes |
+| JDBC cleanup deletes recently active session | Cleanup and expiry update not coordinated as expected | Inspect SQL, transactions, and cleanup timing |
+| One node sees session, another does not | Mismatched namespace/store config or consistency lag | Inspect configuration and topology |
+| Old ID still works after rotation | Repository/client path incomplete or old ID persisted | Inspect `changeSessionId` and stale lookups |
+| Cookie extended yet server demands login | Cookie `Max-Age` exceeds server session TTL | Inspect both independent lifetimes |
 
-Khi điều tra, thu thập timestamp, node ID, operation type và correlation ID. Không ghi session ID đầy đủ. Nếu cần đối chiếu, dùng hash có kiểm soát hoặc dấu vết đã che.
+When investigating, collect timestamps, node IDs, operation types, and correlation IDs. Never log full session IDs. If correlation is required, use a controlled hash or masked trace.
 
-## 23. Checklist trước khi triển khai nhiều instance
+## 23. Multi-Instance Pre-Deployment Checklist
 
-- [ ] Tất cả instance dùng chung SessionRepository và namespace.
-- [ ] Session fixation protection được bật và có chiến lược rotation rõ.
-- [ ] Session ID cũ không thể khôi phục sau rotation.
-- [ ] Logout invalidate phía server, không chỉ xóa cookie.
-- [ ] Request đang bay sau logout được xử lý theo policy đã định.
-- [ ] Gia hạn idle timeout không vượt absolute lifetime.
-- [ ] Cookie Max-Age không bị nhầm với server-side TTL.
-- [ ] Repository semantics cho concurrent save/delete đã được kiểm tra.
-- [ ] Không dùng session làm nguồn dữ liệu chuẩn cho cập nhật nghiệp vụ quan trọng.
-- [ ] Có optimistic locking/atomic operation nếu cần chống lost update.
-- [ ] Cleanup và TTL được kiểm thử khi request gia hạn đồng thời.
-- [ ] Client xử lý rotation và response đến sai thứ tự.
-- [ ] Có integration test chạy trên Redis/JDBC thực tế.
-- [ ] Log và trace không chứa session ID hoặc cookie.
-- [ ] Có metric cho session lookup miss, expiration, revoke, save failure và concurrent conflict.
+- [ ] All instances share the same `SessionRepository` and namespace.
+- [ ] Session fixation protection is enabled with a clear rotation strategy.
+- [ ] Old session IDs cannot restore sessions after rotation.
+- [ ] Logout invalidates on the server rather than merely deleting cookies.
+- [ ] In-flight requests racing with logout are handled per defined policy.
+- [ ] Idle timeout renewal never exceeds absolute lifetime.
+- [ ] Cookie `Max-Age` is not confused with server-side TTL.
+- [ ] Repository semantics for concurrent save/delete have been verified.
+- [ ] Sessions are not used as the authoritative source for critical business updates.
+- [ ] Optimistic locking/atomic operations are used where lost updates must be prevented.
+- [ ] Cleanup and TTL are tested under concurrent renewal requests.
+- [ ] Clients handle rotation and out-of-order responses properly.
+- [ ] Integration tests run against real Redis/JDBC.
+- [ ] Logs and traces exclude session IDs and cookies.
+- [ ] Metrics exist for session lookup misses, expirations, revocations, save failures, and concurrent conflicts.
 
-## Kết luận
+## Conclusion
 
-Đổi định danh, xóa và gia hạn session là các thao tác có thể cạnh tranh khi nhiều request hoặc instance cùng sử dụng một phiên. Hãy dùng changeSessionId hoặc session fixation protection để xoay vòng ID, invalidate/logout để thu hồi phiên, và cấu hình idle timeout cùng absolute lifetime rõ ràng. SessionRepository cung cấp hợp đồng lưu trữ chung nhưng không định nghĩa một cơ chế compare-and-set hay transaction nguyên tử cho mọi chuỗi load-modify-save. Vì vậy, cần kiểm thử race giữa rotation, delete, save, cleanup và TTL trên repository thực tế; dùng atomic operation, optimistic locking hoặc revocation state bổ sung khi yêu cầu nghiệp vụ đòi hỏi; và không để request cũ làm sống lại credential đã bị thu hồi.
+Session ID rotation, deletion, and renewal can all contend when multiple requests or instances share a session. Use `changeSessionId` or session fixation protection to rotate IDs, `invalidate`/logout to revoke sessions, and explicit idle timeouts alongside absolute lifetimes. `SessionRepository` provides a shared storage contract, but it does not define a universal compare-and-set or atomic transaction across every load-modify-save sequence. Therefore, test races among rotation, delete, save, cleanup, and TTL against a real repository; add atomic operations, optimistic locking, or revocation state when business requirements demand it; and never let stale requests resurrect revoked credentials.
 
-## Tài liệu tham khảo
+## References
 
 - Spring Session Reference: https://docs.spring.io/spring-session/reference/
 - SessionRepository API: https://docs.spring.io/spring-session/reference/api/java/org/springframework/session/SessionRepository.html

@@ -1,25 +1,25 @@
-# Jackson XML, marshalling và converter tùy biến khi cần
+# Jackson XML, Marshalling, and Custom Converters When Needed
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong **SPRING_AMQP**, ứng dụng dùng `RabbitTemplate` để gửi thông điệp và `@RabbitListener` để xử lý bất đồng bộ. Exchange, queue và binding quyết định **thông điệp đi đến đâu**; còn **message converter** quyết định **đối tượng Java được biểu diễn thành byte như thế nào** và **bên nhận khôi phục dữ liệu từ các byte đó ra sao**.
+In **SPRING_AMQP**, applications use `RabbitTemplate` to send messages and `@RabbitListener` for asynchronous processing. Exchanges, queues, and bindings decide **where a message goes**; the **message converter** decides **how Java objects are represented as bytes** and **how the receiver reconstructs data from those bytes**.
 
-JSON là lựa chọn phổ biến, nhưng nhiều hệ thống tích hợp với đối tác, phần mềm cũ hoặc hợp đồng dữ liệu có XML Schema (XSD) cần sử dụng **XML**. Khi đó, bạn có thể chọn **Jackson XML**, bộ chuyển đổi **marshalling/unmarshalling** thông qua Spring OXM hoặc tự viết **Spring AMQP `MessageConverter`** để kiểm soát chính xác quá trình chuyển đổi.
+JSON is a popular choice, yet many systems integrating with external partners, legacy software, or contracts backed by XML Schema (XSD) require **XML**. In those cases, you can use **Jackson XML**, **marshalling/unmarshalling** via Spring OXM, or write a custom **Spring AMQP `MessageConverter`** to govern conversion precisely.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích body `byte[]`, `MessageProperties`, `contentType` và vai trò của AMQP `MessageConverter`.
-2. Phân biệt **Jackson `XmlMapper`**, **Spring OXM `Marshaller`/`Unmarshaller`** và **`MarshallingMessageConverter`** của Spring AMQP.
-3. Tự cài đặt converter XML bằng `XmlMapper` với kiểu payload, encoding, content type và kiểm tra đầu vào rõ ràng.
-4. Cấu hình cùng converter cho `RabbitTemplate` và `@RabbitListener` để đảm bảo publisher/consumer có cùng hợp đồng dữ liệu.
-5. Xác định khi nào dùng Jackson XML, khi nào dùng JAXB/OXM và khi nào cần converter tùy biến.
-6. Nhận diện lỗi sai content type, lỗi deserialize, XML không tin cậy và liên hệ của lỗi conversion với retry/dead-letter.
+1. Explain `byte[]` bodies, `MessageProperties`, `contentType`, and the role of an AMQP `MessageConverter`.
+2. Distinguish **Jackson `XmlMapper`**, **Spring OXM `Marshaller`/`Unmarshaller`**, and Spring AMQP's **`MarshallingMessageConverter`**.
+3. Implement an XML converter with `XmlMapper` enforcing explicit payload types, encoding, content type, and input validation.
+4. Configure the same converter on both `RabbitTemplate` and `@RabbitListener` so publisher and consumer share the same data contract.
+5. Decide when to use Jackson XML, when to use JAXB/OXM, and when a custom converter is warranted.
+6. Recognize wrong content types, deserialization errors, untrusted XML risks, and how conversion errors interact with retries and dead-lettering.
 
-> **Giới hạn phiên bản trong ví dụ:** Mã Jackson dùng namespace `com.fasterxml.jackson.*` và JAXB dùng `jakarta.xml.bind.*`, phù hợp với cách tích hợp thường thấy của **Spring Boot 3.x / Jackson 2.x**. Khi dùng Spring Boot hoặc Jackson major khác, cần kiểm tra package, API converter và dependency theo phiên bản của dự án thay vì sao chép nguyên tên lớp.
+> **Version scope in examples:** The Jackson code uses `com.fasterxml.jackson.*` and JAXB uses `jakarta.xml.bind.*`, matching typical **Spring Boot 3.x / Jackson 2.x** integration. When targeting another Spring Boot or Jackson major version, verify packages, converter APIs, and dependencies for your project's exact version rather than copying class names verbatim.
 
-## 1. Conversion nằm ở đâu trong đường đi của message?
+## 1. Where Does Conversion Sit in the Message Path?
 
-RabbitMQ truyền body của message ở dạng **byte**, chứ không hiểu `OrderCreated`, record Java hoặc XML DOM mà ứng dụng định nghĩa. AMQP có metadata mô tả nội dung, nhưng broker không tự thực thi quy tắc deserialize dữ liệu nghiệp vụ.
+RabbitMQ transmits message bodies as **raw bytes**, without understanding `OrderCreated`, Java records, or XML DOMs defined by your application. AMQP carries metadata describing content, yet the broker never executes business-data deserialization rules itself.
 
 ```mermaid
 flowchart LR
@@ -31,38 +31,38 @@ flowchart LR
     G --> H["OrderCreatedEvent<br/>@RabbitListener"]
 ```
 
-Ở đây, hai API thường gặp của Spring AMQP là:
+Here, two common Spring AMQP APIs are:
 
 ```java
-// Đã có message gồm body byte[] và AMQP MessageProperties:
+// Already have a Message containing byte[] body and AMQP MessageProperties:
 rabbitTemplate.send(exchange, routingKey, amqpMessage);
 
-// Có một object Java và muốn converter tạo AMQP Message:
+// Have a Java object and want the converter to build an AMQP Message:
 rabbitTemplate.convertAndSend(exchange, routingKey, javaObject);
 ```
 
-Với `convertAndSend(...)`, Spring AMQP gọi converter để chuyển Java object thành `org.springframework.amqp.core.Message` trước khi publish. Khi listener nhận message, adapter có thể sử dụng converter để chuyển body bytes thành kiểu mà phương thức handler cần.
+With `convertAndSend(...)`, Spring AMQP invokes the converter to turn the Java object into an `org.springframework.amqp.core.Message` before publishing. When a listener receives the message, the adapter uses the converter to turn the body bytes into the type expected by the handler method.
 
-### Ba kiểu dữ liệu cần phân biệt
+### Three Types to Distinguish
 
-| Kiểu/API | Chứa gì? | Vị trí trong luồng |
+| Type/API | What Does It Hold? | Position in Flow |
 |---|---|---|
-| `org.springframework.amqp.core.Message` | `byte[] body` và `MessageProperties` | Đại diện thông điệp AMQP nhận/gửi với RabbitMQ |
-| `org.springframework.amqp.support.converter.MessageConverter` | `toMessage(Object, MessageProperties)` và `fromMessage(Message)` | Chuyển đổi giữa Java object và AMQP Message |
-| `org.springframework.messaging.Message<T>` | Payload kiểu `T` và `MessageHeaders` | Abstraction ứng dụng; có thể xuất hiện trong listener adapter |
+| `org.springframework.amqp.core.Message` | `byte[] body` and `MessageProperties` | Represents AMQP messages sent/received with RabbitMQ |
+| `org.springframework.amqp.support.converter.MessageConverter` | `toMessage(Object, MessageProperties)` and `fromMessage(Message)` | Converts between Java objects and AMQP `Message` |
+| `org.springframework.messaging.Message<T>` | Payload of type `T` and `MessageHeaders` | Application-level abstraction; may appear inside listener adapters |
 
-Đừng nhầm `MessageConverter` thuộc `org.springframework.amqp.support.converter` với interface cùng tên của **Spring Messaging**. Converter gắn với `RabbitTemplate` và listener container trong ví dụ này là **AMQP converter**.
+Do not confuse `MessageConverter` in `org.springframework.amqp.support.converter` with the identically named interface in **Spring Messaging**. The converter wired onto `RabbitTemplate` and the listener container in these examples is the **AMQP converter**.
 
-## 2. Hai hướng chuyển đổi: serialization và deserialization
+## 2. Two Conversion Directions: Serialization and Deserialization
 
-| Chiều | Tên thao tác | Ví dụ | Rủi ro nếu cấu hình sai |
+| Direction | Operation Name | Example | Risk If Misconfigured |
 |---|---|---|---|
-| Java object → body bytes | **Serialization / marshalling** | `OrderCreatedEvent` → XML UTF-8 | Sai định dạng, sai tên element, thiếu thuộc tính, nội dung không được hỗ trợ |
-| Body bytes → Java object | **Deserialization / unmarshalling** | XML UTF-8 → `OrderCreatedEvent` | Sai encoding, thiếu field, XML không hợp lệ, mismatch schema, input độc hại |
+| Java object → body bytes | **Serialization / marshalling** | `OrderCreatedEvent` → UTF-8 XML | Wrong format, wrong element names, missing attributes, unsupported content |
+| Body bytes → Java object | **Deserialization / unmarshalling** | UTF-8 XML → `OrderCreatedEvent` | Wrong encoding, missing fields, malformed XML, schema mismatch, malicious input |
 
-Hai hướng phải có **hợp đồng dữ liệu tương thích**. Một publisher ghi XML nhưng consumer mặc định xử lý JSON sẽ không khôi phục được DTO chỉ vì tên queue và binding đúng.
+Both directions must share a **compatible data contract**. A publisher emitting XML while a consumer expects JSON by default will not recover the DTO simply because the queue name and binding match.
 
-Ví dụ dữ liệu XML:
+Sample XML payload:
 
 ```xml
 <orderCreated>
@@ -71,11 +71,11 @@ Ví dụ dữ liệu XML:
 </orderCreated>
 ```
 
-Body thực tế trên AMQP là chuỗi byte được mã hóa, chẳng hạn UTF-8. Bên ngoài body có các basic properties:
+The actual AMQP body is an encoded byte array, such as UTF-8. Alongside the body sit basic properties:
 
 ```text
 AMQP Message
-├── body: byte[] của XML
+├── body: byte[] of the XML
 └── MessageProperties
     ├── contentType: application/xml
     ├── contentEncoding: UTF-8
@@ -85,30 +85,30 @@ AMQP Message
         └── schemaVersion: 1
 ```
 
-**`contentType = application/xml` là metadata, không phải bộ phân tích XML.** Nó giúp consumer quyết định cách đọc body. Cả XML hợp lệ lẫn XML sai cú pháp đều có thể mang giá trị content type này nếu publisher gán sai.
+**`contentType = application/xml` is metadata, not an XML parser.** It helps the consumer decide how to read the body. Both valid XML and malformed XML can carry this content type if a publisher sets it inaccurately.
 
-## 3. Các lựa chọn chuyển đổi XML trong Spring AMQP
+## 3. XML Conversion Options in Spring AMQP
 
-| Lựa chọn | Cơ chế | Phù hợp nhất khi | Điều cần chuẩn bị |
+| Option | Mechanism | Best Suited When | What You Must Prepare |
 |---|---|---|---|
-| **Jackson XML + converter tùy biến** | Jackson `XmlMapper` đọc/ghi XML, một adapter triển khai AMQP `MessageConverter` | Đã dùng Jackson, DTO/record Java, muốn kiểm soát schema/type/header | Dependency `jackson-dataformat-xml`; code adapter rõ kiểu |
-| **Spring OXM + `MarshallingMessageConverter`** | Spring OXM `Marshaller`/`Unmarshaller`, ví dụ `Jaxb2Marshaller`, được bọc thành AMQP converter | Hệ thống dùng JAXB, XML contract và annotations | `spring-oxm`, JAXB annotations/runtime hoặc OXM provider thích hợp |
-| **`SimpleMessageConverter` với `String`/`byte[]`** | Gửi/nhận văn bản hoặc bytes; ứng dụng tự parse XML | Chỉ chuyển tiếp XML hoặc muốn kiểm soát XML ngoài messaging layer | Tự đặt metadata và tự parse trong nghiệp vụ |
-| **Converter đa định dạng tùy biến** | Nhánh theo `contentType`/schema version rồi chuyển đến parser tương ứng | Migration JSON ↔ XML, nhiều producer hoặc đối tác | Quy tắc rõ ràng, giới hạn định dạng/kiểu, xử lý lỗi nhất quán |
+| **Jackson XML + custom converter** | Jackson `XmlMapper` reads/writes XML; an adapter implements AMQP `MessageConverter` | Already using Jackson, Java DTOs/records, wanting tight schema/type/header control | `jackson-dataformat-xml` dependency; strongly typed adapter code |
+| **Spring OXM + `MarshallingMessageConverter`** | Spring OXM `Marshaller`/`Unmarshaller`, such as `Jaxb2Marshaller`, wrapped as an AMQP converter | Systems using JAXB, XML contracts, and annotations | `spring-oxm`, JAXB annotations/runtime, or matching OXM provider |
+| **`SimpleMessageConverter` with `String`/`byte[]`** | Sends/receives text or bytes; app parses XML manually | Simply forwarding XML or keeping XML parsing outside messaging layer | Set metadata manually and parse inside business layer |
+| **Custom multi-format converter** | Branches on `contentType`/schema version and delegates to matching parser | JSON ↔ XML migrations, multiple producers or partners | Clear rules, restricted formats/types, consistent error handling |
 
-RabbitMQ **không có yêu cầu** ứng dụng phải sử dụng Jackson XML hoặc JAXB. Broker chỉ lưu/định tuyến bytes và properties. Việc chọn công nghệ chuyển đổi là quyết định của producer/consumer cùng hợp đồng dữ liệu.
+RabbitMQ **never requires** an application to use Jackson XML or JAXB. The broker only stores and routes bytes and properties. Choosing a conversion technology is up to the producer, consumer, and their data contract.
 
-### Điểm cần nhớ về tên lớp
+### Key Point About Class Names
 
-`XmlMapper` thuộc **Jackson XML**. Nó xử lý dữ liệu XML nhưng **không tự động trở thành bean `org.springframework.amqp.support.converter.MessageConverter`** chỉ nhờ thêm dependency vào ứng dụng.
+`XmlMapper` belongs to **Jackson XML**. It handles XML data, yet it **does not automatically become an `org.springframework.amqp.support.converter.MessageConverter` bean** simply by adding the dependency to your project.
 
-Ngược lại, `MarshallingMessageConverter` là adapter **Spring AMQP** đã được thiết kế để gọi các API **Spring OXM**. Nó không đồng nhất với `Jackson2JsonMessageConverter` (converter JSON) và không tự biến mọi XML thành một POJO bất kỳ nếu không có cấu hình unmarshaller phù hợp.
+Conversely, `MarshallingMessageConverter` is a **Spring AMQP** adapter built to invoke **Spring OXM** APIs. It is not the same as `Jackson2JsonMessageConverter` (a JSON converter) and will not turn arbitrary XML into arbitrary POJOs without a properly configured unmarshaller.
 
-## 4. Sử dụng Jackson XML và `XmlMapper`
+## 4. Using Jackson XML and `XmlMapper`
 
-### 4.1. Thêm dependency
+### 4.1. Adding Dependencies
 
-Với Gradle Groovy DSL:
+With Gradle Groovy DSL:
 
 ```groovy
 dependencies {
@@ -117,7 +117,7 @@ dependencies {
 }
 ```
 
-Với Maven:
+With Maven:
 
 ```xml
 <dependencies>
@@ -132,11 +132,11 @@ Với Maven:
 </dependencies>
 ```
 
-Đây là phần dependency cần thêm vào file build hiện có. Nếu dự án được quản lý bằng Spring Boot BOM, nên để BOM quản lý các phiên bản hỗ trợ; tránh ép riêng Jackson XML khác major với Jackson mà Boot đang sử dụng. Kiểm tra lại cây dependency nếu dự án có thêm thư viện XML/StAX từ tổ chức.
+Add these to your existing build file. When managed by the Spring Boot BOM, let the BOM manage compatible versions; avoid forcing a Jackson XML major version different from the Jackson line Boot uses. Check your dependency tree if organizational XML/StAX libraries are also pulled in.
 
-### 4.2. Định nghĩa DTO XML
+### 4.2. Defining the XML DTO
 
-Ví dụ file `OrderCreatedEvent.java`:
+Example `OrderCreatedEvent.java`:
 
 ```java
 package com.example.amqp.xml;
@@ -150,9 +150,9 @@ public record OrderCreatedEvent(
 }
 ```
 
-Annotation `@JacksonXmlRootElement` chỉ định tên element gốc. Bản thân record chỉ mô tả cấu trúc Java; converter mới thực hiện serialization/deserialization. Ví dụ này dùng hai field đơn giản để tập trung vào cơ chế XML, không áp dụng cho mọi dạng XML phức tạp như attributes, namespaces hay mixed content.
+The `@JacksonXmlRootElement` annotation sets the root element name. The record itself only describes Java structure; the converter performs serialization/deserialization. This example keeps two simple fields to focus on XML mechanics rather than complex XML features like attributes, namespaces, or mixed content.
 
-### 4.3. Dùng `XmlMapper` để kiểm tra XML trước
+### 4.3. Testing XML with `XmlMapper` First
 
 ```java
 import com.fasterxml.jackson.dataformat.xml.XmlMapper;
@@ -167,15 +167,15 @@ OrderCreatedEvent reconstructed =
         xmlMapper.readValue(xmlBytes, OrderCreatedEvent.class);
 ```
 
-Hai lời gọi trên là **Jackson API thuần túy**. Chúng không gửi message vào RabbitMQ, chưa tạo `MessageProperties` và chưa chọn exchange/routing key. Để dùng với `RabbitTemplate.convertAndSend(...)`, ta cần nối `XmlMapper` với interface converter của Spring AMQP.
+These two calls are **pure Jackson APIs**. They do not send messages to RabbitMQ, build `MessageProperties`, or choose an exchange/routing key. To use `RabbitTemplate.convertAndSend(...)`, bridge `XmlMapper` to Spring AMQP's converter interface.
 
-## 5. Tự viết `MessageConverter` dành cho một loại event XML
+## 5. Writing a Custom `MessageConverter` for a Specific XML Event
 
-Khi hợp đồng dữ liệu chỉ có một hoặc một nhóm DTO xác định rõ, converter theo kiểu cụ thể giúp tránh việc tin tưởng một header tùy ý có quyền quyết định **class nào được deserialize**.
+When the data contract covers a single DTO or a well-defined set of DTOs, a strongly typed converter prevents trusting arbitrary headers to dictate **which class gets deserialized**.
 
-### 5.1. Triển khai adapter cho AMQP
+### 5.1. Implementing the AMQP Adapter
 
-Tạo file `OrderCreatedXmlMessageConverter.java`:
+Create `OrderCreatedXmlMessageConverter.java`:
 
 ```java
 package com.example.amqp.xml;
@@ -265,21 +265,21 @@ public final class OrderCreatedXmlMessageConverter
 }
 ```
 
-**Giải thích kỹ thuật:**
+**Technical breakdown:**
 
-1. `toMessage(...)` tạo body `byte[]` từ object bằng `XmlMapper`; đồng thời điền `contentType`, `contentEncoding` và header phiên bản schema.
-2. `fromMessage(...)` kiểm tra metadata trước khi deserialize, đọc bytes thành **`OrderCreatedEvent.class` cố định** rồi validate dữ liệu quan trọng.
-3. `MessageConversionException` báo lỗi ở ranh giới chuyển đổi, tránh đưa một object sai kiểu vào handler và khiến lỗi khó chẩn đoán.
-4. XML body, AMQP message properties và application headers được đặt ở ba vị trí rõ ràng; exchange và routing key vẫn do lời gọi publish quyết định.
-5. `validate(...)` mới chỉ là kiểm tra nghiệp vụ tối thiểu. Với XML contract đầy đủ, cần kiểm tra trường bắt buộc, giới hạn giá trị, namespace, version và có thể cả XSD.
+1. `toMessage(...)` produces `byte[]` from the object using `XmlMapper`, while populating `contentType`, `contentEncoding`, and the schema version header.
+2. `fromMessage(...)` verifies metadata before deserializing, parses bytes into the **fixed `OrderCreatedEvent.class`**, and validates critical fields.
+3. `MessageConversionException` fails at the conversion boundary rather than passing a wrong object type into the handler and making errors hard to diagnose.
+4. XML body, AMQP message properties, and application headers sit in three distinct places; exchange and routing key are still decided by the publish call.
+5. `validate(...)` here performs only minimal business checks. For full XML contracts, also check required fields, value bounds, namespaces, versions, and optionally XSD schemas.
 
-**Lưu ý mã hóa:** Mẫu này giả định dữ liệu sử dụng UTF-8 và từ chối metadata khác. Khi cần chấp nhận nhiều charset, phải chuyển đổi bytes theo charset đúng, bảo đảm khai báo encoding XML khớp body và có policy an toàn cho charset được phép. Không được tự coi tất cả XML là UTF-8 nếu đối tác gửi encoding khác.
+**Encoding note:** This sample assumes UTF-8 and rejects other metadata. When multiple charsets must be supported, convert bytes with the proper charset, ensure any XML encoding declaration matches the body, and enforce an allowlist of safe charsets. Never blindly assume all XML is UTF-8 if partners emit other encodings.
 
-**Lưu ý XML không tin cậy:** Đoạn converter minh họa nghiệp vụ; trước khi nhận XML từ bên ngoài, cần cấu hình parser StAX/Jackson để vô hiệu hóa DTD và external entities, đặt giới hạn kích thước/độ sâu đầu vào và dùng phiên bản thư viện đã được bảo trì. Mặc định của XML parser không nên được coi là bằng chứng hệ thống miễn nhiễm XXE hoặc tấn công mở rộng entity. Xem phần an toàn ở cuối bài.
+**Untrusted XML note:** This converter illustrates business mechanics; before accepting external XML, configure the underlying StAX/Jackson parser to disable DTDs and external entities, enforce input size/depth limits, and run maintained library versions. Never assume XML parser defaults automatically protect against XXE or entity expansion attacks. See the security section near the end of this lesson.
 
-### 5.2. Spring Boot cấu hình converter cho cả publisher và listener
+### 5.2. Spring Boot Configuration for Both Publisher and Listener
 
-Để tránh tình huống publisher tạo XML nhưng consumer lại dùng converter mặc định, khai báo converter và gắn rõ vào cả hai bên. Ví dụ file `XmlMessagingConfiguration.java`:
+To prevent a publisher from emitting XML while the consumer uses the default converter, declare the converter and wire it explicitly on both sides. Example `XmlMessagingConfiguration.java`:
 
 ```java
 package com.example.amqp.xml;
@@ -337,18 +337,18 @@ public class XmlMessagingConfiguration {
 }
 ```
 
-Trong cấu hình này:
+In this configuration:
 
-- `RabbitTemplate` phát XML khi nhận `OrderCreatedEvent` qua `convertAndSend(...)`.
-- `xmlListenerContainerFactory` sử dụng **cùng converter** để chuyển body của message thành `OrderCreatedEvent` cho listener.
-- Queue được khai báo dưới dạng bean `Queue`; trong cấu hình Spring Boot có `RabbitAdmin` phù hợp, queue sẽ được khai báo với broker khi có kết nối.
-- Nếu dự án đã có bean `RabbitTemplate`, hãy cập nhật bean đang dùng hoặc dùng tên/`@Qualifier` rõ ràng; không tạo nhiều bean trùng mục đích rồi phụ thuộc vào việc Spring chọn ngẫu nhiên.
+- `RabbitTemplate` emits XML when receiving `OrderCreatedEvent` via `convertAndSend(...)`.
+- `xmlListenerContainerFactory` uses **the same converter** to turn the message body into `OrderCreatedEvent` for the listener.
+- The queue is declared as a `Queue` bean; in a Spring Boot setup with `RabbitAdmin`, the queue is declared on the broker upon connecting.
+- If the project already has a `RabbitTemplate` bean, update the active bean or use explicit names/`@Qualifier`s rather than creating competing beans and relying on Spring's default selection.
 
-Mã trên cố ý dùng listener factory đơn giản để minh họa conversion. Với ứng dụng thật có retry advice, concurrency, acknowledgement mode, prefetch hoặc observation, cần giữ những tùy chỉnh đó trên factory thực tế (hoặc dùng Boot factory configurer phù hợp) khi thay đổi converter.
+The snippet intentionally keeps a minimal listener factory to demonstrate conversion. In real applications using retry advice, concurrency, acknowledgement modes, prefetch, or observation, preserve those settings on the active factory (or use the appropriate Boot factory configurer) when setting the converter.
 
-### 5.3. Publisher và listener
+### 5.3. Publisher and Listener
 
-File `OrderXmlPublisher.java`:
+`OrderXmlPublisher.java`:
 
 ```java
 package com.example.amqp.xml;
@@ -378,7 +378,7 @@ public class OrderXmlPublisher {
 }
 ```
 
-File `OrderXmlListener.java`:
+`OrderXmlListener.java`:
 
 ```java
 package com.example.amqp.xml;
@@ -398,7 +398,7 @@ public class OrderXmlListener {
 }
 ```
 
-File `XmlApplication.java`:
+`XmlApplication.java`:
 
 ```java
 package com.example.amqp.xml;
@@ -424,24 +424,24 @@ public class XmlApplication {
 }
 ```
 
-Ứng dụng sử dụng **default exchange** `""` với routing key bằng tên queue `demo.order.created.xml` để ví dụ tập trung vào chuyển đổi dữ liệu. Trong dự án có topic/direct exchange, thay tham số exchange và routing key cho phù hợp binding. **Định dạng XML không làm thay đổi cơ chế routing.**
+The application uses the **default exchange** `""` with the queue name `demo.order.created.xml` as the routing key so the example focuses on data conversion. In projects using topic or direct exchanges, supply the matching exchange and routing key per your bindings. **XML formatting does not alter routing mechanics.**
 
-Output dự kiến:
+Expected output:
 
 ```text
 Received XML order: ORD-42
 ```
 
-Nếu có consumer khác trên cùng queue hoặc queue tồn đọng message từ phiên bản converter cũ, kết quả có thể khác. Nên dùng môi trường lab và queue chuyên biệt khi kiểm tra.
+If another consumer reads the same queue or messages remain from an earlier converter version, results may differ. Use a dedicated lab environment and queue when testing.
 
-## 6. Spring OXM: marshalling, unmarshalling và JAXB
+## 6. Spring OXM: Marshalling, Unmarshalling, and JAXB
 
-Jackson XML không phải lựa chọn duy nhất. **Spring OXM (Object/XML Mapping)** cung cấp abstraction cho việc chuyển object ↔ XML:
+Jackson XML is not the only option. **Spring OXM (Object/XML Mapping)** provides an abstraction for converting objects ↔ XML:
 
-- `org.springframework.oxm.Marshaller`: ghi một object ra XML.
-- `org.springframework.oxm.Unmarshaller`: đọc XML thành object.
-- `org.springframework.oxm.jaxb.Jaxb2Marshaller`: một implementation dùng JAXB, đồng thời có thể làm marshaller và unmarshaller.
-- `org.springframework.amqp.support.converter.MarshallingMessageConverter`: adapter của **Spring AMQP** dùng OXM để chuyển Object ↔ AMQP `Message`.
+- `org.springframework.oxm.Marshaller`: writes an object to XML.
+- `org.springframework.oxm.Unmarshaller`: reads XML into an object.
+- `org.springframework.oxm.jaxb.Jaxb2Marshaller`: a JAXB-backed implementation serving as both marshaller and unmarshaller.
+- `org.springframework.amqp.support.converter.MarshallingMessageConverter`: a **Spring AMQP** adapter using OXM to convert Object ↔ AMQP `Message`.
 
 ```mermaid
 flowchart LR
@@ -453,21 +453,21 @@ flowchart LR
     UNM --> OBJ2["JAXB annotated object"]
 ```
 
-### 6.1. Khi nào marshalling qua OXM phù hợp?
+### 6.1. When Is Marshalling via OXM Appropriate?
 
-OXM hữu ích nếu dự án đã dùng JAXB annotations, có yêu cầu tương thích cấu trúc XML đối tác hoặc muốn làm việc với XML schema/document binding. Nếu dự án đang dùng Jackson để mô hình hóa DTO và mong cấu hình đơn giản, Jackson XML có thể dễ thích nghi hơn.
+OXM fits well if the project already uses JAXB annotations, must match partner XML structures, or relies on XML schema/document binding. If the project already models DTOs with Jackson and wants lightweight configuration, Jackson XML is often easier to adapt.
 
-| Tiêu chí | Jackson XML | Spring OXM + JAXB |
+| Criterion | Jackson XML | Spring OXM + JAXB |
 |---|---|---|
-| Khai báo kiểu dữ liệu | POJO/record và Jackson XML annotations | JAXB annotations và các quy tắc mapping JAXB |
-| Đọc/ghi XML | `XmlMapper` | `Jaxb2Marshaller` |
-| Gắn vào RabbitTemplate | Viết adapter `MessageConverter` hoặc dùng adapter riêng của dự án | Dùng `MarshallingMessageConverter` |
-| Phù hợp với XML schema truyền thống | Có thể đáp ứng tùy mapping/validation | Thường thuận tiện khi đã dùng JAXB/XSD |
-| Điều cần chú ý | Cấu hình XML parser, kiểu đích, namespace, record support, Jackson version | JAXB runtime, đúng namespace `jakarta`/`javax`, JAXB context/annotations |
+| Data type declaration | POJOs/records with Jackson XML annotations | JAXB annotations and JAXB mapping rules |
+| Reading/writing XML | `XmlMapper` | `Jaxb2Marshaller` |
+| Wiring to `RabbitTemplate` | Write a `MessageConverter` adapter or use a project-specific adapter | Use `MarshallingMessageConverter` |
+| Traditional XML schema fit | Works depending on mapping/validation setup | Typically convenient when JAXB/XSD is already in use |
+| Things to watch | XML parser config, target types, namespaces, record support, Jackson version | JAXB runtime, `jakarta` vs. `javax` namespace, JAXB context/annotations |
 
-### 6.2. Dependency bổ sung cho Spring OXM/JAXB
+### 6.2. Additional Dependencies for Spring OXM/JAXB
 
-Với ứng dụng Spring Boot 3.x, ví dụ Gradle:
+For a Spring Boot 3.x application, Gradle example:
 
 ```groovy
 dependencies {
@@ -478,7 +478,7 @@ dependencies {
 }
 ```
 
-Với Maven, các dependency tương ứng là:
+With Maven, the corresponding dependencies are:
 
 ```xml
 <dependency>
@@ -496,11 +496,11 @@ Với Maven, các dependency tương ứng là:
 </dependency>
 ```
 
-Thêm các dòng vào `<dependencies>` hiện có. Các version để trống khi Spring Boot BOM của dự án quản lý chúng. Trên Java 17, JAXB không còn là một phần mặc định của JDK như các bản Java cũ; cần bảo đảm runtime tương thích có mặt trên classpath.
+Add these lines to your existing `<dependencies>`. Leave versions omitted when managed by your project's Spring Boot BOM. On Java 17, JAXB is no longer bundled in the JDK as in older Java versions; ensure a compatible runtime is on the classpath.
 
-Nếu dự án Spring Boot 2.x còn dùng bộ `javax.xml.bind.*`, **đừng tự động copy các import `jakarta.xml.bind.*` từ ví dụ Boot 3.x**. Chọn bộ JAXB và Spring OXM tương thích với đúng dòng framework đang dùng.
+If a Spring Boot 2.x project still uses `javax.xml.bind.*`, **do not blindly copy `jakarta.xml.bind.*` imports from Boot 3.x examples**. Pick JAXB and Spring OXM packages compatible with your active framework generation.
 
-### 6.3. DTO dùng JAXB annotations
+### 6.3. DTO with JAXB Annotations
 
 File `JaxbOrderCreated.java`:
 
@@ -518,7 +518,7 @@ public class JaxbOrderCreated {
     private String orderId;
     private long occurredAtEpochMillis;
 
-    // JAXB cần constructor không tham số có thể truy cập.
+    // JAXB requires an accessible no-arg constructor.
     public JaxbOrderCreated() {
     }
 
@@ -537,9 +537,9 @@ public class JaxbOrderCreated {
 }
 ```
 
-Khác với record trong ví dụ Jackson, DTO JAXB ở đây là class có constructor không tham số và annotation ánh xạ field. Nếu hợp đồng XML có namespace/attribute hoặc schema phức tạp, khai báo thêm annotation tương ứng và kiểm chứng XML sinh ra trên một fixture thực tế.
+Unlike the record in the Jackson example, the JAXB DTO here is a class with a no-arg constructor and field-mapping annotations. If the XML contract involves namespaces, attributes, or complex schemas, add the appropriate annotations and test the emitted XML against a real fixture.
 
-### 6.4. Cấu hình `MarshallingMessageConverter`
+### 6.4. Configuring `MarshallingMessageConverter`
 
 ```java
 package com.example.amqp.xml;
@@ -571,35 +571,35 @@ public class JaxbConverterConfiguration {
 }
 ```
 
-`MarshallingMessageConverter` gọi OXM marshaller khi gửi và OXM unmarshaller khi nhận. **Cấu hình này là lựa chọn thay thế cho converter Jackson ở mục 5**, không phải phần bắt buộc phải đăng ký đồng thời trong cùng ứng dụng thử nghiệm.
+`MarshallingMessageConverter` invokes the OXM marshaller when sending and the OXM unmarshaller when receiving. **This configuration is an alternative to the Jackson converter in section 5**, not something you must register simultaneously in the same demo app.
 
-Nếu bạn dùng converter JAXB này để publish/consume, gắn nó vào `RabbitTemplate.setMessageConverter(...)` và `SimpleRabbitListenerContainerFactory.setMessageConverter(...)` tương tự như ví dụ Jackson, đồng thời chỉnh DTO trong publisher/listener thành `JaxbOrderCreated`. Với ứng dụng có nhiều converter, dùng `@Qualifier` để chọn chính xác bean, và xác định ai chịu trách nhiệm chọn định dạng cho từng queue.
+If you use this JAXB converter for publishing/consuming, wire it onto `RabbitTemplate.setMessageConverter(...)` and `SimpleRabbitListenerContainerFactory.setMessageConverter(...)` just like the Jackson example, and update the publisher/listener DTO to `JaxbOrderCreated`. In applications with multiple converters, use `@Qualifier` to select the exact bean and clearly define who chooses the format per queue.
 
-**Về content type:** Kiểm tra `MessageProperties.contentType` mà converter cụ thể tạo ra và chuẩn hóa metadata XML (thường `application/xml`), encoding và schema version theo hợp đồng của hệ thống. Không mặc định mọi cấu hình OXM sẽ sinh metadata giống hệt converter Jackson tự viết.
+**Regarding content type:** Check the `MessageProperties.contentType` produced by your specific converter and standardize XML metadata (typically `application/xml`), encoding, and schema version per your system's contract. Never assume every OXM setup emits identical metadata to a hand-written Jackson converter.
 
-## 7. Khi nào thật sự cần converter tùy biến?
+## 7. When Do You Truly Need a Custom Converter?
 
-Không phải lúc nào cũng cần viết một converter mới. Hãy xem đầu vào, đầu ra và quy tắc chuyển đổi trước:
+Writing a new converter is not always necessary. Review inputs, outputs, and conversion rules first:
 
-| Yêu cầu | Hướng giải quyết |
+| Requirement | Recommended Solution |
 |---|---|
-| Gửi XML dưới dạng text, consumer tự parse ở tầng ứng dụng | Có thể dùng `SimpleMessageConverter` với `String` hoặc gửi `byte[]` và đặt content type đúng |
-| XML một kiểu DTO cố định | Adapter `XmlMapper` theo kiểu cụ thể, như `OrderCreatedXmlMessageConverter` |
-| XML đã dùng JAXB/XSD trong dự án | `Jaxb2Marshaller` + `MarshallingMessageConverter` |
-| Cần đọc cả XML và JSON trong giai đoạn chuyển đổi hệ thống | Converter hoặc routing layer lựa chọn theo content type và version **được whitelist** |
-| Payload được nén, mã hóa hay bọc envelope nội bộ | Converter chuyên biệt hoặc tầng xử lý rõ thứ tự giải mã/giải nén/deserialize |
-| Muốn metadata correlation/trace tùy biến | Dùng `MessagePostProcessor` hoặc header mapper khi đủ, không cần viết lại toàn bộ converter |
+| Sending XML as text and parsing in the consumer's application layer | Use `SimpleMessageConverter` with `String` or send `byte[]` with an accurate content type |
+| XML for a single fixed DTO type | Strongly typed `XmlMapper` adapter such as `OrderCreatedXmlMessageConverter` |
+| XML already using JAXB/XSD in the project | `Jaxb2Marshaller` + `MarshallingMessageConverter` |
+| Must read both XML and JSON during a system migration | Converter or routing layer dispatching by **allowlisted** content type and version |
+| Payload is compressed, encrypted, or wrapped in an internal envelope | Dedicated converter or processing stage with explicit decrypt/decompress/deserialize ordering |
+| Only adding correlation/tracing metadata | Use `MessagePostProcessor` or header mapper when sufficient; no need to rewrite a converter |
 
-### 7.1. Khi cần chuyển đổi khác nhau theo content type
+### 7.1. When Different Conversions Are Needed per Content Type
 
-Ví dụ hệ thống đang di chuyển từ JSON sang XML. Có hai nhóm message:
+Suppose a system is migrating from JSON to XML. There are two message groups:
 
 ```text
 contentType=application/json, schemaVersion=1 -> JSON parser -> OrderCreatedEvent
 contentType=application/xml,  schemaVersion=2 -> XML parser  -> OrderCreatedEvent
 ```
 
-Một converter tổng hợp có thể chọn converter con:
+A composite converter can delegate to sub-converters:
 
 ```java
 @Override
@@ -616,13 +616,13 @@ public Object fromMessage(Message message) {
 }
 ```
 
-Đây là **đoạn minh họa bên trong class converter tổng hợp**; nó giả định hai biến `jsonConverter` và `xmlConverter` đã được inject và đều là AMQP `MessageConverter`. Cần bổ sung kiểm tra schema version, encoding, size limit và loại payload. Không deserialize theo tên class lấy trực tiếp từ header không tin cậy.
+This is **an illustrative snippet inside a composite converter class**; it assumes `jsonConverter` and `xmlConverter` are injected AMQP `MessageConverter`s. Add checks for schema version, encoding, size limits, and payload type. Never deserialize arbitrary class names taken directly from untrusted headers.
 
-Trong nhiều hệ thống, tách queue hoặc routing key theo phiên bản sự kiện còn **đơn giản và dễ quan sát** hơn một converter xử lý mọi định dạng trên cùng queue.
+In many systems, separating queues or routing keys by event version is **simpler and easier to observe** than handling every format in one converter on a single queue.
 
-### 7.2. Dùng `MessagePostProcessor` khi chỉ muốn thêm metadata
+### 7.2. Using `MessagePostProcessor` When Only Adding Metadata
 
-Nếu đã có converter XML phù hợp và chỉ cần gắn correlation ID hoặc trace:
+When an XML converter already fits and you only need to attach a correlation ID or trace headers:
 
 ```java
 rabbitTemplate.convertAndSend(
@@ -638,75 +638,75 @@ rabbitTemplate.convertAndSend(
         });
 ```
 
-`MessagePostProcessor` nhận **AMQP `Message` đã được converter tạo ra**. Bạn có thể bổ sung header mà không cần tạo một converter mới cho chính thao tác này. Tuy nhiên, nếu thay body bytes, phải đồng thời cập nhật content type, encoding và các thuộc tính liên quan để tránh làm sai hợp đồng dữ liệu.
+`MessagePostProcessor` receives the **AMQP `Message` already created by the converter**. You can add headers without building a new converter for that task. However, if you alter the body bytes, update `contentType`, encoding, and related properties simultaneously so you do not break the data contract.
 
-## 8. Bảo mật và độ bền của XML message
+## 8. Security and Resilience of XML Messages
 
-XML là định dạng biểu diễn dữ liệu, **không phải ranh giới tin cậy**. Khi tiêu thụ XML từ producer khác, converter có thể là nơi đầu tiên tiếp xúc với dữ liệu không hợp lệ hoặc độc hại.
+XML is a data representation format, **not a trust boundary**. When consuming XML from external producers, the converter can be the first component exposed to invalid or malicious payloads.
 
-### 8.1. Phòng tránh XXE và entity expansion
+### 8.1. Preventing XXE and Entity Expansion
 
-Với parser XML hoặc StAX được dùng phía dưới Jackson/JAXB, cần kiểm soát:
+For the underlying XML or StAX parser used by Jackson or JAXB, control:
 
-- **DTD** nếu hệ thống không thực sự cần.
-- **External entity resolution**, tránh đọc file nội bộ hoặc gọi URL ngoài ý muốn.
-- Kích thước body, độ sâu nested elements, số lượng phần tử và tổng độ dài text.
-- Các tính năng polymorphic/deserialization có thể tạo kiểu Java không được phép.
+- **DTDs** if the system does not strictly require them.
+- **External entity resolution**, preventing unintended local file reads or outbound URL calls.
+- Body size, nested element depth, element counts, and total text length.
+- Polymorphic/deserialization features that could instantiate disallowed Java types.
 
-Trong ví dụ OXM phía trên, `Jaxb2Marshaller.setSupportDtd(false)` và `setProcessExternalEntities(false)` thể hiện ý định tắt các cơ chế nguy hiểm. Với Jackson XML, cần cấu hình StAX/XML parser backing `XmlMapper` tương ứng theo phiên bản thư viện và kiểm thử bằng dữ liệu có DTD/external entity. **Không chỉ dựa vào việc body mang `application/xml` để quyết định nó an toàn.**
+In the OXM example above, `Jaxb2Marshaller.setSupportDtd(false)` and `setProcessExternalEntities(false)` express the intent to disable dangerous features. For Jackson XML, configure the underlying StAX/XML parser backing `XmlMapper` according to your library version and test with DTD/external-entity payloads. **Never rely solely on a body claiming `application/xml` as proof that it is safe.**
 
-### 8.2. Kiểm tra schema, version và encoding
+### 8.2. Validating Schema, Version, and Encoding
 
-| Thứ cần kiểm tra | Nếu bỏ qua |
+| What to Check | Risk If Skipped |
 |---|---|
-| `contentType` | Có thể đưa JSON/bytes vào XML parser và gây lỗi không rõ nguyên nhân |
-| `contentEncoding` và XML declaration | Nội dung Unicode có thể bị đọc sai hoặc từ chối |
-| Header phiên bản schema | Producer thay đổi cấu trúc nhưng consumer vẫn dùng DTO cũ |
-| Trường bắt buộc và giới hạn giá trị | Message deserialize thành công nhưng dữ liệu sai nghiệp vụ |
-| Giới hạn kích thước body | Consumer có thể tốn CPU/RAM lớn trên message bất thường |
-| XML namespace, attributes, element ordering | Bên nhận khác có thể không tương thích dù XML đúng cú pháp |
+| `contentType` | JSON or raw bytes could enter the XML parser and cause obscure failures |
+| `contentEncoding` and XML declaration | Unicode content may be misread or rejected |
+| Schema version header | Producer changes structure while consumer still uses the old DTO |
+| Required fields and value bounds | Message deserializes successfully yet carries invalid business data |
+| Body size limits | Consumer may burn excessive CPU/RAM on anomalous payloads |
+| XML namespaces, attributes, element ordering | Different receivers may fail compatibility even on well-formed XML |
 
-Với hợp đồng XML nghiêm ngặt, cân nhắc **XSD validation** trên dữ liệu đầu vào và bộ test fixture versioned. Việc deserialize thành một Java record hoặc class thành công **không chứng minh** payload đáp ứng tất cả ràng buộc nghiệp vụ.
+For strict XML contracts, consider **XSD validation** on incoming payloads plus versioned test fixtures. Successfully deserializing into a Java record or class **does not prove** the payload satisfies all business constraints.
 
-### 8.3. Lỗi conversion ảnh hưởng retry và dead-letter ra sao?
+### 8.3. How Conversion Failures Affect Retries and Dead-Lettering
 
-Giả sử listener nhận một message XML không hợp lệ:
+Suppose a listener receives an invalid XML message:
 
-1. Broker giao message từ queue tới listener container.
-2. Converter ném `MessageConversionException` trong quá trình đọc body.
-3. Phương thức `@RabbitListener` **chưa được gọi** vì không có payload Java hợp lệ.
-4. Listener container/error handler xử lý ngoại lệ theo cấu hình: reject, requeue, retry hoặc dead-letter tùy trường hợp.
+1. The broker delivers the message from the queue to the listener container.
+2. The converter throws `MessageConversionException` while reading the body.
+3. The `@RabbitListener` method **is never invoked** because there is no valid Java payload.
+4. The listener container/error handler handles the exception per configuration: reject, requeue, retry, or dead-letter depending on the setup.
 
 ```mermaid
 flowchart TD
-    Q[("Queue đầu vào")] --> C{"XML conversion"}
-    C -->|"Hợp lệ"| H["@RabbitListener xử lý"]
-    C -->|"Lỗi parse / schema"| E["Container error handling"]
-    E -->|"Requeue theo chính sách"| Q
-    E -->|"Reject không requeue"| DLX{"DLX nếu được cấu hình"}
+    Q[("Inbound queue")] --> C{"XML conversion"}
+    C -->|"Valid"| H["@RabbitListener processes"]
+    C -->|"Parse / schema error"| E["Container error handling"]
+    E -->|"Requeue per policy"| Q
+    E -->|"Reject without requeue"| DLX{"DLX if configured"}
     DLX --> DLQ[("Dead-letter queue")]
 ```
 
-Spring AMQP có các cơ chế phân loại một số lỗi conversion nghiêm trọng là **fatal**, nhưng hành vi cụ thể phụ thuộc phiên bản, listener container, error handler và cấu hình requeue/retry. **Không giả định** một message XML sai sẽ luôn được đưa vào DLQ nếu bạn chưa khai báo DLX, binding và chính sách xử lý lỗi tương ứng.
+Spring AMQP includes mechanisms classifying certain severe conversion errors as **fatal**, yet exact behavior depends on version, listener container, error handler, and requeue/retry settings. **Never assume** a malformed XML message automatically lands in a DLQ if you have not declared the DLX, bindings, and error-handling policy.
 
-Một message liên tục lỗi vì không parse được thường **không tự trở nên hợp lệ** nếu được giao lại y nguyên. Nếu retry vô hạn, hệ thống có thể tạo vòng lặp tiêu tốn tài nguyên. Hãy phân biệt **lỗi tạm thời** (dịch vụ phụ trợ chưa sẵn sàng) với **lỗi dữ liệu vĩnh viễn** (XML malformed/schema không tương thích) để chọn chiến lược xử lý thích hợp.
+A message that consistently fails to parse will usually **keep failing** when redelivered unchanged. With infinite retries, the system enters a resource-draining loop. Separate **transient failures** (downstream service unavailable) from **permanent data errors** (malformed XML/incompatible schema) to choose the right handling strategy.
 
-### 8.4. Conversion không bảo đảm giao nhận
+### 8.4. Conversion Does Not Guarantee Delivery
 
-Converter chỉ quyết định **dạng dữ liệu**, không bảo đảm:
+A converter only governs **data representation**; it does not guarantee:
 
-- Publisher đã được RabbitMQ xác nhận hay chưa (**publisher confirms**).
-- Message có được định tuyến vào queue đích hay không (**returns**, binding, alternate exchange).
-- Message còn nguyên sau sự cố broker hay không (durability, persistence, loại queue).
-- Consumer đã hoàn thành nghiệp vụ hay chưa (**acknowledgement**, idempotency, giao dịch).
+- Whether the broker acknowledged publishing (**publisher confirms**).
+- Whether the message routed into a target queue (**returns**, bindings, alternate exchanges).
+- Whether the message survives broker crashes (durability, persistence, queue type).
+- Whether the consumer completed business processing (**acknowledgements**, idempotency, transactions).
 
-Vì vậy, một hệ thống dùng XML converter chính xác vẫn cần những cơ chế về giao nhận đáng tin cậy và khả năng quan sát như mọi ứng dụng Spring AMQP khác.
+Thus, a system with an accurate XML converter still needs reliable delivery mechanisms and observability just like any other Spring AMQP application.
 
-## 9. Thực hành trên RabbitMQ
+## 9. Hands-On Practice with RabbitMQ
 
-### 9.1. Chuẩn bị broker local
+### 9.1. Preparing a Local Broker
 
-Nếu máy đã có Docker, bạn có thể dùng RabbitMQ Management:
+If Docker is installed, you can run RabbitMQ Management:
 
 ```bash
 docker run -d --name rabbitmq-xml-lab \
@@ -714,9 +714,9 @@ docker run -d --name rabbitmq-xml-lab \
   rabbitmq:4-management
 ```
 
-Cổng `5672` dùng cho AMQP; quản trị qua `http://localhost:15672`. Nếu môi trường đã có broker, chỉ cần dùng broker đó và cấu hình kết nối tương ứng.
+Port `5672` serves AMQP; manage via `http://localhost:15672`. If an environment already provides a broker, reuse it with matching connection settings.
 
-Ví dụ `application.yml` cho Spring Boot chạy trên máy local:
+Sample `application.yml` for local Spring Boot runs:
 
 ```yaml
 spring:
@@ -728,86 +728,86 @@ spring:
     virtual-host: /
 ```
 
-`guest/guest` là tài khoản thử nghiệm local, không phải cấu hình production. Ở môi trường thật, dùng credentials và secret management phù hợp.
+`guest/guest` is a local test credential, not a production configuration. In real environments, use proper credentials and secret management.
 
-### 9.2. Kiểm tra XML converter
+### 9.2. Verifying the XML Converter
 
-1. Bổ sung các file `OrderCreatedEvent`, `OrderCreatedXmlMessageConverter`, `XmlMessagingConfiguration`, `OrderXmlPublisher`, `OrderXmlListener` và `XmlApplication` trong cùng package gốc.
-2. Khởi chạy ứng dụng, kiểm tra queue `demo.order.created.xml` tồn tại và listener kết nối được.
-3. Kiểm tra log `Received XML order: ORD-42`.
-4. Tạm dừng listener nếu muốn quan sát message còn trong queue trên RabbitMQ Management. Có consumer hoạt động, message có thể được nhận và ack ngay.
-5. Thử publish XML sai cú pháp hoặc content type khác trong **môi trường lab riêng**. Quan sát log lỗi conversion và chính sách requeue của listener.
-6. Thử thay `schemaVersion` từ `1` sang `2` trên message; converter minh họa phải từ chối payload không đúng phiên bản.
+1. Place `OrderCreatedEvent`, `OrderCreatedXmlMessageConverter`, `XmlMessagingConfiguration`, `OrderXmlPublisher`, `OrderXmlListener`, and `XmlApplication` in the same root package.
+2. Start the application and verify queue `demo.order.created.xml` exists with an active listener connected.
+3. Confirm the log shows `Received XML order: ORD-42`.
+4. Pause the listener if you want to inspect queued messages in RabbitMQ Management. While an active consumer runs, messages may be delivered and acked immediately.
+5. Publish malformed XML or a mismatched content type in a **dedicated lab environment**. Observe conversion error logs and the listener's requeue policy.
+6. Change `schemaVersion` from `1` to `2` on a message; the sample converter must reject payloads with unsupported versions.
 
-Trong RabbitMQ Management, mục “Get messages” có thể lấy message ra khỏi queue, làm thay đổi trạng thái delivery/ack tùy lựa chọn. Để đánh giá message nguyên vẹn, tốt nhất sử dụng một queue test riêng và ghi nhận thao tác quản trị đã thực hiện.
+In RabbitMQ Management, "Get messages" can consume messages from the queue, altering delivery/ack state depending on the chosen mode. To inspect untouched messages cleanly, use a separate test queue and note any administrative actions performed.
 
-### 9.3. Bảng kiểm chứng đầu vào và kết quả kỳ vọng
+### 9.3. Input Verification Matrix and Expected Outcomes
 
-| Tình huống | Kết quả mong đợi của converter ở mục 5 |
+| Scenario | Expected Outcome of Section 5 Converter |
 |---|---|
-| Object `OrderCreatedEvent("ORD-42", timestamp)` | Serialize thành XML bytes, set `application/xml`, `UTF-8`, `schemaVersion=1` |
-| Message XML hợp lệ với metadata đúng | Deserialize thành `OrderCreatedEvent` |
-| `contentType=application/json` | Từ chối trước khi parse XML |
-| Không có header `schemaVersion` | Từ chối vì không đủ hợp đồng dữ liệu |
-| `schemaVersion=2` | Từ chối vì consumer minh họa chỉ hỗ trợ version `1` |
-| XML sai cú pháp | Ném `MessageConversionException` |
-| XML thiếu `orderId` | Từ chối do `validate(...)` |
-| Producer gửi `String` thay vì `OrderCreatedEvent` | `toMessage(...)` từ chối kiểu không được hỗ trợ |
+| `OrderCreatedEvent("ORD-42", timestamp)` object | Serializes to XML bytes; sets `application/xml`, `UTF-8`, `schemaVersion=1` |
+| Valid XML message with matching metadata | Deserializes to `OrderCreatedEvent` |
+| `contentType=application/json` | Rejected before XML parsing |
+| Missing `schemaVersion` header | Rejected due to incomplete data contract |
+| `schemaVersion=2` | Rejected because sample consumer only supports version `1` |
+| Malformed XML | Throws `MessageConversionException` |
+| XML missing `orderId` | Rejected by `validate(...)` |
+| Producer sends `String` instead of `OrderCreatedEvent` | `toMessage(...)` rejects unsupported type |
 
-Nếu cần tương thích với producer đã tồn tại từ trước không gửi `contentEncoding` hoặc header version, hãy định nghĩa chính sách tương thích có kiểm soát (ví dụ giá trị mặc định trong giai đoạn migration) và kiểm thử fixture. Đừng âm thầm chấp nhận mọi format không rõ nguồn gốc.
+If you must stay backward-compatible with legacy producers omitting `contentEncoding` or version headers, define a controlled compatibility policy (e.g., temporary defaults during migration) and test with fixtures. Never silently accept arbitrary unverified formats.
 
-## 10. Những lỗi thường gặp khi tích hợp XML
+## 10. Common Errors When Integrating XML
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| `ClassCastException` khi listener nhận payload | Publisher/consumer dùng converter khác hoặc DTO kỳ vọng khác thực tế | Gắn đúng converter vào template và listener factory, kiểm tra type mapping |
-| Message là `byte[]`/`String` trong listener dù muốn DTO | Converter mặc định không có quy tắc XML → DTO | Đăng ký XML converter hoặc unmarshaller phù hợp |
-| `MessageConversionException` khi gửi | Converter chỉ hỗ trợ DTO cố định nhưng publisher đưa kiểu khác | Thống nhất hợp đồng message và kiểu Java được phép |
-| Parse XML thất bại vì ký tự tiếng Việt | Body và encoding không đồng nhất | Chuẩn hóa UTF-8 và đối chiếu `contentEncoding`/XML declaration |
-| JAXB ném lỗi không tìm được context/root | Thiếu `@XmlRootElement`, sai mapping hoặc chưa khai báo class JAXB | Kiểm tra annotations và `setClassesToBeBound(...)` |
-| `ClassNotFoundException` hoặc lỗi JAXB runtime | Thiếu implementation JAXB hoặc trộn `javax`/`jakarta` sai major version | Đồng bộ Spring Boot/Spring OXM/JAXB và dependency runtime |
-| Handler chưa chạy dù broker đã giao message | Conversion lỗi trước khi gọi `@RabbitListener` | Kiểm tra container error handler và log converter |
-| Message bị giao lại liên tục | Requeue/retry lỗi XML vĩnh viễn | Phân loại fatal lỗi dữ liệu, giới hạn retry và cấu hình DLQ |
-| Đổi Jackson version rồi phát sinh lỗi API | Tự ép dependency khác bộ BOM | Xem dependency tree và version được Spring Boot hỗ trợ |
-| XML được parse nhưng thiếu dữ liệu nghiệp vụ | Converter chưa validate field hoặc contract thay đổi | Validate DTO, schema version và XSD nếu cần |
-| Dùng XML serializer nhưng message không đến queue | Sai exchange/routing key/binding | Kiểm tra topology; converter không quyết định routing |
-| Nhận header `__TypeId__` rồi deserialize arbitrary class | Tin type metadata không được kiểm soát | Chỉ cho phép class cụ thể/whitelist và tránh polymorphic unsafe |
+| `ClassCastException` when listener receives payload | Publisher and consumer use different converters, or expected DTO mismatches reality | Wire the right converter on template and listener factory; inspect type mapping |
+| Listener receives `byte[]`/`String` instead of DTO | Default converter has no XML → DTO rule | Register an appropriate XML converter or unmarshaller |
+| `MessageConversionException` on send | Converter supports only a fixed DTO while publisher passed another type | Align message contract and permitted Java types |
+| XML parsing fails on Vietnamese characters | Body and encoding mismatch | Standardize UTF-8 and align `contentEncoding`/XML declaration |
+| JAXB fails unable to locate context/root | Missing `@XmlRootElement`, wrong mapping, or class not bound | Check annotations and `setClassesToBeBound(...)` |
+| `ClassNotFoundException` or JAXB runtime error | Missing JAXB runtime or mixing `javax`/`jakarta` across major versions | Align Spring Boot/Spring OXM/JAXB and runtime dependencies |
+| Handler never runs even though broker delivered message | Conversion fails before invoking `@RabbitListener` | Inspect container error handler and converter logs |
+| Message redelivered continuously | Requeuing/retrying permanent XML errors | Classify fatal data errors, bound retries, and configure DLQ |
+| Switching Jackson version causes API errors | Manually overriding dependencies outside the BOM | Inspect dependency tree and Spring Boot–supported versions |
+| XML parses yet lacks business data | Converter skipped field validation or contract drifted | Validate DTO, `schemaVersion`, and XSD if needed |
+| Using XML serializer yet messages never reach queue | Wrong exchange/routing key/binding | Check topology; converters do not govern routing |
+| `__TypeId__` header causes deserialization of arbitrary classes | Blindly trusting uncontrolled type metadata | Allow only explicit classes/allowlist and avoid unsafe polymorphism |
 
-## 11. Bài tập tự kiểm tra
+## 11. Self-Check Exercises
 
-### Câu 1. Thêm Jackson XML dependency đã đủ để `RabbitTemplate` tự gửi XML chưa?
+### Question 1. Is adding the Jackson XML dependency enough for `RabbitTemplate` to send XML automatically?
 
-**Đáp án:** Chưa. `XmlMapper` là API Jackson XML; `RabbitTemplate` cần một **AMQP `MessageConverter`** phù hợp được cấu hình rõ, chẳng hạn adapter tùy biến dùng `XmlMapper`.
+**Answer:** No. `XmlMapper` is a Jackson XML API; `RabbitTemplate` requires an explicitly configured **AMQP `MessageConverter`**, such as a custom adapter wrapping `XmlMapper`.
 
-### Câu 2. `contentType=application/xml` có đảm bảo body là XML hợp lệ không?
+### Question 2. Does `contentType=application/xml` guarantee the body is valid XML?
 
-**Đáp án:** Không. Đó là metadata do publisher/adapter đặt. Consumer phải parse, validate schema/version và xử lý dữ liệu không tin cậy.
+**Answer:** No. It is metadata set by the publisher or adapter. The consumer must parse, validate schema/version, and protect against untrusted payloads.
 
-### Câu 3. `MarshallingMessageConverter` dùng gì để đọc object từ XML?
+### Question 3. What does `MarshallingMessageConverter` use to read objects from XML?
 
-**Đáp án:** Nó sử dụng một **Spring OXM `Unmarshaller`**, ví dụ `Jaxb2Marshaller` đã biết những JAXB class được bind. Nó không có cơ chế chung tự nhận mọi kiểu DTO bất kỳ.
+**Answer:** It uses a **Spring OXM `Unmarshaller`**, such as a `Jaxb2Marshaller` aware of bound JAXB classes. It has no generic mechanism to auto-detect arbitrary DTOs.
 
-### Câu 4. Publisher gửi XML nhưng listener dùng converter JSON. Có thể sửa bằng đổi exchange không?
+### Question 4. A publisher sends XML while the listener uses a JSON converter. Can changing the exchange fix this?
 
-**Đáp án:** Không. Exchange và binding giải quyết định tuyến. Publisher/consumer phải thống nhất **dạng dữ liệu** và converter.
+**Answer:** No. Exchanges and bindings handle routing. Publisher and consumer must agree on **data format** and converters.
 
-### Câu 5. XML deserialize thất bại, handler `@RabbitListener` chưa chạy. Có nên retry vô hạn không?
+### Question 5. XML deserialization fails before `@RabbitListener` runs. Should you retry infinitely?
 
-**Đáp án:** Thường không. XML sai cú pháp hoặc sai schema là lỗi dữ liệu có thể lặp lại mãi. Nên phân loại lỗi, giới hạn retry, cấu hình reject/dead-letter và quan sát nguyên nhân.
+**Answer:** Usually no. Syntax-invalid XML or schema mismatches are permanent data errors that keep failing endlessly. Classify errors, bound retries, configure reject/dead-lettering, and inspect root causes.
 
-### Câu 6. Muốn thêm `correlationId` vào message XML, có nhất thiết viết converter mới không?
+### Question 6. To add `correlationId` to an XML message, must you write a brand-new converter?
 
-**Đáp án:** Không. Nếu XML converter đã đáp ứng chuyển đổi body, có thể dùng `MessagePostProcessor` sau conversion để thêm `MessageProperties.correlationId` mà không cần thay đổi cơ chế serialize.
+**Answer:** No. When the XML converter already handles the body properly, use a `MessagePostProcessor` after conversion to set `MessageProperties.correlationId` without altering serialization logic.
 
-### Câu 7. Có thể dùng một XML message từ RabbitMQ để chọn tên class Java từ header bất kỳ không?
+### Question 7. Should an XML message from RabbitMQ choose an arbitrary Java class name from a header?
 
-**Đáp án:** Không nên. Header là dữ liệu có thể bị producer bên ngoài kiểm soát. Chỉ deserialize sang tập kiểu được phép và kiểm soát schema, tránh dùng thông tin class tùy ý làm quyền thực thi deserialization.
+**Answer:** No. Headers can be controlled by external producers. Only deserialize into allowed target types with schema controls, never letting arbitrary class names dictate deserialization.
 
-## Ghi nhớ
+## Takeaways
 
-- RabbitMQ vận chuyển **`byte[]`**; `MessageConverter` của Spring AMQP chuyển **Java object ↔ AMQP Message**.
-- **Jackson `XmlMapper`** đọc/ghi XML; để gắn vào `RabbitTemplate.convertAndSend(...)` và `@RabbitListener`, cần AMQP converter hoặc bridge phù hợp.
-- **Spring OXM `Marshaller`/`Unmarshaller`** kết hợp với **`MarshallingMessageConverter`** là lựa chọn thuận tiện khi hệ thống đã dùng JAXB/XML contract.
-- Converter tùy biến hữu ích khi cần kiểm soát **kiểu payload**, **content type**, **UTF-8**, **schema version**, validation và xử lý nhiều định dạng. Không mở deserialize arbitrary class dựa trên header không tin cậy.
-- Cùng một hợp đồng dữ liệu phải được áp dụng ở **publisher và consumer**; định tuyến exchange/queue/binding không tự sửa định dạng dữ liệu.
-- XML conversion cần đi cùng bảo vệ parser, kiểm soát lỗi, publisher confirms, consumer acknowledgements, retry, dead-letter, giao dịch và giám sát để xây xử lý bất đồng bộ đáng tin cậy.
+- RabbitMQ transports **`byte[]`**; Spring AMQP's `MessageConverter` converts **Java objects ↔ AMQP `Message`**.
+- **Jackson `XmlMapper`** reads/writes XML; to integrate with `RabbitTemplate.convertAndSend(...)` and `@RabbitListener`, build a matching AMQP converter or bridge.
+- **Spring OXM `Marshaller`/`Unmarshaller`** paired with **`MarshallingMessageConverter`** is convenient when systems already rely on JAXB/XML contracts.
+- Custom converters shine when enforcing strict **payload types**, **content types**, **UTF-8**, **schema versions**, validation, and multi-format dispatch. Never open arbitrary class deserialization from untrusted headers.
+- Both **publisher and consumer** must share the same data contract; exchange/queue/binding routing cannot fix format mismatches.
+- XML conversion must be paired with parser hardening, error controls, publisher confirms, consumer acknowledgements, retries, dead-lettering, transactions, and monitoring to build reliable asynchronous processing.

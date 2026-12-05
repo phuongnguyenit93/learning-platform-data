@@ -1,74 +1,74 @@
-# Tránh điều phối ẩn
+# Avoiding Hidden Orchestration
 
-## 1. Điều phối ẩn xuất hiện như thế nào?
+## 1. How does hidden orchestration emerge?
 
-Trong **Spring Modulith**, application events giúp các module giao tiếp mà không cần gọi trực tiếp implementation của nhau. Module `orders` có thể phát `OrderPlaced`; module `notifications`, `inventory` và `reporting` đăng ký listener để phản ứng. Cách này đặc biệt hữu ích với các **tác vụ phụ độc lập** như gửi email hoặc cập nhật báo cáo sau commit.
+In **Spring Modulith**, application events help modules communicate without directly calling each other's implementations. The `orders` module can publish `OrderPlaced`; `notifications`, `inventory`, and `reporting` register listeners to react. This works especially well for **independent secondary tasks** such as sending emails or updating reports after commit.
 
-Tuy nhiên, việc chuyển mọi bước nghiệp vụ thành listener **không tự động làm kiến trúc tốt hơn**. Khi một quy trình chỉ hoàn tất nếu các handler thực thi **theo một thứ tự nhất định**, phụ thuộc vào **trạng thái do handler khác tạo** hoặc cần **quyết định bước kế tiếp sau thất bại**, nhưng những quy tắc đó nằm rải rác trong các listener, hệ thống đang có **điều phối ẩn (hidden orchestration)**.
+However, turning every business step into a listener **does not automatically produce a better architecture**. When a workflow completes only if handlers execute **in a specific order**, depend on **state produced by another handler**, or need **decisions about the next step after failures**, yet those rules live scattered across listeners, the system suffers from **hidden orchestration**.
 
-Ví dụ một quy trình checkout được viết theo chuỗi sau:
+Consider a checkout workflow written as the following chain:
 
 ~~~mermaid
 flowchart LR
-    O["orders<br/>OrderPlaced"] --> I["inventory listener<br/>Giữ hàng"]
+    O["orders<br/>OrderPlaced"] --> I["inventory listener<br/>Reserve stock"]
     I --> IR(["StockReserved"])
-    IR --> P["payments listener<br/>Thu tiền"]
+    IR --> P["payments listener<br/>Capture payment"]
     P --> PC(["PaymentCaptured"])
-    PC --> S["shipping listener<br/>Tạo vận đơn"]
+    PC --> S["shipping listener<br/>Create shipment"]
 ~~~
 
-Sơ đồ có vẻ đơn giản, nhưng người đọc phải lần theo nhiều module mới biết **“đơn được giao khi nào?”** và **“nếu đã giữ hàng nhưng thu tiền thất bại thì ai giải phóng tồn kho?”**. Không có nơi nào mô tả toàn bộ quy tắc điều phối và trạng thái của quy trình.
+The diagram looks simple, yet a reader must trace multiple modules just to answer **"when does the order ship?"** and **"if stock was reserved but payment capture failed, who releases the inventory?"** Nowhere are the coordination rules and workflow state explicitly described.
 
-**Tránh điều phối ẩn** không có nghĩa là cấm chuỗi event. Ý nghĩa là: khi các bước có **điều kiện tiên quyết, trạng thái chờ, rẽ nhánh, retry, timeout hoặc bù trừ**, phải làm rõ **module nào sở hữu quy trình**, **trạng thái nào đang tồn tại**, và **ai quyết định bước tiếp theo**.
+**Avoiding hidden orchestration** does not mean banning event chains. It means that whenever steps involve **preconditions, waiting states, branching, retries, timeouts, or compensation**, you must make explicit **which module owns the workflow**, **what states exist**, and **who decides the next step**.
 
-Trong học phần `SPRING_MODULITH_APPLICATION_EVENTS`, vấn đề này gắn trực tiếp với publisher/listener, ranh giới nghiệp vụ, xử lý sau commit, Event Publication Registry và khả năng quan sát giao sự kiện. Bài học sẽ giúp bạn thiết kế các handler dễ kiểm tra mà không biến application events thành một “workflow engine vô hình”.
+In `SPRING_MODULITH_APPLICATION_EVENTS`, this topic connects directly to publishers/listeners, business boundaries, post-commit processing, the Event Publication Registry, and event delivery observability. This lesson will help you design testable handlers without turning application events into an "invisible workflow engine."
 
-## 2. Nhận diện điều phối ẩn từ mã nguồn
+## 2. Recognizing hidden orchestration in source code
 
-Điều phối ẩn thường xuất hiện khi **mối quan hệ về thời gian và thứ tự** không được thể hiện trong một hợp đồng hoặc mô hình trạng thái rõ ràng.
+Hidden orchestration usually appears when **timing and ordering relationships** are not expressed in an explicit contract or state model.
 
-Những dấu hiệu điển hình:
+Typical symptoms:
 
-1. **Một listener ngầm chờ kết quả của listener khác.** Ví dụ handler gửi email đọc bảng điểm và mặc định listener cộng điểm đã chạy trước.
-2. **Thêm `@Order` để “bảo đảm” chuỗi nghiệp vụ.** Thứ tự callback không thể thay cho trạng thái đã commit, đặc biệt với listener async.
-3. **Event mang tên command** như `ChargePaymentNow` nhưng được phát như một sự thật nghiệp vụ, khiến không rõ ai chịu trách nhiệm quyết định và phản hồi kết quả.
-4. **Không biết toàn bộ trạng thái quy trình ở đâu.** Handler nào cũng có một cờ riêng nhưng không có bản ghi cho biết checkout đang đợi giữ hàng, đợi thanh toán hay đang cần xử lý lỗi.
-5. **Retry một listener có thể kích hoạt lại cả chuỗi**, gây gửi email/cộng điểm/trừ tồn kho nhiều lần.
-6. **Không ai xử lý khi một bước thất bại vĩnh viễn.** Publication được phát lại vô hạn mà không có quy tắc bù trừ hoặc chuyển sang xử lý thủ công.
-7. **Khó viết test end-to-end.** Test chỉ thành công nếu các listener tình cờ thực thi theo một thứ tự cụ thể hoặc được ép bằng sleep.
-8. **Module sửa dữ liệu của module khác** để “báo hiệu đã xong”, làm mất quyền sở hữu dữ liệu.
+1. **One listener implicitly waits for another listener's output.** For instance, an email handler reads a points table and assumes the points-awarding listener ran first.
+2. **Adding `@Order` to "guarantee" a business chain.** Callback order cannot substitute for committed state, especially with async listeners.
+3. **Command-named events** like `ChargePaymentNow` emitted as if they were business facts, obscuring who is responsible for deciding and reporting outcomes.
+4. **No single place showing overall workflow state.** Each handler holds its own flag, yet no record shows whether checkout is awaiting inventory, awaiting payment, or requiring error handling.
+5. **Retrying one listener can retrigger the entire chain**, sending duplicate emails, awarding duplicate points, or deducting stock twice.
+6. **Nobody handles permanent step failures.** Publications replay endlessly with no compensation rule or escalation to manual review.
+7. **End-to-end tests are brittle.** Tests pass only when listeners happen to run in a specific order or are forced with sleeps.
+8. **One module mutates another module's data** to "signal completion," breaking data ownership.
 
-Một anti-pattern thường thấy:
+A common anti-pattern:
 
 ~~~java
-// Minh họa cách KHÔNG nên phụ thuộc vào kết quả của handler khác.
+// Illustrates how NOT to depend on another handler's outcome.
 @ApplicationModuleListener
 void on(OrderPlaced event) {
-    // Giả định: listener giữ hàng đã chạy và commit trước.
+    // Assumption: the inventory listener already ran and committed first.
     if (inventoryRepository.existsByOrderId(event.orderId())) {
         paymentGateway.capture(event.orderId());
     }
 }
 ~~~
 
-Đoạn mã sai về **mô hình điều phối** chứ không nhất thiết sai cú pháp: listener không có hợp đồng nào đảm bảo listener giữ hàng đã hoàn tất trước, và `inventoryRepository` còn là chi tiết lưu trữ của module khác. Khi listener xử lý sau commit và bất đồng bộ, thứ tự hoàn tất có thể khác giữa các lần chạy.
+This snippet is flawed in its **coordination model**, not necessarily its syntax: the listener has no contract ensuring the inventory listener finished earlier, and `inventoryRepository` is another module's persistence detail. When listeners run post-commit and asynchronously, completion order can vary across runs.
 
-Giải pháp không phải là thêm một khoảng chờ tùy ý. Cần phát biểu rõ **“chỉ khi có `StockReserved` hợp lệ của checkout này, mới được chuyển sang bước yêu cầu thanh toán”** và xác định nơi lưu quyết định chuyển bước.
+The fix is not adding an arbitrary delay. State explicitly **"only when a valid `StockReserved` for this checkout exists may we advance to requesting payment"** and decide where that transition decision is persisted.
 
-## 3. Phân biệt choreography và orchestration
+## 3. Distinguishing choreography and orchestration
 
-Hai cách phối hợp thường gặp có mục tiêu khác nhau:
+Two common coordination styles have different goals:
 
-| Thuộc tính | Choreography bằng events | Orchestration tường minh |
+| Property | Event choreography | Explicit orchestration |
 | --- | --- | --- |
-| Ai quyết định bước tiếp theo? | Mỗi module tự phản ứng với sự thật đã xảy ra | Một thành phần sở hữu quy trình quyết định chuyển trạng thái và gửi yêu cầu |
-| Phù hợp với | Các tác động phụ tương đối độc lập | Quy trình nhiều bước có thứ tự, rẽ nhánh, deadline, bù trừ |
-| Nguồn trạng thái tiến độ | Phân tán ở consumer | Có bản ghi tiến độ do process manager/coordinator sở hữu |
-| Mức phụ thuộc trực tiếp | Producer ít biết consumer | Coordinator phụ thuộc các API công khai cần điều phối |
-| Rủi ro chính | Luồng nghiệp vụ bị ẩn trong mạng lưới handler | Coordinator có thể phình to nếu nhận quá nhiều trách nhiệm |
-| Khả năng quan sát | Ghép log, event, registry, projection | Có thêm trạng thái quy trình làm đầu mối tra cứu |
+| Who decides the next step? | Each module reacts autonomously to facts that occurred | One workflow-owning component decides state transitions and sends requests |
+| Best suited for | Relatively independent side effects | Multi-step processes with ordering, branching, deadlines, and compensation |
+| Source of progress state | Distributed across consumers | Explicit progress record owned by a process manager/coordinator |
+| Direct coupling | Producer knows little about consumers | Coordinator depends on the public APIs it coordinates |
+| Primary risk | Business flow gets hidden in a web of handlers | Coordinator can bloat if it absorbs too many responsibilities |
+| Observability | Correlate logs, events, registry, and projections | Dedicated workflow state acts as the central lookup point |
 
-Ví dụ **choreography phù hợp**:
+Example of **appropriate choreography**:
 
 ~~~mermaid
 flowchart LR
@@ -77,42 +77,42 @@ flowchart LR
     C --> R["reporting"]
 ~~~
 
-Ba consumer thực hiện công việc sau xác nhận đơn; thành công của reporting không phải điều kiện để gửi email. Chúng có thể hoàn thành theo thứ tự bất kỳ, retry riêng và sở hữu dữ liệu riêng.
+All three consumers perform work after order confirmation; reporting's success is not a prerequisite for sending the email. They can complete in any order, retry independently, and own their own data.
 
-Ví dụ **cần điều phối tường minh**:
+Example **needing explicit orchestration**:
 
 ~~~mermaid
 flowchart TB
-    W["CheckoutProcessCoordinator<br/>Sở hữu trạng thái quy trình"]
+    W["CheckoutProcessCoordinator<br/>Owns process state"]
     W -->|"reserve stock"| I["inventory API"]
     I -->|"StockReserved / StockRejected"| W
-    W -->|"capture payment khi đã giữ hàng"| P["payments API"]
+    W -->|"capture payment once stock reserved"| P["payments API"]
     P -->|"PaymentCaptured / PaymentFailed"| W
     W -->|"CheckoutCompleted"| N["notifications / shipping"]
 ~~~
 
-**Orchestration không bắt buộc đồng bộ.** Coordinator có thể nhận event sau commit, cập nhật trạng thái và phát ra *ý định thực hiện command* bền vững để một dispatcher gửi lệnh. Điểm khác biệt là **quy tắc chuyển bước được mô hình hóa rõ**, không bị phân tán trong các handler tự động gọi nhau.
+**Orchestration does not have to be synchronous.** A coordinator can receive post-commit events, update state, and emit a durable *command intent* for a dispatcher to send. The difference is that **transition rules are modeled explicitly**, rather than scattered across handlers calling one another implicitly.
 
-Không nên áp orchestration cho mọi hành vi nhỏ. Nếu một event chỉ kích hoạt việc cập nhật read model và gửi thông báo độc lập, fan-out bằng listener là đơn giản và phù hợp hơn.
+Do not apply orchestration to every minor behavior. If an event merely triggers updating a read model and sending an independent notification, listener fan-out is simpler and better suited.
 
-## 4. Vì sao Spring events không bảo đảm thứ tự quy trình?
+## 4. Why Spring events do not guarantee workflow order
 
-Cần hiểu đúng các loại listener:
+Understand listener types accurately:
 
-| Cơ chế | Thời điểm thông thường | Có tự đảm bảo thứ tự hoàn tất giữa các consumer? |
+| Mechanism | Typical timing | Automatically guarantees completion order across consumers? |
 | --- | --- | --- |
-| `@EventListener` | Đồng bộ lúc `publishEvent(...)` với cấu hình mặc định | `@Order` có thể ảnh hưởng thứ tự gọi listener đồng bộ, không phải quy tắc workflow |
-| `@TransactionalEventListener` | Mặc định `AFTER_COMMIT` | Không tự bật async; callback sau commit không phải cam kết trạng thái consumer đã ghi bền |
-| `@ApplicationModuleListener` | Sau commit, async, transaction riêng (`REQUIRES_NEW`) | **Không**; các consumer có thể hoàn tất khác thứ tự |
+| `@EventListener` | Synchronous at `publishEvent(...)` under default config | `@Order` can affect synchronous listener call order, not workflow rules |
+| `@TransactionalEventListener` | Defaults to `AFTER_COMMIT` | Not automatically async; post-commit callback is not a guarantee of durable consumer writes |
+| `@ApplicationModuleListener` | Post-commit, async, separate transaction (`REQUIRES_NEW`) | **No**; consumers can finish out of order |
 
-Những hệ quả quan trọng:
+Important consequences:
 
-- Khi `orders` publish trong transaction chưa commit, `@EventListener` đồng bộ có thể chạy **trước commit** và ném lỗi làm rollback nguồn.
-- `@TransactionalEventListener(AFTER_COMMIT)` chỉ được thực thi theo pha sau commit khi có transaction phù hợp; publish ngoài transaction thì listener mặc định bị bỏ qua, trừ cấu hình `fallbackExecution`.
-- `@ApplicationModuleListener` của Spring Modulith phù hợp với tác vụ phản ứng sau commit; cần cấu hình async/executor phù hợp trong ứng dụng. Việc xử lý ở transaction riêng giúp consumer độc lập hơn nhưng làm thứ tự hoàn tất khó dự đoán.
-- Một consumer hoàn tất không có nghĩa những consumer khác đã hoàn tất. Một lần gọi `publishEvent(...)` không phải “barrier” chờ toàn bộ listener.
+- When `orders` publishes inside an uncommitted transaction, a synchronous `@EventListener` can run **before commit** and throw an error rolling back the source.
+- `@TransactionalEventListener(AFTER_COMMIT)` runs in the post-commit phase only when an appropriate transaction exists; publishing outside a transaction skips the listener by default unless `fallbackExecution` is set.
+- Spring Modulith's `@ApplicationModuleListener` suits post-commit reactive tasks; appropriate async/executor configuration is needed in the application. Running in separate transactions gives consumers greater independence but makes completion order unpredictable.
+- One consumer finishing does not mean other consumers finished. Calling `publishEvent(...)` is not a barrier waiting for every listener.
 
-Ví dụ không nên làm:
+What NOT to do:
 
 ~~~java
 @Order(1)
@@ -124,34 +124,34 @@ void reserveStock(OrderPlaced event) {
 @Order(2)
 @ApplicationModuleListener
 void chargePayment(OrderPlaced event) {
-    // KHÔNG được mặc định reserveStock đã commit.
+    // MUST NOT assume reserveStock already committed.
 }
 ~~~
 
-Với xử lý async, dù listener được chọn theo một thứ tự đăng ký nào đó, executor và các transaction độc lập có thể khiến `chargePayment` bắt đầu hoặc hoàn tất trước `reserveStock`. Và `@Order` cũng không biến sự kiện `OrderPlaced` thành xác nhận giữ hàng.
+With async execution, even if listeners are selected in some registration order, executors and independent transactions can allow `chargePayment` to start or finish before `reserveStock`. Nor does `@Order` turn `OrderPlaced` into confirmation that stock was reserved.
 
-Nếu cần điều kiện “đã giữ hàng”, hãy chờ **sự thật `StockReserved`**, hoặc cho một coordinator chủ động gọi API đồng bộ và kiểm tra kết quả nếu yêu cầu tính nhất quán tức thời.
+If you need the precondition "stock has been reserved," wait for the **`StockReserved` fact**, or have a coordinator actively invoke a synchronous API and inspect the result when immediate consistency is required.
 
-## 5. Xác định owner của quy trình trước khi viết handler
+## 5. Identify the workflow owner before writing handlers
 
-Một quy trình đi qua nhiều module thường có hai nhóm trách nhiệm:
+A workflow spanning multiple modules typically has two groups of responsibilities:
 
-- **Domain owner:** mỗi module quản lý dữ liệu và bất biến của chính nó. `inventory` quản lý reservation; `payments` quản lý giao dịch thu tiền; `orders` quản lý đơn.
-- **Process owner:** một module, ví dụ `checkout`, quản lý tiến độ toàn bộ checkout, điều kiện chuyển bước, timeout và chính sách xử lý thất bại.
+- **Domain owners:** each module manages its own data and invariants. `inventory` manages reservations; `payments` manages payment captures; `orders` manages orders.
+- **Process owner:** one module—for example, `checkout`—manages overall checkout progress, step transitions, timeouts, and failure policies.
 
-Hai trách nhiệm này **không nhất thiết nằm chung module**. `checkout` không cần đọc/ghi bảng `payments.transactions` và không có quyền tự “đánh dấu thanh toán thành công”. Nó chỉ ghi nhận rằng **đã nhận một `PaymentCaptured` hợp lệ**, rồi chuyển trạng thái workflow của mình.
+These two responsibilities **do not have to live in the same module**. `checkout` does not need to read/write `payments.transactions` and has no authority to unilaterally "mark payment succeeded." It simply records that **it received a valid `PaymentCaptured`** and transitions its workflow state.
 
-Ví dụ trạng thái quy trình:
+Example workflow states:
 
-| Trạng thái checkout | Ý nghĩa | Tín hiệu/hành động kế tiếp |
+| Checkout state | Meaning | Next signal/action |
 | --- | --- | --- |
-| `WAITING_FOR_STOCK` | Đã yêu cầu giữ hàng, chưa có kết quả | Đợi `StockReserved` hoặc `StockReservationRejected` |
-| `WAITING_FOR_PAYMENT` | Hàng đã giữ, yêu cầu thanh toán đã được lên lịch/gửi | Đợi `PaymentCaptured` hoặc `PaymentFailed` |
-| `COMPLETED` | Điều kiện checkout thành công đã đủ | Phát `CheckoutCompleted` |
-| `COMPENSATION_REQUIRED` | Bước sau thất bại, có tài nguyên cần trả lại | Lên lịch release inventory/hoàn tiền nếu nghiệp vụ yêu cầu |
-| `FAILED` | Quy trình kết thúc thất bại | Phát `CheckoutFailed` và thông báo phù hợp |
+| `WAITING_FOR_STOCK` | Stock reservation requested; no result yet | Await `StockReserved` or `StockReservationRejected` |
+| `WAITING_FOR_PAYMENT` | Stock reserved; payment capture scheduled/sent | Await `PaymentCaptured` or `PaymentFailed` |
+| `COMPLETED` | Checkout success conditions satisfied | Publish `CheckoutCompleted` |
+| `COMPENSATION_REQUIRED` | Later step failed; held resources need releasing | Schedule inventory release/refund per business rules |
+| `FAILED` | Workflow ended in failure | Publish `CheckoutFailed` and notify appropriately |
 
-Đây là mô hình minh họa: ứng dụng thật có thể thêm `TIMED_OUT`, `CANCELLING`, `MANUAL_REVIEW` hoặc các trạng thái kiểm soát giao lệnh. Quan trọng là **có nguồn sự thật của tiến độ**, không suy đoán từ việc handler nào vừa log thành công.
+This is an illustrative model: real applications may add `TIMED_OUT`, `CANCELLING`, `MANUAL_REVIEW`, or command-dispatch tracking states. The key is having a **single source of truth for progress**, rather than guessing from whichever handler happened to log success.
 
 ~~~mermaid
 stateDiagram-v2
@@ -165,48 +165,48 @@ stateDiagram-v2
     FAILED --> [*]
 ~~~
 
-Với sơ đồ này, người vận hành có thể tra một `checkoutId` và biết bước nào chưa hoàn tất. Listener chỉ chuyển tiếp tín hiệu vào coordinator; **coordinator** quyết định chuyển trạng thái và phát hành command ý định bước tiếp theo.
+With this state machine, operators can look up a `checkoutId` and see which step is incomplete. Listeners merely forward signals to the coordinator; **the coordinator** decides state transitions and issues next-step command intents.
 
-## 6. Command, event và kết quả không được trộn lẫn
+## 6. Commands, events, and outcomes must not be conflated
 
-Với quy trình có điều phối, phân biệt rõ:
+In an orchestrated process, distinguish clearly:
 
-| Loại thông điệp | Ví dụ | Ý nghĩa | Ai sở hữu |
+| Message type | Example | Meaning | Owner |
 | --- | --- | --- | --- |
-| Command | `ReserveStock(checkoutId, items)` | Yêu cầu inventory thực hiện giữ hàng | Coordinator gửi qua API công khai của inventory |
-| Result event | `StockReserved(checkoutId, reservationId)` | Hàng **đã được giữ** | Inventory phát sau thay đổi trạng thái |
-| Failure event | `StockReservationRejected(checkoutId, reason)` | Yêu cầu giữ hàng bị từ chối | Inventory phát theo hợp đồng |
-| Command | `CapturePayment(checkoutId, paymentKey)` | Yêu cầu payments thu tiền idempotent | Coordinator gửi qua API công khai của payments |
-| Result event | `PaymentCaptured(checkoutId, paymentId)` | Thu tiền đã thành công | Payments phát sau cập nhật hợp lệ |
-| Workflow result event | `CheckoutCompleted(checkoutId, orderId)` | Quy trình checkout hoàn tất | Checkout phát |
+| Command | `ReserveStock(checkoutId, items)` | Instructs inventory to reserve stock | Coordinator calls via inventory's public API |
+| Result event | `StockReserved(checkoutId, reservationId)` | Stock **has been reserved** | Inventory emits after state change |
+| Failure event | `StockReservationRejected(checkoutId, reason)` | Reservation request rejected | Inventory emits per contract |
+| Command | `CapturePayment(checkoutId, paymentKey)` | Instructs payments to capture payment idempotently | Coordinator calls via payments' public API |
+| Result event | `PaymentCaptured(checkoutId, paymentId)` | Payment capture succeeded | Payments emits after valid update |
+| Workflow result event | `CheckoutCompleted(checkoutId, orderId)` | Checkout workflow completed | Checkout emits |
 
-Đặt tên một event `PaymentCaptureRequested` rồi để listener tự thực thi có thể chấp nhận trong hệ thống dùng **internal command message bus** được thiết kế tường minh. Nhưng nếu tất cả thông điệp đều được gọi chung là domain event, rất dễ nhầm **một lời yêu cầu** với **một sự thật đã hoàn tất**.
+Naming an event `PaymentCaptureRequested` and letting a listener execute it can be acceptable in systems with an explicitly designed **internal command message bus**. However, if every message is lumped together as a domain event, it becomes very easy to confuse **a request** with **a completed fact**.
 
-Trong bài này, các **command** được biểu diễn bằng API công khai hoặc command outbox nội bộ do coordinator quản lý; còn các **event** mang kết quả đã được module sở hữu xác nhận.
+In this lesson, **commands** are represented by public APIs or an internal command outbox managed by the coordinator, while **events** carry outcomes confirmed by their owning modules.
 
-## 7. Ví dụ cấu trúc Spring Modulith với coordinator tường minh
+## 7. Example Spring Modulith structure with an explicit coordinator
 
-Các package module sau nằm trực tiếp dưới package gốc `com.example.shop`:
+The following module packages sit directly under the root package `com.example.shop`:
 
 ~~~text
 com.example.shop
 ├── ShopApplication.java
 ├── checkout/
-│   ├── CheckoutCompleted.java       # Event workflow công khai
+│   ├── CheckoutCompleted.java       # Public workflow event
 │   └── internal/
-│       ├── CheckoutProcess.java     # Tiến độ và quy tắc chuyển bước
+│       ├── CheckoutProcess.java     # Progress and transition rules
 │       ├── CheckoutProcessRepository.java
-│       ├── CheckoutCoordinator.java # Quyết định bước kế tiếp
+│       ├── CheckoutCoordinator.java # Decides the next step
 │       ├── CheckoutEventHandlers.java
-│       └── CommandOutbox.java       # Ý định gọi API bền vững
+│       └── CommandOutbox.java       # Durable API call intent
 ├── inventory/
-│   ├── InventoryOperations.java     # API command công khai
-│   ├── StockReserved.java           # Event kết quả công khai
+│   ├── InventoryOperations.java     # Public command API
+│   ├── StockReserved.java           # Public outcome event
 │   └── internal/
 │       └── InventoryReservationService.java
 ├── payments/
-│   ├── PaymentOperations.java       # API command công khai
-│   ├── PaymentCaptured.java         # Event kết quả công khai
+│   ├── PaymentOperations.java       # Public command API
+│   ├── PaymentCaptured.java         # Public outcome event
 │   └── internal/
 │       └── PaymentService.java
 └── notifications/
@@ -214,20 +214,20 @@ com.example.shop
         └── CheckoutCompletedListener.java
 ~~~
 
-Hướng phụ thuộc mã nguồn được giữ rõ:
+Source-code dependency direction stays clean:
 
 ~~~mermaid
 flowchart LR
-    C["checkout"] -->|"sử dụng public APIs + events"| I["inventory"]
-    C -->|"sử dụng public APIs + events"| P["payments"]
-    N["notifications"] -->|"lắng nghe CheckoutCompleted"| C
+    C["checkout"] -->|"uses public APIs + events"| I["inventory"]
+    C -->|"uses public APIs + events"| P["payments"]
+    N["notifications"] -->|"listens to CheckoutCompleted"| C
 ~~~
 
-`inventory` và `payments` **không import implementation của `checkout`**. Khi thực hiện yêu cầu, chúng nhận `checkoutId` dưới dạng UUID/value object trong API và phát event kết quả thuộc **API của chính chúng**. Việc dùng cùng một ID không đồng nghĩa các module phải phụ thuộc trực tiếp vào entity của nhau.
+`inventory` and `payments` **do not import `checkout`'s implementation**. When executing requests, they accept `checkoutId` as a UUID/value object in their APIs and emit outcome events belonging to **their own APIs**. Sharing the same ID does not mean modules must depend directly on each other's entities.
 
-**Lưu ý:** sơ đồ là thiết kế tham chiếu, không phải một thư viện process manager có sẵn do Spring Modulith tạo tự động. Chúng ta phải hiện thực lưu trạng thái, bảo vệ concurrency và gửi command an toàn.
+**Note:** this structure is a reference design, not a built-in process manager library auto-generated by Spring Modulith. You must implement state persistence, concurrency protection, and safe command dispatch.
 
-### 7.1. Event kết quả do module chịu trách nhiệm phát
+### 7.1. Outcome events emitted by the responsible module
 
 ~~~java
 // com/example/shop/inventory/StockReserved.java
@@ -261,9 +261,9 @@ public record PaymentCaptured(
 ) {}
 ~~~
 
-Mỗi `public record` ở ví dụ trên thuộc **file Java riêng** đúng tên. Event cần có ID bất biến, correlation ID để truy vết, `checkoutId` để tìm đúng quy trình và thông tin cần thiết cho bước tiếp theo. Trong hệ thống thật, constructor nên kiểm tra các trường bắt buộc và có hợp đồng serialization phù hợp với Event Publication Registry.
+Each `public record` above belongs in its own properly named **Java file**. Events should carry an immutable ID, a correlation ID for tracing, `checkoutId` to locate the right process, and fields needed for the next step. In production systems, constructors should validate required fields and maintain serialization contracts compatible with the Event Publication Registry.
 
-### 7.2. Listener không quyết định workflow riêng lẻ
+### 7.2. Listeners do not decide the workflow individually
 
 ~~~java
 // com/example/shop/checkout/internal/CheckoutEventHandlers.java
@@ -294,9 +294,9 @@ class CheckoutEventHandlers {
 }
 ~~~
 
-Điểm khác với điều phối ẩn là handler ở đây **không tự suy đoán trạng thái của module khác và không quyết định toàn bộ chính sách**. Nó chuyển event đến `CheckoutCoordinator` — nơi tập trung quy tắc chuyển bước và chịu trách nhiệm xác định hành động kế tiếp.
+Unlike hidden orchestration, handlers here **do not guess another module's state and do not make policy decisions on their own**. They forward events to `CheckoutCoordinator`—the single place holding transition rules and deciding the next action.
 
-### 7.3. Coordinator quản lý trạng thái và ý định command
+### 7.3. The coordinator manages state and command intents
 
 ~~~java
 // com/example/shop/checkout/internal/CheckoutCoordinator.java
@@ -331,17 +331,17 @@ class CheckoutCoordinator {
 
     @Transactional
     public void onStockReserved(StockReserved event) {
-        // Repository dùng lock/version phù hợp để chống hai handler đồng thời.
+        // Repository uses appropriate lock/version to prevent concurrent handlers racing.
         CheckoutProcess process =
                 processes.getForUpdate(event.checkoutId());
 
-        // false khi đã xử lý event hoặc tiến độ không cho phép chuyển bước.
+        // false if already processed or progress does not allow transition.
         if (!process.recordStockReservedOnce(
                 event.eventId(), event.reservationId())) {
             return;
         }
 
-        // Ghi Ý ĐỊNH gọi payment, không gọi cổng thanh toán trong transaction.
+        // Persist INTENT to call payment; do not call the payment gateway inside the transaction.
         commands.enqueuePaymentCapture(
                 process.checkoutId(),
                 process.orderId(),
@@ -369,17 +369,17 @@ class CheckoutCoordinator {
 }
 ~~~
 
-Các kiểu `CheckoutProcess`, `CheckoutProcessRepository` và `CommandOutbox` là **abstraction minh họa**, không phải API dựng sẵn của Spring Modulith. Trong implementation thực, `recordStockReservedOnce` phải chuyển từ `WAITING_FOR_STOCK` sang `WAITING_FOR_PAYMENT` đúng một lần và lưu được event đã xử lý hoặc một unique constraint tương ứng. Tương tự, `recordPaymentCapturedOnce` chỉ hoàn tất workflow từ trạng thái hợp lệ.
+`CheckoutProcess`, `CheckoutProcessRepository`, and `CommandOutbox` are **illustrative abstractions**, not built-in Spring Modulith APIs. In a real implementation, `recordStockReservedOnce` must transition from `WAITING_FOR_STOCK` to `WAITING_FOR_PAYMENT` exactly once and persist processed event IDs or an equivalent unique constraint. Similarly, `recordPaymentCapturedOnce` completes the workflow only from a valid state.
 
-Mục tiêu của đoạn mã là thể hiện **ranh giới transaction**:
+The goal of this code is to demonstrate **transaction boundaries**:
 
-1. Handler nhận event kết quả.
-2. Coordinator khóa/kiểm soát version của bản ghi workflow, kiểm tra transition hợp lệ.
-3. Coordinator cập nhật tiến độ và **ghi ý định command vào outbox trong cùng transaction**.
-4. Một dispatcher riêng đọc command sau commit rồi gọi `PaymentOperations.captureOnce(...)` với **idempotency key ổn định**, không giữ transaction database khi chờ mạng.
-5. Module `payments` xác nhận kết quả, cập nhật dữ liệu nó sở hữu và phát `PaymentCaptured`; coordinator nhận event để chuyển trạng thái tiếp.
+1. The handler receives the outcome event.
+2. The coordinator locks/version-checks the workflow row and validates the state transition.
+3. The coordinator updates progress and **writes the command intent to the outbox in the same transaction**.
+4. A separate dispatcher reads the command post-commit and invokes `PaymentOperations.captureOnce(...)` with a **stable idempotency key**, without holding a database transaction open across network I/O.
+5. `payments` confirms the result, updates the data it owns, and emits `PaymentCaptured`; the coordinator receives that event to transition state onward.
 
-`CheckoutCompleted` cũng là event public trong module `checkout`:
+`CheckoutCompleted` is also a public event in `checkout`:
 
 ~~~java
 // com/example/shop/checkout/CheckoutCompleted.java
@@ -397,75 +397,75 @@ public record CheckoutCompleted(
 ) {}
 ~~~
 
-Module `notifications` có thể nghe `CheckoutCompleted` để gửi xác nhận; `checkout` không cần gọi implementation của `notifications`. Đây là nơi **choreography** tiếp tục phù hợp: việc gửi thông báo là tác động phụ sau khi workflow đã hoàn tất.
+`notifications` can listen to `CheckoutCompleted` to send a confirmation; `checkout` does not need to call `notifications`'s implementation. This is where **choreography** remains appropriate: sending notifications is a secondary side effect after the workflow has completed.
 
-## 8. Command outbox: tách quyết định với gửi yêu cầu
+## 8. Command outbox: separating the decision from sending the request
 
-Một coordinator có thể cập nhật trạng thái thành `WAITING_FOR_PAYMENT` rồi gọi thẳng cổng thanh toán bên ngoài ngay trong transaction. Cách này rủi ro:
+A coordinator could update state to `WAITING_FOR_PAYMENT` and directly call the external payment gateway inside the same transaction. That approach is risky:
 
-- Nếu thanh toán thành công nhưng transaction DB rollback, hệ thống có tiền đã thu nhưng workflow không ghi nhận.
-- Nếu mạng treo, transaction giữ tài nguyên và khóa quá lâu.
-- Nếu process chết giữa lúc ghi trạng thái và lúc gọi thanh toán, không biết đã gửi command hay chưa.
+- If payment succeeds but the DB transaction rolls back, money was captured yet the workflow has no record of it.
+- If the network hangs, the transaction holds database resources and locks for too long.
+- If the process crashes between saving state and calling payment, it is unclear whether the command was sent.
 
-Mẫu **transactional outbox cho command** giải quyết phần ghi nhận ý định:
+The **transactional outbox for commands** pattern solves recording the intent:
 
 ~~~text
-Transaction của checkout:
+Checkout transaction:
   UPDATE checkout_process SET state = 'WAITING_FOR_PAYMENT'
   INSERT INTO checkout_command_outbox (
       command_id, checkout_id, kind, idempotency_key, status
   ) VALUES (..., 'PAYMENT_CAPTURE', ..., 'PENDING')
 COMMIT
 
-Dispatcher sau commit:
-  claim một command PENDING bằng lock/lease
-  -> gọi PaymentOperations.captureOnce(...) với idempotency_key
-  -> ghi nhận tình trạng dispatch và chờ PaymentCaptured/PaymentFailed
+Post-commit dispatcher:
+  claim a PENDING command via lock/lease
+  -> call PaymentOperations.captureOnce(...) with idempotency_key
+  -> record dispatch status and await PaymentCaptured/PaymentFailed
 ~~~
 
-Không coi outbox là cơ chế exactly-once: dispatcher có thể crash sau khi bên nhận xử lý command nhưng trước khi đánh dấu nó đã gửi. Do đó **phía nhận command phải idempotent** theo `commandId` hoặc khóa nghiệp vụ ổn định. Cần tránh giữ database transaction mở trong lúc gọi HTTP/cổng thanh toán.
+Do not treat an outbox as an exactly-once mechanism: the dispatcher may crash after the receiver processes the command but before marking it sent. Therefore, **the command receiver must be idempotent** on `commandId` or a stable business key. Avoid holding a database transaction open while making HTTP/payment-gateway calls.
 
-**Đừng nhầm hai loại lưu trữ:**
+**Do not confuse the two storage mechanisms:**
 
-| Thành phần | Mục đích | Sở hữu |
+| Component | Purpose | Owner |
 | --- | --- | --- |
-| Checkout process store | Trạng thái và điều kiện chuyển bước của workflow | `checkout` |
-| Command outbox | Ý định gọi API/broker cho bước tiếp theo, có cơ chế gửi lại | `checkout` |
-| Event Publication Registry | Theo dõi việc giao application event cho transactional listeners | Hạ tầng Spring Modulith |
-| Ledger/transaction của payments | Sự thật thanh toán và khóa idempotency | `payments` |
+| Checkout process store | Workflow state and transition preconditions | `checkout` |
+| Command outbox | Intent to call next-step API/broker, with redelivery mechanism | `checkout` |
+| Event Publication Registry | Tracks delivery of application events to transactional listeners | Spring Modulith infrastructure |
+| Payments ledger/transaction | Payment truth and idempotency keys | `payments` |
 
-Event Publication Registry **không tự thay thế** process store hoặc command outbox của một workflow. Nó giúp theo dõi publication cho listener sau commit; còn quy tắc “khi nào gọi payment” là trách nhiệm của coordinator.
+The Event Publication Registry **does not automatically replace** a workflow's process store or command outbox. It tracks publications to post-commit listeners; rules for "when to call payment" remain the coordinator's responsibility.
 
-## 9. Lỗi, retry, idempotency và bù trừ
+## 9. Errors, retries, idempotency, and compensation
 
-Một quy trình có điều phối rõ ràng phải nêu cách xử lý **từng bước thất bại**:
+An explicitly coordinated workflow must specify how **every step failure** is handled:
 
-| Tình huống | Không nên làm | Cách thiết kế đúng hướng |
+| Situation | What NOT to do | Right-direction design |
 | --- | --- | --- |
-| Giữ hàng bị từ chối | Cho thanh toán tiếp vì listener payment đã nhận `OrderPlaced` | Chuyển checkout sang `FAILED`, không phát ý định thu tiền |
-| Thu tiền timeout | Tạo command mới với khóa mới mỗi lần retry | Phát lại cùng command với idempotency key ổn định, kiểm tra kết quả phía payments |
-| Thu tiền thất bại vĩnh viễn | Để tồn kho giữ mãi | Chuyển sang `COMPENSATION_REQUIRED`, phát lệnh release inventory có kiểm soát |
-| Listener nhận `StockReserved` hai lần | Gửi hai lệnh thu tiền | State transition idempotent + unique command key |
-| `PaymentCaptured` đến trước `StockReserved` | Tự bỏ qua không ghi dấu hoặc “đoán” đã giữ hàng | Chọn chính sách lưu event pending, đối soát hoặc kiểm tra trạng thái bất thường |
-| JVM chết sau commit nguồn | Giả định listener chắc chắn đã chạy | Registry bền vững + phục hồi publication; process state vẫn là nguồn tiến độ |
-| Dispatcher crash sau khi payment đã nhận command | Gọi payment với khóa ngẫu nhiên lần hai | Gửi lại bằng cùng idempotency key; payments chịu trách nhiệm chống thu tiền trùng |
+| Stock reservation rejected | Proceed with payment because a payment listener received `OrderPlaced` | Transition checkout to `FAILED`; do not emit payment capture intent |
+| Payment capture times out | Create a new command with a new key on every retry | Replay the same command with the stable idempotency key; inspect outcome in payments |
+| Payment permanently fails | Leave inventory reserved forever | Transition to `COMPENSATION_REQUIRED`; emit a controlled inventory-release command |
+| Listener receives `StockReserved` twice | Send two payment capture commands | Idempotent state transition + unique command key |
+| `PaymentCaptured` arrives before `StockReserved` | Silently ignore without logging or "guess" stock was reserved | Choose a policy to buffer pending events, reconcile, or flag anomalous state |
+| JVM dies after source commit | Assume listeners definitely ran | Durable registry + publication recovery; process state remains the source of progress |
+| Dispatcher crashes after payment received the command | Retry payment with a random second key | Resend with the same idempotency key; `payments` prevents double charging |
 
-**Bù trừ (compensation)** khác rollback database. Khi transaction giữ hàng đã commit, rồi thanh toán không thể hoàn tất, không thể rollback transaction cũ bằng một annotation. Phải có **nghiệp vụ giải phóng reservation** hoặc hành động đảo ngược phù hợp. Bù trừ có thể thất bại và cũng cần trạng thái, retry, giám sát riêng.
+**Compensation** differs from database rollback. When the inventory-reservation transaction has committed and payment later cannot complete, you cannot roll back the old transaction with an annotation. You need a **business operation to release the reservation** or an equivalent reversal action. Compensation itself can fail and also requires its own state, retries, and monitoring.
 
-Không phải mọi sự cố đều tự retry vô hạn. Ví dụ `PaymentFailed` do thẻ bị từ chối có thể cần chuyển workflow sang `FAILED` hoặc chờ người dùng đổi phương thức; timeout mạng có thể phù hợp với retry có backoff. Phân loại lỗi theo nghiệp vụ, không chỉ theo exception.
+Not every failure should retry infinitely. For example, `PaymentFailed` due to a declined card may need to transition the workflow to `FAILED` or await a new payment method from the user; network timeouts may fit retries with backoff. Classify errors by business meaning, not just exception type.
 
-**Idempotency có hai tầng:**
+**Idempotency has two layers:**
 
-1. Handler/process transition không được tiến thêm bước hai lần khi nhận lại cùng event: kiểm tra `eventId`/trạng thái và ràng buộc duy nhất.
-2. Command thực thi bên ngoài không được tạo hai tác động nghiệp vụ khi được gửi lại: khóa `paymentIdempotencyKey` được bên nhận tôn trọng.
+1. Handler/process transitions must not advance twice when receiving the same event again: check `eventId`/state and unique constraints.
+2. External command execution must not produce two business effects when resent: `paymentIdempotencyKey` is honored by the receiver.
 
-Chỉ dùng `correlationId` để deduplicate toàn bộ workflow là sai: nhiều event và command hợp lệ có thể cùng chia sẻ correlation ID.
+Using only `correlationId` to deduplicate the entire workflow is wrong: many valid events and commands share the same correlation ID.
 
-## 10. Event Publication Registry giúp gì khi nhiều handler nối nhau?
+## 10. How does the Event Publication Registry help when multiple handlers chain together?
 
-Spring Modulith cung cấp **Event Publication Registry** để theo dõi sự kiện được giao tới transactional listeners. Với backend bền vững được cấu hình phù hợp, publication có thể được đăng ký trong transaction nguồn và đánh dấu hoàn tất sau khi listener xử lý thành công.
+Spring Modulith provides the **Event Publication Registry** to track events delivered to transactional listeners. With a properly configured persistent backend, publications can be registered in the source transaction and marked completed once the listener succeeds.
 
-Một chuỗi event nhiều bước có thể phát sinh nhiều publication khác nhau:
+A multi-step event chain can produce several distinct publications:
 
 ~~~text
 StockReserved(eventId=E1, checkoutId=C42)
@@ -478,31 +478,31 @@ CheckoutProcess(C42)
     state = WAITING_FOR_PAYMENT
 ~~~
 
-Nếu xử lý `PaymentCaptured` lỗi, registry giúp xác định publication chưa hoàn tất và hỗ trợ khôi phục theo phiên bản/cấu hình đang sử dụng. Nhưng registry **không tự ra quyết định** rằng cần gửi lại command thu tiền hay hoàn trả tồn kho; quyết định đó nằm ở process state và luật workflow.
+If processing `PaymentCaptured` fails, the registry identifies the incomplete publication and supports recovery according to your version and configuration. However, the registry **does not decide on its own** whether to resend a payment command or release inventory; that decision resides in process state and workflow rules.
 
-Một event có thể có nhiều listener. Registry theo dõi tiến độ **publication đến từng listener** chứ không phải đặt một cờ `processed` chung cho toàn bộ event. Nếu `analytics` xử lý xong còn checkout listener thất bại, không nên vì thế xem workflow đã tiến bước.
+One event can have multiple listeners. The registry tracks progress of **publications to each individual listener** rather than keeping one shared `processed` flag for the entire event. If `analytics` finishes while the checkout listener fails, the workflow must not be considered advanced.
 
-Những giới hạn cần lưu ý:
+Limitations to note:
 
-- Cần chọn và cấu hình implementation registry thực sự bền vững (ví dụ JDBC/JPA) và transaction nhất quán; annotation listener không tự bảo đảm độ bền.
-- `@ApplicationModuleListener` xử lý sau commit và bất đồng bộ; một listener thất bại **không rollback** được transaction nguồn đã commit.
-- Cần thiết lập cơ chế resubmit/recovery và giới hạn lần thử phù hợp, không giả định hệ thống tự retry vô hạn.
-- Event có thể được xử lý lại sau khi đã thực hiện tác động, nếu crash xảy ra trước khi completion được lưu. Do đó idempotency là bắt buộc.
-- Publication Registry không bảo đảm exactly-once đối với payment gateway, email hay HTTP side effects.
+- Choose and configure a genuinely durable registry implementation (e.g., JDBC/JPA) with consistent transactions; listener annotations alone do not guarantee durability.
+- `@ApplicationModuleListener` executes post-commit and asynchronously; a failing listener **cannot roll back** the already-committed source transaction.
+- Configure resubmission/recovery and appropriate attempt limits rather than assuming infinite automatic retries.
+- An event can be reprocessed after performing side effects if a crash occurs before completion is persisted. Hence idempotency is mandatory.
+- The Publication Registry does not guarantee exactly-once delivery for payment gateways, emails, or HTTP side effects.
 
-Vì vậy, **registry trả lời “việc giao event cho listener đã hoàn tất chưa?”**; còn **process manager trả lời “workflow đang ở trạng thái nào và tiếp theo phải làm gì?”**. Hai câu hỏi khác nhau và cần hai mô hình trạng thái phù hợp.
+Therefore, **the registry answers "has event delivery to this listener completed?"**, while **the process manager answers "what state is the workflow in and what must happen next?"** These are two different questions requiring two suitable state models.
 
-## 11. Giữ ranh giới module khi đưa coordinator vào
+## 11. Preserving module boundaries when introducing a coordinator
 
-Một coordinator dễ trở thành “God service” nếu nó bắt đầu đọc/ghi entity nội bộ của các module khác. Để tránh:
+A coordinator easily becomes a "God service" if it starts reading/writing internal entities of other modules. To avoid this:
 
-- Chỉ import **public API** của `inventory`/`payments` và các event kết quả của chúng, không phụ thuộc repository/entity nội bộ.
-- Coordinator sở hữu `checkout_process` và command outbox, không sở hữu bảng inventory reservation hoặc payment transaction.
-- Giữ thuật toán nghiệp vụ cục bộ ở module owner: `inventory` quyết định có đủ hàng; `payments` quyết định thanh toán hợp lệ; `checkout` quyết định thứ tự và điều kiện chuyển bước.
-- Sử dụng DTO/value object công khai, ID ổn định và hợp đồng lỗi rõ ràng.
-- Kiểm tra đồ thị module không có vòng phụ thuộc: coordinator dùng module cung cấp API; module cung cấp **không gọi ngược implementation của coordinator**.
+- Import only the **public APIs** of `inventory`/`payments` and their outcome events, never internal repositories or entities.
+- The coordinator owns `checkout_process` and the command outbox, not inventory-reservation or payment-transaction tables.
+- Keep domain algorithms inside owning modules: `inventory` decides stock availability; `payments` decides valid payment processing; `checkout` decides step ordering and transition conditions.
+- Use public DTOs/value objects, stable IDs, and clear error contracts.
+- Verify the module graph has no dependency cycles: the coordinator calls API-providing modules; providing modules **do not call back into the coordinator's implementation**.
 
-Kiểm tra kiến trúc cơ bản:
+Basic architecture verification:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -516,21 +516,21 @@ class ModuleBoundaryTest {
 }
 ~~~
 
-`verify()` kiểm tra các phụ thuộc module và quy tắc public API được Spring Modulith nhận diện; nó không chứng minh transaction, business compensation hay native SQL luôn đúng. Kết hợp với code review và kiểm thử hành vi.
+`verify()` checks module dependencies and public API rules recognized by Spring Modulith; it does not prove transactions, business compensation, or native SQL are always right. Pair it with code reviews and behavioral tests.
 
-## 12. Quan sát điều phối: trạng thái quy trình khác log handler
+## 12. Observing coordination: workflow state differs from handler logs
 
-Khi quy trình bị treo, chỉ có log `"StockReserved received"` không đủ kết luận. Cần quan sát:
+When a process stalls, a log line saying `"StockReserved received"` is not enough to diagnose it. Observe:
 
-| Thành phần | Dữ liệu cần biết | Tác dụng |
+| Component | Data needed | Purpose |
 | --- | --- | --- |
-| Workflow | `checkoutId`, state, version, `updatedAt`, deadline | Biết bước hiện tại và trạng thái nào đang chờ |
-| Event | `eventId`, `correlationId`, causation ID nếu có | Liên kết nguyên nhân giữa nhiều module |
-| Publication | Listener đích, tình trạng completion, lỗi, tuổi publication | Biết sự cố giao event |
-| Command outbox | `commandId`, idempotency key, lần gửi, lỗi và lease | Biết command đã gửi hay còn chờ |
-| Domain owner | `reservationId`, `paymentId` và trạng thái kết quả | Đối chiếu sự thật nghiệp vụ ở mỗi module |
+| Workflow | `checkoutId`, state, version, `updatedAt`, deadline | Know the current step and awaited state |
+| Event | `eventId`, `correlationId`, causation ID if present | Trace causality across multiple modules |
+| Publication | Target listener, completion status, error, publication age | Spot event delivery issues |
+| Command outbox | `commandId`, idempotency key, attempt count, error, and lease | Know whether a command was sent or is pending |
+| Domain owners | `reservationId`, `paymentId`, and outcome states | Reconcile business truth in each module |
 
-Ví dụ dashboard/chẩn đoán:
+Example diagnostic dashboard:
 
 ~~~text
 checkoutId     = C42
@@ -543,19 +543,19 @@ command:   PAYMENT_CAPTURE, dispatched twice with SAME idempotency key
 payments:  result still pending
 registry:  no incomplete StockReserved publication
 
-Next action: đối soát trạng thái payment và timeout policy
+Next action: reconcile payment status and timeout policy
 ~~~
 
-Không dùng `correlationId` hoặc `checkoutId` làm tag metrics có cardinality cực cao; giữ các ID chi tiết ở structured logs/traces và dữ liệu workflow. Tags metrics nên là `workflow_type`, `state`, `handler`, `result`, `error_type` có số lượng giá trị hữu hạn.
+Do not use `correlationId` or `checkoutId` as high-cardinality metric tags; keep detailed IDs in structured logs/traces and workflow data. Metric tags should use bounded dimensions such as `workflow_type`, `state`, `handler`, `result`, and `error_type`.
 
-## 13. Kiểm thử việc tránh điều phối ẩn
+## 13. Testing to prevent hidden orchestration
 
-### 13.1. Kiểm thử state transition
+### 13.1. Testing state transitions
 
-Giả sử coordinator nhận event `StockReserved` với `checkoutId` hợp lệ:
+Suppose the coordinator receives a `StockReserved` event with a valid `checkoutId`:
 
 ~~~java
-// Pseudocode kiểm thử nghiệp vụ, không phải một test runnable hoàn chỉnh.
+// Business test pseudocode, not a complete runnable test.
 var event = new StockReserved(
         eventId, correlationId, checkoutId, reservationId, occurredAt);
 
@@ -565,85 +565,85 @@ assertThat(processes.find(checkoutId).state())
         .isEqualTo(WAITING_FOR_PAYMENT);
 assertThat(outbox.pendingPaymentCommands(checkoutId)).hasSize(1);
 
-// Nhận lại cùng event -> không tạo command thứ hai.
+// Receiving the same event again -> do not create a second command.
 coordinator.onStockReserved(event);
 assertThat(outbox.pendingPaymentCommands(checkoutId)).hasSize(1);
 ~~~
 
-Trong test thực tế, `CheckoutProcessRepository` và `CommandOutbox` cần là fake repository với ngữ nghĩa transaction được mô phỏng hoặc các adapter database kiểm thử; với concurrent delivery, nên kiểm tra bằng database có lock/unique constraint thật.
+In real tests, `CheckoutProcessRepository` and `CommandOutbox` must be fake repositories simulating transaction semantics or real test database adapters; for concurrent delivery, test against a database with real locks and unique constraints.
 
-### 13.2. Ma trận tích hợp quan trọng
+### 13.2. Key integration test matrix
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 | --- | --- |
-| `StockReserved` tới một lần | Workflow sang `WAITING_FOR_PAYMENT`, đúng một command intent |
-| `StockReserved` tới hai lần | Không ghi đè trạng thái và không tạo command thứ hai |
-| Hai listener xử lý cùng checkout song song | Chỉ một transition thắng, version/lock bảo vệ |
-| `PaymentCaptured` đến trước điều kiện giữ hàng | Không đánh dấu `COMPLETED` trái quy tắc; có đối soát |
-| `PaymentFailed` sau khi đã giữ hàng | Chuyển sang chính sách bù trừ phù hợp |
-| Transaction xử lý event rollback | Không có transition/outbox của lần xử lý thất bại được commit |
-| JVM chết sau workflow commit nhưng trước dispatch command | Dispatcher có thể khôi phục command outbox |
-| JVM chết sau tác động thanh toán nhưng trước xác nhận gửi command | Gửi lại với cùng idempotency key, không thu tiền hai lần |
-| Handler event bị lỗi trước completion | Publication có thể phục hồi theo registry cấu hình |
-| Một consumer reporting lỗi | Không làm sai quyết định workflow của checkout |
+| `StockReserved` arrives once | Workflow transitions to `WAITING_FOR_PAYMENT`; exactly one command intent |
+| `StockReserved` arrives twice | Does not overwrite state or create a second command |
+| Two listeners handle the same checkout concurrently | Only one transition wins; version/lock protects |
+| `PaymentCaptured` arrives before stock reservation | Does not illegally mark `COMPLETED`; triggers reconciliation |
+| `PaymentFailed` after stock was reserved | Transitions to the appropriate compensation policy |
+| Event-handling transaction rolls back | No transition or outbox entry from the failed attempt commits |
+| JVM dies after workflow commit but before command dispatch | Dispatcher recovers the outbox command |
+| JVM dies after payment side effect but before command ack | Resends with the same idempotency key; never double-charges |
+| Event handler fails before completion | Publication recovers per configured registry |
+| A reporting consumer fails | Does not corrupt checkout's workflow decision |
 
-Với `@ApplicationModuleListener`, integration test phải **thực sự commit** transaction nguồn để kích hoạt callback sau commit, sau đó chờ bất đồng bộ với timeout. Một method test `@Transactional` tự rollback có thể khiến listener `AFTER_COMMIT` không chạy. Không dùng `Thread.sleep` với thời gian tùy tiện như bằng chứng thứ tự nghiệp vụ.
+With `@ApplicationModuleListener`, integration tests must **genuinely commit** the source transaction to trigger post-commit callbacks, then await asynchronously with a timeout. A `@Transactional` test method that auto-rolls back can keep `AFTER_COMMIT` listeners from firing. Never use `Thread.sleep` with an arbitrary duration as proof of business ordering.
 
-### 13.3. Kiểm thử cấu trúc và review
+### 13.3. Structural testing and code review
 
-Ngoài `ApplicationModules.verify()`, cần kiểm tra:
+Beyond `ApplicationModules.verify()`, verify:
 
-1. Không có listener nào kiểm tra trực tiếp repository nội bộ module khác để suy đoán bước đã xong.
-2. Không dùng `@Order` hoặc thứ tự thread để giữ bất biến nghiệp vụ.
-3. Quy tắc chuyển trạng thái workflow tập trung tại process owner và có thể test độc lập.
-4. Mỗi command ngoài transaction có idempotency key; mỗi event kết quả được xử lý idempotent.
-5. Có trạng thái và đường xử lý lỗi vĩnh viễn, timeout, bù trừ và can thiệp vận hành.
+1. No listener directly queries another module's internal repository to guess whether a step finished.
+2. Neither `@Order` nor thread ordering is used to uphold business invariants.
+3. Workflow transition rules are centralized in the process owner and testable independently.
+4. Every out-of-transaction command has an idempotency key; every outcome event is handled idempotently.
+5. Explicit states and paths exist for permanent failures, timeouts, compensation, and operational intervention.
 
-## 14. Kế hoạch chuyển từ chuỗi listener ẩn sang điều phối tường minh
+## 14. Migration plan from hidden listener chains to explicit orchestration
 
-Không nhất thiết phải viết lại toàn bộ hệ thống. Có thể chuyển đổi theo từng bước:
+You do not need to rewrite the whole system at once. Migrate incrementally:
 
-1. **Vẽ chuỗi event thực tế**, gồm các listener và dữ liệu chúng đọc/ghi. Đánh dấu cạnh “A cần xong trước B” và “nếu A lỗi thì B phải dừng”.
-2. **Phân loại fan-out độc lập và workflow có ràng buộc.** Giữ các tác vụ phụ thực sự độc lập trong listener đơn giản.
-3. **Chọn process owner** phù hợp với ngôn ngữ nghiệp vụ, không mặc định đặt mọi điều phối vào `orders` hay một module `common` lớn.
-4. **Định nghĩa state machine và các kết quả rõ nghĩa** như `StockReserved`, `StockReservationRejected`, `PaymentCaptured` và `PaymentFailed`.
-5. **Tạo process store** có version/idempotency, rồi chuyển logic quyết định bước kế tiếp từ listener sang coordinator.
-6. **Tách gửi command ra khỏi transaction** nếu có side effect mạng hoặc xử lý lâu; dùng command outbox và idempotency ở module nhận.
-7. **Cấu hình registry và quan sát**, xác minh restart/retry không làm trôi trạng thái hoặc gây lặp side effect.
-8. **Bổ sung tests** cho rollback, giao lại event, out-of-order, crash và bù trừ trước khi bỏ chuỗi handler cũ.
+1. **Map the actual event chain**, including listeners and the data they read/write. Highlight edges for "A must finish before B" and "if A fails, B must stop."
+2. **Separate independent fan-out from constrained workflows.** Keep genuinely independent secondary tasks in simple listeners.
+3. **Choose a process owner** aligned with domain language—do not dump every coordination rule into `orders` or one giant `common` module by default.
+4. **Define the state machine and explicit outcomes** such as `StockReserved`, `StockReservationRejected`, `PaymentCaptured`, and `PaymentFailed`.
+5. **Create a versioned/idempotent process store**, then move next-step decision logic from listeners into the coordinator.
+6. **Move command execution out of transactions** when network side effects or slow operations exist; use a command outbox and receiver-side idempotency.
+7. **Configure the registry and observability**, verifying restarts/retries neither corrupt state nor duplicate side effects.
+8. **Add tests** for rollbacks, redeliveries, out-of-order arrivals, crashes, and compensation before removing old handler chains.
 
-**Cảnh báo triển khai:** Chuyển từ gọi API đồng bộ sang event sau commit thay đổi tính nhất quán của quy trình. Trước khi thay phải nêu rõ thời điểm nào được phép trả “đã thanh toán”, “đã xác nhận” và “hoàn tất checkout”. Không dùng lời gọi `publishEvent(...)` làm bằng chứng rằng toàn bộ chuỗi đã hoàn tất.
+**Deployment warning:** Switching from synchronous API calls to post-commit events changes workflow consistency semantics. Before changing, specify exactly when the UI/API may return "paid," "confirmed," and "checkout completed." Never treat `publishEvent(...)` returning as proof that the entire chain finished.
 
-## 15. Bài thực hành
+## 15. Practice exercise
 
-Cho workflow giữ hàng rồi thu tiền. Phiên bản đầu tiên có hai listener cùng nghe `OrderPlaced`: `InventoryListener` giữ hàng; `PaymentListener` đọc bảng reservation rồi thu tiền khi thấy hàng đã giữ.
+Consider a workflow that reserves stock and then captures payment. Version one has two listeners both listening to `OrderPlaced`: `InventoryListener` reserves stock; `PaymentListener` reads the reservation table and captures payment when it sees stock reserved.
 
-Hãy cải tiến theo yêu cầu:
+Refactor it according to these requirements:
 
-1. Chỉ ra **điều phối ẩn** và rủi ro với thứ tự, rollback, retry và truy cập bảng xuyên module.
-2. Thiết kế state machine cho `checkout` với `WAITING_FOR_STOCK`, `WAITING_FOR_PAYMENT`, `COMPLETED`, `COMPENSATION_REQUIRED`, `FAILED`.
-3. Xác định module nào sở hữu `StockReserved`, `PaymentCaptured`, `CheckoutCompleted`; không đưa entity JPA vào public event.
-4. Viết listener `@ApplicationModuleListener` cho hai event kết quả, nhưng để quy tắc quyết định bước tiếp theo nằm trong `CheckoutCoordinator`.
-5. Mô hình hóa command outbox để lưu yêu cầu thanh toán và khóa idempotency; giải thích cách phục hồi khi dispatcher crash.
-6. Thử gửi `StockReserved` hai lần và nhận `PaymentCaptured` trước thời điểm hợp lệ. Xác minh workflow không chuyển sai trạng thái.
-7. Thử timeout thanh toán sau khi hàng đã giữ. Viết chính sách bù trừ rõ ràng và trạng thái theo dõi bù trừ.
-8. Kiểm tra ranh giới bằng `ApplicationModules.verify()` và bổ sung dashboard/log theo `checkoutId`.
+1. Point out the **hidden orchestration** and risks regarding ordering, rollbacks, retries, and cross-module table access.
+2. Design a state machine for `checkout` with `WAITING_FOR_STOCK`, `WAITING_FOR_PAYMENT`, `COMPLETED`, `COMPENSATION_REQUIRED`, and `FAILED`.
+3. Identify which module owns `StockReserved`, `PaymentCaptured`, and `CheckoutCompleted`; keep JPA entities out of public events.
+4. Write `@ApplicationModuleListener` handlers for the two outcome events, keeping next-step decision rules inside `CheckoutCoordinator`.
+5. Model a command outbox persisting payment requests and idempotency keys; explain how recovery works if the dispatcher crashes.
+6. Simulate delivering `StockReserved` twice and receiving `PaymentCaptured` earlier than valid. Verify the workflow never transitions incorrectly.
+7. Simulate a payment timeout after stock was reserved. Write an explicit compensation policy and compensation tracking states.
+8. Verify module boundaries with `ApplicationModules.verify()` and add dashboards/logs keyed by `checkoutId`.
 
-**Câu hỏi tự đánh giá:**
+**Self-assessment questions:**
 
-- Vì sao `@Order` không phải cơ chế điều phối an toàn giữa các `@ApplicationModuleListener`?
-- Khi reporting và notifications độc lập, có cần process manager không?
-- Registry biết một event đã giao thành công; tại sao nó chưa đủ để kết luận checkout đã hoàn tất?
-- Làm thế nào bảo đảm retry payment không thu tiền hai lần sau khi JVM crash?
-- Khi một bước đã commit nhưng bước tiếp theo thất bại, tại sao cần compensation thay vì kỳ vọng rollback transaction cũ?
+- Why is `@Order` not a safe coordination mechanism across `@ApplicationModuleListener` methods?
+- When reporting and notifications are independent, is a process manager needed?
+- The registry knows an event was delivered successfully; why is that insufficient to conclude checkout is completed?
+- How do you ensure a payment retry does not charge twice after a JVM crash?
+- When one step committed and the next step fails, why is compensation needed instead of expecting the old transaction to roll back?
 
-## 16. Ghi nhớ
+## 16. Remember
 
-**Tránh điều phối ẩn** nghĩa là không để quy tắc workflow sống rải rác trong các handler và phụ thuộc vào thứ tự thực thi tình cờ. Với những tác vụ độc lập, **choreography bằng application events** là cách giảm coupling hiệu quả. Với quy trình nhiều bước cần trạng thái, điều kiện tiên quyết, retry và bù trừ, hãy **mô hình hóa orchestration tường minh** bằng một process owner, state machine, command API/outbox và event kết quả.
+**Avoiding hidden orchestration** means keeping workflow rules from scattering across handlers and relying on accidental execution order. For independent tasks, **choreography with application events** is an effective way to reduce coupling. For multi-step processes requiring state, preconditions, retries, and compensation, **model orchestration explicitly** with a process owner, state machine, command APIs/outbox, and outcome events.
 
-Spring Modulith hỗ trợ phát/nhận event, listener sau commit và Event Publication Registry để theo dõi việc xử lý; nó **không tự động quyết định business workflow hoặc đảm bảo exactly-once cho tác động bên ngoài**. Quy tắc đúng là: event công bố sự thật, coordinator quyết định bước tiếp, module owner giữ quyền sở hữu dữ liệu, và hệ thống lưu đủ trạng thái để phục hồi minh bạch sau lỗi.
+Spring Modulith helps publish/receive events, run post-commit listeners, and track processing via the Event Publication Registry; it **does not automatically manage business workflows or guarantee exactly-once external side effects**. The sound rule is: events announce facts, coordinators decide the next step, owning modules retain data ownership, and the system persists enough state to recover transparently after failures.
 
-**Tài liệu tham khảo chính thức:**
+**Official references:**
 
 - [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html)
 - [Spring Modulith — Application Modules](https://docs.spring.io/spring-modulith/reference/fundamentals.html)

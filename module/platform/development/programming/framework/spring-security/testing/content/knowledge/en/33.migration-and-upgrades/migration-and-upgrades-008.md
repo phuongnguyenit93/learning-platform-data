@@ -1,68 +1,68 @@
-# Kiểm tra package và cấu hình test slice theo phiên bản Spring Boot
+# Verifying Test Slice Packages and Configuration by Spring Boot Version
 
-Khi nâng cấp Spring Boot, một bài kiểm thử Spring Security có thể hỏng ngay ở dòng `import`, không tạo được `ApplicationContext`, hoặc nguy hiểm hơn: **vẫn xanh nhưng không chạy đúng security configuration**. Ví dụ, test `@WebMvcTest` cũ có thể mất bean `SecurityFilterChain` tùy biến, khiến kết quả `401/403` đến từ security mặc định thay vì policy thực. Hoặc một test `@WebFluxTest` tạo principal bằng `mockJwt()` rồi bị hiểu sai là đã kiểm tra chữ ký token.
+When upgrading Spring Boot, a Spring Security test can break right on an `import` line, fail to start the `ApplicationContext`, or—even riskier—**stay green without running the real security configuration**. For example, an older `@WebMvcTest` test might lose a custom `SecurityFilterChain` bean so `401/403` comes from default security instead of production policy. Or a `@WebFluxTest` test might create a principal with `mockJwt()` and be misread as having verified token signatures.
 
-Bài thuộc chương **Di chuyển và nâng cấp** của module **SPRING_SECURITY_TESTING**. Chúng ta tập trung vào cách **kiểm tra package và cấu hình test slice theo phiên bản Spring Boot**, từ nền tảng Boot 2.x qua 3.x đến kiến trúc module hóa trong Boot 4.x. Nội dung liên hệ trực tiếp với `spring-security-test`, `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext` và helper JWT/OAuth2/OIDC trên ứng dụng Servlet và Reactive.
+This lesson belongs to the **Migration and Upgrades** chapter of the **SPRING_SECURITY_TESTING** module. We focus on how to **verify test slice packages and configurations by Spring Boot version**, from Boot 2.x through 3.x to the modular architecture of Boot 4.x. The material connects directly to `spring-security-test`, `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext`, and JWT/OAuth2/OIDC helpers across Servlet and Reactive apps.
 
-Mục tiêu không phải thay mọi import bằng một lệnh tìm–thay mù quáng, mà là giữ đúng **ba hợp đồng**:
+The goal is not blindly replacing imports via search-and-replace, but preserving **three contracts**:
 
-1. **Hợp đồng biên dịch:** Java, Jakarta, Spring Boot test annotation, Mockito integration và starter đang dùng thuộc phiên bản thực tế của dự án.
-2. **Hợp đồng ApplicationContext:** slice chỉ mang controller/web infrastructure và các bean bảo mật **được chủ động đưa vào**; dependency còn thiếu phải được import/mock đúng tầng.
-3. **Hợp đồng hành vi:** sau khi nâng cấp, đường **được phép** và **bị từ chối** vẫn đúng chính sách, không chỉ là “context loads”.
+1. **Compilation contract:** Java, Jakarta, Spring Boot test annotations, Mockito integration, and starters belong to the project's actual version.
+2. **ApplicationContext contract:** the slice loads only controllers/web infrastructure and **explicitly included** security beans; missing dependencies are imported or mocked at the right layer.
+3. **Behavioral contract:** after upgrading, both **allow** and **deny** paths follow policy—not merely "context loads."
 
-## 1. Những thay đổi cần phân loại trước khi sửa test
+## 1. Changes to classify before editing tests
 
-Một lỗi nâng cấp có thể nằm ở nhiều lớp:
+An upgrade error can sit at several layers:
 
-| Lớp thay đổi | Ví dụ biểu hiện | Cách kiểm tra đúng |
+| Change layer | Example symptom | Proper verification |
 | --- | --- | --- |
-| JDK và framework baseline | Test không biên dịch, class file version không hợp lệ | JDK/toolchain, Spring Boot và Spring Framework cùng thế hệ |
-| Jakarta namespace | `javax.servlet.http.HttpServletRequest` không còn biên dịch với Boot 3+ | Đổi đúng API thuộc Jakarta EE sang `jakarta.servlet.*` |
-| Spring Security DSL | `WebSecurityConfigurerAdapter`, `antMatchers` không tồn tại trong Spring Security 6 | Dùng bean `SecurityFilterChain` và `requestMatchers` |
-| Mock bean annotation | `@MockBean` bị deprecate rồi loại khỏi Boot 4 | Dùng Spring Framework `@MockitoBean`/`@MockitoSpyBean` nơi được hỗ trợ |
-| Test slice annotation package | `@WebMvcTest` hoặc `@WebFluxTest` import từ package Boot 3 không tồn tại trong Boot 4 | Đối chiếu package theo major version |
-| Test starter/module | Dependency test cũ không còn mang Spring Security Test hoặc slice module cần dùng | Thêm các starter test theo công nghệ ở Boot 4 |
-| Slice filtering | Thiếu `@Service`, `SecurityWebFilterChain` hoặc `JwtDecoder` | `@Import` bean thật, `@MockitoBean` dependency phù hợp |
-| Security behavior | Test không còn ra `401/403`, hoặc `200` ngoài ý muốn | Positive + negative HTTP tests trên chain thật |
-| Authentication boundary | `@WithMockUser`/`mockJwt()` cho phép test pass | Phân biệt helper giả với Basic/Bearer/IdP thực |
+| JDK and framework baseline | Tests fail to compile, unsupported class file version | Align JDK/toolchain, Spring Boot, and Spring Framework generations |
+| Jakarta namespace | `javax.servlet.http.HttpServletRequest` no longer compiles on Boot 3+ | Migrate Jakarta EE APIs to `jakarta.servlet.*` |
+| Spring Security DSL | `WebSecurityConfigurerAdapter`, `antMatchers` absent in Spring Security 6 | Use `SecurityFilterChain` beans and `requestMatchers` |
+| Mock bean annotations | `@MockBean` deprecated then removed in Boot 4 | Use Spring Framework `@MockitoBean`/`@MockitoSpyBean` where supported |
+| Test slice annotation packages | `@WebMvcTest` or `@WebFluxTest` imported from Boot 3 package absent in Boot 4 | Check packages against major version |
+| Test starters/modules | Old test dependencies no longer bring Spring Security Test or required slice modules | Add technology-specific test starters in Boot 4 |
+| Slice filtering | Missing `@Service`, `SecurityWebFilterChain`, or `JwtDecoder` | `@Import` real beans, `@MockitoBean` appropriate dependencies |
+| Security behavior | Tests stop returning `401/403`, or return unintended `200` | Positive + negative HTTP tests on the real chain |
+| Authentication boundary | `@WithMockUser`/`mockJwt()` let tests pass | Distinguish synthetic helpers from real Basic/Bearer/IdP flows |
 
-**Không suy luận phiên bản chỉ từ tên package dự án hoặc tutorial đang đọc.** Trước khi chỉnh code, xác định **phiên bản Boot đang được resolve trong build** cùng phiên bản Spring Framework/Security thực tế do BOM/plugin quản lý. Không nên ép phiên bản Spring Security riêng tùy tiện khi chưa kiểm tra compatibility matrix.
+**Do not guess versions merely from project package names or a tutorial you are reading.** Before editing code, inspect **the resolved Boot version in your build** along with actual Spring Framework/Security versions managed by the BOM/plugin. Avoid forcing an isolated Spring Security version without checking the compatibility matrix.
 
-## 2. Bảng đối chiếu Spring Boot 2.x, 3.x và 4.x
+## 2. Comparing Spring Boot 2.x, 3.x, and 4.x
 
-Bảng sau nhấn vào những thay đổi ảnh hưởng trực tiếp đến kiểm thử bảo mật:
+The table below highlights changes directly impacting security testing:
 
-| Chủ đề | Boot 2.7 / Security 5.7–5.8 | Boot 3.0–3.3 / Security 6 | Boot 3.4–3.5 | Boot 4.x |
+| Topic | Boot 2.7 / Security 5.7–5.8 | Boot 3.0–3.3 / Security 6 | Boot 3.4–3.5 | Boot 4.x |
 | --- | --- | --- | --- | --- |
-| Java baseline | Java 8/11 hoặc mới hơn tùy version; Boot 2.7 hỗ trợ Java 8+ | Java 17+ | Java 17+ | Java 17+; kiểm tra yêu cầu chính xác của bản phát hành |
+| Java baseline | Java 8/11 or newer depending on version; Boot 2.7 supports Java 8+ | Java 17+ | Java 17+ | Java 17+; check exact release requirements |
 | Servlet API | `javax.servlet.*` | `jakarta.servlet.*` | `jakarta.servlet.*` | `jakarta.servlet.*` |
-| Web security configuration | Có thể còn mẫu legacy, nên dùng `SecurityFilterChain` | `WebSecurityConfigurerAdapter` đã bị loại | `SecurityFilterChain` | `SecurityFilterChain` |
-| `@WebMvcTest` | `org.springframework.boot.test.autoconfigure.web.servlet` | Cùng package Boot 2 | Cùng package Boot 3 | `org.springframework.boot.webmvc.test.autoconfigure` |
-| `@WebFluxTest` | `org.springframework.boot.test.autoconfigure.web.reactive` | Cùng package Boot 2 | Cùng package Boot 3 | `org.springframework.boot.webflux.test.autoconfigure` |
-| Mock dependency bean | `@MockBean` của Boot | `@MockBean` của Boot | `@MockitoBean` của Spring Framework 6.2+ được ưu tiên; `@MockBean` deprecated | `@MockBean`/`@SpyBean` đã bị loại; dùng `@MockitoBean`/`@MockitoSpyBean` |
-| Test dependencies | `spring-boot-starter-test` và `spring-security-test` | Tương tự | Tương tự | Module hóa: `spring-boot-starter-webmvc-test`, `spring-boot-starter-webflux-test`, `spring-boot-starter-security-test` |
-| HTTP client integration test | `TestRestTemplate` theo package Boot cũ | Package Boot test web client | Package Boot test web client | `TestRestTemplate` chuyển sang module/package `org.springframework.boot.resttestclient` |
-| Test server | `@SpringBootTest(RANDOM_PORT)` | Tương tự | Tương tự | Tương tự, nhưng kiểm tra test starter và annotation mới |
+| Web security configuration | Legacy patterns may exist; prefer `SecurityFilterChain` | `WebSecurityConfigurerAdapter` removed | `SecurityFilterChain` | `SecurityFilterChain` |
+| `@WebMvcTest` | `org.springframework.boot.test.autoconfigure.web.servlet` | Same as Boot 2 | Same as Boot 3 | `org.springframework.boot.webmvc.test.autoconfigure` |
+| `@WebFluxTest` | `org.springframework.boot.test.autoconfigure.web.reactive` | Same as Boot 2 | Same as Boot 3 | `org.springframework.boot.webflux.test.autoconfigure` |
+| Mock dependency beans | Boot's `@MockBean` | Boot's `@MockBean` | Spring Framework 6.2+ `@MockitoBean` preferred; `@MockBean` deprecated | `@MockBean`/`@SpyBean` removed; use `@MockitoBean`/`@MockitoSpyBean` |
+| Test dependencies | `spring-boot-starter-test` and `spring-security-test` | Same | Same | Modularized: `spring-boot-starter-webmvc-test`, `spring-boot-starter-webflux-test`, `spring-boot-starter-security-test` |
+| HTTP client integration tests | `TestRestTemplate` in legacy Boot package | Boot test web client package | Boot test web client package | `TestRestTemplate` moved to `org.springframework.boot.resttestclient` module/package |
+| Test server | `@SpringBootTest(RANDOM_PORT)` | Same | Same | Same, but check new test starters and annotations |
 
-Bảng chỉ là **điểm khởi đầu cho migration**. Ở các patch releases, kiểm tra Javadoc đúng phiên bản đang dùng; không lấy tài liệu Boot 4 để sửa import trong dự án Boot 3.3 hoặc ngược lại.
+This table is only **a starting point for migration**. Across patch releases, consult Javadoc for the exact active version; do not use Boot 4 docs to edit imports in a Boot 3.3 project or vice versa.
 
-### 2.1. Vì sao Boot 4 dễ gây nhầm hơn đổi một annotation?
+### 2.1. Why is Boot 4 easier to misconfigure than renaming one annotation?
 
-Spring Boot 4 tách nhiều hỗ trợ thành các module công nghệ riêng. Vì vậy một dự án có thể **biên dịch Java business code** nhưng test slice thiếu class khi chưa khai báo starter test mới. Cần sửa đồng thời:
+Spring Boot 4 splits much of its support into technology-specific modules. Thus a project may **compile Java business code** yet miss test-slice classes until the new test starters are declared. Update simultaneously:
 
-- Dependency runtime/starter cho Servlet hoặc Reactive.
-- Dependency test starter tương ứng với MVC/WebFlux.
-- Dependency test starter cho Spring Security.
-- Package import của những annotation do Spring Boot cung cấp.
-- Các override/mock và configuration chỉ xuất hiện trong test context.
+- Runtime/starter dependencies for Servlet or Reactive.
+- Test starter dependencies matching MVC/WebFlux.
+- Test starter dependency for Spring Security.
+- Import packages for Spring Boot-provided annotations.
+- Overrides/mocks and configurations present only in the test context.
 
-Một lỗi `cannot find symbol WebMvcTest` có thể do **sai import** hoặc **không có module test MVC**; chỉ thay import mà không cập nhật dependency có thể vẫn thất bại.
+A `cannot find symbol WebMvcTest` error can stem from either **a wrong import** or **a missing MVC test module**; changing only the import without updating dependencies will still fail.
 
-## 3. Kiểm tra đúng package: những gì đổi và không đổi
+## 3. Verifying exact packages: what changes and what stays
 
-### 3.1. Import test slice theo major version
+### 3.1. Test slice imports by major version
 
-Đối với **Boot 2.7 và Boot 3.x**:
+For **Boot 2.7 and Boot 3.x**:
 
 ```java
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
@@ -72,7 +72,7 @@ import org.springframework.boot.test.autoconfigure.web.reactive.WebFluxTest;
 import org.springframework.boot.test.autoconfigure.web.reactive.AutoConfigureWebTestClient;
 ```
 
-Đối với **Boot 4.x**:
+For **Boot 4.x**:
 
 ```java
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
@@ -82,13 +82,13 @@ import org.springframework.boot.webflux.test.autoconfigure.WebFluxTest;
 import org.springframework.boot.webflux.test.autoconfigure.AutoConfigureWebTestClient;
 ```
 
-Mỗi code block trên đại diện cho **một thế hệ**, không import cả hai bộ vào cùng file. Tên annotation về mặt ý nghĩa vẫn tương tự, nhưng **fully qualified name đã thay đổi** ở Boot 4.
+Each code block represents **one generation**—never import both sets into the same file. Annotation names remain conceptually similar, yet their **fully qualified names changed** in Boot 4.
 
-Ngoài test slice, `@SpringBootTest` vẫn thuộc `org.springframework.boot.test.context.SpringBootTest`; `@Import` vẫn thuộc `org.springframework.context.annotation.Import`; `@WithMockUser` vẫn thuộc `org.springframework.security.test.context.support.WithMockUser`. Vì thế **không được replace toàn bộ package `org.springframework.boot.test.*` thành một package duy nhất**.
+Outside test slices, `@SpringBootTest` remains in `org.springframework.boot.test.context.SpringBootTest`; `@Import` remains in `org.springframework.context.annotation.Import`; `@WithMockUser` remains in `org.springframework.security.test.context.support.WithMockUser`. Therefore **never replace all `org.springframework.boot.test.*` packages with a single package**.
 
-### 3.2. @MockBean so với @MockitoBean
+### 3.2. @MockBean vs @MockitoBean
 
-Trong Boot 3.3 trở về trước, cách viết phổ biến:
+In Boot 3.3 and earlier, common usage was:
 
 ```java
 import org.springframework.boot.test.mock.mockito.MockBean;
@@ -99,7 +99,7 @@ class ReportsSliceTest {
 }
 ```
 
-Với Boot 3.4+ (Spring Framework 6.2+) và Boot 4, ưu tiên:
+With Boot 3.4+ (Spring Framework 6.2+) and Boot 4, prefer:
 
 ```java
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -110,20 +110,20 @@ class ReportsSliceTest {
 }
 ```
 
-`@MockBean`/`@SpyBean` của Boot đã bị deprecate ở thế hệ 3.4 và bị loại trong Boot 4. `@MockitoBean`/`@MockitoSpyBean` là cơ chế **bean override của Spring Framework**, không phải rename import trong cùng thư viện Spring Boot.
+Boot's `@MockBean`/`@SpyBean` were deprecated in the 3.4 generation and removed in Boot 4. `@MockitoBean`/`@MockitoSpyBean` are **Spring Framework's bean override mechanism**, not an import rename inside Spring Boot.
 
-Lưu ý về khác biệt:
+Key differences to note:
 
-- `@MockitoBean` thường đặt trên **field của test** hoặc type-level phù hợp, không đặt tùy tiện trong `@Configuration` rồi mong Spring coi đó là bean definition như một số mẫu `@MockBean` cũ.
-- Với nhiều bean cùng type, dùng `@Qualifier` hoặc tên bean để override **đúng bean**; tránh vô tình thay sai `JwtDecoder` hay service.
-- Override tạo mock khi không có bean có thể che một lỗi cấu hình production. Nếu mục đích là bảo đảm bean **phải tồn tại**, kiểm tra các tùy chọn nghiêm ngặt như `enforceOverride` và behavior theo Spring Framework version.
-- `@MockitoSpyBean` cần bean thật để spy và có ràng buộc khác `@MockitoBean`; đừng thay máy móc toàn bộ spy thành mock.
+- `@MockitoBean` is typically placed on **test fields** or at the type level appropriately—do not place it arbitrarily inside `@Configuration` expecting Spring to treat it as a regular bean definition as in some old `@MockBean` patterns.
+- When multiple beans share a type, use `@Qualifier` or a bean name to override **the exact bean**; avoid accidentally replacing the wrong `JwtDecoder` or service.
+- Overrides that create a mock when no bean exists can mask a production configuration bug. If your goal is ensuring a bean **must exist**, check strict options such as `enforceOverride` and behavior for your Spring Framework version.
+- `@MockitoSpyBean` requires a real bean to spy and has different constraints from `@MockitoBean`; do not mechanically replace all spies with mocks.
 
-Sau migration, luôn chạy một **negative security test**. Việc Mockito hoạt động chưa chứng minh Spring AOP, filter chain hoặc JWT converter được nạp đúng.
+After migration, always run a **negative security test**. Seeing Mockito work does not prove Spring AOP, filter chains, or JWT converters are properly loaded.
 
-### 3.3. javax.servlet sang jakarta.servlet trong Boot 3+
+### 3.3. javax.servlet to jakarta.servlet in Boot 3+
 
-Ví dụ một Servlet filter cũ:
+Example of a legacy Servlet filter:
 
 ```java
 // Boot 2.x / Spring Framework 5:
@@ -133,7 +133,7 @@ import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 ```
 
-Với Boot 3+:
+With Boot 3+:
 
 ```java
 import jakarta.servlet.FilterChain;
@@ -142,22 +142,22 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 ```
 
-Cần sửa cả **mã production và test helpers** nếu chúng dùng Servlet APIs. Các thành phần Jakarta EE khác như `javax.validation.*`, `javax.persistence.*` (nếu có) cũng cần migration đúng API. Tuy nhiên không phải **mọi** namespace bắt đầu bằng `javax` đều chuyển sang `jakarta`: các API Java SE như `javax.crypto` hoặc `javax.sql` có tên riêng và không được đổi máy móc.
+Update both **production code and test helpers** if they use Servlet APIs. Other Jakarta EE namespaces such as `javax.validation.*` and `javax.persistence.*` (where used) also migrate to Jakarta APIs. However, not **every** namespace starting with `javax` moves to `jakarta`: Java SE APIs like `javax.crypto` or `javax.sql` keep their names and must not be changed blindly.
 
-Nếu test hỏng ở `MockHttpServletRequest` hoặc filter nhận sai kiểu request, kiểm tra đặc biệt việc module cũ còn kéo `javax.servlet-api` xung đột với container Jakarta.
+If tests fail on `MockHttpServletRequest` or filters receive the wrong request type, check specifically whether an old module pulls in `javax.servlet-api` conflicting with the Jakarta container.
 
-### 3.4. Security API thay đổi theo thế hệ
+### 3.4. Security API changes across generations
 
-Một cấu hình cũ từng dùng:
+An older configuration may have used:
 
 ```java
-// Mẫu cũ để nhận diện khi review migration:
+// Legacy pattern for recognition during migration review:
 http.authorizeRequests()
     .antMatchers("/api/admin/**").hasRole("ADMIN")
     .anyRequest().authenticated();
 ```
 
-Cách viết bean `SecurityFilterChain` với API mới:
+Writing a `SecurityFilterChain` bean with the modern API:
 
 ```java
 @Configuration
@@ -176,13 +176,13 @@ class HttpSecurityConfig {
 }
 ```
 
-`WebSecurityConfigurerAdapter` đã bị loại ở Spring Security 6. Khi migration từ Boot 2, cần chuyển sang cấu hình bean; đồng thời kiểm tra lại **thứ tự matcher**, `securityMatcher`, nhiều filter chains và fallback deny/default. Việc code biên dịch không bảo đảm các route được bảo vệ như trước.
+`WebSecurityConfigurerAdapter` was removed in Spring Security 6. When migrating from Boot 2, convert to bean configuration; at the same time re-verify **matcher ordering**, `securityMatcher`, multiple filter chains, and fallback deny/default rules. Compiling cleanly does not guarantee routes are protected as before.
 
-Với method security, cách hiện đại là `@EnableMethodSecurity` thay cho `@EnableGlobalMethodSecurity` trong cấu hình thế hệ mới. Nếu test mock service mang `@PreAuthorize`, method security của service đó **không được kiểm chứng**. Hãy giữ service thật khi mục tiêu là policy ở method.
+For method security, modern configuration uses `@EnableMethodSecurity` instead of `@EnableGlobalMethodSecurity`. If a test mocks a service carrying `@PreAuthorize`, that service's method security **is not tested**. Keep the real service whenever method policy is the target.
 
-## 4. Starter và classpath test: Boot 3 so với Boot 4
+## 4. Starters and test classpaths: Boot 3 vs Boot 4
 
-Đối với một dự án **Boot 3.x Servlet** thường dùng:
+A **Boot 3.x Servlet** project typically uses:
 
 ```groovy
 dependencies {
@@ -194,7 +194,7 @@ dependencies {
 }
 ```
 
-Đối với **Boot 3.x Reactive**:
+For **Boot 3.x Reactive**:
 
 ```groovy
 dependencies {
@@ -206,7 +206,7 @@ dependencies {
 }
 ```
 
-Đối với **Boot 4.x Servlet**, các starter được chuyên biệt hóa:
+For **Boot 4.x Servlet**, starters are specialized:
 
 ```groovy
 dependencies {
@@ -218,7 +218,7 @@ dependencies {
 }
 ```
 
-Đối với **Boot 4.x Reactive**:
+For **Boot 4.x Reactive**:
 
 ```groovy
 dependencies {
@@ -230,13 +230,13 @@ dependencies {
 }
 ```
 
-Các đoạn trên là **nhóm dependency nền tảng**, không liệt kê mọi dependency nghiệp vụ, JSON hoặc OAuth2. Boot 4 còn có những test starter cho các công nghệ khác; test starter công nghệ thường kéo common test starter transitively. Khi dự án dùng cả MVC, WebClient, JWT, persistence hoặc cơ chế khác, bổ sung starter tương ứng theo dependency graph và migration guide chính thức.
+These snippets show **foundational dependency groups**, not every business, JSON, or OAuth2 dependency. Boot 4 also provides test starters for other technologies; technology test starters typically pull in the common test starter transitively. When a project uses MVC, WebClient, JWT, persistence, or other features, add the corresponding starters per the dependency graph and official migration guide.
 
-Đặc biệt khi chuyển sang Boot 4, hỗ trợ `@WithMockUser` và `@WithUserDetails` cần được cung cấp **đúng cách qua `spring-boot-starter-security-test`**, không chỉ sao chép nguyên build.gradle của Boot 3 rồi cho rằng mọi test integration vẫn được kích hoạt.
+Especially when moving to Boot 4, `@WithMockUser` and `@WithUserDetails` support must be provided **properly via `spring-boot-starter-security-test`**, rather than copying a Boot 3 `build.gradle` verbatim and assuming all test integrations stay active.
 
-### 4.1. Đừng kéo cả MVC và WebFlux mà không biết app type
+### 4.1. Do not pull in both MVC and WebFlux without knowing the app type
 
-Nếu một ứng dụng Boot có cả hai web stacks trên classpath, lựa chọn Servlet/Reactive và auto-configuration có thể thay đổi theo dependency, property hoặc test slice. Một `@WebFluxTest` dành cho WebFlux controller không được dùng để kiểm thử Servlet `HttpSecurity`; tương tự `@WebMvcTest` không thay cho test `SecurityWebFilterChain`.
+If a Boot application has both web stacks on the classpath, Servlet vs Reactive selection and auto-configuration can shift depending on dependencies, properties, or test slices. A `@WebFluxTest` for WebFlux controllers must not be used to test Servlet `HttpSecurity`; likewise `@WebMvcTest` does not replace testing `SecurityWebFilterChain`.
 
 | Servlet stack | Reactive stack |
 | --- | --- |
@@ -247,40 +247,40 @@ Nếu một ứng dụng Boot có cả hai web stacks trên classpath, lựa ch�
 | `MockMvc` | `WebTestClient` |
 | `@WebMvcTest` | `@WebFluxTest` |
 
-Đây là **sự khác biệt stack**, không đơn thuần là một thay đổi package giữa Boot 3 và Boot 4.
+This is a **stack distinction**, not simply a package shift between Boot 3 and Boot 4.
 
-## 5. Test slice thực sự nạp những bean nào?
+## 5. Which beans does a test slice actually load?
 
-`@WebMvcTest` chỉ tập trung vào các thành phần MVC; `@WebFluxTest` tập trung các thành phần WebFlux. Chúng không khởi động toàn bộ ứng dụng như `@SpringBootTest`. Một số web security auto-configuration có thể được nạp theo classpath, nhưng các `@Configuration` tùy biến của bạn **không mặc nhiên được import đầy đủ**.
+`@WebMvcTest` focuses only on MVC components; `@WebFluxTest` focuses on WebFlux components. Neither starts the full application like `@SpringBootTest`. Some web security auto-configuration may load based on the classpath, but your custom `@Configuration` classes **are not automatically imported in full**.
 
 ```mermaid
 flowchart TD
-    A["@WebMvcTest / @WebFluxTest"] --> B["Test ApplicationContext giới hạn"]
+    A["@WebMvcTest / @WebFluxTest"] --> B["Scoped test ApplicationContext"]
     B --> C["Controller + web infrastructure"]
-    B --> D["Security auto-configuration (tùy stack/classpath)"]
-    B --> E["Các @Import/test beans được khai báo"]
-    E --> F["SecurityFilterChain / SecurityWebFilterChain thực"]
+    B --> D["Security auto-configuration (per stack/classpath)"]
+    B --> E["Declared @Import / test beans"]
+    E --> F["Real SecurityFilterChain / SecurityWebFilterChain"]
     E --> G["@MockitoBean service, decoder, policy dependency"]
-    F --> H{"Security rule đúng production?"}
-    H -->|"Có"| I["Positive 200 + negative 401/403"]
-    H -->|"Không"| J["Test xanh không đủ chứng minh policy"]
+    F --> H{"Security rules match production?"}
+    H -->|"Yes"| I["Positive 200 + negative 401/403"]
+    H -->|"No"| J["Green tests fail to prove policy"]
 ```
 
-**Không được suy luận từ HTTP status đơn lẻ rằng chain production đang chạy.** Nếu `@WebMvcTest` chỉ trả `401` cho anonymous vì security mặc định chặn mọi request, nó không chứng minh custom rule `hasAuthority("SCOPE_reports.read")` đã được nạp.
+**Never infer from a single HTTP status that the production chain is running.** If `@WebMvcTest` returns `401` for anonymous only because default security blocks everything, it does not prove your custom `hasAuthority("SCOPE_reports.read")` rule was loaded.
 
-### 5.1. Ba câu hỏi kiểm tra từng dependency
+### 5.1. Three checks for every dependency
 
-1. Bean thuộc **web slice** (controller, Jackson, converter, filter được hỗ trợ) hay thuộc **business layer** (`@Service`, repository)?
-2. Bean thuộc **policy cần kiểm tra** (security configuration, authorization manager, converter) hay chỉ là một dependency ngoài như database/HTTP client?
-3. Nếu import cấu hình policy thật, nó cần thêm bean nào: `JwtDecoder`, `ReactiveJwtDecoder`, `AuthenticationProvider`, `ReactiveUserDetailsService` hoặc bean custom?
+1. Does the bean belong to the **web slice** (controller, Jackson, converters, supported filters) or the **business layer** (`@Service`, repositories)?
+2. Does the bean belong to the **policy under test** (security configuration, authorization managers, converters) or merely an external dependency like a database/HTTP client?
+3. If importing the real policy config, which extra beans does it require: `JwtDecoder`, `ReactiveJwtDecoder`, `AuthenticationProvider`, `ReactiveUserDetailsService`, or custom beans?
 
-Với bean business layer, thường dùng `@MockitoBean`. Với policy, nên `@Import` **implementation thật**. Với dependency ngoài, mock/fake đúng tầng. Một test thiếu bean không nên được “chữa” bằng cách gỡ luôn security chain khỏi context.
+For business-layer beans, `@MockitoBean` is typical. For policy, `@Import` the **real implementation**. For external dependencies, mock/fake at the proper boundary. A test missing a bean must never be "fixed" by stripping the security chain out of the context.
 
-## 6. Ví dụ Servlet: @WebMvcTest theo đúng cấu hình security
+## 6. Servlet example: @WebMvcTest with real security configuration
 
-Ví dụ chạy với Boot 3.4+ hoặc Boot 4 khi import đúng annotation phiên bản và có dependency test tương ứng. Phần nội dung các class Spring Security là chung; package của `@WebMvcTest` và `@AutoConfigureMockMvc` chọn theo mục 3.
+This example runs on Boot 3.4+ or Boot 4 once you import the version-appropriate annotations and include matching test dependencies. The Spring Security classes are shared; pick `@WebMvcTest` and `@AutoConfigureMockMvc` packages per section 3.
 
-### 6.1. Controller và service
+### 6.1. Controller and service
 
 ```java
 record ReportDto(String id, String owner) {}
@@ -305,9 +305,9 @@ class ReportsController {
 }
 ```
 
-Service chỉ là interface để slice mock dependency. Mục tiêu ở đây là **security rule tại HTTP boundary**, không phải policy method-level trên implementation service.
+The service is merely an interface so the slice can mock the dependency. The focus here is **security rules at the HTTP boundary**, not method-level policy on a service implementation.
 
-### 6.2. Đưa SecurityFilterChain thật vào slice
+### 6.2. Importing the real SecurityFilterChain into the slice
 
 ```java
 @Configuration(proxyBeanMethods = false)
@@ -327,9 +327,9 @@ class ReportsHttpSecurity {
 }
 ```
 
-Với HTTP Basic, request anonymous vào route bảo vệ thường nhận `401`; user đã được xác thực nhưng không có scope nhận `403`. Nếu production dùng form login, OAuth2 login hoặc custom entry point, kết quả có thể là redirect hoặc body lỗi khác; cần sửa assertions cho phù hợp **chính sách thật**.
+With HTTP Basic, anonymous requests to a protected route typically receive `401`; authenticated users lacking the scope receive `403`. If production uses form login, OAuth2 login, or a custom entry point, responses may be redirects or different error bodies; align assertions with the **real policy**.
 
-### 6.3. Test MVC slice: một ca allow và hai ca deny
+### 6.3. MVC slice test: one allow case and two deny cases
 
 ```java
 @WebMvcTest(controllers = ReportsController.class)
@@ -378,29 +378,29 @@ class ReportsMvcSliceTest {
 }
 ```
 
-Import `@MockitoBean` từ Spring Framework như mục 3.2; các import JUnit, Mockito, AssertJ và Spring MVC Test được lược bỏ trong ví dụ. Nếu test ở Boot 3.3 trở về trước, chuyển riêng field đó sang `@MockBean`.
+Import `@MockitoBean` from Spring Framework as shown in section 3.2; JUnit, Mockito, AssertJ, and Spring MVC Test imports are omitted for brevity. On Boot 3.3 and earlier, switch that field back to `@MockBean`.
 
-**Giá trị của cặp allow/deny:** nếu ai đó bỏ `@Import(ReportsHttpSecurity.class)`, test có thể chuyển sang default policy hoặc fail context. Nhờ test scope đúng và scope sai, bạn có thêm bằng chứng policy chi tiết đang được áp dụng, thay vì chỉ một ca anonymous.
+**Value of the allow/deny pair:** if someone removes `@Import(ReportsHttpSecurity.class)`, tests either fall back to default policy or fail context startup. Testing both a valid scope and a wrong scope provides concrete evidence that your detailed policy is active, rather than just an anonymous check.
 
-### 6.4. Lỗi @WithMockUser(roles) và authorities khi migration
+### 6.4. @WithMockUser(roles) vs authorities errors during migration
 
-`@WithMockUser(roles = "ADMIN")` thường tạo authority `ROLE_ADMIN`; nó **không** tự tạo `SCOPE_reports.read`. Nếu rule dùng `hasAuthority("SCOPE_reports.read")`, hãy dùng:
+`@WithMockUser(roles = "ADMIN")` normally grants authority `ROLE_ADMIN`; it does **not** grant `SCOPE_reports.read`. If the rule uses `hasAuthority("SCOPE_reports.read")`, use:
 
 ```java
 @WithMockUser(authorities = "SCOPE_reports.read")
 ```
 
-Nếu rule dùng `hasRole("ADMIN")`, test có thể dùng:
+If the rule uses `hasRole("ADMIN")`, tests can use:
 
 ```java
 @WithMockUser(roles = "ADMIN")
 ```
 
-Một `403` sau nâng cấp có thể chỉ là test fixture đang cấp **sai authority**; đừng sửa production security rule thành `permitAll()` để làm test xanh.
+A post-upgrade `403` can simply mean the test fixture supplies the **wrong authority**; never relax production rules to `permitAll()` just to turn tests green.
 
-## 7. WebFlux slice: @WebFluxTest và SecurityWebFilterChain
+## 7. WebFlux slice: @WebFluxTest and SecurityWebFilterChain
 
-Ví dụ WebFlux phải ở một **ứng dụng/test context Reactive riêng**. Không import `HttpSecurity` Servlet vào slice Reactive.
+The WebFlux example must live in its own **Reactive app/test context**. Never import Servlet `HttpSecurity` into a Reactive slice.
 
 ```java
 record ReactiveReportDto(String id, String owner) {}
@@ -425,7 +425,7 @@ class ReactiveReportsController {
 }
 ```
 
-Cấu hình security:
+Security configuration:
 
 ```java
 @Configuration(proxyBeanMethods = false)
@@ -500,7 +500,7 @@ class ReportsWebFluxSliceTest {
 }
 ```
 
-`mockUser()` nằm trong `SecurityMockServerConfigurers` của `spring-security-test`. Với `@WebFluxTest` và auto-configured `WebTestClient`, test client thông thường đã được cấu hình với application context. Nếu **tự** tạo client, dùng:
+`mockUser()` comes from `spring-security-test`'s `SecurityMockServerConfigurers`. With `@WebFluxTest` and an auto-configured `WebTestClient`, the test client is normally wired to the application context. If constructing the client **manually**, use:
 
 ```java
 WebTestClient client = WebTestClient
@@ -510,13 +510,13 @@ WebTestClient client = WebTestClient
     .build();
 ```
 
-Không nên dùng `bindToController(controller)` rồi kết luận rằng toàn bộ production `SecurityWebFilterChain` đang chạy. Cũng không dùng `bindToServer()` gọi một server ngoài và nghĩ `mockUser()` sẽ tự chuyển thành HTTP credential trên network.
+Never use `bindToController(controller)` and claim the full production `SecurityWebFilterChain` is running. Likewise, do not use `bindToServer()` against an external server expecting `mockUser()` to translate into network HTTP credentials.
 
-## 8. Resource Server test slice: decoder có cần được mock?
+## 8. Resource Server test slices: should the decoder be mocked?
 
-Khi ứng dụng cấu hình JWT Resource Server, security chain có thể cần `JwtDecoder` (Servlet) hoặc `ReactiveJwtDecoder` (Reactive) lúc khởi tạo. Trong một test slice, auto-configuration liên quan có thể bị giới hạn, dẫn đến lỗi thiếu decoder.
+When an app configures a JWT Resource Server, the security chain may require a `JwtDecoder` (Servlet) or `ReactiveJwtDecoder` (Reactive) at startup. Inside a test slice, relevant auto-configuration may be scoped out, causing a missing-decoder failure.
 
-Ví dụ test Servlet với policy JWT:
+Servlet test example with a JWT policy:
 
 ```java
 @Configuration(proxyBeanMethods = false)
@@ -539,7 +539,7 @@ class ReportsJwtSecurity {
 }
 ```
 
-Trong **test class JWT riêng**, dùng:
+In a **dedicated JWT test class**, use:
 
 ```java
 @WebMvcTest(controllers = ReportsController.class)
@@ -567,26 +567,26 @@ class JwtReportsSliceTest {
 }
 ```
 
-`jwt()` của `SecurityMockMvcRequestPostProcessors` dựng authentication giả, nên **không gọi decoder thật**. Bean `@MockitoBean JwtDecoder` có thể chỉ cần cho chain khởi tạo. Khi muốn kiểm tra Bearer header/decoder interface, gửi `Authorization: Bearer fixture` và stub `JwtDecoder.decode("fixture")`. Khi muốn kiểm tra signature/expiration, dùng decoder thật và compact JWS ký bằng khóa test.
+`SecurityMockMvcRequestPostProcessors.jwt()` creates a synthetic authentication, so it **never invokes the real decoder**. `@MockitoBean JwtDecoder` may only be needed so the chain starts. When testing the Bearer header/decoder interface, send `Authorization: Bearer fixture` and stub `JwtDecoder.decode("fixture")`. When testing signatures/expiration, use a real decoder and compact JWSs signed with test keys.
 
-Trong WebFlux tương đương, dùng `ReactiveJwtDecoder` và `mockJwt()`; không trộn type Servlet/reactive. Để kiểm tra OAuth2/OIDC login thật hoặc opaque introspection, test slice dùng mutator **không đủ**: bổ sung integration test với cookie/session/callback/HTTP token endpoints phù hợp.
+In the WebFlux equivalent, use `ReactiveJwtDecoder` and `mockJwt()`; never mix Servlet/reactive types. To verify real OAuth2/OIDC logins or opaque introspection, slice tests using mutators **are insufficient**: add integration tests exercising cookies/sessions/callbacks/HTTP token endpoints as appropriate.
 
-### 8.1. Boot 4 còn thay đổi các OAuth2 starter names
+### 8.1. Boot 4 also changes OAuth2 starter names
 
-Trong Boot 4, nhiều starter được đặt tên thể hiện rõ Spring Security:
+In Boot 4, several starters explicitly include Spring Security in their names:
 
 ```groovy
-// Ví dụ một ứng dụng Boot 4 làm OAuth2 Resource Server:
+// Example of a Boot 4 OAuth2 Resource Server app:
 implementation 'org.springframework.boot:spring-boot-starter-security-oauth2-resource-server'
 testImplementation 'org.springframework.boot:spring-boot-starter-security-test'
 testImplementation 'org.springframework.boot:spring-boot-starter-webmvc-test'
 ```
 
-Trong Boot 3, starter Resource Server thường là `spring-boot-starter-oauth2-resource-server`. Ở Boot 4, tên cũ có thể còn tương thích theo cơ chế deprecated starter trong giai đoạn nâng cấp, nhưng nên chuyển sang tên mới theo migration guide và kiểm tra dependency graph.
+In Boot 3, the Resource Server starter was typically `spring-boot-starter-oauth2-resource-server`. In Boot 4, old names may remain compatible via deprecated starter artifacts during upgrades, but migrate to the new names per the migration guide and inspect the dependency graph.
 
-## 9. Method security và test slice: nguy cơ ngộ nhận khi mock service
+## 9. Method security and test slices: the danger of mocking the service
 
-Giả sử implementation service có:
+Suppose a service implementation has:
 
 ```java
 @Service
@@ -594,214 +594,214 @@ class ReportApprovalService {
 
     @PreAuthorize("hasAuthority('SCOPE_reports.approve')")
     public void approve(String reportId) {
-        // Thao tác nhạy cảm với report.
+        // Sensitive report operation.
     }
 }
 ```
 
-Nếu `@WebMvcTest` chỉ nạp controller và bạn dùng:
+If `@WebMvcTest` loads only the controller and you declare:
 
 ```java
 @MockitoBean ReportApprovalService approvalService;
 ```
 
-thì `@PreAuthorize` trên implementation thực không được thực thi. Test có thể `200` với user thiếu scope nếu HTTP security chỉ kiểm tra `authenticated()`. Đây **không phải bug của annotation mock**; đó là giới hạn của test slice và phạm vi bạn đã thay thế.
+then `@PreAuthorize` on the real implementation never executes. A test may return `200` for a user lacking the scope if HTTP security only checks `authenticated()`. This is **not a mock-annotation bug**; it is a boundary consequence of test slices and what you replaced.
 
-Khi mục tiêu là **method security**:
+When testing **method security**:
 
-- Nạp service thực qua Spring AOP proxy và bật `@EnableMethodSecurity`, mock repository/dependency dưới nó.
-- Dùng `@SpringBootTest` nếu cấu hình liên quan quá lớn để thể hiện trong slice.
-- Viết test âm tính chứng minh người thiếu scope bị từ chối **trước khi có side effect**.
-- Với Reactive, tương ứng dùng `@EnableReactiveMethodSecurity` và method trả `Mono`/`Flux` theo cách supported.
+- Load the real service through a Spring AOP proxy with `@EnableMethodSecurity` enabled, mocking repositories/dependencies beneath it.
+- Use `@SpringBootTest` if the relevant configuration is too broad for a slice.
+- Write negative tests proving users missing the scope are rejected **before side effects occur**.
+- For Reactive, use `@EnableReactiveMethodSecurity` and methods returning `Mono`/`Flux` in supported form.
 
-Sau khi migration, chỉ kiểm tra `contextLoads()` không bắt được việc `@EnableMethodSecurity` bị bỏ, proxy không được tạo hoặc service bị mock nhầm.
+After migration, a bare `contextLoads()` check will not catch a dropped `@EnableMethodSecurity`, missing proxy, or accidentally mocked service.
 
-## 10. Những điều không nên làm để “sửa” test slice
+## 10. Things you must NOT do to "fix" a test slice
 
-### 10.1. Tắt filters hoặc bỏ security auto-configuration
+### 10.1. Disabling filters or excluding security auto-configuration
 
 ```java
 @AutoConfigureMockMvc(addFilters = false)
 ```
 
-Giúp một số test controller chạy nhưng **vô hiệu hóa kiểm tra HTTP security**. Nếu mục tiêu là kiểm thử `401/403` hoặc CSRF, đừng dùng thiết lập này. Có thể tách một lớp test controller không cần security, nhưng phải có lớp test khác dùng filter chain thật.
+helps some controller tests run yet **disables HTTP security checks**. When testing `401/403` or CSRF, never use this setting. You may keep a separate non-security controller test class, provided another test class exercises the real filter chain.
 
-Tương tự, exclude `SecurityAutoConfiguration` hoặc thêm `permitAll()` chỉ để context chạy được sẽ làm mất policy đang muốn chứng minh. Hãy sửa thiếu bean và test setup thay vì hạ bảo mật.
+Likewise, excluding `SecurityAutoConfiguration` or adding `permitAll()` just to boot the context destroys the policy under test. Fix missing beans and test wiring rather than lowering security.
 
-### 10.2. Chỉ thử anonymous và thấy 401
+### 10.2. Testing only anonymous and seeing 401
 
-Nếu production policy yêu cầu `SCOPE_reports.read`, còn default security chỉ yêu cầu login, cả hai đều có thể trả `401` cho anonymous. Chỉ test anonymous không phân biệt được chúng. Phải thêm ca authenticated **có** scope (`200`) và **không** có scope (`403`).
+If production policy requires `SCOPE_reports.read` while default security only requires login, both return `401` for anonymous. Testing anonymous alone cannot tell them apart. Add authenticated cases **with** the scope (`200`) and **without** the scope (`403`).
 
-### 10.3. Trộn @WebMvcTest và @SpringBootTest
+### 10.3. Mixing @WebMvcTest and @SpringBootTest
 
-`@WebMvcTest` là một test slice với bootstrapper riêng; `@SpringBootTest` là full-context bootstrapper. Đừng đặt cả hai lên cùng một class để “nạp thêm bean”. Nếu slice cần dependency cụ thể, dùng `@Import` hoặc `@MockitoBean`; nếu thật sự muốn full context, dùng `@SpringBootTest` kết hợp `@AutoConfigureMockMvc`.
+`@WebMvcTest` is a test slice with its own bootstrapper; `@SpringBootTest` is a full-context bootstrapper. Never put both on the same class "to load extra beans." If a slice needs specific dependencies, use `@Import` or `@MockitoBean`; if you truly need the full context, use `@SpringBootTest` with `@AutoConfigureMockMvc`.
 
-### 10.4. Đổi sang @MockitoBean nhưng đặt sai vị trí
+### 10.4. Switching to @MockitoBean in the wrong place
 
-`@MockitoBean` từ Spring Framework có quy tắc khác `@MockBean` cũ. Đừng kỳ vọng annotation field đặt trong `@TestConfiguration` sẽ hoạt động giống một bean khai báo thông thường. Đặt ở test class hoặc dùng type-level đúng contract; nếu cần mock có cấu hình phức tạp, cân nhắc `@Bean` fake/test implementation được đặt trong `@TestConfiguration` thay vì abuse annotation override.
+Spring Framework's `@MockitoBean` obeys different rules from legacy `@MockBean`. Do not expect a field inside `@TestConfiguration` to behave like a normal bean declaration. Place it on the test class or use type-level declarations per contract; if a mock requires complex setup, prefer a `@Bean` fake/test implementation inside `@TestConfiguration` over misusing override annotations.
 
-### 10.5. Chỉ sửa import mà không sửa dependency
+### 10.5. Fixing imports without fixing dependencies
 
-Trong Boot 4, `@WebMvcTest` nằm trong module test MVC riêng. Khi chỉ chuyển import mà vẫn thiếu `spring-boot-starter-webmvc-test`, lỗi `package does not exist` chưa hết. Hãy kiểm tra dependency management, đặc biệt các module test bị tách và Spring Security Test starter.
+In Boot 4, `@WebMvcTest` lives in a dedicated MVC test module. Changing only the import while omitting `spring-boot-starter-webmvc-test` still yields `package does not exist`. Check dependency management, especially split test modules and the Spring Security Test starter.
 
-### 10.6. Sửa package Mockito bằng cách thêm dependency chồng chéo
+### 10.6. Fixing Mockito packages by adding conflicting dependencies
 
-Không nên thêm một phiên bản Mockito, JUnit, Spring Framework hoặc Spring Security khác major chỉ để làm `@MockBean`/`@MockitoBean` biên dịch. Làm vậy dễ tạo các lỗi classpath khó tái hiện. Ưu tiên BOM/plugin của Boot đúng version; nếu cần override, phải có lý do và kiểm tra compatibility thực.
+Never add a different major version of Mockito, JUnit, Spring Framework, or Spring Security just to make `@MockBean`/`@MockitoBean` compile. Doing so creates hard-to-reproduce classpath errors. Stick to Boot's BOM/plugin for your version; any override requires justification and verified compatibility.
 
-## 11. Chẩn đoán lỗi nâng cấp theo triệu chứng
+## 11. Diagnosing upgrade errors by symptom
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách kiểm tra/sửa |
+| Symptom | Common cause | How to check/fix |
 | --- | --- | --- |
-| `package org.springframework.boot.test.autoconfigure.web.servlet does not exist` ở Boot 4 | Package `@WebMvcTest` đã chuyển | Import `org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest` và thêm MVC test starter |
-| `cannot find symbol MockBean` ở Boot 4 | Annotation Boot đã bị loại | Dùng `org.springframework.test.context.bean.override.mockito.MockitoBean` |
-| `MockitoBean cannot be resolved` ở Boot 3.2/3.3 | Chưa có Spring Framework 6.2 | Dùng `@MockBean` tương thích hoặc nâng Spring Boot theo lộ trình |
-| `javax.servlet.*` không tồn tại trên Boot 3+ | Jakarta migration | Dùng `jakarta.servlet.*`, kiểm tra dependency xung đột |
-| `WebSecurityConfigurerAdapter` không tồn tại | Spring Security 6+ | Bean `SecurityFilterChain` + DSL mới |
-| `Unable to find a @SpringBootConfiguration` | Test package nằm ngoài vùng tìm application config | Kiểm tra vị trí test hoặc cấu hình context rõ |
-| `NoSuchBeanDefinitionException: ReportService` | Service không thuộc MVC/WebFlux slice | Mock service qua annotation đúng thế hệ |
-| `NoSuchBeanDefinitionException: JwtDecoder` | Security JWT chain đã import nhưng decoder thiếu | Mock decoder cho test policy, dùng decoder thật cho crypto test |
-| `NoSuchBeanDefinitionException: ReactiveJwtDecoder` | Dùng JWT trong WebFlux nhưng thiếu bean reactive | Cung cấp đúng reactive decoder/test config |
-| `No qualifying bean of type SecurityFilterChain` hoặc default policy khác | Cấu hình security tùy biến không nằm trong slice | `@Import` đúng configuration hoặc full context |
-| `403` khi POST dù authority đúng | CSRF token thiếu hoặc policy khác | Phân biệt CSRF với authorization; dùng `csrf()` nếu policy cần |
-| `@WithMockUser` không có tác dụng | Thiếu security test infrastructure/listener/starter phù hợp | Kiểm tra Boot 4 `spring-boot-starter-security-test` và binding test client |
-| `WebTestClient` có nhưng `mockUser()` không áp dụng | Client tự bind chưa gắn security context hoặc gọi server thật | `bindToApplicationContext(...).apply(springSecurity())` khi in-process |
-| `@PreAuthorize` không bị từ chối | Mock service hoặc chưa bật method security | Test service thật qua proxy, `@EnableMethodSecurity` |
-| `@SpringBootTest` không inject MockMvc ở Boot 4 | Chưa auto-configure MockMvc | Thêm `@AutoConfigureMockMvc` và test starter phù hợp |
-| `TestRestTemplate` không tìm thấy trong Boot 4 | Tách module và đổi package | Module `spring-boot-resttestclient`/test starter phù hợp, import đúng package |
-| Test suite chỉ chạy một phần | JUnit tags/source set/test task khác | Kiểm tra Gradle/Maven task và số test thực thi |
+| `package org.springframework.boot.test.autoconfigure.web.servlet does not exist` in Boot 4 | `@WebMvcTest` package moved | Import `org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest` and add MVC test starter |
+| `cannot find symbol MockBean` in Boot 4 | Boot annotation removed | Use `org.springframework.test.context.bean.override.mockito.MockitoBean` |
+| `MockitoBean cannot be resolved` in Boot 3.2/3.3 | Spring Framework 6.2 not yet present | Use compatible `@MockBean` or upgrade Spring Boot along roadmap |
+| `javax.servlet.*` absent on Boot 3+ | Jakarta migration | Use `jakarta.servlet.*`, check conflicting dependencies |
+| `WebSecurityConfigurerAdapter` absent | Spring Security 6+ | `SecurityFilterChain` bean + modern DSL |
+| `Unable to find a @SpringBootConfiguration` | Test package outside application config scan | Check test package location or specify context explicitly |
+| `NoSuchBeanDefinitionException: ReportService` | Service excluded from MVC/WebFlux slice | Mock service with version-appropriate annotation |
+| `NoSuchBeanDefinitionException: JwtDecoder` | JWT security chain imported without decoder | Mock decoder for policy tests, real decoder for crypto tests |
+| `NoSuchBeanDefinitionException: ReactiveJwtDecoder` | JWT in WebFlux missing reactive bean | Provide reactive decoder/test config |
+| `No qualifying bean of type SecurityFilterChain` or different default policy | Custom security config excluded from slice | `@Import` right configuration or use full context |
+| `403` on POST despite right authority | Missing CSRF token or different policy | Separate CSRF from authorization; pass `csrf()` if required by policy |
+| `@WithMockUser` has no effect | Missing security test infrastructure/listener/starter | Check Boot 4 `spring-boot-starter-security-test` and test client binding |
+| `WebTestClient` exists yet `mockUser()` has no effect | Manually bound client lacks security context or targets live server | Use `bindToApplicationContext(...).apply(springSecurity())` in-process |
+| `@PreAuthorize` fails to deny | Mocked service or method security disabled | Test real service via proxy, enable `@EnableMethodSecurity` |
+| `@SpringBootTest` fails to inject MockMvc in Boot 4 | MockMvc not auto-configured | Add `@AutoConfigureMockMvc` and appropriate test starter |
+| `TestRestTemplate` not found in Boot 4 | Split module and changed package | Add `spring-boot-resttestclient`/appropriate test starter and import right package |
+| Only part of test suite executes | Different JUnit tags/source sets/test tasks | Inspect Gradle/Maven tasks and executed test counts |
 
-Mục tiêu của bảng là xác định **root cause**, không lấy status `401/403` làm dấu hiệu duy nhất của cấu hình đúng.
+The goal of this table is pinpointing the **root cause**, not treating a `401/403` status as sole proof of proper configuration.
 
-## 12. Boot 4: những thay đổi test infrastructure dễ bỏ sót
+## 12. Boot 4: easily overlooked test infrastructure changes
 
-Bên cạnh package của test slice, migration guide Boot 4 nhấn mạnh các chi tiết:
+Alongside test slice packages, the Boot 4 migration guide highlights:
 
-1. **Test module theo công nghệ:** class test nằm ở module MVC/WebFlux/Security tương ứng. Một starter test “chung” không còn là giả định đủ cho mọi test stack.
-2. **Loại bỏ Boot `@MockBean` và `@SpyBean`:** chuyển sang annotations của Spring Framework.
-3. **Hỗ trợ `@WithMockUser`:** dùng security test starter phù hợp khi nâng cấp dependency test.
-4. **`@SpringBootTest` + MockMvc:** thêm `@AutoConfigureMockMvc` để rõ cấu hình MVC test; không phụ thuộc việc bean MockMvc tự xuất hiện.
-5. **`TestRestTemplate`:** package và module thay đổi; có thể cần thêm test-scoped dependency `org.springframework.boot:spring-boot-resttestclient` và runtime `spring-boot-restclient` tùy thiết lập. Đối chiếu Javadoc của version đang dùng.
-6. **`@PropertyMapping` và các tùy chọn HTMLUnit:** một số thuộc tính test configuration chuyển package/cấu trúc, nên khi compile lỗi annotation attribute, đọc hướng dẫn Boot 4 thay vì sửa bằng cast hoặc code phản xạ.
-7. **Test listener/Mockito integration:** khi dùng Mockito `@Mock`/`@Captor` standalone, kiểm tra `MockitoExtension` thay vì trông đợi một Spring Boot listener cũ đã bị loại.
+1. **Technology-specific test modules:** test classes live in dedicated MVC/WebFlux/Security modules. A single "general" test starter is no longer sufficient across all test stacks.
+2. **Removal of Boot `@MockBean` and `@SpyBean`:** switch to Spring Framework annotations.
+3. **`@WithMockUser` support:** include the appropriate security test starter when upgrading test dependencies.
+4. **`@SpringBootTest` + MockMvc:** add `@AutoConfigureMockMvc` explicitly to configure MVC testing; do not assume a `MockMvc` bean appears automatically.
+5. **`TestRestTemplate`:** package and module changed; you may need test-scoped `org.springframework.boot:spring-boot-resttestclient` and runtime `spring-boot-restclient` depending on setup. Check Javadoc for your version.
+6. **`@PropertyMapping` and HTMLUnit options:** some test-configuration properties moved packages/structures; when annotation attribute compilation fails, consult the Boot 4 guide rather than hacking with casts or reflection.
+7. **Test listeners/Mockito integration:** when using standalone Mockito `@Mock`/`@Captor`, check `MockitoExtension` instead of relying on removed legacy Spring Boot listeners.
 
-Đây là lý do **migration phải có bước kiểm tra compile + runtime behavior**. Một thay đổi classpath thành công có thể vẫn làm test không chạy đúng security integration.
+This is why **migration requires verifying both compilation and runtime behavior**. A classpath change that compiles cleanly can still leave security test integration detached.
 
-## 13. Test suite xác nhận migration: không chỉ context loads
+## 13. Post-migration verification suite: not just context loads
 
-Một ma trận cần chạy lại sau khi đổi phiên bản:
+A matrix to rerun after changing versions:
 
-| Ca bắt buộc | Servlet MockMvc | WebFlux WebTestClient | Integration HTTP |
+| Mandatory case | Servlet MockMvc | WebFlux WebTestClient | HTTP integration |
 | --- | --- | --- | --- |
-| Endpoint public vẫn mở theo policy | `200` | `200` | `200` |
-| Endpoint protected, anonymous | `401` hoặc redirect | `401` hoặc redirect | Gửi request không credential |
-| Đã xác thực, sai authority | `403` | `403` | Credential hợp lệ nhưng thiếu scope |
-| Đã xác thực, authority đúng | `200`, principal đúng | `200`, principal đúng | HTTP credential hợp lệ |
-| POST không có CSRF (khi bật CSRF) | `403` | `403` | Token/cookie thiếu |
-| POST có CSRF (khi yêu cầu) | `200/201` | `200/201` | Token/cookie thực |
-| JWT helper cho phép/deny | `jwt()` policy | `mockJwt()` policy | Không thay thế JWT thật |
-| JWT sai chữ ký/hết hạn | Test với decoder thật khác | Test với decoder thật khác | `401` từ Bearer JWS |
-| Method security | Service thật qua proxy | Reactive service thật | Full context nếu phù hợp |
-| Tenant/owner khác | `403/404` theo policy | `403/404` theo policy | IDOR/cross-tenant test |
-| Custom filter/entry point | Filter thật | Reactive WebFilter thật | Credential header qua wire |
+| Public endpoint remains open per policy | `200` | `200` | `200` |
+| Protected endpoint, anonymous | `401` or redirect | `401` or redirect | Request without credentials |
+| Authenticated, wrong authority | `403` | `403` | Valid credentials missing scope |
+| Authenticated, right authority | `200`, right principal | `200`, right principal | Valid HTTP credentials |
+| POST without CSRF (when CSRF enabled) | `403` | `403` | Missing token/cookie |
+| POST with CSRF (when required) | `200/201` | `200/201` | Real token/cookie |
+| JWT helper allow/deny | `jwt()` policy | `mockJwt()` policy | Does not replace real JWT |
+| Invalid-signature/expired JWT | Separate real decoder test | Separate real decoder test | `401` from Bearer JWS |
+| Method security | Real service via proxy | Real reactive service | Full context if needed |
+| Different tenant/owner | `403/404` per policy | `403/404` per policy | IDOR/cross-tenant tests |
+| Custom filter/entry point | Real filter | Real Reactive WebFilter | Credential header over wire |
 
-Đặc biệt lưu ý:
+Pay special attention:
 
-- `@WithMockUser`, `jwt()`, `mockJwt()` và `mockOidcLogin()` tạo sẵn authentication; chúng **không** tự chứng minh mật khẩu, JWT signature, opaque introspection hay OAuth2 redirect/state/code exchange.
-- `@WebMvcTest` có thể mock service; điều đó không kiểm tra `@PreAuthorize` của service thực.
-- `@WebFluxTest` cần đúng `SecurityWebFilterChain` và Reactor Context; không dùng Servlet `SecurityContextHolder` để giả lập identity reactive.
-- `@SpringBootTest(RANDOM_PORT)` cho HTTP server thật; annotation mock auth trên test thread không tự chuyển qua network.
+- `@WithMockUser`, `jwt()`, `mockJwt()`, and `mockOidcLogin()` pre-populate authentication; they **do not** verify passwords, JWT signatures, opaque introspection, or OAuth2 redirects/state/code exchange.
+- `@WebMvcTest` may mock services; that does not test `@PreAuthorize` on the real service.
+- `@WebFluxTest` needs the real `SecurityWebFilterChain` and Reactor Context; never use Servlet `SecurityContextHolder` to simulate reactive identity.
+- `@SpringBootTest(RANDOM_PORT)` runs a real HTTP server; thread-local mock auth annotations do not cross the network.
 
-**Tiêu chí sau nâng cấp:** các test *được phép* và *bị từ chối* vẫn cho kết quả đúng, bean policy được nạp đúng, và những bước authentication mà test slice đã giả lập được kiểm tra bổ sung ở tầng tích hợp cần thiết.
+**Post-upgrade criteria:** *allow* and *deny* tests still yield exact outcomes, policy beans are loaded properly, and authentication steps simulated by test slices are covered separately at the required integration tier.
 
-## 14. Lộ trình nâng cấp có kiểm soát
+## 14. Controlled upgrade roadmap
 
-### Bước 1 — Xác định baseline thực
+### Step 1 — Capture the real baseline
 
-Ghi lại:
+Record:
 
-- Spring Boot plugin/BOM và phiên bản Java.
-- Phiên bản Spring Framework/Security thực tế đã resolve.
-- Runtime stack (Servlet, Reactive hoặc cả hai cho những mục đích khác nhau).
-- Danh sách test slices `@WebMvcTest`, `@WebFluxTest`, `@DataJpaTest` nếu có, và những annotation mock đang dùng.
-- Những security configurations được `@Import`, các custom filters, method security và các dependency ngoài như JWT decoder.
-- Ma trận `200/401/403` cùng critical policies đang được kiểm chứng.
+- Spring Boot plugin/BOM and Java version.
+- Actual resolved Spring Framework/Security versions.
+- Runtime stack (Servlet, Reactive, or both for separate concerns).
+- List of `@WebMvcTest`, `@WebFluxTest`, `@DataJpaTest` slices if present, and active mock annotations.
+- `@Import`ed security configurations, custom filters, method security, and external dependencies like JWT decoders.
+- The `200/401/403` matrix and critical policies currently verified.
 
-Chạy baseline suite trên phiên bản cũ trước khi sửa, lưu kết quả test và các giới hạn đã biết.
+Run the baseline suite on the old version before making edits, saving test outcomes and known limits.
 
-### Bước 2 — Nâng build/JDK theo ma trận tương thích
+### Step 2 — Upgrade build/JDK per compatibility matrix
 
-Dùng Java toolchain và dependency management thống nhất; không nâng Spring Security lên một major khác trước rồi giữ Boot cũ nếu không có chiến lược tương thích rõ. Kiểm tra các Jakarta imports trong production/test khi chuyển Boot 2 → 3. Với Boot 4, cập nhật test starters và package mới.
+Use a unified Java toolchain and dependency management; do not jump Spring Security ahead by a major version while pinning old Boot without an explicit compatibility strategy. Check Jakarta imports across production and test code when moving Boot 2 → 3. For Boot 4, update test starters and new packages.
 
-Nếu đổi nhiều major cùng lúc, cân nhắc đi qua một phiên bản trung gian để phân lập lỗi về build, Jakarta, DSL, Mockito hay moduleization.
+When crossing multiple major versions at once, consider stepping through an intermediate release to isolate build, Jakarta, DSL, Mockito, and modularization issues.
 
-### Bước 3 — Sửa cấu hình security trước khi sửa assertions
+### Step 3 — Fix security configuration before editing assertions
 
-Chuyển `WebSecurityConfigurerAdapter`/`antMatchers` sang DSL hiện đại, xác định lại `SecurityFilterChain`/`SecurityWebFilterChain`. Giữ nguyên ý nghĩa các rule, thứ tự matcher, entry points và fallback. Không sửa expected `401/403` để hợp thức hóa một policy vô tình thay đổi.
+Migrate `WebSecurityConfigurerAdapter`/`antMatchers` to modern DSL and redefine `SecurityFilterChain`/`SecurityWebFilterChain`. Preserve rule semantics, matcher order, entry points, and fallbacks. Never edit expected `401/403` values to legitimize an unintended policy shift.
 
-### Bước 4 — Sửa test dependencies, imports, mock annotations
+### Step 4 — Update test dependencies, imports, and mock annotations
 
-Thực hiện theo **đúng cột phiên bản**:
+Follow the **exact version column**:
 
 ```text
-Boot 3.3 hoặc cũ hơn:
-  @WebMvcTest / @WebFluxTest từ org.springframework.boot.test.autoconfigure...
-  @MockBean từ org.springframework.boot.test.mock.mockito
+Boot 3.3 or older:
+  @WebMvcTest / @WebFluxTest from org.springframework.boot.test.autoconfigure...
+  @MockBean from org.springframework.boot.test.mock.mockito
 
 Boot 3.4–3.5:
-  Các test slice vẫn ở package org.springframework.boot.test.autoconfigure...
-  Ưu tiên @MockitoBean từ Spring Framework 6.2+
+  Test slices remain in org.springframework.boot.test.autoconfigure...
+  Prefer @MockitoBean from Spring Framework 6.2+
 
 Boot 4.x:
   @WebMvcTest -> org.springframework.boot.webmvc.test.autoconfigure
   @WebFluxTest -> org.springframework.boot.webflux.test.autoconfigure
   @MockitoBean / @MockitoSpyBean -> Spring Framework
-  Có test starter MVC/WebFlux/Security tương ứng
+  Include the corresponding MVC/WebFlux/Security test starters
 ```
 
-Nếu test đang dùng `@MockBean` bên trong `@Configuration`, cần **thiết kế lại vị trí override**, không chỉ thay import.
+If tests use `@MockBean` inside `@Configuration`, **redesign where overrides are placed** rather than merely swapping imports.
 
-### Bước 5 — Tái khẳng định ranh giới slice
+### Step 5 — Reconfirm slice boundaries
 
-Mỗi class test phải trả lời:
+Every test class must answer:
 
-- Controller đang được kiểm tra là class nào?
-- Security configuration nào được nạp qua `@Import`?
-- Dependency nào bị mock, và có đang mock mất policy cần kiểm chứng không?
-- Request chạy qua filters thật không?
-- User/authority/tenant từ đâu đến?
-- Khi dùng JWT/OAuth2/OIDC mutator, validation thực có được test ở nơi khác không?
+- Which controller class is under test?
+- Which security configuration is loaded via `@Import`?
+- Which dependencies are mocked, and do any mocks shadow policies under test?
+- Do requests pass through real filters?
+- Where do users/authorities/tenants originate?
+- When using JWT/OAuth2/OIDC mutators, is real validation tested elsewhere?
 
-### Bước 6 — Chạy test và kiểm tra kết quả thực
+### Step 6 — Run tests and inspect real outputs
 
-Theo quy trình dự án, biên dịch và chạy unit/slice tests, integration tests cùng các contract tests. Không chỉ xem build xanh: đối chiếu **số lượng test**, danh sách skipped, JUnit reports, status từng security case và stacktrace của các lỗi context.
+Following project process, compile and run unit/slice tests, integration tests, and contract tests. Do not look only at a green build: verify **test counts**, skipped tests, JUnit reports, per-case security statuses, and stack traces of any context failures.
 
-Không thay `addFilters=false` hoặc `permitAll()` để nhanh chóng làm suite xanh nếu mục tiêu chính là security regression.
+Never set `addFilters=false` or `permitAll()` just to force a suite green when the goal is security regression testing.
 
-### Bước 7 — Cập nhật CI và tài liệu migration
+### Step 7 — Update CI and migration documentation
 
-Tài liệu nâng cấp nên chỉ rõ import nào thay, test starter nào cần thêm, policy nào đã được test, bước nào chưa có integration test. Có thể thêm linter/static check để phát hiện `@MockBean` trong nhánh Boot 4 hoặc `javax.servlet` trong nhánh Boot 3+, nhưng cần loại trừ hợp lý theo project structure.
+Migration notes should specify which imports changed, which test starters were added, which policies were verified, and which steps still lack integration coverage. You can add linters/static checks to flag `@MockBean` on Boot 4 branches or `javax.servlet` on Boot 3+ branches, with sensible exclusions matching project structure.
 
-## 15. Bài thực hành
+## 15. Hands-on exercises
 
-1. Chuẩn bị một test `@WebMvcTest` dùng `@MockBean` và import Boot 3.3. Ghi lại source import cùng behavior khi người có/không có `SCOPE_reports.read` truy cập endpoint.
-2. Với Boot 3.4+, chuyển từ `@MockBean` sang `@MockitoBean` (Spring Framework 6.2+) trong test class; không thay các rule security. Kiểm tra ba ca `200/401/403`.
-3. Khi đi lên Boot 4, đổi package `@WebMvcTest`/`@AutoConfigureMockMvc` và thêm `spring-boot-starter-webmvc-test`, `spring-boot-starter-security-test`. Chạy lại test; giải thích vì sao thiếu test starter có thể gây lỗi import dù business code không đổi.
-4. Dựng biến thể `@WebFluxTest` cho `ReactiveReportsController`, dùng `SecurityWebFilterChain` thật và mock service reactive. Chạy hai ca scope đúng/sai và anonymous, sau đó thử bỏ `@Import(ReactiveReportsSecurity.class)` trên một nhánh thử nghiệm để quan sát test nào phát hiện policy bị thay.
-5. Chuyển một Servlet filter test từ `javax.servlet.*` sang `jakarta.servlet.*` và kiểm tra không kéo thư viện Servlet 2.x cũ vào classpath Boot 3+.
-6. Thêm JWT Resource Server vào một test class riêng, dùng `@MockitoBean JwtDecoder` và `jwt()` để kiểm tra authorization. Viết thêm HTTP integration test Bearer JWT đã ký thật và token sai chữ ký để xác nhận decoder.
-7. Thử mock service mang `@PreAuthorize`; giải thích tại sao test controller không còn bảo vệ method policy. Khôi phục service thật ở một integration test.
-8. Lập bảng thay đổi build/import/bean theo phiên bản; kèm danh sách `200/401/403`, số test đã chạy và những lớp validation hiện còn giả lập.
+1. Prepare a `@WebMvcTest` test using `@MockBean` and Boot 3.3 imports. Record source imports and behavior when users with/without `SCOPE_reports.read` hit the endpoint.
+2. On Boot 3.4+, switch `@MockBean` to `@MockitoBean` (Spring Framework 6.2+) in the test class without changing security rules. Verify the `200/401/403` triad.
+3. When moving to Boot 4, update `@WebMvcTest`/`@AutoConfigureMockMvc` packages and add `spring-boot-starter-webmvc-test` and `spring-boot-starter-security-test`. Rerun tests; explain why omitting a test starter breaks imports even when business code is unchanged.
+4. Build a `@WebFluxTest` variant for `ReactiveReportsController`, using a real `SecurityWebFilterChain` and mocking the reactive service. Run valid/wrong-scope and anonymous tests, then temporarily remove `@Import(ReactiveReportsSecurity.class)` on a scratch branch to observe which test detects the altered policy.
+5. Migrate a Servlet filter test from `javax.servlet.*` to `jakarta.servlet.*` and verify no legacy Servlet 2.x library enters the Boot 3+ classpath.
+6. Add JWT Resource Server in a dedicated test class using `@MockitoBean JwtDecoder` and `jwt()` to test authorization. Add an HTTP integration test sending real signed Bearer JWTs and bad-signature tokens to verify the decoder.
+7. Try mocking a service carrying `@PreAuthorize`; explain why the controller test no longer enforces method policy. Restore the real service in an integration test.
+8. Build a version-by-version table of build/import/bean changes alongside the `200/401/403` list, executed test counts, and which validation layers remain simulated.
 
-**Tiêu chí hoàn thành:** sau migration, các annotation test slice đến từ **đúng package và module** của Spring Boot đang dùng; các bean bảo mật và phụ thuộc được nạp đúng phạm vi; Mockito override hoạt động theo thế hệ; và bộ test chứng minh cả **đường cho phép lẫn đường từ chối** chứ không chỉ biên dịch hoặc tải context thành công.
+**Completion criteria:** after migration, test slice annotations come from **the exact packages and modules** of the active Spring Boot version; security beans and collaborators load at the proper scope; Mockito overrides behave per generation; and tests prove both **allow and deny paths** rather than merely compiling or loading contexts.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Boot 4.0 Migration Guide](https://github.com/spring-projects/spring-boot/wiki/Spring-Boot-4.0-Migration-Guide): module/test starter mới, package organization, thay thế `@MockBean` và các thay đổi testing.
-- [Spring Boot 3.5 — Testing Spring Boot Applications](https://docs.spring.io/spring-boot/3.5/reference/testing/spring-boot-applications.html): `@WebMvcTest`, `@WebFluxTest` và phạm vi slice.
-- [Spring Boot 4 — WebMvcTest Javadoc](https://docs.spring.io/spring-boot/4.0/api/java/org/springframework/boot/webmvc/test/autoconfigure/WebMvcTest.html): package và các thành phần auto-configured.
-- [Spring Boot 4 — WebFluxTest Javadoc](https://docs.spring.io/spring-boot/4.0/api/java/org/springframework/boot/webflux/test/autoconfigure/WebFluxTest.html): package, bean scanning và `WebTestClient`.
-- [Spring Framework — Bean Override in Tests](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/bean-overriding.html): `@MockitoBean`, `@MockitoSpyBean` và override semantics.
-- [Spring Security — MockMvc Setup](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/setup.html): tích hợp security filters vào `MockMvc`.
-- [Spring Security — WebTestClient Setup](https://docs.spring.io/spring-security/reference/reactive/test/web/setup.html): reactive `springSecurity()` và `WebTestClient`.
-- [Spring Security — Servlet Authorization](https://docs.spring.io/spring-security/reference/servlet/authorization/authorize-http-requests.html): `authorizeHttpRequests` và request matchers.
-- [Spring Security — Method Security](https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html): proxy và `@PreAuthorize`.
+- [Spring Boot 4.0 Migration Guide](https://github.com/spring-projects/spring-boot/wiki/Spring-Boot-4.0-Migration-Guide): new test modules/starters, package organization, `@MockBean` replacement, and testing changes.
+- [Spring Boot 3.5 — Testing Spring Boot Applications](https://docs.spring.io/spring-boot/3.5/reference/testing/spring-boot-applications.html): `@WebMvcTest`, `@WebFluxTest`, and slice boundaries.
+- [Spring Boot 4 — WebMvcTest Javadoc](https://docs.spring.io/spring-boot/4.0/api/java/org/springframework/boot/webmvc/test/autoconfigure/WebMvcTest.html): package and auto-configured components.
+- [Spring Boot 4 — WebFluxTest Javadoc](https://docs.spring.io/spring-boot/4.0/api/java/org/springframework/boot/webflux/test/autoconfigure/WebFluxTest.html): package, bean scanning, and `WebTestClient`.
+- [Spring Framework — Bean Override in Tests](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/bean-overriding.html): `@MockitoBean`, `@MockitoSpyBean`, and override semantics.
+- [Spring Security — MockMvc Setup](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/setup.html): integrating security filters into `MockMvc`.
+- [Spring Security — WebTestClient Setup](https://docs.spring.io/spring-security/reference/reactive/test/web/setup.html): reactive `springSecurity()` and `WebTestClient`.
+- [Spring Security — Servlet Authorization](https://docs.spring.io/spring-security/reference/servlet/authorization/authorize-http-requests.html): `authorizeHttpRequests` and request matchers.
+- [Spring Security — Method Security](https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html): proxies and `@PreAuthorize`.

@@ -1,145 +1,145 @@
-# Giới hạn của tốc độ đọc và ghi trong Spring Batch
+# Read and Write Speed Limits in Spring Batch
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Một job Spring Batch có thể chạy trên 16 thread hoặc nhiều worker JVM mà vẫn không nhanh hơn, bởi tất cả cùng chờ một câu truy vấn nguồn, một database đích hoặc dịch vụ bên ngoài. Để mở rộng workload dữ liệu lớn, cần phân biệt **khả năng đọc (read throughput)**, **khả năng xử lý (processing throughput)** và **khả năng ghi (write throughput)**, sau đó xác định phần nào đang giới hạn tốc độ hoàn thành của toàn job.
+A Spring Batch job can run on 16 threads or multiple worker JVMs and still go no faster because everything waits on a single source query, a target database, or an external service. To scale large-data workloads, you must distinguish **read throughput**, **processing throughput**, and **write throughput**, then identify which stage limits the completion rate of the entire job.
 
-Bài thuộc chương **Tổng quan scaling** trong module **SPRING_BATCH_SCALING_OPERATIONS**. Nội dung gắn việc đo nút thắt đọc/ghi với lựa chọn multi-threaded step, parallel steps, partitioning, các mô hình phân tán, thread safety, retry/restart và vận hành theo tài nguyên thật.
+This lesson belongs to the **Scaling Overview** chapter in the **SPRING_BATCH_SCALING_OPERATIONS** module. It connects read/write bottleneck measurement to choosing among multi-threaded steps, parallel steps, partitioning, distributed models, thread safety, retry/restart behavior, and real-resource operations.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Đo và phân biệt item đọc/giây, item ghi/giây, byte/giây, latency và thời gian hoàn thành job.
-- Giải thích vì sao tăng số thread/worker không vượt được giới hạn của hệ thống nguồn hoặc đích.
-- Ước lượng giới hạn throughput của pipeline, kể cả trường hợp processor lọc hoặc tạo ra nhiều item đầu ra.
-- Nhận diện các nút thắt về query plan, index, cursor, pagination, JDBC, batch write, lock, transaction log và connection pool.
-- Chọn hướng cải thiện đọc/ghi trước khi tăng concurrency hoặc phân tán sang nhiều JVM.
-- Xây dựng benchmark có kiểm soát, kiểm tra lỗi/restart và tránh đánh đổi tốc độ lấy tính đúng dữ liệu.
+- Measure and distinguish items read/sec, items written/sec, bytes/sec, latency, and job elapsed time.
+- Explain why adding threads or workers cannot bypass limits of the source or destination system.
+- Estimate pipeline throughput limits, including cases where the processor filters or fans out multiple output items.
+- Spot bottlenecks in query plans, indexes, cursors, pagination, JDBC, batch writes, locks, transaction logs, and connection pools.
+- Choose read/write improvements before raising concurrency or distributing across multiple JVMs.
+- Build controlled benchmarks, test failures/restarts, and avoid trading data correctness for speed.
 
-## 1. Tốc độ đọc và ghi là những đại lượng khác nhau
+## 1. Read Speed and Write Speed Are Different Quantities
 
-Một step theo mô hình chunk thường có đường xử lý:
+A chunk-oriented step typically follows this processing path:
 
 ~~~mermaid
 flowchart LR
-    A[(Nguồn)] --> R["ItemReader<br/>đọc dữ liệu"]
-    R --> P["ItemProcessor<br/>lọc / biến đổi"]
-    P --> W["ItemWriter<br/>ghi theo chunk"]
-    W --> B[(Đích)]
+    A[(Source)] --> R["ItemReader<br/>read data"]
+    R --> P["ItemProcessor<br/>filter / transform"]
+    P --> W["ItemWriter<br/>write per chunk"]
+    W --> B[(Destination)]
 ~~~
 
-Có thể định nghĩa:
+We can define:
 
-- **Read throughput:** số item được reader ghi nhận đã đọc trong một giây.
-- **Process throughput:** số item được xử lý trong một giây; khi retry, cần xác định đang đếm số lượt xử lý hay số item duy nhất.
-- **Write throughput:** số item đầu ra được writer ghi nhận thành công trong một giây.
-- **Byte throughput:** dung lượng dữ liệu được chuyển qua mạng/đĩa trong một giây; hữu ích khi item có kích thước rất khác nhau.
-- **Latency:** thời gian hoàn tất một thao tác đọc, ghi, chunk hoặc giao dịch; là yếu tố quyết định mức concurrency cần thiết.
-- **Job elapsed time:** tổng thời gian từ khi job/step bắt đầu đến lúc kết thúc, bao gồm mở kết nối, khởi tạo, chờ, retry và phối hợp các step.
+- **Read throughput:** number of items recorded as read by the reader per second.
+- **Process throughput:** number of items processed per second; during retries, specify whether you count processing attempts or unique items.
+- **Write throughput:** number of output items successfully recorded by the writer per second.
+- **Byte throughput:** data volume transferred over network/disk per second; useful when item sizes vary widely.
+- **Latency:** time to complete a single read, write, chunk, or transaction; governs how much concurrency is needed.
+- **Job elapsed time:** total duration from job/step start to finish, including opening connections, initialization, waits, retries, and step coordination.
 
-Spring Batch có thể ghi các chỉ số **readCount**, **writeCount**, **filterCount**, **skipCount**, **commitCount** và **rollbackCount** vào StepExecution. Chúng giúp quan sát kết quả nhưng không tự nói chính xác phần nào chậm: để biết nguyên nhân cần thêm metric từ JDBC, database, CPU, bộ nhớ, mạng và hệ thống bên ngoài.
+Spring Batch records **readCount**, **writeCount**, **filterCount**, **skipCount**, **commitCount**, and **rollbackCount** on `StepExecution`. They help observe outcomes, yet do not pinpoint which stage is slow: finding root causes requires metrics from JDBC, the database, CPU, memory, network, and external systems.
 
-### Vì sao readCount khác writeCount?
+### Why Does `readCount` Differ from `writeCount`?
 
-Processor có thể trả về **null** để lọc item, bỏ qua item lỗi theo cấu hình skip hoặc một writer có thể gửi dữ liệu theo cơ chế gộp. Vì vậy, không được mặc định rằng:
+A processor may return **null** to filter an item, items may be skipped under a skip policy, or a writer may emit batched outputs. Therefore, never assume:
 
 \[
 \mathrm{readCount} = \mathrm{writeCount}
 \]
 
-Ví dụ, đọc 1 triệu giao dịch nhưng chỉ 70% hợp lệ để tổng hợp; theo mô hình một item đầu vào tạo tối đa một item đầu ra, số item ghi hợp lệ chỉ khoảng **700.000**. Nếu write throughput bằng 7.000 item/s, cần hiểu đó là 7.000 **item đầu ra** mỗi giây, không phải 7.000 item đầu vào/giây.
+For example, reading 1 million transactions where only 70% are valid for aggregation yields roughly **700,000** valid written items under a 1-to-at-most-1 model. If write throughput is 7,000 items/s, understand that as 7,000 **output items** per second, not 7,000 input items/sec.
 
-## 2. Giới hạn throughput của cả pipeline
+## 2. Pipeline Throughput Limits
 
-Mỗi công đoạn có một **năng lực phục vụ tối đa** khi được đo trong điều kiện cụ thể. Một pipeline ổn định không thể hoàn thành nhanh hơn công đoạn giới hạn của nó.
+Each stage has a **maximum service capacity** when measured under specific conditions. A steady pipeline cannot complete faster than its limiting stage.
 
-Với pipeline một-đổi-một (mỗi item đọc tạo một item ghi), giới hạn lý tưởng:
+For a one-to-one pipeline (each read item produces one written item), the ideal bound is:
 
 \[
 R_{\mathrm{job}}
 \leq \min(R_{\mathrm{read}},R_{\mathrm{process}},R_{\mathrm{write}})
 \]
 
-Trong đó mọi đại lượng có cùng đơn vị **item đầu vào tương đương/giây**. Đây là **cận trên** chứ không phải giá trị job chắc chắn đạt: read, process và write có thể tuần tự một phần, dùng chung connection hoặc cạnh tranh tài nguyên.
+where all terms share the same unit of **equivalent input items/second**. This is an **upper bound**, not a guaranteed runtime rate: reading, processing, and writing may be partially serialized, share connections, or contend for resources.
 
-### Khi processor lọc hoặc nhân bản item
+### When the Processor Filters or Multiplies Items
 
-Gọi:
+Let:
 
-- \(R_r\): năng lực đọc nguồn tính bằng item đầu vào/giây.
-- \(R_p\): năng lực xử lý tính bằng item đầu vào/giây.
-- \(R_w\): năng lực ghi tính bằng item đầu ra/giây.
-- \(a\): số item đầu ra trung bình trên một item đầu vào, tính theo dữ liệu nghiệp vụ đại diện.
+- \(R_r\): source read capacity in input items/sec.
+- \(R_p\): processing capacity in input items/sec.
+- \(R_w\): write capacity in output items/sec.
+- \(a\): average output items per input item, measured on representative business data.
 
-Khi tỷ lệ chuyển đổi tương đối ổn định và không có bottleneck khác:
+When the conversion ratio stays relatively stable and no other bottleneck interferes:
 
 \[
 R_{\mathrm{input,effective}}
 \leq \min\left(R_r,R_p,\frac{R_w}{a}\right)
 \]
 
-Nếu processor lọc 25% đầu vào thì \(a=0{,}75\). Nếu mỗi item đầu vào tạo ba kết quả thì \(a=3\). Trường hợp \(a=0\) cần phân tích riêng vì job có thể không ghi gì; không được chia cho 0.
+If the processor filters out 25% of input, \(a=0.75\). If each input item generates three output records, \(a=3\). The \(a=0\) case needs separate analysis since the job may write nothing; never divide by 0.
 
-**Ví dụ giả định:** Reader tối đa 12.000 item đầu vào/s; processor xử lý được 18.000 item đầu vào/s; writer tối đa 7.000 item đầu ra/s; 75% item được giữ lại. Khi đó:
+**Hypothetical example:** Reader maxes out at 12,000 input items/s; processor handles 18,000 input items/s; writer maxes out at 7,000 output items/s; 75% of items are retained. Then:
 
 \[
 R_{\mathrm{input,effective}}
-\leq \min\left(12.000,18.000,\frac{7.000}{0{,}75}\right)
-\approx 9.333\ \mathrm{item\ đầu\ vào/s}
+\leq \min\left(12\,000,\,18\,000,\,\frac{7\,000}{0.75}\right)
+\approx 9\,333\ \mathrm{input\ items/s}
 \]
 
-Dù reader đọc được 12.000 item/s, tốc độ đầu vào hữu ích bị giới hạn ở khoảng **9.333 item/s** vì writer là nút thắt. Nếu tăng reader lên 20.000 item/s mà writer không đổi, toàn pipeline **không** tự nhanh hơn.
+Even though the reader can read 12,000 items/s, effective input speed is capped near **9,333 items/s** because the writer is the bottleneck. Boosting the reader to 20,000 items/s without changing the writer will **not** speed up the pipeline.
 
-### Từ throughput đến thời gian hoàn thành
+### From Throughput to Completion Time
 
-Với \(N\) item đầu vào và throughput bền vững \(R\), cận dưới đơn giản:
+With \(N\) input items and sustainable throughput \(R\), a simple lower bound is:
 
 \[
 T_{\mathrm{processing}}\geq\frac{N}{R}
 \]
 
-Ví dụ 9 triệu item và giới hạn 9.333 item/s cần ít nhất khoảng **964 giây (16 phút)** cho phần xử lý theo phép ước lượng này. Thời gian thực tế còn có khởi tạo, chờ, tổng hợp, biến động tải, rollback và restart.
+For instance, 9 million items at a 9,333 items/s limit require at least around **964 seconds (16 minutes)** for processing under this estimate. Real runtime also includes initialization, waits, aggregation, load swings, rollbacks, and restarts.
 
-**Lưu ý:** Chunk-oriented step thông thường không phải pipeline ba công đoạn hoàn toàn tách rời với bộ đệm vô hạn. Trong một chunk, read/process/write phối hợp theo cách framework tổ chức transaction; tốc độ đo từng công đoạn tách biệt chỉ là thông tin năng lực và không được cộng/trừ như ba máy độc lập mà không xét cách chúng chạy thực tế.
+**Note:** A standard chunk-oriented step is not three completely decoupled stages with infinite buffers. Within a chunk, read/process/write coordinate inside the framework's transaction loop; standalone stage rates reflect stage capacity and cannot be added or subtracted like independent machines without considering actual execution flow.
 
-## 3. Vì sao tăng worker không giải quyết được một nút thắt chung?
+## 3. Why Adding Workers Cannot Fix a Shared Bottleneck
 
-Giả sử một database đích ghi bền vững tối đa **10.000 record/s** với schema, transaction và tải hiện tại. Một worker xử lý 4.000 record/s; ba worker lý tưởng có thể tạo 12.000 record/s nhưng database vẫn không thể nhận bền vững quá mức tối đa giả định.
+Suppose a target database sustains at most **10,000 records/s** under current schema, transactions, and load. One worker handles 4,000 records/s; three workers could ideally emit 12,000 records/s, yet the database still cannot sustainably absorb more than its assumed cap.
 
 ~~~mermaid
 flowchart TB
-    W1["Worker 1<br/>4k/s"] --> D["DB đích<br/>trần 10k/s"]
+    W1["Worker 1<br/>4k/s"] --> D["Target DB<br/>cap 10k/s"]
     W2["Worker 2<br/>4k/s"] --> D
     W3["Worker 3<br/>4k/s"] --> D
     W4["Worker 4<br/>4k/s"] --> D
-    D --> O["Throughput hoàn thành<br/>không vượt trần DB"]
+    D --> O["Completion throughput<br/>cannot exceed DB cap"]
 ~~~
 
-Khi tăng worker, các hiện tượng có thể xuất hiện:
+As workers increase, several symptoms can appear:
 
-- Connection pool chạm giới hạn và thời gian chờ connection tăng.
-- Truy vấn đọc cùng bảng quét quá nhiều hàng, cạnh tranh CPU và I/O của DB.
-- Các transaction ghi giữ khóa lâu hơn, gây lock wait và deadlock.
-- Transaction log hoặc thiết bị lưu trữ bão hòa.
-- Retry do timeout tăng; tổng công việc phải làm có thể lớn hơn trước.
-- Broker hoặc API ngoài có queue lớn dần, tăng latency dù số worker tăng.
+- Connection pools hit limits and connection wait times climb.
+- Queries scanning the same table examine too many rows, competing for DB CPU and I/O.
+- Write transactions hold locks longer, causing lock waits and deadlocks.
+- Transaction logs or storage devices saturate.
+- Timeout-triggered retries rise; total work performed can exceed the original baseline.
+- Brokers or external APIs accumulate growing queues, increasing latency despite more workers.
 
-Cần phân biệt **năng lực của một worker** với **năng lực tổng của tài nguyên chia sẻ**. Nâng số replica chỉ mở rộng phần việc thực sự độc lập và có tài nguyên đáp ứng.
+Distinguish **per-worker capacity** from **total shared-resource capacity**. Adding replicas scales only genuinely independent work backed by adequate resources.
 
-### Công thức cận trên theo ngân sách
+### Budget-Based Upper-Bound Formula
 
-Nếu có \(p\) worker và một worker xử lý tối đa \(r\) item/s khi chạy đơn lẻ, trong khi nguồn và đích có trần \(R_r\) và \(R_w\) ở cùng đơn vị, có thể ước lượng:
+With \(p\) workers each handling at most \(r\) items/s standalone, while source and destination cap out at \(R_r\) and \(R_w\) in the same units, you can estimate:
 
 \[
 R_{\mathrm{job}}\leq\min(p\,r,R_r,R_w)
 \]
 
-Đây là cận trên thô, giả định xử lý một-đổi-một. Trong thực tế \(r\) có thể **giảm khi \(p\) tăng** vì các worker cùng cạnh tranh CPU, DB và network.
+This is a rough upper bound assuming one-to-one processing. In practice, \(r\) can **shrink as \(p\) grows** because workers compete for CPU, DB, and network.
 
-## 4. Các nút thắt thường gặp ở ItemReader
+## 4. Common Bottlenecks in `ItemReader`
 
-### 4.1. Query plan và index
+### 4.1. Query Plans and Indexes
 
-Một reader chậm có thể thực hiện query phải quét hàng triệu dòng dù mỗi lần chỉ lấy vài nghìn record. Ví dụ:
+A slow reader may execute queries scanning millions of rows even when fetching only a few thousand records per call. Example:
 
 ~~~sql
 SELECT id, customer_id, amount_cents
@@ -150,48 +150,48 @@ ORDER BY id
 LIMIT :pageSize;
 ~~~
 
-Truy vấn minh họa cho keyset pagination; điều kiện, cú pháp LIMIT và index phù hợp phụ thuộc hệ quản trị. Cần kiểm tra **EXPLAIN/EXPLAIN ANALYZE**, số hàng scan, độ chọn lọc, sort, truy cập index và thời gian chờ I/O. Với truy vấn trên, index liên quan đến business_date và id có thể cần được đánh giá, nhưng không có chỉ mục đúng cho mọi phân bố dữ liệu.
+This query illustrates keyset pagination; predicates, `LIMIT` syntax, and optimal indexes depend on the database engine. Inspect **EXPLAIN/EXPLAIN ANALYZE**, rows scanned, selectivity, sorts, index access, and I/O waits. In the query above, indexes covering `business_date` and `id` should be evaluated, though no single index fits every data distribution.
 
-**Tăng số luồng đọc không chữa được query plan kém.** Nếu mỗi worker thực hiện full table scan, thêm worker nhân tải lên hệ thống nguồn.
+**Adding read threads does not cure a bad query plan.** If each worker triggers a full table scan, adding workers multiplies load on the source system.
 
-### 4.2. Cursor và paging có chi phí khác nhau
+### 4.2. Cursors and Paging Carry Different Costs
 
-**JdbcCursorItemReader** đọc theo ResultSet/cursor, thường giữ tài nguyên đọc trong thời gian step hoạt động. Nó phù hợp với dữ liệu lớn nếu driver và DB hỗ trợ streaming hiệu quả và cấu hình được kiểm chứng, nhưng cần chú ý connection, timeout, khả năng restart và cursor state.
+**`JdbcCursorItemReader`** streams over a `ResultSet`/cursor, typically holding read resources open throughout the step. It works well for large datasets when the driver and DB stream efficiently and settings are verified, but monitor connections, timeouts, restartability, and cursor state.
 
-**JdbcPagingItemReader** lấy dữ liệu theo trang; mỗi trang có query, thường cần sort key rõ ràng và duy nhất để hạn chế trùng/mất dữ liệu. Mức độ hiệu quả phụ thuộc chiến lược paging, index và độ ổn định của tập dữ liệu. Với một số cách phân trang sử dụng OFFSET lớn, database có thể tốn công bỏ qua nhiều hàng; keyset/range có thể hiệu quả hơn tùy reader và DB.
+**`JdbcPagingItemReader`** fetches data page by page; each page issues a query and usually requires a clear, unique sort key to prevent duplicates or omissions. Efficiency depends on paging strategy, indexes, and dataset stability. Some `OFFSET`-based paging approaches force the DB to skip many rows at high offsets; keyset/range approaches can perform better depending on the reader and DB.
 
-**FlatFileItemReader** bị giới hạn bởi tốc độ đọc file, decoding, parsing và việc chia nhỏ file. Một file dùng con trỏ chung không tự an toàn khi nhiều thread cùng đọc; có thể phải tạo nhiều file/range độc lập hoặc thay kiến trúc đọc.
+**`FlatFileItemReader`** is bounded by file I/O speed, decoding, parsing, and file splitting. A single file with a shared pointer is not automatically safe for multi-threaded reads; you may need separate files/byte ranges or a different read design.
 
-**Reader gọi API** còn chịu latency, quota, phân trang phía dịch vụ và chính sách retry. Nếu nguồn áp dụng rate limit 500 request/s, thêm 20 worker có thể chỉ dẫn đến lỗi HTTP 429 và backoff.
+**API-backed readers** face latency, quotas, server-side pagination, and retry policies. If the source enforces a 500 req/s rate limit, adding 20 workers may just trigger HTTP 429 errors and backoff.
 
-### 4.3. JDBC fetch size và page size
+### 4.3. JDBC Fetch Size and Page Size
 
-**Fetch size** thường là gợi ý cho JDBC driver về số hàng lấy trong một lượt trao đổi. **Page size** của paging reader là quy mô một trang query. Hai thông số không đồng nghĩa với **commit interval** của chunk.
+**Fetch size** is typically a hint to the JDBC driver on how many rows to retrieve per network round trip. **Page size** on a paging reader sets the size of one query page. Neither equals the step's **commit interval**.
 
-| Thông số | Ý nghĩa chính | Rủi ro nếu chọn không phù hợp |
+| Setting | Primary Meaning | Risk If Misconfigured |
 | --- | --- | --- |
-| JDBC fetch size | Hành vi lấy hàng qua driver | Quá nhỏ tăng round trip; quá lớn tăng buffer/memory |
-| Paging page size | Số hàng yêu cầu trong một trang | Quá nhỏ tăng số query; quá lớn tăng latency và memory |
-| Commit interval | Lượng input mục tiêu/chunk và ranh giới transaction | Quá nhỏ tăng commit; quá lớn kéo dài transaction và rollback |
-| Reader concurrency | Số reader hoạt động cùng lúc | Tranh chấp DB, pool, API quota; sai checkpoint nếu chia sẻ state |
+| JDBC fetch size | Driver row-retrieval batching | Too small increases round trips; too large inflates buffers/memory |
+| Paging page size | Rows requested per page query | Too small increases query count; too large increases latency and memory |
+| Commit interval | Target input items per chunk and transaction boundary | Too small increases commits; too large stretches transactions and rollbacks |
+| Reader concurrency | Number of concurrently active readers | DB/pool/API-quota contention; broken checkpoints if sharing state |
 
-Không mặc định fetch size luôn được driver tôn trọng hoặc mọi DB driver đều streaming với cùng cấu hình. Cần kiểm chứng hành vi thật bằng metric và profiler.
+Never assume every driver honors fetch size or streams identically under the same configuration. Verify real behavior with metrics and profiling.
 
-### 4.4. Phần xử lý nằm ngay trong reader
+### 4.4. Processing Work Hidden Inside the Reader
 
-Đôi khi Bottleneck “đọc chậm” thực ra là **RowMapper**, JSON/XML parsing, chuyển timezone, decompress hoặc ánh xạ entity tốn CPU. Nếu query DB trả về nhanh nhưng ứng dụng tiêu tốn CPU khi tạo object, thêm index sẽ không giúp nhiều.
+Sometimes a “slow read” bottleneck is actually a CPU-heavy **`RowMapper`**, JSON/XML parsing, timezone conversion, decompression, or entity mapping. If the DB query returns quickly yet the application burns CPU constructing objects, adding indexes will barely help.
 
-Hãy đo riêng **thời gian DB thực thi query**, **thời gian truyền dữ liệu** và **thời gian ánh xạ/parsing**. Với dữ liệu hàng chục triệu item, nhiều allocation nhỏ có thể gây GC đáng kể.
+Measure **DB query execution time**, **network transfer time**, and **mapping/parsing time** separately. Over tens of millions of items, heavy small-object allocations can trigger significant GC overhead.
 
-## 5. Các nút thắt thường gặp ở ItemWriter
+## 5. Common Bottlenecks in `ItemWriter`
 
-### 5.1. Ghi từng dòng và ghi theo batch
+### 5.1. Row-by-Row Writes vs. Batched Writes
 
-Writer ghi một SQL statement mỗi item thường tạo nhiều round trip hơn writer hỗ trợ JDBC batch. Chẳng hạn việc ghi 1 triệu record bằng 1 triệu request riêng có thể tốn nhiều thời gian chờ mạng và transaction hơn khi gửi các nhóm câu lệnh phù hợp.
+A writer issuing one SQL statement per item generally causes far more round trips than one using JDBC batching. Writing 1 million records via 1 million separate round trips can spend vastly more time on network waits and transactions than sending grouped statement batches.
 
-Spring Batch hỗ trợ các writer như **JdbcBatchItemWriter** để gom batch update. Tuy nhiên **gọi writer một lần cho 500 item** chưa bảo đảm DB sẽ xử lý thành một thao tác vật lý duy nhất: driver, loại SQL, cấu hình batch, index và DB vẫn ảnh hưởng.
+Spring Batch provides writers like **`JdbcBatchItemWriter`** to batch updates. Still, **invoking the writer once for 500 items** does not guarantee the DB executes it as a single physical operation: driver settings, SQL type, batch configuration, indexes, and DB internals all matter.
 
-Ví dụ logic:
+Illustrative logic:
 
 ~~~java
 @Bean
@@ -215,106 +215,106 @@ public JdbcBatchItemWriter<OrderSummary> orderSummaryWriter(
 }
 ~~~
 
-Đây là ví dụ **PostgreSQL** theo API Spring Batch 5.x và Java 17; cần có lớp/record OrderSummary cùng các import tương ứng và ràng buộc **UNIQUE/PRIMARY KEY** trên order_id. Việc upsert chỉ an toàn nếu nghiệp vụ cho phép ghi lại giá trị theo cùng khóa. Nếu writer cộng dồn tiền hoặc phát sinh side effect, phải thiết kế idempotency riêng.
+This is a **PostgreSQL** example using the Spring Batch 5.x API and Java 17; it assumes an `OrderSummary` class/record, required imports, and a **`UNIQUE`/`PRIMARY KEY`** constraint on `order_id`. Upserting is only safe if business rules allow overwriting values for the same key. If the writer accumulates amounts or triggers side effects, design dedicated idempotency.
 
-### 5.2. Commit interval có điểm bão hòa
+### 5.2. Commit Intervals Hit Diminishing Returns
 
-Chunk quá nhỏ thường trả chi phí transaction nhiều lần. Chunk quá lớn có thể:
+Chunks that are too small pay transaction overhead repeatedly. Chunks that are too large can:
 
-- Giữ kết nối/giao dịch và khóa lâu hơn.
-- Dùng nhiều heap hơn khi lưu item đầu ra.
-- Tăng thời gian rollback/retry khi lỗi xảy ra gần cuối chunk.
-- Làm transaction log/undo chịu áp lực lớn hơn.
-- Chạm timeout khi DB đang chịu tải.
+- Hold connections, transactions, and locks longer.
+- Consume more heap buffering output items.
+- Increase rollback/retry cost when an error occurs near the end of a chunk.
+- Put heavier pressure on transaction logs/undo segments.
+- Hit timeouts when the DB is under load.
 
-Ví dụ thử chunk size **50, 100, 250, 500, 1.000** và quan sát throughput **cùng** transaction duration, rollback và peak heap. Không có một commit interval tối ưu cho mọi workload.
+For example, benchmark chunk sizes **50, 100, 250, 500, 1,000** and observe throughput **alongside** transaction duration, rollbacks, and peak heap. No single commit interval fits every workload.
 
-### 5.3. Index, constraint và xung đột ghi
+### 5.3. Indexes, Constraints, and Write Contention
 
-Ghi vào bảng có nhiều index, foreign key hoặc trigger sẽ có chi phí duy trì cấu trúc dữ liệu. Một số job chậm vì các worker cùng cập nhật một business key, ngay cả khi chúng đọc các partition khác nhau.
+Writing to tables with many indexes, foreign keys, or triggers carries maintenance overhead. Some jobs slow down because workers update the same business key even when reading completely separate partitions.
 
-Ví dụ, tám worker đều cập nhật một dòng **daily_total** thì các transaction có thể phải chờ cùng một row lock. Một kiến trúc thay thế là worker ghi kết quả theo partition vào vùng riêng, sau đó step tổng hợp tuần tự hoặc gộp có kiểm soát.
+For example, if eight workers all update one **`daily_total`** row, transactions queue behind the same row lock. An alternative architecture is having workers write partition-scoped outputs independently, followed by a sequential or controlled merge step.
 
-Giảm index hoặc thay đổi constraint không phải hành động tuning tự động: chúng có thể phục vụ tính đúng và truy vấn nghiệp vụ khác. Cần xem toàn bộ chi phí, kế hoạch triển khai và rủi ro dữ liệu trước khi thay đổi schema.
+Dropping indexes or relaxing constraints is not an automatic tuning move: they may enforce correctness and serve other business queries. Evaluate full costs, rollout plans, and data risks before altering schemas.
 
-### 5.4. Writer gọi dịch vụ ngoài
+### 5.4. Writers Calling External Services
 
-Nếu writer gọi API HTTP, tốc độ thường bị giới hạn bởi latency, số kết nối, quota và giới hạn của đối tác. Transaction manager của DB **không tự rollback** một API call đã thành công.
+If a writer calls an HTTP API, speed is bounded by latency, connection limits, quotas, and partner limits. A DB transaction manager **does not roll back** an already-succeeded API call.
 
-Khi tăng worker, cần dùng giới hạn concurrency, rate limiter, retry/backoff hợp lý, idempotency key nếu API hỗ trợ và có thể cân nhắc ghi yêu cầu vào transactional outbox để xử lý bất đồng bộ khi phù hợp với nghiệp vụ.
+When scaling workers, apply concurrency caps, rate limiters, sensible retries/backoff, idempotency keys if supported by the API, and consider writing requests to a transactional outbox for asynchronous dispatch when business rules permit.
 
-## 6. Khi đọc nhanh hơn ghi: tồn đọng và backpressure
+## 6. When Reading Is Faster Than Writing: Backlogs and Backpressure
 
-Giả sử nguồn cung cấp **15.000 item/s**, trong khi hệ thống đích chỉ nhận bền vững **9.000 item/s**, và mỗi item đầu vào tương ứng một item đầu ra.
+Suppose the source supplies **15,000 items/s**, while the target system sustainably accepts only **9,000 items/s**, with a 1:1 input-to-output ratio.
 
-Nếu có **hàng đợi trung gian không giới hạn**, tồn đọng tăng lý tưởng khoảng:
+With an **unbounded intermediate queue**, the backlog grows ideally at roughly:
 
 \[
-15.000-9.000=6.000\ \mathrm{item/s}
+15\,000 - 9\,000 = 6\,000\ \mathrm{items/s}
 \]
 
-Sau 10 phút, số item đợi có thể đạt **3,6 triệu** nếu các tốc độ được duy trì và không có điều tiết. Với mỗi item trung bình 1 KiB trước overhead, riêng dữ liệu thô đã cỡ **3,43 GiB**. Thực tế kích thước memory/disk còn cao hơn do metadata, serialization và replication.
+After 10 minutes, queued items can reach **3.6 million** if those rates persist without throttling. At an average of 1 KiB per item before overhead, raw payload alone is about **3.43 GiB**. Actual memory/disk footprint is higher due to metadata, serialization, and replication.
 
-Trong **chunk-oriented step đồng bộ**, người đọc thường không tiếp tục bơm dữ liệu vô hạn khi writer chưa xong; chu trình chunk tự tạo một mức điều tiết. Nhưng trong **remote chunking**, producer/broker/worker có thể có số lượng message đang chờ lớn, và cần backpressure rõ ràng.
+In a **synchronous chunk-oriented step**, the reader does not keep pumping items endlessly while the writer lags; the chunk loop naturally enforces backpressure. In **remote chunking**, however, producer/broker/workers can build massive pending message queues, requiring explicit backpressure.
 
-Các cách kiểm soát:
+Control mechanisms:
 
-- Giới hạn số chunk/message đang chờ (inflight).
-- Dùng queue có capacity và chính sách chờ/điều tiết.
-- Giới hạn số worker và connection tới DB đích.
-- Theo dõi queue depth, message age, retry rate và thời gian xử lý.
-- Định nghĩa quy tắc xử lý khi worker chậm hoặc đích tạm thời không sẵn sàng.
+- Cap in-flight chunks/messages.
+- Use bounded queues with blocking/throttling policies.
+- Limit worker counts and target DB connections.
+- Monitor queue depth, message age, retry rate, and processing time.
+- Define handling rules when workers slow down or the target becomes temporarily unavailable.
 
-**Queue dài hơn không phải throughput cao hơn.** Nó có thể chỉ cho thấy producer nhanh hơn consumer, đồng nghĩa thời gian hoàn tất ngày càng trễ.
+**A longer queue does not mean higher throughput.** It usually indicates the producer outpaces consumers, pushing completion times even later.
 
-## 7. Khi ghi nhanh hơn đọc: writer và worker chờ input
+## 7. When Writing Is Faster Than Reading: Writers and Workers Starve for Input
 
-Ở chiều ngược lại, nếu reader chỉ cung cấp 3.000 item/s mà writer có thể xử lý 20.000 item/s, writer sẽ dành nhiều thời gian chờ dữ liệu. Các cách cải thiện cần xem xét:
+Conversely, if the reader supplies only 3,000 items/s while the writer can handle 20,000 items/s, writers spend much of their time waiting on data. Improvements to examine:
 
-1. **Tối ưu query và index** của nguồn, xác nhận số hàng scan và thứ tự đọc.
-2. **Tăng hiệu quả fetch/paging** nếu driver/query đang mất nhiều round trip.
-3. **Giảm parsing/mapping nặng** ở reader nếu CPU ứng dụng là bottleneck.
-4. **Chia nguồn thành partition độc lập** nếu DB chịu được nhiều reader đồng thời.
-5. **Đổi phương thức trích xuất dữ liệu** khi nguồn hỗ trợ bulk export, snapshot hoặc file theo partition tốt hơn gọi API từng item.
+1. **Optimize source queries and indexes**, checking rows scanned and read order.
+2. **Improve fetch/paging efficiency** if driver/queries incur excessive round trips.
+3. **Reduce heavy parsing/mapping** in the reader if application CPU is the bottleneck.
+4. **Split the source into independent partitions** if the DB supports multiple concurrent readers.
+5. **Change extraction methods** when the source supports bulk exports, snapshots, or partitioned files better than item-by-item API calls.
 
-Trong remote chunking, manager đọc toàn bộ item trước khi gửi tới worker. Nếu reader ở manager là nút thắt, thêm worker process/write thường ít giá trị. Trong remote partitioning, các worker tự đọc phạm vi của mình, nhưng có thể chuyển bottleneck từ manager sang tổng tải của DB nguồn.
+In remote chunking, the manager reads all items before dispatching to workers. If the manager's reader is the bottleneck, adding process/write workers brings little benefit. In remote partitioning, workers read their own ranges, though this can shift the bottleneck from the manager to aggregate source DB load.
 
-## 8. Concurrency, latency và Little's law
+## 8. Concurrency, Latency, and Little's Law
 
-Một hệ thống I/O-bound có thể dùng concurrency để bù thời gian chờ, nhưng concurrency không đồng nghĩa throughput tăng vô hạn.
+An I/O-bound system can use concurrency to hide wait times, yet concurrency does not scale throughput infinitely.
 
-**Little's law** cho hệ thống ổn định:
+**Little's Law** for a stable system:
 
 \[
 L=\lambda W
 \]
 
-Trong đó:
+where:
 
-- \(L\) là số công việc trung bình đang nằm trong hệ thống;
-- \(\lambda\) là tốc độ hoàn tất trung bình (công việc/giây);
-- \(W\) là thời gian trung bình một công việc lưu lại trong hệ thống (giây).
+- \(L\) is the average number of work items in the system;
+- \(\lambda\) is the average completion rate (work items/sec);
+- \(W\) is the average time a work item spends in the system (seconds).
 
-Ví dụ một API ghi trung bình mất **0,2 giây/request**. Để duy trì **100 request/s** nếu mỗi request xử lý một công việc, số request đang hoạt động trung bình cần khoảng **20** trong một mô hình ổn định.
+For example, if a write API averages **0.2 seconds/request**, sustaining **100 requests/s** when each request handles one item requires roughly **20** concurrent in-flight requests in a steady system.
 
-Phép tính không bảo đảm API hỗ trợ 100 request/s: còn có rate limit, quota DB, retry, response variability và tải của server. Nếu server đã bão hòa, tăng concurrency làm **W** tăng và \(\lambda\) có thể đứng yên hoặc giảm.
+This math does not guarantee the API supports 100 requests/s: rate limits, DB quotas, retries, response variance, and server load still apply. Once the server saturates, raising concurrency drives **W** up while \(\lambda\) stagnates or drops.
 
-### Connection pool đặt trần concurrency thực tế
+### Connection Pools Cap Real Concurrency
 
-Giả sử bốn worker JVM, mỗi worker có connection pool tối đa 12. Tổng **cấu hình pool tối đa** của bốn worker là 48 connection, chưa kể manager và các ứng dụng khác. Không đồng nghĩa lúc nào có 48 kết nối đang mở; đây là ngân sách có thể tiêu thụ.
+Suppose four worker JVMs each configure a max connection pool of 12. The combined **maximum pool ceiling** across the four workers is 48 connections, excluding the manager and other apps. This does not mean 48 connections are always open; it is the upper budget they may consume.
 
-Khi step sử dụng nhiều transaction đồng thời, nên so các số đo:
+When steps run multiple concurrent transactions, compare:
 
-- Active connections và idle connections.
-- Thời gian chờ lấy connection.
-- Thời gian query/commit.
-- Số transaction, lock wait và throughput toàn DB.
+- Active connections and idle connections.
+- Connection acquisition wait time.
+- Query/commit durations.
+- Transaction counts, lock waits, and overall DB throughput.
 
-Một pool quá nhỏ gây hàng chờ; pool quá lớn có thể làm DB tốn CPU/memory và tăng contention. Lựa chọn cần căn cứ trên **tổng hệ thống**, không chỉ một JVM.
+A pool that is too small creates queues; a pool that is too large wastes DB CPU/memory and worsens contention. Size pools based on the **entire system**, not a single JVM.
 
-## 9. Multi-threaded step: tăng tải đọc/ghi trong cùng JVM
+## 9. Multi-Threaded Step: Increasing Read/Write Load in One JVM
 
-**Multi-threaded step** dùng TaskExecutor để xử lý các chunk đồng thời. Nó phù hợp khi workload có phần việc độc lập, component được kiểm chứng thread-safe và nguồn/đích còn dư năng lực.
+A **multi-threaded step** uses a `TaskExecutor` to process chunks concurrently. It fits when work is independent, components are verified thread-safe, and source/destination capacity still has headroom.
 
 ~~~java
 @Bean
@@ -336,15 +336,15 @@ public Step importStep(
 }
 ~~~
 
-Đoạn mã minh họa kiểu Spring Batch 5.x; cần bổ sung import, DTO, bean và cấu hình executor phù hợp trong ứng dụng thực tế.
+This snippet illustrates Spring Batch 5.x style; supply imports, DTOs, beans, and a properly configured executor in a real application.
 
-**Rủi ro quan trọng:** nhiều ItemReader có trạng thái mutable như cursor hoặc vị trí file không mặc định thread-safe. Việc đặt TaskExecutor không bảo đảm reader đọc đúng một lần, không bảo đảm thứ tự commit và không tự làm restart an toàn. Phải kiểm tra reader, processor, writer, connection pool, giao dịch và checkpoint trước khi tăng thread.
+**Critical risk:** many `ItemReader`s holding mutable state such as cursors or file positions are not thread-safe by default. Setting a `TaskExecutor` does not guarantee read-once semantics, commit ordering, or safe restarts. Audit reader, processor, writer, connection pools, transactions, and checkpoints before increasing threads.
 
-Một phép đo hữu ích là tăng 1 → 2 → 4 → 8 thread, theo dõi đồng thời **read throughput**, **write throughput**, **query latency**, **rollback** và **data reconciliation**. Nếu read throughput tăng nhưng write throughput không đổi, writer hoặc đích có thể là nút thắt.
+A practical experiment is stepping 1 → 2 → 4 → 8 threads while tracking **read throughput**, **write throughput**, **query latency**, **rollbacks**, and **data reconciliation** together. If read throughput rises while write throughput stays flat, the writer or target is likely the bottleneck.
 
-## 10. Partitioning: nhiều reader độc lập, nhưng cùng chia tài nguyên nguồn
+## 10. Partitioning: Multiple Independent Readers Sharing Source Resources
 
-Partitioning giúp mỗi worker sở hữu phạm vi dữ liệu riêng, tránh chia sẻ một con trỏ đọc mutable:
+Partitioning gives each worker its own data slice, avoiding shared mutable read pointers:
 
 ~~~mermaid
 flowchart TB
@@ -354,14 +354,14 @@ flowchart TB
     P1 --> W1[Worker Step 1]
     P2 --> W2[Worker Step 2]
     P3 --> W3[Worker Step 3]
-    W1 --> DB[(Nguồn / đích dùng chung)]
+    W1 --> DB[(Shared source / destination)]
     W2 --> DB
     W3 --> DB
 ~~~
 
-Với **local partitioning**, worker chạy trên thread trong một JVM. Với **remote partitioning**, chúng có thể chạy ở các JVM/máy khác nhau. Cả hai đều cần Partitioner/ExecutionContext, tên partition ổn định và truy vấn phù hợp với phạm vi.
+With **local partitioning**, workers run on threads inside one JVM. With **remote partitioning**, they can run across separate JVMs/machines. Both require a `Partitioner`/`ExecutionContext`, stable partition names, and range-scoped queries.
 
-### Ví dụ worker reader nhận phạm vi ID
+### Example Worker Reader Receiving an ID Range
 
 ~~~java
 @Bean
@@ -397,78 +397,78 @@ public JdbcCursorItemReader<InputOrder> orderReader(
 }
 ~~~
 
-Ví dụ Spring Batch 5.x này giả định InputOrder là record với hai trường **id** và **amountCents**, các import và bean hạ tầng đã được khai báo. **@StepScope** gắn một reader với ngữ cảnh của StepExecution hiện tại; framework không tự tạo các khoảng ID nếu không có Partitioner.
+This Spring Batch 5.x example assumes `InputOrder` is a record with **`id`** and **`amountCents`** fields, with imports and infrastructure beans declared. **`@StepScope`** binds a reader to the current `StepExecution` context; the framework does not generate ID ranges without a `Partitioner`.
 
-Các phạm vi dùng quy tắc **bao gồm cận dưới, loại trừ cận trên**. Phải chốt phạm vi dữ liệu và high-watermark đủ ổn định qua restart. Nếu nguồn bị sửa trong lúc chạy, cần đánh giá snapshot/isolation hoặc chiến lược xử lý thay đổi; phân vùng theo ID một mình chưa đảm bảo cùng một ảnh chụp dữ liệu.
+Ranges follow the **inclusive lower bound, exclusive upper bound** rule. Lock data boundaries and high-watermarks stably across restarts. If the source mutates mid-run, evaluate snapshot/isolation guarantees or change-handling strategies; partitioning by ID alone does not guarantee a consistent data snapshot.
 
-### Cân bằng partition và throughput
+### Partition Balance and Throughput
 
-Nếu partition A có 1 triệu item, partition B có 5.000 item và partition C có 3.000 item, thời gian job vẫn bị kéo dài bởi partition A. Chia range ID bằng nhau không bảo đảm số hàng bằng nhau vì ID có khoảng trống hoặc phân bố dữ liệu lệch.
+If partition A has 1 million items, partition B has 5,000 items, and partition C has 3,000 items, total job time is still dragged out by partition A. Equal ID spans do not guarantee equal row counts due to ID gaps or skewed distributions.
 
-Có thể tạo nhiều partition hơn số worker để cân bằng, nhưng quá nhiều partition nhỏ làm tăng metadata, khởi tạo reader và chi phí điều phối. Hãy đo **thời gian mỗi partition** cùng số item đọc/ghi để phát hiện lệch tải.
+Creating more partitions than workers can smooth load balance, though excessive tiny partitions increase metadata, reader initialization, and coordination overhead. Measure **duration per partition** alongside read/write counts to spot skew.
 
-## 11. Remote chunking và remote partitioning gặp giới hạn khác nhau
+## 11. Remote Chunking and Remote Partitioning Hit Different Limits
 
-| Đặc điểm | Remote chunking | Remote partitioning |
+| Trait | Remote Chunking | Remote Partitioning |
 | --- | --- | --- |
-| Ai đọc nguồn? | Manager đọc item | Mỗi worker tự đọc phần được giao |
-| Dữ liệu gửi qua mạng | Item/chunk và phản hồi | Yêu cầu phần việc/định danh partition; metadata liên quan |
-| Nút thắt đọc thường gặp | Reader trung tâm, serialization, broker | DB nguồn chịu nhiều reader, query/index |
-| Nút thắt ghi thường gặp | DB/API đích của các worker | DB/API đích của các worker |
-| Khả năng tăng worker | Có ích khi process/write chậm hơn reader | Có ích khi nguồn chịu được nhiều reader độc lập |
-| Complexity vận hành | Message queue, ack, retry, payload | Partition ownership, StepExecution, repository, điều phối |
-| Yêu cầu tính đúng | Idempotent write khi message được giao lại | Phân vùng không chồng lấn, checkpoint và idempotency |
+| Who reads the source? | Manager reads items | Each worker reads its assigned slice |
+| Data sent over network | Items/chunks and replies | Work requests/partition descriptors; related metadata |
+| Common read bottlenecks | Central reader, serialization, broker | Source DB serving multiple readers, queries/indexes |
+| Common write bottlenecks | Target DB/API shared by workers | Target DB/API shared by workers |
+| Scaling workers | Helps when process/write is slower than reading | Helps when source tolerates multiple independent readers |
+| Operational complexity | Message queues, acks, retries, payloads | Partition ownership, `StepExecution`, repository, coordination |
+| Correctness needs | Idempotent writes when messages are redelivered | Non-overlapping partitions, checkpoints, and idempotency |
 
-**Remote chunking:** nếu manager đọc tối đa 6.000 item/s, worker có tổng năng lực 30.000 item/s cũng không biến đầu vào thành 30.000 item/s. Thêm worker chỉ có ích nếu ban đầu process/write là phần giới hạn.
+**Remote chunking:** if the manager reads at most 6,000 items/s, workers totaling 30,000 items/s capacity will not turn input into 30,000 items/s. Adding workers only helps when processing/writing was the original bottleneck.
 
-**Remote partitioning:** có thể tách reader trung tâm, nhưng nếu bốn worker cùng khiến DB nguồn full scan hoặc quá tải I/O, tổng read throughput có thể thấp hơn một reader được tối ưu.
+**Remote partitioning:** eliminates the central reader bottleneck, yet if four workers trigger full scans or saturate I/O on the source DB, aggregate read throughput can drop below that of one tuned reader.
 
-Ngoài throughput, hai mô hình đều cần xử lý sự cố worker commit thành công nhưng thông tin xác nhận chưa tới manager, kết nối broker mất và metadata không cập nhật đồng thời. Không dựa vào số worker hoặc trạng thái ack để mặc định “exactly once”; cần idempotency và đối soát nghiệp vụ.
+Beyond throughput, both models must handle workers dying after committing before acks reach the manager, broker disconnects, and unsynchronized metadata updates. Never rely on worker count or ack status to assume “exactly once”; enforce idempotency and business reconciliation.
 
-## 12. Commit interval ảnh hưởng cả tốc độ đọc và ghi
+## 12. Commit Interval Affects Both Read and Write Speed
 
-Trong chunk-oriented step, **commit interval** quyết định số item đầu vào mục tiêu của mỗi chunk. Interval quá nhỏ có thể tạo rất nhiều commit, khiến write throughput giảm do overhead. Interval quá lớn có thể tăng memory, thời gian transaction, lock và lượng công việc phải xử lý lại khi rollback.
+In a chunk-oriented step, the **commit interval** determines the target input item count per chunk. An interval that is too small triggers excessive commits, hurting write throughput with overhead. An interval that is too large increases memory usage, transaction duration, locks, and rework on rollback.
 
-Ví dụ với 2 triệu item đầu vào, nếu không filter/skip/retry:
+Example with 2 million input items, assuming no filters/skips/retries:
 
-| Commit interval | Số chunk xấp xỉ | Điều cần quan sát |
+| Commit Interval | Approx. Chunks | What to Observe |
 | ---: | ---: | --- |
-| 10 | 200.000 | Commit overhead có cao không? |
-| 100 | 20.000 | Writer có gom batch tốt hơn không? |
-| 500 | 4.000 | Throughput/transaction duration cân bằng thế nào? |
-| 2.000 | 1.000 | Heap, lock, rollback có tăng đáng kể không? |
-| 10.000 | 200 | Transaction quá dài hoặc timeout không? |
+| 10 | 200,000 | Is commit overhead excessive? |
+| 100 | 20,000 | Does the writer batch more effectively? |
+| 500 | 4,000 | How do throughput and transaction duration balance? |
+| 2,000 | 1,000 | Do heap, locks, or rollback costs spike? |
+| 10,000 | 200 | Do transactions run too long or time out? |
 
-Không suy ra **số lần commit DB chính xác** từ bảng vì metadata, lỗi/retry và cấu hình giao dịch có thể tạo thêm thao tác. Không có một interval tối ưu cố định; phải đo đúng workload.
+Do not infer the **exact DB commit count** purely from this table because metadata updates, errors/retries, and transaction configurations add operations. No single interval is universally optimal; measure on your actual workload.
 
-**Phân biệt:** một reader có page size 200, writer có JDBC batch size khác và step có commit interval 500 là cấu hình hoàn toàn có thể xảy ra. Page/fetch/batch size thuộc tầng reader/driver/writer, còn commit interval điều khiển chu kỳ chunk.
+**Distinction:** a reader with page size 200, a writer with a different JDBC batch size, and a step with commit interval 500 is an entirely valid setup. Page/fetch/batch sizes belong to the reader/driver/writer layer, while commit interval governs the chunk cycle.
 
-## 13. Đo đúng bottleneck bằng số liệu
+## 13. Measuring the Right Bottleneck with Data
 
-### 13.1. Metric của Spring Batch
+### 13.1. Spring Batch Metrics
 
-Một phép thống kê cơ bản:
+A basic calculation:
 
 \[
 \mathrm{ReadRate}=\frac{\mathrm{readCount}}{T_{\mathrm{step}}},\qquad
 \mathrm{WriteRate}=\frac{\mathrm{writeCount}}{T_{\mathrm{step}}}
 \]
 
-Đơn vị tương ứng item/s; \(T_{\mathrm{step}}\) là thời gian step tính bằng giây, bao gồm chờ, retry và phần kết thúc. Khi so sánh, phải dùng dataset và cùng chính sách filter/skip tương đương.
+Units are items/s; \(T_{\mathrm{step}}\) is step elapsed time in seconds, including waits, retries, and completion overhead. When comparing runs, use equivalent datasets and identical filter/skip policies.
 
-Thông tin StepExecution hữu ích:
+Useful `StepExecution` counters:
 
-| Chỉ số | Cách diễn giải |
+| Counter | Interpretation |
 | --- | --- |
-| readCount | Số item được reader ghi nhận là đã đọc |
-| writeCount | Số item đầu ra được step ghi nhận ghi thành công |
-| filterCount | Item bị processor lọc |
-| commitCount | Số commit ở mức thống kê StepExecution |
-| rollbackCount | Tín hiệu rollback/retry cần truy nguyên |
-| readSkipCount/processSkipCount/writeSkipCount | Item bị skip ở các giai đoạn |
-| startTime/endTime | Mốc tính thời gian step khi có đủ dữ liệu |
+| `readCount` | Number of items recorded as read by the reader |
+| `writeCount` | Number of output items recorded as written by the step |
+| `filterCount` | Items filtered out by the processor |
+| `commitCount` | Commit count tracked at the `StepExecution` level |
+| `rollbackCount` | Rollback/retry signal requiring investigation |
+| `readSkipCount`/`processSkipCount`/`writeSkipCount` | Items skipped at each stage |
+| `startTime`/`endTime` | Boundaries for step duration when populated |
 
-Một truy vấn **đọc metadata** có thể hỗ trợ điều tra, tùy schema và phiên bản JobRepository:
+A **metadata read query** can aid investigation, depending on schema and `JobRepository` version:
 
 ~~~sql
 SELECT STEP_NAME,
@@ -484,237 +484,237 @@ FROM BATCH_STEP_EXECUTION
 WHERE JOB_EXECUTION_ID = :jobExecutionId;
 ~~~
 
-**Lưu ý:** đọc thống kê commitCount không cho biết mọi DB transaction hay chính xác thời gian chờ. Phải kết hợp metric DB/driver, log ứng dụng và tracing.
+**Note:** inspecting `commitCount` does not reveal every DB transaction or exact wait times. Combine it with DB/driver metrics, application logs, and tracing.
 
-### 13.2. Metric nguồn/đích
+### 13.2. Source/Destination Metrics
 
-**Phía đọc:**
+**Read side:**
 
-- p50/p95 query latency, rows scanned/returned, số query và execution plan.
-- JDBC connection wait, fetch/page latency, network receive throughput.
-- CPU parser/mapper, GC và allocation rate.
-- Thời gian đọc mỗi partition, tỷ lệ worker bị idle.
+- p50/p95 query latency, rows scanned/returned, query counts, and execution plans.
+- JDBC connection waits, fetch/page latency, and network receive throughput.
+- Parser/mapper CPU, GC, and allocation rate.
+- Read duration per partition and worker idle ratio.
 
-**Phía ghi:**
+**Write side:**
 
-- Thời gian batch write, commit latency, transaction duration.
-- DB log I/O, active connections, lock wait, deadlock.
-- Số item/batch, lỗi constraint và retry.
-- Thời gian chờ API/quota, số response 429/5xx khi dùng dịch vụ ngoài.
+- Batch write duration, commit latency, and transaction duration.
+- DB log I/O, active connections, lock waits, and deadlocks.
+- Items per batch, constraint errors, and retries.
+- API/quota wait time and 429/5xx response counts when calling external services.
 
-**Từ đầu đến cuối:**
+**End-to-end:**
 
-- Job/step elapsed time và throughput thực tế.
-- CPU, heap, GC của mỗi JVM; disk/network của host.
-- Queue depth, message age và worker utilization nếu phân tán.
-- Số business key duy nhất đã ghi, dữ liệu thiếu/trùng sau restart.
+- Job/step elapsed time and effective throughput.
+- CPU, heap, and GC per JVM; disk/network per host.
+- Queue depth, message age, and worker utilization if distributed.
+- Unique business keys written and missing/duplicate records after restart.
 
-### 13.3. Không nhầm latency với throughput
+### 13.3. Do Not Confuse Latency with Throughput
 
-Một request DB chậm 100 ms không nhất thiết khiến hệ thống chỉ xử lý 10 item/s nếu có nhiều request hợp lệ chạy đồng thời. Ngược lại, nhiều request đang xử lý không đảm bảo throughput cao nếu DB đã bão hòa. Cần đo **cả số hoạt động đồng thời, thời gian phản hồi và số item hoàn tất/giây**.
+A 100 ms DB request does not restrict a system to 10 items/s if many valid requests run concurrently. Conversely, many in-flight requests do not guarantee high throughput if the DB is already saturated. Measure **active concurrency, response latency, and completed items/sec together**.
 
-Với workload có item lớn nhỏ khác nhau, nên bổ sung **MB/s** và phân bố kích thước item. Hai lần chạy cùng 10.000 item/s nhưng item trung bình 1 KiB và 50 KiB có thể tạo tải mạng/heap rất khác nhau.
+For workloads with varying item sizes, add **MB/s** and item size distributions. Two runs both hitting 10,000 items/s—one averaging 1 KiB and another averaging 50 KiB—place vastly different loads on network and heap.
 
-## 14. Quy trình benchmark có kiểm soát
+## 14. Controlled Benchmarking Process
 
-Một thí nghiệm tốt trả lời được: **bottleneck là gì, một thay đổi cải thiện ở đâu và đổi lại chi phí gì?**
+A solid experiment answers: **what is the bottleneck, where did a change improve it, and at what cost?**
 
-### Bước 1 — Chọn dữ liệu đại diện
+### Step 1 — Choose Representative Data
 
-Sử dụng khối lượng, kích thước item, phân bố key, tỷ lệ filter/skip, tỷ lệ cập nhật và index gần thực tế. Chỉ chạy vài nghìn record trên database rỗng có thể khiến phần khởi tạo chiếm phần lớn thời gian và đánh lừa về tốc độ bền vững.
+Match production-like volume, item size, key distribution, filter/skip ratios, update rates, and indexes. Running a few thousand records on an empty database lets startup dominate runtime and misleads about sustained speed.
 
-### Bước 2 — Đo baseline ít concurrency
+### Step 2 — Measure a Low-Concurrency Baseline
 
-Bắt đầu với một step và số thread thấp, ghi:
+Start with one step and low thread count, recording:
 
-- Thời gian read/process/write trên tập dữ liệu đại diện.
-- ReadCount, writeCount, filterCount, commit/rollback.
-- CPU/GC, query latency, batch write latency, connection wait, lock.
-- Tốc độ đọc/ghi bền vững theo từng cửa sổ thời gian thay vì chỉ tốc độ tức thời.
+- Read/process/write durations on the representative dataset.
+- `readCount`, `writeCount`, `filterCount`, commits/rollbacks.
+- CPU/GC, query latency, batch write latency, connection waits, and locks.
+- Sustained read/write rates across time windows rather than instantaneous peaks.
 
-### Bước 3 — Tối ưu đúng tầng đang chậm
+### Step 3 — Optimize the Slow Layer First
 
-Nếu **đọc chậm**, thử query/index, lọc tại nguồn, cột cần lấy, fetch/page size, parsing hoặc chia range. Nếu **ghi chậm**, kiểm tra JDBC batching, số index, lock, transaction duration, writer logic và commit interval.
+If **reading is slow**, inspect queries/indexes, source-side filtering, projected columns, fetch/page sizes, parsing, or range splitting. If **writing is slow**, inspect JDBC batching, index counts, locks, transaction durations, writer logic, and commit intervals.
 
-Sau mỗi thay đổi, đo lại bottleneck: đôi khi khi reader nhanh hơn, writer sẽ trở thành phần giới hạn tiếp theo.
+Re-measure bottlenecks after each change: speeding up the reader often exposes the writer as the next limit.
 
-### Bước 4 — Tăng concurrency từng nấc
+### Step 4 — Increase Concurrency Incrementally
 
-Thử 1 → 2 → 4 → 8 thread/partition/worker khi tài nguyên cho phép. Cố định dataset, code và các tham số khác. Theo dõi speedup, throughput thực tế, DB saturation và rollback.
+Test 1 → 2 → 4 → 8 threads/partitions/workers as infrastructure permits. Hold dataset, code, and other settings constant. Watch speedup, real throughput, DB saturation, and rollbacks.
 
-### Bước 5 — Thử lỗi và restart
+### Step 5 — Test Failures and Restarts
 
-Dừng worker giữa chunk, làm chậm DB, tạo lỗi kết nối, kiểm tra retry/backoff. Sau khi restart, đối soát business key, không chỉ tổng số record. Chỉ chấp nhận cấu hình nhanh hơn nếu không làm sai đầu ra hoặc khiến phục hồi vượt SLA.
+Kill a worker mid-chunk, slow down the DB, induce connection errors, and inspect retries/backoff. After restarting, reconcile business keys—not just row counts. Accept a faster configuration only if it preserves output accuracy and keeps recovery within SLA.
 
-### Bảng kết quả minh họa
+### Illustrative Results Table
 
-Số liệu dưới đây hoàn toàn **giả định**. Hai cột tốc độ mô tả **năng lực đo riêng** của phần đọc và phần ghi trong các bài thử có điều kiện tương đương, không phải hai bộ đếm của cùng một StepExecution:
+The numbers below are entirely **hypothetical**. The two rate columns reflect **separately measured read and write stage capacities** across comparable test runs, not two counters from a single `StepExecution`:
 
-| Cấu hình | Năng lực đọc (input/s) | Năng lực ghi (output/s) | DB lock wait | Kết luận tạm |
+| Configuration | Read Capacity (input/s) | Write Capacity (output/s) | DB Lock Wait | Interim Conclusion |
 | --- | ---: | ---: | --- | --- |
-| 1 worker, chunk 100 | 4.000 | 4.000 | Thấp | Baseline |
-| 2 worker, chunk 100 | 7.200 | 7.100 | Thấp | Song song có ích |
-| 4 worker, chunk 100 | 12.500 | 9.300 | Trung bình | Writer bắt đầu nghẽn |
-| 8 worker, chunk 100 | 14.000 | 9.100 | Cao | Tăng worker phản tác dụng |
-| 4 worker, chunk 500 + writer tối ưu | 14.000 | 12.300 | Trung bình | Cải thiện bottleneck ghi |
+| 1 worker, chunk 100 | 4,000 | 4,000 | Low | Baseline |
+| 2 workers, chunk 100 | 7,200 | 7,100 | Low | Parallelism helps |
+| 4 workers, chunk 100 | 12,500 | 9,300 | Medium | Writer starting to bottleneck |
+| 8 workers, chunk 100 | 14,000 | 9,100 | High | More workers counterproductive |
+| 4 workers, chunk 500 + tuned writer | 14,000 | 12,300 | Medium | Write bottleneck improved |
 
-Bảng cho thấy năng lực đọc có thể cao hơn năng lực ghi mà **throughput hoàn tất của toàn job vẫn bị giới hạn bởi phần ghi**. Đây là kết quả đo công đoạn tách biệt: khi chạy một step chunk-oriented một-đổi-một đến khi COMPLETED, **readCount và writeCount cuối kỳ thường gần nhau**; không dùng hai năng lực đo riêng để suy ra rằng job đã đọc nhiều item hơn số item ghi mà không có filter, skip hoặc lỗi.
+This table shows how read capacity can exceed write capacity while **overall job completion throughput stays capped by writing**. These are isolated stage-capacity figures: when a 1:1 chunk-oriented step runs to `COMPLETED`, **final `readCount` and `writeCount` are typically close**; do not use separate capacity metrics to infer that a job read more items than it wrote without filters, skips, or errors.
 
-Bài học từ bảng: khi tăng lên tám worker mà write rate không tăng, hãy tìm bottleneck ở đích, thay vì tiếp tục nhân worker.
+Takeaway from the table: when scaling to eight workers fails to lift write rate, investigate the destination bottleneck instead of adding more workers.
 
-## 15. Tình huống thực tế: tám triệu bản ghi trong mười phút
+## 15. Real-World Scenario: Eight Million Records in Ten Minutes
 
-Một doanh nghiệp xử lý **8 triệu giao dịch** sau khi chốt ngày. Processor lọc khoảng **20%** bản ghi không cần ghi vào kho phân tích. SLA là hoàn thành trong **10 phút**, tức 600 giây.
+An enterprise processes **8 million transactions** after end-of-day cutoff. The processor filters out roughly **20%** of records that do not belong in the analytics warehouse. The SLA is completion within **10 minutes**, i.e., 600 seconds.
 
-Số item đầu ra kỳ vọng:
-
-\[
-8.000.000 \times 0{,}8 = 6.400.000
-\]
-
-Theo phép chia lý tưởng, mục tiêu tối thiểu là:
+Expected output items:
 
 \[
-R_{\mathrm{input,required}}\geq\frac{8.000.000}{600}
-\approx13.333\ \mathrm{input/s}
+8\,000\,000 \times 0.8 = 6\,400\,000
+\]
+
+Under ideal division, minimum targets are:
+
+\[
+R_{\mathrm{input,required}}\geq\frac{8\,000\,000}{600}
+\approx13\,333\ \mathrm{input/s}
 \]
 
 \[
-R_{\mathrm{output,required}}\geq\frac{6.400.000}{600}
-\approx10.667\ \mathrm{output/s}
+R_{\mathrm{output,required}}\geq\frac{6\,400\,000}{600}
+\approx10\,667\ \mathrm{output/s}
 \]
 
-Giả sử nhóm đo được các năng lực bền vững sau; đây là **số liệu giả định**, chưa tính mọi overhead:
+Suppose the team measured these sustained capacities—all **hypothetical numbers**, excluding overhead:
 
-| Thành phần | Năng lực đo được | Ảnh hưởng |
+| Component | Measured Capacity | Impact |
 | --- | ---: | --- |
-| Nguồn đọc hiện tại | 14.000 input/s | Trần đọc |
-| Processor nhiều worker | 18.000 input/s | Chưa nghẽn |
-| Đích ghi hiện tại | 9.000 output/s | Trần ghi |
-| Tỷ lệ tạo output | 0,8 output/input | Cần quy đổi đơn vị |
+| Current source reader | 14,000 input/s | Read ceiling |
+| Multi-worker processor | 18,000 input/s | Not bottlenecked |
+| Current write destination | 9,000 output/s | Write ceiling |
+| Output ratio | 0.8 output/input | Unit conversion required |
 
-Writer 9.000 output/s tương đương:
+A writer at 9,000 output/s corresponds to:
 
 \[
-9.000 / 0{,}8 = 11.250\ \mathrm{input/s}
+9\,000 / 0.8 = 11\,250\ \mathrm{input/s}
 \]
 
-Do đó, throughput đầu vào tối đa của pipeline theo mô hình là **11.250 input/s** và thời gian tối thiểu **khoảng 711 giây (11 phút 51 giây)**, vượt SLA 10 phút.
+Thus, maximum model pipeline input throughput is **11,250 input/s**, yielding a minimum duration of **about 711 seconds (11 minutes 51 seconds)**, missing the 10-minute SLA.
 
-**Phương án A: chỉ thêm reader/worker.** Nếu read rate tăng lên 20.000 input/s nhưng writer vẫn 9.000 output/s, trần hiệu quả **không đổi**. Không nên chọn giải pháp tăng worker chỉ vì nguồn có thể đọc nhanh hơn.
+**Option A: add readers/workers only.** Even if read rate climbs to 20,000 input/s while the writer stays at 9,000 output/s, the effective ceiling **does not change**. Never add workers just because the source can read faster.
 
-**Phương án B: tối ưu writer và commit interval.** Nhóm cải thiện JDBC batch write, query/update phù hợp và giảm tranh chấp để đạt 12.000 output/s. Trần quy đổi của writer là 15.000 input/s; lúc này reader **14.000 input/s** trở thành giới hạn. Thời gian tối thiểu **khoảng 571 giây (9 phút 31 giây)**, chỉ còn rất ít thời gian cho khởi tạo và retry.
+**Option B: optimize writer and commit interval.** The team improves JDBC batch writes, tunes queries/updates, and cuts contention to reach 12,000 output/s. The writer's converted ceiling becomes 15,000 input/s; now the **14,000 input/s** reader becomes the limit. Minimum runtime drops to **about 571 seconds (9 minutes 31 seconds)**, leaving very little headroom for startup and retries.
 
-**Phương án C: đo lại reader, cân nhắc partitioning.** Nếu DB nguồn chịu được nhiều reader độc lập và tổng read rate tăng tới 18.000 input/s, writer **12.000 output/s** trở thành giới hạn; tốc độ tương đương 15.000 input/s và thời gian lý tưởng **khoảng 533 giây (8 phút 53 giây)**. Khi đó có thêm dư địa cho overhead, nhưng vẫn cần benchmark end-to-end và thử lỗi.
+**Option C: re-measure reader, consider partitioning.** If the source DB supports multiple independent readers and total read rate rises to 18,000 input/s, the **12,000 output/s** writer becomes the cap; equivalent input rate is 15,000 input/s and ideal time is **about 533 seconds (8 minutes 53 seconds)**. That adds headroom for overhead, though end-to-end benchmarks and failure tests are still mandatory.
 
-### Lựa chọn kiến trúc trong tình huống
+### Architectural Choice in This Scenario
 
-- Nếu một JVM chưa dùng hết CPU và reader/processor/writer phù hợp concurrency, thử multi-threaded step hoặc local partitioning.
-- Nếu các khoảng ID độc lập, một JVM bị giới hạn tài nguyên và DB nguồn còn dư, thử remote partitioning.
-- Nếu manager đọc nguồn đủ nhanh còn process/write là nút thắt, cân nhắc remote chunking; tuy nhiên writer/DB đích vẫn có trần chung.
-- Nếu API/DB đích đã bão hòa, ưu tiên tối ưu ghi và điều tiết tải hơn là nhân worker.
+- If a single JVM still has unused CPU and reader/processor/writer support concurrency, test multi-threaded steps or local partitioning.
+- If ID ranges are independent, one JVM hits resource limits, and the source DB has headroom, try remote partitioning.
+- If the manager reads fast enough while processing/writing is the bottleneck, consider remote chunking—remembering the target DB still imposes a shared cap.
+- If the target API/DB is saturated, prioritize write optimization and load throttling over multiplying workers.
 
-Không lựa chọn kiến trúc chỉ dựa trên thời gian của lần chạy không lỗi. SLA có thể yêu cầu dư địa đủ để restart, xử lý lỗi tạm thời và đối soát đầu ra.
+Never pick an architecture solely from error-free run times. SLAs may require sufficient headroom for restarts, transient recovery, and output reconciliation.
 
-## 16. Retry, restart và tính đúng dữ liệu khi tối ưu đọc/ghi
+## 16. Retries, Restarts, and Data Correctness When Optimizing Reads/Writes
 
-### 16.1. Tăng read throughput phải giữ tập dữ liệu nhất quán
+### 16.1. Raising Read Throughput Must Preserve Dataset Consistency
 
-Khi nhiều reader đọc các range khác nhau, cần bảo đảm:
+When multiple readers scan separate ranges, ensure:
 
-- Mỗi business key thuộc đúng một partition.
-- Không có khoảng trống hoặc chồng lấn ở ranh giới ID/ngày/tenant.
-- Thứ tự đọc ổn định nếu reader dựa vào vị trí để restart.
-- High-watermark hoặc snapshot logic nhất quán khi dữ liệu thay đổi.
-- Partition name và input phù hợp với StepExecution được lưu khi restart.
+- Each business key belongs to exactly one partition.
+- No gaps or overlaps exist at ID/date/tenant boundaries.
+- Read order is deterministic if a reader relies on position for restarts.
+- High-watermarks or snapshot logic remain consistent when underlying data changes.
+- Partition names and inputs match persisted `StepExecution`s on restart.
 
-Nếu job đang đọc bảng thay đổi liên tục, một record có thể chuyển trạng thái hoặc điều kiện lọc giữa hai lần quét. Chia range theo ID chưa đủ để giải quyết vấn đề snapshot; cần chính sách nghiệp vụ và cô lập dữ liệu phù hợp.
+If a job reads a live mutating table, a record can change status or filter predicates between scans. Splitting by ID ranges alone does not guarantee snapshot consistency; proper business policies and data isolation are required.
 
-### 16.2. Tăng write throughput phải giữ idempotency
+### 16.2. Raising Write Throughput Must Preserve Idempotency
 
-Worker có thể commit ghi xuống DB thành công nhưng chết trước khi manager nhận xác nhận. Tùy kiến trúc, hệ thống có thể thử lại chunk hoặc partition. Writer cần có khả năng chạy lại an toàn, ví dụ:
+A worker may commit DB writes yet die before the manager receives acknowledgment. Depending on the architecture, the system may retry the chunk or partition. Writers must support safe re-execution, for instance via:
 
-- Unique constraint trên khóa nghiệp vụ.
-- Upsert có ngữ nghĩa đúng.
-- Idempotency key cho API bên ngoài.
-- Outbox nếu phải phối hợp DB và message.
-- Đối soát số business key và trạng thái sau retry.
+- Unique constraints on business keys.
+- Semantically valid upserts.
+- Idempotency keys for external APIs.
+- Transactional outboxes when coordinating DB writes and messages.
+- Reconciliation of business keys and states after retries.
 
-Không dùng trạng thái **COMPLETED** của job như bằng chứng duy nhất rằng không có dữ liệu trùng hoặc thiếu. Phải kiểm tra kết quả nghiệp vụ.
+Never use a job's **`COMPLETED`** status as sole proof that no records were duplicated or missed. Always validate business outputs.
 
-### 16.3. Tuning cùng retry/restart
+### 16.3. Tuning Alongside Retry/Restart
 
-Commit interval lớn giảm số commit nhưng có thể tăng lượng việc phải làm lại khi rollback. Nhiều worker tăng tổng transaction đồng thời nhưng cũng có thể tăng deadlock và timeout. Khi thử cấu hình mới, nên có bài kiểm tra:
+Larger commit intervals reduce commit count yet increase rework on rollback. More workers raise concurrent transactions yet can increase deadlocks and timeouts. When testing a new setup, run this check:
 
-1. Dừng một worker giữa chunk.
-2. Bật lại và restart theo cách vận hành dự kiến.
-3. Đo số item được xử lý lại, lỗi skip/retry và thời gian hoàn thành.
-4. So sánh tập business key đầu ra với đầu vào hợp lệ.
-5. Kiểm tra connection, lock và hàng đợi trở lại ổn định sau sự cố.
+1. Terminate a worker mid-chunk.
+2. Bring it back up and restart using the planned operational procedure.
+3. Measure reprocessed items, skip/retry errors, and completion time.
+4. Compare output business keys against valid inputs.
+5. Verify connections, locks, and queues stabilize cleanly after recovery.
 
-**Throughput đạt mục tiêu khi không lỗi** chưa đủ để chứng minh kiến trúc phù hợp production.
+**Meeting target throughput on the happy path** is never enough to prove production readiness.
 
-## 17. Những nhầm lẫn thường gặp
+## 17. Common Misconceptions
 
-| Nhận định | Điều cần hiểu |
+| Claim | What to Understand |
 | --- | --- |
-| “Có 8 worker thì tốc độ đọc/ghi phải tăng 8 lần.” | Nguồn/đích, CPU, DB connection, lock và mạng có trần chung. |
-| “ReadCount lớn hơn WriteCount chứng tỏ mất dữ liệu.” | Processor có thể lọc/skip; phải xem filterCount, skipCount và nghiệp vụ. |
-| “Chỉ cần đo item/giây là đủ.” | Còn cần byte/s, latency, p95 query/commit, heap, contention và tính đúng. |
-| “Tăng fetch size tức là tăng commit interval.” | Fetch size thuộc JDBC driver, commit interval thuộc chunk transaction. |
-| “Đọc bằng nhiều partition chắc chắn nhanh hơn một cursor.” | Có thể làm DB quá tải hoặc tạo full scan nếu query/index kém. |
-| “Remote chunking chia việc đọc cho nhiều worker.” | Trong mô hình phổ biến, manager đọc và chuyển item/chunk; worker process/write. |
-| “Remote partitioning giảm tải DB nguồn.” | Worker tự đọc song song; tổng tải lên nguồn có thể **tăng**. |
-| “Writer được gọi một lần cho 500 item tức chỉ có một SQL statement.” | Writer/driver có thể gửi batch nhiều statement; cách DB thực thi phụ thuộc cấu hình. |
-| “Queue càng dài nghĩa là throughput càng cao.” | Queue tăng thường báo producer vượt consumer, tạo backlog và latency. |
-| “Rollback DB sẽ hoàn tác request HTTP đã gửi.” | Side effect ngoài transaction cần idempotency và điều phối riêng. |
-| “Writer nhanh hơn nên job chắc chắn nhanh hơn.” | Nếu reader hoặc processor đã là giới hạn, cải thiện writer có thể không đổi thời gian job. |
+| “With 8 workers, read/write speed must scale 8x.” | Sources/destinations, CPU, DB connections, locks, and networks enforce shared ceilings. |
+| “`readCount` > `writeCount` proves data loss.” | Processors can filter or skip items; check `filterCount`, `skipCount`, and business rules. |
+| “Measuring items/sec alone is enough.” | You also need bytes/s, latency, p95 query/commit times, heap, contention, and correctness. |
+| “Increasing fetch size equals increasing commit interval.” | Fetch size belongs to the JDBC driver; commit interval governs chunk transactions. |
+| “Reading via multiple partitions is always faster than one cursor.” | It can overload the DB or cause full scans if queries/indexes are weak. |
+| “Remote chunking splits reading across workers.” | In the standard model, the manager reads and sends items/chunks; workers process/write. |
+| “Remote partitioning reduces source DB load.” | Workers read concurrently; total load on the source can **increase**. |
+| “Calling the writer once for 500 items means one SQL statement.” | Writers/drivers may send batched statements; physical DB execution depends on configuration. |
+| “A longer queue means higher throughput.” | Growing queues usually signal producers outpacing consumers, building backlogs and latency. |
+| “DB rollback undoes sent HTTP requests.” | Side effects outside transactions require idempotency and separate coordination. |
+| “A faster writer always makes the job faster.” | If the reader or processor is already the bottleneck, writer gains may not change job duration. |
 
-## 18. Checklist xác nhận giới hạn đọc/ghi
+## 18. Checklist for Verifying Read/Write Limits
 
-- [ ] Định nghĩa rõ read/write throughput theo **input** hay **output** item và thời gian đo.
-- [ ] Có readCount, writeCount, filter/skip, commit/rollback cho cùng tập dữ liệu đại diện.
-- [ ] Đã đo query plan, rows scanned, JDBC fetch/page latency và CPU parsing ở reader.
-- [ ] Đã đo batch write/commit latency, index cost, lock wait, DB log I/O và connection pool.
-- [ ] Biết có giới hạn quota/rate API hoặc broker/network hay không.
-- [ ] Chunk size và reader fetch/page size được điều chỉnh độc lập, có benchmark.
-- [ ] Đã kiểm chứng thread safety trước khi dùng multi-threaded step.
-- [ ] Nếu partitioning, input không chồng lấn, tên partition ổn định và restartable.
-- [ ] Nếu remote, đã theo dõi message backlog, worker state, ack/retry và JobRepository.
-- [ ] Có idempotency, retry/backoff và đối soát dữ liệu sau sự cố.
-- [ ] Đã đo speedup khi tăng concurrency và xác định bottleneck mới.
-- [ ] Cấu hình đạt SLA với dự phòng tài nguyên và thời gian khôi phục chấp nhận được.
+- [ ] Read/write throughput clearly defined in **input** or **output** items and exact measurement window.
+- [ ] Collected `readCount`, `writeCount`, filters/skips, and commits/rollbacks on the same representative dataset.
+- [ ] Measured query plans, rows scanned, JDBC fetch/page latency, and reader parsing CPU.
+- [ ] Measured batch write/commit latency, index overhead, lock waits, DB log I/O, and connection pools.
+- [ ] Checked for API quota/rate limits or broker/network bottlenecks.
+- [ ] Tuned chunk size and reader fetch/page sizes independently with benchmarks.
+- [ ] Verified thread safety before enabling a multi-threaded step.
+- [ ] If partitioning, confirmed non-overlapping inputs, stable partition names, and restartability.
+- [ ] If remote, monitored message backlogs, worker states, acks/retries, and `JobRepository`.
+- [ ] Implemented idempotency, retries/backoff, and post-failure data reconciliation.
+- [ ] Measured speedup when increasing concurrency and identified the new bottleneck.
+- [ ] Configuration meets SLA with resource headroom and acceptable recovery time.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-**1. Reader đọc được 20.000 item/s nhưng writer chỉ ghi được 8.000 item/s, một item đọc tạo đúng một item ghi. Thêm reader có giúp tăng throughput toàn job không?**
+**1. A reader reads 20,000 items/s while the writer writes only 8,000 items/s, and each read item produces one written item. Does adding readers increase overall job throughput?**
 
-Không đáng kể nếu writer vẫn giữ trần 8.000 item/s. Cần tối ưu writer/đích hoặc thay đổi yêu cầu nghiệp vụ trước.
+Not meaningfully if the writer remains capped at 8,000 items/s. Optimize the writer/destination or adjust business requirements first.
 
-**2. Tại sao cần quy đổi tỷ lệ filter khi so read throughput và write throughput?**
+**2. Why do you need to convert by filter ratio when comparing read throughput and write throughput?**
 
-Vì readRate có đơn vị item đầu vào/giây, writeRate là item đầu ra/giây. Nếu chỉ 50% item được ghi, năng lực writer 5.000 output/s tương đương 10.000 input/s theo mô hình một đầu vào tạo tối đa một đầu ra.
+Because `readRate` is measured in input items/second while `writeRate` is measured in output items/second. If only 50% of items are written, a writer capacity of 5,000 output/s corresponds to 10,000 input/s under a 1-to-at-most-1 model.
 
-**3. Có thể dùng một JdbcCursorItemReader singleton với TaskExecutor 16 thread mà mặc định an toàn không?**
+**3. Can you share one singleton `JdbcCursorItemReader` with a 16-thread `TaskExecutor` and assume it is safe by default?**
 
-Không. Reader có state/cursor có thể không thread-safe; cần đánh giá reader và checkpoint, hoặc dùng partitioning với reader độc lập theo phạm vi dữ liệu.
+No. Stateful/cursor-based readers may not be thread-safe; audit the reader and checkpointing, or use partitioning with independent range-scoped readers.
 
-**4. Vì sao remote partitioning đôi khi làm tốc độ đọc giảm?**
+**4. Why does remote partitioning sometimes reduce read speed?**
 
-Nhiều worker cùng quét nguồn gây tải query, index, connection, I/O và lock lớn hơn, đặc biệt khi mỗi partition có query không hiệu quả.
+Multiple workers scanning the source simultaneously increase query, index, connection, I/O, and lock pressure—especially if per-partition queries are inefficient.
 
-**5. Vì sao phải đo connection wait cùng query duration?**
+**5. Why must connection wait time be measured alongside query duration?**
 
-Một step có thể chậm vì chờ lấy connection trước khi query bắt đầu, dù bản thân SQL chạy nhanh. Tăng thread khi pool/DB đã đầy thường không tăng throughput.
+A step can be slow waiting to acquire a connection before the query even starts, even if the SQL itself runs fast. Adding threads when the pool/DB is already saturated rarely boosts throughput.
 
-**6. Nếu chunk 100 nhanh hơn chunk 10, có nên thử chunk 100.000 ngay không?**
+**6. If chunk 100 beats chunk 10, should you immediately jump to chunk 100,000?**
 
-Không có cơ sở để khẳng định tốt hơn. Cần tăng từng nấc và đo heap, thời gian transaction, lock, rollback, retry và restart; chunk lớn có thể gây chậm hoặc lỗi.
+There is no basis to assume larger is better. Scale incrementally while measuring heap, transaction duration, locks, rollbacks, retries, and restarts; oversized chunks can degrade performance or trigger failures.
 
-**7. Job đạt throughput mục tiêu khi chạy bình thường nhưng sau khi kill worker ghi trùng 2.000 record, cấu hình có được xem là đạt không?**
+**7. A job hits target throughput during normal runs, yet duplicates 2,000 records after killing a worker. Does this setup pass?**
 
-Không. Tính đúng của dữ liệu là điều kiện bắt buộc. Cần writer idempotent, metadata/checkpoint chính xác và thử lại quy trình restart.
+No. Data correctness is mandatory. You need an idempotent writer, accurate metadata/checkpoints, and verified restart testing.
 
 ---
 
-**Ghi nhớ:** Tốc độ hoàn thành Spring Batch bị giới hạn bởi **công đoạn có năng lực phục vụ thấp nhất sau khi quy đổi cùng đơn vị dữ liệu** và bởi chi phí phối hợp giữa các công đoạn. Thêm thread, partition hay worker chỉ giúp khi phần việc song song thực sự giảm bottleneck mà không làm nguồn/đích quá tải. Hãy đo read/write throughput cùng latency, DB contention và retry/restart, rồi lựa chọn kiến trúc dựa trên giới hạn tài nguyên được xác minh.
+**Key takeaway:** Spring Batch completion speed is bounded by **the stage with the lowest service capacity after converting to equivalent data units**, plus coordination overhead across stages. Adding threads, partitions, or workers only helps when parallelizable work genuinely relieves the bottleneck without overloading sources or destinations. Measure read/write throughput alongside latency, DB contention, and retry/restart behavior, then choose an architecture grounded in verified resource limits.

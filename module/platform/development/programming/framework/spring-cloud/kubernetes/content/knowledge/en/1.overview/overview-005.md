@@ -1,91 +1,91 @@
-# Khi nào chỉ cần Kubernetes Service và DNS
+# When Kubernetes Service and DNS Are All You Need
 
-## 1. Bắt đầu từ nhu cầu gọi một dịch vụ
+## 1. Starting from the Need to Call a Service
 
-Một ứng dụng Spring chạy trong Kubernetes không nhất thiết phải cài Spring Cloud Kubernetes để gọi một ứng dụng khác trong cùng cụm. Với một nhu cầu phổ biến như `checkout` gọi API của `orders`, Kubernetes đã có hai khả năng nền tảng:
+A Spring application running in Kubernetes does not necessarily have to install Spring Cloud Kubernetes to call another application in the same cluster. For a common need like `checkout` calling `orders`'s API, Kubernetes already provides two foundational capabilities:
 
-- **Service** cung cấp một điểm truy cập ổn định tới nhóm Pod cung cấp cùng một dịch vụ.
-- **DNS nội bộ** cho phép ứng dụng dùng tên Service thay vì lưu địa chỉ IP của từng Pod.
+- **Service** provides a stable access point to a group of Pods delivering the same service.
+- **Internal DNS** allows the application to use a Service name instead of storing individual Pod IP addresses.
 
-Nếu ứng dụng chỉ cần gửi HTTP đến một dịch vụ có tên ổn định, không cần biết từng instance và không cần tự chọn Pod, một URL như `http://orders:8080` thường đã đáp ứng yêu cầu.
+If the application only needs to send HTTP requests to a service with a stable name, without needing to know individual instances or select Pods itself, a URL like `http://orders:8080` is usually sufficient.
 
-Trong module Spring Cloud Kubernetes, cần phân biệt nhu cầu này với các nhu cầu khác: liệt kê instance qua `DiscoveryClient`, chọn instance bằng Spring Cloud LoadBalancer, đọc ConfigMap hoặc Secret qua cơ chế tích hợp, hay nhận thông báo thay đổi cấu hình từ Configuration Watcher. Mỗi khả năng giải quyết một bài toán riêng; việc triển khai lên Kubernetes chưa đủ để kết luận ứng dụng cần tất cả chúng.
+In the Spring Cloud Kubernetes module, you must distinguish this need from others: listing instances via `DiscoveryClient`, selecting instances with Spring Cloud LoadBalancer, reading ConfigMaps or Secrets through integrated mechanisms, or receiving configuration change notifications from Configuration Watcher. Each capability solves a distinct problem; deploying to Kubernetes is not enough reason to conclude the application needs all of them.
 
-Mục tiêu của bài là xác định ranh giới đó, thực hành một đường gọi bằng Service và DNS, rồi nhận diện những tình huống cần bổ sung cơ chế khác.
+The goal of this lesson is to establish that boundary, practice a call path using Service and DNS, and identify situations where additional mechanisms are required.
 
-## 2. Service và DNS làm gì trong đường gọi?
+## 2. What Do Service and DNS Do in the Call Path?
 
-### 2.1. Tên ổn định, Pod có thể thay đổi
+### 2.1. Stable Name, Changing Pods
 
-Pod thường có vòng đời ngắn. Khi triển khai phiên bản mới, mở rộng số replica hoặc thay thế một Pod lỗi, địa chỉ IP của các Pod có thể đổi. Nếu ghi trực tiếp các địa chỉ này vào cấu hình ứng dụng, bạn phải tự xử lý việc cập nhật và loại bỏ địa chỉ cũ.
+Pods typically have short lifespans. When rolling out a new version, scaling replica counts, or replacing a failed Pod, Pod IP addresses can change. Writing those addresses directly into application configuration forces you to manage updating and removing stale addresses yourself.
 
-Một Service kiểu `ClusterIP` tạo ra điểm truy cập có tên và địa chỉ IP ảo ổn định trong vòng đời của chính đối tượng Service. Với Service có `selector`, Kubernetes theo dõi các Pod khớp nhãn và biểu diễn các endpoint qua EndpointSlice. Đường dữ liệu của cụm dùng thông tin endpoint để chuyển lưu lượng đến backend phù hợp.
+A `ClusterIP` Service creates an access point with a stable name and virtual IP address for the lifetime of that Service object. For a Service with a `selector`, Kubernetes tracks matching Pods and represents endpoints via EndpointSlices. The cluster's data plane uses endpoint information to forward traffic to suitable backends.
 
-Khi Pod thay đổi, tên và ClusterIP của Service vẫn có thể giữ nguyên. Nếu xóa rồi tạo lại Service, không nên giả định ClusterIP cũ được giữ lại; tên DNS là điểm cấu hình thuận tiện hơn cho ứng dụng.
+When Pods change, the Service's name and ClusterIP can remain unchanged. If you delete and recreate a Service, you should not assume the old ClusterIP is preserved; the DNS name is a more convenient configuration point for applications.
 
 ```text
-Ứng dụng checkout
+checkout application
     |
-    | tra cứu DNS tên orders
+    | DNS lookup for orders
     v
-DNS nội bộ trả về ClusterIP của Service orders
+Internal DNS returns ClusterIP of orders Service
     |
-    | kết nối đến ClusterIP:8080
+    | connect to ClusterIP:8080
     v
-Đường dữ liệu Service của cụm
+Cluster Service data plane
     |
     +----> Pod orders A:8080
     +----> Pod orders B:8080
     +----> Pod orders C:8080
 ```
 
-Đây là sơ đồ logic. Sau khi có kết quả phân giải tên, dữ liệu HTTP không đi xuyên qua máy chủ DNS. Cách triển khai đường dữ liệu có thể khác giữa các cụm; ứng dụng không cần dựa vào một chế độ proxy cụ thể.
+This is a logical diagram. After name resolution completes, HTTP data does not pass through the DNS server. Data-plane implementation can vary across clusters; the application does not need to rely on a specific proxy mode.
 
-### 2.2. DNS và cân bằng tải là hai vai trò khác nhau
+### 2.2. DNS and Load Balancing Are Two Separate Roles
 
-Với Service `ClusterIP` thông thường, bản ghi địa chỉ của tên Service trả về ClusterIP, không phải danh sách IP của từng Pod. Việc phân phối lưu lượng tới backend thuộc đường dữ liệu Service của Kubernetes.
+For a standard `ClusterIP` Service, the address record of the Service name returns the ClusterIP, not the list of individual Pod IPs. Distributing traffic to backends belongs to Kubernetes' Service data plane.
 
-Do đó, không nên diễn giải rằng mỗi HTTP request đều được DNS chọn một Pod mới. DNS có thể được cache, còn một kết nối HTTP có thể được tái sử dụng cho nhiều request.
+Therefore, you should not interpret this as DNS picking a new Pod for every HTTP request. DNS results can be cached, and a single HTTP connection can be reused across many requests.
 
-### 2.3. Tên ngắn và tên theo namespace
+### 2.3. Short Names and Namespace-Qualified Names
 
-Giả sử Service tên `orders`, nằm trong namespace `shop` và công bố cổng `8080`:
+Suppose a Service is named `orders`, resides in the `shop` namespace, and exposes port `8080`:
 
-| Vị trí của client | URL có thể dùng | Ý nghĩa |
+| Client Location | Usable URL | Meaning |
 | --- | --- | --- |
-| Pod trong namespace `shop` | `http://orders:8080` | Tên ngắn được phân giải theo namespace của client |
-| Pod trong namespace khác | `http://orders.shop:8080` | Chỉ rõ namespace của Service |
-| Cần tên đầy đủ | `http://orders.shop.svc.<cluster-domain>:8080` | Chỉ rõ toàn bộ tên DNS trong cụm |
+| Pod in namespace `shop` | `http://orders:8080` | Short name resolved relative to the client's namespace |
+| Pod in another namespace | `http://orders.shop:8080` | Explicitly specifies the Service's namespace |
+| Full name needed | `http://orders.shop.svc.<cluster-domain>:8080` | Explicitly specifies the full cluster DNS name |
 
-`<cluster-domain>` là chỗ giữ chỗ, cần thay bằng miền thực tế của cụm. Nhiều cụm dùng `cluster.local`, nhưng không nên coi đây là hằng số của mọi môi trường.
+`<cluster-domain>` is a placeholder and must be replaced with the cluster's actual domain. Many clusters use `cluster.local`, but this should not be treated as a constant across all environments.
 
-Các ví dụ trên giả định Pod dùng cấu hình DNS phù hợp với Kubernetes, thường là `dnsPolicy: ClusterFirst`, và mạng cho phép client truy cập DNS cùng Service đích. Một máy tính cá nhân hoặc một tiến trình chạy ngoài cụm thường không phân giải và truy cập trực tiếp được các tên này.
+These examples assume the Pod uses DNS settings compatible with Kubernetes, typically `dnsPolicy: ClusterFirst`, and networking allows the client to reach DNS and the target Service. A developer laptop or a process running outside the cluster generally cannot resolve or directly access these names.
 
-## 3. Khi nào Service và DNS đã đủ?
+## 3. When Are Service and DNS Enough?
 
-Có thể chọn giải pháp này làm điểm bắt đầu khi các điều kiện chính sau đúng:
+You can choose this solution as a starting point when the following key conditions hold:
 
-1. Dịch vụ đích được công bố bằng Kubernetes Service và client có đường mạng đến nó.
-2. Client chỉ cần biết tên dịch vụ, cổng và hợp đồng API.
-3. Các replica phía sau Service tương đương về khả năng xử lý request theo hợp đồng đó.
-4. Client không cần liệt kê Pod, đọc metadata từng instance hoặc chọn đích theo quy tắc riêng.
-5. Cách phân phối kết nối của Service đáp ứng yêu cầu hiện tại của hệ thống.
+1. The target service is exposed via a Kubernetes Service and the client has network reachability to it.
+2. The client only needs to know the service name, port, and API contract.
+3. Replicas behind the Service are equivalent in their ability to handle requests under that contract.
+4. The client does not need to list Pods, read per-instance metadata, or select targets using custom rules.
+5. The Service's connection distribution meets the system's current requirements.
 
-Ví dụ điển hình là các API HTTP nội bộ không lưu trạng thái phiên trong bộ nhớ của một Pod cụ thể. `checkout` gửi yêu cầu tra cứu đơn hàng đến `orders`; replica nào nhận được cũng có thể xử lý từ cùng nguồn dữ liệu.
+A typical example is internal HTTP APIs that do not store session state in the memory of a specific Pod. `checkout` sends order lookup requests to `orders`; whichever replica receives the request can process it from the same data source.
 
-Trong tình huống này, ứng dụng có thể dùng một HTTP client thông thường của Spring hoặc Java. Client nhận URL từ cấu hình và gọi `http://orders:8080`. Không cần bật discovery hay thêm `@LoadBalanced` chỉ để tên `orders` hoạt động.
+In this scenario, the application can use a standard Spring or Java HTTP client. The client takes the URL from configuration and calls `http://orders:8080`. There is no need to enable discovery or add `@LoadBalanced` just to make the name `orders` work.
 
-Tên dịch vụ là một phần của hợp đồng vận hành: phía triển khai đảm bảo Service tồn tại, selector đúng và backend sẵn sàng; phía ứng dụng đảm bảo gọi đúng API, xử lý lỗi và giới hạn thời gian chờ.
+The service name is part of an operational contract: the deployment side ensures the Service exists, the selector is right, and backends are ready; the application side ensures calling the right API, handling errors, and enforcing timeouts.
 
-## 4. Ví dụ thực hành: checkout gọi orders
+## 4. Hands-On Example: checkout Calling orders
 
-### 4.1. Giả định của ví dụ
+### 4.1. Example Assumptions
 
-Namespace `shop` đã tồn tại. Ứng dụng `orders` lắng nghe HTTP trên cổng `8080`, có endpoint `GET /orders/{id}` và một endpoint `GET /ready` phục vụ readiness probe. Các image minh họa cần được thay bằng image thực tế có những hành vi này trước khi áp dụng manifest.
+The `shop` namespace already exists. The `orders` application listens for HTTP on port `8080`, has a `GET /orders/{id}` endpoint, and a `GET /ready` endpoint for its readiness probe. Illustrative images must be replaced with real images implementing these behaviors before applying manifests.
 
-Ví dụ dùng HTTP nội bộ để làm rõ đường gọi. Nếu môi trường yêu cầu TLS hoặc xác thực giữa các dịch vụ, cần cấu hình các khả năng đó riêng; DNS và Service không tự cung cấp chúng.
+The example uses internal HTTP to clarify the call path. If an environment requires TLS or inter-service authentication, those capabilities must be configured separately; DNS and Service do not provide them automatically.
 
-### 4.2. Deployment và Service cho orders
+### 4.2. Deployment and Service for orders
 
 ```yaml
 apiVersion: apps/v1
@@ -131,19 +131,19 @@ spec:
       targetPort: http
 ```
 
-Các quan hệ cần đọc đúng:
+Relationships to read carefully:
 
-- `Service.spec.selector.app: orders` khớp `Deployment.spec.template.metadata.labels.app: orders`.
-- `Service.spec.ports[].port: 8080` là cổng client gọi.
-- `targetPort: http` trỏ đến cổng container có tên `http`, ở đây là `8080`.
-- `containerPort` mô tả cổng của container; nó không tự làm ứng dụng lắng nghe và không tự công bố một Service.
-- `readinessProbe` kiểm tra backend có sẵn sàng nhận lưu lượng hay chưa. Endpoint `/ready` trong ví dụ là giả định của ứng dụng, không phải endpoint mặc định mà mọi ứng dụng Spring đều có.
+- `Service.spec.selector.app: orders` matches `Deployment.spec.template.metadata.labels.app: orders`.
+- `Service.spec.ports[].port: 8080` is the port the client calls.
+- `targetPort: http` points to the container port named `http`, which here is `8080`.
+- `containerPort` documents the container's port; it does not make the application listen on it and does not expose a Service by itself.
+- `readinessProbe` checks whether the backend is ready to receive traffic. The `/ready` endpoint in the example is an application assumption, not a default endpoint every Spring application automatically has.
 
-Trong cấu hình Service thông thường, Pod chưa sẵn sàng không được chọn làm backend sẵn sàng để phục vụ lưu lượng thông thường. Không bật `publishNotReadyAddresses` cho một API thông thường nếu chưa hiểu rõ lý do và hệ quả của lựa chọn đó.
+In a standard Service configuration, unready Pods are not selected as ready backends for normal traffic. Do not enable `publishNotReadyAddresses` for a normal API without clearly understanding the reason and consequences of that choice.
 
-### 4.3. Truyền URL vào checkout
+### 4.3. Passing the URL into checkout
 
-Trong Pod template của Deployment `checkout`, có thể khai báo:
+In the Pod template of the `checkout` Deployment, you can declare:
 
 ```yaml
 spec:
@@ -157,20 +157,20 @@ spec:
               value: "http://orders:8080"
 ```
 
-Đây là phần trích của Deployment `checkout`, không phải một manifest độc lập. Pod này cũng nằm trong namespace `shop`. Nếu chuyển client sang namespace khác, có thể dùng `http://orders.shop:8080` hoặc tên DNS đầy đủ theo cấu hình cụm.
+This is an excerpt of the `checkout` Deployment, not a standalone manifest. This Pod also resides in the `shop` namespace. If moving the client to another namespace, you can use `http://orders.shop:8080` or the full DNS name per cluster configuration.
 
-Khai báo thuộc tính trong cấu hình Spring:
+Declaring the property in Spring configuration:
 
 ```yaml
 orders:
   base-url: ${ORDERS_BASE_URL:http://localhost:8081}
 ```
 
-Cấu hình này dùng URL từ biến môi trường khi chạy trong cụm và dùng địa chỉ local khi phát triển. Nhờ vậy, mã nghiệp vụ không chứa địa chỉ IP của Pod hay tên namespace cố định.
+This configuration uses the URL from the environment variable when running in the cluster and uses the local address during development. As a result, business code contains neither Pod IP addresses nor hardcoded namespace names.
 
-### 4.4. Gọi bằng HTTP client thông thường
+### 4.4. Calling with a Standard HTTP Client
 
-Ví dụ Java sau giả định dự án Spring đang dùng hỗ trợ `RestClient` và đã cung cấp bean `RestClient.Builder`, như trong một ứng dụng Spring Boot có auto-configuration phù hợp:
+The following Java example assumes the Spring project supports `RestClient` and already provides a `RestClient.Builder` bean, as in a Spring Boot application with appropriate auto-configuration:
 
 ```java
 import org.springframework.beans.factory.annotation.Value;
@@ -190,7 +190,7 @@ public class OrdersClientConfiguration {
 }
 ```
 
-Một lớp sử dụng client:
+A class using the client:
 
 ```java
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -216,67 +216,67 @@ public class OrdersGateway {
 }
 ```
 
-Ở đây không gắn `@LoadBalanced` lên builder. `orders` là tên máy chủ trong URL và được phân giải bởi cơ chế DNS mà tiến trình Java sử dụng trong Pod. Nó không cần được chuyển thành một service ID để hỏi `DiscoveryClient`.
+Here, `@LoadBalanced` is not placed on the builder. `orders` is a hostname in the URL and is resolved by the DNS mechanism used by the Java process inside the Pod. It does not need to be treated as a service ID to query `DiscoveryClient`.
 
-Ví dụ trả về chuỗi để tập trung vào cơ chế định địa chỉ. Khi áp dụng vào nghiệp vụ, cần ánh xạ DTO, xử lý mã trạng thái và đặt timeout trên HTTP client thực tế mà dự án sử dụng. Các đoạn mã này chưa thể hiện cấu hình timeout, retry hay xác thực.
+The example returns a string to stay focused on addressing mechanics. In real business usage, map to DTOs, handle status codes, and configure timeouts on the actual HTTP client the project uses. These snippets do not yet show timeouts, retries, or authentication configuration.
 
-Có thể thay `RestClient` bằng `WebClient` hoặc một HTTP client phù hợp khác. Quyết định dùng Service và DNS không buộc ứng dụng sử dụng một thư viện HTTP duy nhất.
+`RestClient` can be replaced with `WebClient` or another suitable HTTP client. Deciding to use Service and DNS does not lock the application into a single HTTP library.
 
-## 5. Readiness, kết nối và phân phối lưu lượng
+## 5. Readiness, Connections, and Traffic Distribution
 
-### 5.1. Readiness giúp chọn backend; DNS không kiểm tra sức khỏe API
+### 5.1. Readiness Helps Choose Backends; DNS Does Not Check API Health
 
-Tên `orders` vẫn có thể phân giải ra ClusterIP dù hiện tại Service không có backend sẵn sàng. Phân giải thành công vì thế không đồng nghĩa API đang hoạt động.
+The name `orders` can still resolve to a ClusterIP even when the Service currently has no ready backends. Successful resolution therefore does not mean the API is working.
 
-Readiness cần phản ánh khả năng phục vụ request của chính ứng dụng. Một HTTP server đã mở cổng nhưng chưa khởi tạo xong dữ liệu có thể chưa sẵn sàng. Ngược lại, probe phụ thuộc quá sâu vào mọi dịch vụ bên ngoài có thể khiến cả nhóm Pod bị loại cùng lúc khi một dependency gặp sự cố.
+Readiness should reflect the application's own ability to serve requests. An HTTP server that has opened its port but not finished loading data may not be ready yet. Conversely, a probe depending too deeply on every external service may cause the entire group of Pods to be removed simultaneously when one dependency has an issue.
 
-Liveness có vai trò khác: giúp phát hiện tình trạng cần khởi động lại container. Không dùng liveness như một tên gọi thay thế cho readiness.
+Liveness has a different role: helping detect conditions requiring a container restart. Do not use liveness as an alternate name for readiness.
 
-Khi readiness thay đổi, việc cập nhật endpoint và đường dữ liệu có độ trễ. Các kết nối đang tồn tại cũng cần được xem xét. Cần kết hợp readiness với cơ chế tắt ứng dụng có kiểm soát, thời gian chờ kết thúc Pod và hành vi của HTTP client; không giả định mọi request đang chạy đều được bảo vệ chỉ nhờ có probe.
+When readiness changes, updating endpoints and the data plane takes some delay. Existing connections must also be considered. Readiness must be combined with graceful shutdown, Pod termination grace periods, and HTTP client behavior; do not assume every in-flight request is protected just because a probe exists.
 
-### 5.2. Nhiều replica không bảo đảm chia đều từng request
+### 5.2. Multiple Replicas Do Not Guarantee Even Per-Request Splitting
 
-Với TCP, đường dữ liệu Service thường chọn backend khi hình thành luồng hoặc kết nối. HTTP keep-alive có thể gửi nhiều request trên cùng một kết nối. HTTP/2 và gRPC còn có thể ghép nhiều luồng ứng dụng trên một kết nối TCP lâu dài.
+With TCP, the Service data plane typically selects a backend when establishing a stream or connection. HTTP keep-alive can send many requests over the same connection. HTTP/2 and gRPC can even multiplex many application streams over a single long-lived TCP connection.
 
-Ví dụ, một client chỉ duy trì một kết nối đến Service có ba replica. Nhiều request liên tiếp có thể cùng đến một Pod; tăng thêm replica không bắt buộc làm kết nối đang có chuyển sang Pod mới.
+For example, a client maintaining only one connection to a Service with three replicas may send many consecutive requests to the same Pod; adding more replicas does not force an existing connection to move to a new Pod.
 
-Nếu quan sát thấy phân phối lệch, cần kiểm tra số lượng kết nối, connection pool, giao thức và tuổi thọ kết nối trước khi kết luận DNS hoặc Service bị lỗi. Với gRPC có tải cao, có thể cần một cơ chế cân bằng tải hiểu giao thức hoặc cơ chế chọn backend của client gRPC. Spring Cloud LoadBalancer cho HTTP không tự động giải quyết mọi đường gọi gRPC.
+If skewed distribution is observed, inspect connection counts, connection pools, protocols, and connection lifetimes before concluding DNS or Service is broken. For high-load gRPC, a protocol-aware load balancer or gRPC client-side backend selection may be needed. Spring Cloud LoadBalancer for HTTP does not automatically solve every gRPC call path.
 
-### 5.3. Service không thay thế xử lý lỗi phía client
+### 5.3. Service Does Not Replace Client-Side Error Handling
 
-Ứng dụng vẫn cần những chính sách thích hợp:
+The application still needs appropriate policies:
 
-- Giới hạn thời gian thiết lập kết nối và thời gian chờ phản hồi.
-- Giới hạn tổng thời gian cho một thao tác nghiệp vụ.
-- Xử lý lỗi có ý nghĩa với người gọi, thay vì chờ vô hạn.
-- Retry có giới hạn khi thao tác và loại lỗi cho phép.
-- Quan sát độ trễ, lỗi và số lượng kết nối để phát hiện vấn đề vận hành.
+- Limits on connection establishment time and response wait time.
+- Overall deadline for a business operation.
+- Meaningful error handling for callers, instead of waiting indefinitely.
+- Bounded retries when the operation and error type permit.
+- Observing latency, errors, and connection counts to detect operational issues.
 
-Với thao tác tạo đơn hàng, request có thể đã được xử lý dù client không nhận được phản hồi. Retry mù có thể tạo dữ liệu trùng; cần thiết kế idempotency hoặc cơ chế chống trùng phù hợp trước khi tự động thử lại.
+For order creation operations, a request may have already been processed even if the client did not receive the response. Blind retries can create duplicate data; design idempotency or appropriate deduplication mechanisms before automatically retrying.
 
-Service và DNS cung cấp đường định địa chỉ và chuyển lưu lượng. Chúng không xác định hộ ứng dụng rằng một thao tác nghiệp vụ đã thành công hay có thể thực hiện lại an toàn.
+Service and DNS provide addressing and traffic forwarding. They do not determine for the application whether a business operation succeeded or can be safely retried.
 
-## 6. Phân biệt với DiscoveryClient và Spring Cloud LoadBalancer
+## 6. Comparison with DiscoveryClient and Spring Cloud LoadBalancer
 
-| Nhu cầu | Service và DNS thông thường | Khả năng cần cân nhắc thêm |
+| Need | Standard Service and DNS | Capabilities to Consider Adding |
 | --- | --- | --- |
-| Gọi một API nội bộ qua tên ổn định | Thường đủ | HTTP client có timeout và xử lý lỗi |
-| Pod đổi IP hoặc tăng giảm replica | Service cập nhật tập endpoint | Readiness và vận hành triển khai đúng |
-| Gọi Service ở namespace khác | Dùng tên có namespace nếu mạng cho phép | NetworkPolicy, quy ước namespace |
-| Liệt kê từng instance cùng metadata | Không cung cấp qua một URL ClusterIP | `DiscoveryClient` hoặc cơ chế discovery phù hợp |
-| Chọn instance theo quy tắc của client | Không cho client trực tiếp điều khiển qua URL Service | Spring Cloud LoadBalancer với nguồn instance thích hợp |
-| Cần định tuyến theo HTTP header, người dùng hoặc trọng số nghiệp vụ | Service lớp vận chuyển không tự hiểu các quy tắc này | Gateway, mesh, proxy hoặc logic ứng dụng theo yêu cầu |
-| Theo dõi thay đổi cấu hình | DNS không giải quyết | Cơ chế cập nhật cấu hình và, khi phù hợp, Configuration Watcher |
+| Call an internal API via stable name | Usually sufficient | HTTP client with timeouts and error handling |
+| Pod IP changes or replica scaling | Service updates endpoint set | Readiness and proper deployment operations |
+| Call Service in another namespace | Use namespace-qualified name if network allows | NetworkPolicy, namespace conventions |
+| List individual instances with metadata | Not provided through a ClusterIP URL | `DiscoveryClient` or appropriate discovery mechanism |
+| Select instances via client rules | Does not give client direct control via Service URL | Spring Cloud LoadBalancer with appropriate instance source |
+| Route by HTTP header, user, or business weights | Transport-layer Service does not understand these rules | Gateway, mesh, proxy, or custom application logic |
+| Watch configuration changes | DNS does not solve this | Configuration update mechanism and, when suitable, Configuration Watcher |
 
-`DiscoveryClient` hữu ích khi mã ứng dụng thật sự cần mô hình dịch vụ và instance. Nó không phải điều kiện để tên DNS của Kubernetes hoạt động.
+`DiscoveryClient` is useful when application code genuinely needs the service and instance model. It is not a prerequisite for Kubernetes DNS names to work.
 
-Spring Cloud LoadBalancer hữu ích khi ứng dụng cần chọn một instance từ danh sách mà nó nhận được. Muốn đánh giá hiệu quả, cần biết danh sách đó chứa **địa chỉ Pod** hay chỉ chứa **địa chỉ Service**. Nếu client chọn một địa chỉ Service rồi Kubernetes tiếp tục chọn Pod phía sau, quy tắc chọn ở client không mặc nhiên kiểm soát được Pod cuối cùng.
+Spring Cloud LoadBalancer is useful when the application needs to pick an instance from a list it receives. To evaluate effectiveness, you must know whether that list contains **Pod addresses** or only **Service addresses**. If the client chooses a Service address and Kubernetes then chooses a Pod behind it, client-side selection rules do not automatically control the final Pod.
 
-Vì vậy, trước khi thêm một tầng chọn đích, hãy chỉ ra quyết định cụ thể mà tầng đó phải thực hiện: chọn instance theo metadata nào, loại instance theo tín hiệu gì, hay giải quyết yêu cầu nào mà đường gọi qua Service chưa đáp ứng. Nếu chưa có quyết định đó, URL DNS thường dễ cấu hình và vận hành hơn.
+Therefore, before adding a target-selection layer, pinpoint the exact decision that layer must make: which metadata to select instances by, which signals to exclude instances on, or which requirement the Service path does not meet. Without such a decision, a DNS URL is usually simpler to configure and operate.
 
-## 7. Headless Service không giống ClusterIP thông thường
+## 7. Headless Service Is Not the Same as Standard ClusterIP
 
-Một Service khai báo `clusterIP: None` là headless Service. Với headless Service có selector và backend tương ứng, DNS có thể công bố địa chỉ endpoint trực tiếp thay vì trả về một ClusterIP chung. Đây là một mô hình khác với ví dụ phía trên.
+A Service declaring `clusterIP: None` is a headless Service. For a headless Service with a selector and corresponding backends, DNS can publish endpoint addresses directly instead of returning a shared ClusterIP. This is a different model from the example above.
 
 ```yaml
 apiVersion: v1
@@ -294,48 +294,48 @@ spec:
       targetPort: http
 ```
 
-Headless Service có ích khi một hệ thống cần tìm hoặc định danh các thành viên riêng lẻ. Tuy nhiên, nó không tự biến mọi HTTP client thành bộ cân bằng tải theo từng request. Việc client sử dụng địa chỉ nào, cache DNS bao lâu và giữ kết nối thế nào còn phụ thuộc thư viện và cấu hình của client.
+A headless Service is useful when a system needs to discover or address individual members. However, it does not automatically turn every HTTP client into a per-request load balancer. Which address the client uses, how long it caches DNS, and how it keeps connections alive still depend on the client library and configuration.
 
-Nếu nhu cầu chỉ là gọi một API với các replica tương đương, `ClusterIP` thường là điểm bắt đầu phù hợp hơn. Chọn headless khi mô hình hệ thống cần thấy endpoint trực tiếp và đã có cách xử lý tập endpoint đó.
+If the need is simply calling an API backed by interchangeable replicas, `ClusterIP` is usually a better starting point. Choose headless when the system model needs to see endpoints directly and already has a way to handle that endpoint set.
 
-## 8. RBAC và mạng: gọi Service không đồng nghĩa đọc Kubernetes API
+## 8. RBAC and Networking: Calling a Service Does Not Mean Reading the Kubernetes API
 
-Với đường gọi thông thường `checkout -> DNS -> orders Service`, ứng dụng `checkout` không phải gọi Kubernetes API để liệt kê Pod hay Service. Vì vậy, không cần cấp quyền `list` hoặc `watch` các tài nguyên đó chỉ để gửi HTTP đến tên `orders`.
+With the standard path `checkout -> DNS -> orders Service`, the `checkout` application does not need to call the Kubernetes API to list Pods or Services. Therefore, there is no need to grant `list` or `watch` permissions on those resources just to send HTTP requests to `orders`.
 
-Cần tách hai lớp quyền:
+Two permission layers must be separated:
 
-| Lớp | Kiểm soát điều gì? | Ví dụ |
+| Layer | What It Controls | Example |
 | --- | --- | --- |
-| Kubernetes RBAC | Truy cập tài nguyên qua Kubernetes API | Quyền đọc Service, EndpointSlice hoặc Secret |
-| Chính sách và bảo mật đường gọi | Lưu lượng mạng và quyền sử dụng API ứng dụng | NetworkPolicy, TLS, token ứng dụng |
+| Kubernetes RBAC | Accessing resources via the Kubernetes API | Permission to read Service, EndpointSlice, or Secret |
+| Call-path policy and security | Network traffic and permission to use application APIs | NetworkPolicy, TLS, application tokens |
 
-Một Pod có thể không được phép liệt kê Service qua Kubernetes API nhưng vẫn gọi được một Service nếu mạng và API đích cho phép. Ngược lại, quyền đọc Service không bảo đảm kết nối mạng đến backend sẽ thành công.
+A Pod may not be permitted to list Services via the Kubernetes API yet still be able to call a Service if networking and the target API allow it. Conversely, permission to read a Service does not guarantee network connectivity to the backend will succeed.
 
-Nếu dùng NetworkPolicy được thực thi bởi giải pháp mạng của cụm, cần cho phép lưu lượng cần thiết, gồm cả tra cứu DNS và kết nối đến workload đích. Việc xác định rule cụ thể cần dựa trên namespace, nhãn Pod và cách cụm triển khai DNS.
+If using NetworkPolicies enforced by the cluster's networking solution, required traffic must be permitted, including DNS lookups and connections to target workloads. Defining exact rules must be based on namespaces, Pod labels, and how the cluster deploys DNS.
 
-Khi bật một cơ chế discovery hoặc watcher dựa trên Kubernetes API, hãy xác định đúng tài nguyên, namespace và động từ mà cơ chế đó cần. Không cấp quyền quản trị cụm chỉ để khắc phục một lỗi gọi HTTP chưa được chẩn đoán.
+When enabling a Kubernetes API-based discovery or watcher mechanism, identify the exact resources, namespaces, and verbs that mechanism requires. Do not grant cluster admin permissions just to fix an undiagnosed HTTP call error.
 
-## 9. ConfigMap, Secret và Configuration Watcher là quyết định riêng
+## 9. ConfigMap, Secret, and Configuration Watcher Are Separate Decisions
 
-Việc chỉ dùng Service và DNS cho đường gọi không ngăn ứng dụng dùng ConfigMap hoặc Secret. Kubernetes có thể đưa dữ liệu cấu hình vào Pod qua biến môi trường hoặc volume mà mã ứng dụng không trực tiếp gọi Kubernetes API.
+Using only Service and DNS for the call path does not prevent an application from using ConfigMaps or Secrets. Kubernetes can inject configuration data into Pods via environment variables or volumes without application code calling the Kubernetes API directly.
 
-Tuy nhiên, cần phân biệt các mốc:
+However, three milestones must be distinguished:
 
-1. Đối tượng ConfigMap hoặc Secret được thay đổi trong Kubernetes.
-2. Dữ liệu mới được đưa tới môi trường chạy theo cách đã chọn.
-3. Ứng dụng đọc lại dữ liệu và áp dụng hành vi mới.
+1. The ConfigMap or Secret object is modified in Kubernetes.
+2. The new data reaches the runtime environment via the chosen mechanism.
+3. The application rereads the data and applies the new behavior.
 
-Ba mốc này không tự đồng thời xảy ra. Biến môi trường của một tiến trình đang chạy không tự đổi khi ConfigMap thay đổi. File mount có thể được cập nhật theo cơ chế của Kubernetes, nhưng ứng dụng vẫn cần cách đọc lại; mount bằng `subPath` cũng không có hành vi cập nhật tự động giống volume ConfigMap thông thường.
+These three milestones do not happen simultaneously on their own. Environment variables of a running process do not automatically change when a ConfigMap changes. Mounted files may be updated by Kubernetes' mechanism, yet the application still needs a way to reread them; mounting via `subPath` also lacks the automatic update behavior of normal ConfigMap volumes.
 
-Configuration Watcher phục vụ bài toán phát hiện và thông báo thay đổi cấu hình trong một kiến trúc được thiết lập phù hợp. Nó không phải thành phần bắt buộc của việc gọi `http://orders:8080`, và chỉ có watcher cũng chưa đủ để kết luận mọi bean hoặc cấu hình trong ứng dụng đều được nạp lại.
+Configuration Watcher serves the problem of detecting and notifying configuration changes in a properly set-up architecture. It is not a required component for calling `http://orders:8080`, and merely having a watcher is not enough to conclude every bean or setting in the application reloads.
 
-Câu hỏi lựa chọn nên là: ứng dụng có cần cấu hình thay đổi khi đang chạy, hay một lần triển khai lại có kiểm soát đã đáp ứng? Quyết định này độc lập với việc có cần liệt kê instance hay không.
+The selection question should be: does the application need configuration to change at runtime, or does a controlled redeployment suffice? This decision is independent of whether listing instances is needed.
 
-## 10. Kiểm tra đường gọi theo từng lớp
+## 10. Verifying the Call Path Layer by Layer
 
-Các lệnh dưới đây là ví dụ để người học thực hành trong môi trường có quyền phù hợp. Chúng không phải kết quả đã được chạy cho bài viết. Thay `<checkout-pod>` bằng tên Pod thực tế; shell trong container phải có các công cụ được sử dụng.
+The commands below are examples for learners to practice in an environment with appropriate permissions. They are not outputs executed for this lesson. Replace `<checkout-pod>` with the actual Pod name; the shell inside the container must have the tools used.
 
-### 10.1. Kiểm tra đúng đối tượng và endpoint
+### 10.1. Check the Right Objects and Endpoints
 
 ```bash
 kubectl -n shop get service orders
@@ -343,14 +343,14 @@ kubectl -n shop get pods -l app=orders -o wide
 kubectl -n shop get endpointslices -l kubernetes.io/service-name=orders
 ```
 
-Đọc kết quả theo quan hệ:
+Read the results by relationship:
 
-- Service có tên, cổng và selector như mong đợi không?
-- Nhãn Pod có khớp selector không?
-- Có Pod sẵn sàng không?
-- EndpointSlice có địa chỉ, cổng và trạng thái readiness phù hợp không?
+- Does the Service have the expected name, port, and selector?
+- Do Pod labels match the selector?
+- Are Pods ready?
+- Does the EndpointSlice have matching addresses, ports, and readiness status?
 
-Nếu cần xem chi tiết để chẩn đoán:
+If more detail is needed for diagnosis:
 
 ```bash
 kubectl -n shop describe service orders
@@ -358,23 +358,23 @@ kubectl -n shop get endpointslices \
   -l kubernetes.io/service-name=orders -o yaml
 ```
 
-Các lệnh `kubectl` là thao tác của người vận hành có quyền đọc tài nguyên. Quyền đó không phải yêu cầu RBAC bổ sung cho HTTP client bên trong ứng dụng.
+These `kubectl` commands are actions by an operator with permission to read resources. Those permissions are not extra RBAC requirements for the HTTP client inside the application.
 
-### 10.2. Kiểm tra DNS từ vị trí của client
+### 10.2. Check DNS from the Client's Location
 
-Nếu container có `nslookup`:
+If the container has `nslookup`:
 
 ```bash
 kubectl -n shop exec <checkout-pod> -- nslookup orders
 ```
 
-Kiểm tra từ chính môi trường của client giúp phát hiện sai namespace hoặc cấu hình DNS. Không dùng kết quả tra cứu trên laptop để kết luận DNS bên trong Pod bị lỗi.
+Testing from the client's own environment helps catch wrong namespaces or DNS settings. Do not use a lookup result from a laptop to conclude DNS inside the Pod is broken.
 
-Nếu image ứng dụng tối giản không có công cụ chẩn đoán, có thể dùng công cụ debug phù hợp với chính sách cụm. Không cần thêm các công cụ đó vào image sản xuất chỉ để hoàn thành bài thực hành.
+If a minimal application image lacks diagnostic tools, use debugging tools aligned with cluster policy. There is no need to add those tools to production images just to complete exercises.
 
-### 10.3. Kiểm tra HTTP từ client
+### 10.3. Check HTTP from the Client
 
-Nếu container có `curl`:
+If the container has `curl`:
 
 ```bash
 kubectl -n shop exec <checkout-pod> -- \
@@ -382,62 +382,62 @@ kubectl -n shop exec <checkout-pod> -- \
   http://orders:8080/orders/123
 ```
 
-Ví dụ giả định API cho phép request này trong môi trường thực hành và đơn hàng `123` tồn tại nếu mong đợi phản hồi thành công. Một phản hồi HTTP `404` do không có đơn hàng có ý nghĩa khác hoàn toàn với lỗi không phân giải được tên.
+The example assumes the API permits this request in the lab environment and order `123` exists if a successful response is expected. An HTTP `404` because the order does not exist means something completely different from a name-resolution failure.
 
-| Hiện tượng | Hướng kiểm tra đầu tiên |
+| Symptom | First Direction to Check |
 | --- | --- |
-| Không phân giải được tên | Tên Service, namespace, DNS của Pod, đường truy cập DNS |
-| Có DNS nhưng kết nối timeout | NetworkPolicy, đường mạng, endpoint và trạng thái backend |
-| Kết nối bị từ chối | Cổng Service/targetPort, ứng dụng có lắng nghe, backend thực tế |
-| Trả về HTTP `404` | Đường dẫn API, dữ liệu yêu cầu, ứng dụng thực sự nhận request |
-| Trả về HTTP `401` hoặc `403` | Cơ chế xác thực và phân quyền của API hoặc proxy |
-| Request phân bố lệch giữa các Pod | Connection pool, keep-alive, HTTP/2, lượng client và số kết nối |
+| Cannot resolve name | Service name, namespace, Pod DNS, DNS access path |
+| DNS works but connection times out | NetworkPolicy, network path, endpoints, and backend status |
+| Connection refused | Service/targetPort port mapping, whether app is listening, actual backend |
+| Returns HTTP `404` | API path, request payload, whether the right app received the request |
+| Returns HTTP `401` or `403` | Authentication and authorization mechanism of the API or proxy |
+| Uneven request distribution across Pods | Connection pools, keep-alive, HTTP/2, number of clients and connections |
 
-Bảng này gợi ý điểm bắt đầu, không khẳng định mỗi hiện tượng chỉ có một nguyên nhân. Đặc biệt, cùng một lỗi endpoint có thể biểu hiện khác nhau tùy đường dữ liệu của cụm.
+This table suggests starting points; it does not assert every symptom has only one cause. In particular, the same endpoint failure can manifest differently depending on the cluster's data plane.
 
-## 11. Những ngộ nhận thường gặp
+## 11. Common Misconceptions
 
-### “Chạy Spring trong Kubernetes thì phải có DiscoveryClient”
+### "Running Spring in Kubernetes requires DiscoveryClient"
 
-Không. Nếu ứng dụng chỉ cần URL của một Service, DNS nội bộ đã cung cấp cách định địa chỉ. Chỉ thêm discovery khi cần khả năng liên quan đến dịch vụ hoặc instance mà đường gọi đó chưa đáp ứng.
+No. If the application only needs a Service's URL, internal DNS already provides addressing. Only add discovery when you need service- or instance-related capabilities that this call path does not meet.
 
-### “Gọi được DNS nghĩa là Service khỏe”
+### "Resolving DNS means the Service is healthy"
 
-Không. DNS của Service `ClusterIP` và khả năng phục vụ của backend là hai lớp khác nhau. Cần kiểm tra readiness, endpoint và phản hồi HTTP.
+No. A `ClusterIP` Service's DNS and backend serving capability are two different layers. You must inspect readiness, endpoints, and HTTP responses.
 
-### “Ba replica sẽ nhận đúng một phần ba số request”
+### "Three replicas will receive exactly one-third of requests"
 
-Không có bảo đảm như vậy. Kết nối lâu dài, số lượng client ít và đặc tính giao thức đều có thể tạo phân phối lệch. Cần đo hành vi thực tế theo loại tải.
+There is no such guarantee. Long-lived connections, small client counts, and protocol characteristics can all produce skewed distributions. Measure real behavior under the actual workload.
 
-### “Không dùng Spring Cloud Kubernetes thì không dùng được ConfigMap hoặc Secret”
+### "Without Spring Cloud Kubernetes, you cannot use ConfigMap or Secret"
 
-Không. Kubernetes có cơ chế cấp dữ liệu vào Pod. Cơ chế đọc, cập nhật và áp dụng cấu hình của ứng dụng mới là phần cần thiết kế thêm.
+No. Kubernetes has mechanisms to deliver data into Pods. How the application reads, updates, and applies configuration is the part that requires additional design.
 
-### “Service là một ranh giới bảo mật hoặc URL công khai”
+### "A Service is a security boundary or public URL"
 
-Service `ClusterIP` chủ yếu phục vụ truy cập nội bộ theo thiết kế mạng của cụm. Nó không tự tạo một địa chỉ Internet công khai và không tự xác thực người gọi. Công bố dịch vụ ra ngoài là một bài toán riêng, có thể cần Ingress, Gateway hoặc Service kiểu phù hợp.
+A `ClusterIP` Service primarily serves internal access per the cluster's network design. It does not automatically create a public Internet address and does not authenticate callers. Exposing services externally is a separate problem that may require Ingress, Gateway, or an appropriate Service type.
 
-## 12. Bài tập tự kiểm chứng
+## 12. Self-Verification Exercise
 
-Với môi trường thực hành của ví dụ, thực hiện lần lượt:
+In the example's practice environment, perform the following in order:
 
-1. Cho `checkout` gọi `orders` bằng `http://orders:8080` trong namespace `shop`.
-2. Đổi số replica của `orders` từ ba lên bốn; giữ nguyên URL phía client.
-3. Thay thế một Pod `orders` và quan sát địa chỉ endpoint thay đổi trong khi tên Service giữ nguyên.
-4. Làm một Pod chưa sẵn sàng và quan sát readiness trong EndpointSlice cùng hành vi đường gọi. Không suy luận rằng mọi kết nối cũ sẽ chuyển đích ngay lập tức.
-5. Chuyển client sang namespace khác, sửa URL thành tên có namespace và kiểm tra lại chính sách mạng.
-6. So sánh lỗi DNS, lỗi kết nối và phản hồi HTTP lỗi; xác định mỗi loại thuộc lớp nào.
+1. Have `checkout` call `orders` using `http://orders:8080` in the `shop` namespace.
+2. Change `orders` replicas from three to four; keep the client-side URL unchanged.
+3. Replace an `orders` Pod and observe endpoint addresses changing while the Service name stays the same.
+4. Make one Pod unready and observe readiness in the EndpointSlice along with call-path behavior. Do not infer that all existing connections switch targets immediately.
+5. Move the client to another namespace, update the URL to the namespace-qualified name, and recheck network policies.
+6. Compare DNS errors, connection errors, and HTTP error responses; identify which layer each belongs to.
 
-Kết quả cần giải thích được là vì sao client không phải cập nhật danh sách IP của Pod, đồng thời vẫn cần timeout và xử lý lỗi dù đã có Service.
+The result should explain why the client does not need to update Pod IP lists, while still needing timeouts and error handling despite having a Service.
 
-## 13. Ra quyết định cho một ứng dụng Spring
+## 13. Making Decisions for a Spring Application
 
-Có thể dùng chuỗi câu hỏi sau khi thiết kế đường gọi:
+You can use the following sequence of questions when designing the call path:
 
-1. **Chỉ cần một địa chỉ ổn định cho API?** Bắt đầu với Service `ClusterIP`, DNS và HTTP client thông thường.
-2. **Ứng dụng cần biết từng instance?** Xác định metadata và thao tác cụ thể rồi đánh giá discovery phù hợp.
-3. **Ứng dụng cần trực tiếp chọn instance?** Kiểm tra nguồn instance, giao thức và chính sách chọn trước khi bổ sung cân bằng tải phía client.
-4. **Cần định tuyến ở lớp HTTP hoặc gRPC?** Đánh giá thành phần hiểu giao thức và yêu cầu vận hành tương ứng.
-5. **Cần cập nhật cấu hình khi ứng dụng đang chạy?** Thiết kế đường cập nhật riêng cho ConfigMap, Secret và cơ chế nạp lại; cân nhắc watcher nếu cần.
+1. **Only need a stable address for an API?** Start with a `ClusterIP` Service, DNS, and a standard HTTP client.
+2. **Does the application need to know individual instances?** Identify specific metadata and operations, then evaluate suitable discovery.
+3. **Does the application need to select instances directly?** Examine instance sources, protocols, and selection policies before adding client-side load balancing.
+4. **Need routing at the HTTP or gRPC layer?** Evaluate protocol-aware components and their corresponding operational requirements.
+5. **Need to update configuration while the application is running?** Design separate update paths for ConfigMaps, Secrets, and reloading; consider a watcher if needed.
 
-Với phần lớn đường gọi API nội bộ đơn giản, Service và DNS đã giải quyết việc tìm một điểm truy cập ổn định khi Pod thay đổi. Giá trị của Spring Cloud Kubernetes xuất hiện khi có nhu cầu tích hợp cụ thể vượt ra ngoài đường gọi đó. Lựa chọn tính năng theo nhu cầu giúp giữ mã ứng dụng, quyền RBAC và số thành phần vận hành ở mức có thể giải thích và kiểm chứng được.
+For most simple internal API calls, Service and DNS already solve finding a stable access point as Pods change. Spring Cloud Kubernetes' value emerges when there is a concrete integration need beyond that call path. Choosing features by need helps keep application code, RBAC permissions, and operational components at a level that can be explained and verified.

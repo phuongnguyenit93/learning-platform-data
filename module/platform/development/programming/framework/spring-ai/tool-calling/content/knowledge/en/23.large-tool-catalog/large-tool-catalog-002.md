@@ -1,79 +1,79 @@
-# Nhóm công cụ theo miền nghiệp vụ và tác vụ
+# Grouping Tools by Business Domain and Task
 
-Khi một ứng dụng mới tích hợp vài công cụ vào Spring AI, việc truyền trực tiếp một danh sách `@Tool` cho `ChatClient` thường đủ dùng. Tuy nhiên, khi hệ thống có hàng chục hoặc hàng trăm công cụ thuộc nhiều bộ phận, danh sách phẳng bắt đầu gây khó khăn: mô hình thấy nhiều tên gần giống nhau, input schema chiếm context, công cụ không liên quan xuất hiện trong cuộc hội thoại và rất khó kiểm soát quyền theo từng tác vụ.
+When an application first integrates a few tools into Spring AI, passing a list of `@Tool` methods directly to `ChatClient` is usually sufficient. However, once a system grows to dozens or hundreds of tools across multiple departments, a flat list starts causing friction: the model sees many similar names, input schemas consume context, unrelated tools show up in the conversation, and task-level access control becomes hard to manage.
 
-Trong module **SPRING_AI_TOOL_CALLING**, mô hình ngôn ngữ chỉ **đề xuất** gọi công cụ thông qua tên và arguments; ứng dụng giữ `ToolCallback` và quyết định thực thi. Vì thế, cách nhóm công cụ không chỉ là cách tổ chức Java package. Nó ảnh hưởng tới khả năng chọn đúng công cụ, số token gửi cho mô hình, độ phức tạp của việc điều phối, giới hạn quyền và khả năng kiểm thử tích hợp với dịch vụ nghiệp vụ.
+In the **SPRING_AI_TOOL_CALLING** module, the language model only **proposes** a tool call via its name and arguments; the application holds the `ToolCallback` and decides whether to execute it. For that reason, how you group tools is not just a matter of organizing Java packages. It affects the accuracy of tool selection, the number of tokens sent to the model, orchestration complexity, permission boundaries, and integration testing with business services.
 
-Bài học hướng dẫn thiết kế danh mục theo **miền nghiệp vụ** (*business domain*) và **tác vụ** (*task/operation*), sau đó chọn tập công cụ phù hợp với từng workflow và quyền của caller. Ta sẽ dùng `@Tool`, `ToolCallbacks`, `ToolCallback`, `ToolCallbackProvider` và `ToolContext` của Spring AI, đồng thời tìm hiểu `ToolSearchToolCallingAdvisor` trong Spring AI 2.1.0 để tìm công cụ theo nhu cầu mà không phải đưa toàn bộ schema vào mỗi request.
+This lesson walks through organizing a catalog by **business domain** and **task/operation**, then selecting the appropriate subset of tools for each workflow and caller privilege level. We will use Spring AI’s `@Tool`, `ToolCallbacks`, `ToolCallback`, `ToolCallbackProvider`, and `ToolContext`, and examine `ToolSearchToolCallingAdvisor` in Spring AI 2.1.0 to discover tools on demand without injecting every schema into every request.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân loại danh mục công cụ bằng các trục miền nghiệp vụ, tác vụ và mức rủi ro.
-- Thiết kế tên, mô tả và schema nhất quán, tránh công cụ trùng nghĩa hoặc trùng tên.
-- Tách nhóm đọc, lập đề xuất, thực hiện và quản trị trong cùng miền nghiệp vụ.
-- Tạo registry có metadata riêng của ứng dụng và chọn công cụ cho từng request.
-- Phân biệt `.defaultTools(...)` và `.tools(...)` trên `ChatClient`.
-- Biết khi nào dùng `ToolCallbackProvider`, MCP, công cụ tìm kiếm và router theo workflow.
-- Giữ kiểm soát quyền ở callback/service ngay cả khi catalog đã lọc công cụ.
-- Kiểm thử lựa chọn, phân quyền, cập nhật danh mục và hiệu năng của catalog lớn.
+- Classify a tool catalog along business domain, task, and risk-level axes.
+- Design consistent names, descriptions, and schemas while avoiding duplicate meanings or name collisions.
+- Separate read, propose, execute, and admin groups within the same business domain.
+- Build an application-managed metadata registry and select tools per request.
+- Distinguish `.defaultTools(...)` from `.tools(...)` on `ChatClient`.
+- Know when to use `ToolCallbackProvider`, MCP, search tools, and workflow routers.
+- Enforce authorization in callbacks/services even after catalog filtering.
+- Test selection, authorization, catalog updates, and performance on large catalogs.
 
-## 1. Vì sao danh sách công cụ phẳng khó mở rộng?
+## 1. Why Does a Flat Tool List Scale Poorly?
 
-Giả sử nền tảng học tập có các nhóm dịch vụ: học viên, khóa học, đăng ký học, hóa đơn, thanh toán, hỗ trợ và thông báo. Mỗi nhóm có công cụ tra cứu, tìm kiếm, tổng hợp, tạo đề xuất, cập nhật và hủy. Nếu lấy trung bình 8 công cụ cho 7 nhóm, assistant có thể nhận 56 định nghĩa công cụ trong mỗi lần gọi mô hình.
+Suppose a learning platform has service groups for students, courses, enrollments, invoices, payments, support, and notifications. Each group includes tools for lookup, search, summarization, creating proposals, updates, and cancellation. Averaging 8 tools across 7 groups, the assistant might receive 56 tool definitions on every model call.
 
-Một định nghĩa thường gồm tên, description và JSON input schema. Khi đưa tất cả vào prompt, các vấn đề sau dễ xuất hiện:
+A definition typically includes a name, description, and JSON input schema. Putting all of them into the prompt invites several issues:
 
-- **Tốn context và chi phí:** model nhận cả schema của những hành động không liên quan.
-- **Chọn sai công cụ:** `getEnrollment`, `lookupEnrollment`, `searchEnrollment` dễ bị nhầm nếu ranh giới không rõ.
-- **Khó mở rộng theo nhóm phát triển:** nhiều team có thể tạo công cụ cùng tên.
-- **Khó kiểm soát rủi ro:** công cụ đọc báo cáo và công cụ hoàn tiền xuất hiện trong cùng bộ mặc định.
-- **Khó kiểm thử:** một thay đổi description hoặc schema có thể ảnh hưởng nhiều workflow không liên quan.
-- **Khó quản lý vòng đời:** công cụ bị đổi tên, ngừng hoạt động hoặc thu hồi quyền nhưng vẫn còn trong danh mục cũ.
+- **Context and cost waste:** the model receives schemas for completely unrelated actions.
+- **Wrong tool selection:** `getEnrollment`, `lookupEnrollment`, and `searchEnrollment` are easily confused without sharp boundaries.
+- **Hard to scale across teams:** different teams may create tools with colliding names.
+- **Hard to govern risk:** report-reading tools and refund-issuing tools end up in the same default set.
+- **Hard to test:** a single description or schema tweak can ripple across unrelated workflows.
+- **Hard lifecycle management:** renamed, deprecated, or revoked tools linger in the legacy catalog.
 
-Không có con số cố định mà tại đó danh mục trở nên “quá lớn”; điều này phụ thuộc model, độ dài schema và mức trùng lặp nghiệp vụ. Dấu hiệu cần chia nhóm là độ chính xác chọn tool giảm, context chứa nhiều định nghĩa không dùng tới hoặc khó đảm bảo mỗi workflow chỉ thấy công cụ hợp lệ.
+There is no fixed number where a catalog becomes “too large”; it depends on the model, schema length, and domain overlap. Signs that grouping is needed include declining tool-selection accuracy, context filled with unused definitions, or difficulty guaranteeing that each workflow sees only valid tools.
 
-## 2. Hai trục chính: miền nghiệp vụ và tác vụ
+## 2. Two Primary Axes: Business Domain and Task
 
-**Miền nghiệp vụ** trả lời câu hỏi “công cụ tác động lên đối tượng nào và team nào sở hữu?”. Ví dụ: `students`, `courses`, `enrollments`, `billing`, `payments`, `support`.
+**Business domain** answers “which entity does the tool act on, and which team owns it?” For example: `students`, `courses`, `enrollments`, `billing`, `payments`, `support`.
 
-**Tác vụ** trả lời câu hỏi “công cụ làm gì?”. Ví dụ: `get`, `search`, `summarize`, `propose`, `approve`, `execute`, `cancel`. Có thể coi các hành động này là một chuỗi từ đọc thông tin tới tạo tác động thực tế.
+**Task** answers “what does the tool do?” For example: `get`, `search`, `summarize`, `propose`, `approve`, `execute`, `cancel`. These operations form a progression from reading information to producing real-world side effects.
 
-| Miền | Đọc/tra cứu | Phân tích | Đề xuất | Thực hiện |
+| Domain | Read/Lookup | Analyze | Propose | Execute |
 |---|---|---|---|---|
-| Khóa học (`courses`) | `courses_get_details` | `courses_compare_options` | `courses_propose_schedule` | `courses_publish_schedule` |
-| Đăng ký (`enrollments`) | `enrollments_get_status` | `enrollments_check_eligibility` | `enrollments_propose_change` | `enrollments_execute_change` |
-| Thanh toán (`payments`) | `payments_get_receipt` | `payments_check_refundability` | `payments_propose_refund` | `payments_execute_refund` |
-| Hỗ trợ (`support`) | `support_get_ticket` | `support_summarize_ticket` | `support_draft_reply` | `support_send_reply` |
+| Courses (`courses`) | `courses_get_details` | `courses_compare_options` | `courses_propose_schedule` | `courses_publish_schedule` |
+| Enrollments (`enrollments`) | `enrollments_get_status` | `enrollments_check_eligibility` | `enrollments_propose_change` | `enrollments_execute_change` |
+| Payments (`payments`) | `payments_get_receipt` | `payments_check_refundability` | `payments_propose_refund` | `payments_execute_refund` |
+| Support (`support`) | `support_get_ticket` | `support_summarize_ticket` | `support_draft_reply` | `support_send_reply` |
 
-Đây là ví dụ **quy ước thiết kế của ứng dụng**, không phải tập tên mà Spring AI tự sinh. Mỗi tên phải duy nhất trong tập công cụ mà model có thể gọi trong một request. Nếu hai team đều dùng `get_status`, chúng cần tên đủ đặc trưng, chẳng hạn `payments_get_status` và `enrollments_get_status`.
+These are **application naming conventions**, not names automatically generated by Spring AI. Every name must be unique across the tools the model can invoke in a single request. If two teams both want `get_status`, they need distinct names such as `payments_get_status` and `enrollments_get_status`.
 
-## 3. Thêm trục thứ ba: mức rủi ro
+## 3. Adding a Third Axis: Risk Level
 
-Chỉ nhóm theo miền và tác vụ chưa đủ để ra quyết định cấp quyền. Hai công cụ trong cùng miền `payments` có tác động rất khác nhau:
+Grouping solely by domain and task is not enough for authorization decisions. Two tools in the same `payments` domain carry very different impact:
 
-| Nhóm rủi ro do ứng dụng định nghĩa | Ví dụ | Cách công khai |
+| Application-defined risk tier | Example | Exposure rule |
 |---|---|---|
-| `READ` | Lấy trạng thái thanh toán | Cung cấp khi caller có quyền đọc |
-| `ANALYZE` | Phân tích các khoản phí | Cung cấp khi caller có quyền truy cập dữ liệu đầu vào |
-| `PROPOSE` | Lập đề xuất hoàn tiền | Cung cấp khi workflow cho phép lập đề xuất |
-| `WRITE` | Thay đổi thông tin thanh toán | Chỉ cung cấp cho workflow có quyền ghi; callback xác thực lại |
-| `HIGH_IMPACT` | Thực hiện hoàn tiền hoặc xóa dữ liệu | Quyền cụ thể, phê duyệt và kiểm tra điều kiện tại service |
+| `READ` | Fetch payment status | Exposed when caller has read permission |
+| `ANALYZE` | Analyze fee breakdowns | Exposed when caller has access to the input data |
+| `PROPOSE` | Draft a refund proposal | Exposed when the workflow allows creating proposals |
+| `WRITE` | Update payment details | Exposed only to write-authorized workflows; re-verified in callback |
+| `HIGH_IMPACT` | Execute refund or delete data | Specific permission, approval, and condition checks in service |
 
-Các giá trị `READ`, `PROPOSE`, `HIGH_IMPACT` là metadata **riêng của ứng dụng**, không phải enum sẵn có của Spring AI. Spring AI biết `ToolDefinition` và `ToolMetadata` như `requiresConfirmation`, `returnDirect`; một hệ thống nhiều công cụ thường cần thêm registry nghiệp vụ để lưu miền, tác vụ, quyền và người sở hữu.
+Values like `READ`, `PROPOSE`, and `HIGH_IMPACT` are **application-specific metadata**, not built-in Spring AI enums. Spring AI understands `ToolDefinition` and `ToolMetadata` fields such as `requiresConfirmation` and `returnDirect`; a large multi-tool system typically needs its own business registry storing domain, task, permissions, and owner.
 
-Một công cụ `propose` cũng có thể ghi bản nháp, giữ chỗ hoặc tiêu tốn tài nguyên. Vì vậy đừng mặc định `PROPOSE` luôn an toàn: phải phân loại theo side effect thực tế và kiểm tra nghiệp vụ tương ứng.
+A `propose` tool might still persist a draft, reserve inventory, or consume resources. Never assume `PROPOSE` is always harmless: classify by actual side effects and enforce matching business checks.
 
-## 4. Đặt ranh giới theo bounded context
+## 4. Setting Boundaries by Bounded Context
 
-Một miền nên tương ứng tương đối với khả năng nghiệp vụ có người sở hữu rõ ràng. Ví dụ:
+Each domain should correspond roughly to a business capability with clear ownership. For example:
 
-- `EnrollmentTools` quản lý trạng thái đăng ký học, không truy cập trực tiếp bảng thanh toán.
-- `PaymentTools` kiểm tra và tạo giao dịch, không tự sửa tiến độ học tập.
-- `NotificationTools` tạo hoặc gửi thông báo, không tự quyết định người học đủ điều kiện được hoàn tiền.
+- `EnrollmentTools` manages enrollment status without querying payment tables directly.
+- `PaymentTools` verifies and creates transactions without modifying learning progress.
+- `NotificationTools` creates or sends notifications without deciding whether a learner qualifies for a refund.
 
-Nếu một hành động cần dữ liệu từ nhiều miền, hãy đặt orchestration ở application service hoặc workflow service. Không nên tạo một tool tên `doEverything` vừa cập nhật đăng ký vừa trừ tiền vừa gửi email mà không thể diễn giải từng bước. Trường hợp nghiệp vụ yêu cầu một giao dịch thống nhất, có thể tạo composite tool với hợp đồng rõ ràng, idempotency và cơ chế bù trừ.
+If an action requires data across domains, place orchestration in an application service or workflow service. Avoid creating a `doEverything` tool that updates enrollment, charges money, and sends email without step-by-step transparency. When business rules require an atomic transaction, build a composite tool with an explicit contract, idempotency, and compensation logic.
 
-Sơ đồ tổ chức:
+Organization diagram:
 
 ```mermaid
 flowchart TD
@@ -94,11 +94,11 @@ flowchart TD
     E --> A[Callback + service authorization]
 ```
 
-Workflow policy quyết định tập ứng viên. Mô hình chỉ chọn trong tập công cụ đã được ứng dụng cung cấp. Service vẫn chịu trách nhiệm xác thực quyền trên bản ghi và kiểm tra điều kiện lúc thực thi.
+The workflow policy decides the candidate set. The model picks only from the tools supplied by the application. The service remains responsible for verifying record-level access and preconditions at execution time.
 
-## 5. Quy ước tên công cụ
+## 5. Tool Naming Conventions
 
-Một quy ước dễ quản lý là:
+A manageable convention is:
 
 ```text
 <domain>_<operation>_<resource-or-qualifier>
@@ -114,74 +114,74 @@ support_draft_reply
 support_send_reply
 ```
 
-Nên dùng tên ASCII, ổn định và nhất quán vì provider có thể áp dụng giới hạn độ dài hoặc tập ký tự. Mô tả tool bằng tiếng Việt hoặc tiếng Anh đều được, miễn phù hợp ngôn ngữ người dùng và mô hình. Đừng nhồi mọi metadata vào tên; domain, task, risk, owner và version có thể lưu trong registry.
+Use stable, consistent ASCII names because providers may enforce length or character-set limits. Tool descriptions can be in Vietnamese or English as long as they fit your users and model. Do not cram all metadata into the tool name; domain, task, risk, owner, and version belong in your registry.
 
-Tránh các mẫu sau:
+Avoid these patterns:
 
-| Tên khó dùng | Vì sao khó dùng? | Tên rõ hơn |
+| Hard-to-use name | Why it causes trouble? | Better name |
 |---|---|---|
-| `update` | Không biết cập nhật đối tượng nào | `enrollments_update_status` |
-| `getSomething` | Không nói dữ liệu trả về | `courses_get_outline` |
-| `refund` ở hai hệ thống | Dễ trùng tên tool | `payments_execute_refund` |
-| `performAction` | Mô tả quá rộng, khó đánh giá rủi ro | `support_send_reply` |
-| `admin_tool_2` | Không có ý nghĩa nghiệp vụ | `admin_revoke_access` |
+| `update` | Unclear which object is updated | `enrollments_update_status` |
+| `getSomething` | Does not specify returned data | `courses_get_outline` |
+| `refund` in two systems | High risk of tool name collision | `payments_execute_refund` |
+| `performAction` | Overly broad, hard to assess risk | `support_send_reply` |
+| `admin_tool_2` | Carries no business meaning | `admin_revoke_access` |
 
-Tên là một phần của giao diện mà mô hình sử dụng. Khi đổi tên, cần cập nhật tests, workflow policies, analytics, prompt examples và những paused conversations còn lưu tên cũ.
+Names are part of the interface the model uses. When renaming a tool, update tests, workflow policies, analytics, prompt examples, and any paused conversations still referencing the old name.
 
-## 6. Description là hợp đồng lựa chọn
+## 6. Description as the Selection Contract
 
-`ToolDefinition` của Spring AI đưa cho mô hình ba phần chính: `name`, `description` và `inputSchema`. Model dựa vào chúng để quyết định khi nào gọi công cụ và cách tạo arguments.
+Spring AI’s `ToolDefinition` gives the model three core pieces: `name`, `description`, and `inputSchema`. The model relies on them to decide when to call a tool and how to construct arguments.
 
-Description tốt nên nêu:
+A good description should state:
 
-1. Đối tượng nghiệp vụ và kết quả đầu ra.
-2. Khi nào nên dùng.
-3. Khi nào không nên dùng hoặc giới hạn quan trọng.
-4. Tác động phụ, nếu có.
-5. Dữ liệu nào cần thiết để thực thi.
+1. The business entity and output returned.
+2. When to use the tool.
+3. When not to use it or key constraints.
+4. Side effects, if any.
+5. What input data is required for execution.
 
-Ví dụ:
+Example:
 
 ```java
 @Tool(
     name = "enrollments_get_status",
-    description = "Tra cứu trạng thái đăng ký học theo mã đăng ký. "
-        + "Chỉ đọc dữ liệu, không thay đổi trạng thái."
+    description = "Looks up enrollment status by enrollment ID. "
+        + "Read-only; does not modify status."
 )
 public EnrollmentStatusView getStatus(
-        @ToolParam(description = "Mã đăng ký học") String enrollmentId,
+        @ToolParam(description = "Enrollment ID") String enrollmentId,
         ToolContext context) {
-    // Service thực hiện kiểm tra quyền theo user/tenant từ context.
+    // Service enforces permission checks by user/tenant from context.
     return enrollmentService.findVisibleStatus(enrollmentId, context);
 }
 ```
 
-Không dùng description để hứa quyền mà code không kiểm tra. Câu “chỉ dùng cho quản trị viên” trong mô tả không ngăn model gọi tool và không thay thế authorization trong service.
+Never use descriptions to promise permissions that the code does not enforce. Writing “administrators only” in a description does not prevent the model from calling the tool and never replaces service-side authorization.
 
-## 7. JSON input schema phải phân biệt được các công cụ gần nhau
+## 7. JSON Input Schemas Must Distinguish Adjacent Tools
 
-Schema nên ngắn gọn, rõ tên trường và đủ ràng buộc để model không phải đoán. Ví dụ `enrollments_get_status` chỉ cần `enrollmentId`, trong khi `enrollments_search` có thể dùng `studentId`, `courseId`, `status` và pagination.
+Schemas should be concise, clearly named, and sufficiently constrained so the model does not guess. For example, `enrollments_get_status` only needs `enrollmentId`, whereas `enrollments_search` may accept `studentId`, `courseId`, `status`, and pagination.
 
-Trong Spring AI, tham số có thể mô tả bằng `@ToolParam`; mặc định tham số là required. Dùng `required = false` hoặc annotation nullable được hỗ trợ khi nó thật sự optional. Không khai báo một tham số required mà model không có cách tìm giá trị vì điều đó khuyến khích nó bịa giá trị.
+In Spring AI, parameters can be documented with `@ToolParam`; parameters are required by default. Use `required = false` or supported nullable annotations when a field is genuinely optional. Never mark a parameter as required if the model has no reliable way to obtain its value, as that encourages fabrication.
 
 ```java
 @Tool(
     name = "enrollments_search",
-    description = "Tìm đăng ký học theo bộ lọc; không dùng để cập nhật hồ sơ."
+    description = "Searches enrollments using filters; do not use to update records."
 )
 public List<EnrollmentSummary> search(
-        @ToolParam(description = "Mã học viên", required = false) String studentId,
-        @ToolParam(description = "Mã khóa học", required = false) String courseId,
+        @ToolParam(description = "Student ID", required = false) String studentId,
+        @ToolParam(description = "Course ID", required = false) String courseId,
         ToolContext context) {
     return enrollmentService.searchVisible(studentId, courseId, context);
 }
 ```
 
-Ràng buộc schema hỗ trợ lựa chọn và kiểm tra định dạng. **Validation nghiệp vụ và authorization phải được thực thi ở callback/service**. Đừng để `userId`, `tenantId`, `role` hoặc `isAdmin` trở thành tool arguments do model tự quyết định.
+Schema constraints aid tool selection and format validation. **Business validation and authorization must still be enforced in the callback/service.** Never turn `userId`, `tenantId`, `role`, or `isAdmin` into model-supplied tool arguments.
 
-## 8. Dùng `@Tool` để tạo nhóm theo domain trong Java
+## 8. Using `@Tool` to Group by Domain in Java
 
-Mỗi lớp Java có thể đại diện một miền và mức tác động. Ví dụ một nhóm chỉ đọc:
+Each Java class can represent one domain and impact tier. Example of a read-only group:
 
 ```java
 @Component
@@ -195,10 +195,10 @@ public class EnrollmentReadTools {
 
     @Tool(
         name = "enrollments_get_status",
-        description = "Đọc trạng thái đăng ký học trong tenant hiện tại."
+        description = "Reads enrollment status within the current tenant."
     )
     public EnrollmentStatusView getStatus(
-            @ToolParam(description = "Mã đăng ký") String enrollmentId,
+            @ToolParam(description = "Enrollment ID") String enrollmentId,
             ToolContext context) {
 
         CallerContext caller = (CallerContext) context.getContext().get("caller");
@@ -207,10 +207,10 @@ public class EnrollmentReadTools {
 
     @Tool(
         name = "enrollments_check_eligibility",
-        description = "Kiểm tra người học có đủ điều kiện đổi lớp hay không; chỉ đọc."
+        description = "Checks whether the learner is eligible to switch classes; read-only."
     )
     public EligibilityResult checkEligibility(
-            @ToolParam(description = "Mã đăng ký") String enrollmentId,
+            @ToolParam(description = "Enrollment ID") String enrollmentId,
             ToolContext context) {
 
         CallerContext caller = (CallerContext) context.getContext().get("caller");
@@ -219,7 +219,7 @@ public class EnrollmentReadTools {
 }
 ```
 
-Nhóm tác vụ ghi có thể ở lớp khác:
+Write operations can live in a separate class:
 
 ```java
 @Component
@@ -233,53 +233,53 @@ public class EnrollmentChangeTools {
 
     @Tool(
         name = "enrollments_propose_change",
-        description = "Tạo đề xuất đổi lớp để người dùng kiểm tra trước khi áp dụng."
+        description = "Creates a class-change proposal for user review before applying."
     )
     public ProposalView propose(
-            @ToolParam(description = "Mã đăng ký") String enrollmentId,
-            @ToolParam(description = "Mã lớp đích") String targetClassId,
+            @ToolParam(description = "Enrollment ID") String enrollmentId,
+            @ToolParam(description = "Target class ID") String targetClassId,
             ToolContext context) {
         return workflow.propose(enrollmentId, targetClassId, context);
     }
 
     @Tool(
         name = "enrollments_execute_change",
-        description = "Thực hiện đề xuất đổi lớp đã được xác nhận; có thay đổi dữ liệu.",
+        description = "Executes an approved class-change proposal; modifies data.",
         requiresConfirmation = true
     )
     public ChangeResult execute(
-            @ToolParam(description = "Mã đề xuất đã lưu ở server") String proposalId,
+            @ToolParam(description = "Server-stored proposal ID") String proposalId,
             ToolContext context) {
         return workflow.executeApproved(proposalId, context);
     }
 }
 ```
 
-`requiresConfirmation` giúp Spring AI 2.1.0 dừng trước khi gọi công cụ và chờ quyết định từ người duyệt. Nó không tự xác thực người duyệt, không bảo vệ proposal khỏi bị replay và không thay thế kiểm tra quyền hoặc kiểm tra dữ liệu đã thay đổi. `workflow.executeApproved` vẫn phải xác minh caller, trạng thái proposal, tính mới và idempotency trước khi commit.
+`requiresConfirmation` lets Spring AI 2.1.0 pause before invoking the tool and wait for an approver’s decision. It does not authenticate the approver by itself, does not protect the proposal against replay, and does not replace permission or stale-data checks. `workflow.executeApproved` must still verify caller identity, proposal status, freshness, and idempotency before committing.
 
-## 9. Dùng `ToolCallbacks.from(...)` để chuyển nhóm thành callback
+## 9. Using `ToolCallbacks.from(...)` to Convert Groups into Callbacks
 
-`ToolCallbacks.from(...)` chuyển các phương thức `@Tool` trên POJO thành các `ToolCallback`. Khi đó ta có thể đưa callback vào registry nghiệp vụ hoặc truyền trực tiếp cho `ChatClient`:
+`ToolCallbacks.from(...)` converts `@Tool` methods on POJOs into `ToolCallback` instances. Those callbacks can then be placed into a business registry or passed directly to `ChatClient`:
 
 ```java
 ToolCallback[] readCallbacks = ToolCallbacks.from(enrollmentReadTools);
 ToolCallback[] changeCallbacks = ToolCallbacks.from(enrollmentChangeTools);
 
 String answer = chatClient.prompt()
-    .user("Đăng ký EN-104 của tôi đang ở trạng thái nào?")
+    .user("What is the current status of my enrollment EN-104?")
     .tools(readCallbacks)
     .toolContext(Map.of("caller", authenticatedCaller))
     .call()
     .content();
 ```
 
-Với một câu hỏi tra cứu, chỉ nhóm đọc được đính kèm. Nhóm thay đổi vẫn được định nghĩa trong ứng dụng nhưng không cần được đưa vào request đó.
+For a lookup question, only the read group is attached. The change group remains defined in the application without being exposed in that request.
 
-Nếu callback tạo từ nhiều đối tượng bị trùng tên, Spring AI có thể báo lỗi khi tạo callback. Nên kiểm tra tên trùng ở bước xây catalog để lỗi rõ ràng và phát hiện trước khi request tới model.
+If callbacks built from multiple objects share the same name, Spring AI may fail during callback creation. Check for duplicate names when assembling the catalog so errors surface clearly before any request reaches the model.
 
-## 10. Metadata catalog do ứng dụng quản lý
+## 10. Application-Managed Catalog Metadata
 
-Để phân nhóm một danh mục lớn, mỗi callback nên có descriptor riêng:
+To categorize a large catalog, give each callback its own descriptor:
 
 ```java
 public enum Domain {
@@ -308,13 +308,13 @@ public record ToolEntry(
 }
 ```
 
-`ToolEntry` không phải interface của Spring AI. Nó là lớp quản trị riêng của ứng dụng, liên kết một `ToolCallback` với domain/task/risk/scope và team chịu trách nhiệm.
+`ToolEntry` is not a Spring AI interface. It is an application governance record linking a `ToolCallback` to its domain/task/risk/scope and owning team.
 
-Với danh mục lớn, có thể bổ sung `schemaVersion`, `enabled`, `deprecated`, `eligibleWorkflows`, `timeout`, `rateLimit`, `dataClassification`, `requiresApproval` và `auditCategory`. Không cần đưa tất cả các field này vào `ToolDefinition` gửi cho model; nhiều field chỉ phục vụ policy, vận hành và kiểm thử nội bộ.
+For larger catalogs, you can add `schemaVersion`, `enabled`, `deprecated`, `eligibleWorkflows`, `timeout`, `rateLimit`, `dataClassification`, `requiresApproval`, and `auditCategory`. You do not need to send all of these fields inside the `ToolDefinition` sent to the model; many exist strictly for policy, operations, and internal testing.
 
-## 11. Tạo registry kiểm tra tên trùng từ lúc khởi động
+## 11. Building a Startup Registry That Rejects Duplicate Names
 
-Một registry đơn giản có thể tạo index theo tên và từ chối duplicate ngay khi ứng dụng khởi động:
+A straightforward registry can index tools by name and fail fast on duplicates at startup:
 
 ```java
 public final class ScopedToolCatalog {
@@ -354,7 +354,7 @@ public final class ScopedToolCatalog {
 }
 ```
 
-Ví dụ đăng ký những callback đã được tạo:
+Example registering the generated callbacks:
 
 ```java
 ToolCallback[] callbacks = ToolCallbacks.from(
@@ -384,13 +384,13 @@ ScopedToolCatalog catalog = new ScopedToolCatalog(List.of(
 ));
 ```
 
-Trong production, hãy dùng factory/helper kiểm tra callback không null ngay khi tra từ `callbacksByName`; ví dụ `Objects.requireNonNull(callbacksByName.get(name), name)`. Nếu catalog lấy metadata từ cấu hình, schema thay đổi cần có migration và kiểm tra trước khi triển khai.
+In production, use a factory or helper that validates non-null callbacks immediately when looking up from `callbacksByName`, such as `Objects.requireNonNull(callbacksByName.get(name), name)`. If the catalog loads metadata from configuration, schema changes need migrations and pre-deployment checks.
 
-## 12. Chọn đúng công cụ cho từng workflow
+## 12. Selecting the Right Tools for Each Workflow
 
-Đừng yêu cầu mô hình tự xác định toàn bộ quyền được cấp. Ứng dụng đã biết route, actor, tenant và workflow đang được phép thì phải dùng dữ liệu đó để lọc catalog.
+Never ask the model to figure out all granted permissions on its own. When the application already knows the active route, actor, tenant, and permitted workflow, use that data to filter the catalog.
 
-Ví dụ một workflow có danh sách domain và task cho phép:
+Example where a workflow defines allowed domains and tasks:
 
 ```java
 public record WorkflowPolicy(
@@ -412,23 +412,23 @@ public ToolCallback[] selectTools(
 }
 ```
 
-Ví dụ chọn nhóm cho các màn hình:
+Example group selection across screens:
 
-| Workflow được server xác định | Domain hợp lệ | Task tối đa |
+| Server-determined workflow | Valid domain | Maximum tasks |
 |---|---|---|
-| Xem đăng ký học | `ENROLLMENTS` | `READ` |
-| Xem điều kiện và lập đề xuất đổi lớp | `ENROLLMENTS` | `READ`, `ANALYZE`, `PROPOSE` |
-| Thực hiện đề xuất đã duyệt | `ENROLLMENTS` | `READ`, `EXECUTE` với quyền ghi và confirmation |
-| Tra cứu hoàn tiền | `PAYMENTS` | `READ`, `ANALYZE` |
-| Gửi trả lời hỗ trợ | `SUPPORT` | `READ`, `PROPOSE`, `EXECUTE` theo quyền và phê duyệt |
+| View enrollment | `ENROLLMENTS` | `READ` |
+| Check eligibility and draft class change | `ENROLLMENTS` | `READ`, `ANALYZE`, `PROPOSE` |
+| Execute approved proposal | `ENROLLMENTS` | `READ`, `EXECUTE` with write permission and confirmation |
+| Look up refund | `PAYMENTS` | `READ`, `ANALYZE` |
+| Send support reply | `SUPPORT` | `READ`, `PROPOSE`, `EXECUTE` per permission and approval |
 
-`CallerContext.permissions()` trong ví dụ đại diện cho quyền đã được server xác thực và cấp tại thời điểm request. Không lấy permissions từ câu trả lời của mô hình hoặc tool arguments. Đây là lớp lọc catalog; callback/service vẫn phải kiểm tra quyền cụ thể trên đối tượng ngay trước khi thực hiện.
+In this example, `CallerContext.permissions()` represents permissions authenticated and granted by the server at request time. Never read permissions from model output or tool arguments. This is the catalog filtering layer; callbacks and services must still verify object-level access right before execution.
 
-Nếu quyền thay đổi trong lúc hội thoại đang chạy, phải áp dụng lại policy khi bắt đầu lượt mới. Với tool call đang tạm dừng để xác nhận, service kiểm tra lại quyền khi resume.
+If permissions change mid-conversation, reapply the policy at the start of the next turn. For a tool call paused awaiting confirmation, the service must re-verify permissions upon resume.
 
-## 13. Đưa nhóm đã chọn vào `ChatClient`
+## 13. Passing the Selected Group to `ChatClient`
 
-Với `ChatClient`, cung cấp callback theo từng request:
+With `ChatClient`, supply callbacks on a per-request basis:
 
 ```java
 ToolCallback[] allowedTools = selectTools(catalog, workflowPolicy, caller);
@@ -441,23 +441,23 @@ String answer = chatClient.prompt()
     .content();
 ```
 
-Ở đây `chatClient` được xây dựng không có các default tool nhạy cảm. `.tools(...)` trên `ChatClient` **bổ sung** vào `.defaultTools(...)`; nó không ghi đè tập default. Vì vậy, nếu client đã đặt `payments_execute_refund` làm default thì việc request chỉ truyền nhóm đăng ký học không làm công cụ hoàn tiền biến mất.
+Here `chatClient` is built without sensitive default tools. `.tools(...)` on `ChatClient` **adds to** `.defaultTools(...)`; it does not override the default set. Thus, if the client registered `payments_execute_refund` as a default, passing only enrollment tools on a request will not remove the refund tool.
 
-Một cách thiết kế an toàn:
+A safe design pattern:
 
-- Dùng client mặc định không có công cụ, hoặc chỉ có một số công cụ đọc phù hợp mọi caller.
-- Chọn danh sách cho phép theo workflow và quyền server rồi dùng `.tools(...)` ở request.
-- Với nhóm rủi ro cao, dùng một client hoặc luồng riêng có confirmation và chính sách kiểm toán.
-- Không trộn công cụ quản trị vào danh mục mặc định của assistant dành cho người học.
+- Build the default client with no tools, or only safe read-only tools appropriate for every caller.
+- Select the allowlist based on workflow and server permissions, then attach via `.tools(...)` per request.
+- For high-risk groups, use a separate client or dedicated flow with confirmation and audit policies.
+- Never mix admin tools into the default catalog of a learner-facing assistant.
 
-Lưu ý thêm: khi dùng `ChatModel` trực tiếp, request-level `ToolCallingChatOptions` thay thế model defaults thay vì cộng thêm giống `ChatClient`. Nên viết test kiểm tra chính xác danh sách tool cuối cùng mà model nhận, thay vì giả định hai API có cùng quy tắc gộp.
+Additional note: when using `ChatModel` directly, request-level `ToolCallingChatOptions` replace model defaults rather than appending like `ChatClient`. Write tests asserting the exact final tool list sent to the model instead of assuming both APIs share the same merging behavior.
 
-## 14. Phân lớp bộ lọc: business policy trước, tìm kiếm sau
+## 14. Layering Filters: Business Policy First, Search Second
 
-Trong catalog lớn, thường cần hai thao tác khác nhau:
+In large catalogs, two distinct steps are usually required:
 
-1. **Eligibility filter:** dựa trên quyền, tenant, workflow và trạng thái tính năng để loại công cụ không được phép.
-2. **Relevance selection:** từ tập đã được phép, tìm các công cụ có khả năng xử lý yêu cầu nhất.
+1. **Eligibility filter:** removes unauthorized tools based on permissions, tenant, workflow, and feature flags.
+2. **Relevance selection:** from the eligible pool, locates the tools most likely to handle the request.
 
 ```mermaid
 flowchart LR
@@ -470,15 +470,15 @@ flowchart LR
     G --> H[Reauthorize + execute]
 ```
 
-Relevance selection có thể không chính xác. Một semantic search hoặc router mô hình chọn nhầm `payments_execute_refund` không được biến một hành động thiếu quyền thành hợp lệ. Công cụ đó phải bị loại ngay từ eligibility filter và callback vẫn xác thực quyền trước khi thực thi.
+Relevance selection can be imprecise. A semantic search or model router mistakenly picking `payments_execute_refund` must never turn an unauthorized action into a valid one. That tool must already be excluded by the eligibility filter, and the callback must still re-verify permissions before executing.
 
-Một quy tắc hữu ích: **hệ thống tìm kiếm không được nâng quyền**. Nó chỉ có quyền thu hẹp tập công cụ đã qua kiểm tra của ứng dụng.
+A helpful rule: **search must never escalate privileges**. It may only narrow down the set of tools already cleared by application policy.
 
-## 15. Khi nào dùng `ToolCallbackProvider`?
+## 15. When to Use `ToolCallbackProvider`?
 
-`ToolCallbackProvider` cung cấp nhiều callback từ một nguồn. Nó phù hợp khi cần đóng gói một nhóm tool theo miền hoặc lấy tool từ service/MCP server. `ChatClient` 2.1.0 chấp nhận cả POJO có `@Tool`, `ToolCallback` và `ToolCallbackProvider` trong `.tools(...)` hoặc `.defaultTools(...)`.
+`ToolCallbackProvider` exposes multiple callbacks from a single source. It works well when packaging a domain tool bundle or pulling tools from a service or MCP server. Spring AI 2.1.0 `ChatClient` accepts `@Tool` POJOs, `ToolCallback`, and `ToolCallbackProvider` in `.tools(...)` and `.defaultTools(...)`.
 
-Ví dụ đăng ký provider cho một nhóm callback:
+Example registering a provider for a callback group:
 
 ```java
 @Configuration(proxyBeanMethods = false)
@@ -495,13 +495,13 @@ class EnrollmentToolConfiguration {
 }
 ```
 
-Provider là nguồn sinh/danh sách callback; nó không tự kiểm tra quyền theo actor trong từng request. Nếu provider chứa cả công cụ đọc và ghi, không truyền toàn bộ provider vào một request chỉ đọc. Có thể tách `enrollmentReadProvider` và `enrollmentWriteProvider`, hoặc lọc callback thu được bằng registry/policy trước khi đính kèm.
+A provider is a source or container of callbacks; it does not automatically check per-request actor permissions. If a provider bundles both read and write tools, do not pass the entire provider into a read-only request. Either split into `enrollmentReadProvider` and `enrollmentWriteProvider`, or filter the returned callbacks through your registry/policy before attaching them.
 
-`ToolCallback` bean cũng có thể được Spring AI đưa vào `ToolCallbackResolver`. Tuy nhiên, có mặt trong bean registry không có nghĩa mọi request được phép thực thi nó. Tập tool attached trong request mới là ranh giới mặc định khi resolution fallback bị tắt.
+`ToolCallback` beans may also be registered into `ToolCallbackResolver` by Spring AI. However, being present in the bean registry does not mean every request may invoke them. The request-attached tool set remains the default boundary when resolution fallback is disabled.
 
-## 16. Dynamic catalog và `ToolCallbackResolver`
+## 16. Dynamic Catalogs and `ToolCallbackResolver`
 
-Trong hệ thống có nhiều module hoặc plugin, một số callback được tải động. `ToolCallbackResolver` có nhiệm vụ phân giải callback theo tên, còn application catalog cần quản lý metadata, quyền và lifecycle.
+In modular or plugin-based systems, some callbacks are loaded dynamically. `ToolCallbackResolver` resolves callbacks by name, while the application catalog manages metadata, permissions, and lifecycle.
 
 ```java
 public interface ToolCallbackResolver {
@@ -510,46 +510,46 @@ public interface ToolCallbackResolver {
 }
 ```
 
-Theo mặc định Spring AI 2.1.0, `ToolCallingManager` thực thi các callback đã gắn với request. Cấu hình `spring.ai.tools.resolution.fallback.enabled` mặc định là `false`. Nếu bật fallback, manager có thể phân giải và thực thi một tool chỉ bằng tên ngay cả khi nó không được đính kèm vào request.
+By default in Spring AI 2.1.0, `ToolCallingManager` executes callbacks attached to the request. The property `spring.ai.tools.resolution.fallback.enabled` defaults to `false`. If fallback is enabled, the manager can resolve and execute a tool solely by name even when it was not attached to the request.
 
 ```properties
-# Nên giữ mặc định khi catalog chứa công cụ có quyền khác nhau.
+# Keep the default when the catalog contains tools with different permission levels.
 spring.ai.tools.resolution.fallback.enabled=false
 ```
 
-Không bật fallback để “tiện” gọi mọi tool trong catalog lớn. Nó có thể làm mất hiệu lực của việc giới hạn tập tool theo workflow. Nếu một hệ thống thực sự cần dynamic resolution, resolver phải tự áp dụng policy cho caller và không được mở đường vòng tới các tool bị thu hồi. Với phần lớn ứng dụng, hãy lọc đúng tập callback rồi truyền tường minh trong `.tools(...)`.
+Do not enable fallback just for the “convenience” of calling any tool in a large catalog. Doing so can undermine workflow-level tool scoping. If a system genuinely requires dynamic resolution, the resolver itself must enforce caller policy and never expose a backdoor to revoked tools. For most applications, filter the eligible callbacks and pass them explicitly via `.tools(...)`.
 
-## 17. Nhiều MCP server: lọc và đặt tên
+## 17. Multiple MCP Servers: Filtering and Naming
 
-Một ứng dụng có thể kết nối nhiều MCP server: quản lý ticket, repository, tài liệu, thanh toán hoặc vận hành. Hai server có thể cùng xuất công cụ tên `search` hoặc `get_status`, gây xung đột khi gộp vào cùng catalog.
+An application may connect to multiple MCP servers: ticketing, repositories, docs, payments, or operations. Two servers might both expose a tool named `search` or `get_status`, causing conflicts when merged into one catalog.
 
-Spring AI MCP Client hỗ trợ `McpToolFilter` để lọc tool khi khám phá và `McpToolNamePrefixGenerator` để tạo tên đủ khác biệt giữa các kết nối. Prefix generator mặc định giúp tránh trùng tên; tắt prefix không phù hợp khi có nhiều server cung cấp tool trùng tên.
+Spring AI MCP Client supports `McpToolFilter` to filter tools during discovery and `McpToolNamePrefixGenerator` to generate distinct names across connections. The default prefix generator prevents collisions; disabling prefixes is unsafe when multiple servers expose overlapping tool names.
 
-Quy trình phù hợp:
+A sound workflow:
 
-1. Chỉ kết nối tới MCP server đã được phê duyệt.
-2. Lọc tool theo server, domain, khả năng và môi trường sử dụng.
-3. Kiểm tra tên sau prefix, description và input schema.
-4. Ánh xạ tool đã chấp nhận vào domain/task/risk của catalog ứng dụng.
-5. Lọc lại theo caller/workflow trước khi đưa vào request.
-6. Tại service/MCP backend, kiểm tra quyền trên mỗi thao tác; không coi filter phía client là lớp phân quyền cuối.
+1. Connect only to approved MCP servers.
+2. Filter tools by server, domain, capability, and environment.
+3. Inspect prefixed names, descriptions, and input schemas.
+4. Map accepted tools into your application catalog’s domain/task/risk model.
+5. Re-filter by caller/workflow before attaching to a request.
+6. Enforce per-operation authorization at the service/MCP backend; never treat client-side filters as the final access control layer.
 
-Mô tả tool do MCP server cung cấp cũng là một bề mặt prompt injection vì nó được đưa vào context để model lựa chọn. Không cho nội dung description tự mở rộng quyền hay thay đổi chính sách server. Khi MCP server báo danh mục thay đổi, cần invalidation/refresh có kiểm soát và đánh giá tool mới trước khi cho phép người dùng sử dụng.
+Tool descriptions supplied by an MCP server are also a prompt-injection surface because they enter model context for selection. Never let description text expand permissions or alter server policies. When an MCP server notifies that its catalog changed, perform controlled invalidation/refresh and review new tools before exposing them to users.
 
-## 18. Dùng `ToolSearchToolCallingAdvisor` với catalog lớn
+## 18. Using `ToolSearchToolCallingAdvisor` for Large Catalogs
 
-Spring AI 2.1.0 có `ToolSearchToolCallingAdvisor` để thực hiện **progressive tool disclosure**. Thay vì gửi mọi tool definition ngay từ đầu, advisor ban đầu chỉ cung cấp `toolSearchTool`. Khi model cần một khả năng, nó tìm trong `ToolIndex`, nhận các tên công cụ liên quan rồi mới thấy định nghĩa chi tiết để gọi.
+Spring AI 2.1.0 provides `ToolSearchToolCallingAdvisor` to implement **progressive tool disclosure**. Instead of sending every tool definition upfront, the advisor initially exposes only `toolSearchTool`. When the model needs a capability, it queries `ToolIndex`, receives matching tool names, and only then sees their detailed definitions for invocation.
 
-Các chiến lược `ToolIndex` gồm:
+Supported `ToolIndex` strategies include:
 
-| Chiến lược | Khi nào phù hợp? |
+| Strategy | When is it a good fit? |
 |---|---|
-| `RegexToolIndex` | Tên có quy ước rõ, tìm theo pattern |
-| `LuceneToolIndex` | Từ khóa và thuật ngữ nghiệp vụ cụ thể |
-| `VectorToolIndex` | Người dùng mô tả ý định bằng cách diễn đạt đa dạng |
-| `DecisionToolIndex` | Cần model đánh giá xem tool nào phù hợp hoặc không có tool nào phù hợp |
+| `RegexToolIndex` | Consistent naming conventions, pattern-based lookup |
+| `LuceneToolIndex` | Specific keywords and domain terminology |
+| `VectorToolIndex` | Users express intent with varied phrasing |
+| `DecisionToolIndex` | Need a model to judge which tool fits or whether none fits |
 
-Ví dụ cấu hình thủ công:
+Manual configuration example:
 
 ```java
 @Bean
@@ -580,52 +580,52 @@ String answer = client.prompt()
     .content();
 ```
 
-`allowedTools` trong ví dụ **đã được lọc bởi ứng dụng** theo workflow/permission trước khi advisor lập index cho session. Không đưa toàn bộ tool quản trị và thanh toán vào index rồi trông chờ semantic search tự loại hành động nguy hiểm.
+`allowedTools` in this example has **already been filtered by the application** for workflow and permissions before the advisor indexes it for the session. Never dump all admin and payment tools into the index and expect semantic search to filter out dangerous actions on its own.
 
-Spring AI còn có starter `spring-ai-starter-tool-search-advisor` và cấu hình `spring.ai.chat.client.tool-search-advisor.enabled=true`. Khi bật, auto-configuration thay thế vòng lặp advisor mặc định bằng dạng tìm công cụ. Không đăng ký thêm một `ToolCallingAdvisor` tự chạy vòng lặp song song một cách tùy ý.
+Spring AI also provides the `spring-ai-starter-tool-search-advisor` starter and the property `spring.ai.chat.client.tool-search-advisor.enabled=true`. When enabled, auto-configuration replaces the default advisor loop with tool-search mode. Do not manually register a parallel `ToolCallingAdvisor` loop alongside it.
 
-## 19. Scoping theo session và thay đổi quyền giữa chừng
+## 19. Session Scoping and Mid-Session Permission Changes
 
-`ToolSearchToolCallingAdvisor` lập chỉ mục theo session. Session ID cần được cung cấp rõ ràng, ví dụ thông qua `MemoryAdvisor.CONVERSATION_ID`. Dùng ID bền vững trong một phiên, có ranh giới user/tenant và không để người dùng tùy ý truy cập session của người khác.
+`ToolSearchToolCallingAdvisor` indexes tools per session. A session ID must be provided explicitly, such as via `MemoryAdvisor.CONVERSATION_ID`. Use a stable ID scoped to a single session with user/tenant boundaries, and never allow users to supply arbitrary IDs to reach someone else’s session.
 
-Nếu một user bị thu hồi quyền hoặc đổi workflow trong cùng session, tập công cụ hợp lệ đã thay đổi. Ứng dụng cần cập nhật hoặc tạo lại session index; không để các tool đã mất quyền vẫn hiện diện chỉ vì được khám phá trước đó.
+If a user loses permissions or switches workflows within the same session, the eligible tool set has changed. The application must update or recreate the session index; never let revoked tools remain available simply because they were discovered earlier.
 
-Trong tool search, công cụ đã tìm ở các lượt trước có thể tiếp tục được đưa vào mô hình tùy cấu hình `referenceToolNameAccumulation`. Vì vậy, đối với danh mục có thay đổi quyền, cần kiểm soát lifecycle của session, lọc lại khả năng thực thi và dùng `evictSession(sessionId)` hoặc cơ chế reset phù hợp khi cần.
+In tool search, tools discovered in earlier turns can stay visible to the model depending on `referenceToolNameAccumulation`. Therefore, for catalogs with dynamic permissions, govern session lifecycle, re-filter execution eligibility, and call `evictSession(sessionId)` or an equivalent reset mechanism when needed.
 
-Ngoài quyền, một tool mới triển khai có thể đổi schema hoặc bị ngừng hỗ trợ. Không replay một paused tool call với definition đã bị thay đổi mà không kiểm tra tính tương thích và quyền tại thời điểm resume.
+Beyond permissions, newly deployed tools may change schemas or be retired. Never replay a paused tool call against a modified definition without checking compatibility and permissions at resume time.
 
-## 20. Lộ trình chọn kiến trúc theo kích thước danh mục
+## 20. Architecture Roadmap by Catalog Size
 
-| Quy mô và đặc điểm | Phương án khởi đầu | Khi cần nâng cấp |
+| Scale and characteristics | Starting approach | When to upgrade |
 |---|---|---|
-| Vài tool, một miền | Một POJO `@Tool` + `.tools(...)` | Khi xuất hiện thêm workflow hoặc quyền khác nhau |
-| Nhiều miền, vài chục tool | Registry domain/task/risk + per-request filter | Khi descriptions/schema chiếm quá nhiều context |
-| Hàng chục tới hàng trăm tool | Eligibility filter + `ToolSearchToolCallingAdvisor` | Khi cần index nhiều nguồn hoặc routing theo ngữ nghĩa |
-| Nhiều MCP server có tool thay đổi | MCP filter/prefix + catalog policy + search | Khi cần refresh lifecycle, cache và quan sát chính xác |
-| Nhiều hành động phụ thuộc | Workflow service/composite tool có state | Khi yêu cầu transaction, approval và compensation |
+| Few tools, single domain | One `@Tool` POJO + `.tools(...)` | When more workflows or distinct permissions appear |
+| Multiple domains, dozens of tools | Domain/task/risk registry + per-request filter | When descriptions/schemas consume too much context |
+| Tens to hundreds of tools | Eligibility filter + `ToolSearchToolCallingAdvisor` | When multi-source indexing or semantic routing is needed |
+| Multiple MCP servers with changing tools | MCP filter/prefix + catalog policy + search | When refresh lifecycle, caching, and detailed observability are needed |
+| Dependent multi-step actions | Stateful workflow service / composite tool | When transactions, approvals, and compensation are required |
 
-Đây là định hướng kiến trúc, không phải các mốc do Spring AI cưỡng chế. Hãy đo token/tool definitions, độ chính xác chọn tool, latency và tác động lỗi thực tế trước khi đầu tư vào router phức tạp.
+These are architectural guidelines, not thresholds enforced by Spring AI. Measure actual definition tokens, tool-selection accuracy, latency, and error impact before investing in complex routing.
 
-## 21. Quy trình quản trị vòng đời công cụ
+## 21. Tool Lifecycle Governance Process
 
-Danh mục cần người sở hữu và quy trình thay đổi:
+A catalog needs clear ownership and change management:
 
-| Giai đoạn | Việc cần làm |
+| Stage | Required actions |
 |---|---|
-| Đăng ký | Tên duy nhất, schema hợp lệ, domain/task/risk, owner, quyền cần thiết |
-| Công bố | Đánh giá description và test mô hình chọn đúng tool |
-| Vận hành | Theo dõi tần suất, lỗi, chi phí, timeout và quyết định confirmation |
-| Thay đổi | Xem tác động của schema/version tới prompt, client và paused workflow |
-| Thu hồi | Loại khỏi registry/index, chặn execution tại service và xử lý phiên đang chờ |
-| Xóa bỏ | Cập nhật alias/migration, tests và tài liệu sử dụng |
+| Registration | Unique name, valid schema, domain/task/risk, owner, required permissions |
+| Publication | Review description and test model tool selection |
+| Operations | Monitor frequency, errors, cost, timeouts, and confirmation decisions |
+| Change | Assess schema/version impact on prompts, clients, and paused workflows |
+| Revocation | Remove from registry/index, block service execution, handle pending sessions |
+| Removal | Update aliases/migrations, tests, and usage documentation |
 
-Không chỉ xóa tool khỏi mô tả hoặc index rồi cho rằng công cụ đã bị thu hồi. Nếu callback còn có thể thực thi qua một API hoặc resolver khác, service phải từ chối khi quyền hoặc feature flag không còn hợp lệ.
+Never just delete a tool from descriptions or the index and assume it is disabled. If the callback can still be reached through another API or resolver, the service must reject calls when permissions or feature flags are no longer valid.
 
-Nên lưu `catalogVersion` trong audit event để biết câu trả lời nào được tạo với nhóm tool nào. Điều này hữu ích khi công cụ được thêm, đổi tên hoặc thay schema trong lúc hội thoại dài đang diễn ra.
+Record `catalogVersion` in audit events so you know which tool set produced each response. This is valuable when tools are added, renamed, or altered while long-running conversations are active.
 
-## 22. Giới hạn số lần gọi và chi phí
+## 22. Call Limits and Cost Controls
 
-Nhóm công cụ giúp giảm số schema mà model thấy, nhưng nó không ngăn model lặp gọi một công cụ quá nhiều. Spring AI 2.1.0 hỗ trợ giới hạn số lần gọi mỗi tool và tổng số tool call trong một turn:
+Grouping tools shrinks the number of schemas the model sees, but it does not stop the model from repeatedly calling a tool. Spring AI 2.1.0 supports limiting calls per tool and total tool calls per turn:
 
 ```java
 ToolCallingManager manager = ToolCallingManager.builder()
@@ -636,31 +636,31 @@ ToolCallingManager manager = ToolCallingManager.builder()
     .build();
 ```
 
-Đây là cấu hình ví dụ, cần điều chỉnh theo nghiệp vụ. Giới hạn gọi tool không thay thế rate limit ở downstream service, timeout, budget theo người dùng hoặc giới hạn kích thước dữ liệu trả về.
+These numbers are examples and should be tuned to your business needs. Tool call limits do not replace downstream service rate limits, timeouts, per-user budgets, or response-size caps.
 
-Khi theo dõi chi phí, đo riêng token dành cho definitions, số lượt tool search, số callback được thực thi, số lỗi chọn tool và số lần người dùng phải diễn đạt lại. Progressive disclosure có thể tiết kiệm context nhưng thêm lượt tìm kiếm; hãy đo độ trễ tổng, không chỉ kích thước prompt đầu tiên.
+When tracking cost, measure definition tokens, tool-search turns, executed callbacks, selection errors, and user re-prompts separately. Progressive disclosure can save context while adding a search round-trip; measure total latency, not just the first prompt’s size.
 
-## 23. Kiểm thử danh mục và phân nhóm
+## 23. Testing the Catalog and Grouping
 
-Các test nên kiểm tra cả cấu trúc catalog và hành vi của ứng dụng:
+Tests should cover both catalog structure and application behavior:
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected outcome |
 |---|---|
-| Hai callback có cùng tên | Registry từ chối với lỗi rõ ràng |
-| POJO không có `@Tool` như mong đợi | Phát hiện trong cấu hình, không lặng lẽ bỏ nhóm |
-| Workflow chỉ đọc đăng ký học | Chỉ callback `ENROLLMENTS`/`READ` xuất hiện |
-| Caller không có `enrollment:write` | `enrollments_execute_change` không được đính kèm |
-| Model vẫn gửi tên tool không được đính kèm | Execution bị từ chối khi fallback tắt |
-| Caller có quyền nhưng truy cập enrollment tenant khác | Callback/service từ chối theo tài nguyên |
-| Tool thuộc nhóm `HIGH` | Có confirmation và kiểm tra quyền khi resume |
-| MCP server có tool tên `search` trùng | Có prefix hoặc lỗi trùng được phát hiện |
-| MCP tool bị thu hồi trong session | Lập chỉ mục lại/evict và service chặn execution |
-| Model hỏi ngoài miền nghiệp vụ | Không gọi một tool không phù hợp; trả lời giới hạn rõ ràng |
-| Mẫu yêu cầu dùng từ đồng nghĩa | Search/routing vẫn tìm đúng nhóm được phép |
-| Tool schema được đổi | Contract tests và migration cảnh báo phiên bản không tương thích |
-| Danh mục mở rộng từ 10 lên 100 tool | Đo token, độ trễ và precision của lựa chọn |
+| Two callbacks share the same name | Registry rejects with a clear error |
+| POJO lacks expected `@Tool` methods | Detected in configuration rather than silently dropping the group |
+| Read-only enrollment workflow | Only `ENROLLMENTS`/`READ` callbacks appear |
+| Caller lacks `enrollment:write` | `enrollments_execute_change` is not attached |
+| Model still emits an unattached tool name | Execution rejected when fallback is off |
+| Authorized caller accesses another tenant’s enrollment | Callback/service rejects at resource check |
+| `HIGH`-risk tool | Confirmation required and permissions re-checked on resume |
+| MCP server exposes duplicate `search` tool | Prefix applied or collision detected |
+| MCP tool revoked mid-session | Re-indexed/evicted and service blocks execution |
+| Out-of-domain query | Does not call an unrelated tool; states limits clearly |
+| Query using synonyms | Search/routing still locates the right eligible group |
+| Tool schema modified | Contract tests and migrations warn on incompatible versions |
+| Catalog scales from 10 to 100 tools | Measure tokens, latency, and selection precision |
 
-Ví dụ test registry:
+Registry test example:
 
 ```java
 @Test
@@ -679,56 +679,56 @@ void rejectsDuplicateNamesAcrossDomains() {
 }
 ```
 
-`callbackNamed` là fixture của test. Với integration test, dùng model giả ghi lại tool definitions thực sự được gửi trong request và tool callback stub ghi nhận lần thực thi. Điều này kiểm tra được cả lỗi công cụ bị đính kèm nhầm và lỗi quyền không được áp dụng tại service.
+`callbackNamed` is a test fixture. For integration tests, use a fake model that records the exact tool definitions sent in each request alongside stub callbacks that log invocations. This catches both mis-attached tools and missing service-level authorization checks.
 
-## 24. Những lỗi thiết kế thường gặp
+## 24. Common Design Pitfalls
 
-| Triệu chứng | Nguyên nhân | Cách khắc phục |
+| Symptom | Root cause | Fix |
 |---|---|---|
-| Model gọi nhầm giữa hai công cụ gần giống | Tên/description/schema không phân biệt nhiệm vụ | Đặt tên theo domain và hành động, bổ sung ranh giới sử dụng |
-| Prompt quá dài dù chỉ hỏi một miền | Tất cả callback được truyền qua `.defaultTools(...)` | Giới hạn default tools và chọn theo request |
-| Công cụ ghi xuất hiện ở workflow đọc | Lẫn policy với semantic routing | Lọc authorization/workflow trước tool search |
-| Tool có trong registry nhưng không gọi được | Chưa đính kèm vào request, fallback tắt | Đính kèm explicit nếu người dùng/workflow được phép |
-| Bật fallback làm mất giới hạn quyền | Resolver tìm được tool ngoài tập request | Giữ fallback tắt hoặc kiểm soát resolver chặt |
-| Hai MCP server trả tên tool trùng | Không dùng prefix/namespace | Bật name prefix và kiểm tra uniqueness |
-| Tool bị xóa nhưng session vẫn thấy | Tool search giữ index/session cũ | Evict/reindex và chặn ở service |
-| Đổi tên tool gây lỗi resume | Workflow hoặc paused reply dùng tên cũ | Lưu version, migration hoặc xử lý phiên cũ có chủ đích |
-| Chọn tool đúng nhưng vẫn truy cập sai tenant | Chỉ lọc catalog, thiếu kiểm tra tài nguyên | Authorization trong callback và service |
-| Không biết catalog nào tạo lỗi | Không lưu version và quyết định selection | Audit catalog version, workflow và tool names |
+| Model confuses two similar tools | Names/descriptions/schemas fail to distinguish responsibilities | Name by domain and action; document usage boundaries |
+| Prompt is huge even for a single-domain query | All callbacks registered via `.defaultTools(...)` | Limit default tools and select per request |
+| Write tools appear in a read workflow | Policy mixed up with semantic routing | Run authorization/workflow filter before tool search |
+| Tool exists in registry but cannot run | Not attached to request while fallback is off | Attach explicitly if user/workflow is authorized |
+| Enabling fallback breaks permission boundaries | Resolver finds tools outside request scope | Keep fallback off or enforce strict resolver policy |
+| Two MCP servers return identical tool names | No prefix/namespace configured | Enable name prefixing and uniqueness checks |
+| Removed tool still visible in session | Tool search keeps stale index/session | Evict/reindex and block in service |
+| Renaming a tool breaks resume | Workflow or paused reply holds old name | Track versions, run migrations, or handle legacy sessions deliberately |
+| Right tool selected, wrong tenant accessed | Filtered catalog only, missing resource check | Enforce authorization in callbacks and services |
+| Cannot trace which catalog caused a failure | Missing version and selection logs | Audit catalog version, workflow, and tool names |
 
-## 25. Checklist triển khai
+## 25. Implementation Checklist
 
-- Chia công cụ theo miền nghiệp vụ có owner rõ ràng.
-- Chuẩn hóa trục tác vụ: đọc, phân tích, đề xuất, thực hiện và quản trị.
-- Phân loại rủi ro dựa trên side effect thực tế.
-- Đặt tên duy nhất, ổn định, có prefix domain.
-- Viết description nêu đầu ra, khi dùng và giới hạn.
-- Dùng schema đủ chặt; không đưa user/tenant/role do model tự chọn vào arguments.
-- Lưu metadata domain/task/risk/permission/owner trong catalog riêng.
-- Kiểm tra tên trùng, callback thiếu và schema lỗi lúc khởi động.
-- Từ quyền và workflow của server, chọn nhóm callback cho từng request.
-- Hiểu `.tools(...)` cộng thêm `.defaultTools(...)` trên ChatClient.
-- Giữ resolution fallback tắt khi có nhiều tầng quyền.
-- Với MCP, lọc tool, xử lý prefix và đánh giá server/description.
-- Nếu catalog lớn, cân nhắc `ToolSearchToolCallingAdvisor` sau eligibility filter.
-- Revalidate quyền và dữ liệu ở callback/service kể cả khi model đã chọn tool đúng.
-- Làm mới session index khi quyền hoặc danh mục thay đổi.
-- Kiểm thử cả lựa chọn đúng, không được phép và thay đổi phiên bản.
+- Divide tools by business domain with clear owners.
+- Standardize the task axis: read, analyze, propose, execute, and admin.
+- Classify risk based on actual side effects.
+- Use unique, stable, domain-prefixed names.
+- Write descriptions specifying outputs, when to use, and boundaries.
+- Keep schemas tight; never expose model-supplied user/tenant/role arguments.
+- Store domain/task/risk/permission/owner metadata in a dedicated catalog.
+- Validate duplicate names, missing callbacks, and broken schemas at startup.
+- Select request callbacks from server-verified permissions and workflow.
+- Remember `.tools(...)` appends to `.defaultTools(...)` on `ChatClient`.
+- Keep resolution fallback disabled across multi-tier permission setups.
+- For MCP, filter tools, manage prefixes, and vet servers/descriptions.
+- For large catalogs, consider `ToolSearchToolCallingAdvisor` after the eligibility filter.
+- Re-validate permissions and data in callbacks/services even when the model picks the right tool.
+- Refresh session indexes whenever permissions or catalog definitions change.
+- Test valid selection, unauthorized requests, and version changes.
 
-## 26. Ghi nhớ
+## 26. Key Takeaways
 
-- Nhóm theo **domain** cho biết công cụ thuộc đối tượng và team nào; nhóm theo **task** cho biết hành động; **risk** quyết định mức kiểm soát cần áp dụng.
-- `ToolDefinition` (name, description, input schema) là giao diện mô hình nhìn thấy; metadata quản trị domain/task/risk là trách nhiệm của ứng dụng.
-- `@Tool`, `ToolCallbacks.from(...)`, `ToolCallback` và `ToolCallbackProvider` có thể cùng phục vụ một catalog.
-- Với `ChatClient`, `.tools(...)` thêm vào defaults; cần cẩn thận với các công cụ ghi được đăng ký mặc định.
-- `ToolCallbackResolver` là cơ chế phân giải theo tên, không tự thay thế quyền nghiệp vụ. Resolution fallback mặc định tắt.
-- `ToolSearchToolCallingAdvisor` hỗ trợ khám phá dần định nghĩa công cụ trong Spring AI 2.1.0; search chỉ được thu hẹp tập callback đã qua policy.
-- Lọc catalog giúp model chọn đúng hơn, nhưng callback/service mới là nơi phải xác thực quyền và bảo vệ side effect.
-- Tên duy nhất, vòng đời rõ ràng, versioning, quan sát và test hồi quy giúp danh mục lớn phát triển bền vững.
+- Grouping by **domain** tells you which entity and team own a tool; grouping by **task** clarifies the action; **risk** dictates required controls.
+- `ToolDefinition` (name, description, input schema) is the interface the model sees; domain/task/risk governance metadata belongs to the application.
+- `@Tool`, `ToolCallbacks.from(...)`, `ToolCallback`, and `ToolCallbackProvider` can all feed into the same catalog.
+- On `ChatClient`, `.tools(...)` adds to defaults; be careful with write tools registered as defaults.
+- `ToolCallbackResolver` resolves tools by name and does not replace business authorization. Resolution fallback is off by default.
+- `ToolSearchToolCallingAdvisor` supports progressive tool definition discovery in Spring AI 2.1.0; search must only narrow down policy-approved callbacks.
+- Catalog filtering helps the model choose accurately, but callbacks and services must still enforce authorization and guard side effects.
+- Unique names, clear lifecycles, versioning, observability, and regression tests keep large catalogs maintainable over time.
 
-Khi danh mục Spring AI lớn dần, hãy bắt đầu từ bản đồ miền nghiệp vụ và tác vụ, gắn rủi ro với mỗi hành động rồi chỉ công khai những callback phù hợp trong từng request. Khi cần giảm số schema đưa vào context, dùng công cụ tìm kiếm theo nhu cầu trên **tập đã được phép**. Quy tắc phân nhóm làm mô hình dễ chọn đúng; quyền thực thi và tính nhất quán nghiệp vụ vẫn phải được ứng dụng bảo đảm.
+As your Spring AI catalog grows, start with a map of business domains and tasks, attach risk levels to every action, and expose only the matching callbacks per request. When you need to shrink the number of schemas in context, apply on-demand tool search over the **already-authorized subset**. Clear grouping helps the model choose accurately; execution permissions and business consistency remain the application’s responsibility.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI 2.1.0 — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html)
 - [Spring AI 2.1.0 — Tool Specification Reference](https://docs.spring.io/spring-ai/reference/api/tools.html#tool-specification-reference)

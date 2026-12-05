@@ -1,23 +1,23 @@
-# Giữ đúng tool call ID, thứ tự thông điệp và kết quả
+# Preserving Tool Call IDs, Message Ordering, and Results
 
-Khi tự điều phối tool calling trong Spring AI, ứng dụng phải giữ nguyên mối liên hệ giữa yêu cầu gọi tool của mô hình và kết quả thực thi. Mỗi yêu cầu có một **tool call ID**; kết quả phải trả lời đúng ID đó, giữ đúng tên tool và xuất hiện trong lịch sử hội thoại sau thông điệp assistant chứa yêu cầu gọi tool.
+When manually orchestrating tool calling in Spring AI, the application must preserve the exact correlation between the model's tool call requests and their execution results. Each request carries a **tool call ID**; the result must reply to that exact ID, keep the right tool name, and appear in the conversation history after the assistant message containing the tool call request.
 
-Một vòng lặp có thể gọi nhiều tool trong cùng một lượt. Nếu thực thi song song, thứ tự hoàn thành có thể khác thứ tự mô hình yêu cầu. Ứng dụng vẫn phải tạo các tool result theo thứ tự của danh sách tool call ban đầu và ghép đúng ID. Nếu ghép nhầm, bỏ sót hoặc đảo thông điệp, provider có thể từ chối request tiếp theo hoặc mô hình nhận kết quả của tool khác.
+A single loop turn may invoke multiple tools. When executed concurrently, completion order can differ from the order requested by the model. Even so, the application must construct tool results in the original order of the tool call list and match each ID properly. Mismatched, missing, or reordered messages can cause the provider to reject the next request or lead the model to attribute results to the wrong tool.
 
-Bài viết sử dụng Spring AI 2.1 và tập trung vào đường đi dữ liệu từ `ChatResponse` đến `ToolResponseMessage`, cách dùng `ToolCallingManager` để giữ lịch sử, cách tự ghép message khi có executor riêng và cách kiểm thử nhiều tool call.
+This article targets Spring AI 2.1 and focuses on data flow from `ChatResponse` to `ToolResponseMessage`, using `ToolCallingManager` to preserve history, assembling messages manually with a custom executor, and testing multiple tool calls.
 
-## 1. Vì sao tool call ID quan trọng?
+## 1. Why Do Tool Call IDs Matter?
 
-Một tool call không chỉ là tên hàm và JSON arguments. Trong `AssistantMessage.ToolCall`, Spring AI biểu diễn mỗi yêu cầu bằng bốn trường:
+A tool call is not just a function name and JSON arguments. In `AssistantMessage.ToolCall`, Spring AI models each request with four fields:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `id` | Định danh của lần gọi tool cụ thể do model/provider trả về |
-| `type` | Loại tool call, thường là `function` |
-| `name` | Tên tool mà ứng dụng cần phân giải |
-| `arguments` | Chuỗi JSON chứa đối số |
+| `id` | Identifier of the specific tool invocation returned by the model/provider |
+| `type` | Tool call type, typically `function` |
+| `name` | Name of the tool the application must resolve |
+| `arguments` | JSON string containing the arguments |
 
-Ví dụ, mô hình yêu cầu hai lần gọi cùng một tool:
+For example, the model requests two calls to the same tool:
 
 ~~~json
 {
@@ -38,18 +38,18 @@ Ví dụ, mô hình yêu cầu hai lần gọi cùng một tool:
 }
 ~~~
 
-Hai call có cùng `name` nhưng là hai thao tác độc lập. `call_inv_01` tra cứu SKU-100; `call_inv_02` tra cứu SKU-200.
+Both calls share the same `name`, yet they are two independent operations. `call_inv_01` looks up SKU-100; `call_inv_02` looks up SKU-200.
 
-Kết quả phải giữ đúng cặp:
+The results must preserve the exact pairings:
 
-- `call_inv_01` nhận kết quả tra cứu SKU-100.
-- `call_inv_02` nhận kết quả tra cứu SKU-200.
+- `call_inv_01` receives the lookup result for SKU-100.
+- `call_inv_02` receives the lookup result for SKU-200.
 
-Không dùng tên tool làm khóa duy nhất vì một tool có thể được gọi nhiều lần trong cùng một response. Không tự sinh ID mới cho kết quả, vì ID đó không khớp với yêu cầu mà mô hình đã gửi.
+Never use the tool name as a unique key because a single tool can be invoked multiple times within the same response. Never generate a new ID for a result, as that ID will not match the request sent by the model.
 
-## 2. Thứ tự message trong một vòng tool calling
+## 2. Message Ordering in a Tool-Calling Round
 
-Một cuộc hội thoại có tool call cần giữ trình tự message:
+A conversation with tool calls must preserve message sequencing:
 
 ~~~mermaid
 sequenceDiagram
@@ -60,44 +60,44 @@ sequenceDiagram
     participant R as ToolResponseMessage
 
     U->>M: UserMessage
-    M-->>A: AssistantMessage chứa tool calls
-    Note over A: call_01 và call_02 theo thứ tự model trả về
-    A->>T: Thực thi từng call với arguments tương ứng
-    T-->>R: ToolResponse cho call_01
-    T-->>R: ToolResponse cho call_02
-    Note over R: ID, tên và thứ tự khớp với assistant tool calls
-    R->>M: Gửi lại toàn bộ conversation history
-    M-->>U: AssistantMessage cuối cùng
+    M-->>A: AssistantMessage with tool calls
+    Note over A: call_01 and call_02 in model-returned order
+    A->>T: Execute each call with its respective arguments
+    T-->>R: ToolResponse for call_01
+    T-->>R: ToolResponse for call_02
+    Note over R: IDs, names, and order match assistant tool calls
+    R->>M: Send back full conversation history
+    M-->>U: Final AssistantMessage
 ~~~
 
-Lịch sử tối thiểu cho lượt có tool call gồm:
+The minimum history for a turn with tool calls includes:
 
-1. Các message trước đó, bao gồm `UserMessage`.
-2. `AssistantMessage` chứa danh sách tool call mà mô hình vừa yêu cầu.
-3. `ToolResponseMessage` chứa kết quả tương ứng cho từng tool call.
-4. Response assistant tiếp theo sau khi mô hình nhận kết quả.
+1. Prior messages, including the `UserMessage`.
+2. The `AssistantMessage` containing the list of tool calls just requested by the model.
+3. The `ToolResponseMessage` containing the corresponding result for each tool call.
+4. The subsequent assistant response after the model receives the results.
 
-Assistant tool-call message phải nằm trước tool response message. Nếu xóa assistant message hoặc chỉ gửi riêng kết quả tool, mô hình sẽ không còn thấy yêu cầu nào mà những kết quả đó đang trả lời.
+The assistant tool-call message must precede the tool response message. If you drop the assistant message or send only raw tool results, the model can no longer see which requests those results answer.
 
-Trong Spring AI 2.1, `ToolResponseMessage` giữ một danh sách result có thứ tự. Mỗi `ToolResponseMessage.ToolResponse` có ba trường:
+In Spring AI 2.1, `ToolResponseMessage` holds an ordered list of results. Each `ToolResponseMessage.ToolResponse` has three fields:
 
-- `id`: ID của tool call mà kết quả trả lời.
-- `name`: tên tool.
-- `responseData`: nội dung kết quả dạng chuỗi.
+- `id`: ID of the tool call that the result answers.
+- `name`: tool name.
+- `responseData`: result payload as a string.
 
-Do đó, mỗi tool call cần một tool response tương ứng. Giữ nguyên thứ tự call trong message để lịch sử dễ kiểm tra và tương thích với giao thức của provider.
+Consequently, every tool call needs a corresponding tool response. Maintain the original call order in the message so the history is easy to inspect and compatible with provider protocols.
 
-## 3. Cách an toàn nhất: dùng ToolCallingManager
+## 3. The Safest Approach: Using ToolCallingManager
 
-Khi tự điều phối bằng `ChatModel` trong Spring AI 2.x, `ChatModel` chỉ trả response thô. Nó không tự thực thi tool call. `ToolCallingManager` đảm nhiệm việc phân giải callback, thực thi các tool call và tạo `ToolExecutionResult`.
+Under manual orchestration with `ChatModel` in Spring AI 2.x, `ChatModel` only returns the raw response. It does not automatically execute tool calls. `ToolCallingManager` handles resolving callbacks, executing tool calls, and creating `ToolExecutionResult`.
 
-Ví dụ vòng lặp đồng bộ:
+Synchronous loop example:
 
 ~~~java
 ChatModel chatModel = ...;
 
-// Spring Boot có thể cung cấp ToolCallingManager tự động.
-// Nếu không dùng auto-configuration, tạo manager bằng builder.
+// Spring Boot can provide ToolCallingManager automatically.
+// If not using auto-configuration, create the manager with its builder.
 ToolCallingManager toolCallingManager =
     ToolCallingManager.builder().build();
 
@@ -108,7 +108,7 @@ ChatOptions chatOptions = ToolCallingChatOptions.builder()
     .build();
 
 Prompt prompt = new Prompt(
-    "Tra cứu SKU-100 tại kho HANOI và SKU-200 tại kho DANANG.",
+    "Look up SKU-100 at warehouse HANOI and SKU-200 at warehouse DANANG.",
     chatOptions
 );
 
@@ -119,11 +119,11 @@ while (response.hasToolCalls()) {
         toolCallingManager.executeToolCalls(prompt, response);
 
     if (execution.returnDirect()) {
-        // Ứng dụng trả lịch sử có kết quả tool trực tiếp cho caller.
+        // The application returns history with tool results directly to the caller.
         return execution.conversationHistory();
     }
 
-    // Giữ nguyên lịch sử mà manager đã tạo.
+    // Keep the history produced by the manager intact.
     prompt = new Prompt(execution.conversationHistory(), chatOptions);
     response = chatModel.call(prompt);
 }
@@ -131,30 +131,30 @@ while (response.hasToolCalls()) {
 String finalAnswer = response.getResult().getOutput().getText();
 ~~~
 
-`executeToolCalls(prompt, response)` xử lý các yêu cầu gọi tool trong response và trả về `ToolExecutionResult`. Thuộc tính `conversationHistory()` chứa các message gốc, assistant tool-call request và tool responses đã thực thi.
+`executeToolCalls(prompt, response)` processes the tool call requests in the response and returns a `ToolExecutionResult`. Its `conversationHistory()` holds the original messages, the assistant tool-call request, and the executed tool responses.
 
-Vì vậy, khi dùng manager, hãy dùng nguyên `conversationHistory()` làm message của prompt tiếp theo. Không thêm lại assistant message hoặc tool response lần nữa; làm vậy sẽ tạo bản sao của cùng một lượt gọi.
+Therefore, when using the manager, pass `conversationHistory()` directly as the messages of the next prompt. Do not append the assistant message or tool response again; doing so duplicates the same turn.
 
-### 3.1. Những gì manager giữ giúp ứng dụng
+### 3.1. What the Manager Preserves for the Application
 
-| Công việc | Trách nhiệm của ToolCallingManager |
+| Task | ToolCallingManager Responsibility |
 |---|---|
-| Đọc tool call | Lấy danh sách call từ assistant response |
-| Tìm callback | Phân giải callback theo tên tool |
-| Chuyển đối số | Gửi JSON arguments đến callback |
-| Truyền context | Chuyển `ToolContext` do ứng dụng cung cấp |
-| Thực thi | Gọi callback tương ứng |
-| Tạo kết quả | Tạo tool response gắn với call được thực thi |
-| Cập nhật lịch sử | Trả về conversation history có assistant call và tool result |
-| Return direct | Báo hiệu kết quả cần trả thẳng cho caller |
+| Read tool calls | Extracts the list of calls from the assistant response |
+| Locate callbacks | Resolves callbacks by tool name |
+| Pass arguments | Forwards JSON arguments to callbacks |
+| Forward context | Passes `ToolContext` provided by the application |
+| Execute | Invokes the matching callback |
+| Build results | Creates tool responses linked to the executed calls |
+| Update history | Returns conversation history with assistant calls and tool results |
+| Return direct | Signals that results should be returned straight to the caller |
 
-`ToolExecutionResult.returnDirect()` cho biết kết quả có cần gửi lại mô hình hay trả trực tiếp cho caller. Khi một lượt có nhiều tool call, kết quả chỉ được coi là return-direct nếu tất cả tool được gọi trong lượt đó đều có cấu hình return-direct.
+`ToolExecutionResult.returnDirect()` indicates whether results should go back to the model or be returned directly to the caller. When a turn has multiple tool calls, the outcome is considered return-direct only if every tool invoked in that turn is configured for return-direct.
 
-## 4. Tự tạo ToolResponseMessage khi có executor riêng
+## 4. Building ToolResponseMessage Manually with a Custom Executor
 
-Trong một số ứng dụng, executor riêng cần điều khiển cách dispatch, chạy song song hoặc ghi nhận kết quả. Khi đó, ứng dụng có thể tự tạo tool response.
+In some applications, a custom executor needs to control dispatch behavior, concurrency, or result capture. In those cases, the application can construct tool responses itself.
 
-Trước hết, lấy đúng assistant message và danh sách call:
+First, extract the exact assistant message and call list:
 
 ~~~java
 AssistantMessage assistantMessage =
@@ -164,9 +164,9 @@ List<AssistantMessage.ToolCall> calls =
     assistantMessage.getToolCalls();
 ~~~
 
-Không tự tạo lại các tool call từ JSON đã parse. Hãy giữ nguyên đối tượng call mà model trả về để bảo toàn ID, tên và arguments.
+Do not reconstruct tool calls from parsed JSON. Keep the original call objects returned by the model to preserve ID, name, and arguments.
 
-Sau khi thực thi từng call, tạo `ToolResponse` bằng ID và tên lấy trực tiếp từ call đó:
+After executing each call, create a `ToolResponse` using the ID and name directly from that call:
 
 ~~~java
 List<ToolResponseMessage.ToolResponse> toolResponses =
@@ -186,7 +186,7 @@ List<ToolResponseMessage.ToolResponse> toolResponses =
         .toList();
 ~~~
 
-Tạo message kết quả:
+Create the response message:
 
 ~~~java
 ToolResponseMessage toolResponseMessage =
@@ -195,7 +195,7 @@ ToolResponseMessage toolResponseMessage =
         .build();
 ~~~
 
-Sau đó nối message theo đúng thứ tự:
+Then append messages in the exact order:
 
 ~~~java
 List<Message> nextMessages =
@@ -208,32 +208,32 @@ Prompt nextPrompt = new Prompt(nextMessages, chatOptions);
 ChatResponse nextResponse = chatModel.call(nextPrompt);
 ~~~
 
-Các đoạn trên là mẫu cho đường thực thi tùy chỉnh. `executeToolSafely` đại diện cho hàm dispatch do ứng dụng triển khai: tìm callback được phép, xác thực arguments, truyền context và chuyển lỗi thành kết quả an toàn. Nếu không cần custom executor, hãy để `ToolCallingManager` thực hiện các bước này.
+These snippets illustrate the pattern for a custom execution path. `executeToolSafely` represents the application-implemented dispatch helper: finding an allowed callback, validating arguments, passing context, and converting errors into safe outputs. Unless you specifically need a custom executor, let `ToolCallingManager` perform these steps.
 
-Lưu ý: `ToolResponseMessage.Builder.responses(List)` tạo các result dạng văn bản. Trong Spring AI 2.1, khi cần giữ nội dung phong phú như media hoặc cờ lỗi trong `ToolResultPart`, dùng `result(...)`, `results(...)` hoặc `parts(...)` và đọc bằng `getResults()`. `getResponses()` chỉ là góc nhìn text của các result part.
+Note: `ToolResponseMessage.Builder.responses(List)` creates text-based results. In Spring AI 2.1, when you need rich payloads such as media or error flags in `ToolResultPart`, use `result(...)`, `results(...)`, or `parts(...)` and read them via `getResults()`. `getResponses()` is only a text view over result parts.
 
-## 5. Nhiều tool call trong cùng một lượt
+## 5. Multiple Tool Calls in the Same Turn
 
-Một response có thể chứa nhiều tool call. Có hai chiến lược thực thi:
+A response can contain multiple tool calls. There are two execution strategies:
 
-- **Tuần tự:** phù hợp khi tool sau phụ thuộc kết quả tool trước hoặc thao tác có thứ tự nghiệp vụ.
-- **Song song:** phù hợp khi các call độc lập và không chia sẻ trạng thái có thể xung đột.
+- **Sequential:** suitable when a later tool depends on an earlier tool's output or operations have business ordering requirements.
+- **Concurrent:** suitable when calls are independent and share no conflicting state.
 
-Dù dùng chiến lược nào, danh sách tool response cuối cùng phải tương ứng với thứ tự ban đầu của `assistantMessage.getToolCalls()`.
+Regardless of strategy, the final list of tool responses must correspond to the original order of `assistantMessage.getToolCalls()`.
 
-Ví dụ:
+Example:
 
-| Vị trí trong assistant message | Tool call ID | Tool | Arguments |
+| Position in Assistant Message | Tool Call ID | Tool | Arguments |
 |---:|---|---|---|
 | 0 | `call_01` | `lookupInventory` | SKU-100 |
 | 1 | `call_02` | `lookupInventory` | SKU-200 |
 | 2 | `call_03` | `lookupCustomer` | CUS-50 |
 
-Giả sử `call_03` hoàn thành trước, `call_01` hoàn thành thứ hai và `call_02` hoàn thành cuối cùng. Khi ghép kết quả, thứ tự vẫn là `call_01`, `call_02`, `call_03`. Thời điểm hoàn thành không được quyết định vị trí result trong message.
+Suppose `call_03` finishes first, `call_01` finishes second, and `call_02` finishes last. When assembling results, the order must still be `call_01`, `call_02`, `call_03`. Completion timing must never dictate result placement in the message.
 
-### 5.1. Chạy song song nhưng thu kết quả theo thứ tự gốc
+### 5.1. Running Concurrently While Collecting Results in Original Order
 
-Có thể giữ một future cho mỗi call trong danh sách ban đầu:
+You can hold one future per call in the original list:
 
 ~~~java
 List<CompletableFuture<ToolResponseMessage.ToolResponse>> pending =
@@ -252,33 +252,33 @@ List<CompletableFuture<ToolResponseMessage.ToolResponse>> pending =
         }, executor))
         .toList();
 
-// Stream này duyệt futures theo thứ tự gốc của calls,
-// dù các tác vụ có thể hoàn thành theo thứ tự khác.
+// This stream traverses futures in the original order of calls,
+// even if tasks may finish in a different order.
 List<ToolResponseMessage.ToolResponse> orderedResponses =
     pending.stream()
         .map(CompletableFuture::join)
         .toList();
 ~~~
 
-Danh sách `pending` được tạo theo thứ tự `calls`. Gọi `join()` lần lượt trên danh sách này sẽ thu kết quả theo đúng thứ tự đầu vào, kể cả khi future phía sau đã hoàn thành sớm hơn.
+The `pending` list is created in `calls` order. Calling `join()` sequentially across this list collects results in the exact input order, even when later futures finish earlier.
 
-Không nên thêm result vào một danh sách dùng chung ngay khi mỗi tác vụ hoàn thành. Cách đó khiến thứ tự phụ thuộc vào tốc độ của tool và có thể làm kết quả không còn khớp với thứ tự model yêu cầu.
+Do not push results into a shared list as each task completes. That approach makes ordering dependent on tool latency and can break alignment with the model's requested order.
 
-Chỉ chạy song song khi các thao tác độc lập. Nếu hai tool cùng cập nhật một tài nguyên, phụ thuộc dữ liệu hoặc cần thứ tự giao dịch, hãy thực thi tuần tự hoặc dùng cơ chế đồng bộ nghiệp vụ.
+Run concurrently only when operations are independent. If two tools mutate the same resource, share data dependencies, or require transactional ordering, execute sequentially or use domain-level synchronization.
 
-## 6. Không nhầm tool call ID với tool name hoặc index
+## 6. Do Not Confuse Tool Call ID with Tool Name or Index
 
-Ba giá trị này có ý nghĩa khác nhau:
+These three values serve distinct roles:
 
-| Giá trị | Dùng để làm gì? | Có duy nhất không? |
+| Value | Purpose | Is It Unique? |
 |---|---|---|
-| Tool call ID | Liên kết một response với lần gọi cụ thể | Thường duy nhất trong một reply; phụ thuộc provider |
-| Tool name | Tìm callback thực thi | Có thể xuất hiện nhiều lần trong một reply |
-| Vị trí trong danh sách | Giữ thứ tự và đối chiếu nội bộ | Duy nhất trong một reply |
+| Tool call ID | Correlates a response with a specific invocation | Usually unique within a reply; provider-dependent |
+| Tool name | Resolves the execution callback | Can appear multiple times in one reply |
+| List index | Preserves ordering and internal correlation | Unique within a single reply |
 
-Ví dụ, hai lần gọi `lookupInventory` có thể có cùng tên nhưng khác ID và arguments. Nếu dùng `toolName` làm khóa Map để lưu kết quả, lần gọi thứ hai có thể ghi đè lần thứ nhất.
+For example, two calls to `lookupInventory` share the same name but have different IDs and arguments. Using `toolName` as a Map key to store results would cause the second call to overwrite the first.
 
-Trong executor tùy chỉnh, có thể giữ index cùng đối tượng call:
+In a custom executor, you can pair the index with the call object:
 
 ~~~java
 record IndexedToolCall(
@@ -287,34 +287,34 @@ record IndexedToolCall(
 ) {}
 ~~~
 
-Index hữu ích cho việc theo dõi và khôi phục thứ tự. Khi tạo tool response, vẫn lấy ID và tên từ đối tượng call gốc.
+The index is useful for tracking and restoring order. When building the tool response, still copy ID and name from the original call object.
 
-### 6.1. Provider thiếu ID hoặc trả ID trùng
+### 6.1. Provider Omits ID or Returns Duplicate IDs
 
-Một số provider có thể không trả ID hoặc có thể trả hai call cùng ID. Không nên mặc định ID luôn là khóa duy nhất cho mọi trường hợp.
+Some providers may omit IDs or return the same ID for two calls. Never assume ID is universally unique in every case.
 
-- Giữ nguyên thứ tự và đối tượng assistant reply gốc.
-- Dùng vị trí trong reply làm khóa tương quan nội bộ khi ID thiếu hoặc trùng.
-- Không sửa ID trong assistant reply đã nhận.
-- Với luồng xác nhận tool call của Spring AI 2.1, dùng `ToolCallDecisions.toolCallKeys(assistantMessage)` để tạo khóa quyết định: ID nếu duy nhất, nếu không thì dùng khóa vị trí như `#0`, `#1`.
-- Khóa vị trí của `ToolCallDecisions` phục vụ ánh xạ quyết định xác nhận; không tự ý thay nó vào trường ID của tool response.
+- Keep the original order and original assistant reply object intact.
+- Use position in the reply as the internal correlation key when IDs are missing or duplicated.
+- Never alter IDs in the received assistant reply.
+- With Spring AI 2.1's tool call confirmation flow, use `ToolCallDecisions.toolCallKeys(assistantMessage)` to generate decision keys: the ID if unique, otherwise positional keys such as `#0`, `#1`.
+- Positional keys from `ToolCallDecisions` are for mapping confirmation decisions; never substitute them into the ID field of a tool response.
 
-Nếu tích hợp provider có quy tắc riêng cho call thiếu ID, cần kiểm tra adapter/provider đó và giữ nguyên dữ liệu mà nó mong đợi. Không tự đoán ID thay thế.
+If a provider integration has specific rules for calls without IDs, verify that adapter/provider's expectations and preserve the exact data it expects. Never invent replacement IDs.
 
-## 7. Xử lý lỗi mà không làm mất liên kết
+## 7. Handling Errors Without Breaking Correlation
 
-Nếu một tool thất bại, vòng hội thoại vẫn cần một kết quả gắn với đúng call. Với lỗi có thể phục hồi, ứng dụng có thể trả thông báo lỗi đã làm sạch làm tool result để mô hình giải thích hoặc đề xuất bước tiếp theo.
+If a tool fails, the conversation loop still needs a result tied to the right call. For recoverable errors, the application can return a sanitized error message as the tool result so the model can explain or suggest a next step.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
   "error": "INVENTORY_SERVICE_UNAVAILABLE",
-  "message": "Không thể tra cứu tồn kho lúc này. Vui lòng thử lại."
+  "message": "Unable to look up inventory at the moment. Please try again."
 }
 ~~~
 
-Tool response vẫn phải giữ ID và tên của call ban đầu:
+The tool response must still preserve the original call's ID and name:
 
 ~~~java
 new ToolResponseMessage.ToolResponse(
@@ -324,49 +324,49 @@ new ToolResponseMessage.ToolResponse(
 );
 ~~~
 
-Không gửi stack trace, SQL, token, địa chỉ nội bộ hoặc dữ liệu nhạy cảm vào response cho mô hình. Ghi log chi tiết ở phía server với correlation ID phù hợp; trả về mã lỗi và thông điệp an toàn.
+Never send stack traces, SQL, tokens, internal addresses, or sensitive data in a response to the model. Log full details server-side with an appropriate correlation ID; return a safe error code and message.
 
-Khi dùng `ToolCallingManager`, lỗi callback đi qua `ToolExecutionExceptionProcessor`. Processor có thể chuyển lỗi thành thông điệp tool result hoặc ném lỗi về caller tùy chính sách. Với custom executor, ứng dụng phải tự thực hiện chính sách tương đương và bảo đảm mỗi call trong batch được xử lý rõ ràng.
+When using `ToolCallingManager`, callback exceptions go through `ToolExecutionExceptionProcessor`. Depending on policy, the processor converts the exception into a tool result message or throws it back to the caller. With a custom executor, the application must implement an equivalent policy and ensure every call in the batch is accounted for explicitly.
 
-Không bỏ qua một call bị lỗi rồi gửi response của các call còn lại như thể batch đã hoàn tất. Nếu vẫn tiếp tục, phải tạo một kết quả lỗi có cùng ID cho call thất bại hoặc dừng lượt và xử lý lỗi ở cấp ứng dụng theo hợp đồng đã chọn.
+Never skip a failed call and send responses only for the remaining calls as if the batch were complete. If continuing, emit an error result with the matching ID for the failed call, or halt the turn and handle the error at the application level per your chosen contract.
 
-## 8. Return direct và kết thúc vòng lặp
+## 8. Return Direct and Loop Termination
 
-Mặc định, tool result được gửi lại cho mô hình để mô hình tiếp tục suy luận và tạo câu trả lời cuối.
+By default, tool results are sent back to the model so it can continue reasoning and formulate a final answer.
 
-Nếu tool được cấu hình `returnDirect = true`, `ToolCallingManager` có thể yêu cầu ứng dụng trả kết quả trực tiếp mà không gọi mô hình thêm. Kiểm tra `ToolExecutionResult.returnDirect()` trước khi tạo prompt kế tiếp.
+If a tool is configured with `returnDirect = true`, `ToolCallingManager` can instruct the application to return the result directly without calling the model again. Check `ToolExecutionResult.returnDirect()` before building the next prompt.
 
-Khi có nhiều tool call trong một lượt, `returnDirect()` chỉ là `true` nếu tất cả tool được gọi đều có cấu hình return-direct. Không tự bỏ qua các tool result còn lại chỉ vì một call trong batch có return-direct.
+When multiple tool calls appear in one turn, `returnDirect()` is `true` only if all invoked tools are configured for return-direct. Never ignore remaining tool results simply because one call in the batch has return-direct set.
 
-## 9. Streaming: chỉ xử lý tool call hoàn chỉnh
+## 9. Streaming: Process Only Complete Tool Calls
 
-Trong streaming, provider có thể gửi từng phần của tool call. Các phần này có thể chứa ID, tên hoặc một đoạn JSON arguments chưa hoàn chỉnh.
+In streaming, a provider can emit fragments of a tool call. These chunks may carry incomplete IDs, names, or partial JSON arguments.
 
-Không thực thi một partial tool call. Một mảnh arguments riêng lẻ thường chưa phải JSON hợp lệ và có thể chưa có đủ ID hoặc tên. Hãy aggregate stream thành response hoàn chỉnh rồi mới kiểm tra `response.hasToolCalls()` và gọi tool.
+Never execute a partial tool call. An individual argument fragment is generally not valid JSON and may not yet have a complete ID or name. Aggregate the stream into a complete response before checking `response.hasToolCalls()` and invoking tools.
 
-Spring AI có `MessageAggregator` và `ChatClientMessageAggregator` để ghép các chunk. `AssistantMessage.getToolCalls()` và `hasToolCalls()` bỏ qua các `ToolCallPart` còn partial; tool call hoàn chỉnh được phát sau đó mới được thực thi.
+Spring AI provides `MessageAggregator` and `ChatClientMessageAggregator` to assemble chunks. `AssistantMessage.getToolCalls()` and `hasToolCalls()` skip partial `ToolCallPart` fragments; complete tool calls are emitted afterward and executed only then.
 
-Nếu cần hiển thị tiến độ, có thể gửi các delta đến UI dưới dạng trạng thái đang tạo arguments. Không ghi delta đó thành message tool call hoàn chỉnh trong conversation history.
+If you need to show progress, you can send deltas to the UI as an argument-streaming status indicator. Never record those deltas as a complete tool call message in conversation history.
 
-## 10. Kiểm thử ID, thứ tự và lịch sử
+## 10. Testing IDs, Ordering, and History
 
-Một bộ test tốt nên kiểm tra cả ba khía cạnh: liên kết ID, thứ tự result và trình tự message.
+A thorough test suite should verify all three dimensions: ID correlation, result ordering, and message sequencing.
 
-| Trường hợp | Điều cần xác minh |
+| Scenario | What to Verify |
 |---|---|
-| Một tool call | Tool response dùng đúng ID và tên |
-| Hai call cùng tool name | Hai result có ID và arguments riêng |
-| Nhiều call khác tên | Mỗi result khớp đúng callback |
-| Tool hoàn thành không theo thứ tự | Danh sách response vẫn theo thứ tự call ban đầu |
-| Một call thất bại | Error result vẫn gắn đúng ID |
-| ID thiếu hoặc trùng | Executor dùng index nội bộ, không ghi đè kết quả |
-| Assistant message | Được giữ nguyên trong lịch sử |
-| Tool response message | Nằm sau assistant tool-call message |
-| Lượt model tiếp theo | Nhận toàn bộ lịch sử có tool results |
-| Return direct | Không gọi model thêm khi kết quả cần trả trực tiếp |
-| Streaming | Partial tool call không bị thực thi |
+| Single tool call | Tool response uses the exact ID and name |
+| Two calls with the same tool name | Both results retain distinct IDs and arguments |
+| Multiple calls with different names | Each result matches the right callback |
+| Tools finishing out of order | Response list still follows the original call order |
+| One call fails | Error result retains the matching ID |
+| Missing or duplicate IDs | Executor uses internal index without overwriting results |
+| Assistant message | Preserved intact in history |
+| Tool response message | Follows the assistant tool-call message |
+| Next model turn | Receives full history containing tool results |
+| Return direct | Does not call model again when result should return directly |
+| Streaming | Partial tool calls are never executed |
 
-Ví dụ kiểm thử việc ghép kết quả theo ID:
+Example test verifying ID matching:
 
 ~~~java
 @Test
@@ -406,56 +406,55 @@ void toolResponsesKeepCallIdsAndOriginalOrder() {
 }
 ~~~
 
-Ngoài test builder, hãy có integration test cho vòng lặp thủ công:
+Beyond builder unit tests, include integration tests for the manual loop:
 
-1. Model giả lập trả về assistant message có hai tool call.
-2. Callback được gọi với đúng arguments của từng call.
-3. Manager hoặc custom executor tạo đủ hai tool response.
-4. Lịch sử có assistant message trước tool response message.
-5. Lượt model tiếp theo nhận cả hai kết quả.
-6. Response cuối không còn tool call và được trả về caller.
+1. Mocked model returns an assistant message with two tool calls.
+2. Callbacks are invoked with each call's exact arguments.
+3. Manager or custom executor constructs both tool responses.
+4. History places the assistant message before the tool response message.
+5. The next model turn receives both results.
+6. The final response has no tool calls and is returned to the caller.
 
-Không cần gọi model thật cho unit test. Dùng mock callback và response cố định để kiểm tra thứ tự, ID và số lần gọi chính xác.
+You do not need a live model for unit tests. Use mock callbacks and deterministic responses to verify exact ordering, IDs, and invocation counts.
 
-## 11. Khác biệt phiên bản cần nhớ
+## 11. Version Differences to Remember
 
-Trong Spring AI 1.x, mỗi implementation `ChatModel` có vòng lặp tool calling nội bộ. Ứng dụng thường không nhìn thấy các message trung gian được trao đổi với model.
+In Spring AI 1.x, each `ChatModel` implementation contained an internal tool-calling loop. Applications typically did not see the intermediate messages exchanged with the model.
 
-Từ Spring AI 2.0, vòng lặp nội bộ được loại bỏ khỏi `ChatModel`. Khi gọi `chatModel.call(prompt)`, ứng dụng nhận response có tool call và phải tự điều phối bằng `ToolCallingManager` hoặc dùng `ChatClient` với `ToolCallingAdvisor`.
+Starting in Spring AI 2.0, the internal loop was removed from `ChatModel`. Calling `chatModel.call(prompt)` returns responses with tool calls, and the application must orchestrate manually via `ToolCallingManager` or use `ChatClient` with `ToolCallingAdvisor`.
 
-Spring AI 2.1 tiếp tục làm rõ mô hình message:
+Spring AI 2.1 further clarifies the message model:
 
-- `AssistantMessage.ToolCall` biểu diễn ID, type, name và arguments.
-- `ToolResponseMessage.ToolResponse` biểu diễn ID, tên tool và response text.
-- `ToolResponseMessage` chứa ordered result parts.
-- `getResults()` trả về các `ToolResultPart`; `getResponses()` trả về góc nhìn text của kết quả.
-- Tránh truy cập field `responses` đã deprecated; dùng accessor hoặc builder.
+- `AssistantMessage.ToolCall` represents ID, type, name, and arguments.
+- `ToolResponseMessage.ToolResponse` represents ID, tool name, and response text.
+- `ToolResponseMessage` contains ordered result parts.
+- `getResults()` returns `ToolResultPart` entries; `getResponses()` returns the text view of results.
+- Avoid accessing the deprecated `responses` field; use accessors or the builder.
 
-Nếu đang nâng cấp từ 1.x, hãy kiểm tra nơi ứng dụng đang giữ conversation history và chuyển logic nối message vào lớp điều phối của ứng dụng. Không giả định `ChatModel` tiếp tục tự thêm assistant tool-call message và tool response như phiên bản cũ.
+If upgrading from 1.x, inspect where your application maintains conversation history and move message-appending logic into your application's orchestration layer. Do not assume `ChatModel` still appends assistant tool-call messages and tool responses automatically as in older versions.
 
-## 12. Checklist trước khi gửi lịch sử trở lại model
+## 12. Checklist Before Sending History Back to the Model
 
-- [ ] Giữ nguyên assistant message có tool calls từ response gốc.
-- [ ] Tạo một tool response cho mỗi tool call được xử lý.
-- [ ] Sao chép đúng ID và tên từ từng tool call.
-- [ ] Không dùng tool name làm khóa duy nhất.
-- [ ] Giữ thứ tự result giống thứ tự call ban đầu.
-- [ ] Nếu chạy song song, thu futures theo thứ tự danh sách gốc.
-- [ ] Nối assistant message trước tool response message.
-- [ ] Không gửi trùng assistant call hoặc tool result trong history.
-- [ ] Xử lý lỗi bằng response an toàn hoặc dừng lượt theo chính sách.
-- [ ] Kiểm tra `returnDirect()` trước khi gọi model tiếp.
-- [ ] Aggregate streaming tool call trước khi thực thi.
-- [ ] Kiểm thử trường hợp cùng tên tool, ID thiếu/trùng và hoàn thành không theo thứ tự.
+- [ ] Preserve the assistant message containing tool calls from the original response.
+- [ ] Create one tool response for every processed tool call.
+- [ ] Copy exact IDs and names from each tool call.
+- [ ] Never use tool name as a unique key.
+- [ ] Keep result order matching the original call order.
+- [ ] When executing concurrently, collect futures in the original list order.
+- [ ] Append the assistant message before the tool response message.
+- [ ] Avoid duplicating assistant calls or tool results in history.
+- [ ] Handle errors with safe responses or halt the turn per policy.
+- [ ] Check `returnDirect()` before calling the model again.
+- [ ] Aggregate streaming tool calls before executing.
+- [ ] Test duplicate tool names, missing/duplicate IDs, and out-of-order completion.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI 2.1.0 — ChatModel Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools/chatmodel-tool-calling.html): manual loop, `ToolCallingManager`, `ToolExecutionResult` và conversation history.
-- [Spring AI 2.1.0 — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): tool execution, result conversion, error handling, tool call limits và user-controlled execution.
-- [AssistantMessage.ToolCall API — 2.1.x](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/chat/messages/AssistantMessage.ToolCall.html): cấu trúc ID, type, name và arguments.
-- [ToolResponseMessage API — 2.1.x](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/chat/messages/ToolResponseMessage.html): ordered result parts, `getResults()` và `getResponses()`.
-- [ToolResponseMessage.ToolResponse API — 2.1.x](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/chat/messages/ToolResponseMessage.ToolResponse.html): ý nghĩa của ID, name và responseData.
-- [Tool Call Confirmation — Spring AI 2.1](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/tools/confirmation.html): khóa quyết định theo ID hoặc vị trí khi ID bị thiếu/trùng.
+- [Spring AI 2.1.0 — ChatModel Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools/chatmodel-tool-calling.html): manual loop, `ToolCallingManager`, `ToolExecutionResult`, and conversation history.
+- [Spring AI 2.1.0 — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): tool execution, result conversion, error handling, tool call limits, and user-controlled execution.
+- [AssistantMessage.ToolCall API — 2.1.x](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/chat/messages/AssistantMessage.ToolCall.html): ID, type, name, and arguments structure.
+- [ToolResponseMessage API — 2.1.x](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/chat/messages/ToolResponseMessage.html): ordered result parts, `getResults()`, and `getResponses()`.
+- [ToolResponseMessage.ToolResponse API — 2.1.x](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/chat/messages/ToolResponseMessage.ToolResponse.html): meaning of ID, name, and responseData.
+- [Tool Call Confirmation — Spring AI 2.1](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/tools/confirmation.html): decision keys by ID or position when IDs are missing or duplicated.
 
-Giữ nguyên tool call ID, assistant message và thứ tự result là điều kiện để mô hình hiểu chính xác kết quả nào trả lời yêu cầu nào. Khi dùng `ToolCallingManager`, Spring AI tạo lịch sử đã ghép; khi tự xây executor, ứng dụng phải bảo đảm mọi kết quả khớp ID và thứ tự của reply ban đầu.
-
+Preserving tool call IDs, assistant messages, and result ordering is essential so the model accurately knows which result answers which request. When using `ToolCallingManager`, Spring AI generates the assembled history; when building a custom executor, the application must ensure every result matches the IDs and ordering of the original reply.

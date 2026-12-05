@@ -1,69 +1,69 @@
-# Cấu hình VectorStoreDocumentRetriever cho pipeline tối thiểu
+# Configuring VectorStoreDocumentRetriever for a Minimal Pipeline
 
-Sau khi tài liệu đã được đọc, chia thành chunk, tạo embedding và lưu vào VectorStore, ứng dụng cần một thành phần nhận câu hỏi và tìm những Document phù hợp. Trong kiến trúc RAG mô-đun của Spring AI, **VectorStoreDocumentRetriever** đảm nhiệm phần truy xuất này: nó nhận một truy vấn, tìm các Document tương đồng trong VectorStore và hỗ trợ giới hạn số kết quả, ngưỡng tương đồng cùng bộ lọc metadata.
+Once documents have been read, split into chunks, embedded, and stored in a VectorStore, the application needs a component that takes a question and finds matching Documents. In Spring AI's modular RAG architecture, **VectorStoreDocumentRetriever** handles this retrieval role: it takes a query, searches for similar Documents in a VectorStore, and supports limiting the result count, similarity threshold, and metadata filtering.
 
-Để biến kết quả truy xuất thành câu trả lời, ứng dụng có thể kết hợp retriever với **RetrievalAugmentationAdvisor** và **ChatClient**. Advisor điều phối bước truy xuất, bổ sung các Document vào ngữ cảnh rồi chuyển yêu cầu đã tăng cường đến Chat Model. Đây là pipeline RAG tối thiểu theo hướng mô-đun: một retriever, một advisor và một lời gọi ChatClient.
+To turn retrieved results into an answer, the application can combine the retriever with **RetrievalAugmentationAdvisor** and **ChatClient**. The advisor orchestrates the retrieval step, injects the Documents into the context, and forwards the augmented request to the Chat Model. This is the minimal modular RAG pipeline: one retriever, one advisor, and one ChatClient call.
 
-Bài học tập trung vào cách cấu hình VectorStoreDocumentRetriever, cách kiểm tra retrieval độc lập, cách nối nó vào ChatClient, cách lọc dữ liệu và xử lý khi không có context. Nội dung giả định VectorStore đã có dữ liệu và embedding model dùng cho truy vấn tương thích với các vector đã lập chỉ mục.
+This lesson focuses on how to configure VectorStoreDocumentRetriever, how to test retrieval independently, how to wire it into ChatClient, how to filter data, and how to handle empty context. It assumes the VectorStore already contains data and that the embedding model used for queries is compatible with the indexed vectors.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của VectorStoreDocumentRetriever trong kiến trúc RAG mô-đun.
-- Cấu hình retriever từ một VectorStore đã có dữ liệu.
-- Điều chỉnh topK, similarityThreshold và filterExpression.
-- Gọi retrieve(Query) để kiểm tra kết quả truy xuất độc lập.
-- Kết hợp retriever với RetrievalAugmentationAdvisor và ChatClient.
-- Xử lý truy vấn không có Document phù hợp và kiểm soát context rỗng.
-- Áp dụng metadata filter theo quyền đã xác thực và đánh giá pipeline cơ bản.
+- Explain the role of VectorStoreDocumentRetriever in the modular RAG architecture.
+- Configure a retriever from a populated VectorStore.
+- Tune topK, similarityThreshold, and filterExpression.
+- Call retrieve(Query) to test retrieval results independently.
+- Combine the retriever with RetrievalAugmentationAdvisor and ChatClient.
+- Handle queries with no matching Documents and control empty context.
+- Apply metadata filters based on authenticated permissions and evaluate a basic pipeline.
 
-## Vị trí của VectorStoreDocumentRetriever trong RAG
+## Position of VectorStoreDocumentRetriever in RAG
 
-VectorStoreDocumentRetriever triển khai vai trò DocumentRetriever. Nhiệm vụ của nó là truy xuất các Document có ý nghĩa gần với truy vấn từ một VectorStore. Nó không đọc tệp nguồn, không chia chunk và không tự sinh câu trả lời.
+VectorStoreDocumentRetriever implements the DocumentRetriever role. Its job is to retrieve Documents semantically close to a query from a VectorStore. It does not read source files, split chunks, or generate answers on its own.
 
-Các trách nhiệm trong pipeline được phân chia như sau:
+Responsibilities in the pipeline are divided as follows:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| Document reader và text splitter | Đọc tài liệu và chia nội dung thành chunk |
-| EmbeddingModel | Tạo vector cho chunk khi lập chỉ mục và cho câu hỏi khi truy vấn |
-| VectorStore | Lưu vector, nội dung và metadata; hỗ trợ tìm kiếm |
-| VectorStoreDocumentRetriever | Tạo truy vấn tìm kiếm, áp dụng top-k, threshold và metadata filter; trả về Document |
-| RetrievalAugmentationAdvisor | Điều phối retrieval và bổ sung Document vào ngữ cảnh gửi đến Chat Model |
-| ChatClient và Chat Model | Gửi câu hỏi đã được tăng cường và tạo câu trả lời |
+| Document reader and text splitter | Read documents and split content into chunks |
+| EmbeddingModel | Generate vectors for chunks during indexing and for questions during querying |
+| VectorStore | Store vectors, content, and metadata; support search |
+| VectorStoreDocumentRetriever | Build the search query, apply top-k, threshold, and metadata filters; return Documents |
+| RetrievalAugmentationAdvisor | Orchestrate retrieval and add Documents into the context sent to the Chat Model |
+| ChatClient and Chat Model | Send the augmented question and generate an answer |
 
-Luồng tối thiểu:
+Minimal flow:
 
 ~~~mermaid
 flowchart TD
-    A["VectorStore đã có dữ liệu"] --> R["VectorStoreDocumentRetriever"]
-    Q["Câu hỏi người dùng"] --> R
-    R --> D["Danh sách Document"]
+    A["Populated VectorStore"] --> R["VectorStoreDocumentRetriever"]
+    Q["User question"] --> R
+    R --> D["List of Documents"]
     D --> X["RetrievalAugmentationAdvisor"]
     Q --> X
-    X --> P["Prompt có câu hỏi và context"]
+    X --> P["Prompt with question and context"]
     P --> L["Chat Model"]
-    L --> O["Câu trả lời"]
+    L --> O["Answer"]
 ~~~
 
-Ở đây, VectorStore là nguồn dữ liệu đã được lập chỉ mục. Retriever chịu trách nhiệm lấy bằng chứng. Advisor đưa bằng chứng vào luồng hội thoại. Chat Model chỉ thực hiện sinh nội dung sau khi đã nhận prompt.
+Here, VectorStore is the indexed data source. The retriever is responsible for fetching evidence. The advisor injects evidence into the conversation flow. The Chat Model only generates content after receiving the prompt.
 
-## Điều kiện trước khi cấu hình
+## Prerequisites Before Configuration
 
-Trước khi tạo retriever, cần xác nhận:
+Before creating a retriever, confirm that:
 
-- VectorStore đã kết nối được đến kho vector và chứa các Document cần hỏi đáp.
-- Mỗi Document có nội dung chunk phù hợp và metadata cần thiết.
-- Embedding model truy vấn tương thích với model và cấu hình đã tạo vector trong index.
-- VectorStore hỗ trợ metric và metadata filter mà ứng dụng định sử dụng.
-- Chat Model đã được cấu hình nếu muốn sinh câu trả lời qua ChatClient.
+- VectorStore is connected to the vector database and contains the Documents for Q&A.
+- Each Document has appropriate chunk content and necessary metadata.
+- The query embedding model is compatible with the model and configuration used to create vectors in the index.
+- VectorStore supports the metric and metadata filters the application intends to use.
+- Chat Model is configured if generating answers via ChatClient.
 
-VectorStoreDocumentRetriever không tự kiểm tra chất lượng toàn bộ pipeline ingestion. Nếu tài liệu chưa được nạp, retriever có thể trả về danh sách rỗng. Nếu vector được tạo bằng một embedding model không tương thích, kết quả có thể kém liên quan dù truy vấn không phát sinh lỗi kỹ thuật.
+VectorStoreDocumentRetriever does not automatically validate the quality of the entire ingestion pipeline. If documents have not been ingested, the retriever may return an empty list. If vectors were generated by an incompatible embedding model, results may have poor relevance even though queries raise no technical errors.
 
-## Thêm module Spring AI RAG
+## Adding the Spring AI RAG Module
 
-Trong các phiên bản Spring AI có kiến trúc RAG mô-đun, VectorStoreDocumentRetriever và RetrievalAugmentationAdvisor được cung cấp qua module spring-ai-rag. Nếu dự án đã quản lý phiên bản bằng Spring AI BOM, dependency có thể khai báo như sau:
+In Spring AI versions with modular RAG architecture, VectorStoreDocumentRetriever and RetrievalAugmentationAdvisor are provided via the spring-ai-rag module. If the project already manages versions with the Spring AI BOM, the dependency can be declared as follows:
 
 ~~~xml
 <dependency>
@@ -72,11 +72,11 @@ Trong các phiên bản Spring AI có kiến trúc RAG mô-đun, VectorStoreDocu
 </dependency>
 ~~~
 
-Ứng dụng vẫn cần starter hoặc dependency tương ứng với Chat Model và VectorStore đang sử dụng. Hãy để BOM quản lý phiên bản các artifact Spring AI cùng một dòng phát hành. Tên package và API có thể thay đổi giữa các phiên bản; ví dụ trong bài dựa trên API RAG mô-đun của Spring AI 1.x.
+The application still needs the starter or dependency corresponding to the Chat Model and VectorStore in use. Let the BOM manage versions of Spring AI artifacts on the same release train. Package names and APIs may change across versions; examples in this article are based on the modular RAG API of Spring AI 1.x.
 
-## Tạo VectorStoreDocumentRetriever
+## Creating VectorStoreDocumentRetriever
 
-Có thể khởi tạo retriever bằng builder. Tối thiểu, cần cung cấp VectorStore. Sau đó có thể cấu hình số kết quả, ngưỡng tương đồng và bộ lọc metadata.
+You can initialize the retriever using its builder. At minimum, a VectorStore must be provided. You can then configure the result count, similarity threshold, and metadata filter.
 
 ~~~java
 VectorStoreDocumentRetriever retriever =
@@ -87,29 +87,29 @@ VectorStoreDocumentRetriever retriever =
         .build();
 ~~~
 
-Trong ví dụ:
+In the example:
 
-- vectorStore là bean đã được cấu hình và nạp dữ liệu.
-- similarityThreshold(0.50) đặt ngưỡng tương đồng để loại kết quả quá xa theo cách triển khai vector store.
-- topK(5) yêu cầu tối đa năm Document.
+- vectorStore is a configured and populated bean.
+- similarityThreshold(0.50) sets a similarity threshold to exclude overly distant results according to the vector store implementation.
+- topK(5) requests at most five Documents.
 
-Giá trị 0.50 chỉ là ví dụ. Điểm tương đồng và cách áp dụng ngưỡng phụ thuộc embedding model, metric và adapter VectorStore. Cần hiệu chỉnh bằng tập câu hỏi kiểm thử thay vì coi một con số là mặc định phù hợp cho mọi dữ liệu.
+The value 0.50 is only an example. Similarity scores and how thresholds are applied depend on the embedding model, metric, and VectorStore adapter. Calibrate using an evaluation question set rather than treating a single number as a universal default for all data.
 
-### Vai trò của topK
+### Role of topK
 
-topK giới hạn số Document tối đa retriever yêu cầu từ VectorStore. Nếu câu hỏi cần một điều khoản cụ thể, k nhỏ có thể đủ. Nếu câu hỏi cần tổng hợp nhiều bước hoặc nhiều mục, k lớn hơn có thể tăng khả năng tìm đủ bằng chứng.
+topK limits the maximum number of Documents the retriever requests from VectorStore. If a question requires one specific clause, a small k may suffice. If a question requires synthesizing multiple steps or sections, a larger k can increase the chance of finding sufficient evidence.
 
-K quá thấp có thể bỏ sót tài liệu liên quan. K quá cao có thể đưa vào nhiều đoạn trùng lặp hoặc chỉ liên quan một phần, làm context dài và tăng chi phí token. Chọn k bằng cách so sánh Recall@k, Precision@k, độ trễ và chất lượng câu trả lời trên cùng bộ câu hỏi.
+Too low a k can miss relevant documents. Too high a k can bring in duplicate or partially relevant passages, lengthening context and increasing token cost. Choose k by comparing Recall@k, Precision@k, latency, and answer quality on the same question set.
 
-### Vai trò của similarityThreshold
+### Role of similarityThreshold
 
-Ngưỡng tương đồng giúp loại những kết quả có mức liên quan thấp. Ngưỡng cao làm danh sách sạch hơn trong một số trường hợp nhưng có thể loại bỏ bằng chứng cần thiết khi câu hỏi dùng cách diễn đạt khác tài liệu. Ngưỡng thấp giúp tăng độ bao phủ nhưng có thể đưa nhiều nhiễu vào context.
+The similarity threshold helps filter out low-relevance results. A high threshold produces a cleaner list in some cases, but can drop necessary evidence when a question uses different phrasing than the document. A low threshold increases coverage, but can introduce noise into the context.
 
-Không nên diễn giải similarity score như xác suất câu trả lời đúng. Nó là điểm phục vụ xếp hạng hoặc lọc kết quả theo cách vector store định nghĩa. Khi đổi model hoặc vector store, cần đánh giá lại threshold.
+Do not interpret similarity score as the probability of a correct answer. It is a score for ranking or filtering results as defined by the vector store. When changing models or vector stores, re-evaluate the threshold.
 
-## Truy xuất trực tiếp bằng retrieve(Query)
+## Direct Retrieval with retrieve(Query)
 
-Trước khi tích hợp vào ChatClient, có thể gọi retriever độc lập để kiểm tra nó có tìm đúng Document hay không. Phương thức retrieve nhận một Query và trả về danh sách Document.
+Before integrating into ChatClient, you can invoke the retriever standalone to verify whether it finds the right Documents. The retrieve method takes a Query and returns a list of Documents.
 
 ~~~java
 import org.springframework.ai.rag.Query;
@@ -124,39 +124,39 @@ VectorStoreDocumentRetriever retriever =
         .build();
 
 List<Document> documents =
-    retriever.retrieve(new Query("Quy trình phê duyệt hoàn tiền là gì?"));
+    retriever.retrieve(new Query("What is the refund approval process?"));
 ~~~
 
-Đây là cách kiểm tra retrieval tách khỏi bước sinh câu trả lời. Có thể kiểm tra số lượng kết quả và metadata đã được giảm nhạy cảm để xác nhận truy vấn hoạt động. Không nên ghi toàn bộ nội dung tài liệu nội bộ hoặc dữ liệu nhạy cảm vào log production.
+This is a way to test retrieval separately from answer generation. You can inspect the result count and redacted metadata to confirm the query works. Avoid logging full internal document contents or sensitive data in production logs.
 
-### Kiểm tra Document trả về
+### Inspecting Returned Documents
 
-Mỗi Document thường chứa text và metadata. Metadata có thể dùng để định vị nguồn, xác định phiên bản hoặc tạo dẫn nguồn.
+Each Document typically contains text and metadata. Metadata can be used to locate the source, identify the version, or build citations.
 
 ~~~java
 for (Document document : documents) {
     String content = document.getText();
     Map<String, Object> metadata = document.getMetadata();
 
-    // Kiểm tra content và metadata trong môi trường phát triển.
+    // Inspect content and metadata in the development environment.
 }
 ~~~
 
-Khi kiểm tra, cần đặt câu hỏi:
+When inspecting, ask:
 
-- Document có chứa đúng điều khoản hoặc đoạn bằng chứng mong đợi không?
-- Chunk có đủ tiêu đề, điều kiện và ngoại lệ để hiểu độc lập không?
-- Metadata nguồn, mục, trang và phiên bản có còn nguyên không?
-- Có kết quả trùng lặp hoặc thuộc phiên bản không còn hiệu lực không?
-- Các Document trả về có nằm trong phạm vi người dùng được phép truy cập không?
+- Does the Document contain the expected clause or evidence passage?
+- Does the chunk include enough headings, conditions, and exceptions to be understood standalone?
+- Are source, section, page, and version metadata intact?
+- Are there duplicate results or results from an inactive version?
+- Do the returned Documents fall within the scope the user is permitted to access?
 
-Nếu retrieval chưa đúng, cần điều tra dữ liệu, chunking, embedding, filter và threshold trước khi đánh giá câu trả lời của Chat Model.
+If retrieval is inaccurate, investigate the data, chunking, embeddings, filters, and threshold before evaluating the Chat Model's answers.
 
-## Lọc kết quả bằng filterExpression
+## Filtering Results with filterExpression
 
-Vector similarity tìm nội dung gần về mặt ngữ nghĩa, nhưng nhiều ứng dụng cần giới hạn tập dữ liệu theo loại tài liệu, trạng thái, tenant hoặc nhóm quyền. VectorStoreDocumentRetriever hỗ trợ FilterExpression để lọc theo metadata.
+Vector similarity finds semantically close content, but many applications need to restrict the dataset by document type, status, tenant, or permission group. VectorStoreDocumentRetriever supports FilterExpression for metadata filtering.
 
-Có thể tạo biểu thức bằng FilterExpressionBuilder:
+You can build an expression using FilterExpressionBuilder:
 
 ~~~java
 import org.springframework.ai.vectorstore.filter.FilterExpressionBuilder;
@@ -174,11 +174,11 @@ VectorStoreDocumentRetriever retriever =
         .build();
 ~~~
 
-Biểu thức trên chỉ tìm tài liệu có metadata status bằng ACTIVE. Tên trường và kiểu dữ liệu phải khớp với metadata thực tế và khả năng filter của vector store.
+The expression above only searches documents whose metadata status equals ACTIVE. Field names and data types must match the actual metadata and the vector store's filtering capabilities.
 
-### Bộ lọc tĩnh và bộ lọc động
+### Static Filters and Dynamic Filters
 
-Bộ lọc tĩnh phù hợp khi một retriever luôn truy vấn cùng một phạm vi dữ liệu, ví dụ chỉ tài liệu đã được phê duyệt. Khi điều kiện phụ thuộc người dùng hoặc tenant hiện tại, có thể cung cấp Supplier để tạo filter khi truy xuất:
+A static filter works well when a retriever always queries the same data scope, such as approved documents only. When conditions depend on the current user or tenant, you can provide a Supplier to build the filter at retrieval time:
 
 ~~~java
 VectorStoreDocumentRetriever retriever =
@@ -193,15 +193,15 @@ VectorStoreDocumentRetriever retriever =
         .build();
 ~~~
 
-TenantContextHolder trong ví dụ là thành phần giả định của ứng dụng, chịu trách nhiệm lấy tenant từ security context đã xác thực. Đây không phải API mặc định của Spring AI.
+TenantContextHolder in the example is a hypothetical application component responsible for retrieving the tenant from the authenticated security context. It is not a default Spring AI API.
 
-Một lựa chọn khác là truyền filter theo từng truy vấn thông qua context của Query bằng khóa VectorStoreDocumentRetriever.FILTER_EXPRESSION. Khi filter theo request và filter mặc định cùng tồn tại, filter theo request có độ ưu tiên cao hơn theo hợp đồng của retriever. Cần kiểm tra điều này khi thiết kế để người gọi không thể thay thế bộ lọc bảo mật bằng giá trị tùy ý.
+Another option is passing a per-query filter via the Query context using the key VectorStoreDocumentRetriever.FILTER_EXPRESSION. When both a per-request filter and a default filter exist, the per-request filter takes precedence per the retriever's contract. Keep this in mind during design so callers cannot replace security filters with arbitrary values.
 
-Ví dụ filter theo truy vấn:
+Per-query filter example:
 
 ~~~java
 Query query = Query.builder()
-    .text("Tài liệu hướng dẫn Spring")
+    .text("Spring documentation guide")
     .context(Map.of(
         VectorStoreDocumentRetriever.FILTER_EXPRESSION,
         "type == 'Spring'"
@@ -211,17 +211,17 @@ Query query = Query.builder()
 List<Document> documents = retriever.retrieve(query);
 ~~~
 
-Chỉ cho phép các điều kiện do ứng dụng kiểm soát. Không lấy nguyên văn tên trường hoặc biểu thức filter từ người dùng rồi chuyển vào retriever.
+Only allow application-controlled conditions. Never take raw field names or filter expressions from user input and pass them into the retriever.
 
-### Filter là một phần của kiểm soát truy cập
+### Filters as Part of Access Control
 
-Với dữ liệu nhiều tenant, tenantId và accessGroup phải lấy từ danh tính đã xác thực ở server. Không tin tenant được gửi trong body hoặc câu hỏi. Nếu filter không được adapter hỗ trợ hoặc bị bỏ qua, ứng dụng cần phát hiện và dừng truy xuất thay vì tiếp tục với phạm vi rộng hơn.
+For multi-tenant data, tenantId and accessGroup must come from the server-side authenticated identity. Never trust a tenant sent in the request body or question. If a filter is unsupported by the adapter or ignored, the application must detect it and abort retrieval rather than proceeding with a broader scope.
 
-Quyền truy cập phải được áp dụng trước khi Document được đưa vào prompt. Việc yêu cầu Chat Model bỏ qua dữ liệu không thuộc quyền không thay thế kiểm soát ở tầng retrieval.
+Access permissions must be enforced before Documents are placed into the prompt. Asking the Chat Model to ignore unauthorized data does not substitute for retrieval-layer access control.
 
-## Kết nối retriever với RetrievalAugmentationAdvisor
+## Connecting the Retriever to RetrievalAugmentationAdvisor
 
-VectorStoreDocumentRetriever chỉ trả về Document. Để dùng các Document đó trong luồng ChatClient, có thể cấu hình RetrievalAugmentationAdvisor và cung cấp retriever cho advisor.
+VectorStoreDocumentRetriever only returns Documents. To use those Documents in a ChatClient flow, configure RetrievalAugmentationAdvisor and supply the retriever to the advisor.
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -240,26 +240,26 @@ var ragAdvisor = RetrievalAugmentationAdvisor.builder()
 
 String answer = chatClient.prompt()
     .advisors(ragAdvisor)
-    .user("Quy trình phê duyệt hoàn tiền là gì?")
+    .user("What is the refund approval process?")
     .call()
     .content();
 ~~~
 
-Trong ví dụ, chatClient là ChatClient đã được tạo từ ChatModel. Khi lời gọi diễn ra:
+In the example, chatClient is a ChatClient created from a ChatModel. When the call executes:
 
-1. ChatClient nhận câu hỏi.
-2. RetrievalAugmentationAdvisor chuyển truy vấn đến DocumentRetriever.
-3. VectorStoreDocumentRetriever tìm các Document phù hợp.
-4. Advisor tăng cường prompt bằng nội dung được truy xuất.
-5. Chat Model tạo câu trả lời và ChatClient trả nội dung phản hồi.
+1. ChatClient receives the question.
+2. RetrievalAugmentationAdvisor passes the query to DocumentRetriever.
+3. VectorStoreDocumentRetriever finds matching Documents.
+4. The advisor augments the prompt with the retrieved content.
+5. The Chat Model generates the answer and ChatClient returns the response content.
 
-Đây là pipeline tối thiểu theo kiến trúc RAG mô-đun. Có thể đăng ký advisor mặc định trên ChatClient nếu mọi lời gọi qua client đó đều cần retrieval; nếu chỉ một số thao tác cần RAG, gắn advisor ở từng lời gọi như ví dụ sẽ giúp phạm vi áp dụng rõ ràng hơn.
+This is the minimal pipeline in the modular RAG architecture. You can register the advisor as a default on ChatClient if every call through that client needs retrieval; if only certain operations need RAG, attaching the advisor per call as shown makes the scope clearer.
 
-## Xử lý context rỗng
+## Handling Empty Context
 
-Một truy vấn có thể không tìm thấy Document do kho dữ liệu chưa có thông tin, câu hỏi mơ hồ, filter quá chặt hoặc threshold quá cao. RetrievalAugmentationAdvisor mặc định không cho phép context truy xuất rỗng; trong trường hợp không có context, nó hướng dẫn mô hình không trả lời câu hỏi.
+A query may find no Documents because the data store lacks the information, the question is ambiguous, the filter is too strict, or the threshold is too high. By default, RetrievalAugmentationAdvisor does not allow an empty retrieval context; when no context is found, it instructs the model not to answer the question.
 
-Đây là hành vi hữu ích cho RAG dựa trên bằng chứng vì nó giảm nguy cơ mô hình tự suy đoán khi không có tài liệu. Nếu muốn cho phép context rỗng, có thể cấu hình ContextualQueryAugmenter:
+This is helpful behavior for evidence-based RAG because it reduces the risk of the model guessing when no documents exist. To allow empty context, configure ContextualQueryAugmenter:
 
 ~~~java
 var ragAdvisor = RetrievalAugmentationAdvisor.builder()
@@ -272,13 +272,13 @@ var ragAdvisor = RetrievalAugmentationAdvisor.builder()
     .build();
 ~~~
 
-Chỉ bật allowEmptyContext(true) khi ứng dụng có chủ đích cho phép Chat Model trả lời dựa trên kiến thức nền hoặc một nguồn khác. Nếu mục tiêu là hỏi đáp trên tài liệu có kiểm soát, nên giữ hành vi không trả lời khi thiếu bằng chứng hoặc bổ sung một nhánh xử lý rỗng rõ ràng ở tầng ứng dụng.
+Only enable allowEmptyContext(true) when the application intentionally allows the Chat Model to answer from background knowledge or another source. If the goal is Q&A over controlled documents, keep the abstention behavior when evidence is missing or add an explicit empty-result handling branch at the application layer.
 
-Không nên coi việc cho phép context rỗng là một cách sửa lỗi retrieval. Hãy kiểm tra nguyên nhân không có kết quả trước: dữ liệu đã được nạp chưa, embedding có tương thích không, filter có quá chặt không và threshold có phù hợp không.
+Never treat allowing empty context as a fix for retrieval failures. First investigate why no results were returned: has the data been ingested, are embeddings compatible, is the filter too restrictive, and is the threshold appropriate?
 
-## Ví dụ cấu hình thành bean trong Spring Boot
+## Bean Configuration Example in Spring Boot
 
-Với một ứng dụng có VectorStore và ChatModel được cấu hình qua starter hoặc bean riêng, có thể khai báo retriever và advisor trong configuration:
+For an application with VectorStore and ChatModel configured via starters or separate beans, you can declare the retriever and advisor in a configuration class:
 
 ~~~java
 @Configuration
@@ -316,74 +316,74 @@ class RagConfiguration {
 }
 ~~~
 
-Ví dụ này minh họa cách chia bean theo trách nhiệm. Trong dự án thực tế, cần bảo đảm chỉ có một cấu hình bean phù hợp với mỗi VectorStore hoặc dùng qualifier nếu ứng dụng kết nối nhiều kho vector. Các tham số topK và threshold nên được đưa vào cấu hình ứng dụng nếu cần thay đổi theo môi trường, nhưng phải được kiểm thử trước khi áp dụng.
+This example illustrates splitting beans by responsibility. In a real project, ensure there is only one matching bean configuration per VectorStore or use qualifiers if the application connects to multiple vector stores. Parameters like topK and threshold should be externalized into application configuration if they vary by environment, but must be tested before rollout.
 
-## Quan sát và đánh giá retriever
+## Observing and Evaluating the Retriever
 
-Không nên chỉ kiểm tra rằng retriever trả về một danh sách khác rỗng. Cần xác nhận nội dung có liên quan và đủ bằng chứng.
+Do not merely verify that the retriever returns a non-empty list. Confirm that the content is relevant and provides sufficient evidence.
 
-### Bộ câu hỏi kiểm thử
+### Evaluation Question Set
 
-Chuẩn bị câu hỏi có Document mong đợi, bao gồm:
+Prepare questions with expected Documents, including:
 
-- Câu hỏi dùng từ ngữ gần với tài liệu.
-- Câu hỏi dùng từ đồng nghĩa hoặc cách diễn đạt tự nhiên.
-- Câu hỏi cần kết hợp nhiều chunk.
-- Câu hỏi về mã định danh hoặc tên chính xác.
-- Câu hỏi không có đáp án trong kho dữ liệu.
-- Câu hỏi thuộc tenant hoặc nhóm không được phép truy cập.
+- Questions using phrasing close to the documents.
+- Questions using synonyms or natural phrasing.
+- Questions requiring synthesis across multiple chunks.
+- Questions about exact identifiers or names.
+- Questions with no answer in the data repository.
+- Questions belonging to a tenant or group without access permission.
 
-### Chỉ số và tín hiệu vận hành
+### Operational Metrics and Signals
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Recall@k | Tỷ lệ bằng chứng cần thiết xuất hiện trong k kết quả đầu |
-| Precision@k | Tỷ lệ kết quả đầu thực sự liên quan |
-| MRR | Vị trí của kết quả liên quan đầu tiên |
-| Empty-result rate | Tỷ lệ truy vấn không trả về Document |
-| Latency | Thời gian truy xuất |
-| Context token count | Số token của Document được đưa vào prompt |
-| Filter rejection | Số truy vấn bị giới hạn bởi điều kiện lọc, nếu adapter cung cấp được tín hiệu này |
+| Recall@k | Proportion of required evidence appearing in the top k results |
+| Precision@k | Proportion of top results that are actually relevant |
+| MRR | Position of the first relevant result |
+| Empty-result rate | Proportion of queries returning no Documents |
+| Latency | Retrieval duration |
+| Context token count | Number of tokens from Documents injected into the prompt |
+| Filter rejection | Number of queries restricted by filter conditions, if the adapter exposes this signal |
 
-Khi thay đổi topK, threshold, embedding model hoặc metadata filter, hãy chạy lại cùng bộ câu hỏi để so sánh. Nếu retriever tìm đúng tài liệu nhưng câu trả lời sai, cần kiểm tra bước prompt augmentation và Chat Model. Nếu retriever đã trả sai Document, cần xem lại ingestion, chunking, embedding và filter.
+Whenever changing topK, threshold, embedding model, or metadata filters, re-run the same question set to compare. If the retriever finds the right documents but the answer is wrong, inspect prompt augmentation and the Chat Model. If the retriever returns the wrong Documents, review ingestion, chunking, embeddings, and filters.
 
-Không ghi toàn bộ nội dung tài liệu nhạy cảm hoặc query cá nhân vào log mặc định. Có thể ghi trace ID, thời gian, số lượng Document, index version và metadata đã giảm nhạy cảm để điều tra mà vẫn bảo vệ dữ liệu.
+Do not log full sensitive document contents or personal queries by default. You can log trace IDs, timestamps, Document counts, index versions, and redacted metadata to investigate while protecting data.
 
-## Những lỗi thường gặp
+## Common Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Remedy |
 | --- | --- | --- |
-| VectorStore chưa có dữ liệu | Retriever trả danh sách rỗng | Hoàn tất ingestion và xác minh số Document đã nạp |
-| Embedding truy vấn không tương thích index | Thứ hạng retrieval sai | Dùng đúng model và cấu hình embedding của index |
-| topK quá thấp | Bỏ sót bằng chứng cần kết hợp | Đánh giá Recall@k và tăng k có kiểm soát |
-| Threshold quá cao | Không tìm thấy Document phù hợp | Hiệu chỉnh bằng bộ câu hỏi thực tế |
-| Filter sai tên metadata | Truy vấn lỗi hoặc lọc không như mong đợi | Kiểm tra metadata schema và adapter |
-| Filter tenant lấy từ đầu vào người dùng | Có nguy cơ lộ dữ liệu chéo tenant | Lấy tenant từ security context đã xác thực |
-| Context rỗng nhưng vẫn cho mô hình tự trả lời | Câu trả lời thiếu căn cứ | Giữ hành vi từ chối hoặc xử lý rỗng có chủ đích |
-| Chỉ kiểm tra câu trả lời cuối | Không biết lỗi ở retrieval hay generation | Đánh giá Document trả về trước khi kiểm tra answer |
-| Đưa mọi metadata vào prompt | Tăng token và có thể lộ thông tin nội bộ | Chọn trường metadata cần cho hiểu nguồn và dẫn chứng |
+| Unpopulated VectorStore | Retriever returns an empty list | Complete ingestion and verify ingested Document count |
+| Query embedding incompatible with index | Wrong retrieval ranking | Use the exact model and embedding configuration of the index |
+| topK too low | Missing evidence needed for synthesis | Measure Recall@k and increase k in a controlled manner |
+| Threshold too high | Fails to find relevant Documents | Calibrate using a realistic question set |
+| Wrong metadata field name in filter | Query errors or unexpected filtering | Check metadata schema and adapter |
+| Tenant filter taken from user input | Risk of cross-tenant data leakage | Derive tenant from authenticated security context |
+| Empty context still lets model answer freely | Ungrounded answers | Keep refusal behavior or handle empty results intentionally |
+| Only inspecting the final answer | Cannot tell if failure is in retrieval or generation | Evaluate returned Documents before checking the answer |
+| Putting all metadata into the prompt | Increases tokens and may expose internal info | Select only metadata fields needed for source understanding and citations |
 
-## Checklist triển khai
+## Implementation Checklist
 
-- [ ] Đã thêm module RAG tương thích với phiên bản Spring AI đang dùng.
-- [ ] VectorStore đã được nạp Document và metadata hợp lệ.
-- [ ] Embedding model truy vấn tương thích với index.
-- [ ] VectorStoreDocumentRetriever được cấu hình với VectorStore đúng.
-- [ ] topK và similarity threshold đã được đánh giá trên bộ câu hỏi mẫu.
-- [ ] Filter expression dùng đúng metadata schema và adapter hỗ trợ.
-- [ ] Tenant và quyền truy cập lấy từ danh tính đã xác thực.
-- [ ] Đã kiểm tra retrieval độc lập bằng retrieve(Query).
-- [ ] RetrievalAugmentationAdvisor được nối với ChatClient khi cần sinh câu trả lời.
-- [ ] Đã xác định hành vi khi context rỗng.
-- [ ] Có cách bảo toàn nguồn và metadata cho dẫn chứng.
-- [ ] Có theo dõi chất lượng retrieval, độ trễ và token context.
+- [ ] Added the RAG module compatible with the Spring AI version in use.
+- [ ] Populated VectorStore with valid Documents and metadata.
+- [ ] Query embedding model is compatible with the index.
+- [ ] VectorStoreDocumentRetriever is configured with the right VectorStore.
+- [ ] topK and similarity threshold have been evaluated on a sample question set.
+- [ ] Filter expression uses valid metadata schema and is supported by the adapter.
+- [ ] Tenant and access permissions are obtained from authenticated identity.
+- [ ] Tested retrieval independently using retrieve(Query).
+- [ ] RetrievalAugmentationAdvisor is wired to ChatClient when answer generation is needed.
+- [ ] Empty context behavior is explicitly defined.
+- [ ] Provenance and metadata are preserved for citations.
+- [ ] Retrieval quality, latency, and context tokens are monitored.
 
-## Ghi nhớ
+## Takeaways
 
-VectorStoreDocumentRetriever là thành phần retrieval trong kiến trúc RAG mô-đun của Spring AI. Nó nhận Query, tìm các Document tương đồng trong VectorStore và hỗ trợ topK, similarityThreshold cùng filterExpression. Có thể gọi retrieve(Query) độc lập để kiểm tra chất lượng truy xuất trước khi tích hợp vào luồng sinh câu trả lời.
+VectorStoreDocumentRetriever is the retrieval component in Spring AI's modular RAG architecture. It accepts a Query, searches for similar Documents in a VectorStore, and supports topK, similarityThreshold, and filterExpression. You can call retrieve(Query) independently to verify retrieval quality before integrating it into the answer generation flow.
 
-Để tạo pipeline RAG tối thiểu, truyền retriever vào RetrievalAugmentationAdvisor, sau đó gắn advisor vào lời gọi hoặc ChatClient. Advisor bổ sung các Document truy xuất vào context để Chat Model trả lời. Cần kiểm soát metadata filter theo quyền đã xác thực, hiểu hành vi mặc định khi context rỗng và đánh giá riêng retrieval trước khi kết luận chất lượng toàn hệ thống.
+To build a minimal RAG pipeline, pass the retriever into RetrievalAugmentationAdvisor, then attach the advisor to a call or ChatClient. The advisor appends retrieved Documents into the context for the Chat Model to answer. Enforce metadata filters based on authenticated permissions, understand the default behavior for empty context, and evaluate retrieval separately before judging overall system quality.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI Reference: Retrieval Augmented Generation](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html)

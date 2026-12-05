@@ -1,38 +1,38 @@
-# Chọn pool size theo IO trong Spring Batch
+# Choosing Pool Size Based on I/O in Spring Batch
 
-Trong các job xử lý dữ liệu lớn, tăng số thread từ 4 lên 32 có thể cải thiện throughput nếu worker đang **đợi I/O**, nhưng cũng có thể làm throughput giảm khi database hết connection, khóa ghi tranh chấp hoặc dịch vụ bên ngoài giới hạn request. Vì vậy, **pool size** không có một con số tối ưu áp dụng cho mọi Spring Batch job; nó phụ thuộc vào tỷ lệ **thời gian dùng CPU / thời gian chờ I/O**, giới hạn của các tài nguyên dùng chung và cách job phân phối công việc.
+In large-scale data processing jobs, increasing threads from 4 to 32 can improve throughput if workers are **waiting on I/O**, yet it can also lower throughput when the database runs out of connections, write locks contend, or an external service rate-limits requests. Therefore, **pool size** has no single optimal number for every Spring Batch job; it depends on the ratio of **CPU time to I/O wait time**, limits of shared resources, and how the job distributes work.
 
-Bài học thuộc chương **Tối ưu cấu hình** của module **SPRING_BATCH_SCALING_OPERATIONS**. Mục tiêu của module là mở rộng Spring Batch bằng multi-threaded step, parallel steps, partitioning và xử lý phân tán dựa trên tài nguyên thực tế, đồng thời bảo đảm thread safety, retry/restart và vận hành ổn định. Nội dung ở đây tập trung vào cách **chọn pool size theo IO** bằng số đo, công thức gần đúng, cấu hình Spring Batch và phép thử tải có kiểm soát.
+This lesson belongs to the **Configuration Tuning** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module. The goal of the module is to scale Spring Batch using multi-threaded steps, parallel steps, partitioning, and distributed processing grounded in real resources, while preserving thread safety, retry/restart behavior, and operational stability. The content here focuses on **choosing pool size for I/O** using measurements, approximation formulas, Spring Batch configuration, and controlled load testing.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt thread pool của Spring Batch với JDBC connection pool, HTTP connection pool và số worker phân tán.
-2. Ước lượng mức song song hữu ích từ thời gian CPU và I/O wait; biết khi nào áp dụng Little's law.
-3. Tính ngân sách connection để tránh tăng concurrency vượt giới hạn database hoặc API bên ngoài.
-4. Cấu hình `TaskExecutor` và HikariCP theo nhu cầu của multi-threaded step hoặc partitioned step.
-5. Thực hiện benchmark tăng tải từng bước, phát hiện điểm bão hòa và chọn một cấu hình có khoảng dự phòng.
-6. Nhận diện rủi ro mất restartability, chia sẻ state giữa thread và tăng pool khiến lỗi timeout, deadlock hoặc retry lan rộng.
+1. Distinguish Spring Batch's thread pool from the JDBC connection pool, HTTP connection pool, and distributed worker count.
+2. Estimate useful concurrency from CPU time and I/O wait time; know when to apply Little's law.
+3. Calculate a connection budget to avoid raising concurrency beyond database or external API limits.
+4. Configure `TaskExecutor` and HikariCP for the needs of a multi-threaded step or partitioned step.
+5. Run incremental load benchmarks, identify saturation points, and select a configuration with headroom.
+6. Recognize risks of losing restartability, sharing state across threads, and raising pool size in ways that amplify timeouts, deadlocks, or cascading retries.
 
-## 2. Trước tiên phải biết đang chọn pool nào
+## 2. First, know which pool you are tuning
 
-Một Spring Batch job thường có **nhiều lớp giới hạn concurrency**:
+A Spring Batch job typically has **multiple layers of concurrency limits**:
 
-| Lớp | Ví dụ | Quy định điều gì? | Cạm bẫy |
+| Layer | Example | What does it govern? | Pitfall |
 | --- | --- | --- | --- |
-| **Worker thread pool** | `ThreadPoolTaskExecutor` | Số tác vụ/chunk/partition có thể được thực thi đồng thời trong cùng JVM | Thêm thread khi writer đang nghẽn DB chỉ làm thêm tác vụ chờ |
-| **JDBC connection pool** | HikariCP `maximumPoolSize` | Số kết nối DB đồng thời tối đa mà **một pool** cấp ra | Không tính tổng số pool từ nhiều process/pod và các ứng dụng khác |
-| **HTTP client connection pool** | Connection manager của HTTP client | Số connection tới API/host có thể sử dụng đồng thời | Nhiều thread nhưng HTTP max connections thấp tạo hàng đợi ẩn |
-| **Remote worker concurrency** | Số worker JVM/pod × consumer/threads mỗi worker | Tổng tác vụ phân tán có thể chạy | Nhân số pod làm tổng áp lực DB và API tăng |
-| **Broker prefetch / in-flight** | Kafka partitions, RabbitMQ prefetch | Số message có thể được phân phối và chưa hoàn tất | Backlog dịch chuyển từ queue sang bộ nhớ worker |
-| **Giới hạn phía đích** | DB max connections, API rate limit, IOPS | Năng lực chịu tải thực của hệ thống được gọi | Pool ứng dụng không thể mở rộng tài nguyên phía đích |
+| **Worker thread pool** | `ThreadPoolTaskExecutor` | Number of tasks/chunks/partitions that can execute concurrently in the same JVM | Adding threads when the writer is DB-bound only creates more waiting tasks |
+| **JDBC connection pool** | HikariCP `maximumPoolSize` | Maximum concurrent DB connections granted by **one pool** | Failing to sum pools across multiple processes/pods and other applications |
+| **HTTP client connection pool** | HTTP client connection manager | Number of concurrent connections to an API/host | Many threads with low HTTP max connections creates a hidden queue |
+| **Remote worker concurrency** | Worker JVMs/pods × consumers/threads per worker | Total distributed tasks that can run | Scaling pod count multiplies total pressure on DB and APIs |
+| **Broker prefetch / in-flight** | Kafka partitions, RabbitMQ prefetch | Number of messages delivered and not yet completed | Backlog shifts from the broker queue into worker memory |
+| **Target-side limits** | DB max connections, API rate limits, IOPS | Actual capacity of the called system | Application pools cannot expand target-side resources |
 
-Trong **multi-threaded step**, `TaskExecutor` điều khiển số chunk task có thể hoạt động song song (tùy cơ chế thực thi và phiên bản framework). Với **partitioning**, pool của `PartitionHandler` điều khiển số partition chạy cùng lúc. Đây là những đơn vị tải khác nhau: một partition còn có thể xử lý nhiều chunk tuần tự, và một job có thể có nhiều step dùng chung pool.
+In a **multi-threaded step**, `TaskExecutor` controls how many chunk tasks can execute in parallel (depending on execution mechanism and framework version). With **partitioning**, `PartitionHandler`'s pool controls how many partitions run simultaneously. These are different units of load: a single partition may still process multiple chunks sequentially, and a job may have multiple steps sharing a pool.
 
-**Một phép gán “thread pool size = DB pool size” không tự động đúng.** Có luồng giữ connection suốt transaction; có luồng chờ HTTP mà không giữ JDBC connection; có luồng cần hai connection cùng lúc. Phải đo **thời gian connection bị chiếm**, số tác vụ DB đồng thời và các phần khác cùng sử dụng pool.
+**Assigning "thread pool size = DB pool size" is not automatically right.** Some flows hold a connection throughout the transaction; others wait on HTTP without holding a JDBC connection; others require two connections simultaneously. You must measure **connection hold time**, concurrent DB tasks, and other components sharing the pool.
 
-### 2.1. Sơ đồ đường đi tài nguyên
+### 2.1. Resource path diagram
 
 ~~~mermaid
 flowchart LR
@@ -43,139 +43,139 @@ flowchart LR
     P --> D[("Database<br/>CPU / IOPS / locks")]
     H --> A["Remote API<br/>rate limit"]
     J --> JR[("JobRepository")]
-    JR -.->|có thể dùng cùng datasource| P
+    JR -.->|may share datasource| P
 ~~~
 
-Nếu reader đọc 10.000 bản ghi nhưng writer gửi 10.000 HTTP requests, nút thắt có thể nằm ở mạng/API. Nếu writer thực hiện hàng loạt `INSERT` vào một bảng có khóa nóng, nút thắt thường nằm ở database. Hai job cùng “I/O-bound” có thể cần pool size rất khác nhau.
+If the reader reads 10,000 records while the writer sends 10,000 HTTP requests, the bottleneck may lie in the network/API. If the writer executes bulk `INSERT`s into a table with hot locks, the bottleneck usually lies in the database. Two jobs that are both "I/O-bound" can require vastly different pool sizes.
 
-## 3. CPU-bound và I/O-bound là phổ liên tục
+## 3. CPU-bound and I/O-bound form a continuum
 
-Một task xử lý chunk có thể dành thời gian theo chu trình:
+A chunk-processing task may spend time across a cycle like:
 
 ~~~text
-Đọc dữ liệu từ DB -> biến đổi JSON -> gọi API -> ghi DB -> commit
-        chờ I/O           CPU          chờ I/O    I/O/lock
+Read data from DB -> transform JSON -> call API -> write DB -> commit
+     I/O wait            CPU           I/O wait     I/O/lock
 ~~~
 
-Đặt:
+Let:
 
-- `C` = thời gian một task thực sự dùng CPU (CPU service time).
-- `W` = thời gian task bị chặn/chờ I/O khi **không dùng CPU**.
-- `Ncpu` = số CPU core hữu ích sẵn cho workload (xem CPU quota và các process khác).
-- `Nthread` = số thread worker chạy đồng thời.
+- `C` = time a task actually spends on CPU (CPU service time).
+- `W` = time a task is blocked/waiting on I/O while **not using CPU**.
+- `Ncpu` = useful CPU cores available to the workload (accounting for CPU quota and other processes).
+- `Nthread` = concurrent worker threads.
 
-Ước lượng truyền thống cho workload dạng blocking I/O là:
+The traditional estimate for blocking I/O workloads is:
 
 \[
 N_{\text{thread,heuristic}}
 \approx N_{\text{cpu}}\left(1+\frac{W}{C}\right)
 \]
 
-Đây là **điểm bắt đầu để thử nghiệm**, không phải giới hạn cứng hay công thức tính được một cấu hình tối ưu. Nó giả định các task tương đối độc lập, thời gian CPU/I/O được đo đúng, các tài nguyên ngoài CPU chưa bão hòa và việc tăng thread có thể chồng lấp thời gian chờ.
+This is a **starting point for experimentation**, not a hard cap or a formula that computes an optimal configuration. It assumes tasks are relatively independent, CPU/I/O times are measured accurately, non-CPU resources are not saturated, and adding threads can overlap wait times.
 
-Ví dụ một task sử dụng trung bình **20 ms CPU** và **80 ms blocked I/O**, ứng dụng có ngân sách khoảng **4 CPU core**:
+For example, a task uses an average of **20 ms CPU** and **80 ms blocked I/O**, and the application has a budget of roughly **4 CPU cores**:
 
 \[
-4\times (1+80/20)=20\text{ threads (gợi ý ban đầu)}
+4\times (1+80/20)=20\text{ threads (initial suggestion)}
 \]
 
-Nếu 20 thread đều tranh một DB chỉ cho phép tối đa 8 transaction hữu ích chạy cùng lúc thì 20 chưa chắc tốt hơn 8–12. Công thức CPU/I/O **không biết** về DB connection, lock contention, HTTP quota, bộ nhớ hay queue.
+If all 20 threads contend on a DB that allows at most 8 useful concurrent transactions, then 20 may not outperform 8–12. The CPU/I/O formula **knows nothing** about DB connections, lock contention, HTTP quotas, memory, or queues.
 
-### 3.1. Ba kiểu workload để so sánh
+### 3.1. Comparing three workload patterns
 
-| Workload | Phần lớn thời gian | Hướng thử nghiệm pool |
+| Workload | Majority of time | Pool testing direction |
 | --- | --- | --- |
-| Transform ảnh / mã hóa / tính toán nặng | CPU | Bắt đầu gần số CPU core hữu ích; thêm thread thường không giúp |
-| Đọc từ S3 rồi gọi HTTP API chậm | Chờ mạng | Thử concurrency lớn hơn core, nhưng theo dõi HTTP pool, timeout và rate limit |
-| JDBC đọc/ghi hàng loạt | DB I/O, lock hoặc log flush | Thử tăng thận trọng trong giới hạn connection/transaction hữu ích; đo DB wait và TPS |
+| Image transform / encryption / heavy compute | CPU | Start near useful CPU cores; extra threads rarely help |
+| Read from S3 then call slow HTTP API | Network wait | Try concurrency above core count, while monitoring HTTP pool, timeouts, and rate limits |
+| Bulk JDBC reads/writes | DB I/O, locks, or log flush | Scale cautiously within useful connection/transaction limits; measure DB wait and TPS |
 
-Khi dùng **virtual threads** trên phiên bản Java/Spring phù hợp, chi phí tạo thread chờ I/O có thể thấp hơn platform threads, nhưng **database connection, network connection, quota, khóa DB và throughput đích không biến mất**. Vẫn cần giới hạn concurrency theo năng lực hệ thống.
+When using **virtual threads** on compatible Java/Spring versions, the overhead of threads waiting on I/O can be lower than platform threads, but **database connections, network connections, quotas, DB locks, and target throughput do not vanish**. You still must bound concurrency to system capacity.
 
-## 4. Dùng Little's law để kiểm tra nhu cầu in-flight
+## 4. Using Little's law to check in-flight demand
 
-Với một hệ thống ổn định trong một khoảng đo, định luật Little:
+For a stable system over a measurement window, Little's law states:
 
 \[
 L = \lambda \times W_{\mathrm{system}}
 \]
 
-Trong đó:
+Where:
 
-- `L` = **số yêu cầu trung bình đang ở trong hệ thống** (in-flight + đang đợi, tùy ranh giới được chọn).
-- `\lambda` = throughput trung bình, đơn vị yêu cầu/giây.
-- `Wsystem` = **thời gian trung bình** một yêu cầu ở trong ranh giới đó, đơn vị giây.
+- `L` = **average number of requests inside the system** (in-flight + waiting, depending on the chosen boundary).
+- `\lambda` = average throughput, in requests/second.
+- `Wsystem` = **average time** a request spends inside that boundary, in seconds.
 
-Ví dụ mục tiêu 200 HTTP requests/giây, thời gian trung bình từ lúc bắt đầu gửi tới khi nhận kết quả là 120 ms:
+For example, with a target of 200 HTTP requests/second and an average round-trip time of 120 ms from send to response:
 
 \[
 L \approx 200\times0.12 = 24
 \]
 
-Nghĩa là cần khoảng **24 HTTP requests đang hoạt động trung bình** để đạt throughput ấy nếu latency trung bình vẫn 120 ms. Điều này có thể giúp kiểm tra HTTP connection concurrency, rate limit và hệ thống đích; **không suy ra trực tiếp** rằng phải đặt JDBC pool là 24 nếu mỗi HTTP request không dùng JDBC.
+This means roughly **24 active HTTP requests on average** are needed to sustain that throughput if average latency remains 120 ms. This helps check HTTP connection concurrency, rate limits, and downstream capacity; **do not directly infer** that the JDBC pool must be 24 if each HTTP request does not use JDBC.
 
-Không lấy p95 latency đưa vào Little's law rồi gọi kết quả là **số in-flight trung bình**: công thức dùng **trung bình**, còn p95/p99 cần theo dõi thêm để tính headroom, timeout và nguy cơ tăng backlog.
+Do not plug p95 latency into Little's law and call the result the **average in-flight count**: the formula uses the **mean**, whereas p95/p99 should be tracked separately for headroom, timeouts, and backlog risk.
 
-### 4.1. Khi nào công thức không còn dự báo được kết quả?
+### 4.1. When does the formula stop predicting outcomes?
 
-Khi bạn tăng `Nthread` mà các yêu cầu bắt đầu xếp hàng tại DB, `Wsystem` sẽ tăng. Lúc đó `L` có thể tăng nhưng `\lambda` giữ nguyên hoặc giảm. Dấu hiệu này cho thấy tài nguyên đích đã bão hòa và **thêm pool size chỉ chuyển hàng đợi** từ tầng này sang tầng khác.
+When you raise `Nthread` and requests begin queuing at the DB, `Wsystem` increases. Then `L` may grow while `\lambda` stays flat or drops. This signals that the target resource is saturated and **increasing pool size merely shifts the queue** from one layer to another.
 
-Cũng cần phân biệt:
+Also distinguish:
 
-- **Service time**: thời gian tài nguyên thực sự xử lý request.
-- **Queueing time**: thời gian đợi được nhận vào connection pool, broker, DB hoặc API.
-- **End-to-end latency**: service time cộng các khoảng chờ trên toàn đường đi.
+- **Service time**: time the resource spends actually servicing the request.
+- **Queueing time**: time spent waiting for admission to the connection pool, broker, DB, or API.
+- **End-to-end latency**: service time plus waiting intervals along the entire path.
 
-Việc “I/O wait tăng” vì đợi **connection trong HikariCP** không có nghĩa nên tăng thread pool; ngược lại, bạn đang có nhiều thread hơn số connection khả dụng.
+"Increased I/O wait" caused by waiting for a **connection in HikariCP** does not mean you should grow the thread pool; on the contrary, you already have more threads than available connections.
 
-## 5. Ngân sách connection phải tính ở cấp hệ thống
+## 5. Connection budgets must be calculated system-wide
 
-Giả sử PostgreSQL được phép sử dụng tổng cộng 80 connection cho tất cả ứng dụng batch và nghiệp vụ, không tính các connection đặc biệt được DB dự trữ. Trong đó:
+Suppose PostgreSQL is permitted a total of 80 connections across all batch and business applications, excluding special connections reserved by the DB. Within that:
 
-- 24 connection cho hệ thống online.
-- 12 connection cho một dịch vụ khác.
-- 8 connection dự phòng quản trị, metadata hoặc đỉnh tải.
-- Còn khoảng **36 connection** có thể phân bổ cho các instance xử lý batch.
+- 24 connections for the online system.
+- 12 connections for another service.
+- 8 connections reserved for administration, metadata, or load spikes.
+- Roughly **36 connections** remain to allocate across batch processing instances.
 
-Nếu có **3 batch pod**, cấu hình `maximumPoolSize=12` cho mỗi pod sẽ tiêu thụ **tối đa 36 connection** từ riêng ba pool đó. Đây là **trần**, không phải con số luôn được mở tức thì. Nếu cùng pod còn nhiều `DataSource` khác, tổng connection của chúng phải được cộng riêng.
+With **3 batch pods**, setting `maximumPoolSize=12` per pod consumes **up to 36 connections** from those three pools alone. This is a **ceiling**, not a count guaranteed to stay open continuously. If the same pod has additional `DataSource`s, their connection totals must be added separately.
 
 \[
-\underbrace{\sum_i (\text{pod}_i \times \text{poolMax}_i)}_{\text{trần từ ứng dụng}}
-+ \text{nhu cầu connection khác}
-\le \text{connection budget an toàn của DB}
+\underbrace{\sum_i (\text{pod}_i \times \text{poolMax}_i)}_{\text{application ceiling}}
++ \text{other connection needs}
+\le \text{safe DB connection budget}
 \]
 
-Con số 80 chỉ là tình huống minh họa. **Đừng đặt budget đúng bằng `max_connections` của DB**: phải tính các nguồn kết nối không thuộc ứng dụng, kết nối quản trị, cơ chế dự trữ của hệ quản trị và mức tải phù hợp với CPU/IOPS thực tế.
+The number 80 is purely illustrative. **Do not set the budget equal to the DB's `max_connections`**: account for non-application connections, admin connections, DBMS reservations, and load levels appropriate for actual CPU/IOPS.
 
-### 5.1. Headroom trong một JVM
+### 5.1. Headroom within a single JVM
 
-Một batch pod có pool 12 connection nhưng còn dùng pool cho `JobRepository`, job launcher và các tác vụ giám sát. Nếu 12 worker cùng giữ connection chờ một API chậm, manager có thể thiếu connection để ghi metadata. Vì vậy:
+A batch pod has a 12-connection pool but also uses that pool for `JobRepository`, job launchers, and monitoring tasks. If 12 workers simultaneously hold connections while waiting on a slow API, the manager may run out of connections to record metadata. Therefore:
 
-1. Xác định thời điểm worker **borrow** và **release** connection.
-2. Đo `active`/`idle`/`pending` connection khi job chạy tải đại diện.
-3. Dành ngân sách cho manager, transaction nền và hoạt động khác dùng cùng `DataSource`.
-4. Đặt pool worker đủ để đáp ứng throughput mục tiêu nhưng **không làm DB quá tải**; nếu cần tách datasource/pool, hãy đánh giá giao dịch và tính nhất quán metadata.
+1. Identify when workers **borrow** and **release** connections.
+2. Measure `active`/`idle`/`pending` connections under representative load.
+3. Reserve budget for the manager, background transactions, and other activity sharing the `DataSource`.
+4. Size the worker pool enough to meet target throughput while **not overloading the DB**; if separating datasources/pools is necessary, evaluate transaction boundaries and metadata consistency.
 
-**Cảnh báo về transaction:** Nếu một chunk transaction giữ JDBC connection trong lúc chờ API 2 giây, connection bị chiếm vô ích và có thể giữ lock lâu. Cách xử lý tốt hơn có thể là **tách I/O gọi API khỏi transaction DB dài**, hoặc thiết kế outbox/đối soát. Tăng JDBC pool lên 100 không sửa gốc vấn đề này.
+**Transaction warning:** If a chunk transaction holds a JDBC connection while waiting 2 seconds on an API call, the connection sits occupied unnecessarily and may hold locks for a long time. A better fix may be **separating API I/O calls from long DB transactions**, or using an outbox/reconciliation pattern. Increasing the JDBC pool to 100 does not fix the root cause.
 
-### 5.2. Khi connection pool nhỏ hơn thread pool
+### 5.2. When the connection pool is smaller than the thread pool
 
-Điều này có thể hợp lý khi chỉ một tỷ lệ nhỏ thread truy cập DB cùng lúc. Nhưng nếu mọi thread phải giữ connection trong toàn bộ chunk transaction, hệ quả thường là:
+This can make sense when only a small fraction of threads access the DB at once. However, if every thread holds a connection for the entire chunk transaction, the typical outcome is:
 
 ~~~text
 16 worker threads
          |
-         +---  8 giữ connection, đang xử lý transaction
+         +---  8 holding connections, processing transactions
          |
-         +---  8 chờ HikariCP connection
+         +---  8 waiting for a HikariCP connection
                  |
-                 +-- timeout nếu chờ quá connectionTimeout
+                 +-- timeout if wait exceeds connectionTimeout
 ~~~
 
-Tăng số thread thêm 16 chỉ tạo thêm request chờ. Cần giảm concurrent tasks, rút ngắn transaction, tối ưu query hoặc tăng capacity DB khi đo đạc chứng minh cần thiết.
+Adding 16 more threads only creates more waiting requests. You must reduce concurrent tasks, shorten transactions, optimize queries, or expand DB capacity when measurements prove it necessary.
 
-## 6. Ví dụ cấu hình Spring Batch có thể điều chỉnh
+## 6. Tunable Spring Batch configuration example
 
-Ví dụ sử dụng **Spring Batch 5.x / Spring Boot 3.x** theo kiểu **multi-threaded step** với `TaskExecutor` riêng. Đây là khung cấu hình; dự án vẫn phải khai báo `JobRepository`, `PlatformTransactionManager`, `ItemReader`, `ItemProcessor` và `ItemWriter` thích hợp.
+The example uses **Spring Batch 5.x / Spring Boot 3.x** in a **multi-threaded step** style with a dedicated `TaskExecutor`. This is a configuration skeleton; the project must still define an appropriate `JobRepository`, `PlatformTransactionManager`, `ItemReader`, `ItemProcessor`, and `ItemWriter`.
 
 ~~~java
 import org.springframework.batch.core.Step;
@@ -225,15 +225,15 @@ class BatchConcurrencyConfig {
 }
 ~~~
 
-`InputRow` và `OutputRow` là hai kiểu nghiệp vụ minh họa. Có thể tách worker step hoặc partition handler khi chuyển từ multi-threaded step sang partitioning; **không nên gắn cùng một executor cho mọi step mà không xét giới hạn tổng concurrency**.
+`InputRow` and `OutputRow` are illustrative domain types. You can split out a worker step or partition handler when moving from a multi-threaded step to partitioning; **do not attach the same executor to every step without accounting for total concurrency limits**.
 
-- `corePoolSize=8` và `maxPoolSize=8` tạo trần 8 worker threads cho executor này.
-- `queueCapacity=16` là sức chứa queue nội bộ của executor; **không** tăng khả năng xử lý song song lên 24. Hàng đợi lớn có thể làm tăng độ trễ hoặc giữ lâu nhiều task/chunk.
-- `chunk(200)` là kích thước transaction theo số item, **khác** số thread. Đổi kích thước chunk ảnh hưởng số commit, kích thước batch SQL, bộ nhớ và thời gian giữ lock.
-- Ở một số kiểu executor, `maxPoolSize` chỉ phát huy thêm trên `corePoolSize` khi queue đã đầy; đừng nhầm việc tăng max pool với luôn có thêm thread.
-- Cơ chế multi-threaded step và hành vi dispatch/throttle phụ thuộc phiên bản Spring Batch. `throttleLimit` trong Spring Batch 5 bị deprecated; cần đối chiếu với phiên bản đang dùng trước khi đổi concurrency hoặc `RepeatOperations`. **Số thread cấu hình không chứng minh số chunk thật sự chạy đồng thời**: cần đo.
+- `corePoolSize=8` and `maxPoolSize=8` establish a ceiling of 8 worker threads for this executor.
+- `queueCapacity=16` is the executor's internal queue capacity; it does **not** raise parallel execution capacity to 24. A large queue can increase latency or retain many tasks/chunks in memory.
+- `chunk(200)` is the transaction size by item count, **distinct from** thread count. Changing chunk size affects commit count, SQL batch size, memory, and lock duration.
+- On some executor types, `maxPoolSize` only scales above `corePoolSize` once the queue is full; do not mistake raising max pool for always spawning more threads.
+- Multi-threaded step mechanics and dispatch/throttle behavior depend on the Spring Batch version. `throttleLimit` is deprecated in Spring Batch 5; check your version before changing concurrency or `RepeatOperations`. **Configured thread count does not prove how many chunks actually run concurrently**: measure it.
 
-### 6.1. HikariCP: một lớp giới hạn khác
+### 6.1. HikariCP: another layer of limits
 
 ~~~yaml
 spring:
@@ -245,168 +245,168 @@ spring:
       pool-name: batch-main-db
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `maximum-pool-size: 12` là **trần kết nối đồng thời** của datasource này trong một ứng dụng/pod. Không phải 12 connection cho mỗi worker hoặc cho toàn cluster.
-- `minimum-idle: 4` là cấu hình phần connection nhàn rỗi mà pool có xu hướng duy trì; không bắt buộc mở sẵn mọi connection lên đến 12.
-- `connection-timeout: 30000` là thời gian chờ tối đa tính bằng mili giây để **mượn connection** trước khi lỗi; không phải thời gian tối đa query được chạy.
-- `pool-name` giúp nhận diện đúng datasource trong metric.
+- `maximum-pool-size: 12` is the **concurrent connection ceiling** of this datasource within one application/pod. It is not 12 connections per worker or across the whole cluster.
+- `minimum-idle: 4` configures the idle connections the pool tries to maintain; it does not force all 12 connections to stay open upfront.
+- `connection-timeout: 30000` is the maximum wait time in milliseconds to **borrow a connection** before failing; it is not the maximum query execution time.
+- `pool-name` helps identify the exact datasource in metrics.
 
-**Bộ số 8 worker threads + 12 JDBC connections chỉ là baseline minh họa.** Nếu từng worker tạo nhiều transaction hoặc mở thêm connection cùng lúc, mức 12 có thể không đủ; nếu database ít năng lực xử lý, 12 vẫn có thể quá nhiều. Cần kiểm chứng bằng số đo thực tế.
+**The pair of 8 worker threads + 12 JDBC connections is merely an illustrative baseline.** If each worker opens multiple transactions or holds extra connections concurrently, 12 may not be enough; if the database has low capacity, 12 may still be too high. Validate with real measurements.
 
-### 6.2. Đảm bảo thread safety và restartability trước khi tăng pool
+### 6.2. Ensure thread safety and restartability before growing the pool
 
-Multi-threaded step có thể xử lý các chunk **không theo cùng thứ tự hoàn tất** như thứ tự đọc. Những thành phần chứa trạng thái mutable cần được kiểm chứng riêng:
+A multi-threaded step may complete chunks **out of read order**. Components holding mutable state must be verified explicitly:
 
-- `ItemReader` như nhiều reader đọc file/stream có cursor thường **không mặc định thread-safe**. Chia sẻ một instance stateful giữa thread có thể làm đọc trùng, bỏ sót hoặc hỏng checkpoint.
-- Có thể dùng partitioning để cấp reader riêng theo `@StepScope`/`StepExecution` nếu dữ liệu chia được thành các phạm vi độc lập.
-- Wrapper đồng bộ hóa reader có thể bảo vệ lời gọi `read()` nhưng không bảo đảm cách checkpoint/restart đúng trong mọi mô hình nhiều thread.
-- `ItemProcessor`/`ItemWriter` và service singleton không được giữ biến instance mutable cho “item hiện tại” nếu dùng chung giữa nhiều thread.
-- Với chunk restart sau crash, reader/writer phải duy trì `ExecutionContext` nhất quán; không bật `saveState(false)` tùy tiện chỉ để tránh vấn đề concurrency, vì có thể làm mất checkpoint.
+- `ItemReader` implementations such as cursor-based file/stream readers are typically **not thread-safe by default**. Sharing a stateful instance across threads can cause duplicate reads, skipped records, or corrupted checkpoints.
+- You can use partitioning to give each `@StepScope`/`StepExecution` its own reader if the data can be split into independent ranges.
+- Synchronized reader wrappers protect `read()` calls but do not guarantee correct checkpoint/restart behavior across all multi-threaded models.
+- `ItemProcessor`/`ItemWriter` and singleton services must not keep mutable instance fields for the "current item" when shared across threads.
+- For chunk restart after a crash, readers/writers must keep `ExecutionContext` consistent; never casually set `saveState(false)` just to sidestep concurrency issues, as that can lose checkpoints.
 
-Nếu không thể xác minh thread safety và restartability của một shared reader, **partitioning với reader riêng cho mỗi partition** thường dễ kiểm soát hơn so với tăng thread cho một step dùng chung state.
+If you cannot verify thread safety and restartability for a shared reader, **partitioning with an isolated reader per partition** is usually easier to reason about than adding threads to a step with shared state.
 
-## 7. Pool size cho local partitioning, parallel steps và remote workers
+## 7. Pool size for local partitioning, parallel steps, and remote workers
 
 ### 7.1. Local partitioning
 
-Với `TaskExecutorPartitionHandler`, executor điều khiển số **worker step executions** có thể chạy đồng thời; `gridSize` thể hiện mức phân chia/gợi ý số partition và không đồng nghĩa trần thread. Ví dụ chia 16 partition và dùng pool 4 threads thì thường chỉ tối đa bốn partition chạy một thời điểm (trong một manager dùng một executor theo cách minh họa):
+With `TaskExecutorPartitionHandler`, the executor controls how many **worker step executions** can run concurrently; `gridSize` represents the split factor/partition hint and is not a thread ceiling. For example, splitting into 16 partitions with a 4-thread pool typically runs at most four partitions at a time (within one manager using one executor as illustrated):
 
 ~~~text
-16 partitions -> executor(4 threads) -> tối đa khoảng 4 partition đang chạy
-                                      -> phần còn lại đợi lượt
+16 partitions -> executor(4 threads) -> at most ~4 partitions running
+                                      -> remainder waiting their turn
 ~~~
 
-Tối ưu pool nếu một partition có job nhỏ? Cần phân biệt **partition skew**: nếu 15 partition hoàn tất nhanh nhưng một partition nặng gấp 20 lần, tăng thread pool chỉ giúp giai đoạn đầu; còn bottleneck cuối job nằm ở partition quá lớn. Khi đó cần chia dữ liệu cân bằng và ổn định cho restart.
+What about tuning the pool if one partition has a small share? Distinguish **partition skew**: if 15 partitions finish quickly while one partition is 20x heavier, increasing the thread pool only helps the initial phase; the tail bottleneck remains that oversized partition. In that case, balance the data ranges while keeping them stable for restarts.
 
 ### 7.2. Parallel steps
 
-Hai step độc lập chạy song song có thể đều dùng pool riêng:
+Two independent steps running in parallel may each use their own pool:
 
 ~~~text
 step A: 6 threads
 step B: 8 threads
 -----------------
-Concurrent worker tasks có thể lên tới khoảng 14 trong cùng ứng dụng
+Concurrent worker tasks can reach roughly 14 in the same application
 ~~~
 
-Không dùng từng pool như một ngân sách độc lập khi chúng **truy cập cùng database**. Cần cộng tải đồng thời từ tất cả step, manager, retry và tác vụ nền; riêng connection pool có thể trở thành giới hạn chung.
+Do not treat each pool as an independent budget when they **access the same database**. Sum concurrent load across all steps, managers, retries, and background tasks; the connection pool alone can become the shared bottleneck.
 
 ### 7.3. Remote workers
 
-Với 5 worker pods, mỗi pod cho phép 8 chunk/partition executions, tổng concurrency lý thuyết là:
+With 5 worker pods, each allowing 8 chunk/partition executions, theoretical total concurrency is:
 
 \[
 N_{\text{total}}\approx 5\times8=40
 \]
 
-Con số thực có thể bị giới hạn bởi broker partition/consumer, prefetch, connection pool, áp lực database hoặc rate limit API. Nếu mỗi pod có Hikari `maximumPoolSize=12`, trần riêng từ các pod này đã là 60 DB connections; phải cộng chúng vào ngân sách của **toàn bộ DB**.
+Effective concurrency may be capped by broker partitions/consumers, prefetch, connection pools, database load, or API rate limits. If each pod has Hikari `maximumPoolSize=12`, the ceiling from these pods alone is 60 DB connections; include them in the **system-wide DB** budget.
 
-Dù dùng remote chunking hay remote partitioning, cần xét retry và worker crash. Message giao lại hoặc partition bị chạy lại có thể làm tải đột ngột vượt mức đã đo ở điều kiện bình thường. Đo hệ thống cả trong **failure/recovery mode**, không chỉ khi mọi worker thành công.
+Whether using remote chunking or remote partitioning, consider retries and worker crashes. Redelivered messages or restarted partitions can create sudden load spikes above steady-state measurements. Test the system in **failure/recovery mode** as well, not only when all workers succeed.
 
-## 8. Cách chọn kích thước ban đầu từ phép đo
+## 8. Choosing initial sizes from measurements
 
-Giả sử job có bốn CPU core hữu ích trong container, xử lý một chunk trung bình:
+Suppose a job has four useful CPU cores in a container and processes an average chunk as follows:
 
-| Thành phần một chunk | Thời gian minh họa |
+| Component of one chunk | Illustrative time |
 | --- | ---: |
 | CPU transform | 25 ms |
-| Chờ read DB | 30 ms |
-| Chờ HTTP API | 100 ms |
-| Chờ write/commit DB | 45 ms |
-| **Tổng latency chunk** | **200 ms** |
+| DB read wait | 30 ms |
+| HTTP API wait | 100 ms |
+| DB write/commit wait | 45 ms |
+| **Total chunk latency** | **200 ms** |
 
-Ta có `C=25 ms` và phần chờ `W=175 ms` nên:
+We have `C=25 ms` and wait time `W=175 ms`, so:
 
 \[
 N_{\text{thread,heuristic}}\approx4(1+175/25)=32
 \]
 
-Đây chỉ là giá trị **theo CPU**. Bây giờ kiểm tra giới hạn ngoài CPU:
+This is only the **CPU-based** estimate. Now check non-CPU limits:
 
-- HTTP API chỉ cho **120 requests/giây**.
-- DB có ngân sách **10 connection** dành cho job này.
-- Connection được giữ trong phần lớn chunk transaction; nếu mọi worker giữ connection, 32 thread sẽ khiến nhiều thread đợi pool.
-- Mỗi chunk thực hiện **2 HTTP calls**, vậy riêng quota API đã giới hạn tốc độ hoàn tất ở khoảng **60 chunks/giây** trước khi xét retry và lỗi.
+- The HTTP API only allows **120 requests/second**.
+- The DB has a budget of **10 connections** allocated to this job.
+- Connections are held for most of the chunk transaction; if every worker holds a connection, 32 threads will leave many waiting on the pool.
+- Each chunk makes **2 HTTP calls**, so the API quota alone caps completion speed at roughly **60 chunks/second** before accounting for retries and errors.
 
-Với các ràng buộc ấy, bắt đầu benchmark với **4, 8 và 10 worker threads** sẽ có ý nghĩa hơn là áp dụng máy móc 32. Nếu chỉ 8 threads đã đạt 50 chunks/giây và các requests tới API ổn định, tăng tới 32 có thể vượt quota, gây retry/429 và làm tốc độ thực giảm.
+Given these constraints, starting benchmarks with **4, 8, and 10 worker threads** makes far more sense than mechanically applying 32. If 8 threads already reach 50 chunks/second with stable API requests, raising to 32 may breach the quota, trigger 429s/retries, and reduce net speed.
 
-### 8.1. Tính ví dụ theo Little's law
+### 8.1. Worked example with Little's law
 
-Nếu mục tiêu là **50 chunk/giây** và latency trung bình vẫn **0,20 giây**, cần khoảng:
+If the target is **50 chunks/second** and average latency remains **0.20 seconds**, you need roughly:
 
 \[
-L=50\times0.20=10\text{ chunk in flight trung bình}
+L=50\times0.20=10\text{ average chunks in flight}
 \]
 
-Điều này gợi ý thử quanh **10 worker tasks**. Nhưng để đạt mức ấy trong thực tế, phải xác minh chunk không bị serialize bởi reader, transaction/DB đủ mạnh và API chịu được 100 requests/giây (2 requests/chunk). Nếu latency tăng lên 0,4 giây khi thêm tải, 10 tasks chỉ có thể hoàn tất xấp xỉ 25 chunks/giây và cần tìm nút thắt trước khi tăng pool.
+This suggests testing around **10 worker tasks**. However, to achieve that in practice, verify that chunks are not serialized by the reader, the transaction/DB can sustain the load, and the API handles 100 requests/second (2 requests/chunk). If latency climbs to 0.4 seconds under higher load, 10 tasks can only complete roughly 25 chunks/second, and you must locate the bottleneck before raising the pool.
 
-## 9. Benchmark từng mức, dùng kết quả để quyết định
+## 9. Benchmark step by step and let results decide
 
-Quy trình đề xuất:
+Recommended procedure:
 
-1. **Cố định workload**: snapshot đầu vào, số item, kích thước chunk, tỷ lệ item lỗi và điều kiện hệ thống đích. Đảm bảo chạy thử lặp được hoặc dùng bản sao dữ liệu có thể reset.
-2. **Đo baseline** với concurrency nhỏ, ví dụ 2 hoặc 4; ghi throughput, latency, CPU, I/O, DB metrics, retry/skip.
-3. **Tăng một biến mỗi lần**: 2 → 4 → 8 → 12 → 16 worker threads; giữ nguyên chunk size và DB pool để biết thay đổi đến từ đâu. Khi chạm giới hạn pool, dừng để đánh giá thay vì tiếp tục tăng.
-4. **Chọn mức gần knee point**: mức trước khi throughput gần như phẳng, p95 tăng mạnh, queue pending hoặc lỗi/timeout xuất hiện.
-5. **Kiểm tra sự cố và restart**: một worker bị crash, database chậm đột ngột, một chunk retry; xem CPU, pool pending và hiệu ứng backlog.
-6. **Chạy lại trên tải đại diện** cùng các workload thực chia sẻ DB/API; xác nhận ngân sách toàn hệ thống còn an toàn.
+1. **Fix the workload**: input snapshot, item count, chunk size, error item ratio, and target system state. Ensure runs are repeatable or use a resettable data copy.
+2. **Measure baseline** at low concurrency, e.g., 2 or 4; record throughput, latency, CPU, I/O, DB metrics, and retries/skips.
+3. **Change one variable at a time**: 2 → 4 → 8 → 12 → 16 worker threads; hold chunk size and DB pool constant so you know where changes come from. When hitting a pool limit, stop to evaluate rather than pushing higher blindly.
+4. **Pick near the knee point**: the level right before throughput flattens, p95 spikes, pending queues form, or errors/timeouts appear.
+5. **Test failures and restarts**: crash a worker, inject DB slowdown, trigger chunk retries; inspect CPU, pending pool requests, and backlog behavior.
+6. **Re-run under representative load** alongside real workloads sharing the DB/API; confirm the system-wide budget remains safe.
 
-Bảng số liệu **giả lập để diễn giải**:
+Table of **simulated numbers for interpretation**:
 
-| Worker threads | Throughput (chunks/s) | DB pool pending p95 | p95 chunk latency | Nhận định |
+| Worker threads | Throughput (chunks/s) | DB pool pending p95 | p95 chunk latency | Assessment |
 | ---: | ---: | ---: | ---: | --- |
-| 2 | 10 | 0 | 230 ms | CPU và DB còn dư |
-| 4 | 19 | 0 | 250 ms | Tăng gần tuyến tính |
-| 8 | 34 | 0 | 320 ms | Throughput tiếp tục tăng |
-| 12 | 38 | 3 | 650 ms | Bắt đầu nghẽn connection/DB |
-| 16 | 37 | 7 | 1.200 ms | Nhiều chờ hơn, không tăng tốc |
+| 2 | 10 | 0 | 230 ms | CPU and DB still have spare capacity |
+| 4 | 19 | 0 | 250 ms | Near-linear growth |
+| 8 | 34 | 0 | 320 ms | Throughput continues rising |
+| 12 | 38 | 3 | 650 ms | Connection/DB contention emerging |
+| 16 | 37 | 7 | 1,200 ms | More waiting, no speedup |
 
-Các số trong bảng **không phải benchmark thực tế**. Trong tình huống này, nên điều tra giới hạn DB và mức 8 trước khi chọn 12 hay 16. Mức 8 có thể có throughput thấp hơn một chút nhưng tốt hơn về latency, headroom và ổn định khi recovery.
+The numbers in this table are **not real benchmarks**. In this situation, investigate DB limits and level 8 before picking 12 or 16. Level 8 may deliver slightly lower peak throughput while offering superior latency, headroom, and recovery stability.
 
 ~~~mermaid
 flowchart TD
-    A["Đo CPU / I/O / DB / API baseline"] --> B["Ước lượng concurrency ứng viên"]
-    B --> C["Đặt trần theo connection + quota + memory"]
-    C --> D["Benchmark tăng một biến mỗi lần"]
-    D --> E{"Throughput tăng<br/>và latency/lỗi ổn?"}
-    E -->|Có| F["Thử mức tiếp theo nếu còn headroom"]
+    A["Measure CPU / I/O / DB / API baseline"] --> B["Estimate candidate concurrency"]
+    B --> C["Cap by connections + quotas + memory"]
+    C --> D["Benchmark changing one variable at a time"]
+    D --> E{"Throughput up<br/>and latency/errors stable?"}
+    E -->|Yes| F["Test next level if headroom remains"]
     F --> D
-    E -->|Không| G["Xác định nút thắt<br/>pool / DB / API / lock"]
-    G --> H["Chọn cấu hình trước điểm bão hòa<br/>và xác minh restart"]
+    E -->|No| G["Identify bottleneck<br/>pool / DB / API / locks"]
+    G --> H["Pick pre-saturation config<br/>and verify restart"]
 ~~~
 
-### 9.1. Vì sao phải đo throughput *hoàn tất*?
+### 9.1. Why measure *completed* throughput?
 
-Dữ liệu quan sát khác nhau có thể khiến quyết định khác nhau:
+Different observability signals can lead to different conclusions:
 
-- **Tasks submitted/s** cao chưa chắc job nhanh: queue executor có thể ngày càng dài.
-- **Requests sent/s** cao chưa chắc DB commit nhanh: API có thể trả retry/error.
-- **Items read/s** cao chưa chắc output bền vững: writer bị nghẽn hoặc transaction rollback.
-- **Chunks committed/s** và **items written/s thành công** gần mục tiêu nghiệp vụ hơn, nhưng vẫn phải đối chiếu tổng kết quả để phát hiện ghi trùng/bỏ sót.
-- **Job elapsed time** cho biết throughput end-to-end, kể cả khởi động, đọc đầu vào, retry và tổng hợp partition.
+- High **tasks submitted/s** does not mean a fast job: the executor queue may simply be growing.
+- High **requests sent/s** does not mean fast DB commits: the API may be returning errors/retries.
+- High **items read/s** does not mean durable output: the writer may be blocked or transactions rolling back.
+- **Chunks committed/s** and **successfully written items/s** align closer to business goals, though you must still reconcile total outputs to catch duplicates or omissions.
+- **Job elapsed time** reveals end-to-end throughput, including startup, input reading, retries, and partition aggregation.
 
-Đặc biệt phải xem **số lượng item thực sự đúng** sau restart; cấu hình nhanh nhưng làm hỏng checkpoint không được coi là tối ưu.
+Pay special attention to **exact item correctness** after restarts; a fast configuration that corrupts checkpoints is never optimal.
 
-## 10. Metric và công cụ kiểm chứng
+## 10. Metrics and verification tools
 
-### 10.1. Metrics cần đối chiếu cùng thời điểm
+### 10.1. Metrics to correlate at the same timestamp
 
-| Nhóm | Metric quan trọng | Cách đọc dấu hiệu |
+| Group | Key metrics | How to read the signal |
 | --- | --- | --- |
-| **Batch** | Job/step/chunk duration, read/write/commit/rollback/skip count | Chunk dài dần, rollback tăng có thể là nghẽn hoặc lỗi |
-| **Executor** | Active threads, pool size, queue depth, rejected tasks | Active = max và queue tăng: thiếu capacity hoặc downstream chậm |
-| **HikariCP** | Active, idle, pending, total connection, acquire time/timeouts | Pending và acquire time tăng: pool đang cạn hoặc giữ connection quá lâu |
-| **Database** | CPU, buffer/cache hit, locks, wait events, slow query, connection usage | CPU/IOPS/lock đã bão hòa: tăng JDBC pool thường không giúp |
-| **API/HTTP** | In-flight, p50/p95/p99, 429/503, timeout, rate limit | Retry/429 tăng: hạ concurrency hoặc rate-limit từ nguồn |
-| **JVM/OS** | CPU quota, GC pause, heap, thread count, context switches, disk I/O | Nhiều thread tạo overhead hoặc memory pressure |
-| **Broker** | Queue ready/unacked, lag, consumer throughput, redelivery | Backlog tăng với worker bận: service capacity không theo kịp |
+| **Batch** | Job/step/chunk duration, read/write/commit/rollback/skip counts | Lengthening chunks or rising rollbacks suggest bottlenecks or errors |
+| **Executor** | Active threads, pool size, queue depth, rejected tasks | Active = max and growing queue: insufficient capacity or slow downstream |
+| **HikariCP** | Active, idle, pending, total connections, acquire time/timeouts | Rising pending and acquire time: pool exhausted or connections held too long |
+| **Database** | CPU, buffer/cache hit, locks, wait events, slow queries, connection usage | Saturated CPU/IOPS/locks: expanding the JDBC pool rarely helps |
+| **API/HTTP** | In-flight, p50/p95/p99, 429/503, timeouts, rate limits | Rising 429s/retries: lower concurrency or rate-limit at the source |
+| **JVM/OS** | CPU quota, GC pauses, heap, thread count, context switches, disk I/O | Excessive threads causing overhead or memory pressure |
+| **Broker** | Ready/unacked queues, lag, consumer throughput, redeliveries | Growing backlog with busy workers: service capacity cannot keep up |
 
-Một số metric phụ thuộc ứng dụng đã bật Micrometer/Actuator, executor được đăng ký instrumentation hay chưa, tên datasource và phiên bản thư viện; hãy xác minh **có metric thật** trước khi suy luận từ chúng. HikariCP qua Micrometer thường cung cấp các tên như `hikaricp.connections.active` và `hikaricp.connections.pending`; tên xuất ra Prometheus có thể đổi dấu chấm thành dấu gạch dưới.
+Some metrics depend on whether Micrometer/Actuator is enabled, whether the executor is instrumented, datasource naming, and library versions; verify that **real metrics exist** before drawing conclusions from them. HikariCP via Micrometer typically exposes names like `hikaricp.connections.active` and `hikaricp.connections.pending`; Prometheus exports may convert dots to underscores.
 
-### 10.2. Ghi log theo partition và chunk
+### 10.2. Logging by partition and chunk
 
-Một bản ghi quan sát hữu ích:
+A useful observation log entry:
 
 ~~~json
 {
@@ -422,112 +422,112 @@ Một bản ghi quan sát hữu ích:
 }
 ~~~
 
-Đây là **mẫu log tự thiết kế**, không phải các field mặc định Spring Batch luôn xuất ra. Khi cần điều tra, gắn job execution ID, step execution ID, tên partition và trace ID; tránh log dữ liệu khách hàng nhạy cảm.
+This is a **custom-designed log schema**, not default fields emitted by Spring Batch. When investigating, attach job execution ID, step execution ID, partition name, and trace ID; avoid logging sensitive customer data.
 
-## 11. Các điểm nghẽn thường bị chẩn đoán sai
+## 11. Frequently misdiagnosed bottlenecks
 
-### 11.1. Tăng pool khi database đang chờ lock
+### 11.1. Expanding the pool while the database waits on locks
 
-Nếu SQL có nhiều worker cập nhật **cùng một hàng** hoặc các khóa chỉ mục nóng, số connection tăng làm nhiều transaction chờ lock hơn. Cần tối ưu phạm vi partition theo khóa, thứ tự ghi, transaction size và index. Có lúc **giảm** concurrency giúp TPS tăng.
+If SQL causes multiple workers to update **the same row** or hot index keys, more connections simply put more transactions into lock wait. Optimize key-based partition ranges, write ordering, transaction size, and indexes. Sometimes **reducing** concurrency increases TPS.
 
-### 11.2. Hikari active cao nhưng CPU DB thấp
+### 11.2. High Hikari active count but low DB CPU
 
-Có thể connection đang bị giữ trong giao dịch khi gọi API hoặc code xử lý khác. DB CPU thấp không chứng minh thiếu DB pool; cần phân tích **connection hold time** và transaction lifetime.
+Connections may be held inside a transaction while calling an external API or running other application code. Low DB CPU does not prove the DB pool is too small; analyze **connection hold time** and transaction lifetime.
 
-### 11.3. CPU ứng dụng 30%, tăng thread chưa chắc hữu ích
+### 11.3. Application CPU at 30%—adding threads may not help
 
-Container có CPU quota, JVM GC, reader tuần tự, lock Java, DB pool hoặc HTTP pool có thể gây chặn. CPU thấp chỉ cho biết có thời gian không chạy trên CPU; **không nói rõ đang chờ gì**.
+Container CPU quotas, JVM GC, sequential readers, Java locks, DB pools, or HTTP pools can all block progress. Low CPU only shows threads are not executing on CPU; **it does not reveal what they are waiting on**.
 
-### 11.4. Chỉ nhìn average latency
+### 11.4. Looking only at average latency
 
-Average ổn nhưng p99 tăng mạnh có thể làm chunk timeout, worker retry và kéo dài JobExecution. Cần theo dõi histogram, p95/p99 và error rate; workload batch rất dễ có partition dài bất thường.
+A steady average with a spiking p99 can cause chunk timeouts, worker retries, and prolonged `JobExecution`s. Track histograms, p95/p99, and error rates; batch workloads are prone to abnormally long tail partitions.
 
-### 11.5. Đặt queueCapacity thật lớn để chống nghẽn
+### 11.5. Setting a huge queueCapacity to prevent bottlenecks
 
-Queue nội bộ lớn chỉ che giấu overload, làm heap tăng và kéo dài thời gian từ lúc submit đến lúc chạy. Nên dùng concurrency giới hạn rõ ràng, backpressure hoặc điều phối tốc độ phát việc dựa trên capacity thực.
+A massive internal queue merely hides overload, inflates heap usage, and lengthens the time from task submission to execution. Prefer explicit concurrency bounds, backpressure, or pacing work dispatch according to real capacity.
 
-### 11.6. Tăng retry mà không có rate limit
+### 11.6. Increasing retries without rate limiting
 
-Khi API trả 429 hoặc DB timeout, retry hàng loạt của nhiều worker có thể tạo **retry storm**. Dùng backoff có jitter, giới hạn số lần và rate limiter/circuit breaker phù hợp; kiểm chứng xử lý trùng và restart.
+When an API returns 429 or the DB times out, bulk retries across many workers can trigger a **retry storm**. Use backoff with jitter, bounded retry counts, and appropriate rate limiters/circuit breakers; verify duplicate handling and restarts.
 
-## 12. Tối ưu chunk size cùng với pool size
+## 12. Tuning chunk size alongside pool size
 
-Hai tham số có quan hệ nhưng không đồng nghĩa:
+These two parameters are related, not synonymous:
 
-- **Chunk size**: số item được xử lý trước một lần commit (trong step chunk-oriented thông thường). Chunk lớn giảm commit overhead nhưng giữ transaction/lock và memory lâu hơn.
-- **Pool size**: số tác vụ được phép thực thi đồng thời. Pool lớn tăng áp lực lên transaction, DB connection và các downstream services.
+- **Chunk size**: number of items processed before a single commit (in standard chunk-oriented steps). Larger chunks cut commit overhead but hold transactions/locks and memory longer.
+- **Pool size**: number of tasks allowed to execute concurrently. Larger pools increase pressure on transactions, DB connections, and downstream services.
 
-Nếu chunk 5.000 items giữ connection 20 giây, tăng thread từ 4 lên 16 có thể khiến 16 transaction dài tranh chấp cùng bảng. Thử **chunk 100/500/1.000** theo kích thước bản ghi và thời gian commit rồi tune pool theo kết quả; không đổi cả hai cùng lúc ở bước đầu vì khó quy nguyên nhân.
+If a 5,000-item chunk holds a connection for 20 seconds, scaling threads from 4 to 16 can put 16 long transactions in contention on the same table. Test **chunks of 100/500/1,000** based on record size and commit duration, then tune the pool from those results; avoid changing both simultaneously at first so you can isolate cause and effect.
 
-Ngoài ra `fetchSize` (JDBC reader), `pageSize` (paging reader), batch size JDBC writer, cách đánh index và transaction isolation level ảnh hưởng throughput mạnh. Khi tối ưu connection pool mà thiếu các biến này có thể chỉ giải quyết triệu chứng.
+Additionally, `fetchSize` (JDBC readers), `pageSize` (paging readers), JDBC writer batch size, indexing, and transaction isolation level strongly affect throughput. Tuning the connection pool without examining these variables may only treat symptoms.
 
-## 13. Tình huống thực hành: chọn pool cho job đồng bộ đơn hàng
+## 13. Practical scenario: sizing the pool for an order-sync job
 
-**Bối cảnh:** Job `syncOrdersJob` chia 2 triệu order thành 20 partition, mỗi partition đọc từ PostgreSQL, gọi REST API nội bộ rồi ghi trạng thái về DB. Chạy bằng local partitioning trên JVM 8 vCPU, có HikariCP giới hạn 16 connections và dịch vụ REST giới hạn 100 concurrent calls.
+**Context:** Job `syncOrdersJob` splits 2 million orders into 20 partitions; each partition reads from PostgreSQL, calls an internal REST API, and writes status back to the DB. It runs via local partitioning on an 8-vCPU JVM with HikariCP capped at 16 connections and the REST service capped at 100 concurrent calls.
 
-**Số đo ban đầu (giả lập):**
+**Initial measurements (simulated):**
 
-| Chỉ số | Giá trị |
+| Metric | Value |
 | --- | --- |
-| CPU hữu ích cho job sau khi trừ nền | 6 core |
-| CPU mỗi task | 30 ms |
-| Chờ DB + HTTP mỗi task | 120 ms |
+| Useful CPU for job after background overhead | 6 cores |
+| CPU per task | 30 ms |
+| DB + HTTP wait per task | 120 ms |
 | Partition count | 20 |
 | Hikari max | 16 |
-| DB connections cần dành cho manager và tác vụ khác | 4 |
-| Số worker có thể giữ connection cùng lúc (ước lượng bảo thủ) | 12 |
+| DB connections reserved for manager and other tasks | 4 |
+| Workers able to hold connections simultaneously (conservative estimate) | 12 |
 
-Theo công thức CPU/I/O:
+By the CPU/I/O formula:
 
 \[
 N_{\mathrm{CPU/I/O}}\approx 6(1+120/30)=30
 \]
 
-Nhưng toàn job chỉ có 20 partition; nếu mỗi partition giữ một JDBC connection phần lớn thời gian, và chỉ có ngân sách 12 cho worker, **12 là trần thăm dò** hợp lý hơn 30. Hãy thử `poolSize=4, 8, 12` và đo tốc độ commit, thời gian giữ connection, HTTP latency và DB locks. Nếu 8 partition đồng thời đã đạt gần tối đa TPS của DB, cấu hình 8 có thể là lựa chọn tốt hơn 12.
+However, the entire job only has 20 partitions; if each partition holds a JDBC connection most of the time and the worker budget is 12, **12 is a far more sensible exploratory ceiling** than 30. Test `poolSize=4, 8, 12` and measure commit speed, connection hold time, HTTP latency, and DB locks. If 8 concurrent partitions already reach near-maximum DB TPS, 8 may be a better choice than 12.
 
-Nếu đổi sang remote partitioning với 3 worker pods, không thể để mỗi pod tự tính “12 là phù hợp” rồi nhân lên 36 mà không xem lại tổng connection của database. **Pool size phải được tính từ tổng capacity của downstream**, sau đó chia cho số worker, cộng headroom và khả năng scale tự động.
+If you switch to remote partitioning across 3 worker pods, you cannot let each pod decide "12 fits" and multiply up to 36 without reviewing total database connections. **Pool size must be derived from total downstream capacity**, then divided across workers with room for headroom and autoscaling.
 
-### 13.1. Câu hỏi phản biện
+### 13.1. Critical thinking checks
 
-- Nếu giảm REST latency từ 120 ms xuống 30 ms, nên tự động tăng thread pool không? **Không.** Lúc đó phần CPU trở nên tương đối lớn hơn; concurrency cần thiết để phủ I/O wait có thể giảm.
-- Nếu Hikari pending bằng 0 mà throughput không tăng khi thêm thread, liệu có cần tăng JDBC pool? **Chưa có bằng chứng.** Xem CPU, HTTP quota, lock, writer và phân phối partition.
-- Nếu Hikari pending tăng, có phải tăng `maximumPoolSize` ngay? **Chưa chắc.** Có thể đang giữ connection quá lâu; tăng max làm DB quá tải hoặc gây deadlock.
-- Nếu JobExecution có một partition chậm gấp 20 lần những partition khác, pool lớn có chữa được không? **Không nhất thiết.** Cần cân bằng phạm vi dữ liệu hoặc thay đổi thuật toán xử lý của partition đó.
+- If REST latency drops from 120 ms to 30 ms, should you automatically increase the thread pool? **No.** The CPU share becomes relatively larger; the concurrency needed to hide I/O wait may actually decrease.
+- If Hikari pending is 0 and throughput does not grow when adding threads, should you raise the JDBC pool? **No evidence for that.** Check CPU, HTTP quota, locks, writer behavior, and partition distribution.
+- If Hikari pending rises, should you immediately raise `maximumPoolSize`? **Not necessarily.** Connections may be held too long; raising max can overload the DB or cause deadlocks.
+- If a `JobExecution` has one partition 20x slower than the others, will a larger pool fix it? **Not necessarily.** Balance the data ranges or change the processing algorithm for that partition.
 
-## 14. Checklist ra quyết định và triển khai an toàn
+## 14. Decision and safe-deployment checklist
 
-Trước khi chốt cấu hình cho production:
+Before locking in a production configuration:
 
-1. **Định nghĩa pool** đang chỉnh và phạm vi của nó: per step, per executor, per pod hay per database.
-2. **Đo** CPU time, thời gian I/O thực, thời gian chờ connection, throughput commit, p95/p99 và error rate.
-3. **Tính tổng ngân sách** connection/HTTP/API trên mọi worker pod và các workload cùng dùng downstream.
-4. **Đặt giới hạn rõ ràng** cho thread, connection, in-flight calls và queue; giữ headroom cho JobRepository, vận hành và retry.
-5. **Benchmark một biến mỗi lần**, dùng dữ liệu và số partition đại diện, ghi lại knee point.
-6. **Đảm bảo thread safety** của reader/processor/writer và checkpoint/restart trước khi tăng concurrency.
-7. **Kiểm thử thất bại**: DB chậm, API rate limit, worker crash, retry và job restart để phát hiện nghẽn hoặc output trùng.
-8. **Theo dõi và điều chỉnh** sau deploy dựa vào metric thật; rollback cấu hình khi latency/error tăng quá ngưỡng đã thống nhất.
+1. **Define the pool** being tuned and its scope: per step, per executor, per pod, or per database.
+2. **Measure** CPU time, actual I/O time, connection wait time, commit throughput, p95/p99, and error rate.
+3. **Calculate the total budget** for connections/HTTP/API across all worker pods and co-scheduled workloads sharing downstream systems.
+4. **Set explicit limits** on threads, connections, in-flight calls, and queues; keep headroom for `JobRepository`, operations, and retries.
+5. **Benchmark one variable at a time** using representative data and partition counts, recording the knee point.
+6. **Verify thread safety** of reader/processor/writer and checkpoint/restart behavior before increasing concurrency.
+7. **Test failures**: slow DB, API rate limits, worker crashes, retries, and job restarts to expose bottlenecks or duplicate output.
+8. **Monitor and adjust** post-deployment based on live metrics; roll back configuration if latency/errors cross agreed thresholds.
 
-Một mức pool size tối ưu không chỉ hoàn thành nhiều item/giây mà còn **giữ ổn định, không vượt ngân sách downstream và cho phép restart an toàn** khi gặp sự cố.
+An optimal pool size does not merely maximize items/second—it **maintains stability, stays within downstream budgets, and guarantees safe restarts** when failures occur.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-check questions
 
-1. Một step có `TaskExecutor` 32 threads nhưng Hikari `maximumPoolSize=8`. Điều gì xảy ra nếu mỗi chunk giữ một JDBC connection từ đầu đến cuối?
-2. CPU time = 15 ms, blocked I/O = 45 ms, có 4 CPU core hữu ích. Công thức heuristic gợi ý bao nhiêu worker threads? Vì sao đó chưa phải kết quả cuối cùng?
-3. Một hệ thống xử lý 150 requests/giây với thời gian trung bình 0,2 giây. Có bao nhiêu request in-flight trung bình theo Little's law? Dùng p99=0,8 giây vào công thức có còn đúng về mặt ý nghĩa không?
-4. Vì sao `poolSize=10` trên mỗi pod không có nghĩa tổng số worker threads của hệ thống chỉ là 10?
-5. Nếu throughput đã đứng yên nhưng `hikaricp.connections.pending` tăng và p95 chunk latency tăng gấp đôi, bạn đo và thay đổi gì trước?
-6. Vì sao tăng concurrency cho reader có mutable cursor có thể làm sai cả throughput lẫn restartability?
-7. Khi API trả 429 vì quá tải, nên tăng thread pool, tăng retry vô hạn hay điều chỉnh concurrency/rate limit có kiểm soát?
+1. A step has a 32-thread `TaskExecutor` while Hikari `maximumPoolSize=8`. What happens if each chunk holds a JDBC connection from start to finish?
+2. CPU time = 15 ms, blocked I/O = 45 ms, with 4 useful CPU cores. How many worker threads does the heuristic suggest? Why is that not the final answer?
+3. A system processes 150 requests/second with an average time of 0.2 seconds. How many in-flight requests are present on average by Little's law? Does plugging p99=0.8 seconds into the formula still hold the same meaning?
+4. Why does `poolSize=10` per pod not mean the system's total worker threads equal 10?
+5. If throughput has plateaued while `hikaricp.connections.pending` rises and p95 chunk latency doubles, what do you measure and change first?
+6. Why can increasing concurrency on a reader with a mutable cursor harm both throughput and restartability?
+7. When an API returns 429 due to overload, should you enlarge the thread pool, enable unlimited retries, or tune concurrency/rate limits in a controlled manner?
 
-**Gợi ý:** (1) Nhiều threads chờ mượn connection, có thể timeout. (2) `4×(1+45/15)=16` threads là điểm thử ban đầu; còn DB/API/quota. (3) `30` request trung bình; p99 không dùng để tính L trung bình. (4) Phải nhân theo số pod và tính các step khác. (5) Kiểm tra connection hold time, DB lock/CPU/IOPS và pool budget, không tăng mù. (6) Dữ liệu/checkpoint dùng chung bị tranh chấp. (7) Giới hạn in-flight, rate limiting, backoff/jitter và idempotency.
+**Hints:** (1) Many threads wait to borrow a connection and may time out. (2) `4×(1+45/15)=16` threads is an initial test point; DB/API/quotas still apply. (3) `30` requests on average; p99 cannot be used to compute average L. (4) Must multiply by pod count and include other steps. (5) Inspect connection hold time, DB locks/CPU/IOPS, and pool budget rather than raising blindly. (6) Shared data/checkpoints suffer contention. (7) Cap in-flight requests, apply rate limiting, backoff/jitter, and idempotency.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): multi-threaded steps, parallel steps, partitioning và các giới hạn tài nguyên liên quan.
-- [Spring Batch Reference — Configuring a Step for Restart](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/restart.html): trạng thái và checkpoint khi restart, đặc biệt cần thiết cho xử lý song song.
-- [Spring Framework — Task Execution and Scheduling](https://docs.spring.io/spring-framework/reference/integration/scheduling.html): `ThreadPoolTaskExecutor`, thread pool và queue.
-- [HikariCP — About Pool Sizing](https://github.com/brettwooldridge/HikariCP/wiki/About-Pool-Sizing): vì sao nhiều database connections hơn không luôn làm DB nhanh hơn.
-- [HikariCP — Configuration](https://github.com/brettwooldridge/HikariCP#configuration-knobs-baby): `maximumPoolSize`, `minimumIdle`, `connectionTimeout` và thông số pool.
-- [Little's Law — nguyên lý hiệu năng hàng đợi](https://en.wikipedia.org/wiki/Little%27s_law): quan hệ giữa throughput, latency trung bình và số yêu cầu trong hệ thống.
+- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): multi-threaded steps, parallel steps, partitioning, and related resource limits.
+- [Spring Batch Reference — Configuring a Step for Restart](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/restart.html): state and checkpoints on restart, especially critical for parallel processing.
+- [Spring Framework — Task Execution and Scheduling](https://docs.spring.io/spring-framework/reference/integration/scheduling.html): `ThreadPoolTaskExecutor`, thread pools, and queues.
+- [HikariCP — About Pool Sizing](https://github.com/brettwooldridge/HikariCP/wiki/About-Pool-Sizing): why more database connections do not always make the DB faster.
+- [HikariCP — Configuration](https://github.com/brettwooldridge/HikariCP#configuration-knobs-baby): `maximumPoolSize`, `minimumIdle`, `connectionTimeout`, and pool knobs.
+- [Little's Law — Queueing Performance Principle](https://en.wikipedia.org/wiki/Little%27s_law): relationship between throughput, average latency, and items in the system.
 
-**Ghi nhớ:** Chọn pool size theo I/O là bài toán **đo lường và đặt giới hạn tài nguyên**. Dùng tỷ lệ CPU/I/O và Little's law để lập giả thuyết, kiểm tra connection/quotas toàn hệ thống, rồi benchmark tăng concurrency từng bước. Sự lựa chọn tốt nhất là mức trước khi throughput bão hòa và thời gian chờ, lỗi, chi phí vận hành bắt đầu tăng mạnh.
+**Key takeaway:** Sizing a pool for I/O is a problem of **measurement and resource bounding**. Use the CPU/I/O ratio and Little's law to form a hypothesis, verify system-wide connections/quotas, and benchmark concurrency incrementally. The best choice is the point just before throughput saturates and wait times, errors, and operational costs start climbing sharply.

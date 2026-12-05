@@ -1,33 +1,33 @@
-# Kiểm tra trạng thái index và constraint trước khi phục vụ ứng dụng
+# Checking Index and Constraint Status Before Serving Application Traffic
 
-Một ứng dụng Spring Data Neo4j có thể khởi động thành công trong khi index vẫn đang được tạo, constraint chưa tồn tại hoặc schema thực tế khác với schema mà phiên bản ứng dụng mong đợi. Khi traffic bắt đầu, truy vấn có thể chậm do index chưa `ONLINE`, thao tác ghi có thể thất bại vì dữ liệu trùng, hoặc ứng dụng có thể dựa vào một uniqueness constraint chưa được triển khai.
+A Spring Data Neo4j application can start up successfully while indexes are still being built, constraints are missing, or the actual schema differs from what the application version expects. Once traffic arrives, queries may run slowly because indexes are not yet `ONLINE`, writes may fail due to duplicate data, or the application may rely on a uniqueness constraint that was never deployed.
 
-Trước khi đưa ứng dụng vào trạng thái sẵn sàng, cần kiểm tra schema trực tiếp trên Neo4j: index đã `ONLINE` chưa, có index `FAILED` hay còn `POPULATING` không, constraint cần thiết đã tồn tại với đúng label/property chưa và index có đúng loại, đúng định nghĩa không. `SHOW INDEXES`, `SHOW CONSTRAINTS` và `db.awaitIndexes()` là các công cụ quan trọng cho bước xác minh này.
+Before marking the application ready, verify the schema directly against Neo4j: confirm that indexes are `ONLINE`, check whether any are `FAILED` or still `POPULATING`, verify that required constraints exist on the right labels/properties, and ensure indexes have the right types and definitions. `SHOW INDEXES`, `SHOW CONSTRAINTS`, and `db.awaitIndexes()` are essential tools for this verification step.
 
-## 1. Vì sao cần kiểm tra schema trước khi nhận traffic?
+## 1. Why Check the Schema Before Receiving Traffic?
 
-Index và constraint ảnh hưởng đến cả hiệu năng lẫn tính đúng đắn của dữ liệu:
+Indexes and constraints affect both performance and data correctness:
 
-- **Index** giúp Neo4j tìm node hoặc relationship theo label/type và property mà không phải quét toàn bộ tập dữ liệu phù hợp.
-- **Uniqueness constraint** ngăn nhiều node hoặc relationship cùng có một giá trị property trong phạm vi được ràng buộc.
-- **Existence/type constraint** có thể bảo đảm property bắt buộc tồn tại hoặc có kiểu phù hợp, tùy loại constraint và edition/version Neo4j.
-- **Constraint-backed index** là index được Neo4j quản lý để thực thi constraint; không nên xem nó như một index độc lập có thể tùy ý xóa.
+- **Indexes** help Neo4j find nodes or relationships by label/type and property without scanning the entire matching dataset.
+- **Uniqueness constraints** prevent multiple nodes or relationships from sharing the same property value within the constrained scope.
+- **Existence/type constraints** can guarantee that required properties exist or match an expected type, depending on the constraint kind and Neo4j edition/version.
+- **Constraint-backed indexes** are indexes managed by Neo4j to enforce constraints; they should not be treated as standalone indexes that can be dropped arbitrarily.
 
-Khi tạo index mới, Neo4j thường cần thời gian population để đọc dữ liệu hiện có và xây dựng cấu trúc index. Trong giai đoạn đó, index có thể ở trạng thái `POPULATING`; khi sẵn sàng sử dụng, trạng thái chuyển thành `ONLINE`. Nếu population thất bại, index có thể ở trạng thái `FAILED` cùng thông tin lỗi.
+When creating a new index, Neo4j usually needs population time to read existing data and build the index structure. During that period, the index may be in the `POPULATING` state; once ready for use, its state transitions to `ONLINE`. If population fails, the index enters the `FAILED` state along with a failure message.
 
-Ứng dụng không nên coi việc lệnh `CREATE INDEX` hoặc `CREATE CONSTRAINT` trả về thành công là bằng chứng rằng mọi index đã sẵn sàng phục vụ truy vấn. Cần kiểm tra trạng thái sau khi migration hoàn tất.
+The application should not treat a `CREATE INDEX` or `CREATE CONSTRAINT` statement returning success as proof that all indexes are ready to serve queries. Status must be verified after migrations complete.
 
-## 2. Xem toàn bộ index bằng SHOW INDEXES
+## 2. Viewing All Indexes with SHOW INDEXES
 
-Neo4j cung cấp lệnh quản trị `SHOW INDEXES` để xem index hiện có trong database đang chọn:
+Neo4j provides the `SHOW INDEXES` administrative command to inspect existing indexes in the selected database:
 
 ```cypher
 SHOW INDEXES;
 ```
 
-Kết quả có các thông tin như tên, loại index, loại entity, label hoặc relationship type, danh sách property, trạng thái population, phần trăm hoàn thành và thông tin lỗi.
+The output includes fields such as name, index type, entity type, labels or relationship types, property list, population state, completion percentage, and failure details.
 
-Để hiển thị các cột quan trọng cho kiểm tra readiness:
+To display the key columns for readiness verification:
 
 ```cypher
 SHOW INDEXES
@@ -38,23 +38,23 @@ RETURN name, type, entityType, labelsOrTypes, properties,
 ORDER BY name;
 ```
 
-Các trường cần chú ý:
+Fields to pay attention to:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `name` | Tên index trong database |
-| `type` | Loại index, ví dụ `RANGE`, `TEXT`, `POINT`, `FULLTEXT`, `LOOKUP` hoặc `VECTOR` |
-| `entityType` | Index áp dụng cho `NODE` hay `RELATIONSHIP` |
-| `labelsOrTypes` | Label của node hoặc relationship type được index |
-| `properties` | Các property nằm trong index, theo đúng thứ tự khai báo với composite index |
-| `state` | Trạng thái population như `POPULATING`, `ONLINE` hoặc `FAILED` |
-| `populationPercent` | Tiến độ population khi index đang được xây dựng |
-| `owningConstraint` | Constraint sở hữu index, nếu đây là index hỗ trợ constraint |
-| `failureMessage` | Thông tin lỗi nếu index không được tạo thành công |
+| `name` | Index name in the database |
+| `type` | Index type, such as `RANGE`, `TEXT`, `POINT`, `FULLTEXT`, `LOOKUP`, or `VECTOR` |
+| `entityType` | Whether the index applies to `NODE` or `RELATIONSHIP` |
+| `labelsOrTypes` | Indexed node labels or relationship types |
+| `properties` | Properties included in the index, in exact declared order for composite indexes |
+| `state` | Population state such as `POPULATING`, `ONLINE`, or `FAILED` |
+| `populationPercent` | Population progress while the index is being built |
+| `owningConstraint` | Constraint owning the index, if this is a constraint-backed index |
+| `failureMessage` | Error details if index creation did not succeed |
 
-Tên và một số cột có thể khác theo phiên bản Neo4j. Hãy kiểm tra output của `SHOW INDEXES` trên phiên bản server đang triển khai khi viết script quản trị.
+Names and certain columns may vary across Neo4j versions. Check the output of `SHOW INDEXES` on your deployed server version when writing administrative scripts.
 
-### Lọc các index chưa sẵn sàng
+### Filtering Indexes That Are Not Ready
 
 ```cypher
 SHOW INDEXES
@@ -64,41 +64,41 @@ RETURN name, type, state, populationPercent, failureMessage
 ORDER BY name;
 ```
 
-Kết quả cần được phân loại:
+Results should be categorized:
 
-- `POPULATING`: index đang được xây dựng; chờ hoàn tất rồi kiểm tra lại.
-- `FAILED`: population thất bại; đọc `failureMessage`, xác định nguyên nhân và xử lý trước khi phục vụ traffic phụ thuộc index.
-- `ONLINE`: index đã sẵn sàng cho truy vấn.
+- `POPULATING`: the index is still being built; wait for completion and check again.
+- `FAILED`: population failed; read `failureMessage`, identify the root cause, and resolve it before serving traffic that depends on the index.
+- `ONLINE`: the index is ready for queries.
 
-Một database có thể có index `ONLINE` và một index khác `POPULATING`. Không nên chỉ kiểm tra xem có ít nhất một index online; cần đối chiếu từng index bắt buộc với schema mong đợi.
+A database can have one index `ONLINE` while another is `POPULATING`. Do not merely check that at least one index is online; verify every required index against the expected schema.
 
-## 3. Chờ index population hoàn tất
+## 3. Waiting for Index Population to Finish
 
-Neo4j có procedure `db.awaitIndexes()` để chờ các index đang population chuyển sang trạng thái sẵn sàng, có thể truyền timeout tính bằng giây:
+Neo4j provides the `db.awaitIndexes()` procedure to wait for populating indexes to become ready, accepting a timeout in seconds:
 
 ```cypher
 CALL db.awaitIndexes(300);
 ```
 
-Lệnh trên chờ tối đa 300 giây. Sau khi procedure kết thúc, vẫn cần chạy `SHOW INDEXES` để xác nhận các index mong đợi thực sự `ONLINE` và không có index `FAILED`.
+This command waits up to 300 seconds. After the procedure completes, still run `SHOW INDEXES` to confirm that expected indexes are actually `ONLINE` and none are `FAILED`.
 
-Có thể chờ một index cụ thể bằng procedure `db.awaitIndex()`:
+You can wait for a specific index using `db.awaitIndex()`:
 
 ```cypher
 CALL db.awaitIndex('person_email_index', 300);
 ```
 
-Chờ index hữu ích trong migration hoặc bước chuẩn bị deployment. Không gọi `db.awaitIndexes()` trong mỗi request nghiệp vụ; đó là thao tác quản trị có thể chờ lâu. Nếu timeout, deployment phải báo chưa sẵn sàng và ghi lại index còn chưa hoàn tất.
+Awaiting indexes is useful during migrations or deployment preparation steps. Never call `db.awaitIndexes()` inside regular business requests; it is an administrative operation that may block for a long time. If it times out, the deployment must report not-ready and log which indexes have not finished.
 
-## 4. Kiểm tra constraint bằng SHOW CONSTRAINTS
+## 4. Checking Constraints with SHOW CONSTRAINTS
 
-Index tăng tốc truy vấn; constraint bảo vệ invariant dữ liệu. Dùng `SHOW CONSTRAINTS` để kiểm tra các ràng buộc đang tồn tại:
+Indexes accelerate queries; constraints protect data invariants. Use `SHOW CONSTRAINTS` to inspect existing constraints:
 
 ```cypher
 SHOW CONSTRAINTS;
 ```
 
-Để tập trung vào các trường quan trọng:
+To focus on key columns:
 
 ```cypher
 SHOW CONSTRAINTS
@@ -107,19 +107,19 @@ RETURN name, type, entityType, labelsOrTypes, properties, ownedIndex
 ORDER BY name;
 ```
 
-Hãy xác nhận cả tên lẫn định nghĩa:
+Verify both names and definitions:
 
-- `type`: loại constraint, ví dụ `UNIQUENESS`, `NODE_KEY` hoặc các constraint về existence/type tùy edition và phiên bản.
-- `entityType`: `NODE` hay `RELATIONSHIP`.
-- `labelsOrTypes`: label hoặc relationship type được ràng buộc.
-- `properties`: property hoặc tập property thuộc constraint.
-- `ownedIndex`: index backing do constraint quản lý, nếu có.
+- `type`: constraint type, such as `UNIQUENESS`, `NODE_KEY`, or existence/type constraints depending on edition and version.
+- `entityType`: `NODE` or `RELATIONSHIP`.
+- `labelsOrTypes`: constrained label or relationship type.
+- `properties`: property or set of properties covered by the constraint.
+- `ownedIndex`: backing index managed by the constraint, if any.
 
-Một uniqueness constraint trên `Person.email` khác với index thường trên `Person.email`: index giúp tìm kiếm, còn constraint ngăn các node Person có cùng email. Nếu ứng dụng dựa vào email là định danh duy nhất, chỉ có index thường là chưa đủ.
+A uniqueness constraint on `Person.email` differs from a regular index on `Person.email`: an index assists lookups, whereas a constraint prevents `Person` nodes from sharing the same email. If the application relies on email as a unique identifier, a regular index alone is not enough.
 
-### Kiểm tra uniqueness constraint trước khi tạo
+### Checking Data Before Creating a Uniqueness Constraint
 
-Trước khi thêm uniqueness constraint, kiểm tra dữ liệu hiện có có giá trị trùng hay không:
+Before adding a uniqueness constraint, check whether existing data contains duplicate values:
 
 ```cypher
 MATCH (p:Person)
@@ -130,15 +130,15 @@ RETURN email, occurrences
 ORDER BY occurrences DESC;
 ```
 
-Nếu truy vấn trả kết quả, cần làm sạch hoặc hợp nhất dữ liệu trùng trước khi tạo constraint. Neo4j không thể tạo uniqueness constraint thành công nếu dữ liệu hiện có vi phạm điều kiện.
+If the query returns rows, clean up or merge duplicate records before creating the constraint. Neo4j cannot create a uniqueness constraint successfully if existing data violates the condition.
 
-Lưu ý: uniqueness constraint không bắt buộc mọi node đều phải có property. Node thiếu `email` không vi phạm uniqueness. Nếu nghiệp vụ yêu cầu property luôn tồn tại, cần thêm existence constraint phù hợp với edition/version hỗ trợ hoặc kiểm tra bằng validation ở tầng ứng dụng.
+Note: a uniqueness constraint does not require every node to have the property. Nodes missing `email` do not violate uniqueness. If business rules require the property to always be present, add an existence constraint where supported by your edition/version or enforce validation in the application layer.
 
-## 5. Phân biệt index độc lập và index do constraint sở hữu
+## 5. Distinguishing Standalone Indexes from Constraint-Owned Indexes
 
-Neo4j có thể tự tạo backing index để thực thi uniqueness/key constraint. Trường `owningConstraint` trong `SHOW INDEXES` cho biết index được constraint sở hữu. Tương ứng, `SHOW CONSTRAINTS` có thể hiển thị `ownedIndex`.
+Neo4j creates backing indexes to enforce uniqueness/key constraints. The `owningConstraint` column in `SHOW INDEXES` indicates an index owned by a constraint. Correspondingly, `SHOW CONSTRAINTS` can display `ownedIndex`.
 
-Ví dụ tạo uniqueness constraint:
+Example of creating a uniqueness constraint:
 
 ```cypher
 CREATE CONSTRAINT person_email_unique IF NOT EXISTS
@@ -146,9 +146,9 @@ FOR (p:Person)
 REQUIRE p.email IS UNIQUE;
 ```
 
-Neo4j tạo và quản lý index cần thiết cho constraint. Không xóa backing index trực tiếp bằng `DROP INDEX`; nếu cần thay đổi constraint, hãy xử lý constraint sở hữu nó bằng `DROP CONSTRAINT` rồi tạo lại định nghĩa phù hợp sau khi kiểm tra dữ liệu.
+Neo4j creates and manages the index needed for this constraint. Do not drop the backing index directly with `DROP INDEX`; if you need to alter the constraint, act on the owning constraint via `DROP CONSTRAINT` and recreate the updated definition after checking data.
 
-Index độc lập có thể tạo riêng để tăng tốc truy vấn:
+Standalone indexes can be created separately to accelerate queries:
 
 ```cypher
 CREATE RANGE INDEX person_name_index IF NOT EXISTS
@@ -156,29 +156,29 @@ FOR (p:Person)
 ON (p.name);
 ```
 
-Khi kiểm tra, hãy phân biệt hai trường hợp để tránh xóa nhầm index phục vụ invariant dữ liệu.
+When auditing, distinguish these two cases to avoid accidentally dropping an index supporting a data invariant.
 
-## 6. Đối chiếu định nghĩa thực tế với schema mong đợi
+## 6. Comparing Actual Definitions Against the Expected Schema
 
-Chỉ kiểm tra tên index hoặc constraint là chưa đủ. Một index tên `person_email_index` có thể tồn tại nhưng lại áp dụng cho property khác, label khác hoặc loại index không phù hợp.
+Checking only the name of an index or constraint is insufficient. An index named `person_email_index` might exist yet apply to a different property, different label, or an inappropriate index type.
 
-Ví dụ schema mong đợi:
+Example expected schema:
 
-| Thành phần | Định nghĩa mong đợi |
+| Object | Expected definition |
 |---|---|
-| `person_email_unique` | Uniqueness constraint trên node `Person`, property `email` |
-| `person_name_index` | Range index trên node `Person`, property `name` |
-| `order_created_at_index` | Range index trên node `Order`, property `createdAt` |
+| `person_email_unique` | Uniqueness constraint on `Person` node, `email` property |
+| `person_name_index` | Range index on `Person` node, `name` property |
+| `order_created_at_index` | Range index on `Order` node, `createdAt` property |
 
-Khi deployment chạy, đối chiếu các cột `type`, `entityType`, `labelsOrTypes` và `properties` của output với danh sách định nghĩa đã version hóa trong migration. Nếu cùng tên nhưng khác định nghĩa, phải coi là schema drift và dừng rollout để điều tra.
+During deployment, compare the `type`, `entityType`, `labelsOrTypes`, and `properties` columns from the output against the definitions versioned in your migrations. If the name matches but the definition differs, treat it as schema drift and halt the rollout to investigate.
 
-`IF NOT EXISTS` làm cho lệnh tạo schema có thể chạy lặp mà không báo lỗi khi cấu trúc tương ứng đã tồn tại. Nó không phải công cụ migration để sửa một index/constraint cũ có định nghĩa sai. Không đổi nội dung migration đã chạy; hãy tạo migration mới để thay đổi schema có kiểm soát.
+`IF NOT EXISTS` makes schema creation statements repeatable without throwing errors when a matching structure already exists. It is not a migration mechanism to repair an old index/constraint with the wrong definition. Do not edit already-executed migrations; create a new migration to apply controlled schema changes.
 
-## 7. Kiểm tra index được dùng trong query plan
+## 7. Verifying Index Usage in Query Plans
 
-Index `ONLINE` không đồng nghĩa mọi truy vấn đều sử dụng nó. Query phải có pattern và predicate phù hợp với index.
+An `ONLINE` index does not mean every query uses it. Queries must have patterns and predicates compatible with the index.
 
-Ví dụ truy vấn tìm người theo email:
+Example query finding a person by email:
 
 ```cypher
 EXPLAIN
@@ -186,9 +186,9 @@ MATCH (p:Person {email: $email})
 RETURN p;
 ```
 
-Trong plan, tìm operator phù hợp như `NodeUniqueIndexSeek` nếu có uniqueness constraint hoặc `NodeIndexSeek` nếu dùng range index. Tên operator thực tế phụ thuộc loại index, phiên bản Neo4j và cách viết truy vấn.
+In the plan, look for appropriate operators such as `NodeUniqueIndexSeek` when backed by a uniqueness constraint or `NodeIndexSeek` when using a range index. Exact operator names depend on index type, Neo4j version, and query phrasing.
 
-`EXPLAIN` lập kế hoạch mà không thực thi truy vấn. `PROFILE` thực thi truy vấn và cung cấp số liệu thực tế như rows, db hits và thời gian/operator:
+`EXPLAIN` builds the plan without executing the query. `PROFILE` executes the query and reports actual metrics such as rows, db hits, and timing/operators:
 
 ```cypher
 PROFILE
@@ -197,11 +197,11 @@ WHERE p.email = $email
 RETURN p;
 ```
 
-Chỉ dùng `PROFILE` trong môi trường kiểm thử hoặc khi hiểu rõ tác động của truy vấn; với query ghi, `PROFILE` vẫn thực thi thay đổi. Đừng chạy `PROFILE` tùy tiện trên lệnh ghi production.
+Only use `PROFILE` in test environments or when you fully understand the query's effects; for write queries, `PROFILE` still executes the mutations. Do not run `PROFILE` carelessly on production write statements.
 
-## 8. Kiểm tra readiness trước khi mở traffic
+## 8. Readiness Checks Before Opening Traffic
 
-Một quy trình deployment có thể chia thành các bước:
+A deployment workflow can be broken into stages:
 
 ```mermaid
 flowchart TD
@@ -214,24 +214,24 @@ flowchart TD
     G --> H[Mark application Ready]
 ```
 
-Quy trình gợi ý:
+Suggested workflow:
 
-1. Chạy migration schema bằng một bước deployment có quyền phù hợp.
-2. Chờ các index cần thiết hoàn tất population.
-3. Kiểm tra index và constraint tồn tại đúng định nghĩa.
-4. Xác nhận không có index bắt buộc ở trạng thái `POPULATING` hoặc `FAILED`.
-5. Chạy kiểm tra query plan đại diện nếu hiệu năng truy vấn là điều kiện phát hành.
-6. Chỉ sau khi tất cả điều kiện đạt, mới đánh dấu ứng dụng sẵn sàng nhận traffic.
+1. Run schema migrations in a deployment step with appropriate privileges.
+2. Wait for required indexes to finish populating.
+3. Verify that indexes and constraints exist with the exact expected definitions.
+4. Confirm no required index is in `POPULATING` or `FAILED` state.
+5. Run representative query plan checks if query performance is a release gate.
+6. Only after all conditions pass, mark the application ready to receive traffic.
 
-Trong hệ thống nhiều replica, tránh để tất cả instance đồng thời chạy migration DDL khi khởi động. Dùng một migration job hoặc cơ chế điều phối duy nhất; các instance ứng dụng chỉ kiểm tra schema và readiness. Điều này giảm cạnh tranh DDL và giúp rollout có kết quả nhất quán.
+In multi-replica systems, avoid letting all instances execute DDL migrations simultaneously at startup. Use a single migration job or leader coordination mechanism; application instances should only verify schema and readiness. This reduces DDL contention and yields consistent rollout outcomes.
 
-Readiness probe nên phản ánh khả năng phục vụ traffic, còn liveness probe chỉ kiểm tra process có còn hoạt động hay không. Schema chưa sẵn sàng thường nên làm readiness fail, không nhất thiết làm process bị restart liên tục.
+Readiness probes should reflect the ability to serve traffic, while liveness probes only verify whether the process is alive. An unready schema should typically fail readiness, not trigger continuous process restarts.
 
-## 9. Triển khai migration schema có kiểm soát
+## 9. Deploying Controlled Schema Migrations
 
-Trong môi trường phát triển, có thể tạo index và constraint bằng Cypher thủ công. Với production, nên lưu DDL thành migration có version, review cùng code và áp dụng theo thứ tự.
+In development environments, indexes and constraints might be created manually via Cypher. For production, store DDL in versioned migrations, review them alongside code, and apply them in order.
 
-Ví dụ một migration:
+Example migration:
 
 ```cypher
 // V004__person_schema.cypher
@@ -244,58 +244,58 @@ FOR (p:Person)
 ON (p.name);
 ```
 
-Migration cần được kiểm tra trên dữ liệu gần với production vì việc tạo uniqueness constraint có thể thất bại khi dữ liệu cũ bị trùng. Với index lớn, population có thể mất thời gian và tiêu thụ tài nguyên. Lên lịch migration phù hợp, theo dõi tiến độ và không mở traffic phụ thuộc index trước khi xác minh `ONLINE`.
+Migrations should be tested on production-like data because creating a uniqueness constraint can fail when legacy data has duplicates. For large indexes, population can take time and consume resources. Schedule migrations appropriately, monitor progress, and do not open index-dependent traffic before verifying `ONLINE`.
 
-Không dựa hoàn toàn vào việc SDN hoặc ứng dụng tự tạo schema lúc khởi động để quản lý production. Annotation mapping mô tả cách Java ánh xạ graph; migration có version là nơi kiểm soát thay đổi schema, rollback strategy và lịch sử triển khai.
+Do not rely on SDN or the application auto-creating schemas at startup to manage production. Mapping annotations describe how Java maps the graph; versioned migrations are where schema changes, rollback strategies, and deployment history are controlled.
 
-## 10. Quyền truy cập khi kiểm tra schema
+## 10. Access Privileges When Inspecting Schemas
 
-Các lệnh `SHOW INDEXES`, `SHOW CONSTRAINTS`, tạo/xóa schema và một số procedure quản trị cần quyền tương ứng. Tài khoản runtime thường chỉ cần quyền đọc/ghi dữ liệu nghiệp vụ; không nên cấp quyền quản trị schema cho mọi instance chỉ để chúng tự kiểm tra hoặc sửa schema.
+`SHOW INDEXES`, `SHOW CONSTRAINTS`, schema creation/deletion, and certain administrative procedures require corresponding privileges. Runtime application accounts normally only need read/write privileges on business data; do not grant schema admin privileges to every application instance just so it can inspect or modify schemas.
 
-Có thể tách vai trò:
+You can separate roles:
 
-- **Migration identity:** có quyền tạo, thay đổi và xóa index/constraint trong deployment.
-- **Application identity:** có quyền truy cập dữ liệu nghiệp vụ và đọc thông tin schema cần thiết nếu policy cho phép.
-- **Operations identity:** dùng để điều tra trạng thái index, failure message và query plan.
+- **Migration identity:** authorized to create, alter, and drop indexes/constraints during deployment.
+- **Application identity:** authorized to access business data and read required schema metadata if policy permits.
+- **Operations identity:** used to investigate index states, failure messages, and query plans.
 
-Nếu ứng dụng không có quyền chạy `SHOW` hoặc procedure quản trị, hãy thực hiện bước kiểm tra trong migration/operations job thay vì bỏ qua kiểm tra hoặc cấp quyền quá rộng cho runtime.
+If the application lacks privileges to run `SHOW` or administrative procedures, run verification steps inside the migration/operations job rather than skipping checks or over-privileging the runtime account.
 
-## 11. Những lỗi thường gặp
+## 11. Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | How to fix |
 |---|---|---|
-| Chỉ thấy `CREATE INDEX` thành công rồi mở traffic | Index có thể vẫn đang `POPULATING` | Chờ và xác nhận `ONLINE` bằng `SHOW INDEXES` |
-| Không kiểm tra index `FAILED` | Truy vấn có thể không có index mong đợi | Đọc `failureMessage`, sửa nguyên nhân và chạy migration lại |
-| Chỉ kiểm tra tên index | Có thể dùng nhầm label, property hoặc index type | Đối chiếu toàn bộ định nghĩa |
-| Nhầm index thường với uniqueness constraint | Dữ liệu trùng vẫn có thể được ghi | Kiểm tra `SHOW CONSTRAINTS` và tạo constraint cần thiết |
-| Xóa backing index của constraint | Constraint có thể bị ảnh hưởng hoặc thao tác bị từ chối | Thay đổi constraint sở hữu index |
-| Dùng `IF NOT EXISTS` để mong sửa định nghĩa cũ | Schema drift vẫn còn | Tạo migration mới để drop/recreate có kiểm soát |
-| Tạo uniqueness constraint khi dữ liệu còn trùng | Migration thất bại | Chạy truy vấn tìm duplicate và làm sạch trước |
-| Cho mọi replica chạy DDL khi startup | Tăng cạnh tranh và khó kiểm soát rollout | Dùng một migration job duy nhất |
-| Dùng `PROFILE` trên query ghi production | Query thực sự thực thi và có thể thay đổi dữ liệu | Dùng `EXPLAIN` hoặc test trong môi trường riêng |
-| Coi readiness và liveness là một | Schema chưa sẵn sàng có thể làm process restart liên tục | Dùng readiness để chặn traffic, liveness để kiểm tra process |
+| Seeing `CREATE INDEX` succeed and opening traffic immediately | The index may still be `POPULATING` | Wait and verify `ONLINE` via `SHOW INDEXES` |
+| Not checking for `FAILED` indexes | Queries may lack the expected index | Read `failureMessage`, fix the root cause, and re-run the migration |
+| Checking only index names | May use the wrong label, property, or index type | Verify the full definition |
+| Confusing regular indexes with uniqueness constraints | Duplicate data can still be written | Check `SHOW CONSTRAINTS` and create needed constraints |
+| Dropping a constraint's backing index | Constraint may be affected or operation rejected | Manage the owning constraint instead |
+| Using `IF NOT EXISTS` expecting to fix old definitions | Schema drift remains | Create a new migration to drop/recreate cleanly |
+| Creating a uniqueness constraint while data has duplicates | Migration fails | Run duplicate detection queries and clean up first |
+| Letting every replica run DDL on startup | Increases contention and makes rollouts unpredictable | Use a single migration job |
+| Running `PROFILE` on production write queries | The query actually executes and mutates data | Use `EXPLAIN` or test in an isolated environment |
+| Treating readiness and liveness identically | An unready schema can cause endless container restarts | Use readiness to gate traffic and liveness for process health |
 
-## 12. Bài tập thực hành
+## 12. Hands-on Exercise
 
-Giả sử ứng dụng có node `Person` với `email`, `name` và node `Order` với `createdAt`.
+Suppose an application has `Person` nodes with `email`, `name` and `Order` nodes with `createdAt`.
 
-1. Tạo uniqueness constraint `person_email_unique` trên `Person.email`.
-2. Tạo range index `person_name_index` trên `Person.name`.
-3. Chạy `SHOW INDEXES` và ghi lại `type`, `labelsOrTypes`, `properties`, `state`, `populationPercent`.
-4. Chạy `CALL db.awaitIndexes(300)` rồi kiểm tra lại các index cần thiết đã `ONLINE` chưa.
-5. Chạy `SHOW CONSTRAINTS` và xác nhận constraint email đúng label/property.
-6. Tạo dữ liệu email trùng trong môi trường thử nghiệm, chạy truy vấn phát hiện duplicate và quan sát việc tạo constraint thất bại nếu dữ liệu chưa được làm sạch.
-7. Dùng `EXPLAIN` cho truy vấn tìm Person theo email và kiểm tra operator seek.
-8. Cố ý thay đổi định nghĩa index trong môi trường thử nghiệm để mô phỏng schema drift; xác định vì sao `IF NOT EXISTS` không tự sửa định nghĩa cũ.
-9. Thiết kế readiness gate: ứng dụng chỉ nhận traffic khi constraint bắt buộc tồn tại và index bắt buộc đã `ONLINE`.
+1. Create a uniqueness constraint `person_email_unique` on `Person.email`.
+2. Create a range index `person_name_index` on `Person.name`.
+3. Run `SHOW INDEXES` and record `type`, `labelsOrTypes`, `properties`, `state`, and `populationPercent`.
+4. Run `CALL db.awaitIndexes(300)` and then re-check whether required indexes are `ONLINE`.
+5. Run `SHOW CONSTRAINTS` and confirm the email constraint matches the right label/property.
+6. Insert duplicate email data in a test environment, run a duplicate-detection query, and observe constraint creation failing until the data is cleaned.
+7. Use `EXPLAIN` on a query looking up a `Person` by email and check the seek operator.
+8. Intentionally alter an index definition in a test environment to simulate schema drift; explain why `IF NOT EXISTS` does not automatically fix the old definition.
+9. Design a readiness gate: the application only accepts traffic once required constraints exist and required indexes are `ONLINE`.
 
-Sau bài tập, hãy giải thích được khác biệt giữa index và constraint, trạng thái population, backing index, schema drift và lý do cần tách migration khỏi startup của từng application replica.
+After completing the exercise, make sure you can explain the difference between indexes and constraints, population states, backing indexes, schema drift, and why migrations must be separated from individual application replica startup.
 
-## Kết luận
+## Conclusion
 
-Trước khi phục vụ traffic, hãy kiểm tra index và constraint trực tiếp trên Neo4j thay vì chỉ dựa vào việc lệnh tạo schema đã chạy. `SHOW INDEXES` cho biết định nghĩa và trạng thái population; `db.awaitIndexes()` giúp chờ index hoàn tất; `SHOW CONSTRAINTS` xác nhận invariant dữ liệu. Đối chiếu tên, loại, label/type và property với schema mong đợi, kiểm tra query plan đại diện và chỉ mở readiness khi các thành phần bắt buộc đã sẵn sàng. Quản lý DDL bằng migration có version và chạy migration một lần giúp deployment an toàn, có thể kiểm tra và truy vết.
+Before serving traffic, verify indexes and constraints directly in Neo4j instead of relying solely on schema creation statements having executed. `SHOW INDEXES` reports definitions and population states; `db.awaitIndexes()` waits for indexes to finish populating; `SHOW CONSTRAINTS` confirms data invariants. Compare names, types, labels/types, and properties against the expected schema, check representative query plans, and only mark the application ready once all required components are ready. Managing DDL with versioned migrations executed once keeps deployments safe, verifiable, and traceable.
 
-## Tài liệu tham khảo
+## References
 
 - [Neo4j Cypher Manual – SHOW INDEXES](https://neo4j.com/docs/cypher-manual/current/indexes/search-performance-indexes/list-indexes/)
 - [Neo4j Cypher Manual – SHOW CONSTRAINTS](https://neo4j.com/docs/cypher-manual/current/constraints/managing-constraints/)

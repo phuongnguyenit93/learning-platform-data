@@ -1,109 +1,109 @@
-# Test resource exhaustion trong Spring Batch
+# Resource Exhaustion Testing in Spring Batch
 
-## 1. Mục tiêu và bối cảnh
+## 1. Purpose and Context
 
-**Resource exhaustion** là tình huống một hoặc nhiều tài nguyên cần thiết cho batch job bị dùng hết hoặc tiến sát giới hạn: CPU, heap, thread, JDBC connection, bộ nhớ đệm, dung lượng đĩa, I/O, kết nối mạng hoặc năng lực của dịch vụ phụ thuộc. Trước khi thật sự cạn kiệt, hệ thống thường đã bước vào trạng thái **saturation** (bão hòa): hàng đợi dài hơn, thời gian chờ tăng và throughput không còn tăng khi bổ sung worker.
+**Resource exhaustion** occurs when one or more resources required by a batch job run out or approach their limits: CPU, heap, threads, JDBC connections, buffers, disk space, I/O, network connections, or dependent service capacity. Even before full exhaustion hits, the system typically enters **saturation**: queues lengthen, wait times climb, and adding more workers stops increasing throughput.
 
-Trong module **SPRING_BATCH_SCALING_OPERATIONS**, việc mở rộng Spring Batch bằng multi-threaded step, parallel steps, partitioning hoặc xử lý phân tán chỉ có ý nghĩa khi tổng tải nằm trong ngân sách tài nguyên thực tế. Bài kiểm thử này giúp nhận biết điểm bão hòa, thiết kế giới hạn đồng thời, đánh giá khả năng tự phục hồi và chứng minh dữ liệu vẫn đúng khi job bị thiếu tài nguyên.
+Within the **SPRING_BATCH_SCALING_OPERATIONS** module, scaling Spring Batch via multi-threaded steps, parallel steps, partitioning, or distributed processing makes sense only when aggregate load fits inside real resource budgets. This test discipline helps pinpoint saturation thresholds, set concurrency caps, evaluate self-recovery, and prove data stays accurate when a job runs short on resources.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Xây dựng phép thử gây áp lực lên từng tài nguyên trong môi trường kiểm thử cô lập.
-- Phân biệt nút thắt CPU, heap/GC, connection pool, thread pool, database, disk và hệ thống bên ngoài qua số liệu.
-- Đo mức suy giảm throughput, latency, tỷ lệ lỗi và chất lượng restart khi tăng độ đồng thời.
-- Chọn giới hạn concurrency, queue, chunk, partition và cơ chế backpressure dựa trên bằng chứng.
-- Định nghĩa điều kiện dừng và tiêu chí đạt để phép thử an toàn, tái lập được.
+- Build targeted pressure tests for individual resources inside an isolated test environment.
+- Distinguish CPU, heap/GC, connection pool, thread pool, database, disk, and external system bottlenecks using metrics.
+- Measure throughput degradation, latency, error rates, and restart quality as concurrency increases.
+- Choose concurrency, queue, chunk, partition, and backpressure limits backed by evidence.
+- Define stop conditions and pass criteria so tests remain safe and reproducible.
 
-> **Phạm vi:** Kiểm thử tải có kiểm soát trên staging/test với dữ liệu tổng hợp hoặc dữ liệu đã được cho phép sử dụng. Không chủ động gây cạn tài nguyên trên hệ thống production dùng chung.
+> **Scope:** Controlled load testing in staging/test environments using synthetic or authorized datasets. Never intentionally exhaust resources on shared production systems.
 
-## 2. Resource exhaustion xuất hiện ở đâu?
+## 2. Where Does Resource Exhaustion Appear?
 
-Một job có thể đọc dữ liệu nhanh hơn khả năng ghi, sinh nhiều chunk đang xử lý hoặc khiến hàng chục partition cạnh tranh cùng một nguồn kết nối. Các dấu hiệu phổ biến:
+A job can read data faster than it writes, spawn too many in-flight chunks, or force dozens of partitions to fight over one connection pool. Common patterns:
 
-| Tài nguyên | Cơ chế gây cạn kiệt | Tín hiệu cần đo | Hệ quả điển hình |
+| Resource | Exhaustion Mechanism | Signals to Measure | Typical Consequence |
 |---|---|---|---|
-| CPU | Quá nhiều processor, serialization, compression hoặc thread tranh CPU | CPU utilization, load/runnable threads, throughput | CPU gần 100%, throughput chững, thời gian xử lý mỗi chunk tăng |
-| Heap / GC | Chunk lớn, nhiều item đồng thời, queue tích lũy object, cache tăng vô hạn | Heap used/committed, old-gen, GC pause/time, OOM | GC dày, pause dài, OutOfMemoryError |
-| Worker thread | Executor quá nhiều tác vụ hoặc queue không giới hạn | Active threads, queue depth, rejected task, thread dump | Task bị dồn, latency tăng, có thể không nhận thêm việc |
-| JDBC connection | Số giao dịch đồng thời vượt giới hạn pool hoặc database | Active/idle/pending connections, acquisition latency, timeout | Chờ connection, timeout, rollback, job thất bại |
-| Database | Query/transaction cùng tranh lock, CPU, IOPS hoặc connection phía DB | Lock wait, deadlock, slow query, DB CPU/IO, transaction duration | Ghi chậm, retry/rollback tăng, throughput giảm |
-| Đĩa và file handle | File tạm, sort/spill, log quá nhiều, reader/writer mở tài nguyên không đóng | Disk free, IOPS, I/O wait, open files/handles | IOException, disk full, đọc/ghi bị chặn |
-| Network, API, broker | Quá nhiều request, kết nối, message đang chờ ack hoặc rate limit | Request latency, timeout, 429/5xx, consumer lag, in-flight | Retry storm, backlog tăng, thông lượng giảm |
+| CPU | Too many processors, serialization, compression, or CPU thread contention | CPU utilization, load/runnable threads, throughput | CPU near 100%, flat throughput, rising per-chunk duration |
+| Heap / GC | Large chunks, many concurrent items, queued object buildup, unbounded caches | Heap used/committed, old-gen, GC pauses/time, OOM | Frequent GC, long pauses, `OutOfMemoryError` |
+| Worker threads | Executor overloaded or unbounded queue | Active threads, queue depth, rejected tasks, thread dumps | Tasks pile up, latency climbs, may stop accepting work |
+| JDBC connections | Concurrent transactions exceed pool or database limits | Active/idle/pending connections, acquisition latency, timeouts | Connection waits, timeouts, rollbacks, job failure |
+| Database | Queries/transactions contend on locks, CPU, IOPS, or DB connections | Lock waits, deadlocks, slow queries, DB CPU/IO, txn duration | Slow writes, rising retries/rollbacks, falling throughput |
+| Disk and file handles | Temp files, sorts/spills, excessive logs, unclosed reader/writer handles | Disk free, IOPS, I/O wait, open files/handles | `IOException`, disk full, blocked reads/writes |
+| Network, API, broker | Too many requests, connections, unacked messages, or rate limits | Request latency, timeouts, 429/5xx, consumer lag, in-flight | Retry storms, growing backlog, falling throughput |
 
-Hai lưu ý thường bị bỏ sót:
+Two frequently overlooked points:
 
-1. **Tài nguyên chia sẻ không chỉ nằm trong worker.** JobRepository, connection pool cho metadata, database nghiệp vụ, message broker và dịch vụ API đều có giới hạn. Nhiều Job chạy cùng lúc phải cộng dồn nhu cầu của chúng.
-2. **Cạn kiệt có thể do tải tồn đọng, không phải tải đang xử lý.** Một queue không giới hạn có thể giấu hiện tượng quá tải trong nhiều phút rồi mới làm đầy heap hoặc kéo dài thời gian hoàn tất job.
+1. **Shared resources do not live solely inside workers.** `JobRepository`, metadata connection pools, business databases, message brokers, and external APIs all have limits. Concurrent jobs must sum their combined demand.
+2. **Exhaustion can stem from queued backlog rather than active work.** An unbounded queue can mask overload for minutes before blowing heap or dragging out job completion.
 
-Ví dụ: một job đọc 2 triệu bản ghi, chia 12 partition và mỗi worker xử lý nhiều chunk. Nếu tất cả partition cùng ghi vào database với pool chỉ có 8 connection, nhiều luồng sẽ chờ connection. Việc tăng từ 12 lên 24 partition có thể làm thời gian chờ và timeout tăng mà số bản ghi ghi thành công mỗi giây lại giảm.
+For example, a job reads 2 million records, splits into 12 partitions, and processes multiple chunks per worker. If every partition writes to a database through an 8-connection pool, threads block waiting for connections. Bumping from 12 to 24 partitions can increase wait times and timeouts while reducing successfully written records per second.
 
-## 3. Xác định ngân sách tài nguyên trước khi thử
+## 3. Defining Resource Budgets Before Testing
 
-Không có một con số thread hay chunk size tối ưu cho mọi workload. Trước mỗi phép thử, ghi rõ các giới hạn:
+No single thread count or chunk size fits every workload. Before each test, document explicit budgets:
 
-| Tham số | Ý nghĩa khi kiểm thử |
+| Parameter | Meaning During Testing |
 |---|---|
-| Số job/step chạy đồng thời | Tổng số nguồn tạo tải trong một JVM và trên toàn cụm |
-| Kích thước chunk | Số item có thể được giữ và xử lý trong một transaction/chunk |
-| Số worker hoạt động thực tế | Phụ thuộc cấu hình executor, cơ chế giới hạn tác vụ của Step và trạng thái queue |
-| Grid size / số partition | Mức chia nhỏ công việc; không đồng nghĩa luôn có bấy nhiêu worker chạy thực |
-| Connection pool | Giới hạn connection của cả ứng dụng; cần dự phòng cho JobRepository và tác vụ khác nếu cùng pool |
-| Bộ nhớ cho một item | Bao gồm object graph, dữ liệu tạm trong processor/writer và overhead của JVM |
-| External rate limit / DB capacity | Trần năng lực của thành phần chậm nhất trong pipeline |
+| Concurrent jobs/steps | Total load-generating sources in one JVM and across the cluster |
+| Chunk size | Items held and processed inside one transaction/chunk |
+| Actual active workers | Governed by executor config, Step task throttling, and queue state |
+| Grid size / partition count | Logical work splitting; does not automatically equal active workers |
+| Connection pool | App-wide connection cap; reserve headroom for `JobRepository` and other tasks if shared |
+| Memory per item | Includes object graphs, temporary processor/writer data, and JVM overhead |
+| External rate limits / DB capacity | Throughput ceiling of the slowest pipeline stage |
 
-Với một workload đồng nhất, có thể dùng ước lượng **để thiết kế test**, không coi đó là giới hạn bộ nhớ chính xác:
+For homogeneous workloads, use rough estimates **for test planning**—never as exact memory guarantees:
 
 ~~~text
-In-flight item memory (xấp xỉ)
+In-flight item memory (approx.)
   ≈ concurrent chunks × chunk size × average retained bytes per item
 
 Total memory
-  ≈ JVM baseline + in-flight item memory + queues/buffers/cache
-    + memory của reader/writer/driver + GC overhead
+  ≈ JVM baseline + in-flight item memory + queues/buffers/caches
+    + reader/writer/driver memory + GC overhead
 
-Connection demand (xấp xỉ)
-  ≈ số transaction/request DB thực sự đồng thời
-    + connection dành cho metadata/health check/tác vụ khác
+Connection demand (approx.)
+  ≈ truly concurrent DB transactions/requests
+    + connections reserved for metadata/health checks/other tasks
 ~~~
 
-Ví dụ giả định: 8 chunk đồng thời, chunk size 500 và mỗi item cùng dữ liệu tạm chiếm trung bình 4 KiB tạo khoảng 15,6 MiB cho phần item đang giữ. Con số này **chưa** tính object retention, kết quả trung gian, JDBC buffer, queue, GC và các batch job khác. Vì vậy cần đo heap thật thay vì quyết định bằng phép nhân duy nhất.
+Hypothetical example: 8 concurrent chunks × chunk size 500 × 4 KiB average item + temp data yields ~15.6 MiB for active item payloads alone. That excludes object retention, intermediate structures, JDBC buffers, queues, GC, and other batch jobs. Measure actual heap rather than deciding from a single multiplication.
 
-Đối với JDBC, một thread có thể không giữ connection trong toàn bộ vòng đời, nhưng bước ghi đồng thời vẫn có thể đòi hỏi nhiều connection. Nếu nhiều datasource cùng tồn tại, đo từng pool và tổng năng lực của DB. Nếu worker phân tán theo nhiều JVM, nhân ngân sách pool theo số instance, đồng thời xem xét giới hạn connection toàn database.
+For JDBC, a thread may not hold a connection across its entire lifecycle, yet concurrent writes still demand connections simultaneously. When multiple datasources exist, measure each pool and total DB capacity. Across multi-JVM workers, multiply pool budgets by instance count against cluster-wide DB limits.
 
-**Nguyên tắc:** Chọn điểm khởi đầu thấp, sau đó tăng dần độ đồng thời trong khi đo cả ứng dụng và hệ thống phụ thuộc. Khi throughput gần như không cải thiện nhưng thời gian chờ hoặc lỗi tăng, đã có dấu hiệu đi qua vùng hiệu quả.
+**Principle:** Start low, then step up concurrency while watching both the application and dependencies. When throughput stops improving while wait times or errors climb, you have crossed past the efficient region.
 
-## 4. Thiết kế phép thử có thể tái lập
+## 4. Designing Repeatable Tests
 
-### 4.1. Chuẩn bị baseline
+### 4.1. Preparing the Baseline
 
-Tạo một bộ dữ liệu đại diện: item nhỏ/lớn, phân phối kích thước thực tế, số bản ghi đủ dài để JVM và database qua giai đoạn khởi động, đồng thời có các partition lệch tải nếu hệ thống thực có skew. Mỗi lần chạy phải dùng cùng dữ liệu đầu vào, cùng cấu hình hạ tầng và trạng thái DB tương đương. Dùng job instance/parameters và vùng output riêng để tránh đọc lại kết quả của lần thử trước.
+Build a representative dataset: small and large items, realistic size distributions, enough rows to clear JVM and DB startup phases, and skewed partitions if production has skew. Every run must share identical input data, infrastructure config, and DB state. Use isolated job instances/parameters and output namespaces so runs never read leftovers from prior runs.
 
-Ghi lại phiên bản JDK, Spring Batch, cấu hình JVM heap, giới hạn CPU/memory container, cấu hình pool, chunk size, mức parallelism, số worker/instance, cấu hình DB, lưu lượng hệ thống khác và thời điểm đo. Chạy warm-up nếu phù hợp; lấy ít nhất vài lần lặp cho mỗi cấu hình để phân biệt biến động ngẫu nhiên với xu hướng thật.
+Record JDK and Spring Batch versions, JVM heap flags, container CPU/memory limits, pool config, chunk size, parallelism, worker/instance counts, DB config, co-located traffic, and run timestamps. Warm up when appropriate; run multiple iterations per configuration to separate random noise from real trends.
 
-Ở baseline, đo throughput bền vững (item/giây), thời gian hoàn thành, p95/p99 duration mỗi chunk hoặc mỗi lần ghi, mức dùng heap/GC, CPU, connection pending, queue depth và tỷ lệ lỗi. Kiểm tra số bản ghi đầu ra thực tế thay vì chỉ xem trạng thái COMPLETED.
+At baseline, measure sustainable throughput (items/sec), completion time, p95/p99 chunk or write duration, heap/GC usage, CPU, pending connections, queue depth, and error rates. Always verify actual output record counts rather than relying on `COMPLETED` status alone.
 
-### 4.2. Ma trận phép thử
+### 4.2. Test Matrix
 
-| Kiểu thử | Cách thực hiện | Câu hỏi cần trả lời |
+| Test Type | Execution Method | Question to Answer |
 |---|---|---|
-| Load ramp | Tăng 1 → 2 → 4 → 8 → 12 worker hoặc mức tương ứng với kiến trúc | Từ ngưỡng nào throughput không còn tăng tương xứng? |
-| Stress | Tăng tải vượt mức dự kiến trong thời gian ngắn, có giới hạn an toàn | Tài nguyên nào bão hòa trước? Lỗi xuất hiện theo thứ tự nào? |
-| Spike | Tăng đột ngột số partition/job hoặc lượng item, rồi hạ xuống | Queue có thoát backlog và phục hồi latency không? |
-| Soak/endurance | Giữ tải cao nhưng hợp lệ trong nhiều chu kỳ job | Có memory leak, connection leak, tăng handle hoặc suy giảm throughput theo thời gian không? |
-| Resource constraint | Giảm **có kiểm soát** CPU quota, heap, pool size hoặc băng thông I/O trên môi trường test | Hệ thống xử lý thiếu tài nguyên thế nào, có backpressure hay timeout có kiểm soát không? |
-| Recovery/restart | Làm một lần thử thất bại ở điểm được kiểm soát, khôi phục tài nguyên và restart | Có ghi trùng, bỏ sót, checkpoint sai hoặc retry vô hạn không? |
+| Load ramp | Step 1 → 2 → 4 → 8 → 12 workers or architecture equivalent | At what point does throughput stop scaling proportionally? |
+| Stress | Push past expected load briefly under safety caps | Which resource saturates first? In what order do errors appear? |
+| Spike | Suddenly spike partition/job count or item volume, then drop | Does the queue drain backlog and recover latency? |
+| Soak/endurance | Sustain high yet valid load across many job cycles | Are there memory leaks, connection leaks, handle growth, or throughput drift? |
+| Resource constraint | Reduce CPU quota, heap, pool size, or I/O bandwidth **in a controlled test** | How does the system degrade—clean backpressure/timeouts or crashes? |
+| Recovery/restart | Fail a run cleanly at a controlled point, restore resources, and restart | Any duplicate writes, omissions, corrupt checkpoints, or infinite retries? |
 
-Chỉ thay đổi **một nhóm biến chính** trong một đợt thử. Ví dụ để đánh giá JDBC pool, cố định số partition và chunk size, thử lần lượt pool size 4, 8, 12; sau đó mới đánh giá tương tác với concurrency. Việc tăng đồng thời cả pool, chunk, CPU và số worker sẽ khiến kết quả khó giải thích.
+Change only **one primary variable group** per sweep. For example, to evaluate the JDBC pool, fix partition count and chunk size while stepping pool size across 4, 8, and 12; test concurrency interactions separately afterward. Changing pool, chunk, CPU, and worker count together obscures causality.
 
-### 4.3. Guardrail và điểm dừng
+### 4.3. Guardrails and Stop Conditions
 
-Trước khi chạy, định nghĩa **ngưỡng dừng tự động** phù hợp môi trường: heap tiệm cận giới hạn cùng GC liên tục, tỷ lệ timeout vượt mức đã thỏa thuận, database latency ảnh hưởng tới hệ thống dùng chung, disk free xuống thấp hoặc queue tăng không kiểm soát. Đặt timeout cho phép thử, giới hạn số item/job, số lần retry và mức resource quota. Việc gây disk full hoặc cắt kết nối DB phải thực hiện trong tài nguyên test được cô lập.
+Before running, define **automatic stop thresholds** appropriate for the environment: heap nearing limits with continuous GC, timeouts exceeding agreed thresholds, DB latency impacting shared services, low disk free space, or runaway queue growth. Set test timeouts, item/job caps, retry limits, and resource quotas. Triggering disk-full or DB disconnects must happen strictly against isolated test resources.
 
-Thu thập logs, metrics và trạng thái JobRepository ngay cả khi test thất bại; không xóa state trước khi phân tích restart.
+Capture logs, metrics, and `JobRepository` state even on failed runs; never wipe state before analyzing restarts.
 
-## 5. Ví dụ cấu hình để kiểm soát áp lực
+## 5. Configuration Example for Controlling Pressure
 
-Đoạn sau minh họa cách cấu hình một **TaskExecutor có số thread và hàng đợi hữu hạn** cho multi-threaded step. API StepBuilder minh họa phong cách cấu hình Spring Batch 5.x; khi sử dụng phiên bản khác, đối chiếu API tương ứng.
+The snippet below shows configuring a **bounded-thread, bounded-queue `TaskExecutor`** for a multi-threaded step. The `StepBuilder` API reflects Spring Batch 5.x conventions; verify APIs if using a different version.
 
 ~~~java
 import java.util.concurrent.ThreadPoolExecutor;
@@ -129,7 +129,7 @@ class ResourceTestBatchConfig {
         ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
         executor.setCorePoolSize(4);
         executor.setMaxPoolSize(4);
-        executor.setQueueCapacity(8); // Không để queue phát triển vô hạn
+        executor.setQueueCapacity(8); // Prevent unbounded queue growth
         executor.setThreadNamePrefix("batch-resource-test-");
         executor.setRejectedExecutionHandler(
             new ThreadPoolExecutor.CallerRunsPolicy()
@@ -157,127 +157,127 @@ class ResourceTestBatchConfig {
 }
 ~~~
 
-Giải thích các lựa chọn:
+Configuration notes:
 
-- **4 thread và queue 8** là mức khởi đầu giả định để quan sát hệ thống, không phải cấu hình tối ưu. Tăng dần từng mức trong test và đối chiếu với connection pool cùng CPU.
-- **CallerRunsPolicy** làm bên nộp task phải thực thi task khi executor đã đầy, có thể tạo áp lực ngược (backpressure). Hãy xác minh hành vi thực tế của Step khi thay đổi rejection policy; nó không thay thế cơ chế kiểm soát tổng lưu lượng của toàn hệ thống.
-- **Chunk 200** giới hạn lượng item mỗi chunk và phạm vi transaction. Chunk lớn có thể giảm overhead commit nhưng làm tăng lượng dữ liệu lưu trong bộ nhớ và chi phí rollback.
-- **Reader và writer phải an toàn khi gọi đồng thời**. Nhiều ItemReader hoặc ItemWriter có state và không mặc nhiên thread-safe. Với reader stateful, cân nhắc partitioning với reader riêng cho từng StepExecution hoặc giải pháp đồng bộ phù hợp; không giả định rằng thêm @StepScope tự động tạo một reader cho mỗi thread.
-- **Pool size không tự chứng minh số chunk đồng thời.** Một số phiên bản/cấu hình Spring Batch còn có giới hạn concurrency ở tầng Step (ví dụ cơ chế throttle trước đây). Hãy đo active threads, chunk in-flight và rà soát API của phiên bản chạy thật, đặc biệt khi muốn thử trên 4 worker.
+- **4 threads and queue 8** is a starting point for observation, not an optimal universal setting. Step up gradually in tests alongside connection pool and CPU measurements.
+- **`CallerRunsPolicy`** forces the submitting thread to execute the task when the executor fills, providing backpressure. Verify actual Step behavior when switching rejection policies; it does not replace global rate/admission controls.
+- **Chunk 200** bounds items per chunk and transaction scope. Larger chunks cut commit overhead while increasing memory footprint and rollback replay cost.
+- **Reader and writer must be thread-safe.** Many `ItemReader` and `ItemWriter` implementations hold state and are not thread-safe by default. For stateful readers, use partitioning with dedicated per-`StepExecution` readers or proper synchronization—never assume `@StepScope` creates a separate reader per thread.
+- **Pool size alone does not guarantee concurrent chunk count.** Some Spring Batch versions/configs enforce step-level concurrency limits (such as legacy throttle mechanisms). Measure active threads and in-flight chunks and check your exact version's APIs, especially above 4 workers.
 
-Trong parallel steps hoặc partitioning, tổng tải là tổng các worker đang hoạt động, không chỉ số thread của executor trong một Step. Với remote partitioning/remote chunking, cũng phải tính số instance, prefetch, consumer concurrency và connection từ mỗi worker. Một queue hữu hạn ở một process không bảo đảm toàn cụm đã có backpressure.
+In parallel steps or partitioning, total load equals all active workers combined, not one Step's executor threads. In remote partitioning or remote chunking, also account for instance counts, prefetch, consumer concurrency, and per-worker connections. A bounded queue in one process does not guarantee cluster-wide backpressure.
 
-## 6. Thu thập và đọc số liệu
+## 6. Collecting and Interpreting Metrics
 
-Tối thiểu nên có cùng mốc thời gian cho ba tầng:
+Synchronize timestamps across at least three layers:
 
-| Tầng | Metric / quan sát | Ý nghĩa |
+| Layer | Metrics / Observations | Meaning |
 |---|---|---|
-| Spring Batch | Job/Step start-end, readCount, writeCount, filterCount, skipCount, commitCount, rollbackCount, exit status | Job tiến triển thế nào, có commit/rollback/skip bất thường không |
-| JVM/ứng dụng | CPU, live threads, heap/old-gen, GC time/pause, executor active, queue depth, rejection, retry count | Có bão hòa nội bộ, giữ object lâu hoặc xếp hàng quá mức không |
-| Hệ thống phụ thuộc | JDBC active/idle/pending và acquisition timeout, DB CPU/locks/IO, disk, network, API 429/5xx, broker lag | Giới hạn nằm ngoài JVM hay bên trong JVM |
+| Spring Batch | Job/Step start-end, `readCount`, `writeCount`, `filterCount`, `skipCount`, `commitCount`, `rollbackCount`, exit status | How the job progresses; whether unusual commits/rollbacks/skips occur |
+| JVM / application | CPU, live threads, heap/old-gen, GC time/pauses, executor active, queue depth, rejections, retry counts | Internal saturation, long object retention, or excessive queueing |
+| Dependent systems | JDBC active/idle/pending and acquisition timeouts, DB CPU/locks/IO, disk, network, API 429/5xx, broker lag | Whether the bottleneck sits outside or inside the JVM |
 
-Có thể xuất metric qua Micrometer/Actuator, JFR, GC logs, datasource pool metrics và dashboard hệ thống tùy stack. Tên metric cụ thể phụ thuộc thư viện và phiên bản; đừng xây dashboard chỉ dựa trên một tên có thể thay đổi. Với ThreadPoolTaskExecutor, kiểm tra trực tiếp **activeCount**, **poolSize** và **queue.size** của executor đang chạy cũng rất hữu ích.
+Export metrics via Micrometer/Actuator, JFR, GC logs, datasource pool instrumentation, and OS/cluster dashboards per your stack. Exact metric names depend on libraries and versions; avoid brittle dashboards tied to one mutable name. For `ThreadPoolTaskExecutor`, inspecting `activeCount`, `poolSize`, and `queue.size` directly at runtime is also helpful.
 
-Các chỉ số dẫn xuất:
+Derived metrics:
 
 ~~~text
-Throughput (item/s) = số item ghi thành công / thời gian đo (giây)
-Error rate           = số thao tác lỗi / tổng số thao tác thử
-CPU efficiency       = item ghi thành công / CPU-second tiêu thụ
-Backlog trend        = lượng đang chờ cuối khoảng - đầu khoảng
-Restart recovery     = thời gian từ lúc có lại tài nguyên đến khi job hoàn tất đúng dữ liệu
+Throughput (items/s) = successfully written items / measured duration (seconds)
+Error rate           = failed operations / total attempted operations
+CPU efficiency       = successfully written items / CPU-seconds consumed
+Backlog trend        = pending count at window end - pending count at window start
+Restart recovery     = time from resource restoration until job completes accurately
 ~~~
 
-Đếm **item ghi thành công** theo kết quả được commit và trạng thái đầu ra có thể đối soát. Một số processor lọc item, có retry và rollback; vì vậy không lấy readCount trừ writeCount rồi coi phần chênh lệch là mất dữ liệu. Với hệ thống có skip có chủ đích, công thức đối soát phải tuân theo quy tắc nghiệp vụ.
+Count **successfully written items** by committed outputs and reconcilable target state. Processors filter, retry, and roll back—never subtract `writeCount` from `readCount` and call the gap data loss. When intentional skips exist, follow business reconciliation rules.
 
-Đọc các chuỗi metric **theo thời gian**, không chỉ snapshot:
+Read metric **time series**, not isolated snapshots:
 
-- CPU cao ổn định, runnable thread nhiều, connection không phải nút thắt: nghiêng về CPU saturation hoặc tranh CPU.
-- Heap dạng răng cưa sau GC nhưng mức đáy tiếp tục tăng, full GC dày hơn: xem lại object retention, buffer, cache và queue.
-- JDBC pending tăng, active luôn sát max, acquisition time tăng: pool hoặc database đang quá tải. Tăng pool bừa bãi có thể đẩy nút thắt sang database.
-- Queue tăng liên tục trong khi throughput đứng yên: producer nhanh hơn consumer; cần giảm đầu vào hoặc tăng năng lực xử lý thật.
-- Rollback/retry tăng cùng với lock wait, query latency: có thể xảy ra contention ở database và retry storm.
+- High steady CPU, many runnable threads, no connection bottleneck: points to CPU saturation or contention.
+- Sawtooth heap after GC whose baseline keeps climbing, plus denser full GCs: inspect object retention in buffers, caches, and queues.
+- JDBC pending climbs while active stays pinned at max and acquisition time grows: pool or database overloaded. Enlarging the pool blindly can shift contention onto the DB.
+- Queue grows continuously while throughput stays flat: producer outpaces consumers; throttle input or increase true processing capacity.
+- Rollbacks/retries climb alongside lock waits and query latency: likely DB contention and a retry storm.
 
-Một log có dạng "connection timeout" cho biết thao tác lấy connection thất bại, nhưng **chưa đủ** kết luận chỉ cần tăng maximumPoolSize. Cần phân biệt pool bị giới hạn, transaction giữ connection quá lâu, lock contention hoặc chính database không phục vụ nổi tải.
+A "connection timeout" log shows connection checkout failed, yet **is not enough** to conclude you simply need a larger `maximumPoolSize`. Distinguish an undersized pool, long-held transactions, lock contention, and an overloaded database.
 
-## 7. Phân tích kết quả minh họa
+## 7. Analyzing Illustrative Results
 
-Giả sử chạy cùng bộ dữ liệu và chunk size 200, chỉ tăng số worker thực tế. Bảng sau là **số liệu giả định để luyện cách suy luận**, không phải benchmark của Spring Batch:
+Assume identical dataset and chunk size 200 while scaling only active workers. The table below contains **hypothetical numbers for reasoning practice**, not real Spring Batch benchmarks:
 
-| Worker hoạt động | Throughput (item/s) | p95 chunk (ms) | JDBC pending trung bình | Rollback |
+| Active Workers | Throughput (items/s) | p95 Chunk (ms) | Avg JDBC Pending | Rollbacks |
 |---:|---:|---:|---:|---:|
-| 2 | 1.800 | 240 | 0 | 0 |
-| 4 | 3.300 | 260 | 0 | 0 |
-| 8 | 4.100 | 520 | 3 | 2 |
-| 12 | 3.700 | 1.400 | 9 | 28 |
+| 2 | 1,800 | 240 | 0 | 0 |
+| 4 | 3,300 | 260 | 0 | 0 |
+| 8 | 4,100 | 520 | 3 | 2 |
+| 12 | 3,700 | 1,400 | 9 | 28 |
 
-Từ 2 lên 4 worker, throughput tăng mạnh. Từ 4 lên 8, mức tăng giảm và p95 gần gấp đôi. Từ 8 lên 12, throughput **giảm** dù worker nhiều hơn; đồng thời JDBC pending và rollback tăng. Đây là tín hiệu vùng bão hòa hoặc vượt tải ở đường truy cập dữ liệu. Bước tiếp theo là kiểm tra thời gian giữ transaction, pool max, DB locks/IO/CPU và các workload đang chia sẻ DB.
+From 2 to 4 workers, throughput scales strongly. From 4 to 8, gains taper and p95 roughly doubles. From 8 to 12, throughput **drops** despite more workers while JDBC pending and rollbacks spike—signaling saturation or overload along the data access path. Next, inspect transaction hold times, pool max, DB locks/IO/CPU, and co-located DB workloads.
 
-Không nên kết luận ngay "4 là con số tốt nhất" chỉ từ bảng này: còn phải so sánh mục tiêu SLO, độ ổn định qua nhiều lần lặp, tài nguyên dự phòng và tác động lên các job khác. Nếu tăng pool làm pending giảm nhưng DB lock wait vẫn tăng, tối ưu query/index, thời gian transaction hoặc phân vùng ghi có thể hiệu quả hơn tăng số kết nối.
+Do not immediately conclude "4 is best" from this table alone: also weigh SLO deadlines, multi-run stability, spare headroom, and impact on other jobs. If enlarging the pool cuts pending waits yet DB lock waits keep climbing, optimizing queries/indexes, transaction scope, or write partitioning beats adding connections.
 
-### Một quy trình chẩn đoán ngắn
+### Short Diagnostic Workflow
 
-1. **Giữ nguyên workload**, đối chiếu thời gian chạy và throughput với baseline.
-2. **Xác định metric tăng trước**: CPU, heap/GC, executor queue, JDBC pending, DB lock hay network timeout.
-3. **Kiểm tra tài nguyên được chia sẻ** giữa nhiều step/job/instance; xem có hoạt động ngoài test đang chiếm quota không.
-4. **Thay đổi một giới hạn** (worker, chunk, pool, prefetch, rate limit) và chạy lại cùng dữ liệu.
-5. **Đối soát đầu ra và restart**, kể cả khi throughput đã cải thiện.
+1. **Hold workload constant** and compare runtime and throughput against baseline.
+2. **Identify which metric spiked first:** CPU, heap/GC, executor queue, JDBC pending, DB locks, or network timeouts.
+3. **Check shared resources** across steps/jobs/instances for competing non-test workloads.
+4. **Adjust one limit** (workers, chunk size, pool, prefetch, rate limit) and re-run on identical data.
+5. **Reconcile outputs and restarts**, even after throughput improves.
 
-## 8. Kiểm tra hành vi khi cạn kiệt và khả năng restart
+## 8. Testing Exhaustion Behavior and Restartability
 
-Resource exhaustion còn là bài kiểm thử tính đúng đắn, không chỉ đo tốc độ. Khi connection pool hết chỗ, ứng dụng có thể nhận timeout; khi heap thực sự hết, tiến trình có thể dừng trước khi ghi đầy đủ trạng thái checkpoint. Với chunk-oriented step, commit và trạng thái ExecutionContext có vai trò quan trọng trong việc tiếp tục xử lý, nhưng tính restart được còn phụ thuộc reader/writer và transaction boundary.
+Resource exhaustion tests correctness, not just speed. When connection pools exhaust, apps hit timeouts; when heap truly exhausts, processes can die before flushing checkpoints. In chunk-oriented steps, commits and `ExecutionContext` underpin resumption, yet restartability still hinges on reader/writer contracts and transaction boundaries.
 
-Kịch bản kiểm thử phục hồi:
+Recovery test scenario:
 
-1. Chạy một job có **đầu vào cố định** và khóa định danh output rõ ràng.
-2. Khi job đã commit một phần, tạo hạn chế tài nguyên có kiểm soát trong môi trường test (ví dụ giảm pool/CPU quota hoặc ngắt dependency test). Ghi lại thời điểm và trạng thái StepExecution.
-3. Xác minh job dừng/lỗi theo kỳ vọng, timeout và retry có giới hạn; thu thập last committed progress, lỗi và số lần rollback.
-4. Khôi phục dependency, restart theo cơ chế phù hợp của Spring Batch. Đảm bảo job instance/parameters không vô tình tạo một lần xử lý độc lập làm nhiễu kết quả.
-5. Đối soát số lượng, khóa duy nhất, checksum/tổng giá trị nghiệp vụ và các side effect. Quan sát xem queue, thread, connection, heap có trở về mức nền sau khi job kết thúc không.
+1. Run a job with **fixed input** and clear output identity keys.
+2. After partial commits, inject a controlled resource constraint in the test environment (e.g., shrink pool/CPU quota or sever a test dependency). Log timestamps and `StepExecution` states.
+3. Verify the job stops/fails as expected with bounded timeouts and retries; capture last committed progress, errors, and rollbacks.
+4. Restore the dependency and restart via standard Spring Batch mechanisms, ensuring job instance/parameters never accidentally spawn a fresh independent run.
+5. Reconcile counts, unique keys, checksums/business totals, and side effects. Confirm queues, threads, connections, and heap return to baseline after completion.
 
-Đặc biệt chú ý:
+Pay special attention to:
 
-- **Idempotency:** Chunk có thể được xử lý lại sau thất bại hoặc restart; thao tác ghi nên có khóa nghiệp vụ/UPSERT/deduplication hoặc cơ chế tương đương để tránh ghi trùng.
-- **Retry:** Chỉ retry lỗi tạm thời và có max-attempt/backoff/jitter hợp lý. Retry liên tục khi DB đã bão hòa làm tình hình xấu hơn. Lỗi như cấu hình sai, dữ liệu không hợp lệ cần phân loại riêng.
-- **Timeout:** Connection acquisition, truy vấn, I/O ngoài và job/test timeout cần có chính sách nhất quán. Timeout quá dài khiến thread bị giữ; quá ngắn gây lỗi giả.
-- **Skip:** Không dùng skip không giới hạn để làm job chuyển sang COMPLETED trong lúc hệ thống đang thiếu tài nguyên. Skip phải dựa trên quy tắc dữ liệu và được kiểm toán.
-- **Leak:** Sau nhiều lần job thành công và thất bại, open connections, threads, file handles và mức heap sau GC nên trở về vùng ổn định.
+- **Idempotency:** Chunks may replay after failures or restarts; writes need business keys, UPSERTs, deduplication, or equivalents to prevent duplicate writes.
+- **Retries:** Retry transient errors only, with sensible max attempts, backoff, and jitter. Blindly retrying against a saturated DB makes things worse. Separate config/bad-data errors from transient faults.
+- **Timeouts:** Align connection acquisition, SQL, external I/O, and job/test timeouts consistently. Too long stalls threads; too short triggers false failures.
+- **Skips:** Never use unbounded skips to force `COMPLETED` during resource shortages. Skips belong strictly to audited data rules.
+- **Leaks:** Across multiple passing and failing runs, open connections, threads, file handles, and post-GC heap must return to steady baseline.
 
-Nếu mất toàn bộ tiến trình do OOM, logs cuối cùng và metadata có thể không được flush đúng lúc. Khi đánh giá khả năng restart, cần xét cả trường hợp bị kill/terminate có kiểm soát và xác minh state thực sự được commit, thay vì giả định một lỗi JVM luôn có exit status đẹp trong JobRepository.
+If the entire process dies from OOM, final logs and metadata may never flush. When evaluating restartability, include controlled process kills and verify actually committed state instead of assuming JVM crashes always leave neat exit statuses in `JobRepository`.
 
-## 9. Đặt tiêu chí PASS/FAIL cho phép thử
+## 9. Setting PASS/FAIL Criteria
 
-Tiêu chí nên được chốt trước khi chạy theo SLO của hệ thống. Ví dụ **chỉ để minh họa**:
+Lock criteria against system SLOs before testing. **Illustrative example only:**
 
-| Hạng mục | Tiêu chí đạt ví dụ |
+| Item | Example Pass Criterion |
 |---|---|
-| Throughput | Ở tải mục tiêu duy trì ít nhất 3.000 item/giây trong cửa sổ đo ổn định |
-| Latency | p95 xử lý chunk dưới 800 ms trong tải mục tiêu |
-| Ổn định tài nguyên | Không có OOM, tăng heap sau GC kéo dài hoặc queue tăng liên tục |
-| Dependency | Không có connection acquisition timeout; DB lock wait không vượt ngưỡng đã thống nhất |
-| Tính đúng đắn | Đầu ra được đối soát đúng; không mất hoặc nhân đôi side effect nghiệp vụ |
-| Khả năng phục hồi | Sau khi bỏ hạn chế tài nguyên, restart hoàn tất trong thời gian mục tiêu và không tạo bản ghi trùng |
-| Chịu tải quá mức | Khi vượt tải, áp lực được giới hạn, lỗi được quan sát rõ, hệ thống trở về trạng thái bình thường sau khi giảm tải |
+| Throughput | Sustain at least 3,000 items/sec over steady window at target load |
+| Latency | p95 chunk processing under 800 ms at target load |
+| Resource stability | Zero OOMs, sustained post-GC heap growth, or runaway queue growth |
+| Dependencies | Zero connection acquisition timeouts; DB lock waits within agreed threshold |
+| Correctness | Outputs reconcile accurately; zero lost or duplicated business side effects |
+| Recoverability | After lifting resource constraints, restart finishes within target RTO with zero duplicates |
+| Overload handling | Under overload, pressure stays bounded, errors surface clearly, and system recovers once load eases |
 
-Với stress test, **không nhất thiết đòi hỏi zero error ở mọi mức tải**. Điều cần chứng minh là ngưỡng bão hòa được định lượng, lỗi có giới hạn, hệ thống không sụp đổ dây chuyền và có thể phục hồi. Nếu tải vượt quota làm job fail đúng với timeout và cảnh báo rõ ràng, đó có thể là hành vi mong đợi của test.
+In stress tests, **zero errors at every load level is not required**. What must be proven is that saturation thresholds are quantified, errors stay bounded, cascading collapse does not occur, and the system recovers cleanly. A job failing cleanly with explicit timeouts and alerts when pushed past quota can be the expected passing behavior.
 
-Mỗi báo cáo test nên ghi: workload và dữ liệu đầu vào; topology và version; worker/chunk/partition/pool/quota; đồ thị throughput, p95/p99, heap/GC, CPU, queue/JDBC; thời điểm xuất hiện bão hòa; lỗi đầu tiên và chuỗi lỗi tiếp theo; kết quả đối soát/restart; thay đổi cấu hình được đề xuất và phép thử cần chạy lại.
+Every test report should document: workload and input data; topology and versions; workers/chunks/partitions/pools/quotas; charts for throughput, p95/p99, heap/GC, CPU, and queues/JDBC; saturation onset timestamp; initial error and cascading errors; reconciliation/restart results; proposed config changes; and follow-up validation runs.
 
-## 10. Bài thực hành
+## 10. Hands-On Exercise
 
-**Tình huống:** Một job import 5 triệu bản ghi đang chạy với 4 partition, chunk size 250, pool JDBC tối đa 10 connection. Nhóm muốn tăng lên 16 partition để rút ngắn thời gian chạy, trong khi ứng dụng còn cần connection cho metadata và các tác vụ khác.
+**Scenario:** A 5-million-record import job runs with 4 partitions, chunk size 250, and a 10-connection JDBC pool. The team wants to scale to 16 partitions to cut runtime, while the app also needs connections for metadata and background tasks.
 
-Hãy thực hiện trên môi trường test:
+Execute in a test environment:
 
-1. Đo baseline ở 4 partition; ghi throughput, p95 chunk, heap, CPU, active/pending JDBC connections, rollback và số record đích.
-2. Thử 8 rồi 16 partition, cố định chunk size và workload. Đo **số worker đang hoạt động thực tế**, không dùng grid size để suy ra concurrency.
-3. Lặp lại phép thử với giới hạn concurrency phù hợp với pool và DB, theo dõi queue cùng thời gian chờ connection.
-4. Tạo một lần lỗi dependency có kiểm soát; sau khi khôi phục, restart job và đối soát output với baseline.
-5. Đề xuất cấu hình tối đa có dự phòng, nêu bằng chứng cụ thể vì sao nó phù hợp hơn các cấu hình còn lại.
+1. Measure baseline at 4 partitions; record throughput, p95 chunk duration, heap, CPU, active/pending JDBC connections, rollbacks, and target row count.
+2. Test 8 then 16 partitions with chunk size and workload fixed. Measure **actual active workers** rather than inferring concurrency from `gridSize`.
+3. Re-test with concurrency capped to match pool and DB budgets; watch queues and connection waits.
+4. Inject a controlled dependency outage; recover, restart the job, and reconcile output against baseline.
+5. Recommend a maximum safe configuration with headroom, presenting concrete evidence why it outperforms alternatives.
 
-**Câu hỏi tự kiểm tra:** Nếu tăng worker từ 8 lên 16 làm CPU chỉ tăng nhẹ nhưng JDBC pending, rollback và p99 tăng mạnh, bạn sẽ ưu tiên quan sát chỉ số nào ở database trước khi tăng connection pool? Vì sao? Nếu heap sau mỗi lần GC đều cao hơn lần trước trong soak test, bạn sẽ kiểm tra object retention ở queue, cache và reader/writer bằng cách nào?
+**Self-check questions:** If scaling workers from 8 to 16 raises CPU slightly while spiking JDBC pending, rollbacks, and p99, which database metrics do you inspect first before enlarging the connection pool, and why? If post-GC heap climbs higher after every GC cycle during a soak test, how do you inspect object retention across queues, caches, and readers/writers?
 
-## 11. Ghi nhớ
+## 11. Takeaways
 
-Kiểm thử resource exhaustion phải xác định được **tài nguyên giới hạn đầu tiên**, **ngưỡng bắt đầu suy giảm**, **cách hệ thống phản ứng khi quá tải** và **khả năng hoàn tất đúng dữ liệu sau phục hồi**. Tăng concurrency có thể làm batch nhanh hơn đến một điểm; vượt điểm đó, queue, tranh chấp và retry sẽ làm toàn hệ thống chậm đi. Quyết định scaling nên dựa trên chuỗi metric và phép thử tái lập được, đồng thời giữ đủ tài nguyên dự phòng cho JobRepository và các thành phần chia sẻ.
+Resource exhaustion testing must pinpoint the **first limiting resource**, **degradation onset threshold**, **overload response**, and **accurate post-recovery completion**. Raising concurrency accelerates batches only up to a point; beyond it, queueing, contention, and retries slow everything down. Base scaling decisions on time-series metrics and repeatable tests while keeping spare headroom for `JobRepository` and shared components.

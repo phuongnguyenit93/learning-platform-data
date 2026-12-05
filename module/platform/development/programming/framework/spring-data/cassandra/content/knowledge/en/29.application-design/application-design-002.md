@@ -1,87 +1,87 @@
-# Thiết kế API phù hợp các mẫu truy vấn và cursor
+# Designing APIs Aligned with Query Patterns and Cursors
 
-Một API liệt kê dữ liệu trông rất đơn giản: client gọi `GET /listings?page=3&size=20`, backend truy vấn cơ sở dữ liệu, trả một mảng JSON. Với Apache Cassandra, cách tiếp cận “tạo một bảng chuẩn hóa rồi cho API lọc, sắp xếp và nhảy trang tùy ý” thường **không phù hợp mô hình dữ liệu phân tán**. Cassandra phân phối dữ liệu dựa trên **partition key**, sắp xếp bên trong partition theo **clustering columns**, và hỗ trợ **paging state** để tiếp tục đọc; nó không cung cấp một offset-based pagination tổng quát và rẻ như cách nhiều ứng dụng SQL sử dụng.
+A data-listing API looks simple at first glance: the client calls `GET /listings?page=3&size=20`, the backend queries the database, and it returns a JSON array. With Apache Cassandra, the approach of "creating a normalized table and letting the API filter, sort, and jump to arbitrary pages" is usually **incompatible with the distributed data model**. Cassandra distributes data based on the **partition key**, orders rows within a partition by **clustering columns**, and supports **paging state** to resume reading; it does not provide cheap, general-purpose offset-based pagination like many SQL applications use.
 
-Thiết kế tốt bắt đầu từ **những câu hỏi mà API phải trả lời**, rồi suy ra bảng, khóa, truy vấn CQL, giới hạn dữ liệu và hợp đồng cursor. Cursor là **dấu mốc tiếp tục một đường truy vấn cụ thể**, không phải một số trang tùy ý có thể thay thế qua lại giữa các filter, người dùng và bảng.
+Good design starts from **the questions the API must answer**, then derives the tables, keys, CQL queries, data bounds, and cursor contract. A cursor is a **continuation marker for a specific query path**, not an arbitrary page number that can be swapped across filters, users, and tables.
 
-Bài này thuộc chương **Thiết kế ứng dụng** của module **`SPRING_DATA_CASSANDRA`**. Module giới thiệu truy cập Apache Cassandra bằng entity mapping, Repository, `CassandraTemplate` và CQL; chú trọng thiết kế bảng theo truy vấn, partition key, mức nhất quán, phân trang và hiệu năng trong hệ phân tán. Bài học đi từ **HTTP API contract** đến **data model**, sau đó minh họa Java Driver 4.x, Spring Data Cassandra và các vấn đề vận hành khi triển khai cursor.
+This lesson belongs to the **Application Design** chapter of the **`SPRING_DATA_CASSANDRA`** module. The module covers Apache Cassandra access using entity mapping, Repositories, `CassandraTemplate`, and CQL; it emphasizes query-driven table design, partition keys, consistency levels, pagination, and performance in a distributed system. This lesson moves from the **HTTP API contract** to the **data model**, then illustrates Java Driver 4.x, Spring Data Cassandra, and operational considerations when implementing cursors.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you will be able to:**
 
-1. Chuyển use case sản phẩm thành danh sách **access patterns** và thiết kế bảng Cassandra phục vụ đúng từng mẫu.
-2. Phân biệt `partition key`, `clustering order`, `LIMIT`, driver page size, paging state và offset.
-3. Đề xuất contract REST có `limit`/`cursor`/`hasMore`/`nextCursor` phù hợp với Cassandra.
-4. Thiết kế **cursor opaque**, gắn với tenant, filters, sort, query/schema version và thời hạn; bảo vệ bằng ký số.
-5. Đọc một trang bằng Java Driver `AsyncResultSet` hoặc dùng Spring Data `Slice`/`CassandraPageRequest` khi API/version hỗ trợ.
-6. Tránh thiết kế nhảy tới trang N, `COUNT(*)` trên dữ liệu lớn, `ALLOW FILTERING` và sort toàn cluster.
-7. Xử lý **bucket theo thời gian**, nhiều partition, dữ liệu thay đổi giữa các trang, cursor hết hạn và lỗi truy cập.
-8. Kiểm thử bảo mật, tính liên tục của paging, tải truy vấn và timeout trong môi trường có nhiều writer.
+1. Translate product use cases into a list of **access patterns** and design Cassandra tables tailored to each pattern.
+2. Distinguish `partition key`, `clustering order`, `LIMIT`, driver page size, paging state, and offset.
+3. Propose a REST contract with `limit`/`cursor`/`hasMore`/`nextCursor` tailored to Cassandra.
+4. Design an **opaque cursor** bound to tenant, filters, sort, query/schema version, and expiration; protected by a cryptographic signature.
+5. Read a page with Java Driver `AsyncResultSet` or use Spring Data `Slice`/`CassandraPageRequest` when supported by the API/version.
+6. Avoid designs that jump to page N, run `COUNT(*)` on large datasets, use `ALLOW FILTERING`, or attempt cluster-wide sorting.
+7. Handle **time-bucketed partitions**, multiple partitions, data changes between pages, expired cursors, and access errors.
+8. Test security, paging continuity, query load, and timeouts in environments with concurrent writers.
 
-## 1. Bắt đầu bằng API use case, không bắt đầu bằng entity
+## 1. Start with API Use Cases, Not Entities
 
-Giả sử hệ thống quản lý tin đăng cho thuê có những màn hình:
+Suppose a rental listing management system has these screens:
 
-| Use case | API dự kiến | Câu hỏi thực sự |
+| Use Case | Expected API | Actual Question |
 | --- | --- | --- |
-| Xem chi tiết một tin | `GET /v1/listings/{id}` | Tìm đúng một tin theo ID |
-| Xem tin gần đây của tenant | `GET /v1/tenants/{tenantId}/listings?day=...` | Tin của tenant X trong ngày D, mới trước |
-| Xem tin của chủ nhà | `GET /v1/hosts/{hostId}/listings` | Tin theo chủ nhà, có phân trang |
-| Xem trạng thái của booking | `GET /v1/bookings/{bookingId}` | Đọc trạng thái theo một khóa chính |
-| Tra cứu tin theo khu vực | `GET /v1/areas/{areaId}/listings` | Tin theo khu vực, sắp xếp nào? |
-| Tìm kiếm toàn văn | `GET /v1/listings/search?q=...` | Search text/filter tùy ý, không phải truy vấn Cassandra key đơn giản |
+| View details of one listing | `GET /v1/listings/{id}` | Find one exact listing by ID |
+| View recent listings for a tenant | `GET /v1/tenants/{tenantId}/listings?day=...` | Listings of tenant X on day D, newest first |
+| View listings by host | `GET /v1/hosts/{hostId}/listings` | Listings by host, paginated |
+| View status of a booking | `GET /v1/bookings/{bookingId}` | Read status by a primary key |
+| Look up listings by area | `GET /v1/areas/{areaId}/listings` | Listings by area, which sort order? |
+| Full-text search | `GET /v1/listings/search?q=...` | Arbitrary text search/filters, not a simple Cassandra key lookup |
 
-Một sơ đồ quan hệ chuẩn hóa duy nhất thường **không phục vụ hiệu quả tất cả** những truy vấn này. Cassandra khuyến khích **mỗi bảng hoặc một nhóm bảng được thiết kế cho một hoặc một vài access patterns có cấu trúc rõ ràng**.
+A single normalized relational schema generally **cannot serve all of these queries efficiently**. Cassandra encourages **one table or a group of tables designed for one or a few well-structured access patterns**.
 
-### Bốn câu hỏi phải có cho mỗi endpoint
+### Four Required Questions for Every Endpoint
 
-1. Client **biết trước khóa nào**? Tenant, host, ngày, ID, khu vực hay chỉ có một từ khóa?
-2. Có thể trả kết quả từ **một partition** hay phải đọc nhiều partition?
-3. Sắp xếp là theo **clustering key** hay yêu cầu sort tự do ngoài mô hình lưu?
-4. Tối đa một request được phép đọc bao nhiêu **rows, partitions, bytes và thời gian**?
+1. Which keys does the client **know upfront**? Tenant, host, day, ID, area, or only a search keyword?
+2. Can the result be returned from **a single partition** or must it read multiple partitions?
+3. Is the ordering defined by a **clustering key** or does it require arbitrary sorting outside the storage layout?
+4. What is the maximum number of **rows, partitions, bytes, and time** a single request is allowed to read?
 
-Nếu không trả lời được bốn câu này, không nên vội thêm tham số `page` hoặc `sort` cho endpoint.
+If you cannot answer these four questions, do not rush to add `page` or `sort` parameters to the endpoint.
 
-## 2. Mô hình query-first của Cassandra
+## 2. Cassandra's Query-First Model
 
-Ở RDBMS, lập trình viên có thể bắt đầu bằng `Listing` rồi thêm chỉ mục cho các truy vấn. Cassandra lại có những giới hạn phân tán cần tôn trọng:
+In an RDBMS, developers might start with a `Listing` table and add indexes for queries later. Cassandra has distributed constraints that must be respected:
 
-- **Partition key** xác định nơi dữ liệu được phân phối đến các replica.
-- **Clustering columns** xác định thứ tự lưu bên trong một partition và khả năng truy vấn/range theo prefix.
-- **Regular columns** không tự tạo khả năng lọc hiệu quả cho mọi điều kiện.
-- Một truy vấn thiếu khóa có thể cần đọc nhiều partition, chỉ mục hoặc giải pháp search riêng, tùy phiên bản và workload.
-- `ORDER BY` trong CQL bị ràng buộc bởi schema/clustering order; không phải sort arbitrary mọi cột.
+- The **partition key** determines where data is distributed across replicas.
+- **Clustering columns** determine the storage order inside a partition and enable prefix/range queries.
+- **Regular columns** do not automatically provide efficient filtering for arbitrary predicates.
+- A query missing key predicates may require reading multiple partitions, indexes, or a dedicated search solution, depending on version and workload.
+- `ORDER BY` in CQL is constrained by the schema's clustering order; it is not an arbitrary sort over any column.
 
 ```mermaid
 flowchart TD
     A["Use case / HTTP API"] --> B["Access pattern: keys + filters + order"]
     B --> C["Partition key + clustering columns"]
-    C --> D["CQL đã ràng buộc khóa"]
+    C --> D["Key-constrained CQL"]
     D --> E["Page size, cursor, consistency"]
     E --> F["Repository / Template / Driver"]
     F --> G["API response + telemetry"]
 ```
 
-**Đừng đảo ngược** bằng cách: “Cứ chọn Repository.findAll() rồi thêm mọi filter/sort/pagination bên trên”. Một API có vẻ tiện lợi có thể tạo truy vấn không hiệu quả hoặc không hợp lệ ở tầng Cassandra.
+**Do not invert this** by saying: "Just call `Repository.findAll()` and add filters/sorting/pagination on top." A convenient-looking API can generate inefficient or invalid queries at the Cassandra layer.
 
-## 3. Phân biệt lookup, bounded list, search và analytics
+## 3. Distinguish Lookup, Bounded List, Search, and Analytics
 
-Không phải endpoint nào cũng nên dùng cùng một cơ chế pagination:
+Not every endpoint should use the same pagination mechanism:
 
-| Loại endpoint | Truy vấn | Cơ chế thường phù hợp |
+| Endpoint Type | Query | Usually Appropriate Mechanism |
 | --- | --- | --- |
-| **Point lookup** | `WHERE listing_id = ?` | Trả một entity/DTO; thường không có cursor |
-| **Bounded list theo khóa** | `WHERE tenant_id = ? AND feed_day = ?` | Cursor/paging state |
-| **Range trong partition** | Theo clustering key/time range | CQL range + paging/cursor theo thiết kế |
-| **Search/filter linh hoạt** | Text, khoảng giá, tiện ích, geo, sort relevance | Search index/engine chuyên dụng hoặc bảng materialized theo query |
-| **Analytics/đếm tổng lớn** | `COUNT(*)`/group nhiều partition | Bảng tổng hợp, pipeline analytics, không query nóng mỗi request |
+| **Point lookup** | `WHERE listing_id = ?` | Return a single entity/DTO; typically no cursor |
+| **Key-bounded list** | `WHERE tenant_id = ? AND feed_day = ?` | Cursor/paging state |
+| **In-partition range** | By clustering key/time range | CQL range + paging/cursor by design |
+| **Flexible search/filter** | Text, price range, amenities, geo, relevance sort | Dedicated search index/engine or query-materialized table |
+| **Analytics/large totals** | `COUNT(*)`/multi-partition grouping | Pre-aggregated tables, analytics pipeline, not hot per-request queries |
 
-Đừng ép một `GET /listings` không có khóa vào `ALLOW FILTERING` chỉ để giữ một API giống SQL. Nếu sản phẩm cần search đa điều kiện, phân chia trách nhiệm giữa **Cassandra cho key-based reads/writes** và **một đường tìm kiếm phù hợp**.
+Do not force a keyless `GET /listings` onto `ALLOW FILTERING` just to preserve a SQL-like API. If the product needs multi-criteria search, separate responsibilities between **Cassandra for key-based reads/writes** and **an appropriate search path**.
 
-## 4. Ví dụ: feed tin đăng theo tenant và ngày
+## 4. Example: Tenant Listing Feed by Day
 
-Ta chọn use case cụ thể: “Lấy tin đăng của tenant trong một ngày, **mới nhất trước**, 20 tin mỗi lượt”.
+Let's pick a concrete use case: "Fetch listings for a tenant on a given day, **newest first**, 20 listings per request."
 
-Đề xuất bảng:
+Proposed table:
 
 ```sql
 CREATE TABLE IF NOT EXISTS listings_by_tenant_day (
@@ -103,19 +103,19 @@ CREATE TABLE IF NOT EXISTS listings_by_tenant_day (
 );
 ```
 
-**Ý nghĩa của khóa:**
+**Key meanings:**
 
-| Thành phần | Loại | Vai trò |
+| Component | Type | Role |
 | --- | --- | --- |
-| `tenant_id` | Partition key, phần 1 | Khoanh vùng tenant |
-| `feed_day` | Partition key, phần 2 | Giới hạn dữ liệu theo bucket thời gian |
-| `created_at` | Clustering column 1 | Hỗ trợ thứ tự tin mới → cũ trong partition |
-| `listing_id` | Clustering column 2 | Tie-breaker tất định khi hai tin có cùng `created_at` |
-| `host_id`, `title`, `state` | Regular columns | Payload của feed, không tự là filter/index |
+| `tenant_id` | Partition key, part 1 | Scopes data to a tenant |
+| `feed_day` | Partition key, part 2 | Bounds partition size by time bucket |
+| `created_at` | Clustering column 1 | Supports newest → oldest order inside the partition |
+| `listing_id` | Clustering column 2 | Deterministic tie-breaker when two listings share `created_at` |
+| `host_id`, `title`, `state` | Regular columns | Feed payload; not automatically filters/indexes |
 
-Với Cassandra, **cùng `(tenant_id, feed_day)` là cùng partition**. Dữ liệu được sắp theo clustering key đã định nghĩa; không cần sort toàn cluster cho một ngày/tenant.
+In Cassandra, **rows sharing `(tenant_id, feed_day)` live in the same partition**. Data is stored sorted by the defined clustering key; no cluster-wide sort is needed for a tenant/day.
 
-### Truy vấn phục vụ endpoint
+### Query Serving the Endpoint
 
 ```sql
 SELECT listing_id, created_at, host_id, title, state
@@ -124,32 +124,32 @@ WHERE tenant_id = ?
   AND feed_day = ?;
 ```
 
-Thứ tự mặc định theo clustering order ở bảng trên là `created_at DESC, listing_id ASC`. Nếu cần `ORDER BY` tường minh, nó phải tương thích thứ tự clustering đã khai báo và ràng buộc khóa của CQL.
+The default order per the clustering order above is `created_at DESC, listing_id ASC`. If an explicit `ORDER BY` is needed, it must be compatible with the declared clustering order and CQL key constraints.
 
-**Đánh đổi:** đây là feed theo **một ngày**. Nó **không tự trả dòng thời gian xuyên nhiều ngày** chỉ với một paging state.
+**Trade-off:** this is a **single-day** feed. It **does not automatically return a timeline spanning multiple days** with a single paging state.
 
-## 5. Vì sao cần listing_id làm tie-breaker?
+## 5. Why Is listing_id Needed as a Tie-Breaker?
 
-Hai tin có thể có cùng `created_at` tới microsecond/millisecond theo nguồn dữ liệu. Nếu chỉ dùng `created_at` làm clustering key duy nhất, hai tin có cùng tenant/ngày/thời điểm sẽ có **cùng primary key** và có thể ghi đè nhau.
+Two listings can share the same `created_at` down to the microsecond/millisecond depending on the data source. If only `created_at` were used as the clustering key, two listings with the same tenant/day/timestamp would have the **exact same primary key** and could overwrite each other.
 
 ```text
-Tin A: created_at = 10:05:00.000, listing_id = A
-Tin B: created_at = 10:05:00.000, listing_id = B
+Listing A: created_at = 10:05:00.000, listing_id = A
+Listing B: created_at = 10:05:00.000, listing_id = B
 
 PRIMARY KEY((tenant, day), created_at)
-    -> cùng khóa hàng, không lưu được hai tin tách biệt.
+    -> same row key, cannot store both listings separately.
 
 PRIMARY KEY((tenant, day), created_at, listing_id)
-    -> hai hàng khác clustering key.
+    -> two rows with distinct clustering keys.
 ```
 
-Tie-breaker cũng giúp thứ tự **ổn định trong một snapshot dữ liệu không thay đổi**, nhưng **không biến việc đọc nhiều trang thành snapshot transaction** khi writer đang thêm/xóa tin.
+The tie-breaker also keeps the order **deterministic on an unchanging dataset**, though it **does not turn multi-page reads into a transactional snapshot** while writers are inserting or deleting listings.
 
-Nếu muốn thứ tự chỉ dựa trên ID, cần hiểu loại ID: random UUID không biểu diễn thời gian như time-based ID. Trên ví dụ này, **`created_at` là khóa sắp xếp chính**, `listing_id` chỉ phân biệt các hàng đồng thời điểm.
+If ordering should rely solely on an ID, understand the ID type: a random UUID does not encode time like a time-based ID. In this example, **`created_at` is the primary sort key**, and `listing_id` merely disambiguates simultaneous rows.
 
-## 6. Phân biệt bucket theo ngày và timeline không giới hạn
+## 6. Daily Buckets vs. Unbounded Timelines
 
-Bucket `feed_day` giúp tránh một partition kéo dài nhiều năm, nhưng đưa ra một yêu cầu API:
+The `feed_day` bucket prevents a partition from growing over many years, but introduces an API requirement:
 
 ```text
 GET /tenants/T/listings?day=2026-11-25
@@ -159,22 +159,22 @@ GET /tenants/T/listings?day=2026-11-24
     -> partition (T, 2026-11-24)
 ```
 
-Nếu sản phẩm muốn “feed mới nhất của tenant, **không cần chọn ngày**”, có thể:
+If the product wants "the tenant's latest feed **without picking a day**," options include:
 
-1. API giới hạn dữ liệu trong **một bucket hiện hành**, rồi client chuyển bucket có điều kiện.
-2. Backend quản lý **chuỗi bucket hữu hạn** và chuyển sang ngày trước khi hết ngày hiện tại.
-3. Thiết kế một bảng feed khác phù hợp truy vấn xuyên kỳ, với giới hạn partition/hot key cụ thể.
-4. Dùng một aggregation/search/index layer nếu phạm vi dữ liệu và filter quá linh hoạt.
+1. The API restricts reads to the **current active bucket**, and the client switches buckets explicitly.
+2. The backend manages a **bounded sequence of buckets** and steps to the previous day once the current day is exhausted.
+3. Design a different feed table suited to cross-period queries, with explicit partition/hot-key limits.
+4. Use an aggregation/search/index layer if data ranges and filters are too flexible.
 
-**Không lấy paging state của ngày 25 để tiếp tục SELECT ngày 24**. Một cursor Cassandra phụ thuộc **statement và tập điều kiện tương ứng**.
+**Do not take the paging state from day 25 to resume a SELECT on day 24.** A Cassandra cursor is tied to **its corresponding statement and predicates**.
 
-### Một cursor xuyên nhiều bucket phức tạp hơn
+### A Multi-Bucket Cursor Is More Complex
 
-Nếu backend đang merge nhiều bucket, token có thể cần lưu **bucket đang đọc, cursor riêng từng bucket và trạng thái merge**, không chỉ một driver paging state. Phải giới hạn số bucket và định nghĩa thứ tự toàn cục/hành vi khi có tin mới.
+If the backend merges multiple buckets, the token may need to store **the active bucket being read, per-bucket cursors, and merge state**, rather than a single driver paging state. You must bound the number of buckets and define global ordering and behavior when new listings arrive.
 
-## 7. API contract phải giới hạn filters và sort
+## 7. The API Contract Must Constrain Filters and Sorts
 
-Đề xuất contract đầu tiên:
+Initial contract proposal:
 
 ```http
 GET /v1/tenants/5e039fd0-19a2-4be5-a60c-d104b6fae7c1/listings?day=2026-11-25&limit=20
@@ -182,7 +182,7 @@ Authorization: Bearer <access-token>
 Accept: application/json
 ```
 
-Response minh họa:
+Illustrative response:
 
 ```json
 {
@@ -190,7 +190,7 @@ Response minh họa:
     {
       "listingId": "f1a7208a-271e-4e55-b12f-685c65fc8c15",
       "createdAt": "2026-11-25T08:40:00Z",
-      "title": "Căn hộ gần công viên",
+      "title": "Apartment near the park",
       "state": "PUBLISHED"
     }
   ],
@@ -200,22 +200,22 @@ Response minh họa:
 }
 ```
 
-`nextCursor` trong ví dụ là **chuỗi minh họa đã rút gọn**, không phải token hợp lệ có thể decode hoặc sử dụng thực tế.
+`nextCursor` in the example is a **truncated placeholder string**, not a valid token that can be decoded or used in practice.
 
-**Hợp đồng được công bố:**
+**Published contract:**
 
-- `day` bắt buộc theo schema này; backend xác thực định dạng ngày và phạm vi được phép.
-- `limit` là số lượng **tối đa mong muốn** cho một response, được clamp/validate.
-- `cursor` là opaque; client chỉ được **gửi lại nguyên giá trị** với cùng truy vấn.
-- `hasMore` biểu diễn khả năng còn trang tiếp theo theo cơ chế truy vấn; **không bảo đảm count toàn bộ**.
-- Nếu `hasMore = false`, `nextCursor` là `null`.
-- Không hỗ trợ `page=100` hay `offset=2000` trong contract này.
+- `day` is required under this schema; the backend validates the date format and allowed range.
+- `limit` is the **desired maximum** count for one response, clamped/validated.
+- `cursor` is opaque; the client must only **send back the exact value** with the same query.
+- `hasMore` indicates whether more pages may exist according to the query mechanism; **it does not guarantee a total count**.
+- If `hasMore = false`, `nextCursor` is `null`.
+- Parameters like `page=100` or `offset=2000` are not supported in this contract.
 
-### Lưu ý về state filter
+### Note on the state Filter
 
-Nếu API muốn `state=PUBLISHED` nhưng `state` chỉ là regular column, **không tự thêm `WHERE state = ?`** rồi mong Cassandra lọc miễn phí. Cần bảng theo state, SAI/index phù hợp phiên bản, search layer hoặc lọc ở ứng dụng trên **một tập dữ liệu đã bị chặn kích thước** với semantics đã công bố.
+If the API wants `state=PUBLISHED` while `state` is just a regular column, **do not simply add `WHERE state = ?`** and expect Cassandra to filter for free. You need a table keyed by state, version-appropriate SAI/indexes, a search layer, or application-level filtering over a **bounded dataset** with documented semantics.
 
-## 8. Ví dụ response khi hết dữ liệu
+## 8. Example Response When Data Is Exhausted
 
 ```json
 {
@@ -226,28 +226,28 @@ Nếu API muốn `state=PUBLISHED` nhưng `state` chỉ là regular column, **kh
 }
 ```
 
-API không cần trả `totalPages` vì Cassandra không cung cấp một **count tổng rẻ và nhất quán** cho mọi truy vấn feed lớn. Việc trang cuối trả ít hơn `limit` là bình thường; điều đó không phải lỗi.
+The API does not need to return `totalPages` because Cassandra does not provide a **cheap, consistent total count** for large feed queries. Returning fewer items than `limit` on the last page is normal and not an error.
 
-Nếu hệ thống không có quyền xác nhận chắc có thêm trang do query đang lỗi, **không trả `hasMore = false` như thể dữ liệu đã hết**. Lỗi phải thành lỗi API riêng.
+If the system cannot reliably determine whether more pages exist because the query failed, **do not return `hasMore = false` as if data were exhausted**. Failures must produce a dedicated API error.
 
-## 9. LIMIT, page size và offset không phải một
+## 9. LIMIT, Page Size, and Offset Are Not the Same
 
-| Khái niệm | Ý nghĩa | Có phù hợp với API cursor? |
+| Concept | Meaning | Suitable for a Cursor API? |
 | --- | --- | --- |
-| `LIMIT n` trong CQL | Giới hạn lượng hàng mà **câu truy vấn** trả theo ngữ nghĩa CQL | Dùng cho query hữu hạn; **không thay cho paging cursor** |
-| `setPageSize(n)` của driver | Kích thước trang/fetch size **được yêu cầu** | Phù hợp để đọc từng trang |
-| `Pageable` của Spring Data | Abstraction yêu cầu trang | Chỉ dùng kiểu Cassandra hỗ trợ thật, không giả định offset SQL |
-| `PagingState` | Trạng thái để tiếp tục một truy vấn phù hợp | Nền tảng cho cursor opaque |
-| `offset` | Bỏ qua n hàng trước vị trí muốn đọc | Không phải cách Cassandra hỗ trợ nhảy ngẫu nhiên hiệu quả |
-| `totalElements` | Tổng hàng khớp query | Có thể đòi truy vấn count tốn kém/không ổn định |
+| `LIMIT n` in CQL | Limits the total rows returned by **the query** per CQL semantics | Useful for bounded queries; **does not replace a paging cursor** |
+| Driver `setPageSize(n)` | **Requested** page/fetch size per round-trip | Suitable for reading one page at a time |
+| Spring Data `Pageable` | Page request abstraction | Use only Cassandra-supported implementations; never assume SQL offset |
+| `PagingState` | State to resume a matching query | Foundation for opaque cursors |
+| `offset` | Skip n rows before the target position | Not efficiently supported by Cassandra for random jumps |
+| `totalElements` | Total rows matching the query | May require expensive/unstable count queries |
 
-**Điểm dễ nhầm:** `setPageSize(20)` không có nghĩa “chỉ bao giờ tồn tại 20 kết quả”. Nó là cách driver lấy **một trang tại một thời điểm**; câu truy vấn có thể tiếp tục bằng paging state.
+**Common confusion:** `setPageSize(20)` does not mean "only 20 results exist in total." It tells the driver to fetch **one page at a time**; the query can continue using paging state.
 
-Nếu API tuyên bố “không trả quá 20 items”, cần **kiểm tra response shape và giới hạn dữ liệu thật**. Đừng tùy tiện cắt bỏ các hàng đã được fetch rồi dùng paging state của trang kế tiếp: điều đó có thể **bỏ sót những hàng bị cắt**. Kích thước page thực tế/phản hồi phải được kiểm thử trên driver/server đang dùng.
+If the API promises "never return more than 20 items," verify **the actual response shape and data bounds**. Never arbitrarily truncate fetched rows and reuse the next page's paging state: doing so can **skip over the truncated rows**. Actual page sizes and responses must be tested against your target driver/server.
 
-## 10. Vì sao Cassandra không hợp với page=1000?
+## 10. Why Doesn't Cassandra Fit page=1000?
 
-Trong nhiều hệ SQL, client quen:
+In many SQL systems, clients are used to:
 
 ```sql
 SELECT ...
@@ -256,25 +256,25 @@ ORDER BY created_at DESC
 LIMIT 20 OFFSET 20000;
 ```
 
-Ngay cả với SQL, offset lớn có thể tốn tài nguyên; trong Cassandra, yêu cầu **nhảy ngẫu nhiên tới vị trí thứ 20.000** không tương ứng với một phép tra cứu partition key/clustering key rẻ. Paging state được thiết kế cho **tiếp tục** chứ không có khả năng tính ngay token của mọi trang N tùy ý.
+Even in SQL, large offsets can be resource-intensive; in Cassandra, jumping **randomly to position 20,000** does not map to a cheap partition/clustering key lookup. Paging state is built for **continuation**, not for computing the token of an arbitrary page N ahead of time.
 
-Một API Cassandra nên đề xuất:
+A Cassandra API should propose:
 
 ```text
-Trang đầu:  GET /listings?day=D&limit=20
-Trang sau:  GET /listings?day=D&limit=20&cursor=TOKEN_1
-Trang nữa: GET /listings?day=D&limit=20&cursor=TOKEN_2
+First page:  GET /listings?day=D&limit=20
+Next page:   GET /listings?day=D&limit=20&cursor=TOKEN_1
+Third page:  GET /listings?day=D&limit=20&cursor=TOKEN_2
 ```
 
-Client điều hướng **tuần tự**, hoặc lưu lại cursor của những trang đã đi qua trong **phiên UI**. Không tự tính cursor của page 500.
+Clients navigate **sequentially**, or retain cursors for previously visited pages in the **UI session**. Never try to compute a cursor for page 500.
 
-### Nếu UX bắt buộc “tới trang 30”?
+### What If UX Demands "Jump to Page 30"?
 
-Xác định xem đó có phải yêu cầu sản phẩm thật không. Có thể thay bằng **load more**, **infinite scroll**, **lọc theo thời gian/khóa**, hoặc một **search engine** có phân trang/sort riêng. Nếu không đổi được, phải chấp nhận chi phí và kiến trúc dữ liệu khác, không giả vờ Cassandra hỗ trợ offset hiệu quả.
+Verify whether that is truly a hard product requirement. Consider **load more**, **infinite scroll**, **time/key filtering**, or a **search engine** with dedicated pagination/sorting. If it cannot be changed, accept the cost and adopt a different data architecture instead of pretending Cassandra supports offsets efficiently.
 
-## 11. Paging state là gì?
+## 11. What Is Paging State?
 
-Khi query có nhiều dữ liệu hơn một trang, Cassandra driver có thể nhận **paging state** giúp tiếp tục đọc ở vị trí phù hợp của **cùng một truy vấn**.
+When a query has more data than one page, the Cassandra driver receives a **paging state** allowing it to resume reading from the corresponding position of **the same query**.
 
 ```mermaid
 sequenceDiagram
@@ -283,46 +283,46 @@ sequenceDiagram
     participant C as Cassandra
     UI->>API: GET feed?day=D&limit=20
     API->>C: SELECT partition(T,D), pageSize=20
-    C-->>API: Trang 1 + paging state S1
+    C-->>API: Page 1 + paging state S1
     API-->>UI: items + nextCursor=sign(S1, context)
     UI->>API: GET feed?day=D&limit=20&cursor=TOKEN1
     Note over API: Verify signature, tenant, day, query shape, expiry
-    API->>C: SELECT cùng query, resume paging state S1
-    C-->>API: Trang 2 + paging state S2
+    API->>C: SELECT same query, resume paging state S1
+    C-->>API: Page 2 + paging state S2
     API-->>UI: items + nextCursor=sign(S2, context)
 ```
 
-**Đặc tính quan trọng:**
+**Key properties:**
 
-- Paging state **không phải page number**.
-- Token liên quan đến **câu truy vấn, bound values và cách truy vấn được thực thi**.
-- Token có thể **không sử dụng được** sau thay đổi schema, query shape, driver/server version hoặc quá nhiều thời gian.
-- Một token không bảo đảm dữ liệu ở các trang được chụp tại **cùng một thời điểm**.
-- Không cho phép client sửa/ghép/chế tạo paging state trực tiếp.
+- Paging state **is not a page number**.
+- The token is tied to **the query, bound values, and how the query is executed**.
+- The token may **become unusable** after schema changes, query shape changes, driver/server upgrades, or too much elapsed time.
+- A token does not guarantee that data across pages is captured at **the exact same point in time**.
+- Clients must never be allowed to modify, splice, or forge paging state directly.
 
-Không dùng một paging state của request A để đọc dữ liệu request B, kể cả hai request đều trả cùng số cột.
+Never reuse a paging state from request A to read data for request B, even if both requests return the same columns.
 
-## 12. Opaque cursor khác public paging state thô
+## 12. Opaque Cursor vs. Exposing Raw Paging State
 
-Một endpoint có thể trả trực tiếp chuỗi paging state của driver. Cách này thường tạo **rủi ro bảo mật và coupling**:
+An endpoint could return the driver's raw paging state string directly. That usually introduces **security risks and tight coupling**:
 
-1. Client có thể thử sửa token để điều khiển trạng thái truy vấn.
-2. Paging state có thể mang metadata nội bộ/khóa/giá trị liên quan đến truy vấn; không nên tự coi là thông tin vô hại.
-3. Không gắn rõ token với **tenant và quyền truy cập**.
-4. Không có expiration/version để xử lý thay đổi API.
-5. Client dễ phụ thuộc vào biểu diễn token của driver.
+1. Clients can try mutating the token to manipulate query state.
+2. Paging state can carry internal metadata, keys, or query-related values; do not assume it is harmless.
+3. It does not explicitly bind the token to **tenant and access permissions**.
+4. It lacks expiration/versioning to handle API changes.
+5. Clients easily become coupled to the driver's token representation.
 
-**Thay vào đó:** bọc paging state vào một **cursor riêng của API**, opaque với client. Server kiểm tra chữ ký, tuổi token, ngữ cảnh truy vấn, tenant và phiên bản trước khi đưa phần paging state đã kiểm tra cho driver.
+**Instead:** wrap paging state in an **API-owned cursor**, opaque to the client. The server verifies the signature, token age, query context, tenant, and version before passing the validated paging state to the driver.
 
-### Opaque không nhất thiết là mã hóa
+### Opaque Does Not Automatically Mean Encrypted
 
-Một chuỗi Base64URL **chỉ là encoding**, không tự bí mật hay chống sửa. **HMAC** chứng minh token chưa bị chỉnh sửa bởi người không có key; nếu nội dung có thông tin nhạy cảm cần được giấu khỏi client, cân nhắc **authenticated encryption** hoặc lưu trạng thái server-side theo một ID ngẫu nhiên.
+A Base64URL string **is only encoding**, not confidentiality or tamper resistance. **HMAC** proves a token was not modified by someone without the key; if the payload contains sensitive data that must be hidden from the client, consider **authenticated encryption** or storing state server-side behind a random ID.
 
-Không đặt secret HMAC trong source code, JSON response hay log.
+Never put the HMAC secret in source code, JSON responses, or logs.
 
-## 13. Cursor nên chứa những trường gì?
+## 13. What Fields Should a Cursor Contain?
 
-Mẫu payload nội bộ **trước khi ký**:
+Internal payload sample **before signing**:
 
 ```json
 {
@@ -341,29 +341,29 @@ Mẫu payload nội bộ **trước khi ký**:
 }
 ```
 
-Đây là **ví dụ cấu trúc**, không phải token đã được ký hay một paging state thật. Thời điểm là Unix seconds minh họa; ứng dụng phải tính bằng clock và chính sách của mình.
+This is a **structural example**, not a signed token or a real paging state. Timestamps are illustrative Unix seconds; the application must compute them using its own clock and policy.
 
-**Giải thích:**
+**Explanation:**
 
-| Field | Dùng để làm gì? |
+| Field | Purpose |
 | --- | --- |
-| `v` | Version format của token |
-| `kind` | Chặn dùng token ở endpoint/loại query khác |
-| `tenantId` | Gắn dữ liệu với tenant được phép |
-| `day` | Định danh partition/bucket của query |
-| `queryVersion` | Vô hiệu token khi CQL/schema/sort thay đổi không tương thích |
-| `sort` | Bảo đảm cùng thứ tự kết quả |
-| `limit` | Ràng buộc paging contract cùng size, tránh đổi tùy ý |
-| `filtersHash` | Hash của bộ filter chuẩn hóa |
+| `v` | Token format version |
+| `kind` | Prevents reusing the token on another endpoint/query type |
+| `tenantId` | Binds data to the authorized tenant |
+| `day` | Identifies the query's partition/bucket |
+| `queryVersion` | Invalidates tokens when CQL/schema/sort changes incompatibly |
+| `sort` | Ensures consistent result ordering |
+| `limit` | Pins the paging contract to the same size, preventing arbitrary changes |
+| `filtersHash` | Hash of the canonicalized filter set |
 | `pagingState` | Opaque driver continuation state |
-| `issuedAt`/`expiresAt` | Cửa sổ hiệu lực |
-| `keyId` | Hỗ trợ rotate signing keys |
+| `issuedAt`/`expiresAt` | Validity window |
+| `keyId` | Supports signing key rotation |
 
-**Không dùng `tenantId` nằm trong token thay cho authorization**: server vẫn phải lấy tenant được phép từ principal/session và kiểm tra quyền đối với tenant trong URL.
+**Do not use `tenantId` inside the token as a substitute for authorization**: the server must still obtain the allowed tenant from the principal/session and verify access to the tenant in the URL.
 
-## 14. Ký cursor bằng HMAC
+## 14. Signing Cursors with HMAC
 
-Một cách thiết kế token:
+One way to construct the token:
 
 ```text
 payloadBytes = serializeCanonicalJson(cursorPayload)
@@ -372,89 +372,89 @@ signature    = HMAC-SHA256(secret[keyId], payloadPart)
 token        = payloadPart + "." + base64url(signature)
 ```
 
-Khi nhận:
+When received:
 
-1. Giới hạn **độ dài token** trước khi parse.
-2. Tách payload và signature, xác định version/key ID theo cấu trúc được thiết kế.
-3. Chọn key **trong danh sách tin cậy**; không để header/token tự chỉ đường tới key ngoài.
-4. Tính lại HMAC và so chữ ký bằng phép **constant-time comparison**.
-5. Chỉ sau khi xác minh tính toàn vẹn mới tin nội dung payload để ra quyết định.
-6. Kiểm tra `expiresAt`, `kind`, `tenantId`, `day`, `limit`, `queryVersion`, `filtersHash`.
-7. Giải mã paging state bằng API driver tương ứng và áp lên **cùng CQL/bound parameters**.
+1. Enforce a **maximum token length** before parsing.
+2. Split payload and signature, and identify the version/key ID according to the designed format.
+3. Look up the key **from a trusted key ring**; never let headers/tokens point to an external key.
+4. Recompute HMAC and compare signatures using a **constant-time comparison**.
+5. Only after verifying integrity should you trust the payload contents for decisions.
+6. Validate `expiresAt`, `kind`, `tenantId`, `day`, `limit`, `queryVersion`, and `filtersHash`.
+7. Decode paging state using the corresponding driver API and apply it to **the exact same CQL and bound parameters**.
 
-**Không triển khai HMAC bằng `hashCode()`, MD5 tự ghép chuỗi hoặc một secret hard-code.** Ưu tiên các thư viện chuẩn, quản lý key trong secret manager, có key rotation và metrics lỗi token.
+**Do not implement HMAC with `hashCode()`, ad-hoc string-concatenated MD5, or a hard-coded secret.** Prefer standard crypto libraries, manage keys in a secret manager, support key rotation, and track token error metrics.
 
-### Token stateless và server-side cursor
+### Stateless Tokens vs. Server-Side Cursors
 
-| Cách | Lợi ích | Đánh đổi |
+| Approach | Benefits | Trade-Offs |
 | --- | --- | --- |
-| **Stateless signed token** | API không cần lưu session cursor; dễ scale ngang | Khó thu hồi riêng lẻ; có expiry, version và rủi ro lộ metadata |
-| **Encrypted authenticated token** | Giấu payload khỏi client và chống sửa | Mã hóa/rotate key phức tạp hơn |
-| **Server-side cursor ID** | Token ngắn, có thể revoke và quản lý trạng thái merge | Cần storage/cache, TTL, đồng bộ và cleanup |
+| **Stateless signed token** | API needs no cursor session store; easy horizontal scaling | Hard to revoke individually; requires expiry, versioning, and metadata leak awareness |
+| **Authenticated encrypted token** | Hides payload from client and prevents tampering | More complex encryption/key rotation |
+| **Server-side cursor ID** | Short token, revocable, manages merge state | Needs storage/cache, TTL, sync, and cleanup |
 
-Chọn theo **bảo mật, độ dài cursor, khả năng retry và độ phức tạp**. Một cursor chỉ chứa một driver paging state nhỏ có thể dùng stateless, nhưng cursor merge nhiều partition có thể nên chuyển sang state server-side.
+Choose based on **security, cursor length, retry behavior, and complexity**. A cursor holding a single small driver paging state can be stateless, whereas a multi-partition merge cursor may be better stored server-side.
 
-## 15. Thay filter/sort/limit giữa chừng: phải làm gì?
+## 15. Changing Filter, Sort, or Limit Mid-Pagination: What to Do?
 
-Giả sử client lấy trang 1:
+Suppose the client fetches page 1:
 
 ```http
 GET /v1/tenants/T/listings?day=2026-11-25&limit=20
 ```
 
-Sau đó gọi:
+And then calls:
 
 ```http
-GET /v1/tenants/T/listings?day=2026-11-24&limit=50&cursor=TOKEN_CUA_NGAY_25
+GET /v1/tenants/T/listings?day=2026-11-24&limit=50&cursor=TOKEN_FROM_DAY_25
 ```
 
-Đây **không phải** request continuation hợp lệ. Token gắn với **ngày 25 và page size 20**.
+This is **not** a valid continuation request. The token is bound to **day 25 and page size 20**.
 
-Quy ước nên công bố:
+Published rules should state:
 
-- Nếu người dùng **đổi filter/ngày/sort**, UI phải **bỏ cursor cũ và bắt đầu trang 1**.
-- Nếu muốn đổi page size, nên **bắt đầu từ đầu** hoặc dùng một thiết kế resume position có ngữ nghĩa riêng; không tự tái sử dụng state.
-- Server **từ chối token sai ngữ cảnh**, không âm thầm trả một trang từ partition khác.
-- Không trả `200` với một token được “sửa đại” rồi để client tưởng feed vẫn nối tiếp.
+- If the user **changes filter/day/sort**, the UI must **discard the old cursor and restart from page 1**.
+- If changing page size, **restart from the beginning** or use a separate resume-position design with explicit semantics; never reuse state blindly.
+- The server **rejects out-of-context tokens** rather than silently returning a page from another partition.
+- Never return `200` with a "best-effort patched" token, misleading the client into thinking the feed is continuous.
 
-### Canonical filter fingerprint
+### Canonical Filter Fingerprint
 
-Các filter có thể có nhiều cách biểu diễn tương đương:
+Filters can have equivalent representations:
 
 ```text
 state=PUBLISHED&host=H
 host=H&state=PUBLISHED
 ```
 
-Trước khi tính `filtersHash`, hãy **chuẩn hóa** tên/value, thứ tự tham số, mặc định, Unicode/case/whitespace theo contract. Nếu không, hai request logic giống nhau có thể tạo hash khác nhau; hoặc tệ hơn, hai request khác nhau có thể bị coi là cùng query.
+Before computing `filtersHash`, **canonicalize** parameter names/values, parameter order, defaults, and Unicode/case/whitespace per the contract. Otherwise, two logically identical requests may yield different hashes—or worse, two distinct requests may collide as the same query.
 
-## 16. Cursor hết hạn và cursor không hợp lệ
+## 16. Expired and Invalid Cursors
 
-API cần một chính sách lỗi rõ ràng:
+The API needs an explicit error policy:
 
-| Tình huống | Phản hồi gợi ý | Hành vi client |
+| Scenario | Suggested Response | Client Behavior |
 | --- | --- | --- |
-| Token sai format/không đúng chữ ký | `400 Bad Request` | Bỏ cursor, không retry nguyên token vô hạn |
-| Token hết hạn | `410 Gone` hoặc `400` với mã riêng | Load lại trang đầu |
-| Token đúng chữ ký nhưng sai tenant/query/limit | `400`/`403` theo policy | Không dùng token trong ngữ cảnh khác |
-| User không có quyền tenant | `403 Forbidden` hoặc `404` theo policy | Không đọc dữ liệu |
-| Query/schema version không còn hỗ trợ | `410 Gone` với mã `CURSOR_STALE` | Restart feed |
-| Driver báo paging state không hợp lệ | `400`/`410`, log loại lỗi | Restart feed, không tiết lộ state nội bộ |
-| Cassandra timeout/unavailable | `503`/`504` theo policy | Retry an toàn với **cùng cursor** nếu truy vấn chỉ đọc |
+| Malformed token / invalid signature | `400 Bad Request` | Drop cursor; do not retry the same token indefinitely |
+| Expired token | `410 Gone` or `400` with dedicated code | Reload from the first page |
+| Valid signature but wrong tenant/query/limit | `400`/`403` per policy | Do not reuse token in another context |
+| User lacks tenant access | `403 Forbidden` or `404` per policy | Do not read data |
+| Query/schema version no longer supported | `410 Gone` with code `CURSOR_STALE` | Restart feed |
+| Driver reports invalid paging state | `400`/`410`, log error category | Restart feed; do not expose internal state |
+| Cassandra timeout/unavailable | `503`/`504` per policy | Safely retry with **the same cursor** if query is read-only |
 
-**Không đưa bytes của paging state, stack trace, query nguyên văn chứa dữ liệu riêng hoặc secret vào JSON lỗi.** Một response có thể chỉ chứa:
+**Never include raw paging state bytes, stack traces, verbatim queries containing private data, or secrets in error JSON.** A response can simply contain:
 
 ```json
 {
   "code": "CURSOR_EXPIRED",
-  "message": "Phiên phân trang đã hết hạn. Vui lòng tải lại danh sách.",
+  "message": "Pagination session has expired. Please reload the list.",
   "restart": true
 }
 ```
 
-## 17. Ví dụ DTO hợp đồng API
+## 17. Example API Contract DTOs
 
-Đầu ra dạng Java record:
+Output as Java records:
 
 ```java
 package example.feed.api;
@@ -478,35 +478,35 @@ public record CursorPage<T>(
 }
 ```
 
-Hai record minh họa shape của API; trong dự án Java, mỗi top-level public record nên được đặt ở file Java cùng tên hoặc tổ chức nested record phù hợp.
+These two records illustrate the API shape; in a Java project, place each top-level public record in its own identically named `.java` file or organize nested records appropriately.
 
-**Lưu ý thiết kế:**
+**Design notes:**
 
-- `nextCursor` nullable trên trang cuối; không tạo một chuỗi giả như `"end"`.
-- `items` có thể rỗng; empty result không nhất thiết là lỗi.
-- `limit` trong response giúp client biết giá trị backend đã chấp nhận.
-- `hasMore` nên được suy ra từ khả năng resume được driver/backend xác nhận, không từ việc “items.size() == limit” một cách đơn giản.
-- Không trả `totalPages` nếu chưa có nguồn tính total phù hợp.
+- `nextCursor` is nullable on the last page; do not emit fake strings like `"end"`.
+- `items` may be empty; an empty result is not necessarily an error.
+- `limit` in the response tells the client what value the backend accepted.
+- `hasMore` should be derived from whether the driver/backend confirms continuation is possible, not naively from `items.size() == limit`.
+- Do not return `totalPages` without a proper source for totals.
 
-## 18. Java Driver 4.x: đọc một trang AsyncResultSet
+## 18. Java Driver 4.x: Reading One AsyncResultSet Page
 
-Java Driver có API bất đồng bộ:
+The Java Driver provides an asynchronous API:
 
 ```java
 CompletionStage<AsyncResultSet> stage =
         session.executeAsync(boundStatement);
 ```
 
-`AsyncResultSet` có:
+`AsyncResultSet` provides:
 
-- `currentPage()`: các hàng **đã tải của trang hiện tại**.
-- `hasMorePages()`: có thêm trang theo kết quả/driver.
-- `fetchNextPage()`: fetch trang kế tiếp nếu muốn tiếp tục trong **cùng pipeline**.
-- `getExecutionInfo()`: thông tin thực thi, gồm paging state tùy kết quả/driver.
+- `currentPage()`: rows **already loaded for the current page**.
+- `hasMorePages()`: whether more pages exist according to results/driver.
+- `fetchNextPage()`: fetch the next page if continuing inside **the same pipeline**.
+- `getExecutionInfo()`: execution metadata, including paging state depending on result/driver.
 
-Điểm quan trọng cho HTTP API cursor: **thường chỉ trả một trang rồi cho client giữ continuation token**. Đừng tự gọi `fetchNextPage()` liên tục trong một request chỉ vì tiện; như vậy endpoint có thể quét hết partition, mất mục tiêu giới hạn tài nguyên.
+The key rule for a cursor HTTP API: **typically return one page and hand the continuation token to the client**. Do not repeatedly call `fetchNextPage()` inside a single request just for convenience; otherwise the endpoint can scan an entire partition, defeating resource bounds.
 
-### Dạng query một partition
+### Single-Partition Query Shape
 
 ```sql
 SELECT listing_id, created_at, title, state
@@ -514,11 +514,11 @@ FROM listings_by_tenant_day
 WHERE tenant_id = ? AND feed_day = ?;
 ```
 
-Bind tenant/day từ request đã kiểm tra, cấu hình `setPageSize(limit)` và regular consistency theo yêu cầu.
+Bind validated tenant/day from the request, set `setPageSize(limit)`, and configure regular consistency as required.
 
-## 19. Gateway Java Driver với cursor codec tách biệt
+## 19. Java Driver Gateway with a Separate Cursor Codec
 
-Đoạn code sau minh họa ranh giới giữa **CQL paging** và **token an toàn của API**. `CursorCodec` là interface do ứng dụng xây dựng, không phải class có sẵn của Cassandra:
+The code below illustrates the boundary between **CQL paging** and **safe API tokens**. `CursorCodec` is an application-defined interface, not a built-in Cassandra class:
 
 ```java
 package example.feed.data;
@@ -544,13 +544,13 @@ public interface CursorCodec {
 }
 ```
 
-Implementation thật phải làm **HMAC/AEAD hoặc lưu ID trong server-side store**, kiểm tra expiry, key rotation, endpoint kind, tenant và filter fingerprint. `decode` phải **throw một lỗi đã phân loại** nếu token sai; không trả paging state đã bị sửa để “thử xem Cassandra có chấp nhận không”.
+The real implementation must perform **HMAC/AEAD or server-side ID lookup**, check expiry, key rotation, endpoint kind, tenant, and filter fingerprint. `decode` must **throw a categorized error** if the token is invalid; never pass a tampered paging state to "see if Cassandra accepts it."
 
-**Vì sao không đưa codec trực tiếp vào Repository?** Bởi signing, authorization binding, API version và TTL là **trách nhiệm biên HTTP**, không phải của một câu CQL trần.
+**Why not put the codec directly inside the Repository?** Because signing, authorization binding, API versioning, and TTL are **HTTP-boundary responsibilities**, not part of a raw CQL query.
 
-## 20. Ví dụ gateway đọc một trang
+## 20. Gateway Example Reading One Page
 
-Ví dụ với Java Driver 4.x, Java 17+ và prepared statement:
+Example using Java Driver 4.x, Java 17+, and a prepared statement:
 
 ```java
 package example.feed.data;
@@ -649,15 +649,15 @@ public final class ListingFeedGateway {
 }
 ```
 
-`ListingCard` và `CursorPage` là các DTO từ mục 17 (cần import vào gateway). `CursorCodec` phải được triển khai và kiểm thử riêng. Phương thức `ExecutionInfo.getPagingState()` và encoding/decoding state phải đối chiếu với **API chính xác của Java Driver phiên bản đang dùng**; khi driver không cung cấp một continuation state hợp lệ, **không phát nextCursor**.
+`ListingCard` and `CursorPage` are the DTOs from Section 17 (import them into the gateway). `CursorCodec` must be implemented and tested separately. Verify `ExecutionInfo.getPagingState()` and state encoding/decoding against **the exact Java Driver API version in use**; when the driver does not supply a valid continuation state, **do not emit `nextCursor`**.
 
-**Điều code này không làm:** không đọc tất cả các trang, không tính total count, không cho phép client sort/filter tùy ý, không chứng minh các trang có cùng snapshot khi dữ liệu đang thay đổi.
+**What this code does not do:** it does not read all pages, compute total counts, allow arbitrary client sorting/filtering, or guarantee pages share a snapshot while data changes.
 
-**Cần bổ sung khi chạy production:** kiểm tra limit thực tế so với số rows của `currentPage()`, mapping lỗi/null, HTTP timeout, request cancellation, authorization ở service, telemetry và handling invalid paging state. Không tự cắt các rows đã fetch mà vẫn dùng state của trang sau vì sẽ **bỏ sót dữ liệu**.
+**Additions needed for production:** check actual limit against `currentPage()` row count, error/null mapping, HTTP timeouts, request cancellation, service-layer authorization, telemetry, and invalid paging state handling. Never truncate fetched rows while still returning the subsequent page's state, as this **skips data**.
 
-## 21. Controller Spring Boot cho API cursor
+## 21. Spring Boot Controller for a Cursor API
 
-Controller chịu trách nhiệm parse request, authentication/authorization và validation. Ví dụ:
+The Controller handles request parsing, authentication/authorization, and validation. Example:
 
 ```java
 package example.feed.api;
@@ -696,28 +696,28 @@ public class ListingFeedController {
 }
 ```
 
-`ListingFeedService` là một service do ứng dụng định nghĩa. Nó phải:
+`ListingFeedService` is an application-defined service. It must:
 
-1. Lấy principal thật từ security context.
-2. **Xác minh principal có quyền với `tenantId`** trước khi gọi gateway.
-3. Kiểm tra ngày không quá xa, limit/cursor length và filter contract.
-4. Gọi gateway với **authorizedTenant** đã xác thực.
-5. Ánh xạ lỗi cursor/Cassandra thành HTTP response thích hợp.
+1. Extract the real principal from the security context.
+2. **Verify the principal has permission for `tenantId`** before calling the gateway.
+3. Validate that `day` is not too far out of range, plus `limit`/cursor length and filter contracts.
+4. Invoke the gateway with the verified **authorizedTenant**.
+5. Map cursor/Cassandra errors to appropriate HTTP responses.
 
-**Không coi `@PathVariable UUID tenantId` đã là bằng chứng quyền truy cập**. Chữ ký của cursor cũng không cấp quyền; một token hợp lệ bị đánh cắp vẫn phải chịu authorization hiện tại của người gọi.
+**Never treat `@PathVariable UUID tenantId` as proof of access rights.** Nor does a cursor's signature grant permission; a stolen valid token must still pass the caller's current authorization checks.
 
-### MVC hay WebFlux?
+### MVC or WebFlux?
 
-Spring MVC có hỗ trợ trả kết quả asynchronous như `CompletableFuture`, nhưng tổng thể I/O/thread model khác WebFlux. Cần hiểu application stack và timeout của server; tránh gọi `join()` trong controller để không vô hiệu hóa lợi ích async.
+Spring MVC supports returning asynchronous results such as `CompletableFuture`, though its overall I/O and threading model differs from WebFlux. Understand your application stack and server timeouts; avoid calling `join()` inside the controller so you do not defeat async execution.
 
-## 22. Spring Data Cassandra: Slice và CassandraPageRequest
+## 22. Spring Data Cassandra: Slice and CassandraPageRequest
 
-Spring Data Cassandra có abstraction hỗ trợ phân trang dựa trên trạng thái như **`CassandraPageRequest`**, trả `Slice<T>`/phần dữ liệu phù hợp API/version.
+Spring Data Cassandra provides state-based paging abstractions such as **`CassandraPageRequest`**, returning `Slice<T>` or equivalent structures depending on API/version.
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ```java
-// Mẫu theo Spring Data Cassandra hỗ trợ CassandraPageRequest.
+// Pattern for Spring Data Cassandra supporting CassandraPageRequest.
 CassandraPageRequest first =
         CassandraPageRequest.first(20);
 
@@ -728,49 +728,49 @@ Slice<ListingFeedEntity> slice =
 boolean hasNext = slice.hasNext();
 ```
 
-Đây là **mẫu minh họa cấp abstraction**, không cam kết chữ ký method `findByTenantIdAndFeedDay` và cách đọc tiếp cursor giống nhau ở mọi release. Một repository có thể cần đúng mapping của composite primary key, @Query và hỗ trợ paging của phiên bản Spring Data đang cài.
+This is an **abstraction-level illustration**, not a guarantee that the `findByTenantIdAndFeedDay` signature and cursor continuation methods are identical across every release. A repository may require exact composite primary key mapping, `@Query`, and paging support matching your installed Spring Data version.
 
-**Điểm cần nhớ:**
+**Points to remember:**
 
-- `Slice` thường phù hợp hơn `Page` khi **không cần total count**.
-- `Page` thường gợi ý tổng số hàng/trang; trong Cassandra, count tổng có thể tốn kém hoặc không được abstraction đáp ứng như SQL.
-- Không giả định `PageRequest.of(100, 20)` là một phép nhảy offset hiệu quả vào Cassandra.
-- Phương thức lưu/đọc `PagingState` trên `CassandraPageRequest` hoặc các loại tương ứng phải được kiểm chứng theo **Spring Data version**.
-- Một số phiên bản mới có abstraction scrolling khác; không trộn `CassandraScrollPosition` của một bản mới vào ứng dụng đang chạy bản cũ mà không kiểm tra API.
+- `Slice` is generally better suited than `Page` when **total count is not needed**.
+- `Page` implies total row/page counts; in Cassandra, computing totals can be expensive or unsupported in the same way as SQL.
+- Do not assume `PageRequest.of(100, 20)` performs an efficient offset jump into Cassandra.
+- Methods to store/read `PagingState` on `CassandraPageRequest` or corresponding types must be verified against your **Spring Data version**.
+- Newer versions introduce different scrolling abstractions; do not mix `CassandraScrollPosition` from a newer release into an older application without checking the API.
 
-Nếu API cần **cursor có chữ ký, TTL, query fingerprint và xử lý nhiều bucket**, custom gateway qua `CqlSession` có thể rõ ràng hơn việc expose trực tiếp `Pageable` của framework.
+If the API requires **signed cursors, TTLs, query fingerprints, and multi-bucket handling**, a custom gateway over `CqlSession` can be cleaner than exposing framework `Pageable` directly.
 
-## 23. Tại sao không trả thẳng Pageable của Spring ra HTTP?
+## 23. Why Not Expose Spring's Pageable Directly Over HTTP?
 
-Kiểu `Pageable` là một **abstraction của tầng dữ liệu**. Nếu client gửi:
+`Pageable` is a **data-layer abstraction**. If a client sends:
 
 ```http
 GET /listings?page=50&size=20&sort=price,desc
 ```
 
-thì ứng dụng phải chứng minh:
+then the application must prove:
 
-1. Cassandra có bảng/index trả được `price DESC` với query này không?
-2. Backend có thể xác định row thứ 1000 mà không quét 1000 row trước không?
-3. Đường read có partition key và giới hạn tải rõ không?
-4. `Pageable` đang được Spring Data Cassandra biến thành truy vấn có semantics nào?
+1. Does Cassandra have a table/index capable of returning `price DESC` for this query?
+2. Can the backend reach row 1000 without scanning the preceding 1000 rows?
+3. Does the read path include the partition key and explicit load bounds?
+4. What query semantics does Spring Data Cassandra translate that `Pageable` into?
 
-Nếu không, controller đang hứa với frontend một tính năng mà dữ liệu nền không hỗ trợ tốt.
+Otherwise, the controller promises frontend users a capability the underlying data store does not support well.
 
-**Thiết kế tốt:** HTTP contract công khai **chỉ các filter/sort mà query model hỗ trợ**, và expose một `cursor` opaque thay vì tên class `CassandraPageRequest`/`PagingState` ra client.
+**Good design:** the public HTTP contract exposes **only the filters and sorts backed by the query model**, and exposes an opaque `cursor` rather than leaking `CassandraPageRequest`/`PagingState` class names to clients.
 
-## 24. Sorting trong Cassandra là một quyết định schema
+## 24. Sorting in Cassandra Is a Schema Decision
 
-Với bảng mẫu:
+With the example table:
 
 ```sql
 PRIMARY KEY ((tenant_id, feed_day), created_at, listing_id)
 WITH CLUSTERING ORDER BY (created_at DESC, listing_id ASC)
 ```
 
-endpoint có thể trả theo thứ tự phù hợp clustering order.
+the endpoint can return rows aligned with the clustering order.
 
-Nhưng nếu UI muốn:
+However, if the UI wants:
 
 ```http
 GET /listings?sort=price_asc
@@ -778,36 +778,36 @@ GET /listings?sort=views_desc
 GET /listings?sort=distance_asc
 ```
 
-thì những sort này **không tự được hỗ trợ** chỉ vì `price`/`views`/`distance` là property trong entity.
+these sorts **are not automatically supported** merely because `price`, `views`, or `distance` are properties on the entity.
 
-Các lựa chọn:
+Options:
 
-- **Bảng phục vụ query riêng** theo sort/access pattern có giới hạn (denormalization).
-- Search index/engine phù hợp để sắp xếp/filter linh hoạt.
-- Sort một **tập nhỏ đã lấy đủ và có giới hạn** ở ứng dụng, đồng thời giải thích rõ phạm vi sort; không dùng kết quả đó như sort toàn bộ dataset.
-- Thay đổi UX thành những sort được hỗ trợ có giá trị sản phẩm cao.
+- **Dedicated query-serving tables** for bounded sort/access patterns (denormalization).
+- A search index/engine suited for flexible sorting and filtering.
+- Sorting a **small, fully fetched, bounded subset** in the application while clearly documenting the sort scope; never present that as sorting the entire dataset.
+- Adjusting UX toward supported sorts with high product value.
 
-**Cấm ngộ nhận:** lấy 20 bản ghi theo `created_at` rồi sort 20 bản ghi đó theo `price` không có nghĩa đã lấy **20 bản ghi rẻ nhất toàn tenant**.
+**Forbidden misconception:** fetching 20 records ordered by `created_at` and sorting those 20 records by `price` does **not** mean you retrieved the **20 cheapest listings across the tenant**.
 
-## 25. Filter theo state cần bảng khác hay index?
+## 25. Does Filtering by state Need Another Table or an Index?
 
-Giả sử endpoint muốn:
+Suppose an endpoint wants:
 
 ```http
 GET /tenants/T/listings?state=PUBLISHED&day=D
 ```
 
-Với `state` là regular column, query:
+With `state` as a regular column, the query:
 
 ```sql
--- Không mặc định dùng được/hiệu quả với schema mục 4:
+-- Not usable/efficient by default with the schema in Section 4:
 SELECT * FROM listings_by_tenant_day
 WHERE tenant_id = ? AND feed_day = ?
   AND state = 'PUBLISHED'
 ALLOW FILTERING;
 ```
 
-Việc lọc ở Cassandra có thể tiêu tốn quét nhiều hàng và làm page count khó dự đoán. Một lựa chọn nếu đây là access pattern thường xuyên:
+Filtering inside Cassandra may scan many rows and make page counts unpredictable. One option if this is a frequent access pattern:
 
 ```sql
 CREATE TABLE IF NOT EXISTS listings_by_tenant_state_day (
@@ -836,86 +836,86 @@ FROM listings_by_tenant_state_day
 WHERE tenant_id = ? AND state = ? AND feed_day = ?;
 ```
 
-**Đánh đổi:** khi `state` thay đổi, ứng dụng phải **xóa/cập nhật projection ở state cũ và ghi state mới**. Hai bảng/partition không tự thành một transaction ACID toàn diện; cần event-driven updates, idempotency và reconciliation.
+**Trade-off:** when `state` changes, the application must **delete/update the old state projection and insert the new state**. Two tables/partitions do not automatically form an ACID transaction; you need event-driven updates, idempotency, and reconciliation.
 
-**Không tạo một bảng cho mọi tổ hợp filter một cách vô hạn**. Đánh giá tần suất truy vấn, storage amplification, update cost và phương án index/search theo phiên bản cluster.
+**Do not create an unbounded table per filter combination.** Weigh query frequency, storage amplification, update cost, and version-appropriate index/search options.
 
-## 26. Dữ liệu thay đổi giữa các trang: chuyện gì xảy ra?
+## 26. Data Changes Between Pages: What Happens?
 
-Giả sử trang đầu trả các tin có thời gian:
+Suppose page 1 returns listings with timestamps:
 
 ```text
 10:00, 09:59, 09:58
 nextCursor = S1
 ```
 
-Trước khi client gọi trang hai:
+Before the client requests page 2:
 
-1. Một tin mới lúc 10:01 được chèn.
-2. Một tin 09:58 bị xóa.
-3. Tin 09:57 bị chuyển state và rời projection.
-4. Một writer cập nhật lại clustering key bằng xóa/chèn hàng mới (theo data model).
+1. A new listing at 10:01 is inserted.
+2. The 09:58 listing is deleted.
+3. The 09:57 listing changes state and leaves the projection.
+4. A writer updates a clustering key by deleting/reinserting the row (per the data model).
 
-Khi dùng paging state, việc đọc tiếp **không phải snapshot bất biến**. Các hàng mới ở phía trước cursor có thể không xuất hiện trong phần còn lại; xóa/ghi làm thay đổi tập kết quả. Không hứa “mỗi hàng sẽ xuất hiện đúng một lần và đủ mọi hàng từng tồn tại” nếu không có cơ chế snapshot/version riêng.
+When using paging state, resuming reads **is not an immutable snapshot**. Newly inserted rows ahead of the cursor may not appear in subsequent pages; deletes/updates alter the result set. Do not promise "every row will appear once and include every row that ever existed" without a dedicated snapshot/versioning mechanism.
 
-### Chọn contract hợp lý cho feed
+### Choosing a Sensible Contract for Feeds
 
-- **“Đọc tiếp vị trí trong kết quả, có thể thay đổi khi dữ liệu được cập nhật.”**
-- **“Tin mới nhất xuất hiện khi refresh từ trang đầu.”**
-- **“Không bảo đảm feed là snapshot lịch sử tại thời điểm trang 1.”**
-- Nếu cần chống duplicate khi UI merge các trang, client có thể **dedup theo `listingId`** nhưng phải hiểu điều đó không đảm bảo không bỏ sót dưới mọi update.
+- **"Resumes from a position in the results, which may shift as data changes."**
+- **"Newest listings appear when refreshing from page 1."**
+- **"Does not guarantee the feed is a historical snapshot as of page 1."**
+- If deduplicating when the UI merges pages, the client can **deduplicate by `listingId`**, understanding this does not prevent gaps under concurrent updates.
 
-Nếu sản phẩm thật sự cần **snapshot audit bất biến**, hãy thiết kế một export/query job được version hóa hoặc event snapshot riêng, không dựa đơn độc vào driver paging state.
+If the product genuinely requires an **immutable audit snapshot**, build a versioned export/query job or event snapshot rather than relying solely on driver paging state.
 
-## 27. Cursor và keyset pagination không hoàn toàn giống nhau
+## 27. Driver Cursor vs. Keyset Pagination Are Not Identical
 
-**Driver paging state** là continuation token được Cassandra/driver hiểu. **Keyset pagination** là thiết kế query tiếp tục dựa trên **giá trị khóa cuối đã thấy**, ví dụ cặp `(created_at, listing_id)`.
+**Driver paging state** is a continuation token understood by Cassandra and the driver. **Keyset pagination** is a query design continuing from the **last seen key values**, such as `(created_at, listing_id)`.
 
-| Tiêu chí | Driver paging state | Keyset/clustering cursor do ứng dụng thiết kế |
+| Criterion | Driver Paging State | Application-Designed Keyset/Clustering Cursor |
 | --- | --- | --- |
-| Trạng thái continuation | Opaque token từ driver/server | Last seen clustering key và context |
-| Query phải tương thích? | **Có** | **Có**, và cần range predicates đúng CQL |
-| Nhảy ngẫu nhiên tới page N? | Không | Không |
-| Phụ thuộc driver/Cassandra paging format? | Có | Ít hơn, nhưng phụ thuộc schema/clustering |
-| Dễ xử lý token signed/TTL? | Có thể bọc | Có thể bọc |
-| Hỗ trợ nhiều partition merge? | Một state thường chỉ một query | Phải tự quản lý nhiều last-seen keys |
-| Snapshot bất biến? | Không | Không |
+| Continuation state | Opaque token from driver/server | Last seen clustering key and context |
+| Must query match? | **Yes** | **Yes**, plus CQL-valid range predicates |
+| Random jump to page N? | No | No |
+| Coupled to driver/Cassandra paging format? | Yes | Less so, though coupled to schema/clustering |
+| Easy to wrap with signed/TTL token? | Can be wrapped | Can be wrapped |
+| Multi-partition merge support? | One state typically serves one query | Must track multiple last-seen keys manually |
+| Immutable snapshot? | No | No |
 
-**Cảnh báo về CQL:** đừng viết ngay một điều kiện SQL tuple bất kỳ như:
+**CQL caution:** do not blindly write arbitrary SQL-style tuple predicates like:
 
 ```sql
--- KHÔNG mặc định là CQL hợp lệ/tối ưu cho mọi bảng:
+-- NOT guaranteed to be valid/optimal CQL for every table:
 -- WHERE (created_at, listing_id) < (?, ?)
 ```
 
-Range trên clustering columns của Cassandra có quy tắc và hỗ trợ tuple relation phụ thuộc schema/phiên bản. Muốn tự xây keyset phải **chứng minh predicate, chiều sort, tie-breaker và giới hạn Cassandra version** trước khi dùng.
+Ranges over Cassandra clustering columns have specific rules and tuple-relation support depending on schema and version. Building keyset pagination yourself requires **proving the predicate, sort direction, tie-breaker, and Cassandra version limits** before deploying.
 
-Với ứng dụng Spring Data Cassandra thông thường, **bọc driver paging state** là điểm bắt đầu dễ kiểm soát hơn, trừ khi có yêu cầu portability/traversal đặc biệt.
+For typical Spring Data Cassandra applications, **wrapping driver paging state** is an easier starting point unless special portability or traversal requirements exist.
 
-## 28. Cursor không phải ID của một bản ghi
+## 28. A Cursor Is Not Just a Single Record ID
 
-Một số thiết kế trả:
+Some designs return:
 
 ```json
 {"nextCursor": "last-listing-uuid"}
 ```
 
-Chỉ một random UUID có thể **không đủ** để tiếp tục chính xác nếu sort theo `created_at DESC` và có nhiều tin cùng timestamp. Muốn định vị sau một hàng, cursor dạng keyset phải gắn với **đầy đủ khóa sắp xếp/tie-breaker**.
+A single random UUID can be **insufficient** to resume accurately when sorting by `created_at DESC` and multiple listings share the same timestamp. To position after a row, a keyset cursor must carry **the full sort key and tie-breaker**.
 
-Tương tự, một API feed gồm nhiều ngày hoặc nhiều shard cần **phạm vi và vị trí** tương ứng, không chỉ một `listingId`.
+Similarly, a feed spanning multiple days or shards needs **the corresponding scope and position**, not just one `listingId`.
 
-**Quy tắc:** cursor phải chứa **đủ thông tin để tái tạo chính xác ý định query**, nhưng **không để lộ dữ liệu không cần thiết** và **không được sửa bởi client**.
+**Rule:** a cursor must contain **enough information to faithfully reconstruct the query intent**, without **exposing unnecessary data** or allowing **client tampering**.
 
-## 29. Thiết kế cursor cho nhiều partition
+## 29. Designing a Cursor Across Multiple Partitions
 
-Một endpoint `GET /listings?from=D1&to=D2` có thể cần đọc nhiều bucket/partition. Không thể đơn giản:
+An endpoint `GET /listings?from=D1&to=D2` may need to read multiple buckets/partitions. You cannot simply do:
 
 ```text
-paging state của partition D1
-    -> đưa vào statement của D2
+paging state of partition D1
+    -> pass into statement for D2
 ```
 
-Một thiết kế có thể dùng **multi-cursor**:
+A design could use a **multi-cursor**:
 
 ```json
 {
@@ -933,102 +933,102 @@ Một thiết kế có thể dùng **multi-cursor**:
 }
 ```
 
-**Đây là cấu trúc khái niệm**, chưa phải thuật toán merge chạy được. Một implementation đúng phải giải quyết:
+**This is a conceptual structure**, not a complete merge algorithm. A correct implementation must handle:
 
-- Thứ tự toàn cục theo `(created_at, listing_id)`.
-- Mỗi partition được đọc đến đâu, có rows prefetch chưa phát cho client không.
-- Không bỏ sót những rows đã fetch nhưng chưa trả.
-- Các bucket mới xuất hiện/kết thúc trong lúc đọc.
-- Thời hạn, ký token và giới hạn kích thước.
-- Giới hạn số partition truy vấn trên mỗi request.
+- Global ordering by `(created_at, listing_id)`.
+- Progress per partition, including prefetched rows not yet sent to the client.
+- Never dropping rows that were fetched but buffered.
+- Buckets starting or finishing mid-pagination.
+- Expiration, token signing, and size limits.
+- Maximum partitions queried per request.
 
-Nếu quá phức tạp, cân nhắc **API tách bucket** hoặc **projection feed chuyên dụng**. Không nên giấu độ phức tạp bằng cách phát một paging state không đủ.
+If this becomes too complex, consider **bucket-per-request APIs** or a **dedicated projection feed**. Never hide complexity by issuing an insufficient paging state.
 
-## 30. Paging state và phiên bản ứng dụng
+## 30. Paging State and Application Versions
 
-Ứng dụng thường được triển khai dần:
+Applications are rolled out incrementally:
 
 ```text
 API v1: SELECT listing_id, title ...
 API v2: SELECT listing_id, title, created_at ...
-API v3: đổi bảng hoặc sort ...
+API v3: changed table or sort order ...
 ```
 
-Một cursor v1 không chắc tiếp tục được trên query v3. Vì vậy dùng:
+A v1 cursor may not be resumable on a v3 query. Therefore use:
 
-- `queryVersion` riêng cho statement/shape, không chỉ `apiVersion`.
-- Cursor codec phiên bản hóa format payload.
-- Giữ hỗ trợ token đời cũ trong **thời gian ngắn, có giới hạn** nếu cần rolling deploy.
-- Hoặc trả `CURSOR_STALE` và yêu cầu restart khi query không tương thích.
+- `queryVersion` dedicated to the statement/shape, not just `apiVersion`.
+- A cursor codec that versions the payload format.
+- Retaining legacy token support for a **short, bounded window** if needed for rolling deploys.
+- Or returning `CURSOR_STALE` and asking the client to restart when queries are incompatible.
 
-**Đừng thay đổi một prepared statement quan trọng mà không cân nhắc các cursor đang tồn tại**. Tốc độ deploy càng nhanh, expiry càng nên được chọn rõ ràng theo UX và mức thay đổi schema/query.
+**Never alter an important prepared statement without considering active cursors in flight.** The faster the deploy cadence, the more deliberately expiry should match UX and schema/query changes.
 
-### Driver/server upgrades
+### Driver/Server Upgrades
 
-Paging state là một biểu diễn gắn với protocol/driver/server execution. Trong các lần upgrade driver/Cassandra, kiểm thử **resume token đã cấp trước upgrade** hoặc có chính sách vô hiệu token cũ; không cam kết token tồn tại mãi.
+Paging state is tied to protocol, driver, and server execution internals. During driver or Cassandra upgrades, test **resuming tokens issued prior to the upgrade** or adopt a policy to invalidate old tokens; never promise tokens live forever.
 
-## 31. Security: token không thay thế authorization
+## 31. Security: Tokens Do Not Replace Authorization
 
-Một cursor đúng chữ ký có thể bị rò qua:
+A properly signed cursor can leak via:
 
-- Browser history hoặc log URL.
-- Monitoring/tracing ghi nguyên query string.
-- Người dùng copy link tới tài khoản khác.
-- Ứng dụng bên thứ ba hoặc proxy quan sát request URL.
+- Browser history or URL logs.
+- Monitoring/tracing recording full query strings.
+- Users sharing links with another account.
+- Third-party apps or proxies observing request URLs.
 
-**Các biện pháp tối thiểu:**
+**Minimum safeguards:**
 
-1. Sử dụng HTTPS; hạn chế log toàn bộ cursor/query string.
-2. Ký token; mã hóa nếu payload chứa thông tin cần giấu.
-3. Gắn `tenantId`, endpoint kind, queryVersion và expiration vào token.
-4. Mỗi request vẫn xác thực principal/tenant hiện tại.
-5. Giới hạn token length, JSON depth và số bucket/shard trước khi sử dụng.
-6. Không nhận nguyên CQL, tên bảng, arbitrary filters từ cursor như mã lệnh.
-7. Có key rotation và metrics cho signature failure nhưng không log secret/token thô.
-8. Tách lỗi token sai khỏi lỗi Cassandra để chặn retry vô hạn hoặc abuse.
+1. Use HTTPS; avoid logging full cursors or query strings.
+2. Sign tokens; encrypt them if the payload contains sensitive details.
+3. Bind `tenantId`, endpoint kind, `queryVersion`, and expiration into the token.
+4. Still authenticate the current principal/tenant on every request.
+5. Limit token length, JSON depth, and bucket/shard count before processing.
+6. Never accept raw CQL, table names, or arbitrary filters from a cursor as executable instructions.
+7. Rotate keys and emit metrics on signature failures without logging raw secrets/tokens.
+8. Separate invalid-token errors from Cassandra errors to prevent blind retries or abuse.
 
-**Nguyên tắc:** cursor là **input không đáng tin cậy**, dù nó mang chữ ký từ server. Hãy xác thực lại quyền và giới hạn tài nguyên ở thời điểm hiện tại.
+**Rule:** a cursor is **untrusted input**, even when signed by the server. Always re-validate permissions and resource bounds at request time.
 
-## 32. Query budget: đặt trần cho một HTTP request
+## 32. Query Budget: Cap Every HTTP Request
 
-Một feed API nên có hạn mức được thiết kế:
+A feed API should enforce an explicit resource budget:
 
-| Tài nguyên | Hạn mức ví dụ | Vì sao cần? |
+| Resource | Example Cap | Why Needed? |
 | --- | --- | --- |
-| `limit` mỗi trang | 1–100 items | Tránh response quá lớn |
-| Số partition/bucket | 1 cho endpoint theo ngày | Giữ query bounded |
-| Số trang fetch trong request | 1 | Không đọc hết dữ liệu ngầm |
-| Rows/bytes | Theo kích thước payload thực | Tránh trường hợp row nặng |
-| Timeout | Theo SLO và driver timeout | Không giữ request vô hạn |
-| In-flight reads | Theo service/tenant | Backpressure, tránh overload |
-| Cursor TTL | Ví dụ 10–30 phút tùy UX | Giảm token stale và rủi ro |
-| Token length | Theo codec + số bucket | Chặn payload bất thường |
+| `limit` per page | 1–100 items | Prevent oversized responses |
+| Partition/bucket count | 1 for daily endpoint | Keep queries bounded |
+| Pages fetched per request | 1 | Prevent hidden full-partition scans |
+| Rows/bytes | Based on real payload size | Guard against heavy rows |
+| Timeout | Per SLO and driver timeout | Prevent hanging requests |
+| In-flight reads | Per service/tenant | Backpressure, prevent overload |
+| Cursor TTL | e.g., 10–30 minutes per UX | Reduce stale tokens and exposure |
+| Token length | Per codec + bucket count | Block abnormal payloads |
 
-Các số ở bảng là **gợi ý minh họa**, không phải thông số Cassandra bắt buộc. Đặt giá trị thật dựa trên benchmarking, row size, RF, DC latency và tốc độ dữ liệu thay đổi.
+Numbers in this table are **illustrative guidelines**, not mandatory Cassandra settings. Set real thresholds based on benchmarking, row sizes, RF, DC latency, and data churn rates.
 
-### Không xử lý lỗi bằng cách bỏ mọi giới hạn
+### Do Not Fix Errors by Removing All Limits
 
-Khi một trang mất nhiều thời gian, đừng chỉ tăng timeout từ 2 giây lên 60 giây. Kiểm tra partition size, query plan, compaction/tombstones, replica health, data distribution, page size và concurrency trước.
+When a page takes too long, do not just raise the timeout from 2 seconds to 60 seconds. Inspect partition size, query plan, compaction/tombstones, replica health, data distribution, page size, and concurrency first.
 
-## 33. Consistency và cursor: hai vấn đề độc lập
+## 33. Consistency and Cursors: Two Independent Concerns
 
-Một read request có thể dùng `LOCAL_ONE`, `LOCAL_QUORUM` hoặc mức khác tùy yêu cầu. Việc chọn regular consistency ảnh hưởng cách replica phản hồi/khả năng nhìn thấy dữ liệu, nhưng:
+A read request can use `LOCAL_ONE`, `LOCAL_QUORUM`, or another level as required. Choosing regular consistency affects replica responses and data visibility, but:
 
-- **Không biến nhiều trang thành một snapshot transaction**.
-- **Không khiến cursor sử dụng được với filter khác**.
-- **Không tạo sort theo regular column**.
-- **Không biến paging state thành page number**.
-- **Không thay thế kiểm tra quyền tenant**.
+- **Does not turn multiple pages into a transactional snapshot.**
+- **Does not make a cursor usable with a different filter.**
+- **Does not enable sorting by a regular column.**
+- **Does not convert paging state into a page number.**
+- **Does not replace tenant authorization checks.**
 
-Với dữ liệu có nhiều DC, cùng query và cursor có thể được phục vụ tại DC khác sau failover; cần kiểm tra **topology, driver local DC, replication và khả năng resume paging state**. Nếu không thể bảo đảm continuation hợp lệ, ứng dụng nên **vô hiệu hóa cursor và yêu cầu restart** thay vì trả dữ liệu không xác định.
+In multi-DC deployments, the same query and cursor may be routed to another DC after failover; verify **topology, driver local DC, replication, and paging state resumability**. If valid continuation cannot be guaranteed, the application should **invalidate the cursor and request a restart** rather than returning undefined data.
 
-### LWT có liên quan không?
+### Is LWT Relevant Here?
 
-LWT/serial consistency dùng cho **ghi có điều kiện** như `IF NOT EXISTS` hoặc optimistic locking. Đọc feed qua cursor **không tự cần LWT**. Chỉ khi một nghiệp vụ đang ghi nhiều projection cần invariant, ta mới thiết kế CAS/workflow ở **đường ghi**, còn API feed vẫn theo query model riêng.
+LWT/serial consistency applies to **conditional writes** such as `IF NOT EXISTS` or optimistic locking. Reading a feed via cursor **does not inherently need LWT**. Only when a write workflow updates multiple projections with invariants do you design CAS/workflows on the **write path**, while the feed API follows its own read model.
 
-## 34. Denormalization: một write, nhiều read models
+## 34. Denormalization: One Write, Multiple Read Models
 
-Một tin đăng được tạo có thể được ghi vào:
+Creating one listing may write to:
 
 ```text
 listings_by_id
@@ -1038,291 +1038,291 @@ listings_by_host_day
 search_index
 ```
 
-Mỗi bảng phục vụ access pattern khác nhau. **Ưu điểm** là mỗi endpoint có truy vấn theo key cụ thể. **Đánh đổi** là phải đồng bộ các read models.
+Each table serves a distinct access pattern. The **benefit** is a key-aligned query for each endpoint. The **trade-off** is keeping read models synchronized.
 
-**Không mặc định** nhiều mutation trên các partition được ghi thành một transaction RDBMS chỉ vì dùng `LOGGED BATCH` hoặc `@Transactional`. Có thể cần:
+**Do not assume** multiple mutations across partitions form an RDBMS transaction just because you use `LOGGED BATCH` or `@Transactional`. You may need:
 
-- Idempotent projection updater.
-- Event log/outbox và retry.
-- Conditional version để chống event cũ ghi đè.
-- Reconciliation khi một bảng chưa cập nhật.
-- Chỉ định **nguồn sự thật** rõ ràng.
+- Idempotent projection updaters.
+- Event log/outbox with retries.
+- Conditional versions to prevent stale events from overwriting newer state.
+- Reconciliation when a table falls behind.
+- An explicit **source of truth**.
 
-### Projection lag ảnh hưởng cursor thế nào?
+### How Does Projection Lag Affect Cursors?
 
-Nếu một projection feed cập nhật chậm, API có thể thiếu tin trong thời gian ngắn. Cursor tiếp tục trên projection đó **không tự bù một bản ghi vừa xuất hiện ở vị trí đã đi qua**. Sản phẩm cần xác định UX: refresh từ đầu để nhận dữ liệu mới, hoặc một feed snapshot/export nếu cần completeness mạnh.
+If a feed projection updates slowly, the API may briefly miss listings. Resuming a cursor on that projection **does not retroactively deliver a record that landed ahead of the current cursor position**. The product must define the UX: refresh from page 1 for new items, or use a snapshot/export feed if strict completeness is required.
 
-## 35. Cache và ETag trên API cursor
+## 35. Caching and ETags on Cursor APIs
 
-Một số trang đầu có thể được cache, nhưng phải xác định **cache key** đầy đủ:
+Early pages can sometimes be cached, provided the **cache key** is complete:
 
 ```text
 tenantId
 day
 limit
 filters/sort
-cursor token hoặc vị trí
-authorization scope nếu ảnh hưởng nội dung
+cursor token or position
+authorization scope if it affects content
 API/query version
 ```
 
-**Rủi ro:** cache một response theo URL chung nhưng quên tenant/authorization có thể **rò rỉ dữ liệu**. Với endpoint có token Bearer, cấu hình `Cache-Control` và các lớp CDN/proxy phải tuân policy bảo mật.
+**Risk:** caching a response by generic URL while omitting tenant/authorization can **leak data**. For Bearer-token endpoints, `Cache-Control` and CDN/proxy layers must follow security policies.
 
-ETag có thể hữu ích cho một resource hoặc một trang đã tính, nhưng **không biến nhiều trang thành snapshot nhất quán**. Nếu dữ liệu feed đổi giữa hai request, cache invalidation và cursor staleness vẫn cần chính sách riêng.
+ETags can help for a single resource or computed page, but **do not turn multiple pages into a consistent snapshot**. When feed data changes between requests, cache invalidation and cursor staleness still require dedicated policies.
 
-## 36. Logging và metrics để biết cursor API có khỏe không
+## 36. Logging and Metrics to Monitor Cursor API Health
 
-Một endpoint có vẻ nhanh ở local có thể quá tải Cassandra khi production tăng traffic.
+An endpoint that looks fast locally can overload Cassandra under production traffic.
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `requests/sec` theo endpoint/tenant | Phát hiện hot tenant hoặc abuse |
-| `p50/p95/p99 latency` | Tail latency, không chỉ trung bình |
-| `rows/page` và bytes/page | Page size có đúng kỳ vọng? |
-| `cursorIssued`/`cursorConsumed` | Tần suất load more |
-| `cursorInvalid`/`cursorExpired` | UX lỗi, tampering hoặc deploy incompatibility |
-| Số partitions/query | Phát hiện fan-out ngoài ý định |
-| CQL timeout/unavailable | Tải cluster, replica/chính sách consistency |
-| Mapping/serialization time | Phân biệt lỗi service và lỗi cluster |
-| In-flight, queue, rejection | Backpressure và capacity |
-| Tombstone scan/compaction | Hiệu năng của schema/TTL/xóa |
+| `requests/sec` per endpoint/tenant | Detect hot tenants or abuse |
+| `p50/p95/p99 latency` | Tail latency, not just averages |
+| `rows/page` and `bytes/page` | Are page sizes matching expectations? |
+| `cursorIssued`/`cursorConsumed` | Load-more frequency |
+| `cursorInvalid`/`cursorExpired` | UX issues, tampering, or deploy incompatibilities |
+| Partitions/query | Detect unintended fan-out |
+| CQL timeout/unavailable | Cluster load, replica health, consistency policy |
+| Mapping/serialization time | Separate service bottlenecks from cluster issues |
+| In-flight, queue, rejection | Backpressure and capacity |
+| Tombstone scan/compaction | Schema/TTL/delete efficiency |
 
-**Không log paging state raw** để debug. Ghi một correlation ID, endpoint kind, query version, fingerprint rút gọn, tenant ID theo chính sách dữ liệu và loại lỗi là đủ cho đa số điều tra.
+**Never log raw paging states** for debugging. Logging a correlation ID, endpoint kind, query version, shortened fingerprint, policy-compliant tenant ID, and error category suffices for most investigations.
 
-### Dấu hiệu API cần thiết kế lại
+### Warning Signs an API Needs Redesign
 
-- Người dùng liên tục yêu cầu sort/filter không thể chuyển thành query bounded.
-- Trang sau ngày càng chậm vì fan-out nhiều bucket.
-- Cursor quá dài vì chứa hàng trăm shard states.
-- `COUNT(*)` được gọi mỗi lần tải trang.
-- p99 tăng theo số lượng hàng trong partition.
-- Bảng projection thường xuyên lệch và thiếu reconciliation.
+- Users continually request sorts/filters that cannot become bounded queries.
+- Subsequent pages get progressively slower due to multi-bucket fan-out.
+- Cursors grow huge because they carry hundreds of shard states.
+- `COUNT(*)` is called on every page load.
+- p99 latency scales linearly with total rows in a partition.
+- Projection tables drift frequently without reconciliation.
 
-## 37. Bài thực hành A: từ access pattern sang schema
+## 37. Lab A: From Access Pattern to Schema
 
-**Yêu cầu:** tenant T muốn xem 20 tin được tạo gần đây trong một ngày D.
+**Requirement:** tenant T wants to view 20 recently created listings on a given day D.
 
-1. Viết **API contract** với `tenantId`, `day`, `limit`, `cursor`.
-2. Xác định chính xác **partition key** và **clustering columns**.
-3. Tạo bảng `listings_by_tenant_day` như mục 4.
-4. Chèn 60 tin thử nghiệm cho cùng tenant/day; cố ý có 3 tin cùng `created_at` nhưng `listing_id` khác.
-5. Đọc với CQL `WHERE tenant_id = ? AND feed_day = ?`.
-6. Xác minh thứ tự `created_at DESC` và tie-breaker bằng `listing_id` theo schema.
-7. Đo response của trang đầu, trang giữa và trang cuối qua API.
-8. Giải thích vì sao `page=100` không thể suy ra một paging state hợp lệ.
-9. Thử tạo 60 tin ở **hai ngày**, xác nhận một query partition ngày D không tự trả ngày D-1.
-10. Xác định có cần feed xuyên ngày hay chọn ngày trong UX là đủ.
+1. Write the **API contract** with `tenantId`, `day`, `limit`, and `cursor`.
+2. Identify the exact **partition key** and **clustering columns**.
+3. Create the `listings_by_tenant_day` table as in Section 4.
+4. Insert 60 test listings for the same tenant/day; deliberately include 3 listings with identical `created_at` but distinct `listing_id` values.
+5. Query with CQL `WHERE tenant_id = ? AND feed_day = ?`.
+6. Verify `created_at DESC` ordering and `listing_id` tie-breaking per schema.
+7. Inspect first, middle, and last page responses through the API.
+8. Explain why `page=100` cannot compute a valid paging state.
+9. Insert 60 listings across **two days**, confirming a query for day D does not automatically return day D-1.
+10. Decide whether a cross-day feed is necessary or day selection in the UX suffices.
 
-**Tiêu chí đạt:** có một sơ đồ access pattern → schema → CQL → cursor, không cần `ALLOW FILTERING` và không có query toàn bảng.
+**Success criteria:** an access pattern → schema → CQL → cursor flow with no `ALLOW FILTERING` and no full-table queries.
 
-## 38. Bài thực hành B: cursor tampering và binding
+## 38. Lab B: Cursor Tampering and Context Binding
 
-**Mục tiêu:** đảm bảo client không thể dùng cursor của tenant/ngày khác.
+**Goal:** ensure a client cannot reuse a cursor belonging to another tenant or day.
 
-1. Tạo một cursor đã ký cho `tenant=T1`, `day=D1`, `limit=20`.
-2. Gọi request tiếp theo cùng context: nhận trang hợp lệ.
-3. **Sửa một ký tự** trong token: server từ chối chữ ký.
-4. Thử gửi token của T1 cùng URL `tenant=T2`: server từ chối.
-5. Thử thay `day=D2`, giữ token D1: từ chối.
-6. Thử đổi `limit=50` trong khi token ghi 20: từ chối hoặc yêu cầu restart theo contract.
-7. Thử token quá hạn: trả `CURSOR_EXPIRED`.
-8. Thử token có `queryVersion` cũ: trả `CURSOR_STALE`.
-9. Thử token dài bất thường: từ chối trước khi parse sâu.
-10. Xác minh response lỗi không chứa paging state raw, stack trace hoặc secret.
+1. Generate a signed cursor for `tenant=T1`, `day=D1`, `limit=20`.
+2. Make the next request in the same context: receive a valid page.
+3. **Modify one character** in the token: the server rejects the signature.
+4. Send T1's token with URL `tenant=T2`: the server rejects it.
+5. Change `day=D2` while keeping D1's token: rejected.
+6. Change `limit=50` when the token specifies 20: rejected or requires restart per contract.
+7. Submit an expired token: returns `CURSOR_EXPIRED`.
+8. Submit a token with an old `queryVersion`: returns `CURSOR_STALE`.
+9. Submit an abnormally long token: rejected before deep parsing.
+10. Verify error responses contain no raw paging state, stack trace, or secret.
 
-**Kết quả mong đợi:** mọi thay đổi ngữ cảnh/token đều bị chặn; một cursor không thay thế authorization.
+**Expected outcome:** every context/token mutation is blocked; a cursor never substitutes for authorization.
 
-## 39. Bài thực hành C: phân trang khi dữ liệu đang thay đổi
+## 39. Lab C: Pagination While Data Changes
 
-**Bối cảnh:** 100 tin trong cùng tenant/ngày, sort mới trước.
+**Context:** 100 listings in the same tenant/day, sorted newest first.
 
-1. Gọi trang đầu `limit=20` và lưu các `listingId`.
-2. Chèn một tin **mới nhất** trước khi gọi trang hai.
-3. Gọi trang hai với cursor cũ, quan sát rằng tin mới có thể **không xuất hiện trong phần continuation**.
-4. Refresh từ trang đầu; xác nhận tin mới xuất hiện đúng vị trí theo clustering order.
-5. Xóa hoặc đổi trạng thái một tin đã xuất hiện ở trang đầu.
-6. Quan sát `hasMore`/`nextCursor` và thứ tự dưới dữ liệu thay đổi.
-7. Thử dedup danh sách ở UI theo `listingId`.
-8. Viết rõ contract: feed **không phải snapshot bất biến**.
-9. Nếu cần audit, đề xuất snapshot/export versioned thay vì dựa vào một cursor.
-10. Đo p95/p99 khi có writer đồng thời.
+1. Fetch page 1 with `limit=20` and record the `listingId`s.
+2. Insert a **brand-new** listing before fetching page 2.
+3. Fetch page 2 with the old cursor; observe that the new listing may **not appear in the continuation**.
+4. Refresh from page 1; confirm the new listing appears in its expected clustering position.
+5. Delete or change the state of a listing that appeared on page 1.
+6. Observe `hasMore`/`nextCursor` and ordering under mutating data.
+7. Test UI deduplication by `listingId`.
+8. Document the contract explicitly: the feed **is not an immutable snapshot**.
+9. If auditing is required, propose a versioned snapshot/export instead of relying on a cursor.
+10. Measure p95/p99 latency under concurrent writers.
 
-**Không đánh giá đúng/sai bằng một lần test duy nhất**: timing quyết định liệu concurrent write được nhìn thấy ở trang nào. Kiểm thử phải xác minh invariant thực sự được hứa trong API.
+**Do not judge pass/fail from a single run**: timing determines which page observes concurrent writes. Tests must assert the actual invariants promised by the API.
 
-## 40. Bài thực hành D: so sánh Slice với driver paging
+## 40. Lab D: Comparing Slice with Driver Paging
 
-Trên đúng phiên bản Spring Data Cassandra của dự án:
+Using your project's exact Spring Data Cassandra version:
 
-1. Xây một Repository/query method theo composite primary key.
-2. Thử API `CassandraPageRequest.first(20)` và kiểu `Slice` được phiên bản hỗ trợ.
-3. Xác minh cách lấy continuation state của Spring Data **không dùng offset SQL**.
-4. Xây một custom gateway `CqlSession.executeAsync` trả `AsyncResultSet.currentPage()`.
-5. Bọc paging state driver bằng `CursorCodec` có ký token.
-6. So sánh số CQL requests, rows/page, byte payload và latency.
-7. So sánh độ thuận tiện khi version hóa token, đổi filter và kiểm tra tenant.
-8. Viết test cursor từ phiên bản app cũ trong rolling deployment.
-9. Xác nhận code xử lý null/no next-page state.
-10. Chọn abstraction phù hợp dựa trên **tính đúng của API contract** trước hiệu năng vi mô.
+1. Build a Repository/query method using the composite primary key.
+2. Try `CassandraPageRequest.first(20)` and the `Slice` type supported by your version.
+3. Verify how Spring Data extracts continuation state **without SQL offsets**.
+4. Build a custom gateway with `CqlSession.executeAsync` returning `AsyncResultSet.currentPage()`.
+5. Wrap driver paging state using a signed `CursorCodec`.
+6. Compare CQL request count, rows/page, payload bytes, and latency.
+7. Compare ease of versioning tokens, evolving filters, and enforcing tenant checks.
+8. Test cursors issued by an older app version during a rolling deployment.
+9. Verify null / no-next-page state handling.
+10. Choose the abstraction based on **API contract correctness** before micro-optimizations.
 
-**Lưu ý:** chữ ký các lớp/method có thể thay đổi theo Spring Data release; cần xem dependency cụ thể trước khi copy mẫu vào production.
+**Note:** class/method signatures vary across Spring Data releases; check your exact dependencies before copying samples into production.
 
-## 41. Câu hỏi tự kiểm tra
+## 41. Self-Check Questions
 
-**Câu 1.** Vì sao Cassandra API không nên mặc định có `page=500&size=20`?
-
-<details>
-<summary>Đáp án gợi ý</summary>
-
-Vì Cassandra không hỗ trợ một cơ chế offset ngẫu nhiên rẻ trên toàn dữ liệu. Paging state dùng để **tiếp tục cùng truy vấn**, không tự tính ra trạng thái của trang 500.
-</details>
-
-**Câu 2.** Tại sao cần `listing_id` sau `created_at` trong clustering key?
+**Question 1.** Why shouldn't a Cassandra API expose `page=500&size=20` by default?
 
 <details>
-<summary>Đáp án gợi ý</summary>
+<summary>Suggested Answer</summary>
 
-Vì nhiều tin có thể cùng timestamp. Tie-breaker giúp phân biệt primary key của mỗi row và xác định thứ tự tất định trong một tập dữ liệu ổn định.
+Because Cassandra does not support cheap random offsets across datasets. Paging state **resumes the same query**, rather than computing the state of an arbitrary page 500.
 </details>
 
-**Câu 3.** Cursor của tenant A có được dùng cho tenant B nếu cùng ngày và limit?
+**Question 2.** Why is `listing_id` needed after `created_at` in the clustering key?
 
 <details>
-<summary>Đáp án gợi ý</summary>
+<summary>Suggested Answer</summary>
 
-Không. Token phải gắn với tenant/authorization context, filter, query shape và version; server phải kiểm tra quyền hiện tại trước khi dùng paging state.
+Because multiple listings can share the exact same timestamp. The tie-breaker distinguishes each row's primary key and establishes deterministic ordering on a stable dataset.
 </details>
 
-**Câu 4.** Base64URL encoding có đủ chống chỉnh sửa cursor không?
+**Question 3.** Can tenant A's cursor be used for tenant B if day and limit match?
 
 <details>
-<summary>Đáp án gợi ý</summary>
+<summary>Suggested Answer</summary>
 
-Không. Base64 chỉ mã hóa biểu diễn. Cần **HMAC hoặc authenticated encryption**, expiry, context binding và giới hạn input.
+No. The token must bind tenant/authorization context, filters, query shape, and version; the server must still verify current permissions before using paging state.
 </details>
 
-**Câu 5.** `setPageSize(20)` và `LIMIT 20` có cùng ý nghĩa không?
+**Question 4.** Is Base64URL encoding enough to protect a cursor from tampering?
 
 <details>
-<summary>Đáp án gợi ý</summary>
+<summary>Suggested Answer</summary>
 
-Không. Page size điều khiển việc fetch từng trang; `LIMIT` giới hạn lượng dữ liệu trả về theo semantics query. Không dùng `LIMIT` như cơ chế nhảy trang, và không coi page size là tổng rows của toàn query.
+No. Base64 only encodes representation. You need **HMAC or authenticated encryption**, expiration, context binding, and input bounds.
 </details>
 
-**Câu 6.** Khi nào `Slice` phù hợp hơn `Page` trong Cassandra?
+**Question 5.** Do `setPageSize(20)` and `LIMIT 20` mean the same thing?
 
 <details>
-<summary>Đáp án gợi ý</summary>
+<summary>Suggested Answer</summary>
 
-Khi API cần items và thông tin có trang tiếp theo nhưng **không cần total count** tốn kém hoặc không có contract tổng chính xác trên một dataset lớn.
+No. Page size controls incremental fetching per page; `LIMIT` caps total rows returned per query semantics. Never use `LIMIT` as a page-jumping mechanism, and never treat page size as the query's total row cap.
 </details>
 
-**Câu 7.** Vì sao sort theo `price ASC` không thể tự thêm vào endpoint feed `created_at DESC`?
+**Question 6.** When is `Slice` more appropriate than `Page` in Cassandra?
 
 <details>
-<summary>Đáp án gợi ý</summary>
+<summary>Suggested Answer</summary>
 
-Vì thứ tự hiệu quả của CQL bị ràng buộc bởi clustering columns/data model. Nếu giá là regular column, cần bảng/index/search riêng hoặc giới hạn rõ phạm vi sort.
+When the API needs items and whether another page exists, **without incurring an expensive total count** or promising an exact total on a large dataset.
 </details>
 
-**Câu 8.** Driver paging state có bảo đảm mọi trang là snapshot cùng thời điểm không?
+**Question 7.** Why can't sorting by `price ASC` simply be added to a `created_at DESC` feed endpoint?
 
 <details>
-<summary>Đáp án gợi ý</summary>
+<summary>Suggested Answer</summary>
 
-Không. Dữ liệu có thể được thêm, xóa hoặc cập nhật giữa các lần gọi trang. Paging state là continuation, không phải transaction snapshot.
+Because efficient CQL ordering is constrained by clustering columns and the data model. If price is a regular column, a dedicated table/index/search layer or explicitly bounded sort is needed.
 </details>
 
-**Câu 9.** Có thể dùng paging state ngày D để đọc ngày D-1 không?
+**Question 8.** Does driver paging state guarantee every page comes from the same point-in-time snapshot?
 
 <details>
-<summary>Đáp án gợi ý</summary>
+<summary>Suggested Answer</summary>
 
-Không. Đó là query/bound parameters khác. Feed nhiều bucket cần cursor/phương án merge riêng hoặc endpoint theo từng ngày.
+No. Data can be inserted, deleted, or updated between page calls. Paging state is a continuation marker, not a transactional snapshot.
 </details>
 
-**Câu 10.** Một cursor đúng chữ ký có thay thế kiểm tra quyền tenant không?
+**Question 9.** Can you reuse day D's paging state to read day D-1?
 
 <details>
-<summary>Đáp án gợi ý</summary>
+<summary>Suggested Answer</summary>
 
-Không. Token có thể bị đánh cắp hoặc người dùng mất quyền sau khi được cấp. Backend phải xác thực principal/tenant trên **mỗi request**.
+No. Those are different queries/bound parameters. Multi-bucket feeds require dedicated multi-cursors/merge logic or per-day endpoints.
 </details>
 
-**Câu 11.** Vì sao `COUNT(*)` không nên được gọi mỗi lần client tải thêm feed lớn?
+**Question 10.** Does a validly signed cursor replace tenant authorization checks?
 
 <details>
-<summary>Đáp án gợi ý</summary>
+<summary>Suggested Answer</summary>
 
-Vì count có thể cần quét/đọc nhiều dữ liệu, gây tải và cũng không nhất thiết ổn định khi có concurrent updates. Nên dùng `hasMore` và tổng hợp riêng nếu sản phẩm thật sự cần total.
+No. Tokens can be stolen or permissions revoked after issuance. The backend must validate principal/tenant access on **every request**.
 </details>
 
-**Câu 12.** Bọc paging state trong HMAC giúp gì, và không giúp gì?
+**Question 11.** Why shouldn't `COUNT(*)` be run every time a client loads more of a large feed?
 
 <details>
-<summary>Đáp án gợi ý</summary>
+<summary>Suggested Answer</summary>
 
-HMAC giúp xác minh token chưa bị chỉnh sửa. Nó **không mã hóa bí mật payload**, **không cấp quyền tenant**, **không tạo snapshot** và không bảo đảm driver state sống mãi.
+Because counting may scan/read large amounts of data, creating load, and still isn't guaranteed stable under concurrent updates. Use `hasMore` and separate aggregations if the product truly requires totals.
 </details>
 
-**Câu 13.** Nếu đọc 20 tin theo created_at rồi sort 20 tin đó theo price, kết quả có phải 20 tin rẻ nhất tenant không?
+**Question 12.** What does wrapping paging state in HMAC guarantee, and what does it not guarantee?
 
 <details>
-<summary>Đáp án gợi ý</summary>
+<summary>Suggested Answer</summary>
 
-Không. Đó chỉ là sort trên **20 hàng đã fetch**, không phải trên toàn bộ dataset. Cần access pattern/query model riêng để trả đúng top-N theo giá.
+HMAC proves the token has not been tampered with. It **does not encrypt secret payloads**, **does not grant tenant access**, **does not create a snapshot**, and does not guarantee driver state remains valid forever.
 </details>
 
-**Câu 14.** Tại sao không thể gộp nhiều partition bằng cách chép cùng một paging state?
+**Question 13.** If you read 20 listings by `created_at` and sort those 20 listings by `price`, is the result the 20 cheapest listings for the tenant?
 
 <details>
-<summary>Đáp án gợi ý</summary>
+<summary>Suggested Answer</summary>
 
-Paging state gắn với một statement/bound values/query shape cụ thể. Nhiều partition cần quản lý trạng thái riêng và thuật toán merge nếu muốn một feed toàn cục.
+No. That only sorts the **20 fetched rows**, not the entire dataset. A dedicated access pattern/query model is required for true top-N by price.
 </details>
 
-## 42. Checklist thiết kế API Cassandra trước production
+**Question 14.** Why can't you merge multiple partitions by copying the same paging state across them?
 
-1. **Access pattern** của endpoint đã được ghi rõ và có tần suất/độ lớn dự kiến?
-2. Partition key tương ứng đúng các tham số mà client có thể cung cấp?
-3. Có giới hạn kích thước partition và hot keys theo workload thật?
-4. Sort có đúng clustering order hoặc index/search design đã được kiểm chứng?
-5. Mọi filter có đường truy vấn phù hợp, không dựa tùy tiện vào `ALLOW FILTERING`?
-6. Có dùng projection chọn đúng cột, tránh `SELECT *` cho card feed?
-7. Cursor là **opaque signed/encrypted hoặc server-side**, không expose driver token thô?
-8. Token gắn endpoint kind, tenant, filter, sort, limit, query/schema version?
-9. Có expiry, key rotation và khả năng xử lý token không tương thích?
-10. Mỗi request có kiểm tra authorization **ngoài** việc verify cursor?
-11. API không hứa random page/offset hoặc total count khi backend không hỗ trợ?
-12. `hasMore` và `nextCursor` được tính từ continuation state hợp lệ, không đoán từ số items?
-13. Có tránh cắt những rows đã fetch rồi bỏ qua paging position?
-14. Nếu nhiều bucket, có thuật toán cursor merge **không mất prefetch rows**?
-15. Contract có nói rõ behavior dưới concurrent insert/delete/update?
-16. Có giới hạn `limit`, rows/bytes, partitions, pages, in-flight và timeout?
-17. Có map lỗi invalid/expired/stale cursor và Cassandra timeout thành error codes phân biệt?
-18. Có tránh ghi token raw/PII/secret vào logs và analytics?
-19. Có xác định regular consistency và DC/routing phù hợp?
-20. Có reconciliation cho các bảng feed denormalized khi source data thay đổi?
-21. Đã kiểm tra Spring Data version và tính tương thích `CassandraPageRequest`/`Slice`?
-22. Có integration test với dữ liệu lớn, duplicate timestamp, page cuối, token đổi filter?
-23. Có test security cross-tenant, tampering, expiry, key rotation?
-24. Có metrics p95/p99, cursor errors, rows/page và read fan-out?
-25. Có kế hoạch schema/query migration cho các cursor chưa hết hạn?
+<details>
+<summary>Suggested Answer</summary>
 
-## 43. Ghi nhớ
+Paging state is bound to one specific statement, bound values, and query shape. Multiple partitions require separate state tracking and merge logic for a global feed.
+</details>
 
-- **Thiết kế API Cassandra phải bắt đầu từ access patterns.** Partition key và clustering order quyết định truy vấn hiệu quả, không phải tham số `Pageable` tự do từ frontend.
-- **Cursor là continuation của cùng query**. Paging state không phải page number, không phải offset và không sử dụng tùy tiện với tenant/filter/limit khác.
-- **`setPageSize` chỉ điều khiển trang fetch**, không phải total count hay snapshot. `LIMIT` không tự tạo cursor.
-- **Opaque cursor cần bảo vệ**: ký HMAC hoặc authenticated encryption, gắn tenant/query/filter/sort/limit/version, có expiry và giới hạn kích thước. Base64 **không phải bảo mật**.
-- **Authorization phải được kiểm tra trên mọi request**; token đúng chữ ký không cấp quyền cho tenant khác.
-- **Không hứa snapshot bất biến**: concurrent writes/deletes có thể ảnh hưởng các trang tiếp theo. Refresh để thấy dữ liệu mới; audit snapshot cần cơ chế khác.
-- **`Slice` thường phù hợp hơn `Page`** khi không cần tổng số hàng. Kiểm tra API `CassandraPageRequest` và scrolling theo Spring Data version.
-- **Sort/filter tùy ý thường cần read model/index/search riêng**. Sort vài hàng đã fetch không phải sort toàn dataset.
-- **Bucket theo thời gian và nhiều partition** đòi hỏi cursor riêng/merge logic; một paging state không di chuyển hợp lệ giữa bucket.
-- **Giới hạn tài nguyên quan trọng bằng tính đúng**: limit, bytes, partitions, concurrency, timeout, error mapping và metrics phải là một phần hợp đồng API.
-- **Repository, CassandraTemplate và Java Driver không đổi semantics của Cassandra**. Chọn abstraction cho phép thể hiện đúng query/cursor và kiểm soát các giới hạn.
+## 42. Pre-Production Cassandra API Design Checklist
 
-### Tài liệu tham khảo
+1. Are the endpoint's **access patterns** documented with expected frequency and scale?
+2. Does the partition key match the exact parameters clients can supply?
+3. Are partition size limits and hot keys accounted for under real workloads?
+4. Is sorting backed by clustering order or a verified index/search design?
+5. Does every filter have a valid query path without relying casually on `ALLOW FILTERING`?
+6. Are projections selecting only required columns, avoiding `SELECT *` for card feeds?
+7. Is the cursor an **opaque signed/encrypted or server-side token**, never exposing raw driver state?
+8. Does the token bind endpoint kind, tenant, filters, sort, limit, and query/schema version?
+9. Are expiry, key rotation, and incompatible-token handling implemented?
+10. Does every request enforce authorization **independently** of cursor verification?
+11. Does the API avoid promising random pages/offsets or total counts when unsupported?
+12. Are `hasMore` and `nextCursor` derived from valid continuation state rather than guessing from item count?
+13. Do you avoid truncating fetched rows and skipping over them with the next paging state?
+14. For multi-bucket feeds, does the cursor merge algorithm **preserve prefetched rows**?
+15. Does the contract explicitly document behavior under concurrent inserts/deletes/updates?
+16. Are `limit`, rows/bytes, partitions, pages, in-flight requests, and timeouts capped?
+17. Are invalid/expired/stale cursor errors and Cassandra timeouts mapped to distinct error codes?
+18. Are raw tokens, PII, and secrets excluded from logs and analytics?
+19. Are regular consistency levels and DC/routing policies explicitly defined?
+20. Is reconciliation in place for denormalized feed tables when source data changes?
+21. Have Spring Data versions and `CassandraPageRequest`/`Slice` compatibility been verified?
+22. Do integration tests cover large datasets, duplicate timestamps, final pages, and filter-mismatch tokens?
+23. Do security tests cover cross-tenant access, tampering, expiry, and key rotation?
+24. Are p95/p99 latency, cursor errors, rows/page, and read fan-out metrics collected?
+25. Is there a schema/query migration plan for in-flight unexpired cursors?
+
+## 43. Key Takeaways
+
+- **Cassandra API design must start from access patterns.** Partition keys and clustering order determine efficient queries, not free-form frontend `Pageable` parameters.
+- **A cursor is a continuation of the same query.** Paging state is neither a page number nor an offset, and cannot be reused across different tenants, filters, or limits.
+- **`setPageSize` only controls fetch page size**, not total counts or snapshots. `LIMIT` does not automatically produce a cursor.
+- **Opaque cursors must be protected**: use HMAC or authenticated encryption, bind tenant/query/filter/sort/limit/version, and enforce expiry and size caps. Base64 **is not security**.
+- **Authorization must be checked on every request**; a validly signed token does not grant access to another tenant.
+- **Do not promise immutable snapshots**: concurrent writes/deletes can affect subsequent pages. Refresh to see new items; audit snapshots need a different design.
+- **`Slice` usually fits better than `Page`** when total row counts are unnecessary. Check `CassandraPageRequest` and scrolling APIs for your Spring Data version.
+- **Arbitrary sorts/filters usually need separate read models/indexes/search.** Sorting a few fetched rows is not sorting the whole dataset.
+- **Time buckets and multi-partition reads** require dedicated cursors/merge logic; a single paging state cannot move across buckets.
+- **Resource bounds matter as much as correctness**: limits, bytes, partitions, concurrency, timeouts, error mapping, and metrics belong in the API contract.
+- **Repository, `CassandraTemplate`, and Java Driver do not alter Cassandra semantics.** Pick the abstraction that accurately expresses the query/cursor and enforces limits.
+
+### References
 
 - [Apache Cassandra – Data modeling](https://cassandra.apache.org/doc/stable/cassandra/developing/data-modeling/intro.html)
 - [Apache Cassandra – CQL DML and SELECT](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/dml.html)

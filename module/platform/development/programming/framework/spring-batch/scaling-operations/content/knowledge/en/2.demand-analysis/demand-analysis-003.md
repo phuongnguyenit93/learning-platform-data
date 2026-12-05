@@ -1,70 +1,70 @@
-# Đo thời gian đọc, xử lý, ghi trong Spring Batch
+# Measuring Read, Process, and Write Times in Spring Batch
 
-Trong một Spring Batch job xử lý hàng triệu bản ghi, câu hỏi “job chạy chậm ở đâu?” cần được trả lời bằng số đo trước khi tăng số thread, chia partition hoặc triển khai worker từ xa. Bài này hướng dẫn đo thời gian **đọc (read)**, **xử lý (process)** và **ghi (write)** ở mức Step, kết hợp số liệu về transaction, tài nguyên và lỗi để tìm đúng nút thắt.
+In a Spring Batch job processing millions of records, the question "where is the job running slow?" must be answered with measurements before increasing thread counts, adding partitions, or deploying remote workers. This lesson explains how to measure **read**, **process**, and **write** durations at the Step level, combined with transaction, resource, and error metrics to pinpoint the true bottleneck.
 
-**Kết quả cần đạt:** thiết lập được phép đo có thể lặp lại; hiểu ý nghĩa và giới hạn của các chỉ số; biết khi nào nên tối ưu I/O, thuật toán, chunk size, connection pool hay sử dụng multi-threaded step, parallel steps, partitioning và xử lý phân tán.
+**Target outcomes:** set up repeatable measurements; understand the meaning and limits of each metric; and know when to optimize I/O, algorithms, chunk size, or connection pools versus adopting multi-threaded steps, parallel steps, partitioning, or distributed processing.
 
-## 1. Hiểu đúng vòng đời của một chunk
+## 1. Understanding the Lifecycle of a Chunk
 
-Với một *chunk-oriented step*, Spring Batch thường thực hiện chu trình sau:
+In a *chunk-oriented step*, Spring Batch typically executes the following loop:
 
-1. Gọi `ItemReader.read()` để lấy từng item; giá trị `null` báo hết dữ liệu.
-2. Gọi `ItemProcessor.process(item)` (nếu cấu hình). Kết quả `null` nghĩa là item được **lọc**, không phải lỗi.
-3. Gom các item đầu ra; gọi `ItemWriter.write(Chunk<? extends T>)` để ghi một chunk.
-4. Hoàn thành transaction của chunk; khi đã commit, tiếp tục chunk tiếp theo.
+1. Call `ItemReader.read()` to fetch one item at a time; a `null` return value signals the end of input.
+2. Call `ItemProcessor.process(item)` (if configured). A `null` return value means the item is **filtered**, not an error.
+3. Collect output items; call `ItemWriter.write(Chunk<? extends T>)` to write one chunk.
+4. Complete the chunk transaction; once committed, proceed to the next chunk.
 
-`read()` và `process()` thường được gọi nhiều lần trong một chunk, còn `write()` nhận cả tập item. Vì vậy **thời gian mỗi lần ghi** không thể so trực tiếp với **thời gian mỗi lần đọc** nếu chưa chuẩn hóa theo số item. Quá trình retry, skip và rollback có thể khiến cùng một item được xử lý nhiều lần; thời gian đo được phản ánh **công việc đã thực thi**, bao gồm cả lần thử thất bại.
+`read()` and `process()` are typically invoked multiple times per chunk, whereas `write()` receives the entire batch of items. Therefore, **duration per write call** cannot be compared directly against **duration per read call** without normalizing by item count. Retries, skips, and rollbacks can also cause the same item to be processed multiple times; measured durations reflect **work actually executed**, including failed attempts.
 
 ```mermaid
 flowchart LR
-    A["Đọc từng item"] --> B["Xử lý / lọc"]
-    B --> C{"Đủ chunk hoặc hết đầu vào?"}
-    C -- "Chưa" --> A
-    C -- "Rồi" --> D["Ghi chunk"]
+    A["Read one item"] --> B["Process / filter"]
+    B --> C{"Chunk full or end of input?"}
+    C -- "No" --> A
+    C -- "Yes" --> D["Write chunk"]
     D --> E["Commit transaction"]
-    E --> F{"Còn dữ liệu?"}
-    F -- "Có" --> A
-    F -- "Không" --> G["Kết thúc Step"]
+    E --> F{"More data?"}
+    F -- "Yes" --> A
+    F -- "No" --> G["End Step"]
 ```
 
-Một phép đo chỉ bao quanh `write()` **chưa chắc bao gồm commit**. Với JDBC batch, thời gian có thể nằm trong lời gọi `write`; với JPA hay cơ chế ghi trì hoãn, phần flush/commit có thể diễn ra sau đó. Do đó cần thêm thời gian chunk/transaction và theo dõi chính database.
+A measurement wrapping only `write()` **does not necessarily include the commit**. With JDBC batching, time may be spent inside the `write` call; with JPA or deferred writes, flushing and committing may happen afterward. For this reason, also measure chunk/transaction duration and monitor the database directly.
 
-## 2. Những số liệu cần thu thập
+## 2. Metrics to Collect
 
-| Nhóm | Chỉ số | Cách diễn giải và lưu ý |
+| Category | Metric | Interpretation and Notes |
 | --- | --- | --- |
-| Toàn Step | `step_wall_time` = thời điểm kết thúc − bắt đầu | Thời gian thực người vận hành phải chờ; dùng để đánh giá kết quả cuối cùng. |
-| Đọc | Tổng thời gian và số lần gọi `read()`, trung bình, p95/p99 | Có thể bao gồm chờ DB, mạng, file, cache và cả lần trả `null`. |
-| Xử lý | Tổng thời gian và số lần gọi `process()`, trung bình, p95/p99 | Tìm CPU-bound, API bên ngoài hay thao tác đồng bộ tốn thời gian. |
-| Ghi | Tổng thời gian và số lần gọi `write(chunk)`, trung bình, p95/p99 | Đo **theo chunk**; cần kèm kích thước chunk và số item ghi. |
-| Chunk/transaction | Thời gian chunk, commit, rollback, số commit/rollback | Xác định overhead transaction, lock wait, flush, retry. |
-| Tiến độ | `readCount`, `filterCount`, `writeCount`, số item skip theo pha | So sánh đầu vào, dữ liệu lọc và đầu ra; các count không thay thế bộ đếm số lần callback thực chạy. |
-| Hạ tầng | CPU, heap/GC, disk I/O, DB latency, DB pool, connection wait, thread pool | Phân biệt nghẽn tài nguyên với nghẽn logic xử lý. |
+| Full Step | `step_wall_time` = end time − start time | Actual elapsed time operators wait for; used to evaluate the final outcome. |
+| Read | Total duration and call count of `read()`, average, p95/p99 | May include waiting on DB, network, file, cache, and the final `null` return. |
+| Process | Total duration and call count of `process()`, average, p95/p99 | Identifies CPU-bound work, external APIs, or expensive synchronous operations. |
+| Write | Total duration and call count of `write(chunk)`, average, p95/p99 | Measured **per chunk**; must be paired with chunk size and written item count. |
+| Chunk/transaction | Chunk time, commit, rollback, commit/rollback counts | Identifies transaction overhead, lock waits, flushes, and retries. |
+| Progress | `readCount`, `filterCount`, `writeCount`, per-phase skip counts | Compares input, filtered data, and output; these counts do not replace actual callback invocation counters. |
+| Infrastructure | CPU, heap/GC, disk I/O, DB latency, DB pool, connection wait, thread pool | Separates resource contention from business logic bottlenecks. |
 
-Đối với mỗi pha, ghi **count, total time, average, p95/p99 và lỗi** nếu cần điều tra độ trễ. Đối với Step, luôn ghi **wall-clock time**, tổng item đọc/ghi thành công và throughput:
+For each phase, record **count, total time, average, p95/p99, and errors** when investigating latency. For the Step, always record **wall-clock time**, total successfully read/written items, and throughput:
 
-- **Tốc độ đọc thực tế:** `readCount / step_wall_seconds` (item/s).
-- **Tốc độ tạo đầu ra:** `writeCount / step_wall_seconds` (item/s).
-- **Thời gian gọi ghi bình quân/chunk:** `total_write_callback_time / write_invocations`.
-- **Chi phí ghi tham khảo/item:** `total_write_callback_time / số_item_đã_đưa_cho_writer`; chỉ số này phải được phân tích cùng lỗi, retry và kích thước chunk.
+- **Effective read rate:** `readCount / step_wall_seconds` (items/s).
+- **Output generation rate:** `writeCount / step_wall_seconds` (items/s).
+- **Average write callback duration/chunk:** `total_write_callback_time / write_invocations`.
+- **Reference write cost/item:** `total_write_callback_time / items_passed_to_writer`; this metric must be analyzed alongside errors, retries, and chunk size.
 
-Lưu ý: `readCount`/`writeCount` là chỉ số tiến độ do Spring Batch quản lý; với retry hoặc rollback, chúng không nhất thiết bằng số **lần gọi** `read()`/`write()` được bộ đo thời gian ghi nhận. Không lấy `writeCount` làm mẫu số của tổng thời gian *mọi lần thử ghi* mà không giải thích sai lệch.
+Note: `readCount`/`writeCount` are progress counters maintained by Spring Batch; when retries or rollbacks occur, they do not necessarily match the **invocation counts** of `read()`/`write()` recorded by your timers. Do not use `writeCount` as the denominator for total duration across *all write attempts* without accounting for that discrepancy.
 
-### Tại sao tổng thời gian các pha có thể lớn hơn thời gian Step?
+### Why Can the Sum of Phase Durations Exceed Step Duration?
 
-Ở chế độ tuần tự lý tưởng, có thể xấp xỉ:
+In an ideal sequential execution, it roughly approximates:
 
 ```text
 T_step ≈ T_read + T_process + T_write + T_transaction + T_framework/other
 ```
 
-Khi nhiều thread hoặc partition hoạt động đồng thời, các timer cộng **thời gian của từng callback trên mọi thread**. Chẳng hạn 4 thread cùng xử lý trong 10 giây có thể ghi tổng `process_time` xấp xỉ 40 giây, dù wall-clock chỉ 10 giây. Khi đó không được diễn giải tổng timer như “phần trăm thời gian Step” hay cộng các p95 lại để ra p95 Step. Hãy đặt kết quả theo ba góc nhìn: **wall time**, **thời gian dịch vụ cộng dồn** và **mức sử dụng tài nguyên**.
+When multiple threads or partitions run concurrently, timers accumulate **each callback's duration across all threads**. For example, 4 threads running together for 10 seconds can record a total `process_time` of roughly 40 seconds, even though wall-clock time is only 10 seconds. In that situation, never interpret cumulative timer totals as a "percentage of Step time" or sum per-thread p95s to get the Step's p95. Present results from three perspectives: **wall time**, **cumulative service time**, and **resource utilization**.
 
-## 3. Đo ba pha bằng Micrometer
+## 3. Measuring the Three Phases with Micrometer
 
-Spring Batch có tích hợp observability/Micrometer trong các phiên bản hiện đại; tên meter và mức chi tiết có thể khác nhau theo phiên bản, cấu hình và exporter. Trước hết kiểm tra meter thực sự xuất hiện trong ứng dụng. Khi cần cùng một quy ước cho từng callback, có thể bọc reader, processor, writer bằng một timer tùy chỉnh.
+Modern Spring Batch versions include observability/Micrometer integration; metric names and granularity can vary by version, configuration, and exporter. First inspect which meters actually appear in your application. When you need a consistent convention per callback, you can wrap the reader, processor, and writer with custom timers.
 
-Ví dụ Java dưới đây dùng `MeterRegistry` và `Timer`. Reader/writer được khai báo dạng `ItemStreamReader`/`ItemStreamWriter` để **chuyển tiếp `open/update/close`**, vốn rất quan trọng với reader có trạng thái và khả năng restart.
+The Java example below uses `MeterRegistry` and `Timer`. Reader and writer are typed as `ItemStreamReader`/`ItemStreamWriter` to **forward `open/update/close`**, which is critical for stateful readers and restartability.
 
 ```java
 import io.micrometer.core.instrument.Timer;
@@ -156,7 +156,7 @@ public final class PhaseTimers {
 }
 ```
 
-Khi lắp các component này vào `StepBuilder`, dùng một meter cố định cho mỗi pha:
+When wiring these components into `StepBuilder`, use one dedicated meter per phase:
 
 ```java
 var timedReader = PhaseTimers.reader(
@@ -174,25 +174,25 @@ var timedWriter = PhaseTimers.writer(
     registry.timer("batch.phase.duration",
         "step", "loadOrders", "phase", "write"));
 
-// Đưa timedReader, timedProcessor, timedWriter vào StepBuilder.
-// rawReader/rawWriter là các delegate ItemStream có sẵn.
+// Pass timedReader, timedProcessor, and timedWriter into StepBuilder.
+// rawReader/rawWriter are pre-existing ItemStream delegates.
 ```
 
-**Ý nghĩa của mẫu đo:**
+**How to read this instrumentation:**
 
-- Timer của `read` ghi một mẫu mỗi lần gọi, kể cả EOF và lần gọi ném exception.
-- Timer của `process` ghi một mẫu mỗi item đưa vào processor, kể cả item bị lọc hay lần gọi thất bại.
-- Timer của `write` ghi một mẫu **cho cả chunk**, kể cả lần ghi thất bại. Muốn biết chi phí/item phải đo thêm kích thước chunk, số lần thử ghi hoặc số item được gửi tới writer.
-- Khối `finally` đo cả callback thành công lẫn thất bại. Cần đếm exception/skip/retry riêng để giải thích các đột biến latency.
-- Timer dùng `System.nanoTime()` để đo thời lượng; không dùng `currentTimeMillis()` để tính độ trễ callback.
+- The `read` timer records one sample per invocation, including EOF and invocations that throw exceptions.
+- The `process` timer records one sample per item passed to the processor, including filtered items and failed calls.
+- The `write` timer records one sample **for the entire chunk**, including failed writes. To determine cost/item, also record chunk size, write attempt count, or items passed to the writer.
+- The `finally` block captures both successful and failed callbacks. Track exceptions/skips/retries separately to explain latency spikes.
+- The timer uses `System.nanoTime()` to measure elapsed duration; never use `currentTimeMillis()` for callback latency.
 
-Ví dụ ưu tiên sự rõ ràng. Nếu delegate có các giao diện bổ sung như `StepExecutionListener` hay lifecycle callback được đăng ký ngầm, hãy **đăng ký listener đó tường minh** khi bọc component. Nếu reader/writer không triển khai `ItemStream`, dùng wrapper theo giao diện `ItemReader`/`ItemWriter` phù hợp. Nếu muốn biết thời gian đọc dữ liệu thực từ database, bổ sung metric tại JDBC driver, connection pool hoặc nguồn dữ liệu: đo `read()` không đảm bảo mỗi lời gọi tương ứng một truy vấn SQL.
+This example prioritizes clarity. If the delegate implements additional interfaces such as `StepExecutionListener` or implicitly registered lifecycle callbacks, **register those listeners explicitly** when wrapping the component. If the reader/writer does not implement `ItemStream`, use a wrapper matching `ItemReader`/`ItemWriter`. If you want true database read time, add metrics at the JDBC driver, connection pool, or data source: timing `read()` does not guarantee a 1-to-1 match with SQL queries.
 
-**Giữ tag có cardinality thấp:** `step`, `phase`, `job_type` hoặc mã loại nguồn dữ liệu ổn định. Tránh gắn `jobExecutionId`, `userId`, đường dẫn file duy nhất hoặc từng mã partition làm tag cho mọi meter; có thể lưu những định danh đó trong log/tracing có kiểm soát.
+**Keep tag cardinality low:** use `step`, `phase`, `job_type`, or a stable data-source type code. Avoid attaching `jobExecutionId`, `userId`, unique file paths, or individual partition IDs as tags on every meter; keep those identifiers in controlled logs or traces instead.
 
-## 4. Liên kết timer với số liệu của StepExecution
+## 4. Correlating Timers with StepExecution Metrics
 
-Timer giải thích **chi phí thực thi**, còn `StepExecution` giải thích **tiến độ và kết quả**. Tại điểm kết thúc Step (ví dụ trong `StepExecutionListener.afterStep`), ghi ít nhất:
+Timers explain **execution cost**, while `StepExecution` explains **progress and outcomes**. At Step completion (for example in `StepExecutionListener.afterStep`), record at least:
 
 ```text
 step, executionId, status, startTime, endTime
@@ -201,85 +201,85 @@ readSkipCount, processSkipCount, writeSkipCount
 commitCount, rollbackCount
 ```
 
-Sau đó ghép với tổng/percentile của các meter theo `step` và với metric hệ thống trong cùng thời gian chạy. Để so sánh giữa các lần chạy, lưu thêm khối lượng đầu vào, chunk size, cấu hình concurrency, connection pool và phiên bản code. Đừng suy ra “writer chạy 100.000 lần” từ `writeCount = 100.000`: đó là số item, trong khi writer có thể chỉ được gọi khoảng 100 lần nếu chunk size bằng 1.000.
+Then join these with meter totals/percentiles by `step` and with system metrics over the same execution window. To compare across runs, also record input volume, chunk size, concurrency settings, connection pool settings, and code version. Never infer "the writer ran 100,000 times" from `writeCount = 100,000`: that is the item count, whereas the writer may have been called only about 100 times if the chunk size is 1,000.
 
-Khi một Step được restart, phải phân biệt **lần chạy Step hiện tại** với **toàn bộ logical job**. Dữ liệu đã commit ở các lần chạy trước, retry của lần chạy này và thời gian chờ giữa các lần restart là các đại lượng khác nhau. Trong vận hành, nên theo dõi cả throughput của từng attempt và thời gian hoàn tất toàn bộ workload.
+When a Step is restarted, distinguish the **current Step execution attempt** from the **entire logical job**. Data committed in prior attempts, retries in the current attempt, and downtime between restarts are separate quantities. In operations, track both per-attempt throughput and total end-to-end completion time for the full workload.
 
-## 5. Thiết kế phép đo để có thể so sánh
+## 5. Designing Comparable Measurements
 
-Một phép benchmark có ích cần giữ ổn định dữ liệu và môi trường, sau đó **đổi từng biến tại một thời điểm**.
+A useful benchmark keeps the dataset and environment stable, then **changes one variable at a time**.
 
-1. **Định nghĩa mục tiêu:** chẳng hạn 2 triệu dòng, hoàn thành dưới 15 phút, lỗi ghi được retry an toàn, không tạo trùng dữ liệu khi restart.
-2. **Chốt workload:** số hàng, phân bố kích thước record, tỉ lệ filter, complexity của processor, trạng thái index và khối lượng DB sẵn có. Dùng dữ liệu đủ lớn để đại diện cho thực tế.
-3. **Chạy baseline:** khởi đầu một Step tuần tự với chunk size cụ thể; ghi throughput, wall-clock, timer ba pha, số commit/rollback, CPU, GC, network/disk, DB và pool.
-4. **Lặp phép đo:** có lần warm-up và nhiều lần chạy đại diện; phân biệt cache nóng/lạnh, trạng thái connection pool và sự khác biệt giữa lần đầu và các lần sau. Đặc biệt chú ý p95/p99 khi dịch vụ bên ngoài có độ trễ biến động.
-5. **Chẩn đoán và đổi một biến:** thử chunk size, SQL/DB batching, thuật toán xử lý hoặc concurrency; chạy lại trên workload tương đương rồi so cả tốc độ lẫn lỗi và tài nguyên.
-6. **Kiểm tra điều kiện vận hành:** cố tình thử một lần lỗi giữa chừng, retry/restart và rollback; xác minh dữ liệu cuối cùng đúng, không mất/trùng bản ghi, metric không bị hiểu sai do retry.
+1. **Define the target:** for example, 2 million rows, completed under 15 minutes, write errors safely retried, no duplicate records on restart.
+2. **Lock the workload:** row count, record size distribution, filter ratio, processor complexity, index state, and existing DB volume. Use a dataset large enough to represent reality.
+3. **Run the baseline:** start with a sequential Step at a specific chunk size; record throughput, wall-clock time, three-phase timers, commit/rollback counts, CPU, GC, network/disk, DB, and pool metrics.
+4. **Repeat runs:** include a warm-up run and multiple representative runs; distinguish warm vs. cold cache, connection pool state, and first-run vs. steady-state differences. Pay special attention to p95/p99 when external services have variable latency.
+5. **Diagnose and change one variable:** adjust chunk size, SQL/DB batching, processing algorithm, or concurrency; re-run on an equivalent workload and compare speed alongside errors and resource usage.
+6. **Verify operational conditions:** deliberately inject a mid-run failure, retry/restart, and rollback; verify final data correctness, no lost/duplicated records, and that metrics are not misinterpreted due to retries.
 
-Một lần chạy nhanh nhưng có ít bản ghi hơn, database rỗng hơn hoặc thiếu xác thực dữ liệu **không phải** bằng chứng cải thiện throughput.
+A faster run with fewer records, an emptier database, or missing data validation is **not** proof of throughput improvement.
 
-## 6. Đọc kết quả để xác định nút thắt
+## 6. Interpreting Results to Identify the Bottleneck
 
-| Dấu hiệu | Nguyên nhân nên kiểm tra trước | Thí nghiệm phù hợp |
+| Symptom | Causes to Check First | Suitable Experiment |
 | --- | --- | --- |
-| `read` tốn nhiều thời gian, CPU nhàn | Query chậm, fetch size, N+1 query, network latency, đọc file trên storage chậm | EXPLAIN/query plan, index, fetch size, throughput của nguồn, connection wait |
-| `process` cao, CPU bão hòa | Thuật toán đắt, parse/transform nhiều, GC; hoặc processor gọi API đồng bộ | CPU profile, allocation/GC, đo latency API, thử tối ưu thuật toán trước khi tăng thread |
-| `write` cao, DB CPU/I/O/lock bão hòa | Insert/update từng dòng, thiếu batch JDBC, tranh chấp index/lock, transaction lớn | JDBC batching, kiểm tra lock/transaction log, chỉnh chunk size, bulk load khi phù hợp |
-| `write` cao nhưng DB nhàn; pool chờ lâu | Connection pool nhỏ hoặc thread giữ connection quá lâu | Đo pool active/pending, thời gian chờ connection, so kích thước pool với concurrency |
-| Tổng ba pha nhỏ nhưng Step vẫn lâu | Commit/rollback, GC, checkpoint, framework overhead, chờ thread, khởi tạo hoặc tài nguyên ngoài callback | Đo chunk/transaction, thread dump, GC, tracing, thời gian mở/đóng stream |
-| Tăng thread không tăng throughput; p99 xấu hơn | Saturation, lock contention, connection pool, áp lực GC, nguồn/đích đã hết công suất | Vẽ đường throughput theo concurrency, quan sát DB và queue/pool; giảm hoặc giới hạn concurrency |
+| `read` takes high time, CPU idle | Slow query, fetch size, N+1 queries, network latency, reading files on slow storage | EXPLAIN/query plan, indexes, fetch size, source throughput, connection wait |
+| `process` high, CPU saturated | Expensive algorithm, heavy parsing/transformation, GC; or processor calls a synchronous API | CPU profile, allocation/GC, measure API latency, optimize algorithm before adding threads |
+| `write` high, DB CPU/I/O/locks saturated | Row-by-row inserts/updates, missing JDBC batching, index/lock contention, oversized transactions | JDBC batching, inspect locks/transaction log, tune chunk size, bulk load where appropriate |
+| `write` high but DB idle; pool waiting long | Undersized connection pool or threads holding connections too long | Measure active/pending pool counts, connection wait time, compare pool size against concurrency |
+| Sum of three phases is small yet Step is slow | Commit/rollback, GC, checkpoints, framework overhead, thread waiting, initialization, or work outside callbacks | Time chunks/transactions, capture thread dumps, check GC, trace, time stream open/close |
+| Adding threads does not raise throughput; p99 worsens | Saturation, lock contention, connection pool, GC pressure, exhausted source/target capacity | Plot throughput vs. concurrency, inspect DB and queues/pools; reduce or cap concurrency |
 
-Một nút thắt phải được xác nhận bằng **ít nhất hai loại dấu hiệu**: độ trễ ở pha liên quan và bằng chứng tài nguyên/tầng phụ trợ. Ví dụ timer ghi cao chưa đủ kết luận “CPU xử lý chậm” nếu phần lớn thời gian trong processor là chờ HTTP.
+A bottleneck must be confirmed by **at least two corroborating signals**: latency in the corresponding phase plus resource or downstream evidence. For example, a high timer reading alone is insufficient to conclude "CPU processing is slow" if most time inside the processor is spent waiting on HTTP.
 
-### Ví dụ phân tích
+### Analysis Example
 
-Giả sử Step nhập **120.000** đơn hàng, chạy tuần tự, không retry/skip/filter, số liệu đo được:
+Suppose a Step imports **120,000** orders sequentially, with no retries/skips/filters, yielding the following measurements:
 
-| Thành phần | Thời gian |
+| Component | Duration |
 | --- | ---: |
-| Đọc tất cả item | 45 giây |
-| Xử lý tất cả item | 30 giây |
-| Ghi tất cả chunk | 180 giây |
-| Commit và overhead ngoài callback | 25 giây |
-| **Tổng wall-clock** | **280 giây** |
+| Reading all items | 45 seconds |
+| Processing all items | 30 seconds |
+| Writing all chunks | 180 seconds |
+| Commits and overhead outside callbacks | 25 seconds |
+| **Total wall-clock time** | **280 seconds** |
 
-Throughput thực tế ≈ **429 item/s**. Pha ghi chiếm **180/280 ≈ 64,3%** thời gian ở ví dụ *tuần tự*, nên ưu tiên xem JDBC batching, lock wait, index, kích thước chunk và tải database. Tăng thread ngay có thể khiến tranh chấp ghi trầm trọng hơn.
+Actual throughput ≈ **429 items/s**. The write phase accounts for **180/280 ≈ 64.3%** of total time in this *sequential* example, so prioritize inspecting JDBC batching, lock waits, indexes, chunk size, and database load. Immediately adding threads may worsen write contention.
 
-Trong một phép tính minh họa, nếu cải tiến ghi làm pha đó giảm từ 180 xuống 90 giây và các thành phần khác thực sự không đổi, Step còn khoảng **190 giây**, đạt **632 item/s**, tức nhanh hơn khoảng **1,47 lần**. Đây là **ước lượng**, không phải dự báo bảo đảm: sau khi tối ưu ghi, nút thắt có thể chuyển sang đọc hoặc xử lý. Phải benchmark lại.
+In an illustrative calculation, if write improvements cut that phase from 180 down to 90 seconds and everything else truly stays constant, the Step drops to around **190 seconds**, reaching **632 items/s**, or roughly **1.47x** faster. This is an **estimate**, not a guaranteed forecast: once writing is optimized, the bottleneck may shift to reading or processing. You must benchmark again.
 
-## 7. Từ số đo đến chiến lược mở rộng
+## 7. From Measurements to a Scaling Strategy
 
-Mục tiêu của module *Spring Batch Scaling Operations* là mở rộng workload dữ liệu lớn bằng chiến lược phù hợp với nút thắt, đồng thời duy trì thread safety, retry/restart và khả năng vận hành. Đo ba pha cung cấp cơ sở để ra quyết định:
+The goal of the *Spring Batch Scaling Operations* module is to scale large data workloads using a strategy matched to the bottleneck while preserving thread safety, retry/restart behavior, and operational reliability. Three-phase timing provides the evidence base for that decision:
 
-| Chiến lược | Khi nào đáng thử | Điều phải xác minh |
+| Strategy | When Worth Trying | Must Verify |
 | --- | --- | --- |
-| **Tối ưu Step tuần tự** | SQL, batching, chunk size hoặc thuật toán đang là nguyên nhân chính | Throughput, commit cost, dùng RAM, thời gian lock, restart |
-| **Multi-threaded step** | Có công việc độc lập và CPU/I/O có dư năng lực; dữ liệu có thể đọc/ghi an toàn từ nhiều thread | Reader/writer có thread-safe hay không; state/checkpoint; thứ tự xử lý; pool và DB có chịu tải tăng |
-| **Parallel steps** | Có nhiều luồng công việc độc lập, ít phụ thuộc dữ liệu | Tương tranh tài nguyên dùng chung, điều kiện kết thúc và kết quả khi Step khác thất bại |
-| **Partitioning (cục bộ hoặc từ xa)** | Có thể chia tập dữ liệu thành partition không chồng lấn, cân bằng tải | Phạm vi dữ liệu mỗi partition, restart từng partition, skew, số worker, idempotency |
-| **Remote chunking / mô hình phân tán** | Khả năng xử lý/ghi cần mở rộng sang node khác, chi phí truyền message chấp nhận được | Broker, delivery semantics, duplicate messages, cơ chế retry, correlation và khả năng quan sát từng node |
+| **Optimize sequential Step** | SQL, batching, chunk size, or algorithm is the primary cause | Throughput, commit cost, RAM usage, lock duration, restart |
+| **Multi-threaded step** | Independent work with spare CPU/I/O capacity; data can be read/written safely from multiple threads | Whether reader/writer are thread-safe; state/checkpoints; processing order; whether pool and DB handle added load |
+| **Parallel steps** | Multiple independent work streams with minimal data dependencies | Shared resource contention, termination conditions, and outcome when another Step fails |
+| **Partitioning (local or remote)** | Dataset can be split into non-overlapping, load-balanced partitions | Data range per partition, per-partition restart, skew, worker count, idempotency |
+| **Remote chunking / distributed model** | Processing/writing must scale out to other nodes, and messaging overhead is acceptable | Broker, delivery semantics, duplicate messages, retry mechanism, correlation, and per-node observability |
 
-**Chỉ tăng concurrency sau khi biết nguồn và đích còn sức chứa.** Ví dụ Step xử lý CPU-bound có thể được lợi từ nhiều core, nhưng workload write-bound bị giới hạn bởi database sẽ không tăng tuyến tính dù tăng lên 16 thread.
+**Increase concurrency only after confirming the source and target have remaining capacity.** For example, a CPU-bound processing Step can benefit from multiple cores, whereas a write-bound workload limited by the database will not scale linearly even if bumped to 16 threads.
 
-Khi parallel hoặc partitioning, báo cáo đồng thời throughput tổng, p95 của từng pha, độ lệch thời gian giữa các partition, pool wait và mức bão hòa tài nguyên. Một partition xử lý 80% dữ liệu có thể quyết định thời gian hoàn thành dù các partition khác rảnh.
+When running parallel or partitioned executions, report total throughput, per-phase p95, duration skew across partitions, pool waits, and resource saturation together. One partition handling 80% of the data can dictate total completion time even while other partitions sit idle.
 
-Trong multi-threaded step, một số reader có trạng thái không an toàn khi gọi song song. Bọc `read()` bằng synchronized adapter có thể bảo vệ truy cập nhưng biến thao tác đọc thành điểm tuần tự, đồng thời cần đánh giá nghiêm túc restartability. Partitioning với vùng dữ liệu không chồng lấn thường dễ giải thích hơn về trạng thái đọc và phục hồi, nếu dữ liệu cho phép.
+In a multi-threaded step, some stateful readers are unsafe under concurrent calls. Wrapping `read()` in a synchronized adapter can guard access but turns reading into a sequential choke point, while also requiring careful restartability verification. Partitioning with non-overlapping data ranges is usually easier to reason about for reader state and recovery, if the data allows it.
 
-## 8. Xem xét retry, restart và dữ liệu đúng
+## 8. Considering Retries, Restarts, and Data Correctness
 
-Tối ưu hiệu năng phải đi cùng tính đúng đắn:
+Performance optimization must go hand-in-hand with correctness:
 
-- **Retry:** một item/chunk có thể đi qua callback nhiều lần; timer đo mọi lần thử, còn count của Step thể hiện tiến độ theo cơ chế Spring Batch. Ghi thêm số retry, exception theo loại và thời gian backoff để phân biệt xử lý chậm với lỗi lặp.
-- **Rollback:** việc writer trả về không đồng nghĩa transaction đã commit. Theo dõi `rollbackCount`, commit latency và số dữ liệu thực được lưu ở hệ đích.
-- **Restart:** reader có checkpoint cần lưu đúng `ExecutionContext`; không làm mất luồng `open/update/close` khi thêm decorator. Đối với đa luồng, kiểm tra lại giả định checkpoint và thứ tự item.
-- **Idempotency:** khi retry, remote chunking hoặc worker thất bại, thiết kế ghi theo khóa nghiệp vụ, upsert hoặc cơ chế chống trùng phù hợp. Không giả định exactly-once chỉ vì Step báo COMPLETED.
-- **Timeout và backpressure:** giới hạn số kết nối DB, yêu cầu API đồng thời và số chunk đang chờ; tăng tốc reader vô hạn có thể đẩy áp lực sang writer.
+- **Retry:** an item/chunk can pass through callbacks multiple times; timers measure every attempt, while Step counts reflect progress per Spring Batch's rules. Also track retry counts, exceptions by type, and backoff duration to distinguish slow processing from repeated failures.
+- **Rollback:** a returning writer does not mean the transaction has committed. Monitor `rollbackCount`, commit latency, and actual persisted counts in the target system.
+- **Restart:** stateful readers must persist `ExecutionContext` properly; do not break the `open/update/close` lifecycle when adding decorators. With multithreading, re-verify checkpoint and item-ordering assumptions.
+- **Idempotency:** for retries, remote chunking, or worker failures, design writes around business keys, upserts, or proper deduplication mechanisms. Never assume exactly-once semantics just because a Step reports COMPLETED.
+- **Timeouts and backpressure:** bound DB connections, concurrent API requests, and queued chunks; speeding up the reader indefinitely can push pressure onto the writer.
 
-Khi so sánh hai cấu hình, chỉ công nhận cải thiện nếu số bản ghi đầu ra, tổng kiểm tra nghiệp vụ, tình trạng lỗi và khả năng restart vẫn đạt yêu cầu.
+When comparing two configurations, only accept an improvement if output record counts, business reconciliation totals, error status, and restart behavior still meet requirements.
 
-## 9. Mẫu báo cáo benchmark
+## 9. Benchmark Report Template
 
-Mỗi lần đo nên có một bản ghi kết quả dùng cùng đơn vị và quy ước:
+Each measurement run should produce a result record using consistent units and conventions:
 
 ```text
 job=importOrders; step=loadOrders
@@ -299,15 +299,15 @@ db_wait_or_lock_latency=...
 failure_and_restart_result=...
 ```
 
-Cần ghi rõ **tổng callback time là thời gian cộng dồn**, p95 write đo **mỗi chunk**, và throughput lấy theo **wall-clock**. Đính kèm số liệu exporter, log/trace và dashboard cùng khoảng thời gian để người khác có thể đối chiếu.
+Explicitly note that **total callback time is cumulative across threads**, write p95 is measured **per chunk**, and throughput is based on **wall-clock time**. Attach exporter metrics, logs/traces, and dashboards from the same time window so others can verify the numbers.
 
-## 10. Câu hỏi tự kiểm tra
+## 10. Self-Check Questions
 
-1. Vì sao `write()` thường ít lần gọi hơn `read()`, dù hai pha xử lý cùng một khối lượng item?
-2. Một Step 8 thread có tổng `process_time` là 800 giây nhưng hoàn thành sau 150 giây. Điều này có tự mâu thuẫn không?
-3. Pha `write` chậm: làm thế nào phân biệt query/lock chậm với việc chờ connection pool?
-4. Trong một job có rollback và retry, vì sao `writeCount` và số lần gọi writer không nhất thiết trùng nhau?
-5. Khi nào nên chọn tối ưu JDBC batching trước partitioning? Khi nào partitioning giúp đảm bảo state/restart rõ ràng hơn multi-threaded step?
-6. Một cấu hình nhanh hơn 30% nhưng ghi trùng khi restart có được xem là thành công không? Vì sao?
+1. Why does `write()` usually have far fewer invocations than `read()`, even though both phases process the same item volume?
+2. An 8-thread Step records a total `process_time` of 800 seconds yet finishes in 150 seconds. Is this contradictory?
+3. The `write` phase is slow: how do you distinguish slow queries/locks from waiting on the connection pool?
+4. In a job with rollbacks and retries, why do `writeCount` and writer invocation count not necessarily match?
+5. When should you optimize JDBC batching before partitioning? When does partitioning provide cleaner state/restart guarantees than a multi-threaded step?
+6. Is a configuration that is 30% faster but writes duplicates on restart considered successful? Why or why not?
 
-**Ghi nhớ:** quyết định mở rộng dựa trên **wall-clock throughput + thời gian các pha + dấu hiệu tài nguyên + tính đúng đắn khi lỗi**. Đo trước, xác định nút thắt, đổi một biến, rồi đo lại với cùng workload.
+**Key takeaway:** base scaling decisions on **wall-clock throughput + phase durations + resource signals + correctness under failure**. Measure first, isolate the bottleneck, change one variable, and re-measure on the same workload.

@@ -1,103 +1,103 @@
-# Giới hạn khi event bị retry hoặc công bố nhiều lần
+# Limitations when events are retried or published multiple times
 
-## 1. Bài toán: counter tăng có nghĩa nghiệp vụ thành công nhiều lần?
+## 1. Problem statement: does a rising counter mean multiple business successes?
 
-Giả sử một ứng dụng Spring Boot tổ chức theo **Spring Modulith** có hai application module:
+Suppose a Spring Boot application organized with **Spring Modulith** has two application modules:
 
-- `order` lưu đơn hàng và phát sự kiện `OrderPlaced`.
-- `inventory` lắng nghe `OrderPlaced` để trừ số lượng tồn kho.
+- `order` persists orders and publishes `OrderPlaced`.
+- `inventory` listens to `OrderPlaced` to deduct stock quantities.
 
-Hệ thống quan sát ghi nhận **100 lần công bố** `OrderPlaced` trong năm phút. Có thể kết luận đã tạo 100 đơn hàng khác nhau và đã giữ tồn kho thành công 100 lần không? **Không.** Một request có thể bị gửi lại, cùng một event có thể được phát nhiều lần, listener có thể lỗi rồi được thực thi lại, hoặc event được gửi đến nhiều listener khác nhau.
+Observability records **100 publications** of `OrderPlaced` in five minutes. Can we conclude 100 distinct orders were created and stock was reserved successfully 100 times? **No.** A request might be retried, the same event might be published multiple times, a listener might fail and be retried, or an event might be dispatched to multiple distinct listeners.
 
-Đó là lý do bài **“Giới hạn khi event bị retry hoặc công bố nhiều lần”** thuộc chương **Event metrics** của **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**: học cách đọc metric công bố sự kiện, sử dụng Event Publication Registry và trace để quan sát tương tác giữa application module, đồng thời kiểm chứng kiến trúc module trong môi trường vận hành.
+That is why the lesson **“Limitations when events are retried or published multiple times”** in the **Event metrics** chapter of **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY** teaches how to read event publication metrics, use the Event Publication Registry and traces to observe inter-module interactions, and verify modular architecture in a running environment.
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **logical event**, **lần publish**, **publication record**, **lần listener được gọi** và **tác động nghiệp vụ thành công**.
-2. Giải thích vì sao metric `module.events.published` không đủ để tính số giao dịch thành công hoặc số retry.
-3. Hiểu trạng thái và khả năng resubmit của Spring Modulith Event Publication Registry.
-4. Thiết kế listener idempotent để xử lý event lặp mà không trừ tồn kho hai lần.
-5. Đề xuất metric, log và trace bổ sung để phân biệt retry, duplicate, lỗi và backlog.
+1. Distinguish **logical event**, **publish invocation**, **publication record**, **listener invocation**, and **successful business effect**.
+2. Explain why `module.events.published` is insufficient to compute successful transaction counts or retry counts.
+3. Understand states and resubmission capabilities of the Spring Modulith Event Publication Registry.
+4. Design idempotent listeners to process repeated events without deducting stock twice.
+5. Propose complementary metrics, logs, and traces to distinguish retries, duplicates, errors, and backlogs.
 
-## 2. Năm đơn vị đếm thường bị nhầm
+## 2. Five commonly confused counting units
 
-| Đơn vị | Mô tả | Câu hỏi trả lời |
+| Unit | Description | Question it answers |
 | --- | --- | --- |
-| **Logical event** | Một sự kiện nghiệp vụ về một sự thật, ví dụ “đơn X đã được tạo”; nên có định danh ổn định | Có bao nhiêu thay đổi nghiệp vụ **khác nhau**? |
-| **Publish invocation** | Một lần ứng dụng gọi `ApplicationEventPublisher.publishEvent(...)`, được instrumentation ghi nhận khi áp dụng | Code đã phát một instance event bao nhiêu lần? |
-| **Publication record** | Bản ghi trong Event Publication Registry cho **một event và một listener đích** được registry theo dõi | Listener nào còn publication cần xử lý? |
-| **Delivery/processing attempt** | Một lần listener thực sự được gọi, bao gồm retry | Handler đã được thử chạy bao nhiêu lần? |
-| **Successful business effect** | Thay đổi nghiệp vụ đã được commit hoặc được dịch vụ ngoài chấp nhận | Thực tế đã giữ tồn kho/ghi nhận thanh toán bao nhiêu lần? |
+| **Logical event** | One business event representing a single fact, e.g., “order X was created”; should carry a stable identifier | How many **distinct** business changes occurred? |
+| **Publish invocation** | One call to `ApplicationEventPublisher.publishEvent(...)`, recorded by instrumentation where applicable | How many times did code emit an event instance? |
+| **Publication record** | A record in the Event Publication Registry for **one event and one target listener** tracked by the registry | Which listener still has a publication pending? |
+| **Delivery/processing attempt** | One actual invocation of a listener, including retries | How many times was the handler attempted? |
+| **Successful business effect** | A business change committed or accepted by an external service | How many times was stock actually reserved / payment recorded? |
 
-Các đơn vị trên **không có quan hệ 1:1**. Một publish có thể tạo hai publication record vì có hai transactional listener. Một publication record có thể trải qua ba lần xử lý trước khi hoàn tất. Ngược lại, hai publish do request lặp có thể cùng đại diện cho **một logical event** nếu chúng dùng cùng một mã nghiệp vụ ổn định.
+These units **do not have a 1:1 relationship**. One publish can create two publication records because two transactional listeners exist. One publication record can go through three attempts before completing. Conversely, two publishes caused by duplicate requests can represent **one logical event** if they share the same stable business identifier.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```mermaid
 flowchart LR
-    B["1 logical event: OrderPlaced #A"] --> P["1 lần publish"]
+    B["1 logical event: OrderPlaced #A"] --> P["1 publish"]
     P --> R1["Publication record: inventory"]
     P --> R2["Publication record: notification"]
     R1 --> A1["Attempt 1: FAILED"]
     A1 --> A2["Attempt 2: COMPLETED"]
     R2 --> A3["Attempt 1: COMPLETED"]
-    A2 --> E1["1 thay đổi tồn kho"]
-    A3 --> E2["1 thông báo"]
+    A2 --> E1["1 inventory change"]
+    A3 --> E2["1 notification"]
 ```
 
-Trong tình huống này, số liệu có thể là:
+In this scenario, counts can look like:
 
-| Đại lượng | Giá trị minh họa |
+| Quantity | Illustrative value |
 | --- | ---: |
-| Logical event | 1 |
-| Lần ứng dụng publish event | 1 |
-| Publication record của registry | 2 |
-| Tổng lần gọi listener | 3 |
-| Lần xử lý hoàn tất theo từng listener | 2 |
-| Tác động nghiệp vụ thành công | Tối đa 2 loại hiệu ứng khác nhau, cần kiểm chứng riêng |
+| Logical events | 1 |
+| Application event publishes | 1 |
+| Registry publication records | 2 |
+| Total listener invocations | 3 |
+| Completed executions per listener | 2 |
+| Successful business effects | Up to 2 distinct side effects; verify separately |
 
-Vì vậy, **không tính tỷ lệ retry bằng cách lấy số record hay số lần listener gọi trừ trực tiếp số publish toàn hệ thống**: nhiều listener và chênh lệch thời điểm xử lý làm mẫu số không cùng đơn vị.
+Therefore, **never calculate retry rate by subtracting system-wide publishes directly from record counts or listener invocation counts**: multiple listeners and timing differences put numerator and denominator in different units.
 
-## 3. Spring Modulith cung cấp những event metrics nào?
+## 3. Which event metrics does Spring Modulith provide?
 
-Khi dùng observability của Spring Modulith, tài liệu chính thức mô tả hai loại counter:
+When using Spring Modulith observability, official documentation describes two counter types:
 
-| Meter Micrometer | Ý nghĩa | Tag mặc định đáng chú ý |
+| Micrometer Meter | Meaning | Notable default tags |
 | --- | --- | --- |
-| `module.events.published` | Counter tổng hợp các lần công bố domain event | `module.event.type`, `module.identifier`, `module.name` |
-| `module.events.published.$moduleIdentifier.$simpleEventTypeName` | Counter riêng theo module và loại event, có thể được tùy biến thêm | `module.identifier`, `module.name` |
+| `module.events.published` | Aggregated counter of domain event publications | `module.event.type`, `module.identifier`, `module.name` |
+| `module.events.published.$moduleIdentifier.$simpleEventTypeName` | Dedicated counter by module and event type, extendable with customization | `module.identifier`, `module.name` |
 
-Tên thứ hai có `$moduleIdentifier` và `$simpleEventTypeName` là **phần thay thế bằng giá trị thật**, chẳng hạn một event của module `order`. Đây là tên Micrometer; khi xuất Prometheus, dấu chấm và hậu tố counter thường được chuyển thành dạng dấu gạch dưới và `_total`. Hãy xem tên series thực tế trên `/actuator/prometheus` thay vì suy đoán chính xác tên ở mọi phiên bản registry.
+In the second name, `$moduleIdentifier` and `$simpleEventTypeName` are **placeholders replaced with actual values**, such as an event from module `order`. These are Micrometer names; when exported to Prometheus, dots and counter suffixes typically convert to underscores and `_total`. Inspect actual series names on `/actuator/prometheus` rather than guessing exact names across registry versions.
 
-### 3.1. Counter thực sự đếm điều gì?
+### 3.1. What does the counter actually count?
 
-Counter công bố sự kiện cho biết **hoạt động publish đã được instrument**. Nó không xác nhận:
+The event publication counter indicates **instrumented publishing activity**. It does not confirm:
 
-- Transaction của publisher cuối cùng đã commit.
-- Sự kiện đại diện cho một đơn hàng **duy nhất**.
-- Một listener cụ thể đã bắt đầu hoặc hoàn thành.
-- Handler chỉ được chạy đúng một lần.
-- Tác động ở database hoặc hệ thống ngoài đã commit.
-- Một lần retry đã được thực hiện.
+- The publisher's transaction ultimately committed.
+- The event represents a **unique** order.
+- A specific listener started or finished.
+- The handler ran only once.
+- Database or external system effects committed.
+- A retry occurred.
 
-Ví dụ publisher gọi `publishEvent(new OrderPlaced(...))` trong một transaction rồi transaction rollback: hành động publish đã xảy ra trong code, nhưng điều đó không đảm bảo nghiệp vụ được commit. Tương tự, nếu request retry làm code publish hai lần, counter có thể tăng hai dù đó cùng một ý định đặt hàng.
+For example, suppose a publisher calls `publishEvent(new OrderPlaced(...))` inside a transaction that later rolls back: the publish call ran in code, yet that does not guarantee the business action committed. Similarly, if a request retry makes code publish twice, the counter can increment twice even though both express the same order intent.
 
-**Không diễn giải `module.events.published` thành “số event được xử lý thành công”.** Nó là metric phát event, không phải metric kết quả của listener.
+**Never interpret `module.events.published` as “events processed successfully”.** It is an event-emission metric, not a listener outcome metric.
 
-### 3.2. Publish mới và resubmit publication cũ khác nhau
+### 3.2. Republishing vs. resubmitting an old publication are different
 
-Hai luồng thường cùng bị gọi là “retry”:
+Two flows are often loosely called “retry”:
 
-1. **Publish lại:** code gọi `ApplicationEventPublisher.publishEvent(...)` thêm lần nữa, ví dụ vì client gửi lại request. Đây là một hành động publish mới; meter phát event sẽ quan sát lần publish mới nếu đi qua instrumentation tương ứng. Registry có thể tạo bộ publication record mới cho listener.
-2. **Resubmit một publication còn thiếu/chưa thành công:** Event Publication Registry tìm bản ghi cũ và yêu cầu listener thử xử lý lại. Đây là lần **listener attempt** khác trên publication đã tồn tại, không thể mặc nhiên coi là một lời gọi mới của publisher hoặc một logical event mới.
+1. **Republishing:** code calls `ApplicationEventPublisher.publishEvent(...)` again, e.g., because a client resent a request. This is a new publish action; event publish meters observe the new publish if it passes through instrumentation. The registry may create a fresh set of publication records for listeners.
+2. **Resubmitting an incomplete/failed publication:** the Event Publication Registry finds an existing record and asks the listener to try again. This is another **listener attempt** on an existing publication, which cannot be assumed to be a new publisher call or a new logical event.
 
-Đường xử lý resubmit và điểm instrumentation có thể khác giữa phiên bản/cấu hình, nên không dùng chênh lệch `module.events.published` để suy ra số lần resubmit. Nếu cần biết attempt chính xác, dùng metadata của Event Publication Registry hoặc metric ở listener.
+Resubmission paths and instrumentation points can differ across versions and configurations, so do not use deltas in `module.events.published` to deduce resubmission counts. For exact attempt counts, check Event Publication Registry metadata or listener-side metrics.
 
-## 4. Bốn kịch bản gây sai lệch số liệu
+## 4. Four scenarios that skew numbers
 
-### Kịch bản A — Một event, hai listener
+### Scenario A — One event, two listeners
 
-`order` công bố một `OrderPlaced` và có hai listener transactional: `inventory` và `notification`.
+`order` publishes one `OrderPlaced` and has two transactional listeners: `inventory` and `notification`.
 
 ```text
 order.publishEvent(OrderPlaced #A)   => publish counter +1
@@ -105,95 +105,95 @@ order.publishEvent(OrderPlaced #A)   => publish counter +1
   └── notification listener         => 1 publication record
 ```
 
-Nếu cả hai listener xử lý thành công, registry có thể ghi hai publication đã hoàn tất nhưng counter publish chỉ tăng một. Không so tổng completed publication với publish như cùng một loại đối tượng.
+If both listeners succeed, the registry can record two completed publications while the publish counter increments only by one. Do not compare total completed publications against publishes as if they were the same kind of object.
 
-### Kịch bản B — Listener thất bại rồi resubmit
+### Scenario B — Listener fails, then gets resubmitted
 
-`order` publish một lần. `inventory` thử xử lý, lỗi database, sau đó người vận hành resubmit:
-
-```text
-T0  OrderPlaced #A được publish              : publish = 1
-T1  inventory attempt 1 -> lỗi              : attempts = 1
-T2  publication ở trạng thái FAILED
-T3  resubmit publication đang FAILED
-T4  inventory attempt 2 -> hoàn tất         : attempts = 2
-```
-
-Khi đó **publish có thể vẫn là 1**, attempts là 2, completed publication là 1. Nếu một phần tác động đã xảy ra trước lỗi hoặc trước khi registry ghi nhận hoàn tất, retry có thể làm hiệu ứng lặp nếu handler không idempotent.
-
-### Kịch bản C — Client gọi lại, cùng ý định nghiệp vụ được publish hai lần
-
-Client gọi `POST /orders`, timeout và gửi lại. Nếu server không có cơ chế idempotency cho command, nó có thể tạo hai `OrderPlaced`:
+`order` publishes once. `inventory` tries handling it, hits a database error, and an operator later resubmits:
 
 ```text
-POST /orders (lần 1) -> publish OrderPlaced
-POST /orders (lần 2) -> publish OrderPlaced
+T0  OrderPlaced #A published                 : publish = 1
+T1  inventory attempt 1 -> error             : attempts = 1
+T2  publication in FAILED state
+T3  resubmit FAILED publication
+T4  inventory attempt 2 -> completed         : attempts = 2
 ```
 
-Đây là **hai hành động publish**, khác với cơ chế resubmit một publication cũ. Nếu muốn chỉ một đơn hàng, cần idempotency ở tầng command (chẳng hạn request idempotency key và unique constraint), không thể trông chờ chỉ vào Event Publication Registry.
+Here **publish may stay at 1**, attempts are 2, and completed publications are 1. If partial side effects occurred before the error or before the registry recorded completion, retries can repeat side effects unless the handler is idempotent.
 
-### Kịch bản D — Listener đã làm xong tác động, nhưng không ghi nhận completion
+### Scenario C — Client retries, same business intent published twice
 
-Listener gọi một dịch vụ ngoài, dịch vụ đó đã thực hiện thanh toán, nhưng ứng dụng crash trước khi đánh dấu publication hoàn tất. Sau khi phục hồi, publication có thể được xử lý lại.
+A client calls `POST /orders`, times out, and retries. Without command-level idempotency on the server, it may produce two `OrderPlaced` events:
 
 ```text
-listener -> payment provider: charge #A  (đã thành công)
-listener -> crash trước khi ghi trạng thái COMPLETED
-registry -> publication cần phục hồi
-resubmit -> listener thử charge #A lần nữa
+POST /orders (attempt 1) -> publish OrderPlaced
+POST /orders (attempt 2) -> publish OrderPlaced
 ```
 
-Nếu payment provider không hỗ trợ idempotency key hoặc cách kiểm tra giao dịch cũ, retry có thể tạo **hai giao dịch thanh toán**. Một database transaction cục bộ không thể tự rollback một charge đã hoàn tất ở hệ thống khác.
+These are **two publish actions**, distinct from resubmitting an existing publication. To ensure only one order is created, you need command-layer idempotency (such as a request idempotency key and unique constraint), not the Event Publication Registry alone.
 
-## 5. Event Publication Registry theo dõi điều gì?
+### Scenario D — Listener finishes the side effect, yet crashes before recording completion
 
-Event Publication Registry của Spring Modulith ghi một publication cho từng transactional event listener đích mà cơ chế registry quản lý. Theo mặc định, những listener được meta-annotate với `@TransactionalEventListener` nằm trong phạm vi này; `@ApplicationModuleListener` cũng thuộc nhóm đó. Một `@EventListener` đồng bộ đơn thuần không mặc định có publication record trong registry.
+A listener calls an external service that executes a payment, then the application crashes before marking the publication complete. After recovery, the publication may be reprocessed.
 
-Tùy persistence starter (JDBC/JPA/MongoDB/Neo4j) và cấu hình hiện có, publication được lưu cùng giao dịch phát event. Nếu listener hoàn thành thành công, publication được đánh dấu completed. Nếu lỗi, thông tin chưa hoàn tất được giữ lại để có thể phục hồi/resubmit. **Registry không tự làm cho tác động bên ngoài trở thành exactly-once.**
+```text
+listener -> payment provider: charge #A  (already succeeded)
+listener -> crashes before recording COMPLETED status
+registry -> publication needs recovery
+resubmit -> listener attempts charge #A again
+```
 
-### 5.1. Trạng thái publication ở Spring Modulith 2.x
+If the payment provider lacks idempotency keys or lookup for prior transactions, the retry can create **two payment transactions**. A local database transaction cannot roll back a charge already completed in an external system.
 
-Từ Spring Modulith **2.0**, lifecycle của publication được mô tả chi tiết:
+## 5. What does the Event Publication Registry track?
 
-| Trạng thái | Ý nghĩa | Điều cần quan sát |
+Spring Modulith's Event Publication Registry writes a publication per target transactional event listener managed by the registry. By default, listeners meta-annotated with `@TransactionalEventListener` fall within this scope; `@ApplicationModuleListener` belongs to that group. A plain synchronous `@EventListener` does not automatically get a publication record in the registry.
+
+Depending on the persistence starter (JDBC/JPA/MongoDB/Neo4j) and active config, publications persist alongside the event-publishing transaction. If the listener completes successfully, the publication is marked completed. On error, incomplete metadata is kept for recovery/resubmission. **The registry does not make external side effects automatically exactly-once.**
+
+### 5.1. Publication statuses in Spring Modulith 2.x
+
+Starting in Spring Modulith **2.0**, the publication lifecycle is modeled explicitly:
+
+| Status | Meaning | What to observe |
 | --- | --- | --- |
-| `PUBLISHED` | Đã ghi publication, đang đợi xử lý | Độ tuổi của publication nếu tồn đọng |
-| `PROCESSING` | Listener đã nhận và đang thực thi | Thời gian xử lý, trường hợp bị treo/crash |
-| `FAILED` | Listener ném lỗi hoặc publication bị đánh dấu stale | Loại lỗi, thời điểm thất bại và khả năng retry |
-| `RESUBMITTED` | Publication thất bại đã được đưa vào hàng chờ thử lại | Số lần thử và thời điểm resubmit gần nhất |
-| `COMPLETED` | Listener xử lý thành công theo cơ chế registry | Đừng đồng nhất với việc mọi external side effect chắc chắn đúng |
-| `ABANDONED` | Dừng retry theo chính sách bỏ cuộc, có từ **2.2** | Cần quy trình xử lý/đối soát riêng |
+| `PUBLISHED` | Publication recorded, awaiting processing | Age of the publication if backlogged |
+| `PROCESSING` | Listener picked it up and is executing | Execution duration, hangs/crashes |
+| `FAILED` | Listener threw an error or publication marked stale | Error type, failure timestamp, retry eligibility |
+| `RESUBMITTED` | Failed publication re-queued for another attempt | Attempt count and latest resubmission time |
+| `COMPLETED` | Listener succeeded per registry mechanism | Do not equate with guaranteed external side-effect correctness |
+| `ABANDONED` | Retries stopped per abandon policy, available since **2.2** | Requires separate handling/reconciliation workflow |
 
-Hai trường metadata rất hữu ích:
+Two metadata fields are especially useful:
 
-- `EventPublication.getCompletionAttempts()`: số lần gọi listener mà registry theo dõi, tăng khi chuyển sang `PROCESSING`, kể cả trường hợp crash khi đang chạy.
-- `EventPublication.getLastResubmissionDate()`: lần resubmit gần nhất.
+- `EventPublication.getCompletionAttempts()`: listener invocation attempts tracked by the registry, incremented when transitioning to `PROCESSING`, including crashes mid-run.
+- `EventPublication.getLastResubmissionDate()`: timestamp of the latest resubmission.
 
-Đây là những nguồn phù hợp hơn `module.events.published` nếu câu hỏi là **“listener đã thử bao nhiêu lần?”**.
+These are better sources than `module.events.published` when asking **“how many times has the listener tried?”**.
 
-**Giới hạn:** Một số hệ thống vẫn dùng Spring Modulith 1.x, nơi API và trạng thái lifecycle khác dòng 2.x. Không viết dashboard phụ thuộc trực tiếp các trạng thái `FAILED/PROCESSING/RESUBMITTED/ABANDONED` mà chưa xác nhận phiên bản.
+**Limitation:** Some systems still run Spring Modulith 1.x, where APIs and lifecycle states differ from 2.x. Do not build dashboards directly expecting `FAILED/PROCESSING/RESUBMITTED/ABANDONED` states without confirming your version.
 
-### 5.2. Retry và phục hồi không tự động đúng với mọi triển khai
+### 5.2. Retries and recovery are not automatically right for every deployment
 
-Spring Modulith có API `FailedEventPublications.resubmit(ResubmissionOptions)` để resubmit những publication đã FAILED (từ 2.0). `IncompleteEventPublications` cũng có các API phục hồi publication chưa hoàn tất. Cấu hình `spring.modulith.events.republish-outstanding-events-on-restart` cho phép tự kích hoạt phục hồi khi restart, nhưng **mặc định tắt** và không được khuyến nghị bật tùy tiện trong triển khai nhiều instance, vì instance khác có thể vẫn đang xử lý.
+Spring Modulith provides `FailedEventPublications.resubmit(ResubmissionOptions)` to resubmit FAILED publications (since 2.0). `IncompleteEventPublications` also offers APIs to recover incomplete publications. `spring.modulith.events.republish-outstanding-events-on-restart` enables automatic recovery on restart, though it is **disabled by default** and not recommended blindly in multi-instance deployments where another instance may still be processing.
 
-Từ 2.0 có Staleness Monitor để đánh dấu publication ở trạng thái chờ/đang xử lý quá lâu thành failed nếu cấu hình threshold khác không. Khi các ngưỡng staleness để mặc định bằng 0, tính năng đánh dấu stale tự động không chạy. Từ 2.2 có thêm chính sách `AbandonPolicy` hoặc giới hạn số attempt để dừng retry những lỗi không thể phục hồi.
+Since 2.0, a Staleness Monitor can mark publications stuck waiting/processing too long as failed when non-zero thresholds are configured. With default staleness thresholds of 0, automatic staleness marking does not run. Since 2.2, `AbandonPolicy` or attempt limits stop retrying unrecoverable errors.
 
-Đây là các **cơ chế phục hồi có điều kiện**, không đồng nghĩa mọi lỗi sẽ được retry ngay hoặc vô hạn. Cần có chính sách riêng cho lỗi tạm thời, lỗi vĩnh viễn, batch size, giãn cách và giới hạn số lần thử.
+These are **conditional recovery mechanisms**, not a guarantee every failure retries immediately or indefinitely. Define separate policies for transient vs. permanent errors, batch sizes, backoff, and attempt caps.
 
-## 6. Thiết kế consumer idempotent
+## 6. Designing idempotent consumers
 
-**Idempotent** nghĩa là xử lý cùng một **logical event** nhiều lần vẫn tạo ra một kết quả nghiệp vụ mong muốn, tương đương xử lý một lần. Để làm được điều này:
+**Idempotent** means processing the same **logical event** multiple times produces the same desired business outcome as processing it once. To achieve this:
 
-1. Gán `eventId` ổn định cho một logical event. Khi redeliver, giữ nguyên ID đó.
-2. Ở từng consumer, dùng cặp `(consumer, eventId)` làm khóa chống xử lý trùng.
-3. Ghi dấu đã xử lý và tác động vào **cùng một local database transaction** nếu cả hai dùng cùng dữ liệu.
-4. Nếu thao tác ra hệ thống ngoài, cần idempotency key/cơ chế đối soát phía hệ thống đó; transaction của database nội bộ không bao phủ hệ thống ngoài.
-5. Đối với command từ client, có thể còn cần khóa idempotency ở tầng API/order để tránh phát lại event với **eventId mới** cho cùng một đơn.
+1. Assign a stable `eventId` to each logical event. Preserve that ID on redelivery.
+2. At each consumer, use `(consumer, eventId)` as a deduplication key.
+3. Record the processed marker and business mutation inside **the same local database transaction** when both share the same datastore.
+4. When calling external systems, use an idempotency key or reconciliation check on that system; a local database transaction cannot span an external service.
+5. For client commands, you may also need an API/order-level idempotency key to prevent re-emitting an event with a **new eventId** for the same order.
 
-### 6.1. Một event có ID ổn định
+### 6.1. An event with a stable ID
 
-Định nghĩa contract tại API package `order`:
+Define the contract in the `order` API package:
 
 ```java
 package com.example.shop.order;
@@ -208,9 +208,9 @@ public record OrderPlaced(
 ) {}
 ```
 
-`eventId` là định danh một sự kiện nghiệp vụ. Khi registry redeliver cùng event, ID phải được giữ lại trong payload. Nếu client retry khiến server tạo một logical event mới với ID khác, consumer **không thể biết chắc** đó là trùng chỉ bằng `eventId`; tầng xử lý command phải kiểm tra cả `orderId` hoặc idempotency key.
+`eventId` identifies one business event. When the registry redelivers the same event, the ID remains intact in the payload. If a client retry makes the server create a new logical event with a different ID, the consumer **cannot reliably detect** the duplicate using `eventId` alone; the command layer must also check `orderId` or an idempotency key.
 
-### 6.2. Schema ví dụ dùng PostgreSQL
+### 6.2. Example PostgreSQL schema
 
 ```sql
 CREATE TABLE inventory_stock (
@@ -226,11 +226,11 @@ CREATE TABLE processed_events (
 );
 ```
 
-Khóa chính `(consumer, event_id)` cho phép cùng event được xử lý **một lần ở mỗi consumer**. Nếu có hai listener độc lập, chúng không dùng chung một dòng marker để vô tình chặn nhau.
+The primary key `(consumer, event_id)` lets the same event be processed **once per consumer**. Two independent listeners do not share a marker row and accidentally block each other.
 
-### 6.3. Listener ghi dấu và trừ kho nguyên tử
+### 6.3. Atomic marker insertion and stock deduction in the listener
 
-Ví dụ sau giả định sử dụng `spring-modulith-starter-jdbc` cho publication registry, Spring JDBC, PostgreSQL và event listener được quản lý qua Spring:
+The example below assumes `spring-modulith-starter-jdbc` for the publication registry, Spring JDBC, PostgreSQL, and Spring-managed event listeners:
 
 ```java
 package com.example.shop.inventory;
@@ -270,7 +270,7 @@ class InventoryOnOrderPlaced {
                 "app.inventory.listener.duplicates",
                 "event_type", "OrderPlaced"
             ).increment();
-            return; // Event đã được xử lý trong transaction trước đó.
+            return; // Event was already processed in a prior transaction.
         }
 
         int updated = jdbc.update("""
@@ -286,55 +286,55 @@ class InventoryOnOrderPlaced {
 }
 ```
 
-**Vì sao ví dụ này chống trừ kho lặp?**
+**Why does this example prevent duplicate stock deduction?**
 
-- `@ApplicationModuleListener` là shortcut cho listener transactional, bất đồng bộ và chạy trong giao dịch riêng sau khi giao dịch nguồn commit. Các thao tác JdbcTemplate của handler dùng **cùng transaction listener**, với transaction manager phù hợp.
-- Nếu đây là lần đầu xử lý thành công, dòng `processed_events` được insert và tồn kho được trừ trong cùng transaction.
-- Nếu cùng `eventId` được giao lại sau khi transaction trước đã commit, khóa chính khiến `INSERT ... ON CONFLICT DO NOTHING` trả về 0; handler bỏ qua thao tác trừ kho.
-- Nếu update stock thất bại, exception làm transaction rollback, bao gồm cả dòng marker vừa insert. Lần retry vẫn có thể thử xử lý lại.
-- Nếu hai attempt chạy đồng thời, unique constraint là hàng rào đồng bộ ở database; chỉ một transaction có thể commit marker cho cùng `(consumer, eventId)`.
+- `@ApplicationModuleListener` is a shortcut for a transactional, asynchronous listener running in its own transaction after the originating transaction commits. Both JdbcTemplate calls in the handler share **the same listener transaction**, given an appropriate transaction manager.
+- On the first successful run, the `processed_events` row is inserted and stock is deducted within the same transaction.
+- If the same `eventId` is redelivered after the prior transaction committed, the primary key makes `INSERT ... ON CONFLICT DO NOTHING` return 0; the handler skips deducting stock.
+- If the stock update fails, the exception rolls back the transaction, including the newly inserted marker row. Retries can still try processing again.
+- If two attempts run concurrently, the unique constraint enforces database-level synchronization; only one transaction can commit the marker for the same `(consumer, eventId)`.
 
-**Giới hạn của ví dụ:** cú pháp `ON CONFLICT` đặc thù PostgreSQL; phải đổi theo database khác. Cần validate `quantity > 0`, `sku` và quyền cập nhật tồn kho trong mã thực tế. Với nhiều transaction manager, cần bảo đảm listener và cả hai bảng thật sự nằm trong **một** local transaction; nếu không, tính nguyên tử bị phá vỡ.
+**Example limitations:** `ON CONFLICT` syntax is PostgreSQL-specific; adapt for other databases. Real code must validate `quantity > 0`, `sku`, and stock update permissions. With multiple transaction managers, ensure the listener and both tables genuinely share **one** local transaction; otherwise atomicity breaks.
 
-### 6.4. Metric trong listener cũng có giới hạn
+### 6.4. Listener metrics also have limitations
 
-Counter `app.inventory.listener.attempts` tăng khi listener **bắt đầu chạy**, gồm cả retry và duplicate. Counter `app.inventory.listener.duplicates` tăng khi listener nhận ra ID đã xử lý. Chúng **không** tự chứng minh transaction hoàn tất vì Micrometer counter không rollback khi database rollback. Nếu cần metric “commit thành công”, ghi nhận sau commit hoặc tính từ nguồn dữ liệu đã lưu bền vững; nếu cần đánh giá trạng thái publication, xem registry.
+`app.inventory.listener.attempts` increments when the listener **starts running**, covering both retries and duplicates. `app.inventory.listener.duplicates` increments when the listener detects an already-processed ID. They **do not** prove the transaction committed because Micrometer counters do not roll back when a database rolls back. If you need a “committed successfully” metric, record it after commit or derive it from durably persisted data; to evaluate publication status, inspect the registry.
 
-Với ngoại lệ ném trước khi đến nhánh duplicate, counter attempts vẫn tăng, còn kết quả thất bại có thể cần được instrument riêng (ví dụ một wrapper đo outcome, log và trạng thái registry). Không gọi các counter này là “số đơn hàng thành công”.
+If an exception is thrown before reaching the duplicate branch, the attempts counter still increments, while failed outcomes may need separate instrumentation (such as a wrapper tracking outcome, logs, and registry status). Never label these counters “successful orders”.
 
-## 7. Một giải pháp khác: idempotency với hệ thống ngoài
+## 7. Another approach: idempotency with external systems
 
-Trường hợp `payment` gọi cổng thanh toán, không thể gộp giao dịch của provider vào transaction PostgreSQL ở ví dụ trên. Phương án có thể gồm:
+When `payment` calls a payment gateway, the provider's transaction cannot be merged into the PostgreSQL transaction above. Options include:
 
-- Gửi một **idempotency key ổn định**, dựa trên mã của logical payment intent, cho provider nếu API hỗ trợ.
-- Ghi trạng thái payment intent trong database; khi retry, tra cứu giao dịch đã xử lý bằng khóa đó trước khi charge.
-- Sử dụng outbox hoặc cơ chế phối hợp giao dịch thích hợp nếu cần gửi command/event qua broker.
-- Có cơ chế đối soát thủ công nếu provider timeout sau khi đã thực hiện tác động nhưng trước khi trả response.
+- Send a **stable idempotency key**, derived from the logical payment intent ID, to the provider if its API supports it.
+- Persist payment intent status in the local database; on retry, look up the existing transaction by that key before charging.
+- Use an outbox or suitable transaction coordination pattern when sending commands/events over a broker.
+- Maintain a manual reconciliation workflow if the provider times out after executing the side effect before returning a response.
 
-**Đừng sinh idempotency key mới cho mỗi retry.** Điều đó vô hiệu hóa cơ chế chống tác động lặp của provider.
+**Never generate a new idempotency key on every retry.** That defeats the provider's duplicate-prevention mechanism.
 
-Tương tự, consumer nhận event qua broker có thể gặp phân phối *at least once*. Phải xét cả việc broker redelivery, replay thủ công, producer publish lại và retry ở ứng dụng, thay vì chỉ xét retry của Event Publication Registry.
+Similarly, consumers receiving events over a message broker face *at-least-once* delivery. Account for broker redelivery, manual replay, producer republication, and application retries—not just Event Publication Registry retries.
 
-## 8. Đo metric nào để nhìn đúng hệ thống?
+## 8. Which metrics to measure for an accurate system view?
 
-### 8.1. Bộ tín hiệu khuyến nghị
+### 8.1. Recommended signal suite
 
-| Tín hiệu | Nguồn | Mục đích |
+| Signal | Source | Purpose |
 | --- | --- | --- |
-| `module.events.published` | Spring Modulith observability | Theo dõi tốc độ phát event theo module và loại |
-| `app.inventory.listener.attempts` | Counter tự định nghĩa tại listener | Biết số lần handler được gọi, gồm retry |
-| `app.inventory.listener.duplicates` | Counter tự định nghĩa | Theo dõi số lần phát hiện ID đã xử lý |
-| Listener failures theo `event_type`/`consumer` | Counter hoặc observation tự định nghĩa | Theo dõi lỗi nghiệp vụ/kỹ thuật |
-| Age/count của publication `FAILED`/`PUBLISHED`/`PROCESSING` | Registry hoặc metric tổng hợp tự định nghĩa | Phát hiện tồn đọng, tác vụ treo, recovery chưa hoàn tất |
-| `completionAttempts` và `lastResubmissionDate` | Metadata của publication (2.x) | Phân tích lịch sử thử xử lý một publication |
-| Thời lượng listener | Micrometer Timer hoặc trace span | Tìm listener chậm và đánh giá hiệu năng |
-| Business outcomes | Dữ liệu đơn hàng/kho/payment đã commit | Xác nhận hiệu ứng nghiệp vụ thực tế |
+| `module.events.published` | Spring Modulith observability | Track event publish rate by module and type |
+| `app.inventory.listener.attempts` | Custom counter at the listener | Know how many times the handler was called, including retries |
+| `app.inventory.listener.duplicates` | Custom counter | Track how often already-processed IDs were detected |
+| Listener failures by `event_type`/`consumer` | Custom counter or observation | Track business/technical failures |
+| Age/count of `FAILED`/`PUBLISHED`/`PROCESSING` publications | Registry or custom aggregated metric | Detect backlogs, stuck tasks, incomplete recovery |
+| `completionAttempts` and `lastResubmissionDate` | Publication metadata (2.x) | Analyze processing attempt history of a publication |
+| Listener duration | Micrometer Timer or trace span | Spot slow listeners and evaluate performance |
+| Business outcomes | Committed order/inventory/payment rows | Confirm actual business side effects |
 
-Spring Modulith **không bảo đảm tự động phát sinh toàn bộ các metric tùy biến** trong bảng. Counter publication do Modulith cung cấp, còn metric attempts, duplicate, failure, backlog hay business outcome cần thêm instrumentation/đọc dữ liệu phù hợp.
+Spring Modulith **does not automatically generate all custom metrics** in this table. Publication counters come from Modulith, whereas attempts, duplicates, failures, backlogs, or business outcomes require additional instrumentation or data queries.
 
-### 8.2. Ví dụ Actuator và Prometheus
+### 8.2. Actuator and Prometheus example
 
-Một cấu hình phát triển:
+A development configuration:
 
 ```yaml
 management:
@@ -344,9 +344,9 @@ management:
         include: "health,info,metrics,prometheus,modulith"
 ```
 
-Cần có Spring Modulith observability (chẳng hạn `spring-modulith-starter-insight`), Actuator và `micrometer-registry-prometheus` để sử dụng endpoint xuất Prometheus. Nếu có mã sử dụng `MeterRegistry` trong compile scope, bảo đảm `micrometer-core` có mặt ở compile classpath.
+Spring Modulith observability (such as `spring-modulith-starter-insight`), Actuator, and `micrometer-registry-prometheus` are required to use the Prometheus exposition endpoint. If Java code references `MeterRegistry` in compile scope, ensure `micrometer-core` is on the compile classpath.
 
-Sau khi phát event, truy vấn meter:
+After publishing events, query the meters:
 
 ```powershell
 curl.exe http://localhost:8080/actuator/metrics/module.events.published
@@ -354,115 +354,115 @@ curl.exe http://localhost:8080/actuator/metrics/app.inventory.listener.attempts
 curl.exe http://localhost:8080/actuator/prometheus
 ```
 
-Khi chưa có lần phát event hoặc listener chưa được gọi, meter tương ứng có thể chưa được đăng ký. Giá trị counter có thể reset sau restart; đọc theo rate hoặc increase trong cửa sổ thời gian khi dùng Prometheus.
+Before any event is published or listener invoked, the corresponding meters may not be registered yet. Counter values can reset after restarts; use `rate` or `increase` over a time window in Prometheus.
 
-Ví dụ PromQL **cần đối chiếu tên series/label thực tế** từ `/actuator/prometheus`:
+PromQL examples **requiring verification against actual series/label names** in `/actuator/prometheus`:
 
 ```promql
-# Tốc độ publish event theo module và loại event
+# Event publish rate by module and event type
 sum by (module_identifier, module_event_type) (
   rate(module_events_published_total[5m])
 )
 ```
 
 ```promql
-# Số lần listener bị gọi trong 30 phút, gồm retry
+# Listener invocations over 30 minutes, including retries
 increase(app_inventory_listener_attempts_total[30m])
 ```
 
 ```promql
-# Số lần nhận diện event trùng trong 30 phút
+# Duplicate events detected over 30 minutes
 increase(app_inventory_listener_duplicates_total[30m])
 ```
 
-Không lấy trực tiếp `increase(attempts) / increase(module_events_published)` để gọi là tỷ lệ retry: attempts có thể bao gồm nhiều listener, publish và attempt có thể nằm ở những khung thời gian khác nhau, đồng thời meter có thể bị sampling/scrape reset. Nếu muốn tỷ lệ attempt bị nhận diện là duplicate ở **cùng listener**, có thể dùng `duplicates / attempts` trong cùng khung thời gian và tag, nhưng vẫn phải hiểu ý nghĩa nghiệp vụ của nó; duplicate không luôn đồng nghĩa retry.
+Never take `increase(attempts) / increase(module_events_published)` directly and call it a retry rate: attempts may span multiple listeners, publishes and attempts may fall in different time buckets, and meters can encounter sampling/scrape resets. To find the duplicate ratio within **the same listener**, you can compute `duplicates / attempts` over the same time window and tags, while still understanding its business meaning; a duplicate does not always mean a registry retry.
 
-## 9. Tag cardinality, trace và tương quan event
+## 9. Tag cardinality, traces, and event correlation
 
-Để phân tích event lặp, có thể cần `eventId`, `orderId` hoặc `publicationId`. Tuy nhiên, đây là những giá trị có cardinality cực lớn và **không nên dùng làm tag của Micrometer/Prometheus**.
+Investigating duplicate events may require `eventId`, `orderId`, or `publicationId`. However, these have enormous cardinality and **should not be used as Micrometer/Prometheus tags**.
 
-| Nên dùng làm metric tag | Nên đặt ở log hoặc trace có kiểm soát |
+| Use as metric tags | Put in controlled logs or traces |
 | --- | --- |
 | `module.identifier` | `eventId` |
 | `event_type` | `orderId` |
-| `consumer` với tập giá trị hữu hạn | `publicationId` |
+| `consumer` with finite values | `publicationId` |
 | `outcome=success/duplicate/failure` | Trace ID/span ID |
-| `failure_category=transient/permanent` | Thông tin lỗi chi tiết đã làm sạch |
+| `failure_category=transient/permanent` | Sanitized detailed error info |
 
-Mỗi giá trị tag khác nhau có thể sinh một time series mới. Đưa UUID vào metric tag sẽ làm tăng chi phí lưu trữ và query rất nhanh; đồng thời có thể làm lộ thông tin không cần thiết.
+Every distinct tag value can generate a new time series. Putting UUIDs into metric tags drives up storage and query costs rapidly, and risks exposing unnecessary details.
 
-Trace giúp lần theo **một lần thực thi**, nhưng event listener bất đồng bộ thường không nằm trên cùng call stack với request publisher. Khi chuyển thread hoặc chạy lại publication sau nhiều phút, trace context có thể không được truyền hoặc một trace mới được tạo. Vì thế:
+Traces help follow **a single execution**, yet asynchronous event listeners do not run on the publisher request's call stack. When switching threads or re-running a publication minutes later, trace context might not propagate or a new trace may start. Therefore:
 
-1. Dùng metric để phát hiện tỷ lệ duplicate/lỗi và thời điểm bất thường.
-2. Dùng log có event ID/consumer/publication ID để liên kết các attempt theo thời gian.
-3. Dùng trace để soi độ trễ và lỗi ở từng attempt khi tracing được instrument, sampled và export.
-4. Dùng registry để xác nhận publication đang xử lý, hoàn tất, thất bại hoặc được resubmit.
+1. Use metrics to detect duplicate/error rates and anomalous time windows.
+2. Use logs carrying event ID / consumer / publication ID to correlate attempts over time.
+3. Use traces to inspect latency and errors per attempt when tracing is instrumented, sampled, and exported.
+4. Use the registry to confirm whether a publication is processing, completed, failed, or resubmitted.
 
-**Không dựa vào việc thiếu một trace để kết luận không có retry.** Một retry có thể xảy ra trong tiến trình khác hoặc bị sampling loại; metric và registry bổ sung thông tin mà trace đơn lẻ không có.
+**Never rely on a missing trace to conclude no retry occurred.** A retry may occur in another process or be dropped by sampling; metrics and the registry supply information a single trace lacks.
 
-## 10. Kịch bản chẩn đoán end-to-end
+## 10. End-to-end diagnostic scenario
 
-Giả sử sau triển khai, số lượng thông báo “đã đặt hàng” mà người dùng nhận được tăng bất thường.
+Suppose after a deployment, the number of “order placed” notifications users receive spikes abnormally.
 
-| Bước | Điều kiểm tra | Ví dụ phát hiện | Cách diễn giải |
+| Step | What to check | Example finding | How to interpret |
 | --- | --- | --- | --- |
-| 1 | `module.events.published` theo `OrderPlaced` | Tốc độ publish không tăng | Chưa thấy bằng chứng producer phát nhiều hơn |
-| 2 | Counter attempt của `notification` | Attempts tăng gấp đôi | Có thể listener được gọi nhiều lần |
-| 3 | Registry của `notification` | Nhiều publication FAILED/RESUBMITTED, completionAttempts > 1 | Có retry trên publication cũ |
-| 4 | Log tương quan theo `eventId` | Cùng ID bị nhận nhiều lần | Củng cố giả thuyết redelivery |
-| 5 | Database/provider nhận thông báo | Cùng ID gửi notification nhiều lần | Listener chưa idempotent hoặc provider chưa chống trùng |
-| 6 | Sau khi sửa | Duplicate attempts có thể còn nhưng tác động nghiệp vụ không lặp | Cơ chế idempotency hoạt động; tiếp tục theo dõi backlog/lỗi |
+| 1 | `module.events.published` for `OrderPlaced` | Publish rate has not risen | No evidence yet that producer is publishing more |
+| 2 | `notification` attempt counter | Attempts doubled | Listener may be getting invoked multiple times |
+| 3 | `notification` registry | Many FAILED/RESUBMITTED publications, completionAttempts > 1 | Retries are happening on existing publications |
+| 4 | Logs correlated by `eventId` | Same ID received multiple times | Strengthens redelivery hypothesis |
+| 5 | Notification database/provider | Same ID sent notification multiple times | Listener is not idempotent or provider lacks deduplication |
+| 6 | After fixing | Duplicate attempts may still occur, yet business effect does not repeat | Idempotency works; continue watching backlog/errors |
 
-Một tình huống khác: publish counter tăng gấp đôi **và** registry có nhiều publication mới với eventId khác nhau cho cùng `orderId`. Khi đó cần kiểm tra API command/request retry và việc sinh sự kiện mới ngoài ý muốn, thay vì chỉ sửa logic resubmit của consumer.
+Another scenario: the publish counter doubles **and** the registry shows multiple new publications with different `eventId`s for the same `orderId`. Then investigate API command/request retries and unintended new event creation instead of merely tweaking consumer resubmission logic.
 
-### Khi có lỗi vĩnh viễn
+### Handling permanent errors
 
-Một event có payload không hợp lệ hoặc chứa mã hàng không tồn tại có thể luôn thất bại nếu retry nguyên trạng. Không nên resubmit vô hạn. Spring Modulith 2.2 hỗ trợ chính sách bỏ cuộc `AbandonPolicy`; trong ứng dụng cần phân loại lỗi tạm thời/vĩnh viễn và quy trình xử lý publication bị abandoned. Backlog `FAILED`/`ABANDONED` là vấn đề riêng với tốc độ publish.
+An event with an invalid payload or a nonexistent SKU can fail forever if retried unchanged. Do not resubmit indefinitely. Spring Modulith 2.2 supports `AbandonPolicy`; applications should separate transient from permanent errors and define handling procedures for abandoned publications. `FAILED`/`ABANDONED` backlogs are a separate concern from publication rate.
 
-## 11. Các kết luận sai thường gặp
+## 11. Common wrong conclusions
 
-| Kết luận sai | Cách hiểu đúng |
+| Wrong conclusion | Correct understanding |
 | --- | --- |
-| “Counter publish tăng 2 nghĩa có 2 đơn hàng khác nhau.” | Hai lần publish có thể thuộc một ý định nghiệp vụ; cần định danh/đối soát. |
-| “Counter publish bằng 1 nên listener chỉ chạy 1 lần.” | Registry có thể resubmit và listener có nhiều attempts. |
-| “Một publish luôn có đúng một publication record.” | Registry thường tạo một record cho **mỗi transactional listener đích**. |
-| “Publication COMPLETED chứng minh hệ thống ngoài không bị charge trùng.” | Completion mô tả listener hoàn thành theo registry; external effect cần idempotency/đối soát. |
-| “Đặt unique constraint sau khi trừ kho vẫn chống trùng tốt.” | Marker và thay đổi kho phải cùng transaction, áp dụng trước/đúng thứ tự để không tạo hiệu ứng lặp. |
-| “EventId mới trên mỗi retry không sao.” | Nếu ID thay đổi, consumer khó phát hiện cùng logical event. |
-| “Tất cả trạng thái registry đều có sẵn trong event metrics mặc định.” | Counter publish và lifecycle publication là hai nguồn dữ liệu khác nhau. |
-| “Retry luôn được Spring Modulith tự bật.” | Cần xem cấu hình/phiên bản và chính sách resubmit cụ thể. |
-| “Event không có trace tức event không được retry.” | Sampling, async propagation và backend có thể khiến trace vắng mặt. |
-| “Gắn eventId vào Prometheus tag giúp điều tra nhanh.” | Cardinality quá cao; đưa ID vào log/trace có kiểm soát. |
+| “Publish counter increased by 2 means 2 distinct orders.” | Two publishes may belong to one business intent; rely on identifiers/reconciliation. |
+| “Publish counter is 1 so the listener ran only once.” | The registry can resubmit and the listener can have multiple attempts. |
+| “One publish always creates exactly one publication record.” | The registry typically creates one record per **target transactional listener**. |
+| “COMPLETED publication proves the external system wasn't double-charged.” | Completion describes listener completion per the registry; external effects require idempotency/reconciliation. |
+| “Adding a unique constraint after deducting stock still prevents duplicates.” | The marker and stock change must share the same transaction and execute in the right order before side effects repeat. |
+| “Minting a new eventId on each retry is fine.” | If the ID changes, consumers struggle to recognize the same logical event. |
+| “All registry states are built into default event metrics.” | Publish counters and publication lifecycles are two separate data sources. |
+| “Spring Modulith always enables retries automatically.” | Check specific version configuration and resubmission policies. |
+| “An event with no trace was never retried.” | Sampling, async propagation, and backends can cause missing traces. |
+| “Attaching eventId as a Prometheus tag speeds up debugging.” | Cardinality is far too high; place IDs in controlled logs/traces. |
 
-## 12. Bài thực hành có thể kiểm chứng
+## 12. Verifiable hands-on lab
 
-Thực hiện trong môi trường phát triển với PostgreSQL và ít nhất một transactional listener:
+Run in a development environment with PostgreSQL and at least one transactional listener:
 
-1. **Baseline:** phát một `OrderPlaced` duy nhất với `eventId=A`. Ghi meter publication, số publication record và attempts của listener.
-2. **Thử lỗi:** làm `inventory` ném exception trước khi commit. Kiểm tra tồn kho không đổi, marker cũng rollback và registry ghi nhận trạng thái thất bại phù hợp phiên bản.
-3. **Resubmit:** sau khi sửa lỗi, resubmit publication cũ. Kiểm tra attempts tăng, eventId giữ nguyên, chỉ một thay đổi tồn kho được commit.
-4. **Thử duplicate sau thành công:** gửi lại **cùng eventId=A** trong một publication mới do ứng dụng tạo có chủ đích. Kiểm tra marker idempotency bỏ qua thay đổi kho thứ hai, dù publish counter có thể tăng.
-5. **Thử retry command:** gửi lại cùng API request nhưng phát event với `eventId=B`. Quan sát rằng dedup theo eventId không chặn B; bổ sung idempotency key/unique business constraint ở publisher.
-6. **Thử nhiều listener:** thêm `notification`. Kiểm tra một lần publish có thể tạo hai publication record nhưng không tương đương hai logical event.
-7. **Kiểm tra observability:** phân biệt `module.events.published`, `listener.attempts`, `listener.duplicates`, registry states và dữ liệu nghiệp vụ cuối cùng.
+1. **Baseline:** publish a single `OrderPlaced` with `eventId=A`. Record the publication meter, publication record count, and listener attempts.
+2. **Simulate failure:** force `inventory` to throw an exception before commit. Verify stock stays unchanged, the marker also rolls back, and the registry records the version-appropriate failure state.
+3. **Resubmit:** after fixing the fault, resubmit the old publication. Verify attempts increase, `eventId` stays unchanged, and only one stock change commits.
+4. **Test duplicate after success:** intentionally emit a fresh publication carrying the **same `eventId=A`**. Verify the idempotency marker skips the second stock deduction even though the publish counter may increment.
+5. **Test command retry:** resend the same API request so it emits an event with `eventId=B`. Observe that `eventId`-based deduplication does not block `B`; add a command-side idempotency key / unique business constraint on the publisher.
+6. **Test multiple listeners:** add `notification`. Verify a single publish can create two publication records without equaling two logical events.
+7. **Verify observability:** distinguish `module.events.published`, `listener.attempts`, `listener.duplicates`, registry states, and final business data.
 
-Checklist hoàn thành:
+Completion checklist:
 
-- [ ] Phân biệt đúng năm đơn vị đếm: logical event, publish, publication, attempt, business effect.
-- [ ] Hiểu metric công bố sự kiện không thể xác nhận listener xử lý thành công hoặc transaction commit.
-- [ ] Giải thích được khác biệt giữa publish lại và resubmit publication cũ.
-- [ ] Biết registry quản lý publication theo transactional listener, có thể có nhiều record cho một event.
-- [ ] Biết dùng completionAttempts/lastResubmissionDate và các trạng thái hỗ trợ ở Spring Modulith 2.x.
-- [ ] Có cơ chế dedup bằng ID ổn định, với marker và tác động database trong cùng transaction.
-- [ ] Biết giới hạn của transaction nội bộ đối với API của hệ thống ngoài.
-- [ ] Không dùng eventId/orderId/traceId làm metric tag.
-- [ ] Có bảng/dashboard phân biệt publish, attempts, duplicate, failed và backlog.
+- [ ] Correctly distinguish the five counting units: logical event, publish, publication, attempt, business effect.
+- [ ] Understand that event publish metrics cannot confirm listener completion or transaction commit.
+- [ ] Explain the difference between republishing and resubmitting an old publication.
+- [ ] Know that the registry manages publications per transactional listener, potentially creating multiple records per event.
+- [ ] Know how to use `completionAttempts`/`lastResubmissionDate` and supported statuses in Spring Modulith 2.x.
+- [ ] Implement deduplication with a stable ID, keeping marker and database mutation in one transaction.
+- [ ] Recognize the limits of local transactions regarding external system APIs.
+- [ ] Avoid using `eventId`/`orderId`/`traceId` as metric tags.
+- [ ] Maintain panels/dashboards separating publishes, attempts, duplicates, failures, and backlogs.
 
-## 13. Tài liệu tham khảo
+## 13. References
 
-- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): các counter `module.events.published` và tag được hỗ trợ.
-- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): `@ApplicationModuleListener`, Event Publication Registry, trạng thái lifecycle, resubmission và completion attempts.
-- [Spring Modulith — EventPublicationRegistry API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/events/core/EventPublicationRegistry.html): các thao tác lưu/truy vấn/đánh dấu publication.
-- [Spring Modulith — IncompleteEventPublications API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/events/IncompleteEventPublications.html): resubmit publication chưa hoàn tất.
-- [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): Micrometer, Actuator, Prometheus và quy ước tên metrics.
-- [Micrometer — Concepts: Counters](https://docs.micrometer.io/micrometer/reference/concepts/counters.html): ý nghĩa counter và cách dùng rate thay cho giá trị tích lũy thô.
+- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): `module.events.published` counters and supported tags.
+- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): `@ApplicationModuleListener`, Event Publication Registry, lifecycle states, resubmission, and completion attempts.
+- [Spring Modulith — EventPublicationRegistry API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/events/core/EventPublicationRegistry.html): storing, querying, and marking publications.
+- [Spring Modulith — IncompleteEventPublications API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/events/IncompleteEventPublications.html): resubmitting incomplete publications.
+- [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): Micrometer, Actuator, Prometheus, and metric naming conventions.
+- [Micrometer — Concepts: Counters](https://docs.micrometer.io/micrometer/reference/concepts/counters.html): counter semantics and using rates instead of raw cumulative values.

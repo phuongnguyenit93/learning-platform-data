@@ -1,54 +1,54 @@
-# Phân biệt tính nguyên tử, tính nhất quán và độ bền ghi trong Couchbase
+# Distinguishing Atomicity, Consistency, and Write Durability in Couchbase
 
-> **Chương:** Nền tảng Couchbase  
-> **Học phần:** `SPRING_DATA_COUCHBASE` — xây dựng tầng truy cập dữ liệu bằng document mapping, repository, `CouchbaseTemplate` và SQL++; vận dụng thiết kế bucket/scope/collection, chỉ mục, TTL, CAS, transaction và API reactive để kiểm soát tính đúng đắn, hiệu năng và khả năng vận hành.
+> **Chapter:** Couchbase Foundations  
+> **Module:** `SPRING_DATA_COUCHBASE` — building the data access layer with document mapping, repositories, `CouchbaseTemplate`, and SQL++; applying bucket/scope/collection design, indexes, TTL, CAS, transactions, and reactive APIs to control correctness, performance, and operability.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **atomicity (tính nguyên tử)**, **consistency (tính nhất quán)** và **durability (độ bền ghi)** qua những câu hỏi và sự cố thực tế.
-2. Nêu ranh giới tính nguyên tử của một thao tác trên **một document** và thời điểm cần **transaction nhiều document**.
-3. Phân biệt tính nhất quán **của trạng thái nghiệp vụ**, **kiểm soát cạnh tranh bằng CAS**, **độ mới của truy vấn SQL++ qua GSI**, và **đọc từ replica**.
-4. Giải thích các lựa chọn **synchronous durability** và tác động của replication, persistence, failover, timeout.
-5. Thiết kế retry/idempotency khi kết quả ghi **không chắc chắn** (*ambiguous outcome*).
-6. Chọn đúng đường truy cập bằng Spring Data Couchbase: repository, `CouchbaseTemplate`, SDK transactions, SQL++ và reactive API.
-7. Thiết kế thử nghiệm để không nhầm một hệ thống “ghi đã thành công” với “mọi nơi đã thấy dữ liệu” hoặc “không thể mất dữ liệu”.
+1. Distinguish **atomicity**, **consistency**, and **durability** through real-world questions and failure scenarios.
+2. State the atomicity boundary of a **single-document** operation and when **multi-document transactions** are needed.
+3. Distinguish **business state consistency**, **CAS concurrency control**, **SQL++/GSI query freshness**, and **replica reads**.
+4. Explain **synchronous durability** options and the impact of replication, persistence, failover, and timeouts.
+5. Design retries and idempotency when write outcomes are **ambiguous** (*ambiguous outcomes*).
+6. Choose the right access path in Spring Data Couchbase: repositories, `CouchbaseTemplate`, SDK transactions, SQL++, and reactive APIs.
+7. Design tests so you never confuse "write succeeded" with "visible everywhere" or "zero chance of data loss."
 
-## 2. Ba thuộc tính có mục đích khác nhau
+## 2. Three Properties Serving Different Purposes
 
-Khi thiết kế hệ thống bán hàng, ta thường nghe yêu cầu: “Ghi dữ liệu phải an toàn và nhất quán”. Yêu cầu này cần được tách thành những câu hỏi cụ thể.
+When designing an e-commerce system, you often hear: "Writes must be safe and consistent." That requirement must be broken down into concrete questions.
 
-| Thuộc tính | Câu hỏi chính | Ví dụ với đơn hàng | Cơ chế liên quan |
+| Property | Primary Question | Order Example | Related Mechanisms |
 |---|---|---|---|
-| **Atomicity — nguyên tử** | Một nhóm thay đổi phải **cùng thành công hoặc không có thay đổi nào được chấp nhận**? | Tạo đơn và trừ tồn kho phải được xử lý như một đơn vị | Mutation một document, Couchbase Transactions cho nhiều document |
-| **Consistency — nhất quán** | Kết quả đọc và trạng thái nghiệp vụ có đáp ứng invariant/độ mới yêu cầu không? | Không giao hàng hai lần; sau ghi đơn PAID, màn hình nào phải thấy đơn? | CAS, kiểm tra quy tắc nghiệp vụ, transaction isolation, KV read, SQL++ scan consistency |
-| **Durability — bền ghi** | Một thay đổi đã được xác nhận sẽ sống sót qua những loại lỗi nào? | Node đang ghi đơn hỏng ngay sau phản hồi thành công | Data replica, persistence, synchronous durability |
-| **Isolation — cô lập** (liên quan) | Các thao tác đồng thời nhìn và ảnh hưởng lẫn nhau thế nào? | Hai yêu cầu cùng cập nhật số lượng hàng tồn | CAS và ngữ nghĩa isolation của transaction |
+| **Atomicity** | Must a group of changes **all succeed or none take effect**? | Creating an order and deducting stock must be treated as one unit | Single-document mutations, Couchbase Transactions for multiple documents |
+| **Consistency** | Do read results and business state satisfy required invariants/freshness? | Never ship twice; after saving a PAID order, which screen must see it? | CAS, business rule checks, transaction isolation, KV reads, SQL++ scan consistency |
+| **Durability** | Which failure modes will an acknowledged change survive? | The node writing an order crashes right after returning success | Data replicas, persistence, synchronous durability |
+| **Isolation** (related) | How do concurrent operations observe and affect one another? | Two requests concurrently updating inventory count | CAS and transaction isolation semantics |
 
-**Không có một tùy chọn duy nhất** biến tất cả các mục trên thành “an toàn tuyệt đối”. Ví dụ:
+**No single option** makes all of the above "100% safe." For example:
 
-- Một thao tác `replace` có thể **nguyên tử trên một document**, nhưng không tự bảo vệ workflow gồm ba document.
-- CAS có thể chặn **lost update** nhưng không buộc GSI mới ngay sau ghi.
-- `request_plus` có thể làm SQL++ chờ GSI theo kịp, nhưng không tự biến hai lệnh `upsert` thành một transaction.
-- `MAJORITY` tăng yêu cầu độ bền mutation, nhưng không xác minh đơn hàng đã tuân thủ quy tắc “không trừ kho âm”.
-- Backup có thể giúp khôi phục sau xóa nhầm; nó **khác** data replica và synchronous durability.
+- A `replace` operation is **atomic on one document**, yet does not protect a three-document workflow.
+- CAS prevents **lost updates**, yet does not force GSIs to become immediately fresh after writes.
+- `request_plus` makes SQL++ wait for GSIs to catch up, yet does not turn two `upsert` calls into a transaction.
+- `MAJORITY` strengthens mutation durability, yet does not verify an order obeyed "never let stock go negative."
+- Backups enable recovery after accidental deletes; they are **different** from data replicas and synchronous durability.
 
-### 2.1. “Consistency” có nhiều nghĩa
+### 2.1. "Consistency" Has Multiple Meanings
 
-Cần xác định rõ ngữ cảnh mỗi lần dùng từ *consistency*:
+Specify the exact context whenever using the word *consistency*:
 
-1. **Business consistency:** dữ liệu thỏa ràng buộc nghiệp vụ, ví dụ `availableStock >= 0`.
-2. **Concurrency consistency:** các cập nhật đồng thời không ghi đè nhau tùy yêu cầu, ví dụ CAS.
-3. **Query freshness:** kết quả SQL++ nhìn thấy mutation gần đây đến mức nào.
-4. **Replica freshness:** bản sao đọc được đã bắt kịp active chưa.
-5. **Transaction isolation:** các bước trong giao dịch và thao tác đồng thời quan sát nhau thế nào.
+1. **Business consistency:** data satisfies domain invariants, e.g., `availableStock >= 0`.
+2. **Concurrency consistency:** concurrent updates do not overwrite one another as required, e.g., CAS.
+3. **Query freshness:** how recently SQL++ results reflect mutations.
+4. **Replica freshness:** whether a readable replica has caught up to the active copy.
+5. **Transaction isolation:** how steps inside a transaction and concurrent operations observe one another.
 
-Các vấn đề này có liên quan nhưng không thay thế nhau. Bài học sẽ dùng thuật ngữ cụ thể thay vì chỉ nói “đọc nhất quán” chung chung.
+These concerns are related but never interchangeable. This lesson uses precise terms rather than vague "consistent reads."
 
-## 3. Mô hình Couchbase liên quan đến ba thuộc tính
+## 3. How the Couchbase Model Maps to These Three Properties
 
-Dữ liệu Couchbase được tổ chức theo **bucket → scope → collection → document**. Trong mỗi bucket, Couchbase phân phối document qua những **vBucket** trên các Data node.
+Couchbase organizes data as **bucket → scope → collection → document**. Within each bucket, Couchbase distributes documents across **vBuckets** on Data nodes.
 
 ~~~text
 Bucket: commerce
@@ -62,10 +62,10 @@ Bucket: commerce
         └── ID: inventory::sku-A1
 ~~~
 
-- Thao tác **KV theo ID** được SDK định tuyến tới Data Service đang giữ active vBucket.
-- Một bucket có thể có **replica vBucket** trên node khác để tăng khả năng chịu lỗi.
-- **SQL++** thường dùng Query Service và Global Secondary Index (GSI) của Index Service khi truy vấn theo trường JSON.
-- Chỉ mục được cập nhật từ luồng mutation **bất đồng bộ** so với thao tác KV, nên kết quả SQL++ có thể chưa thấy ghi mới nếu chọn chế độ không chờ index.
+- **ID-based KV operations** are routed by the SDK to the Data Service holding the active vBucket.
+- A bucket may have **replica vBuckets** on other nodes for fault tolerance.
+- **SQL++** typically uses the Query Service and Global Secondary Indexes (GSIs) on the Index Service when querying JSON fields.
+- Indexes update from the mutation stream **asynchronously** relative to KV writes, so SQL++ results may miss recent writes when running without waiting on indexes.
 
 ~~~mermaid
 flowchart LR
@@ -75,30 +75,30 @@ flowchart LR
     Stream["Mutation stream"]
     Index["Index Service<br/>GSI"]
     Query["Query Service<br/>SQL++"]
-    App -->|"KV write/read theo ID"| Data
+    App -->|"KV write/read by ID"| Data
     Data -->|"Replication"| Replica
     Data -->|"Change feed"| Stream
     Stream -->|"Async index update"| Index
-    App -->|"Query theo thuộc tính"| Query
+    App -->|"Query by attribute"| Query
     Query -->|"Index scan"| Index
-    Query -->|"Fetch nếu cần"| Data
+    Query -->|"Fetch if needed"| Data
 ~~~
 
-Từ sơ đồ trên, có ba mốc khác nhau:
+From the diagram, there are three distinct milestones:
 
 ~~~text
-T0: Active Data Service chấp nhận mutation
-T1: Replica/persistence đạt mức durability yêu cầu (nếu được đặt)
-T2: GSI của Index Service cập nhật để phục vụ query theo trường
+T0: Active Data Service accepts the mutation
+T1: Replication/persistence satisfies the requested durability level (if set)
+T2: Index Service GSI updates to serve field-based queries
 ~~~
 
-**Không giả định T0, T1 và T2 trùng nhau.** Cách phản hồi mutation phụ thuộc durability level, nhưng độ mới GSI vẫn là một cơ chế riêng.
+**Never assume T0, T1, and T2 occur at the exact same instant.** When a mutation is acknowledged depends on the durability level, while GSI freshness remains a separate mechanism.
 
-## 4. Atomicity: một document được cập nhật như một đơn vị
+## 4. Atomicity: A Single Document Updates as One Unit
 
-Đơn vị cơ bản thuận tiện để thiết kế trong Couchbase là **document**. Một mutation KV thành công như `insert`, `replace`, `upsert` hoặc `remove` tác động nguyên tử đến một document theo semantics của thao tác đó.
+The natural unit of design in Couchbase is the **document**. A successful KV mutation such as `insert`, `replace`, `upsert`, or `remove` applies atomically to a single document according to that operation's semantics.
 
-Giả sử document `order::1001`:
+Consider document `order::1001`:
 
 ~~~json
 {
@@ -111,30 +111,30 @@ Giả sử document `order::1001`:
 }
 ~~~
 
-Nếu dùng một lệnh `replace` để thay đổi cả `status` và `total`, thao tác này là một mutation trên document. Người đọc không nên thấy một nửa body đã thay đổi trong khi nửa còn lại vẫn thuộc body cũ do chính mutation đơn đó.
+If one `replace` updates both `status` and `total`, that operation is a single document mutation. Readers will not observe half of the body from the new write alongside half from the old body due to that single mutation.
 
-### 4.1. Insert, replace và upsert có semantics khác nhau
+### 4.1. `insert`, `replace`, and `upsert` Have Distinct Semantics
 
-| KV operation | Ý nghĩa | Điều có thể gây hiểu nhầm |
+| KV Operation | Meaning | Common Misconceptions |
 |---|---|---|
-| `insert(id, body)` | Tạo nếu ID chưa tồn tại | ID trùng thì lỗi, không “ghi đè cho chắc” |
-| `replace(id, body)` | Thay document đang tồn tại | Không tự biết business rule bị thay đổi bởi người khác |
-| `upsert(id, body)` | Tạo hoặc thay toàn bộ document | Có thể ghi đè dữ liệu mới hơn nếu thiếu điều kiện |
-| `remove(id)` | Xóa một document | Không tự xóa các document tham chiếu ở collection khác |
-| `mutateIn` (sub-document) | Thao tác trên đường dẫn trong một document | Các bước của một lệnh phục vụ document, không tạo transaction nhiều document |
+| `insert(id, body)` | Create only if ID does not exist | Fails on duplicate ID; does not "overwrite just in case" |
+| `replace(id, body)` | Replace an existing document | Does not check whether business rules changed concurrently |
+| `upsert(id, body)` | Create or overwrite entire document | Can overwrite newer writes if conditional checks are missing |
+| `remove(id)` | Delete one document | Does not cascade-delete referencing documents in other collections |
+| `mutateIn` (sub-document) | Operate on paths within one document | Steps apply to one document; does not create a multi-document transaction |
 
-Dù mutation một document nguyên tử, ứng dụng vẫn phải xử lý lỗi không tìm thấy, trùng ID, quyền truy cập, TTL/expiry và kết quả ambiguous khi mạng gián đoạn.
+Even when a single-document mutation is atomic, the application must still handle not-found errors, duplicate IDs, permissions, TTL/expiry, and ambiguous outcomes during network interruptions.
 
-### 4.2. Sub-document mutation cũng có ranh giới document
+### 4.2. Sub-Document Mutations Share the Single-Document Boundary
 
-Ví dụ cần sửa trạng thái và ghi thời điểm cập nhật trên **cùng một order document**. Có thể cân nhắc một thao tác sub-document nhiều specification khi API hỗ trợ, thay vì thực hiện hai mutation KV tách rời.
+Suppose you need to update status and modification timestamp on **the same order document**. You can consider a multi-spec sub-document operation where supported by the API, instead of issuing two separate KV mutations.
 
 ~~~java
 import static com.couchbase.client.java.kv.MutateInSpec.upsert;
 import com.couchbase.client.java.kv.MutateInSpec;
 import java.util.List;
 
-// orders: Collection đã trỏ đến commerce.sales.orders.
+// orders: Collection already pointing to commerce.sales.orders.
 orders.mutateIn(
     "order::1001",
     List.of(
@@ -144,23 +144,23 @@ orders.mutateIn(
 );
 ~~~
 
-Ví dụ trên nhấn mạnh hai trường thuộc **một document**. Trong bài toán cần kiểm tra trạng thái trước khi sửa, vẫn phải kết hợp CAS hoặc một điều kiện nghiệp vụ phù hợp để tránh race condition. Một mutation sub-document không bảo đảm toàn bộ quy trình liên quan đến document tồn kho và thanh toán cùng nguyên tử.
+This example updates two fields within **one document**. When business logic requires checking state before mutating, still pair it with CAS or an appropriate condition to avoid race conditions. A sub-document mutation does not make changes across inventory and payment documents atomic together.
 
-## 5. Atomicity không tự giải quyết cập nhật cạnh tranh: vai trò CAS
+## 5. Atomicity Alone Does Not Solve Concurrent Updates: The Role of CAS
 
-Xét hai request đồng thời:
+Consider two concurrent requests:
 
 ~~~text
 T0: order::1001.status=NEW, CAS=V1
-T1: A đọc NEW, CAS V1
-T2: B đọc NEW, CAS V1
-T3: A ghi status=PAID, CAS mới V2
-T4: B ghi status=CANCELLED bằng bản đã đọc ở T2
+T1: A reads NEW, CAS V1
+T2: B reads NEW, CAS V1
+T3: A writes status=PAID, new CAS V2
+T4: B writes status=CANCELLED based on its read at T2
 ~~~
 
-Nếu B dùng `upsert`/`replace` mà **không** kiểm tra phiên bản, thay đổi của A có thể bị ghi đè (**lost update**). Mỗi thao tác vẫn nguyên tử riêng lẻ, nhưng trạng thái cuối không đúng kỳ vọng của hệ thống.
+If B uses `upsert`/`replace` **without** checking version, A's change is overwritten (**lost update**). Each mutation is individually atomic, yet the resulting state violates system expectations.
 
-**CAS (Compare-And-Swap)** là token opaque của document để thực hiện cập nhật có điều kiện.
+**CAS (Compare-And-Swap)** is the document's opaque token for conditional updates.
 
 ~~~java
 import static com.couchbase.client.java.kv.ReplaceOptions.replaceOptions;
@@ -179,58 +179,58 @@ orders.replace(
 );
 ~~~
 
-Nếu document đã thay đổi kể từ lần đọc, server có thể trả lỗi CAS mismatch. Khi đó cần:
+If the document changed since the read, the server rejects the write with a CAS mismatch error. When that happens:
 
-1. Đọc lại trạng thái mới nhất.
-2. Kiểm tra phép chuyển trạng thái còn hợp lệ về nghiệp vụ không.
-3. Từ chối hoặc thử lại có giới hạn theo rule; không xóa điều kiện CAS để ép ghi.
-4. Đảm bảo các HTTP request lặp lại không tạo side effect ngoài dự kiến.
+1. Re-read the latest state.
+2. Check whether the state transition is still valid under business rules.
+3. Reject or perform bounded retries per rules; never strip the CAS check to force a write through.
+4. Ensure repeated HTTP requests do not cause unintended side effects.
 
-**CAS không phải transaction nhiều document.** CAS cũng không phải timestamp hoặc số thứ tự toàn cục; không tự cộng CAS và không dùng nó làm mốc độ mới của GSI.
+**CAS is not a multi-document transaction.** Nor is CAS a timestamp or global sequence counter; never increment CAS manually and never treat it as a GSI freshness watermark.
 
-## 6. Khi nào cần transaction nhiều document?
+## 6. When Are Multi-Document Transactions Needed?
 
-Một đơn hàng hoàn chỉnh có thể gồm:
+Completing an order might involve:
 
-1. Tạo `orders/order::1001`.
-2. Trừ `inventory/inventory::sku-A1`.
-3. Tạo `payments/payment::1001` hoặc trạng thái xử lý thanh toán.
+1. Creating `orders/order::1001`.
+2. Decrementing `inventory/inventory::sku-A1`.
+3. Creating `payments/payment::1001` or recording payment status.
 
-Nếu thực hiện ba lệnh KV riêng lẻ:
+If executed as three separate KV commands:
 
 ~~~text
-1. insert order::1001       → thành công
-2. replace inventory::sku-A1 → thành công
-3. insert payment::1001     → thất bại
+1. insert order::1001       → succeeds
+2. replace inventory::sku-A1 → succeeds
+3. insert payment::1001     → fails
 ~~~
 
-Kết quả là dữ liệu đã thay đổi một phần. **Tính nguyên tử riêng của từng document không bảo đảm cả ba bước cùng thành công.**
+The database ends up partially modified. **Single-document atomicity does not guarantee all three steps succeed together.**
 
 ~~~mermaid
 flowchart TD
-    A["Bắt đầu tạo đơn"]
-    B["Ghi order document"]
-    C["Cập nhật inventory document"]
-    D["Ghi payment document"]
-    E["Hoàn tất"]
-    X["Nếu một bước lỗi: trạng thái một phần có thể tồn tại"]
+    A["Start creating order"]
+    B["Write order document"]
+    C["Update inventory document"]
+    D["Write payment document"]
+    E["Complete"]
+    X["If any step fails: partial state may exist"]
     A --> B --> C --> D --> E
     B -.-> X
     C -.-> X
     D -.-> X
 ~~~
 
-Nếu nghiệp vụ đòi hỏi nhóm thao tác Couchbase phải **cùng commit hoặc rollback**, dùng **Couchbase Transactions** theo API/điều kiện hỗ trợ. Transaction giúp một đơn vị công việc trải trên nhiều document và có thể qua nhiều collection/vBucket, nhưng còn những giới hạn quan trọng về hiệu năng, service, loại bucket, version và lỗi.
+When business rules demand that a group of Couchbase operations **commit or roll back together**, use **Couchbase Transactions** per supported APIs and conditions. Transactions span multiple documents and can cross collections/vBuckets, while carrying important constraints around performance, services, bucket types, versions, and error handling.
 
-### 6.1. Java SDK: ví dụ transaction nhiều document
+### 6.1. Java SDK: Multi-Document Transaction Example
 
-Ví dụ dưới đây minh họa việc chuyển trạng thái đơn và ghi một document ghi nhận thanh toán **đều trong Couchbase**. Nó không thực hiện charge tiền thật ở cổng thanh toán ngoài.
+The example below illustrates updating order status and inserting a payment record **both inside Couchbase**. It does not charge a real external payment gateway.
 
 ~~~java
 import com.couchbase.client.java.json.JsonObject;
 
-// orders và payments là hai Collection đã được cấu hình.
-// Giả định order::1001 đã tồn tại và payment::1001 chưa tồn tại.
+// orders and payments are two configured Collections.
+// Assumes order::1001 already exists and payment::1001 does not exist yet.
 cluster.transactions().run(ctx -> {
     var currentOrder = ctx.get(orders, "order::1001");
     JsonObject nextOrder = currentOrder.contentAsObject()
@@ -247,29 +247,29 @@ cluster.transactions().run(ctx -> {
 });
 ~~~
 
-Đây là ví dụ Couchbase Java SDK Transactions hiện đại. Kiểm tra phiên bản SDK và cấu hình dịch vụ trước khi dùng trong dự án. Trong thực tế, cần **đọc/kiểm tra business rule trong transaction**, đảm bảo ID thanh toán không gây trùng và xử lý transaction exception.
+This illustrates modern Couchbase Java SDK Transactions. Verify SDK versions and service configuration before using in production. In practice, **read and validate business rules inside the transaction**, ensure payment IDs do not cause unintended duplicates, and handle transaction exceptions properly.
 
-### 6.2. Callback có thể được chạy lại
+### 6.2. The Callback May Be Re-Executed
 
-Một đặc điểm quan trọng của transaction SDK là cơ chế retry **có thể gọi lại phần mã bên trong transaction lambda** khi gặp xung đột hoặc lỗi có thể phục hồi. Do đó:
+An important characteristic of the transaction SDK is that its retry logic **may invoke the transaction lambda multiple times** upon conflicts or recoverable errors. Therefore:
 
-- Không gửi email, gọi cổng thanh toán, ghi log audit bên ngoài hoặc phát sự kiện không idempotent trực tiếp trong callback.
-- Không tạo ID ngẫu nhiên mới mỗi lần callback được retry nếu ID phải ổn định trong một operation.
-- Đặt **side effect bên ngoài** sau khi transaction commit hoặc dùng outbox/saga và idempotency theo thiết kế.
+- Never send emails, call payment gateways, write external audit logs, or publish non-idempotent events directly inside the callback.
+- Never generate a fresh random ID inside each retry attempt if the ID must remain stable for the operation.
+- Execute **external side effects** after transaction commit, or use an outbox/saga pattern with proper idempotency.
 
-Transaction đảm bảo nguyên tử cho các mutation thuộc phạm vi transaction Couchbase được hỗ trợ; **không tự bao gồm REST API, Kafka, hệ thống thanh toán hay database khác**.
+Transactions provide atomicity for supported Couchbase mutations within the transaction scope; **they do not automatically encompass REST APIs, Kafka, payment gateways, or external databases**.
 
-### 6.3. Transaction không phải công tắc miễn phí
+### 6.3. Transactions Are Not Free
 
-Mỗi transaction nhiều document thường tốn thêm round trip, metadata/coordination và có thể gặp conflict/timeout. Với workflow có thể lưu toàn bộ thông tin nhỏ trong **một document duy nhất**, sử dụng một mutation document có thể đơn giản hơn.
+Each multi-document transaction incurs extra round trips, metadata/coordination overhead, and potential conflicts/timeouts. When a workflow's small payload fits naturally inside **a single document**, a single-document mutation is often simpler.
 
-Không tự động chuyển mọi `save` thành transaction: cần làm rõ phạm vi, invariant, contention, độ trễ và nhu cầu rollback trước.
+Do not automatically wrap every `save` in a transaction: clarify scope, invariants, contention, latency budget, and rollback requirements first.
 
-## 7. Consistency của nghiệp vụ: invariant phải do thiết kế bảo vệ
+## 7. Business Consistency: Invariants Must Be Enforced by Design
 
-Trong ACID, “C” thường được hiểu là trạng thái chuyển từ **một tập dữ liệu hợp lệ** sang tập dữ liệu hợp lệ khác dựa trên invariant. Không nên đồng nhất nó với “mọi truy vấn đều đọc phiên bản mới nhất”.
+In ACID, "C" refers to transitioning from **one valid dataset state** to another valid state satisfying all invariants. Do not equate it with "every query reads the absolute latest version."
 
-Ví dụ tồn kho:
+Inventory example:
 
 ~~~json
 {
@@ -278,62 +278,62 @@ Ví dụ tồn kho:
 }
 ~~~
 
-Có hai yêu cầu mua hàng, mỗi yêu cầu mua một sản phẩm. Nếu hai request cùng đọc `availableStock=1` rồi cùng ghi về 0, hệ thống có thể chấp nhận hai đơn dù chỉ có một sản phẩm.
+Two purchase requests arrive, each ordering one unit. If both read `availableStock=1` and both write `0`, the system accepts two orders despite having only one unit in stock.
 
-Các phương án cần đánh giá:
+Options to evaluate:
 
-- Dùng **CAS** và kiểm tra `availableStock >= quantity` trước khi ghi, retry có điều kiện.
-- Dùng **một lệnh mutation có điều kiện** nếu thao tác và API hỗ trợ invariant cần thực thi.
-- Dùng **transaction** khi việc giữ tồn kho và tạo đơn phải cùng nguyên tử trên nhiều document.
-- Dùng mô hình đặt giữ hàng, idempotency, queue hoặc saga cho quy trình liên hệ hệ thống ngoài.
+- Use **CAS**, check `availableStock >= quantity` before writing, and perform conditional retries.
+- Use **a conditional mutation** if the operation and API support enforcing the invariant directly.
+- Use **transactions** when reserving inventory and creating the order must be atomic across multiple documents.
+- Use reservation models, idempotency, queues, or sagas when workflows span external systems.
 
-Ngay cả khi transaction commit thành công, **business logic sai vẫn tạo dữ liệu sai**. Couchbase không tự áp đặt foreign key/cascade hoặc mọi invariant quan hệ chỉ vì có SQL++.
+Even if a transaction commits cleanly, **buggy business logic still produces invalid data**. Couchbase does not automatically enforce foreign keys, cascades, or relational constraints merely because SQL++ exists.
 
-### 7.1. Schema và constraint
+### 7.1. Schema and Constraints
 
-Collection Couchbase chứa document JSON với schema linh hoạt. Trường `status` có thể bị ghi thành giá trị không hợp lệ nếu ứng dụng không validate.
+Couchbase collections store flexible JSON documents. A `status` field can still be written with invalid data if the application fails to validate.
 
 ~~~json
 {"status": "PAID", "total": -1000}
 ~~~
 
-Mutation này có thể hợp lệ ở tầng lưu trữ mà vẫn **vô nghĩa ở tầng nghiệp vụ**. Do đó business consistency cần:
+This mutation is valid at the storage layer while **nonsensical at the business layer**. Business consistency therefore requires:
 
-1. Xác thực dữ liệu đầu vào.
-2. Định nghĩa các phép chuyển trạng thái hợp lệ.
-3. Bảo vệ các invariant trong vùng atomicity phù hợp.
-4. Giữ schema version/migration có kiểm soát.
-5. Thử nghiệm cạnh tranh và tình huống lỗi từng bước.
+1. Validating input data.
+2. Defining valid state transitions.
+3. Enforcing invariants inside an appropriate atomicity boundary.
+4. Managing schema versions/migrations cleanly.
+5. Testing concurrency and step-by-step failure scenarios.
 
-## 8. Consistency khi đọc KV theo ID
+## 8. Consistency When Reading KV by ID
 
-Đối với document có ID biết trước, ứng dụng có thể dùng Couchbase KV API:
+For documents with a known ID, applications can use the Couchbase KV API:
 
 ~~~java
 var read = orders.get("order::1001");
 JsonObject body = read.contentAsObject();
 ~~~
 
-Đây là đường đọc từ **Data Service** dựa trên key và active vBucket; nó không cần GSI. Trong luồng bình thường, sau khi một mutation được xác nhận thành công và không có update/delete/failover khác chen vào, đọc KV theo active owner là cách trực tiếp để quan sát document vừa ghi.
+This reads directly from the **Data Service** using the key and active vBucket; no GSI is needed. Under normal conditions, once a mutation is acknowledged and no intervening update/delete/failover occurred, a KV read against the active owner directly observes the written document.
 
-Cần hiểu giới hạn:
+Understand the boundaries:
 
-- Nếu **document khác bị sửa đồng thời**, lần đọc mới có thể nhận trạng thái mới hơn.
-- Nếu document **hết TTL**, đã bị xóa hoặc truy cập sai keyspace, `get` có thể not-found.
-- Nếu đọc qua API **replica read**, kết quả có thể cũ hơn active.
-- Khi failover hoặc network lỗi, request có thể timeout, cần retry/deadline; durability của mutation quyết định một phần hành vi khi mất node.
+- If **another writer modifies the document concurrently**, a subsequent read returns the newer state.
+- If the document **exceeded its TTL**, was deleted, or was queried in the wrong keyspace, `get` returns not-found.
+- If reading via a **replica read** API, the result may lag behind the active copy.
+- During failover or network faults, requests may time out and require retries/deadlines; mutation durability partially determines survival across node crashes.
 
-### 8.1. Replica read và độ mới
+### 8.1. Replica Reads and Freshness
 
-Java SDK cung cấp API đọc replica như `getAnyReplica` hoặc `getAllReplicas` trong các phiên bản hỗ trợ. Những API này có thể trả dữ liệu từ các bản sao chưa theo kịp active.
+The Java SDK provides replica-read APIs such as `getAnyReplica` or `getAllReplicas` in supported versions. These can return data from replicas that have not yet caught up to the active copy.
 
-**Có data replica không đồng nghĩa `get(id)` mặc định đọc ngẫu nhiên từ replica.** Đọc replica là quyết định API; chỉ sử dụng khi chấp nhận trade-off về độ mới dữ liệu và có xử lý tình trạng bản sao.
+**Having data replicas does not mean `get(id)` randomly reads from replicas by default.** Replica reads are an explicit API choice; use them only when business rules tolerate staleness and handle replica states properly.
 
-Ví dụ: trang thông tin sản phẩm có thể chấp nhận stale data ngắn; kiểm tra trạng thái thanh toán cuối cùng thường không nên mặc định dùng stale replica read.
+For example, a product detail page may tolerate brief staleness; checking final payment status should generally not rely on potentially stale replica reads by default.
 
-## 9. Consistency khi đọc SQL++ theo trường JSON
+## 9. Consistency When Reading SQL++ by JSON Fields
 
-Để tìm các đơn đã thanh toán của một tenant:
+To find paid orders for a tenant:
 
 ~~~sql
 SELECT META(o).id AS orderId, o.status, o.total
@@ -342,14 +342,14 @@ WHERE o.tenantId = "tenant-42"
   AND o.status = "PAID";
 ~~~
 
-Truy vấn này thường dựa trên **GSI**:
+This query typically relies on a **GSI**:
 
 ~~~sql
 CREATE INDEX ix_orders_tenant_status
 ON `commerce`.`sales`.`orders`(tenantId, status);
 ~~~
 
-GSI được Index Service cập nhật **bất đồng bộ** từ mutation ở Data Service. Vì vậy, ngay sau khi `orders.upsert(...)` thành công, SQL++ ở chế độ mặc định có thể chưa tìm thấy bản ghi nếu index chưa bắt kịp.
+GSIs are updated **asynchronously** by the Index Service from Data Service mutations. Therefore, right after `orders.upsert(...)` succeeds, default-mode SQL++ may not yet find the record if the index has not caught up.
 
 ~~~mermaid
 sequenceDiagram
@@ -358,28 +358,28 @@ sequenceDiagram
     participant Idx as Index Service
     participant Query as Query Service
     App->>Data: KV insert(status=PAID)
-    Data-->>App: Mutation thành công
-    Data-->>Idx: Mutation feed bất đồng bộ
+    Data-->>App: Mutation succeeded
+    Data-->>Idx: Async mutation feed
     App->>Query: SQL++ WHERE status=PAID
     Query->>Idx: IndexScan
-    Idx-->>Query: Index có thể chưa bắt kịp
-    Query-->>App: Kết quả theo scan consistency
-    Note over Idx: Cập nhật index được xử lý
+    Idx-->>Query: Index may lag behind
+    Query-->>App: Results per scan consistency
+    Note over Idx: Index update processed
 ~~~
 
-Hiện tượng này thường được gọi là **index lag** hoặc **eventual index consistency**. Nó **không chứng minh thao tác KV thất bại**, và việc thêm CAS vào `save` không buộc index cập nhật tức thời.
+This phenomenon is known as **index lag** or **eventual index consistency**. It **does not prove the KV write failed**, and adding CAS to `save` does not force synchronous index updates.
 
-### 9.1. Các chế độ scan consistency
+### 9.1. Scan Consistency Modes
 
-| Chế độ | Ý nghĩa khái quát | Phù hợp khi |
+| Mode | General Meaning | Best Suited When |
 |---|---|---|
-| **`not_bounded`** | Query không yêu cầu index phải bắt kịp một mốc mutation mới cụ thể trước khi scan | Danh sách chấp nhận độ trễ cập nhật |
-| **`request_plus`** | Chờ index đạt trạng thái phản ánh các mutation trước mốc yêu cầu query theo semantics server | Cần đọc dữ liệu mới ở thời điểm bắt đầu truy vấn |
-| **`at_plus` / `consistentWith`** | Chờ index đạt ít nhất các mutation token được đưa vào | Read-your-own-writes từ một/một số mutation đã biết |
+| **`not_bounded`** | Query does not require indexes to catch up to a specific new mutation point before scanning | Lists tolerating brief update delay |
+| **`request_plus`** | Waits for indexes to reflect mutations preceding the query request per server semantics | Must read data fresh as of query start time |
+| **`at_plus` / `consistentWith`** | Waits for indexes to reach at least the supplied mutation tokens | Read-your-own-writes from one or more known mutations |
 
-Mức scan consistency **không tự tạo snapshot transaction xuyên toàn cluster** và không thay thế durability, CAS hoặc invariant nghiệp vụ.
+Scan consistency **does not create a cluster-wide transactional snapshot**, nor does it replace durability, CAS, or business invariants.
 
-### 9.2. Java SDK: yêu cầu REQUEST_PLUS
+### 9.2. Java SDK: Requesting `REQUEST_PLUS`
 
 ~~~java
 import static com.couchbase.client.java.query.QueryOptions.queryOptions;
@@ -394,11 +394,11 @@ var result = cluster.query(
 );
 ~~~
 
-`REQUEST_PLUS` có thể tăng latency nếu Index Service đang backlog. Dùng theo yêu cầu cụ thể, tránh bật cho mọi truy vấn mà không đo SLO.
+`REQUEST_PLUS` can increase latency when the Index Service has a backlog. Use it selectively per requirement rather than enabling it globally without measuring SLOs.
 
-### 9.3. Java SDK: dùng MutationState từ ghi đã biết
+### 9.3. Java SDK: Using `MutationState` from Known Writes
 
-Sau một KV mutation, SDK có thể cung cấp **mutation token** trong `MutationResult`. Token mô tả vị trí mutation trong luồng vBucket, không phải CAS.
+After a KV mutation, the SDK can return a **mutation token** inside `MutationResult`. The token captures the mutation's position in the vBucket stream—it is not CAS.
 
 ~~~java
 import static com.couchbase.client.java.query.QueryOptions.queryOptions;
@@ -422,51 +422,51 @@ var queryResult = cluster.query(
 );
 ~~~
 
-Ví dụ dùng kiểu API Couchbase Java SDK 3.x; chi tiết package/method và khả năng cung cấp token cần kiểm tra theo SDK/server trong dự án. Query chờ index đạt mốc mutation **đã biết**, nhưng không làm nguyên tử các mutation đa document.
+This uses Couchbase Java SDK 3.x style APIs; verify exact packages, methods, and token availability for your project's SDK/server version. The query waits for the index to reach the **known** mutation watermark, without making multiple writes atomic.
 
-Nếu đã có document ID và chỉ cần xác nhận đúng đơn vừa tạo, `collection.get(id)` hoặc trả kết quả từ mutation thường đơn giản hơn mở một query theo trường JSON.
+If you already know the document ID and only need to verify that specific order, `collection.get(id)` or returning the write result is usually simpler than running a field-based query.
 
-## 10. Isolation: hành vi khi có nhiều thao tác đồng thời
+## 10. Isolation: Behavior Under Concurrent Operations
 
-**Isolation** trả lời “một thao tác/giao dịch nhìn thấy trạng thái nào khi thao tác khác đang thực hiện?”. Không nên suy ra isolation level của một database quan hệ khác rồi áp dụng nguyên xi cho Couchbase.
+**Isolation** answers "which state does an operation/transaction observe while other operations are in flight?" Never take isolation level assumptions directly from a relational database and apply them verbatim to Couchbase.
 
-### 10.1. CAS kiểm soát xung đột khi update một document
+### 10.1. CAS Controls Conflicts When Updating One Document
 
-CAS là giải pháp phù hợp cho đọc → tính toán → ghi một document, nếu nghiệp vụ cần ngăn lost update. Nó không định nghĩa isolation cho một nhóm thao tác SQL++ qua nhiều collection.
+CAS fits read → compute → write on a single document when lost updates must be prevented. It does not define isolation across a sequence of SQL++ queries spanning multiple collections.
 
-### 10.2. Transaction nhiều document có semantics riêng
+### 10.2. Multi-Document Transactions Have Their Own Semantics
 
-Khi dùng Couchbase Transactions, SDK điều phối các thao tác thuộc một transaction theo semantics hỗ trợ. Những gì truy vấn bên trong transaction và các thao tác ngoài transaction có thể nhìn thấy phụ thuộc API, isolation và giai đoạn commit.
+With Couchbase Transactions, the SDK coordinates transactional operations under supported isolation semantics. What queries inside a transaction and operations outside a transaction observe depends on the API, isolation rules, and commit phase.
 
-Không mặc định rằng mọi query không thuộc transaction sẽ thấy đầy đủ một workflow **đang xử lý** hoặc rằng `request_plus` thay thế transaction isolation.
+Never assume every non-transactional query sees an **in-progress** workflow atomically, or that `request_plus` replaces transaction isolation.
 
-### 10.3. Kiểm tra invariant khi có tranh chấp
+### 10.3. Re-Checking Invariants Under Contention
 
-Với hai người cùng mua món hàng cuối cùng, một transaction hoặc CAS có thể phát hiện conflict, nhưng code phải **kiểm tra lại tồn kho** trong lần retry. Nếu chỉ retry với giá trị “stock=0” đã tính từ bản đọc cũ, nguyên tắc atomicity không tự sửa lỗi nghiệp vụ.
+If two buyers race for the last unit in stock, CAS or a transaction detects the conflict, but application code must **re-check available stock** on retry. Retrying blindly with a precomputed `"stock=0"` from the stale read defeats the business invariant despite atomicity.
 
-### 10.4. Quy tắc thực hành
+### 10.4. Practical Rules of Thumb
 
-- Nếu invariant nằm **trong một document**, cân nhắc dùng một mutation có điều kiện/CAS.
-- Nếu invariant liên quan **nhiều document Couchbase**, cân nhắc transaction.
-- Nếu invariant liên quan **hệ thống ngoài**, xác định giới hạn transaction và chọn saga/outbox/idempotency.
-- Nếu chỉ cần **đọc phiên bản mới của một document có ID**, ưu tiên KV thay vì query GSI.
+- If an invariant lives **within one document**, consider a conditional mutation / CAS.
+- If an invariant spans **multiple Couchbase documents**, consider transactions.
+- If an invariant involves **external systems**, respect transaction boundaries and use sagas/outbox/idempotency.
+- If you only need to **read the latest version of a document by ID**, prefer KV over a GSI query.
 
-## 11. Durability: dữ liệu đã được xác nhận sống sót đến đâu?
+## 11. Durability: How Far Does an Acknowledged Write Survive?
 
-Khi một mutation KV trả thành công, mức bảo đảm về dữ liệu được sao chép hoặc persist còn phụ thuộc **durability option**, replica, bucket type và phiên bản Couchbase.
+When a KV mutation returns success, replication and persistence guarantees depend on **durability options**, replicas, bucket type, and Couchbase version.
 
-Các mức **synchronous durability** thông dụng trong Couchbase:
+Common **synchronous durability** levels in Couchbase:
 
-| Mức | Yêu cầu khái quát trước khi xem mutation durable | Đánh đổi |
+| Level | General Requirement Before Acknowledging as Durable | Trade-Off |
 |---|---|---|
-| Không yêu cầu synchronous durability bổ sung | Ack theo semantics mặc định của thao tác KV | Thường ít phối hợp hơn; một số thay đổi gần thời điểm lỗi có thể chưa đáp ứng mục tiêu replica/persistence |
-| **`MAJORITY`** | Xác nhận mutation theo đa số bản dữ liệu liên quan | Có thể chờ replication, tăng latency |
-| **`MAJORITY_AND_PERSIST_TO_ACTIVE`** | Đa số xác nhận và active persist theo yêu cầu | Thêm ràng buộc I/O trên active |
-| **`PERSIST_TO_MAJORITY`** | Mutation được persist ở đa số bản theo cơ chế hỗ trợ | Yêu cầu bền hơn trong một số kịch bản, có thể tốn thời gian hơn |
+| No extra synchronous durability requested | Acknowledged under default KV semantics | Lower coordination overhead; writes right before a crash might not meet strict replication/persistence goals |
+| **`MAJORITY`** | Mutation replicated to a majority of involved data copies | Waits for replication; increases latency |
+| **`MAJORITY_AND_PERSIST_TO_ACTIVE`** | Replicated to majority and persisted on active node | Adds storage I/O constraints on active |
+| **`PERSIST_TO_MAJORITY`** | Persisted across a majority of copies per supported semantics | Stronger persistence guarantee in certain failure modes; higher latency cost |
 
-**Cần xem chính xác semantics của phiên bản Couchbase Server, loại bucket và cấu hình replica.** Không có mức nào là lời hứa “không bao giờ mất dữ liệu” trước mọi lỗi thảm họa, sai thao tác hoặc hỏng logic ứng dụng.
+**Verify exact semantics for your Couchbase Server version, bucket type, and replica configuration.** No durability level guarantees "zero data loss ever" against catastrophic disasters, operator mistakes, or application bugs.
 
-### 11.1. Java SDK: mutation có durability
+### 11.1. Java SDK: Mutation with Durability
 
 ~~~java
 import static com.couchbase.client.java.kv.InsertOptions.insertOptions;
@@ -483,110 +483,110 @@ orders.insert(
 );
 ~~~
 
-Đoạn mã giả định `orders` là một `Collection` đã kết nối. Trong production, chọn mức durability dựa trên RPO, latency và khả năng chịu lỗi của cluster; không bật mức mạnh nhất mọi nơi mà không đo throughput.
+This assumes `orders` is an initialized `Collection`. In production, choose durability levels based on RPO, latency budgets, and cluster fault tolerance; do not enable the heaviest level everywhere without measuring throughput.
 
-### 11.2. Replica không tự đồng nghĩa durability
+### 11.2. Replicas Alone Do Not Guarantee Durability
 
-Một bucket có cấu hình một data replica không nhất thiết chứng minh **mutation vừa được active xác nhận đã có mặt trên replica** tại cùng thời điểm khi không yêu cầu durability phù hợp.
+Configuring one data replica on a bucket does not prove that **a mutation acknowledged by the active node has already reached the replica** at that exact moment unless synchronous durability is requested.
 
-Replica hỗ trợ high availability; durability option mô tả điều kiện ghi phải đạt trước khi xác nhận ở mức đã yêu cầu. Hai khái niệm bổ sung cho nhau.
+Replicas support high availability; durability options define write conditions that must succeed before acknowledgment. The two concepts complement each other.
 
-### 11.3. Persistence khác backup
+### 11.3. Persistence vs. Backups
 
-- **Persistence:** dữ liệu ghi xuống thiết bị lưu trữ theo semantics của server/bucket.
-- **Data replica:** bản sao phân vùng có thể được promote khi node lỗi.
-- **Backup/restore:** bản lưu độc lập để khôi phục sau xóa nhầm hoặc mất dữ liệu nghiêm trọng.
+- **Persistence:** flushing data to storage media per server/bucket semantics.
+- **Data replicas:** partition copies eligible for promotion when a node fails.
+- **Backup/restore:** independent snapshots for recovering from accidental deletions or severe data loss.
 
-Một mutation `PERSIST_TO_MAJORITY` vẫn có thể bị xóa nhầm bởi lệnh hợp lệ; backup/restore là lớp phục hồi khác. Với bucket/triển khai không dùng persistence như thông thường, cần kiểm tra mức durability thực sự được hỗ trợ.
+Even a `PERSIST_TO_MAJORITY` mutation can be deleted by an accidental valid delete call; backup/restore provides an independent recovery layer. For bucket types/deployments without standard persistence, verify which durability levels are actually supported.
 
-## 12. Failover, rebalance và kết quả ghi chưa chắc chắn
+## 12. Failover, Rebalance, and Ambiguous Write Outcomes
 
-Giả sử active vBucket của `order::1001` nằm trên Data node B, một replica trên A. B lỗi ngay sau khi API gửi mutation.
+Suppose the active vBucket for `order::1001` resides on Data node B, with a replica on A. B crashes immediately after the API sends a mutation.
 
 ~~~mermaid
 sequenceDiagram
-    participant App as Ứng dụng
+    participant App as Application
     participant SDK as Couchbase SDK
     participant B as Data node B (active)
     participant A as Data node A (replica)
     participant M as Cluster management
     App->>SDK: insert order::1001
     SDK->>B: KV mutation
-    Note over B: Server có thể ghi trước khi response được nhận
-    B--xSDK: Mất kết nối / timeout
-    M->>A: Promote replica nếu đủ điều kiện
-    M-->>SDK: VBucket map mới
-    SDK-->>App: Có thể báo lỗi ambiguous
+    Note over B: Server may write before response is received
+    B--xSDK: Connection lost / timeout
+    M->>A: Promote replica if eligible
+    M-->>SDK: New vBucket map
+    SDK-->>App: May report ambiguous error
 ~~~
 
-Thực tế có nhiều khả năng:
+Several realities are possible:
 
-1. Request **chưa tới server**: chưa có mutation.
-2. Server **đã thực hiện**, nhưng response bị mất: mutation có thể đang tồn tại.
-3. Mutation bị gián đoạn trong thay đổi active owner: trạng thái phải được xác minh theo outcome/durability.
+1. Request **never reached the server**: no mutation occurred.
+2. Server **executed the mutation**, but the response was lost: mutation may exist.
+3. Mutation was interrupted mid-ownership change: state must be verified against outcome/durability.
 
-**Timeout không chứng minh “ghi thất bại”.** Đây là một trong những nguyên nhân quan trọng nhất của duplicate record trong ứng dụng phân tán.
+**A timeout does not prove "write failed."** This is one of the leading causes of duplicate records in distributed systems.
 
-### 12.1. Đọc lại trước khi retry nghiệp vụ
+### 12.1. Re-Read Before Business Retries
 
-Khi client retry thao tác tạo đơn:
+When a client retries an order creation:
 
-- Dùng **document ID ổn định** hoặc idempotency key liên kết với request.
-- Ưu tiên `insert` khi chỉ cho phép tạo một lần; nếu gặp duplicate, xác minh document đã có tương ứng với request nào.
-- Nếu kết quả ghi ambiguous, kiểm tra trạng thái bằng ID và business invariant trước khi thử lại.
-- Không sinh ID ngẫu nhiên mới cho mỗi lần retry cùng một request nếu sẽ tạo bản ghi trùng.
-- Với thanh toán, bảo vệ cả việc gọi cổng thanh toán bên ngoài bằng idempotency và trạng thái xử lý.
+- Use a **deterministic document ID** or an idempotency key tied to the request.
+- Prefer `insert` for create-once semantics; on duplicate key, verify which request the existing document belongs to.
+- After an ambiguous write outcome, verify state by ID and business invariants before retrying.
+- Never generate a fresh random ID on retries of the same request if that would create duplicate records.
+- For payments, also protect external gateway calls with idempotency keys and tracked processing states.
 
-### 12.2. Failover khác rebalance
+### 12.2. Failover vs. Rebalance
 
-**Failover** xử lý sự cố node/owner; **rebalance** phân phối lại vBucket và tài nguyên sau thay đổi topology. Cả hai có thể gây timeout/retry tạm thời. SDK chính thức làm mới vBucket map; ứng dụng không tự thay hàm băm document ID hoặc chọn Data node.
+**Failover** handles node/ownership outages; **rebalance** redistributes vBuckets and resources after topology changes. Both can cause transient timeouts and retries. The official SDK refreshes the vBucket map automatically; application code never hashes document IDs or picks Data nodes manually.
 
-Sau failover, cần kiểm tra mức replica còn lại, capacity N-1, hoạt động của Query/Index Service và khả năng recovery/rebalance. Durability chỉ là một trong nhiều phần của chiến lược khả dụng.
+After failover, verify remaining replica counts, N-1 capacity, Query/Index Service health, and recovery/rebalance progress. Durability is only one piece of an availability strategy.
 
-## 13. Atomicity, consistency và durability trong cùng workflow
+## 13. Atomicity, Consistency, and Durability Together in One Workflow
 
-Xét một API `POST /checkout` xử lý order, inventory và thanh toán. Thiết kế có thể chia thành các pha:
+Consider a `POST /checkout` API coordinating order, inventory, and payment. Design it in clear phases:
 
 ~~~text
-A. Nhận request + idempotency key
-B. Kiểm tra quyền tenant và hợp đồng dữ liệu
-C. Thực hiện giao dịch Couchbase cho order/inventory trạng thái nội bộ
-D. Gọi/nhận kết quả từ cổng thanh toán ngoài bằng operation ID ổn định
-E. Cập nhật trạng thái cuối, phát sự kiện/notification có kiểm soát
-F. Trả kết quả hoặc trạng thái xử lý để client tra cứu
+A. Receive request + idempotency key
+B. Verify tenant authorization and payload contract
+C. Run Couchbase transaction for internal order/inventory state
+D. Call/record external payment gateway using a stable operation ID
+E. Update final status and emit controlled events/notifications
+F. Return result or processing status for client polling
 ~~~
 
-Không nhất thiết mọi pha nằm trong một transaction Couchbase. Đặc biệt, **Couchbase Transactions không tự bao trùm cổng thanh toán hoặc Kafka**.
+Not every phase belongs inside a single Couchbase transaction. In particular, **Couchbase Transactions do not wrap external payment gateways or Kafka**.
 
-| Rủi ro | Ví dụ | Hướng giải quyết |
+| Risk | Example | Mitigation |
 |---|---|---|
-| **Partial writes** | Order được tạo, tồn kho không giảm | Transaction khi invariant trải nhiều document Couchbase |
-| **Lost update** | Hai request cùng sửa order | CAS/optimistic locking và kiểm tra chuyển trạng thái |
-| **Stale query** | Danh sách chưa thấy đơn PAID vừa ghi | KV theo ID hoặc SQL++ scan consistency phù hợp |
-| **Data loss khi node lỗi** | Mutation vừa ghi chưa có bản đủ bền | Replica và synchronous durability theo RPO |
-| **Ambiguous timeout** | Client không biết ghi xong chưa | ID ổn định, idempotency, kiểm tra trạng thái |
-| **External side effect** | Gửi yêu cầu charge hai lần | Idempotency ở payment gateway, saga/outbox hoặc workflow bù trừ |
-| **Xóa nhầm hàng loạt** | Lệnh xóa đúng API nhưng sai phạm vi | Backup/restore, kiểm soát quyền, bảo vệ vận hành |
+| **Partial writes** | Order created, inventory not decremented | Transactions when invariants span multiple Couchbase documents |
+| **Lost updates** | Two requests edit the same order | CAS/optimistic locking and state transition checks |
+| **Stale queries** | List misses just-paid order | KV by ID or appropriate SQL++ scan consistency |
+| **Data loss on node crash** | Recent mutation lacks durable copy | Replicas and synchronous durability aligned with RPO |
+| **Ambiguous timeouts** | Client unsure whether write succeeded | Deterministic IDs, idempotency, state verification |
+| **External side effects** | Payment gateway charged twice | Gateway idempotency, saga/outbox, or compensating workflow |
+| **Mass accidental deletes** | Valid API delete with wrong scope | Backups/restores, RBAC, operational safeguards |
 
-### 13.1. Ranh giới transaction với hệ thống ngoài
+### 13.1. Transaction Boundaries with External Systems
 
-Nếu ghi dữ liệu Couchbase và gọi cổng thanh toán, không thể giả định hai hệ thống chia sẻ một transaction nguyên tử. Một cách thiết kế là **saga**: mỗi bước có trạng thái, idempotency, khả năng retry và hành động bù trừ nếu thích hợp.
+When writing to Couchbase and calling a payment gateway, never assume both systems share one atomic transaction. One design pattern is a **saga**: each step has explicit state, idempotency, retry rules, and compensating actions when needed.
 
-Một mô hình khác là **transactional outbox trong cùng hệ dữ liệu**: transaction Couchbase ghi bản ghi nghiệp vụ và outbox event, sau commit có worker chuyển event ra message broker. Consumer phải xử lý idempotent vì phát event có thể lặp.
+Another pattern is the **transactional outbox** in the same data store: a Couchbase transaction writes both the business record and an outbox event, and a post-commit worker relays events to a message broker. Consumers must remain idempotent because event delivery can repeat.
 
-Điều này tránh gọi cổng thanh toán trực tiếp từ transaction callback, nơi framework có thể retry code. Outbox không đảm bảo hệ thống ngoài xử lý đúng một lần nếu không có idempotency thích hợp.
+This avoids calling payment gateways directly inside a transaction callback where SDK retries could execute it twice. Outbox does not guarantee external once-only execution without proper downstream idempotency.
 
-### 13.2. Không mọi nghiệp vụ cần ACID transaction nhiều document
+### 13.2. Not Every Workflow Needs Multi-Document ACID Transactions
 
-Nếu mỗi đơn là một aggregate có thể lưu trọn trong **một document nhỏ**, một KV mutation có CAS/durability phù hợp có thể đơn giản và hiệu quả hơn.
+If each order is an aggregate stored cleanly inside **one small document**, a single KV mutation with CAS and appropriate durability can be simpler and faster.
 
-Chỉ dùng transaction nhiều document khi yêu cầu invariant/atomicity thực sự trải ra nhiều document và tác động hiệu năng có thể chấp nhận được.
+Use multi-document transactions only when invariants and atomicity genuinely span multiple documents and the performance trade-off is acceptable.
 
-## 14. Spring Data Couchbase: mapping và repository
+## 14. Spring Data Couchbase: Mapping and Repositories
 
-Spring Data Couchbase hỗ trợ lưu entity như document và thao tác qua repository/`CouchbaseTemplate`. Cần hiểu abstraction đang thực hiện **KV hay SQL++**, và semantics transaction có được kích hoạt rõ ràng hay không.
+Spring Data Couchbase persists entities as documents through repositories and `CouchbaseTemplate`. Know whether each abstraction runs **KV or SQL++**, and whether transactional semantics are explicitly enabled.
 
-### 14.1. Entity có CAS optimistic locking
+### 14.1. Entity with CAS Optimistic Locking
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -609,14 +609,14 @@ public class OrderDocument {
     private String status;
     private Long total;
 
-    // Constructor, getter/setter được lược bỏ.
+    // Constructors and getters/setters omitted.
 }
 ~~~
 
-- `@Id` ánh xạ document ID để truy cập KV.
-- `@Version` thường sử dụng CAS cho optimistic locking.
-- `@Scope`/`@Collection` xác định keyspace khi version Spring Data hỗ trợ.
-- `@Version` **không tự biến toàn bộ method service thành transaction**.
+- `@Id` maps the document ID for KV access.
+- `@Version` typically leverages CAS for optimistic locking.
+- `@Scope`/`@Collection` specify the keyspace in supported Spring Data versions.
+- `@Version` **does not automatically turn an entire service method into a transaction**.
 
 Repository:
 
@@ -632,24 +632,24 @@ public interface OrderRepository
 }
 ~~~
 
-Phân biệt đường truy cập:
+Distinguishing access paths:
 
 ~~~java
-// Đọc theo ID: thường KV qua Data Service.
+// Read by ID: typically KV via Data Service.
 var order = orderRepository.findById("order::1001")
         .orElseThrow();
 
-// Truy vấn theo field: thường SQL++ và GSI.
+// Query by field: typically SQL++ and GSI.
 var paid = orderRepository.findByTenantIdAndStatus(
         "tenant-42", "PAID"
 );
 ~~~
 
-Câu query do Spring Data sinh có thể có điều kiện phân biệt loại entity như `_class`; vì vậy index SQL++ nên thiết kế theo query thực tế, không chỉ theo tên method.
+Spring Data-generated queries may include an entity discriminator such as `_class`; design SQL++ indexes from the actual executed query rather than guessing from method names.
 
-### 14.2. `save` không tự tạo transaction nhiều document
+### 14.2. `save` Does Not Automatically Create a Multi-Document Transaction
 
-Giả sử service gọi:
+Suppose a service executes:
 
 ~~~java
 orderRepository.save(order);
@@ -657,27 +657,27 @@ inventoryRepository.save(inventory);
 paymentRepository.save(payment);
 ~~~
 
-**Ba lời gọi riêng không tự tạo tính nguyên tử xuyên ba document**, ngay cả khi từng call thành công độc lập.
+**Three separate calls do not automatically provide atomicity across three documents**, even when each individual call succeeds.
 
-Tùy framework version, cấu hình và transaction manager, một số hình thức tích hợp transaction có thể tồn tại. Nhưng **không mặc định** `@Transactional` của Spring sẽ điều phối Couchbase multi-document transaction chỉ vì bạn thêm annotation. Hãy xác minh transaction manager, API, boundary, rollback/retry semantics và support matrix của chính phiên bản đang dùng.
+Depending on framework version, configuration, and transaction manager, some transaction integration may exist. However, **never assume** Spring `@Transactional` coordinates Couchbase multi-document transactions merely because you added the annotation. Verify your version's transaction manager, APIs, boundaries, rollback/retry semantics, and support matrix.
 
-Khi cần nêu rõ ví dụ transaction ở mức cơ chế, Couchbase Java SDK `cluster.transactions().run(...)` là một cách minh họa trực tiếp.
+When illustrating transactions directly at the mechanism level, Couchbase Java SDK `cluster.transactions().run(...)` makes the boundary explicit.
 
 ### 14.3. `CouchbaseTemplate`
 
-`CouchbaseTemplate` cho phép thao tác entity với mức kiểm soát cao hơn repository ở các phiên bản hỗ trợ. Nhưng chọn template thay repository không làm:
+`CouchbaseTemplate` offers finer-grained entity control than repositories in supported versions. Choosing `CouchbaseTemplate` over repositories does not by itself:
 
-- Một mutation đơn thành transaction nhiều document.
-- SQL++ không cần GSI.
-- Replica mới tức thì.
-- Mutation tự đạt durability mạnh.
-- CAS conflict tự trở thành business success.
+- Turn a single mutation into a multi-document transaction.
+- Make SQL++ work without GSIs.
+- Make replicas instantaneously fresh.
+- Automatically enforce strong durability on mutations.
+- Turn CAS conflicts into business successes.
 
-Khi cần durability hoặc scan consistency cụ thể, chọn API/template/SDK có tùy chọn rõ ràng và kiểm chứng hành vi thực tế.
+When specific durability or scan consistency is required, select template/SDK APIs exposing those explicit options and test real behavior.
 
-## 15. Lựa chọn API reactive và rủi ro retry/resubscribe
+## 15. Reactive APIs and Retry/Resubscribe Risks
 
-`ReactiveCouchbaseRepository` hoặc reactive template chuyển cách lập trình sang `Mono`/`Flux` và xử lý bất đồng bộ. Chúng **không thay đổi** ý nghĩa atomicity, consistency hay durability trên Couchbase Server.
+`ReactiveCouchbaseRepository` and reactive templates shift programming to `Mono`/`Flux` and asynchronous execution. They **do not change** atomicity, consistency, or durability semantics on Couchbase Server.
 
 ~~~java
 import org.springframework.data.couchbase.repository.ReactiveCouchbaseRepository;
@@ -697,166 +697,166 @@ Mono<OrderDocument> result =
         reactiveOrderRepository.findById("order::1001");
 ~~~
 
-### 15.1. Retry không tự an toàn
+### 15.1. Retries Are Not Automatically Safe
 
-Một pipeline ghi:
+Consider a write pipeline:
 
 ~~~java
 Mono<OrderDocument> write =
         reactiveOrderRepository.save(order);
 ~~~
 
-Khi dùng toán tử retry với publisher có side effect, **resubscribe có thể thực thi lại mutation**. Nếu request đầu được server xử lý nhưng response bị mất, lần retry có thể gặp duplicate, CAS conflict hoặc tạo side effect mới.
+When applying retry operators to a side-effecting publisher, **resubscribing can re-execute the mutation**. If the server processed the first attempt before the response was lost, a retry can trigger duplicates, CAS conflicts, or unwanted side effects.
 
-Biện pháp:
+Safeguards:
 
-1. Phân loại lỗi: CAS conflict, duplicate, timeout ambiguous, lỗi kết nối, lỗi dữ liệu.
-2. Xác định thao tác có **idempotent** theo ID và business key không.
-3. Giới hạn số lần retry, backoff và deadline để tránh retry storm.
-4. Khi kết quả ambiguous, xác minh trạng thái trước khi thực hiện lại nghiệp vụ.
-5. Với reactive transaction, đọc đúng tài liệu SDK/framework và không dùng retry chung mù quáng trên callback có external side effect.
+1. Classify errors: CAS conflicts, duplicate keys, ambiguous timeouts, connectivity faults, validation errors.
+2. Determine whether the operation is **idempotent** by ID and business key.
+3. Cap retry attempts, backoff, and deadlines to prevent retry storms.
+4. On ambiguous outcomes, inspect current state before re-applying business actions.
+5. For reactive transactions, follow exact SDK/framework docs and never wrap callbacks containing external side effects in blind retries.
 
-Backpressure giúp kiểm soát luồng tải, không đảm bảo atomicity hoặc dữ liệu bền hơn.
+Backpressure controls traffic flow; it does not ensure atomicity or stronger durability.
 
-### 15.2. Lợi ích và giới hạn của reactive
+### 15.2. Benefits and Limits of Reactive
 
-Reactive phù hợp pipeline I/O với số lượng request đồng thời lớn khi ứng dụng điều chỉnh tốt concurrency, timeouts và resource usage. Tuy nhiên:
+Reactive APIs fit high-concurrency I/O pipelines when concurrency, timeouts, and resources are well-tuned. Still:
 
-- Một hot key vẫn gây contention/CAS conflict.
-- GSI vẫn có độ trễ cập nhật.
-- Cluster vẫn có failover/rebalance và ambiguous outcomes.
-- Business invariant vẫn cần transaction/CAS hoặc workflow điều phối.
+- A hot key still causes contention/CAS conflicts.
+- GSIs still have asynchronous update lag.
+- Clusters still experience failover/rebalance and ambiguous outcomes.
+- Business invariants still require transactions/CAS or orchestrated workflows.
 
-Không dùng “chuyển sang reactive” làm phương án sửa lỗi nhất quán nghiệp vụ.
+Never use "switching to reactive" as a fix for business consistency bugs.
 
-## 16. Bảng quyết định nhanh
+## 16. Quick Decision Table
 
-| Nếu yêu cầu là... | Công cụ nên xem xét đầu tiên | Điều không nên kỳ vọng |
+| If the Requirement Is... | First Tool to Consider | What Not to Expect |
 |---|---|---|
-| Cập nhật nhiều trường trong **một document** cùng lúc | Một KV mutation hoặc sub-document mutation | Cùng lúc sửa document khác |
-| Không ghi đè phiên bản đã thay đổi | CAS/`@Version` | CAS bảo đảm GSI mới ngay |
-| Nhiều document phải cùng commit | Couchbase Transactions | Tự bao gồm dịch vụ thanh toán ngoài |
-| SQL++ thấy ghi vừa hoàn thành | `request_plus` hoặc `consistentWith(MutationState)` | Query trở thành transaction đa document |
-| Đọc đúng document vừa ghi khi có ID | KV `get(id)` | Query theo field không còn cần index |
-| Chịu được mất một Data node | Data replica và failover đúng điều kiện | Không cần backup hoặc durability |
-| Ghi phải được xác nhận bền theo mục tiêu RPO | Durability level phù hợp | Miễn nhiễm lỗi logic/xóa nhầm |
-| Retry POST tạo đơn không tạo trùng | ID/idempotency key, `insert` và kiểm tra trạng thái | Timeout luôn đồng nghĩa chưa ghi |
-| Phục hồi sau xóa nhầm | Backup/restore, quyền và runbook | Replica tự trở về phiên bản cũ |
-| Tăng throughput I/O | Reactive, connection pooling, tối ưu query, đo tải | Reactive tự sửa race condition |
+| Update multiple fields in **one document** together | Single KV mutation or sub-document mutation | Modifying another document atomically |
+| Prevent overwriting a concurrently modified version | CAS / `@Version` | CAS making GSIs immediately fresh |
+| Commit multiple documents together | Couchbase Transactions | Wrapping external payment gateways automatically |
+| Ensure SQL++ sees a just-completed write | `request_plus` or `consistentWith(MutationState)` | Turning queries into multi-document transactions |
+| Read a just-written document when ID is known | KV `get(id)` | Eliminating indexes for field-based queries |
+| Survive losing a Data node | Data replicas and proper failover setup | Replacing backups or durability needs |
+| Acknowledge writes durably per RPO | Appropriate durability level | Immunity to logic bugs or accidental deletes |
+| Retry `POST` order creation without duplicates | Deterministic ID/idempotency key, `insert`, state verification | Assuming timeouts always mean write failed |
+| Recover from mass accidental deletion | Backup/restore, RBAC, and runbooks | Replicas automatically reverting to old versions |
+| Increase I/O throughput | Reactive APIs, connection pooling, query tuning, load testing | Reactive automatically fixing race conditions |
 
-## 17. Chẩn đoán các hiểu nhầm thường gặp
+## 17. Diagnosing Common Misconceptions
 
-### 17.1. “Mutation đã atomic, sao bị hai đơn trùng?”
+### 17.1. "Mutations are atomic, so why did we get duplicate orders?"
 
-Một mutation document nguyên tử nhưng hai request có thể tạo **hai document ID khác nhau**. Kiểm tra thiết kế idempotency trước khi quy lỗi atomicity.
+Each document mutation is atomic, yet two requests can generate **two distinct document IDs**. Inspect idempotency design before blaming atomicity.
 
-### 17.2. “Có CAS rồi sao màn hình danh sách chưa thấy đơn?”
+### 17.2. "We enabled CAS, so why doesn't the listing page show the order?"
 
-CAS chỉ kiểm tra phiên bản khi cập nhật một document. Màn hình danh sách có thể dùng SQL++/GSI chưa bắt kịp; kiểm tra scan consistency và index lag.
+CAS only checks document versions during updates. The listing page likely queries via SQL++/GSI that has not caught up yet; check scan consistency and index lag.
 
-### 17.3. “Có replica rồi sao mutation gần nhất biến mất sau node failure?”
+### 17.3. "We configured replicas, so why did the latest mutation vanish after a node crash?"
 
-Cần xác minh yêu cầu synchronous durability đã được đặt và thành công chưa, replica đủ điều kiện không, failover xảy ra thế nào và API có trả ambiguous outcome không. Data replica đơn thuần không chứng minh mọi ghi đã được xác nhận bền trước phản hồi.
+Verify whether synchronous durability was requested and succeeded, whether replicas were eligible, how failover proceeded, and whether the API returned an ambiguous outcome. Having data replicas alone does not prove every mutation was replicated durably before returning.
 
-### 17.4. “Đã bật request_plus, sao trạng thái kho vẫn sai?”
+### 17.4. "We turned on `request_plus`, so why is inventory still wrong?"
 
-`request_plus` giúp query đọc chỉ mục mới theo mốc yêu cầu; nó không sửa **business logic hoặc race condition** ở khâu cập nhật tồn kho. Xem lại invariant, CAS hoặc transaction.
+`request_plus` makes queries read indexes current as of request start; it does not fix **business logic or race conditions** when updating inventory. Review invariants, CAS, or transactions.
 
-### 17.5. “Có transaction mà gateway thanh toán vẫn bị gọi hai lần?”
+### 17.5. "We used a transaction, so why was the payment gateway called twice?"
 
-Transaction callback có thể retry; external side effect không thuộc transaction Couchbase. Cần idempotency ở gateway và workflow sau commit/outbox/saga.
+Transaction callbacks can retry; external side effects are outside Couchbase transactions. Enforce gateway idempotency and use post-commit workflows, outbox, or sagas.
 
-### 17.6. “Có backup, vậy có thể bỏ replica?”
+### 17.6. "We have backups, so can we drop replicas?"
 
-Backup/restore không thay thế khả năng phục vụ online khi Data node lỗi. Xác định RTO/RPO và availability trước khi thay đổi cấu hình replica.
+Backup/restore does not provide online high availability when a Data node crashes. Define RTO/RPO and availability requirements before changing replica settings.
 
-## 18. Kiểm thử đúng từng thuộc tính
+## 18. Testing Each Property Independently
 
-Nên có các thử nghiệm độc lập, thay vì chỉ một bài test end-to-end “save rồi find”.
+Build targeted tests instead of relying solely on a single "save then find" end-to-end test.
 
-| Tình huống test | Cách thực hiện | Kết quả cần xác minh |
+| Test Scenario | How to Execute | What to Verify |
 |---|---|---|
-| **Atomicity một document** | Mutation hai trường trong một thao tác, mô phỏng lỗi | Không xuất hiện trạng thái nửa thành công của mutation đơn |
-| **CAS conflict** | Hai request cùng đọc CAS rồi thay đổi trạng thái | Một lần cập nhật dựa trên CAS cũ bị từ chối |
-| **Multi-document transaction** | Thực hiện transaction có lỗi giữa chừng | Không xuất hiện commit một phần theo semantics transaction |
-| **Business invariant** | Hai request cùng mua sản phẩm tồn kho=1 | Không chấp nhận hai lần cấp hàng trái invariant |
-| **KV read-after-write** | Ghi rồi đọc đúng ID | Trạng thái phù hợp với write đã được xác nhận và không bị sửa khác |
-| **SQL++ freshness** | Ghi KV rồi query ở các scan consistency | Quan sát khác biệt, không dùng sleep cố định để giả định index đã xong |
-| **Data replica failure** | Diễn tập failover trong môi trường phù hợp | Đo availability, outcome, RTO/RPO |
-| **Durability** | Chọn durability và giả lập lỗi theo kế hoạch | Xác minh ack/error và trạng thái sau recovery |
-| **Ambiguous timeout** | Làm mất response sau mutation được server xử lý | Retry không tạo trùng nghiệp vụ |
-| **External side effect** | Retry transaction callback/payment operation | Không gọi double charge thiếu idempotency |
-| **Reactive resubscribe** | Tái subscribe pipeline mutation | Side effect được quản lý theo quy tắc |
-| **Backup restore** | Khôi phục dữ liệu trong môi trường tách biệt | Đúng dữ liệu/quyền/index, đo RTO |
+| **Single-document atomicity** | Mutate two fields in one operation, inject failure | No half-applied state from a single mutation |
+| **CAS conflict** | Two requests read the same CAS and attempt updates | Stale-CAS conditional write is rejected |
+| **Multi-document transaction** | Execute a transaction that fails partway | No partial commit per transaction semantics |
+| **Business invariant** | Two requests concurrently buy the last 1 unit in stock | System never accepts two orders violating the invariant |
+| **KV read-after-write** | Write then read the exact ID | State matches acknowledged write when no concurrent edits occur |
+| **SQL++ freshness** | KV write followed by queries across scan consistencies | Observe differences without fixed sleeps pretending indexing finished |
+| **Data replica failure** | Failover drill in an appropriate test environment | Measure availability, outcomes, and RTO/RPO |
+| **Durability** | Request durability and simulate planned fault | Verify ack/error and post-recovery state |
+| **Ambiguous timeout** | Drop response after server processes mutation | Retry creates no duplicate business records |
+| **External side effect** | Force transaction callback / payment retry | No double charge lacking idempotency |
+| **Reactive resubscribe** | Resubscribe a mutation pipeline | Side effects remain controlled per rules |
+| **Backup restore** | Restore dataset in an isolated environment | Accurate data, permissions, indexes; measure RTO |
 
-### 18.1. Metrics cần quan sát
+### 18.1. Metrics to Observe
 
-- Tỷ lệ CAS conflict, duplicate insert và optimistic locking exception.
-- KV mutation latency, timeout, ambiguous outcomes và durability failures.
-- Query p95/p99 latency, index lag và thời gian chờ `request_plus`.
-- Transaction commit/rollback/retry, thời gian transaction và conflict.
-- Data replica health, failover/rebalance events và sức chứa N-1.
-- Business metrics như đơn trùng, tồn kho âm, thanh toán lặp — kết quả cuối cùng quan trọng hơn một metric server riêng lẻ.
+- CAS conflict rate, duplicate `insert` errors, and optimistic locking exceptions.
+- KV mutation latency, timeouts, ambiguous outcomes, and durability failures.
+- Query p95/p99 latency, index lag, and `request_plus` wait times.
+- Transaction commits/rollbacks/retries, transaction duration, and conflicts.
+- Data replica health, failover/rebalance events, and N-1 capacity headroom.
+- Business metrics such as duplicate orders, negative stock, and double charges—end-state correctness matters more than any single server gauge.
 
-Tên metric/hành vi lỗi cụ thể có thể khác theo Couchbase Server, Capella, Java SDK và Spring Data version. Khi đo, phân biệt rõ **sự cố ở Data Service**, **SQL++/Index Service** và **logic nghiệp vụ**.
+Specific metric names and error behaviors vary by Couchbase Server, Capella, Java SDK, and Spring Data version. When analyzing metrics, clearly separate **Data Service issues**, **SQL++/Index Service issues**, and **business logic bugs**.
 
-## 19. Bài tập thực hành
+## 19. Practice Exercises
 
-### Bài tập A — gọi tên ba thuộc tính
+### Exercise A — Naming the Three Properties
 
-Một service cần:
+A service must:
 
-1. Sửa `status` và `total` trong một document.
-2. Khi Data node lỗi, giảm nguy cơ mất lần ghi đã xác nhận.
-3. Sau khi lưu đơn, trang SQL++ thấy ngay đơn mới.
+1. Update both `status` and `total` within one document.
+2. Minimize the risk of losing an acknowledged write if a Data node fails.
+3. Ensure a SQL++ page immediately sees a newly saved order.
 
-Hãy xác định lần lượt các yêu cầu về **atomicity**, **durability** và **query freshness**. Giải thích vì sao một tùy chọn CAS không giải quyết cả ba.
+Identify the respective **atomicity**, **durability**, and **query freshness** requirements. Explain why enabling CAS alone solves none of the three by itself.
 
-### Bài tập B — lost update không vi phạm atomicity đơn document
+### Exercise B — Lost Updates Without Breaking Single-Document Atomicity
 
-Hai request cùng đọc tồn kho=1, rồi cùng ghi 0 mà không dùng CAS. Hai mutation riêng đều nguyên tử, nhưng nghiệp vụ chấp nhận hai đơn. Vì sao? Hãy đề xuất CAS và quy tắc kiểm tra lại trạng thái.
+Two requests both read `stock=1` and both write `0` without CAS. Each individual mutation is atomic, yet the business accepts two orders. Why? Propose CAS plus a state re-validation rule.
 
-### Bài tập C — nhiều document
+### Exercise C — Multiple Documents
 
-Ứng dụng tạo đơn hàng, giảm tồn kho và ghi trạng thái thanh toán vào ba document Couchbase. Lệnh thứ ba lỗi sau khi hai lệnh đầu thành công. Đề xuất cách tổ chức transaction cho những mutation thuộc Couchbase, và nêu giới hạn khi cổng thanh toán nằm ngoài Couchbase.
+An app creates an order, decrements inventory, and records payment status across three Couchbase documents. The third step fails after the first two succeeded. Propose how to structure a transaction for the Couchbase mutations, and explain the boundary when the payment gateway lives outside Couchbase.
 
-### Bài tập D — durability level
+### Exercise D — Durability Levels
 
-So sánh `MAJORITY`, `MAJORITY_AND_PERSIST_TO_ACTIVE` và `PERSIST_TO_MAJORITY` theo yêu cầu replicate/persist, latency và failure scenario. Vì sao vẫn cần backup?
+Compare `MAJORITY`, `MAJORITY_AND_PERSIST_TO_ACTIVE`, and `PERSIST_TO_MAJORITY` by replication/persistence requirements, latency, and failure scenarios. Why are backups still required?
 
-### Bài tập E — KV vs SQL++
+### Exercise E — KV vs. SQL++
 
-Sau `save(order)`, `findById(id)` thấy document nhưng `findByTenantIdAndStatus` chưa thấy. Giải thích cơ chế, đề xuất `request_plus`/MutationState hoặc đọc KV theo ID. Tại sao `@Version` không tự sửa vấn đề?
+After `save(order)`, `findById(id)` finds the document, while `findByTenantIdAndStatus` misses it. Explain the mechanism, propose `request_plus`/`MutationState` or ID-based KV reads, and explain why `@Version` does not fix this automatically.
 
-### Bài tập F — timeout ambiguous
+### Exercise F — Ambiguous Timeouts
 
-Client gửi `insert(order::1001)`, nhận timeout, tạo ID `order::1002` rồi retry thành công. Phân tích rủi ro duplicate, thiết kế lại bằng idempotency key và cách xác minh trạng thái sau lỗi.
+A client sends `insert(order::1001)`, hits a timeout, generates `order::1002`, and retries successfully. Analyze the duplicate risk, then redesign using an idempotency key and post-error state verification.
 
-### Bài tập G — reactive callback
+### Exercise G — Reactive Callbacks
 
-Một pipeline dùng `retryWhen` cho toàn bộ thao tác tạo đơn và gọi HTTP gateway. Những side effect nào có thể chạy hai lần? Hãy thiết kế lại sao cho mutation Couchbase, external payment và event publishing có semantics retry rõ ràng.
+A pipeline wraps the entire order-creation and HTTP gateway call in `retryWhen`. Which side effects can execute twice? Redesign so Couchbase mutations, external payments, and event publishing have clear retry semantics.
 
-## 20. Checklist áp dụng vào dự án
+## 20. Project Application Checklist
 
-- [ ] Định nghĩa **invariant nghiệp vụ** trước khi chọn CAS hay transaction.
-- [ ] Phân biệt atomicity một document và nhiều document.
-- [ ] Dùng `insert`/ID ổn định khi thao tác tạo mới phải idempotent.
-- [ ] Dùng CAS/`@Version` cho read-modify-write có tranh chấp.
-- [ ] Chỉ dùng transaction nhiều document khi thật sự cần; tránh side effect ngoài trong callback.
-- [ ] Không giả định Spring `@Transactional` tự bao trùm Couchbase nếu chưa kiểm chứng transaction integration.
-- [ ] Phân biệt KV theo ID với SQL++/GSI theo thuộc tính.
-- [ ] Chọn scan consistency theo SLA độ mới: `not_bounded`, `request_plus` hoặc `consistentWith`.
-- [ ] Xác định durability theo mục tiêu RPO, replica và loại bucket hỗ trợ.
-- [ ] Có kế hoạch failover, N-1 capacity và backup/restore độc lập.
-- [ ] Xử lý timeout ambiguous bằng kiểm tra trạng thái và idempotency.
-- [ ] Với reactive, phân loại lỗi, giới hạn retry và tránh resubscribe side effect ngoài ý muốn.
-- [ ] Đo CAS conflicts, transaction retries, query lag, durability failures và business duplicate.
-- [ ] Đối chiếu hành vi Spring Data/Couchbase SDK/Couchbase Server theo phiên bản thực tế.
+- [ ] Define **business invariants** before choosing CAS or transactions.
+- [ ] Distinguish single-document atomicity from multi-document atomicity.
+- [ ] Use `insert`/deterministic IDs whenever creation must be idempotent.
+- [ ] Use CAS/`@Version` for contended read-modify-write flows.
+- [ ] Use multi-document transactions only when truly needed; avoid external side effects inside callbacks.
+- [ ] Never assume Spring `@Transactional` covers Couchbase without verifying transaction integration.
+- [ ] Distinguish ID-based KV operations from attribute-based SQL++/GSIs.
+- [ ] Choose scan consistency per freshness SLA: `not_bounded`, `request_plus`, or `consistentWith`.
+- [ ] Configure durability per RPO goals, replica count, and supported bucket types.
+- [ ] Maintain failover plans, N-1 capacity, and independent backup/restore procedures.
+- [ ] Handle ambiguous timeouts with state verification and idempotency.
+- [ ] For reactive flows, classify errors, bound retries, and prevent accidental resubscription of side effects.
+- [ ] Monitor CAS conflicts, transaction retries, query lag, durability failures, and business duplicates.
+- [ ] Verify Spring Data/Couchbase SDK/Couchbase Server behavior against your exact versions.
 
-## 21. Tổng kết
+## 21. Conclusion
 
-**Atomicity** trả lời nhóm thay đổi nào phải cùng commit hoặc không commit; **consistency** trả lời dữ liệu đọc/ghi có thỏa invariant và độ mới yêu cầu không; **durability** trả lời một mutation đã được xác nhận phải tồn tại qua những loại lỗi nào. Trong Couchbase, một mutation trên **một document** có ranh giới nguyên tử riêng, CAS xử lý cập nhật cạnh tranh, còn **Couchbase Transactions** phục vụ yêu cầu nhiều document cùng một đơn vị giao dịch.
+**Atomicity** defines which changes must commit together or not at all; **consistency** defines whether reads and writes satisfy required invariants and freshness; **durability** defines which failures an acknowledged mutation must survive. In Couchbase, a **single-document** mutation has its own atomic boundary, CAS handles concurrent updates, and **Couchbase Transactions** serve multi-document atomic units of work.
 
-Đối với truy vấn, đọc KV theo ID và SQL++ qua GSI có đặc tính độ mới khác nhau: `not_bounded`, `request_plus` và `consistentWith(MutationState)` giải quyết yêu cầu chờ chỉ mục, **không** thay thế transaction hay durability. Replica và synchronous durability giúp xử lý các tình huống node lỗi, trong khi **idempotency** xử lý kết quả ghi không chắc chắn và **backup** phục vụ khôi phục ngoài phạm vi HA.
+For queries, ID-based KV reads and GSI-backed SQL++ queries exhibit distinct freshness characteristics: `not_bounded`, `request_plus`, and `consistentWith(MutationState)` control index catch-up and **never** replace transactions or durability. Replicas and synchronous durability mitigate node failures, **idempotency** resolves ambiguous write outcomes, and **backups** provide recovery beyond intra-cluster HA.
 
-Khi lập trình **Spring Data Couchbase**, hãy xác định rõ boundary của từng repository/template operation, dùng `@Version` đúng mục đích, không suy diễn `@Transactional`/reactive thành bảo đảm mới nếu chưa cấu hình, và kiểm thử riêng atomicity, query consistency, durability lẫn retry. Một thiết kế đúng là thiết kế nói rõ **mất điều gì, chờ điều gì và khôi phục bằng cơ chế nào** trước khi hứa hẹn “ghi an toàn” với người dùng.
+When coding with **Spring Data Couchbase**, define the exact boundary of each repository/template call, use `@Version` for its intended role, avoid assuming `@Transactional` or reactive APIs grant new guarantees without explicit configuration, and test atomicity, query consistency, durability, and retries separately. Sound design clearly states **what can be lost, what is waited for, and which mechanism recovers it** before promising "safe writes" to users.

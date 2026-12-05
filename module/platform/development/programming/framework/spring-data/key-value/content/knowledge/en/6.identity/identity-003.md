@@ -1,12 +1,12 @@
-# Gán ID trước khi lưu và quy tắc nhận diện đối tượng mới
+# Assigning IDs Before Saving and New-Entity Detection Rules
 
-Trong module `SPRING_DATA_KEY_VALUE`, ta thực hành với entity, keyspace, `KeyValueTemplate` và repository cho dữ liệu dạng khóa–giá trị. Mỗi entity được đặt trong một keyspace và được truy cập thông qua một khóa định danh. Ứng dụng cần tạo hoặc nhận ID trước khi lưu, sau đó giữ ID ổn định trong suốt vòng đời của entity. ID trả lời câu hỏi **đối tượng nào** đang được thao tác; trạng thái mới hay đã tồn tại giúp Spring Data quyết định **nên lưu entity theo nhánh nào**. Hai khái niệm liên quan nhưng không đồng nhất.
+In the `SPRING_DATA_KEY_VALUE` module, we work with entities, keyspaces, `KeyValueTemplate`, and repositories for key-value data. Each entity is placed in a keyspace and accessed through an identifier key. The application needs to generate or receive an ID before saving, then keep that ID stable throughout the entity's lifecycle. The ID answers **which object** is being operated on; the new vs. existing state helps Spring Data decide **which branch to use when saving the entity**. The two concepts are related, though not identical.
 
-Điểm dễ nhầm xuất hiện khi ứng dụng tự gán ID, chẳng hạn dùng UUID hoặc mã nghiệp vụ. Một entity mới có thể đã mang ID khác `null`, trong khi quy tắc mặc định của Spring Data có thể xem nó là entity đã tồn tại. Bài học này giải thích cách gán ID trước khi lưu, cách Spring Data nhận diện entity mới và cách biểu đạt trạng thái đó khi ứng dụng tự quản lý ID.
+Confusion often arises when the application assigns IDs manually, such as using UUIDs or business codes. A new entity may already carry a non-`null` ID, whereas Spring Data's default rule may treat it as an existing entity. This lesson explains how to assign IDs before saving, how Spring Data detects new entities, and how to express that state when the application manages IDs itself.
 
-## 1. ID xác định entity trong keyspace
+## 1. IDs Identify Entities Within a Keyspace
 
-Một entity cần có property được đánh dấu bằng `@Id` để Spring Data nhận diện khóa:
+An entity needs a property marked with `@Id` so Spring Data recognizes the key:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -21,23 +21,23 @@ public class Product {
 }
 ```
 
-`id` là định danh được dùng để lưu và tìm entity trong keyspace của `Product`. `name` và `price` là thuộc tính mô tả; thay đổi chúng không làm thay đổi danh tính của sản phẩm. Với cùng một keyspace, hai entity khác nhau không nên dùng cùng một ID.
+`id` is the identifier used to store and look up the entity in `Product`'s keyspace. `name` and `price` are descriptive properties; changing them does not change the product's identity. Within the same keyspace, two different entities should not share the same ID.
 
-Keyspace tạo phạm vi cho khóa. Ví dụ, ID `42` trong keyspace sản phẩm và ID `42` trong keyspace khách hàng có thể chỉ hai entity khác nhau. Vì vậy, ID cần duy nhất trong phạm vi keyspace tương ứng; không nhất thiết mọi loại entity trong toàn ứng dụng phải dùng chung một dải số.
+A keyspace defines the scope for keys. For example, ID `42` in the products keyspace and ID `42` in the customers keyspace can refer to two different entities. Therefore, an ID needs to be unique within its corresponding keyspace; not all entity types across the entire application have to share a single number range.
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 |---|---|---|
-| Entity | Đối tượng được ánh xạ và lưu trữ | `Product` |
-| Keyspace | Phạm vi chứa entity cùng loại | `products` |
-| ID | Định danh entity trong keyspace | `prd-8f3a...` |
-| Property | Dữ liệu mô tả entity | `name`, `price` |
-| Trạng thái mới/cũ | Giúp repository chọn cách lưu | `isNew()` |
+| Entity | Object that is mapped and stored | `Product` |
+| Keyspace | Scope holding entities of the same type | `products` |
+| ID | Entity identifier within the keyspace | `prd-8f3a...` |
+| Property | Data describing the entity | `name`, `price` |
+| New/existing state | Helps the repository choose how to save | `isNew()` |
 
-Không dùng thuộc tính có thể thay đổi như tên sản phẩm làm ID nếu tên đó không được bảo đảm duy nhất và bất biến. Khi ID thay đổi, ứng dụng có thể tạo một mục lưu trữ dưới khóa mới thay vì cập nhật mục cũ; dữ liệu dưới khóa trước đó có thể vẫn còn tùy cách adapter thực thi.
+Do not use mutable properties such as product names as IDs if those names are not guaranteed to be unique and immutable. When an ID changes, the application may create a storage entry under the new key instead of updating the old entry; the data under the previous key may remain depending on how the adapter is implemented.
 
-## 2. Gán ID trước khi lưu
+## 2. Assigning IDs Before Saving
 
-Với ID do ứng dụng quản lý, hãy tạo ID trước khi gọi repository. UUID là lựa chọn phổ biến khi cần tạo định danh ở nhiều instance mà không cần hỏi một bộ đếm tập trung:
+For application-managed IDs, generate the ID before calling the repository. UUID is a common choice when you need to generate identifiers across multiple instances without consulting a centralized counter:
 
 ```java
 import java.util.UUID;
@@ -47,9 +47,9 @@ Product product = new Product(id, "Keyboard", 890000);
 Product saved = productRepository.save(product);
 ```
 
-Một cách khác là dùng mã nghiệp vụ, ví dụ `ORDER-2026-00042`, nếu hệ thống có quy tắc cấp mã bảo đảm không trùng. Dù dùng UUID hay mã nghiệp vụ, ID nên được tạo một lần và giữ nguyên khi cập nhật entity.
+Another approach is using a business code, such as `ORDER-2026-00042`, if the system has an allocation rule that prevents duplicates. Whether using a UUID or a business code, the ID should be generated once and kept unchanged when updating the entity.
 
-Ví dụ entity có constructor nhận ID:
+Example of an entity with a constructor accepting the ID:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -89,7 +89,7 @@ public class Product {
 }
 ```
 
-Việc truyền ID qua constructor làm rõ rằng entity được tạo để lưu đã có định danh. Có thể đóng gói việc sinh ID trong factory method để các nơi tạo entity không quên bước cấp ID:
+Passing the ID via the constructor makes it clear that an entity created for saving already has an identifier. You can encapsulate ID generation in a factory method so callers creating entities do not forget the ID assignment step:
 
 ```java
 import java.util.UUID;
@@ -100,29 +100,29 @@ public static Product create(String name, long price) {
 }
 ```
 
-Không tạo UUID mới mỗi lần cập nhật. Nếu ID thay đổi ở mỗi lần gọi `save`, ứng dụng đang yêu cầu lưu một định danh khác và có thể để lại entity cũ dưới khóa trước đó. Hãy giữ ID được cấp ở lần tạo đầu tiên.
+Do not generate a new UUID on every update. If the ID changes on each `save` call, the application is asking to save a different identifier and may leave the old entity behind under the previous key. Keep the ID assigned at initial creation.
 
-## 3. Spring Data nhận diện entity mới như thế nào?
+## 3. How Does Spring Data Detect a New Entity?
 
-Khi gọi `CrudRepository.save(entity)`, Spring Data cần biết entity là mới hay đã tồn tại để chọn thao tác lưu phù hợp. Quy tắc phát hiện trạng thái của Spring Data Commons được áp dụng theo thứ tự sau:
+When calling `CrudRepository.save(entity)`, Spring Data needs to know whether the entity is new or already exists in order to choose the appropriate save operation. Spring Data Commons' state detection rules apply in the following order:
 
-1. Nếu entity triển khai `Persistable`, Spring Data dùng kết quả từ `isNew()`.
-2. Nếu không triển khai `Persistable` và có property được đánh dấu `@Version`, giá trị version được dùng để xác định trạng thái mới. Với kiểu tham chiếu như `Long`, `null` biểu thị entity mới; với kiểu số nguyên thủy, giá trị `0` được xem là mới.
-3. Nếu không có `Persistable` hoặc property version, Spring Data kiểm tra ID. ID `null` biểu thị entity mới; ID khác `null` thường được xem là entity đã tồn tại.
+1. If the entity implements `Persistable`, Spring Data uses the result of `isNew()`.
+2. If it does not implement `Persistable` and has a property annotated with `@Version`, the version value is used to determine newness. For reference types like `Long`, `null` denotes a new entity; for primitive numeric types, `0` is treated as new.
+3. If there is neither `Persistable` nor a version property, Spring Data inspects the ID. A `null` ID denotes a new entity; a non-`null` ID is typically treated as an existing entity.
 
-Điều này tạo ra khác biệt quan trọng:
+This creates an important distinction:
 
-| Tình huống | ID | Trạng thái khi không có `Persistable` hoặc `@Version` |
+| Scenario | ID | State without `Persistable` or `@Version` |
 |---|---|---|
-| Entity chưa được gán ID | `null` | Mới |
-| Entity đã được lưu và đọc lại | Có giá trị | Đã tồn tại |
-| Entity mới do ứng dụng tự gán UUID | Có giá trị | Được xem là đã tồn tại |
+| Entity without an assigned ID | `null` | New |
+| Entity saved and read back | Has a value | Existing |
+| New entity with an application-assigned UUID | Has a value | Treated as existing |
 
-Vì vậy, nếu ứng dụng tạo entity mới với ID có sẵn rồi gọi `save`, chiến lược mặc định dựa trên ID có thể phân loại entity đó là cũ. `save` sẽ đi theo nhánh update theo thông tin trạng thái mà repository nhận được. Hành vi cụ thể khi khóa chưa tồn tại phụ thuộc vào adapter; không nên mặc định mọi adapter đều báo lỗi hoặc đều xử lý giống nhau. Điều cần kiểm soát là trạng thái entity phải phản ánh đúng vòng đời mà ứng dụng mong muốn.
+Therefore, if the application creates a new entity with a pre-assigned ID and calls `save`, the default ID-based strategy may classify that entity as existing. `save` will follow the update branch according to the state information the repository receives. Exact behavior when the key does not yet exist depends on the adapter; do not assume every adapter raises an error or handles it identically. What you must control is ensuring the entity state reflects the lifecycle the application expects.
 
-## 4. Dùng Persistable khi ID được gán thủ công
+## 4. Using Persistable When IDs Are Assigned Manually
 
-Spring Data cung cấp `Persistable<ID>` để entity tự khai báo trạng thái mới thông qua `isNew()`. Cách này hữu ích khi ID được gán trước khi lưu nhưng entity vẫn là đối tượng mới.
+Spring Data provides `Persistable<ID>` so an entity can declare its own new state via `isNew()`. This is useful when the ID is assigned before saving yet the entity is still a new object.
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -141,7 +141,7 @@ public class Product implements Persistable<String> {
     private boolean newEntity;
 
     protected Product() {
-        // Entity được ánh xạ từ store là entity đã tồn tại.
+        // An entity mapped from the store is an existing entity.
         this.newEntity = false;
     }
 
@@ -176,15 +176,15 @@ public class Product implements Persistable<String> {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `Persistable<String>` cho Spring Data biết entity tự quản lý trạng thái mới.
-- `getId()` trả về giá trị được đánh dấu bằng `@Id`.
-- `isNew()` trả về `true` cho đối tượng vừa được tạo qua factory.
-- `@Transient` của Spring Data đánh dấu `newEntity` là cờ trạng thái tạm, không phải property nghiệp vụ cần ánh xạ.
-- Constructor không tham số khởi tạo cờ thành `false`, phù hợp với entity được đọc từ store.
+- `Persistable<String>` tells Spring Data that the entity manages its own new state.
+- `getId()` returns the value marked with `@Id`.
+- `isNew()` returns `true` for objects newly created via the factory.
+- Spring Data's `@Transient` marks `newEntity` as a temporary state flag, not a business property to be mapped.
+- The no-arg constructor initializes the flag to `false`, fitting entities read back from the store.
 
-Sau khi lưu thành công, ứng dụng chuyển cờ sang trạng thái đã tồn tại:
+After saving succeeds, the application switches the flag to the existing state:
 
 ```java
 import java.util.UUID;
@@ -211,7 +211,7 @@ public class ProductService {
     public Product updatePrice(String id, long price) {
         Product product = repository.findById(id)
                 .orElseThrow(() -> new IllegalArgumentException(
-                        "Không tìm thấy sản phẩm: " + id
+                        "Product not found: " + id
                 ));
 
         product.setPrice(price);
@@ -220,13 +220,13 @@ public class ProductService {
 }
 ```
 
-Service chỉ gọi `markPersisted()` sau khi `save` trả về thành công. Nếu thao tác lưu thất bại, entity vẫn giữ trạng thái mới để tầng gọi xử lý lỗi. Khi đọc entity từ một store ánh xạ lại đối tượng, cờ transient không được xem là dữ liệu lưu trữ; constructor hoặc cơ chế khởi tạo entity cần đặt trạng thái mặc định thành đã tồn tại. Với Map adapter lưu object trực tiếp trong bộ nhớ, cờ là trạng thái của object đang nằm trong Map, vì vậy cần chuyển cờ sang `false` sau khi lưu thành công như ví dụ trên.
+The service calls `markPersisted()` only after `save` returns successfully. If the save operation fails, the entity keeps its new state so the caller can handle the error. When reading an entity back from a store that reconstructs objects, the transient flag is not treated as persisted data; the constructor or entity instantiation mechanism must default the state to existing. With the Map adapter storing objects directly in memory, the flag belongs to the object instance sitting in the Map, so it must be switched to `false` after a successful save as shown above.
 
-`Persistable` yêu cầu ứng dụng quản lý đúng vòng đời của cờ `isNew`. Nếu cờ luôn là `true`, repository sẽ tiếp tục xem entity là mới. Hãy giữ việc tạo entity mới qua factory, chỉ đánh dấu đã lưu sau khi thao tác thành công và bảo đảm entity đọc lại bắt đầu ở trạng thái đã tồn tại.
+`Persistable` requires the application to manage the `isNew` flag's lifecycle properly. If the flag always stays `true`, the repository will continue treating the entity as new. Keep new entity creation behind a factory, mark it as persisted only after the operation succeeds, and ensure retrieved entities start in the existing state.
 
-## 5. Dùng @Version khi mô hình có version
+## 5. Using @Version When the Model Has Versioning
 
-Nếu entity đã có thuộc tính version phù hợp với adapter, Spring Data có thể dùng version để nhận diện entity mới. Ví dụ:
+If the entity already has a version property compatible with the adapter, Spring Data can use the version to detect new entities. Example:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -244,13 +244,13 @@ public class Product {
 }
 ```
 
-Với kiểu `Long`, version ban đầu `null` cho biết entity mới theo quy tắc phát hiện trạng thái của Spring Data. Với kiểu số nguyên thủy, giá trị ban đầu `0` được xem là mới. Khi lưu thành công, store hỗ trợ version có thể cập nhật giá trị này. `@Version` cũng thường được dùng cho optimistic locking, nhưng khả năng kiểm soát đồng thời phụ thuộc adapter. Không thêm trường version chỉ để giải quyết ID tự gán nếu adapter đang dùng không hỗ trợ hành vi version như ứng dụng kỳ vọng.
+With type `Long`, an initial version of `null` indicates a new entity under Spring Data's state-detection rules. With primitive numeric types, an initial value of `0` is treated as new. Upon a successful save, a store that supports versioning can update this value. `@Version` is also commonly used for optimistic locking, though concurrency control depends on the adapter. Do not add a version field solely to work around manually assigned IDs if the adapter in use does not support the version behavior the application expects.
 
-Nếu không cần versioning hoặc adapter không hỗ trợ version, `Persistable` là cách tường minh để entity tự khai báo trạng thái mới. Nếu ID có thể để trống cho đến khi lưu và cơ chế sinh ID của ứng dụng phù hợp, quy tắc mặc định dựa trên ID có thể đủ dùng.
+If you do not need versioning or the adapter does not support it, `Persistable` is the explicit way for an entity to declare its new state. If the ID can remain empty until save and the application's ID generation mechanism fits, the default ID-based rule may suffice.
 
-## 6. Gán ID khi dùng KeyValueTemplate
+## 6. Assigning IDs When Using KeyValueTemplate
 
-`KeyValueTemplate` cung cấp các thao tác trực tiếp trên entity. Khi dùng template, code có thể thể hiện rõ ý định bằng thao tác insert hoặc update:
+`KeyValueTemplate` provides direct operations on entities. When using the template, code can express intent explicitly via insert or update operations:
 
 ```java
 import org.springframework.data.keyvalue.core.KeyValueTemplate;
@@ -273,50 +273,50 @@ public class ProductWriter {
 }
 ```
 
-Entity cần có ID hợp lệ trước khi thao tác để adapter đặt giá trị vào đúng key trong keyspace. Khác với `repository.save`, khi gọi trực tiếp `insert` hoặc `update`, code ứng dụng đã chọn thao tác cần thực hiện. Hành vi khi khóa đã tồn tại hoặc chưa tồn tại phụ thuộc hợp đồng của `KeyValueAdapter` cụ thể; hãy xác minh với adapter đang cấu hình.
+The entity needs a valid ID before the operation so the adapter places the value under the right key in the keyspace. Unlike `repository.save`, when calling `insert` or `update` directly, application code has already chosen which operation to execute. Behavior when a key already exists or does not yet exist depends on the contract of the specific `KeyValueAdapter`; verify against the configured adapter.
 
-Với repository, `save` kết hợp cơ chế phát hiện entity mới với thao tác lưu của adapter. Với template, người viết code chịu trách nhiệm chọn `insert` hay `update` dựa trên trạng thái dữ liệu và yêu cầu nghiệp vụ. Dù dùng API nào, ID vẫn phải ổn định và gắn với đúng entity.
+With a repository, `save` combines new-entity detection with the adapter's save operation. With the template, the developer is responsible for choosing `insert` or `update` based on data state and business requirements. Regardless of which API is used, the ID must remain stable and bound to the right entity.
 
-## 7. Quy tắc thiết kế ID
+## 7. ID Design Rules
 
-Một ID tốt giúp dữ liệu được truy cập ổn định và giảm nguy cơ ghi đè nhầm:
+A good ID keeps data accessible reliably and reduces the risk of accidental overwrites:
 
-1. **Duy nhất trong keyspace:** không cấp cùng một ID cho hai entity khác nhau trong cùng keyspace.
-2. **Ổn định:** không đổi ID trong các lần cập nhật thông thường.
-3. **Có giá trị trước khi lưu:** nếu ứng dụng tự cấp ID, tạo ID trước khi gọi `save` hoặc `insert`.
-4. **Không phụ thuộc dữ liệu có thể đổi:** tránh dùng tên hiển thị, trạng thái hoặc thuộc tính thường xuyên chỉnh sửa làm ID.
-5. **Có chiến lược khi trùng:** xác định cách xử lý xung đột ID, retry và tính idempotent của yêu cầu tạo mới.
-6. **Phù hợp với môi trường nhiều instance:** cách cấp ID cần giảm xác suất trùng khi nhiều tiến trình cùng tạo dữ liệu.
+1. **Unique within the keyspace:** do not assign the same ID to two different entities in the same keyspace.
+2. **Stable:** do not change the ID during normal updates.
+3. **Populated before saving:** if the application assigns IDs itself, generate the ID before calling `save` or `insert`.
+4. **Independent of mutable data:** avoid using display names, statuses, or frequently edited properties as IDs.
+5. **Has a collision strategy:** define how ID conflicts, retries, and idempotency of creation requests are handled.
+6. **Suitable for multi-instance environments:** the allocation approach must minimize collision probability when multiple processes create data concurrently.
 
-UUID thuận tiện khi cần tạo ID ở nhiều instance. Mã nghiệp vụ có thể dễ đọc hơn nhưng cần cơ chế cấp mã an toàn khi có nhiều yêu cầu đồng thời. ID tuần tự đơn giản nhưng thường đòi hỏi bộ cấp phát tập trung hoặc cơ chế đồng bộ nếu nhiều instance cùng ghi.
+UUIDs are convenient when generating IDs across multiple instances. Business codes may be more readable, but require a safe allocation mechanism under concurrent requests. Sequential IDs are simple, yet typically require a centralized allocator or synchronization mechanism if multiple instances write concurrently.
 
-Không nên dùng ID ngẫu nhiên mới khi retry một yêu cầu tạo đã thất bại ở phía client nhưng có thể đã được server xử lý thành công. Nếu mỗi lần retry tạo ID mới, cùng một yêu cầu có thể tạo ra nhiều entity. Với nghiệp vụ cần idempotency, hãy giữ một request key ổn định và ánh xạ nó tới cùng kết quả tạo entity.
+Do not generate a fresh random ID when retrying a creation request that failed on the client side yet may have succeeded on the server. If each retry creates a new ID, the same request can create multiple entities. For workflows requiring idempotency, keep a stable request key and map it to the same entity creation result.
 
-## 8. Các lỗi thường gặp
+## 8. Common Mistakes
 
-**Gán ID rồi cho rằng entity chắc chắn là mới.** Theo cơ chế mặc định dựa trên ID, ID khác `null` thường khiến entity được xem là đã tồn tại. Dùng `Persistable` hoặc chiến lược version phù hợp khi cần biểu đạt trạng thái mới rõ ràng.
+**Assigning an ID and assuming the entity is definitely new.** Under the default ID-based mechanism, a non-`null` ID usually causes the entity to be treated as existing. Use `Persistable` or an appropriate version strategy when you need to express the new state explicitly.
 
-**Sinh ID lại khi cập nhật.** ID mới khiến đối tượng được nhận diện bằng khóa khác. Hãy đọc entity theo ID cũ, thay đổi thuộc tính và giữ nguyên ID khi lưu.
+**Regenerating the ID on update.** A new ID causes the object to be identified under a different key. Load the entity by its old ID, modify properties, and keep the ID unchanged when saving.
 
-**Để cờ `isNew` luôn là `true`.** Entity đọc từ store cũng có thể bị phân loại là mới nếu cờ không được khởi tạo đúng. Dùng `@Transient`, khởi tạo trạng thái đã tồn tại cho entity được ánh xạ và chuyển cờ sau khi lưu thành công.
+**Leaving the `isNew` flag permanently `true`.** Even entities read from the store can be misclassified as new if the flag is not initialized properly. Use `@Transient`, initialize mapped entities as existing, and flip the flag after a successful save.
 
-**Coi cờ trạng thái là dữ liệu nghiệp vụ.** Cờ `isNew` chỉ phục vụ cơ chế nhận diện entity của repository. Với Map adapter lưu trực tiếp object trong bộ nhớ, cờ vẫn thuộc instance đang chạy và cần được chuyển sang `false` sau khi lưu thành công.
+**Treating the state flag as business data.** The `isNew` flag only serves the repository's entity-detection mechanism. With the Map adapter storing objects directly in memory, the flag stays on the live instance and must be switched to `false` after a successful save.
 
-**Dùng `@Version` mà không kiểm tra adapter.** Phát hiện trạng thái và optimistic locking có liên quan nhưng không đồng nghĩa mọi adapter đều hỗ trợ cùng hành vi version. Kiểm tra khả năng của adapter trước khi dựa vào version cho tính đúng đắn.
+**Using `@Version` without checking the adapter.** State detection and optimistic locking are related, but not every adapter supports the same version semantics. Verify the adapter's capabilities before relying on version for correctness.
 
-**Cho rằng ID duy nhất toàn hệ thống khi chỉ duy nhất trong một keyspace.** Khi nhiều loại entity có thể dùng chung keyspace hoặc một adapter có cách phân vùng riêng, cần xem lại phạm vi duy nhất theo cấu hình thực tế.
+**Assuming an ID is globally unique when it is only unique within a keyspace.** When multiple entity types can share a keyspace or an adapter uses custom partitioning, re-check the uniqueness scope against the actual configuration.
 
-## 9. Quy trình trước khi gọi save
+## 9. Pre-Save Checklist
 
-Khi tạo một entity mới, có thể kiểm tra theo trình tự sau:
+When creating a new entity, check in this order:
 
-1. Xác định keyspace mà entity sẽ được lưu.
-2. Chọn chiến lược cấp ID: UUID, mã nghiệp vụ hoặc cơ chế ID khác.
-3. Gán ID ổn định vào property có `@Id`.
-4. Xác định Spring Data sẽ nhận diện trạng thái mới bằng `Persistable.isNew()`, `@Version` hay ID.
-5. Nếu ID được gán thủ công và entity vẫn là mới, triển khai trạng thái `Persistable` hoặc chiến lược version được adapter hỗ trợ.
-6. Gọi `repository.save()` hoặc thao tác `KeyValueTemplate` phù hợp.
-7. Sau khi lưu thành công, cập nhật trạng thái mới/cũ nếu entity tự quản lý `isNew`.
-8. Kiểm tra đọc lại bằng đúng ID và xác minh cập nhật không tạo khóa mới ngoài ý muốn.
+1. Identify the keyspace where the entity will be stored.
+2. Choose the ID allocation strategy: UUID, business code, or another ID mechanism.
+3. Assign a stable ID to the `@Id`-annotated property.
+4. Determine whether Spring Data will detect newness via `Persistable.isNew()`, `@Version`, or the ID.
+5. If the ID is assigned manually and the entity is still new, implement `Persistable` state or an adapter-supported version strategy.
+6. Call `repository.save()` or the appropriate `KeyValueTemplate` operation.
+7. After saving succeeds, update the new/existing state if the entity manages `isNew` itself.
+8. Verify reading back by the exact ID and confirm updates do not unexpectedly create new keys.
 
-Gán ID trước khi lưu giúp entity có định danh rõ ràng trong keyspace. Quản lý trạng thái mới/cũ đúng cách giúp repository chọn thao tác lưu phù hợp. Khi thiết kế cả hai phần cùng nhau, ứng dụng có thể dùng ID tự cấp mà vẫn giữ vòng đời entity nhất quán với Spring Data KeyValue.
+Assigning IDs before saving gives entities a clear identifier within the keyspace. Managing the new/existing state properly helps the repository pick the right save operation. Designing both parts together lets your application use self-assigned IDs while keeping the entity lifecycle consistent with Spring Data KeyValue.

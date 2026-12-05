@@ -1,29 +1,29 @@
-# Chi phí export metrics và traces
+# Metrics and Traces Export Overhead
 
-Trong ứng dụng Spring Boot dùng Spring Modulith, metrics và traces giúp quan sát ranh giới application module, thời gian xử lý, event publication và lỗi giữa các thành phần. Tuy nhiên, mỗi tín hiệu được tạo ra đều tiêu thụ tài nguyên: CPU để đo và serialize, bộ nhớ để giữ meter/span và hàng đợi, băng thông để gửi dữ liệu, dung lượng lưu trữ ở backend và chi phí truy vấn.
+In a Spring Boot application using Spring Modulith, metrics and traces help observe application module boundaries, processing durations, event publications, and errors across components. However, every generated signal consumes resources: CPU to measure and serialize, memory to retain meters/spans and queues, bandwidth to transmit data, storage capacity on the backend, and query cost.
 
-Chi phí có thể tăng nhanh khi thêm module instrumentation, histogram buckets, tag có nhiều giá trị, span attributes lớn hoặc sampling quá cao. Một dashboard đơn giản vẫn có thể tạo hàng triệu time series; một request qua nhiều module có thể tạo nhiều span records hơn dự kiến.
+Costs can escalate quickly when adding module instrumentation, histogram buckets, tags with many distinct values, large span attributes, or overly high sampling. A simple dashboard can still create millions of time series; a single request crossing many modules can generate more span records than expected.
 
-Bài học thuộc chương **Hiệu năng** của module **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**. Nội dung tập trung vào cách ước lượng, đo và tối ưu chi phí export metrics/traces trong Spring Boot, Micrometer, Spring Modulith và OpenTelemetry mà vẫn giữ tín hiệu cần thiết cho vận hành.
+This lesson belongs to the **Performance** chapter of the **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY** module. Its content focuses on how to estimate, measure, and optimize metrics/traces export overhead in Spring Boot, Micrometer, Spring Modulith, and OpenTelemetry while retaining the signals needed for operations.
 
-> **Nguyên tắc:** đo workload thực tế trước khi thay đổi sampling, scrape interval, histogram hoặc batch size. Các công thức dưới đây là mô hình ước lượng; payload, compression, backend pricing và overhead thay đổi theo exporter, protocol, instrumentation và môi trường.
+> **Principle:** measure a realistic workload before changing sampling, scrape interval, histograms, or batch size. The formulas below are estimation models; payload size, compression, backend pricing, and overhead vary by exporter, protocol, instrumentation, and environment.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt chi phí tạo telemetry, export, truyền tải, ingest, lưu trữ và truy vấn.
-2. Ước lượng metric samples/day từ active series và scrape interval.
-3. Ước lượng spans/day từ request rate, spans/request và sampling ratio.
-4. Giải thích vì sao cardinality, histogram buckets và span payload size ảnh hưởng chi phí.
-5. Phân biệt Prometheus pull metrics với OTLP push metrics.
-6. Hiểu batch, queue, timeout, retry và data loss ở SDK/Collector.
-7. Cấu hình export phù hợp với Spring Boot/Micrometer/OpenTelemetry.
-8. Dùng dashboard và benchmark để tìm điểm cân bằng giữa chi phí và khả năng điều tra.
+1. Distinguish the costs of telemetry creation, export, transport, ingestion, storage, and querying.
+2. Estimate metric samples/day from active series and scrape interval.
+3. Estimate spans/day from request rate, spans/request, and sampling ratio.
+4. Explain why cardinality, histogram buckets, and span payload size affect cost.
+5. Contrast Prometheus pull metrics with OTLP push metrics.
+6. Understand batching, queues, timeouts, retries, and data loss at the SDK/Collector.
+7. Configure export settings suited for Spring Boot/Micrometer/OpenTelemetry.
+8. Use dashboards and benchmarks to find the right balance between cost and diagnostic capability.
 
-## 2. Các lớp chi phí của telemetry
+## 2. Telemetry Cost Layers
 
-Một pipeline điển hình:
+A typical pipeline:
 
 ~~~mermaid
 flowchart LR
@@ -40,31 +40,31 @@ flowchart LR
     Traces --> Search["Trace search / investigations"]
 ~~~
 
-| Lớp | Tài nguyên tiêu thụ | Dấu hiệu cần đo |
+| Layer | Consumed Resources | Signals to Measure |
 | --- | --- | --- |
-| Instrumentation trong ứng dụng | CPU, allocation, lock contention, meter/span objects | CPU profile, allocation rate, request latency |
-| Registry và SDK | Bộ nhớ cho meters, active series, span buffers | Meter count, queue size, heap, GC |
-| Serialization và compression | CPU, temporary buffers | Export duration, CPU, payload bytes |
-| Network | Băng thông, connection, TLS handshake | Bytes/s, request count, retry |
-| Collector | CPU, memory, queue, disk nếu persistent queue | Queue utilization, refused data, exporter failures |
+| In-application instrumentation | CPU, allocation, lock contention, meter/span objects | CPU profile, allocation rate, request latency |
+| Registry and SDK | Memory for meters, active series, span buffers | Meter count, queue size, heap, GC |
+| Serialization and compression | CPU, temporary buffers | Export duration, CPU, payload bytes |
+| Network | Bandwidth, connections, TLS handshakes | Bytes/s, request count, retries |
+| Collector | CPU, memory, queues, disk if persistent queue | Queue utilization, refused data, exporter failures |
 | Backend ingest | Ingest quota, write throughput, index/compaction | Samples/s, spans/s, ingest bytes/s |
 | Storage | Retention, replication, indexes, object/block storage | GiB/day, retention days |
-| Query | CPU/RAM backend, query samples scanned | Query latency, dashboard load, query cost |
+| Query | Backend CPU/RAM, query samples scanned | Query latency, dashboard load, query cost |
 
-Không nên chỉ nhìn hóa đơn backend. Cardinality cao có thể làm heap của ứng dụng tăng trước khi backend nhận dữ liệu. Ngược lại, tăng batch size có thể giảm số request mạng nhưng tăng bộ nhớ và thời gian chờ export.
+Do not look only at the backend bill. High cardinality can inflate application heap before the backend even receives the data. Conversely, increasing batch size can reduce network request count while increasing memory usage and export wait time.
 
-### Metrics và traces tạo chi phí theo cách khác nhau
+### Metrics and Traces Incur Cost Differently
 
-- **Metrics:** chi phí thường bị chi phối bởi số active time series, tần suất thu thập/export, số histogram buckets, số target và retention.
-- **Traces:** chi phí thường bị chi phối bởi request rate, số spans trong mỗi trace, sampling ratio, kích thước span, event/link/attribute và thời gian giữ trace.
+- **Metrics:** cost is typically driven by the number of active time series, collection/export frequency, number of histogram buckets, number of targets, and retention.
+- **Traces:** cost is typically driven by request rate, spans per trace, sampling ratio, span size, events/links/attributes, and trace retention.
 
-Metrics phù hợp để đo toàn bộ traffic với nhãn có cardinality được kiểm soát. Traces thường được sampling để giới hạn chi phí nhưng vẫn giữ được những request đại diện hoặc bất thường.
+Metrics are well suited for measuring all traffic with controlled-cardinality labels. Traces are typically sampled to bound cost while still capturing representative or anomalous requests.
 
-## 3. Chi phí metrics: active series và scrape interval
+## 3. Metrics Cost: Active Series and Scrape Interval
 
-Một time series được xác định bởi tên metric và tổ hợp label/tag. Cùng một meter có thể tạo nhiều series khi các tag có nhiều giá trị.
+A time series is defined by a metric name and a combination of labels/tags. The same meter can produce many series when its tags take many distinct values.
 
-Ví dụ:
+Example:
 
 ~~~text
 http.server.requests{
@@ -74,17 +74,17 @@ http.server.requests{
 }
 ~~~
 
-Nếu metric có 4 HTTP methods, 6 nhóm status, 12 URI templates và 3 application instances, nó có thể có tối đa:
+If a metric has 4 HTTP methods, 6 status groups, 12 URI templates, and 3 application instances, it can have up to:
 
 \[
 4 \times 6 \times 12 \times 3 = 864
 \]
 
-series. Đây là số tổ hợp tối đa theo các dimension giả định, không phải số series chắc chắn sẽ xuất hiện.
+series. This is the theoretical maximum across the assumed dimensions, not the exact count guaranteed to appear.
 
-### Công thức ước lượng samples
+### Sample Estimation Formula
 
-Với Prometheus scrape:
+For Prometheus scraping:
 
 \[
 \text{samples/day} \approx
@@ -92,17 +92,17 @@ Với Prometheus scrape:
 \frac{86\,400}{\text{scrape interval (seconds)}}
 \]
 
-Ví dụ một service có 8.000 active series:
+For example, a service with 8,000 active series:
 
-| Scrape interval | Samples/series/day | Tổng samples/day |
+| Scrape interval | Samples/series/day | Total samples/day |
 | --- | ---: | ---: |
-| 15 giây | 5.760 | 46.080.000 |
-| 30 giây | 2.880 | 23.040.000 |
-| 60 giây | 1.440 | 11.520.000 |
+| 15 seconds | 5,760 | 46,080,000 |
+| 30 seconds | 2,880 | 23,040,000 |
+| 60 seconds | 1,440 | 11,520,000 |
 
-Tăng scrape interval từ 15 lên 60 giây làm số samples giảm khoảng 75% nếu số active series không đổi. Đổi lại, dashboard có độ phân giải thấp hơn và các spike ngắn có thể khó quan sát.
+Increasing the scrape interval from 15 to 60 seconds cuts sample count by roughly 75% if active series stay constant. In exchange, dashboards have lower resolution and short spikes can be harder to observe.
 
-Đối với Prometheus local storage, có thể ước lượng sơ bộ:
+For Prometheus local storage, you can roughly estimate:
 
 \[
 \text{disk bytes} \approx
@@ -111,29 +111,29 @@ Tăng scrape interval từ 15 lên 60 giây làm số samples giảm khoảng 75
 \text{bytes/sample}
 \]
 
-Tài liệu Prometheus đưa ra mức trung bình khoảng 1–2 bytes/sample cho dữ liệu time series đã lưu. Đây chỉ là ước lượng planning cho TSDB, không phải kích thước payload mạng hay cam kết cho remote backend; WAL, head chunks, labels, compaction, replication và phiên bản có thể làm dung lượng thực tế khác đi.
+Prometheus documentation cites an average of roughly 1–2 bytes/sample for stored time-series data. This is only a TSDB planning estimate, not network payload size or a guarantee for remote backends; WAL, head chunks, labels, compaction, replication, and versions can make actual disk usage differ.
 
-Với push registry như Micrometer OTLP, thay scrape interval bằng export step. Số data points được gửi phụ thuộc loại meter, temporality, aggregation và registry implementation. Không mặc định một push point tương đương một Prometheus scrape sample.
+For a push registry such as Micrometer OTLP, replace scrape interval with the export step. The number of data points sent depends on meter type, temporality, aggregation, and registry implementation. Do not assume one push data point equals one Prometheus scrape sample.
 
-### Histogram làm tăng số series
+### Histograms Multiply Series Counts
 
-Histogram thường tạo nhiều bucket series cùng với count/sum. Nếu có 20 bucket boundaries và 500 tổ hợp tag, metric histogram có thể tạo khoảng 11.000 series (20 bucket + count + sum, nhân với 500) trong một exposition dạng Prometheus classic histogram. Số chính xác phụ thuộc registry, bucket boundaries, cumulative buckets và cách backend biểu diễn histogram.
+Histograms typically emit multiple bucket series along with count/sum. With 20 bucket boundaries and 500 tag combinations, a histogram metric can generate around 11,000 series (20 buckets + count + sum, multiplied by 500) in a Prometheus classic histogram exposition. Exact counts depend on the registry, bucket boundaries, cumulative buckets, and how the backend represents histograms.
 
-Trước khi bật histogram cho một meter:
+Before enabling a histogram for a meter:
 
-1. Xác định dashboard thật sự cần phân vị/latency distribution hay chỉ cần average/max.
-2. Chọn bucket boundaries phù hợp với SLA và latency thực tế.
-3. Giới hạn tag combinations.
-4. Đo series count trước và sau.
-5. Kiểm tra backend có hỗ trợ native histogram hoặc aggregation khác giúp giảm số series không.
+1. Determine whether the dashboard truly needs percentiles/latency distribution or if average/max is sufficient.
+2. Choose bucket boundaries aligned with your SLAs and actual latency.
+3. Limit tag combinations.
+4. Measure series count before and after.
+5. Check whether your backend supports native histograms or alternative aggregations that reduce series count.
 
-Không bật percentile histogram cho mọi meter chỉ vì cấu hình có sẵn. Histogram hữu ích cho latency SLO nhưng có thể tạo lượng series lớn khi kết hợp với nhiều tag.
+Do not enable percentile histograms on every meter simply because the configuration option exists. Histograms are valuable for latency SLOs, but can generate huge series counts when combined with many tags.
 
-## 4. Cardinality là nguồn chi phí dễ bị bỏ sót
+## 4. Cardinality Is an Easily Overlooked Cost Source
 
-Micrometer tạo meter riêng cho từng tổ hợp tag values. Nếu tag có giá trị không giới hạn như user ID, request ID, trace ID, session ID, email hoặc full URL, số meter/time series có thể tăng theo traffic và dữ liệu người dùng.
+Micrometer creates a separate meter for each distinct combination of tag values. If a tag holds unbounded values such as user ID, request ID, trace ID, session ID, email, or full URL, the number of meters/time series can grow with traffic and user data.
 
-Ví dụ sai:
+Bad example:
 
 ~~~java
 Counter.builder("order.completed")
@@ -142,9 +142,9 @@ Counter.builder("order.completed")
         .increment();
 ~~~
 
-Mỗi order ID có thể tạo một meter riêng. Hàng triệu đơn hàng có thể tạo hàng triệu meter và series.
+Each order ID can create a separate meter. Millions of orders can create millions of meters and series.
 
-Ví dụ phù hợp hơn:
+More appropriate example:
 
 ~~~java
 Counter.builder("order.completed")
@@ -154,43 +154,43 @@ Counter.builder("order.completed")
         .increment();
 ~~~
 
-Các tag như channel/outcome chỉ phù hợp nếu tập giá trị được giới hạn và validate.
+Tags such as channel/outcome are appropriate only if their value sets are bounded and validated.
 
-### Phân loại metadata
+### Metadata Classification
 
-Spring Boot/Micrometer Observation phân biệt low-cardinality và high-cardinality key-values:
+Spring Boot/Micrometer Observation distinguishes between low-cardinality and high-cardinality key-values:
 
-| Loại | Ví dụ | Nơi sử dụng |
+| Type | Examples | Where to Use |
 | --- | --- | --- |
-| Low cardinality | module, event type, HTTP method, status group, outcome | Metrics và traces |
-| High cardinality | order ID, user ID, request ID, trace ID, session ID | Traces/logs; không dùng làm metric tags |
+| Low cardinality | module, event type, HTTP method, status group, outcome | Metrics and traces |
+| High cardinality | order ID, user ID, request ID, trace ID, session ID | Traces/logs; do not use as metric tags |
 
-Một ID có thể rất hữu ích khi điều tra một request nhưng không phù hợp làm metric tag. Có thể đặt metadata định danh vào trace/log, còn metric chỉ dùng nhóm giá trị hữu hạn.
+An ID can be very useful when investigating an individual request, yet completely unsuitable as a metric tag. Put identifying metadata in traces/logs, and keep metrics to bounded value groups.
 
-### Ước lượng cardinality tổng
+### Estimating Total Cardinality
 
-Với metric có n tag keys:
+For a metric with n tag keys:
 
 \[
 \text{possible series} \leq
 \prod_{i=1}^{n} |\text{distinct values of tag}_i|
 \]
 
-Ví dụ:
+Example:
 
-| Tag | Số giá trị |
+| Tag | Value Count |
 | --- | ---: |
 | module | 6 |
 | event_type | 10 |
 | outcome | 4 |
 | instance | 3 |
-| Tổng tổ hợp tối đa | 720 |
+| Total maximum combinations | 720 |
 
-Nếu thêm order ID có 500.000 giá trị, số tổ hợp lý thuyết tăng lên 360 tỷ. Thực tế có thể không đạt tới con số đó nhưng chỉ một phần nhỏ cũng đủ làm registry và backend quá tải.
+If you add an order ID with 500,000 values, the theoretical combination count jumps to 360 billion. In practice it may not reach that full product, yet even a small fraction is enough to overload the registry and backend.
 
-### Giới hạn cardinality bằng MeterFilter
+### Limiting Cardinality with MeterFilter
 
-Khi instrumentation bên thứ ba tạo tag khó kiểm soát, MeterFilter có thể làm hàng rào bảo vệ:
+When third-party instrumentation creates tags that are hard to control, MeterFilter can act as a guardrail:
 
 ~~~java
 import io.micrometer.core.instrument.config.MeterFilter;
@@ -212,58 +212,58 @@ class MetricsConfiguration {
 }
 ~~~
 
-Spring Boot tự đăng ký các MeterFilter bean trên registry do Spring quản lý. Giới hạn là biện pháp bảo vệ cuối cùng; ưu tiên sửa instrumentation để dùng URI template như /orders/{id} thay vì URL chứa ID thật. Kiểm tra meter name và tag key trong exposition thực tế của phiên bản dự án.
+Spring Boot automatically registers MeterFilter beans on Spring-managed registries. Capping is a last-resort safeguard; prefer fixing instrumentation to use URI templates like /orders/{id} instead of URLs containing real IDs. Verify the exact meter name and tag key in your project version's actual exposition.
 
-Micrometer cũng có High Cardinality Tags Detector ở các version hỗ trợ. Detector giúp phát hiện nhiều meters cùng tên có thể do tag cardinality cao; nó là cảnh báo heuristic, không thay thế việc thiết kế tag có giới hạn.
+Micrometer also offers a High Cardinality Tags Detector in supported versions. The detector helps spot many meters sharing the same name that may result from high-cardinality tags; it is a heuristic warning, not a substitute for bounded tag design.
 
-## 5. Metrics export: Prometheus pull và OTLP push
+## 5. Metrics Export: Prometheus Pull and OTLP Push
 
-Spring Boot auto-configures Micrometer và thêm registry tương ứng khi dependency registry có trong runtime classpath. Vì vậy, cần biết ứng dụng đang export metrics tới bao nhiêu đích.
+Spring Boot auto-configures Micrometer and adds each corresponding registry when its dependency is present on the runtime classpath. Therefore, know how many destinations your application exports metrics to.
 
-| Mô hình | Cách hoạt động | Chi phí cần quan sát |
+| Model | How It Works | Costs to Observe |
 | --- | --- | --- |
-| Prometheus pull | Prometheus scrape endpoint của ứng dụng theo interval | Số target, scrape interval, series/target, scrape duration |
-| Micrometer OTLP push | OtlpMeterRegistry export theo step | Data points/step, export duration, retries, payload bytes |
-| Vendor registry push | Registry gửi dữ liệu theo chu kỳ của backend | Export interval, request quota, payload size, retry |
-| Nhiều registry cùng lúc | Composite registry fan-out tới nhiều backend | Serialization/network có thể lặp, ingest bị tính nhiều lần |
+| Prometheus pull | Prometheus scrapes the application endpoint on an interval | Target count, scrape interval, series/target, scrape duration |
+| Micrometer OTLP push | OtlpMeterRegistry exports on a step | Data points/step, export duration, retries, payload bytes |
+| Vendor registry push | Registry sends data on backend's schedule | Export interval, request quota, payload size, retries |
+| Multiple registries simultaneously | Composite registry fans out to multiple backends | Serialization/network may repeat, ingest billed multiple times |
 
-### Tránh export trùng không chủ đích
+### Avoid Unintended Duplicate Exports
 
-Nếu dependency có nhiều registry, Spring Boot có thể thêm tất cả vào composite MeterRegistry. Một meter được ghi một lần nhưng được export tới nhiều registry. Điều này hữu ích khi chủ ý dual-publish, nhưng làm tăng network và backend ingestion.
+If dependencies include multiple registries, Spring Boot may add all of them to a composite MeterRegistry. A meter is recorded once, then exported to multiple registries. This is useful when dual-publishing intentionally, but increases network traffic and backend ingestion.
 
-Trong cấu hình Spring Boot hiện hành, Micrometer là lựa chọn metrics chính của Spring portfolio. OpenTelemetry SDK MeterProvider không tự động thay thế Micrometer registry; nếu dependency riêng dùng OTel MeterProvider, phải cấu hình export/wiring riêng. Tắt OpenTelemetry SDK cũng không nhất thiết tắt Micrometer metrics. Vì vậy, inventory cả MeterRegistry và OTel SDK trước khi tính chi phí để tránh bỏ sót hoặc export trùng.
+In current Spring Boot configurations, Micrometer is the primary metrics choice in the Spring portfolio. An OpenTelemetry SDK MeterProvider does not automatically replace the Micrometer registry; if a separate dependency uses an OTel MeterProvider, export/wiring must be configured separately. Disabling the OpenTelemetry SDK also does not necessarily disable Micrometer metrics. Therefore, inventory both MeterRegistry and any OTel SDK before estimating costs to avoid missing signals or duplicate exports.
 
-Kiểm tra:
+Check:
 
-- Có cả Prometheus registry và OTLP registry cùng hoạt động không?
-- Có exporter thứ hai hoặc agent đang gửi cùng metrics không?
-- Có cả Spring Boot Micrometer metrics và một OpenTelemetry MeterProvider riêng cùng ghi cùng tín hiệu không?
-- Có registry nào chỉ cần ở staging/debug nhưng lại bật trong production không?
+- Are both a Prometheus registry and an OTLP registry active at the same time?
+- Is a second exporter or agent sending the same metrics?
+- Are both Spring Boot Micrometer metrics and a separate OpenTelemetry MeterProvider recording the same signals?
+- Is a registry meant only for staging/debugging enabled in production?
 
-Tắt registry không cần dùng bằng property tương ứng; không xóa instrumentation quan trọng để giảm chi phí trước khi hiểu registry nào đang export.
+Disable unused registries using their corresponding properties; do not delete important instrumentation to cut costs before understanding which registries are exporting.
 
-## 6. Spring Modulith metrics và chi phí theo module
+## 6. Spring Modulith Metrics and Per-Module Cost
 
-Spring Modulith Insight cung cấp observability cho application module và event interactions. Các meter như module.events.published giúp theo dõi số event được publish, còn module spans giúp lần theo lời gọi qua ranh giới module.
+Spring Modulith Insight provides observability for application modules and event interactions. Meters such as module.events.published help track published event counts, while module spans help trace calls across module boundaries.
 
-Đối với event metrics:
+For event metrics:
 
-- Dùng event type và module identifier có tập giá trị hữu hạn.
-- Không gắn publication UUID, aggregate ID hoặc event payload vào metric tags.
-- Giữ riêng metric publication và metric listener completion.
-- Chỉ thêm meter riêng cho event types thực sự cần dashboard/alert.
+- Use event types and module identifiers with bounded value sets.
+- Do not attach publication UUIDs, aggregate IDs, or event payloads to metric tags.
+- Keep publication metrics separate from listener completion metrics.
+- Only add dedicated meters for event types that truly need dashboards/alerts.
 
-Nếu ứng dụng có 40 event types và 8 module, hãy tính trước số meter/tag combinations. Đừng tạo meter name động từ tên lớp hoặc payload không được kiểm soát.
+If an application has 40 event types and 8 modules, calculate meter/tag combinations ahead of time. Do not construct dynamic meter names from arbitrary class names or uncontrolled payloads.
 
-Module spans cũng có chi phí. Một request qua 6 module có thể tạo thêm nhiều spans so với request chỉ đi qua một module. Hãy instrument những ranh giới giúp trả lời câu hỏi vận hành, và tránh tạo span cho từng method nhỏ nếu không mang lại giá trị chẩn đoán.
+Module spans also incur cost. A request traversing 6 modules can generate many more spans than a request touching a single module. Instrument boundaries that answer operational questions, and avoid creating spans for every small internal method if it adds no diagnostic value.
 
-**Lưu ý:** module.events.published đo publication, không đo listener completion. Nếu cần đo chi phí consumer, thêm success/failure counters hoặc theo dõi Event Publication Registry và backlog metrics.
+**Note:** module.events.published measures publication, not listener completion. If you need to measure consumer cost, add success/failure counters or monitor the Event Publication Registry and backlog metrics.
 
-## 7. Chi phí traces: request rate, spans/request và sampling
+## 7. Traces Cost: Request Rate, Spans/Request, and Sampling
 
-Trace thường bao gồm root span và các child spans. Với Spring Modulith, một request có thể tạo HTTP server span, module invocation spans, database/client spans, event publication/listener spans và external HTTP/RPC spans.
+A trace typically consists of a root span and child spans. With Spring Modulith, a request may generate an HTTP server span, module invocation spans, database/client spans, event publication/listener spans, and external HTTP/RPC spans.
 
-Ước lượng:
+Estimate:
 
 \[
 \text{spans/day} \approx
@@ -272,7 +272,7 @@ Trace thường bao gồm root span và các child spans. Với Spring Modulith,
 \text{sampling ratio} \times 86\,400
 \]
 
-Payload thô:
+Raw payload:
 
 \[
 \text{raw trace bytes/day} \approx
@@ -280,69 +280,69 @@ Payload thô:
 \text{average bytes/span}
 \]
 
-Payload thực gửi phụ thuộc protobuf encoding, compression, batch, attributes, events, links và protocol. Hãy đo byte thực tế thay vì coi raw estimate là hóa đơn.
+Actual transmitted payload depends on protobuf encoding, compression, batching, attributes, events, links, and protocol. Measure actual bytes rather than treating the raw estimate as a billing invoice.
 
-### Ví dụ ước lượng
+### Estimation Example
 
-Giả sử ứng dụng có 150 requests/second, trung bình 5 spans/request và average span payload 1,2 KB trước compression:
+Suppose an application handles 150 requests/second, averaging 5 spans/request with an average span payload of 1.2 KB before compression:
 
 | Sampling ratio | Spans/second | Spans/day | Raw payload/day |
 | --- | ---: | ---: | ---: |
-| 100% | 750 | 64.800.000 | khoảng 77,8 GB |
-| 10% | 75 | 6.480.000 | khoảng 7,8 GB |
-| 5% | 37,5 | 3.240.000 | khoảng 3,9 GB |
+| 100% | 750 | 64,800,000 | about 77.8 GB |
+| 10% | 75 | 6,480,000 | about 7.8 GB |
+| 5% | 37.5 | 3,240,000 | about 3.9 GB |
 
-Các số liệu là ví dụ để lập ngân sách. Payload thực tế có thể nhỏ hơn sau compression hoặc lớn hơn khi span có nhiều attributes/events.
+These figures are budgeting examples. Actual payload may be smaller after compression or larger when spans carry many attributes/events.
 
-### Sampling không đồng nghĩa với metrics sampling
+### Sampling Does Not Mean Metrics Sampling
 
-Giảm trace sampling giúp giảm số trace gửi tới tracing backend. Nó không tự động giảm Prometheus metrics hoặc Micrometer metrics. Nếu dashboard cần request count/error rate/SLO toàn traffic, hãy dùng metrics phù hợp thay vì đếm sampled traces.
+Lowering trace sampling reduces the traces sent to the tracing backend. It does not automatically reduce Prometheus metrics or Micrometer metrics. If a dashboard needs total request count/error rate/SLOs across all traffic, use proper metrics instead of counting sampled traces.
 
-Spring Boot hiện đặt sampling probability mặc định là 10% trong cấu hình tracing thông thường. Có thể thay đổi bằng management.tracing.sampling.probability. Hãy xác nhận sampler implementation và parent-based behavior trong version đang dùng.
+Spring Boot currently sets the default sampling probability to 10% in standard tracing configuration. You can change it with management.tracing.sampling.probability. Verify the sampler implementation and parent-based behavior in your active version.
 
-## 8. Kích thước span và attribute budget
+## 8. Span Size and Attribute Budget
 
-Mỗi span có metadata như trace ID, span ID, name, timestamps, status, resource attributes, span attributes, events và links. Số lượng và độ dài các trường này ảnh hưởng CPU để tạo/serialize span, heap khi span được giữ trong exporter queue, payload bytes gửi qua network và indexing/storage ở backend.
+Every span carries metadata such as trace ID, span ID, name, timestamps, status, resource attributes, span attributes, events, and links. The count and length of these fields affect CPU to create/serialize spans, heap while spans sit in exporter queues, network payload bytes, and backend indexing/storage.
 
-Tránh:
+Avoid:
 
-- Ghi toàn bộ request/response body vào span.
-- Ghi SQL statement có literal values hoặc query parameter nhạy cảm.
-- Đưa JWT, cookie, authorization header hoặc dữ liệu cá nhân vào attributes.
-- Thêm danh sách item không giới hạn vào span event.
-- Ghi stack trace rất dài lặp lại ở nhiều span nếu log đã lưu đầy đủ exception.
+- Recording full request/response bodies inside spans.
+- Recording SQL statements with literal values or sensitive query parameters.
+- Putting JWTs, cookies, authorization headers, or personal data in attributes.
+- Adding unbounded item lists to span events.
+- Repeating huge stack traces across multiple spans when logs already store full exceptions.
 
-Nên ưu tiên module.name, operation name và outcome, stable error type/status, downstream system name, low-cardinality business category và ID cần điều tra trong traces/logs khi policy bảo mật cho phép.
+Prefer module.name, operation name and outcome, stable error type/status, downstream system name, low-cardinality business category, and investigation IDs in traces/logs when security policy allows.
 
-Đặt giới hạn attribute count, value length, event count và link count theo SDK/version. Giới hạn giúp bảo vệ memory/payload, nhưng cắt dữ liệu quá mạnh có thể làm mất bằng chứng cần thiết.
+Set limits on attribute count, value length, event count, and link count according to your SDK/version. Limits protect memory/payload, though overly aggressive truncation can drop crucial evidence.
 
-## 9. Batching: giảm overhead nhưng không miễn phí
+## 9. Batching: Reduces Overhead, Not Free
 
-Batching gom nhiều records vào một lần export:
+Batching groups multiple records into a single export:
 
-- Giảm số HTTP/gRPC requests.
-- Tăng hiệu quả compression.
-- Giảm overhead per-request và TLS/network round trips.
-- Có thể cải thiện throughput.
+- Reduces HTTP/gRPC request count.
+- Improves compression efficiency.
+- Cuts per-request overhead and TLS/network round trips.
+- Can improve throughput.
 
-Nhưng batch lớn cũng giữ nhiều span/metric points trong memory hơn, tăng thời gian chờ trước khi gửi batch đủ lớn, tăng payload size và nguy cơ vượt giới hạn receiver, đồng thời làm retry tốn kém hơn nếu batch thất bại.
+However, larger batches hold more spans/metric points in memory, increase wait time before a full batch is sent, enlarge payload size with risk of exceeding receiver limits, and make retries costlier if a batch fails.
 
-### BatchSpanProcessor trong SDK
+### BatchSpanProcessor in the SDK
 
-OpenTelemetry BatchSpanProcessor có các tham số phổ biến:
+OpenTelemetry BatchSpanProcessor has common parameters:
 
-| Tham số | Giá trị mặc định thường gặp | Tác động |
+| Parameter | Common Default | Impact |
 | --- | ---: | --- |
-| max queue size | 2.048 spans | Số span tối đa giữ trong queue |
-| max export batch size | 512 spans | Số span tối đa trong một batch |
-| schedule delay | 5 giây | Thời gian chờ tối đa giữa các lần export |
-| export timeout | 30 giây | Thời gian tối đa cho một lần export |
+| max queue size | 2,048 spans | Maximum spans held in queue |
+| max export batch size | 512 spans | Maximum spans in one batch |
+| schedule delay | 5 seconds | Maximum wait between exports |
+| export timeout | 30 seconds | Maximum time for one export |
 
-Đây là default của SDK specification/configuration, không phải sizing phù hợp cho mọi workload. Queue đầy có thể làm span mới bị drop; batch size phải nhỏ hơn hoặc bằng queue size.
+These are SDK specification/configuration defaults, not optimal sizing for every workload. A full queue can drop new spans; batch size must be less than or equal to queue size.
 
-### Cấu hình Spring Boot tracing exporter
+### Configuring Spring Boot Tracing Exporter
 
-Ví dụ dưới đây minh họa cấu hình Spring Boot hiện hành với OpenTelemetry/OTLP. Kiểm tra property metadata của minor version trong BOM trước khi áp dụng:
+The example below illustrates current Spring Boot configuration with OpenTelemetry/OTLP. Check the property metadata for your BOM's minor version before applying:
 
 ~~~yaml
 management:
@@ -362,33 +362,33 @@ management:
           timeout: 10s
 ~~~
 
-Ví dụ tăng queue lên 4.096 để hấp thụ burst; đây không phải lời khuyên tăng queue mặc định. Đo heap, queue occupancy, export latency và dropped spans trước khi chọn giá trị. Nếu backend chậm kéo dài, queue lớn chỉ trì hoãn thời điểm đầy và tăng memory usage.
+The example increases queue size to 4,096 to absorb bursts; this is not advice to raise the queue by default. Measure heap, queue occupancy, export latency, and dropped spans before choosing values. If the backend is persistently slow, a larger queue merely delays filling up while consuming more memory.
 
-## 10. Queue, retry và backpressure
+## 10. Queues, Retries, and Backpressure
 
-Có nhiều hàng đợi trong pipeline:
+Multiple queues exist in the pipeline:
 
-1. SDK/BatchSpanProcessor queue trong ứng dụng.
+1. SDK/BatchSpanProcessor queue in the application.
 2. Collector exporter sending queue.
 3. Backend ingestion buffers/queues.
 
-Các queue này có giới hạn và chính sách retry riêng. Khi backend chậm, queue tăng; khi queue đầy, telemetry có thể bị drop hoặc request export bị block/reject tùy cấu hình.
+Each queue has its own limits and retry policies. When the backend slows down, queues grow; when queues fill up, telemetry can be dropped or export requests blocked/rejected depending on configuration.
 
-### Ước lượng thời gian chịu outage
+### Estimating Outage Tolerance Window
 
-Nếu queue chứa được Q records và pipeline nhận R records/second:
+If a queue holds Q records and the pipeline receives R records/second:
 
 \[
 \text{buffer time (seconds)} \approx \frac{Q}{R}
 \]
 
-Ví dụ queue chứa 60.000 spans, ứng dụng gửi 1.000 spans/second thì queue chỉ hấp thụ được khoảng 60 giây khi không export được. Với batch queue, phải xác định Q tính theo requests, items hay bytes.
+For example, a queue holding 60,000 spans while the application sends 1,000 spans/second absorbs roughly 60 seconds when unable to export. For batch queues, clarify whether Q is measured in requests, items, or bytes.
 
-### Collector queue và retry
+### Collector Queue and Retries
 
-Collector exporter thường có sending queue và retry-on-failure. Queue đầy hoặc retry hết thời gian có thể làm mất telemetry. Persistent queue/WAL có thể bảo vệ dữ liệu qua restart nhưng tạo thêm disk I/O, disk capacity và vận hành storage.
+Collector exporters typically have a sending queue and retry-on-failure. A full queue or exhausted retry window can lose telemetry. Persistent queues/WAL can preserve data across restarts but introduce disk I/O, disk capacity, and storage operational overhead.
 
-Theo dõi các tín hiệu:
+Monitor these signals:
 
 - otelcol_exporter_queue_size
 - otelcol_exporter_queue_capacity
@@ -396,27 +396,27 @@ Theo dõi các tín hiệu:
 - otelcol_exporter_send_failed_spans
 - otelcol_processor_refused_spans
 - otelcol_receiver_refused_spans
-- Các metric tương đương cho metric points và log records
+- Equivalent metrics for metric points and log records
 
-Không chỉ tăng queue hoặc worker khi thấy backlog. Nếu backend đã quá tải, tăng worker có thể làm backend chịu thêm áp lực. Trước tiên xác định nút thắt là network, Collector CPU/memory, exporter, hay backend ingest.
+Do not blindly increase queue size or workers when seeing a backlog. If the backend is already overloaded, adding workers can put even more pressure on the backend. First determine whether the bottleneck is network, Collector CPU/memory, exporter, or backend ingest.
 
-## 11. Collector batching và thay đổi phiên bản
+## 11. Collector Batching and Version Changes
 
-Collector có thể batch telemetry ở processor hoặc exporter. Cách cấu hình phụ thuộc distribution và version.
+The Collector can batch telemetry in a processor or an exporter. Configuration depends on the distribution and version.
 
-**Lưu ý cập nhật:** OpenTelemetry chính thức deprecate Batch Processor truyền thống vào tháng 11/2026, hướng tới exporter-level batching và processor mới queue_batch. Theo kế hoạch được công bố, exporter batching dự kiến bật mặc định ở Collector 0.171.0 (tháng 2/2027), còn Batch Processor dự kiến bị gỡ khỏi core distributions ở 0.177.0 (tháng 5/2027). Vì vậy, không copy cấu hình processors: batch từ bài viết cũ mà không kiểm tra release notes và component availability của Collector đang triển khai.
+**Update note:** OpenTelemetry officially deprecated the traditional Batch Processor in November 2026, moving toward exporter-level batching and the newer `queue_batch` processor. Under the announced plan, exporter batching is expected to be enabled by default in Collector 0.171.0 (February 2027), and the Batch Processor is scheduled for removal from core distributions in 0.177.0 (May 2027). Therefore, do not copy `processors: batch` snippets from older articles without checking the release notes and component availability of your deployed Collector.
 
-Khi chọn batch configuration, document batch trigger theo số records hay timeout, batch maximum size và giới hạn receiver, queue sizer đo requests/items/bytes, retry duration và backoff, queue in-memory hay persistent, thứ tự memory limiter/sampling/batching và hành vi khi queue đầy.
+When choosing a batch configuration, document whether batching triggers by record count or timeout, maximum batch size and receiver limits, whether the queue sizer measures requests/items/bytes, retry duration and backoff, in-memory vs. persistent queue, ordering of memory limiter/sampling/batching, and behavior when the queue is full.
 
-Batching nên được đặt sau những processor có thể loại dữ liệu như sampling, nếu thứ tự pipeline/version quy định như vậy. Đọc tài liệu của component đang dùng vì thứ tự và semantics có thể thay đổi giữa các bản.
+Batching should be placed after processors that drop data such as sampling, if your pipeline ordering/version dictates it. Read the documentation for your exact component because ordering and semantics can change between releases.
 
-## 12. Metrics export với Spring Boot
+## 12. Metrics Export with Spring Boot
 
-Spring Boot dùng Micrometer làm metrics facade. Khi registry tương ứng có trong classpath, Boot có thể auto-configure registry và thêm vào composite registry.
+Spring Boot uses Micrometer as its metrics facade. When a corresponding registry is on the classpath, Boot can auto-configure it and add it to the composite registry.
 
-### Prometheus scrape
+### Prometheus Scrape
 
-Ví dụ cấu hình endpoint:
+Example endpoint configuration:
 
 ~~~yaml
 management:
@@ -430,11 +430,11 @@ management:
       environment: production
 ~~~
 
-Prometheus scrape interval được cấu hình phía Prometheus/agent, không phải bằng property export step của Micrometer.
+The Prometheus scrape interval is configured on the Prometheus/agent side, not via Micrometer's export step property.
 
-### OTLP push qua Micrometer
+### OTLP Push via Micrometer
 
-Ví dụ cấu hình Micrometer OTLP registry:
+Example Micrometer OTLP registry configuration:
 
 ~~~yaml
 management:
@@ -448,88 +448,88 @@ management:
         compression-mode: gzip
 ~~~
 
-Property names và exporter behavior phụ thuộc Spring Boot version. Với Boot hiện hành, metric-specific URL có thể được cấu hình riêng; common OTLP properties cho traces/logs/metrics có precedence và path fallback riêng. Kiểm tra đúng reference guide trước khi chuyển từ registry này sang registry khác.
+Property names and exporter behavior depend on the Spring Boot version. In current Boot releases, metric-specific URLs can be configured separately; common OTLP properties for traces/logs/metrics have their own precedence and path fallbacks. Check the matching reference guide before switching from one registry to another.
 
-Đừng bật cả Prometheus scrape và OTLP push tới cùng backend nếu không có mục đích dual-ingest. Khi chủ động dual-export, hãy đo số samples nhận ở từng backend và tính chi phí trùng lặp.
+Do not enable both Prometheus scrape and OTLP push to the same backend without an intentional dual-ingest requirement. When intentionally dual-exporting, measure sample counts received at each backend and account for duplication cost.
 
-## 13. Tối ưu sampling theo mục tiêu vận hành
+## 13. Optimizing Sampling for Operational Goals
 
-| Chiến lược | Cách làm | Ưu điểm | Đánh đổi |
+| Strategy | Approach | Pros | Trade-offs |
 | --- | --- | --- | --- |
-| Head sampling | Quyết định ở đầu trace | Giảm dữ liệu sớm, giảm tải SDK/network/Collector | Có thể bỏ lỡ lỗi xảy ra ở trace không được chọn |
-| Parent-based ratio | Root trace chọn theo tỷ lệ; child theo parent | Giữ tính nhất quán trace phân tán | Vẫn có thể bỏ lỡ lỗi trong trace bị loại từ root |
-| Tail sampling | Collector/backend quyết định sau khi thấy trace | Có thể ưu tiên lỗi/latency cao | Phải gửi candidate traces tới Collector; tăng state, memory và routing complexity |
+| Head sampling | Decided at trace start | Drops data early, reduces SDK/network/Collector load | May miss errors occurring in unsampled traces |
+| Parent-based ratio | Root trace chosen by ratio; children follow parent | Preserves distributed trace consistency | Can still miss errors in traces dropped at root |
+| Tail sampling | Collector/backend decides after seeing trace | Can prioritize errors/high latency | Must send candidate traces to Collector; adds state, memory, and routing complexity |
 
-Nếu muốn tail sampling giữ trace lỗi, head sampling ở SDK không được loại trace đó trước khi đến Collector. Tail sampling giảm ingest vào backend cuối nhưng không loại bỏ chi phí tạo span và truyền candidate traces tới Collector.
+If you want tail sampling to keep error traces, SDK head sampling must not drop those traces before they reach the Collector. Tail sampling reduces final backend ingestion, but does not eliminate span creation or transmitting candidate traces to the Collector.
 
-### Chọn tỷ lệ theo môi trường
+### Choosing Ratios per Environment
 
-- Development: có thể lấy mẫu cao để debug.
-- Staging: đủ cao cho kiểm thử luồng và lỗi, nhưng gần workload thực tế.
-- Production: bắt đầu từ baseline có kiểm soát, sau đó điều chỉnh theo spans/s, bytes/s, lỗi và chi phí backend.
+- Development: can use high sampling for debugging.
+- Staging: high enough to verify flows and errors, while staying close to realistic workload.
+- Production: start from a controlled baseline, then tune based on spans/s, bytes/s, errors, and backend cost.
 
-Không chọn sampling probability chỉ theo cảm giác. Tính trace volume dự kiến, thử tải và kiểm tra rằng tỷ lệ thấp vẫn giữ đủ traces để điều tra các luồng quan trọng.
+Do not pick a sampling probability by guesswork. Estimate expected trace volume, load test, and confirm that a low ratio still captures enough traces to investigate critical flows.
 
-### Giữ metrics cho SLO, dùng traces để chẩn đoán
+### Keep Metrics for SLOs, Use Traces for Diagnostics
 
-Không giảm metrics collection chỉ vì trace ingest cao. Metrics có cardinality thấp có thể cung cấp request rate, error rate và latency cho toàn traffic. Traces cung cấp chi tiết call path cho một phần traffic được lấy mẫu.
+Do not cut back metrics collection merely because trace ingest is high. Low-cardinality metrics can provide request rate, error rate, and latency across 100% of traffic. Traces provide call-path detail for a sampled fraction of traffic.
 
-## 14. Giảm chi phí span payload
+## 14. Reducing Span Payload Cost
 
-1. Không tạo span cho mọi method nội bộ nếu không tạo giá trị điều tra.
-2. Giữ attributes ổn định, ngắn và có giới hạn.
-3. Không ghi request/response body hoặc toàn bộ payload event.
-4. Tránh lặp cùng một thông tin ở resource, span và event.
-5. Ghi exception ở nơi có giá trị nhất; tránh nhân bản stack trace trên mọi span.
-6. Đặt giới hạn số attributes/events/links theo SDK.
-7. Dùng sampling phù hợp, không drop errors một cách mù quáng.
-8. Dùng compression/batching khi pipeline hỗ trợ và đo CPU/network tradeoff.
+1. Do not create spans for every internal method if doing so adds no investigative value.
+2. Keep attributes stable, short, and bounded.
+3. Do not record request/response bodies or full event payloads.
+4. Avoid duplicating the same information across resource, span, and events.
+5. Record exceptions where they provide the most value; avoid duplicating stack traces on every span.
+6. Enforce SDK limits on attribute/event/link counts.
+7. Use appropriate sampling instead of blindly dropping errors.
+8. Use compression/batching when supported by the pipeline and measure the CPU/network trade-off.
 
-Với Spring Modulith, module spans nên giúp nhận diện module boundary và latency contribution. Nếu một module gọi hàng chục method nội bộ, không nhất thiết tạo span cho từng method. Hãy giữ mức chi tiết vừa đủ để biết module nào chậm và operation nào thất bại.
+With Spring Modulith, module spans should identify module boundaries and latency contributions. If a module calls dozens of internal methods, you do not necessarily need a span for each method. Keep enough granularity to tell which module was slow and which operation failed.
 
-## 15. Đo chi phí thực tế
+## 15. Measuring Real-World Cost
 
-Trước và sau mỗi thay đổi, ghi lại:
+Before and after each change, record:
 
-| Chỉ số | Đơn vị | Ý nghĩa |
+| Metric | Unit | Meaning |
 | --- | --- | --- |
-| Active metric series | series | Quy mô metrics đang ingest |
-| Samples ingested | samples/s hoặc samples/day | Tải metrics |
-| Metric export duration | ms | Thời gian export mỗi batch/step |
-| Span creation rate | spans/s | Tải instrumentation |
-| Sampled trace rate | traces/s | Tỷ lệ trace được giữ |
-| Span payload size | bytes/span | Kích thước trung bình |
-| Export queue utilization | % | Mức sử dụng queue |
-| Dropped/refused telemetry | records/s | Dữ liệu mất hoặc bị từ chối |
-| Collector CPU/memory | % / MiB | Tải Collector |
-| Backend ingest bytes | MiB/s hoặc GiB/day | Chi phí ingest |
-| Storage growth | GiB/day | Tốc độ tăng dung lượng |
-| Query latency | ms | Chi phí và hiệu năng truy vấn |
+| Active metric series | series | Scale of metrics being ingested |
+| Samples ingested | samples/s or samples/day | Metrics load |
+| Metric export duration | ms | Export duration per batch/step |
+| Span creation rate | spans/s | Instrumentation load |
+| Sampled trace rate | traces/s | Rate of retained traces |
+| Span payload size | bytes/span | Average size |
+| Export queue utilization | % | Queue usage |
+| Dropped/refused telemetry | records/s | Lost or rejected telemetry |
+| Collector CPU/memory | % / MiB | Collector load |
+| Backend ingest bytes | MiB/s or GiB/day | Ingest volume/cost |
+| Storage growth | GiB/day | Storage growth rate |
+| Query latency | ms | Query cost and performance |
 
-### Dashboard chi phí tối thiểu
+### Minimal Cost Dashboard
 
-Tạo dashboard gồm active series theo service/module/metric family; samples/s và ingest bytes/s; spans/s, traces/s và sampled ratio; export latency và batch size; SDK queue size/drop counter nếu được expose; Collector queue size/capacity; Collector refused/enqueue failed/send failed; backend ingestion quota và storage growth; CPU/heap/GC của application và Collector.
+Build a dashboard containing active series by service/module/metric family; samples/s and ingest bytes/s; spans/s, traces/s, and sampled ratio; export latency and batch size; SDK queue size/drop counters if exposed; Collector queue size/capacity; Collector refused/enqueue failed/send failed; backend ingestion quota and storage growth; CPU/heap/GC for both the application and Collector.
 
-Không dùng high-cardinality labels để tạo dashboard chi phí. Group theo service, environment, signal, exporter và component có tập giá trị hữu hạn.
+Do not use high-cardinality labels to build a cost dashboard. Group by service, environment, signal, exporter, and components with bounded value sets.
 
-## 16. Benchmark: tìm cấu hình có chi phí phù hợp
+## 16. Benchmarking: Finding a Cost-Effective Configuration
 
-Một benchmark tốt phải giữ workload ổn định và thay đổi từng tham số:
+A good benchmark holds the workload steady and changes one parameter at a time:
 
-1. Chọn kịch bản đại diện: HTTP request đơn giản, request qua nhiều module, event listener async và lỗi downstream.
-2. Chạy baseline không thay đổi telemetry.
-3. Bật metrics và traces với cấu hình hiện tại.
-4. Ghi CPU, heap, GC, request latency, throughput, active series, spans/s và bytes/s.
-5. Thay đổi một tham số: scrape interval, export step, sampling, batch size hoặc attribute set.
-6. Chạy cùng workload và thời lượng.
-7. So sánh p50/p95/p99 latency, CPU, heap, export failures, queue utilization và backend ingest.
-8. Kiểm tra chất lượng điều tra: có tìm được trace lỗi, module chậm và event listener không?
-9. Lặp lại ở mức tải bình thường, peak và burst.
-10. Chọn cấu hình đáp ứng SLO và ngân sách, sau đó kiểm chứng trên staging/canary.
+1. Select representative scenarios: a simple HTTP request, a cross-module request, an async event listener, and a downstream error.
+2. Run a baseline without changing telemetry.
+3. Enable metrics and traces with the current configuration.
+4. Record CPU, heap, GC, request latency, throughput, active series, spans/s, and bytes/s.
+5. Change one parameter: scrape interval, export step, sampling, batch size, or attribute set.
+6. Run the exact same workload and duration.
+7. Compare p50/p95/p99 latency, CPU, heap, export failures, queue utilization, and backend ingest.
+8. Verify diagnostic quality: can you still find error traces, slow modules, and event listeners?
+9. Repeat at normal, peak, and burst load levels.
+10. Pick a configuration meeting SLOs and budget, then validate on staging/canary.
 
-### Bảng benchmark mẫu
+### Sample Benchmark Table
 
-| Kịch bản | Sampling | Active series | Spans/s | App CPU | Heap delta | Backend ingest | Dropped |
+| Scenario | Sampling | Active series | Spans/s | App CPU | Heap delta | Backend ingest | Dropped |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | Baseline | 0% | … | 0 | … | … | … | … |
 | Metrics only | 0% | … | 0 | … | … | … | … |
@@ -537,29 +537,29 @@ Một benchmark tốt phải giữ workload ổn định và thay đổi từng 
 | Traces 25% | 25% | … | … | … | … | … | … |
 | Traces 100% | 100% | … | … | … | … | … | … |
 
-Không dùng baseline 0% tracing để kết luận tracing luôn có overhead cố định; overhead phụ thuộc số spans/request, attributes, exporter và batch behavior.
+Do not use a 0% tracing baseline to conclude that tracing always has a fixed overhead; overhead depends on spans/request, attributes, exporter, and batching behavior.
 
-## 17. Tối ưu theo thứ tự ưu tiên
+## 17. Prioritized Optimization Order
 
-Khi chi phí vượt ngân sách, xử lý theo thứ tự:
+When costs exceed budget, address them in order:
 
-1. **Cardinality:** loại tag không giới hạn, chuẩn hóa URI, giới hạn event/module labels.
-2. **Meter scope:** bỏ meter trùng lặp hoặc instrumentation không có consumer.
-3. **Histogram:** giảm buckets hoặc chỉ bật cho latency metrics quan trọng.
-4. **Scrape/export interval:** tăng interval nếu độ phân giải hiện tại vượt nhu cầu.
-5. **Trace sampling:** giảm head sampling hoặc dùng tail sampling theo mục tiêu.
-6. **Span payload:** bỏ attributes/events dư thừa và giới hạn kích thước.
-7. **Batch/compression:** đo batch size, flush timeout và compression.
-8. **Collector topology:** tách workload, scale đúng tier hoặc dùng persistent queue khi cần.
-9. **Backend retention/query:** điều chỉnh retention và dashboard queries theo yêu cầu.
+1. **Cardinality:** remove unbounded tags, normalize URIs, bound event/module labels.
+2. **Meter scope:** remove duplicate meters or instrumentation without consumers.
+3. **Histograms:** reduce buckets or enable only for critical latency metrics.
+4. **Scrape/export interval:** lengthen intervals if current resolution exceeds operational need.
+5. **Trace sampling:** reduce head sampling or use targeted tail sampling.
+6. **Span payload:** drop redundant attributes/events and cap sizes.
+7. **Batch/compression:** measure batch size, flush timeout, and compression.
+8. **Collector topology:** isolate workloads, scale the right tier, or use persistent queues when needed.
+9. **Backend retention/query:** adjust retention and dashboard queries to match requirements.
 
-Đừng tăng Collector replicas trước khi xác định backend có đang là bottleneck hay không. Nếu queue tăng vì backend ingest chậm, thêm Collector có thể chỉ đẩy nhiều dữ liệu hơn vào backend đã quá tải.
+Do not scale up Collector replicas before determining whether the backend is the bottleneck. If queues are growing because backend ingestion is slow, adding Collectors may just push more data into an already overloaded backend.
 
-## 18. Theo dõi Collector và backpressure
+## 18. Monitoring the Collector and Backpressure
 
-Collector scaling guide khuyến nghị quan sát queue size/capacity, refused telemetry và thời gian scrape. Queue thường được xem là cần chú ý khi tiến gần 60–70% capacity trong workload ổn định; đây là ngưỡng tham khảo, không phải SLA chung cho mọi pipeline.
+The Collector scaling guide recommends monitoring queue size/capacity, refused telemetry, and scrape duration. A queue is commonly considered worth attention when it approaches 60–70% capacity under steady load; this is a reference guideline, not a universal SLA for every pipeline.
 
-Ví dụ PromQL:
+PromQL examples:
 
 ~~~promql
 100 *
@@ -568,72 +568,72 @@ otelcol_exporter_queue_size
 otelcol_exporter_queue_capacity
 ~~~
 
-Theo dõi số spans bị từ chối:
+Monitor refused spans:
 
 ~~~promql
 rate(otelcol_processor_refused_spans[5m])
 ~~~
 
-Theo dõi số spans export thất bại:
+Monitor failed span exports:
 
 ~~~promql
 rate(otelcol_exporter_send_failed_spans[5m])
 ~~~
 
-Metric names và stability level có thể thay đổi theo Collector version/distribution. Xác nhận exposition của Collector trước khi dùng rule. Nếu metric không được expose ở mức telemetry hiện tại, bật internal telemetry phù hợp.
+Metric names and stability levels can vary across Collector versions/distributions. Confirm your Collector's exposition before deploying alerting rules. If a metric is not exposed at the current telemetry level, enable the appropriate internal telemetry level.
 
-## 19. Những đánh đổi không nên bỏ qua
+## 19. Trade-offs Not to Overlook
 
-| Tối ưu | Lợi ích | Rủi ro |
+| Optimization | Benefit | Risk |
 | --- | --- | --- |
-| Tăng scrape interval | Giảm samples và scrape load | Mất độ phân giải, bỏ lỡ spike ngắn |
-| Giảm histogram buckets | Giảm series | Phân vị/latency distribution kém chính xác |
-| Giảm trace sampling | Giảm spans và ingest | Có thể bỏ lỡ trace lỗi |
-| Giảm span attributes | Giảm payload và indexing | Thiếu context khi điều tra |
-| Tăng batch size | Giảm request overhead, tăng compression | Tăng memory và export delay |
-| Tăng queue size | Chịu burst/outage lâu hơn | Tăng memory/disk, chỉ trì hoãn drop |
-| Giảm retention | Giảm storage | Mất lịch sử điều tra dài hạn |
-| Drop telemetry tại Collector | Giảm backend ingest | Mất dữ liệu trước khi đến backend |
+| Increase scrape interval | Reduces samples and scrape load | Loses resolution, misses short spikes |
+| Reduce histogram buckets | Reduces series count | Less accurate percentiles/latency distribution |
+| Reduce trace sampling | Reduces spans and ingest | May miss error traces |
+| Reduce span attributes | Reduces payload and indexing | Missing context during investigations |
+| Increase batch size | Reduces request overhead, improves compression | Increases memory usage and export delay |
+| Increase queue size | Survives longer bursts/outages | Uses more memory/disk, only delays drops |
+| Shorten retention | Reduces storage | Loses long-term investigation history |
+| Drop telemetry at Collector | Reduces backend ingest | Loses data before reaching backend |
 
-Khi drop dữ liệu, ghi rõ signal nào bị loại, ở processor nào, theo điều kiện nào và ai phê duyệt. Không drop error spans hoặc event failure metrics một cách vô tình chỉ để giảm chi phí.
+When dropping data, document which signal is dropped, in which processor, under what condition, and who approved it. Never accidentally drop error spans or event failure metrics just to cut cost.
 
-## 20. Lỗi thường gặp
+## 20. Common Pitfalls
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Remediation |
 | --- | --- | --- |
-| Heap ứng dụng tăng theo traffic | High-cardinality tags tạo nhiều Meter | Chuẩn hóa tags, dùng MeterFilter và detector |
-| Backend metrics ingest tăng nhanh | Series count hoặc scrape frequency tăng | Đếm active series, xem tag combinations và interval |
-| Một histogram tạo nhiều series | Quá nhiều buckets × tag combinations | Chỉ bật histogram cho meter cần thiết |
-| Traces ingest cao | Sampling cao, nhiều spans/request hoặc span payload lớn | Đo spans/request và giảm payload/sampling có kiểm soát |
-| Exporter queue liên tục đầy | Backend/network chậm hoặc queue nhỏ hơn burst | Tìm bottleneck, đo send failures, điều chỉnh queue theo memory |
-| Tăng Collector replicas nhưng backlog không giảm | Backend ingest là bottleneck | Scale backend hoặc giảm ingest có kiểm soát |
-| Traces mất khi Collector restart | Chỉ dùng in-memory queue | Xem xét persistent queue/WAL và disk budget |
-| Dashboard latency thiếu dữ liệu | Sampling trace bị dùng làm metric nguồn | Dùng metrics toàn traffic cho SLO |
-| Metrics bị gửi hai lần | Nhiều registry/exporter cùng hoạt động | Inventory registry và disable exporter không cần |
-| Batch lớn nhưng latency export tăng | Flush timeout/size quá cao | Đo batch size và thời gian chờ |
-| Queue lớn nhưng vẫn drop khi outage dài | Retry duration hoặc outage vượt buffer window | Tính buffer time, retry policy và persistence |
-| Collector CPU tăng sau sampling | Sampling đặt sai thứ tự hoặc xử lý trước drop | Đặt processor theo pipeline/version và đo lại |
+| Application heap grows with traffic | High-cardinality tags creating many Meters | Normalize tags, use MeterFilter and detector |
+| Backend metrics ingest spikes | Series count or scrape frequency increased | Count active series, inspect tag combinations and interval |
+| A single histogram creates many series | Too many buckets × tag combinations | Enable histograms only on required meters |
+| High traces ingest | High sampling, many spans/request, or large span payloads | Measure spans/request and reduce payload/sampling deliberately |
+| Exporter queue stays full | Slow backend/network or queue smaller than burst | Find bottleneck, measure send failures, size queue within memory budget |
+| Scaling Collector replicas does not clear backlog | Backend ingest is the bottleneck | Scale backend or reduce ingest intentionally |
+| Traces lost on Collector restart | Using in-memory queue only | Evaluate persistent queue/WAL and disk budget |
+| Latency dashboard missing data | Sampled traces used as metric source | Use full-traffic metrics for SLOs |
+| Metrics sent twice | Multiple registries/exporters active simultaneously | Inventory registries and disable unneeded exporters |
+| Large batches increase export latency | Flush timeout/size set too high | Measure batch size and wait time |
+| Large queue still drops during long outages | Retry duration or outage exceeds buffer window | Calculate buffer time, retry policy, and persistence |
+| Collector CPU increases after sampling | Sampling misplaced in pipeline or processing happens before drop | Order processors per pipeline/version and re-measure |
 
-## 21. Bài thực hành
+## 21. Lab Exercise
 
-Chuẩn bị ứng dụng Spring Modulith có module order, inventory và billing, Actuator, Micrometer và OpenTelemetry exporter.
+Prepare a Spring Modulith application with order, inventory, and billing modules, Actuator, Micrometer, and an OpenTelemetry exporter.
 
-1. Export danh sách meter và Prometheus scrape baseline.
-2. Đếm active series theo metric family và tag combinations.
-3. Chọn một histogram, ghi số bucket và series count trước/sau.
-4. Gửi workload cố định và đo samples/day theo scrape interval 15 giây.
-5. Chuyển interval sang 30 hoặc 60 giây, đo mức giảm và tác động dashboard.
-6. Đo requests/s, spans/request và average span payload.
-7. Tính spans/day ở sampling 100%, 25%, 10% và 5%.
-8. Bật module spans và so sánh chi phí với trace chỉ có HTTP/database spans.
-9. Tăng batch size hoặc schedule delay trong staging; ghi CPU, heap, export latency và queue.
-10. Tạo một tình huống Collector/backend chậm trong môi trường test; quan sát queue, retry và dropped/refused telemetry.
-11. Thử thêm tag có nhiều giá trị trong test; xác nhận detector/MeterFilter phát hiện hoặc giới hạn.
-12. Chọn cấu hình phù hợp với SLO và ghi lại lý do giữ/bỏ từng signal.
+1. Export the meter list and Prometheus baseline scrape.
+2. Count active series by metric family and tag combinations.
+3. Pick one histogram, and record bucket count and series count before/after.
+4. Send a fixed workload and measure samples/day at a 15-second scrape interval.
+5. Change the interval to 30 or 60 seconds, and measure the reduction and dashboard impact.
+6. Measure requests/s, spans/request, and average span payload.
+7. Calculate spans/day at 100%, 25%, 10%, and 5% sampling.
+8. Enable module spans and compare cost against traces with only HTTP/database spans.
+9. Increase batch size or schedule delay in staging; record CPU, heap, export latency, and queue usage.
+10. Simulate a slow Collector/backend in a test environment; observe queues, retries, and dropped/refused telemetry.
+11. Test adding a high-value-count tag in testing; verify detector/MeterFilter detects or caps it.
+12. Select a configuration meeting SLOs and document the rationale for keeping/dropping each signal.
 
-Mẫu ghi kết quả:
+Results template:
 
-| Cấu hình | Samples/day | Spans/day | Export bytes/day | App CPU | Collector memory | Dropped telemetry | Đạt SLO? |
+| Configuration | Samples/day | Spans/day | Export bytes/day | App CPU | Collector memory | Dropped telemetry | Meets SLO? |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
 | Baseline | … | … | … | … | … | … | … |
 | Interval 30s | … | … | … | … | … | … | … |
@@ -641,26 +641,26 @@ Mẫu ghi kết quả:
 | Reduced attributes | … | … | … | … | … | … | … |
 | Tuned batch/queue | … | … | … | … | … | … | … |
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao số meter không bằng số time series được backend lưu?
-2. Scrape interval ảnh hưởng samples/day như thế nào?
-3. Histogram buckets nhân với tag combinations làm tăng cardinality ra sao?
-4. Vì sao order ID và trace ID không phù hợp làm metric tags?
-5. Khác biệt giữa Prometheus pull và Micrometer OTLP push là gì?
-6. Vì sao giảm trace sampling không tự động giảm metrics?
-7. Batch size lớn có thể giảm network overhead nhưng làm tăng chi phí nào?
-8. Queue đầy ở SDK khác queue đầy ở Collector như thế nào?
-9. Khi nào tăng Collector replicas không giải quyết được backlog?
-10. Vì sao tail sampling cần nhận candidate traces trước khi quyết định giữ/bỏ?
+1. Why does meter count not equal the number of time series stored by the backend?
+2. How does scrape interval affect samples/day?
+3. How do histogram buckets multiplied by tag combinations increase cardinality?
+4. Why are order IDs and trace IDs unsuitable as metric tags?
+5. What is the difference between Prometheus pull and Micrometer OTLP push?
+6. Why does lowering trace sampling not automatically reduce metrics?
+7. Large batch sizes can reduce network overhead, yet which costs do they increase?
+8. How does a full queue in the SDK differ from a full queue in the Collector?
+9. When does adding Collector replicas fail to clear a backlog?
+10. Why does tail sampling need to receive candidate traces before deciding to keep or drop them?
 
-## 22. Tổng kết
+## 22. Summary
 
-Chi phí export metrics và traces phụ thuộc vào toàn bộ đường đi từ instrumentation trong ứng dụng tới backend. Metrics thường chịu ảnh hưởng lớn bởi active series, cardinality, histogram buckets và scrape/export interval. Traces chịu ảnh hưởng bởi request rate, spans/request, sampling ratio và kích thước span. Cả hai còn tiêu thụ CPU, memory, network, Collector capacity, backend ingestion và storage.
+Metrics and traces export cost depends on the entire path from in-application instrumentation to the backend. Metrics are heavily driven by active series, cardinality, histogram buckets, and scrape/export intervals. Traces are driven by request rate, spans/request, sampling ratio, and span size. Both also consume CPU, memory, network, Collector capacity, backend ingestion, and storage.
 
-Hãy đo active series, samples/s, spans/s, payload bytes, queue utilization và dropped telemetry trước khi tối ưu. Giảm cardinality và meter không cần thiết trước; sau đó điều chỉnh histogram, interval, sampling, span payload, batch và queue. Đảm bảo metrics vẫn phản ánh toàn traffic cho SLO, traces vẫn đủ để điều tra lỗi, và mọi thay đổi có benchmark chứng minh chi phí giảm mà chất lượng vận hành vẫn đạt yêu cầu.
+Measure active series, samples/s, spans/s, payload bytes, queue utilization, and dropped telemetry before optimizing. Reduce cardinality and unnecessary meters first; then tune histograms, intervals, sampling, span payloads, batching, and queues. Ensure metrics still reflect full traffic for SLOs, traces remain sufficient for debugging errors, and every change is backed by benchmarks proving cost decreased while operational quality remains acceptable.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html).
 - [Spring Boot — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html).

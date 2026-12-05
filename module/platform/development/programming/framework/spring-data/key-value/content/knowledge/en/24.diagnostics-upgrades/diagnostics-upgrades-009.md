@@ -1,35 +1,35 @@
-# Đối chiếu thay đổi API và mặc định truy vấn giữa các dòng phiên bản
+# Comparing API Changes and Query Defaults Across Version Lines
 
-Khi nâng cấp Spring Data KeyValue, cần kiểm tra đồng thời ba phần: API công khai mà ứng dụng gọi, phiên bản Spring Data Commons/Spring Framework đi kèm, và hành vi mặc định của query engine/adapter. Một ứng dụng có thể biên dịch thành công nhưng vẫn thay đổi hành vi truy vấn, sort hoặc mapping khi dependency được nâng cấp. Ngược lại, một thay đổi trong major version của Spring Data Commons có thể ảnh hưởng custom repository dù API riêng của KeyValue không đổi.
+When upgrading Spring Data KeyValue, you must check three areas simultaneously: the public APIs your application calls, the paired Spring Data Commons/Spring Framework versions, and the default behavior of the query engine/adapter. An application may compile cleanly yet still change its query, sort, or mapping behavior when dependencies are upgraded. Conversely, a major-version change in Spring Data Commons can affect custom repositories even when KeyValue-specific APIs have not changed.
 
-Bài học này dùng hai dòng phiên bản Spring Data KeyValue 3.5.x và 4.0.x làm ví dụ đối chiếu. Tại thời điểm tham chiếu, tài liệu 3.5.13 và 4.0.9 thể hiện cùng mặc định chính cho Map repositories và `KeyValueTemplate`; dòng 4.0 bổ sung API `KeySpaceStore`/`keySpaceStoreRef`, đồng thời Spring Data 4 chuyển sang nullability annotations theo JSpecify. Một thay đổi bảo mật quan trọng liên quan tới `Sort` và `SpelPropertyComparator` cũng có mốc phiên bản vá riêng.
+This lesson uses the Spring Data KeyValue 3.5.x and 4.0.x version lines as comparison examples. At the time of reference, the 3.5.13 and 4.0.9 documentation show the same primary defaults for Map repositories and `KeyValueTemplate`; the 4.0 line adds the `KeySpaceStore`/`keySpaceStoreRef` API, while Spring Data 4 switches to JSpecify nullability annotations. An important security change involving `Sort` and `SpelPropertyComparator` also has its own patched version milestones.
 
-## 1. Xác định đúng các phiên bản cần so sánh
+## 1. Identifying the Exact Versions to Compare
 
-Trước khi đọc Javadoc, cần biết chính xác ứng dụng đang dùng phiên bản nào. Spring Data gồm nhiều module có thể có số major/minor khác nhau; không suy ra phiên bản KeyValue chỉ từ phiên bản Spring Boot hoặc Spring Data Commons.
+Before reading Javadoc, know the exact versions your application currently uses. Spring Data comprises multiple modules that can carry different major/minor numbers; do not deduce the KeyValue version solely from the Spring Boot or Spring Data Commons version.
 
-Ghi lại tối thiểu:
+Record at minimum:
 
-- Spring Boot version (nếu ứng dụng dùng Boot).
+- Spring Boot version (if the application uses Boot).
 - Spring Framework version.
 - Spring Data Commons version.
 - Spring Data KeyValue version.
-- Adapter hoặc integration bổ sung mà ứng dụng sử dụng.
-- Java runtime và build tool.
+- Additional adapters or integrations used by the application.
+- Java runtime and build tool.
 
-Ví dụ một bảng đối chiếu trước khi nâng cấp:
+Example pre-upgrade comparison table:
 
-| Thành phần | Dòng hiện tại | Dòng đích |
+| Component | Current Line | Target Line |
 |---|---|---|
 | Spring Data KeyValue | 3.5.x | 4.0.x |
-| Spring Data Commons | 3.5.x tương ứng | 4.0.x tương ứng |
-| Spring Framework | Theo release train hiện tại | Theo yêu cầu của release train đích |
-| Adapter | Phiên bản tương thích hiện tại | Phiên bản tương thích với KeyValue đích |
-| Java | Runtime hiện tại | Runtime tối thiểu của nền tảng đích |
+| Spring Data Commons | Matching 3.5.x | Matching 4.0.x |
+| Spring Framework | Per current release train | Per target release train requirements |
+| Adapter | Current compatible version | Version compatible with target KeyValue |
+| Java | Current runtime | Target platform minimum runtime |
 
-Không nâng riêng `spring-data-keyvalue` lên một version tùy ý trong khi giữ `spring-data-commons` ở version khác. Dùng Spring Data Release Train BOM để nhận bộ version đã được kiểm tra tương thích. Nếu ứng dụng dùng Spring Boot, Boot đã quản lý một bộ Spring Data; chỉ override BOM khi có lý do rõ ràng và đã xác minh compatibility.
+Do not upgrade `spring-data-keyvalue` alone to an arbitrary version while keeping `spring-data-commons` on another version. Use the Spring Data Release Train BOM to obtain a compatibility-tested set of versions. If the application uses Spring Boot, Boot already manages a Spring Data set; override the BOM only for an explicit reason after verifying compatibility.
 
-Ví dụ Maven dùng Spring Data BOM:
+Maven example using the Spring Data BOM:
 
 ```xml
 <dependencyManagement>
@@ -52,23 +52,23 @@ Ví dụ Maven dùng Spring Data BOM:
 </dependencies>
 ```
 
-`spring-data-release` là version của release train, không phải version module `spring-data-keyvalue`. Nếu dùng Spring Boot dependency management, thông thường không cần import thêm một BOM độc lập; hãy theo hướng dẫn của Boot và kiểm tra dependency tree sau khi thay đổi.
+`spring-data-release` is the release train version, not the `spring-data-keyvalue` module version. If using Spring Boot dependency management, importing a separate standalone BOM is normally unnecessary; follow Boot's guidance and inspect the dependency tree after making changes.
 
-## 2. Đối chiếu API bằng tài liệu đúng phiên bản
+## 2. Comparing APIs Using Version-Matched Documentation
 
-Không dùng trang `current` để kết luận một API có tồn tại trong version cũ. Mở Javadoc có version cụ thể cho cả hai dòng và so sánh:
+Do not use the `current` documentation page to conclude whether an API existed in an older version. Open the version-specific Javadoc for both lines and compare:
 
-1. Class/interface có còn tồn tại không?
-2. Package có thay đổi không?
-3. Constructor và method signature có thay đổi không?
-4. Method có thêm/bỏ overload hoặc generic bound không?
-5. Annotation có thêm thuộc tính, thay default hoặc thay kiểu không?
-6. API có `@Deprecated`, `since` hoặc replacement không?
-7. Nullability contract có thay đổi không?
+1. Does the class/interface still exist?
+2. Did the package change?
+3. Did constructors or method signatures change?
+4. Were overloads or generic bounds added or removed?
+5. Did annotations gain attributes, change defaults, or change types?
+6. Does the API have `@Deprecated`, `since`, or a replacement?
+7. Did the nullability contract change?
 
-Với KeyValue, các loại API nên kiểm tra trực tiếp gồm:
+For KeyValue, the API categories to inspect directly include:
 
-| Khu vực | API cần đối chiếu |
+| Area | APIs to Compare |
 |---|---|
 | Mapping | `@KeySpace`, `KeyValueMappingContext`, `KeyValuePersistentEntity` |
 | Template | `KeyValueOperations`, `KeyValueTemplate`, `KeyValueAdapter` |
@@ -77,13 +77,13 @@ Với KeyValue, các loại API nên kiểm tra trực tiếp gồm:
 | Query | `KeyValueQuery`, `QueryEngine`, `PredicateQueryCreator`, `SpELQueryEngine` |
 | Repository factory | `KeyValueRepositoryFactory`, `KeyValueRepositoryFactoryBean`, `QueryCreatorType` |
 
-Đặc biệt chú ý code ứng dụng kế thừa class trong package `support`, triển khai adapter, custom query creator, custom query engine hoặc custom repository factory. Những extension point này thường nhạy cảm hơn API CRUD cơ bản.
+Pay special attention to application code extending classes in `support` packages, implementing adapters, custom query creators, custom query engines, or custom repository factories. These extension points are usually more sensitive than basic CRUD APIs.
 
-## 3. Ví dụ API bổ sung trong dòng 4.0: KeySpaceStore
+## 3. Example API Added in 4.0: KeySpaceStore
 
-Một thay đổi cụ thể trong Map repository configuration là `KeySpaceStore` và thuộc tính `keySpaceStoreRef` của `@EnableMapRepositories`. Javadoc đánh dấu `keySpaceStoreRef` có từ Spring Data KeyValue 4.0.
+A concrete change in Map repository configuration is `KeySpaceStore` and the `keySpaceStoreRef` attribute on `@EnableMapRepositories`. Javadoc marks `keySpaceStoreRef` as available since Spring Data KeyValue 4.0.
 
-API này cho phép cấu hình một bean `KeySpaceStore` làm nơi cung cấp Map cho từng keyspace. Nó mở rộng cách chọn storage backend bên dưới Map repositories:
+This API lets you configure a `KeySpaceStore` bean as the provider of Maps per keyspace. It expands how the storage backend underneath Map repositories can be selected:
 
 ```java
 import java.util.Map;
@@ -122,17 +122,17 @@ class MapStoreConfiguration {
 }
 ```
 
-Ví dụ trên vẫn dùng Map trong bộ nhớ nhưng thay nơi quản lý các Map theo keyspace. Một implementation khác có thể kết nối một storage abstraction khác nếu đáp ứng contract của `KeySpaceStore`.
+The example still uses an in-memory Map, but replaces what manages the Maps per keyspace. Another implementation can plug in a different storage abstraction as long as it satisfies the `KeySpaceStore` contract.
 
-Khi `keySpaceStoreRef` được cấu hình, nó chọn bean `KeySpaceStore` theo tên. Javadoc của `@EnableMapRepositories` cũng nêu `mapType` mặc định là `ConcurrentHashMap`; `mapType` bị bỏ qua khi có `KeySpaceStore` tường minh hoặc khi ApplicationContext đã có `KeyValueTemplate` riêng. Do đó, nếu ứng dụng đang dựa vào `mapType`, hãy kiểm tra xem sau nâng cấp cấu hình có thêm `keySpaceStoreRef` hoặc custom template làm thay đổi nguồn storage hay không.
+When `keySpaceStoreRef` is configured, it selects the `KeySpaceStore` bean by name. `@EnableMapRepositories` Javadoc also notes that `mapType` defaults to `ConcurrentHashMap`; `mapType` is ignored when an explicit `KeySpaceStore` is present or when the `ApplicationContext` already has its own `KeyValueTemplate`. Therefore, if your application relies on `mapType`, check whether an upgrade adds `keySpaceStoreRef` or a custom template that alters the storage source.
 
-Trong dòng 3.5, cấu hình Map repositories thường chọn kiểu Map bằng `mapType` hoặc cung cấp `KeyValueTemplate`/adapter riêng. Không tham chiếu `KeySpaceStore` hoặc `keySpaceStoreRef` trong source cần biên dịch với 3.5.x; đây là API được đánh dấu `Since 4.0`.
+In the 3.5 line, Map repository configuration typically chooses the Map type via `mapType` or provides a custom `KeyValueTemplate`/adapter. Do not reference `KeySpaceStore` or `keySpaceStoreRef` in source that must compile against 3.5.x; this API is marked `Since 4.0`.
 
-## 4. Mặc định query của Map repositories: 3.5 và 4.0
+## 4. Map Repository Query Defaults: 3.5 and 4.0
 
-Đối chiếu tài liệu Map Repositories của Spring Data KeyValue 3.5.13 và 4.0.9 cho thấy mặc định query creator vẫn là `PredicateQueryCreator`. Nó cho phép Spring Data suy diễn query và sort expression từ tên phương thức repository.
+Comparing the Map Repositories documentation for Spring Data KeyValue 3.5.13 and 4.0.9 shows that the default query creator remains `PredicateQueryCreator`. It allows Spring Data to derive query and sort expressions from repository method names.
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.List;
@@ -151,41 +151,41 @@ interface PersonRepository extends CrudRepository<Person, String> {
 }
 ```
 
-Ở cả hai dòng tài liệu được đối chiếu:
+In both compared documentation lines:
 
-- `@EnableMapRepositories` kích hoạt Map repositories.
-- Map repositories chạy trên `KeyValueTemplate`.
-- Query creator mặc định là `PredicateQueryCreator`.
-- Có thể thay `QueryEngine` và `QueryCreator` bằng cấu hình riêng.
-- Query engine phải hiểu kiểu query mà query creator tạo ra.
+- `@EnableMapRepositories` activates Map repositories.
+- Map repositories run on `KeyValueTemplate`.
+- The default query creator is `PredicateQueryCreator`.
+- `QueryEngine` and `QueryCreator` can be replaced with custom configuration.
+- The query engine must understand the query type produced by the query creator.
 
-| Hành vi Map repository | 3.5.13 | 4.0.9 |
+| Map Repository Behavior | 3.5.13 | 4.0.9 |
 |---|---|---|
-| Query creator mặc định | `PredicateQueryCreator` | `PredicateQueryCreator` |
-| Derived query theo method name | Có | Có |
-| Derived sort theo method name | Có | Có |
-| Tùy chỉnh QueryEngine/QueryCreator | Có | Có |
-| Yêu cầu query engine tương thích creator | Có | Có |
-| Cấu hình `keySpaceStoreRef` | Chưa có trong dòng 3.5 | Có, từ 4.0 |
+| Default query creator | `PredicateQueryCreator` | `PredicateQueryCreator` |
+| Derived queries by method name | Yes | Yes |
+| Derived sorting by method name | Yes | Yes |
+| Customizable `QueryEngine`/`QueryCreator` | Yes | Yes |
+| Requires query engine compatible with creator | Yes | Yes |
+| `keySpaceStoreRef` configuration | Not in 3.5 line | Yes, since 4.0 |
 
-Vì vậy, không nên cho rằng nâng từ 3.5 lên 4.0 tự động đổi toàn bộ semantics của derived query trên Map repositories. Hãy kiểm tra chính query method và adapter đang dùng, đồng thời xem các API cấu hình bổ sung có làm thay đổi backend hay không.
+Therefore, do not assume upgrading from 3.5 to 4.0 automatically changes all derived query semantics on Map repositories. Inspect the actual query methods and adapter in use, and check whether newly added configuration APIs change the backend.
 
-## 5. Phân biệt mặc định repository query và template query
+## 5. Distinguishing Repository Query Defaults from Template Query Defaults
 
-Một nguồn nhầm lẫn là gộp query creator của Map repository với query engine của `KeyValueTemplate`. Đây là hai đường cấu hình liên quan nhưng có vai trò khác nhau.
+A common source of confusion is conflating Map repository's query creator with `KeyValueTemplate`'s query engine. These are two related configuration paths with different roles.
 
-**Map repository:** tài liệu 3.5 và 4.0 đều nêu `PredicateQueryCreator` là query creator mặc định để tạo predicate từ method name.
+**Map repository:** both the 3.5 and 4.0 docs state `PredicateQueryCreator` is the default query creator to build predicates from method names.
 
-**KeyValueTemplate:** tài liệu cả hai dòng mô tả Map adapter cơ bản dùng `ConcurrentHashMap`, và query/sort trực tiếp qua template mặc định dùng `SpELQueryEngine`. Sort được xử lý qua `SpelPropertyComparator` lấy từ `Sort` clause.
+**KeyValueTemplate:** documentation for both lines describes the default Map adapter as using `ConcurrentHashMap`, and direct queries/sorts through the template default to `SpELQueryEngine`. Sorting is handled via `SpelPropertyComparator` derived from the `Sort` clause.
 
-| Thành phần | Mặc định được tài liệu mô tả | Phạm vi |
+| Component | Documented Default | Scope |
 |---|---|---|
-| Map adapter mặc định của template | Map bọc `ConcurrentHashMap` | Storage trong bộ nhớ |
-| Map repository query creator | `PredicateQueryCreator` | Derived query từ method name |
-| Template query engine | `SpELQueryEngine` | Query trực tiếp qua `KeyValueTemplate` |
-| Template sort | `SpelPropertyComparator` | Sort theo property qua SpEL |
+| Template's default Map adapter | Map backed by `ConcurrentHashMap` | In-memory storage |
+| Map repository query creator | `PredicateQueryCreator` | Derived queries from method names |
+| Template query engine | `SpELQueryEngine` | Direct queries via `KeyValueTemplate` |
+| Template sort | `SpelPropertyComparator` | Property sorting via SpEL |
 
-Ví dụ query trực tiếp qua template:
+Example of querying directly via template:
 
 ```java
 import java.util.List;
@@ -198,7 +198,7 @@ KeyValueQuery<String> query =
 List<Person> people = keyValueTemplate.find(query, Person.class);
 ```
 
-Ví dụ sort:
+Sorting example:
 
 ```java
 import java.util.List;
@@ -214,37 +214,37 @@ query.setSort(Sort.by(Sort.Direction.DESC, "age"));
 List<Person> people = keyValueTemplate.find(query, Person.class);
 ```
 
-Khi dùng SpEL để query hoặc sort property, entity cần getter và setter phù hợp theo tài liệu Template API. Nếu ứng dụng đổi từ repository method sang query trực tiếp qua template, đừng giả định hai đường này dùng cùng query creator.
+When using SpEL to query or sort properties, entities need appropriate getters and setters per the Template API docs. If the application switches from a repository method to querying directly via template, do not assume both paths use the same query creator.
 
-## 6. QueryEngine và QueryCreator phải tương thích
+## 6. QueryEngine and QueryCreator Must Be Compatible
 
-`QueryCreator` chuyển metadata của derived query thành một dạng criteria. `QueryEngine` thực thi criteria đó trên adapter. Nếu tùy chỉnh một phía mà không tùy chỉnh phía còn lại, repository có thể khởi tạo được nhưng query thất bại khi chạy.
+`QueryCreator` converts derived query metadata into a criteria representation. `QueryEngine` executes those criteria against the adapter. If you customize one side without the other, the repository may initialize successfully yet fail when queries execute.
 
-Ví dụ, cấu hình creator tạo `Predicate` yêu cầu query engine có khả năng đánh giá predicate đó. Nếu engine chỉ xử lý biểu thức SpEL, cặp cấu hình không tương thích.
+For example, configuring a creator that emits `Predicate` requires a query engine capable of evaluating that predicate. If the engine only processes SpEL expressions, the configuration pair is incompatible.
 
-Khi nâng cấp, kiểm tra:
+When upgrading, verify:
 
-- `@EnableMapRepositories.queryCreator` có còn dùng class tồn tại và đúng constructor không?
-- `queryEngineFactory` có còn implement contract hiện tại không?
-- `SortAccessor` hoặc comparator tùy biến có tương thích không?
-- Custom `KeyValueAdapter` có hỗ trợ kiểu criteria mà query engine truyền xuống không?
-- Test có kiểm tra query thực thi trên dữ liệu thật hay chỉ xác minh repository bean được tạo?
+- Does `@EnableMapRepositories.queryCreator` still reference an existing class with the right constructor?
+- Does `queryEngineFactory` still implement the current contract?
+- Is any custom `SortAccessor` or comparator still compatible?
+- Does a custom `KeyValueAdapter` support the criteria type passed down by the query engine?
+- Do tests run actual queries on real data rather than merely verifying the repository bean is created?
 
-Nên có một test cho mỗi query pattern quan trọng: equality, range, `In`, nested property nếu dùng, sort, paging và query rỗng. Những keyword hoặc operator chưa được adapter hỗ trợ cần được xác định rõ trong contract của ứng dụng.
+Have a test for each critical query pattern: equality, range, `In`, nested properties if used, sorting, paging, and empty queries. Keywords or operators unsupported by the adapter should be explicitly defined in the application's contract.
 
-## 7. Thay đổi nullability trong Spring Data 4
+## 7. Nullability Changes in Spring Data 4
 
-Spring Data 4 cùng Spring Framework 7 chuyển API nullability sang JSpecify. Các annotation nullability của Spring như `org.springframework.lang.Nullable` và `@NonNullApi` được đánh dấu deprecated trong Spring Framework 7; Spring Data khuyến nghị dùng JSpecify cho các ràng buộc nullability mới.
+Spring Data 4 together with Spring Framework 7 migrate API nullability to JSpecify. Spring's own nullability annotations such as `org.springframework.lang.Nullable` and `@NonNullApi` are marked deprecated in Spring Framework 7; Spring Data recommends using JSpecify for new nullability constraints.
 
-Điều này đặc biệt liên quan nếu ứng dụng:
+This is especially relevant if your application:
 
-- Viết custom repository interface hoặc custom repository implementation.
-- Override method từ Spring Data API.
-- Tích hợp Kotlin và dựa vào null-safety của Java API.
-- Dùng reflection để đọc annotation nullability.
-- Có utility riêng phân tích `@NonNullApi` hoặc `@Nullable`.
+- Writes custom repository interfaces or custom repository implementations.
+- Overrides methods from Spring Data APIs.
+- Integrates Kotlin and relies on Java API null-safety.
+- Uses reflection to inspect nullability annotations.
+- Has custom utilities parsing `@NonNullApi` or `@Nullable`.
 
-Ví dụ khai báo một kết quả có thể vắng mặt bằng JSpecify:
+Example declaring a possibly absent result with JSpecify:
 
 ```java
 import org.jspecify.annotations.Nullable;
@@ -256,23 +256,23 @@ public interface ProductLookup {
 }
 ```
 
-Với repository CRUD, nên ưu tiên kiểu trả về thể hiện rõ absence như `Optional<Product>` cho lookup đơn trị. Khi override method có nullness contract, lặp lại annotation phù hợp; nullness annotation không tự được kế thừa theo cách có thể giả định từ superclass.
+For CRUD repositories, prefer return types that express absence explicitly such as `Optional<Product>` for single-value lookups. When overriding methods with nullness contracts, repeat the appropriate annotations; nullness annotations are not automatically inherited in the way one might assume from a superclass.
 
-Trong Spring Data Commons, `NullableUtils` được đánh dấu deprecated từ 4.0 để chuyển sang `Nullness` và JSpecify. Nếu code nội bộ gọi trực tiếp utility này, cần đọc Javadoc của đúng phiên bản để chuyển sang API thay thế. Đây là thay đổi ở Commons dùng chung, không phải một thay đổi riêng trong query creator của KeyValue.
+In Spring Data Commons, `NullableUtils` is marked deprecated starting in 4.0 in favor of `Nullness` and JSpecify. If internal code calls this utility directly, read the Javadoc of your exact version to migrate to the replacement API. This is a change in shared Commons, not a KeyValue-specific query creator change.
 
-## 8. Lưu ý bảo mật khi nâng cấp query và Sort
+## 8. Security Considerations When Upgrading Queries and Sort
 
-Spring công bố CVE-2026-41719 cho Spring Data KeyValue: SpEL injection có thể xảy ra nếu ứng dụng truyền `Sort` từ input không tin cậy vào repository query method sử dụng `SpelPropertyComparator`.
+Spring disclosed CVE-2026-41719 for Spring Data KeyValue: SpEL injection can occur if an application passes a `Sort` from untrusted input into a repository query method that uses `SpelPropertyComparator`.
 
-Advisory nêu các điều kiện cần đồng thời có:
+The advisory specifies conditions that must all hold:
 
-1. Ứng dụng dùng `SpelPropertyComparator` để sort.
-2. Phương thức có thể được gọi từ input không tin cậy, ví dụ REST endpoint tùy chỉnh.
-3. Input sort chưa được làm sạch được truyền trực tiếp vào phương thức.
+1. The application uses `SpelPropertyComparator` for sorting.
+2. The method can be invoked from untrusted input, such as a custom REST endpoint.
+3. Unsanitized sort input is passed directly into the method.
 
-Các version bị ảnh hưởng được advisory liệt kê gồm 4.0.0–4.0.5, 3.5.0–3.5.11 và một số dòng cũ hơn. Mốc vá OSS tương ứng là 4.0.6 và 3.5.12. Khi nâng cấp, dùng bản patch mới nhất còn được hỗ trợ trong release train tương thích, không dừng ở mốc vá tối thiểu nếu đã có service release mới hơn.
+Affected versions listed by the advisory include 4.0.0–4.0.5, 3.5.0–3.5.11, and some older lines. The corresponding OSS patched milestones are 4.0.6 and 3.5.12. When upgrading, adopt the latest supported patch release in a compatible release train rather than stopping at the minimum patch version if newer service releases exist.
 
-Ngoài việc nâng version, API nhận sort từ client nên dùng allow-list:
+In addition to upgrading versions, APIs accepting sort parameters from clients should use an allow-list:
 
 ```java
 private static final Set<String> ALLOWED_SORT_PROPERTIES =
@@ -291,98 +291,98 @@ Sort toSort(String requestedProperty, boolean descending) {
 }
 ```
 
-Không chuyển trực tiếp chuỗi sort tùy ý từ query parameter sang `Sort.by(...)`. Allow-list giới hạn client vào các property mà API chủ động công khai và giúp giảm rủi ro khi có khác biệt trong sort accessor hoặc comparator giữa các version.
+Do not pass arbitrary sort strings from query parameters straight into `Sort.by(...)`. An allow-list restricts clients to properties explicitly exposed by the API and reduces risk when sort accessors or comparators differ between versions.
 
-## 9. Đối chiếu dependency và API trong dự án
+## 9. Comparing Dependencies and APIs in Your Project
 
-Khi cần xác minh ứng dụng đang nạp đúng version, dùng dependency report của build tool:
+When verifying that the application loads the right versions, use your build tool's dependency report:
 
 ```bash
 mvn dependency:tree -Dincludes=org.springframework.data:*,org.springframework:spring-core
 ```
 
-Với Gradle:
+With Gradle:
 
 ```bash
 ./gradlew dependencies --configuration runtimeClasspath
 ```
 
-Kiểm tra các điểm sau trong output:
+Check the following points in the output:
 
-- Chỉ có một version hiệu lực cho mỗi artifact Spring Data.
-- `spring-data-keyvalue` và `spring-data-commons` nằm trong cùng release train tương thích.
-- Spring Framework version phù hợp với release train.
-- Không có dependency transitively kéo một version cũ hơn ngoài dự kiến.
-- Adapter bên ngoài được nâng cùng với module mà nó tích hợp.
+- Only one effective version exists for each Spring Data artifact.
+- `spring-data-keyvalue` and `spring-data-commons` belong to the same compatible release train.
+- Spring Framework version matches the release train.
+- No dependency transitively pulls in an unexpectedly older version.
+- External adapters are upgraded alongside the module they integrate with.
 
-Nếu compile báo lỗi sau khi đổi version, phân loại theo nguyên nhân:
+If compilation fails after changing versions, classify by cause:
 
-| Dấu hiệu | Hướng kiểm tra |
+| Symptom | Investigation Direction |
 |---|---|
-| `cannot find symbol` | Class/method bị đổi, chuyển package hoặc không có trong version đích |
-| `method does not override` | Chữ ký method của superclass/interface đã đổi |
-| Constructor không khớp | Factory/adapter extension point có constructor mới hoặc generic bound mới |
-| Lỗi nullability/Kotlin | JSpecify contract, `@Nullable` hoặc override annotations |
-| `NoSuchMethodError` khi chạy | Dependency conflict; compile classpath và runtime classpath khác nhau |
-| Repository tạo được nhưng query lỗi | QueryCreator, QueryEngine, criteria hoặc adapter không tương thích |
-| Sort lỗi khi nhận input | Kiểm tra comparator, allow-list và CVE-2026-41719 |
+| `cannot find symbol` | Class/method was renamed, moved package, or does not exist in target version |
+| `method does not override` | Superclass/interface method signature changed |
+| Constructor mismatch | Factory/adapter extension point has new constructor or generic bounds |
+| Nullability/Kotlin errors | JSpecify contract, `@Nullable`, or override annotations |
+| `NoSuchMethodError` at runtime | Dependency conflict; compile classpath and runtime classpath differ |
+| Repository creates fine, but queries fail | Incompatible `QueryCreator`, `QueryEngine`, criteria, or adapter |
+| Sort fails on input | Check comparator, allow-list, and CVE-2026-41719 |
 
-## 10. Quy trình nâng cấp theo từng bước
+## 10. Step-by-Step Upgrade Procedure
 
-Nâng cấp qua một major line nên có các bước kiểm soát:
+Upgrading across a major line should follow controlled steps:
 
-1. **Chụp baseline:** lưu dependency tree, JDK, Spring Boot/Framework, test result và các query quan trọng.
-2. **Chọn release train:** xác định Boot/Framework tương thích và dùng BOM để đồng bộ Spring Data modules.
-3. **Đọc release notes:** nếu nhảy qua nhiều dòng, đọc ghi chú của từng dòng trung gian, không chỉ version đích.
-4. **Đối chiếu Javadoc:** kiểm tra constructors, methods, annotation attributes, defaults và deprecations của các extension point đang dùng.
-5. **Kiểm tra query defaults:** xác nhận `PredicateQueryCreator`, `SpELQueryEngine`, sort accessor và adapter configuration.
-6. **Rà soát API mới:** nếu dùng 4.0+, cân nhắc `KeySpaceStore`/`keySpaceStoreRef` khi cần storage backend tùy biến.
-7. **Rà soát nullability:** chuyển custom API sang JSpecify và xử lý utility deprecated trong Commons.
-8. **Rà soát bảo mật:** xác nhận version đã vá CVE-2026-41719 và sort từ client được allow-list.
-9. **Biên dịch trước:** sửa compile error, không bỏ qua warning deprecated mới xuất hiện.
-10. **Chạy test repository:** CRUD, ID generation, duplicate key, derived query, sort, paging, mapping và custom adapter.
-11. **Chạy integration test:** xác minh semantics trên adapter thật, đặc biệt nếu adapter có query engine riêng.
-12. **So sánh baseline:** đối chiếu kết quả trước/sau bằng cùng dataset và assertion; kiểm tra cả latency nếu query engine hoặc sort accessor thay đổi.
-13. **Triển khai có quan sát:** theo dõi exception, query latency, heap và log sau nâng cấp; giữ khả năng rollback theo quy trình phát hành của ứng dụng.
+1. **Capture a baseline:** record the dependency tree, JDK, Spring Boot/Framework versions, test results, and key queries.
+2. **Choose the release train:** verify Boot/Framework compatibility and use the BOM to align Spring Data modules.
+3. **Read release notes:** if jumping across multiple lines, read the notes for every intermediate line, not just the target version.
+4. **Cross-check Javadoc:** inspect constructors, methods, annotation attributes, defaults, and deprecations for all extension points used.
+5. **Verify query defaults:** confirm `PredicateQueryCreator`, `SpELQueryEngine`, sort accessors, and adapter configuration.
+6. **Review new APIs:** if on 4.0+, consider `KeySpaceStore`/`keySpaceStoreRef` when custom storage backends are needed.
+7. **Review nullability:** migrate custom APIs to JSpecify and handle deprecated utilities in Commons.
+8. **Review security:** verify patched versions for CVE-2026-41719 and ensure client sort inputs are allow-listed.
+9. **Compile first:** fix compilation errors and do not ignore newly surfaced deprecation warnings.
+10. **Run repository tests:** CRUD, ID generation, duplicate keys, derived queries, sorting, paging, mapping, and custom adapters.
+11. **Run integration tests:** verify semantics on the real adapter, especially if the adapter has its own query engine.
+12. **Compare against baseline:** compare before/after results using the same dataset and assertions; also check latency if the query engine or sort accessor changed.
+13. **Deploy with observability:** monitor exceptions, query latency, heap, and logs after upgrading; keep rollback readiness per your application's release process.
 
-## 11. Ma trận kiểm thử hồi quy cho KeyValue
+## 11. Regression Test Matrix for KeyValue
 
-Một ma trận nhỏ giúp không bỏ sót hành vi mặc định:
+A compact matrix ensures default behaviors are not overlooked:
 
-| Khu vực | Test cần có | Điều cần xác nhận |
+| Area | Required Test | What to Confirm |
 |---|---|---|
-| Mapping | Lưu và đọc entity có `@Id`, `@KeySpace` | ID, keyspace và property mapping không đổi |
-| CRUD | Insert, update, delete, exists, find | Hợp đồng repository vẫn đúng |
-| ID | ID tự sinh và ID gán trước | Entity state detection và generator đúng |
-| Derived query | Equality, range, `In`, `And`/`Or` đang dùng | PredicateQueryCreator tạo kết quả mong đợi |
-| Template query | Query SpEL trực tiếp | SpELQueryEngine và property accessor hoạt động |
-| Sort | Sort cố định và sort từ API | Thứ tự đúng, property đầu vào nằm trong allow-list |
-| Query customization | QueryCreator/QueryEngine tùy biến | Hai thành phần tương thích |
-| Storage | mapType, KeySpaceStore hoặc custom template | Đúng store được chọn và đúng lifecycle |
-| Nullability | Custom repository API và Kotlin caller nếu có | JSpecify contract đúng |
-| Adapter | Integration test trên store thật | Query, transaction và lỗi theo đúng adapter |
+| Mapping | Save and read entity with `@Id`, `@KeySpace` | ID, keyspace, and property mapping remain unchanged |
+| CRUD | Insert, update, delete, exists, find | Repository contract still holds |
+| ID | Auto-generated IDs and pre-assigned IDs | Entity state detection and generator work properly |
+| Derived query | Equality, range, `In`, `And`/`Or` in use | `PredicateQueryCreator` produces expected results |
+| Template query | Direct SpEL queries | `SpELQueryEngine` and property accessors work |
+| Sort | Fixed sort and API-driven sort | Ordering is accurate; input properties are allow-listed |
+| Query customization | Custom `QueryCreator`/`QueryEngine` | Both components are compatible |
+| Storage | `mapType`, `KeySpaceStore`, or custom template | Right store selected with proper lifecycle |
+| Nullability | Custom repository APIs and Kotlin callers if any | JSpecify contract is accurate |
+| Adapter | Integration tests on real store | Queries, transactions, and errors match adapter semantics |
 
-Không chỉ kiểm tra ứng dụng khởi động thành công. Nhiều khác biệt chỉ xuất hiện khi query được thực thi với dữ liệu, sort hoặc kiểu property cụ thể.
+Do not merely test that the application starts up. Many differences only appear when queries execute with specific data, sorts, or property types.
 
-## 12. Những lỗi thường gặp khi đối chiếu version
+## 12. Common Mistakes When Comparing Versions
 
-**Dùng Javadoc `current` cho version cũ.** Một method mới có thể không tồn tại trong version đang chạy. Mở tài liệu versioned cho cả source và target.
+**Using `current` Javadoc for an older version.** A new method may not exist in the currently running version. Open versioned docs for both source and target.
 
-**Nâng riêng một Spring Data module.** Có thể tạo tổ hợp Commons/KeyValue không tương thích. Dùng release train BOM và xem dependency tree.
+**Upgrading one Spring Data module alone.** This can create incompatible Commons/KeyValue combinations. Use the release train BOM and inspect the dependency tree.
 
-**Nhầm query creator với query engine.** `PredicateQueryCreator` của Map repository và `SpELQueryEngine` của template query là hai phần khác nhau. Kiểm tra đúng đường truy vấn ứng dụng sử dụng.
+**Confusing query creator with query engine.** Map repository's `PredicateQueryCreator` and template query's `SpELQueryEngine` are two separate parts. Inspect the exact query path your application uses.
 
-**Giả định mặc định query đã đổi chỉ vì major version tăng.** Đối chiếu tài liệu cho thấy 3.5.13 và 4.0.9 cùng mô tả `PredicateQueryCreator` mặc định cho Map repositories. Hãy kiểm tra từng default thay vì suy luận từ số major.
+**Assuming query defaults changed merely because the major version incremented.** Documentation comparisons show 3.5.13 and 4.0.9 both describe `PredicateQueryCreator` as default for Map repositories. Check each default instead of guessing from the major number.
 
-**Bỏ qua API mới của Map storage.** `KeySpaceStore`/`keySpaceStoreRef` có từ 4.0; nếu cần backend tùy biến, kiểm tra API này thay vì tiếp tục ép cấu hình vào `mapType`.
+**Overlooking new Map storage APIs.** `KeySpaceStore`/`keySpaceStoreRef` exist since 4.0; when needing a custom backend, check this API instead of forcing everything through `mapType`.
 
-**Bỏ qua JSpecify.** Custom repository override hoặc Kotlin integration có thể phát sinh nullability warning hoặc sai hợp đồng khi chuyển sang Spring Data 4.
+**Ignoring JSpecify.** Custom repository overrides or Kotlin integrations can emit nullability warnings or contract mismatches when moving to Spring Data 4.
 
-**Truyền Sort từ client trực tiếp.** Sort property không tin cậy có thể mở ra rủi ro SpEL trên các version bị ảnh hưởng. Nâng lên bản vá và allow-list property.
+**Passing `Sort` directly from clients.** Untrusted sort properties can open SpEL risks on affected versions. Upgrade to patched releases and allow-list properties.
 
-**Chỉ compile mà không chạy query.** Query engine và adapter có thể không tương thích dù repository bean tạo thành công. Chạy integration test cho query thật.
+**Compiling without running queries.** Query engine and adapter may be incompatible even when repository beans instantiate fine. Run integration tests with real queries.
 
-## 13. Tài liệu tham chiếu theo phiên bản
+## 13. Versioned Reference Documentation
 
 - [Spring Data KeyValue 3.5 — Map Repositories](https://docs.spring.io/spring-data/keyvalue/reference/3.5/keyvalue/repository/map-repositories.html)
 - [Spring Data KeyValue 4.0 — Map Repositories](https://docs.spring.io/spring-data/keyvalue/reference/4.0/keyvalue/repository/map-repositories.html)
@@ -393,4 +393,4 @@ Không chỉ kiểm tra ứng dụng khởi động thành công. Nhiều khác 
 - [Spring Data Commons — Null Handling and JSpecify](https://docs.spring.io/spring-data/commons/reference/repositories/null-handling.html)
 - [Spring Security Advisory: CVE-2026-41719](https://spring.io/security/cve-2026-41719)
 
-Đối chiếu version có hiệu quả khi so sánh đúng release train, đọc API và mặc định theo version cụ thể, rồi kiểm chứng bằng test trên adapter thật. Với Map repositories, dòng 3.5 và 4.0 giữ cùng mặc định query creator trong tài liệu được đối chiếu; các khác biệt cần chú ý nằm ở API storage mới của 4.0, nullability của Spring Data 4 và các bản vá bảo mật liên quan tới sort qua SpEL.
+Version comparison is effective when you compare matching release trains, read APIs and defaults for the exact versions, and verify with tests on the real adapter. For Map repositories, the 3.5 and 4.0 lines keep the same default query creator in the compared docs; the notable differences lie in 4.0's new storage API, Spring Data 4 nullability, and security patches related to SpEL sorting.

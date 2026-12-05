@@ -1,14 +1,14 @@
-# Quản lý ranh giới giao dịch cơ sở dữ liệu khi gọi dịch vụ AI
+# Managing Database Transaction Boundaries When Calling AI Services
 
-Khi một nghiệp vụ vừa cập nhật database vừa gọi chat model/provider AI, hai thao tác đó thuộc hai hệ thống độc lập. Transaction của Spring quản lý tài nguyên database được cấu hình trong ứng dụng; nó không thể rollback một request đã được provider nhận và xử lý. Vì vậy, không nên giữ transaction database mở trong toàn bộ thời gian chờ AI. Cách an toàn hơn là chia quy trình thành các transaction ngắn: chuẩn bị và ghi nhận công việc, gọi AI bên ngoài transaction, sau đó mở transaction khác để lưu kết quả đã kiểm tra.
+When a business flow both updates a database and calls an AI chat model/provider, those two operations belong to independent systems. Spring's transaction manager coordinates the database resources configured in your application; it cannot roll back a request already received and processed by an AI provider. Therefore, never hold a database transaction open for the entire duration of an AI call. A safer design splits the workflow into short transactions: prepare and record the work, call the AI outside any transaction, and then open another transaction to persist the validated result.
 
-Ranh giới này đặc biệt quan trọng vì lời gọi AI phụ thuộc mạng, có độ trễ khó dự đoán, có thể timeout sau khi provider đã xử lý, có thể bị retry và thường phát sinh chi phí. Một transaction dài làm giữ connection/lock trong lúc không có thao tác database, gây nghẽn connection pool và tăng nguy cơ deadlock hoặc timeout. Ngược lại, nếu tách các bước mà không thiết kế trạng thái, idempotency và phục hồi, ứng dụng có thể lưu thiếu kết quả hoặc gọi model nhiều lần ngoài ý muốn.
+This boundary is especially important because AI calls rely on the network, exhibit unpredictable latency, may time out after the provider already processed the request, may be retried, and typically incur cost. A long transaction holds database connections and locks while doing no database work, exhausting the connection pool and raising the risk of deadlocks or timeouts. Conversely, splitting steps without designing state, idempotency, and recovery can lead to missing results or unintended duplicate model calls.
 
-## 1. Vì sao không giữ transaction qua lời gọi AI?
+## 1. Why Should You Not Hold a Transaction Across an AI Call?
 
-Transaction database thường được dùng để gom các thao tác đọc/ghi có liên quan thành một đơn vị commit hoặc rollback. Ví dụ cập nhật trạng thái đơn hàng và ghi lịch sử đơn hàng cần thành công cùng nhau. Nhưng request đến AI provider là một lời gọi mạng nằm ngoài transaction manager của database.
+Database transactions group related reads and writes into a single commit or rollback unit—for example, updating an order status and writing an order history entry together. A request to an AI provider, however, is a network call outside the database transaction manager.
 
-Một flow dễ gây vấn đề:
+A problematic flow:
 
     @Transactional
     public Summary summarizeAndSave(Long documentId) {
@@ -21,93 +21,93 @@ Một flow dễ gây vấn đề:
         return repository.save(document);
     }
 
-Trong ví dụ này, transaction có thể mở trước khi truy vấn document và chỉ kết thúc sau khi model trả lời. Nếu provider mất 20 giây, connection database có thể bị giữ trong suốt khoảng thời gian đó dù ứng dụng không cần ghi database. Khi nhiều request chạy đồng thời, connection pool nhanh chóng cạn.
+In this example, the transaction opens before querying the document and ends only after the model replies. If the provider takes 20 seconds, a database connection may be held that entire time even though no database write is happening. Under concurrent traffic, the connection pool is quickly exhausted.
 
-Các rủi ro chính:
+Key risks:
 
-- Giữ database connection và transaction context trong lúc chờ mạng.
-- Giữ row lock hoặc các lock khác lâu hơn cần thiết.
-- Tăng khả năng transaction timeout, deadlock và contention.
-- Làm giảm throughput của các request database khác.
-- Tạo cảm giác sai rằng rollback database có thể hoàn tác request AI.
-- Khó retry vì không biết provider đã xử lý request trước khi client timeout hay chưa.
+- Holding a database connection and transaction context while waiting on the network.
+- Holding row locks or other locks longer than necessary.
+- Increasing the likelihood of transaction timeouts, deadlocks, and contention.
+- Degrading throughput for unrelated database requests.
+- Creating a false impression that a database rollback undoes the AI request.
+- Complicating retries because you cannot tell whether the provider processed the request before the client timed out.
 
-Chỉ nên giữ transaction mở cho phần thao tác database ngắn, có tính nguyên tử thực sự. Gọi provider bên ngoài transaction đó.
+Keep transactions open only for brief, genuinely atomic database operations. Invoke the provider outside those transactions.
 
-## 2. Database transaction không bao trùm provider request
+## 2. Database Transactions Do Not Span Provider Requests
 
-Một transaction manager JDBC/JPA thường quản lý transaction trên database mà nó kết nối. Nó không tự tham gia vào transaction của dịch vụ AI bên ngoài. Nếu database rollback sau khi provider đã tạo câu trả lời, provider không tự xóa kết quả, hoàn lại token hoặc đảo ngược chi phí.
+A JDBC/JPA transaction manager coordinates transactions only on its connected database. It does not enlist an external AI service in the transaction. If the database rolls back after the provider generated an answer, the provider does not automatically delete the result, refund tokens, or reverse charges.
 
-Ví dụ trình tự:
+Example sequence:
 
-1. Ứng dụng mở transaction.
-2. Ứng dụng đọc dữ liệu và gọi provider.
-3. Provider hoàn thành việc sinh nội dung.
-4. Ứng dụng gặp lỗi khi ghi database.
-5. Database rollback.
+1. The application opens a transaction.
+2. The application reads data and calls the provider.
+3. The provider finishes generating content.
+4. The application encounters an error while writing to the database.
+5. The database rolls back.
 
-Kết quả AI vẫn đã được tạo ở phía provider dù database không lưu được. Đây là một dạng trạng thái không đồng bộ giữa hai hệ thống. Không có annotation @Transactional nào tự biến database và provider thành một distributed transaction có atomic commit.
+The AI output was still generated on the provider side even though the database could not save it. This creates inconsistency between the two systems. No `@Transactional` annotation turns a database and an AI provider into a single atomic distributed transaction.
 
-Vì thế, cần thiết kế quy trình có trạng thái và khả năng phục hồi. Hãy xem lời gọi AI như một external side effect có thể hoàn tất độc lập, có timeout, có thể không xác định kết quả khi mất kết nối và có thể phát sinh chi phí.
+Therefore, design workflows with explicit state and recovery. Treat an AI call as an external side effect that can finish independently, time out, leave an uncertain outcome on disconnect, and incur cost.
 
-## 3. Chia quy trình thành các transaction ngắn
+## 3. Splitting Workflows into Short Transactions
 
-Một pattern phổ biến gồm ba pha:
+A common pattern has three phases:
 
-1. **Prepare/claim:** mở transaction ngắn để xác thực dữ liệu, ghi nhận yêu cầu AI hoặc claim job, lưu snapshot/phiên bản đầu vào và chuyển trạng thái sang PENDING/RUNNING. Commit transaction.
-2. **Call AI:** gọi ChatClient hoặc ChatModel bên ngoài transaction database. Không giữ connection/lock database trong lúc chờ provider.
-3. **Finalize:** sau khi nhận và validate output, mở transaction mới để lưu kết quả, metadata cần thiết và chuyển trạng thái sang COMPLETED. Nếu lỗi, mở transaction riêng để ghi FAILED hoặc RETRY_WAIT.
+1. **Prepare/claim:** open a short transaction to validate data, record the AI request or claim the job, save an input snapshot/version, and transition status to `PENDING`/`RUNNING`. Commit the transaction.
+2. **Call AI:** invoke `ChatClient` or `ChatModel` outside any database transaction. Do not hold database connections or locks while waiting on the provider.
+3. **Finalize:** after receiving and validating output, open a new transaction to save the result and required metadata and transition status to `COMPLETED`. On failure, open a separate transaction to record `FAILED` or `RETRY_WAIT`.
 
     Transaction A:
-      - kiểm tra bản ghi và quyền
-      - tạo AI job / attempt
-      - lưu input reference và version
+      - check record and permissions
+      - create AI job / attempt
+      - save input reference and version
       - commit
 
-    Không có transaction database:
-      - gọi AI provider
-      - nhận ChatResponse
-      - parse và validate output
+    Outside any database transaction:
+      - call AI provider
+      - receive ChatResponse
+      - parse and validate output
 
     Transaction B:
-      - kiểm tra job/lease/version
-      - lưu kết quả
-      - cập nhật trạng thái
+      - verify job/lease/version
+      - save result
+      - update status
       - commit
 
-Nếu model call thất bại, không giữ transaction A để rollback sau một khoảng chờ dài. Ghi trạng thái lỗi hoặc lịch retry trong một transaction ngắn khác. Cách này giúp mỗi pha có trạng thái rõ và có thể phục hồi sau restart.
+If the model call fails, do not hold Transaction A open just to roll it back after a long wait. Record the failure status or retry schedule in a separate short transaction. This keeps every phase explicit and recoverable across restarts.
 
-## 4. Định nghĩa trạng thái cho một AI operation
+## 4. Defining States for an AI Operation
 
-Với tác vụ dài hoặc có thể retry, nên có một bản ghi operation/job thay vì chỉ một method call đồng bộ. Ví dụ các trạng thái:
+For long-running or retryable tasks, maintain an operation/job record instead of relying on a single synchronous method call. Example states:
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 |---|---|
-| PENDING | Yêu cầu đã được ghi nhận, đang chờ worker xử lý |
-| RUNNING | Worker đã claim và đang thực hiện |
-| SUCCEEDED | Output đã được validate và lưu thành công |
-| RETRY_WAIT | Gặp lỗi tạm thời, chờ đến thời điểm retry |
-| FAILED | Lỗi cuối cùng hoặc đã hết số lần thử |
-| REVIEW_REQUIRED | Output cần người xác nhận trước khi dùng |
-| CANCELLED | Yêu cầu bị hủy trước khi hoàn tất |
+| `PENDING` | Request recorded and waiting for a worker |
+| `RUNNING` | Claimed by a worker and actively executing |
+| `SUCCEEDED` | Output validated and saved successfully |
+| `RETRY_WAIT` | Encountered a transient error; waiting for retry time |
+| `FAILED` | Terminal failure or retry attempts exhausted |
+| `REVIEW_REQUIRED` | Output requires human confirmation before use |
+| `CANCELLED` | Request cancelled before completion |
 
-Một operation record có thể lưu:
+An operation record can store:
 
-- operationId và loại tác vụ.
-- Entity ID, tenant ID và actor đã yêu cầu.
-- Input reference, input version hoặc hash.
-- Model/provider và prompt version dự kiến.
-- Status, attempt count, nextAttemptAt.
-- Lease owner/token và lease expiration nếu có worker.
-- Provider request ID nếu được trả về.
-- Output reference, metadata đã làm sạch và error code.
-- createdAt, startedAt, completedAt và updatedAt.
+- `operationId` and task type.
+- Entity ID, tenant ID, and requesting actor.
+- Input reference, input version, or hash.
+- Target model/provider and prompt version.
+- Status, attempt count, `nextAttemptAt`.
+- Lease owner/token and lease expiration when using workers.
+- Provider request ID if returned.
+- Output reference, sanitized metadata, and error code.
+- `createdAt`, `startedAt`, `completedAt`, and `updatedAt`.
 
-Không nhất thiết lưu toàn bộ prompt hoặc dữ liệu nhạy cảm trong bảng operation. Có thể lưu tham chiếu đến bản ghi đầu vào đã được kiểm soát quyền truy cập.
+You do not need to store full prompts or sensitive data inside the operation table. You can store a reference to an access-controlled input record instead.
 
-## 5. Ví dụ service với transaction ở hai phía của lời gọi AI
+## 5. Service Example with Transactions on Both Sides of the AI Call
 
-Tách phần database và phần gọi AI thành các bean/service riêng để ranh giới transaction dễ nhìn thấy. Ví dụ minh họa:
+Separate database operations and AI calls into distinct beans/services so transaction boundaries are obvious. Illustrative example:
 
     @Service
     class AiSummaryOrchestrator {
@@ -135,7 +135,7 @@ Tách phần database và phần gọi AI thành các bean/service riêng để 
 
         private void validateOutput(String output) {
             if (output == null || output.isBlank()) {
-                throw new IllegalStateException("AI trả về nội dung rỗng");
+                throw new IllegalStateException("AI returned empty content");
             }
         }
     }
@@ -149,7 +149,7 @@ Tách phần database và phần gọi AI thành các bean/service riêng để 
         PreparedSummary prepare(Long documentId) {
             Document document = documents.findById(documentId)
                     .orElseThrow();
-            // Kiểm tra quyền, trạng thái và version của tài liệu.
+            // Check document permissions, status, and version.
             AiOperation operation = operations.createPending(
                     document.getId(), document.getVersion());
             return new PreparedSummary(
@@ -167,7 +167,7 @@ Tách phần database và phần gọi AI thành các bean/service riêng để 
 
         String summarize(String text) {
             return chatClient.prompt()
-                    .system("Tóm tắt tài liệu chính xác, không tự thêm dữ kiện.")
+                    .system("Summarize the document accurately without adding unstated facts.")
                     .user(text)
                     .call()
                     .content();
@@ -183,7 +183,7 @@ Tách phần database và phần gọi AI thành các bean/service riêng để 
         SummaryResult complete(Long operationId, String output) {
             AiOperation operation = operations.findByIdForUpdate(operationId)
                     .orElseThrow();
-            // Kiểm tra trạng thái, version và quyền hoàn tất.
+            // Check status, version, and completion permissions.
             Summary summary = summaries.save(
                     new Summary(operation.getDocumentId(), output));
             operation.markSucceeded(summary.getId());
@@ -191,20 +191,20 @@ Tách phần database và phần gọi AI thành các bean/service riêng để 
         }
     }
 
-Các kiểu PreparedSummary, SummaryResult, AiOperation và repository trong ví dụ là kiểu do ứng dụng định nghĩa. Điểm cốt lõi là method prepare() và complete() có transaction riêng; method summarize() gọi provider khi không có transaction database bao quanh. Cần triển khai xử lý lỗi và cập nhật trạng thái riêng trong code production.
+`PreparedSummary`, `SummaryResult`, `AiOperation`, and the repositories are application-defined types. The core point is that `prepare()` and `complete()` each run in their own transactions, while `summarize()` calls the provider without an enclosing database transaction. Add dedicated error handling and failure status updates in production code.
 
-## 6. Chú ý proxy của Spring @Transactional
+## 6. Watch Out for Spring `@Transactional` Proxies
 
-Spring thường áp dụng transaction bằng proxy. Lời gọi từ một bean khác đi qua proxy mới kích hoạt transaction theo annotation. Nếu một method trong cùng class gọi method khác được gắn @Transactional (self-invocation), lời gọi nội bộ thường không đi qua proxy nên transaction annotation ở method được gọi có thể không được áp dụng như mong đợi.
+Spring typically applies transactions through proxies. Calling a method from another bean routes through the proxy and activates the `@Transactional` boundary. If a method in the same class calls another `@Transactional` method on `this` (self-invocation), that internal call usually bypasses the proxy and the transaction annotation may not take effect as expected.
 
-Ví dụ dễ hiểu nhầm:
+Misleading example:
 
     @Service
     class AiService {
         public void execute() {
-            prepare(); // lời gọi nội bộ trong cùng instance
+            prepare(); // internal call within the same instance
             callModel();
-            complete(); // lời gọi nội bộ trong cùng instance
+            complete(); // internal call within the same instance
         }
 
         @Transactional
@@ -214,11 +214,11 @@ Ví dụ dễ hiểu nhầm:
         public void complete() { ... }
     }
 
-Không nên dựa vào cách tổ chức này để tạo hai transaction độc lập. Đặt các pha transactional trong bean riêng hoặc dùng TransactionTemplate để xác định ranh giới tường minh. Cũng cần nhớ rằng transaction propagation và rollback rules có thể thay đổi hành vi; kiểm tra cấu hình transaction manager của ứng dụng.
+Do not rely on this pattern to create two independent transactions. Place transactional phases in separate beans or use `TransactionTemplate` for explicit boundaries. Remember also that transaction propagation and rollback rules affect behavior; verify your application's transaction manager configuration.
 
-## 7. Dùng TransactionTemplate khi cần ranh giới tường minh
+## 7. Using `TransactionTemplate` for Explicit Boundaries
 
-Nếu muốn điều khiển transaction trực tiếp trong một orchestrator, TransactionTemplate là lựa chọn rõ ràng. Ví dụ:
+When you want direct control over transaction boundaries inside an orchestrator, `TransactionTemplate` makes them explicit. Example:
 
     @Service
     class AiOperationService {
@@ -232,7 +232,7 @@ Nếu muốn điều khiển transaction trực tiếp trong một orchestrator,
                 return null;
             });
 
-            // Transaction ở trên đã kết thúc trước khi gọi provider.
+            // The transaction above finished before calling the provider.
             String output = chatClient.prompt()
                     .user(input)
                     .call()
@@ -246,64 +246,64 @@ Nếu muốn điều khiển transaction trực tiếp trong một orchestrator,
         }
     }
 
-Đây là ví dụ rút gọn: cần kiểm tra trạng thái, validate output, xử lý exception và bảo đảm thao tác cập nhật thuộc đúng operation. TransactionTemplate dùng transaction manager đã cấu hình; mỗi lần execute tạo ranh giới transaction theo propagation mặc định của template. Không gọi model bên trong callback execute().
+This is a simplified example: check state, validate output, handle exceptions, and ensure updates apply to the intended operation. `TransactionTemplate` uses the configured transaction manager; each `execute` call creates a transaction boundary per the template's default propagation. Never call the model inside an `execute()` callback.
 
-## 8. Tại sao timeout tạo ra kết quả không xác định?
+## 8. Why Do Timeouts Create Unknown Outcomes?
 
-Timeout ở client không chứng minh provider chưa xử lý request. Có thể xảy ra các trường hợp:
+A client-side timeout does not prove the provider never processed the request. Several scenarios are possible:
 
-- Request chưa rời khỏi ứng dụng.
-- Request đến provider nhưng provider chưa bắt đầu xử lý.
-- Provider đang xử lý thì kết nối bị ngắt.
-- Provider đã hoàn tất và tạo output nhưng response bị mất trên đường về.
-- Ứng dụng nhận response nhưng chết trước khi lưu output.
+- The request never left the application.
+- The request reached the provider, which had not started processing yet.
+- The connection dropped while the provider was processing.
+- The provider finished and generated output, but the response was lost in transit.
+- The application received the response but crashed before persisting the output.
 
-Ở các trường hợp sau, retry có thể gọi model lần nữa, tạo thêm output và phát sinh chi phí. Với model không tất định, output lần hai cũng có thể khác lần đầu.
+In the latter cases, retrying can call the model again, generate another output, and incur a second charge. With non-deterministic models, the second output may also differ from the first.
 
-Vì vậy, cần phân biệt:
+Distinguish among:
 
-- **Known failure:** biết chắc request chưa được gửi hoặc bị từ chối trước khi xử lý.
-- **Retryable failure:** lỗi tạm thời có thể thử lại theo hợp đồng provider.
-- **Unknown outcome:** không biết provider đã hoàn tất hay chưa.
+- **Known failure:** confirmed that the request was never sent or was rejected before processing.
+- **Retryable failure:** transient failure eligible for retry per provider contract.
+- **Unknown outcome:** uncertain whether the provider finished processing.
 
-Với unknown outcome, không tự động retry mù quáng. Ghi trạng thái phù hợp, tra provider request ID nếu có, kiểm tra khả năng idempotency của endpoint và áp dụng chính sách phục hồi.
+For unknown outcomes, do not retry blindly. Record an appropriate status, query by provider request ID if available, check endpoint idempotency support, and follow a recovery policy.
 
-## 9. Idempotency và chống tạo kết quả trùng
+## 9. Idempotency and Preventing Duplicate Results
 
-Idempotency giúp nhận diện nhiều lần gửi cùng một yêu cầu nghiệp vụ. Có thể dùng:
+Idempotency lets you recognize repeated submissions of the same business request. You can use:
 
-- Idempotency key do client tạo hoặc backend cấp.
-- Unique constraint theo entity ID, task type và input version.
-- Một operation record duy nhất cho cùng yêu cầu.
-- Attempt record riêng cho từng lần gọi provider.
-- Lưu output thành công trước khi trả kết quả cho client.
-- Kiểm tra operation đã SUCCEEDED trước khi thực hiện lại.
+- Client-generated or backend-issued idempotency keys.
+- Unique constraints on entity ID, task type, and input version.
+- One operation record per logical request.
+- Separate attempt records for each provider call.
+- Persisting output before returning success to the client.
+- Checking whether the operation already reached `SUCCEEDED` before re-running.
 
-Ví dụ key có thể được tạo từ documentId, version, loại tác vụ và prompt version. Không nên chỉ hash văn bản đầu vào nếu hai người dùng khác nhau có quyền và ngữ cảnh khác nhau.
+For example, a key can be derived from `documentId`, version, task type, and prompt version. Do not hash raw input text alone if two different users have different permissions and contexts.
 
-Idempotency ở tầng database không đảm bảo provider chỉ sinh đúng một lần. Nếu provider hỗ trợ idempotency key cho API sinh nội dung, truyền key theo đúng hợp đồng. Nếu không hỗ trợ, ứng dụng chỉ có thể giảm trùng lặp bằng operation state, lưu request ID và kiểm soát retry; không thể cam kết exactly-once cho external generation.
+Database-level idempotency does not guarantee the provider generates output only once. If the provider supports an idempotency key on generation APIs, pass it per contract. Otherwise, the application can minimize duplicates via operation state, storing request IDs, and controlling retries, but it cannot promise strict exactly-once external generation.
 
-## 10. Lưu attempt riêng để truy vết
+## 10. Recording Separate Attempts for Traceability
 
-Một operation có thể có nhiều lần thử. Tách bảng attempt giúp hiểu được chuyện gì xảy ra:
+A single operation can have multiple attempts. Keeping a separate attempt table clarifies what happened:
 
-| Trường attempt | Ý nghĩa |
+| Attempt Field | Meaning |
 |---|---|
-| attemptId | Định danh lần gọi |
-| operationId | Operation gốc |
-| attemptNumber | Thứ tự lần thử |
-| provider/model | Backend được gọi |
-| startedAt/finishedAt | Thời gian xử lý |
-| providerRequestId | ID từ provider nếu có |
-| outcome | SUCCESS, ERROR hoặc UNKNOWN |
-| errorCode | Lỗi đã chuẩn hóa |
-| usage/cost | Metadata nếu provider trả về |
+| `attemptId` | Unique call identifier |
+| `operationId` | Parent operation |
+| `attemptNumber` | Sequential attempt number |
+| `provider/model` | Backend invoked |
+| `startedAt/finishedAt` | Processing timestamps |
+| `providerRequestId` | ID returned by provider if available |
+| `outcome` | `SUCCESS`, `ERROR`, or `UNKNOWN` |
+| `errorCode` | Standardized error code |
+| `usage/cost` | Metadata if returned by provider |
 
-Không lưu secret, raw exception hoặc toàn bộ nội dung nhạy cảm vào attempt log. Có thể lưu output ở storage riêng và chỉ tham chiếu đến nó. Attempt history giúp phân biệt một operation bị retry với nhiều operation nghiệp vụ khác nhau.
+Do not store secrets, raw exceptions, or full sensitive content in attempt logs. Store large outputs in separate storage and reference them. Attempt history helps distinguish one retried operation from multiple distinct business operations.
 
-## 11. Cập nhật trạng thái lỗi bằng transaction ngắn
+## 11. Updating Failure Status with Short Transactions
 
-Khi provider call lỗi, cập nhật operation trong một transaction ngắn:
+When a provider call fails, update the operation in a short transaction:
 
     @Transactional
     public void markRetryWait(Long operationId, String errorCode,
@@ -313,15 +313,15 @@ Khi provider call lỗi, cập nhật operation trong một transaction ngắn:
         operation.scheduleRetry(errorCode, nextAttemptAt);
     }
 
-Nếu lỗi không thể retry hoặc đã hết số lần thử, chuyển sang FAILED. Nếu output có thể cần con người xác nhận, chuyển sang REVIEW_REQUIRED. Không để operation ở RUNNING mãi mãi khi worker chết; dùng lease/heartbeat và một tiến trình recovery để tìm operation quá hạn.
+If the error is non-retryable or attempts are exhausted, transition to `FAILED`. If output may require human verification, transition to `REVIEW_REQUIRED`. Never leave an operation stuck in `RUNNING` forever when a worker dies; use leases/heartbeats and a recovery process to detect expired operations.
 
-Không ghi nội dung exception thô vào errorCode. Chuẩn hóa lỗi theo nhóm như PROVIDER_TIMEOUT, RATE_LIMITED, INVALID_REQUEST, OUTPUT_INVALID hoặc STORAGE_FAILURE; log chi tiết đã làm sạch ở nơi có quyền truy cập phù hợp.
+Never write raw exception messages into `errorCode`. Standardize codes into categories such as `PROVIDER_TIMEOUT`, `RATE_LIMITED`, `INVALID_REQUEST`, `OUTPUT_INVALID`, or `STORAGE_FAILURE`; record sanitized details in access-controlled logs.
 
-## 12. Kết hợp transactional outbox khi enqueue job
+## 12. Using Transactional Outbox When Enqueuing Jobs
 
-Một lỗi thường gặp là ghi job vào database rồi publish message lên broker trong hai thao tác riêng. Nếu database commit thành công nhưng publish thất bại, job không được worker nhận. Nếu publish thành công nhưng database rollback, worker có thể nhận một message không có job tương ứng.
+A common bug is inserting a job into the database and publishing a message to a broker in two separate actions. If the database commits but publishing fails, no worker receives the job. If publishing succeeds but the database rolls back, a worker receives a message referencing a nonexistent job.
 
-Transactional outbox giải quyết khoảng trống này bằng cách ghi business/job record và outbox event trong cùng transaction database. Một publisher riêng đọc outbox đã commit và gửi message đến broker; sau đó đánh dấu event đã gửi. Consumer cần idempotent vì message có thể được gửi lại.
+The Transactional Outbox pattern closes this gap by writing the business/job record and an outbox event in the same database transaction. A separate publisher reads committed outbox rows, sends messages to the broker, and marks events as sent. Consumers must remain idempotent because messages may be redelivered.
 
     Transaction:
       - insert ai_operation
@@ -329,15 +329,15 @@ Transactional outbox giải quyết khoảng trống này bằng cách ghi busin
       - commit
 
     Publisher:
-      - đọc outbox chưa gửi
+      - read unsent outbox rows
       - publish message
-      - đánh dấu đã gửi
+      - mark as sent
 
-Outbox bảo đảm event được ghi cùng transaction với dữ liệu nội bộ. Nó không tạo transaction phân tán với provider AI. Worker vẫn gọi provider bên ngoài transaction và phải quản lý timeout/retry/idempotency riêng.
+An outbox guarantees the event is recorded atomically with internal data. It does not create a distributed transaction with the AI provider. Workers still call the provider outside any transaction and must manage timeouts, retries, and idempotency independently.
 
-## 13. Dùng @TransactionalEventListener(AFTER_COMMIT)
+## 13. Using `@TransactionalEventListener(AFTER_COMMIT)`
 
-Với một tác vụ đơn giản trong cùng ứng dụng, có thể phát application event trong transaction và lắng nghe sau khi commit:
+For simpler tasks within the same application, you can publish an application event inside a transaction and listen after commit:
 
     @Component
     class AiRequestListener {
@@ -353,141 +353,141 @@ Với một tác vụ đơn giản trong cùng ứng dụng, có thể phát app
         }
     }
 
-Listener AFTER_COMMIT chỉ chạy sau khi transaction thành công, giúp tránh gọi AI cho dữ liệu chưa commit. Tuy nhiên, nếu process chết sau commit nhưng trước khi listener hoàn thành, event trong bộ nhớ có thể bị mất. Với yêu cầu durability, dùng outbox hoặc cơ chế message bền vững thay vì chỉ dựa vào application event.
+An `AFTER_COMMIT` listener runs only after the transaction commits, avoiding AI calls for uncommitted data. However, if the process crashes after commit but before the listener completes, the in-memory event can be lost. When durability is required, use an outbox or durable messaging rather than relying solely on application events.
 
-## 14. Không giữ transaction trong streaming response
+## 14. Do Not Hold Transactions Open During Streaming Responses
 
-Với streaming, thời gian kết nối có thể dài và số chunk không xác định. Không mở transaction database trước khi bắt đầu stream rồi giữ nó đến khi Flux complete. Điều đó có thể giữ connection/lock suốt thời gian người dùng nhận nội dung.
+With streaming, connections can last a long time and chunk counts are unknown upfront. Never open a database transaction before starting a stream and hold it until the `Flux` completes. That holds connections and locks open for the entire time the user receives content.
 
-Các cách tổ chức:
+How to structure streaming safely:
 
-- Tạo operation và commit trước khi bắt đầu stream.
-- Nhận chunk và chuyển tiếp đến client mà không giữ transaction database.
-- Nếu cần lưu chunk, ghi theo batch hoặc buffer có giới hạn bằng các transaction ngắn.
-- Khi stream complete, mở transaction để lưu trạng thái cuối và metadata.
-- Nếu stream lỗi hoặc bị hủy, ghi nhận trạng thái PARTIAL/FAILED/CANCELLED theo policy.
+- Create and commit the operation record before starting the stream.
+- Receive chunks and forward them to the client without an open database transaction.
+- If chunks must be persisted, write in batches or bounded buffers using short transactions.
+- When the stream completes, open a transaction to save final status and metadata.
+- If the stream fails or is cancelled, record `PARTIAL`/`FAILED`/`CANCELLED` per policy.
 
-Không coi stream bị client hủy là provider chắc chắn đã ngừng sinh. Kiểm tra khả năng cancellation của adapter và provider. Nếu output một phần được lưu, cần đánh dấu rõ là chưa hoàn chỉnh để không bị sử dụng như kết quả thành công.
+Do not assume client cancellation guarantees the provider stopped generating. Check adapter and provider cancellation support. If partial output is persisted, mark it clearly as incomplete so it is never treated as a successful result.
 
-## 15. Transaction propagation và @Async
+## 15. Transaction Propagation and `@Async`
 
-Một số điểm cần lưu ý:
+Key points to remember:
 
-- REQUIRED tham gia transaction hiện có nếu có; nếu không có thì tạo transaction mới.
-- REQUIRES_NEW tạm treo transaction hiện tại và tạo transaction độc lập. Nó không tự giải quyết việc transaction ngoài đang giữ connection trong lúc gọi AI.
-- Ném runtime exception thường kích hoạt rollback theo mặc định; checked exception có thể cần rollbackFor tùy cấu hình.
-- @Async chạy công việc ở thread khác. Transaction gắn với thread hiện tại không tự truyền sang thread worker.
-- Gọi method @Transactional qua self-invocation thường không đi qua proxy.
+- `REQUIRED` joins an existing transaction if present, or creates a new one otherwise.
+- `REQUIRES_NEW` suspends the current transaction and starts an independent one. It does not solve an outer transaction holding a connection open during an AI call.
+- Throwing a runtime exception triggers rollback by default; checked exceptions may require `rollbackFor` depending on configuration.
+- `@Async` executes work on another thread. A transaction bound to the caller thread does not automatically propagate to the worker thread.
+- Calling a `@Transactional` method via self-invocation typically bypasses the proxy.
 
-Không dùng REQUIRES_NEW như cách chữa cho một method đang giữ transaction qua provider call. Trước hết hãy đặt lời gọi AI bên ngoài mọi transaction dài. Dùng @Async hoặc executor để chuyển công việc nền, nhưng phải lưu trạng thái và xử lý lỗi ở worker; đừng dựa vào thread mới như một cơ chế durability.
+Do not use `REQUIRES_NEW` as a band-aid for a method holding a transaction open across a provider call. Move the AI call outside any long transaction first. Use `@Async` or an executor to move work to the background, while persisting state and handling failures in the worker; never rely on a background thread as a durability mechanism.
 
-## 16. Optimistic locking và tránh ghi đè dữ liệu mới
+## 16. Optimistic Locking and Avoiding Overwriting Newer Data
 
-Trong thời gian model xử lý, bản ghi nguồn có thể được người dùng hoặc process khác cập nhật. Nếu output AI được tạo từ version cũ nhưng ghi đè lên dữ liệu mới, ứng dụng có thể mất cập nhật.
+While the model processes a request, the source record may be modified by a user or another process. If AI output generated from an older version overwrites newer data, updates can be lost.
 
-Các cách bảo vệ:
+Protections:
 
-- Lưu source version trong operation khi chuẩn bị request.
-- Khi finalize, so sánh version hiện tại với version đã dùng để tạo prompt.
-- Dùng @Version/optimistic locking nếu entity hỗ trợ.
-- Nếu version thay đổi, đánh dấu STALE_INPUT hoặc yêu cầu chạy lại theo policy.
-- Không ghi output vào bản ghi nguồn nếu không còn phù hợp; có thể lưu thành artifact riêng chờ duyệt.
+- Store the source version on the operation when preparing the request.
+- During finalization, compare the current version against the version used to build the prompt.
+- Use `@Version`/optimistic locking where entities support it.
+- If the version changed, mark `STALE_INPUT` or request a rerun per policy.
+- Do not overwrite the source record if it is no longer valid; store the output as a separate artifact awaiting review if appropriate.
 
-Output AI là kết quả dựa trên snapshot đầu vào tại một thời điểm. Hãy giữ quan hệ giữa output, source version, prompt version và model version để truy vết.
+AI output reflects a point-in-time snapshot of its input. Maintain links between output, source version, prompt version, and model version for traceability.
 
-## 17. Kết hợp transaction với kiểm tra output và moderation
+## 17. Combining Transactions with Output Validation and Moderation
 
-Không lưu kết quả model như dữ liệu nghiệp vụ đã được xác nhận ngay khi nhận response. Trước khi finalize:
+Do not immediately commit model output as confirmed business data upon receipt. Before finalizing:
 
-1. Kiểm tra response có nội dung/generation hợp lệ.
-2. Parse structured output nếu tác vụ yêu cầu.
-3. Validate schema, trường bắt buộc và miền giá trị.
-4. Kiểm duyệt output nếu policy yêu cầu.
-5. Kiểm tra quy tắc nghiệp vụ và quyền side effect.
-6. Chuyển sang REVIEW_REQUIRED nếu chưa đủ căn cứ.
-7. Chỉ commit kết quả được chấp nhận.
+1. Verify the response contains valid content/generation.
+2. Parse structured output if required by the task.
+3. Validate schema, required fields, and value ranges.
+4. Moderate the output if required by policy.
+5. Check business rules and authorization for side effects.
+6. Route to `REVIEW_REQUIRED` if evidence is insufficient.
+7. Commit only accepted results.
 
-Các bước kiểm tra có thể chạy ngoài transaction database nếu chúng không cần khóa dữ liệu. Transaction cuối nên ngắn, chỉ kiểm tra trạng thái/version cần thiết rồi lưu output và cập nhật trạng thái.
+Validation steps can run outside database transactions if they do not require locks. Keep the final transaction short: verify required state/version checks, save the output, and update status.
 
-Nếu moderation hoặc validation service cũng là external call, không kéo dài transaction database để chờ chúng. Quản lý chúng như các bước trong workflow và ghi trạng thái phù hợp.
+If moderation or validation services are themselves external calls, do not stretch a database transaction to wait on them. Manage them as workflow steps and record states accordingly.
 
-## 18. Bảo mật và quyền truy cập trong hai pha transaction
+## 18. Security and Access Control Across Two Transaction Phases
 
-Quyền truy cập cần được kiểm tra ở thời điểm phù hợp:
+Check permissions at every relevant point:
 
-- Trước khi tạo operation: người yêu cầu có quyền bắt đầu tác vụ trên dữ liệu không?
-- Khi worker xử lý: dữ liệu vẫn thuộc tenant/owner được phép không?
-- Khi finalize: operation còn hợp lệ và worker có lease/version đúng không?
-- Khi đọc output: người dùng hiện tại có quyền xem kết quả không?
+- Before creating the operation: is the requester allowed to start the task on this data?
+- When the worker runs: does the data still belong to the permitted tenant/owner?
+- During finalization: is the operation still valid and does the worker hold the right lease/version?
+- When reading output: is the current user allowed to view the result?
 
-Không dùng service account có quyền rộng để bỏ qua kiểm tra tenant. Nếu quyền bị thu hồi sau khi enqueue, policy phải xác định job tiếp tục, dừng hoặc cần review. Không gửi dữ liệu đến provider nếu policy dữ liệu không cho phép.
+Never use a broad service account to bypass tenant checks. If permissions are revoked after enqueueing, policy must specify whether the job continues, stops, or requires review. Never send data to a provider if data policy forbids it.
 
-Không lưu API key, access token hoặc dữ liệu cá nhân không cần thiết trong operation/attempt. Log chỉ chứa ID, trạng thái, provider/model và mã lỗi đã làm sạch. Prompt và output nên được bảo vệ theo cùng mức độ nhạy cảm của dữ liệu nguồn.
+Do not store API keys, access tokens, or unnecessary personal data in operation/attempt tables. Logs should hold only IDs, statuses, provider/model, and sanitized error codes. Protect prompts and outputs at the same sensitivity level as the source data.
 
-## 19. Kiểm thử ranh giới transaction
+## 19. Testing Transaction Boundaries
 
-Nên kiểm thử không chỉ kết quả cuối mà cả việc transaction có kết thúc trước lời gọi AI hay không:
+Tests should verify not only final results, but also that transactions finish before the AI call begins:
 
-1. **Prepare test:** operation và snapshot đầu vào được commit trước khi service gọi provider.
-2. **No-long-transaction test:** khi fake ChatClient đang chờ, không có transaction database mở cho flow orchestration.
-3. **Finalize test:** output hợp lệ được lưu cùng trạng thái SUCCEEDED trong một transaction.
-4. **Provider failure test:** lỗi provider cập nhật RETRY_WAIT/FAILED mà không giữ transaction chuẩn bị.
-5. **DB failure after AI test:** mô phỏng lỗi lưu kết quả sau khi provider đã trả; xác minh operation có thể phục hồi và không giả định provider rollback.
-6. **Timeout/unknown outcome test:** kiểm tra attempt được ghi là UNKNOWN khi không biết provider đã hoàn tất chưa.
-7. **Idempotency test:** cùng key không tạo operation hoặc kết quả nghiệp vụ trùng.
-8. **Version conflict test:** source thay đổi trong khi model chạy thì output cũ không ghi đè dữ liệu mới.
-9. **Outbox test:** job và event được commit cùng nhau; publisher retry không làm consumer xử lý side effect trùng.
-10. **Streaming test:** complete/error/cancel cập nhật trạng thái mà không giữ transaction trong suốt stream.
+1. **Prepare test:** the operation and input snapshot commit before the service calls the provider.
+2. **No-long-transaction test:** while a fake `ChatClient` is waiting, no database transaction is active for the orchestration flow.
+3. **Finalize test:** valid output is saved along with `SUCCEEDED` status in a single transaction.
+4. **Provider failure test:** provider errors record `RETRY_WAIT`/`FAILED` without holding open the preparation transaction.
+5. **DB failure after AI test:** simulate a database error saving output after the provider returned; verify the operation is recoverable without assuming provider rollback.
+6. **Timeout/unknown outcome test:** verify the attempt is recorded as `UNKNOWN` when provider completion is uncertain.
+7. **Idempotency test:** duplicate keys do not create duplicate operations or business results.
+8. **Version conflict test:** if the source changes while the model runs, stale output does not overwrite newer data.
+9. **Outbox test:** job and event commit together; publisher retries do not cause consumers to duplicate side effects.
+10. **Streaming test:** completion/error/cancellation updates status without keeping a transaction open throughout the stream.
 
-Có thể dùng test transaction manager, spy, fake ChatClient hoặc callback đồng bộ để xác minh thứ tự. Integration test với database thật giúp kiểm tra lock, isolation, optimistic locking và outbox. Không cần gọi provider thật cho mọi unit test.
+Use test transaction managers, spies, fake `ChatClient` implementations, or synchronization callbacks to assert ordering. Integration tests against a real database verify locks, isolation, optimistic locking, and outboxes. Unit tests do not need a real provider.
 
-## 20. Quan sát và vận hành
+## 20. Observability and Operations
 
-Theo dõi các chỉ số:
+Track the following metrics:
 
-- Thời gian transaction prepare và finalize.
-- Thời gian chờ provider riêng biệt.
-- Số operation PENDING, RUNNING, RETRY_WAIT, FAILED và quá hạn.
-- Tuổi lease và số lần claim lại.
-- Connection pool usage, transaction timeout và lock wait.
-- Provider latency, timeout, rate limit và usage/cost nếu có.
-- Tỷ lệ unknown outcome và số attempt trên mỗi operation.
-- Số source version conflict và output cần review.
+- Duration of prepare and finalize transactions.
+- Provider wait latency separately.
+- Counts of `PENDING`, `RUNNING`, `RETRY_WAIT`, `FAILED`, and overdue operations.
+- Lease age and reclaim counts.
+- Connection pool usage, transaction timeouts, and lock wait times.
+- Provider latency, timeouts, rate limits, and usage/cost if available.
+- Unknown outcome rate and attempts per operation.
+- Source version conflicts and outputs routed to review.
 
-Tách metric database transaction khỏi metric provider call. Nếu chỉ đo tổng thời gian method, sẽ khó biết nghẽn nằm ở database hay provider. Tránh log prompt/output nhạy cảm; dùng correlation ID/operation ID và policy retention rõ ràng.
+Separate database transaction metrics from provider call metrics. Measuring only total method duration hides whether bottlenecks sit in the database or the provider. Avoid logging sensitive prompts/outputs; use correlation/operation IDs with explicit retention policies.
 
-## 21. Bài thực hành: tạo bản tóm tắt tài liệu với transaction ngắn
+## 21. Hands-On Exercise: Document Summarization with Short Transactions
 
-Xây dựng một tác vụ tóm tắt tài liệu:
+Build a document summarization task:
 
-1. Tạo bảng ai_operation và ai_attempt với trạng thái, input version, attempt count và error code.
-2. Tạo PreparationService dùng @Transactional để kiểm tra quyền, đọc snapshot tài liệu và tạo operation PENDING.
-3. Tạo AiSummaryClient chỉ chịu trách nhiệm gọi ChatClient, không mở transaction database.
-4. Tạo FinalizationService dùng @Transactional để kiểm tra operation/version, lưu summary và chuyển SUCCEEDED.
-5. Nếu provider timeout, ghi attempt UNKNOWN hoặc RETRY_WAIT theo chính sách; không giả định request chưa được xử lý.
-6. Thêm idempotency key để request gửi lại không tạo operation trùng.
-7. Thêm worker lease/recovery để operation RUNNING quá hạn có thể được điều tra hoặc claim lại.
-8. Mô phỏng lỗi database sau khi AI đã trả output và thiết kế cách phục hồi.
-9. Thử cập nhật tài liệu trong lúc model đang xử lý; xác minh optimistic locking ngăn output cũ ghi đè.
-10. Viết test chứng minh transaction prepare/finalize ngắn và không bao quanh lời gọi provider.
+1. Create `ai_operation` and `ai_attempt` tables with status, input version, attempt count, and error code.
+2. Build `PreparationService` using `@Transactional` to verify permissions, snapshot the document, and insert a `PENDING` operation.
+3. Build `AiSummaryClient` solely responsible for calling `ChatClient`, with no database transaction.
+4. Build `FinalizationService` using `@Transactional` to check operation/version, save the summary, and mark `SUCCEEDED`.
+5. On provider timeout, record the attempt as `UNKNOWN` or `RETRY_WAIT` per policy; never assume the request went unprocessed.
+6. Add an idempotency key so resubmitted requests do not create duplicate operations.
+7. Add worker leases/recovery so overdue `RUNNING` operations can be investigated or reclaimed.
+8. Simulate a database failure after AI output arrives and design a recovery flow.
+9. Modify the document while the model is running; verify optimistic locking prevents stale output from overwriting updates.
+10. Write tests proving prepare/finalize transactions are short and never wrap the provider call.
 
-Bài thực hành hoàn thành khi lời gọi AI diễn ra ngoài transaction database, operation có thể truy vết qua từng trạng thái, retry không tạo side effect trùng ngoài ý muốn và lỗi giữa các hệ thống có chiến lược phục hồi rõ ràng.
+The exercise is complete when AI calls run outside database transactions, operations are traceable across every state, retries avoid unintended duplicate side effects, and cross-system failures follow a clear recovery strategy.
 
-## 22. Checklist tự đánh giá
+## 22. Self-Assessment Checklist
 
-- [ ] Tôi hiểu transaction database không bao trùm hay rollback được request đến AI provider.
-- [ ] Tôi không giữ transaction/connection/lock trong lúc chờ model.
-- [ ] Tôi chia flow thành prepare, external AI call và finalize.
-- [ ] Tôi lưu operation/job state và attempt để có thể phục hồi.
-- [ ] Tôi hiểu timeout có thể tạo unknown outcome.
-- [ ] Tôi dùng idempotency key nhưng không tuyên bố exactly-once nếu provider không hỗ trợ.
-- [ ] Tôi cập nhật trạng thái lỗi bằng transaction ngắn.
-- [ ] Tôi hiểu proxy/self-invocation của @Transactional và giới hạn của @Async.
-- [ ] Tôi dùng outbox hoặc cơ chế bền vững khi cần bảo đảm enqueue sau commit.
-- [ ] Tôi kiểm tra source version trước khi ghi output.
-- [ ] Tôi không giữ transaction qua streaming response.
-- [ ] Tôi kiểm tra authorization, validation và moderation trước khi finalize.
-- [ ] Tôi có test cho provider timeout, DB failure sau AI, retry, concurrency và version conflict.
-- [ ] Tôi theo dõi transaction time, provider latency, connection pool và operation backlog riêng biệt.
+- [ ] I understand that database transactions cannot span or roll back requests sent to an AI provider.
+- [ ] I do not hold transactions, connections, or locks open while waiting for a model.
+- [ ] I split flows into prepare, external AI call, and finalize phases.
+- [ ] I persist operation/job state and attempt records for recovery.
+- [ ] I understand that timeouts can produce unknown outcomes.
+- [ ] I use idempotency keys without promising exactly-once execution unless supported by the provider.
+- [ ] I update error states using short transactions.
+- [ ] I understand `@Transactional` proxy/self-invocation behavior and the limits of `@Async`.
+- [ ] I use an outbox or durable messaging when post-commit enqueueing must be guaranteed.
+- [ ] I verify the source version before persisting outputs.
+- [ ] I do not hold transactions open across streaming responses.
+- [ ] I run authorization, validation, and moderation before finalizing.
+- [ ] I have tests covering provider timeouts, DB failures after AI calls, retries, concurrency, and version conflicts.
+- [ ] I monitor transaction duration, provider latency, connection pools, and operation backlogs separately.
 
-Khi hoàn thành checklist, người học có thể tích hợp Spring AI vào nghiệp vụ có cập nhật database mà vẫn giữ transaction ngắn, xử lý đúng giới hạn giữa hệ thống nội bộ và provider bên ngoài, đồng thời xây dựng cơ chế retry, idempotency và phục hồi có thể vận hành.
+After completing this checklist, you can integrate Spring AI into database-backed business workflows while keeping transactions short, respecting boundaries between internal systems and external providers, and building operable retry, idempotency, and recovery mechanisms.

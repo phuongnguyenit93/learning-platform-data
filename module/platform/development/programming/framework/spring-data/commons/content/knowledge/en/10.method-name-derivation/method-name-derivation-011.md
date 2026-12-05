@@ -1,62 +1,62 @@
-# PartTree và cách kiểm tra tên phương thức trước khi quy lỗi cho cơ sở dữ liệu
+# PartTree and Checking Method Names Before Blaming the Database
 
-Một repository không tạo được query chưa chắc đã gặp lỗi SQL, schema hoặc kết nối. Với derived query, tên phương thức phải được phân tích và đối chiếu với mô hình Java trước khi module có thể xây truy vấn cho kho dữ liệu.
+A repository failing to build a query does not necessarily mean an SQL, schema, or connection error. For derived queries, the method name must be parsed and checked against the Java model before the module can construct a query for the data store.
 
-Trong chương **Suy diễn tên phương thức** của Spring Data Commons (`SPRING_DATA_COMMONS`), bài này dùng `PartTree` để quan sát bước phân tích đó. Mục tiêu là khoanh vùng lỗi bằng bằng chứng: tên được hiểu thành cấu trúc nào, thuộc tính nào không phân giải được và phần nào còn cần kiểm chứng qua repository thực tế.
+In the **Method Name Derivation** chapter of Spring Data Commons (`SPRING_DATA_COMMONS`), this lesson uses `PartTree` to inspect that parsing step. The goal is to isolate errors with evidence: what structure the name is parsed into, which property cannot be resolved, and what still needs verification against a real repository.
 
-## 1. PartTree kiểm tra điều gì?
+## 1. What Does PartTree Check?
 
-`PartTree` thuộc package:
+`PartTree` belongs to the package:
 
 ```java
 org.springframework.data.repository.query.parser
 ```
 
-Đầu vào cơ bản là một chuỗi tên và một domain class:
+Its basic inputs are a name string and a domain class:
 
 ```java
 PartTree tree = new PartTree(methodName, Ticket.class);
 ```
 
-Đối tượng kết quả mô tả những thông tin như các nhánh điều kiện, đường dẫn thuộc tính, toán tử, cờ distinct, loại thao tác và sort tĩnh. Constructor nhận domain class để phân giải các thuộc tính được tham chiếu. Xem [API PartTree](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/query/parser/PartTree.html).
+The resulting object describes information such as condition branches, property paths, operators, distinct flag, operation kind, and static sorting. The constructor takes the domain class to resolve referenced properties. See the [PartTree API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/query/parser/PartTree.html).
 
-Cần phân biệt các tầng sau:
+Distinguish these layers:
 
-| Tầng | Câu hỏi |
+| Layer | Question |
 | --- | --- |
-| Phân tích tên | Tên được hiểu thành điều kiện và sort nào? Thuộc tính Java có tồn tại không? |
-| Hợp đồng query method | Tham số, kiểu kết quả và tham số đặc biệt có hợp lệ không? |
-| Xây truy vấn theo module | Mapping và toán tử có thể chuyển thành truy vấn của store không? |
-| Thực thi | Kết nối, quyền, schema, dữ liệu và kế hoạch truy vấn có đáp ứng không? |
+| Name parsing | Which conditions and sorts is the name parsed into? Do the Java properties exist? |
+| Query method contract | Are parameters, return type, and special parameters valid? |
+| Per-module query building | Can the mapping and operators be translated into a store query? |
+| Execution | Do connections, permissions, schema, data, and query plans satisfy requirements? |
 
-Gọi `new PartTree(...)` trực tiếp trên một POJO thông thường không cần mở kết nối database. Nhưng parser thành công chỉ cung cấp bằng chứng ở tầng phân tích tên, không chứng minh tất cả các tầng còn lại đều đúng.
+Calling `new PartTree(...)` directly on a plain POJO requires no database connection. Yet parser success only provides evidence at the name-parsing layer; it does not prove all remaining layers are right.
 
-Commons cung cấp abstraction dùng chung. JPA, MongoDB và các module khác bổ sung cách xây và thực thi truy vấn theo khả năng riêng.
+Commons supplies shared abstractions. JPA, MongoDB, and other modules add query building and execution according to their own capabilities.
 
-## 2. Trước khi parse, xác định method có thật sự dùng name derivation
+## 2. Before Parsing, Confirm the Method Actually Uses Name Derivation
 
-Không nên đưa mọi method của repository vào `PartTree` rồi coi mọi lỗi là lỗi ứng dụng.
+Do not feed every repository method into `PartTree` and treat every failure as an application bug.
 
-| Loại method | Cách xử lý khi chẩn đoán |
+| Method Type | How to Handle When Diagnosing |
 | --- | --- |
-| Derived query thực sự được chọn | Phân tích tên cùng domain class tương ứng. |
-| Method dùng declared query có hiệu lực | Đọc định nghĩa query được chọn và kiểm tra binding. |
-| Method CRUD cơ sở | Kiểm tra hợp đồng method cơ sở và metadata định danh. |
-| Default method hoặc custom fragment | Kiểm tra phần thân hoặc phần triển khai của method. |
+| Truly selected derived query | Parse the name with the corresponding domain class. |
+| Method using an active declared query | Read the selected query definition and check binding. |
+| Base CRUD method | Check the base method contract and identifier metadata. |
+| Default method or custom fragment | Inspect the method body or implementation. |
 
-Ví dụ, một method có tên tự do có thể hoạt động nhờ `@Query` của module. Parse riêng tên tự do đó không chứng minh khai báo query sai.
+For example, a freely named method can work thanks to a module's `@Query`. Parsing that free-form name alone does not prove the query declaration is broken.
 
-Một ví dụ khác là `findById`: chữ ký CRUD cơ sở truy vấn theo thuộc tính được mapping làm identifier. Thuộc tính ấy có thể tên `pk`, không phải `id`.
+Another example is `findById`: the base CRUD signature queries by the property mapped as the identifier. That property might be named `pk`, not `id`.
 
-Nếu domain class chỉ có `pk`, parse thủ công chuỗi `findById` có thể thất bại vì không thấy thuộc tính Java `id`, trong khi lời gọi CRUD cơ sở vẫn hợp lệ với mapping của module.
+If the domain class only has `pk`, manually parsing the string `findById` may fail because it sees no Java property `id`, even though the base CRUD call remains completely valid under the module's mapping.
 
-Vì vậy, bước đầu là xác định đường thực thi và query lookup strategy có hiệu lực. Tên “trông giống derived query” chưa đủ để kết luận nguồn query đang dùng.
+Therefore, the first step is determining the active execution path and query lookup strategy. A name that "looks like a derived query" is not enough to conclude which query source is active.
 
-## 3. Một chương trình kiểm tra tối thiểu, không cần database
+## 3. A Minimal Check Program Without a Database
 
-Ví dụ dưới đây dùng POJO chỉ phục vụ phân tích tên. Nó không khai báo entity, bảng hay collection.
+The example below uses POJOs purely for name parsing. It declares no entities, tables, or collections.
 
-Trong dự án đã có Spring Data Commons và các dependency cần thiết, có thể đặt mã sau trong một lớp Java để quan sát cấu trúc:
+In a project that already has Spring Data Commons and required dependencies, you can place this code in a Java class to inspect the parsed structure:
 
 ```java
 import java.time.Instant;
@@ -121,7 +121,7 @@ public class PartTreeProbe {
 }
 ```
 
-Các thông tin cần thấy:
+Output to look for:
 
 ```text
 distinct=false
@@ -136,22 +136,22 @@ sort: createdAt DESC
 sort: id DESC
 ```
 
-Cách đọc:
+How to read it:
 
-- Đây là query lấy dữ liệu, không phải count, exists hoặc delete.
-- `Top3` tạo giới hạn tối đa ba kết quả.
-- Chỉ có một nhánh OR, gồm hai điều kiện nối bằng AND.
-- `status` và `queueCode` là hai đường dẫn được phân giải.
-- Mỗi phép so sánh bằng cần một đối số nghiệp vụ.
-- Sort tĩnh có hai tiêu chí, không tạo thêm đối số điều kiện.
+- This is a data-retrieval query, not count, exists, or delete.
+- `Top3` establishes a maximum limit of three results.
+- There is only one OR branch, containing two conditions joined by AND.
+- `status` and `queueCode` are the two resolved paths.
+- Each equality comparison requires one business argument.
+- Static sorting has two criteria and adds no condition arguments.
 
-Các phương thức `getProperty()`, `getType()`, `getNumberOfArguments()` thuộc `Part`. Xem [API Part](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/query/parser/Part.html).
+Methods `getProperty()`, `getType()`, and `getNumberOfArguments()` belong to `Part`. See the [Part API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/query/parser/Part.html).
 
-Với tên không có giới hạn, `getMaxResults()` trả null. Nếu sử dụng API mới hơn như `getResultLimit()`, cần đối chiếu phiên bản Commons của dự án; không nên đổi dependency chỉ để phục vụ một đoạn chẩn đoán.
+For unlimited names, `getMaxResults()` returns null. If using newer APIs such as `getResultLimit()`, check against your project's Commons version; do not change dependencies solely for a diagnostic snippet.
 
-## 4. Dùng lỗi thuộc tính để khoanh vùng vấn đề
+## 4. Using Property Errors to Isolate Issues
 
-Đổi tên cần kiểm tra thành:
+Change the tested name to:
 
 ```java
 new PartTree(
@@ -160,22 +160,22 @@ new PartTree(
 );
 ```
 
-Mô hình có `queueCode`, còn tên method thiếu một chữ `e`. Đây là lỗi phân giải thuộc tính Java; sửa dữ liệu trong bảng không làm thuộc tính `queuCode` xuất hiện trên class.
+The model has `queueCode`, while the method name is missing an `e`. This is a Java property resolution error; editing data in a table will not make a `queuCode` property appear on the class.
 
-Một chuỗi lỗi khi tạo repository có thể có dạng minh họa:
+An exception chain during repository creation may resemble this illustration:
 
 ```text
-BeanCreationException: không tạo được repository bean
+BeanCreationException: could not create repository bean
   ...
-QueryCreationException: không tạo được query cho method
+QueryCreationException: could not create query for method
   ...
 PropertyReferenceException:
   No property 'queuCode' found for type 'Ticket'
 ```
 
-Thông báo và các lớp bọc có thể khác theo module, phiên bản và cách bootstrap. Điều cần đọc là nguyên nhân cụ thể kèm tên thuộc tính và kiểu đang được phân giải.
+Messages and wrapper classes can differ by module, version, and bootstrap setup. What matters is reading the root cause with the property name and the type being resolved.
 
-### Đọc thông tin từ exception
+### Reading Information from the Exception
 
 ```java
 import org.springframework.data.mapping.PropertyReferenceException;
@@ -194,21 +194,21 @@ try {
 }
 ```
 
-`PropertyReferenceException` có thông tin về tên không tìm thấy, kiểu được xét và phần đường dẫn đã phân giải được. Xem [mã nguồn PropertyReferenceException, nhánh Commons 3.5.x](https://github.com/spring-projects/spring-data-commons/blob/3.5.x/src/main/java/org/springframework/data/mapping/PropertyReferenceException.java).
+`PropertyReferenceException` holds details on the missing name, the examined type, and the already-resolved path segment. See [PropertyReferenceException source, Commons 3.5.x branch](https://github.com/spring-projects/spring-data-commons/blob/3.5.x/src/main/java/org/springframework/data/mapping/PropertyReferenceException.java).
 
-Khi có lỗi này, kiểm tra:
+When encountering this error, check:
 
-1. Chính tả thuộc tính trong tên method.
-2. Domain class có đúng với repository đang xét không.
-3. Thuộc tính đã bị đổi tên nhưng query method chưa cập nhật chưa.
-4. Có nhầm tên cột hoặc field lưu trữ với tên thuộc tính Java không.
-5. Lỗi xảy ra ở thuộc tính gốc hay ở một đoạn đường dẫn lồng nhau.
+1. Property spelling in the method name.
+2. Whether the domain class matches the repository under inspection.
+3. Whether a property was renamed without updating the query method.
+4. Whether a column or storage field name was confused with the Java property name.
+5. Whether the error occurs at a root property or on a nested path segment.
 
-Không kết luận toàn bộ hệ thống chưa từng truy cập database chỉ từ một đoạn stack trace. Kết luận hẹp hơn là nguyên nhân đang thấy liên quan đến phân giải thuộc tính, nên cần xử lý đúng tầng đó.
+Do not conclude that the entire system never touched the database from a single stack trace snippet. The narrower conclusion is that the observed cause involves property resolution, so fix it at that layer.
 
-## 5. Kiểm tra đường dẫn lồng nhau và chỗ tách mơ hồ
+## 5. Checking Nested Paths and Ambiguous Splits
 
-Giả sử một mô hình khác có:
+Suppose another model has:
 
 ```java
 class Shipment {
@@ -221,17 +221,17 @@ class Address {
 }
 ```
 
-Bạn muốn lọc theo `address.zipCode` và đặt tên:
+You want to filter by `address.zipCode` and name it:
 
 ```text
 findByAddressZipCode
 ```
 
-Phép phân giải có thể chọn `addressZip` trước, rồi tìm phần `code` bên trong kiểu của thuộc tính đó. Trong mô hình này, `addressZip` là String và không có đường dẫn `code` như dự định.
+Resolution can pick `addressZip` first, then look for `code` inside that property's type. In this model, `addressZip` is `String` and has no `code` path as intended.
 
-Đây là một tình huống tên thuộc tính tồn tại nhưng điểm tách không theo ý người viết.
+This is a case where property names exist, yet the split point does not match the author's intent.
 
-Có thể biểu đạt rõ ranh giới traversal:
+You can mark the traversal boundary explicitly:
 
 ```java
 PartTree tree = new PartTree(
@@ -244,21 +244,21 @@ for (Part part : tree.getParts()) {
 }
 ```
 
-Đường dẫn cần thấy:
+Path to observe:
 
 ```text
 address.zipCode
 ```
 
-Dấu gạch dưới ở ví dụ xác định điểm đi qua thuộc tính; nó không phải ký hiệu tên cột SQL và cũng không phải ngoặc Boolean.
+The underscore in the example marks the property traversal point; it is neither SQL column notation nor Boolean parentheses.
 
-Cơ chế ưu tiên đường dẫn và cách dùng dấu gạch dưới được trình bày trong [Spring Data Commons — Property Expressions](https://docs.spring.io/spring-data/commons/reference/repositories/query-methods-details.html#repositories.query-methods.query-property-expressions).
+Path precedence and underscore usage are explained in [Spring Data Commons — Property Expressions](https://docs.spring.io/spring-data/commons/reference/repositories/query-methods-details.html#repositories.query-methods.query-property-expressions).
 
-Khi kiểm tra đường dẫn thực tế, dùng domain class thực của query method. Một POJO được viết lại nhưng thiếu thuộc tính gây mơ hồ có thể cho kết quả khác mô hình ứng dụng.
+When testing actual paths, use the query method's real domain class. A rewritten POJO missing an ambiguous property can produce different results from the application's real model.
 
-## 6. Parse thành công vẫn có thể sai nghiệp vụ
+## 6. Successful Parsing Can Still Violate Business Logic
 
-Xét:
+Consider:
 
 ```java
 PartTree tree = new PartTree(
@@ -267,52 +267,52 @@ PartTree tree = new PartTree(
 );
 ```
 
-Tất cả thuộc tính đều tồn tại. Khi duyệt theo từng `OrPart`, sẽ thấy:
+All properties exist. When iterating by each `OrPart`, you see:
 
 ```text
-Nhánh 0:
+Branch 0:
   tenantId
   status
 
-Nhánh 1:
+Branch 1:
   priority
 ```
 
-Cấu trúc là:
+The structure is:
 
 ```text
-(tenantId khớp AND status khớp)
+(tenantId matches AND status matches)
 OR
-priority khớp
+priority matches
 ```
 
-Nó không phải:
+It is not:
 
 ```text
-tenantId khớp
+tenantId matches
 AND
-(status khớp OR priority khớp)
+(status matches OR priority matches)
 ```
 
-`PartTree` chấp nhận cấu trúc hợp lệ; nó không biết yêu cầu nghiệp vụ rằng mọi nhánh phải thuộc cùng tenant.
+`PartTree` accepts a syntactically valid structure; it does not know the business requirement that every branch must belong to the same tenant.
 
-Nếu chỉ dùng `getParts()` để lấy danh sách phẳng các thuộc tính, bạn có thể thấy đủ `tenantId`, `status`, `priority` nhưng bỏ lỡ vấn đề nhóm. Khi cần kiểm tra AND/OR, hãy duyệt `PartTree` theo từng `OrPart`.
+If you only call `getParts()` to get a flat list of properties, you might see `tenantId`, `status`, and `priority` all present yet miss the grouping bug. When checking AND/OR structure, iterate `PartTree` by each `OrPart`.
 
-Tương tự:
+Similarly:
 
 ```text
 findOpenTicketsByQueueCode
 ```
 
-có thể parse thành một điều kiện duy nhất trên `queueCode`. Từ `OpenTickets` ở phần chủ thể không tự thêm điều kiện `status = OPEN`.
+can parse into a single condition on `queueCode`. The words `OpenTickets` in the subject do not automatically add `status = OPEN`.
 
-Vì vậy, tiêu chí “không ném exception” khác với tiêu chí “cây điều kiện khớp yêu cầu”.
+Thus, the criterion "does not throw an exception" differs from "the condition tree matches the requirement."
 
-## 7. Những vấn đề PartTree không tự xác nhận
+## 7. Things PartTree Does Not Validate on Its Own
 
-Constructor chỉ nhận tên và domain class. Nó không nhận đối tượng `Method`, danh sách đối số thực tế, kiểu trả về hay cấu hình repository.
+The constructor only receives a name and a domain class. It does not receive the `Method` object, actual argument list, return type, or repository configuration.
 
-### Thiếu tham số cho toán tử
+### Missing Parameters for an Operator
 
 ```java
 PartTree tree = new PartTree(
@@ -321,16 +321,16 @@ PartTree tree = new PartTree(
 );
 ```
 
-Parser có thể phân giải `createdAt` cùng toán tử `BETWEEN`, và `Part` tương ứng báo cần hai đối số.
+The parser resolves `createdAt` with the `BETWEEN` operator, and the corresponding `Part` reports needing two arguments.
 
-Nhưng chữ ký sau vẫn thiếu một giá trị:
+Yet the following signature is still missing one value:
 
 ```java
-// Sai hợp đồng tham số cho BETWEEN.
+// Wrong parameter contract for BETWEEN.
 List<Ticket> findByCreatedAtBetween(Instant from);
 ```
 
-Muốn kết luận chữ ký đúng, phải kiểm tra đủ hai đầu khoảng cùng kiểu phù hợp:
+To confirm the signature is right, check that both range endpoints are present with matching types:
 
 ```java
 List<Ticket> findByCreatedAtBetween(
@@ -339,9 +339,9 @@ List<Ticket> findByCreatedAtBetween(
 );
 ```
 
-### Tổ hợp tham số đặc biệt không hợp lệ
+### Invalid Special Parameter Combinations
 
-Tên `findByStatus` có thể parse được, nhưng chữ ký query method sau có vấn đề:
+The name `findByStatus` parses cleanly, yet the following query method signature has a problem:
 
 ```java
 Page<Ticket> findByStatus(
@@ -351,28 +351,28 @@ Page<Ticket> findByStatus(
 );
 ```
 
-`Pageable` đã mang thông tin sort. Hạ tầng query method không cho kết hợp riêng `Pageable` và `Sort` theo cách này. Một lần parse tên không nhìn thấy tổ hợp đó.
+`Pageable` already carries sort information. The query method infrastructure does not allow combining `Pageable` and `Sort` separately like this. Parsing the name alone does not see that combination.
 
-### Mapping và hỗ trợ của module
+### Mapping and Module Support
 
-Một thuộc tính tồn tại trong class chưa chắc là thuộc tính có thể truy vấn theo mapping đang dùng. Tương tự, việc parser nhận ra một toán tử không bảo đảm mọi store đều chuyển được toán tử đó thành truy vấn hợp lệ.
+A property existing on a class is not necessarily a queryable property under the active mapping. Likewise, having the parser recognize an operator does not guarantee every store can translate that operator into a valid query.
 
-| Parser đã cho thấy | Phần vẫn phải xác minh |
+| What the Parser Already Shows | What Still Must Be Verified |
 | --- | --- |
-| Đường dẫn Java phân giải được | Mapping persistence và khả năng truy vấn đường dẫn đó. |
-| Toán tử được nhận diện | Module hỗ trợ toán tử với kiểu thuộc tính đang dùng. |
-| Số đối số cần cho từng Part | Chữ ký thực tế có đủ tham số bindable với kiểu phù hợp. |
-| Sort tĩnh trong tên | Khả năng áp sort theo query và store. |
-| Cờ count, exists, delete, distinct | Kiểu trả về và ngữ nghĩa thực thi của module. |
-| Giới hạn kết quả | Dữ liệu được chọn có đúng thứ tự và ý định nghiệp vụ. |
+| Java path resolves | Persistence mapping and ability to query that path. |
+| Operator is recognized | Module supports that operator for the property type used. |
+| Argument count needed per Part | Actual signature has enough bindable parameters with matching types. |
+| Static sorting in the name | Ability to apply sorting per query and store. |
+| `count`, `exists`, `delete`, `distinct` flags | Return types and module execution semantics. |
+| Result limit | Selected data matches the expected order and business intent. |
 
-Tài liệu Commons cũng phân biệt khả năng chung của parser với khả năng theo datastore; xem [Defining Query Methods](https://docs.spring.io/spring-data/commons/reference/repositories/query-methods-details.html).
+Commons documentation also distinguishes general parser capabilities from datastore-specific capabilities; see [Defining Query Methods](https://docs.spring.io/spring-data/commons/reference/repositories/query-methods-details.html).
 
-## 8. Thêm kiểm thử cấu trúc cho hợp đồng cần giữ ổn định
+## 8. Adding Structural Tests for Contracts That Must Stay Stable
 
-Một tên query dài có thể vẫn biên dịch sau khi bị sửa sai ý nghĩa. Kiểm thử cấu trúc giúp ghi lại những phần quan trọng của hợp đồng, như giới hạn, điều kiện và sort.
+A long query name can still compile after being edited into the wrong meaning. Structural tests help lock down critical contract parts such as limits, conditions, and sorting.
 
-Ví dụ dùng JUnit 5, đặt cùng package với lớp `PartTreeProbe` ở phần trước:
+Example using JUnit 5, placed in the same package as the `PartTreeProbe` class above:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -429,58 +429,58 @@ class DerivedQueryStructureTest {
 }
 ```
 
-Các kiểm thử này không cần khởi tạo repository hoặc datasource. Chúng xác minh phần cấu trúc được chọn, không xác minh dữ liệu trả về.
+These tests do not need to bootstrap a repository or datasource. They verify the parsed structural contract, not the returned data.
 
-Nếu dùng chúng cho dự án thật, nên lấy đúng tên method và đúng domain class của repository cần bảo vệ. Một chuỗi được sao chép vào test có thể bị bỏ quên khi method thật đổi tên. Có thể lấy tên qua reflection khi phù hợp, đồng thời vẫn giữ kỳ vọng nghiệp vụ độc lập về điều kiện, giới hạn và thứ tự.
+If you use them in a real project, obtain the exact method name and real domain class of the repository being protected. A string copied into a test can be forgotten when the real method is renamed. You can retrieve the name via reflection when appropriate, while keeping independent business expectations for conditions, limits, and ordering.
 
-Không cần viết kiểm thử parser cho mọi method CRUD đơn giản. Hãy ưu tiên những tên có rủi ro đổi đường dẫn, đổi nhóm hoặc đổi giới hạn ngoài ý muốn.
+There is no need to write parser tests for every simple CRUD method. Prioritize names with risk of unintended path, grouping, or limit changes.
 
-## 9. Quy trình khoanh vùng khi repository báo lỗi
+## 9. Isolation Workflow When a Repository Reports an Error
 
-### Bước 1: Thu lại đúng method và đúng nguyên nhân
+### Step 1: Capture the Exact Method and Root Cause
 
-Ghi nhận chữ ký đầy đủ, domain type, module store và đoạn nguyên nhân có ý nghĩa trong chuỗi exception.
+Record the full signature, domain type, store module, and the meaningful cause segment in the exception chain.
 
-Một `BeanCreationException` chỉ nói bean không tạo được. Một `QueryCreationException` cho biết quá trình tạo query thất bại nhưng tự nó chưa phân biệt lỗi thuộc tính, binding hay query của module.
+A `BeanCreationException` only says the bean could not be created. A `QueryCreationException` indicates query creation failed, yet by itself does not distinguish property, binding, or module query errors.
 
-Không chỉ đọc tên exception ngoài cùng; cũng không chỉ lấy dòng cuối cùng mà bỏ mất method và đường dẫn liên quan.
+Do not read only the outermost exception name; nor grab only the last line and lose the method and path involved.
 
-### Bước 2: Xác định nguồn truy vấn
+### Step 2: Identify the Query Source
 
-Kiểm tra method đang dùng suy diễn tên, named query, annotation query, CRUD cơ sở hay fragment. Áp dụng `PartTree` khi đúng là đường name derivation.
+Check whether the method uses name derivation, a named query, an annotation query, base CRUD, or a fragment. Apply `PartTree` when it is genuinely on the name-derivation path.
 
-### Bước 3: Kiểm tra cấu trúc tên trên mô hình Java
+### Step 3: Check the Name Structure Against the Java Model
 
-Quan sát:
+Inspect:
 
-- Các đường dẫn của từng `Part`.
-- Nhóm `OrPart` và các điều kiện AND trong mỗi nhóm.
-- Loại toán tử và số đối số cần bind.
-- Sort tĩnh, giới hạn, cờ count/exists/delete/distinct.
+- The paths of each `Part`.
+- `OrPart` groups and AND conditions within each group.
+- Operator kinds and required bind argument counts.
+- Static sorting, limits, and count/exists/delete/distinct flags.
 
-Nếu sai đường dẫn, sửa tên hoặc mô hình theo hợp đồng dự định trước khi xem SQL.
+If a path is wrong, fix the name or model to match the intended contract before looking at SQL.
 
-### Bước 4: Đối chiếu chữ ký
+### Step 4: Cross-Check the Signature
 
-Kiểm tra số và kiểu đối số nghiệp vụ, các tham số đặc biệt như `Pageable`, `Sort`, cùng kiểu trả về.
+Check the count and types of business arguments, special parameters like `Pageable` and `Sort`, and the return type.
 
-Không tính một tham số đặc biệt như một giá trị điều kiện chỉ vì nó xuất hiện trong danh sách đối số Java.
+Do not count a special parameter as a condition value simply because it appears in the Java argument list.
 
-### Bước 5: Kiểm tra mapping và query do module tạo
+### Step 5: Inspect Mapping and Module-Generated Queries
 
-Nếu tên cùng chữ ký đã phù hợp, xem khả năng của module, mapping entity/document, conversion và lỗi provider có liên quan.
+Once the name and signature align, inspect module capabilities, entity/document mappings, conversions, and relevant provider errors.
 
-Thời điểm phát hiện lỗi có thể khác nhau theo module và chế độ bootstrap. Không mặc định mọi lỗi query đều xuất hiện lúc khởi động hoặc đều chờ đến lần gọi đầu tiên.
+When an error is detected can vary by module and bootstrap mode. Do not assume every query error appears at startup or always waits until the first call.
 
-### Bước 6: Đánh giá lỗi thực thi khi có bằng chứng tương ứng
+### Step 6: Evaluate Execution Errors When Evidence Points There
 
-Khi lỗi chỉ ra kết nối, câu lệnh của store, schema, quyền hoặc ràng buộc dữ liệu, kiểm tra những phần đó. Khi truy vấn chạy nhưng chậm, cần xem query thực tế và kế hoạch thực thi; `PartTree` không đo hiệu năng.
+When errors point to connections, store statements, schemas, permissions, or data constraints, investigate those areas. When a query runs slowly, inspect the actual query and execution plan; `PartTree` does not measure performance.
 
-Với kiểm thử tích hợp, sử dụng module cùng loại kho dữ liệu phù hợp với ứng dụng để xác minh hành vi cần bảo đảm. Parser test và integration test trả lời những câu hỏi khác nhau.
+For integration tests, use the module and data store type matching the application to verify required behavior. Parser tests and integration tests answer different questions.
 
-## 10. Một ca chẩn đoán xuyên suốt
+## 10. An End-to-End Diagnostic Case
 
-Giả sử service không khởi tạo được vì repository khai báo:
+Suppose a service fails to start because a repository declares:
 
 ```java
 List<Ticket> findByQueuCodeAndStatus(
@@ -489,13 +489,13 @@ List<Ticket> findByQueuCodeAndStatus(
 );
 ```
 
-Domain class có `queueCode`, còn stack trace nêu lỗi không tìm thấy `queuCode`.
+The domain class has `queueCode`, while the stack trace states `queuCode` was not found.
 
-### Bằng chứng đầu tiên
+### First Piece of Evidence
 
-Parse tên đó cùng domain class gây lỗi phân giải thuộc tính. Điều này giải thích được lỗi đang quan sát mà chưa cần giả thiết bảng thiếu cột.
+Parsing that name with the domain class triggers a property resolution error. This explains the observed failure without needing to hypothesize a missing table column.
 
-Sửa tên:
+Fix the name:
 
 ```java
 List<Ticket> findByQueueCodeAndStatus(
@@ -504,47 +504,47 @@ List<Ticket> findByQueueCodeAndStatus(
 );
 ```
 
-### Bằng chứng tiếp theo
+### Next Piece of Evidence
 
-Cây cần có một nhánh với hai phần:
+The tree should have one branch with two parts:
 
 ```text
 queueCode | SIMPLE_PROPERTY | args=1
 status    | SIMPLE_PROPERTY | args=1
 ```
 
-Chữ ký cần hai đối số nghiệp vụ theo thứ tự tương ứng. Sau đó mới dùng repository thực để xác minh mapping và kết quả.
+The signature needs two business arguments in the corresponding order. Only then use the real repository to verify mapping and results.
 
-### Điều kiện để khẳng định hành vi
+### Conditions to Confirm Behavior
 
-Bộ dữ liệu tích hợp nên có ít nhất:
+An integration dataset should have at least:
 
-| Ticket | queueCode | status | Khi tìm SUPPORT và OPEN |
+| Ticket | queueCode | status | Searching SUPPORT and OPEN |
 | --- | --- | --- | --- |
-| A | SUPPORT | OPEN | Được chọn. |
-| B | SUPPORT | CLOSED | Bị loại. |
-| C | BILLING | OPEN | Bị loại. |
+| A | SUPPORT | OPEN | Selected. |
+| B | SUPPORT | CLOSED | Excluded. |
+| C | BILLING | OPEN | Excluded. |
 
-Ba bản ghi giúp phân biệt đúng hai điều kiện với trường hợp vô tình bỏ một điều kiện hoặc đổi `And` thành `Or`.
+Three records properly distinguish having both conditions from accidentally dropping one condition or turning `And` into `Or`.
 
-Nếu parser đã đúng nhưng query tích hợp vẫn lỗi, tiếp tục từ nguyên nhân mới của module hoặc database. Không dùng kết quả parse thành công để khép lại việc xác minh toàn bộ truy vấn.
+If the parser is right yet the integration query still fails, proceed from the new module or database cause. Do not use a successful parse result to cut short verification of the entire query.
 
-## 11. Thực hành đọc bằng chứng
+## 11. Practice Reading Evidence
 
-Với các thuộc tính trong `PartTreeProbe.Ticket`, hãy dự đoán trước khi thử:
+Using the properties in `PartTreeProbe.Ticket`, predict before testing:
 
-| Tên cần kiểm tra | Điều có thể kết luận ở tầng parser |
+| Name to Check | What Can Be Concluded at the Parser Layer |
 | --- | --- |
-| `findByQueueCode` | Có điều kiện trên `queueCode`, cần một đối số. |
-| `findByQueuCode` | Không phân giải được thuộc tính đúng như mô hình đã nêu. |
-| `findByCreatedAtBetween` | Nhận diện khoảng trên `createdAt`, cần hai đối số. |
-| `findTop3ByOrderByCreatedAtDescIdDesc` | Không có điều kiện lọc; có giới hạn ba và sort tĩnh. |
-| `findByTenantIdAndStatusOrPriority` | Hai nhánh OR; tenant chỉ có trong nhánh cùng status. |
-| `findOpenTicketsByQueueCode` | Chỉ có điều kiện `queueCode`; không tự thêm trạng thái OPEN. |
+| `findByQueueCode` | Has a condition on `queueCode`, needs one argument. |
+| `findByQueuCode` | Cannot resolve property under the stated model. |
+| `findByCreatedAtBetween` | Recognizes a range on `createdAt`, needs two arguments. |
+| `findTop3ByOrderByCreatedAtDescIdDesc` | No filter condition; has limit three and static sorting. |
+| `findByTenantIdAndStatusOrPriority` | Two OR branches; tenant appears only in the branch with status. |
+| `findOpenTicketsByQueueCode` | Only has the `queueCode` condition; does not auto-add OPEN status. |
 
-Sau mỗi dự đoán, tự tách hai câu trả lời:
+After each prediction, separate two answers:
 
-1. Parser đã chứng minh được điều gì về tên và mô hình Java?
-2. Còn phải kiểm tra điều gì qua chữ ký, module và kho dữ liệu?
+1. What has the parser proven about the name and Java model?
+2. What still has to be checked across the signature, module, and data store?
 
-Cách ghi nhận này giúp sửa đúng nguyên nhân trước mắt, đồng thời giữ rõ giới hạn của một kiểm tra không truy cập database.
+Recording observations this way helps fix the immediate cause while keeping the boundaries of a database-free check clear.

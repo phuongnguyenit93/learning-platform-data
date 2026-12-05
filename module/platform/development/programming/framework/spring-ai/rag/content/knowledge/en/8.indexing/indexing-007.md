@@ -1,76 +1,76 @@
-# Ghi nhận hash nội dung, phiên bản splitter và embedding
+# Recording Content Hashes, Splitter Versions, and Embedding Versions
 
-Một chỉ mục vector chỉ có thể được tái sử dụng an toàn khi ứng dụng biết các vector được tạo từ nội dung nào và bằng cấu hình nào. Nếu tài liệu nguồn thay đổi, cách chia chunk thay đổi hoặc embedding model được nâng cấp, một số hoặc toàn bộ vector có thể không còn phù hợp. Nếu không ghi nhận dấu vết, ingestion dễ tạo dữ liệu trùng, bỏ sót cập nhật hoặc trộn các vector được tạo bởi những cấu hình khác nhau.
+A vector index can be reused safely only when the application knows what content and configuration generated each vector. If source documents change, splitting logic changes, or the embedding model is upgraded, some or all vectors may no longer be valid. Without tracking this provenance, ingestion easily creates duplicate data, misses updates, or mixes vectors generated under incompatible configurations.
 
-Trong Spring AI RAG, cần quản lý riêng hash của tài liệu nguồn, nội dung đã trích xuất, từng chunk và đầu vào embedding. Đồng thời, cần lưu phiên bản cùng cấu hình của parser/OCR, splitter và embedding model. Các thông tin này giúp xác định khi nào có thể bỏ qua ingestion, khi nào chỉ cần tạo lại chunk và khi nào phải embedding lại toàn bộ dữ liệu.
+In Spring AI RAG, separately track hashes of the source document, extracted content, each chunk, and the embedding input. At the same time, record the version and configuration of the parser/OCR, splitter, and embedding model. This information determines when ingestion can be skipped, when only re-chunking is required, and when the entire corpus must be re-embedded.
 
-Bài học này trình bày cách thiết kế fingerprint, metadata và index manifest cho pipeline SPRING_AI_RAG. Mục tiêu là tạo quy trình có thể chạy lại an toàn, tái hiện được kết quả và kiểm soát được việc cập nhật chỉ mục.
+This lesson covers designing fingerprints, metadata, and index manifests for a SPRING_AI_RAG pipeline. The goal is a workflow that is safely re-runnable, reproducible, and controlled during index updates.
 
-## 1. Vì sao cần hash và version?
+## 1. Why Are Hashes and Versions Needed?
 
-Giả sử ứng dụng đã nạp một tài liệu chính sách hoàn tiền. Mỗi chunk được chuyển thành vector và ghi vào vector store. Sau đó xảy ra một trong các thay đổi:
+Suppose the application has ingested a refund policy document. Each chunk was converted into a vector and written to the vector store. Later, one of the following changes occurs:
 
-- File nguồn được sửa thời hạn từ 30 ngày thành 45 ngày.
-- Parser được nâng cấp và trích xuất thêm nội dung trước đây bị bỏ sót.
-- OCR đổi phiên bản hoặc bộ ngôn ngữ, khiến văn bản nhận dạng khác đi.
-- Splitter đổi kích thước chunk hoặc overlap.
-- Embedding model được thay bằng model khác hoặc nhà cung cấp cập nhật model phía sau cùng một tên alias.
+- The source file updates the refund period from 30 days to 45 days.
+- The parser is upgraded and extracts content that was previously missed.
+- OCR changes version or language pack, altering recognized text.
+- The splitter changes chunk size or overlap.
+- The embedding model is swapped for another model, or the provider updates the underlying model behind an alias.
 
-Nếu chỉ kiểm tra tên file hoặc thời điểm sửa file, ứng dụng không biết chính xác thay đổi nào ảnh hưởng đến chỉ mục. Nếu cứ chạy vectorStore.add(...), có thể tạo vector trùng. Nếu không chạy lại, vector cũ có thể tiếp tục trả về nội dung đã lỗi thời.
+Checking only file name or modification timestamp does not tell the application which changes affect the index. Blindly calling `vectorStore.add(...)` can create duplicate vectors. Skipping re-ingestion leaves stale vectors returning outdated content.
 
-**Hash** là dấu vân tay được tính từ dữ liệu. Với cùng đầu vào và cùng quy tắc chuẩn hóa, thuật toán băm xác định như SHA-256 tạo ra cùng một giá trị. Khi nội dung thay đổi, hash thường thay đổi theo.
+A **Hash** is a fingerprint computed from data. Given identical input and normalization rules, a deterministic hash algorithm like SHA-256 produces the exact same value. When content changes, the hash changes accordingly.
 
-**Version** mô tả phiên bản của thành phần hoặc cấu hình đã tạo ra dữ liệu, ví dụ splitter-v3 hoặc định danh revision của embedding model. Version giúp con người đọc và quản lý thay đổi.
+A **Version** describes the version of a component or configuration that produced the data, such as `splitter-v3` or an embedding model revision identifier. Versions help humans read and manage change.
 
-**Fingerprint** kết hợp các thuộc tính có ảnh hưởng đến kết quả thành một mã nhận diện cấu hình. Ví dụ splitter fingerprint có thể gồm tên splitter, phiên bản thuật toán, tokenizer, chunk size, overlap và quy tắc giữ dấu phân cách.
+A **Fingerprint** combines all output-affecting attributes into a configuration identifier. For example, a splitter fingerprint may include splitter name, algorithm version, tokenizer, chunk size, overlap, and separator-retention rules.
 
-Hash và version bổ sung cho nhau. Version có thể được đặt lại hoặc quên tăng khi cấu hình thay đổi; fingerprint từ các tham số thực tế giúp phát hiện sự khác biệt. Hash nội dung cho biết dữ liệu thay đổi, còn fingerprint cho biết cách dữ liệu được xử lý thay đổi.
+Hashes and versions complement each other. Version labels might be reset or forgotten when parameters change; a fingerprint built from actual parameters catches configuration drift. Content hashes indicate data changed, while fingerprints indicate processing changed.
 
-## 2. Phân biệt các loại hash trong ingestion
+## 2. Distinguishing Hash Types in Ingestion
 
-Không nên dùng một hash duy nhất cho toàn bộ pipeline. Mỗi lớp dữ liệu có mục đích kiểm tra riêng.
+Do not use a single hash for the entire pipeline. Each data layer serves a distinct verification purpose.
 
-| Dấu vân tay | Đầu vào được băm | Dùng để xác định |
+| Fingerprint | Hashed Input | Used to Determine |
 |---|---|---|
-| sourceHash | Byte của file nguồn | File gốc có thay đổi hay không |
-| extractedTextHash | Văn bản sau parser/OCR | Kết quả trích xuất có thay đổi hay không |
-| normalizedTextHash | Văn bản sau chuẩn hóa | Nội dung chuẩn bị cho chunking có thay đổi hay không |
-| chunkContentHash | Nội dung của từng chunk | Chunk cụ thể có thay đổi hay không |
-| embeddingInputHash | Chuỗi thực tế gửi cho embedding model | Đầu vào embedding có thay đổi hay không |
-| splitterFingerprint | Tên, version và cấu hình splitter | Quy tắc chia chunk có thay đổi hay không |
-| embeddingFingerprint | Provider, model revision, dimensions và tham số liên quan | Cách tạo vector có thay đổi hay không |
-| pipelineFingerprint | Các fingerprint của parser, normalizer, splitter và embedding | Cấu hình pipeline tổng thể có thay đổi hay không |
+| sourceHash | Raw source file bytes | Whether the original file changed |
+| extractedTextHash | Text after parser/OCR | Whether extraction output changed |
+| normalizedTextHash | Text after normalization | Whether input prepared for chunking changed |
+| chunkContentHash | Content of each chunk | Whether a specific chunk changed |
+| embeddingInputHash | Exact string sent to the embedding model | Whether embedding input changed |
+| splitterFingerprint | Splitter name, version, and config | Whether chunking rules changed |
+| embeddingFingerprint | Provider, model revision, dimensions, and relevant params | Whether vector generation changed |
+| pipelineFingerprint | Fingerprints of parser, normalizer, splitter, and embedding | Whether overall pipeline config changed |
 
-Các hash có thể được lưu trong metadata của Document hoặc trong một ingestion registry riêng. Với hệ thống lớn, registry thường phù hợp hơn để lưu trạng thái của tài liệu, phiên bản index, lỗi từng bước và lịch sử chạy. Vector metadata nên giữ các trường cần cho retrieval, lọc và citation.
+Hashes can be stored in Document metadata or in a dedicated ingestion registry. For larger systems, a registry is usually better suited for tracking document state, index versions, per-stage errors, and run history. Vector metadata should keep fields needed for retrieval, filtering, and citations.
 
-### Vì sao cần cả sourceHash và extractedTextHash?
+### Why keep both sourceHash and extractedTextHash?
 
-Một file có thể thay đổi metadata bên ngoài nhưng nội dung trích xuất vẫn giống nhau. Ngược lại, parser mới có thể trích xuất thêm nội dung từ cùng một file dù sourceHash không đổi. Hai hash giúp phân biệt thay đổi của file với thay đổi của quá trình đọc.
+A file might change external metadata while extracted text remains identical. Conversely, a newer parser might extract additional content from the same file even though `sourceHash` is unchanged. Maintaining both separates file changes from extraction changes.
 
-Ví dụ:
+For example:
 
-- sourceHash đổi: file byte đã thay đổi; cần đọc lại.
-- sourceHash giữ nguyên nhưng extractedTextHash đổi: parser/OCR hoặc cấu hình đọc đã đổi; cần xem xét tạo lại các bước sau.
-- extractedTextHash giữ nguyên nhưng splitterFingerprint đổi: nội dung nguồn giống nhau, cách chia chunk thay đổi.
-- chunkContentHash giữ nguyên nhưng embeddingFingerprint đổi: văn bản chunk giống nhau, vector cần được tạo lại theo model mới.
+- `sourceHash` changes: file bytes changed; re-read required.
+- `sourceHash` unchanged while `extractedTextHash` changes: parser/OCR or reader settings changed; evaluate regenerating downstream stages.
+- `extractedTextHash` unchanged while `splitterFingerprint` changes: source text is identical, chunking logic changed.
+- `chunkContentHash` unchanged while `embeddingFingerprint` changes: chunk text is identical, vectors must be regenerated under the new model.
 
-## 3. Chuẩn hóa đầu vào trước khi tính hash
+## 3. Normalizing Inputs Before Hashing
 
-Hash chỉ có ý nghĩa khi quy tắc chuẩn hóa được xác định. Hai chuỗi nhìn giống nhau có thể khác byte vì line ending, Unicode hoặc khoảng trắng. Ngược lại, chuẩn hóa quá mạnh có thể làm hai nội dung khác ý nghĩa trở thành giống nhau.
+Hashes are meaningful only when normalization rules are well defined. Two visually identical strings can differ byte-for-byte due to line endings, Unicode forms, or whitespace. Conversely, overly aggressive normalization can collapse two differently worded texts into the same hash.
 
-Với văn bản tiếng Việt, cần chú ý Unicode. Một ký tự có dấu có thể được biểu diễn dưới dạng ký tự dựng sẵn hoặc ký tự cơ sở đi kèm dấu kết hợp. Chuẩn hóa Unicode NFC giúp các dạng tương đương có biểu diễn nhất quán hơn.
+For Vietnamese text, pay attention to Unicode. An accented character can be represented as a precomposed character or a base character plus combining diacritics. Unicode NFC normalization gives equivalent forms a consistent representation.
 
-Một quy tắc chuẩn hóa thận trọng có thể:
+A conservative normalization rule might:
 
-1. Chuẩn hóa line ending về LF.
-2. Chuẩn hóa Unicode về NFC.
-3. Giữ nguyên chữ hoa/chữ thường, dấu câu, chữ số, đơn vị và phủ định.
-4. Chỉ loại khoảng trắng đầu/cuối hoặc khoảng trắng lặp nếu đã xác định chúng không mang ý nghĩa.
-5. Ghi version của quy tắc chuẩn hóa.
+1. Normalize line endings to LF.
+2. Normalize Unicode to NFC.
+3. Preserve casing, punctuation, digits, units, and negations.
+4. Strip leading/trailing or repeated whitespace only when proven non-significant.
+5. Version the normalization rules.
 
-Không nên lowercase toàn bộ văn bản, xóa dấu tiếng Việt, bỏ dấu câu hoặc thay O thành 0 chỉ để tăng số lượng bản ghi được coi là trùng. Các thay đổi đó có thể làm sai mã định danh, biểu thức, tên riêng và điều kiện chính sách.
+Do not lowercase all text, strip Vietnamese diacritics, remove punctuation, or replace O with 0 just to increase deduplication rates. Those transformations can corrupt identifiers, expressions, proper names, and policy conditions.
 
-Ví dụ chuẩn hóa tối thiểu trong Java:
+Minimal normalization example in Java:
 
 ~~~java
 static String normalizeForHash(String text) {
@@ -85,11 +85,11 @@ static String normalizeForHash(String text) {
 }
 ~~~
 
-Quy tắc trên chỉ chuẩn hóa line ending và Unicode, không sửa nội dung. Nếu ứng dụng còn chuẩn hóa khoảng trắng hoặc loại header/footer, hãy triển khai thành bước riêng có version và kiểm thử bằng tài liệu mẫu.
+This rule normalizes only line endings and Unicode without altering content. If your application also normalizes whitespace or strips headers/footers, implement that as a separate versioned step and test against sample documents.
 
-## 4. Tạo SHA-256 ổn định trong Java
+## 4. Generating Deterministic SHA-256 in Java
 
-MessageDigest của Java cung cấp SHA-256. Khi băm nhiều trường metadata, không nên nối chuỗi tùy ý bằng dấu phân cách có thể xuất hiện trong dữ liệu. Hãy mã hóa từng trường có độ dài rõ ràng trước khi đưa vào digest.
+Java's `MessageDigest` provides SHA-256. When hashing multiple metadata fields, do not concatenate strings arbitrarily with a delimiter that could appear inside the data. Length-prefix each field cleanly before feeding it into the digest.
 
 ~~~java
 static String sha256Fields(String... fields) {
@@ -119,7 +119,7 @@ static String sha256Fields(String... fields) {
 }
 ~~~
 
-Các import cần thiết:
+Required imports:
 
 ~~~java
 import java.nio.ByteBuffer;
@@ -131,11 +131,11 @@ import java.util.HexFormat;
 import java.util.Objects;
 ~~~
 
-SHA-256 không cần secret key và phù hợp để nhận diện thay đổi nội dung. Nếu cần bảo vệ tính toàn vẹn trước một bên có thể chủ động sửa cả dữ liệu lẫn hash, cần cơ chế xác thực như HMAC hoặc chữ ký số cùng khóa được quản lý riêng. Hash thông thường không chứng minh nguồn tài liệu đáng tin cậy.
+SHA-256 requires no secret key and suits content change detection. If integrity must be protected against an adversary able to modify both data and hashes, use authenticated mechanisms like HMAC or digital signatures with separately managed keys. Plain hashes do not prove source trustworthiness.
 
-### Tính hash file nguồn
+### Computing the source file hash
 
-Hash file nên được tính trên byte gốc trước khi parser hoặc OCR xử lý. Với file lớn, đọc theo stream để không nạp toàn bộ file vào bộ nhớ.
+File hashes should be computed over raw bytes prior to parser or OCR processing. For large files, stream the bytes instead of loading the entire file into memory.
 
 ~~~java
 static String sha256File(Path path) throws IOException {
@@ -159,27 +159,27 @@ static String sha256File(Path path) throws IOException {
 }
 ~~~
 
-Đoạn mã sử dụng DigestInputStream, Files, Path, InputStream, OutputStream và IOException. transferTo cùng OutputStream.nullOutputStream có trong các phiên bản Java mới; nếu dự án dùng Java cũ hơn, thay bằng vòng lặp đọc buffer.
+This snippet uses `DigestInputStream`, `Files`, `Path`, `InputStream`, `OutputStream`, and `IOException`. `transferTo` and `OutputStream.nullOutputStream` are available in modern Java versions; if targeting older Java releases, replace with a buffered read loop.
 
-## 5. Fingerprint của splitter
+## 5. Splitter Fingerprint
 
-Splitter quyết định ranh giới và nội dung của mỗi chunk. Vì vậy, chỉ lưu một nhãn như splitter-v1 là chưa đủ nếu các tham số thực tế có thể thay đổi mà nhãn không đổi.
+The splitter determines the boundaries and content of every chunk. Therefore, storing only a label like `splitter-v1` is insufficient if actual parameters can change while the label stays fixed.
 
-Một splitter fingerprint nên bao gồm các yếu tố ảnh hưởng đến kết quả:
+A splitter fingerprint should capture all output-affecting factors:
 
-| Thuộc tính | Ví dụ | Lý do cần ghi |
+| Attribute | Example | Reason to Record |
 |---|---|---|
-| Tên implementation | TokenTextSplitter | Biết thuật toán được dùng |
-| Phiên bản thư viện | spring-ai-x.y.z | Hành vi có thể đổi giữa phiên bản |
-| Phiên bản quy tắc ứng dụng | splitter-policy-v3 | Ghi nhận logic tùy chỉnh |
-| Tokenizer | Tên và revision tokenizer | Cùng số token có thể khác theo tokenizer |
-| Chunk size | 600 token | Quyết định kích thước mục tiêu |
-| Overlap | 80 token | Quyết định phần ngữ cảnh lặp |
-| Min chunk | 200 ký tự | Quyết định xử lý đoạn ngắn |
-| Separator policy | Giữ hoặc bỏ dấu phân cách | Ảnh hưởng văn bản đầu ra |
-| Metadata policy | Các trường được sao chép/gắn thêm | Ảnh hưởng truy vết và lọc |
+| Implementation name | TokenTextSplitter | Identifies the algorithm used |
+| Library version | spring-ai-x.y.z | Behavior can change across releases |
+| Application policy version | splitter-policy-v3 | Tracks custom splitting logic |
+| Tokenizer | Tokenizer name and revision | Same token budget can differ by tokenizer |
+| Chunk size | 600 tokens | Determines target chunk size |
+| Overlap | 80 tokens | Determines overlapping context |
+| Min chunk | 200 chars | Determines handling of short segments |
+| Separator policy | Keep or drop separators | Affects output text |
+| Metadata policy | Copied/enriched fields | Affects lineage and filtering |
 
-Ví dụ tạo fingerprint từ cấu hình:
+Example building a fingerprint from configuration:
 
 ~~~java
 String splitterFingerprint = sha256Fields(
@@ -195,25 +195,25 @@ String splitterFingerprint = sha256Fields(
 );
 ~~~
 
-Các giá trị trên chỉ minh họa cấu hình. Trong ứng dụng, lấy chúng từ cấu hình thực tế đã được bind vào bean, không duy trì một chuỗi fingerprint riêng có thể lệch với tham số đang chạy.
+These values only illustrate configuration. In your application, bind them from the actual configuration passed to the bean rather than maintaining a separate fingerprint string that could drift from running parameters.
 
-Khi thay chunk size hoặc overlap, fingerprint phải đổi. Khi chỉ đổi tên biến Java nhưng hành vi không đổi, fingerprint không nhất thiết phải đổi. Mục tiêu là mô tả hành vi tạo chunk chứ không phải mọi thay đổi trong mã nguồn.
+Changing chunk size or overlap must change the fingerprint. Renaming a Java variable without changing behavior does not need to change the fingerprint. The goal is capturing chunk-generation behavior, not every source code edit.
 
-## 6. Fingerprint của embedding model
+## 6. Embedding Model Fingerprint
 
-Vector chỉ có thể so sánh trực tiếp khi chúng thuộc cùng không gian biểu diễn và có cách xử lý tương thích. Không nên ghi vector từ nhiều embedding model khác nhau vào cùng một index chỉ vì chúng có cùng số chiều.
+Vectors are directly comparable only when they inhabit the same representation space and share compatible processing. Never write vectors from different embedding models into the same index merely because they share the same dimensionality.
 
-Một embedding fingerprint nên ghi:
+An embedding fingerprint should record:
 
-- Provider hoặc dịch vụ cung cấp model.
-- Tên model và revision cụ thể nếu có.
-- Số chiều vector (dimensions).
-- Loại đầu vào/task type nếu provider phân biệt query và document embedding.
-- Tham số chuẩn hóa vector hoặc truncate dimensions nếu có.
-- Phiên bản adapter/configuration của ứng dụng.
-- Các tham số ảnh hưởng trực tiếp đến nội dung gửi model.
+- Provider or model hosting service.
+- Model name and specific revision if available.
+- Vector dimensions.
+- Input/task type if the provider distinguishes query vs. document embeddings.
+- Vector normalization or dimension truncation settings, if any.
+- Application adapter/configuration version.
+- Parameters directly affecting the payload sent to the model.
 
-Ví dụ:
+Example:
 
 ~~~java
 String embeddingFingerprint = sha256Fields(
@@ -227,23 +227,23 @@ String embeddingFingerprint = sha256Fields(
 );
 ~~~
 
-Tên model dạng alias có thể trỏ đến revision khác ở phía nhà cung cấp. Nếu provider công bố revision hoặc model snapshot, hãy ghi nhận. Nếu không có revision ổn định, ghi ngày kiểm tra/cấu hình triển khai và coi việc thay đổi model phía provider là một rủi ro cần đánh giá.
+An aliased model name may point to a different revision on the provider side. If the provider publishes revisions or model snapshots, record them. Without a stable revision, record the verification/deployment date and treat silent provider-side model updates as a risk to evaluate.
 
-Không đưa API key, access token hoặc secret vào fingerprint hay metadata. Chỉ lưu tên provider, model và các tham số kỹ thuật không bí mật.
+Never put API keys, access tokens, or secrets into fingerprints or metadata. Store only provider names, model identifiers, and non-secret technical parameters.
 
-### Phân biệt chunk hash và embedding input hash
+### Distinguishing chunk hash from embedding input hash
 
-Đầu vào embedding có thể không hoàn toàn giống nội dung chunk. Ứng dụng có thể thêm prefix, tiêu đề, task instruction hoặc metadata đã chọn trước khi gọi model. Vì vậy:
+The embedding input may differ from raw chunk content. An application may prepend prefixes, headings, task instructions, or selected metadata before calling the model. Therefore:
 
-- chunkContentHash băm nội dung chunk được lưu.
-- embeddingInputHash băm chính xác chuỗi được gửi đến embedding model.
-- embeddingFingerprint mô tả model và cấu hình tạo vector.
+- `chunkContentHash` hashes the stored chunk content.
+- `embeddingInputHash` hashes the exact string sent to the embedding model.
+- `embeddingFingerprint` describes the model and vector-generation configuration.
 
-Nếu prefix hoặc cách tạo embedding input đổi, embeddingInputHash sẽ đổi ngay cả khi chunk không đổi. Nếu model đổi nhưng đầu vào giữ nguyên, embeddingFingerprint đổi. Hai thông tin này giúp quyết định có cần tạo vector mới hay không.
+If prefixes or embedding-input formatting change, `embeddingInputHash` changes even when the chunk itself is unchanged. If the model changes while inputs stay the same, `embeddingFingerprint` changes. Together, they determine whether fresh vectors are needed.
 
-## 7. Pipeline fingerprint và index manifest
+## 7. Pipeline Fingerprint and Index Manifest
 
-Pipeline fingerprint là dấu vân tay của toàn bộ các bước ảnh hưởng đến vector đã lưu. Nó có thể được tạo từ các fingerprint thành phần:
+The pipeline fingerprint summarizes all steps affecting persisted vectors. It can be composed from component fingerprints:
 
 ~~~java
 String pipelineFingerprint = sha256Fields(
@@ -255,9 +255,9 @@ String pipelineFingerprint = sha256Fields(
 );
 ~~~
 
-Không phải mọi hệ thống đều cần một fingerprint duy nhất. Việc lưu riêng các thành phần thường hữu ích hơn khi cần biết chính xác bước nào thay đổi. Pipeline fingerprint giúp so sánh nhanh hai lần chạy; manifest vẫn cần giữ các trường cấu thành.
+Not every system needs a single combined fingerprint. Storing individual component fields is often more useful when pinpointing which stage changed. A pipeline fingerprint lets you quickly compare two runs; the manifest should still retain all constituent fields.
 
-Một index manifest có thể chứa:
+An index manifest might contain:
 
 ~~~json
 {
@@ -281,11 +281,11 @@ Một index manifest có thể chứa:
 }
 ~~~
 
-Đây là cấu trúc minh họa. Manifest có thể lưu trong cơ sở dữ liệu quản lý ingestion hoặc một kho cấu hình có version. Trường createdAt dùng để theo dõi lần tạo, không đưa timestamp vào fingerprint vì hai lần chạy cùng cấu hình không nên có fingerprint khác nhau chỉ do thời gian.
+This is an illustrative structure. Manifests can live in an ingestion database or a versioned configuration store. The `createdAt` field tracks creation time; never include timestamps inside the fingerprint itself, since two runs with identical configuration should not get different fingerprints solely due to time.
 
-## 8. Gắn hash và version vào Document metadata
+## 8. Attaching Hashes and Versions to Document Metadata
 
-Các trường metadata cần đủ để nhận diện chunk và truy ngược nguồn. Ví dụ:
+Metadata fields should suffice to identify the chunk and trace provenance. Example:
 
 ~~~java
 Map<String, Object> metadata = new HashMap<>();
@@ -303,7 +303,7 @@ metadata.put("chunkContentHash", chunkContentHash);
 metadata.put("embeddingInputHash", embeddingInputHash);
 ~~~
 
-Tạo Document với ID ổn định theo overload mà phiên bản Spring AI của dự án hỗ trợ:
+Construct the `Document` with a stable ID using the constructor overload supported by your project's Spring AI version:
 
 ~~~java
 Document chunk = new Document(
@@ -313,21 +313,21 @@ Document chunk = new Document(
 );
 ~~~
 
-Sau khi chuẩn bị danh sách Document, có thể ghi bằng VectorStore:
+Once the list of Documents is prepared, write it with `VectorStore`:
 
 ~~~java
 vectorStore.add(chunks);
 ~~~
 
-VectorStore và metadata filter có những giới hạn khác nhau tùy implementation. Cần kiểm tra kiểu dữ liệu, độ dài giá trị, khả năng upsert và cách backend xử lý ID trùng. Nếu vector store không phù hợp để lưu mọi trường fingerprint, giữ các thông tin đầy đủ trong manifest/registry và chỉ sao chép các trường cần thiết vào metadata của vector.
+`VectorStore` implementations and metadata filters impose different constraints. Check supported data types, value length limits, upsert behavior, and duplicate-ID handling. If the vector store is ill-suited for storing every fingerprint field, keep the full details in the manifest/registry and copy only essential fields into vector metadata.
 
-Không dùng metadata của vector store làm nguồn trạng thái duy nhất nếu backend không hỗ trợ truy vấn và cập nhật trạng thái ingestion đáng tin cậy. Registry nên lưu tài liệu nào đã xử lý, phiên bản nào đang active, chunk nào đã ghi và batch nào còn lỗi.
+Do not rely on vector store metadata as the sole source of state if the backend lacks reliable ingestion-status querying and updates. The registry should record which documents were processed, which version is active, which chunks were written, and which batches failed.
 
-## 9. Tạo chunk ID ổn định và chạy ingestion idempotent
+## 9. Generating Stable Chunk IDs and Running Idempotent Ingestion
 
-Một lần ingestion có thể bị retry sau timeout hoặc chạy lại theo lịch. Nếu mỗi lần đều tạo UUID ngẫu nhiên cho chunk, vector store có thể lưu nhiều bản sao dù nội dung không thay đổi.
+An ingestion run may retry after a timeout or re-run on a schedule. If every run generates random UUIDs for chunks, the vector store can accumulate duplicates even when content has not changed.
 
-Chunk ID nên được tạo xác định từ các trường có ý nghĩa. Ví dụ:
+Chunk IDs should be deterministically derived from meaningful fields. Example:
 
 ~~~java
 String chunkId = sha256Fields(
@@ -340,152 +340,151 @@ String chunkId = sha256Fields(
 );
 ~~~
 
-Với cùng tài liệu, phiên bản, splitter và chunk đầu ra, ID sẽ giống nhau. Nếu nội dung hoặc cấu hình splitter thay đổi, ID sẽ thay đổi. Khi triển khai thật, cần chọn quy tắc ID phù hợp với vòng đời tài liệu và khả năng upsert/delete của vector store.
+Given the same document, version, splitter, and chunk output, the ID matches. If content or splitter configuration changes, the ID changes. In production, choose an ID scheme aligned with document lifecycles and your vector store's upsert/delete capabilities.
 
-Idempotency nghĩa là chạy lại cùng một đầu vào và cấu hình không tạo thêm bản ghi trùng hoặc thay đổi kết quả ngoài dự kiến. Có thể thực hiện theo trình tự:
+Idempotency means re-running with the same inputs and configuration creates no duplicate records or unexpected side effects. Follow this sequence:
 
-1. Tính sourceHash và tra registry theo docId.
-2. Nếu sourceHash, parser/OCR fingerprint và normalizer fingerprint không đổi, có thể bỏ qua bước đọc/chuẩn hóa nếu kết quả trước đó còn hợp lệ.
-3. Nếu extracted text không đổi và splitter fingerprint không đổi, tái sử dụng chunk đã lưu.
-4. Nếu chunk đầu ra không đổi và embedding fingerprint cùng embedding input hash không đổi, không cần gọi embedding model lại.
-5. Upsert theo chunk ID ổn định hoặc ghi vào index/namespace có version.
-6. Ghi trạng thái batch và manifest sau khi xác nhận thao tác lưu thành công.
+1. Compute `sourceHash` and query the registry by `docId`.
+2. If `sourceHash`, parser/OCR fingerprint, and normalizer fingerprint are unchanged, reuse valid prior parse/normalization outputs.
+3. If extracted text and splitter fingerprint are unchanged, reuse stored chunks.
+4. If chunk output, embedding fingerprint, and embedding input hash are unchanged, skip calling the embedding model.
+5. Upsert by stable chunk ID or write into a versioned index/namespace.
+6. Persist batch status and manifest only after confirming write success.
 
-Không đánh dấu tài liệu hoàn tất chỉ vì đã gửi request đến vector store. Cần xác nhận kết quả ghi theo khả năng của backend, ghi số lượng thành công/thất bại và có cơ chế tiếp tục từ batch lỗi.
+Never mark a document complete merely because a request was sent to the vector store. Verify write results per backend capabilities, record success/failure counts, and support resuming from failed batches.
 
-## 10. Quyết định xử lý khi có thay đổi
+## 10. Deciding What to Process When Changes Occur
 
-Bảng dưới đây là quy tắc định hướng. Hệ thống có thể cần xử lý thêm tùy khả năng của parser, vector store và provider.
+The table below gives directional rules. Systems may require extra steps depending on parser, vector store, and provider capabilities.
 
-| Thay đổi | Các bước cần chạy lại | Có cần embedding lại? |
+| Change | Steps to Re-run | Re-embedding Needed? |
 |---|---|---|
-| File nguồn đổi | Đọc lại, transform và cập nhật index | Có với chunk có đầu vào thay đổi |
-| Parser/OCR hoặc cấu hình trích xuất đổi | Trích xuất lại, chuẩn hóa, chia chunk | Có nếu nội dung chunk hoặc embedding input đổi |
-| Quy tắc chuẩn hóa đổi | Chuẩn hóa lại, chia chunk và cập nhật index | Có nếu embedding input đổi |
-| Splitter version hoặc tham số đổi | Chia chunk lại, tạo ID mới, ghi index mới | Có cho các chunk mới |
-| Embedding model/revision đổi | Giữ hoặc tái tạo chunk, tạo vector bằng model mới | Có cho toàn bộ chunk cần phục vụ trong index mới |
-| Dimensions hoặc loại vector đổi | Tạo schema/index tương thích và embedding lại | Có |
-| Chỉ metadata mô tả đổi | Cập nhật metadata nếu backend hỗ trợ an toàn | Thường không, nếu embedding input giữ nguyên |
-| Prompt sinh câu trả lời đổi | Không cần chạy ingestion | Không |
-| Top-k hoặc reranking đổi | Không cần chạy ingestion | Không, trừ khi thay embedding query model |
+| Source file changes | Re-read, transform, and update index | Yes, for chunks with changed inputs |
+| Parser/OCR or extraction config changes | Re-extract, normalize, split chunks | Yes, if chunk content or embedding input changes |
+| Normalization rules change | Re-normalize, split chunks, and update index | Yes, if embedding input changes |
+| Splitter version or parameters change | Re-split chunks, generate new IDs, write new index | Yes, for new chunks |
+| Embedding model/revision changes | Keep or rebuild chunks, generate vectors with new model | Yes, for all chunks served in the new index |
+| Dimensions or vector type changes | Create compatible schema/index and re-embed | Yes |
+| Descriptive metadata changes only | Update metadata if backend supports safely | Usually no, if embedding input stays unchanged |
+| Answer generation prompt changes | No ingestion run needed | No |
+| Top-k or reranking changes | No ingestion run needed | No, unless the query embedding model changes |
 
-Điểm quan trọng là so sánh cả hash đầu vào lẫn fingerprint của model. Nếu chunkContentHash giữ nguyên nhưng embeddingFingerprint đổi, vector cũ không được coi là tương thích. Nếu model giữ nguyên nhưng embeddingInputHash đổi do prefix hoặc nội dung thay đổi, cũng cần tạo vector mới.
+The key is comparing both input hashes and model fingerprints. If `chunkContentHash` stays constant while `embeddingFingerprint` changes, old vectors are incompatible. If the model stays constant while `embeddingInputHash` changes due to a prefix or text edit, fresh vectors are likewise required.
 
-## 11. Tái lập chỉ mục khi splitter hoặc embedding thay đổi
+## 11. Re-indexing When Splitter or Embedding Changes
 
-Khi splitter đổi, số lượng và ranh giới chunk có thể thay đổi. Khi embedding model đổi, không gian vector có thể thay đổi. Thay trực tiếp từng phần trong index đang phục vụ truy vấn có thể khiến index tạm thời chứa dữ liệu không đồng nhất.
+When the splitter changes, chunk counts and boundaries shift. When the embedding model changes, the vector space shifts. Patching subsets directly in a live serving index can leave the index temporarily holding inconsistent data.
 
-Một chiến lược an toàn là tạo index mới theo kiểu blue/green:
+A safer strategy builds a new blue/green index:
 
 ~~~mermaid
 flowchart TD
-    A["Index đang active: v1"] --> B["Nhận thay đổi cấu hình"]
-    B --> C["Tạo index staging: v2"]
-    C --> D["Reprocess corpus và tạo embedding"]
-    D --> E["Kiểm tra số chunk, fingerprint và lỗi"]
-    E --> F["Chạy retrieval evaluation"]
-    F --> G{"Đạt tiêu chí?"}
-    G -->|Có| H["Chuyển alias/route sang v2"]
-    G -->|Không| I["Giữ v1 active, sửa lỗi v2"]
-    H --> J["Theo dõi và giữ khả năng rollback"]
-    J --> K["Thu hồi v1 sau thời hạn lưu"]
+    A["Current active index: v1"] --> B["Receive config change"]
+    B --> C["Create staging index: v2"]
+    C --> D["Reprocess corpus and generate embeddings"]
+    D --> E["Verify chunk counts, fingerprints, and errors"]
+    E --> F["Run retrieval evaluation"]
+    F --> G{"Meets criteria?"}
+    G -->|Yes| H["Switch alias/route to v2"]
+    G -->|No| I["Keep v1 active, fix v2 errors"]
+    H --> J["Monitor and retain rollback capability"]
+    J --> K["Retire v1 after retention window"]
 ~~~
 
-Các bước nên có:
+Recommended steps:
 
-1. Tạo index/namespace mới với cấu hình vector phù hợp.
-2. Ghi manifest của cấu hình mới trước khi nạp.
-3. Chạy ingestion theo batch, lưu trạng thái và lỗi.
-4. Kiểm tra số tài liệu, số chunk, metadata bắt buộc và fingerprint.
-5. Chạy bộ câu hỏi đánh giá retrieval, citation và câu trả lời.
-6. Chuyển alias hoặc cấu hình định tuyến sang index mới sau khi đạt tiêu chí.
-7. Theo dõi lỗi và chất lượng sau chuyển đổi; giữ index cũ trong thời gian rollback.
-8. Xóa index cũ theo chính sách lưu trữ sau khi xác nhận ổn định.
+1. Create a new index/namespace with matching vector configuration.
+2. Write the manifest for the new configuration before loading.
+3. Run batch ingestion, saving status and errors.
+4. Verify document count, chunk count, required metadata, and fingerprints.
+5. Run the evaluation question set for retrieval, citations, and answers.
+6. Switch the alias or routing configuration to the new index once criteria pass.
+7. Monitor errors and quality after cutover; keep the old index during the rollback window.
+8. Delete the old index per retention policy once stability is confirmed.
 
-Nếu vector store không hỗ trợ alias, có thể dùng cấu hình index active trong ứng dụng hoặc một lớp định tuyến. Không chuyển traffic trước khi index mới được kiểm tra đầy đủ.
+If the vector store lacks alias support, use an active-index configuration setting in the application or a routing layer. Never switch traffic before thoroughly validating the new index.
 
-## 12. Quan sát và kiểm toán lịch sử ingestion
+## 12. Observing and Auditing Ingestion History
 
-Mỗi lần chạy nên có ingestionRunId và lưu các dữ kiện cần thiết để tái hiện:
+Each run should have an `ingestionRunId` and record the facts needed for reproducibility:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| ingestionRunId | Định danh lần chạy |
-| docId và sourceVersion | Tài liệu được xử lý |
-| sourceHash | Dấu vân tay file nguồn |
-| extractedTextHash | Dấu vân tay kết quả parser/OCR |
-| splitterFingerprint | Cấu hình chia chunk |
-| embeddingFingerprint | Cấu hình embedding |
-| pipelineFingerprint | Cấu hình pipeline tổng |
-| inputDocumentCount | Số Document đầu vào |
-| outputChunkCount | Số chunk sau biến đổi |
-| embeddedCount | Số chunk đã tạo vector |
-| writtenCount / failedCount | Số bản ghi ghi thành công và lỗi |
-| startedAt / completedAt | Thời gian thực hiện |
-| status / errorCode | Trạng thái và nguyên nhân lỗi |
+| ingestionRunId | Run identifier |
+| docId and sourceVersion | Processed document |
+| sourceHash | Source file fingerprint |
+| extractedTextHash | Parser/OCR output fingerprint |
+| splitterFingerprint | Chunking configuration |
+| embeddingFingerprint | Embedding configuration |
+| pipelineFingerprint | Overall pipeline configuration |
+| inputDocumentCount | Input Document count |
+| outputChunkCount | Chunk count after transformation |
+| embeddedCount | Chunks vectorized |
+| writtenCount / failedCount | Succeeded and failed write counts |
+| startedAt / completedAt | Execution timestamps |
+| status / errorCode | Status and failure cause |
 
-Không ghi API key, access token hoặc nội dung tài liệu nhạy cảm vào log. Hash không phải kỹ thuật ẩn danh: với nội dung có miền giá trị nhỏ hoặc dễ đoán, người có hash có thể thử băm các giá trị ứng viên để so sánh. Hạn chế quyền đọc registry và cân nhắc dùng HMAC nếu cần chống giả mạo dấu vân tay trong môi trường có đối thủ chủ động.
+Do not log API keys, access tokens, or sensitive document content. Hashes are not anonymization: for small or predictable value domains, someone holding a hash can brute-force candidate values to compare. Restrict registry read access and consider HMAC if fingerprint forgery resistance is needed in adversarial environments.
 
-Các chỉ số vận hành hữu ích gồm:
+Useful operational metrics include:
 
-- Tỷ lệ tài liệu không thay đổi và được bỏ qua.
-- Tỷ lệ tài liệu phải parse lại hoặc OCR lại.
-- Số chunk thay đổi sau mỗi phiên bản splitter.
-- Số embedding được tái sử dụng và số embedding phải tạo mới.
-- Thời gian và chi phí theo từng chặng.
-- Số lần retry, lỗi upsert và lỗi xóa dữ liệu cũ.
+- Share of documents unchanged and skipped.
+- Share of documents requiring re-parsing or re-OCR.
+- Number of chunks changed per splitter version.
+- Count of reused embeddings vs. newly generated embeddings.
+- Duration and cost per stage.
+- Retry counts, upsert errors, and old-data deletion failures.
 
-Nhờ đó, nhóm phát triển có thể phân biệt một lần ingestion chậm do OCR, do embedding provider hay do vector store.
+These allow engineering teams to tell whether a slow ingestion run was caused by OCR, the embedding provider, or the vector store.
 
-## 13. Những lỗi thường gặp
+## 13. Common Mistakes
 
-| Biểu hiện | Nguyên nhân | Cách khắc phục |
+| Symptom | Cause | Fix |
 |---|---|---|
-| Nội dung đổi nhưng ingestion bị bỏ qua | Chỉ kiểm tra tên file hoặc timestamp | So sánh sourceHash và extractedTextHash |
-| Cùng tài liệu có nhiều vector trùng | Chunk ID tạo ngẫu nhiên hoặc add không có chiến lược idempotency | Dùng ID xác định và upsert theo backend |
-| Splitter đổi nhưng vector cũ vẫn được dùng | Không lưu splitter fingerprint | So sánh fingerprint và tạo index mới khi cần |
-| Embedding model đổi nhưng vẫn query cùng index | Không ghi model revision/dimensions | Tách index theo embedding fingerprint |
-| Hash thay đổi liên tục dù nội dung giống | Quy tắc chuẩn hóa không ổn định hoặc serializer không xác định | Chuẩn hóa có version và băm dữ liệu theo thứ tự xác định |
-| Xóa tài liệu nhưng chunk cũ còn trong kết quả | Không có registry docId/version sang chunk ID | Duy trì mapping để xóa có mục tiêu |
-| Metadata cho biết cấu hình mới nhưng vector là cũ | Cập nhật metadata mà không tạo lại embedding | Ghi fingerprint theo kết quả đã xác nhận, không cập nhật trước khi xử lý xong |
-| Tái index dở dang làm truy vấn thiếu dữ liệu | Ghi đè index active theo từng batch | Dùng staging index và chuyển đổi sau đánh giá |
+| Content changed yet ingestion skipped | Checking only file name or timestamp | Compare `sourceHash` and `extractedTextHash` |
+| Same document has duplicate vectors | Random chunk IDs or `add` without idempotency strategy | Use deterministic IDs and backend-appropriate upsert |
+| Splitter changed yet old vectors remain in use | Splitter fingerprint not recorded | Compare fingerprints and build a new index when needed |
+| Embedding model changed yet same index queried | Model revision/dimensions unrecorded | Separate indexes by embedding fingerprint |
+| Hash keeps changing despite identical text | Unstable normalization or non-deterministic serializer | Version normalization and hash fields in deterministic order |
+| Document deleted yet old chunks appear in results | Missing `docId`/version to chunk ID registry | Maintain mapping for targeted deletion |
+| Metadata reflects new config while vectors are old | Updating metadata without re-embedding | Record fingerprints only from verified outputs, never pre-emptively |
+| Partial re-index leaves queries missing data | Overwriting active index batch by batch | Use a staging index and switch after evaluation |
 
-Một nguyên tắc quan trọng: metadata chỉ được ghi nhận trạng thái mới sau khi thao tác tương ứng thành công. Nếu cập nhật fingerprint trước rồi job lỗi giữa chừng, lần chạy tiếp theo có thể tưởng vector đã được tạo bằng cấu hình mới dù thực tế vẫn là vector cũ.
+A critical rule: metadata must reflect new state only after the corresponding operation succeeds. Updating fingerprints up front before a job fails midway misleads subsequent runs into thinking vectors already match the new config when old vectors remain.
 
-## 14. Bài thực hành: theo dõi một tài liệu qua hai phiên bản
+## 14. Hands-on Exercise: Tracking a Document Across Two Versions
 
-Dùng một tài liệu chính sách giả lập có mã POLICY-REFUND-001.
+Use a mock policy document with ID `POLICY-REFUND-001`.
 
-1. Lưu file phiên bản 1 và tính sourceHash.
-2. Đọc bằng parser, chuẩn hóa văn bản và tính extractedTextHash cùng normalizedTextHash.
-3. Chia bằng TokenTextSplitter với cấu hình đã đặt tên; tạo splitterFingerprint.
-4. Tính chunkContentHash, embeddingInputHash và chunkId cho từng chunk.
-5. Tạo vector bằng embedding model đã cấu hình; ghi embeddingFingerprint và manifest.
-6. Chạy lại ingestion không thay đổi gì; xác nhận số chunk/vector không tăng và embedding không bị gọi lại ngoài dự kiến.
-7. Sửa một câu trong tài liệu, tạo phiên bản 2; xác nhận sourceHash và các hash nội dung liên quan thay đổi.
-8. Đổi chunk size hoặc overlap; xác nhận splitterFingerprint đổi và chunk được tạo lại.
-9. Đổi embedding model revision trong index thử nghiệm; xác nhận embeddingFingerprint đổi và vector được tạo lại.
-10. Nạp phiên bản mới vào staging index, chạy câu hỏi kiểm chứng và chỉ chuyển active khi đạt tiêu chí.
-11. Kiểm tra registry có thể truy vết từ docId đến sourceHash, chunk ID và fingerprint của vector.
-12. Thử một batch thất bại giữa chừng; xác nhận lần retry không đánh dấu nhầm trạng thái hoàn tất và không tạo bản ghi trùng.
+1. Save version 1 of the file and compute `sourceHash`.
+2. Read with a parser, normalize text, and compute `extractedTextHash` and `normalizedTextHash`.
+3. Split with `TokenTextSplitter` using a named configuration; compute `splitterFingerprint`.
+4. Compute `chunkContentHash`, `embeddingInputHash`, and `chunkId` for each chunk.
+5. Generate vectors with the configured embedding model; record `embeddingFingerprint` and manifest.
+6. Re-run ingestion with nothing changed; verify chunk/vector counts stay flat and embeddings are not unexpectedly re-invoked.
+7. Edit one sentence in the document to create version 2; confirm `sourceHash` and relevant content hashes change.
+8. Change chunk size or overlap; confirm `splitterFingerprint` changes and chunks regenerate.
+9. Switch the embedding model revision in a test index; confirm `embeddingFingerprint` changes and vectors regenerate.
+10. Load the new version into a staging index, run verification queries, and switch active only when criteria pass.
+11. Verify the registry can trace from `docId` to `sourceHash`, chunk IDs, and vector fingerprints.
+12. Simulate a mid-run batch failure; confirm retries neither falsely mark completion nor create duplicate records.
 
-Bài thực hành đạt khi người học giải thích được hash nào thay đổi sau từng thao tác, bước nào cần chạy lại, vector nào được tái sử dụng, vector nào phải tạo mới và cách khôi phục index cũ khi index mới không đạt chất lượng.
+The exercise succeeds when you can explain which hash changes after each action, which stages must re-run, which vectors are reused, which vectors must be regenerated, and how to roll back to the old index if the new index fails quality checks.
 
-## 15. Checklist trước khi phát hành một index
+## 15. Pre-release Index Checklist
 
-- [ ] Có sourceHash cho file gốc và hash riêng cho kết quả trích xuất/chuẩn hóa.
-- [ ] Quy tắc chuẩn hóa văn bản có version và được kiểm thử với Unicode tiếng Việt.
-- [ ] Splitter fingerprint chứa implementation, version, tokenizer và tham số thực tế.
-- [ ] Embedding fingerprint chứa provider, model revision, dimensions và tham số liên quan.
-- [ ] Không có secret trong fingerprint hoặc metadata.
-- [ ] Mỗi chunk có ID ổn định, content hash và provenance.
-- [ ] Embedding input hash phản ánh đúng chuỗi được gửi đến model.
-- [ ] Registry lưu manifest, trạng thái batch và mapping docId/version đến chunk ID.
-- [ ] Retry cùng đầu vào không tạo vector trùng.
-- [ ] Thay đổi splitter hoặc embedding được xử lý theo chính sách reindex rõ ràng.
-- [ ] Index mới được kiểm tra số lượng, metadata và bộ câu hỏi retrieval trước khi active.
-- [ ] Có khả năng rollback và thời hạn thu hồi index cũ.
-- [ ] Log không làm lộ nội dung nhạy cảm hoặc thông tin xác thực.
+- [ ] `sourceHash` computed for original file and separate hashes for extracted/normalized output.
+- [ ] Text normalization rules are versioned and tested with Vietnamese Unicode.
+- [ ] Splitter fingerprint includes implementation, version, tokenizer, and actual parameters.
+- [ ] Embedding fingerprint includes provider, model revision, dimensions, and relevant parameters.
+- [ ] No secrets appear in fingerprints or metadata.
+- [ ] Every chunk has a stable ID, content hash, and provenance.
+- [ ] Embedding input hash reflects the exact string sent to the model.
+- [ ] Registry stores manifests, batch statuses, and `docId`/version to chunk ID mappings.
+- [ ] Retrying identical inputs creates no duplicate vectors.
+- [ ] Splitter or embedding changes follow an explicit re-indexing policy.
+- [ ] New index passes count, metadata, and retrieval benchmark checks before activation.
+- [ ] Rollback capability and old-index retirement schedule are in place.
+- [ ] Logs never leak sensitive content or credentials.
 
-Hash nội dung, splitter fingerprint và embedding fingerprint tạo nên dấu vết cần thiết để hiểu một vector được sinh ra từ đâu và bằng cấu hình nào. Khi các thông tin này được quản lý cùng manifest, ID ổn định và quy trình reindex có kiểm soát, SPRING_AI_RAG có thể cập nhật chỉ mục chính xác, tránh xử lý lại không cần thiết và tái hiện được chất lượng retrieval giữa các lần triển khai.
-
+Content hashes, splitter fingerprints, and embedding fingerprints create the audit trail needed to know where every vector came from and under what configuration. Managed alongside manifests, deterministic IDs, and controlled re-indexing workflows, SPRING_AI_RAG can update indexes accurately, avoid redundant processing, and reproduce retrieval quality across deployments.

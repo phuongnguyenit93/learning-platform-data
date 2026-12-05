@@ -1,24 +1,24 @@
-# Phân biệt metadata ánh xạ với chuyển đổi hoặc tuần tự hóa dữ liệu
+# Distinguishing Mapping Metadata from Data Conversion or Serialization
 
-Khi Spring Data KeyValue lưu một entity, có ba việc khác nhau thường bị nhầm lẫn: **metadata ánh xạ** mô tả cấu trúc và ý nghĩa của entity; **chuyển đổi dữ liệu** biến một giá trị hoặc kiểu Java sang dạng mà tầng lưu trữ có thể sử dụng; **tuần tự hóa** mã hóa dữ liệu thành định dạng truyền hoặc lưu trữ như JSON hay byte array. Ba việc này có thể phối hợp trong cùng một luồng, nhưng chúng giải quyết những vấn đề khác nhau.
+When Spring Data KeyValue stores an entity, three distinct concerns are frequently confused: **mapping metadata** describes the structure and meaning of the entity; **data conversion** transforms a Java value or type into a form the storage layer can use; **serialization** encodes data into a transport or storage format such as JSON or a byte array. These three concerns may cooperate in the same flow, yet they solve different problems.
 
-Trong `SPRING_DATA_KEY_VALUE`, metadata giúp Spring Data nhận diện entity, ID và keyspace. Template và adapter phối hợp thực hiện thao tác lưu trữ. Cách chuyển đổi và tuần tự hóa cụ thể phụ thuộc vào converter, adapter và backend được cấu hình. Với `MapKeyValueAdapter`, value có thể được giữ trực tiếp dưới dạng đối tượng trong bộ nhớ nên không nhất thiết phải có bước mã hóa JSON hoặc byte array.
+In `SPRING_DATA_KEY_VALUE`, metadata helps Spring Data recognize the entity, ID, and keyspace. The template and adapter collaborate to perform storage operations. Specific conversion and serialization details depend on the configured converters, adapter, and backend. With `MapKeyValueAdapter`, values can be kept directly as in-memory objects, so a JSON or byte-array encoding step is not necessarily present.
 
-## 1. Ba khái niệm giải quyết ba câu hỏi khác nhau
+## 1. Three Concepts Answering Three Different Questions
 
-| Khái niệm | Câu hỏi cần trả lời | Ví dụ |
+| Concept | Question It Answers | Example |
 |---|---|---|
-| Metadata ánh xạ | Entity có cấu trúc gì? Thuộc tính nào là ID? Entity thuộc keyspace nào? Thuộc tính nào được persistence mapping quan tâm? | `@Id`, `@KeySpace`, metadata từ `MappingContext` |
-| Chuyển đổi dữ liệu | Một giá trị hoặc kiểu Java được biểu diễn bằng kiểu khác như thế nào? | `Money` thành `BigDecimal`, `String` thành `UUID`, enum thành chuỗi |
-| Tuần tự hóa | Dữ liệu được mã hóa thành định dạng nào để truyền hoặc lưu? | Object thành JSON string, JSON thành UTF-8 bytes, object thành BSON |
+| Mapping metadata | What is the entity's structure? Which property is the ID? Which keyspace does the entity belong to? Which properties matter to persistence mapping? | `@Id`, `@KeySpace`, metadata from `MappingContext` |
+| Data conversion | How is one Java value or type represented using another type? | `Money` to `BigDecimal`, `String` to `UUID`, enum to string |
+| Serialization | What format is the data encoded into for transport or storage? | Object to JSON string, JSON to UTF-8 bytes, object to BSON |
 
-Metadata mô tả; converter chuyển đổi; serializer mã hóa. Một adapter có thể sử dụng một hoặc nhiều cơ chế trong số đó, tùy hợp đồng và backend.
+Metadata describes; converters convert; serializers encode. An adapter may use one or more of these mechanisms depending on its contract and backend.
 
-## 2. Metadata ánh xạ mô tả entity
+## 2. Mapping Metadata Describes the Entity
 
-Spring Data sử dụng metadata để hiểu cấu trúc của lớp miền mà không cần mỗi repository tự viết quy tắc truy cập cho từng thuộc tính. Hạ tầng mapping có thể phân tích lớp, thuộc tính và annotation để tạo mô hình mô tả entity cùng các persistent property.
+Spring Data uses metadata to understand a domain class's structure without requiring every repository to hand-write access rules for each property. The mapping infrastructure can analyze the class, properties, and annotations to build a model describing the entity along with its persistent properties.
 
-Ví dụ:
+Example:
 
 ```java
 import java.math.BigDecimal;
@@ -54,25 +54,25 @@ public class Order {
 }
 ```
 
-Từ mô hình này, metadata có thể cho biết:
+From this model, metadata can indicate that:
 
-- Kiểu entity là `Order`.
-- Keyspace của entity được chỉ định là `orders`.
-- Thuộc tính `id` được đánh dấu `@Id` và đóng vai trò định danh bản ghi.
-- `customerId`, `total` và `status` là các thuộc tính dữ liệu của entity.
-- `displayLabel` được đánh dấu `@Transient`, nên không thuộc dữ liệu persistence theo quy tắc mapping của Spring Data.
+- The entity type is `Order`.
+- The entity's keyspace is specified as `orders`.
+- The `id` property is annotated with `@Id` and serves as the record identifier.
+- `customerId`, `total`, and `status` are persistent data properties of the entity.
+- `displayLabel` is annotated with `@Transient`, so it is excluded from persisted data according to Spring Data's mapping rules.
 
-Metadata không tự biến `UUID` thành chuỗi, không tạo JSON và cũng không ghi dữ liệu xuống backend. Nó cung cấp thông tin để các thành phần mapping và lưu trữ biết cần xử lý entity ra sao.
+Metadata does not turn a `UUID` into a string, produce JSON, or write data to a backend on its own. It provides information so mapping and storage components know how to handle the entity.
 
-### Metadata không đồng nghĩa với schema của cơ sở dữ liệu
+### Metadata Is Not Database Schema
 
-Trong một số hệ quản trị, metadata có thể được dùng để tạo hoặc kiểm tra schema. Với mô hình KeyValue, không có một schema quan hệ chung mà Spring Data tự tạo cho mọi adapter. `@KeySpace("orders")` chỉ định keyspace theo quy tắc KeyValue; nó không tự tạo bảng SQL tên `orders`, index cho `customerId` hoặc ràng buộc khóa ngoại.
+In some database systems, metadata may be used to generate or validate schemas. In the KeyValue model, there is no universal relational schema that Spring Data generates automatically across all adapters. `@KeySpace("orders")` designates the keyspace according to KeyValue rules; it does not automatically create a SQL table named `orders`, an index on `customerId`, or foreign key constraints.
 
-Tương tự, `@Id` xác định thuộc tính định danh entity trong mapping. Nó không có nghĩa backend nào cũng tự tạo một unique index vật lý theo cùng cách. Ý nghĩa lưu trữ cuối cùng phụ thuộc vào adapter và backend.
+Similarly, `@Id` identifies the entity's identifier property in mapping. It does not imply every backend automatically creates a physical unique index in the exact same way. Final storage semantics depend on the adapter and backend.
 
-## 3. Chuyển đổi dữ liệu thay đổi cách biểu diễn giá trị
+## 3. Data Conversion Changes How Values Are Represented
 
-Chuyển đổi thường diễn ra giữa hai kiểu dữ liệu. Ví dụ, domain model có thể dùng kiểu `Money` để biểu diễn số tiền và đơn vị tiền tệ, trong khi tầng lưu trữ hoặc giao thức backend cần một kiểu đơn giản hơn.
+Conversion typically happens between two data types. For instance, the domain model might use a `Money` type to represent an amount and currency, while the storage layer or backend protocol needs a simpler type.
 
 ```java
 import java.math.BigDecimal;
@@ -97,7 +97,7 @@ public class Money {
 }
 ```
 
-Một converter có thể chuyển `Money` thành chuỗi có quy ước rõ ràng:
+A converter can convert `Money` into a string using a clear convention:
 
 ```java
 import org.springframework.core.convert.converter.Converter;
@@ -115,7 +115,7 @@ public class MoneyToStringConverter
 }
 ```
 
-Converter theo chiều đọc có thể khôi phục kiểu miền:
+A reading-direction converter can restore the domain type:
 
 ```java
 import java.math.BigDecimal;
@@ -135,13 +135,13 @@ public class StringToMoneyConverter
 }
 ```
 
-`@WritingConverter` và `@ReadingConverter` mô tả chiều chuyển đổi khi được đăng ký trong cơ chế custom conversions mà mapping infrastructure sử dụng. Chỉ khai báo lớp converter chưa có nghĩa Spring tự động áp dụng nó; converter phải được đăng ký với cấu hình mapping/conversion phù hợp của adapter hoặc ứng dụng.
+`@WritingConverter` and `@ReadingConverter` describe the conversion direction once registered in the custom conversions mechanism used by the mapping infrastructure. Simply declaring a converter class does not mean Spring automatically applies it; the converter must be registered with the appropriate mapping/conversion configuration of the adapter or application.
 
-Chuyển đổi cần bảo toàn ý nghĩa dữ liệu. Ví dụ trên giả định chuỗi luôn có dạng `amount currency`. Trong ứng dụng thực tế, cần kiểm tra đầu vào, xử lý định dạng không hợp lệ và thống nhất quy ước số thập phân, mã tiền tệ cũng như phiên bản dữ liệu.
+Conversion must preserve data semantics. The example above assumes the string always has the form `amount currency`. In a real application, validate input, handle malformed formats, and standardize decimal formatting, currency codes, and data versioning.
 
-## 4. Tuần tự hóa mã hóa dữ liệu thành định dạng lưu trữ hoặc truyền tải
+## 4. Serialization Encodes Data into a Storage or Transport Format
 
-Tuần tự hóa thường biến một object hoặc cấu trúc dữ liệu thành chuỗi hay dãy byte. Ví dụ với Jackson:
+Serialization typically converts an object or data structure into a string or byte sequence. Example with Jackson:
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -152,102 +152,101 @@ byte[] payload = objectMapper.writeValueAsBytes(order);
 Order restored = objectMapper.readValue(payload, Order.class);
 ```
 
-Ở đây, `writeValueAsBytes` tạo payload JSON dưới dạng byte array; `readValue` giải mã payload và tạo object Java. Việc serializer dùng tên property nào, xử lý kiểu ngày giờ ra sao hoặc ghi thông tin kiểu đa hình thế nào phụ thuộc cấu hình serializer và module đi kèm.
+Here, `writeValueAsBytes` produces a JSON payload as a byte array; `readValue` decodes the payload and constructs a Java object. Which property names the serializer uses, how date/time types are handled, or how polymorphic type information is written depends on serializer configuration and registered modules.
 
-Serializer không nhất thiết biết `Order` thuộc keyspace `orders` hay thuộc tính nào là key theo quy tắc Spring Data KeyValue. Các thông tin đó thuộc metadata và adapter. Ngược lại, metadata không quy định JSON phải có dấu ngoặc, tên field hay encoding UTF-8 nào.
+A serializer does not necessarily know that `Order` belongs to the `orders` keyspace or which property serves as the key under Spring Data KeyValue rules. That information belongs to metadata and the adapter. Conversely, metadata does not dictate JSON braces, field naming, or UTF-8 encoding.
 
-Không phải mọi adapter đều cần tuần tự hóa. Nếu adapter lưu object trực tiếp trong Map ở cùng tiến trình, value có thể được giữ như một tham chiếu object và không cần tạo JSON bytes. Một backend giao tiếp qua mạng hoặc lưu byte có thể cần serializer/codec riêng. Cần kiểm tra ranh giới thực tế nơi adapter chuyển object thành định dạng backend yêu cầu.
+Not every adapter requires serialization. If an adapter stores objects directly in an in-process Map, values can be kept as object references without producing JSON bytes. A backend communicating over a network or storing raw bytes may require a dedicated serializer/codec. Inspect the actual boundary where the adapter transforms objects into the format required by the backend.
 
-## 5. Một luồng lưu trữ có thể kết hợp cả ba
+## 5. A Storage Flow Can Combine All Three
 
-Giả sử ứng dụng lưu một `Order` có ID là `UUID`, keyspace `orders`, và trường `total` có kiểu miền `Money`. Luồng khái niệm có thể diễn ra như sau:
+Suppose an application saves an `Order` with a `UUID` ID, keyspace `orders`, and a `total` field of domain type `Money`. Conceptually, the flow can look like this:
 
 ```mermaid
 flowchart TD
     A[Order domain object] --> B[Mapping metadata]
-    B --> C[Nhận diện entity, keyspace, ID và persistent properties]
+    B --> C[Identify entity, keyspace, ID, and persistent properties]
     C --> D[Conversion]
-    D --> E[Chuyển Money hoặc kiểu đặc biệt sang kiểu lưu trữ]
-    E --> F{Adapter/backend cần payload bytes?}
-    F -->|Có| G[Serialization: JSON hoặc binary]
-    F -->|Không| H[Giữ object hoặc cấu trúc giá trị]
+    D --> E[Convert Money or special types to storage types]
+    E --> F{Does adapter/backend require payload bytes?}
+    F -->|Yes| G[Serialization: JSON or binary]
+    F -->|No| H[Keep object or value structure]
     G --> I[Backend]
     H --> I
 ```
 
-Các bước có thể được triển khai khác nhau tùy adapter. Sơ đồ giúp phân biệt mục đích từng bước, không phải cam kết rằng mọi `KeyValueTemplate` đều gọi một serializer cụ thể hoặc luôn chuyển entity thành JSON.
+These steps can be implemented differently depending on the adapter. The diagram clarifies the purpose of each stage; it is not a promise that every `KeyValueTemplate` invokes a specific serializer or always converts entities to JSON.
 
-Ở chiều đọc, dữ liệu đi theo hướng ngược lại: adapter lấy value; nếu value là payload đã mã hóa thì serializer giải mã; mapping/conversion khôi phục các kiểu thuộc tính; metadata cho biết cách tạo entity, nhận diện kiểu và diễn giải ID/keyspace. Thứ tự chính xác và thành phần đảm nhiệm từng bước phụ thuộc triển khai.
+On the read path, data flows in reverse: the adapter retrieves the value; if the value is an encoded payload, the serializer decodes it; mapping/conversion restores property types; metadata guides entity instantiation, type recognition, and ID/keyspace interpretation. The exact order and responsible components depend on the implementation.
 
-## 6. So sánh qua một ví dụ cụ thể
+## 6. Comparing Through a Concrete Example
 
-Giả sử entity có dữ liệu:
+Suppose an entity holds the following data:
 
 ```text
 Order
   id = UUID("...")
   customerId = "C-100"
   total = Money(1250000, "VND")
-  displayLabel = "Đơn hàng gần đây"
+  displayLabel = "Recent order"
 ```
 
-| Thành phần | Việc nó xác định hoặc tạo ra | Ví dụ kết quả |
+| Component | What It Determines or Produces | Example Output |
 |---|---|---|
-| Metadata | Entity, keyspace, ID, persistent properties | `Order`, `orders`, `id`, bỏ qua `displayLabel` |
-| Conversion | Biểu diễn kiểu thuộc tính theo dạng khác | `Money` thành `"1250000 VND"`; `UUID` thành `String` nếu converter được cấu hình |
-| Serialization | Mã hóa cấu trúc đã chuẩn bị thành định dạng payload | JSON bytes chứa các trường đã được mapping/conversion xử lý |
-| Adapter | Đưa value vào hoặc lấy value từ kho | Ghi vào key `id` trong keyspace `orders` theo hợp đồng adapter |
+| Metadata | Entity, keyspace, ID, persistent properties | `Order`, `orders`, `id`, ignores `displayLabel` |
+| Conversion | Alternative representation of property types | `Money` to `"1250000 VND"`; `UUID` to `String` if a converter is configured |
+| Serialization | Encodes the prepared structure into a payload format | JSON bytes containing fields processed by mapping/conversion |
+| Adapter | Writes value into or reads value from the store | Writes under key `id` in keyspace `orders` per adapter contract |
 
-Không nên kết luận từ payload JSON rằng keyspace hoặc key được lấy từ JSON. Keyspace và key được xác định qua metadata cùng logic template/adapter; payload là biểu diễn nội dung value nếu backend sử dụng định dạng đó.
+Do not conclude from a JSON payload that the keyspace or key is extracted from the JSON. Keyspace and key are determined via metadata and template/adapter logic; the payload is the value content representation when the backend uses that format.
 
-## 7. Lựa chọn đúng điểm mở rộng
+## 7. Choosing the Right Extension Point
 
-Khi cần thay đổi hành vi lưu trữ, trước hết hãy xác định yêu cầu thuộc lớp nào:
+When you need to change storage behavior, first determine which layer the requirement belongs to:
 
-| Nhu cầu | Điểm cần xem xét |
+| Requirement | Extension Point to Examine |
 |---|---|
-| Đổi keyspace của entity hoặc thuộc tính ID | Annotation/metadata và quy tắc mapping của entity |
-| Bỏ qua một thuộc tính khỏi persistence mapping | Metadata, ví dụ `@Transient` |
-| Chuyển một kiểu miền sang kiểu lưu trữ khác | Spring conversion/custom converters được mapping layer sử dụng |
-| Đổi JSON sang binary hoặc đổi cách mã hóa | Serializer/codec ở ranh giới adapter/backend |
-| Thay Map bằng backend khác | `KeyValueAdapter` và cấu hình template tương ứng |
-| Đổi cấu trúc key, partition hoặc cách định vị value | Adapter/backend cùng quy tắc keyspace/key |
+| Change an entity's keyspace or ID property | Entity annotations/metadata and mapping rules |
+| Exclude a property from persistence mapping | Metadata, such as `@Transient` |
+| Convert a domain type to another storage type | Spring conversion / custom converters used by the mapping layer |
+| Switch JSON to binary or change encoding | Serializer/codec at the adapter/backend boundary |
+| Replace Map with another backend | `KeyValueAdapter` and corresponding template configuration |
+| Change key structure, partitioning, or value addressing | Adapter/backend together with keyspace/key rules |
 
-Ví dụ, nếu muốn lưu `Money` dưới dạng một object có hai trường `amount` và `currency`, đó có thể là quyết định của mapping converter. Nếu muốn nén JSON hoặc mã hóa payload trước khi gửi tới backend, đó là trách nhiệm của serializer/codec hoặc lớp tích hợp backend. Nếu muốn entity `Order` chuyển từ keyspace `orders` sang `purchase-orders`, hãy điều chỉnh metadata hoặc cấu hình keyspace thích hợp.
+For example, wanting to store `Money` as an object with two fields `amount` and `currency` may be a mapping converter decision. Wanting to compress JSON or encrypt payloads before sending them to the backend is the responsibility of the serializer/codec or backend integration layer. Wanting the `Order` entity to move from keyspace `orders` to `purchase-orders` means adjusting metadata or the appropriate keyspace configuration.
 
-Tránh đưa logic tuần tự hóa vào entity chỉ để xử lý một backend cụ thể nếu điều đó làm domain model phụ thuộc vào giao thức lưu trữ. Tương tự, đừng dùng converter để che giấu một thay đổi về keyspace hoặc định danh mà metadata cần mô tả rõ ràng.
+Avoid embedding serialization logic inside the entity solely to accommodate a specific backend if doing so couples the domain model to the storage protocol. Likewise, do not use a converter to mask a keyspace or identifier change that metadata should describe explicitly.
 
-## 8. Các lỗi thường gặp khi nhầm lẫn ba khái niệm
+## 8. Common Mistakes When Confusing the Three Concepts
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | Diagnostic Direction |
 |---|---|---|
-| Dữ liệu nằm sai keyspace | Metadata hoặc quy tắc xác định keyspace không đúng | Kiểm tra `@KeySpace`, metadata entity và cấu hình adapter |
-| Không tìm thấy entity theo ID | Thuộc tính `@Id`, kiểu ID hoặc cách chuyển ID không nhất quán | Kiểm tra ID khi ghi và đọc, cùng converter liên quan |
-| Trường miền bị lưu sai kiểu | Converter thiếu hoặc chuyển đổi sai chiều | Kiểm tra custom conversions và quy tắc đọc/ghi |
-| JSON không chứa trường mong đợi | Cấu hình serializer, annotation JSON hoặc mapping đã loại trường | Kiểm tra object sau mapping và cấu hình serializer |
-| Đọc payload cũ thất bại sau khi đổi format | Serializer hoặc schema payload không tương thích ngược | Xác định phiên bản dữ liệu và chiến lược migration |
-| Map adapter giữ trạng thái object khác với kỳ vọng | Hiểu nhầm rằng adapter luôn serialize/clone object | Kiểm tra adapter có giữ object trực tiếp và vòng đời Map |
+| Data lands in the wrong keyspace | Incorrect metadata or keyspace resolution rule | Check `@KeySpace`, entity metadata, and adapter configuration |
+| Entity not found by ID | Inconsistent `@Id` property, ID type, or ID conversion | Inspect the ID on write and read, along with related converters |
+| Domain field stored with wrong type | Missing converter or conversion in the wrong direction | Check custom conversions and reading/writing rules |
+| JSON lacks an expected field | Serializer config, JSON annotations, or mapping excluded the field | Inspect the post-mapping object and serializer configuration |
+| Reading old payloads fails after format change | Serializer or payload schema is not backward compatible | Establish data versioning and a migration strategy |
+| Map adapter retains object state differently than expected | Misconception that the adapter always serializes/clones objects | Verify whether the adapter holds objects directly and check Map lifecycle |
 
-Một thay đổi về metadata, converter hoặc serializer có thể ảnh hưởng dữ liệu đã ghi trước đó. Nếu đổi tên property, kiểu ID hoặc định dạng payload, cần đánh giá dữ liệu cũ và kế hoạch đọc tương thích hoặc migration. Việc đổi annotation không tự chuyển đổi những value đã tồn tại trong backend.
+A change to metadata, converters, or serializers can affect previously written data. If you rename a property, change an ID type, or alter payload formats, assess legacy data and plan compatible reads or migrations. Changing an annotation does not automatically transform existing values already stored in the backend.
 
-## 9. Kiểm thử từng lớp riêng biệt
+## 9. Testing Each Layer Separately
 
-Để xác định đúng nguyên nhân khi dữ liệu sai, có thể chia kiểm thử thành các nhóm:
+To pinpoint the exact cause when data is wrong, tests can be divided into groups:
 
-1. **Kiểm thử metadata:** xác nhận entity được nhận diện đúng, keyspace và ID đúng, thuộc tính transient không tham gia persistence mapping.
-2. **Kiểm thử converter:** kiểm tra cả chiều ghi và chiều đọc, bao gồm giá trị biên và dữ liệu sai định dạng.
-3. **Kiểm thử serializer:** xác nhận payload có định dạng mong đợi, đọc lại được và xử lý được dữ liệu phiên bản trước nếu cần.
-4. **Kiểm thử adapter/template:** lưu rồi đọc entity qua đúng template và adapter đang cấu hình; kiểm tra keyspace, key và value.
-5. **Kiểm thử tích hợp:** khởi động ApplicationContext và xác nhận repository sử dụng đúng template, adapter và cấu hình mapping.
+1. **Metadata tests:** verify that the entity is recognized properly, keyspace and ID are correct, and transient properties do not participate in persistence mapping.
+2. **Converter tests:** test both write and read directions, including boundary values and malformed inputs.
+3. **Serializer tests:** confirm payloads have the expected format, round-trip cleanly, and handle prior-version data if needed.
+4. **Adapter/template tests:** save and read back the entity through the exact configured template and adapter; check keyspace, key, and value.
+5. **Integration tests:** boot the ApplicationContext and confirm the repository uses the expected template, adapter, and mapping configuration.
 
-Với `MapKeyValueAdapter`, kiểm thử tích hợp có thể xác nhận đường đi của repository và thao tác trong bộ nhớ. Nó không xác minh serializer của một backend khác, cũng không chứng minh dữ liệu tồn tại sau khi tiến trình kết thúc.
+With `MapKeyValueAdapter`, integration tests can verify repository paths and in-memory operations. They do not verify serializers of another backend, nor do they prove that data survives process termination.
 
-## 10. Ghi nhớ
+## 10. Key Takeaways
 
-- Metadata ánh xạ mô tả entity, persistent properties, ID và keyspace; nó không phải payload dữ liệu.
-- Chuyển đổi thay đổi biểu diễn hoặc kiểu của giá trị, ví dụ `Money` thành `String` hoặc `UUID` thành kiểu backend hỗ trợ.
-- Tuần tự hóa mã hóa cấu trúc dữ liệu thành JSON, binary hoặc định dạng truyền/lưu khác; không phải adapter nào cũng cần bước này.
-- `@Id`, `@KeySpace` và `@Transient` cung cấp thông tin mapping; custom converter xử lý chuyển đổi; serializer/codec xử lý encoding.
-- `KeyValueTemplate` và `KeyValueAdapter` kết nối metadata/mapping với backend. Chi tiết converter và serializer phụ thuộc adapter được chọn.
-- `MapKeyValueAdapter` có thể giữ object trực tiếp trong bộ nhớ. Không mặc định rằng thao tác lưu Map đồng nghĩa với JSON serialization hay lưu trữ bền vững.
-
+- Mapping metadata describes the entity, persistent properties, ID, and keyspace; it is not the data payload itself.
+- Conversion changes the representation or type of a value, such as `Money` to `String` or `UUID` to a backend-supported type.
+- Serialization encodes data structures into JSON, binary, or another transport/storage format; not every adapter needs this step.
+- `@Id`, `@KeySpace`, and `@Transient` supply mapping information; custom converters handle type conversion; serializers/codecs handle encoding.
+- `KeyValueTemplate` and `KeyValueAdapter` connect metadata/mapping to the backend. Converter and serializer details depend on the chosen adapter.
+- `MapKeyValueAdapter` can hold objects directly in memory. Do not assume that saving to a Map implies JSON serialization or durable storage.

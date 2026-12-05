@@ -1,27 +1,27 @@
-# Khoảng không hoạt động, TTL và đọc phiên đã hết hạn
+# Inactivity Interval, TTL, and Reading Expired Sessions
 
-Spring Session có thể lưu `HttpSession` trong Redis để nhiều instance của ứng dụng cùng khôi phục trạng thái người dùng. Mỗi phiên có thời điểm truy cập gần nhất và một khoảng không hoạt động tối đa. Redis dùng thời gian sống của khóa (TTL — time to live) để hỗ trợ hết hạn dữ liệu phiên. Khi phiên đã hết hạn, ứng dụng phải xem nó như không còn tồn tại, ngay cả khi việc dọn dữ liệu vật lý hoặc phát sự kiện hết hạn chưa hoàn tất.
+Spring Session can store `HttpSession` in Redis so multiple instances of an application can restore user state together. Each session has a last accessed timestamp and a maximum inactivity interval. Redis uses key time-to-live (TTL) to support expiring session data. Once a session has expired, the application must treat it as nonexistent, even if physical cleanup or expiration event publishing has not finished yet.
 
-Hiểu rõ quan hệ giữa thời gian không hoạt động, `maxInactiveInterval`, TTL của Redis và cách repository đọc phiên giúp tránh lỗi đăng nhập bất thường, tránh tạo phiên mới ngoài ý muốn và thiết kế được quy trình giám sát, cleanup phù hợp.
+Understanding the relationship between inactivity time, `maxInactiveInterval`, Redis TTL, and how the repository reads sessions prevents abnormal login errors, avoids creating unintended new sessions, and helps design proper monitoring and cleanup procedures.
 
-## 1. Thời gian không hoạt động là gì?
+## 1. What Is Inactivity Time?
 
-Thời gian không hoạt động (inactivity timeout) là khoảng thời gian tối đa một phiên được phép không có hoạt động được ứng dụng ghi nhận. Nếu phiên không được sử dụng trong khoảng này, Spring Session xem phiên là hết hạn. Thời gian này khác với tuổi tuyệt đối của phiên tính từ lúc đăng nhập.
+Inactivity time (inactivity timeout) is the maximum duration a session is permitted to go without application-recorded activity. If the session is unused for that duration, Spring Session considers it expired. This differs from the absolute age of a session measured from login time.
 
-Ví dụ, nếu `maxInactiveInterval` là 30 phút:
+For example, if `maxInactiveInterval` is 30 minutes:
 
-- Người dùng tạo phiên lúc 09:00.
-- Request hợp lệ sử dụng phiên lúc 09:12 và thay đổi truy cập được lưu.
-- Thời điểm hết hạn không hoạt động được tính lại dựa trên lần truy cập được ghi nhận gần nhất, nên phiên có thể còn hiệu lực đến khoảng 09:42.
-- Nếu không có hoạt động tiếp theo, request đến sau khi thời hạn đã qua sẽ không khôi phục được phiên cũ.
+- The user creates a session at 09:00.
+- A valid request uses the session at 09:12 and the access update is saved.
+- The inactivity expiration timestamp is recalculated from the most recent recorded access, so the session can remain valid until around 09:42.
+- If there is no further activity, a request arriving after that deadline will not restore the old session.
 
-Đây thường được gọi là **sliding expiration**: mỗi lần hoạt động hợp lệ có thể đẩy thời điểm hết hạn về phía trước. Người dùng sử dụng ứng dụng liên tục có thể giữ phiên lâu hơn 30 phút tính từ lúc đăng nhập.
+This is commonly called **sliding expiration**: each valid activity can push the expiration timestamp forward. A user interacting continuously with the application can keep a session alive longer than 30 minutes from initial login.
 
-Thời gian không hoạt động thường được biểu diễn bằng `Session.getMaxInactiveInterval()` hoặc thuộc tính tương ứng trên `HttpSession`. Trong Spring Session, giá trị này được lưu cùng thông tin phiên và được repository sử dụng khi xác định phiên có còn hiệu lực hay không.
+Inactivity time is typically represented by `Session.getMaxInactiveInterval()` or the corresponding property on `HttpSession`. In Spring Session, this value is stored alongside session details and used by the repository when determining whether a session is still valid.
 
-## 2. Cấu hình khoảng không hoạt động
+## 2. Configuring the Inactivity Interval
 
-Với Spring Session Redis, có thể cấu hình khoảng không hoạt động mặc định bằng annotation:
+With Spring Session Redis, you can configure the default inactivity interval using an annotation:
 
 ```java
 @Configuration
@@ -30,7 +30,7 @@ public class RedisSessionConfiguration {
 }
 ```
 
-Giá trị `1800` là 1.800 giây, tương đương 30 phút. Khi dùng Spring Boot, có thể cấu hình timeout chung của session trong application configuration nếu phiên bản Boot đang dùng hỗ trợ thuộc tính đó:
+The value `1800` is 1,800 seconds, or 30 minutes. When using Spring Boot, you can configure the global session timeout in application configuration if your Boot version supports the property:
 
 ```yaml
 spring:
@@ -38,36 +38,36 @@ spring:
     timeout: 30m
 ```
 
-Tên và phạm vi thuộc tính cấu hình cần được kiểm tra theo phiên bản Spring Boot và Spring Session của dự án. Nếu dùng cấu hình Java tường minh, không nên đồng thời đặt một cấu hình khác với ý nghĩa xung đột mà không xác định rõ nguồn giá trị hiệu lực.
+Check property names and scopes against your project's Spring Boot and Spring Session versions. If using explicit Java configuration, avoid simultaneously setting a conflicting configuration without making clear which source takes precedence.
 
-Ứng dụng cũng có thể thay đổi timeout cho một phiên cụ thể thông qua Servlet API:
+An application can also override the timeout for a specific session via the Servlet API:
 
 ```java
 HttpSession session = request.getSession(true);
-session.setMaxInactiveInterval(900); // 15 phút
+session.setMaxInactiveInterval(900); // 15 minutes
 ```
 
-Giá trị này áp dụng cho phiên tương ứng. Cần cân nhắc kỹ khi thay đổi timeout theo request hoặc theo người dùng: một request không nên vô tình kéo dài phiên đặc quyền hoặc ghi đè chính sách bảo mật được đặt ở tầng cấu hình.
+This value applies to that specific session. Be careful when modifying timeouts per request or per user: a request should not inadvertently extend a privileged session or override security policies set at the configuration layer.
 
-## 3. TTL trong Redis liên hệ thế nào với session timeout?
+## 3. How Redis TTL Relates to Session Timeout
 
-Redis gắn TTL với một key. Khi TTL về 0, key được xem là hết hạn và Redis loại bỏ nó theo cơ chế expiration. Spring Session sử dụng thông tin timeout của session để quản lý thời hạn lưu trữ trong Redis.
+Redis attaches a TTL to a key. When TTL reaches 0, the key is considered expired and Redis removes it via its expiration mechanism. Spring Session uses the session's timeout information to manage retention lifetimes in Redis.
 
-Không nên đồng nhất ba khái niệm sau:
+Do not conflate these three concepts:
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 |---|---|
-| `maxInactiveInterval` | Khoảng không hoạt động tối đa của phiên theo mô hình Spring Session |
-| Thời điểm truy cập gần nhất | Mốc thời gian được repository ghi nhận khi phiên được sử dụng |
-| Redis TTL | Thời gian còn lại trước khi một Redis key hết hạn |
+| `maxInactiveInterval` | Maximum inactivity period of the session in the Spring Session model |
+| Last accessed time | Timestamp recorded by the repository when the session was used |
+| Redis TTL | Remaining time before a Redis key expires |
 
-Về mặt khái niệm, thời điểm hết hạn được tính từ lần truy cập gần nhất cộng với khoảng không hoạt động tối đa. Redis TTL là cơ chế giúp repository thực thi hoặc hỗ trợ mốc hết hạn đó. Khi request sử dụng phiên được lưu, Spring Session cập nhật thông tin truy cập và repository điều chỉnh thời hạn liên quan trong Redis.
+Conceptually, the expiration time is calculated from the last accessed time plus the maximum inactivity interval. Redis TTL is the mechanism that helps the repository enforce or support that expiration deadline. When a request that used a session is saved, Spring Session updates the access timestamp and the repository adjusts the related expiration in Redis.
 
-Không phải mọi lệnh đọc Redis đều làm mới TTL. Một thao tác `GET` hoặc `HGETALL` thủ công từ công cụ quản trị không tương đương với một request HTTP sử dụng `HttpSession` qua Spring Session. Việc làm mới thời hạn gắn với vòng đời session và thao tác lưu của repository, không phải bất kỳ lần đọc key nào.
+Not every Redis read refreshes TTL. A manual `GET` or `HGETALL` from an admin tool is not equivalent to an HTTP request using `HttpSession` through Spring Session. Refreshing the expiration is tied to the session lifecycle and repository save operations, not arbitrary key reads.
 
-## 4. Vòng đời timeout qua một request
+## 4. Timeout Lifecycle Across a Request
 
-Luồng đơn giản khi request dùng phiên đã tồn tại:
+Simplified flow when a request uses an existing session:
 
 ```mermaid
 sequenceDiagram
@@ -75,30 +75,30 @@ sequenceDiagram
     participant F as SessionRepositoryFilter
     participant R as Redis SessionRepository
     participant D as Redis
-    participant A as Ứng dụng
-    C->>F: Request mang session ID
+    participant A as Application
+    C->>F: Request carrying session ID
     F->>R: findById(session ID)
-    R->>D: Đọc dữ liệu phiên và kiểm tra thời hạn
-    D-->>R: Dữ liệu phiên còn hiệu lực
-    R-->>F: Session được khôi phục
-    F->>A: Cung cấp HttpSession
-    A->>A: Đọc hoặc cập nhật thuộc tính
-    A-->>F: Hoàn tất request
-    F->>R: Lưu thay đổi và thời điểm truy cập
-    R->>D: Cập nhật dữ liệu và thời hạn liên quan
-    D-->>R: Lưu thành công
+    R->>D: Read session data and check expiration
+    D-->>R: Valid session data
+    R-->>F: Restored session
+    F->>A: Provide HttpSession
+    A->>A: Read or update attributes
+    A-->>F: Complete request
+    F->>R: Save changes and access time
+    R->>D: Update data and related expiration
+    D-->>R: Save succeeded
     F-->>C: Response
 ```
 
-Filter là cầu nối giữa Servlet API và repository. Khi ứng dụng đọc session qua `HttpSession`, code nghiệp vụ không cần tự cập nhật `lastAccessedTime` hoặc TTL. Spring Session theo dõi vòng đời request và lưu trạng thái theo chế độ flush/save của repository.
+The filter bridges the Servlet API and the repository. When the application reads the session via `HttpSession`, business code does not need to update `lastAccessedTime` or TTL manually. Spring Session tracks the request lifecycle and persists state according to the repository's flush/save mode.
 
-Nếu request bị lỗi trước khi thay đổi session được lưu, việc kéo dài thời hạn có thể không xảy ra như người phát triển dự kiến. Hãy xem xét thời điểm flush, exception khi lưu và việc response có được hoàn tất bình thường hay không. Không coi một request đã đến server là bằng chứng chắc chắn rằng TTL đã được làm mới.
+If a request fails before session changes are saved, the expiration extension might not happen as the developer expects. Consider flush timing, exceptions during save, and whether the response completed normally. Do not assume that merely reaching the server guarantees TTL was refreshed.
 
-## 5. Đọc một phiên đã hết hạn
+## 5. Reading an Expired Session
 
-Theo hợp đồng của `SessionRepository`, khi gọi `findById(id)` mà phiên không tồn tại hoặc đã hết hạn, repository trả về `null`. Với ứng dụng Servlet, nếu session không thể được khôi phục, `request.getSession(false)` trả về `null`.
+Per the `SessionRepository` contract, when `findById(id)` is called and the session does not exist or has expired, the repository returns `null`. In Servlet applications, if the session cannot be restored, `request.getSession(false)` returns `null`.
 
-Ví dụ endpoint chỉ đọc phiên hiện tại:
+Example endpoint that only reads the current session:
 
 ```java
 @GetMapping("/account/session")
@@ -115,84 +115,84 @@ public Map<String, Object> sessionInfo(HttpServletRequest request) {
 }
 ```
 
-`getSession(false)` không tạo phiên mới khi phiên cũ đã hết hạn hoặc không tồn tại. Đây thường là lựa chọn đúng cho endpoint yêu cầu người dùng đã đăng nhập. Ứng dụng có thể trả `401 Unauthorized`, chuyển hướng đến trang đăng nhập hoặc trả một kết quả hết phiên theo hợp đồng API.
+`getSession(false)` does not create a new session when the old one has expired or does not exist. This is usually the right choice for endpoints requiring a logged-in user. The application can return `401 Unauthorized`, redirect to a login page, or return an expired-session response per the API contract.
 
-Không dùng `getSession(true)` ở đầu mọi request được bảo vệ. Khi ID cũ đã hết hạn, lời gọi đó có thể tạo một session mới không có trạng thái xác thực cũ. Nếu controller tiếp tục xử lý như thể người dùng đã đăng nhập, ứng dụng có nguy cơ nhầm một phiên rỗng với phiên đã xác thực.
+Do not call `getSession(true)` at the beginning of every protected request. When the old ID has expired, that call creates a brand-new session lacking the previous authentication state. If the controller proceeds as if the user were logged in, the application risks mistaking an empty session for an authenticated one.
 
-## 6. Phân biệt phiên hết hạn và phiên không được gửi định danh
+## 6. Distinguishing an Expired Session from a Missing Identifier
 
-Ở tầng ứng dụng, cả hai trường hợp có thể khiến `getSession(false)` trả về `null`, nhưng nguyên nhân khác nhau:
+At the application layer, multiple situations can cause `getSession(false)` to return `null`, but their causes differ:
 
-| Trường hợp | Nguyên nhân có thể | Cách xử lý |
+| Situation | Possible Cause | How to Handle |
 |---|---|---|
-| Client không gửi session ID | Cookie/header bị xóa, không được gửi theo domain/path/SameSite hoặc client chưa từng có phiên | Xử lý như chưa có phiên |
-| Client gửi ID không tồn tại | ID sai, session đã bị xóa hoặc repository/namespace không khớp | Không khôi phục; yêu cầu xác thực lại nếu endpoint cần đăng nhập |
-| Client gửi ID đã hết hạn | Inactivity timeout đã qua hoặc phiên bị thu hồi | Từ chối phiên cũ và xóa định danh ở client theo giao thức |
-| Repository không truy cập được | Redis lỗi kết nối, timeout hoặc lỗi xác thực | Đây là lỗi hạ tầng; không tự xem là người dùng đã đăng xuất |
-| Session deserialize thất bại | Dữ liệu lưu không tương thích với class/serializer hiện tại | Ghi nhận lỗi và xử lý theo chính sách triển khai |
+| Client did not send a session ID | Cookie/header was cleared, blocked by domain/path/SameSite, or client never had a session | Treat as having no session |
+| Client sent a nonexistent ID | Wrong ID, session deleted, or repository/namespace mismatch | Do not restore; require re-authentication if the endpoint requires login |
+| Client sent an expired ID | Inactivity timeout elapsed or session was revoked | Reject the old session and clear the client identifier per protocol |
+| Repository unreachable | Redis connection error, timeout, or authentication error | This is an infrastructure failure; do not assume the user logged out |
+| Session deserialization failed | Stored data incompatible with current classes/serializer | Log the error and handle per deployment policy |
 
-Đặc biệt, lỗi kết nối Redis không tương đương với session hết hạn. Nếu không đọc được repository, ứng dụng chưa biết session có tồn tại hay không. Không nên bắt lỗi kết nối rồi tạo session mới và tiếp tục như người dùng chưa đăng nhập; điều đó có thể che giấu sự cố hạ tầng hoặc làm mất ngữ cảnh bảo mật.
+In particular, a Redis connection error is not equivalent to an expired session. If the repository cannot be read, the application does not know whether the session exists. Do not catch a connection error, create a new session, and continue as an unauthenticated user; doing so can mask an infrastructure outage or lose security context.
 
-## 7. Redis expiration có thể không đồng thời với việc dọn vật lý
+## 7. Redis Expiration May Not Align Simultaneously with Physical Cleanup
 
-Redis có thể thực hiện expiration theo cả truy cập và các chu kỳ kiểm tra chủ động. Do đó, thời điểm một key bị xóa vật lý có thể không trùng chính xác với thời điểm TTL vừa chạm 0. Tuy nhiên, key đã hết hạn được Redis xem như không tồn tại khi được truy cập theo các quy tắc expiration của Redis.
+Redis can perform expiration both lazily on access and via active background cycles. As a result, the exact moment a key is physically deleted may not coincide with the instant its TTL hits 0. However, an expired key is treated by Redis as nonexistent when accessed under Redis expiration rules.
 
-Spring Session cũng phải bảo đảm một phiên hết hạn không được khôi phục chỉ vì một bản ghi phụ hoặc bản sao phục vụ sự kiện còn tồn tại. Chi tiết key, TTL bổ sung, bản sao phục vụ phát event và cơ chế cleanup phụ thuộc implementation (`RedisSessionRepository` hoặc `RedisIndexedSessionRepository`) và phiên bản. Không suy luận trạng thái phiên chỉ từ việc thấy một key còn xuất hiện trong `SCAN`.
+Spring Session must also ensure an expired session is never restored simply because an auxiliary record or event copy still exists. Specific keys, extra TTLs, event copies, and cleanup mechanisms depend on the implementation (`RedisSessionRepository` or `RedisIndexedSessionRepository`) and version. Never infer session validity merely from seeing a key still appear in `SCAN`.
 
-Một số implementation Spring Session Redis giữ dữ liệu phụ trong thời gian ngắn sau khi phiên hết hạn để hỗ trợ phát `SessionExpiredEvent` với thông tin phiên. Điều đó không có nghĩa session vẫn hợp lệ để xác thực. Việc đọc phiên qua repository và kiểm tra timeout mới là cơ chế quyết định ứng dụng có được dùng phiên hay không.
+Some Spring Session Redis implementations retain auxiliary data briefly after a session expires to support publishing `SessionExpiredEvent` with session details. That does not mean the session is still valid for authentication. Reading through the repository and checking timeouts is what governs whether the application may use a session.
 
-Vì vậy, cần phân biệt:
+Therefore, distinguish:
 
-- **Hết hiệu lực:** repository không còn trả phiên như một session đang hoạt động.
-- **Redis expiration:** Redis xem key có TTL đã hết hạn là không tồn tại.
-- **Cleanup vật lý/phụ trợ:** các key liên quan hoặc bản ghi phục vụ event được dọn theo cơ chế implementation.
-- **Sự kiện hết hạn:** ứng dụng nhận thông báo nếu cấu hình và repository hỗ trợ việc phát sự kiện đó.
+- **Invalidation/expiration:** The repository no longer returns the session as an active session.
+- **Redis expiration:** Redis treats a key whose TTL expired as nonexistent.
+- **Physical/auxiliary cleanup:** Related keys or event records are cleaned up by the implementation's mechanism.
+- **Expiration event:** The application receives a notification if configuration and the repository support publishing it.
 
-Không dùng sự xuất hiện của `SessionExpiredEvent` làm điều kiện duy nhất để từ chối request. Phiên phải được xem là hết hạn theo repository ngay cả khi event đến chậm hoặc không được chuyển tới listener.
+Never use the arrival of `SessionExpiredEvent` as the sole condition for rejecting requests. A session must be treated as expired by the repository even if the event arrives late or is never delivered to a listener.
 
-## 8. Kiểm tra TTL bằng redis-cli
+## 8. Checking TTL with `redis-cli`
 
-Khi cần điều tra, Redis cung cấp `TTL` và `PTTL`:
+When investigating, Redis provides `TTL` and `PTTL`:
 
 ```bash
 TTL some-session-key
 PTTL some-session-key
 ```
 
-Kết quả thường có ý nghĩa:
+Typical output meanings:
 
-| Kết quả | Ý nghĩa |
+| Output | Meaning |
 |---|---|
-| Số nguyên dương từ `TTL` | Số giây còn lại trước khi key hết hạn |
-| Số nguyên dương từ `PTTL` | Số mili giây còn lại trước khi key hết hạn |
-| `-2` | Key không tồn tại hoặc đã hết hạn |
-| `-1` | Key tồn tại nhưng không có expiration được gắn |
+| Positive integer from `TTL` | Remaining seconds before the key expires |
+| Positive integer from `PTTL` | Remaining milliseconds before the key expires |
+| `-2` | Key does not exist or has expired |
+| `-1` | Key exists with no expiration attached |
 
-Tên key thực tế phụ thuộc namespace và repository. Namespace mặc định có thể bắt đầu bằng `spring:session`, nhưng ứng dụng có thể cấu hình namespace khác. Với các repository dùng nhiều key cho một session, cần kiểm tra đúng key expiration/session theo tài liệu phiên bản thay vì giả định mọi key có cùng TTL.
+Actual key names depend on namespace and repository. The default namespace may start with `spring:session`, though applications may configure another namespace. For repositories using multiple keys per session, inspect the exact session/expiration keys per your version's documentation instead of assuming all keys share the same TTL.
 
-Để tìm key khi kiểm tra môi trường phát triển, dùng `SCAN` với pattern hẹp theo namespace:
+To locate keys while inspecting a development environment, use `SCAN` with a narrow pattern scoped to the namespace:
 
 ```bash
 SCAN 0 MATCH 'spring:session:*' COUNT 100
 ```
 
-`SCAN` trả cursor để tiếp tục duyệt; một lần gọi không bảo đảm trả toàn bộ key. Không dùng `KEYS *` trên Redis production có lượng dữ liệu lớn vì lệnh này có thể chặn server trong lúc duyệt toàn bộ keyspace. Không chạy `DEL` hoặc `EXPIRE` thủ công lên key phiên production để sửa một triệu chứng chưa được xác định.
+`SCAN` returns a cursor to continue iterating; a single call is not guaranteed to return every key. Never use `KEYS *` on production Redis with large datasets because it can block the server while scanning the entire keyspace. Never manually run `DEL` or `EXPIRE` on production session keys to patch an undiagnosed symptom.
 
-TTL quan sát bằng redis-cli là dữ liệu chẩn đoán ở thời điểm xem. Một request đồng thời có thể làm mới TTL ngay sau đó; key phụ có thể có thời hạn khác; độ trễ và cơ chế cleanup có thể làm số liệu thay đổi. Đối chiếu với cấu hình session timeout, thời điểm request và log repository.
+A TTL observed via `redis-cli` is a point-in-time diagnostic reading. A concurrent request can refresh the TTL immediately afterward; auxiliary keys may have different lifetimes; latency and cleanup cycles can shift the numbers. Cross-reference with session timeout configuration, request timestamps, and repository logs.
 
-## 9. Timeout không hoạt động và tuổi tuyệt đối
+## 9. Inactivity Timeout vs. Absolute Lifetime
 
-Inactivity timeout cho phép phiên tiếp tục sống khi có hoạt động. Với ứng dụng nhạy cảm, chỉ đặt timeout không hoạt động có thể chưa đủ: người dùng hoặc script có thể liên tục gửi request để giữ phiên mở rất lâu.
+Inactivity timeout allows a session to stay alive while active. For sensitive applications, relying solely on inactivity timeout may be insufficient: a user or script can continuously send requests to keep a session open indefinitely.
 
-Tuổi tuyệt đối (absolute session lifetime) giới hạn tổng thời gian kể từ khi xác thực thành công, bất kể có request mới hay không. Ví dụ:
+Absolute session lifetime caps the total duration since successful authentication, regardless of new requests. For example:
 
-- Inactivity timeout: 20 phút.
-- Absolute lifetime: 8 giờ kể từ khi đăng nhập.
-- Sau 8 giờ, người dùng phải xác thực lại dù request gần nhất mới xảy ra một phút trước.
+- Inactivity timeout: 20 minutes.
+- Absolute lifetime: 8 hours from login.
+- After 8 hours, the user must re-authenticate even if the most recent request occurred one minute ago.
 
-Spring Session cung cấp timeout không hoạt động; tuổi tuyệt đối thường cần được ứng dụng hoặc Spring Security triển khai bổ sung. Có thể lưu thời điểm xác thực trong `SecurityContext`/session hoặc quản lý một `sessionVersion`/thời điểm đăng nhập trong kho dữ liệu tin cậy.
+Spring Session provides inactivity timeouts; absolute lifetime typically needs to be implemented by the application or Spring Security. You can store the authentication timestamp in `SecurityContext`/session or manage a `sessionVersion`/login timestamp in a trusted data store.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```java
 private static final String AUTHENTICATED_AT = "authenticatedAt";
@@ -208,71 +208,71 @@ boolean requiresReauthentication(HttpSession session, Instant now) {
 }
 ```
 
-Ứng dụng cần ghi `authenticatedAt` tại thời điểm xác thực thực sự thành công, không cập nhật lại ở mỗi request. Khi quá tuổi, phải yêu cầu xác thực lại và kết thúc hoặc làm mới trạng thái bảo mật theo một quy trình rõ ràng. Không chỉ xóa một thuộc tính rồi tiếp tục sử dụng `SecurityContext` cũ.
+The application must record `authenticatedAt` when authentication actually succeeds, and never refresh it on subsequent requests. Once exceeded, require re-authentication and terminate or renew the security state through an explicit flow. Do not merely delete one attribute and keep using the old `SecurityContext`.
 
-## 10. Quan hệ với cookie hoặc header session ID
+## 10. Relationship to Session ID Cookies or Headers
 
-Client giữ định danh để gửi lại trong request. Thời hạn cookie hoặc thời gian lưu token ở client là một chính sách khác với timeout phía máy chủ:
+The client retains an identifier to send back on requests. Cookie lifetime or client-side token storage is a separate policy from server-side timeout:
 
-- Cookie session có thể không có `Max-Age` và tồn tại đến khi trình duyệt kết thúc phiên làm việc.
-- Cookie persistent có `Max-Age` hoặc `Expires` và có thể còn ở trình duyệt sau khi Redis đã hết hạn session.
-- Header resolver yêu cầu client tự lưu session ID; client có thể tiếp tục gửi ID cũ nếu không nhận hoặc không xử lý tín hiệu hết hạn.
+- Session cookies may omit `Max-Age` and persist until the browser closes its session.
+- Persistent cookies carry `Max-Age` or `Expires` and may remain in the browser after Redis has already expired the session.
+- Header resolvers require clients to manage session IDs themselves; clients may keep sending an old ID if they do not receive or handle expiration signals.
 
-Nếu cookie/header còn giữ ID nhưng repository không còn phiên, request không thể khôi phục trạng thái cũ. Ứng dụng nên xử lý như phiên hết hạn, yêu cầu đăng nhập lại và phát tín hiệu xóa định danh theo resolver đang dùng. Xóa cookie hoặc token ở client không thay thế invalidate phiên ở phía máy chủ.
+If a cookie/header still carries an ID while the repository no longer has the session, requests cannot restore the prior state. The application should handle this as an expired session, require re-login, and emit a signal to clear the identifier according to the active resolver. Deleting a cookie or token on the client does not replace server-side session invalidation.
 
-Không đặt TTL cookie dài hơn rất nhiều so với chính sách phiên chỉ để tránh người dùng phải đăng nhập lại. Cookie còn tồn tại không làm phiên phía máy chủ sống lâu hơn; ngược lại, cookie dài hạn làm session ID cũ tiếp tục nằm trên thiết bị sau khi server đã hết hạn phiên.
+Do not set a cookie TTL dramatically longer than the server session policy just to avoid asking users to log in again. A surviving cookie does not keep the server-side session alive longer; instead, a long-lived cookie leaves an old session ID on the device after the server has already expired the session.
 
-## 11. Cấu hình sự kiện hết hạn trong Redis
+## 11. Configuring Expiration Events in Redis
 
-Một số chức năng sự kiện của Spring Session Redis dựa vào Redis keyspace notifications để nhận biết key hết hạn. Redis có cấu hình `notify-keyspace-events`; các ký tự cấu hình và yêu cầu cụ thể phụ thuộc Redis version, môi trường triển khai và cách Spring Session đăng ký listener.
+Some Spring Session Redis event features rely on Redis keyspace notifications to detect expired keys. Redis has a `notify-keyspace-events` setting; exact flag characters and requirements depend on the Redis version, deployment environment, and how Spring Session registers listeners.
 
-Không nên tự đặt một giá trị cấu hình theo ví dụ trên Internet mà chưa hiểu cấu hình hiện tại. Redis có thể được dùng chung bởi nhiều ứng dụng; thay đổi notification flags có thể ảnh hưởng listener khác. Kiểm tra tài liệu Spring Session Redis của đúng phiên bản và cấu hình Redis đang chạy.
+Do not copy a configuration value from an online example without understanding your current configuration. Redis may be shared across multiple applications; changing notification flags can affect other listeners. Check the Spring Session Redis documentation for your exact version and your running Redis configuration.
 
-Ngay cả khi event hết hạn được bật, event không phải đồng hồ chính xác để quyết định quyền truy cập. Keyspace notifications có thể không được phát nếu cấu hình không phù hợp, listener tạm mất kết nối hoặc hạ tầng Redis không chuyển event như mong đợi. Ứng dụng phải dựa vào repository để từ chối phiên đã hết hạn; event chủ yếu phục vụ cleanup phụ trợ, metric và thông báo vòng đời.
+Even when expiration events are enabled, events are not a precision clock for access-control decisions. Keyspace notifications may not fire if misconfigured, if a listener temporarily disconnects, or if Redis infrastructure does not propagate events as expected. Applications must rely on the repository to reject expired sessions; events primarily support auxiliary cleanup, metrics, and lifecycle notifications.
 
-## 12. Thực hành kiểm thử TTL
+## 12. TTL Testing Practices
 
-Nên kiểm thử ở nhiều lớp:
+Testing should span multiple layers:
 
-| Ca kiểm thử | Cách thực hiện | Kết quả mong đợi |
+| Test Case | How to Execute | Expected Result |
 |---|---|---|
-| Phiên mới | Tạo session và xác nhận repository lưu được | Có thể khôi phục bằng session ID |
-| Inactivity timeout | Cấu hình timeout ngắn, không gửi request vượt thời hạn | `findById` không trả phiên; `getSession(false)` là `null` |
-| Sliding expiration | Gửi request hợp lệ trước khi timeout rồi kiểm tra lại thời hạn | Phiên được kéo dài theo hành vi repository |
-| Không tự làm mới khi chỉ đọc Redis | Dùng công cụ Redis đọc key và kiểm tra TTL | Không coi thao tác chẩn đoán là hoạt động HTTP làm mới session |
-| Cookie còn nhưng session hết hạn | Gửi lại cookie cũ sau timeout | Ứng dụng yêu cầu xác thực lại; không khôi phục dữ liệu cũ |
-| Repository gián đoạn | Ngắt kết nối Redis trong test | Ứng dụng phân biệt lỗi hạ tầng với session không tồn tại |
-| Sự kiện hết hạn | Bật notification theo cấu hình test và chờ key hết hạn | Event được phát theo khả năng implementation; handler chịu được event đến trễ |
-| Nhiều instance | Tạo phiên ở A, dùng ở B, để hết hạn rồi đọc ở B | Các node cùng từ chối phiên đã hết hạn |
-| Tuổi tuyệt đối | Gửi request liên tục nhưng vượt tuổi xác thực tối đa | Người dùng phải xác thực lại dù inactivity timeout chưa hết |
+| New session | Create session and verify the repository saves it | Can be restored by session ID |
+| Inactivity timeout | Configure a short timeout and send no requests beyond the deadline | `findById` returns nothing; `getSession(false)` is `null` |
+| Sliding expiration | Send a valid request before timeout and recheck expiration | Session lifetime is extended per repository behavior |
+| Read-only Redis access does not refresh | Use a Redis tool to read keys and inspect TTL | Diagnostic reads do not count as HTTP activity refreshing the session |
+| Cookie survives after session expires | Resend old cookie after timeout | Application requires re-authentication; does not restore old state |
+| Repository interruption | Disconnect Redis during test | Application distinguishes infrastructure error from nonexistent session |
+| Expiration events | Enable notifications in test config and wait for key expiration | Event fires per implementation capability; handler tolerates delayed events |
+| Multiple instances | Create session on A, use on B, let expire, then read on B | Nodes consistently reject the expired session |
+| Absolute lifetime | Send continuous requests past maximum authentication age | User must re-authenticate even though inactivity timeout has not elapsed |
 
-Không nên viết test dựa trên `Thread.sleep` dài hoặc giả định Redis sẽ xóa key đúng tại một mili giây. Dùng timeout ngắn trong profile test, chờ theo điều kiện có giới hạn và xác nhận qua `SessionRepository.findById`. Nếu kiểm thử cleanup vật lý hoặc event, hãy tách kết quả đó khỏi kiểm tra hiệu lực session.
+Do not write tests relying on long `Thread.sleep` calls or assuming Redis deletes keys on an exact millisecond. Use short timeouts in a test profile, poll with a bounded timeout, and verify via `SessionRepository.findById`. When testing physical cleanup or events, keep those assertions separate from session validity checks.
 
-## 13. Chẩn đoán vấn đề thường gặp
+## 13. Troubleshooting Common Issues
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | How to Investigate |
 |---|---|---|
-| Người dùng bị đăng xuất sớm | Timeout thấp, request không gửi ID, request không lưu lại thay đổi hoặc Redis TTL không được cập nhật như dự kiến | So sánh `maxInactiveInterval`, last access, request cookie/header và TTL key |
-| Người dùng vẫn được xem là đăng nhập sau thời gian dài | Request liên tục làm mới inactivity timeout; thiếu absolute lifetime | Kiểm tra request nền và chính sách tuổi xác thực tuyệt đối |
-| Redis còn key nhưng `findById` trả `null` | Key có thể là key phụ/phantom hoặc session đã hết hiệu lực | Xác định đúng key theo repository và kiểm tra trạng thái qua API Spring Session |
-| Redis không còn key nhưng client vẫn gửi ID | Client chưa xóa cookie/header cũ | Kiểm tra response hết hạn và logic client |
-| Không nhận `SessionExpiredEvent` | Keyspace notifications hoặc listener chưa được cấu hình, hoặc repository không hỗ trợ event như kỳ vọng | Kiểm tra cấu hình Redis và tài liệu phiên bản |
-| Mọi instance có TTL khác nhau | Cấu hình timeout không đồng nhất hoặc dùng kho/namespace khác nhau | So sánh profile, cấu hình hiệu lực và repository trên từng instance |
-| Redis trả `-1` cho một key | Key đó không có TTL hoặc đang kiểm tra nhầm loại key | Xác định key session/expiration và hành vi implementation; không tự gắn TTL thủ công |
-| Ứng dụng báo lỗi Redis nhưng coi là hết phiên | Exception bị bắt quá rộng và chuyển thành `null` | Phân biệt lỗi repository với kết quả không tìm thấy session |
+| Users logged out early | Low timeout, request missing ID, request failing to save changes, or Redis TTL not updating as expected | Compare `maxInactiveInterval`, last access, request cookies/headers, and key TTL |
+| Users remain logged in for a very long time | Continuous requests refreshing inactivity timeout; missing absolute lifetime | Check background polling requests and absolute authentication age policy |
+| Key exists in Redis but `findById` returns `null` | Key may be an auxiliary/phantom key or session has logically expired | Identify the exact key per repository and check status via Spring Session API |
+| Key gone from Redis but client still sends ID | Client has not cleared the old cookie/header | Inspect expiration responses and client logic |
+| `SessionExpiredEvent` not received | Keyspace notifications or listener not configured, or repository does not support events as expected | Check Redis configuration and version documentation |
+| Instances show different TTLs | Inconsistent timeout config or pointing to different stores/namespaces | Compare profiles, effective config, and repositories on each instance |
+| Redis returns `-1` for a key | Key has no TTL or wrong key type is being checked | Identify session/expiration keys and implementation behavior; never set TTL manually |
+| Application treats Redis error as expired session | Exception caught too broadly and converted to `null` | Separate repository errors from session-not-found results |
 
-Khi điều tra, ghi nhận session timeout cấu hình, loại repository, namespace, thời điểm request, trạng thái có/không có cookie/header, mã tương quan và lỗi kết nối. Không ghi session ID thật hoặc toàn bộ thuộc tính phiên vào log.
+When investigating, record the configured session timeout, repository type, namespace, request timestamps, presence/absence of cookie/header, correlation IDs, and connection errors. Never log raw session IDs or full session attributes.
 
-## 14. Nguyên tắc vận hành
+## 14. Operational Principles
 
-- Chọn inactivity timeout dựa trên rủi ro và hành vi người dùng; không dùng một con số tùy tiện cho mọi loại ứng dụng.
-- Hiểu `maxInactiveInterval` là chính sách hết hạn của phiên và TTL Redis là cơ chế expiration ở kho dữ liệu.
-- Chỉ xem hoạt động được Spring Session ghi nhận là căn cứ làm mới thời hạn; đọc Redis thủ công không làm mới phiên theo vòng đời HTTP.
-- Dùng `getSession(false)` ở endpoint yêu cầu phiên đã tồn tại để tránh tạo phiên rỗng khi ID cũ hết hạn.
-- Phân biệt session không tồn tại, session hết hạn và lỗi kết nối Redis.
-- Không dựa vào cleanup vật lý hoặc `SessionExpiredEvent` làm cơ chế duy nhất bảo vệ truy cập.
-- Bổ sung absolute lifetime khi nghiệp vụ nhạy cảm cần giới hạn tuổi xác thực tổng thể.
-- Kiểm tra TTL qua `TTL`/`PTTL` và `SCAN` có giới hạn; tránh `KEYS *` hoặc sửa key production thủ công.
-- Kiểm thử timeout, sliding expiration, repository read, logout và hành vi nhất quán giữa nhiều instance.
+- Choose inactivity timeouts based on risk and user behavior; do not apply one arbitrary number to every application type.
+- Understand `maxInactiveInterval` as the session expiration policy and Redis TTL as the data-store expiration mechanism.
+- Treat only activity recorded by Spring Session as renewing lifetime; manual Redis reads do not refresh HTTP session lifecycles.
+- Use `getSession(false)` on endpoints requiring an existing session to avoid creating empty sessions when old IDs expire.
+- Distinguish missing sessions, expired sessions, and Redis connection errors.
+- Do not rely on physical cleanup or `SessionExpiredEvent` as the sole guard for access control.
+- Add an absolute lifetime when sensitive workflows require capping total authentication age.
+- Inspect TTLs with `TTL`/`PTTL` and bounded `SCAN`; avoid `KEYS *` or manually modifying production keys.
+- Test timeouts, sliding expiration, repository reads, logout, and consistent behavior across multiple instances.
 
-Spring Session và Redis phối hợp để giữ phiên trong khoảng thời gian không hoạt động đã cấu hình. Khi phiên hết hạn, repository phải từ chối khôi phục nó; việc Redis dọn key và phát event có thể diễn ra theo cơ chế riêng. Ứng dụng nên đọc trạng thái qua Spring Session, xử lý `null` như phiên không còn hiệu lực và phân biệt rõ lỗi hạ tầng để bảo vệ đúng vòng đời xác thực của người dùng.
+Spring Session and Redis work together to retain sessions across the configured inactivity interval. Once a session expires, the repository must refuse to restore it; Redis key cleanup and event publishing may proceed on their own schedule. Applications should read state via Spring Session, treat `null` as an invalid session, and clearly separate infrastructure failures to protect the user authentication lifecycle properly.

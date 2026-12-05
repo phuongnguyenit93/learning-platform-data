@@ -1,49 +1,49 @@
-# Thay đổi queue type và kế hoạch chuyển dữ liệu trong RabbitMQ
+# Changing queue types and planning data migration in RabbitMQ
 
-Trong Spring AMQP, lập trình viên có thể tạo queue bằng `QueueBuilder`, gửi message bằng `RabbitTemplate` và nhận bằng `@RabbitListener`. Khi hệ thống phát triển, một queue ban đầu thuộc loại **classic** có thể không còn phù hợp: nghiệp vụ muốn chuyển sang **quorum** để tăng khả năng chịu lỗi, hoặc sang **stream** cho mô hình lưu giữ và đọc lại sự kiện. Việc thay đổi này là một bài toán **di chuyển dữ liệu và chuyển tuyến**, không đơn thuần là sửa thuộc tính Java.
+In Spring AMQP, developers can create queues with `QueueBuilder`, send messages with `RabbitTemplate`, and receive them with `@RabbitListener`. As a system evolves, a queue originally created as **classic** may no longer fit: the business may want to move to **quorum** for higher fault tolerance, or to a **stream** for event retention and replay. This change is a **data migration and routing cutover** problem, not merely editing a Java property.
 
-Bài học thuộc chương **Các loại hàng đợi**, tập trung vào cách đánh giá sự khác biệt của queue type, chuẩn bị queue mới, chuyển luồng publish/consume, xử lý message còn tồn và kiểm chứng kết quả. Những kiến thức về exchange, binding, acknowledgement, retry, dead-letter, giao dịch và quan sát RabbitMQ đều được sử dụng để bảo đảm quá trình chuyển đổi có thể kiểm soát.
+This lesson belongs to the **Queue Types** chapter and focuses on evaluating differences across queue types, preparing the new queue, shifting publish/consume flows, draining or migrating remaining messages, and verifying outcomes. Knowledge of exchanges, bindings, acknowledgements, retries, dead-lettering, transactions, and RabbitMQ observability all come together to keep the transition controlled.
 
-Sau bài này, bạn sẽ có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao không thể đổi kiểu của queue đang tồn tại chỉ bằng cách sửa `x-queue-type`.
-- Lựa chọn chiến lược **dừng ghi rồi drain**, **chạy song song** hoặc **chuyển tiếp message có xác nhận** tùy ràng buộc nghiệp vụ.
-- Phác thảo kế hoạch chuyển queue classic sang quorum trong Spring AMQP, có mốc chuyển tuyến và khả năng quay lui.
-- Xử lý rủi ro mất message, giao trùng, sai thứ tự, dead-letter và sai lệch thuộc tính.
-- Kiểm tra được điều kiện hoàn tất thay vì chỉ nhìn thấy queue mới đã được tạo.
+- Explain why you cannot change an existing queue's type merely by editing `x-queue-type`.
+- Choose among **pause-and-drain**, **parallel cutover**, or **confirmed bridge forwarding** based on business constraints.
+- Outline a classic-to-quorum queue migration plan in Spring AMQP with cutover checkpoints and rollback capability.
+- Mitigate risks of message loss, duplicate delivery, reordering, dead-lettering mismatches, and argument conflicts.
+- Verify completion criteria rather than merely seeing that the new queue was created.
 
-## 1. Queue type là gì và vì sao cần chuyển đổi?
+## 1. What is a queue type and why migrate?
 
-RabbitMQ hỗ trợ các queue type có ngữ nghĩa và khả năng vận hành khác nhau. Một số đặc điểm quan trọng:
+RabbitMQ supports queue types with distinct semantics and operational characteristics. Key highlights:
 
-| Queue type | Mô hình chính | Phù hợp khi | Điểm cần cân nhắc |
+| Queue type | Primary model | Suitable when | Considerations |
 | --- | --- | --- | --- |
-| **Classic queue** | Queue truyền thống; một bản queue được quản lý theo cơ chế classic hiện hành | Work queue đơn giản; tương thích với topology và tính năng ứng dụng đang dùng | Khả năng chịu lỗi, vị trí dữ liệu và yêu cầu HA cần đánh giá theo phiên bản RabbitMQ |
-| **Quorum queue** | Queue dựa trên nhóm replica và thuật toán đồng thuận | Cần dữ liệu queue có tính sẵn sàng cao và khả năng chịu lỗi node trong điều kiện cụm đáp ứng quorum | Dùng thêm tài nguyên; yêu cầu cấu hình/giám sát replication, leader, xác nhận publish |
-| **Stream** | Log message được lưu theo retention; consumer có thể đọc theo offset | Lưu trữ và phát lại nhiều sự kiện, nhiều consumer đọc theo tiến độ riêng | Khác mô hình xóa message sau ACK của work queue; API, retention và cách đọc cần thiết kế lại |
+| **Classic queue** | Traditional queue; single queue managed under current classic mechanics | Simple work queues; compatible with existing app topology and features | Fault tolerance, data placement, and HA expectations must be evaluated per RabbitMQ version |
+| **Quorum queue** | Queue backed by a replica group and consensus algorithm | Need high queue data availability and node-failure tolerance while cluster keeps quorum | Consumes extra resources; requires configuring/monitoring replication, leaders, and publish confirms |
+| **Stream** | Retained message log; consumers can read by offset | Storing and replaying many events, multiple consumers reading at independent paces | Differs from destructive work-queue ACK semantics; API, retention, and consumption design change |
 
-**Không có một queue type tối ưu cho mọi tác vụ.** Quorum queue không tự giải quyết tính idempotent, giao dịch với database hay giới hạn tài nguyên broker; stream cũng không phải một classic queue có thêm nút “replay”. Khi chọn loại mới, phải đối chiếu yêu cầu lưu trữ, thứ tự, replication, throughput, độ trễ và mô hình consumer.
+**There is no single optimal queue type for every workload.** Quorum queues do not automatically solve idempotency, database transactions, or broker resource limits; a stream is not simply a classic queue with a "replay" button bolted on. When choosing a new type, weigh retention, ordering, replication, throughput, latency, and consumer model requirements.
 
-Đặc biệt, với **classic → quorum**, nhiều ứng dụng vẫn sử dụng cùng mô hình AMQP 0-9-1: exchange, binding, publish, consume, ACK. Với **classic/quorum → stream**, thay đổi có thể rộng hơn: retention, vị trí offset, khả năng phát lại và client tương ứng cần được kiểm tra. Không nên giả định giữ nguyên listener mà có thể đạt đầy đủ ngữ nghĩa stream.
+In particular, for **classic → quorum**, many applications retain the same AMQP 0-9-1 model: exchanges, bindings, publishes, consumes, and ACKs. For **classic/quorum → stream**, changes can be broader: retention, offset positions, replay handling, and client libraries must be re-evaluated. Do not assume keeping an existing listener unchanged automatically delivers full stream semantics.
 
-## 2. Vì sao không đổi queue type ngay trên queue cũ?
+## 2. Why can't you change the queue type directly on the old queue?
 
-Loại queue được quyết định **khi RabbitMQ tạo queue**. RabbitMQ dùng tham số `x-queue-type` trong lệnh khai báo hoặc dùng **default queue type** nếu client không chỉ định. Ví dụ:
+A queue's type is fixed **when RabbitMQ creates the queue**. RabbitMQ inspects the `x-queue-type` declaration argument or uses the **default queue type** when the client omits it. For example:
 
 ```java
 import org.springframework.amqp.core.Queue;
 import org.springframework.amqp.core.QueueBuilder;
 
-// Queue mới thuộc loại quorum (trên RabbitMQ và Spring AMQP hỗ trợ)
+// New queue of type quorum (on supporting RabbitMQ and Spring AMQP versions)
 Queue newQueue = QueueBuilder
         .durable("orders.created.q.v2")
         .quorum()
         .build();
 ```
 
-Trong ví dụ, `.quorum()` biểu diễn yêu cầu khai báo quorum queue. Queue quorum phải có các thuộc tính tương thích với loại này, thường là **durable và không exclusive**.
+In this snippet, `.quorum()` expresses the desire to declare a quorum queue. Quorum queues require compatible attributes, typically **durable and non-exclusive**.
 
-Giả sử broker đã có queue `orders.created` loại classic. Nếu sửa code thành:
+Suppose the broker already has a classic queue named `orders.created`. If you edit the code to:
 
 ```java
 Queue changed = QueueBuilder
@@ -52,142 +52,142 @@ Queue changed = QueueBuilder
         .build();
 ```
 
-thì tên queue vẫn là `orders.created`, nhưng khai báo mới yêu cầu loại khác với queue đang tồn tại. RabbitMQ thông thường trả lỗi **`PRECONDITION_FAILED`** do thuộc tính không tương đương, và channel khai báo bị đóng. Một số phiên bản/cấu hình RabbitMQ có quy tắc riêng về kiểm tra tính tương đương của `x-queue-type` và default queue type, nhưng chúng **không chuyển dữ liệu queue đang tồn tại sang kiểu mới**.
+the queue name remains `orders.created`, yet the new declaration requests a different type than the existing queue. RabbitMQ typically returns **`PRECONDITION_FAILED`** due to inequivalent attributes, closing the declaring channel. Certain RabbitMQ versions/configurations have specific rules around equivalence checks for `x-queue-type` and default queue types, yet they **never convert existing queue data in place to the new type**.
 
-**Kết luận thực hành:** không coi việc đổi `QueueBuilder` hoặc thay queue policy là thao tác chuyển kiểu tại chỗ. Cách an toàn, dễ kiểm soát nhất thường là **tạo queue mới với tên mới**, điều chỉnh binding/consumer và có kế hoạch xử lý backlog của queue cũ.
+**Practical takeaway:** never treat changing `QueueBuilder` or modifying a queue policy as an in-place type conversion. The safest, most controllable approach is usually to **create a new queue with a new name**, update bindings/consumers, and plan how to handle the old queue's backlog.
 
-Nếu nhất thiết muốn giữ **đúng tên queue cũ**, trước tiên phải ngừng luồng dữ liệu, chuyển/tiêu thụ hết dữ liệu cần giữ, xóa queue cũ rồi khai báo lại theo loại mới. **Xóa queue sẽ xóa message còn nằm trong queue đó**; vì vậy đây là lựa chọn cần thủ tục chuyển đổi chặt chẽ, không phải cách sửa lỗi `PRECONDITION_FAILED` tùy tiện.
+If you absolutely must keep the **exact old queue name**, you must first stop incoming writes, drain or move all data you need to keep, delete the old queue, and redeclare it under the new type. **Deleting a queue discards any messages still inside it**; therefore it requires a strict cutover procedure, not a hasty fix for `PRECONDITION_FAILED`.
 
-## 3. Những gì cần kiểm kê trước khi di chuyển
+## 3. What to inventory before migrating
 
-Trước khi viết cấu hình mới, lập một bảng hiện trạng cho **từng vhost và từng queue**. Không suy luận mọi thứ từ tên queue hay source code: queue thực tế trên broker có thể đã được tạo bởi bản triển khai cũ, công cụ vận hành hoặc policy.
+Before writing new configuration, compile a baseline table for **each virtual host and each queue**. Never deduce everything from queue names or source code alone: the live queue on the broker may have been created by an older deployment, an operations script, or a policy.
 
-| Nhóm thông tin | Cần ghi nhận | Vì sao quan trọng |
+| Category | What to record | Why it matters |
 | --- | --- | --- |
-| **Định danh** | Vhost, queue name, queue type hiện tại, owner | Tránh nhầm queue trùng tên ở vhost khác |
-| **Topology** | Exchange, binding key, default exchange, publisher | Biết cách đổi tuyến mà không bỏ sót luồng publish |
-| **Cấu hình** | Durable, auto-delete, exclusive, queue arguments, policies | Phát hiện thuộc tính không tương thích với loại mới |
-| **Dữ liệu** | `messages_ready`, `messages_unacknowledged`, tốc độ publish/deliver/ack, tổng dung lượng | Ước lượng backlog và xác định khi nào drain xong |
-| **Consumer** | `@RabbitListener` nào đang consume, concurrency, prefetch, thời gian xử lý | Phát hiện nguy cơ in-flight và thay đổi thứ tự |
-| **Độ tin cậy** | Publisher confirms/returns, cơ chế ACK, retry, DLX/DLQ, TTL | Tránh mất message và thay đổi chính sách lỗi |
-| **Hợp đồng dữ liệu** | Payload, headers, correlation ID, event ID, schema version | Giữ khả năng xử lý và khử trùng lặp |
-| **Hạ tầng** | Dung lượng đĩa/RAM, số node, khả năng replica, monitoring | Bảo đảm loại queue mới chạy được trong cụm |
+| **Identity** | Vhost, queue name, current queue type, owner | Prevents confusing identically named queues in different vhosts |
+| **Topology** | Exchanges, binding keys, default exchange usage, publishers | Ensures routing updates do not miss any publish paths |
+| **Configuration** | Durable, auto-delete, exclusive, queue arguments, policies | Spots arguments incompatible with the target queue type |
+| **Data** | `messages_ready`, `messages_unacknowledged`, publish/deliver/ack rates, disk size | Estimates backlog and determines when draining is complete |
+| **Consumers** | Which `@RabbitListener`s consume, concurrency, prefetch, processing time | Reveals in-flight risks and ordering shifts |
+| **Reliability** | Publisher confirms/returns, ACK mode, retries, DLX/DLQ, TTL | Prevents message loss and unexpected error-policy changes |
+| **Data contract** | Payload, headers, correlation ID, event ID, schema version | Preserves processing compatibility and deduplication |
+| **Infrastructure** | Disk/RAM capacity, node count, replica placement, monitoring | Ensures the cluster can run the new queue type |
 
-Ví dụ kiểm tra trên broker có quyền quản trị:
+Example inspection on a broker with admin access:
 
 ```bash
-# Thay /orders bằng vhost thực tế
+# Replace /orders with your actual virtual host
 rabbitmqctl list_queues -p /orders name type messages_ready messages_unacknowledged consumers arguments
 rabbitmqctl list_bindings -p /orders source_name destination_name routing_key
 rabbitmqctl list_exchanges -p /orders name type durable
 ```
 
-Hãy đối chiếu với RabbitMQ Management UI và policy hiệu lực. Với quorum queue, cần xem thêm tình trạng thành viên/leader và khả năng phục hồi của cụm. **Queue rỗng theo `messages_ready=0` chưa chắc đã drain xong**: vẫn có thể có message đang giao nhưng chưa ACK (`messages_unacknowledged > 0`).
+Cross-check against the RabbitMQ Management UI and active policies. For quorum queues, also inspect member/leader status and cluster resilience. **An empty `messages_ready=0` count does not guarantee the queue is drained**: messages may still be in flight awaiting consumer ACKs (`messages_unacknowledged > 0`).
 
-### 3.1. Cần hiểu trước các khác biệt về chức năng
+### 3.1. Understand functional differences upfront
 
-Không chỉ queue type mà một số tham số như message TTL, max-length, message priority, dead lettering, single-active-consumer, delivery limit, overflow hay giới hạn replica có thể được hỗ trợ hoặc hoạt động khác nhau giữa các loại queue và phiên bản RabbitMQ. Đừng sao chép toàn bộ arguments của classic queue vào quorum/stream mà chưa kiểm tra tương thích.
+Beyond the queue type itself, parameters such as message TTL, max-length, message priority, dead-lettering, single-active-consumer, delivery limits, overflow behavior, and replica constraints can behave or be supported differently across queue types and RabbitMQ versions. Never copy all classic queue arguments blindly onto quorum or stream queues without checking compatibility.
 
-Ví dụ:
+For example:
 
-- Classic queue từng đặt các chính sách retry và DLX nhất định; khi sang quorum, cần xác nhận dead-letter strategy, delivery limit, hành vi redelivery và chính sách overflow.
-- Nghiệp vụ cần **ưu tiên message** phải xác minh phiên bản broker và ngữ nghĩa ưu tiên của queue type mới.
-- Nghiệp vụ cần giữ message lâu để nhiều nhóm consumer đọc lại nên xem xét mô hình **stream retention/offset**, thay vì cố ép cơ chế đó vào work queue.
+- A classic queue may have specific retry and DLX policies; when moving to quorum, confirm dead-letter strategy, delivery limit, redelivery behavior, and overflow policy.
+- Workloads relying on **message priorities** must verify broker version and priority semantics for the target queue type.
+- Workloads retaining messages long-term for multiple consumer groups to replay should evaluate **stream retention/offsets**, rather than forcing that model onto a work queue.
 
-Tính năng và giới hạn có thể thay đổi giữa các phiên bản RabbitMQ. Luôn xác minh với **tài liệu phiên bản đang triển khai**.
+Features and limits evolve across RabbitMQ releases. Always verify against the **documentation for your deployed version**.
 
-## 4. Ba chiến lược chuyển đổi phổ biến
+## 4. Three common migration strategies
 
-Không phải mọi hệ thống đều cho phép ngừng publisher hoặc consumer. Có ba cách tiếp cận chính:
+Not every system allows pausing publishers or consumers. Three primary approaches exist:
 
-| Chiến lược | Ưu điểm | Rủi ro/giới hạn | Phù hợp |
+| Strategy | Advantages | Risks / limitations | Best fit |
 | --- | --- | --- | --- |
-| **A. Tạm dừng publish, drain queue cũ, rồi chuyển tuyến** | Dễ kiểm soát số message, thứ tự theo giai đoạn và thời điểm hoàn tất | Cần cửa sổ bảo trì hoặc nguồn dữ liệu có bộ đệm | Hệ thống có thể tạm dừng ghi |
-| **B. Chuyển luồng publish mới sang queue mới, tiếp tục drain queue cũ** | Giảm thời gian ngừng publish; queue mới được dùng sớm | Hai queue cùng xử lý, có thể sai thứ tự giữa message cũ/mới; cần giám sát kỹ | Dữ liệu không yêu cầu thứ tự tuyệt đối |
-| **C. Dùng worker/bridge chuyển message tồn từ queue cũ sang queue mới** | Di chuyển backlog mà không buộc consumer cũ xử lý hết nghiệp vụ trước | Có nguy cơ gửi trùng, thay đổi metadata, cần confirm và ACK có thứ tự | Cần chuyển message tồn về nơi lưu trữ mới |
+| **A. Pause publishes, drain old queue, then switch routing** | Easy to control message counts, phase ordering, and exact cutover time | Requires a maintenance window or upstream write buffering | Systems that can briefly pause writes |
+| **B. Shift new publishes to new queue while draining old queue** | Minimizes publish downtime; new queue goes live immediately | Both queues process concurrently, risking out-of-order completion between old and new messages; needs close monitoring | Workloads not requiring strict global order |
+| **C. Use a worker/bridge to forward remaining messages from old to new queue** | Moves backlog without waiting for old business consumers to finish first | Risk of duplicate sends, metadata alterations; requires ordered confirms and ACKs | Need to relocate backlog onto the new queue type quickly |
 
-Với các luồng nghiệp vụ quan trọng, **A là mốc tham chiếu dễ kiểm chứng nhất**. Nếu không thể dừng publish, phải thiết kế chuyển tuyến và xử lý rủi ro rõ ràng; RabbitMQ không cung cấp một giao dịch nguyên tử đơn giản để đổi toàn bộ binding, queue type và dữ liệu cũ trong một bước.
+For critical business flows, **Strategy A is the easiest baseline to verify**. If writes cannot pause, explicitly design routing cutover and risk controls; RabbitMQ provides no single atomic transaction that swaps bindings, queue type, and existing data in one step.
 
-### 4.1. Chiến lược A: dừng publish và drain
+### 4.1. Strategy A: pause publishes and drain
 
 ```mermaid
 flowchart TD
-    A["Kiểm kê topology và backlog"] --> B["Chuẩn bị queue mới, chưa kích hoạt routing"]
-    B --> C["Tạm dừng publisher, đợi confirm còn treo"]
-    C --> D["Consumer cũ xử lý hết ready và unacked"]
-    D --> E{"Queue cũ đã drain<br/>và DLQ đã được xử lý?"}
-    E -- "Chưa" --> D
-    E -- "Rồi" --> F["Kích hoạt binding tới queue mới<br/>và ngừng routing cũ"]
-    F --> G["Khởi động consumer mới"]
-    G --> H["Mở lại publisher và quan sát"]
-    H --> I["Xác nhận ổn định rồi retire queue cũ"]
+    A["Inventory topology and backlog"] --> B["Provision new queue without activating routing"]
+    B --> C["Pause publishers and wait for pending confirms"]
+    C --> D["Old consumers drain ready and unacked messages"]
+    D --> E{"Old queue drained<br/>and DLQs handled?"}
+    E -- "No" --> D
+    E -- "Yes" --> F["Activate binding to new queue<br/>and remove old routing"]
+    F --> G["Start new consumers"]
+    G --> H["Resume publishers and monitor"]
+    H --> I["Confirm stability then retire old queue"]
 ```
 
-Thứ tự cụ thể:
+Detailed sequence:
 
-1. **Chuẩn bị:** tạo queue mới và consumer tương ứng; chưa đặt binding mới trùng routing key đang có traffic nếu chưa chủ động muốn tạo bản giao song song.
-2. **Đóng nguồn ghi có kiểm soát:** dừng publisher ở entry point phù hợp, đợi các publish còn chờ confirm được xử lý và ghi nhận những lần có kết quả không rõ ràng.
-3. **Drain queue cũ:** để consumer xử lý hết backlog; xác minh **`messages_ready=0` và `messages_unacknowledged=0`**, đồng thời xem các DLQ/lỗi retry đang tồn tại.
-4. **Đổi tuyến:** tạo binding tới queue mới, bỏ binding tới queue cũ trong lúc publisher vẫn đang dừng. Kiểm tra topology thực tế.
-5. **Mở lại luồng mới:** khởi động consumer mới, mở lại publisher, publish thông điệp thử và kiểm tra ACK, DLX/returns/confirm.
-6. **Giữ queue cũ trong giai đoạn quan sát:** chỉ gỡ bỏ sau khi kết quả kiểm chứng đạt yêu cầu và có phê duyệt vận hành.
+1. **Prepare:** create the new queue and matching consumers; avoid adding a new binding on the active routing key yet unless you intentionally want parallel deliveries.
+2. **Quiesce writes cleanly:** pause publishers at the entry point, wait for in-flight publish confirms to settle, and record any indeterminate outcomes.
+3. **Drain the old queue:** let existing consumers finish the backlog; verify **`messages_ready=0` and `messages_unacknowledged=0`**, and review any remaining DLQ/retry items.
+4. **Cut over routing:** add the binding to the new queue and remove the old queue's binding while publishers remain paused. Inspect the live topology.
+5. **Reopen the new flow:** start new consumers, resume publishers, send smoke-test messages, and verify ACKs, DLX/returns/confirms.
+6. **Keep the old queue during an observation window:** delete it only after verification succeeds and operations approves.
 
-Cách này hỗ trợ phân tách rõ **message trước cutover** và **message sau cutover**. Nếu cần bảo toàn thứ tự nghiệp vụ tuyệt đối, còn phải xem concurrency, requeue và cách lưu dữ liệu trong consumer; việc drain thành công không tự bảo đảm mọi side effect được commit theo đúng thứ tự nếu consumer xử lý song song.
+This approach cleanly separates **pre-cutover messages** from **post-cutover messages**. If strict business ordering is required, still check concurrency, requeues, and consumer database writes; draining alone does not guarantee ordered side effects if consumers execute concurrently.
 
-### 4.2. Chiến lược B: chuyển tuyến khi vẫn chạy
+### 4.2. Strategy B: live routing cutover
 
 ```mermaid
 flowchart LR
     P["Publisher"] --> E["orders.events"]
-    E -->|"trước cutover"| OLD["orders.created.v1<br/>Classic"]
-    E -->|"sau cutover"| NEW["orders.created.q.v2<br/>Quorum"]
+    E -->|"before cutover"| OLD["orders.created.v1<br/>Classic"]
+    E -->|"after cutover"| NEW["orders.created.q.v2<br/>Quorum"]
     OLD --> C1["Old consumer<br/>drain backlog"]
     NEW --> C2["New consumer<br/>process new traffic"]
 ```
 
-Trong chiến lược này, **publisher mới được định tuyến sang queue mới**, còn consumer cũ vẫn đọc message tồn. Hai nhóm consumer có thể xử lý đồng thời, nên một sự kiện mới có thể hoàn tất trước sự kiện cũ. Cách này chỉ phù hợp khi nghiệp vụ chấp nhận hành vi đó hoặc có khóa/số thứ tự để điều phối.
+In this strategy, **new publishes are routed to the new queue** while old consumers keep draining existing messages. Both consumer groups run simultaneously, so a newer event can finish before an older one. Use this only when business logic tolerates out-of-order completion or uses keys/sequence numbers to reconcile.
 
-**Cửa sổ thay binding không nguyên tử:** khi thêm binding mới trước khi bỏ binding cũ, một publish có thể vào **cả hai queue**; khi bỏ binding cũ trước rồi mới thêm mới, publish trong khoảng hở có thể không được định tuyến tới queue nào. Không nên chạy hai lệnh liên tiếp giữa lúc traffic lớn mà mặc định chúng là một thao tác nguyên tử.
+**Non-atomic binding swap window:** adding the new binding before removing the old one lets a publish enter **both queues**; removing the old binding before adding the new one leaves a gap where publishes route to neither queue. Never execute two sequential commands under heavy traffic assuming they behave atomically.
 
-Các phương án giảm rủi ro gồm:
+Risk-reduction options include:
 
-- Có một **khoảng tạm dừng cực ngắn** ở publisher chỉ để thay routing.
-- Dùng một **routing key/exchange có phiên bản** và cho publisher chuyển đích theo một cấu hình/feature flag được kiểm soát; giữ tuyến cũ cho message cũ.
-- Nếu phải để giai đoạn **dual routing**, chấp nhận và xử lý trùng theo event ID, đồng thời chỉ kết thúc khi các consumer đã thích ứng.
+- Introducing a **very brief publisher pause** solely for swapping routing.
+- Using a **versioned routing key/exchange** and switching the publisher's target via a controlled config/feature flag, keeping the old route for legacy messages.
+- If a **dual-routing** window is unavoidable, accept and deduplicate messages by event ID, ending the overlap only once consumers are ready.
 
-Một phương án khác là **dual publish** từ ứng dụng sang hai tuyến. Nó hữu ích trong một số tình huống nâng cấp, nhưng làm phát sinh hai lần gửi và hai kết quả confirm riêng biệt. Chỉ triển khai khi nghiệp vụ biết xử lý trường hợp một bên publish thành công còn bên kia thất bại; không xem dual publish là giao dịch nguyên tử.
+Another option is **dual publishing** from the application to both paths. While helpful in some upgrades, it performs two separate sends with two separate confirm outcomes. Use it only when your domain handles partial success (one side succeeds, the other fails); never treat dual publishing as an atomic transaction.
 
-### 4.3. Chiến lược C: bridge chuyển message còn tồn
+### 4.3. Strategy C: bridging remaining messages
 
-Đôi khi không thể chờ consumer cũ hoàn thành xử lý nghiệp vụ, nhưng cần đưa message tồn sang loại queue mới. Khi đó viết một worker chuyển tiếp có kiểm soát:
+Sometimes you cannot wait for old business consumers to finish draining, yet you need existing backlog moved onto the new queue type. Write a controlled forwarding worker:
 
 ```text
-Nguồn: orders.created.v1            Đích: orders.created.q.v2
+Source: orders.created.v1            Target: orders.created.q.v2
 
-1. Consume một message từ queue nguồn với manual ACK.
-2. Giữ payload và metadata cần thiết (event ID, content type,
-   headers, correlation ID, thông tin thời gian nếu phù hợp).
-3. Publish message vào queue đích hoặc exchange chuyển tiếp
-   với routing được xác định chính xác.
-4. Đợi publisher confirm; xử lý cả publisher return nếu mandatory.
-5. Chỉ ACK message nguồn sau khi chắc chắn đã có kết quả
-   publish hợp lệ theo tiêu chí của hệ thống.
-6. Nếu thất bại hoặc không rõ kết quả, không ACK nguồn;
-   đưa vào retry có giới hạn và để cơ chế idempotency xử lý
-   khả năng cùng một message xuất hiện ở cả hai queue.
+1. Consume one message from the source queue with manual ACK.
+2. Preserve payload and essential metadata (event ID, content type,
+   headers, correlation ID, timestamps where appropriate).
+3. Publish the message to the target queue or a dedicated forwarding
+   exchange with exact routing.
+4. Wait for publisher confirm; also handle publisher returns if mandatory.
+5. ACK the source message only after confirming a valid publish outcome
+   per system criteria.
+6. On failure or indeterminate outcome, do not ACK source; apply bounded
+   retries and rely on target idempotency for potential duplicates across
+   both queues.
 ```
 
-Nếu ứng dụng dùng **default exchange** `""` để publish tới queue đích bằng routing key là tên queue, phải kiểm tra queue đích tồn tại, user có quyền và cơ chế return được cấu hình; đây là lựa chọn để **chỉ định chính xác queue đích**, tránh vô tình phát lại qua binding hiện có tới cả queue cũ. Một exchange chuyển tiếp riêng cũng là lựa chọn tốt nếu topology phức tạp.
+If the bridge uses the **default exchange** `""` with the target queue name as routing key, verify the target queue exists, the user has permissions, and returns are handled; this targets the **exact destination queue**, avoiding accidentally fanning out via existing bindings back into the old queue. A dedicated migration exchange is also clean for complex topologies.
 
-Không thể có transaction AMQP thông thường bảo đảm **consume–publish–ACK nguyên tử xuyên hai queue và các hệ thống bên ngoài**. Ví dụ bridge publish sang queue mới thành công nhưng chết trước ACK queue cũ, broker có thể redeliver message nguồn và gây **trùng ở đích**. Vì vậy event ID cùng cơ chế khử trùng lặp ở consumer đích là yêu cầu quan trọng.
+No standard AMQP transaction guarantees **atomic consume–publish–ACK across two queues and external systems**. For instance, if the bridge confirms publishing to the new queue and crashes before ACKing the source queue, the broker redelivers the source message, causing **duplicates at the target**. Stable event IDs and idempotent target consumers are essential.
 
-Đối với dữ liệu lớn hoặc stream, cần đánh giá công cụ di chuyển tương thích, giới hạn thông lượng, retention và khả năng resume; không dùng một script “get và publish” tùy tiện trên production mà chưa kiểm tra các ngữ nghĩa trên.
+For massive data or streams, evaluate compatible migration tools, throughput limits, retention, and resume support; never run an ad-hoc "get and publish" script in production without validating these semantics.
 
-## 5. Ví dụ Spring AMQP: chuẩn bị chuyển classic sang quorum
+## 5. Spring AMQP example: preparing a classic-to-quorum migration
 
-Giả sử ứng dụng có topic exchange `orders.events` và queue classic cũ `orders.created.v1`. Mục tiêu là queue quorum mới `orders.created.q.v2`. Publisher vẫn publish `order.created` vào exchange `orders.events`.
+Suppose the application has a topic exchange `orders.events` and an old classic queue `orders.created.v1`. The target is a new quorum queue `orders.created.q.v2`. Publishers continue publishing `order.created` to `orders.events`.
 
-### 5.1. Chuẩn bị queue đích bằng QueueBuilder
+### 5.1. Preparing the target queue with QueueBuilder
 
 ```java
 import org.springframework.amqp.core.Queue;
@@ -203,7 +203,7 @@ public class OrderQueueMigrationConfig {
     public static final String NEW_QUEUE = "orders.created.q.v2";
     public static final String ROUTING_KEY = "order.created";
 
-    // Chỉ tạo queue mới, chưa tạo binding nhận traffic từ exchange
+    // Create only the new queue; do not bind it to live exchange traffic yet
     @Bean
     public Queue ordersCreatedQuorumQueue() {
         return QueueBuilder.durable(NEW_QUEUE)
@@ -213,13 +213,13 @@ public class OrderQueueMigrationConfig {
 }
 ```
 
-Khi `RabbitAdmin` tự động khai báo các bean topology trong cấu hình Spring thông thường, queue đích được tạo. Lưu ý rằng ví dụ này **chưa có `Binding` của queue mới**, nên message đang publish theo routing key `order.created` vẫn đi theo các binding hiện tại của exchange; không chuyển sang queue mới chỉ vì nó đã tồn tại.
+When `RabbitAdmin` auto-declares topology beans in standard Spring config, the target queue is created. Notice this example **does not yet define a `Binding` for the new queue**, so messages published with `order.created` still follow existing exchange bindings; traffic does not shift just because the new queue exists.
 
-Nếu queue mới đã được tạo trước đó với loại khác, việc khai báo lại có thể gây `PRECONDITION_FAILED`. Đừng xóa queue để “chữa” lỗi trước khi xác minh dữ liệu và loại hiện có.
+If the new queue was previously created with a different type, redeclaring it causes `PRECONDITION_FAILED`. Never delete a queue to "fix" the error before inspecting its type and contents.
 
-### 5.2. Chỉ khai báo binding mới tại mốc cutover
+### 5.2. Declaring the new binding only at cutover time
 
-Khi publisher đã tạm dừng và điều kiện cutover được kiểm chứng, người vận hành hoặc quy trình chuyển đổi có thể chủ động khai báo binding mới bằng `AmqpAdmin`:
+Once publishers are paused and cutover prerequisites are verified, an operator or migration workflow can declare the new binding via `AmqpAdmin`:
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -243,11 +243,11 @@ public class OrderRoutingCutover {
 }
 ```
 
-Đây là **minh họa thao tác**, không phải đoạn mã tự chạy khi Spring khởi động: `admin`, `newQueue` và `ordersExchange` phải là các đối tượng được cung cấp đúng từ cấu hình ứng dụng. Trong quá trình cutover, còn cần **gỡ binding cũ** bằng thao tác quản trị được kiểm soát và kiểm tra lại cả hai tuyến. Việc thực hiện trong khoảng publisher tạm dừng giúp tránh khoảng hở hoặc nhân đôi do hai binding cùng tồn tại.
+This is an **operational illustration**, not code that runs automatically on Spring startup: `admin`, `newQueue`, and `ordersExchange` must be injected from application configuration. During cutover, you must also **remove the old binding** via a controlled administrative step and verify both routes. Performing this while publishers are paused avoids message gaps or duplicates from overlapping bindings.
 
-Không nên đăng ký binding mới dưới dạng `@Bean` được tự động khai báo ngay từ giai đoạn chuẩn bị nếu mục tiêu là **chưa nhận traffic**. Cũng cần ngăn quá trình redeploy/auto-declare của bản ứng dụng cũ vô tình **tạo lại binding cũ** sau cutover.
+Avoid registering the new binding as an auto-declared `@Bean` during preparation if your intent is **not to receive traffic yet**. Also ensure redeploying or auto-declaring an older application build cannot accidentally **recreate the old binding** after cutover.
 
-### 5.3. Consumer mới và publisher
+### 5.3. New consumer and publisher
 
 ```java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -258,7 +258,7 @@ public class OrderCreatedQuorumListener {
 
     @RabbitListener(queues = OrderQueueMigrationConfig.NEW_QUEUE)
     public void onCreated(String orderId) {
-        // Xử lý nghiệp vụ idempotent theo event ID trong triển khai thực tế.
+        // Implement idempotent business processing by event ID in production.
         System.out.println("New quorum queue received order " + orderId);
     }
 }
@@ -285,11 +285,11 @@ public class OrderPublisher {
 }
 ```
 
-Publisher **không cần đổi code** khi dùng cùng exchange/routing key; thứ quyết định queue nào nhận là binding tại thời điểm broker xử lý publish. Tuy vậy, chạy listener mới trước cutover chỉ có ý nghĩa khi queue đích đã tồn tại; và nếu giai đoạn chuyển đổi vẫn giữ nhiều binding cùng key đến hai queue, **cùng sự kiện sẽ có bản giao ở cả hai queue**.
+Publishers **need no code changes** when keeping the same exchange and routing key; which queue receives messages depends on bindings at the moment the broker routes the publish. Still, running the new listener before cutover only makes sense once the target queue exists; and if both bindings stay active on the same key during transition, **both queues receive copies of each event**.
 
-Ví dụ dùng payload `String` để minh họa đường đi. Trong sản phẩm cần message có event ID/correlation ID, schema và xử lý idempotent; thay đổi queue type có thể liên quan đến cơ chế retry, DLX và giới hạn delivery.
+The snippet uses a `String` payload to illustrate routing. In production, attach an event ID/correlation ID, schema, and idempotent processing; changing queue types can also affect retry, DLX, and delivery-limit mechanics.
 
-### 5.4. Cấu hình kết nối
+### 5.4. Connection configuration
 
 ```yaml
 spring:
@@ -308,143 +308,143 @@ spring:
         acknowledge-mode: auto
 ```
 
-Đây là cấu hình Spring Rabbit theo mô hình AMQP 0-9-1 cho những phiên bản Spring Boot hỗ trợ các properties tương ứng. Vhost phải tồn tại và user cần được cấp quyền theo vai trò. Việc bật confirm/returns tạo điều kiện nhận kết quả, nhưng **ứng dụng còn phải xử lý confirm callback/future và return** để quyết định retry, báo lỗi hoặc đánh dấu một event đã được broker tiếp nhận.
+This is standard Spring Rabbit AMQP 0-9-1 configuration for Spring Boot versions supporting these properties. The vhost must exist and the user must hold role-appropriate permissions. Enabling confirms/returns allows receiving feedback, yet **the application must process confirm callbacks/futures and returns** to decide on retries, errors, or marking an event accepted by the broker.
 
-Spring listener mode `AUTO` nghĩa là container ACK sau xử lý thành công; nó **không phải** chế độ protocol `autoAck=true`. Khi chuyển queue type, hãy kiểm tra xử lý lỗi và requeue theo consumer mới.
+Spring listener `AUTO` mode means the container ACKs after successful processing; it is **not** protocol `autoAck=true`. When switching queue types, verify error handling and requeue behavior under the new consumer.
 
-## 6. Kế hoạch chuyển đổi chi tiết theo từng giai đoạn
+## 6. Phased migration plan in detail
 
-Một kế hoạch an toàn cần xác định rõ **owner, tiêu chí đạt, phương án quay lui và mức chấp nhận downtime**. Bảng dưới đây áp dụng cho tình huống classic → quorum với một khoảng tạm dừng publish.
+A safe plan specifies **owners, pass gates, rollback actions, and acceptable downtime**. The table below fits a classic → quorum migration with a brief publish pause.
 
-| Giai đoạn | Hành động | Điều kiện qua bước |
+| Phase | Actions | Exit gate |
 | --- | --- | --- |
-| **0. Chuẩn bị** | Kiểm kê queue/binding, đo backlog, xác định SLA, kiểu message và hành vi retry/DLX | Có dữ liệu nền và danh sách phụ thuộc |
-| **1. Dựng queue mới** | Tạo queue quorum tên mới, quyền, DLX, policies, giám sát | Queue type đúng; thành viên quorum khỏe; chưa nhận traffic chính |
-| **2. Thử nghiệm độc lập** | Publish message thử qua đường riêng, kiểm tra consumer, ACK và failure | Message được xử lý chính xác; cơ chế lỗi đúng kỳ vọng |
-| **3. Quiesce** | Tạm dừng producer và các job phát sự kiện; đợi publisher confirm đang treo | Không còn publish chưa giải quyết; xác định ranh giới dữ liệu |
-| **4. Drain nguồn** | Tiếp tục xử lý queue cũ hoặc chuyển bằng bridge có confirm | `ready=0` và `unacked=0`; DLQ/retry được rà soát |
-| **5. Chuyển tuyến** | Kích hoạt binding mới, vô hiệu binding cũ khi publisher đang dừng | Không có tuyến thừa/gap theo topology kiểm chứng |
-| **6. Mở traffic** | Bật listener mới và publisher; theo dõi xác nhận, return, redelivery, backlog | Luồng mới hoạt động và tỷ lệ lỗi đạt ngưỡng cho phép |
-| **7. Ổn định** | Theo dõi một khoảng đủ dài và so khớp event theo ID | Không còn message bị bỏ quên; không có sai lệch nghiệp vụ |
-| **8. Dọn cũ** | Thu hồi consumer/binding cũ; xóa queue cũ **sau quyết định vận hành** | Có biên bản kiểm chứng và phương án khôi phục |
+| **0. Preparation** | Inventory queues/bindings, measure backlog, define SLAs, message types, and retry/DLX behavior | Baseline metrics and dependency list complete |
+| **1. Provision new queue** | Create new-named quorum queue, permissions, DLX, policies, alerts | Queue type verified; quorum members healthy; not yet receiving live traffic |
+| **2. Isolated test** | Publish test messages over an isolated path; verify consumer, ACK, and failure paths | Messages processed accurately; error paths match expectations |
+| **3. Quiesce** | Pause producers and scheduled emitters; wait for in-flight publisher confirms | Zero unresolved publishes; clean data boundary |
+| **4. Drain source** | Drain old queue with existing consumers or confirmed bridge | `ready=0` and `unacked=0`; DLQs/retries reviewed |
+| **5. Cut over routing** | Enable new binding and remove old binding while publishers stay paused | Topology verified free of extra routes or gaps |
+| **6. Resume traffic** | Enable new listeners and publishers; watch confirms, returns, redeliveries, backlog | New flow runs within error thresholds |
+| **7. Stabilize** | Observe over an adequate window and reconcile events by ID | No missing messages; no business discrepancies |
+| **8. Cleanup** | Retire old consumers/bindings; delete old queue **after operational sign-off** | Sign-off recorded and recovery plan archived |
 
-Nếu không thể dừng publish, thay giai đoạn 3–5 bằng kế hoạch **routing version** hoặc chuyển tuyến có phối hợp, kèm kiểm soát trùng và thứ tự như phần 4.2. Đừng sao chép bảng trên một cách máy móc nếu nguồn sự kiện không thể tạm dừng.
+If publishes cannot stop, replace phases 3–5 with a **versioned routing** or coordinated cutover plan with duplicate and ordering controls as in section 4.2. Never copy this table mechanically if event sources cannot pause.
 
-### 6.1. Thiết kế tiêu chí thành công cụ thể
+### 6.1. Defining concrete success criteria
 
-Các điều kiện tối thiểu cần xác minh:
+Minimum criteria to verify:
 
-1. **Topology:** queue đích đúng vhost và type; có binding đích và không còn binding cũ ngoài ý muốn.
-2. **Dữ liệu cũ:** queue cũ không còn ready/unacked; các DLQ/retry/delay queues đã được kiểm kê và xử lý theo kế hoạch.
-3. **Dữ liệu mới:** message có event ID kiểm thử được gửi và xử lý đủ; publisher confirm và return được đối chiếu.
-4. **Không mất nghiệp vụ:** số event nguồn và kết quả xử lý được đối soát theo ID, không chỉ so tổng message; duplicate được ghi nhận và xử lý.
-5. **Tính sẵn sàng:** replica/quorum khỏe, mức đĩa và RAM đủ, khả năng failover đã được diễn tập phù hợp.
-6. **Khả năng quan sát:** cảnh báo về backlog, unacked, redelivery, DLQ và consumer đã hoạt động.
+1. **Topology:** target queue is in the right vhost with the right type; target binding exists and unintended legacy bindings are gone.
+2. **Legacy data:** old queue has zero ready/unacked; DLQs/retry/delay queues have been inventoried and handled per plan.
+3. **New data:** test messages carrying event IDs are published and processed cleanly; publisher confirms and returns reconcile.
+4. **Zero business loss:** source events and processing outcomes match by ID, not merely by aggregate message count; duplicates are logged and handled safely.
+5. **Availability:** replicas/quorum are healthy, disk and RAM headroom are sufficient, and failover has been rehearsed appropriately.
+6. **Observability:** alerts for backlog, unacked, redeliveries, DLQs, and consumers are active.
 
-Lưu ý **không thể chứng minh không mất dữ liệu chỉ bằng việc queue cũ rỗng**: một message có thể đã được ACK nhưng xử lý nghiệp vụ thất bại nếu consumer ACK sai thời điểm. Đối soát event ID và kết quả nghiệp vụ là phép kiểm tra mạnh hơn.
+Remember **an empty old queue alone does not prove zero data loss**: a message could have been ACKed even though business processing failed if the consumer ACKed prematurely. Reconciling by event ID and business state is a far stronger check.
 
-## 7. Rủi ro dữ liệu và cách xử lý
+## 7. Data risks and mitigations
 
-### 7.1. Mất message trong khoảng thay binding
+### 7.1. Message loss during binding swap
 
-Nếu một publisher vẫn gửi message khi đã xóa binding cũ nhưng chưa tạo binding mới, exchange có thể không tìm được queue đích. Message không được route có thể bị drop hoặc return tùy cấu hình. Để giảm nguy cơ:
+If a producer publishes after the old binding is removed but before the new binding is created, the exchange cannot find a matching queue. Unroutable messages may be dropped or returned depending on settings. To reduce risk:
 
-- Tạm dừng publish và đợi confirm cho các message đang bay trước khi chỉnh tuyến.
-- Bật `mandatory` và xử lý publisher returns khi phù hợp.
-- Kiểm tra binding ngay trước khi mở traffic; không suy diễn thành công từ một lệnh quản trị đơn lẻ.
+- Pause publishes and await confirms for in-flight messages before altering routes.
+- Enable `mandatory` and handle publisher returns where appropriate.
+- Verify bindings immediately before resuming traffic; never assume success from a single admin call.
 
-### 7.2. Một message xuất hiện ở cả hai queue
+### 7.2. Same message appearing in both queues
 
-Trong giai đoạn cả queue cũ và mới cùng bind với routing key `order.created`, **mỗi queue** có thể nhận một bản message của cùng một lần publish. Đây là fan-out hợp lệ của exchange; nếu cả hai consumer cùng thực thi một nghiệp vụ sẽ sinh **double side effect** nếu ứng dụng không idempotent.
+While both old and new queues are bound to `order.created`, **each queue** receives a copy of every publish. That is valid exchange fan-out; if both consumers execute the same business logic, **double side effects** occur unless the application is idempotent.
 
-Dùng event ID ổn định và kiểm tra trạng thái xử lý trước khi ghi hóa đơn, gửi tiền hoặc cập nhật số dư. Một unique constraint, bảng xử lý event hoặc giao dịch dữ liệu phù hợp có thể giúp mỗi nghiệp vụ chỉ áp dụng tác động một lần.
+Use a stable event ID and verify processed state before issuing invoices, transferring funds, or updating balances. A unique constraint, processed-events table, or appropriate database transaction ensures each business effect applies at most once.
 
-### 7.3. Retry và thứ tự xử lý thay đổi
+### 7.3. Retries and changed processing order
 
-Khi chạy old/new consumer đồng thời, event mới có thể hoàn thành trước event cũ. Việc tăng concurrency hay redelivery cũng có thể đảo thứ tự xử lý, ngay cả bên trong một queue.
+When old and new consumers run simultaneously, newer events can complete before older ones. Higher concurrency or redeliveries can also reorder completion even within a single queue.
 
-Nếu thứ tự nghiêm ngặt là bất biến của nghiệp vụ, ưu tiên dừng publish/drain hoàn toàn, hoặc dùng phân vùng theo khóa, sequence/version và cơ chế chặn xử lý theo tiến độ. Không dựa vào thời điểm RabbitMQ giao message để kết luận thứ tự commit database.
+If strict ordering is a business invariant, prefer pausing and draining completely, or use key-based partitioning, sequence/version numbers, and progress gating. Never rely on RabbitMQ delivery timing to infer database commit order.
 
-### 7.4. Xử lý dead-letter và delayed message
+### 7.4. Handling dead-letter and delayed messages
 
-Một queue cũ có thể đã cấu hình DLX, TTL, delivery limit, policy hoặc một luồng retry vòng qua queue khác. Khi chuyển queue chính:
+An old queue may have configured DLX, TTL, delivery limits, policies, or a retry loop routing through auxiliary queues. When migrating the primary queue:
 
-- Liệt kê cả **DLQ**, queue retry và exchange/binding phụ trợ.
-- Xác định message còn nằm trong những nơi đó có được **re-publish về queue mới** hay không.
-- Kiểm tra tên queue/exchange được hardcode trong policy và trong code recoverer.
-- Đánh giá khác biệt dead-letter strategy, delivery limit và hành vi quorum queue trước khi áp dụng production.
+- Inventory **DLQs**, retry queues, and auxiliary exchanges/bindings too.
+- Decide whether messages sitting in those queues should be **republished to the new queue**.
+- Check for queue/exchange names hardcoded in policies and recoverer code.
+- Evaluate differences in dead-letter strategy, delivery limits, and quorum queue behavior before going to production.
 
-Message trong DLQ **không tự được chuyển** chỉ vì queue chính đổi tên hoặc đổi loại. Một luồng retry cũ vẫn trỏ về queue cũ có thể khiến hệ thống tưởng cutover thành công nhưng sau đó message lỗi được đưa lại vào đường cũ.
+Messages in a DLQ **do not move automatically** just because the primary queue was renamed or changed type. An old retry path pointing back to the old queue can make cutover look complete only for failing messages to reappear on the legacy path later.
 
-### 7.5. Dung lượng và hiệu năng
+### 7.5. Capacity and performance
 
-Trong thời gian chạy song song, tổng dung lượng có thể **tăng** do message và replica của queue mới; dual routing có thể nhân số bản sao logic. Với quorum, theo dõi điều kiện quorum của cụm, số thành viên, leader, disk space, publish/confirm latency và độ trễ ACK.
+During parallel operation, total disk usage may **increase** due to new queue replicas and backlog; dual routing multiplies logical copies. For quorum queues, monitor cluster quorum state, member count, leaders, disk space, publish/confirm latency, and ACK latency.
 
-Mọi vhost trong cùng broker/cluster vẫn có thể chia sẻ CPU, RAM, đĩa và mạng. Hãy đánh giá tải và năng lực hạ tầng trước khi đưa thêm queue mới vào production.
+All vhosts in the same broker/cluster still share CPU, RAM, disk, and network. Assess capacity and workload before introducing new production queues.
 
-## 8. Kiểm chứng bằng thao tác quản trị và thử nghiệm
+## 8. Verifying via admin commands and test suites
 
-### 8.1. Kiểm tra trước, trong và sau cutover
+### 8.1. Checks before, during, and after cutover
 
 ```bash
-# Kiểm tra loại queue và backlog trong cùng vhost
+# Inspect queue types and backlogs in the same vhost
 rabbitmqctl list_queues -p /orders name type messages_ready messages_unacknowledged consumers
 
-# Kiểm tra topology để chắc chắn không có binding thừa
+# Inspect topology to confirm no leftover bindings remain
 rabbitmqctl list_bindings -p /orders source_name destination_name routing_key
 
-# Đối chiếu exchange, vhost và kiểu định tuyến
+# Verify exchanges, vhost, and routing types
 rabbitmqctl list_exchanges -p /orders name type durable
 ```
 
-Với quyền phù hợp, dùng RabbitMQ Management UI để xem thêm details của queue, policies, leader và members nếu có. Trong từng giai đoạn, lưu lại snapshot số liệu để đối chiếu.
+With appropriate privileges, use the RabbitMQ Management UI to inspect queue details, policies, leaders, and members where exposed. Capture metric snapshots at each phase for comparison.
 
-### 8.2. Bộ thử nghiệm thực tế nên có
+### 8.2. Recommended practical test suite
 
-| Tình huống | Cách thử | Kết quả cần quan sát |
+| Test case | How to test | What to observe |
 | --- | --- | --- |
-| Queue type đúng | Khai báo `orders.created.q.v2` và xem detail queue | Loại mới là quorum; cấu hình phù hợp |
-| Route đúng sau cutover | Gửi event `order.created` từ publisher thử | Chỉ queue mới nhận theo topology dự kiến |
-| Bridge an toàn | Giả lập bridge chết sau publish confirm nhưng trước ACK nguồn | Không mất message; consumer xử lý trùng theo event ID |
-| Unroutable | Gửi key không có binding ở môi trường thử nghiệm, bật mandatory/return | Publisher ghi nhận return đúng thay vì tưởng đã vào queue |
-| Consumer fail | Cho listener ném exception với chính sách retry rõ ràng | Redelivery/DLX đúng giới hạn; không ACK trước commit nghiệp vụ |
-| Hỏng node | Thử failover trong cluster thử nghiệm có quorum | Ứng dụng kết nối lại; queue và dữ liệu phục hồi theo bảo đảm thực tế |
-| Backlog cũ | Tạm ngừng consumer nguồn, kiểm tra `ready`/`unacked` | Không tuyên bố drain xong khi còn unacked |
-| Rollback | Diễn tập quay về route cũ hoặc xử lý message mới sau cutover | Không mất hay xử lý lặp ngoài ngưỡng chấp nhận |
+| Correct queue type | Declare `orders.created.q.v2` and inspect queue details | New type is quorum; arguments match expectations |
+| Correct post-cutover routing | Publish `order.created` from test producer | Only the new queue receives messages per intended topology |
+| Safe bridge | Simulate bridge crash after publish confirm but before source ACK | Zero message loss; consumer deduplicates by event ID |
+| Unroutable | Publish an unbound key in test with mandatory/returns enabled | Producer records the return instead of assuming delivery |
+| Consumer failure | Make listener throw an exception under explicit retry policy | Bounded redelivery/DLX behavior; no ACK before business commit |
+| Node failure | Test failover in a test cluster with quorum | Application reconnects; queue and data recover per real guarantees |
+| Old backlog | Pause source consumer and inspect `ready`/`unacked` | Never declare drain complete while unacked > 0 |
+| Rollback | Rehearse reverting to old route or handling post-cutover messages | Zero loss or duplicate processing beyond acceptable bounds |
 
-Sau khi publisher gửi một message, `RabbitTemplate.convertAndSend(...)` trả về bình thường **không đồng nghĩa** broker đã giữ bền vững hay consumer đã ACK. Đối chiếu publisher confirm, publisher return, consumer ACK, kết quả nghiệp vụ và event ID.
+After a producer sends a message, `RabbitTemplate.convertAndSend(...)` returning normally **does not mean** the broker persisted it or a consumer ACKed it. Cross-check publisher confirms, publisher returns, consumer ACKs, business outcomes, and event IDs.
 
-## 9. Quay lui và dọn dẹp
+## 9. Rollback and cleanup
 
-Một phương án rollback khả thi phụ thuộc **cutover đã tiến tới đâu**:
+Feasible rollback options depend on **how far cutover has progressed**:
 
-| Thời điểm | Hành động khả thi | Điều kiện |
+| Stage | Feasible action | Condition |
 | --- | --- | --- |
-| Chưa tạo binding mới | Giữ nguyên đường cũ, hủy queue thử nếu đã xác minh rỗng | Chưa có dữ liệu hợp lệ đi vào queue mới |
-| Đã chuyển binding nhưng chưa mở publisher | Khôi phục routing cũ khi publisher vẫn tạm dừng | Topology kiểm tra được; không có message chưa giải quyết |
-| Publisher đã gửi message vào queue mới | Cần ngừng publish, kiểm kê backlog đích và quyết định drain/replay/bridge khi quay về | Không giả định chỉ đổi binding là đủ; message đã vào queue mới vẫn ở đó |
-| Đã xóa queue cũ | Phải dựa trên kế hoạch khôi phục/nguồn sự kiện và những gì còn lưu | Không còn một queue cũ để rollback tức thì |
+| Before new binding created | Keep legacy path; delete test queue if verified empty | No valid production data entered the new queue |
+| Binding swapped, publishers still paused | Restore old routing while publishers stay paused | Topology verified; zero unresolved messages |
+| Publishers already sent messages to new queue | Pause publishes, inventory target backlog, and decide whether to drain/replay/bridge back | Never assume flipping bindings alone suffices; messages already in the new queue remain there |
+| Old queue already deleted | Must rely on recovery plan / event source and retained backups | No old queue remains for immediate rollback |
 
-**Đừng xóa queue cũ chỉ vì thấy queue mới hoạt động.** Chờ đủ khoảng quan sát, so khớp dữ liệu nghiệp vụ, kiểm tra consumer/retry/DLQ cũ không còn trỏ tới queue cũ, rồi mới lên lịch dọn dẹp.
+**Never delete the old queue simply because the new queue appears healthy.** Wait through an observation period, reconcile business records, confirm no legacy consumers, retries, or DLQs still reference the old queue, and only then schedule cleanup.
 
-Ngược lại, cũng không nên giữ vô hạn hai topology cùng nhận một routing key. Sau khi ổn định, cần dọn binding cũ, loại bỏ các listener không dùng, và cập nhật tài liệu vận hành để không khởi động lại một bản ứng dụng cũ tự tái tạo đường routing ngoài ý muốn.
+Conversely, do not leave two topologies bound to the same routing key indefinitely. Once stable, clean up old bindings, remove unused listeners, and update operational docs so redeploying an old app version cannot accidentally recreate legacy routes.
 
-## 10. Checklist trước khi triển khai thực tế
+## 10. Pre-deployment checklist
 
-- [ ] Xác định queue cũ: vhost, type, arguments, DLX/policy, backlog và consumer.
-- [ ] Chọn queue type mới dựa trên yêu cầu thực tế; xác nhận tính năng và phiên bản RabbitMQ.
-- [ ] Định nghĩa queue **tên mới** và phương án topology; không mong đợi thay `x-queue-type` tại chỗ.
-- [ ] Chọn rõ chiến lược **pause/drain**, **parallel cutover** hay **bridge**.
-- [ ] Xác định cách ngăn khoảng hở/bản sao khi thay routing; có mốc dừng publisher hoặc versioned route.
-- [ ] Đảm bảo event ID/idempotency và xử lý publisher confirms/returns.
-- [ ] Kiểm tra `messages_ready=0` **và** `messages_unacknowledged=0` khi đánh giá drain.
-- [ ] Kiểm kê retry, DLX, DLQ, delay và hardcoded queue name.
-- [ ] Đo năng lực cluster/quorum và chuẩn bị cảnh báo.
-- [ ] Diễn tập tình huống lỗi, đối soát dữ liệu, lập kế hoạch quay lui và chỉ xóa queue cũ sau xác minh.
+- [ ] Inventory old queue: vhost, type, arguments, DLX/policies, backlog, and consumers.
+- [ ] Select new queue type from real requirements; verify supported features and RabbitMQ version.
+- [ ] Define a **new queue name** and topology plan; do not expect in-place `x-queue-type` changes.
+- [ ] Explicitly pick **pause/drain**, **parallel cutover**, or **bridge**.
+- [ ] Define how to prevent gaps/duplicates during routing changes (publisher pause or versioned routes).
+- [ ] Ensure event IDs/idempotency and publisher confirms/returns handling.
+- [ ] Check both `messages_ready=0` **and** `messages_unacknowledged=0` when confirming drain.
+- [ ] Inventory retries, DLX, DLQ, delays, and hardcoded queue names.
+- [ ] Size cluster/quorum capacity and configure alerts.
+- [ ] Rehearse failure scenarios, reconcile data, prepare rollback, and delete the old queue only after verification.
 
-**Ghi nhớ:** Queue type trong RabbitMQ là quyết định ở thời điểm khai báo; thay classic bằng quorum hay stream đòi hỏi **kế hoạch chuyển tuyến và chuyển dữ liệu có kiểm chứng**. Spring AMQP giúp tạo queue mới qua `QueueBuilder` và tổ chức publisher/consumer bằng `RabbitTemplate`, `@RabbitListener`; nhưng khả năng không mất dữ liệu và không xử lý trùng đến từ sự phối hợp giữa publisher confirm, consumer ACK, retry/DLX, idempotency, đối soát và giám sát vận hành.
+**Key takeaway:** Queue type in RabbitMQ is fixed at declaration time; replacing classic with quorum or stream requires a **verified routing cutover and data migration plan**. Spring AMQP helps define new queues with `QueueBuilder` and organize producers/consumers with `RabbitTemplate` and `@RabbitListener`; yet preventing message loss and duplicate processing relies on combining publisher confirms, consumer ACKs, retry/DLX handling, idempotency, reconciliation, and operational monitoring.
 
-### Tài liệu tham khảo
+### References
 
 - [RabbitMQ — Queues](https://www.rabbitmq.com/docs/queues)
 - [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues)
@@ -455,4 +455,3 @@ Ngược lại, cũng không nên giữ vô hạn hai topology cùng nhận mộ
 - [RabbitMQ — Policies](https://www.rabbitmq.com/docs/policies)
 - [Spring AMQP — Configuring the Broker](https://docs.spring.io/spring-amqp/reference/amqp/broker-configuration.html)
 - [Spring AMQP — Receiving Messages](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages.html)
-

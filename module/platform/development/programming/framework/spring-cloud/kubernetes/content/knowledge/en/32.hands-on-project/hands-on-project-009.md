@@ -1,56 +1,56 @@
-# Mô phỏng thay đổi endpoint, API server lỗi và Pod bị dừng
+# Simulating Endpoint Changes, API Server Failures, and Pod Termination
 
-Trong chương **Thực hành tổng hợp** của **SPRING_CLOUD_KUBERNETES**, bài này dựng một caller và hai Pod backend để quan sát ba tình huống:
+In the **Comprehensive Hands-On Project** chapter of **SPRING_CLOUD_KUBERNETES**, this lesson builds a caller and two backend Pods to observe three scenarios:
 
-1. Một backend không còn Ready nhưng tiến trình vẫn chạy.
-2. Caller không gọi được Kubernetes API trong khi đường nghiệp vụ vẫn được cho phép.
-3. Một Pod backend bị dừng và Deployment tạo Pod thay thế.
+1. One backend becomes unready while its process continues running.
+2. Caller loses access to the Kubernetes API while the business traffic path remains allowed.
+3. One backend Pod is terminated and the Deployment creates a replacement Pod.
 
-Mục tiêu là phân biệt **trạng thái Kubernetes**, **danh sách instance của Spring**, **instance thực sự được chọn** và **kết quả request**. Không suy ra khả năng chịu lỗi chỉ từ trạng thái Running hoặc từ một lần gọi thành công.
+The goal is to distinguish **Kubernetes state**, **Spring's instance list**, **the actually selected instance**, and **request outcomes**. Do not infer fault tolerance merely from Running status or a single successful request.
 
-## 1. Phạm vi và kết quả cần đạt
+## 1. Scope and Expected Outcomes
 
-Lab dùng namespace riêng `sck-failure-lab`. Chỉ thay đổi tài nguyên của lab; không dừng control plane, sửa mạng của node hoặc tác động API server thật.
+The lab uses a dedicated namespace `sck-failure-lab`. Modify only lab resources; never stop the control plane, alter node networking, or disrupt a real API server.
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `inventory` | Deployment hai replica và Service backend |
-| `caller` | Deployment một replica, dùng DiscoveryClient và Spring Cloud LoadBalancer |
-| `caller-discovery` | ServiceAccount đọc tài nguyên discovery trong namespace lab |
-| `/lab/instances` | Xem danh sách Spring DiscoveryClient đang trả về |
-| `/lab/api-check` | Thực hiện một lệnh đọc trực tiếp Kubernetes API |
-| `/lab/call/lb` | Gọi backend bằng LoadBalancer ở chế độ POD |
-| `/lab/call/dns` | Gọi trực tiếp DNS/Service bằng HTTP client không gắn LoadBalancer |
+| `inventory` | Two-replica Deployment and backend Service |
+| `caller` | Single-replica Deployment using DiscoveryClient and Spring Cloud LoadBalancer |
+| `caller-discovery` | ServiceAccount reading discovery resources in the lab namespace |
+| `/lab/instances` | Shows the list currently returned by Spring DiscoveryClient |
+| `/lab/api-check` | Executes a direct Kubernetes API read |
+| `/lab/call/lb` | Calls the backend using LoadBalancer in POD mode |
+| `/lab/call/dns` | Calls DNS/Service directly with a non-LoadBalanced HTTP client |
 
-Các ví dụ dùng Java 21, Spring Boot 3.5, Spring Cloud release train 2025.0 và Spring Cloud Kubernetes 3.3 làm nền minh họa. Chọn bản patch tương thích và ghi lại dependency thực tế. Đây là một nền thí nghiệm cụ thể, không phải tuyên bố về phiên bản mới nhất.
+The examples use Java 21, Spring Boot 3.5, Spring Cloud release train 2025.0, and Spring Cloud Kubernetes 3.3 as the baseline. Select compatible patch versions and record the resolved dependencies. This is a concrete experiment baseline, not a claim about latest releases.
 
-Cần chuẩn bị cluster thử nghiệm, kubectl, hai image ứng dụng mà cluster kéo được và CNI thực thi NetworkPolicy. Riêng thí nghiệm mất Kubernetes API phải được kiểm chứng trên cách triển khai mạng của cluster; tạo policy thành công chưa chứng minh lưu lượng đã bị chặn.
+You need a test cluster, `kubectl`, two application images pullable by the cluster, and a CNI enforcing NetworkPolicy. Specifically, the Kubernetes API loss experiment must be verified against your cluster's networking implementation; successfully creating a policy does not by itself prove traffic is blocked.
 
-Bài không cần ConfigMap, Secret hoặc Configuration Watcher để tạo lỗi discovery. Không thêm những tính năng này nếu không thuộc mục tiêu thí nghiệm.
+This lesson does not require ConfigMaps, Secrets, or Configuration Watcher to simulate discovery failures. Do not add those features unless they belong to your experiment objective.
 
-## 2. Tách đường discovery khỏi đường phục vụ request
+## 2. Separating the Discovery Path from the Request Path
 
 ```mermaid
 flowchart TD
     A["Caller: POD LoadBalancer"] --> D["DiscoveryClient"]
     D --> K["Kubernetes API"]
-    D --> P["Địa chỉ backend Pod"]
+    D --> P["Backend Pod addresses"]
     P --> B["HTTP backend"]
-    A2["Caller: HTTP client thông thường"] --> S["DNS và Service inventory"]
+    A2["Caller: Plain HTTP client"] --> S["DNS and Service inventory"]
     S --> B
 ```
 
-Ở chế độ POD, LoadBalancer dùng DiscoveryClient để lấy các instance. Đường DNS trực tiếp gọi Service Kubernetes và không thực hiện Spring DiscoveryClient lookup cho mỗi request. Cả hai cuối cùng vẫn phụ thuộc các thành phần mạng thực tế của cluster.
+In POD mode, LoadBalancer uses DiscoveryClient to obtain instances. The direct DNS path calls the Kubernetes Service and performs no Spring DiscoveryClient lookup per request. Both ultimately depend on the cluster's real networking components.
 
-Không đồng nhất chế độ `SERVICE` của Spring Cloud Kubernetes LoadBalancer với một HTTP client gọi DNS trực tiếp: chế độ SERVICE vẫn có logic tìm Service của chính thư viện. Lab sử dụng một client hoàn toàn không gắn `@LoadBalanced` để tạo đường đối chứng. Xem [LoadBalancer for Kubernetes 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/load-balancer.html).
+Do not equate Spring Cloud Kubernetes LoadBalancer's `SERVICE` mode with an HTTP client calling DNS directly: `SERVICE` mode still runs the library's own Service lookup logic. The lab uses a client completely free of `@LoadBalanced` as the control path. See [LoadBalancer for Kubernetes 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/load-balancer.html).
 
-Khi API không tới được, data plane có thể tiếp tục dùng trạng thái đã được thiết lập. Điều đó không bảo đảm endpoint mới sẽ được cập nhật, và cũng không bảo đảm mọi loại DiscoveryClient đều tiếp tục trả danh sách cũ. Phải đo hành vi của đúng client, phiên bản và cấu hình cache.
+When the API becomes unreachable, the data plane may continue using previously established state. That neither guarantees new endpoints will be updated nor guarantees every DiscoveryClient implementation continues returning the old list. Measure the behavior of your exact client, version, and cache settings.
 
-## 3. Ứng dụng backend inventory
+## 3. Backend Application: inventory
 
-Tạo một ứng dụng Spring Boot có `spring-boot-starter-web` và `spring-boot-starter-actuator`. Backend không gọi Kubernetes API nên không cần starter discovery.
+Create a Spring Boot application with `spring-boot-starter-web` and `spring-boot-starter-actuator`. The backend does not call the Kubernetes API and needs no discovery starter.
 
-### 3.1. Lớp chạy chính
+### 3.1. Main Class
 
 ```java
 package vn.example.inventory;
@@ -66,7 +66,7 @@ public class InventoryApplication {
 }
 ```
 
-### 3.2. API và công tắc readiness cho lab
+### 3.2. API and Lab Readiness Switch
 
 ```java
 package vn.example.inventory;
@@ -119,9 +119,9 @@ public class InventoryController {
 }
 ```
 
-Công tắc này phục vụ thí nghiệm trong namespace cô lập. Không triển khai endpoint điều khiển readiness công khai trong ứng dụng nghiệp vụ. Endpoint chỉ đổi readiness; không chủ động làm tiến trình chết và không đổi liveness.
+This switch supports experiments inside an isolated namespace. Never deploy a public readiness-control endpoint in a business application. The endpoint only alters readiness; it does not kill the process and does not alter liveness.
 
-### 3.3. Cấu hình backend
+### 3.3. Backend Configuration
 
 ```yaml
 spring:
@@ -146,13 +146,13 @@ management:
         add-additional-paths: true
 ```
 
-`/readyz` và `/livez` là các đường probe trên cổng ứng dụng. Readiness phản ánh khả năng nhận traffic, còn liveness không nên phụ thuộc lỗi tạm thời của API server hoặc downstream dùng chung. Xem [Kubernetes Probes của Spring Boot 3.5](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes).
+`/readyz` and `/livez` are probe paths on the application port. Readiness reflects ability to accept traffic, while liveness should not depend on transient API server or shared downstream errors. See [Spring Boot 3.5 Kubernetes Probes](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes).
 
-## 4. Ứng dụng caller
+## 4. Caller Application
 
-### 4.1. Dependency
+### 4.1. Dependencies
 
-Trong ứng dụng Spring Boot có BOM Spring Cloud tương thích, thêm:
+In a Spring Boot application with a compatible Spring Cloud BOM, add:
 
 ```xml
 <dependency>
@@ -173,9 +173,9 @@ Trong ứng dụng Spring Boot có BOM Spring Cloud tương thích, thêm:
 </dependency>
 ```
 
-Lab chọn một loại client là Fabric8. Không thêm Kubernetes Java Client để tạo một DiscoveryClient thứ hai trong cùng thí nghiệm.
+The lab selects one client family: Fabric8. Do not add Kubernetes Java Client to create a second DiscoveryClient in the same experiment.
 
-### 4.2. Cấu hình caller
+### 4.2. Caller Configuration
 
 ```yaml
 spring:
@@ -218,11 +218,11 @@ management:
         add-additional-paths: true
 ```
 
-Tắt lớp cache chung của Spring Cloud LoadBalancer để giảm một biến số; điều này không đồng nghĩa xóa mọi cache/lister bên trong client Kubernetes. Tắt retry ở tầng LoadBalancer giúp nhìn rõ lần gọi lỗi, nhưng không khẳng định mọi thư viện HTTP/Kubernetes đều không có retry.
+Disabling Spring Cloud LoadBalancer's shared cache removes one variable; this does not mean every internal cache/lister inside the Kubernetes client is removed. Disabling retries at the LoadBalancer layer makes first-attempt errors clearly visible, though it does not assert every HTTP/Kubernetes library has zero retries.
 
-Tài liệu [DiscoveryClient 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/discovery-client.html) mô tả namespace, instance và EndpointSlice. Cấu hình cache/retry của tầng LoadBalancer cần đối chiếu riêng tại [Spring Cloud LoadBalancer 4.3](https://docs.spring.io/spring-cloud-commons/reference/4.3/spring-cloud-commons/loadbalancer.html).
+The [DiscoveryClient 3.3 documentation](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/discovery-client.html) describes namespaces, instances, and EndpointSlices. LoadBalancer-layer cache/retry settings should be checked separately in [Spring Cloud LoadBalancer 4.3](https://docs.spring.io/spring-cloud-commons/reference/4.3/spring-cloud-commons/loadbalancer.html).
 
-### 4.3. Lớp chạy chính
+### 4.3. Main Class
 
 ```java
 package vn.example.caller;
@@ -240,7 +240,7 @@ public class CallerApplication {
 }
 ```
 
-### 4.4. Hai HTTP client có vai trò khác nhau
+### 4.4. Two HTTP Clients with Distinct Roles
 
 ```java
 package vn.example.caller;
@@ -274,9 +274,9 @@ public class HttpClients {
 }
 ```
 
-Connect/read timeout này giới hạn phần HTTP tới backend. Tổng thời gian một request còn có thể gồm discovery, chọn instance và các cơ chế của thư viện; không diễn giải hai timeout thành một deadline tổng cố định.
+These connect/read timeouts bound the HTTP call to the backend. Total request duration can still include discovery, instance selection, and library mechanics; do not interpret the two timeouts as a fixed end-to-end deadline.
 
-### 4.5. Endpoint quan sát và endpoint gọi backend
+### 4.5. Observation and Backend-Call Endpoints
 
 ```java
 package vn.example.caller;
@@ -381,15 +381,15 @@ public class CallerController {
 }
 ```
 
-`/lab/api-check` thực hiện lệnh list trực tiếp, không chỉ đọc danh sách discovery đã có. Khi lỗi, endpoint này có thể trả lỗi HTTP của ứng dụng và ghi exception trong log; không coi một mã HTTP duy nhất là chẩn đoán đầy đủ.
+`/lab/api-check` executes a direct list call rather than reading the cached discovery list. On failure, this endpoint may return an application HTTP error and log an exception; do not treat a single HTTP code as complete diagnosis.
 
-Các endpoint call chuẩn hóa lỗi ở caller thành HTTP 503, đồng thời giữ loại exception và thời gian. Đây là quy ước của mã lab, không phải cam kết mọi thư viện sẽ mặc định trả 503 khi không có instance. Không trả dữ liệu giả như kết quả backend thật để che lỗi.
+The call endpoints normalize errors on the caller to HTTP 503 while preserving exception type and elapsed time. This is a lab-code convention, not a guarantee that every library defaults to 503 when no instance exists. Never return fake data posing as a real backend result to hide errors.
 
-Build hai image riêng bằng quy trình của dự án thực hành; thay các chỗ giữ chỗ trong manifest bằng image đã build/chốt phiên bản.
+Build both separate images using your hands-on project workflow; replace the placeholders in the manifest with your built/versioned images.
 
-## 5. Manifest nền của lab
+## 5. Baseline Lab Manifest
 
-Lưu thành `lab.yaml` trong dự án thực hành. Hai image `INVENTORY_IMAGE_DA_BUILD` và `CALLER_IMAGE_DA_BUILD` là chỗ giữ chỗ, cần thay trước khi apply.
+Save as `lab.yaml` in your hands-on project. `BUILT_INVENTORY_IMAGE` and `BUILT_CALLER_IMAGE` are placeholders to replace before applying.
 
 ```yaml
 apiVersion: v1
@@ -450,7 +450,7 @@ spec:
       terminationGracePeriodSeconds: 40
       containers:
         - name: app
-          image: INVENTORY_IMAGE_DA_BUILD
+          image: BUILT_INVENTORY_IMAGE
           ports:
             - name: http
               containerPort: 8080
@@ -512,7 +512,7 @@ spec:
       serviceAccountName: caller-discovery
       containers:
         - name: app
-          image: CALLER_IMAGE_DA_BUILD
+          image: BUILT_CALLER_IMAGE
           ports:
             - name: http
               containerPort: 8080
@@ -545,13 +545,13 @@ spec:
             periodSeconds: 5
 ```
 
-Role bao phủ đường discovery đã chọn và phép đọc Pod trực tiếp của lab, chỉ trong namespace này. Backend không cần token vì danh tính Pod được đưa qua Downward API và nó không gọi Kubernetes API.
+The Role covers the chosen discovery path and the lab's direct Pod read, scoped to this namespace only. The backend needs no token because Pod identity is delivered via the Downward API and it does not call the Kubernetes API.
 
-Các biến timeout/retry của Fabric8 cần đối chiếu phiên bản thực tế trong dependency tree. Tài liệu client mô tả đơn vị millisecond và các nhóm cấu hình tương ứng tại [Fabric8 Kubernetes Client](https://github.com/fabric8io/kubernetes-client#configuring-the-client). Không dùng timeout backend thay cho timeout Kubernetes API.
+Fabric8's timeout/retry variables should be verified against the exact version in your dependency tree. The client documentation describes millisecond units and corresponding configuration groups at [Fabric8 Kubernetes Client](https://github.com/fabric8io/kubernetes-client#configuring-the-client). Do not substitute backend timeouts for Kubernetes API timeouts.
 
-## 6. Xác nhận trạng thái nền
+## 6. Confirming the Baseline State
 
-Các lệnh dùng PowerShell:
+Commands use PowerShell:
 
 ```powershell
 kubectl config current-context
@@ -562,20 +562,20 @@ kubectl -n sck-failure-lab get pods -o wide
 kubectl -n sck-failure-lab get endpointslice -l kubernetes.io/service-name=inventory -o yaml
 ```
 
-Chọn rõ tên Pod caller và một backend, ghi lại IP/UID của cả hai backend:
+Note the exact caller Pod name and a backend Pod name, and record IPs/UIDs for both backends:
 
 ```powershell
 kubectl -n sck-failure-lab get pods -l app=inventory -o custom-columns='NAME:.metadata.name,UID:.metadata.uid,IP:.status.podIP,RESTARTS:.status.containerStatuses[0].restartCount'
 ```
 
-Trong một terminal riêng, đặt tên caller và mở port-forward:
+In a separate terminal, set the caller name and open port-forward:
 
 ```powershell
-$callerPod = 'TEN_POD_CALLER'
+$callerPod = 'CALLER_POD_NAME'
 kubectl -n sck-failure-lab port-forward pod/$callerPod 18080:8080
 ```
 
-Trong terminal điều khiển:
+In the control terminal:
 
 ```powershell
 Invoke-RestMethod 'http://127.0.0.1:18080/lab/api-check'
@@ -584,19 +584,19 @@ Invoke-RestMethod 'http://127.0.0.1:18080/lab/call/lb'
 Invoke-RestMethod 'http://127.0.0.1:18080/lab/call/dns'
 ```
 
-Trước khi tạo lỗi, phải có đủ bằng chứng:
+Before injecting faults, gather all baseline evidence:
 
-- Hai backend Ready và địa chỉ đủ điều kiện phục vụ hiện diện trong EndpointSlice.
-- `api-check` thành công bằng danh tính của caller.
-- Danh sách instance phản ánh backend dự kiến.
-- Cả hai đường gọi đều trả được backend, kèm Pod/UID/bootId.
-- Không có lỗi RBAC, DNS hoặc probe từ trước.
+- Both backends are Ready and eligible serving addresses appear in the EndpointSlice.
+- `api-check` succeeds using caller's identity.
+- The instance list reflects the expected backends.
+- Both call paths return a backend along with Pod/UID/bootId.
+- No pre-existing RBAC, DNS, or probe errors exist.
 
-EndpointSlice là đối tượng điều khiển mô tả địa chỉ và các condition như ready/serving/terminating; không chỉ xem số lượng địa chỉ rồi kết luận chúng đều được dùng. Xem [EndpointSlices](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/).
+An EndpointSlice is a control object describing addresses and conditions such as ready/serving/terminating; do not merely count addresses and assume all are in use. See [EndpointSlices](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/).
 
-## 7. Công cụ lấy mẫu request
+## 7. Request Sampling Tool
 
-Trong terminal không chạy port-forward, định nghĩa hàm:
+In a terminal not running port-forward, define the function:
 
 ```powershell
 function Invoke-LabSample {
@@ -635,7 +635,7 @@ function Invoke-LabSample {
 }
 ```
 
-Sau đó bắt đầu một lượt lấy mẫu có giới hạn:
+Then start a bounded sampling loop:
 
 ```powershell
 & {
@@ -647,45 +647,45 @@ Sau đó bắt đầu một lượt lấy mẫu có giới hạn:
 } | Tee-Object -Variable samples | Format-Table -AutoSize
 ```
 
-Thực hiện thay đổi ở terminal khác trong lúc lấy mẫu. Ghi thời điểm UTC ngay trước mỗi lệnh gây lỗi/khôi phục:
+Perform changes in another terminal while sampling. Record the UTC timestamp right before each fault-injection or recovery command:
 
 ```powershell
 (Get-Date).ToUniversalTime().ToString('o')
 ```
 
-`Code=0` nghĩa client quan sát không nhận được phản hồi HTTP dùng được, ví dụ timeout hoặc lỗi port-forward. Nó không phải mã trạng thái của Kubernetes API hay backend.
+`Code=0` means the observer client received no usable HTTP response, such as a timeout or port-forward failure. It is not a Kubernetes API or backend status code.
 
-Hai đường được gọi tuần tự nên thời điểm không hoàn toàn trùng nhau; mỗi dòng có timestamp riêng. Mẫu này phù hợp học cách quan sát, không phải công cụ đo tải hoặc chứng minh SLO. Không thêm retry vào script khi đang đo lỗi lần gọi đầu.
+Both paths are called sequentially so timestamps do not overlap; each row has its own timestamp. This script suits learning observation, not load testing or proving SLOs. Do not add retries to the script when measuring first-attempt failures.
 
-Port-forward chỉ tới caller cố định; từ đó caller thực hiện đường gọi trong cluster. Nếu chính caller bị thay Pod, cần mở lại port-forward và tách khoảng đứt đường quan sát khỏi lỗi backend.
+Port-forward targets only the fixed caller; from there, caller makes in-cluster calls. If caller itself gets a Pod replacement, reopen port-forward and separate observation-path outages from backend errors.
 
-## 8. Thí nghiệm A: đổi tập endpoint bằng readiness
+## 8. Experiment A: Changing the Endpoint Set via Readiness
 
-### 8.1. Đưa một backend ra khỏi tập nhận traffic
+### 8.1. Removing One Backend from Traffic
 
-Chọn một Pod inventory đang Ready và ghi tên vào `$target`. Trong terminal riêng:
+Pick a Ready inventory Pod and store its name in `$target`. In a separate terminal:
 
 ```powershell
-$target = 'TEN_POD_INVENTORY_DA_CHON'
+$target = 'CHOSEN_INVENTORY_POD_NAME'
 kubectl -n sck-failure-lab port-forward pod/$target 28080:8080
 ```
 
-Trong terminal điều khiển, chạy một lượt lấy mẫu rồi đổi readiness của đúng Pod được forward:
+In the control terminal, start a sampling run and flip readiness on the exact forwarded Pod:
 
 ```powershell
 Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:28080/lab/readiness/false'
 ```
 
-Quan sát trạng thái từ terminal có kubectl:
+Observe state from the kubectl terminal:
 
 ```powershell
 kubectl -n sck-failure-lab get pods -l app=inventory -o wide
 kubectl -n sck-failure-lab get endpointslice -l kubernetes.io/service-name=inventory -o yaml
 ```
 
-Đợi kubelet ghi nhận Pod không Ready. Trong EndpointSlice, địa chỉ đó có thể vẫn tồn tại nhưng condition thay đổi; cần phân biệt **có địa chỉ trong đối tượng** và **đủ điều kiện nhận traffic**.
+Wait for kubelet to report the Pod as not Ready. In the EndpointSlice, the address may still exist while its conditions change; distinguish **having an address in the object** from **being eligible to receive traffic**.
 
-Gọi lại các điểm quan sát:
+Query the observation endpoints again:
 
 ```powershell
 Invoke-RestMethod 'http://127.0.0.1:18080/lab/instances'
@@ -694,26 +694,26 @@ Invoke-RestMethod 'http://127.0.0.1:18080/lab/call/dns'
 Invoke-RestMethod 'http://127.0.0.1:28080/item'
 ```
 
-### 8.2. Giải thích kết quả
+### 8.2. Explaining the Results
 
-Kỳ vọng cần kiểm chứng:
+Expectations to verify:
 
-| Tầng quan sát | Điều cần thấy |
+| Observation Layer | What to Observe |
 | --- | --- |
-| Pod | Vẫn Running, nhưng Pod đích không Ready |
-| UID/bootId | Không đổi do thao tác readiness |
-| EndpointSlice | Tập endpoint đủ điều kiện phục vụ giảm |
-| DiscoveryClient | Sau hội tụ, không chọn địa chỉ không Ready theo cấu hình lab |
-| Request mới | Chuyển sang backend còn Ready sau quá trình cập nhật |
-| Truy cập trực tiếp Pod qua port-forward | `/item` vẫn có thể trả lời |
+| Pod | Still Running, but target Pod is not Ready |
+| UID/bootId | Unchanged by readiness toggle |
+| EndpointSlice | Eligible serving endpoints decrease |
+| DiscoveryClient | After convergence, omits unready address per lab config |
+| New requests | Route to the remaining Ready backend after updates propagate |
+| Direct Pod access via port-forward | `/item` can still respond |
 
-Readiness không tự đóng HTTP server và không phải lệnh kill. Deployment cũng không nhất thiết thay một Pod chỉ vì nó không Ready; liveness của lab vẫn bình thường nên không có lý do chủ động restart container từ probe đó.
+Readiness does not shut down the HTTP server and is not a kill command. The Deployment also does not necessarily replace a Pod just because it is not Ready; the lab's liveness probe remains healthy, so kubelet has no reason to restart the container.
 
-Các kết nối đã thiết lập, cache hoặc trạng thái mạng có thể làm quan sát chuyển tiếp không tức thời. Nếu một request vẫn về Pod đó, ghi thời điểm, loại đường gọi và trạng thái endpoint thay vì kết luận ngay rằng readiness không hoạt động.
+Established connections, caches, or network state can make transition non-instantaneous. If a request still reaches that Pod, record the timestamp, call path, and endpoint state instead of immediately concluding readiness failed to work.
 
-Không sửa tay EndpointSlice do controller quản lý để ép kết quả. Đổi trạng thái Pod hoặc cấu hình nguồn được controller sử dụng rồi quan sát reconciliation.
+Never manually edit controller-managed EndpointSlices to force results. Change Pod state or the controller's input configuration and observe reconciliation.
 
-### 8.3. Khôi phục trước lượt tiếp theo
+### 8.3. Restoring Before the Next Round
 
 ```powershell
 Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:28080/lab/readiness/true'
@@ -721,15 +721,15 @@ kubectl -n sck-failure-lab get pods -l app=inventory -o wide
 kubectl -n sck-failure-lab get endpointslice -l kubernetes.io/service-name=inventory -o yaml
 ```
 
-Xác nhận đủ hai backend Ready, danh sách discovery đúng và cả hai đường gọi trở lại bình thường. Sau đó dừng port-forward backend nếu không dùng nữa.
+Confirm both backends are Ready, discovery matches, and both call paths return to normal. Then stop the backend port-forward if no longer needed.
 
-## 9. Thí nghiệm B: caller mất đường tới Kubernetes API
+## 9. Experiment B: Caller Loses Path to Kubernetes API
 
-Đây là mô phỏng **lỗi kết nối Kubernetes API từ caller**, không phải làm API server toàn cluster bị hỏng. kubectl của người vận hành và control plane vẫn hoạt động để tạo lỗi, quan sát và khôi phục.
+This simulates **Kubernetes API connection failure from caller**, not breaking the cluster-wide API server. Operator `kubectl` and the control plane continue running to inject, observe, and recover from the fault.
 
-### 9.1. Chuẩn bị policy chỉ chọn caller
+### 9.1. Preparing a Policy Selecting Only Caller
 
-Lưu manifest sau thành `caller-api-cut.yaml` trong dự án thực hành. Chưa apply cho tới khi đã có trạng thái nền tốt.
+Save the following manifest as `caller-api-cut.yaml` in your hands-on project. Do not apply until you have a clean baseline.
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -758,96 +758,96 @@ spec:
           port: 8080
 ```
 
-Policy cho caller gửi DNS trên cổng 53 và gửi HTTP tới Pod backend trong cùng namespace. Nó không thêm đường cho Kubernetes API. Backend và máy chạy kubectl không nằm trong selector.
+The policy permits caller to send DNS on port 53 and HTTP to backend Pods in the same namespace. It adds no egress rule for the Kubernetes API. Backends and the kubectl workstation are outside the selector.
 
-Các điều kiện phải hiểu trước:
+Prerequisites to understand beforehand:
 
-- NetworkPolicy chỉ có hiệu lực khi CNI hỗ trợ và thực thi nó.
-- Quyền allow của nhiều policy được cộng lại; một policy khác có thể vẫn cho caller tới API.
-- Việc áp dụng lên kết nối đã tồn tại phụ thuộc implementation.
-- Traffic liên quan node/hostNetwork và thời điểm NAT có thể làm kết quả khác giữa cluster.
+- NetworkPolicy takes effect only when the CNI supports and enforces it.
+- Allow rules across policies are additive; another policy might still allow caller to reach the API.
+- Effect on already-open connections depends on the implementation.
+- Node/hostNetwork traffic and NAT timing can make behavior differ across clusters.
 
-Vì vậy đây là phương pháp có **bước kiểm chứng bắt buộc**, không phải công thức chặn API đúng trên mọi cluster. Xem [Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/).
+Therefore this method has a **mandatory verification step**, not a guarantee that blocks the API on every cluster. See [Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/).
 
-Nếu cluster không thực hiện được phạm vi cô lập này, đánh dấu thí nghiệm mạng là chưa hợp lệ và khôi phục policy. Dùng môi trường thử có cơ chế fault injection được kiểm chứng; không tự mở rộng sang sửa iptables/node hoặc dừng control plane.
+If your cluster cannot enforce this isolation scope, mark the network test invalid and remove the policy. Use an environment with verified fault-injection mechanisms; do not expand to editing node iptables or stopping the control plane.
 
-### 9.2. Gây lỗi khi caller đã hoạt động
+### 9.2. Injecting the Fault While Caller Is Active
 
-Trước khi apply:
+Before applying:
 
-1. Xác nhận hai backend Ready, API check thành công.
-2. Gọi LB/DNS nhiều lần để hệ thống đã chạy qua đường discovery/chọn instance.
-3. Ghi nhận cache/retry thực tế, log và danh sách instance.
-4. Chuẩn bị sẵn terminal cùng lệnh gỡ policy.
+1. Confirm both backends are Ready and `api-check` succeeds.
+2. Call LB/DNS multiple times so the system has exercised discovery/instance selection.
+3. Record active cache/retry settings, logs, and the instance list.
+4. Keep a terminal ready with the policy deletion command.
 
-Dùng một cửa sổ lỗi ngắn đã định, ví dụ tối đa 30 giây cho lượt đầu; đây là giới hạn của bài thực hành, không phải SLO chung.
+Use a short, bounded fault window—for example, at most 30 seconds for the first trial; this is a lab bound, not a general SLO.
 
 ```powershell
 kubectl apply -f .\caller-api-cut.yaml
 ```
 
-Sau đó gọi phép kiểm tra trực tiếp:
+Then run direct checks:
 
 ```powershell
 Invoke-RestMethod -Uri 'http://127.0.0.1:18080/lab/api-check' -TimeoutSec 8
 Invoke-RestMethod -Uri 'http://127.0.0.1:18080/lab/call/dns' -TimeoutSec 8
 ```
 
-Đọc log của đúng caller:
+Read logs of the exact caller Pod:
 
 ```powershell
-$callerPod = 'TEN_POD_CALLER'
+$callerPod = 'CALLER_POD_NAME'
 kubectl -n sck-failure-lab logs $callerPod -c app --tail=200
 ```
 
-Chỉ coi lỗi API được tạo thành công khi:
+Consider the API fault successfully injected only when:
 
-- Phép đọc trực tiếp `api-check` không hoàn thành bình thường, có lỗi kết nối/timeout phù hợp.
-- Đường backend/DNS đối chứng vẫn hoạt động theo mục tiêu cô lập.
-- Liveness caller không bị gắn vào điều kiện API và không có vòng restart do probe sai.
+- The direct `api-check` read fails to complete normally, with an expected connection/timeout error.
+- The control backend/DNS path still works per the isolation target.
+- Caller liveness is not tied to the API condition and there is no probe-induced restart loop.
 
-Nếu cả DNS/backend cũng hỏng, thí nghiệm đang chặn nhiều hơn mục tiêu; chưa dùng nó để kết luận về riêng dependency API.
+If DNS/backend also fails, the experiment is blocking more than intended; do not use it to draw conclusions about the API dependency alone.
 
-Nếu `api-check` vẫn thành công, không kết luận ứng dụng “chịu mất API”. Có thể policy chưa hiệu lực, kết nối cũ còn được giữ hoặc topology có ngoại lệ. Gỡ policy sau cửa sổ lỗi và đánh dấu kết quả không đủ bằng chứng.
+If `api-check` still succeeds, do not conclude the application "tolerates API loss." The policy may not be enforced, an existing connection may still be open, or topology exceptions may exist. Remove the policy after the fault window and mark the run as lacking evidence.
 
-### 9.3. Quan sát hành vi discovery và LoadBalancer
+### 9.3. Observing Discovery and LoadBalancer Behavior
 
-Trong khoảng lỗi, lấy mẫu hai đường gọi và thử:
+During the fault window, sample both call paths and try:
 
 ```powershell
 Invoke-RestMethod -Uri 'http://127.0.0.1:18080/lab/instances' -TimeoutSec 8
 ```
 
-Có thể quan sát các dạng kết quả khác nhau tùy đường client và trạng thái:
+Different outcomes may appear depending on client path and state:
 
-| Kết quả | Cách diễn giải |
+| Outcome | Interpretation |
 | --- | --- |
-| DNS còn chạy, LB lỗi | Đường phục vụ backend còn tốt nhưng đường discovery/chọn instance không đáp ứng |
-| LB còn chạy với tập instance cũ | Có trạng thái được tái sử dụng; chưa chứng minh danh sách vẫn mới |
-| Discovery trả rỗng hoặc ném lỗi | Phân biệt không có instance với lookup thất bại qua log |
-| Danh sách trả nhanh nhưng request lỗi | Instance được biết không đồng nghĩa backend còn tới được |
-| Caller vẫn Ready | Probe hiện tại không kiểm chứng mọi đường nghiệp vụ; cần đọc kết quả request |
+| DNS works, LB fails | Backend serving path works, but discovery/instance selection fails to respond |
+| LB still works with old instance set | Cached state is being reused; does not prove the list is fresh |
+| Discovery returns empty or throws error | Distinguish zero instances from lookup failure via logs |
+| List returns fast but requests fail | Knowing an instance does not mean the backend is reachable |
+| Caller remains Ready | Current probes do not verify all business paths; inspect request results |
 
-Không khẳng định mặc định mọi Fabric8/Kubernetes Java Client đều có cùng hành vi cache khi API lỗi. Tắt cache LoadBalancer cũng không chứng minh mỗi request chỉ thực hiện đúng một API call.
+Do not assume every Fabric8/Kubernetes Java Client shares identical cache behavior during API outages. Disabling the LoadBalancer cache also does not prove every request makes exactly one API call.
 
-Một HTTP 500 ở `api-check` có thể do ứng dụng xử lý exception kết nối rồi trả lỗi, không phải bằng chứng Kubernetes API server đã gửi HTTP 500. Đối chiếu nguyên nhân gốc:
+An HTTP 500 on `api-check` may come from the application catching a connection exception and returning an error, not proof the Kubernetes API server returned HTTP 500. Cross-check root causes:
 
-| Lỗi gốc | Phạm vi |
+| Root Error | Scope |
 | --- | --- |
-| 401/403 từ Kubernetes API | Chứng thực/ủy quyền; không tương đương lỗi mạng |
-| Timeout/connect failure | Đường kết nối không hoạt động hoặc không đáp ứng trong ngân sách |
-| HTTP 5xx thực sự từ API | API/proxy upstream đã trả phản hồi lỗi |
-| HTTP 503 của endpoint call lab | Caller chuẩn hóa một lỗi lookup/chọn instance/backend thành 503 |
+| 401/403 from Kubernetes API | Authentication/authorization; not equivalent to a network error |
+| Timeout/connect failure | Connection path down or unresponsive within budget |
+| Genuine HTTP 5xx from API | Upstream API/proxy returned an error response |
+| HTTP 503 from lab call endpoints | Caller normalized a lookup/selection/backend failure to 503 |
 
-### 9.4. Khôi phục API và xác nhận hội tụ
+### 9.4. Restoring the API and Confirming Convergence
 
-Không giữ lỗi quá cửa sổ đã chọn để tiếp tục đọc log. Gỡ đúng policy:
+Do not leave the fault active past the chosen window just to keep reading logs. Delete only the policy:
 
 ```powershell
 kubectl -n sck-failure-lab delete networkpolicy caller-without-apiserver --ignore-not-found
 ```
 
-Sau đó kiểm tra:
+Then check:
 
 ```powershell
 Invoke-RestMethod -Uri 'http://127.0.0.1:18080/lab/api-check' -TimeoutSec 8
@@ -856,164 +856,164 @@ Invoke-RestMethod -Uri 'http://127.0.0.1:18080/lab/call/lb' -TimeoutSec 8
 Invoke-RestMethod -Uri 'http://127.0.0.1:18080/lab/call/dns' -TimeoutSec 8
 ```
 
-Nếu client cần reconnect/relist, cho nó thời gian theo cấu hình đã chốt và quan sát log. Ghi thời gian từ khi khôi phục đường mạng đến khi danh sách và request phục hồi.
+If the client needs to reconnect/relist, allow time per the configured settings and watch logs. Record the time from restoring network access until both the instance list and requests recover.
 
-Không chỉ kiểm tra hết lỗi log: danh sách instance phải khớp trạng thái backend hiện tại và caller phải gọi được dịch vụ trở lại.
+Do not check only that log errors stopped: the instance list must match current backend state and caller must successfully call the service again.
 
-### 9.5. Phân biệt warm state và cold start
+### 9.5. Distinguishing Warm State from Cold Start
 
-Lượt trên bắt đầu từ caller đã hoạt động. Nó không chứng minh caller khởi động mới được khi API không tới được.
+The run above started from an already-running caller. It does not prove caller can cold-start when the API is unreachable.
 
-Một lượt mở rộng có thể dùng Deployment `caller-cold` riêng, giữ `role: caller` để nhận cùng policy nhưng dùng selector/nhãn `app` riêng không chồng với Deployment chính. Tạo lỗi trước khi khởi động bản này rồi quan sát startup, readiness, discovery và request.
+An extended run can use a separate `caller-cold` Deployment, keeping `role: caller` to match the same policy while using a distinct `app` label/selector that does not overlap the main Deployment. Inject the fault before starting it and observe startup, readiness, discovery, and requests.
 
-Ứng dụng có thể lỗi khởi động, chờ khởi tạo cache, hoặc lên Ready nhưng chưa thực hiện được đường discovery. Kết luận phải theo kết quả thực tế, không suy từ readiness đơn thuần. Không restart caller nền để thay thế phép thử warm state vì bạn sẽ mất trạng thái cần so sánh.
+The application may fail startup, stall waiting to initialize caches, or become Ready while still unable to perform discovery. Base conclusions on actual observations rather than readiness alone. Do not restart the baseline caller to substitute for a warm-state test, as you would lose the baseline state for comparison.
 
-## 10. Thí nghiệm C: dừng một Pod backend
+## 10. Experiment C: Stopping a Backend Pod
 
-Thực hiện sau khi đã gỡ policy và khôi phục đủ hai backend Ready.
+Run this after removing the policy and confirming both backends are Ready.
 
-### 10.1. Dừng có kiểm soát một Pod
+### 10.1. Controlled Termination of One Pod
 
-Chọn một Pod inventory cụ thể, ghi tên, UID, IP và bootId. Mở một terminal theo dõi:
+Pick a specific inventory Pod and record its name, UID, IP, and bootId. Open a watch terminal:
 
 ```powershell
 kubectl -n sck-failure-lab get pods -l app=inventory -w
 ```
 
-Trong terminal khác, bắt đầu lấy mẫu LB/DNS. Sau đó xóa đúng Pod đã chọn theo thời gian grace bình thường:
+In another terminal, start LB/DNS sampling. Then delete the selected Pod with normal grace period:
 
 ```powershell
-$victim = 'TEN_POD_INVENTORY_CAN_DUNG'
+$victim = 'INVENTORY_POD_TO_STOP'
 kubectl -n sck-failure-lab delete pod $victim --wait=false
 ```
 
-Không dùng `--force --grace-period=0` trong lượt này. Thí nghiệm đang đo graceful termination và thay Pod, không phải mất điện node hoặc crash tức thời. Mức độ và loại lỗi phải được ghi rõ trong báo cáo.
+Do not use `--force --grace-period=0` in this round. The experiment measures graceful termination and Pod replacement, not node power loss or abrupt crashes. Error rates and types must be explicitly recorded in the report.
 
-### 10.2. Quan sát quá trình thay thế
+### 10.2. Observing the Replacement Process
 
-Deployment/ReplicaSet cố duy trì số replica nên có thể tạo Pod mới. Theo dõi:
+The Deployment/ReplicaSet maintains the desired replica count and creates a new Pod. Watch:
 
-- Pod cũ có deletion timestamp và bắt đầu kết thúc.
-- Endpoint condition thay đổi; không coi Pod terminating như một endpoint Ready bình thường.
-- Pod thay thế khởi động, nhận UID mới và chỉ được đưa vào tập phục vụ khi đáp ứng readiness.
-- Discovery/LoadBalancer và đường Service hội tụ về tập backend hiện tại.
+- The old Pod receives a deletion timestamp and begins terminating.
+- Endpoint conditions change; do not treat a terminating Pod as a normal Ready endpoint.
+- The replacement Pod starts, receives a new UID, and enters service only after passing readiness.
+- Discovery/LoadBalancer and the Service path converge onto the current backend set.
 
-Xem [Pod Lifecycle](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/) và [Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/).
+See [Pod Lifecycle](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/) and [Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/).
 
-Một số request chuyển tiếp có thể lỗi do còn địa chỉ hoặc kết nối tới Pod đang kết thúc. Hai replica giúp có backend thay thế, nhưng không tạo bảo đảm tuyệt đối không lỗi.
+Some transitional requests may fail due to stale addresses or connections to the terminating Pod. Two replicas provide a replacement backend, not an absolute zero-error guarantee.
 
-Pod UID mới phải khác Pod đã xóa. IP có thể được tái sử dụng nên chỉ so IP là chưa đủ. Restart count của Pod mới có thể bằng 0; điều đó không phủ nhận Pod cũ đã bị thay thế.
+The new Pod UID must differ from the deleted Pod. IPs can be reused, so comparing IPs alone is insufficient. The new Pod's restart count may be 0; that does not contradict the old Pod having been replaced.
 
-### 10.3. Xác nhận kết thúc lượt thử
+### 10.3. Confirming Round Completion
 
 ```powershell
 kubectl -n sck-failure-lab get pods -l app=inventory -o wide
 kubectl -n sck-failure-lab get endpointslice -l kubernetes.io/service-name=inventory -o yaml
 ```
 
-Chỉ kết thúc khi:
+Conclude only when:
 
-1. Pod UID đã chọn không còn thuộc tập phục vụ.
-2. Có đúng số backend mong muốn đang Ready và không trong trạng thái terminating.
-3. Danh sách instance hiện tại khớp tập endpoint dự kiến.
-4. Lượt lấy mẫu sau hội tụ không còn lỗi ngoài tiêu chí đã định.
-5. Có bằng chứng caller không còn gọi backend đã bị loại, theo khả năng quan sát của phép đo.
+1. The chosen Pod UID is no longer part of the serving set.
+2. The exact desired number of backends are Ready and none are terminating.
+3. The current instance list matches the expected endpoint set.
+4. Post-convergence sampling shows no errors outside defined criteria.
+5. Evidence shows caller is no longer routing to the removed backend, within measurement precision.
 
-Một lệnh wait hoặc rollout status riêng lẻ chưa chứng minh đủ những điều này, nhất là khi Deployment template không thay đổi và ReplicaSet đang bù một Pod vừa bị xóa.
+A standalone wait or rollout status does not prove all of these, especially when the Deployment template did not change and the ReplicaSet is replacing a deleted Pod.
 
-## 11. Hai lượt mở rộng để hiểu giới hạn
+## 11. Two Extensions to Understand Limits
 
-### 11.1. Không còn backend nào
+### 11.1. Zero Backends Remaining
 
-Trong một lượt riêng sau khi đã lưu số replica nền, có thể scale inventory về 0:
+In a separate round after recording the baseline replica count, scale inventory to 0:
 
 ```powershell
 kubectl -n sck-failure-lab scale deployment/inventory --replicas=0
 ```
 
-Sau khi endpoint thực sự rỗng, so sánh lỗi của LB với lỗi của DNS/Service. Mã lab không tạo fallback thành công giả. Một Service không có backend không nhất thiết tự trả cùng một mã HTTP như caller; lỗi có thể ở mức kết nối rồi được caller chuyển thành 503.
+Once endpoints are truly empty, compare LB errors with DNS/Service errors. The lab code generates no fake success fallback. A Service with zero backends does not necessarily return the same HTTP code as caller; failures may happen at the connection layer and be mapped to 503 by caller.
 
-Khôi phục và đợi đủ hai backend Ready trước khi tiếp tục:
+Restore and wait for both backends to become Ready before continuing:
 
 ```powershell
 kubectl -n sck-failure-lab scale deployment/inventory --replicas=2
 kubectl -n sck-failure-lab get pods -l app=inventory -o wide
 ```
 
-### 11.2. Endpoint thay đổi trong lúc caller mất API
+### 11.2. Endpoints Changing While Caller Loses the API
 
-Chỉ thực hiện sau khi ba thí nghiệm đơn đã được kiểm chứng. Tạo lỗi mạng riêng caller, xác nhận API check thất bại nhưng đường backend còn hoạt động, rồi thay một backend trong khi control plane vẫn chạy.
+Run this only after all three single-variable experiments are verified. Isolate caller's network access, verify `api-check` fails while the backend path works, and then replace one backend while the control plane continues running.
 
-So sánh:
+Compare:
 
-- EndpointSlice thật của Kubernetes đã đổi thế nào?
-- DiscoveryClient trả dữ liệu mới, dữ liệu cũ, rỗng hay lỗi?
-- Caller có tiếp tục chọn địa chỉ không còn dùng được không?
-- Sau khi gỡ lỗi mạng, caller có tự hội tụ về tập endpoint mới không?
+- How did Kubernetes's real EndpointSlice change?
+- Did DiscoveryClient return new data, stale data, an empty list, or an error?
+- Did caller continue selecting an unusable address?
+- Once the network fault is removed, did caller automatically converge onto the new endpoint set?
 
-Đây là phép thử giới hạn của việc dùng trạng thái cũ. “Vẫn gọi được backend khi API tạm mất” không đồng nghĩa “tự theo kịp backend bị thay trong thời gian đó”.
+This tests the limits of relying on cached state. "Still able to reach existing backends during temporary API loss" does not mean "able to keep up with backend replacements during that outage."
 
-Ghi lượt kết hợp riêng, không dùng kết quả của nó để suy ra nguyên nhân cho một thí nghiệm chỉ có một biến thay đổi.
+Record combined rounds separately and never use their results to infer root causes for single-variable experiments.
 
-## 12. Bảng kết quả và tiêu chí đánh giá
+## 12. Results Table and Evaluation Criteria
 
-| Thí nghiệm | Trạng thái Kubernetes | DiscoveryClient | Kết quả LB/DNS | Điều kiện khôi phục |
+| Experiment | Kubernetes State | DiscoveryClient | LB/DNS Results | Recovery Criteria |
 | --- | --- | --- | --- | --- |
-| Readiness false | Pod sống nhưng không Ready | Tập instance đủ điều kiện giảm sau hội tụ | Ghi đích và lỗi trong chuyển tiếp | Ready true, đủ hai backend |
-| API bị cô lập với caller | Backend/control plane vẫn hoạt động | Ghi đúng hành vi lookup/cache thực tế | Đối chiếu đường POD và DNS | Gỡ policy, API đọc được, danh sách hiện hành |
-| Dừng một Pod | Pod cũ kết thúc, Pod mới có UID khác | Theo kịp thay đổi theo cơ chế client | Ghi lỗi và backend đã chọn | Đủ hai backend Ready, không còn chọn đích cũ |
-| Không còn backend | Tập endpoint đủ điều kiện rỗng | Rỗng/lỗi theo đường thực tế | Không trả thành công giả | Scale về 2 và xác minh |
-| Lượt kết hợp | Endpoint đổi trong lúc caller mất API | Kiểm tra độ cũ và khả năng phục hồi | Xác định giới hạn phục vụ | Mạng và danh sách đều hội tụ |
+| Readiness false | Pod alive but not Ready | Eligible instance set shrinks after convergence | Record targets and transitional errors | Ready true, both backends up |
+| API isolated from caller | Backends/control plane still running | Record actual lookup/cache behavior | Compare POD path and DNS | Policy removed, API readable, list current |
+| Stop one Pod | Old Pod terminates, new Pod has new UID | Tracks change per client mechanism | Record errors and selected backends | Both backends Ready, old target no longer chosen |
+| Zero backends | Eligible endpoint set empty | Empty/error per actual path | No fake success returned | Scale to 2 and verify |
+| Combined round | Endpoints change during caller API loss | Test staleness and recovery capability | Identify serving limits | Network and instance list both converge |
 
-Một báo cáo tốt cần có:
+A strong report includes:
 
-- Phiên bản dependency, loại client, chế độ LoadBalancer, cache và retry thực tế.
-- Tên namespace, caller, backend, Pod UID/IP và thời điểm tạo lỗi/khôi phục.
-- Bằng chứng lỗi được tạo đúng phạm vi, đặc biệt ở lượt API.
-- Trạng thái endpoint, danh sách discovery và kết quả request ở cùng các mốc thời gian.
-- Số mẫu, lỗi lần gọi đầu, độ trễ và thời gian hội tụ sau thay đổi.
-- Hành vi khi phục hồi, thay vì chỉ mô tả lúc bị lỗi.
-- Giới hạn: kết nối cũ, cỡ mẫu nhỏ, CNI/topology, observer timeout và khác biệt warm/cold.
+- Dependency versions, client type, LoadBalancer mode, and actual cache/retry settings.
+- Namespace, caller, backend names, Pod UIDs/IPs, and fault/recovery timestamps.
+- Proof the fault was scoped properly, especially in the API-loss round.
+- Endpoint state, discovery list, and request outcomes at matching timestamps.
+- Sample counts, first-attempt errors, latencies, and post-change convergence times.
+- Recovery behavior, rather than describing only the failure window.
+- Limitations: existing connections, small sample size, CNI/topology, observer timeouts, and warm vs. cold differences.
 
-Có thể đặt ngân sách hội tụ minh họa cho cluster thử, chẳng hạn xác nhận ổn định trở lại trong 60 giây sau khôi phục. Con số đó phải được chọn trước và thay bằng yêu cầu của hệ thống thực tế. Nếu thiếu bằng chứng cô lập mạng, đánh dấu phép thử chưa hợp lệ thay vì ghi PASS.
+You can set an illustrative convergence budget for a test cluster, such as verifying full recovery within 60 seconds after restoration. That threshold must be chosen upfront and replaced with real system requirements in practice. If network isolation evidence is missing, mark the test invalid rather than recording PASS.
 
-Sự hội tụ không phải một tín hiệu duy nhất. Hết lỗi API, danh sách instance mới và request nghiệp vụ thành công là ba quan sát cần đối chiếu.
+Convergence is not a single signal. API errors clearing, a fresh instance list, and successful business requests are three observations to cross-check together.
 
-## 13. Chẩn đoán khi kết quả khác dự kiến
+## 13. Diagnosing Unexpected Results
 
-| Dấu hiệu | Cần xem trước |
+| Symptom | What to Check First |
 | --- | --- |
-| Baseline API check lỗi 403 | Role/RoleBinding và ServiceAccount trước khi tạo lỗi mạng |
-| EndpointSlice có địa chỉ nhưng không được chọn | Condition ready/serving/terminating và tiêu chí của client |
-| Readiness false nhưng Pod không restart | Có thể hoàn toàn đúng vì liveness vẫn tốt |
-| Policy đã apply nhưng API vẫn gọi được | CNI, policy allow khác, kết nối đã có, node/hostNetwork |
-| API cut làm DNS/backend cũng hỏng | Lỗi cô lập chưa đúng phạm vi hoặc tương tác NAT/CNI |
-| Danh sách nhìn đúng nhưng request lỗi | Địa chỉ thực, port, kết nối và thời điểm quan sát |
-| Request vẫn tới Pod không Ready | Kết nối cũ, cửa sổ hội tụ hoặc cấu hình include-not-ready |
-| Caller liên tục restart khi API lỗi | Probe/liveness bị gắn sai vào dependency bên ngoài |
-| Phục hồi API nhưng instance còn cũ | Reconnect/relist, các lớp cache và thời gian hội tụ |
-| Lỗi sau khi xóa backend không biến mất | Endpoint còn cũ, caller chọn sai đích hoặc Pod mới chưa Ready |
-| Mọi quan sát lỗi cùng lúc | Kiểm tra port-forward/caller, không mặc định cả cluster bị hỏng |
+| Baseline API check fails with 403 | Role/RoleBinding and ServiceAccount before injecting network faults |
+| EndpointSlice lists address yet it is not selected | `ready`/`serving`/`terminating` conditions and client selection criteria |
+| Readiness false yet Pod never restarts | May be completely expected because liveness remains healthy |
+| Policy applied yet API remains reachable | CNI enforcement, other allow policies, existing connections, node/hostNetwork |
+| API cut breaks DNS/backend as well | Overly broad isolation scope or NAT/CNI interaction |
+| List looks right yet requests fail | Actual IP, port, connectivity, and observation timestamp |
+| Requests still hit unready Pod | Reused connections, convergence window, or `include-not-ready` config |
+| Caller crash-loops during API outage | Probes/liveness mistakenly wired to external dependency |
+| API restored yet instances stay stale | Reconnect/relist behavior, cache layers, and convergence delay |
+| Errors persist after backend deletion | Stale endpoints, caller selecting wrong target, or replacement Pod not Ready |
+| All observations fail simultaneously | Check port-forward/caller before assuming the whole cluster broke |
 
-Không tăng retry để làm mất lỗi trước khi hiểu nguyên nhân. Retry có thể có ích cho request đọc có giới hạn, nhưng tạo thêm tải và không tự làm dữ liệu discovery mới hơn. Với thao tác ghi, còn cần xét tính idempotent và nguy cơ thực hiện lặp.
+Do not raise retries to hide errors before understanding the root cause. Retries may help bounded read requests, yet add load and do not make stale discovery data fresher. For writes, you must also evaluate idempotency and duplicate-execution risks.
 
-Nếu muốn tối ưu sau bài, thay một biến mỗi lượt: cache, timeout, retry hoặc chiến lược đường gọi. Dùng lại kịch bản và cách lấy mẫu để so sánh, không thay tất cả cùng lúc.
+To optimize afterward, change one variable per round: cache, timeout, retry, or call-path strategy. Reuse the same scenario and sampling script to compare rather than changing everything at once.
 
-## 14. Dọn và rút ra quyết định triển khai
+## 14. Cleanup and Deriving Deployment Decisions
 
-Trước hết gỡ fault policy nếu còn:
+First remove any remaining fault policy:
 
 ```powershell
 kubectl -n sck-failure-lab delete networkpolicy caller-without-apiserver --ignore-not-found
 kubectl -n sck-failure-lab get deployment,pod,service,networkpolicy
 ```
 
-Dừng các phiên port-forward. Nếu namespace được tạo riêng cho bài và không chứa tài nguyên cần giữ, dọn bằng:
+Stop port-forward sessions. If the namespace was created solely for this exercise and holds no resources to keep, clean up with:
 
 ```powershell
 kubectl delete namespace sck-failure-lab
 ```
 
-Nếu dùng namespace chung, chỉ dọn các tài nguyên đã tạo cho bài theo quy trình của môi trường.
+If sharing a namespace, delete only resources created for this lesson according to your environment's workflow.
 
-Kết luận triển khai cần dựa trên kết quả: ứng dụng nào thực sự cần DiscoveryClient/POD LoadBalancer, ứng dụng nào đủ dùng Service DNS, thời gian endpoint hội tụ có chấp nhận được không và chính sách khi API không tới được là gì. Bài hoàn thành khi bạn giải thích được đường đi từ **Pod/endpoint → danh sách instance → lựa chọn đích → kết quả request**, đồng thời chứng minh hệ thống quay lại trạng thái bình thường sau từng lỗi.
+Deployment decisions should follow your evidence: which applications truly need DiscoveryClient/POD LoadBalancer, which are well-served by Service DNS, whether endpoint convergence times are acceptable, and what policy applies when the API is unreachable. The lesson is complete when you can explain the path **Pod/endpoint → instance list → target selection → request outcome**, while proving the system returns to normal after every fault.

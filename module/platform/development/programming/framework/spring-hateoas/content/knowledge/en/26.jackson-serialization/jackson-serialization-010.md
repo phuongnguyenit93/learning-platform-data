@@ -1,12 +1,12 @@
-# Kiểm tra JSON output
+# Verifying JSON output
 
-Khi dùng Spring HATEOAS, kiểm tra JSON output không chỉ là xác nhận các trường dữ liệu của DTO. Response còn có thể chứa `_links`, `_embedded`, relation của collection, metadata affordance và các giá trị được Jackson định dạng. API có thể trả HTTP `200 OK` nhưng vẫn phá vỡ hợp đồng client nếu relation đổi tên, link bị serialize sai cấu trúc, ngày tháng đổi định dạng hoặc trường quan trọng biến mất.
+When using Spring HATEOAS, verifying JSON output is not just about asserting DTO data fields. Responses can also contain `_links`, `_embedded`, collection relations, affordance metadata, and Jackson-formatted values. An API can return HTTP `200 OK` and still break the client contract if a relation is renamed, a link is serialized in the wrong structure, dates change format, or an important field disappears.
 
-Cách kiểm tra đáng tin cậy là gọi endpoint qua `MockMvc` hoặc `WebTestClient`, yêu cầu đúng media type rồi xác nhận response thực tế. Với HAL, hãy kiểm tra `Content-Type`, dữ liệu, `_links`, `_embedded` và các trường hợp cấu hình serialization có ảnh hưởng tới cấu trúc JSON. Có thể dùng `JsonMapper` hoặc `ObjectMapper` do Spring Boot cấu hình để kiểm tra serialization trực tiếp, nhưng test qua HTTP vẫn cần thiết vì nó bao gồm cả content negotiation và HTTP message converter.
+A reliable way to verify output is to call the endpoint via `MockMvc` or `WebTestClient`, request the proper media type, and assert against the actual response. With HAL, verify `Content-Type`, data, `_links`, `_embedded`, and serialization configuration cases that affect the JSON structure. You can use the `JsonMapper` or `ObjectMapper` configured by Spring Boot to test serialization directly, but HTTP tests remain necessary because they cover content negotiation and HTTP message converters.
 
-## JSON output là một phần của hợp đồng API
+## JSON output is part of the API contract
 
-Giả sử endpoint trả một đơn hàng dưới dạng HAL. Client phụ thuộc vào cả dữ liệu và hypermedia:
+Suppose an endpoint returns an order as HAL. Clients depend on both data and hypermedia:
 
 ```json
 {
@@ -20,15 +20,15 @@ Giả sử endpoint trả một đơn hàng dưới dạng HAL. Client phụ thu
 }
 ```
 
-Khi kiểm tra output, cần xác nhận tên và kiểu của các trường dữ liệu; giá trị enum, số tiền, ngày giờ và giá trị nullable; media type; relation và `href`; tên collection trong `_embedded`; hình dạng link đơn/nhiều; và template affordance nếu endpoint công bố chúng.
+When verifying output, confirm the names and types of data fields; enum, monetary, date/time, and nullable values; media type; relations and `href` values; collection names in `_embedded`; single/multi-link shapes; and affordance templates if the endpoint exposes them.
 
-Nên xem những thành phần này như hợp đồng mà client tiêu thụ. Nếu đổi tên field hoặc relation, cần đánh giá tác động tương tự khi đổi tên endpoint hoặc thay đổi HTTP status.
+Treat these elements as the contract consumed by clients. If a field or relation is renamed, evaluate the impact just as you would when renaming an endpoint or changing an HTTP status.
 
-## Kiểm tra response qua MockMvc
+## Verifying responses via MockMvc
 
-`MockMvc` gửi request qua Spring MVC trong test context. Nhờ vậy, test kiểm tra cả controller, assembler, processor, content negotiation, Jackson module và HTTP message converter.
+`MockMvc` dispatches requests through Spring MVC inside the test context. As a result, tests cover the controller, assembler, processor, content negotiation, Jackson module, and HTTP message converter together.
 
-Ví dụ endpoint đọc đơn hàng trả `EntityModel<OrderResponse>`:
+Example endpoint reading an order and returning `EntityModel<OrderResponse>`:
 
 ```java
 import java.util.UUID;
@@ -59,7 +59,7 @@ public class OrderController {
 }
 ```
 
-Test xác nhận status, media type, dữ liệu và link:
+Test asserting status, media type, data, and links:
 
 ```java
 import static org.hamcrest.Matchers.endsWith;
@@ -102,25 +102,25 @@ class OrderJsonOutputTest {
 }
 ```
 
-Matcher `endsWith(...)` xác nhận path cuối mà không khóa test vào scheme, hostname hoặc port. Đây thường là lựa chọn tốt khi các môi trường test có địa chỉ khác nhau. Nếu host công khai hoặc scheme HTTPS là một phần của cấu hình cần bảo vệ, hãy có test riêng cho các thuộc tính đó.
+The `endsWith(...)` matcher verifies the trailing path without locking the test to a scheme, hostname, or port. This is usually a good choice when test environments use different addresses. If the public host or HTTPS scheme is part of a configuration that must be protected, write dedicated tests for those properties.
 
-`contentTypeCompatibleWith(...)` kiểm tra media type tương thích, không buộc test phụ thuộc vào tham số charset. Với HAL JSON, dùng `MediaTypes.HAL_JSON` thay vì tự gõ chuỗi để tránh lỗi chính tả.
+`contentTypeCompatibleWith(...)` checks media type compatibility without tying the test to charset parameters. For HAL JSON, use `MediaTypes.HAL_JSON` instead of typing raw strings to avoid typos.
 
-## Kiểm tra JSON bằng JsonPath
+## Verifying JSON with JsonPath
 
-JsonPath cho phép truy cập trực tiếp vào một phần của JSON mà không cần so sánh toàn bộ chuỗi. Một số assertion thường dùng:
+JsonPath lets you inspect specific parts of JSON directly without comparing the entire string. Common assertions:
 
-| Mục tiêu | Ví dụ JsonPath |
+| Target | JsonPath example |
 |---|---|
-| Trường cấp cao nhất | `$.id` |
-| Link self | `$._links.self.href` |
-| Link liên quan | `$._links.customer.href` |
+| Top-level field | `$.id` |
+| Self link | `$._links.self.href` |
+| Related link | `$._links.customer.href` |
 | Embedded object | `$._embedded.customer.id` |
 | Embedded collection | `$._embedded.items` |
-| Số phần tử | `$._embedded.items.length()` |
-| Trường không được công bố | `$.internalSupplierCode` với `doesNotExist()` |
+| Element count | `$._embedded.items.length()` |
+| Unexposed field | `$.internalSupplierCode` with `doesNotExist()` |
 
-Ví dụ kiểm tra collection:
+Example asserting a collection:
 
 ```java
 mockMvc.perform(get("/api/orders")
@@ -133,9 +133,9 @@ mockMvc.perform(get("/api/orders")
     .andExpect(jsonPath("$._embedded.orders[0]._links.self.href").exists());
 ```
 
-Tên `orders` phụ thuộc relation collection mà ứng dụng cấu hình qua `@Relation` hoặc `LinkRelationProvider`. Nếu relation của API là `orderList`, test phải dùng đúng tên đã công bố. Không suy ra tên relation từ tên class nếu tên đó là một phần của hợp đồng client.
+The name `orders` depends on the collection relation configured by the application via `@Relation` or `LinkRelationProvider`. If the API's relation is `orderList`, tests must use the exact published name. Do not infer relation names from class names when those names are part of the client contract.
 
-JsonPath cũng giúp xác nhận trường không bị lộ:
+JsonPath also helps verify that fields are not leaked:
 
 ```java
 mockMvc.perform(get("/api/orders/{id}", orderId)
@@ -145,11 +145,11 @@ mockMvc.perform(get("/api/orders/{id}", orderId)
     .andExpect(jsonPath("$.databaseVersion").doesNotExist());
 ```
 
-Đây là kiểm tra hữu ích khi response được tạo từ DTO hoặc representation model có nguy cơ vô tình thêm trường nội bộ sau một lần refactor.
+This is a useful check when responses are built from DTOs or representation models that risk accidentally exposing internal fields after a refactoring.
 
-## Kiểm tra collection rỗng
+## Verifying empty collections
 
-Collection rỗng cần được kiểm tra riêng vì Java type erasure có thể khiến serializer không suy ra được relation của phần tử. Nếu hợp đồng yêu cầu `_embedded.orders` luôn tồn tại dưới dạng mảng, hãy tạo `CollectionModel` có fallback type:
+Empty collections need dedicated checks because Java type erasure can prevent the serializer from inferring the element's relation. If the contract requires `_embedded.orders` to always exist as an array, create `CollectionModel` with a fallback type:
 
 ```java
 CollectionModel<OrderResponse> emptyOrders =
@@ -157,7 +157,7 @@ CollectionModel<OrderResponse> emptyOrders =
                 .withFallbackType(OrderResponse.class);
 ```
 
-Test xác nhận mảng rỗng:
+Test verifying an empty array:
 
 ```java
 mockMvc.perform(get("/api/orders").accept(MediaTypes.HAL_JSON))
@@ -166,13 +166,13 @@ mockMvc.perform(get("/api/orders").accept(MediaTypes.HAL_JSON))
     .andExpect(jsonPath("$._embedded.orders.length()").value(0));
 ```
 
-Nếu API chủ ý bỏ `_embedded` khi collection rỗng, hãy kiểm tra đúng hành vi đó. Điều quan trọng là output phải nhất quán với hợp đồng đã chọn, để client biết sự khác nhau giữa collection rỗng và relation không được công bố.
+If the API intentionally omits `_embedded` when the collection is empty, test that exact behavior. What matters is that output matches the chosen contract consistently, so clients can tell the difference between an empty collection and an unpublished relation.
 
-## Kiểm tra hình dạng của link trong HAL
+## Verifying link shape in HAL
 
-Trong HAL, `_links` là object có các khóa là relation. Giá trị của một relation có thể là một link object hoặc một mảng link object.
+In HAL, `_links` is an object whose keys are relations. A relation's value can be a single link object or an array of link objects.
 
-Mặc định, Spring HATEOAS serialize một link duy nhất thành object:
+By default, Spring HATEOAS serializes a single link as an object:
 
 ```json
 {
@@ -182,7 +182,7 @@ Mặc định, Spring HATEOAS serialize một link duy nhất thành object:
 }
 ```
 
-Khi một relation có nhiều link, giá trị là mảng:
+When a relation has multiple links, the value is an array:
 
 ```json
 {
@@ -195,7 +195,7 @@ Khi một relation có nhiều link, giá trị là mảng:
 }
 ```
 
-HAL cho phép cấu hình link đơn cũng được render thành mảng. Nếu ứng dụng bật `RenderSingleLinks.AS_ARRAY`, test phải đọc `$._links.self[0].href` thay vì `$._links.self.href`:
+HAL allows configuring single links to also render as arrays. If the application enables `RenderSingleLinks.AS_ARRAY`, tests must read `$._links.self[0].href` instead of `$._links.self.href`:
 
 ```java
 mockMvc.perform(get("/api/orders/{id}", orderId)
@@ -205,7 +205,7 @@ mockMvc.perform(get("/api/orders/{id}", orderId)
     .andExpect(jsonPath("$._links.self[0].href").exists());
 ```
 
-Ví dụ cấu hình toàn cục:
+Example global configuration:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -224,11 +224,11 @@ class HalRenderingConfiguration {
 }
 ```
 
-Không viết test theo hình dạng object hoặc array trước khi xác nhận `HalConfiguration` của ứng dụng. Thay đổi chính sách render link đơn có thể làm client cũ không còn đọc được JSON theo đường dẫn cũ, vì vậy cần coi đây là thay đổi hợp đồng.
+Do not write tests expecting object or array shapes before checking the application's `HalConfiguration`. Changing single-link rendering policy can break existing clients reading JSON at the old path, so treat it as a contract change.
 
-## Kiểm tra content negotiation
+## Verifying content negotiation
 
-JSON output phụ thuộc vào `Accept` mà client gửi và các media type endpoint hỗ trợ. Một test nên yêu cầu rõ HAL:
+JSON output depends on the `Accept` header sent by the client and the media types supported by the endpoint. A test should explicitly request HAL:
 
 ```java
 mockMvc.perform(get("/api/orders/{id}", orderId)
@@ -237,7 +237,7 @@ mockMvc.perform(get("/api/orders/{id}", orderId)
     .andExpect(content().contentTypeCompatibleWith(MediaTypes.HAL_JSON));
 ```
 
-Nếu endpoint chỉ hỗ trợ HAL mà client yêu cầu media type không được cấu hình, có thể kiểm tra phản hồi `406 Not Acceptable`:
+If an endpoint only supports HAL and the client requests an unconfigured media type, you can assert a `406 Not Acceptable` response:
 
 ```java
 import org.springframework.http.MediaType;
@@ -247,25 +247,25 @@ mockMvc.perform(get("/api/orders/{id}", orderId)
     .andExpect(status().isNotAcceptable());
 ```
 
-Chỉ dùng assertion `406` nếu ứng dụng thực sự không đăng ký converter hoặc media type XML cho endpoint đó. Nếu API hỗ trợ nhiều representation, hãy kiểm tra từng `Accept` tương ứng.
+Only use the `406` assertion if the application genuinely has no converter or XML media type registered for that endpoint. If the API supports multiple representations, test each corresponding `Accept` header.
 
-Spring Boot có thể mặc định trả HAL khi client gửi `Accept: application/json`. Hành vi này được điều khiển bởi cấu hình `spring.hateoas.use-hal-as-default-json-media-type`. Nếu ứng dụng đặt thuộc tính này thành `false`, response cho `application/json` có thể khác HAL. Test cần phản ánh cấu hình thật của ứng dụng thay vì giả định mọi request JSON đều là HAL.
+Spring Boot may default to returning HAL when the client sends `Accept: application/json`. This behavior is controlled by the `spring.hateoas.use-hal-as-default-json-media-type` setting. If the application sets this property to `false`, responses for `application/json` may differ from HAL. Tests should reflect the application's actual configuration rather than assuming every JSON request returns HAL.
 
-## Kiểm tra dữ liệu Jackson serialize
+## Verifying Jackson-serialized data
 
-Ngoài hypermedia, Jackson quyết định cách các trường dữ liệu được ghi ra JSON. Cần kiểm tra những phần có ý nghĩa với client:
+Beyond hypermedia, Jackson determines how data fields are written to JSON. Verify aspects meaningful to clients:
 
-| Dữ liệu | Điều cần xác nhận |
+| Data | What to verify |
 |---|---|
-| Enum | Tên chuỗi hay giá trị khác theo cấu hình |
-| Ngày giờ | ISO-8601, timezone và độ chính xác |
-| Số tiền | Kiểu number, scale và đơn vị |
-| Null | Trường được giữ với `null` hay bị bỏ qua |
-| Tên property | `camelCase`, `snake_case` hoặc naming strategy tùy chỉnh |
-| Collection | Mảng rỗng hay trường bị bỏ qua |
-| Boolean | `true`/`false` và quy tắc bỏ qua giá trị mặc định |
+| Enum | String name or other configured value |
+| Date/time | ISO-8601, timezone, and precision |
+| Monetary amount | Number type, scale, and unit |
+| Null | Whether fields are retained as `null` or omitted |
+| Property names | `camelCase`, `snake_case`, or custom naming strategy |
+| Collection | Empty array or omitted field |
+| Boolean | `true`/`false` and default-value omission rules |
 
-Ví dụ response có thời điểm tạo đơn hàng:
+Example response with order creation timestamp:
 
 ```java
 import java.math.BigDecimal;
@@ -281,7 +281,7 @@ public record OrderResponse(
 ) {}
 ```
 
-Test có thể xác nhận định dạng ngày giờ và chính sách null:
+Tests can verify date/time formatting and null inclusion policies:
 
 ```java
 mockMvc.perform(get("/api/orders/{id}", orderId)
@@ -292,15 +292,15 @@ mockMvc.perform(get("/api/orders/{id}", orderId)
     .andExpect(jsonPath("$.note").doesNotExist());
 ```
 
-Assertion về `note` phụ thuộc cấu hình inclusion của Jackson và annotation trên DTO. Nếu hợp đồng yêu cầu `"note": null`, dùng `jsonPath("$.note").value(nullValue())` với matcher Hamcrest `nullValue()` thay cho `doesNotExist()`. Hai dạng JSON này khác nhau và có thể có ý nghĩa khác nhau với client.
+The assertion on `note` depends on Jackson's inclusion settings and annotations on the DTO. If the contract requires `"note": null`, use `jsonPath("$.note").value(nullValue())` with Hamcrest's `nullValue()` matcher instead of `doesNotExist()`. These two JSON forms are different and can carry different meanings for clients.
 
-Nếu ứng dụng dùng property naming strategy như `SNAKE_CASE`, hãy kiểm tra tên output thực tế, ví dụ `created_at`, thay vì tên Java `createdAt`. Với HAL, cần kiểm tra riêng cả relation `_embedded` và tên field content; không mặc định mọi tên trong JSON đều được xử lý giống nhau.
+If the application uses a property naming strategy such as `SNAKE_CASE`, assert the actual output name, such as `created_at`, rather than the Java name `createdAt`. With HAL, verify both `_embedded` relations and content field names separately; do not assume all names in JSON are transformed identically.
 
-## Kiểm tra serialization trực tiếp bằng mapper của ứng dụng
+## Verifying serialization directly with the application's mapper
 
-Đôi khi cần test riêng việc serialize một representation model mà không gửi HTTP request. Khi đó, hãy inject mapper do Spring Boot cấu hình để giữ các module và customizer của ứng dụng.
+Sometimes you need to test serializing a representation model without sending an HTTP request. In that case, inject the mapper configured by Spring Boot so the application's modules and customizers are preserved.
 
-Với Spring Boot 4.x mặc định Jackson 3, mapper là `tools.jackson.databind.json.JsonMapper`:
+With Spring Boot 4.x defaulting to Jackson 3, the mapper is `tools.jackson.databind.json.JsonMapper`:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -350,15 +350,15 @@ class OrderMapperSerializationTest {
 }
 ```
 
-Với Spring Boot 3.x sử dụng Jackson 2, inject `com.fasterxml.jackson.databind.ObjectMapper` thay cho `tools.jackson.databind.json.JsonMapper`; kiểu `JsonNode` cũng dùng package `com.fasterxml.jackson.databind.JsonNode`. Hãy dùng đúng mapper mà ứng dụng đang dùng cho HTTP serialization.
+With Spring Boot 3.x using Jackson 2, inject `com.fasterxml.jackson.databind.ObjectMapper` instead of `tools.jackson.databind.json.JsonMapper`; `JsonNode` also uses package `com.fasterxml.jackson.databind.JsonNode`. Use the exact mapper the application uses for HTTP serialization.
 
-Test mapper trực tiếp hữu ích cho unit test serialization, nhưng không xác nhận endpoint đã chọn đúng converter, media type hoặc header. Nếu ứng dụng tự khai báo mapper mới mà không kế thừa cấu hình Spring HATEOAS, các module HAL có thể không được đăng ký. Đừng tự tạo mapper bằng `new ObjectMapper()` hoặc `JsonMapper.builder().build()` rồi dùng nó để kết luận response HTTP sẽ có cùng cấu trúc.
+Direct mapper tests are useful for serialization unit tests, but do not confirm that the endpoint chose the right converter, media type, or headers. If an application defines a new mapper manually without inheriting Spring HATEOAS configuration, HAL modules may not be registered. Do not create a mapper with `new ObjectMapper()` or `JsonMapper.builder().build()` and use it to conclude that HTTP responses will have the same structure.
 
-## Kiểm tra response JSON hoàn chỉnh
+## Verifying complete JSON responses
 
-Trong một số trường hợp, hợp đồng yêu cầu xác nhận toàn bộ cấu trúc JSON. Có thể lấy body từ `MvcResult` và parse thành `JsonNode` để kiểm tra theo cấu trúc:
+In some cases, the contract requires verifying the entire JSON structure. You can extract the body from `MvcResult` and parse it into `JsonNode` to assert structurally:
 
-Đoạn test dưới đây giả định class đã inject `MockMvc` và `JsonMapper` như phần trước, đồng thời có một `orderId` hợp lệ.
+The test snippet below assumes the class has injected `MockMvc` and `JsonMapper` as in the previous section, as well as a valid `orderId`.
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -387,9 +387,9 @@ assertTrue(root.path("_links").has("self"));
 assertTrue(root.path("_links").has("customer"));
 ```
 
-Nếu cần so sánh với JSON mẫu, dùng công cụ so sánh JSON theo cấu trúc thay vì so sánh chuỗi thô. So sánh chuỗi thường bị ảnh hưởng bởi khoảng trắng, xuống dòng, thứ tự property và cách escape. Chỉ dùng strict comparison khi thứ tự mảng, property hoặc mọi trường đều là một phần của hợp đồng cần kiểm tra.
+When comparing against sample JSON, use a structural JSON comparison tool instead of raw string comparison. Raw string comparison is easily affected by whitespace, line breaks, property ordering, and escaping. Only use strict comparison when array ordering, property ordering, or every field is part of the contract under test.
 
-Ví dụ với JSONAssert (nếu dự án đã có dependency tương ứng):
+Example with JSONAssert (if the project already includes the corresponding dependency):
 
 ```java
 import org.skyscreamer.jsonassert.JSONAssert;
@@ -402,11 +402,11 @@ JSONAssert.assertEquals(
 );
 ```
 
-`LENIENT` bỏ qua thứ tự property của object và cho phép một số khác biệt không quan trọng theo chế độ so sánh; nó vẫn kiểm tra nội dung JSON. Với các mảng như danh sách item, hãy quyết định rõ thứ tự có phải một phần của hợp đồng hay không.
+`LENIENT` ignores object property ordering and allows certain non-critical differences per the comparison mode; it still checks JSON contents. For arrays such as item lists, decide explicitly whether element order is part of the contract.
 
-## Kiểm tra affordance và HAL-FORMS output
+## Verifying affordances and HAL-FORMS output
 
-Nếu controller gắn affordance và client yêu cầu HAL-FORMS, output có thể chứa `_templates`. Test cần yêu cầu media type HAL-FORMS và kiểm tra template, method cùng property:
+If a controller attaches affordances and the client requests HAL-FORMS, the output may include `_templates`. Tests should request the HAL-FORMS media type and assert the template, method, and properties:
 
 ```java
 mockMvc.perform(get("/api/employees/{id}", employeeId)
@@ -419,44 +419,44 @@ mockMvc.perform(get("/api/employees/{id}", employeeId)
             .isNotEmpty());
 ```
 
-HAL-FORMS là media type riêng, không phải HAL JSON thông thường. Không kiểm tra `_templates` khi endpoint chỉ trả `application/hal+json`, trừ khi API có một định dạng tùy chỉnh công bố cấu trúc đó.
+HAL-FORMS is a separate media type, not standard HAL JSON. Do not assert `_templates` when an endpoint only returns `application/hal+json`, unless the API uses a custom format that exposes that structure.
 
-## Những lỗi thường gặp khi kiểm tra JSON output
+## Common mistakes when verifying JSON output
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 |---|---|---|
-| Chỉ kiểm tra status `200` | Không phát hiện JSON sai cấu trúc | Kiểm tra content type, field, link và embedded |
-| So sánh toàn bộ chuỗi JSON | Test dễ hỏng do whitespace hoặc thứ tự object property | Dùng JsonPath hoặc parse thành `JsonNode` |
-| Hard-code host/port | Test phụ thuộc môi trường | Kiểm tra path hoặc resolve base URI từ test config |
-| Giả định link đơn luôn là object | Test hỏng khi `HalConfiguration` render array | Đồng bộ assertion với chính sách link rendering |
-| Không kiểm tra relation collection | `_embedded` có thể đổi tên mà test vẫn pass | Kiểm tra đúng khóa relation trong hợp đồng |
-| Bỏ qua collection rỗng | Relation có thể biến mất do type erasure | Dùng fallback type và test mảng rỗng nếu cần |
-| Dùng mapper tự tạo | Thiếu HAL Jackson module hoặc customizer | Inject mapper của ứng dụng hoặc test qua MockMvc |
-| Không kiểm tra `Accept`/`Content-Type` | Nhầm JSON thường với HAL hoặc HAL-FORMS | Gửi `Accept` rõ ràng và assert content type |
-| Coi `null` và trường vắng mặt là giống nhau | Client có thể xử lý sai dữ liệu | Kiểm tra đúng chính sách null inclusion |
-| Bỏ qua trường nội bộ | Có thể vô tình công bố dữ liệu không dành cho client | Assert trường nhạy cảm không xuất hiện |
+| Checking only status `200` | Fails to catch malformed JSON structure | Verify content type, fields, links, and embedded resources |
+| Comparing the entire raw JSON string | Tests break easily due to whitespace or object property order | Use JsonPath or parse into `JsonNode` |
+| Hard-coding host/port | Tests become environment-dependent | Check paths or resolve base URI from test config |
+| Assuming a single link is always an object | Tests break when `HalConfiguration` renders arrays | Align assertions with the link rendering policy |
+| Not checking collection relations | `_embedded` can change names while tests still pass | Assert the exact relation key from the contract |
+| Skipping empty collections | Relations may disappear due to type erasure | Use a fallback type and test empty arrays if required |
+| Using a manually constructed mapper | Missing HAL Jackson module or customizers | Inject the application's mapper or test through MockMvc |
+| Not checking `Accept`/`Content-Type` | Confuses plain JSON with HAL or HAL-FORMS | Send an explicit `Accept` header and assert content type |
+| Treating `null` and absent fields as identical | Clients may process data incorrectly | Verify the exact null inclusion policy |
+| Ignoring internal fields | May accidentally expose data not meant for clients | Assert sensitive fields do not appear |
 
-## Checklist kiểm tra JSON output
+## Checklist for verifying JSON output
 
-1. Gửi request với `Accept` đúng media type mà client sử dụng.
-2. Kiểm tra status và `Content-Type` của response.
-3. Kiểm tra tên, kiểu và giá trị các trường dữ liệu quan trọng.
-4. Kiểm tra enum, ngày giờ, số tiền và chính sách null.
-5. Kiểm tra `_links`, relation, `href` và hình dạng object/array.
-6. Kiểm tra `_embedded`, tên relation, số phần tử và collection rỗng.
-7. Kiểm tra `_templates` nếu endpoint công bố HAL-FORMS affordance.
-8. Kiểm tra trường nội bộ hoặc nhạy cảm không xuất hiện trong JSON.
-9. Dùng mapper của ứng dụng cho test serialization trực tiếp; dùng MockMvc/WebTestClient để xác nhận response HTTP.
-10. Tránh so sánh chuỗi JSON thô nếu whitespace và thứ tự object property không phải hợp đồng.
+1. Send requests with `Accept` matching the media type clients use.
+2. Verify response status and `Content-Type`.
+3. Verify names, types, and values of key data fields.
+4. Verify enums, dates/times, monetary amounts, and null policies.
+5. Verify `_links`, relations, `href` values, and object/array shapes.
+6. Verify `_embedded`, relation names, element counts, and empty collections.
+7. Verify `_templates` if the endpoint exposes HAL-FORMS affordances.
+8. Verify internal or sensitive fields do not appear in JSON.
+9. Use the application's mapper for direct serialization tests; use MockMvc/`WebTestClient` to verify HTTP responses.
+10. Avoid raw JSON string comparison unless whitespace and object property ordering are part of the contract.
 
-## Kết luận
+## Conclusion
 
-Kiểm tra JSON output của Spring HATEOAS cần xác nhận cả dữ liệu Jackson serialize lẫn cấu trúc hypermedia mà client sử dụng. `MockMvc` kết hợp JsonPath giúp kiểm tra response HTTP, media type, `_links`, `_embedded` và affordance; mapper do Spring Boot cấu hình giúp kiểm tra serialization trực tiếp của representation model. Khi test tính đến chính sách render link đơn, relation collection, collection rỗng, định dạng ngày giờ và null inclusion, nhóm phát triển có thể phát hiện sớm thay đổi ngoài ý muốn trong hợp đồng JSON/HAL.
+Verifying Spring HATEOAS JSON output requires checking both Jackson-serialized data and the hypermedia structure clients rely on. `MockMvc` combined with JsonPath verifies HTTP responses, media types, `_links`, `_embedded`, and affordances; the mapper configured by Spring Boot helps test representation model serialization directly. When tests account for single-link rendering policies, collection relations, empty collections, date/time formatting, and null inclusion, teams can catch unintended changes in the JSON/HAL contract early.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring HATEOAS Reference – Representation Models](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#fundamentals.representation-models): cách `RepresentationModel`, `EntityModel` và `CollectionModel` được render theo media type.
-- [Spring HATEOAS Reference – Configuring HAL Link Rendering](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#mediatypes.hal.link-rendering): hình dạng link đơn, link nhiều phần tử và `HalConfiguration`.
-- [Spring Boot – Spring HATEOAS](https://docs.spring.io/spring-boot/reference/web/spring-hateoas.html): auto-configuration và mapper được cấu hình cho hypermedia.
-- [Spring Framework – Defining MockMvc Expectations](https://docs.spring.io/spring-framework/reference/testing/mockmvc/hamcrest/expectations.html): kiểm tra HTTP response và JSON hypermedia bằng JsonPath.
-- [Spring Boot – JSON](https://docs.spring.io/spring-boot/reference/features/json.html): tích hợp Jackson 3 `JsonMapper` và Jackson 2 `ObjectMapper`.
+- [Spring HATEOAS Reference – Representation Models](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#fundamentals.representation-models): how `RepresentationModel`, `EntityModel`, and `CollectionModel` are rendered per media type.
+- [Spring HATEOAS Reference – Configuring HAL Link Rendering](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#mediatypes.hal.link-rendering): single-link shapes, multi-link rendering, and `HalConfiguration`.
+- [Spring Boot – Spring HATEOAS](https://docs.spring.io/spring-boot/reference/web/spring-hateoas.html): auto-configuration and mappers configured for hypermedia.
+- [Spring Framework – Defining MockMvc Expectations](https://docs.spring.io/spring-framework/reference/testing/mockmvc/hamcrest/expectations.html): verifying HTTP responses and hypermedia JSON with JsonPath.
+- [Spring Boot – JSON](https://docs.spring.io/spring-boot/reference/features/json.html): integration of Jackson 3 `JsonMapper` and Jackson 2 `ObjectMapper`.

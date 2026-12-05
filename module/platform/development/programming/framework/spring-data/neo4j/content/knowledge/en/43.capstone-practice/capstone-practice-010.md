@@ -1,39 +1,39 @@
-# Bài tập mở rộng: gợi ý phim, tìm đường liên kết và tìm kiếm chuyên biệt
+# Extension Exercises: Movie Recommendations, Path Finding, and Full-Text Search
 
-Trong ứng dụng khám phá phim, người dùng muốn nhận gợi ý phim dựa trên những gì người có sở thích gần giống đã xem và đánh giá, tìm đường liên kết giữa hai diễn viên thông qua các bộ phim họ cùng tham gia, đồng thời tìm nội dung phim theo từ khóa trong tiêu đề và phần mô tả. Đây là ba bài toán graph khác nhau: recommendation, path finding và full-text search.
+In a movie discovery application, users want movie recommendations based on what people with similar tastes have watched and rated, connection paths between two actors through movies they appeared in together, and keyword search across movie titles and overviews. These are three distinct graph problems: recommendations, path finding, and full-text search.
 
-Bài capstone này xây dựng một graph phim bằng Spring Data Neo4j (SDN), sau đó triển khai ba truy vấn chuyên biệt bằng Cypher và ánh xạ kết quả thành DTO. Ta sẽ dùng node `Person`, `Movie`, `Genre`; relationship `ACTED_IN`, `RATED`, `DIRECTED`, `IN_GENRE`; relationship properties cho vai diễn và điểm đánh giá; cùng full-text index cho nội dung phim.
+This capstone builds a movie graph with Spring Data Neo4j (SDN), then implements these three specialized queries in Cypher and maps results into DTOs. We will use `Person`, `Movie`, and `Genre` nodes; `ACTED_IN`, `RATED`, `DIRECTED`, and `IN_GENRE` relationships; relationship properties for acting roles and rating scores; and a full-text index for movie content.
 
-## 1. Yêu cầu nghiệp vụ
+## 1. Business Requirements
 
-Ứng dụng cần hỗ trợ ba chức năng:
+The application needs to support three features:
 
-1. **Gợi ý phim:** tìm phim người dùng chưa đánh giá, dựa trên những người dùng khác có cùng sở thích và đã đánh giá cao các phim họ cùng xem.
-2. **Tìm đường liên kết:** tìm đường ngắn nhất giữa hai người thông qua các phim họ cùng tham gia diễn xuất.
-3. **Tìm kiếm chuyên biệt:** tìm phim bằng từ hoặc cụm từ xuất hiện trong tiêu đề và phần mô tả, đồng thời trả về relevance score để xếp hạng.
+1. **Movie recommendations:** find movies a user has not yet rated, based on other users who share similar tastes and highly rated movies they both watched.
+2. **Connection paths:** find the shortest path between two people through movies they acted in together.
+3. **Specialized search:** find movies by words or phrases appearing in the title and overview, returning a relevance score for ranking.
 
-Mỗi chức năng trả một read model riêng. Không cần tải toàn bộ graph phim vào entity rồi xử lý recommendation, path và search trong Java. Cypher sẽ thực hiện phần truy vấn graph; SDN ánh xạ các cột kết quả thành DTO.
+Each feature returns its own read model. There is no need to load the entire movie graph into entities and process recommendations, paths, and search in Java. Cypher performs the graph traversal; SDN maps result columns into DTOs.
 
-## 2. Thiết kế graph phim
+## 2. Movie Graph Design
 
-Mô hình gồm ba loại node:
+The model consists of three node types:
 
-| Node | Property chính | Vai trò |
+| Node | Key properties | Role |
 |---|---|---|
-| `Person` | `personId`, `name`, `born` | Diễn viên, đạo diễn hoặc người dùng đánh giá phim |
-| `Movie` | `movieId`, `title`, `overview`, `releaseYear` | Phim cần tìm kiếm và gợi ý |
-| `Genre` | `genreId`, `name` | Thể loại phim |
+| `Person` | `personId`, `name`, `born` | Actor, director, or user rating movies |
+| `Movie` | `movieId`, `title`, `overview`, `releaseYear` | Movie to search and recommend |
+| `Genre` | `genreId`, `name` | Movie genre |
 
-Các relationship:
+Relationships:
 
-| Relationship | Hướng | Property | Ý nghĩa |
+| Relationship | Direction | Properties | Meaning |
 |---|---|---|---|
-| `ACTED_IN` | Person → Movie | `roleName`, `billingOrder` | Một người tham gia diễn xuất trong phim |
-| `DIRECTED` | Person → Movie | — | Một người đạo diễn phim |
-| `RATED` | Person → Movie | `score`, `ratedAt` | Một người đánh giá phim |
-| `IN_GENRE` | Movie → Genre | — | Phim thuộc một thể loại |
+| `ACTED_IN` | Person → Movie | `roleName`, `billingOrder` | A person acted in a movie |
+| `DIRECTED` | Person → Movie | — | A person directed a movie |
+| `RATED` | Person → Movie | `score`, `ratedAt` | A person rated a movie |
+| `IN_GENRE` | Movie → Genre | — | A movie belongs to a genre |
 
-Sơ đồ khái quát:
+Overview diagram:
 
 ```text
 (:Person)-[:ACTED_IN {roleName, billingOrder}]->(:Movie)
@@ -45,26 +45,26 @@ Sơ đồ khái quát:
 (:Movie)-[:IN_GENRE]->(:Genre)
 ```
 
-`Person` là node dùng chung cho người tham gia làm phim và người đánh giá. Trong ứng dụng thực tế, có thể tách `User` và `Person` nếu tài khoản người dùng và hồ sơ diễn viên có vòng đời, bảo mật hoặc thuộc tính khác nhau. Trong capstone, dùng chung một node giúp truy vấn collaborative filtering dễ theo dõi.
+`Person` is a shared node for both filmmakers and raters. In a real application, you can separate `User` and `Person` if user accounts and actor profiles have distinct lifecycles, security models, or attributes. In this capstone, sharing a single node keeps collaborative filtering queries easy to follow.
 
-## 3. Xác định dữ liệu thuộc node hay relationship
+## 3. Deciding Whether Data Belongs on a Node or a Relationship
 
-Một bộ phim có `title`, `overview` và `releaseYear` độc lập với người xem, vì vậy các property này thuộc node `Movie`. Tên vai diễn và thứ tự credit chỉ có ý nghĩa trong quan hệ giữa diễn viên và một bộ phim, nên đặt trên `ACTED_IN`. Điểm đánh giá và thời điểm đánh giá thuộc quan hệ giữa người dùng và phim, nên đặt trên `RATED`.
+A movie has `title`, `overview`, and `releaseYear` independently of viewers, so those properties belong on the `Movie` node. Role name and billing order have meaning only within the relationship between an actor and a specific movie, so they go on `ACTED_IN`. Rating score and timestamp belong to the relationship between a user and a movie, so they go on `RATED`.
 
-| Dữ liệu | Lưu ở đâu? | Lý do |
+| Data | Where stored? | Reason |
 |---|---|---|
-| Tên diễn viên | `Person.name` | Thuộc về người đó |
-| Tên phim | `Movie.title` | Thuộc về bộ phim |
-| Vai diễn | `ACTED_IN.roleName` | Một người có thể đóng vai khác nhau ở từng phim |
-| Thứ tự credit | `ACTED_IN.billingOrder` | Phụ thuộc phim cụ thể |
-| Điểm đánh giá | `RATED.score` | Mỗi người có thể đánh giá từng phim khác nhau |
-| Thời điểm đánh giá | `RATED.ratedAt` | Thuộc về một lần đánh giá |
+| Actor name | `Person.name` | Belongs to that person |
+| Movie title | `Movie.title` | Belongs to the movie |
+| Character role | `ACTED_IN.roleName` | One person can play different roles in different movies |
+| Credit order | `ACTED_IN.billingOrder` | Depends on the specific movie |
+| Rating score | `RATED.score` | Each person can rate each movie differently |
+| Rating timestamp | `RATED.ratedAt` | Belongs to a specific rating event |
 
-Trong capstone, mỗi cặp Person–Movie chỉ có một relationship `RATED` đại diện cho đánh giá hiện tại. Nếu cần lưu lịch sử nhiều lần đánh giá, nguồn đánh giá hoặc bình luận độc lập, hãy chuyển `Rating` thành node entity thay vì tạo nhiều cạnh giống nhau.
+In this capstone, each Person–Movie pair has at most one `RATED` relationship representing the current rating. If you need to store multi-rating history, rating sources, or standalone reviews, turn `Rating` into a node entity rather than creating multiple parallel edges.
 
-## 4. Khai báo entity Person
+## 4. Declaring the Person Entity
 
-Tạo `Person.java`:
+Create `Person.java`:
 
 ```java
 import java.util.ArrayList;
@@ -135,7 +135,7 @@ public class Person {
 
     public void rate(Movie movie, double score, java.time.ZonedDateTime ratedAt) {
         if (score < 0.0 || score > 10.0) {
-            throw new IllegalArgumentException("Điểm đánh giá phải nằm trong khoảng 0 đến 10");
+            throw new IllegalArgumentException("Rating score must be between 0 and 10");
         }
 
         ratings.stream()
@@ -149,13 +149,13 @@ public class Person {
 }
 ```
 
-`Person` dùng business ID `personId` và `@Version Long` để SDN nhận diện entity mới cũng như kiểm soát cập nhật cạnh tranh. Với entity mới, version để `null`; không tự tăng version trong code nghiệp vụ.
+`Person` uses business ID `personId` and `@Version Long` so SDN detects new entities and controls concurrent updates. For new entities, leave `version` as `null`; never increment it manually in business code.
 
-Các relationship được khai báo theo hướng từ `Person` ra `Movie`. Đây là mô hình điều hướng cho thao tác ghi đơn giản. Các endpoint recommendation, path và search bên dưới dùng Cypher trả DTO để tránh hydrate toàn bộ filmography và ratings của một người.
+Relationships are declared outgoing from `Person` to `Movie`. This serves simple write navigation. The recommendation, path, and search endpoints below use Cypher returning DTOs to avoid hydrating a person's entire filmography and ratings.
 
-## 5. Khai báo entity Movie và Genre
+## 5. Declaring Movie and Genre Entities
 
-Tạo `Movie.java`:
+Create `Movie.java`:
 
 ```java
 import java.util.HashSet;
@@ -214,7 +214,7 @@ public class Movie {
 }
 ```
 
-Tạo `Genre.java`:
+Create `Genre.java`:
 
 ```java
 import org.springframework.data.annotation.Version;
@@ -250,9 +250,9 @@ public class Genre {
 }
 ```
 
-## 6. Ánh xạ relationship properties cho ACTED_IN và RATED
+## 6. Mapping Relationship Properties for ACTED_IN and RATED
 
-`ACTED_IN` có property về vai diễn. Tạo `ActingCredit.java`:
+`ACTED_IN` holds acting role properties. Create `ActingCredit.java`:
 
 ```java
 import org.springframework.data.neo4j.core.schema.RelationshipId;
@@ -294,7 +294,7 @@ public class ActingCredit {
 }
 ```
 
-`RATED` có điểm và thời điểm đánh giá. Tạo `MovieRating.java`:
+`RATED` holds rating score and timestamp. Create `MovieRating.java`:
 
 ```java
 import java.time.ZonedDateTime;
@@ -343,11 +343,11 @@ public class MovieRating {
 }
 ```
 
-`@RelationshipProperties` ánh xạ class thành dữ liệu của relationship; `@TargetNode` xác định node ở đầu kia; `@RelationshipId` là identity nội bộ để SDN nhận diện relationship khi đồng bộ graph. Không dùng relationship ID nội bộ làm ID công khai của rating hoặc credit.
+`@RelationshipProperties` maps the class to relationship data; `@TargetNode` designates the opposite-end node; `@RelationshipId` is the internal identity enabling SDN to recognize existing relationships when syncing the graph. Do not expose internal relationship IDs as public IDs for ratings or credits.
 
-## 7. Tạo schema constraint cho node ID
+## 7. Creating Schema Constraints for Node IDs
 
-Chạy schema Cypher qua migration hoặc quy trình triển khai schema của dự án:
+Run the schema Cypher via migrations or your project's schema deployment workflow:
 
 ```cypher
 CREATE CONSTRAINT person_id_unique IF NOT EXISTS
@@ -363,11 +363,11 @@ FOR (g:Genre)
 REQUIRE g.genreId IS UNIQUE;
 ```
 
-`@Id` trong Java không tự tạo uniqueness constraint. Các constraint bảo vệ business ID ở database trước mọi client ghi dữ liệu. Full-text index được tạo riêng ở phần 15 sau khi mô hình dữ liệu đã sẵn sàng.
+`@Id` in Java does not create uniqueness constraints automatically. Constraints protect business IDs at the database level against all write clients. The full-text index is created separately in section 15 once the data model is ready.
 
-## 8. Tạo dữ liệu mẫu để thực hành
+## 8. Creating Sample Data for Practice
 
-Có thể dùng một tập dữ liệu nhỏ sau để kiểm tra ba chức năng. `MERGE` giúp lệnh seed có thể chạy lại mà không tạo thêm node có cùng business ID:
+You can use the following small dataset to test all three features. `MERGE` lets the seed script re-run without creating duplicate nodes for the same business ID:
 
 ```cypher
 MERGE (alice:Person {personId: 'P-100'})
@@ -429,18 +429,18 @@ MERGE (carol)-[cr2:RATED]->(m4)
 SET cr2.score = 9.5, cr2.ratedAt = datetime('2026-10-06T10:00:00Z');
 ```
 
-Alice và Bob cùng đánh giá cao `Graph of Stars`; Bob và Carol cùng đánh giá cao `The Last Orbit`. Alice chưa đánh giá `The Last Orbit` và `Beyond the Nebula`, nên đây là những ứng viên có thể được gợi ý qua mạng lưới người dùng tương đồng.
+Alice and Bob both rated `Graph of Stars` highly; Bob and Carol both rated `The Last Orbit` highly. Alice has not yet rated `The Last Orbit` or `Beyond the Nebula`, making them candidates for recommendation via similar users.
 
-Đường diễn viên ngắn nhất giữa Alice và Carol đi qua Bob và hai phim `Graph of Stars`, `The Last Orbit`:
+The shortest acting path between Alice and Carol passes through Bob and the two movies `Graph of Stars` and `The Last Orbit`:
 
 ```text
 Alice --ACTED_IN--> Graph of Stars <--ACTED_IN-- Bob
 Bob   --ACTED_IN--> The Last Orbit <--ACTED_IN-- Carol
 ```
 
-## 9. Tạo repository cho thao tác entity cơ bản
+## 9. Creating Repositories for Basic Entity Operations
 
-Tạo `PersonRepository.java`:
+Create `PersonRepository.java`:
 
 ```java
 import org.springframework.data.neo4j.repository.Neo4jRepository;
@@ -449,7 +449,7 @@ public interface PersonRepository extends Neo4jRepository<Person, String> {
 }
 ```
 
-Tạo `MovieRepository.java`:
+Create `MovieRepository.java`:
 
 ```java
 import org.springframework.data.neo4j.repository.Neo4jRepository;
@@ -458,9 +458,9 @@ public interface MovieRepository extends Neo4jRepository<Movie, String> {
 }
 ```
 
-Repository phục vụ CRUD và thao tác aggregate thông thường. Recommendation, path finding và full-text search là read model chuyên biệt; ta sẽ dùng `Neo4jClient` để chỉ trả những cột cần thiết.
+Repositories handle CRUD and standard aggregate operations. Recommendations, path finding, and full-text search are specialized read models; we will use `Neo4jClient` to return only the required columns.
 
-Một service ghi có thể tải hai đầu mút, thêm hoặc cập nhật relationship properties rồi lưu aggregate `Person`:
+A write service can load both endpoints, add or update relationship properties, and save the `Person` aggregate:
 
 ```java
 import java.time.ZoneOffset;
@@ -495,17 +495,17 @@ public class MovieRatingService {
 }
 ```
 
-`PersonNotFoundException` và `MovieNotFoundException` là exception nghiệp vụ do ứng dụng định nghĩa. Vì `Person` khai báo cả `ACTED_IN`, `RATED` và `DIRECTED`, thao tác repository có thể hydrate các nhánh đã mapping. Với hồ sơ có rất nhiều rating/credit, hãy cân nhắc một lệnh Cypher `MERGE` cập nhật đúng relationship hoặc một aggregate nhỏ hơn để tránh tải graph lớn chỉ nhằm đổi một điểm số.
+`PersonNotFoundException` and `MovieNotFoundException` are application-defined business exceptions. Because `Person` declares `ACTED_IN`, `RATED`, and `DIRECTED`, repository operations can hydrate all mapped branches. For profiles with very many ratings or credits, consider a targeted Cypher `MERGE` updating the specific relationship or a smaller aggregate to avoid loading a huge graph just to change one score.
 
-## 10. Gợi ý phim bằng collaborative filtering
+## 10. Movie Recommendations with Collaborative Filtering
 
-Collaborative filtering dựa trên hành vi của những người dùng khác. Ý tưởng đơn giản trong capstone:
+Collaborative filtering builds on the behavior of other users. The simplified idea in this capstone:
 
-1. Tìm những phim mà người hiện tại và người khác đều đánh giá từ ngưỡng `minRating` trở lên.
-2. Đếm số phim cùng được đánh giá cao để ước lượng độ chồng lấp sở thích (`overlap`).
-3. Chỉ giữ người dùng có ít nhất `minOverlap` phim chung.
-4. Lấy phim họ đánh giá cao mà người hiện tại chưa đánh giá.
-5. Xếp hạng theo tổng support, số người ủng hộ và điểm trung bình.
+1. Find movies that both the current user and another user rated at or above `minRating`.
+2. Count distinct shared highly-rated movies to estimate taste overlap (`overlap`).
+3. Keep only peers with at least `minOverlap` shared movies.
+4. Fetch movies those peers rated highly that the current user has not yet rated.
+5. Rank by total support, supporting peer count, and average score.
 
 Cypher:
 
@@ -536,20 +536,20 @@ ORDER BY support DESC, averageScore DESC, title ASC
 LIMIT $limit;
 ```
 
-Giải thích:
+Explanation:
 
-- `shared` là phim được cả người hiện tại và neighbor đánh giá cao.
-- `overlap` đếm số phim chung, không đếm số relationship trùng.
-- `NOT EXISTS` loại phim người hiện tại đã đánh giá.
-- `support` cộng độ chồng lấp của các neighbor ủng hộ ứng viên.
-- `neighborCount` cho biết có bao nhiêu người dùng khác đề xuất phim đó.
-- `averageScore` là điểm trung bình các neighbor đã cho ứng viên.
+- `shared` represents movies rated highly by both the current user and the neighbor.
+- `overlap` counts distinct shared movies, avoiding duplicate relationship counts.
+- `NOT EXISTS` excludes movies the current user has already rated.
+- `support` sums overlap weights across neighbors endorsing the candidate.
+- `neighborCount` shows how many other users recommend the movie.
+- `averageScore` is the average score given to the candidate by those neighbors.
 
-Đây là thuật toán gợi ý minh họa, không phải mô hình machine learning đã huấn luyện. Trong production, có thể bổ sung trọng số theo độ tương đồng, thời gian đánh giá, độ phổ biến, thể loại và giới hạn ảnh hưởng của người dùng hoạt động quá nhiều.
+This is an illustrative recommendation algorithm, not a trained machine learning model. In production, you can refine it with similarity weights, rating recency, popularity dampening, genres, and caps on hyper-active users' influence.
 
-## 11. DTO cho recommendation result
+## 11. DTO for Recommendation Results
 
-Không trả nguyên node `Movie` cùng toàn bộ relationship. Định nghĩa DTO:
+Do not return full `Movie` nodes along with all their relationships. Define a DTO:
 
 ```java
 public record MovieRecommendation(
@@ -562,17 +562,17 @@ public record MovieRecommendation(
 ) {}
 ```
 
-Các cột trả về trong Cypher có alias trùng tên component DTO. Với `count()` trong Neo4j Driver, dùng `asLong()` để đọc giá trị số nguyên. `avg()` trả số thực, dùng `asDouble()`.
+Returned Cypher columns carry aliases matching the DTO component names. For `count()` in the Neo4j Driver, use `asLong()` to read integers. `avg()` returns a floating-point number, so use `asDouble()`.
 
-## 12. Tìm đường liên kết ngắn nhất giữa hai diễn viên
+## 12. Finding the Shortest Connection Path Between Two Actors
 
-Bài toán path finding ở đây là tìm chuỗi diễn viên liên kết qua các phim họ cùng tham gia. Mỗi bước `ACTED_IN` nối một người với một phim; path có dạng:
+The path-finding problem here finds a chain of actors connected through movies they co-starred in. Each `ACTED_IN` hop links a person to a movie; a path looks like:
 
 ```text
 Person -> Movie -> Person -> Movie -> Person
 ```
 
-Dùng `shortestPath` với giới hạn tối đa 6 relationship:
+Use `shortestPath` bounded to at most 6 relationships:
 
 ```cypher
 MATCH (source:Person {personId: $fromPersonId})
@@ -604,26 +604,26 @@ RETURN [n IN nodes(path) |
 length(path) AS hops;
 ```
 
-`shortestPath` trả một đường đi ngắn nhất theo số relationship, không tính trọng số. `*1..6` giới hạn độ dài path và tránh traversal không giới hạn. Vì pattern không định hướng, Neo4j có thể đi từ Person tới Movie và từ Movie ngược về Person.
+`shortestPath` returns one unweighted shortest path by relationship count. `*1..6` bounds path length and prevents unbounded traversals. Because the pattern is undirected, Neo4j can traverse from Person to Movie and back from Movie to Person.
 
-Nếu hai người không có đường nối trong giới hạn, query không trả record. Nếu `fromPersonId` và `toPersonId` giống nhau, service có thể trả path rỗng gồm chính node đó mà không chạy pattern `*1..6`.
+If no connection exists between the two people within the hop limit, the query returns no records. If `fromPersonId` and `toPersonId` are identical, the service can return a zero-hop path containing just that node without running the `*1..6` pattern.
 
-Không dùng `allShortestPaths` một cách không giới hạn trong endpoint công khai. Một cặp node có thể có rất nhiều đường đi cùng độ dài; nếu nghiệp vụ chỉ cần một lời giải thích ngắn nhất, `shortestPath` thường phù hợp hơn.
+Avoid unbounded `allShortestPaths` in public endpoints. A pair of nodes can have huge numbers of equal-length paths; when the product only needs one concise explanation, `shortestPath` is usually better.
 
-## 13. Phân biệt shortest path và weighted path
+## 13. Distinguishing Shortest Path from Weighted Path
 
-`shortestPath` mặc định tối thiểu hóa số relationship (số hop). Nó không tự hiểu `billingOrder`, độ phổ biến hoặc điểm đánh giá là chi phí.
+By default, `shortestPath` minimizes relationship count (hop count). It does not automatically interpret `billingOrder`, popularity, or rating scores as edge costs.
 
-Nếu nghiệp vụ cần đường đi có trọng số, ví dụ ưu tiên mối liên hệ trực tiếp hoặc đường đi qua phim có độ tin cậy cao, cần định nghĩa cost rõ ràng. Có thể:
+If business logic requires a weighted path—for instance, preferring direct billing leads or paths through high-confidence movies—define an explicit cost function. You can:
 
-- Dùng Cypher để tính một metric trên tập path đã giới hạn nếu graph nhỏ và giới hạn traversal chặt.
-- Dùng Neo4j Graph Data Science (GDS) với thuật toán Dijkstra hoặc Yen nếu đã cài plugin và tạo graph projection phù hợp.
+- Use Cypher to compute a metric over a tightly bounded path set when the graph is small and traversal bounds are strict.
+- Use Neo4j Graph Data Science (GDS) with Dijkstra or Yen's algorithm once the plugin is installed and an appropriate graph projection is created.
 
-GDS là thư viện riêng, không phải tính năng tự động có sẵn chỉ vì ứng dụng dùng Spring Data Neo4j. Cần kiểm tra edition, version và cấu hình plugin trước khi xây dựng weighted path.
+GDS is a separate library, not an automatic feature included simply by using Spring Data Neo4j. Verify edition, version, and plugin setup before building weighted path queries.
 
-## 14. DTO cho đường đi và ánh xạ bằng Neo4jClient
+## 14. Path DTOs and Mapping with Neo4jClient
 
-Định nghĩa các record:
+Define the records:
 
 ```java
 import java.util.List;
@@ -639,7 +639,7 @@ public record ConnectionPath(
 ) {}
 ```
 
-`Neo4jClient` có thể ánh xạ các list map mà Cypher trả về:
+`Neo4jClient` can map the lists of maps returned by Cypher:
 
 ```java
 import java.util.List;
@@ -704,11 +704,11 @@ public class MovieGraphQueries {
 }
 ```
 
-`Optional.empty()` biểu thị không tìm thấy đường đi trong giới hạn query hoặc một trong hai người không tồn tại. Nếu API cần phân biệt hai trường hợp, hãy kiểm tra sự tồn tại của hai node trước hoặc trả trạng thái kết quả tường minh trong cùng transaction.
+`Optional.empty()` indicates either no path was found within the query limit or one of the two people does not exist. If the API needs to distinguish those two cases, verify both nodes exist first or return an explicit status inside the same transaction.
 
-## 15. Tạo full-text index cho Movie
+## 15. Creating a Full-Text Index for Movie
 
-Full-text index cho phép tìm từ trong nhiều property văn bản:
+A full-text index lets you search terms across multiple text properties:
 
 ```cypher
 CREATE FULLTEXT INDEX movieSearch IF NOT EXISTS
@@ -716,13 +716,13 @@ FOR (m:Movie)
 ON EACH [m.title, m.overview];
 ```
 
-Index cần ở trạng thái `ONLINE` trước khi query. Full-text index dùng analyzer để tokenize nội dung; analyzer mặc định của Neo4j là `standard-no-stop-words`. Nếu dữ liệu chủ yếu là tiếng Việt, hãy đánh giá analyzer phù hợp và kiểm thử cách tách từ với dữ liệu thực tế; không mặc định dùng analyzer tiếng Anh.
+The index must reach `ONLINE` state before querying. Full-text indexes use an analyzer to tokenize text; Neo4j's default analyzer is `standard-no-stop-words`. If the data is primarily Vietnamese, evaluate an appropriate analyzer and test tokenization against real content rather than blindly relying on an English-oriented analyzer.
 
-Full-text index không được Cypher planner tự động chọn như range index. Query cần gọi tường minh index bằng `SEARCH` hoặc procedure full-text tương ứng với phiên bản Neo4j/Cypher đang dùng.
+Full-text indexes are not selected automatically by the Cypher planner like range indexes. Queries must invoke the index explicitly via `SEARCH` or the full-text procedure matching your Neo4j/Cypher version.
 
-## 16. Tìm kiếm phim bằng SEARCH trong Cypher 25
+## 16. Searching Movies with SEARCH in Cypher 25
 
-Với Neo4j 2026.09 trở lên và Cypher 25, dùng `SEARCH` clause:
+For Neo4j 2026.09+ and Cypher 25, use the `SEARCH` clause:
 
 ```cypher
 MATCH (movie:Movie)
@@ -739,13 +739,13 @@ RETURN movie.movieId AS movieId,
 ORDER BY score DESC, title ASC;
 ```
 
-`SCORE AS score` trả relevance score của Lucene. Điểm số cao hơn thường cho biết kết quả liên quan hơn trong cùng truy vấn; nó không phải xác suất đúng hoặc phần trăm tương đồng. Không nên so sánh raw score giữa các query string hoặc analyzer khác nhau.
+`SCORE AS score` returns the Lucene relevance score. Higher scores generally indicate better relevance within the same query; they are not probabilities or similarity percentages. Never compare raw scores across different query strings or analyzers.
 
-Parameter `$term` là query string theo cú pháp Lucene, không phải literal Cypher. Việc bind parameter ngăn đầu vào trở thành cú pháp Cypher, nhưng người dùng vẫn có thể nhập cú pháp Lucene như phrase, `AND`, `OR` hoặc field prefix. API cần quyết định có cho phép cú pháp nâng cao đó hay chỉ cung cấp ô tìm kiếm đơn giản.
+The `$term` parameter is a Lucene-syntax query string, not a Cypher literal. Parameter binding prevents input from injecting Cypher syntax, but users can still enter Lucene syntax such as phrases, `AND`, `OR`, or field prefixes. The API must decide whether to permit advanced Lucene syntax or sanitize for a simple search box.
 
-## 17. Tương thích full-text procedure trên phiên bản cũ
+## 17. Full-Text Procedure Compatibility on Older Versions
 
-Với Neo4j trước 2026.09 hoặc ứng dụng dùng Cypher 5, có thể dùng procedure:
+For Neo4j earlier than 2026.09 or applications using Cypher 5, you can use the procedure:
 
 ```cypher
 CALL db.index.fulltext.queryNodes(
@@ -761,11 +761,11 @@ RETURN node.movieId AS movieId,
 ORDER BY score DESC, title ASC;
 ```
 
-Trong Cypher 25, `db.index.fulltext.queryNodes()` đã deprecated từ Neo4j 2026.10 để chuyển sang `SEARCH`. Với triển khai mới trên Cypher 25, ưu tiên cú pháp `SEARCH`; chỉ dùng procedure khi cần tương thích với server/cấu hình cũ.
+In Cypher 25, `db.index.fulltext.queryNodes()` was deprecated starting in Neo4j 2026.10 in favor of `SEARCH`. For new deployments on Cypher 25, prefer the `SEARCH` syntax; use the procedure only when compatibility with older servers or configurations is required.
 
-## 18. DTO cho kết quả tìm kiếm
+## 18. DTO for Search Results
 
-Định nghĩa `MovieSearchHit.java`:
+Define `MovieSearchHit.java`:
 
 ```java
 public record MovieSearchHit(
@@ -776,7 +776,7 @@ public record MovieSearchHit(
 ) {}
 ```
 
-DAO có thể ánh xạ kết quả `SEARCH` bằng `Neo4jClient`:
+The DAO can map `SEARCH` results using `Neo4jClient`:
 
 ```java
 import java.util.List;
@@ -826,11 +826,11 @@ public class MovieSearchDao {
 }
 ```
 
-Giữ alias trong Cypher khớp component DTO. `Neo4jClient` trả DTO phẳng, không hydrate toàn bộ entity graph của Movie.
+Keep Cypher aliases aligned with DTO components. `Neo4jClient` returns flat DTOs without hydrating the entire `Movie` entity graph.
 
-## 19. Kết hợp ba truy vấn trong service
+## 19. Combining All Three Queries in a Service
 
-Tạo service read-only cho ba use case:
+Create a read-only service for the three use cases:
 
 ```java
 import java.util.List;
@@ -876,11 +876,11 @@ public class MovieDiscoveryService {
 }
 ```
 
-Các DAO được inject như Spring bean; `MovieRecommendationDao` được triển khai ở phần 20. Với query chỉ đọc, `readOnly = true` mô tả đúng access mode của transaction và có thể hỗ trợ định tuyến tới reader nếu ứng dụng kết nối cluster bằng routing URI.
+The DAOs are injected as Spring beans; `MovieRecommendationDao` is implemented in section 20. For read-only queries, `readOnly = true` clearly expresses the transaction access mode and can support routing to read replicas when connected to a cluster via a routing URI.
 
-## 20. DAO cho collaborative recommendation
+## 20. DAO for Collaborative Recommendations
 
-Tạo `MovieRecommendationDao.java`:
+Create `MovieRecommendationDao.java`:
 
 ```java
 import java.util.List;
@@ -951,38 +951,38 @@ public class MovieRecommendationDao {
 }
 ```
 
-Trong service/controller, validate `minRating` nằm trong khoảng 0–10, `minOverlap >= 1` và `limit` trong một khoảng nhỏ đã cấu hình. Không cho client yêu cầu hàng nghìn recommendation trong một request.
+In the service or controller, validate that `minRating` is between 0 and 10, `minOverlap >= 1`, and `limit` falls within a small configured cap. Never allow clients to request thousands of recommendations in a single call.
 
-## 21. Đọc kết quả seed data và diễn giải recommendation
+## 21. Reading Seed Results and Interpreting Recommendations
 
-Với dữ liệu mẫu:
+With the sample data:
 
-- Alice và Bob cùng đánh giá `Graph of Stars` từ 8 điểm trở lên.
-- Bob và Carol cùng đánh giá `The Last Orbit` từ 8 điểm trở lên.
-- Bob đánh giá `The Last Orbit` 9 điểm; Carol đánh giá `Beyond the Nebula` 9.5 điểm.
-- Alice chưa đánh giá hai phim này.
+- Alice and Bob both rated `Graph of Stars` at 8 or higher.
+- Bob and Carol both rated `The Last Orbit` at 8 or higher.
+- Bob rated `The Last Orbit` 9; Carol rated `Beyond the Nebula` 9.5.
+- Alice has not rated either of those two movies.
 
-Khi gọi recommendation cho Alice với `minRating = 8`, `minOverlap = 1`, query có thể gợi ý `The Last Orbit` thông qua Bob. `Beyond the Nebula` cần neighbor có overlap với Alice và đã đánh giá phim đó; trong seed hiện tại, Carol không trực tiếp overlap với Alice nên phim này chưa được gợi ý theo quy tắc đơn giản.
+When calling recommendations for Alice with `minRating = 8` and `minOverlap = 1`, the query can recommend `The Last Orbit` via Bob. `Beyond the Nebula` requires a neighbor with overlap with Alice who rated that movie; in the current seed, Carol has no direct overlap with Alice, so that movie is not recommended under this simple rule.
 
-Điều này giúp thấy thuật toán phụ thuộc vào dữ liệu tương tác. Người dùng mới hoặc graph rating thưa có thể không có recommendation. Production thường cần fallback như phim phổ biến, phim mới, cùng thể loại hoặc nội dung tương tự.
+This illustrates how the algorithm depends on interaction density. New users or sparse rating graphs may yield zero recommendations. Production systems usually need fallbacks such as popular movies, new releases, shared genres, or similar content.
 
-## 22. Giới hạn và cải tiến thuật toán recommendation
+## 22. Limitations and Improvements to the Recommendation Algorithm
 
-Truy vấn capstone ưu tiên tính dễ hiểu, không phải thuật toán xếp hạng hoàn chỉnh. Có thể cải tiến theo các hướng:
+The capstone query prioritizes clarity over being a complete ranking algorithm. Potential improvements include:
 
-| Hướng cải tiến | Cách làm |
+| Improvement area | Approach |
 |---|---|
-| Similarity score | Dùng cosine similarity hoặc Pearson correlation trên vector rating chung |
-| Chống neighbor quá phổ biến | Giảm trọng số neighbor có quá nhiều rating hoặc dùng inverse frequency |
-| Content-based fallback | So sánh genre, keyword hoặc embedding của phim người dùng thích |
-| Recency | Tăng trọng số rating gần đây |
-| Diversity | Giới hạn số phim cùng genre hoặc cùng franchise trong top kết quả |
-| Cold start | Dùng phim phổ biến, phim mới hoặc onboarding preference |
-| Rating history | Chuyển `RATED` thành node `Rating` nếu cần nhiều sự kiện đánh giá |
+| Similarity score | Use cosine similarity or Pearson correlation over shared rating vectors |
+| Dampening hyper-active neighbors | Down-weight neighbors with too many ratings or apply inverse frequency weighting |
+| Content-based fallback | Compare genres, keywords, or embeddings of movies the user liked |
+| Recency | Up-weight recent ratings |
+| Diversity | Limit movies from the same genre or franchise in top results |
+| Cold start | Use popular movies, new releases, or onboarding preferences |
+| Rating history | Promote `RATED` to a `Rating` node if multiple rating events are needed |
 
-Nếu một cặp Person–Movie có thể có nhiều relationship `RATED`, query phải xác định rating hiện hành hoặc aggregate theo quy tắc rõ ràng. Không để duplicate relationship làm tăng support giả tạo.
+If a Person–Movie pair can have multiple `RATED` relationships, queries must identify the current rating or aggregate by explicit rules. Never allow duplicate relationships to inflate support artificially.
 
-Một fallback content-based đơn giản có thể dựa trên genre của phim người dùng đã đánh giá cao:
+A simple content-based fallback can rely on the genres of movies the user rated highly:
 
 ```cypher
 MATCH (me:Person {personId: $personId})-[rating:RATED]->(liked:Movie)
@@ -999,87 +999,87 @@ ORDER BY sharedGenres DESC, title ASC
 LIMIT $limit;
 ```
 
-Query này không cần neighbor rating; nó tìm phim cùng thể loại với phim người dùng thích. Có thể dùng khi người dùng mới chưa có đủ overlap cho collaborative filtering. Trong production, nên kết hợp hai nguồn theo một ranking policy rõ ràng và tránh hiển thị cùng một phim hai lần.
+This query needs no peer ratings; it matches movies sharing genres with movies the user enjoyed. It works when new users lack sufficient overlap for collaborative filtering. In production, blend both sources via a clear ranking policy and avoid showing the same movie twice.
 
-## 23. Bảo vệ query và giới hạn tài nguyên
+## 23. Protecting Queries and Limiting Resources
 
-Ba endpoint đều nhận dữ liệu từ client, vì vậy cần validate:
+All three endpoints accept client input, so validate inputs carefully:
 
-- Recommendation: `minRating` từ 0 đến 10, `minOverlap` dương, `limit` có trần.
-- Path: ID nguồn/đích không rỗng, độ dài path cố định ở Cypher, không cho client truyền relationship type tùy ý.
-- Full-text search: query string có độ dài tối đa, `limit` nhỏ, xử lý rõ cú pháp Lucene được phép.
+- Recommendations: `minRating` from 0 to 10, positive `minOverlap`, capped `limit`.
+- Path: non-blank source/target IDs, fixed path bounds in Cypher, never allow clients to pass arbitrary relationship types.
+- Full-text search: maximum query string length, small `limit`, explicit handling of permitted Lucene syntax.
 
-Bind tất cả giá trị qua parameter; không nối `personId`, từ khóa hoặc limit trực tiếp vào chuỗi Cypher. Label, relationship type và tên index là cấu trúc query/schema, nên giữ cố định trong code.
+Bind every value through parameters; never concatenate `personId`, keywords, or limits into Cypher strings. Labels, relationship types, and index names are query/schema structure and should stay fixed in code.
 
-Đặt transaction/query timeout phù hợp, rate limit các endpoint graph nặng và dùng DTO để giới hạn response. Dùng `PROFILE` với dữ liệu gần production để xem cardinality, DB hits và số row trung gian. `LIMIT` giới hạn số kết quả trả về nhưng không tự bảo đảm traversal phía trước rẻ.
+Set appropriate transaction/query timeouts, rate-limit heavy graph endpoints, and use DTOs to bound responses. Run `PROFILE` on production-like data to inspect cardinality, DB hits, and intermediate row counts. `LIMIT` caps returned rows, but it does not automatically guarantee the preceding traversal is cheap.
 
-## 24. Kiểm thử ba chức năng
+## 24. Testing All Three Features
 
-Integration test cần dùng Neo4j thực hoặc môi trường Neo4j test tương thích với Cypher và index đang triển khai.
+Integration tests should run against a real Neo4j instance or a test environment compatible with the deployed Cypher syntax and indexes.
 
-**Recommendation:**
+**Recommendations:**
 
-1. Seed người dùng có một hoặc nhiều phim được đánh giá cao.
-2. Tạo neighbor có phim chung và phim ứng viên được đánh giá cao.
-3. Xác nhận phim đã được người hiện tại đánh giá không xuất hiện.
-4. Xác nhận `support`, `neighborCount`, `averageScore` đúng và thứ tự xếp hạng ổn định.
-5. Kiểm tra người dùng mới không có đủ overlap trả danh sách rỗng hoặc dùng fallback.
+1. Seed a user with one or more highly rated movies.
+2. Create a neighbor with shared movies and a highly rated candidate movie.
+3. Verify movies already rated by the current user do not appear.
+4. Verify `support`, `neighborCount`, and `averageScore` are accurate and ordering is deterministic.
+5. Verify a new user lacking sufficient overlap returns an empty list or uses a fallback.
 
 **Path finding:**
 
-1. Tạo hai diễn viên cùng phim và xác nhận path có hai node, một edge.
-2. Tạo chuỗi ba diễn viên liên kết qua hai phim và xác nhận số hop.
-3. Tạo hai người không có liên kết và xác nhận `Optional.empty()`.
-4. Kiểm tra cùng source/target và giới hạn path tối đa.
-5. Xác nhận DTO chỉ trả tên node, ID và relationship type/property cần thiết.
+1. Create two actors in the same movie and verify a path with two nodes and one edge.
+2. Create a chain of three actors linked across two movies and verify hop count.
+3. Create two disconnected people and verify `Optional.empty()`.
+4. Test identical source/target and maximum path limits.
+5. Verify the DTO returns only required node names, IDs, and relationship types/properties.
 
 **Full-text search:**
 
-1. Tạo full-text index và chờ trạng thái `ONLINE`.
-2. Tìm từ có trong title và từ chỉ có trong overview.
-3. Kiểm tra phrase search và cú pháp Lucene nếu được bật.
-4. Xác nhận score là số và kết quả được xếp theo score giảm dần.
-5. Kiểm tra limit và trường hợp không có kết quả.
+1. Create the full-text index and wait for `ONLINE` status.
+2. Search for terms present in `title` and terms present only in `overview`.
+3. Test phrase searches and Lucene syntax if enabled.
+4. Verify scores are numeric and results sort by descending score.
+5. Test `limit` and zero-match searches.
 
-Không chỉ kiểm tra số lượng kết quả. Hãy xác nhận đúng node, đúng đường đi, đúng loại phim, alias DTO và thứ tự xếp hạng.
+Do not assert only result counts. Verify the exact nodes, paths, movies, DTO aliases, and ranking order.
 
-## 25. Lỗi thường gặp
+## 25. Common Pitfalls
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Fix |
 |---|---|---|
-| Không có recommendation | Người dùng không có phim chung hoặc ngưỡng overlap quá cao | Kiểm tra dữ liệu rating, giảm ngưỡng hợp lý hoặc dùng fallback cold start. |
-| Phim đã đánh giá vẫn xuất hiện | Thiếu điều kiện `NOT EXISTS` | Loại candidate đã có `RATED` từ người hiện tại. |
-| Support cao bất thường | Có nhiều relationship `RATED` trùng giữa một cặp người/phim | Bảo đảm invariant một rating hiện tại hoặc chuyển lịch sử rating thành node. |
-| Không tìm thấy đường liên kết | Không có path trong giới hạn hop hoặc dữ liệu ACTED_IN thiếu | Kiểm tra relationship direction/type và giới hạn độ dài. |
-| Path query quá tốn tài nguyên | Traversal không có upper bound hoặc dùng `allShortestPaths` trên graph lớn | Giới hạn hop và chỉ trả một shortest path nếu đủ nghiệp vụ. |
-| Full-text query không tìm thấy phim | Index chưa `ONLINE`, sai index name hoặc property chưa được index | Kiểm tra `SHOW FULLTEXT INDEXES` và schema. |
-| `SEARCH` không được hỗ trợ | Neo4j/Cypher version cũ | Dùng procedure full-text tương thích với Cypher 5 hoặc nâng cấp. |
-| DTO có field null | Alias không khớp component hoặc query không trả cột | Đối chiếu `RETURN` alias và mapper. |
-| Score bị hiểu như phần trăm | Nhầm relevance score với xác suất | Dùng score để xếp hạng tương đối trong cùng truy vấn. |
-| Query chậm dù `LIMIT` nhỏ | Nhiều candidate được duyệt trước khi limit | Giới hạn traversal, lọc sớm, index root và kiểm tra `PROFILE`. |
+| No recommendations returned | User has no shared movies or overlap threshold is too high | Check rating data, lower thresholds sensibly, or add a cold-start fallback |
+| Already-rated movies still appear | Missing `NOT EXISTS` filter | Exclude candidates with an existing `RATED` edge from the current user |
+| Abnormally high support | Duplicate `RATED` relationships between the same person/movie pair | Enforce single-current-rating invariant or promote rating history to nodes |
+| No connection path found | No path within hop limit or missing `ACTED_IN` data | Check relationship direction/type and path length bounds |
+| Path query consumes excessive resources | Unbounded traversal or `allShortestPaths` on a large graph | Cap hops and return one shortest path when sufficient |
+| Full-text query finds no movies | Index not `ONLINE`, wrong index name, or property unindexed | Check `SHOW FULLTEXT INDEXES` and schema |
+| `SEARCH` unsupported | Older Neo4j/Cypher version | Use Cypher 5-compatible full-text procedure or upgrade |
+| DTO has null fields | Alias mismatches component or query omits column | Match `RETURN` aliases against the mapper |
+| Score interpreted as percentage | Confusing relevance score with probability | Use score solely for relative ranking within the same query |
+| Query slow despite small `LIMIT` | Many candidates scanned before limit | Bound traversal, filter early, index roots, and inspect `PROFILE` |
 
-## 26. Quy trình hoàn thành capstone
+## 26. Capstone Completion Workflow
 
-1. Tạo node model `Person`, `Movie`, `Genre` với business ID và `@Version`.
-2. Tạo `ActingCredit` và `MovieRating` bằng `@RelationshipProperties`, `@TargetNode`, `@RelationshipId`.
-3. Tạo uniqueness constraints cho `personId`, `movieId`, `genreId`.
-4. Tạo full-text index `movieSearch` trên `Movie.title` và `Movie.overview`.
-5. Seed graph nhỏ có người, phim, diễn xuất và rating để kiểm thử.
-6. Tạo repository cho thao tác CRUD entity.
-7. Viết collaborative filtering query và ánh xạ `MovieRecommendation`.
-8. Viết shortest path query có giới hạn hop và ánh xạ `ConnectionPath`.
-9. Viết full-text query theo Cypher version và ánh xạ `MovieSearchHit`.
-10. Gom ba chức năng vào service read-only và validate tham số ở API boundary.
-11. Dùng integration test kiểm tra kết quả, ranking, path, index state và trường hợp không có dữ liệu.
-12. Dùng `PROFILE` và dữ liệu lớn hơn để đánh giá chi phí query trước khi triển khai.
+1. Create node models `Person`, `Movie`, and `Genre` with business IDs and `@Version`.
+2. Create `ActingCredit` and `MovieRating` using `@RelationshipProperties`, `@TargetNode`, and `@RelationshipId`.
+3. Create uniqueness constraints for `personId`, `movieId`, and `genreId`.
+4. Create the `movieSearch` full-text index on `Movie.title` and `Movie.overview`.
+5. Seed a small graph with people, movies, acting credits, and ratings for testing.
+6. Create repositories for entity CRUD operations.
+7. Write the collaborative filtering query and map `MovieRecommendation`.
+8. Write the hop-bounded shortest path query and map `ConnectionPath`.
+9. Write the full-text query for your Cypher version and map `MovieSearchHit`.
+10. Group all three features in a read-only service and validate parameters at the API boundary.
+11. Write integration tests verifying results, ranking, paths, index state, and empty cases.
+12. Use `PROFILE` with larger datasets to evaluate query cost before deploying.
 
-## 27. Ghi nhớ
+## 27. Key Takeaways
 
-Recommendation, path finding và full-text search là ba cách khai thác graph khác nhau. Collaborative filtering tìm người có rating chung rồi lấy phim họ đánh giá cao mà người hiện tại chưa xem. `shortestPath` tìm một đường đi ít relationship nhất trong phạm vi hop được giới hạn; nó không phải weighted path algorithm. Full-text index dùng Lucene để tìm token trong property văn bản và trả relevance score để xếp hạng.
+Recommendations, path finding, and full-text search are three distinct ways to leverage a graph. Collaborative filtering finds peers with shared ratings and recommends movies they liked that the current user hasn't seen. `shortestPath` finds a path with the fewest relationships within a hop bound; it is not a weighted path algorithm. Full-text indexes use Lucene to match tokens across text properties and return relevance scores for ranking.
 
-Trong Spring Data Neo4j, hãy dùng `@Node` cho thực thể độc lập, `@RelationshipProperties` cho dữ liệu thuộc cạnh và `@Version` cho optimistic locking. Với các truy vấn chuyên biệt, `Neo4jClient` giúp bind tham số, kiểm soát Cypher và ánh xạ record thành DTO mà không hydrate toàn bộ graph. Luôn tạo constraint/index qua schema migration, giới hạn query, kiểm thử trên Neo4j thật và đo bằng `PROFILE` trước khi đưa capstone vào production.
+In Spring Data Neo4j, use `@Node` for independent entities, `@RelationshipProperties` for edge data, and `@Version` for optimistic locking. For specialized queries, `Neo4jClient` lets you bind parameters, control Cypher, and map records into DTOs without hydrating the entire graph. Always manage constraints and indexes via schema migrations, bound queries, test against real Neo4j, and measure with `PROFILE` before shipping the capstone to production.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j – Object Mapping](https://docs.spring.io/spring-data/neo4j/reference/object-mapping.html)
 - [Spring Data Neo4j – Neo4jClient](https://docs.spring.io/spring-data/neo4j/reference/faq.html)

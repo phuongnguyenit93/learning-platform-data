@@ -1,35 +1,35 @@
-# Correlation giữa chunk request và reply trong Spring Batch Remote Chunking
+# Correlation Between Chunk Requests and Replies in Spring Batch Remote Chunking
 
-Trong **remote chunking**, manager đọc dữ liệu, gửi từng `ChunkRequest` qua middleware cho các worker, rồi đợi những `ChunkResponse` tương ứng trước khi kết thúc step. Nếu có nhiều chunk và nhiều worker chạy đồng thời, reply có thể đến **không theo thứ tự gửi**, được giao lại nhiều lần hoặc đến khi manager đã restart. Vì vậy, câu hỏi vận hành quan trọng không phải chỉ là “đã nhận bao nhiêu reply?”, mà là: **reply này thuộc yêu cầu nào, thuộc lần thực thi nào và còn hợp lệ để ghi nhận hay không?**
+In **remote chunking**, the manager reads data, sends each `ChunkRequest` through middleware to workers, and waits for the matching `ChunkResponse`s before completing the step. When multiple chunks and workers run concurrently, replies can arrive **out of send order**, be redelivered multiple times, or arrive after the manager has restarted. Therefore, the critical operational question is not just "how many replies arrived?", but: **which request does this reply belong to, which execution attempt does it belong to, and is it still valid to accept?**
 
-Bài học thuộc chương **Middleware remote chunking** của module `SPRING_BATCH_SCALING_OPERATIONS`. Trong mục tiêu mở rộng Spring Batch cho workload dữ liệu lớn, ta sẽ làm rõ cơ chế correlation ở payload và broker, thiết kế request/reply an toàn cho nhiều worker, xử lý timeout, duplicate, stale reply, retry/restart, đồng thời đo thông lượng và nút thắt. Phần API minh họa dựa trên **Spring Batch Integration 5.x**; các ví dụ có thêm envelope/audit là **thiết kế ứng dụng**, không mặc định được Spring Batch tạo sẵn.
+This lesson belongs to the **Remote Chunking Middleware** chapter of the `SPRING_BATCH_SCALING_OPERATIONS` module. Under the goal of scaling Spring Batch for high-volume workloads, you will clarify correlation mechanisms in payloads and brokers, design multi-worker-safe request/reply flows, handle timeouts, duplicates, stale replies, and retries/restarts, while measuring throughput and bottlenecks. Illustrated APIs are based on **Spring Batch Integration 5.x**; examples adding custom envelopes/auditing are **application-level designs**, not provided automatically by Spring Batch.
 
-## 1. Tại sao request–reply cần correlation?
+## 1. Why Does Request–Reply Require Correlation?
 
-Giả sử manager đọc 300 đơn hàng, chia thành ba chunk, mỗi chunk 100 item. Ba worker nhận xử lý:
+Suppose the manager reads 300 orders and splits them into three chunks of 100 items each. Three workers process them:
 
 ```text
-Manager gửi:      request #41   request #42   request #43
-                         |             |             |
-Worker:               worker A      worker B      worker C
-Thời gian xử lý:         8 s           2 s          5 s
+Manager sends:     request #41   request #42   request #43
+                        |             |             |
+Worker:              worker A      worker B      worker C
+Processing time:        8 s           2 s          5 s
 
-Thứ tự reply về:  reply #42  ->  reply #43  ->  reply #41
+Reply arrival order: reply #42  ->  reply #43  ->  reply #41
 ```
 
-Nếu manager đoán “reply đầu tiên chắc là kết quả của request đầu tiên”, kết quả có thể bị ghép sai. Lỗi còn nghiêm trọng hơn nếu:
+If the manager guesses "the first reply must be the result of the first request," results get mismatched. Even worse failures arise when:
 
-- Worker xử lý xong, nhưng reply bị mất và request được broker **redeliver**.
-- Reply trùng đến sau khi kết quả ban đầu đã được tính vào tiến độ.
-- Hai `JobExecution` chạy đồng thời trên cùng hạ tầng nhắn tin.
-- Manager restart; reply thuộc lần chạy cũ còn nằm trong queue.
-- Request thành công về giao vận nhưng worker trả kết quả `FAILED` do nghiệp vụ.
+- A worker finishes, the reply is lost, and the broker **redelivers** the request.
+- A duplicate reply arrives after the initial result was already counted toward progress.
+- Two `JobExecution`s run concurrently on the same messaging infrastructure.
+- The manager restarts while replies from the prior run remain in the queue.
+- Transport succeeds, yet the worker returns a `FAILED` business outcome.
 
-**Correlation** là tập quy tắc gắn reply với request gốc và quyết định có chấp nhận reply đó vào trạng thái step hiện tại hay không. Đây là yêu cầu về **tính đúng**, không chỉ là tiện ích để tìm log.
+**Correlation** is the set of rules tying a reply to its original request and deciding whether to accept that reply into the current step's state. It is a **correctness** requirement, not merely a convenience for searching logs.
 
-## 2. Chuỗi request/reply trong Spring Batch
+## 2. The Request/Reply Chain in Spring Batch
 
-Mô hình điển hình:
+Typical model:
 
 ```mermaid
 sequenceDiagram
@@ -44,122 +44,122 @@ sequenceDiagram
     RQ->>WB: Request #42
     WB->>PQ: ChunkResponse(jobId, seq=42)
     PQ-->>M: Reply #42
-    Note over M: Đối chiếu #42, không gán cho #41
+    Note over M: Match #42, do not assign to #41
     WA->>PQ: ChunkResponse(jobId, seq=41)
     PQ-->>M: Reply #41
-    Note over M: Đủ phản hồi hợp lệ -> đánh giá step
+    Note over M: Enough valid replies -> evaluate step
 ```
 
-Các vai trò:
+Responsibilities:
 
-| Thành phần | Trách nhiệm đối với correlation |
+| Component | Correlation responsibility |
 | --- | --- |
-| Manager | Tạo request; biết những chunk đã gửi và kết quả nào đang chờ |
-| `ChunkRequest<T>` | Mang item và metadata để worker hiểu chunk nào đang xử lý |
-| Worker/`ChunkHandler` | Xử lý chunk và trả response gắn với request ban đầu |
-| `ChunkResponse` | Chứa thông tin nhận diện request và kết quả thành công/thất bại |
-| Broker | Chuyển request và reply; **không hiểu tự động ngữ nghĩa `StepContribution`** |
-| Reply channel/adapter | Đưa reply về manager đúng nơi; không được đánh mất metadata cần thiết |
-| `JobRepository` | Lưu trạng thái job/step để theo dõi và restart, **không tự là kho lưu request/reply của broker** |
+| Manager | Creates requests; tracks which chunks were sent and which results are awaited |
+| `ChunkRequest<T>` | Carries items and metadata so the worker knows which chunk it is processing |
+| Worker/`ChunkHandler` | Processes the chunk and returns a response linked to the original request |
+| `ChunkResponse` | Contains request-identifying metadata and success/failure outcome |
+| Broker | Transports requests and replies; **does not natively understand `StepContribution` semantics** |
+| Reply channel/adapter | Delivers replies back to the right manager without dropping required metadata |
+| `JobRepository` | Persists job/step state for tracking and restart; **is not itself the broker's request/reply store** |
 
-Remote chunking khác **remote partitioning**: manager remote chunking đọc và phát các **chunk**, còn worker thường xử lý chunk thông qua message flow. Không được suy ra “mỗi worker message = một `StepExecution` riêng” như trong partitioning.
+Remote chunking differs from **remote partitioning**: a remote chunking manager reads and dispatches **chunks**, whereas workers typically process chunks through a message flow. Never assume "one worker message = one separate `StepExecution`" as in partitioning.
 
-## 3. Trường nhận diện ở payload: jobId và sequence
+## 3. Identifying Fields in the Payload: jobId and sequence
 
-Trong Spring Batch Integration 5.x, `ChunkRequest<T>` mang các thông tin như `sequence`, `jobId`, `items` và `StepContribution`; `ChunkResponse` phản ánh kết quả xử lý với `sequence`, `jobId`, thông tin đóng góp/trạng thái và chi tiết lỗi theo API của phiên bản đang dùng.
+In Spring Batch Integration 5.x, `ChunkRequest<T>` carries fields such as `sequence`, `jobId`, `items`, and `StepContribution`; `ChunkResponse` reflects the processing outcome with `sequence`, `jobId`, contribution/status info, and error details per your version's API.
 
-Hình dung logic:
+Logical visualization:
 
 ```text
 Request:
   jobId: 9182
   sequence: 41
   items: [item-1, ..., item-100]
-  contribution: <StepContribution của framework>
+  contribution: <framework StepContribution>
 
 Response:
   jobId: 9182
   sequence: 41
   successful: true
-  contribution: <kết quả đóng góp của worker>
+  contribution: <worker contribution result>
 ```
 
-Đây là **biểu diễn ý nghĩa**, không phải JSON wire format mặc định. Khi dùng serializer hoặc adapter tự viết, phải giữ đúng kiểu và hợp đồng của `ChunkRequest`/`ChunkResponse`. Không thể bỏ `StepContribution` hay thay response bằng một JSON `{"ok":true}` rồi kỳ vọng builder chuẩn vẫn xử lý đúng.
+This is a **conceptual representation**, not the default JSON wire format. When using custom serializers or adapters, preserve the exact types and contract of `ChunkRequest`/`ChunkResponse`. You cannot drop `StepContribution` or replace the response with JSON `{"ok":true}` and expect standard builders to behave properly.
 
-**Vì sao chỉ dùng sequence là nguy hiểm?** Sequence `41` có thể được dùng lại ở job/lần chạy khác. Để nhận diện trong không gian có nhiều job, cần ít nhất một ngữ cảnh chạy job cùng với sequence (và khi ứng dụng tự thêm nhiều step/route thì có thể thêm step identity).
+**Why is using `sequence` alone dangerous?** Sequence `41` can repeat in another job or run. To identify chunks in a multi-job space, you need at least a job execution context alongside the sequence (and if the application adds multiple steps/routes, a step identity as well).
 
-Một mô hình kiểm tra hữu ích cho **envelope do ứng dụng thiết kế**:
+A helpful mental model for an **application-designed envelope**:
 
 ```text
 transportCorrelation =
     (executionAttemptId, stepName, chunkSequence)
 
 businessIdempotency =
-    (businessRunId, businessItemId hoặc businessOperationId)
+    (businessRunId, businessItemId or businessOperationId)
 ```
 
-Hai khóa phục vụ **hai mục tiêu khác nhau**:
+The two keys serve **two distinct purposes**:
 
-- `transportCorrelation`: reply còn thuộc request đang chờ trong **lần thực thi hiện tại** hay không?
-- `businessIdempotency`: nếu nghiệp vụ bị thực hiện lại sau crash/restart, side effect đã được commit trước đó có bị tạo trùng không?
+- `transportCorrelation`: does this reply still belong to a pending request in the **current execution**?
+- `businessIdempotency`: if business logic runs again after a crash/restart, will an already-committed side effect be duplicated?
 
-**Không đồng nhất mọi loại ID:** `JobInstance` có thể tồn tại qua nhiều lần restart, trong khi các `JobExecution` là các lần thực thi riêng. Trường `jobId` trong object Spring Batch phải được dùng theo đúng semantics của phiên bản API; không tự mặc định nó chính là `businessRunId` hoặc một broker message ID bền vững. Nếu thêm `executionAttemptId`/`stepName` vào custom envelope, adapter phải map và kiểm chứng chúng ở cả hai chiều.
+**Do not conflate every ID type:** a `JobInstance` can span multiple restarts, whereas `JobExecution`s are individual execution attempts. The `jobId` field on Spring Batch objects must be used according to your API version's semantics; do not assume it always equals an application `businessRunId` or a durable broker message ID. If you add `executionAttemptId`/`stepName` to a custom envelope, adapters must map and validate them in both directions.
 
-## 4. Correlation của Spring Batch khác correlation ID của broker
+## 4. Spring Batch Correlation Differs from Broker Correlation IDs
 
-Một message đi qua ít nhất hai lớp metadata:
+A message passes through at least two metadata layers:
 
-| Lớp | Thuộc tính minh họa | Mục tiêu | Có tự đồng bộ với lớp còn lại? |
+| Layer | Illustrative attributes | Goal | Automatically synced with other layers? |
 | --- | --- | --- | --- |
-| Spring Batch payload | `ChunkRequest.jobId`, `sequence`; reply tương ứng | Liên hệ kết quả với chunk mà framework quản lý | Không mặc định |
-| Spring Messaging headers | `correlationId`, `sequenceNumber`, `sequenceSize` hoặc header riêng | Điều phối endpoint/aggregator và tracing khi có cấu hình | Tùy transformer/header mapper |
-| AMQP/RabbitMQ properties | `correlationId`, `replyTo`, `messageId` | Route reply và theo dõi ở broker | Tùy adapter/converter |
-| JMS headers | `JMSCorrelationID`, `JMSReplyTo`, `JMSMessageID` | Request/reply theo giao thức JMS | Tùy JMS header mapper |
-| Nghiệp vụ | `runId`, `invoiceId`, `operationId` | Idempotency và đối soát kết quả cuối | Không |
+| Spring Batch payload | `ChunkRequest.jobId`, `sequence`; matching reply | Links result to the framework-managed chunk | Not by default |
+| Spring Messaging headers | `correlationId`, `sequenceNumber`, `sequenceSize`, or custom headers | Coordinates endpoints/aggregators and tracing when configured | Depends on transformer/header mapper |
+| AMQP/RabbitMQ properties | `correlationId`, `replyTo`, `messageId` | Reply routing and broker-level tracking | Depends on adapter/converter |
+| JMS headers | `JMSCorrelationID`, `JMSReplyTo`, `JMSMessageID` | JMS protocol request/reply | Depends on JMS header mapper |
+| Business layer | `runId`, `invoiceId`, `operationId` | Idempotency and final result reconciliation | No |
 
-Ví dụ:
+For example:
 
-- `messageId` do broker/producer cấp cho một lần phát message **có thể khác** giữa hai lần publish cùng chunk.
-- `replyTo` chỉ nơi gửi phản hồi, **không tự cho biết phản hồi thuộc chunk nào**.
-- `correlationId` của broker có thể là một mã chuỗi do ứng dụng định nghĩa, nhưng nếu không cấu hình bridge và mapper thì không bảo đảm trùng với `jobId/sequence` trong payload.
-- `sequenceNumber`/`sequenceSize` của Spring Integration aggregator là header phục vụ một giao thức kết hợp message; **không tự là `ChunkRequest.sequence`**.
+- A broker/producer-assigned `messageId` for a message publish **can differ** across two publishes of the same chunk.
+- `replyTo` indicates where to send a reply, **not which chunk the reply belongs to**.
+- A broker `correlationId` can be an application-defined string, yet without configured bridges and mappers it is not guaranteed to match payload `jobId/sequence`.
+- Spring Integration aggregator's `sequenceNumber`/`sequenceSize` headers serve a message-grouping protocol; **they are not automatically `ChunkRequest.sequence`**.
 
-**Nguyên tắc:** dùng metadata payload của framework để tôn trọng protocol remote chunking; dùng broker headers để **định tuyến, truy vết và hỗ trợ đối chiếu**; dùng business key riêng để xử lý lặp an toàn. Không lấy một header thay thế một tầng khác nếu chưa có thiết kế mapping và test rõ ràng.
+**Rule:** use framework payload metadata to honor the remote chunking protocol; use broker headers for **routing, tracing, and supporting cross-checks**; use dedicated business keys for safe duplicate handling. Never substitute one layer's header for another without explicit mapping and tests.
 
-## 5. Đường đi của một reply đúng
+## 5. Path of a Valid Reply
 
-Một response chỉ được ghi nhận khi đáp ứng tất cả điều kiện do giao thức và ứng dụng yêu cầu.
+A response should only be recorded when it satisfies every condition required by the protocol and application.
 
 ```mermaid
 flowchart TD
-    A["Manager nhận message từ reply channel"] --> B{"Giải mã thành ChunkResponse hợp lệ?"}
-    B -- Không --> Q["Reject/quarantine + cảnh báo converter"]
-    B -- Có --> C{"Đúng job/execution đang chờ?"}
-    C -- Không --> L["Stale hoặc sai destination: cô lập"]
-    C -- Có --> D{"Đúng sequence/request pending?"}
-    D -- Không --> U["Unknown hoặc duplicate: phân loại"]
-    D -- Có --> E{"Response báo thành công?"}
-    E -- Không --> F["Ghi lỗi chunk và xử lý thất bại"]
-    E -- Có --> G["Ghi nhận reply đúng một lần"]
-    G --> H{"Còn pending requests?"}
-    H -- Có --> I["Tiếp tục chờ"]
-    H -- Không --> J["Đánh giá kết thúc step"]
+    A["Manager receives message from reply channel"] --> B{"Decodes to valid ChunkResponse?"}
+    B -- No --> Q["Reject/quarantine + converter alert"]
+    B -- Yes --> C{"Matches waiting job/execution?"}
+    C -- No --> L["Stale or wrong destination: isolate"]
+    C -- Yes --> D{"Matches pending sequence/request?"}
+    D -- No --> U["Unknown or duplicate: classify"]
+    D -- Yes --> E{"Response reports success?"}
+    E -- No --> F["Record chunk error and handle failure"]
+    E -- Yes --> G["Record reply exactly once"]
+    G --> H{"Pending requests remain?"}
+    H -- Yes --> I["Continue waiting"]
+    H -- No --> J["Evaluate step completion"]
 ```
 
-Luồng trên là **logic thiết kế/kiểm chứng**, không mô tả một API cấu hình sẵn tên “ReplyRouter” trong Spring Batch. Một số khâu do `ChunkMessageChannelItemWriter` và các thành phần framework đảm nhận; nếu có nhiều manager, header tùy chỉnh hoặc restart phức tạp, cần kiểm tra hành vi thực tế của phiên bản tích hợp và bổ sung lớp định tuyến/giám sát phù hợp.
+The flow above is **design/verification logic**, not a built-in Spring Batch API named "ReplyRouter". Parts of it are handled by `ChunkMessageChannelItemWriter` and framework internals; when running multiple managers, custom headers, or complex restarts, verify your integration version's actual behavior and add routing/monitoring layers as needed.
 
-**Phân biệt hai điều:**
+**Distinguish two states:**
 
-1. **Reply đã đến:** message xuất hiện ở reply queue hoặc đã được adapter chuyển vào `PollableChannel`.
-2. **Reply đã được chấp nhận:** manager xác định đúng request, kết quả hợp lệ và phản ánh trong tiến độ của step.
+1. **Reply arrived:** the message appeared in the reply queue or was moved by the adapter into the `PollableChannel`.
+2. **Reply accepted:** the manager matched the exact request, validated the result, and reflected it in step progress.
 
-Queue depth giảm không chứng minh điều (2). Tương tự, nhận đủ N message không chứng minh đã nhận đủ N **request khác nhau**, vì có thể có duplicate.
+Queue depth dropping does not prove (2). Likewise, receiving N messages does not prove N **distinct requests** were answered, because duplicates can exist.
 
-## 6. Cấu hình channel ở manager và worker
+## 6. Channel Configuration on Manager and Worker
 
-Ví dụ dưới tập trung vào điểm kết nối request/reply của Spring Batch Integration 5.x. Giả sử ứng dụng đã có `JobRepository`, `PlatformTransactionManager`, `ItemReader`, `ItemProcessor`, `ItemWriter` và các adapter broker tương ứng.
+The examples below focus on the Spring Batch Integration 5.x request/reply connection points. Assume the application already provides `JobRepository`, `PlatformTransactionManager`, `ItemReader`, `ItemProcessor`, `ItemWriter`, and the corresponding broker adapters.
 
-### 6.1. Manager sử dụng MessageChannel và PollableChannel
+### 6.1. Manager Using MessageChannel and PollableChannel
 
 ```java
 import org.springframework.batch.core.Step;
@@ -207,15 +207,15 @@ class ManagerRemoteChunkConfig {
 }
 ```
 
-Tại đây:
+Here:
 
-- `outputChannel` là đường phát request, thường nối tới **broker outbound adapter**.
-- `inputChannel` là đường nhận reply; bản 5.x dùng `PollableChannel`, thường là `QueueChannel` nối từ **broker inbound adapter**.
-- `RemoteChunkingManagerStepBuilder` tạo các thành phần manager (bao gồm `ChunkMessageChannelItemWriter`) theo giao thức Spring Batch Integration. Không tự thay bằng `ItemWriter` chỉ gửi danh sách item rồi bỏ reply/contribution.
+- `outputChannel` is the request dispatch path, normally wired to a **broker outbound adapter**.
+- `inputChannel` is the reply receive path; 5.x expects a `PollableChannel`, often a `QueueChannel` fed by a **broker inbound adapter**.
+- `RemoteChunkingManagerStepBuilder` wires the manager components (including `ChunkMessageChannelItemWriter`) per the Spring Batch Integration protocol. Never replace it with a custom `ItemWriter` that merely sends item lists and ignores replies/contributions.
 
-**Cảnh báo:** `QueueChannel` mặc định là queue **trong bộ nhớ manager JVM**, không phải kho durable. Broker có lưu reply bền vững không và khi nào inbound adapter ACK là một bài toán khác, cần kiểm tra nhất quán để tránh reply biến mất sau crash.
+**Warning:** a default `QueueChannel` is an **in-memory queue inside the manager JVM**, not a durable store. Whether the broker persists replies and when the inbound adapter ACKs are separate concerns that must align so replies do not vanish on a crash.
 
-### 6.2. Worker cần phản hồi qua đúng reply channel
+### 6.2. Worker Must Reply Through the Proper Reply Channel
 
 ```java
 import org.springframework.batch.integration.chunk.RemoteChunkingWorkerBuilder;
@@ -257,13 +257,13 @@ class WorkerRemoteChunkConfig {
 }
 ```
 
-Broker adapter phải nối **manager requests → request destination → worker requests** và **worker replies → reply destination → manager replies**. Các bean trong ví dụ chưa cung cấp AMQP/JMS broker configuration, converter, listener container, retry, DLQ hoặc JobLauncher; đây là phần cốt lõi để thấy API và hướng đi của dữ liệu.
+Broker adapters must connect **manager requests → request destination → worker requests** and **worker replies → reply destination → manager replies**. These beans omit AMQP/JMS broker config, converters, listener containers, retries, DLQs, and JobLaunchers; they show the core API and data direction.
 
-`Invoice` là DTO nghiệp vụ do ứng dụng định nghĩa. Nếu worker nhận item là kiểu khác sau deserialize, lỗi conversion có thể xảy ra **trước khi processor chạy**, dẫn đến manager không nhận reply như mong đợi.
+`Invoice` is an application-defined business DTO. If the worker receives a different type after deserialization, a conversion error may strike **before the processor runs**, leaving the manager without expected replies.
 
-## 7. Ví dụ custom correlation envelope rõ ràng
+## 7. Example Explicit Custom Correlation Envelope
 
-Nếu có nhiều manager hoặc ứng dụng cần audit độc lập với Spring Batch, có thể tạo một **envelope bổ sung** cho transport. Ví dụ Java sau dùng record bất biến để biểu diễn khóa correlation:
+When running multiple managers or requiring auditing independent of Spring Batch, you can add a **supplementary transport envelope**. The Java example below uses immutable records for the correlation key:
 
 ```java
 import java.util.Objects;
@@ -277,7 +277,7 @@ public record ChunkCorrelationKey(
         if (executionAttemptId == null || executionAttemptId.isBlank()
                 || stepName == null || stepName.isBlank()
                 || chunkSequence < 0) {
-            throw new IllegalArgumentException("Correlation key không hợp lệ");
+            throw new IllegalArgumentException("Invalid correlation key");
         }
     }
 
@@ -297,22 +297,22 @@ record ChunkReplyEnvelope(
 }
 ```
 
-Đoạn trên là ví dụ cho **protocol ứng dụng**: nó không thay thế các trường `jobId`, `sequence`, `StepContribution` của `ChunkRequest/ChunkResponse` chuẩn. Nếu muốn thêm envelope như vậy vào luồng Spring Batch:
+This illustrates an **application protocol**: it does not replace `jobId`, `sequence`, or `StepContribution` on standard `ChunkRequest/ChunkResponse`. To layer such an envelope onto a Spring Batch flow:
 
-1. Bên manager tạo correlation từ **ID của execution/step hiện tại** và sequence, rồi đính kèm vào message header hoặc wrapper.
-2. Bên worker **giữ nguyên** correlation khi trả reply; không tạo ID ngẫu nhiên mới.
-3. Bên manager kiểm tra correlation của wrapper với **payload của framework** trước khi chấp nhận.
-4. Các adapter AMQP/JMS phải bảo toàn header/custom wrapper ở cả hai chiều; test bằng broker thật.
+1. On the manager, build the correlation key from the **current execution/step ID** and sequence, attaching it to a message header or wrapper.
+2. On the worker, **preserve** the correlation key on reply; never mint a fresh random ID.
+3. On the manager, cross-check the wrapper's correlation against the **framework payload** before accepting.
+4. AMQP/JMS adapters must preserve the custom header/wrapper in both directions; verify against a real broker.
 
-Trong production, nên dùng encoding không gây nhập nhằng (ví dụ UUID, các trường JSON riêng hoặc length-prefix) thay vì luôn nối chuỗi bằng dấu `:` nếu ID có thể chứa ký tự phân cách. Hàm `toTransportId()` ở đây chỉ minh họa.
+In production, use an unambiguous encoding (e.g., UUIDs, separate JSON fields, or length-prefixing) rather than naive `:` concatenation if IDs can contain delimiters. `toTransportId()` here is illustrative only.
 
-### 7.1. Đặt header qua Spring Messaging
+### 7.1. Setting Headers via Spring Messaging
 
 ```java
 import org.springframework.messaging.Message;
 import org.springframework.messaging.support.MessageBuilder;
 
-// Ví dụ với envelope ứng dụng đã được kiểm tra hợp lệ.
+// Example with a validated application envelope.
 ChunkReplyEnvelope reply = getReplyFromBusinessHandler();
 String correlationId = reply.correlation().toTransportId();
 
@@ -322,65 +322,65 @@ Message<ChunkReplyEnvelope> message = MessageBuilder
         .build();
 ```
 
-`getReplyFromBusinessHandler()` là **pseudocode thể hiện nơi nhận kết quả**, không phải API Spring Batch. Khi chạy thật cần thực hiện trong một class có method xử lý, không copy các dòng này như file Java độc lập.
+`getReplyFromBusinessHandler()` is **pseudocode showing where results originate**, not a Spring Batch API. In real code, place it inside a class method rather than copying these lines as a standalone Java file.
 
-Đừng nhầm header `batchCorrelationId` tự đặt với `AmqpHeaders.CORRELATION_ID` hoặc `JMSCorrelationID`. Để broker route/trace bằng correlation ID, cần **mapping tường minh** từ header ứng dụng sang thuộc tính broker (và ngược lại); nếu không, nó chỉ là custom header nội bộ. Đồng thời, worker phải giữ protocol `ChunkResponse` chuẩn nếu đang dùng builders Spring Batch Integration.
+Do not confuse a custom `batchCorrelationId` header with `AmqpHeaders.CORRELATION_ID` or `JMSCorrelationID`. For the broker to route/trace by correlation ID, **explicitly map** the application header to the broker property (and back); otherwise it stays an internal custom header. At the same time, workers must preserve the standard `ChunkResponse` protocol when using Spring Batch Integration builders.
 
-## 8. Nhiều manager: reply queue có thể bị “nhận nhầm”
+## 8. Multiple Managers: Reply Queues Can Be "Misconsumed"
 
-Một lỗi kiến trúc tinh vi xảy ra khi hai manager độc lập cùng nghe một reply queue theo mô hình **competing consumers**:
+A subtle architectural bug occurs when two independent managers consume from one shared reply queue as **competing consumers**:
 
 ```mermaid
 flowchart LR
-    A["Manager A chờ reply A:41"] --> R[("Shared reply queue")]
-    B["Manager B chờ reply B:17"] --> R
+    A["Manager A awaits reply A:41"] --> R[("Shared reply queue")]
+    B["Manager B awaits reply B:17"] --> R
     W["Workers"] --> R
-    R -- "Broker phân phối message tới 1 consumer" --> A
-    R -- "Không bảo đảm tới đúng manager" --> B
+    R -- "Broker delivers message to 1 consumer" --> A
+    R -- "No guarantee it reaches the right manager" --> B
 ```
 
-Nếu reply của A được broker giao cho inbound consumer của B, việc đơn giản là “B thấy ID không khớp và bỏ qua” có thể **làm A mất reply** nếu message đã bị ACK. Không nên thiết kế một queue chung cho các manager chỉ dựa trên hy vọng chúng nhận đúng thông điệp.
+If Manager A's reply is delivered by the broker to Manager B's inbound consumer, simply having "B notice the ID mismatch and ignore it" **loses the reply for A** once the message is ACKed. Never put multiple managers on one shared reply queue hoping each happens to get its own messages.
 
-Các phương án:
+Options:
 
-| Topology reply | Ưu điểm | Điểm cần bảo vệ |
+| Reply topology | Pros | What must be guarded |
 | --- | --- | --- |
-| Reply queue riêng theo manager instance/attempt | Tránh tranh nhau nhận reply; dễ định tuyến | Restart khi tên queue đổi, cleanup, reply trễ vào queue cũ |
-| Reply router/gateway tập trung, có lưu pending correlation | Có thể dùng queue vào chung rồi phân tuyến | Router phải bền vững, tránh mất message giữa ACK và giao tiếp phía trong |
-| Reply destination bền vững theo nhóm/job với consumer có quyền sở hữu rõ | Hạn chế tạo queue mới liên tục | Cơ chế cấp quyền sở hữu/lease, failover, stale reply |
-| Broker reply-to theo request | Giảm wiring thủ công với một số transport | Adapter/worker phải sao chép reply address đúng cách, xử lý timeout/restart |
+| Dedicated reply queue per manager instance/attempt | Prevents reply stealing; simple routing | Queue name changes on restart, cleanup, late replies to old queues |
+| Centralized reply router/gateway tracking pending correlation | Can share an inbound queue then route | Router must be durable; no loss between ACK and internal dispatch |
+| Durable reply destination per group/job with clear consumer ownership | Avoids proliferating queues | Ownership/lease mechanics, failover, stale replies |
+| Broker `replyTo` per request | Reduces manual wiring on some transports | Adapters/workers must copy reply address properly, handle timeouts/restarts |
 
-Không chọn “tạo reply queue tên random theo lần khởi động” mà không có quy tắc restart: worker có thể đang trả về queue vừa bị xóa. Thiết kế reply destination phải phù hợp vòng đời `JobExecution`, thời gian TTL và chính sách giữ message chưa xử lý.
+Never pick "generate a random reply queue name on startup" without restart rules: workers may still be replying to the vanished queue. Reply destination design must align with `JobExecution` lifecycles, TTLs, and unconsumed-message retention policies.
 
-**Nguyên tắc cho quy mô lớn:** đừng chỉ hỏi “correlation ID có đúng không”, hãy hỏi thêm **message đó có được giao tới đúng process có trạng thái pending hay không**.
+**Large-scale rule:** never ask only "is the correlation ID right?"—also ask **is that message delivered to the exact process holding the pending state**.
 
-## 9. Reply đến trễ, đến sai thứ tự hoặc bị nhân đôi
+## 9. Late, Out-of-Order, or Duplicate Replies
 
-### 9.1. Out-of-order
+### 9.1. Out-of-Order
 
-Các worker có tốc độ xử lý khác nhau nên reply `#43` có thể đến trước `#41`. Bộ đối chiếu phải dựa trên **khóa correlation**, không dựa vào vị trí trong queue hoặc thời điểm message đến.
+Workers run at different speeds, so reply `#43` can arrive before `#41`. Matching logic must rely on the **correlation key**, never on queue position or arrival timestamp.
 
-### 9.2. Duplicate reply
+### 9.2. Duplicate Replies
 
-Worker có thể gửi lại response khi không chắc reply trước đã được broker nhận; broker cũng có thể redeliver reply nếu manager consumer crash sau khi nhận nhưng trước ACK.
+A worker may resend a response if uncertain the broker received the prior one; the broker may also redeliver a reply if the manager consumer crashes after receiving but before ACKing.
 
-Không được tăng số chunk hoàn tất hai lần cho cùng một request. Khi thiết kế lớp audit ứng dụng, dùng idempotent state transition, chẳng hạn `PENDING → ACKNOWLEDGED`; response trùng chỉ được ghi nhận là duplicate.
+Never increment completed chunk counts twice for the same request. When designing an application audit layer, use an idempotent state transition such as `PENDING → ACKNOWLEDGED`; duplicate responses are recorded strictly as duplicates.
 
-### 9.3. Late/stale reply
+### 9.3. Late/Stale Replies
 
-Manager chờ timeout, đánh dấu lần chạy thất bại, rồi job restart. Reply của lần chạy cũ có thể xuất hiện sau đó. Nếu chỉ dựa vào sequence `41`, response có thể bị nhầm với chunk `41` mới.
+A manager times out, marks the run failed, and the job restarts. Replies from the old run may surface afterward. If matching uses only sequence `41`, an old response can be mistaken for new chunk `41`.
 
-Quy tắc an toàn là **nhận diện attempt/execution gốc** và giữ một chính sách xử lý stale reply: log và cô lập, không cộng vào pending của attempt mới. Việc một reply cũ có nghĩa worker đã commit thành công cũng phải được xem xét khi quyết định retry business operation — **không** được tự động xóa kết quả đã ghi ngoài DB.
+The safe rule is to **identify the original attempt/execution** and enforce a stale-reply policy: log and quarantine it rather than applying it to the new attempt's pending set. Recognizing that an old reply means the worker already committed must also inform business-retry decisions—never **automatically** undo already-committed DB writes without careful design.
 
-### 9.4. Unknown reply
+### 9.4. Unknown Replies
 
-Response có `jobId`/sequence lạ chưa có yêu cầu đang chờ có thể do route nhầm, hệ thống đang replay dữ liệu cũ, code converter sai hoặc message không đáng tin. Không biến unknown reply thành thành công mặc định; kiểm tra schema, trạng thái attempt và lý do phân tuyến.
+A response with an unrecognized `jobId`/sequence lacking a waiting request can indicate misrouting, old data replay, converter bugs, or untrusted traffic. Never treat unknown replies as harmless successes; inspect schemas, attempt states, and routing rules.
 
-## 10. Thiết kế audit và đối chiếu theo trạng thái
+## 10. State-Based Audit and Reconciliation Design
 
-Nếu cần quan sát đáng tin hoặc điều phối đa manager, có thể bổ sung **bảng audit của ứng dụng**. Bảng này **không phải bảng mặc định của Spring Batch** và không thay `JobRepository`.
+When reliable observability or multi-manager coordination is needed, you can add an **application audit table**. This table **is not a default Spring Batch table** and does not replace `JobRepository`.
 
-Ví dụ schema tối giản:
+Minimal schema example:
 
 ```sql
 CREATE TABLE chunk_request_audit (
@@ -394,7 +394,7 @@ CREATE TABLE chunk_request_audit (
 );
 ```
 
-Lúc gửi request, ghi nhận một dòng `PENDING`; khi nhận reply thành công hợp lệ, thực hiện **conditional update**:
+When sending a request, insert a `PENDING` row; upon receiving a valid success reply, run a **conditional update**:
 
 ```sql
 UPDATE chunk_request_audit
@@ -406,55 +406,55 @@ UPDATE chunk_request_audit
    AND status = 'PENDING';
 ```
 
-- **1 row cập nhật:** trạng thái chuyển từ pending sang acknowledged lần đầu.
-- **0 row cập nhật:** có thể là reply trùng, reply cũ, request chưa đăng ký hoặc bản ghi đang ở trạng thái lỗi; **phải đọc lại trạng thái để phân loại**, không tự mặc định luôn là duplicate.
-- **Reply failure:** cần nhánh xử lý khác, ví dụ `PENDING → FAILED`, lưu mã lỗi và thông tin chẩn đoán an toàn.
+- **1 row updated:** transitioned from pending to acknowledged for the first time.
+- **0 rows updated:** could be a duplicate reply, stale reply, unregistered request, or a record already in error state; **re-read the row to classify it**, never assume every 0-row update is a duplicate.
+- **Failure reply:** needs a distinct branch, e.g., `PENDING → FAILED`, storing sanitized error codes and diagnostics.
 
-Đây là phương án audit **để minh họa tính idempotent của việc ghi nhận reply**, không phải yêu cầu cài bảng này để `RemoteChunkingManagerStepBuilder` chạy được. Nếu bổ sung audit, cần xác định transaction boundary giữa audit, `JobRepository` và broker ACK. Việc ghi audit thành công nhưng framework chưa ghi nhận chunk có thể vẫn cần quy trình recovery/reconciliation.
+This audit design **illustrates idempotent reply recording**, not a requirement to create this table for `RemoteChunkingManagerStepBuilder` to run. If added, define transaction boundaries across audit writes, `JobRepository`, and broker ACKs. If audit succeeds before the framework records the chunk, you still need a recovery/reconciliation procedure.
 
-Không nên chỉ so `COUNT(requests) == COUNT(replies)`; nếu một reply bị duplicate và một request khác mất reply, hai tổng đếm vẫn bằng nhau nhưng job **chưa được trả lời đủ**. Hãy đo **distinct pending keys**.
+Never compare just `COUNT(requests) == COUNT(replies)`; if one reply is duplicated and another request lost its reply, totals still match while the job **has not received every reply**. Count **distinct pending keys**.
 
-## 11. Timeout, retry và reply “không tới”
+## 11. Timeouts, Retries, and "Missing" Replies
 
-Timeout chỉ nói rằng **manager chưa thấy kết quả đúng hạn**, không chứng minh worker chưa xử lý request. Một số tình huống:
+A timeout only states that **the manager did not see a result in time**; it does not prove the worker failed to process the request. Consider:
 
 ```text
-T1: manager gửi request #41
-T2: broker chuyển tới worker
-T3: worker commit thành công
-T4: mạng/broker làm trễ reply
-T5: manager hết thời gian chờ và báo lỗi
-T6: reply #41 đến muộn
+T1: manager sends request #41
+T2: broker delivers to worker
+T3: worker commits successfully
+T4: network/broker delays reply
+T5: manager times out and raises an error
+T6: reply #41 arrives late
 ```
 
-Nếu tại T5 hệ thống gửi lại yêu cầu một cách mù quáng, worker có thể xử lý item lần hai. **Retry request phải đi cùng idempotency ở nơi ghi nghiệp vụ**, và nên xem xét có message in-flight hay không.
+If the system blindly resends the request at T5, the worker can process items twice. **Request retries must be paired with business-write idempotency**, accounting for messages still in flight.
 
-Các loại timeout cần phân biệt:
+Timeouts to distinguish:
 
-| Timeout | Dấu hiệu | Việc cần kiểm tra |
+| Timeout | Symptom | What to inspect |
 | --- | --- | --- |
-| Publish timeout | Manager chưa chắc broker đã nhận request | Publisher confirm, routing, network |
-| Queue wait quá lâu | Message chờ worker rảnh | Queue depth/age, consumer count, prefetch |
-| Worker processing timeout | Worker xử lý DB/API quá lâu | DB locks, transaction time, external SLA |
-| Reply route timeout | Worker xong nhưng reply không về manager | Reply destination, header mapping, converter, consumer |
-| Manager receive timeout | `PollableChannel` không cung cấp reply đúng lúc | ACK boundary, channel capacity, pending correlation |
-| Job/step timeout | Chờ quá lâu khiến job/step kết thúc lỗi | Metadata, restart và stale reply |
+| Publish timeout | Manager unsure if broker accepted request | Publisher confirms, routing, network |
+| Excessive queue wait | Messages wait for idle workers | Queue depth/age, consumer count, prefetch |
+| Worker processing timeout | Worker spends too long in DB/API | DB locks, transaction duration, external SLAs |
+| Reply route timeout | Worker finished, reply never reaches manager | Reply destination, header mapping, converter, consumer |
+| Manager receive timeout | `PollableChannel` yields no reply in time | ACK boundary, channel capacity, pending correlation |
+| Job/step timeout | Waiting too long fails the job/step | Metadata, restart handling, and stale replies |
 
-Trong `ChunkMessageChannelItemWriter`/cấu hình manager có các tham số điều khiển khoảng chờ phản hồi tùy phiên bản. Đặt giá trị theo **p95/p99 thời gian xử lý chunk + độ trễ queue/mạng + headroom**, không đơn giản sao chép timeout của HTTP client. Đừng tăng timeout vô hạn để che reply route sai hoặc worker chết.
+`ChunkMessageChannelItemWriter` and manager config expose parameters controlling reply wait behavior depending on version. Set timeouts from **p95/p99 chunk processing duration + queue/network latency + headroom**, rather than copying HTTP client defaults. Never set huge timeouts to mask broken reply routes or dead workers.
 
-### Retry ở nhiều tầng
+### Multi-Layer Retries
 
-Đánh dấu rõ từng tầng có thể retry:
+Map out every layer that can retry:
 
-1. **Broker redelivery** request khi worker chưa ACK.
-2. **Worker retry** processor/writer do lỗi tạm thời.
-3. **Manager/job restart** do step thất bại hoặc mất reply.
+1. **Broker redelivery** of requests when workers do not ACK.
+2. **Worker retry** of processor/writer on transient errors.
+3. **Manager/job restart** after step failure or lost replies.
 
-Nếu cả ba tầng retry không giới hạn, một lỗi cố định có thể gây **retry storm**. Giới hạn lần thử, backoff, DLQ và quy tắc coi request nào đã hoàn thành phải được xác định trước.
+If all three layers retry without limits, a permanent error causes a **retry storm**. Define retry caps, backoff, DLQs, and completion criteria up front.
 
-## 12. ACK, commit và correlation không tạo exactly-once
+## 12. ACKs, Commits, and Correlation Do Not Create Exactly-Once
 
-Một sơ đồ lỗi rất điển hình:
+A classic failure timeline:
 
 ```mermaid
 sequenceDiagram
@@ -463,50 +463,50 @@ sequenceDiagram
     participant W as Worker
     participant D as Database
     M->>B: Request K
-    B->>W: Giao Request K
-    W->>D: Ghi nghiệp vụ
+    B->>W: Deliver Request K
+    W->>D: Write business data
     D-->>W: Commit OK
-    Note over W: Crash trước publish reply/ACK
+    Note over W: Crash before publishing reply/ACK
     B-->>W: Redelivery Request K
-    W->>D: Có thể ghi lại dữ liệu
+    W->>D: May write data again
     W->>B: Reply K
     B-->>M: Reply K
 ```
 
-Ở ví dụ này, **correlation giúp manager biết reply thuộc K**, nhưng **không tự ngăn worker ghi lần hai**. Cần:
+In this diagram, **correlation tells the manager the reply belongs to K**, yet **does not stop the worker from writing twice**. You need:
 
-- Business key/unique constraint hoặc dedupe inbox cập nhật **cùng transaction** với business write.
-- Idempotency key bền vững qua retry và restart, khác với transport message ID có thể thay đổi.
-- Nếu side effect gửi email, thanh toán, event không nằm trong DB transaction, dùng idempotency ở dịch vụ đích hoặc outbox/thiết kế tương đương.
-- Phân tích thứ tự **DB commit → reply publish → broker ACK** theo listener/transaction manager thực tế; giữa các điểm luôn có thể có crash nếu không có cơ chế nhất quán.
+- Business keys/unique constraints or a deduplication inbox updated in **the same transaction** as the business write.
+- An idempotency key stable across retries and restarts, distinct from transport message IDs that can change.
+- For external side effects (emails, payments, events) outside the DB transaction, target-side idempotency or an outbox/equivalent design.
+- Careful analysis of **DB commit → reply publish → broker ACK** under your real listener/transaction manager; crash windows always exist between steps unless coordinated mechanisms are used.
 
-**Không thể đạt exactly-once end-to-end chỉ bằng một header `correlationId`**. Cần kiểm thử kill worker ở các mốc transaction để xác minh kết quả nghiệp vụ cuối cùng không trùng.
+**You cannot achieve end-to-end exactly-once from a `correlationId` header alone.** Kill workers at each transaction milestone during testing to verify final business outcomes have zero duplicates.
 
-## 13. Correlation khi restart cùng JobInstance
+## 13. Correlation When Restarting the Same JobInstance
 
-Ví dụ:
+Example:
 
-| Thời điểm | JobInstance | JobExecution/lần thử | Chunk | Trạng thái |
+| Time | JobInstance | JobExecution / attempt | Chunk | Status |
 | --- | --- | --- | --- | --- |
-| Lần đầu | `billing-date-2026-11-26` | Attempt A | `#41` | Đã gửi, chưa nhận reply |
-| Sau crash | Cùng JobInstance | Attempt B | `#41` hoặc vùng dữ liệu tương đương | Có thể phát lại tùy checkpoint |
-| Trễ mạng | Cùng JobInstance | Attempt A | Reply `#41` | Đến sau khi Attempt B bắt đầu |
+| First run | `billing-date-2026-11-26` | Attempt A | `#41` | Sent, awaiting reply |
+| After crash | Same JobInstance | Attempt B | `#41` or equivalent slice | May re-dispatch depending on checkpoint |
+| Network delay | Same JobInstance | Attempt A | Reply `#41` | Arrives after Attempt B starts |
 
-Ở một lần restart, **JobExecution mới có định danh thực thi mới**, trong khi `JobInstance` và identifying `JobParameters` vẫn biểu diễn cùng job logic. Đồng thời, dữ liệu trong step context/reader có thể được phục hồi từ checkpoint.
+On restart, a **new JobExecution gets a new execution ID**, while `JobInstance` and identifying `JobParameters` still represent the same logical job. Meanwhile, step context/reader position may restore from checkpoints.
 
-Thiết kế an toàn cần:
+Safe design requires:
 
-1. Phân biệt reply của **Attempt A** và **Attempt B**, không match chỉ theo `chunkSequence`.
-2. Giữ cách chọn **input snapshot/cutoff** nhất quán; nếu đọc lại nguồn đã biến đổi, có thể phát chunk khác nội dung nhưng dùng cùng sequence.
-3. Đối chiếu các side effect đã commit của Attempt A để Attempt B không tạo duplicate.
-4. Xác định vòng đời của reply queue, retry policy và cleanup khi manager cũ mất.
-5. Không tự chỉnh trạng thái bảng `BATCH_JOB_EXECUTION`/`BATCH_STEP_EXECUTION` để “ép hoàn thành”; hãy dùng cơ chế restart và recovery theo contract Spring Batch.
+1. Distinguishing replies from **Attempt A** vs. **Attempt B**, never matching on `chunkSequence` alone.
+2. Keeping **input snapshot/cutoff selection** consistent; re-reading mutated source data can emit different items under the same sequence.
+3. Accounting for side effects already committed by Attempt A so Attempt B creates no duplicates.
+4. Defining reply queue lifecycles, retry policies, and cleanup when an old manager dies.
+5. Never manually editing `BATCH_JOB_EXECUTION`/`BATCH_STEP_EXECUTION` rows to "force completion"; use Spring Batch's restart and recovery contracts.
 
-**Lưu ý với giao thức chuẩn:** cách `ChunkRequest.jobId` được gắn với execution và cách framework theo dõi sequence phải được kiểm chứng theo phiên bản Spring Batch Integration đang dùng. Mẫu `executionAttemptId` trong bài là **phương án nâng cao ở tầng ứng dụng**, không khẳng định builder chuẩn tự thêm field này vào payload.
+**Note on the standard protocol:** verify how `ChunkRequest.jobId` binds to executions and how the framework tracks sequences in your exact Spring Batch Integration version. The `executionAttemptId` pattern here is an **application-level enhancement**, not a field automatically added by standard builders.
 
-## 14. Header mapping và serialization: mất một trường có thể mất reply
+## 14. Header Mapping and Serialization: Losing One Field Can Lose the Reply
 
-Thành công khi gửi message không đảm bảo metadata correlation đã đi qua đủ bốn điểm:
+Successful message dispatch does not prove correlation metadata survived all four hops:
 
 ```text
 Manager outbound
@@ -517,19 +517,19 @@ Manager outbound
   -> manager inbound
 ```
 
-Với AMQP/JMS, kiểm tra:
+For AMQP/JMS, verify:
 
-- Payload deserialize thành đúng `ChunkRequest`/`ChunkResponse` (hoặc bridge chuyển đúng kiểu) với `jobId`, `sequence` và contribution được bảo toàn.
-- Header `correlationId` / custom `batchCorrelationId` còn sau adapter; kiểm tra whitelist/default mapper chứ không chỉ set header trong Java.
-- `replyTo` hoặc reply routing key không bị rơi khi worker tạo reply; nếu topology dùng reply queue cố định thì kiểm tra queue/binding thực tế.
-- Message converter hai chiều tương thích cùng schema/version.
-- Không tạo ID mới cho request khi redelivery nếu ID ấy là khóa dedupe của ứng dụng.
+- Payloads deserialize into proper `ChunkRequest`/`ChunkResponse` (or mapped types in a bridge) preserving `jobId`, `sequence`, and contribution.
+- `correlationId` / custom `batchCorrelationId` headers survive adapters; inspect mapper allowlists/defaults rather than assuming setting a header in Java suffices.
+- `replyTo` or reply routing keys are not dropped when workers create replies; with static reply queues, verify actual queues/bindings.
+- Bidirectional message converters match schemas/versions.
+- Redeliveries do not mint a fresh ID if that ID serves as an application deduplication key.
 
-Một integration test nên log **hash hoặc mã ID**, kích thước payload, header đã mask và thời điểm qua từng chặng; không log toàn bộ payload chứa dữ liệu nhạy cảm. Với schema thay đổi, test cả manager cũ ↔ worker mới và manager mới ↔ worker cũ trước rolling deployment.
+An integration test should log **hashes or IDs**, payload sizes, masked headers, and timestamps at each hop—never full payloads containing sensitive data. For schema changes, test old manager ↔ new worker and new manager ↔ old worker before rolling deployment.
 
-## 15. Quan sát và đo nút thắt bằng correlation
+## 15. Observability and Bottleneck Measurement via Correlation
 
-Correlation là chìa khóa liên kết log giữa manager, broker và worker. Mỗi sự kiện có thể ghi:
+Correlation ties together logs across manager, broker, and workers. Each event can log:
 
 ```text
 event=request_published
@@ -546,106 +546,106 @@ correlationId=attempt-A:invoiceRemoteManagerStep:41
 outcome=accepted
 ```
 
-Đây là mẫu log **tự thiết kế**, không phải trường mặc định Spring Batch luôn phát ra. Nên đo:
+This is a **custom log format**, not fields emitted automatically by Spring Batch. Measure:
 
-| Metric | Câu hỏi được trả lời |
+| Metric | Question answered |
 | --- | --- |
-| `requestsSent`, `uniqueRepliesAccepted`, `pendingRequests` | Manager còn chờ bao nhiêu request thực sự? |
-| `duplicateReplies`, `staleReplies`, `unknownReplies` | Có lỗi routing, retry hoặc restart không nhất quán? |
-| `requestToReplyLatency` p50/p95/p99 | End-to-end có chậm do queue, worker hay reply path? |
-| Request/reply queue depth và message age | Nghẽn ở chiều nào? |
-| Worker processing duration, DB lock/connection wait | Worker có phải nút thắt không? |
-| Redelivery, DLQ, conversion errors | Broker/serializer có làm mất hoặc nhân việc? |
-| Dữ liệu commit thực, duplicate business key | Đúng nghiệp vụ sau retry/restart không? |
+| `requestsSent`, `uniqueRepliesAccepted`, `pendingRequests` | How many requests is the manager truly waiting on? |
+| `duplicateReplies`, `staleReplies`, `unknownReplies` | Are there routing errors, retries, or inconsistent restarts? |
+| `requestToReplyLatency` p50/p95/p99 | Is end-to-end slowness in queues, workers, or reply paths? |
+| Request/reply queue depth and message age | Which direction is congested? |
+| Worker processing duration, DB lock/connection wait | Are workers the bottleneck? |
+| Redeliveries, DLQ, conversion errors | Are brokers/serializers dropping or duplicating work? |
+| Real committed rows, duplicate business keys | Is business output accurate after retries/restarts? |
 
-**Tránh metric cardinality cao:** không gắn mỗi `jobExecutionId` hay `chunkSequence` thành label Prometheus/Micrometer cho hàng triệu chunk. Dùng log/tracing để truy vết ID chi tiết, còn metric tổng hợp theo tên job, step, loại lỗi và worker pool.
+**Avoid high-cardinality metrics:** never attach per-`jobExecutionId` or `chunkSequence` labels in Prometheus/Micrometer across millions of chunks. Use logs/tracing for detailed IDs, and aggregate metrics by job name, step, error type, and worker pool.
 
-Để tìm giới hạn song song, chạy nhiều mức consumer concurrency (ví dụ 1, 2, 4, 8) với dataset giống nhau; so throughput, pending reply, DB locks và CPU. Nếu worker xử lý xong nhanh nhưng `reply_received` trễ, hãy sửa **reply routing/consumer/converter** trước khi tăng worker.
+To find concurrency limits, run multiple consumer concurrency levels (e.g., 1, 2, 4, 8) on identical datasets; compare throughput, pending replies, DB locks, and CPU. If workers finish fast yet `reply_received` lags, fix **reply routing/consumers/converters** before adding workers.
 
-## 16. Các tình huống lỗi và cách xử lý
+## 16. Failure Scenarios and Troubleshooting
 
-| Triệu chứng | Giả thuyết | Bước chẩn đoán đầu tiên |
+| Symptom | Hypothesis | First diagnostic step |
 | --- | --- | --- |
-| Request queue rỗng, manager vẫn chờ | Reply chưa đến hoặc không đối chiếu được | Kiểm tra reply queue, correlation và pending keys |
-| Reply queue có message, `PollableChannel` không có | Adapter inbound/ACK/converter lỗi | Trace inbound adapter và error channel |
-| Hai manager đều log unknown reply | Cùng tiêu thụ shared reply queue | Xác định owner/destination của từng reply |
-| `requestsSent == repliesReceived` nhưng chưa hoàn thành | Duplicate reply bù cho request mất reply | Đếm **distinct accepted correlation keys** |
-| Reply A đến sau restart B | Stale reply | Phân biệt attempt và quarantine |
-| Worker commit rồi broker redeliver | Crash trước reply/ACK | Kiểm tra idempotency của business writer |
-| Reply thất bại vẫn bị tính “đã xong” | Chỉ đếm reply, bỏ qua trạng thái `successful` | Phân biệt ACK về giao vận với kết quả xử lý chunk |
-| Converter báo sai type | Header/content-type hoặc DTO không tương thích | Kiểm tra cả payload và header mapper |
-| Queue reply tăng nhanh | Manager nhận chậm, channel capacity hoặc route lỗi | Đo poll latency và consumer throughput |
-| Một chunk chờ vô hạn | Reply bị mất, timeout vô hạn | Giới hạn wait/retry và cơ chế phục hồi rõ |
+| Request queue empty, manager still waiting | Replies not arriving or failing correlation | Inspect reply queue, correlation, and pending keys |
+| Reply queue has messages, `PollableChannel` empty | Inbound adapter/ACK/converter error | Trace inbound adapter and error channel |
+| Two managers both log unknown replies | Competing consumption on a shared reply queue | Identify owner/destination for each reply |
+| `requestsSent == repliesReceived` yet step unfinished | Duplicate replies masking lost replies | Count **distinct accepted correlation keys** |
+| Reply A arrives after restart B | Stale reply | Distinguish attempts and quarantine |
+| Worker commits then broker redelivers | Crash before reply/ACK | Verify business writer idempotency |
+| Failed reply counted as "done" | Counting replies without checking `successful` status | Separate transport ACK from chunk outcome |
+| Converter reports type error | Incompatible headers/content-type or DTO | Inspect both payload and header mapper |
+| Reply queue growing fast | Slow manager consumption, channel capacity, or routing issue | Measure poll latency and consumer throughput |
+| A chunk waits forever | Reply lost, infinite timeout | Bound wait/retries and define explicit recovery |
 
-### Quy trình xử lý một incident
+### Incident Handling Procedure
 
-1. Xác định `JobExecution` và step lỗi, lưu trạng thái metadata trước khi can thiệp.
-2. Lấy một correlation key bị pending; truy vết request publish → broker delivery → worker result → reply publish → manager receive.
-3. Xác định **chặng mất** và liệu worker đã commit nghiệp vụ hay chưa.
-4. Kiểm tra message trùng/late/stale cùng key, nhưng không xóa queue toàn bộ chỉ để giảm backlog.
-5. Áp dụng retry/restart theo runbook, có idempotency và kiểm chứng dữ liệu cuối.
-6. Bổ sung metric/cảnh báo để cùng dạng lỗi được phát hiện sớm lần sau.
+1. Identify the failed `JobExecution` and step; snapshot metadata state before intervening.
+2. Pick one pending correlation key; trace request publish → broker delivery → worker result → reply publish → manager receive.
+3. Identify **the lost hop** and determine whether workers already committed business changes.
+4. Check for duplicate/late/stale messages under the same key—never purge an entire queue just to clear backlog.
+5. Execute retry/restart per runbook with idempotency and final data verification.
+6. Add metrics/alerts so similar failures surface immediately next time.
 
-## 17. Bài lab và kiểm thử failure injection
+## 17. Lab and Failure-Injection Tests
 
-Chuẩn bị môi trường test có broker thật, một manager, hai worker, `chunkSize=50` và 500 bản ghi nghiệp vụ duy nhất. Đầu vào không đổi giữa các phép thử. Kiểm chứng ít nhất:
+Set up a test environment with a real broker, one manager, two workers, `chunkSize=50`, and 500 unique business records. Keep inputs identical across runs. Verify at minimum:
 
-1. **Happy path:** tất cả request có reply hợp lệ; manager hoàn tất và bảng kết quả có đúng 500 business key.
-2. **Đảo thứ tự:** làm worker A xử lý chunk `#1` chậm hơn worker B xử lý `#2`; đảm bảo không ghép sai `StepContribution`.
-3. **Duplicate reply:** cố tình publish lại một reply cùng correlation ở tầng test; không được cộng kết quả chunk hai lần.
-4. **Mất reply:** chặn đường worker reply outbound trong thời gian giới hạn; quan sát pending và timeout, không kết luận “DB chưa commit” chỉ từ timeout.
-5. **Hai manager:** chạy đồng thời hai `JobExecution`, xác minh destination/correlation không cho manager này nhận mất reply của manager kia.
-6. **Restart:** kill manager rồi restart cùng `JobInstance`; gửi late reply từ attempt cũ và đảm bảo không áp nhầm vào attempt mới.
-7. **Crash sau commit:** kill worker ở cửa sổ sau DB commit trước reply/ACK; kiểm tra idempotency, duplicate delivery và trạng thái job cuối.
-8. **Lỗi chuyển đổi:** thay đổi header/schema trong môi trường test để xem response bị reject/quarantine, không requeue vô hạn.
+1. **Happy path:** all requests receive valid replies; manager completes and the target table holds exactly 500 business keys.
+2. **Out-of-order:** make Worker A process chunk `#1` slower than Worker B processes `#2`; ensure `StepContribution` never mixes up.
+3. **Duplicate reply:** deliberately republish a reply with identical correlation in test; chunk results must never be added twice.
+4. **Lost reply:** temporarily block the worker reply outbound path; observe pending counts and timeouts—never assume "DB did not commit" from timeout alone.
+5. **Two managers:** run two `JobExecution`s concurrently; verify destination/correlation isolation stops either manager from stealing the other's replies.
+6. **Restart:** kill the manager and restart the same `JobInstance`; deliver a late reply from the old attempt and ensure it does not pollute the new attempt.
+7. **Crash after commit:** kill a worker in the window after DB commit before reply/ACK; check idempotency, duplicate delivery, and final job status.
+8. **Conversion error:** alter headers/schema in test to verify responses are rejected/quarantined rather than infinitely requeued.
 
-Kết quả cần ghi bằng bảng:
+Record results in a table:
 
-| Test case | Request unique | Reply accepted unique | Duplicates/stale | Business rows đúng | Job outcome |
+| Test case | Unique requests | Unique accepted replies | Duplicates/stale | Accurate business rows | Job outcome |
 | --- | ---: | ---: | ---: | ---: | --- |
-| Happy path | Theo dữ liệu thật | Bằng số request | 0 | 500 | `COMPLETED` |
-| Out-of-order | Không đổi | Bằng số request | 0 | 500 | `COMPLETED` |
-| Duplicate reply | Không đổi | Không tăng | ≥1 duplicate | 500 | Theo chính sách |
-| Late reply sau restart | Tùy checkpoint | Không cộng nhầm attempt | ≥1 stale | 500 | Theo chính sách restart |
-| Worker crash sau commit | Có thể có redelivery | Theo request hợp lệ | Có thể có duplicate | 500 | `COMPLETED` sau phục hồi đúng |
+| Happy path | Per input data | Equals requests | 0 | 500 | `COMPLETED` |
+| Out-of-order | Unchanged | Equals requests | 0 | 500 | `COMPLETED` |
+| Duplicate reply | Unchanged | Does not increase | ≥1 duplicate | 500 | Per policy |
+| Late reply after restart | Per checkpoint | Never credited to wrong attempt | ≥1 stale | 500 | Per restart policy |
+| Worker crash after commit | Redelivery possible | Per valid requests | Duplicates possible | 500 | `COMPLETED` after proper recovery |
 
-Bảng là **tiêu chí mong đợi**, không phải số liệu đã chạy. Nếu driver test tự publish reply giả mà đi ngoài giao thức chuẩn, cần tách nó khỏi môi trường production và không để làm hỏng trạng thái thực của `ChunkMessageChannelItemWriter`.
+This table states **expected criteria**, not live test output. If a test harness injects synthetic replies outside the standard protocol, keep it isolated from production and avoid corrupting `ChunkMessageChannelItemWriter` state.
 
-## 18. Bài tập tự kiểm tra
+## 18. Self-Check Exercises
 
-**Câu 1.** Manager gửi sequence `7`, `8`, `9`. Worker trả `9` trước. Manager nên làm gì?
+**Question 1.** The manager sends sequences `7`, `8`, `9`. A worker replies with `9` first. What should the manager do?
 
-**Đáp án:** Đối chiếu reply `9` theo ngữ cảnh job/execution và request pending `9`. Không gán kết quả đó cho `7` chỉ vì nó là reply đầu tiên.
+**Answer:** Match reply `9` by job/execution context and pending request `9`. Never attribute it to `7` just because it arrived first.
 
-**Câu 2.** Có hai job chạy đồng thời, đều phát sequence `15`. Chỉ dùng số `15` làm correlation có đủ không?
+**Question 2.** Two jobs run concurrently, both emitting sequence `15`. Is using `15` alone sufficient for correlation?
 
-**Đáp án:** Không. Phải gắn thêm định danh phạm vi job/execution (và step khi cần), rồi kiểm tra reply đúng attempt.
+**Answer:** No. Attach job/execution scope identity (and step when needed), and validate replies against the active attempt.
 
-**Câu 3.** Manager A và B cùng consume một reply queue. B nhận reply của A, thấy không khớp và ACK. Correlation ID đã giải quyết được sự cố chưa?
+**Question 3.** Managers A and B consume from the same reply queue. B receives A's reply, sees a mismatch, and ACKs it. Did correlation ID solve the problem?
 
-**Đáp án:** Chưa. Correlation giúp phát hiện nhận sai, nhưng ACK nhầm khiến A mất reply. Cần routing hoặc ownership/requeue/quarantine có thiết kế để message tới đúng manager.
+**Answer:** No. Correlation detected the misdelivery, yet the mistaken ACK lost A's reply. You need proper routing or ownership/requeue/quarantine design so messages reach the right manager.
 
-**Câu 4.** Worker đã commit DB rồi crash trước khi reply được gửi. Một request được broker giao lại. Chỉ thêm `correlationId` có bảo đảm không trùng dữ liệu?
+**Question 4.** A worker commits to the DB and crashes before sending its reply. The broker redelivers the request. Does adding `correlationId` alone prevent duplicate data?
 
-**Đáp án:** Không. Cần idempotency ở tầng nghiệp vụ hoặc cơ chế transaction phù hợp; correlation chỉ giúp ghép request/reply.
+**Answer:** No. Business-layer idempotency or coordinated transactions are required; correlation only pairs requests and replies.
 
-**Câu 5.** Tổng 100 request và 100 reply. Một request có 2 reply, một request không có reply. Có thể đánh dấu job hoàn tất chỉ bằng hai tổng đếm?
+**Question 5.** Totals show 100 requests and 100 replies. One request received 2 replies and another got none. Can you mark the job complete based solely on the two counts?
 
-**Đáp án:** Không. Chỉ có 99 request khác nhau được trả lời. Phải đếm số key hợp lệ được chấp nhận lần đầu và xác định request còn pending.
+**Answer:** No. Only 99 distinct requests were answered. Count distinct accepted keys and identify which request remains pending.
 
-**Câu 6.** Reply thuộc Attempt A đến khi Attempt B đã restart cùng `JobInstance`. Có nên tự tăng completion counter của B?
+**Question 6.** A reply from Attempt A arrives after Attempt B restarted under the same `JobInstance`. Should B's completion counter automatically increment?
 
-**Đáp án:** Không. Phải xác định ngữ cảnh execution và trạng thái nghiệp vụ đã commit; reply cũ được phân loại stale hoặc xử lý bằng quy trình recovery được thiết kế rõ, không match chỉ theo sequence.
+**Answer:** No. Validate execution context and committed business state; stale replies are classified as stale or handled by an explicit recovery procedure, never matched by sequence alone.
 
-## 19. Tài liệu đối chiếu
+## 19. Reference Documentation
 
-- [Spring Batch — Scaling and Parallel Processing / Remote Chunking](https://docs.spring.io/spring-batch/reference/scalability.html): luồng manager/worker và các mô hình mở rộng.
-- [Spring Batch 5.2 API — ChunkRequest](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/integration/chunk/ChunkRequest.html): request, `jobId`, `sequence` và contribution.
-- [Spring Batch 5.2 API — ChunkResponse](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/integration/chunk/ChunkResponse.html): response và thông tin kết quả chunk.
-- [Spring Batch 5.2 API — ChunkMessageChannelItemWriter](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/integration/chunk/ChunkMessageChannelItemWriter.html): phía manager gửi và nhận chunk qua messaging.
-- [Spring Batch 5.2 API — RemoteChunkingManagerStepBuilder](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/integration/chunk/RemoteChunkingManagerStepBuilder.html): cấu hình `outputChannel` và `inputChannel`.
+- [Spring Batch — Scaling and Parallel Processing / Remote Chunking](https://docs.spring.io/spring-batch/reference/scalability.html): manager/worker flow and scaling models.
+- [Spring Batch 5.2 API — ChunkRequest](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/integration/chunk/ChunkRequest.html): request, `jobId`, `sequence`, and contribution.
+- [Spring Batch 5.2 API — ChunkResponse](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/integration/chunk/ChunkResponse.html): response and chunk result details.
+- [Spring Batch 5.2 API — ChunkMessageChannelItemWriter](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/integration/chunk/ChunkMessageChannelItemWriter.html): manager-side chunk dispatch and reply collection over messaging.
+- [Spring Batch 5.2 API — RemoteChunkingManagerStepBuilder](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/integration/chunk/RemoteChunkingManagerStepBuilder.html): configuring `outputChannel` and `inputChannel`.
 - [Spring Batch 5.2 API — RemoteChunkingWorkerBuilder](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/integration/chunk/RemoteChunkingWorkerBuilder.html): worker request/reply flow.
-- [Spring Integration — Messaging Channels](https://docs.spring.io/spring-integration/reference/channel.html): `MessageChannel`, `QueueChannel` và truyền message trong ứng dụng.
-- [Spring Integration — AMQP Support](https://docs.spring.io/spring-integration/reference/amqp.html): adapter, header và định tuyến qua RabbitMQ.
+- [Spring Integration — Messaging Channels](https://docs.spring.io/spring-integration/reference/channel.html): `MessageChannel`, `QueueChannel`, and in-app message passing.
+- [Spring Integration — AMQP Support](https://docs.spring.io/spring-integration/reference/amqp.html): adapters, headers, and routing via RabbitMQ.
 
-**Ghi nhớ:** correlation giữa `ChunkRequest` và `ChunkResponse` phải giải quyết **đúng request, đúng execution, đúng step và đúng trạng thái pending**, chứ không chỉ thêm một chuỗi `correlationId` lên message. Khi nhiều worker và nhiều manager hoạt động, cần cả **định tuyến reply chính xác, deduplication, timeout/restart, idempotency của writer và quan sát end-to-end**. Một reply đến được broker chưa chắc đã là một chunk được manager ghi nhận thành công.
+**Key takeaway:** correlation between `ChunkRequest` and `ChunkResponse` must resolve **the right request, the right execution, the right step, and the right pending state**—not merely slap a `correlationId` string onto a message. When multiple workers and managers operate concurrently, you need **accurate reply routing, deduplication, timeout/restart handling, idempotent writers, and end-to-end observability**. A reply reaching the broker does not guarantee the manager has recorded a successful chunk.

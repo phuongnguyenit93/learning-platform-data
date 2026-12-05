@@ -1,21 +1,21 @@
-# Authenticate và compare attribute
+# Authenticate and Compare Attribute
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **xác thực bằng LDAP bind** với **so sánh một thuộc tính của entry** theo matching rule của LDAP server.
-- Giải thích luồng `LdapTemplate.authenticate(...)`: tìm entry người dùng theo filter, xác định DN và thử bind bằng mật khẩu được cung cấp.
-- Sử dụng đúng hai nhóm overload `authenticate`: phiên bản cũ trả `boolean` và API nhận `LdapQuery` có quy ước ngoại lệ khác.
-- Hiểu LDAP **Compare operation** (RFC 4511), kết quả `compareTrue`/`compareFalse` và mối quan hệ với `EQUALITY` matching rule.
-- Biết rằng `compare(...)` được cung cấp bởi `SpringSecurityLdapTemplate` trong Spring Security LDAP, **không phải** một phương thức `compare` phổ quát của `LdapTemplate` core.
-- Thiết kế luồng đăng nhập, kiểm tra membership và xử lý lỗi an toàn: TLS, tài khoản bind, escape filter, search scope, mật khẩu rỗng, ACL và kiểm thử tích hợp.
+- Distinguish **LDAP bind authentication** from **comparing an entry attribute** using the LDAP server's matching rule.
+- Explain the `LdapTemplate.authenticate(...)` flow: locate the user entry by filter, resolve its DN, and attempt a bind using the provided password.
+- Properly use both `authenticate` overload families: legacy overloads returning `boolean` and the `LdapQuery` API with its different exception conventions.
+- Understand the LDAP **Compare operation** (RFC 4511), `compareTrue`/`compareFalse` outcomes, and their relationship to `EQUALITY` matching rules.
+- Recognize that `compare(...)` is provided by `SpringSecurityLdapTemplate` in Spring Security LDAP, **not** as a universal `compare` method on core `LdapTemplate`.
+- Design login flows, membership checks, and safe error handling: TLS, bind accounts, filter escaping, search scope, empty passwords, ACLs, and integration testing.
 
-Bài thuộc chương **LdapTemplate** của module **SPRING_LDAP**. Đây là phần kết nối giữa việc truy cập directory qua `ContextSource`, tìm kiếm theo DN/filter, xác thực bằng bind và so sánh thuộc tính; từ đó xác định lúc nào cần `LdapTemplate`, `LdapClient`, Spring Data LDAP hay Spring Security LDAP.
+This lesson belongs to the **LdapTemplate** chapter of the **SPRING_LDAP** module. It bridges accessing a directory via `ContextSource`, searching by DN/filter, authenticating via bind, and comparing attributes, helping you decide when to use `LdapTemplate`, `LdapClient`, Spring Data LDAP, or Spring Security LDAP.
 
-## 1. Hai câu hỏi nghiệp vụ khác nhau
+## 1. Two Different Business Questions
 
-Giả sử thư mục LDAP có các entry:
+Suppose the LDAP directory contains the following entries:
 
 ~~~ldif
 dn: uid=lan,ou=people,dc=example,dc=org
@@ -35,56 +35,56 @@ cn: developers
 member: uid=lan,ou=people,dc=example,dc=org
 ~~~
 
-Ứng dụng có hai yêu cầu:
+The application has two requirements:
 
-1. **Người đăng nhập đưa username `lan` và mật khẩu.** Ứng dụng cần kiểm tra server có chấp nhận credentials của entry người dùng hay không.
-2. **Người dùng `lan` đã được xác thực, ứng dụng muốn biết DN của họ có trong nhóm `developers` không.** Ứng dụng cần kiểm tra một giá trị thuộc tính `member` của group.
+1. **A user logging in submits username `lan` and a password.** The application must verify whether the server accepts that user entry's credentials.
+2. **User `lan` is already authenticated, and the application wants to know if their DN is in the `developers` group.** The application must check a value of the group's `member` attribute.
 
-Hai câu hỏi này không thể giải bằng cùng một phép so sánh chuỗi trong Java:
+These two questions cannot be solved with the same Java string comparison:
 
-| Mục đích | Đối tượng kiểm tra | Cách phù hợp |
+| Purpose | Target Being Checked | Appropriate Approach |
 | --- | --- | --- |
-| Kiểm tra mật khẩu của người dùng | Credentials của DN người dùng | LDAP **bind** authentication |
-| Kiểm tra thuộc tính `member` chứa DN | Giá trị attribute trong entry nhóm | LDAP **Compare** hoặc equality test do server thực thi, tùy API |
-| Tìm DN người dùng theo username | `uid`, base, scope và filter | LDAP search, ví dụ qua `LdapTemplate` |
-| Lấy toàn bộ nhóm/roles của user | Các entry nhóm, membership và ánh xạ authority | Group search/authority mapper phù hợp |
-| Quyết định user có thể gọi API admin không | Principal, authorities và chính sách ứng dụng | Authorization của Spring Security |
+| Verify a user's password | Credentials of the user's DN | LDAP **bind** authentication |
+| Check whether `member` contains a DN | Attribute value inside the group entry | LDAP **Compare** or server-evaluated equality test, depending on API |
+| Locate a user's DN by username | `uid`, base, scope, and filter | LDAP search, e.g., via `LdapTemplate` |
+| Retrieve all groups/roles of a user | Group entries, memberships, and authority mapping | Appropriate group search / authority mapper |
+| Decide whether a user can call an admin API | Principal, authorities, and application policy | Spring Security authorization |
 
-**Xác thực (authentication) trả lời “đây là ai?”. So sánh thuộc tính trả lời “giá trị này có khớp giá trị trong entry không?”. Phân quyền (authorization) trả lời “người này được làm gì?”.**
+**Authentication answers "who is this?". Attribute comparison answers "does this value match a value on the entry?". Authorization answers "what is this person allowed to do?".**
 
-## 2. Kiến trúc: ContextSource, tìm DN, bind và compare
+## 2. Architecture: ContextSource, Resolving DN, Bind, and Compare
 
-Spring LDAP thường sử dụng `ContextSource` để quản lý cấu hình truy cập directory. Một `LdapTemplate` dùng context này cho các thao tác search/lookup và xác thực thuận tiện.
+Spring LDAP typically uses `ContextSource` to manage directory access configuration. An `LdapTemplate` uses this context for convenient search/lookup and authentication operations.
 
 ~~~mermaid
 flowchart TB
-    App["Ứng dụng nhận username + password"]
-    Search["LdapTemplate tìm user theo uid<br/>Search base + filter + scope"]
-    Found{"Tìm đúng một DN?"}
-    Bind["ContextSource.getContext(userDn, password)<br/>Tạo context bằng danh tính người dùng"]
-    Valid{"Server chấp nhận bind?"}
-    Good["Xác thực thành công"]
-    Deny["Không xác thực / báo lỗi an toàn"]
+    App["Application receives username + password"]
+    Search["LdapTemplate locates user by uid<br/>Search base + filter + scope"]
+    Found{"Found exactly one DN?"}
+    Bind["ContextSource.getContext(userDn, password)<br/>Create context using user identity"]
+    Valid{"Server accepts bind?"}
+    Good["Authentication succeeded"]
+    Deny["Unauthenticated / safe error handling"]
     App --> Search --> Found
-    Found -->|"Có"| Bind --> Valid
-    Found -->|"Không / nhiều entry"| Deny
-    Valid -->|"Có"| Good
-    Valid -->|"Không"| Deny
-    Compare["Kiểm tra membership/attribute sau xác thực<br/>bằng rule của server"]
+    Found -->|"Yes"| Bind --> Valid
+    Found -->|"No / multiple entries"| Deny
+    Valid -->|"Yes"| Good
+    Valid -->|"No"| Deny
+    Compare["Check membership/attributes post-auth<br/>using server rules"]
     Good --> Compare
 ~~~
 
-Một số điểm cần nhớ:
+Key points to remember:
 
-- Việc **tìm DN** có thể dùng tài khoản dịch vụ có quyền search, trong khi bước **bind** dùng DN và mật khẩu của người đăng nhập.
-- **LDAP server** quyết định credentials có hợp lệ theo cơ chế bind và chính sách account hay không.
-- `LdapTemplate.authenticate` không biến một LDAP entry thành HTTP session hoặc tự sinh đầy đủ `Authentication`/authorities của Spring Security.
-- `compare`/equality chỉ kiểm tra một assertion về thuộc tính; thành công không thay thế việc bind xác thực.
-- Không bao giờ cần đọc `userPassword` của người dùng rồi tự dùng `String.equals(...)` để triển khai xác thực.
+- **Locating the DN** can use a service account with search permissions, whereas the **bind** step uses the logging-in user's DN and password.
+- The **LDAP server** decides whether credentials are valid according to bind mechanisms and account policies.
+- `LdapTemplate.authenticate` does not turn an LDAP entry into an HTTP session or automatically build full Spring Security `Authentication`/authorities.
+- `compare`/equality checks only a single attribute assertion; success does not substitute for bind authentication.
+- You never need to read a user's `userPassword` and run `String.equals(...)` yourself to implement authentication.
 
-## 3. Cấu hình ContextSource an toàn
+## 3. Configuring ContextSource Safely
 
-Ví dụ một Spring Boot application có LDAP client:
+Example of a Spring Boot application with an LDAP client:
 
 ~~~yaml
 spring:
@@ -93,35 +93,35 @@ spring:
       - ldaps://ldap.example.org:636
     base: dc=example,dc=org
     username: uid=directory-reader,ou=services,dc=example,dc=org
-    # Lấy spring.ldap.password từ environment/secret manager.
+    # Supply spring.ldap.password via environment/secret manager.
 ~~~
 
-Ở ví dụ trên:
+In the example above:
 
-- Server URL là endpoint kết nối LDAP qua TLS.
-- `base` là `dc=example,dc=org`.
-- `username` là **bind DN của tài khoản dịch vụ**, không phải username của người đang đăng nhập vào ứng dụng.
-- Trong nhiều phương thức Spring LDAP, search base `ou=people` là **DN tương đối** với `dc=example,dc=org`.
-- Tài khoản dịch vụ chỉ cần quyền tìm kiếm các entry phục vụ đăng nhập và quyền đọc tối thiểu theo thiết kế ACL.
+- The server URL is the LDAP endpoint over TLS.
+- `base` is `dc=example,dc=org`.
+- `username` is the **service account's bind DN**, not the username of the person logging into the application.
+- In many Spring LDAP methods, search base `ou=people` is a **relative DN** under `dc=example,dc=org`.
+- The service account needs only permissions to search login entries and minimal read rights per ACL design.
 
-Một ứng dụng có thể dùng dependency `org.springframework.ldap:spring-ldap-core` để sử dụng `LdapTemplate`. Với Spring Boot có Spring Data LDAP starter, thư viện LDAP liên quan có thể được quản lý qua starter. Nếu cần các API của **Spring Security LDAP** như `SpringSecurityLdapTemplate` hoặc thiết lập authentication providers, cần dependency `spring-security-ldap` cùng các thư viện Spring Security thích hợp.
+An application can use `org.springframework.ldap:spring-ldap-core` to use `LdapTemplate`. In Spring Boot with the Spring Data LDAP starter, related LDAP libraries may be managed by the starter. If you need **Spring Security LDAP** APIs such as `SpringSecurityLdapTemplate` or authentication provider setup, include `spring-security-ldap` along with compatible Spring Security dependencies.
 
-**Bảo vệ kết nối:** simple bind truyền credentials qua LDAP; dùng LDAPS hoặc StartTLS đã xác thực certificate chain/hostname theo chính sách. Không dùng LDAP plaintext để gửi password trong production và không tắt kiểm tra chứng chỉ chỉ để làm ví dụ chạy được.
+**Protecting the connection:** simple bind transmits credentials over LDAP; use LDAPS or StartTLS with verified certificate chains and hostnames per policy. Do not use plaintext LDAP to send passwords in production, and never disable certificate verification just to make an example run.
 
-## 4. LdapTemplate.authenticate thực hiện những gì?
+## 4. What Does LdapTemplate.authenticate Do?
 
-Trong Spring LDAP core, `LdapTemplate.authenticate(...)` hỗ trợ xác thực bằng cách:
+In Spring LDAP core, `LdapTemplate.authenticate(...)` supports authentication by:
 
-1. **Search** một entry người dùng theo base, scope và filter.
-2. Xác định DN của entry được tìm thấy.
-3. Thử tạo context dùng DN đó và password đầu vào, thường thông qua `ContextSource.getContext(String principal, String credentials)`.
-4. Đánh giá thành công/thất bại hoặc phát sinh ngoại lệ theo **overload** được chọn.
+1. **Searching** for a user entry by base, scope, and filter.
+2. Extracting the DN of the located entry.
+3. Attempting to open a context with that DN and the input password, typically via `ContextSource.getContext(String principal, String credentials)`.
+4. Evaluating success/failure or throwing an exception depending on the chosen **overload**.
 
-Ở bước 1, filter dùng username để **định vị** entry. Việc filter khớp **không** có nghĩa mật khẩu hợp lệ; bước 3 mới kiểm tra điều đó.
+In step 1, the filter uses the username to **locate** the entry. A filter match **does not** mean the password is valid; step 3 checks that.
 
-### 4.1. Overload cũ trả boolean
+### 4.1. Legacy Overload Returning boolean
 
-Một dạng API được dùng trong nhiều mã nguồn Spring LDAP:
+An API style seen in many Spring LDAP codebases:
 
 ~~~java
 boolean ok = ldapTemplate.authenticate(
@@ -131,13 +131,13 @@ boolean ok = ldapTemplate.authenticate(
 );
 ~~~
 
-Đây là overload `authenticate(String base, String filter, String password)`; trả `true` nếu xác thực thành công, `false` nếu thất bại theo hợp đồng của overload đó.
+This is the `authenticate(String base, String filter, String password)` overload; it returns `true` if authentication succeeds and `false` if it fails under that overload's contract.
 
-**Lưu ý phiên bản:** trong API Spring LDAP hiện hành, các overload cũ nhận base/filter/password đã được **đánh dấu deprecated**, và tài liệu hướng dẫn chuyển sang các overload dùng `LdapQuery`. Chúng vẫn hữu ích để hiểu hoặc bảo trì code cũ, nhưng không nên chọn làm API mặc định cho dự án mới khi phiên bản đã hỗ trợ API mới. Ngoài kết quả boolean, lỗi hạ tầng hoặc kết quả tìm kiếm không duy nhất vẫn có thể phát sinh ngoại lệ tùy tình huống.
+**Version note:** in current Spring LDAP APIs, legacy overloads accepting base/filter/password have been **marked deprecated**, and documentation guides migrating to overloads taking `LdapQuery`. They remain useful for reading or maintaining legacy code, yet should not be the default choice for new projects when your version supports the newer API. Beyond the boolean result, infrastructure errors or non-unique search results can still raise exceptions depending on the situation.
 
-### 4.2. API hiện đại dùng LdapQuery
+### 4.2. Modern API Using LdapQuery
 
-Ví dụ minh họa với `LdapQueryBuilder`:
+Illustrative example with `LdapQueryBuilder`:
 
 ~~~java
 import javax.naming.directory.SearchControls;
@@ -158,10 +158,10 @@ public class DirectoryCredentialVerifier {
 
     public void verify(String username, String password) {
         if (username == null || username.isBlank()) {
-            throw new IllegalArgumentException("Username không hợp lệ");
+            throw new IllegalArgumentException("Invalid username");
         }
         if (password == null || password.isEmpty()) {
-            throw new IllegalArgumentException("Mật khẩu không được rỗng");
+            throw new IllegalArgumentException("Password must not be empty");
         }
 
         LdapQuery query = LdapQueryBuilder.query()
@@ -169,97 +169,97 @@ public class DirectoryCredentialVerifier {
             .searchScope(SearchControls.SUBTREE_SCOPE)
             .where("uid").is(username);
 
-        // Thành công: trả về bình thường.
-        // Không tìm được, nhiều entry, credentials sai hoặc lỗi LDAP:
-        // xử lý theo loại ngoại lệ thực tế của phiên bản Spring LDAP.
+        // Success: returns normally.
+        // Not found, multiple entries, invalid credentials, or LDAP error:
+        // handle according to the Spring LDAP version's actual exception types.
         ldapTemplate.authenticate(query, password);
     }
 }
 ~~~
 
-Ở đây:
+Here:
 
-- `LdapQueryBuilder.where("uid").is(username)` xây equality filter với cơ chế encode giá trị, tránh ghép chuỗi filter từ input.
-- `SUBTREE_SCOPE` giúp tìm người dùng dưới nhiều OU con của `ou=people`; nếu directory phẳng và chỉ muốn con trực tiếp, có thể dùng `ONELEVEL_SCOPE` phù hợp.
-- `authenticate(LdapQuery, String)` có kiểu trả **`void`**, **không** phải boolean. API mới dùng **ngoại lệ để thể hiện thất bại**; code gọi cần phân loại rồi chuyển thành phản hồi authentication phù hợp.
-- Một user search filter dùng cho xác thực phải xác định **đúng một entry**, không chỉ trả một tập hợp kết quả gần đúng.
+- `LdapQueryBuilder.where("uid").is(username)` constructs an equality filter with value encoding, avoiding concatenating input into filter strings.
+- `SUBTREE_SCOPE` finds users across nested child OUs under `ou=people`; if the directory is flat and only direct children are desired, `ONELEVEL_SCOPE` can be used accordingly.
+- `authenticate(LdapQuery, String)` has a **`void`** return type, **not** boolean. The modern API uses **exceptions to signal failure**; callers must classify them and translate them into appropriate authentication responses.
+- A user search filter for authentication must identify **exactly one entry**, rather than returning a set of approximate matches.
 
-Ví dụ là một service kiểm tra credentials ở mức LDAP, **không phải** toàn bộ hệ thống login Spring Security. Trong một ứng dụng web được Spring Security bảo vệ, nên giao việc chuyển kết quả xác thực thành `Authentication` và quản lý authorization cho cơ chế LDAP authentication của Spring Security.
+This example is a service verifying credentials at the LDAP level, **not** a complete Spring Security login system. In a web application secured by Spring Security, delegate turning bind outcomes into `Authentication` and managing authorization to Spring Security's LDAP authentication mechanism.
 
-### 4.3. Không nhầm cách xử lý ngoại lệ giữa hai overload
+### 4.3. Do Not Confuse Exception Handling Between the Two Overloads
 
-| API | Kiểu trả | Hành vi cần thiết kế |
+| API | Return Type | Behavior to Design For |
 | --- | --- | --- |
-| `authenticate(String base, String filter, String password)` | `boolean` | Xem `true`/`false` theo hợp đồng API cũ; vẫn xử lý lỗi không hợp lệ/hạ tầng |
-| `authenticate(Name base, String filter, String password)` | `boolean` | Tương tự; tên base là kiểu `Name` |
-| `authenticate(LdapQuery query, String password)` | `void` | Kết thúc bình thường biểu thị thành công; thất bại dùng ngoại lệ |
-| `authenticate(LdapQuery query, String password, mapper)` | `T` | Trả object từ mapper chạy theo context đã xác thực, hoặc phát sinh ngoại lệ |
+| `authenticate(String base, String filter, String password)` | `boolean` | Inspect `true`/`false` per legacy API contract; still handle invalid input/infrastructure errors |
+| `authenticate(Name base, String filter, String password)` | `boolean` | Similar; base name is of type `Name` |
+| `authenticate(LdapQuery query, String password)` | `void` | Normal completion indicates success; failure throws exceptions |
+| `authenticate(LdapQuery query, String password, mapper)` | `T` | Returns object from mapper executed on the authenticated context, or throws exception |
 
-Theo Javadoc, các overload dùng `LdapQuery` chủ động ném ngoại lệ thay vì sử dụng callback lỗi của API cũ. Trong code production hãy đọc contract chính xác của **phiên bản Spring LDAP** đã triển khai; không viết:
+According to the Javadoc, `LdapQuery` overloads actively throw exceptions instead of using the legacy API's error callback. In production code, check the exact contract of the **Spring LDAP version** deployed; never write:
 
 ~~~java
 boolean ok = ldapTemplate.authenticate(query, password);
-// SAI: overload nhận LdapQuery, String có kiểu trả void.
+// WRONG: the overload taking LdapQuery, String returns void.
 ~~~
 
-### 4.4. Vì sao phải xử lý mật khẩu rỗng trước khi bind?
+### 4.4. Why Must Empty Passwords Be Handled Before Binding?
 
-Trong một số cấu hình LDAP, simple bind với username/principal nhưng password rỗng có thể được xử lý theo cơ chế bind không xác thực/anonymous, tùy server và provider. Vì thế **không để mật khẩu rỗng đi vào phép kiểm tra credentials** nếu nghiệp vụ yêu cầu đăng nhập bằng mật khẩu.
+In some LDAP configurations, a simple bind with a username/principal and an empty password can be treated as an unauthenticated/anonymous bind depending on the server and provider. Therefore, **never pass an empty password into credential verification** when business rules require password-based login.
 
-Điều kiện `password == null || password.isEmpty()` trong ví dụ là lớp bảo vệ tối thiểu. Nếu hệ thống có chính sách về độ dài, khóa account, MFA, rate limiting hoặc password reset, những chính sách đó phải được thực thi ở tầng thích hợp; không thay thế bằng phép `trim()` hoặc tự sửa password trước khi gửi server.
+The check `password == null || password.isEmpty()` in the example is a minimal safeguard. If the system enforces length policies, account lockout, MFA, rate limiting, or password resets, enforce those at the appropriate layer; do not substitute `trim()` or alter the password before sending it to the server.
 
-**Không tự gọi `password.trim()` hoặc lowercase mật khẩu.** Mật khẩu có thể hợp lệ với khoảng trắng và case riêng; thay đổi chuỗi trước khi bind làm thay đổi credentials người dùng cung cấp.
+**Do not call `password.trim()` or lowercase passwords.** Passwords may legitimately contain spaces and mixed casing; altering the string before binding changes the credentials supplied by the user.
 
-## 5. Chọn đúng search base, filter và danh tính
+## 5. Choosing the Right Search Base, Filter, and Identity
 
-Ví dụ directory có hai entry:
+Suppose a directory has two entries:
 
 ~~~text
 uid=lan,ou=people,dc=example,dc=org
 uid=minh,ou=engineering,ou=people,dc=example,dc=org
 ~~~
 
-Search dưới `ou=people` với scope `ONELEVEL` không thấy `uid=minh`. Nếu dùng `SUBTREE`, server có thể tìm entry trong OU lồng nhau. Kết quả phụ thuộc cả ACL đọc và filter.
+A search under `ou=people` with `ONELEVEL` scope will not see `uid=minh`. With `SUBTREE`, the server can find entries inside nested OUs. Results depend on both read ACLs and the filter.
 
-### 5.1. Filter phải xác định duy nhất một user
+### 5.1. The Filter Must Uniquely Identify One User
 
-Một filter như:
+A filter such as:
 
 ~~~ldap
 (cn=*Lan*)
 ~~~
 
-không thích hợp để định vị danh tính đăng nhập. Nhiều người có thể cùng `cn` hoặc có tên gần giống. Nên dùng một thuộc tính login được tổ chức quản lý sao cho xác định đúng một entry, ví dụ `uid` nếu directory có quy tắc uniqueness tương ứng.
+is unsuitable for locating a login identity. Multiple people may share `cn` or have similar names. Use an organization-managed login attribute structured to identify exactly one entry, such as `uid` when the directory enforces corresponding uniqueness rules.
 
-**Cảnh báo:** tên thuộc tính `uid` **không tự bảo đảm uniqueness toàn directory** trên mọi server. Hãy đặt chính sách schema/index/uniqueness hoặc xác minh kết quả duy nhất, nhất là khi có nhiều OU hoặc tenant.
+**Warning:** the `uid` attribute name **does not automatically guarantee directory-wide uniqueness** on every server. Enforce schema/index/uniqueness policies or verify single-match results, especially with multiple OUs or tenants.
 
-### 5.2. Đừng dùng DN từ input một cách tùy tiện
+### 5.2. Do Not Use Arbitrary DNs from Input
 
-Nếu username đến từ HTTP request, không ghép trực tiếp:
+If the username comes from an HTTP request, never concatenate directly:
 
 ~~~java
 String filter = "(uid=" + username + ")";
 ~~~
 
-Ký tự `*`, `(`, `)` hoặc backslash có thể làm thay đổi cấu trúc và ý nghĩa filter. Dùng `EqualsFilter` hoặc `LdapQueryBuilder`. Khi xây DN từ các thành phần, dùng `LdapNameBuilder` hoặc `Rdn` theo quy tắc escape DN, **không** thay filter escaping bằng DN escaping.
+Characters like `*`, `(`, `)`, or backslashes can change the filter's structure and meaning. Use `EqualsFilter` or `LdapQueryBuilder`. When building DNs from components, use `LdapNameBuilder` or `Rdn` per DN escaping rules—**never** substitute filter escaping for DN escaping.
 
-Nếu ứng dụng đã biết full DN của user từ nguồn đáng tin cậy, có thể thiết kế bind phù hợp qua `ContextSource`/Spring Security; không cần search lại theo một display name không ổn định. Nhưng phải phân biệt full DN với DN tương đối của `ContextSource.base`.
+If the application already knows the user's full DN from a trusted source, it can bind appropriately via `ContextSource`/Spring Security without re-searching by an unstable display name. Still distinguish full DNs from DNs relative to `ContextSource.base`.
 
-### 5.3. Trường hợp không tìm được hoặc tìm quá một entry
+### 5.3. When Zero or More Than One Entry Is Found
 
-Không nên tự động “lấy entry đầu tiên” khi user search trả nhiều entry. Với authentication, **tính duy nhất là điều kiện quan trọng**; chọn tùy tiện có thể khiến credential của người khác hoặc một entry ngoài ý định được dùng.
+Never automatically "pick the first entry" when a user search returns multiple entries. For authentication, **uniqueness is critical**; picking arbitrarily could authenticate against someone else's credentials or an unintended entry.
 
-Tương tự, không nên tự động nói mật khẩu sai khi tìm kiếm không được do ACL hoặc server timeout. Phản hồi cho người dùng cuối có thể được thiết kế chung chung để tránh dò tài khoản, nhưng log vận hành và metrics phải phân biệt được loại lỗi.
+Similarly, never automatically report an invalid password when the search failed due to ACLs or a server timeout. End-user responses may remain generic to prevent account enumeration, yet operational logs and metrics must distinguish error categories.
 
-## 6. LDAP Compare operation là gì?
+## 6. What Is the LDAP Compare Operation?
 
-RFC 4511 định nghĩa **Compare operation** riêng với Search và Bind. Compare Request về mặt khái niệm chứa:
+RFC 4511 defines the **Compare operation** separately from Search and Bind. Conceptually, a Compare Request contains:
 
-- **Entry DN** cần so sánh.
-- **Attribute Value Assertion (AVA)** gồm tên thuộc tính và giá trị yêu cầu so.
-- LDAP server kiểm tra assertion đối với thuộc tính của entry đó, áp dụng **EQUALITY matching rule** được định nghĩa trong schema.
+- **Entry DN** to compare against.
+- **Attribute Value Assertion (AVA)** consisting of the attribute name and the value to test.
+- The LDAP server checks the assertion against that entry's attribute, applying the **EQUALITY matching rule** defined in the schema.
 
-Ví dụ nghiệp vụ:
+Business example:
 
 ~~~text
 Entry DN:
@@ -272,53 +272,53 @@ Assertion value:
   uid=lan,ou=people,dc=example,dc=org
 ~~~
 
-Ứng dụng muốn biết `member` của group có giá trị DN này theo matching rule của server hay không. Nó **không** yêu cầu lấy toàn bộ giá trị `member` về rồi so chuỗi trong Java.
+The application wants to know whether the group's `member` attribute holds this DN value according to the server's matching rule. It **does not** request all `member` values only to compare strings in Java.
 
-### 6.1. Kết quả Compare không chỉ là true/false trong mọi tình huống
+### 6.1. Compare Outcomes Are Not Always Simply true/false
 
-Theo RFC 4511, Compare Response có các mã:
+Per RFC 4511, a Compare Response can return:
 
-| Kết quả | Ý nghĩa |
+| Outcome | Meaning |
 | --- | --- |
-| `compareTrue` | Giá trị assertion khớp một giá trị của attribute (hoặc subtype liên quan) theo EQUALITY rule |
-| `compareFalse` | Assertion không khớp các giá trị liên quan |
-| Mã lỗi phù hợp | Không thể so hợp lệ, server gặp lỗi hoặc có vấn đề về DN, schema, ACL, rule... |
+| `compareTrue` | Assertion value matches a value of the attribute (or related subtype) under the EQUALITY rule |
+| `compareFalse` | Assertion does not match relevant values |
+| Appropriate error code | Cannot evaluate comparison validly; server error or DN, schema, ACL, matching rule issue |
 
-Điều này nghĩa là không thể coi mọi lỗi là `compareFalse`. Ví dụ quyền so sánh bị từ chối, DN không tồn tại hoặc server không có matching rule áp dụng được phải được nhận diện khác với việc một assertion hợp lệ nhưng không khớp.
+This means you cannot treat every error as `compareFalse`. For example, denied compare permission, a non-existent DN, or no applicable matching rule must be distinguished from a valid assertion that simply did not match.
 
-### 6.2. Matching rule của attribute quyết định cách so
+### 6.2. Attribute Matching Rules Determine Comparison Behavior
 
-Với attribute type thông dụng:
+For common attribute types:
 
-| Thuộc tính / loại giá trị | Matching rule liên quan | Hệ quả |
+| Attribute / Value Type | Related Matching Rule | Consequence |
 | --- | --- | --- |
-| `cn` kiểu Directory String | Có thể dùng `caseIgnoreMatch` theo schema thông dụng | `Lan` và `lan` có thể khớp |
-| Attribute tùy chỉnh case-sensitive | Có thể dùng `caseExactMatch` | Case của giá trị có thể làm kết quả khác |
-| `member` chứa DN | Thường dùng `distinguishedNameMatch` | So theo cấu trúc DN/RDN và rule của thành phần |
-| Attribute nhị phân | Có rule so byte phù hợp nếu schema định nghĩa | Không ép về `String` rồi so |
-| Attribute không có EQUALITY phù hợp | Tùy rule/schema/server | Có thể không đánh giá được theo cách ứng dụng mong muốn |
+| `cn` of Directory String syntax | Typically uses `caseIgnoreMatch` in common schemas | `Lan` and `lan` may match |
+| Custom case-sensitive attribute | May use `caseExactMatch` | Value casing can change the result |
+| `member` containing DNs | Usually uses `distinguishedNameMatch` | Compares by DN/RDN structure and component rules |
+| Binary attribute | Uses byte-comparison rule if defined by schema | Do not cast to `String` for comparison |
+| Attribute lacking suitable EQUALITY rule | Depends on rule/schema/server | May fail to evaluate as the application expects |
 
-**Tên attribute** không phân biệt hoa/thường theo định nghĩa LDAP descriptor, nhưng **giá trị** có case-sensitive hay không phụ thuộc schema. Đừng tự lower-case DN hoặc username trước khi compare để “bắt chước server”.
+**Attribute names** are case-insensitive per LDAP descriptor rules, whereas whether **values** are case-sensitive depends on the schema. Never lowercase DNs or usernames yourself before comparing in an attempt to "imitate the server".
 
-### 6.3. Compare và Search khác nhau trên giao thức
+### 6.3. Compare and Search Differ at the Protocol Level
 
 ~~~mermaid
 flowchart LR
-    A["Có DN + attribute + value"] --> B{"Muốn làm gì?"}
-    B -->|"So assertion tại một entry"| C["LDAP CompareRequest<br/>trả compareTrue / compareFalse / error"]
-    B -->|"Tìm entry thỏa filter"| D["LDAP SearchRequest<br/>base + scope + filter"]
-    B -->|"Xác thực credentials"| E["LDAP BindRequest<br/>principal + password"]
+    A["Have DN + attribute + value"] --> B{"What do you want to do?"}
+    B -->|"Test assertion on one entry"| C["LDAP CompareRequest<br/>returns compareTrue / compareFalse / error"]
+    B -->|"Find entries matching filter"| D["LDAP SearchRequest<br/>base + scope + filter"]
+    B -->|"Verify credentials"| E["LDAP BindRequest<br/>principal + password"]
 ~~~
 
-Có thể tìm kiếm một entry bằng base-object scope với filter equality để hỏi một câu giống compare, nhưng **SearchRequest không phải CompareRequest**. Cách ACL được áp dụng, dữ liệu được trả và chi phí truy vấn có thể khác nhau. Nếu yêu cầu chính xác opcode LDAP Compare, phải dùng client/provider hỗ trợ Compare và kiểm chứng đường đi trên phiên bản đang chạy.
+You can search an entry with base-object scope and an equality filter to ask a compare-like question, yet a **SearchRequest is not a CompareRequest**. How ACLs are applied, what data is returned, and query cost can differ. If you strictly require the LDAP Compare opcode, use a client/provider supporting Compare and verify the wire path on your runtime version.
 
-## 7. So sánh attribute trong hệ sinh thái Spring
+## 7. Comparing Attributes in the Spring Ecosystem
 
-### 7.1. LdapTemplate core không có API compare chung như một số LDAP client khác
+### 7.1. Core LdapTemplate Lacks a General compare API Found in Some LDAP Clients
 
-Trong tài liệu API Spring LDAP core, các operation của `LdapTemplate` tập trung vào `search`, `lookup`, `bind`, `modifyAttributes`, `authenticate`... **Đừng viết ví dụ gọi `ldapTemplate.compare(dn, attr, value)` như một phương thức core được bảo đảm tồn tại.**
+In Spring LDAP core API documentation, `LdapTemplate` operations center on `search`, `lookup`, `bind`, `modifyAttributes`, `authenticate`, etc. **Do not write examples calling `ldapTemplate.compare(dn, attr, value)` as if it were a guaranteed core method.**
 
-Spring Security LDAP có lớp `org.springframework.security.ldap.SpringSecurityLdapTemplate` và công khai:
+Spring Security LDAP provides `org.springframework.security.ldap.SpringSecurityLdapTemplate`, which exposes:
 
 ~~~java
 boolean compare(
@@ -328,11 +328,11 @@ boolean compare(
 );
 ~~~
 
-Javadoc mô tả phương thức đó dùng để so một giá trị attribute của một directory entry. Đây là một API **Spring Security LDAP**, không phải bằng chứng rằng `LdapTemplate` core có phương thức `compare` cùng chữ ký hoặc mọi provider gửi trực tiếp CompareRequest trên wire.
+Its Javadoc describes this method as comparing an attribute value on a directory entry. This is a **Spring Security LDAP** API, not proof that core `LdapTemplate` has a `compare` method with the same signature or that every provider sends a direct CompareRequest on the wire.
 
-### 7.2. Ví dụ kiểm tra thành viên nhóm bằng SpringSecurityLdapTemplate
+### 7.2. Example Checking Group Membership with SpringSecurityLdapTemplate
 
-Giả sử `ContextSource.base = dc=example,dc=org` và nhóm ở `ou=groups`:
+Assuming `ContextSource.base = dc=example,dc=org` and groups live under `ou=groups`:
 
 ~~~java
 import org.springframework.ldap.core.ContextSource;
@@ -360,19 +360,19 @@ public class DirectoryGroupChecker {
 }
 ~~~
 
-Giả định ví dụ:
+Example assumptions:
 
-- `groupDn` được API giải theo base mà `ContextSource` thiết lập; kiểm tra hợp đồng DN của phiên bản thư viện trước khi triển khai.
-- Giá trị `member` được lưu theo DN schema của group, còn `userFullDn` là full DN của thành viên cần kiểm tra.
-- Tài khoản kết nối được phép kiểm tra membership của group, và server hỗ trợ rule thích hợp.
-- Kết quả `true` ở đây chỉ xác nhận **membership trực tiếp** theo cấu trúc group ví dụ, **không** xử lý tự động nested groups, dynamic group hoặc vai trò/authority của ứng dụng.
-- Nếu cần bảo đảm operation trên wire thực sự là LDAP CompareRequest, cần xác minh implementation và provider; tên phương thức `compare` không phải chứng cứ đủ.
+- `groupDn` is resolved by the API relative to the base set on `ContextSource`; check the DN contract of your library version before deploying.
+- `member` values are stored per the group's DN schema, and `userFullDn` is the full DN of the member being checked.
+- The connection account is permitted to test group membership, and the server supports the appropriate rule.
+- Returning `true` here confirms only **direct membership** under the example group structure; it **does not** automatically resolve nested groups, dynamic groups, or application roles/authorities.
+- If you must guarantee the wire operation is an actual LDAP CompareRequest, inspect the implementation and provider; the method name `compare` alone is not sufficient proof.
 
-Không nhận `groupDn` hoặc tên thuộc tính tùy ý từ input ngoài rồi dùng trực tiếp để hỏi những thuộc tính nhạy cảm. Chỉ so các entry/attribute được thiết kế và ủy quyền cho nghiệp vụ.
+Never accept an arbitrary `groupDn` or attribute name from external input and pass it straight in to probe sensitive attributes. Compare only entries and attributes designed and authorized for the business feature.
 
-### 7.3. Nếu chỉ có LdapTemplate: base-object equality search
+### 7.3. If You Only Have LdapTemplate: Base-Object Equality Search
 
-Khi dùng **Spring LDAP core** mà không có `SpringSecurityLdapTemplate`, có thể đặt SearchRequest với scope **OBJECT** và equality filter để kiểm tra assertion trên một entry:
+When using **Spring LDAP core** without `SpringSecurityLdapTemplate`, you can issue a SearchRequest with **OBJECT** scope and an equality filter to check an assertion on a single entry:
 
 ~~~java
 import java.util.List;
@@ -405,233 +405,233 @@ public boolean hasDirectMember(
 }
 ~~~
 
-Phép kiểm tra này:
+This check:
 
-- Đánh giá equality filter **tại entry nhóm**, vì scope OBJECT không xét entry con.
-- Không yêu cầu trả giá trị `member` cho client, chỉ dùng một kết quả match.
-- Dùng `EqualsFilter` để escape dữ liệu assertion theo cú pháp filter.
-- Thường cho đáp án hữu ích trong directory có ACL/search và matching rule phù hợp.
+- Evaluates the equality filter **at the group entry**, because OBJECT scope excludes child entries.
+- Does not ask the server to return `member` values to the client, using only match presence.
+- Uses `EqualsFilter` to escape assertion data per filter syntax.
+- Typically gives useful answers in directories with appropriate search ACLs and matching rules.
 
-**Giới hạn quan trọng:** đây là **LDAP Search**, không phải LDAP Compare. Một kết quả rỗng còn có thể do ACL che entry, filter bị đánh giá Undefined hoặc base/entry không phù hợp; lỗi server và khác biệt quyền search/compare cần được xem xét riêng. Đừng dùng mẹo này để khẳng định mọi directory sẽ có cùng hành vi với CompareRequest.
+**Important limitation:** this is an **LDAP Search**, not an LDAP Compare. An empty result can also happen when ACLs hide the entry, the filter evaluates to Undefined, or the base/entry does not match; server errors and search-vs-compare permission differences must be accounted for separately. Do not use this technique to claim every directory behaves identically to CompareRequest.
 
-### 7.4. Vì sao không tự lấy thuộc tính rồi String.equals?
+### 7.4. Why Not Fetch the Attribute Yourself and Call String.equals?
 
-Ví dụ dễ sai:
+Error-prone example:
 
 ~~~java
-// Không dùng làm phép kiểm tra membership/identity tổng quát:
+// Do not use as a general membership/identity check:
 String member = (String) attrs.get("member").get();
 boolean equal = member.equalsIgnoreCase(userDnString);
 ~~~
 
-Có ít nhất ba vấn đề:
+There are at least three problems:
 
-1. `member` thường là **đa giá trị**; `get()` chỉ trả một giá trị.
-2. DN phải được so theo cấu trúc RDN/AVA và matching rule; lower-case toàn bộ string không thay thế `distinguishedNameMatch`.
-3. Quyền **read** attribute có thể khác quyền **compare**, và việc kéo toàn bộ thành viên nhóm về client có thể không cần thiết hoặc không được phép.
+1. `member` is usually **multivalued**; `get()` returns only one value.
+2. DNs must be compared by RDN/AVA structure and matching rules; lowercasing the entire string does not replace `distinguishedNameMatch`.
+3. **Read** permission on an attribute can differ from **compare** permission, and pulling the entire group membership list to the client may be unnecessary or disallowed.
 
-Để so assertion một thuộc tính, ưu tiên server đánh giá; để xây chính sách phân quyền phức tạp, sử dụng Spring Security LDAP authority mapping theo thiết kế.
+To evaluate a single attribute assertion, let the server evaluate it; to build complex authorization policies, use Spring Security LDAP authority mapping as designed.
 
-## 8. Bind authentication khác so `userPassword` như thế nào?
+## 8. How Does Bind Authentication Differ from Comparing `userPassword`?
 
-Một cách làm không an toàn là tìm user rồi đọc:
+An unsafe approach is searching for the user and reading:
 
 ~~~text
 userPassword: {SSHA}...
 ~~~
 
-sau đó cố so password đầu vào với chuỗi đã lưu. Đây không phải cách xác thực đáng tin cậy vì:
+then trying to compare the input password against the stored string. This is unreliable because:
 
-- Mật khẩu có thể được hash, salt, mã hóa hoặc lưu theo cơ chế đặc thù.
-- ACL thường không cho đọc `userPassword`.
-- Một giá trị hash có salt ngẫu nhiên không thể so nguyên văn với plaintext password.
-- Tự triển khai xử lý mật khẩu làm tăng rủi ro rò rỉ dữ liệu và sai chính sách khóa tài khoản.
-- Một directory có thể ủy quyền xác thực cho backend khác mà client không nhìn thấy.
+- Passwords may be hashed, salted, encrypted, or stored via custom mechanisms.
+- ACLs typically forbid reading `userPassword`.
+- A randomly salted hash cannot be compared literally with a plaintext password.
+- Implementing password verification yourself increases exposure risk and breaks account-lockout policies.
+- A directory may delegate authentication to an external backend invisible to the client.
 
-**Đối với đăng nhập thông thường, hãy dùng LDAP bind** hoặc provider authentication được hỗ trợ của Spring Security LDAP. LDAP Compare trên `userPassword` có thể được một số directory/cơ chế cho phép trong những điều kiện cụ thể, nhưng không phải chiến lược xác thực mặc định, không hoạt động giống bind ở mọi hệ thống và có thể không phù hợp với password hash có salt ngẫu nhiên.
+**For standard login, use LDAP bind** or a supported Spring Security LDAP authentication provider. An LDAP Compare on `userPassword` may be permitted by certain directories/mechanisms under specific conditions, yet it is not the default authentication strategy, does not behave like bind across all systems, and may fail with randomly salted password hashes.
 
-| Tình huống | Bind | Compare attribute |
+| Scenario | Bind | Attribute Compare |
 | --- | --- | --- |
-| Kiểm tra password của user | Phù hợp với cơ chế LDAP authentication | Không nên mặc định thay thế bind |
-| Kiểm tra `member` của group | Không phải mục đích của bind | Có thể phù hợp nếu schema/ACL cho phép |
-| So `cn` với tên hiển thị | Không phù hợp | Chỉ là phép so dữ liệu, không xác thực |
-| Thiết lập danh tính kết nối | Có | Không |
-| Tạo HTTP SecurityContext và authorities | Cần tầng Spring Security | Không tự động |
+| Verify a user's password | Matches LDAP authentication mechanisms | Should not replace bind by default |
+| Check group `member` | Not the purpose of bind | Suitable if schema/ACLs permit |
+| Match `cn` against a display name | Not appropriate | Data comparison only, not authentication |
+| Establish connection identity | Yes | No |
+| Create HTTP SecurityContext and authorities | Requires Spring Security layer | Not automatic |
 
-## 9. Spring Security LDAP: authentication và authorization
+## 9. Spring Security LDAP: Authentication and Authorization
 
-Một ứng dụng web Spring Security có thể tích hợp LDAP theo nhiều cách, trong đó thường gặp:
+A Spring Security web application can integrate LDAP in several ways, commonly including:
 
-- **Bind authentication:** tìm DN của user, bind với mật khẩu người dùng và tạo `Authentication` khi thành công.
-- **User DN patterns:** khi cấu trúc DN được biết và đáng tin cậy, có thể xây danh sách pattern thích hợp thay vì search theo display name.
-- **Group search/authority mapping:** xác định group membership và ánh xạ thành `GrantedAuthority` hoặc quy tắc bảo vệ endpoint.
+- **Bind authentication:** locate the user's DN, bind with the user's password, and construct `Authentication` on success.
+- **User DN patterns:** when the DN structure is known and reliable, construct appropriate patterns instead of searching by display name.
+- **Group search / authority mapping:** resolve group memberships and map them to `GrantedAuthority` or endpoint security rules.
 
-**Không gọi `LdapTemplate.authenticate(...)` rồi mặc định HTTP request đã được Spring Security đánh dấu đăng nhập.** Một phương thức Java trả `true` hoặc không ném ngoại lệ mới chỉ là kết quả của thao tác LDAP; session, SecurityContext, MFA, policy và audit vẫn phải được tích hợp đúng tầng.
+**Do not call `LdapTemplate.authenticate(...)` and assume the HTTP request is now marked logged-in by Spring Security.** A Java method returning `true` or completing without throwing is only the result of an LDAP operation; sessions, `SecurityContext`, MFA, policies, and audits still must be wired at the proper layer.
 
-### Ví dụ thiết kế hợp lý
+### Example Sound Design
 
 ~~~text
 POST /login
   -> Spring Security AuthenticationManager
      -> LDAP bind authentication provider
-        -> Tìm DN user trong ou=people
-        -> Bind bằng credentials user
-        -> Mapping groups/authorities
-  -> Authorization bảo vệ /admin/**
+        -> Locate user DN under ou=people
+        -> Bind using user credentials
+        -> Map groups/authorities
+  -> Authorization protecting /admin/**
 
 GET /profile
-  -> Service nghiệp vụ
+  -> Business service
      -> LdapTemplate.search(...) / lookup(...)
-     -> Map uid/cn/mail thành DTO
+     -> Map uid/cn/mail to DTO
 
-Kiểm tra member
-  -> LDAP group lookup/compare theo schema và ACL
-  -> Ánh xạ vào chính sách quyền của ứng dụng
+Check member
+  -> LDAP group lookup/compare per schema and ACLs
+  -> Map into application permission policies
 ~~~
 
-Đừng trộn user bind context và service bind context trong connection pool một cách tùy tiện. Khi dùng pooling và StartTLS, cần kiểm tra context lifecycle và cách danh tính được tái sử dụng theo provider đang chạy.
+Never casually mix user-bound contexts and service-bound contexts in a connection pool. When using pooling with StartTLS, verify context lifecycle and how identities are reused on your active provider.
 
-## 10. Xử lý lỗi không làm rò rỉ danh tính
+## 10. Error Handling Without Leaking Identity Details
 
-Một luồng authentication nên phân biệt **lỗi nghiệp vụ** với **lỗi vận hành** ở tầng nội bộ.
+An authentication flow should separate **business errors** from **operational errors** internally.
 
-| Trường hợp | Ý nghĩa | Gợi ý xử lý |
+| Case | Meaning | Suggested Handling |
 | --- | --- | --- |
-| Không có entry khớp `uid` | User search không tìm thấy danh tính | Trả lỗi đăng nhập chung, log/metrics phù hợp |
-| Nhiều entry khớp filter | Danh tính không xác định duy nhất | Không chọn entry đầu tiên; điều tra cấu trúc/uniqueness |
-| Bind bị từ chối | Credentials không được server chấp nhận | Không tiết lộ chính xác trạng thái account cho bên ngoài |
-| TLS handshake thất bại | Không thiết lập được kết nối an toàn | Coi là sự cố hạ tầng/chứng chỉ; không tắt kiểm tra TLS |
-| Timeout/mất kết nối | Không xác định được kết quả | Không coi đó là password sai theo nghĩa chắc chắn |
-| ACL ngăn search/compare | Tài khoản không có quyền cần thiết | Kiểm tra danh tính context, policy và server logs |
-| Compare false | Assertion không khớp giá trị của entry | Không tự suy ra người dùng chưa xác thực |
-| Attribute thiếu hoặc equality rule không phù hợp | Không so được theo mong đợi | Xem schema, attribute options và dữ liệu |
-| Thao tác có thể bị giới hạn tải | Server từ chối hoặc làm chậm request | Rate limiting, monitoring, backoff hợp lý |
+| No entry matches `uid` | User search found no identity | Return generic login error; log/emit appropriate metrics |
+| Multiple entries match filter | Identity not uniquely resolved | Do not pick the first entry; investigate structure/uniqueness |
+| Bind rejected | Credentials rejected by server | Do not expose exact account status externally |
+| TLS handshake failed | Could not establish secure connection | Treat as infrastructure/certificate incident; never disable TLS checks |
+| Timeout / connection lost | Outcome indeterminate | Do not treat definitively as wrong password |
+| ACL blocks search/compare | Account lacks needed permissions | Check context identity, policies, and server logs |
+| Compare false | Assertion did not match entry values | Do not automatically infer the user is unauthenticated |
+| Missing attribute or unsuitable equality rule | Cannot evaluate comparison as expected | Inspect schema, attribute options, and data |
+| Operation rate-limited | Server rejects or throttles request | Rate limiting, monitoring, sensible backoff |
 
-Ở API public, có thể dùng một thông báo tổng quát “Thông tin đăng nhập không hợp lệ” để giảm dò tài khoản. Nhưng ở tầng vận hành cần phân biệt được **invalid credentials** với **server unavailable** để không che giấu sự cố hoặc tạo hành vi retry không kiểm soát.
+In public APIs, a generic message like "Invalid credentials" helps mitigate account enumeration. At the operational layer, however, distinguish **invalid credentials** from **server unavailable** so outages are not hidden or turned into uncontrolled retry storms.
 
-**Không log password, bind credentials hoặc toàn bộ JNDI environment.** Khi log DN, user identifiers hoặc group membership, thực hiện theo chính sách dữ liệu cá nhân của hệ thống.
+**Never log passwords, bind credentials, or the full JNDI environment.** When logging DNs, user identifiers, or group memberships, follow your system's personal data policies.
 
-## 11. Các lỗi lập trình thường gặp
+## 11. Common Programming Mistakes
 
-| Lỗi | Vì sao sai | Cách sửa |
+| Mistake | Why It Is Wrong | Fix |
 | --- | --- | --- |
-| Gán `authenticate(query, password)` vào `boolean` | API nhận `LdapQuery` trả `void` | Dựa trên hoàn thành/ngoại lệ, hoặc dùng overload phù hợp |
-| Coi mọi overload `authenticate` đều trả bool | Contract khác giữa phiên bản/overload | Kiểm tra Javadoc đúng phương thức |
-| Gọi `ldapTemplate.compare(...)` | Không phải phương thức chung của core `LdapTemplate` | Dùng Spring Security LDAP compare hoặc search thích hợp |
-| Chỉ search `uid` rồi kết luận đã login | Search không kiểm tra password | Thử bind qua authentication provider |
-| Chấp nhận password rỗng | Có thể gặp unauthenticated bind ở một số môi trường | Chặn input rỗng, kiểm thử server |
-| Dùng filter `(cn=*name*)` để tìm user login | Có thể có nhiều entry không duy nhất | Dùng login attribute và kiểm tra uniqueness |
-| Tự ghép input vào `(uid=...)` | LDAP filter injection | `EqualsFilter` hoặc `LdapQueryBuilder` |
-| Lowercase mọi password | Thay đổi credentials | Truyền nguyên giá trị, không log |
-| So DN bằng `String.equalsIgnoreCase` | Không hiểu escaping/schema | Server matching/LDAP DN semantics |
-| Dùng `Attribute.get()` cho `member` đa giá trị | Bỏ sót thành viên khác | So trên server hoặc duyệt toàn bộ giá trị nếu thực sự cần |
-| Compare membership rồi cấp quyền admin ngay | Direct member không tự bằng authorization policy | Mapping authorities và chính sách app |
-| Tự đọc `userPassword` rồi so | Sai cơ chế hash/ACL, rủi ro bảo mật | LDAP bind |
-| Che timeout thành “user không tồn tại” | Làm mất tín hiệu sự cố | Phân loại lỗi ở server và app |
-| Bỏ TLS vì môi trường test không tin cert | Rủi ro lộ password | Thiết lập CA/truststore phù hợp |
-| Tăng pooling vô hạn khi login chậm | Có thể tăng tải trên LDAP | Đo filter/index/connection và giới hạn concurrency |
+| Assigning `authenticate(query, password)` to `boolean` | The `LdapQuery` overload returns `void` | Rely on completion/exceptions, or use an appropriate overload |
+| Assuming every `authenticate` overload returns boolean | Contracts differ across versions/overloads | Check Javadoc for the exact method |
+| Calling `ldapTemplate.compare(...)` | Not a general method on core `LdapTemplate` | Use Spring Security LDAP compare or appropriate search |
+| Searching `uid` alone and treating user as logged in | Search does not verify password | Attempt bind via authentication provider |
+| Accepting empty passwords | May trigger unauthenticated bind in some setups | Reject empty input, test server behavior |
+| Using filter `(cn=*name*)` to find login user | May match multiple non-unique entries | Use a login attribute and verify uniqueness |
+| Concatenating input into `(uid=...)` | LDAP filter injection | `EqualsFilter` or `LdapQueryBuilder` |
+| Lowercasing every password | Alters user credentials | Pass value verbatim, never log it |
+| Comparing DNs with `String.equalsIgnoreCase` | Ignores escaping and schema rules | Server matching / LDAP DN semantics |
+| Using `Attribute.get()` on multivalued `member` | Misses other members | Evaluate on server or iterate all values if truly needed |
+| Granting admin rights directly from membership compare | Direct membership is not an entire authorization policy | Map authorities and enforce app policies |
+| Reading `userPassword` and comparing manually | Breaks on hashing/ACLs and creates security risks | LDAP bind |
+| Masking timeouts as "user does not exist" | Hides operational outages | Classify server and app errors |
+| Disabling TLS because test env doesn't trust cert | Exposes passwords | Configure proper CA/truststore |
+| Increasing pool size infinitely when logins are slow | Can overload LDAP server | Measure filters/indexes/connections and cap concurrency |
 
-## 12. Kiểm thử tích hợp: xác thực và so attribute
+## 12. Integration Testing: Authentication and Attribute Comparison
 
-Các bài kiểm thử cần một LDAP test server (ví dụ embedded LDAP hoặc directory staging cô lập) với schema và ACL tương tự hệ thống mục tiêu. **Không dùng password hoặc tài khoản production** cho dữ liệu thử nghiệm.
+Tests require a test LDAP server (such as embedded LDAP or an isolated staging directory) with schema and ACLs matching the target system. **Never use production passwords or accounts** in test fixtures.
 
-### 12.1. Ma trận kiểm thử authentication
+### 12.1. Authentication Test Matrix
 
-| Case | Điều kiện | Kỳ vọng |
+| Case | Condition | Expected |
 | --- | --- | --- |
-| A1 | Username hợp lệ, password đúng | Bind thành công |
-| A2 | Username hợp lệ, password sai | Không xác thực |
-| A3 | Username rỗng | Bị từ chối trước khi gửi LDAP |
-| A4 | Password rỗng | Bị từ chối trước khi bind |
-| A5 | Username có `*` hoặc `(` | Filter builder escape literal; không mở rộng tìm kiếm |
-| A6 | User nằm dưới OU con | SUBTREE tìm được nếu ACL cho phép |
-| A7 | Hai entry cùng match login filter | Không xác thực dựa trên entry tùy ý |
-| A8 | Service account không được search OU | Báo lỗi quyền/lookup phù hợp |
-| A9 | TLS certificate không được tin cậy | Fail kết nối an toàn; không fallback sang plaintext |
-| A10 | LDAP server mất kết nối | Thất bại có kiểm soát, không báo password sai như kết luận chắc chắn |
+| A1 | Valid username, right password | Bind succeeds |
+| A2 | Valid username, wrong password | Authentication fails |
+| A3 | Empty username | Rejected before sending LDAP request |
+| A4 | Empty password | Rejected before bind |
+| A5 | Username containing `*` or `(` | Filter builder escapes literal; no search expansion |
+| A6 | User resides in child OU | SUBTREE finds entry if ACLs allow |
+| A7 | Two entries match login filter | Does not authenticate against an arbitrary entry |
+| A8 | Service account cannot search OU | Reports appropriate permission/lookup error |
+| A9 | Untrusted TLS certificate | Connection fails safely; no plaintext fallback |
+| A10 | LDAP server disconnected | Fails cleanly, does not definitively report wrong password |
 
-Kiểm thử **tính duy nhất** đặc biệt quan trọng khi có nhiều tenant hoặc OU. Dữ liệu đăng nhập có thể được phân vùng theo base DN hoặc domain; quy tắc xác định user cần rõ ràng.
+Testing **uniqueness** is especially vital with multiple tenants or OUs. Login namespaces may be partitioned by base DN or domain; user resolution rules must be explicit.
 
-### 12.2. Ma trận kiểm thử compare
+### 12.2. Compare Test Matrix
 
-| Case | Entry/attribute | Điều cần xác minh |
+| Case | Entry/Attribute | What to Verify |
 | --- | --- | --- |
-| C1 | Group có `member: uid=lan,...` | Assertion với DN của Lan khớp |
-| C2 | Group không chứa DN đó | Trả không khớp |
-| C3 | Group có nhiều giá trị `member` | Khớp nếu một giá trị tương ứng bằng nhau |
-| C4 | Case/escaping khác trong DN | Kết quả theo `distinguishedNameMatch` của server |
-| C5 | Group entry không tồn tại | Phân biệt lỗi/không tìm thấy với compare false |
-| C6 | Tài khoản không được so/đọc `member` | Hành vi phù hợp ACL; không giả định false |
-| C7 | Group lồng nhau | Direct membership chưa đủ để kết luận nested membership |
-| C8 | Thuộc tính không có EQUALITY rule phù hợp | Không suy kết quả từ Java string |
-| C9 | Dùng base-object equality search thay compare | Xác nhận không nhầm opcode, giới hạn ACL và output |
-| C10 | Network/server lỗi trong compare | Báo lỗi hạ tầng, không biến thành “không thuộc nhóm” |
+| C1 | Group has `member: uid=lan,...` | Assertion with Lan's DN matches |
+| C2 | Group does not contain that DN | Returns non-match |
+| C3 | Group has multiple `member` values | Matches if one corresponding value matches |
+| C4 | Different casing/escaping in DN | Follows server `distinguishedNameMatch` |
+| C5 | Group entry does not exist | Distinguish error/not-found from compare false |
+| C6 | Account lacks permission to compare/read `member` | Behavior reflects ACLs; do not assume false |
+| C7 | Nested groups | Direct membership alone cannot prove nested membership |
+| C8 | Attribute lacks suitable EQUALITY rule | Do not infer outcome from Java strings |
+| C9 | Using base-object equality search instead of compare | Confirm opcode differences, ACL bounds, and output |
+| C10 | Network/server error during compare | Report infrastructure error, not "not a group member" |
 
-### 12.3. Unit test và integration test giải quyết những gì?
+### 12.3. What Do Unit Tests vs. Integration Tests Prove?
 
-- **Unit test**: kiểm tra validation username/password, việc chọn base/scope, filter encoding và ánh xạ ngoại lệ của service.
-- **Integration test với directory**: xác minh bind thật, matching rule, ACL, DN, kết quả compare, khả năng xử lý password policy và TLS.
-- **Kiểm thử tải**: đo latency, số lần bind/search, timeout, pooling và limit server dưới concurrency đại diện.
+- **Unit tests**: verify username/password validation, base/scope selection, filter encoding, and service exception mapping.
+- **Directory integration tests**: verify actual binds, matching rules, ACLs, DNs, compare outcomes, password policy handling, and TLS.
+- **Load tests**: measure latency, bind/search counts, timeouts, pooling, and server limits under representative concurrency.
 
-Một unit test chỉ kiểm tra `filter.encode()` không chứng minh bind thành công hoặc compare được máy chủ chấp nhận. Ngược lại, một test dùng tài khoản admin đọc được mọi thuộc tính cũng không chứng minh ACL của service account đã được thiết kế đúng.
+A unit test checking only `filter.encode()` does not prove bind succeeds or the server accepts a comparison. Conversely, a test running with an admin account that can read every attribute does not prove your service account's ACLs are designed properly.
 
-## 13. Tình huống thiết kế
+## 13. Design Scenario
 
-**Yêu cầu:** hệ thống nội bộ đăng nhập bằng `uid` trên `ou=people` (có OU con), sau đó chỉ cho phép vào trang quản lý release nếu người dùng là thành viên nhóm `cn=release-managers,ou=groups`.
+**Requirement:** an internal system authenticates users by `uid` under `ou=people` (which contains child OUs), and then allows access to the release management page only if the user belongs to group `cn=release-managers,ou=groups`.
 
-**Thiết kế đề xuất:**
+**Proposed Design:**
 
-1. Tìm user bằng login attribute `uid`, search scope SUBTREE, và filter đã escape; không dùng `cn` hiển thị để xác định danh tính.
-2. Thử **LDAP bind** để kiểm tra password, không lấy `userPassword` về Java.
-3. Khi xác thực thành công, lấy/giữ DN đáng tin cậy của user theo context và base đúng.
-4. Tra membership theo `member` bằng API group search/compare thích hợp. Phải biết server dùng `member`, `uniqueMember`, `memberOf` hay schema khác và có nested groups không.
-5. Map membership thành authorities và để **Spring Security** quyết định người dùng có quyền gọi endpoint release.
-6. Giới hạn tài khoản bind, bảo vệ TLS, không log credentials và thiết kế phản hồi lỗi phù hợp.
-7. Kiểm thử người dùng không có quyền, thành viên trực tiếp, thành viên qua nhóm lồng nhau (nếu được hỗ trợ), group không tồn tại, ACL hạn chế và server mất kết nối.
+1. Locate the user by login attribute `uid`, SUBTREE search scope, and an escaped filter; do not use display `cn` to resolve identity.
+2. Attempt **LDAP bind** to verify the password; never fetch `userPassword` into Java.
+3. Upon authentication success, obtain/retain the user's trusted DN aligned with the proper context and base.
+4. Check `member` membership via an appropriate group search/compare API. Know whether the server uses `member`, `uniqueMember`, `memberOf`, or another schema, and whether nested groups apply.
+5. Map memberships to authorities and let **Spring Security** decide whether the user may invoke release endpoints.
+6. Restrict the bind account, enforce TLS, never log credentials, and design appropriate error responses.
+7. Test unauthorized users, direct members, members via nested groups (if supported), missing groups, restricted ACLs, and server disconnects.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao tìm được entry `uid=lan` chưa đồng nghĩa mật khẩu chính xác?
-2. `authenticate(LdapQuery, String)` trả `boolean` hay `void`? Nên xử lý thất bại thế nào?
-3. Tại sao `authenticate(String, String, String)` có thể xuất hiện trong dự án cũ nhưng không nên là API mặc định cho code mới?
-4. LDAP CompareRequest cần những thành phần nào và dùng loại matching rule nào?
-5. Vì sao `(member=userDn)` ở scope OBJECT là một LDAP **Search** chứ không phải LDAP CompareRequest?
-6. API `compare(String dn, String attributeName, Object value)` thuộc lớp Spring nào?
-7. Compare `member` trả true có đủ để xác nhận HTTP user đã đăng nhập và có quyền admin không?
-8. Tại sao không tự so `userPassword` đã hash/salt với password plaintext?
-9. Vì sao password rỗng cần bị chặn **trước** khi gọi LDAP bind?
-10. Trường hợp compare không khớp và trường hợp bị ACL từ chối khác nhau như thế nào?
-11. Nếu LDAP server không thể kết nối, có nên đổi lỗi thành “user không tồn tại” không?
-12. Những vấn đề nào cần đo khi số lượng yêu cầu login tăng rất nhanh?
+1. Why does finding the `uid=lan` entry not prove the password is correct?
+2. Does `authenticate(LdapQuery, String)` return `boolean` or `void`? How should failures be handled?
+3. Why might `authenticate(String, String, String)` appear in older projects yet not be the default API for new code?
+4. Which components does an LDAP CompareRequest require, and which kind of matching rule does it use?
+5. Why is `(member=userDn)` with OBJECT scope an LDAP **Search** rather than an LDAP CompareRequest?
+6. Which Spring class owns `compare(String dn, String attributeName, Object value)`?
+7. Is `compare` on `member` returning true enough to confirm an HTTP user is logged in and has admin rights?
+8. Why should you not manually compare hashed/salted `userPassword` against a plaintext password?
+9. Why must empty passwords be blocked **before** invoking LDAP bind?
+10. How does a non-matching comparison differ from an ACL-denied comparison?
+11. If the LDAP server is unreachable, should the error be translated into "user does not exist"?
+12. What factors should be measured when login request volume spikes rapidly?
 
-**Gợi ý trả lời:** (1) Search chỉ định vị DN, bind mới xác thực; (2) `void`, dùng ngoại lệ; (3) overload base/filter/password bị deprecated ở API hiện hành; (4) entry DN + AVA, EQUALITY rule; (5) vì đó là SearchRequest dùng filter; (6) `SpringSecurityLdapTemplate`; (7) không, còn xác thực/authorization policy; (8) sai hash/ACL và rủi ro; (9) tránh unauthenticated/anonymous bind ngoài ý định; (10) false là không khớp còn lỗi quyền là không được thực hiện; (11) không; (12) lookup/search, bind, TLS, index, pool, connection limits và tỷ lệ lỗi.
+**Suggested Answers:** (1) Search only locates the DN, while bind verifies credentials; (2) `void`, using exceptions; (3) base/filter/password overloads are deprecated in current APIs; (4) entry DN + AVA, EQUALITY rule; (5) because it is a SearchRequest using a filter; (6) `SpringSecurityLdapTemplate`; (7) no, authentication and authorization policies are still required; (8) breaks on hashing/ACLs and introduces risk; (9) prevents unintended unauthenticated/anonymous binds; (10) false means no match whereas a permission error means execution was denied; (11) no; (12) lookup/search, bind, TLS, indexes, pool, connection limits, and error rates.
 
-## 14. Checklist khi triển khai
+## 14. Implementation Checklist
 
-- [ ] Xác định login attribute và tính duy nhất của kết quả search.
-- [ ] Chọn search base/scope phản ánh đúng OU của user.
-- [ ] Dùng `EqualsFilter` hoặc `LdapQueryBuilder`, không ghép filter trực tiếp.
-- [ ] Chặn username/password rỗng; không tự trim/lowercase mật khẩu.
-- [ ] Hiểu đúng contract overload `authenticate` của phiên bản Spring LDAP.
-- [ ] Giao bước kiểm tra password cho LDAP bind, không lấy `userPassword` ra so bằng Java.
-- [ ] Dùng API compare/search phù hợp; phân biệt LDAP CompareRequest với SearchRequest.
-- [ ] Kiểm tra schema/matching rule của thuộc tính muốn so sánh.
-- [ ] Không coi group membership trực tiếp là toàn bộ authorization policy.
-- [ ] Sử dụng LDAPS hoặc StartTLS đã xác minh chứng chỉ.
-- [ ] Quản lý DN, base và tài khoản bind; không lẫn danh tính trong pooling.
-- [ ] Phân loại lỗi bind, không tìm thấy, kết quả trùng, ACL, TLS và timeout.
-- [ ] Unit test filter/validation và integration test bind + compare trên directory đại diện.
-- [ ] Không đưa password, full môi trường JNDI hoặc dữ liệu nhạy cảm vào logs.
+- [ ] Define the login attribute and guarantee uniqueness of search results.
+- [ ] Select search base/scope reflecting the user's actual OUs.
+- [ ] Use `EqualsFilter` or `LdapQueryBuilder`, never raw filter concatenation.
+- [ ] Reject empty usernames/passwords; never trim or lowercase passwords.
+- [ ] Understand the exact `authenticate` overload contract in your Spring LDAP version.
+- [ ] Delegate password verification to LDAP bind instead of reading `userPassword` into Java.
+- [ ] Use an appropriate compare/search API; distinguish LDAP CompareRequest from SearchRequest.
+- [ ] Check the schema/matching rule of attributes being compared.
+- [ ] Do not treat direct group membership as the entire authorization policy.
+- [ ] Use LDAPS or StartTLS with verified certificates.
+- [ ] Manage DNs, bases, and bind accounts; never mix identities in pooling.
+- [ ] Classify bind errors, not-found, duplicate matches, ACLs, TLS, and timeouts.
+- [ ] Unit test filters/validation and integration test bind + compare against a representative directory.
+- [ ] Never place passwords, full JNDI environments, or sensitive data into logs.
 
-## 15. Tóm tắt
+## 15. Summary
 
-**`LdapTemplate.authenticate` tìm đúng entry người dùng và thử bind với password; đây là kiểm tra credentials, không phải so khớp một Java string.** Các overload cũ có thể trả `boolean`, trong khi API `authenticate(LdapQuery, String)` hiện đại trả `void` và dùng ngoại lệ để báo thất bại.
+**`LdapTemplate.authenticate` locates the exact user entry and attempts a bind with the password; it verifies credentials rather than matching a Java string.** Legacy overloads may return `boolean`, whereas the modern `authenticate(LdapQuery, String)` API returns `void` and uses exceptions to report failures.
 
-**LDAP Compare** là operation kiểm tra một assertion thuộc tính tại một DN theo **EQUALITY matching rule** của server. Trong hệ sinh thái Spring, `SpringSecurityLdapTemplate` có API `compare`; nếu chỉ dùng `LdapTemplate` core, có thể thực hiện equality search ở OBJECT scope cho một số nhu cầu nhưng phải ghi nhận nó **không tương đương protocol-level CompareRequest** ở mọi tình huống.
+**LDAP Compare** evaluates an attribute assertion at a DN using the server's **EQUALITY matching rule**. In the Spring ecosystem, `SpringSecurityLdapTemplate` provides a `compare` API; if using core `LdapTemplate` alone, an OBJECT-scope equality search can serve certain checks, though you must remember it is **not equivalent to a protocol-level CompareRequest** in every scenario.
 
-Cuối cùng, xác thực, kiểm tra membership và phân quyền phải được **tách ranh giới**. Kết hợp DN/filter an toàn, schema, ACL, TLS và Spring Security phù hợp để tránh nhầm “tìm thấy entry”, “so attribute thành công” với “đăng nhập và có quyền”.
+Finally, authentication, membership checks, and authorization must maintain **clear boundaries**. Combine safe DNs/filters, schemas, ACLs, TLS, and Spring Security properly so "entry found" or "attribute matched" is never confused with "authenticated and authorized".
 
-### Tài liệu tham khảo chính thức
+### Official References
 
 - [Spring LDAP API — LdapTemplate (authenticate overloads)](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html)
 - [Spring LDAP API — LdapOperations](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapOperations.html)

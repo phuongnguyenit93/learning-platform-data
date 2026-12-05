@@ -1,30 +1,30 @@
-# Kiểu vector và điều kiện hỗ trợ theo phiên bản Server, Driver và Spring Data
+# Vector Type and Version Support Requirements Across Server, Driver, and Spring Data
 
-**Vector** là kiểu dữ liệu CQL cho phép lưu một dãy giá trị có **số chiều cố định** trong Apache Cassandra. Đây là nền tảng của các ứng dụng tìm kiếm tương tự theo embedding, chẳng hạn tìm tài liệu có nội dung gần nghĩa với câu hỏi hoặc tìm sản phẩm có đặc trưng tương tự.
+**Vector** is a CQL data type that stores a sequence of values with a **fixed number of dimensions** in Apache Cassandra. It underpins embedding-based similarity search applications, such as finding documents semantically close to a query or finding products with similar features.
 
-Trong module **SPRING_DATA_CASSANDRA**, cần phân biệt ba lớp: **Cassandra Server** phải hiểu kiểu `vector` và khả năng truy vấn tương ứng; **Java driver** phải mã hóa/giải mã giá trị vector qua giao thức CQL; **Spring Data Cassandra** phải ánh xạ kiểu Java, metadata entity và truy vấn sang những khả năng đã được hai lớp dưới hỗ trợ.
+In the **SPRING_DATA_CASSANDRA** module, three layers must be distinguished: **Cassandra Server** must support the `vector` type and corresponding query capabilities; the **Java Driver** must encode/decode vector values over the CQL protocol; and **Spring Data Cassandra** must map Java types, entity metadata, and queries to the capabilities exposed by the two lower layers.
 
-Ba lớp này có **lộ trình phát hành khác nhau**. Cài Spring Data mới chưa biến một Cassandra Server cũ thành server có vector; ngược lại, chạy Cassandra 5.0 không bảo đảm bản Java driver hoặc Spring Data Cassandra đang dùng đã có API ánh xạ vector.
+These three layers follow **different release schedules**. Installing a newer Spring Data release does not give an older Cassandra Server vector support; conversely, running Cassandra 5.0 does not guarantee that your current Java Driver or Spring Data Cassandra version includes vector mapping APIs.
 
-> **Phạm vi phiên bản của ví dụ:** Các ví dụ CQL giả định **Apache Cassandra 5.0** với Storage-Attached Indexing (SAI). Ví dụ Java driver dùng **4.17+** và phần entity Spring Data dùng **Spring Data Cassandra 4.5+**. Một số API repository vector chuyên biệt được mô tả riêng cho **Spring Data Cassandra 5.0+**. Trước khi áp dụng, cần kiểm tra phiên bản thực tế của toàn bộ ứng dụng và cluster.
+> **Version scope of examples:** CQL examples assume **Apache Cassandra 5.0** with Storage-Attached Indexing (SAI). Java Driver examples use **4.17+**, and Spring Data entity examples use **Spring Data Cassandra 4.5+**. Certain dedicated repository vector search APIs are described separately for **Spring Data Cassandra 5.0+**. Before applying them, verify the actual versions across your entire application and cluster.
 
-## 1. Vector khác list, tuple và cột thông thường như thế nào?
+## 1. How Does `vector` Differ from `list`, `tuple`, and Regular Columns?
 
-### 1.1. Cú pháp CQL
+### 1.1. CQL Syntax
 
-Cassandra 5.0 bổ sung kiểu:
+Cassandra 5.0 introduces:
 
 ```sql
 vector<float, 3>
 ```
 
-Trong đó:
+Where:
 
-- `vector`: một giá trị dạng dãy cố định (fixed length).
-- `float`: kiểu phần tử, thường dùng cho embedding và tìm kiếm ANN.
-- `3`: **số chiều**; mọi giá trị hợp lệ của cột phải có đúng ba phần tử.
+- `vector`: a fixed-length sequence value.
+- `float`: element type, commonly used for embeddings and ANN search.
+- `3`: **dimensionality**; every valid value in this column must contain exactly three elements.
 
-Ví dụ tạo bảng chứa vector ba chiều:
+Example creating a table with a 3-dimensional vector:
 
 ```sql
 CREATE TABLE sdc_vector_lab.documents_by_id (
@@ -34,7 +34,7 @@ CREATE TABLE sdc_vector_lab.documents_by_id (
 );
 ```
 
-Dữ liệu ví dụ:
+Sample data:
 
 ```sql
 INSERT INTO sdc_vector_lab.documents_by_id (id, title, embedding)
@@ -45,112 +45,112 @@ VALUES (
 );
 ```
 
-Dấu `[...]` là **cú pháp literal CQL dùng chung hình thức với list**, nhưng cột vẫn có kiểu **`vector<float, 3>`**, không phải `list<float>`.
+Square brackets `[...]` share **CQL literal syntax appearance with `list`**, yet the column's type remains **`vector<float, 3>`**, not `list<float>`.
 
-### 1.2. So sánh các kiểu chứa nhiều giá trị
+### 1.2. Comparing Multi-Value Types
 
-| Kiểu CQL | Đặc điểm | Ví dụ ứng dụng |
+| CQL Type | Characteristics | Application Examples |
 |---|---|---|
-| `vector<float, 3>` | Đúng ba phần tử; không có phần tử null; được lưu như một giá trị không chia cell | Embedding, điểm trong không gian vector |
-| `list<float>` | Collection có độ dài thay đổi theo các quy tắc CQL | Danh sách điểm số hoặc giá trị có thể thêm/bớt |
-| `tuple<float, float, float>` | Tập phần tử theo vị trí, có thể khác kiểu và có ngữ nghĩa khác vector | Một bộ giá trị có cấu trúc cố định |
-| `blob` | Dữ liệu byte không có ý nghĩa vector đối với CQL | Định dạng nhị phân tự quản lý |
+| `vector<float, 3>` | Exactly three elements; no null elements; stored as a single non-multi-cell value | Embeddings, points in vector space |
+| `list<float>` | Variable-length collection following CQL collection rules | Scores or values that can be appended/removed |
+| `tuple<float, float, float>` | Positional sequence of elements, potentially heterogeneous, with semantics distinct from vectors | Fixed-structure group of values |
+| `blob` | Raw bytes with no vector semantics in CQL | Custom application-managed binary format |
 
-Các tính chất quan trọng của `vector` theo tài liệu Cassandra 5.0:
+Key properties of `vector` per Cassandra 5.0 documentation:
 
-1. **Fixed length:** kích thước của vector là một phần của kiểu cột. Với `vector<float, 3>`, giá trị hai hoặc bốn phần tử không hợp lệ.
-2. **Phần tử không được null:** `[0.1, null, 0.3]` không hợp lệ. Cần phân biệt với việc **toàn bộ cột** `embedding` có thể vắng mặt hoặc null nếu schema và thao tác ghi cho phép.
-3. **Thay thế toàn bộ giá trị:** không cập nhật hoặc đọc riêng `embedding[1]` như thao tác phần tử collection. Ghi vector mới là cập nhật cả vector.
-4. **Một giá trị CQL duy nhất:** không xem mỗi phần tử là một cell có TTL hoặc timestamp độc lập.
-5. **Giới hạn số chiều:** tài liệu Cassandra 5.0 quy định tối đa **8.192 chiều** cho kiểu vector. Tránh suy ra cấu hình tối đa thực tế của ứng dụng chỉ từ giới hạn cú pháp: bộ nhớ, kích thước row và chi phí index vẫn cần được đo.
+1. **Fixed length:** vector dimensionality is part of the column type. For `vector<float, 3>`, values with two or four elements are invalid.
+2. **Non-null elements:** `[0.1, null, 0.3]` is invalid. Distinguish this from the **entire `embedding` column** being absent or null if schema and write operations allow it.
+3. **Whole-value replacement:** you cannot update or read `embedding[1]` individually like a collection element. Writing a new vector replaces the entire vector.
+4. **Single CQL value:** individual elements are not separate cells with independent TTLs or timestamps.
+5. **Dimension cap:** Cassandra 5.0 documentation caps vectors at **8,192 dimensions**. Do not infer a safe production configuration solely from syntax limits: memory, row size, and indexing cost still must be measured.
 
-Vector CQL còn có thể sử dụng những kiểu phần tử khác (ví dụ `vector<int, 3>`), nhưng **vector search/ANN trong Cassandra 5.0 hướng tới `vector<float, N>`**. Có thể lưu một vector số nguyên không đồng nghĩa có thể tạo SAI ANN và tìm kiếm tương tự trên vector số nguyên theo cùng cách.
+CQL vectors can use other element types (e.g., `vector<int, 3>`), yet **vector search/ANN in Cassandra 5.0 targets `vector<float, N>`**. Being able to store an integer vector does not mean you can create an SAI ANN index and run similarity search on integer vectors in the same way.
 
-### 1.3. Embedding không do Cassandra tự tạo
+### 1.3. Cassandra Does Not Generate Embeddings Automatically
 
-Embedding là dãy số được tạo từ một mô hình hoặc thuật toán ở phía ứng dụng/dịch vụ. Cassandra lưu, tìm và xếp hạng tương tự giữa các vector, **không tự suy ra nội dung văn bản thành embedding** chỉ vì bảng có cột `vector`.
+An embedding is a numeric array produced by a model or algorithm in an application or service. Cassandra stores, searches, and ranks similarity between vectors; **it does not convert text into embeddings** simply because a table has a `vector` column.
 
-Ví dụ minh họa:
+Illustration:
 
 ```mermaid
 flowchart LR
-    A["Văn bản / sản phẩm"] --> B["Embedding model"]
-    B --> C["Vector float N chiều"]
+    A["Text / product"] --> B["Embedding model"]
+    B --> C["N-dimensional float vector"]
     C --> D["Spring Data / Java driver"]
     D --> E["Cassandra vector column + SAI"]
-    F["Câu truy vấn mới"] --> G["Cùng embedding model"]
-    G --> H["Query vector cùng N chiều"]
+    F["New query"] --> G["Same embedding model"]
+    G --> H["N-dimensional query vector"]
     H --> D
-    E --> I["ANN search: hàng tương tự"]
+    E --> I["ANN search: similar rows"]
     D --> I
 ```
 
-Nếu lưu vector từ mô hình A có 768 chiều và truy vấn vector từ mô hình B có 1.536 chiều, dữ liệu không còn tương thích với cột cố định về số chiều. Ngay cả khi cùng 768 chiều, hai mô hình khác nhau chưa chắc dùng cùng không gian embedding; kết quả tương tự có thể vô nghĩa.
+If you store 768-dimensional vectors from model A and query with 1,536-dimensional vectors from model B, the query is incompatible with the column's fixed dimension. Even with matching 768 dimensions, two different models do not share the same embedding space, making similarity results meaningless.
 
-## 2. Điều kiện hỗ trợ theo Server, Java driver và Spring Data
+## 2. Support Requirements by Server, Java Driver, and Spring Data
 
-### 2.1. Bảng tương thích theo năng lực
+### 2.1. Capability Compatibility Matrix
 
-| Thành phần | Mốc phiên bản | Năng lực liên quan và giới hạn |
+| Component | Version Milestone | Relevant Capabilities and Limitations |
 |---|---|---|
-| **Apache Cassandra Server** | **3.x / 4.0 / 4.1** | Không có kiểu CQL `vector` gốc của Cassandra 5.0; `CREATE TABLE ... vector<...>` không được hỗ trợ |
-| **Apache Cassandra Server** | **5.0** | Có `vector`, vector search dùng SAI và cú pháp `ORDER BY ... ANN OF ...` |
-| **Java Driver 4.x** | **4.11–4.15** | Có thể kết nối các phiên bản Cassandra phù hợp cho các tính năng thông thường, nhưng **chưa hỗ trợ codec/type cho vector** |
-| **Java Driver 4.x** | **4.16** | Bắt đầu có kiểu, codec và phân tích CQL `vector`; API `CqlVector` ban đầu |
-| **Java Driver 4.x** | **4.17–4.18** | `CqlVector` cải tiến, gồm factory `CqlVector.newInstance(...)` và `Row.getVector(...)`; trọng tâm hỗ trợ subtype `float` |
-| **Java Driver 4.x** | **4.19+** | Codec vector được mở rộng theo subtype, như API `TypeCodecs.vectorOf(...)`; cần đối chiếu bản driver cụ thể |
-| **Spring Data Cassandra** | **Trước 4.5** | Không có bộ API `@VectorType` / `CassandraVector` được giới thiệu từ 4.5; không mặc định entity mapping vector sẽ hoạt động |
-| **Spring Data Cassandra** | **4.5+** | Có mapping `Vector` / `CqlVector`; annotation `@VectorType(dimensions = ...)` cho vector metadata và schema generation |
-| **Spring Data Cassandra** | **5.0+** | Bổ sung tài liệu và API **repository vector search** như `SearchResults<T>`, `Vector`, truy vấn tìm gần theo vector |
+| **Apache Cassandra Server** | **3.x / 4.0 / 4.1** | Lacks Cassandra 5.0's native CQL `vector` type; `CREATE TABLE ... vector<...>` is unsupported |
+| **Apache Cassandra Server** | **5.0** | Supports `vector`, vector search via SAI, and `ORDER BY ... ANN OF ...` syntax |
+| **Java Driver 4.x** | **4.11–4.15** | Connects to compatible Cassandra versions for standard features, but **lacks vector types and codecs** |
+| **Java Driver 4.x** | **4.16** | Introduces `vector` type, codec, and CQL parsing; initial `CqlVector` API |
+| **Java Driver 4.x** | **4.17–4.18** | Enhanced `CqlVector`, including `CqlVector.newInstance(...)` factory and `Row.getVector(...)`; focused on `float` subtype |
+| **Java Driver 4.x** | **4.19+** | Expanded vector codecs for additional subtypes via `TypeCodecs.vectorOf(...)`; check exact driver release |
+| **Spring Data Cassandra** | **Before 4.5** | Lacks the `@VectorType` / `CassandraVector` APIs introduced in 4.5; do not assume entity vector mapping works |
+| **Spring Data Cassandra** | **4.5+** | Supports `Vector` / `CqlVector` mapping; `@VectorType(dimensions = ...)` for vector metadata and schema generation |
+| **Spring Data Cassandra** | **5.0+** | Adds documentation and **repository vector search** APIs such as `SearchResults<T>`, `Vector`, and nearest-vector queries |
 
-**Cách đọc bảng:** một tính năng chỉ chạy được khi **đủ cả các lớp liên quan**. Chẳng hạn Cassandra 5.0 có vector, nhưng ứng dụng giữ driver 4.15 sẽ gặp khó khăn khi bind/đọc kiểu `vector` theo codec của driver. Spring Data 4.5 có `@VectorType`, nhưng nếu server vẫn là 4.1 thì câu lệnh tạo schema vector không hợp lệ.
+**How to read this table:** a feature works only when **all participating layers support it**. For example, Cassandra 5.0 supports vectors, yet an application pinned to driver 4.15 fails to bind/decode `vector` via driver codecs. Spring Data 4.5 provides `@VectorType`, yet if the server is still 4.1, vector schema creation fails.
 
-Các mốc trong bảng dựa trên tài liệu Cassandra 5.0, changelog/upgrade guide của Java driver và JavaDoc Spring Data Cassandra. Với **stack phát hành sau những mốc này**, luôn đọc release notes và dependency tree; không nên suy ra mức tương thích từ số major của một thư viện riêng lẻ.
+Milestones in this table come from Cassandra 5.0 documentation, Java Driver changelogs/upgrade guides, and Spring Data Cassandra Javadocs. For **stacks released after these milestones**, always consult release notes and dependency trees; never infer compatibility from a single library's major version.
 
-### 2.2. Kiểm tra ba phiên bản thực tế
+### 2.2. Verifying the Three Actual Versions
 
-**Server:** Trong `cqlsh`, có thể chạy:
+**Server:** In `cqlsh`, run:
 
 ```sql
 SELECT release_version FROM system.local;
 ```
 
-Trên cluster nhiều node, `system.local` phản ánh **node hiện kết nối**, không tự chứng minh tất cả replica đang cùng phiên bản. Trong quá trình rolling upgrade, cần xác nhận trạng thái từng node, schema agreement và khả năng hỗ trợ tính năng trước khi triển khai `vector` cho ứng dụng.
+In a multi-node cluster, `system.local` reflects **only the connected node**, not proof that every replica runs the same version. During a rolling upgrade, verify every node's version, schema agreement, and feature readiness before rolling out `vector` in applications.
 
-**Driver:** Kiểm tra dependency thực sự có ở runtime, không chỉ version khai báo trong một file build. Với dự án Maven/Gradle, xem cây dependency và những ràng buộc do Spring Boot BOM quản lý. Các bản driver 4.x có thể đến từ nhóm artifact khác nhau tùy giai đoạn quản lý (ví dụ `com.datastax.oss` so với `org.apache.cassandra`), vì vậy xem **groupId, artifactId và version thực** trong dependency tree.
+**Driver:** Inspect the actual runtime dependencies, not just a version declared in one build file. In Maven/Gradle projects, check the resolved dependency tree and Spring Boot BOM constraints. Driver 4.x artifacts can come from different coordinates depending on stewardship era (e.g., `com.datastax.oss` vs. `org.apache.cassandra`), so verify the **exact groupId, artifactId, and resolved version**.
 
-**Spring Data:** Kiểm tra version của `spring-data-cassandra` và `spring-data-commons`. `org.springframework.data.domain.Vector` có trong Spring Data Commons 3.5, còn `@VectorType` ở Spring Data Cassandra có mốc **since 4.5**. Không ép nâng một mình driver hoặc Spring Data trong ứng dụng Spring Boot nếu chưa đối chiếu ma trận dependency của framework.
+**Spring Data:** Check versions of both `spring-data-cassandra` and `spring-data-commons`. `org.springframework.data.domain.Vector` appears in Spring Data Commons 3.5, while `@VectorType` in Spring Data Cassandra is marked **since 4.5**. Do not force-bump only the driver or Spring Data inside a Spring Boot app without checking the framework's dependency matrix.
 
-Một checklist trước khi viết code:
+Pre-coding checklist:
 
-1. Server hỗ trợ `vector<float, N>` trong schema thực.
-2. Driver thực sự có `CqlVector` và codec tương thích.
-3. Spring Data version có mapper/annotation cần dùng, hoặc ứng dụng chọn dùng `CqlSession` trực tiếp.
-4. Mọi vector có **cùng số chiều và kiểu phần tử** với schema.
-5. Nếu muốn ANN search, đã có **SAI index thích hợp** và cú pháp truy vấn được hỗ trợ.
-6. Cấu hình kết nối, keyspace, datacenter, authentication và consistency level vẫn đúng.
+1. Server supports `vector<float, N>` in the target schema.
+2. Driver actually includes `CqlVector` and matching codecs.
+3. Spring Data version provides the required mapper/annotations, or the application uses `CqlSession` directly.
+4. All vectors match the schema's **dimension count and element type**.
+5. If ANN search is needed, an **appropriate SAI index** exists and the query syntax is supported.
+6. Connection settings, keyspace, datacenter, authentication, and consistency levels remain valid.
 
-## 3. Phân biệt lưu vector với tìm kiếm ANN
+## 3. Distinguishing Vector Storage from ANN Search
 
-**Lưu vector** chỉ cần Cassandra hiểu kiểu `vector` và client có khả năng ghi/đọc đúng giá trị. **Tìm kiếm tương tự** còn cần cơ chế index, thuật toán tìm kiếm và cú pháp CQL riêng.
+**Storing vectors** only requires Cassandra to understand `vector` and the client to write/read values properly. **Similarity search** additionally requires an indexing mechanism, search algorithm, and dedicated CQL syntax.
 
-| Nhu cầu | Điều kiện cần | Ví dụ |
+| Need | Prerequisites | Example |
 |---|---|---|
-| Ghi vector cho một ID | Bảng có cột `vector<float, N>` | `INSERT ... embedding = [0.1, 0.2, 0.3]` |
-| Đọc vector theo ID | Truy vấn có `PRIMARY KEY` phù hợp | `SELECT embedding WHERE id = ...` |
-| Tìm các hàng có embedding gần một vector | SAI vector index và ANN query | `ORDER BY embedding ANN OF [...] LIMIT 3` |
-| Tính điểm tương tự trong kết quả | Hàm similarity được Server hỗ trợ | `similarity_cosine(embedding, [...])` |
-| Lọc theo thuộc tính khác đồng thời ANN | Điều kiện CQL/index tương ứng | Phải kiểm tra khả năng kết hợp predicate và ANN cho schema |
+| Write a vector for an ID | Table has a `vector<float, N>` column | `INSERT ... embedding = [0.1, 0.2, 0.3]` |
+| Read a vector by ID | Query supplies a valid `PRIMARY KEY` | `SELECT embedding WHERE id = ...` |
+| Find rows with embeddings near a query vector | SAI vector index and ANN query | `ORDER BY embedding ANN OF [...] LIMIT 3` |
+| Return similarity scores in results | Server-supported similarity function | `similarity_cosine(embedding, [...])` |
+| Filter by another attribute alongside ANN | Matching CQL predicates and indexes | Verify combined predicate + ANN support for your schema |
 
-**Không có SAI index** không làm `SELECT ... WHERE id = ...` sai, nhưng ANN search có thể bị Cassandra từ chối vì thiếu đường truy cập. Một chỉ mục SAI trên regular column dạng `text` không tự thay thế SAI index dành cho vector.
+**Lacking an SAI index** does not break `SELECT ... WHERE id = ...`, yet Cassandra rejects ANN searches lacking an access path. An SAI index on a regular `text` column does not substitute for an SAI index on the vector column.
 
-Cassandra 5.0 dùng **Approximate Nearest Neighbor (ANN)**: kết quả gần đúng theo index và cấu hình, có thể không trùng tuyệt đối với thuật toán tìm láng giềng gần nhất chính xác trên toàn dữ liệu. Không nên khẳng định thứ tự ANN luôn cố định trong mọi thời điểm khi dữ liệu/index/tải thay đổi.
+Cassandra 5.0 uses **Approximate Nearest Neighbor (ANN)**: results are approximate based on the index and configuration, and may not match an exact brute-force nearest-neighbor scan across the entire dataset. Never guarantee that ANN ordering remains strictly invariant as data, indexes, and load change.
 
-## 4. Thực hành CQL trên Cassandra 5.0
+## 4. CQL Practice on Cassandra 5.0
 
-### 4.1. Tạo keyspace riêng cho bài lab
+### 4.1. Creating a Dedicated Lab Keyspace
 
-Đây là ví dụ **một node** để học cú pháp, không dùng replication strategy này cho production nhiều datacenter:
+This is a **single-node** example for learning syntax; never use this replication strategy for multi-datacenter production:
 
 ```sql
 CREATE KEYSPACE IF NOT EXISTS sdc_vector_lab
@@ -160,9 +160,9 @@ WITH replication = {
 };
 ```
 
-Với cluster thực tế, chọn `NetworkTopologyStrategy` và replication factor theo kiến trúc vận hành. Bài này giả định `cqlsh` đã kết nối thành công, tài khoản có quyền tạo schema, và Server hỗ trợ vector.
+For real clusters, choose `NetworkTopologyStrategy` and replication factors matching your operational topology. This lab assumes `cqlsh` is connected, the account has schema creation permissions, and the Server supports vectors.
 
-### 4.2. Tạo bảng vector ba chiều
+### 4.2. Creating a 3-Dimensional Vector Table
 
 ```sql
 CREATE TABLE IF NOT EXISTS sdc_vector_lab.documents_by_id (
@@ -172,38 +172,38 @@ CREATE TABLE IF NOT EXISTS sdc_vector_lab.documents_by_id (
 );
 ```
 
-`id` là **partition key**. `embedding` chỉ là regular column chứa vector; nó **không tự thay đổi phân bố token** hay trở thành clustering column. Chọn `id` làm partition key vì ta còn muốn đọc/chỉnh sửa từng tài liệu theo ID.
+`id` is the **partition key**. `embedding` is a regular column holding a vector; it **does not alter token distribution** or become a clustering column. We choose `id` as the partition key so each document can still be read and updated directly by ID.
 
-Bảng ba chiều phục vụ bài lab. Embedding sản phẩm thật thường có hàng trăm đến hàng nghìn chiều; số chiều phải tương ứng với model đã chọn và ngân sách tài nguyên.
+Three dimensions keep the lab easy to inspect. Production embeddings typically have hundreds to thousands of dimensions; dimensionality must match your chosen model and resource budget.
 
-### 4.3. Nạp ba bản ghi
+### 4.3. Inserting Three Sample Records
 
 ```sql
 INSERT INTO sdc_vector_lab.documents_by_id (id, title, embedding)
 VALUES (
     11111111-1111-1111-1111-111111111111,
-    'Java va Spring Data',
+    'Java and Spring Data',
     [0.90, 0.10, 0.00]
 );
 
 INSERT INTO sdc_vector_lab.documents_by_id (id, title, embedding)
 VALUES (
     22222222-2222-2222-2222-222222222222,
-    'CQL va Cassandra',
+    'CQL and Cassandra',
     [0.10, 0.90, 0.00]
 );
 
 INSERT INTO sdc_vector_lab.documents_by_id (id, title, embedding)
 VALUES (
     33333333-3333-3333-3333-333333333333,
-    'Repository va Driver',
+    'Repository and Driver',
     [0.80, 0.20, 0.00]
 );
 ```
 
-Các vector này là số ví dụ **tự đặt**, không phải embedding từ mô hình AI. Không nên suy ra chúng phản ánh ngữ nghĩa của tiêu đề thật.
+These vectors are **hand-picked** illustrative numbers, not real AI model embeddings. Do not assume they capture the actual semantic meaning of those titles.
 
-Xác minh lưu và đọc bằng primary key:
+Verify write and read by primary key:
 
 ```sql
 SELECT id, title, embedding
@@ -211,25 +211,25 @@ FROM sdc_vector_lab.documents_by_id
 WHERE id = 11111111-1111-1111-1111-111111111111;
 ```
 
-Giá trị `embedding` trả về có ba phần tử tương ứng với lệnh `INSERT`.
+The returned `embedding` contains the exact three elements from the `INSERT`.
 
-### 4.4. Thử một lỗi số chiều có kiểm soát
+### 4.4. Testing a Controlled Dimension Mismatch
 
-Câu sau **không hợp lệ** vì giá trị chỉ có hai phần tử nhưng schema đòi ba:
+The following statement is **invalid** because the value has only two elements while the schema requires three:
 
 ```sql
--- Ví dụ minh họa lỗi: KHÔNG chạy trong bước seed thành công.
+-- Error illustration: DO NOT run during a successful seed step.
 INSERT INTO sdc_vector_lab.documents_by_id (id, title, embedding)
 VALUES (
     44444444-4444-4444-4444-444444444444,
-    'Sai so chieu',
+    'Wrong dimensions',
     [0.10, 0.20]
 );
 ```
 
-Tương tự, `[0.10, null, 0.20]` không phải giá trị vector hợp lệ. Ở tầng API, kiểm tra số chiều, từng phần tử và mô hình embedding trước khi bind vào driver để trả thông báo nghiệp vụ rõ ràng.
+Similarly, `[0.10, null, 0.20]` is an invalid vector literal. At the API layer, validate vector dimensions, element values, and embedding model before binding to the driver so you can return clear business errors.
 
-### 4.5. Tạo SAI index phục vụ ANN
+### 4.5. Creating an SAI Index for ANN
 
 ```sql
 CREATE INDEX IF NOT EXISTS documents_embedding_ann
@@ -237,9 +237,9 @@ ON sdc_vector_lab.documents_by_id (embedding)
 USING 'sai';
 ```
 
-Index SAI có chi phí build, lưu trữ, tài nguyên ghi/compaction riêng. Với bảng production có nhiều dữ liệu, việc tạo index có thể tốn thời gian và I/O; thực hiện qua quy trình schema migration được kiểm soát thay vì tự tạo mỗi lần ứng dụng khởi động.
+SAI indexes carry their own build, storage, write, and compaction costs. On populated production tables, index creation consumes substantial time and I/O; manage it through controlled schema migrations rather than auto-creating indexes on application startup.
 
-### 4.6. Truy vấn gần nhất bằng ANN
+### 4.6. Nearest-Neighbor Queries with ANN
 
 ```sql
 SELECT id, title
@@ -248,27 +248,27 @@ ORDER BY embedding ANN OF [1.00, 0.00, 0.00]
 LIMIT 2;
 ```
 
-Cassandra dùng ANN để tìm **hai ứng viên gần** vector truy vấn theo cấu hình index. Với các số minh họa, hàng thứ nhất và thứ ba có xu hướng gần hướng `[1, 0, 0]` hơn hàng thứ hai; nhưng không nên biến điều này thành cam kết về thứ tự tuyệt đối cho mọi ANN index hay cluster.
+Cassandra uses ANN to find **two candidate rows close** to the query vector per index configuration. With these illustrative numbers, the first and third rows align closer to `[1, 0, 0]` than the second; never turn this into an absolute ordering guarantee across every ANN index or cluster.
 
-Các giới hạn thực tế của vector search Cassandra 5.0 gồm:
+Practical constraints of Cassandra 5.0 vector search include:
 
-- Query vector phải có **đúng số chiều** phù hợp cột được index.
-- `ORDER BY ... ANN OF ...` là cơ chế tìm gần, không phải `ORDER BY` thông thường trên clustering columns.
-- Tài liệu Cassandra giới hạn `LIMIT` của ANN query ở **tối đa 1.000**; vẫn nên yêu cầu top-K nhỏ, phù hợp màn hình hoặc nghiệp vụ.
-- Không hỗ trợ một câu “lấy **xa nhất**” đối xứng với ANN gần nhất theo cùng cú pháp.
-- Việc ghi đè/xóa thường xuyên các vector đã index có thể ảnh hưởng chi phí và hiệu năng của vector search.
+- The query vector must match the indexed column's **exact dimensionality**.
+- `ORDER BY ... ANN OF ...` is a similarity search mechanism, not ordinary clustering-column `ORDER BY`.
+- Cassandra documentation caps ANN query `LIMIT` at **1,000**; still request a small top-K suited to your UI or business use case.
+- There is no symmetric "fetch **farthest**" query using the same syntax.
+- Frequent overwrites or deletes of indexed vectors can affect vector search cost and performance.
 
-### 4.7. Lựa chọn hàm tương tự
+### 4.7. Choosing a Similarity Function
 
-SAI vector index có các lựa chọn similarity function như:
+SAI vector indexes support similarity function options such as:
 
-| Hàm | Ý tưởng | Chú ý |
+| Function | Idea | Notes |
 |---|---|---|
-| `COSINE` | So sánh hướng giữa các vector | Thường phù hợp embedding khi hướng quan trọng |
-| `DOT_PRODUCT` | Tích vô hướng | Độ lớn vector cũng có thể ảnh hưởng; cần hiểu chuẩn hóa |
-| `EUCLIDEAN` | Khoảng cách L2 | Xem độ lớn và khoảng cách hình học |
+| `COSINE` | Compares direction between vectors | Often fits embeddings where vector angle matters |
+| `DOT_PRODUCT` | Inner (dot) product | Vector magnitude also influences score; understand normalization |
+| `EUCLIDEAN` | L2 distance | Accounts for magnitude and geometric distance |
 
-Ví dụ chỉ định similarity function khi tạo index:
+Example specifying a similarity function when creating an index:
 
 ```sql
 CREATE INDEX IF NOT EXISTS documents_embedding_dot
@@ -277,9 +277,9 @@ USING 'sai'
 WITH OPTIONS = { 'similarity_function': 'DOT_PRODUCT' };
 ```
 
-Đây là **một cấu hình index thay thế để minh họa**, không phải yêu cầu tạo đồng thời với index `documents_embedding_ann` ở trên. Trên bảng thực tế, hãy chọn một thiết kế index đáp ứng truy vấn và kiểm tra chính sách của Cassandra đối với việc lập chỉ mục cùng cột trước khi thay đổi.
+This is an **alternative index configuration for illustration**, not a requirement to create both alongside `documents_embedding_ann` above. On a real table, pick one index design matching your queries and check Cassandra's rules on multiple indexes per column before making changes.
 
-Có thể lấy điểm tương tự kèm kết quả, ví dụ:
+You can retrieve the similarity score alongside results, for example:
 
 ```sql
 SELECT id, title,
@@ -289,15 +289,15 @@ ORDER BY embedding ANN OF [1.00, 0.00, 0.00]
 LIMIT 2;
 ```
 
-Kết quả xếp hạng do ANN/index quyết định. Cột `score` ở đây là **giá trị của hàm cosine được chọn**, không nên suy diễn mọi loại score đều có cùng miền giá trị hay ý nghĩa. Độ chính xác cần được đánh giá bằng bộ truy vấn/nhãn nghiệp vụ thật.
+Ranking is determined by the ANN index. The `score` column here is the **value of the chosen cosine function**; do not assume every score function shares the same range or semantics. Evaluate search accuracy using real domain queries and labeled benchmarks.
 
-## 5. Java driver: làm việc với CqlVector
+## 5. Java Driver: Working with `CqlVector`
 
-Từ **Java driver 4.16**, driver bắt đầu hiểu CQL `vector`. Từ **4.17**, API `CqlVector` được cải tiến, hỗ trợ factory `newInstance` và đọc qua `Row.getVector`. Những ví dụ sau chọn **driver 4.17+** để tránh khác biệt API của 4.16.
+Starting in **Java Driver 4.16**, the driver understands CQL `vector`. From **4.17**, the `CqlVector` API was enhanced with the `newInstance` factory and `Row.getVector`. The following examples target **driver 4.17+** to avoid 4.16 API differences.
 
-### 5.1. Tạo và bind vector với prepared statement
+### 5.1. Creating and Binding a Vector with a Prepared Statement
 
-Giả sử đã có `CqlSession` kết nối đúng cluster/keyspace:
+Assume a `CqlSession` connected to the target cluster and keyspace:
 
 ```java
 import java.util.UUID;
@@ -329,11 +329,11 @@ public class DocumentVectorWriter {
 }
 ```
 
-Ví dụ tập trung vào cú pháp codec và bind parameter; ứng dụng thật nên nhận vector từ embedding service sau khi kiểm tra số chiều thay vì gán hằng số.
+This example focuses on codec and parameter-binding syntax; real applications should receive embeddings from an embedding service after validating dimensionality rather than hardcoding constants.
 
-**Không dùng `List<Float>` như thể nó đương nhiên tương đương `CqlVector<Float>` ở mọi bản driver.** Kiểu Java được bind phải phù hợp codec của cột `vector<float, N>`. Driver mặc định ánh xạ CQL vector thành `CqlVector`; các cách dùng `float[]` cần codec bổ sung hoặc chuyển đổi phù hợp.
+**Do not pass `List<Float>` assuming it automatically equals `CqlVector<Float>` across all driver versions.** Bound Java types must match the codec for `vector<float, N>`. The driver maps CQL `vector` to `CqlVector` by default; using `float[]` requires additional codecs or explicit conversion.
 
-### 5.2. Đọc vector từ row
+### 5.2. Reading a Vector from a `Row`
 
 ```java
 import java.util.UUID;
@@ -369,16 +369,16 @@ public class DocumentVectorReader {
 }
 ```
 
-Hai tình huống phải phân biệt:
+Distinguish two situations:
 
-- `row == null`: không có row cho ID.
-- `row != null` nhưng cột `embedding` là null: row có thể tồn tại nhưng chưa có embedding; kết quả đọc vector có thể là null theo API/codec.
+- `row == null`: no row exists for that ID.
+- `row != null` yet the `embedding` column is null: the row exists without an embedding; reading the vector may return `null` depending on API/codec.
 
-Đừng gọi các thao tác số học lên vector khi chưa kiểm tra null và số chiều.
+Never run arithmetic operations on a vector before checking for `null` and verifying dimensionality.
 
-### 5.3. Prepared ANN query
+### 5.3. Prepared ANN Queries
 
-Khi đã có SAI index, có thể gửi CQL ANN qua `CqlSession`. Ví dụ:
+Once an SAI index exists, you can execute ANN CQL queries via `CqlSession`. For example:
 
 ```java
 import java.util.List;
@@ -414,21 +414,21 @@ public class DocumentVectorSearch {
 }
 ```
 
-Lệnh `all()` chỉ hợp lý cho **ví dụ LIMIT 2**. Với truy vấn nhiều kết quả, xem xét paging, giới hạn K và cách xử lý streaming phù hợp. Query vector là dữ liệu bind, không nối số thực hay nội dung người dùng trực tiếp vào chuỗi CQL.
+Calling `.all()` is only reasonable for a **`LIMIT 2` example**. For larger result sets, evaluate paging, top-K bounds, and streaming consumption. Bind the query vector as a parameter rather than concatenating floats or user text directly into CQL strings.
 
-### 5.4. Driver 4.19 và subtype khác float
+### 5.4. Driver 4.19 and Subtypes Other Than `float`
 
-Ở Java driver 4.19, API codec có `TypeCodecs.vectorOf(int dimensions, TypeCodec<T> subtypeCodec)` / `vectorOf(VectorType, TypeCodec<T>)` để làm việc với các subtype mà driver và Server hỗ trợ.
+In Java Driver 4.19, the codec API provides `TypeCodecs.vectorOf(int dimensions, TypeCodec<T> subtypeCodec)` / `vectorOf(VectorType, TypeCodec<T>)` to handle additional subtypes supported by both driver and Server.
 
-Dù vậy, **khả năng lưu `vector<int, N>` và khả năng tìm ANN trên nó không giống nhau**. Với bài toán semantic search Cassandra 5.0, nên bắt đầu từ `vector<float, N>` và kiểm tra rõ giới hạn sản phẩm trước khi áp dụng subtype khác.
+Even so, **being able to store `vector<int, N>` is not the same as running ANN search on it**. For semantic search on Cassandra 5.0, start with `vector<float, N>` and verify product constraints thoroughly before adopting other subtypes.
 
-## 6. Spring Data Cassandra 4.5+: ánh xạ entity vector
+## 6. Spring Data Cassandra 4.5+: Mapping Vector Entities
 
-### 6.1. Dùng kiểu Vector của Spring Data
+### 6.1. Using Spring Data's `Vector` Type
 
-Spring Data Cassandra 4.5 hỗ trợ ánh xạ kiểu `org.springframework.data.domain.Vector` và `CqlVector`. `@VectorType` ở package `org.springframework.data.cassandra.core.mapping` cho phép khai báo số chiều và subtype; tài liệu Spring Data nhấn mạnh annotation **cần thiết khi dùng schema generation**.
+Spring Data Cassandra 4.5 supports mapping `org.springframework.data.domain.Vector` and `CqlVector`. `@VectorType` in `org.springframework.data.cassandra.core.mapping` declares dimensionality and subtype; Spring Data documentation emphasizes that this annotation is **required when using schema generation**.
 
-Entity bên dưới tương ứng với bảng `documents_by_id` đã tạo bằng CQL:
+The entity below corresponds to the `documents_by_id` table created via CQL:
 
 ```java
 import java.util.UUID;
@@ -487,15 +487,15 @@ public class DocumentVector {
 }
 ```
 
-Lưu ý:
+Notes:
 
-- `@PrimaryKey("id")` vẫn định tuyến partition bình thường.
-- `@VectorType(dimensions = 3)` diễn tả kiểu vector và số chiều trong metadata Spring Data, **không thay đổi bảng Cassandra hiện có**.
-- `Vector.of(...)` là factory của **Spring Data Commons**, khác `CqlVector.newInstance(...)` của Java driver.
-- Nếu dùng `@VectorType(dimensions = 1536)` thì schema phải là `vector<float, 1536>`; không thể map entity kích thước 1.536 vào cột ba chiều của ví dụ.
-- `@SaiIndexed` có thể dùng để mô tả index phục vụ schema generation trong dự án tương thích. Với database production, ưu tiên migration CQL có kiểm soát và không mặc định để ứng dụng tự tạo index khi startup.
+- `@PrimaryKey("id")` still routes partitions normally.
+- `@VectorType(dimensions = 3)` describes the vector type and dimensionality in Spring Data metadata; **it does not modify an existing Cassandra table**.
+- `Vector.of(...)` is a **Spring Data Commons** factory, distinct from the Java Driver's `CqlVector.newInstance(...)`.
+- If using `@VectorType(dimensions = 1536)`, the schema must declare `vector<float, 1536>`; you cannot map a 1,536-dimensional entity onto the 3-dimensional example column.
+- `@SaiIndexed` can describe indexes for schema generation in compatible projects. For production databases, prefer controlled CQL migrations over auto-creating indexes on application startup.
 
-### 6.2. Repository dùng cho ghi và đọc theo ID
+### 6.2. Repository for Writing and Reading by ID
 
 ```java
 import java.util.UUID;
@@ -507,7 +507,7 @@ public interface DocumentVectorRepository
 }
 ```
 
-Ví dụ sử dụng:
+Usage example:
 
 ```java
 import java.util.UUID;
@@ -519,7 +519,7 @@ UUID documentId = UUID.fromString(
 
 DocumentVector document = new DocumentVector(
     documentId,
-    "Tim kiem bang vector",
+    "Vector search",
     Vector.of(0.75f, 0.20f, 0.05f)
 );
 
@@ -528,120 +528,120 @@ DocumentVector loaded = repository.findById(documentId).orElseThrow();
 Vector loadedEmbedding = loaded.getEmbedding();
 ```
 
-Những dòng trên minh họa việc **ghi và đọc theo primary key**. Đây là trường hợp khác với ANN: một phương thức `findById` không phải vector search.
+These lines illustrate **writing and reading by primary key**. This is distinct from ANN: a `findById` call is not a vector search.
 
-Nếu Java class ánh xạ sai hoặc converter không nhận `Vector`, trước tiên kiểm tra bản `spring-data-cassandra`/`spring-data-commons` thực sự được nạp. Đừng thay `Vector` bằng `List<Float>` chỉ để Java compile, vì CQL `vector` không có nghĩa là CQL `list`.
+If the Java class fails to map or converters reject `Vector`, first inspect the actual `spring-data-cassandra` and `spring-data-commons` versions on your classpath. Never swap `Vector` for `List<Float>` just to make Java compile, because CQL `vector` is not CQL `list`.
 
-### 6.3. CassandraTemplate và CqlSession
+### 6.3. `CassandraTemplate` and `CqlSession`
 
-`CassandraTemplate` sử dụng `MappingCassandraConverter` để ánh xạ các cột sang entity. Nó thuận tiện cho các thao tác CRUD và truy vấn theo khóa đã thiết kế. Với ANN query có cú pháp đặc thù `ORDER BY ... ANN OF ...`, bạn có thể dùng **`CqlSession` trực tiếp** như mục 5.3 để không phụ thuộc vào việc Spring Data version hiện tại có DSL/định nghĩa repository ANN chuyên biệt.
+`CassandraTemplate` uses `MappingCassandraConverter` to map columns to entities. It works well for CRUD and key-based queries. For ANN queries using `ORDER BY ... ANN OF ...`, you can use **`CqlSession` directly** as in Section 5.3 so you are not blocked if your current Spring Data version lacks dedicated ANN repository DSL methods.
 
-Hệ thống thực tế có thể kết hợp:
+A real system can combine all three:
 
-- `CassandraRepository<DocumentVector, UUID>`: CRUD/đọc theo partition key.
-- `CassandraTemplate`: thao tác entity/query mà Spring Data version hỗ trợ.
-- `CqlSession`: prepared CQL dùng ANN và các khả năng Server-specific khi abstraction tầng cao chưa có.
+- `CassandraRepository<DocumentVector, UUID>`: CRUD and partition-key lookups.
+- `CassandraTemplate`: entity/query operations supported by your Spring Data version.
+- `CqlSession`: prepared CQL for ANN and server-specific features when higher-level abstractions are absent.
 
-Điều này không phải “bỏ Spring Data”: cả ba vẫn chia sẻ kết nối Java driver, consistency options và thiết kế bảng Cassandra.
+This is not "abandoning Spring Data": all three share the same Java Driver connection, consistency options, and Cassandra table design.
 
-### 6.4. Spring Data Cassandra 5.0+: API tìm kiếm vector
+### 6.4. Spring Data Cassandra 5.0+: Vector Search APIs
 
-Trong tài liệu **Spring Data Cassandra 5.0**, repository có phần **Vector Search** với các abstraction như:
+In **Spring Data Cassandra 5.0** documentation, repositories gain a **Vector Search** section with abstractions such as:
 
 - `org.springframework.data.domain.Vector`.
-- `SearchResult<T>` / `SearchResults<T>` và score.
-- Derived hoặc annotated repository methods cho truy vấn tìm gần, và các tham số giới hạn kết quả như `Limit`.
+- `SearchResult<T>` / `SearchResults<T>` and similarity scores.
+- Derived or annotated repository methods for nearest-neighbor search, with result-limiting parameters like `Limit`.
 
-Ví dụ tài liệu Spring Data mô tả method tìm embedding gần và có thể kết hợp điều kiện lọc trên field khác, cùng `@Query` chứa cú pháp `ORDER BY embedding ANN OF :embedding`.
+For example, Spring Data docs show repository methods finding nearest embeddings alongside filter predicates on other fields, as well as `@Query` using `ORDER BY embedding ANN OF :embedding`.
 
-**Không sao chép nguyên API repository vector 5.0 vào dự án 4.5** rồi kỳ vọng compile. Với ứng dụng 4.5, dùng `CqlSession`/prepared CQL hoặc kiểm tra chính xác API version đang có. Với 5.0, cần tiếp tục kiểm tra Server 5.0, SAI index, kiểu/số chiều vector và quy tắc filter của CQL; API repository không tự tạo tính năng ANN trên một server không hỗ trợ.
+**Never copy Spring Data 5.0 vector repository APIs into a 4.5 project** expecting it to compile. On 4.5, use `CqlSession`/prepared CQL or check the APIs available in your version. Even on 5.0, verify Server 5.0, SAI indexes, vector type/dimensionality, and CQL filter rules; repository APIs cannot create ANN capabilities on an unsupported server.
 
-## 7. Những sai lầm thường xảy ra khi nâng phiên bản
+## 7. Common Mistakes When Upgrading Versions
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| `Unknown type vector` hoặc syntax error ở `CREATE TABLE` | Cassandra Server cũ hơn 5.0 hoặc endpoint khác với dự kiến | Kiểm tra `release_version` và node/cluster thực |
-| `CodecNotFoundException` / không bind được `List<Float>` | Driver thiếu vector codec hoặc Java type không phù hợp `vector` | Dùng driver hỗ trợ và `CqlVector<Float>` / mapping Spring Data đúng |
-| Không tìm thấy `CqlVector.newInstance` | Driver quá cũ hoặc API từ 4.16 khác 4.17 | Kiểm tra version; dùng cú pháp phù hợp hoặc nâng theo dependency matrix |
-| `@VectorType` không tồn tại | Spring Data Cassandra trước 4.5 | Kiểm tra dependency thực; dùng driver trực tiếp hoặc nâng đồng bộ |
-| `Vector` Java được đọc nhưng schema generation không đúng | Thiếu `@VectorType(dimensions = N)` hoặc cấu hình schema không được áp dụng | Khai báo số chiều và kiểm chứng CQL schema thực |
-| Error kiểu “invalid vector length” | Mismatch số chiều hoặc dữ liệu model khác | Validate kích thước vector ở API/ingestion và đồng bộ schema |
-| ANN query bị từ chối | Thiếu SAI vector index, CQL sai, Server không hỗ trợ | Kiểm tra `DESCRIBE TABLE`, index, server version và cú pháp `ANN OF` |
-| ANN trả kết quả khác kỳ vọng | ANN là xấp xỉ; index metric, model hoặc dữ liệu không phù hợp | Kiểm tra embedding, metric, bộ đánh giá top-K và dữ liệu thật |
-| Chạy được CQL trong cqlsh nhưng Spring Boot lỗi | Client có driver/Spring Data khác hoặc mapping sai | So sánh phiên bản và codec/schema với `cqlsh` |
-| Sau nâng model embedding, ghi dữ liệu lỗi | Model mới thay số chiều hoặc không gian embedding | Quản lý version model; tạo read model/index mới và backfill có kiểm soát |
+| `Unknown type vector` or syntax error on `CREATE TABLE` | Cassandra Server older than 5.0 or pointing to an unexpected endpoint | Check `release_version` and target node/cluster |
+| `CodecNotFoundException` / cannot bind `List<Float>` | Driver lacks vector codec or Java type mismatches `vector` | Use a supported driver and `CqlVector<Float>` / proper Spring Data mapping |
+| `CqlVector.newInstance` not found | Driver too old or 4.16 API differs from 4.17 | Verify driver version; use matching API or upgrade per dependency matrix |
+| `@VectorType` does not exist | Spring Data Cassandra older than 4.5 | Inspect resolved dependencies; use driver directly or upgrade versions together |
+| Java `Vector` reads back, but schema generation fails | Missing `@VectorType(dimensions = N)` or schema generation disabled | Declare dimensionality and verify the actual CQL schema |
+| "Invalid vector length" errors | Dimension mismatch or outputs from a different model | Validate vector length at API/ingestion and keep schema aligned |
+| ANN query rejected | Missing SAI vector index, invalid CQL, or unsupported Server | Check `DESCRIBE TABLE`, indexes, server version, and `ANN OF` syntax |
+| ANN returns unexpected results | ANN is approximate; mismatched metric, model, or data | Verify embeddings, similarity metric, top-K evaluation set, and real data |
+| CQL works in `cqlsh`, fails in Spring Boot | App has a different driver/Spring Data version or mapping bug | Compare dependency versions, codecs, and schema against `cqlsh` |
+| Writes fail after upgrading embedding model | New model changes dimensionality or embedding space | Version models; create a new read model/index and run controlled backfills |
 
-### 7.1. Một số trường hợp cần tư duy riêng
+### 7.1. Edge Cases Requiring Dedicated Thought
 
-**Cùng kiểu Java nhưng khác số chiều:** `Vector.of(1f, 2f, 3f)` và `Vector.of(1f, 2f)` cùng là `Vector` ở tầng Java, nhưng không cùng hợp lệ cho cột CQL `vector<float, 3>`. Java generic type không tự kiểm tra số chiều tĩnh.
+**Same Java type, different dimensionality:** `Vector.of(1f, 2f, 3f)` and `Vector.of(1f, 2f)` share the same Java `Vector` type, yet cannot both fit CQL `vector<float, 3>`. Java's type system does not statically enforce vector length.
 
-**Cùng số chiều nhưng khác model:** Hai embedding 768 chiều từ hai model khác nhau không nên trộn chung chỉ vì Cassandra chấp nhận cùng kiểu cột. Cần version hóa model, quy tắc chuẩn hóa và re-embedding.
+**Same dimensionality, different models:** Two 768-dimensional embeddings from two different models must never be mixed in one column just because Cassandra accepts the type. Version models, standardize preprocessing, and re-embed cleanly.
 
-**Dùng nhiều index:** Mỗi vector index có chi phí riêng. Nếu cần thử similarity function khác, lập kế hoạch schema/index và đo chất lượng trước khi thay đổi production.
+**Multiple indexes:** Every vector index adds write and storage overhead. When testing an alternative similarity function, plan schema/index changes and evaluate quality before rolling out to production.
 
-**Chỉ dùng vector để lưu:** Không nhất thiết phải tạo index nếu ứng dụng chỉ lưu vector rồi đọc theo ID. Tránh chi phí index khi chưa có yêu cầu ANN search.
+**Storing vectors without searching them:** You do not need an SAI index if the app only stores vectors and reads them by ID. Avoid indexing overhead until ANN search is genuinely required.
 
-## 8. Hiệu năng, paging và tính nhất quán của vector search
+## 8. Performance, Paging, and Consistency of Vector Search
 
-### 8.1. Dung lượng và chi phí lưu trữ
+### 8.1. Storage Footprint and Cost
 
-Với `vector<float, N>`, mỗi thành phần `float` có độ rộng 4 byte ở biểu diễn số thực 32-bit. Ví dụ một embedding **1.536 chiều** chứa khoảng **6 KiB giá trị float thô**; con số này **chưa bao gồm** overhead của row/SSTable, index SAI, compression, replication, commit log và bộ nhớ runtime.
+With `vector<float, N>`, each `float` takes 4 bytes in 32-bit IEEE representation. A **1,536-dimensional** embedding therefore holds roughly **6 KiB of raw float data**, **excluding** row/SSTable overhead, SAI indexes, compression, replication, commit logs, and runtime heap.
 
-Nếu có hàng triệu embedding, chi phí index và ghi/đọc là đáng kể. Cần ước lượng cả:
+With millions of embeddings, index and read/write costs become substantial. Estimate:
 
-- Kích thước dữ liệu thô nhân replication factor.
-- Không gian xây dựng và duy trì SAI index.
-- Số lần cập nhật/xóa vector và ảnh hưởng đến index/compaction.
-- Lưu lượng ANN queries, top-K, concurrency và độ trễ theo percentile.
-- Khả năng lọc theo tenant/danh mục trong CQL, tránh tìm rộng thiếu kiểm soát.
+- Raw data size multiplied by replication factor.
+- Disk and memory needed to build and maintain SAI indexes.
+- Frequency of vector updates/deletes and their impact on indexing and compaction.
+- ANN query throughput, top-K size, concurrency, and percentile latency.
+- Filterability by tenant/category in CQL to avoid unconstrained cluster-wide scans.
 
-### 8.2. Partition key vẫn quan trọng
+### 8.2. Partition Keys Still Matter
 
-Ngay cả khi bảng có ANN index, Cassandra vẫn là hệ thống phân tán theo partition key. Cần phân biệt:
+Even with an ANN index on a table, Cassandra remains partitioned by partition key. Distinguish:
 
-- Đọc một document theo `id`: đường đọc theo **partition key**, không cần ANN.
-- Tìm các document tương tự theo `embedding`: sử dụng vector index, có đặc tính phân tán và chi phí query khác.
-- Tìm tương tự **chỉ trong một tenant**: cân nhắc mô hình dữ liệu, khóa và hỗ trợ kết hợp filter/index theo phiên bản Cassandra; không giả định mọi `WHERE tenant_id = ...` đều tối ưu chỉ vì có ANN index.
+- Reading a document by `id`: **partition-key lookup**, no ANN needed.
+- Searching similar documents by `embedding`: uses the vector index, with different distribution and query costs.
+- Searching similar documents **within one tenant**: evaluate data modeling, keys, and combined filter/index support in your Cassandra version; never assume every `WHERE tenant_id = ...` is automatically optimal just because an ANN index exists.
 
-**`LIMIT 10` không tự bảo đảm hiệu năng** nếu số node/index segment tham gia lớn hoặc hệ thống đang compaction mạnh.
+**`LIMIT 10` does not guarantee low latency** if many nodes or index segments participate or if heavy compaction is running.
 
-### 8.3. Consistency level và kết quả gần đúng
+### 8.3. Consistency Levels and Approximate Results
 
-Consistency level (ví dụ `LOCAL_QUORUM`) quyết định điều kiện phản hồi đọc/ghi từ replica theo chính sách Cassandra. Nó **không biến ANN thành thuật toán chính xác** và không bảo đảm ranking tuyệt đối bất biến.
+Consistency levels (e.g., `LOCAL_QUORUM`) control replica acknowledgment per Cassandra policy. They **do not turn ANN into an exact nearest-neighbor algorithm** or guarantee immutable rankings.
 
-Nếu dữ liệu vừa ghi chưa xuất hiện như mong đợi trong vector search, hãy điều tra thời điểm ghi, consistency, trạng thái index, replication và đường truy vấn; không suy ra ngay lỗi do codec vector.
+If newly written rows do not immediately appear as expected in vector search, investigate write timing, consistency, index build state, replication, and query path before blaming vector codecs.
 
-### 8.4. Paging và top-K
+### 8.4. Paging and Top-K
 
-Cassandra ANN query dùng `LIMIT` cho số láng giềng gần cần trả. Giới hạn documented là **1.000** cho ANN search trên Cassandra 5.0. Trong ứng dụng, nên chọn top-K phục vụ use case, ví dụ 10 hoặc 20, sau đó lọc/rerank nếu cần.
+Cassandra ANN queries use `LIMIT` to bound the nearest neighbors returned. The documented limit on Cassandra 5.0 is **1,000** for ANN searches. In applications, choose a use-case-appropriate top-K (such as 10 or 20), then filter or rerank if necessary.
 
-Driver paging state dùng để chia trang kết quả truy vấn CQL thông thường, nhưng **không tương đương** phân trang offset ổn định trên toàn bộ không gian vector với xếp hạng ANN. Khi thiết kế API “trang 10 của kết quả gần nhất”, phải kiểm tra cụ thể khả năng phân trang của loại truy vấn ANN và tính ổn định thứ hạng, thay vì dùng `OFFSET` như RDBMS.
+Driver paging state paginates normal CQL query results, yet **is not equivalent** to stable offset pagination across an entire vector space under ANN ranking. When designing a "page 10 of nearest results" API, test paging behavior and ranking stability for ANN queries specifically instead of assuming RDBMS-style `OFFSET`.
 
-### 8.5. Đánh giá chất lượng và hiệu năng
+### 8.5. Evaluating Quality and Performance
 
-Với ứng dụng production, lập bộ câu hỏi và kết quả phù hợp làm ground truth để đánh giá:
+For production systems, curate a ground-truth evaluation set of queries and expected matches to track:
 
-- **Recall@K**: trong K kết quả ANN, bao nhiêu kết quả phù hợp theo chuẩn tham chiếu.
-- **Latency p50/p95/p99**: cả server, driver và endpoint ứng dụng.
-- **Throughput** và độ trễ khi index đang xây/compaction hoặc khi có ghi.
-- **Filter correctness** theo tenant và quyền truy cập, nhất là khi kết quả tìm kiếm có dữ liệu đa khách hàng.
-- **Model/version consistency**: cùng mô hình, chuẩn hóa, kích thước và preprocessing giữa document/query vectors.
+- **Recall@K**: fraction of relevant reference results retrieved in top-K ANN results.
+- **p50/p95/p99 latency**: measured across server, driver, and application endpoints.
+- **Throughput** and latency under index builds, compaction, and concurrent writes.
+- **Filter correctness** for tenant isolation and authorization, especially in multi-tenant search.
+- **Model/version consistency**: identical model, normalization, dimensions, and preprocessing across document and query vectors.
 
-Không chọn similarity function chỉ vì tên “cosine” hay “dot product” quen thuộc; hãy đánh giá với dữ liệu embedding thực tế, ràng buộc top-K và ngân sách latency.
+Never choose a similarity function just because "cosine" or "dot product" sounds familiar; evaluate with real embeddings, top-K targets, and latency budgets.
 
-## 9. Quy trình chẩn đoán theo tầng
+## 9. Layered Diagnostic Workflow
 
-Khi gặp sự cố, đi từ server đến ứng dụng theo thứ tự:
+When troubleshooting, move systematically from server up to application:
 
-1. **Server:** Cassandra có phải 5.0+ không? Bảng có cột `embedding vector<float, N>` không? Index SAI đã tồn tại và sẵn sàng không?
-2. **CQL:** Chạy `SELECT embedding ... WHERE id = ...` trong `cqlsh` có được không? Truy vấn `ORDER BY embedding ANN OF [...] LIMIT ...` có hợp lệ không?
-3. **Java driver:** Phiên bản runtime có `CqlVector` / codec phù hợp? Prepared bind đúng `CqlVector<Float>` hay đã nhầm `List<Float>`?
-4. **Spring Data:** Phiên bản có `@VectorType` và mapping `Vector` không? Entity trỏ đúng keyspace/table/column và số chiều?
-5. **Đường ứng dụng:** Có validate embedding length/giá trị null? Query vector từ cùng model với document vectors không?
-6. **Hiệu năng:** Kiểm tra index build, compaction, replica, consistency, top-K, độ trễ mạng và số query đồng thời.
-7. **Phát hành:** Nếu model đổi chiều, đã có kế hoạch backfill và chuyển đổi bảng/index/client không?
+1. **Server:** Is Cassandra 5.0+? Does the table have `embedding vector<float, N>`? Is the SAI index created and active?
+2. **CQL:** Does `SELECT embedding ... WHERE id = ...` succeed in `cqlsh`? Does `ORDER BY embedding ANN OF [...] LIMIT ...` work?
+3. **Java Driver:** Does the runtime driver include `CqlVector` and matching codecs? Did prepared binding pass `CqlVector<Float>` rather than `List<Float>`?
+4. **Spring Data:** Does your version provide `@VectorType` and `Vector` mapping? Does the entity match the keyspace, table, column, and dimensions?
+5. **Application layer:** Are embedding dimensions and non-null elements validated? Do query vectors come from the same model as stored document vectors?
+6. **Performance:** Check index builds, compaction, replicas, consistency, top-K, network latency, and query concurrency.
+7. **Releases:** If a model changes dimensionality, is there a backfill and migration plan across tables, indexes, and clients?
 
-Các lệnh đọc hữu ích ở cqlsh:
+Useful `cqlsh` inspection commands:
 
 ```sql
 SELECT release_version FROM system.local;
@@ -653,64 +653,64 @@ FROM sdc_vector_lab.documents_by_id
 WHERE id = 11111111-1111-1111-1111-111111111111;
 ```
 
-`DESCRIBE INDEX` là lệnh hỗ trợ của `cqlsh`; cú pháp có thể thay đổi theo phiên bản. Nếu công cụ không hỗ trợ, xem `DESCRIBE TABLE` hoặc schema metadata phù hợp. Không chạy `DROP INDEX`, `TRUNCATE` hay thay schema production chỉ để chẩn đoán một lỗi đọc.
+`DESCRIBE INDEX` is a `cqlsh` helper command whose syntax can vary by version. If unavailable, inspect `DESCRIBE TABLE` or system schema metadata. Never run `DROP INDEX`, `TRUNCATE`, or alter production schemas just to diagnose a read issue.
 
-## 10. Bài tập thực hành
+## 10. Practice Exercises
 
-### Bài 1 — Đọc bảng tương thích
+### Exercise 1 — Reading the Compatibility Matrix
 
-Một ứng dụng dùng Cassandra **4.1**, Java driver **4.19** và Spring Data Cassandra **4.5**. Có thể tạo cột `vector<float, 3>` bằng CQL ngay không?
+An application runs Cassandra **4.1**, Java Driver **4.19**, and Spring Data Cassandra **4.5**. Can it immediately create a `vector<float, 3>` column in CQL?
 
-**Gợi ý:** Không. Server 4.1 không có kiểu vector gốc của Cassandra 5.0. Nâng thư viện client không bổ sung kiểu dữ liệu cho server.
+**Hint:** No. Server 4.1 lacks Cassandra 5.0's native `vector` type. Upgrading client libraries does not add new data types to the server.
 
-### Bài 2 — Phát hiện sai số chiều
+### Exercise 2 — Catching Dimension Mismatches
 
-Schema `vector<float, 4>` nhưng ứng dụng bind `CqlVector.newInstance(0.2f, 0.3f, 0.4f)`.
+The schema defines `vector<float, 4>`, while the application binds `CqlVector.newInstance(0.2f, 0.3f, 0.4f)`.
 
-**Đáp án:** Vector chỉ có ba phần tử, không đúng bốn chiều. Cần tạo đúng bốn giá trị hoặc điều chỉnh **thiết kế schema/model** một cách có kiểm soát.
+**Answer:** The vector has only three elements instead of four dimensions. Supply four values or adjust the **schema/model design** through a controlled migration.
 
-### Bài 3 — Phân biệt vector và list
+### Exercise 3 — Distinguishing `vector` from `list`
 
-Tạo một bảng có `list<float>` và một bảng có `vector<float, 3>`. Hãy giải thích vì sao gọi `List<Float>` trong Java không chứng minh có thể dùng ANN search với cột `list<float>`.
+Create one table with `list<float>` and another with `vector<float, 3>`. Explain why using `List<Float>` in Java does not allow running ANN search on a `list<float>` column.
 
-**Gợi ý:** CQL type, codec và cơ chế index là những điều kiện riêng; ANN được thiết kế cho cột vector được index phù hợp.
+**Hint:** CQL types, codecs, and index mechanisms are distinct requirements; ANN is built specifically for indexed `vector` columns.
 
-### Bài 4 — Ghi và đọc qua driver
+### Exercise 4 — Writing and Reading via Driver
 
-Tạo `CqlVector<Float>` với ba giá trị `0.3f, 0.5f, 0.2f`. Bind vào prepared `INSERT`, đọc lại bằng `Row.getVector("embedding", Float.class)` và kiểm tra có đúng ba phần tử.
+Create a `CqlVector<Float>` with `0.3f, 0.5f, 0.2f`. Bind it into a prepared `INSERT`, read it back with `Row.getVector("embedding", Float.class)`, and verify it has exactly three elements.
 
-### Bài 5 — Mapping Spring Data
+### Exercise 5 — Spring Data Mapping
 
-Tạo entity `DocumentVector` với `@VectorType(dimensions = 3)` và repository `CassandraRepository<DocumentVector, UUID>`. Ghi và đọc lại theo `id`. Hãy phân biệt thao tác đó với ANN search theo `embedding`.
+Create a `DocumentVector` entity with `@VectorType(dimensions = 3)` and a `CassandraRepository<DocumentVector, UUID>`. Write and read back by `id`. Contrast that operation with ANN search on `embedding`.
 
-### Bài 6 — Thiết kế thay đổi model
+### Exercise 6 — Designing a Model Upgrade
 
-Hệ thống đang lưu embedding 768 chiều, cần chuyển sang model mới có 1.536 chiều. Hãy đề xuất kế hoạch với cột/bảng/index mới, backfill, chạy song song kiểm chứng và chuyển traffic theo từng giai đoạn.
+A system stores 768-dimensional embeddings and must upgrade to a new 1,536-dimensional model. Propose a migration plan covering a new column/table/index, backfill, parallel validation, and phased traffic cutover.
 
-**Đáp án định hướng:** Không đổi annotation thành 1.536 rồi ghi vào cột `vector<float, 768>`. Cần chuẩn bị schema và read model mới, sinh lại embedding, đánh giá ranking và chuyển đổi ứng dụng có kiểm soát.
+**Guided Answer:** Never change the annotation to 1536 and write into `vector<float, 768>`. Prepare a new schema and read model, re-compute embeddings, evaluate ranking quality, and switch application traffic in controlled phases.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-1. **Cassandra bắt đầu hỗ trợ `vector` từ bản nào?** Apache Cassandra **5.0**.
-2. **Java driver hỗ trợ kiểu CQL vector từ bản nào?** **4.16**; ví dụ `CqlVector.newInstance(...)` sử dụng API được cải tiến từ **4.17**.
-3. **`@VectorType` có từ bản Spring Data Cassandra nào?** **4.5**.
-4. **`vector<int, 3>` và `vector<float, 3>` có giống khả năng ANN search không?** Không. Vector CQL có thể có nhiều subtype, nhưng ANN vector search Cassandra 5.0 dựa trên kiểu float.
-5. **Có cần SAI index để đọc vector bằng `WHERE id = ...` không?** Không. Đọc bằng primary key không cần vector index.
-6. **Có cần SAI index cho `ORDER BY embedding ANN OF ...` không?** Có, cần vector index thích hợp và server hỗ trợ.
-7. **Có thể sửa riêng phần tử `embedding[1]` không?** Không; vector được cập nhật như một giá trị nguyên khối.
-8. **Spring Data Repository có tự tạo embedding từ văn bản không?** Không; application/model phải tạo embedding, rồi lưu và truy vấn.
-9. **`LIMIT 20` có biến ANN thành nearest neighbor chính xác không?** Không. ANN là tìm gần xấp xỉ, `LIMIT` xác định số kết quả muốn lấy.
-10. **Khi code Spring Data 5.0 không compile trên 4.5, cần kiểm tra gì?** API/version của Spring Data Cassandra và Commons, Java driver và những dependency do Spring Boot quản lý.
+1. **Which Cassandra version introduced `vector`?** Apache Cassandra **5.0**.
+2. **Which Java Driver version introduced CQL vector support?** **4.16**; `CqlVector.newInstance(...)` examples use the enhanced API from **4.17**.
+3. **Which Spring Data Cassandra version introduced `@VectorType`?** **4.5**.
+4. **Do `vector<int, 3>` and `vector<float, 3>` share the same ANN search support?** No. CQL vectors allow multiple subtypes, while Cassandra 5.0 ANN vector search relies on `float`.
+5. **Is an SAI index required to read a vector via `WHERE id = ...`?** No. Primary-key lookups do not require a vector index.
+6. **Is an SAI index required for `ORDER BY embedding ANN OF ...`?** Yes, an appropriate vector index and server support are required.
+7. **Can you update `embedding[1]` individually?** No; a vector is updated as one monolithic value.
+8. **Does `CassandraRepository` generate embeddings from text automatically?** No; the application/model must compute embeddings before storing and querying.
+9. **Does `LIMIT 20` make ANN an exact nearest-neighbor search?** No. ANN remains approximate; `LIMIT` only sets how many results to return.
+10. **When Spring Data 5.0 code fails to compile on 4.5, what should you inspect?** Resolved versions of Spring Data Cassandra and Commons, the Java Driver, and dependencies managed by Spring Boot.
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Cassandra 5.0 — Vector CQL data type](https://cassandra.apache.org/doc/stable/cassandra/reference/vector-data-type.html): kiểu `vector`, fixed length, null elements, giới hạn số chiều và CQL ví dụ.
-- [Apache Cassandra — CQL Data Types](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/types.html): vector, list/tuple và thao tác thay thế toàn bộ vector.
-- [Apache Cassandra — Vector Search Quickstart](https://cassandra.apache.org/doc/stable/cassandra/getting-started/vector-search-quickstart.html): tạo SAI vector index và `ANN OF`.
-- [Apache Cassandra — Working with Vector Search](https://cassandra.apache.org/doc/stable/cassandra/vector-search/vector-search-working-with.html): similarity functions, giới hạn top-K và đặc điểm ANN.
-- [Apache Cassandra Java Driver 4.19 — Upgrade Guide](https://apache.github.io/cassandra-java-driver/4.19.0/upgrade-README/): mốc driver 4.16/4.17 và ví dụ `CqlVector`.
-- [Apache Cassandra Java Driver 4.19 — TypeCodecs](https://apache.github.io/cassandra-java-driver/4.19.0/api/com/datastax/oss/driver/api/core/type/codec/TypeCodecs.html): `vectorOf` và codec subtype.
-- [Spring Data Cassandra 4.5 — Object Mapping](https://docs.spring.io/spring-data/cassandra/reference/4.5/object-mapping.html): `Vector`, `CqlVector`, `@VectorType` và `@SaiIndexed`.
-- [Spring Data Cassandra 4.5 — @VectorType JavaDoc](https://docs.spring.io/spring-data/cassandra/docs/4.5.x/api/org/springframework/data/cassandra/core/mapping/VectorType.html): thuộc tính `dimensions`/`subtype` và mốc since 4.5.
-- [Spring Data Cassandra 5.0 — Repository Vector Search](https://docs.spring.io/spring-data/cassandra/reference/5.0/cassandra/repositories/vector-search.html): repository search, `Vector`, `SearchResults` và score.
-- [Spring Data Commons — Vector API](https://docs.spring.io/spring-data/commons/docs/3.5.5/api/org/springframework/data/domain/Vector.html): `Vector.of` và cách chuyển sang float/double arrays.
+- [Apache Cassandra 5.0 — Vector CQL data type](https://cassandra.apache.org/doc/stable/cassandra/reference/vector-data-type.html): `vector` type, fixed length, null elements, dimension cap, and CQL examples.
+- [Apache Cassandra — CQL Data Types](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/types.html): vectors, lists/tuples, and whole-vector replacement semantics.
+- [Apache Cassandra — Vector Search Quickstart](https://cassandra.apache.org/doc/stable/cassandra/getting-started/vector-search-quickstart.html): creating SAI vector indexes and `ANN OF`.
+- [Apache Cassandra — Working with Vector Search](https://cassandra.apache.org/doc/stable/cassandra/vector-search/vector-search-working-with.html): similarity functions, top-K caps, and ANN behavior.
+- [Apache Cassandra Java Driver 4.19 — Upgrade Guide](https://apache.github.io/cassandra-java-driver/4.19.0/upgrade-README/): driver 4.16/4.17 milestones and `CqlVector` examples.
+- [Apache Cassandra Java Driver 4.19 — TypeCodecs](https://apache.github.io/cassandra-java-driver/4.19.0/api/com/datastax/oss/driver/api/core/type/codec/TypeCodecs.html): `vectorOf` and subtype codecs.
+- [Spring Data Cassandra 4.5 — Object Mapping](https://docs.spring.io/spring-data/cassandra/reference/4.5/object-mapping.html): `Vector`, `CqlVector`, `@VectorType`, and `@SaiIndexed`.
+- [Spring Data Cassandra 4.5 — `@VectorType` Javadoc](https://docs.spring.io/spring-data/cassandra/docs/4.5.x/api/org/springframework/data/cassandra/core/mapping/VectorType.html): `dimensions`/`subtype` attributes and since 4.5 milestone.
+- [Spring Data Cassandra 5.0 — Repository Vector Search](https://docs.spring.io/spring-data/cassandra/reference/5.0/cassandra/repositories/vector-search.html): repository search, `Vector`, `SearchResults`, and scores.
+- [Spring Data Commons — Vector API](https://docs.spring.io/spring-data/commons/docs/3.5.5/api/org/springframework/data/domain/Vector.html): `Vector.of` and converting to float/double arrays.

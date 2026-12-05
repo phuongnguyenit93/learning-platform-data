@@ -1,45 +1,45 @@
-# Reverse proxy, thông tin HTTPS và nguồn header được tin cậy
+# Reverse Proxies, HTTPS Information, and Trusted Header Sources
 
-Trong môi trường production, ứng dụng Spring thường không trực tiếp kết thúc kết nối HTTPS từ trình duyệt. Một reverse proxy hoặc load balancer nhận kết nối TLS, sau đó chuyển request tới ứng dụng qua mạng nội bộ. Vì vậy, ứng dụng có thể nhận một kết nối HTTP dù người dùng bên ngoài đang truy cập bằng HTTPS. Nếu Spring không biết request ban đầu là HTTPS, ứng dụng có thể tạo redirect sai scheme hoặc phát cookie session thiếu thuộc tính `Secure`.
+In production environments, a Spring application usually does not terminate HTTPS connections directly from browsers. A reverse proxy or load balancer receives the TLS connection and forwards the request to the application over an internal network. As a result, the application may receive an HTTP connection even though the external user is connecting over HTTPS. If Spring does not know the original request was HTTPS, the application may generate redirects with the wrong scheme or issue session cookies missing the `Secure` attribute.
 
-Reverse proxy thường truyền thông tin kết nối ban đầu qua các header như `Forwarded` hoặc `X-Forwarded-Proto`. Spring Boot có thể xử lý các header này bằng cơ chế của Servlet container hoặc filter của framework. Tuy nhiên, các header forwarded chỉ đáng tin khi chúng đến từ proxy mà hệ thống kiểm soát. Nếu ứng dụng tin trực tiếp header do client tùy ý gửi, kẻ tấn công có thể giả mạo scheme, host hoặc địa chỉ nguồn và làm sai lệch quyết định bảo mật.
+Reverse proxies typically pass original connection details through headers such as `Forwarded` or `X-Forwarded-Proto`. Spring Boot can process these headers via Servlet container mechanisms or a framework filter. However, forwarded headers are trustworthy only when they originate from a proxy controlled by the system. If the application blindly trusts headers sent by arbitrary clients, an attacker can spoof the scheme, host, or source address and subvert security decisions.
 
-## 1. Vì sao ứng dụng cần biết request gốc là HTTPS?
+## 1. Why Does the Application Need to Know the Original Request Was HTTPS?
 
-Một request có thể đi qua nhiều chặng:
+A request can travel through several hops:
 
-1. Trình duyệt mở kết nối HTTPS tới cổng công khai của reverse proxy.
-2. Proxy giải mã TLS và chuyển request tới ứng dụng Spring qua HTTP trong mạng riêng.
-3. Ứng dụng nhận kết nối HTTP và nếu không có thông tin bổ sung sẽ thấy `request.isSecure()` là `false`, scheme là `http` và cổng có thể là cổng nội bộ.
+1. The browser opens an HTTPS connection to the reverse proxy's public port.
+2. The proxy decrypts TLS and forwards the request to the Spring application over HTTP on a private network.
+3. The application receives an HTTP connection and, without additional information, sees `request.isSecure()` as `false`, the scheme as `http`, and the port potentially as an internal port.
 
-Ở tầng ứng dụng, các giá trị request có thể được dùng để quyết định nhiều hành vi:
+At the application layer, request values can be used to decide many behaviors:
 
-- Cookie session có được phát với thuộc tính `Secure` hay không.
-- Redirect tuyệt đối được tạo bằng `https://` hay `http://`.
-- URL callback, liên kết xác minh email hoặc URL được sinh trong response dùng host và port nào.
-- Một số cơ chế bảo mật có xem request là kết nối an toàn hay không.
-- Log, audit và telemetry ghi nhận scheme, host hoặc địa chỉ client nào.
+- Whether the session cookie is issued with the `Secure` attribute.
+- Whether absolute redirects are constructed with `https://` or `http://`.
+- Which host and port are used for callback URLs, email verification links, or URLs generated in responses.
+- Whether certain security mechanisms treat the request as a secure connection.
+- Which scheme, host, or client address is recorded in logs, audits, and telemetry.
 
-Nếu ứng dụng chỉ nhìn thấy HTTP nội bộ, nó có thể phát cookie session không có `Secure`, khiến trình duyệt có thể gửi cookie trên kết nối HTTP nếu có đường truy cập phù hợp. Ứng dụng cũng có thể tạo redirect về HTTP, gây lỗi vòng lặp với proxy hoặc làm giảm bảo vệ khi người dùng đi theo liên kết đó.
+If the application sees only internal HTTP, it may issue session cookies without `Secure`, allowing the browser to send cookies over HTTP connections if an accessible path exists. The application may also generate redirects back to HTTP, causing redirect loops with the proxy or weakening protection when users follow those links.
 
-`Secure` trên cookie yêu cầu trình duyệt chỉ gửi cookie qua kết nối an toàn theo quy tắc của trình duyệt. Thuộc tính này bảo vệ đường truyền cookie ở phía client; nó không thay thế TLS, không mã hóa session data trong Redis/JDBC và không xác thực proxy. Ứng dụng vẫn cần cấu hình TLS cho kết nối bên ngoài và bảo vệ mạng nội bộ giữa proxy với backend theo mô hình triển khai.
+`Secure` on a cookie instructs the browser to send the cookie only over a secure connection according to browser rules. This attribute protects cookie transport on the client side; it does not replace TLS, does not encrypt session data in Redis/JDBC, and does not authenticate the proxy. The application still needs TLS configured for external connections and internal network protection between the proxy and backend according to the deployment model.
 
-## 2. Header forwarded thường gặp
+## 2. Common Forwarded Headers
 
-Có hai họ header phổ biến để mô tả request ban đầu.
+There are two common header families for describing the original request.
 
-| Header | Thông tin thường mang theo | Ví dụ |
+| Header | Typical Information Carried | Example |
 | --- | --- | --- |
-| `Forwarded` | Chuẩn hóa theo RFC 7239; có thể mang `for`, `by`, `host`, `proto` | `Forwarded: for=203.0.113.8;proto=https;host=portal.example.com` |
-| `X-Forwarded-Proto` | Scheme của kết nối bên ngoài | `https` |
-| `X-Forwarded-Host` | Host mà client dùng khi gọi proxy | `portal.example.com` |
-| `X-Forwarded-Port` | Cổng công khai | `443` |
-| `X-Forwarded-For` | Địa chỉ client và có thể cả các proxy trong chuỗi | `203.0.113.8` |
-| `X-Forwarded-Prefix` | Prefix public được proxy thêm hoặc loại bỏ | `/portal` |
+| `Forwarded` | Standardized by RFC 7239; can carry `for`, `by`, `host`, `proto` | `Forwarded: for=203.0.113.8;proto=https;host=portal.example.com` |
+| `X-Forwarded-Proto` | Scheme of the external connection | `https` |
+| `X-Forwarded-Host` | Host the client used when calling the proxy | `portal.example.com` |
+| `X-Forwarded-Port` | Public port | `443` |
+| `X-Forwarded-For` | Client address and potentially proxies in the chain | `203.0.113.8` |
+| `X-Forwarded-Prefix` | Public prefix added or stripped by the proxy | `/portal` |
 
-`Forwarded` là header chuẩn hóa; các header `X-Forwarded-*` là quy ước được sử dụng rộng rãi. Hệ thống nên thống nhất proxy phát ra dạng nào và ứng dụng xử lý dạng nào. Không nên để nhiều tầng proxy phát các giá trị mâu thuẫn mà không xác định rõ quy tắc chọn phần tử đáng tin cậy.
+`Forwarded` is the standardized header; `X-Forwarded-*` headers are widely adopted conventions. The system should standardize which format proxies emit and which format the application processes. Avoid having multiple proxy layers emit conflicting values without a clear rule for selecting the trusted element.
 
-Ví dụ, proxy có thể gửi:
+For example, a proxy may send:
 
 ```http
 X-Forwarded-Proto: https
@@ -48,24 +48,24 @@ X-Forwarded-Port: 443
 X-Forwarded-For: 203.0.113.8
 ```
 
-Sau khi các header được xử lý đúng, ứng dụng có thể nhìn thấy request như được gửi trực tiếp tới `https://portal.example.com`, dù kết nối TCP giữa proxy và ứng dụng là HTTP. Các API Servlet như `getScheme()`, `isSecure()`, `getServerName()` và `getServerPort()` có thể phản ánh thông tin public đã được proxy xác nhận.
+Once the headers are processed properly, the application can see the request as if it were sent directly to `https://portal.example.com`, even though the TCP connection between the proxy and the application is HTTP. Servlet APIs such as `getScheme()`, `isSecure()`, `getServerName()`, and `getServerPort()` can reflect the public details confirmed by the proxy.
 
-Không dùng `X-Forwarded-For` làm danh tính người dùng. Nó chỉ mô tả địa chỉ mạng theo chuỗi proxy và có thể bị giả mạo nếu trust boundary không được thiết lập đúng. Xác thực người dùng vẫn phải dựa trên cơ chế authentication của ứng dụng.
+Do not use `X-Forwarded-For` as user identity. It only describes network addresses along a proxy chain and can be spoofed if the trust boundary is not established properly. User authentication must still rely on the application's authentication mechanisms.
 
-## 3. Thiết lập ranh giới tin cậy tại reverse proxy
+## 3. Establishing a Trust Boundary at the Reverse Proxy
 
-Ứng dụng chỉ nên tin header forwarded được ghi hoặc xác nhận bởi proxy nằm trong vùng tin cậy. Có hai yêu cầu nền tảng:
+The application should trust forwarded headers only when written or verified by a proxy inside the trust boundary. There are two foundational requirements:
 
-1. Client bên ngoài không được tự quyết định giá trị forwarded mà backend sẽ tin.
-2. Backend chỉ nhận request từ proxy được phép, hoặc có cơ chế xác thực kết nối proxy/backend phù hợp.
+1. External clients must not be able to dictate forwarded values that the backend trusts.
+2. The backend must accept requests only from authorized proxies, or have an appropriate proxy/backend connection authentication mechanism.
 
-Với mô hình một proxy ở biên, proxy nên xóa các header forwarded do client gửi tới rồi tự ghi lại giá trị mà nó quan sát được. Ví dụ cấu hình Nginx minh họa:
+With a single edge proxy model, the proxy should strip client-supplied forwarded headers and write the values it observes itself. Illustrative Nginx configuration example:
 
 ```nginx
 location / {
     proxy_pass http://spring_app;
 
-    # Ghi lại thông tin mà proxy thực sự quan sát được.
+    # Rewrite with the information the proxy actually observes.
     proxy_set_header Host              $host;
     proxy_set_header X-Forwarded-Host   $host;
     proxy_set_header X-Forwarded-Proto  $scheme;
@@ -74,44 +74,44 @@ location / {
 }
 ```
 
-Đây là ví dụ cho một proxy tin cậy ở biên. Nếu có CDN, ingress controller hoặc nhiều reverse proxy nối tiếp, cần thiết kế quy tắc nối/ghi đè chuỗi `X-Forwarded-For` và `Forwarded` phù hợp. Không sao chép nguyên cấu hình một proxy đơn lẻ vào kiến trúc nhiều hop mà không xác định proxy nào được phép cung cấp từng phần thông tin.
+This is an example for a single trusted edge proxy. If there is a CDN, ingress controller, or multiple reverse proxies in series, design appropriate rules for appending/overwriting the `X-Forwarded-For` and `Forwarded` chains. Do not copy a single-proxy configuration verbatim into a multi-hop architecture without defining which proxy is permitted to supply each piece of information.
 
-Ở mạng triển khai, hạn chế truy cập trực tiếp tới cổng backend. Nếu người dùng có thể gọi thẳng ứng dụng mà không qua proxy, họ có thể gửi header forwarded giả. Có thể dùng security group, firewall, network policy, private subnet hoặc mutual TLS để chỉ proxy hợp lệ kết nối được tới backend. Việc ẩn cổng backend khỏi DNS công khai chưa đủ nếu cổng đó vẫn truy cập được từ các mạng không tin cậy.
+At the deployment network layer, restrict direct access to backend ports. If users can call the application directly without going through the proxy, they can send forged forwarded headers. Use security groups, firewalls, network policies, private subnets, or mutual TLS so only authorized proxies can connect to the backend. Hiding the backend port from public DNS is not enough if that port remains reachable from untrusted networks.
 
-Nếu proxy ở biên chuyển tiếp giá trị từ proxy phía trước, chỉ chấp nhận các hop đã được quản trị và xác định rõ số lượng hoặc danh sách proxy tin cậy. Một header chứa nhiều địa chỉ không tự chứng minh rằng phần tử đầu tiên là client thật. Khi điều tra, đối chiếu cấu hình proxy, đường đi mạng và log của từng hop.
+If an edge proxy forwards values from an upstream proxy, accept only managed hops and explicitly define the count or list of trusted proxies. A header containing multiple addresses does not by itself prove the first element is the real client. When investigating, compare proxy configuration, network path, and logs at each hop.
 
-## 4. Cấu hình forwarded headers trong Spring Boot
+## 4. Configuring Forwarded Headers in Spring Boot
 
-Spring Boot cung cấp thuộc tính `server.forward-headers-strategy` để chọn cách xử lý thông tin forwarded cho ứng dụng Servlet. Các lựa chọn chính:
+Spring Boot provides the `server.forward-headers-strategy` property to choose how forwarded information is handled for Servlet applications. Main options:
 
-| Giá trị | Cách hoạt động | Khi sử dụng |
+| Value | How It Works | When to Use |
 | --- | --- | --- |
-| `NONE` | Không áp dụng xử lý forwarded headers của Boot | Backend không đứng sau proxy hoặc không tin header forwarded |
-| `NATIVE` | Dùng hỗ trợ của Servlet container | Container có cơ chế native phù hợp, ví dụ Tomcat `RemoteIpValve` |
-| `FRAMEWORK` | Dùng cơ chế của Spring Framework, thường thông qua `ForwardedHeaderFilter` | Muốn xử lý forwarded headers ở tầng framework |
+| `NONE` | Applies no Boot forwarded-header processing | Backend is not behind a proxy or does not trust forwarded headers |
+| `NATIVE` | Uses Servlet container support | Container has suitable native support, such as Tomcat `RemoteIpValve` |
+| `FRAMEWORK` | Uses Spring Framework's mechanism, typically via `ForwardedHeaderFilter` | Want forwarded headers handled at the framework layer |
 
-Ví dụ cấu hình:
+Example configuration:
 
 ```properties
-# Chọn một cơ chế xử lý forwarded headers
+# Choose one forwarded headers processing strategy
 server.forward-headers-strategy=framework
 ```
 
-Với `FRAMEWORK`, `ForwardedHeaderFilter` bọc request để các thành phần phía sau nhìn thấy scheme, host, port và thông tin liên quan đã được chuyển tiếp. Filter cần chạy đủ sớm để các thành phần phụ thuộc vào `request.isSecure()` hoặc URL public nhận được giá trị đúng.
+With `FRAMEWORK`, `ForwardedHeaderFilter` wraps the request so downstream components see the forwarded scheme, host, port, and related info. The filter must run early enough so components relying on `request.isSecure()` or public URLs receive the right values.
 
-Với `NATIVE`, Servlet container xử lý thông tin forwarded. Tomcat có thể sử dụng `RemoteIpValve` để cập nhật địa chỉ remote, scheme, cổng và trạng thái secure dựa trên header đã cấu hình. Jetty và Undertow có cơ chế riêng tương ứng với phiên bản. Hãy kiểm tra tài liệu container đang chạy và xác nhận proxy tin cậy được khai báo đúng.
+With `NATIVE`, the Servlet container processes forwarded information. Tomcat can use `RemoteIpValve` to update remote address, scheme, port, and secure status based on configured headers. Jetty and Undertow have their own mechanisms depending on version. Check the documentation for the running container and verify trusted proxies are declared accurately.
 
-Chọn một cơ chế làm chủ việc xử lý forwarded headers. Không bật đồng thời xử lý native và framework một cách tùy tiện, vì hai tầng có thể cùng diễn giải header hoặc biến đổi request nhiều lần. Nếu môi trường triển khai có cấu hình mặc định theo platform, hãy kiểm tra giá trị thực tế thay vì giả định mọi môi trường đều dùng `NONE`.
+Choose one authoritative mechanism for processing forwarded headers. Do not arbitrarily enable both native and framework processing simultaneously, as two layers may interpret headers or mutate the request twice. If the deployment environment supplies platform defaults, verify the effective value rather than assuming every environment uses `NONE`.
 
-Trong Spring Framework, `ForwardedHeaderFilter` xử lý cả header chuẩn `Forwarded` và các header `X-Forwarded-*` được hỗ trợ. Filter này không tự tạo ra ranh giới tin cậy cho mạng. Nếu ứng dụng nhận request từ nguồn không đáng tin, header có thể bị giả mạo trước khi filter xử lý. Vì vậy, cấu hình proxy và network restriction vẫn là điều kiện bắt buộc.
+In Spring Framework, `ForwardedHeaderFilter` handles both the standard `Forwarded` header and supported `X-Forwarded-*` headers. This filter does not create a network trust boundary on its own. If the application accepts requests from untrusted sources, headers can be spoofed before the filter runs. Therefore, proxy configuration and network restrictions remain mandatory.
 
-## 5. Quan hệ giữa request.isSecure() và cookie session
+## 5. Relationship Between request.isSecure() and Session Cookies
 
-Spring Session dùng `HttpSessionIdResolver` để xác định cách nhận session ID từ request và cách gửi ID trong response. Với cookie resolver mặc định, session ID được trao đổi qua cookie. `DefaultCookieSerializer` điều khiển thuộc tính cookie như tên, path, domain, `HttpOnly`, `Secure`, `SameSite` và thời hạn.
+Spring Session uses `HttpSessionIdResolver` to determine how to read the session ID from requests and send the ID in responses. With the default cookie resolver, session IDs are exchanged via cookies. `DefaultCookieSerializer` controls cookie attributes such as name, path, domain, `HttpOnly`, `Secure`, `SameSite`, and lifetime.
 
-Trong `DefaultCookieSerializer`, nếu không đặt cứng lựa chọn `useSecureCookie`, serializer có thể dựa vào trạng thái secure của request để quyết định có thêm thuộc tính `Secure` hay không. Vì thế, khi TLS kết thúc tại proxy, forwarded headers phải được xử lý đúng trước khi Spring Session ghi cookie. Nếu ứng dụng nhìn request nội bộ là HTTP, cookie có thể thiếu `Secure` dù trình duyệt bên ngoài dùng HTTPS.
+In `DefaultCookieSerializer`, if `useSecureCookie` is not hardcoded, the serializer may rely on the request's secure status to decide whether to add the `Secure` attribute. Hence, when TLS terminates at the proxy, forwarded headers must be processed properly before Spring Session writes the cookie. If the application sees the internal request as HTTP, the cookie may lack `Secure` even though the external browser uses HTTPS.
 
-Có thể cấu hình cookie luôn dùng `Secure` trong môi trường production:
+You can configure cookies to always use `Secure` in production:
 
 ```properties
 server.servlet.session.cookie.name=SESSION
@@ -120,9 +120,9 @@ server.servlet.session.cookie.secure=true
 server.servlet.session.cookie.same-site=lax
 ```
 
-`server.servlet.session.cookie.secure=true` buộc cookie Servlet session được đánh dấu `Secure`. Nếu cấu hình `DefaultCookieSerializer` trực tiếp, có thể đặt `setUseSecureCookie(true)` theo API của phiên bản đang dùng. Cần tránh để cấu hình cookie Servlet và Spring Session mâu thuẫn; xác định rõ serializer nào đang thực sự phát cookie.
+`server.servlet.session.cookie.secure=true` forces the Servlet session cookie to be marked `Secure`. If configuring `DefaultCookieSerializer` directly, you can call `setUseSecureCookie(true)` per the API of your version. Avoid conflicting Servlet and Spring Session cookie configurations; verify clearly which serializer is actually issuing the cookie.
 
-Ví dụ cấu hình serializer bằng Java khi ứng dụng dùng Spring Session cookie:
+Example Java serializer configuration when the application uses Spring Session cookies:
 
 ```java
 @Bean
@@ -136,42 +136,42 @@ DefaultCookieSerializer cookieSerializer() {
 }
 ```
 
-API và cách Boot tự cấu hình serializer có thể khác theo phiên bản và loại repository. Nếu dùng bean tùy chỉnh, kiểm tra bean đó thực sự được Spring Session sử dụng. Không kết luận cookie đã an toàn chỉ vì có một bean `DefaultCookieSerializer` trong context.
+APIs and how Boot auto-configures the serializer can differ by version and repository type. If using a custom bean, verify that Spring Session actually uses that bean. Do not conclude cookies are secure solely because a `DefaultCookieSerializer` bean exists in the context.
 
-`SameSite` và `Secure` giải quyết các khía cạnh khác nhau. `SameSite=Lax` thường phù hợp cho điều hướng web thông thường. Nếu luồng xác thực liên miền cần `SameSite=None`, cookie phải có `Secure` theo quy tắc trình duyệt hiện đại; đồng thời phải rà soát CSRF, CORS và luồng callback. `HttpOnly` ngăn JavaScript đọc cookie nhưng không ngăn mã độc trong trình duyệt thực hiện request cùng origin.
+`SameSite` and `Secure` address different concerns. `SameSite=Lax` is usually appropriate for standard web navigation. If a cross-domain authentication flow requires `SameSite=None`, the cookie must have `Secure` per modern browser rules; simultaneously review CSRF, CORS, and callback flows. `HttpOnly` prevents JavaScript from reading the cookie, but does not stop malicious scripts in the browser from sending same-origin requests.
 
-## 6. Host, redirect và cookie path khi có proxy
+## 6. Host, Redirects, and Cookie Path Behind a Proxy
 
-Ngoài scheme, host và prefix public cũng có thể khác thông tin mà backend nhìn thấy. Ví dụ proxy nhận `/portal/orders` rồi chuyển tới backend dưới `/orders`. Nếu ứng dụng không nhận được prefix public, redirect hoặc URL tạo ra có thể bỏ mất `/portal`.
+Beyond scheme, the public host and prefix may also differ from what the backend sees. For example, a proxy receives `/portal/orders` and forwards it to the backend under `/orders`. If the application does not receive the public prefix, redirects or generated URLs may omit `/portal`.
 
-`X-Forwarded-Host`, `X-Forwarded-Port` và `X-Forwarded-Prefix` có thể giúp framework hoặc container tái dựng địa chỉ public. Chỉ sử dụng chúng nếu proxy có trách nhiệm ghi các giá trị đó và ứng dụng đã tin đúng proxy. Với cookie, `Path` và `Domain` phải phù hợp với URL mà trình duyệt truy cập. Cookie có path quá hẹp hoặc domain sai có thể không được gửi tới request tiếp theo, khiến ứng dụng tạo phiên mới liên tục.
+`X-Forwarded-Host`, `X-Forwarded-Port`, and `X-Forwarded-Prefix` can help the framework or container reconstruct the public address. Use them only if the proxy is responsible for writing those values and the application trusts the right proxy. For cookies, `Path` and `Domain` must match the URL visited by the browser. A cookie with an overly narrow path or wrong domain may not be sent on the next request, causing the application to repeatedly create new sessions.
 
-Không nên dùng host do client tự gửi để tạo liên kết tuyệt đối nhạy cảm như URL reset mật khẩu, URL callback hoặc liên kết xác minh email. Nếu forwarded host không được bảo vệ, kẻ tấn công có thể tạo liên kết chứa domain của họ và lừa người nhận. Với các URL quan trọng, dùng public base URL được cấu hình rõ ràng hoặc kiểm tra host theo allowlist.
+Do not use a client-supplied host to construct sensitive absolute links such as password reset URLs, callback URLs, or email verification links. If forwarded host is unprotected, an attacker can generate links containing their own domain and trick recipients. For critical URLs, use an explicitly configured public base URL or validate the host against an allowlist.
 
-Nếu proxy chuyển tiếp `X-Forwarded-Prefix`, xác nhận framework/container có xử lý prefix đúng và cookie path mong muốn vẫn được phát. Không tự nối prefix vào path ở nhiều tầng cùng lúc vì có thể tạo đường dẫn lặp như `/portal/portal/...`.
+If the proxy forwards `X-Forwarded-Prefix`, confirm the framework/container handles the prefix properly and the intended cookie path is still emitted. Do not manually prepend the prefix at multiple layers simultaneously, which can produce duplicated paths such as `/portal/portal/...`.
 
-## 7. HSTS, TLS giữa các chặng và bảo vệ session ID
+## 7. HSTS, TLS Between Hops, and Protecting the Session ID
 
-HTTPS ở chặng trình duyệt tới proxy bảo vệ cookie trên mạng công cộng. Kết nối proxy tới backend cũng cần được bảo vệ theo mức độ nhạy cảm của môi trường. Trong mạng nội bộ dùng chung hoặc có nguy cơ bị truy cập, cân nhắc TLS nội bộ hoặc mutual TLS để ngăn bên thứ ba nghe lén hoặc giả làm proxy.
+HTTPS on the browser-to-proxy leg protects cookies over public networks. The proxy-to-backend connection also needs protection commensurate with the environment's sensitivity. On shared internal networks or where interception is a risk, consider internal TLS or mutual TLS to prevent third parties from eavesdropping or impersonating the proxy.
 
-HTTP Strict Transport Security (HSTS) là header do ứng dụng hoặc proxy phát để trình duyệt ưu tiên HTTPS cho domain trong thời hạn được khai báo. Nếu TLS kết thúc tại proxy, cần xác định tầng nào phát HSTS và bảo đảm header chỉ được phát trên kết nối HTTPS phù hợp. HSTS không thay thế thuộc tính `Secure` của cookie và cũng không làm cho forwarded headers trở nên đáng tin.
+HTTP Strict Transport Security (HSTS) is a header emitted by the application or proxy so browsers prefer HTTPS for the domain for a declared duration. If TLS terminates at the proxy, decide which layer emits HSTS and ensure the header is sent only over valid HTTPS connections. HSTS does not replace the cookie's `Secure` attribute and does not make forwarded headers trustworthy.
 
-Session ID là bearer credential: người nắm giữ ID hợp lệ có thể được xem như chủ phiên. Vì vậy:
+A session ID is a bearer credential: anyone holding a valid ID may be treated as the session owner. Therefore:
 
-- Chỉ truyền cookie session qua HTTPS ở môi trường production.
-- Đặt `HttpOnly`, `Secure` và `SameSite` theo luồng ứng dụng.
-- Không đưa session ID vào URL, query string hoặc log.
-- Không cho client tự quyết định scheme/host mà backend tin qua forwarded headers.
-- Hạn chế truy cập trực tiếp tới backend và dùng proxy được kiểm soát.
-- Đổi session ID sau xác thực và vô hiệu hóa phiên khi đăng xuất hoặc khi cần thu hồi.
+- Transmit session cookies only over HTTPS in production.
+- Set `HttpOnly`, `Secure`, and `SameSite` according to application flows.
+- Never put session IDs into URLs, query strings, or logs.
+- Never let clients dictate the scheme/host the backend trusts via forwarded headers.
+- Restrict direct access to the backend and use controlled proxies.
+- Rotate the session ID after authentication and invalidate sessions on logout or when revocation is required.
 
-## 8. Ví dụ cấu hình triển khai end-to-end
+## 8. End-to-End Deployment Configuration Example
 
-Giả sử trình duyệt truy cập `https://portal.example.com`, Nginx kết thúc TLS rồi proxy request tới Spring Boot trên mạng riêng. Một cấu hình điển hình cần thống nhất ba phần:
+Suppose the browser visits `https://portal.example.com`, Nginx terminates TLS and proxies requests to Spring Boot on a private network. A typical configuration aligns three parts:
 
-**Tại proxy:** ghi đè forwarded headers bằng thông tin mà proxy quan sát được, không chuyển tiếp nguyên vẹn giá trị do client tự gửi. Hạn chế cổng backend để chỉ proxy được phép kết nối.
+**At the proxy:** overwrite forwarded headers with information observed by the proxy; never pass through raw client-supplied values unchanged. Restrict backend ports so only authorized proxies can connect.
 
-**Tại Spring Boot:** chọn một chiến lược xử lý forwarded headers phù hợp với container:
+**At Spring Boot:** select one forwarded-header processing strategy suited to the container:
 
 ```properties
 server.forward-headers-strategy=framework
@@ -182,52 +182,52 @@ server.servlet.session.cookie.secure=true
 server.servlet.session.cookie.same-site=lax
 ```
 
-**Tại Spring Session:** xác nhận cookie serializer đang dùng và repository session là Redis hoặc JDBC theo cấu hình ứng dụng. Không tạo thêm serializer hoặc filter nếu Boot đã cấu hình đúng. Kiểm tra response thực tế để xác nhận cookie có `Secure`, `HttpOnly`, `SameSite` và path/domain như dự kiến.
+**At Spring Session:** verify the active cookie serializer and that the session repository is Redis or JDBC as configured. Do not create redundant serializers or filters if Boot already configures them properly. Inspect actual responses to confirm cookies carry `Secure`, `HttpOnly`, `SameSite`, and the expected path/domain.
 
-Sau khi triển khai, request đến ứng dụng cần cho thấy `request.getScheme()` là `https`, `request.isSecure()` là `true`, host/port phản ánh địa chỉ public nếu các thành phần phía sau cần chúng. Các giá trị này chỉ đáng tin khi ứng dụng nhận request từ proxy đã xác thực và proxy ghi lại header chính xác.
+After deployment, requests reaching the application should show `request.getScheme()` as `https`, `request.isSecure()` as `true`, and host/port reflecting the public address if downstream components need them. These values are trustworthy only when the application accepts requests from a verified proxy and the proxy rewrites headers accurately.
 
-## 9. Kiểm thử và chẩn đoán
+## 9. Testing and Diagnostics
 
-Không chỉ kiểm tra bằng cách gọi trực tiếp endpoint backend. Hãy kiểm thử qua đúng đường đi của production: trình duyệt hoặc HTTP client → proxy → ứng dụng. Một số kịch bản quan trọng:
+Do not test solely by calling the backend endpoint directly. Test through the exact production path: browser or HTTP client → proxy → application. Important scenarios include:
 
-| Kịch bản | Điều cần xác minh |
+| Scenario | What to Verify |
 | --- | --- |
-| Truy cập HTTPS qua proxy | Backend nhận request secure sau khi forwarded headers được xử lý |
-| Proxy chuyển tiếp HTTPS tới backend HTTP | Cookie session vẫn có `Secure` |
-| Gửi request với header `X-Forwarded-Proto: http` giả từ client | Proxy biên ghi đè hoặc loại bỏ; backend không tin giá trị giả |
-| Gửi `Forwarded` và `X-Forwarded-*` mâu thuẫn | Cấu hình xử lý thống nhất, không có diễn giải bất ngờ |
-| Redirect sau đăng nhập | Scheme, host, port và prefix đúng địa chỉ public |
-| Cookie path/domain | Trình duyệt gửi cookie cho request tiếp theo |
-| Gọi thẳng backend từ mạng không tin cậy | Kết nối bị chặn hoặc không thể giả mạo proxy tin cậy |
-| Nhiều proxy nối tiếp | Chỉ các hop được cho phép mới ảnh hưởng thông tin request |
+| HTTPS access through proxy | Backend receives a secure request after forwarded headers are processed |
+| Proxy forwards HTTPS to HTTP backend | Session cookie still has `Secure` |
+| Send request with forged `X-Forwarded-Proto: http` header from client | Edge proxy overwrites or strips it; backend does not trust forged value |
+| Send conflicting `Forwarded` and `X-Forwarded-*` headers | Unified processing configuration, no unexpected interpretation |
+| Post-login redirect | Scheme, host, port, and prefix match the public address |
+| Cookie path/domain | Browser sends cookie on the next request |
+| Direct backend call from untrusted network | Connection is blocked or cannot spoof a trusted proxy |
+| Multiple proxies in series | Only authorized hops influence request metadata |
 
-Có thể kiểm tra response bằng công cụ HTTP hoặc tab Network của trình duyệt. Quan sát `Set-Cookie` và xác nhận các thuộc tính, không chỉ nhìn tên cookie. Kiểm tra request kế tiếp có gửi cookie đó và ứng dụng khôi phục đúng phiên hay không.
+You can inspect responses with HTTP tools or the browser Network tab. Examine `Set-Cookie` and verify attributes rather than just checking the cookie name. Verify the next request sends that cookie and the application restores the same session.
 
-Khi cần debug, log tạm `scheme`, `isSecure`, host, port và địa chỉ remote sau khi xử lý forwarded headers. Không log giá trị cookie session. So sánh log tại proxy với log tại backend để xác định header bị mất, bị ghi đè hoặc bị tin quá mức ở tầng nào. Nếu dùng Tomcat native processing, kiểm tra cấu hình `RemoteIpValve` và danh sách internal/trusted proxies; nếu dùng `FRAMEWORK`, kiểm tra filter có được đăng ký và chạy trước các thành phần tạo redirect/cookie.
+When debugging is needed, temporarily log `scheme`, `isSecure`, host, port, and remote address after forwarded-header processing. Never log the session cookie value. Compare proxy logs with backend logs to identify at which layer headers were dropped, overwritten, or overly trusted. If using Tomcat native processing, check `RemoteIpValve` configuration and the internal/trusted proxies list; if using `FRAMEWORK`, verify the filter is registered and runs before components creating redirects/cookies.
 
-## 10. Lỗi thường gặp
+## 10. Common Errors
 
-**Cookie session không có `Secure` dù trình duyệt truy cập HTTPS.** Backend có thể đang nhìn request là HTTP. Kiểm tra proxy có gửi `X-Forwarded-Proto: https` hoặc `Forwarded: proto=https` không, chiến lược forwarded headers của Boot, thứ tự filter và cấu hình serializer. Trong production, có thể buộc `secure=true` để bảo vệ cookie kể cả khi phát hiện scheme gặp lỗi; vẫn cần sửa forwarded processing để redirect và các API request khác phản ánh đúng HTTPS.
+**Session cookie lacks `Secure` even though the browser uses HTTPS.** The backend may be seeing the request as HTTP. Check whether the proxy sends `X-Forwarded-Proto: https` or `Forwarded: proto=https`, Boot's forwarded-headers strategy, filter order, and serializer configuration. In production, you can force `secure=true` to protect cookies even if scheme detection fails; still fix forwarded processing so redirects and other API requests accurately reflect HTTPS.
 
-**Redirect quay về HTTP hoặc tạo vòng lặp.** Ứng dụng chưa nhận đúng scheme public hoặc proxy có cấu hình chuyển hướng không nhất quán. Kiểm tra `request.isSecure()`, scheme sau khi xử lý forwarded headers và logic redirect ở proxy. Không khắc phục bằng cách tin mọi header do client gửi.
+**Redirects revert to HTTP or create loops.** The application is not recognizing the public scheme correctly or the proxy has inconsistent redirect rules. Check `request.isSecure()`, the scheme after forwarded-header processing, and redirect logic in the proxy. Do not fix this by trusting arbitrary client-sent headers.
 
-**Host hoặc URL callback có domain lạ.** Kiểm tra `Host` và `X-Forwarded-Host` có bị client kiểm soát không. Đặt allowlist host hoặc public base URL cố định cho các liên kết nhạy cảm; cấu hình proxy ghi lại forwarded host.
+**Host or callback URL shows an unexpected domain.** Check whether `Host` and `X-Forwarded-Host` can be controlled by clients. Configure a host allowlist or fixed public base URL for sensitive links; configure the proxy to rewrite forwarded host.
 
-**Ứng dụng hoạt động khi qua load balancer nhưng lỗi khi gọi trực tiếp.** Có thể backend đang tin forwarded headers mà chỉ proxy mới được phép cung cấp. Chặn truy cập trực tiếp tới backend; nếu cần môi trường phát triển gọi trực tiếp, dùng cấu hình riêng với trust policy rõ ràng.
+**Application works behind load balancer but fails when called directly.** The backend may be trusting forwarded headers that only the proxy should supply. Block direct access to the backend; if development environments need direct calls, use a separate configuration with an explicit trust policy.
 
-**Cookie bị gửi sai path hoặc domain.** Kiểm tra `X-Forwarded-Prefix`, context path, `CookieSerializer`, `Path` và `Domain`. Đảm bảo proxy không thêm prefix nhiều lần và cookie khớp URL public.
+**Cookie is sent with the wrong path or domain.** Inspect `X-Forwarded-Prefix`, context path, `CookieSerializer`, `Path`, and `Domain`. Ensure the proxy does not append the prefix multiple times and that the cookie matches the public URL.
 
-**Địa chỉ client trong log sai hoặc dễ giả mạo.** Xem lại chuỗi proxy và cách xử lý `X-Forwarded-For`. Chỉ tin địa chỉ được thêm bởi proxy trong danh sách tin cậy; không dùng giá trị header đầu vào làm bằng chứng danh tính.
+**Client address in logs is wrong or easily spoofed.** Review the proxy chain and `X-Forwarded-For` handling. Trust only addresses appended by proxies in the trusted list; never use incoming header values as proof of identity.
 
-## 11. Checklist trước khi đưa lên production
+## 11. Pre-Production Checklist
 
-- Xác định rõ TLS kết thúc ở proxy nào và request từ proxy tới backend đi qua mạng nào.
-- Chỉ cho proxy tin cậy kết nối tới backend; xóa hoặc ghi đè forwarded headers do client cung cấp.
-- Chọn đúng một cơ chế xử lý forwarded headers: `NONE`, `NATIVE` hoặc `FRAMEWORK`.
-- Xác nhận `request.isSecure()`, scheme, host và port phản ánh địa chỉ public sau xử lý.
-- Buộc cookie session có `Secure` và `HttpOnly`; chọn `SameSite`, `Path` và `Domain` phù hợp.
-- Kiểm thử `Set-Cookie`, redirect, callback URL, cookie path và request tiếp theo qua proxy.
-- Kiểm tra trường hợp header giả mạo, header mâu thuẫn và request gọi trực tiếp backend.
-- Không ghi session ID hoặc cookie đầy đủ vào log; bảo vệ cả chặng proxy/backend theo yêu cầu môi trường.
+- Clearly identify which proxy terminates TLS and which network carries proxy-to-backend requests.
+- Allow only trusted proxies to connect to the backend; strip or overwrite client-supplied forwarded headers.
+- Choose exactly one forwarded-headers processing mechanism: `NONE`, `NATIVE`, or `FRAMEWORK`.
+- Confirm `request.isSecure()`, scheme, host, and port reflect the public address after processing.
+- Enforce `Secure` and `HttpOnly` on session cookies; select appropriate `SameSite`, `Path`, and `Domain`.
+- Test `Set-Cookie`, redirects, callback URLs, cookie paths, and subsequent requests through the proxy.
+- Test forged headers, conflicting headers, and direct calls to the backend.
+- Do not write session IDs or full cookies to logs; protect the proxy/backend leg per environment requirements.
 
-Khi proxy, trust boundary và Spring Boot được cấu hình nhất quán, ứng dụng có thể nhận biết đúng request ban đầu dùng HTTPS và phát cookie session an toàn. Điều đó giúp Spring Session tiếp tục quản lý phiên tập trung qua Redis hoặc JDBC mà không phụ thuộc vào việc TLS được kết thúc tại ứng dụng hay tại reverse proxy.
+When the proxy, trust boundary, and Spring Boot are configured consistently, the application accurately recognizes that original requests used HTTPS and issues secure session cookies. This allows Spring Session to continue managing centralized sessions via Redis or JDBC regardless of whether TLS terminates at the application or at the reverse proxy.

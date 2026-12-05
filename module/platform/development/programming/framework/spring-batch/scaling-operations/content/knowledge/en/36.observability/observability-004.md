@@ -1,88 +1,88 @@
-# Trace manager worker interaction
+# Tracing Manager-Worker Interaction
 
-Trong Spring Batch xử lý khối lượng dữ liệu lớn, một job có thể điều phối hàng chục worker threads, nhiều JVM hoặc nhiều pod thông qua middleware. Khi dashboard cho thấy manager chờ lâu nhưng CPU của worker thấp, người vận hành cần trả lời: **manager đã gửi request chưa, broker giữ message bao lâu, worker nào nhận, chunk/partition nào đang chạy, transaction đã commit chưa, và reply có về đúng manager execution không?** Log cục bộ từng process thường không đủ trả lời. **Trace manager worker interaction** là việc quan sát xuyên suốt các chặng điều phối, truyền message, thực thi và phản hồi bằng **distributed tracing**, kết hợp với metrics, structured logs và metadata Spring Batch.
+In large-data Spring Batch processing, a single job may coordinate dozens of worker threads, multiple JVMs, or multiple pods across middleware. When a dashboard shows the manager waiting for a long time while worker CPU sits idle, operators need answers: **did the manager send the request, how long did the broker hold the message, which worker received it, which chunk/partition is running, did the transaction commit, and did the reply return to the right manager execution?** Local per-process logs alone rarely suffice. **Tracing manager-worker interaction** means observing end-to-end across coordination, messaging, execution, and reply stages using **distributed tracing**, combined with metrics, structured logs, and Spring Batch metadata.
 
-Bài học thuộc chương **Observability** của module **SPRING_BATCH_SCALING_OPERATIONS**. Module tập trung mở rộng Spring Batch qua multi-threaded step, parallel steps, partitioning và xử lý phân tán, đồng thời đo nút thắt, giữ thread safety, retry/restart, vận hành job và chọn kiến trúc theo tài nguyên thực tế. Ở đây, trọng tâm là **theo dấu tương tác manager ↔ worker** trong **remote partitioning**, **remote chunking** và đối chiếu với **local partitioning**, không chỉ thêm một trace ID vào log.
+This lesson belongs to the **Observability** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module. The module focuses on scaling Spring Batch via multi-threaded steps, parallel steps, partitioning, and distributed processing, while measuring bottlenecks, preserving thread safety, handling retry/restart, operating jobs, and choosing an architecture matched to real resources. Here, the focus is on **tracing manager ↔ worker interactions** in **remote partitioning** and **remote chunking**, and contrasting them with **local partitioning**, rather than merely adding a trace ID to logs.
 
-**Nguyên tắc:** trace là **bằng chứng quan sát một đường thực thi**, không phải cơ chế giao hàng exactly-once, không thay thế `JobRepository`, `ExecutionContext`, correlation protocol, transaction ledger hay business reconciliation. Một span ghi `SUCCESS` có thể chỉ nói rằng một phương thức gửi message đã chạy xong; **không** chứng minh worker đã commit dữ liệu.
+**Core principle:** A trace is **observational evidence of an execution path**, not an exactly-once delivery mechanism, and not a replacement for `JobRepository`, `ExecutionContext`, correlation protocols, transaction ledgers, or business reconciliation. A span marked `SUCCESS` may only indicate that a message-sending method finished; it does **not** prove the worker committed data.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **trace ID**, **span ID**, **parent/child**, **span link**, **correlation ID**, **request ID**, **JobExecution ID**, **StepExecution ID** và **business idempotency key**.
-2. Vẽ đường đi manager → outbound gateway/channel → broker → worker → business transaction → reply → manager trong remote partitioning và remote chunking.
-3. Xác định **điểm bắt đầu/kết thúc span đúng với loại operation**: dispatch, broker publish, worker consume, processing, chunk commit, reply và reply correlation.
-4. Truyền trace context qua Spring Integration và AMQP/JMS/Kafka bằng cơ chế **W3C Trace Context** và header mapping đã xác minh.
-5. Dùng Micrometer Observation/Tracing hoặc OpenTelemetry phù hợp Spring Boot 3/Spring Batch 5, phân biệt auto-instrumentation với span tự bổ sung.
-6. Giữ trace liên tục qua **thread pools**, batch listeners, multi-worker processing, asynchronous callbacks và broker redelivery.
-7. Chẩn đoán missing reply, delayed/duplicate message, worker failure, job restart, broker backlog và manager timeout bằng trace + JobRepository + business DB.
-8. Thiết kế tên span/attributes có cardinality vừa phải; không đưa payload, token hay dữ liệu khách hàng vào trace.
-9. Kiểm thử end-to-end với **hai JVM/process và broker thật**, không chỉ một channel trong cùng JVM.
-10. Xây runbook và dashboard để lựa chọn giữa tăng worker, chỉnh queue/pool, tối ưu DB hoặc khắc phục routing.
+1. Distinguish **trace ID**, **span ID**, **parent/child**, **span link**, **correlation ID**, **request ID**, **JobExecution ID**, **StepExecution ID**, and **business idempotency key**.
+2. Map the manager → outbound gateway/channel → broker → worker → business transaction → reply → manager flow in remote partitioning and remote chunking.
+3. Choose **span start/end boundaries aligned with the operation type**: dispatch, broker publish, worker consume, processing, chunk commit, reply, and reply correlation.
+4. Propagate trace context across Spring Integration and AMQP/JMS/Kafka using **W3C Trace Context** and verified header mappings.
+5. Apply Micrometer Observation/Tracing or OpenTelemetry suited to Spring Boot 3/Spring Batch 5, distinguishing auto-instrumentation from manually added spans.
+6. Keep traces continuous across **thread pools**, batch listeners, multi-worker processing, asynchronous callbacks, and broker redelivery.
+7. Diagnose missing replies, delayed/duplicate messages, worker failures, job restarts, broker backlogs, and manager timeouts using traces + JobRepository + business DB.
+8. Design span names/attributes within a cardinality budget; keep payloads, tokens, and customer data out of traces.
+9. Test end-to-end with **two JVMs/processes and a real broker**, not just an in-JVM channel.
+10. Build runbooks and dashboards to decide between scaling workers, tuning queues/pools, optimizing the DB, or fixing routing.
 
-**Tình huống xuyên suốt:** một manager chạy job `nightlySettlement` gồm 10 triệu transactions, gửi `ChunkRequest` qua RabbitMQ tới ba worker pod. Một chunk được gửi lúc 01:00:00 nhưng manager chỉ nhận response lúc 01:00:25. Cần xác định 25 giây nằm ở **queue wait**, **deserialize**, **ItemProcessor**, **DB lock/commit**, **reply publish**, **reply routing** hay **manager correlation wait**. Trong job partitioning khác, manager gửi `StepExecutionRequest` để worker chạy một partition; ta cũng cần biết node nào xử lý step và metadata nào xác nhận kết quả.
+**Running scenario:** A manager runs the `nightlySettlement` job covering 10 million transactions, sending `ChunkRequest` messages over RabbitMQ to three worker pods. A chunk is sent at 01:00:00, but the manager only receives the response at 01:00:25. You must determine whether those 25 seconds were spent in **queue wait**, **deserialization**, **`ItemProcessor`**, **DB lock/commit**, **reply publish**, **reply routing**, or **manager correlation wait**. In another partitioning job, the manager sends `StepExecutionRequest` messages for workers to run partitions; you also need to know which node handled each step and which metadata confirms the outcome.
 
-## 2. Tracing giải quyết câu hỏi gì, không giải quyết câu hỏi gì?
+## 2. What Does Tracing Solve, and What Does It Not Solve?
 
-| Câu hỏi | Bằng chứng phù hợp | Trace đơn lẻ có đủ? |
+| Question | Appropriate evidence | Is a trace alone enough? |
 | --- | --- | --- |
-| Manager gửi request lúc nào? | Producer/send span, message metadata | Có, nếu đã instrument |
-| Broker giữ message bao lâu? | Publish/consume timestamps, broker metrics | Chỉ khi có đủ mốc đáng tin |
-| Worker nào bắt đầu xử lý? | Consumer/worker span + worker identity | Có khi sampled/propagation đúng |
-| Worker đã commit chunk chưa? | DB transaction outcome, StepExecution, ledger | **Không** nếu chỉ thấy processor span |
-| Reply có đúng execution không? | Correlation ID + protocol metadata + receive span | Cần correlation protocol |
-| Message có bị redeliver không? | Broker redelivery headers, attempts, logs | Không chắc nếu chỉ một trace |
-| Một business effect có bị áp dụng hai lần? | Unique operation ID/ledger/reconciliation | **Không** |
-| Worker được scale bao nhiêu? | Executor/pod metrics, queue depth | Trace chỉ bổ sung |
-| Job có thể restart từ đâu? | JobRepository và ExecutionContext | **Không** |
+| When did the manager send the request? | Producer/send span, message metadata | Yes, if instrumented |
+| How long did the broker hold the message? | Publish/consume timestamps, broker metrics | Only with reliable timestamps |
+| Which worker started processing? | Consumer/worker span + worker identity | Yes, when sampled/propagated properly |
+| Did the worker commit the chunk? | DB transaction outcome, StepExecution, ledger | **No** if you only see a processor span |
+| Did the reply match the right execution? | Correlation ID + protocol metadata + receive span | Requires a correlation protocol |
+| Was the message redelivered? | Broker redelivery headers, attempts, logs | Uncertain from a single trace alone |
+| Was a business effect applied twice? | Unique operation ID/ledger/reconciliation | **No** |
+| How much should workers be scaled? | Executor/pod metrics, queue depth | Traces are only supplementary |
+| Where can the job restart from? | JobRepository and ExecutionContext | **No** |
 
-Một hệ thống quan sát tốt dùng **ba tín hiệu gắn cùng ngữ cảnh**: **traces** cho đường đi/latency, **metrics** cho tổng lượng và ngưỡng cảnh báo, **logs** cho lỗi/bằng chứng chi tiết có thể truy cứu. Spring Batch **metadata** là nguồn dữ liệu độc lập về kết quả thực thi.
+A solid observability setup combines **three correlated signals**: **traces** for path/latency, **metrics** for totals and alert thresholds, and **logs** for errors/detailed forensic evidence. Spring Batch **metadata** remains the independent source of truth for execution outcomes.
 
-## 3. Khác biệt giữa các kiểu interaction
+## 3. Differences Across Interaction Models
 
-| Kiến trúc | Manager làm gì? | Worker làm gì? | Đơn vị giao việc qua ranh giới |
+| Architecture | What does the manager do? | What does the worker do? | Unit of work across boundary |
 | --- | --- | --- | --- |
-| **Local partitioning** | Tạo partitions và dispatch qua TaskExecutor trong một JVM | Chạy worker StepExecution trên thread | `ExecutionContext`/worker StepExecution; **không có broker** |
-| **Remote partitioning** | Tạo partition, gửi yêu cầu thực thi qua middleware | Chạy worker StepExecution, cập nhật/trả kết quả | `StepExecutionRequest` cùng metadata worker step |
-| **Remote chunking** | Đọc items, đóng chunks, gửi request | Process/write chunk rồi trả response | `ChunkRequest` / `ChunkResponse` |
-| **Parallel steps/flows** | Điều phối luồng trong một JobExecution | Steps/branches thực thi đồng thời | Không nhất thiết có message |
+| **Local partitioning** | Creates partitions and dispatches via TaskExecutor in one JVM | Runs worker StepExecution on a thread | `ExecutionContext`/worker StepExecution; **no broker** |
+| **Remote partitioning** | Creates partitions, sends execution requests over middleware | Runs worker StepExecution, updates/returns result | `StepExecutionRequest` with worker step metadata |
+| **Remote chunking** | Reads items, packages chunks, sends requests | Processes/writes chunk and returns response | `ChunkRequest` / `ChunkResponse` |
+| **Parallel steps/flows** | Coordinates branches within a JobExecution | Steps/branches execute concurrently | Not necessarily message-based |
 
-**Điểm phải giữ chính xác:**
+**Key facts to keep straight:**
 
-- Với **remote partitioning**, `ItemReader` thường ở **worker**; mỗi partition có reader/checkpoint và StepExecution riêng. Tracing phải gắn với **worker StepExecution**, không giả định manager đọc từng record.
-- Với **remote chunking**, `ItemReader` thường ở **manager**; message chứa một chunk nhiều items. Trace cho một request **không tương đương trace của mỗi item**.
-- Với **local partitioning**, context đi qua executor threads; instrument đúng thread boundaries là trọng tâm, không tạo giả broker spans.
-- Trong cả hai mô hình phân tán, completion về mặt **Spring Batch** và broker ACK/reply là các sự kiện khác nhau.
+- In **remote partitioning**, `ItemReader` usually lives on the **worker**; each partition has its own reader/checkpoint and StepExecution. Tracing must bind to the **worker StepExecution**, not assume the manager reads individual records.
+- In **remote chunking**, `ItemReader` usually lives on the **manager**; each message carries a chunk of multiple items. A trace for one request **is not equivalent to a trace per item**.
+- In **local partitioning**, context crosses executor threads; instrumenting thread boundaries accurately is the priority rather than fabricating broker spans.
+- In both distributed models, **Spring Batch** completion and broker ACK/reply are distinct events.
 
-## 4. Trace, span, parent, link và correlation
+## 4. Trace, Span, Parent, Link, and Correlation
 
 ~~~text
-Trace ID:    định danh một cây/đồ thị quan sát xuyên service
-Span ID:     định danh một operation được đo
-Parent ID:   quan hệ nhân quả trực tiếp giữa hai spans
-Span link:   liên kết với context khác, hữu ích cho async/redelivery
-Correlation: định danh request/reply ở protocol ứng dụng
+Trace ID:    identifies an observation tree/graph across services
+Span ID:     identifies a measured operation
+Parent ID:   direct causal relationship between two spans
+Span link:   link to another context, useful for async/redelivery
+Correlation: request/reply identifier in the application protocol
 ~~~
 
-Một trace có nhiều spans; mỗi span có thời điểm start/end, name, attributes, events và status. **Trace ID không phải correlation ID**, vì hai mục đích có khác biệt lớn:
+A trace contains multiple spans; each span has start/end timestamps, a name, attributes, events, and a status. **Trace ID is not a correlation ID**, because the two serve very different purposes:
 
-| Định danh | Phạm vi | Dùng vào việc gì | Nên làm idempotency key? |
+| Identifier | Scope | Used for | Use as idempotency key? |
 | --- | --- | --- | --- |
-| `traceId` | Một distributed trace | Điều hướng đường thực thi | **Không** |
-| `spanId` | Một span | Thể hiện operation cha/con | **Không** |
-| `requestCorrelationId` | Một request/reply logic | Ghép đúng response với request pending | **Không mặc định** |
-| `requestId` | Một dispatch attempt hoặc logical request | Dedup/correlation theo protocol | Tùy thiết kế, không đánh đồng |
-| `JobInstanceId` | Identifying JobParameters | Phân biệt một batch logic | Không phải message identity |
-| `JobExecutionId` | Một lần chạy/restart của JobInstance | Xác định attempt chạy job | Không phải record identity |
-| `StepExecutionId` | Lần chạy một step/partition | Liên hệ worker metadata | Không phải trace ID |
-| `partitionName` | Logical partition | Stable partition mapping/restart | Không phải request ID |
-| `chunkSequence` | Thứ tự trong một protocol/scope | Xác định chunk/reply | Không đủ nếu thiếu execution context |
-| `businessOperationId` | Một business effect | Chống áp dụng cùng operation hai lần | **Có nếu sink thực thi** |
+| `traceId` | One distributed trace | Navigating the execution path | **No** |
+| `spanId` | One span | Expressing parent/child operations | **No** |
+| `requestCorrelationId` | One logical request/reply | Matching a response to its pending request | **Not by default** |
+| `requestId` | One dispatch attempt or logical request | Protocol-level dedup/correlation | Depends on design; do not equate blindly |
+| `JobInstanceId` | Identifying JobParameters | Distinguishing a logical batch | Not a message identity |
+| `JobExecutionId` | One run/restart of a JobInstance | Identifying a job run attempt | Not a record identity |
+| `StepExecutionId` | One run of a step/partition | Linking worker metadata | Not a trace ID |
+| `partitionName` | Logical partition | Stable partition mapping/restart | Not a request ID |
+| `chunkSequence` | Ordering within a protocol/scope | Identifying a chunk/reply | Insufficient without execution context |
+| `businessOperationId` | One business effect | Preventing duplicate application of an operation | **Yes, if enforced by the sink** |
 
-**Đừng dùng trace ID để match reply**: exporter có thể drop spans vì sampling, trace context có thể thay đổi giữa attempts hoặc bị mất qua adapter, trong khi Spring Batch request/reply vẫn phải hoạt động đúng. Correlation protocol phải độc lập với hệ thống telemetry.
+**Never use trace ID to match replies**: exporters may drop spans due to sampling, trace context can change across attempts or get dropped by an adapter, while Spring Batch request/reply must still function reliably. The correlation protocol must remain independent of the telemetry system.
 
-## 5. Sơ đồ remote chunking đầy đủ
+## 5. Complete Remote Chunking Flow
 
 ~~~mermaid
 sequenceDiagram
@@ -92,10 +92,10 @@ sequenceDiagram
     participant W as Worker
     participant DB as Business DB
     participant Reply as Reply Queue
-    M->>M: Reader tạo items/chunk
+    M->>M: Reader creates items/chunk
     M->>Out: ChunkRequest + trace context
     Out->>MQ: Publish request
-    Note over MQ: Queue wait / redelivery có thể xảy ra
+    Note over MQ: Queue wait / redelivery may occur
     MQ->>W: Deliver request
     W->>W: Deserialize + process items
     W->>DB: Writer + transaction COMMIT/ROLLBACK
@@ -104,7 +104,7 @@ sequenceDiagram
     M->>M: Correlate reply + update chunk outcome
 ~~~
 
-**Mốc cần đo riêng:** manager build chunk, outbound adapter publish, broker queue wait, inbound adapter receive, worker processing, DB writer/commit, reply publish, inbound reply receive và manager wait/correlation. Thứ tự trên là mô hình logic; **ACK**, **transaction commit**, **reply** và **JobRepository update** có thể không chung một transaction.
+**Milestones to measure separately:** manager chunk build, outbound adapter publish, broker queue wait, inbound adapter receive, worker processing, DB writer/commit, reply publish, inbound reply receive, and manager wait/correlation. The sequence above is a logical model; **ACK**, **transaction commit**, **reply**, and **JobRepository update** may not share a single transaction.
 
 ~~~text
 manager.job
@@ -118,9 +118,9 @@ manager.job
               └─ manager.reply.receive / correlate
 ~~~
 
-Sơ đồ span tree trên là **minh họa**. Trong mô hình hoàn toàn bất đồng bộ, consumer và reply spans có thể là **span mới liên kết bằng span link** thay vì luôn là quan hệ parent-child kéo dài nhiều giờ. Không giữ một span/scope mở vô hạn chỉ để “có một đường thẳng đẹp” trên tracing UI.
+The span tree above is **illustrative**. In fully asynchronous models, consumer and reply spans may be **new spans connected via span links** rather than always forming a parent-child tree spanning hours. Never hold a span/scope open indefinitely just to get “one pretty straight line” in a tracing UI.
 
-## 6. Sơ đồ remote partitioning đầy đủ
+## 6. Complete Remote Partitioning Flow
 
 ~~~mermaid
 sequenceDiagram
@@ -130,120 +130,120 @@ sequenceDiagram
     participant JR as JobRepository
     participant DB as Business DB
     participant R as Reply/Status
-    M->>JR: Tạo/điều phối worker StepExecutions
+    M->>JR: Create/coordinate worker StepExecutions
     M->>MQ: StepExecutionRequest + traceparent
     MQ->>W: Deliver partition request
     W->>JR: Read/update StepExecution metadata
-    W->>W: Reader/Processor/Writer theo ExecutionContext
+    W->>W: Reader/Processor/Writer per ExecutionContext
     W->>DB: Chunk transactions COMMIT
     W->>JR: Worker StepExecution final outcome
-    W->>R: Reply / completion signal nếu protocol dùng
+    W->>R: Reply / completion signal if used by protocol
     R->>M: Correlate worker status
     M->>JR: Aggregate partition results
 ~~~
 
-Trong cấu hình cụ thể, manager có thể nhận kết quả qua reply flow hoặc đọc trạng thái `JobRepository` theo mô hình handler/integration được dùng. **Không giả định bắt buộc mỗi remote partition deployment có cùng kiểu reply message**. Trace instrumentation phải đặt tại **đúng topology thực tế**.
+Depending on the specific configuration, the manager may receive outcomes via a reply flow or poll `JobRepository` status according to the handler/integration model used. **Do not assume every remote partitioning deployment uses the exact same reply message pattern**. Trace instrumentation must match the **actual topology**.
 
-**Với remote partitioning, chỉ gửi xong `StepExecutionRequest` không nghĩa partition đã chạy.** Manager còn cần quan sát nhận request, worker step start/end, trạng thái JobRepository và kết quả tổng hợp.
+**With remote partitioning, merely sending `StepExecutionRequest` does not mean the partition has run.** The manager must also observe request receipt, worker step start/end, JobRepository status, and aggregated outcomes.
 
-## 7. W3C Trace Context là gì?
+## 7. What Is W3C Trace Context?
 
-Chuẩn thường gặp để lan truyền distributed trace qua HTTP và message headers là **W3C Trace Context**, với:
+The standard format for propagating distributed traces across HTTP and message headers is **W3C Trace Context**, featuring:
 
-- `traceparent`: định danh trace, parent span và sampled flags.
-- `tracestate`: dữ liệu vendor-specific theo contract.
-- `baggage`: các giá trị bổ sung nếu triển khai W3C Baggage; **có thể chứa dữ liệu nhạy cảm**, cần policy nghiêm ngặt.
+- `traceparent`: trace ID, parent span ID, and sampled flags.
+- `tracestate`: vendor-specific data per contract.
+- `baggage`: additional key-values if W3C Baggage is enabled; **may expose sensitive data**, requiring strict policy.
 
-Ví dụ hình thức `traceparent`:
+Example `traceparent` format:
 
 ~~~text
 traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01
 ~~~
 
-**Không tự nối string traceparent bằng `UUID.randomUUID()`.** Để SDK instrumentation/tracing propagator tạo và extract/inject các headers, bảo đảm ID format/flags hợp lệ, baggage sanitization và khả năng tương thích.
+**Do not hand-craft `traceparent` strings with `UUID.randomUUID()`.** Let the instrumentation SDK/tracing propagator create, inject, and extract headers to ensure valid ID formatting/flags, baggage sanitization, and interoperability.
 
-Mỗi message cần giữ **đúng context** từ producer sang consumer nếu muốn nối trace. Một event có thể đi qua HTTP → Spring Integration → RabbitMQ → worker JVM → JMS reply; **mỗi adapter** có header mapping và transport semantics riêng. Context có trên channel nội bộ chưa chứng minh nó đã lên broker.
+Every message must preserve the **right context** from producer to consumer to stitch the trace together. An event may pass through HTTP → Spring Integration → RabbitMQ → worker JVM → JMS reply; **each adapter** has its own header mapping and transport semantics. Seeing context on an internal channel does not prove it made it onto the broker.
 
-## 8. Truyền context xuyên message khác truyền qua method call
+## 8. Propagating Context Across Messages Differs from Method Calls
 
-Trong cùng thread, tracing SDK có thể giữ current span trong thread-local scope. Khi chuyển sang broker:
+Within the same thread, a tracing SDK can store the current span in a thread-local scope. When crossing a broker:
 
 ~~~text
 Manager thread (active producer span)
-    ↓ Inject trace context vào message headers
+    ↓ Inject trace context into message headers
 AMQP/Kafka/JMS message
-    ↓ Receive + extract context từ headers
+    ↓ Receive + extract context from headers
 Worker thread (start consumer/processing span)
 ~~~
 
-Nếu **không inject/extract**, worker có thể tạo **trace mới**: job vẫn chạy đúng nhưng UI observability hiển thị hai cây không liên kết. Nếu worker chỉ copy giá trị `traceId` vào log mà không tạo span với parent/link context đúng, tracing backend cũng không tự ghép các spans thành quan hệ có ý nghĩa.
+Without **inject/extract**, the worker may start a **new trace**: the job still runs correctly, but the observability UI displays two disconnected trees. If the worker only copies the `traceId` string into logs without creating a span linked to the extracted parent/link context, the tracing backend still cannot connect the spans into a meaningful tree.
 
-**Không cố giữ `ThreadLocal` hoặc `MDC` xuyên network**: chúng chỉ sống trong process/thread. Propagation phải dùng **message headers/carrier** hoặc context propagation mechanism được instrumentation hỗ trợ.
+**Do not try to pass `ThreadLocal` or `MDC` across the network**: they live only within a single process/thread. Propagation must use **message headers/carriers** or an instrumentation-supported context propagation mechanism.
 
-## 9. Header mapping qua Spring Integration và broker
+## 9. Header Mapping Across Spring Integration and Brokers
 
-| Transport | Header/carrier điển hình | Điều cần xác nhận |
+| Transport | Typical header/carrier | What to verify |
 | --- | --- | --- |
-| **RabbitMQ/AMQP** | Message properties headers và adapter mappings | `traceparent/tracestate` có thật trong AMQP headers? reply path có giữ context? |
-| **Kafka** | Record headers, giá trị thường là byte arrays | Producer/consumer instrumentation có inject/extract đúng encoding? |
-| **JMS** | JMS properties/user properties theo provider | Tên property, kiểu giá trị, restrictions và adapter mapping có tương thích? |
-| **Spring Integration channel nội bộ** | `MessageHeaders` của Spring Messaging | Context có giữ qua async channel/executor? |
-| **HTTP gateway** | HTTP request headers | Tracing filter/interceptor và upstream trust boundary có hoạt động? |
+| **RabbitMQ/AMQP** | Message properties headers and adapter mappings | Are `traceparent/tracestate` actually in AMQP headers? Does the reply path preserve context? |
+| **Kafka** | Record headers, values typically byte arrays | Does producer/consumer instrumentation inject/extract with matching encoding? |
+| **JMS** | JMS properties/user properties per provider | Are property names, value types, restrictions, and adapter mappings compatible? |
+| **Internal Spring Integration channel** | Spring Messaging `MessageHeaders` | Is context preserved across async channels/executors? |
+| **HTTP gateway** | HTTP request headers | Do tracing filters/interceptors and upstream trust boundaries work? |
 
-**Các điểm dễ mất header:**
+**Common places where headers get dropped:**
 
-1. Custom `HeaderMapper` chỉ copy allowlist mà quên `traceparent`.
-2. Custom message converter tạo message mới nhưng bỏ headers.
-3. Workflow request/reply map request header sang broker nhưng reply dùng map riêng.
-4. Bridge qua Kafka/JMS thay tên hoặc encoding header mà không extract lại.
-5. Manual `MessageBuilder.withPayload(...)` tạo một message mới và không truyền context phù hợp.
-6. Một async handler được chạy trên executor không mang current context.
+1. A custom `HeaderMapper` copies only an allowlist and omits `traceparent`.
+2. A custom message converter constructs a new message and discards headers.
+3. Request/reply workflows map headers outbound to the broker, while the reply path uses a separate mapper.
+4. A Kafka/JMS bridge alters header names or encodings without re-extracting.
+5. Manual `MessageBuilder.withPayload(...)` creates a new message without carrying context forward.
+6. An async handler runs on an executor that does not carry the active context.
 
-**Đừng cho rằng mọi adapter tự động propagate trace context trên mọi Spring Integration/Spring Boot version.** Hãy test header **ở wire/broker thực**, không chỉ đọc `MessageHeaders` trước khi publish.
+**Never assume every adapter automatically propagates trace context across every Spring Integration/Spring Boot version.** Test headers **on the real wire/broker**, not just by inspecting `MessageHeaders` prior to publishing.
 
-## 10. Từ trace context tới worker span
+## 10. From Trace Context to Worker Span
 
 ~~~mermaid
 flowchart LR
-    R["Producer có active Observation"] --> I["Propagator inject headers"]
+    R["Producer with active Observation"] --> I["Propagator injects headers"]
     I --> Q[("Broker message")]
-    Q --> X["Worker adapter extract headers"]
+    Q --> X["Worker adapter extracts headers"]
     X --> C["Consumer span / Observation"]
     C --> B["Batch worker logic"]
     B --> D[("DB transaction")]
     B --> P["Reply span + headers"]
 ~~~
 
-**Nếu instrument bằng Micrometer Tracing**, tracing bridge/exporter và instrumentation của Spring messaging phải được cấu hình đúng; `ObservationRegistry` một mình chỉ tạo observation/timing, **không tự bảo đảm cross-JVM trace**. Ở những nơi Spring Integration không có instrumentation theo phiên bản/topology, phải thêm observation/span và propagator tại **đúng ranh giới**.
+**When instrumenting with Micrometer Tracing**, the tracing bridge/exporter and Spring messaging instrumentation must be properly configured; `ObservationRegistry` alone only records observations/timings and **does not automatically guarantee cross-JVM traces**. Wherever Spring Integration lacks instrumentation for your version/topology, add observations/spans and propagators at the **exact boundary**.
 
-Một cách kiểm tra nhanh:
+A quick verification checklist:
 
 ~~~text
-1. Manager inject traceparent vào request message.
-2. Worker nhận message, log có traceId trùng với request.
-3. Tracing backend có worker consumer span parent/link đến producer context.
-4. Worker gửi reply; manager nhận reply với correlation ID đúng.
-5. Retry/redelivery tạo attempt spans có thể truy cứu,
-   không làm mất logical request identity.
+1. Manager injects traceparent into the request message.
+2. Worker receives the message; logs carry a traceId matching the request.
+3. Tracing backend shows a worker consumer span parented/linked to producer context.
+4. Worker sends reply; manager receives reply with the right correlation ID.
+5. Retry/redelivery creates traceable attempt spans,
+   without losing the logical request identity.
 ~~~
 
-Nếu bước 2 đúng nhưng bước 3 sai, có thể code chỉ copy `traceId` string vào log, hoặc parent context đã bị mất. Nếu bước 3 đúng nhưng bước 4 sai, tracing vẫn hoạt động nhưng **protocol reply correlation đang lỗi**; không được coi một span nối được là kết quả job thành công.
+If step 2 passes but step 3 fails, the code may only be copying a `traceId` string into logs, or parent context was lost. If step 3 passes but step 4 fails, tracing works while the **reply correlation protocol is broken**; never treat connected spans as proof of job success.
 
-## 11. Micrometer Observation, Tracing và OpenTelemetry
+## 11. Micrometer Observation, Tracing, and OpenTelemetry
 
-Trong hệ Spring Boot 3.x/Spring Batch 5.x, ba khái niệm thường xuất hiện cùng nhau:
+In the Spring Boot 3.x / Spring Batch 5.x ecosystem, three concepts often appear together:
 
-- **Micrometer Observation**: API biểu diễn operation, context, low/high-cardinality key-values và observation lifecycle. Có thể cung cấp metrics và tracing qua registered handlers.
-- **Micrometer Tracing**: API abstraction cho spans/tracer/baggage, có thể bridge sang OpenTelemetry hoặc tracer backend khác.
-- **OpenTelemetry SDK/Collector/backend**: tạo/xuất spans và nhận dữ liệu telemetry qua OTLP hoặc transport khác theo stack đã chọn.
+- **Micrometer Observation**: an API modeling an operation, context, low/high-cardinality key-values, and observation lifecycle. It can drive both metrics and tracing via registered handlers.
+- **Micrometer Tracing**: an abstraction API over spans/tracers/baggage that bridges to OpenTelemetry or another tracer backend.
+- **OpenTelemetry SDK/Collector/backend**: creates/exports spans and receives telemetry over OTLP or another transport depending on your stack.
 
-**Đừng đánh đồng các tầng:** gọi `Observation.createNotStarted(...)` không đủ nếu không có ObservationRegistry được cấu hình handler/tracing bridge và exporter. Một span được tạo trong JVM nhưng exporter không kết nối cũng sẽ không xuất hiện trong tracing backend.
+**Do not conflate the layers:** calling `Observation.createNotStarted(...)` does nothing for tracing if `ObservationRegistry` has no tracing handler/bridge and exporter configured. A span created inside a JVM without a connected exporter will never show up in the tracing backend.
 
-### Cấu hình minh họa
+### Illustrative Configuration
 
 ~~~yaml
-# Ví dụ Spring Boot 3.x; kiểm tra property/dependency
-# theo đúng minor version và tracing/exporter đang dùng.
+# Spring Boot 3.x example; verify properties/dependencies
+# for the exact minor version and tracing/exporter in use.
 management:
   tracing:
     sampling:
@@ -253,13 +253,13 @@ management:
       endpoint: http://otel-collector:4318/v1/traces
 ~~~
 
-**Đây không phải cam kết mọi bản Boot đều có cùng dependency/property**. Cần chọn bridge (`micrometer-tracing-bridge-otel` hoặc tương đương), exporter OTLP và instrumentation Spring Integration/messaging phù hợp đúng version; xem effective configuration qua diagnostics/test, không suy đoán chỉ dựa YAML.
+**This is no guarantee that every Boot version shares the exact same dependencies/properties**. Choose the bridge (`micrometer-tracing-bridge-otel` or equivalent), OTLP exporter, and Spring Integration/messaging instrumentation matching your exact version; inspect effective configuration via diagnostics/tests rather than guessing from YAML alone.
 
-**Chọn sampling 10% không đồng nghĩa 90% request biến mất khỏi JobRepository**: tracing sampling chỉ tác động vào telemetry. Error counters, commit outcomes và dữ liệu job phải giữ đủ độc lập để vận hành.
+**A 10% sampling rate does not mean 90% of requests disappear from JobRepository**: tracing sampling only affects telemetry. Error counters, commit outcomes, and job data must remain completely independent for operations.
 
-## 12. Thêm span nghiệp vụ bằng Micrometer Observation
+## 12. Adding Business Spans with Micrometer Observation
 
-Đây là đoạn Java minh họa **đo một đoạn xử lý đồng bộ**. Nó không phải cấu hình đầy đủ manager/worker integration, và **không tự tạo trace context qua broker**.
+This Java snippet illustrates **measuring a synchronous processing block**. It is not a complete manager/worker integration configuration, and **does not automatically propagate trace context across a broker**.
 
 ~~~java
 import io.micrometer.observation.Observation;
@@ -293,19 +293,19 @@ final class BatchWorkerObservation {
 }
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-1. `batch.worker.chunk.process` là tên **ổn định**; không nhét chunk sequence hay UUID vào tên observation.
-2. `batch.mode` dùng một tập giá trị nhỏ (`remote-chunking`, `remote-partitioning`, `local-partitioning`), phù hợp low-cardinality.
-3. `stepExecutionId` thường tăng liên tục nên được đặt **high-cardinality** và chỉ thêm khi hệ thống tracing/retention cho phép; **không** đưa nó vào mọi time-series metric tag.
-4. `observe(process)` đo thời gian thực thi `Runnable`. Nếu callback kết thúc trước DB transaction commit, span này **không** khẳng định commit đã thành công.
-5. Nếu operation thực sự là **async future** hoặc gửi message rồi trả về, scope đóng khi callback trả về; muốn đo completion phải instrument callback và remote boundary riêng.
+1. `batch.worker.chunk.process` is a **stable** name; never embed chunk sequence numbers or UUIDs into the observation name.
+2. `batch.mode` uses a small closed set of values (`remote-chunking`, `remote-partitioning`, `local-partitioning`), suitable for low cardinality.
+3. `stepExecutionId` grows continuously, so it is marked **high-cardinality** and only included when your tracing/retention policy allows; **never** attach it to every time-series metric tag.
+4. `observe(process)` measures execution time of `Runnable`. If the callback finishes before the DB transaction commits, this span does **not** prove the commit succeeded.
+5. If the operation is actually an **async future** or sends a message and returns, the scope closes when the callback returns; to measure completion, instrument the callback and remote boundary separately.
 
-**Tránh tạo span trùng:** nếu Spring/Micrometer/OpenTelemetry auto-instrumentation đã tạo span consumer/producer, custom span ở đây nên đo **business processor/Batch chunk** bên dưới thay vì tạo thêm một consumer span y hệt.
+**Avoid duplicate spans:** if Spring/Micrometer/OpenTelemetry auto-instrumentation already creates consumer/producer spans, custom spans here should measure the **business processor/Batch chunk** underneath rather than creating a redundant consumer span.
 
-## 13. Khi nào cần Micrometer Tracer trực tiếp?
+## 13. When Should You Use Micrometer Tracer Directly?
 
-Khi cần điều khiển rõ vòng đời span trong một operation đồng bộ, có thể dùng `io.micrometer.tracing.Tracer`:
+When you need explicit control over span lifecycle in a synchronous operation, you can use `io.micrometer.tracing.Tracer`:
 
 ~~~java
 import io.micrometer.tracing.Span;
@@ -334,66 +334,66 @@ final class WorkerSpanRunner {
 }
 ~~~
 
-`nextSpan()` thường lấy current trace context theo tracer scope đang active. Nếu **không có extracted remote context trước đó**, một span mới có thể bắt đầu trace khác. Đây là lý do phải instrument **inbound message carrier** và đảm bảo context extraction trước khi gọi worker logic.
+`nextSpan()` typically picks up the active trace context from the current tracer scope. If **no remote context was extracted beforehand**, a new span may start a brand-new trace. That is why you must instrument the **inbound message carrier** and ensure context extraction before invoking worker logic.
 
-**Không giữ SpanInScope qua async scheduling rồi để worker khác dùng scope ấy**. Span scope thường thread-local; nếu `logic.run()` chỉ gọi `executor.submit(...)` rồi return, span kết thúc trước khi task xử lý xong. Dùng context-aware executor/wrapper hoặc tạo span ở task thực thi, liên kết parent/link đúng.
+**Never keep `SpanInScope` across async scheduling expecting another worker thread to share that scope**. Span scopes are usually thread-local; if `logic.run()` only calls `executor.submit(...)` and returns, the span closes before the task finishes. Use a context-aware executor/wrapper or start the span inside the executing task with proper parent/link attachment.
 
-## 14. Chọn điểm đo span theo lifecycle Spring Batch
+## 14. Choosing Span Boundaries Along the Spring Batch Lifecycle
 
-Một hệ thống có thể thêm instrumentation ở các lớp:
+A system can add instrumentation at several layers:
 
-| Điểm đo | Tín hiệu thật sự có | Không nên gọi là |
+| Measurement point | Signal actually captured | What it must not be called |
 | --- | --- | --- |
-| Manager `beforeStep` | Manager step bắt đầu | Worker partition đã nhận work |
-| `Partitioner.partition(...)` | Tạo map partition contexts | Workers đã chạy |
-| Outbound adapter send | Gọi publish hoặc broker accept theo API | Business commit |
-| Broker consumer receive | Message được deliver tới worker | Message đã xử lý thành công |
-| Worker `beforeStep` | Worker StepExecution bắt đầu | All chunks committed |
-| `ItemProcessor.process` | Một item được process | Exactly-once effect |
-| `ItemWriter.write` | Writer method thực thi | DB transaction đã commit |
-| Chunk commit hook/outcome | Chunk transaction committed trong nguồn phù hợp | Broker reply đã về |
-| Worker `afterStep` | Worker step logic kết thúc và status đang được tổng hợp | JobRepository đã persist mọi trạng thái và manager đã biết |
-| Worker reply publish | Worker gửi response | Manager đã correlate/aggregate |
-| Manager reply receive | Reply được nhận | Reply đúng execution nếu chưa validate |
-| Manager `afterStep` | Manager step kết thúc theo flow | Toàn business output đúng nếu chưa reconcile |
+| Manager `beforeStep` | Manager step started | Worker partitions received work |
+| `Partitioner.partition(...)` | Partition context map created | Workers executed |
+| Outbound adapter send | Publish invoked or broker accepted per API | Business commit |
+| Broker consumer receive | Message delivered to worker | Message processed successfully |
+| Worker `beforeStep` | Worker StepExecution started | All chunks committed |
+| `ItemProcessor.process` | One item processed | Exactly-once effect |
+| `ItemWriter.write` | Writer method executed | DB transaction committed |
+| Chunk commit hook/outcome | Chunk transaction committed in relevant source | Broker reply arrived |
+| Worker `afterStep` | Worker step logic ended and status is being finalized | JobRepository persisted all state and manager knows |
+| Worker reply publish | Worker sent response | Manager correlated/aggregated |
+| Manager reply receive | Reply received | Reply matches right execution if unvalidated |
+| Manager `afterStep` | Manager step ended per flow | Entire business output valid without reconciliation |
 
-**Một lỗi phổ biến** là thêm span `batch.chunk.committed` vào `ItemWriteListener.afterWrite`. Listener này có thể chạy **trước khi transaction commit**, sau đó một exception khiến rollback; tên span như vậy là misleading. Gọi span đó là `batch.writer.invoke`, và lấy **commit outcome thực** từ transaction synchronization/connection/StepExecution events đã xác minh.
+**A common mistake** is adding a `batch.chunk.committed` span inside `ItemWriteListener.afterWrite`. This listener can run **before the transaction commits**, after which an exception causes a rollback; naming that span as committed is misleading. Name it `batch.writer.invoke`, and obtain the **actual commit outcome** from verified transaction synchronization/connection/StepExecution events.
 
-### Span granularity nên vừa đủ
+### Keep Span Granularity Reasonable
 
-10 triệu items × một span/item tạo quá nhiều telemetry. Thường bắt đầu bằng **span per request/chunk/partition** và các spans dài cho nguồn I/O, processor batch và writer commit. Bật per-item debug trace **có điều kiện**, lấy mẫu theo source file/record test, không mặc định production.
+10 million items × one span/item creates far too much telemetry. Start with **one span per request/chunk/partition** and child spans for I/O sources, processor batches, and writer commits. Enable per-item debug traces **conditionally**, sampled for test source files or records, not by default in production.
 
-## 15. Commit, rollback, ACK và reply là những sự kiện khác nhau
+## 15. Commit, Rollback, ACK, and Reply Are Distinct Events
 
 ~~~text
-T1  worker nhận ChunkRequest
-T2  processor xử lý item
-T3  writer thực thi SQL
-T4  transaction COMMIT thành công
-T5  worker publish ChunkResponse
-T6  broker ACK inbound request
-T7  manager nhận reply và xác nhận correlation
+T1  worker receives ChunkRequest
+T2  processor processes item
+T3  writer executes SQL
+T4  transaction COMMIT succeeds
+T5  worker publishes ChunkResponse
+T6  broker ACKs inbound request
+T7  manager receives reply and verifies correlation
 ~~~
 
-Thứ tự T5/T6 có thể khác nhau tùy container, middleware và transaction configuration; trong trường hợp lỗi, một vài bước có thể không xảy ra hoặc outcome chưa rõ.
+The exact order of T5/T6 may differ depending on container, middleware, and transaction configuration; on error paths, some steps may not occur or outcomes may remain uncertain.
 
-Nếu worker đã **commit DB tại T4** nhưng chết trước khi reply/ACK được xác nhận, broker có thể **redeliver request** hoặc manager retry. Trace sẽ có **nhiều attempts**, nhưng business side effect phải được dedup/đối soát. Không dùng số span `worker.chunk.process` bằng một để kết luận chunk được áp dụng đúng một lần.
+If a worker **commits the DB at T4** and crashes before reply/ACK confirmation, the broker may **redeliver the request** or the manager may retry. The trace will show **multiple attempts**, while business side effects must be deduplicated/reconciled. Never treat a `worker.chunk.process` span count of 1 as proof that the chunk was applied exactly once.
 
-**Phân biệt tên telemetry:**
+**Distinguish telemetry event names:**
 
-- `messaging.publish.attempt`: ứng dụng thử gửi message.
-- `messaging.publish.acknowledged`: broker xác nhận publish theo publisher confirm/producer callback semantics đang dùng.
-- `worker.chunk.processed`: code xử lý chunk trả về.
-- `db.transaction.committed`: transaction commit outcome đã được xác minh.
-- `worker.reply.published`: response đã được broker nhận theo contract.
-- `manager.reply.correlated`: manager xác nhận reply khớp request còn hiệu lực.
-- `step.execution.completed`: trạng thái framework tương ứng sau khi persist/confirm theo định nghĩa metric.
+- `messaging.publish.attempt`: application attempted to send the message.
+- `messaging.publish.acknowledged`: broker acknowledged publish per active publisher confirms/producer callbacks.
+- `worker.chunk.processed`: chunk processing code returned.
+- `db.transaction.committed`: verified transaction commit outcome.
+- `worker.reply.published`: response accepted by broker per contract.
+- `manager.reply.correlated`: manager verified the reply matches an active request.
+- `step.execution.completed`: corresponding framework state after persist/confirm per metric definition.
 
-**Không đếm chúng như cùng một “success counter”.** Mỗi event báo một milestone khác nhau.
+**Do not count all of these under one “success counter”.** Each event reports a different milestone.
 
-## 16. Gắn transaction outcome vào telemetry
+## 16. Binding Transaction Outcome to Telemetry
 
-Trong Spring-managed JDBC transaction, muốn ghi nhận chính xác commit/rollback có thể dùng một `TransactionSynchronization` ở trong transaction đang hoạt động:
+In a Spring-managed JDBC transaction, to record commits/rollbacks accurately you can register a `TransactionSynchronization` inside the active transaction:
 
 ~~~java
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -425,19 +425,19 @@ final class ChunkTransactionAudit {
 }
 ~~~
 
-**Ràng buộc của ví dụ:**
+**Constraints of this example:**
 
-- `afterCommit` là **sau khi transaction manager thông báo commit**, không phải broker ACK hoặc producer reply; resource bên ngoài có thể vẫn chưa đồng bộ.
-- Callback có thể chạy với transaction context/scope tracing đã thay đổi; muốn tạo span `commit outcome` liên kết đúng trace phải **capture/restore tracing context hợp lệ**, không giữ một `ThreadLocal` sống vô thời hạn.
-- Không thực hiện network blocking/side effect quan trọng bên trong callback chỉ để xuất telemetry; lỗi exporter **không được đổi quyết định business commit**.
-- `STATUS_UNKNOWN`/rollback cần được gắn trạng thái riêng, **không** tự giải thích cả hai là input record lỗi.
-- Với non-Spring-managed transactions hoặc DB khác, cách instrument có thể khác; kiểm thử trên transaction manager thực tế.
+- `afterCommit` runs **after the transaction manager signals commit**, not broker ACK or producer reply; external resources may still be out of sync.
+- The callback may execute after transaction/tracing scope changes; to emit a `commit outcome` span linked to the right trace, **capture/restore valid tracing context** rather than keeping a `ThreadLocal` alive indefinitely.
+- Never perform blocking network I/O or critical side effects inside the callback purely for telemetry; an exporter error **must not alter the business commit decision**.
+- `STATUS_UNKNOWN`/rollback must be recorded with distinct statuses, **never** explaining both away as bad input records.
+- For non-Spring-managed transactions or other databases, instrumentation differs; test against your actual transaction manager.
 
-**Nếu worker dùng một business DB và JobRepository ở resource khác**, commit audit của một transaction không đủ xác nhận cả hai stores nhất quán. Trace giúp nhìn chỗ lệch nhưng recovery cần idempotency và reconciliation.
+**If the worker writes to one business DB and JobRepository lives in a separate store**, a commit audit on one transaction cannot guarantee both stores are consistent. Traces expose where divergence occurs, while recovery still requires idempotency and reconciliation.
 
-## 17. Liên kết spans với JobRepository metadata
+## 17. Linking Spans with JobRepository Metadata
 
-Một `JobExecution` chứa các `StepExecution`, và partitioned step có **manager** cùng **worker StepExecutions**. Việc instrument nên luôn biết **loại step** đang quan sát:
+A `JobExecution` contains `StepExecution`s, and a partitioned step has both **manager** and **worker `StepExecution`s**. Instrumentation should always identify **which role/step type** is being observed:
 
 ~~~text
 jobName = nightlySettlement
@@ -455,29 +455,29 @@ worker:
   executionContext = {rangeStart:..., rangeEnd:...}
 ~~~
 
-Các số là ví dụ. `StepExecutionId` **là ID metadata của execution**, không tạo từ trace ID. Trong restart cùng JobInstance, `JobExecutionId` và worker `StepExecutionId` có thể thay đổi, trong khi **logical partition name/snapshot** vẫn cần ổn định.
+Numbers are examples. `StepExecutionId` **is an execution metadata ID**, not derived from a trace ID. Across restarts of the same JobInstance, `JobExecutionId` and worker `StepExecutionId` can change, while the **logical partition name/snapshot** should remain stable.
 
-**Thực hành đặt tags:**
+**Tag placement practices:**
 
-| Metadata | Đặt ở đâu? | Lý do |
+| Metadata | Where to place? | Rationale |
 | --- | --- | --- |
-| `batch.role=manager/worker` | Span attribute/low-cardinality | Phân biệt topology |
-| `batch.mode=remote-chunking` | Low-cardinality | So các mô hình |
-| `batch.job.name` | Low-cardinality nếu tập job names kiểm soát | Dashboard |
-| `batch.step.logical.name` | Low-cardinality nếu đã chuẩn hóa | Phân tích latency theo step |
-| `batch.job.execution.id` | Span attribute/log, **không** metric tag | High-cardinality |
-| `batch.step.execution.id` | Span attribute/log, **không** metric tag | Join JobRepository |
-| `batch.partition.name` | Span attribute/log tùy policy | Có thể high-cardinality nếu per file |
-| `batch.chunk.sequence` | Span attribute/log | Rất nhiều giá trị |
-| `messaging.destination.name` | Low-cardinality nếu tập tên queue nhỏ | Tìm queue bottleneck |
-| `worker.instance.id` | Resource attribute/span/log có ngân sách | Theo dõi node/pod |
-| `source.record.id` | Chỉ debug/audit được bảo vệ | Cardinality/PII risk |
+| `batch.role=manager/worker` | Span attribute/low-cardinality | Distinguish topology roles |
+| `batch.mode=remote-chunking` | Low-cardinality | Compare architectures |
+| `batch.job.name` | Low-cardinality if job names are bounded | Dashboards |
+| `batch.step.logical.name` | Low-cardinality if normalized | Analyze latency by step |
+| `batch.job.execution.id` | Span attribute/log, **not** metric tag | High-cardinality |
+| `batch.step.execution.id` | Span attribute/log, **not** metric tag | Join with JobRepository |
+| `batch.partition.name` | Span attribute/log per policy | May be high-cardinality if per-file |
+| `batch.chunk.sequence` | Span attribute/log | Very high number of values |
+| `messaging.destination.name` | Low-cardinality if queue names are bounded | Locate queue bottlenecks |
+| `worker.instance.id` | Resource attribute/span/log with budget | Track nodes/pods |
+| `source.record.id` | Protected debug/audit only | Cardinality/PII risk |
 
-**Không đưa toàn bộ `ExecutionContext` vào span**: nó có thể chứa file paths, tenants, tokens, SQL params hoặc những giá trị có kích thước lớn. Chọn allowlist metadata và chuẩn hóa trước khi ghi.
+**Never dump the entire `ExecutionContext` onto a span**: it can contain file paths, tenants, tokens, SQL params, or oversized values. Use an allowlist of metadata and normalize before recording.
 
-## 18. Span name và attributes nên tuân theo cardinality budget
+## 18. Span Names and Attributes Must Respect a Cardinality Budget
 
-**Nên:**
+**Do:**
 
 ~~~text
 batch.manager.partition.dispatch
@@ -489,7 +489,7 @@ batch.worker.chunk.process
 batch.worker.chunk.transaction
 ~~~
 
-**Không nên:**
+**Do not:**
 
 ~~~text
 batch.worker.chunk.90442
@@ -498,22 +498,22 @@ stepExecutionId=884
 worker-account-123456789
 ~~~
 
-Tên operation phải **ổn định**, còn định danh thực thi nằm ở attributes/logs với chính sách sampling/retention. Với một triệu chunks, nếu đặt `chunkSequence` trong metric tag, time-series có thể tăng rất nhanh và gây chi phí exporter/backends.
+Operation names must be **stable**, while execution identifiers belong in attributes/logs under sampling and retention policies. With a million chunks, putting `chunkSequence` into a metric tag explodes time-series counts and overwhelms exporters/backends.
 
-### Sampling có chọn lọc
+### Selective Sampling
 
-Một phương án:
+One practical strategy:
 
-- Tổng hợp **metrics cho mọi request/chunk**, mức cardinality thấp.
-- Lấy mẫu traces cho một phần traffic; nâng mẫu khi lỗi/timeout theo khả năng sampler/backend.
-- Dùng **tail sampling** ở collector nếu cần giữ các traces lỗi/độ trễ cao, đồng thời đánh giá chi phí bộ nhớ và mất dữ liệu khi collector lỗi.
-- Lưu JobRepository/business audit bền vững cho kết quả, không phụ thuộc việc trace được sample hay không.
+- Aggregate **metrics for every request/chunk** using low cardinality.
+- Sample traces for a fraction of traffic; increase sampling on errors/timeouts as supported by your sampler/backend.
+- Use **tail sampling** at the collector if you need to keep error/high-latency traces, while evaluating memory cost and potential data loss if a collector fails.
+- Persist JobRepository/business audits durably regardless of whether a trace was sampled.
 
-**Một request không có trace trên UI không đủ kết luận nó chưa được gửi.** Có thể nó bị sampling drop, exporter lỗi hoặc propagation đứt.
+**A request missing a trace in the UI is not proof it was never sent.** It could have been dropped by sampling, an exporter failure, or broken propagation.
 
-## 19. Log correlation qua MDC
+## 19. Log Correlation via MDC
 
-Structured logs hỗ trợ tìm sự kiện khi trace sample không được giữ. Một log record hữu ích:
+Structured logs fill in gaps when trace samples are not retained. A useful log record:
 
 ~~~json
 {
@@ -530,120 +530,120 @@ Structured logs hỗ trợ tìm sự kiện khi trace sample không được gi�
 }
 ~~~
 
-`traceId` và `spanId` nên đến từ **tracing context thực**, không tự suy ra từ `requestCorrelationId`. Spring/Micrometer có thể tự gắn chúng vào MDC khi instrumentation active. Nếu custom thread pool không propagate scope, log trong worker có thể thiếu hoặc mang context của task trước.
+`traceId` and `spanId` should come from the **real tracing context**, not be derived from `requestCorrelationId`. Spring/Micrometer can populate them into MDC automatically when instrumentation is active. If a custom thread pool fails to propagate scope, worker logs may lack them or inherit the previous task's context.
 
-**Không đưa item payload/raw SQL/PII vào MDC**. Thread pool tái sử dụng threads nên mỗi context bổ sung phải được restore/clear đúng cách. `MDC.put()` mà không `remove()` trong `finally` có thể gây **rò ngữ cảnh giữa hai JobExecutions**.
+**Never put item payloads/raw SQL/PII into MDC**. Thread pools reuse threads, so every added context must be properly restored/cleared. Calling `MDC.put()` without `remove()` in `finally` can cause **context leaks between two `JobExecution`s**.
 
-## 20. Correlation ID ở request/reply phải độc lập trace
+## 20. Request/Reply Correlation ID Must Be Independent of Traces
 
-Remote chunking/partitioning thường có request/reply protocol. Manager phải trả lời:
+Remote chunking/partitioning typically uses a request/reply protocol. The manager must answer:
 
 ~~~text
-Reply này thuộc:
-  jobExecutionId nào?
-  worker StepExecution hoặc chunk sequence nào?
-  request attempt/logical request nào?
-  manager instance/route nào?
+This reply belongs to:
+  which jobExecutionId?
+  which worker StepExecution or chunk sequence?
+  which request attempt/logical request?
+  which manager instance/route?
 
-Trạng thái đó còn hợp lệ hay đã restart/timeout?
+Is that state still valid or has it already restarted/timed out?
 ~~~
 
-Không lấy trace ID làm khóa duy nhất để match reply. Một trace có thể chứa **nhiều chunk requests**, còn một chunk có thể bị **redeliver** và tạo thêm spans. Không phụ thuộc thứ tự message reply: worker processing time khác nhau khiến replies **đảo thứ tự**.
+Never rely on trace ID as the sole key for matching replies. One trace can span **multiple chunk requests**, and a single chunk may be **redelivered** and create extra spans. Never rely on reply arrival order: varying worker processing times cause replies to arrive **out of order**.
 
 ~~~text
-Manager gửi C17, C18, C19
-Worker xử lý:
+Manager sends C17, C18, C19
+Worker processes:
   C18: 100 ms
   C19: 400 ms
   C17: 3.2 s
 
-Reply đến: C18, C19, C17
-=> Ghép bằng protocol ID, không ghép theo FIFO hoặc traceId.
+Replies arrive: C18, C19, C17
+=> Match by protocol ID, not by FIFO or traceId.
 ~~~
 
-Trace giúp biết **tại sao C17 chậm**; correlation protocol giúp manager **xác định response C17 và cập nhật đúng outcome**. Hai chức năng bổ sung cho nhau, nhưng không thay thế.
+Traces explain **why C17 was slow**; the correlation protocol lets the manager **identify response C17 and update the right outcome**. The two complement each other, rather than replacing one another.
 
-## 21. Asynchronous processing: parent-child hay span link?
+## 21. Asynchronous Processing: Parent-Child or Span Link?
 
-Trong request/response đồng bộ, một child span thường nằm gọn bên trong thời gian của parent. Nhưng với broker:
+In synchronous request/response, a child span fits neatly inside the parent's duration. Over a broker, however:
 
 ~~~text
-01:00:00 Manager gửi message; producer span kết thúc.
-01:00:10 Message được worker nhận sau 10 giây trong queue.
-01:00:25 Worker xử lý và publish reply.
-01:00:30 Manager nhận reply.
+01:00:00 Manager sends message; producer span ends.
+01:00:10 Message is received by worker after 10 seconds in queue.
+01:00:25 Worker processes and publishes reply.
+01:00:30 Manager receives reply.
 ~~~
 
-Có hai chiến lược tracing phù hợp tùy semantic instrumentation:
+Two tracing strategies apply depending on instrumentation semantics:
 
-1. **Propagate remote parent**: consumer span được tạo trên extracted context, giữ quan hệ nhân quả với producer. Đơn giản khi mỗi message là một work request cụ thể.
-2. **Span link**: consumer hoặc background worker span thuộc một trace/lifecycle mới nhưng có link tới producer/message context. Hữu ích với xử lý rất muộn, batch gom nhiều messages, redelivery và fan-in/fan-out.
+1. **Propagate remote parent**: the consumer span builds on the extracted context, keeping a causal link to the producer. Simple when each message corresponds to a single work request.
+2. **Span link**: the consumer or background worker span belongs to a new trace/lifecycle while carrying a link to the producer/message context. Useful for heavily delayed processing, batching multiple messages together, redeliveries, and fan-in/fan-out.
 
-**Không ép mọi event thành parent-child bằng cách giữ manager span mở hàng giờ**. Một batch job dài nhiều tiếng có thể vượt retention/timeout hoặc làm trace khổng lồ. Nên dùng **nhiều traces có liên kết**, attributes `jobExecutionId/partition` và logs/correlation để tìm lại.
+**Never force everything into parent-child by keeping a manager span open for hours**. A multi-hour batch job can exceed retention/timeouts or create massive traces. Prefer **linked traces**, `jobExecutionId/partition` attributes, and logs/correlation for lookup.
 
-### Khi một worker nhận message gom nhiều nguồn
+### When a Worker Receives a Message Aggregating Multiple Sources
 
-Nếu một batch operation được tạo từ nhiều input messages, không thể chọn một parent duy nhất đại diện mọi nguồn. **Span links tới các input contexts** diễn tả quan hệ nhiều-đến-một tốt hơn. Khi gửi một message ra nhiều workers, mỗi worker có thể là consumer span cùng linked producer context.
+If a batch operation combines multiple input messages, no single parent represents every source. **Span links to each input context** represent many-to-one relationships far better. When broadcasting one message to multiple workers, each worker can start a consumer span linked to the producer context.
 
-## 22. Thread pools và context propagation trong JVM
+## 22. Thread Pools and In-JVM Context Propagation
 
-Ngay cả **local partitioning**, trace có thể đứt khi manager tạo các tasks rồi giao cho `TaskExecutor`:
+Even in **local partitioning**, traces can break when the manager creates tasks and hands them to a `TaskExecutor`:
 
 ~~~text
 Manager thread: active trace T
     executor.submit(workerTask)
 
 Thread pool worker-3:
-    Không có current trace context nếu executor không được wrap.
-    Tạo root span T2 thay vì span liên quan T.
+    No current trace context if executor is unwrapped.
+    Starts root span T2 instead of a span related to T.
 ~~~
 
-Với **Micrometer Context Propagation** hoặc context-aware executor, có thể capture/restore tracing context tại lúc submit và scope lại khi task chạy. Cách cấu hình tùy Spring Framework/Boot/Integration version, cần kiểm tra trên executor được `TaskExecutorPartitionHandler` thật sự sử dụng.
+Using **Micrometer Context Propagation** or a context-aware executor, you can capture/restore tracing context at submission time and re-scope it while the task runs. Configuration details depend on the Spring Framework/Boot/Integration version; verify against the exact executor actually used by `TaskExecutorPartitionHandler`.
 
-**Kiểm thử bắt buộc:** bên trong worker `beforeStep` hoặc handler, đọc current trace context, so với context manager kỳ vọng hoặc xác nhận span link thích hợp. Không chỉ log một tên thread và giả định trace ID tự nối.
+**Mandatory test:** inside worker `beforeStep` or the handler, read the active trace context and verify it matches the expected manager context or carries a proper span link. Never simply log a thread name and assume trace IDs stitch themselves together.
 
-### Vì sao MDC đơn thuần chưa đủ?
+### Why Is Raw MDC Alone Insufficient?
 
 ~~~java
 MDC.put("jobExecutionId", Long.toString(jobExecutionId));
 executor.execute(workerTask);
 ~~~
 
-`MDC.put` trên manager thread không bắt buộc lan sang worker thread. Nếu task decorator capture MDC mà quên restore giá trị cũ/clear cuối task, thread pool có thể in **JobExecution ID của request trước**.
+`MDC.put` on the manager thread does not automatically carry over to the worker thread. If a task decorator captures MDC and forgets to restore/clear old values at the end of the task, the thread pool may print **the `JobExecution ID` of an earlier request**.
 
-**Ưu tiên propagation đồng bộ giữa tracing context và MDC** qua framework/instrumentation; không xây hai hệ copy thủ công có nguy cơ lệch. Nếu cần một custom `TaskDecorator`, kiểm tra chính xác cả **đường throw exception**, thread reuse và nested tasks.
+**Prefer synchronized propagation of both tracing context and MDC** via framework/instrumentation rather than building two separate manual copy mechanisms that can drift out of sync. If a custom `TaskDecorator` is required, thoroughly test **exception paths**, thread reuse, and nested tasks.
 
-## 23. Retry/redelivery phải tạo quan sát cho từng attempt
+## 23. Retry/Redelivery Must Observe Every Attempt
 
-Một request có thể được broker gửi hai lần vì ACK bị mất:
+A request may be delivered twice by a broker due to a lost ACK:
 
 ~~~text
 attempt 1:
   requestId=R42
-  worker=A, trace/span consumer A
+  worker=A, consumer trace/span A
   business DB COMMIT
-  worker chết trước ACK/reply
+  worker dies before ACK/reply
 
 attempt 2:
   requestId=R42
-  worker=B, trace/span consumer B
-  business effect đã tồn tại -> idempotent no-op/verified
-  reply được gửi lại theo protocol
+  worker=B, consumer trace/span B
+  business effect already exists -> idempotent no-op/verified
+  reply is re-sent per protocol
 ~~~
 
-Một trace UI đúng có thể hiển thị hai consumer attempts, nhưng **không có nghĩa hai business commits cùng tạo tác động**. Cần:
+An accurate trace UI may display two consumer attempts, which **does not mean two business commits both applied effects**. You should:
 
-- Giữ **logical request identity** trong cả hai attempts.
-- Ghi nhận `deliveryAttempt` hoặc redelivered flag nếu broker cung cấp đáng tin; không tự phỏng đoán từ trace.
-- Tách metrics `messages_received_total`, `business_operations_applied_total` và `idempotency_duplicates_total`.
-- Nếu worker B xử lý request mà đã commit ở A, trả outcome hợp lệ sau khi kiểm idempotency/protocol; không phát sinh output lần hai.
-- Không phụ thuộc vào span của attempt 1 còn tồn tại vì sampling hoặc exporter có thể drop.
+- Preserve the **logical request identity** across both attempts.
+- Record `deliveryAttempt` or a redelivered flag when reliably provided by the broker; never guess from traces alone.
+- Separate metrics: `messages_received_total`, `business_operations_applied_total`, and `idempotency_duplicates_total`.
+- If worker B receives a request already committed by A, return a valid outcome after checking idempotency/protocol without generating duplicate output.
+- Do not depend on attempt 1's span still existing, since sampling or exporters may have dropped it.
 
-**Quan sát quan trọng:** redelivery là đặc tính transport; **retry Spring Batch** của processor/writer là đặc tính job; **restart JobInstance** là đặc tính framework; ba cơ chế có thể cùng tồn tại nhưng không được coi như một loại attempt duy nhất.
+**Key observation:** redelivery is a transport behavior; **Spring Batch retry** on processor/writer is a job behavior; **JobInstance restart** is a framework behavior. All three can coexist and must never be conflated into a single attempt type.
 
-## 24. Reply trễ và out-of-order sau restart
+## 24. Late and Out-of-Order Replies After Restart
 
-Giả sử manager JobExecution 845 đợi reply partition 3. Worker A bị pause; manager timeout, job bị restart sang JobExecution 846, worker B được điều phối xử lý logical partition theo protocol. Sau đó reply của worker A mới đến.
+Suppose manager JobExecution 845 waits for partition 3's reply. Worker A pauses; the manager times out, the job restarts as JobExecution 846, and worker B is dispatched for the logical partition per protocol. Afterward, worker A's reply finally arrives.
 
 ~~~text
 Request A:
@@ -656,24 +656,24 @@ Request B (restart):
   workerStepExecutionId=901
   partition=partition3
 
-Reply A đến sau Reply B.
+Reply A arrives after Reply B.
 ~~~
 
-**Không để tracing correlation “nối được trace” dẫn đến việc manager chấp nhận reply A vào 846.** Protocol phải kiểm execution identity/partition/chunk và trạng thái hiện tại; reply stale phải được ghi metric/log và xử lý theo contract.
+**Never let tracing correlation “stitching the trace” trick the manager into accepting Reply A into 846.** The protocol must verify execution identity/partition/chunk and current state; stale replies must be logged/metered and handled per contract.
 
-Các mốc nên trace:
+Milestones to trace:
 
 1. `manager.request.dispatched`: execution/partition IDs.
-2. `manager.request.timed_out`: timeout và pending request state.
-3. `manager.job.restarted`: JobInstance ID giữ nguyên, JobExecution ID mới.
-4. `worker.reply.published`: worker execution nào gửi response.
-5. `manager.reply.rejected_stale` hoặc `manager.reply.correlated`: quyết định cuối.
+2. `manager.request.timed_out`: timeout and pending request state.
+3. `manager.job.restarted`: same JobInstance ID, new JobExecution ID.
+4. `worker.reply.published`: which worker execution sent the response.
+5. `manager.reply.rejected_stale` or `manager.reply.correlated`: final decision.
 
-**Một reply bị đánh dấu stale không chứng minh DB worker A rollback.** Có thể business effects đã commit trước khi reply bị từ chối. Reconciliation và idempotency/fencing vẫn cần.
+**A reply marked stale does not prove worker A's DB rolled back.** Business effects may already have committed before the reply was rejected. Reconciliation and idempotency/fencing remain essential.
 
-## 25. Nhiều manager dùng chung broker và reply routing
+## 25. Multiple Managers Sharing a Broker and Reply Routing
 
-Khi hai manager instances cùng consume reply queue, có thể xảy ra **manager M2 nhận reply thuộc pending request của M1**. Nếu routing/correlation không được thiết kế, M1 tiếp tục timeout mặc dù worker đã phản hồi.
+When two manager instances consume from the same reply queue, **manager M2 may receive a reply belonging to M1's pending request**. Without proper routing/correlation design, M1 continues timing out even though the worker responded.
 
 ~~~mermaid
 flowchart LR
@@ -685,21 +685,21 @@ flowchart LR
     RQ --> M2
 ~~~
 
-**Một trace giúp thấy reply đã được gửi và process nào nhận**; nó **không tự sửa routing**. Cần request/reply protocol có `replyTo`, partition/channel routing, correlation registry hoặc setup consumer topology đảm bảo replies đến đúng owner, tùy broker và Spring Batch Integration configuration.
+**A trace reveals that the reply was sent and which process received it**; it **does not fix routing by itself**. You need a request/reply protocol with `replyTo`, partition/channel routing, a correlation registry, or consumer topology ensuring replies reach their true owner, depending on your broker and Spring Batch Integration configuration.
 
-### Câu hỏi khi gặp lỗi
+### Questions to Ask on Failure
 
-- Reply queue có nhiều competing consumers không?
-- Message có `replyTo` và correlation metadata đầy đủ khi lên broker không?
-- Consumer M2 có log `unknown correlation` mà M1 lại timeout không?
-- Manager bị restart đã mất pending registry in-memory chưa?
-- `ChunkResponse/StepExecution` nào đã commit trạng thái nhưng reply vẫn in-flight?
+- Does the reply queue have multiple competing consumers?
+- Did the message carry complete `replyTo` and correlation metadata onto the broker?
+- Did consumer M2 log `unknown correlation` while M1 timed out?
+- Did a restarted manager lose its in-memory pending registry?
+- Which `ChunkResponse/StepExecution` already committed state while its reply remained in-flight?
 
-**Không gửi cùng reply cho mọi manager rồi mong trace ID giúp họ tự hiểu** nếu protocol chưa quy định dedup/fencing. Tracing chỉ là quan sát, không thay routing hay durable pending state.
+**Never broadcast the same reply to every manager expecting trace IDs to sort them out** unless the protocol defines deduplication/fencing. Tracing only observes; it does not replace routing or durable pending state.
 
-## 26. Spring Integration gateway và middleware error flow
+## 26. Spring Integration Gateways and Middleware Error Flows
 
-Một request có thể không đến worker vì:
+A request can fail to reach a worker along any step:
 
 ~~~text
 Manager integration gateway
@@ -711,63 +711,63 @@ Manager integration gateway
   -> worker handler
 ~~~
 
-**Mỗi đoạn cần phân biệt “đã gọi API” và “đã được nhận”:**
+**At each segment, distinguish “API called” from “received”:**
 
-| Mốc | Bằng chứng nên lưu | Khi không có worker span |
+| Milestone | Evidence to retain | When worker span is missing |
 | --- | --- | --- |
-| Channel send | Observation/event từ manager | Xem adapter/subscriber |
-| Broker publisher confirm | Broker xác nhận publish theo API | Xem routing/queue/mandatory return |
-| Queue depth/age | Broker metrics | Xem backlog/consumer availability |
-| Consumer delivery | Inbound adapter/span/log | Xem filters/deserialize errors |
-| Worker handler invocation | Worker process span | Xem channel thread/errorChannel |
-| Worker business commit | DB transaction/ledger | Nếu thiếu, không suy ra success từ delivery |
-| Reply producer confirm | Reply broker metrics/producer instrumentation | Nếu không có, xem worker error flow |
-| Manager reply consume | Inbound reply adapter/correlation log | Nếu có, xem wrong registry/stale reply |
+| Channel send | Observation/event from manager | Check adapter/subscriber |
+| Broker publisher confirm | Broker confirms publish per API | Check routing/queue/mandatory return |
+| Queue depth/age | Broker metrics | Check backlog/consumer availability |
+| Consumer delivery | Inbound adapter/span/log | Check filters/deserialization errors |
+| Worker handler invocation | Worker process span | Check channel thread/`errorChannel` |
+| Worker business commit | DB transaction/ledger | If missing, never infer success from delivery |
+| Reply producer confirm | Reply broker metrics/producer instrumentation | If missing, check worker error flow |
+| Manager reply consume | Inbound reply adapter/correlation log | If present, check wrong registry/stale reply |
 
-Spring Integration `errorChannel` và error handler có thể nhận exception của asynchronous flow; lỗi ở đó phải có **trace context hoặc link hợp lệ**, không chỉ một log stack trace không có request ID. Nhưng không được catch/log rồi trả `COMPLETED` giả; error path vẫn cần cập nhật Spring Batch outcome theo protocol.
+Spring Integration's `errorChannel` and error handlers can receive exceptions from asynchronous flows; errors handled there should carry **valid trace context or links**, not bare stack traces lacking request IDs. However, never catch/log an exception and return a fake `COMPLETED`; the error path must still update Spring Batch outcomes per protocol.
 
-## 27. Khi nào một trace bị “đứt” giữa manager và worker?
+## 27. When Does a Trace “Break” Between Manager and Worker?
 
-| Triệu chứng | Nguyên nhân thường gặp | Kiểm chứng |
+| Symptom | Common cause | Verification |
 | --- | --- | --- |
-| Manager trace có producer span, worker có root trace mới | Thiếu trace context injection/extraction | Quan sát raw message headers và worker extractor |
-| `traceparent` có trên Spring `MessageHeaders` nhưng không có trên broker | HeaderMapper/converter làm mất header | Test wire-level AMQP/Kafka/JMS |
-| Worker logs có đúng trace ID nhưng backend không nối spans | Chỉ copy string/MDC, không activate parent/link | Kiểm SDK/propagator/consumer span |
-| Worker có trace nhưng reply là root trace mới | Không inject context ở reply publish | Kiểm reply adapter/callback |
-| Local worker thread bị thiếu trace ID | Executor không propagate thread-local scope | Test TaskExecutor context |
-| Trace không xuất hiện ở backend | Sampling/exporter/collector lỗi | Telemetry pipeline metrics/logs |
-| Spans đúng nhưng manager vẫn timeout | Reply routing/correlation sai | So request IDs, replyTo, pending registry |
-| Traces lặp cùng request ID | Broker redelivery/retry hoặc duplicate send | Kiểm delivery attempts + business ledger |
-| Span “SUCCESS” nhưng DB rollback | Gắn success tại writer invocation | Instrument transaction outcome thực |
-| Một trace chứa hàng triệu spans và bị cắt | Quá granular hoặc trace sống quá lâu | Span per chunk/partition, sampling/links |
+| Manager trace has producer span; worker starts a new root trace | Missing trace context injection/extraction | Inspect raw message headers and worker extractor |
+| `traceparent` exists on Spring `MessageHeaders` but not on broker | `HeaderMapper`/converter stripped headers | Test AMQP/Kafka/JMS at wire level |
+| Worker logs show right trace ID but backend fails to join spans | Copied string/MDC only without activating parent/link | Check SDK/propagator/consumer span |
+| Worker has trace, but reply starts a new root trace | Context not injected on reply publish | Check reply adapter/callback |
+| Local worker thread misses trace ID | Executor fails to propagate thread-local scope | Test `TaskExecutor` context |
+| Trace never appears in backend | Sampling/exporter/collector issue | Check telemetry pipeline metrics/logs |
+| Spans look right, yet manager still times out | Broken reply routing/correlation | Compare request IDs, `replyTo`, pending registry |
+| Duplicate traces for the same request ID | Broker redelivery/retry or duplicate send | Check delivery attempts + business ledger |
+| Span says “SUCCESS” despite DB rollback | Marked success at writer invocation | Instrument actual transaction outcome |
+| Single trace contains millions of spans and gets truncated | Over-granular or trace lived too long | Span per chunk/partition, sampling/links |
 
-**Các bước kiểm tra theo thứ tự:** (1) có producer span? (2) request thực sự tới broker? (3) wire headers? (4) worker extraction? (5) worker business outcome? (6) reply publication? (7) manager correlation? (8) exporter/sampler? Làm theo chuỗi giúp tránh kết luận sai “mất trace nên message không đến”.
+**Ordered troubleshooting checklist:** (1) does the producer span exist? (2) did the request actually reach the broker? (3) wire headers? (4) worker extraction? (5) worker business outcome? (6) reply publication? (7) manager correlation? (8) exporter/sampler? Stepping through in order prevents false conclusions like “trace missing so message never arrived.”
 
-## 28. Metrics phục vụ cùng một câu chuyện
+## 28. Metrics Telling the Same Story
 
-Tracing có thể bị sampled; metrics tổng hợp nên bao phủ mọi operation theo kiến trúc:
+Traces may be sampled; aggregated metrics should cover every operation across the architecture:
 
-| Metric | Phân biệt điều gì? | Ngưỡng/cảnh báo ví dụ |
+| Metric | What does it distinguish? | Example threshold/alert |
 | --- | --- | --- |
-| `batch_manager_requests_dispatched_total` | Manager tạo/gửi request | Đột biến/trễ theo throughput kỳ vọng |
-| `batch_manager_requests_pending` | Request chưa có outcome | Tăng kéo dài, chạm deadline |
-| `messaging_publish_failures_total` | Lỗi gửi lên broker | Any sustained non-zero |
-| `messaging_queue_age_seconds` | Thời gian chờ trong queue | P95/P99 vượt SLA |
-| `worker_requests_received_total` | Consumer đã nhận message | Không tương ứng dispatch trong cửa sổ đủ dài |
-| `worker_processing_duration_seconds` | Worker compute/DB | P95/P99 tăng |
-| `worker_db_commit_duration_seconds` | Commit/lock contention | Tăng dù queue age thấp |
-| `worker_transaction_rollbacks_total` | DB rollback/retry | Spike sau deploy/load |
-| `worker_replies_published_total` | Worker đã publish reply | Thấp hơn committed operations cần điều tra |
-| `manager_replies_correlated_total` | Reply khớp request hợp lệ | Thấp hơn replies received |
-| `manager_replies_stale_total` | Reply trễ/sai execution | Tăng khi restart/timeout |
-| `broker_redelivery_total` | Transport retry/ACK uncertainty | Spike khi worker crash |
-| `job_step_execution_failed_total` | Step metadata thất bại | Nhìn theo role/logical step |
-| `worker_outcome_unknown_total` | Commit/ACK không xác định | Cần reconciliation |
-| `telemetry_export_failures_total` | Trace exporter/collector lỗi | Traces có thể mất dù job chạy |
+| `batch_manager_requests_dispatched_total` | Requests created/sent by manager | Sudden spike/drop vs expected throughput |
+| `batch_manager_requests_pending` | Requests awaiting outcome | Sustained growth, approaching deadline |
+| `messaging_publish_failures_total` | Broker send failures | Any sustained non-zero |
+| `messaging_queue_age_seconds` | Wait time inside queue | P95/P99 exceeds SLA |
+| `worker_requests_received_total` | Messages received by consumer | Mismatch with dispatch over sufficient window |
+| `worker_processing_duration_seconds` | Worker compute/DB | Rising P95/P99 |
+| `worker_db_commit_duration_seconds` | Commit/lock contention | Rising even while queue age is low |
+| `worker_transaction_rollbacks_total` | DB rollbacks/retries | Spike after deploy/load increase |
+| `worker_replies_published_total` | Replies published by worker | Lower than committed operations warrants investigation |
+| `manager_replies_correlated_total` | Replies matched to valid requests | Lower than replies received |
+| `manager_replies_stale_total` | Late/wrong-execution replies | Spikes during restarts/timeouts |
+| `broker_redelivery_total` | Transport retries/ACK uncertainty | Spikes when workers crash |
+| `job_step_execution_failed_total` | Failed step metadata | Break down by role/logical step |
+| `worker_outcome_unknown_total` | Uncertain commit/ACK | Requires reconciliation |
+| `telemetry_export_failures_total` | Trace exporter/collector errors | Traces may drop while job continues running |
 
-**Lưu ý tính toán:** đừng đòi `requests dispatched == replies correlated` tại mọi thời điểm vì in-flight, timeouts, skips, failed messages và retries; cần biết **cửa sổ thời gian, logical ID và transport semantics**. Cũng không dùng retry-attempt counts như logical business operation counts.
+**Calculation caveat:** never expect `requests dispatched == replies correlated` at every instant due to in-flight requests, timeouts, skips, failed messages, and retries; account for **time windows, logical IDs, and transport semantics**. Likewise, never treat retry-attempt counts as logical business operation counts.
 
-### Các breakdown hữu ích
+### Useful Latency Breakdowns
 
 ~~~text
 manager send latency
@@ -781,62 +781,62 @@ manager send latency
   ~= end-to-end observed request duration
 ~~~
 
-Dấu `~=` nhấn mạnh clocks/overlap và các phép đo có thể **không cộng chính xác**. Đặc biệt timestamps từ các hosts khác nhau có clock skew; nên dùng span durations/monotonic clocks cho thời gian trong process và đồng bộ thời gian để so các mốc giữa hosts.
+The `~=` highlights that clocks, overlap, and measurements may **not add up exactly**. In particular, timestamps across different hosts suffer from clock skew; use span durations/monotonic clocks for intra-process timings and synchronized clocks when comparing timestamps across hosts.
 
-## 29. Tách performance problem khỏi correctness problem
+## 29. Separating Performance Problems from Correctness Problems
 
-Một worker chậm có thể do nhiều nguyên nhân có hành động xử lý khác nhau:
+A slow worker can stem from very different causes requiring different responses:
 
-| Trace/metric pattern | Giải thích khả dĩ | Hành động kiểm chứng |
+| Trace/metric pattern | Likely explanation | Verification action |
 | --- | --- | --- |
-| Queue wait cao, worker process thấp | Thiếu consumers, broker backlog | Kiểm worker count, prefetch/consumer concurrency |
-| Worker process cao, CPU cao | CPU-bound processor | Profile/scale workers, kiểm GC |
-| Worker process cao, DB wait cao | DB bottleneck/index/locking | Query plan, pool/lock metrics |
-| Manager build chunk chậm, worker rảnh | Reader/serialization manager bottleneck | Profile manager reader, size/prefetch |
-| Request publish nhanh, reply lâu | Worker/reply routing hoặc timeout | Xem worker span + reply queue |
-| Duplicates/redeliveries tăng | ACK uncertainty, worker crash | Kiểm broker/config và idempotency |
-| StepExecution COMPLETED nhưng output thiếu | Data correctness/skip/filter/commit config | Reconcile, không tăng worker vội |
-| Exporter lỗi, trace không hiện | Observability pipeline hỏng | Kiểm collector/exporter, không suy ra job hỏng |
+| High queue wait, low worker processing | Too few consumers, broker backlog | Check worker count, prefetch/consumer concurrency |
+| High worker processing, high CPU | CPU-bound processor | Profile/scale workers, inspect GC |
+| High worker processing, high DB wait | DB bottleneck/indexes/locking | Inspect query plans, pool/lock metrics |
+| Slow manager chunk building, idle workers | Manager reader/serialization bottleneck | Profile manager reader, chunk size/prefetch |
+| Fast request publish, slow reply | Worker/reply routing or timeout | Inspect worker spans + reply queue |
+| Rising duplicates/redeliveries | ACK uncertainty, worker crashes | Inspect broker/config and idempotency |
+| StepExecution COMPLETED yet missing output | Data correctness/skip/filter/commit config | Reconcile before scaling workers |
+| Exporter errors, traces missing | Broken observability pipeline | Check collector/exporter; do not assume job failed |
 
-**Tăng số worker không luôn cải thiện throughput**: nếu DB là nút thắt, thêm worker có thể tăng lock contention/pool wait, kéo dài P99. Dùng trace để tìm **chặng chiếm latency lớn nhất**, rồi chạy benchmark có đối soát business output.
+**Adding more workers does not always improve throughput**: if the DB is the bottleneck, adding workers can worsen lock contention/pool waits and lengthen P99. Use traces to identify the **largest latency segment**, then benchmark while reconciling business outputs.
 
-## 30. Bảo mật và bảo vệ trace context
+## 30. Security and Protecting Trace Context
 
-Headers như `traceparent`/`tracestate`/`baggage` đi qua biên dịch vụ, vì vậy:
+Headers like `traceparent`/`tracestate`/`baggage` cross service boundaries, so:
 
-- **Không cho phép upstream bất kỳ nhét arbitrary baggage** chứa PII/credentials vào hệ thống nội bộ. Baggage có thể lan sang nhiều services/exporters.
-- Dùng allowlist/size limit cho custom baggage, không copy toàn bộ `JobParameters` hoặc `ExecutionContext` vào headers.
-- Không gắn raw item payload, account number, email, full file path chứa thông tin nhạy cảm, SQL bind values hay token vào span attributes.
-- Trên boundary không tin cậy, có thể quyết định **không tin/khởi tạo trace context mới** và dùng link/log reference theo threat model; không để dữ liệu trace ảnh hưởng authorization.
-- Không dùng trace ID, correlation ID hay header `replyTo` làm bằng chứng người gửi đã được xác thực hoặc có quyền xử lý một tenant.
-- Giới hạn quyền truy cập tracing backend/logs, retention và audit ai xem trace chứa metadata vận hành.
-- Không echo/broadcast headers không được phép qua middleware reply; kiểm outbound mapper.
-- Tránh **span names/tags chứa unbounded cardinality** có thể bị người gửi bên ngoài lợi dụng tạo chi phí telemetry.
-- Theo dõi exporter buffer/sampling và rate limits, để telemetry không gây backpressure trực tiếp lên xử lý nghiệp vụ.
+- **Never let arbitrary upstream callers inject unchecked baggage** containing PII/credentials into internal systems. Baggage can propagate across multiple services and exporters.
+- Enforce an allowlist and size limits for custom baggage; never copy full `JobParameters` or `ExecutionContext` into headers.
+- Never attach raw item payloads, account numbers, emails, full file paths with sensitive data, SQL bind values, or tokens as span attributes.
+- At untrusted boundaries, decide whether to **distrust/start a fresh trace context** and link via span links/log references per threat model; never let trace data influence authorization.
+- Never treat trace IDs, correlation IDs, or `replyTo` headers as proof that the sender is authenticated or authorized to act on a tenant.
+- Restrict access to tracing backends/logs, enforce retention policies, and audit who views traces containing operational metadata.
+- Never echo/broadcast unauthorized headers through middleware replies; audit outbound mappers.
+- Avoid **span names/tags with unbounded cardinality** that an external sender could exploit to inflate telemetry costs.
+- Monitor exporter buffers/sampling and rate limits so telemetry never applies direct backpressure onto business processing.
 
-**Telemetry phải hỗ trợ production, không làm job thất bại chỉ vì collector tạm unavailable** trừ khi tổ chức có một compliance contract đặc biệt được thiết kế và kiểm thử riêng.
+**Telemetry must support production, not fail jobs just because a collector is temporarily unavailable**, unless your organization has an explicit compliance contract specifically designed and tested for that requirement.
 
-## 31. Test local partitioning: context không đứt khi đổi thread
+## 31. Testing Local Partitioning: Context Must Not Break Across Threads
 
-Trước khi test broker, nên có một bài test đơn giản cho **manager → TaskExecutor → worker StepExecution** trong cùng JVM:
+Before testing a broker, build a simple test for **manager → TaskExecutor → worker StepExecution** within the same JVM:
 
 ~~~text
-Manager start Observation/Span với traceId=T.
-Partitioner tạo 4 ExecutionContexts.
-TaskExecutorPartitionHandler dispatch các workers.
-Worker:partition0 và worker:partition1 ghi log traceId.
+Manager starts Observation/Span with traceId=T.
+Partitioner creates 4 ExecutionContexts.
+TaskExecutorPartitionHandler dispatches the workers.
+Worker:partition0 and worker:partition1 log traceId.
 Assert:
-  ít nhất hai worker thực sự chạy đồng thời,
-  worker trace context được propagate hoặc link hợp lệ,
-  mỗi worker có StepExecutionId/partitionName riêng,
-  business output đúng tập expected.
+  at least two workers actually run concurrently,
+  worker trace context is propagated or linked properly,
+  each worker has its own StepExecutionId/partitionName,
+  business output matches the expected set.
 ~~~
 
-**Không dùng `InheritableThreadLocal` như lời giải chung**: pool threads được tạo/reuse khác lúc submit task; context của request mới có thể không được truyền và context cũ có thể rò sang task kế tiếp.
+**Do not use `InheritableThreadLocal` as a general solution**: pool threads are created/reused outside task submission time, so a new request's context may fail to propagate and old context may leak into the next task.
 
-### Chọn Test-only probe phù hợp
+### Choosing an Appropriate Test-Only Probe
 
-Gắn `StepExecutionListener` vào **worker step** để log/thu các metadata:
+Attach a `StepExecutionListener` to the **worker step** to record metadata:
 
 ~~~java
 final class WorkerTraceProbe implements StepExecutionListener {
@@ -862,24 +862,24 @@ final class WorkerTraceProbe implements StepExecutionListener {
 }
 ~~~
 
-**Giới hạn:** listener chỉ ghi current span tại thời điểm `beforeStep`; nếu tracing instrumentation cố tình bắt đầu span **sau** callback này, `MISSING` chưa tự chứng minh cả worker không có trace. Đặt probe vào **đúng thời điểm** sau extraction/wrapping mà hệ thống cam kết. Tracer bean phải được cấu hình; tên `Span` trong ví dụ là `io.micrometer.tracing.Span`.
+**Limitation:** this listener only captures the active span at `beforeStep` time; if tracing instrumentation intentionally starts a span **after** this callback, `MISSING` alone does not prove the entire worker lacks a trace. Place probes at the **exact point** after extraction/wrapping guaranteed by your architecture. The `Tracer` bean must be configured; `Span` in this example is `io.micrometer.tracing.Span`.
 
-**Assertion phải phù hợp propagation policy:** nếu local TaskExecutor giữ cùng trace, trace IDs nên tương ứng trace manager; nếu thiết kế dùng new trace + span links, hãy kiểm link thay vì ép equality. Đừng ghép tất cả worker steps vào một span duy nhất rồi che mất concurrency.
+**Assertions must match your propagation policy:** if the local `TaskExecutor` preserves the same trace, trace IDs should match the manager's trace; if the design uses a new trace + span links, verify the links rather than forcing equality. Never merge all worker steps into one span and hide concurrency.
 
-## 32. Test wire-level: traceparent phải qua broker thật
+## 32. Wire-Level Testing: `traceparent` Must Cross a Real Broker
 
-Một integration test tối thiểu cho remote chunking:
+A minimal integration test for remote chunking:
 
-1. Khởi động broker thật bằng Testcontainers hoặc môi trường tích hợp kiểm soát, cùng manager JVM và worker JVM tách biệt.
-2. Cài tracing bridge/exporter test và một collector/in-memory exporter **phù hợp SDK**.
-3. Manager tạo request với `requestCorrelationId` ổn định, instrumentation inject W3C `traceparent`.
-4. Test intercept/inspect **message headers ở broker hoặc consumer adapter**, không chỉ Spring `MessageHeaders` tại sender.
-5. Worker extract context, ghi span consumer và worker processing.
-6. Worker ghi business output idempotent, commit, publish reply có correlation đúng.
-7. Manager nhận reply, cập nhật request outcome; query JobRepository/DB để xác minh logic.
-8. Lấy spans đã export, kiểm producer/consumer relationship **parent hoặc link theo policy**.
+1. Start a real broker via Testcontainers or a controlled integration environment, with separate manager and worker JVMs.
+2. Configure a test tracing bridge/exporter and an **SDK-compatible** collector/in-memory exporter.
+3. Manager creates a request with a stable `requestCorrelationId`, and instrumentation injects W3C `traceparent`.
+4. Have the test intercept/inspect **message headers on the broker or consumer adapter**, not just Spring `MessageHeaders` at the sender.
+5. Worker extracts context and records consumer and worker processing spans.
+6. Worker writes idempotent business output, commits, and publishes a reply with matching correlation.
+7. Manager receives the reply and updates request outcome; query JobRepository/DB to verify logic.
+8. Retrieve exported spans and verify producer/consumer **parent or link relationships per policy**.
 
-### Contract assertions
+### Contract Assertions
 
 ~~~text
 assert request.messageHeaders contains valid W3C traceparent
@@ -891,9 +891,9 @@ assert business ledger has exactly one logical effect
 assert JobRepository outcome matches committed worker result
 ~~~
 
-**Không giả định span export là đồng bộ**: SDK có thể buffer trước khi gửi; integration test phải flush/await exporter với timeout và cleanup để tránh flaky tests. Test một broker riêng/quarantine queues sau test; không dùng production topic/queue.
+**Do not assume span export is synchronous**: the SDK may buffer spans before flushing; integration tests must flush/await the exporter with a timeout and clean up to avoid flaky tests. Use isolated test broker instances/queues and clean up after tests; never use production topics/queues.
 
-### Một pseudo-test có chủ đích tách helpers
+### An Intentional Pseudo-Test Separating Helpers
 
 ~~~java
 @Test
@@ -920,65 +920,65 @@ void remoteChunkingCarriesTraceAndCorrelatesReply() throws Exception {
 }
 ~~~
 
-**Các lớp `testManager`, `testBrokerProbe`, `testTraceExporter` và `testBusinessRepository` là fixtures cần tự triển khai**; code này minh họa **hợp đồng assertions**, không phải bộ API do Spring Batch cung cấp. Test phải có deadline rõ và xử lý sampling (thường chọn sampler always-on trong test).
+**The `testManager`, `testBrokerProbe`, `testTraceExporter`, and `testBusinessRepository` fixtures must be implemented by your test suite**; this code illustrates the **assertion contract**, not a built-in Spring Batch API. Tests must enforce explicit deadlines and configure sampling (typically an always-on sampler in tests).
 
-## 33. Test mất header, converter và reply path
+## 33. Testing Dropped Headers, Converters, and Reply Paths
 
-Tạo các negative cases sau:
+Create the following negative test cases:
 
-| Case | Lỗi cố ý | Test cần phát hiện |
+| Case | Intentional fault | What the test must catch |
 | --- | --- | --- |
-| N01 | Outbound mapper loại `traceparent` | Broker request thiếu header; worker root trace mới |
-| N02 | Tracestate/baggage bị drop | Propagation còn trace nhưng vendor/baggage policy thay đổi có kiểm soát |
-| N03 | Kafka header encoding sai | Worker không extract được context |
-| N04 | JMS property mapper reject tên header | Missing context, error rõ |
-| N05 | Worker custom converter tạo new message không copy headers | Worker span tách khỏi producer |
-| N06 | Reply mapper bỏ correlation header | Manager timeout/unknown reply dù trace còn |
-| N07 | Reply mapper bỏ trace context | Reply trace bị tách; correlation vẫn phải đúng |
-| N08 | TaskExecutor không propagate context | Local worker span trở thành root |
-| N09 | Exporter tắt | Job vẫn đúng; tracing backend không nhận spans |
-| N10 | Sampling xác suất thấp | Metrics và JobRepository vẫn phản ánh đầy đủ |
+| N01 | Outbound mapper strips `traceparent` | Broker request lacks header; worker starts a new root trace |
+| N02 | `tracestate`/baggage dropped | Propagation keeps trace, while vendor/baggage policy changes in a controlled way |
+| N03 | Wrong Kafka header encoding | Worker fails to extract context |
+| N04 | JMS property mapper rejects header name | Missing context, clear error |
+| N05 | Worker custom converter builds a new message without copying headers | Worker span disconnects from producer |
+| N06 | Reply mapper drops correlation header | Manager times out/sees unknown reply even though trace remains |
+| N07 | Reply mapper drops trace context | Reply trace splits; correlation must still succeed |
+| N08 | `TaskExecutor` fails to propagate context | Local worker span becomes a root span |
+| N09 | Exporter disabled | Job still succeeds; tracing backend receives no spans |
+| N10 | Low probability sampling | Metrics and JobRepository still reflect full counts |
 
-**N06 đặc biệt quan trọng:** mất correlation có thể làm **sai workflow**, không chỉ mất telemetry. N01/N07 thường chủ yếu gây đứt trace, trừ khi custom logic có coupling sai với tracing. Test phải thể hiện sự khác nhau đó.
+**N06 is especially critical:** losing correlation can **break the workflow**, not merely drop telemetry. N01/N07 primarily sever traces unless custom logic is wrongly coupled to tracing. Tests must demonstrate that difference.
 
-### Kiểm tra header size
+### Checking Header Size
 
-Nếu baggage phát triển thành một tập hàng trăm trường, broker hoặc downstream adapter có thể từ chối header quá lớn. Test boundary với limit của broker và allowlist; không đưa raw JobParameters/payload vào baggage chỉ để debug.
+If baggage grows to hundreds of fields, brokers or downstream adapters may reject oversized headers. Test boundaries against broker limits and allowlists; never stuff raw `JobParameters`/payloads into baggage just for debugging.
 
-## 34. Test lỗi worker, rollback và redelivery
+## 34. Testing Worker Failures, Rollbacks, and Redeliveries
 
-Một ma trận failure injection:
+A failure-injection matrix:
 
-| Kịch bản | Điểm gây lỗi | Evidence cần đối chiếu |
+| Scenario | Injection point | Evidence to verify |
 | --- | --- | --- |
-| F01. Worker crash trước read | Sau broker delivery | Consumer started, no business effect, message requeue theo policy |
-| F02. Crash trước DB commit | Writer chạy nhưng transaction chưa commit | Processing span có thể tồn tại, business DB không có effect |
-| F03. Crash sau commit trước reply | Business DB bền vững, reply vắng | Redelivery attempt mới; writer idempotent, manager không fake success |
-| F04. Reply broker unreachable | Worker đã xử lý xong | Reply publish failure, pending manager request tăng |
-| F05. Reply trễ sau restart | Execution ID đã đổi | Manager từ chối stale reply; trace có link/reference cũ |
-| F06. Duplicate reply | Cùng request reply hai lần | Một logical completion, duplicate metric |
-| F07. Out-of-order replies | C17 chậm hơn C18 | Match đúng chunk sequence/execution, không FIFO |
-| F08. Consumer deserialize failure | Message sai schema | Error flow/DLQ khác business skip, không có worker commit |
-| F09. Broker redelivery | Inbound ACK không được xác nhận | Nhiều attempt spans, một logical business effect |
-| F10. DB lock timeout | Worker xử lý nhưng DB chậm | DB wait span/metrics, bounded retry/fail |
-| F11. Quarantine insert fail | Record skip không lưu được bằng chứng | Không COMPLETED giả; worker failure policy |
-| F12. Telemetry collector down | Traces không xuất được | Business job vẫn chạy theo policy, export failure metric |
+| F01. Worker crashes before read | After broker delivery | Consumer started, no business effect, message requeued per policy |
+| F02. Crash before DB commit | Writer ran but transaction has not committed | Processing span may exist, business DB shows no effect |
+| F03. Crash after commit before reply | Business DB durable, reply absent | New redelivery attempt; idempotent writer, manager does not fake success |
+| F04. Reply broker unreachable | Worker finished processing | Reply publish failure, pending manager requests rise |
+| F05. Late reply after restart | Execution ID changed | Manager rejects stale reply; trace links/references old attempt |
+| F06. Duplicate reply | Same request replied twice | One logical completion, duplicate metric incremented |
+| F07. Out-of-order replies | C17 slower than C18 | Matches by chunk sequence/execution, not FIFO |
+| F08. Consumer deserialization failure | Malformed schema message | Routed to error flow/DLQ separately from business skip, no worker commit |
+| F09. Broker redelivery | Inbound ACK unconfirmed | Multiple attempt spans, single logical business effect |
+| F10. DB lock timeout | Worker processing hits slow DB | DB wait span/metrics, bounded retry/fail |
+| F11. Quarantine insert failure | Skipped record audit cannot persist | No fake `COMPLETED`; follows worker failure policy |
+| F12. Telemetry collector down | Cannot export traces | Business job follows policy; export failure metric increments |
 
-**Một test “crash” bằng cách throw `RuntimeException` trong worker không tương đương kill process**. Khi process bị kill sau DB commit nhưng trước reply, transaction/ACK/StepExecution metadata có thể còn ở trạng thái khác. Tối thiểu nên có **một test end-to-end kill worker JVM** đúng mốc và xác minh recovery qua database/broker.
+**Simulating a “crash” by throwing `RuntimeException` inside a worker is not equivalent to killing the process**. When a process is killed after DB commit but before reply, transactions, ACKs, and `StepExecution` metadata may end up in different states. Include at least **one end-to-end test that kills the worker JVM** at that exact window and verifies recovery via the database/broker.
 
-## 35. Test span timing: không dùng đồng hồ các máy như nhau tuyệt đối
+## 35. Testing Span Timing: Never Assume Identical Clocks Across Machines
 
-Trong multi-JVM, mỗi host/pod có clock riêng. Nếu lấy manager send timestamp trừ worker receive timestamp trong ứng dụng, kết quả có thể **âm hoặc sai lệch lớn** khi clocks không đồng bộ.
+In multi-JVM setups, each host/pod has its own clock. Subtracting a manager send timestamp from a worker receive timestamp in application code can yield **negative or wildly skewed values** when clocks drift.
 
-**Nên:**
+**Do:**
 
-- Dùng `Duration` đo bằng monotonic clock trong **một process** cho đoạn local.
-- Dùng broker queue age/lag metrics khi broker cung cấp mốc đáng tin.
-- Đồng bộ NTP/clock và kiểm tolerance khi kết hợp wall-clock timestamps nhiều hosts.
-- Khi xem distributed trace, nhận biết backend có thể vẽ spans lệch do clock skew.
-- Không trừ tùy tiện span start timestamps của hai hosts để kết luận 20 giây queue wait nếu clock chưa được kiểm chứng.
+- Use `Duration` measured by a monotonic clock within **one process** for local segments.
+- Use broker queue age/lag metrics when the broker provides reliable timestamps.
+- Synchronize NTP/clocks and account for tolerance when comparing wall-clock timestamps across hosts.
+- When reading distributed traces, keep in mind that backends can render skewed spans due to clock drift.
+- Never blindly subtract span start timestamps from two hosts to conclude a 20-second queue wait without verifying clock alignment.
 
-Một trace chặng:
+A segmented trace:
 
 ~~~text
 manager.publish attempt:       5 ms (local)
@@ -989,59 +989,59 @@ reply publish:                10 ms (worker/broker instrumentation)
 manager reply handling:        4 ms (manager local)
 ~~~
 
-Nếu end-to-end latency là 20 giây, broker wait có thể là nút thắt chính. Nhưng phải so cùng request ID và timeframe, không dùng p99 của các request khác nhau như một phép cộng chính xác.
+If end-to-end latency is 20 seconds, broker wait is likely the primary bottleneck. Always compare within the same request ID and timeframe rather than adding P99s from unrelated requests as exact arithmetic.
 
-## 36. Dashboard theo vai trò manager và worker
+## 36. Role-Based Dashboards for Manager and Worker
 
-Dashboard hữu ích nên đặt cạnh nhau:
+Useful dashboards place these panes side by side:
 
 **Manager pane**
 
-- JobExecution/StepExecution status hiện tại và số partitions/chunks đã dispatch.
-- Pending request count, oldest pending age và request timeout rate.
+- Current JobExecution/StepExecution status and dispatched partitions/chunks count.
+- Pending request count, oldest pending age, and request timeout rate.
 - Reply received/correlated/stale/unknown counts.
-- Manager reader/serialization/publish durations, outbound errors.
-- Trace links cho những requests chậm nhất theo correlation ID **trong logs** (không dùng ID làm metric labels).
+- Manager reader/serialization/publish durations and outbound errors.
+- Trace links for the slowest requests using correlation IDs **in logs** (never as metric labels).
 
 **Broker pane**
 
-- Request/reply queues: backlog, oldest message age, consumers, delivery/redelivery.
+- Request/reply queues: backlog, oldest message age, consumers, deliveries/redeliveries.
 - Publisher confirms, connection/channel errors, dead-letter queue depth.
-- Kafka lag/rebalance/partition metrics hoặc JMS provider metrics tương ứng.
-- Có đủ capacity và permissions theo transport.
+- Kafka lag/rebalance/partition metrics or corresponding JMS provider metrics.
+- Transport capacity and permissions verification.
 
 **Worker pane**
 
-- Active workers, executor/consumer concurrency và request handling latency.
-- Processor/writer/DB commit duration, transaction rollback/retry.
-- Business effect applied/dedup/unknown.
-- Worker StepExecution states và failures.
-- Trace exemplars/samples cho slow/error outcomes.
+- Active workers, executor/consumer concurrency, and request handling latency.
+- Processor/writer/DB commit duration, transaction rollbacks/retries.
+- Business effects applied/deduplicated/unknown.
+- Worker StepExecution states and failures.
+- Trace exemplars/samples for slow/error outcomes.
 
 **Quality pane**
 
-- Input/output record counts **và** key/value reconciliation status.
-- Skip/retry/quarantine theo policy; output idempotency conflicts.
-- Job restart age, outcome unknown, publication gate.
+- Input/output record counts **and** key/value reconciliation status.
+- Policy-driven skips/retries/quarantine; output idempotency conflicts.
+- Job restart age, unknown outcomes, publication gate.
 
-**Không dùng một dashboard đẹp để thay `JobRepository` hay business validation**. Metrics/traces có thể mất hoặc sample; metadata/ledger giữ evidence cuối cùng.
+**Never let a pretty dashboard replace `JobRepository` or business validation**. Metrics/traces can be dropped or sampled; metadata/ledgers hold the final evidence.
 
-## 37. Runbook: manager chờ worker nhưng không thấy reply
+## 37. Runbook: Manager Waiting on Worker with No Reply
 
-1. **Khoanh vùng** `JobInstanceId`, `JobExecutionId`, manager `StepExecutionId`, `partitionName/chunkSequence`, request correlation ID và thời điểm dispatch.
-2. **Kiểm manager trace/log**: request build/send span đã chạy? publish API báo lỗi hay broker đã confirm?
-3. **Kiểm broker**: queue depth, oldest age, consumer count, DLQ/deserialize failures, routing key và `replyTo`.
-4. **Kiểm wire trace headers**: `traceparent` có qua outbound adapter/mapper không? Nếu không, là lỗi observability nhưng message có thể vẫn đang được xử lý.
-5. **Kiểm worker**: worker JVM/pod nào nhận, consumer span bắt đầu chưa, step/chunk nào đang active, errorChannel có exception không?
-6. **Kiểm transaction**: DB effect đã commit, rollback, hay outcome chưa chắc chắn? Query business ledger và StepExecution, không suy từ một `writer.write` span.
-7. **Kiểm reply**: worker đã publish chưa, broker có reply message không, inbound reply adapter của manager có nhận không?
-8. **Kiểm correlation**: request/reply IDs, job/step/chunk execution identity và pending registry; có unknown/stale reply ở manager khác không?
-9. **Kiểm retry/restart**: có broker redelivery, manager timeout, JobExecution mới hoặc worker cũ vẫn chạy không?
-10. **Chọn xử lý an toàn**: retry theo protocol có idempotency, reconcile metadata, quiesce/fence stale worker trước khi dispatch lại, hoặc fail/alert nếu outcome không rõ.
-11. **Xác nhận hoàn tất**: JobRepository và business output có trạng thái đúng; reply đến đúng logical request; không duplicate effects.
-12. **Đóng incident**: ghi root cause, latency breakdown, idempotency conflicts, exporter/header mapping issues và test cần bổ sung.
+1. **Scope the incident:** `JobInstanceId`, `JobExecutionId`, manager `StepExecutionId`, `partitionName/chunkSequence`, request correlation ID, and dispatch timestamp.
+2. **Inspect manager trace/logs:** did the request build/send span execute? Did the publish API throw an error, or did the broker confirm it?
+3. **Inspect the broker:** queue depth, oldest message age, consumer count, DLQ/deserialization failures, routing key, and `replyTo`.
+4. **Check wire trace headers:** did `traceparent` pass through the outbound adapter/mapper? If not, it is an observability defect, though the message may still be processing.
+5. **Inspect workers:** which worker JVM/pod received it, did the consumer span start, which step/chunk is active, and are there exceptions on `errorChannel`?
+6. **Check the transaction:** did the DB effect commit, roll back, or remain uncertain? Query the business ledger and `StepExecution` rather than guessing from a `writer.write` span.
+7. **Inspect replies:** did the worker publish a reply, does the broker hold a reply message, and did the manager's inbound reply adapter consume it?
+8. **Check correlation:** verify request/reply IDs, job/step/chunk execution identity, and the pending registry; check whether another manager logged unknown/stale replies.
+9. **Check retries/restarts:** are there broker redeliveries, manager timeouts, a new JobExecution, or a stale worker still running?
+10. **Choose safe remediation:** retry using an idempotent protocol, reconcile metadata, quiesce/fence stale workers before re-dispatching, or fail/alert when outcomes are unknown.
+11. **Verify completion:** JobRepository and business output show accurate states; replies reached the right logical request; zero duplicate effects.
+12. **Close the incident:** document root cause, latency breakdown, idempotency conflicts, exporter/header mapping gaps, and tests to add.
 
-### Ví dụ A — worker commit xong, reply mất
+### Example A — Worker Committed, Reply Lost
 
 ~~~text
 manager request R42: DISPATCHED, pending 120 s
@@ -1050,98 +1050,98 @@ worker trace: process done, db.commit verified
 reply queue: publish failed
 business ledger: operation R42 already applied
 
-=> Không replay mù quáng để “đẩy lại dữ liệu”.
-   Retry/reconcile theo request protocol, writer idempotent,
-   manager chỉ complete khi có outcome hợp lệ.
+=> Do not blindly replay to "re-push the data."
+   Retry/reconcile per request protocol, idempotent writer,
+   manager completes only with a valid outcome.
 ~~~
 
-### Ví dụ B — không thấy worker trace
+### Example B — No Worker Trace Visible
 
 ~~~text
 manager producer span: OK
-broker request: còn trong queue 30 s
+broker request: sitting in queue 30 s
 consumer count: 0
-worker traces: không có
+worker traces: none
 
-=> Nhiều khả năng worker chưa nhận message, xem consumer
-   availability/routing/permissions. Không kết luận
-   "worker process chậm" chỉ từ manager timeout.
+=> Worker likely never received the message; check consumer
+   availability/routing/permissions. Do not conclude
+   "worker processing is slow" solely from a manager timeout.
 ~~~
 
-**Không xóa queue, sửa JobRepository thành COMPLETED hoặc tăng timeout vô hạn** khi chưa đối soát trạng thái commit và source of truth.
+**Never purge queues, force `JobRepository` to `COMPLETED`, or raise timeouts indefinitely** before reconciling commit state and the authoritative source of truth.
 
-## 38. Anti-patterns khi trace manager worker
+## 38. Anti-Patterns When Tracing Manager-Worker Interaction
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dùng `traceId` làm request correlation ID | Nhiều requests cùng trace, reply bị match sai | Correlation protocol độc lập |
-| Chỉ thêm `traceId` vào log | Không có producer/consumer links trên backend | Instrument/extract/inject context thực |
-| Gắn span `SUCCESS` trong `ItemWriter.write` | Rollback sau writer vẫn hiện success | Đo commit outcome riêng |
-| Giữ span manager mở hàng giờ cho mọi chunks | Trace khổng lồ, timeout/retention | Span per request/partition, links cho async |
-| Một span cho mỗi item ở job 10 triệu records | Telemetry overload/high cost | Span per chunk/partition và sampling |
-| Cho mọi JobParameters vào baggage | PII/secret leak, header quá lớn | Allowlist, bounded baggage |
-| Chỉ kiểm message headers trước adapter | Broker mapper có thể đã drop context | Wire-level tests |
-| Giả định mọi Spring Integration adapter auto-trace | Mất parent context khi đổi transport | Kiểm instrumentation theo version/topology |
-| Tin `reply ACK == DB COMMIT` | Success giả hoặc duplicate retries | Phân biệt milestones và business ledger |
-| Không giữ JobExecution/StepExecution metadata | Khó phân biệt restart/late reply | Gắn IDs vào logs/span attributes |
-| Dùng IDs mỗi chunk làm metric tags | Cardinality bùng nổ | Low-cardinality labels |
-| Không propagate qua executor | Worker root trace/missing MDC | Context-aware executor/test |
-| Không clear MDC sau task | Logs lẫn JobExecution khác | Scope restore/cleanup |
-| Chỉ test `DirectChannel` cùng JVM | Không phát hiện broker header/ACK/reply lỗi | Multi-process broker integration |
-| Traces sampled mất nên nói request không gửi | Kết luận sai | Broker metrics + JobRepository/ledger |
-| Retry request không idempotent | Double business effect | Stable logical operation key + sink dedup |
+| Using `traceId` as request correlation ID | Multiple requests share a trace; replies match wrongly | Independent correlation protocol |
+| Only logging `traceId` | No producer/consumer links in tracing backend | Instrument/inject/extract real context |
+| Marking span `SUCCESS` inside `ItemWriter.write` | Rollback after writer still shows success | Measure actual commit outcome separately |
+| Holding a manager span open for hours across all chunks | Giant traces, timeouts/retention issues | Span per request/partition, links for async |
+| One span per item in a 10M-record job | Telemetry overload/high cost | Span per chunk/partition plus sampling |
+| Putting all `JobParameters` into baggage | PII/secret leaks, oversized headers | Allowlist, bounded baggage |
+| Checking message headers only before the adapter | Broker mapper may have stripped context | Wire-level tests |
+| Assuming all Spring Integration adapters auto-trace | Parent context lost when changing transports | Verify instrumentation per version/topology |
+| Equating `reply ACK == DB COMMIT` | False success or duplicate retries | Distinguish milestones and check business ledger |
+| Dropping JobExecution/StepExecution metadata | Hard to distinguish restarts/late replies | Attach IDs to logs/span attributes |
+| Using per-chunk IDs as metric tags | Cardinality explosion | Low-cardinality labels |
+| Skipping propagation across executors | Worker root traces / missing MDC | Context-aware executor/tests |
+| Failing to clear MDC after task | Logs mix across JobExecutions | Scoped restore/cleanup |
+| Testing only in-JVM `DirectChannel` | Misses broker header/ACK/reply failures | Multi-process broker integration tests |
+| Concluding request wasn't sent because sampled trace is missing | Wrong diagnosis | Broker metrics + JobRepository/ledger |
+| Retrying non-idempotent requests | Double business effects | Stable logical operation key + sink dedup |
 
-## 39. Bài thực hành cuối bài
+## 39. Capstone Lab Exercise
 
-Thiết kế hai jobs Spring Batch trên **Java 17+/Spring Batch 5.x**, dùng **hai manager/worker JVMs** và RabbitMQ (hoặc Kafka/JMS được cấu hình tương đương), mỗi job có dataset bất biến và business output replay-safe.
+Design two Spring Batch jobs on **Java 17+/Spring Batch 5.x**, using **separate manager/worker JVMs** and RabbitMQ (or equivalently configured Kafka/JMS), each with an immutable dataset and replay-safe business output.
 
-**Phần A — remote chunking**
+**Part A — remote chunking**
 
-1. Manager đọc 10.000 items, chia chunks 200, gửi request với `requestCorrelationId` và W3C context.
-2. Worker extract context, tạo consumer/process spans, commit DB và publish reply.
-3. Instrument manager dispatch, worker receive, worker processing/commit, reply publish, manager correlate.
-4. Xác minh producer và worker spans có parent/link đúng; correlation ID độc lập trace ID.
-5. Tạo ba chunks có processing times khác nhau để replies đảo thứ tự; manager vẫn match đúng.
-6. Kill worker sau DB commit trước ACK/reply và để broker redeliver; business effects không nhân đôi.
+1. Manager reads 10,000 items, chunks them by 200, and dispatches requests with `requestCorrelationId` and W3C context.
+2. Worker extracts context, creates consumer/process spans, commits the DB, and publishes replies.
+3. Instrument manager dispatch, worker receive, worker processing/commit, reply publish, and manager correlate.
+4. Verify producer and worker spans carry valid parent/link relationships; keep correlation ID independent of trace ID.
+5. Give three chunks varying processing times so replies arrive out of order; verify the manager still correlates properly.
+6. Kill a worker after DB commit but before ACK/reply and let the broker redeliver; verify business effects are not duplicated.
 
-**Phần B — remote partitioning**
+**Part B — remote partitioning**
 
-7. Manager tạo bốn stable partitions, mỗi worker nhận `StepExecutionRequest` với context metadata phù hợp.
-8. Trace worker `StepExecution` begin/end và các chunk commits; đối chiếu JobRepository.
-9. Tạo failure ở partition3; kiểm manager aggregate đúng failure và worker khác có thể đã commit.
-10. Restart JobInstance, phân biệt JobExecution IDs/StepExecution IDs cũ và mới; reject stale reply.
+7. Manager creates four stable partitions; each worker receives a `StepExecutionRequest` with appropriate context metadata.
+8. Trace worker `StepExecution` begin/end and chunk commits; cross-check `JobRepository`.
+9. Inject a failure in `partition3`; verify the manager aggregates the failure properly while other workers may have committed.
+10. Restart the `JobInstance`, distinguish old vs. new `JobExecution` IDs/`StepExecution` IDs, and reject stale replies.
 
-**Phần C — observability**
+**Part C — observability**
 
-11. Cố tình drop `traceparent` ở một adapter; detect missing context bằng test wire-level.
-12. Cố tình drop reply correlation header; chứng minh trace đúng **không** cứu được protocol.
-13. Thử exporter/collector không sẵn sàng; business job vẫn giữ kết quả đúng, metric export failure báo lỗi.
-14. Lặp với sampling 10% và always-on trong test; quan sát khác biệt cost và dữ liệu JobRepository.
-15. Đo queue wait, worker CPU/DB commit, reply latency và xác định bottleneck có căn cứ.
+11. Intentionally strip `traceparent` in an adapter; detect the missing context with a wire-level test.
+12. Intentionally strip the reply correlation header; prove an intact trace **cannot** rescue a broken protocol.
+13. Simulate exporter/collector unavailability; verify the business job preserves accurate results while export failure metrics report errors.
+14. Repeat with 10% sampling vs. always-on in tests; observe cost differences and `JobRepository` completeness.
+15. Measure queue wait, worker CPU/DB commit, and reply latency to identify the bottleneck with evidence.
 
-**Tiêu chí đạt:** có bằng chứng end-to-end qua **process/broker boundary**, request/reply correlation đúng, spans mô tả trung thực các mốc, worker retry/restart không tạo side effect trùng, dashboard có metrics đủ cho unsampled requests và logs không rò rỉ dữ liệu nhạy cảm.
+**Passing criteria:** end-to-end evidence across the **process/broker boundary**, accurate request/reply correlation, spans faithfully reflecting milestones, worker retries/restarts producing zero duplicate side effects, dashboards providing metrics for unsampled requests, and logs leaking no sensitive data.
 
-## 40. Checklist trước production
+## 40. Production Readiness Checklist
 
-- [ ] Xác định topology chính xác: local partitioning, remote partitioning hay remote chunking.
-- [ ] Có trace/observation ở manager dispatch, broker publish/receive, worker processing, reply và manager correlation.
-- [ ] Phân biệt trace/span ID với correlation ID, JobExecution/StepExecution, partition/chunk và business idempotency key.
-- [ ] Spring Boot/Batch/Integration/Micrometer instrumentation và exporter đã được xác minh **theo version đang chạy**.
-- [ ] W3C `traceparent/tracestate` được inject/extract qua **wire headers**; baggage có policy.
-- [ ] Context được propagate khi `TaskExecutor` chuyển thread; MDC không lẫn dữ liệu giữa tasks.
-- [ ] Span operation được đặt tên ổn định, low-cardinality và có span links phù hợp asynchronous/redelivery.
-- [ ] Không gắn status business COMMITTED từ reader/processor/writer invocation trước transaction commit.
-- [ ] ACK, reply publish, reply receive, manager correlate và StepExecution final outcome có signals riêng.
-- [ ] Late/duplicate/out-of-order replies được nhận biết theo protocol ID; restart không match sai execution.
-- [ ] Multi-manager reply routing được kiểm thử; unknown correlation được báo.
-- [ ] Có idempotent sink và business reconciliation cho retry/redelivery/commit-unknown.
-- [ ] Metrics không phụ thuộc trace sampling, tách request attempts và logical business effects.
-- [ ] Tracing exporter failure không làm mất business correctness.
-- [ ] Không đưa raw payload, secrets, PII, unbounded IDs vào span name/metric labels/baggage.
-- [ ] Có test hai JVM/process và broker thật, wire-level header mapping, reply path và worker kill.
-- [ ] Có test lost context, stale reply, redelivery, rollback sau writer và exporter outage.
-- [ ] Có dashboard manager/broker/worker/quality; dùng JobRepository/ledger làm nguồn outcome.
-- [ ] Có runbook điều tra theo dispatch → broker → worker → transaction → reply → correlation.
-- [ ] Đo latency, queue backlog, DB wait và throughput trước khi quyết định tăng workers.
+- [ ] Topology clearly identified: local partitioning, remote partitioning, or remote chunking.
+- [ ] Traces/observations cover manager dispatch, broker publish/receive, worker processing, reply, and manager correlation.
+- [ ] Trace/span IDs clearly separated from correlation ID, JobExecution/StepExecution, partition/chunk, and business idempotency keys.
+- [ ] Spring Boot/Batch/Integration/Micrometer instrumentation and exporter verified **for the exact running version**.
+- [ ] W3C `traceparent/tracestate` injected/extracted over **wire headers**; baggage governed by policy.
+- [ ] Context propagated when `TaskExecutor` switches threads; MDC never leaks across tasks.
+- [ ] Span operations named stably with low cardinality, using span links appropriately for async/redelivery.
+- [ ] Business `COMMITTED` status never emitted from reader/processor/writer invocation before transaction commit.
+- [ ] ACK, reply publish, reply receive, manager correlate, and `StepExecution` final outcome emit distinct signals.
+- [ ] Late/duplicate/out-of-order replies recognized by protocol ID; restarts never match the wrong execution.
+- [ ] Multi-manager reply routing tested; unknown correlations reported.
+- [ ] Idempotent sink and business reconciliation in place for retry/redelivery/commit-unknown.
+- [ ] Metrics independent of trace sampling, separating request attempts from logical business effects.
+- [ ] Tracing exporter failures never compromise business correctness.
+- [ ] No raw payloads, secrets, PII, or unbounded IDs in span names, metric labels, or baggage.
+- [ ] Integration tests cover two JVMs/processes with a real broker, wire-level header mapping, reply paths, and worker process kill.
+- [ ] Negative tests cover lost context, stale replies, redeliveries, rollbacks after writer, and exporter outages.
+- [ ] Dashboards cover manager/broker/worker/quality; `JobRepository`/ledgers remain the source of truth for outcomes.
+- [ ] Runbook follows dispatch → broker → worker → transaction → reply → correlation.
+- [ ] Latency, queue backlog, DB wait, and throughput measured before deciding to add workers.
 
-**Ghi nhớ:** **Trace manager worker interaction** không chỉ là hiển thị một `traceId` trên log. Trong Spring Batch scaling, phải nhìn được **đường đi request/chunk/partition từ manager qua middleware đến worker rồi trở lại**, phân biệt từng mốc **send–receive–process–commit–reply–correlate** và giữ trace context đúng qua network/thread boundaries. Correlation ID, JobRepository, business idempotency và reconciliation vẫn quyết định tính đúng; tracing, metrics và logs giúp **tìm nơi chậm, nơi lỗi và nơi thiếu bằng chứng** để vận hành batch song song/phân tán an toàn.
+**Key takeaway:** **Tracing manager-worker interaction** is more than printing a `traceId` in logs. In Spring Batch scaling, you must trace the **path of requests/chunks/partitions from the manager through middleware to workers and back**, distinguish every milestone (**send–receive–process–commit–reply–correlate**), and propagate trace context cleanly across network and thread boundaries. Correlation IDs, `JobRepository`, business idempotency, and reconciliation still govern correctness; tracing, metrics, and logs tell you **where things slow down, where they fail, and where evidence is missing** so you can operate parallel and distributed batch jobs safely.

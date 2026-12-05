@@ -1,20 +1,20 @@
-# Chọn bộ lọc phù hợp với chỉ mục của máy chủ
+# Choosing Filters That Match Server Indexes
 
-Trong **Spring Data LDAP**, ứng dụng Java thường đọc entry theo `uid`, email, tên hoặc thành viên nhóm bằng `LdapRepository` và `LdapTemplate`. Một truy vấn LDAP có thể đúng cú pháp, trả về dữ liệu chính xác nhưng vẫn chậm khi máy chủ phải duyệt rất nhiều entry. Nguyên nhân phổ biến là **điều kiện trong search filter không phù hợp với các chỉ mục mà directory server duy trì**, hoặc phạm vi tìm kiếm quá rộng.
+In **Spring Data LDAP**, Java applications commonly read entries by `uid`, email, name, or group membership using `LdapRepository` and `LdapTemplate`. An LDAP query can be syntactically valid and return accurate data yet still be slow when the server has to scan a large number of entries. A common cause is that **the conditions in the search filter do not match the indexes maintained by the directory server**, or the search scope is too broad.
 
-Tối ưu filter vì vậy phải dựa trên **schema, loại so khớp, cấu hình index và dữ liệu thực tế ở máy chủ LDAP**. Spring Data LDAP giúp xây truy vấn và ánh xạ entry thành đối tượng Java, nhưng **không tự tạo chỉ mục cho directory** như một số cơ chế ORM trên cơ sở dữ liệu quan hệ.
+Filter optimization therefore depends on the **schema, matching rules, index configuration, and actual data on the LDAP server**. Spring Data LDAP helps build queries and map entries to Java objects, but it **does not automatically create directory indexes** the way some relational database ORM mechanisms might.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **search base**, **search scope**, **filter** và **server-side index**.
-- Ghép đúng **equality**, **presence**, **substring**, các phép so sánh thứ tự và biểu thức AND/OR với khả năng lập chỉ mục tương ứng.
-- Hiểu độ chọn lọc (*selectivity*), chi phí của wildcard, NOT và điều kiện ít chọn lọc.
-- Viết truy vấn an toàn bằng `LdapQueryBuilder`, kể cả khi nhận giá trị tìm kiếm từ người dùng.
-- Kiểm chứng việc sử dụng index và hiệu năng trên directory thật trước khi kết luận một filter “nhanh”.
+- Distinguish **search base**, **search scope**, **filter**, and **server-side index**.
+- Properly pair **equality**, **presence**, **substring**, ordering comparisons, and AND/OR expressions with corresponding indexing capabilities.
+- Understand selectivity, the cost of wildcards, NOT, and low-selectivity conditions.
+- Write safe queries using `LdapQueryBuilder`, including when accepting search values from users.
+- Verify index usage and performance on a real directory before concluding a filter is "fast".
 
-## 1. Vì sao cùng một LDAP filter có thể nhanh ở server này, chậm ở server khác?
+## 1. Why Can the Same LDAP Filter Be Fast on One Server and Slow on Another?
 
-Xét một cây thông tin thư mục (**DIT**) đơn giản:
+Consider a simple Directory Information Tree (**DIT**):
 
 ```text
 dc=example,dc=org
@@ -22,7 +22,7 @@ dc=example,dc=org
 │   ├── uid=lan
 │   ├── uid=minh
 │   ├── uid=mai
-│   └── ... hàng trăm nghìn entry người dùng
+│   └── ... hundreds of thousands of user entries
 ├── ou=groups
 │   ├── cn=backend
 │   └── cn=qa
@@ -30,13 +30,13 @@ dc=example,dc=org
     └── uid=inventory-app
 ```
 
-Giả sử ứng dụng cần tìm người dùng Lan bằng:
+Suppose the application needs to find user Lan using:
 
 ```ldap
 (&(objectClass=inetOrgPerson)(uid=lan))
 ```
 
-Một LDAP SearchRequest còn có **base** và **scope**, ví dụ:
+An LDAP SearchRequest also has a **base** and **scope**, for example:
 
 ```text
 base   = ou=people,dc=example,dc=org
@@ -44,176 +44,176 @@ scope  = SUBTREE
 filter = (&(objectClass=inetOrgPerson)(uid=lan))
 ```
 
-Máy chủ có thể dùng **equality index của `uid`** để thu hẹp nhanh tập entry ứng viên. Nhưng nếu `uid` chưa được index, server có thể phải kiểm tra rất nhiều entry trong phạm vi search. Cùng filter và dữ liệu, hai directory server có thể chọn kế hoạch xử lý khác nhau do **backend lưu trữ**, **chỉ mục được cấu hình**, **bộ tối ưu truy vấn** và **thống kê dữ liệu** khác nhau.
+The server can use an **equality index on `uid`** to quickly narrow the candidate entries. However, if `uid` is not indexed, the server may have to inspect many entries in the search scope. Given the same filter and data, two directory servers can choose different execution plans due to differences in **storage backends**, **configured indexes**, **query optimizers**, and **data statistics**.
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **DN** | Tên và vị trí của một entry | `uid=lan,ou=people,dc=example,dc=org` |
-| **Search base** | DN gốc của vùng được tìm | `ou=people,dc=example,dc=org` |
-| **Search scope** | Kiểm tra chính base, con trực tiếp hoặc toàn subtree | `BASE`, `ONELEVEL`, `SUBTREE` |
-| **Filter** | Điều kiện entry cần thỏa | `(uid=lan)` |
-| **Index** | Cấu trúc do server duy trì để hỗ trợ tra cứu một thuộc tính/kiểu so khớp | Equality index trên `uid` |
-| **Schema/matching rule** | Quy định giá trị thuộc tính được so khớp ra sao | Quy tắc so sánh `uid`, `cn`, số, thời gian |
+| **DN** | Name and location of an entry | `uid=lan,ou=people,dc=example,dc=org` |
+| **Search base** | Root DN of the region being searched | `ou=people,dc=example,dc=org` |
+| **Search scope** | Inspect the base itself, direct children, or entire subtree | `BASE`, `ONELEVEL`, `SUBTREE` |
+| **Filter** | Condition entries must satisfy | `(uid=lan)` |
+| **Index** | Server-maintained structure to accelerate lookups for an attribute/matching rule | Equality index on `uid` |
+| **Schema/matching rule** | Defines how attribute values are compared | Comparison rules for `uid`, `cn`, numbers, timestamps |
 
-**Điểm cốt lõi:** một filter “dùng được index” chỉ có ý nghĩa khi máy chủ **thực sự có index phù hợp và chọn sử dụng nó**. Không nên suy luận hiệu năng chỉ từ cách nhìn chuỗi filter.
+**Key takeaway:** saying a filter "can use an index" only matters when the server **actually has the matching index and chooses to use it**. Do not infer performance merely by looking at the filter string.
 
-## 2. Index LDAP ánh xạ theo thuộc tính và kiểu so khớp
+## 2. LDAP Indexes Map to Attributes and Matching Types
 
-LDAP filter không chỉ chứa tên thuộc tính, mà còn chứa **phép so khớp**. Với OpenLDAP, các tên index thông dụng gồm `eq` (equality), `pres` (presence), `sub` (substring) và `approx` (gần đúng). Đây là **tên cấu hình của OpenLDAP**; các directory server khác có tên, khả năng và cơ chế tối ưu riêng.
+An LDAP filter specifies not only an attribute name, but also a **matching operation**. In OpenLDAP, common index types include `eq` (equality), `pres` (presence), `sub` (substring), and `approx` (approximate). These are **OpenLDAP configuration names**; other directory servers have their own names, capabilities, and optimization mechanisms.
 
-| Filter | Loại so khớp | Index liên quan (ví dụ OpenLDAP) | Điều cần biết |
+| Filter | Matching Type | Related Index (OpenLDAP example) | What to Know |
 | --- | --- | --- | --- |
-| `(uid=lan)` | Equality | `uid eq` | Phù hợp truy vấn ID chính xác, thường có độ chọn lọc cao |
-| `(mail=lan@example.org)` | Equality | `mail eq` | Phù hợp nếu thường tìm theo email và server có index |
-| `(mail=*)` | Presence | `mail pres` | Tìm entry có `mail`; có thể khớp phần lớn directory |
-| `(cn=Lan*)` | Substring, tiền tố | `cn sub` hoặc `subinitial` | Hiệu quả tùy index substring và cách phân tích tiền tố |
-| `(cn=*Lan*)` | Substring, chứa | `cn sub` hoặc `subany` | Có thể nhiều ứng viên; index không bảo đảm truy vấn rẻ |
-| `(cn=*Lan)` | Substring, hậu tố | `cn sub` hoặc `subfinal` | Phụ thuộc loại substring index server hỗ trợ |
-| `(cn~=Lan)` | Approximate | `cn approx` nếu hỗ trợ | Thuật toán gần đúng không chuẩn hóa thành một cách duy nhất cho mọi server |
-| `(employeeNumber>=1000)` | Ordering | Phụ thuộc ordering rule/backend | Không mặc định được hỗ trợ bởi `eq` |
-| `(employeeNumber<=2000)` | Ordering | Phụ thuộc ordering rule/backend | Không mặc định là so sánh số nếu schema mô tả chuỗi |
-| `(!(mail=*))` | NOT + Presence | Không có “index NOT” phổ quát | Có thể phải xét tập lớn; cần đo thực tế |
+| `(uid=lan)` | Equality | `uid eq` | Fits exact ID lookups, usually high selectivity |
+| `(mail=lan@example.org)` | Equality | `mail eq` | Fits frequent exact email lookups when indexed |
+| `(mail=*)` | Presence | `mail pres` | Finds entries having `mail`; may match most of the directory |
+| `(cn=Lan*)` | Substring, prefix | `cn sub` or `subinitial` | Effectiveness depends on substring index and prefix selectivity |
+| `(cn=*Lan*)` | Substring, contains | `cn sub` or `subany` | Can produce many candidates; an index does not guarantee a cheap query |
+| `(cn=*Lan)` | Substring, suffix | `cn sub` or `subfinal` | Depends on which substring index types the server supports |
+| `(cn~=Lan)` | Approximate | `cn approx` if supported | Approximate algorithms are not standardized identically across servers |
+| `(employeeNumber>=1000)` | Ordering | Depends on ordering rule/backend | Not automatically served by `eq` |
+| `(employeeNumber<=2000)` | Ordering | Depends on ordering rule/backend | Not guaranteed numeric comparison if schema defines a string |
+| `(!(mail=*))` | NOT + Presence | No universal "NOT index" | May require evaluating a large set; must measure in practice |
 
-Đây là **quan hệ khả năng**, không phải quy tắc “có index là truy vấn chắc chắn dùng index”. Ví dụ, OpenLDAP có thể khai báo `cn sub` nhưng một mẫu chứa quá phổ biến vẫn trả rất nhiều entry. Mặt khác, server khác có thể tối ưu một phép so khớp bằng cơ chế riêng mà không có cấu hình `eq/pres/sub` giống OpenLDAP.
+This is a **capability relationship**, not a rule that "having an index guarantees the query uses it". For instance, OpenLDAP might have `cn sub` configured, yet a very common contains pattern still returns many entries. Conversely, another server may optimize a matching operation through its own mechanism without `eq/pres/sub` settings like OpenLDAP.
 
-### 2.1. Matching rule là điều kiện nền tảng
+### 2.1. Matching Rules Are the Foundation
 
-Schema định nghĩa các **matching rule** áp dụng cho thuộc tính. Ví dụ, equality trên `cn` có thể dùng quy tắc bỏ qua khác biệt chữ hoa/chữ thường, trong khi thuộc tính dạng số dùng quy tắc khác. Index được xây trên cách server **chuẩn hóa giá trị theo matching rule**, không nhất thiết dựa vào phép so sánh chuỗi Java.
+The schema defines the **matching rules** applied to each attribute. For example, equality on `cn` may use a case-insensitive rule, whereas numeric attributes use a different rule. Indexes are built on how the server **normalizes values per the matching rule**, not necessarily on Java string comparison.
 
-Không nên giả định:
+Do not assume:
 
-- `(uid=LAN)` tương đương hay khác `(uid=lan)` giống hệt `"LAN".equals("lan")`.
-- `(employeeNumber>=100)` luôn so sánh như số nguyên Java.
-- Mọi thuộc tính cho phép equality đều hỗ trợ substring hoặc approximate.
-- Chỉ cần khai báo `sub` trên một attribute là mọi dạng tìm văn bản đều tối ưu như một full-text search engine.
+- `(uid=LAN)` matches or differs from `(uid=lan)` identically to `"LAN".equals("lan")`.
+- `(employeeNumber>=100)` always compares as a Java integer.
+- Every attribute supporting equality also supports substring or approximate matching.
+- Simply declaring `sub` on an attribute makes every text search perform like a dedicated full-text search engine.
 
-Trước khi chọn index hay filter, cần đọc schema của attribute và khả năng matching rule của directory thật.
+Before choosing an index or filter, inspect the attribute's schema and matching-rule support on the target directory.
 
-## 3. Ưu tiên equality cho khóa tra cứu chính xác
+## 3. Prefer Equality for Exact Lookup Keys
 
-### 3.1. Từ yêu cầu nghiệp vụ đến filter
+### 3.1. From Business Requirement to Filter
 
-Khi nghiệp vụ đã có `uid` chính xác, sử dụng **equality**:
+When the business logic already has an exact `uid`, use **equality**:
 
 ```ldap
 (uid=lan)
 ```
 
-Nếu chỉ quan tâm loại người dùng `inetOrgPerson`, thêm điều kiện `objectClass`:
+If you only want `inetOrgPerson` user entries, add the `objectClass` condition:
 
 ```ldap
 (&(objectClass=inetOrgPerson)(uid=lan))
 ```
 
-Giả sử server có index equality trên `uid` và `objectClass`, truy vấn này có thể thu hẹp ứng viên hiệu quả. Thường `uid=lan` chọn lọc hơn `objectClass=inetOrgPerson` trong nhánh chứa nhiều người dùng. Bộ tối ưu có thể dùng một hoặc nhiều index rồi kiểm tra điều kiện còn lại; **thứ tự viết các điều kiện trong AND không phải lệnh buộc server dùng index theo thứ tự đó**.
+Assuming the server has equality indexes on `uid` and `objectClass`, this query can narrow candidates efficiently. Usually `uid=lan` is much more selective than `objectClass=inetOrgPerson` in a branch full of users. The optimizer may intersect multiple indexes or use one and verify the remaining conditions; **the clause order in an AND filter is not a portable directive forcing the server to evaluate indexes in that order**.
 
-Một cặp filter dễ thấy khác biệt:
+A clear pair of filters illustrating the difference:
 
 ```ldap
-# Biết chính xác uid: dùng equality
+# Exact uid known: use equality
 (uid=lan)
 
-# Tìm mọi uid bắt đầu bằng lan: dùng substring
+# Find all uids starting with lan: use substring
 (uid=lan*)
 ```
 
-Hai filter **không tương đương**. Nếu ứng dụng đã có `uid` chính xác mà vẫn dùng `(uid=lan*)`, tập kết quả có thể chứa cả `lan01`, `lan.test` và nhiều entry khác, đồng thời có thể bỏ lỡ lợi ích equality index.
+These two filters are **not equivalent**. If the application already knows the exact `uid` but still sends `(uid=lan*)`, the result set can include `lan01`, `lan.test`, and other entries, while also missing equality-index benefits.
 
-### 3.2. Độ chọn lọc quan trọng hơn số điều kiện
+### 3.2. Selectivity Matters More Than Clause Count
 
-**Selectivity** là mức độ một điều kiện giảm số entry ứng viên. Nếu thư mục có 500.000 người dùng, điều kiện `(objectClass=inetOrgPerson)` có thể khớp gần hết; `(uid=lan)` chỉ khớp vài entry hoặc một entry theo chính sách hệ thống.
+**Selectivity** is how much a condition reduces the candidate entries. In a directory with 500,000 users, `(objectClass=inetOrgPerson)` may match almost all of them, whereas `(uid=lan)` matches only a few entries or a single entry per system policy.
 
-Minh họa **giả định**, không phải số liệu benchmark:
+**Hypothetical** illustration, not benchmark numbers:
 
-| Điều kiện | Entry khớp trên 500.000 | Độ chọn lọc |
+| Condition | Matching Entries out of 500,000 | Selectivity |
 | --- | ---: | --- |
-| `(objectClass=inetOrgPerson)` | 485.000 | Thấp |
-| `(mail=*)` | 470.000 | Thấp |
-| `(ou=Engineering)` | 25.000 | Trung bình, nếu attribute được lưu trên entry |
-| `(uid=lan)` | 1 | Rất cao |
+| `(objectClass=inetOrgPerson)` | 485,000 | Low |
+| `(mail=*)` | 470,000 | Low |
+| `(ou=Engineering)` | 25,000 | Medium, if stored as an attribute on entries |
+| `(uid=lan)` | 1 | Very high |
 
-Lưu ý `ou=Engineering` trong ví dụ là **giá trị thuộc tính** của một entry; nó không đồng nghĩa entry nằm dưới container `ou=Engineering` trong DIT. Khi ứng dụng muốn giới hạn **vị trí trong cây**, chọn search base/scope phù hợp.
+Note that `ou=Engineering` in this example is an **attribute value** on an entry; it does not mean the entry lives under the `ou=Engineering` container in the DIT. When the application wants to restrict **tree location**, choose the appropriate search base/scope.
 
-## 4. Substring filter: khi nào cần, khi nào quá đắt?
+## 4. Substring Filters: When Needed, When Too Expensive?
 
-LDAP substring filter dùng dấu `*` ở vị trí đặc biệt:
+LDAP substring filters use `*` at specific positions:
 
 ```ldap
-(cn=Nguyen*)       # Giá trị cn bắt đầu bằng Nguyen
-(cn=*Nguyen)       # Giá trị cn kết thúc bằng Nguyen
-(cn=*Nguyen*)      # Giá trị cn chứa Nguyen
-(cn=Ngu*Van*An)    # Nhiều thành phần theo thứ tự
+(cn=Nguyen*)       # cn starts with Nguyen
+(cn=*Nguyen)       # cn ends with Nguyen
+(cn=*Nguyen*)      # cn contains Nguyen
+(cn=Ngu*Van*An)    # Multiple parts in order
 ```
 
-Trong OpenLDAP, các lựa chọn index có thể bao gồm `subinitial`, `subany`, `subfinal` hoặc `sub`. Với server và cấu hình hỗ trợ, prefix như `(cn=Nguyen*)` có thể thuận lợi hơn tìm chuỗi nằm ở vị trí bất kỳ `(cn=*Nguyen*)`.
+In OpenLDAP, index options may include `subinitial`, `subany`, `subfinal`, or `sub`. On supporting servers and configurations, a prefix filter such as `(cn=Nguyen*)` can be more favorable than an arbitrary contains filter `(cn=*Nguyen*)`.
 
-Tuy nhiên, **không thể tuyên bố prefix luôn nhanh hơn contains trên mọi directory**. Index có hay không, độ dài tiền tố, quy tắc phân mảnh substring, phân phối tên và tối ưu của backend đều ảnh hưởng. Một prefix quá ngắn như `(cn=N*)` có thể trả về tập rất lớn.
+However, **you cannot claim prefix is always faster than contains across every directory**. Index presence, prefix length, substring key splitting rules, name distribution, and backend optimizations all play a role. A very short prefix like `(cn=N*)` can still match a huge set.
 
-### 4.1. Tìm “chứa từ khóa” không miễn phí
+### 4.1. "Contains Keyword" Search Is Not Free
 
-Nếu sản phẩm yêu cầu người dùng gõ bất kỳ đoạn nào trong tên, `(cn=*an*)` có thể có rất nhiều ứng viên. Nên xem xét:
+If a product requirement lets users type any fragment of a name, `(cn=*an*)` can match very many candidates. Consider:
 
-- Có thể làm rõ yêu cầu thành **tìm theo tiền tố** hoặc **tìm chính xác mã định danh** không?
-- Có thể giới hạn search base vào một OU hoặc một nhóm dữ liệu đủ nhỏ không?
-- Server có substring index phù hợp và thống kê chứng minh nó được dùng không?
-- Có nên yêu cầu độ dài tối thiểu của từ khóa và giới hạn số kết quả không?
-- Nếu yêu cầu là fuzzy/full-text search phức tạp, LDAP search có còn là công cụ phù hợp hay cần một hệ thống tìm kiếm chuyên dụng?
+- Can the requirement be refined to **prefix search** or **exact identifier lookup**?
+- Can the search base be restricted to a sufficiently small OU or data branch?
+- Does the server have an appropriate substring index, and do statistics prove it is being used?
+- Should a minimum keyword length and result limit be enforced?
+- If complex fuzzy/full-text search is required, is LDAP search still the right tool, or is a dedicated search engine needed?
 
-Giới hạn số kết quả giúp giảm khối lượng dữ liệu trả về và chi phí ánh xạ Java, nhưng **không tự bảo đảm máy chủ không cần quét nhiều entry để tìm chúng**.
+Limiting the result count reduces returned payload and Java mapping overhead, but **does not automatically prevent the server from scanning many entries to find them**.
 
-### 4.2. Presence filter có thể ít giá trị chọn lọc
+### 4.2. Presence Filters Often Have Low Selectivity
 
 ```ldap
 (mail=*)
 ```
 
-Presence filter chỉ kiểm tra thuộc tính `mail` có tồn tại. Trong directory mà gần như mọi người dùng đều có email, điều kiện này vẫn khớp gần như toàn bộ nhánh `ou=people`. OpenLDAP khuyến nghị **chỉ thêm presence index khi thuộc tính đủ hiếm và truy vấn presence thực sự phổ biến**, vì index quá ít chọn lọc có thể không đáng chi phí lưu trữ và cập nhật.
+A presence filter only checks whether the `mail` attribute exists. In a directory where nearly every user has an email address, this condition still matches almost the entire `ou=people` branch. OpenLDAP recommends **adding a presence index only when the attribute is sufficiently rare and presence queries are actually common**, because low-selectivity indexes may not justify their storage and update costs.
 
-Đừng xem `(objectClass=*)` hoặc `(mail=*)` là “filter vô hại” trong một subtree khổng lồ. Chúng có ý nghĩa đúng về dữ liệu nhưng không nhất thiết giúp tối ưu.
+Do not treat `(objectClass=*)` or `(mail=*)` as "harmless filters" across a massive subtree. They are valid data semantics, not automatic optimizations.
 
-## 5. AND, OR và NOT: kết hợp nhiều điều kiện có index
+## 5. AND, OR, and NOT: Combining Multiple Indexed Conditions
 
-### 5.1. AND: dùng điều kiện chọn lọc cao
+### 5.1. AND: Rely on High-Selectivity Conditions
 
 ```ldap
 (&(objectClass=inetOrgPerson)(uid=lan)(mail=*))
 ```
 
-Đây là AND gồm ba điều kiện. Nếu `uid=lan` rất chọn lọc và được index, máy chủ có thể dùng nó để giảm ứng viên rồi xác minh hai điều kiện khác. Viết thêm `mail=*` chỉ có ích về **ngữ nghĩa nghiệp vụ** nếu yêu cầu phải có email; nó không mặc nhiên làm truy vấn nhanh hơn.
+This is an AND of three conditions. If `uid=lan` is highly selective and indexed, the server can use it to narrow candidates and then check the other two conditions. Adding `mail=*` is useful for **business semantics** if having an email is required; it does not inherently make the query faster.
 
-Với server cụ thể, optimizer có thể lấy giao của những tập ứng viên từ nhiều index hoặc chọn một chỉ mục hiệu quả nhất. **Thứ tự các mệnh đề trong chuỗi LDAP không phải hint tối ưu truy vấn có tính di động**. Cần đo trên server thực tế.
+On a given server, the optimizer may intersect candidate sets from multiple indexes or pick the single most effective index. **Clause order in the LDAP filter string is not a portable query hint.** Measure on the real server.
 
-### 5.2. OR: mỗi nhánh đều cần được xem xét
+### 5.2. OR: Every Branch Must Be Considered
 
 ```ldap
 (|(uid=lan)(uid=mai))
 ```
 
-Nếu cả hai nhánh là equality trên `uid` đã được index, server có thể kết hợp kết quả hiệu quả. Nhưng:
+If both branches are equality checks on an indexed `uid`, the server can combine results efficiently. However:
 
 ```ldap
 (|(uid=lan)(cn=*an*))
 ```
 
-Nhánh `cn=*an*` có thể trả rất nhiều ứng viên, làm tổng truy vấn tốn tài nguyên dù nhánh `uid=lan` rất chọn lọc. Một OR có một nhánh không được index có thể buộc server thực hiện kế hoạch đắt hơn; hành vi cụ thể phụ thuộc backend.
+The `cn=*an*` branch can return many candidates, making the overall query expensive even though `uid=lan` is very selective. An OR with one unindexed branch can force the server into a costlier plan; exact behavior depends on the backend.
 
-Khi nghiệp vụ thực chất là “ưu tiên tra cứu ID, nếu không có mới tìm tên”, **hai truy vấn có điều kiện** đôi khi dễ kiểm soát hơn một OR quá rộng; nhưng phải xét đúng yêu cầu sản phẩm, tính nhất quán và số lượt mạng. Không tự tách OR nếu ứng dụng thực sự cần hợp kết quả của cả hai nhánh.
+When the real business rule is "look up by ID first, and only search by name if not found," **two conditional queries** are sometimes easier to control than one overly broad OR; still, evaluate product requirements, consistency, and network round trips. Do not split an OR if the application genuinely needs the union of both branches.
 
-### 5.3. NOT và điều kiện không xác định
+### 5.3. NOT and Undefined Conditions
 
 ```ldap
 (!(mail=*))
 ```
 
-Đây là filter tìm entry **không có thuộc tính `mail`**. Nếu phần lớn entry đều có `mail`, kết quả ít nhưng máy chủ có thể phải đánh giá vùng dữ liệu rộng vì phép phủ định không phải kiểu index chọn lọc thuận tiện ở mọi backend.
+This filter finds entries **without a `mail` attribute**. If most entries have `mail`, the result count is small, yet the server may have to evaluate a wide data range because negation is not an index-friendly selective condition on every backend.
 
-LDAP có ngữ nghĩa filter ba giá trị: **TRUE, FALSE, Undefined**. Với một số matching rule hoặc thuộc tính không được hỗ trợ, `(!(attr=value))` không thể tùy tiện hiểu là “mọi entry không bằng value”. Nếu mục tiêu là thuộc tính không tồn tại, biểu diễn trực tiếp `(!(attr=*))` và kiểm tra server.
+LDAP uses three-valued filter logic: **TRUE, FALSE, Undefined**. For some matching rules or unsupported attributes, `(!(attr=value))` cannot casually be read as "every entry not equal to value." If your goal is missing attributes, write `(!(attr=*))` directly and verify server behavior.
 
-Không nên cố “tối ưu” bằng cách biến đổi filter làm thay đổi ngữ nghĩa; trước hết xác định chính xác tập kết quả cần trả về.
+Do not try to "optimize" by rewriting a filter in a way that changes its semantics; establish the exact required result set first.
 
-## 6. Search base và scope: thu hẹp vùng dữ liệu trước khi lọc
+## 6. Search Base and Scope: Narrowing the Data Region Before Filtering
 
-Giả sử cùng một `uid=lan` có thể tồn tại ở `ou=people` và `ou=contractors`:
+Suppose the same `uid=lan` can exist under both `ou=people` and `ou=contractors`:
 
 ```text
 dc=example,dc=org
@@ -224,23 +224,23 @@ dc=example,dc=org
     └── uid=lan
 ```
 
-Tìm từ `dc=example,dc=org` với `SUBTREE` có thể phải xét nhiều nhánh và trả về **hai entry**; tìm từ `ou=people` theo scope phù hợp chỉ xét nhánh người dùng nội bộ.
+Searching from `dc=example,dc=org` with `SUBTREE` may examine multiple branches and return **two entries**; searching from `ou=people` with an appropriate scope examines only internal users.
 
-| Search scope | Vùng được xét với base `ou=people` |
+| Search scope | Region examined with base `ou=people` |
 | --- | --- |
-| `OBJECT`/`BASE` | Chỉ chính entry `ou=people` |
-| `ONELEVEL` | Các entry con trực tiếp, chẳng hạn `uid=lan`, `uid=minh` |
-| `SUBTREE` | Base cùng toàn bộ hậu duệ ở mọi cấp dưới base |
+| `OBJECT`/`BASE` | Only the `ou=people` entry itself |
+| `ONELEVEL` | Direct child entries, such as `uid=lan`, `uid=minh` |
+| `SUBTREE` | The base and all descendants at every level beneath it |
 
-Thu hẹp base/scope có thể giảm số entry server cần xem xét và giảm rủi ro truy xuất nhầm dữ liệu. Nhưng việc chọn base phải dựa trên **vị trí nghiệp vụ thực sự**: dùng `ONELEVEL` sẽ bỏ sót những người dùng nằm sâu dưới OU con nếu hệ thống cho phép cấu trúc đó.
+Narrowing base/scope can reduce the entries the server must evaluate and lower the risk of fetching unintended data. However, base selection must match the **actual business location**: using `ONELEVEL` will miss users nested inside child OUs if the directory structure permits them.
 
-**Không biến search base thành một giá trị người dùng có thể tự do nhập**. Nó ảnh hưởng phạm vi dữ liệu và quyền truy vấn, khác với việc escape giá trị filter. Ứng dụng nên xác định base/scope theo quy tắc được cho phép.
+**Never let users freely supply the search base.** It governs data scope and query boundaries, unlike escaping filter values. The application should determine base/scope using permitted rules.
 
-## 7. Viết filter bằng Spring LDAP mà vẫn dùng được index
+## 7. Writing Filters with Spring LDAP While Preserving Index Usage
 
-### 7.1. Equality filter an toàn với `LdapQueryBuilder`
+### 7.1. Safe Equality Filter with `LdapQueryBuilder`
 
-Một dịch vụ tìm tên hiển thị theo `uid`:
+A service looking up a display name by `uid`:
 
 ```java
 import java.util.List;
@@ -273,20 +273,20 @@ public class PersonDirectorySearch {
 }
 ```
 
-Giả định `LdapContextSource` đã cấu hình base `dc=example,dc=org`; vậy `ou=people` là **base tương đối**. Trong ví dụ, `.is(uid)` tạo equality condition và **mã hóa ký tự đặc biệt của giá trị**; nó phù hợp với index equality trên `uid` nếu server có index đó. `.attributes("cn")` chỉ yêu cầu thuộc tính cần trả về, giảm dữ liệu mạng và công sức ánh xạ. `.countLimit(100)` là giới hạn kết quả, **không phải yêu cầu server dùng index**.
+Assuming `LdapContextSource` is configured with base `dc=example,dc=org`, `ou=people` is a **relative base**. In this example, `.is(uid)` generates an equality condition and **encodes special characters in the value**; it aligns with an equality index on `uid` if the server has one. `.attributes("cn")` requests only the needed attribute, reducing network data and mapping work. `.countLimit(100)` limits results; it **does not force the server to use an index**.
 
-Không dùng cách nối chuỗi sau với dữ liệu từ client:
+Never use string concatenation like the following with client input:
 
 ```java
-// KHÔNG AN TOÀN: chuỗi nhập có thể thay đổi cú pháp filter.
+// UNSAFE: user input can alter filter syntax.
 String filter = "(&(objectClass=inetOrgPerson)(uid=" + userInput + "))";
 ```
 
-Input chứa dấu `*` hoặc dấu ngoặc có thể biến yêu cầu equality thành substring hoặc thay đổi logic truy vấn. Dùng builder đúng loại so khớp giúp giữ ngữ nghĩa và tránh **LDAP filter injection**.
+Input containing `*` or parentheses can turn an equality lookup into a substring search or alter query logic. Using the builder with the right matching method preserves semantics and prevents **LDAP filter injection**.
 
-### 7.2. Substring cố định và prefix do người dùng nhập
+### 7.2. Fixed Substring and User-Provided Prefix
 
-Khi mẫu do ứng dụng **cố định** và chủ động muốn tìm tiền tố:
+When the pattern is **fixed** by the application and you intentionally want a prefix match:
 
 ```java
 LdapQuery query = LdapQueryBuilder.query()
@@ -294,9 +294,9 @@ LdapQuery query = LdapQueryBuilder.query()
         .where("cn").like("Lan*");
 ```
 
-Spring LDAP có `like(...)` cho filter chứa wildcard. **Cẩn thận:** `like` cố ý giữ dấu `*` làm wildcard; vì thế **không** truyền trực tiếp chuỗi người dùng để giả vờ so khớp chính xác.
+Spring LDAP provides `like(...)` for wildcard filters. **Be careful:** `like` intentionally preserves `*` as a wildcard, so **do not** pass raw user strings to it expecting exact matching.
 
-Nếu muốn tính năng “tên bắt đầu bằng tiền tố người dùng nhập”, có thể giữ dấu sao do **ứng dụng quyết định** bên ngoài tham số đã escape:
+If you want a "name starts with user-provided prefix" feature, keep the **application-controlled** wildcard outside the escaped parameter:
 
 ```java
 public List<String> findNamesByPrefix(String userPrefix) {
@@ -317,13 +317,13 @@ public List<String> findNamesByPrefix(String userPrefix) {
 }
 ```
 
-Ở đây, `filter(String, Object...)` của Spring LDAP **escape các tham số**, còn `*` được viết cố định trong filter format để tạo substring **prefix**. Input chứa dấu `*` được xem là một phần giá trị của tiền tố, không tự mở rộng thành wildcard tùy ý. Không cho client điều khiển **tên thuộc tính** hoặc toàn bộ chuỗi filter nếu không có cơ chế allowlist/kiểm soát riêng.
+Here, Spring LDAP's `filter(String, Object...)` **escapes the parameter**, while `*` is hardcoded in the filter template to create a **prefix** substring filter. Any `*` inside `userPrefix` is escaped as literal data rather than becoming an arbitrary wildcard. Do not let clients control **attribute names** or the entire filter string without dedicated allowlists/validation.
 
-Ví dụ trên còn cần áp dụng giới hạn độ dài tối đa, quy tắc chuẩn hóa input, authorization và chính sách lỗi phù hợp với ứng dụng thật. Độ dài tối thiểu 3 chỉ là lựa chọn minh họa, không phải giới hạn chuẩn của LDAP hay yêu cầu tối ưu chung cho mọi directory.
+A real application should also enforce maximum length, input normalization, authorization, and proper error handling. A minimum length of 3 is only an illustrative choice, not an LDAP standard or universal optimization rule.
 
-### 7.3. Spring Data LDAP repository
+### 7.3. Spring Data LDAP Repositories
 
-Với entity `@Entry`, `@Id` và `@Attribute` được ánh xạ đúng, repository có thể khai báo:
+With an entity properly mapped via `@Entry`, `@Id`, and `@Attribute`, a repository can declare:
 
 ```java
 import java.util.List;
@@ -334,13 +334,13 @@ public interface PersonRepository extends LdapRepository<Person> {
 }
 ```
 
-Phương thức `findByUid` thể hiện một truy vấn theo **thuộc tính `uid` đã ánh xạ**. Nếu filter thực tế là equality và directory duy trì equality index tương ứng, repository có thể hưởng lợi. Nhưng **Spring Data LDAP không tự thêm `olcDbIndex` hoặc cấu hình index trên server**. Phải đối chiếu bộ lọc sinh ra, search base/scope và các tính năng repository với phiên bản framework đang dùng.
+The `findByUid` method represents a query on the **mapped `uid` attribute**. If the generated filter is equality and the directory maintains the corresponding equality index, the repository can benefit from it. However, **Spring Data LDAP does not add `olcDbIndex` or configure server indexes**. Verify the generated filter, search base/scope, and repository behavior for your framework version.
 
-Khi yêu cầu tối ưu cần kiểm soát chính xác filter, vùng tìm hoặc thuộc tính được trả về, `LdapTemplate` với `LdapQueryBuilder` thường cho phép thể hiện lựa chọn một cách trực tiếp và dễ kiểm chứng hơn.
+When optimization requires precise control over the filter, search region, or returning attributes, `LdapTemplate` with `LdapQueryBuilder` generally expresses those choices more directly and verifiably.
 
-## 8. Ví dụ chỉ mục bên máy chủ OpenLDAP
+## 8. OpenLDAP Server-Side Index Example
 
-Với OpenLDAP sử dụng cấu hình `cn=config` và backend hỗ trợ indexing, quản trị viên có thể khai báo trong cấu hình database các chỉ mục như:
+In OpenLDAP using `cn=config` and an indexing-capable backend, an administrator can declare database indexes such as:
 
 ```ldif
 olcDbIndex: objectClass eq
@@ -349,100 +349,100 @@ olcDbIndex: mail eq
 olcDbIndex: cn sub
 ```
 
-Đây là **đoạn minh họa cú pháp cấu hình index**, không phải một entry người dùng hoàn chỉnh để Add trực tiếp. Nó nói rằng:
+This is an **illustrative index configuration snippet**, not a complete user entry for Add. It specifies that:
 
-- `objectClass eq` hỗ trợ tìm theo object class.
-- `uid eq` hỗ trợ equality filter trên mã người dùng.
-- `mail eq` hỗ trợ equality filter email.
-- `cn sub` hỗ trợ substring match trên common name theo khả năng backend.
+- `objectClass eq` supports lookups by object class.
+- `uid eq` supports equality filters on user ID.
+- `mail eq` supports equality filters on email.
+- `cn sub` supports substring matching on common name per backend capabilities.
 
-OpenLDAP cũng có loại `pres`, `approx`, `subinitial`, `subany`, `subfinal`. Không nên thêm tất cả index “cho chắc”: mỗi index tốn dung lượng và chi phí duy trì khi **Add/Modify/Delete**. Index có ích khi phù hợp với truy vấn thường gặp và dữ liệu có độ chọn lọc phù hợp.
+OpenLDAP also has `pres`, `approx`, `subinitial`, `subany`, and `subfinal`. Do not add every index "just in case": each index consumes storage and maintenance overhead on **Add/Modify/Delete**. Indexes help when they align with frequent queries and sufficiently selective data.
 
-**Giới hạn ví dụ:** các tên `olcDbIndex` và `eq/pres/sub` là quy ước OpenLDAP; chúng **không phải annotation Spring Data LDAP, không phải chuẩn cấu hình chung** cho Microsoft Active Directory, 389 Directory Server hoặc mọi sản phẩm LDAP. Directory khác có giao diện quản trị và cơ chế index riêng. Khi thay đổi index trên server đang chạy, cần hiểu quy trình xây dựng lại chỉ mục, tải hệ thống, backup và cách kiểm tra hoàn tất theo hướng dẫn của phiên bản server.
+**Scope of this example:** `olcDbIndex` and `eq/pres/sub` are OpenLDAP conventions; they are **not Spring Data LDAP annotations and not a universal configuration standard** for Microsoft Active Directory, 389 Directory Server, or every LDAP product. Other directories have their own administrative interfaces and indexing mechanisms. When changing indexes on a running server, follow your server version's documentation regarding reindexing procedures, system load, backups, and completion checks.
 
-### 8.1. Cách chọn danh sách index theo workload
+### 8.1. Choosing Indexes Based on Workload
 
-Thay vì cấu hình mọi thuộc tính, hãy xuất phát từ **bộ lọc đang được ứng dụng sử dụng nhiều nhất**:
+Instead of indexing every attribute, start from the **most frequent filters executed by the application**:
 
-| Workload | Filter điển hình | Index cần xem xét ở OpenLDAP |
+| Workload | Typical Filter | OpenLDAP Index to Consider |
 | --- | --- | --- |
-| Đăng nhập/tra cứu user ID bằng tài khoản dịch vụ | `(uid=lan)` | `uid eq` |
-| Tìm người dùng theo email chính xác | `(mail=lan@example.org)` | `mail eq` |
-| Tìm tên theo prefix | `(cn=Lan*)` | `cn sub` hoặc `subinitial` |
-| Chỉ đọc entry thuộc một object class | `(objectClass=inetOrgPerson)` | `objectClass eq`, nhưng thường ít chọn lọc |
-| Tìm những entry thiếu email | `(!(mail=*))` | Đo thực tế; không mặc định thêm `mail pres` sẽ tốt |
-| Tìm user theo thuộc tính tùy chỉnh `employeeId` | `(employeeId=A1234)` | `employeeId eq` nếu schema/index hỗ trợ |
+| Login / user ID lookup via service account | `(uid=lan)` | `uid eq` |
+| Exact user lookup by email | `(mail=lan@example.org)` | `mail eq` |
+| Prefix name search | `(cn=Lan*)` | `cn sub` or `subinitial` |
+| Filtering entries of a single object class | `(objectClass=inetOrgPerson)` | `objectClass eq`, though often low selectivity |
+| Finding entries missing email | `(!(mail=*))` | Measure in practice; do not assume adding `mail pres` helps |
+| Looking up users by custom `employeeId` attribute | `(employeeId=A1234)` | `employeeId eq` if schema/index supports it |
 
-Tên `employeeId` chỉ là **ví dụ thuộc tính tùy chỉnh**; không phải mọi LDAP directory đều có tên thuộc tính đó. Phải xác minh schema và matching rule trước khi dùng.
+`employeeId` is merely an **example custom attribute**; not every LDAP directory defines that attribute name. Verify the schema and matching rules before using it.
 
-## 9. Chọn filter theo một quy trình thực tế
+## 9. A Practical Workflow for Choosing Filters
 
-### Bước 1: Xác định đúng yêu cầu dữ liệu
+### Step 1: Clarify the Exact Data Requirement
 
-Hỏi rõ ứng dụng cần **đúng một người theo mã**, danh sách người trong OU, tìm tên theo tiền tố hay tìm chuỗi bất kỳ. Nếu đã biết `uid` chính xác, đừng dùng contains search chỉ vì giao diện của ứng dụng có một ô tìm kiếm chung.
+Determine whether the application needs **one specific person by ID**, a list of people in an OU, a prefix name search, or an arbitrary substring search. If an exact `uid` is known, do not run a contains search just because the UI happens to have a single generic search box.
 
-### Bước 2: Xác định entry và schema
+### Step 2: Inspect Entries and Schema
 
-Xem attribute thực tế có trong directory: `uid`, `cn`, `mail`, `member`, `uniqueMember`, hoặc thuộc tính riêng. Kiểm tra:
+Check the actual attributes in the directory: `uid`, `cn`, `mail`, `member`, `uniqueMember`, or custom attributes. Verify:
 
-- Attribute là đơn trị hay đa trị?
-- Có equality/substring/ordering matching rule phù hợp không?
-- Các entry muốn tìm có cùng `objectClass` hay phân tán nhiều class?
-- Việc so sánh có phụ thuộc kiểu chữ, khoảng trắng, mã hóa hay DN reference không?
+- Is the attribute single-valued or multi-valued?
+- Does it have appropriate equality/substring/ordering matching rules?
+- Do target entries share one `objectClass` or span multiple classes?
+- Does matching depend on case, whitespace, encoding, or DN references?
 
-Ví dụ `memberOf` không phải attribute mặc định được tất cả LDAP server tự duy trì; không viết filter phụ thuộc `memberOf` rồi giả định mọi directory đều hỗ trợ và đã index.
+For example, `memberOf` is not automatically maintained by default on every LDAP server; do not write filters relying on `memberOf` while assuming every directory supports and indexes it.
 
-### Bước 3: Giới hạn search base/scope theo nghiệp vụ
+### Step 3: Limit Search Base/Scope per Business Logic
 
-Chọn OU, naming context và scope nhỏ nhất **mà vẫn đầy đủ kết quả**. Không nên tìm cả `dc=example,dc=org` chỉ để tra cứu người dùng trong `ou=people` khi có thể giới hạn nhánh.
+Choose the smallest OU, naming context, and scope **that still returns complete results**. Do not search the entire `dc=example,dc=org` tree just to look up users in `ou=people` when the branch can be narrowed.
 
-### Bước 4: Chọn phép so khớp phù hợp
+### Step 4: Choose the Appropriate Matching Operator
 
-Ưu tiên equality cho **khóa chính xác**, substring prefix nếu nghiệp vụ thật sự cần prefix, presence cho việc kiểm tra tồn tại, và chỉ dùng approximate/order/extensible match khi schema/server hỗ trợ. Tránh NOT hoặc OR chứa nhánh wildcard rất rộng trừ khi nghiệp vụ yêu cầu.
+Prefer equality for **exact keys**, prefix substring if business logic genuinely needs prefix matching, presence for existence checks, and approximate/ordering/extensible matches only when schema and server support them. Avoid NOT or OR with broad wildcard clauses unless required by business logic.
 
-### Bước 5: Đối chiếu index với quản trị viên server
+### Step 5: Verify Indexes with Server Administrators
 
-Xác định directory product, backend, phiên bản, những index hiện có và khả năng sử dụng. Nếu thiếu index, cần đánh giá **thêm index** so với **đổi filter/giới hạn scope**, vì thêm index có chi phí dung lượng và ghi dữ liệu.
+Identify the directory product, backend, version, existing indexes, and usage behavior. If an index is missing, weigh **adding an index** against **changing the filter or narrowing scope**, since indexes add storage and write overhead.
 
-### Bước 6: Thử và đo
+### Step 6: Test and Measure
 
-Đo kết quả thực tế trên workload đại diện. Không coi bộ lọc có index theo lý thuyết là đã tối ưu nếu chưa thấy cải thiện hiệu năng và quan sát phù hợp ở server.
+Measure actual results under a representative workload. Do not treat a theoretically indexed filter as optimized without observed performance gains and server-side verification.
 
-## 10. Đo hiệu năng: tránh nhầm tốc độ client với index server
+## 10. Performance Measurement: Do Not Confuse Client Speed with Server Indexing
 
-Một phép đo đáng tin cậy cần phân biệt:
+A reliable measurement separates:
 
 ```text
-Tổng latency ở ứng dụng
-    ≈ chờ pool/kết nối + network/TLS
-    + thời gian search tại LDAP server
-    + truyền và chuyển đổi kết quả sang Java
+Total latency at the application
+    ≈ pool/connection wait + network/TLS
+    + search time at LDAP server
+    + result transfer and mapping to Java
 ```
 
-Nếu chỉ đo tổng HTTP response time, khó biết thay đổi là do index, pool, mạng, số entry trả về, hay cache. Thiết kế một thử nghiệm như sau:
+If you only measure total HTTP response time, it is hard to tell whether a change came from indexes, pooling, network, returned entry count, or caching. Design an experiment as follows:
 
-1. **Chuẩn bị dataset:** directory test có đủ entry và độ phân bố thuộc tính gần production; đặt tên/uid/email giả.
-2. **Chạy đường cơ sở:** giữ cố định search base/scope, request concurrency, kết nối và số lần chạy. Đo p50/p95/p99 và số entry trả về.
-3. **Ghi filter chính xác:** ví dụ `(uid=lan)` so với `(uid=lan*)`, hoặc `(cn=Lan*)` so với `(cn=*Lan*)`. **Không so sánh hai filter như thể tương đương** nếu tập kết quả khác nhau.
-4. **Kiểm tra server logs/counters:** xem số entry được xét, index được dùng hay không, thời gian xử lý, lỗi giới hạn theo khả năng của directory server. Với OpenLDAP, đọc logging/debug của backend và hướng dẫn quản trị phù hợp.
-5. **Thay một yếu tố:** ví dụ điều chỉnh index trong directory test theo đúng quy trình của server, sau đó chạy lại **cùng filter** và cùng dataset để so sánh có kiểm soát.
-6. **Làm nóng hợp lý:** phân biệt cold cache, warm cache, thời gian xây index và trạng thái connection pool; tránh chỉ chạy một truy vấn rồi kết luận.
-7. **Kiểm chứng kết quả:** DN, `objectClass` và các thuộc tính của kết quả phải đúng trước và sau tối ưu; kiểm tra cả trường hợp không có kết quả, trùng uid trong hai OU và lỗi quyền.
+1. **Prepare a dataset:** a test directory with enough entries and attribute distribution close to production; use synthetic names/uids/emails.
+2. **Run a baseline:** keep search base/scope, concurrency, connections, and run count constant. Record p50/p95/p99 and returned entry counts.
+3. **Record exact filters:** e.g., `(uid=lan)` vs `(uid=lan*)`, or `(cn=Lan*)` vs `(cn=*Lan*)`. **Do not compare two filters as equivalents** if their result sets differ.
+4. **Inspect server logs/counters:** check entries examined, whether an index was used, processing time, and limit errors per your directory server's capabilities. On OpenLDAP, consult backend logging/debug and the relevant administration guide.
+5. **Change one variable:** e.g., adjust an index in the test directory following server procedures, then rerun the **exact same filter** and dataset for a controlled comparison.
+6. **Warm up properly:** separate cold cache, warm cache, index build time, and connection pool state; avoid running a single query and drawing conclusions.
+7. **Verify results:** DNs, `objectClass`, and attributes must match before and after optimization; test empty results, duplicate uids across two OUs, and permission errors.
 
-Ví dụ bảng đo **giả định**, chỉ để minh họa cách ghi kết quả:
+Example **hypothetical** measurement table, solely to show how to record results:
 
-| Kịch bản | p95 từ ứng dụng | Entry trả về | Ghi chú cần điều tra |
+| Scenario | Application p95 | Entries Returned | Investigation Notes |
 | --- | ---: | ---: | --- |
-| `(uid=lan)`, chưa có `uid eq` | 120 ms | 1 | Server có thể kiểm tra nhiều entry |
-| `(uid=lan)`, có `uid eq` | 15 ms | 1 | Cần xác minh index được dùng |
-| `(cn=*an*)`, có `cn sub` | 210 ms | 8.000 | Tập khớp lớn; index chưa chắc đủ giúp |
-| `(mail=*)` | 170 ms | 480.000 | Presence có độ chọn lọc thấp |
+| `(uid=lan)`, without `uid eq` | 120 ms | 1 | Server may be scanning many entries |
+| `(uid=lan)`, with `uid eq` | 15 ms | 1 | Verify index was actually used |
+| `(cn=*an*)`, with `cn sub` | 210 ms | 8,000 | Large match set; index alone may not suffice |
+| `(mail=*)` | 170 ms | 480,000 | Presence filter has low selectivity |
 
-**Không diễn giải số giả định này như hiệu năng của Spring LDAP hay OpenLDAP.** Dữ liệu, phiên bản, caching và hạ tầng thật có thể cho kết quả hoàn toàn khác. Index có thể giúp tìm ứng viên nhưng không thể miễn chi phí trả về/ánh xạ hàng nghìn entry.
+**Do not interpret these hypothetical numbers as actual Spring LDAP or OpenLDAP performance.** Real data, versions, caching, and infrastructure can behave completely differently. An index helps locate candidates, but it cannot eliminate the cost of transferring and mapping thousands of entries.
 
-### 10.1. Thử trực tiếp bằng `ldapsearch`
+### 10.1. Testing Directly with `ldapsearch`
 
-Trong môi trường thử nghiệm có tài khoản read-only:
+In a test environment with a read-only account:
 
 ```bash
 ldapsearch -x \
@@ -453,66 +453,66 @@ ldapsearch -x \
   dn uid cn
 ```
 
-Lệnh trên gửi filter cố định và chỉ lấy `dn`, `uid`, `cn`. `-W` yêu cầu nhập mật khẩu tương tác, tránh ghi mật khẩu trực tiếp vào dòng lệnh. Với môi trường khác, cách xác thực có thể là SASL hoặc cơ chế khác; kết nối TLS cần xác minh chứng chỉ. Thời gian thực thi `ldapsearch` vẫn bao gồm thời gian kết nối và mạng, không tự chứng minh index đã được dùng.
+This command sends a fixed filter and retrieves only `dn`, `uid`, and `cn`. `-W` prompts interactively for the password instead of putting it directly on the command line. Other environments may use SASL or another authentication mechanism; TLS connections must verify certificates. `ldapsearch` execution time still includes connection and network time and does not by itself prove an index was used.
 
-Đối với tập kết quả lớn, cần xem xét **LDAP paged results control** nếu server hỗ trợ để nhận dữ liệu theo trang. Phân trang giảm áp lực trả về dữ liệu mỗi lần, nhưng cũng **không thay thế tối ưu filter/index**.
+For large result sets, consider the **LDAP paged results control** if supported by the server to retrieve entries in pages. Paging reduces per-response transfer pressure, though it **does not replace filter/index optimization**.
 
-## 11. Lỗi thường gặp khi tối ưu filter
+## 11. Common Mistakes When Optimizing Filters
 
-| Triệu chứng | Nguyên nhân có thể | Điều cần làm |
+| Symptom | Possible Cause | Action to Take |
 | --- | --- | --- |
-| `findByUid` chậm dù chỉ một kết quả | `uid` thiếu equality index, base quá rộng hoặc kết nối chậm | Kiểm tra index `uid eq`, base/scope và đo server |
-| Tìm `cn` với wildcard rất chậm | Dùng `*term*`, thiếu substring index hoặc mẫu quá phổ biến | Kiểm tra `cn sub` và cân nhắc prefix/giới hạn nhánh |
-| `(mail=*)` vẫn chậm dù có presence index | Gần mọi entry đều có `mail` | Đánh giá lại nhu cầu và selectivity; index không biến kết quả lớn thành nhỏ |
-| Thêm nhiều điều kiện AND nhưng không nhanh | Các điều kiện đều ít chọn lọc hoặc optimizer chọn index khác | Đo từng predicate và xem server plan/log |
-| OR có một nhánh ID và một nhánh chứa tên | Nhánh substring quá rộng làm kế hoạch đắt | Cân nhắc tách luồng nghiệp vụ và tối ưu nhánh rộng |
-| Dùng `>=`, `<=` nhưng index `eq` không giúp | Ordering rule/index không được hỗ trợ như giả định | Kiểm tra schema và directory product |
-| Tìm `memberOf` không ra kết quả | Server không tạo attribute đó hoặc ACL/thuộc tính khác | Kiểm tra schema, mapping nhóm và quyền truy cập |
-| User nhập `*` làm filter trả quá nhiều entry | Nối chuỗi input hoặc dùng `like` sai ý nghĩa | Dùng `is` cho equality; escape giá trị đúng chuẩn |
-| Thêm index xong write chậm hơn | Index mới phải được duy trì trong Add/Modify/Delete | Chọn index theo workload và đo cả tải ghi |
-| Giới hạn `countLimit(100)` nhưng server vẫn tốn tài nguyên | Giới hạn kết quả không tự chọn index | Đánh giá filter/selectivity và logs server |
-| Test một lần nhanh, lúc tải thật chậm | Cache, pool, concurrency và data skew khác nhau | Chạy benchmark đại diện, xem p95/p99 |
+| `findByUid` slow despite returning 1 entry | `uid` lacks equality index, base too broad, or slow connection | Check `uid eq` index, base/scope, and server timing |
+| Wildcard `cn` search very slow | Using `*term*`, missing substring index, or overly common pattern | Check `cn sub` and consider prefix/narrower branch |
+| `(mail=*)` still slow despite presence index | Nearly every entry has `mail` | Re-evaluate need and selectivity; an index does not shrink a huge result set |
+| Adding more AND clauses gives no speedup | Clauses have low selectivity or optimizer chooses another index | Measure each predicate and inspect server plan/logs |
+| OR has one ID branch and one name-contains branch | Broad substring branch makes the overall plan expensive | Consider separating business flows and optimizing the broad branch |
+| Using `>=`, `<=` while `eq` index does not help | Ordering rule/index not supported as assumed | Check schema and directory product behavior |
+| Searching `memberOf` returns nothing | Server does not populate that attribute, or ACL/attribute mismatch | Check schema, group mapping, and read permissions |
+| User enters `*` and filter returns too many entries | Concatenated user input or misused `like` | Use `is` for equality; properly escape values |
+| Writes slow down after adding indexes | New indexes must be maintained on Add/Modify/Delete | Choose indexes by workload and measure write load too |
+| `countLimit(100)` set yet server still spends heavy resources | Result limit does not select an index | Review filter/selectivity and server logs |
+| Fast in one-off test, slow in production load | Differences in caches, pool, concurrency, and data skew | Run representative benchmarks and inspect p95/p99 |
 
-## 12. Bài thực hành tự kiểm tra
+## 12. Self-Check Practice Exercises
 
-**Bài 1.** API đã biết chính xác `uid=lan`, server có `uid eq`. Chọn filter nào phù hợp hơn giữa `(uid=lan)` và `(uid=*lan*)`?
+**Exercise 1.** The API already knows the exact `uid=lan`, and the server has `uid eq`. Which filter is better between `(uid=lan)` and `(uid=*lan*)`?
 
-*Gợi ý:* Chọn **equality `(uid=lan)`** vì đó là yêu cầu chính xác và phù hợp với equality index. Substring thay đổi ngữ nghĩa, có thể trả thêm entry và tốn hơn.
+*Hint:* Choose **equality `(uid=lan)`** because it expresses an exact lookup and aligns with the equality index. Substring changes semantics, can return extra entries, and is costlier.
 
-**Bài 2.** Trong 500.000 entry, 480.000 entry có `mail`. Nếu truy vấn `(mail=*)` thường xuyên, thêm `mail pres` có chắc làm truy vấn nhanh không?
+**Exercise 2.** Out of 500,000 entries, 480,000 have `mail`. If `(mail=*)` is queried frequently, will adding `mail pres` definitely make the query fast?
 
-*Gợi ý:* **Không**. Presence filter có độ chọn lọc rất thấp; chi phí index và khối lượng kết quả lớn vẫn đáng kể. Cần đo workload và xem khuyến nghị server.
+*Hint:* **No.** The presence filter has very low selectivity; index maintenance and transferring the large result set remain significant. Measure the workload and check server recommendations.
 
-**Bài 3.** Server có `uid eq` nhưng chưa có `cn sub`. Vì sao `(|(uid=lan)(cn=*an*))` vẫn có thể chậm?
+**Exercise 3.** The server has `uid eq` but not `cn sub`. Why can `(|(uid=lan)(cn=*an*))` still be slow?
 
-*Gợi ý:* Nhánh `cn=*an*` có thể không có index phù hợp và khớp nhiều entry. Một nhánh OR có index không bảo đảm cả biểu thức rẻ.
+*Hint:* The `cn=*an*` branch may lack a suitable index and match many entries. Having one indexed branch in an OR does not guarantee the whole expression is cheap.
 
-**Bài 4.** Với DN `uid=lan,ou=contractors,dc=example,dc=org`, tại sao query từ `ou=people,dc=example,dc=org` không trả Lan dù filter `(uid=lan)` chính xác?
+**Exercise 4.** Given DN `uid=lan,ou=contractors,dc=example,dc=org`, why does querying from `ou=people,dc=example,dc=org` fail to return Lan even though `(uid=lan)` is exact?
 
-*Gợi ý:* Entry nằm **ngoài search base**, nên không thuộc vùng được xét. Index không thể thay đổi ngữ nghĩa của base/scope.
+*Hint:* The entry lies **outside the search base**, so it is not in the searched region. An index cannot change the semantics of base/scope.
 
-**Bài 5.** Vì sao không nên lấy input người dùng `prefix` rồi viết `"(cn=" + prefix + "*)"`?
+**Exercise 5.** Why shouldn't you take user input `prefix` and write `"(cn=" + prefix + "*)"`?
 
-*Gợi ý:* Dữ liệu có thể chứa ký tự filter đặc biệt; cần escape phần giá trị do người dùng nhập. Dùng `LdapQueryBuilder.filter("(...(cn={0}*))", prefix)` hoặc API phù hợp, và giữ wildcard do ứng dụng quyết định.
+*Hint:* User data can contain special filter characters; the user-supplied value portion must be escaped. Use `LdapQueryBuilder.filter("(...(cn={0}*))", prefix)` or an equivalent safe API, keeping the wildcard controlled by the application.
 
-**Bài 6.** Bạn muốn biết `uid eq` thực sự được sử dụng. Chỉ nhìn `findByUid` trả kết quả trong 10 ms đã đủ kết luận chưa?
+**Exercise 6.** You want to verify that `uid eq` is actually being used. Is observing `findByUid` return in 10 ms enough to conclude it?
 
-*Gợi ý:* **Chưa đủ**. Có thể do cache, pool hoặc ít dữ liệu. Cần quan sát thông tin server, đo tải đại diện và so sánh có kiểm soát.
+*Hint:* **Not enough.** It could be due to caching, connection pooling, or a small dataset. Inspect server metrics/logs, run a representative load, and make a controlled comparison.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-- Filter LDAP phải khớp **ý nghĩa nghiệp vụ** trước, rồi mới tối ưu theo **index và matching rule** của máy chủ.
-- Với OpenLDAP, `eq`, `pres`, `sub` là các loại index khác nhau; **cùng một attribute nhưng khác phép so khớp có thể cần loại index khác**.
-- **Equality** trên khóa chính xác như `uid` thường là lựa chọn tốt khi có index và độ chọn lọc cao. Wildcard, presence, OR rộng và NOT cần được đánh giá thận trọng.
-- **Base + scope + filter** cùng quyết định dữ liệu được xét; giới hạn vùng tìm đúng nghiệp vụ thường hữu ích không kém việc có index.
-- `LdapQueryBuilder` hỗ trợ filter an toàn; dùng `is` cho equality, `like` khi **cố ý** dùng wildcard và tham số escape với `filter(String, Object...)` khi xây prefix từ input.
-- **Spring Data LDAP không cấu hình index server thay bạn.** Chỉ thêm hoặc thay index theo workload đã đo, cân nhắc chi phí ghi và kiểm tra việc server thật sự sử dụng index.
+- LDAP filters must match **business semantics** first, then be optimized for the server's **indexes and matching rules**.
+- In OpenLDAP, `eq`, `pres`, and `sub` are distinct index types; **the same attribute with a different matching operator may require a different index type**.
+- **Equality** on exact keys like `uid` is usually a strong choice when indexed and highly selective. Wildcards, presence, broad ORs, and NOT require careful evaluation.
+- **Base + scope + filter** jointly determine examined data; narrowing the search region to match business boundaries is often just as valuable as having an index.
+- `LdapQueryBuilder` supports safe filters; use `is` for equality, `like` when **intentionally** allowing wildcards, and escaped parameters with `filter(String, Object...)` when building prefixes from input.
+- **Spring Data LDAP does not configure server indexes for you.** Add or adjust indexes only based on measured workloads, account for write overhead, and verify that the server actually uses the index.
 
-**Tài liệu tham khảo:**
+**References:**
 
-- [OpenLDAP Administrator's Guide — Indexing](https://directory.openldap.org/doc/admin26/guide.html): `olcDbIndex`, `eq/pres/approx/sub` và các loại substring index.
-- [OpenLDAP Administrator's Guide — Tuning Indexes](https://www.openldap.org/doc/admin25/guide.html): chọn index theo filter thực tế, độ chọn lọc presence và chi phí duy trì.
-- [Spring LDAP — Advanced LDAP Queries](https://docs.spring.io/spring-ldap/reference/query-builder-advanced.html): `is`, `like`, `isPresent`, `gte`/`lte` và filter tham số.
-- [Spring LDAP API — LdapQueryBuilder](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/query/LdapQueryBuilder.html): base, search scope, attributes, count limit và cách mã hóa tham số.
-- [RFC 4511 — LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511): search request, filter và logic so khớp ba giá trị.
-- [RFC 4515 — String Representation of Search Filters](https://www.rfc-editor.org/rfc/rfc4515): cú pháp và escape giá trị LDAP filter.
+- [OpenLDAP Administrator's Guide — Indexing](https://directory.openldap.org/doc/admin26/guide.html): `olcDbIndex`, `eq/pres/approx/sub`, and substring index types.
+- [OpenLDAP Administrator's Guide — Tuning Indexes](https://www.openldap.org/doc/admin25/guide.html): choosing indexes for real filters, presence selectivity, and maintenance costs.
+- [Spring LDAP — Advanced LDAP Queries](https://docs.spring.io/spring-ldap/reference/query-builder-advanced.html): `is`, `like`, `isPresent`, `gte`/`lte`, and parameterized filters.
+- [Spring LDAP API — LdapQueryBuilder](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/query/LdapQueryBuilder.html): base, search scope, attributes, count limit, and parameter encoding.
+- [RFC 4511 — LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511): search requests, filters, and three-valued matching logic.
+- [RFC 4515 — String Representation of Search Filters](https://www.rfc-editor.org/rfc/rfc4515): LDAP filter syntax and value escaping.

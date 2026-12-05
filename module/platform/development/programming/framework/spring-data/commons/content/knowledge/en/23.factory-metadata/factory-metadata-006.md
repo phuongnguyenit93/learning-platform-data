@@ -1,25 +1,25 @@
-# Thay lớp repository cơ sở qua cấu hình của store
+# Replacing the Base Repository Class Through Store Configuration
 
-## Mục tiêu và phạm vi
+## Objectives and Scope
 
-Trong chương **Factory và metadata** của **SPRING_DATA_COMMONS**, bài này giải thích cách thay lớp triển khai cơ sở mà repository factory sử dụng để tạo repository cho một store cụ thể.
+In the **Factory and Metadata** chapter of **SPRING_DATA_COMMONS**, this lesson explains how to replace the base implementation class that a repository factory uses to create repositories for a specific store.
 
-Spring Data Commons cung cấp các abstraction dùng chung như repository metadata, repository factory và cơ chế ghép các phần triển khai thành một repository proxy. Store module, chẳng hạn Spring Data JPA hoặc Spring Data MongoDB, bổ sung lớp triển khai cơ sở, cách xác định thông tin entity và các dependency cần thiết.
+Spring Data Commons provides shared abstractions such as repository metadata, repository factories, and the mechanism for composing implementation parts into a repository proxy. A store module, such as Spring Data JPA or Spring Data MongoDB, supplies the base implementation class, how entity information is determined, and required dependencies.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt interface repository, lớp cơ sở và repository proxy.
-- Khai báo một hợp đồng dùng chung bằng `@NoRepositoryBean`.
-- Cấu hình `repositoryBaseClass` trong phạm vi repository của một store.
-- Viết constructor tương thích với factory của store đó.
-- Nhận biết khi nào nên dùng lớp cơ sở, fragment hoặc factory tùy biến.
-- Kiểm tra thay đổi có thực sự áp dụng cho repository được tạo hay không.
+- Distinguish between the repository interface, base class, and repository proxy.
+- Declare a shared contract using `@NoRepositoryBean`.
+- Configure `repositoryBaseClass` within a store's repository scope.
+- Write constructors compatible with that store's factory.
+- Recognize when to use a base class, fragment, or custom factory.
+- Verify whether changes actually take effect on created repositories.
 
-Ví dụ chính dùng JPA để làm rõ cơ chế. Phần MongoDB cho thấy cùng một ý tưởng của Commons cần một triển khai khác khi thay store.
+The main example uses JPA to clarify the mechanics. The MongoDB section shows how the same Commons idea requires a different implementation when changing stores.
 
-## 1. Ba thành phần dễ bị nhầm lẫn
+## 1. Three Easily Confused Components
 
-Giả sử ứng dụng có repository:
+Suppose an application has a repository:
 
 ```java
 public interface CustomerRepository
@@ -27,59 +27,59 @@ public interface CustomerRepository
 }
 ```
 
-Đối tượng được inject vào service thông thường là một **repository proxy** do Spring Data tạo, không đơn thuần là một instance của interface hoặc một lớp bạn tự khai báo.
+The object injected into a service is typically a **repository proxy** created by Spring Data, not merely an instance of the interface or a class you declared manually.
 
-| Thành phần | Vai trò | Ví dụ với JPA |
+| Component | Role | JPA Example |
 | --- | --- | --- |
-| Interface repository | Khai báo hợp đồng mà application sử dụng | `CustomerRepository` |
-| Lớp repository cơ sở | Cung cấp phần triển khai nền cho những thao tác được giao cho nó | `SimpleJpaRepository` |
-| Repository factory | Đọc metadata, tạo target và xây dựng proxy | `JpaRepositoryFactory` |
-| Factory bean | Tích hợp quá trình tạo repository vào Spring container | `JpaRepositoryFactoryBean` |
-| Repository proxy | Điểm vào thực tế, kết hợp target, query execution và các thành phần mở rộng | Bean được inject qua `CustomerRepository` |
+| Repository interface | Declares the contract used by the application | `CustomerRepository` |
+| Base repository class | Provides the backing implementation for operations delegated to it | `SimpleJpaRepository` |
+| Repository factory | Reads metadata, creates target, and builds proxy | `JpaRepositoryFactory` |
+| Factory bean | Integrates repository creation into the Spring container | `JpaRepositoryFactoryBean` |
+| Repository proxy | Runtime entry point combining target, query execution, and extensions | Bean injected as `CustomerRepository` |
 
-Một repository có thể gồm nhiều phần: lớp cơ sở, custom fragments, query methods và các interceptor như transaction hoặc exception translation.
+A repository can consist of multiple parts: base class, custom fragments, query methods, and interceptors such as transactions or exception translation.
 
-Vì vậy, thay lớp cơ sở không có nghĩa là mọi lời gọi repository đều đi qua một method tương ứng trong lớp mới. Ví dụ, một derived query có thể được xử lý bởi hạ tầng truy vấn thay vì một method CRUD trong lớp cơ sở.
+Therefore, replacing the base class does not mean every repository call goes through a corresponding method in the new class. For example, a derived query can be handled by query infrastructure rather than a CRUD method on the base class.
 
-## 2. Khi nào cần thay lớp cơ sở?
+## 2. When Do You Need to Replace the Base Class?
 
-Dùng lớp cơ sở tùy biến khi cần một hành vi triển khai dùng chung cho nhiều repository trong cùng một phạm vi cấu hình.
+Use a custom base class when you need shared implementation behavior across multiple repositories within the same configuration scope.
 
-Ví dụ phù hợp:
+Suitable examples:
 
-- Bổ sung thao tác `getRequired(id)` có cùng quy ước báo lỗi.
-- Chuẩn hóa một thao tác dữ liệu lặp lại ở nhiều repository.
-- Thay đổi một thao tác CRUD cụ thể khi đã hiểu rõ hợp đồng của store.
-- Chia sẻ một phần triển khai cần sử dụng API của store và metadata entity.
+- Adding a `getRequired(id)` operation with a consistent error convention.
+- Standardizing a repeated data operation across multiple repositories.
+- Changing a specific CRUD operation once you clearly understand the store's contract.
+- Sharing an implementation piece that needs store APIs and entity metadata.
 
-Không phải mọi tiện ích dùng chung đều cần thay lớp cơ sở.
+Not every shared utility requires replacing the base class.
 
-| Nhu cầu | Cơ chế nên cân nhắc trước |
+| Need | Mechanism to Consider First |
 | --- | --- |
-| Ghép một số method đã có trên interface | Default method trên interface |
-| Một nhóm nghiệp vụ chỉ dành cho vài repository | Repository fragment |
-| Một thuật toán dữ liệu áp dụng rộng cho các repository cùng store | Lớp cơ sở tùy biến |
-| Thay đổi cách factory chọn target hoặc xây dựng repository | Factory hoặc factory bean tùy biến |
-| Gán người tạo, thời điểm tạo, người cập nhật | Hạ tầng auditing của store |
-| Khai báo điều kiện truy vấn theo tên hoặc annotation | Query method |
+| Combine existing methods on an interface | Default method on the interface |
+| A business group specific to only a few repositories | Repository fragment |
+| A data algorithm applied broadly across repositories of the same store | Custom base class |
+| Change how the factory picks targets or builds repositories | Custom factory or factory bean |
+| Set creator, created timestamp, modifier | Store auditing infrastructure |
+| Declare query conditions by name or annotation | Query method |
 
-Ví dụ, thêm auditing bằng cách chỉ override `save` thường không bao phủ các đường ghi khác. Auditing cần được thiết kế theo cơ chế lifecycle hoặc callback mà store cung cấp.
+For example, adding auditing solely by overriding `save` usually misses other write paths. Auditing should be designed around the lifecycle or callback mechanisms provided by the store.
 
-## 3. Hợp đồng của repository dùng chung
+## 3. Shared Repository Contract
 
-Giả sử ứng dụng muốn tất cả repository JPA trong một nhóm cung cấp:
+Suppose an application wants all JPA repositories in a group to provide:
 
 ```java
 T getRequired(ID id);
 ```
 
-Hành vi dự kiến:
+Expected behavior:
 
-- Có entity mang ID đó: trả về entity.
-- Không có entity: ném exception theo quy ước.
-- ID không hợp lệ: giữ nguyên kiểm tra của thao tác `findById` được gọi bên dưới.
+- Entity with that ID exists: return the entity.
+- Entity does not exist: throw an exception per convention.
+- Invalid ID: preserve the validation of the underlying `findById` call.
 
-Khai báo interface trung gian:
+Declare an intermediate interface:
 
 ```java
 package example.customer.persistence;
@@ -95,28 +95,28 @@ public interface RequiredJpaRepository<T, ID>
 }
 ```
 
-### Vì sao cần `@NoRepositoryBean`?
+### Why Is `@NoRepositoryBean` Needed?
 
-`RequiredJpaRepository` là hợp đồng trung gian, chưa gắn với một entity và một kiểu ID cụ thể. `@NoRepositoryBean` yêu cầu hạ tầng repository không tạo một repository bean độc lập cho interface này.
+`RequiredJpaRepository` is an intermediate contract not yet bound to a concrete entity and ID type. `@NoRepositoryBean` tells the repository infrastructure not to create a standalone repository bean for this interface.
 
-Annotation đó không:
+That annotation does not:
 
-- Chọn lớp triển khai.
-- Đăng ký `repositoryBaseClass`.
-- Tự cung cấp phần thân của `getRequired`.
-- Ngăn các interface con cụ thể trở thành repository bean.
+- Select an implementation class.
+- Register `repositoryBaseClass`.
+- Automatically supply the body of `getRequired`.
+- Prevent concrete sub-interfaces from becoming repository beans.
 
-Repository cụ thể vẫn cần được scan và được tạo theo cấu hình đúng.
+Concrete repositories still need to be scanned and created under the proper configuration.
 
-### Vì sao không chỉ thêm method vào interface?
+### Why Not Just Add the Method to the Interface?
 
-Nếu không có phần triển khai được nhận diện, hạ tầng có thể cố xử lý method như một query method và thất bại khi phân tích hoặc xác thực query, tùy store và chế độ bootstrap.
+Without a recognized implementation, the infrastructure may attempt to treat the method as a query method and fail during query parsing or validation, depending on the store and bootstrap mode.
 
-Vì vậy, khai báo hợp đồng và cấu hình phần triển khai là hai việc riêng biệt, cần hoàn thành cả hai.
+Therefore, declaring the contract and configuring the implementation are two separate steps; both must be completed.
 
-## 4. Viết lớp cơ sở cho JPA
+## 4. Writing the Base Class for JPA
 
-Lớp tùy biến kế thừa lớp cơ sở của JPA:
+The custom class extends JPA's base class:
 
 ```java
 package example.customer.persistence;
@@ -144,43 +144,43 @@ public class RequiredJpaRepositoryImpl<T, ID>
     public T getRequired(ID id) {
         return findById(id).orElseThrow(() ->
                 new EntityNotFoundException(
-                        "Không tìm thấy entity có id=" + id));
+                        "Entity not found with id=" + id));
     }
 }
 ```
 
-Ví dụ dùng namespace `jakarta.persistence`, phù hợp với dòng Spring Data JPA sử dụng Jakarta Persistence. Dự án trên dòng cũ dùng namespace `javax.persistence` phải dùng dependency và import nhất quán với dòng đó.
+The example uses the `jakarta.persistence` namespace, fitting Spring Data JPA lines using Jakarta Persistence. Projects on older lines using `javax.persistence` must use dependencies and imports consistent with that line.
 
-### Ý nghĩa của constructor
+### Meaning of the Constructor
 
-Factory của JPA cần tạo target repository dựa trên domain type mà repository quản lý. Hai đối số ở đây là:
+The JPA factory needs to instantiate the target repository based on the domain type the repository manages. The two arguments here are:
 
-- `JpaEntityInformation<T, ?>`: metadata entity mà JPA factory đã xác định.
-- `EntityManager`: đối tượng JPA được factory sử dụng cho nhóm repository tương ứng.
+- `JpaEntityInformation<T, ?>`: entity metadata resolved by the JPA factory.
+- `EntityManager`: the JPA object used by the factory for that repository group.
 
-Constructor chuyển hai đối số đó cho `SimpleJpaRepository`, nhờ vậy giữ lại các thao tác CRUD nền và cách chúng sử dụng thông tin entity.
+The constructor forwards both arguments to `SimpleJpaRepository`, preserving built-in CRUD operations and how they use entity information.
 
-Không thay constructor này bằng một constructor chỉ nhận một service nghiệp vụ rồi kỳ vọng factory tự tìm bean để truyền vào. Quá trình tạo target repository tuân theo các đối số mà factory của store cung cấp; đó không phải cơ chế tự do chọn mọi constructor như một component thông thường.
+Do not replace this constructor with one taking only a business service and expect the factory to auto-discover beans to pass in. Target repository instantiation follows the arguments provided by the store factory; it is not free-form constructor injection like a normal component.
 
-Giữ một constructor rõ ràng, tương thích với store, giúp tránh lỗi khởi tạo do không tìm thấy constructor phù hợp.
+Keeping a clear, store-compatible constructor avoids initialization failures from missing a matching constructor.
 
-### Vì sao dùng `findById`?
+### Why Use `findById`?
 
-`findById` thể hiện đúng hợp đồng kiểm tra có entity rồi trả về entity nếu tồn tại. Không thay bằng `getReferenceById` khi muốn bảo đảm lỗi được phát hiện ngay trong thao tác này: một reference JPA có thể trì hoãn việc truy cập dữ liệu và thời điểm phát hiện entity không tồn tại.
+`findById` accurately reflects the contract of checking whether the entity exists and returning it if present. Do not substitute `getReferenceById` when you want missing-entity errors detected immediately in this operation: a JPA reference may defer data access and when non-existence is detected.
 
-`getRequired` cũng không tạo ra khóa bi quan hay bảo đảm entity vẫn tồn tại sau khi method kết thúc. Yêu cầu về khóa và tính nhất quán phải được thiết kế riêng.
+`getRequired` also does not create a pessimistic lock or guarantee the entity still exists after the method returns. Locking and consistency requirements must be designed separately.
 
-### Giao dịch của method mới
+### Transaction of the New Method
 
-Method `getRequired` có `@Transactional(readOnly = true)` vì đây là một method đọc mới trong lớp triển khai. Hạ tầng repository của JPA có thể nhận diện metadata giao dịch trên implementation.
+The `getRequired` method carries `@Transactional(readOnly = true)` because it is a new read method on the implementation class. JPA repository infrastructure can recognize transaction metadata on the implementation.
 
-Nếu service bên ngoài đã mở một transaction, cấu hình propagation mặc định thường khiến method tham gia transaction đó. `readOnly = true` không phải một cơ chế bảo mật cấm mọi thao tác ghi và không tự làm entity trả về trở thành bất biến.
+If an outer service has already opened a transaction, default propagation typically makes the method join that transaction. `readOnly = true` is not a security mechanism forbidding all writes and does not automatically make returned entities immutable.
 
-Trong nội bộ lớp, lời gọi `findById` không phải một lần đi qua repository proxy mới. Vì thế, không nên dựa vào self-invocation để kích hoạt riêng một interceptor khác; hãy đặt ranh giới giao dịch cho thao tác công khai cần được bảo vệ.
+Inside the class, calling `findById` is not a new pass through the repository proxy. Therefore, do not rely on self-invocation to trigger another interceptor separately; place transaction boundaries on the public operation that needs protection.
 
-## 5. Chọn lớp cơ sở qua cấu hình của store
+## 5. Selecting the Base Class via Store Configuration
 
-Cấu hình các repository JPA thuộc package của ứng dụng:
+Configure JPA repositories belonging to the application's package:
 
 ```java
 package example.customer.config;
@@ -200,11 +200,11 @@ public class CustomerRepositoryConfiguration {
 }
 ```
 
-`basePackageClasses` lấy package của class hoặc interface được chỉ định làm gốc để scan. Trong ví dụ, đó là package chứa `CustomerRepository` và các package con của nó.
+`basePackageClasses` uses the package of the specified class or interface as the scan root. In the example, that is the package containing `CustomerRepository` and its subpackages.
 
-`repositoryBaseClass` yêu cầu factory dùng lớp đã chỉ định làm lớp triển khai cơ sở cho các repository thuộc cấu hình này.
+`repositoryBaseClass` instructs the factory to use the specified class as the base implementation class for repositories under this configuration.
 
-Khai báo repository cụ thể:
+Concrete repository declaration:
 
 ```java
 package example.customer.persistence;
@@ -214,7 +214,7 @@ public interface CustomerRepository
 }
 ```
 
-Giả sử `Customer` đã là entity được mapping hợp lệ và persistence unit đã được cấu hình, service có thể gọi:
+Assuming `Customer` is a validly mapped entity and the persistence unit is configured, a service can call:
 
 ```java
 package example.customer.application;
@@ -241,74 +241,74 @@ public class CustomerService {
 }
 ```
 
-Không cần thêm `@Repository` vào `RequiredJpaRepositoryImpl` để biến nó thành một bean thông thường. Repository factory tạo target cho từng repository cụ thể theo cấu hình.
+There is no need to add `@Repository` to `RequiredJpaRepositoryImpl` to turn it into a normal bean. The repository factory creates the target for each concrete repository per configuration.
 
-Tên hậu tố `Impl` trong ví dụ không tự làm lớp này trở thành lớp cơ sở. Chính `repositoryBaseClass = RequiredJpaRepositoryImpl.class` quyết định vai trò đó.
+The `Impl` suffix in the example does not by itself make this class the base class. `repositoryBaseClass = RequiredJpaRepositoryImpl.class` is what determines that role.
 
-### Hợp đồng và cấu hình phải đi cùng nhau
+### Contract and Configuration Must Go Together
 
-Hai câu hỏi phải được trả lời độc lập:
+Two questions must be answered independently:
 
-1. Mã gọi nhìn thấy method nào qua interface repository?
-2. Factory dùng lớp nào để cung cấp phần triển khai nền?
+1. Which methods does calling code see through the repository interface?
+2. Which class does the factory use to supply the backing implementation?
 
-Nếu chỉ cấu hình lớp cơ sở nhưng interface cụ thể vẫn chỉ kế thừa `JpaRepository`, mã gọi qua interface đó không tự nhìn thấy method `getRequired`.
+If you only configure the base class while the concrete interface still only extends `JpaRepository`, calling code using that interface will not see `getRequired`.
 
-Ngược lại, nếu interface kế thừa `RequiredJpaRepository` nhưng cấu hình vẫn dùng lớp cơ sở mặc định, method mới có thể không được tìm thấy như một thao tác đã có implementation.
+Conversely, if the interface extends `RequiredJpaRepository` while configuration still uses the default base class, the new method may not be found as an implemented operation.
 
-## 6. Dòng chảy từ metadata đến target repository
+## 6. Flow From Metadata to Target Repository
 
-Có thể hình dung quá trình khởi tạo theo sơ đồ sau. Đây là sơ đồ khái niệm, không phải cam kết về thứ tự gọi từng method nội bộ của mọi phiên bản.
+The initialization process can be pictured in the following diagram. This is a conceptual diagram, not a guarantee of internal method call order across all versions.
 
 ```mermaid
 flowchart TD
-    A["CustomerRepository kế thừa RequiredJpaRepository"] --> B["Đọc metadata: domain Customer, ID Long"]
+    A["CustomerRepository extends RequiredJpaRepository"] --> B["Read metadata: domain Customer, ID Long"]
     C["EnableJpaRepositories"] --> D["repositoryBaseClass: RequiredJpaRepositoryImpl"]
-    B --> E["Factory của JPA"]
+    B --> E["JPA factory"]
     D --> E
-    E --> F["Tạo JpaEntityInformation cho Customer"]
-    F --> G["Gọi constructor với metadata và EntityManager"]
+    E --> F["Create JpaEntityInformation for Customer"]
+    F --> G["Invoke constructor with metadata and EntityManager"]
     G --> H["Target RequiredJpaRepositoryImpl"]
     H --> I["Repository proxy"]
-    J["Query methods và fragments nếu có"] --> I
-    I --> K["CustomerService gọi getRequired"]
+    J["Query methods and fragments if present"] --> I
+    I --> K["CustomerService calls getRequired"]
 ```
 
-Ở tầng Commons, `RepositoryMetadata` mô tả repository như domain type và ID type; `RepositoryInformation` bổ sung thông tin về repository đã được factory phân tích, bao gồm lớp cơ sở và các method liên quan.
+At the Commons layer, `RepositoryMetadata` describes the repository such as domain type and ID type; `RepositoryInformation` adds info about the factory-analyzed repository, including base class and related methods.
 
-Ở tầng store, metadata chung chưa đủ để thực thi thao tác dữ liệu. Ví dụ, JPA còn cần entity information và `EntityManager`; MongoDB cần entity information của MongoDB và operations tương ứng.
+At the store layer, general metadata alone is not enough to execute data operations. For example, JPA also needs entity information and `EntityManager`; MongoDB needs MongoDB entity information and corresponding operations.
 
-`RepositoryFactorySupport` cung cấp khả năng đặt repository base class, còn store factory chịu trách nhiệm sử dụng lựa chọn đó để tạo target phù hợp. Cấu hình annotation của store là cách thông thường để chuyển lựa chọn từ ứng dụng xuống factory.
+`RepositoryFactorySupport` provides the capability to set the repository base class, while the store factory is responsible for using that choice to instantiate an appropriate target. Store annotation configuration is the standard way to pass that choice from the application down to the factory.
 
-Không cần tự đọc reflection của mọi repository hoặc tạo một registry riêng chỉ để truyền domain type cho lớp cơ sở. Factory đã có metadata đó trong quá trình xây dựng repository.
+You do not need to reflectively scan all repositories manually or build a custom registry just to pass the domain type to the base class. The factory already holds that metadata while building the repository.
 
-## 7. Phạm vi áp dụng và nhiều nhóm repository
+## 7. Application Scope and Multiple Repository Groups
 
-`repositoryBaseClass` gắn với một cấu hình repository, không tự động là một thiết lập toàn cục cho mọi store trong ứng dụng.
+`repositoryBaseClass` is tied to a repository configuration, not automatically a global setting for every store in the application.
 
-Ví dụ:
+Example:
 
-| Nhóm | Phạm vi scan | Lớp cơ sở |
+| Group | Scan Scope | Base Class |
 | --- | --- | --- |
 | Customer JPA | `example.customer.persistence` | `RequiredJpaRepositoryImpl` |
-| Billing JPA | `example.billing.persistence` | Lớp mặc định hoặc lớp riêng |
-| Catalog MongoDB | `example.catalog.persistence` | Lớp cơ sở dành cho MongoDB |
+| Billing JPA | `example.billing.persistence` | Default class or dedicated class |
+| Catalog MongoDB | `example.catalog.persistence` | MongoDB base class |
 
-Nếu chia nhiều nhóm:
+When splitting into multiple groups:
 
-- Tách rõ phạm vi scan để tránh đăng ký cùng một repository nhiều lần.
-- Với nhiều persistence unit JPA, ghép cấu hình với đúng `entityManagerFactoryRef` và `transactionManagerRef`.
-- Kiểm tra package của repository cụ thể có thuộc cấu hình mong muốn hay không.
-- Khi dùng Spring Boot, xác định rõ nhóm repository được quản lý bởi cấu hình tường minh và nhóm dựa vào auto-configuration.
-- Nếu có nhiều store module, sử dụng hợp đồng repository đặc thù store và cấu hình scan rõ ràng để tránh phân loại nhầm.
+- Separate scan scopes cleanly to avoid registering the same repository multiple times.
+- With multiple JPA persistence units, pair each configuration with the right `entityManagerFactoryRef` and `transactionManagerRef`.
+- Verify whether a concrete repository's package belongs to the intended configuration.
+- When using Spring Boot, distinguish clearly between repository groups managed by explicit configuration and groups relying on auto-configuration.
+- When multiple store modules exist, use store-specific repository contracts and clear scan configurations to prevent misclassification.
 
-Một lớp cơ sở dùng chung cũng phải giữ được tính tổng quát. Không hard-code tên entity `Customer`, bảng `customers` hoặc giả định mọi ID đều là `Long` trong `RequiredJpaRepositoryImpl<T, ID>`.
+A shared base class must also remain generic. Do not hard-code entity name `Customer`, table `customers`, or assume all IDs are `Long` inside `RequiredJpaRepositoryImpl<T, ID>`.
 
-## 8. Đối chiếu với MongoDB
+## 8. Comparing With MongoDB
 
-Cùng ý tưởng có thể được triển khai cho MongoDB imperative, nhưng không tái sử dụng lớp `SimpleJpaRepository`.
+The same idea can be implemented for imperative MongoDB, though you do not reuse `SimpleJpaRepository`.
 
-### Hợp đồng và implementation
+### Contract and Implementation
 
 ```java
 package example.catalog.persistence;
@@ -348,12 +348,12 @@ public class RequiredMongoRepositoryImpl<T, ID>
     public T getRequired(ID id) {
         return findById(id).orElseThrow(() ->
                 new NoSuchElementException(
-                        "Không tìm thấy document có id=" + id));
+                        "Document not found with id=" + id));
     }
 }
 ```
 
-Đăng ký với cấu hình MongoDB:
+Registering with MongoDB configuration:
 
 ```java
 package example.catalog.config;
@@ -373,7 +373,7 @@ public class CatalogRepositoryConfiguration {
 }
 ```
 
-Repository cụ thể có thể là:
+A concrete repository could be:
 
 ```java
 package example.catalog.persistence;
@@ -383,156 +383,156 @@ public interface ProductRepository
 }
 ```
 
-Ví dụ giả định `Product` đã được mapping và `MongoOperations` đã có trong application context.
+The example assumes `Product` is mapped and `MongoOperations` exists in the application context.
 
-### Những gì được chia sẻ và những gì phải thay
+### What Is Shared and What Must Change
 
-| Khía cạnh | JPA | MongoDB imperative |
+| Aspect | JPA | Imperative MongoDB |
 | --- | --- | --- |
-| Ý tưởng của Commons | Factory chọn lớp cơ sở khi tạo repository | Tương tự |
-| Annotation cấu hình | `@EnableJpaRepositories` | `@EnableMongoRepositories` |
-| Lớp cơ sở trong ví dụ | `SimpleJpaRepository` | `SimpleMongoRepository` |
-| Entity metadata dùng trong constructor | `JpaEntityInformation` | `MongoEntityInformation` |
-| Đối tượng truy cập store | `EntityManager` | `MongoOperations` |
-| Giao dịch | Phụ thuộc hạ tầng JPA và transaction manager | Phụ thuộc cấu hình, deployment và khả năng giao dịch của MongoDB |
+| Commons concept | Factory selects base class when creating repository | Similar |
+| Configuration annotation | `@EnableJpaRepositories` | `@EnableMongoRepositories` |
+| Base class in example | `SimpleJpaRepository` | `SimpleMongoRepository` |
+| Entity metadata used in constructor | `JpaEntityInformation` | `MongoEntityInformation` |
+| Store access object | `EntityManager` | `MongoOperations` |
+| Transactions | Depends on JPA infrastructure and transaction manager | Depends on MongoDB config, deployment, and transaction support |
 
-Không sao chép annotation giao dịch của ví dụ JPA sang MongoDB rồi coi như đã có cùng bảo đảm. Việc thay lớp cơ sở không tự thiết lập transaction manager hay khả năng giao dịch cho store.
+Do not copy transaction annotations from the JPA example onto MongoDB and assume the same guarantees hold. Changing the base class does not automatically configure a transaction manager or transactional capability for the store.
 
-Tương tự, một lớp cơ sở imperative trả về `T` không phải lớp cơ sở reactive. Repository reactive cần implementation, constructor, kiểu kết quả và cách xử lý lỗi tương ứng, ví dụ kết quả bất đồng bộ thay vì chặn luồng để lấy `T`.
+Similarly, an imperative base class returning `T` is not a reactive base class. Reactive repositories need corresponding implementations, constructors, return types, and error handling—such as asynchronous results rather than blocking threads to get `T`.
 
-Với store khác, cần kiểm tra API của đúng module và phiên bản: tên annotation, hỗ trợ tùy biến lớp cơ sở, lớp mặc định, constructor và cơ chế tạo target có thể khác nhau.
+For other stores, check the API of the exact module and version: annotation names, base class customization support, default classes, constructors, and target creation mechanisms may differ.
 
-## 9. Thay lớp cơ sở không đồng nghĩa thay toàn bộ factory
+## 9. Replacing the Base Class Is Not Replacing the Entire Factory
 
-Hai thuộc tính có tên gần nhau nhưng phạm vi khác:
+Two attributes have similar names but different scopes:
 
-| Cấu hình | Thay đổi gì? | Khi nào dùng? |
+| Configuration | What Changes? | When to Use? |
 | --- | --- | --- |
-| `repositoryBaseClass` | Chọn lớp triển khai cơ sở cho target repository | Cần thêm hoặc tùy biến hành vi chung trong lớp cơ sở |
-| `repositoryFactoryBeanClass` | Chọn factory bean tích hợp với Spring để cung cấp repository factory | Cần mở rộng sâu quá trình tạo repository |
+| `repositoryBaseClass` | Selects the base implementation class for the target repository | Need to add or customize shared behavior in the base class |
+| `repositoryFactoryBeanClass` | Selects the factory bean integrating with Spring to provide the repository factory | Need deep customization of the repository creation process |
 
-Đối với một method như `getRequired`, tùy biến factory bean thường là phạm vi lớn hơn cần thiết.
+For a method like `getRequired`, customizing the factory bean is usually broader than necessary.
 
-Factory riêng có thể phù hợp nếu phải thay cách chọn target hoặc xử lý metadata theo một chính sách mà cấu hình lớp cơ sở không diễn đạt được. Khi đó cần hiểu các extension point của store và chịu thêm chi phí bảo trì khi nâng phiên bản.
+A dedicated factory can make sense if you must alter how targets are selected or how metadata is processed under a policy that base class configuration cannot express. In that case, you need to understand the store's extension points and accept added maintenance cost across version upgrades.
 
-Không cấu hình `repositoryBaseClass` bằng một lớp factory bean. Hai thuộc tính nhận các loại lớp có vai trò khác nhau.
+Do not pass a factory bean class to `repositoryBaseClass`. The two attributes accept classes with different roles.
 
-## 10. Nếu muốn override thao tác CRUD sẵn có
+## 10. If You Want to Override Built-In CRUD Operations
 
-Có thể ghi đè một thao tác được lớp cơ sở cung cấp, chẳng hạn `save`, nhưng phải giữ đúng chữ ký generic:
+You can override an operation provided by the base class, such as `save`, provided you keep the exact generic signature:
 
 ```java
 @Override
 @Transactional
 public <S extends T> S save(S entity) {
-    // Kiểm tra hoặc xử lý dùng chung nếu thật sự thuộc thao tác lưu.
+    // Shared check or handling if it truly belongs to the save operation.
     return super.save(entity);
 }
 ```
 
-Đoạn này là phần mở rộng tùy chọn đặt trong lớp JPA cơ sở ở trên, với import `org.springframework.transaction.annotation.Transactional`.
+This snippet is an optional extension placed in the JPA base class above, with import `org.springframework.transaction.annotation.Transactional`.
 
-Những điểm cần xem xét:
+Points to consider:
 
-- `<S extends T> S` giữ được subtype của đối số và kiểu trả về.
-- Kết quả trả về phải là kết quả của thao tác lưu; không mặc định trả lại đối số đầu vào vì JPA có trường hợp merge trả về instance khác.
-- Logic phải hoạt động cho mọi entity thuộc nhóm cấu hình.
-- Không giả định override `save` sẽ chặn mọi đường ghi như bulk query, store template, native API hoặc thao tác từ một ứng dụng khác.
-- Một custom fragment có method phù hợp có thể được ưu tiên hơn base implementation trong repository composition.
+- `<S extends T> S` preserves argument and return type subtypes.
+- The returned result must be the result of the save operation; do not blindly return the input argument because JPA merge cases can return a different instance.
+- Logic must work for every entity within the configuration scope.
+- Do not assume overriding `save` intercepts every write path such as bulk queries, store templates, native APIs, or operations from another application.
+- A custom fragment with a matching method may take precedence over the base implementation in repository composition.
 
-Nếu yêu cầu nghiệp vụ là “không bao giờ được xóa vật lý”, chỉ override một biến thể `delete` là chưa đủ. Cần rà soát toàn bộ hợp đồng, các biến thể xóa và các đường truy cập dữ liệu khác; lớp cơ sở tự nó không tạo ra ràng buộc bao trùm hệ thống.
+If a business requirement states "never physically delete," overriding a single `delete` variant is not enough. You must audit the entire contract, all delete variants, and other data-access paths; the base class alone does not enforce a system-wide constraint.
 
-Nếu nhu cầu là kiểm soát một quy trình nghiệp vụ, service thường là nơi rõ ràng hơn để đặt ranh giới thao tác, giao dịch và điều kiện hợp lệ.
+If the need is to control a business workflow, a service is usually a clearer place to put operation boundaries, transactions, and validation rules.
 
-## 11. Các ngộ nhận thường gặp
+## 11. Common Misconceptions
 
-### “Đổi lớp cơ sở sẽ làm mọi derived query đi qua `findAll`”
+### "Replacing the Base Class Makes Every Derived Query Go Through `findAll`"
 
-Không đúng. Derived query có đường thực thi query riêng. Chẳng hạn `findByStatus` không bắt buộc gọi `findAll` trong lớp cơ sở.
+Incorrect. Derived queries have their own query execution path. For example, `findByStatus` does not necessarily call `findAll` on the base class.
 
-Vì vậy, override `findAll` để thêm điều kiện tenant hoặc soft delete không bảo đảm mọi query đều có điều kiện đó.
+Therefore, overriding `findAll` to add a tenant or soft-delete filter does not guarantee every query receives that filter.
 
-### “Đăng ký lớp cơ sở thành bean là đủ”
+### "Registering the Base Class as a Bean Is Enough"
 
-Một bean riêng của lớp triển khai không thay đổi lựa chọn của repository factory. Cần cấu hình đúng extension point của store.
+A standalone bean of the implementation class does not change the repository factory's selection. You must configure the store's proper extension point.
 
-### “Có `@NoRepositoryBean` thì method mới tự chạy”
+### "Having `@NoRepositoryBean` Makes New Methods Run Automatically"
 
-Annotation chỉ loại interface trung gian khỏi quá trình tạo repository bean độc lập. Nó không tạo implementation và không chọn lớp cơ sở.
+The annotation only excludes the intermediate interface from standalone repository bean creation. It does not generate an implementation or select a base class.
 
-### “Lớp cơ sở JPA dùng được cho mọi repository của Commons”
+### "A JPA Base Class Works for Every Commons Repository"
 
-Commons thống nhất nhiều abstraction, nhưng không thống nhất toàn bộ cơ chế truy cập dữ liệu. Entity manager, template, transaction và mapping vẫn phụ thuộc store.
+Commons unifies many abstractions, but it does not unify all data-access mechanisms. Entity managers, templates, transactions, and mappings remain store-dependent.
 
-### “Đã thay lớp cơ sở thì projection, phân trang và QBE tự thay đổi”
+### "Once the Base Class Is Replaced, Projections, Pagination, and QBE Change Automatically"
 
-Không tự động. Các khả năng đó phụ thuộc hợp đồng repository, query execution và hỗ trợ của store. Nếu chỉ thêm `getRequired` và giữ các implementation kế thừa, các thao tác khác vẫn dùng cơ chế tương ứng của chúng.
+Not automatically. Those capabilities depend on the repository contract, query execution, and store support. Simply adding `getRequired` while keeping inherited implementations leaves other operations using their respective mechanisms.
 
-Khi override một thao tác trả về `Page`, `Slice` hoặc sử dụng `Sort`, phải giữ đúng ý nghĩa của kết quả và chi phí truy vấn cần thiết. Việc chọn lớp cơ sở không miễn các yêu cầu này.
+When overriding an operation returning `Page`, `Slice`, or using `Sort`, preserve exact result semantics and required query cost. Choosing a custom base class does not exempt you from those requirements.
 
-## 12. Kiểm chứng trong dự án thực tế
+## 12. Verifying in a Real Project
 
-Mục tiêu kiểm chứng là chứng minh cấu hình tạo được repository đúng và method mới thực sự được gọi qua repository proxy.
+The goal of verification is to prove configuration builds the repository properly and the new method is actually invoked through the repository proxy.
 
-| Tình huống | Điều cần quan sát |
+| Scenario | What to Observe |
 | --- | --- |
-| Application context khởi tạo | Không lỗi constructor hoặc query creation cho `getRequired` |
-| Gọi `getRequired` với ID tồn tại | Nhận đúng entity/document |
-| Gọi `getRequired` với ID không tồn tại | Nhận exception theo hợp đồng đã chọn |
-| Thao tác CRUD tiêu biểu | Tiếp tục có hành vi phù hợp của store |
-| Hai repository trong cùng nhóm | Đều sử dụng được hợp đồng dùng chung |
-| Repository ngoài nhóm | Chỉ thay đổi nếu cấu hình của nó cũng chọn lớp cơ sở |
-| Repository có fragment trùng method | Hành vi thực tế phù hợp với composition mong muốn |
-| Nhiều persistence unit hoặc nhiều store | Repository sử dụng đúng cấu hình và tài nguyên dữ liệu |
+| Application context startup | No constructor or query-creation errors for `getRequired` |
+| Calling `getRequired` with existing ID | Returns the expected entity/document |
+| Calling `getRequired` with missing ID | Throws exception per chosen contract |
+| Representative CRUD operations | Continue to exhibit store-appropriate behavior |
+| Two repositories in the same group | Both can use the shared contract |
+| Repository outside the group | Only changes if its configuration also selects the base class |
+| Repository with overlapping fragment method | Runtime behavior matches intended composition |
+| Multiple persistence units or multiple stores | Repositories use the right configuration and data resources |
 
-Trong một integration test JPA, có thể lưu entity mẫu, gọi repository qua interface đã inject và kiểm tra cả trường hợp có ID lẫn không có ID. Dùng test slice hoặc application context với đúng cấu hình repository; chỉ gọi `new RequiredJpaRepositoryImpl<>(...)` sẽ không chứng minh được cấu hình scan và tạo proxy hoạt động.
+In a JPA integration test, save sample entities, call the repository through the injected interface, and test both present and missing IDs. Use a test slice or application context with the real repository configuration; calling `new RequiredJpaRepositoryImpl<>(...)` directly will not prove scanning and proxy creation work.
 
-Nếu dùng chế độ bootstrap lazy hoặc deferred, cần gọi method để buộc repository được khởi tạo; chỉ thấy context ban đầu khởi động chưa đủ để kết luận mọi repository đã được dựng thành công.
+If using lazy or deferred bootstrap mode, invoke methods to force repository initialization; seeing the initial context start alone does not prove all repositories built successfully.
 
-Không kiểm tra bằng:
+Do not check using:
 
 ```java
 customers instanceof RequiredJpaRepositoryImpl
 ```
 
-Kết quả có thể không phản ánh đúng target vì bean là proxy. Ưu tiên kiểm tra hành vi qua hợp đồng; nếu cần chẩn đoán sâu, dùng công cụ kiểm tra target hoặc metadata thích hợp trong môi trường test.
+The result may not reflect the real target because the bean is a proxy. Prefer testing behavior through the contract; if deep diagnostics are needed, use target-inspection tools or appropriate metadata in the test environment.
 
-## 13. Chẩn đoán lỗi theo dấu hiệu
+## 13. Symptom-Based Troubleshooting
 
-| Dấu hiệu | Nguyên nhân nên kiểm tra | Hướng xử lý |
+| Symptom | Cause to Check | Resolution Direction |
 | --- | --- | --- |
-| Lỗi tạo query cho `getRequired` | Lớp cơ sở tùy biến chưa được áp dụng, hoặc chữ ký không khớp | Kiểm tra cấu hình scan, interface và implementation |
-| Lỗi không tìm được constructor phù hợp | Constructor không khớp các đối số factory của store cung cấp | Dùng metadata và đối tượng truy cập store đúng loại |
-| Service không gọi được method mới khi compile | Repository cụ thể chưa kế thừa hợp đồng chung | Cập nhật interface repository cụ thể |
-| Cùng repository bị đăng ký nhiều lần | Các cấu hình scan chồng lấn | Tách package hoặc thu hẹp phạm vi scan |
-| Repository mới vẫn dùng hành vi mặc định | Nằm ngoài cấu hình đã tùy biến hoặc có implementation khác được chọn | Kiểm tra phạm vi đăng ký và fragments |
-| Lỗi entity không được quản lý | Mapping hoặc persistence unit không khớp domain type | Sửa cấu hình entity/persistence unit |
-| Hành vi giao dịch khác dự kiến | Transaction bên ngoài, transaction manager hoặc metadata giao dịch không phù hợp | Kiểm tra ranh giới gọi và cấu hình giao dịch |
-| Chạy với JPA nhưng lỗi khi chuyển store | Đã mang theo constructor hoặc API riêng của JPA | Viết implementation và cấu hình riêng cho store đích |
+| Query creation error for `getRequired` | Custom base class not applied, or signature mismatch | Check scan configuration, interface, and implementation |
+| Error finding matching constructor | Constructor does not match arguments supplied by store factory | Use the right metadata and store access object types |
+| Service fails to compile when calling new method | Concrete repository does not extend shared contract | Update concrete repository interface |
+| Same repository registered multiple times | Overlapping scan configurations | Separate packages or narrow scan scopes |
+| New repository still uses default behavior | Outside customized configuration or another implementation selected | Check registration scope and fragments |
+| Unmanaged entity error | Mapping or persistence unit does not match domain type | Fix entity/persistence unit configuration |
+| Unexpected transaction behavior | Outer transaction, transaction manager, or mismatched tx metadata | Check call boundaries and transaction configuration |
+| Works in JPA but fails when switching stores | Carried over JPA-specific constructors or APIs | Write dedicated implementation and config for target store |
 
-Không khắc phục các lỗi này bằng cách ép kiểu repository proxy thành lớp cơ sở rồi gọi trực tiếp. Cách đó bỏ qua hợp đồng repository và làm mã ứng dụng phụ thuộc cơ chế proxy.
+Do not work around these errors by casting the repository proxy to the base class and calling it directly. That bypasses the repository contract and couples application code to proxy mechanics.
 
-## 14. Bài tập vận dụng
+## 14. Practice Exercise
 
-Xây dựng hai repository `CustomerRepository` và `OrderRepository` cùng sử dụng `RequiredJpaRepository`.
+Build two repositories `CustomerRepository` and `OrderRepository` both using `RequiredJpaRepository`.
 
-1. Viết interface trung gian và đánh dấu `@NoRepositoryBean`.
-2. Viết lớp cơ sở kế thừa `SimpleJpaRepository` với constructor phù hợp.
-3. Cấu hình `repositoryBaseClass` cho đúng package.
-4. Lưu dữ liệu mẫu và gọi `getRequired` qua từng repository.
-5. Kiểm tra trường hợp ID không tồn tại.
-6. Đặt một repository ở nhóm cấu hình khác để xác nhận phạm vi áp dụng.
-7. Giải thích vì sao `findByStatus` không nhất thiết đi qua `findAll` đã override.
+1. Write the intermediate interface and annotate it with `@NoRepositoryBean`.
+2. Write the base class extending `SimpleJpaRepository` with the matching constructor.
+3. Configure `repositoryBaseClass` for the right package.
+4. Save sample data and call `getRequired` through each repository.
+5. Verify the missing-ID case.
+6. Place another repository in a different configuration group to confirm application scope.
+7. Explain why `findByStatus` does not necessarily go through an overridden `findAll`.
 
-Câu hỏi mở rộng: nếu chỉ `OrderRepository` cần một nhóm truy vấn nghiệp vụ riêng, phần đó nên được đặt vào lớp cơ sở chung hay một fragment? Hãy lựa chọn dựa trên phạm vi tái sử dụng, dependency của implementation và độ ổn định của hợp đồng.
+Follow-up question: if only `OrderRepository` needs a set of specialized business queries, should that go into the shared base class or a fragment? Choose based on reuse scope, implementation dependencies, and contract stability.
 
-## 15. Những điều cần ghi nhớ
+## 15. Key Takeaways
 
-- Interface trung gian xác định hợp đồng; `repositoryBaseClass` chọn implementation nền.
-- Repository factory tạo target dựa trên metadata và tài nguyên truy cập của store.
-- Constructor của lớp cơ sở phải tương thích với quá trình tạo target của store.
-- `@NoRepositoryBean` loại interface trung gian khỏi việc tạo bean, không đăng ký implementation.
-- Phạm vi thay đổi đi theo cấu hình repository và phạm vi scan.
-- Lớp cơ sở, fragment, query methods và proxy cùng tham gia tạo hành vi repository.
-- Một implementation JPA không trở thành implementation dùng được cho MongoDB hoặc reactive chỉ vì cùng thuộc hệ sinh thái Spring Data.
-- Kiểm chứng qua repository được inject giúp phát hiện đồng thời lỗi hợp đồng, cấu hình và khởi tạo.
+- The intermediate interface defines the contract; `repositoryBaseClass` selects the backing implementation.
+- The repository factory creates targets from metadata and store access resources.
+- The base class constructor must be compatible with the store's target creation process.
+- `@NoRepositoryBean` excludes the intermediate interface from bean creation; it does not register an implementation.
+- Change scope follows repository configuration and scan scope.
+- Base class, fragments, query methods, and proxy jointly produce repository behavior.
+- A JPA implementation does not become usable for MongoDB or reactive repositories simply by being in the Spring Data ecosystem.
+- Verifying through the injected repository catches contract, configuration, and initialization errors simultaneously.

@@ -1,36 +1,36 @@
-# Ranh giới tích hợp Graph Data Science qua client hoặc procedure
+# Graph Data Science Integration Boundaries via Client or Procedures
 
-## Mục tiêu
+## Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò riêng của Spring Data Neo4j (SDN) và Neo4j Graph Data Science (GDS).
-- Nhận biết GDS là thư viện phía Neo4j, cung cấp thuật toán qua Cypher procedure.
-- Gọi GDS procedure từ `Neo4jClient` và ánh xạ kết quả thành DTO của ứng dụng.
-- Phân biệt `stream`, `stats`, `mutate` và `write`.
-- Quản lý vòng đời graph projection trong GDS Graph Catalog.
-- Chọn giữa `Neo4jClient`, repository `@Query` và Neo4j Java Driver.
-- Quản lý transaction, quyền truy cập, bộ nhớ và tính nhất quán của dữ liệu.
-- Thiết kế lớp tích hợp GDS mà không trộn kết quả thuật toán vào entity persistence một cách tùy tiện.
+- Explain the distinct roles of Spring Data Neo4j (SDN) and Neo4j Graph Data Science (GDS).
+- Recognize that GDS is a Neo4j-side library providing algorithms through Cypher procedures.
+- Call GDS procedures from `Neo4jClient` and map results into application DTOs.
+- Distinguish `stream`, `stats`, `mutate`, and `write`.
+- Manage graph projection lifecycles in the GDS Graph Catalog.
+- Choose among `Neo4jClient`, repository `@Query`, and the Neo4j Java Driver.
+- Manage transactions, access privileges, memory, and data consistency.
+- Design a GDS integration layer without arbitrarily mixing algorithm outputs into persistence entities.
 
-## 1. SDN và GDS giải quyết hai bài toán khác nhau
+## 1. SDN and GDS Solve Two Different Problems
 
-Spring Data Neo4j là tầng persistence của ứng dụng Java. SDN ánh xạ domain object sang node, relationship và property; cung cấp repository, template, transaction integration và API chạy Cypher.
+Spring Data Neo4j is the persistence layer of a Java application. SDN maps domain objects to nodes, relationships, and properties; it provides repositories, templates, transaction integration, and APIs for running Cypher.
 
-Neo4j Graph Data Science là thư viện thuật toán đồ thị chạy phía Neo4j. GDS cung cấp các procedure để chiếu dữ liệu graph thành graph trong bộ nhớ, chạy thuật toán như PageRank, community detection, node similarity hoặc pathfinding, rồi trả kết quả hoặc ghi kết quả trở lại database.
+Neo4j Graph Data Science is a graph algorithm library running on the Neo4j side. GDS provides procedures to project graph data into an in-memory graph, run algorithms such as PageRank, community detection, node similarity, or pathfinding, and either return results or write results back to the database.
 
-Hai thành phần phối hợp qua giao thức Bolt và Cypher:
+The two components collaborate over Bolt and Cypher:
 
 ~~~text
-Ứng dụng Spring
+Spring Application
     |
     +-- Repository / Neo4jTemplate
     |       |
-    |       +-- Đọc và ghi domain entity
+    |       +-- Read and write domain entities
     |
     +-- Neo4jClient
             |
-            +-- Gửi CALL gds.*(...) qua Cypher
+            +-- Sends CALL gds.*(...) via Cypher
                     |
                     v
              Neo4j DBMS + GDS library
@@ -40,27 +40,27 @@ Hai thành phần phối hợp qua giao thức Bolt và Cypher:
                     +-- Stream / mutate / write results
 ~~~
 
-Điểm ranh giới cần nhớ:
+Key boundaries to remember:
 
-- SDN không chứa implementation thuật toán GDS.
-- `Neo4jClient` không chạy thuật toán trong JVM của ứng dụng; nó gửi Cypher procedure tới Neo4j.
-- GDS chạy trên server Neo4j nơi thư viện GDS đã được cài đặt và bật.
-- Kết quả GDS có thể là record chuyên biệt, không nhất thiết là một `@Node` entity.
-- Graph projection của GDS là cấu trúc trong bộ nhớ của GDS Graph Catalog, không phải một tập node mới được lưu bằng repository.
+- SDN does not contain GDS algorithm implementations.
+- `Neo4jClient` does not execute algorithms in the application JVM; it sends Cypher procedure calls to Neo4j.
+- GDS runs on the Neo4j server where the GDS library is installed and enabled.
+- GDS results can be specialized records, not necessarily `@Node` entities.
+- A GDS graph projection is an in-memory structure in the GDS Graph Catalog, not a new set of nodes persisted via a repository.
 
-Vì vậy, khi ứng dụng cần PageRank hoặc community detection, hãy xem GDS như một dịch vụ thuật toán phía database và dùng client để gọi procedure, nhận kết quả, rồi chuyển kết quả thành mô hình phù hợp ở application layer.
+Therefore, when an application needs PageRank or community detection, treat GDS as a database-side algorithm service and use a client to invoke procedures, receive results, and transform them into a model suited to the application layer.
 
-## 2. Điều kiện để gọi được GDS
+## 2. Prerequisites for Calling GDS
 
-Trước khi viết code Spring, môi trường Neo4j phải đáp ứng các điều kiện sau:
+Before writing Spring code, the Neo4j environment must meet these requirements:
 
-1. GDS library được cài đặt và tương thích với phiên bản Neo4j đang chạy.
-2. Database đích cho phép gọi các procedure `gds.*` cần dùng.
-3. Tài khoản kết nối có quyền đọc dữ liệu được chiếu và quyền thực thi procedure.
-4. Máy chủ có đủ bộ nhớ cho graph projection và thuật toán.
-5. Ứng dụng kết nối đúng database, vì graph catalog được quản lý theo database.
+1. The GDS library is installed and compatible with the running Neo4j version.
+2. The target database permits calling the required `gds.*` procedures.
+3. The connecting account has read privileges on projected data and execution privileges for the procedures.
+4. The server has sufficient memory for the graph projection and algorithms.
+5. The application connects to the right database, since the graph catalog is managed per database.
 
-Có thể kiểm tra procedure có sẵn từ Neo4j Browser hoặc qua client:
+You can check available procedures from Neo4j Browser or via a client:
 
 ~~~cypher
 SHOW PROCEDURES
@@ -70,7 +70,7 @@ RETURN name
 ORDER BY name
 ~~~
 
-Có thể kiểm tra phiên bản GDS:
+You can check the GDS version:
 
 ~~~cypher
 CALL gds.version()
@@ -78,20 +78,20 @@ YIELD version
 RETURN version
 ~~~
 
-Nếu procedure không tồn tại hoặc tài khoản không được phép gọi, lỗi phát sinh từ phía Neo4j. Việc thêm dependency Spring Data Neo4j vào ứng dụng không tự cài đặt GDS lên DBMS.
+If a procedure does not exist or the account is not allowed to call it, the error originates from Neo4j. Adding the Spring Data Neo4j dependency to your application does not automatically install GDS on the DBMS.
 
-Với môi trường Neo4j managed service, hãy kiểm tra danh sách procedure và khả năng sử dụng GDS theo dịch vụ, phiên bản và gói triển khai đang dùng. Không giả định mọi môi trường Neo4j đều bật cùng một tập procedure.
+For managed Neo4j services, check the available procedure list and GDS support for your specific service, version, and deployment tier. Do not assume every Neo4j environment enables the same set of procedures.
 
-## 3. Quy trình làm việc điển hình của GDS
+## 3. Typical GDS Workflow
 
-Một workflow GDS thường gồm bốn giai đoạn:
+A GDS workflow usually has four stages:
 
-1. **Project:** chọn node, relationship và property cần dùng để tạo graph trong bộ nhớ.
-2. **Run:** chạy thuật toán trên graph projection.
-3. **Consume:** nhận kết quả, xem thống kê hoặc ghi property kết quả.
-4. **Drop:** giải phóng graph projection khi không còn cần dùng.
+1. **Project:** select the nodes, relationships, and properties needed to build an in-memory graph.
+2. **Run:** execute an algorithm on the graph projection.
+3. **Consume:** receive results, inspect statistics, or write result properties.
+4. **Drop:** release the graph projection when it is no longer needed.
 
-Ví dụ, ứng dụng có graph nghiệp vụ:
+For example, suppose an application has this business graph:
 
 ~~~text
 (:Person {personId, name})
@@ -99,22 +99,22 @@ Ví dụ, ứng dụng có graph nghiệp vụ:
 (:Person {personId, name})
 ~~~
 
-Ứng dụng muốn tính PageRank để xếp hạng mức độ quan trọng của Person. GDS sẽ chiếu các node `Person` và relationship `KNOWS` vào Graph Catalog, chạy PageRank trên graph đó, rồi trả score.
+The application wants to compute PageRank to rank the importance of `Person` nodes. GDS projects `Person` nodes and `KNOWS` relationships into the Graph Catalog, runs PageRank on that graph, and returns scores.
 
 ~~~mermaid
 flowchart TD
     A["Neo4j database: Person, KNOWS"] --> B["gds.graph.project"]
     B --> C["GDS in-memory graph"]
     C --> D["gds.pageRank.stream / stats / mutate / write"]
-    D --> E["Neo4jClient nhận procedure result"]
+    D --> E["Neo4jClient receives procedure results"]
     E --> F["DTO / API response"]
-    D --> G["Ghi property về database nếu dùng write"]
+    D --> G["Write properties back to database when using write"]
     C --> H["gds.graph.drop"]
 ~~~
 
-Graph projection chỉ chứa phần dữ liệu được chọn. Nó không tự động bao gồm mọi label, relationship hoặc property trong database.
+A graph projection contains only the selected subset of data. It does not automatically include every label, relationship, or property in the database.
 
-Ở dạng viết tắt `gds.graph.project(graphName, 'Person', 'KNOWS')`, projection chỉ chọn node label và relationship type; nó không nạp sẵn các property để thuật toán dùng làm trọng số. Nếu thuật toán cần property, hãy khai báo property trong projection map, ví dụ:
+In the shorthand `gds.graph.project(graphName, 'Person', 'KNOWS')`, the projection selects only the node label and relationship type; it does not preload properties for algorithms to use as weights. If an algorithm needs properties, declare them in the projection map, for example:
 
 ~~~cypher
 CALL gds.graph.project(
@@ -126,22 +126,22 @@ YIELD graphName, nodeCount, relationshipCount
 RETURN graphName, nodeCount, relationshipCount
 ~~~
 
-Sau đó, thuật toán hỗ trợ trọng số có thể tham chiếu `relationshipWeightProperty: 'strength'`. Hãy kiểm tra property có tồn tại và có kiểu dữ liệu hợp lệ trên các relationship được chiếu.
+Weighted algorithms can then reference `relationshipWeightProperty: 'strength'`. Verify that the property exists and has valid data types on the projected relationships.
 
-Một projection cũng không tự đồng bộ với các thay đổi phát sinh sau thời điểm project. Nếu ứng dụng ghi thêm Person hoặc KNOWS sau đó, graph trong bộ nhớ có thể không phản ánh thay đổi mới; hãy project lại hoặc dùng các thao tác cập nhật graph trong catalog theo nhu cầu.
+A projection also does not automatically stay in sync with changes made after projection time. If the application later writes more `Person` nodes or `KNOWS` relationships, the in-memory graph will not reflect those new changes; re-project or use catalog graph-update operations as needed.
 
-Projection tồn tại trong bộ nhớ của Graph Catalog cho đến khi được drop, database nguồn bị dừng/xóa hoặc DBMS dừng. Vì vậy, đây là tài nguyên phía server cần được quản lý như một cache có dung lượng hữu hạn.
+A projection stays in memory in the Graph Catalog until dropped, the source database is stopped/dropped, or the DBMS shuts down. Thus, it is a server-side resource that should be managed like a finite-capacity cache.
 
-## 4. Gọi procedure bằng Neo4jClient
+## 4. Calling Procedures with Neo4jClient
 
-`Neo4jClient` là điểm tích hợp thuận tiện khi ứng dụng đã dùng SDN. Client cung cấp:
+`Neo4jClient` is a convenient integration point when the application already uses SDN. The client provides:
 
-- Fluent API để bind tham số.
-- Cách đọc record và Neo4j type system.
-- Mapping tùy chỉnh bằng `fetchAs(...).mappedBy(...)`.
-- Tích hợp với transaction management của Spring.
+- A fluent API for parameter binding.
+- Access to records and the Neo4j type system.
+- Custom mapping via `fetchAs(...).mappedBy(...)`.
+- Integration with Spring transaction management.
 
-Ví dụ tạo graph projection:
+Example creating a graph projection:
 
 ~~~java
 import org.springframework.data.neo4j.core.Neo4jClient;
@@ -181,7 +181,7 @@ public class PeopleGraphProjector {
 }
 ~~~
 
-DTO nhận kết quả:
+Result DTO:
 
 ~~~java
 public record GraphProjectionSummary(
@@ -192,15 +192,15 @@ public record GraphProjectionSummary(
 }
 ~~~
 
-`graphName` được bind như một giá trị tham số. Tên procedure `gds.graph.project` và các phần cấu trúc Cypher được khai báo cố định trong ứng dụng.
+`graphName` is bound as a parameter value. The procedure name `gds.graph.project` and the structural Cypher parts are fixed in the application.
 
-Không ghép dữ liệu người dùng trực tiếp vào chuỗi query. Với tên graph, nên tạo tên nội bộ theo quy tắc ứng dụng và kiểm soát quyền sử dụng; không lấy tùy ý một tên do request gửi lên.
+Never concatenate user input directly into query strings. For graph names, generate internal names according to application rules and enforce access controls; never accept an arbitrary name directly from an incoming request.
 
-Nếu projection đã tồn tại trong Graph Catalog, lệnh project cùng tên có thể thất bại. Hãy dùng tên duy nhất cho từng lần chạy hoặc kiểm tra và quản lý vòng đời graph trước khi tạo.
+If a projection already exists in the Graph Catalog, projecting under the same name can fail. Use unique names per run or inspect and manage graph lifecycles before creating one.
 
-## 5. Chạy thuật toán và ánh xạ kết quả thành DTO
+## 5. Running an Algorithm and Mapping Results to a DTO
 
-Chế độ `stream` trả các record kết quả về cho client. Với PageRank, mỗi record chứa `nodeId` và `score`.
+`stream` mode returns result records to the client. For PageRank, each record contains `nodeId` and `score`.
 
 ~~~java
 import java.util.Collection;
@@ -257,29 +257,29 @@ public record PageRankResult(
 }
 ~~~
 
-Ở đây:
+Here:
 
-- GDS chạy PageRank trên graph projection có tên `graphName`.
-- `gds.util.asNode(nodeId)` lấy node tương ứng trong database để đọc property `personId`.
-- `Neo4jClient` ánh xạ mỗi record thành `PageRankResult`.
-- Kết quả trả về là dữ liệu đọc chuyên biệt, không cần khai báo `PageRankResult` thành `@Node`.
+- GDS runs PageRank on the graph projection named `graphName`.
+- `gds.util.asNode(nodeId)` fetches the corresponding database node to read its `personId` property.
+- `Neo4jClient` maps each record to `PageRankResult`.
+- The returned result is specialized read data; `PageRankResult` does not need to be declared as a `@Node`.
 
-Nên trả về business ID như `personId` thay vì lưu hoặc công khai internal node ID. Internal ID là chi tiết kỹ thuật của database và không phải định danh nghiệp vụ ổn định để trao đổi giữa các hệ thống.
+Return a business ID such as `personId` instead of storing or exposing internal node IDs. Internal IDs are database implementation details and not stable business identifiers for cross-system exchange.
 
-`fetchAs(...).mappedBy(...)` cho phép ứng dụng kiểm soát mapping. Nếu chỉ cần dữ liệu đơn giản, có thể dùng `fetch().all()` để nhận collection các map theo tên cột trả về.
+`fetchAs(...).mappedBy(...)` gives the application control over mapping. If you only need simple data, you can use `fetch().all()` to obtain a collection of maps keyed by returned column names.
 
-## 6. Phân biệt các execution mode
+## 6. Distinguishing Execution Modes
 
-GDS cung cấp các execution mode phổ biến cho thuật toán:
+GDS provides standard execution modes for algorithms:
 
-| Mode | Kết quả | Có ghi dữ liệu vào Neo4j database? | Mục đích |
+| Mode | Output | Writes to Neo4j Database? | Purpose |
 |---|---|---|---|
-| `stream` | Các record kết quả | Không | Trả score, component ID hoặc giá trị thuật toán về ứng dụng |
-| `stats` | Thống kê tổng hợp | Không | Xem phân phối và số liệu của lần chạy |
-| `mutate` | Thống kê lần chạy | Không | Gắn kết quả vào graph projection trong bộ nhớ |
-| `write` | Thống kê và counters ghi | Có | Ghi property kết quả về node hoặc relationship trong database |
+| `stream` | Result records | No | Returns scores, component IDs, or algorithm values to the application |
+| `stats` | Aggregated statistics | No | Inspects distributions and run metrics |
+| `mutate` | Run statistics | No | Attaches results to the in-memory graph projection |
+| `write` | Statistics and write counters | Yes | Persists result properties to nodes or relationships in the database |
 
-Ví dụ `stream`:
+`stream` example:
 
 ~~~cypher
 CALL gds.pageRank.stream($graphName)
@@ -288,7 +288,7 @@ RETURN gds.util.asNode(nodeId).personId AS personId, score
 ORDER BY score DESC
 ~~~
 
-Ví dụ `stats`:
+`stats` example:
 
 ~~~cypher
 CALL gds.pageRank.stats($graphName)
@@ -296,7 +296,7 @@ YIELD ranIterations, didConverge
 RETURN ranIterations, didConverge
 ~~~
 
-Ví dụ `mutate`:
+`mutate` example:
 
 ~~~cypher
 CALL gds.pageRank.mutate($graphName, {
@@ -306,7 +306,7 @@ YIELD nodePropertiesWritten, ranIterations
 RETURN nodePropertiesWritten, ranIterations
 ~~~
 
-Ví dụ `write`:
+`write` example:
 
 ~~~cypher
 CALL gds.pageRank.write($graphName, {
@@ -316,18 +316,18 @@ YIELD nodePropertiesWritten, ranIterations
 RETURN nodePropertiesWritten, ranIterations
 ~~~
 
-Cần phân biệt rõ:
+Distinguish them clearly:
 
-- `mutate` thêm property vào graph đang nằm trong GDS Graph Catalog. Property này chưa được ghi về node của database.
-- `write` ghi property kết quả về graph database. Đây là thay đổi dữ liệu bền vững và cần được quản lý như một thao tác ghi.
-- `stream` phù hợp khi ứng dụng cần đưa score vào API response, bảng xếp hạng hoặc một bước tính toán khác.
-- `stats` phù hợp khi chỉ cần thông tin tổng hợp, không cần tải toàn bộ kết quả từng node.
+- `mutate` adds properties to the graph currently in the GDS Graph Catalog. These properties are not yet written to database nodes.
+- `write` writes result properties back to the graph database. This is a durable data change and must be managed as a write operation.
+- `stream` fits cases where the application sends scores into an API response, leaderboard, or another computation step.
+- `stats` fits cases where only summary statistics are needed without downloading per-node results.
 
-Không dùng `mutate` rồi giả định repository có thể đọc property đó từ entity trong database. Nếu muốn SDN đọc được property sau thuật toán, hãy dùng `write` hoặc tự lưu kết quả qua một luồng ghi khác.
+Do not run `mutate` and assume a repository can read that property from entities in the database. If SDN needs to read the property after the algorithm runs, use `write` or persist the results yourself through another write path.
 
-## 7. Quản lý vòng đời graph projection
+## 7. Managing Graph Projection Lifecycles
 
-Graph projection chiếm bộ nhớ trên Neo4j server. Khi không còn cần graph, hãy giải phóng nó bằng `gds.graph.drop`.
+Graph projections consume memory on the Neo4j server. When a graph is no longer needed, release it with `gds.graph.drop`.
 
 ~~~cypher
 CALL gds.graph.drop($graphName, false)
@@ -335,9 +335,9 @@ YIELD graphName
 RETURN graphName
 ~~~
 
-Tham số `false` yêu cầu không báo lỗi nếu graph không còn tồn tại. Điều này hữu ích trong bước cleanup.
+The `false` parameter instructs GDS not to raise an error if the graph no longer exists. This is useful in cleanup steps.
 
-Một service có thể kết hợp project, chạy thuật toán và drop:
+A service can combine projecting, running the algorithm, and dropping:
 
 ~~~java
 import java.util.Collection;
@@ -378,7 +378,7 @@ public class PeopleAnalyticsService {
 }
 ~~~
 
-`GraphCatalogWriter` có thể dùng `Neo4jClient` để gọi `gds.graph.drop`:
+`GraphCatalogWriter` can use `Neo4jClient` to invoke `gds.graph.drop`:
 
 ~~~java
 import org.springframework.data.neo4j.core.Neo4jClient;
@@ -405,28 +405,28 @@ public class GraphCatalogWriter {
 }
 ~~~
 
-Một số lưu ý về lifecycle:
+Lifecycle guidelines:
 
-- Dùng graph name duy nhất để các request đồng thời không tranh chấp cùng một projection.
-- Chỉ drop graph do workflow hiện tại sở hữu.
-- Đặt cleanup trong `finally` để vẫn được gọi khi thuật toán hoặc mapping kết quả phát sinh lỗi.
-- Bước cleanup nên được ghi log nếu thất bại; trong production, tránh để lỗi cleanup che mất exception gốc khiến thuật toán thất bại.
-- Theo dõi graph catalog và bộ nhớ nếu ứng dụng giữ projection để tái sử dụng.
-- Không để graph projection tạm thời tồn tại vô hạn sau khi request kết thúc.
+- Use unique graph names so concurrent requests do not collide on the same projection.
+- Drop only graphs owned by the current workflow.
+- Place cleanup in `finally` so it runs even if the algorithm or result mapping throws an error.
+- Log cleanup failures; in production, avoid letting a cleanup error mask the original exception that caused the algorithm to fail.
+- Monitor the graph catalog and memory if the application retains projections for reuse.
+- Never leave temporary graph projections lingering indefinitely after a request finishes.
 
-Nếu cần tái sử dụng graph cho nhiều thuật toán, có thể giữ projection trong một khoảng thời gian có kiểm soát thay vì project lại cho mỗi thuật toán. Khi đó cần chính sách hết hạn, cleanup và đồng bộ khi dữ liệu nguồn thay đổi.
+If a graph must be reused across multiple algorithms, you can retain the projection for a controlled duration instead of re-projecting for every algorithm. In that case, define expiration policies, cleanup routines, and synchronization when source data changes.
 
-## 8. Repository @Query hay Neo4jClient?
+## 8. Repository @Query or Neo4jClient?
 
-Có thể gọi procedure qua repository method dùng `@Query`, nhưng kết quả GDS thường là DTO chuyên biệt, không phải aggregate `@Node`. Khi query cần bind nhiều tham số, map record tùy chỉnh hoặc phối hợp nhiều procedure, `Neo4jClient` thường dễ đọc và dễ kiểm soát hơn.
+Procedures can be called via repository `@Query` methods, though GDS outputs are usually specialized DTOs rather than `@Node` aggregates. When a query needs many bound parameters, custom record mapping, or coordination across multiple procedures, `Neo4jClient` is usually easier to read and control.
 
-| Cách gọi | Phù hợp khi | Lưu ý |
+| Call Method | Best When | Notes |
 |---|---|---|
-| Repository `@Query` | Query procedure ngắn, kết quả map được vào projection/DTO | Giữ query gần repository và kiểm thử contract kết quả |
-| `Neo4jClient` | Cần bind tham số, custom mapping, nhiều bước procedure hoặc transaction Spring | Thường là lựa chọn phù hợp cho lớp tích hợp GDS |
-| Neo4j Java Driver trực tiếp | Cần API cấp thấp, session config riêng hoặc chức năng driver cụ thể | Session riêng không tự tham gia transaction Spring đang mở |
+| Repository `@Query` | Short procedure query whose output maps cleanly to a projection/DTO | Keeps query near repository and verify result contract |
+| `Neo4jClient` | Parameter binding, custom mapping, multi-step procedures, or Spring transactions needed | Often the best fit for the GDS integration layer |
+| Direct Neo4j Java Driver | Low-level API, custom session config, or driver-specific features needed | A standalone session does not automatically join an active Spring transaction |
 
-Ví dụ repository query có thể gọi một procedure stream:
+Example repository query calling a stream procedure:
 
 ~~~java
 import java.util.Collection;
@@ -466,39 +466,39 @@ public interface PageRankProjection {
 }
 ~~~
 
-Ví dụ này giả định projection `graphName` đã được tạo trước đó. Repository method chỉ gọi thuật toán và ánh xạ record; nó không tự tạo hoặc giải phóng graph projection.
+This example assumes the `graphName` projection has already been created. The repository method only executes the algorithm and maps records; it does not create or drop the graph projection itself.
 
-Với query chuyên biệt hơn, `Neo4jClient` cung cấp mapping rõ ràng bằng `fetchAs(...).mappedBy(...)`.
+For more specialized queries, `Neo4jClient` provides explicit mapping via `fetchAs(...).mappedBy(...)`.
 
-Nếu dùng Java Driver trực tiếp trong ứng dụng SDN, cần chú ý transaction boundary. Một `Driver.session()` mới tạo session riêng; nó không tự tham gia transaction Spring chỉ vì method gọi nó có `@Transactional`. Nếu muốn query GDS cùng tham gia transaction đang quản lý, hãy ưu tiên `Neo4jClient` đã được cấu hình với SDN transaction infrastructure hoặc dùng cơ chế delegate Driver interaction do SDN cung cấp.
+If using the Java Driver directly in an SDN application, pay attention to transaction boundaries. Calling `Driver.session()` creates a separate session; it does not automatically join a Spring transaction just because the calling method has `@Transactional`. If you want GDS queries to join the managed transaction, prefer `Neo4jClient` configured with SDN's transaction infrastructure or use SDN's delegated Driver interaction mechanisms.
 
-## 9. GDS và transaction của Spring
+## 9. GDS and Spring Transactions
 
-`Neo4jClient` tích hợp với transaction management của Spring. Nếu method service có `@Transactional`, các câu query được thực thi qua client có thể tham gia transaction hiện tại khi dùng cùng Driver và transaction manager.
+`Neo4jClient` integrates with Spring's transaction management. If a service method has `@Transactional`, queries executed through the client can join the active transaction when sharing the same Driver and transaction manager.
 
-Tuy nhiên, cần phân biệt hai loại trạng thái:
+However, distinguish two types of state:
 
-1. **Dữ liệu graph trong database:** node, relationship và property được ghi bởi Cypher hoặc GDS `write`.
-2. **Graph projection trong GDS Graph Catalog:** graph trong bộ nhớ được tạo bởi `gds.graph.project`.
+1. **Graph data in the database:** nodes, relationships, and properties written by Cypher or GDS `write`.
+2. **Graph projections in the GDS Graph Catalog:** in-memory graphs created by `gds.graph.project`.
 
-Projection là tài nguyên trong bộ nhớ của GDS, có vòng đời riêng. Không nên dựa vào rollback của transaction Spring để tự giải phóng projection. Hãy quản lý bằng `gds.graph.drop` và cleanup rõ ràng.
+A projection is an in-memory GDS resource with its own lifecycle. Do not rely on Spring transaction rollback to release a projection automatically. Manage it explicitly with `gds.graph.drop` and proper cleanup.
 
-Với thao tác `write`, thuật toán cập nhật property trên node hoặc relationship trong database. Hãy xem đây là một thao tác ghi và xác định transaction boundary, quyền cập nhật và tác động lên dữ liệu ứng dụng.
+For `write` operations, the algorithm updates properties on nodes or relationships in the database. Treat this as a write operation and define transaction boundaries, update privileges, and impact on application data.
 
-Tránh đặt một workflow GDS tốn thời gian trong transaction nghiệp vụ dài nếu không cần thiết. Một quy trình phân tích có thể được chia thành các bước:
+Avoid wrapping a long-running GDS workflow inside a lengthy business transaction unnecessarily. An analytics pipeline can be split into steps:
 
-- Tạo projection.
-- Chạy thuật toán.
-- Lưu kết quả.
+- Create projection.
+- Run algorithm.
+- Save results.
 - Drop projection.
 
-Mỗi bước cần có chính sách lỗi và cleanup phù hợp. Nếu yêu cầu nghiệp vụ đòi hỏi tất cả thay đổi database cùng commit hoặc rollback, hãy xác định rõ phần nào thực sự nằm trong transaction; graph projection vẫn cần lifecycle riêng.
+Each step needs appropriate error handling and cleanup policies. If business requirements demand that all database changes commit or roll back together, identify clearly which parts belong inside the transaction; the graph projection still requires its own lifecycle management.
 
-## 10. Dữ liệu GDS và mô hình entity SDN
+## 10. GDS Data and the SDN Entity Model
 
-SDN ánh xạ entity theo domain model; GDS chiếu graph theo nhu cầu thuật toán. Hai mô hình có thể khác nhau.
+SDN maps entities according to the domain model; GDS projects graphs according to algorithm needs. The two models can differ.
 
-Ví dụ, domain có:
+For example, the domain may have:
 
 ~~~text
 Person
@@ -514,42 +514,42 @@ KNOWS
   - source
 ~~~
 
-Thuật toán PageRank có thể chỉ cần:
+The PageRank algorithm might only need:
 
 - Node label `Person`.
 - Relationship type `KNOWS`.
-- Property `personId` để liên kết kết quả về domain.
-- Có thể thêm property weight nếu thuật toán cần trọng số.
+- Property `personId` to link results back to the domain.
+- Optionally a weight property if the algorithm uses weights.
 
-Không cần project tất cả property của entity. Projection càng lớn càng tiêu thụ nhiều bộ nhớ và làm tăng chi phí xử lý.
+There is no need to project every property of an entity. Larger projections consume more memory and increase processing overhead.
 
-Hãy tách các kiểu kết quả:
+Keep result types separated:
 
-| Kiểu dữ liệu | Mục đích |
+| Data Type | Purpose |
 |---|---|
-| `Person` entity | Đọc/ghi dữ liệu nghiệp vụ qua SDN |
-| `PageRankResult` DTO | Trả score của thuật toán |
-| `GraphProjectionSummary` DTO | Trả số node, relationship và tên projection |
-| `CommunityResult` DTO | Trả community ID hoặc nhóm phát hiện được |
+| `Person` entity | Reading/writing business data via SDN |
+| `PageRankResult` DTO | Returning algorithm scores |
+| `GraphProjectionSummary` DTO | Returning node count, relationship count, and projection name |
+| `CommunityResult` DTO | Returning community IDs or detected groups |
 
-Không nên biến mọi kết quả thuật toán thành entity chỉ để tận dụng repository. Kết quả như score, rank, component ID hoặc similarity thường phù hợp với DTO, projection interface hoặc read model riêng.
+Do not turn every algorithm result into an entity just to use a repository. Outputs like scores, ranks, component IDs, or similarity values usually belong in DTOs, projection interfaces, or dedicated read models.
 
-Nếu GDS `write` lưu property `pageRank` vào Person, hãy quyết định có đưa property đó vào entity hay không. Chỉ thêm field vào entity khi nó thực sự là một phần của mô hình ứng dụng và có quy tắc cập nhật rõ ràng.
+If GDS `write` persists a `pageRank` property onto `Person`, decide intentionally whether to include that property on the entity. Only add the field to the entity if it is genuinely part of the application model and has clear update rules.
 
-## 11. Tối ưu projection và thuật toán
+## 11. Optimizing Projections and Algorithms
 
-Graph projection và thuật toán có thể tiêu thụ nhiều bộ nhớ. Trước khi chạy trên graph lớn:
+Graph projections and algorithms can consume substantial memory. Before running on large graphs:
 
-- Chỉ chọn label và relationship cần thiết.
-- Chỉ project node/relationship properties được thuật toán sử dụng.
-- Với native projection, kiểm tra giới hạn kiểu property được GDS hỗ trợ ở phiên bản đang dùng; chuyển đổi hoặc mã hóa property không hỗ trợ sang kiểu được phép trước khi project.
-- Dùng procedure estimate khi phù hợp để ước lượng bộ nhớ.
-- Chọn execution mode phù hợp với kích thước kết quả.
-- Đặt giới hạn số dòng trả về nếu chỉ cần top-N.
-- Tránh stream hàng triệu record về ứng dụng nếu có thể dùng `write`, `mutate` hoặc `stats`.
-- Theo dõi graph catalog để phát hiện projection tồn tại ngoài dự kiến.
+- Select only the necessary labels and relationships.
+- Project only node/relationship properties used by the algorithm.
+- For native projections, check property type restrictions supported by your GDS version; convert or encode unsupported properties into allowed types before projecting.
+- Use `estimate` procedures when appropriate to estimate memory usage.
+- Choose an execution mode suited to result size.
+- Limit returned rows if only top-N is needed.
+- Avoid streaming millions of records to the application when `write`, `mutate`, or `stats` can be used.
+- Monitor the graph catalog to catch projections outliving their expected lifespan.
 
-Ví dụ giới hạn top 20 kết quả:
+Example limiting to the top 20 results:
 
 ~~~cypher
 CALL gds.pageRank.stream($graphName)
@@ -560,101 +560,101 @@ ORDER BY score DESC
 LIMIT $limit
 ~~~
 
-Giới hạn `LIMIT` giảm lượng record truyền về ứng dụng. Tuy nhiên, thuật toán vẫn có thể phải tính score trên toàn graph trước khi sắp xếp và giới hạn kết quả.
+`LIMIT` reduces the number of records sent over the network to the application. However, the algorithm may still have to compute scores across the entire graph before sorting and limiting results.
 
-Khi thuật toán cần property trọng số, hãy project property đó đúng kiểu và kiểm tra dữ liệu null hoặc thiếu trước khi chạy. Không giả định mọi relationship đều có property weight.
+When an algorithm needs a weight property, project that property with the right type and check for null or missing values before running. Never assume every relationship has a weight property.
 
-## 12. Quyền truy cập và an toàn khi gọi procedure
+## 12. Access Privileges and Safety When Calling Procedures
 
-GDS procedure chạy với quyền của tài khoản kết nối và có thể đọc hoặc ghi lượng lớn dữ liệu. Hãy áp dụng các nguyên tắc sau:
+GDS procedures run with the privileges of the connected account and can read or write large amounts of data. Apply these principles:
 
-- Chỉ cấp quyền execute procedure cần thiết.
-- Tách quyền chạy thuật toán stream với quyền dùng chế độ write nếu kiến trúc cho phép.
-- Kiểm soát database đích và loại graph được phép project.
-- Bind mọi giá trị đầu vào như graph name, iteration count, damping factor và limit.
-- Không ghép tham số người dùng vào tên procedure hoặc chuỗi Cypher.
-- Kiểm tra giới hạn tài nguyên và quyền của người dùng trước khi chạy tác vụ nặng.
-- Ghi log thời gian chạy, graph name, kích thước projection và summary counters.
+- Grant only the required procedure execution privileges.
+- Separate privileges for running `stream` algorithms from privileges for using `write` mode if architecture permits.
+- Control which target databases and graph types may be projected.
+- Bind all input values such as graph name, iteration count, damping factor, and limit.
+- Never concatenate user parameters into procedure names or Cypher strings.
+- Check resource limits and user permissions before executing heavy workloads.
+- Log runtime, graph name, projection size, and summary counters.
 
-Tên procedure là cú pháp query được ứng dụng định nghĩa, không phải giá trị bind tùy ý. Nếu cần chọn thuật toán theo request, hãy dùng allowlist ánh xạ lựa chọn nghiệp vụ sang một trong các query đã được định nghĩa sẵn.
+Procedure names are application-defined query syntax, not arbitrary bound parameters. If an algorithm is selected per request, use an allowlist mapping the business selection to one of a fixed set of predefined queries.
 
-Đối với GDS `write`, hãy xác định property nào được phép ghi và liệu ứng dụng khác có phụ thuộc vào property đó hay không. Không để một tác vụ phân tích ghi đè property nghiệp vụ có cùng tên.
+For GDS `write`, specify which properties may be written and whether other applications depend on those properties. Never allow an analytics job to overwrite a business property of the same name.
 
-## 13. Lỗi thường gặp
+## 13. Common Errors
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Procedure không tồn tại | GDS chưa cài hoặc phiên bản không hỗ trợ procedure | Kiểm tra GDS installation và version |
-| Không được phép gọi `gds.*` | Tài khoản thiếu quyền procedure | Cấp quyền tối thiểu cần thiết |
-| Projection tạo thất bại | Graph name đã tồn tại hoặc projection không hợp lệ | Dùng tên duy nhất và kiểm tra label/relationship |
-| Thuật toán báo thiếu property | Projection không đưa property cần thiết vào graph | Bổ sung property vào projection |
-| `Neo4jClient` không map được kết quả | Tên cột hoặc kiểu dữ liệu khác DTO mong đợi | Kiểm tra YIELD/RETURN và mapping function |
-| Không thấy property sau `mutate` | Mutate chỉ thay đổi graph trong bộ nhớ GDS | Dùng `write` nếu cần lưu vào database |
-| Graph Catalog tăng liên tục | Không drop projection tạm thời | Cleanup bằng `gds.graph.drop` |
-| Hai request ghi đè graph projection | Cùng sử dụng một graph name | Tạo tên duy nhất hoặc đồng bộ lifecycle |
-| Đọc node bằng internal ID không ổn định | Đưa `nodeId` ra API như business ID | Trả về property định danh nghiệp vụ |
-| Query GDS không tham gia Spring transaction | Dùng session Driver độc lập | Dùng Neo4jClient hoặc transaction integration phù hợp |
-| Thuật toán làm DB thiếu bộ nhớ | Projection/algorithm quá lớn | Estimate, giảm projection và kiểm soát concurrency |
-| `write` làm thay đổi dữ liệu ngoài ý muốn | Không phân biệt mode stream/mutate/write | Chọn mode và property đích rõ ràng |
+| Procedure does not exist | GDS not installed or version does not support the procedure | Check GDS installation and version |
+| Not permitted to call `gds.*` | Account lacks procedure privileges | Grant minimum required privileges |
+| Projection creation fails | Graph name already exists or invalid projection | Use unique names and verify labels/relationships |
+| Algorithm reports missing property | Projection omitted the required property | Add the property to the projection |
+| `Neo4jClient` fails to map result | Column names or data types differ from expected DTO | Check `YIELD`/`RETURN` and mapping function |
+| Property not visible after `mutate` | `mutate` only modifies the in-memory GDS graph | Use `write` if persistence to the database is needed |
+| Graph Catalog keeps growing | Temporary projections not dropped | Clean up with `gds.graph.drop` |
+| Two requests overwrite a graph projection | Reusing the same graph name | Generate unique names or synchronize lifecycle |
+| Reading nodes by unstable internal ID | Exposing `nodeId` in APIs as a business ID | Return a business identifier property |
+| GDS query does not join Spring transaction | Using an independent Driver session | Use `Neo4jClient` or appropriate transaction integration |
+| Algorithm triggers DB out-of-memory | Projection/algorithm too large | Estimate memory, narrow projection, and control concurrency |
+| `write` alters unintended data | Confusing `stream`/`mutate`/`write` modes | Choose mode and target property explicitly |
 
-## 14. Kiểm thử lớp tích hợp GDS
+## 14. Testing the GDS Integration Layer
 
-Unit test có thể kiểm tra mapper từ record sang DTO bằng dữ liệu mẫu. Tuy nhiên, chỉ integration test với Neo4j có GDS tương thích mới xác nhận được procedure, quyền thực thi, graph projection và kết quả thuật toán hoạt động trong môi trường thật.
+Unit tests can verify record-to-DTO mappers using sample data. However, only integration tests against a Neo4j instance with a compatible GDS installation verify that procedures, execution privileges, graph projections, and algorithm outputs work in a real environment.
 
-Nên kiểm tra ít nhất các trường hợp:
+Test at least these scenarios:
 
-1. Gọi `gds.version()` hoặc liệt kê procedure để xác nhận GDS đã sẵn sàng.
-2. Project một graph nhỏ và xác nhận số node, relationship.
-3. Chạy `stream` và xác nhận kết quả được ánh xạ thành DTO.
-4. Xác nhận `stream` và `stats` không ghi property lên node nguồn.
-5. Chạy `mutate` và xác nhận property chỉ có trong projection trước khi drop.
-6. Chạy `write` và xác nhận property kết quả xuất hiện trong database.
-7. Gọi cleanup khi thuật toán thành công và khi thuật toán phát sinh lỗi.
-8. Chạy hai workflow đồng thời để xác nhận graph name không xung đột.
+1. Call `gds.version()` or list procedures to confirm GDS is ready.
+2. Project a small graph and verify node and relationship counts.
+3. Run `stream` and verify results map cleanly into DTOs.
+4. Verify `stream` and `stats` do not write properties onto source nodes.
+5. Run `mutate` and verify the property exists only in the projection before dropping.
+6. Run `write` and verify the result property appears in the database.
+7. Invoke cleanup both when the algorithm succeeds and when it throws an error.
+8. Run two concurrent workflows to confirm graph names do not conflict.
 
-Môi trường test phải cài đúng GDS library. Một Neo4j test server thông thường không tự có GDS chỉ vì test dùng SDN hoặc Testcontainers. Nếu pipeline CI không thể cung cấp GDS, hãy tách unit test mapping khỏi integration test chạy trên môi trường Neo4j có plugin.
+The test environment must have the right GDS library installed. A standard Neo4j test server does not automatically include GDS just because tests use SDN or Testcontainers. If a CI pipeline cannot provide GDS, separate mapping unit tests from integration tests running against a Neo4j environment with the plugin installed.
 
-## 15. Bài tập thực hành
+## 15. Hands-on Exercise
 
-Giả sử ứng dụng quản lý mạng lưới `Person` với relationship `KNOWS`. Mỗi Person có `personId`, `name`; mỗi relationship có thể có property `strength`.
+Suppose an application manages a `Person` network with `KNOWS` relationships. Each `Person` has `personId` and `name`; each relationship may have a `strength` property.
 
-Thực hiện:
+Complete the following:
 
-1. Kiểm tra Neo4j server đã cài GDS và tài khoản có quyền gọi procedure.
-2. Tạo graph projection chỉ gồm Person và KNOWS.
-3. Đọc `graphName`, `nodeCount` và `relationshipCount` từ kết quả projection.
-4. Chạy `gds.pageRank.stream` qua `Neo4jClient`.
-5. Ánh xạ `personId` và `score` thành `PageRankResult`.
-6. Trả về top 10 Person theo score.
-7. Chạy `gds.pageRank.stats` và so sánh kết quả thống kê.
-8. Chạy `gds.pageRank.mutate` rồi kiểm tra property chỉ nằm trong graph projection.
-9. Chạy `gds.pageRank.write` và xác nhận property được ghi về Person trong database.
-10. Drop projection trong `finally`, kể cả khi bước tính toán thất bại.
-11. Viết integration test xác nhận dữ liệu stream không làm thay đổi node.
-12. Viết integration test xác nhận write mode tạo property kết quả.
-13. Thử hai request đồng thời với graph name khác nhau.
-14. Đo bộ nhớ và thời gian khi project toàn bộ graph so với một projection giới hạn.
+1. Verify the Neo4j server has GDS installed and the account has permission to call procedures.
+2. Create a graph projection containing only `Person` and `KNOWS`.
+3. Read `graphName`, `nodeCount`, and `relationshipCount` from the projection result.
+4. Run `gds.pageRank.stream` via `Neo4jClient`.
+5. Map `personId` and `score` into `PageRankResult`.
+6. Return the top 10 `Person` nodes by score.
+7. Run `gds.pageRank.stats` and compare the summary metrics.
+8. Run `gds.pageRank.mutate` and confirm the property exists only in the graph projection.
+9. Run `gds.pageRank.write` and confirm the property is written back to `Person` in the database.
+10. Drop the projection inside `finally`, even when the computation step fails.
+11. Write an integration test verifying `stream` does not modify nodes.
+12. Write an integration test verifying `write` mode creates the result property.
+13. Test two concurrent requests with distinct graph names.
+14. Measure memory and runtime when projecting the full graph versus a scoped projection.
 
-Câu hỏi tự kiểm tra:
+Self-check questions:
 
-- GDS là thư viện chạy ở ứng dụng Java hay phía Neo4j server?
-- Vì sao `Neo4jClient` có thể gọi GDS mà không cần một API thuật toán riêng trong SDN?
-- Graph projection khác `@Node` entity ở điểm nào?
-- `stream`, `stats`, `mutate` và `write` khác nhau ra sao?
-- Vì sao `mutate` không làm property xuất hiện trong database?
-- Khi nào nên dùng repository `@Query` và khi nào nên dùng `Neo4jClient`?
-- Vì sao không nên dùng internal node ID làm định danh API?
-- Vì sao cần drop projection sau khi hoàn tất?
-- Direct Driver session có tự tham gia transaction Spring không?
-- Những yếu tố nào ảnh hưởng đến bộ nhớ khi chạy GDS?
+- Is GDS a library running in the Java application or on the Neo4j server?
+- Why can `Neo4jClient` invoke GDS without a dedicated algorithm API in SDN?
+- How does a graph projection differ from a `@Node` entity?
+- How do `stream`, `stats`, `mutate`, and `write` differ?
+- Why does `mutate` not make properties appear in the database?
+- When should you use repository `@Query` vs. `Neo4jClient`?
+- Why should internal node IDs not be used as API identifiers?
+- Why must projections be dropped after completion?
+- Does a direct Driver session automatically join a Spring transaction?
+- What factors affect memory consumption when running GDS?
 
-## Kết luận
+## Conclusion
 
-Neo4j Graph Data Science cung cấp thuật toán đồ thị dưới dạng Cypher procedure chạy phía Neo4j. Spring Data Neo4j không triển khai các thuật toán này; ứng dụng dùng `Neo4jClient`, repository `@Query` hoặc Java Driver để gọi procedure. Trong các workflow cần bind tham số và ánh xạ kết quả chuyên biệt, `Neo4jClient` thường là điểm tích hợp rõ ràng vì nó phối hợp với transaction management của Spring.
+Neo4j Graph Data Science provides graph algorithms as Cypher procedures running on the Neo4j server. Spring Data Neo4j does not implement these algorithms; applications use `Neo4jClient`, repository `@Query`, or the Java Driver to invoke procedures. For workflows requiring parameter binding and specialized result mapping, `Neo4jClient` is typically the clearest integration point because it works with Spring transaction management.
 
-Hãy phân biệt graph projection trong bộ nhớ với entity được SDN quản lý. Chọn `stream` khi cần nhận kết quả, `stats` khi cần thống kê, `mutate` khi cần cập nhật projection và `write` khi cần lưu property kết quả về database. Quản lý graph name, bộ nhớ, quyền procedure và cleanup tường minh; dùng DTO cho kết quả thuật toán và business ID để liên kết kết quả với domain model.
+Keep in-memory graph projections distinct from SDN-managed entities. Choose `stream` when retrieving results, `stats` when inspecting statistics, `mutate` when updating a projection, and `write` when persisting result properties to the database. Explicitly manage graph names, memory, procedure privileges, and cleanup; use DTOs for algorithm results and business IDs to link results back to the domain model.
 
-## Tài liệu tham khảo
+## References
 
 - [Neo4j Graph Data Science: Getting started](https://neo4j.com/docs/graph-data-science/current/getting-started/)
 - [Neo4j Graph Data Science: Running algorithms](https://neo4j.com/docs/graph-data-science/current/common-usage/running-algos/)

@@ -1,32 +1,32 @@
-# Cung cấp cấu hình kết nối động và chờ cluster sẵn sàng trong kiểm thử Spring Data Couchbase
+# Dynamic Connection Configuration and Cluster Readiness in Spring Data Couchbase Tests
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao endpoint, cổng, username, password và bucket của Couchbase kiểm thử nên được cấp **động**, không hardcode.
-2. Kết nối Spring Data Couchbase với `CouchbaseContainer` thông qua `@DynamicPropertySource` hoặc `@ServiceConnection`.
-3. Phân biệt **Docker container started**, **Couchbase cluster ready**, **bucket/KV sockets ready**, **collection usable** và **secondary index ONLINE**.
-4. Dùng `Cluster.waitUntilReady`, `Bucket.waitUntilReady`, `WaitUntilReadyOptions` và `watchIndexes` với timeout hữu hạn.
-5. Viết integration test thực tế với repository, `CouchbaseTemplate`, SDK, JSON body, SQL++ và CAS.
-6. Phân biệt lỗi readiness với **query scan consistency**, nhất là truy vấn vừa ghi qua secondary index.
-7. Xử lý Spring context cache, vòng đời container, quyền truy cập, test isolation và CI để tránh test PASS giả hoặc flaky.
+1. Explain why test Couchbase endpoints, ports, usernames, passwords, and buckets should be supplied **dynamically**, never hardcoded.
+2. Connect Spring Data Couchbase to `CouchbaseContainer` via `@DynamicPropertySource` or `@ServiceConnection`.
+3. Distinguish between **Docker container started**, **Couchbase cluster ready**, **bucket/KV sockets ready**, **collection usable**, and **secondary index ONLINE**.
+4. Use `Cluster.waitUntilReady`, `Bucket.waitUntilReady`, `WaitUntilReadyOptions`, and `watchIndexes` with bounded timeouts.
+5. Write practical integration tests with repositories, `CouchbaseTemplate`, the SDK, JSON bodies, SQL++, and CAS.
+6. Distinguish readiness failures from **query scan consistency**, especially for queries right after writing via secondary indexes.
+7. Manage Spring context caching, container lifecycles, permissions, test isolation, and CI to avoid false-green or flaky tests.
 
-Bài thuộc chương **Kiểm thử** của module **SPRING_DATA_COUCHBASE**, xây dựng tầng truy cập Couchbase bằng document mapping, repository, `CouchbaseTemplate` và SQL++; đồng thời quan tâm bucket/scope/collection, index, TTL, CAS, transaction và API reactive. Kết nối động là điều kiện nền tảng để những bài kiểm thử ngữ nghĩa dữ liệu này thật sự chạm đúng tài nguyên.
+This lesson belongs to the **Testing** chapter of the **SPRING_DATA_COUCHBASE** module, which builds the Couchbase access layer using document mapping, repositories, `CouchbaseTemplate`, and SQL++, while addressing buckets/scopes/collections, indexes, TTL, CAS, transactions, and reactive APIs. Dynamic connection wiring is the foundational prerequisite for these data-semantics tests to actually hit the right resources.
 
-> **Hai việc khác nhau:** `@DynamicPropertySource` đưa **connection details hiện tại** vào Spring. `waitUntilReady` chờ **SDK/service bootstrap**. Không cơ chế nào tự provision named collection, tạo index hoặc đảm bảo SQL++ read-your-own-write.
+> **Two separate responsibilities:** `@DynamicPropertySource` supplies **current connection details** to Spring. `waitUntilReady` waits for **SDK/service bootstrap**. Neither mechanism automatically provisions named collections, creates indexes, or guarantees SQL++ read-your-own-write.
 
-## 1. Vấn đề: container chạy ở cổng không cố định
+## 1. The Problem: Containers Run on Non-Fixed Ports
 
-Testcontainers khởi chạy một Couchbase Server thật trong Docker. Docker có thể ánh xạ các cổng khác nhau ở mỗi lần test:
+Testcontainers launches a real Couchbase Server inside Docker. Docker can map different host ports on every test run:
 
 ~~~text
-Lần 1: Couchbase container -> host/mapped ports nhóm A
-Lần 2: Couchbase container -> host/mapped ports nhóm B
-CI:     Docker-in-Docker hoặc remote engine -> host khác
+Run 1: Couchbase container -> host/mapped ports group A
+Run 2: Couchbase container -> host/mapped ports group B
+CI:    Docker-in-Docker or remote engine -> different host
 ~~~
 
-Nếu test dùng cấu hình cố định:
+If tests use fixed configuration:
 
 ~~~yaml
 spring:
@@ -39,9 +39,9 @@ spring:
       bucket-name: shop
 ~~~
 
-nó có thể nối vào một Couchbase cài trên laptop thay vì container, hoặc thất bại vì host/port không phù hợp. Nguy hiểm hơn, một bài test có lệnh xóa dữ liệu có thể trỏ nhầm vào tài nguyên không dành cho kiểm thử.
+they might connect to a Couchbase installation on a developer's laptop instead of the container, or fail due to mismatched host/ports. Worse, a test that deletes data could accidentally target non-test resources.
 
-**Nguyên tắc:** endpoint và credential phải đến từ **cùng instance CouchbaseContainer** mà JUnit đã khởi động; bucket phải mang tên dành riêng cho test; scope/collection/index phải được provision rõ ràng.
+**Rule:** endpoints and credentials must come from the **exact `CouchbaseContainer` instance** started by JUnit; the bucket must have a dedicated test name; and scopes/collections/indexes must be provisioned explicitly.
 
 ~~~mermaid
 flowchart LR
@@ -54,7 +54,7 @@ flowchart LR
     K --> R["Repository, Template, Query"]
 ~~~
 
-### 1.1. Lấy kết nối từ container thay vì đoán cổng
+### 1.1. Obtain Connections from the Container Instead of Guessing Ports
 
 ~~~java
 String connectionString = couchbase.getConnectionString();
@@ -62,53 +62,53 @@ String username = couchbase.getUsername();
 String password = couchbase.getPassword();
 ~~~
 
-`getConnectionString` thể hiện endpoint mà Testcontainers cho SDK sử dụng, kể cả port mapping cần thiết. Không tự ghép `localhost:8091`: cổng 8091 thường dành cho management API/UI, không thay thế connection string do module Testcontainers cung cấp.
+`getConnectionString` exposes the endpoint Testcontainers provides for the SDK, including required port mappings. Never build `localhost:8091` manually: port 8091 is typically the management API/UI port and does not replace the Testcontainers-provided SDK connection string.
 
-Không in password hoặc credential ra CI logs. Khi cần debug, ghi loại server, tên bucket test và lỗi kết nối sau khi loại thông tin nhạy cảm.
+Do not log passwords or credentials unnecessarily in CI logs. For debugging, log server type, test bucket name, and connection errors only after redacting sensitive fields.
 
-## 2. Năm mức readiness cần kiểm tra
+## 2. Five Readiness Levels to Check
 
 ~~~mermaid
 flowchart TB
-    A["Docker process chạy"] --> B["Couchbase cluster initialized"]
+    A["Docker process running"] --> B["Couchbase cluster initialized"]
     B --> C["SDK Cluster bootstrap ready"]
     C --> D["Bucket / KV sockets ready"]
     D --> E["Scope + Collection usable"]
     E --> F["Query Service ready"]
     F --> G["Index ONLINE"]
-    G --> H["SQL++ visibility theo consistency đã chọn"]
+    G --> H["SQL++ visibility per chosen consistency"]
 ~~~
 
-Sơ đồ là **các điều kiện kiểm tra**, không phải một chuỗi nội bộ tuần tự tuyệt đối. Query Service có thể khởi động song song với KV, còn index có thể được build sau khi SDK đã kết nối.
+This diagram shows **checkable milestones**, not a strictly sequential internal chain. Query Service may initialize in parallel with KV, and indexes may be built after the SDK connects.
 
-| Mốc | Nó chứng minh | Nó chưa chứng minh |
+| Milestone | What It Proves | What It Does Not Prove |
 | --- | --- | --- |
-| `container.isRunning()` | Docker process đang chạy | Couchbase Server đã phục vụ KV/Query |
-| `CouchbaseContainer.start()` hoàn thành | Module Testcontainers hoàn tất startup/wait strategy | Index custom ONLINE |
-| `Cluster.connect(...)` trả về | Đã tạo đối tượng SDK Cluster | Tất cả socket bootstrap xong |
-| `cluster.waitUntilReady` thành công | Các service được chọn đạt trạng thái mong đợi | Collection/index nghiệp vụ đã tạo |
-| `bucket.waitUntilReady` thành công | Bucket và KV sockets đủ sẵn sàng | SQL++ có secondary index |
-| `collection.exists(probeKey)` hoàn thành | Có thể liên lạc collection bằng KV | Index vừa ghi đã bắt kịp |
-| `watchIndexes` thành công | Index chỉ định ONLINE | Query mặc định chắc chắn đọc ngay mutation vừa ghi |
-| `REQUEST_PLUS` query trả về | Query chờ index theo mức scan consistency đã yêu cầu | Mọi query của app mặc định có mức consistency giống vậy |
+| `container.isRunning()` | Docker process is running | Couchbase Server is serving KV/Query |
+| `CouchbaseContainer.start()` completes | Testcontainers module startup/wait strategy succeeded | Custom indexes are ONLINE |
+| `Cluster.connect(...)` returns | SDK Cluster object constructed | All sockets finished bootstrapping |
+| `cluster.waitUntilReady` succeeds | Selected services reached desired state | Business collections/indexes exist |
+| `bucket.waitUntilReady` succeeds | Bucket and KV sockets are ready | SQL++ has secondary indexes |
+| `collection.exists(probeKey)` succeeds | Collection reachable via KV | Indexes caught up with recent writes |
+| `watchIndexes` succeeds | Target indexes are ONLINE | Default queries immediately see recent writes |
+| `REQUEST_PLUS` query returns | Query waited for index per requested scan consistency | All app queries default to that same consistency |
 
-Một test KV `findById` PASS không tự chứng minh Query/Index Service sẵn sàng. Ngược lại, `cluster.waitUntilReady` PASS không tự bảo đảm repository đang dùng đúng bucket/scope/collection.
+A passing KV `findById` test does not prove Query/Index Services are ready. Conversely, passing `cluster.waitUntilReady` does not guarantee the repository targets the right bucket/scope/collection.
 
-## 3. Chọn đúng phiên bản thư viện
+## 3. Pick Compatible Library Versions
 
-Ví dụ chính dùng **Java 17+, Spring Boot 3.5.x và Testcontainers 1.x**; với Spring Boot 4.x/Testcontainers 2.x, xem bảng chuyển đổi.
+Primary examples use **Java 17+, Spring Boot 3.5.x, and Testcontainers 1.x**; for Spring Boot 4.x/Testcontainers 2.x, see the conversion table.
 
-| Thành phần | Boot 3.x / Testcontainers 1.x | Boot 4.x / Testcontainers 2.x |
+| Component | Boot 3.x / Testcontainers 1.x | Boot 4.x / Testcontainers 2.x |
 | --- | --- | --- |
-| Data starter | `spring-boot-starter-data-couchbase` | Cùng nhóm starter |
-| Boot test dependency | `spring-boot-starter-test` | `spring-boot-starter-data-couchbase-test` hoặc module tương ứng |
+| Data starter | `spring-boot-starter-data-couchbase` | Same starter group |
+| Boot test dependency | `spring-boot-starter-test` | `spring-boot-starter-data-couchbase-test` or matching module |
 | Boot Testcontainers | `spring-boot-testcontainers` | `spring-boot-testcontainers` |
 | Testcontainers Couchbase | `org.testcontainers:couchbase` | `org.testcontainers:testcontainers-couchbase` |
 | Testcontainers JUnit | `org.testcontainers:junit-jupiter` | `org.testcontainers:testcontainers-junit-jupiter` |
 | `@DataCouchbaseTest` import | `org.springframework.boot.test.autoconfigure.data.couchbase.DataCouchbaseTest` | `org.springframework.boot.data.couchbase.test.autoconfigure.DataCouchbaseTest` |
-| `@DynamicPropertySource` | `org.springframework.test.context.DynamicPropertySource` | Tương tự |
+| `@DynamicPropertySource` | `org.springframework.test.context.DynamicPropertySource` | Same |
 
-### 3.1. Gradle dependencies mẫu cho Boot 3.5 / Testcontainers 1.x
+### 3.1. Sample Gradle Dependencies for Boot 3.5 / Testcontainers 1.x
 
 ~~~groovy
 dependencies {
@@ -123,16 +123,16 @@ dependencies {
 }
 ~~~
 
-Với Testcontainers 2.x, thay hai artifact theo bảng. Dùng BOM phù hợp và **đồng nhất phiên bản các module Testcontainers**, không trộn 1.x với 2.x. Chọn Couchbase Server image đã pin phiên bản tương thích dự án:
+For Testcontainers 2.x, swap the two artifacts per the table. Use an appropriate BOM and **align Testcontainers module versions**, never mixing 1.x and 2.x. Pin a project-compatible Couchbase Server image:
 
 ~~~java
 DockerImageName image =
     DockerImageName.parse("couchbase/server:community-7.2.5");
 ~~~
 
-`community-7.2.5` chỉ là **tag minh họa cố định**, không phải khuyến nghị mọi hệ thống nên dùng phiên bản đó. Test nâng cấp phải chọn các tag trong compatibility matrix SDK/Server thực tế.
+`community-7.2.5` is simply a **pinned illustrative tag**, not a recommendation that every system use that version. Upgrade tests must pick tags within the real SDK/Server compatibility matrix.
 
-## 4. Khởi tạo CouchbaseContainer với bucket và dịch vụ đúng
+## 4. Initializing CouchbaseContainer with the Right Bucket and Services
 
 ~~~java
 import org.testcontainers.couchbase.BucketDefinition;
@@ -149,20 +149,20 @@ CouchbaseContainer couchbase = new CouchbaseContainer(
     .withBucket(new BucketDefinition("shop_it"));
 ~~~
 
-`BucketDefinition("shop_it")` tạo bucket test. Nó **không tạo scope `sales`, collection `orders` hoặc index `ix_orders_customer`**.
+`BucketDefinition("shop_it")` creates the test bucket. It **does not create scope `sales`, collection `orders`, or index `ix_orders_customer`**.
 
-| Test cần làm | KV | QUERY | INDEX |
+| Test Needed | KV | QUERY | INDEX |
 | --- | :---: | :---: | :---: |
-| `get/insert/upsert` theo key | Có | Không nhất thiết | Không nhất thiết |
-| Repository `save/findById` | Có | Không nhất thiết | Không nhất thiết |
-| SQL++ lọc theo thuộc tính | Có | Có | Có |
-| `CREATE INDEX` / `EXPLAIN` | Tùy thao tác | Có | Có |
-| CAS write conflict | Có | Không nhất thiết | Không nhất thiết |
-| TTL/expiry | Có | Không nhất thiết | Không nhất thiết |
+| Key-based `get/insert/upsert` | Yes | Not required | Not required |
+| Repository `save/findById` | Yes | Not required | Not required |
+| SQL++ filtering by attributes | Yes | Yes | Yes |
+| `CREATE INDEX` / `EXPLAIN` | Depends on op | Yes | Yes |
+| CAS write conflict | Yes | Not required | Not required |
+| TTL/expiry | Yes | Not required | Not required |
 
-Chỉ bật những dịch vụ test dùng, nhưng đừng vô tình bỏ Query hoặc Index khi bài test có repository derived query. Couchbase cần CPU/RAM và thời gian khởi động đủ cho services đã chọn; startup timeout không phải lúc nào cũng do code Spring Data.
+Enable only the services your tests use, but avoid omitting Query or Index when tests exercise repository derived queries. Couchbase needs adequate CPU/RAM and startup time for enabled services; startup timeouts are not always Spring Data bugs.
 
-### 4.1. JUnit 5 quản lý container lifecycle
+### 4.1. JUnit 5 Container Lifecycle Management
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -184,13 +184,13 @@ class CouchbaseSmokeIT {
 }
 ~~~
 
-`static @Container` thường được JUnit Jupiter Testcontainers extension khởi động một lần cho class và dừng khi class kết thúc. Instance `@Container` có vòng đời theo test method, tốn chi phí Couchbase bootstrap lớn hơn.
+A `static @Container` is normally started once per class and stopped when the class finishes by the JUnit Jupiter Testcontainers extension. An instance `@Container` scopes lifecycle per test method, incurring much higher Couchbase bootstrap cost.
 
-`assertTrue(isRunning())` chỉ là smoke check ở Docker layer; **chưa phải integration test persistence**. Phải làm thêm KV/query assertion nếu muốn khẳng định Spring Data/Couchbase thực sự hoạt động.
+`assertTrue(isRunning())` is only a Docker-layer smoke check; **it is not a persistence integration test**. Add KV/query assertions to prove Spring Data/Couchbase actually work.
 
-## 5. DynamicPropertySource cung cấp các giá trị nào?
+## 5. Which Properties Does DynamicPropertySource Supply?
 
-Spring Boot 3.x sử dụng các properties:
+Spring Boot 3.x uses these properties:
 
 | Property | Supplier |
 | --- | --- |
@@ -199,9 +199,9 @@ Spring Boot 3.x sử dụng các properties:
 | `spring.couchbase.password` | `COUCHBASE::getPassword` |
 | `spring.data.couchbase.bucket-name` | `() -> "shop_it"` |
 
-Đây là **tên Spring Boot properties**, không phải tên biến môi trường Docker. App có custom `AbstractCouchbaseConfiguration` hoặc nhiều `Cluster` beans cần được kiểm tra riêng vì không chắc sẽ dùng đúng auto-configuration này.
+These are **Spring Boot property keys**, not Docker environment variables. Apps with custom `AbstractCouchbaseConfiguration` or multiple `Cluster` beans require separate verification because they may not consume this standard auto-configuration.
 
-### 5.1. Phương thức static và lazy Supplier
+### 5.1. Static Method and Lazy Suppliers
 
 ~~~java
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -220,19 +220,19 @@ static void couchbaseProperties(DynamicPropertyRegistry registry) {
 }
 ~~~
 
-Spring TestContext yêu cầu method `static` với **một tham số `DynamicPropertyRegistry`**. `registry.add` nhận `Supplier`; supplier được đánh giá khi property cần được resolve. Nhờ đó Spring không cần đoán địa chỉ container từ trước khi Docker cấp mapped ports.
+Spring TestContext requires a `static` method accepting **one `DynamicPropertyRegistry` parameter**. `registry.add` accepts a `Supplier`, evaluated when the property is resolved. That avoids guessing container addresses before Docker allocates mapped ports.
 
-`@DynamicPropertySource` chỉ đăng ký properties. Nó **không tự khởi động container**. Cần `@Testcontainers`/`@Container` hoặc một fixture quản lý `start()` trước thời điểm Spring dùng các properties.
+`@DynamicPropertySource` only registers properties. It **does not start the container itself**. You still need `@Testcontainers`/`@Container` or a fixture calling `start()` before Spring resolves those properties.
 
-### 5.2. Tại sao không chỉ khai báo @TestPropertySource?
+### 5.2. Why Not Just Use @TestPropertySource?
 
-`@TestPropertySource` hữu ích với một giá trị cố định như bật/tắt feature hoặc tên profile, nhưng không biết mapped port sẽ được Docker cấp. `@DynamicPropertySource` có **độ ưu tiên cao hơn các property sources thông thường**, gồm `@TestPropertySource`, environment và Java system properties.
+`@TestPropertySource` works well for static values like feature flags or profile names, but cannot know dynamically mapped Docker ports. `@DynamicPropertySource` has **higher precedence than standard property sources**, including `@TestPropertySource`, environment variables, and Java system properties.
 
-Do đó, property dynamic **sai key** có thể khiến Spring dùng endpoint mặc định, còn property dynamic **đúng key** thường thắng config tĩnh. Phải kiểm tra chắc test kết nối đúng container thay vì chỉ dựa vào việc Spring context đã start.
+Consequently, a dynamic property with a **misspelled key** can leave Spring falling back to a default endpoint, whereas a **correct key** overrides static config. Always verify tests connect to the actual container rather than assuming so just because the Spring context started.
 
-## 6. Entity mẫu để xác minh kết nối thực
+## 6. Sample Entity to Verify Real Connectivity
 
-Ứng dụng bán hàng dùng Order trong bucket test `shop_it`, mặc định `_default._default` ở ví dụ đầu.
+The retail app stores Order in test bucket `shop_it`, defaulting to `_default._default` in the first example.
 
 ~~~java
 package com.example.shop.sales;
@@ -262,7 +262,7 @@ public class Order {
         if (id == null || id.isBlank()
                 || customerId == null || customerId.isBlank()
                 || amount < 0) {
-            throw new IllegalArgumentException("Order không hợp lệ");
+            throw new IllegalArgumentException("Invalid Order");
         }
         this.id = id;
         this.customerId = customerId;
@@ -277,7 +277,7 @@ public class Order {
 
     public void addAmount(long amount) {
         if (!"DRAFT".equals(status) || amount <= 0) {
-            throw new IllegalStateException("Không thể sửa Order");
+            throw new IllegalStateException("Cannot edit Order");
         }
         totalAmountVnd = Math.addExact(totalAmountVnd, amount);
     }
@@ -293,16 +293,16 @@ import org.springframework.data.couchbase.repository.CouchbaseRepository;
 public interface OrderRepository
         extends CouchbaseRepository<Order, String> {
 
-    // Derived query này sử dụng SQL++ theo field customer_id.
+    // This derived query uses SQL++ on the customer_id field.
     List<Order> findByCustomerId(String customerId);
 }
 ~~~
 
-`@Id` là document key, `@Version` là CAS metadata, `@Field` định nghĩa JSON field names. Không suy rằng JSON body phải chứa `"id"` hay `"cas"`.
+`@Id` is the document key, `@Version` is CAS metadata, and `@Field` defines JSON field names. Never assume the JSON body must contain `"id"` or `"cas"`.
 
-## 7. Integration test hoàn chỉnh: dynamic endpoint → ready bucket → JSON
+## 7. Complete Integration Test: Dynamic Endpoint → Ready Bucket → JSON
 
-Mã dưới đây áp dụng cho **Spring Boot 3.5.x/Testcontainers 1.x**. Với Boot 4.x thay import test slice và dependency theo bảng.
+The code below applies to **Spring Boot 3.5.x / Testcontainers 1.x**. For Boot 4.x, update test-slice imports and dependencies per the table.
 
 ~~~java
 package com.example.shop.sales;
@@ -387,19 +387,19 @@ class OrderConnectionIT {
 }
 ~~~
 
-Test này chứng minh **một đường KV thực**: Spring đã nhận connection details, entity được ghi/đọc và SDK thấy đúng raw JSON cùng CAS. Đây không phải unit test/mock.
+This test proves **a real KV path**: Spring received the connection details, the entity was saved/loaded, and the SDK observed the right raw JSON and CAS. It is not a unit test or mock.
 
-Nó **chưa chứng minh** named collection `sales.orders`, secondary index, transaction hay TTL; những trường hợp ấy cần test bổ sung.
+It **does not yet prove** named collection `sales.orders`, secondary indexes, transactions, or TTL; those require additional tests.
 
-### 7.1. Vì sao dùng Cluster bean của Spring?
+### 7.1. Why Use Spring's Cluster Bean?
 
-`@Autowired Cluster cluster` lấy bean Spring Boot đã cấu hình từ dynamic properties. Nếu bạn tự `Cluster.connect` với một URL khác, test có thể vô tình dùng **hai cluster khác nhau** mà không phát hiện.
+`@Autowired Cluster cluster` injects the bean configured by Spring Boot from the dynamic properties. If you call `Cluster.connect` yourself with another URL, the test might silently talk to **two different clusters** without noticing.
 
-Không tự gọi `disconnect()` trên Cluster do Spring sở hữu; Spring context sẽ quản lý vòng đời bean. Chỉ disconnect Cluster mà fixture tự tạo và sở hữu.
+Never call `disconnect()` on a Spring-managed `Cluster`; the Spring context manages its lifecycle. Only disconnect `Cluster` instances created and owned by a fixture itself.
 
-## 8. @ServiceConnection: lựa chọn thay thế gọn hơn
+## 8. @ServiceConnection: A Cleaner Alternative
 
-Nếu dự án dùng `spring-boot-testcontainers` và Spring Boot có `CouchbaseConnectionDetails`, có thể bỏ method `@DynamicPropertySource` cho endpoint/credential:
+If the project uses `spring-boot-testcontainers` and Spring Boot provides `CouchbaseConnectionDetails`, you can omit the `@DynamicPropertySource` method for endpoint/credentials:
 
 ~~~java
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
@@ -416,37 +416,37 @@ class OrderServiceConnectionIT {
             "couchbase/server:community-7.2.5"))
             .withBucket(new BucketDefinition("shop_it"));
 
-    // @Autowired Cluster / OrderRepository / các @Test thực.
+    // @Autowired Cluster / OrderRepository / real @Test methods.
 }
 ~~~
 
-Spring Boot nhận diện container type và tạo **connection details** cho Couchbase auto-configuration. Các details này có ưu tiên so với cấu hình kết nối thông thường.
+Spring Boot detects the container type and creates **connection details** for Couchbase auto-configuration, taking precedence over standard connection properties.
 
-| Điểm so sánh | `@DynamicPropertySource` | `@ServiceConnection` |
+| Comparison Point | `@DynamicPropertySource` | `@ServiceConnection` |
 | --- | --- | --- |
-| Cơ chế | TestContext nhận `Supplier` | Boot tạo `ConnectionDetails` |
-| Endpoint và credential | Đăng ký từng property | Nhận diện `CouchbaseContainer` |
-| Bucket name | Cấu hình riêng | Vẫn phải cấu hình riêng |
-| Named scope/collection | Phải provision | Phải provision |
-| Secondary index | Phải tạo/chờ | Phải tạo/chờ |
-| Tùy biến nhiều Cluster beans | Tường minh hơn | Có thể cần custom bean |
-| Phù hợp | Muốn kiểm soát property values | Boot auto-configuration chuẩn |
+| Mechanism | TestContext receives `Supplier`s | Boot creates `ConnectionDetails` |
+| Endpoint and credentials | Register each property | Detected from `CouchbaseContainer` |
+| Bucket name | Configured separately | Still configured separately |
+| Named scope/collection | Must provision | Must provision |
+| Secondary indexes | Must create/wait | Must create/wait |
+| Multiple custom Cluster beans | More explicit | May require custom bean |
+| Best suited for | Explicit control over property values | Standard Boot auto-configuration |
 
-**Không cần bật cả hai** cho cùng connection string/credentials. Khi có hai nguồn, test khó giải thích vì sao auto-configuration dùng địa chỉ này thay vì địa chỉ kia.
+**Never enable both** for the same connection string/credentials. Having two sources makes it hard to tell why auto-configuration chose one address over another.
 
 ### 8.1. Spring Boot 4.x
 
-Đối với Boot 4.x, import test slice thay đổi:
+For Boot 4.x, the test slice import changes:
 
 ~~~java
 import org.springframework.boot.data.couchbase.test.autoconfigure.DataCouchbaseTest;
 ~~~
 
-Testcontainers 2.x dùng artifact `testcontainers-couchbase` và `testcontainers-junit-jupiter`. Ý nghĩa `@ServiceConnection` vẫn là cấp endpoint/credential, **không bao gồm provisioning business schema**.
+Testcontainers 2.x uses `testcontainers-couchbase` and `testcontainers-junit-jupiter`. `@ServiceConnection` still means supplying endpoint/credentials—**it does not include provisioning business schemas**.
 
-## 9. Cluster.waitUntilReady và Bucket.waitUntilReady
+## 9. Cluster.waitUntilReady and Bucket.waitUntilReady
 
-Couchbase Java SDK bootstrap **lazily**. `Cluster.connect` tạo object nhưng một số kết nối đang được mở trong nền. API readiness giúp chủ động đợi trước khi thao tác đầu tiên.
+The Couchbase Java SDK bootstraps **lazily**. `Cluster.connect` constructs the object while connections open in the background. Readiness APIs let you wait proactively before the first operation.
 
 ~~~java
 import java.time.Duration;
@@ -457,9 +457,9 @@ var bucket = cluster.bucket("shop_it");
 bucket.waitUntilReady(Duration.ofSeconds(60));
 ~~~
 
-Theo tài liệu Couchbase Java SDK, **Bucket-level wait bổ sung việc đợi KV data sockets**, ngoài các kiểm tra readiness tương ứng ở Cluster-level. Cả hai đều có timeout.
+Per the Couchbase Java SDK documentation, **Bucket-level wait additionally waits for KV data sockets**, beyond the Cluster-level readiness checks. Both take bounded timeouts.
 
-### 9.1. Khi nào cần WaitUntilReadyOptions?
+### 9.1. When Do You Need WaitUntilReadyOptions?
 
 ~~~java
 import java.time.Duration;
@@ -472,38 +472,38 @@ cluster.waitUntilReady(
 );
 ~~~
 
-`serviceTypes(...)` cho phép chọn những service cần đợi. Nếu suite chỉ dùng KV, `bucket.waitUntilReady` là trọng tâm; nếu cần SQL++, phải bảo đảm Query Service đã bật và có thể phục vụ request.
+`serviceTypes(...)` lets you specify which services to wait for. If a suite only uses KV, `bucket.waitUntilReady` is the main check; if it needs SQL++, ensure Query Service is enabled and able to serve requests.
 
-**Không yêu cầu `ServiceType.QUERY` khi container chỉ bật KV rồi cho rằng đó là lỗi Spring Data.** Test phải provision đúng service trước.
+**Do not wait for `ServiceType.QUERY` when the container only enables KV and then blame Spring Data.** Provision the required services first.
 
-Khi không truyền `serviceTypes`, SDK có quy tắc mặc định riêng về các service khả dụng; chi tiết cần kiểm tra theo SDK version. Hãy chỉ định tường minh khi độ sẵn sàng của một service là yêu cầu test.
+When `serviceTypes` is omitted, the SDK applies its own defaults over available services; check your SDK version's details. Specify explicitly whenever a given service's readiness is a test requirement.
 
-### 9.2. waitUntilReady không thay thế ping hoặc test KV
+### 9.2. waitUntilReady Does Not Replace ping or KV Tests
 
 ~~~java
 var ping = cluster.ping();
 System.out.println(ping);
 ~~~
 
-`ping` chủ động thử kết nối với service ở tầng ứng dụng; `diagnostics` chủ yếu lấy thông tin trạng thái từ SDK. `waitUntilReady` phục vụ bootstrap với timeout. **Không dùng một kết quả ping duy nhất để kết luận JSON mapping, collection hay index đúng.**
+`ping` actively probes service reachability at the application layer; `diagnostics` primarily reports current SDK state. `waitUntilReady` handles bootstrap with a timeout. **Do not use a single `ping` result to conclude JSON mapping, collections, or indexes are right.**
 
-| API | Mục đích |
+| API | Purpose |
 | --- | --- |
-| `Cluster.connect` | Tạo object SDK và bắt đầu bootstrap |
-| `cluster.waitUntilReady` | Đợi service cluster đạt desired state |
-| `bucket.waitUntilReady` | Đợi bucket/KV readiness |
-| `cluster.ping` | Kiểm tra active service reachability |
-| `cluster.diagnostics` | Quan sát trạng thái SDK |
-| `collection.get/exists` | Kiểm chứng đường KV tới keyspace |
-| `queryIndexes().watchIndexes` | Chờ secondary index ONLINE |
+| `Cluster.connect` | Create SDK object and begin bootstrap |
+| `cluster.waitUntilReady` | Wait for cluster services to reach desired state |
+| `bucket.waitUntilReady` | Wait for bucket/KV readiness |
+| `cluster.ping` | Actively check service reachability |
+| `cluster.diagnostics` | Observe internal SDK state |
+| `collection.get/exists` | Verify KV path to keyspace |
+| `queryIndexes().watchIndexes` | Wait for secondary indexes ONLINE |
 
-Không nên xem `ClusterState`/CAS/token là các số đơn giản có thể tự suy ra từ Java object.
+Do not treat `ClusterState`/CAS/tokens as simple numbers you can deduce from Java objects.
 
-## 10. Named scope/collection: tài nguyên nghiệp vụ cần provision riêng
+## 10. Named Scope/Collection: Business Resources Need Dedicated Provisioning
 
-Giả sử Order production ở `shop.sales.orders`, còn test dùng `shop_it.sales.orders`.
+Suppose production Orders live in `shop.sales.orders`, while tests use `shop_it.sales.orders`.
 
-Entity phải bổ sung:
+The entity must declare:
 
 ~~~java
 import org.springframework.data.couchbase.core.mapping.Scope;
@@ -513,11 +513,11 @@ import org.springframework.data.couchbase.core.mapping.Collection;
 @Scope("sales")
 @Collection("orders")
 public class Order {
-    // Các property như mục 6.
+    // Properties as in Section 6.
 }
 ~~~
 
-`withBucket(new BucketDefinition("shop_it"))` không tự tạo `sales` và `orders`. Có thể tạo bằng SDK management:
+`withBucket(new BucketDefinition("shop_it"))` does not create `sales` and `orders`. Create them via SDK management:
 
 ~~~java
 import com.couchbase.client.java.manager.collection.CollectionSpec;
@@ -529,22 +529,22 @@ var manager = cluster.bucket("shop_it").collections();
 try {
     manager.createScope("sales");
 } catch (ScopeExistsException alreadyExists) {
-    // Có thể setup lại mà không làm mất dữ liệu.
+    // Allows re-running setup without losing data.
 }
 
 try {
     manager.createCollection(
         CollectionSpec.create("orders", "sales"));
 } catch (CollectionExistsException alreadyExists) {
-    // Collection đã tồn tại.
+    // Collection already exists.
 }
 ~~~
 
-Các overload quản lý collection khác nhau tùy Java SDK version; `CollectionSpec` là một cách thể hiện phù hợp tài liệu SDK. **Không nuốt mọi exception**, nhất là lỗi quyền, sai bucket hoặc network.
+Collection management overloads vary across Java SDK versions; `CollectionSpec` matches SDK documentation. **Do not swallow every exception**, especially permission failures, wrong buckets, or network errors.
 
-### 10.1. Chờ collection có thể nhận KV
+### 10.1. Waiting Until the Collection Accepts KV Operations
 
-Tạo collection thành công vẫn có thể cần thời gian để manifest được các phần của hệ thống cập nhật. Hãy **poll một thao tác an toàn** tới khi thành công hoặc timeout:
+Even after `createCollection` succeeds, manifest propagation across system components can take time. **Poll a safe operation** until it succeeds or times out:
 
 ~~~java
 import java.time.Duration;
@@ -557,58 +557,58 @@ Instant deadline = Instant.now().plus(Duration.ofSeconds(30));
 
 while (true) {
     try {
-        coll.exists("it::readiness::probe"); // Key có thể không tồn tại.
-        break; // Request tới collection đã thành công.
+        coll.exists("it::readiness::probe"); // Key does not need to exist.
+        break; // Request to collection succeeded.
     } catch (com.couchbase.client.core.error.CollectionNotFoundException ex) {
         if (Instant.now().isAfter(deadline)) {
             throw new IllegalStateException(
-                "Collection chưa sẵn sàng", ex);
+                "Collection not ready in time", ex);
         }
 
         try {
-            Thread.sleep(200); // Khoảng cách giữa các lần probe.
+            Thread.sleep(200); // Delay between probe attempts.
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException(
-                "Đã bị ngắt khi chờ collection", interrupted);
+                "Interrupted while waiting for collection", interrupted);
         }
     }
 }
 ~~~
 
-Điểm mấu chốt là **mỗi lần đều kiểm tra điều kiện thật và có deadline**. Nó không giống `Thread.sleep(5000)` xong coi như resource sẵn sàng.
+The key difference is **checking the real condition on every attempt with a deadline**. It is nothing like `Thread.sleep(5000)` and assuming the resource is ready.
 
-Trong code dự án, có thể dùng Awaitility/retry helper, đồng thời chỉ retry đúng lỗi được xác nhận là tạm thời. Nếu nhận Authentication Failure hoặc không có quyền tạo collection, phải **fail fast**.
+In production test helpers, you can use Awaitility or a retry utility, retrying only confirmed transient errors. On Authentication Failure or missing permissions to create collections, **fail fast**.
 
-### 10.2. Thời điểm provisioning so với khởi tạo Spring context
+### 10.2. Provisioning Timing vs Spring Context Initialization
 
-`@DataCouchbaseTest` thường load Spring context trước khi chạy test method. Nếu bean khởi tạo có truy cập collection ngay ở startup, provisioning tại `@BeforeAll` **có thể quá muộn**.
+`@DataCouchbaseTest` normally loads the Spring context before test methods run. If a bean accesses a collection at startup, provisioning inside `@BeforeAll` **may run too late**.
 
-Các lựa chọn:
+Options:
 
-- Provision resource trong một fixture chạy trước khi bean cần nó.
-- Dùng `@BeforeAll` nếu các bean chỉ truy cập collection sau startup.
-- Tách container bootstrap/setup schema và application context một cách có chủ đích.
-- Dùng test initializer/configuration đúng lifecycle khi project phức tạp.
+- Provision resources in a fixture before any bean needs them.
+- Use `@BeforeAll` when beans only touch collections after startup.
+- Intentionally separate container/schema bootstrap from application context startup.
+- Use a lifecycle-aware test initializer/configuration when projects are complex.
 
-**Không mặc định mọi `@BeforeAll` luôn chạy trước giai đoạn Spring bean initialization**. Hãy kiểm tra đường code thật của dự án.
+**Do not assume `@BeforeAll` always runs before Spring bean initialization.** Check your project's actual startup order.
 
-## 11. Index ONLINE là mốc khác với Query Service ready
+## 11. Index ONLINE Is a Different Milestone from Query Service Ready
 
-Một derived query:
+A derived query:
 
 ~~~java
 List<Order> findByCustomerId(String customerId);
 ~~~
 
-thường dùng SQL++ theo field `customer_id`. Nó có thể cần index phù hợp:
+usually executes SQL++ against `customer_id`. It needs a suitable index:
 
 ~~~sql
 CREATE INDEX ix_orders_customer
 ON `shop_it`.`sales`.`orders`(customer_id);
 ~~~
 
-`cluster.waitUntilReady` thành công không nói rằng `ix_orders_customer` đã tồn tại hay đã ONLINE. Đợi index bằng QueryIndexManager:
+Passing `cluster.waitUntilReady` does not imply `ix_orders_customer` exists or is ONLINE. Wait using `QueryIndexManager`:
 
 ~~~java
 import java.time.Duration;
@@ -625,15 +625,15 @@ cluster.queryIndexes().watchIndexes(
 );
 ~~~
 
-`watchIndexes` **chỉ theo dõi index đã được tạo**; nó không tự chạy `CREATE INDEX`. Nếu index build thất bại, timeout phải làm setup/test FAIL kèm nguyên nhân.
+`watchIndexes` **only watches already-created indexes**; it does not run `CREATE INDEX`. If index building fails, a timeout should FAIL setup/test with the underlying cause.
 
-Một primary index tạm để “cho query chạy” có thể che việc thiếu secondary index mà production thật sự cần. Nên dùng `EXPLAIN` để xác minh optimizer có thể tận dụng index ứng viên với query của Spring Data (có thể kèm type predicate).
+A temporary primary index just “to make queries run” can hide the lack of a secondary index that production genuinely needs. Use `EXPLAIN` to confirm the optimizer can leverage the candidate index for Spring Data's generated query (including any type predicate).
 
-### 11.1. Đừng nhầm Query readiness với index consistency
+### 11.1. Do Not Confuse Query Readiness with Index Consistency
 
-Couchbase KV có thể đọc document mới ngay sau khi save, trong khi SQL++ dùng secondary index có thể chưa thấy mutation đó ở chế độ scan consistency mặc định.
+Couchbase KV can read a new document immediately after save, whereas SQL++ queries using secondary indexes may miss that mutation under default scan consistency.
 
-Ví dụ SDK kiểm chứng read-after-write:
+SDK example verifying read-after-write:
 
 ~~~java
 import static com.couchbase.client.java.query.QueryOptions.queryOptions;
@@ -654,40 +654,40 @@ var rows = cluster.query(
 ).rowsAsObject();
 ~~~
 
-`REQUEST_PLUS` đợi index bắt kịp theo yêu cầu query, nhưng đổi lại có thể tăng latency. Nó **không tạo index** và không thể biến một Query Service đang tắt thành sẵn sàng.
+`REQUEST_PLUS` waits for indexes to catch up to the query, at the trade-off of higher latency. It **does not create indexes** and cannot turn a disabled Query Service into a ready one.
 
-Nếu test muốn chứng minh repository derived method chạy, phải gọi **chính method đó** với configuration/consistency phù hợp, không chỉ chạy query SDK rồi suy rằng mọi đường khác cũng đúng.
+If a test aims to verify a repository derived method works, invoke **that exact method** with the right configuration/consistency rather than only running a raw SDK query and assuming other paths work.
 
-## 12. Spring TestContext cache và container lifecycle
+## 12. Spring TestContext Cache and Container Lifecycle
 
-Spring TestContext cache `ApplicationContext` giữa những test có cấu hình tương đương. JUnit Testcontainers extension lại có thể stop container `static @Container` sau mỗi test class.
+Spring TestContext caches `ApplicationContext` instances across tests with matching configuration. Meanwhile, JUnit's Testcontainers extension may stop a `static @Container` after each test class.
 
-Tình huống có rủi ro:
+Risky scenario:
 
 ~~~text
 Class A:
   Container A -> port A
   Spring context C -> connection details port A
-  A PASS, JUnit stop container A
+  A PASSES, JUnit stops container A
 
 Class B:
   Container B -> port B
-  Spring có thể reuse context C nếu cache key tương đương
-  C vẫn giữ SDK bean trỏ port A -> B FAIL
+  Spring may reuse context C if cache key matches
+  C still holds SDK beans pointing to port A -> B FAILS
 ~~~
 
-Tình huống này phụ thuộc context configuration thực tế; không phải mọi suite đều gặp. Khi nhiều test classes có `@DynamicPropertySource` ở **base class** nhưng nguồn động thay đổi giữa subclass, Spring TestContext docs khuyến nghị xem xét `@DirtiesContext` để tránh reuse sai.
+Whether this occurs depends on actual context configuration; not every suite triggers it. When multiple test classes inherit `@DynamicPropertySource` from a **base class** while dynamic values vary per subclass, Spring TestContext docs recommend considering `@DirtiesContext` to avoid unsafe reuse.
 
-### 12.1. Phương án vòng đời phù hợp
+### 12.1. Proper Lifecycle Strategies
 
-1. Chia sẻ container **với cùng vòng đời context** cho nhiều test classes, có owner rõ.
-2. Nếu mỗi class dùng container riêng, giữ context isolation tương ứng.
-3. Dùng `@DirtiesContext` chọn lọc khi cần context mới; không dùng đại trà làm suite rất chậm.
-4. Không stop thủ công container đã do Jupiter extension quản lý.
-5. Không bật Testcontainers reuse trên CI mặc định nếu không xử lý dữ liệu/trạng thái cũ.
-6. Dùng UUID/prefix riêng cho fixture thay vì `deleteAll` trên collection chung.
+1. Share a container **with the same context lifecycle** across test classes under a clear owner.
+2. If each class uses its own container, preserve matching context isolation.
+3. Use `@DirtiesContext` selectively when a fresh context is required; never scatter it indiscriminately and slow down the suite.
+4. Never manually stop a container managed by the Jupiter extension.
+5. Do not enable Testcontainers reuse by default on CI without handling stale data/state.
+6. Use unique UUIDs/prefixes for fixtures instead of `deleteAll` on shared collections.
 
-### 12.2. Property supplier không làm bean tự cấu hình lại
+### 12.2. Changing a Property Supplier Does Not Auto-Reconfigure Beans
 
 ~~~java
 static String currentBucket;
@@ -699,47 +699,47 @@ static void properties(DynamicPropertyRegistry registry) {
 }
 ~~~
 
-Thay `currentBucket` giữa các test không bảo đảm bean `CouchbaseTemplate` hoặc repository đã tạo sẽ tự động chuyển bucket. Giá trị dynamic được đọc vào quá trình cấu hình bean; nó không phải cơ chế hot-reload toàn Spring context.
+Mutating `currentBucket` between tests does not cause an already-created `CouchbaseTemplate` or repository bean to switch buckets automatically. Dynamic values are read when configuring beans; this is not a full Spring context hot-reload mechanism.
 
-Muốn test nhiều buckets/contexts, cần cấu hình test riêng hoặc API override có chủ đích, không chỉ thay static field.
+To test multiple buckets/contexts, use dedicated test configurations or explicit override APIs rather than mutating static fields.
 
-## 13. Các lỗi thường gặp và cách phân loại
+## 13. Common Errors and How to Classify Them
 
-| Triệu chứng | Tầng hỏng có thể có | Xử lý |
+| Symptom | Likely Failing Layer | Resolution |
 | --- | --- | --- |
-| Không tìm thấy Docker | Testcontainers runtime | Cấp Docker/container runtime, kiểm tra quyền |
+| Docker not found | Testcontainers runtime | Provide Docker/container runtime, check permissions |
 | Container start timeout | Couchbase bootstrap | Docker RAM/CPU/disk, image, enabled services |
-| `Cluster.connect` trả về nhưng KV timeout | SDK bootstrap | `Cluster/Bucket.waitUntilReady`, mapped ports |
-| Bucket not found | Resource provisioning | So `BucketDefinition` với Spring bucket property |
-| Scope/collection not found | Collection manifest/setup | Provision đúng tên và poll KV readiness |
-| `No index available` | SQL++/index | Tạo index phù hợp, `EXPLAIN` |
-| `watchIndexes` timeout | Index build | Index Service, trạng thái index và quota |
-| KV thấy document, SQL++ chưa thấy | Scan consistency | `REQUEST_PLUS` hoặc cơ chế phù hợp |
-| Unauthorized/Authentication failure | Credentials/RBAC | Kiểm tra principal và quyền, không retry vô hạn |
-| A PASS, B FAIL sau khi container stop | Spring context cache | Đồng bộ context–container lifecycle |
-| Test local PASS nhưng CI FAIL | Hạ tầng/version | Pin image, RAM/CPU, Docker runtime |
-| Cùng một test lúc PASS, lúc FAIL | Fixed sleep/race | Readiness checks có deadline và isolation |
-| Reactive query không chạy | Publisher chưa subscribe | `StepVerifier`/subscription |
-| Context load PASS nhưng query thất bại | Thiếu index hoặc bean config | Test I/O thực và logs cụ thể |
+| `Cluster.connect` returns, KV times out | SDK bootstrap | `Cluster/Bucket.waitUntilReady`, mapped ports |
+| Bucket not found | Resource provisioning | Match `BucketDefinition` with Spring bucket property |
+| Scope/collection not found | Collection manifest/setup | Provision exact names and poll KV readiness |
+| `No index available` | SQL++/index | Create matching index, inspect `EXPLAIN` |
+| `watchIndexes` timeout | Index build | Index Service, index state, and memory quota |
+| KV sees document, SQL++ misses it | Scan consistency | `REQUEST_PLUS` or appropriate consistency mechanism |
+| Unauthorized/Authentication failure | Credentials/RBAC | Check principal and permissions; fail fast |
+| A PASSES, B FAILS after container stop | Spring context cache | Align context–container lifecycles |
+| Passes locally, FAILS in CI | Infrastructure/versions | Pin image, RAM/CPU, Docker runtime |
+| Same test flips PASS/FAIL | Fixed sleep / race | Deadline-bounded readiness checks and isolation |
+| Reactive query never executes | Unsubscribed publisher | `StepVerifier`/subscribe |
+| Context loads, query fails | Missing index or bean config | Test real I/O and inspect specific logs |
 
-**Không sửa mọi lỗi bằng tăng sleep.** Phải xác định Docker, SDK, bucket, collection, index hay consistency là tầng bị lỗi.
+**Do not fix every failure by increasing sleeps.** Determine whether Docker, SDK, bucket, collection, index, or consistency is the failing layer.
 
-### 13.1. Readiness timeouts nên tách riêng
+### 13.1. Keep Readiness Timeouts Separate
 
-| Giai đoạn | Timeout ví dụ | Điều kiện dừng |
+| Phase | Sample Timeout | Stop Condition |
 | --- | --- | --- |
-| Container bootstrap | Theo image/resources | Startup strategy hoàn thành |
-| Cluster wait | 60 giây | Service đạt desired state |
-| Bucket wait | 60 giây | Bucket/KV sockets ready |
-| Collection probe | 30 giây | KV probe không lỗi collection |
-| Index watch | 90 giây | Index ONLINE |
-| SQL++ query | Theo SLO test | Query với consistency phù hợp trả về |
+| Container bootstrap | Depends on image/resources | Startup strategy completes |
+| Cluster wait | 60 seconds | Services reach desired state |
+| Bucket wait | 60 seconds | Bucket/KV sockets ready |
+| Collection probe | 30 seconds | KV probe avoids collection error |
+| Index watch | 90 seconds | Indexes ONLINE |
+| SQL++ query | Per test SLO | Query with matching consistency returns |
 
-Các số trong bảng **không phải default hoặc SLO do Couchbase quy định**. Chúng là ví dụ để test báo nguyên nhân riêng cho từng tầng và fail với timeout hữu hạn.
+Numbers in this table are **not Couchbase defaults or SLOs**. They are illustrative examples so tests report distinct root causes per layer with finite timeouts.
 
-## 14. CAS, TTL, transaction và reactive sau khi readiness PASS
+## 14. CAS, TTL, Transactions, and Reactive After Readiness PASSES
 
-Readiness chỉ nói service có thể nhận thao tác. Nó **không chứng minh** correctness của các tính năng sau.
+Readiness only means services can accept operations. It **does not prove** correctness of the following features.
 
 ### 14.1. CAS @Version
 
@@ -767,7 +767,7 @@ try {
 }
 ~~~
 
-Hai snapshot phải được đọc **riêng**, CAS là token opaque, không kiểm tra bằng “tăng đúng 1”. Retry cần đọc lại rồi tính lại quyết định nghiệp vụ; không được lưu lại object stale vô hạn.
+Load the two snapshots **separately**; CAS is an opaque token, so never assert “incremented by 1”. Retries must re-read and recompute business decisions rather than blindly re-saving stale objects.
 
 ### 14.2. TTL
 
@@ -784,13 +784,13 @@ collection.insert(
 );
 ~~~
 
-Sau đó dùng Awaitility/polling để chờ `collection.exists(key).exists()` thành false trong timeout có căn cứ. `Clock.fixed` hoặc Reactor virtual time không tua nhanh đồng hồ server. TTL cũng có thể bị ảnh hưởng bởi maxTTL hoặc touch/replace options.
+Then poll with Awaitility/polling until `collection.exists(key).exists()` becomes false within a justified timeout. `Clock.fixed` or Reactor virtual time does not speed up the server clock. TTL can also be affected by `maxTTL` or touch/replace options.
 
-### 14.3. Transaction
+### 14.3. Transactions
 
-Nếu nghiệp vụ cần thay đổi Order và Inventory cùng nguyên tử, phải kiểm tra **Couchbase Transactions API hoặc cơ chế Spring transaction được cấu hình thật**, không suy từ `waitUntilReady`. Tạo hai document, chủ động gây lỗi trong workflow, đối chiếu commit/abort và retry/idempotency. Một container đơn node không mô phỏng đầy đủ failover/quorum.
+If business logic must update Order and Inventory atomically, test the **real configured Couchbase Transactions API or Spring transaction mechanism**, rather than inferring it from `waitUntilReady`. Create two documents, inject a deterministic workflow fault, and check commit/abort plus retry/idempotency. A single-node container does not fully simulate failover/quorum.
 
-### 14.4. Reactive waitUntilReady phải subscribe
+### 14.4. Reactive waitUntilReady Must Subscribe
 
 ~~~java
 import reactor.test.StepVerifier;
@@ -806,56 +806,56 @@ StepVerifier.create(
 ).verifyComplete();
 ~~~
 
-Nếu chỉ tạo `Mono<Void>` mà không subscribe, không nên khẳng định đã đợi readiness. Reactive repository `save()` và cleanup `deleteById()` cũng cần subscription/verification. Reactor virtual time chỉ tác động những scheduler thuộc pipeline, không thay thời gian bootstrap/expiry của Couchbase.
+Merely constructing a `Mono<Void>` without subscribing does not mean readiness was awaited. Reactive repository `save()` and cleanup `deleteById()` also require subscription/verification. Reactor virtual time affects only pipeline schedulers, not Couchbase bootstrap/expiry clocks.
 
-## 15. CI và security: test động vẫn cần guardrail
+## 15. CI and Security: Dynamic Tests Still Need Guardrails
 
-Trước khi chạy bộ integration test:
+Before running the integration test suite:
 
-- Cấp Docker/container runtime và CPU/RAM/disk đủ cho Couchbase.
-- Pin Server image, Java SDK, Spring Boot và Testcontainers theo ma trận tương thích.
-- Dùng bucket tên riêng như `shop_it`, không dùng credential production.
-- Không fallback sang URL production khi container chưa chạy.
-- Có namespace hoặc UUID cho mọi document test.
-- Cleanup theo key trong `finally`/tearDown; tránh `deleteAll` trên tài nguyên dùng chung.
-- Phân biệt lỗi môi trường với assertion dữ liệu.
-- Báo `SKIPPED` rõ khi thiếu Docker; CI gate bắt buộc không được coi đó là integration PASS.
-- Không in password/raw JSON PII trong log.
-- Với nhiều suites chạy song song, quản lý collection/index setup idempotent và vòng đời context cùng container.
+- Provide Docker/container runtime and sufficient CPU/RAM/disk for Couchbase.
+- Pin Server image, Java SDK, Spring Boot, and Testcontainers per your compatibility matrix.
+- Use a dedicated bucket name like `shop_it`, never production credentials.
+- Never fall back to a production URL when the container is unavailable.
+- Assign a namespace or UUID to every test document.
+- Clean up by key in `finally`/tearDown; avoid `deleteAll` on shared resources.
+- Separate environment errors from data assertions.
+- Report `SKIPPED` clearly when Docker is absent; required CI gates must never count skips as integration PASS.
+- Never print passwords or raw PII JSON in logs.
+- For parallel suites, ensure idempotent collection/index setup and aligned context/container lifecycles.
 
-### 15.1. @DataCouchbaseTest không thay thế resource readiness
+### 15.1. @DataCouchbaseTest Does Not Replace Resource Readiness
 
-`@DataCouchbaseTest` cấu hình Spring Data slice và repository, **không tự khởi động Couchbase Server**. `@ServiceConnection` hoặc `@DynamicPropertySource` cấp endpoint, nhưng không tạo index/collection. `CouchbaseContainer` tạo server/bucket theo cấu hình, nhưng không tự biết nghiệp vụ cần những index nào.
+`@DataCouchbaseTest` configures the Spring Data slice and repositories—**it does not start Couchbase Server**. `@ServiceConnection` or `@DynamicPropertySource` supplies endpoints, not indexes or collections. `CouchbaseContainer` creates the server/bucket as configured, without knowing which business indexes are required.
 
-Bộ test hoàn chỉnh cần tất cả:
+A complete suite requires all steps:
 
 ~~~text
 Container + connection details
   -> SDK Cluster/Bucket ready
-  -> Scope/collection/index provision
+  -> Scope/collection/index provisioned
   -> Index ONLINE
   -> Repository/Template/SDK assertions
-  -> Cleanup và CI reporting
+  -> Cleanup and CI reporting
 ~~~
 
-## 16. Bài thực hành: kiểm thử shop_it.sales.orders từ môi trường động
+## 16. Practice Exercise: Testing shop_it.sales.orders in a Dynamic Environment
 
-**Bối cảnh:** ứng dụng lưu Order trong `shop_it.sales.orders`, query theo `customer_id` và có `@Version`. Test trên laptop PASS nhưng đôi khi CI báo index not found hoặc connection timeout.
+**Context:** an app stores Orders in `shop_it.sales.orders`, queries by `customer_id`, and uses `@Version`. Tests pass on a laptop, yet CI intermittently reports index not found or connection timeouts.
 
-### 16.1. Nhiệm vụ
+### 16.1. Tasks
 
-1. Cấu hình `CouchbaseContainer` với KV/QUERY/INDEX và bucket `shop_it`.
-2. Dùng một trong `@DynamicPropertySource` hoặc `@ServiceConnection` để cấp endpoint và credentials.
-3. Gọi `Cluster.waitUntilReady` và `Bucket.waitUntilReady`.
-4. Tạo scope `sales`/collection `orders` trước khi thực hiện repository operation.
-5. Poll collection cho tới khi KV request chạy thành công.
-6. Tạo `ix_orders_customer` và chờ index ONLINE.
-7. Ghi Order với key UUID; xác minh JSON body bằng SDK.
-8. Thực hiện SQL++ `REQUEST_PLUS` để đọc mutation vừa ghi.
-9. Dùng hai snapshot để kiểm tra CAS conflict.
-10. Cleanup theo key và giải thích cách xử lý Spring context cache nếu nhiều test classes dùng container khác nhau.
+1. Configure `CouchbaseContainer` with KV/QUERY/INDEX and bucket `shop_it`.
+2. Use either `@DynamicPropertySource` or `@ServiceConnection` to provide endpoints and credentials.
+3. Call `Cluster.waitUntilReady` and `Bucket.waitUntilReady`.
+4. Provision scope `sales` / collection `orders` before any repository operation runs.
+5. Poll the collection until a KV request succeeds.
+6. Create `ix_orders_customer` and wait for the index to be ONLINE.
+7. Save an Order with a UUID key; verify the JSON body via the SDK.
+8. Run SQL++ with `REQUEST_PLUS` to read the newly written mutation.
+9. Use two snapshots to test CAS conflict and verify final state.
+10. Clean up by key and explain how to handle Spring context caching if multiple test classes use different containers.
 
-### 16.2. Luồng triển khai gợi ý
+### 16.2. Suggested Execution Flow
 
 ~~~mermaid
 flowchart TB
@@ -872,11 +872,11 @@ flowchart TB
     K --> L["CAS assertions + cleanup"]
 ~~~
 
-### 16.3. Skeleton test bổ sung named collection
+### 16.3. Test Skeleton Adding Named Collection
 
 ~~~java
-// Gắn @Scope("sales") và @Collection("orders") vào Order entity.
-// Đảm bảo fixture provision resources trước khi repo thao tác.
+// Annotate the Order entity with @Scope("sales") and @Collection("orders").
+// Ensure the fixture provisions resources before the repository runs.
 
 @DataCouchbaseTest
 @Testcontainers
@@ -907,65 +907,65 @@ class SalesOrderIT {
     @Autowired Cluster cluster;
     @Autowired OrderRepository orders;
 
-    // Provision sales.orders và ix_orders_customer
-    // tại đúng lifecycle của dự án.
-    // Mỗi test dùng key riêng + raw SDK read + cleanup.
+    // Provision sales.orders and ix_orders_customer
+    // at the proper project lifecycle stage.
+    // Each test uses a unique key + raw SDK read + cleanup.
 }
 ~~~
 
-Đây là **skeleton có chủ ý**; chưa tạo index/collection và chưa chạy đầy đủ assertions. Khi hiện thực, dùng fixture/setup phù hợp để đảm bảo tài nguyên được provision trước hoạt động thực của repository.
+This is an **intentional skeleton**; it does not yet create the index/collection or execute full assertions. When implementing, use proper fixture/setup to guarantee resources are provisioned before repository calls execute.
 
-### 16.4. Câu hỏi tự kiểm tra
+### 16.4. Self-Check Questions
 
-1. **`Cluster.connect` có đợi toàn bộ SDK bootstrap xong không?** Không; bootstrap có thể lazy.
-2. **`@DynamicPropertySource` có tự khởi động Docker container không?** Không.
-3. **Property bucket của Spring Data Couchbase là gì?** `spring.data.couchbase.bucket-name`.
-4. **Vì sao không hardcode `localhost:8091`?** Docker ports động và 8091 không phải connection string SDK thích hợp.
-5. **`@ServiceConnection` có tự tạo index không?** Không.
-6. **`Bucket.waitUntilReady` thêm gì so với cluster wait?** Chờ bucket/KV data sockets.
-7. **`watchIndexes` có tự CREATE INDEX không?** Không, nó chờ index đã tạo ONLINE.
-8. **Chờ index ONLINE có đảm bảo query mặc định thấy document vừa save ngay không?** Không, còn scan consistency.
-9. **`REQUEST_PLUS` có giá gì?** Có thể tăng latency do chờ index bắt kịp.
-10. **Sau createCollection có thể cần gì thêm?** Chờ collection manifest/đường KV usable với timeout.
-11. **Tại sao một test class khác có thể kết nối port đã dừng?** Spring context cache không khớp container lifecycle.
-12. **Test CAS cần bao nhiêu snapshot?** Hai snapshot độc lập từ cùng phiên bản.
-13. **Mono readiness có tự chạy nếu không subscribe?** Không nên giả định; dùng StepVerifier/subscribe.
-14. **Có nên retry lỗi authentication khi chờ collection?** Không; phải fail fast.
-15. **CI skip integration do thiếu Docker có thể báo PASS không?** Không.
+1. **Does `Cluster.connect` wait for the entire SDK bootstrap to finish?** No; bootstrap can be lazy.
+2. **Does `@DynamicPropertySource` start the Docker container automatically?** No.
+3. **What is the bucket property key for Spring Data Couchbase?** `spring.data.couchbase.bucket-name`.
+4. **Why avoid hardcoding `localhost:8091`?** Docker ports are dynamic, and 8091 is not a suitable SDK connection string.
+5. **Does `@ServiceConnection` create indexes automatically?** No.
+6. **What does `Bucket.waitUntilReady` add over cluster wait?** It waits for bucket/KV data sockets.
+7. **Does `watchIndexes` run `CREATE INDEX` automatically?** No, it waits for already-created indexes to become ONLINE.
+8. **Does an ONLINE index guarantee default queries immediately see newly saved documents?** No, scan consistency also applies.
+9. **What is the trade-off of `REQUEST_PLUS`?** It can increase latency while waiting for indexes to catch up.
+10. **What else may be needed after `createCollection`?** Waiting with a timeout until the collection manifest/KV path is usable.
+11. **Why might a subsequent test class connect to a stopped port?** The Spring context cache does not align with container lifecycles.
+12. **How many snapshots does a CAS test need?** Two independent snapshots loaded from the same version.
+13. **Does a readiness `Mono` run automatically without subscribing?** Never assume so; use `StepVerifier`/subscribe.
+14. **Should authentication failures be retried while waiting for a collection?** No; fail fast.
+15. **Can CI report PASS when integration tests were skipped due to missing Docker?** No.
 
-## 17. Checklist triển khai
+## 17. Implementation Checklist
 
-- [ ] Pin các version Spring Boot/Data Couchbase/SDK/Testcontainers/Server tương thích.
-- [ ] Cấp endpoint và credentials từ chính `CouchbaseContainer`.
-- [ ] Dùng `@DynamicPropertySource` hoặc `@ServiceConnection`, không đặt nhiều nguồn mâu thuẫn.
-- [ ] Cấu hình bucket riêng và trùng `BucketDefinition`.
-- [ ] Phân biệt Docker process running với Couchbase SDK ready.
-- [ ] Gọi `Cluster.waitUntilReady` có timeout; chỉ định service types nếu cần.
-- [ ] Gọi `Bucket.waitUntilReady` cho bucket/KV bootstrap.
-- [ ] Provision named scopes/collections và chờ manifest usable.
-- [ ] Tạo secondary index phục vụ query; `watchIndexes` cho tới ONLINE.
-- [ ] Xác định SQL++ scan consistency, dùng `REQUEST_PLUS` nếu cần read-after-write.
-- [ ] Test raw JSON với SDK để bắt lỗi `@Field`, key/CAS.
-- [ ] Chỉ retry lỗi readiness có thể phục hồi; không sleep cố định thay assertion.
-- [ ] Đồng bộ Spring context cache với vòng đời container giữa các test class.
-- [ ] Dùng key UUID/namespace, cleanup theo key, tránh `deleteAll`.
-- [ ] Reactive test phải subscribe cả I/O và cleanup.
-- [ ] CI có đủ tài nguyên, Docker runtime và báo rõ test bị skip/fail.
-- [ ] Không kết nối cluster hoặc dùng credential production trong test.
+- [ ] Pin compatible Spring Boot/Data Couchbase/SDK/Testcontainers/Server versions.
+- [ ] Supply endpoints and credentials directly from `CouchbaseContainer`.
+- [ ] Use either `@DynamicPropertySource` or `@ServiceConnection`, avoiding conflicting sources.
+- [ ] Configure a dedicated test bucket matching `BucketDefinition`.
+- [ ] Distinguish Docker process running from Couchbase SDK readiness.
+- [ ] Call `Cluster.waitUntilReady` with a timeout; specify service types when needed.
+- [ ] Call `Bucket.waitUntilReady` for bucket/KV bootstrap.
+- [ ] Provision named scopes/collections and wait until the manifest is usable.
+- [ ] Create query secondary indexes; call `watchIndexes` until ONLINE.
+- [ ] Specify SQL++ scan consistency, using `REQUEST_PLUS` when read-after-write is required.
+- [ ] Inspect raw JSON with the SDK to catch `@Field`, key, and CAS errors.
+- [ ] Retry only recoverable readiness errors; avoid fixed sleeps instead of assertions.
+- [ ] Align Spring context caching with container lifecycles across test classes.
+- [ ] Use UUID/namespace keys and key-scoped cleanup; avoid `deleteAll`.
+- [ ] Subscribe to both I/O and cleanup in reactive tests.
+- [ ] Ensure CI has adequate resources, Docker runtime, and clear skip/fail reporting.
+- [ ] Never connect to production clusters or use production credentials in tests.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Spring Framework — @DynamicPropertySource](https://docs.spring.io/spring-framework/reference/testing/annotations/integration-spring/annotation-dynamicpropertysource.html): static method, registry, lazy Supplier và property precedence.
-- [Spring Framework — Context Configuration with Dynamic Property Sources](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/dynamic-property-sources.html): context caching và `@DirtiesContext` khi nguồn động thay đổi.
-- [Spring Framework — Context Caching](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/caching.html): cache key và vòng đời ApplicationContext.
-- [Spring Boot — Testcontainers Service Connections](https://docs.spring.io/spring-boot/reference/testing/testcontainers.html): `@ServiceConnection`, `CouchbaseConnectionDetails` và ưu tiên connection details.
-- [Spring Boot 3.5 — Auto-configured Data Couchbase Tests](https://docs.spring.io/spring-boot/3.5/reference/testing/spring-boot-applications.html): `@DataCouchbaseTest` phiên bản 3.x.
-- [Spring Boot 4.x — Auto-configured Data Couchbase Tests](https://docs.spring.io/spring-boot/reference/testing/spring-boot-applications.html): module/import phiên bản 4.x.
-- [Testcontainers for Java — Couchbase Module](https://java.testcontainers.org/modules/databases/couchbase/): `CouchbaseContainer`, `BucketDefinition` và connection details.
+- [Spring Framework — @DynamicPropertySource](https://docs.spring.io/spring-framework/reference/testing/annotations/integration-spring/annotation-dynamicpropertysource.html): static methods, registry, lazy `Supplier`, and property precedence.
+- [Spring Framework — Context Configuration with Dynamic Property Sources](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/dynamic-property-sources.html): context caching and `@DirtiesContext` when dynamic sources vary.
+- [Spring Framework — Context Caching](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/caching.html): cache keys and `ApplicationContext` lifecycle.
+- [Spring Boot — Testcontainers Service Connections](https://docs.spring.io/spring-boot/reference/testing/testcontainers.html): `@ServiceConnection`, `CouchbaseConnectionDetails`, and connection-detail precedence.
+- [Spring Boot 3.5 — Auto-configured Data Couchbase Tests](https://docs.spring.io/spring-boot/3.5/reference/testing/spring-boot-applications.html): `@DataCouchbaseTest` in Boot 3.x.
+- [Spring Boot 4.x — Auto-configured Data Couchbase Tests](https://docs.spring.io/spring-boot/reference/testing/spring-boot-applications.html): module/import in Boot 4.x.
+- [Testcontainers for Java — Couchbase Module](https://java.testcontainers.org/modules/databases/couchbase/): `CouchbaseContainer`, `BucketDefinition`, and connection details.
 - [Testcontainers for Java — JUnit Jupiter](https://java.testcontainers.org/test_framework_integration/junit_5/): container lifecycle.
-- [Couchbase Java SDK — Managing Connections](https://docs.couchbase.com/java-sdk/current/howtos/managing-connections.html): Cluster/Bucket bootstrap và `waitUntilReady`.
-- [Couchbase Java SDK — WaitUntilReadyOptions](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/diagnostics/WaitUntilReadyOptions.html): service types và desired state.
-- [Couchbase Java SDK — Provisioning Cluster Resources](https://docs.couchbase.com/java-sdk/current/howtos/provisioning-cluster-resources.html): scope/collection/index management và `watchIndexes`.
-- [Couchbase Java SDK — SQL++ Queries](https://docs.couchbase.com/java-sdk/current/howtos/sqlpp-queries-with-sdk.html): QueryOptions và scan consistency.
+- [Couchbase Java SDK — Managing Connections](https://docs.couchbase.com/java-sdk/current/howtos/managing-connections.html): Cluster/Bucket bootstrap and `waitUntilReady`.
+- [Couchbase Java SDK — WaitUntilReadyOptions](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/diagnostics/WaitUntilReadyOptions.html): service types and desired state.
+- [Couchbase Java SDK — Provisioning Cluster Resources](https://docs.couchbase.com/java-sdk/current/howtos/provisioning-cluster-resources.html): scope/collection/index management and `watchIndexes`.
+- [Couchbase Java SDK — SQL++ Queries](https://docs.couchbase.com/java-sdk/current/howtos/sqlpp-queries-with-sdk.html): `QueryOptions` and scan consistency.
 - [Spring Data Couchbase — Entity Mapping](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): `@Id`, `@Field`, `@Version`.
-- [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): KV và query methods.
+- [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): KV and query methods.

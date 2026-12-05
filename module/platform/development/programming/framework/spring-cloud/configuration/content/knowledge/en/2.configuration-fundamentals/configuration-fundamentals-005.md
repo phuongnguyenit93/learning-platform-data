@@ -1,22 +1,22 @@
-# Giá trị mặc định, placeholder và tham chiếu giữa các thuộc tính
+# Default Values, Placeholders, and Cross-Property References
 
-Trong hệ thống dùng **Spring Cloud Configuration**, nhiều ứng dụng Spring Boot lấy cấu hình từ một Spring Cloud Config Server. Server đọc cấu hình từ Git và trả về các property source theo tên ứng dụng, profile và label. Mỗi ứng dụng còn có thể nhận cấu hình từ file cục bộ, biến môi trường, thuộc tính JVM hoặc tham số dòng lệnh. Vì vậy, một ứng dụng cần biết cách dùng giá trị mặc định, thay thế placeholder và tham chiếu thuộc tính khác để cấu hình có thể tái sử dụng mà vẫn dự đoán được giá trị cuối cùng.
+In a system using **Spring Cloud Configuration**, multiple Spring Boot applications retrieve configuration from a Spring Cloud Config Server. The server reads configuration from Git and returns property sources keyed by application name, profile, and label. Each application can also receive configuration from local files, environment variables, JVM properties, or command-line arguments. Therefore, an application needs clear ways to use default values, resolve placeholders, and reference other properties so configuration stays reusable while final values remain predictable.
 
-Bài học này tập trung vào ba kỹ thuật đó, cách chúng được phân giải trong `Environment` của Spring, và cách áp dụng chúng khi cấu hình được phân phối tập trung.
+This lesson focuses on these three techniques, how they are resolved in Spring's `Environment`, and how to apply them when configuration is distributed centrally.
 
-## 1. Phân biệt giá trị mặc định và placeholder
+## 1. Distinguishing Default Values and Placeholders
 
-Một giá trị mặc định là giá trị được dùng khi cấu hình không cung cấp giá trị cụ thể. Trong Spring Boot, giá trị mặc định có thể được đặt ở nhiều lớp khác nhau:
+A default value is used when configuration does not specify a concrete value. In Spring Boot, defaults can be set at several different layers:
 
-| Cách khai báo | Ví dụ | Ý nghĩa |
+| Declaration Method | Example | Meaning |
 |---|---|---|
-| Trong file cấu hình | `app.timeout: 3s` | Tạo một giá trị trong property source; nguồn có độ ưu tiên cao hơn vẫn có thể ghi đè. |
-| Trong mã Java | `private Duration timeout = Duration.ofSeconds(3);` | Giá trị ban đầu của đối tượng cấu hình; Binder có thể thay thế khi tìm thấy thuộc tính tương ứng. |
-| Trong placeholder | `${app.timeout:3s}` | Dùng `3s` khi không tìm thấy `app.timeout` trong các nguồn cấu hình đang được phân giải. |
+| In a configuration file | `app.timeout: 3s` | Defines a value in a property source; a higher-precedence source can still override it. |
+| In Java code | `private Duration timeout = Duration.ofSeconds(3);` | Initial value on the configuration object; the binder can replace it when a matching property is found. |
+| In a placeholder | `${app.timeout:3s}` | Uses `3s` when `app.timeout` is not found in the configuration sources being resolved. |
 
-Ba cách trên có mục đích gần nhau nhưng không hoàn toàn tương đương. Giá trị trong `application.yml` vẫn là một thuộc tính cấu hình bình thường và tham gia vào thứ tự ưu tiên giữa các property source. Giá trị khởi tạo trong Java là mặc định ở cấp đối tượng. Phần sau dấu `:` của placeholder là phương án dự phòng ngay tại nơi tham chiếu thuộc tính.
+These three approaches serve similar goals but are not identical. A value in `application.yml` is still a regular configuration property and participates in property source precedence. A Java field initializer is an object-level default. The part after the `:` in a placeholder is a fallback directly at the site where the property is referenced.
 
-Ví dụ, ứng dụng có thể đặt cấu hình cơ sở trong `application.yml`:
+For example, an application can define base settings in `application.yml`:
 
 ```yaml
 app:
@@ -25,23 +25,23 @@ app:
   retry-count: 2
 ```
 
-Khi chạy ở môi trường production, một property source có độ ưu tiên cao hơn có thể thay `app.timeout` thành `1s`. Nếu không có nguồn nào cung cấp `app.retry-count`, giá trị `2` trong file cấu hình cơ sở vẫn được sử dụng.
+When running in production, a higher-precedence property source can change `app.timeout` to `1s`. If no source provides `app.retry-count`, the value `2` in the base configuration file remains in effect.
 
-## 2. Cú pháp placeholder
+## 2. Placeholder Syntax
 
-Placeholder cho phép một giá trị cấu hình tham chiếu đến thuộc tính khác. Cú pháp cơ bản là:
-
-```text
-${ten-thuoc-tinh}
-```
-
-Nếu thuộc tính có thể không tồn tại, hãy thêm giá trị dự phòng:
+Placeholders allow one configuration value to reference another property. The basic syntax is:
 
 ```text
-${ten-thuoc-tinh:gia-tri-mac-dinh}
+${property-name}
 ```
 
-Ví dụ trong YAML:
+If the property might not exist, add a fallback value:
+
+```text
+${property-name:default-value}
+```
+
+Example in YAML:
 
 ```yaml
 spring:
@@ -54,28 +54,28 @@ app:
   partner-base-url: "${PARTNER_BASE_URL:https://sandbox.example.com}"
 ```
 
-Kết quả phân giải sẽ phụ thuộc vào `Environment` tại thời điểm ứng dụng nạp cấu hình:
+The resolution result depends on `Environment` when the application loads configuration:
 
-- Nếu `spring.application.name` có giá trị, `app.display-name` nhận giá trị đó. Nếu không, nó nhận `unnamed-service`.
-- Nếu môi trường chạy cung cấp `APP_REGION`, giá trị đó được dùng; nếu không, ứng dụng dùng `ap-southeast-1`.
-- Nếu không có `PARTNER_BASE_URL`, ứng dụng kết nối đến URL sandbox được khai báo làm dự phòng.
+- If `spring.application.name` has a value, `app.display-name` receives that value. Otherwise, it receives `unnamed-service`.
+- If the runtime environment provides `APP_REGION`, that value is used; otherwise, the application uses `ap-southeast-1`.
+- If `PARTNER_BASE_URL` is absent, the application connects to the sandbox URL declared as the fallback.
 
-Placeholder có thể xuất hiện trong file `.properties`, YAML và các giá trị được đưa vào Spring thông qua những cơ chế cấu hình tương ứng. Khi viết YAML, nên đặt giá trị placeholder trong dấu nháy nếu chuỗi có ký tự đặc biệt hoặc dấu `:` để tránh nhầm lẫn với cú pháp YAML.
+Placeholders can appear in `.properties` files, YAML files, and values injected into Spring through corresponding configuration mechanisms. In YAML, quote placeholder values if the string contains special characters or `:` to avoid ambiguity with YAML syntax.
 
-Có thể lồng placeholder để tạo nhiều tầng dự phòng:
+Placeholders can be nested to create multiple fallback tiers:
 
 ```yaml
 app:
   service-id: "${APP_SERVICE_ID:${spring.application.name:unknown-service}}"
 ```
 
-Spring sẽ tìm `APP_SERVICE_ID` trước, sau đó thử `spring.application.name`, cuối cùng dùng `unknown-service`. Chỉ nên dùng nhiều tầng khi thứ tự dự phòng thể hiện một quy tắc rõ ràng; biểu thức quá sâu khiến việc truy tìm nguồn của giá trị trở nên khó khăn.
+Spring checks `APP_SERVICE_ID` first, then tries `spring.application.name`, and finally falls back to `unknown-service`. Use multi-tier nesting only when the fallback order represents a clear rule; overly deep expressions make tracing a value's origin difficult.
 
-Nếu viết `${app.endpoint}` mà không có `app.endpoint` trong bất kỳ nguồn cấu hình nào và cũng không khai báo giá trị dự phòng, quá trình phân giải có thể thất bại với lỗi unresolved placeholder. Đây thường là hành vi mong muốn đối với thuộc tính bắt buộc vì ứng dụng dừng sớm thay vì chạy với cấu hình không hợp lệ.
+If you write `${app.endpoint}` without `app.endpoint` existing in any configuration source and without declaring a fallback value, resolution can fail with an unresolved placeholder error. This is usually the desired behavior for required properties because the application fails fast instead of running with invalid configuration.
 
-## 3. Tham chiếu giữa các thuộc tính
+## 3. Referencing Between Properties
 
-Một thuộc tính có thể được tạo từ một hoặc nhiều thuộc tính khác. Cách này giúp tránh lặp lại hostname, cổng, tên dịch vụ hoặc tiền tố URL ở nhiều nơi.
+A property can be composed from one or more other properties. This avoids repeating hostnames, ports, service names, or URL prefixes in multiple places.
 
 ```yaml
 app:
@@ -86,30 +86,30 @@ app:
     url: "jdbc:postgresql://${app.database.host}:${app.database.port}/${app.database.name}"
 ```
 
-Trong ví dụ trên, `app.database.url` tham chiếu đến `app.database.host`, `app.database.port` và `app.database.name`. Nếu `DB_HOST` được cung cấp từ môi trường, giá trị host đó được dùng để tạo URL. Nếu không, host mặc định là `localhost`. Cùng một nguyên tắc có thể áp dụng cho URL dịch vụ, tên topic, đường dẫn lưu trữ hoặc các thông số kết nối khác.
+In the example above, `app.database.url` references `app.database.host`, `app.database.port`, and `app.database.name`. If `DB_HOST` is supplied by the environment, that host value is used to construct the URL. Otherwise, the default host is `localhost`. The same principle applies to service URLs, topic names, storage paths, or other connection parameters.
 
-Placeholder không bị giới hạn trong cùng một file. Khi một thuộc tính đã có trong `Environment`, thuộc tính khác có thể tham chiếu đến nó dù giá trị được khai báo từ file cấu hình cục bộ, cấu hình từ Config Server, biến môi trường hay nguồn thuộc tính khác. Điều kiện là nguồn đó đã được nạp vào `Environment` và tên thuộc tính được viết đúng.
+Placeholders are not restricted to the same file. Once a property exists in `Environment`, another property can reference it regardless of whether its value came from a local configuration file, Config Server, an environment variable, or another property source. The requirement is that the source has been loaded into `Environment` and the property name is spelled accurately.
 
-Nên tham chiếu bằng tên thuộc tính chuẩn, nhất quán theo dạng chữ thường và dấu gạch nối, ví dụ `app.database.connect-timeout`. Tránh tạo vòng tham chiếu như `service.a: ${service.b}` và `service.b: ${service.a}`. Vòng tham chiếu khiến việc phân giải không thể hoàn tất hoặc gây lỗi khó chẩn đoán.
+Reference properties using canonical names, consistently in lowercase kebab-case, such as `app.database.connect-timeout`. Avoid circular references like `service.a: ${service.b}` and `service.b: ${service.a}`. Circular references prevent resolution from completing or produce hard-to-diagnose errors.
 
-## 4. Giá trị cuối cùng và thứ tự ưu tiên nguồn cấu hình
+## 4. Final Values and Configuration Source Precedence
 
-Spring Boot gom các nguồn cấu hình vào `Environment`. Khi cùng một khóa xuất hiện ở nhiều nguồn, giá trị từ nguồn có độ ưu tiên cao hơn được chọn. Các nguồn có độ ưu tiên thấp hơn vẫn hữu ích làm giá trị cơ sở khi nguồn ưu tiên cao không khai báo khóa đó.
+Spring Boot aggregates configuration sources into `Environment`. When the same key appears in multiple sources, the value from the higher-precedence source is selected. Lower-precedence sources remain useful for base defaults whenever higher-precedence sources omit that key.
 
-Ví dụ, giả sử cấu hình cơ sở có `app.timeout: 3s`, file dành cho profile `prod` có `app.timeout: 1s`, và môi trường triển khai có `APP_TIMEOUT=750ms`. Giá trị cuối cùng phụ thuộc vào thứ tự ưu tiên của các property source đang hoạt động. Trong cấu hình Spring Boot thông thường, cấu hình theo profile ghi đè cấu hình không theo profile; biến môi trường, thuộc tính JVM và tham số dòng lệnh cũng có vị trí ưu tiên riêng trong thứ tự externalized configuration.
+For example, suppose base configuration has `app.timeout: 3s`, the `prod` profile file has `app.timeout: 1s`, and the deployment environment sets `APP_TIMEOUT=750ms`. The final value depends on the precedence order of the active property sources. In standard Spring Boot configuration, profile-specific files override non-profile files; environment variables, JVM properties, and command-line arguments also have their own precedence positions in externalized configuration.
 
-Với Spring Cloud Config, cấu hình từ xa được đưa vào `Environment` của client như các property source. Quy tắc ghi đè giữa cấu hình từ xa và cấu hình cục bộ có thể được điều chỉnh bằng các thuộc tính như `spring.cloud.config.allowOverride`, `spring.cloud.config.overrideNone` và `spring.cloud.config.overrideSystemProperties`. Vì vậy, không nên giả định rằng mọi file cục bộ luôn thắng cấu hình Git, hoặc cấu hình Git luôn thắng mọi nguồn khác. Hãy xác định rõ chính sách override của hệ thống và kiểm tra thứ tự nguồn thực tế khi có giá trị bất ngờ.
+With Spring Cloud Config, remote configuration is added to the client's `Environment` as property sources. Override rules between remote and local configuration can be adjusted using properties such as `spring.cloud.config.allowOverride`, `spring.cloud.config.overrideNone`, and `spring.cloud.config.overrideSystemProperties`. Therefore, do not assume local files always override Git configuration, or that Git configuration always beats every other source. Clearly define your system's override policy and check the actual source order whenever a value looks unexpected.
 
-### Profile và label tác động đến nguồn giá trị
+### How Profiles and Labels Affect Value Sources
 
-Spring Cloud Config Server thường trả cấu hình theo ba thông tin: tên ứng dụng, profile và label. Với client tên `orders-service`, profile `prod` và label `main`, client yêu cầu cấu hình tương ứng với bộ giá trị đó. Trong backend Git:
+Spring Cloud Config Server typically returns configuration based on three coordinates: application name, profile, and label. With client name `orders-service`, profile `prod`, and label `main`, the client requests configuration matching that combination. In a Git backend:
 
-- `application.yml` thường chứa thuộc tính dùng chung cho nhiều ứng dụng.
-- `orders-service.yml` chứa thuộc tính mặc định riêng của ứng dụng.
-- `orders-service-prod.yml` chứa phần cấu hình dành cho profile `prod`.
-- Label `main` chọn nhánh, tag hoặc phiên bản Git mà Config Server dùng để đọc cấu hình.
+- `application.yml` usually holds properties shared across multiple applications.
+- `orders-service.yml` holds default properties specific to the application.
+- `orders-service-prod.yml` holds configuration specific to the `prod` profile.
+- The `main` label selects the Git branch, tag, or revision Config Server reads from.
 
-Một client Spring Boot hiện đại có thể kết nối Config Server bằng Config Data API:
+A modern Spring Boot client can connect to Config Server using the Config Data API:
 
 ```yaml
 spring:
@@ -122,19 +122,19 @@ spring:
     import: "optional:configserver:http://localhost:8888"
 ```
 
-Tiền tố `optional:` cho phép ứng dụng tiếp tục khởi động nếu Config Server không truy cập được. Chỉ dùng lựa chọn này khi ứng dụng có thể hoạt động an toàn với các nguồn cấu hình còn lại. Nếu cấu hình tập trung là điều kiện bắt buộc để chạy, hãy bỏ `optional:` để lỗi kết nối được phát hiện ngay lúc khởi động.
+The `optional:` prefix allows the application to continue starting if Config Server is unreachable. Only use this option when the application can operate safely using the remaining configuration sources. If centralized configuration is mandatory to run, omit `optional:` so connection errors are detected immediately at startup.
 
-Có thể kiểm tra dữ liệu mà Config Server trả về bằng endpoint dạng `/{application}/{profile}/{label}`, ví dụ:
+You can inspect the data returned by Config Server via an endpoint of the form `/{application}/{profile}/{label}`, for example:
 
 ```text
 http://localhost:8888/orders-service/prod/main
 ```
 
-Khi một placeholder nhận giá trị không như mong đợi, hãy kiểm tra cả ba thành phần này trước khi kết luận rằng cú pháp placeholder sai.
+When a placeholder resolves to an unexpected value, check all three coordinates before concluding that the placeholder syntax is wrong.
 
-## 5. Đưa cấu hình vào mã ứng dụng
+## 5. Bringing Configuration into Application Code
 
-Với một vài thuộc tính đơn lẻ, `@Value` là cách đọc ngắn gọn và hỗ trợ placeholder có giá trị dự phòng:
+For a few standalone properties, `@Value` provides a concise way to read values and supports placeholders with fallbacks:
 
 ```java
 @Component
@@ -148,7 +148,7 @@ public class PartnerClientSettings {
 }
 ```
 
-Khi cấu hình có nhiều thuộc tính liên quan, nên nhóm chúng bằng `@ConfigurationProperties`. Cách này giúp cấu trúc cấu hình rõ ràng, hỗ trợ chuyển đổi kiểu dữ liệu và dễ kiểm tra tính hợp lệ.
+When configuration consists of multiple related properties, group them using `@ConfigurationProperties`. This keeps configuration structure explicit, supports type conversion, and makes validation straightforward.
 
 ```java
 @ConfigurationProperties(prefix = "app")
@@ -176,7 +176,7 @@ public class AppProperties {
 }
 ```
 
-Đăng ký quét các lớp cấu hình bằng `@ConfigurationPropertiesScan` trên lớp ứng dụng:
+Register configuration property scanning using `@ConfigurationPropertiesScan` on the application class:
 
 ```java
 @SpringBootApplication
@@ -188,43 +188,43 @@ public class OrdersApplication {
 }
 ```
 
-Trong ví dụ này, `region` và `timeout` có giá trị ban đầu nếu không có thuộc tính tương ứng. Khi cấu hình được bind, giá trị được cung cấp từ `Environment` sẽ thay thế giá trị ban đầu. Có thể dùng `@Validated` cùng Jakarta Bean Validation như `@NotBlank`, `@NotNull` hoặc `@Min` để ứng dụng từ chối cấu hình thiếu hay không hợp lệ. Với thuộc tính bắt buộc, ưu tiên kiểm tra tính hợp lệ thay vì đặt một giá trị dự phòng có thể che giấu lỗi triển khai.
+In this example, `region` and `timeout` have initial values if no matching property is supplied. When configuration is bound, values provided by `Environment` replace those initial values. You can use `@Validated` alongside Jakarta Bean Validation annotations such as `@NotBlank`, `@NotNull`, or `@Min` so the application rejects missing or invalid configuration. For required properties, prefer validation rather than setting a fallback value that might mask deployment mistakes.
 
-## 6. Thay đổi cấu hình và refresh
+## 6. Configuration Changes and Refresh
 
-Tham chiếu thuộc tính được phân giải khi Spring nạp cấu hình hoặc khởi tạo thành phần sử dụng giá trị đó. Khi file trong Git thay đổi, Config Server có thể đọc phiên bản mới, nhưng các instance đang chạy không tự động nhận mọi thay đổi chỉ vì commit đã được tạo.
+Property references are resolved when Spring loads configuration or initializes the component consuming the value. When a file in Git changes, Config Server can read the new version, but running instances do not automatically pick up every change just because a commit was created.
 
-Trong hệ thống Spring Cloud, có thể phát sự kiện refresh cho client bằng endpoint Actuator phù hợp, hoặc dùng Spring Cloud Bus để phân phối sự kiện đến nhiều instance. Những bean cần được khởi tạo lại theo cấu hình mới thường được đặt trong refresh scope bằng `@RefreshScope`. Endpoint quản trị như `/actuator/refresh` hoặc `/actuator/busrefresh` phải được cấu hình và bảo vệ phù hợp; chỉ mở các endpoint cần thiết cho hệ thống vận hành.
+In a Spring Cloud system, a refresh event can be triggered on a client via the appropriate Actuator endpoint, or Spring Cloud Bus can broadcast the event to multiple instances. Beans that need to be recreated with new configuration are typically placed in refresh scope using `@RefreshScope`. Management endpoints such as `/actuator/refresh` or `/actuator/busrefresh` must be properly configured and secured; expose only the endpoints needed for operations.
 
-Ví dụ, khi `app.timeout` đổi từ `3s` thành `1s` trong Git, quy trình vận hành cần bảo đảm client đã lấy đúng profile và label, sự kiện refresh đã đến các instance cần cập nhật, và thành phần sử dụng timeout đã nhận giá trị mới. Nếu không có quy trình refresh, instance có thể tiếp tục dùng giá trị đã nạp trước đó cho đến khi khởi động lại.
+For example, when `app.timeout` changes from `3s` to `1s` in Git, the operational process must ensure the client fetches the right profile and label, the refresh event reaches the instances that need updating, and the component using the timeout picks up the new value. Without a refresh process, an instance may continue using the previously loaded value until it restarts.
 
-## 7. Bảo vệ bí mật khi dùng placeholder
+## 7. Protecting Secrets When Using Placeholders
 
-Placeholder giúp tách giá trị bí mật khỏi mã nguồn, nhưng bản thân cú pháp `${...}` không mã hóa hay bảo vệ dữ liệu. Không commit mật khẩu, token hoặc private key dưới dạng rõ trong repository cấu hình Git.
+Placeholders separate secret values from source code, but the `${...}` syntax itself does not encrypt or protect data. Never commit passwords, tokens, or private keys in plaintext to a configuration Git repository.
 
-Thay vào đó, hãy lấy giá trị bí mật từ secret manager hoặc cơ chế quản lý bí mật của nền tảng triển khai, rồi đưa giá trị vào môi trường chạy bằng quyền truy cập tối thiểu. Ứng dụng có thể tham chiếu đến biến môi trường bắt buộc, chẳng hạn `${DB_PASSWORD}`, để khởi động thất bại nếu bí mật chưa được cung cấp. Nếu dùng cơ chế mã hóa của Spring Cloud Config, cần quản lý khóa mã hóa riêng, giới hạn quyền truy cập và bảo đảm bí mật không xuất hiện trong log hoặc thông tin chẩn đoán.
+Instead, retrieve secret values from a secret manager or your deployment platform's secret management mechanism, and inject them into the runtime environment with least-privilege access. The application can reference a required environment variable, such as `${DB_PASSWORD}`, so startup fails if the secret has not been provided. If using Spring Cloud Config's encryption feature, manage encryption keys separately, restrict access permissions, and ensure secrets never appear in logs or diagnostic output.
 
-Không nên đặt mật khẩu giả định làm giá trị mặc định trong cấu hình dùng chung. Giá trị dự phòng phù hợp với những thiết lập không nhạy cảm và có thể chạy an toàn, chẳng hạn thời gian chờ mặc định hoặc endpoint sandbox trong môi trường phát triển.
+Do not set dummy passwords as default values in shared configuration. Fallback values are appropriate for non-sensitive settings that can run safely, such as default timeouts or sandbox endpoints in development environments.
 
-## 8. Cách chẩn đoán khi giá trị không đúng
+## 8. Diagnosing Incorrect Values
 
-Khi ứng dụng nhận một giá trị khác dự kiến, hãy kiểm tra theo thứ tự sau:
+When an application receives an unexpected value, inspect in the following order:
 
-1. **Tên khóa:** kiểm tra chính tả, tiền tố và cách viết tên thuộc tính trong YAML, placeholder và mã Java.
-2. **Nguồn cấu hình:** xác định khóa được khai báo trong file cục bộ, file Git, biến môi trường, thuộc tính JVM hay tham số dòng lệnh.
-3. **Profile và label:** xác nhận `spring.application.name`, profile đang hoạt động và label mà client yêu cầu.
-4. **Thứ tự ưu tiên:** kiểm tra property source nào đang ghi đè khóa và chính sách override của Spring Cloud Config.
-5. **Giá trị tham chiếu:** kiểm tra từng khóa được dùng trong placeholder, giá trị dự phòng và khả năng tồn tại vòng tham chiếu.
-6. **Kiểu dữ liệu:** kiểm tra giá trị có chuyển đổi được sang kiểu Java mong muốn hay không, ví dụ `750ms` sang `Duration`.
-7. **Refresh:** nếu cấu hình vừa thay đổi, xác nhận client đã nhận sự kiện refresh và bean sử dụng giá trị đã được cập nhật.
+1. **Key name:** check spelling, prefix, and property naming across YAML, placeholders, and Java code.
+2. **Configuration source:** identify whether the key is declared in a local file, Git file, environment variable, JVM property, or command-line argument.
+3. **Profile and label:** confirm `spring.application.name`, active profiles, and the label requested by the client.
+4. **Precedence order:** check which property source is overriding the key and verify Spring Cloud Config's override policy.
+5. **Referenced values:** check each key used inside placeholders, fallback values, and potential circular references.
+6. **Data type:** verify whether the value can convert to the expected Java type, such as `750ms` to `Duration`.
+7. **Refresh:** if configuration was recently changed, verify the client received the refresh event and the consuming bean has been updated.
 
-Một giá trị mặc định hữu ích giúp ứng dụng chạy ổn định khi thiếu cấu hình tùy chọn. Tuy nhiên, mặc định quá rộng có thể che giấu lỗi tên khóa, sai profile hoặc thiếu cấu hình production. Hãy chọn rõ thuộc tính nào được phép có mặc định và thuộc tính nào phải được cung cấp đầy đủ.
+Sensible default values help applications run reliably when optional configuration is omitted. However, overly broad defaults can hide misspelled keys, wrong profiles, or missing production settings. Explicitly decide which properties may have defaults and which must always be supplied.
 
-## 9. Tổng kết
+## 9. Summary
 
-- Giá trị trong file cấu hình là một phần của các property source và có thể bị nguồn ưu tiên cao hơn ghi đè.
-- Giá trị khởi tạo trong `@ConfigurationProperties` là mặc định ở cấp đối tượng; giá trị sau dấu `:` trong placeholder là dự phòng khi khóa không được tìm thấy.
-- Placeholder `${key}` tham chiếu một thuộc tính trong `Environment`; `${key:default}` bổ sung giá trị dự phòng.
-- Có thể kết hợp nhiều thuộc tính để tạo URL hoặc cấu hình dẫn xuất, nhưng cần tránh vòng tham chiếu và biểu thức lồng quá phức tạp.
-- Trong Spring Cloud Config, ứng dụng, profile, label và chính sách override quyết định những property source nào được nạp và giá trị nào được chọn.
-- Thay đổi trong Git cần đi cùng quy trình refresh phù hợp; bí mật cần được lấy từ hệ thống quản lý bí mật thay vì lưu trực tiếp trong repository.
+- Values in configuration files belong to property sources and can be overridden by higher-precedence sources.
+- Initial values in `@ConfigurationProperties` are object-level defaults; values after `:` in a placeholder are fallbacks when the key is not found.
+- Placeholder `${key}` references a property in `Environment`; `${key:default}` adds a fallback value.
+- Multiple properties can be combined to build URLs or derived settings, while avoiding circular references and overly complex nested expressions.
+- In Spring Cloud Config, application name, profile, label, and override policy determine which property sources are loaded and which values win.
+- Changes in Git require an appropriate refresh workflow; secrets should be sourced from a secret management system rather than stored directly in the repository.

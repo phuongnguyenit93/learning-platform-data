@@ -1,12 +1,12 @@
-# Cache assembler
+# Caching Assemblers
 
-Representation assembler trong Spring HATEOAS chuyển dữ liệu domain hoặc DTO thành representation có hypermedia: field dữ liệu, self link, collection link, action link và affordance. Khi endpoint được gọi nhiều lần, việc tải dữ liệu, mapping DTO và tạo link có thể trở thành một phần đáng kể của chi phí xử lý. Cache có thể giảm công việc lặp lại, nhưng cache trực tiếp kết quả assembler cần được thiết kế cẩn thận vì representation không chỉ phụ thuộc vào order hay customer.
+A representation assembler in Spring HATEOAS converts domain data or DTOs into a hypermedia representation: data fields, self links, collection links, action links, and affordances. When an endpoint is called frequently, loading data, mapping DTOs, and building links can become a noticeable portion of processing cost. Caching can cut repeated work, but caching an assembler's output directly must be designed carefully because a representation does not depend solely on the order or customer.
 
-Một assembler thường tạo link theo request hiện tại, quyền của người dùng, tenant, locale, API version và trạng thái nghiệp vụ. Hai request đến cùng một resource URI có thể cần nhận hai representation khác nhau. Nếu cache chỉ theo resource ID, server có thể trả link sai host, sai phiên bản, sai ngôn ngữ hoặc thậm chí công bố hành động mà người dùng hiện tại không được phép thực hiện.
+An assembler typically builds links based on the current request, user permissions, tenant, locale, API version, and business state. Two requests to the same resource URI may need to receive two different representations. If cached solely by resource ID, the server could return links with the wrong host, wrong version, wrong language, or even advertise actions the current user is not permitted to perform.
 
-## Assembler nằm ở đâu trong luồng request?
+## Where Does the Assembler Sit in the Request Flow?
 
-Một endpoint HATEOAS thường đi qua các bước:
+A HATEOAS endpoint typically passes through these steps:
 
 ~~~text
 HTTP request
@@ -34,27 +34,27 @@ HAL serialization
 HTTP response
 ~~~
 
-Assembler thường không truy vấn database trực tiếp. Nó nhận dữ liệu đã được tải, chuyển thành representation và gắn link. Tuy nhiên, nếu mỗi lần gọi assembler lại cần thêm truy vấn để kiểm tra quyền, tải thông tin liên quan hoặc tính toán trạng thái, chi phí có thể tăng nhanh.
+An assembler usually does not query the database directly. It takes already-loaded data, converts it into a representation, and attaches links. However, if each assembler call triggers extra queries to check permissions, load related information, or compute state, cost can escalate rapidly.
 
-Trước khi cache, hãy đo thời gian và số lần gọi ở từng bước. Nếu chậm do query database, cache query result hoặc read projection. Nếu chậm do tính toán DTO thuần túy và kết quả không phụ thuộc request, có thể cân nhắc cache projection đã chuẩn hóa. Nếu phần tốn chi phí là link generation, hãy xem lại cách tạo link và cấu trúc assembler trước khi lưu cả representation.
+Before caching, measure the duration and call count of each step. If slowness comes from database queries, cache query results or read projections. If slowness comes from pure DTO computation and the result is request-independent, consider caching the normalized projection. If link generation is the expensive part, review link construction and assembler structure before storing full representations.
 
-## Phân biệt các lớp cache
+## Distinguishing Cache Layers
 
-Không phải mọi cache đều lưu cùng một loại dữ liệu:
+Not every cache stores the same kind of data:
 
-| Lớp cache | Dữ liệu lưu | Ví dụ |
+| Cache Layer | Stored Data | Example |
 | --- | --- | --- |
-| Domain/read-model cache | Dữ liệu hoặc projection đã tải từ service/repository | OrderSnapshot theo order ID và revision. |
-| Assembler/representation cache | Model đã map hoặc representation đã có link | EntityModel<OrderDto> hoặc cấu trúc representation bất biến. |
-| HTTP response cache | Body và metadata HTTP của response | HAL JSON cùng ETag và Cache-Control. |
+| Domain/read-model cache | Data or projections loaded from services/repositories | `OrderSnapshot` keyed by order ID and revision. |
+| Assembler/representation cache | Mapped models or representations with links | `EntityModel<OrderDto>` or an immutable representation structure. |
+| HTTP response cache | Response body and HTTP metadata | HAL JSON with `ETag` and `Cache-Control`. |
 
-Spring Cache với @Cacheable là application cache. Nó không tự thiết lập Cache-Control, ETag hoặc invalidation ở browser/CDN. Ngược lại, HTTP cache không tự làm giảm số lần assembler chạy nếu server vẫn phải tạo body trước khi xác định response có thể trả 304.
+Spring Cache with `@Cacheable` is an application cache. It does not automatically set `Cache-Control`, `ETag`, or browser/CDN invalidation. Conversely, HTTP caching does not automatically reduce assembler executions if the server must still build the body before determining whether it can return 304.
 
-Trong nhiều ứng dụng, lựa chọn an toàn và dễ bảo trì là cache dữ liệu hoặc projection đầu vào, rồi chạy assembler trên mỗi request. Cách này giữ các link theo đúng request context mà vẫn tránh tải lại dữ liệu đắt tiền.
+In many applications, the safe and maintainable choice is to cache input data or projections and run the assembler on every request. This keeps links accurate for the current request context while avoiding expensive data reloads.
 
-## Vì sao cache trực tiếp EntityModel có thể sai?
+## Why Caching EntityModel Directly Can Be Wrong
 
-Giả sử assembler tạo model cho order:
+Suppose an assembler builds a model for an order:
 
 ~~~java
 EntityModel<OrderDto> model = EntityModel.of(
@@ -62,23 +62,23 @@ EntityModel<OrderDto> model = EntityModel.of(
         linkTo(methodOn(OrderController.class).one(orderId)).withSelfRel());
 ~~~
 
-Link được tạo từ mapping controller và request context. Tùy cách triển khai, URI có thể bị ảnh hưởng bởi scheme, host, port, context path và forwarded headers. Nếu representation đầu tiên được tạo qua host api-a.example.com rồi cache theo order ID, request tiếp theo qua api-b.example.com có thể nhận href của host đầu tiên.
+Links are generated from controller mappings and the request context. Depending on deployment, URIs can be affected by scheme, host, port, context path, and forwarded headers. If the first representation is created via host `api-a.example.com` and cached by order ID, a subsequent request via `api-b.example.com` might receive `href` values pointing to the first host.
 
-Ngoài host, representation còn có thể thay đổi theo:
+Beyond host, a representation can also vary by:
 
-- **Principal và authorization:** người quản lý thấy approve link, người xem chỉ thấy self link.
-- **Tenant:** collection hoặc link liên quan chỉ hợp lệ trong tenant hiện tại.
-- **Trạng thái domain:** order PENDING có thể có approve/cancel; order APPROVED có thể có ship.
-- **Locale:** title, label hoặc nội dung được nhúng có thể được dịch.
-- **API version:** DTO, route và relation có thể khác giữa v1 và v2.
-- **Media type:** HAL và HAL-FORMS có cấu trúc hoặc affordance khác nhau.
-- **Query context:** page, filter, sort và projection có thể làm thay đổi collection links.
+- **Principal and authorization:** a manager sees an `approve` link, while a viewer sees only `self`.
+- **Tenant:** collections or related links are valid only within the current tenant.
+- **Domain state:** a `PENDING` order may have `approve`/`cancel`; an `APPROVED` order may have `ship`.
+- **Locale:** `title`, labels, or embedded text may be localized.
+- **API version:** DTOs, routes, and relations may differ between v1 and v2.
+- **Media type:** HAL and HAL-FORMS have different structures or affordances.
+- **Query context:** page, filter, sort, and projection can alter collection links.
 
-Nếu key không phân biệt những yếu tố ảnh hưởng body, cache có thể trả một representation hợp lệ về mặt JSON nhưng sai về ngữ nghĩa hoặc quyền truy cập.
+If the cache key fails to distinguish factors affecting the body, the cache can return a representation that is valid JSON yet wrong semantically or with respect to access control.
 
-## Chiến lược khuyến nghị: cache projection, assemble theo request
+## Recommended Strategy: Cache Projections, Assemble per Request
 
-Tách dữ liệu ổn định khỏi hypermedia metadata. Query service trả một projection bất biến có thể cache; assembler nhận projection đó và tạo link mới theo request hiện tại.
+Separate stable data from hypermedia metadata. The query service returns an immutable, cacheable projection; the assembler takes that projection and creates fresh links for the current request.
 
 Projection:
 
@@ -94,7 +94,7 @@ public record OrderSnapshot(
 }
 ~~~
 
-Query service cache projection theo ID:
+Query service caching the projection by ID:
 
 ~~~java
 import java.util.UUID;
@@ -125,7 +125,7 @@ class OrderSnapshotQueryService {
 }
 ~~~
 
-Assembler tạo representation mỗi lần:
+Assembler building the representation every time:
 
 ~~~java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -149,7 +149,7 @@ class OrderModelAssembler
 }
 ~~~
 
-Facade phối hợp query và assembler:
+Facade coordinating the query and assembler:
 
 ~~~java
 import java.util.UUID;
@@ -177,7 +177,7 @@ class OrderRepresentationService {
 }
 ~~~
 
-Controller chỉ gọi facade:
+Controller calling only the facade:
 
 ~~~java
 import java.util.UUID;
@@ -203,30 +203,30 @@ class OrderController {
 }
 ~~~
 
-Trong thiết kế này, cache chỉ chứa OrderSnapshot. Assembler chạy trên từng request, vì vậy self link được dựng từ mapping hiện hành và các link có điều kiện có thể được quyết định theo Authentication hoặc policy hiện tại. Ví dụ rút gọn chỉ thêm self link; khi tạo collection representation, hãy thêm collection link trong phương thức collection tương ứng. Nếu có link approve theo quyền, hãy đánh giá policy trong assembler hoặc một component chuyên trách ở mỗi request.
+In this design, the cache holds only `OrderSnapshot`. The assembler runs per request, so the self link is built from current mappings and conditional links can be decided using the current `Authentication` or policy. This simplified example adds only a self link; when building a collection representation, add collection links in the corresponding collection method. If there is a permission-based `approve` link, evaluate the policy inside the assembler or a dedicated component on each request.
 
-Order, OrderRepository, OrderNotFoundException và các method query trong ví dụ là kiểu domain/ứng dụng do dự án định nghĩa. Cần bảo đảm revision tăng mỗi khi dữ liệu projection thay đổi; nếu không, revision không thể giúp phát hiện stale snapshot. Cache không thay thế authorization: mỗi request vẫn phải kiểm tra quyền đọc resource. Nếu truy vấn hoặc dữ liệu phụ thuộc tenant, hãy đưa tenant ID vào cache key và không để cache theo ID toàn cục vượt qua phạm vi dữ liệu của tenant.
+`Order`, `OrderRepository`, `OrderNotFoundException`, and the query methods in the example are project-defined domain/application types. Ensure `revision` increments whenever projection data changes; otherwise `revision` cannot detect stale snapshots. Caching does not replace authorization: every request must still verify read permission for the resource. If queries or data are tenant-scoped, include the tenant ID in the cache key and never let a global ID-keyed cache cross tenant boundaries.
 
-## Khi nào nên cache kết quả assembler?
+## When Should Assembler Output Be Cached?
 
-Cache trực tiếp representation chỉ phù hợp khi kết quả thực sự giống nhau cho mọi request nằm trong cùng cache key. Trước khi bật cache, hãy trả lời được tất cả câu hỏi sau:
+Caching representations directly is appropriate only when the output is genuinely identical for every request sharing the same cache key. Before enabling caching, be able to answer all of the following questions:
 
-1. Dữ liệu và mọi dependency dùng để tạo representation có thay đổi theo thời gian không?
-2. Link có phụ thuộc host, scheme, context path hoặc forwarded headers không?
-3. Link/affordance có phụ thuộc principal, role, tenant hoặc ownership không?
-4. Representation có phụ thuộc locale, API version, media type, filter hoặc page không?
-5. Cache key có bao phủ toàn bộ các chiều ảnh hưởng response không?
-6. Có cơ chế eviction khi aggregate hoặc dependency thay đổi không?
-7. Cache provider có lưu được kiểu representation và phục hồi đúng link metadata không?
-8. Có nguy cơ nhiều request cùng nhận một object mutable rồi sửa nó không?
+1. Do the data and all dependencies used to build the representation change over time?
+2. Do links depend on host, scheme, context path, or forwarded headers?
+3. Do links/affordances depend on principal, role, tenant, or ownership?
+4. Does the representation depend on locale, API version, media type, filters, or page?
+5. Does the cache key cover every dimension that affects the response?
+6. Is there an eviction mechanism when the aggregate or a dependency changes?
+7. Can the cache provider store the representation type and faithfully restore link metadata?
+8. Is there any risk of multiple requests receiving a mutable object and modifying it?
 
-Nếu chưa chứng minh được các điều kiện này, đừng cache EntityModel hoặc CollectionModel đã gắn link. Hãy cache projection hoặc DTO bất biến rồi assemble theo request.
+If these conditions are not proven, do not cache linked `EntityModel` or `CollectionModel` instances. Cache immutable projections or DTOs and assemble per request.
 
-Một trường hợp có thể cache representation là API công khai, cùng một canonical origin, không cá nhân hóa, một media type và một version cố định, với link chỉ phụ thuộc dữ liệu có revision rõ ràng. Ngay cả khi đó, cần có TTL/eviction và kiểm thử link sau thay đổi.
+One scenario where representation caching is viable is a public API with a single canonical origin, no personalization, a single media type, and a fixed version, where links depend only on clearly versioned data. Even then, configure TTL/eviction and test links after changes.
 
-## Cache key phải phản ánh representation variant
+## Cache Keys Must Reflect Representation Variants
 
-Nếu thực sự cần cache representation theo ngữ cảnh, key phải bao gồm mọi đầu vào làm thay đổi representation. Có thể mô hình hóa key thành một record:
+If contextual representation caching is truly needed, the key must include every input that changes the representation. You can model the key as a record:
 
 ~~~java
 import java.util.Locale;
@@ -244,35 +244,35 @@ public record OrderRepresentationKey(
 }
 ~~~
 
-Các trường là ví dụ, không phải danh sách bắt buộc cho mọi API. Chỉ đưa vào key các yếu tố thực sự ảnh hưởng representation; nhưng không được bỏ sót yếu tố nào đang ảnh hưởng body.
+These fields are examples, not a mandatory list for every API. Include only the factors that actually affect the representation; however, do not omit any factor that alters the body.
 
-- **orderId/orderRevision:** nhận diện resource và revision dữ liệu.
-- **tenantId:** ngăn dùng chung representation giữa tenant.
-- **permissionProfile:** phân biệt tập link/field theo quyền. Giá trị này phải được tạo từ policy server-side, không lấy nguyên access token.
-- **locale:** phân biệt label hoặc nội dung bản địa hóa.
-- **apiVersion:** phân biệt DTO, route và relation theo hợp đồng.
-- **mediaType:** phân biệt HAL, HAL-FORMS hoặc representation khác.
-- **publicOrigin:** chỉ cần khi absolute href được tạo theo origin của request.
+- **orderId/orderRevision:** identifies the resource and data revision.
+- **tenantId:** prevents sharing representations across tenants.
+- **permissionProfile:** distinguishes link/field sets by permissions. This value must come from server-side policy, never raw access tokens.
+- **locale:** distinguishes localized titles or content.
+- **apiVersion:** distinguishes DTOs, routes, and relations by contract.
+- **mediaType:** distinguishes HAL, HAL-FORMS, or other representations.
+- **publicOrigin:** needed only when absolute `href` values are built from the request origin.
 
-Không dùng username hoặc raw JWT làm cache key nếu có thể dùng một permission scope ổn định và không nhạy cảm. Cần có invalidation khi quyền thay đổi; nếu permission profile được tính sai hoặc không được cập nhật, cache vẫn có thể phát link không phù hợp.
+Do not use username or raw JWTs as cache keys when a stable, non-sensitive permission scope works instead. Invalidate when permissions change; if the permission profile is miscomputed or stale, the cache can still serve inappropriate links.
 
-Với application cache, một record Java có equals/hashCode ổn định là lựa chọn rõ ràng cho composite key. Với HTTP cache, dùng Vary cho request headers ảnh hưởng response và thiết lập Cache-Control đúng; hai cơ chế key này không tự thay thế nhau.
+For application caches, a Java record with stable `equals`/`hashCode` is a clear choice for a composite key. For HTTP caching, use `Vary` for request headers affecting the response and configure `Cache-Control` properly; these two key mechanisms do not substitute for one another.
 
-## Tránh cache absolute link theo request
+## Avoid Caching Request-Derived Absolute Links
 
-WebMvcLinkBuilder tạo link dựa trên mapping controller và servlet request context. Khi cache output đã có absolute href, request sau có thể nhận origin từ request trước. Có ba hướng xử lý:
+`WebMvcLinkBuilder` builds links from controller mappings and the servlet request context. Caching output that already contains absolute `href` values can cause later requests to receive the origin from an earlier request. There are three ways to handle this:
 
-1. **Assemble theo request:** cache projection, gọi assembler trong request hiện tại. Đây thường là cách đơn giản nhất.
-2. **Dùng canonical public origin:** cấu hình một origin chính thức để link không phụ thuộc Host header đến từng request. Cần xử lý forwarded headers ở gateway một cách tin cậy.
-3. **Cache relative link descriptor:** lưu path/relation ổn định rồi dựng URI cuối cùng ở response boundary theo request context.
+1. **Assemble per request:** cache projections and invoke the assembler during the current request. This is usually the simplest approach.
+2. **Use a canonical public origin:** configure an official origin so links do not depend on each request's `Host` header. Forwarded headers must be handled reliably at the gateway.
+3. **Cache relative link descriptors:** store stable paths/relations and build the final URI at the response boundary using the current request context.
 
-Không nên tin mọi Host hoặc X-Forwarded-Host từ client. Chỉ chấp nhận forwarded headers do reverse proxy tin cậy ghi vào; nếu không, có thể tạo link độc hại hoặc cache href sai origin.
+Do not trust arbitrary `Host` or `X-Forwarded-Host` headers from clients. Only accept forwarded headers set by a trusted reverse proxy; otherwise, malicious links could be generated or cached with the wrong origin.
 
-Background job hoặc cache warmer thường chạy ngoài servlet request. Nó không có request context để WebMvcLinkBuilder suy ra host hiện tại. Hãy cache dữ liệu/descriptor trong background và chỉ tạo absolute links khi có origin rõ ràng hoặc khi xử lý HTTP request.
+Background jobs or cache warmers typically run outside a servlet request. They have no request context from which `WebMvcLinkBuilder` can infer the current host. Cache data/descriptors in the background and build absolute links only when a clear origin is configured or while handling an HTTP request.
 
-## EntityModel và CollectionModel có thể bị thay đổi
+## EntityModel and CollectionModel Are Mutable
 
-EntityModel và CollectionModel là các kiểu representation có thể được bổ sung link. Ví dụ assembler thêm link sau khi tạo model:
+`EntityModel` and `CollectionModel` are representation types to which links can be added after construction. For example, an assembler adds a link after creating the model:
 
 ~~~java
 EntityModel<OrderSnapshot> model = EntityModel.of(snapshot);
@@ -280,20 +280,20 @@ model.add(linkTo(methodOn(OrderController.class)
         .one(snapshot.id())).withSelfRel());
 ~~~
 
-Nếu cùng một instance được lấy từ cache và tái sử dụng, một tầng xử lý khác có thể thêm hoặc xóa link trên object đó. Request sau có thể nhận metadata do request trước để lại. Với cache object in-memory, việc trả cùng reference là điều cần tính đến; với cache phân tán, serializer còn phải biết cách lưu và phục hồi kiểu model, link và metadata.
+If the same instance is retrieved from cache and reused, another processing layer could add or remove links on that object. Later requests could inherit metadata left behind by an earlier request. With an in-memory object cache, returning the same reference must be considered; with a distributed cache, the serializer must also know how to store and restore model types, links, and metadata.
 
-Không giả định EntityModel luôn có thể serialize an toàn với mọi cache provider. Redis hoặc provider khác cần serializer được cấu hình rõ và tương thích với kiểu Spring HATEOAS. Thay đổi class/DTO giữa các lần deploy có thể làm dữ liệu cache cũ không deserialize được.
+Do not assume `EntityModel` always serializes safely across every cache provider. Redis or other providers need serializers explicitly configured and compatible with Spring HATEOAS types. Changing classes/DTOs between deployments can also prevent old cached entries from deserializing.
 
-Các lựa chọn an toàn:
+Safer options:
 
-- Cache record/DTO bất biến và tạo EntityModel mới cho mỗi request.
-- Nếu cache representation, lưu một cấu trúc bất biến riêng gồm content snapshot và link descriptors, rồi dựng model mới khi trả response.
-- Chỉ cache serialized bytes khi media type, serializer version, locale, API version và các biến thể đã nằm trong key.
-- Không để code consumer mutate object được chia sẻ từ cache.
+- Cache immutable records/DTOs and instantiate a new `EntityModel` per request.
+- If caching representations, store a dedicated immutable structure holding content snapshots and link descriptors, then build a fresh model when returning the response.
+- Only cache serialized bytes when media type, serializer version, locale, API version, and all variants are part of the key.
+- Never let consumer code mutate objects shared from a cache.
 
-## Cấu hình Spring Cache
+## Configuring Spring Cache
 
-Để dùng các annotation cache, bật caching trong cấu hình:
+To use cache annotations, enable caching in configuration:
 
 ~~~java
 import org.springframework.cache.annotation.EnableCaching;
@@ -305,15 +305,15 @@ class CacheConfiguration {
 }
 ~~~
 
-Ví dụ trên dùng cache name orderSnapshots. Cache manager cần được cấu hình bằng provider phù hợp với yêu cầu TTL, eviction, phân tán và serialization. ConcurrentMapCacheManager có thể dùng cho ví dụ hoặc test đơn giản; ứng dụng production thường cần giới hạn kích thước và TTL bằng provider như Caffeine hoặc Redis.
+The examples above use the cache name `orderSnapshots`. The cache manager should be configured with a provider suited to TTL, eviction, distribution, and serialization requirements. `ConcurrentMapCacheManager` can work for examples or simple tests; production applications typically require bounded sizes and TTLs via providers such as Caffeine or Redis.
 
-SpEL key #p0 tham chiếu tham số đầu tiên mà không phụ thuộc tên tham số có được giữ trong bytecode hay không. Nếu method nhận nhiều tham số, hãy tạo key rõ ràng hoặc dùng record composite key thay vì nối chuỗi dễ va chạm.
+SpEL key `#p0` references the first parameter regardless of whether parameter names are retained in bytecode. If a method takes multiple parameters, define an explicit key or use a composite key record instead of collision-prone string concatenation.
 
-## Proxy và self-invocation
+## Proxies and Self-Invocation
 
-Spring Cache annotation hoạt động qua Spring AOP proxy. Lời gọi từ bean khác đi qua proxy sẽ kích hoạt cache; lời gọi một method cacheable từ method khác trong cùng instance thường không đi qua proxy.
+Spring Cache annotations work through Spring AOP proxies. Calls from another bean going through the proxy trigger caching; calling a cacheable method from another method on the same instance generally bypasses the proxy.
 
-Ví dụ dễ gây nhầm:
+An easily misleading example:
 
 ~~~java
 import java.util.UUID;
@@ -331,7 +331,7 @@ class OrderService {
     }
 
     public OrderSnapshot loadForScreen(UUID id) {
-        return findSnapshot(id); // self-invocation: không đi qua cache proxy.
+        return findSnapshot(id); // self-invocation: does not go through the cache proxy.
     }
 
     @Cacheable(cacheNames = "orderSnapshots", key = "#p0")
@@ -341,19 +341,19 @@ class OrderService {
 }
 ~~~
 
-Tách method cacheable sang một bean riêng như OrderSnapshotQueryService ở ví dụ trước. Khi controller hoặc facade inject bean đó, lời gọi sẽ đi qua proxy. Không tự gọi method nội bộ rồi kết luận cache đang hoạt động chỉ vì annotation đã được khai báo.
+Extract the cacheable method into a separate bean such as `OrderSnapshotQueryService` in the earlier example. When a controller or facade injects that bean, calls pass through the proxy. Do not call an internal method directly and assume caching works just because the annotation is present.
 
-## Invalidation khi dữ liệu hoặc quyền thay đổi
+## Invalidation When Data or Permissions Change
 
-Cache representation phải được invalidation khi bất kỳ dependency nào ảnh hưởng output thay đổi:
+Cached representations must be invalidated whenever any dependency affecting the output changes:
 
-- Order thay đổi status, total hoặc revision.
-- Customer name/address được nhúng vào order representation thay đổi.
-- Permission hoặc tenant membership thay đổi làm tập link khác đi.
-- API route/version hoặc relation metadata được triển khai mới.
-- Locale message catalog thay đổi nếu cache nội dung đã dịch.
+- The order changes status, total, or revision.
+- Embedded customer name/address in the order representation changes.
+- Permissions or tenant membership change, altering the link set.
+- API routes/versions or relation metadata change in a new deployment.
+- Locale message catalogs change if translated content is cached.
 
-Với snapshot cache theo ID, command có thể evict key sau khi transaction commit:
+For ID-keyed snapshot caches, commands can evict the key after transaction commit:
 
 ~~~java
 import java.util.UUID;
@@ -381,42 +381,42 @@ class OrderCommandService {
 }
 ~~~
 
-Ví dụ minh họa eviction theo ID. Với yêu cầu nghiêm ngặt về thứ tự commit, hãy gắn invalidation vào event AFTER_COMMIT hoặc transactional outbox; không giả định thứ tự cache advisor luôn tương đương transaction commit. Nếu representation cache phụ thuộc customer, tenant hoặc permission, evict thêm những key/region liên quan.
+This illustrates eviction by ID. For strict commit ordering requirements, tie invalidation to an `AFTER_COMMIT` event or transactional outbox; do not assume cache advisor ordering always matches transaction commit. If a representation cache depends on customer, tenant, or permissions, evict those related keys/regions as well.
 
-Versioned key theo revision có thể khiến request mới không đọc entry cũ, nhưng entry cũ vẫn chiếm bộ nhớ đến khi hết TTL hoặc bị evict. Nó cũng không tự xử lý link phụ thuộc permission, route hoặc locale. Version key là một phần của chiến lược, không thay thế dependency invalidation.
+Versioned keys by revision prevent new requests from reading stale entries, yet old entries still occupy memory until TTL expiration or eviction. They also do not automatically handle links depending on permissions, routes, or locale. Versioned keys are part of a strategy, not a replacement for dependency invalidation.
 
-## Cache collection assembler
+## Caching Collection Assemblers
 
-Collection representation thường khó cache hơn item representation vì nội dung phụ thuộc membership, filter, sort, page và link phân trang. Một thay đổi order có thể khiến item:
+Collection representations are generally harder to cache than item representations because content depends on membership, filters, sorting, page, and pagination links. Updating a single order can cause the item to:
 
-- Biến mất khỏi collection filter PENDING.
-- Xuất hiện trong collection filter APPROVED.
-- Chuyển vị trí do sort theo updatedAt.
-- Làm thay đổi totalElements, totalPages và link first/prev/next/last.
+- Disappear from a collection filtered by `PENDING`.
+- Appear in a collection filtered by `APPROVED`.
+- Change position when sorted by `updatedAt`.
+- Alter `totalElements`, `totalPages`, and `first`/`prev`/`next`/`last` links.
 
-Nếu cache CollectionModel đã assemble, key phải tính đến filter, sort, page, tenant, authorization scope, locale, version và media type nếu các yếu tố đó ảnh hưởng response. Khi membership thay đổi, phải invalidation mọi trang có thể bị ảnh hưởng; việc chỉ evict key của order detail là chưa đủ.
+If caching assembled `CollectionModel` instances, the key must include filters, sorting, page, tenant, authorization scope, locale, version, and media type whenever they affect the response. When membership changes, every affected page must be invalidated; evicting only the order detail key is insufficient.
 
-Với collection lớn hoặc nhiều filter, thường nên cache query result theo key có cấu trúc và tạo PagedModel/CollectionModel cùng links trong request. Có thể dùng TTL ngắn cho search result, nhưng endpoint nhạy cảm không nên dựa vào TTL dài để quyết định quyền hoặc trạng thái workflow.
+For large collections or many filters, it is usually better to cache query results under structured keys and build `PagedModel`/`CollectionModel` with links per request. Short TTLs can be used for search results, but sensitive endpoints should not rely on long TTLs to decide permissions or workflow state.
 
-## Cache assembler và HTTP response cache
+## Assembler Caching vs. HTTP Response Caching
 
-Hai chiến lược có mục tiêu khác nhau:
+The two strategies have different goals:
 
-| Chiến lược | Điểm tiết kiệm | Điều cần quản lý |
+| Strategy | What It Saves | What Must Be Managed |
 | --- | --- | --- |
-| Cache projection trước assembler | Giảm query và mapping dữ liệu | Data freshness, cache key và invalidation domain. |
-| Cache assembled representation | Giảm mapping và tạo hypermedia | Mọi biến thể link, quyền, tenant, locale, version, media type và object mutability. |
-| HTTP response cache | Có thể tránh cả việc gọi ứng dụng khi response còn fresh | Cache-Control, ETag, Vary, shared cache policy và purge. |
+| Cache projection before assembler | Saves queries and data mapping | Data freshness, cache keys, and domain invalidation. |
+| Cache assembled representation | Saves mapping and hypermedia generation | All link variants, permissions, tenant, locale, version, media type, and object mutability. |
+| HTTP response cache | Can bypass application execution while response is fresh | `Cache-Control`, `ETag`, `Vary`, shared cache policy, and purging. |
 
-Nếu representation công khai, ổn định và cacheable, HTTP cache với ETag có thể giảm request xử lý ở server. Nếu representation cá nhân hóa theo principal, dùng private hoặc no-store theo yêu cầu bảo mật; không đưa link theo quyền vào shared cache công khai.
+If a representation is public, stable, and cacheable, HTTP caching with `ETag` can reduce server request processing. If a representation is personalized per principal, use `private` or `no-store` per security requirements; never put permission-specific links into a public shared cache.
 
-Không dùng Spring Cache để thay thế HTTP caching và không dùng ETag để thay thế application cache. Chọn đúng lớp cho phần chi phí muốn giảm.
+Do not use Spring Cache to replace HTTP caching, and do not use `ETag` to replace application caching. Pick the right layer for the cost you want to reduce.
 
-## Kiểm thử cache và assembler
+## Testing Caching and Assemblers
 
-Nên kiểm thử riêng hai hành vi: query cache giảm số lần tải dữ liệu, và assembler vẫn tạo representation phù hợp request hiện tại.
+Test two behaviors separately: query caching reduces data fetches, and the assembler still builds representations matching the current request.
 
-Ví dụ kiểm tra query cache với Spring Cache:
+Example testing query caching with Spring Cache:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -471,56 +471,56 @@ class OrderSnapshotQueryCacheTest {
 }
 ~~~
 
-OrderFixtures và Order là fixture/domain type của ứng dụng. Test phải gọi queryService từ bean được inject để lời gọi đi qua Spring proxy; gọi method trực tiếp trên object tự tạo sẽ không kiểm tra annotation cache.
+`OrderFixtures` and `Order` are application fixture/domain types. The test must invoke `queryService` through the injected bean so calls pass through the Spring proxy; invoking methods on a manually instantiated object does not test cache annotations.
 
-Với assembler, kiểm tra link được tạo trong từng request context. Ví dụ chạy hai request với Host hoặc forwarded origin khác nhau trong môi trường test được cấu hình, rồi xác nhận href đúng origin mong đợi. Nếu hệ thống dùng relative link hoặc canonical origin cố định, hãy kiểm tra hợp đồng đó thay vì giả định host từ request.
+For assemblers, verify links created in each request context. For example, run two requests with different `Host` or forwarded origins in a configured test environment and assert that `href` matches the expected origin. If the system uses relative links or a fixed canonical origin, test that contract rather than assuming request host derivation.
 
-Các test quan trọng khác:
+Other important tests:
 
-- Cùng order ID nhưng tenant khác không nhận chung projection/representation nếu dữ liệu phụ thuộc tenant.
-- Người xem và người phê duyệt nhận đúng tập action links.
-- Thay đổi status làm snapshot cache bị evict và link affordance thay đổi.
-- Thay đổi locale/API version/media type không dùng nhầm cache entry.
-- Collection filter và pagination link cập nhật khi membership thay đổi.
-- Cache provider đọc/ghi đúng kiểu dữ liệu sau khi serialize nếu dùng Redis hoặc provider phân tán.
-- Không có cache entry personalized bị phục vụ từ shared HTTP cache.
+- Same order ID across different tenants does not share projections/representations when data is tenant-scoped.
+- Viewers and approvers receive the right sets of action links.
+- Status changes evict the snapshot cache and update link affordances.
+- Changes in locale/API version/media type do not hit the wrong cache entry.
+- Collection filters and pagination links update when membership changes.
+- Cache providers read/write types cleanly after serialization when using Redis or distributed providers.
+- Personalized cache entries are never served from shared HTTP caches.
 
-## Lỗi thường gặp
+## Common Mistakes
 
-| Vấn đề | Hệ quả | Cách xử lý |
+| Issue | Consequence | How to Fix |
 | --- | --- | --- |
-| Cache assembler chỉ theo resource ID | Link có thể sai host, tenant, quyền hoặc version. | Cache projection hoặc dùng composite key đầy đủ. |
-| Cache EntityModel rồi để consumer sửa | Request sau có thể nhận link bị thêm/xóa từ request trước. | Tạo model mới hoặc cache representation descriptor bất biến. |
-| Cho rằng @Cacheable trên method luôn chạy | Self-invocation không qua proxy nên cache bị bỏ qua. | Tách bean cacheable và gọi qua Spring proxy. |
-| Cache absolute href được tạo từ request đầu tiên | Request qua host khác nhận URL cũ. | Assemble theo request hoặc dùng canonical origin. |
-| Cache model có link theo quyền trong shared cache | Có thể lộ hành động hoặc resource giữa người dùng. | Cache theo authorization scope hoặc không cache representation cá nhân hóa. |
-| Chỉ evict detail key | Collection/search/page vẫn chứa state cũ. | Mô hình hóa dependency và evict key/tag liên quan. |
-| Dùng EntityModel làm Redis value mà chưa cấu hình serializer | Deserialize lỗi hoặc mất metadata/link. | Cấu hình serializer rõ và kiểm thử round-trip. |
-| Chỉ tăng revision để tránh đọc entry cũ | Entry cũ vẫn chiếm bộ nhớ và dependency ngoài aggregate chưa được xét. | Kết hợp TTL, eviction và dependency version. |
-| Cache collection chỉ theo page number | Filter, sort hoặc tenant có thể bị trộn. | Dùng key gồm đầy đủ query và security context. |
+| Caching assembler output only by resource ID | Links may have wrong host, tenant, permissions, or version. | Cache projections or use a complete composite key. |
+| Caching `EntityModel` and letting consumers mutate it | Later requests receive links added/removed by earlier requests. | Instantiate fresh models or cache immutable representation descriptors. |
+| Assuming `@Cacheable` on a method always runs | Self-invocation bypasses the proxy so caching is skipped. | Extract a cacheable bean and call through the Spring proxy. |
+| Caching absolute `href` from the first request | Requests via another host receive the old URL. | Assemble per request or use a canonical origin. |
+| Caching models with permission links in shared cache | May leak actions or resources between users. | Key by authorization scope or do not cache personalized representations. |
+| Evicting only the detail key | Collections/searches/pages still serve stale state. | Model dependencies and evict related keys/tags. |
+| Using `EntityModel` as Redis value without configuring serializer | Deserialization fails or loses metadata/links. | Configure explicit serializers and test round-trip behavior. |
+| Only incrementing revision to avoid reading stale entries | Stale entries still occupy memory and external dependencies are missed. | Combine TTL, eviction, and dependency versioning. |
+| Caching collections only by page number | Filters, sorting, or tenants can get mixed up. | Include full query and security context in keys. |
 
-## Quy trình quyết định có cache assembler hay không
+## Decision Process for Caching an Assembler
 
-1. Đo thời gian query, projection, assembler và serialization riêng biệt.
-2. Nếu query chiếm chi phí chính, cache domain snapshot/read projection trước.
-3. Kiểm tra link có phụ thuộc request, origin, principal, tenant, locale, version hoặc media type không.
-4. Nếu có phụ thuộc động, tạo links trong mỗi request và tránh cache EntityModel đã hoàn chỉnh.
-5. Nếu representation thực sự context-independent, định nghĩa cache key bao phủ mọi biến thể và dependency revision.
-6. Chọn cache provider, TTL, serializer và chính sách eviction phù hợp.
-7. Kiểm thử cache hit, invalidation, link correctness, authorization isolation và serialization.
-8. Theo dõi hit ratio, cache load, eviction rate, stale response và thời gian assembler.
+1. Measure query, projection, assembler, and serialization times separately.
+2. If queries dominate cost, cache domain snapshots/read projections first.
+3. Check whether links depend on request, origin, principal, tenant, locale, version, or media type.
+4. If dynamic dependencies exist, build links on every request and avoid caching complete `EntityModel` instances.
+5. If a representation is genuinely context-independent, define a cache key covering all variants and dependency revisions.
+6. Choose an appropriate cache provider, TTL, serializer, and eviction policy.
+7. Test cache hits, invalidation, link correctness, authorization isolation, and serialization.
+8. Monitor hit ratio, cache load, eviction rate, stale responses, and assembler latency.
 
-## Nguyên tắc thiết kế
+## Design Principles
 
-- Giữ assembler stateless và tập trung vào mapping dữ liệu cùng hypermedia.
-- Ưu tiên cache DTO/read projection bất biến, sau đó assemble link theo request.
-- Chỉ cache EntityModel/CollectionModel khi chứng minh representation không phụ thuộc context bị bỏ khỏi cache key.
-- Đưa tenant, permission scope, locale, API version, media type và origin vào key khi chúng ảnh hưởng output.
-- Không dùng raw token làm cache key; dùng security scope được tính ở server.
-- Không chia sẻ instance representation mutable giữa các request.
-- Hiểu rõ Spring Cache proxy và tránh self-invocation.
-- Invalidate cache khi aggregate hoặc dependency ảnh hưởng field/link/affordance thay đổi.
-- Tách application cache khỏi HTTP cache; dùng ETag, Cache-Control và Vary đúng lớp.
-- Kiểm thử cả hiệu quả cache và tính đúng đắn của link sau cache hit.
+- Keep assemblers stateless and focused on mapping data and hypermedia.
+- Prefer caching immutable DTOs/read projections, then assemble links per request.
+- Only cache `EntityModel`/`CollectionModel` after proving the representation does not depend on context omitted from the cache key.
+- Include tenant, permission scope, locale, API version, media type, and origin in keys whenever they affect output.
+- Never use raw tokens as cache keys; use server-computed security scopes.
+- Never share mutable representation instances across requests.
+- Understand Spring Cache proxies and avoid self-invocation.
+- Invalidate caches when aggregates or dependencies affecting fields/links/affordances change.
+- Separate application caching from HTTP caching; apply `ETag`, `Cache-Control`, and `Vary` at the proper layer.
+- Test both cache effectiveness and link correctness after cache hits.
 
-Cache assembler có thể giảm chi phí dựng representation, nhưng chỉ an toàn khi cache key đại diện đầy đủ cho dữ liệu và ngữ cảnh tạo ra nó. Trong phần lớn API có link phụ thuộc request hoặc quyền truy cập, cache projection bất biến rồi chạy assembler trên từng request là lựa chọn dễ kiểm soát hơn. Nếu cần cache representation hoàn chỉnh, hãy quản lý biến thể, mutability, serialization và invalidation như một phần của hợp đồng hypermedia.
+Caching assemblers can reduce representation-building costs, but it is safe only when cache keys fully capture the data and context that produced them. In most APIs with request- or permission-dependent links, caching immutable projections and running the assembler per request is far easier to control. If full representations must be cached, manage variants, mutability, serialization, and invalidation as part of the hypermedia contract.

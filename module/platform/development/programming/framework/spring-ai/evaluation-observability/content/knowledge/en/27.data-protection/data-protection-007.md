@@ -1,143 +1,143 @@
-# Thời hạn lưu, xóa và truy vết nguồn gốc dữ liệu
+# Retention, Deletion, and Data Lineage
 
-Một request Spring AI có thể tạo ra nhiều bản dữ liệu: request gốc, conversation history, prompt đã ghép, chunks từ RAG, model response, tool arguments/results, logs, spans, evaluation cases, score, report và bản export. Khi cần xóa một hội thoại hoặc một hồ sơ khách hàng, việc xóa row trong bảng request thường chưa đủ. Nội dung có thể vẫn nằm trong vector index, cache, object storage, evaluation dataset, trace backend, file tải xuống hoặc backup.
+A Spring AI request can create many copies of data: the original request, conversation history, assembled prompt, RAG chunks, model response, tool arguments/results, logs, spans, evaluation cases, scores, reports, and exports. When a conversation or customer record needs to be deleted, deleting a row in the request table is rarely enough. Content may still sit in vector indexes, caches, object storage, evaluation datasets, tracing backends, downloaded files, or backups.
 
-**Retention, deletion và data lineage phải được thiết kế như một lifecycle xuyên suốt từ nguồn đến mọi bản sao và dữ liệu dẫn xuất.** Mỗi loại dữ liệu cần mục đích, owner, thời hạn lưu, cơ chế xóa và bằng chứng xử lý. Lineage cho biết dữ liệu đến từ đâu, đã qua những bước nào, được dùng trong dataset/evaluation/prompt/model version nào và đang có bản sao ở đâu.
+**Retention, deletion, and data lineage must be designed as an end-to-end lifecycle from the source to every copy and derived dataset.** Each data class needs a purpose, owner, retention limit, deletion mechanism, and proof of execution. Lineage tells where data came from, which steps it passed through, which dataset/evaluation/prompt/model versions used it, and where copies reside.
 
-Bài này thuộc chương **Bảo vệ dữ liệu** của module **SPRING_AI_EVALUATION_OBSERVABILITY**. Module đánh giá chất lượng ứng dụng Spring AI bằng dataset, relevance, fact checking và kiểm thử RAG/tool calling; đồng thời đo metrics, traces, chi phí và độ trễ để tìm nguyên nhân suy giảm giữa các phiên bản prompt, model và pipeline. Bài tập trung vào thời hạn lưu, xóa an toàn và truy vết nguồn gốc dữ liệu để vừa bảo vệ thông tin vừa giữ khả năng tái lập kết quả đánh giá.
+This lesson belongs to the **Data Protection** chapter of the **SPRING_AI_EVALUATION_OBSERVABILITY** module. The module evaluates Spring AI application quality using datasets, relevance criteria, fact checking, and RAG/tool calling testing; while also measuring metrics, traces, cost, and latency to locate causes of regressions across prompt, model, and pipeline versions. This lesson focuses on retention periods, safe deletion, and data lineage to protect information while preserving evaluation reproducibility.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân loại dữ liệu Spring AI theo mục đích, độ nhạy cảm và vòng đời.
-2. Thiết kế retention schedule riêng cho logs, metrics, traces, prompts, RAG documents, evaluation records và audit events.
-3. Phân biệt TTL, logical deletion, physical deletion, anonymization và cryptographic erasure.
-4. Lập bản đồ source, copy, cache, index, export, backup và derived data.
-5. Xây data lineage/provenance cho documents, chunks, prompts, model calls, evaluation runs và reports.
-6. Thiết kế deletion workflow có kiểm soát, retry, tombstone, audit và verification.
-7. Xử lý backup, immutable storage, legal hold và dữ liệu đã gửi tới provider bên ngoài.
-8. Liên kết evaluation score với dataset, rubric, prompt, model và pipeline versions.
-9. Dùng metadata lineage mà không đưa PII/raw content vào telemetry.
-10. Kiểm thử retention, deletion propagation và completeness của lineage.
+1. Classify Spring AI data by purpose, sensitivity, and lifecycle.
+2. Design separate retention schedules for logs, metrics, traces, prompts, RAG documents, evaluation records, and audit events.
+3. Distinguish TTL, logical deletion, physical deletion, anonymization, and cryptographic erasure.
+4. Map sources, copies, caches, indexes, exports, backups, and derived data.
+5. Build data lineage/provenance for documents, chunks, prompts, model calls, evaluation runs, and reports.
+6. Design controlled deletion workflows with retries, tombstones, auditing, and verification.
+7. Handle backups, immutable storage, legal holds, and data sent to external providers.
+8. Link evaluation scores to dataset, rubric, prompt, model, and pipeline versions.
+9. Use lineage metadata without putting PII/raw content into telemetry.
+10. Test retention, deletion propagation, and lineage completeness.
 
-## 2. Vì sao retention và lineage quan trọng với Spring AI?
+## 2. Why Do Retention and Lineage Matter for Spring AI?
 
-Một câu hỏi có thể được lưu ở ingress log, conversation database, prompt trace, evaluator input và support ticket. RAG document có thể được chia thành nhiều chunks, embeddings, index records và cache entries. Một model response có thể được dùng lại trong report, benchmark hoặc dataset phiên bản sau.
+A user question can be stored in ingress logs, a conversation database, prompt traces, evaluator inputs, and support tickets. A RAG document can be split into many chunks, embeddings, index records, and cache entries. A model response can be reused in reports, benchmarks, or later dataset versions.
 
-Nếu không quản lý lifecycle:
+Without lifecycle management:
 
-- Dữ liệu nhạy cảm tồn tại lâu hơn mục đích ban đầu.
-- Yêu cầu xóa không loại bỏ được mọi bản sao.
-- Dataset cũ tiếp tục chứa thông tin đã bị xóa ở nguồn.
-- Team không biết một score được tạo từ prompt/model/rubric version nào.
-- Một vector chunk không thể truy về document nguồn để sửa hoặc xóa.
-- Backup restore có thể đưa dữ liệu đã xóa trở lại hệ thống.
-- Không thể giải thích ai đã ingest, transform, evaluate hoặc export dữ liệu.
+- Sensitive data persists beyond its original purpose.
+- Deletion requests fail to remove all copies.
+- Older datasets continue holding data deleted at the source.
+- The team cannot tell which prompt/model/rubric version produced a score.
+- A vector chunk cannot be traced back to its source document for updates or deletion.
+- Backup restores can reintroduce deleted data back into the system.
+- You cannot explain who ingested, transformed, evaluated, or exported data.
 
-Retention giới hạn thời gian tồn tại. Deletion xử lý việc chấm dứt lưu trữ và truy cập. Lineage mô tả quan hệ nguồn gốc và biến đổi. Ba năng lực này bổ sung cho nhau.
+Retention limits how long data lives. Deletion terminates storage and access. Lineage describes origin and transformation relationships. These three capabilities complement one another.
 
-## 3. Phân loại dữ liệu và xác định owner
+## 3. Data Classification and Owner Assignment
 
-Không áp dụng một TTL cho mọi thứ. Trước tiên, lập inventory và xác định owner chịu trách nhiệm cho từng nhóm.
+Do not apply a single TTL to everything. First, build an inventory and assign an accountable owner for each group.
 
-| Nhóm dữ liệu | Ví dụ trong Spring AI | Owner thường gặp |
+| Data group | Examples in Spring AI | Typical owner |
 |---|---|---|
 | **Operational metadata** | Duration, status, model family, token count, error category. | Service/platform owner. |
 | **Logs** | Application messages, exceptions, access events. | Service/security owner. |
-| **Traces** | Spans của ChatModel, retriever, tool và HTTP client. | Observability/platform owner. |
+| **Traces** | Spans for ChatModel, retriever, tools, and HTTP client. | Observability/platform owner. |
 | **Conversation content** | User turns, assistant responses, conversation state. | Product/data owner. |
-| **RAG source data** | PDF, HTML, knowledge articles, source records. | Content/data owner. |
+| **RAG source data** | PDFs, HTML, knowledge articles, source records. | Content/data owner. |
 | **RAG derived data** | Chunks, embeddings, vector records, search indexes. | Search/AI platform owner. |
 | **Evaluation data** | Cases, expected answers, gold facts, evidence, labels. | Evaluation/data steward. |
 | **Model/prompt artifacts** | Prompt templates, model settings, release metadata. | AI engineering owner. |
 | **Reports and exports** | CSV, JSON, dashboards, review attachments. | Report owner/recipient. |
 | **Audit/security records** | Access, deletion, policy changes, break-glass. | Security/compliance owner. |
-| **Backups and replicas** | Snapshots, WAL/archive, object versions. | Infrastructure/data platform owner. |
+| **Backups and replicas** | Snapshots, WAL/archives, object versions. | Infrastructure/data platform owner. |
 
-### 3.1. Ghi nhận classification và purpose
+### 3.1. Document Classification and Purpose
 
-Mỗi data class nên có tên loại dữ liệu, mô tả, purpose được phép sử dụng, classification, tenant scope, nguồn tạo, owner, nơi lưu chính và các bản sao, retention trigger, cách xử lý khi hết hạn, quyền truy cập và downstream consumers cần được thông báo.
+Each data class should have a data class name, description, permitted purpose, classification, tenant scope, creation source, owner, primary storage and copies, retention trigger, expiration action, access permissions, and downstream consumers requiring notification.
 
-Không suy ra classification chỉ từ tên bảng hoặc tên span. Một field có tên message có thể chứa PII; một document reference có thể liên kết tới tài liệu Restricted.
+Do not infer classification solely from table names or span names. A field named `message` can contain PII; a document reference can link to a Restricted document.
 
-## 4. Phân biệt retention, TTL và deletion
+## 4. Distinguishing Retention, TTL, and Deletion
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| **Retention policy** | Quy tắc xác định dữ liệu được giữ bao lâu và vì mục đích gì. | Redacted evaluation case được giữ 30 ngày sau run. |
-| **TTL (time to live)** | Thời hạn tự hết hiệu lực/xóa của một record hoặc object theo cơ chế storage. | Cache entry hết hạn sau 15 phút. |
-| **Logical deletion** | Đánh dấu không còn được truy cập thông thường. | Đặt deleted timestamp và API không trả record. |
-| **Physical deletion** | Xóa dữ liệu khỏi storage theo khả năng của hệ thống. | Xóa object, row và index record. |
-| **Anonymization** | Biến đổi dữ liệu để cá nhân không còn nhận diện được trong bối cảnh đã đánh giá. | Loại định danh và tổng hợp theo nhóm đủ lớn. |
-| **Cryptographic erasure** | Vô hiệu hóa khóa cần thiết để giải mã dữ liệu đã mã hóa. | Hủy data-encryption key riêng của một dataset. |
+| **Retention policy** | Rule defining how long data is kept and for what purpose. | Redacted evaluation cases kept for 30 days after the run. |
+| **TTL (time to live)** | Automatic expiration/deletion limit of a record or object via storage mechanisms. | Cache entry expires after 15 minutes. |
+| **Logical deletion** | Marking data as no longer accessible through normal paths. | Setting a deleted timestamp so APIs stop returning the record. |
+| **Physical deletion** | Removing data from storage as supported by the system. | Deleting objects, rows, and index records. |
+| **Anonymization** | Transforming data so individuals are no longer identifiable in the assessed context. | Stripping identifiers and aggregating into sufficiently large groups. |
+| **Cryptographic erasure** | Invalidating keys required to decrypt encrypted data. | Destroying a dataset's dedicated data-encryption key. |
 
-TTL hữu ích cho cache và dữ liệu tạm nhưng không thay một deletion workflow có kiểm soát. Logical deletion có thể cần để ngăn truy cập ngay lập tức trong khi physical deletion chạy bất đồng bộ. Anonymization không đồng nghĩa xóa bản gốc. Cryptographic erasure chỉ có tác dụng nếu key scope, encrypted copies và key backups được thiết kế phù hợp.
+TTL is useful for caches and temporary data, but it does not replace a controlled deletion workflow. Logical deletion can block access immediately while physical deletion runs asynchronously. Anonymization does not equate to deleting originals. Cryptographic erasure is effective only if key scope, encrypted copies, and key backups are properly designed.
 
-### 4.1. Xác định thời điểm bắt đầu retention
+### 4.1. Define When Retention Starts
 
-Retention có thể tính từ thời điểm ingest/capture, conversation kết thúc, evaluation run hoàn tất, dataset version được archive, purpose/hợp đồng kết thúc hoặc audit event được tạo. Phải ghi rõ trigger, timezone và cách xử lý khi run được mở lại. “Giữ 30 ngày” là chưa đủ nếu không biết 30 ngày tính từ lúc nào.
+Retention can start from ingestion/capture time, conversation end, evaluation run completion, dataset version archival, end of purpose/contract, or audit event creation. Specify the trigger, timezone, and behavior when a run is reopened. "Keep for 30 days" is incomplete without knowing when the 30 days begin.
 
-### 4.2. Không có thời hạn chung cho mọi tổ chức
+### 4.2. No Single Retention Period Fits All Organizations
 
-Các thời hạn trong bài chỉ minh họa cách thiết kế. Thời hạn thật phải căn cứ purpose, hợp đồng, quy định áp dụng, data owner, security/privacy review và yêu cầu vận hành. Thời gian lưu ngắn không tự động làm cho việc thu thập hợp lệ; thời gian lưu dài cũng cần lý do và kiểm soát.
+Durations in this lesson illustrate design patterns only. Real retention periods must be grounded in purpose, contracts, applicable regulations, data owners, security/privacy reviews, and operational needs. Short retention does not automatically make collection lawful; long retention also requires justification and controls.
 
-## 5. Thiết kế retention schedule
+## 5. Designing a Retention Schedule
 
-Retention schedule nên phân biệt dữ liệu vận hành, content, evaluation, audit và backup.
+A retention schedule should distinguish operational data, content, evaluation data, audits, and backups.
 
-| Data class | Trigger minh họa | Retention minh họa | Hành động khi hết hạn |
+| Data class | Illustrative trigger | Illustrative retention | Expiration action |
 |---|---|---:|---|
-| **Cache entries** | Từ lúc tạo | 15 phút–24 giờ | TTL/eviction. |
-| **Operational traces** | Từ lúc ingest | 7–14 ngày | Delete/expire theo backend policy. |
-| **Redacted application logs** | Từ lúc ghi | 14–30 ngày | Expire index/objects. |
-| **Metrics aggregates** | Từ lúc ghi | 30–90 ngày hoặc theo nhu cầu trend | Downsample/expire. |
-| **Production-derived evaluation content** | Từ lúc capture/run kết thúc | 7–30 ngày | Xóa content và derived copies theo policy. |
-| **Curated regression dataset** | Từ lúc version được duyệt | Theo vòng đời dự án, review định kỳ | Archive, revalidate hoặc delete. |
-| **Prompt/model release metadata** | Từ lúc release | Theo vòng đời audit/reproducibility | Archive metadata; xóa secrets riêng. |
-| **Access/deletion audit** | Từ lúc tạo event | Theo policy audit | Archive/expire có kiểm soát. |
-| **Backups** | Theo backup cycle | Theo backup policy | Expire snapshot/version; xử lý restore. |
+| **Cache entries** | From creation | 15 minutes–24 hours | TTL/eviction. |
+| **Operational traces** | From ingestion | 7–14 days | Delete/expire per backend policy. |
+| **Redacted application logs** | From write time | 14–30 days | Expire index/objects. |
+| **Metrics aggregates** | From write time | 30–90 days or per trend needs | Downsample/expire. |
+| **Production-derived evaluation content** | From capture/run end | 7–30 days | Delete content and derived copies per policy. |
+| **Curated regression dataset** | From version approval | Project lifecycle, periodic review | Archive, revalidate, or delete. |
+| **Prompt/model release metadata** | From release | Audit/reproducibility lifecycle | Archive metadata; delete secrets separately. |
+| **Access/deletion audit** | From event creation | Per audit policy | Controlled archive/expiry. |
+| **Backups** | Per backup cycle | Per backup policy | Expire snapshots/versions; handle restores. |
 
-Các con số là ví dụ để minh họa schedule, không phải khuyến nghị pháp lý hay mặc định production.
+Numbers are illustrative schedule examples, not legal recommendations or production defaults.
 
-### 5.1. Retention khác nhau giữa content và metadata
+### 5.1. Different Retention for Content vs. Metadata
 
-Có thể xóa raw prompt sau khi tạo redacted evaluation case, trong khi giữ score, rubric version và aggregate trend lâu hơn. Tuy nhiên, score vẫn có thể nhạy cảm nếu liên kết được tới người/tenant cụ thể. Cần đánh giá khả năng liên kết và purpose của metadata trước khi quyết định giữ.
+You can delete raw prompts after creating redacted evaluation cases while keeping scores, rubric versions, and aggregate trends longer. However, scores can still be sensitive if linkable to specific people/tenants. Assess metadata linkability and purpose before deciding to keep it.
 
-### 5.2. Review schedule khi purpose thay đổi
+### 5.2. Review Schedules When Purpose Changes
 
-Nếu một evaluation dataset chuyển từ debug nội bộ sang benchmark chia sẻ, purpose và audience đã thay đổi. Cần đánh giá lại cơ sở xử lý khi áp dụng, classification, redaction, access, retention và provenance trước khi tái sử dụng.
+If an evaluation dataset moves from internal debugging to a shared benchmark, its purpose and audience have changed. Re-evaluate processing basis where applicable, classification, redaction, access, retention, and provenance before reusing it.
 
-## 6. Data lineage và provenance là gì?
+## 6. What Are Data Lineage and Provenance?
 
-**Data lineage** mô tả dữ liệu đến từ đâu, đi qua các bước nào, được biến đổi bởi thành phần/version nào và tạo ra dữ liệu dẫn xuất nào. **Provenance** lưu bằng chứng nguồn gốc và lịch sử xử lý của một artifact hoặc record.
+**Data lineage** describes where data came from, which steps it traversed, which components/versions transformed it, and which derived data it produced. **Provenance** records proof of origin and processing history for an artifact or record.
 
-Trong Spring AI, lineage có thể nối:
+In Spring AI, lineage can connect:
 
 Source document → ingestion job → chunk → embedding → vector index → retrieval result → prompt context → model response → evaluation case → score/report.
 
-### 6.1. Lineage trả lời những câu hỏi nào?
+### 6.1. What Questions Does Lineage Answer?
 
-- Chunk này đến từ document/version nào?
-- Document được ingest bởi job và parser version nào?
-- Embedding được tạo bằng model/version nào?
-- Retrieval query dùng index/corpus version nào?
-- Prompt template version nào tạo request?
-- Model provider/model identifier và generation settings nào được dùng?
-- Tool schema/implementation version nào thực thi?
-- Rubric/evaluator version nào tạo score?
-- Dataset/report nào chứa case dẫn xuất?
-- Khi nguồn bị xóa hoặc sửa, những bản sao nào cần xử lý?
+- Which document/version did this chunk come from?
+- Which job and parser version ingested the document?
+- Which embedding model/version generated the embedding?
+- Which index/corpus version did the retrieval query use?
+- Which prompt template version built the request?
+- Which model provider/identifier and generation settings were used?
+- Which tool schema/implementation version executed?
+- Which rubric/evaluator version produced the score?
+- Which datasets/reports contain derived cases?
+- When a source is deleted or updated, which copies must be handled?
 
-### 6.2. Lineage không phải lưu toàn bộ nội dung
+### 6.2. Lineage Does Not Mean Storing Full Content
 
-Lineage thường cần opaque references, version IDs, timestamps, operation names và transformation metadata. Không cần lưu prompt, document text hoặc API key trong span chỉ để tạo quan hệ. Một content reference cũng phải được phân quyền; ID khó đoán không phải access control.
+Lineage typically needs opaque references, version IDs, timestamps, operation names, and transformation metadata. There is no need to put prompts, document text, or API keys into spans just to establish relationships. Content references must also be access-controlled; hard-to-guess IDs are not access control.
 
-### 6.3. Provenance phải có nguồn đáng tin
+### 6.3. Provenance Must Have a Trusted Source
 
-Metadata nguồn gốc nên được tạo bởi ingestion pipeline, registry hoặc service đã xác thực. Không lấy source document ID, tenant ID, model version hoặc rubric version từ model output nếu chưa kiểm tra. Nếu caller có thể tự khai lineage, báo cáo có thể sai và deletion propagation sẽ bỏ sót.
+Origin metadata should be generated by verified ingestion pipelines, registries, or services. Never take source document IDs, tenant IDs, model versions, or rubric versions from unverified model outputs. If callers can self-declare lineage, reports can be wrong and deletion propagation will miss targets.
 
-## 7. Sơ đồ lineage cho RAG và evaluation
+## 7. Lineage Diagram for RAG and Evaluation
 
 ```mermaid
 flowchart TD
@@ -160,68 +160,68 @@ flowchart TD
     IMPACT -.-> SCORE
 ```
 
-Khi document nguồn bị sửa hoặc xóa, lineage giúp tìm chunks, embeddings/index entries, evaluation cases và reports có liên quan. Nếu không có quan hệ lineage, nhóm phải tìm bằng cách quét toàn bộ nội dung hoặc chấp nhận bỏ sót.
+When a source document is modified or deleted, lineage helps locate related chunks, embeddings/index entries, evaluation cases, and reports. Without lineage links, teams must scan all content or accept missed deletions.
 
-## 8. Metadata lineage nên lưu
+## 8. Lineage Metadata to Store
 
-| Nhóm | Field minh họa | Lưu ý |
+| Group | Illustrative fields | Notes |
 |---|---|---|
-| **Identity** | artifact reference, parent references, tenant reference | Dùng opaque references; áp dụng access policy. |
-| **Source** | source system, source reference, source version | Không nhúng URL có token hoặc raw PII. |
-| **Transformation** | operation, component, component version | Ví dụ parser, chunker, redactor, embedding. |
-| **Model/prompt** | model family/version, prompt version | Không lưu credential hoặc hidden config secret. |
-| **Evaluation** | dataset version, rubric version, evaluator version | Cần để tái lập score. |
-| **Time** | created/processed timestamps, valid-from | Chọn độ chính xác cần thiết. |
-| **Governance** | purpose, classification, retention policy version | Cho biết điều kiện sử dụng/lưu trữ. |
-| **Deletion** | deletion state, tombstone reference, deleted timestamp | Không chứa nội dung đã xóa. |
+| **Identity** | artifact reference, parent references, tenant reference | Use opaque references; enforce access policy. |
+| **Source** | source system, source reference, source version | Do not embed URLs with tokens or raw PII. |
+| **Transformation** | operation, component, component version | E.g., parser, chunker, redactor, embedding. |
+| **Model/prompt** | model family/version, prompt version | Do not store credentials or hidden config secrets. |
+| **Evaluation** | dataset version, rubric version, evaluator version | Required to reproduce scores. |
+| **Time** | created/processed timestamps, valid-from | Choose only necessary precision. |
+| **Governance** | purpose, classification, retention policy version | Indicates usage/storage conditions. |
+| **Deletion** | deletion state, tombstone reference, deleted timestamp | Must not contain deleted content. |
 
-### 8.1. Dùng content hash đúng mục đích
+### 8.1. Use Content Hashes Appropriately
 
-Hash có thể giúp phát hiện nội dung thay đổi hoặc trùng lặp, nhưng hash của email/document không làm dữ liệu trở thành anonymous. Nếu dùng fingerprint, cân nhắc dictionary attacks, quyền truy cập, keying (ví dụ HMAC khi phù hợp) và retention. Không dùng raw content hash làm metric label.
+Hashes help detect content changes or duplicates, but hashing an email/document does not make data anonymous. If using fingerprints, consider dictionary attacks, access permissions, keying (e.g., HMAC where appropriate), and retention. Never use raw content hashes as metric labels.
 
-### 8.2. Version hóa transformation
+### 8.2. Version Transformations
 
-Parser, chunker, redactor, embedding model, retrieval configuration và evaluator đều có thể thay đổi output. Lưu component/version và configuration reference đã được làm sạch để giải thích vì sao hai lần ingest/evaluation khác nhau.
+Parsers, chunkers, redactors, embedding models, retrieval configurations, and evaluators can all alter outputs. Store component/version and sanitized configuration references to explain why two ingest/evaluation runs differ.
 
-### 8.3. Lineage không nên phụ thuộc vào một trace duy nhất
+### 8.3. Lineage Should Not Depend on a Single Trace
 
-Trace retention thường ngắn và sampling có thể bỏ trace. Lineage nghiệp vụ cần tồn tại độc lập trong metadata store phù hợp để truy vết document → chunk → dataset → score ngay cả khi trace đã hết hạn.
+Trace retention is usually short and sampling can drop traces. Business lineage must persist independently in a proper metadata store to trace document → chunk → dataset → score even after traces expire.
 
-## 9. Lineage trong Spring AI workflow
+## 9. Lineage in Spring AI Workflows
 
-Spring AI cung cấp abstraction cho ChatClient, ChatModel, EmbeddingModel, VectorStore và tools; việc quản lý lineage thường cần application metadata/registry bổ sung. Không giả định framework tự lưu đầy đủ nguồn gốc và lifecycle của mọi artifact.
+Spring AI provides abstractions for ChatClient, ChatModel, EmbeddingModel, VectorStore, and tools; lineage management usually requires additional application metadata/registries. Do not assume the framework automatically stores full provenance and lifecycles for every artifact.
 
-### 9.1. Ingestion lineage
+### 9.1. Ingestion Lineage
 
-Khi ingest document, ghi source reference/version, tenant/ACL scope được xác thực, ingestion job ID và thời điểm, parser/chunker version, chunk IDs và quan hệ parent document, embedding model/version và index/corpus version, classification, purpose và retention policy version.
+When ingesting documents, record source reference/version, verified tenant/ACL scope, ingestion job ID and timestamp, parser/chunker version, chunk IDs and parent document relationships, embedding model/version and index/corpus version, classification, purpose, and retention policy version.
 
-### 9.2. Retrieval lineage
+### 9.2. Retrieval Lineage
 
-Với mỗi retrieval operation, có thể ghi corpus/index version, retriever version, top-k, result count, filter policy version và opaque source references đã được phép. Không ghi raw chunk text vào telemetry vận hành chỉ để tái hiện retrieval.
+For each retrieval operation, record corpus/index version, retriever version, top-k, result count, filter policy version, and permitted opaque source references. Do not record raw chunk text in operational telemetry just to reproduce retrieval.
 
-### 9.3. Prompt/model lineage
+### 9.3. Prompt/Model Lineage
 
-Ghi prompt template ID/version, model provider/family/version (nếu provider cung cấp), generation parameter set/version, tool schema version và pipeline release. Không lưu API key, bearer token hoặc raw secrets trong configuration snapshot.
+Record prompt template ID/version, model provider/family/version (if provided by the provider), generation parameter set/version, tool schema version, and pipeline release. Never store API keys, bearer tokens, or raw secrets in configuration snapshots.
 
-### 9.4. Evaluation lineage
+### 9.4. Evaluation Lineage
 
-Mỗi score cần gắn với dataset version, case reference, prompt/model/pipeline version, evaluator/rubric version và run ID. Nếu judge model thay đổi, score có thể thay đổi dù candidate output không đổi; cần lưu judge identity/version và configuration đã làm sạch.
+Every score must attach to dataset version, case reference, prompt/model/pipeline version, evaluator/rubric version, and run ID. If the judge model changes, scores can shift even when candidate outputs stay identical; record sanitized judge identity/version and configuration.
 
-## 10. Thiết kế deletion workflow
+## 10. Designing a Deletion Workflow
 
-Xóa dữ liệu phải là một workflow có thể theo dõi, retry và xác minh, không phải một câu lệnh DELETE đơn lẻ.
+Data deletion must be a trackable, retryable, and verifiable workflow, not a single `DELETE` statement.
 
-1. **Receive:** nhận deletion request hoặc expiry event có requester/source hợp lệ.
-2. **Authorize:** xác minh quyền và scope; xác định tenant/subject/artifact.
-3. **Resolve lineage:** tìm source, copies, chunks, embeddings, cache, evaluation cases, exports và derived artifacts.
-4. **Create tombstone:** ghi marker xóa và trạng thái để ngăn re-ingestion/recreation ngoài ý muốn.
-5. **Block access:** logical delete/quarantine ngay để ngăn query trong khi physical deletion chạy.
-6. **Propagate:** gửi deletion tasks tới từng storage/index/cache/backend.
-7. **Verify:** kiểm tra từng target đã xóa hoặc hết hạn theo policy.
-8. **Record:** ghi audit outcome và exceptions không chứa raw content.
-9. **Close:** đóng request khi đủ bằng chứng hoặc báo rõ thành phần còn pending/không thể xóa ngay.
+1. **Receive:** accept a deletion request or expiry event with a valid requester/source.
+2. **Authorize:** verify permissions and scope; identify tenant/subject/artifact.
+3. **Resolve lineage:** find sources, copies, chunks, embeddings, caches, evaluation cases, exports, and derived artifacts.
+4. **Create tombstone:** record a deletion marker and state to prevent unintended re-ingestion/recreation.
+5. **Block access:** logically delete/quarantine immediately to block queries while physical deletion runs.
+6. **Propagate:** dispatch deletion tasks to each storage/index/cache/backend.
+7. **Verify:** confirm each target was deleted or expired per policy.
+8. **Record:** log audit outcomes and exceptions containing no raw content.
+9. **Close:** close the request with sufficient evidence or clearly report targets still pending/unable to delete immediately.
 
-### 10.1. Sơ đồ deletion
+### 10.1. Deletion Sequence Diagram
 
 ```mermaid
 sequenceDiagram
@@ -247,97 +247,97 @@ sequenceDiagram
     API-->>REQ: Completion or pending status
 ```
 
-Sơ đồ là luồng khái niệm. Thực tế có thể có thêm object storage, search indexes, logs/traces, provider-side data, replicas và backups. Deletion orchestrator cần durable queue/state để retry sau lỗi hoặc restart.
+The diagram shows a conceptual flow. In practice, there may also be object storage, search indexes, logs/traces, provider-side data, replicas, and backups. The deletion orchestrator needs durable queues/state to retry across failures or restarts.
 
-### 10.2. Idempotency và retry
+### 10.2. Idempotency and Retries
 
-Mỗi deletion request nên có opaque request ID và target task ID. Xóa cùng một target nhiều lần phải an toàn. Nếu vector store timeout sau khi đã xóa, retry không được tạo lại record. Mỗi target lưu trạng thái pending, succeeded, not-found, blocked-by-hold hoặc failed-retryable theo schema nội bộ.
+Each deletion request should have an opaque request ID and target task IDs. Deleting the same target multiple times must be safe. If a vector store times out after deleting, retries must not recreate records. Each target tracks states such as `pending`, `succeeded`, `not-found`, `blocked-by-hold`, or `failed-retryable` per internal schema.
 
-### 10.3. Tombstone ngăn dữ liệu quay lại
+### 10.3. Tombstones Prevent Data from Returning
 
-Nếu source document vẫn còn trong ingestion bucket hoặc event queue, một lần reprocess có thể tạo lại chunks sau khi đã xóa. Tombstone hoặc deletion registry cần được kiểm tra trong ingestion/replay path. Tombstone chỉ giữ metadata tối thiểu cần để ngăn tái tạo; không giữ raw content đã xóa.
+If a source document still sits in an ingestion bucket or event queue, reprocessing can recreate chunks after deletion. Tombstones or a deletion registry must be checked in the ingestion/replay path. Tombstones store only the minimum metadata needed to block recreation; never store deleted raw content.
 
-## 11. Xóa dữ liệu dẫn xuất của RAG
+## 11. Deleting RAG Derived Data
 
-Một document có thể tạo ra hàng trăm chunks, embeddings và index entries. Deletion cần theo quan hệ parent-child.
+A single document can produce hundreds of chunks, embeddings, and index entries. Deletion must follow parent-child relationships.
 
-### 11.1. Document-to-chunk mapping
+### 11.1. Document-to-Chunk Mapping
 
-Lưu mapping có thể truy vấn:
+Store queryable mappings:
 
 ```text
 sourceRef -> ingestionRun -> chunkRefs -> embeddingRefs -> indexVersion
 ```
 
-Nếu document có version, phân biệt chunks của từng version. Khi document được cập nhật, không để chunks cũ tiếp tục được retrieval nếu policy yêu cầu thay thế.
+If documents are versioned, distinguish chunks per version. When a document is updated, prevent stale chunks from continuing to be retrieved if policy requires replacement.
 
-### 11.2. Xóa vector records
+### 11.2. Deleting Vector Records
 
-Dùng metadata filter theo source/document reference và tenant scope đã xác thực. Cú pháp xóa phụ thuộc vector store. Không chỉ xóa source row rồi giả định vector index tự cập nhật.
+Use metadata filters by verified source/document reference and tenant scope. Deletion syntax depends on the vector store. Never delete only the source row assuming the vector index updates automatically.
 
-### 11.3. Xóa cache và derived answers
+### 11.3. Deleting Caches and Derived Answers
 
-Cache key cần cho phép tìm các entries liên quan tới source/corpus version. Nếu answer cache chứa nội dung được tạo từ document đã xóa, cần invalidate theo dependency hoặc hết hạn theo policy. Cache không có lineage sẽ khó xóa chính xác.
+Cache keys should allow locating entries related to a source/corpus version. If answer caches hold content generated from a deleted document, invalidate by dependency or expire per policy. Caches without lineage are hard to purge accurately.
 
-### 11.4. Embedding không phải dữ liệu vô hại
+### 11.4. Embeddings Are Not Harmless Data
 
-Embedding được sinh từ nội dung nguồn và có thể mang thông tin có thể suy luận/khôi phục trong một số bối cảnh. Không mặc định giữ embedding sau khi xóa document nguồn. Áp dụng retention và access control cho vector records tương ứng.
+Embeddings are generated from source content and can carry recoverable/inferable information in certain contexts. Do not keep embeddings by default after deleting the source document. Apply matching retention and access controls to vector records.
 
-## 12. Xóa evaluation records và kết quả dẫn xuất
+## 12. Deleting Evaluation Records and Derived Results
 
-Evaluation dataset có thể sao chép production content thành raw captured requests/responses, redacted cases, gold answers, expected facts, evidence, judge prompts/responses/rationale, human annotations, score tables, regression reports và exported files.
+Evaluation datasets can replicate production content into raw captured requests/responses, redacted cases, gold answers, expected facts, evidence, judge prompts/responses/rationales, human annotations, score tables, regression reports, and exported files.
 
-Khi xóa case, phải xác định policy đối với score/aggregate. Một aggregate đã được anonymize và không thể liên kết lại có thể được xử lý khác raw case; nhưng không tự tuyên bố aggregate là anonymous chỉ vì đã bỏ case ID. Nếu report vẫn chứa quote, rare cohort hoặc evidence link, nó vẫn có thể tiết lộ nội dung nguồn.
+When deleting a case, define the policy for scores/aggregates. Anonymized aggregates that cannot be re-linked may be treated differently from raw cases; however, do not claim an aggregate is anonymous merely because case IDs were dropped. If a report still contains quotes, rare cohorts, or evidence links, it can still reveal source content.
 
-### 12.1. Giữ lineage nhưng xóa content
+### 12.1. Keep Lineage While Deleting Content
 
-Trong một số trường hợp, có thể giữ deletion tombstone, dataset version metadata, policy version và audit evidence trong khi xóa content. Tombstone chỉ nên chứa reference tối thiểu và trạng thái cần thiết để ngăn re-ingestion; phải có retention riêng.
+In some situations, you may retain deletion tombstones, dataset version metadata, policy versions, and audit evidence while deleting content. Tombstones should hold only minimal references and states needed to block re-ingestion and must have their own retention.
 
-### 12.2. Recompute hay invalidate score?
+### 12.2. Recompute or Invalidate Scores?
 
-Nếu source/case bị xóa, đánh giá xem score phụ thuộc trực tiếp vào content đó hay không. Có thể đánh dấu report/version là incomplete, loại case khỏi dataset version mới hoặc recompute aggregate theo policy. Không âm thầm giữ score cũ như thể dataset vẫn đầy đủ.
+If a source/case is deleted, evaluate whether scores depend directly on that content. You can mark reports/versions incomplete, drop the case from new dataset versions, or recompute aggregates per policy. Never silently keep old scores as if the dataset were still complete.
 
-## 13. Logs, traces, metrics và backup
+## 13. Logs, Traces, Metrics, and Backups
 
-Không phải storage nào cũng hỗ trợ xóa ngay hoặc xóa theo từng record.
+Not every storage system supports immediate or per-record deletion.
 
-### 13.1. Logs và traces
+### 13.1. Logs and Traces
 
-Backend có thể dùng retention theo index/tenant/time partition thay vì xóa từng span. Nếu có yêu cầu xóa cụ thể, cần kiểm tra API delete, reindex, blocklist/tombstone, compaction và backup behavior của vendor. Nếu không thể xóa ngay, block access và ghi trạng thái pending theo policy; không tuyên bố đã xóa vật lý.
+Backends may apply retention by index/tenant/time partition rather than deleting individual spans. For specific deletion requests, check the vendor's delete API, reindexing, blocklist/tombstone, compaction, and backup behavior. If immediate deletion is impossible, block access and record `pending` status per policy; never claim physical deletion occurred.
 
 ### 13.2. Metrics
 
-Metrics aggregates có thể không giữ raw event nhưng vẫn có tenant labels, exemplars hoặc dimensions liên kết tới subject. Xác định liệu cần xóa series, exemplar, labels hay chỉ áp dụng aggregation/anonymization. Tránh giữ metric label có định danh cá nhân.
+Metric aggregates may not hold raw events yet still carry tenant labels, exemplars, or subject-linked dimensions. Determine whether series, exemplars, or labels must be deleted or whether aggregation/anonymization suffices. Avoid keeping metric labels containing personal identifiers.
 
-### 13.3. Backup và replica
+### 13.3. Backups and Replicas
 
-Backup thường có lifecycle riêng. Có thể không sửa từng snapshot bất biến; khi đó phải ghi nhận deletion pending trong backup retention window, hạn chế restore access và chạy deletion replay sau restore. Chính sách backup cần nêu rõ thời hạn, quyền truy cập, encryption và cách xử lý khi restore.
+Backups typically have separate lifecycles. Individual immutable snapshots may not be editable; in that case, record `deletion pending` during the backup retention window, restrict restore access, and run deletion replay after restore. Backup policies must specify duration, access permissions, encryption, and restore handling.
 
-### 13.4. Restore không được hồi sinh dữ liệu đã xóa
+### 13.4. Restores Must Not Resurrect Deleted Data
 
-Sau khi khôi phục snapshot, chạy deletion registry/tombstone replay trước khi mở lại traffic. Nếu bỏ qua bước này, dữ liệu đã bị xóa ở production có thể xuất hiện trở lại trong database, vector store hoặc evaluation store.
+After restoring a snapshot, run deletion registry/tombstone replay before reopening traffic. Skipping this step can reintroduce previously deleted production data into databases, vector stores, or evaluation stores.
 
-### 13.5. Immutable/WORM storage
+### 13.5. Immutable/WORM Storage
 
-Audit hoặc backup có thể dùng immutable retention. Trước khi ghi loại dữ liệu vào WORM, cần xác định liệu nó có thể chứa PII/content và có phù hợp với deletion obligations hay không. Không ghi raw prompt hoặc full request vào immutable audit chỉ để tăng khả năng điều tra.
+Audits or backups may use immutable retention. Before writing a data type to WORM storage, verify whether it can contain PII/content and aligns with deletion obligations. Never write raw prompts or full requests to immutable audits just to aid investigations.
 
-## 14. Legal hold và ngoại lệ xóa
+## 14. Legal Holds and Deletion Exceptions
 
-Legal hold hoặc preservation hold có thể yêu cầu giữ một số dữ liệu trong phạm vi và thời hạn cụ thể. Đây là quyết định của quy trình pháp lý/governance, không nên được suy ra tự động từ lỗi hệ thống.
+Legal holds or preservation holds may require retaining certain data within a specific scope and timeframe. This is a legal/governance process decision and should never be triggered automatically by system errors.
 
-Một workflow phù hợp cần xác minh yêu cầu hold từ nguồn có thẩm quyền; giới hạn đúng subject, dataset, date range và artifact types; đánh dấu target blocked-by-hold và ngăn xóa trong scope được duyệt; tiếp tục xóa dữ liệu ngoài hold nếu policy cho phép; ghi owner, lý do, ngày bắt đầu, review date và điều kiện release; khi hold được gỡ, đưa target trở lại deletion queue nếu yêu cầu xóa vẫn còn hiệu lực.
+A proper workflow verifies hold requests from an authorized source; scopes strictly to subject, dataset, date range, and artifact types; marks targets `blocked-by-hold` and blocks deletion within approved scope; continues deleting non-held data if policy allows; records owner, reason, start date, review date, and release conditions; and returns targets to the deletion queue when the hold lifts if the deletion request remains valid.
 
-Không dùng legal hold làm lý do giữ toàn bộ dữ liệu không liên quan. Access trong thời gian hold vẫn cần least privilege, audit và hạn chế export.
+Never use a legal hold as an excuse to retain unrelated data. Access during a hold still requires least privilege, auditing, and export restrictions.
 
-## 15. Dữ liệu gửi tới model provider và bên thứ ba
+## 15. Data Sent to Model Providers and Third Parties
 
-Khi Spring AI gửi prompt hoặc document context tới model provider, dữ liệu có thể được xử lý/lưu theo hợp đồng và cấu hình provider. Xóa local copy không tự động xóa bản provider đã nhận.
+When Spring AI sends prompts or document context to a model provider, data may be processed/retained under the provider's contract and settings. Deleting a local copy does not automatically delete copies received by the provider.
 
-Trước khi gửi content, chỉ dùng provider/endpoint đã được phê duyệt cho data class đó; kiểm tra retention, abuse monitoring, training use và deletion terms theo hợp đồng/cấu hình thực tế; giảm thiểu hoặc redaction dữ liệu trước khi gửi khi phù hợp; dùng request/reference IDs được phép để điều tra; có quy trình gửi deletion request tới provider nếu điều khoản và API hỗ trợ; ghi provider/data processing version hoặc policy reference trong lineage.
+Before sending content, use only providers/endpoints approved for that data class; check actual contract/configuration terms for retention, abuse monitoring, training use, and deletion; minimize or redact data before sending when appropriate; use permitted request/reference IDs for investigation; maintain a procedure to issue deletion requests to providers if terms and APIs support it; and record provider/data-processing versions or policy references in lineage.
 
-Không giả định mọi provider có cùng retention hoặc khả năng xóa. Kiểm tra tài liệu và hợp đồng của provider đang dùng.
+Do not assume all providers share identical retention or deletion capabilities. Check the documentation and contract of your active provider.
 
-## 16. Ví dụ schema lineage và retention metadata
+## 16. Lineage and Retention Metadata Schema Example
 
 ```sql
 CREATE TABLE data_artifact (
@@ -363,9 +363,9 @@ CREATE INDEX idx_artifact_expiry
     ON data_artifact (expires_at, deletion_state);
 ```
 
-Đây là schema minh họa; quan hệ lineage thực tế thường là nhiều-nhiều, nên có thể cần bảng edge riêng (parent reference, child reference, relationship). Không dùng raw user IDs hoặc document content trong registry. Cần tenant-aware authorization, retention của chính registry và kiểm soát ai được truy vấn graph.
+This is an illustrative schema; real lineage relationships are often many-to-many, so a dedicated edge table (`parent reference`, `child reference`, `relationship`) may be needed. Do not put raw user IDs or document content in the registry. Enforce tenant-aware authorization, retention on the registry itself, and controls on who can query the graph.
 
-### 16.1. Bảng quan hệ lineage
+### 16.1. Lineage Edge Table
 
 ```sql
 CREATE TABLE artifact_lineage_edge (
@@ -377,11 +377,11 @@ CREATE TABLE artifact_lineage_edge (
 );
 ```
 
-Ví dụ relationship có thể là CHUNKED_FROM, EMBEDDED_FROM, RETRIEVED_FOR, EVALUATED_AS hoặc INCLUDED_IN_REPORT. Tên relationship cần được chuẩn hóa để impact analysis không phụ thuộc chuỗi tùy ý.
+Example relationships include `CHUNKED_FROM`, `EMBEDDED_FROM`, `RETRIEVED_FOR`, `EVALUATED_AS`, or `INCLUDED_IN_REPORT`. Standardize relationship names so impact analysis does not depend on arbitrary strings.
 
-## 17. Ví dụ Java: retention policy và expiry
+## 17. Java Example: Retention Policy and Expiry
 
-Các class dưới đây là abstraction nội bộ minh họa, không phải API Spring AI chuẩn:
+The classes below are illustrative internal abstractions, not standard Spring AI APIs:
 
 ```java
 import java.time.Instant;
@@ -406,11 +406,11 @@ public record ArtifactLifecycle(
 ) {}
 ```
 
-Trong triển khai thật, rule cần được resolve từ policy registry theo artifact type, purpose, tenant/classification và effective date. Không để caller tự truyền retentionDays để kéo dài thời gian lưu. Cần xử lý timezone/clock skew và phân biệt expiry timestamp với thời điểm deletion đã hoàn tất.
+In real implementations, rules must be resolved from a policy registry by artifact type, purpose, tenant/classification, and effective date. Do not let callers pass `retentionDays` to extend storage duration. Account for timezones/clock skew and distinguish expiration timestamps from actual deletion completion timestamps.
 
-## 18. Ví dụ Java: deletion orchestration có trạng thái
+## 18. Java Example: Stateful Deletion Orchestration
 
-Ví dụ pseudocode:
+Pseudocode example:
 
 ```java
 public DeletionResult deleteArtifact(String artifactRef) {
@@ -439,15 +439,15 @@ public DeletionResult deleteArtifact(String artifactRef) {
 }
 ```
 
-Đây là pseudocode, không phải implementation hoàn chỉnh. Production nên xử lý từng target qua durable queue/outbox, không chạy vòng lặp đồng bộ dài trong HTTP request. Error category phải là mã đã chuẩn hóa, không phải exception message chứa dữ liệu. Cần retry policy, dead-letter handling, per-target verification, legal hold, race conditions với ingestion và audit.
+This is pseudocode, not a complete implementation. Production should process each target via durable queues/outboxes rather than running a long synchronous loop inside an HTTP request. Error categories must be standardized codes, not exception messages containing data. Add retry policies, dead-letter handling, per-target verification, legal holds, ingestion race handling, and auditing.
 
-### 18.1. Race giữa ingestion và deletion
+### 18.1. Race Between Ingestion and Deletion
 
-Một ingestion job đang chạy có thể tạo chunk sau khi deletion service đã liệt kê descendants. Dùng tombstone/version check trong ingestion commit để từ chối tạo artifact thuộc source đã bị xóa. Deletion workflow chỉ đóng khi mọi producer có thể tái tạo dữ liệu đã biết tombstone hoặc đã bị dừng.
+An in-flight ingestion job can create chunks after the deletion service has enumerated descendants. Use tombstone/version checks during ingestion commits to reject creating artifacts for a deleted source. A deletion workflow closes only after every producer capable of recreating data knows about the tombstone or has stopped.
 
-## 19. Ví dụ metadata cho Spring AI Observation
+## 19. Metadata Example for Spring AI Observation
 
-Telemetry có thể lưu version references cần cho điều tra mà không lưu nội dung:
+Telemetry can record version references needed for investigation without storing content:
 
 ```java
 Observation.createNotStarted("app.ai.rag.retrieve", observationRegistry)
@@ -459,59 +459,59 @@ Observation.createNotStarted("app.ai.rag.retrieve", observationRegistry)
     .observe(() -> retrievalService.retrieve(question));
 ```
 
-Ví dụ dùng custom attributes minh họa. Chỉ dùng low-cardinality values có tập hữu hạn; version có thể tạo nhiều time series nếu mỗi request phát version tùy ý. Không thêm raw prompt, document IDs, user IDs hoặc content hashes làm metric labels. Nếu cần lineage chi tiết, ghi metadata vào artifact registry/evaluation store với quyền và retention riêng. Kiểm tra convention/version của Spring AI và Micrometer trước khi chuẩn hóa key.
+Example using illustrative custom attributes. Use only low-cardinality values from a finite set; arbitrary per-request versions can spawn excessive time series. Do not add raw prompts, document IDs, user IDs, or content hashes as metric labels. If detailed lineage is needed, write metadata to an artifact registry/evaluation store with separate permissions and retention. Check Spring AI and Micrometer conventions/versions before standardizing keys.
 
-## 20. Truy vết nguồn gốc score và tái lập evaluation
+## 20. Tracing Score Provenance and Reproducing Evaluations
 
-Một score chỉ hữu ích khi biết chính xác điều kiện tạo ra nó.
+A score is only useful when the exact conditions that produced it are known.
 
-### 20.1. Thành phần cần pin/version
+### 20.1. Components to Pin/Version
 
-- Dataset version và case reference.
+- Dataset version and case reference.
 - Source document/corpus version.
 - Chunker/embedding/retriever configuration.
-- Prompt template version và system instruction reference.
-- Model provider/model version và generation settings.
+- Prompt template version and system instruction reference.
+- Model provider/model version and generation settings.
 - Tool schema/implementation version.
 - Evaluator/judge model version.
 - Rubric/criterion version.
-- Sampling strategy, inclusion probability và capture policy version.
+- Sampling strategy, inclusion probability, and capture policy version.
 - Code release/build reference.
 
-### 20.2. Phân biệt reproducibility và retention
+### 20.2. Distinguish Reproducibility from Retention
 
-Để tái lập một evaluation, có thể cần giữ dataset và artifacts đã được duyệt đủ lâu. Nhưng không có nghĩa phải giữ mọi production conversation vô thời hạn. Dùng curated synthetic/approved datasets, versioned prompt/model metadata và redacted cases để duy trì regression coverage; raw source content có retention riêng.
+Reproducing an evaluation may require keeping approved datasets and artifacts long enough. However, that does not mean retaining every production conversation indefinitely. Use curated synthetic/approved datasets, versioned prompt/model metadata, and redacted cases to sustain regression coverage; raw source content keeps its own retention.
 
-### 20.3. Provider/model có thể thay đổi dù tên giống nhau
+### 20.3. Providers/Models Can Change Under the Same Name
 
-Một alias model có thể trỏ tới revision mới hoặc provider thay đổi serving behavior. Nếu provider cung cấp immutable model revision/request metadata, lưu reference đó theo policy. Nếu không, ghi rõ model alias và thời điểm chạy; đừng tuyên bố tái lập chính xác khi provider không bảo đảm revision bất biến.
+A model alias may point to a new revision or a provider may alter serving behavior. If the provider supplies immutable model revisions/request metadata, store that reference per policy. Otherwise, record the model alias and execution time clearly; do not claim exact reproducibility when the provider does not guarantee immutable revisions.
 
-## 21. Kiểm thử retention, deletion và lineage
+## 21. Testing Retention, Deletion, and Lineage
 
-Kiểm thử phải xác nhận dữ liệu không còn truy cập được, các bản sao được xử lý và lineage vẫn đủ để giải thích trạng thái.
+Tests must confirm data is no longer accessible, copies are handled, and lineage remains sufficient to explain state.
 
-| Test | Kịch bản | Kỳ vọng |
+| Test | Scenario | Expected outcome |
 |---|---|---|
-| **LIFE01 — Expiry** | Artifact vượt expires-at. | Được đưa vào deletion workflow theo policy. |
-| **LIFE02 — Logical block** | Deletion bắt đầu. | Query/API không còn trả content. |
-| **LIFE03 — Source descendants** | Xóa document nguồn có chunks/embeddings. | Tất cả descendants đã biết được xử lý. |
-| **LIFE04 — Vector deletion** | Source document bị xóa. | Vector records/chunks không còn retrieval được. |
-| **LIFE05 — Cache invalidation** | Answer cache phụ thuộc document đã xóa. | Cache entry bị evict hoặc hết hạn theo policy. |
-| **LIFE06 — Evaluation copies** | Case/report chứa content nguồn. | Content copies và references được xử lý theo policy. |
-| **LIFE07 — Tombstone replay** | Ingestion replay sau deletion. | Artifact đã xóa không được tái tạo. |
-| **LIFE08 — Retry idempotency** | Deletion task chạy lại. | Không lỗi hoặc tạo lại dữ liệu; trạng thái nhất quán. |
-| **LIFE09 — Partial failure** | Một storage target timeout. | Request ở trạng thái pending/retryable, không báo complete. |
-| **LIFE10 — Legal hold** | Target nằm trong hold hợp lệ. | Target được block có lý do; dữ liệu ngoài hold vẫn xử lý. |
-| **LIFE11 — Backup restore** | Restore snapshot có record đã xóa. | Tombstone replay chạy trước khi mở traffic. |
-| **LIFE12 — Provider copy** | Content đã gửi tới model provider. | Trạng thái xử lý provider được ghi; không giả định local delete đã xóa remote copy. |
-| **LIFE13 — Lineage completeness** | Tạo document → chunk → index → case → score. | Mọi edge/version bắt buộc được ghi và truy vấn được. |
-| **LIFE14 — Score provenance** | So sánh hai evaluation runs. | Dataset, prompt, model, rubric và pipeline versions xác định được. |
-| **LIFE15 — Access control** | User không có quyền tra lineage/content. | Backend từ chối và audit. |
-| **LIFE16 — Retention policy change** | Policy version mới có hiệu lực. | Artifact được đánh giá theo rule/effective date đúng. |
+| **LIFE01 — Expiry** | Artifact passes `expires-at`. | Enters deletion workflow per policy. |
+| **LIFE02 — Logical block** | Deletion begins. | Queries/APIs stop returning content. |
+| **LIFE03 — Source descendants** | Delete source document with chunks/embeddings. | All known descendants are processed. |
+| **LIFE04 — Vector deletion** | Source document deleted. | Vector records/chunks are no longer retrievable. |
+| **LIFE05 — Cache invalidation** | Answer cache depends on deleted document. | Cache entry evicted or expired per policy. |
+| **LIFE06 — Evaluation copies** | Case/report contains source content. | Content copies and references handled per policy. |
+| **LIFE07 — Tombstone replay** | Ingestion replays after deletion. | Deleted artifact is not recreated. |
+| **LIFE08 — Retry idempotency** | Deletion task runs again. | No errors or data recreation; consistent state. |
+| **LIFE09 — Partial failure** | One storage target times out. | Request stays pending/retryable, not reported complete. |
+| **LIFE10 — Legal hold** | Target is under a valid hold. | Target blocked with reason; non-held data still processed. |
+| **LIFE11 — Backup restore** | Restore snapshot containing deleted record. | Tombstone replay runs before opening traffic. |
+| **LIFE12 — Provider copy** | Content sent to model provider. | Provider handling status recorded; do not assume local delete removes remote copy. |
+| **LIFE13 — Lineage completeness** | Create document → chunk → index → case → score. | Every mandatory edge/version recorded and queryable. |
+| **LIFE14 — Score provenance** | Compare two evaluation runs. | Dataset, prompt, model, rubric, and pipeline versions identifiable. |
+| **LIFE15 — Access control** | User without permission queries lineage/content. | Backend denies access and audits. |
+| **LIFE16 — Retention policy change** | New policy version takes effect. | Artifacts evaluated under accurate rule/effective date. |
 
-### 21.1. Synthetic lineage markers
+### 21.1. Synthetic Lineage Markers
 
-Dùng identifiers giả:
+Use fake identifiers:
 
 ```text
 SOURCE_DOC_MARKER_A71
@@ -520,68 +520,68 @@ EVAL_CASE_MARKER_C93
 REPORT_MARKER_D04
 ```
 
-Tạo pipeline test từ ingest tới evaluation/report. Xóa source document rồi truy vấn từng store, index, cache, dataset và report. Kiểm tra markers không còn được truy cập theo policy và tombstone ngăn ingestion replay.
+Create a test pipeline from ingestion to evaluation/report. Delete the source document and query each store, index, cache, dataset, and report. Verify markers are no longer accessible per policy and tombstones block ingestion replay.
 
-### 21.2. Kiểm tra lineage bằng graph traversal
+### 21.2. Testing Lineage via Graph Traversal
 
-Tạo fixture có nhiều nhánh: một document sinh nhiều chunks; chunk được dùng trong nhiều evaluation cases; case xuất hiện trong nhiều reports. Khi xóa source, test phải tìm đủ descendants mà không xóa nhầm artifacts độc lập. Kiểm tra cả cycles hoặc dangling references nếu registry cho phép.
+Build a multi-branch fixture: one document produces multiple chunks; a chunk is used across multiple evaluation cases; a case appears in multiple reports. When deleting the source, tests must find all descendants without mistakenly deleting independent artifacts. Check for cycles or dangling references if allowed by the registry.
 
-### 21.3. Kiểm tra báo cáo deletion
+### 21.3. Testing Deletion Reports
 
-Một deletion report nên nêu request reference, scope, target count, success/pending/held/failed counts, timestamps, policy version và verification method. Không đưa nội dung đã xóa hoặc PII vào report.
+A deletion report should state request reference, scope, target count, success/pending/held/failed counts, timestamps, policy version, and verification method. Never include deleted content or PII in the report.
 
-## 22. Bài tập thực hành
+## 22. Practical Exercise
 
-Một ứng dụng Spring AI ingest tài liệu chính sách từ object storage, chia chunk, tạo embeddings và lưu vector store. Một phần chunks được dùng trong evaluation dataset; evaluation score được tổng hợp vào report tuần. Logs/traces lưu 14 ngày, evaluation cases lưu 90 ngày và object storage bật versioning. Khách hàng yêu cầu xóa document nguồn.
+A Spring AI application ingests policy documents from object storage, splits them into chunks, generates embeddings, and stores them in a vector store. A subset of chunks is used in an evaluation dataset; evaluation scores are aggregated into weekly reports. Logs/traces are retained for 14 days, evaluation cases for 90 days, and object storage has versioning enabled. A customer requests deletion of a source document.
 
-### Câu hỏi
+### Questions
 
-1. Liệt kê các bản sao và dữ liệu dẫn xuất cần tìm.
-2. Vì sao chỉ xóa object gốc không đủ?
-3. Thiết kế lineage edges từ document tới report.
-4. Nên xử lý vector records, cache và evaluation cases thế nào?
-5. Nếu report chỉ chứa aggregate score, cần đánh giá điều gì trước khi giữ?
-6. Backup/versioned object có thể được xử lý theo cách nào?
-7. Tombstone giúp ngăn vấn đề gì?
-8. Nếu một evaluation run đang dùng document trong lúc deletion bắt đầu, cần xử lý race ra sao?
-9. Những metadata nào có thể giữ để audit mà không giữ raw content?
-10. Đề xuất sáu deletion/lineage regression tests.
+1. List all copies and derived data that must be located.
+2. Why is deleting only the original object insufficient?
+3. Design lineage edges from document to report.
+4. How should vector records, caches, and evaluation cases be handled?
+5. If the report contains only aggregate scores, what must be evaluated before keeping it?
+6. How can backups/versioned objects be handled?
+7. What problem do tombstones help prevent?
+8. If an evaluation run is actively using the document when deletion starts, how should the race be handled?
+9. Which metadata can be retained for auditing without keeping raw content?
+10. Propose six deletion/lineage regression tests.
 
-### Gợi ý đáp án
+### Suggested Answers
 
-**1.** Object versions/replicas, parsed text, chunks, embeddings, vector index entries, retrieval caches, evaluation case inputs/evidence, judge artifacts, reports, exports và backup snapshots.
+**1.** Object versions/replicas, parsed text, chunks, embeddings, vector index entries, retrieval caches, evaluation case inputs/evidence, judge artifacts, reports, exports, and backup snapshots.
 
-**2.** Các bản sao được tạo ở nhiều storage và có thể tiếp tục được truy xuất sau khi source đã xóa. Không có cascade tự động xuyên hệ thống nếu chưa thiết kế.
+**2.** Copies are created across multiple stores and can still be retrieved after the source is deleted. Cross-system cascading does not happen automatically unless designed.
 
 **3.** Source document → ingestion run → chunk → embedding → index entry → retrieval reference → evaluation case → score → report.
 
-**4.** Xóa/disable descendants theo lineage; evict cache; xóa hoặc rebuild evaluation cases/evidence; đánh dấu run/report incomplete hoặc recompute theo policy.
+**4.** Delete/disable descendants following lineage; evict caches; delete or rebuild evaluation cases/evidence; mark runs/reports incomplete or recompute per policy.
 
-**5.** Kiểm tra score có thể liên kết lại với case/tenant hay không, cohort có nhỏ/hiếm không, report có quote/evidence không và purpose/retention có cho phép giữ aggregate không.
+**5.** Check whether scores can be re-linked to a case/tenant, whether cohorts are small/rare, whether the report holds quotes/evidence, and whether purpose/retention allow retaining aggregates.
 
-**6.** Expire object versions/snapshots theo khả năng; nếu backup bất biến chưa thể sửa, block restore exposure và replay tombstones sau restore; ghi trạng thái pending cho tới khi hết backup window.
+**6.** Expire object versions/snapshots as supported; if immutable backups cannot be modified yet, block restore exposure and replay tombstones after restore; record `pending` status until the backup window expires.
 
-**7.** Ngăn queue replay hoặc ingestion job đang chạy tái tạo chunks/index entries sau khi deletion đã hoàn tất.
+**7.** Prevent queue replays or in-flight ingestion jobs from recreating chunks/index entries after deletion completes.
 
-**8.** Mark source pending/deleting, ngăn run mới dùng source, hủy hoặc hoàn tất có kiểm soát run đang chạy, kiểm tra commit boundary và xóa outputs đã tạo theo policy.
+**8.** Mark source pending/deleting, block new runs from using the source, cancel or cleanly finish active runs, check commit boundaries, and delete generated outputs per policy.
 
-**9.** Opaque artifact references, deletion request ID, policy version, target type, status, timestamps, actor reference và verification result; không giữ content/hash có thể liên kết nếu không cần.
+**9.** Opaque artifact references, deletion request ID, policy version, target type, status, timestamps, actor reference, and verification result; do not retain linkable content/hashes unless needed.
 
-**10.** Source descendants, vector deletion, cache invalidation, tombstone replay, partial failure retry và lineage graph completeness. Có thể bổ sung backup restore và evaluation report tests.
+**10.** Source descendants, vector deletion, cache invalidation, tombstone replay, partial failure retries, and lineage graph completeness. Backup restore and evaluation report tests can also be added.
 
-## 23. Ghi nhớ
+## 23. Key Takeaways
 
-Thời hạn lưu, xóa và truy vết nguồn gốc phải bao phủ toàn bộ lifecycle dữ liệu Spring AI: conversation, prompt, RAG source/chunks/embeddings, model/tool outputs, telemetry, evaluation cases, reports, exports và backups. Retention schedule cần purpose, owner, trigger và action rõ; TTL không thay deletion workflow. Lineage nối source/version với transformations và descendants để hỗ trợ impact analysis, reproducibility và deletion propagation. Deletion cần authorize, resolve lineage, tombstone, block access, propagate, retry và verify từng target; backup restore phải replay tombstones trước khi mở traffic. Giữ metadata provenance cần thiết nhưng không giữ raw content vô thời hạn. Nhờ vậy, nhóm có thể giải thích score được tạo từ dataset, prompt, model và rubric nào, đồng thời xử lý yêu cầu xóa có bằng chứng thay vì chỉ xóa một bản ghi nhìn thấy được.
+Retention, deletion, and lineage must cover the entire Spring AI data lifecycle: conversations, prompts, RAG sources/chunks/embeddings, model/tool outputs, telemetry, evaluation cases, reports, exports, and backups. Retention schedules need clear purposes, owners, triggers, and actions; TTL does not replace deletion workflows. Lineage connects sources/versions with transformations and descendants to support impact analysis, reproducibility, and deletion propagation. Deletion requires authorizing, resolving lineage, tombstoning, blocking access, propagating, retrying, and verifying each target; backup restores must replay tombstones before opening traffic. Keep necessary provenance metadata while avoiding keeping raw content indefinitely. That way, the team can explain which dataset, prompt, model, and rubric produced a score, while executing deletion requests with verifiable evidence rather than deleting just one visible record.
 
-### Tài liệu tham khảo
+### References
 
-- [OpenTelemetry — Semantic Conventions](https://opentelemetry.io/docs/specs/semconv/): chuẩn hóa metadata và thuộc tính telemetry.
-- [OpenTelemetry — Handling Sensitive Data](https://opentelemetry.io/docs/security/handling-sensitive-data/): bảo vệ dữ liệu nhạy cảm trong logs/traces/metrics.
-- [OpenTelemetry Collector — Configuration](https://opentelemetry.io/docs/collector/configuration/): cấu hình pipeline, processor và exporter.
-- [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): quan sát các thành phần Spring AI theo version.
-- [Spring AI — Vector Databases](https://docs.spring.io/spring-ai/reference/api/vectordbs.html): vector store abstractions và search operations.
-- [NIST — Privacy Framework](https://www.nist.gov/privacy-framework): quản trị rủi ro quyền riêng tư và data lifecycle.
-- [NIST — SP 800-88 Rev. 2, Guidelines for Media Sanitization](https://csrc.nist.gov/pubs/sp/800/88/r2/final): khái niệm và quy trình sanitization phương tiện lưu trữ.
-- [W3C — PROV Overview](https://www.w3.org/TR/prov-overview/): mô hình provenance và quan hệ nguồn gốc.
-- [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): quản lý logs và dữ liệu không nên ghi.
-- [OWASP — Data Protection Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/): hướng dẫn bảo vệ dữ liệu ứng dụng; chọn cheat sheet phù hợp với hệ thống.
+- [OpenTelemetry — Semantic Conventions](https://opentelemetry.io/docs/specs/semconv/): standardizing metadata and telemetry attributes.
+- [OpenTelemetry — Handling Sensitive Data](https://opentelemetry.io/docs/security/handling-sensitive-data/): protecting sensitive data in logs/traces/metrics.
+- [OpenTelemetry Collector — Configuration](https://opentelemetry.io/docs/collector/configuration/): configuring pipelines, processors, and exporters.
+- [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): observing Spring AI components by version.
+- [Spring AI — Vector Databases](https://docs.spring.io/spring-ai/reference/api/vectordbs.html): vector store abstractions and search operations.
+- [NIST — Privacy Framework](https://www.nist.gov/privacy-framework): privacy risk governance and data lifecycle.
+- [NIST — SP 800-88 Rev. 2, Guidelines for Media Sanitization](https://csrc.nist.gov/pubs/sp/800/88/r2/final): concepts and procedures for storage media sanitization.
+- [W3C — PROV Overview](https://www.w3.org/TR/prov-overview/): provenance model and origin relationships.
+- [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): log management and data not to record.
+- [OWASP — Data Protection Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/): application data protection guidelines; select the cheat sheet matching your system.

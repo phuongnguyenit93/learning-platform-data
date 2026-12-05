@@ -1,16 +1,16 @@
-# Spring Integration AMQP adapter và gateway khi cần luồng tích hợp
+# Spring Integration AMQP Adapters and Gateways for Integration Flows
 
-> **Chương:** Mẫu tích hợp  
-> **Công nghệ:** Spring AMQP, RabbitMQ, Spring Integration, Java DSL, `RabbitTemplate`, `@RabbitListener`, exchange, queue và binding  
-> **Trọng tâm:** Dùng **AMQP channel adapter** để nối RabbitMQ với một luồng xử lý một chiều; dùng **AMQP gateway** khi cần request/reply. Hiểu ranh giới acknowledgment, retry, publisher confirms, error channel và các giới hạn độ tin cậy khi kết hợp nhiều bước tích hợp.
+> **Chapter:** Integration Patterns  
+> **Technologies:** Spring AMQP, RabbitMQ, Spring Integration, Java DSL, `RabbitTemplate`, `@RabbitListener`, exchanges, queues, and bindings  
+> **Focus:** Using **AMQP channel adapters** to bridge RabbitMQ into one-way processing flows; using **AMQP gateways** when request/reply is needed. Understanding acknowledgement boundaries, retries, publisher confirms, error channels, and reliability limits when composing multi-step integration pipelines.
 
-## 1. Khi nào `RabbitTemplate` và `@RabbitListener` bắt đầu trở nên bất tiện?
+## 1. When Do `RabbitTemplate` and `@RabbitListener` Start Feeling Awkward?
 
-Một ứng dụng nhận sự kiện `order.created` qua RabbitMQ, chuẩn hóa dữ liệu, kiểm tra hợp lệ, chọn tuyến xử lý, ghi kết quả vào cơ sở dữ liệu rồi phát `order.accepted` sang exchange khác. Đôi khi ứng dụng cần hỏi một dịch vụ báo giá theo cơ chế request/reply. Có hai cách triển khai phổ biến:
+Suppose an application receives an `order.created` event via RabbitMQ, normalizes the data, validates it, picks a processing route, persists results to a database, and emits `order.accepted` to another exchange. Occasionally it also needs to query a pricing service via request/reply. Two implementation approaches are common:
 
-**Cách trực tiếp bằng Spring AMQP**: `@RabbitListener` gọi một service, service gọi `RabbitTemplate` để publish hoặc request/reply. Cách này thường **ít thành phần hơn, dễ debug và rất phù hợp** nếu chỉ có một vài bước xử lý.
+**Direct Spring AMQP approach**: `@RabbitListener` invokes a service, and the service calls `RabbitTemplate` to publish or do request/reply. This usually has **fewer moving parts, is easier to debug, and fits very well** when there are only a handful of steps.
 
-**Cách luồng tích hợp bằng Spring Integration**: dùng `IntegrationFlow`, `MessageChannel`, `Transformer`, `Filter`, `Router`, `Service Activator` và **AMQP adapter/gateway** để nối các bước theo mẫu Enterprise Integration Patterns. Cách này phù hợp khi luồng cần nhiều tuyến, biến đổi, chia/gom message, bridge qua HTTP/file/JMS hay những điểm vào/ra khác nhau.
+**Integration flow approach with Spring Integration**: uses `IntegrationFlow`, `MessageChannel`, `Transformer`, `Filter`, `Router`, `Service Activator`, and **AMQP adapters/gateways** to wire steps following Enterprise Integration Patterns. This shines when flows involve multi-branch routing, transformations, splitting/aggregating messages, or bridging across HTTP, files, JMS, and diverse entry/exit points.
 
 ```mermaid
 flowchart LR
@@ -25,69 +25,69 @@ flowchart LR
     OA --> X["RabbitMQ exchange: orders.events"]
 ```
 
-Điểm cần phân biệt ngay từ đầu:
+Key distinctions to clarify upfront:
 
-- **Spring AMQP (stack AMQP 0-9-1 trong ví dụ chính)** cung cấp connection, `RabbitTemplate`, listener container, exchange/queue/binding, confirm, ACK/NACK và conversion; các phiên bản mới còn có stack AMQP 1.0 riêng.
-- **Spring Integration** cung cấp bộ khung luồng message và **adapter/gateway dựa trên Spring AMQP**. Nó **không thay RabbitMQ**, không biến mọi bước thành một giao dịch phân tán và không tự mang lại exactly-once.
-- **RabbitMQ** tiếp tục quyết định routing, persistence/queue type, prefetch, redelivery, DLX và các điều kiện broker xác nhận.
+- **Spring AMQP (AMQP 0-9-1 stack in the main examples)** provides connections, `RabbitTemplate`, listener containers, exchanges/queues/bindings, confirms, ACK/NACK, and conversion; newer releases also provide a separate AMQP 1.0 stack.
+- **Spring Integration** supplies the messaging flow framework and **adapters/gateways built on top of Spring AMQP**. It **does not replace RabbitMQ**, turn every step into a distributed transaction, or magically grant exactly-once semantics.
+- **RabbitMQ** still governs routing, persistence/queue types, prefetch, redelivery, DLXs, and broker confirmation behavior.
 
-Sau bài này, bạn có thể chọn đúng endpoint inbound/outbound, xây một luồng Java DSL có topology cụ thể, triển khai request/reply, phân biệt `errorChannel` với retry/DLQ, và đánh giá liệu Spring Integration có thật sự đáng thêm vào ứng dụng hay không.
+After this lesson, you can pick the right inbound/outbound endpoint, build a Java DSL flow with concrete topology, implement request/reply, distinguish `errorChannel` from retry/DLQ, and judge whether Spring Integration truly pays its keep in your application.
 
-## 2. Bốn endpoint AMQP và cách đọc hướng dữ liệu
+## 2. Four AMQP Endpoints and How to Read Data Direction
 
-Các từ **inbound** và **outbound** được định nghĩa từ **góc nhìn ứng dụng Spring Integration**, không phải từ góc nhìn RabbitMQ:
+The terms **inbound** and **outbound** are defined from **the Spring Integration application's perspective**, not RabbitMQ's perspective:
 
-| Endpoint | Luồng đi đâu? | Hành vi | Chọn khi |
+| Endpoint | Where does data flow? | Behavior | Choose when |
 | --- | --- | --- | --- |
-| **Inbound Channel Adapter** | RabbitMQ queue → Spring `MessageChannel` | Nhận và chuyển message **một chiều** | Nhận sự kiện để xử lý qua filter, transformer, router và service activator |
-| **Outbound Channel Adapter** | Spring `MessageChannel` → RabbitMQ exchange/queue | Publish message **một chiều** | Phát event hoặc chuyển công việc sang broker, không chờ business reply |
-| **Inbound Gateway** | RabbitMQ request → Spring flow → RabbitMQ reply | **Hai chiều**, nhận request và trả reply | Ứng dụng đóng vai trò **RPC server**, xử lý request AMQP |
-| **Outbound Gateway** | Spring flow → RabbitMQ request → Spring flow nhận reply | **Hai chiều**, gửi request và đợi reply | Ứng dụng đóng vai trò **RPC client** |
+| **Inbound Channel Adapter** | RabbitMQ queue → Spring `MessageChannel` | Receives and forwards messages **one-way** | Consuming events through filters, transformers, routers, and service activators |
+| **Outbound Channel Adapter** | Spring `MessageChannel` → RabbitMQ exchange/queue | Publishes messages **one-way** | Emitting events or handing off work to the broker without awaiting a business reply |
+| **Inbound Gateway** | RabbitMQ request → Spring flow → RabbitMQ reply | **Two-way**, receives request and returns reply | Application acts as an **RPC server** handling AMQP requests |
+| **Outbound Gateway** | Spring flow → RabbitMQ request → Spring flow receives reply | **Two-way**, sends request and awaits reply | Application acts as an **RPC client** |
 
-Một **asynchronous outbound gateway** cũng có thể tồn tại trong stack AMQP 0-9-1; nó dùng `AsyncRabbitTemplate`, không bắt thread gửi chờ đến khi remote reply như outbound gateway đồng bộ.
+An **asynchronous outbound gateway** also exists in the AMQP 0-9-1 stack; it uses `AsyncRabbitTemplate`, freeing the sending thread rather than blocking until the remote reply arrives like the synchronous outbound gateway.
 
-### 2.1. Phân biệt AMQP gateway với `@MessagingGateway`
+### 2.1. Distinguishing AMQP Gateways from `@MessagingGateway`
 
-`@MessagingGateway` là một **proxy Java interface ở ranh giới mã ứng dụng ↔ Spring Integration**. Nó có thể giúp code gọi `quoteClient.quote("5kg")` thay vì tự xây `Message<?>`. Proxy này **không đồng nghĩa** đã có một kết nối RPC đến RabbitMQ.
+`@MessagingGateway` is a **Java interface proxy at the boundary between application code ↔ Spring Integration**. It lets code call `quoteClient.quote("5kg")` instead of manually constructing `Message<?>`. That proxy **does not by itself imply** an RPC link to RabbitMQ.
 
-Một phương thức `@MessagingGateway` có thể kết nối đến `DirectChannel` và cuối flow là **outbound channel adapter**, nghĩa là **không có business reply**. Ngược lại, một flow có `Amqp.outboundGateway(...)` mới thực hiện RPC qua RabbitMQ. Phân biệt cả hai lớp gateway:
+A `@MessagingGateway` method can connect to a `DirectChannel` ending in an **outbound channel adapter**, meaning **there is no business reply**. Conversely, a flow containing `Amqp.outboundGateway(...)` is what actually performs RPC over RabbitMQ. Keep both gateway layers distinct:
 
 ```text
 Java caller
     |
-@MessagingGateway interface     (giao diện gọi trong JVM)
+@MessagingGateway interface     (in-JVM calling interface)
     |
 Spring Integration input channel
     |
-AMQP outbound gateway           (request/reply qua RabbitMQ)
+AMQP outbound gateway           (request/reply over RabbitMQ)
     |
-RabbitMQ request queue ---> AMQP inbound gateway ở service bên kia
+RabbitMQ request queue ---> AMQP inbound gateway on the remote service
                                      |
                                   business
                                      |
-                                  reply
+                                   reply
 ```
 
-### 2.2. Quy tắc chọn nhanh
+### 2.2. Quick Selection Rules
 
-- Nếu chỉ `@RabbitListener` → gọi service → `RabbitTemplate.convertAndSend()`, **ưu tiên Spring AMQP thuần**.
-- Nếu cần nhiều bước **transform → validate → route → enrich → aggregate → publish** và nhiều loại transport, cân nhắc Spring Integration.
-- Nếu cần RPC trực tiếp chỉ một call, `RabbitTemplate.convertSendAndReceive()` có thể đủ. Nếu request hoặc reply còn đi qua các kênh EIP, dùng outbound/inbound gateway.
-- Nếu mục tiêu chỉ tăng throughput consumer, trước tiên cân nhắc prefetch/concurrency, batching và container configuration; **thêm Spring Integration không mặc nhiên tăng throughput**.
+- If you only need `@RabbitListener` → call service → `RabbitTemplate.convertAndSend()`, **prefer plain Spring AMQP**.
+- If you need multi-step **transform → validate → route → enrich → aggregate → publish** across multiple transports, consider Spring Integration.
+- If you need a single direct RPC call, `RabbitTemplate.convertSendAndReceive()` may suffice. If requests or replies traverse EIP channels, use outbound/inbound gateways.
+- If the sole goal is higher consumer throughput, tune prefetch/concurrency, batching, and container settings first; **adding Spring Integration does not inherently increase throughput**.
 
-## 3. Dependency, phiên bản và phạm vi giao thức
+## 3. Dependencies, Versions, and Protocol Scope
 
-Với RabbitMQ **AMQP 0-9-1**, cần Spring AMQP và module `spring-integration-amqp` của Spring Integration. Ví dụ Gradle, khi dự án đã được quản lý dependency versions bằng Spring Boot BOM tương thích:
+For RabbitMQ **AMQP 0-9-1**, you need Spring AMQP and Spring Integration's `spring-integration-amqp` module. Gradle example, assuming dependency versions are managed by a compatible Spring Boot BOM:
 
 ```groovy
 dependencies {
-    // Spring Boot application với AMQP 0-9-1.
+    // Spring Boot application with AMQP 0-9-1.
     implementation 'org.springframework.boot:spring-boot-starter-integration'
     implementation 'org.springframework.integration:spring-integration-amqp'
 
-    // Thêm RabbitMQ/Spring AMQP starter tương thích phiên bản Boot.
-    // Với Boot 4.x: spring-boot-starter-rabbitmq;
-    // với Boot 3.x: spring-boot-starter-amqp.
+    // Add the RabbitMQ/Spring AMQP starter matching your Boot version.
+    // For Boot 4.x: spring-boot-starter-rabbitmq;
+    // for Boot 3.x: spring-boot-starter-amqp.
     implementation 'org.springframework.boot:spring-boot-starter-rabbitmq'
 
     testImplementation 'org.springframework.boot:spring-boot-starter-test'
@@ -95,9 +95,9 @@ dependencies {
 }
 ```
 
-**Không chép nguyên block cho Boot 3.x**: tên RabbitMQ starter đã thay đổi theo nhánh Boot; đồng thời phiên bản Spring Integration và Spring AMQP cần tương thích. Với Boot 3.x, đổi dòng RabbitMQ starter như chú thích và để BOM đang sử dụng quản lý phiên bản. Nếu đang dùng Java DSL trong một project Spring Framework không dùng Boot, bổ sung `spring-integration-core`, `spring-integration-amqp`, `spring-rabbit` cùng phiên bản tương thích.
+**Do not copy this block verbatim for Boot 3.x**: the RabbitMQ starter artifact name changed across Boot lines, and Spring Integration and Spring AMQP versions must stay compatible. On Boot 3.x, swap the RabbitMQ starter as commented and let the active BOM align versions. When using Java DSL in a non-Boot Spring Framework project, include compatible versions of `spring-integration-core`, `spring-integration-amqp`, and `spring-rabbit`.
 
-Một cấu hình kết nối lab cho **AMQP 0-9-1**:
+A lab connection configuration for **AMQP 0-9-1**:
 
 ```yaml
 spring:
@@ -113,47 +113,47 @@ spring:
       mandatory: true
 ```
 
-`demo-local-only` là tài khoản **chỉ dùng cho môi trường thử nghiệm**. Trong production dùng TLS/mTLS hoặc phương án auth phù hợp, secret injection, vhost và quyền resource tối thiểu.
+`demo-local-only` is an account **for local test environments only**. In production use TLS/mTLS or proper auth mechanisms, secret injection, dedicated vhosts, and least-privilege resource permissions.
 
-**Lưu ý giao thức:** `Amqp.inboundAdapter(...)` và `Amqp.outboundGateway(...)` trong ví dụ chính thuộc Spring Integration **AMQP 0-9-1**. Spring Integration **7.0+** còn cung cấp stack **RabbitMQ AMQP 1.0** riêng (`AmqpClient`, `RabbitAmqpTemplate`); không được gắn `CachingConnectionFactory` 0-9-1 vào client 1.0 hay chỉ đổi port rồi cho rằng protocol đã đổi. Phạm vi bổ sung được giải thích ở mục 13.
+**Protocol note:** `Amqp.inboundAdapter(...)` and `Amqp.outboundGateway(...)` in the main examples belong to Spring Integration **AMQP 0-9-1**. Spring Integration **7.0+** also provides a separate **RabbitMQ AMQP 1.0** stack (`AmqpClient`, `RabbitAmqpTemplate`); never attach a 0-9-1 `CachingConnectionFactory` to a 1.0 client or assume changing the port switches protocols. The additional scope is covered in section 13.
 
-## 4. `Message<?>`, `MessageChannel` và ranh giới đồng bộ
+## 4. `Message<?>`, `MessageChannel`, and Synchronous Boundaries
 
-Spring Integration hoạt động với `org.springframework.messaging.Message<?>`: gồm `payload` và `headers`. Adapter chuyển từ `org.springframework.amqp.core.Message` (body + AMQP properties) sang một Spring Messaging message. Outbound adapter làm phép chuyển ngược với converter/header mapper.
+Spring Integration operates on `org.springframework.messaging.Message<?>`: a `payload` plus `headers`. The inbound adapter converts an `org.springframework.amqp.core.Message` (body + AMQP properties) into a Spring Messaging message. The outbound adapter converts back via its converter and header mapper.
 
-Các thành phần cơ bản:
+Core building blocks:
 
-| Thành phần | Vai trò | Điều cần lưu ý với RabbitMQ |
+| Component | Role | Things to watch with RabbitMQ |
 | --- | --- | --- |
-| `DirectChannel` | Gọi subscriber **đồng bộ trên thread của sender** | Lỗi handler thường có thể lan ngược lên listener container; phù hợp giữ ranh giới ACK AUTO đồng bộ |
-| `ExecutorChannel` | Chuyển việc sang task executor | Ranh giới thread/transaction khác; producer có thể coi send nội bộ xong khi business task còn chạy |
-| `QueueChannel` | Buffer message trong ứng dụng để poll | **Mặc định không phải queue bền vững RabbitMQ**; buffer bộ nhớ không bảo đảm qua crash |
-| `PublishSubscribeChannel` | Phát trong JVM đến nhiều subscriber | Không tự có broker routing/persistence và không thay fanout exchange |
-| `Transformer` | Biến đổi body/headers | Phải giữ contract message, operation ID và correlation ID quan trọng |
-| `Filter`, `Router` | Loại/định tuyến message | Nếu filter âm thầm bỏ message, inbound adapter có thể xem như đã xử lý thành công và ACK |
-| `Service Activator` | Gọi nghiệp vụ | Exception và transaction commit cần được nối đúng với ACK/retry |
+| `DirectChannel` | Invokes subscribers **synchronously on the sender's thread** | Handler exceptions usually propagate back to the listener container; fits keeping `AUTO` ACK synchronous |
+| `ExecutorChannel` | Hands work off to a task executor | Changes thread/transaction boundaries; internal send may finish while business work is still running |
+| `QueueChannel` | Buffers messages in-app for polling | **Not a durable RabbitMQ queue by default**; in-memory buffers do not survive crashes |
+| `PublishSubscribeChannel` | Dispatches in-JVM to multiple subscribers | Provides no broker routing/persistence and does not replace a fanout exchange |
+| `Transformer` | Transforms body/headers | Must preserve contracts, operation IDs, and key correlation IDs |
+| `Filter`, `Router` | Drops/routes messages | If a filter silently drops a message, the inbound adapter may consider it handled and ACK |
+| `Service Activator` | Calls business logic | Exceptions and transaction commits must align properly with ACK/retry |
 
-**Cạm bẫy:** người học có thể nghĩ thêm `ExecutorChannel` là một kiểu retry an toàn. Thực tế inbound adapter với `AUTO`, khi flow xử lý bất đồng bộ, ranh giới hoàn tất của việc **gửi vào channel** khác với hoàn tất transaction của nghiệp vụ. Nếu listener ACK sớm mà executor chết, message có thể mất khỏi RabbitMQ. Muốn tách thread, phải kiểm tra chính xác semantics của adapter/acknowledgment, hoặc ghi handoff bền vững trước khi ACK.
+**Pitfall:** learners sometimes think adding an `ExecutorChannel` is a safe retry/async trick. With an `AUTO`-ACK inbound adapter, when the flow turns async, completing **the channel send** diverges from completing the business transaction. If the listener ACKs early and the executor crashes, the message is lost from RabbitMQ. To switch threads safely, verify exact adapter/acknowledgement semantics or persist a durable handoff before ACKing.
 
 ```mermaid
 flowchart TD
-    A["AMQP inbound adapter, ACK AUTO"] --> B{"Loại channel"}
+    A["AMQP inbound adapter, ACK AUTO"] --> B{"Channel type"}
     B -->|"DirectChannel"| C["Sync transform + service"]
-    C --> D["Business commit xong / handler return"]
+    C --> D["Business commit done / handler returns"]
     D --> E["Container ACK"]
     B -->|"ExecutorChannel"| F["Enqueue internal task"]
-    F --> G["Thread khác thực thi sau"]
-    F --> H["Có nguy cơ flow gửi xong trước commit"]
+    F --> G["Another thread executes later"]
+    F --> H["Risk: flow send completes before commit"]
 ```
 
-## 5. Bài thực hành: topology RabbitMQ cho một IntegrationFlow
+## 5. Hands-On Lab: RabbitMQ Topology for an IntegrationFlow
 
-Ta chọn một contract nhỏ, **có thể chạy riêng trong lab**:
+We pick a small contract that **can run standalone in a lab**:
 
-- Exchange direct: `si.orders.events`.
-- Queue đầu vào: `si.orders.in`, binding key `created`.
-- Queue kiểm tra đầu ra: `si.orders.processed`, binding key `processed`.
-- Một message đơn giản có payload dạng String `op-101|order-42`, trong đó `op-101` là `operationId` dùng cho idempotency.
+- Direct exchange: `si.orders.events`.
+- Input queue: `si.orders.in`, binding key `created`.
+- Output verification queue: `si.orders.processed`, binding key `processed`.
+- Simple String payload `"op-101|order-42"`, where `op-101` is the `operationId` used for idempotency.
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -202,21 +202,21 @@ public class IntegrationOrdersTopology {
 }
 ```
 
-Khi Spring Boot cấu hình `RabbitAdmin`, các bean `DirectExchange`, `Queue`, `Binding` có thể được khai báo lúc kết nối. Nếu runtime dùng quyền `configure` hạn chế, đội platform cần **pre-provision** topology và không để ứng dụng vừa thiếu quyền vừa tự declare. Queue durable không tự tạo publisher confirms hay exactly-once.
+When Spring Boot configures `RabbitAdmin`, these `DirectExchange`, `Queue`, and `Binding` beans are declared upon connecting. If runtime accounts have restricted `configure` rights, platform teams should **pre-provision** topology rather than letting apps fail trying to self-declare. Durable queues alone do not imply publisher confirms or exactly-once processing.
 
 ```mermaid
 flowchart LR
-    P["RabbitTemplate publish created"] --> X{"Direct exchange si.orders.events"}
+    P["RabbitTemplate publishes created"] --> X{"Direct exchange si.orders.events"}
     X -->|"routing key created"| Q1["si.orders.in"]
     Q1 --> IA["Inbound adapter + IntegrationFlow"]
-    IA --> OA["Outbound adapter publish processed"]
+    IA --> OA["Outbound adapter publishes processed"]
     OA --> X
     X -->|"routing key processed"| Q2["si.orders.processed"]
 ```
 
-## 6. Inbound Channel Adapter: từ queue vào luồng EIP
+## 6. Inbound Channel Adapter: From a Queue Into an EIP Flow
 
-Thay vì tự viết `@RabbitListener`, để inbound adapter sở hữu **listener container** và đẩy message vào `IntegrationFlow`. Ví dụ Java DSL cho Spring Integration 6.x/7.x, giả định `IdempotentOrderService` là bean của ứng dụng:
+Instead of writing `@RabbitListener` manually, let the inbound adapter own the **listener container** and feed messages into an `IntegrationFlow`. Java DSL example for Spring Integration 6.x/7.x, assuming `IdempotentOrderService` is an application bean:
 
 ```java
 import org.springframework.amqp.rabbit.connection.ConnectionFactory;
@@ -238,26 +238,26 @@ public class IncomingOrderFlow {
                 .filter(String.class, value -> !value.isBlank(),
                         endpoint -> endpoint.throwExceptionOnRejection(true))
                 .handle(String.class, (value, headers) -> {
-                    // Ghi dữ liệu và inbox/dedupe trong cùng DB transaction.
+                    // Persist data and inbox/dedupe in the same DB transaction.
                     orderService.processIdempotently(value);
-                    return null; // One-way flow: không tạo reply AMQP.
+                    return null; // One-way flow: creates no AMQP reply.
                 })
                 .get();
     }
 }
 ```
 
-Đây là **inbound adapter một chiều**. Dù handler Java có trả về dữ liệu, adapter không biến nó thành reply RPC như inbound gateway. Nếu ứng dụng cần phát một sự kiện mới sau khi xử lý, hãy tạo một outbound adapter theo mục 7 và đưa kết quả vào channel đầu ra của nó (hoặc kết nối hai endpoint trong cùng IntegrationFlow).
+This is a **one-way inbound adapter**. Even if the Java handler returned a value, the adapter does not convert it into an RPC reply like an inbound gateway does. If the app needs to emit a follow-up event after processing, build an outbound adapter as in section 7 and send the outcome to its output channel (or connect both endpoints inside one `IntegrationFlow`).
 
-### 6.1. Vì sao filter phải có chính sách từ chối rõ ràng?
+### 6.1. Why Filters Need an Explicit Rejection Policy
 
-`.filter(...)` có thể âm thầm loại message nếu predicate trả false. Từ góc nhìn listener `AUTO`, một message được filter bỏ mà không exception có thể được xem là **đã xử lý**, rồi ACK. Trong ví dụ, `throwExceptionOnRejection(true)` khiến dữ liệu không hợp lệ đi vào error/retry handling thay vì bị xóa không dấu vết.
+`.filter(...)` can silently discard messages when the predicate returns false. From an `AUTO` listener's standpoint, a message dropped by a filter without an exception looks **successfully handled**, so it gets ACKed. In the example, `throwExceptionOnRejection(true)` routes invalid inputs into error/retry handling instead of erasing them silently.
 
-Tuy nhiên, exception có thể bị requeue liên tục nếu chưa cấu hình retry/backoff, `AmqpRejectAndDontRequeueException` hoặc DLX. Với poison message không thể sửa, hãy **phân loại lỗi** và chuyển vào DLQ/quarantine thay vì để message quay lại mãi.
+Still, exceptions can requeue continuously unless you configure retry/backoff, `AmqpRejectAndDontRequeueException`, or a DLX. For unfixable poison messages, **classify the error** and route to a DLQ/quarantine instead of letting them loop forever.
 
-### 6.2. Nếu muốn tự cung cấp listener container
+### 6.2. Supplying Your Own Listener Container
 
-Spring Integration cũng hỗ trợ `AmqpInboundChannelAdapter` với một `SimpleMessageListenerContainer` được cấu hình tường minh:
+Spring Integration also supports `AmqpInboundChannelAdapter` backed by an explicitly configured `SimpleMessageListenerContainer`:
 
 ```java
 import org.springframework.amqp.core.AcknowledgeMode;
@@ -266,7 +266,7 @@ import org.springframework.amqp.rabbit.listener.SimpleMessageListenerContainer;
 import org.springframework.integration.amqp.inbound.AmqpInboundChannelAdapter;
 import org.springframework.messaging.MessageChannel;
 
-// Mẫu wiring trong @Configuration; không đăng ký song song với flow ở trên.
+// Wiring snippet inside @Configuration; do not register alongside the flow above.
 SimpleMessageListenerContainer container =
         new SimpleMessageListenerContainer(connectionFactory);
 container.setQueueNames("si.orders.in");
@@ -278,24 +278,24 @@ container.setShutdownTimeout(30_000L);
 AmqpInboundChannelAdapter adapter =
         new AmqpInboundChannelAdapter(container);
 adapter.setOutputChannel(inputChannel);
-// Để Spring quản lý lifecycle của container và adapter.
+// Let Spring manage the lifecycle of both container and adapter.
 ```
 
-`connectionFactory` và `inputChannel` ở đây là những bean đã được cung cấp trong `@Configuration`; đoạn code minh họa **cách ghép API**, chưa phải class Java hoàn chỉnh. **Không** tự gọi `container.setMessageListener(...)` trước khi truyền container vào adapter: adapter cần gắn listener của chính nó. Nếu đã cung cấp container riêng, bạn chịu trách nhiệm toàn bộ thuộc tính của container thay vì đồng thời cấu hình những thuộc tính đó ở adapter/DSL rồi chờ framework tự hòa giải.
+Here `connectionFactory` and `inputChannel` are beans already present in `@Configuration`; this snippet demonstrates **API wiring**, not a complete standalone Java class. **Never** call `container.setMessageListener(...)` yourself before passing the container to the adapter: the adapter attaches its own listener. Once you supply a custom container, you own all container properties rather than setting them on both the adapter/DSL and expecting the framework to reconcile conflicts.
 
-### 6.3. Chọn ACK mode phù hợp
+### 6.3. Choosing the Right ACK Mode
 
-| Chế độ | Ý nghĩa với inbound adapter | Rủi ro |
+| Mode | Meaning for inbound adapters | Risks |
 | --- | --- | --- |
-| `AUTO` | Container ACK khi **flow đồng bộ** kết thúc bình thường | Lỗi bị error flow nuốt, hoặc thread handoff làm ACK trước business commit |
-| `MANUAL` | Code chịu trách nhiệm `basicAck/basicNack` theo delivery tag và channel nhận | Quên ACK, ACK trước commit, ACK trên channel sau reconnect |
-| `NONE` | Broker tự coi delivery đã được nhận, không chờ ACK | Worker chết giữa xử lý có thể làm **mất business work** |
+| `AUTO` | Container ACKs when the **synchronous flow** finishes normally | Errors swallowed by an error flow, or thread handoffs ACKing before business commit |
+| `MANUAL` | Code explicitly calls `basicAck`/`basicNack` using delivery tag and receiving channel | Forgetting to ACK, ACKing before commit, ACKing on a stale channel after reconnect |
+| `NONE` | Broker considers delivery complete on send, waiting for no ACK | Worker crash mid-processing can **lose business work** |
 
-Trong manual mode, AMQP channel và delivery tag có thể được chuyển trong headers `amqp_channel` / `amqp_deliveryTag`. Chỉ dùng chúng trong luồng xử lý đúng channel và version đã được xác minh; không truyền delivery tag sang executor/dịch vụ khác rồi ACK tùy tiện sau reconnect.
+In manual mode, the AMQP channel and delivery tag may be passed via headers `amqp_channel` / `amqp_deliveryTag`. Use them only within the exact channel context and verified version; never ship delivery tags across executors or external services and ACK blindly after reconnects.
 
-## 7. Outbound Channel Adapter: từ `MessageChannel` ra RabbitMQ
+## 7. Outbound Channel Adapter: From `MessageChannel` Out to RabbitMQ
 
-Phía outbound sử dụng `Amqp.outboundAdapter(...)`, một endpoint **một chiều**. Ví dụ tạo một `DirectChannel` và bắc cầu từ channel tới exchange đã khai báo:
+The outbound side uses `Amqp.outboundAdapter(...)`, a **one-way** endpoint. Example creating a `DirectChannel` bridging to our declared exchange:
 
 ```java
 import org.springframework.amqp.core.AmqpTemplate;
@@ -327,7 +327,7 @@ public class OutgoingOrderFlow {
 }
 ```
 
-Ứng dụng có thể gửi tới channel đó mà không cần tự gọi `RabbitTemplate`:
+Application code can send to that channel without calling `RabbitTemplate` directly:
 
 ```java
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -354,11 +354,11 @@ public class ProcessedOrderEmitter {
 }
 ```
 
-Với `DirectChannel`, `send()` gọi subscriber trên **cùng thread**; lỗi đồng bộ của outbound endpoint có thể lan ngược. Nhưng **`send() == true` không đồng nghĩa publisher confirm từ RabbitMQ đã về**, càng không chứng minh consumer đích đã ghi database. Muốn biết broker nhận/chấp nhận publish, cần cấu hình **publisher confirms**; muốn phát hiện không có binding để route, cần **returns** hoặc cơ chế giám sát khác.
+With `DirectChannel`, `send()` invokes the subscriber on **the same thread**; synchronous outbound errors propagate back. Still, **`send() == true` does not mean a RabbitMQ publisher confirm arrived**, much less that a downstream consumer wrote to its database. To know the broker accepted a publish, configure **publisher confirms**; to catch missing bindings, enable **returns** or other monitoring.
 
-### 7.1. Ghép inbound và outbound trong một flow
+### 7.1. Chaining Inbound and Outbound in One Flow
 
-Khi nghiệp vụ thực sự có đường **queue → biến đổi → publish exchange**, có thể dùng một flow thay cho hai flow rời rạc:
+When business logic genuinely follows **queue → transform → publish to exchange**, you can use a single flow instead of two separate flows:
 
 ```java
 @Bean
@@ -378,15 +378,15 @@ IntegrationFlow orderBridge(ConnectionFactory connectionFactory,
 }
 ```
 
-Đây là **phương án thay thế** cho inbound flow ở mục 6, không phải flow phải đăng ký **thêm** trên cùng `si.orders.in`: nếu cả hai active, chúng sẽ thành **competing consumers**. Bằng cách dùng một direct flow đồng bộ, exception từ outbound publish (nếu xuất hiện đồng bộ) có thể ảnh hưởng việc ACK của inbound, nhưng **vẫn không có transaction nguyên tử giữa DB commit, ACK inbound và broker confirm outbound**. Với yêu cầu không mất sự kiện sau DB commit, nên sử dụng **transactional outbox** và một relay publisher riêng.
+This is an **alternative** to section 6's inbound flow—do not register **both** active on `si.orders.in`, or they become **competing consumers**. Using a single synchronous direct flow lets outbound publish failures (when synchronous) affect the inbound ACK, yet **still provides no atomic transaction spanning DB commit, inbound ACK, and outbound broker confirm**. When events must never be lost after DB commit, use a **transactional outbox** and dedicated relay publisher.
 
-### 7.2. Giữ ranh giới giữa logic nghiệp vụ và transport
+### 7.2. Keeping Boundaries Between Business Logic and Transport
 
-Trong code thực, tách `IdempotentOrderService` khỏi các lớp định tuyến AMQP. Service nhận một envelope hợp lệ, xử lý transaction và trả kết quả. Flow làm nhiệm vụ mapping/routing, không nhúng SQL transaction dài trong biểu thức SpEL hoặc lambda khó kiểm soát. Các bước `.handle(...)` chỉ là cách nối service vào flow; logic đảm bảo dữ liệu bền vững vẫn nằm ở lớp nghiệp vụ.
+In real codebases, keep `IdempotentOrderService` separate from AMQP routing layers. The service receives a validated envelope, runs its transaction, and returns a result. The flow handles mapping and routing—never bury long SQL transactions inside SpEL expressions or unwieldy lambdas. `.handle(...)` steps only wire the service into the flow; durability logic lives in the business layer.
 
-## 8. Gateway request/reply: server và client qua RabbitMQ
+## 8. Request/Reply Gateways: Server and Client Over RabbitMQ
 
-Khi cần gọi một worker theo kiểu RPC, hai đầu có vai trò khác nhau:
+When calling a worker in RPC style, each side plays a distinct role:
 
 ```mermaid
 sequenceDiagram
@@ -404,7 +404,7 @@ sequenceDiagram
     OG-->>A: "quote:5"
 ```
 
-### 8.1. Service B: inbound gateway là đầu **nhận request**
+### 8.1. Service B: Inbound Gateway Is the **Request Receiver**
 
 ```java
 import org.springframework.amqp.rabbit.connection.ConnectionFactory;
@@ -431,9 +431,9 @@ public class QuoteServerIntegration {
 }
 ```
 
-`si.quote.requests` phải được **khai báo trước** bằng bean `Queue`/quản trị RabbitMQ. `Amqp.inboundGateway` lấy request, gửi vào flow và đợi reply payload của flow; nó dựa vào `replyTo`/correlation từ AMQP request (hoặc cấu hình reply routing thay thế). Trong thực tế nên validate schema, deadline và operation ID để tránh thực thi hai lần khi caller retry.
+`si.quote.requests` must be **declared beforehand** via a `Queue` bean or RabbitMQ management. `Amqp.inboundGateway` receives the request, feeds it into the flow, and awaits the flow's reply payload; it uses `replyTo`/correlation from the AMQP request (or configured fallback reply routing). In production validate schemas, deadlines, and operation IDs to avoid executing twice when callers retry.
 
-### 8.2. Service A: outbound gateway là đầu **gửi request**
+### 8.2. Service A: Outbound Gateway Is the **Request Sender**
 
 ```java
 import org.springframework.amqp.core.AmqpTemplate;
@@ -461,50 +461,50 @@ interface ShippingQuoteClient {
 }
 ```
 
-Vì không chỉ định exchange, `routingKey("si.quote.requests")` gửi tới **default exchange** bằng tên queue. Một service bất kỳ có thể inject `ShippingQuoteClient` và gọi `quote("weight:5")` khi flow/client đã được khởi tạo. Khi không dùng `@IntegrationComponentScan` hoặc cơ chế đăng ký interface tương đương, Spring sẽ không nhất thiết tạo proxy; đừng nghĩ annotation trên interface tự có tác dụng khi component scanning chưa được bật.
+With no exchange specified, `routingKey("si.quote.requests")` sends via the **default exchange** by queue name. Any service can inject `ShippingQuoteClient` and invoke `quote("weight:5")` once the flow and client initialize. Without `@IntegrationComponentScan` or equivalent registration, Spring will not generate the proxy; never expect interface annotations to work when component scanning is disabled.
 
-**Timeout có hai vị trí khác nhau**:
+**Timeouts live in two distinct places**:
 
-- `RabbitTemplate.replyTimeout` là thời gian client **đợi AMQP reply**. Ở `RabbitTemplate.convertSendAndReceive()` thuần, timeout thường dẫn đến `null`. Với **Spring Integration outbound gateway**, `requiresReply=true` mặc định có thể chuyển tình huống không có reply thành exception.
-- `replyTimeout` cấu hình trên **outbound gateway endpoint** là thời gian gửi reply **vào Spring reply channel** nếu channel có thể block, không phải thời gian RabbitMQ service xử lý request. Tương tự, inbound gateway có timeout riêng khi đợi response trên reply channel ở các luồng chuyển thread.
+- `RabbitTemplate.replyTimeout` is how long the client **waits for the AMQP reply**. In raw `RabbitTemplate.convertSendAndReceive()`, timeout yields `null`. With **Spring Integration's outbound gateway**, `requiresReply=true` by default turns a missing reply into an exception.
+- `replyTimeout` on the **outbound gateway endpoint** governs sending the reply **into the Spring reply channel** if that channel can block—not how long the RabbitMQ service spends processing the request. Likewise, the inbound gateway has its own timeout waiting for a response on its reply channel across thread handoffs.
 
-Do đó test một request chạy quá deadline phải xác định **timeout xảy ra ở tầng nào**, không so sánh hai property trùng tên như thể chúng giống nhau.
+Therefore, when testing deadline-expired requests, verify **which layer timed out** rather than comparing two identically named properties as if they were the same.
 
-### 8.3. Vì sao RPC timeout có thể dẫn đến duplicate?
+### 8.3. Why RPC Timeouts Can Cause Duplicates
 
 ```text
-Caller gửi op-77 --> Worker nhận --> DB commit --> Reply bị mất
-Caller timeout (trạng thái UNKNOWN)
-Caller retry cùng op-77 --> Worker nhận lại --> dedupe --> không commit lần 2
+Caller sends op-77 --> Worker receives --> DB commit --> Reply lost
+Caller times out (UNKNOWN state)
+Caller retries same op-77 --> Worker receives again --> dedupes --> skips 2nd commit
 ```
 
-Đừng biến một exception “reply timeout” thành kết luận “server chưa làm gì”. Với RPC có side effect (đặt hàng, thanh toán), luôn dùng `operationId` bền vững, idempotent server, reconciliation và deadline riêng. RPC phù hợp truy vấn/điều phối nhanh; nếu công việc kéo dài nhiều phút hoặc caller phải được tách rời, **event/choreography một chiều** thường đơn giản và bền hơn.
+Never interpret a "reply timeout" exception as "the server did nothing." For RPCs with side effects (orders, payments), always use durable `operationId`s, idempotent servers, reconciliation, and explicit deadlines. RPC suits fast queries and short coordination; if work takes minutes or callers should decouple, **one-way events/choreography** are usually simpler and more resilient.
 
-### 8.4. Khi nào dùng async outbound gateway?
+### 8.4. When to Use the Async Outbound Gateway
 
-`Amqp.asyncOutboundGateway(asyncRabbitTemplate)` hữu ích khi thread poller/flow không nên **chặn đợi reply**. Khi reply tới, kết quả tiếp tục được xử lý trong pipeline trên thread nhận reply. Tuy nhiên:
+`Amqp.asyncOutboundGateway(asyncRabbitTemplate)` helps when poller/flow threads must not **block waiting for replies**. When a reply arrives, downstream steps resume on the reply-receiving thread. However:
 
-- Cần cấu hình `AsyncRabbitTemplate` và reply listener/container phù hợp với phiên bản Spring AMQP.
-- Reply đến muộn, timeout, error channel, correlation và shutdown vẫn cần được xử lý.
-- “Async” ở đây **không** đồng nghĩa exactly-once, không bảo đảm downstream đã commit.
-- Nếu không có yêu cầu concurrency/latency rõ ràng, outbound gateway đồng bộ đơn giản hơn.
+- You must configure `AsyncRabbitTemplate` and a reply listener/container matching your Spring AMQP version.
+- Late replies, timeouts, error channels, correlation, and shutdown still need handling.
+- "Async" here **does not** mean exactly-once, nor does it guarantee downstream committed.
+- Without clear concurrency/latency requirements, the synchronous outbound gateway is simpler.
 
-## 9. `errorChannel`, retry và ACK: đường lỗi có thể thay đổi cách broker xử lý message
+## 9. `errorChannel`, Retries, and ACK: Error Flows Can Alter Broker Settlement
 
-Một lỗi trong flow có thể xảy ra ở nhiều điểm: conversion JSON, filter, transformer, DB, outbound publish hay RPC timeout. Cần phân loại:
+A flow failure can happen at many points: JSON conversion, filters, transformers, DB writes, outbound publishing, or RPC timeouts. Classify each:
 
-| Lỗi | Xử lý mong muốn | Cách thường triển khai |
+| Error | Desired handling | Typical implementation |
 | --- | --- | --- |
-| Payload không đúng schema | Không retry vô hạn, đưa vào quarantine/DLQ có lý do | Reject/DLX, recoverer, lưu thông tin sự cố |
-| Lỗi DB tạm thời | Retry có backoff, giới hạn số lần | Container retry advice hoặc retry ở flow có kiểm soát |
-| Phụ thuộc ngoài bị timeout | Không tạo loop nóng; không giả định nghiệp vụ chưa thực thi | Retry/idempotency/reconciliation |
-| Sai routing key outbound | Phát hiện không có binding | `mandatory`/publisher returns và route kiểm tra |
-| Publisher confirm không tới | Trạng thái publish không chắc chắn | CorrelationData, outbox, retry idempotent |
-| Lỗi trong gateway request/reply | Reply lỗi theo contract hoặc reject request | Error flow + correlation; tránh ACK sai |
+| Malformed schema payload | Never retry infinitely; move to quarantine/DLQ with reason | Reject/DLX, recoverer, persist incident metadata |
+| Transient DB error | Bounded retry with backoff | Container retry advice or controlled flow retry |
+| External dependency timeout | Avoid hot loops; never assume business didn't run | Retry + idempotency + reconciliation |
+| Wrong outbound routing key | Detect missing binding | `mandatory` / publisher returns and route checks |
+| Missing publisher confirm | Uncertain publish outcome | `CorrelationData`, outbox, idempotent retry |
+| Gateway request/reply error | Return contract error reply or reject request | Error flow + correlation; avoid bad ACKs |
 
-### 9.1. Điểm dễ mất message: error flow nuốt exception
+### 9.1. Easy Message-Loss Trap: Error Flows Swallowing Exceptions
 
-Đối với AMQP **inbound channel adapter** sử dụng `AcknowledgeMode.AUTO`, nếu có `errorChannel`, framework có thể phát một `ErrorMessage` vào đó. **Nếu error flow nhận lỗi và trả về bình thường**, container có thể coi message gốc đã được xử lý và **ACK**. Điều này đôi khi đúng (message độc đã được ghi bền vững vào quarantine), nhưng rất nguy hiểm nếu handler chỉ log lỗi rồi bỏ.
+For an AMQP **inbound channel adapter** using `AcknowledgeMode.AUTO`, if an `errorChannel` is wired, the framework sends an `ErrorMessage` there. **If the error flow handles the error and returns normally**, the container treats the original message as handled and **ACKs it**. Sometimes that is intended (a poison message was durably saved to quarantine), yet it is dangerous if the handler merely logs and returns.
 
 ```text
 AMQP delivery
@@ -518,29 +518,29 @@ Container may ACK original delivery
 No retry / no DLQ from original queue
 ```
 
-Với lỗi cần retry, phải **để exception quay trở lại container** hoặc áp dụng cơ chế ACK/NACK/manual recovery có kiểm soát theo semantics đúng version. Nếu error flow lưu message vào DB/quarantine rồi trả về, chỉ ACK sau khi **ghi bền vững** thành công. Không tạo một `errorChannel` chung “log rồi nuốt mọi lỗi” cho tất cả adapter.
+For retryable errors, **let the exception propagate back to the container** or use explicit ACK/NACK/manual recovery matching your version's exact semantics. If an error flow persists messages to a DB/quarantine and returns, ACK only after **durable persistence** succeeds. Never create one global `errorChannel` that "logs and swallows everything" across all adapters.
 
-### 9.2. Retry ở hai tầng không nên bật vô hạn cùng lúc
+### 9.2. Never Stack Unbounded Retries Across Both Layers
 
-- **Spring Integration flow retry**: tập trung xử lý lại một bước tích hợp/handler trong JVM.
-- **Spring AMQP container retry**: tập trung thử lại một delivery trước khi từ chối hoặc giao cho recoverer.
-- **RabbitMQ DLX/TTL**: đường đi broker-level để trì hoãn hoặc lưu message lỗi.
+- **Spring Integration flow retry**: retries an integration step/handler in-JVM.
+- **Spring AMQP container retry**: retries a delivery before rejecting or invoking a recoverer.
+- **RabbitMQ DLX/TTL**: broker-level path for delaying or storing failed messages.
 
-Nếu một flow retry 5 lần, container lại retry 5 lần và broker requeue không giới hạn, một message độc có thể chạy hàng chục lần, áp lực DB tăng và các consumer khác bị đói. Thiết kế một **retry budget** theo loại lỗi, log số attempt và chuyển sang DLQ/quarantine sau ngưỡng.
+If a flow retries 5 times, the container retries 5 times, and the broker requeues indefinitely, a single poison message can execute dozens of times, spiking DB load and starving healthy consumers. Define a single **retry budget** per error class, log attempt numbers, and route to DLQ/quarantine past the threshold.
 
-### 9.3. Tránh gửi message sang executor rồi ACK trước commit
+### 9.3. Avoid Handing Messages to an Executor and ACKing Before Commit
 
-Nếu inbound adapter nhận message, gửi vào `ExecutorChannel`, listener có thể kết thúc ở thời điểm task **được giao cho executor**, không phải khi task hoàn tất DB. Những bản Spring Integration/Spring AMQP và channel/transaction cấu hình khác nhau có thể quyết định acknowledgement khác nhau; không copy giả định “AUTO luôn chờ đến cuối flow dù có thread khác”. Nếu cần async, cách an toàn phổ biến là:
+If an inbound adapter sends into an `ExecutorChannel`, the listener may return the moment the task **is queued on the executor**, not when the DB work finishes. Different Spring Integration/Spring AMQP versions and channel/transaction configs resolve acknowledgements differently; never assume "`AUTO` always waits for the end of the flow across threads." When async execution is needed, the safer common pattern is:
 
-1. Handler đầu tiên ghi **durable handoff** (transactional outbox hoặc job record) đồng bộ.
-2. Adapter/container ACK sau khi handoff thật sự commit.
-3. Worker nền xử lý job từ nguồn bền vững và dùng idempotency.
+1. Synchronous first handler writes a **durable handoff** (transactional outbox or job record).
+2. Adapter/container ACKs once the handoff commits.
+3. Background workers process jobs from the durable store idempotently.
 
-Chỉ dùng in-memory queue/task executor để bàn giao khi ứng dụng **chấp nhận** mất dữ liệu nếu process chết.
+Use in-memory queues or task executors as the sole handoff only when the application **tolerates** losing in-flight data on process crash.
 
-## 10. Publisher confirms, returns và ranh giới độ tin cậy outbound
+## 10. Publisher Confirms, Returns, and Outbound Reliability Boundaries
 
-Với Spring AMQP 0-9-1, **publisher confirm** trả lời broker đã chấp nhận publish theo cơ chế confirm; **publisher return** thông báo message `mandatory` không được route tới queue thích hợp. Hai kết quả **khác nhau**: broker có thể confirm **ACK** cho một publish nhưng đồng thời **return** message vì không có binding.
+In Spring AMQP 0-9-1, **publisher confirms** tell you the broker accepted the publish under confirm rules; **publisher returns** notify you that a `mandatory` message could not route to any matching queue. These two signals are **distinct**: the broker can confirm **ACK** on a publish while simultaneously **returning** the message because no binding matched.
 
 ```text
 Spring Integration outbound adapter
@@ -554,10 +554,10 @@ Spring Integration outbound adapter
                        |           |
                  confirm ACK     basic.return
                                    |
-                             confirm ACK vẫn có thể xảy ra
+                             confirm ACK can still occur
 ```
 
-Trong Spring Boot dùng RabbitTemplate, có thể bật:
+In Spring Boot with `RabbitTemplate`, enable:
 
 ```yaml
 spring:
@@ -568,12 +568,12 @@ spring:
       mandatory: true
 ```
 
-Với Spring Integration outbound endpoint, có hai cách tích hợp confirm:
+In Spring Integration outbound endpoints, there are two ways to wire confirms:
 
-1. Cấu hình **`confirmCorrelationExpression`, confirm ACK/NACK channels, return channel** trên adapter/gateway. Điều này phù hợp khi confirm là một nhánh của flow giám sát.
-2. Từ Spring Integration 5.4 trở đi, có thể đưa `CorrelationData` vào header `AmqpHeaders.PUBLISH_CONFIRM_CORRELATION`, sau đó đợi hoặc gắn callback vào future, **không đồng thời cấu hình** confirm channels theo cơ chế thứ nhất.
+1. Configure **`confirmCorrelationExpression`, confirm ACK/NACK channels, and a return channel** on the adapter/gateway. This fits when confirms drive downstream flow branches.
+2. Since Spring Integration 5.4, attach `CorrelationData` via header `AmqpHeaders.PUBLISH_CONFIRM_CORRELATION` and await or attach callbacks to its future—**do not simultaneously configure** confirm channels from option 1.
 
-Ví dụ logic gửi từ `outgoingOrders` đã tạo ở mục 7:
+Example sending through `outgoingOrders` from section 7:
 
 ```java
 import java.util.UUID;
@@ -583,7 +583,7 @@ import org.springframework.amqp.support.AmqpHeaders;
 import org.springframework.messaging.MessageChannel;
 import org.springframework.messaging.support.MessageBuilder;
 
-// Trong service/test đã inject đúng MessageChannel outgoingOrders.
+// Inside a service/test with injected MessageChannel outgoingOrders.
 CorrelationData correlation =
         new CorrelationData(UUID.randomUUID().toString());
 
@@ -602,28 +602,28 @@ if (!confirm.isAck() || correlation.getReturned() != null) {
 }
 ```
 
-**Điều kiện:** `AmqpTemplate` thực tế trong outbound adapter phải là một `RabbitTemplate` hỗ trợ correlated confirms và returns; bật cấu hình connection factory phù hợp. Nếu có nhiều endpoint cần callbacks/returns riêng, cân nhắc **template chuyên dụng cho từng endpoint** thay vì ghi đè callbacks của một template dùng chung. Đoạn mã là ví dụ gọi trong method có biến `outgoingOrders` được inject, không phải Java class độc lập.
+**Prerequisites:** the `AmqpTemplate` backing the outbound adapter must be a `RabbitTemplate` supporting correlated confirms and returns, with matching connection factory settings enabled. If multiple endpoints need separate callbacks/returns, consider **dedicated templates per endpoint** instead of overwriting callbacks on one shared template. This snippet shows method body logic assuming an injected `outgoingOrders`, not a standalone Java class.
 
-**Timeout của confirm không chắc là publish thất bại:** broker có thể đã nhận message nhưng connection đứt trước khi client nhận ACK. Retry gửi có thể sinh bản sao; producer nên có outbox với `operationId` cố định, consumer phải idempotent. Publisher confirm không thay được consumer acknowledgement hoặc business database commit.
+**A confirm timeout does not guarantee publish failure:** the broker may have persisted the message before the connection dropped ahead of the ACK. Retrying can create duplicates; producers should use an outbox with a fixed `operationId`, and consumers must be idempotent. Publisher confirms never replace consumer acknowledgements or business DB commits.
 
-## 11. Header mapping, converter và vấn đề correlation
+## 11. Header Mapping, Converters, and Correlation Pitfalls
 
-Inbound adapter/gateway chuyển AMQP message thành Spring Messaging message. Theo mặc định, `DefaultAmqpHeaderMapper.inboundMapper()` chỉ ánh xạ các **AMQP property chuẩn**; header do ứng dụng tự định nghĩa có thể **không được đưa vào** Spring Integration headers nếu chưa cấu hình mapping.
+Inbound adapters/gateways convert AMQP messages into Spring Messaging messages. By default, `DefaultAmqpHeaderMapper.inboundMapper()` maps only **standard AMQP properties**; custom application headers may **not appear** in Spring Integration headers unless explicitly mapped.
 
-| Thông tin | Nên xử lý thế nào? |
+| Information | How to handle it |
 | --- | --- |
-| `contentType` và kiểu payload | Dùng converter thống nhất giữa producer và consumer; với JSON cấu hình converter an toàn, không deserialize class tùy ý từ dữ liệu không tin cậy |
-| `correlationId` và `replyTo` | Giữ đúng contract của gateway/RPC; không thay tùy tiện bằng tracking ID khác |
-| `operationId`/`eventId` | Giữ trong payload hoặc header đã được map có chủ đích; dùng deduplication |
-| Custom `tenantId`, `schemaVersion` | Cấu hình header mapper hoặc mapped request/reply headers nếu nghiệp vụ cần; kiểm tra security |
-| Delivery tag/channel | Chỉ dùng cho manual ACK trong ngữ cảnh inbound hiện tại; không gửi chúng như payload kinh doanh |
-| Trace context | Dùng propagation/observation phù hợp và whitelist header, không log secret |
+| `contentType` and payload type | Use aligned converters across producer and consumer; for JSON configure safe converters—never deserialize arbitrary classes from untrusted data |
+| `correlationId` and `replyTo` | Preserve gateway/RPC contracts; never overwrite arbitrarily with another tracking ID |
+| `operationId` / `eventId` | Keep in the payload or explicitly mapped headers; use for deduplication |
+| Custom `tenantId`, `schemaVersion` | Configure header mapper or mapped request/reply headers if needed; enforce security checks |
+| Delivery tag / channel | Use solely for manual ACK within the active inbound context; never forward as business payload |
+| Trace context | Use proper propagation/observation and header allowlists; never log secrets |
 
-Không dùng wildcard `*` để copy **mọi** custom header từ nguồn chưa tin cậy vào các service/queue khác. Có thể có token, thông tin người dùng hoặc payload metadata nhạy cảm. Chỉ map những header thật sự thuộc message contract.
+Never use wildcard `*` to copy **all** custom headers from untrusted sources into other services or queues. They can carry tokens, user details, or sensitive metadata. Map only headers belonging to the explicit message contract.
 
-### 11.1. Message envelope bền vững
+### 11.1. Durable Message Envelope
 
-Ví dụ event JSON (schema minh họa):
+Example event JSON (illustrative schema):
 
 ```json
 {
@@ -636,26 +636,26 @@ Ví dụ event JSON (schema minh họa):
 }
 ```
 
-Event chứa ID phục vụ đối soát và idempotency; schema version giúp consumer nâng cấp an toàn. Trong các flow biến đổi, **không vô tình tạo một ID mới** mỗi khi retry/re-publish nếu nghiệp vụ cần nhận diện cùng tác động. Giữ namespace nội bộ ổn định, đừng ghép raw customer ID vào metric tags/queue names gây cardinality cao.
+Events carry IDs for reconciliation and idempotency, while schema versions enable safe consumer upgrades. Inside transformation flows, **never accidentally mint a new ID** on retries/republishes when business logic needs to recognize the same effect. Keep internal namespaces stable, and avoid stuffing raw customer IDs into high-cardinality metric tags or queue names.
 
-## 12. Những mẫu EIP có lợi nhất khi phối hợp với AMQP
+## 12. EIP Patterns That Pair Best with AMQP
 
-Spring Integration có giá trị khi có nhiều **bước độc lập** phải nối lại và thay đổi theo quy tắc. Nhưng không phải pattern nào cũng miễn phí:
+Spring Integration shines when composing **independent steps** governed by explicit rules. Yet every pattern carries reliability costs:
 
-| Pattern | Ví dụ | Lưu ý độ tin cậy |
+| Pattern | Example | Reliability caveat |
 | --- | --- | --- |
-| **Transformer** | Chuyển AMQP JSON sang DTO hợp đồng nội bộ | Conversion error phải có dead-letter/quarantine rõ |
-| **Filter** | Bỏ qua duplicate, từ chối event không hợp lệ | Distinguish deliberate discard với lỗi cần retry |
-| **Router** | Định tuyến `order.created` sang validation, `order.cancelled` sang compensation | Không route dựa vào header user không tin cậy; bảo vệ default route |
-| **Splitter** | Một batch order thành N tác vụ logic | Đảm bảo operation ID riêng từng item; không hứa ACK từng item nếu chỉ một physical delivery |
-| **Aggregator** | Gom N phản hồi từ các hệ thống để tạo một kết quả | Cần correlation/release strategy, group timeout và `MessageStore` bền vững nếu muốn phục hồi sau restart |
-| **Recipient List / Publish–Subscribe** | Cùng event đi tới nhiều nhánh nghiệp vụ | In-process pub/sub không tương đương fanout exchange và không tự có bền vững |
-| **Content Enricher** | Bổ sung dữ liệu từ kho hoặc dịch vụ khác | Timeout, fallback, giới hạn concurrency và idempotent side effect |
-| **Bridge** | RabbitMQ → database/outbox hoặc Kafka/HTTP | Cửa sổ ACK upstream/publish downstream vẫn tồn tại; phải có chiến lược phát lại |
+| **Transformer** | Map AMQP JSON into an internal contract DTO | Conversion failures need clear dead-letter/quarantine paths |
+| **Filter** | Skip duplicates, reject invalid events | Distinguish deliberate drops from retryable errors |
+| **Router** | Send `order.created` to validation, `order.cancelled` to compensation | Never route on untrusted user headers; guard default routes |
+| **Splitter** | Split one batch order into N logical tasks | Assign unique operation IDs per item; never promise per-item ACK for one physical delivery |
+| **Aggregator** | Collect N system replies into one outcome | Requires correlation/release strategies, group timeouts, and persistent `MessageStore` to survive restarts |
+| **Recipient List / Publish–Subscribe** | Send the same event to multiple business branches | In-process pub/sub is not a fanout exchange and adds no broker durability |
+| **Content Enricher** | Fetch extra data from inventory or another service | Timeouts, fallbacks, concurrency caps, and idempotent side effects |
+| **Bridge** | RabbitMQ → database/outbox or Kafka/HTTP | Upstream ACK / downstream publish gap still exists; needs replay strategy |
 
-### 12.1. Khi cần broadcast cho nhiều service
+### 12.1. When You Need to Broadcast to Multiple Services
 
-Thay vì một inbound adapter nhận từ **một queue** rồi dùng `PublishSubscribeChannel` để mong nhiều service khác nhau nhận đầy đủ sự kiện, thiết kế **exchange và queue độc lập cho mỗi nhóm consumer**:
+Instead of one inbound adapter reading **one queue** into a `PublishSubscribeChannel` hoping multiple distinct services all receive every event, design **an exchange and separate queues per consumer group**:
 
 ```mermaid
 flowchart LR
@@ -666,34 +666,34 @@ flowchart LR
     QB --> IB["Audit inbound adapter"]
 ```
 
-Trong cùng một queue, nhiều adapter hoặc listener sẽ là **competing consumers** (mỗi message thường được giao cho một consumer trong nhóm), không phải broadcast. Với xử lý đa nhánh **trong một JVM**, `PublishSubscribeChannel` có thể phù hợp, nhưng cần hiểu cách nó báo lỗi, executor và ACK.
+On a single queue, multiple adapters or listeners act as **competing consumers** (each delivery normally goes to one consumer in the group), not broadcast. For multi-branch execution **inside one JVM**, `PublishSubscribeChannel` can fit, provided you understand how it handles errors, executors, and ACKs.
 
-### 12.2. Aggregator và tài nguyên bền vững
+### 12.2. Aggregators and Persistent Stores
 
-`Aggregator` có thể giữ message group chờ đủ phần tử. Nếu dùng `SimpleMessageStore`/in-memory store rồi JVM crash, trạng thái gom group có thể mất. Với quy trình có giá trị nghiệp vụ, cân nhắc JDBC/Redis/message store được hỗ trợ, `groupTimeout`, release strategy, idempotency và cleanup. Cần kiểm thử mất một phần tử, duplicate, out-of-order, restart và side effect của handler cuối.
+An `Aggregator` buffers message groups until all expected items arrive. With an in-memory `SimpleMessageStore`, a JVM crash wipes partial groups. For business-critical workflows, use a supported persistent `MessageStore` (JDBC/Redis), `groupTimeout`, release strategies, idempotency, and cleanup. Test missing items, duplicates, out-of-order arrivals, restarts, and downstream handler side effects.
 
-### 12.3. Khi nào không nên dùng Spring Integration?
+### 12.3. When Should You Skip Spring Integration?
 
-Nếu ứng dụng chỉ có một listener đơn giản gọi service transactional và một template publish, sơ đồ Java DSL có thể tạo thêm kênh/adapter mà không giải quyết vấn đề mới. Không cần biến mỗi phương thức Java thành một `IntegrationFlow`. Chỉ thêm framework khi nó làm luồng **dễ giải thích, tái dùng, đo, thay đổi và kiểm thử hơn**, không phải vì có nhiều pattern để chọn.
+If an app only has one straightforward listener calling a transactional service and one template publish, Java DSL adds channels and adapters without solving any new problem. Never wrap every Java method in an `IntegrationFlow`. Introduce the framework only when it makes flows **clearer to explain, reuse, measure, evolve, and test**—not just because EIP offers many patterns.
 
-## 13. Các biến thể: polled adapter, RabbitMQ Stream, AMQP 1.0
+## 13. Variants: Polled Adapters, RabbitMQ Streams, and AMQP 1.0
 
-### 13.1. Message-driven vs polled inbound adapter
+### 13.1. Message-Driven vs. Polled Inbound Adapters
 
-`Amqp.inboundAdapter(...)` là **message-driven** qua listener container. Spring Integration cũng có `Amqp.inboundPolledAdapter(...)` / `AmqpMessageSource` để chủ động poll nhận message qua lịch `Poller`. Khi không cần polling theo một lịch cụ thể, message-driven thường đơn giản và hiệu quả hơn.
+`Amqp.inboundAdapter(...)` is **message-driven** via a listener container. Spring Integration also offers `Amqp.inboundPolledAdapter(...)` / `AmqpMessageSource` to actively poll messages on a `Poller` schedule. Unless scheduled polling is explicitly required, message-driven adapters are simpler and more efficient.
 
-Với polled adapter, phải hiểu `receive`, độ trễ poll, việc xử lý lỗi, ACK/nack, sức chứa queue và thời gian poller; đừng đổi sang polling chỉ để “giảm message”, vì RabbitMQ đã có prefetch/consumer flow control.
+With polled adapters, understand `receive`, poll latency, error handling, ACK/nack, queue capacity, and poller intervals; never switch to polling just to "throttle messages," because RabbitMQ already provides prefetch and consumer flow control.
 
-### 13.2. RabbitMQ Stream
+### 13.2. RabbitMQ Streams
 
-RabbitMQ Stream sử dụng **append-only log** và **offset/replay**; nó không có ACK/xóa message giống queue thông thường. Spring Integration có các Stream queue channel adapters riêng, dựa trên `spring-rabbit-stream`/RabbitMQ Stream client. Nếu hệ thống không dùng native Stream protocol, đừng tự thêm Stream vào mọi IntegrationFlow. Trường hợp muốn replay lịch sử hoặc dùng super stream phải kiểm thử offset, retention, partitions và consumer identity.
+RabbitMQ Streams use an **append-only log** and **offsets/replay** rather than queue-style ACK and deletion. Spring Integration provides dedicated Stream channel adapters built on `spring-rabbit-stream` / the RabbitMQ Stream client. Unless your architecture intentionally uses the native Stream protocol, do not shoehorn Streams into every `IntegrationFlow`. When historical replay or super streams are required, test offsets, retention, partitions, and consumer identity.
 
-### 13.3. RabbitMQ AMQP 1.0 — một bộ endpoint khác
+### 13.3. RabbitMQ AMQP 1.0 — A Separate Endpoint Family
 
-Từ **Spring Integration 7.0**, có adapter/gateway **AMQP 1.0** trên `spring-rabbitmq-client`. Những lớp/DSL liên quan là `AmqpClientMessageProducer`, `AmqpClientMessageHandler`, `AmqpClientInboundGateway` và `AmqpClient`, sử dụng `RabbitAmqpTemplate`/`AmqpConnectionFactory`. Ví dụ Java DSL thuộc stack **1.0**:
+Starting in **Spring Integration 7.0**, **AMQP 1.0** adapters/gateways sit atop `spring-rabbitmq-client`. Relevant classes/DSL include `AmqpClientMessageProducer`, `AmqpClientMessageHandler`, `AmqpClientInboundGateway`, and `AmqpClient`, backed by `RabbitAmqpTemplate`/`AmqpConnectionFactory`. Java DSL snippet for the **1.0** stack:
 
 ```java
-// Đoạn minh họa riêng cho AMQP 1.0; không dùng với 0-9-1 ConnectionFactory.
+// Illustrative AMQP 1.0 snippet; do not mix with a 0-9-1 ConnectionFactory.
 @Bean
 IntegrationFlow amqp10Receive(AmqpConnectionFactory connectionFactory) {
     return IntegrationFlow
@@ -712,36 +712,36 @@ IntegrationFlow amqp10Send(RabbitAmqpTemplate amqpTemplate) {
 }
 ```
 
-Imports tương ứng ở phiên bản Spring Integration 7.x là `org.springframework.integration.amqp.dsl.AmqpClient`, `org.springframework.integration.dsl.IntegrationFlow`, `org.springframework.amqp.rabbitmq.client.AmqpConnectionFactory` và `org.springframework.amqp.rabbitmq.client.RabbitAmqpTemplate`; chúng khác `org.springframework.amqp.rabbit.connection.ConnectionFactory` dùng bởi `Amqp.inboundAdapter(...)` truyền thống.
+In Spring Integration 7.x, the imports are `org.springframework.integration.amqp.dsl.AmqpClient`, `org.springframework.integration.dsl.IntegrationFlow`, `org.springframework.amqp.rabbitmq.client.AmqpConnectionFactory`, and `org.springframework.amqp.rabbitmq.client.RabbitAmqpTemplate`—distinct from the `org.springframework.amqp.rabbit.connection.ConnectionFactory` used by classic `Amqp.inboundAdapter(...)`.
 
-AMQP 1.0 outbound adapter xử lý gửi **bất đồng bộ**; lỗi publish cần được đưa vào `errorChannel` phù hợp và không nên giả định lời gọi handler đồng bộ là broker đã lưu message. Kiểm tra version Spring Integration/Spring AMQP và broker RabbitMQ, đặc biệt **address v2, settlement, SASL/TLS** khi chuyển protocol.
+The AMQP 1.0 outbound adapter sends **asynchronously**; publish errors should route to an appropriate `errorChannel`, and synchronous handler completion must not be mistaken for broker persistence. Check Spring Integration/Spring AMQP and RabbitMQ broker versions—especially **address v2, settlement, and SASL/TLS**—when switching protocols.
 
-## 14. Thiết kế kiểm thử từ flow đơn giản tới lỗi đầu cuối
+## 14. Designing Tests from Simple Flows to End-to-End Faults
 
-### 14.1. Unit/component tests
+### 14.1. Unit / Component Tests
 
-Đừng buộc tất cả bài test phải có broker. Với business handler, kiểm tra validate, transform, routing decision, error classification và idempotency bằng unit tests. Với luồng EIP có `DirectChannel`, có thể tạo Spring test context, gửi `MessageBuilder.withPayload(...).build()` vào input channel rồi kiểm tra output channel/spy handler.
+Never force every test to spin up a broker. Test business handlers, validation, transformations, routing decisions, error classification, and idempotency with unit tests. For `DirectChannel` EIP flows, spin up a focused Spring test context, send `MessageBuilder.withPayload(...).build()` to the input channel, and assert on the output channel or a spy handler.
 
-Những điều **unit test không chứng minh**: exchange tồn tại, binding đúng, broker ACK, DLX, RPC correlation qua mạng hoặc publisher returns.
+What **unit tests cannot prove**: exchange existence, binding correctness, broker ACKs, DLXs, networked RPC correlation, or publisher returns.
 
-### 14.2. Integration test dùng RabbitMQ thật
+### 14.2. Integration Tests with a Real RabbitMQ
 
-Với Testcontainers hoặc broker test cô lập, triển khai topology như mục 5 rồi kiểm tra:
+With Testcontainers or an isolated test broker, deploy the topology from section 5 and verify:
 
-1. `RabbitTemplate.convertAndSend("si.orders.events", "created", "op-101|order-42")` dẫn tới inbound adapter, sau đó service ghi business state đúng **một lần**.
-2. Gửi message qua `outgoingOrders`, xác nhận **queue `si.orders.processed`** thật sự nhận `processed:...`; test không chỉ dừng ở `MessageChannel.send()`.
-3. Gửi sai routing key khi `mandatory=true`, kiểm tra **return** (có thể đi cùng publisher ACK); không chờ queue đích vô hạn.
-4. Ép lỗi transient ở service, kiểm tra số lần thử, backoff, DLQ và không tạo vòng requeue nóng.
-5. Ép lỗi conversion/validation, đảm bảo `errorChannel` không vô tình làm container ACK message cần DLQ.
-6. Cho outbound gateway gọi inbound gateway, kiểm tra request/reply đúng correlation; cố ý delay server và xác minh timeout/late reply không gây duplicate side effect.
-7. Dừng listener container giữa DB commit và ACK, sau đó consumer nhận lại; kiểm tra business unique key vẫn chỉ commit một lần.
+1. `RabbitTemplate.convertAndSend("si.orders.events", "created", "op-101|order-42")` reaches the inbound adapter, and the service persists business state **exactly once**.
+2. Sending to `outgoingOrders` delivers `processed:...` to **queue `si.orders.processed`**—do not stop asserting at `MessageChannel.send()`.
+3. Publishing with an unbound routing key under `mandatory=true` triggers a **return** (possibly alongside a publisher ACK) rather than hanging on the destination queue.
+4. Forcing a transient service error verifies attempt counts, backoff, DLQ behavior, and absence of hot requeue loops.
+5. Forcing a conversion/validation error ensures `errorChannel` does not accidentally cause the container to ACK a message meant for the DLQ.
+6. Having the outbound gateway call the inbound gateway verifies correlated request/reply; adding deliberate server delay verifies timeouts/late replies cause no duplicate side effects.
+7. Stopping the listener container between DB commit and ACK causes redelivery, while the business unique key still commits only once.
 
-Đợi bằng `CountDownLatch`/Awaitility với deadline, không `Thread.sleep(300)` rồi hy vọng timing đủ. Sử dụng queue/vhost dành riêng cho mỗi suite; không để các listener ở các test cạnh tranh cùng queue không chủ đích.
+Wait with `CountDownLatch`/Awaitility and explicit deadlines rather than `Thread.sleep(300)` hoping timing lines up. Isolate queues/vhosts per suite so tests never compete unexpectedly on shared queues.
 
-### 14.3. Mẫu assertion theo trạng thái nghiệp vụ
+### 14.3. Assertion Pattern Based on Business State
 
 ```java
-// Ví dụ phần thân integration test; giả định các bean đã được inject.
+// Illustrative integration test body; assumes beans are injected.
 rabbitTemplate.convertAndSend(
         "si.orders.events", "created", "op-101|order-42");
 
@@ -750,7 +750,7 @@ await().atMost(java.time.Duration.ofSeconds(10))
             assertThat(orderRepository.countEffects("op-101")).isEqualTo(1);
         });
 
-// Gửi lại cùng operationId để mô phỏng duplicate delivery/publish.
+// Resend the same operationId to simulate duplicate delivery/publish.
 rabbitTemplate.convertAndSend(
         "si.orders.events", "created", "op-101|order-42");
 
@@ -762,82 +762,82 @@ await().atMost(java.time.Duration.ofSeconds(10))
 assertThat(orderRepository.countEffects("op-101")).isEqualTo(1);
 ```
 
-`orderRepository` và các hàm repository là **minh họa business test fixture**, không phải API có sẵn trong Spring AMQP. Ở dự án thực, test sử dụng database và unique constraint cùng transaction của `IdempotentOrderService`. Một assert `verify(handler, times(1))` không đủ: RabbitMQ có thể redeliver, nhiệm vụ là **một tác động nghiệp vụ** chứ không nhất thiết chỉ một lần gọi handler.
+`orderRepository` and its methods are **illustrative business test fixtures**, not built-in Spring AMQP APIs. Real projects back tests with a database and unique constraints inside `IdempotentOrderService`'s transaction. Asserting `verify(handler, times(1))` is insufficient: RabbitMQ can redeliver, and the invariant is **one business effect**, not necessarily one handler call.
 
-### 14.4. Ma trận kiểm thử nên có
+### 14.4. Recommended Test Matrix
 
-| Case | Adapter một chiều | Gateway hai chiều | Dữ liệu cần xác nhận |
+| Case | One-way adapter | Two-way gateway | What to verify |
 | --- | --- | --- | --- |
-| Happy path | Publish → queue → flow → output | Request → reply đúng | Payload, routing, business commit |
-| Route sai | Publisher return, message không tới queue | Request unroutable khác remote timeout | Return code, error classification |
-| DB lỗi tạm thời | Retry hữu hạn, ACK/NACK/DLQ đúng | Failure/reply policy | Không mất message, không loop vô hạn |
-| Process chết sau DB commit trước ACK | Redelivery | Caller có thể timeout | Operation ID chỉ commit một lần |
-| Header mapping thiếu | Custom header biến mất hoặc defaulted | Correlation/reply mapping lỗi | Schema, trace, header whitelist |
-| Async channel/worker chết | Có thể mất internal handoff | Late reply | Durable handoff hoặc idempotent compensation |
-| Shutdown/rolling deploy | Cancel consumer, chờ inflight, requeue unacked | Reply đang chờ có thể mất | Drain deadline, reconciliation |
+| Happy path | Publish → queue → flow → output | Request → matching reply | Payload, routing, business commit |
+| Wrong route | Publisher return; message misses queue | Unroutable request vs. remote timeout | Return code, error classification |
+| Transient DB error | Bounded retries, proper ACK/NACK/DLQ | Failure/reply policy | Zero lost messages, no infinite loops |
+| Crash after DB commit before ACK | Redelivery | Caller may time out | Operation ID commits only once |
+| Missing header mapping | Custom header vanishes or defaults | Broken correlation/reply mapping | Schema, trace, header allowlist |
+| Async channel/worker crash | Possible lost internal handoff | Late reply | Durable handoff or idempotent compensation |
+| Shutdown / rolling deploy | Cancel consumer, wait in-flight, requeue unacked | Pending replies may drop | Drain deadline, reconciliation |
 
-## 15. Quan sát và vận hành luồng tích hợp
+## 15. Observing and Operating Integration Flows
 
-Một `IntegrationFlow` gồm nhiều endpoint nên có **ID ổn định** và metric/trace/log để biết lỗi xảy ra ở:
+A multi-endpoint `IntegrationFlow` needs **stable endpoint IDs** and metrics/traces/logs so you can pinpoint failures at:
 
-- **Broker:** ready/unacked, consumer count, queue age, publish/deliver/ack rate, return/confirm, DLQ.
-- **Application:** số message qua input/output channel, thời gian transformer/service activator, error channel rate, retry count, RPC latency/timeout.
-- **Nghiệp vụ:** số operation ID được commit thành công, duplicate skipped, outbox pending, poison quarantined.
+- **Broker:** ready/unacked counts, consumer count, queue age, publish/deliver/ack rates, returns/confirms, DLQ.
+- **Application:** message rates across input/output channels, transformer/service activator latencies, error channel rates, retry counts, RPC latency/timeouts.
+- **Business:** committed operation IDs, skipped duplicates, pending outbox rows, quarantined poison messages.
 
-Không ghi `customerId`, `messageId`, `correlationId` hoặc tên queue sinh động làm **metric labels không giới hạn**. Đặt chúng trong log/traces/audit có phân quyền; metric dùng `service`, `flow_id`, `endpoint_type`, `outcome` và `queue_class` hữu hạn. Kết nối Spring Integration observation với Spring AMQP tracing cần kiểm tra phiên bản/header mapping để không mất trace context qua gateway.
+Never put `customerId`, `messageId`, `correlationId`, or dynamic queue names into **unbounded metric labels**. Keep them in access-controlled logs/traces/audits; restrict metrics to bounded labels (`service`, `flow_id`, `endpoint_type`, `outcome`, `queue_class`). When bridging Spring Integration observation with Spring AMQP tracing, verify version alignment and header mapping so trace context survives across gateways.
 
-### 15.1. Lifecycle và triển khai
+### 15.1. Lifecycle and Deployment
 
-- Inbound adapter sở hữu listener container: khi dừng ứng dụng, phải chờ handler đang chạy hoàn tất hoặc chủ động chấp nhận requeue unacked.
-- Dùng `DirectChannel` để giữ ranh giới xử lý đồng bộ khi cần ACK sau business commit.
-- Outbound adapter không nên ghi vào một `QueueChannel` in-memory rồi coi đã “chuyển” message an toàn.
-- Khi scale-out nhiều pod, mỗi inbound adapter/`@RabbitListener` trên **cùng queue** là competing consumer; nếu cần fanout, tạo queue riêng.
-- Khi thay đổi topology, pre-provision/rollout cẩn thận để tránh mismatch exchange/queue arguments và `PRECONDITION_FAILED`.
-- Không dùng `RabbitTemplate` shared callbacks mà không kiểm tra xung đột giữa các outbound endpoint.
+- Inbound adapters own listener containers: on shutdown, wait for in-flight handlers to finish or consciously accept redelivery of unacked messages.
+- Use `DirectChannel` to keep processing synchronous whenever ACK must follow business commit.
+- Never push from an outbound flow into an in-memory `QueueChannel` and consider the message safely "delivered."
+- When scaling out multiple pods, inbound adapters/`@RabbitListener`s on the **same queue** act as competing consumers; if fanout is needed, bind separate queues.
+- Pre-provision and roll out topology carefully to prevent exchange/queue argument mismatches and `PRECONDITION_FAILED`.
+- Never share `RabbitTemplate` callbacks across outbound endpoints without checking for conflicts.
 
-## 16. Những hiểu lầm thường gặp
+## 16. Common Misconceptions
 
-| Hiểu lầm | Cách hiểu đúng |
+| Misconception | Reality |
 | --- | --- |
-| “Có `@RabbitListener` thì bắt buộc phải có Spring Integration.” | Spring AMQP chạy độc lập; chỉ thêm Spring Integration khi cần EIP/flow orchestration. |
-| “Inbound/outbound là theo hướng nhìn RabbitMQ.” | Hướng được xác định theo **ứng dụng Spring Integration**. |
-| “`@MessagingGateway` nghĩa là đã gọi remote RPC.” | Nó chỉ là interface proxy; **AMQP outbound gateway** mới là endpoint RPC qua RabbitMQ. |
-| “Channel adapter luôn có reply.” | Adapter là **one-way**; gateway là **request/reply**. |
-| “`MessageChannel.send()` thành công = broker đã ACK.” | Send có thể chỉ là local acceptance; cần publisher confirms/returns. |
-| “Publisher confirm ACK = message đã vào đúng queue.” | Unroutable mandatory message có thể được return dù publish đã confirm ACK. |
-| “`errorChannel` chỉ log lỗi nên sẽ requeue.” | Error flow nuốt lỗi ở ACK AUTO có thể khiến container ACK. |
-| “`ExecutorChannel` giữ nguyên transaction/ACK như `DirectChannel`.” | Thread boundary thay đổi semantics hoàn tất; cần durable handoff hoặc xác minh ack behavior. |
-| “`QueueChannel` là queue RabbitMQ durable.” | In-memory channel không tự có durability broker. |
-| “Dùng `@Transactional` là ACK inbound + DB commit + outbound publish nguyên tử.” | Chưa có distributed atomicity; cần outbox/inbox/idempotency và retry. |
-| “Đổi port 5672 là chuyển từ AMQP 0-9-1 sang AMQP 1.0.” | Phải đổi đúng client/protocol/DSL (`AmqpClient` cho stack 1.0). |
+| "Using `@RabbitListener` requires Spring Integration." | Spring AMQP runs standalone; add Spring Integration only when EIP/flow orchestration helps. |
+| "Inbound/outbound are named from RabbitMQ's viewpoint." | Direction is defined relative to the **Spring Integration application**. |
+| "`@MessagingGateway` means a remote RPC call is happening." | It is only a Java interface proxy; the **AMQP outbound gateway** performs RPC over RabbitMQ. |
+| "Channel adapters always support replies." | Adapters are **one-way**; gateways are **request/reply**. |
+| "`MessageChannel.send()` succeeding = broker ACKed." | Send may only confirm local handoff; you still need publisher confirms/returns. |
+| "Publisher confirm ACK = message landed in the right queue." | Unroutable mandatory messages can be returned even when the publish gets a confirm ACK. |
+| "`errorChannel` just logs the error, so the message will requeue." | An error flow swallowing errors under `AUTO` ACK can cause the container to ACK. |
+| "`ExecutorChannel` preserves the same transaction/ACK as `DirectChannel`." | Thread boundaries alter completion semantics; use durable handoffs or verify ACK behavior. |
+| "`QueueChannel` is a durable RabbitMQ queue." | In-memory channels have zero broker durability. |
+| "`@Transactional` makes inbound ACK + DB commit + outbound publish atomic." | There is no distributed atomicity; use outbox/inbox/idempotency and retries. |
+| "Changing port 5672 switches AMQP 0-9-1 to AMQP 1.0." | You must switch client, protocol, and DSL (`AmqpClient` for the 1.0 stack). |
 
-## 17. Checklist quyết định kiến trúc
+## 17. Architecture Decision Checklist
 
-Trước khi đưa Spring Integration AMQP vào hệ thống thực, trả lời:
+Before introducing Spring Integration AMQP into production, answer:
 
-1. **Có thực sự cần một luồng nhiều bước?** Hay `@RabbitListener` + service + `RabbitTemplate` đã dễ hiểu hơn?
-2. **Endpoint nào một chiều, endpoint nào request/reply?** Có đang nhầm `@MessagingGateway` với AMQP gateway không?
-3. **Topology và quyền hạn đã rõ?** Exchange, queue, binding, DLX, vhost, TLS và quyền configure/write/read được kiểm soát chưa?
-4. **Ranh giới ACK nằm ở đâu?** Có `ExecutorChannel`/`QueueChannel` in-memory nào làm ACK trước commit không?
-5. **Filter/error flow có thể làm mất message không?** Với lỗi cần retry, exception có quay lại container và đi tới retry/DLQ đúng không?
-6. **Publish được xác minh thế nào?** Có correlated confirm, mandatory return, outbox và operation ID ổn định không?
-7. **RPC timeout được hiểu thế nào?** Có phân biệt timeout AMQP với timeout gửi vào reply channel và trạng thái UNKNOWN không?
-8. **Header mapping có làm mất dữ liệu contract không?** Có whitelist custom headers, converter và trace propagation đúng không?
-9. **Scale/rollout có an toàn?** Consumer compete đúng ý, có drain, retry budget, DLQ và idempotency?
-10. **Kiểm thử tích hợp có đo kết quả nghiệp vụ?** Không chỉ assert send/no exception hoặc subscriber được gọi một lần.
+1. **Do we truly need a multi-step flow?** Or are `@RabbitListener` + service + `RabbitTemplate` clearer?
+2. **Which endpoints are one-way and which are request/reply?** Are we confusing `@MessagingGateway` with an AMQP gateway?
+3. **Are topology and permissions explicit?** Are exchanges, queues, bindings, DLXs, vhosts, TLS, and configure/write/read rights controlled?
+4. **Where is the ACK boundary?** Could any in-memory `ExecutorChannel`/`QueueChannel` trigger ACK before commit?
+5. **Can filters or error flows lose messages?** For retryable errors, do exceptions return to the container and route properly to retries/DLQs?
+6. **How are publishes verified?** Do we have correlated confirms, mandatory returns, an outbox, and stable operation IDs?
+7. **Are RPC timeouts clear?** Do we distinguish AMQP reply timeouts from internal reply-channel timeouts and `UNKNOWN` states?
+8. **Does header mapping drop contract data?** Are custom headers allowlisted, converters aligned, and trace context propagated?
+9. **Are scaling and rollouts safe?** Do consumers compete as intended, with graceful drains, retry budgets, DLQs, and idempotency?
+10. **Do integration tests assert business outcomes?** Rather than merely asserting send succeeded without exceptions or a subscriber ran once.
 
-**Kết luận:** Spring Integration AMQP cung cấp bốn điểm nối **inbound/outbound channel adapter** và **inbound/outbound gateway** để dùng RabbitMQ trong một `IntegrationFlow` nhiều bước. Adapter giải quyết **event một chiều**, gateway giải quyết **request/reply**; `@MessagingGateway` chỉ là giao diện thuận tiện cho code gọi vào flow. Khi kết hợp `RabbitTemplate`, `@RabbitListener`, exchange, queue và binding, hãy giữ rõ ACK boundary, header mapping, retry/DLQ, confirms/returns và transaction/outbox. **Dùng Spring Integration khi luồng EIP thật sự đem lại giá trị; nếu không, Spring AMQP thuần là lựa chọn gọn và dễ vận hành hơn.**
+**Conclusion:** Spring Integration AMQP offers four integration points—**inbound/outbound channel adapters** and **inbound/outbound gateways**—for connecting RabbitMQ to multi-step `IntegrationFlow`s. Adapters handle **one-way events** and gateways handle **request/reply**; `@MessagingGateway` is simply a convenient caller-facing interface into a flow. When combining `RabbitTemplate`, `@RabbitListener`, exchanges, queues, and bindings, keep ACK boundaries, header mapping, retries/DLQs, confirms/returns, and transactions/outboxes crystal clear. **Adopt Spring Integration when EIP orchestration genuinely adds value; otherwise, plain Spring AMQP is leaner and easier to operate.**
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Integration — AMQP (RabbitMQ) Support](https://docs.spring.io/spring-integration/reference/amqp.html): bộ adapter/gateway và dependency `spring-integration-amqp`.
-- [Spring Integration — Inbound Channel Adapter](https://docs.spring.io/spring-integration/reference/amqp/inbound-channel-adapter.html): Java DSL, listener container, ACK modes và error handling.
-- [Spring Integration — Outbound Channel Adapter](https://docs.spring.io/spring-integration/reference/amqp/outbound-channel-adapter.html): `Amqp.outboundAdapter`, routing/exchange, confirms và returns.
-- [Spring Integration — Inbound Gateway](https://docs.spring.io/spring-integration/reference/amqp/inbound-gateway.html): receiver request/reply, `replyTo` và reply channel.
-- [Spring Integration — Outbound Gateway](https://docs.spring.io/spring-integration/reference/amqp/outbound-gateway.html): `Amqp.outboundGateway`, RPC, `requiresReply` và timeout.
-- [Spring Integration — Asynchronous Outbound Gateway](https://docs.spring.io/spring-integration/reference/amqp/async-outbound-gateway.html): `AsyncRabbitTemplate`, reply processing và error channel.
+- [Spring Integration — AMQP (RabbitMQ) Support](https://docs.spring.io/spring-integration/reference/amqp.html): adapter/gateway suite and `spring-integration-amqp` dependency.
+- [Spring Integration — Inbound Channel Adapter](https://docs.spring.io/spring-integration/reference/amqp/inbound-channel-adapter.html): Java DSL, listener containers, ACK modes, and error handling.
+- [Spring Integration — Outbound Channel Adapter](https://docs.spring.io/spring-integration/reference/amqp/outbound-channel-adapter.html): `Amqp.outboundAdapter`, exchange/routing, confirms, and returns.
+- [Spring Integration — Inbound Gateway](https://docs.spring.io/spring-integration/reference/amqp/inbound-gateway.html): request/reply receiver, `replyTo`, and reply channels.
+- [Spring Integration — Outbound Gateway](https://docs.spring.io/spring-integration/reference/amqp/outbound-gateway.html): `Amqp.outboundGateway`, RPC, `requiresReply`, and timeouts.
+- [Spring Integration — Asynchronous Outbound Gateway](https://docs.spring.io/spring-integration/reference/amqp/async-outbound-gateway.html): `AsyncRabbitTemplate`, reply processing, and error channels.
 - [Spring Integration — Alternative Publisher Confirms and Returns](https://docs.spring.io/spring-integration/reference/amqp/alternative-confirms-returns.html): `AmqpHeaders.PUBLISH_CONFIRM_CORRELATION`.
-- [Spring Integration — Inbound Message Conversion](https://docs.spring.io/spring-integration/reference/amqp/conversion-inbound.html): converter, header mapping và tác động của error channel đến ACK.
-- [Spring Integration — AMQP 1.0 Support](https://docs.spring.io/spring-integration/reference/amqp/amqp-1.0.html): `AmqpClient`/`RabbitAmqpTemplate` và các endpoint 1.0.
-- [Spring AMQP — Reference](https://docs.spring.io/spring-amqp/reference/): `RabbitTemplate`, listener containers, confirms, retry và dead-letter.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): delivery ACK, publisher confirm và reliability boundaries.
+- [Spring Integration — Inbound Message Conversion](https://docs.spring.io/spring-integration/reference/amqp/conversion-inbound.html): converters, header mapping, and how error channels affect ACKs.
+- [Spring Integration — AMQP 1.0 Support](https://docs.spring.io/spring-integration/reference/amqp/amqp-1.0.html): `AmqpClient`/`RabbitAmqpTemplate` and 1.0 endpoints.
+- [Spring AMQP — Reference](https://docs.spring.io/spring-amqp/reference/): `RabbitTemplate`, listener containers, confirms, retries, and dead-lettering.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): delivery ACKs, publisher confirms, and reliability boundaries.

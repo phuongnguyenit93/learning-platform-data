@@ -1,12 +1,12 @@
-# Phân biệt module lõi, tích hợp đi kèm và phần mở rộng do nhóm khác duy trì
+# Distinguishing core modules, bundled integrations, and third-party maintained extensions
 
-Spring Session cung cấp một mô hình quản lý session độc lập với một máy chủ ứng dụng cụ thể. Ứng dụng làm việc qua các API như `HttpSession` và `SessionRepository`, còn implementation lưu phiên có thể dùng Redis, JDBC hoặc một kho dữ liệu khác. Hệ sinh thái được chia thành nhiều artifact và lớp tích hợp: module lõi định nghĩa hợp đồng và cơ chế chung; các tích hợp đi kèm kết nối hợp đồng đó với kho dữ liệu được dự án hỗ trợ; phần mở rộng bên thứ ba bổ sung adapter hoặc tính năng do nhóm khác duy trì.
+Spring Session provides a session management model independent of any specific application server. Applications work through APIs such as `HttpSession` and `SessionRepository`, while the session storage implementation can use Redis, JDBC, or another data store. The ecosystem is divided into multiple artifacts and integration layers: the core module defines the shared contracts and mechanisms; bundled integrations connect those contracts to data stores supported by the project; third-party extensions add adapters or features maintained by other groups.
 
-Phân biệt đúng ba nhóm giúp chọn dependency phù hợp, hiểu ai chịu trách nhiệm sửa lỗi, đánh giá khả năng tương thích khi nâng cấp và tránh coi một adapter cộng đồng như tính năng được Spring Session bảo đảm. Tên artifact, kho dữ liệu được hỗ trợ và mức bảo trì có thể thay đổi theo release; cần xác minh trên đúng phiên bản dự án định triển khai.
+Properly distinguishing between these three groups helps you choose appropriate dependencies, understand who is responsible for bug fixes, evaluate compatibility during upgrades, and avoid treating a community adapter as a feature guaranteed by Spring Session. Artifact names, supported data stores, and maintenance levels can change across releases; always verify them against the exact version your project plans to deploy.
 
-## 1. Bức tranh kiến trúc
+## 1. Architectural overview
 
-Spring Session tách API sử dụng session khỏi nơi lưu trữ. Controller thường tiếp tục dùng `HttpSession`; filter tích hợp Servlet kết nối request với repository; repository lưu và tải session từ kho dữ liệu.
+Spring Session separates the session consumption API from the storage layer. Controllers typically continue using `HttpSession`; the Servlet integration filter connects requests to the repository; the repository stores and loads sessions from the data store.
 
 ```mermaid
 flowchart TD
@@ -22,66 +22,66 @@ flowchart TD
     EXT --> OTHER[(Other data store)]
 ```
 
-Ba nhóm thành phần có trách nhiệm khác nhau:
+The three component groups have distinct responsibilities:
 
-1. **Module lõi:** cung cấp abstraction, API session, cơ chế tích hợp chung và hợp đồng mà repository phải tuân thủ.
-2. **Tích hợp đi kèm dự án:** triển khai hợp đồng lõi cho một công nghệ lưu trữ hoặc nền tảng cụ thể, được phát hành trong hệ sinh thái Spring Session.
-3. **Phần mở rộng bên thứ ba:** adapter, starter hoặc tính năng do tổ chức/cộng đồng khác phát triển và chịu trách nhiệm bảo trì.
+1. **Core module:** provides abstractions, session APIs, common integration mechanisms, and the contracts that repositories must adhere to.
+2. **Project-bundled integrations:** implement the core contracts for a specific storage technology or platform, released within the Spring Session ecosystem.
+3. **Third-party extensions:** adapters, starters, or features developed and maintained by another organization or community.
 
-Ứng dụng có thể dùng đồng thời module lõi và một tích hợp lưu trữ. Phần mở rộng bên thứ ba chỉ nên được thêm khi có nhu cầu rõ ràng và đã đánh giá chất lượng, khả năng tương thích cùng rủi ro vận hành.
+An application can use the core module together with a storage integration. A third-party extension should only be added when there is a clear need and after evaluating its quality, compatibility, and operational risks.
 
-## 2. Module lõi: hợp đồng và hành vi chung
+## 2. Core module: shared contracts and behavior
 
-Artifact trung tâm của Spring Session là `spring-session-core`. Đây là nền tảng chung mà các tích hợp lưu trữ dựa vào. Module lõi định nghĩa các abstraction và thành phần không phụ thuộc vào một database cụ thể.
+The central artifact of Spring Session is `spring-session-core`. It is the common foundation that storage integrations rely on. The core module defines abstractions and components that do not depend on a specific database.
 
-Các thành phần quan trọng thường gồm:
+Key components typically include:
 
-- `Session`: biểu diễn một phiên, gồm ID, thời điểm tạo, thời điểm truy cập, thời hạn không hoạt động và các attribute.
-- `SessionRepository<S extends Session>`: hợp đồng tạo, tìm, lưu và xóa session.
-- `FindByIndexNameSessionRepository`: mở rộng hợp đồng để tra cứu session theo chỉ mục, thường dùng principal name.
-- `MapSession`: implementation session cơ bản được dùng bởi một số repository và tình huống kiểm thử.
-- `SessionRepositoryFilter`: kết nối repository với Servlet API, để ứng dụng sử dụng `HttpSession`.
-- Các abstraction về resolver session ID, sự kiện vòng đời và hỗ trợ tích hợp web.
+- `Session`: represents a session, including its ID, creation time, last accessed time, max inactive interval, and attributes.
+- `SessionRepository<S extends Session>`: the contract for creating, finding, saving, and deleting sessions.
+- `FindByIndexNameSessionRepository`: extends the contract to look up sessions by an index, commonly using the principal name.
+- `MapSession`: a basic session implementation used by some repositories and testing scenarios.
+- `SessionRepositoryFilter`: bridges the repository with the Servlet API so that the application uses `HttpSession`.
+- Abstractions for session ID resolvers, lifecycle events, and web integration support.
 
-Module lõi không quyết định rằng mọi session phải nằm trong Redis hay JDBC. Nó định nghĩa cách các thành phần khác nhau giao tiếp. Nhờ vậy, controller không phải biết session đang được lưu trong Redis, bảng SQL hay một kho dữ liệu khác.
+The core module does not dictate that every session must reside in Redis or JDBC. It defines how the different components communicate. As a result, controllers do not need to know whether sessions are stored in Redis, SQL tables, or another data store.
 
-### Hợp đồng repository
+### Repository contract
 
-Một repository triển khai `SessionRepository` phải đáp ứng các thao tác chính:
+A repository implementing `SessionRepository` must fulfill the core operations:
 
-| Phương thức | Trách nhiệm |
+| Method | Responsibility |
 |---|---|
-| `createSession()` | Tạo một session mới, có ID và timeout ban đầu |
-| `save(session)` | Lưu trạng thái session và attribute theo hợp đồng implementation |
-| `findById(id)` | Tìm session theo ID; trả về `null` nếu không còn phiên hợp lệ |
-| `deleteById(id)` | Xóa session theo ID |
+| `createSession()` | Creates a new session with an ID and initial timeout |
+| `save(session)` | Persists session state and attributes according to the implementation contract |
+| `findById(id)` | Finds a session by ID; returns `null` if no valid session exists |
+| `deleteById(id)` | Deletes the session by ID |
 
-Một adapter chỉ triển khai các chữ ký phương thức mà không xử lý đúng timeout, cập nhật attribute, xóa phiên và tính nhất quán vẫn chưa phải một repository an toàn. Khi tự viết implementation, cần xem xét cả semantics của session và cách filter gọi repository trong suốt vòng đời request.
+An adapter that merely implements the method signatures without properly handling timeouts, attribute updates, session deletion, and consistency is not yet a safe repository. When writing a custom implementation, you must consider both session semantics and how the filter invokes the repository throughout the request lifecycle.
 
-### Module lõi không thay thế tích hợp lưu trữ
+### The core module does not replace a storage integration
 
-Chỉ thêm `spring-session-core` thường chưa đủ để kết nối một ứng dụng với Redis hoặc JDBC. Cần thêm artifact cung cấp repository tương ứng và cấu hình connection factory. Module lõi là hợp đồng và cơ chế chung; integration module mới biết cách đọc/ghi dữ liệu trong kho cụ thể.
+Adding only `spring-session-core` is usually not enough to connect an application to Redis or JDBC. You must add the artifact providing the corresponding repository and configure a connection factory. The core module provides the shared contracts and mechanisms; the integration module knows how to read and write data in the specific store.
 
-## 3. Tích hợp đi kèm Spring Session
+## 3. Spring Session bundled integrations
 
-Các tích hợp đi kèm được phát triển để kết nối Spring Session với một công nghệ lưu trữ cụ thể. Chúng thường được phát hành thành artifact riêng để người dùng chỉ kéo dependency cần thiết.
+Bundled integrations are developed to connect Spring Session with a specific storage technology. They are typically released as separate artifacts so users only pull in the dependencies they need.
 
-Hai tích hợp phổ biến trong phạm vi module này là:
+Two common integrations within this module's scope are:
 
-| Artifact | Vai trò | Thành phần lưu trữ thường dùng |
+| Artifact | Role | Typical storage components |
 |---|---|---|
-| `spring-session-data-redis` | Repository và cấu hình tích hợp Redis | Spring Data Redis, `RedisConnectionFactory` |
-| `spring-session-jdbc` | Repository và cấu hình tích hợp JDBC | JDBC `DataSource` và schema quan hệ |
+| `spring-session-data-redis` | Repository and configuration for Redis integration | Spring Data Redis, `RedisConnectionFactory` |
+| `spring-session-jdbc` | Repository and configuration for JDBC integration | JDBC `DataSource` and relational schema |
 
-Các artifact tích hợp dựa trên API lõi và cung cấp implementation phù hợp với công nghệ tương ứng. Ví dụ, Redis integration cung cấp repository Redis; JDBC integration cung cấp repository đọc/ghi các bảng Spring Session. Tên implementation và cấu hình chi tiết có thể thay đổi theo phiên bản.
+Integration artifacts build on the core API and provide implementations suited to their respective technologies. For example, the Redis integration provides a Redis repository; the JDBC integration provides a repository that reads and writes Spring Session tables. Exact implementation names and configuration details may vary by version.
 
-Không nên hiểu “đi kèm” là mọi công nghệ lưu trữ đều có sẵn trong mọi phiên bản. Danh sách module chính thức, mức hỗ trợ và trạng thái bảo trì cần được xác nhận từ tài liệu/release notes của phiên bản đang sử dụng.
+"Bundled" should not be assumed to mean every storage technology is available in every version. The official module list, support level, and maintenance status should be confirmed from the documentation and release notes of the version in use.
 
 ### Redis integration
 
-Khi dùng Redis, dependency `spring-session-data-redis` cung cấp repository lưu session vào Redis. Ứng dụng cần một `RedisConnectionFactory`, thường được cung cấp bởi Spring Data Redis hoặc Spring Boot.
+When using Redis, the `spring-session-data-redis` dependency provides the repository that stores sessions in Redis. The application needs a `RedisConnectionFactory`, typically supplied by Spring Data Redis or Spring Boot.
 
-Với cấu hình Spring truyền thống, có thể bật session Redis bằng `@EnableRedisHttpSession`. Với Spring Boot, auto-configuration có thể cấu hình repository khi dependency và Redis connection properties phù hợp đã có.
+With traditional Spring configuration, Redis sessions can be enabled via `@EnableRedisHttpSession`. With Spring Boot, auto-configuration can configure the repository once the dependency and appropriate Redis connection properties are present.
 
 ```xml
 <dependency>
@@ -90,7 +90,7 @@ Với cấu hình Spring truyền thống, có thể bật session Redis bằng 
 </dependency>
 ```
 
-Ví dụ cấu hình Boot tối giản:
+Minimal Boot configuration example:
 
 ```yaml
 spring:
@@ -104,11 +104,11 @@ spring:
       namespace: portal:sessions
 ```
 
-Đây là ví dụ định hướng; prefix và thuộc tính cấu hình kết nối phụ thuộc phiên bản Spring Boot. Redis integration chịu trách nhiệm chuyển session thành cấu trúc lưu trữ Redis, xử lý TTL và các tính năng repository mà phiên bản cung cấp. Ứng dụng vẫn phải quản lý bảo mật kết nối, dung lượng, eviction, backup/failover và serialization.
+This is an illustrative example; connection prefixes and configuration properties depend on the Spring Boot version. The Redis integration is responsible for translating sessions into Redis storage structures, handling TTLs, and supporting the repository features provided by that version. The application must still manage connection security, capacity, eviction, backup/failover, and serialization.
 
 ### JDBC integration
 
-Khi dùng cơ sở dữ liệu quan hệ, dependency `spring-session-jdbc` cung cấp repository JDBC. Ứng dụng cần `DataSource` và schema tương thích gồm các bảng Spring Session. Spring Boot có thể hỗ trợ khởi tạo schema cho môi trường học; môi trường dùng chung nên quản lý schema bằng migration tool.
+When using a relational database, the `spring-session-jdbc` dependency provides the JDBC repository. The application needs a `DataSource` and a compatible schema containing the Spring Session tables. Spring Boot can assist with schema initialization in learning environments; shared environments should manage the schema using a migration tool.
 
 ```xml
 <dependency>
@@ -117,7 +117,7 @@ Khi dùng cơ sở dữ liệu quan hệ, dependency `spring-session-jdbc` cung 
 </dependency>
 ```
 
-Với cấu hình Servlet truyền thống, `@EnableJdbcHttpSession` bật repository JDBC. Với Boot, cấu hình tương ứng có thể đặt trong `application.yml`:
+With traditional Servlet configuration, `@EnableJdbcHttpSession` enables the JDBC repository. With Boot, the corresponding configuration can be placed in `application.yml`:
 
 ```yaml
 spring:
@@ -128,138 +128,138 @@ spring:
     timeout: 30m
 ```
 
-Trong ví dụ này, schema đã được quản lý bên ngoài bằng Flyway hoặc Liquibase nên Boot không tự chạy script khởi tạo. JDBC integration dựa vào database transaction, index và schema phù hợp; cần theo dõi tải đọc/ghi, truy vấn dọn phiên hết hạn và connection pool.
+In this example, the schema is already managed externally via Flyway or Liquibase, so Boot does not run the initialization script itself. The JDBC integration relies on database transactions, indexes, and an appropriate schema; you need to monitor read/write load, expired session cleanup queries, and the connection pool.
 
-## 4. Tích hợp chính thức và Spring Boot auto-configuration
+## 4. Official integrations and Spring Boot auto-configuration
 
-Spring Session và Spring Boot là các dự án có ranh giới trách nhiệm riêng. Spring Session cung cấp API session và repository; Spring Boot cung cấp cơ chế auto-configuration, externalized configuration và tích hợp ứng dụng.
+Spring Session and Spring Boot are projects with separate boundaries of responsibility. Spring Session provides the session API and repositories; Spring Boot provides auto-configuration, externalized configuration, and application integration.
 
-Một số điểm cần phân biệt:
+Key points to distinguish:
 
-- `spring-session-core`, `spring-session-data-redis` và `spring-session-jdbc` là các artifact thuộc hệ sinh thái Spring Session.
-- Spring Boot có thể tự cấu hình các bean cần thiết khi phát hiện dependency và thuộc tính phù hợp.
-- Auto-configuration không biến mọi repository bên thứ ba thành tích hợp được Spring Session bảo đảm.
-- Một starter hoặc module cấu hình do bên thứ ba phát hành có vòng đời và chính sách tương thích riêng, dù nó có thể sử dụng Spring Boot.
+- `spring-session-core`, `spring-session-data-redis`, and `spring-session-jdbc` are artifacts belonging to the Spring Session ecosystem.
+- Spring Boot can automatically configure the required beans when it detects the matching dependencies and properties.
+- Auto-configuration does not turn every third-party repository into an integration guaranteed by Spring Session.
+- A starter or configuration module published by a third party has its own lifecycle and compatibility policy, even if it uses Spring Boot.
 
-Khi dùng Boot, nên để dependency management của Spring Boot quản lý các phiên bản Spring Framework, Spring Data và Spring Session tương thích. Tránh tự nâng riêng một artifact Spring Session mà không kiểm tra release train, vì có thể dẫn đến lỗi binary compatibility hoặc thiếu API mà integration module mong đợi.
+When using Boot, let Spring Boot's dependency management govern compatible versions of Spring Framework, Spring Data, and Spring Session. Avoid upgrading a single Spring Session artifact independently without checking the release train, as doing so can cause binary compatibility errors or missing APIs expected by the integration module.
 
-Nếu cần tùy chỉnh sâu, trước tiên kiểm tra bean nào do auto-configuration tạo ra và điều kiện nào khiến cấu hình đó hoạt động. Chỉ thay thế bean cần thiết; không bật thêm annotation hoặc đăng ký filter trùng nếu Boot đã tạo hạ tầng session.
+If deep customization is needed, first check which beans auto-configuration creates and under what conditions that configuration activates. Only replace the necessary beans; do not add extra annotations or register duplicate filters if Boot has already created the session infrastructure.
 
-## 5. Phần mở rộng do nhóm khác duy trì
+## 5. Extensions maintained by other groups
 
-Phần mở rộng bên thứ ba có thể cung cấp repository cho một kho dữ liệu chưa có integration chính thức trong phiên bản Spring Session đang dùng, hoặc bổ sung tính năng đặc thù cho một nền tảng. Các phần mở rộng này có thể rất hữu ích, nhưng không mặc nhiên có cùng mức kiểm thử, hỗ trợ và lịch phát hành với module chính thức.
+Third-party extensions can provide a repository for a data store without an official integration in the current Spring Session version, or add platform-specific features. These extensions can be very useful, but they do not automatically carry the same level of testing, support, and release cadence as official modules.
 
-Ví dụ về loại phần mở rộng có thể gặp:
+Examples of extensions you may encounter:
 
-- Adapter cho một database hoặc key-value store khác.
-- Starter giúp tự động cấu hình một repository tùy chỉnh.
-- Bridge tích hợp session với một nền tảng cloud hoặc dịch vụ quản lý phiên.
-- Extension cung cấp cách mã hóa/giải mã dữ liệu hoặc metadata riêng.
-- Repository nội bộ do tổ chức tự duy trì cho hạ tầng đặc thù.
+- An adapter for another database or key-value store.
+- A starter that helps auto-configure a custom repository.
+- A bridge integrating sessions with a cloud platform or session management service.
+- An extension providing custom data encryption/decryption or metadata handling.
+- An internal repository maintained by an organization for specialized infrastructure.
 
-Các ví dụ này mô tả nhóm giải pháp, không phải xác nhận rằng một artifact cụ thể đang được Spring Session hỗ trợ chính thức. Trước khi chọn, cần xác định rõ chủ sở hữu mã nguồn, chính sách phát hành và kênh xử lý lỗi bảo mật.
+These examples describe categories of solutions, not confirmation that any specific artifact is officially supported by Spring Session. Before choosing one, clearly identify the source code owner, release policy, and security vulnerability handling channel.
 
-### Ai chịu trách nhiệm khi có lỗi?
+### Who is responsible when a bug occurs?
 
-Với module lõi hoặc integration chính thức, có thể tra cứu issue tracker, release notes và chính sách hỗ trợ của dự án tương ứng. Với extension bên thứ ba, nhóm duy trì extension chịu trách nhiệm phát hành bản sửa và xác nhận tương thích. Spring Session core team không nhất thiết có nghĩa vụ sửa lỗi trong mã của extension.
+For core modules or official integrations, you can consult the issue tracker, release notes, and support policy of the corresponding project. For third-party extensions, the extension's maintainers are responsible for issuing fixes and confirming compatibility. The Spring Session core team is not necessarily obligated to fix bugs in an extension's codebase.
 
-Ngay cả khi extension được viết bởi một công ty lớn, vẫn cần xác minh artifact đó có nằm trong phạm vi hỗ trợ của dự án hay không. Tên package bắt đầu bằng `org.springframework` hoặc việc dependency xuất hiện trong một ví dụ trên mạng không đủ để chứng minh trạng thái hỗ trợ.
+Even if an extension is written by a large company, you still need to verify whether that artifact falls under the project's official support scope. A package name starting with `org.springframework` or seeing the dependency in an online example is not enough to prove support status.
 
-## 6. Cách nhận diện một dependency thuộc nhóm nào
+## 6. How to identify which group a dependency belongs to
 
-Không nên phân loại chỉ dựa trên tên artifact. Hãy kiểm tra nhiều nguồn:
+Do not classify a dependency solely by its artifact name. Check multiple sources:
 
-1. **Group ID và artifact ID:** cho biết tọa độ dependency, nhưng không tự chứng minh mức hỗ trợ.
-2. **Repository nguồn:** kiểm tra tổ chức sở hữu mã nguồn, nhóm maintainer và vị trí module trong repository.
-3. **Tài liệu chính thức:** xác nhận artifact có được liệt kê trong tài liệu Spring Session của phiên bản đang dùng không.
-4. **Release notes:** xem module được phát hành cùng release train nào và có ghi chú tương thích không.
-5. **Issue tracker:** xác định nơi báo lỗi và cách nhóm phát triển xử lý issue.
-6. **Lịch phát hành:** xem extension có phát hành tương thích với các phiên bản Spring Framework/Boot mới không.
-7. **Dependency tree:** xác định phiên bản transitives thực tế và tránh xung đột với module chính thức.
+1. **Group ID and artifact ID:** indicate the dependency coordinates, but do not by themselves prove support level.
+2. **Source repository:** check the organization owning the source code, the maintainer group, and the module's location in the repository.
+3. **Official documentation:** confirm whether the artifact is listed in the Spring Session documentation for the version you are using.
+4. **Release notes:** check which release train the module is published with and whether compatibility notes exist.
+5. **Issue tracker:** identify where bugs are reported and how the development team handles issues.
+6. **Release schedule:** see whether the extension releases updates compatible with new Spring Framework/Boot versions.
+7. **Dependency tree:** identify actual transitive versions and avoid conflicts with official modules.
 
-Ví dụ về cách phân loại:
+Examples of classification:
 
-| Dấu hiệu | Nhận định ban đầu | Việc cần xác minh |
+| Signal | Initial assessment | What to verify |
 |---|---|---|
-| Artifact thuộc tổ chức Spring Session và được liệt kê trong tài liệu release | Có khả năng là module chính thức | Phiên bản, phạm vi hỗ trợ và repository maintainer |
-| Artifact dùng `org.springframework.session` nhưng không có trong tài liệu phiên bản | Chưa đủ bằng chứng | Repository nguồn và lịch sử phát hành |
-| Artifact do một vendor phát hành để kết nối kho dữ liệu riêng | Extension/vendor integration | SLA, bảo mật, compatibility matrix và hỗ trợ dài hạn |
-| Adapter do nhóm nội bộ viết | Custom extension | Người sở hữu, quy trình review, test và kế hoạch bảo trì |
+| Artifact belongs to the Spring Session organization and is listed in release documentation | Likely an official module | Version, support scope, and repository maintainers |
+| Artifact uses `org.springframework.session` but is absent from version documentation | Insufficient evidence | Source repository and release history |
+| Artifact published by a vendor to connect to its proprietary data store | Extension/vendor integration | SLA, security, compatibility matrix, and long-term support |
+| Adapter written by an internal team | Custom extension | Owner, review process, tests, and maintenance plan |
 
-## 7. Tương thích phiên bản và quản lý dependency
+## 7. Version compatibility and dependency management
 
-Spring Session phụ thuộc vào các API của Spring Framework, Spring Data và đôi khi Spring Security. Một repository extension có thể biên dịch với phiên bản cũ nhưng không tương thích khi nâng Spring Session hoặc Spring Boot.
+Spring Session depends on APIs from Spring Framework, Spring Data, and sometimes Spring Security. A repository extension may compile against an older version yet be incompatible when upgrading Spring Session or Spring Boot.
 
-Khi thêm extension, hãy kiểm tra:
+When adding an extension, check:
 
-- Phiên bản Spring Session mà extension khai báo hỗ trợ.
-- Phiên bản Spring Boot và Spring Framework tương ứng.
-- Phiên bản Spring Data Redis/JDBC hoặc client database mà extension cần.
-- Java baseline và Servlet/Jakarta namespace mà artifact sử dụng.
-- Có sử dụng API nội bộ hoặc class không được đánh dấu public extension point không.
-- Có kéo theo phiên bản transitives xung đột với BOM của ứng dụng không.
+- The Spring Session versions the extension declares support for.
+- The corresponding Spring Boot and Spring Framework versions.
+- The Spring Data Redis/JDBC or database client versions required by the extension.
+- The Java baseline and Servlet/Jakarta namespace used by the artifact.
+- Whether it uses internal APIs or classes not marked as public extension points.
+- Whether it pulls in transitive versions that conflict with the application's BOM.
 
-Không override dependency chỉ để làm build xanh nếu chưa hiểu API bị thay đổi. Một dependency tree sạch ở compile time chưa chứng minh repository hoạt động đúng khi tạo, tải, cập nhật và xóa session.
+Do not override dependencies just to make the build pass without understanding the changed APIs. A clean dependency tree at compile time does not prove the repository behaves correctly when creating, loading, updating, and deleting sessions.
 
-Với Maven, có thể xem dependency tree để phát hiện phiên bản bị kéo vào ngoài ý muốn:
+With Maven, you can inspect the dependency tree to detect unexpectedly pulled-in versions:
 
 ```bash
 mvn dependency:tree
 ```
 
-Với Gradle:
+With Gradle:
 
 ```bash
 ./gradlew dependencies --configuration runtimeClasspath
 ```
 
-Khi cần xem lý do chọn phiên bản:
+When you need to see why a version was selected:
 
 ```bash
 ./gradlew dependencyInsight --dependency spring-session-core --configuration runtimeClasspath
 ```
 
-Các lệnh này chỉ giúp hiểu classpath; vẫn cần integration test với kho dữ liệu thực tế.
+These commands only help inspect the classpath; integration tests against the actual data store are still required.
 
-## 8. Tiêu chí đánh giá extension bên thứ ba
+## 8. Criteria for evaluating third-party extensions
 
-Trước khi đưa extension vào hệ thống, đánh giá ít nhất các khía cạnh sau:
+Before bringing an extension into your system, evaluate at least the following aspects:
 
-| Tiêu chí | Câu hỏi cần trả lời |
+| Criterion | Questions to answer |
 |---|---|
-| Chủ sở hữu | Tổ chức hoặc nhóm nào chịu trách nhiệm? Có maintainer đang hoạt động không? |
-| Hoạt động dự án | Lần phát hành gần nhất, issue/PR và mức độ phản hồi ra sao? |
-| Tương thích | Có ma trận Spring Session, Boot, Framework, Java và database không? |
-| Chất lượng | Có unit test, integration test, test nhiều instance và test lỗi mạng không? |
-| Bảo mật | Có quy trình công bố lỗ hổng, cập nhật dependency và xử lý deserialization không? |
-| Vận hành | Có hướng dẫn TTL, cleanup, backup, failover, migration và quan sát không? |
-| Hiệu năng | Có benchmark hoặc giới hạn tải được mô tả không? |
-| Giấy phép | License có tương thích chính sách sử dụng của tổ chức không? |
-| Thoát khỏi extension | Có thể chuyển sang repository khác mà không đổi mã nghiệp vụ lớn không? |
+| Ownership | Which organization or group is responsible? Are maintainers actively engaged? |
+| Project activity | How recent is the latest release, and what is the state of issues/PRs and responsiveness? |
+| Compatibility | Is there a compatibility matrix for Spring Session, Boot, Framework, Java, and the database? |
+| Quality | Are there unit tests, integration tests, multi-instance tests, and network failure tests? |
+| Security | Is there a vulnerability disclosure process, dependency update cadence, and safe deserialization handling? |
+| Operations | Are there guidelines for TTL, cleanup, backup, failover, migration, and observability? |
+| Performance | Are benchmarks or load limits documented? |
+| License | Is the license compatible with your organization's usage policies? |
+| Exit strategy | Can you switch to another repository without major business code changes? |
 
-Một extension ít người dùng không nhất thiết là lựa chọn sai, nhưng tổ chức phải hiểu chi phí sở hữu lâu dài. Nếu không có maintainer bên ngoài, đội dự án có thể phải fork, vá bảo mật và duy trì compatibility matrix của riêng mình.
+A less widely used extension is not necessarily the wrong choice, but the organization must understand the long-term cost of ownership. If external maintainers disappear, the project team may have to fork it, patch security issues, and maintain its own compatibility matrix.
 
-## 9. Khi nào nên tự viết repository?
+## 9. When should you write a custom repository?
 
-Spring Session cung cấp extension point `SessionRepository` để tích hợp một kho dữ liệu riêng. Tuy nhiên, tự viết repository không chỉ là ánh xạ `save()` sang một lệnh insert. Implementation phải xử lý đúng vòng đời session và các yêu cầu mà ứng dụng mong đợi.
+Spring Session provides the `SessionRepository` extension point to integrate a custom data store. However, writing your own repository is not just mapping `save()` to an insert statement. The implementation must properly handle the session lifecycle and the guarantees the application expects.
 
-Trước khi tự viết, hãy xác định:
+Before writing one yourself, determine:
 
-- Kho dữ liệu có hỗ trợ truy vấn theo session ID hiệu quả không?
-- Có cơ chế TTL/expiration hoặc công việc cleanup không?
-- Có bảo đảm nhất quán khi nhiều request cập nhật cùng session không?
-- Attribute được serialize bằng định dạng nào và cách nâng cấp schema ra sao?
-- `save` có idempotent không và xử lý retry như thế nào?
-- Có cần `FindByIndexNameSessionRepository` để tra cứu theo principal không?
-- Cách phát sự kiện tạo/xóa/hết hạn session được triển khai thế nào?
-- Làm sao bảo đảm filter không ghi lại session đã bị invalidate?
-- Cách xử lý lỗi kết nối, timeout, failover và dữ liệu không đọc được?
+- Does the data store support efficient lookups by session ID?
+- Is there a TTL/expiration mechanism or cleanup job?
+- Is consistency guaranteed when multiple requests update the same session?
+- In what format are attributes serialized, and how are schema upgrades handled?
+- Is `save` idempotent, and how are retries handled?
+- Is `FindByIndexNameSessionRepository` needed for lookups by principal?
+- How is publishing session creation/deletion/expiration events implemented?
+- How do you ensure the filter does not rewrite an invalidated session?
+- How are connection errors, timeouts, failover, and unreadable data handled?
 
-Nếu cần principal index, implementation có thể mở rộng `FindByIndexNameSessionRepository`. Nếu chỉ cần CRUD session theo ID, `SessionRepository` có thể đủ. Không nên khai báo hỗ trợ một interface index nếu implementation không duy trì index chính xác.
+If a principal index is required, the implementation can extend `FindByIndexNameSessionRepository`. If only session CRUD by ID is needed, `SessionRepository` may suffice. Do not declare support for an index interface if the implementation does not accurately maintain the index.
 
-### Phác thảo một adapter
+### Sketch of an adapter
 
-Ví dụ sau mô tả hình dạng của một adapter tùy chỉnh, không phải repository hoàn chỉnh:
+The following example illustrates the shape of a custom adapter, not a complete repository:
 
 ```java
 import org.springframework.session.Session;
@@ -270,35 +270,35 @@ public class CustomSessionRepository<S extends Session>
 
     @Override
     public S createSession() {
-        // Tạo session với ID an toàn và timeout mặc định.
+        // Create a session with a secure ID and default timeout.
         throw new UnsupportedOperationException("Implement with the chosen store");
     }
 
     @Override
     public void save(S session) {
-        // Serialize và lưu metadata/attributes theo một thao tác nhất quán.
+        // Serialize and store metadata/attributes in a consistent operation.
         throw new UnsupportedOperationException("Implement with the chosen store");
     }
 
     @Override
     public S findById(String id) {
-        // Tải session nếu còn hợp lệ; trả null nếu không tồn tại/hết hạn.
+        // Load the session if still valid; return null if nonexistent/expired.
         throw new UnsupportedOperationException("Implement with the chosen store");
     }
 
     @Override
     public void deleteById(String id) {
-        // Xóa session và dữ liệu phụ trợ liên quan.
+        // Delete the session and related auxiliary data.
         throw new UnsupportedOperationException("Implement with the chosen store");
     }
 }
 ```
 
-Các `UnsupportedOperationException` chỉ là chỗ đánh dấu phần cần triển khai; không được đưa nguyên ví dụ này vào ứng dụng chạy thật. Một adapter hoàn chỉnh cần test hợp đồng, kiểm thử đồng thời, timeout, serialization, invalidate, principal index nếu có và hành vi khi kho dữ liệu ngừng hoạt động.
+The `UnsupportedOperationException` statements are merely placeholders for parts that must be implemented; never deploy this example as-is into a running application. A complete adapter requires contract tests, concurrency tests, and verification of timeouts, serialization, invalidation, principal indexing (if present), and behavior during data store outages.
 
-## 10. Giữ mã nghiệp vụ độc lập với repository
+## 10. Keeping business code independent of the repository
 
-Một mục tiêu quan trọng của Spring Session là controller và service không phụ thuộc trực tiếp vào công nghệ lưu trữ. Ví dụ, controller chỉ dùng `HttpSession`:
+An important goal of Spring Session is keeping controllers and services independent of the underlying storage technology. For example, a controller only uses `HttpSession`:
 
 ```java
 import jakarta.servlet.http.HttpSession;
@@ -313,77 +313,77 @@ class WorkflowController {
         Integer step = (Integer) session.getAttribute("workflow.step");
         int nextStep = step == null ? 1 : step + 1;
         session.setAttribute("workflow.step", nextStep);
-        return "Bước hiện tại: " + nextStep;
+        return "Current step: " + nextStep;
     }
 }
 ```
 
-Khi chuyển từ Redis sang JDBC, controller không cần biết repository thay đổi. Phần thay đổi tập trung ở dependency, cấu hình connection, schema và vận hành. Tuy nhiên, không phải mọi khác biệt đều biến mất: timeout, serialization, index, concurrency, hiệu năng và semantics của từng kho dữ liệu vẫn cần được kiểm thử.
+When switching from Redis to JDBC, the controller does not need to know that the repository changed. Changes are concentrated in dependencies, connection configuration, schema, and operations. However, not all differences disappear: timeouts, serialization, indexing, concurrency, performance, and data store semantics still require testing.
 
-Tránh để service nghiệp vụ gọi trực tiếp Redis key hoặc SQL của bảng session. Làm như vậy sẽ khóa mã nghiệp vụ vào implementation và khiến việc thay repository khó khăn hơn.
+Avoid having business services directly access Redis keys or session SQL tables. Doing so locks business code to the implementation and makes changing repositories much harder.
 
-## 11. Bảo trì và trách nhiệm vận hành
+## 11. Maintenance and operational responsibilities
 
-Mức hỗ trợ của module ảnh hưởng đến cách tổ chức vận hành:
+A module's support level shapes how operations are organized:
 
-- **Module lõi:** theo dõi release Spring Session, API thay đổi, advisory bảo mật và tương thích Spring Framework/Boot.
-- **Tích hợp đi kèm:** ngoài lõi, theo dõi phiên bản client và server của kho dữ liệu, schema, TTL, serialization, index, cleanup và failover.
-- **Extension bên thứ ba:** theo dõi cả release của Spring Session lẫn lịch phát hành riêng của extension; kiểm tra issue tracker, security response và compatibility matrix của maintainer.
-- **Adapter nội bộ:** tổ chức owner rõ ràng, review mã, kiểm thử hợp đồng, tài liệu vận hành và người thay thế khi maintainer rời nhóm.
+- **Core module:** track Spring Session releases, API changes, security advisories, and Spring Framework/Boot compatibility.
+- **Bundled integrations:** in addition to core, track client and server versions of the data store, schemas, TTLs, serialization, indexing, cleanup, and failover.
+- **Third-party extensions:** track both Spring Session releases and the extension's own release schedule; monitor the maintainer's issue tracker, security responses, and compatibility matrix.
+- **Internal adapters:** assign clear ownership, code reviews, contract tests, operational runbooks, and backup maintainers in case the original author leaves the team.
 
-Trong mọi trường hợp, ứng dụng cần giám sát lỗi đọc/ghi session, latency repository, timeout, kích thước session, số phiên hoạt động và lỗi serialization. Với nhiều instance, cần xác nhận các instance dùng cùng kho dữ liệu và cấu hình tương thích.
+In all cases, the application should monitor session read/write errors, repository latency, timeouts, session sizes, active session counts, and serialization errors. With multiple instances, verify that all instances use the same data store and compatible configurations.
 
-## 12. Kiểm thử một tích hợp hoặc extension
+## 12. Testing an integration or extension
 
-Một extension có thể biên dịch nhưng vẫn không đáp ứng đúng semantics session. Bộ kiểm thử cần đi qua API Spring Session và đường request thực tế:
+An extension may compile yet still fail to satisfy proper session semantics. Your test suite should exercise the Spring Session API and real request paths:
 
-1. Tạo session mới và xác nhận ID không dễ đoán, không trùng.
-2. Lưu nhiều attribute và tải lại session từ request sau.
-3. Cập nhật, xóa attribute và xác nhận thay đổi được lưu đúng.
-4. Kiểm tra timeout, expiration và cleanup.
-5. Gọi `invalidate()` và xác nhận session không được khôi phục.
-6. Gửi cùng session qua hai instance để xác nhận repository dùng chung.
-7. Gửi hai request đồng thời cập nhật cùng session và đánh giá chính sách xung đột.
-8. Mô phỏng kho dữ liệu timeout, mất kết nối và khởi động lại.
-9. Kiểm tra serialization giữa phiên bản ứng dụng cũ và mới.
-10. Nếu có principal index, kiểm tra tra cứu, đổi principal và xóa index.
-11. Nếu có sự kiện, kiểm tra hành vi khi subscriber offline và xử lý trùng.
+1. Create a new session and verify the ID is unpredictable and unique.
+2. Save multiple attributes and reload the session in a subsequent request.
+3. Update and remove attributes and confirm changes are persisted accurately.
+4. Verify timeout, expiration, and cleanup.
+5. Call `invalidate()` and confirm the session cannot be restored.
+6. Send the same session across two instances to verify the shared repository.
+7. Send two concurrent requests updating the same session and evaluate the conflict policy.
+8. Simulate data store timeouts, connection loss, and restarts.
+9. Test serialization across old and new application versions.
+10. If a principal index exists, test lookup, principal changes, and index removal.
+11. If events are supported, verify behavior when subscribers are offline and handle duplicates.
 
-Nên có contract test dùng chung cho mọi implementation repository. Khi thay Redis integration bằng JDBC hoặc adapter bên thứ ba, chạy lại cùng bộ test để phát hiện khác biệt semantics trước khi triển khai.
+You should maintain a shared contract test suite for every repository implementation. When replacing a Redis integration with JDBC or a third-party adapter, run the same test suite again to catch semantic differences before deployment.
 
-## 13. Quy trình chọn module cho một ứng dụng
+## 13. Process for choosing a module for an application
 
-Có thể ra quyết định theo thứ tự sau:
+You can make decisions in the following order:
 
-1. Xác định ứng dụng cần Servlet `HttpSession`, reactive session hay một cơ chế khác. Chọn đúng mô hình tích hợp.
-2. Xác định kho dữ liệu đáp ứng yêu cầu chia sẻ giữa các instance, độ trễ, durability, TTL và năng lực vận hành.
-3. Kiểm tra Spring Session có integration chính thức cho kho đó trong phiên bản mục tiêu không.
-4. Nếu có, dùng artifact tương ứng và phiên bản được quản lý tương thích với Spring Boot/Framework.
-5. Nếu không có, tìm extension bên thứ ba và đánh giá maintainer, bảo mật, tương thích, test và chi phí hỗ trợ.
-6. Chỉ tự viết repository khi có yêu cầu đặc thù và tổ chức đủ năng lực duy trì.
-7. Giữ mã nghiệp vụ phụ thuộc vào API session chung, không phụ thuộc key nội bộ của kho dữ liệu.
-8. Kiểm thử vòng đời, concurrency, expiration, failover và rolling deployment trên topology gần production.
+1. Determine whether the application needs Servlet `HttpSession`, reactive sessions, or another mechanism. Choose the right integration model.
+2. Identify a data store that meets requirements for cross-instance sharing, latency, durability, TTL, and operational capability.
+3. Check whether Spring Session has an official integration for that store in the target version.
+4. If available, use the corresponding artifact and a version managed compatibly with Spring Boot/Framework.
+5. If unavailable, look for a third-party extension and evaluate maintainers, security, compatibility, tests, and support cost.
+6. Only write a custom repository when requirements are specialized and the organization has the capacity to maintain it.
+7. Keep business code dependent on the shared session API, not internal data store keys.
+8. Test lifecycle, concurrency, expiration, failover, and rolling deployments in a production-like topology.
 
-## 14. Bảng quyết định nhanh
+## 14. Quick decision table
 
-| Nhu cầu | Lựa chọn thường hợp lý | Trách nhiệm cần theo dõi |
+| Need | Typical reasonable choice | Responsibilities to monitor |
 |---|---|---|
-| Muốn dùng API session chung | `spring-session-core` cùng tích hợp phù hợp | API và semantics chung |
-| Lưu session trong Redis | `spring-session-data-redis` | Redis, TTL, serialization, notification và failover |
-| Lưu session trong SQL | `spring-session-jdbc` | Schema, migration, index, transaction và cleanup |
-| Dùng kho chưa có integration chính thức | Extension bên thứ ba hoặc adapter nội bộ | Maintainer, compatibility, security và contract tests |
-| Muốn thay kho dữ liệu về sau | Giữ controller/service dùng abstraction Spring Session | Tránh phụ thuộc trực tiếp key/schema nội bộ |
+| Use the shared session API | `spring-session-core` with an appropriate integration | Shared API and semantics |
+| Store sessions in Redis | `spring-session-data-redis` | Redis, TTL, serialization, notifications, and failover |
+| Store sessions in SQL | `spring-session-jdbc` | Schema, migrations, indexes, transactions, and cleanup |
+| Use a store without an official integration | Third-party extension or internal adapter | Maintainers, compatibility, security, and contract tests |
+| Switch data stores later | Keep controllers/services on Spring Session abstractions | Avoid direct dependency on internal keys/schemas |
 
-## 15. Nguyên tắc thiết kế
+## 15. Design principles
 
-- Dùng module lõi làm hợp đồng chung và chọn integration artifact theo kho lưu trữ thực tế.
-- Không nhầm artifact riêng với tính năng tự động có trong core.
-- Xác minh module nào được tài liệu chính thức của đúng release liệt kê và duy trì.
-- Không coi extension bên thứ ba là được Spring Session bảo đảm chỉ vì nó dùng API Spring.
-- Đánh giá maintainer, lịch phát hành, compatibility matrix, bảo mật, license và khả năng thay thế trước khi đưa extension vào production.
-- Quản lý phiên bản dependency theo BOM/release train tương thích; kiểm tra dependency tree khi có xung đột.
-- Nếu tự viết repository, tuân thủ đầy đủ semantics của `SessionRepository` và kiểm thử vòng đời, concurrency, expiration, serialization.
-- Giữ mã nghiệp vụ dùng `HttpSession` hoặc API chung; tránh phụ thuộc vào Redis key hoặc bảng session trực tiếp.
-- Theo dõi repository latency, lỗi serialization, timeout, số session và tình trạng kho lưu trữ trong vận hành.
+- Use the core module as the shared contract and select the integration artifact based on the actual storage store.
+- Do not confuse separate artifacts with features automatically included in core.
+- Verify which modules are listed and maintained in the official documentation for the exact release.
+- Do not assume a third-party extension is guaranteed by Spring Session just because it uses Spring APIs.
+- Evaluate maintainers, release cadence, compatibility matrix, security, license, and replaceability before adopting an extension in production.
+- Manage dependency versions via a compatible BOM/release train; inspect the dependency tree when conflicts arise.
+- If writing a custom repository, fully adhere to `SessionRepository` semantics and test lifecycle, concurrency, expiration, and serialization.
+- Keep business code using `HttpSession` or shared APIs; avoid depending directly on Redis keys or session tables.
+- Monitor repository latency, serialization errors, timeouts, session counts, and storage health in operations.
 
-Spring Session được thiết kế để mã ứng dụng không bị ràng buộc vào một máy chủ hay một kho session cụ thể. Module lõi cung cấp abstraction; tích hợp đi kèm triển khai abstraction cho những kho dữ liệu được dự án hỗ trợ; extension bên thứ ba mở rộng phạm vi nhưng mang theo trách nhiệm bảo trì riêng. Phân biệt rõ ba nhóm, xác minh compatibility và kiểm thử cùng một hợp đồng repository sẽ giúp ứng dụng chọn được giải pháp phù hợp mà vẫn giữ khả năng thay đổi hạ tầng session trong tương lai.
+Spring Session is designed so application code is not tied to a single server or a specific session store. The core module provides the abstractions; bundled integrations implement those abstractions for project-supported data stores; third-party extensions broaden the reach but carry their own maintenance responsibilities. Clearly distinguishing these three groups, verifying compatibility, and testing against the same repository contract will help applications choose the right solution while preserving the ability to change session infrastructure in the future.

@@ -1,25 +1,25 @@
-# AuthenticationEntryPoint và phản hồi chưa xác thực
+# AuthenticationEntryPoint and Unauthenticated Responses
 
-## 1. Vì sao phản hồi khi chưa đăng nhập cần được kiểm thử?
+## 1. Why Should Unauthenticated Responses Be Tested?
 
-Một người dùng gọi API được bảo vệ nhưng chưa đăng nhập. Ứng dụng phải quyết định cách bắt đầu quá trình xác thực: trả HTTP `401 Unauthorized` kèm challenge `WWW-Authenticate`, chuyển hướng đến trang đăng nhập, hay trả JSON theo hợp đồng API. Khi người dùng đã đăng nhập nhưng thiếu quyền, ứng dụng thường trả `403 Forbidden` thay vì yêu cầu đăng nhập lại.
+An unauthenticated user calls a protected API. The application must decide how to initiate authentication: return HTTP `401 Unauthorized` with a `WWW-Authenticate` challenge, redirect to a login page, or return JSON matching an API contract. When a user is already logged in but lacks permission, the application typically returns `403 Forbidden` instead of asking them to log in again.
 
-Trong Spring Security Servlet, `AuthenticationEntryPoint` định nghĩa cách ứng dụng phản hồi khi cần bắt đầu xác thực. Đây là điểm tích hợp quan trọng giữa security filter chain và giao thức HTTP. Một entry point cấu hình sai có thể làm API trả redirect HTML cho client máy, thiếu header challenge, hoặc tiết lộ thông tin nội bộ trong thông báo lỗi.
+In Servlet Spring Security, `AuthenticationEntryPoint` defines how the application responds when authentication needs to begin. It is a critical integration point between the security filter chain and HTTP. A misconfigured entry point can cause an API to return an HTML redirect to machine clients, omit a challenge header, or leak internal details in error messages.
 
-Bài học thuộc chương **Kiểm thử thành phần** của mô-đun **SPRING_SECURITY_TESTING**. Mô-đun hướng tới kiểm chứng xác thực, phân quyền và bảo vệ HTTP thực tế bằng `spring-security-test` trên ứng dụng Servlet và Reactive, sử dụng `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext` và JWT/OAuth2/OIDC giả lập. Bài này tập trung vào phản hồi dành cho request chưa xác thực, đồng thời phân biệt entry point với failure handler và access denied handler.
+This lesson belongs to the **Component Testing** chapter of the **SPRING_SECURITY_TESTING** module. The module targets real verification of authentication, authorization, and HTTP protection using `spring-security-test` on Servlet and Reactive applications, with `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext`, and simulated JWT/OAuth2/OIDC. This lesson focuses on responses to unauthenticated requests while distinguishing entry points from failure handlers and access denied handlers.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của `AuthenticationEntryPoint` và thời điểm `commence(...)` được gọi.
-- Phân biệt `401`, `403`, redirect đăng nhập và các challenge HTTP Basic/Bearer.
-- Kiểm thử entry point trực tiếp bằng mock request/response.
-- Kiểm thử phản hồi của security filter chain bằng `MockMvc`.
-- Thiết kế entry point JSON cho REST API mà không làm lộ thông tin nhạy cảm.
-- Nhận biết entry point tương ứng trong WebFlux và kiểm thử bằng `WebTestClient`.
+- Explain the role of `AuthenticationEntryPoint` and when `commence(...)` is invoked.
+- Distinguish `401`, `403`, login redirects, and HTTP Basic/Bearer challenges.
+- Test an entry point directly using mock request/response objects.
+- Test security filter chain responses with `MockMvc`.
+- Design a JSON entry point for REST APIs without leaking sensitive information.
+- Identify the corresponding entry point in WebFlux and test it with `WebTestClient`.
 
-## 2. AuthenticationEntryPoint làm gì?
+## 2. What Does AuthenticationEntryPoint Do?
 
-Trong Servlet, giao diện `org.springframework.security.web.AuthenticationEntryPoint` có phương thức:
+In Servlet apps, `org.springframework.security.web.AuthenticationEntryPoint` defines a single method:
 
 ~~~java
 public interface AuthenticationEntryPoint {
@@ -31,72 +31,72 @@ public interface AuthenticationEntryPoint {
 }
 ~~~
 
-`commence(...)` nhận request gốc, response cần tạo và ngoại lệ xác thực. Nó **bắt đầu hoặc yêu cầu client thực hiện xác thực** theo cơ chế ứng dụng đã chọn. Entry point không kiểm tra mật khẩu, không cấp authorities và không tự thực hiện đăng nhập thành công.
+`commence(...)` receives the original request, the response to populate, and the authentication exception. It **initiates or prompts the client to authenticate** according to the application's chosen mechanism. The entry point does not check passwords, grant authorities, or perform login itself.
 
-Các cách triển khai phổ biến:
+Common implementations:
 
-| Entry point | Hành vi thường thấy | Trường hợp sử dụng |
+| Entry Point | Typical Behavior | Use Case |
 | --- | --- | --- |
-| `BasicAuthenticationEntryPoint` | Trả `401` và header `WWW-Authenticate: Basic ...` | API dùng HTTP Basic |
-| `BearerTokenAuthenticationEntryPoint` | Trả `401` và challenge Bearer, có thể kèm mã lỗi OAuth2 | Resource server dùng bearer token |
-| `LoginUrlAuthenticationEntryPoint` | Chuyển hướng đến URL đăng nhập, thường là `302` | Ứng dụng web dùng form login |
-| `HttpStatusEntryPoint` | Trả một HTTP status được cấu hình | API cần status đơn giản, không cần challenge riêng |
-| Entry point tùy chỉnh | Trả JSON, XML hoặc response theo hợp đồng ứng dụng | REST API hoặc giao thức nội bộ |
-| `DelegatingAuthenticationEntryPoint` | Chọn entry point dựa trên `RequestMatcher` | Một ứng dụng phục vụ nhiều loại client |
+| `BasicAuthenticationEntryPoint` | Returns `401` and `WWW-Authenticate: Basic ...` header | APIs using HTTP Basic |
+| `BearerTokenAuthenticationEntryPoint` | Returns `401` and a Bearer challenge, optionally with OAuth2 error codes | Resource servers using bearer tokens |
+| `LoginUrlAuthenticationEntryPoint` | Redirects to a login URL, usually `302` | Web apps using form login |
+| `HttpStatusEntryPoint` | Returns a configured HTTP status | APIs needing a simple status without a specific challenge |
+| Custom entry point | Returns JSON, XML, or a contract-specific response | REST APIs or internal protocols |
+| `DelegatingAuthenticationEntryPoint` | Picks an entry point based on `RequestMatcher` | One application serving multiple client types |
 
-Với HTTP `401`, server thường gửi challenge phù hợp qua header `WWW-Authenticate`, để client biết cách cung cấp credentials. HTTP `403` biểu thị server hiểu request nhưng từ chối thực hiện; nó không yêu cầu client đăng nhập lại.
+With HTTP `401`, the server usually sends an appropriate challenge in the `WWW-Authenticate` header so clients know how to supply credentials. HTTP `403` means the server understood the request but refuses to fulfill it; it does not ask the client to log in again.
 
-### Luồng xử lý trong security filter chain
+### Handling Flow in the Security Filter Chain
 
-`ExceptionTranslationFilter` là thành phần quan trọng chuyển các ngoại lệ bảo mật thành phản hồi HTTP. Khi nhận `AccessDeniedException`, nó kiểm tra trạng thái xác thực:
+`ExceptionTranslationFilter` is a key component that translates security exceptions into HTTP responses. When it catches an `AccessDeniedException`, it checks the authentication state:
 
-- Nếu người gọi chưa được xác thực đầy đủ (ví dụ anonymous), filter khởi động xác thực bằng cách gọi `AuthenticationEntryPoint`.
-- Nếu người gọi đã xác thực nhưng không đủ quyền, filter chuyển cho `AccessDeniedHandler` để tạo phản hồi bị từ chối, thường là `403`.
+- If the caller is not fully authenticated (e.g., anonymous), the filter starts authentication by invoking `AuthenticationEntryPoint`.
+- If the caller is already authenticated but lacks permission, the filter delegates to `AccessDeniedHandler` to produce a denial response, usually `403`.
 
 ~~~mermaid
 flowchart TD
-    A["Request đến tài nguyên được bảo vệ"] --> B["Security filter chain"]
-    B --> C["AccessDeniedException hoặc AuthenticationException"]
-    C --> D["ExceptionTranslationFilter / filter xác thực"]
-    D --> E{"Người gọi đã xác thực đầy đủ?"}
-    E -- "Chưa" --> F["AuthenticationEntryPoint.commence(...)"]
-    F --> G["401 challenge hoặc redirect đăng nhập"]
-    E -- "Rồi" --> H["AccessDeniedHandler"]
+    A["Request to a protected resource"] --> B["Security filter chain"]
+    B --> C["AccessDeniedException or AuthenticationException"]
+    C --> D["ExceptionTranslationFilter / authentication filter"]
+    D --> E{"Is caller fully authenticated?"}
+    E -- "No" --> F["AuthenticationEntryPoint.commence(...)"]
+    F --> G["401 challenge or login redirect"]
+    E -- "Yes" --> H["AccessDeniedHandler"]
     H --> I["403 Forbidden"]
 ~~~
 
-Sơ đồ mô tả luồng điển hình của một request bị chặn bởi kiểm soát truy cập. Một số filter xác thực, chẳng hạn HTTP Basic hoặc Bearer token, có thể gọi entry point trực tiếp khi credentials không hợp lệ. Form login thường dùng `AuthenticationFailureHandler` cho lần gửi thông tin đăng nhập thất bại. Vì vậy, không phải mọi lỗi đăng nhập đều đi qua cùng một đường gọi.
+The diagram illustrates the typical flow for a request blocked by access control. Some authentication filters, such as HTTP Basic or Bearer token filters, may call the entry point directly when credentials are invalid. Form login typically uses `AuthenticationFailureHandler` when submitted form credentials fail. Therefore, not every login error follows the exact same call path.
 
-## 3. Phân biệt entry point, failure handler và access denied handler
+## 3. Distinguishing Entry Point, Failure Handler, and Access Denied Handler
 
-Ba thành phần này giải quyết ba tình huống khác nhau:
+These three components address three distinct situations:
 
-| Thành phần | Thời điểm | Kết quả thường thấy |
+| Component | When It Runs | Typical Result |
 | --- | --- | --- |
-| `AuthenticationEntryPoint` | Client cần bắt đầu xác thực để truy cập tài nguyên được bảo vệ; hoặc filter cần phản hồi một lỗi xác thực | `401`, challenge hoặc redirect |
-| `AuthenticationFailureHandler` | Người dùng gửi credentials qua một cơ chế đăng nhập như form login nhưng xác thực thất bại | Redirect về trang lỗi hoặc response tùy chỉnh |
-| `AccessDeniedHandler` | Người gọi đã xác thực nhưng không được phép truy cập | `403 Forbidden` |
+| `AuthenticationEntryPoint` | Client must start authentication to reach a protected resource, or a filter needs to respond to an authentication error | `401`, challenge, or redirect |
+| `AuthenticationFailureHandler` | User submits credentials via a login mechanism like form login and authentication fails | Redirect to error page or custom response |
+| `AccessDeniedHandler` | Caller is already authenticated but not permitted to access the resource | `403 Forbidden` |
 
-Ví dụ: một request không có credentials đến `/api/profile` có thể khiến `ExceptionTranslationFilter` gọi entry point. Một request HTTP Basic có mật khẩu sai có thể khiến `BasicAuthenticationFilter` gọi entry point. Còn một form login gửi mật khẩu sai thường gọi failure handler của `UsernamePasswordAuthenticationFilter`.
+For example, a request without credentials to `/api/profile` may trigger `ExceptionTranslationFilter` to call the entry point. An HTTP Basic request with a wrong password may cause `BasicAuthenticationFilter` to invoke the entry point. Meanwhile, a form login submission with a wrong password normally invokes `UsernamePasswordAuthenticationFilter`'s failure handler.
 
-**Không nên dùng entry point để thay thế mọi xử lý lỗi xác thực.** Nếu mục tiêu là kiểm thử form login thất bại, hãy kiểm tra failure handler. Nếu mục tiêu là kiểm thử người đã đăng nhập thiếu role, hãy kiểm tra access denied handler. Cần kiểm tra đúng thành phần tạo ra phản hồi trong luồng ứng dụng.
+**Do not use an entry point to stand in for all authentication error handling.** If your goal is testing failed form login, test the failure handler. If your goal is testing an authenticated user missing a role, test the access denied handler. Test whichever component actually produces the response in the application flow.
 
-### 401 và 403 trong các trường hợp thường gặp
+### 401 and 403 in Common Cases
 
-| Trạng thái người gọi | Ví dụ | Kết quả điển hình |
+| Caller State | Example | Typical Outcome |
 | --- | --- | --- |
-| Không có credentials | Gọi endpoint yêu cầu đăng nhập với HTTP Basic | `401` và challenge Basic |
-| Credentials không hợp lệ | HTTP Basic password sai | `401` và challenge Basic |
-| Bearer token thiếu hoặc không hợp lệ | Gọi resource server không có token hoặc token sai | Thường `401`, challenge Bearer |
-| Đã xác thực nhưng thiếu authority | User có `REPORT_READ` gọi endpoint yêu cầu `ADMIN` | `403` |
-| Anonymous truy cập URL cần đăng nhập trong web app form login | Trình duyệt mở trang cần xác thực | Thường redirect `302` đến trang login |
-| Request POST thiếu CSRF token khi CSRF bật | User có quyền nhưng request thiếu CSRF | Thường `403` trước khi kiểm tra quyền nghiệp vụ |
+| Missing credentials | Calling a protected endpoint configured with HTTP Basic | `401` and Basic challenge |
+| Invalid credentials | Wrong HTTP Basic password | `401` and Basic challenge |
+| Missing or invalid bearer token | Calling a resource server with no token or bad token | Usually `401`, Bearer challenge |
+| Authenticated but missing authority | User with `REPORT_READ` calls an `ADMIN` endpoint | `403` |
+| Anonymous accessing a protected URL in a form-login web app | Browser opens a page requiring login | Usually `302` redirect to the login page |
+| `POST` request missing CSRF token when CSRF is enabled | User has permission but request lacks CSRF | Usually `403` before business permission checks |
 
-Các status trong bảng là hành vi phổ biến, không phải cam kết bất biến. `AuthenticationEntryPoint`, `AccessDeniedHandler`, cấu hình CSRF, loại filter và content negotiation đều có thể làm thay đổi response.
+The status codes in this table reflect common defaults, not immutable guarantees. `AuthenticationEntryPoint`, `AccessDeniedHandler`, CSRF settings, filter types, and content negotiation can all alter the response.
 
-## 4. Kiểm thử AuthenticationEntryPoint trực tiếp
+## 4. Testing AuthenticationEntryPoint Directly
 
-Kiểm thử component trực tiếp giúp xác nhận response mà entry point tạo ra, độc lập với filter chain. Ví dụ sau dùng `HttpStatusEntryPoint` để trả `401`:
+Direct component tests verify the response an entry point creates independently of the filter chain. The next example uses `HttpStatusEntryPoint` to return `401`:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -128,11 +128,11 @@ class HttpStatusEntryPointTest {
 }
 ~~~
 
-Test này chỉ xác nhận status. `HttpStatusEntryPoint` không tự thêm challenge Basic hoặc JSON body. Nếu hợp đồng của API yêu cầu header hay nội dung cụ thể, hãy kiểm thử một entry point đáp ứng chính hợp đồng đó.
+This test verifies only the status code. `HttpStatusEntryPoint` does not add a Basic challenge or a JSON body on its own. If your API contract requires specific headers or content, test an entry point that implements that contract.
 
-### Kiểm thử BasicAuthenticationEntryPoint
+### Testing BasicAuthenticationEntryPoint
 
-`BasicAuthenticationEntryPoint` trả challenge cho client. Ví dụ test:
+`BasicAuthenticationEntryPoint` sends a challenge to the client. Test example:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -167,11 +167,11 @@ class BasicAuthenticationEntryPointTest {
 }
 ~~~
 
-Không nên assert toàn bộ header theo chuỗi quá cứng nếu ứng dụng cho phép thay đổi realm hoặc tham số challenge. Hãy kiểm tra scheme, realm và status cần thiết.
+Avoid overly brittle full-string equality assertions on the header if the application allows changing the realm or challenge parameters. Check the required scheme, realm, and status.
 
-## 5. Xây dựng entry point JSON cho REST API
+## 5. Building a JSON Entry Point for a REST API
 
-Một API thường cần response JSON thống nhất thay vì HTML redirect. Entry point tùy chỉnh có thể trả status `401`, content type JSON và một mã lỗi ổn định:
+An API usually needs a consistent JSON response rather than an HTML redirect. A custom entry point can return status `401`, a JSON content type, and a stable error code:
 
 ~~~java
 import java.io.IOException;
@@ -213,7 +213,7 @@ final class JsonAuthenticationEntryPoint implements AuthenticationEntryPoint {
 }
 ~~~
 
-Response ví dụ:
+Example response:
 
 ~~~json
 {
@@ -223,9 +223,9 @@ Response ví dụ:
 }
 ~~~
 
-Không đưa `authException.getMessage()` trực tiếp vào response công khai. Thông báo ngoại lệ có thể chứa chi tiết nội bộ hoặc thông tin không nên tiết lộ. Nếu cần correlation ID, hãy lấy từ cơ chế trace tin cậy của ứng dụng.
+Do not write `authException.getMessage()` directly into public responses. Exception messages can expose internal details or information that should remain private. If a correlation ID is needed, obtain it from the application's trusted tracing mechanism.
 
-### Kiểm thử JSON entry point
+### Testing the JSON Entry Point
 
 ~~~java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -267,11 +267,11 @@ class JsonAuthenticationEntryPointTest {
 }
 ~~~
 
-Assertion kiểm tra nội dung response theo các trường ổn định. Nếu thứ tự field JSON không phải một phần hợp đồng, đừng so sánh toàn bộ JSON dưới dạng chuỗi; có thể parse JSON rồi kiểm tra từng trường.
+Assertions verify the response body via stable fields. If JSON field order is not part of the contract, avoid comparing the entire JSON payload as a raw string; parse the JSON and assert individual fields.
 
-## 6. Cấu hình entry point cho SecurityFilterChain
+## 6. Configuring the Entry Point on SecurityFilterChain
 
-Ví dụ ứng dụng Servlet dùng HTTP Basic và entry point JSON:
+Servlet application example using HTTP Basic and the JSON entry point:
 
 ~~~java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -312,13 +312,13 @@ class ApiSecurityConfiguration {
 }
 ~~~
 
-Đặt entry point ở cấu hình HTTP Basic giúp filter dùng response đã chọn khi credentials Basic sai. Cấu hình `exceptionHandling(...)` đặt entry point mặc định cho trường hợp `ExceptionTranslationFilter` cần bắt đầu xác thực khi truy cập tài nguyên được bảo vệ. Khi ứng dụng kết hợp nhiều cơ chế xác thực, hãy kiểm tra entry point cụ thể của từng filter và matcher; một cấu hình mặc định không nhất thiết thay thế cấu hình riêng của mọi filter.
+Configuring the entry point on HTTP Basic ensures the filter uses that chosen response when Basic credentials fail. Configuring `exceptionHandling(...)` sets the default entry point when `ExceptionTranslationFilter` needs to initiate authentication for a protected resource. When an application combines multiple authentication mechanisms, check the specific entry point of each filter and matcher; a default configuration does not necessarily override every filter's own setting.
 
-Với form login, response khi form credentials sai thường do `AuthenticationFailureHandler` điều khiển. Entry point chủ yếu được gọi khi anonymous truy cập tài nguyên cần xác thực, chẳng hạn redirect đến trang login.
+With form login, the response to wrong form credentials is usually controlled by `AuthenticationFailureHandler`. The entry point is mainly invoked when an anonymous user accesses a protected resource, such as redirecting to the login page.
 
-## 7. Kiểm thử HTTP bằng MockMvc
+## 7. HTTP Testing with MockMvc
 
-Giả sử ứng dụng Spring Boot có `ApiSecurityConfiguration` ở trên, endpoint `GET /api/profile` yêu cầu đăng nhập và endpoint `GET /api/public/ping` cho phép truy cập công khai. Test context cũng cần có một `UserDetailsService` và `PasswordEncoder` hợp lệ để HTTP Basic hoạt động.
+Suppose a Spring Boot application has `ApiSecurityConfiguration` above, `GET /api/profile` requires login, and `GET /api/public/ping` is publicly accessible. The test context also needs a valid `UserDetailsService` and `PasswordEncoder` for HTTP Basic to operate.
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -373,11 +373,11 @@ class AuthenticationEntryPointHttpTest {
 }
 ~~~
 
-Đây là mẫu tích hợp phụ thuộc endpoint và bean test đã cấu hình. Nếu entry point JSON được dùng đúng, request anonymous và credentials Basic sai đều có thể trả `401` JSON. Test này chứng minh cấu hình entry point được áp dụng trong filter chain, khác với test trực tiếp `commence(...)`.
+This is an integration pattern depending on configured endpoints and test beans. When the JSON entry point is properly wired, both anonymous requests and bad Basic credentials return JSON `401`. This proves the entry point configuration is active in the filter chain, unlike testing `commence(...)` directly.
 
-### Phân biệt 403 do thiếu quyền
+### Distinguishing 403 for Missing Permissions
 
-Giả sử `/api/admin` yêu cầu `ROLE_ADMIN`. Khi người dùng đã xác thực nhưng không có quyền, response nên được xử lý bởi `AccessDeniedHandler`, không phải entry point:
+Suppose `/api/admin` requires `ROLE_ADMIN`. When a user is authenticated but lacks permission, the response should be handled by `AccessDeniedHandler`, not the entry point:
 
 ~~~java
 import org.springframework.security.test.context.support.WithMockUser;
@@ -390,23 +390,23 @@ void authenticatedUserWithoutAdminRoleReceives403() throws Exception {
 }
 ~~~
 
-`@WithMockUser` tạo sẵn `Authentication` trong `SecurityContext`, phù hợp để cô lập kiểm tra phân quyền. Nó không kiểm tra mật khẩu, `UserDetailsService` hoặc provider. Test này chỉ chứng minh người dùng đã được xem là xác thực nhưng thiếu quyền.
+`@WithMockUser` pre-populates an `Authentication` in `SecurityContext`, making it suitable for isolating authorization checks. It does not check passwords, `UserDetailsService`, or providers. This test only proves that a user treated as authenticated lacks the required permission.
 
-Nếu `POST` bị CSRF bảo vệ, request thiếu token cũng có thể trả `403` trước khi đến authorization rule. Khi kiểm tra entry point hoặc quyền nghiệp vụ, hãy gửi CSRF token hợp lệ khi cần:
+If a `POST` is protected by CSRF, a request without a token may also return `403` before authorization rules run. When testing the entry point or business permissions, send a valid CSRF token when required:
 
 ~~~java
 mockMvc.perform(post("/api/profile")
         .with(csrf())
         .with(user("lan").authorities(
                 new SimpleGrantedAuthority("PROFILE_WRITE"))))
-    .andExpect(status().isForbidden()); // nếu rule từ chối PROFILE_WRITE
+    .andExpect(status().isForbidden()); // if the rule denies PROFILE_WRITE
 ~~~
 
-Đoạn này là minh họa cho test authorization, cần import `csrf()`, `user(...)` và `SimpleGrantedAuthority`. Không diễn giải `403` do CSRF thành bằng chứng entry point hoạt động.
+This snippet illustrates an authorization test and requires importing `csrf()`, `user(...)`, and `SimpleGrantedAuthority`. Do not interpret a CSRF `403` as proof that the entry point works.
 
-## 8. Redirect entry point cho ứng dụng web
+## 8. Redirect Entry Point for Web Applications
 
-Với ứng dụng trình duyệt dùng form login, entry point có thể chuyển hướng anonymous đến trang đăng nhập:
+For browser applications using form login, the entry point can redirect anonymous users to the login page:
 
 ~~~java
 import org.springframework.security.web.authentication.LoginUrlAuthenticationEntryPoint;
@@ -415,7 +415,7 @@ LoginUrlAuthenticationEntryPoint entryPoint =
         new LoginUrlAuthenticationEntryPoint("/login");
 ~~~
 
-Khi truy cập một URL được bảo vệ, response thường là `302 Found` với header `Location: /login` (có thể bao gồm tham số lưu request hoặc context path tùy cấu hình). Test trực tiếp có thể xác nhận redirect:
+When accessing a protected URL, the response is typically `302 Found` with a `Location: /login` header (possibly including saved-request parameters or context path depending on configuration). Direct tests can verify the redirect:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -446,11 +446,11 @@ class LoginRedirectEntryPointTest {
 }
 ~~~
 
-Không nên dùng redirect entry point cho mọi API JSON. Một client máy thường mong nhận `401` có cấu trúc ổn định, không phải trang HTML đăng nhập. Ứng dụng phục vụ cả browser và API có thể chọn entry point theo `RequestMatcher` hoặc loại nội dung request.
+Avoid using a redirect entry point for JSON APIs. Machine clients normally expect a `401` with a stable structure, not an HTML login page. Applications serving both browsers and APIs can pick an entry point by `RequestMatcher` or request content type.
 
-## 9. DelegatingAuthenticationEntryPoint và nhiều loại client
+## 9. DelegatingAuthenticationEntryPoint and Multiple Client Types
 
-`DelegatingAuthenticationEntryPoint` cho phép chọn entry point theo `RequestMatcher`. Ví dụ, một ứng dụng có thể trả JSON cho `/api/**` và redirect cho trang web:
+`DelegatingAuthenticationEntryPoint` selects an entry point using `RequestMatcher`. For example, an application can return JSON for `/api/**` and redirect for web pages:
 
 ~~~java
 import java.util.LinkedHashMap;
@@ -474,34 +474,34 @@ entryPoint.setDefaultEntryPoint(
         new LoginUrlAuthenticationEntryPoint("/login"));
 ~~~
 
-Đoạn code minh họa việc chọn theo URL; các lớp matcher có thể khác theo phiên bản Spring Security. Trong test, cần kiểm tra ít nhất:
+This snippet illustrates URL-based selection; matcher classes may vary by Spring Security version. In tests, verify at least:
 
-- URL `/api/profile` gọi JSON entry point.
-- URL `/web/account` gọi redirect entry point mặc định.
-- URL khớp nhiều matcher dùng entry point đầu tiên theo thứ tự đã cấu hình.
+- URL `/api/profile` invokes the JSON entry point.
+- URL `/web/account` invokes the default redirect entry point.
+- A URL matching multiple matchers uses the first matching entry point in configured order.
 
-Nếu quyết định dựa trên `Accept` header, hãy kiểm tra các giá trị `application/json`, `text/html` và trường hợp không có header. Không dựa vào User-Agent làm căn cứ bảo mật.
+If deciding based on the `Accept` header, test `application/json`, `text/html`, and missing header cases. Never rely on `User-Agent` as a security boundary.
 
-## 10. Bearer token và phản hồi của resource server
+## 10. Bearer Tokens and Resource Server Responses
 
-Với OAuth2 Resource Server, `BearerTokenAuthenticationEntryPoint` tạo challenge Bearer theo giao thức. Những trường hợp phổ biến:
+With OAuth2 Resource Server, `BearerTokenAuthenticationEntryPoint` produces a protocol-compliant Bearer challenge. Common cases:
 
-| Tình huống | Response thường gặp |
+| Scenario | Typical Response |
 | --- | --- |
-| Không có bearer token trên endpoint yêu cầu xác thực | `401` và `WWW-Authenticate: Bearer` |
-| Token sai hoặc hết hạn | `401`, có thể có `error="invalid_token"` |
-| Token hợp lệ nhưng thiếu scope | `403`, thường có challenge `insufficient_scope` |
+| No bearer token on an endpoint requiring authentication | `401` and `WWW-Authenticate: Bearer` |
+| Invalid or expired token | `401`, potentially with `error="invalid_token"` |
+| Valid token but missing scope | `403`, typically with an `insufficient_scope` challenge |
 
-Để kiểm thử resource server:
+To test a resource server:
 
-- Dùng `jwt()` trong `spring-security-test` để tạo `JwtAuthenticationToken` giả lập và kiểm tra phân quyền.
-- Dùng token/decoder/validator phù hợp trong test tích hợp nếu cần xác minh chữ ký, issuer, audience, thời hạn hoặc entry point thực sự nhận lỗi từ bearer authentication.
+- Use `jwt()` in `spring-security-test` to construct a simulated `JwtAuthenticationToken` and test authorization.
+- Use real tokens/decoders/validators in integration tests when verifying signatures, issuer, audience, expiration, or that the entry point handles real bearer authentication errors.
 
-`jwt()` bỏ qua việc giải mã và xác minh chữ ký JWT. Vì vậy test `jwt().authorities(...)` nhận `403` hay `200` chỉ chứng minh logic authorization với ngữ cảnh giả lập, không chứng minh `BearerTokenAuthenticationEntryPoint` hay `JwtDecoder` xử lý token thật.
+`jwt()` skips decoding and verifying JWT signatures. Thus a `jwt().authorities(...)` test returning `403` or `200` proves only authorization logic under a simulated context—it does not prove `BearerTokenAuthenticationEntryPoint` or `JwtDecoder` processes real tokens properly.
 
-## 11. Entry point trong Spring WebFlux
+## 11. Entry Points in Spring WebFlux
 
-Ứng dụng Reactive dùng hợp đồng `ServerAuthenticationEntryPoint`, nhận `ServerWebExchange` và `AuthenticationException`, rồi trả `Mono<Void>`:
+Reactive applications use the `ServerAuthenticationEntryPoint` contract, taking `ServerWebExchange` and `AuthenticationException` and returning `Mono<Void>`:
 
 ~~~java
 public interface ServerAuthenticationEntryPoint {
@@ -511,13 +511,13 @@ public interface ServerAuthenticationEntryPoint {
 }
 ~~~
 
-Các triển khai thường gặp gồm:
+Common implementations include:
 
-- `HttpStatusServerEntryPoint`: trả status đã cấu hình.
-- `RedirectServerAuthenticationEntryPoint`: chuyển hướng đến trang đăng nhập.
-- Entry point tùy chỉnh: ghi response JSON qua `ServerHttpResponse`.
+- `HttpStatusServerEntryPoint`: returns a configured status.
+- `RedirectServerAuthenticationEntryPoint`: redirects to a login page.
+- Custom entry point: writes a JSON response via `ServerHttpResponse`.
 
-Ví dụ entry point JSON Reactive:
+Reactive JSON entry point example:
 
 ~~~java
 import java.util.Map;
@@ -564,11 +564,11 @@ final class JsonServerAuthenticationEntryPoint
 }
 ~~~
 
-Đây là ví dụ tối giản; response Reactive chỉ được ghi một lần. Trong ứng dụng thực, cần xử lý trường hợp response đã được commit và thống nhất chính sách lỗi serialization.
+This is a minimal example; Reactive responses can only be written once. In production applications, handle cases where the response is already committed and define a consistent serialization error policy.
 
-### Kiểm thử WebTestClient
+### Testing with WebTestClient
 
-Khi ứng dụng WebFlux cấu hình `SecurityWebFilterChain` dùng entry point JSON và endpoint `/api/profile` yêu cầu xác thực, có thể kiểm thử:
+When a WebFlux application configures a `SecurityWebFilterChain` with the JSON entry point and `/api/profile` requires authentication, you can test it as follows:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -597,38 +597,38 @@ class ReactiveAuthenticationEntryPointTest {
 }
 ~~~
 
-Test này cần chạy trong ứng dụng WebFlux thật có endpoint và cấu hình entry point tương ứng. Không ghép `MockMvc` với `SecurityFilterChain` Servlet vào test Reactive; hai stack có filter, request/response và entry point khác nhau.
+This test must run against a real WebFlux application with matching endpoints and entry point configuration. Never mix `MockMvc` with Servlet `SecurityFilterChain` in Reactive tests; the two stacks use different filters, request/response types, and entry points.
 
-## 12. Các lỗi thường gặp
+## 12. Common Pitfalls
 
-**Dùng entry point để kiểm tra mật khẩu.** `AuthenticationEntryPoint` chỉ tạo phản hồi khi cần bắt đầu xác thực. Kiểm tra mật khẩu thuộc về provider/manager hoặc failure handler của cơ chế đăng nhập.
+**Using an entry point to verify passwords.** `AuthenticationEntryPoint` only creates responses when authentication must begin. Password verification belongs to providers/managers or login failure handlers.
 
-**Trả 403 cho mọi request anonymous.** Với tài nguyên yêu cầu đăng nhập, HTTP Basic thường dùng `401` để client biết cần xác thực. `403` phù hợp hơn với người đã xác thực nhưng thiếu quyền, dù cấu hình cụ thể có thể tùy chỉnh.
+**Returning 403 for all anonymous requests.** For protected resources, HTTP Basic normally uses `401` so clients know authentication is needed. `403` fits authenticated callers lacking permissions, though specific configurations may vary.
 
-**Dùng redirect HTML cho API.** Client API thường không xử lý trang login. Hãy chọn entry point JSON hoặc challenge thích hợp cho `/api/**`.
+**Returning HTML redirects to APIs.** API clients generally cannot handle a login page. Choose a JSON entry point or an appropriate challenge for `/api/**`.
 
-**Bỏ sót WWW-Authenticate.** Với Basic/Bearer, test chỉ kiểm tra status `401` có thể bỏ qua challenge cần thiết cho client. Kiểm tra scheme và tham số cần thiết.
+**Omitting WWW-Authenticate.** For Basic/Bearer, a test checking only status `401` may miss a required client challenge. Assert the scheme and required parameters.
 
-**Làm lộ authException trong response.** Không trả nguyên văn exception message hoặc stack trace. Dùng mã lỗi công khai ổn định và lưu chi tiết chẩn đoán ở log an toàn.
+**Exposing authException in the response.** Never echo raw exception messages or stack traces. Use a stable public error code and keep diagnostic details in secure logs.
 
-**Nhầm AuthenticationFailureHandler với AuthenticationEntryPoint.** Form login gửi password sai thường đi qua failure handler; anonymous truy cập tài nguyên được bảo vệ thường gọi entry point. Kiểm thử đúng điểm vào của luồng.
+**Confusing AuthenticationFailureHandler with AuthenticationEntryPoint.** Submitting wrong form-login credentials typically triggers the failure handler; an anonymous user hitting a protected resource typically triggers the entry point. Test the right entry point of each flow.
 
-**Nhầm AccessDeniedHandler với entry point.** Người dùng đã xác thực nhưng thiếu quyền cần được xử lý bởi access denied handler. Nếu test nhận `403`, không kết luận entry point đã được gọi.
+**Confusing AccessDeniedHandler with the entry point.** An authenticated user lacking permissions should be handled by the access denied handler. If a test receives `403`, do not conclude the entry point ran.
 
-**Bỏ qua CSRF khi test POST.** `403` có thể xuất phát từ CSRF trước khi authorization chạy. Khi kiểm tra quyền, gửi CSRF hợp lệ; khi kiểm tra CSRF, cố ý bỏ token.
+**Ignoring CSRF when testing POST.** `403` can come from CSRF before authorization runs. Send valid CSRF tokens when testing permissions; omit the token intentionally when testing CSRF.
 
-**Chỉ test trực tiếp commence(...).** Test component không chứng minh entry point đã được gắn vào đúng filter chain. Cần ít nhất một test HTTP cho request anonymous.
+**Testing only commence(...) directly.** A component test does not prove the entry point is wired into the right filter chain. Include at least one HTTP test for an anonymous request.
 
-**Giả định Servlet và Reactive dùng chung interface.** `AuthenticationEntryPoint` dùng `HttpServletRequest/Response`; `ServerAuthenticationEntryPoint` dùng `ServerWebExchange` và `Mono<Void>`. Test cần dùng đúng stack.
+**Assuming Servlet and Reactive share the same interface.** `AuthenticationEntryPoint` uses `HttpServletRequest/Response`; `ServerAuthenticationEntryPoint` uses `ServerWebExchange` and `Mono<Void>`. Tests must target the right stack.
 
-## 13. Bài thực hành
+## 13. Practice Exercises
 
-1. Viết entry point JSON trả `401`, content type JSON và mã lỗi ổn định. Kiểm thử trực tiếp status, header và body; bảo đảm không đưa exception message nội bộ ra ngoài.
-2. Cấu hình HTTP Basic dùng entry point đó. Dùng `MockMvc` kiểm tra request không credentials và password sai đều trả `401` theo hợp đồng API.
-3. Thêm endpoint chỉ cho `ADMIN`. Dùng `@WithMockUser` với `ROLE_READER` để xác minh `403`; giải thích vì sao test này không đi qua entry point.
-4. Tạo ứng dụng web có form login. Kiểm tra anonymous được redirect đến `/login`, còn form credentials sai được xử lý bởi `AuthenticationFailureHandler`.
-5. Dùng `DelegatingAuthenticationEntryPoint` chọn JSON cho `/api/**` và redirect cho `/web/**`. Viết test chứng minh matcher chọn đúng entry point.
-6. Với resource server, phân biệt test `jwt()` dùng để kiểm tra authorization và test decoder/entry point để kiểm tra token không hợp lệ.
-7. Viết `ServerAuthenticationEntryPoint` Reactive trả JSON và dùng `WebTestClient` kiểm tra request anonymous.
+1. Write a JSON entry point returning `401`, JSON content type, and a stable error code. Test status, headers, and body directly; verify no internal exception messages leak out.
+2. Configure HTTP Basic to use that entry point. Use `MockMvc` to verify both missing credentials and wrong passwords return `401` matching the API contract.
+3. Add an `ADMIN`-only endpoint. Use `@WithMockUser` with `ROLE_READER` to verify `403`; explain why this test does not go through the entry point.
+4. Build a web app with form login. Verify that anonymous requests redirect to `/login`, while invalid form credentials are handled by `AuthenticationFailureHandler`.
+5. Use `DelegatingAuthenticationEntryPoint` to pick JSON for `/api/**` and redirect for `/web/**`. Write tests proving the matchers pick the right entry point.
+6. For a resource server, contrast a `jwt()` test used to check authorization with a decoder/entry-point test used to check invalid tokens.
+7. Write a Reactive `ServerAuthenticationEntryPoint` returning JSON and use `WebTestClient` to test an anonymous request.
 
-Một bộ kiểm thử tốt xác minh được **ai tạo response, response có đúng giao thức và nội dung không, và filter chain có thực sự gọi entry point đã cấu hình hay không**. Tách biệt `401`, `403`, redirect và lỗi đăng nhập giúp ứng dụng phản hồi nhất quán cho browser, REST client và resource server.
+A strong test suite verifies **who produces the response, whether the response matches protocol and content expectations, and whether the filter chain actually invokes the configured entry point**. Separating `401`, `403`, redirects, and login errors keeps application responses consistent across browsers, REST clients, and resource servers.

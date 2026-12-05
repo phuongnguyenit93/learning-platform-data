@@ -1,28 +1,28 @@
-# Mô phỏng broker/consumer gián đoạn và kiểm chứng phục hồi
+# Simulating Broker/Consumer Interruptions and Verifying Recovery
 
-Một hệ thống dùng **Spring AMQP** không thể được coi là đáng tin cậy chỉ vì `RabbitTemplate.convertAndSend(...)` không ném exception, hoặc một `@RabbitListener` đã chạy thành công trong điều kiện mạng bình thường. Ở production, RabbitMQ có thể restart, connection/channel bị đóng trong lúc publish, consumer bị kill sau khi database commit nhưng **trước ACK**, hoặc một message bị giao lại sau khi ứng dụng reconnect. Phục hồi an toàn nghĩa là hệ thống **không bỏ sót ý định xử lý**, không thực hiện trùng tác dụng nghiệp vụ và có thể quan sát những event còn chờ.
+A **Spring AMQP** system cannot be considered reliable merely because `RabbitTemplate.convertAndSend(...)` throws no exception or a `@RabbitListener` runs cleanly under healthy network conditions. In production, RabbitMQ can restart, connections/channels can drop mid-publish, a consumer can be killed after database commit yet **before ACK**, or a message can be redelivered after an application reconnects. Safe recovery means the system **never loses processing intent**, never applies duplicate business side effects, and keeps pending events observable.
 
-Bài thực hành tổng hợp này thuộc module **SPRING_AMQP**: tích hợp RabbitMQ với `RabbitTemplate`, `@RabbitListener`, exchange, queue và binding; định tuyến message, xác nhận giao nhận, retry, dead-letter, giao dịch và quan sát hệ thống để xây xử lý bất đồng bộ đáng tin cậy.
+This comprehensive lab belongs to the **SPRING_AMQP** module: integrating RabbitMQ with `RabbitTemplate`, `@RabbitListener`, exchanges, queues, and bindings; routing messages, confirming deliveries, handling retries, dead-lettering, transactions, and system observability to build reliable asynchronous processing.
 
-Chúng ta sẽ dựng **một môi trường thử nghiệm biệt lập** gồm RabbitMQ, PostgreSQL và một ứng dụng Spring Boot. Thay vì chỉ viết test giả lập trả về `IOException`, bài dùng thao tác **dừng/khởi động broker**, **dừng/khởi động listener** và **kết thúc đột ngột JVM sau DB commit nhưng trước ACK**. Mỗi tình huống có giả thuyết, thao tác fault injection, chỉ số cần đo và điều kiện PASS/FAIL rõ ràng.
+We will build **an isolated test environment** consisting of RabbitMQ, PostgreSQL, and a Spring Boot application. Rather than relying solely on unit mocks returning `IOException`, the lab uses **stopping/restarting the broker**, **pausing/resuming the listener**, and **abruptly halting the JVM after DB commit yet before ACK**. Every scenario specifies a hypothesis, fault-injection steps, metrics to inspect, and clear PASS/FAIL criteria.
 
-> **Phạm vi an toàn:** các lệnh `docker compose stop/kill/down` và fault injection trong bài **chỉ chạy với container của lab**, không chạy trên RabbitMQ, database hoặc service production. Tài khoản/mật khẩu minh họa chỉ dùng ở localhost, không mở RabbitMQ Management ra Internet.
+> **Safety Scope:** all `docker compose stop/kill/down` commands and fault injections in this lesson **run strictly against lab containers**, never against production RabbitMQ, databases, or services. Sample credentials are for localhost use only; never expose RabbitMQ Management to the Internet.
 
-## 1. Sau bài học phải chứng minh được điều gì?
+## 1. What Must Be Proven After This Lesson?
 
-| Mã | Bất biến cần kiểm chứng | Cơ chế |
+| Code | Invariant to Verify | Mechanism |
 |---|---|---|
-| **I1** | API đã ghi nhận event vào DB thì **ý định gửi vẫn tồn tại** khi RabbitMQ down | Transactional outbox |
-| **I2** | Chỉ đánh dấu outbox là gửi xong sau khi có publisher confirm phù hợp, đồng thời kiểm tra returned message | Correlated confirms + mandatory returns |
-| **I3** | Message đã tới queue nhưng chưa ACK vẫn có cơ hội được xử lý sau consumer restart | Durable queue, persistent message, manual ACK, redelivery |
-| **I4** | Consumer đã DB commit nhưng chưa ACK có thể xử lý lại cùng event **mà không tạo business effect lần hai** | Inbox/unique constraint trong cùng DB transaction |
-| **I5** | Message lỗi vĩnh viễn không quay vòng `requeue` vô hạn | Reject/NACK không requeue, dead-letter/parking |
-| **I6** | Khi broker phục hồi, listener và publisher tiếp tục hoạt động mà không cần xóa queue hay restart toàn hệ thống trong kịch bản thông thường | Spring AMQP connection/listener recovery |
-| **I7** | Có thể phân biệt “event đang chờ gửi”, “đã được broker xác nhận”, “đã được xử lý nghiệp vụ” và “đang ở DLQ” | Outbox, inbox/business table, broker metrics |
+| **I1** | Once the API records an event in the DB, **send intent survives** even when RabbitMQ is down | Transactional outbox |
+| **I2** | Mark the outbox row sent only after an appropriate publisher confirm and checking returned messages | Correlated confirms + mandatory returns |
+| **I3** | Messages already in a queue yet unacked still get processed after consumer restart | Durable queue, persistent message, manual ACK, redelivery |
+| **I4** | A consumer that committed DB yet crashed before ACK can re-process the same event **without applying the business effect twice** | Inbox / unique constraint inside the same DB transaction |
+| **I5** | Permanent-failure messages never loop infinitely on `requeue` | Reject/NACK without requeue, dead-letter/parking |
+| **I6** | When the broker recovers, listeners and publishers resume without deleting queues or restarting the whole app in normal outage cases | Spring AMQP connection/listener recovery |
+| **I7** | Ability to distinguish "pending send", "broker confirmed", "business processed", and "in DLQ" | Outbox, inbox/business table, broker metrics |
 
-**Không khẳng định exactly-once delivery.** Thông thường RabbitMQ với ACK/confirm cho phép thiết kế hướng tới **at-least-once**. Event vẫn có thể được publish hoặc deliver nhiều lần ở một số cửa sổ lỗi; mục tiêu của lab là **exactly-once business effect trong database minh họa**, thông qua unique key và transaction.
+**Never claim exactly-once delivery.** Standard RabbitMQ with ACKs/confirms supports **at-least-once** design. Events can still be published or delivered multiple times across certain failure windows; the lab's goal is an **exactly-once business effect in the sample database** via unique keys and transactions.
 
-### 1.1. Kiến trúc bài lab
+### 1.1. Lab Architecture
 
 ~~~mermaid
 flowchart LR
@@ -36,16 +36,16 @@ flowchart LR
     L --> TX["BusinessService @Transactional"]
     TX --> INBOX["lab_processed"]
     TX --> EFFECT["lab_business_effect"]
-    L -->|"ACK sau commit"| Q
+    L -->|"ACK after commit"| Q
     L -->|"reject/requeue=false"| DLX["lab.parking.x"]
     DLX --> PARK["lab.parking.q"]
 ~~~
 
-Lab dùng **một** Spring Boot instance để dễ kiểm soát; API, relay và consumer ở cùng process nhưng xử lý trên các luồng khác nhau. Điều này rất hữu ích để tạo tình huống **cả relay và consumer có thể bị ngắt giữa hai thao tác**. Trong production, việc chạy nhiều instance cần thêm lease/claim cho outbox và cơ chế phối hợp không trùng công việc.
+The lab uses **one** Spring Boot instance for straightforward control; API, relay, and consumer live in the same process on separate threads. This is convenient for demonstrating **both relay and consumer being interrupted mid-flight**. In production, running multiple instances requires outbox claim/lease coordination to avoid duplicate work.
 
-## 2. Hiểu các cửa sổ lỗi trước khi chạy lệnh
+## 2. Understanding Failure Windows Before Running Commands
 
-### 2.1. Publisher confirm không phải consumer ACK
+### 2.1. Publisher Confirm Is Not Consumer ACK
 
 ~~~mermaid
 sequenceDiagram
@@ -54,52 +54,52 @@ sequenceDiagram
     participant R as Outbox relay
     participant B as RabbitMQ
     participant C as Consumer
-    API->>DB: COMMIT event vào outbox
+    API->>DB: COMMIT event to outbox
     R->>B: Publish persistent message
     B-->>R: Confirm ACK
-    R->>DB: Đánh dấu outbox.sent_at
+    R->>DB: Update outbox.sent_at
     B->>C: Delivery
     C->>DB: COMMIT business effect + inbox
     C-->>B: Consumer basicAck
 ~~~
 
-**Hai xác nhận khác nhau:**
+**Two distinct confirmations:**
 
-- **Publisher confirm**: broker xác nhận publish theo cấu hình/guarantee tương ứng; không chứng minh consumer đã xử lý.
-- **Consumer ACK**: consumer xác nhận delivery đã được xử lý; không phải transaction nguyên tử giữa RabbitMQ và PostgreSQL.
+- **Publisher confirm**: broker confirms the publish per its configured guarantees; does not prove the consumer ran.
+- **Consumer ACK**: consumer confirms the delivery was processed; not an atomic transaction between RabbitMQ and PostgreSQL.
 
-### 2.2. Vì sao phải dùng outbox và inbox?
+### 2.2. Why Are Both Outbox and Inbox Required?
 
-Giả sử service đã commit đơn hàng nhưng RabbitMQ chưa sẵn sàng. Nếu API chỉ `convertAndSend` rồi ném lỗi, ta phải biết có thể trả response gì và lưu ý định gửi ở đâu. Outbox giải quyết bằng cách **ghi ý định gửi vào database trong cùng transaction với dữ liệu nguồn**.
+Suppose a service commits an order while RabbitMQ is unavailable. If the API just calls `convertAndSend` and throws, you face a dilemma about what HTTP response to return and where the send intent went. The outbox solves this by **persisting send intent in the database in the same transaction as the source data**.
 
-Ở phía nhận, nếu DB commit thành công nhưng JVM chết trước `basicAck`, broker sẽ coi delivery chưa xác nhận và **có thể giao lại** sau khi connection đóng. Inbox dùng `eventId` làm khóa duy nhất để lần nhận lại không áp dụng tác dụng nghiệp vụ lần hai.
+On the receiving side, if the DB commits yet the JVM dies before `basicAck`, the broker considers the delivery unsettled and **may redeliver** once the connection closes. The inbox uses `eventId` as a unique key so redeliveries never apply the business effect a second time.
 
 ~~~text
-Relay crash sau broker confirm nhưng trước outbox SENT
-    -> event còn PENDING, có thể publish lại.
+Relay crashes after broker confirm yet before outbox SENT
+    -> event stays PENDING, may be republished.
 
-Consumer crash sau DB COMMIT nhưng trước RabbitMQ ACK
-    -> broker có thể redeliver cùng event.
+Consumer crashes after DB COMMIT yet before RabbitMQ ACK
+    -> broker may redeliver the same event.
 
-Inbox(eventId UNIQUE) và business effect trong một transaction
-    -> xử lý lặp vẫn an toàn ở tầng database.
+Inbox(eventId UNIQUE) and business effect inside one transaction
+    -> repeated processing remains safe at the database layer.
 ~~~
 
-**Quan trọng:** giải pháp minh họa bảo vệ một transaction trong **cùng PostgreSQL**. Nếu consumer còn gửi email, gọi cổng thanh toán hoặc HTTP API khác, cần idempotency key của bên thứ ba hoặc một outbox/workflow riêng; unique key trong DB không tự rollback tác dụng ngoài DB.
+**Important:** this sample protects a transaction inside the **same PostgreSQL instance**. If the consumer also sends emails, hits payment gateways, or calls external HTTP APIs, pass a third-party idempotency key or use a separate outbox/workflow; a DB unique key cannot roll back external side effects.
 
-## 3. Yêu cầu môi trường và giới hạn của lab
+## 3. Environment Requirements and Lab Limits
 
-Bạn cần:
+You need:
 
-- JDK **17 trở lên** và Maven tương thích với Spring Boot được chọn.
-- Docker Engine + Docker Compose v2, đủ quyền chạy container.
-- Spring Boot 3.x với `spring-boot-starter-amqp`, `spring-boot-starter-web` và `spring-boot-starter-jdbc`; bài dùng các API Spring AMQP 0-9-1 phổ biến ở dòng 3.x.
-- Khả năng gửi HTTP request (ví dụ `curl.exe` trên PowerShell hoặc `curl` trên Linux/macOS).
-- Dung lượng đĩa đủ cho hai volumes Docker của RabbitMQ và PostgreSQL.
+- JDK **17 or newer** and a Maven version compatible with the chosen Spring Boot release.
+- Docker Engine + Docker Compose v2 with permission to run containers.
+- Spring Boot 3.x with `spring-boot-starter-amqp`, `spring-boot-starter-web`, and `spring-boot-starter-jdbc`; this lesson uses standard Spring AMQP 0-9-1 APIs from the 3.x line.
+- Ability to send HTTP requests (e.g., `curl.exe` on PowerShell or `curl` on Linux/macOS).
+- Sufficient disk space for two Docker volumes (RabbitMQ and PostgreSQL).
 
-Trong ví dụ POM bên dưới dùng **Spring Boot 3.5.0** để minh họa bộ API nhất quán. Khi áp dụng thật, chọn **bản vá còn được hỗ trợ** tương thích với môi trường, thay vì giữ nguyên một version chỉ vì xuất hiện trong bài.
+The sample POM below uses **Spring Boot 3.5.0** to illustrate a consistent API set. For real projects, pick an **actively supported patch release** compatible with your environment rather than pinning an old version solely because it appeared in an example.
 
-### 3.1. Cấu trúc dự án minh họa
+### 3.1. Illustrative Project Structure
 
 ~~~text
 rabbit-recovery-lab/
@@ -119,11 +119,11 @@ rabbit-recovery-lab/
     schema.sql
 ~~~
 
-**Định hướng tái lập:** các đoạn mã ở phần tiếp theo được viết thành từng file tương ứng. Tất cả class đặt trong package `com.example.recovery`. Phần test fault injection có thể cố ý kết thúc JVM và làm Maven báo lỗi; đó là **kết quả được chờ đợi** của một kịch bản, không phải bằng chứng build sai.
+**Reproducibility note:** the code blocks below correspond to their respective files, all in package `com.example.recovery`. Fault-injection tests intentionally halt the JVM and cause Maven to report a non-zero exit—that is the **expected outcome** of the scenario, not a build failure.
 
-## 4. Khởi động RabbitMQ và PostgreSQL bằng Docker Compose
+## 4. Starting RabbitMQ and PostgreSQL with Docker Compose
 
-File `compose.yaml`:
+`compose.yaml`:
 
 ~~~yaml
 services:
@@ -165,18 +165,18 @@ volumes:
   postgres-lab-data:
 ~~~
 
-Khởi động:
+Start up:
 
 ~~~bash
 docker compose up -d
 docker compose ps
 ~~~
 
-Sau khi healthcheck ổn định, RabbitMQ Management UI ở `http://127.0.0.1:15672`, đăng nhập bằng **lab / lab-only-password**. Các cổng được bind vào **loopback**, không xuất bản toàn mạng. Nếu máy đã dùng cổng 5432/5672/15672, đổi host-side port và cập nhật cấu hình Spring tương ứng.
+Once healthchecks settle, the RabbitMQ Management UI is at `http://127.0.0.1:15672` (`lab` / `lab-only-password`). Ports bind strictly to **loopback**, not exposed externally. If ports 5432/5672/15672 are already occupied on your machine, change host-side ports and update Spring config accordingly.
 
-**Lưu ý persistence:** `docker compose stop` và `docker compose start` giữ lại volumes và dữ liệu. `docker compose down` mặc định không xóa named volumes, nhưng **`docker compose down -v` sẽ xóa dữ liệu lab**. Không dùng `down -v` khi còn muốn đối chiếu kết quả giữa các lần chạy.
+**Persistence note:** `docker compose stop` and `docker compose start` preserve volumes and data. `docker compose down` preserves named volumes by default, whereas **`docker compose down -v` deletes all lab data**. Do not run `down -v` while still comparing results across runs.
 
-### 4.1. Kiểm tra broker thực tế trước khi fault injection
+### 4.1. Verifying the Broker Before Fault Injection
 
 ~~~bash
 docker compose exec rabbitmq rabbitmq-diagnostics -s listeners
@@ -184,11 +184,11 @@ docker compose exec rabbitmq rabbitmqctl status
 docker compose exec postgres pg_isready -U lab -d recoverylab
 ~~~
 
-Kết quả cần thấy: RabbitMQ nhận kết nối AMQP ở cổng cấu hình và Management UI hoạt động; PostgreSQL đã sẵn sàng. Nếu broker chưa healthy, **không** kết luận Spring AMQP recovery lỗi chỉ vì một test gửi sớm hơn thời điểm broker sẵn sàng.
+Expected: RabbitMQ accepts AMQP connections on the configured port, Management UI responds, and PostgreSQL is ready. If the broker is not healthy yet, do **not** blame Spring AMQP recovery just because an early test fired before readiness.
 
-## 5. Khai báo ứng dụng Spring Boot
+## 5. Declaring the Spring Boot Application
 
-### 5.1. pom.xml
+### 5.1. `pom.xml`
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -253,9 +253,9 @@ Kết quả cần thấy: RabbitMQ nhận kết nối AMQP ở cổng cấu hìn
 </project>
 ~~~
 
-Dependency `spring-rabbit-test` ở scope test là tùy chọn hỗ trợ mở rộng bài thực hành thành integration tests. Lab chính dùng Spring Boot và Docker Compose; **không cần thêm RabbitMQ Stream Protocol hoặc AMQP 1.0 client**.
+The `spring-rabbit-test` test dependency is optional for extending the lab into automated integration tests. The main lab uses Spring Boot and Docker Compose; **no RabbitMQ Stream Protocol or AMQP 1.0 client is needed**.
 
-### 5.2. application.yml
+### 5.2. `application.yml`
 
 ~~~yaml
 server:
@@ -299,22 +299,22 @@ lab:
     poll-ms: 1000
 ~~~
 
-**Lý do cố tình đặt concurrency=1 và prefetch=1:** việc quan sát “message nào đang chờ ACK” dễ hơn khi chưa có nhiều delivery in-flight. Sau khi PASS, có thể tăng số consumer để chứng minh idempotency dưới concurrency. Với `acknowledge-mode: manual`, **listener phải gọi ACK/NACK rõ ràng**; cấu hình `default-requeue-rejected` không thay thế trách nhiệm ACK của code.
+**Why deliberately set `concurrency=1` and `prefetch=1`?** It is much easier to observe "which message is awaiting ACK" without dozens of deliveries in flight. After passing, raise concurrency to prove idempotency under parallel load. With `acknowledge-mode: manual`, **the listener must call ACK/NACK explicitly**; `default-requeue-rejected` does not replace manual settlement in your code.
 
-Chú ý phần này:
+Key properties here:
 
-- `publisher-confirm-type: correlated`: kết quả publish được gắn với `CorrelationData`.
-- `publisher-returns: true` và `mandatory: true`: phát hiện exchange nhận publish nhưng message **không route được tới queue**.
-- `connection-timeout` là timeout kết nối, **khác** timeout chờ publisher confirm.
-- `requested-heartbeat` giúp phát hiện connection không còn hoạt động; không phải một cam kết phục hồi trong đúng 20 giây.
-- `server.shutdown: graceful` dùng khi process được dừng bình thường. Lệnh fault injection `Runtime.halt` ở phần sau **cố ý bỏ qua graceful shutdown**.
+- `publisher-confirm-type: correlated`: links publish outcomes to `CorrelationData`.
+- `publisher-returns: true` and `mandatory: true`: catches cases where the exchange accepts a publish that **cannot route to any queue**.
+- `connection-timeout` bounds TCP connection establishment, **different** from publisher confirm wait timeout.
+- `requested-heartbeat` helps detect dead connections; it is not a guarantee of recovery in exactly 20 seconds.
+- `server.shutdown: graceful` applies on normal process stops. The `Runtime.halt` fault injection later **intentionally bypasses graceful shutdown**.
 
-Tài khoản demo ở đây chỉ dành cho máy local. Với triển khai thực, mật khẩu phải lấy từ secret manager/environment, dùng TLS, phân quyền theo virtual host và không public RabbitMQ Management UI.
+Demo credentials here are strictly for localhost. Real deployments must load passwords from a secret manager/env, enable TLS, enforce per-vhost permissions, and keep RabbitMQ Management UI private.
 
-### 5.3. schema.sql
+### 5.3. `schema.sql`
 
 ~~~sql
--- Ý định publish: một hàng cho một eventId.
+-- Publish intent: one row per eventId.
 CREATE TABLE IF NOT EXISTS lab_outbox (
     event_id VARCHAR(64) PRIMARY KEY,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -323,13 +323,13 @@ CREATE TABLE IF NOT EXISTS lab_outbox (
     next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
--- Inbox: đánh dấu event đã xử lý, cùng transaction với business effect.
+-- Inbox: marks processed event in the same transaction as business effect.
 CREATE TABLE IF NOT EXISTS lab_processed (
     event_id VARCHAR(64) PRIMARY KEY,
     processed_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
--- Tác dụng nghiệp vụ minh họa: một event chỉ tạo một hàng.
+-- Illustrative business effect: one row per event.
 CREATE TABLE IF NOT EXISTS lab_business_effect (
     event_id VARCHAR(64) PRIMARY KEY,
     applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
@@ -340,13 +340,13 @@ CREATE INDEX IF NOT EXISTS lab_outbox_ready_idx
     WHERE sent_at IS NULL;
 ~~~
 
-Các `CREATE TABLE IF NOT EXISTS` giúp restart app không xóa bảng và làm lại từ đầu. Đây là schema dành cho **PostgreSQL**; không thể copy nguyên `ON CONFLICT DO NOTHING`/`TIMESTAMPTZ` sang mọi database.
+`CREATE TABLE IF NOT EXISTS` ensures restarting the app does not wipe tables and start over. This schema targets **PostgreSQL**; `ON CONFLICT DO NOTHING`/`TIMESTAMPTZ` syntax is not portable verbatim to all databases.
 
-Nếu business thực tế còn ghi `orders` hay `invoices`, thao tác cập nhật business table và ghi inbox phải được bao trong **cùng DB transaction**. Ở lab, bảng `lab_business_effect` đại diện cho tác dụng đó.
+In real domains writing `orders` or `invoices`, business updates and inbox inserts must share **the same DB transaction**. In the lab, `lab_business_effect` represents that mutation.
 
-## 6. Spring AMQP topology: exchange, queue, binding và parking
+## 6. Spring AMQP Topology: Exchange, Queue, Binding, and Parking
 
-File `RabbitTopology.java`:
+`RabbitTopology.java`:
 
 ~~~java
 package com.example.recovery;
@@ -412,13 +412,13 @@ public class RabbitTopology {
 }
 ~~~
 
-Khi RabbitMQ đã sẵn sàng, `RabbitAdmin` do Spring Boot tạo có thể khai báo những `Queue`, `Exchange` và `Binding` beans này. Với broker restart, **durable topology được lưu bền vững** nếu broker và storage hoạt động đúng; cũng cần quan sát Spring AMQP listener tự reconnect và đăng ký lại.
+Once RabbitMQ is ready, Spring Boot's `RabbitAdmin` declares these `Queue`, `Exchange`, and `Binding` beans. Across broker restarts, **durable topology persists** if the broker and storage are intact; also observe Spring AMQP listeners automatically reconnecting and re-subscribing.
 
-**Lưu ý:** `durable queue` và `persistent message` là hai thuộc tính khác nhau. Đây là bài lab nên sử dụng cả hai, cộng với publisher confirms. Trong production cần đánh giá loại queue (classic/quorum), replication, ổ đĩa, recovery/failover và chính sách durability theo SLO.
+**Note:** `durable` queue and `persistent` message are distinct properties. The lab uses both along with publisher confirms. Production should evaluate queue type (classic/quorum), replication, disk durability, failover, and retention policies against SLOs.
 
-## 7. Tạo Spring Boot app và API ghi ý định gửi
+## 7. Building the Spring Boot App and Intent-Intake API
 
-File `RecoveryLabApplication.java`:
+`RecoveryLabApplication.java`:
 
 ~~~java
 package com.example.recovery;
@@ -436,7 +436,7 @@ public class RecoveryLabApplication {
 }
 ~~~
 
-File `EventIntakeService.java`:
+`EventIntakeService.java`:
 
 ~~~java
 package com.example.recovery;
@@ -464,13 +464,13 @@ public class EventIntakeService {
 }
 ~~~
 
-API `enqueue` **chỉ ghi ý định vào DB**; nó không đợi broker. Do đó, khi RabbitMQ bị dừng, một request mới vẫn có thể được ghi nhận nếu PostgreSQL và ứng dụng còn hoạt động. Cụm “API đã chấp nhận request” trong bài nghĩa là **DB transaction đã commit**; chưa có nghĩa message đã đến broker hoặc consumer xử lý xong.
+The `enqueue` API **only writes the intent to the DB**; it does not wait on the broker. Thus while RabbitMQ is stopped, new requests are still accepted as long as PostgreSQL and the app are up. "API accepted the request" here means **the DB transaction committed**, not that the message reached the broker or was processed by the consumer.
 
-Với nghiệp vụ thực, việc thay đổi đơn hàng và `INSERT INTO lab_outbox` phải nằm trong **cùng transaction**; dùng hai transaction riêng sẽ mở cửa sổ “DB đã thay đổi nhưng không có event”.
+In real domains, mutating the order and `INSERT INTO lab_outbox` must share **the same transaction**; separate transactions open a window where "DB mutated without an event".
 
-## 8. Outbox relay: chỉ xóa trạng thái PENDING sau publisher confirm
+## 8. Outbox Relay: Clear `PENDING` Only After Publisher Confirm
 
-File `OutboxRelay.java`:
+`OutboxRelay.java`:
 
 ~~~java
 package com.example.recovery;
@@ -505,8 +505,8 @@ public class OutboxRelay {
 
     @Scheduled(fixedDelayString = "${lab.outbox.poll-ms:1000}")
     public void relayPending() {
-        // Lab chỉ có một relay process.
-        // Production nhiều instances cần claim/lease và SKIP LOCKED.
+        // Lab runs a single relay process.
+        // Multi-instance production needs claim/lease + SKIP LOCKED.
         List<String> ids = jdbc.queryForList("""
                 SELECT event_id FROM lab_outbox
                 WHERE sent_at IS NULL
@@ -563,31 +563,31 @@ public class OutboxRelay {
 
         if (!confirm.isAck() || attempt.getReturned() != null) {
             throw new IllegalStateException(
-                    "publish NACK hoặc không route được eventId=" + id);
+                    "publish NACK or unroutable eventId=" + id);
         }
     }
 }
 ~~~
 
-Điều quan trọng nằm ở **thứ tự**:
+What matters is the **exact sequence**:
 
-1. Ghi outbox trước.
-2. `RabbitTemplate.send` với message ID ổn định.
-3. Chờ `CorrelationData` xác nhận, đồng thời kiểm tra `getReturned()` (khi `mandatory` và returns đã bật).
-4. **Sau đó** mới cập nhật `sent_at`.
+1. Write to outbox first.
+2. `RabbitTemplate.send` with a stable message ID.
+3. Await `CorrelationData` confirm while also checking `getReturned()` (with `mandatory` and returns active).
+4. **Only afterward**, update `sent_at`.
 
-Nếu connection đứt khi chưa nhận confirm, relay **không thể khẳng định broker có nhận message hay chưa**. Trong ví dụ, nó giữ outbox PENDING và thử lại sau 5 giây. Điều đó có thể tạo **publish trùng**; đây là lý do consumer phải idempotent.
+If the connection drops before the confirm arrives, the relay **cannot tell whether the broker received the message**. Here, it leaves the row pending and retries after 5 seconds. That can cause **duplicate publishes**, which is why the consumer must be idempotent.
 
-**Ranh giới giữa demo và production:**
+**Demo vs. production boundaries:**
 
-- Lab dùng **một instance** và một scheduler. Production có nhiều pods/threads cần claim/lease (ví dụ transaction với `FOR UPDATE SKIP LOCKED`, lease timeout hoặc job coordinator) để giảm gửi trùng.
-- `INTERVAL '5 seconds'` chỉ là backoff cố định để dễ quan sát; production thường dùng exponential backoff, jitter, retry limits và cảnh báo event bị kẹt.
-- Nếu database lỗi **sau khi confirm nhưng trước khi cập nhật `sent_at`**, lần sau vẫn có thể publish lại. Đây là failure window bình thường của outbox; đừng đánh dấu `SENT` trước confirm để “xóa” duplicate bằng cách đánh đổi nguy cơ mất event.
-- Publisher confirms chỉ có tác dụng khi ConnectionFactory/template đã cấu hình tương ứng. Khi chuyển sang broker/API khác, phải định nghĩa lại điều kiện “accepted”.
+- The lab runs **one instance** and one scheduler. Multi-pod/multi-thread production needs claim/lease coordination (e.g., `FOR UPDATE SKIP LOCKED`, lease expiration, or job coordinators) to minimize duplicate sends.
+- `INTERVAL '5 seconds'` is a fixed delay for easy observation; production uses exponential backoff, jitter, retry limits, and stuck-event alerts.
+- If the DB fails **after confirm yet before updating `sent_at`**, the next poll republishes. That is an expected outbox failure window; never mark `SENT` before confirm just to "hide" duplicates at the cost of losing events.
+- Publisher confirms apply only when `ConnectionFactory` and template are configured for them. Switching brokers/APIs requires redefining what "accepted" means.
 
-## 9. Consumer inbox: transaction nghiệp vụ và manual ACK
+## 9. Consumer Inbox: Business Transaction and Manual ACK
 
-File `BusinessService.java`:
+`BusinessService.java`:
 
 ~~~java
 package com.example.recovery;
@@ -613,7 +613,7 @@ public class BusinessService {
                 """, eventId);
 
         if (inserted == 0) {
-            // Event đã được xử lý và commit trước đó.
+            // Event was already processed and committed earlier.
             return false;
         }
 
@@ -622,18 +622,18 @@ public class BusinessService {
                 VALUES (?)
                 """, eventId);
         return true;
-        // Transaction commit khi method hoàn tất qua Spring proxy.
+        // Transaction commits when method returns through the Spring proxy.
     }
 }
 ~~~
 
-Hai thao tác `INSERT INTO lab_processed` và `INSERT INTO lab_business_effect` cùng chạy trong **một PostgreSQL transaction** do `@Transactional` bao quanh. Nếu insert business thất bại, row inbox cũng rollback. Nếu event đã có trong inbox, method trả `false` và **không thực hiện business effect lại**.
+Both `INSERT INTO lab_processed` and `INSERT INTO lab_business_effect` run inside **one PostgreSQL transaction** via `@Transactional`. If the business insert fails, the inbox row rolls back too. If the event already exists in the inbox, the method returns `false` and **skips repeating the business effect**.
 
-**Không chuyển `@Transactional` từ service sang một method được gọi nội bộ bằng `this.applyOnce(...)`** rồi mặc định Spring proxy sẽ có hiệu lực. Ở đây listener gọi một bean `BusinessService` khác, nên transaction proxy được áp dụng đúng theo cấu hình Spring.
+**Never move `@Transactional` into an internal `this.applyOnce(...)` call** expecting the Spring proxy to run. Here the listener invokes a separate `BusinessService` bean, ensuring Spring's transaction proxy intercepts the call.
 
-### 9.1. Fault switch: tạo hai lỗi có chủ đích
+### 9.1. Fault Switch: Injecting Two Deliberate Failures
 
-File `LabFaultSwitch.java`:
+`LabFaultSwitch.java`:
 
 ~~~java
 package com.example.recovery;
@@ -664,11 +664,11 @@ public class LabFaultSwitch {
 }
 ~~~
 
-Hai cờ tồn tại **trong RAM của JVM**. `take...()` chỉ kích hoạt một lần; sau restart, cờ được tạo lại với giá trị `false`. Nhờ đó, message redeliver sau crash sẽ không lặp lại fault injection vô hạn.
+Both flags live **in JVM RAM**. `take...()` triggers once and resets; after a restart, flags reinitialize to `false`. That keeps redelivered messages after a crash from repeating the fault infinitely.
 
-### 9.2. Manual ACK sau khi DB đã commit
+### 9.2. Manual ACK After DB Commit
 
-File `OrdersListener.java`:
+`OrdersListener.java`:
 
 ~~~java
 package com.example.recovery;
@@ -725,11 +725,11 @@ public class OrdersListener {
                 log.error("LAB_CRASH_AFTER_COMMIT eventId={}", id);
                 System.out.flush();
                 System.err.flush();
-                Runtime.getRuntime().halt(137); // CHỈ TRONG LAB!
+                Runtime.getRuntime().halt(137); // LAB ONLY!
             }
         } catch (RuntimeException error) {
             log.warn("REJECT eventId={} error={}", id, error.toString());
-            channel.basicReject(tag, false); // Không requeue; vào DLX.
+            channel.basicReject(tag, false); // Do not requeue; goes to DLX.
             return;
         }
 
@@ -739,28 +739,28 @@ public class OrdersListener {
 }
 ~~~
 
-**Luồng xử lý an toàn:**
+**Safe execution flow:**
 
-1. Lấy `deliveryTag` trên **đúng channel của delivery**.
-2. Parse/validate event.
-3. Gọi `BusinessService.applyOnce` qua bean riêng; DB commit **trước khi method trả về**.
-4. Nếu fault switch bật, JVM bị kết thúc **trước `basicAck`**.
-5. Nếu không lỗi, `channel.basicAck(tag,false)` xác nhận delivery.
-6. Lỗi validation/business sẽ `basicReject(tag,false)` để chuyển vào DLX/parking, không tạo requeue loop.
+1. Read `deliveryTag` on the **delivery's exact channel**.
+2. Parse/validate the event.
+3. Call `BusinessService.applyOnce` on the separate bean; DB commits **before the method returns**.
+4. If the fault switch is armed, halt the JVM **before `basicAck`**.
+5. Otherwise, `channel.basicAck(tag, false)` settles the delivery.
+6. Validation/business failures call `basicReject(tag, false)` to move to DLX/parking without a requeue loop.
 
-**Vì sao không bắt mọi Exception rồi ACK?** Nếu DB rollback mà listener ACK, event có thể mất tác dụng nghiệp vụ. Còn nếu listener NACK `requeue=true` không có backoff đối với lỗi vĩnh viễn, cùng message có thể tạo vòng lặp nóng. Trong lab, ta **park** lỗi chưa xử lý; production cần phân loại lỗi tạm thời và dùng retry hữu hạn/backoff phù hợp.
+**Why not catch every Exception and ACK anyway?** If the DB rolls back and the listener ACKs, the business action is lost. Conversely, calling NACK `requeue=true` without backoff on permanent errors spins in a hot loop. In the lab, unhandled errors **park**; production classifies transient failures and applies bounded retries/backoff.
 
-**Lưu ý về kết nối:** `basicAck` hoặc `basicReject` có thể thất bại do channel đã đóng. Khi xảy ra, delivery có thể được RabbitMQ giao lại theo semantics của broker. Không thử ACK trên một channel mới bằng delivery tag của channel cũ; delivery tag có **phạm vi channel**.
+**Connection note:** `basicAck` or `basicReject` can throw if the channel already closed. RabbitMQ then redelivers per broker semantics. Never try to ACK on a new channel with a delivery tag from an old channel; delivery tags are **channel-scoped**.
 
-### 9.3. Vì sao Runtime.halt khác System.exit?
+### 9.3. Why Does `Runtime.halt` Differ from `System.exit`?
 
-`Runtime.getRuntime().halt(137)` chấm dứt JVM một cách đột ngột, **không chạy shutdown hooks** hay graceful shutdown bình thường. Đây là cách cố ý tạo sự cố “DB commit xong nhưng broker chưa nhận ACK”. `System.exit` có thể kích hoạt shutdown hooks nên hành vi timing có thể khác.
+`Runtime.getRuntime().halt(137)` terminates the JVM immediately, **skipping shutdown hooks** and normal graceful shutdown. This cleanly simulates "DB committed yet broker never got ACK". `System.exit` triggers shutdown hooks, altering timing.
 
-Chỉ giữ fault hook này trong **mã lab được cách ly**. Không triển khai endpoint kích hoạt `halt` lên production. Ở test thực tế có thể thay bằng kiểm soát container process/network mà không cài cơ chế kill trực tiếp vào mã nghiệp vụ.
+Keep this fault hook strictly inside **isolated lab code**. Never deploy a `halt`-triggering endpoint to production. In real automated tests, kill containers/processes or cut networks externally without embedding kill switches in production business code.
 
-## 10. API để điều khiển consumer và fault injection
+## 10. API to Control Consumer and Fault Injection
 
-File `LabController.java`:
+`LabController.java`:
 
 ~~~java
 package com.example.recovery;
@@ -855,43 +855,43 @@ public class LabController {
     private MessageListenerContainer listener() {
         return Objects.requireNonNull(
                 registry.getListenerContainer("labOrdersListener"),
-                "Listener container chưa được đăng ký");
+                "Listener container not yet registered");
     }
 }
 ~~~
 
-`/lab/status` phản ánh các **bảng PostgreSQL**. Nó không phải RabbitMQ queue metrics. Để xác nhận `ready`, `unacked`, consumer count hoặc parking queue, cần dùng Management UI/CLI của broker như phần sau.
+`/lab/status` reflects **PostgreSQL tables**, not RabbitMQ queue metrics. To verify `ready`, `unacked`, consumer count, or the parking queue, use the broker's Management UI or CLI as shown later.
 
-Các endpoint `/lab/consumer/pause` và `/lab/consumer/resume` dừng/khởi động **Spring listener container**, không xóa queue. `stop()` là đường dừng do framework quản lý, có thể chờ tác vụ đang xử lý; đây **không phải** mô phỏng crash cứng. Fault `crash-after-commit` mới mô phỏng tiến trình biến mất không ACK.
+`/lab/consumer/pause` and `/lab/consumer/resume` stop/start the **Spring listener container** without deleting queues. `stop()` is a framework-managed shutdown that waits for in-flight work; it is **not** a hard-crash simulation. Only `crash-after-commit` simulates a process vanishing without ACKing.
 
-**Bảo mật:** các endpoint này **không có authentication** vì chỉ chạy trên máy cá nhân trong lab. Không mở cổng ứng dụng ra Internet hoặc đưa những endpoint này vào code production. Chúng có khả năng làm gián đoạn service và thậm chí kết thúc JVM.
+**Security:** these endpoints have **no authentication** because they run strictly on a local lab machine. Never expose this app to the Internet or ship these endpoints in production—they can disrupt the service or halt the JVM.
 
-## 11. Khởi động và chạy bài test cơ sở
+## 11. Starting Up and Running the Baseline Test
 
-Ở thư mục dự án, khởi động hai container nếu chưa chạy:
+In the project directory, start the two containers if not already running:
 
 ~~~bash
 docker compose up -d
 docker compose ps
 ~~~
 
-Khởi động ứng dụng Spring Boot **trên máy host**, không phải bên trong Compose:
+Start the Spring Boot app **on the host machine**, not inside Compose:
 
 ~~~bash
 mvn spring-boot:run
 ~~~
 
-Ứng dụng cần kết nối PostgreSQL ở `127.0.0.1:5432` và RabbitMQ ở `127.0.0.1:5672`; Spring Boot sẽ tạo bảng từ `schema.sql` và hạ tầng RabbitMQ sẽ khai báo topology. Nếu bạn chọn chạy **ứng dụng trong Docker**, hostname phải đổi từ `127.0.0.1` sang tên service Compose tương ứng (`rabbitmq`, `postgres`); localhost trong container không trỏ về container khác.
+The app connects to PostgreSQL at `127.0.0.1:5432` and RabbitMQ at `127.0.0.1:5672`; Spring Boot creates tables from `schema.sql` and declares RabbitMQ topology. If running **the app inside Docker**, change hostnames from `127.0.0.1` to the Compose service names (`rabbitmq`, `postgres`); `localhost` inside one container does not reach another container.
 
-Mở một terminal khác:
+Open another terminal:
 
 ~~~bash
-# PowerShell: gọi curl.exe để tránh alias "curl" của Windows PowerShell.
+# PowerShell: use curl.exe to avoid Windows PowerShell's "curl" alias.
 curl.exe -s -X POST http://127.0.0.1:8080/lab/events/baseline-001
 curl.exe -s http://127.0.0.1:8080/lab/status
 ~~~
 
-Sau khi relay và listener hoàn tất, dự kiến:
+Once the relay and listener finish, expect:
 
 ~~~json
 {
@@ -902,22 +902,22 @@ Sau khi relay và listener hoàn tất, dự kiến:
 }
 ~~~
 
-Số trên là cho **một lần chạy với database trống**; nếu bạn đã tạo nhiều event thì các giá trị là tổng tích lũy và sẽ khác. API trả `202 Accepted` lúc outbox commit, **không phải** lúc business effect hoàn tất. Nếu gọi status quá sớm, bạn có thể thấy `outboxPending=1` hoặc `outboxSent=1` nhưng `businessEffects=0`; chờ trạng thái cuối thay vì giả định đồng bộ.
+These counts are for **one run on an empty database**; cumulative runs add to them. The API returns `202 Accepted` on outbox commit, **not** when the business effect finishes. Polling `/lab/status` immediately may show `outboxPending=1` or `outboxSent=1` with `businessEffects=0`; wait for the final state rather than assuming synchronous completion.
 
-Kiểm tra broker:
+Check the broker:
 
 ~~~bash
 docker compose exec rabbitmq rabbitmqctl list_queues \
   -p / name messages_ready messages_unacknowledged consumers
 ~~~
 
-Với các terminal chạy PowerShell, lệnh trên có thể nhập **một dòng** nếu ký tự xuống dòng `\` không được shell của bạn hỗ trợ:
+In PowerShell terminals, enter it on **one line** if `\` line continuation is unsupported:
 
 ~~~powershell
 docker compose exec rabbitmq rabbitmqctl list_queues -p / name messages_ready messages_unacknowledged consumers
 ~~~
 
-Thông thường `lab.orders.q` có `messages_ready=0` và `messages_unacknowledged=0` sau khi xử lý thành công; `consumers=1` khi listener đang chạy. `lab.parking.q` trống. Log ứng dụng nên có:
+Normally `lab.orders.q` shows `messages_ready=0` and `messages_unacknowledged=0` after processing, with `consumers=1` while the listener runs. `lab.parking.q` is empty. App logs should show:
 
 ~~~text
 OUTBOX_SENT eventId=baseline-001
@@ -925,29 +925,29 @@ DB_COMMITTED eventId=baseline-001 applied=true
 ACKED eventId=baseline-001
 ~~~
 
-**Không dựa vào thứ tự của hai dòng log `OUTBOX_SENT` và `DB_COMMITTED`**. RabbitMQ có thể giao message cho listener ngay sau publish, trước khi relay kịp ghi `sent_at` vào database. Cả hai đường chạy song song; thứ tự đúng phải được xác minh bằng hợp đồng outbox, publisher confirm và DB transaction.
+**Do not rely on the relative order of `OUTBOX_SENT` and `DB_COMMITTED` logs.** RabbitMQ can deliver the message to the listener right after publish, before the relay writes `sent_at` to the database. Both run concurrently; correctness is enforced by the outbox contract, publisher confirms, and DB transactions.
 
-### 11.1. Kiểm chứng một event không tạo business effect hai lần
+### 11.1. Verifying One Event Never Applies Twice
 
-Gửi lại cùng `eventId`:
+Resend the same `eventId`:
 
 ~~~bash
 curl.exe -s -X POST http://127.0.0.1:8080/lab/events/baseline-001
 ~~~
 
-`INSERT ... ON CONFLICT DO NOTHING` ở intake không tạo outbox row mới, nên **không tạo publish attempt mới**. Kiểm tra `businessEffects` vẫn là 1.
+`INSERT ... ON CONFLICT DO NOTHING` at intake creates no new outbox row, so **no new publish attempt runs**. Verify `businessEffects` stays 1.
 
-Nếu cần mô phỏng **delivery trùng thật** thay vì API idempotent, dùng fault case “crash sau commit trước ACK” ở phần 14. Test đó buộc broker có cơ hội redeliver cùng message, và outbox có thể tự publish lại nếu chưa được đánh dấu `SENT`.
+To simulate **real duplicate deliveries** rather than API idempotency, run the "crash after commit before ACK" fault case in Section 14. That forces the broker to redeliver the message, and the outbox may also republish if `SENT` was not yet persisted.
 
-## 12. Case A — Consumer tạm dừng, message còn ở queue
+## 12. Case A — Consumer Paused, Messages Stay in the Queue
 
-**Mục tiêu:** chứng minh message không biến mất chỉ vì một consumer không còn chạy, và khi consumer quay lại, backlog được xử lý.
+**Goal:** prove messages do not vanish when a consumer stops, and that resuming drains the backlog cleanly.
 
-**Giả thuyết:** khi `labOrdersListener` dừng, outbox relay vẫn publish được vào RabbitMQ. Queue bền vững giữ message ở trạng thái `ready`; sau `resume`, listener nhận và ACK từng message.
+**Hypothesis:** while `labOrdersListener` is paused, the outbox relay still publishes to RabbitMQ. The durable queue retains messages in `ready` state; after `resume`, the listener consumes and ACKs each message.
 
-### 12.1. Thao tác
+### 12.1. Steps
 
-Đảm bảo không còn event đang chờ xử lý từ bài trước. Trong terminal thứ hai:
+Ensure no previous events remain pending. In the second terminal:
 
 ~~~bash
 curl.exe -s -X POST http://127.0.0.1:8080/lab/consumer/pause
@@ -959,48 +959,48 @@ curl.exe -s http://127.0.0.1:8080/lab/status
 docker compose exec rabbitmq rabbitmqctl list_queues -p / name messages_ready messages_unacknowledged consumers
 ~~~
 
-Chờ relay publish xong rồi quan sát:
+Wait for the relay to publish, then verify:
 
-- `lab_outbox` có hai event mới với `sent_at` khác NULL.
-- `lab_business_effect` **chưa** có các event `paused-001`, `paused-002`.
-- `lab.orders.q` có khoảng **2 ready messages**, `consumers=0` (nếu chỉ có listener của lab).
+- `lab_outbox` shows two new events with non-null `sent_at`.
+- `lab_business_effect` **does not yet** contain `paused-001` or `paused-002`.
+- `lab.orders.q` shows **2 ready messages** and `consumers=0` (assuming only the lab listener exists).
 
-Khởi động lại consumer:
+Resume the consumer:
 
 ~~~bash
 curl.exe -s -X POST http://127.0.0.1:8080/lab/consumer/resume
 curl.exe -s http://127.0.0.1:8080/lab/status
 ~~~
 
-Kiểm tra `lab.orders.q` trở về 0 ready/0 unacked, và `lab_business_effect` tăng thêm **chính xác 2**. Nếu vừa resume xong mà status chưa cập nhật, hãy chờ có giới hạn rồi kiểm tra lại.
+Verify `lab.orders.q` returns to 0 ready / 0 unacked, and `lab_business_effect` increases by **exactly 2**. If status hasn't updated immediately after resuming, wait briefly with a timeout and re-check.
 
-### 12.2. Điều kiện PASS/FAIL
+### 12.2. PASS/FAIL Criteria
 
-| Quan sát | PASS | FAIL cần điều tra |
+| Observation | PASS | FAIL Requiring Investigation |
 |---|---|---|
-| Khi pause | `consumers=0`, các message đã confirm vẫn ready | Message biến mất khỏi queue hoặc vẫn có consumer ngoài ý muốn |
-| Sau resume | Listener chạy lại, queue dần trống | Container không start/recover, queue không đúng binding |
-| DB state | Mỗi event có một business row | Thiếu event hoặc có duplicate business effect |
-| Log/metrics | Không có retry storm, không có DLQ bất ngờ | Requeue liên tục hoặc conversion failure |
+| While paused | `consumers=0`; confirmed messages remain `ready` | Messages disappear or an unexpected consumer remains |
+| After resume | Listener restarts; queue drains | Container fails to start/recover, or wrong queue binding |
+| DB state | One business row per event | Missing event or duplicate business effect |
+| Logs/metrics | No retry storm, no unexpected DLQ items | Continuous requeues or conversion failures |
 
-**Giới hạn test:** `container.stop()` là graceful stop, không tương đương OS kill hoặc mạng bị mất. Muốn kiểm chứng redelivery của **unacked** message sau crash, dùng case C ở phần 14.
+**Test limit:** `container.stop()` is a graceful stop, not equivalent to an OS kill or network drop. To verify redelivery of **unacked** messages after a crash, run Case C in Section 14.
 
-## 13. Case B — RabbitMQ dừng trong khi API vẫn nhận event
+## 13. Case B — RabbitMQ Stops While the API Still Accepts Events
 
-**Mục tiêu:** xác nhận khi broker mất kết nối, event vẫn được giữ ở **transactional outbox** và tự được chuyển đi sau khi RabbitMQ khởi động lại.
+**Goal:** verify that during a broker outage, events persist in the **transactional outbox** and automatically drain once RabbitMQ restarts.
 
-**Giả thuyết:** HTTP request có thể thành công vì chỉ ghi PostgreSQL; scheduled relay sẽ gặp lỗi hoặc timeout khi publish, để `sent_at` ở NULL và thử lại có backoff. Sau khi broker quay lại, Spring AMQP khôi phục connection và listener, relay nhận publisher confirm rồi đánh dấu outbox đã gửi.
+**Hypothesis:** HTTP requests still succeed because they only write to PostgreSQL; the scheduled relay hits errors/timeouts while publishing, leaving `sent_at` `NULL` and retrying with backoff. Once the broker returns, Spring AMQP recovers the connection and listener, and the relay receives publisher confirms and marks the outbox sent.
 
-### 13.1. Dừng RabbitMQ có kiểm soát
+### 13.1. Stopping RabbitMQ Cleanly
 
-Trong lúc ứng dụng Spring vẫn chạy:
+While the Spring app stays running:
 
 ~~~bash
 docker compose stop rabbitmq
 docker compose ps
 ~~~
 
-Chỉ dừng **service `rabbitmq` của Compose lab**. PostgreSQL phải tiếp tục healthy. Sau đó tạo hai event:
+Stop **only the lab Compose `rabbitmq` service**. PostgreSQL must stay healthy. Then enqueue two events:
 
 ~~~bash
 curl.exe -s -X POST http://127.0.0.1:8080/lab/events/outage-001
@@ -1008,7 +1008,7 @@ curl.exe -s -X POST http://127.0.0.1:8080/lab/events/outage-002
 curl.exe -s http://127.0.0.1:8080/lab/status
 ~~~
 
-API dự kiến trả **202 Accepted** cho cả hai request. Trong database, các event này có row ở `lab_outbox` nhưng chưa có `sent_at`. Relay có thể ghi log:
+The API returns **202 Accepted** for both requests. In PostgreSQL, both events have `lab_outbox` rows with `sent_at = NULL`. The relay logs:
 
 ~~~text
 OUTBOX_RETRY eventId=outage-001 cause=...
@@ -1016,24 +1016,24 @@ OUTBOX_RETRY eventId=outage-002 cause=...
 RabbitMQ connection lost / connection refused ...
 ~~~
 
-**Đừng kết luận ứng dụng phải trả HTTP 503 vì broker đang dừng.** Trong kiến trúc outbox, endpoint nhận event chỉ cần DB commit. Nhưng nếu PostgreSQL cũng down, endpoint phải báo lỗi; nó **không thể xác nhận một ý định chưa lưu bền vững**.
+**Do not think the app must return HTTP 503 just because the broker is down.** In an outbox architecture, the intake endpoint only needs DB commit. Conversely, if PostgreSQL goes down, the endpoint must fail—it **must never acknowledge an unpersisted intent**.
 
-Kiểm tra row trực tiếp, khi broker vẫn tắt:
+Inspect rows directly while the broker is still down:
 
 ~~~bash
 docker compose exec postgres psql -U lab -d recoverylab \
   -c "SELECT event_id, attempts, sent_at FROM lab_outbox WHERE event_id LIKE 'outage-%' ORDER BY event_id;"
 ~~~
 
-Với PowerShell dùng một dòng:
+In PowerShell on one line:
 
 ~~~powershell
 docker compose exec postgres psql -U lab -d recoverylab -c "SELECT event_id, attempts, sent_at FROM lab_outbox WHERE event_id LIKE 'outage-%' ORDER BY event_id;"
 ~~~
 
-Kỳ vọng `sent_at` của hai event là **NULL** trong thời gian broker down. `attempts` có thể lớn hơn 0, phụ thuộc bạn chờ bao lâu. Kiểm tra `outboxPending` là số tổng; nếu còn event khác chưa gửi thì không nhất thiết bằng 2.
+Expect `sent_at` to be **NULL** while the broker is down. `attempts` grows above 0 depending on how long you wait. Note `outboxPending` is a global count; if prior unsent events exist, it may not equal 2.
 
-### 13.2. Khôi phục broker và quan sát Spring AMQP reconnect
+### 13.2. Restoring the Broker and Observing Spring AMQP Reconnect
 
 ~~~bash
 docker compose start rabbitmq
@@ -1041,81 +1041,81 @@ docker compose ps
 docker compose exec rabbitmq rabbitmq-diagnostics -q ping
 ~~~
 
-Theo dõi ứng dụng và chạy lại:
+Watch the application and run again:
 
 ~~~bash
 curl.exe -s http://127.0.0.1:8080/lab/status
 docker compose exec rabbitmq rabbitmqctl list_queues -p / name messages_ready messages_unacknowledged consumers
 ~~~
 
-Chờ đủ lâu cho lịch retry (5 giây mỗi lần thử trong demo), kết quả cần thấy:
+Wait long enough for the retry schedule (5 seconds per retry in the demo), then verify:
 
-- `outage-001` và `outage-002` có `sent_at` khác NULL.
-- Bảng `lab_processed` và `lab_business_effect` có **mỗi event đúng một row**.
-- `lab.orders.q` trở về trạng thái không backlog nếu downstream còn khỏe.
-- Listener đã đăng ký lại (`consumers=1`) và relay tiếp tục gửi message mà **không cần xóa queue hoặc restart app**.
+- `outage-001` and `outage-002` have non-null `sent_at`.
+- `lab_processed` and `lab_business_effect` contain **one row per event**.
+- `lab.orders.q` drains back to zero backlog when downstream is healthy.
+- The listener re-registered (`consumers=1`) and the relay resumed publishing **without deleting queues or restarting the app**.
 
-Trên broker có thể thấy connection/channel cũ biến mất và connection/channel mới được tạo. Đó là dấu hiệu **reconnection**, không phải lỗi nếu không kéo theo message bị mất.
+On the broker, old connections/channels vanish and fresh ones appear. That is normal **reconnection**, not an error unless messages were lost.
 
-### 13.3. Phân biệt planned stop và crash
+### 13.3. Planned Stop vs. Crash
 
-`docker compose stop rabbitmq` gửi signal để container dừng theo quy trình bình thường. Muốn thử **broker chết đột ngột** trong lab:
+`docker compose stop rabbitmq` sends a graceful shutdown signal. To simulate an **abrupt broker crash** in the lab:
 
 ~~~bash
-# Chỉ dùng khi đã xác nhận container và volume là của lab.
+# Only after verifying the container and volume belong to this lab.
 docker compose kill rabbitmq
 docker compose start rabbitmq
 ~~~
 
-Một lần kill broker sau khi queue/message đã được ghi bền vững có thể kiểm tra recovery khác với stop có kiểm soát. Tuy nhiên **không được suy từ một lần test đơn node rằng đã kiểm chứng quorum failover hoặc khả năng không mất dữ liệu dưới mọi kiểu đứt nguồn**. Với yêu cầu HA, cần thêm cluster nhiều node, quorum queues và kịch bản mất leader/partition đúng topology.
+Killing the broker after durable queues/messages were persisted tests a harsher recovery path than a graceful stop. However, **never conclude from a single-node test that quorum failover or zero data loss is proven across all power failures**. Production HA requires multi-node clusters, quorum queues, and leader-loss/network-partition tests matching your topology.
 
-### 13.4. Điều kiện PASS/FAIL
+### 13.4. PASS/FAIL Criteria
 
-| Bước | PASS | FAIL |
+| Step | PASS | FAIL |
 |---|---|---|
-| Broker down, API ghi event | Có row outbox mới, `sent_at=NULL` | API trả thành công nhưng không lưu DB |
-| Relay thử publish | Ghi lỗi/timeout, giữ event PENDING | Đánh dấu `sent_at` khi chưa có confirm |
-| Broker start | Connection/listener hồi phục | Chỉ chạy tiếp khi restart toàn bộ ứng dụng |
-| Sau hồi phục | Hai event có đúng một business effect mỗi event | Mất event hoặc DB áp dụng trùng |
-| Theo dõi | Confirm, retry, queue lag được quan sát | Không biết event nào còn pending |
+| Broker down, API records events | New outbox rows with `sent_at=NULL` | API returns success without saving to DB |
+| Relay attempts publish | Logs error/timeout, keeps event `PENDING` | Marks `sent_at` without a confirm |
+| Broker starts | Connection and listener recover | Progress requires restarting the entire app |
+| After recovery | Both events have exactly one business effect each | Lost event or duplicate DB application |
+| Observability | Confirms, retries, and queue lag observable | Unable to tell which events remain pending |
 
-**Ghi nhận thực nghiệm:** thời gian phục hồi = từ lúc broker healthy đến khi `outboxPending` của hai event về 0 và business table ghi đủ. Tránh chỉ ghi “đã tự phục hồi” mà không có số đo.
+**Empirical measurement:** recovery time = elapsed time from broker becoming healthy until `outboxPending` for both events hits 0 and business tables commit. Avoid writing "self-healed" without actual timings.
 
-## 14. Case C — JVM chết sau DB COMMIT nhưng trước consumer ACK
+## 14. Case C — JVM Halts After DB COMMIT Yet Before Consumer ACK
 
-Đây là **thử nghiệm quan trọng nhất** của bài: tạo ra một *failure window* khiến RabbitMQ không biết consumer đã hoàn tất DB transaction. Nếu hệ thống chỉ kiểm thử case broker down, rủi ro **duplicate business effect** vẫn chưa được chứng minh là đã kiểm soát.
+This is the **most important test** in the lab: creating a *failure window* where RabbitMQ has no idea the consumer already finished its DB transaction. Testing only broker downtime leaves **duplicate business effects** unproven.
 
-### 14.1. Tiền điều kiện
+### 14.1. Preconditions
 
-Trước khi bật fault, bảo đảm:
+Before arming the fault, verify:
 
-1. RabbitMQ và PostgreSQL khỏe.
-2. Listener đang chạy, `lab.orders.q` không có backlog; không có job cũ đang xử lý.
-3. Chọn `eventId` mới, ví dụ `crash-001`.
-4. Ứng dụng Spring đang chạy trong terminal mà bạn có thể **khởi động lại** sau khi JVM thoát.
+1. RabbitMQ and PostgreSQL are healthy.
+2. Listener is running, `lab.orders.q` has zero backlog, and no old jobs are in flight.
+3. Choose a fresh `eventId`, e.g., `crash-001`.
+4. The Spring app is running in a terminal where you can **restart it** after the JVM exits.
 
-Fault switch là biến toàn cục dùng đúng **một lần**, sẽ kích hoạt trên **message tiếp theo**. Không arming khi còn backlog hoặc khi các client khác cùng dùng queue, vì message bị crash có thể không phải event bạn muốn quan sát.
+The fault switch is a one-shot global flag that triggers on **the very next message**. Never arm it with backlog present or other clients sharing the queue, or the wrong event may trigger the crash.
 
-### 14.2. Arm fault và gửi event
+### 14.2. Arm the Fault and Send the Event
 
 ~~~bash
 curl.exe -s -X POST http://127.0.0.1:8080/lab/faults/crash-after-commit/arm
 curl.exe -s -X POST http://127.0.0.1:8080/lab/events/crash-001
 ~~~
 
-Ứng dụng sẽ:
+The application will:
 
-1. Ghi `crash-001` vào outbox.
-2. Relay publish message đến RabbitMQ.
-3. Consumer nhận message và gọi `BusinessService.applyOnce`.
-4. PostgreSQL commit cả `lab_processed` và `lab_business_effect`.
-5. Listener in log `LAB_CRASH_AFTER_COMMIT` rồi gọi `Runtime.halt(137)` **trước `basicAck`**.
+1. Write `crash-001` to the outbox.
+2. Relay publishes the message to RabbitMQ.
+3. Consumer receives the message and calls `BusinessService.applyOnce`.
+4. PostgreSQL commits both `lab_processed` and `lab_business_effect`.
+5. Listener logs `LAB_CRASH_AFTER_COMMIT` and calls `Runtime.halt(137)` **before `basicAck`**.
 
-Khi JVM bị kết thúc, terminal chạy `mvn spring-boot:run` có thể trả về lỗi/exit code khác 0. Đây là **kết quả mong đợi** của fault injection. Nếu JVM không thoát, kiểm tra fault arm đã được gọi trước khi listener nhận message và không có listener khác nhận thay.
+When the JVM halts, the terminal running `mvn spring-boot:run` exits with a non-zero status. That is the **expected outcome** of the fault injection. If the JVM did not exit, verify you armed the fault before the listener received the message and no competing listener consumed it.
 
-### 14.3. Kiểm chứng DB khi ứng dụng đang chết
+### 14.3. Verifying DB State While the App Is Dead
 
-Ứng dụng REST lúc này sẽ không phản hồi. Nhưng PostgreSQL vẫn chạy:
+The REST API is now unreachable, while PostgreSQL stays up:
 
 ~~~powershell
 docker compose exec postgres psql -U lab -d recoverylab -c "SELECT event_id FROM lab_processed WHERE event_id = 'crash-001';"
@@ -1123,33 +1123,33 @@ docker compose exec postgres psql -U lab -d recoverylab -c "SELECT count(*) AS b
 docker compose exec rabbitmq rabbitmqctl list_queues -p / name messages_ready messages_unacknowledged consumers
 ~~~
 
-**Kỳ vọng:** bảng `lab_processed` có `crash-001` và `business_count = 1`. Khi RabbitMQ nhận thấy connection đã đóng, delivery chưa ACK có thể quay lại trạng thái ready. Thời điểm chuyển `unacked → ready` không nhất thiết là tức thì, vì broker phải phát hiện connection đóng.
+**Expected:** `lab_processed` holds `crash-001` and `business_count = 1`. Once RabbitMQ detects the closed connection, the unacked delivery returns to `ready`. Transitioning `unacked → ready` is not always instantaneous because the broker must detect socket closure.
 
-**Một cửa sổ lỗi thứ hai cũng có thể xảy ra:** relay có thể **chưa kịp cập nhật `outbox.sent_at`** trước khi consumer kill cả JVM. Vì vậy khi restart, outbox có thể còn PENDING và publish lại event; điều đó **không làm bài test fail**. Nó chính là lý do thiết kế inbox chống duplicate.
+**A second failure window can also occur:** the relay may **not have updated `outbox.sent_at`** before the consumer halted the whole JVM. Thus on restart, the outbox row may still be `PENDING` and republish the event; that **does not fail the test**—it is another reason the inbox deduplicates.
 
-### 14.4. Restart app, quan sát redelivery và idempotency
+### 14.4. Restarting the App, Observing Redelivery and Idempotency
 
-Trong terminal chạy ứng dụng:
+In the app terminal:
 
 ~~~bash
 mvn spring-boot:run
 ~~~
 
-Fault switch được khởi tạo lại với giá trị `false`. Có thể có **một hoặc nhiều delivery** cùng `eventId` do unacked redelivery và/hoặc outbox republish. Log kỳ vọng sẽ chứa một lần:
+The fault switch reinitializes to `false`. **One or more deliveries** of the same `eventId` may occur due to unacked redelivery and/or outbox republishing. Logs before the crash should show:
 
 ~~~text
 DB_COMMITTED eventId=crash-001 applied=true
 LAB_CRASH_AFTER_COMMIT eventId=crash-001
 ~~~
 
-trước khi JVM bị kill, và sau restart có thể là:
+and after restart:
 
 ~~~text
 DB_COMMITTED eventId=crash-001 applied=false
 ACKED eventId=crash-001
 ~~~
 
-Kiểm tra lại:
+Re-check DB and outbox:
 
 ~~~powershell
 docker compose exec postgres psql -U lab -d recoverylab -c "SELECT count(*) AS processed_count FROM lab_processed WHERE event_id = 'crash-001';"
@@ -1157,13 +1157,13 @@ docker compose exec postgres psql -U lab -d recoverylab -c "SELECT count(*) AS b
 docker compose exec postgres psql -U lab -d recoverylab -c "SELECT event_id, sent_at, attempts FROM lab_outbox WHERE event_id = 'crash-001';"
 ~~~
 
-**PASS:** `processed_count = 1`, `business_count = 1`, outbox cuối cùng được đánh dấu gửi và queue trở về không có unacked delivery cho event này. Nếu listener nhận lại cùng event, log `applied=false` chứng minh logic idempotency đã bỏ qua tác dụng lặp.
+**PASS:** `processed_count = 1`, `business_count = 1`, outbox eventually records `sent_at`, and the queue holds no unacked deliveries for this event. Seeing `applied=false` in the listener log proves the idempotency guard skipped repeating the side effect.
 
-Nếu không quan sát thấy `applied=false` nhưng `business_count` vẫn bằng 1, cần kiểm tra RabbitMQ delivery redelivery và outbox trạng thái để xác định đã thật sự tạo được cửa sổ crash trước ACK hay chưa. **Không chấp nhận một test chỉ kiểm tra tổng DB count nhưng không biết fault đã xảy ra đúng vị trí.**
+If `applied=false` never appeared even though `business_count = 1`, inspect RabbitMQ redeliveries and outbox status to confirm the crash really happened before ACK. **Never accept a test that checks only final DB counts without proving the fault fired at the intended boundary.**
 
-### 14.5. Tại sao unique key phải nằm cùng transaction?
+### 14.5. Why Must the Unique Key Share the Same Transaction?
 
-Đoạn code kiểu sau **không an toàn**:
+Code structured like this is **unsafe**:
 
 ~~~text
 if (!alreadyProcessed(eventId)) {
@@ -1172,19 +1172,19 @@ if (!alreadyProcessed(eventId)) {
 }
 ~~~
 
-Hai thread/consumer có thể đồng thời đọc `alreadyProcessed=false`, rồi cùng thực hiện side effect. Hoặc side effect thành công nhưng JVM chết trước khi lưu dấu.
+Two threads/consumers can read `alreadyProcessed=false` concurrently and both execute the side effect—or the side effect succeeds and the JVM dies before `saveProcessed`.
 
-Trong lab, câu `INSERT ... ON CONFLICT DO NOTHING` dựa trên unique primary key tạo một quyết định nguyên tử trong PostgreSQL, đồng thời ghi business effect trong **cùng transaction**. Điều đó bảo vệ **DB effect của bài tập**, còn cổng thanh toán/email ngoài DB vẫn cần idempotency key phía dịch vụ đích.
+In this lab, `INSERT ... ON CONFLICT DO NOTHING` backed by a unique primary key makes an atomic PostgreSQL decision and writes the business effect inside **the same transaction**. That protects **the lab's DB effect**, while external payment/email providers still require target-side idempotency keys.
 
-## 15. Case D — Consumer lỗi vĩnh viễn, message đi parking queue
+## 15. Case D — Permanent Consumer Failure, Message Routed to Parking Queue
 
-**Mục tiêu:** kiểm chứng đường lỗi **reject không requeue**, topology dead-letter và ranh giới giữa “publish thành công” với “business xử lý thành công”.
+**Goal:** verify the **reject without requeue** path, dead-letter topology, and the boundary between "publish succeeded" and "business processing succeeded".
 
-**Giả thuyết:** fault switch `reject-next` làm listener ném exception **trước DB transaction**, sau đó gọi `basicReject(tag,false)`. RabbitMQ đưa message đến `lab.parking.x` và route vào `lab.parking.q`; event không được ghi vào inbox/business effect.
+**Hypothesis:** arming `reject-next` causes the listener to throw **before the DB transaction**, then invoke `basicReject(tag, false)`. RabbitMQ routes the message to `lab.parking.x` and into `lab.parking.q`; nothing enters the inbox or business table.
 
-### 15.1. Arm reject và gửi event
+### 15.1. Arm Reject and Send Event
 
-Đảm bảo queue chính đã trống và listener đang chạy:
+Confirm the main queue is empty and the listener is running:
 
 ~~~bash
 curl.exe -s -X POST http://127.0.0.1:8080/lab/faults/reject-next/arm
@@ -1192,7 +1192,7 @@ curl.exe -s -X POST http://127.0.0.1:8080/lab/events/rejected-001
 curl.exe -s http://127.0.0.1:8080/lab/status
 ~~~
 
-Sau khi outbox relay publish và listener nhận:
+After the relay publishes and the listener handles it:
 
 ~~~powershell
 docker compose exec rabbitmq rabbitmqctl list_queues -p / name messages_ready messages_unacknowledged consumers
@@ -1200,30 +1200,30 @@ docker compose exec postgres psql -U lab -d recoverylab -c "SELECT event_id FROM
 docker compose exec postgres psql -U lab -d recoverylab -c "SELECT event_id FROM lab_business_effect WHERE event_id = 'rejected-001';"
 ~~~
 
-Kết quả kỳ vọng:
+Expected results:
 
-- Event `rejected-001` có `sent_at` khác NULL trong outbox: **broker đã nhận publish**.
-- `lab_processed` và `lab_business_effect` **không có** event `rejected-001`.
-- `lab.orders.q` không còn message đó.
-- `lab.parking.q` có **1 ready message** nếu trước test đang trống.
-- Không có hàng nghìn redelivery do vòng lặp `requeue=true`.
+- `rejected-001` has non-null `sent_at` in `lab_outbox`: **broker accepted the publish**.
+- `lab_processed` and `lab_business_effect` contain **no row** for `rejected-001`.
+- `lab.orders.q` no longer holds the message.
+- `lab.parking.q` has **1 ready message** (if empty beforehand).
+- No thousands of redeliveries from a `requeue=true` loop.
 
-**Chú ý:** `outboxSent` tăng không đồng nghĩa business effect tăng. Mỗi trạng thái đo một ranh giới khác nhau.
+**Note:** `outboxSent` rising does not mean `businessEffects` rose. Each state marks a different boundary.
 
-### 15.2. Khi nào nên retry thay vì reject?
+### 15.2. When to Retry vs. Reject?
 
-| Loại lỗi | Ví dụ | Hành vi hợp lý |
+| Failure Type | Example | Proper Behavior |
 |---|---|---|
-| **Vĩnh viễn** | Schema sai, invalid enum, dữ liệu không hợp lệ | Reject/parking để điều tra; không requeue vô hạn |
-| **Tạm thời** | Database timeout, HTTP 503, connection pool bận | Retry hữu hạn, backoff/jitter, sau đó parking nếu hết lượt |
-| **Không rõ kết quả** | Cổng thanh toán timeout sau khi gửi request | Truy vấn trạng thái/idempotency key trước khi thử lại |
-| **Hạ tầng gián đoạn** | Broker down giữa publish/confirm | Giữ outbox intent và thử lại khi khôi phục |
+| **Permanent** | Bad schema, invalid enum, malformed data | Reject/park for investigation; never requeue infinitely |
+| **Transient** | DB timeout, HTTP 503, busy connection pool | Bounded retry with backoff/jitter, then park if exhausted |
+| **Indeterminate** | Payment gateway times out after sending request | Query status / use idempotency key before retrying |
+| **Infra interruption** | Broker down mid-publish/confirm | Keep outbox intent and retry after recovery |
 
-RabbitMQ DLX chỉ định **đích đi tiếp** cho dead-lettered message; nó không tự cung cấp phân loại lỗi, exponential backoff hay quy trình sửa lỗi. Muốn redrive `lab.parking.q` an toàn, cần một tool/quy trình có quyền giới hạn, giữ `eventId`, ghi audit, xem xét nguyên nhân và gửi lại có kiểm soát. **Không tự động đưa toàn bộ parking messages về main queue** khi chưa kiểm tra khả năng xử lý.
+RabbitMQ DLX only defines **where dead-lettered messages route next**; it does not provide error classification, exponential backoff, or remediation workflows. To redrive `lab.parking.q` safely, use a permission-restricted tool/process that preserves `eventId`, logs audits, fixes root causes, and replays carefully. **Never bulk-requeue all parked messages back to the main queue** before confirming they can succeed.
 
-## 16. Case E — Mất publisher confirm: kết quả không xác định
+## 16. Case E — Lost Publisher Confirm: Indeterminate Outcome
 
-Case này khó mô phỏng **đúng thời điểm** hơn các case trước. Publisher có thể gửi message xong, RabbitMQ đã ghi nhận, nhưng TCP connection bị ngắt trước khi confirm tới ứng dụng. `docker compose kill rabbitmq` trong lúc publish **có thể** tạo tình huống đó, nhưng không bảo đảm đúng mỗi lần.
+This case is harder to time **precisely** than earlier cases. The producer can finish writing a message, RabbitMQ can persist it, and the TCP socket can drop before the confirm reaches the app. Running `docker compose kill rabbitmq` mid-publish **can** trigger it, though not deterministically every time.
 
 ~~~mermaid
 sequenceDiagram
@@ -1231,25 +1231,25 @@ sequenceDiagram
     participant B as RabbitMQ
     participant C as Consumer
     R->>B: Publish eventId=e99
-    B->>C: Delivery e99 (có thể đã xảy ra)
-    B--xR: Connection mất trước confirm
-    Note over R: Không xác định e99 đã được nhận hay chưa
-    R->>R: Giữ outbox PENDING
-    R->>B: Retry eventId=e99 sau recovery
-    B->>C: Có thể delivery trùng e99
-    C->>C: Inbox/eventId bảo vệ tác dụng DB
+    B->>C: Delivery e99 (may already happen)
+    B--xR: Connection drops before confirm
+    Note over R: Indeterminate whether e99 was accepted
+    R->>R: Keep outbox PENDING
+    R->>B: Retry eventId=e99 after recovery
+    B->>C: Possible duplicate delivery e99
+    C->>C: Inbox/eventId protects DB effect
 ~~~
 
-### 16.1. Thực nghiệm gần đúng
+### 16.1. Approximate Experiment
 
-1. Đảm bảo broker/DB/app khỏe.
-2. Gửi nhiều event riêng biệt để tạo publish attempts liên tục.
-3. Trong terminal khác, `docker compose kill rabbitmq` lúc relay đang publish.
-4. Kiểm tra log `OUTBOX_RETRY`, `sent_at` của events và trạng thái broker.
-5. `docker compose start rabbitmq`, chờ relay tự gửi lại.
-6. So sánh số **unique event IDs** giữa outbox và business table, không chỉ message count.
+1. Ensure broker/DB/app are healthy.
+2. Enqueue a batch of distinct events to generate continuous publish attempts.
+3. In another terminal, run `docker compose kill rabbitmq` while the relay is publishing.
+4. Inspect `OUTBOX_RETRY` logs, `sent_at` values, and broker state.
+5. Run `docker compose start rabbitmq` and let the relay resume automatically.
+6. Compare **unique event IDs** between outbox and business table, not just raw delivery counts.
 
-Ví dụ tạo 30 event trong PowerShell:
+Example generating 30 events in PowerShell:
 
 ~~~powershell
 1..30 | ForEach-Object {
@@ -1257,98 +1257,98 @@ Ví dụ tạo 30 event trong PowerShell:
 }
 ~~~
 
-Những lệnh này tạo traffic trong lab, **không** tái hiện network partition chính xác. Với kiểm thử tự động, dùng **Toxiproxy**, proxy mạng có điều khiển hoặc fault injection ở connection layer để cắt đường trả confirm sau khi broker đã nhận. Khi đó mới có thể lặp lại failure window đủ ổn định.
+These commands generate lab traffic rather than an exact network partition. For deterministic automated testing, use **Toxiproxy**, a controlled network proxy, or connection-layer fault injection to drop confirm frames after broker acceptance—that reliably reproduces the failure window.
 
-### 16.2. Tiêu chí đúng khi confirm bị mất
+### 16.2. Correct Rules When Confirms Are Lost
 
-- Không đánh dấu `sent_at` nếu chưa quan sát confirm ACK phù hợp.
-- Nếu nhận NACK hoặc returned message, giữ event để retry/điều tra theo policy.
-- **Không** suy luận timeout nghĩa là broker chắc chắn chưa nhận.
-- Retry dùng **cùng `eventId`**, không tạo business ID mới cho cùng nghiệp vụ.
-- Consumer xử lý an toàn dù nhận cùng event nhiều lần.
-- Có metric cho outbox pending, attempts và tuổi event chưa gửi.
+- Never set `sent_at` without observing a valid confirm ACK.
+- On NACK or returned messages, retain the event for retry/investigation per policy.
+- **Never** treat a timeout as proof the broker missed the message.
+- Retry using **the same `eventId`**—never mint a new business ID for the same operation.
+- Consumers must handle duplicate deliveries safely.
+- Track metrics for outbox pending count, attempts, and oldest unsent event age.
 
-**Giới hạn phép thử:** một RabbitMQ node với một disk volume không thể chứng minh các bảo đảm của quorum queue/cluster failover. Đánh giá RPO/RTO production cần cluster tương ứng và thử mất node, disk, quorum, network partition, TLS/proxy.
+**Test limits:** a single RabbitMQ node with one disk volume cannot prove quorum-queue or cluster failover guarantees. Evaluating production RPO/RTO requires a matching cluster and tests for node loss, disk loss, quorum loss, network partitions, and TLS/proxy failures.
 
-## 17. Case F — Graceful shutdown khác process crash
+## 17. Case F — Graceful Shutdown vs. Process Crash
 
-| Cách dừng | Điều xảy ra | Kỳ vọng |
+| Stop Mechanism | What Happens | Expected Behavior |
 |---|---|---|
-| `container.stop()` hoặc Spring lifecycle stop | Container ngừng nhận delivery mới và có thể chờ delivery đang xử lý | Graceful, số unacked giảm khi task hoàn thành |
-| `SIGTERM` + Spring Boot graceful shutdown | Framework đóng tài nguyên theo lifecycle, trong giới hạn thời gian | Hoàn tất việc đang xử lý nếu kịp |
-| `SIGKILL`, `Runtime.halt`, OOMKilled | JVM chết không cleanup | Broker redeliver unacked khi connection mất, DB vẫn nhất quán |
-| Network partition tạm thời | Connection timeout rồi reconnect | Có thể duplicate/unknown publish outcome, xử lý idempotent |
+| `container.stop()` or Spring lifecycle stop | Container stops accepting new deliveries and may wait for in-flight work | Graceful; unacked drops as tasks finish |
+| `SIGTERM` + Spring Boot graceful shutdown | Framework shuts down resources per lifecycle within timeout | Finishes in-flight work if within grace period |
+| `SIGKILL`, `Runtime.halt`, `OOMKilled` | JVM dies without cleanup | Broker redelivers unacked once socket closes; DB remains consistent |
+| Temporary network partition | Connection times out then reconnects | Possible duplicate/unknown publish outcomes; handled idempotently |
 
-**Thực hành mở rộng:** chạy app trong container với `terminationGracePeriodSeconds` (Kubernetes) hoặc dùng `docker stop`/`docker kill` với container chỉ dành cho lab, rồi kiểm tra backlog và idempotency. Đừng kết luận graceful shutdown chắc chắn ACK mọi delivery: nếu task quá lâu hoặc hết grace period, process vẫn bị kill.
+**Extension practice:** run the app in a container with `terminationGracePeriodSeconds` (Kubernetes) or test `docker stop`/`docker kill` on a lab-only app container, then inspect backlogs and idempotency. Never assume graceful shutdown always ACKs every delivery: if a task exceeds the grace period, the process is still killed.
 
-### 17.1. Spring AMQP quản lý recovery
+### 17.1. Spring AMQP Recovery Management
 
-Khi dùng `CachingConnectionFactory` và listener container của Spring AMQP, framework quản lý connection/channel và khôi phục consumer trong các đường lỗi phù hợp. Trong cấu hình phổ biến, Spring AMQP **không yêu cầu bật thêm automatic recovery của RabbitMQ Java client**; hai cơ chế recovery cạnh tranh có thể gây sự cố nếu tự bật không đúng cách.
+With `CachingConnectionFactory` and Spring AMQP listener containers, the framework manages connection/channel recovery and restarts consumers across failure paths. In standard setups, Spring AMQP **does not need RabbitMQ Java client's `automaticRecoveryEnabled` turned on separately**; two competing recovery layers can misbehave if combined improperly.
 
-Sau broker restart, quan sát:
+After a broker restart, observe:
 
-- Log kết nối lại của `CachingConnectionFactory`.
-- Listener container khôi phục và broker có `consumers` trở lại.
-- Relay lấy được channel mới, tiếp tục chờ confirms.
-- Durable topology vẫn còn; nếu queue/exchange bị xóa ngoài ý muốn, xác minh `RabbitAdmin`/declaration policy.
+- Reconnection logs from `CachingConnectionFactory`.
+- Listener container recovery and `consumers` returning on the broker.
+- Relay acquiring a fresh channel and resuming confirm waits.
+- Durable topology intact; if queues/exchanges were unexpectedly deleted, check `RabbitAdmin` and declaration policies.
 
-Tách bạch ba sự kiện: **connection hồi phục**, **listener đăng ký lại**, **message xử lý xong**. Không chỉ kiểm tra socket established rồi ghi PASS.
+Verify three separate milestones: **connection restored**, **listener re-registered**, and **messages drained**. Never check only "TCP socket connected" and declare PASS.
 
-## 18. Ma trận tổng hợp kết quả mong đợi
+## 18. Summary Matrix of Expected Outcomes
 
-| Case | Fault injection | Outbox | RabbitMQ queue | Business DB | Bằng chứng PASS |
+| Case | Fault Injection | Outbox | RabbitMQ Queue | Business DB | PASS Evidence |
 |---|---|---|---|---|---|
-| Baseline | Không | SENT sau confirm | Message đã ACK | 1 effect/event | Log publish + DB commit + ACK |
-| A | Pause consumer | SENT | Ready tăng khi consumer=0 | Chưa tăng, sau resume tăng đúng số | Backlog được xử lý hết |
-| B | Stop/start broker | PENDING khi down, SENT sau recovery | Persistent state theo điều kiện durability | Mỗi event 1 effect sau recovery | Không mất outbox intent |
-| C | Halt JVM sau DB commit | SENT hoặc PENDING tùy timing; cuối cùng SENT | Unacked có thể redeliver | Vẫn 1 effect/event | Applied=true trước crash, applied=false sau redelivery |
-| D | Reject trước DB commit | SENT | Main queue giảm, parking tăng | Không có effect của event lỗi | Reject không requeue; không hot loop |
-| E | Cắt connection trong publish | PENDING nếu chưa confirm | Có thể đã nhận hoặc chưa | Dedup qua inbox | Unknown outcome được retry an toàn |
-| F | Graceful vs hard stop | Tùy thời điểm publish | Delivery chưa ACK có thể trở lại | Không trùng effect | Recovery khác nhau nhưng DB nhất quán |
+| Baseline | None | `SENT` after confirm | Message ACKed | 1 effect/event | Publish log + DB commit + ACK |
+| A | Pause consumer | `SENT` | `Ready` rises while `consumers=0` | Unchanged while paused; rises accurately after resume | Backlog drains completely |
+| B | Stop/start broker | `PENDING` while down, `SENT` after recovery | Persistent state per durability config | 1 effect/event after recovery | Zero lost outbox intent |
+| C | Halt JVM after DB commit | `SENT` or `PENDING` by timing; `SENT` eventually | Unacked can redeliver | Still 1 effect/event | `applied=true` pre-crash, `applied=false` post-redelivery |
+| D | Reject before DB commit | `SENT` | Main queue drains, parking rises | Zero effect for failed event | Rejected without requeue; no hot loop |
+| E | Drop connection mid-publish | `PENDING` if unconfirmed | May or may not have received | Deduplicated by inbox | `UNKNOWN` retried safely |
+| F | Graceful vs. hard stop | Depends on publish timing | Unacked deliveries may return | No duplicate effects | Different recovery paths, consistent DB |
 
-**Quan trọng:** khi so các số tổng trên `/lab/status`, tính thêm dữ liệu từ test trước. Sau case D, outbox có thể SENT nhưng business effect không tăng — đó là kết quả **đúng** vì event được parking. Không dùng “outboxSent phải bằng businessEffects” làm bất biến toàn cục.
+**Important:** when reading cumulative counts on `/lab/status`, account for prior test runs. After Case D, outbox may show `SENT` while business effects did not rise—that is **correct** because the event went to parking. Never enforce `outboxSent == businessEffects` as a global invariant.
 
-## 19. Dùng SQL và RabbitMQ metrics để kiểm chứng chính xác
+## 19. Using SQL and RabbitMQ Metrics for Exact Verification
 
-Đừng chỉ dựa vào log `ACKED`. Log có thể bị mất khi JVM chết, bị ghi trễ hoặc ghi trước khi transaction khác hoàn tất. Cần đối chiếu **PostgreSQL + RabbitMQ** bằng ID của từng event.
+Never trust an `ACKED` log line alone. Logs can be lost on JVM death, flushed late, or printed before another transaction commits. Reconcile **PostgreSQL + RabbitMQ** by each event's ID.
 
-### 19.1. Xem trạng thái từng event trong một truy vấn
+### 19.1. Inspecting Every Event's State in One Query
 
 ~~~powershell
 docker compose exec postgres psql -U lab -d recoverylab -c "SELECT o.event_id, (o.sent_at IS NOT NULL) AS published, (p.event_id IS NOT NULL) AS processed, (b.event_id IS NOT NULL) AS business_effect, o.attempts FROM lab_outbox o LEFT JOIN lab_processed p ON p.event_id=o.event_id LEFT JOIN lab_business_effect b ON b.event_id=o.event_id ORDER BY o.created_at, o.event_id;"
 ~~~
 
-Đọc kết quả theo các trạng thái:
+Interpreting states:
 
-| Published | Processed | Business effect | Diễn giải |
+| Published | Processed | Business Effect | Interpretation |
 |---|---|---|---|
-| false | false | false | Outbox còn chờ relay/broker; **chưa được xác nhận gửi** |
-| true | false | false | Broker đã confirm publish, nhưng consumer chưa commit hoặc message đã vào parking |
-| false | true | true | Consumer đã commit nhưng relay chưa cập nhật `sent_at`, có thể xảy ra khi crash rất đúng lúc |
-| true | true | true | Đã confirm publish và có business effect |
-| bất kỳ | true | false | **Bất biến DB bị vi phạm** trong schema/lab (inbox và effect cần cùng transaction) |
-| bất kỳ | false | true | **Bất biến DB bị vi phạm**, cần điều tra transaction/SQL |
+| false | false | false | Outbox awaiting relay/broker; **not yet confirmed sent** |
+| true | false | false | Broker confirmed publish, yet consumer hasn't committed or message went to parking |
+| false | true | true | Consumer committed before relay updated `sent_at` (possible on well-timed crashes) |
+| true | true | true | Publish confirmed and business effect committed |
+| any | true | false | **DB invariant violated** in lab schema (inbox and effect must share a transaction) |
+| any | false | true | **DB invariant violated**; investigate transaction/SQL |
 
-Hàng `published=true` ở đây nghĩa là **ứng dụng đã ghi `sent_at` sau khi thấy confirm**, không chứng minh end-to-end business completion. Bảng so sánh không thể hiện mọi trường hợp broker reject/parking hoặc message còn unacked; phải xem queue metrics.
+`published=true` here means **the app recorded `sent_at` after seeing confirm**, not end-to-end business completion. This query does not show broker rejects/parking or unacked states; inspect queue metrics too.
 
-### 19.2. Xem trạng thái queue và consumer
+### 19.2. Inspecting Queues and Consumers
 
 ~~~powershell
 docker compose exec rabbitmq rabbitmqctl list_queues -p / name messages_ready messages_unacknowledged consumers
 ~~~
 
-Các số quan trọng:
+Key metrics:
 
-- `messages_ready`: message đang ở queue và có thể cấp cho consumer.
-- `messages_unacknowledged`: đã deliver nhưng broker chưa ghi nhận ACK.
-- `consumers`: số consumer đăng ký với queue.
-- `lab.parking.q`: backlog của các message bị reject/dead-letter.
+- `messages_ready`: messages queued and available for delivery.
+- `messages_unacknowledged`: delivered to consumers yet awaiting ACK.
+- `consumers`: consumers subscribed to the queue.
+- `lab.parking.q`: backlog of rejected/dead-lettered messages.
 
-**Một snapshot có thể đánh lừa:** nếu listener nhận/ACK nhanh, `unacked` chỉ tăng trong một khoảng rất ngắn nên bạn có thể không nhìn thấy ở CLI. Case C dùng `Runtime.halt` để tạo cửa sổ lỗi rõ ràng hơn, nhưng vẫn cần kiểm tra broker đã phát hiện connection đóng.
+**A single snapshot can mislead:** when listeners consume/ACK rapidly, `unacked` spikes only briefly and may read 0 in the CLI. Case C uses `Runtime.halt` to make the window clear, though you should still verify the broker detected connection closure.
 
-### 19.3. Viết một assertion có chờ giới hạn
+### 19.3. Writing a Bounded-Wait Assertion
 
-Trong PowerShell, thay việc chờ cố định 30 giây bằng polling theo điều kiện:
+In PowerShell, replace fixed 30-second sleeps with conditional polling:
 
 ~~~powershell
 $deadline = (Get-Date).AddSeconds(60)
@@ -1357,7 +1357,7 @@ $count = ""
 do {
     $count = docker compose exec -T postgres psql -U lab -d recoverylab -tAc "SELECT count(*) FROM lab_business_effect WHERE event_id = 'crash-001';"
     if ($LASTEXITCODE -ne 0) {
-        throw "Không đọc được database của lab"
+        throw "Could not read lab database"
     }
     if ($count.Trim() -eq "1") {
         break
@@ -1366,59 +1366,59 @@ do {
 } while ((Get-Date) -lt $deadline)
 
 if ($count.Trim() -ne "1") {
-    throw "FAIL: crash-001 chưa có đúng một business effect"
+    throw "FAIL: crash-001 does not have exactly one business effect"
 }
 
-Write-Host "PASS: crash-001 có một business effect"
+Write-Host "PASS: crash-001 has one business effect"
 ~~~
 
-Đây là **một assertion**, không phải toàn bộ test C. Muốn chứng minh recovery, còn phải ghi nhận **fault đã được kích hoạt**, listener thực sự crash **trước ACK**, broker redeliver hoặc relay republish, rồi hệ thống xử lý tiếp thành công. Một test chỉ assert `count=1` ngay sau commit có thể PASS ngay cả khi ứng dụng **không hề restart**.
+This is **one assertion**, not all of Test C. To prove recovery, also confirm **the fault fired**, the listener actually crashed **before ACK**, the broker redelivered or relay republished, and the app recovered cleanly. A test checking only `count=1` right after commit can pass even if the app **never restarted**.
 
-### 19.4. Gợi ý log/metric nên thu thập
+### 19.4. Recommended Logs and Metrics to Collect
 
-| Metric / event | Lấy từ đâu | Vì sao |
+| Metric / Event | Source | Why |
 |---|---|---|
-| `OUTBOX_RETRY`, attempts, tuổi pending | App log + PostgreSQL | Phát hiện broker không nhận publish hoặc confirm bị mất |
-| `OUTBOX_SENT` | App log + `sent_at` | Xác minh kết quả publish đã được ghi vào DB |
-| `DB_COMMITTED`, `applied=true/false` | Consumer log + business table | Phân biệt xử lý mới và duplicate |
-| `ACKED` / `REJECT` | Listener log + broker queue stats | Quan sát settlement hoặc reject |
-| Ready/unacked/consumer count | RabbitMQ Management/CLI/Prometheus | Phát hiện backlog, consumer biến mất và recovery |
-| Connection/heartbeat failures | Spring AMQP/RabbitMQ logs | Phát hiện gián đoạn/reconnect |
-| DLQ depth/age | `lab.parking.q` | Phát hiện message không xử lý được |
-| CPU/heap/GC/thread pool/DB pool wait | JVM + Micrometer/DB metrics | Phát hiện bottleneck khiến recovery chậm |
+| `OUTBOX_RETRY`, attempts, pending age | App logs + PostgreSQL | Detects broker downtime or lost confirms |
+| `OUTBOX_SENT` | App logs + `sent_at` | Verifies publish outcome recorded in DB |
+| `DB_COMMITTED`, `applied=true/false` | Consumer logs + business table | Separates fresh processing from duplicates |
+| `ACKED` / `REJECT` | Listener logs + broker queue stats | Tracks delivery settlement or rejection |
+| Ready/unacked/consumer count | RabbitMQ Management/CLI/Prometheus | Detects backlogs, missing consumers, and recovery |
+| Connection/heartbeat failures | Spring AMQP/RabbitMQ logs | Detects disconnects and reconnects |
+| DLQ depth/age | `lab.parking.q` | Surfaces unprocessable messages |
+| CPU/heap/GC/thread pool/DB pool wait | JVM + Micrometer/DB metrics | Identifies bottlenecks slowing recovery |
 
-Trong production, gắn `eventId`, consumer identity, routing key, message ID và publish attempt ID vào tracing. Không log payload nhạy cảm, mật khẩu RabbitMQ hoặc database credentials.
+In production, include `eventId`, consumer identity, routing key, message ID, and publish attempt ID in tracing. Never log sensitive payloads, RabbitMQ passwords, or DB credentials.
 
-## 20. Chẩn đoán khi kết quả không như dự kiến
+## 20. Troubleshooting Unexpected Results
 
-| Triệu chứng | Nguyên nhân có thể | Điều cần kiểm tra | Hướng sửa |
+| Symptom | Likely Cause | What to Check | Fix |
 |---|---|---|---|
-| App không start dù Postgres chạy | Không kết nối được DB, `schema.sql` lỗi, port bận | `docker compose ps`, JDBC URL, exception startup | Sửa DB/port trước khi test recovery |
-| Bean topology khai báo lỗi `PRECONDITION_FAILED` | Queue cũ cùng tên nhưng khác durability/arguments | RabbitMQ Management và definitions | Dùng tên queue lab mới hoặc reset **chỉ môi trường lab** |
-| POST trả 202 nhưng outbox không có row | Transaction không commit hoặc đang nhìn nhầm database | JDBC URL, query eventId | Không trả success trước khi DB commit |
-| Outbox cứ PENDING khi broker healthy | Auth/vhost/port sai, template không confirm, exchange không tồn tại | App logs, `CorrelationData`, connection, returns | Sửa kết nối/topology và giữ event để retry |
-| Broker down mà POST cũng fail | PostgreSQL down hoặc API đang phụ thuộc broker đồng bộ | DB health và luồng controller | Tách DB intent khỏi broker publish |
-| Consumer resume nhưng không có consumers | Listener chưa start, permission/queue sai, connection chưa hồi phục | Registry, broker `consumers`, Spring logs | Kiểm tra container, credentials, topology |
-| Message ở `ready` mãi | Consumer không đăng ký hoặc xử lý không kịp | `consumers`, exception listener, thread dump | Phục hồi consumer và downstream |
-| Message `unacked` mãi | Listener block/DB chậm, channel còn mở | Listener thread, DB pool, transaction duration | Timeout, điều chỉnh consumer/prefetch, phân tích blocked calls |
-| Crash xong DB chưa có `crash-001` | Fault kích hoạt trước khi DB commit hoặc gửi event chưa đến listener | Log fault và transaction, query eventId | Kiểm tra thứ tự lệnh, tạo event mới và chạy lại |
-| Crash xong DB có 2 business rows | Không có unique key/transaction hoặc side effect nằm ngoài DB | Schema PK, transaction boundary | Inbox/unique transaction, external idempotency |
-| Không thấy redelivery | Message không còn unacked, fault chưa trigger hoặc broker chưa phát hiện disconnect | Log `LAB_CRASH`, queue, eventId, connection | Chạy lại khi queue trống; xác minh thời điểm ACK |
-| Parking queue rỗng sau reject | DLX/parking binding sai, listener không gọi reject, queue khác | Exchange/queue/binding, `basicReject` | Kiểm tra topology và manual ACK |
-| Parking tăng quá nhanh | Lỗi converter/validation toàn bộ message hoặc retry policy sai | Log classification, schema, producer version | Dừng rollout, xử lý lỗi, redrive có kiểm soát |
-| Outbox retry rất nhiều | Backoff quá ngắn, broker flow control, publisher NACK/return | `attempts`, broker memory/disk alarm | Exponential backoff/jitter, kiểm tra broker |
-| Recovery làm app OOM | Prefetch/concurrency lớn, retry burst, payload nặng | Heap/RSS, unacked, GC và executor | Backpressure, giới hạn tải, điều chỉnh sizing |
-| Publisher báo confirm ACK nhưng business table không tăng | Consumer pause/reject/DB lỗi hoặc event đang chờ | Queue, parking, inbox và listener logs | Phân biệt publish acceptance với consumer commit |
+| App fails to start though Postgres is up | Cannot connect to DB, `schema.sql` error, port conflict | `docker compose ps`, JDBC URL, startup exception | Fix DB/ports before testing recovery |
+| Topology bean fails with `PRECONDITION_FAILED` | Existing queue has different durability/arguments | RabbitMQ Management and definitions | Use new lab queue name or reset **lab environment only** |
+| `POST` returns 202 yet outbox has no row | Transaction didn't commit or querying wrong DB | JDBC URL, query `eventId` | Never return success before DB commit |
+| Outbox stays `PENDING` while broker is healthy | Wrong auth/vhost/port, template unconfirmed, missing exchange | App logs, `CorrelationData`, connection, returns | Fix connection/topology and retain event for retry |
+| Broker down causes `POST` to fail too | PostgreSQL down or controller coupled synchronously to broker | DB health and controller flow | Decouple DB intent from broker publish |
+| Consumer resumes yet zero consumers appear | Listener not started, wrong permissions/queue, connection unrecovered | Registry, broker `consumers`, Spring logs | Inspect container, credentials, topology |
+| Messages stay `ready` forever | No consumer subscribed or handler blocked | `consumers`, listener exceptions, thread dump | Restore consumer and downstream |
+| Messages stay `unacked` forever | Listener blocked / DB slow while channel stays open | Listener thread, DB pool, transaction duration | Add timeouts, tune consumer/prefetch, inspect blocked calls |
+| After crash, DB lacks `crash-001` | Fault fired before DB commit or event hadn't reached listener | Fault/transaction logs, query `eventId` | Check command ordering, use fresh event and rerun |
+| After crash, DB has 2 business rows | Missing unique key/transaction or external side effect | Schema PK, transaction boundary | Enforce inbox/unique transaction and external idempotency |
+| No redelivery observed | Message already ACKed, fault never fired, or broker hasn't detected disconnect | `LAB_CRASH` log, queue, `eventId`, connection | Rerun with empty queue; verify ACK timing |
+| Parking queue empty after reject | Wrong DLX/binding, listener didn't reject, wrong queue | Exchange/queue/binding, `basicReject` | Fix topology and manual ACK |
+| Parking grows rapidly | Global converter/validation bug or bad retry policy | Classification logs, schema, producer version | Halt rollout, fix bug, redrive safely |
+| Excessive outbox retries | Backoff too tight, broker flow control, publisher NACK/return | `attempts`, broker memory/disk alarms | Exponential backoff/jitter; inspect broker |
+| Recovery causes app OOM | Huge prefetch/concurrency, retry burst, large payloads | Heap/RSS, unacked, GC, executor | Backpressure, load limits, sizing adjustments |
+| Publisher reports confirm ACK yet business table unchanged | Consumer paused/rejected/DB failed or message queued | Queue, parking, inbox, and listener logs | Separate publish acceptance from consumer commit |
 
-**Đừng sửa một bài test thất bại bằng cách tăng `Thread.sleep` vô hạn.** Hãy xem dữ liệu và metric ở đúng ranh giới: outbox → publisher confirm → queue ready/unacked → listener → DB commit → ACK.
+**Never fix a failing test by extending `Thread.sleep` endlessly.** Inspect data and metrics at the exact boundary: outbox → publisher confirm → queue ready/unacked → listener → DB commit → ACK.
 
-### 20.1. Connection recovery không phải exactly-once
+### 20.1. Connection Recovery Is Not Exactly-Once
 
-Khi RabbitMQ hoặc JVM gián đoạn, một số API hoàn tất bằng timeout, NACK hoặc exception. **Không thể từ exception suy ra broker chắc chắn chưa nhận message.** Mọi retry của producer nên giữ business event ID; consumer phải chịu được duplicate.
+When RabbitMQ or the JVM is interrupted, calls fail with timeouts, NACKs, or exceptions. **You can never conclude from an exception that the broker definitely did not receive the message.** Producer retries must keep the business `eventId`, and consumers must handle duplicates safely.
 
-### 20.2. Listener catch Exception rồi return có thể làm mất message
+### 20.2. Listener Catching Exception and Returning Silently Drops Messages
 
-Đây là lỗi phổ biến với `AcknowledgeMode.AUTO`:
+Common mistake with `AcknowledgeMode.AUTO`:
 
 ~~~java
 @RabbitListener(queues = "orders.q")
@@ -1427,208 +1427,208 @@ public void handle(String payload) {
         updateDatabase(payload);
     } catch (Exception ex) {
         log.error("business failed", ex);
-        // Method vẫn return bình thường!
+        // Method still returns normally!
     }
 }
 ~~~
 
-Với AUTO ACK, method trả về bình thường thường khiến container xác nhận message, **dù DB đã lỗi**. Phải để exception truyền ra theo error/retry policy phù hợp hoặc điều khiển settlement tường minh. Trong lab ta chọn manual ACK để đường thành công/thất bại hiển thị rõ.
+Under `AUTO` ACK, returning normally tells the container to ACK the message **even though the DB failed**. Let exceptions propagate per your error/retry policy or settle explicitly. In this lab we chose manual ACK so success and failure paths stay crystal clear.
 
-### 20.3. Chạy lại cùng eventId và một event mới có nghĩa khác nhau
+### 20.3. Resending the Same `eventId` vs. a New Event Has Different Meanings
 
-Gửi lại cùng `eventId` là **retry của cùng nghiệp vụ**; tạo một ID khác cho cùng hành động có thể làm consumer tưởng đó là nghiệp vụ mới. Ở các hệ thống thanh toán, hóa đơn hoặc email, hãy dùng business idempotency key ổn định (ví dụ payment ID hoặc command ID), không chỉ UUID ngẫu nhiên mỗi lần HTTP request.
+Resending the same `eventId` is a **retry of the same business operation**; minting a new ID for the same action makes the consumer treat it as a brand-new operation. In payment, invoicing, or email flows, use a stable business idempotency key (e.g., payment ID or command ID), not just a random UUID per HTTP retry.
 
-## 21. Mở rộng bài lab thành test tự động trong CI
+## 21. Turning the Lab into Automated CI Tests
 
-Sau khi thao tác thủ công đã PASS, có thể biến kịch bản thành integration/fault tests:
+Once manual steps pass, automate into integration/fault tests:
 
-| Tầng | Công cụ gợi ý | Test chính |
+| Layer | Suggested Tooling | Key Test |
 |---|---|---|
-| Unit test | JUnit 5, Mockito | `BusinessService.applyOnce` chỉ ghi effect lần đầu |
-| Integration test DB | Spring JDBC + PostgreSQL Testcontainers | Transaction rollback và unique constraint dưới concurrency |
-| Integration RabbitMQ | `spring-rabbit-test`, `@RabbitAvailable` hoặc RabbitMQ Testcontainers | Exchange/binding, persistent message, ACK/reject/DLX |
-| Fault broker | Testcontainers stop/start, Toxiproxy | Relay giữ PENDING khi broker down, gửi tiếp sau recovery |
-| Fault consumer | Kill Spring process/container ở điểm xác định | DB commit trước ACK, redelivery, business effect không trùng |
-| End-to-end | API + DB + RabbitMQ metrics | Các bất biến I1–I7 và thời gian recovery |
+| Unit test | JUnit 5, Mockito | `BusinessService.applyOnce` writes effect only on first call |
+| DB integration test | Spring JDBC + PostgreSQL Testcontainers | Transaction rollback and unique constraint under concurrency |
+| RabbitMQ integration | `spring-rabbit-test`, `@RabbitAvailable`, or RabbitMQ Testcontainers | Exchange/binding, persistent messages, ACK/reject/DLX |
+| Broker fault | Testcontainers stop/start, Toxiproxy | Relay keeps `PENDING` while broker down, resumes after recovery |
+| Consumer fault | Kill Spring process/container at exact failpoint | DB commit before ACK, redelivery, non-duplicated business effect |
+| End-to-end | API + DB + RabbitMQ metrics | Invariants I1–I7 and recovery duration |
 
-**Không mặc định một test có annotation `@RabbitAvailable` sẽ fail nếu broker không chạy**: một số cấu hình có thể skip khi broker vắng mặt. Trong pipeline bắt buộc, cấu hình job để không “xanh” khi toàn bộ integration tests bị bỏ qua. Dùng tên queue/vhost riêng và không cho CI quyền purge/xóa queue production.
+**Never assume `@RabbitAvailable` fails when no broker is running**: some setups skip tests if the broker is missing. In required CI pipelines, ensure jobs fail rather than passing green when all integration tests are skipped. Isolate queue/vhost names and never grant CI permission to purge/delete production queues.
 
-### 21.1. Assertion hữu ích cho test tự động
+### 21.1. Useful Automated Test Assertions
 
 ~~~text
-GIVEN event e100 được ghi outbox và RabbitMQ down
-WHEN RabbitMQ được khởi động lại
-THEN outbox(e100).sent_at khác NULL trước deadline
+GIVEN event e100 persisted to outbox while RabbitMQ is down
+WHEN RabbitMQ restarts
+THEN outbox(e100).sent_at becomes non-null before deadline
  AND business_effect_count(e100) == 1
- AND queue không giữ delivery e100 mãi
+ AND queue does not retain delivery e100 forever
 
-GIVEN consumer đã COMMIT event e101
-WHEN process chết trước ACK và được restart
-THEN redelivery hoặc retry cùng e101 được chấp nhận
+GIVEN consumer COMMITTED event e101
+WHEN process dies before ACK and restarts
+THEN redelivery or retry of e101 settles cleanly
  AND processed_count(e101) == 1
  AND business_effect_count(e101) == 1
 
-GIVEN event e102 bị reject không requeue
-WHEN RabbitMQ dead-letter
-THEN e102 xuất hiện ở parking queue
+GIVEN event e102 is rejected without requeue
+WHEN RabbitMQ dead-letters it
+THEN e102 appears in the parking queue
  AND business_effect_count(e102) == 0
 ~~~
 
-Một test fault tốt phải xác minh **đã tiêm đúng fault**. Nếu broker được restart trước khi có publish attempt hoặc JVM bị kill trước DB commit, kết quả vẫn có thể cho cùng số count nhưng không chứng minh failure window bạn định thử.
+A solid fault test verifies **the intended fault actually fired**. If the broker restarts before a publish attempt or the JVM is killed before DB commit, counts might still look right without proving the target failure window.
 
-### 21.2. Không song song hóa lab state một cách vô thức
+### 21.2. Do Not Blindly Parallelize Shared Lab State
 
-Các endpoint arm fault sử dụng cờ trong RAM áp dụng cho **message tiếp theo**, còn queue main là shared resource. Nếu hai tests cùng chạy hoặc có message khác từ bài trước, một test có thể gây crash nhầm event của test kia. Khi tự động hóa nên:
+Fault-arming endpoints flip in-RAM flags for **the next message**, and the main queue is shared. Running two tests concurrently or leaving messages from earlier runs can crash the wrong event. When automating:
 
-- Mỗi test dùng queue/vhost và database/schema độc lập, hoặc khóa tuần tự cho fault tests.
-- Gắn fault với **eventId cụ thể** thay vì một flag global (nâng cấp code lab khi mở rộng).
-- Dọn resource theo lifecycle test, không purge queue chung của người khác.
-- Với broker restart, chờ điều kiện health và readiness có timeout; không chỉ sleep cố định.
-- Thêm instrumentation để nhận được tín hiệu **DB committed**, **trước ACK**, **connection closed** và **redelivered** rõ ràng.
+- Give each test its own queue/vhost and DB/schema, or serialize fault tests.
+- Target faults by **specific `eventId`** instead of a global flag (a natural upgrade to this lab).
+- Clean up test resources per lifecycle without purging shared queues.
+- For broker restarts, poll health/readiness with bounded timeouts rather than fixed sleeps.
+- Add instrumentation emitting clear **DB committed**, **before ACK**, **connection closed**, and **redelivered** signals.
 
-## 22. Đưa mô hình từ lab lên production cần thay đổi những gì?
+## 22. What Changes When Moving from Lab to Production?
 
-Lab mô phỏng đúng các failure windows cốt lõi nhưng không phải một mẫu production hoàn chỉnh. Bảng sau giúp tránh sao chép nguyên code thử nghiệm:
+The lab exercises core failure windows yet is not a complete production blueprint. Use this table to avoid copying lab shortcuts:
 
-| Thành phần trong lab | Production cần bổ sung |
+| Lab Component | Production Additions Needed |
 |---|---|
-| Một broker RabbitMQ container | Chọn topology phù hợp HA/RPO/RTO, quorum queue hoặc giải pháp bền vững khác, cluster/replication, backup/restore và thử failover |
-| User `lab` và password trong file | TLS, secret manager, service accounts riêng, vhost ACL tối thiểu, credential rotation, Management API chỉ nội bộ |
-| Một PostgreSQL container | Database HA/backup, transaction observability, migration scripts, connection pool và storage capacity |
-| Một scheduled outbox relay | Claim/lease cho nhiều instances, batch size/backpressure, exponential backoff/jitter, max attempts, monitoring |
-| Chờ confirm tối đa 5 giây | Timeout theo SLO, bounded in-flight, circuit breaker và cơ chế xử lý outcome không xác định |
-| Manual ACK với lỗi nào cũng reject | Phân loại retryable/permanent, retry schedule, parking/quarantine, redrive audit |
-| Một consumer với prefetch=1 | Tuning concurrency/prefetch theo throughput, CPU, DB capacity và ordering requirements |
-| Inbox theo `eventId` | Chốt business idempotency key, retention inbox, transaction isolation, xử lý side effects ngoài DB |
-| Endpoint bật `Runtime.halt` | **Loại bỏ hoàn toàn** khỏi artifact production; fault injection do test infrastructure kiểm soát |
-| `/lab/status` tổng số hàng | Micrometer/Prometheus metrics, tracing theo eventId, alert queue lag, DLQ, outbox age, confirm/ACK errors |
-| Docker volumes local | Backup/snapshot, disaster recovery, node failover, upgrade runbook và health probes |
+| Single RabbitMQ container | HA topology matching RPO/RTO, quorum queues or durable alternatives, clustering/replication, backup/restore, failover drills |
+| `lab` user and file password | TLS, secret manager, dedicated service accounts, least-privilege vhost ACLs, credential rotation, internal-only Management API |
+| Single PostgreSQL container | DB HA/backups, transaction observability, schema migrations, connection pooling, storage sizing |
+| Single scheduled outbox relay | Multi-instance claim/lease, batching/backpressure, exponential backoff/jitter, max attempts, monitoring |
+| Fixed 5-second confirm wait | SLO-aligned timeouts, bounded in-flight window, circuit breakers, indeterminate-outcome reconciliation |
+| Manual ACK rejecting all errors | Retryable vs. permanent classification, retry queues/schedules, parking/quarantine, audited redrive |
+| Single consumer, `prefetch=1` | Tune concurrency/prefetch for throughput, CPU, DB capacity, and ordering needs |
+| `eventId`-only inbox | Business idempotency keys, inbox retention policies, isolation tuning, external side-effect handling |
+| Endpoint calling `Runtime.halt` | **Remove completely** from production artifacts; drive fault injection externally from test infra |
+| `/lab/status` row counts | Micrometer/Prometheus metrics, `eventId` tracing, alerts on queue lag, DLQ, outbox age, confirm/ACK errors |
+| Local Docker volumes | Backups/snapshots, DR drills, node failover, upgrade runbooks, health probes |
 
-### 22.1. Broker availability khác data durability
+### 22.1. Broker Availability Is Not Data Durability
 
-Một lần restart RabbitMQ container và thấy dữ liệu còn không chứng minh:
+Restarting a RabbitMQ container once and seeing data survive does not prove:
 
-- Dữ liệu sẽ còn khi host disk bị mất hoàn toàn.
-- Quorum queue sẽ luôn sẵn sàng khi cluster mất đa số replicas.
-- Producer confirm đồng nghĩa consumer đã commit.
-- Mọi message ở queue transient/durable đều có cùng bảo đảm lưu bền vững.
-- Mất điện đúng thời điểm sẽ luôn cho cùng kết quả như `docker compose stop`.
+- Data survives total host disk loss.
+- Quorum queues stay available if a cluster loses a majority of replicas.
+- Producer confirms mean consumers committed.
+- Transient and durable queues/messages have identical persistence guarantees.
+- Sudden power loss behaves identically to `docker compose stop`.
 
-Phân biệt:
+Distinguish four properties:
 
-- **Availability:** service có thể tiếp tục phục vụ hoặc phục hồi khi thành phần ngừng hoạt động.
-- **Durability:** message đã được chấp nhận theo policy có còn sau sự cố thuộc phạm vi được cam kết hay không.
-- **Delivery:** broker còn trách nhiệm giao message nếu chưa ACK.
-- **Business consistency:** tác dụng nghiệp vụ không bị mất hoặc áp dụng trùng.
+- **Availability:** the service continues serving or recovers when a component stops.
+- **Durability:** policy-accepted messages survive covered failure modes.
+- **Delivery:** the broker remains responsible for delivering unacked messages.
+- **Business consistency:** business effects are neither lost nor duplicated.
 
-Đó là **bốn phép kiểm thử khác nhau**. Bài lab chủ yếu kiểm tra application recovery và idempotency; nếu yêu cầu HA ở cấp cluster, phải chạy bài kiểm thử tương ứng trên quorum/replicated topology.
+Those are **four separate tests**. This lab primarily verifies application recovery and idempotency; cluster-level HA requires dedicated tests against quorum/replicated topologies.
 
-### 22.2. Multiple consumers và nguy cơ tranh chấp
+### 22.2. Multiple Consumers and Race Risks
 
-Tăng số replica hoặc `@RabbitListener(concurrency="4")` có thể giúp xử lý song song, nhưng tạo ra khả năng nhiều delivery của cùng eventId được xử lý gần nhau (do publisher retry hoặc redelivery).
+Adding replicas or `@RabbitListener(concurrency="4")` enables parallel processing, yet allows concurrent deliveries of the same `eventId` (from producer retries or redeliveries).
 
-Unique constraint trên `lab_processed.event_id` và transaction giữ cho DB effect chỉ xảy ra một lần. Khi business effect là một HTTP call bên ngoài, phải có key/idempotent endpoint ở phía đích hoặc một workflow xác nhận kết quả để tránh thực hiện lại.
+The unique constraint on `lab_processed.event_id` and its transaction ensure DB effects happen once. When the business effect invokes an external HTTP API, use an idempotency key/endpoint on the target or a reconciliation workflow to prevent duplicates.
 
-Nếu cần thứ tự xử lý theo `orderId`, cần thiết kế routing/shard hoặc version guard phù hợp; việc chỉ tăng consumers có thể khiến thứ tự **hoàn thành** khác thứ tự **giao**.
+If per-`orderId` ordering is required, implement sharded routing or version guards; raising concurrency alone lets **completion order** diverge from **delivery order**.
 
-### 22.3. Bảo vệ broker khỏi retry storm
+### 22.3. Protecting the Broker from Retry Storms
 
-Khi broker hoặc database hồi phục sau downtime dài, nhiều relay/consumer có thể thử lại cùng lúc. Cần kết hợp:
+When a broker or database recovers from an extended outage, many relays and consumers may retry simultaneously. Combine:
 
-- Exponential backoff + jitter khi lỗi kết nối hoặc downstream.
-- Max in-flight publishes và bounded channel/connection usage.
-- Đặt `prefetch`/concurrency phù hợp năng lực DB/API.
-- Giới hạn retries và đưa poison messages tới parking queue.
-- Theo dõi outbox pending age, rate of redelivery và DLQ age.
-- Kiểm tra broker memory/disk alarms và flow control, không chỉ HTTP health.
+- Exponential backoff + jitter on connection or downstream failures.
+- Bounded in-flight publishes and capped channel/connection usage.
+- `prefetch`/concurrency sized to DB/API capacity.
+- Bounded retries moving poison messages to parking queues.
+- Monitoring outbox pending age, redelivery rate, and DLQ age.
+- Checking broker memory/disk alarms and flow control, not only HTTP health.
 
-**Không đánh đổi độ tin cậy để đạt throughput:** ACK trước khi DB commit có thể làm mất công việc; tăng throughput bằng cách không chờ confirm cũng làm thay đổi guarantee của publisher. Mọi tuning phải được đánh giá trên cả tốc độ, p95/p99 latency, failure recovery và business correctness.
+**Never trade reliability for throughput:** ACKing before DB commit risks losing work; skipping confirms changes publisher guarantees. Evaluate every tuning change across speed, p95/p99 latency, failure recovery, and business correctness.
 
-## 23. Checklist hoàn thành bài thực hành
+## 23. Lab Completion Checklist
 
-1. [ ] Docker Compose chỉ chạy RabbitMQ/PostgreSQL của lab; port Management không public.
-2. [ ] Spring app khởi động, topology có `lab.orders.x`, `lab.orders.q` và `lab.parking.q`.
-3. [ ] API nhận event chỉ sau khi outbox được ghi; `202` không bị hiểu nhầm là business đã xử lý.
-4. [ ] Correlated publisher confirm và mandatory return đã bật, `sent_at` chỉ ghi sau ACK đúng và không returned.
-5. [ ] Listener dùng manual ACK **sau khi** `BusinessService.applyOnce` commit.
-6. [ ] Inbox và business effect nằm trong một DB transaction với unique key.
-7. [ ] Case baseline: mỗi event mới có đúng một business effect, queue hết ready/unacked.
-8. [ ] Case A: pause consumer → queue ready tăng; resume → backlog được xử lý.
-9. [ ] Case B: broker down → outbox PENDING; broker up → listener/relay hồi phục.
-10. [ ] Case C: đã thấy fault sau DB commit trước ACK; restart → redelivery/retry an toàn, DB effect vẫn bằng 1.
-11. [ ] Case D: lỗi vĩnh viễn → message đến parking queue, không retry nóng.
-12. [ ] Case E: mất confirm được xem là **unknown outcome**, retry cùng eventId.
-13. [ ] Case F: phân biệt graceful stop và hard crash; có kế hoạch dừng/khôi phục.
-14. [ ] Có bằng chứng từ **SQL và broker queue stats**, không chỉ log “connected”.
-15. [ ] Đã ghi nhận thời gian recovery, lỗi còn lại và hướng cải thiện.
-16. [ ] Đã dừng lab và dọn dữ liệu theo đúng mục đích, không xóa nhầm volumes của dự án khác.
+1. [ ] Docker Compose runs lab-only RabbitMQ/PostgreSQL; Management port is not public.
+2. [ ] Spring app boots with `lab.orders.x`, `lab.orders.q`, and `lab.parking.q` declared.
+3. [ ] Intake API accepts events only after writing outbox; `202` is not confused with business completion.
+4. [ ] Correlated publisher confirms and mandatory returns are enabled; `sent_at` writes only after valid ACK with no return.
+5. [ ] Listener uses manual ACK **after** `BusinessService.applyOnce` commits.
+6. [ ] Inbox and business effect share one DB transaction with a unique key.
+7. [ ] Baseline: each new event yields one business effect and queues drain to zero ready/unacked.
+8. [ ] Case A: pause consumer → queue `ready` rises; resume → backlog drains cleanly.
+9. [ ] Case B: broker down → outbox stays `PENDING`; broker up → listener/relay recover.
+10. [ ] Case C: fault fires after DB commit before ACK; restart → safe redelivery/retry, DB effect count remains 1.
+11. [ ] Case D: permanent error → message moves to parking queue with no hot retry loop.
+12. [ ] Case E: lost confirm treated as **indeterminate (`UNKNOWN`)**, retried with same `eventId`.
+13. [ ] Case F: graceful stop distinguished from hard crash; stop/recovery plan documented.
+14. [ ] Evidence collected from **SQL and broker queue stats**, not merely `"connected"` logs.
+15. [ ] Recovery duration, remaining edge cases, and improvement notes recorded.
+16. [ ] Lab stopped and cleaned safely without removing other projects' volumes.
 
-### 23.1. Mẫu báo cáo thực nghiệm
+### 23.1. Experiment Report Template
 
-Ghi một bản báo cáo ngắn sau mỗi lần chạy:
+Record a brief report after each run:
 
-| Trường | Ví dụ nội dung |
+| Field | Example Content |
 |---|---|
-| Case | C — crash sau commit, trước ACK |
-| Phiên bản | Spring Boot/AMQP, JDK, RabbitMQ, PostgreSQL, image digests |
-| Tải | 1 eventId, listener concurrency=1, prefetch=1 |
-| Fault | `Runtime.halt(137)` sau DB commit, trước `basicAck` |
-| Bằng chứng | `DB_COMMITTED` trước kill; DB count=1; listener reconnect và thấy duplicate |
-| Thời gian recovery | Thời điểm JVM restart → business state/queue ổn định |
-| Dữ liệu | Outbox PENDING/SENT, processed count, business count, ready/unacked |
-| Kết luận | PASS/FAIL, nguyên nhân nếu FAIL, bước tiếp theo |
+| Case | C — crash after commit, before ACK |
+| Versions | Spring Boot/AMQP, JDK, RabbitMQ, PostgreSQL, image digests |
+| Load | 1 `eventId`, listener `concurrency=1`, `prefetch=1` |
+| Fault | `Runtime.halt(137)` after DB commit, before `basicAck` |
+| Evidence | `DB_COMMITTED` pre-kill; DB count=1; listener reconnected and logged duplicate |
+| Recovery time | JVM restart timestamp → steady DB/queue state |
+| Data | Outbox `PENDING`/`SENT`, processed count, business count, ready/unacked |
+| Conclusion | PASS/FAIL, root cause if FAIL, next steps |
 
-Khi test theo nhóm, dùng event IDs riêng và ghi ảnh màn hình hoặc snapshot các metrics có timestamp; tránh hai người vô tình dùng chung queue khi fault switch global đang được bật.
+When testing in teams, use distinct event IDs and capture timestamped metric snapshots or screenshots; avoid sharing one queue while global fault switches are armed.
 
-## 24. Dừng lab và dọn dữ liệu an toàn
+## 24. Stopping the Lab and Cleaning Up Safely
 
-Sau khi hoàn thành, dùng `Ctrl+C` trong terminal ứng dụng để Spring Boot dừng bình thường. Dừng và xóa containers Compose:
+When finished, press `Ctrl+C` in the app terminal to shut down Spring Boot cleanly. Stop and remove Compose containers:
 
 ~~~bash
 docker compose down
 ~~~
 
-Lệnh trên **giữ named volumes** để có thể mở lại lab và xem dữ liệu cũ. Nếu muốn dọn **toàn bộ dữ liệu chỉ thuộc dự án Compose lab này** sau khi đã lưu kết quả:
+That command **preserves named volumes** so you can reopen the lab and inspect prior data. To wipe **all data belonging solely to this lab Compose project** after recording results:
 
 ~~~bash
-# XÓA DỮ LIỆU LAB trong named volumes đã khai báo!
+# DELETES LAB DATA inside declared named volumes!
 docker compose down -v
 ~~~
 
-**Kiểm tra tên project/container trước khi chạy `down -v`.** Không chạy từ thư mục Compose của dịch vụ khác, không dùng lệnh xóa volume toàn hệ thống và không xóa broker production. Nếu bạn muốn lặp lại bài từ dữ liệu trống, dùng project/volumes lab riêng, hoặc reset có kiểm soát sau khi đã xác minh không cần dữ liệu cũ.
+**Verify the project/container name before running `down -v`.** Never run it in another service's Compose directory, never run global volume-prune commands, and never touch production brokers. To repeat the lab from an empty state, use isolated lab project/volumes or reset deliberately after confirming old data is no longer needed.
 
-Lưu ý khi tái sử dụng volume RabbitMQ: thay `RABBITMQ_DEFAULT_USER`/`RABBITMQ_DEFAULT_PASS` trong Compose **không nhất thiết đổi credentials của broker đã khởi tạo dữ liệu trước đó**. Đối với lab, có thể dùng một môi trường mới; đối với production, dùng quy trình quản lý user/secret thực tế.
+Note when reusing a RabbitMQ volume: changing `RABBITMQ_DEFAULT_USER`/`RABBITMQ_DEFAULT_PASS` in Compose **does not automatically update credentials already persisted in an existing broker volume**. For labs, start from a fresh volume; for production, follow proper user/secret management procedures.
 
-## 25. Những nhận định dễ sai
+## 25. Misleading Assumptions to Avoid
 
-| Nhận định | Điều đúng |
+| Misconception | Reality |
 |---|---|
-| “`convertAndSend` trả về là message đã được broker lưu” | Phải quan sát publisher confirm tương ứng; timeout có thể là kết quả chưa rõ |
-| “Publisher confirm ACK là consumer đã xử lý xong” | Publish và consumer ACK/business commit là hai xác nhận khác nhau |
-| “Durable queue đủ để không bao giờ mất message” | Còn message persistence, confirms, topology, disk/replication và failure model |
-| “Broker restart thì mọi message chưa ACK bị mất” | Khi connection đóng, unacked delivery có thể được giao lại |
-| “Consumer đã commit DB thì broker tự biết để xóa message” | DB commit không gửi consumer ACK một cách nguyên tử |
-| “Manual ACK giải quyết exactly-once delivery” | ACK có thể mất khi connection hỏng; cần idempotency để bảo vệ business effect |
-| “Đánh dấu outbox SENT trước khi publish giúp tránh duplicate” | Có thể mất event nếu broker không nhận được publish |
-| “Nếu confirm timeout thì broker chắc chắn chưa nhận” | Kết quả không xác định, có thể phải retry cùng event ID |
-| “Một consumer đang pause nghĩa là queue bị xóa” | Queue vẫn tồn tại; message đã route có thể chờ ở `ready` |
-| “Bật lại consumer chắc chắn xử lý đúng thứ tự hoàn thành” | Concurrency/retry/side effects có thể làm completion order khác delivery order |
-| “NACK requeue=true luôn là retry tốt” | Với lỗi vĩnh viễn có thể tạo hot loop và áp lực broker |
-| “`default-requeue-rejected=false` là đủ cho manual ACK” | Với manual ACK, code phải ACK/NACK/reject hoặc framework phải xử lý theo trường hợp |
-| “Restart app thành công là đã kiểm chứng recovery” | Cần kiểm tra outbox, broker delivery, inbox/DB effect và DLQ |
-| “`Runtime.halt` giống graceful shutdown” | Nó bỏ qua cleanup; dùng để mô phỏng hard crash |
-| “Case stop RabbitMQ một node chứng minh cluster HA” | Cluster/quorum/network failure cần test riêng theo topology |
+| "`convertAndSend` returning means the broker persisted the message." | Observe the matching publisher confirm; timeouts yield an indeterminate outcome. |
+| "Publisher confirm ACK means the consumer finished processing." | Publish confirm and consumer ACK/DB commit are two separate boundaries. |
+| "A durable queue guarantees zero message loss." | Also depends on message persistence, confirms, topology, disk/replication, and failure modes. |
+| "Broker restart loses all unacked messages." | When connections close, unacked deliveries can be requeued if persisted/durable. |
+| "Once the consumer commits the DB, the broker automatically deletes the message." | DB commits do not atomically transmit consumer ACKs. |
+| "Manual ACK gives exactly-once delivery." | ACKs can be lost on connection drops; idempotency must protect business effects. |
+| "Marking outbox `SENT` before publishing prevents duplicates." | Drops events permanently if the broker never receives the publish. |
+| "Confirm timeout proves the broker didn't receive it." | Outcome is indeterminate; retry with the same event ID. |
+| "Pausing a consumer deletes the queue." | The queue stays intact; routed messages wait in `ready`. |
+| "Resuming the consumer guarantees completion in strict order." | Concurrency, retries, and side effects can reorder completions relative to deliveries. |
+| "NACK `requeue=true` is always a good retry." | Permanent errors cause hot loops and broker overload. |
+| "`default-requeue-rejected=false` is enough for manual ACK." | In manual ACK, your code must explicitly ACK/NACK/reject or handle settlement. |
+| "App restarting cleanly proves recovery works." | Must verify outbox, broker deliveries, inbox/DB effects, and DLQ. |
+| "`Runtime.halt` behaves like graceful shutdown." | It skips cleanup hooks to simulate a hard crash. |
+| "Stopping one RabbitMQ node proves cluster HA." | Cluster/quorum/network failures require dedicated multi-node topology tests. |
 
-### Tài liệu chính thức để đối chiếu theo phiên bản
+### Official References by Version
 
-- [Spring AMQP — Publisher Confirms and Returns](https://docs.spring.io/spring-amqp/reference/amqp/template.html): `RabbitTemplate`, `CorrelationData`, confirms và returns.
-- [Spring AMQP — Receiving Messages](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-consumer.html): listener containers, acknowledgments và consumer lifecycle.
-- [Spring AMQP — Connection and Resource Management](https://docs.spring.io/spring-amqp/reference/amqp/connections.html): `CachingConnectionFactory`, connection recovery và publisher connections.
-- [Spring AMQP — Rabbit Listener Annotation](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven.html): `@RabbitListener`, manual ACK và listener configuration.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): hai cơ chế xác nhận và failure scenarios.
-- [RabbitMQ — Reliability Guide](https://www.rabbitmq.com/docs/reliability): recovery, delivery guarantee và dữ liệu bền vững.
-- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): dead-letter routing, reject/NACK và policy.
-- [RabbitMQ — Queues](https://www.rabbitmq.com/docs/queues): queue durability, type và consumer delivery.
-- [Docker Compose](https://docs.docker.com/compose/): start/stop, volumes, isolated lab environment.
+- [Spring AMQP — Publisher Confirms and Returns](https://docs.spring.io/spring-amqp/reference/amqp/template.html): `RabbitTemplate`, `CorrelationData`, confirms, and returns.
+- [Spring AMQP — Receiving Messages](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-consumer.html): listener containers, acknowledgements, and consumer lifecycle.
+- [Spring AMQP — Connection and Resource Management](https://docs.spring.io/spring-amqp/reference/amqp/connections.html): `CachingConnectionFactory`, connection recovery, and publisher connections.
+- [Spring AMQP — Rabbit Listener Annotation](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven.html): `@RabbitListener`, manual ACK, and listener configuration.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): both confirmation mechanisms and failure scenarios.
+- [RabbitMQ — Reliability Guide](https://www.rabbitmq.com/docs/reliability): recovery, delivery guarantees, and durable data.
+- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): dead-letter routing, reject/NACK, and policies.
+- [RabbitMQ — Queues](https://www.rabbitmq.com/docs/queues): queue durability, types, and consumer delivery.
+- [Docker Compose](https://docs.docker.com/compose/): start/stop, volumes, and isolated lab environments.
 
-**Kết luận:** Khả năng phục hồi của một ứng dụng Spring AMQP không thể được kiểm chứng chỉ bằng việc dừng RabbitMQ rồi thấy ứng dụng kết nối lại. Cần thử **cả đường producer lẫn consumer**: broker down nhưng outbox giữ ý định gửi, publisher confirm bị mất nhưng relay retry an toàn, consumer dừng rồi nhận lại backlog, và đặc biệt **JVM chết sau DB commit nhưng trước ACK** mà business effect vẫn không bị áp dụng hai lần. Khi đã có bằng chứng từ outbox, RabbitMQ ready/unacked/parking, inbox và transaction nghiệp vụ, bạn mới có thể nói hệ thống xử lý bất đồng bộ **phục hồi đúng trong các failure windows đã thử** — không phải tuyên bố “không bao giờ mất hoặc trùng message” ở mọi điều kiện.
+**Conclusion:** resilience in a Spring AMQP application cannot be proven merely by stopping RabbitMQ and watching the app reconnect. You must test **both producer and consumer paths**: broker down while the outbox preserves intent, lost publisher confirms retried safely by the relay, consumer paused and draining backlog upon resume, and especially **JVM halting after DB commit yet before ACK** without duplicating the business effect. Only with evidence across outbox, RabbitMQ ready/unacked/parking, inbox, and business transactions can you state that asynchronous processing **recovers accurately across the tested failure windows**—rather than making impossible claims of "zero lost or duplicate messages" under all conditions.

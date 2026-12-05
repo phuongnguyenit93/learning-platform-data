@@ -1,393 +1,393 @@
-# Checklist độ tin cậy
+# Reliability Checklist
 
-Application events trong **SPRING_MODULITH_APPLICATION_EVENTS** giúp các module phản ứng với sự kiện nghiệp vụ qua contract, nhưng độ tin cậy không tự xuất hiện khi gọi publish. Một luồng event chỉ đáng tin cậy khi hệ thống xác định rõ thời điểm event được tạo, nơi publication được lưu, ai chịu trách nhiệm xử lý, cách phục hồi khi lỗi, cách ngăn tác dụng phụ trùng và cách chứng minh event đã đi tới kết quả nghiệp vụ.
+Application events in **SPRING_MODULITH_APPLICATION_EVENTS** allow modules to react to business occurrences through contracts, but reliability does not appear automatically simply by calling publish. An event flow is only reliable when the system clearly defines when the event is created, where publications are stored, who is responsible for processing, how failures are recovered, how duplicate side effects are prevented, and how the system proves an event reached its business outcome.
 
-**Checklist độ tin cậy** là tập hợp câu hỏi để review thiết kế, triển khai, kiểm thử, phát hành và vận hành event flow. Checklist cần được áp dụng theo rủi ro của từng luồng. Một event chỉ cập nhật analytics có thể chấp nhận xử lý trễ và rebuild projection; event liên quan thanh toán, tồn kho hoặc quyền truy cập cần kiểm soát chặt hơn về duplicate, ordering, audit và phục hồi.
+The **Reliability Checklist** is a set of questions for reviewing the design, implementation, testing, release, and operation of an event flow. The checklist should be applied according to the risk of each flow. An event that merely updates analytics may tolerate delayed processing and projection rebuilds; events involving payments, inventory, or access permissions require stricter control over duplicates, ordering, auditing, and recovery.
 
-Không có một cấu hình chung phù hợp cho mọi event. Hãy xác định business invariant, delivery semantics, SLO và failure recovery trước khi chọn listener, registry, outbox hoặc broker.
+No single configuration fits every event. Define business invariants, delivery semantics, SLOs, and failure recovery before choosing listeners, registries, outboxes, or brokers.
 
-## 1. Xác định mục tiêu độ tin cậy
+## 1. Define Reliability Objectives
 
-Trước khi kiểm tra implementation, hãy viết rõ điều gì phải đúng đối với event.
+Before inspecting the implementation, write down explicitly what must hold true for the event.
 
-- Event chỉ được phát khi sự kiện nghiệp vụ thực sự xảy ra.
-- Event không bị mất trong cửa sổ giữa commit dữ liệu nguồn và publish message.
-- Consumer có thể phục hồi sau restart hoặc dependency outage.
-- Duplicate delivery không tạo tác dụng phụ nghiệp vụ trùng.
-- Event không được xử lý sai thứ tự nếu thứ tự có ý nghĩa.
-- Payload được consumer hỗ trợ và có semantics ổn định.
-- Lỗi permanent được cách ly để không retry vô hạn.
-- Người vận hành có thể phát hiện backlog, failure và publication bị kẹt.
-- Có cách replay hoặc reconcile mà không làm hỏng dữ liệu.
-- Mỗi boundary có owner và runbook.
+- The event is only emitted when the business occurrence actually happened.
+- The event is not lost in the window between committing source data and publishing the message.
+- Consumers can recover after restarts or dependency outages.
+- Duplicate deliveries do not produce duplicate business side effects.
+- Events are not processed out of order when ordering has meaning.
+- The payload is supported by consumers and has stable semantics.
+- Permanent failures are isolated so they do not retry infinitely.
+- Operators can detect backlogs, failures, and stuck publications.
+- There is a way to replay or reconcile without corrupting data.
+- Every boundary has an owner and a runbook.
 
-Không dùng một mục tiêu mơ hồ như “event phải exactly once”. Hãy mô tả hành vi cần đạt. Ví dụ: “Mỗi OrderConfirmed có thể được giao nhiều lần, nhưng Inventory chỉ tạo một reservation cho một event identity và có thể đối soát trạng thái sau restart.”
+Do not use a vague goal such as "events must be exactly once." Describe the required behavior instead. For example: "Each OrderConfirmed may be delivered multiple times, but Inventory creates only one reservation per event identity and can reconcile state after a restart."
 
-## 2. Chọn delivery semantics phù hợp
+## 2. Choose Appropriate Delivery Semantics
 
-Delivery semantics ảnh hưởng trực tiếp tới thiết kế consumer và cách xử lý lỗi.
+Delivery semantics directly affect consumer design and error handling.
 
-| Semantics | Ý nghĩa | Điều cần bảo vệ |
+| Semantics | Meaning | What Must Be Protected |
 |---|---|---|
-| At-most-once | Có thể mất event nhưng không giao lại | Chỉ dùng khi mất dữ liệu được chấp nhận |
-| At-least-once | Event được giao lại cho tới khi hoàn tất theo policy | Consumer phải idempotent |
-| Effectively-once business effect | Có thể giao nhiều lần nhưng tác dụng nghiệp vụ chỉ xảy ra một lần theo identity | Atomic deduplication và business state |
-| Ordered processing | Event được xử lý theo thứ tự được xác định | Partition/key, sequence hoặc concurrency control |
+| At-most-once | Events may be lost, but are never redelivered | Use only when data loss is acceptable |
+| At-least-once | Events are redelivered until completed per policy | Consumers must be idempotent |
+| Effectively-once business effect | May be delivered multiple times, but the business effect occurs only once per identity | Atomic deduplication and business state |
+| Ordered processing | Events are processed in a defined order | Partitions/keys, sequences, or concurrency control |
 
-Đừng suy ra delivery guarantee từ tên annotation hoặc việc dùng broker. Guarantee thực tế phụ thuộc producer transaction, persistence, broker confirm, consumer acknowledgement, offset commit, retry và idempotency.
+Do not infer delivery guarantees from annotation names or the presence of a broker. Actual guarantees depend on producer transactions, persistence, broker confirmations, consumer acknowledgments, offset commits, retries, and idempotency.
 
-Với nhiều hệ thống, at-least-once kết hợp idempotent consumer là lựa chọn thực tế. “Exactly once” ở một lớp transport không đồng nghĩa mọi side effect ngoài database cũng chỉ xảy ra một lần.
+For many systems, at-least-once combined with idempotent consumers is the practical choice. "Exactly once" at a transport layer does not mean every side effect outside the database also happens only once.
 
-## 3. Checklist transaction ở producer
+## 3. Producer Transaction Checklist
 
-Event phải phản ánh một sự kiện nghiệp vụ đã được xác nhận. Kiểm tra ranh giới transaction giữa thay đổi nguồn và publish:
+An event must reflect a confirmed business occurrence. Check the transaction boundary between source changes and publishing:
 
-- [ ] Event chỉ được tạo sau khi domain invariant được kiểm tra.
-- [ ] Payload phản ánh state hợp lệ của aggregate tại thời điểm phát.
-- [ ] Event được publish trong đúng application use case.
-- [ ] Transaction boundary được xác định và kiểm thử.
-- [ ] Nếu transaction rollback, listener AFTER_COMMIT không thực hiện side effect.
-- [ ] Không publish event thành công nghiệp vụ trước khi dữ liệu nguồn commit nếu contract yêu cầu fact đã xảy ra.
-- [ ] Event ID được tạo ổn định và không đổi khi retry cùng publication.
-- [ ] Không dùng entity đang được quản lý hoặc lazy object graph làm payload tích hợp.
-- [ ] Thay đổi schema và transaction có migration tương thích.
-- [ ] Có cách phát hiện lỗi giữa source commit và external publish.
+- [ ] The event is only created after domain invariants are verified.
+- [ ] The payload reflects a valid aggregate state at the time of emission.
+- [ ] The event is published in the right application use case.
+- [ ] The transaction boundary is defined and tested.
+- [ ] If the transaction rolls back, `AFTER_COMMIT` listeners do not execute side effects.
+- [ ] Business-success events are not published before source data commits if the contract requires an already-occurred fact.
+- [ ] The event ID is generated stably and does not change across retries of the same publication.
+- [ ] Managed entities or lazy object graphs are not used as integration payloads.
+- [ ] Schema and transaction changes have compatible migrations.
+- [ ] There is a way to detect failures between source commit and external publish.
 
-Một lời gọi publish trong transaction không tự bảo đảm mọi consumer đã xử lý. Nó chỉ tạo điểm phát event; tính bền vững và phục hồi phụ thuộc listener/registry hoặc external messaging mechanism.
+A publish call inside a transaction does not by itself guarantee every consumer has processed it. It only creates the event emission point; durability and recovery depend on listeners/the registry or an external messaging mechanism.
 
-## 4. Checklist listener và transaction phase
+## 4. Listener and Transaction Phase Checklist
 
-Mỗi listener cần thể hiện rõ khi nào và trong boundary nào nó chạy.
+Every listener must make clear when and within which boundary it runs.
 
-- [ ] Listener được đăng ký trong đúng module/application context.
-- [ ] Loại listener và transaction phase được chọn có chủ đích.
-- [ ] Phân biệt listener đồng bộ, async và transactional listener.
-- [ ] Listener AFTER_COMMIT không giả định transaction nguồn vẫn mở.
-- [ ] Ghi dữ liệu ở consumer dùng transaction phù hợp của consumer.
-- [ ] Exception không bị nuốt mà không có log/metric hoặc recovery path.
-- [ ] Listener không gọi trực tiếp repository nội bộ của module khác.
-- [ ] Listener gọi application service thuộc module sở hữu hành vi.
-- [ ] Timeout cho dependency ngoài được giới hạn.
-- [ ] Không thực hiện công việc quá dài trong transaction hoặc thread request nếu không cần.
+- [ ] The listener is registered in the right module/application context.
+- [ ] The listener type and transaction phase are chosen intentionally.
+- [ ] Synchronous, async, and transactional listeners are clearly distinguished.
+- [ ] `AFTER_COMMIT` listeners do not assume the source transaction is still open.
+- [ ] Consumer data writes use the consumer's own appropriate transaction.
+- [ ] Exceptions are not swallowed without logs/metrics or a recovery path.
+- [ ] The listener does not directly call another module's internal repositories.
+- [ ] The listener delegates to an application service owned by the behavior-owning module.
+- [ ] Timeouts for external dependencies are bounded.
+- [ ] Long-running work is not executed inside a transaction or request thread unnecessarily.
 
-Với Spring Modulith, @ApplicationModuleListener thường được dùng cho xử lý module listener theo semantics async và transactional event listener. Hãy xác nhận đúng semantics của phiên bản và cấu hình đang dùng. Không suy luận rằng mọi @EventListener đều chạy sau commit hoặc trên executor riêng.
+With Spring Modulith, `@ApplicationModuleListener` is commonly used for module listener handling with async and transactional event listener semantics. Confirm the exact semantics of the version and configuration in use. Do not infer that every `@EventListener` runs after commit or on a separate executor.
 
-## 5. Checklist Event Publication Registry
+## 5. Event Publication Registry Checklist
 
-Nếu dùng Event Publication Registry, xác nhận registry thực sự bao phủ các listener cần phục hồi.
+If using the Event Publication Registry, verify that the registry actually covers the listeners that require recovery.
 
-- [ ] Đã xác định listener nào được registry theo dõi.
-- [ ] Persistence adapter và transaction manager được cấu hình đúng.
-- [ ] Publication được tạo cùng transaction theo semantics mong muốn.
-- [ ] Listener thành công làm publication được đánh dấu hoàn tất.
-- [ ] Listener thất bại để lại trạng thái có thể quan sát.
-- [ ] Publication incomplete có tuổi và listener identity để điều tra.
-- [ ] Có cơ chế resubmit/retry theo policy rõ ràng.
-- [ ] Resubmit không bỏ qua idempotency ở consumer.
-- [ ] Có giới hạn và quy trình xử lý publication cũ.
-- [ ] Cleanup completed publication tuân thủ retention và audit needs.
+- [ ] Which listeners are tracked by the registry is identified.
+- [ ] The persistence adapter and transaction manager are configured properly.
+- [ ] Publications are created in the same transaction according to the desired semantics.
+- [ ] Successful listener completion marks the publication completed.
+- [ ] Failing listeners leave an observable state.
+- [ ] Incomplete publications include age and listener identity for investigation.
+- [ ] A resubmission/retry mechanism exists under a clear policy.
+- [ ] Resubmission does not bypass consumer idempotency.
+- [ ] Limits and procedures exist for handling aged publications.
+- [ ] Cleanup of completed publications complies with retention and audit needs.
 
-Registry là cơ chế theo dõi publication tới transactional listeners; nó không tự tạo distributed transaction cho mọi side effect. Nếu listener gọi external API rồi process chết trước khi publication hoàn tất, lần xử lý lại có thể gọi API lần nữa. Cần idempotency key hoặc reconciliation ở boundary ngoài.
+The registry is a mechanism for tracking publications to transactional listeners; it does not automatically create a distributed transaction across all side effects. If a listener calls an external API and the process dies before the publication completes, a retry may call the API again. An idempotency key or reconciliation is needed at the external boundary.
 
-Không xóa publication incomplete để làm sạch dashboard. Trước khi resubmit, xác định listener đã thực hiện một phần tác dụng phụ hay chưa.
+Do not delete incomplete publications just to clean up a dashboard. Before resubmitting, determine whether the listener already executed partial side effects.
 
-## 6. Checklist transactional outbox
+## 6. Transactional Outbox Checklist
 
-Khi cần phát message ra broker cùng với transaction nghiệp vụ, outbox có thể lưu message cần gửi trong cùng transaction với dữ liệu nguồn.
+When messages must be emitted to a broker alongside a business transaction, an outbox can store outbound messages in the same transaction as source data.
 
-- [ ] Business state và outbox row được commit trong cùng database transaction.
-- [ ] Outbox record chứa event identity, type, schema version và destination cần thiết.
-- [ ] Dispatcher chỉ lấy record đủ điều kiện gửi.
-- [ ] Claim/lease hoặc locking tránh nhiều dispatcher gửi cùng record ngoài ý muốn.
-- [ ] Broker confirmation được kiểm tra theo semantics adapter.
-- [ ] Trạng thái SENT chỉ được ghi khi có bằng chứng publish phù hợp.
-- [ ] Dispatcher retry được khi broker unavailable.
-- [ ] Oldest pending age và backlog được theo dõi.
-- [ ] Duplicate publish được consumer xử lý an toàn.
-- [ ] Cleanup không xóa message pending hoặc record còn cần audit.
+- [ ] Business state and outbox rows are committed in the same database transaction.
+- [ ] Outbox records contain the required event identity, type, schema version, and destination.
+- [ ] The dispatcher only picks up records eligible for sending.
+- [ ] Claims/leases or locking prevent multiple dispatchers from unintentionally sending the same record.
+- [ ] Broker confirmations are checked according to adapter semantics.
+- [ ] `SENT` status is recorded only when appropriate proof of publish exists.
+- [ ] The dispatcher can retry when the broker is unavailable.
+- [ ] Oldest pending age and backlog are monitored.
+- [ ] Duplicate publishes are handled safely by consumers.
+- [ ] Cleanup does not delete pending messages or records still needed for audit.
 
-Outbox không tự bảo đảm exactly-once. Nếu broker nhận message nhưng dispatcher dừng trước khi cập nhật SENT, lần chạy sau có thể publish lại. Consumer vẫn cần deduplication.
+An outbox does not guarantee exactly-once by itself. If the broker receives a message but the dispatcher stops before updating status to `SENT`, the next run may publish it again. Consumers still need deduplication.
 
-Không dùng outbox chỉ vì đó là pattern phổ biến. Với event nội bộ và transactional listeners, Event Publication Registry có thể đáp ứng nhu cầu theo dõi publication; với external broker, outbox thường là một lựa chọn riêng cần đánh giá theo transaction boundary.
+Do not use an outbox solely because it is a popular pattern. For internal events and transactional listeners, the Event Publication Registry can satisfy publication-tracking needs; for external brokers, an outbox is often a separate option to evaluate based on transaction boundaries.
 
-## 7. Checklist consumer idempotency
+## 7. Consumer Idempotency Checklist
 
-Consumer cần an toàn khi cùng một event được giao lại. Xác định identity và phạm vi deduplication:
+Consumers must be safe when the same event is delivered again. Define identity and deduplication scope:
 
-- [ ] Event có eventId ổn định qua retry và redelivery.
-- [ ] Consumer có inbox/dedup store hoặc invariant tương đương.
-- [ ] Dedup key gồm consumer identity nếu nhiều consumer xử lý cùng event.
-- [ ] Claim event và ghi business effect có tính nguyên tử hoặc có recovery protocol.
-- [ ] Duplicate đã hoàn tất không lặp side effect.
-- [ ] Event đang PROCESSING có lease/timeout để phục hồi khi worker chết.
-- [ ] External API dùng idempotency key nếu hỗ trợ.
-- [ ] Kết quả không rõ sau timeout được reconcile trước khi thử lại.
-- [ ] Inbox retention đủ dài so với retry và replay horizon.
-- [ ] Có test cho duplicate đồng thời và redelivery sau commit.
+- [ ] The event has a stable `eventId` across retries and redeliveries.
+- [ ] The consumer has an inbox/dedup store or equivalent invariant.
+- [ ] The dedup key includes consumer identity if multiple consumers handle the same event.
+- [ ] Claiming the event and writing the business effect are atomic or backed by a recovery protocol.
+- [ ] Already-completed duplicates do not repeat side effects.
+- [ ] Events in `PROCESSING` state have a lease/timeout for recovery when a worker dies.
+- [ ] External APIs use an idempotency key if supported.
+- [ ] Unknown outcomes after timeouts are reconciled before retrying.
+- [ ] Inbox retention is long enough relative to the retry and replay horizon.
+- [ ] Tests exist for concurrent duplicates and post-commit redelivery.
 
-Ví dụ một consumer có thể dùng unique constraint trên cặp consumerName và eventId. Nhưng chỉ có unique constraint là chưa đủ: cần xác định transaction nào ghi inbox, khi nào business effect commit và trạng thái nào cho phép retry.
+For example, a consumer can place a unique constraint on the pair `consumerName` and `eventId`. However, a unique constraint alone is not enough: you must define which transaction writes the inbox, when business effects commit, and which states permit retries.
 
-Không dùng payload hash làm identity duy nhất nếu hai event khác nhau có thể có cùng payload. Event identity phải đại diện một lần xảy ra nghiệp vụ.
+Do not use a payload hash as the sole identity if two distinct events can share the same payload. Event identity must represent a single business occurrence.
 
-## 8. Checklist ordering và concurrency
+## 8. Ordering and Concurrency Checklist
 
-Không phải event nào cũng cần thứ tự toàn cục. Chỉ áp đặt ordering khi domain yêu cầu và chọn phạm vi nhỏ nhất có thể.
+Not every event requires global ordering. Enforce ordering only when the domain demands it and pick the narrowest scope possible.
 
-- [ ] Xác định event nào cần thứ tự theo aggregate hoặc business key.
-- [ ] Producer tạo sequence/version nếu cần phát hiện event thiếu hoặc đến muộn.
-- [ ] Broker partition key hoặc queue topology phù hợp với ordering requirement.
-- [ ] Consumer concurrency không phá vỡ thứ tự cần thiết.
-- [ ] Duplicate và out-of-order event có policy riêng.
-- [ ] Có thể phát hiện sequence gap.
-- [ ] Event cũ đến sau event mới không ghi đè state mới hơn.
-- [ ] Không dùng timestamp đơn lẻ làm thứ tự tuyệt đối khi clock có thể lệch.
-- [ ] Hot key hoặc partition skew được theo dõi.
+- [ ] Which events require ordering by aggregate or business key is identified.
+- [ ] The producer generates sequence/version numbers if detecting missing or late events is needed.
+- [ ] Broker partition keys or queue topology match the ordering requirement.
+- [ ] Consumer concurrency does not break required ordering.
+- [ ] Duplicates and out-of-order events have explicit handling policies.
+- [ ] Sequence gaps can be detected.
+- [ ] Older events arriving after newer events do not overwrite newer state.
+- [ ] Single timestamps are not used as absolute ordering when clocks may drift.
+- [ ] Hot keys or partition skew are monitored.
 
-Nếu consumer cập nhật projection theo aggregate version, có thể từ chối hoặc bỏ qua event có version thấp hơn state hiện tại. Nếu nghiệp vụ cần xử lý tuần tự, hãy giới hạn concurrency theo key thay vì tuần tự hóa toàn bộ hệ thống.
+If a consumer updates a projection by aggregate version, it can reject or ignore events with a version lower than the current state. If business logic requires sequential processing, restrict concurrency per key rather than serializing the entire system.
 
-## 9. Checklist retry và phân loại lỗi
+## 9. Retry and Error Classification Checklist
 
-Retry chỉ có ích khi lỗi có khả năng tự hết. Phân loại lỗi trước khi cấu hình policy.
+Retries only help when errors can resolve on their own. Classify errors before configuring policies.
 
-| Loại lỗi | Ví dụ | Hướng xử lý |
+| Error Type | Example | Handling Strategy |
 |---|---|---|
-| Transient | Timeout, connection reset, broker tạm unavailable | Retry có backoff và giới hạn |
-| Throttling | HTTP 429, database capacity | Retry theo Retry-After hoặc capacity policy |
-| Permanent | Payload sai contract, thiếu field bắt buộc | Quarantine/DLQ, sửa contract hoặc dữ liệu |
-| Business rejection | Hết tồn kho, trạng thái không cho phép | Xử lý theo workflow nghiệp vụ, không retry mù quáng |
-| Unknown outcome | API timeout sau khi có thể đã thực hiện side effect | Reconcile/idempotency trước retry |
+| Transient | Timeout, connection reset, temporary broker unavailability | Retry with backoff and limits |
+| Throttling | HTTP 429, database capacity | Retry per `Retry-After` or capacity policy |
+| Permanent | Contract-violating payload, missing required field | Quarantine/DLQ; fix contract or data |
+| Business rejection | Out of stock, disallowed state | Handle via business workflow; do not blindly retry |
+| Unknown outcome | API timeout after side effect may have occurred | Reconcile/idempotency before retry |
 
-- [ ] Có maximum attempts và maximum elapsed time.
-- [ ] Backoff có jitter để tránh retry storm.
-- [ ] Retry budget phù hợp SLO và dependency capacity.
-- [ ] Permanent error không bị retry vô hạn.
-- [ ] Retry policy được đặt ở một lớp có owner rõ.
-- [ ] Không chồng nhiều retry layer ngoài ý muốn.
-- [ ] Mỗi attempt có eventId, attempt number và reason trong log.
-- [ ] Hết retry thì chuyển DLQ/quarantine hoặc manual review.
-- [ ] Operator biết cách replay sau khi sửa nguyên nhân.
+- [ ] Maximum attempts and maximum elapsed time are configured.
+- [ ] Backoff includes jitter to avoid retry storms.
+- [ ] The retry budget fits SLOs and dependency capacity.
+- [ ] Permanent errors are not retried infinitely.
+- [ ] The retry policy lives at one layer with a clear owner.
+- [ ] Multiple retry layers are not stacked unintentionally.
+- [ ] Every attempt includes `eventId`, attempt number, and reason in logs.
+- [ ] Exhausted retries route to DLQ/quarantine or manual review.
+- [ ] Operators know how to replay after fixing the root cause.
 
-Không retry mọi RuntimeException như nhau. Một lỗi schema sẽ không tự hết sau 30 giây; một timeout có thể đã xảy ra sau khi external side effect thành công.
+Do not retry every `RuntimeException` identically. A schema error will not fix itself after 30 seconds; a timeout may have occurred after an external side effect succeeded.
 
-## 10. Checklist broker và transport
+## 10. Broker and Transport Checklist
 
-Nếu event đi qua RabbitMQ, Kafka hoặc broker khác, kiểm tra đúng semantics của transport.
+If events travel over RabbitMQ, Kafka, or another broker, verify the exact semantics of the transport.
 
 **RabbitMQ/AMQP**
 
-- [ ] Exchange, queue, binding và routing key đúng.
-- [ ] Publisher confirm/return được xử lý.
-- [ ] Consumer ACK/NACK/requeue có chủ đích.
-- [ ] DLX/DLQ và retry queue có topology đúng.
-- [ ] Prefetch và consumer concurrency không làm cạn tài nguyên.
-- [ ] Queue durability, message persistence và TTL phù hợp.
-- [ ] Unroutable message và redelivery được quan sát.
+- [ ] Exchanges, queues, bindings, and routing keys are correct.
+- [ ] Publisher confirms/returns are handled.
+- [ ] Consumer ACK/NACK/requeue behavior is intentional.
+- [ ] DLX/DLQ and retry queues have proper topology.
+- [ ] Prefetch and consumer concurrency do not exhaust resources.
+- [ ] Queue durability, message persistence, and TTL are appropriate.
+- [ ] Unroutable messages and redeliveries are observed.
 
 **Kafka**
 
-- [ ] Topic, partition, replication và retention đúng.
-- [ ] Key/partition strategy đáp ứng ordering requirement.
-- [ ] Consumer group và rebalance ổn định.
-- [ ] Offset commit chỉ diễn ra theo processing semantics đã chọn.
-- [ ] Retry topic/DLT có quy trình và retention rõ.
-- [ ] Consumer lag theo partition được theo dõi.
-- [ ] Record/batch size và schema compatibility được kiểm soát.
+- [ ] Topics, partitions, replication, and retention are correct.
+- [ ] Key/partitioning strategy meets ordering requirements.
+- [ ] Consumer groups and rebalances are stable.
+- [ ] Offset commits occur only according to chosen processing semantics.
+- [ ] Retry topics/DLTs have clear procedures and retention.
+- [ ] Consumer lag per partition is monitored.
+- [ ] Record/batch sizes and schema compatibility are controlled.
 
-Không dùng thuật ngữ ACK của RabbitMQ để mô tả offset commit của Kafka. Xác nhận rằng metric và runbook phản ánh đúng transport đang chạy.
+Do not use RabbitMQ ACK terminology to describe Kafka offset commits. Verify that metrics and runbooks accurately reflect the transport actually running.
 
-## 11. Checklist schema và event contract
+## 11. Schema and Event Contract Checklist
 
-Contract cần ổn định đủ lâu để producer, consumer và event history cùng hoạt động.
+Contracts must remain stable long enough for producers, consumers, and event history to work together.
 
-- [ ] Event type có tên và semantics nghiệp vụ rõ.
-- [ ] Field bắt buộc, optional, nullable và đơn vị được mô tả.
-- [ ] Schema version được quản lý.
-- [ ] Thêm field mới không làm consumer cũ fail ngoài ý muốn.
-- [ ] Unknown enum/event type có policy.
-- [ ] Không thay đổi ý nghĩa field cũ dưới cùng tên.
-- [ ] Producer/consumer contract tests được duy trì.
-- [ ] Event lịch sử có thể deserialize hoặc được upcast.
-- [ ] Breaking change có expand-contract rollout.
-- [ ] Consumer inventory và owner được cập nhật.
+- [ ] Event types have clear names and business semantics.
+- [ ] Required, optional, nullable fields, and units are documented.
+- [ ] Schema versions are managed.
+- [ ] Adding new fields does not unintentionally break older consumers.
+- [ ] Unknown enums/event types have a handling policy.
+- [ ] Existing field meanings are not altered under the same name.
+- [ ] Producer/consumer contract tests are maintained.
+- [ ] Historical events can be deserialized or upcast.
+- [ ] Breaking changes follow an expand-contract rollout.
+- [ ] Consumer inventory and owners are kept up to date.
 
-Một schema pass compatibility check không chứng minh handler hiểu đúng semantics. Kiểm tra cả deserialization và business outcome. Nếu consumer cũ bỏ qua field mới, phải chắc rằng bỏ qua field đó là an toàn.
+A schema passing a compatibility check does not prove handlers understand semantics correctly. Verify both deserialization and business outcomes. If old consumers ignore a new field, make sure ignoring it is safe.
 
-## 12. Checklist payload và dữ liệu
+## 12. Payload and Data Checklist
 
-Payload nên đủ để consumer thực hiện trách nhiệm nhưng không mang dữ liệu thừa.
+Payloads should be sufficient for consumers to carry out their responsibilities without carrying excess data.
 
-- [ ] Chỉ chứa field cần thiết cho contract.
-- [ ] Không gửi JPA entity hoặc lazy graph.
-- [ ] Có eventId, occurredAt và correlation metadata phù hợp.
-- [ ] Snapshot hay reference được chọn có chủ đích.
-- [ ] Payload size nằm trong budget.
-- [ ] Field nhạy cảm được giảm thiểu hoặc loại bỏ.
-- [ ] Schema có giới hạn độ dài, kiểu và enum.
-- [ ] Không phụ thuộc dữ liệu mutable ngoài event mà không có version.
-- [ ] Reference có authorization và lifecycle rõ.
-- [ ] Retention/deletion của payload được xác định.
+- [ ] Contains only fields required by the contract.
+- [ ] Does not send JPA entities or lazy graphs.
+- [ ] Includes `eventId`, `occurredAt`, and appropriate correlation metadata.
+- [ ] Snapshot vs. reference is chosen intentionally.
+- [ ] Payload size stays within budget.
+- [ ] Sensitive fields are minimized or removed.
+- [ ] Schema enforces length, type, and enum constraints.
+- [ ] Does not depend on mutable external data without versioning.
+- [ ] References have clear authorization and lifecycles.
+- [ ] Payload retention/deletion is defined.
 
-Nếu dùng reference tới object storage, consumer cần kiểm tra object tồn tại, quyền truy cập, version và thời gian lưu. Một URL hết hạn không phải contract bền vững.
+If using a reference to object storage, consumers need to verify object existence, access permissions, version, and retention lifetime. An expiring URL is not a durable contract.
 
-## 13. Checklist observability và tracing
+## 13. Observability and Tracing Checklist
 
-Không thể vận hành event flow nếu chỉ có log “published” hoặc “listener started”.
+You cannot operate an event flow if logs only say "published" or "listener started."
 
-- [ ] Producer và consumer log structured.
-- [ ] eventId được ghi ở mọi boundary liên quan.
-- [ ] correlationId/causationId nối được business flow.
-- [ ] Trace context được truyền qua transport nếu hỗ trợ.
-- [ ] Metric có eventType, consumer và outcome với cardinality kiểm soát.
-- [ ] Publish failure và deserialize failure được đo.
-- [ ] Listener processing duration và exception rate được đo.
-- [ ] Publication incomplete và oldest age được theo dõi.
-- [ ] Outbox pending age, queue depth hoặc Kafka lag được theo dõi.
-- [ ] Retry, redelivery và DLQ count có dashboard/alert.
-- [ ] Log không chứa secret hoặc payload nhạy cảm.
+- [ ] Producers and consumers emit structured logs.
+- [ ] `eventId` is logged at every relevant boundary.
+- [ ] `correlationId`/`causationId` link business flows.
+- [ ] Trace context is propagated across transports when supported.
+- [ ] Metrics include `eventType`, consumer, and outcome with controlled cardinality.
+- [ ] Publish failures and deserialization failures are measured.
+- [ ] Listener processing duration and exception rates are measured.
+- [ ] Incomplete publications and oldest age are monitored.
+- [ ] Outbox pending age, queue depth, or Kafka lag are monitored.
+- [ ] Retries, redeliveries, and DLQ counts have dashboards/alerts.
+- [ ] Logs do not contain secrets or sensitive payloads.
 
-Các định danh eventId/orderId phù hợp với log và trace, không phù hợp làm metric label có cardinality cao. Dashboard nên giúp trả lời event đang ở đâu, consumer nào chưa xử lý và nó bị chậm bao lâu.
+Identifiers such as `eventId`/`orderId` belong in logs and traces, not as high-cardinality metric labels. Dashboards should help answer where an event is, which consumer has not processed it, and how long it has been delayed.
 
-## 14. Checklist capacity, backpressure và payload throughput
+## 14. Capacity, Backpressure, and Payload Throughput Checklist
 
-Độ tin cậy phụ thuộc khả năng xử lý tải bình thường và tải đột biến.
+Reliability depends on the ability to handle both normal load and traffic spikes.
 
-- [ ] Throughput đầu vào và năng lực consumer được đo.
-- [ ] Backlog có ngưỡng cảnh báo và oldest age.
-- [ ] Executor queue có giới hạn.
-- [ ] Consumer concurrency phù hợp database pool và downstream capacity.
-- [ ] Prefetch/partition concurrency được chọn theo workload.
-- [ ] Retry không khuếch đại tải khi dependency đang quá tải.
-- [ ] Payload bytes và serialization CPU được theo dõi.
-- [ ] Có chính sách khi backlog vượt capacity.
-- [ ] Có thể scale consumer mà không phá ordering hoặc idempotency.
-- [ ] Load test đại diện cho peak và recovery burst.
+- [ ] Inbound throughput and consumer capacity are measured.
+- [ ] Backlogs have alert thresholds and oldest age tracking.
+- [ ] Executor queues are bounded.
+- [ ] Consumer concurrency matches database pools and downstream capacity.
+- [ ] Prefetch/partition concurrency is tuned to the workload.
+- [ ] Retries do not amplify load when dependencies are overloaded.
+- [ ] Payload bytes and serialization CPU are monitored.
+- [ ] Policies exist for when backlogs exceed capacity.
+- [ ] Consumers can scale without breaking ordering or idempotency.
+- [ ] Load tests represent peak traffic and recovery bursts.
 
-Tăng concurrency không phải cách xử lý mọi backlog. Nó có thể làm database pool, lock hoặc external API quá tải. Trước khi scale, xác định bottleneck và giới hạn downstream.
+Increasing concurrency is not a cure-all for backlogs. It can overload database connection pools, locks, or external APIs. Before scaling, identify bottlenecks and downstream limits.
 
-## 15. Checklist security và privacy
+## 15. Security and Privacy Checklist
 
-Event có thể được lưu ở registry, outbox, broker, DLQ, log và archive. Mỗi bản sao là một điểm cần bảo vệ.
+Events may be stored in registries, outboxes, brokers, DLQs, logs, and archives. Every copy is a surface that must be protected.
 
-- [ ] Producer chỉ publish field được phép.
-- [ ] Không đưa password, token hoặc secret vào payload.
-- [ ] Broker ACL giới hạn publish/subscribe.
-- [ ] TLS và credential rotation được cấu hình.
-- [ ] Consumer xác thực nguồn và validate payload.
-- [ ] DLQ/quarantine có quyền truy cập hạn chế.
-- [ ] Log/trace redaction được bật.
-- [ ] Encryption at rest/in transit phù hợp policy.
-- [ ] Retention và deletion áp dụng cho bản sao event.
-- [ ] Audit ghi nhận thao tác replay/resubmit của operator.
+- [ ] Producers publish only authorized fields.
+- [ ] Passwords, tokens, or secrets are never placed in payloads.
+- [ ] Broker ACLs restrict publish/subscribe access.
+- [ ] TLS and credential rotation are configured.
+- [ ] Consumers authenticate sources and validate payloads.
+- [ ] DLQ/quarantine access is restricted.
+- [ ] Log/trace redaction is enabled.
+- [ ] Encryption at rest and in transit matches policy.
+- [ ] Retention and deletion apply to event copies.
+- [ ] Audit trails record operator replay/resubmit actions.
 
-Không dùng event payload như nơi truyền secret hoặc bearer token. Nếu consumer cần dữ liệu nhạy cảm, cân nhắc reference có kiểm soát truy cập hoặc truy vấn qua API được bảo vệ.
+Do not use event payloads to pass secrets or bearer tokens. If a consumer needs sensitive data, consider access-controlled references or querying via a protected API.
 
-## 16. Checklist failure recovery và disaster recovery
+## 16. Failure Recovery and Disaster Recovery Checklist
 
-Một hệ thống đáng tin cậy cần biết phục hồi sau process crash, database outage, broker outage và dữ liệu tồn đọng.
+A reliable system knows how to recover from process crashes, database outages, broker outages, and accumulated backlogs.
 
-- [ ] Có quy trình restart consumer an toàn.
-- [ ] Publication incomplete được phát hiện và phục hồi.
-- [ ] Outbox pending không bị mất sau restart.
-- [ ] Broker persistence/replication/backup phù hợp yêu cầu.
-- [ ] DLQ được lưu và replay theo runbook.
-- [ ] Inbox/dedup state được backup cùng business state.
-- [ ] Có quy trình reconcile event và business database.
-- [ ] Replay có giới hạn, idempotency và audit.
-- [ ] RPO/RTO của event pipeline được xác định nếu nghiệp vụ cần.
-- [ ] Restore drill bao gồm cả broker/store cần thiết.
+- [ ] A safe consumer restart procedure exists.
+- [ ] Incomplete publications are detected and recovered.
+- [ ] Pending outbox entries are not lost across restarts.
+- [ ] Broker persistence/replication/backups meet requirements.
+- [ ] DLQs are retained and replayed according to runbooks.
+- [ ] Inbox/dedup state is backed up alongside business state.
+- [ ] Procedures exist to reconcile events with the business database.
+- [ ] Replays have bounds, idempotency, and auditing.
+- [ ] RPO/RTO of the event pipeline are defined if required by business needs.
+- [ ] Restore drills include required brokers/stores.
 
-Không replay trước khi biết consumer đã thực hiện side effect hay chưa. Khi trạng thái không rõ, reconcile với hệ thống đích trước. Replay hàng loạt có thể gây duplicate hoặc quá tải.
+Do not replay before knowing whether a consumer already executed side effects. When state is uncertain, reconcile with the target system first. Bulk replays can cause duplicates or overload.
 
-## 17. Checklist kiểm thử
+## 17. Testing Checklist
 
-Test cần chứng minh từng guarantee ở boundary nơi nó được thực thi.
+Tests must prove each guarantee at the boundary where it is enforced.
 
-| Rủi ro | Kiểm thử phù hợp |
+| Risk | Appropriate Test |
 |---|---|
-| Domain tạo event sai | Unit/application service test |
-| Listener không đăng ký | Spring Modulith module test |
-| Dependency module sai | Architecture verification |
-| AFTER_COMMIT/rollback sai | Transaction integration test |
-| Registry không cập nhật | Registry persistence test |
-| Outbox dispatcher lỗi | Database + adapter integration test |
+| Domain creates wrong event | Unit/application service test |
+| Listener not registered | Spring Modulith module test |
+| Invalid module dependency | Architecture verification |
+| Incorrect AFTER_COMMIT/rollback | Transaction integration test |
+| Registry not updating | Registry persistence test |
+| Outbox dispatcher bug | Database + adapter integration test |
 | Duplicate delivery | Idempotency/inbox integration test |
-| Ordering sai | Sequence/concurrency test |
-| Schema không tương thích | Contract test với version cũ/mới |
-| Broker ACK/routing/DLQ sai | Broker integration test |
-| Backlog và throughput | Load/recovery test |
-| Replay gây side effect lặp | Scenario test với dữ liệu đại diện |
+| Incorrect ordering | Sequence/concurrency test |
+| Incompatible schema | Contract test with old/new versions |
+| Incorrect broker ACK/routing/DLQ | Broker integration test |
+| Backlog and throughput | Load/recovery test |
+| Replay causing duplicate side effects | Scenario test with representative data |
 
-- [ ] Test thành công và failure path.
-- [ ] Test rollback và commit thật khi cần.
-- [ ] Test listener async với điều kiện chờ có ý nghĩa.
-- [ ] Test duplicate và concurrent duplicate.
-- [ ] Test retry exhausted và poison message.
-- [ ] Test consumer restart khi message đang xử lý.
-- [ ] Test schema cũ/mới và unknown values.
-- [ ] Test dữ liệu cô lập, không phụ thuộc thứ tự.
-- [ ] Test replay có idempotency.
-- [ ] Test có timeout và diagnostic đủ để điều tra.
+- [ ] Success and failure paths are tested.
+- [ ] Real rollbacks and commits are tested when needed.
+- [ ] Async listeners are tested with meaningful wait conditions.
+- [ ] Duplicates and concurrent duplicates are tested.
+- [ ] Exhausted retries and poison messages are tested.
+- [ ] Consumer restarts mid-processing are tested.
+- [ ] Old/new schemas and unknown values are tested.
+- [ ] Test data is isolated and order-independent.
+- [ ] Idempotent replay is tested.
+- [ ] Tests have timeouts and diagnostics sufficient for investigation.
 
-Không dùng mock để tuyên bố broker, transaction hoặc registry đã hoạt động đúng. Mock chỉ xác minh boundary mà nó đại diện.
+Do not use mocks to claim that a broker, transaction, or registry works properly. Mocks only verify the boundary they represent.
 
-## 18. Checklist cấu hình và triển khai
+## 18. Configuration and Deployment Checklist
 
-Cấu hình có thể làm thay đổi semantics mà code không đổi.
+Configuration can change runtime semantics without changing code.
 
-- [ ] Profile và feature flags đúng môi trường.
-- [ ] Executor, pool size và queue capacity được giới hạn.
-- [ ] Transaction manager và propagation đúng.
-- [ ] Listener phase và retry policy đúng.
-- [ ] Registry/outbox persistence được migrate.
-- [ ] Broker destination và credentials đúng.
-- [ ] Schema Registry policy đúng nếu có.
-- [ ] Consumer version tương thích producer version.
-- [ ] Shutdown graceful cho phép xử lý hoặc nhả message an toàn.
-- [ ] Deployment rollback/roll-forward đã được chuẩn bị.
+- [ ] Profiles and feature flags match the target environment.
+- [ ] Executors, pool sizes, and queue capacities are bounded.
+- [ ] Transaction managers and propagation settings are correct.
+- [ ] Listener phases and retry policies are correct.
+- [ ] Registry/outbox persistence migrations are applied.
+- [ ] Broker destinations and credentials are correct.
+- [ ] Schema Registry policies are configured if applicable.
+- [ ] Consumer versions are compatible with producer versions.
+- [ ] Graceful shutdown allows safe completion or release of messages.
+- [ ] Deployment rollback/roll-forward plans are prepared.
 
-Không đặt retry count, concurrency hoặc timeout theo mặc định mà không xét SLO và downstream capacity. Cấu hình production cần được quản lý, review và quan sát như code.
+Do not leave retry counts, concurrency, or timeouts at defaults without considering SLOs and downstream capacity. Production configuration must be managed, reviewed, and observed just like code.
 
-## 19. Checklist sau phát hành
+## 19. Post-Release Checklist
 
-Sau rollout, xác nhận luồng event thực tế thay vì chỉ nhìn trạng thái deployment.
+After rollout, verify the live event flow rather than looking only at deployment status.
 
-- [ ] Release version và instance đang chạy đúng.
-- [ ] Producer publish rate và failure rate trong baseline.
-- [ ] Source transaction commit đúng.
-- [ ] Registry incomplete count và oldest age ổn định.
-- [ ] Outbox pending age không tăng bất thường.
-- [ ] Broker confirm/routing/lag/queue depth bình thường.
-- [ ] Consumer deserialize và handler success bình thường.
-- [ ] Business outcome tăng theo input.
-- [ ] Duplicate không tạo side effect trùng.
-- [ ] Retry/DLQ không tăng bất thường.
-- [ ] Schema mới tương thích mọi consumer còn chạy.
-- [ ] p95/p99 và tài nguyên trong budget.
-- [ ] Có canary hoặc smoke test an toàn.
-- [ ] Quyết định continue/pause/rollback được ghi bằng evidence.
+- [ ] The expected release version and instances are running.
+- [ ] Producer publish rates and failure rates are within baseline.
+- [ ] Source transactions commit as expected.
+- [ ] Registry incomplete counts and oldest age are stable.
+- [ ] Outbox pending age is not rising abnormally.
+- [ ] Broker confirms/routing/lag/queue depth are normal.
+- [ ] Consumer deserialization and handler success rates are normal.
+- [ ] Business outcomes grow in line with inputs.
+- [ ] Duplicates do not create repeated side effects.
+- [ ] Retries/DLQs are not spiking abnormally.
+- [ ] New schemas are compatible with all running consumers.
+- [ ] p95/p99 latency and resource usage remain within budget.
+- [ ] Safe canaries or smoke tests exist.
+- [ ] Continue/pause/rollback decisions are documented with evidence.
 
-Rollback binary không thu hồi message đã commit hoặc đã vào broker. Trước rollback, xác định event đang chờ và consumer nào có thể đọc chúng.
+Rolling back a binary does not recall messages already committed or sent to a broker. Before rolling back, check which events are pending and which consumers may read them.
 
-## 20. Checklist runbook và ownership
+## 20. Runbook and Ownership Checklist
 
-Mỗi event flow quan trọng cần một owner có thể hành động khi lỗi xảy ra.
+Every critical event flow needs an owner able to act when errors occur.
 
-- [ ] Producer owner được xác định.
-- [ ] Consumer owner được xác định cho từng subscription.
-- [ ] Contract/schema owner được xác định.
-- [ ] Dashboard và alert có link trong runbook.
-- [ ] Runbook nêu cách tìm event theo eventId/correlationId.
-- [ ] Có hướng dẫn phân biệt transient/permanent failure.
-- [ ] Có điều kiện retry, resubmit, replay và DLQ.
-- [ ] Có hướng dẫn kiểm tra side effect trước replay.
-- [ ] Có quy trình escalation và người phê duyệt thao tác rủi ro.
-- [ ] Có lịch review retention, schema và consumer inventory.
+- [ ] The producer owner is identified.
+- [ ] A consumer owner is identified for each subscription.
+- [ ] The contract/schema owner is identified.
+- [ ] Dashboards and alerts are linked in the runbook.
+- [ ] The runbook explains how to look up events by `eventId`/`correlationId`.
+- [ ] Guidance exists to distinguish transient vs. permanent failures.
+- [ ] Conditions for retry, resubmit, replay, and DLQ are documented.
+- [ ] Guidance exists for checking side effects before replaying.
+- [ ] Escalation paths and approvers for risky operations are defined.
+- [ ] A schedule exists to review retention, schemas, and consumer inventories.
 
-Không để một event “không ai sở hữu”. Producer có trách nhiệm contract và phát event; consumer có trách nhiệm xử lý và side effect; platform/operator có trách nhiệm transport và năng lực chung. Runbook phải chỉ rõ boundary khi sự cố xảy ra.
+Never leave an event "unowned." The producer owns the contract and event emission; the consumer owns processing and side effects; the platform/operator owns transport and shared capacity. Runbooks must clarify boundaries during incidents.
 
-## 21. Mẫu checklist cho một event cụ thể
+## 21. Template Checklist for a Specific Event
 
-Có thể sao chép mẫu sau cho từng event quan trọng:
+You can copy the following template for each important event:
 
 ~~~text
 Event:
@@ -414,81 +414,80 @@ Last contract test:
 Last recovery test:
 ~~~
 
-Sau khi điền, review các mục còn trống. Nếu chưa xác định delivery semantics, idempotency hoặc owner, chưa đủ thông tin để tuyên bố luồng event đáng tin cậy.
+After filling it out, review any blank fields. If delivery semantics, idempotency, or ownership are still undefined, there is not enough evidence to declare the event flow reliable.
 
-## 22. Các câu hỏi release gate
+## 22. Release Gate Questions
 
-Trước khi cho phép một event flow đi production hoặc mở rộng rollout, người review có thể hỏi:
+Before allowing an event flow into production or expanding its rollout, reviewers can ask:
 
-1. Event đại diện fact nào và ai sở hữu fact đó?
-2. Nếu producer commit rồi process chết thì event còn ở đâu?
-3. Nếu consumer xử lý thành công nhưng ACK bị mất thì sao?
-4. Nếu cùng event được giao đồng thời hai lần thì side effect có lặp không?
-5. Nếu listener lỗi sau commit thì ai phát hiện và phục hồi?
-6. Nếu payload có field hoặc enum mới thì consumer cũ làm gì?
-7. Nếu broker hoặc database ngừng hoạt động trong một giờ thì backlog ra sao?
-8. Nếu consumer chậm hơn producer thì backpressure ở đâu?
-9. Nếu replay một ngày dữ liệu thì hệ thống có chịu được không?
-10. Ai có quyền resubmit/replay và cách audit là gì?
-11. Có dashboard để xác nhận business outcome không?
-12. Có thể dừng rollout hoặc phục hồi mà không làm mất message không?
+1. Which fact does the event represent, and who owns that fact?
+2. If the producer commits and then the process crashes, where is the event?
+3. If the consumer processes successfully but the ACK is lost, what happens?
+4. If the same event is delivered concurrently twice, do side effects repeat?
+5. If a listener fails after commit, who detects and recovers it?
+6. If the payload introduces a new field or enum, what do old consumers do?
+7. If the broker or database goes down for an hour, what happens to the backlog?
+8. If consumers are slower than the producer, where is backpressure applied?
+9. If a full day of data is replayed, can the system withstand it?
+10. Who has permission to resubmit/replay, and how is it audited?
+11. Is there a dashboard to confirm business outcomes?
+12. Can the rollout be paused or recovered without losing messages?
 
-Câu trả lời cần dựa trên implementation, test hoặc runbook. “Framework tự xử lý” không phải bằng chứng về guarantee của toàn pipeline.
+Answers must be grounded in implementation, tests, or runbooks. "The framework handles it automatically" is not proof of end-to-end pipeline guarantees.
 
-## 23. Ưu tiên theo mức độ rủi ro
+## 23. Prioritizing by Risk Level
 
-Không phải event nào cũng cần cùng mức kiểm soát. Có thể phân loại theo tác động:
+Not every event needs the same level of control. Events can be classified by impact:
 
-| Mức | Ví dụ | Trọng tâm |
+| Level | Example | Focus |
 |---|---|---|
-| Critical | Thanh toán, quyền truy cập, tồn kho có ràng buộc | Durability, idempotency, audit, reconciliation, alert |
-| Important | Workflow đơn hàng, thông báo bắt buộc | Retry bounded, backlog, consumer recovery, schema |
-| Best-effort | Analytics, telemetry, projection có thể rebuild | Loss/replay policy, lag, rebuild và cost |
+| Critical | Payments, access permissions, constrained inventory | Durability, idempotency, audit, reconciliation, alerts |
+| Important | Order workflows, mandatory notifications | Bounded retries, backlogs, consumer recovery, schemas |
+| Best-effort | Analytics, telemetry, rebuildable projections | Loss/replay policy, lag, rebuilds, and cost |
 
-Mức phân loại phải theo hậu quả khi event mất, trễ hoặc xử lý trùng. Analytics có thể best-effort nếu có nguồn dữ liệu để rebuild; nếu analytics dùng cho báo cáo pháp lý hoặc đối soát tài chính, mức criticality sẽ khác.
+Classification must reflect the consequences if an event is lost, delayed, or processed twice. Analytics may be best-effort if a source dataset exists to rebuild it; if analytics feeds regulatory reporting or financial reconciliation, its criticality level changes.
 
-## 24. Checklist tổng hợp để review
+## 24. Summary Review Checklist
 
-### Thiết kế
-- [ ] Event diễn đạt fact đã xảy ra.
-- [ ] Producer/consumer ownership và contract rõ.
-- [ ] Delivery semantics và consistency được công bố.
-- [ ] Transaction boundary và durability mechanism được xác định.
-- [ ] Ordering chỉ được yêu cầu khi nghiệp vụ cần.
-- [ ] Schema có version và compatibility policy.
+### Design
+- [ ] Event expresses a fact that has happened.
+- [ ] Producer/consumer ownership and contract are clear.
+- [ ] Delivery semantics and consistency are declared.
+- [ ] Transaction boundaries and durability mechanisms are defined.
+- [ ] Ordering is required only when business logic demands it.
+- [ ] Schema has versioning and compatibility policies.
 
-### Triển khai
-- [ ] Listener phase và async behavior đúng.
-- [ ] Registry/outbox persistence hoạt động.
-- [ ] Retry bounded, có backoff và phân loại lỗi.
-- [ ] Consumer idempotent và xử lý duplicate.
-- [ ] Payload được validate, giới hạn size và giảm thiểu dữ liệu.
-- [ ] Security và retention được áp dụng.
+### Implementation
+- [ ] Listener phase and async behavior are correct.
+- [ ] Registry/outbox persistence is working.
+- [ ] Retries are bounded, with backoff and error classification.
+- [ ] Consumers are idempotent and handle duplicates.
+- [ ] Payloads are validated, size-bounded, and data-minimized.
+- [ ] Security and retention are enforced.
 
-### Kiểm thử
-- [ ] Commit/rollback và listener failure được kiểm thử.
-- [ ] Duplicate, retry exhausted, DLQ và replay được kiểm thử.
-- [ ] Contract cũ/mới được kiểm thử.
-- [ ] Broker semantics được kiểm thử ở integration boundary.
-- [ ] Load, backlog recovery và concurrency được kiểm tra theo rủi ro.
+### Testing
+- [ ] Commit/rollback and listener failures are tested.
+- [ ] Duplicates, exhausted retries, DLQs, and replays are tested.
+- [ ] Old/new contracts are tested.
+- [ ] Broker semantics are tested at integration boundaries.
+- [ ] Load, backlog recovery, and concurrency are tested per risk.
 
-### Vận hành
-- [ ] Metrics, logs, traces và alert có owner.
-- [ ] Backlog, oldest age, retry và DLQ được theo dõi.
-- [ ] Runbook có quy trình resubmit/replay/reconcile.
-- [ ] Release gate và rollback/roll-forward đã sẵn sàng.
-- [ ] Recovery/restore được diễn tập khi yêu cầu nghiệp vụ cần.
+### Operations
+- [ ] Metrics, logs, traces, and alerts have owners.
+- [ ] Backlogs, oldest age, retries, and DLQs are monitored.
+- [ ] Runbooks include resubmit/replay/reconcile procedures.
+- [ ] Release gates and rollback/roll-forward plans are ready.
+- [ ] Recovery/restore drills are rehearsed when business requirements demand it.
 
-## 25. Cách sử dụng checklist trong vòng đời phát triển
+## 25. Using the Checklist Across the Development Lifecycle
 
-Dùng checklist ở bốn thời điểm:
+Use the checklist at four stages:
 
-1. **Design review:** xác định semantics, transaction, ownership, failure và recovery trước khi code.
-2. **Implementation review:** xác nhận listener, registry/outbox, retry, idempotency và observability được triển khai đúng.
-3. **Release review:** kiểm tra schema compatibility, canary, baseline, backlog và rollback plan.
-4. **Operations review:** định kỳ xem alert, publication age, retry, DLQ, replay và recovery drill.
+1. **Design review:** clarify semantics, transactions, ownership, failures, and recovery before coding.
+2. **Implementation review:** confirm listeners, registry/outbox, retries, idempotency, and observability are implemented properly.
+3. **Release review:** verify schema compatibility, canary metrics, baselines, backlogs, and rollback plans.
+4. **Operations review:** periodically review alerts, publication age, retries, DLQs, replays, and recovery drills.
 
-Không cần đánh dấu tất cả mục là áp dụng cho mọi event. Ghi NOT APPLICABLE cùng lý do và owner khi một cơ chế không liên quan. Ghi NOT CHECKED nếu chưa có bằng chứng; không chuyển thành PASS chỉ vì không thấy lỗi.
+You do not need to mark every item as applicable to every event. Record `NOT APPLICABLE` along with the reason and owner when a mechanism is irrelevant. Record `NOT CHECKED` when evidence is missing; never mark an item `PASS` merely because no errors were seen.
 
-Checklist độ tin cậy có giá trị khi nó biến các giả định thành câu hỏi có thể kiểm chứng. Hãy bảo vệ transaction và publication, thiết kế consumer idempotent, giới hạn retry, quản lý schema, quan sát backlog và chuẩn bị replay/reconciliation. Với Spring Modulith, chọn Event Publication Registry, outbox và broker theo đúng boundary của luồng. Một event chỉ nên được xem là đáng tin cậy khi đội ngũ có thể chứng minh nó được lưu, giao, xử lý, phục hồi và đối soát theo yêu cầu nghiệp vụ.
-
+A reliability checklist is valuable when it turns assumptions into verifiable questions. Protect transactions and publications, design idempotent consumers, bound retries, manage schemas, monitor backlogs, and prepare replay/reconciliation. With Spring Modulith, choose the Event Publication Registry, outbox, and broker to match the boundaries of the flow. An event should only be considered reliable when the team can prove it is stored, delivered, processed, recovered, and reconciled according to business requirements.

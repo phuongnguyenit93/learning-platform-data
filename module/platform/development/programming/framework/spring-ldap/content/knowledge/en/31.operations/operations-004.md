@@ -1,34 +1,34 @@
-# Backoff và giới hạn tải lên directory server trong Spring LDAP
+# Backoff and Load Limiting on the Directory Server in Spring LDAP
 
-## 1. Vì sao cần kiểm soát tải khi ứng dụng truy cập LDAP?
+## 1. Why Control Load When Applications Access LDAP?
 
-Trong một hệ thống dùng **Spring LDAP**, những lệnh đọc tưởng chừng nhỏ như tìm `uid`, kiểm tra thành viên nhóm hay tra cứu DN thường nằm trên đường xử lý đăng nhập, cấp quyền và các API có lưu lượng lớn. Khi nhiều instance cùng dùng `LdapTemplate`, `LdapClient` hoặc ODM để truy cập một LDAP directory, tổng số kết nối và truy vấn có thể vượt khả năng phục vụ của directory server.
+In a system using **Spring LDAP**, seemingly small read calls such as looking up `uid`, checking group membership, or resolving a DN often sit on login, authorization, and high-traffic API paths. When multiple instances share `LdapTemplate`, `LdapClient`, or ODM to access an LDAP directory, total connections and queries can exceed the directory server's capacity.
 
-Hậu quả không chỉ là response chậm. Một lượng lớn request chưa hoàn tất có thể làm đầy connection pool, chiếm các thread HTTP, tăng bộ nhớ phía ứng dụng và khiến LDAP server mất thêm thời gian phục hồi. Nếu mọi instance lập tức **retry** khi kết nối chậm, hệ thống còn khuếch đại tải ngay lúc LDAP đang suy yếu.
+The consequence is not merely slow responses. A pile-up of unfinished requests can exhaust connection pools, tie up HTTP threads, increase application memory usage, and slow down the LDAP server's recovery. If every instance immediately **retries** when connections slow down, the system amplifies load right when LDAP is weakest.
 
-Bài học thuộc chương **Vận hành** của module **SPRING_LDAP** giải thích cách phối hợp:
+This lesson in the **Operations** chapter of the **SPRING_LDAP** module explains how to combine:
 
-- **Backoff + jitter:** phân tán các lần thử lại sau lỗi tạm thời.
-- **Rate limiting:** giới hạn số lần gọi LDAP được phát sinh trong một khoảng thời gian.
-- **Concurrency limiting/bulkhead:** giới hạn số thao tác LDAP đang chạy đồng thời.
-- **Bounded queue và load shedding:** xử lý có kiểm soát khi ứng dụng nhận nhiều yêu cầu hơn năng lực LDAP.
-- **Pool, timeout, search limit và quan sát:** giữ tiêu thụ tài nguyên dự đoán được.
+- **Backoff + jitter:** spread out retries after transient failures.
+- **Rate limiting:** bound how many LDAP calls are issued over a time window.
+- **Concurrency limiting/bulkhead:** bound how many LDAP operations run simultaneously.
+- **Bounded queues and load shedding:** degrade predictably when incoming demand exceeds LDAP capacity.
+- **Pooling, timeouts, search limits, and observability:** keep resource consumption predictable.
 
-Mục tiêu là bảo vệ cả **directory server** lẫn ứng dụng khi tải tăng, đồng thời giữ đúng chức năng tra cứu, xác thực và quyền truy cập. Các ví dụ minh họa trên Java 17+, Spring Boot 3.x và Spring LDAP; thông số là giả định dành cho học tập và phải được hiệu chỉnh bằng đo đạc trước khi vận hành.
+The objective is to protect both the **directory server** and the application under rising load while preserving lookup, authentication, and authorization correctness. Examples target Java 17+, Spring Boot 3.x, and Spring LDAP; numeric values are illustrative for learning and must be calibrated via measurement before production use.
 
-## 2. Hiểu chính xác điều gì tạo ra tải LDAP
+## 2. Understanding Exactly What Generates LDAP Load
 
-Một HTTP request không nhất thiết tương đương một LDAP operation. Một lần đăng nhập có thể tìm DN người dùng, bind để xác thực, tìm nhóm, đọc thuộc tính và kiểm tra một số membership. Một API khác có thể phân trang tìm kiếm nhiều lần.
+One HTTP request does not necessarily equal one LDAP operation. A single login may search for the user DN, bind to authenticate, query groups, read attributes, and verify memberships. Another API may run multiple paged searches.
 
-### 2.1. Ba đại lượng phải theo dõi
+### 2.1. Three Quantities to Track
 
-| Đại lượng | Định nghĩa | Đơn vị | Ý nghĩa |
+| Quantity | Definition | Unit | Meaning |
 | --- | --- | --- | --- |
-| **Request rate** | Số HTTP request/giây đến ứng dụng | request/s | Lượng công việc đầu vào |
-| **LDAP operation rate** | Tổng bind/search/lookup/modify/… thực gửi tới LDAP | operation/s | Áp lực thao tác lên directory |
-| **In-flight LDAP operations** | Số thao tác đang chờ hoặc xử lý tại thời điểm quan sát | operation | Áp lực đồng thời lên connection, thread và server |
+| **Request rate** | Incoming HTTP requests/second to the application | request/s | Incoming workload |
+| **LDAP operation rate** | Total bind/search/lookup/modify/… operations actually sent to LDAP | operation/s | Operational pressure on the directory |
+| **In-flight LDAP operations** | Operations currently waiting or executing at observation time | operation | Concurrent pressure on connections, threads, and server |
 
-Ước lượng ban đầu khi tải ổn định:
+Initial steady-state estimate:
 
 \[
 \lambda_{\mathrm{LDAP}} \approx
@@ -36,99 +36,99 @@ Một HTTP request không nhất thiết tương đương một LDAP operation. 
 \, k_i \, a_i
 \]
 
-Trong đó:
+Where:
 
-- `N` là số instance ứng dụng;
-- `\lambda_{\mathrm{app},i}` là request/s trên instance `i`;
-- `k_i` là số LDAP operation **logic** trung bình trên một request;
-- `a_i` là số attempt trung bình cho mỗi operation, bao gồm retry.
+- `N` is the number of application instances;
+- `\lambda_{\mathrm{app},i}` is requests/s on instance `i`;
+- `k_i` is the average number of **logical** LDAP operations per request;
+- `a_i` is the average number of attempts per operation, including retries.
 
-Nếu mỗi LDAP operation trải qua thời gian trung bình `W` giây, có thể ước lượng số operation đang thực thi bằng định luật Little:
+If each LDAP operation takes `W` seconds on average, in-flight operations can be estimated with Little's Law:
 
 \[
 L \approx \lambda_{\mathrm{LDAP}} \times W
 \]
 
-Đây là phép ước lượng cho hệ thống ở trạng thái tương đối ổn định, không phải bảo đảm về đỉnh tải hay giới hạn tài nguyên. Giá trị `W` phải là thời gian trung bình được đo đúng phạm vi; dùng p99 thay cho giá trị trung bình trong công thức sẽ không còn là áp dụng trực tiếp định luật Little.
+This estimates a relatively steady-state system, not a guarantee of peak load or resource bounds. `W` must be the properly scoped mean duration; plugging p99 instead of the mean into this formula is no longer a valid direct application of Little's Law.
 
-**Ví dụ giả định:** bốn instance, mỗi instance xử lý 40 request/s, mỗi request có trung bình 1,5 LDAP operation và mỗi operation tạo trung bình 1,2 attempt:
+**Hypothetical example:** four instances, each handling 40 requests/s, averaging 1.5 LDAP operations per request and 1.2 attempts per operation:
 
 \[
 \lambda_{\mathrm{LDAP}}=4\times40\times1.5\times1.2=288
 \text{ operation/s}.
 \]
 
-Nếu thời gian mỗi operation trung bình 0,1 giây, in-flight khoảng `28,8`. Khi LDAP chậm tới trung bình 0,4 giây mà tốc độ đưa việc vào không đổi, in-flight có xu hướng tăng tới `115,2`. Nếu không chặn tải ở ứng dụng, số thao tác chờ còn có thể tăng khi hàng đợi tích tụ.
+If each operation averages 0.1 seconds, in-flight count is roughly `28.8`. When LDAP slows to 0.4 seconds on average at the same arrival rate, in-flight count trends toward `115.2`. Without load limiting in the application, waiting operations can climb further as queues build up.
 
-**Kết luận vận hành:** mức tối đa nên dựa trên khả năng thực tế của các LDAP node, SLA, loại operation, cấu hình replica và chi phí tìm kiếm; không lấy số thread HTTP hay số connection tối đa của ứng dụng làm chỉ tiêu năng lực directory server.
+**Operational takeaway:** maximum limits should reflect the actual capacity of the LDAP nodes, SLAs, operation mix, replica setup, and search cost; never use HTTP thread counts or application max connections as a proxy for directory server capacity.
 
-### 2.2. Không phải mọi LDAP operation tiêu tốn như nhau
+### 2.2. Not All LDAP Operations Cost the Same
 
-| Operation | Những yếu tố ảnh hưởng chi phí | Cách giảm tải |
+| Operation | Cost Factors | Ways to Reduce Load |
 | --- | --- | --- |
-| Bind/xác thực | TLS, cơ chế xác thực, chính sách account, số kết nối mới | Tái sử dụng connection khi phù hợp; tránh bind phụ không cần thiết |
-| Lookup một DN cụ thể | Kích thước entry, thuộc tính trả về, ACL | Chỉ lấy thuộc tính cần thiết |
-| Search theo `uid` | Filter, chỉ mục, scope, giới hạn kết quả | Filter đúng chỉ mục, base DN hẹp, giới hạn số entry |
-| Search nhóm nhiều tầng | Số nhóm, alias/referral, độ sâu | Thiết kế query và cache hợp lý theo nghiệp vụ |
-| Paged search | Số trang và kích thước trang | Cân đối page size; có giới hạn tổng số trang và thời gian |
-| Add/modify/delete/modDN | Ghi đồng bộ, index update, replication | Tránh ghi lặp; kiểm soát đồng thời và ngữ nghĩa retry |
+| Bind/authentication | TLS, auth mechanism, account policy, new connections | Reuse connections where appropriate; avoid redundant binds |
+| Single DN lookup | Entry size, returned attributes, ACLs | Request only needed attributes |
+| Search by `uid` | Filter, indexing, scope, size limit | Indexed filters, narrow base DN, bounded entry count |
+| Multi-level group search | Group count, aliases/referrals, depth | Sound query design and business-appropriate caching |
+| Paged search | Page count and page size | Balance page size; enforce total page and time limits |
+| Add/modify/delete/modDN | Synchronous writes, index updates, replication | Avoid duplicate writes; control concurrency and retry semantics |
 
-Đọc một thuộc tính của một entry đã biết và tìm kiếm toàn bộ subtree có thể có chi phí rất khác nhau. Vì vậy cần phân nhóm metric theo **loại thao tác**, không chỉ đếm “số lần gọi LDAP”.
+Reading one attribute of a known entry and scanning an entire subtree can have vastly different costs. Break down metrics by **operation type** rather than merely counting "LDAP calls."
 
-## 3. Phân biệt rate limit, concurrency limit, queue và backoff
+## 3. Distinguishing Rate Limit, Concurrency Limit, Queue, and Backoff
 
-Bốn cơ chế giải quyết bốn dạng rủi ro khác nhau:
+Four mechanisms address four different risks:
 
-| Cơ chế | Điều tiết điều gì? | Khi nào tác động? | Khi hết ngân sách |
+| Mechanism | What Does It Regulate? | When Does It Act? | When Budget Is Exhausted |
 | --- | --- | --- | --- |
-| **Rate limiter** | Số operation được phát đi trong một khoảng thời gian | Trước khi gọi LDAP | Từ chối, chờ có giới hạn hoặc chuyển sang fallback hợp lệ |
-| **Bulkhead / semaphore** | Số operation đang thực thi đồng thời | Trước khi mượn context/kết nối LDAP | Từ chối hoặc chờ trong hàng đợi hữu hạn |
-| **Bounded queue** | Số request đang đợi tới lượt | Trước hoặc tại hàng đợi task | Load shed: không giữ thêm công việc |
-| **Backoff** | Thời điểm gửi **lại** sau lỗi tạm thời | Sau một attempt thất bại | Dừng khi hết attempt, deadline hoặc server quá tải |
+| **Rate limiter** | Operations dispatched per time interval | Before calling LDAP | Reject, wait with bounds, or use a valid fallback |
+| **Bulkhead / semaphore** | Operations executing concurrently | Before borrowing an LDAP context/connection | Reject or wait in a bounded queue |
+| **Bounded queue** | Requests waiting their turn | Before or at the task queue | Load shed: stop accepting more queued work |
+| **Backoff** | When to **resend** after a transient failure | After a failed attempt | Stop on attempt cap, deadline, or server overload |
 
-Giảm rate không tự giới hạn số operation đang chạy nếu response trở nên rất chậm. Giới hạn concurrency cũng không tự ngăn được nhiều operation rất nhanh trên mỗi giây. Backoff chỉ có tác dụng với retry, không chặn lượng yêu cầu gốc đang đổ vào.
+Lowering the rate does not bound concurrent in-flight operations if responses become very slow. Capping concurrency does not prevent excessive operations per second when calls finish very fast. Backoff only governs retries, not incoming original demand.
 
 ~~~mermaid
 flowchart TD
-    A["Yêu cầu nghiệp vụ"] --> B{"Còn ngân sách request?"}
-    B -->|Không| Z["Trả kết quả quá tải/timeout theo API contract"]
-    B -->|Có| C{"Còn slot đồng thời?"}
-    C -->|Không| Z
-    C -->|Có| D{"Còn rate token?"}
-    D -->|Không| E["Release slot, xử lý quá tải"]
-    D -->|Có| F["LDAP attempt với timeout & search limit"]
+    A["Business request"] --> B{"Request budget remaining?"}
+    B -->|No| Z["Return overload/timeout per API contract"]
+    B -->|Yes| C{"Concurrency slot available?"}
+    C -->|No| Z
+    C -->|Yes| D{"Rate token available?"}
+    D -->|No| E["Release slot, handle overload"]
+    D -->|Yes| F["LDAP attempt with timeout & search limit"]
     F --> G["Release slot"]
-    G --> H{"Thành công?"}
-    H -->|Có| I["Trả dữ liệu"]
-    H -->|Không| J{"Lỗi tạm thời, read an toàn, còn attempt/deadline?"}
-    J -->|Không| K["Truyền lỗi có phân loại"]
-    J -->|Có| L["Backoff + jitter, không giữ slot"]
+    G --> H{"Succeeded?"}
+    H -->|Yes| I["Return data"]
+    H -->|No| J{"Transient error, safe read, attempt/deadline left?"}
+    J -->|No| K["Propagate classified error"]
+    J -->|Yes| L["Backoff + jitter, holding no slot"]
     L --> B
 ~~~
 
-**Quy tắc tổ chức:** mỗi lần gọi LDAP thực tế, kể cả retry, phải đi qua chính sách giới hạn tải. Nếu retry được thực hiện ngoài rate limiter thì khi gặp sự cố, nhiều request có thể nhân tải lên LDAP dù request ban đầu đã được giới hạn.
+**Organizational rule:** every actual LDAP call, including retries, must pass through the load-limiting policy. If retries bypass the rate limiter, incidents cause multiple requests to multiply LDAP load even though initial requests were rate-limited.
 
-Không giữ connection hay semaphore trong lúc ngủ backoff: hành vi đó làm cạn tài nguyên và chặn các request đang có khả năng thành công.
+Never hold a connection or semaphore permit while sleeping for backoff: doing so exhausts resources and blocks requests that could otherwise succeed.
 
-## 4. Backoff có jitter: phục hồi mà không gây retry storm
+## 4. Backoff with Jitter: Recovering Without Retry Storms
 
-Giả sử LDAP server trả lỗi mạng tạm thời. Nếu 100 instance đều retry sau đúng 500 ms, các lần thử tiếp theo lại tạo đỉnh tải đồng loạt. **Jitter** làm lệch thời điểm retry giữa các instance.
+Suppose an LDAP server returns transient network errors. If 100 instances all retry after exactly 500 ms, subsequent attempts create synchronized traffic spikes. **Jitter** desynchronizes retry timing across instances.
 
-### 4.1. Các kiểu backoff thường gặp
+### 4.1. Common Backoff Strategies
 
-| Chiến lược | Công thức cho retry thứ `k` | Tác động |
+| Strategy | Formula for `k`-th Retry | Effect |
 | --- | --- | --- |
-| Fixed delay | `d_k=b` | Dễ hiểu nhưng có thể tạo đỉnh retry đồng pha |
-| Exponential | `d_k=\min(d_{\max}, b2^{k-1})` | Giảm dần tần suất retry, nhưng có thể vẫn đồng pha |
-| Full jitter | `U(0,\min(d_{\max},b2^{k-1}))` | Tán rộng thời điểm thử lại |
-| Equal jitter | `d_k/2 + U(0,d_k/2)` | Giữ khoảng nghỉ tối thiểu và thêm dao động |
-| Decorrelated jitter | Phụ thuộc delay trước đó và giới hạn trần | Tránh chuỗi delay cứng; cần giới hạn hợp lý |
+| Fixed delay | `d_k=b` | Simple, but risks synchronized retry spikes |
+| Exponential | `d_k=\min(d_{\max}, b2^{k-1})` | Reduces retry frequency, though spikes may remain aligned |
+| Full jitter | `U(0,\min(d_{\max},b2^{k-1}))` | Spreads retry timestamps widely |
+| Equal jitter | `d_k/2 + U(0,d_k/2)` | Preserves a minimum pause while adding randomness |
+| Decorrelated jitter | Depends on prior delay and upper cap | Avoids rigid delay series; requires sensible caps |
 
-`b` là delay cơ sở, `d_{\max}` là trần backoff, `k` bắt đầu từ 1 cho lần **retry đầu tiên**, và `U` là giá trị ngẫu nhiên trong khoảng. Các chiến lược đều cần số lượt retry tối đa và hạn chót tổng thể.
+`b` is the base delay, `d_{\max}` is the backoff ceiling, `k` starts at 1 for the **first retry**, and `U` is a uniform random draw over the interval. Every strategy still needs a max retry count and an overall deadline.
 
-**Ví dụ (chỉ minh họa):** `b=100 ms`, `d_{\max}=800 ms`, equal jitter:
+**Example (illustrative only):** `b=100 ms`, `d_{\max}=800 ms`, equal jitter:
 
-| Lần retry | Exponential ceiling | Khoảng delay equal jitter |
+| Retry Attempt | Exponential Ceiling | Equal Jitter Delay Range |
 | ---: | ---: | ---: |
 | 1 | 100 ms | 50–100 ms |
 | 2 | 200 ms | 100–200 ms |
@@ -136,9 +136,9 @@ Giả sử LDAP server trả lỗi mạng tạm thời. Nếu 100 instance đề
 | 4 | 800 ms | 400–800 ms |
 | 5 | 800 ms | 400–800 ms |
 
-Các khoảng trên chưa kể thời gian LDAP attempt. Không đặt trần lớn hơn ngân sách request nếu tác vụ cần trả kết quả nhanh.
+These ranges exclude LDAP attempt duration. Do not set a ceiling larger than the request budget if the task must return promptly.
 
-### 4.2. Ví dụ Java cho delay equal jitter
+### 4.2. Java Example for Equal Jitter Delay
 
 ~~~java
 import java.util.concurrent.ThreadLocalRandom;
@@ -149,7 +149,7 @@ public final class LdapBackoff {
 
     private LdapBackoff() {}
 
-    // retryNumber = 1 nghĩa là lần retry đầu tiên; giới hạn <= 4 ở ví dụ này.
+    // retryNumber = 1 means the first retry; capped at <= 4 in this example.
     public static long delayMs(int retryNumber) {
         if (retryNumber < 1 || retryNumber > 4) {
             throw new IllegalArgumentException("Unsupported retry number");
@@ -163,25 +163,25 @@ public final class LdapBackoff {
 }
 ~~~
 
-Ví dụ chỉ sinh delay; caller cần kiểm tra đủ ngân sách và thực hiện chờ có thể bị ngắt. Trên đường xử lý đồng bộ, `Thread.sleep` tiêu tốn thread trong lúc chờ; khi tải lớn, nên dùng cơ chế scheduling/bất đồng bộ có giới hạn phù hợp kiến trúc ứng dụng.
+This example only computes a delay; the caller must check remaining budget and perform interruptible waiting. On synchronous paths, `Thread.sleep` ties up a thread while waiting; under high load, use bounded scheduling/asynchronous mechanisms suited to the application's architecture.
 
-### 4.3. Trường hợp được thử lại và trường hợp phải dừng
+### 4.3. Retryable Cases vs. Fail-Fast Cases
 
-- **Có điều kiện với phép đọc:** `CommunicationException`, `ServiceUnavailableException`, `ConnectException`, `SocketTimeoutException` hoặc LDAP result code 51 (`busy`), 52 (`unavailable`) được nhận diện tin cậy từ provider/server; chỉ retry nếu dữ liệu còn hữu ích và deadline cho phép.
-- **Fail fast:** bind sai credential (mã 49), ACL từ chối (mã 50), DN/filter không hợp lệ, lỗi schema, chứng chỉ TLS, hostname không khớp; retry không giải quyết nguyên nhân.
-- **Không tự retry thao tác ghi:** sau timeout, server có thể đã thực hiện `modify`, `add`, `delete` hoặc `modDN` nhưng phản hồi bị mất. Cần cơ chế idempotency, xác minh trạng thái và xử lý concurrency trước khi cân nhắc gửi lại.
+- **Conditional for reads:** `CommunicationException`, `ServiceUnavailableException`, `ConnectException`, `SocketTimeoutException`, or LDAP result codes 51 (`busy`), 52 (`unavailable`) reliably reported by the provider/server; retry only if data remains useful and the deadline permits.
+- **Fail fast:** wrong bind credentials (code 49), ACL denial (code 50), invalid DN/filter, schema errors, TLS certificate errors, hostname mismatches; retrying does not fix the cause.
+- **Do not auto-retry writes:** after a timeout, the server may already have executed `modify`, `add`, `delete`, or `modDN` before the response was lost. Idempotency, state reconciliation, and concurrency controls are required before considering a resend.
 
-Spring LDAP có thể chuyển đổi các exception JNDI thành exception runtime của Spring. Bộ phân loại nên kiểm tra cause chain và result code có cấu trúc nếu provider hỗ trợ; không tìm chữ “timeout” trong thông báo lỗi để quyết định retry.
+Spring LDAP may translate JNDI exceptions into Spring runtime exceptions. The classifier should inspect the cause chain and structured result codes when supported by the provider; never grep for `"timeout"` in error messages to decide whether to retry.
 
-LDAP không cung cấp một `Retry-After` phổ quát cho mọi phản hồi `busy/unavailable` như một số giao thức HTTP. Nếu directory hoặc hạ tầng trả gợi ý chờ cụ thể qua cơ chế được hỗ trợ, có thể dùng gợi ý đó trong giới hạn deadline; không tự giả định server đã chỉ định khoảng chờ.
+LDAP does not provide a universal `Retry-After` header across `busy/unavailable` responses as some HTTP protocols do. If your directory or infrastructure returns an explicit backoff hint via a supported mechanism, you may honor it within deadline bounds; never assume the server specified a wait window.
 
-## 5. Giới hạn đồng thời và tốc độ gọi bằng Java
+## 5. Concurrency and Rate Limiting in Java
 
-Một cách thực dụng khi dùng `LdapTemplate` là đặt **gate tại boundary LDAP**. Gate sử dụng `Semaphore` để giới hạn in-flight operation và token bucket để giới hạn operation/s.
+A practical pattern with `LdapTemplate` is placing a **gate at the LDAP boundary**. The gate uses a `Semaphore` to cap in-flight operations and a token bucket to cap operations/s.
 
-Ví dụ dưới đây chỉ minh họa **giới hạn trong một JVM**; nếu triển khai 4 instance, mỗi instance có hạn mức riêng thì tổng giới hạn toàn cụm có thể gấp 4. Mọi LDAP operation từ instance đó cần đi qua gate hoặc một cơ chế tương đương thì giới hạn mới có ý nghĩa.
+The example below illustrates **single-JVM limiting** only; across 4 deployed instances, each with its own quota, cluster-wide capacity is 4x higher. Every LDAP operation from that instance must pass through the gate or an equivalent mechanism for the limit to hold.
 
-### 5.1. Gate đồng thời + token bucket
+### 5.1. Concurrency Gate + Token Bucket
 
 ~~~java
 import java.util.concurrent.Semaphore;
@@ -212,7 +212,7 @@ public final class LdapLoadGate {
         this.lastRefillNanos = System.nanoTime();
     }
 
-    // Bao một LDAP attempt, không bao gồm thời gian chờ backoff.
+    // Wraps a single LDAP attempt, excluding backoff wait time.
     public <T> T executeOnce(Supplier<T> ldapOperation) {
         if (!slots.tryAcquire()) {
             throw new LdapCapacityRejectedException(
@@ -258,16 +258,16 @@ public final class LdapLoadGate {
 }
 ~~~
 
-**Giải thích thiết kế:**
+**Design explanation:**
 
-- `slots.tryAcquire()` không chờ; khi hết slot, request bị từ chối ngay. Đây là **load shedding**, giúp không tích tụ vô hạn công việc đang chờ.
-- `tryTakeToken()` đồng bộ hóa một trạng thái token bucket nhỏ. Sau thời gian nhàn rỗi, bucket có thể tích lũy tối đa `burstCapacity` token.
-- Một token được tiêu thụ cho **một LDAP attempt thực sự được cho phép**. Kể cả attempt lỗi mạng, token không được hoàn lại; nếu hoàn lại sẽ mất tác dụng giới hạn tải khi server hỏng.
-- Semaphore được nhả trong `finally` cả khi LDAP operation hoặc rate gate ném lỗi.
-- Từ chối do giới hạn nội bộ **không phải lỗi mạng LDAP tạm thời** và không nên gửi vào vòng retry mạng; nếu nghiệp vụ cho phép chờ thì cần một cơ chế hàng đợi **hữu hạn** riêng.
-- Gate này không giới hạn số socket TLS/BIND theo toàn cụm, không thay thế cấu hình pool và không biết trạng thái tải của directory server.
+- `slots.tryAcquire()` does not block; when slots are full, requests are rejected immediately. This is **load shedding**, preventing unbounded accumulation of waiting work.
+- `tryTakeToken()` synchronizes a small token bucket state. After idle periods, the bucket accumulates up to `burstCapacity` tokens.
+- One token is consumed per **actually permitted LDAP attempt**. Even if the attempt hits a network error, the token is not refunded; refunding it would defeat load protection when the server fails.
+- The semaphore permit is released in `finally` even if the LDAP operation or rate gate throws.
+- Local capacity rejection **is not a transient LDAP network error** and should not enter the network retry loop; if business rules allow waiting, use a dedicated **bounded** queue.
+- This gate does not limit cluster-wide TLS/BIND sockets, does not replace pool configuration, and is unaware of the directory server's live load.
 
-Có thể khởi tạo gate bằng bean:
+You can expose the gate as a bean:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -277,16 +277,16 @@ import org.springframework.context.annotation.Configuration;
 public class LdapTrafficConfiguration {
     @Bean
     LdapLoadGate ldapLoadGate() {
-        // Mỗi JVM: tối đa 8 attempts đồng thời, 30 attempts/s,
-        // cho phép burst tạm thời tối đa 12 tokens.
+        // Per JVM: up to 8 concurrent attempts, 30 attempts/s,
+        // allowing a temporary burst of up to 12 tokens.
         return new LdapLoadGate(8, 30.0, 12);
     }
 }
 ~~~
 
-**Không áp dụng nguyên xi các số 8/30/12:** cần kiểm thử năng lực server và căn theo tổng số replica/worker. Nếu tăng số instance từ 4 lên 8 mà giữ nguyên token bucket, tổng phép gọi được phép cũng tăng gấp đôi.
+**Do not copy 8/30/12 blindly:** benchmark server capacity and scale according to total replicas/workers. Doubling instance count from 4 to 8 without adjusting token buckets doubles permitted aggregate calls.
 
-### 5.2. Dùng gate tại LdapTemplate
+### 5.2. Applying the Gate to LdapTemplate
 
 ~~~java
 import java.util.List;
@@ -321,7 +321,7 @@ public class DirectoryLookupService {
         controls.setSearchScope(SearchControls.ONELEVEL_SCOPE);
         controls.setReturningAttributes(new String[] {"cn"});
         controls.setCountLimit(2);
-        controls.setTimeLimit(1000); // ms, giới hạn cho search
+        controls.setTimeLimit(1000); // ms, limit for search
 
         String filter = new EqualsFilter("uid", uid).encode();
 
@@ -341,13 +341,13 @@ public class DirectoryLookupService {
 }
 ~~~
 
-Ở đây `uid` được encode qua `EqualsFilter` để tránh ghép trực tiếp filter từ dữ liệu người dùng. Scope `ONELEVEL_SCOPE` chỉ tìm các entry con trực tiếp dưới `ou=people`. Nếu mô hình DIT thực tế đặt người dùng ở nhiều OU con, cần sửa scope hoặc chiến lược truy vấn có giới hạn đúng với schema.
+Here `uid` is encoded via `EqualsFilter` to avoid concatenating filters directly from user data. `ONELEVEL_SCOPE` searches only immediate children under `ou=people`. If the real DIT places users across nested OUs, adjust scope or query strategy while staying bounded per schema.
 
-**Điều kiện để giới hạn thật sự có hiệu lực:** tất cả caller đọc LDAP phải dùng cùng gate; những nhánh xác thực, ODM, `LdapClient` hoặc job nền truy cập trực tiếp khác cần chính sách chung hoặc hạn mức riêng được tính trong ngân sách server. Không đặt một gate chỉ quanh một repository rồi kết luận toàn ứng dụng đã được bảo vệ.
+**Condition for limits to actually hold:** all LDAP-reading callers must pass through the same gate; separate authentication branches, ODM, `LdapClient`, or background jobs hitting LDAP directly need either a shared policy or separate quotas accounted for within the server budget. Do not wrap just one repository with a gate and assume the whole application is protected.
 
-### 5.3. Phối hợp gate và backoff
+### 5.3. Coordinating the Gate and Backoff
 
-Đường đi của một phép đọc có retry nên là:
+The execution flow of a retryable read should look like:
 
 ~~~text
 for attempt in [1 .. maxAttempts]:
@@ -363,15 +363,15 @@ for attempt in [1 .. maxAttempts]:
 fail with the last meaningful LDAP error
 ~~~
 
-Mỗi lần quay lại đầu vòng lặp phải xin **slot và token mới**. Ví dụ nếu `maxAttempts=3`, một HTTP request có thể tiêu thụ tới ba token, dù cuối cùng chỉ trả một response.
+Every loop iteration must acquire a **fresh slot and token**. For example, with `maxAttempts=3`, one HTTP request may consume up to three tokens even though it ultimately returns one response.
 
-Một deadline tại ứng dụng chỉ chặn việc **bắt đầu thêm** attempt; nó không chắc chắn ngắt JNDI I/O đang chặn. Bởi vậy phải phối hợp timeout kết nối, timeout đọc, thời gian mượn context từ pool và search time limit.
+An application-level deadline only prevents **starting another** attempt; it does not reliably interrupt blocking JNDI I/O. Therefore, combine connect timeouts, read timeouts, pool borrow timeouts, and search time limits.
 
-## 6. Cấu hình timeout và connection pool không được bỏ qua
+## 6. Never Overlook Timeouts and Connection Pool Configuration
 
-Một số hướng dẫn chỉ giới hạn số LDAP request/s mà quên rằng mỗi kết nối còn tiêu tốn socket, TLS state, thread và tài nguyên LDAP server.
+Some guides limit only LDAP requests/s while forgetting that every connection also consumes sockets, TLS state, threads, and LDAP server resources.
 
-Ví dụ cấu hình `LdapContextSource` dùng JNDI (mỗi giá trị timeout là mili giây):
+Example configuring `LdapContextSource` with JNDI (all timeout values in milliseconds):
 
 ~~~java
 import java.util.Map;
@@ -403,159 +403,159 @@ public final class DirectoryContextFactory {
 }
 ~~~
 
-Trong Spring, hãy đăng ký `LdapContextSource` thành bean để container gọi lifecycle khởi tạo; đoạn factory minh họa cấu hình thuộc tính, không hướng dẫn gọi trực tiếp một object chưa được khởi tạo như bean. Với ứng dụng có nhiều `ContextSource`, xác minh instance nào thực sự được `LdapTemplate` sử dụng.
+In Spring, register `LdapContextSource` as a bean so the container invokes initialization lifecycle methods; the factory snippet demonstrates setting properties rather than calling an uninitialized object directly outside Spring. When an application has multiple `ContextSource` beans, verify which instance `LdapTemplate` actually uses.
 
-Khi triển khai pool:
+When deploying a pool:
 
-| Thành phần | Giới hạn cần kiểm tra | Lỗi nếu bỏ qua |
+| Component | Limit to Verify | Failure if Omitted |
 | --- | --- | --- |
-| JNDI connect timeout | Thời gian tạo socket mới | Một lần kết nối có thể giữ thread quá lâu |
-| JNDI read timeout | Thời gian chờ phản hồi socket | Request treo khi server không phản hồi |
-| Pool max size | Số LDAP context/connection cho một JVM | Nhiều replica mở quá nhiều connection tới server |
-| Pool borrow wait | Thời gian đợi khi hết connection | Hàng đợi ngầm trong pool gây latency khó đoán |
-| Idle eviction / validation | Loại bỏ kết nối cũ/hỏng | Lỗi dồn vào request đầu tiên sau thời gian nhàn rỗi |
-| Search size/time limit | Khối lượng của từng truy vấn | Một truy vấn rộng tiêu thụ phần lớn ngân sách |
+| JNDI connect timeout | Time to open a new socket | A single connect attempt can hold a thread too long |
+| JNDI read timeout | Time waiting for socket response | Requests hang when server stops responding |
+| Pool max size | Max LDAP contexts/connections per JVM | Many replicas open too many connections to the server |
+| Pool borrow wait | Wait duration when pool is exhausted | Hidden queuing inside pool causes unpredictable latency |
+| Idle eviction / validation | Removing stale/broken connections | Errors hit the first request after idle intervals |
+| Search size/time limit | Cost per query | One broad query consumes most of the budget |
 
-`LdapContextSource.setPooled(true)` kích hoạt cơ chế pooling JNDI của provider, khác với các wrapper như `PoolingContextSource` có chính sách mượn/trả và validation riêng. Cấu hình capacity và cách kiểm tra connection phải tương ứng với loại pool đang dùng. Với StartTLS, cần đặc biệt kiểm chứng việc tái sử dụng connection không làm sai ngữ nghĩa TLS/bind; đừng mặc định mọi cấu hình pool đều an toàn cho StartTLS.
+`LdapContextSource.setPooled(true)` enables the JNDI provider's built-in pooling, which differs from wrappers like `PoolingContextSource` with their own borrow/return and validation policies. Configure capacity and connection validation to match the pooling mechanism in use. With StartTLS, carefully verify that connection reuse does not violate TLS/bind semantics; never assume every pool mode is StartTLS-safe.
 
-Một giới hạn concurrency ở client không bảo đảm LDAP server có thể xử lý từng operation nhanh: search thiếu index, follow referral hoặc trả hàng nghìn entry vẫn có thể tiêu thụ tài nguyên lâu. Tối ưu query là bước giảm tải đầu tiên.
+Client-side concurrency limits do not guarantee the LDAP server can finish each operation quickly: unindexed searches, referral chasing, or returning thousands of entries can still tie up resources for a long time. Query optimization is the first step in load reduction.
 
-### 6.1. Chọn giới hạn dựa trên tải đo được
+### 6.1. Choosing Limits Based on Measured Load
 
-Giả sử tổng mức thao tác mong muốn của toàn cụm là `B` operation/s và có `N` instance ngang nhau. Phân bổ ban đầu có thể là:
+Suppose the cluster's target aggregate rate is `B` operations/s across `N` identical instances. An initial allocation can be:
 
 \[
 r_{\mathrm{per-instance}} \leq \frac{B}{N}.
 \]
 
-Nếu có background jobs, ứng dụng khác hoặc failover sang cùng directory, phải dành phần ngân sách cho chúng. Khi các instance không ngang nhau hoặc autoscale liên tục, có thể chọn **global rate limiter** được quản lý tập trung, hoặc cấp token theo tỷ lệ tải với giới hạn tổng. Bộ đếm ở Redis hay dịch vụ điều phối có thể phù hợp, nhưng độ sẵn sàng, thời gian đồng bộ và chế độ fail-open/fail-closed của bộ giới hạn phải được quyết định tường minh.
+If background jobs, other applications, or failover traffic hit the same directory, reserve budget for them. When instances are heterogeneous or autoscale continuously, consider a **centralized global rate limiter** or dynamically scaled token quotas under an aggregate cap. Counters in Redis or a coordination service can work, provided availability, sync latency, and fail-open/fail-closed behavior are explicitly designed.
 
-**Không tự khẳng định LDAP chịu được B operation/s** khi chưa có baseline và kiểm tra từ quản trị viên directory. Dưới tải lớn, server có thể chịu nhiều phép lookup nhỏ nhưng rất ít phép search phức tạp; khi cần, dùng hạn mức riêng theo nhóm operation.
+**Never claim LDAP can handle B operations/s** without a baseline and sign-off from directory administrators. Under heavy load, a server may sustain many small lookups yet very few complex searches; use separate quotas per operation group when needed.
 
-## 7. Giảm số request trước khi phải từ chối tải
+## 7. Reducing Request Volume Before Rejecting Load
 
-Rate limit và load shedding là hàng rào cuối. Hiệu quả hơn là giảm số LDAP operation phát sinh từ đầu:
+Rate limiting and load shedding are the last line of defense. Reducing generated LDAP operations upfront is far more effective:
 
-1. **Search đúng DN và filter:** dùng `EqualsFilter` và thuộc tính đã được index. Giới hạn subtree, số kết quả, time limit, danh sách thuộc tính trả về.
-2. **Batch hợp lý:** khi có thể, lấy các thuộc tính cần thiết bằng một lookup thay vì gọi lại nhiều lần cho cùng DN. Không xây batch quét toàn directory.
-3. **Cache dữ liệu đọc ít thay đổi:** ví dụ các thuộc tính hiển thị không nhạy cảm, TTL ngắn và kích thước cache có giới hạn; quản lý invalidation khi dữ liệu thay đổi.
-4. **Chống cache stampede:** gộp các request đồng thời đang tìm cùng khóa thành một phép lấy dữ liệu có giới hạn thay vì cùng cache miss rồi gọi LDAP hàng loạt.
-5. **Giảm các thao tác thừa:** không lặp search nhóm nếu thông tin đã có trong context được xác thực và còn hiệu lực theo policy.
-6. **Giới hạn job đồng bộ hóa:** chạy theo trang, tạm dừng giữa các batch và ưu tiên traffic đăng nhập theo khả năng server.
+1. **Search with exact DNs and filters:** use `EqualsFilter` on indexed attributes. Restrict subtrees, result counts, time limits, and returned attribute lists.
+2. **Batch sensibly:** when possible, fetch needed attributes in a single lookup instead of calling repeatedly for the same DN. Do not build full-directory batch scans.
+3. **Cache infrequently changing read data:** e.g., non-sensitive display attributes with short TTLs and bounded cache sizes; manage invalidation when data changes.
+4. **Prevent cache stampedes:** coalesce concurrent requests missing the same key into a single bounded fetch instead of letting all misses hit LDAP simultaneously.
+5. **Eliminate redundant calls:** skip repeating group searches if valid information already exists in an authenticated context per policy.
+6. **Throttle sync jobs:** run paged batches, pause between pages, and yield capacity to login traffic based on server load.
 
-**Cảnh báo bảo mật:** không tự cache mật khẩu, kết quả xác thực hoặc membership/quyền lâu hơn thời gian chính sách cho phép. ACL có thể được thu hồi ngay lập tức ở LDAP trong khi cache của ứng dụng vẫn giữ quyền cũ. Một “negative cache” cho người dùng không tồn tại cũng phải có TTL rất ngắn và cơ chế xử lý dữ liệu vừa được tạo; không trả “không tìm thấy” khi thực chất LDAP đang bị từ chối tải hoặc timeout.
+**Security warning:** never cache passwords, authentication outcomes, or group/permission memberships longer than policy allows. ACLs may be revoked immediately in LDAP while an application cache still holds stale privileges. Any "negative cache" for nonexistent users must also have a very short TTL and handle newly created entries; never return "not found" when LDAP actually rejected or timed out the request.
 
-### 7.1. Ưu tiên tải theo tính chất nghiệp vụ
+### 7.1. Prioritizing Load by Business Criticality
 
-| Nhóm truy cập | Chính sách gợi ý | Lý do |
+| Access Group | Suggested Policy | Reason |
 | --- | --- | --- |
-| Bind/xác thực trên đường đăng nhập | Ngân sách latency và quota riêng; timeout rõ ràng | Cần phản hồi nhanh, nhưng không phá khả năng phục vụ LDAP |
-| Search người dùng ngắn | Hạn mức rate/concurrency, cache hợp lệ nếu có thể | Lưu lượng lớn, chi phí thấp nếu query tốt |
-| Đồng bộ danh bạ nền | Giới hạn batch, page size, pause và khả năng tạm dừng | Có thể dịch thời điểm thực hiện để nhường tài nguyên |
-| Báo cáo/quét nhóm lớn | Chạy ngoài peak, có giới hạn tổng thời gian và số entry | Dễ tiêu tốn CPU/index/memory |
-| Modify/delete | Hạn mức và cơ chế xác minh kết quả riêng | Không retry vô điều kiện khi response bị mất |
+| Bind/auth on login path | Dedicated latency budget and quota; explicit timeouts | Needs fast response without starving overall LDAP capacity |
+| Short user searches | Rate/concurrency quotas, valid caching if allowed | High volume, low cost when queries are well-structured |
+| Background directory sync | Batch limits, page size, pauses, ability to suspend | Can be deferred to yield resources |
+| Large group reports/scans | Run off-peak with total time and entry caps | Easily consumes CPU/index/memory |
+| Modify/delete | Separate quotas and outcome verification | Never unconditionally retry when responses are lost |
 
-Nếu hệ thống phân luồng ưu tiên, bảo đảm vẫn có giới hạn cho traffic ưu tiên cao: không cho phép một loại operation vượt toàn bộ khả năng của LDAP server trong sự cố.
+When prioritizing traffic, still enforce caps on high-priority traffic: do not let any single operation type consume 100% of LDAP server capacity during an incident.
 
-## 8. Tránh hàng đợi vô hạn và xử lý quá tải đúng cách
+## 8. Avoiding Unbounded Queues and Handling Overload Properly
 
-Khi gate từ chối một request, ứng dụng cần hành vi rõ ràng theo hợp đồng API, chẳng hạn:
+When the gate rejects a request, the application needs deterministic behavior per its API contract, for instance:
 
-- Với API chỉ phục vụ được khi LDAP sẵn sàng, trả một lỗi phụ thuộc dịch vụ (ví dụ HTTP 503 cho lỗi quá tải tạm thời) hoặc trạng thái thích hợp theo chuẩn API, có correlation ID.
-- Với nghiệp vụ có thể trì hoãn, đưa vào hàng đợi **có giới hạn**, ghi nhận trạng thái và thực hiện sau trong ngân sách phù hợp.
-- Với trường hợp có dữ liệu cache được phép sử dụng, trả dữ liệu cache có thời hạn và thể hiện tính stale khi cần; tránh dùng thông tin quyền cũ để cho phép truy cập mới.
+- For APIs that cannot operate without LDAP, return a dependency error (e.g., HTTP 503 for transient overload) or an API-standard status with a correlation ID.
+- For deferrable workflows, enqueue into a **bounded** queue, record state, and process later within budget.
+- Where cached data is permitted, return time-bounded cached values and indicate staleness if required; avoid using stale authorization data to grant new access.
 
-Tách rõ **local capacity rejection** (hết quota/bulkhead) với **LDAP network failure** (đã gửi attempt, gặp lỗi). Local rejection không nên được giả lập như LDAP “không tìm thấy entry”; làm vậy khiến người dùng bị từ chối đăng nhập sai nguyên nhân hoặc hệ thống bỏ sót sự cố.
+Clearly separate **local capacity rejection** (quota/bulkhead exhausted) from **LDAP network failure** (attempt sent and failed). Local rejections must never be masked as LDAP "entry not found"; doing so rejects user logins for the wrong reason or hides incidents.
 
-Một hàng đợi vô hạn là hình thức giấu quá tải vào bộ nhớ. Nếu tốc độ tới `\lambda` cao hơn tốc độ xử lý `\mu` trong thời gian dài, hàng đợi tăng xấp xỉ theo `(\lambda-\mu)t`. Khi đã đạt kích thước hoặc thời gian chờ tối đa, cần load shed sớm để bảo vệ dịch vụ.
+An unbounded queue merely hides overload in memory. If arrival rate `\lambda` exceeds processing rate `\mu` for an extended period, queue depth grows roughly as `(\lambda-\mu)t`. Once maximum queue size or wait time is reached, shed load early to protect the service.
 
-## 9. Quan sát hệ thống: xác định giới hạn có hoạt động hay không
+## 9. System Observability: Verifying Limits Actually Work
 
-Đo cả phía ứng dụng và directory server. Số metric đề xuất:
+Measure both the application side and the directory server side. Recommended metrics:
 
-| Metric | Diễn giải |
+| Metric | Interpretation |
 | --- | --- |
-| `ldap_attempts_total` theo operation, outcome và loại lỗi | Tổng phép gọi thực, gồm retry |
-| `ldap_request_total` theo nghiệp vụ | So sánh số request với số LDAP attempts |
-| `ldap_retry_total`, `ldap_retry_exhausted_total` | Mức khuếch đại tải do retry và số lỗi không khôi phục |
-| `ldap_rate_rejected_total` | Lượng attempt bị từ chối do hết rate token |
-| `ldap_concurrency_rejected_total` | Lượng attempt bị từ chối do hết slot |
-| `ldap_inflight` | Số operation đang chạy trong gate |
-| `ldap_attempt_duration_seconds` | Latency mỗi LDAP attempt, xem p50/p95/p99 |
-| `ldap_service_duration_seconds` | Latency end-to-end của logic có retry |
-| `ldap_pool_active`, `ldap_pool_idle`, `ldap_pool_wait` | Mức sử dụng pool và thời gian chờ kết nối |
-| LDAP server CPU, connection count, search rate, bind failures | Xem liệu app có chuyển gánh nặng sang server hay không |
+| `ldap_attempts_total` by operation, outcome, and error type | Total real calls sent, including retries |
+| `ldap_request_total` by business operation | Compare business requests to actual LDAP attempts |
+| `ldap_retry_total`, `ldap_retry_exhausted_total` | Retry load amplification and unrecovered failures |
+| `ldap_rate_rejected_total` | Attempts rejected due to exhausted rate tokens |
+| `ldap_concurrency_rejected_total` | Attempts rejected due to exhausted concurrency slots |
+| `ldap_inflight` | Operations currently executing inside the gate |
+| `ldap_attempt_duration_seconds` | Latency per LDAP attempt (p50/p95/p99) |
+| `ldap_service_duration_seconds` | End-to-end latency including retries |
+| `ldap_pool_active`, `ldap_pool_idle`, `ldap_pool_wait` | Pool utilization and connection wait times |
+| LDAP server CPU, connection count, search rate, bind failures | Shows whether the app is shifting overload onto the server |
 
-Ví dụ dashboard có thể hiển thị đồng thời `rate of LDAP attempts`, `rate of capacity rejections`, `LDAP p95 latency`, `pool active/max` và `server CPU`. Khi tăng giới hạn, chỉ nâng nếu latency, lỗi, tài nguyên và SLO đều có bằng chứng cho thấy còn dư địa.
+A dashboard can display `rate of LDAP attempts`, `rate of capacity rejections`, `LDAP p95 latency`, `pool active/max`, and `server CPU` side by side. Raise limits only when latency, error rates, resources, and SLOs provide evidence of headroom.
 
-Cảnh báo không nên chỉ dựa trên một request thất bại. Theo dõi tỉ lệ lỗi/retry/rejection duy trì trong một khoảng thời gian, đồng thời phân biệt việc từ chối tải hợp lệ với hệ thống LDAP thực sự bị lỗi.
+Alerts should not fire on a single failed request. Track sustained error/retry/rejection rates over a time window, and distinguish intentional load shedding from actual LDAP server outages.
 
-**Bảo vệ dữ liệu trong log:** không đặt mật khẩu, full DN người dùng, filter chứa dữ liệu cá nhân hoặc thuộc tính nhạy cảm vào tag metric. Sử dụng các tag cardinality thấp như `operation=search`, `error=network_transient`, `backend=primary`, và giữ log điều tra theo chính sách bảo mật.
+**Protecting data in logs:** never put passwords, full user DNs, filters containing personal data, or sensitive attributes into metric tags. Use low-cardinality tags such as `operation=search`, `error=network_transient`, `backend=primary`, and store investigative logs per security policy.
 
-## 10. Thực hành: kiểm tra giới hạn tải và backoff trong lab
+## 10. Hands-On Practice: Testing Load Limits and Backoff in a Lab
 
-**Bối cảnh:** một Spring Boot service tra cứu thông tin tài khoản bằng Spring LDAP. Ứng dụng có bốn replica và LDAP test server được cấu hình TLS hợp lệ; mỗi replica có gate ban đầu giới hạn 8 in-flight và 30 attempts/s.
+**Scenario:** A Spring Boot service looks up account details via Spring LDAP. The application runs four replicas against a test LDAP server with valid TLS; each replica starts with a gate capped at 8 in-flight operations and 30 attempts/s.
 
-**Chuẩn bị:** dùng dữ liệu giả, tài khoản bind chỉ đọc, entry/test OU đã tạo trước, bộ tạo tải có kiểm soát và công cụ quan sát phía LDAP. Không thử gây quá tải hoặc cắt kết nối trên thư mục production.
+**Setup:** use dummy data, a read-only bind account, pre-created test OUs/entries, a controlled load generator, and LDAP-side observability. Never attempt to overload or drop connections on a directory serving real users.
 
-### 10.1. Các phép thử
+### 10.1. Test Cases
 
-| Ca | Điều kiện thử nghiệm | Dấu hiệu đạt |
+| Case | Test Condition | Passing Signal |
 | --- | --- | --- |
-| L1 | Tải thấp, LDAP bình thường | Không bị từ chối; latency và số attempts ổn định |
-| L2 | Một instance phát hơn quota rate | `ldap_rate_rejected_total` tăng; LDAP attempts không vượt ngân sách dài hạn |
-| L3 | Đồng thời vượt số slot | `ldap_concurrency_rejected_total` tăng; in-flight không vượt hạn mức |
-| L4 | Nhiều instance burst cùng lúc | Có thể burst ngắn trong ngưỡng; không hình thành hàng đợi vô hạn |
-| L5 | LDAP test chậm phản hồi | In-flight được chặn; timeout và load shedding hoạt động |
-| L6 | Một LDAP read lỗi mạng rồi hồi phục | Retry xảy ra sau backoff có jitter và xin token/slot mới |
-| L7 | LDAP trả lỗi credential/ACL/TLS | Dừng ngay; không retry mạng |
-| L8 | LDAP luôn unavailable | Số attempts hữu hạn; circuit breaker hoặc hạn mức giúp ngăn retry storm |
-| L9 | Tăng số replica từ 4 lên 8 | Nhìn thấy tổng quota cũng tăng; điều chỉnh ngân sách cụm |
-| L10 | Job đồng bộ nền chạy cùng login traffic | Job có giới hạn riêng và không chiếm hết năng lực của login |
-| L11 | Pool trả về kết nối stale sau idle | Kết nối lỗi bị loại bỏ, không giữ slot và kết nối hỏng vô hạn |
-| L12 | Cache miss hàng loạt cùng một khóa | Chống stampede giảm số phép tra cứu trùng |
+| L1 | Low load, healthy LDAP | No rejections; stable latency and attempt count |
+| L2 | Single instance exceeds rate quota | `ldap_rate_rejected_total` rises; LDAP attempts stay within long-term budget |
+| L3 | Concurrency exceeds slot count | `ldap_concurrency_rejected_total` rises; in-flight stays within cap |
+| L4 | Multiple instances burst simultaneously | Short bursts stay within threshold; no unbounded queue forms |
+| L5 | Test LDAP responds slowly | In-flight operations capped; timeouts and load shedding activate |
+| L6 | An LDAP read hits a network error then recovers | Retry happens after jittered backoff and acquires a new token/slot |
+| L7 | LDAP returns credential/ACL/TLS error | Fails immediately; no network retry |
+| L8 | LDAP stays unavailable | Attempts remain bounded; circuit breaker or quotas prevent retry storm |
+| L9 | Scale replicas from 4 to 8 | Observe aggregate quota doubling; rebalance cluster budget |
+| L10 | Background sync job runs alongside login traffic | Job enforces its own cap and does not starve login capacity |
+| L11 | Pool returns stale connection after idle period | Broken connection evicted; does not hold slot or broken socket indefinitely |
+| L12 | Massive cache misses on the same key | Stampede protection curbs duplicate lookups |
 
-Cần ghi lại số **attempt thực tế** tại client/server, không chỉ số HTTP request. Kiểm tra lần fail/success của từng loại và thời gian chờ; khi có lỗi kết nối, xác minh code không ngủ backoff trong khi vẫn giữ semaphore permit.
+Record **actual attempts** at both client and server, not just HTTP request counts. Inspect failure/success counts per category and wait times; during connection errors, verify code does not sleep during backoff while still holding a semaphore permit.
 
-### 10.2. Tính ngân sách toàn cụm
+### 10.2. Cluster-Wide Budget Calculation
 
-Giả sử LDAP test server được đo an toàn ở một mốc `B=240` operation/s cho **loại truy vấn ngắn** đang thử, và đã dành `40` operation/s cho hệ thống khác. Ngân sách còn lại của ứng dụng là `200` operation/s.
+Suppose the test LDAP server is safely benchmarked at `B=240` operations/s for the **short query type** under test, with `40` operations/s reserved for another system. The remaining budget for this application is `200` operations/s.
 
-Với bốn replica tải ngang nhau, phân bổ danh nghĩa:
+With four evenly loaded replicas, the nominal allocation is:
 
 \[
 r_{\mathrm{replica}}\leq \frac{200}{4}
 =50\ \text{operation/s}.
 \]
 
-Nếu cần thêm headroom cho burst và retry, chọn mức thực tế thấp hơn giá trị danh nghĩa dựa trên load test và SLA. Khi tự động scale lên 8 replica, nếu vẫn dùng `50` operation/s mỗi replica thì tổng danh nghĩa tăng tới `400` operation/s, vượt ngân sách giả định. Một lựa chọn là giảm quota theo số replica hoặc dùng điều phối quota toàn cụm.
+If headroom is needed for bursts and retries, choose a practical limit below the nominal figure based on load tests and SLAs. When autoscaling to 8 replicas, keeping `50` operations/s per replica pushes the nominal cluster total to `400` operations/s, exceeding the assumed budget. Options include scaling per-replica quotas down with replica count or using cluster-wide quota coordination.
 
-Làm bài tập tương tự cho **concurrency**: biết LDAP operation latency trung bình là 120 ms, nếu app gửi 180 operation/s thì ước lượng in-flight trung bình `L ≈ 21,6`. Nếu latency tăng lên 450 ms, ước lượng tăng lên `81`. Hãy xem các bulkhead hiện tại có cho phép vượt năng lực server hay không và cách load shedding phản ứng.
+Repeat the exercise for **concurrency**: given an average LDAP operation latency of 120 ms, sending 180 operations/s yields an estimated average in-flight count `L ≈ 21.6`. If latency climbs to 450 ms, the estimate climbs to `81`. Check whether current bulkheads allow exceeding server capacity and how load shedding responds.
 
-### 10.3. Thảo luận sau khi thử
+### 10.3. Post-Test Discussion
 
-1. Với `retry maxAttempts=3`, một yêu cầu đọc có thể tiêu thụ tối đa bao nhiêu rate token?
-2. Nếu rate limiter từ chối ngay tại ứng dụng, có nên retry lỗi đó như lỗi mạng không? Vì sao?
-3. Nếu read timeout được đặt 2 giây và HTTP deadline chỉ 1 giây, việc backoff có thể giúp đáp ứng SLO không?
-4. Lý do nào khiến một `search` theo filter thiếu index cần quota riêng so với `lookup` một DN?
-5. Khi LDAP server vừa phục hồi sau sự cố, vì sao jitter và giới hạn concurrency quan trọng ngay cả khi retry đã được giới hạn số lần?
+1. With `retry maxAttempts=3`, how many rate tokens can a single read request consume at most?
+2. If the rate limiter rejects immediately in the application, should that error be retried like a network error? Why or why not?
+3. If the read timeout is 2 seconds and the HTTP deadline is only 1 second, can backoff help meet the SLO?
+4. Why does an unindexed `search` filter require a separate quota compared to a single-DN `lookup`?
+5. Right as the LDAP server recovers from an outage, why do jitter and concurrency limits still matter even when retry counts are bounded?
 
-**Tiêu chí hoàn thành:** gate giới hạn được attempt rate/in-flight trong từng JVM; truy vấn giới hạn DN/filter/scope/attributes; backoff có jitter và không giữ slot; các lỗi cấu hình/auth/ACL/TLS không retry; khi tăng replica, ngân sách toàn cụm được tính lại; dashboard phản ánh attempts, rejections, latency và tải server.
+**Completion criteria:** the gate caps attempt rate/in-flight per JVM; queries bound DN/filter/scope/attributes; backoff uses jitter without holding slots; config/auth/ACL/TLS errors do not retry; scaling replicas recalculates the cluster budget; dashboards reflect attempts, rejections, latency, and server load.
 
-## 11. Checklist trước khi triển khai
+## 11. Pre-Deployment Checklist
 
-- [ ] Ước lượng request/s, LDAP operations/request và retry amplification trên **toàn cụm**.
-- [ ] Có baseline năng lực directory theo loại operation, tải nền và SLO thực tế.
-- [ ] Mỗi LDAP attempt, kể cả retry và background job, chịu một chính sách giới hạn tải thích hợp.
-- [ ] Có giới hạn **rate**, **concurrency** và hàng đợi hữu hạn; xác định cách xử lý khi bị từ chối.
-- [ ] Backoff có jitter, số attempts tối đa, deadline và ngăn retry storm.
-- [ ] Chỉ retry lỗi mạng tạm thời cho thao tác an toàn; không tự lặp thao tác ghi mơ hồ.
-- [ ] Cấu hình connect/read timeout, giới hạn search, pool borrow/max size, validation và eviction.
-- [ ] Truy vấn có base DN, filter an toàn, thuộc tính trả về và size/time limit phù hợp.
-- [ ] Không cache thông tin xác thực/quyền quá mức chính sách cho phép; có cơ chế invalidation phù hợp.
-- [ ] Hạn mức theo instance được điều chỉnh khi autoscale; không vô tình nhân tải directory.
-- [ ] Monitoring gồm retries, rate/concurrency rejection, p95/p99, pool và LDAP server resources.
-- [ ] Đã diễn tập burst, outage, recovery và cạnh tranh với background jobs trong test environment.
-- [ ] Không ghi secret, filter/DN nhạy cảm hay thông tin cá nhân thành metric labels.
+- [ ] Estimated requests/s, LDAP operations/request, and retry amplification across the **entire cluster**.
+- [ ] Established directory capacity baselines by operation type, background load, and actual SLOs.
+- [ ] Every LDAP attempt, including retries and background jobs, passes through an appropriate load-limiting policy.
+- [ ] Enforced **rate**, **concurrency**, and bounded queue limits with explicit rejection handling.
+- [ ] Configured jittered backoff, max attempt caps, deadlines, and retry-storm safeguards.
+- [ ] Retried only transient network errors on safe operations; no blind retries of ambiguous writes.
+- [ ] Configured connect/read timeouts, search limits, pool borrow/max size, validation, and eviction.
+- [ ] Queries use bounded base DNs, safe filters, explicit return attributes, and size/time limits.
+- [ ] Avoided caching auth/authorization data beyond policy limits; implemented proper invalidation.
+- [ ] Adjusted per-instance quotas on autoscale to avoid accidentally multiplying directory load.
+- [ ] Monitored retries, rate/concurrency rejections, p95/p99 latency, pooling, and LDAP server resources.
+- [ ] Rehearsed bursts, outages, recovery, and background-job contention in a test environment.
+- [ ] Excluded secrets, sensitive filters/DNs, and personal data from metric labels.
 
-**Nguyên tắc vận hành:** backoff giúp giảm nhịp *thử lại*, còn rate limiter, bulkhead và load shedding mới giới hạn tải mà ứng dụng gửi tới directory server. Khi phối hợp với truy vấn hiệu quả, timeout hữu hạn, cache đúng chính sách và chỉ số đo lường, Spring LDAP có thể phục vụ ổn định hơn trước burst, suy giảm mạng và các đợt phục hồi sau sự cố.
+**Operational principle:** backoff slows down *retry* cadence, whereas rate limiters, bulkheads, and load shedding actually cap the total load an application sends to the directory server. Combined with efficient queries, bounded timeouts, policy-compliant caching, and observability, Spring LDAP remains far more resilient during traffic bursts, network degradation, and post-outage recovery.

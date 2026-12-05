@@ -1,12 +1,12 @@
-# Dependency từ field, parameter và return type
+# Dependencies from Fields, Parameters, and Return Types
 
-Bài này thuộc chương **Module dependencies** của module **SPRING_MODULITH_MODULE_MODEL**. Spring Modulith mô hình hóa ứng dụng Spring Boot thành các application module, xác định API công khai và kiểm tra hướng phụ thuộc giữa chúng. Một module có thể phụ thuộc vào module khác ngay khi kiểu của module đó xuất hiện trong khai báo của mã nguồn.
+This lesson belongs to the **Module dependencies** chapter of the **SPRING_MODULITH_MODULE_MODEL** module. Spring Modulith models a Spring Boot application into application modules, identifies public APIs, and checks dependency directions between them. One module can depend on another module as soon as a type from that module appears in a source code declaration.
 
-Ba vị trí quan trọng cần nhận diện là **field**, **parameter** và **return type**. Khi một lớp thuộc module A khai báo field, tham số hoặc kiểu trả về thuộc module B, mô hình kiến trúc có thể ghi nhận quan hệ phụ thuộc từ A đến B. Quan hệ này tồn tại ở cấp kiểu dữ liệu, kể cả khi ta chưa quan sát thấy một lời gọi phương thức cụ thể trong luồng chạy.
+Three key locations to recognize are **field**, **parameter**, and **return type**. When a class belonging to module A declares a field, parameter, or return type belonging to module B, the architectural model can record a dependency relationship from A to B. This relationship exists at the type level, even when no specific method invocation is observed at runtime.
 
-## 1. Dependency được hình thành từ tham chiếu kiểu
+## 1. Dependencies formed from type references
 
-Giả sử ứng dụng có hai module:
+Suppose an application has two modules:
 
 ~~~text
 com.acme.shop
@@ -19,7 +19,7 @@ com.acme.shop
         └── StockAvailability.java
 ~~~
 
-Module inventory công khai hợp đồng kiểm tra tồn kho:
+The inventory module exposes an inventory availability contract:
 
 ~~~java
 @org.springframework.modulith.NamedInterface("availability")
@@ -35,7 +35,7 @@ public interface StockAvailability {
 }
 ~~~
 
-Lớp thuộc module order sử dụng kiểu `StockAvailability`:
+A class belonging to the order module uses the `StockAvailability` type:
 
 ~~~java
 package com.acme.shop.order.internal;
@@ -56,18 +56,18 @@ class PlaceOrderHandler {
 }
 ~~~
 
-Từ khai báo field và constructor parameter, ta thấy module order tham chiếu đến một kiểu do inventory cung cấp. Mô hình phụ thuộc có hướng:
+From the field and constructor parameter declarations, we see that the order module references a type provided by inventory. The dependency model has the direction:
 
 ~~~text
 order  ───────>  inventory
                  availability
 ~~~
 
-Mũi tên đi từ module sử dụng kiểu sang module sở hữu kiểu. Vì vậy, order phụ thuộc vào inventory; inventory không tự động phụ thuộc ngược lại vào order.
+The arrow points from the module using the type to the module owning the type. Therefore, order depends on inventory; inventory does not automatically depend back on order.
 
-## 2. Field type tạo dependency
+## 2. Field types create dependencies
 
-Một field có kiểu thuộc module khác là một tham chiếu kiểu giữa hai module:
+A field whose type belongs to another module is a type reference between two modules:
 
 ~~~java
 package com.acme.shop.order.internal;
@@ -80,22 +80,22 @@ class PlaceOrderHandler {
 }
 ~~~
 
-Dù field là `private`, kiểu `StockAvailability` vẫn xuất hiện trong khai báo của lớp. Modifier truy cập của Java không xóa tham chiếu kiểu đó khỏi mô hình kiến trúc.
+Even though the field is `private`, the `StockAvailability` type still appears in the class declaration. Java access modifiers do not remove that type reference from the architectural model.
 
-Điều này thường gặp trong Spring khi dùng constructor injection hoặc field injection. Spring có thể khởi tạo và gán bean ở runtime, nhưng dependency kiến trúc đã được thể hiện trong mã nguồn qua kiểu được khai báo.
+This is common in Spring when using constructor injection or field injection. Spring may instantiate and wire beans at runtime, but the architectural dependency is already expressed in source code via the declared type.
 
-Một số điểm cần nhớ:
+Some points to remember:
 
-- Field có thể là `private`, `protected` hoặc `public`; quyền truy cập không quyết định module dependency có tồn tại hay không.
-- Field có kiểu từ module khác tạo quan hệ phụ thuộc từ module chứa field đến module sở hữu kiểu.
-- Nếu kiểu đó nằm trong package nội bộ của module provider, dependency có thể vi phạm quy tắc encapsulation.
-- Field dùng kiểu thuộc cùng module không tạo ra dependency giữa hai application module khác nhau.
+- A field can be `private`, `protected`, or `public`; access visibility does not determine whether a module dependency exists.
+- A field with a type from another module creates a dependency relationship from the module containing the field to the module owning the type.
+- If that type resides in an internal package of the provider module, the dependency can violate encapsulation rules.
+- A field using a type belonging to the same module does not create a dependency between two different application modules.
 
-Không nên nghĩ rằng chỉ những field được Spring inject mới quan trọng. Một field thông thường cũng là một tham chiếu kiểu trong cấu trúc mã nguồn.
+Do not assume that only Spring-injected fields matter. A regular field is also a type reference in the source code structure.
 
-## 3. Parameter type tạo dependency
+## 3. Parameter types create dependencies
 
-Tham số của constructor hoặc method cũng có thể tạo dependency. Ví dụ:
+Constructor or method parameters can also create dependencies. For example:
 
 ~~~java
 package com.acme.shop.order.internal;
@@ -114,11 +114,11 @@ class PlaceOrderHandler {
 }
 ~~~
 
-Cả constructor parameter và method parameter đều khai báo rằng lớp thuộc order cần biết kiểu `StockAvailability` của inventory.
+Both the constructor parameter and the method parameter declare that a class in order needs to know the `StockAvailability` type from inventory.
 
-Dependency được hình thành từ chữ ký phương thức. Không cần phải đợi đến khi method được gọi trong một test hoặc một request thật mới có quan hệ kiến trúc.
+The dependency is formed by the method signature. You do not have to wait until the method is called in a test or a live request for the architectural relationship to exist.
 
-Một ví dụ khác là module order nhận dữ liệu khách hàng qua một kiểu do module customer công khai:
+Another example is the order module receiving customer data through a type exposed by the customer module:
 
 ~~~java
 package com.acme.shop.order;
@@ -131,11 +131,11 @@ public interface OrderManagement {
 }
 ~~~
 
-Ở đây, chữ ký của `placeOrder` làm cho module order phụ thuộc vào kiểu `CustomerProfile` thuộc module customer. Nếu đây là hợp đồng có chủ đích, kiểu đó cần nằm trong API công khai phù hợp của customer.
+Here, the signature of `placeOrder` makes the order module depend on the `CustomerProfile` type belonging to the customer module. If this is an intentional contract, that type needs to reside in an appropriate public API of customer.
 
-## 4. Return type tạo dependency
+## 4. Return types create dependencies
 
-Kiểu trả về của method cũng thể hiện một dependency. Ví dụ module payment cung cấp kết quả thanh toán:
+A method's return type also represents a dependency. For example, the payment module provides a payment result:
 
 ~~~java
 package com.acme.shop.payment;
@@ -144,7 +144,7 @@ public record PaymentReceipt(String transactionId, String status) {
 }
 ~~~
 
-Module order khai báo một method trả về kiểu đó:
+The order module declares a method returning that type:
 
 ~~~java
 package com.acme.shop.order;
@@ -157,24 +157,24 @@ public interface OrderPaymentView {
 }
 ~~~
 
-Chữ ký này tạo dependency từ order đến payment vì `PaymentReceipt` thuộc module payment.
+This signature creates a dependency from order to payment because `PaymentReceipt` belongs to the payment module.
 
-Điều này có ý nghĩa khi thiết kế API: một module không chỉ phụ thuộc vào những kiểu nó nhận vào, mà còn phụ thuộc vào những kiểu nó trả ra. Nếu API của order trả về entity hoặc DTO nội bộ của payment, chi tiết đó trở thành một phần hợp đồng mà order phải biết.
+This matters when designing APIs: a module does not only depend on the types it accepts as inputs, but also on the types it returns. If order's API returns an internal entity or DTO of payment, that detail becomes part of the contract that order must know about.
 
-Hãy xem xét quyền sở hữu của kiểu trả về. Nếu dữ liệu là kết quả nghiệp vụ do payment sở hữu, việc sử dụng kiểu công khai của payment có thể hợp lý. Nếu dữ liệu chỉ là một biểu diễn dành riêng cho order, nhóm có thể định nghĩa một kiểu kết quả thuộc order và chuyển đổi tại ranh giới.
+Consider ownership of the return type. If the data is a business outcome owned by payment, using a public type from payment may make sense. If the data is solely a representation specific to order, the team can define an order-owned result type and convert at the boundary.
 
-## 5. Tổng hợp ba vị trí tạo dependency
+## 5. Summary of the three dependency-creating positions
 
-| Vị trí khai báo | Ví dụ | Hướng dependency |
+| Declaration position | Example | Dependency direction |
 |---|---|---|
-| Field type | `private StockAvailability availability;` | Module chứa field → module sở hữu `StockAvailability`. |
-| Constructor parameter | `PlaceOrderHandler(StockAvailability availability)` | Module chứa constructor → module sở hữu kiểu parameter. |
-| Method parameter | `placeOrder(CustomerProfile customer)` | Module chứa method → module sở hữu `CustomerProfile`. |
-| Return type | `PaymentReceipt paymentReceipt()` | Module chứa method → module sở hữu `PaymentReceipt`. |
+| Field type | `private StockAvailability availability;` | Module containing the field → module owning `StockAvailability`. |
+| Constructor parameter | `PlaceOrderHandler(StockAvailability availability)` | Module containing the constructor → module owning the parameter type. |
+| Method parameter | `placeOrder(CustomerProfile customer)` | Module containing the method → module owning `CustomerProfile`. |
+| Return type | `PaymentReceipt paymentReceipt()` | Module containing the method → module owning `PaymentReceipt`. |
 
-Một lớp có thể tham chiếu nhiều kiểu từ cùng một module hoặc từ nhiều module khác nhau. Mỗi tham chiếu kiểu là một cạnh ở cấp lớp; ở cấp application module, các cạnh giữa cùng một cặp module thể hiện quan hệ phụ thuộc tương ứng.
+A class can reference multiple types from the same module or from different modules. Each type reference is a class-level edge; at the application module level, edges between the same pair of modules represent the corresponding dependency relationship.
 
-Ví dụ:
+For example:
 
 ~~~text
              ┌───────────┐
@@ -196,11 +196,11 @@ Ví dụ:
              └───────────┘
 ~~~
 
-Sơ đồ minh họa order sử dụng các kiểu công khai từ customer, payment và inventory. Nó không có nghĩa các module kia phụ thuộc ngược lại vào order.
+The diagram illustrates order using public types from customer, payment, and inventory. It does not mean those other modules depend back on order.
 
-## 6. Dependency trong chữ ký có thể tồn tại dù chưa có lời gọi runtime
+## 6. Dependencies in signatures can exist even without runtime calls
 
-Hãy xem ví dụ:
+Look at this example:
 
 ~~~java
 package com.acme.shop.order;
@@ -213,25 +213,25 @@ public interface PaymentLookup {
 }
 ~~~
 
-Ngay cả khi chưa có lớp triển khai hoặc chưa có nơi nào gọi `findReceipt`, kiểu trả về `PaymentReceipt` vẫn xuất hiện trong chữ ký của interface. Đây là một tham chiếu kiểu mà mô hình kiến trúc cần xem xét.
+Even when there is no implementation class yet or nothing calls `findReceipt`, the return type `PaymentReceipt` still appears in the interface signature. This is a type reference that the architectural model must account for.
 
-Tương tự, một field được khai báo nhưng chưa đọc hoặc một method parameter chưa được dùng trong thân hàm vẫn thể hiện sự phụ thuộc ở cấp kiểu.
+Similarly, a declared field that has not been read or a method parameter unused in the method body still expresses a dependency at the type level.
 
-Vì vậy, khi review kiến trúc, không chỉ tìm các câu lệnh gọi method. Hãy xem cả:
+Therefore, during an architecture review, do not only look for method call statements. Also check:
 
-- Kiểu của field.
-- Kiểu của tham số constructor.
-- Kiểu của tham số method.
-- Kiểu trả về của method.
-- Các kiểu được dùng trong hợp đồng public của interface hoặc class.
+- Field types.
+- Constructor parameter types.
+- Method parameter types.
+- Method return types.
+- Types used in public contracts of interfaces or classes.
 
-Dependency analysis của Spring Modulith dựa trên cấu trúc tham chiếu kiểu trong codebase, không chỉ dựa trên đường đi của một request cụ thể.
+Spring Modulith's dependency analysis is based on the structure of type references in the codebase, not just the execution path of a specific request.
 
-## 7. Kiểu tham chiếu nằm ở API hay package nội bộ?
+## 7. Is the referenced type in the API or an internal package?
 
-Một dependency tới module khác chưa chắc đã hợp lệ. Cần kiểm tra kiểu được tham chiếu có nằm trong bề mặt API mà module provider công khai hay không.
+A dependency on another module is not necessarily valid. You must check whether the referenced type lies within the API surface exposed by the provider module.
 
-Ví dụ inventory có cấu trúc:
+For example, inventory has the structure:
 
 ~~~text
 com.acme.shop.inventory
@@ -243,22 +243,22 @@ com.acme.shop.inventory
         └── StockRepository.java
 ~~~
 
-Package `availability` được đánh dấu là named interface:
+The `availability` package is marked as a named interface:
 
 ~~~java
 @org.springframework.modulith.NamedInterface("availability")
 package com.acme.shop.inventory.availability;
 ~~~
 
-Order có thể sử dụng `StockAvailability` nếu dependency được cho phép. Nhưng nếu order khai báo field hoặc parameter kiểu `StockRepository` từ package `inventory.internal.persistence`, nó đang phụ thuộc vào chi tiết triển khai nội bộ.
+Order can use `StockAvailability` if the dependency is allowed. However, if order declares a field or parameter of type `StockRepository` from `inventory.internal.persistence`, it is depending on an internal implementation detail.
 
-Cả hai trường hợp đều tạo ra quan hệ order → inventory, nhưng chỉ trường hợp dùng hợp đồng công khai mới tuân thủ ranh giới API đã thiết kế.
+Both cases create an order → inventory relationship, but only the case using the public contract respects the designed API boundary.
 
-Đừng nhầm `public` của Java với API công khai của application module. Một lớp có thể là `public` để code Java truy cập được nhưng vẫn thuộc package nội bộ theo mô hình Spring Modulith.
+Do not confuse Java's `public` modifier with the public API of an application module. A class can be `public` so Java code can access it, yet still belong to an internal package in the Spring Modulith model.
 
-## 8. Khai báo dependency được phép
+## 8. Declaring allowed dependencies
 
-Nếu order được phép sử dụng named interface availability của inventory, có thể khai báo ở package gốc của order:
+If order is permitted to use inventory's `availability` named interface, this can be declared on order's root package:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -267,9 +267,9 @@ Nếu order được phép sử dụng named interface availability của invent
 package com.acme.shop.order;
 ~~~
 
-Chuỗi `inventory::availability` biểu thị named interface `availability` của module `inventory`.
+The string `inventory::availability` denotes the named interface `availability` of the `inventory` module.
 
-Nếu order còn cần API mặc định của customer, có thể khai báo thêm:
+If order also needs the default API of customer, you can declare more:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -282,15 +282,15 @@ Nếu order còn cần API mặc định của customer, có thể khai báo th�
 package com.acme.shop.order;
 ~~~
 
-Danh sách này nên phản ánh những module mà order thực sự cần sử dụng. Không nên thêm một module vào `allowedDependencies` chỉ để làm kiểm tra qua nếu dependency đó chưa có lý do kiến trúc.
+This list should reflect the modules that order genuinely needs to use. You should not add a module to `allowedDependencies` just to make verification pass if that dependency has no architectural justification.
 
-Nếu dependency phát sinh từ một field, parameter hoặc return type không mong muốn, hãy xem lại kiểu dữ liệu và quyền sở hữu của nó trước khi mở rộng danh sách cho phép.
+If a dependency arises from an unintended field, parameter, or return type, review the data type and its ownership before expanding the allowlist.
 
-## 9. Tránh phụ thuộc ngoài ý muốn trong chữ ký API
+## 9. Avoiding unintended dependencies in API signatures
 
-Một API có thể vô tình làm lộ dependency qua parameter hoặc return type.
+An API can accidentally leak a dependency through a parameter or return type.
 
-Ví dụ không nên công khai entity nội bộ:
+For example, do not expose an internal entity:
 
 ~~~java
 package com.acme.shop.order;
@@ -303,9 +303,9 @@ public interface OrderManagement {
 }
 ~~~
 
-Trong ví dụ này, module order phụ thuộc vào package nội bộ của customer. Hơn nữa, entity lưu trữ của customer đã trở thành một phần chữ ký API của order.
+In this example, the order module depends on an internal package of customer. Moreover, customer's persistence entity has become part of order's API signature.
 
-Có thể thay bằng một kiểu kết quả ổn định được công khai bởi customer:
+It can be replaced with a stable result type exposed by customer:
 
 ~~~java
 package com.acme.shop.customer;
@@ -325,11 +325,11 @@ public interface OrderManagement {
 }
 ~~~
 
-Nếu hai module có ngữ nghĩa khác nhau hoặc cần vòng đời độc lập, có thể định nghĩa DTO riêng trong module sử dụng và chuyển đổi dữ liệu ở ranh giới. Điều quan trọng là không để một kiểu nội bộ trở thành hợp đồng ngầm giữa các module.
+If the two modules have different semantics or require independent lifecycles, you can define a separate DTO in the consuming module and convert data at the boundary. The key is not letting an internal type become an implicit contract between modules.
 
-## 10. Kiểm chứng dependency bằng ApplicationModules.verify()
+## 10. Verifying dependencies with ApplicationModules.verify()
 
-Có thể dùng bài kiểm tra kiến trúc để xác minh các dependency được mô hình hóa:
+You can use an architecture test to verify the modeled dependencies:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -344,31 +344,31 @@ class ModularityTests {
 }
 ~~~
 
-Khi kiểm tra, Spring Modulith có thể phát hiện các quan hệ phụ thuộc vi phạm quy tắc module, chẳng hạn:
+During verification, Spring Modulith can detect dependency relationships that violate module rules, such as:
 
-- Module tham chiếu kiểu thuộc package nội bộ của module khác.
-- Module phụ thuộc vào named interface chưa được cho phép.
-- Dependency giữa các module không nằm trong danh sách allowed dependencies.
-- Quan hệ phụ thuộc tạo thành vòng nếu quy tắc kiến trúc yêu cầu không có chu trình.
+- A module referencing a type in an internal package of another module.
+- A module depending on a named interface that has not been allowed.
+- Dependencies between modules not included in the allowed dependencies list.
+- Dependency relationships forming a cycle when architectural rules require no cycles.
 
-Nếu test thất bại, hãy tìm kiểu tạo ra dependency. Kiểm tra nó xuất hiện ở field, parameter, return type hay một tham chiếu kiểu khác. Sau đó xác định module sở hữu kiểu và quyết định nên công khai hợp đồng, chuyển đổi kiểu dữ liệu hay loại bỏ dependency.
+If the test fails, locate the type creating the dependency. Check whether it appears in a field, parameter, return type, or another type reference. Then identify the module owning the type and decide whether to expose the contract, map the data type, or remove the dependency.
 
-## 11. Quy trình review một dependency phát sinh từ type
+## 11. Workflow for reviewing a type-induced dependency
 
-Khi verification báo module A phụ thuộc module B, hãy thực hiện:
+When verification reports that module A depends on module B, follow these steps:
 
-1. **Xác định kiểu được tham chiếu.** Tìm class hoặc interface thuộc module B xuất hiện trong code của module A.
-2. **Xác định vị trí khai báo.** Kiểm tra field, constructor parameter, method parameter hoặc return type.
-3. **Xác định package sở hữu kiểu.** Kiểu nằm trong API mặc định, named interface hay package nội bộ?
-4. **Đánh giá nhu cầu nghiệp vụ.** Module A có thực sự cần biết kiểu này không?
-5. **Chọn hợp đồng phù hợp.** Dùng API công khai, tạo DTO ở ranh giới hoặc chuyển đổi dữ liệu nếu hai module có ngữ nghĩa khác nhau.
-6. **Cập nhật quy tắc phụ thuộc.** Chỉ khai báo allowed dependency khi quan hệ đó được thiết kế và chấp nhận.
-7. **Chạy lại verification.** Đảm bảo dependency đã đúng hướng và không tạo thêm vi phạm khác.
+1. **Identify the referenced type.** Find the class or interface belonging to module B that appears in module A's code.
+2. **Identify the declaration site.** Check fields, constructor parameters, method parameters, or return types.
+3. **Identify the package owning the type.** Is the type in the default API, a named interface, or an internal package?
+4. **Evaluate the business need.** Does module A truly need to know this type?
+5. **Choose an appropriate contract.** Use the public API, create a DTO at the boundary, or map data if the two modules have different semantics.
+6. **Update dependency rules.** Declare an allowed dependency only when the relationship is designed and accepted.
+7. **Re-run verification.** Ensure the dependency points in the right direction and creates no further violations.
 
-Đừng chỉ xóa một field hoặc đổi kiểu để làm test qua mà không xem xét hành vi nghiệp vụ. Mục tiêu là làm rõ hợp đồng giữa các module và giữ quyền sở hữu của từng capability.
+Do not simply delete a field or change a type just to make the test pass without examining business behavior. The goal is to clarify contracts between modules and preserve ownership of each capability.
 
-## Ghi nhớ
+## Summary
 
-Field type, constructor/method parameter type và method return type đều có thể tạo ra dependency giữa application module. Hướng phụ thuộc đi từ module chứa khai báo đến module sở hữu kiểu được tham chiếu. Dependency có thể tồn tại ngay trong chữ ký mã nguồn dù chưa có lời gọi runtime cụ thể.
+Field types, constructor/method parameter types, and method return types can all create dependencies between application modules. The dependency direction goes from the module containing the declaration to the module owning the referenced type. A dependency can exist right in the source code signature even before any specific runtime call occurs.
 
-Khi thiết kế API, hãy kiểm tra cả kiểu đầu vào, kiểu trả về và field được inject. Dùng các kiểu thuộc API mặc định hoặc named interface đã công khai, khai báo dependency có chủ đích và chạy `ApplicationModules.verify()` để bảo vệ ranh giới module.
+When designing APIs, inspect input types, return types, and injected fields alike. Use types from the default API or exposed named interfaces, declare dependencies intentionally, and run `ApplicationModules.verify()` to protect module boundaries.

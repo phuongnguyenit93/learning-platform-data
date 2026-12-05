@@ -1,14 +1,14 @@
-# WebFlux, SecurityContextRepository và trạng thái xác thực trong WebSession
+# WebFlux, SecurityContextRepository, and Authentication State in WebSession
 
-Trong ứng dụng Spring WebFlux, Spring Security cần một nơi lưu `SecurityContext` để request tiếp theo có thể khôi phục trạng thái xác thực. Với mô hình đăng nhập dựa trên session, nơi lưu đó thường là `WebSession`. `ServerSecurityContextRepository` là hợp đồng reactive chịu trách nhiệm đọc và lưu `SecurityContext`; implementation `WebSessionServerSecurityContextRepository` đặt context vào WebSession, còn `NoOpServerSecurityContextRepository` không lưu context giữa các request.
+In a Spring WebFlux application, Spring Security needs a place to store `SecurityContext` so that subsequent requests can restore authentication state. In a session-based login model, that storage is typically `WebSession`. `ServerSecurityContextRepository` is the reactive contract responsible for loading and saving `SecurityContext`; the `WebSessionServerSecurityContextRepository` implementation places the context into `WebSession`, while `NoOpServerSecurityContextRepository` does not persist context across requests.
 
-Spring Session có thể quản lý WebSession bằng một kho dùng chung như Redis, nhờ đó nhiều instance WebFlux cùng khôi phục được trạng thái đăng nhập. Tuy nhiên, cần phân biệt ba lớp: Spring Security xác thực và tạo `SecurityContext`; `ServerSecurityContextRepository` quyết định context được lưu ở đâu; Spring Session và `ReactiveSessionRepository` lưu dữ liệu WebSession. Nắm rõ ranh giới này giúp chọn đúng mô hình stateful hoặc stateless, xử lý đăng xuất và tránh mất trạng thái khi request chuyển instance.
+Spring Session can manage `WebSession` using a shared store such as Redis, allowing multiple WebFlux instances to restore login state together. However, three layers must be distinguished: Spring Security authenticates and builds `SecurityContext`; `ServerSecurityContextRepository` decides where the context is stored; Spring Session and `ReactiveSessionRepository` persist `WebSession` data. Understanding these boundaries helps choose the right stateful or stateless model, handle logout, and prevent state loss when requests switch instances.
 
-## 1. SecurityContext chứa thông tin gì?
+## 1. What Information Does SecurityContext Hold?
 
-`SecurityContext` là đối tượng Spring Security dùng để giữ `Authentication` của request hiện tại. `Authentication` thường chứa principal, credentials ở giai đoạn phù hợp của quá trình xác thực, authorities và trạng thái đã xác thực.
+`SecurityContext` is the object Spring Security uses to hold the `Authentication` of the current request. `Authentication` typically contains the principal, credentials during appropriate stages of authentication, authorities, and authenticated status.
 
-Ví dụ lấy danh tính hiện tại trong WebFlux:
+Example of retrieving the current identity in WebFlux:
 
 ```java
 Mono<String> currentUsername() {
@@ -18,15 +18,15 @@ Mono<String> currentUsername() {
 }
 ```
 
-Trong WebFlux, `ReactiveSecurityContextHolder` đọc context từ Reactor Context. Không nên dùng `SecurityContextHolder.getContext()` theo kiểu ThreadLocal trong reactive handler vì request có thể đi qua nhiều thread và scheduler khác nhau. Spring Security tích hợp với Reactor để context được truyền theo chuỗi publisher.
+In WebFlux, `ReactiveSecurityContextHolder` reads the context from Reactor Context. Do not use `SecurityContextHolder.getContext()` in the `ThreadLocal` style inside reactive handlers because a request may run across multiple threads and schedulers. Spring Security integrates with Reactor so the context propagates along the publisher chain.
 
-`SecurityContext` đại diện trạng thái xác thực đang được sử dụng trong một luồng xử lý. Để trạng thái đó còn tồn tại sau khi request hiện tại kết thúc, ứng dụng cần một cơ chế persistence như `ServerSecurityContextRepository`.
+`SecurityContext` represents the authentication state active within one processing flow. For that state to survive after the current request finishes, the application needs a persistence mechanism such as `ServerSecurityContextRepository`.
 
-## 2. ServerSecurityContextRepository là hợp đồng reactive
+## 2. ServerSecurityContextRepository Is the Reactive Contract
 
-Trong stack Servlet, Spring Security có `SecurityContextRepository`. Với WebFlux, interface tương ứng là `ServerSecurityContextRepository` trong package `org.springframework.security.web.server.context`.
+In the Servlet stack, Spring Security has `SecurityContextRepository`. For WebFlux, the corresponding interface is `ServerSecurityContextRepository` in package `org.springframework.security.web.server.context`.
 
-Hợp đồng này cung cấp hai thao tác chính:
+This contract provides two main operations:
 
 ```java
 public interface ServerSecurityContextRepository {
@@ -35,14 +35,14 @@ public interface ServerSecurityContextRepository {
 }
 ```
 
-- `load` khôi phục `SecurityContext` cho request hiện tại. Nếu không có context, publisher có thể hoàn tất rỗng.
-- `save` lưu context sau khi xác thực thành công. Publisher cần được compose vào luồng reactive để thao tác lưu được thực thi và lỗi có thể được xử lý.
+- `load` restores `SecurityContext` for the current request. If no context exists, the publisher can complete empty.
+- `save` saves the context after successful authentication. The publisher must be composed into the reactive stream so the save operation executes and errors can be handled.
 
-Repository không tự xác thực mật khẩu, kiểm tra chữ ký JWT hoặc quyết định người dùng có quyền gọi endpoint hay không. Những việc đó thuộc `ReactiveAuthenticationManager`, authentication filter và authorization rules. Repository chỉ quản lý persistence của context.
+The repository does not verify passwords, validate JWT signatures, or decide whether a user is authorized to call an endpoint. Those belong to `ReactiveAuthenticationManager`, authentication filters, and authorization rules. The repository only manages context persistence.
 
 ## 3. WebSessionServerSecurityContextRepository
 
-`WebSessionServerSecurityContextRepository` là implementation lưu `SecurityContext` trong `WebSession`. Khi authentication thành công, repository đặt context vào session; ở request sau, nó tìm context từ WebSession và cung cấp cho Spring Security.
+`WebSessionServerSecurityContextRepository` is the implementation that stores `SecurityContext` in `WebSession`. When authentication succeeds, the repository puts the context into the session; on a subsequent request, it looks up the context from `WebSession` and supplies it to Spring Security.
 
 ```java
 @Bean
@@ -51,18 +51,18 @@ ServerSecurityContextRepository securityContextRepository() {
 }
 ```
 
-Implementation này phù hợp với ứng dụng WebFlux dùng session-based authentication, ví dụ đăng nhập bằng form hoặc một cơ chế xác thực tương tác cần duy trì trạng thái giữa nhiều request.
+This implementation suits WebFlux applications using session-based authentication, such as form login or an interactive authentication flow needing to retain state across multiple requests.
 
-Luồng cơ bản:
+Basic flow:
 
-1. Client gửi thông tin đăng nhập.
-2. Authentication filter chuyển credential cho `ReactiveAuthenticationManager`.
-3. Authentication manager xác minh credential và trả về `Authentication` đã xác thực.
-4. Spring Security tạo hoặc cập nhật `SecurityContext`.
-5. `WebSessionServerSecurityContextRepository.save(...)` lưu context vào WebSession.
-6. WebSession được Spring Session lưu vào repository khi response lifecycle hoàn tất.
-7. Client nhận session ID, thường qua cookie.
-8. Request tiếp theo gửi lại ID; Spring Session khôi phục WebSession và SecurityContext repository khôi phục context.
+1. The client sends login credentials.
+2. The authentication filter passes credentials to `ReactiveAuthenticationManager`.
+3. The authentication manager verifies credentials and returns an authenticated `Authentication`.
+4. Spring Security creates or updates `SecurityContext`.
+5. `WebSessionServerSecurityContextRepository.save(...)` saves the context into `WebSession`.
+6. `WebSession` is saved by Spring Session to the repository when the response lifecycle finishes.
+7. The client receives the session ID, typically via cookie.
+8. The next request sends back the ID; Spring Session restores `WebSession` and the `SecurityContext` repository restores the context.
 
 ```mermaid
 sequenceDiagram
@@ -72,23 +72,23 @@ sequenceDiagram
     participant S as ServerSecurityContextRepository
     participant W as WebSession
     participant R as Spring Session repository
-    C->>F: Credential đăng nhập
+    C->>F: Login credentials
     F->>A: authenticate(token)
-    A-->>F: Authentication đã xác thực
+    A-->>F: Authenticated Authentication
     F->>S: save(exchange, SecurityContext)
-    S->>W: Lưu SecurityContext vào attributes
-    F-->>C: Response và session cookie
-    C->>R: Request sau với session ID
-    R-->>W: Khôi phục WebSession
+    S->>W: Store SecurityContext in attributes
+    F-->>C: Response and session cookie
+    C->>R: Next request with session ID
+    R-->>W: Restore WebSession
     W-->>S: SecurityContext attribute
-    S-->>C: Context được dùng cho request hiện tại
+    S-->>C: Context used for current request
 ```
 
-Sơ đồ mô tả trình tự logic. Các filter nội bộ chịu trách nhiệm khôi phục context trước khi authorization được thực hiện; controller không cần tự đọc một attribute session có tên nội bộ của Spring Security.
+The diagram depicts the logical sequence. Internal filters are responsible for restoring the context before authorization runs; controllers do not need to manually read a session attribute with Spring Security's internal name.
 
-## 4. Cấu hình SecurityWebFilterChain dùng WebSession
+## 4. Configuring SecurityWebFilterChain to Use WebSession
 
-Một cấu hình WebFlux session-based có thể khai báo repository tường minh:
+A session-based WebFlux configuration can declare the repository explicitly:
 
 ```java
 @Configuration
@@ -116,23 +116,23 @@ class SecurityConfiguration {
 }
 ```
 
-Ví dụ sử dụng form login mặc định để minh họa. Trong cấu hình WebFlux session-based phổ biến, Spring Security cũng có thể dùng WebSession repository theo mặc định; khai báo rõ bean giúp nhìn thấy chính sách persistence và dễ thay đổi khi cần. API builder và package import cần đối chiếu với phiên bản Spring Security của dự án.
+This example uses default form login for illustration. In typical session-based WebFlux configurations, Spring Security may also use the `WebSession` repository by default; explicitly declaring the bean clarifies the persistence policy and makes it easy to change when needed. Verify builder APIs and package imports against your project's Spring Security version.
 
-Khi dùng Spring Session WebFlux, WebSession được lưu qua reactive repository tương ứng, ví dụ Redis. Spring Session không thay thế `ServerSecurityContextRepository`; nó cung cấp kho lưu WebSession mà repository bảo mật sử dụng.
+When using Spring Session WebFlux, `WebSession` is stored through the corresponding reactive repository, such as Redis. Spring Session does not replace `ServerSecurityContextRepository`; it provides the `WebSession` store that the security repository relies on.
 
-## 5. Trạng thái xác thực được lưu trong WebSession như thế nào?
+## 5. How Is Authentication State Stored in WebSession?
 
-`WebSessionServerSecurityContextRepository` quản lý một attribute dành cho SecurityContext. Tên attribute là chi tiết của Spring Security; ứng dụng nên dùng repository thay vì tự đặt, đọc hoặc ghi key nội bộ.
+`WebSessionServerSecurityContextRepository` manages an attribute dedicated to `SecurityContext`. The attribute name is a Spring Security internal detail; applications should use the repository rather than manually setting, reading, or writing internal keys.
 
-WebSession có thể chứa thêm các attributes khác như giỏ hàng, tùy chọn giao diện hoặc trạng thái quy trình. Spring Session lưu toàn bộ session theo serializer/repository được cấu hình. Vì vậy, SecurityContext và các object liên quan cũng phải tương thích với cơ chế serialization đang sử dụng.
+`WebSession` can hold other attributes such as a shopping cart, UI preferences, or workflow state. Spring Session serializes the whole session according to the configured serializer/repository. Therefore, `SecurityContext` and related objects must also be compatible with the serialization mechanism in use.
 
-Không nên lưu thêm bản sao của username, roles hoặc authentication state ở nhiều attribute tự quản lý nếu Spring Security đã quản lý SecurityContext. Nhiều nguồn trạng thái có thể lệch nhau: context nói người dùng đã đăng xuất nhưng attribute tùy chỉnh vẫn nói đã xác thực. Nếu cần metadata hiển thị như tên thiết bị hoặc thời điểm đăng nhập, lưu dưới dạng attribute riêng, không dùng metadata đó thay cho `Authentication` để cấp quyền.
+Do not store extra self-managed copies of username, roles, or authentication state in multiple custom attributes if Spring Security already manages `SecurityContext`. Multiple sources of state can drift: the context says the user logged out while a custom attribute still says authenticated. If you need display metadata such as device name or login time, store it as a separate attribute, and never use that metadata instead of `Authentication` to grant permissions.
 
-## 6. Spring Session giúp chia sẻ trạng thái xác thực giữa nhiều instance
+## 6. Spring Session Helps Share Authentication State Across Multiple Instances
 
-Nếu WebSession chỉ nằm trong bộ nhớ cục bộ của một instance, request tiếp theo được định tuyến đến instance khác có thể không khôi phục được session. Khi tích hợp Spring Session với Redis reactive, các instance có thể đọc cùng session từ kho dùng chung.
+If `WebSession` lives only in one instance's local memory, subsequent requests routed to another instance may fail to restore the session. When integrating Spring Session with reactive Redis, instances can read the same session from the shared store.
 
-Ví dụ bật WebSession Redis cho WebFlux:
+Example enabling Redis `WebSession` for WebFlux:
 
 ```java
 @Configuration
@@ -141,50 +141,50 @@ class ReactiveSessionConfiguration {
 }
 ```
 
-Với phiên bản Spring Session hỗ trợ indexed reactive repository, có thể chọn `@EnableRedisIndexedWebSession` nếu ứng dụng còn cần index principal và session lifecycle events. Chỉ dùng một annotation cấu hình repository cho cùng ứng dụng. Cả hai trường hợp đều cần reactive Redis connection factory phù hợp.
+With Spring Session versions supporting indexed reactive repositories, you can choose `@EnableRedisIndexedWebSession` if the application also needs principal indexing and session lifecycle events. Use only one repository configuration annotation per application. Both cases require an appropriate reactive Redis connection factory.
 
-Lưu ý về JDBC: `JdbcIndexedSessionRepository` tiêu chuẩn là repository JDBC đồng bộ dành cho ứng dụng Servlet. Nó không phải `ReactiveSessionRepository` và không nên được gọi bằng `.block()` từ WebFlux để giả lập tích hợp reactive. Nếu ứng dụng cần WebFlux và kho chia sẻ reactive, Redis là lựa chọn Spring Session reactive phổ biến; dùng JDBC đòi hỏi một implementation reactive riêng hoặc một kiến trúc khác được thiết kế rõ ràng.
+Note on JDBC: the standard `JdbcIndexedSessionRepository` is a synchronous JDBC repository meant for Servlet applications. It is not a `ReactiveSessionRepository` and must not be called with `.block()` from WebFlux to simulate reactive integration. If an application needs WebFlux and a reactive shared store, Redis is the common reactive Spring Session option; using JDBC requires a separate reactive implementation or a differently designed architecture.
 
 ```mermaid
 flowchart TD
-    C[Client với session cookie] --> LB[Load balancer]
+    C[Client with session cookie] --> LB[Load balancer]
     LB --> A[WebFlux instance A]
     LB --> B[WebFlux instance B]
     A --> SA[ServerSecurityContextRepository]
     B --> SB[ServerSecurityContextRepository]
     SA --> WA[WebSession]
     SB --> WB[WebSession]
-    WA <--> R[(Reactive Spring Session repository\nRedis dùng chung)]
+    WA <--> R[(Reactive Spring Session repository\nShared Redis)]
     WB <--> R
 ```
 
-Để chia sẻ trạng thái xác thực đúng cách, các instance cần thống nhất:
+To share authentication state properly, instances must align on:
 
-- Cùng Redis cluster/database và session namespace.
-- Cùng cookie name, domain, path và cách phân giải session ID.
-- Cùng cấu hình serializer và khả năng đọc SecurityContext/Authentication attributes.
-- Các class principal và authorities tương thích giữa phiên bản đang chạy.
-- Cùng chính sách timeout và cấu hình Spring Security.
+- Same Redis cluster/database and session namespace.
+- Same cookie name, domain, path, and session ID resolution method.
+- Same serializer configuration and ability to read `SecurityContext`/`Authentication` attributes.
+- Compatible principal and authority classes across running versions.
+- Same timeout policy and Spring Security configuration.
 
-Chỉ dùng chung Redis chưa đủ nếu namespace khác nhau hoặc một instance không thể deserialize principal do instance khác ghi. Khi triển khai rolling update, hãy kiểm thử request đăng nhập ở instance A rồi request tiếp theo được xử lý tại instance B.
+Merely sharing Redis is not enough if namespaces differ or one instance cannot deserialize a principal written by another instance. During rolling updates, test a login request on instance A followed by the next request handled on instance B.
 
-## 7. Phân biệt Reactor Context với WebSession persistence
+## 7. Distinguishing Reactor Context from WebSession Persistence
 
-Đây là hai lớp trạng thái khác nhau:
+These are two distinct state layers:
 
-| Lớp | Phạm vi tồn tại | Mục đích |
+| Layer | Scope | Purpose |
 |---|---|---|
-| Reactor Context | Chuỗi reactive hiện tại | Cung cấp SecurityContext cho các operator và handler trong request đang xử lý |
-| WebSession | Qua nhiều request | Giữ trạng thái phiên phía server |
-| ReactiveSessionRepository | Kho dữ liệu dùng chung | Lưu và khôi phục WebSession giữa các request/instance |
+| Reactor Context | Current reactive chain | Provides SecurityContext to operators and handlers within the active request |
+| WebSession | Across multiple requests | Holds server-side session state |
+| ReactiveSessionRepository | Shared data store | Saves and restores WebSession across requests/instances |
 
-Spring Security đưa context đã tải vào Reactor Context để code reactive có thể lấy qua `ReactiveSecurityContextHolder`. `ServerSecurityContextRepository` chịu trách nhiệm tải và lưu context qua request. Nếu một custom filter chỉ đặt context vào Reactor Context nhưng không lưu repository, request hiện tại có thể thấy người dùng đã xác thực nhưng request sau sẽ không còn trạng thái đó.
+Spring Security places the loaded context into Reactor Context so reactive code can read it via `ReactiveSecurityContextHolder`. `ServerSecurityContextRepository` is responsible for loading and saving context across requests. If a custom filter only sets the context in Reactor Context without saving to the repository, the current request may see the user as authenticated while the next request loses that state.
 
-Ngược lại, nếu chỉ ghi một object vào WebSession nhưng không để Spring Security khôi phục và đưa context vào Reactor Context, authorization filter có thể không thấy `Authentication` tương ứng. Hãy để filter và repository tích hợp thực hiện hai bước theo đúng thứ tự.
+Conversely, merely writing an object to `WebSession` without letting Spring Security restore and place the context into Reactor Context may prevent authorization filters from seeing the corresponding `Authentication`. Let the integrated filters and repository perform both steps in order.
 
-## 8. Dùng NoOpServerSecurityContextRepository cho xác thực stateless
+## 8. Using NoOpServerSecurityContextRepository for Stateless Authentication
 
-Không phải ứng dụng nào cũng muốn lưu trạng thái xác thực trong WebSession. Với API stateless dùng bearer token, mỗi request mang credential và được xác minh độc lập. `NoOpServerSecurityContextRepository` không lưu hoặc khôi phục `SecurityContext` giữa các request.
+Not every application wants to store authentication state in `WebSession`. For stateless APIs using bearer tokens, each request carries credentials and is verified independently. `NoOpServerSecurityContextRepository` neither saves nor restores `SecurityContext` across requests.
 
 ```java
 @Bean
@@ -201,27 +201,27 @@ SecurityWebFilterChain apiSecurity(ServerHttpSecurity http) {
 }
 ```
 
-Trong cấu hình này, bearer token được xác minh theo cấu hình OAuth2 Resource Server; context của request hiện tại vẫn được dùng trong Reactor Context, nhưng không được lưu lại vào WebSession qua repository này.
+In this configuration, the bearer token is verified per OAuth2 Resource Server configuration; the current request's context is still used in Reactor Context, but is not saved into `WebSession` by this repository.
 
-`NoOpServerSecurityContextRepository` không tự bảo đảm toàn bộ ứng dụng không tạo WebSession. Những thành phần khác như CSRF token repository, request cache hoặc cơ chế lưu OAuth authorization request có thể vẫn dùng WebSession. Nếu mục tiêu là API stateless, hãy rà soát tất cả thành phần bảo mật và ứng dụng có thể tạo session, không chỉ `ServerSecurityContextRepository`.
+`NoOpServerSecurityContextRepository` does not guarantee on its own that the entire application never creates a `WebSession`. Other components such as a CSRF token repository, request cache, or OAuth authorization request storage may still use `WebSession`. If the goal is a stateless API, audit all security and application components that can create sessions, not only `ServerSecurityContextRepository`.
 
-## 9. Không nhầm session-based authentication với JWT authentication
+## 9. Do Not Confuse Session-Based Authentication with JWT Authentication
 
-Hai mô hình có cách duy trì trạng thái khác nhau:
+The two models maintain state differently:
 
-| Tiêu chí | Session-based | Bearer token stateless |
+| Criterion | Session-Based | Stateless Bearer Token |
 |---|---|---|
-| Credential client gửi | Session ID, thường qua cookie | Access token, thường qua `Authorization: Bearer` |
-| Trạng thái xác thực | SecurityContext được lưu trong WebSession | Token được xác minh cho từng request |
-| Persistence | WebSession và session repository | Thường không cần SecurityContext repository lưu giữa request |
-| Thu hồi | Invalidate session ở kho dùng chung | Phụ thuộc token type và cơ chế revocation/expiry |
-| CSRF | Cần đánh giá vì cookie được trình duyệt tự gửi | Phụ thuộc cách credential được gửi và các cơ chế khác của ứng dụng |
+| Client-sent credential | Session ID, typically via cookie | Access token, typically via `Authorization: Bearer` |
+| Authentication state | SecurityContext stored in WebSession | Token verified per request |
+| Persistence | WebSession and session repository | Typically does not need SecurityContext repository across requests |
+| Revocation | Invalidate session in shared store | Depends on token type and revocation/expiry mechanism |
+| CSRF | Must evaluate because browsers send cookies automatically | Depends on how credentials are sent and other app mechanisms |
 
-Session ID không phải JWT. JWT không tự động trở thành session. Một access token có thể mang định dạng JWT, nhưng vai trò của nó vẫn là credential OAuth được resource server xác minh. Không đặt JWT vào attribute SecurityContext hoặc session ID header rồi kỳ vọng Spring Security tự diễn giải sai cơ chế.
+A session ID is not a JWT. A JWT does not automatically become a session. An access token may use the JWT format, yet its role remains an OAuth credential verified by a resource server. Do not put a JWT into a `SecurityContext` attribute or session ID header and expect Spring Security to misinterpret the mechanism.
 
-## 10. Custom authentication filter phải lưu context
+## 10. Custom Authentication Filters Must Save the Context
 
-Khi dùng authentication filter có sẵn như `AuthenticationWebFilter`, hãy cấu hình `ServerSecurityContextRepository` để filter lưu context sau khi xác thực thành công. Ví dụ khung cấu hình:
+When using a built-in authentication filter like `AuthenticationWebFilter`, configure `ServerSecurityContextRepository` so the filter saves the context after successful authentication. Configuration skeleton example:
 
 ```java
 AuthenticationWebFilter authenticationWebFilter =
@@ -233,14 +233,14 @@ authenticationWebFilter.setSecurityContextRepository(
         securityContextRepository);
 ```
 
-Filter được đăng ký ở đúng vị trí trong `SecurityWebFilterChain` theo thứ tự filter của Spring Security. Converter chịu trách nhiệm chuyển request thành authentication token; authentication manager xác minh token; repository lưu SecurityContext sau khi thành công.
+The filter is registered at the proper position in `SecurityWebFilterChain` per Spring Security filter ordering. The converter turns the request into an authentication token; the authentication manager verifies the token; the repository saves `SecurityContext` upon success.
 
-Nếu tự viết `WebFilter` thay cho filter có sẵn, cần thực hiện cả hai trách nhiệm:
+If writing a custom `WebFilter` instead of using a built-in filter, you must fulfill both responsibilities:
 
-1. Đưa SecurityContext vào Reactor Context của request hiện tại.
-2. Gọi `ServerSecurityContextRepository.save(exchange, context)` và compose `Mono<Void>` vào chuỗi reactive để context còn tồn tại ở request tiếp theo.
+1. Put `SecurityContext` into the Reactor Context of the current request.
+2. Call `ServerSecurityContextRepository.save(exchange, context)` and compose the `Mono<Void>` into the reactive chain so the context persists for the next request.
 
-Ví dụ ý tưởng về thao tác lưu:
+Conceptual example of the save operation:
 
 ```java
 SecurityContext context = new SecurityContextImpl(authentication);
@@ -251,15 +251,15 @@ return securityContextRepository.save(exchange, context)
                         .withSecurityContext(Mono.just(context))));
 ```
 
-Đây là đoạn minh họa sequencing, không phải một custom authentication filter hoàn chỉnh. Trong code thực tế, phải đặt filter đúng thứ tự, xử lý lỗi xác thực, tránh lưu context khi authentication chưa hợp lệ và bảo đảm publisher save được subscribe bởi chuỗi request. Ưu tiên cơ chế filter tích hợp của Spring Security nếu không có yêu cầu đặc biệt.
+This snippet illustrates sequencing, not a complete custom authentication filter. In real code, place the filter in the right order, handle authentication failures, avoid saving context when authentication is invalid, and ensure the save publisher is subscribed to by the request chain. Prefer Spring Security's built-in filter mechanisms unless special requirements apply.
 
-Không gọi `subscribe()` riêng cho thao tác save và không gọi `block()` trong WebFlux. Nếu save bị tách khỏi request publisher, response có thể hoàn tất trước khi trạng thái xác thực được lưu.
+Do not call `subscribe()` separately for the save operation and do not call `block()` in WebFlux. If the save is detached from the request publisher, the response may finish before authentication state is persisted.
 
-## 11. Đăng xuất phải xóa trạng thái xác thực phía server
+## 11. Logout Must Clear Server-Side Authentication State
 
-Trong session-based authentication, logout cần xóa SecurityContext khỏi repository và thường vô hiệu hóa WebSession để thu hồi session ID. Spring Security WebFlux cung cấp các logout handler để thực hiện các thao tác này.
+In session-based authentication, logout must remove `SecurityContext` from the repository and usually invalidate `WebSession` to revoke the session ID. Spring Security WebFlux provides logout handlers to execute these actions.
 
-Ví dụ cấu hình endpoint logout:
+Example logout endpoint configuration:
 
 ```java
 @Bean
@@ -273,115 +273,115 @@ SecurityWebFilterChain securityWebFilterChain(ServerHttpSecurity http) {
 }
 ```
 
-Logout mặc định của Spring Security WebFlux phối hợp xóa context bảo mật và WebSession theo các logout handler mặc định. Nếu thay thế logout handlers bằng handler tùy chỉnh, hãy bảo đảm cả context trong `ServerSecurityContextRepository` và session phía server được thu hồi theo yêu cầu.
+Spring Security WebFlux's default logout coordinates clearing the security context and `WebSession` via default logout handlers. If you replace logout handlers with custom ones, ensure both the context in `ServerSecurityContextRepository` and the server-side session are revoked as required.
 
-Không chỉ xóa cookie ở client. Nếu session trong Redis vẫn chứa SecurityContext và còn hiệu lực, một client giữ session ID cũ có thể tiếp tục dùng phiên. Ngược lại, nếu session đã bị invalidate nhưng cookie chưa được expire, trình duyệt có thể gửi lại ID cũ; repository không được khôi phục phiên đã bị xóa.
+Do not only delete the cookie on the client. If the session in Redis still holds `SecurityContext` and remains valid, a client holding the old session ID can keep using the session. Conversely, if the session has been invalidated while the cookie is not yet expired, the browser may resend the old ID; the repository must not restore a deleted session.
 
-## 12. Timeout và vòng đời WebSession
+## 12. Timeout and WebSession Lifecycle
 
-SecurityContext được lưu trong WebSession chịu ảnh hưởng của thời hạn session. Khi session hết hạn logic, request sau không được khôi phục context từ phiên cũ. Với Spring Session Redis, timeout được chuyển thành chính sách TTL và expiration của repository; thời điểm key bị xóa vật lý có thể muộn hơn thời điểm session không còn hợp lệ.
+`SecurityContext` stored in `WebSession` is subject to the session's lifetime. Once a session logically expires, subsequent requests must not restore context from the old session. With Spring Session Redis, timeout translates into the repository's TTL and expiration policy; physical key deletion may happen later than the moment the session becomes invalid.
 
-Cookie session ID và timeout server-side là hai cơ chế khác nhau. Cookie có thể còn trong trình duyệt sau khi WebSession đã hết hạn; khi đó ID cũ không khôi phục được SecurityContext. Ngược lại, cookie có thể hết hạn trước session trong Redis.
+The session ID cookie and server-side timeout are two distinct mechanisms. The cookie may remain in the browser after `WebSession` expires; in that case, the old ID cannot restore `SecurityContext`. Conversely, the cookie may expire before the session in Redis.
 
-Đặt timeout theo mức nhạy cảm của ứng dụng. Phiên quản trị hoặc giao dịch nhạy cảm có thể cần thời hạn ngắn hơn và xác thực lại cho thao tác quan trọng. Không coi việc SecurityContext còn được lưu trong session là bằng chứng đủ cho mọi hành động; authorization vẫn phải kiểm tra authorities và quyền trên tài nguyên cụ thể.
+Set timeouts according to application sensitivity. Administrative sessions or sensitive transactions may require shorter lifetimes and re-authentication for critical actions. Do not treat a `SecurityContext` still present in a session as sufficient authorization for every action; authorization must still verify authorities and permissions on specific resources.
 
-## 13. Serialization của SecurityContext và principal
+## 13. Serialization of SecurityContext and Principal
 
-Khi WebSession được lưu trong Redis, attributes của session cần được serialize. SecurityContext thường tham chiếu tới `Authentication`, principal và authorities. Vì vậy, custom principal hoặc object authority phải tương thích với serializer và có thể được đọc bởi tất cả instance.
+When `WebSession` is stored in Redis, session attributes must be serialized. `SecurityContext` typically references `Authentication`, the principal, and authorities. Therefore, custom principals or authority objects must be compatible with the serializer and readable by all instances.
 
-Các nguyên tắc thực tế:
+Practical guidelines:
 
-- Dùng principal object nhỏ, ổn định và không chứa dependency runtime như request, service hoặc ORM session.
-- Chỉ lưu các thông tin cần cho xác thực và authorization; tránh lưu credentials thô hoặc bí mật không cần thiết.
-- Bảo đảm custom `UserDetails`/principal và authorities có thể serialize theo cấu hình thực tế.
-- Giữ package, schema và serializer tương thích trong giai đoạn rolling deployment.
-- Không bật polymorphic deserialization rộng chỉ để khôi phục mọi loại principal tùy ý.
-- Kiểm thử đọc SecurityContext được ghi bởi instance khác và bởi phiên bản ứng dụng trước đó.
+- Use small, stable principal objects without runtime dependencies such as requests, services, or ORM sessions.
+- Store only details needed for authentication and authorization; avoid storing raw credentials or unnecessary secrets.
+- Ensure custom `UserDetails`/principals and authorities serialize properly under your actual configuration.
+- Keep packages, schemas, and serializers compatible during rolling deployments.
+- Do not enable broad polymorphic deserialization just to reconstruct arbitrary custom principal types.
+- Test reading `SecurityContext` written by another instance and by previous application versions.
 
-Nếu deserialization SecurityContext thất bại, ứng dụng phải xử lý như trạng thái không thể xác thực an toàn và yêu cầu đăng nhập lại theo chính sách. Không fallback sang một principal mặc định hoặc quyền mặc định.
+If `SecurityContext` deserialization fails, the application must treat it as an unsafe/unauthenticated state and require re-authentication per policy. Never fall back to a default principal or default permissions.
 
-## 14. CSRF và cookie trong mô hình WebSession
+## 14. CSRF and Cookies in the WebSession Model
 
-Session-based authentication thường dùng cookie. Trình duyệt tự động gửi cookie phù hợp theo domain/path và chính sách SameSite. Vì vậy, ứng dụng cần đánh giá CSRF cho các request thay đổi trạng thái. Spring Security WebFlux có CSRF protection và repository token phù hợp; không tắt CSRF chỉ vì session được lưu trong Redis.
+Session-based authentication typically uses cookies. Browsers automatically send matching cookies based on domain/path and `SameSite` policy. Therefore, applications must evaluate CSRF for state-changing requests. Spring Security WebFlux has CSRF protection and matching token repositories; do not disable CSRF just because sessions are stored in Redis.
 
-Các thuộc tính cookie như `Secure`, `HttpOnly`, `SameSite`, domain và path cần được cấu hình theo môi trường. `HttpOnly` hạn chế JavaScript đọc cookie nhưng không ngăn trình duyệt gửi request; `SameSite` giảm một số tình huống cross-site nhưng không thay thế mọi biện pháp CSRF. Khi ứng dụng chạy sau proxy kết thúc TLS, cấu hình forwarded headers đáng tin cậy để cookie Secure được phát đúng.
+Cookie attributes such as `Secure`, `HttpOnly`, `SameSite`, domain, and path must be configured per environment. `HttpOnly` restricts JavaScript from reading cookies yet does not stop browsers from sending requests; `SameSite` mitigates some cross-site scenarios yet does not replace all CSRF defenses. When running behind a TLS-terminating proxy, configure trusted forwarded headers so `Secure` cookies are emitted properly.
 
-Nếu dùng bearer token trong `Authorization` header và không dùng cookie để xác thực, bề mặt CSRF khác với session cookie. Tuy nhiên, hãy kiểm tra mọi credential tự động được trình duyệt gửi và các endpoint còn dựa vào WebSession.
+If using bearer tokens in the `Authorization` header without cookie authentication, the CSRF surface differs from session cookies. Still, inspect all credentials automatically sent by browsers and any endpoints that still rely on `WebSession`.
 
-## 15. Nhiều instance và thay đổi phiên bản
+## 15. Multiple Instances and Version Changes
 
-Trong triển khai phân tán, một request có thể đăng nhập ở instance A và request tiếp theo đi tới instance B. Để B khôi phục được trạng thái xác thực:
+In a distributed deployment, one request may log in on instance A and the next request may go to instance B. For B to restore authentication state:
 
-1. A phải lưu SecurityContext vào WebSession qua repository.
-2. Spring Session phải ghi WebSession vào kho dùng chung trước khi response hoàn tất.
-3. Response phải gửi session ID hợp lệ cho client.
-4. B phải nhận đúng cookie/header và dùng cùng namespace/repository.
-5. B phải deserialize được SecurityContext, principal và authorities.
-6. Spring Security phải khôi phục context trước khi thực hiện authorization.
+1. A must save `SecurityContext` to `WebSession` via the repository.
+2. Spring Session must persist `WebSession` to the shared store before the response completes.
+3. The response must send the valid session ID to the client.
+4. B must receive the right cookie/header and use the same namespace/repository.
+5. B must be able to deserialize `SecurityContext`, the principal, and authorities.
+6. Spring Security must restore the context before performing authorization.
 
-Nếu một trong các bước không đúng, người dùng có thể bị yêu cầu đăng nhập lại ngẫu nhiên hoặc request bị coi là anonymous. Sticky session có thể che giấu lỗi chia sẻ session nhưng không thay thế kho dùng chung nếu mục tiêu là failover và mở rộng ngang.
+If any step is broken, users may be randomly prompted to log in again or requests treated as anonymous. Sticky sessions can mask session-sharing bugs, but cannot replace a shared store when failover and horizontal scaling are goals.
 
-Khi nâng cấp Spring Security hoặc thay đổi principal class, cần kiểm thử session được ghi bởi phiên bản cũ. Có thể cho session cũ hết TTL trước khi loại bỏ khả năng đọc định dạng cũ, hoặc triển khai chiến lược tương thích có version. Nếu không thể đảm bảo tương thích, cần có kế hoạch buộc đăng nhập lại khi cutover.
+When upgrading Spring Security or modifying principal classes, test sessions written by the old version. You can let old sessions expire by TTL before removing support for reading the old format, or implement a versioned compatibility strategy. If compatibility cannot be guaranteed, plan to force re-authentication during cutover.
 
-## 16. Những lỗi cấu hình thường gặp
+## 16. Common Configuration Mistakes
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | Investigation Direction |
 |---|---|---|
-| Đăng nhập thành công nhưng request sau thành anonymous | Context chỉ được đặt trong Reactor Context, chưa lưu repository | Kiểm tra `ServerSecurityContextRepository.save` trong authentication flow |
-| Mỗi request đều yêu cầu đăng nhập lại | Cookie ID không được gửi, WebSession không được lưu hoặc repository khác namespace | Kiểm tra `Set-Cookie`, request cookie và Spring Session repository |
-| Instance A thấy đã đăng nhập, instance B không thấy | Không dùng chung kho, serializer hoặc namespace không tương thích | So sánh cấu hình giữa các instance và kiểm tra session trong kho |
-| API stateless vẫn tạo WebSession | CSRF, request cache hoặc thành phần khác còn dùng session | Kiểm tra các session-backed components ngoài context repository |
-| Logout xong vẫn dùng được session ID cũ | Chỉ xóa cookie hoặc custom logout handler không invalidate session | Kiểm tra context repository và WebSession invalidation |
-| Lỗi deserialize principal | Class principal/authority không tương thích hoặc serializer không hỗ trợ | Kiểm tra serializer, classpath và schema version |
-| Controller không thấy Authentication | Đọc ThreadLocal `SecurityContextHolder` thay vì Reactor Context hoặc filter order sai | Dùng `ReactiveSecurityContextHolder` và kiểm tra filter chain |
-| CSRF bị lỗi sau khi chuyển sang session | Cookie/CSRF token repository không đồng bộ hoặc token bị thiếu | Kiểm tra CSRF configuration, cookie và request token |
+| Login succeeds but next request becomes anonymous | Context only placed in Reactor Context, not saved to repository | Check `ServerSecurityContextRepository.save` in authentication flow |
+| Every request prompts to log in again | Cookie ID not sent, WebSession not saved, or repository uses different namespace | Check `Set-Cookie`, request cookies, and Spring Session repository |
+| Instance A sees user logged in, instance B does not | Store not shared, incompatible serializer or namespace | Compare configurations across instances and inspect session in store |
+| Stateless API still creates WebSession | CSRF, request cache, or another component still uses session | Inspect session-backed components outside the context repository |
+| Old session ID still works after logout | Only cookie deleted or custom logout handler fails to invalidate session | Check context repository and WebSession invalidation |
+| Principal deserialization error | Incompatible principal/authority class or unsupported serializer | Check serializer, classpath, and schema version |
+| Controller does not see Authentication | Reading ThreadLocal `SecurityContextHolder` instead of Reactor Context or wrong filter order | Use `ReactiveSecurityContextHolder` and inspect filter chain |
+| CSRF fails after switching to sessions | Out-of-sync cookie/CSRF token repository or missing token | Check CSRF configuration, cookies, and request tokens |
 
-## 17. Kiểm thử SecurityContextRepository và WebSession
+## 17. Testing SecurityContextRepository and WebSession
 
-Một bộ kiểm thử tích hợp nên chứng minh trạng thái xác thực được lưu qua request, không chỉ trong cùng một chuỗi reactive:
+An integration test suite should prove authentication state persists across requests, not just within a single reactive chain:
 
-1. Gửi request chưa xác thực tới endpoint được bảo vệ và xác nhận bị chuyển tới login hoặc nhận status phù hợp.
-2. Thực hiện login bằng credential hợp lệ.
-3. Xác nhận response phát session cookie theo resolver đang cấu hình.
-4. Gửi request mới với cookie đó và xác nhận `ReactiveSecurityContextHolder` cung cấp principal đã xác thực.
-5. Xác nhận WebSession trong Redis có trạng thái bảo mật được serialize theo định dạng dự kiến, không ghi payload nhạy cảm vào log.
-6. Định tuyến request tiếp theo tới instance khác và xác nhận context vẫn được khôi phục.
-7. Logout và xác nhận WebSession/context đã bị thu hồi.
-8. Gửi lại cookie cũ và xác nhận request không còn được xác thực bằng phiên đã logout.
-9. Để session hết hạn và xác nhận request sau không khôi phục context cũ.
-10. Với cấu hình stateless, xác nhận context chỉ tồn tại trong request có token hợp lệ và không được lưu vào WebSession.
+1. Send an unauthenticated request to a protected endpoint and verify redirection to login or the expected status.
+2. Perform login with valid credentials.
+3. Verify the response issues a session cookie per the configured resolver.
+4. Send a new request with that cookie and verify `ReactiveSecurityContextHolder` supplies the authenticated principal.
+5. Verify `WebSession` in Redis contains serialized security state in the expected format without logging sensitive payloads.
+6. Route a subsequent request to another instance and confirm context is still restored.
+7. Log out and confirm `WebSession`/context have been revoked.
+8. Resend the old cookie and confirm the request is no longer authenticated by the logged-out session.
+9. Let the session expire and confirm later requests do not restore the old context.
+10. With a stateless configuration, confirm the context exists only during requests carrying a valid token and is not saved to `WebSession`.
 
-Có thể dùng `WebTestClient` và test security support của Spring Security để mô phỏng request. Với repository reactive, dùng `StepVerifier` hoặc assertion bất đồng bộ để chờ thao tác hoàn tất; không gọi `.block()` trong code ứng dụng. Nên có test với Redis thật hoặc container Redis để kiểm tra serialization và chia sẻ session giữa instance.
+You can use `WebTestClient` and Spring Security's test support to simulate requests. With reactive repositories, use `StepVerifier` or asynchronous assertions to await completion; never call `.block()` in application code. Include tests with real Redis or a Redis container to verify serialization and session sharing across instances.
 
-## 18. Chọn repository theo kiến trúc xác thực
+## 18. Choosing a Repository by Authentication Architecture
 
-| Yêu cầu | Repository phù hợp |
+| Requirement | Appropriate Repository |
 |---|---|
-| Đăng nhập tương tác, duy trì trạng thái qua cookie | `WebSessionServerSecurityContextRepository` |
-| WebFlux dùng Spring Session Redis để chia sẻ trạng thái đăng nhập giữa instance | `WebSessionServerSecurityContextRepository` kết hợp reactive Spring Session Redis repository |
-| API xác thực mỗi request bằng bearer token, không lưu context giữa request | `NoOpServerSecurityContextRepository` |
-| Authentication filter tùy chỉnh cần persistence | `ServerSecurityContextRepository` được cấu hình cho filter và compose vào reactive chain |
+| Interactive login, persisting state via cookie | `WebSessionServerSecurityContextRepository` |
+| WebFlux using Spring Session Redis to share login state across instances | `WebSessionServerSecurityContextRepository` combined with reactive Spring Session Redis repository |
+| API authenticating each request via bearer token, no context saved across requests | `NoOpServerSecurityContextRepository` |
+| Custom authentication filter needing persistence | `ServerSecurityContextRepository` configured on the filter and composed into the reactive chain |
 
-Đừng chọn stateless chỉ vì ứng dụng có REST endpoint; hãy dựa vào cách client gửi credential và yêu cầu thu hồi trạng thái. Cũng đừng chọn session-based chỉ vì đã có Redis; việc lưu SecurityContext có ý nghĩa khi ứng dụng thực sự cần duy trì phiên xác thực giữa các request.
+Do not pick stateless just because the app has REST endpoints; base the choice on how clients send credentials and state revocation needs. Likewise, do not pick session-based just because Redis is present; saving `SecurityContext` makes sense when the application genuinely needs to maintain authenticated sessions across requests.
 
-## 19. Quy trình triển khai
+## 19. Implementation Process
 
-1. Xác định mô hình xác thực: session-based hay stateless bearer token.
-2. Với session-based, cấu hình `WebSessionServerSecurityContextRepository` và Spring Session reactive repository phù hợp.
-3. Với stateless, dùng `NoOpServerSecurityContextRepository` và kiểm tra các thành phần khác có còn tạo session hay không.
-4. Bảo đảm authentication filter lưu context sau khi xác thực thành công và context được đưa vào Reactor Context cho request hiện tại.
-5. Cấu hình cookie, CSRF, timeout và logout theo threat model.
-6. Kiểm tra serialization của principal/authorities và tương thích giữa các instance.
-7. Kiểm thử login, request kế tiếp, chuyển instance, logout, expiry và lỗi repository.
-8. Theo dõi tỷ lệ anonymous bất thường, lỗi deserialize, lỗi Redis, session count và logout failure.
+1. Identify the authentication model: session-based or stateless bearer token.
+2. For session-based, configure `WebSessionServerSecurityContextRepository` and an appropriate reactive Spring Session repository.
+3. For stateless, use `NoOpServerSecurityContextRepository` and check whether other components still create sessions.
+4. Ensure authentication filters save the context after successful authentication and place the context into Reactor Context for the current request.
+5. Configure cookies, CSRF, timeout, and logout according to your threat model.
+6. Verify serialization of principals/authorities and compatibility across instances.
+7. Test login, subsequent requests, instance switching, logout, expiry, and repository errors.
+8. Monitor abnormal anonymous rates, deserialization failures, Redis errors, session counts, and logout failures.
 
-## 20. Tài liệu chính thức để đối chiếu phiên bản
+## 20. Official Documentation for Version Verification
 
-API và cấu hình có thể thay đổi theo Spring Security và Spring Session. Khi triển khai, đối chiếu tài liệu đúng phiên bản:
+APIs and configurations can vary across Spring Security and Spring Session versions. When implementing, verify against the exact version documentation:
 
 - [Spring Security — Reactive Security Context](https://docs.spring.io/spring-security/reference/reactive/authorization/method.html)
 - [Spring Security — WebFlux Security](https://docs.spring.io/spring-security/reference/reactive/configuration/webflux.html)
 - [Spring Security API — ServerSecurityContextRepository](https://docs.spring.io/spring-security/site/docs/current/api/org/springframework/security/web/server/context/ServerSecurityContextRepository.html)
 - [Spring Session — WebFlux integration](https://docs.spring.io/spring-session/reference/web-session.html)
 
-Trong WebFlux session-based authentication, `ServerSecurityContextRepository` là cầu nối giữa trạng thái xác thực và WebSession. `WebSessionServerSecurityContextRepository` lưu context để request sau khôi phục; Spring Session cung cấp persistence cho WebSession qua kho dùng chung. Với API stateless, `NoOpServerSecurityContextRepository` giữ context trong request hiện tại mà không lưu giữa request. Chọn đúng cơ chế, compose thao tác lưu reactive và kiểm thử qua nhiều request/instance giúp trạng thái xác thực nhất quán, logout có hiệu lực và hệ thống không vô tình dựa vào session khi được thiết kế stateless.
+In WebFlux session-based authentication, `ServerSecurityContextRepository` is the bridge between authentication state and `WebSession`. `WebSessionServerSecurityContextRepository` persists the context for later requests to restore; Spring Session provides `WebSession` persistence via a shared store. For stateless APIs, `NoOpServerSecurityContextRepository` holds the context for the current request without persisting it across requests. Choosing the right mechanism, composing reactive save operations, and testing across multiple requests/instances keep authentication state consistent, ensure logout takes effect, and prevent a stateless design from accidentally relying on sessions.

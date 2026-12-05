@@ -1,39 +1,39 @@
-# Kiểm thử form login, giữ phiên rồi logout và gọi lại tài nguyên
+# Testing Form Login, Session Retention, Logout, and Re-Access
 
-> **Chương:** Thực hành tổng hợp  
+> **Chapter:** Integrated Practice  
 > **Module:** `SPRING_SECURITY_TESTING`  
-> **Mục tiêu:** Dùng `spring-security-test` kiểm tra một chuỗi tương tác thật của người dùng: **chưa đăng nhập → gửi form login → giữ phiên → truy cập tài nguyên được bảo vệ → logout → gọi lại tài nguyên bằng phiên cũ và bị từ chối**. Bài thực hành dùng `MockMvc` cho Servlet, đối chiếu với `WebTestClient` trên WebFlux, đồng thời phân biệt việc gắn `@WithMockUser`/principal JWT/OAuth2/OIDC giả với kiểm chứng đăng nhập, session, CSRF và logout thực tế.
+> **Goal:** Use `spring-security-test` to verify a realistic multi-request user journey: **unauthenticated → submit form login → retain session → access protected resource → logout → call protected resource with old session and get denied**. The practice uses `MockMvc` for Servlet, contrasts it with `WebTestClient` on WebFlux, and distinguishes attaching `@WithMockUser` or mock JWT/OAuth2/OIDC principals from verifying real login, session, CSRF, and logout behavior.
 
-## 1. Vì sao cần một kịch bản nhiều request?
+## 1. Why Is a Multi-Request Scenario Necessary?
 
-Một test độc lập như `mvc.perform(get("/account").with(user("alice"))).andExpect(status().isOk())` chỉ chứng minh endpoint chấp nhận một `Authentication` đã được chuẩn bị. Nó **không chứng minh** rằng Alice đã nhập đúng mật khẩu, Spring Security đã lưu danh tính vào session, request tiếp theo tái sử dụng đúng session, hoặc logout làm phiên không còn giá trị.
+A standalone test like `mvc.perform(get("/account").with(user("alice"))).andExpect(status().isOk())` only proves the endpoint accepts a pre-built `Authentication`. It **does not prove** that Alice entered the right password, that Spring Security stored the identity in the session, that the next request reuses that session, or that logout invalidates the session.
 
-Kiểm thử form login phải xem một **chuỗi trạng thái** thay vì nhiều request rời rạc. Cùng một principal test được gắn lại ở request sau logout sẽ làm che mất đúng điều cần kiểm tra: authentication cũ đáng lẽ phải biến mất.
+Testing form login must examine a **stateful sequence** rather than isolated requests. Re-attaching the same test principal on a post-logout request would hide the exact thing under test: the previous authentication should be gone.
 
-| Thời điểm | Request | Danh tính phía server | Kết quả kỳ vọng trong ví dụ |
+| Step | Request | Server-Side Identity | Expected Outcome in Example |
 | --- | --- | --- | --- |
-| T0 | `GET /account`, chưa có session login | Anonymous | Redirect tới `/login` |
-| T1 | `POST /login` với credential và CSRF hợp lệ | Được xác thực, lưu vào session | Redirect tới trang đích |
-| T2 | `GET /account` sử dụng session sau login | Alice, `ROLE_MEMBER` | `200 OK`, trả thông tin của Alice |
-| T3 | `POST /logout` sử dụng cùng session và CSRF hợp lệ | Logout handler xóa context, vô hiệu session | Redirect tới `/login?logout` |
-| T4 | `GET /account` không có phiên hợp lệ | Anonymous | Redirect tới `/login`, không trả dữ liệu Alice |
-| T5 | Gửi lại cookie/session ID cũ qua HTTP thật | Không được khôi phục Alice | Bị yêu cầu đăng nhập lại |
+| T0 | `GET /account`, no login session | Anonymous | Redirect to `/login` |
+| T1 | `POST /login` with valid credentials and CSRF | Authenticated, stored in session | Redirect to target page |
+| T2 | `GET /account` using post-login session | Alice, `ROLE_MEMBER` | `200 OK`, returns Alice's info |
+| T3 | `POST /logout` using same session and valid CSRF | Logout handler clears context, invalidates session | Redirect to `/login?logout` |
+| T4 | `GET /account` with no valid session | Anonymous | Redirect to `/login`, no Alice data |
+| T5 | Replay old session cookie/ID over real HTTP | Alice is not restored | Prompted to log in again |
 
-**T4 và T5 khác nhau:** một request không gửi session cho biết trạng thái anonymous được bảo vệ; replay **cookie phiên đã logout** mới kiểm tra trực tiếp liệu session cũ có bị chấp nhận không. Trong `MockMvc`, có thể kiểm tra `MockHttpSession` đã bị invalidated rồi gửi request mới không có session. Để kiểm tra cookie ID thực qua servlet container, cần thêm test HTTP chạy trên server thật.
+**T4 and T5 differ:** a request without a session verifies anonymous protection; replaying the **logged-out session cookie** directly checks whether the old session is still accepted. In `MockMvc`, you can assert `MockHttpSession` is invalidated and then send a fresh request without a session. To verify real cookie IDs through a servlet container, add an HTTP test running against a real server.
 
-### 1.1. Những bất biến cần bảo vệ
+### 1.1. Invariants to Protect
 
-- Sai mật khẩu hoặc thiếu CSRF không tạo ra phiên **đã xác thực**.
-- Form login thành công chỉ khi credential được kiểm chứng qua authentication provider/password encoder thực của fixture.
-- Sau login, request kế tiếp dùng cùng session thấy đúng user và role.
-- Một người dùng khác hoặc một request anonymous không tự có quyền của Alice.
-- Logout phải xóa ngữ cảnh và vô hiệu hóa session theo cấu hình đã công bố.
-- Sau logout, tài nguyên bảo vệ không còn trả dữ liệu với session cũ.
-- Không gọi nghiệp vụ được bảo vệ khi request bị từ chối; không rò session ID, password, CSRF token vào log/test report.
+- Wrong passwords or missing CSRF must never produce an **authenticated** session.
+- Form login succeeds only when credentials pass the fixture's real authentication provider/password encoder.
+- After login, the next request reusing that session sees the right user and roles.
+- Another user or an anonymous request must never inherit Alice's permissions.
+- Logout must clear the security context and invalidate the session as configured.
+- After logout, protected resources must stop returning data under the old session.
+- Protected business logic must never execute on denied requests; session IDs, passwords, and CSRF tokens must not leak into logs or test reports.
 
 ```mermaid
 sequenceDiagram
-    participant B as Browser hoặc HTTP test client
+    participant B as Browser or HTTP test client
     participant F as Spring Security Filter Chain
     participant P as Authentication Provider
     participant S as HttpSession / WebSession
@@ -41,44 +41,44 @@ sequenceDiagram
     B->>F: GET /account (anonymous)
     F-->>B: 302 /login
     B->>F: POST /login + credentials + CSRF
-    F->>P: Xác thực username/password
+    F->>P: Authenticate username/password
     P-->>F: Authentication(alice, ROLE_MEMBER)
-    F->>S: Lưu SecurityContext
+    F->>S: Store SecurityContext
     F-->>B: 302 + session cookie
     B->>F: GET /account + session cookie
-    F->>S: Đọc SecurityContext
-    F->>R: Cho phép request của alice
-    R-->>B: 200 + dữ liệu alice
+    F->>S: Read SecurityContext
+    F->>R: Allow alice's request
+    R-->>B: 200 + alice's data
     B->>F: POST /logout + session + CSRF
-    F->>S: Xóa context, vô hiệu session
+    F->>S: Clear context, invalidate session
     F-->>B: 302 /login?logout
-    B->>F: GET /account + cookie cũ
-    F-->>B: 302 /login, không còn alice
+    B->>F: GET /account + old cookie
+    F-->>B: 302 /login, alice is gone
 ```
 
-Sơ đồ là hợp đồng minh họa dành cho **form login sử dụng session**. Status và redirect có thể thay đổi khi ứng dụng cấu hình custom success/failure handler, API entry point hoặc đường login/logout khác. Không dùng kịch bản này để suy luận một API chỉ dùng Bearer JWT phải có session hoặc chuyển hướng HTML.
+This diagram shows the contract for **session-backed form login**. Status codes and redirects can vary when an application configures custom success/failure handlers, API entry points, or different login/logout paths. Do not use this flow to infer that a Bearer JWT-only API needs sessions or HTML redirects.
 
-## 2. Chốt ranh giới của bài test
+## 2. Establishing the Test Boundaries
 
-Form login là một cơ chế Servlet/Reactive authentication thực; các helper `spring-security-test` có nhiều mức can thiệp.
+Form login is a real Servlet/Reactive authentication mechanism; `spring-security-test` helpers operate at different levels of fidelity.
 
-| Công cụ | Đã chạy login/password thật? | Giữ session giữa request? | Dùng để kiểm tra |
+| Tool | Runs real login/password check? | Retains session across requests? | Used to Verify |
 | --- | --- | --- | --- |
-| `@WithMockUser` | Không | Không tự kiểm tra session lifecycle | Quyền của principal đã có |
-| MockMvc `with(user("alice"))` | Không | Không tạo bằng chứng login | Authorization ở một request |
-| MockMvc `formLogin()` | Gửi request mô phỏng form login vào security filters | Phải chủ động chuyển session sang request sau | Credential, login processing; helper có thể chuẩn bị CSRF |
-| MockMvc `POST /login` với form fields + `csrf()` | Có, nếu giữ provider/filter thật | Cần giữ `MockHttpSession` | Contract form login, CSRF và redirect |
-| WebTestClient `mockUser()` | Không | Không chứng minh login cookie/session | Authorization Reactive một request |
-| WebTestClient `POST /login` với body form | Có, nếu WebFilter/manager thật | Cần giữ cookie `SESSION`/WebSession | Reactive form login lifecycle |
-| HTTP client qua cổng server thật | Có | Tự quản lý cookie jar hoặc header `Cookie` | Cookie/session ID thật và hành vi replay sau logout |
+| `@WithMockUser` | No | Does not test session lifecycle | Authorization of an existing principal |
+| MockMvc `with(user("alice"))` | No | Provides no login evidence | Authorization on a single request |
+| MockMvc `formLogin()` | Sends simulated form login request into security filters | Must explicitly pass session to subsequent requests | Credentials, login processing; helper may supply CSRF |
+| MockMvc `POST /login` with form fields + `csrf()` | Yes, when real provider/filter is active | Must retain `MockHttpSession` | Form login contract, CSRF, and redirect |
+| WebTestClient `mockUser()` | No | Does not prove login cookie/session | Reactive single-request authorization |
+| WebTestClient `POST /login` with form body | Yes, when real WebFilter/manager is active | Must retain `SESSION` cookie/WebSession | Reactive form login lifecycle |
+| HTTP client against real server port | Yes | Manages cookie jar or `Cookie` header | Real cookie/session ID and post-logout replay behavior |
 
-Ở bài này, **không dùng `@WithMockUser` trong các request xác minh login → session → logout**. Chỉ dùng helper CSRF phù hợp khi cần đi qua CSRF filter; ở một bài test riêng, kiểm tra trọn quá trình lấy/gửi token như trình duyệt thực.
+In this lesson, **do not use `@WithMockUser` in requests verifying login → session → logout**. Only use the CSRF helper where needed to pass the CSRF filter; in a separate test, verify the full round trip of fetching and submitting the token like a real browser.
 
-## 3. Fixture Servlet: SecurityFilterChain và user store thật
+## 3. Servlet Fixture: SecurityFilterChain and Real User Store
 
-Các ví dụ dựa trên Java 17+, Spring Boot 3.x và Spring Security 6.x. Đặt các class mẫu vào một gói test Spring Boot có thể nạp, hoặc điều chỉnh bean và tên class theo ứng dụng của bạn. Đây là **ứng dụng fixture**, không phải lời khuyên thay cấu hình production.
+The examples assume Java 17+, Spring Boot 3.x, and Spring Security 6.x. Place the sample classes in a package loadable by Spring Boot tests, or adapt beans and class names to your application. This is a **fixture application**, not advice to alter production configuration.
 
-### 3.1. Dependency cho Servlet test
+### 3.1. Dependencies for Servlet Tests
 
 ```groovy
 dependencies {
@@ -90,9 +90,9 @@ dependencies {
 }
 ```
 
-Không cần cài JWT/OAuth2/OIDC cho bài form login cơ bản. Khi ứng dụng có nhiều cơ chế, cần kiểm tra đúng `SecurityFilterChain` được chọn. Dùng version Spring Security Test do Spring Boot quản lý; không ghép tùy tiện helper phiên bản khác runtime.
+JWT/OAuth2/OIDC dependencies are unnecessary for basic form login. When an application has multiple mechanisms, verify the right `SecurityFilterChain` is matched. Use the `spring-security-test` version managed by Spring Boot; do not mix helpers from a different version than the Security runtime.
 
-### 3.2. Bật form login, logout và CSRF
+### 3.2. Enabling Form Login, Logout, and CSRF
 
 ```java
 @Configuration
@@ -132,17 +132,17 @@ class FormSessionSecurity {
 }
 ```
 
-Ở cấu hình này:
+In this configuration:
 
-- `GET /account` đòi `ROLE_MEMBER`. User chưa đăng nhập sẽ được chuyển về form login qua entry point.
-- `POST /login` được form-login filter xử lý bằng username/password, không cần controller riêng.
-- `POST /logout` được logout filter xử lý; với CSRF đang bật, đây là phương thức phù hợp để thực sự logout.
-- `GET /csrf` là **endpoint chỉ phục vụ bài thực hành** để minh họa lấy token thật; đừng tự tạo một endpoint phát CSRF token công khai cho production nếu chưa đánh giá chính sách của ứng dụng.
-- Mật khẩu test được encode bằng BCrypt thật; một `UserDetailsService` mock trả Authentication đã xác thực sẽ làm mất bằng chứng password validation.
+- `GET /account` requires `ROLE_MEMBER`. Unauthenticated users are redirected to form login by the entry point.
+- `POST /login` is handled by the form-login filter with username/password, requiring no custom controller.
+- `POST /logout` is handled by the logout filter; with CSRF enabled, this is the proper method to perform logout.
+- `GET /csrf` is a **practice-only endpoint** to illustrate fetching a real token; do not expose a public CSRF-issuing endpoint in production without evaluating your application's security policy.
+- Test passwords are encoded with real BCrypt; a mocked `UserDetailsService` returning a pre-authenticated `Authentication` would erase password-validation evidence.
 
-Lưu ý thứ tự xử lý: form login filter/logout filter được Spring Security đăng ký trước authorization quyết định `anyRequest().denyAll()` cho request thông thường. Với cấu hình tùy biến, hãy dùng `formLogin(form -> form.permitAll())` và policy endpoint login cụ thể nếu cần. Không vô tình tạo một second chain cho `/login` làm thay đổi contract.
+Note on filter ordering: form login and logout filters are registered by Spring Security before authorization evaluates `anyRequest().denyAll()` for regular requests. With custom configurations, use `formLogin(form -> form.permitAll())` and specific login endpoint policies if needed. Do not accidentally create a second chain for `/login` that alters the contract.
 
-### 3.3. Controller hiển thị principal và CSRF token
+### 3.3. Controller Exposing Principal and CSRF Token
 
 ```java
 @RestController
@@ -153,7 +153,7 @@ class AccountController {
         return Map.of("username", authentication.getName());
     }
 
-    // Endpoint test-only dùng để diễn tập token round trip.
+    // Test-only endpoint to exercise a token round trip.
     @GetMapping("/csrf")
     Map<String, String> csrf(HttpServletRequest request) {
         CsrfToken token = (CsrfToken) request.getAttribute(
@@ -170,9 +170,9 @@ class AccountController {
 }
 ```
 
-Đọc `getToken()` khiến token deferred được truy cập. Với Spring Security phiên bản có Xor CSRF request handler, giá trị expose có thể được che giấu để chống BREACH; hãy **gửi lại giá trị ứng dụng đã expose** qua đúng parameter/header, thay vì tự so sánh với raw value lưu trong repository.
+Reading `getToken()` triggers resolution of deferred tokens. On Spring Security versions using the Xor CSRF request handler, the exposed value may be masked for BREACH protection; always **submit back the exact value exposed by the application** via the matching parameter/header rather than comparing against the raw repository value.
 
-### 3.4. Test configuration nạp đúng fixture
+### 3.4. Test Configuration Loading the Fixture
 
 ```java
 @SpringBootConfiguration
@@ -181,11 +181,11 @@ class AccountController {
 class FormSessionTestApplication {}
 ```
 
-Đây là bootstrap **dành riêng cho ứng dụng fixture**. Trong project thực tế đã có `@SpringBootApplication`, thường chỉ cần `@SpringBootTest` và không tạo một bootstrap thứ hai. Mục tiêu là chạy bean security/filter/controller thật, không chỉ gọi controller trực tiếp.
+This bootstrap is **specifically for the fixture application**. In a real project that already has `@SpringBootApplication`, `@SpringBootTest` alone is typically enough without creating a second bootstrap. The goal is to run real security beans, filters, and controllers rather than calling controller methods directly.
 
-## 4. MockMvc: login, giữ phiên, logout và truy cập lại
+## 4. MockMvc: Login, Session Retention, Logout, and Re-Access
 
-### 4.1. Chuẩn bị lớp test
+### 4.1. Setting Up the Test Class
 
 ```java
 @SpringBootTest(
@@ -196,11 +196,11 @@ class FormSessionLifecycleMvcIT {
 
     @Autowired MockMvc mvc;
 
-    // Các phương thức test bên dưới nằm trong lớp này.
+    // Test methods below live in this class.
 }
 ```
 
-`@AutoConfigureMockMvc(addFilters = true)` giữ Spring Security filters trên request. Nếu tự tạo MockMvc từ `WebApplicationContext`, dùng:
+`@AutoConfigureMockMvc(addFilters = true)` keeps Spring Security filters on requests. If constructing MockMvc manually from `WebApplicationContext`, use:
 
 ```java
 MockMvc securedMvc = MockMvcBuilders
@@ -209,19 +209,19 @@ MockMvc securedMvc = MockMvcBuilders
     .build();
 ```
 
-Không dùng `standaloneSetup(controller)` rồi kết luận form login/logout an toàn: mô hình đó có thể bỏ qua các security filters mà bạn muốn kiểm thử.
+Never use `standaloneSetup(controller)` and conclude form login/logout is secure: that mode can bypass the security filters you need to test.
 
-### 4.2. Một test duy nhất chứng minh đúng thứ tự
+### 4.2. A Single Test Proving the Exact Sequence
 
 ```java
 @Test
 void loginRetainSessionLogoutThenDenyAccess() throws Exception {
-    // Bước 0: Chưa đăng nhập, tài nguyên được bảo vệ.
+    // Step 0: Unauthenticated, resource is protected.
     mvc.perform(get("/account"))
         .andExpect(status().is3xxRedirection())
         .andExpect(redirectedUrlPattern("**/login"));
 
-    // Bước 1: Form login gửi credential thật vào filter.
+    // Step 1: Form login sends real credentials through the filter.
     MvcResult login = mvc.perform(post("/login")
             .with(csrf())
             .param("username", "alice")
@@ -234,52 +234,52 @@ void loginRetainSessionLogoutThenDenyAccess() throws Exception {
     assertNotNull(session);
     assertFalse(session.isInvalid());
 
-    // Bước 2: Request khác giữ cùng HttpSession đã đăng nhập.
+    // Step 2: Subsequent request keeps the same authenticated HttpSession.
     mvc.perform(get("/account").session(session))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.username").value("alice"));
 
-    // Bước 3: Logout qua POST hợp lệ, không dùng GET logout.
+    // Step 3: Logout via valid POST, not GET logout.
     mvc.perform(post("/logout")
             .session(session)
             .with(csrf()))
         .andExpect(status().is3xxRedirection());
 
-    // Logout mặc định vô hiệu hóa HttpSession.
+    // Logout invalidates the HttpSession by default.
     assertTrue(session.isInvalid());
 
-    // Bước 4: Không có phiên hợp lệ, không đọc được account.
+    // Step 4: Without a valid session, /account cannot be read.
     mvc.perform(get("/account"))
         .andExpect(status().is3xxRedirection())
         .andExpect(redirectedUrlPattern("**/login"));
 }
 ```
 
-Các assertion tạo thành một chuỗi nhân quả:
+These assertions form a causal chain:
 
-1. **Anonymous không được xem dữ liệu**: nếu filter chain bị mất, bước 0 sẽ không còn redirect.
-2. **Đăng nhập thật**: POST đi qua form-login authentication filter, user store và encoder fixture, không gắn principal giả.
-3. **Giữ đúng session**: `.session(session)` trên GET sau login khiến security context được tải lại từ session.
-4. **Logout**: POST đi qua logout filter, session bị invalidated, không chỉ redirect một cách giả.
-5. **Không còn truy cập**: request không có session sau logout quay lại trạng thái chưa đăng nhập.
+1. **Anonymous cannot read data:** if the filter chain is missing, Step 0 will no longer redirect.
+2. **Real login:** POST goes through the form-login authentication filter, user store, and fixture encoder without injecting a mock principal.
+3. **Retaining the right session:** `.session(session)` on the post-login GET causes the security context to be reloaded from the session.
+4. **Logout:** POST goes through the logout filter and invalidates the session, not just a dummy redirect.
+5. **Access revoked:** a post-logout request without a valid session returns to the unauthenticated state.
 
-Đây là test quan trọng nhất của bài. Nó không thể thay bằng bốn phương thức JUnit độc lập dùng chung test instance: thứ tự test không được JUnit bảo đảm và trạng thái shared làm test dễ nhiễm bẩn.
+This is the centerpiece test of the lesson. It cannot be replaced by four independent JUnit methods sharing a test instance: JUnit does not guarantee test order and shared state contaminates tests.
 
-### 4.3. Giới hạn cần hiểu về MockHttpSession
+### 4.3. Understanding MockHttpSession Limitations
 
-`MockMvc` chạy trong một servlet mock environment, không phải server TCP có session cookie jar và session ID transport thực. Một `MockHttpSession` có thể mang trạng thái giữa các request **nếu bạn chủ động truyền vào bằng `.session(session)`**. Khi session đã invalidated, không nên coi việc cố truyền lại chính object này là mô phỏng trung thực hành vi browser gửi cookie cũ; nhiều mock request operation sẽ phản ứng khác container thật khi object đã vô hiệu.
+`MockMvc` runs in a mock servlet environment, not a TCP server with a real cookie jar and session ID transport. A `MockHttpSession` carries state across requests **only if you explicitly pass it with `.session(session)`**. Once invalidated, re-passing that exact Java object should not be treated as an authentic simulation of a browser sending an old cookie; many mock request operations behave differently from a real container on an invalidated object.
 
-Vì vậy:
+Therefore:
 
-- `assertTrue(session.isInvalid())` kiểm chứng logout invalidation trong môi trường MockMvc.
-- GET không có session sau logout kiểm chứng tài nguyên được bảo vệ cho anonymous.
-- **Một test HTTP server thật replay cookie cũ** mới kiểm tra servlet container có từ chối ID phiên đã invalidated không; mục 8 hướng dẫn.
+- `assertTrue(session.isInvalid())` verifies logout invalidation within MockMvc.
+- A sessionless GET after logout verifies the resource remains protected for anonymous callers.
+- **A live HTTP server test replaying the old cookie** is what verifies the servlet container rejects an invalidated session ID; see section 8.
 
-Không tạo session mới bằng tay rồi sao chép thuộc tính `SPRING_SECURITY_CONTEXT` từ session trước; cách đó đưa identity trở lại ngoài authentication flow và làm bài test mất ý nghĩa.
+Never manually create a new session and copy the `SPRING_SECURITY_CONTEXT` attribute from a previous session; that injects identity outside the authentication flow and defeats the test.
 
-## 5. Test các trường hợp âm tính của form login
+## 5. Testing Negative Form Login Scenarios
 
-### 5.1. Sai password không được biến thành user đã đăng nhập
+### 5.1. Wrong Password Must Not Create an Authenticated User
 
 ```java
 @Test
@@ -296,11 +296,11 @@ void incorrectPasswordMustNotAuthenticate() throws Exception {
 }
 ```
 
-Redirect về `/login?error` là hợp đồng mặc định của form login trong fixture. Một ứng dụng có failure handler hoặc response API riêng có thể trả status khác; kiểm tra **điều quan trọng** là authentication đã không được tạo. Nếu failure handler tạo một session chỉ để lưu error/redirect state, sự tồn tại của session **không đồng nghĩa** người dùng đã đăng nhập.
+Redirecting to `/login?error` is the default form login contract in the fixture. Applications with custom failure handlers or API responses may return another status; the **essential check** is that no authentication was created. If a failure handler creates a session solely to store error/redirect attributes, the mere existence of a session **does not mean** the user is authenticated.
 
-Muốn kiểm tra chặt hơn, lưu session sau login thất bại (nếu có), gửi `GET /account` với chính session ấy và assert vẫn bị yêu cầu đăng nhập. Không chỉ gửi GET hoàn toàn mới như trên rồi suy ra đã test state của failed-login session.
+For stricter verification, capture any session created after failed login, send `GET /account` with that exact session, and assert login is still required. Do not send only a fresh sessionless GET as above and assume you tested the failed-login session state.
 
-### 5.2. Login POST thiếu CSRF bị chặn trước khi kiểm tra password
+### 5.2. Login POST Without CSRF Is Blocked Before Password Check
 
 ```java
 @Test
@@ -312,21 +312,21 @@ void loginPostWithoutCsrfIsForbidden() throws Exception {
 }
 ```
 
-Ca này chứng minh hàng rào CSRF của request login, không chứng minh password có đúng hay sai. Ngược lại, muốn test credential failure, **cấp CSRF hợp lệ** như mục 5.1 để không bị CSRF che mất lỗi authentication.
+This case proves the CSRF barrier on login requests, not whether the password is valid or invalid. Conversely, when testing credential failures, **supply valid CSRF** as in section 5.1 so CSRF does not mask authentication errors.
 
-Test viết theo `formLogin()` của Spring Security Test có thể rút ngắn setup, nhưng phải biết helper của phiên bản đang dùng đã bổ sung CSRF token hay chưa. Khi mục tiêu là kiểm tra cấu trúc form submission, POST tường minh giúp reviewer nhìn thấy method, URL, field và CSRF rõ hơn.
+Tests written using Spring Security Test's `formLogin()` can shorten setup, though you must know whether the helper in your version automatically adds a CSRF token. When the goal is to inspect form submission structure, an explicit POST makes the method, URL, fields, and CSRF clearer to reviewers.
 
-### 5.3. GET /logout không được dùng để khẳng định đã logout
+### 5.3. GET /logout Must Not Be Used to Assert Logout
 
-Khi CSRF enabled, Spring Security thường xử lý logout **qua POST**; `GET /logout` có thể hiển thị trang xác nhận logout thay vì hủy session ngay. Vì vậy câu lệnh:
+When CSRF is enabled, Spring Security normally processes logout **via POST**; `GET /logout` may render a confirmation page instead of destroying the session immediately. Thus:
 
 ```java
 mvc.perform(get("/logout").session(session));
 ```
 
-...không đủ để khẳng định Alice đã logout. Bài test phải dùng POST có CSRF theo contract, rồi kiểm tra session invalidation và tài nguyên sau logout. Nếu ứng dụng cố ý cho GET logout, đó là quyết định bảo mật phải được đánh giá riêng, không nên coi như mặc định an toàn.
+...is insufficient to prove Alice logged out. Tests must use POST with CSRF per the contract, then verify session invalidation and post-logout resource denial. If an application intentionally enables GET logout, that is a security decision requiring separate review rather than a safe default.
 
-### 5.4. Logout thiếu CSRF phải không làm mất phiên hợp lệ
+### 5.4. Logout Without CSRF Must Not Drop a Valid Session
 
 ```java
 @Test
@@ -353,13 +353,13 @@ void logoutWithoutCsrfDoesNotSilentlyLogOut()
 }
 ```
 
-Ca này bắt một regression đặc biệt: nếu ai đó vô tình tắt CSRF, POST logout thiếu token có thể thực sự xóa phiên và làm test đỏ. **Không coi `403` của POST không token là một lỗi phân quyền**; khi đủ user/session, đây là bảo vệ CSRF.
+This test catches a specific regression: if someone accidentally disables CSRF, a tokenless POST logout could actually destroy the session and make the test fail. **Do not misinterpret the `403` on a tokenless POST as an authorization error**; with a valid user/session, it is CSRF protection.
 
-## 6. CSRF round trip: lấy token từ server rồi gửi lại
+## 6. CSRF Round Trip: Fetching a Token from the Server and Submitting It
 
-`with(csrf())` giúp tạo request hợp lệ trong MockMvc, nhưng không chứng minh frontend lấy CSRF token từ server và gửi lại đúng. Khi mục tiêu là form login hoạt động như trình duyệt, bổ sung một test đi qua endpoint `GET /csrf` của fixture.
+`with(csrf())` builds a valid request in MockMvc, yet does not prove a frontend can obtain a CSRF token from the server and send it back properly. When verifying browser-like form login, add a test going through the fixture's `GET /csrf` endpoint.
 
-### 6.1. Đọc token và giữ session trước login
+### 6.1. Reading the Token and Retaining the Pre-Login Session
 
 ```java
 @Test
@@ -398,24 +398,24 @@ void csrfFromServerCanBeSubmittedWithSameSession()
 }
 ```
 
-`JsonPath` ở đây là `com.jayway.jsonpath.JsonPath`, thường có trong dependency test của Spring Boot. Test này **không sử dụng `with(csrf())` trên request login**: token đến từ một GET trước đó và được gửi lại cùng session.
+`JsonPath` here is `com.jayway.jsonpath.JsonPath`, typically included in Spring Boot test dependencies. This test **does not use `with(csrf())` on the login request**: the token comes from an earlier GET and is submitted back with the same session.
 
-Những trường hợp cần test thêm:
+Additional scenarios worth testing:
 
-| Kịch bản | Kết quả |
+| Scenario | Outcome |
 | --- | --- |
-| Token từ GET và đúng session | Login được xử lý, nếu credential đúng |
-| Token bị sửa một ký tự | `403`, không tạo authentication |
-| Có credential nhưng không gửi token | `403` nếu matcher CSRF áp dụng |
-| Token từ session A gửi trong session B | Bị từ chối theo repository/session policy |
-| Lấy lại CSRF sau login/session rotation | Token mới được gửi thành công khi logout |
-| Session hết hạn rồi gửi token cũ | Không trở thành phiên đã đăng nhập |
+| Token from GET with matching session | Login processed if credentials are valid |
+| Token altered by one character | `403`, no authentication created |
+| Valid credentials without token | `403` if CSRF matcher applies |
+| Token from session A sent in session B | Rejected per repository/session policy |
+| Re-fetch CSRF after login/session rotation | New token works on logout |
+| Expired session followed by old token | Does not restore authenticated session |
 
-Spring Security có thể **xóa/đổi CSRF token sau authentication hoặc logout**. Vì vậy đừng cố dùng lại một token trước login cho mọi POST tiếp theo. Hãy lấy token tương ứng với session hiện tại và cách repository/handler đang cấu hình.
+Spring Security may **clear or rotate the CSRF token upon authentication or logout**. Therefore, never reuse a pre-login token for all subsequent POSTs. Fetch the token bound to the current session and configured repository/handler.
 
-### 6.2. Lấy token mới sau login rồi POST logout
+### 6.2. Fetching a Fresh Token After Login, Then POSTing Logout
 
-Đoạn sau nối tiếp phần test ở mục 6.1, dùng biến `authenticated` đã có:
+The snippet below continues from the test in section 6.1, reusing the `authenticated` variable:
 
 ```java
 MvcResult csrfAfterLogin = mvc.perform(
@@ -438,27 +438,27 @@ mvc.perform(post("/logout")
 assertTrue(authenticated.isInvalid());
 ```
 
-Với `HttpSessionCsrfTokenRepository` và request handler mặc định, cách làm này giúp kiểm tra repository/session/token handling ở nhiều request thay vì luôn dùng helper synthetic. Nếu ứng dụng dùng `CookieCsrfTokenRepository` hoặc SPA header CSRF, giữ đúng cookie và header đã định thay vì nhất thiết gửi form parameter.
+With `HttpSessionCsrfTokenRepository` and the default request handler, this checks repository/session/token handling across multiple requests instead of always relying on synthetic helpers. If the app uses `CookieCsrfTokenRepository` or an SPA CSRF header, preserve the exact configured cookie and header rather than forcing form parameters.
 
-### 6.3. CSRF token, OAuth2 state và OIDC nonce không cùng chức năng
+### 6.3. CSRF Tokens, OAuth2 State, and OIDC Nonce Serve Different Purposes
 
-Form login dùng CSRF token chống giả mạo request thay đổi trạng thái. Khi chuyển sang OAuth2/OIDC Login, có thêm các giá trị giao thức: `state` của authorization request, PKCE code verifier/challenge và `nonce` trong OIDC. Các giá trị này không thay thế lẫn nhau.
+Form login uses CSRF tokens to prevent forged state-changing requests. In OAuth2/OIDC Login, additional protocol values exist: authorization request `state`, PKCE code verifier/challenge, and OIDC `nonce`. These values are not interchangeable.
 
-`oauth2Login()` và `oidcLogin()` giúp test controller sau khi đã có principal, **không** chứng minh redirect/callback/ID Token validation. Để kiểm tra login OAuth2/OIDC qua session thực, dùng IdP/JWKS stub cục bộ và chạy authorization-code callback với state phù hợp; vẫn kiểm tra CSRF cho POST nghiệp vụ sau khi đăng nhập nếu session cookie được dùng.
+`oauth2Login()` and `oidcLogin()` test controllers post-principal and **do not** prove redirect/callback/ID Token validation. To test real session-backed OAuth2/OIDC login, use a local IdP/JWKS stub and execute the authorization-code callback with valid `state`; still test CSRF on state-changing POSTs after login if session cookies are used.
 
-## 7. Session fixation: kiểm tra session trước và sau login
+## 7. Session Fixation: Checking the Session Before and After Login
 
-Một phần quan trọng của form login là **session fixation protection**. Khi một user chưa đăng nhập có session A, cơ chế session fixation mặc định trong môi trường Servlet hiện đại thường đổi session ID sau authentication thành công. Mục tiêu: tránh để một ID phiên có trước đăng nhập tiếp tục là chìa khóa cho phiên authenticated.
+A critical aspect of form login is **session fixation protection**. When an unauthenticated user holds session A, modern Servlet defaults typically change the session ID after successful authentication. The goal is to prevent a pre-login session ID from remaining valid as the key to an authenticated session.
 
-Một phép thử có thể:
+A verification flow can:
 
-1. Gửi GET `/csrf` để có session trước khi login.
-2. Ghi nhận `String oldId = session.getId()`.
-3. POST `/login` với session ấy và CSRF hợp lệ.
-4. Lấy session sau login và so sánh `getId()` với `oldId` theo chiến lược session fixation **được cấu hình**.
-5. Dùng session sau login để GET tài nguyên, rồi logout và kiểm tra invalidation.
+1. Send GET `/csrf` to establish a pre-login session.
+2. Record `String oldId = session.getId()`.
+3. POST `/login` with that session and valid CSRF.
+4. Retrieve the post-login session and compare `getId()` with `oldId` according to the **configured** session fixation strategy.
+5. Use the post-login session to GET the resource, then logout and assert invalidation.
 
-Với Servlet container hỗ trợ `changeSessionId()`, một `MockHttpSession` có thể là cùng object nhưng **ID đã thay đổi**. Vì thế test phải lưu chuỗi old ID **trước** authentication:
+With Servlet containers supporting `changeSessionId()`, a `MockHttpSession` may be the same Java object while **its ID has changed**. Save the old ID string **before** authentication:
 
 ```java
 String oldId = beforeLogin.getId();
@@ -477,56 +477,56 @@ assertNotNull(current);
 assertNotEquals(oldId, current.getId());
 ```
 
-Assertion đổi ID chỉ đúng khi ứng dụng đã chủ động lựa chọn chiến lược bảo vệ session fixation tương ứng. Nếu cấu hình `newSession` hoặc cách session repository khác, test phải theo hợp đồng cụ thể; nếu dự án cố ý tắt fixation protection, đó là rủi ro cần đánh giá chứ không nên âm thầm xóa test.
+Asserting the ID changed holds only when the app has enabled the corresponding session fixation strategy. With `newSession` or a custom session repository, match your tests to the specific contract; if a project intentionally disables fixation protection, evaluate that risk rather than silently deleting tests.
 
-Việc session ID đổi sau login **không đủ** để chứng minh container không chấp nhận cookie ID cũ qua network. Phần đó cần HTTP-level test; đồng thời hãy kiểm tra cookie mới được client nhận và gửi cho request tiếp theo.
+Observing a changed session ID after login **is not enough** to prove the container rejects the old cookie ID over the network. That requires an HTTP-level test; also verify the client receives the new cookie and sends it on subsequent requests.
 
-## 8. Kiểm thử replay cookie phiên cũ trên server thật
+## 8. Testing Old Session Cookie Replay on a Real Server
 
-Với `@SpringBootTest(webEnvironment = RANDOM_PORT)` hoặc một môi trường HTTP test tương đương, dùng Java `HttpClient`/RestClient, WebTestClient bindToServer hoặc thư viện HTTP client có cookie jar. Đây là cấp kiểm thử cần thiết khi mục tiêu là **cookie và session ID đi qua TCP như browser**.
+With `@SpringBootTest(webEnvironment = RANDOM_PORT)` or an equivalent HTTP test environment, use Java `HttpClient`/`RestClient`, `WebTestClient.bindToServer()`, or an HTTP client with a cookie jar. This layer is needed when testing **cookies and session IDs traveling over TCP like a browser**.
 
-### 8.1. Chuỗi HTTP bắt buộc
+### 8.1. Required HTTP Sequence
 
 ```text
-1. GET /csrf hoặc GET /login:
-   - giữ Set-Cookie: JSESSIONID=...
-   - lấy CSRF token từ response theo hợp đồng giao diện.
+1. GET /csrf or GET /login:
+   - retain Set-Cookie: JSESSIONID=...
+   - extract CSRF token from response per UI contract.
 
 2. POST /login:
-   - gửi Cookie: JSESSIONID=... của bước 1
-   - gửi Content-Type: application/x-www-form-urlencoded
-   - gửi username, password và CSRF token
-   - không tự follow redirect khi cần kiểm tra Location/Set-Cookie
-   - lưu cookie phiên SAU login, vì session ID có thể đã thay đổi.
+   - send Cookie: JSESSIONID=... from step 1
+   - send Content-Type: application/x-www-form-urlencoded
+   - send username, password, and CSRF token
+   - disable automatic redirect following when checking Location/Set-Cookie
+   - store the POST-login session cookie, since the session ID may have rotated.
 
 3. GET /account:
-   - gửi cookie phiên sau login
-   - kỳ vọng 200 + user alice.
+   - send post-login session cookie
+   - expect 200 + user alice.
 
-4. GET token CSRF hiện hành, POST /logout:
-   - dùng đúng cookie phiên đang đăng nhập
-   - gửi token CSRF theo header/parameter đã cấu hình
-   - kiểm tra redirect, Set-Cookie invalidation nếu có.
+4. GET current CSRF token, POST /logout:
+   - use the active logged-in session cookie
+   - send CSRF token per configured header/parameter
+   - verify redirect and any Set-Cookie invalidation.
 
-5. GET /account với cookie ID ghi nhận trước logout:
-   - kỳ vọng bị yêu cầu đăng nhập lại.
-   - không được thấy nội dung alice.
+5. GET /account with the pre-logout cookie ID:
+   - expect re-authentication prompt.
+   - must not see alice's content.
 
-6. GET /account với cookie trước login:
-   - cũng không được khôi phục phiên authenticated.
+6. GET /account with the pre-login cookie:
+   - must likewise not restore an authenticated session.
 ```
 
-**Không khẳng định rằng chỉ header `Set-Cookie` trên logout là đủ.** Session có thể được vô hiệu trong server store, còn cookie ID ở browser vẫn tồn tại cho đến khi bị xóa/thay. Hợp đồng bảo mật là request dùng ID cũ **không truy cập được tài nguyên**.
+**Do not claim that a `Set-Cookie` header on logout alone is sufficient.** A session may be invalidated in the server store while a stale cookie ID still exists in a client until cleared/replaced. The security contract is that requests carrying the old ID **cannot access protected resources**.
 
-### 8.2. Skeleton dùng Java HttpClient để kiểm tra cookie cũ
+### 8.2. Java HttpClient Skeleton for Old Cookie Verification
 
 ```java
 HttpClient http = HttpClient.newBuilder()
     .followRedirects(HttpClient.Redirect.NEVER)
     .build();
 
-// serverBaseUrl trỏ tới @LocalServerPort của test ứng dụng.
-// oldSessionCookie được lấy từ Set-Cookie trước logout.
+// serverBaseUrl points to the test app's @LocalServerPort.
+// oldSessionCookie was captured from Set-Cookie before logout.
 HttpRequest afterLogout = HttpRequest.newBuilder()
     .uri(URI.create(serverBaseUrl + "/account"))
     .header("Cookie", oldSessionCookie)
@@ -542,15 +542,15 @@ assertTrue(response.headers()
     .contains("/login"));
 ```
 
-Đây là **mảnh xác minh cuối** trong chuỗi HTTP ở trên, không phải toàn bộ test chạy độc lập. Cần bootstrap server, lấy đúng cookie, hoàn thành login/logout và ngăn redirect tự động trước khi thực thi. Nếu ứng dụng sử dụng API entry point trả `401` thay vì form-login redirect, assertion phải thay theo hợp đồng của endpoint.
+This is the **final verification snippet** in the HTTP sequence above, not a standalone runnable test. Bootstrapping the server, capturing the right cookie, completing login/logout, and disabling automatic redirects must happen beforehand. If the app uses an API entry point returning `401` instead of a form-login redirect, update the assertions to match the endpoint contract.
 
-Chú ý parse cookie đúng: giá trị `Set-Cookie` có nhiều thuộc tính (Path/HttpOnly/SameSite/Expires), nhưng request header `Cookie` phải chứa cặp `name=value` cần thiết, không gửi nguyên chuỗi thuộc tính `Set-Cookie`. Không hiển thị session ID thật trong log và báo cáo CI.
+Parse cookies carefully: `Set-Cookie` carries attributes (Path/HttpOnly/SameSite/Expires), while the `Cookie` request header must contain only the `name=value` pair, never the full `Set-Cookie` attribute string. Never log real session IDs in CI logs or reports.
 
-## 9. WebFlux: giữ WebSession qua WebTestClient
+## 9. WebFlux: Retaining WebSession with WebTestClient
 
-WebFlux cũng hỗ trợ form login và logout nhưng dùng `SecurityWebFilterChain`, `WebSession` và Reactor Context thay vì toàn bộ mô hình Servlet `HttpSession`/ThreadLocal. Không cố chuyển `MockHttpSession` sang WebTestClient.
+WebFlux also supports form login and logout, but uses `SecurityWebFilterChain`, `WebSession`, and the Reactor Context instead of the Servlet `HttpSession`/ThreadLocal model. Do not try to pass `MockHttpSession` to `WebTestClient`.
 
-### 9.1. Fixture Reactive Security
+### 9.1. Reactive Security Fixture
 
 ```java
 @Configuration
@@ -602,9 +602,9 @@ class ReactiveAccountController {
 }
 ```
 
-Ví dụ xử lý principal theo Reactor-friendly WebFlux argument binding, không truy cập `SecurityContextHolder` ThreadLocal trong controller. Nếu controller cần authority/claims, lấy Authentication/principal theo cơ chế Reactive hoặc sử dụng `ReactiveSecurityContextHolder` trong pipeline.
+This handles the principal using Reactor-friendly WebFlux argument binding instead of accessing ThreadLocal `SecurityContextHolder` inside the controller. If the controller needs authorities or claims, retrieve the Authentication/principal reactively or use `ReactiveSecurityContextHolder` in the pipeline.
 
-### 9.2. WebTestClient bind vào application context
+### 9.2. WebTestClient Bound to Application Context
 
 ```java
 @SpringBootTest(
@@ -627,9 +627,9 @@ class FormSessionLifecycleReactiveIT {
 }
 ```
 
-Test giả định Reactive configuration và controller ở mục 9.1 được nạp trong Spring context. Khi ứng dụng có cả servlet và reactive starters, kiểm tra web application type và security chain thực; `MockMvc` không kiểm chứng `SecurityWebFilterChain` của WebFlux.
+The test assumes the Reactive configuration and controller from section 9.1 are loaded in the Spring context. When a project has both Servlet and Reactive starters, check the resolved web application type and active security chain; `MockMvc` does not exercise WebFlux's `SecurityWebFilterChain`.
 
-### 9.3. Form login và giữ cookie SESSION
+### 9.3. Form Login and Retaining the SESSION Cookie
 
 ```java
 @Test
@@ -680,13 +680,13 @@ void reactiveLoginSessionLogoutThenDeny() {
 }
 ```
 
-Trên WebFlux mặc định, WebSession thường được nhận diện bằng cookie tên `SESSION`; tên có thể thay bằng custom `WebSessionIdResolver`. Khác với MockMvc, client phải mang cookie qua request bằng `.cookie(...)` (hoặc cấu hình cookie jar phù hợp). `mutateWith(csrf())` là tiện ích của test khi bind vào application context; nó không chứng minh vòng đời lấy token từ response thực.
+By default in WebFlux, `WebSession` is identified by the cookie named `SESSION`; this name can change with a custom `WebSessionIdResolver`. Unlike MockMvc, the client must forward the cookie across requests via `.cookie(...)` (or an appropriate cookie jar). `mutateWith(csrf())` is a test helper when bound to an application context; it does not prove the full lifecycle of extracting a token from a real response.
 
-**Giới hạn của mảnh test:** Cần WebFlux application có chính xác form login/logout filter và session persistence như fixture; cần xem lại session cookie nếu hệ thống đổi resolver. Để kiểm tra CSRF round trip trong browser, dùng GET expose CSRF token từ WebFlux server rồi POST với cùng session/token, không chỉ dùng mutator.
+**Limitation of this snippet:** Requires a WebFlux application with the exact form login/logout filters and session persistence of the fixture; review the cookie name if the resolver is customized. To test browser-like CSRF round trips, expose and fetch the CSRF token via GET from the WebFlux server and POST with the same session/token rather than relying solely on the mutator.
 
-### 9.4. Lấy Reactive CSRF token thực thay vì luôn dùng mutator
+### 9.4. Fetching a Real Reactive CSRF Token Instead of Always Using the Mutator
 
-WebFlux có thể expose CSRF token trong exchange attribute dưới dạng publisher. Một endpoint **chỉ dành cho fixture** có thể thực hiện:
+WebFlux can expose the CSRF token in an exchange attribute as a publisher. A **fixture-only** endpoint can do:
 
 ```java
 @GetMapping("/csrf")
@@ -704,28 +704,28 @@ Mono<Map<String, String>> csrf(ServerWebExchange exchange) {
 }
 ```
 
-Để dùng endpoint, cho phép `GET /csrf` trong security configuration của fixture. Sau đó test cần giữ cookie session/token và gửi đúng header/parameter sang POST. Nếu dùng CSRF request handler/repository custom, assert hợp đồng **đúng phiên bản**; đừng giả định token raw, token masked và giá trị cookie luôn giống nhau.
+To use this endpoint, permit `GET /csrf` in the fixture's security configuration. The test then retains the session cookie/token and sends the right header/parameter in the POST. When using a custom CSRF request handler/repository, assert the **version-accurate** contract; never assume raw tokens, masked tokens, and cookie values are identical.
 
-## 10. Phân biệt lỗi login, session, CSRF và authorization bằng các ca đối chứng
+## 10. Distinguishing Login, Session, CSRF, and Authorization Failures with Control Cases
 
-| Hiện tượng | Nguyên nhân có thể | Test giúp phân biệt |
+| Symptom | Possible Cause | Control Test to Distinguish |
 | --- | --- | --- |
-| POST /login trả `403` | Thiếu/sai CSRF | Thêm token hợp lệ, giữ nguyên credential |
-| POST /login redirect `/login?error` | Sai password, provider failure, user disabled | Giữ CSRF hợp lệ; kiểm tra user store/encoder |
-| POST /login thành công nhưng GET /account redirect | Không truyền session/cookie, session repository sai, chain khác | Dùng `.session(session)` hoặc cookie thật của response login |
-| GET /account `403` sau login | Đã xác thực nhưng thiếu `ROLE_MEMBER` | Quan sát authorities và hasRole/hasAuthority |
-| Logout trả `403` | CSRF token thiếu/sai | Tạo token hợp lệ cho session đang đăng nhập |
-| Logout redirect nhưng GET /account vẫn 200 | Session/context chưa bị xóa; test tự gắn user | Không dùng `@WithMockUser` trên request sau logout; kiểm tra invalidation |
-| Request mới 302 nhưng cookie cũ vẫn xem được | Chưa kiểm tra replay session ID | HTTP test gửi cookie cũ sau logout |
-| Test xanh với `with(user("alice"))` | Principal được mock, không có login thật | Chạy POST login/password và GET giữ session |
-| Chỉ lỗi khi dùng multiple nodes | Session store sticky/redis/cookie domain khác | Integration test session repository và LB/proxy thực |
-| Test Reactive xanh nhưng production không giữ login | Cookie/WebSession không được giữ giữa exchanges | Gửi cookie `SESSION` và kiểm tra session store |
-| Sau login CSRF cũ thất bại | CSRF authentication strategy đổi/xóa token | Lấy CSRF mới cho session sau login |
-| GET /logout trả 200 nhưng user vẫn login | Đó là trang xác nhận, chưa xử lý logout | Gửi POST /logout có CSRF |
+| POST /login returns `403` | Missing/invalid CSRF | Add valid token while keeping credentials unchanged |
+| POST /login redirects to `/login?error` | Wrong password, provider failure, disabled user | Keep valid CSRF; inspect user store/encoder |
+| POST /login succeeds but GET /account redirects | Session/cookie not passed, wrong session repository, different chain | Pass `.session(session)` or real cookie from login response |
+| GET /account returns `403` after login | Authenticated but missing `ROLE_MEMBER` | Inspect authorities and `hasRole`/`hasAuthority` |
+| Logout returns `403` | Missing/invalid CSRF token | Fetch valid token for the active logged-in session |
+| Logout redirects yet GET /account still returns 200 | Session/context not cleared; test injected user | Remove `@WithMockUser` on post-logout request; verify invalidation |
+| New request gives 302 yet old cookie still works | Session ID replay not tested | HTTP test sending old cookie after logout |
+| Test passes with `with(user("alice"))` | Principal mocked, no real login | Run POST login/password and session-backed GET |
+| Fails only across multiple nodes | Sticky session/Redis/cookie domain mismatch | Integration test session repository and real LB/proxy |
+| Reactive test passes yet production drops login | Cookie/WebSession not preserved across exchanges | Send `SESSION` cookie and verify session store |
+| Old CSRF fails after login | CSRF authentication strategy rotated/cleared token | Fetch fresh CSRF for the post-login session |
+| GET /logout returns 200 yet user stays logged in | Confirmation page, logout not processed | Send POST /logout with CSRF |
 
-### 10.1. Trạng thái HTTP không đủ; phải kiểm tra dữ liệu và side effect
+### 10.1. HTTP Status Is Not Enough; Check Data and Side Effects
 
-Nếu endpoint bảo vệ là POST, thêm phép kiểm tra service bị chặn không chạy:
+If a protected endpoint is a POST, add a verification that the guarded service did not run:
 
 ```java
 @Test
@@ -738,93 +738,93 @@ void anonymousCannotUpdateAccount() throws Exception {
 }
 ```
 
-Ví dụ là **mảnh test**: cần endpoint `/account/settings`, policy yêu cầu login và `settingsWriter` mock. Cấp CSRF hợp lệ cố ý để request anonymous bị chặn **vì thiếu authentication**, không bị CSRF chặn trước. Với GET `/account`, kiểm tra không trả dữ liệu Alice khi session mất hiệu lực.
+This example is a **test snippet**: it requires an `/account/settings` endpoint, a policy requiring login, and a mocked `settingsWriter`. Supplying valid CSRF intentionally ensures the anonymous request is blocked **for lacking authentication** rather than blocked early by CSRF. On `GET /account`, verify Alice's data is not returned once the session is invalidated.
 
-### 10.2. Không sử dụng mutable SecurityContext chung qua các test
+### 10.2. Do Not Share Mutable SecurityContext Across Tests
 
-Một số test thất bại vì code tự gọi `SecurityContextHolder.setContext(...)` nhưng không cleanup; thread của JUnit được tái sử dụng và principal cũ còn đó. Khi dùng `@WithMockUser`, để Spring Security Test listener quản lý lifecycle; khi tự tạo context, dọn trong `try/finally`. Với WebFlux, Reactor Context gắn theo subscription, không nên dùng một static Authentication dùng chung cho mọi request hoặc trông đợi ThreadLocal Servlet tự truyền qua scheduler.
+Some tests fail because code calls `SecurityContextHolder.setContext(...)` manually without cleanup; JUnit reuses the thread and the stale principal persists. When using `@WithMockUser`, let the Spring Security Test listener manage the lifecycle; when populating the context manually, clear it in `try/finally`. In WebFlux, Reactor Context is tied to each subscription; never share a static `Authentication` across requests or expect Servlet ThreadLocals to propagate automatically across schedulers.
 
-Nếu logout đúng nhưng test chạy sau vẫn thấy Alice, hãy xem test state contamination trước khi kết luận session repository production sai.
+If logout works yet a subsequent test still sees Alice, check for test state contamination before concluding the production session repository is broken.
 
-## 11. Session fixation, đồng thời và những trường hợp nâng cao
+## 11. Session Fixation, Concurrency, and Advanced Scenarios
 
-Một suite đủ sâu nên thêm các tình huống sau, tùy phạm vi sản phẩm:
+A thorough suite should add the following scenarios based on product scope:
 
-1. **Session fixation:** login làm đổi session ID theo chiến lược; ID trước login không cấp quyền sau login.
-2. **Hai tài khoản:** Alice và Bob có hai session riêng; request bằng cookie Alice không trả user Bob.
-3. **Session expiration:** một session hết hạn không được hồi sinh chỉ vì client gửi cookie cũ.
-4. **Concurrent sessions:** nếu có giới hạn số phiên, login mới ảnh hưởng phiên cũ theo chính sách có thể kiểm tra được.
-5. **Remember-me:** sau logout, cookie remember-me có bị thu hồi/xóa theo cấu hình không; không chỉ invalid HttpSession.
-6. **OAuth2 authorized clients:** nếu login gắn với OAuth2 client, chính sách về authorized client/token của người dùng khi logout có thể cần cleanup riêng.
-7. **Custom logout:** thành công/thất bại của logout handler có được quan sát đúng; không để session sống khi exception.
-8. **Session distributed store:** Redis/JDBC session, cookie path/domain, proxy headers và load balancer có thể ảnh hưởng hành vi giữa node.
-9. **Logout CSRF:** nếu CSRF disabled cho API stateless nhưng session UI còn dùng cookie, POST logout thuộc chain đúng và vẫn bảo vệ.
-10. **Audit:** login/logout được ghi đúng principal và sự kiện, không log password, session ID hoặc CSRF token.
+1. **Session fixation:** login rotates the session ID per strategy; the pre-login ID grants no access post-login.
+2. **Two accounts:** Alice and Bob hold separate sessions; requests with Alice's cookie never return Bob.
+3. **Session expiration:** an expired session cannot be revived simply because the client replays an old cookie.
+4. **Concurrent sessions:** if session limits exist, a new login affects older sessions according to testable policy.
+5. **Remember-me:** after logout, confirm remember-me cookies are revoked/cleared per config rather than only invalidating `HttpSession`.
+6. **OAuth2 authorized clients:** if login is tied to an OAuth2 client, user authorized-client/token cleanup on logout may need explicit verification.
+7. **Custom logout:** verify logout handler success/failure behavior; never leave the session active on exception.
+8. **Distributed session store:** Redis/JDBC sessions, cookie path/domain, proxy headers, and load balancers can alter cross-node behavior.
+9. **Logout CSRF:** if CSRF is disabled for stateless APIs while session UI still uses cookies, POST logout belongs to the right chain and remains CSRF-protected.
+10. **Audit:** login/logout events record the right principal and event without logging passwords, session IDs, or CSRF tokens.
 
-### 11.1. Tại sao không dùng JWT giả để thay session test?
+### 11.1. Why Not Replace Session Tests with Mock JWTs?
 
-JWT Resource Server thường xác thực **mỗi request từ Bearer token**, không nhất thiết tạo phiên đăng nhập. Test `jwt()`/`mockJwt()` chứng minh quyền trong request chứa principal JWT giả lập; nó không chứng minh `POST /login` lưu `SecurityContext` hoặc `POST /logout` vô hiệu JWT đã phát hành.
+A JWT Resource Server typically authenticates **each request from a Bearer token** without necessarily creating a login session. `jwt()`/`mockJwt()` tests prove authorization when a request carries a mock JWT principal; they do not prove `POST /login` saves `SecurityContext` or `POST /logout` invalidates an issued JWT.
 
-JWT stateless cần chính sách revoke/denylist hoặc expiry riêng nếu muốn logout thực sự chặn token trước hạn. Không coi vô hiệu một HttpSession là cơ chế tự thu hồi Bearer JWT. Tương tự, `oidcLogin()`/`mockOidcLogin()` đặt OIDC principal đã xác thực, không mô phỏng token exchange/callback hay browser session logout toàn cục.
+Stateless JWTs require explicit revocation/denylist or expiration policies if logout must invalidate a token before expiry. Never treat invalidating an `HttpSession` as automatic revocation of a Bearer JWT. Similarly, `oidcLogin()`/`mockOidcLogin()` sets an authenticated OIDC principal without simulating token exchange/callbacks or global browser session logout.
 
-## 12. Bài thực hành hoàn chỉnh
+## 12. Complete Hands-On Exercise
 
-Hãy dựng cùng một bài toán ở hai nền tảng:
+Build the same problem across both stacks:
 
 - **Servlet:** `SecurityFilterChain` + formLogin/logout + CSRF + `InMemoryUserDetailsManager` + `MockMvc`.
 - **Reactive:** `SecurityWebFilterChain` + formLogin/logout + CSRF + `MapReactiveUserDetailsService` + `WebTestClient`.
-- Có ít nhất hai tài khoản: Alice với `ROLE_MEMBER` và Bob với quyền thấp hơn; không để hai user dùng chung session.
-- Tài nguyên `GET /account` chỉ trả tên người dùng của phiên đang đăng nhập, không trả token/session ID.
+- Include at least two accounts: Alice with `ROLE_MEMBER` and Bob with lower privileges; never share a session between them.
+- The `GET /account` resource returns only the username of the currently logged-in session, never tokens or session IDs.
 
-Thực hiện theo thứ tự:
+Execute in order:
 
-1. **Anonymous:** GET tài nguyên trước đăng nhập → redirect về login, không trả dữ liệu.
-2. **Login thất bại:** POST form sai mật khẩu nhưng CSRF đúng → authentication failure; GET cùng session (nếu có) vẫn chưa được phép.
-3. **Login thiếu CSRF:** POST form đúng mật khẩu nhưng không token → bị từ chối trước authentication.
-4. **Login thành công:** POST form đúng với CSRF hợp lệ → redirect; lấy session sau login.
-5. **Session continuity:** GET tài nguyên bằng cùng session/cookie → 200, username Alice.
-6. **CSRF sau login:** lấy token hiện tại, POST logout không token → 403, user vẫn được phép; POST có token → logout thành công.
-7. **Session invalidation:** với MockMvc assert session invalidated; với WebTestClient dùng cookie `SESSION` cũ và yêu cầu đăng nhập lại.
-8. **Replay thật:** qua random-port server, gửi lại cookie phiên đã logout → không truy cập được tài nguyên.
-9. **Session fixation:** so sánh session ID trước/sau login theo policy, không nhầm session object với ID.
-10. **Cross-user:** Alice và Bob có session khác nhau; không rò principal hoặc quyền giữa hai chuỗi request.
-11. **Ghi chú ranh giới:** giải thích tại sao `@WithMockUser` không thay thế form login thật, tại sao helper `csrf()` không thay thế browser round trip và tại sao OIDC/JWT logout là bài toán khác.
+1. **Anonymous:** GET the resource before login → redirects to login, returns no data.
+2. **Failed login:** POST form with wrong password and valid CSRF → authentication failure; GET with the same session (if any) remains denied.
+3. **Login missing CSRF:** POST form with right password and no token → rejected before authentication.
+4. **Successful login:** POST form with valid credentials and CSRF → redirect; capture the post-login session.
+5. **Session continuity:** GET the resource with that same session/cookie → 200, username Alice.
+6. **Post-login CSRF:** fetch the current token, POST logout without token → 403, user still allowed; POST with token → logout succeeds.
+7. **Session invalidation:** with MockMvc assert the session is invalidated; with WebTestClient send the old `SESSION` cookie and verify login is required again.
+8. **Real replay:** over a random-port server, resend the logged-out session cookie → cannot access the resource.
+9. **Session fixation:** compare session IDs before/after login per policy, without confusing the session object with its ID.
+10. **Cross-user:** Alice and Bob hold distinct sessions; no principal or permission leaks between the two request sequences.
+11. **Boundary notes:** explain why `@WithMockUser` does not replace real form login, why the `csrf()` helper does not replace a browser round trip, and why OIDC/JWT logout is a separate problem.
 
-### 12.1. Tiêu chí đánh giá
+### 12.1. Evaluation Criteria
 
-| Tiêu chí | Bằng chứng tối thiểu |
+| Criterion | Minimum Evidence |
 | --- | --- |
-| Authentication | POST /login chạy provider/encoder test thật, wrong password không được phép |
-| CSRF | Thiếu token bị chặn; token hợp lệ cho login/logout đi tiếp |
-| Session | GET /account sau login sử dụng **session/cookie nhận được từ login** |
-| Principal | Body trả đúng user đang đăng nhập, không lấy identity từ `@WithMockUser` |
-| Logout | POST /logout có CSRF, session bị invalidated, không chỉ nhận redirect |
-| Sau logout | Anonymous bị từ chối; cookie đã logout không còn được server chấp nhận |
-| Isolation | Alice/Bob không dùng chung session, user trước không rò sang request sau |
-| HTTP contract | Status/redirect theo cấu hình, không hardcode kỳ vọng sai cho app custom |
-| Test fidelity | Phân biệt MockMvc session object, WebSession cookie và HTTP container thật |
-| An toàn | Không log credentials, token, session ID; không side effect khi bị từ chối |
+| Authentication | POST /login hits real test provider/encoder; wrong password is denied |
+| CSRF | Missing token is blocked; valid token allows login/logout to proceed |
+| Session | Post-login GET /account uses the **session/cookie issued by login** |
+| Principal | Body returns the actual logged-in user, not an identity from `@WithMockUser` |
+| Logout | POST /logout includes CSRF, session is invalidated, not just a redirect check |
+| Post-logout | Anonymous is denied; logged-out cookie is rejected by the server |
+| Isolation | Alice/Bob never share sessions; previous user does not leak into next request |
+| HTTP contract | Statuses/redirects match configuration rather than hardcoding wrong expectations for custom apps |
+| Test fidelity | Distinguishes MockMvc session objects, WebSession cookies, and real HTTP containers |
+| Safety | Never logs credentials, tokens, or session IDs; no side effects on denial |
 
-## 13. Checklist rà soát lỗi trước khi báo hoàn thành
+## 13. Pre-Completion Review Checklist
 
 ```text
-[ ] SecurityFilterChain hoặc SecurityWebFilterChain được nạp thật
-[ ] Form login không bị bypass bằng @WithMockUser/user()/mockUser()
-[ ] Login request có đúng username/password parameters và CSRF
-[ ] Test sai mật khẩu có CSRF hợp lệ để không bị CSRF che lỗi
-[ ] Sau login lấy đúng session/cookie được cấp
-[ ] GET tài nguyên sau login dùng lại cùng session/cookie
-[ ] Response hiển thị đúng principal, không trả dữ liệu người khác
-[ ] Logout dùng POST và CSRF theo policy
-[ ] Thiếu CSRF khi logout không vô tình xóa session
-[ ] Sau logout session bị invalidated hoặc store xóa đúng trạng thái
-[ ] GET tài nguyên khi chưa đăng nhập bị từ chối hoặc redirect
-[ ] HTTP test replay cookie cũ không truy cập tài nguyên
-[ ] Đã xét session fixation nếu app sử dụng session ID migration
-[ ] Có ca negative, success và no-side-effect khi phù hợp
-[ ] Session/test state và Reactor Context không rò giữa các ca
-[ ] Không đánh đồng CSRF token, OAuth2 state và OIDC nonce
-[ ] Không dùng helper mock principal để tuyên bố JWT/OIDC protocol đã được test
+[ ] SecurityFilterChain or SecurityWebFilterChain is genuinely loaded
+[ ] Form login is not bypassed with @WithMockUser/user()/mockUser()
+[ ] Login request sends proper username/password parameters and CSRF
+[ ] Wrong-password test includes valid CSRF so CSRF does not mask the error
+[ ] Post-login session/cookie is captured accurately
+[ ] Post-login GET resource reuses the exact same session/cookie
+[ ] Response reflects the right principal and leaks no other user's data
+[ ] Logout uses POST and CSRF per policy
+[ ] Logout without CSRF does not silently drop the session
+[ ] Post-logout session is invalidated or store clears state properly
+[ ] Unauthenticated GET resource is denied or redirected
+[ ] HTTP test replaying old cookie cannot access the resource
+[ ] Session fixation considered if the app uses session ID migration
+[ ] Negative, positive, and no-side-effect cases included where appropriate
+[ ] Session/test state and Reactor Context do not leak across cases
+[ ] CSRF token, OAuth2 state, and OIDC nonce are not conflated
+[ ] Mock principal helpers are not used to claim JWT/OIDC protocols are tested
 ```
 
-**Ghi nhớ:** Bằng chứng quan trọng nhất của form login không phải một `302` sau POST, mà là **một phiên đã xác thực thực sự hoạt động ở request tiếp theo, rồi ngừng hoạt động sau logout**. Trên Servlet, hãy chủ động giữ `MockHttpSession` khi dùng MockMvc; trên Reactive, giữ WebSession cookie khi dùng WebTestClient; và khi cần chứng minh cookie cũ không thể tái sử dụng, chạy thêm HTTP test qua server thật. Tách rõ authentication, CSRF, session lifecycle và authorization để mỗi assertion chứng minh đúng cơ chế bảo mật cần kiểm tra.
+**Remember:** The strongest evidence of working form login is not a `302` after POST, but **an authenticated session actually working on the next request and then ceasing to work after logout**. On Servlet, explicitly carry `MockHttpSession` when using MockMvc; on Reactive, carry the `WebSession` cookie when using WebTestClient; and when you must prove old cookies cannot be reused, run an HTTP test against a live server. Keep authentication, CSRF, session lifecycle, and authorization separated so every assertion proves the exact security mechanism under test.

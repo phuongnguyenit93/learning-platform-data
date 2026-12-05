@@ -1,109 +1,109 @@
-# Ánh xạ kiểu số, boolean, văn bản và dữ liệu nhị phân
+# Mapping Numeric, Boolean, Text, and Binary Data Types
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong **Spring Data Cassandra**, một entity Java được ánh xạ vào các cột của bảng **Apache Cassandra** thông qua metadata và cơ chế chuyển đổi dữ liệu. Nếu chọn sai kiểu, dữ liệu có thể bị tràn số, mất độ chính xác, đọc sai văn bản hoặc không thể giải mã payload nhị phân. Điều này xảy ra ngay cả khi câu truy vấn CQL đã xác định đúng partition key.
+In **Spring Data Cassandra**, a Java entity is mapped to columns of an **Apache Cassandra** table through metadata and data conversion mechanisms. Choosing the wrong type can cause numeric overflow, loss of precision, garbled text, or failure to decode binary payloads. This happens even when the CQL query specifies the correct partition key.
 
-Sau bài học thuộc chương **Kiểu dữ liệu** của module `SPRING_DATA_CASSANDRA`, bạn có thể:
+After completing this lesson in the **Data Types** chapter of the `SPRING_DATA_CASSANDRA` module, you will be able to:
 
-- Đối chiếu các kiểu số `tinyint`, `smallint`, `int`, `bigint`, `varint`, `float`, `double`, `decimal` với kiểu Java thường dùng.
-- Chọn kiểu phù hợp cho số đếm, giá tiền, đại lượng đo lường và các giá trị có thể vượt giới hạn số nguyên cố định.
-- Phân biệt `boolean` với các biểu diễn “có/không” bằng số hoặc văn bản; xử lý khác biệt giữa `Boolean` và `boolean` trong Java.
-- Hiểu `ascii`, `text`, `varchar` và cách ánh xạ sang `String` mà không đánh mất dữ liệu tiếng Việt.
-- Hiểu `blob`, `ByteBuffer`, cú pháp hex trong CQL và cách xử lý byte an toàn.
-- Xây dựng entity, repository và câu lệnh prepared CQL đúng kiểu, đồng thời đánh giá tác động đến partition, paging và hiệu năng.
+- Map numeric types `tinyint`, `smallint`, `int`, `bigint`, `varint`, `float`, `double`, and `decimal` to common Java types.
+- Choose the appropriate type for counters, monetary prices, measured quantities, and values that may exceed fixed integer limits.
+- Distinguish `boolean` from numeric or text "yes/no" representations; handle the difference between `Boolean` and `boolean` in Java.
+- Understand `ascii`, `text`, and `varchar` and how they map to `String` without losing Vietnamese/Unicode data.
+- Understand `blob`, `ByteBuffer`, hex literal syntax in CQL, and safe byte handling.
+- Build properly typed entities, repositories, and prepared CQL statements while evaluating their impact on partitions, paging, and performance.
 
-## 1. Kiểu CQL được ánh xạ thành Java như thế nào?
+## 1. How Are CQL Types Mapped to Java?
 
-Một cột Cassandra có **kiểu CQL** được định nghĩa ở schema. Java Driver biết cách mã hóa/giải mã các kiểu CQL chuẩn sang những kiểu Java tương ứng. Spring Data Cassandra sử dụng các cơ chế mapping để chuyển dữ liệu giữa hàng CQL và thuộc tính trong entity.
+A Cassandra column has a **CQL type** defined in the schema. The Java Driver knows how to encode and decode standard CQL types to and from their corresponding Java types. Spring Data Cassandra uses mapping mechanisms to transfer data between CQL rows and entity properties.
 
 ```mermaid
 flowchart LR
-    A["Entity Java"] --> B["Spring Data mapping / converter"]
-    B --> C["Giá trị bind cho CQL"]
+    A["Java Entity"] --> B["Spring Data mapping / converter"]
+    B --> C["Bound values for CQL"]
     C --> D["CqlSession / Java Driver"]
-    D --> E["Bảng Apache Cassandra"]
+    D --> E["Apache Cassandra Table"]
     E --> D
-    D --> F["Row / giá trị CQL"]
+    D --> F["CQL Row / values"]
     F --> B
     B --> A
 ```
 
-Hai lớp trách nhiệm cần phân biệt:
+Two layers of responsibility must be distinguished:
 
-1. **Schema và Java Driver:** cột có kiểu gì; kiểu Java nào được codec hỗ trợ; giá trị được truyền đến Cassandra theo protocol như thế nào.
-2. **Spring Data mapping:** thuộc tính Java tương ứng với cột nào; entity được tạo từ kết quả đọc ra sao; có custom conversions nào tham gia hay không.
+1. **Schema and Java Driver:** what type the column has; which Java types are supported by codecs; how values are transmitted to Cassandra over the protocol.
+2. **Spring Data mapping:** which Java property corresponds to which column; how entities are instantiated from read results; whether any custom conversions are involved.
 
-`CassandraMappingContext` quản lý metadata entity (tên bảng, tên cột, khóa chính). `MappingCassandraConverter` hỗ trợ chuyển giữa entity và biểu diễn dữ liệu Cassandra. Repository và `CassandraTemplate` sử dụng các thành phần này, nhưng **không tự biến một kiểu CQL không tương thích thành kiểu hợp lệ**.
+`CassandraMappingContext` manages entity metadata (table name, column names, primary key). `MappingCassandraConverter` handles converting between entities and Cassandra data representations. Repositories and `CassandraTemplate` rely on these components, but **they cannot automatically turn an incompatible CQL type into a valid one**.
 
-Ví dụ, nếu cột là `int` mà chương trình cố ghi một số vượt dải của số nguyên 32 bit, thêm `@Column` không sửa được giới hạn ấy. Phải chọn lại kiểu cột, kiểu Java hoặc mô hình dữ liệu.
+For example, if a column is `int` and the program attempts to write a number exceeding the 32-bit integer range, adding `@Column` will not lift that limit. You must reselect the column type, Java type, or data model.
 
-## 2. Bảng đối chiếu các kiểu cơ bản
+## 2. Basic Type Reference Table
 
-Bảng sau mô tả các ánh xạ thông dụng trong Java Driver 4.x và Spring Data Cassandra tương thích. Các kiểu Java ở dạng **wrapper/reference** được ưu tiên khi giá trị cột có thể thiếu.
+The following table describes common mappings in Java Driver 4.x and compatible versions of Spring Data Cassandra. Java **wrapper/reference** types are preferred when a column value may be missing.
 
-| Kiểu CQL | Kiểu Java thông dụng | Ý nghĩa và lưu ý |
+| CQL Type | Common Java Type | Meaning and Notes |
 | --- | --- | --- |
-| `tinyint` | `Byte` / `byte` | Số nguyên có dấu 8 bit; từ −128 đến 127. |
-| `smallint` | `Short` / `short` | Số nguyên có dấu 16 bit; từ −32.768 đến 32.767. |
-| `int` | `Integer` / `int` | Số nguyên có dấu 32 bit; phù hợp số lượng vừa phải. |
-| `bigint` | `Long` / `long` | Số nguyên có dấu 64 bit; phù hợp bộ đếm/số thứ tự lớn nhưng vẫn hữu hạn. |
-| `varint` | `BigInteger` | Số nguyên độ chính xác tùy ý trong giới hạn tài nguyên thực tế. |
-| `float` | `Float` / `float` | Dấu phẩy động IEEE 754 32 bit; có sai số biểu diễn. |
-| `double` | `Double` / `double` | Dấu phẩy động IEEE 754 64 bit; độ chính xác tốt hơn `float` nhưng vẫn có sai số. |
-| `decimal` | `BigDecimal` | Số thập phân độ chính xác tùy ý; phù hợp giá trị cần tính thập phân chính xác. |
-| `boolean` | `Boolean` / `boolean` | Hai giá trị logic `true` và `false`; cần cân nhắc trạng thái thiếu. |
-| `ascii` | `String` | Văn bản giới hạn ở ký tự ASCII. |
-| `text` | `String` | Văn bản Unicode theo UTF-8. |
-| `varchar` | `String` | Trong Cassandra, tương đương `text`. |
-| `blob` | `ByteBuffer` | Dãy byte; có thể dùng `byte[]` qua xử lý/chuyển đổi phù hợp. |
-| `counter` | `Long` / `long` khi đọc | **Kiểu đặc biệt**, tăng/giảm bằng phép toán counter; không dùng như `bigint` thông thường. |
+| `tinyint` | `Byte` / `byte` | 8-bit signed integer; from −128 to 127. |
+| `smallint` | `Short` / `short` | 16-bit signed integer; from −32,768 to 32,767. |
+| `int` | `Integer` / `int` | 32-bit signed integer; suitable for moderate quantities. |
+| `bigint` | `Long` / `long` | 64-bit signed integer; suitable for large yet bounded counters/sequences. |
+| `varint` | `BigInteger` | Arbitrary-precision integer within practical resource limits. |
+| `float` | `Float` / `float` | 32-bit IEEE 754 floating point; has representation error. |
+| `double` | `Double` / `double` | 64-bit IEEE 754 floating point; higher precision than `float` but still has rounding error. |
+| `decimal` | `BigDecimal` | Arbitrary-precision decimal; suitable for values requiring exact decimal arithmetic. |
+| `boolean` | `Boolean` / `boolean` | Two logical values `true` and `false`; consider how missing states are represented. |
+| `ascii` | `String` | Text restricted to ASCII characters. |
+| `text` | `String` | UTF-8 encoded Unicode text. |
+| `varchar` | `String` | In Cassandra, equivalent to `text`. |
+| `blob` | `ByteBuffer` | Sequence of bytes; `byte[]` can be used with appropriate handling/conversion. |
+| `counter` | `Long` / `long` on read | **Special type**, incremented/decremented via counter operations; do not use like a regular `bigint`. |
 
-Đây là bảng **ánh xạ phổ biến**, không phải lời bảo đảm mọi phiên bản Spring Data sẽ tự chuyển mọi biến thể Java tương đương. Khi dùng kiểu tùy chỉnh hoặc `byte[]` trong entity, hãy xác minh codec, conversions và khả năng đọc–ghi khứ hồi của phiên bản đang chạy.
+This is a table of **common mappings**, not a guarantee that every Spring Data version will automatically convert every equivalent Java variant. When using custom types or `byte[]` in an entity, verify the codecs, conversions, and round-trip read/write behavior of your running version.
 
-### Phân biệt kích thước lưu trữ và kích thước biểu diễn
+### Distinguishing Storage Size from Representation Size
 
-- `tinyint`, `smallint`, `int` và `bigint` là số nguyên với giới hạn dải giá trị xác định.
-- `varint` và `decimal` dùng biểu diễn có độ dài/độ chính xác linh hoạt hơn, hữu ích cho giá trị lớn nhưng có thể tăng chi phí lưu trữ và xử lý.
-- `float` và `double` là **nhị phân dấu phẩy động**, không phải số thập phân chính xác.
-- `blob` lưu **nội dung byte**, không có khái niệm văn bản, ảnh, PDF hay JSON tự thân; ứng dụng phải hiểu định dạng của payload.
+- `tinyint`, `smallint`, `int`, and `bigint` are integers with fixed range limits.
+- `varint` and `decimal` use variable-length/precision representations, which are useful for large values but may increase storage and processing overhead.
+- `float` and `double` are **binary floating-point numbers**, not exact decimal numbers.
+- `blob` stores **raw bytes**, with no inherent concept of text, image, PDF, or JSON; the application must understand the payload format.
 
-Một giá trị `null` khác với số 0, `false`, chuỗi rỗng và blob rỗng. Trong các cột dữ liệu thường, Cassandra không nên được xem là nơi tự gán default cho mọi trường bị bỏ qua; ứng dụng phải quy định ý nghĩa của dữ liệu thiếu.
+A `null` value is distinct from `0`, `false`, an empty string, and an empty blob. For regular data columns, Cassandra should not be relied upon to assign default values automatically to omitted fields; the application must define the semantics of missing data.
 
-## 3. Ánh xạ các kiểu số nguyên
+## 3. Mapping Integer Types
 
-### 3.1. Chọn theo dải giá trị, không chỉ theo kích thước hôm nay
+### 3.1. Choose by Value Range, Not Just Today's Size
 
-Xem các tình huống:
+Consider the following scenarios:
 
-| Dữ liệu | Kiểu cân nhắc | Vì sao |
+| Data | Type to Consider | Why |
 | --- | --- | --- |
-| Mức đánh giá nguyên 0–5 | `tinyint` / `Byte` | Dải giá trị nhỏ và có ràng buộc rõ. |
-| Số lượng sản phẩm trong một kiện dưới 30.000 | `smallint` / `Short` | Có thể phù hợp nếu giới hạn được kiểm chứng. |
-| Số lượng tồn kho của một SKU | `int` / `Integer` hoặc `bigint` / `Long` | Tùy mức tăng trưởng tối đa và thao tác nghiệp vụ. |
-| Tổng đơn vị đã bán trong nhiều năm | `bigint` / `Long` | Tránh tràn `int` khi dữ liệu tăng lâu dài. |
-| Mã/chuỗi số nguyên ngoài dải 64 bit | `varint` / `BigInteger` | Khi thực sự cần số nguyên rất lớn; không thay thế cho UUID/string định danh một cách tùy tiện. |
+| Integer rating scale 0–5 | `tinyint` / `Byte` | Small range with clear bounds. |
+| Quantity of items in a package under 30,000 | `smallint` / `Short` | Can be appropriate if the upper bound is verified. |
+| Inventory quantity for a SKU | `int` / `Integer` or `bigint` / `Long` | Depends on maximum expected growth and business operations. |
+| Total units sold over many years | `bigint` / `Long` | Avoids `int` overflow as data grows over time. |
+| Numeric codes/sequences beyond 64-bit range | `varint` / `BigInteger` | When very large integers are truly needed; do not arbitrarily substitute for UUID/string identifiers. |
 
-Giới hạn cụ thể:
+Exact bounds:
 
 ```text
 tinyint   -> -128 .. 127
 smallint  -> -32,768 .. 32,767
 int       -> -2,147,483,648 .. 2,147,483,647
 bigint    -> -9,223,372,036,854,775,808 .. 9,223,372,036,854,775,807
-varint    -> số nguyên lớn tùy ý, bị giới hạn thực tế bởi bộ nhớ, protocol và tài nguyên
+varint    -> arbitrary-size integer, practically constrained by memory, protocol, and resources
 ```
 
-Khi một cột `int` đã lưu dữ liệu và nghiệp vụ có thể vượt giới hạn, **không thể chỉ thay `Integer` thành `Long` ở entity rồi coi như dữ liệu đã là `bigint`**. Schema CQL và mã đọc/ghi phải được di chuyển đồng bộ theo một quy trình migration phù hợp.
+When an `int` column already stores data and business values may exceed its limit, **you cannot simply change `Integer` to `Long` in the entity and assume the stored data has become `bigint`**. The CQL schema and read/write code must be migrated together through an appropriate migration process.
 
-### 3.2. Không nhầm bigint với varint
+### 3.2. Do Not Confuse `bigint` with `varint`
 
-Hai kiểu đều hỗ trợ số nguyên, nhưng:
+Both types support integers, however:
 
-- `bigint` là số nguyên 64 bit, ánh xạ tự nhiên với `Long`.
-- `varint` hỗ trợ giá trị vượt dải 64 bit, ánh xạ với `BigInteger`.
+- `bigint` is a 64-bit integer, mapping naturally to `Long`.
+- `varint` supports values beyond the 64-bit range, mapping to `BigInteger`.
 
-Ví dụ Java:
+Java example:
 
 ```java
 import java.math.BigInteger;
@@ -113,11 +113,11 @@ BigInteger externalSequence =
         new BigInteger("123456789012345678901234567890");
 ```
 
-Đừng dùng `long` cho giá trị `varint` lớn hơn `Long.MAX_VALUE` hoặc gọi `BigInteger.longValue()` mà không kiểm tra dải: phép chuyển có thể làm mất phần giá trị. Nếu thật sự cần chuyển về `long`, `longValueExact()` giúp phát hiện số vượt phạm vi bằng exception.
+Do not use `long` for `varint` values larger than `Long.MAX_VALUE`, or call `BigInteger.longValue()` without range checks: the conversion can silently truncate the value. If you genuinely need to convert back to `long`, `longValueExact()` detects out-of-range numbers by throwing an exception.
 
-### 3.3. Counter là kiểu số có quy tắc ghi riêng
+### 3.3. `counter` Is a Numeric Type with Special Write Rules
 
-Kiểu `counter` trong Cassandra không phải `bigint` bình thường. Nó dùng cho tăng/giảm bộ đếm:
+The `counter` type in Cassandra is not a normal `bigint`. It is used for incrementing and decrementing counters:
 
 ```sql
 CREATE TABLE page_views_counter (
@@ -134,43 +134,43 @@ FROM page_views_counter
 WHERE page_id = 11111111-1111-4111-8111-111111111111;
 ```
 
-Lưu ý:
+Notes:
 
-- Không ghi cột `counter` bằng `INSERT ... VALUES (..., 100)` như số thông thường.
-- Không trộn các cột counter với regular columns không phải counter trong cùng bảng counter.
-- Tăng/giảm counter **không phải thao tác có thể lặp lại an toàn** khi client timeout: gửi lại `+1` có thể cộng thêm lần nữa. Không dùng chiến lược retry giống một phép gán giá trị idempotent.
-- Nếu nghiệp vụ cần tính đúng tuyệt đối cho thanh toán hoặc tồn kho, một counter Cassandra đơn lẻ chưa đủ để tạo toàn bộ ràng buộc nghiệp vụ.
+- Do not write a `counter` column with `INSERT ... VALUES (..., 100)` like a regular number.
+- Do not mix counter columns with non-counter regular columns in the same counter table.
+- Incrementing/decrementing a counter is **not a safely repeatable operation** on client timeout: resending `+1` can add another increment. Do not use the same retry strategy as an idempotent assignment.
+- If the business requires absolute accuracy for billing or inventory, a single Cassandra counter alone is not sufficient to enforce all business invariants.
 
-Trong Spring Data Cassandra, tránh gọi `save()` trên một entity chứa counter với kỳ vọng nó hoạt động như cập nhật `Long` thông thường. Thao tác counter cần câu lệnh/ API hỗ trợ đúng ngữ nghĩa counter.
+In Spring Data Cassandra, avoid calling `save()` on an entity containing a counter expecting it to behave like a regular `Long` update. Counter operations require statements or APIs that properly support counter semantics.
 
-## 4. Số thực: float, double và decimal
+## 4. Floating-Point and Decimal Numbers: `float`, `double`, and `decimal`
 
-### 4.1. Dấu phẩy động không bảo đảm biểu diễn chính xác mọi số thập phân
+### 4.1. Floating Point Does Not Guarantee Exact Representation of Every Decimal
 
-Java `Float` và `Double` dùng biểu diễn nhị phân dấu phẩy động. Chúng thích hợp cho cảm biến, đo lường, hệ số xấp xỉ và tính toán chấp nhận sai số nhỏ.
+Java `Float` and `Double` use binary floating-point representation. They are well suited for sensors, measurements, approximate coefficients, and calculations where minor rounding error is acceptable.
 
 ```java
 double measured = 0.1 + 0.2;
-System.out.println(measured); // Thường in: 0.30000000000000004
+System.out.println(measured); // Typically prints: 0.30000000000000004
 ```
 
-Nếu ghi `measured` vào cột `double`, Cassandra lưu giá trị dấu phẩy động mà chương trình đã tính, **không tự làm tròn thành 0.3 thập phân chính xác**.
+If `measured` is written to a `double` column, Cassandra stores the exact floating-point value computed by the program and **does not automatically round it to an exact decimal 0.3**.
 
-So sánh:
+Comparison:
 
-| Nhu cầu | Nên cân nhắc | Tránh |
+| Need | Consider | Avoid |
 | --- | --- | --- |
-| Nhiệt độ cảm biến, tỉ lệ xấp xỉ | `double` / `Double` | Kỳ vọng so sánh thập phân tuyệt đối không sai số. |
-| Điểm số tính toán mà độ chính xác 32 bit đủ dùng | `float` / `Float` | Dùng cho tiền chỉ để tiết kiệm vài byte. |
-| Đơn giá, số tiền, giá trị cần làm tròn theo quy tắc tài chính | `decimal` / `BigDecimal` | `double` cộng/trừ trực tiếp cho tiền. |
-| Tiền ở đơn vị nhỏ nhất đã quy ước cố định | `bigint` / `Long` | Bỏ qua currency/scale hoặc nguy cơ tràn số. |
+| Sensor temperature, approximate ratios | `double` / `Double` | Expecting exact decimal comparisons with zero rounding error. |
+| Computed scores where 32-bit precision suffices | `float` / `Float` | Using it for money just to save a few bytes. |
+| Unit price, monetary amounts, values needing financial rounding rules | `decimal` / `BigDecimal` | Direct `double` addition/subtraction for money. |
+| Money in a fixed smallest unit | `bigint` / `Long` | Ignoring currency/scale or overflow risks. |
 
-### 4.2. Decimal và BigDecimal
+### 4.2. `decimal` and `BigDecimal`
 
-Với cột CQL:
+With a CQL column:
 
 ```sql
--- Một cột được khai báo trong CREATE TABLE:
+-- A column declared in CREATE TABLE:
 unit_price decimal
 ```
 
@@ -187,47 +187,47 @@ BigDecimal total = unitPrice
         .setScale(2, RoundingMode.HALF_UP);
 ```
 
-Hãy tạo `BigDecimal` từ **chuỗi thập phân** hoặc giá trị nguyên có scale được xác định. `new BigDecimal(0.1)` có thể mang theo sai số từ `double` đã được tạo trước đó. Khi cộng, nhân, chia, cần thống nhất scale, rounding mode và quy tắc tiền tệ tại tầng nghiệp vụ.
+Construct `BigDecimal` from a **decimal string** or an integer value with an explicit scale. `new BigDecimal(0.1)` can carry over binary representation inaccuracy from the `double` literal. When adding, multiplying, or dividing, standardize scale, rounding mode, and currency rules at the business layer.
 
-Chú ý sự khác nhau giữa:
+Pay attention to the difference between:
 
 ```java
 new BigDecimal("1.0").compareTo(new BigDecimal("1.00")) == 0; // true
 new BigDecimal("1.0").equals(new BigDecimal("1.00"));         // false
 ```
 
-Hai giá trị bằng nhau về số học nhưng khác **scale**. Nếu dùng `BigDecimal` trong so sánh, bộ nhớ đệm hoặc logic idempotency, cần xác định rõ trường hợp nào dùng `compareTo()`, trường hợp nào cần chuẩn hóa scale. Đồng thời, không giả định cột `decimal` tự áp đặt scale tiền tệ theo mọi quy ước doanh nghiệp.
+The two values are numerically equal but have different **scales**. If `BigDecimal` is used in comparisons, caches, or idempotency logic, explicitly define when to use `compareTo()` and when to normalize scale. Also, do not assume a `decimal` column enforces a specific currency scale according to business conventions.
 
-### 4.3. Decimal hay bigint để lưu tiền?
+### 4.3. `decimal` or `bigint` for Storing Money?
 
-Cả hai có thể phù hợp trong những mô hình khác nhau:
+Both can be suitable in different models:
 
-- Dùng `decimal` khi nghiệp vụ cần số chữ số thập phân linh hoạt, tính toán chính xác với `BigDecimal`.
-- Dùng `bigint` lưu **đơn vị nhỏ nhất** (ví dụ xu) khi toàn hệ thống quy định rõ đơn vị, currency và giới hạn số lượng. Cần chuyển đổi ở biên API để tránh hiểu `14990` là `14990` đơn vị tiền chính.
+- Use `decimal` when the business requires flexible decimal places and exact arithmetic with `BigDecimal`.
+- Use `bigint` to store the **smallest currency unit** (e.g., cents) when the entire system strictly defines the unit, currency, and quantity bounds. Convert at the API boundary to avoid interpreting `14990` as `14990` major currency units.
 
-Không dùng `float`/`double` chỉ vì giá bán có dấu thập phân; sai số có thể tích lũy ở các phép tính tổng, thuế và chiết khấu.
+Do not use `float`/`double` simply because a price has a decimal point; rounding errors can accumulate across totals, taxes, and discounts.
 
-## 5. Boolean: true, false và trạng thái chưa biết
+## 5. Boolean: `true`, `false`, and Unknown State
 
-CQL `boolean` biểu diễn giá trị logic `true` hoặc `false`. Java có hai lựa chọn:
+CQL `boolean` represents the logical values `true` or `false`. Java provides two options:
 
 ```java
-private boolean active;  // Java primitive: mặc định false
-private Boolean verified; // Có thể null khi chưa biết/chưa ghi
+private boolean active;  // Java primitive: defaults to false
+private Boolean verified; // Can be null when unknown/unset
 ```
 
-| Tình huống | Ý nghĩa có thể cần |
+| Scenario | Meaning That May Be Needed |
 | --- | --- |
-| `active = true` | Đang hoạt động. |
-| `active = false` | Đã xác định là không hoạt động. |
-| `verified = null` | Chưa có thông tin xác minh; không đồng nghĩa `false`. |
+| `active = true` | Currently active. |
+| `active = false` | Explicitly determined to be inactive. |
+| `verified = null` | No verification information yet; not equivalent to `false`. |
 
-Nếu entity dùng `boolean` nguyên thủy, việc một cột chưa có giá trị sẽ khó biểu diễn phân biệt với `false` ở tầng Java. Với cột có thể thiếu, dùng `Boolean` và quy ước rõ cách service xử lý `null`.
+If the entity uses primitive `boolean`, an unset column cannot be distinguished from `false` at the Java layer. For columns that may be absent, use `Boolean` and clearly define how the service handles `null`.
 
-Trong CQL:
+In CQL:
 
 ```sql
--- Giá trị boolean viết trực tiếp là true hoặc false
+-- Boolean literals are written directly as true or false
 INSERT INTO product_snapshot_by_id (product_id, available)
 VALUES (
     11111111-1111-4111-8111-111111111111,
@@ -235,34 +235,34 @@ VALUES (
 );
 ```
 
-Đoạn lệnh giả định bảng ví dụ `product_snapshot_by_id` được tạo ở phần sau. `'true'` là chuỗi văn bản trong CQL, không phải cách biểu diễn nên dùng khi bind giá trị boolean; với prepared statements hãy truyền `Boolean`.
+This snippet assumes the example table `product_snapshot_by_id` created in a later section. `'true'` is a text string literal in CQL and should not be used when binding a boolean value; pass a `Boolean` when using prepared statements.
 
-Không nên lưu cột `status text` thành boolean nếu nghiệp vụ thực sự có nhiều trạng thái như `PENDING`, `SUSPENDED`, `ARCHIVED`. Khi ấy, kiểu văn bản có tập giá trị hợp lệ được kiểm soát ở tầng nghiệp vụ có thể phù hợp hơn.
+Do not force a `status text` column into a boolean if the domain genuinely has multiple states such as `PENDING`, `SUSPENDED`, and `ARCHIVED`. In such cases, a text type with valid values enforced at the business layer is more appropriate.
 
-### Boolean không tự biến thành một truy vấn hiệu quả
+### A Boolean Does Not Automatically Make a Query Efficient
 
-Mặc dù có thể đọc hoặc ghi giá trị `available`, truy vấn:
+Even though you can read or write `available`, the query:
 
 ```sql
--- Không nên kỳ vọng được phép/hiệu quả chỉ vì cột là boolean:
+-- Do not expect this to be allowed or efficient just because the column is boolean:
 -- SELECT * FROM product_snapshot_by_id WHERE available = true;
 ```
 
-không được định tuyến theo `product_id` nếu bảng có partition key là `product_id`. Muốn liệt kê sản phẩm còn hàng, phải thiết kế bảng hoặc cơ chế truy vấn phù hợp; vì `boolean` chỉ có hai giá trị, dùng một mình nó làm partition key cho bảng lớn có thể gây **hot partition**.
+cannot be routed by `product_id` if the table's partition key is `product_id`. To list available products, you must design a suitable table or query mechanism; because `boolean` has only two possible values, using it alone as the partition key for a large table can cause a **hot partition**.
 
-## 6. Văn bản: ascii, text và varchar
+## 6. Text: `ascii`, `text`, and `varchar`
 
-### 6.1. String trong Java, nhưng phạm vi ký tự khác nhau
+### 6.1. `String` in Java, Different Character Ranges
 
-Ba kiểu CQL đều thường ánh xạ sang `String`, song cách dùng khác nhau:
+All three CQL types commonly map to `String`, yet their usage differs:
 
-| Kiểu CQL | Dữ liệu có thể chứa | Gợi ý |
+| CQL Type | Supported Data | Recommendation |
 | --- | --- | --- |
-| `ascii` | Ký tự ASCII | Dùng khi giao thức hoặc nghiệp vụ bảo đảm giá trị chỉ có ASCII, chẳng hạn một mã kỹ thuật được chuẩn hóa. |
-| `text` | Văn bản Unicode qua UTF-8 | Phù hợp tên người, mô tả, nội dung tiếng Việt và đa ngôn ngữ. |
-| `varchar` | Cùng ngữ nghĩa với `text` trong Cassandra | Có thể gặp trong schema cũ hoặc để tương thích cách gọi SQL. |
+| `ascii` | ASCII characters | Use when the protocol or domain guarantees ASCII-only values, such as a standardized technical code. |
+| `text` | Unicode text via UTF-8 | Suitable for personal names, descriptions, Vietnamese, and multilingual content. |
+| `varchar` | Same semantics as `text` in Cassandra | May appear in legacy schemas or for SQL naming compatibility. |
 
-Ví dụ:
+Example:
 
 ```sql
 CREATE TABLE localized_label_by_id (
@@ -282,46 +282,46 @@ INSERT INTO localized_label_by_id (
 );
 ```
 
-Ký tự có dấu như “à”, “ê”, “ệ” **không thuộc ASCII**. Nếu đổi `display_name` thành `ascii`, giá trị có dấu có thể bị codec/driver từ chối hoặc không tương thích. Đừng dùng `ascii` chỉ vì chuỗi thường ngắn.
+Accented characters such as “à”, “ê”, and “ệ” **are not part of ASCII**. If you change `display_name` to `ascii`, accented values may be rejected by the codec/driver or fail compatibility checks. Do not choose `ascii` just because strings are usually short.
 
-### 6.2. Text không đồng nghĩa với tìm kiếm toàn văn
+### 6.2. `text` Does Not Mean Full-Text Search
 
-Một cột `text` không tự tạo khả năng:
+A `text` column does not automatically provide:
 
-- `LIKE '%keyword%'` trên mọi hàng như một hệ thống tìm kiếm tự do.
-- Tìm không phân biệt hoa/thường hoặc không dấu tiếng Việt.
-- Sắp xếp theo ngôn ngữ, dấu câu và quy tắc locale theo ý nghiệp vụ.
+- `LIKE '%keyword%'` across all rows like a free-text search engine.
+- Case-insensitive or accent-insensitive Vietnamese search.
+- Locale-aware linguistic and punctuation sorting according to business rules.
 
-Cassandra sử dụng khóa và các cơ chế index/truy vấn được hỗ trợ bởi phiên bản cụ thể; khả năng tìm văn bản phụ thuộc thiết kế dữ liệu và công cụ tìm kiếm phù hợp. Spring Data repository không tự biến `String` thành full-text index.
+Cassandra relies on keys and the indexing/query mechanisms supported by the specific version; text search capabilities depend on data modeling and appropriate search tools. A Spring Data repository does not turn a `String` field into a full-text index.
 
-### 6.3. Chuẩn hóa và giới hạn văn bản
+### 6.3. Text Normalization and Length Limits
 
-Nếu một mã như `sku` được dùng trong khóa hoặc truy vấn chính xác, hãy chuẩn hóa trước khi ghi:
+If a code such as `sku` is used in a key or exact-match query, normalize it before writing:
 
-- Quy định có phân biệt chữ hoa/thường hay không.
-- Quy định có chấp nhận khoảng trắng đầu/cuối hay không.
-- Với Unicode, cân nhắc **normalization** nhất quán khi so sánh hoặc dùng làm khóa.
-- Giới hạn độ dài theo yêu cầu sản phẩm và khả năng vận hành; `text` không phải lý do để gửi tài liệu khổng lồ trong mỗi row.
+- Define whether comparisons are case-sensitive or case-insensitive.
+- Define whether leading/trailing whitespace is allowed.
+- For Unicode, consider consistent **normalization** when comparing or using text as a key.
+- Enforce length limits based on product requirements and operational capacity; `text` is not a reason to store huge documents in every row.
 
-Ví dụ `"café"` có thể được tạo từ các chuỗi mã Unicode khác nhau nhưng trông giống nhau. Nếu dùng làm khóa partition, những chuỗi byte khác nhau có thể tương ứng các khóa khác nhau. Quy tắc chuẩn hóa cần được áp dụng ổn định tại mọi service ghi dữ liệu.
+For example, `"café"` can be formed from different sequences of Unicode code points while looking identical. If used as a partition key, different byte sequences correspond to different keys. Normalization rules must be applied consistently across every service writing data.
 
-Khi viết CQL trực tiếp, một dấu nháy đơn trong nội dung phải được escape theo cú pháp CQL. Trong ứng dụng, ưu tiên **prepared statements và bind values** thay vì ghép chuỗi, vừa giảm lỗi cú pháp vừa tránh đưa dữ liệu đầu vào vào cấu trúc câu lệnh.
+When writing raw CQL, a single quote inside text must be escaped according to CQL syntax. In applications, prefer **prepared statements and bind values** over string concatenation, both to prevent syntax errors and to avoid injecting user input into statement structure.
 
-## 7. Dữ liệu nhị phân: blob và ByteBuffer
+## 7. Binary Data: `blob` and `ByteBuffer`
 
-### 7.1. blob là dãy byte, không phải chuỗi hex ở tầng ứng dụng
+### 7.1. `blob` Is a Byte Sequence, Not an Application-Level Hex String
 
-Kiểu CQL `blob` lưu một chuỗi byte. Trong câu lệnh CQL dạng text, có thể viết literal hex với tiền tố `0x`:
+The CQL `blob` type stores a sequence of bytes. In textual CQL statements, you can write hex literals with a `0x` prefix:
 
 ```sql
--- Ba byte: 01, 23, FE
--- Giá trị này được lưu ở cột BLOB, không phải chuỗi ký tự "0x0123FE".
+-- Three bytes: 01, 23, FE
+-- This value is stored in the BLOB column, not as the character string "0x0123FE".
 UPDATE product_snapshot_by_id
 SET thumbnail = 0x0123FE
 WHERE product_id = 11111111-1111-4111-8111-111111111111;
 ```
 
-Còn ở Java Driver, kiểu mặc định cho CQL `blob` là `java.nio.ByteBuffer`:
+In the Java Driver, the default Java type for CQL `blob` is `java.nio.ByteBuffer`:
 
 ```java
 import java.nio.ByteBuffer;
@@ -332,13 +332,13 @@ byte[] thumbnailBytes = new byte[] {
 ByteBuffer thumbnail = ByteBuffer.wrap(thumbnailBytes);
 ```
 
-`ByteBuffer` chỉ là cách Java biểu diễn dữ liệu byte để driver mã hóa; nội dung blob **không được Cassandra tự giải nén, nhận diện MIME hoặc kiểm tra cấu trúc ảnh**.
+`ByteBuffer` is merely Java's representation of byte data for driver encoding; blob contents **are not automatically decompressed, MIME-detected, or validated as images by Cassandra**.
 
-### 7.2. Cẩn thận với position, limit và dữ liệu chia sẻ
+### 7.2. Watch Out for `position`, `limit`, and Shared Backing Data
 
-`ByteBuffer` có `position` và `limit`. Một đoạn mã gọi `get()` trên chính buffer sẽ dịch chuyển `position`, ảnh hưởng lượng byte có thể đọc ở lần sau. Buffer còn có thể dùng chung bộ nhớ với mảng byte ban đầu.
+`ByteBuffer` maintains a `position` and `limit`. Calling `get()` directly on the buffer advances `position`, affecting how many bytes remain readable afterward. A buffer can also share memory with the original byte array.
 
-Để đọc buffer thành mảng byte mới mà không làm thay đổi vị trí buffer gốc:
+To read a buffer into a new byte array without mutating the original buffer's position:
 
 ```java
 import java.nio.ByteBuffer;
@@ -355,38 +355,38 @@ public static byte[] copyRemainingBytes(ByteBuffer source) {
 }
 ```
 
-Hàm sao chép đúng các byte thuộc khoảng `position..limit` hiện tại; nó không giả định buffer có mảng `array()` phía sau. Đây là điểm cần lưu ý với direct buffer hoặc read-only buffer do driver trả về.
+This method copies the exact bytes in the current `position..limit` range; it does not assume the buffer has a backing `array()`. This is important for direct buffers or read-only buffers returned by the driver.
 
-### 7.3. Có nên dùng byte[] trực tiếp trong entity?
+### 7.3. Should You Use `byte[]` Directly in an Entity?
 
-Bạn có thể muốn khai báo:
+You might be tempted to declare:
 
 ```java
 private byte[] thumbnail;
 ```
 
-Tuy nhiên, ánh xạ mặc định của Java Driver cho `blob` là `ByteBuffer`. Khả năng Spring Data tự chuyển `byte[]` tùy phiên bản và cấu hình conversions. Với bài học cơ bản, dùng `ByteBuffer` làm kiểu entity rõ ràng nhất; nếu API nghiệp vụ cần `byte[]`, hãy chuyển đổi tại biên service hoặc đăng ký custom conversions được kiểm thử.
+However, the Java Driver's default mapping for `blob` is `ByteBuffer`. Whether Spring Data automatically converts `byte[]` depends on the version and conversion configuration. In foundational usage, using `ByteBuffer` as the entity field type is clearest; if the business API needs `byte[]`, convert at the service boundary or register tested custom conversions.
 
-Khi dùng custom conversion:
+When writing a custom conversion:
 
-1. Xác minh **cả chiều đọc lẫn chiều ghi**.
-2. Không làm thay đổi `position/limit` ngoài ý muốn.
-3. Xác định cách xử lý `null` và mảng byte rỗng.
-4. Kiểm tra round-trip bằng byte chứa giá trị `0x00` và byte lớn hơn `0x7F`, vì Java `byte` là số có dấu còn dữ liệu blob chỉ là byte.
+1. Verify **both the read and write directions**.
+2. Do not mutate `position/limit` unexpectedly.
+3. Define how `null` and empty byte arrays are handled.
+4. Test round-trip behavior with bytes containing `0x00` and bytes greater than `0x7F`, since Java `byte` is signed while blob data is raw unsigned bytes.
 
-### 7.4. Hạn chế blob lớn trong các truy vấn nóng
+### 7.4. Avoid Large Blobs in Hot Queries
 
-Lưu thumbnail nhỏ hoặc payload nhị phân có kích thước giới hạn có thể hợp lý. Nhưng nếu mỗi hàng chứa file lớn, mọi truy vấn trả `SELECT *` có thể kéo theo network, heap và paging tốn kém.
+Storing small thumbnails or size-bounded binary payloads can be reasonable. However, if every row contains large files, any query issuing `SELECT *` can incur expensive network, heap, and paging overhead.
 
-Đối với ảnh hoặc tài liệu rất lớn, thường nên cân nhắc lưu nội dung vào object storage và chỉ để **metadata/định danh đối tượng** trong Cassandra. Đây là quyết định kiến trúc tùy yêu cầu, không phải quy tắc cấm mọi blob.
+For very large images or documents, it is often worth storing the content in object storage and keeping only **metadata/object identifiers** in Cassandra. This is an architectural decision driven by requirements, not a blanket ban on all blobs.
 
-Nếu cùng một màn hình chỉ cần tên và giá, hãy chỉ `SELECT` các cột đó thay vì luôn tải cả thumbnail. Tổng kích thước kết quả, page size, số hàng mỗi partition và tần suất truy vấn đều ảnh hưởng hiệu năng.
+If a screen only needs the name and price, `SELECT` only those columns instead of always loading the thumbnail. Total result size, page size, rows per partition, and query frequency all impact performance.
 
-## 8. Ví dụ đầy đủ: bảng CQL và entity Spring Data Cassandra
+## 8. Complete Example: CQL Table and Spring Data Cassandra Entity
 
-Giả sử ứng dụng quản lý một bản tóm tắt sản phẩm theo mã. API chính **đọc một sản phẩm theo `product_id`**, vì vậy khóa chính đơn là đủ cho ví dụ tập trung vào mapping. Khi triển khai thực tế, các màn hình cần liệt kê theo danh mục hoặc trạng thái sẽ cần thiết kế truy vấn/bảng khác phù hợp.
+Suppose an application manages a product snapshot by ID. The primary API **reads one product by `product_id`**, so a single primary key suffices for an example focused on mapping. In real systems, screens that list items by category or status will require differently designed queries/tables.
 
-### 8.1. Định nghĩa bảng
+### 8.1. Table Definition
 
 ```sql
 CREATE TABLE product_snapshot_by_id (
@@ -406,9 +406,9 @@ CREATE TABLE product_snapshot_by_id (
 );
 ```
 
-Câu lệnh tạo bảng có thể thực thi trong một keyspace đã được chọn. Bảng thể hiện rõ các kiểu CQL, nhưng **không khẳng định mỗi hệ thống đều nên lưu tất cả dữ liệu sản phẩm vào một bảng duy nhất**.
+This `CREATE TABLE` statement can be executed in a selected keyspace. The table clearly demonstrates the CQL types, though **it does not imply every system should store all product data in a single table**.
 
-### 8.2. Ghi một sản phẩm bằng CQL
+### 8.2. Writing a Product with CQL
 
 ```sql
 INSERT INTO product_snapshot_by_id (
@@ -433,16 +433,16 @@ FROM product_snapshot_by_id
 WHERE product_id = 11111111-1111-4111-8111-111111111111;
 ```
 
-Trong câu lệnh:
+In this statement:
 
-- `'Cà phê rang xay'` vào `text`, còn `'SKU-001'` vào `ascii`.
-- `true` là boolean, khác `'true'` dưới dạng chuỗi.
-- `149.90` vào `decimal` nên Java nên nhận bằng `BigDecimal`.
-- Giá trị `external_sequence` lớn hơn dải 64 bit nên Java dùng `BigInteger`.
-- `0x0123FE` vào `blob` tương ứng ba byte.
-- `product_id` xác định một partition/hàng trong bảng này; câu `SELECT` dùng đủ khóa chính.
+- `'Cà phê rang xay'` goes into `text`, while `'SKU-001'` goes into `ascii`.
+- `true` is a boolean, distinct from the string `'true'`.
+- `149.90` goes into `decimal`, so Java should receive it as `BigDecimal`.
+- The `external_sequence` value exceeds the 64-bit range, so Java uses `BigInteger`.
+- `0x0123FE` goes into `blob`, representing three bytes.
+- `product_id` identifies one partition/row in this table; the `SELECT` specifies the full primary key.
 
-### 8.3. Entity Java tương ứng
+### 8.3. Corresponding Java Entity
 
 ```java
 import java.math.BigDecimal;
@@ -496,15 +496,15 @@ public class ProductSnapshot {
     @Column("thumbnail")
     private ByteBuffer thumbnail;
 
-    // Bổ sung constructor, getter/setter và logic nghiệp vụ theo dự án.
+    // Add constructors, getters/setters, and business logic per project requirements.
 }
 ```
 
-Đây là **khung entity để học cách ánh xạ**. Trong dự án thực, cần bổ sung phần khởi tạo/khả năng truy cập thuộc tính phù hợp với cơ chế mapping và các yêu cầu của ứng dụng.
+This is an **entity skeleton for learning mapping**. In a real project, add initialization/property accessors appropriate to the mapping mechanism and application requirements.
 
-Điểm cần ghi nhớ: `@Column("unit_price")` khai báo **tên cột**, không thay thế việc chọn đúng kiểu Java `BigDecimal` cho CQL `decimal`. Tương tự, `@Column("thumbnail")` không tự biến `byte[]` thành `ByteBuffer` trong mọi cấu hình.
+Point to remember: `@Column("unit_price")` declares the **column name**; it does not replace choosing the right Java type `BigDecimal` for CQL `decimal`. Similarly, `@Column("thumbnail")` does not automatically turn `byte[]` into `ByteBuffer` under every configuration.
 
-### 8.4. Repository đọc theo khóa
+### 8.4. Repository Lookup by Key
 
 ```java
 import java.util.UUID;
@@ -513,11 +513,11 @@ import org.springframework.data.cassandra.repository.CassandraRepository;
 
 public interface ProductSnapshotRepository
         extends CassandraRepository<ProductSnapshot, UUID> {
-    // findById(UUID) và save(ProductSnapshot) kế thừa từ repository.
+    // findById(UUID) and save(ProductSnapshot) are inherited from the repository.
 }
 ```
 
-Ví dụ sử dụng:
+Usage example:
 
 ```java
 UUID id = UUID.fromString("11111111-1111-4111-8111-111111111111");
@@ -525,13 +525,13 @@ ProductSnapshot product = repository.findById(id).orElseThrow();
 BigDecimal price = product.getUnitPrice();
 ```
 
-Đoạn mã cuối giả định đã có biến `repository` và getter `getUnitPrice()` được bổ sung trong entity.
+The final snippet assumes a `repository` variable is available and the `getUnitPrice()` getter has been added to the entity.
 
-Không nên tự động viết `findByAvailable(true)` hoặc `findByDisplayNameContaining(...)` rồi kỳ vọng Spring Data Cassandra thực hiện truy vấn hiệu quả trên bảng khóa `product_id`. API repository vẫn tuân thủ các giới hạn partition key, clustering columns và index của CQL.
+Do not blindly write `findByAvailable(true)` or `findByDisplayNameContaining(...)` expecting Spring Data Cassandra to execute an efficient query on a table keyed by `product_id`. Repository APIs remain bound by CQL partition key, clustering column, and index constraints.
 
-### 8.5. Prepared statement: truyền đúng kiểu vào driver
+### 8.5. Prepared Statement: Passing the Right Types to the Driver
 
-Khi cần CQL rõ ràng hoặc đang thao tác trực tiếp với `CqlSession`:
+When explicit CQL is needed or when working directly with `CqlSession`:
 
 ```java
 import java.math.BigDecimal;
@@ -561,32 +561,32 @@ public static void updatePriceAndThumbnail(
 }
 ```
 
-Đây là ví dụ đặt trong một class Java phù hợp, với keyspace mặc định chứa bảng. Trong ứng dụng thực, **reuse prepared statement** thay vì prepare lại cho mỗi lần gọi; phần quản lý `CqlSession` nên do Spring/container đảm nhiệm.
+This example belongs inside an appropriate Java class, using a default keyspace containing the table. In real applications, **reuse prepared statements** instead of re-preparing on every call; `CqlSession` lifecycle management should be handled by Spring/the container.
 
-`BigDecimal` được bind cho cột `decimal`, `ByteBuffer` cho `blob` và `UUID` cho khóa. **Bind tham số** giúp driver áp dụng codec phù hợp và tránh ghép trực tiếp đầu vào người dùng vào CQL.
+`BigDecimal` is bound to the `decimal` column, `ByteBuffer` to `blob`, and `UUID` to the key. **Parameter binding** lets the driver apply the proper codecs and avoids concatenating user input directly into CQL.
 
-`CassandraTemplate` cung cấp cách thao tác ở tầng Spring Data với mapping tương tự; khi cần thay đổi timeout, consistency hoặc paging, cần lựa chọn API và cấu hình tương thích với phiên bản đang dùng. Chúng không thay thế yêu cầu chọn đúng kiểu dữ liệu.
+`CassandraTemplate` provides a Spring Data-level API with the same underlying mapping; when adjusting timeouts, consistency, or paging, choose APIs and configuration compatible with your version. They do not replace choosing the right data types.
 
-## 9. Null, giá trị mặc định và cập nhật từng cột
+## 9. Nulls, Default Values, and Column-Level Updates
 
-Đây là nhóm lỗi thường khó phát hiện khi schema CQL, entity và nghiệp vụ không thống nhất.
+This is a subtle category of bugs when the CQL schema, entity, and business semantics are misaligned.
 
-### 9.1. Giá trị thiếu không bằng giá trị mặc định
+### 9.1. Missing Values Do Not Equal Default Values
 
-| Kiểu Java | Khi chưa được gán trong object mới | Nguy cơ |
+| Java Type | When Unassigned in a New Object | Risk |
 | --- | --- | --- |
-| `int`, `long`, `float`, `double` | Mặc định 0/0.0 | Không phân biệt “chưa có dữ liệu” với giá trị 0. |
-| `boolean` | Mặc định `false` | Không phân biệt “chưa xác minh” với “đã xác minh là sai”. |
-| `Integer`, `Long`, `BigDecimal`, `Boolean` | Mặc định `null` | Phải xác định cách lưu, đọc và xử lý giá trị không có. |
-| `String`, `ByteBuffer` | Mặc định `null` | `null` không tương đương chuỗi rỗng hoặc blob 0 byte. |
+| `int`, `long`, `float`, `double` | Defaults to 0/0.0 | Cannot distinguish "missing data" from the value 0. |
+| `boolean` | Defaults to `false` | Cannot distinguish "not yet verified" from "verified as false". |
+| `Integer`, `Long`, `BigDecimal`, `Boolean` | Defaults to `null` | Must define how absent values are stored, read, and handled. |
+| `String`, `ByteBuffer` | Defaults to `null` | `null` is not equivalent to an empty string or a 0-byte blob. |
 
-Các cột thuộc **primary key** phải có giá trị phù hợp để định danh partition/hàng; không dùng `null` làm khóa. Đối với regular columns, cần chủ động quyết định xử lý trường bị bỏ trống, chẳng hạn mặc định ở service, bỏ qua khi cập nhật hoặc xóa giá trị theo ngữ nghĩa nghiệp vụ.
+**Primary key** columns must have valid values to identify the partition/row; never use `null` as a key. For regular columns, intentionally decide how omitted fields are handled—such as defaulting in the service, skipping on update, or clearing the value according to domain semantics.
 
-### 9.2. Cassandra có ngữ nghĩa cập nhật khác RDBMS
+### 9.2. Cassandra Update Semantics Differ from RDBMS
 
-Trong Cassandra, `INSERT` và `UPDATE` có tính chất *upsert* theo primary key. Việc ghi `null` vào cột dữ liệu có thể liên quan đến **xóa giá trị/tombstone**, tùy câu lệnh và tầng framework đang dùng; không nên coi `null` là cách “giữ nguyên cột cũ” một cách mặc định.
+In Cassandra, `INSERT` and `UPDATE` behave as *upserts* by primary key. Writing `null` to a data column can involve **deleting the value / creating a tombstone**, depending on the statement and framework layer; `null` should not be assumed to mean "leave the existing column unchanged" by default.
 
-Ví dụ, nếu API chỉ muốn đổi `unit_price`, hãy sử dụng thao tác cập nhật có mục tiêu:
+For example, if an API only intends to change `unit_price`, use a targeted update operation:
 
 ```sql
 UPDATE product_snapshot_by_id
@@ -594,90 +594,90 @@ SET unit_price = 159.90
 WHERE product_id = 11111111-1111-4111-8111-111111111111;
 ```
 
-Khi ánh xạ một object chứa nhiều thuộc tính `null` rồi gọi `save()`, hãy hiểu hành vi ghi của phiên bản Spring Data đang dùng và cách ứng dụng cấu hình. Tránh vô tình ghi mất dữ liệu ở những trường không được gửi từ request.
+When mapping an object with many `null` properties and calling `save()`, understand the write behavior of your Spring Data version and application configuration. Avoid accidentally overwriting or wiping fields omitted from a request.
 
-### 9.3. Quy tắc validation thuộc trách nhiệm nghiệp vụ
+### 9.3. Validation Rules Are a Business Responsibility
 
-Cassandra không tự hiểu các điều kiện như “số lượng phải không âm”, “đơn giá phải có hai chữ số thập phân”, “SKU phải theo mẫu hợp lệ” hoặc “nội dung thumbnail không quá N KiB”. Những ràng buộc này cần được xử lý ở tầng ứng dụng, schema/dữ liệu phụ trợ hoặc quy trình kiểm thử phù hợp.
+Cassandra does not automatically enforce rules like "quantity must be non-negative", "unit price must have two decimal places", "SKU must match a valid pattern", or "thumbnail size must not exceed N KiB". These constraints must be handled at the application layer, through supporting schema/data design, or through appropriate tests.
 
-**Đúng kiểu** là điều kiện cơ bản; **đúng ngữ nghĩa nghiệp vụ** là yêu cầu bổ sung.
+**Right type** is the baseline requirement; **right business semantics** is the additional requirement.
 
-## 10. Ảnh hưởng đến hiệu năng và thiết kế theo truy vấn
+## 10. Impact on Performance and Query-Driven Design
 
-Chọn kiểu phù hợp còn ảnh hưởng lượng dữ liệu truyền và tài nguyên tiêu thụ:
+Choosing the right types also affects data transfer volume and resource consumption:
 
-| Lựa chọn | Tác động có thể có |
+| Choice | Potential Impact |
 | --- | --- |
-| Dùng `varint` cho mọi số đếm nhỏ | Tăng độ phức tạp và chi phí xử lý không cần thiết. |
-| Dùng `decimal` với độ chính xác rất lớn | Cần đánh giá kích thước giá trị và chi phí tính toán so với nhu cầu. |
-| Lưu blob lớn trong hàng được đọc thường xuyên | Tăng network, memory và độ trễ; ảnh hưởng trải nghiệm paging. |
-| Lưu text dài trong bảng tóm tắt | Một truy vấn danh sách có thể truyền nhiều dữ liệu không sử dụng. |
-| Dùng boolean ít giá trị làm partition key duy nhất | Có nguy cơ partition lớn/nóng khi lượng dữ liệu hoặc truy cập cao. |
-| Chọn khóa chính đúng với cách đọc | Cho phép truy vấn định vị partition; không phải do tên kiểu Java quyết định. |
+| Using `varint` for every small counter | Unnecessary complexity and processing overhead. |
+| Using `decimal` with very high precision | Must weigh value size and computation cost against actual need. |
+| Storing large blobs in frequently read rows | Increases network, memory, and latency; degrades paging experience. |
+| Storing long text in summary tables | A list query may transfer lots of unused data. |
+| Using low-cardinality boolean as the sole partition key | Risks large or hot partitions under high data volume or traffic. |
+| Choosing the primary key to match read patterns | Enables queries to locate the partition; not determined by Java type names. |
 
-Ví dụ:
+Example:
 
 ```sql
--- Trả về các trường UI cần, tránh lấy blob nếu không sử dụng.
+-- Return only the fields the UI needs; avoid fetching blobs when unused.
 SELECT product_id, display_name, unit_price, available
 FROM product_snapshot_by_id
 WHERE product_id = 11111111-1111-4111-8111-111111111111;
 ```
 
-Nếu màn hình phải liệt kê 100 sản phẩm của một danh mục, bảng hiện tại không hỗ trợ tốt truy vấn đó chỉ vì đã có `display_name text` hay `available boolean`. Phải thiết kế bảng theo **mẫu truy vấn**, chọn partition key và clustering columns phù hợp, đồng thời tính toán kích thước mỗi partition.
+If a screen must list 100 products in a category, the current table does not support that query efficiently merely because it has `display_name text` or `available boolean`. You must design tables around **query patterns**, pick suitable partition keys and clustering columns, and estimate partition sizes.
 
-Spring Data Cassandra cung cấp repository, `CassandraTemplate` và CQL mapping, nhưng **không làm thay đổi đặc điểm phân tán của Cassandra**. Consistency level kiểm soát mức phản hồi của replica cho từng thao tác; paging giúp đọc kết quả từng phần; cả hai không thay thế thiết kế kiểu dữ liệu và khóa.
+Spring Data Cassandra provides repositories, `CassandraTemplate`, and CQL mapping, but **it does not change the distributed nature of Cassandra**. Consistency levels control replica acknowledgment per operation; paging reads results incrementally; neither replaces proper data type and key design.
 
-## 11. Lỗi thường gặp và cách kiểm tra
+## 11. Common Pitfalls and How to Check Them
 
-| Triệu chứng | Nguyên nhân nên kiểm tra | Cách xử lý |
+| Symptom | Cause to Check | Resolution |
 | --- | --- | --- |
-| Không ghi được giá trị số lớn | Cột `int`/`bigint` hoặc kiểu Java không đủ dải | Xác định giá trị tối đa thực tế; chọn `Long`/`BigInteger` và kế hoạch đổi schema nếu cần. |
-| Tổng tiền đôi khi sai vài chữ số cuối | Sử dụng `double` hoặc xây `BigDecimal` từ `double` | Dùng `decimal`/`BigDecimal` và quy tắc làm tròn rõ ràng. |
-| Giá trị `false` xuất hiện khi chưa từng xác minh | Dùng `boolean` primitive | Cân nhắc `Boolean` và quy ước xử lý `null`. |
-| Tên tiếng Việt không ghi/đọc được | Lưu vào cột `ascii` | Dùng `text` hoặc `varchar`, kiểm tra charset và codec. |
-| Hai chuỗi trông giống nhau nhưng tìm theo khóa không khớp | Unicode normalization/case khác nhau | Chuẩn hóa nhất quán ở biên ứng dụng. |
-| Payload nhị phân bị thiếu byte khi chuyển đổi | Dùng `ByteBuffer.get()` làm thay đổi position hoặc đọc sai `remaining()` | Tạo view/copy phù hợp trước khi xử lý. |
-| `byte[]` không tự ánh xạ vào `blob` | Khác biệt phiên bản/conversion | Kiểm tra mapping; dùng `ByteBuffer` hoặc custom conversions có test round-trip. |
-| Đọc theo `available` chậm hoặc bị từ chối | Regular column không định tuyến được partition | Thiết kế bảng/index theo truy vấn, không dùng `ALLOW FILTERING` như cách sửa mặc định. |
-| Counter bị tăng hai lần sau timeout | Retry phép cộng không idempotent | Xác định ngữ nghĩa nghiệp vụ và chiến lược đếm phù hợp. |
+| Unable to write large numeric values | `int`/`bigint` column or Java type lacks range | Determine actual maximum values; choose `Long`/`BigInteger` and plan a schema migration if needed. |
+| Monetary totals occasionally off in trailing digits | Using `double` or constructing `BigDecimal` from `double` | Use `decimal`/`BigDecimal` with explicit rounding rules. |
+| `false` appears when never verified | Primitive `boolean` used | Consider `Boolean` and a `null`-handling convention. |
+| Vietnamese names fail to write or read | Stored in an `ascii` column | Use `text` or `varchar`; check charset and codecs. |
+| Two visually identical strings fail key lookup | Different Unicode normalization/case | Normalize consistently at the application boundary. |
+| Binary payload missing bytes during conversion | `ByteBuffer.get()` shifted position or misread `remaining()` | Create an appropriate view/copy before processing. |
+| `byte[]` does not auto-map to `blob` | Version/conversion differences | Check mapping; use `ByteBuffer` or round-trip-tested custom conversions. |
+| Filtering by `available` is slow or rejected | Regular column cannot route partitions | Design a query-specific table/index; do not rely on `ALLOW FILTERING` as a default fix. |
+| Counter incremented twice after timeout | Retrying non-idempotent increment | Clarify business semantics and choose an appropriate counting strategy. |
 
-Khi một câu truy vấn thất bại, hãy tách:
+When a query fails, isolate the layer:
 
-1. **Schema:** cột CQL có đúng kiểu mong muốn không?
-2. **Mapping:** tên bảng/cột và Java property có tương ứng không?
-3. **Conversion:** codec/converter có hỗ trợ kiểu đích không?
-4. **Query:** điều kiện `WHERE` có hợp lệ với partition key/clustering columns không?
-5. **Vận hành:** request có quá lớn, nhiều tombstone, quá nhiều row hoặc mức consistency/timeout chưa phù hợp không?
+1. **Schema:** does the CQL column have the expected type?
+2. **Mapping:** do the table/column names and Java properties match?
+3. **Conversion:** does the codec/converter support the target type?
+4. **Query:** is the `WHERE` clause valid for the partition key/clustering columns?
+5. **Operations:** is the request too large, hitting many tombstones, scanning too many rows, or misconfigured for consistency/timeout?
 
-## 12. Bài tập vận dụng
+## 12. Practice Exercises
 
-**Câu 1.** Cột `unit_price` được khai báo `double`, Java dùng `Double`. Hệ thống cần tính tổng chính xác đến hai chữ số thập phân. Nên thay đổi gì?
+**Question 1.** The `unit_price` column is declared as `double`, and Java uses `Double`. The system needs to calculate totals accurate to two decimal places. What should change?
 
-**Gợi ý:** Xem xét chuyển sang `decimal`/`BigDecimal` hoặc số nguyên đơn vị nhỏ nhất với scale/currency xác định. Phải xử lý migration dữ liệu, quy tắc làm tròn và kiểm tra dữ liệu cũ; thay kiểu Java đơn thuần không chuyển đổi schema hiện tại.
+**Hint:** Consider switching to `decimal`/`BigDecimal` or an integer in the smallest currency unit with explicit scale/currency. You must handle data migration, rounding rules, and legacy data checks; changing the Java type alone does not alter the existing schema.
 
-**Câu 2.** Cột `sku ascii` nhận chuỗi `"CÀ-PHÊ-01"`. Vì sao có thể gặp lỗi?
+**Question 2.** An `sku ascii` column receives the string `"CÀ-PHÊ-01"`. Why might an error occur?
 
-**Gợi ý:** Ký tự có dấu ngoài ASCII. Nếu nghiệp vụ cho phép mã Unicode, đổi thiết kế sang `text`; nếu mã được quy định ASCII, chuẩn hóa/validate input trước khi ghi.
+**Hint:** Accented characters fall outside ASCII. If the domain allows Unicode codes, change the design to `text`; if codes are restricted to ASCII, normalize/validate input before writing.
 
-**Câu 3.** Với `boolean`, làm sao phân biệt khách đã từ chối xác minh với khách chưa từng được hỏi?
+**Question 3.** With `boolean`, how do you distinguish a customer who declined verification from one who has never been asked?
 
-**Gợi ý:** Dùng `Boolean` có thể `null` hoặc một mô hình trạng thái rõ ràng; không mặc định `false` mang cả hai nghĩa.
+**Hint:** Use a nullable `Boolean` or an explicit status model; do not let `false` default to both meanings.
 
-**Câu 4.** Khi đọc `blob`, vì sao không nên luôn gọi `buffer.array()`?
+**Question 4.** When reading a `blob`, why should you not always call `buffer.array()`?
 
-**Gợi ý:** Buffer có thể là direct/read-only và không có backing array truy cập được. Có thể dùng `asReadOnlyBuffer()`/`duplicate()` rồi đọc đúng `remaining()` byte.
+**Hint:** The buffer may be direct or read-only without an accessible backing array. Use `asReadOnlyBuffer()`/`duplicate()` and read exactly `remaining()` bytes.
 
-**Câu 5.** Một bảng có partition key `is_active boolean` và chứa hàng triệu sản phẩm. Thêm `quality_grade tinyint` vào clustering key có giúp phân tán dữ liệu sang nhiều partition không?
+**Question 5.** A table has partition key `is_active boolean` and holds millions of products. Does adding `quality_grade tinyint` to the clustering key distribute data across many partitions?
 
-**Gợi ý:** Không. Clustering key chỉ sắp xếp/phân biệt hàng trong partition; số partition theo `is_active` vẫn rất ít. Cần thiết kế lại partition key theo mẫu truy vấn.
+**Hint:** No. A clustering key only sorts/distinguishes rows within a partition; the number of partitions by `is_active` remains tiny. You must redesign the partition key based on query patterns.
 
-**Câu 6.** CQL `counter` được ánh xạ khi đọc thành `Long`. Có thể xử lý tăng counter bằng `save()` một entity với `count = count + 1` rồi retry tự do không?
+**Question 6.** CQL `counter` maps to `Long` when read. Can you increment a counter by calling `save()` on an entity with `count = count + 1` and retrying freely?
 
-**Gợi ý:** Không. Counter dùng phép tăng/giảm riêng và retry có thể tăng lặp. Cần API/câu CQL đúng ngữ nghĩa và xác định mức chính xác mà nghiệp vụ yêu cầu.
+**Hint:** No. Counters use dedicated increment/decrement operations, and retries can double-count. Use the semantically appropriate API/CQL statement and determine the accuracy level required by the business.
 
-## Tổng kết
+## Summary
 
-Ánh xạ kiểu cơ bản trong Spring Data Cassandra bắt đầu từ việc chọn **kiểu CQL đúng ngữ nghĩa dữ liệu**: số nguyên cố định hoặc `varint` cho số đếm, `decimal`/`BigDecimal` cho số thập phân cần chính xác, `boolean`/`Boolean` cho trạng thái logic, `text`/`String` cho Unicode và `blob`/`ByteBuffer` cho byte.
+Mapping basic types in Spring Data Cassandra starts with choosing the **CQL type that fits data semantics**: fixed-width integers or `varint` for counts, `decimal`/`BigDecimal` for exact decimals, `boolean`/`Boolean` for logical states, `text`/`String` for Unicode, and `blob`/`ByteBuffer` for bytes.
 
-Một mapping đúng cần thống nhất **schema CQL, kiểu Java, codec/converter, giá trị null và quy tắc nghiệp vụ**. Sau đó mới cân nhắc đường truy vấn qua repository hoặc `CassandraTemplate`, thiết kế partition key, consistency, paging và hiệu năng. Khi các tầng này đồng nhất, ứng dụng có thể đọc–ghi dữ liệu Cassandra ổn định và tránh lỗi tinh vi do sai kiểu, mất độ chính xác hoặc xử lý byte không chính xác.
+A sound mapping aligns **CQL schema, Java types, codecs/converters, null handling, and business rules**. Only then should you evaluate query paths via repositories or `CassandraTemplate`, partition key design, consistency, paging, and performance. When all these layers align, your application can read and write Cassandra data reliably and avoid subtle bugs caused by type mismatches, precision loss, or improper byte handling.

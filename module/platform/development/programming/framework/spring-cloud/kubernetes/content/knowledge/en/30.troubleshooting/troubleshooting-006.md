@@ -1,74 +1,74 @@
-# Chọn sai địa chỉ, cổng hoặc giao thức
+# Selecting the Wrong Address, Port, or Protocol
 
-Một Service có tên đúng và một danh sách instance không rỗng vẫn chưa đủ để gọi được ứng dụng. Client có thể ghép Pod IP với cổng Service, chọn cổng quản trị thay cổng nghiệp vụ hoặc dùng HTTPS tới một listener chỉ hiểu HTTP.
+A Service with the right name and a non-empty instance list is still not enough to call an application successfully. A client may pair a Pod IP with the Service port, pick the management port instead of the business port, or send HTTPS to a listener that only speaks HTTP.
 
-Trong chương **Chẩn đoán sự cố** của module **SPRING_CLOUD_KUBERNETES**, bài học này hướng dẫn đối chiếu đích gọi thực tế với DNS, Service, EndpointSlice và listener của ứng dụng Spring. Phạm vi bao gồm DiscoveryClient, Spring Cloud LoadBalancer, Configuration Watcher, cấu hình địa chỉ từ ConfigMap/Secret và đường probe sức khỏe Pod.
+In the **Troubleshooting** chapter of the **SPRING_CLOUD_KUBERNETES** module, this lesson guides you through cross-checking the actual call target against DNS, Service, EndpointSlice, and the Spring application's listeners. Scope covers `DiscoveryClient`, Spring Cloud LoadBalancer, Configuration Watcher, address configuration from ConfigMaps/Secrets, and Pod health probe paths.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt địa chỉ Service, Pod, gateway và loopback.
-- Ghép đúng loại địa chỉ với cổng tương ứng.
-- Tách HTTP/HTTPS khỏi giao thức vận chuyển TCP.
-- Kiểm tra cổng được DiscoveryClient hoặc LoadBalancer lựa chọn.
-- Xác định vị trí kết thúc TLS và lỗi định danh chứng thư.
-- Chẩn đoán đường nghiệp vụ và đường quản trị bằng bằng chứng từ đúng client.
+- Distinguish Service, Pod, gateway, and loopback addresses.
+- Match each address type with its corresponding port.
+- Separate HTTP/HTTPS from the underlying TCP transport protocol.
+- Inspect the port chosen by `DiscoveryClient` or LoadBalancer.
+- Identify where TLS terminates and diagnose certificate identity errors.
+- Troubleshoot both business and management paths with evidence from the right client.
 
-Ví dụ sử dụng Spring Boot 3.5 và tài liệu Spring Cloud Kubernetes 3.3. Namespace, địa chỉ IP và hostname đều mang tính minh họa. `cluster.local` chỉ là domain dùng trong ví dụ; cụm thực tế có thể cấu hình domain khác.
+Examples use Spring Boot 3.5 and Spring Cloud Kubernetes 3.3 documentation. Namespaces, IP addresses, and hostnames are illustrative. `cluster.local` is only an example domain; real clusters may use a different domain.
 
-## 1. Mô tả đích gọi bằng một bộ thông tin đầy đủ
+## 1. Describe the Call Target with a Complete Set of Fields
 
-Không ghi một sự cố chỉ là “gọi catalog bị lỗi”. Ghi ít nhất:
+Do not describe an incident merely as "calling catalog failed". Record at least:
 
 ```text
-scheme       = http hoặc https
+scheme       = http or https
 logical name = catalog
-host         = hostname hoặc IP sau bước chọn đích
-port         = cổng của địa chỉ đó
-path         = đường mà server thực sự nhận
+host         = hostname or IP after target selection
+port         = port of that address
+path         = path the server actually receives
 method       = GET, POST, ...
-source       = Pod/client nào đang gọi
-route        = qua Service, Pod trực tiếp, gateway hay proxy
-TLS identity = hostname/danh tính cần được xác minh nếu có
+source       = which Pod/client is calling
+route        = via Service, direct Pod, gateway, or proxy
+TLS identity = hostname/identity to verify if applicable
 ```
 
-Ví dụ hai đích dưới đây có thể cùng dẫn đến một ứng dụng nhưng qua hai đường khác nhau:
+For example, the two targets below may reach the same application over two different paths:
 
 ```text
 http://catalog.apps.svc.cluster.local:80/api/items
 http://10.42.1.17:8080/api/items
 ```
 
-Không được hoán đổi cổng chỉ vì hai đích cùng liên quan tới `catalog`:
+Never swap ports merely because both targets relate to `catalog`:
 
 ```text
 http://10.42.1.17:80/api/items
 ```
 
-Đích cuối có thể sai nếu Pod chỉ lắng nghe 8080 và cổng 80 là cổng của Service.
+The final target is wrong if the Pod only listens on 8080 and port 80 is the Service port.
 
-Nếu thêm gateway, đích bên ngoài lại có thể khác cả host, scheme và path:
+If a gateway is added, the external target can differ in host, scheme, and path:
 
 ```text
 https://api.example.test/catalog/api/items
 ```
 
-Cần biết gateway chuyển tiếp tới đâu và có rewrite path hay không. Không dùng URL bên ngoài để suy ra trực tiếp giao thức của listener trong Pod.
+Know where the gateway forwards and whether it rewrites paths. Do not use the external URL to infer the protocol of the listener inside the Pod directly.
 
-## 2. Dựng một topology chuẩn để đối chiếu
+## 2. Build a Reference Topology for Comparison
 
-Giả sử ứng dụng catalog có:
+Suppose the `catalog` application has:
 
-| Thành phần | Giá trị minh họa |
+| Component | Illustrative value |
 |---|---|
 | Namespace | `apps` |
 | Service | `catalog` |
-| Listener nghiệp vụ trong Pod | HTTP trên 8080 |
-| Listener quản trị trong Pod | HTTP trên 9090 |
-| Base path quản trị | `/manage` |
-| Service port nghiệp vụ | 80 → Pod 8080 |
-| Service port quản trị | 9090 → Pod 9090 |
+| Business listener in Pod | HTTP on 8080 |
+| Management listener in Pod | HTTP on 9090 |
+| Management base path | `/manage` |
+| Business Service port | 80 → Pod 8080 |
+| Management Service port | 9090 → Pod 9090 |
 
-**Cấu hình Spring Boot:**
+**Spring Boot configuration:**
 
 ```yaml
 server:
@@ -86,9 +86,9 @@ management:
           - refresh
 ```
 
-Ứng dụng phải có thành phần cung cấp endpoint tương ứng và chính sách truy cập thích hợp. Đoạn cấu hình này chỉ minh họa vị trí listener/path, không tự thiết lập authentication, TLS hoặc giới hạn mạng.
+The application must include the components providing the corresponding endpoints and appropriate access policies. This snippet only illustrates listener/path placement; it does not set up authentication, TLS, or network boundaries.
 
-**Phần khai báo port trong container của Pod:**
+**Container port declarations in the Pod:**
 
 ```yaml
 ports:
@@ -98,9 +98,9 @@ ports:
     containerPort: 9090
 ```
 
-`containerPort` mô tả port của container; nó không làm một tiến trình tự mở socket. Listener thực tế phải do ứng dụng tạo trên đúng địa chỉ bind và đúng cổng.
+`containerPort` documents the container ports; it does not make a process open a socket automatically. The actual listener must be opened by the application on the right bind address and port.
 
-**Service minh họa:**
+**Illustrative Service:**
 
 ```yaml
 apiVersion: v1
@@ -124,82 +124,82 @@ spec:
       targetPort: management
 ```
 
-Service này phải chọn đúng Pod có label `app: catalog`. Hai `targetPort` kiểu tên được đối chiếu với named port trong Pod.
+This Service must select the right Pods labeled `app: catalog`. Both named `targetPort` entries resolve against the named ports in the Pod.
 
 ```mermaid
 flowchart LR
-    C[Client trong cluster] -->|HTTP catalog:80| S[Service catalog]
+    C[In-cluster client] -->|HTTP catalog:80| S[Service catalog]
     S -->|targetPort app| A[Pod HTTP 8080]
-    O[Đường quản trị được phép] -->|HTTP catalog:9090| S
+    O[Authorized management path] -->|HTTP catalog:9090| S
     S -->|targetPort management| M[Pod management 9090]
-    D[Client chọn Pod trực tiếp] -->|HTTP Pod IP:8080| A
+    D[Direct Pod-selecting client] -->|HTTP Pod IP:8080| A
 ```
 
-Trong môi trường thật, có thể tách Service quản trị để áp dụng policy rõ hơn. Dù chọn một hay nhiều Service, cần ngăn đường quản trị bị công khai ngoài chủ ý.
+In real environments, you can split out a separate management Service for clearer policy enforcement. Whether using one or multiple Services, prevent the management path from being exposed unintentionally.
 
-## 3. Hiểu port và targetPort theo địa chỉ đang dùng
+## 3. Understand `port` and `targetPort` by Address Type
 
-| Đường gọi | Cổng cần dùng trong ví dụ | Lý do |
+| Call path | Port needed in example | Reason |
 |---|---:|---|
-| DNS/ClusterIP của Service catalog cho nghiệp vụ | 80 | Đây là port Service cung cấp |
-| Pod IP trực tiếp cho nghiệp vụ | 8080 | Không đi qua phép chuyển port của Service |
-| DNS/ClusterIP cho management | 9090 | Service có port quản trị 9090 |
-| Pod IP trực tiếp cho management | 9090 | Listener quản trị của Pod |
-| HTTP probe trực tiếp vào Pod | Port listener được chọn | Không tự dùng Service port 80 |
+| DNS/ClusterIP of Service `catalog` for business | 80 | Port exposed by the Service |
+| Direct Pod IP for business | 8080 | Does not traverse Service port mapping |
+| DNS/ClusterIP for management | 9090 | Service exposes management port 9090 |
+| Direct Pod IP for management | 9090 | Pod's management listener |
+| Direct HTTP probe to Pod | Selected listener port | Does not automatically use Service port 80 |
 
-Kubernetes cho phép `port` và `targetPort` khác nhau, đồng thời hỗ trợ named port; xem [Service](https://kubernetes.io/docs/concepts/services-networking/service/).
+Kubernetes allows `port` and `targetPort` to differ and supports named ports; see [Service](https://kubernetes.io/docs/concepts/services-networking/service/).
 
-Với Service có selector, EndpointSlice cho biết tập địa chỉ backend và port tương ứng. Đừng chỉ xem Service rồi giả định endpoint đã được tạo đúng.
+For selector-based Services, EndpointSlices reveal the backend address set and resolved ports. Do not look only at the Service and assume endpoints were generated properly.
 
-Nếu dùng `targetPort: app` nhưng một thế hệ Pod thiếu named port đó hoặc ánh xạ sang giá trị không mong muốn, kiểm tra EndpointSlice thực tế và Pod template. Một rollout có thể đang trộn nhiều cấu hình port.
+If `targetPort: app` is used while one Pod generation lacks that named port or maps it unexpectedly, inspect the live EndpointSlice and Pod template. A rollout may be mixing multiple port configurations.
 
-Tương tự, `targetPort: 8080` không có nghĩa Java đang nghe 8080. Một biến môi trường hoặc tham số startup có thể làm listener đổi sang 8081 trong khi manifest vẫn mô tả cấu hình cũ.
+Likewise, `targetPort: 8080` does not mean Java is listening on 8080. An environment variable or startup flag could move the listener to 8081 while the manifest still describes the old configuration.
 
-## 4. Chọn đúng loại địa chỉ và phạm vi DNS
+## 4. Choose the Right Address Type and DNS Scope
 
-### 4.1. Tên ngắn phụ thuộc namespace của caller
+### 4.1. Short Names Depend on the Caller's Namespace
 
-Tên `catalog` trong một Pod thuộc namespace khác có thể tìm Service cùng tên ở namespace của caller, hoặc không phân giải được như mong đợi.
+The name `catalog` inside a Pod in another namespace may resolve to a same-named Service in the caller's namespace or fail to resolve as expected.
 
-Để kiểm tra rõ đích trong ví dụ, dùng:
+To test the exact target in the example, use:
 
 ```text
 catalog.apps.svc.cluster.local
 ```
 
-DNS thông thường của Service và headless Service có hành vi khác nhau; tham khảo [DNS for Services and Pods](https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/).
+Regular Service DNS and headless Services behave differently; refer to [DNS for Services and Pods](https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/).
 
-Tên đầy đủ giúp giảm nhầm namespace, nhưng vẫn cần đúng cluster domain, cấu hình DNS của Pod và môi trường thực thi. Một hostname nội bộ cluster thường không dùng được nguyên trạng từ máy bên ngoài nếu không có đường DNS/mạng tương ứng.
+An FQDN reduces namespace confusion, though it still requires the right cluster domain, Pod DNS config, and execution environment. A cluster-internal hostname generally does not work as-is from an external machine without a corresponding DNS/network path.
 
-### 4.2. Loopback không đại diện cho Service
+### 4.2. Loopback Does Not Represent the Service
 
-`localhost` hoặc `127.0.0.1` là network namespace hiện tại. Các container trong cùng Pod chia sẻ mạng nên có thể dùng loopback cho listener cùng Pod; một Pod khác không đi tới ứng dụng catalog bằng localhost của nó.
+`localhost` or `127.0.0.1` is the current network namespace. Containers within the same Pod share networking and can use loopback for same-Pod listeners; another Pod cannot reach the `catalog` application via its own localhost.
 
-Nếu curl bên trong Pod server tới localhost thành công nhưng từ Pod client thất bại, kiểm tra địa chỉ bind. Ứng dụng chỉ nghe `127.0.0.1:8080` không tự nhận kết nối tới Pod IP.
+If `curl` inside the server Pod succeeds against localhost while calls from a client Pod fail, check the bind address. An application listening only on `127.0.0.1:8080` will not accept connections to the Pod IP.
 
-Không đổi Service targetPort để chữa một listener bind sai địa chỉ. Xác minh cấu hình server và yêu cầu mạng của ứng dụng trước.
+Do not change a Service `targetPort` to work around a listener bound to the wrong address. Verify the server configuration and application network requirements first.
 
-### 4.3. Headless Service không tạo phép chuyển port qua ClusterIP
+### 4.3. Headless Services Do Not Perform ClusterIP Port Mapping
 
-Với headless Service, DNS có thể trả địa chỉ Pod trực tiếp. Không mang giả định “Service 80 chuyển sang Pod 8080” của topology ClusterIP thông thường sang đường đó.
+With a headless Service, DNS can return Pod addresses directly. Do not carry over the "Service 80 forwards to Pod 8080" assumption of a standard ClusterIP topology to that path.
 
-Kiểm tra port thực tế từ cơ chế discovery/SRV hoặc endpoint được dùng. Việc phân giải được nhiều Pod IP chưa cho biết nên kết nối port nào.
+Check the actual port via discovery/SRV records or the active endpoint. Resolving multiple Pod IPs alone does not tell you which port to connect to.
 
-Không đổi sang headless chỉ để tránh một lỗi Service mà chưa xem consumer có hiểu cách chọn endpoint và port tương ứng không.
+Do not switch to headless merely to avoid a Service issue without verifying whether consumers know how to pick endpoints and ports properly.
 
-### 4.4. Địa chỉ bên ngoài và ExternalName
+### 4.4. External Addresses and ExternalName
 
-Một `ExternalName` có thể dẫn tới tên DNS bên ngoài, không phải Pod trong cluster. Các giả định về targetPort, readiness hoặc đường mạng nội bộ cần được xem lại theo loại đích.
+An `ExternalName` can point to an external DNS name rather than an in-cluster Pod. Assumptions about `targetPort`, readiness, or internal network paths must be revisited for that target type.
 
-Khi chuyển host từ Service DNS sang một hostname khác, xét cả HTTP Host và TLS identity. Địa chỉ trả về từ discovery không tự bảo đảm chứng thư của phía nhận phù hợp với tên mới.
+When switching hostnames from Service DNS to another hostname, consider both the HTTP `Host` header and TLS identity. An address returned by discovery does not guarantee the receiver's certificate matches the new name.
 
-## 5. Kiểm tra cổng mà DiscoveryClient thực sự trả về
+## 5. Check Which Port DiscoveryClient Actually Returns
 
-### 5.1. Nhiều port cần có lựa chọn rõ ràng
+### 5.1. Multiple Ports Require an Explicit Selection
 
-Trong Spring Cloud Kubernetes 3.3, lựa chọn port của discovery có xét label `primary-port-name`, cấu hình `spring.cloud.kubernetes.discovery.primary-port-name` và các bước fallback. Xem [DiscoveryClient for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/discovery-client.html).
+In Spring Cloud Kubernetes 3.3, discovery port selection considers the `primary-port-name` label, `spring.cloud.kubernetes.discovery.primary-port-name`, and fallback steps. See [DiscoveryClient for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/discovery-client.html).
 
-Ví dụ Service đã đặt:
+The example Service sets:
 
 ```yaml
 metadata:
@@ -207,7 +207,7 @@ metadata:
     primary-port-name: http
 ```
 
-Một cấu hình client có thể nêu port name:
+A client configuration may specify the port name:
 
 ```yaml
 spring:
@@ -219,15 +219,15 @@ spring:
         primary-port-name: http
 ```
 
-Label trên Service và property của client không phải hai nguồn có thể bỏ qua thứ tự ưu tiên. Đối chiếu quy tắc của đúng implementation/version khi chúng mâu thuẫn.
+The Service label and client property are not sources whose precedence can be ignored. Cross-check the exact rules of your implementation/version if they conflict.
 
-Tên port `http` trong ví dụ là port name của Service/endpoint cần chọn. Không nhầm nó với named `targetPort` là `app` của container.
+The port name `http` in the example is the Service/endpoint port name to select. Do not confuse it with the container's named `targetPort` `app`.
 
-Đừng sửa lỗi bằng cách đảo thứ tự danh sách port rồi dựa vào fallback “phần tử đầu”. Thay đổi manifest, thư viện hoặc controller có thể làm giả định đó không còn đúng.
+Do not fix errors by reordering the port list and relying on a "first element" fallback. Changes to manifests, libraries, or controllers can break that assumption.
 
-### 5.2. Quan sát ServiceInstance thay vì chỉ xem danh sách tên
+### 5.2. Inspect `ServiceInstance` Instead of Only Listing Names
 
-Đoạn chẩn đoán rút gọn, chạy có kiểm soát trong kênh nội bộ:
+Abbreviated diagnostic snippet, run safely in an internal channel:
 
 ```java
 for (ServiceInstance instance : discoveryClient.getInstances("catalog")) {
@@ -242,24 +242,24 @@ for (ServiceInstance instance : discoveryClient.getInstances("catalog")) {
 }
 ```
 
-`ServiceInstance` thuộc Spring Cloud Client Discovery; `discoveryClient` và `log` ở đây là các đối tượng đã được inject/khởi tạo trong ứng dụng.
+`ServiceInstance` belongs to Spring Cloud Client Discovery; `discoveryClient` and `log` here are beans/loggers already injected or initialized in the application.
 
-Không dump toàn bộ metadata, token hoặc cấu hình client. Host/IP là metadata nội bộ và chỉ nên ghi trong phạm vi quan sát phù hợp.
+Do not dump full metadata, tokens, or client configuration. Host/IP values are internal metadata and should be logged only within appropriate observability boundaries.
 
-Đối chiếu bộ `host/port/secure` với listener thật. Với đường Pod trực tiếp của topology mẫu, đích nghiệp vụ cần tới Pod IP và port backend 8080. Nếu client trả Pod IP nhưng port 80 hoặc 9090, cần tìm quy tắc, metadata hoặc khác biệt implementation làm tạo ra bộ đó.
+Compare the `host/port/secure` tuple against real listeners. In the direct-Pod path of the sample topology, the business target needs the Pod IP and backend port 8080. If the client returns Pod IP with port 80 or 9090, find the rule, metadata, or implementation difference producing that tuple.
 
-Danh sách candidate chưa chứng minh instance nào đã nhận một request. Ghi thêm đích cuối được LoadBalancer/HTTP client sử dụng, ở mức instrumentation không chứa header hoặc query nhạy cảm.
+The candidate list does not prove which instance received a given request. Also log the final target selected by LoadBalancer/HTTP client, at an instrumentation level free of sensitive headers or query parameters.
 
-## 6. Phân biệt LoadBalancer mode POD và SERVICE
+## 6. Distinguish LoadBalancer `POD` and `SERVICE` Modes
 
-Các starter Kubernetes LoadBalancer có chế độ `POD` và `SERVICE`; xem [LoadBalancer for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/load-balancer.html).
+Kubernetes LoadBalancer starters support `POD` and `SERVICE` modes; see [LoadBalancer for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/load-balancer.html).
 
-| Chế độ | Cách cần suy luận về đích |
+| Mode | How to reason about the target |
 |---|---|
-| POD | Dùng các instance từ DiscoveryClient; đối chiếu địa chỉ/port backend |
-| SERVICE | Chọn Kubernetes Service và dựng đích theo DNS/port Service |
+| POD | Uses instances from `DiscoveryClient`; check backend address/port |
+| SERVICE | Selects Kubernetes Service and constructs target via Service DNS/port |
 
-Ví dụ cho POD:
+Example for `POD`:
 
 ```yaml
 spring:
@@ -271,7 +271,7 @@ spring:
         primary-port-name: http
 ```
 
-Ví dụ thay thế cho SERVICE:
+Alternative example for `SERVICE`:
 
 ```yaml
 spring:
@@ -283,131 +283,131 @@ spring:
         cluster-domain: cluster.local
 ```
 
-Đây là hai lựa chọn thay thế trong ví dụ, không phải hai đoạn phải ghép rồi kỳ vọng cùng có hiệu lực.
+These are two alternative configurations in the example, not two blocks to combine and expect both to take effect.
 
-`discovery.primary-port-name` và `loadbalancer.port-name` phục vụ những bước lựa chọn khác nhau. Kiểm tra bean/starter thực tế và mode đang dùng trước khi đổi property.
+`discovery.primary-port-name` and `loadbalancer.port-name` serve different selection steps. Check the actual bean/starter and active mode before changing properties.
 
-Với URL logical như `http://catalog/api/items` trên client `@LoadBalanced`, hostname là service ID để bộ chọn đích xử lý. Với WebClient thông thường gọi `http://catalog.apps.svc.cluster.local:80/api/items`, DNS của môi trường xử lý hostname.
+With a logical URL such as `http://catalog/api/items` on a `@LoadBalanced` client, the hostname is a service ID processed by the target selector. With a plain `WebClient` calling `http://catalog.apps.svc.cluster.local:80/api/items`, the environment's DNS resolves the hostname.
 
-Không mặc định một URL có tên Service sẽ dùng Spring Cloud LoadBalancer nếu client chưa được cấu hình tương ứng. Ngược lại, đừng đưa một URL DNS đầy đủ vào client coi host là logical service ID mà chưa biết nó sẽ tra cứu tên đó ra sao.
+Do not assume a URL containing a Service name uses Spring Cloud LoadBalancer if the client is not configured for it. Conversely, do not feed a full DNS URL into a client that treats the host as a logical service ID without checking how it looks up that name.
 
-Chuyển mode có thể thay đổi đường mạng, nơi chọn backend và cách TLS được áp dụng. Nó cần kiểm chứng, không phải một nút chữa mọi lỗi kết nối.
+Switching modes can change network paths, where backends are chosen, and how TLS is applied. It requires verification, not treating it as a fix-all switch for every connection error.
 
-## 7. Tách TCP, HTTP và HTTPS
+## 7. Separate TCP, HTTP, and HTTPS
 
-### 7.1. Port number và tên port không bật TLS
+### 7.1. Port Numbers and Port Names Do Not Enable TLS
 
-Trong Service, `protocol: TCP` nói về giao thức vận chuyển. Cả HTTP và HTTPS đều có thể chạy trên TCP.
+In a Service, `protocol: TCP` refers to the transport protocol. Both HTTP and HTTPS can run over TCP.
 
-Các trường hợp sau không tương đương:
+The following cases are not equivalent:
 
 ```text
-TCP port 443 đang mở
-HTTP trên port 443
-HTTPS trên port 443
-HTTPS trên port 8443
+TCP port 443 is open
+HTTP on port 443
+HTTPS on port 443
+HTTPS on port 8443
 ```
 
-Gắn tên `https`, port 443 hoặc metadata `secured` không làm ứng dụng tự tạo TLS listener. `appProtocol` là thông tin gợi ý cho implementation, không phải thao tác bật mã hóa tại server.
+Adding the name `https`, port 443, or `secured` metadata does not make an application create a TLS listener. `appProtocol` is a hint for implementations, not an instruction enabling encryption on the server.
 
-Một số quy tắc discovery suy ra secure từ metadata/tên hoặc số port. Vì vậy, thông tin không phản ánh listener có thể khiến client dùng sai scheme. Phải làm nhất quán cấu hình client, metadata và giao thức thực tế.
+Some discovery rules infer `secure` from metadata/names or port numbers. Consequently, metadata that does not reflect the real listener can cause the client to pick the wrong scheme. Keep client config, metadata, and the actual listener protocol consistent.
 
-### 7.2. HTTPS gọi vào HTTP
+### 7.2. Calling HTTP with HTTPS
 
-Ví dụ server chỉ hiểu HTTP trên 8080 nhưng client dùng:
+For example, the server speaks only HTTP on 8080, but the client uses:
 
 ```text
 https://10.42.1.17:8080/api/items
 ```
 
-Client có thể báo lỗi TLS như không nhận diện bản ghi SSL, sai phiên bản giao thức hoặc kết nối bị đóng. Nội dung lỗi thay đổi theo client/server, nên phải xác minh listener thay vì suy từ một chuỗi lỗi duy nhất.
+The client may report TLS errors such as unrecognized SSL record, wrong protocol version, or connection closed. Error wording varies by client/server, so verify the listener instead of guessing from one error string.
 
-Tăng timeout không biến một HTTP listener thành HTTPS. Sửa scheme/route hoặc cấu hình TLS đúng theo thiết kế.
+Raising timeouts will not turn an HTTP listener into HTTPS. Fix the scheme/route or TLS configuration per design.
 
-### 7.3. HTTP gọi vào TLS
+### 7.3. Calling TLS with Plain HTTP
 
-Nếu server yêu cầu TLS trên 8443 nhưng client gửi HTTP rõ:
+If the server requires TLS on 8443 while the client sends plain HTTP:
 
 ```text
 http://10.42.1.17:8443/api/items
 ```
 
-Có thể nhận reset, phản hồi báo cần TLS hoặc lỗi giao thức khác. Dù TCP kết nối được, request chưa đi qua đúng lớp giao thức.
+You may see connection resets, responses indicating TLS is required, or other protocol errors. Even though TCP connects, the request does not pass the right protocol layer.
 
-Cổng 443 chuyển tiếp tới 8443 chỉ có nghĩa TLS hoạt động nếu listener hoặc proxy tương ứng thực sự xử lý TLS. Service chuyển TCP không tự chuyển HTTP thành HTTPS hoặc ngược lại.
+Port 443 forwarding to 8443 only means TLS works if the target listener or proxy actually handles TLS. A Service forwarding TCP does not convert HTTP into HTTPS or vice versa.
 
-### 7.4. HTTP/2 và gRPC cần thêm điều kiện tương thích
+### 7.4. HTTP/2 and gRPC Require Additional Compatibility Conditions
 
-Đúng scheme chưa đủ cho mọi client. gRPC, HTTP/2 có TLS và h2c cần listener/proxy hỗ trợ đúng mô hình. Một server trả HTTP/1.1 hợp lệ không chứng minh đường gRPC hoạt động.
+The right scheme alone is not enough for every client. gRPC, HTTP/2 over TLS, and h2c require listeners/proxies supporting the right model. A server returning valid HTTP/1.1 does not prove the gRPC path works.
 
-Chỉ thêm cấu hình HTTP/2 khi ứng dụng có nhu cầu và đã xác định chặng nào cần nó; không dùng như phép thử ngẫu nhiên cho một lỗi TCP hoặc port mapping.
+Add HTTP/2 configuration only when the application needs it and you know which hop requires it; do not use it as a random trial for a TCP or port-mapping error.
 
-## 8. Xác định nơi kết thúc TLS và danh tính cần xác minh
+## 8. Identify Where TLS Terminates and Which Identity Must Be Verified
 
-### 8.1. TLS ở gateway khác TLS trong Pod
+### 8.1. TLS at the Gateway Differs from TLS in the Pod
 
-Một topology thường gặp:
+A common topology:
 
 ```mermaid
 flowchart LR
-    C[Caller] -->|HTTPS 443| G[Gateway kết thúc TLS]
-    G -->|HTTP nội bộ theo thiết kế| S[Service port 80]
+    C[Caller] -->|HTTPS 443| G[TLS-terminating gateway]
+    G -->|Internal HTTP per design| S[Service port 80]
     S --> A[Pod HTTP 8080]
 ```
 
-Client bên ngoài dùng HTTPS không chứng minh Pod cũng phải nhận HTTPS. Nếu yêu cầu bảo mật đòi mã hóa tới backend, cần cấu hình một chặng TLS/mTLS tương ứng, không chỉ đổi label discovery.
+External clients using HTTPS do not prove the Pod must also accept HTTPS. If security requirements demand encryption all the way to the backend, configure a matching TLS/mTLS hop rather than merely changing discovery labels.
 
-Ingress có vai trò routing và có thể kết thúc TLS theo cấu hình/controller; xem [Ingress](https://kubernetes.io/docs/concepts/services-networking/ingress/). Hành vi upstream cụ thể cần kiểm tra ở implementation đang dùng.
+Ingress handles routing and can terminate TLS per configuration/controller; see [Ingress](https://kubernetes.io/docs/concepts/services-networking/ingress/). Specific upstream behavior must be checked in the active implementation.
 
-Tương tự, mesh có thể bảo vệ kênh giữa proxy trong khi ứng dụng nói HTTP với proxy cục bộ. Kiểm tra từng chặng và policy thực tế trước khi buộc Java client tự mở một lớp TLS không phù hợp.
+Likewise, a mesh may secure proxy-to-proxy traffic while the application speaks HTTP to its local proxy. Inspect each hop and actual policy before forcing the Java client to open an inappropriate TLS layer.
 
-### 8.2. Trust chain và hostname là hai kiểm tra khác nhau
+### 8.2. Trust Chain and Hostname Are Two Separate Checks
 
-Khi đã dùng đúng TLS listener, vẫn có thể gặp:
+Even when hitting the right TLS listener, you can still encounter:
 
-| Dấu hiệu | Hướng kiểm tra |
+| Symptom | Investigation direction |
 |---|---|
-| Không xây dựng được chuỗi trust | CA/trust store và chứng thư trung gian |
-| Hostname không khớp | Tên trong URL so với SAN của chứng thư |
-| Chứng thư hết hạn hoặc chưa có hiệu lực | Thời hạn và đồng hồ liên quan |
-| Server yêu cầu client certificate | mTLS, danh tính client và cấu hình key material |
-| SNI dẫn đến sai chứng thư/backend | Hostname được gửi trong TLS handshake và route |
+| Unable to build trust chain | CA/truststore and intermediate certificates |
+| Hostname mismatch | Name in URL vs. certificate SANs |
+| Certificate expired or not yet valid | Validity dates and relevant clocks |
+| Server requires client certificate | mTLS, client identity, and key material configuration |
+| SNI leads to wrong certificate/backend | Hostname sent during TLS handshake and routing |
 
-Nếu chứng thư chứa DNS của Service nhưng client chuyển sang Pod IP, kiểm tra hostname có thể thất bại dù CA đúng. Thêm CA không giải quyết việc tên trong URL không thuộc danh tính chứng thư.
+If the certificate covers the Service DNS name while the client switches to a Pod IP, hostname verification can fail even with the right CA. Adding a CA will not fix a URL name absent from the certificate identity.
 
-Không tắt hostname verification hoặc đặt trust-all để làm phép thử thành một bản sửa production. Sửa đường định danh, chứng thư hoặc cơ chế chọn đích theo kiến trúc.
+Never disable hostname verification or enable trust-all to turn a test into a production fix. Fix identity routing, certificates, or target selection per architecture.
 
-### 8.3. Kiểm tra một IP nhưng giữ đúng hostname TLS
+### 8.3. Test One IP While Preserving TLS Hostname
 
-Ví dụ riêng cho backend TLS trên 8443, có chứng thư phù hợp với hostname trong URL:
+Dedicated example for a TLS backend on 8443 holding a certificate matching the URL hostname:
 
 ```bash
 curl --silent --show-error --connect-timeout 2 --max-time 5 --cacert "$CA_CERT" --resolve catalog.apps.svc.cluster.local:8443:10.42.1.17 --output /dev/null --write-out 'status=%{http_code}' https://catalog.apps.svc.cluster.local:8443/api/items
 ```
 
-`--resolve` thay kết quả tra địa chỉ cho cặp host/port đó, trong khi URL vẫn dùng hostname để xử lý HTTP/TLS. Xem [curl manual](https://curl.se/docs/manpage.html).
+`--resolve` overrides address resolution for that host/port pair while the URL retains the hostname for HTTP/TLS handling. See [curl manual](https://curl.se/docs/manpage.html).
 
-Ví dụ này không áp dụng nguyên trạng cho topology HTTP 8080 ở phần đầu. Nó là phép kiểm tra một TLS backend đã được thiết lập riêng.
+This example does not apply verbatim to the HTTP 8080 topology at the start. It tests a separately configured TLS backend.
 
-Không dùng `https://PodIP` rồi chỉ thêm header `Host` và cho rằng đã giữ nguyên danh tính TLS; header HTTP không tự thay hostname/SNI được kiểm tra trong bước TLS.
+Do not use `https://PodIP` with just an added `Host` header and assume TLS identity is preserved; an HTTP header does not replace the hostname/SNI checked during TLS.
 
-Phép thử thành công giúp phân biệt lỗi DNS/chọn IP với lỗi TLS, nhưng không phải lý do ghim Pod IP động vào cấu hình production.
+A passing test separates DNS/IP-selection errors from TLS errors, but is not a reason to pin dynamic Pod IPs into production configuration.
 
-## 9. Tách cổng quản trị của Watcher và probes khỏi cổng nghiệp vụ
+## 9. Separate Watcher and Probe Management Ports from the Business Port
 
-### 9.1. Watcher phải biết đích quản trị thực tế
+### 9.1. Watcher Must Know the Actual Management Target
 
-Với topology mẫu, refresh nằm ở:
+In the sample topology, refresh resides at:
 
 ```text
-http://<địa-chỉ-instance>:9090/manage/refresh
+http://<instance-address>:9090/manage/refresh
 ```
 
-Nếu Watcher lấy port nghiệp vụ từ discovery và dùng path mặc định, nó có thể gọi HTTP 8080 với `/actuator/refresh` rồi nhận 404.
+If Watcher takes the business port from discovery and uses the default path, it may call HTTP 8080 with `/actuator/refresh` and receive 404.
 
-Spring Cloud Kubernetes 3.3 mô tả annotation management và các property của Watcher cho port/path khác mặc định; xem [Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/spring-cloud-kubernetes-configuration-watcher.html).
+Spring Cloud Kubernetes 3.3 documents management annotations and Watcher properties for non-default ports/paths; see [Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/spring-cloud-kubernetes-configuration-watcher.html).
 
-Ví dụ phần metadata Service:
+Example Service metadata snippet:
 
 ```yaml
 metadata:
@@ -415,27 +415,27 @@ metadata:
     boot.spring.io/actuator: "http://:9090/manage"
 ```
 
-Đây là dạng thông tin dành cho framework theo cơ chế được tài liệu mô tả, không phải URL đầy đủ để đưa nguyên vào curl. Phải kiểm tra URL cuối mà đúng phiên bản Watcher tạo, gồm operation refresh.
+This is a framework-facing hint in the documented format, not a complete URL to pass directly to `curl`. Verify the final URL built by your exact Watcher version, including the refresh operation.
 
-Thông tin management cần phù hợp từng ứng dụng. Một giá trị global cho Watcher có thể sai nếu các ứng dụng đích dùng cổng/path khác nhau.
+Management details must match each application. A global Watcher setting can be wrong if target applications use different ports/paths.
 
-Sau khi sửa đúng URL, caller vẫn cần authentication, authorization và đường mạng được phép. Chuyển từ 404 sang 401 không có nghĩa bản sửa URL vô ích; nó có thể cho thấy request đã tới lớp xác thực đúng và cần tiếp tục hoàn thiện credential.
+After fixing the URL, the caller still needs authentication, authorization, and an allowed network path. Moving from 404 to 401 does not mean the URL fix failed; it can indicate the request reached the right authentication layer and credentials now need completing.
 
-### 9.2. Probe thành công chưa chứng minh cổng nghiệp vụ hoạt động
+### 9.2. A Passing Probe Does Not Prove the Business Port Works
 
-Một probe gọi 9090 có thể thành công trong khi listener 8080 bind sai hoặc không nhận được kết nối. Theo dõi sức khỏe cần phản ánh khả năng phục vụ thực tế theo thiết kế.
+A probe hitting 9090 can pass while the 8080 listener is bound incorrectly or unreachable. Health monitoring must reflect real serving capability as designed.
 
-Spring Boot cho phép tách management port/base path; xem [Monitoring and Management Over HTTP](https://docs.spring.io/spring-boot/3.5/reference/actuator/monitoring.html). Kiểm tra cả cấu hình SSL riêng của management nếu có.
+Spring Boot allows separating management port/base path; see [Monitoring and Management Over HTTP](https://docs.spring.io/spring-boot/3.5/reference/actuator/monitoring.html). Check separate management SSL configuration if present.
 
-Với probe trực tiếp vào Pod, dùng port listener/named container port tương ứng. Không đặt port 80 của Service vào probe chỉ vì client nghiệp vụ gọi Service trên 80.
+For direct Pod probes, use the corresponding listener port or named container port. Do not set Service port 80 on a probe merely because business clients call the Service on 80.
 
-Nếu thêm path probe trên cổng chính để kiểm tra đường phục vụ, cập nhật policy bảo mật và cấu hình probe theo đúng path mới. Không mở toàn bộ Actuator ra ngoài để chữa một probe sai cổng.
+If you expose additional probe paths on the main port to verify the serving path, update security policies and probe configs to match the new path. Do not expose all Actuator endpoints just to fix a wrong-port probe.
 
-## 10. Thu thập bằng chứng theo thứ tự
+## 10. Collect Evidence in Order
 
-### 10.1. So sánh Service, endpoint và Pod
+### 10.1. Compare Service, Endpoints, and Pods
 
-Ví dụ Bash cho người thực hành:
+Bash example for practitioners:
 
 ```bash
 kubectl -n apps get service catalog -o yaml
@@ -444,25 +444,25 @@ kubectl -n apps get pods -l app=catalog -o wide
 kubectl -n apps logs <catalog-pod> -c catalog --since=10m --timestamps
 ```
 
-EndpointSlice chứa địa chỉ, port và điều kiện liên quan tới backend; xem [EndpointSlices](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/).
+EndpointSlices hold addresses, ports, and conditions related to backends; see [EndpointSlices](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/).
 
-Đối chiếu theo từng bộ:
+Cross-check each pair:
 
 ```text
-Service selector → Pod được chọn
+Service selector → selected Pods
 Service port name → EndpointSlice port name
-Service targetPort → port backend đã được phân giải
-Endpoint address → Pod hoặc loại đích thực tế
-Điều kiện endpoint → trạng thái phục vụ theo cấu hình
+Service targetPort → resolved backend port
+Endpoint address → Pod or actual target type
+Endpoint conditions → serving state per configuration
 ```
 
-Nếu một EndpointSlice không có địa chỉ phù hợp, đừng bắt đầu bằng cách thay scheme HTTP/HTTPS. Trước hết xác định selector, readiness và việc controller quản lý endpoint.
+If an EndpointSlice lacks matching addresses, do not start by flipping HTTP/HTTPS schemes. First check selectors, readiness, and the endpoint-managing controller.
 
-Nếu client đọc legacy Endpoints, kiểm tra cả dữ liệu mà implementation đó sử dụng thay vì chỉ một API khác. Quyền đọc resource tương ứng cũng cần phù hợp; lỗi 403 khi truy vấn chưa chứng minh địa chỉ đích sai.
+If the client reads legacy Endpoints, inspect the data that implementation uses rather than only checking the other API. Read permissions for the matching resource must also exist; a 403 on querying does not prove the target address is wrong.
 
-### 10.2. Kiểm tra từ đúng nguồn gọi
+### 10.2. Test from the Exact Caller Source
 
-Nếu container client có công cụ phù hợp:
+If the client container has appropriate tools:
 
 ```bash
 kubectl -n apps exec <client-pod> -c order-service -- getent hosts catalog.apps.svc.cluster.local
@@ -470,139 +470,139 @@ kubectl -n apps exec <client-pod> -c order-service -- curl --silent --show-error
 kubectl -n apps exec <client-pod> -c order-service -- curl --silent --show-error --connect-timeout 2 --max-time 5 --output /dev/null --write-out 'status=%{http_code}' http://10.42.1.17:8080/api/items
 ```
 
-Các lệnh HTTP trên chỉ dành cho topology lab rõ giao thức và không gửi credential thật. Trong môi trường yêu cầu TLS hoặc mTLS, dùng đường bảo vệ phù hợp thay vì hạ cấp để thử.
+The HTTP commands above are only for a lab topology with a known protocol and send no real credentials. In environments requiring TLS or mTLS, use the proper protected path instead of downgrading to test.
 
-Image có thể không chứa `getent` hoặc curl. Dùng công cụ chẩn đoán đã được phê duyệt với phạm vi mạng phù hợp, hoặc dữ liệu runtime/trace của client. Một Pod debug ở namespace khác có thể có policy, DNS và proxy khác, nên không tự đại diện cho caller.
+An image may lack `getent` or `curl`. Use an approved diagnostic tool with matching network scope, or client runtime/trace telemetry. A debug Pod in another namespace may have different policies, DNS, and proxies, so it does not automatically represent the caller.
 
-Lệnh thành công từ máy cá nhân cũng không chứng minh đường từ Pod hoạt động.
+A successful command from a personal laptop also does not prove the path from the Pod works.
 
-### 10.3. Kiểm tra listener thực tế
+### 10.3. Inspect the Actual Listener
 
-Nếu có công cụ trong môi trường thử nghiệm:
+If tools exist in the test environment:
 
 ```bash
 kubectl -n apps exec <catalog-pod> -c catalog -- ss -lnt
 ```
 
-Đối chiếu với log startup của server. Phân biệt `127.0.0.1`, địa chỉ interface, địa chỉ bind mọi interface và cách môi trường xử lý IPv4/IPv6.
+Compare against server startup logs. Distinguish `127.0.0.1`, interface addresses, wildcard bind addresses, and how the environment handles IPv4/IPv6.
 
-Nếu không có công cụ socket, đừng cài thêm vào container production tùy tiện chỉ để tiếp tục bài kiểm tra. Dùng cách quan sát phù hợp với quy trình môi trường.
+If no socket tools exist, do not arbitrarily install tools into production containers just to continue testing. Use observation methods permitted by your environment's procedures.
 
-### 10.4. Ghi đích cuối của client và xét proxy
+### 10.4. Record the Client's Final Target and Check Proxies
 
-Kiểm tra việc chọn instance, scheme và URI sau các filter/rewrite. Với địa chỉ IPv6, dùng cơ chế dựng URI đúng thay vì nối chuỗi host/port làm mất dấu ngoặc cần thiết.
+Inspect instance selection, scheme, and URI after filters/rewrites. For IPv6 addresses, use proper URI construction rather than concatenating host/port strings in a way that drops required brackets.
 
-Xem các thiết lập proxy có hiệu lực ở HTTP client. Một số client dùng biến môi trường, một số dùng system properties hoặc cấu hình riêng; không giả định `NO_PROXY` được mọi thư viện hiểu giống nhau.
+Inspect effective proxy settings in the HTTP client. Some clients read environment variables while others use system properties or custom configuration; do not assume `NO_PROXY` is interpreted identically by every library.
 
-Địa chỉ remote trong curl/socket có thể là proxy hoặc Service IP, không phải Pod cuối. Khi có trung gian, cần log/trace tương ứng để xác định backend thực sự.
+The remote address reported by curl/sockets may be a proxy or Service IP rather than the final Pod. When intermediaries exist, use corresponding logs/traces to identify the real backend.
 
-Hướng dẫn [Debug Services](https://kubernetes.io/docs/tasks/debug/debug-application/debug-service/) của Kubernetes cung cấp quy trình kiểm tra Service và backend. Dùng các phép kiểm tra theo giả thuyết, không dump toàn bộ cấu hình/log vào một kênh chia sẻ.
+Kubernetes [Debug Services](https://kubernetes.io/docs/tasks/debug/debug-application/debug-service/) provides a procedure for inspecting Services and backends. Run hypothesis-driven checks rather than dumping entire configs/logs into shared channels.
 
-## 11. Diễn giải triệu chứng để chọn phép thử tiếp theo
+## 11. Interpret Symptoms to Pick the Next Check
 
-| Triệu chứng | Giả thuyết cần phân biệt | Phép kiểm tra có ích |
+| Symptom | Hypotheses to separate | Useful check |
 |---|---|---|
-| DNS không phân giải | Sai tên/namespace/domain hoặc DNS của caller | Tra từ caller và xem tên đầy đủ mong muốn |
-| Connection refused | Không có listener hoặc có thành phần chủ động từ chối | Port backend, bind address, listener và policy liên quan |
-| Connect timeout | Route, NetworkPolicy, endpoint hoặc đích không tới được | Cùng nguồn gọi, so sánh Service và Pod theo topology |
-| Lỗi TLS với dữ liệu không đúng định dạng | HTTPS vào listener HTTP hoặc chặng proxy không đúng | Xác nhận scheme ở từng chặng |
-| Lỗi trust chain | CA/chứng thư trung gian không phù hợp | Chứng thư phía nhận và trust store client |
-| Lỗi hostname/SAN | URL dùng tên/IP không thuộc chứng thư | Tên trong URL, SNI và định danh chứng thư |
-| 404 ở mọi request nghiệp vụ | Chọn cổng quản trị, sai path hoặc sai ứng dụng | Listener nhận request và URI cuối |
-| 401/403 | Đã có thành phần HTTP từ chối theo policy | Danh tính và lớp sinh response, không đổi port ngẫu nhiên |
-| Lúc thành công lúc lỗi | Các replica khác port/protocol hoặc cache giữ đích cũ | Correlate request với từng instance/version |
+| DNS does not resolve | Wrong name/namespace/domain or caller DNS | Query from caller and verify expected FQDN |
+| Connection refused | No listener or active rejection | Backend port, bind address, listener, and related policy |
+| Connect timeout | Route, NetworkPolicy, endpoint, or unreachable target | From same caller, compare Service and Pod per topology |
+| TLS error with malformed record | HTTPS sent to HTTP listener or wrong proxy hop | Verify scheme at each hop |
+| Trust chain error | Incompatible CA/intermediate certificates | Receiver certificate and client truststore |
+| Hostname/SAN error | URL uses name/IP absent from certificate | Name in URL, SNI, and certificate identity |
+| 404 on all business requests | Picked management port, wrong path, or wrong app | Listener receiving request and final URI |
+| 401/403 | An HTTP component denied per policy | Identity and response-generating layer; do not swap ports randomly |
+| Intermittent success and error | Replicas differ in port/protocol or stale cached target | Correlate requests with specific instance/version |
 
-Đây là bảng định hướng, không phải ánh xạ một triệu chứng với duy nhất một nguyên nhân. Một timeout có thể do thiếu tài nguyên, proxy hoặc queue; cần bằng chứng bổ sung trước khi sửa.
+This is a directional guide, not a one-to-one mapping between symptom and single cause. A timeout can come from resource exhaustion, proxies, or queues; gather additional evidence before changing configuration.
 
-Nếu đã xác định đích đúng nhưng không kết nối được do mạng, không tiếp tục đổi metadata discovery để né vấn đề. Chuyển sang xử lý đúng lớp lỗi.
+Once the right target is confirmed yet unreachable due to networking, stop changing discovery metadata to work around it. Move to fixing the right error layer.
 
-## 12. Kiểm tra cấu hình hiệu dụng từ ConfigMap/Secret
+## 12. Check Effective Configuration from ConfigMap/Secret
 
-Một URL đúng trong ConfigMap chưa chứng minh client đang dùng nó. Kiểm tra:
+A valid URL inside a ConfigMap does not prove the client is using it. Check:
 
-- Property mà code/client thực sự đọc.
-- Profile đang hoạt động.
-- Biến môi trường, system property và tham số dòng lệnh có ghi đè không.
-- Cơ chế import/bootstrap phù hợp với phiên bản.
-- Giá trị chỉ đọc lúc tạo bean hay có hỗ trợ cập nhật.
-- Pod hiện tại được tạo trước hay sau lần thay đổi.
+- The property the code/client actually reads.
+- The active profile.
+- Whether environment variables, system properties, or CLI arguments override it.
+- Version-appropriate import/bootstrap mechanisms.
+- Whether the value is read only at bean creation or supports updates.
+- Whether the current Pod started before or after the change.
 
-Nếu URL được đưa vào biến môi trường của tiến trình, sửa ConfigMap/Secret không tự đổi biến đó trong tiến trình đang chạy. Nếu giá trị ở volume thay đổi, vẫn cần cơ chế ứng dụng đọc và áp dụng lại.
+If the URL is injected into a process environment variable, editing the ConfigMap/Secret does not change that variable in a running process. If a mounted volume file updates, the application still needs a mechanism to reload and apply it.
 
-Không log nguyên đối tượng cấu hình để tìm URL nếu nó còn chứa credential. Chỉ ghi phần đã duyệt như scheme, host, port và route template; bỏ userinfo, token và query nhạy cảm.
+Do not log whole configuration objects to inspect a URL if they also hold credentials. Log only approved parts such as scheme, host, port, and route template; strip userinfo, tokens, and sensitive query parameters.
 
-Nếu sửa metadata/service nhưng client có cache, xác định khi nào cache và kết nối được cập nhật. Một restart làm lỗi tạm biến mất chưa chứng minh nguyên nhân đã được xử lý nếu lần thay đổi sau lại giữ đích cũ.
+If you update metadata/services while the client caches data, determine when the cache and connections refresh. A restart that makes an error vanish temporarily has not fixed the cause if the next change retains the stale target.
 
-## 13. Các bài thực hành phân biệt nguyên nhân
+## 13. Hands-On Scenarios to Separate Root Causes
 
-Dùng namespace thử nghiệm với dữ liệu giả. Chuẩn bị ứng dụng catalog có endpoint chỉ đọc, hai listener như topology mẫu và một client có thể quan sát URI đích an toàn.
+Use a test namespace with dummy data. Prepare a `catalog` app with a read-only endpoint, two listeners matching the sample topology, and a client that can safely observe target URIs.
 
-### Tình huống A: Ghép Pod IP với Service port
+### Scenario A: Pairing Pod IP with Service Port
 
-Cho client thử Pod IP port 80, trong khi listener nghiệp vụ ở 8080.
+Have the client try Pod IP port 80 while the business listener is on 8080.
 
-**Bằng chứng cần có:** Service 80 → targetPort 8080, EndpointSlice/backend phù hợp và listener không ở port 80.
+**Evidence needed:** Service 80 → targetPort 8080, valid EndpointSlice/backends, and no listener on port 80.
 
-**Bản sửa:** dùng Service DNS với port 80 hoặc Pod IP với port 8080 theo chiến lược đã chọn. Không hardcode Pod IP động để thay đường discovery production.
+**Fix:** use Service DNS with port 80 or Pod IP with port 8080 according to the chosen strategy. Never hardcode dynamic Pod IPs in place of production discovery paths.
 
-### Tình huống B: Chọn cổng quản trị trong discovery
+### Scenario B: Selecting Management Port in Discovery
 
-Trong môi trường thử nghiệm, cấu hình primary port trỏ nhầm `management`. Client gọi `/api/items` nhưng tới 9090.
+In the test environment, configure the primary port mistakenly to `management`. Client calls `/api/items` but reaches 9090.
 
-**Bằng chứng cần có:** ServiceInstance/URI cuối trỏ cổng quản trị; request xuất hiện ở listener đó.
+**Evidence needed:** final `ServiceInstance`/URI points to the management port; requests show up at that listener.
 
-**Bản sửa:** đặt port name nghiệp vụ đúng ở nguồn lựa chọn tương ứng. Kiểm tra các consumer khác vì metadata Service có thể được nhiều ứng dụng sử dụng.
+**Fix:** set the right business port name at the corresponding selection source. Check other consumers because Service metadata may be shared by multiple apps.
 
-### Tình huống C: Metadata nói HTTPS nhưng listener là HTTP
+### Scenario C: Metadata Says HTTPS While Listener Is HTTP
 
-Tạo sự không nhất quán trong lab giữa thông tin secure và listener plaintext.
+Create an inconsistency in the lab between secure metadata and a plaintext listener.
 
-**Bằng chứng cần có:** scheme cuối là HTTPS, backend thực tế không có TLS ở cổng đó.
+**Evidence needed:** final scheme is HTTPS while the backend has no TLS on that port.
 
-**Bản sửa:** làm metadata, client và listener thống nhất với kiến trúc. Nếu yêu cầu TLS, triển khai TLS đúng; không chữa bằng trust-all hoặc tắt kiểm tra chứng thư.
+**Fix:** align metadata, client, and listener with the architecture. If TLS is required, configure real TLS; never use trust-all or disable certificate checks.
 
-### Tình huống D: TLS đúng nhưng hostname sai
+### Scenario D: TLS Valid but Hostname Wrong
 
-Dùng backend TLS có chứng thư DNS, rồi gọi trực tiếp bằng Pod IP không nằm trong SAN.
+Use a TLS backend with a DNS certificate, then call directly via a Pod IP absent from SANs.
 
-**Bằng chứng cần có:** kết nối tới đúng TLS listener nhưng kiểm tra danh tính thất bại.
+**Evidence needed:** connection reaches the right TLS listener, but identity verification fails.
 
-**Bản sửa:** giữ danh tính DNS phù hợp hoặc thiết kế lại cơ chế định danh/chứng thư. Dùng phép thử giữ hostname để phân biệt với lỗi trust, không biến mapping chẩn đoán thành cấu hình cố định.
+**Fix:** preserve matching DNS identity or redesign the identity/certificate scheme. Use the hostname-preserving test to separate trust errors from SAN errors without turning diagnostic overrides into static configuration.
 
-### Tình huống E: Watcher dùng cổng/path mặc định
+### Scenario E: Watcher Uses Default Port/Path
 
-Ứng dụng management ở 9090, base path `/manage`, còn Watcher gửi tới cổng nghiệp vụ với `/actuator/refresh`.
+Application management runs on 9090 with base path `/manage`, while Watcher sends to the business port with `/actuator/refresh`.
 
-**Bằng chứng cần có:** URL cuối của Watcher, listener nhận request và cấu hình management hiệu dụng.
+**Evidence needed:** Watcher's final target URL, listener receiving the request, and effective management configuration.
 
-**Bản sửa:** điều chỉnh thông tin management theo implementation, rồi xác minh POST được cấp quyền thật sự áp dụng cấu hình tới tập Pod mục tiêu.
+**Fix:** adjust management metadata per implementation, then verify an authorized POST actually applies configuration to the target Pod set.
 
-### Tình huống F: Cùng tên Service ở hai namespace
+### Scenario F: Same Service Name in Two Namespaces
 
-Caller dùng tên ngắn hoặc discovery tìm quá rộng nên tới `catalog` khác môi trường.
+Caller uses a short name or overly broad discovery and reaches `catalog` in another environment.
 
-**Bằng chứng cần có:** namespace của ServiceInstance/DNS đích và instance thực tế trả response.
+**Evidence needed:** target `ServiceInstance`/DNS namespace and actual responding instance.
 
-**Bản sửa:** giới hạn namespace và tên đích theo nhu cầu. Không mở mọi namespace hoặc thêm RBAC rộng để che sai phạm vi.
+**Fix:** restrict namespaces and target names per requirement. Do not open all namespaces or grant broad RBAC to mask scope errors.
 
-## 14. Xác nhận bản sửa bằng cả kết nối và hành vi
+## 14. Verify the Fix with Both Connectivity and Behavior
 
-Một bản sửa cần đạt những điều kiện tương ứng với đường gọi:
+A fix must satisfy criteria matching the call path:
 
-| Mục tiêu | Bằng chứng |
+| Goal | Evidence |
 |---|---|
-| Địa chỉ đúng | Đúng Service/namespace hoặc instance được chọn |
-| Port đúng | Khớp Service port hoặc backend listener theo loại địa chỉ |
-| Giao thức đúng | HTTP/TLS và protocol ứng dụng tương thích ở từng chặng |
-| TLS đúng | Trust và danh tính phù hợp, không bỏ qua kiểm tra |
-| Operation đúng | Method/path đến đúng endpoint và thực hiện đúng chức năng |
-| Rollout ổn định | Các replica hiện tại và Pod được tạo lại đều có cấu hình đúng |
-| Quản trị an toàn | Management không bị mở ngoài chủ ý, caller trái phép vẫn bị từ chối |
+| Right address | Right Service/namespace or selected instance |
+| Right port | Matches Service port or backend listener per address type |
+| Right protocol | HTTP/TLS and app protocol compatible at every hop |
+| Valid TLS | Trust and identity match without bypassing checks |
+| Right operation | Method/path reaches the right endpoint and performs the right function |
+| Stable rollout | Existing replicas and recreated Pods both carry the right configuration |
+| Safe management | Management is not exposed unintentionally; unauthorized callers stay denied |
 
-Một HTTP 200 có thể tới nhầm ứng dụng hoặc endpoint health khác. Kiểm tra response/hành vi an toàn có thể nhận diện đúng dịch vụ và phiên bản, không chỉ status.
+An HTTP 200 could come from the wrong app or another health endpoint. Inspect safe response/behavior details identifying the right service and version, not just status code.
 
-Với refresh, kiểm tra revision hoặc hành vi đã áp dụng trên đủ instance; một request qua Service chỉ phản ánh backend được chọn cho request đó.
+For refresh, verify the applied revision or behavior across enough instances; a single request through a Service reflects only the backend picked for that call.
 
-Nếu Service DNS và cơ chế định tuyến Kubernetes đã đáp ứng nhu cầu, có thể không cần thêm client-side discovery/load balancing. Nếu cần metadata hoặc chọn instance phía client, giữ tính năng đó nhưng quan sát rõ đích cuối nó tạo.
+If Service DNS and Kubernetes routing already satisfy your needs, client-side discovery/load balancing may not be necessary. If client-side metadata or instance selection is needed, keep that feature while clearly observing the final targets it constructs.
 
-Nguyên nhân gốc nên được mô tả bằng một bộ thông tin cụ thể: client nào đã chọn host nào, port nào, scheme nào và vì sao bộ đó không khớp listener hoặc danh tính đích. Khi xác định được bộ này, bản sửa sẽ nằm đúng ở nguồn cấu hình, Service, discovery, TLS hoặc đường quản trị cần thay đổi.
+The root cause should be stated with a concrete tuple: which client chose which host, which port, which scheme, and why that tuple failed to match the listener or target identity. Once that tuple is identified, the fix belongs squarely in the configuration source, Service, discovery, TLS, or management path that needs updating.

@@ -1,14 +1,14 @@
-# Mapping event nội bộ thành integration event
+# Mapping internal events to integration events
 
-Trong một ứng dụng Spring Modulith, sự kiện nghiệp vụ **bên trong module** thường được thiết kế để các thành phần trong cùng ứng dụng hiểu và xử lý. Khi sự kiện được gửi ra message broker để một hệ thống khác tiêu thụ, dữ liệu đó trở thành **hợp đồng tích hợp** với vòng đời, yêu cầu bảo mật và quy tắc tương thích riêng. Vì vậy, không nên mặc định rằng có thể serialize nguyên một domain event và công bố nó ra ngoài.
+In a Spring Modulith application, business events **inside a module** are usually designed for components within the same application to understand and process. When an event is sent to a message broker for another system to consume, that data becomes an **integration contract** with its own lifecycle, security requirements, and compatibility rules. Therefore, you should not assume you can serialize a domain event as-is and publish it externally.
 
-**Mapping event nội bộ thành integration event** là bước chuyển một biểu diễn phục vụ miền nghiệp vụ sang một biểu diễn được chủ động thiết kế cho consumer ngoài ứng dụng. Bước này có thể bao gồm **chọn trường, đổi tên, chuyển đơn vị tiền, chuẩn hóa thời gian, gắn version/định danh và loại bỏ thông tin nhạy cảm**.
+**Mapping internal events to integration events** is the step of converting a representation serving the business domain into one intentionally designed for out-of-application consumers. This step may include **selecting fields, renaming, converting currency units, normalizing timestamps, attaching versions/identifiers, and stripping sensitive information**.
 
-Bài thuộc chương **Externalization** của học phần `SPRING_MODULITH_VERIFICATION_TESTING`. Học phần hướng tới kiểm chứng ranh giới kiến trúc bằng `ApplicationModules` và quy tắc phụ thuộc, kiểm thử `@ApplicationModuleTest`, sự kiện, cơ sở dữ liệu và tích hợp, rồi đặt quality gate trong CI để ngăn phụ thuộc sai và hồi quy. Ở đây, ta tập trung vào **ranh giới chuyển đổi event**, thiết kế API và test cho mapping; việc một event được chọn để gửi ra broker chỉ là một phần của quy trình.
+This lesson belongs to the **Externalization** chapter of the `SPRING_MODULITH_VERIFICATION_TESTING` module. The module aims at verifying architectural boundaries with `ApplicationModules` and dependency rules, testing with `@ApplicationModuleTest`, events, databases, and integrations, and placing quality gates in CI to prevent invalid dependencies and regressions. Here, we focus on the **event transformation boundary**, API design, and tests for mapping; selecting an event to send to a broker is only part of the workflow.
 
-## 1. Domain event và integration event khác nhau ở đâu?
+## 1. Where do internal domain events and integration events differ?
 
-Giả sử khi thanh toán thành công, module `orders` phát một domain event chứa số tiền, khách hàng và trạng thái kiểm tra rủi ro:
+Suppose upon successful payment, the `orders` module publishes a domain event containing the amount, customer, and risk check status:
 
 ```text
 OrderPaidInternal
@@ -21,7 +21,7 @@ OrderPaidInternal
   internalRiskFlag
 ```
 
-Analytics bên ngoài chỉ cần:
+External analytics only needs:
 
 ```text
 OrderPaidV1
@@ -32,66 +32,66 @@ OrderPaidV1
   occurredAt: Instant
 ```
 
-Không có lý do nghiệp vụ nào buộc analytics biết email hoặc cờ kiểm soát rủi ro. Nếu dùng nguyên domain event, ta **mở rộng bề mặt dữ liệu công khai** và khiến consumer phụ thuộc vào một chi tiết nội bộ của module `orders`.
+There is no business reason forcing analytics to know the email or internal risk control flag. Using the domain event directly **widens the public data surface** and couples consumers to an internal detail of the `orders` module.
 
-| Khía cạnh | Domain event nội bộ | Integration event |
+| Aspect | Internal domain event | Integration event |
 | --- | --- | --- |
-| Đối tượng phục vụ | Domain logic và listener trong ứng dụng | Consumer ngoài tiến trình hoặc một hợp đồng tích hợp đã được công bố |
-| Chủ sở hữu | Module nghiệp vụ phát event | Module nghiệp vụ, phối hợp chính sách hợp đồng bên ngoài |
-| Payload | Có thể phù hợp ngôn ngữ/model nội bộ | Tối thiểu, an toàn, ổn định, có quy ước serialization |
-| Thay đổi | Theo nhu cầu refactor và logic nội bộ | Theo quy tắc tương thích, versioning và deprecation |
-| Đơn vị tiền/thời gian | Có thể dùng Java `BigDecimal`, `Currency`, `Instant` | Cần thống nhất biểu diễn cross-language |
-| Trách nhiệm kiểm thử | Đúng thời điểm nghiệp vụ, event được publish | Mapping, schema, routing, broker, consumer contract |
+| Target audience | Domain logic and listeners inside the application | Out-of-process consumers or a published integration contract |
+| Owner | Business module publishing the event | Business module, coordinated with external contract policy |
+| Payload | May fit internal language/model | Minimal, safe, stable, with serialization conventions |
+| Changes | Driven by refactoring and internal logic | Driven by compatibility rules, versioning, and deprecation |
+| Currency/time units | May use Java `BigDecimal`, `Currency`, `Instant` | Requires agreed cross-language representation |
+| Testing responsibility | Right business timing, event is published | Mapping, schema, routing, broker, consumer contract |
 
-**Không phải mọi hệ thống đều phải có hai class event riêng.** Nếu một event nội bộ ngay từ đầu đã là hợp đồng công bố ổn định, có thể tái sử dụng nó. Nhưng khi yêu cầu nội bộ và bên ngoài khác nhau về dữ liệu, semantics hoặc tốc độ thay đổi, tách lớp mapping thường giúp giữ ranh giới tốt hơn.
+**Not every system needs two separate event classes.** If an internal event is already a stable public contract from the start, it can be reused. However, when internal and external requirements differ in data, semantics, or rate of change, separating a mapping layer usually keeps boundaries cleaner.
 
-## 2. “Mapping” không đồng nghĩa “externalization”
+## 2. "Mapping" does not mean "externalization"
 
-Hai quá trình liên quan nhưng khác trách nhiệm:
+These are two related processes with distinct responsibilities:
 
-1. **Mapping:** từ `OrderPaidInternal` tạo `OrderPaidV1` (hoặc một wire DTO tương đương), kiểm soát **dữ liệu và ý nghĩa**.
-2. **Externalization:** quyết định event/payload được chọn, định tuyến, serialize và gửi tới transport ngoài JVM qua adapter phù hợp.
+1. **Mapping:** produces `OrderPaidV1` (or an equivalent wire DTO) from `OrderPaidInternal`, controlling **data and meaning**.
+2. **Externalization:** decides which events/payloads are selected, routes, serializes, and sends them to an out-of-JVM transport via a suitable adapter.
 
 ```mermaid
 flowchart LR
-    D["orders domain<br/>OrderPaidInternal"] --> M["Mapper<br/>lọc & chuẩn hóa"]
+    D["orders domain<br/>OrderPaidInternal"] --> M["Mapper<br/>filter & normalize"]
     M --> I["OrderPaidV1<br/>integration contract"]
     I --> X["Spring Modulith<br/>externalization"]
     X --> B["Broker<br/>orders.paid.v1"]
-    B --> C["Consumer ngoài JVM"]
+    B --> C["Out-of-JVM consumer"]
 ```
 
-Một mapper unit test PASS **không chứng minh** message đã tới broker. Ngược lại, một message được broker xác nhận **không chứng minh** mapping đã bỏ đúng trường nhạy cảm, giữ chính xác số tiền hoặc tương thích schema của consumer.
+A passing mapper unit test **does not prove** the message reached the broker. Conversely, a message acknowledged by the broker **does not prove** the mapping dropped sensitive fields properly, preserved monetary precision, or matches the consumer's schema.
 
-Luồng trong hình là mô hình khái niệm. **Điểm mapping nằm trước hay nằm trong externalization adapter** tùy phương án triển khai. Ta sẽ xem hai cách ở các phần sau và tuyệt đối không giả định tất cả chúng có bảo đảm giao dịch giống nhau.
+The flow in the diagram is a conceptual model. **Whether mapping runs before or inside the externalization adapter** depends on the implementation approach. We will examine both approaches in later sections and must never assume they share identical transactional guarantees.
 
-## 3. Đặt ranh giới module cho ví dụ
+## 3. Setting module boundaries for the example
 
-Cấu trúc ví dụ:
+Example structure:
 
 ```text
 com.example.shop
 ├── ShopApplication.java
 ├── orders
-│   ├── OrderPaidV1.java                 # contract có thể externalize
+│   ├── OrderPaidV1.java                 # externalizable contract
 │   ├── package-info.java
 │   └── internal
-│       ├── OrderPaidInternal.java      # event chỉ dùng trong orders
-│       ├── OrderPaidMapper.java        # mapping thuộc orders
-│       ├── PaymentCaptureService.java  # nghiệp vụ phát sự kiện
-│       └── PaymentLedger.java          # lưu trạng thái nội bộ
+│       ├── OrderPaidInternal.java      # event used only inside orders
+│       ├── OrderPaidMapper.java        # mapping owned by orders
+│       ├── PaymentCaptureService.java  # business service publishing events
+│       └── PaymentLedger.java          # internal state persistence
 └── reporting
     └── internal
-        └── OrderPaidListener.java      # listener JVM nếu có
+        └── OrderPaidListener.java      # JVM listener if any
 ```
 
-Theo cách nhận diện mặc định của Spring Modulith, `orders` và `reporting` là application module. Kiểu trong package `orders.internal` không được module khác tùy tiện truy cập như API; kiểu `orders.OrderPaidV1` ở package gốc là một phần API mặc định của module đóng.
+Under Spring Modulith's default detection, `orders` and `reporting` are application modules. Types inside `orders.internal` cannot be arbitrarily accessed by other modules as API; `orders.OrderPaidV1` in the root package is part of the closed module's default API.
 
-**Quy tắc sở hữu:** `orders` biết cách chuyển trạng thái thanh toán của chính nó thành hợp đồng `OrderPaidV1`. Module `reporting`, Kafka adapter và consumer analytics **không phải đọc entity nội bộ của `orders`** để dựng payload.
+**Ownership rule:** `orders` knows how to convert its own payment state into the `OrderPaidV1` contract. The `reporting` module, Kafka adapter, and analytics consumer **must not read internal entities of `orders`** to construct the payload.
 
-## 4. Định nghĩa domain event nội bộ
+## 4. Defining the internal domain event
 
-Ta dùng Java record để biểu đạt sự kiện đã xảy ra:
+We use a Java record to represent the event that occurred:
 
 ```java
 // com/example/shop/orders/internal/OrderPaidInternal.java
@@ -113,15 +113,15 @@ record OrderPaidInternal(
 ) {}
 ```
 
-Record này **package-private** để chỉ những class trong `orders.internal` sử dụng trực tiếp trong ví dụ. `customerEmail` và `internalRiskFlag` là thông tin nội bộ không cần đưa ra broker.
+This record is **package-private** so only classes inside `orders.internal` use it directly in the example. `customerEmail` and `internalRiskFlag` are internal details that do not belong on the broker.
 
-`eventId` xác định **một lần phát sinh sự kiện nghiệp vụ**. Nếu cần retry để externalize **cùng sự kiện**, phải giữ nguyên ID này, không tạo UUID mới ở mỗi lần gửi lại. Nếu toàn bộ command thanh toán được gọi lại do retry request HTTP, tầng nghiệp vụ cần thêm một khóa idempotency/persisted event identity phù hợp để tránh tạo **hai sự kiện nghiệp vụ khác nhau** cho cùng một khoản thanh toán.
+`eventId` identifies **a single occurrence of the business event**. If retries are needed to externalize **the same event**, keep this ID unchanged—do not generate a new UUID on each resend. If the entire payment command is retried due to an HTTP request retry, the business layer needs an appropriate idempotency key/persisted event identity to avoid creating **two distinct business events** for the same payment.
 
-Đừng dùng `OrderPaidInternal` để mô tả lệnh “thử thanh toán”: hậu tố `Paid` phải chỉ trạng thái thanh toán thực sự đã được ghi nhận theo nghĩa mà module định nghĩa. Nếu nghiệp vụ đang chờ capture hoặc settlement, hãy đặt tên khác phù hợp.
+Do not use `OrderPaidInternal` to describe an "attempt payment" command: the `Paid` suffix must denote payment state actually recorded under the module's definition. If the business process is awaiting capture or settlement, name it accordingly.
 
-## 5. Định nghĩa integration event công khai
+## 5. Defining the public integration event
 
-Để analytics ngoài JVM nhận dữ liệu có hợp đồng ổn định, định nghĩa một record khác:
+So out-of-JVM analytics receives data with a stable contract, define another record:
 
 ```java
 // com/example/shop/orders/OrderPaidV1.java
@@ -141,26 +141,26 @@ public record OrderPaidV1(
 ) {}
 ```
 
-`@Externalized("orders.paid.v1")` thể hiện ý định **cho phép loại event này được externalize** qua adapter đã được cấu hình. Chuỗi destination được diễn giải theo transport/version: Kafka topic, AMQP exchange/routing hoặc JMS destination không có semantics hoàn toàn giống nhau.
+`@Externalized("orders.paid.v1")` expresses the intent to **allow this event type to be externalized** through the configured adapter. The destination string is interpreted by transport/version: a Kafka topic, AMQP exchange/routing, or JMS destination do not share identical semantics.
 
-**Record không tự đi ra broker**. Phải có code publish Spring event, cơ chế externalization chọn sự kiện này, adapter transport, kết nối, destination và serialization đúng.
+**The record does not send itself to the broker.** There must be code publishing the Spring event, an externalization mechanism selecting it, a transport adapter, connection, destination, and proper serialization.
 
-Tại sao chọn những trường trên?
+Why choose these fields?
 
-| Trường integration | Nguồn domain | Quy tắc |
+| Integration field | Domain source | Rule |
 | --- | --- | --- |
-| `eventId` | `OrderPaidInternal.eventId` | Giữ nguyên, dùng cho correlation/deduplication |
-| `orderId` | `OrderPaidInternal.orderId` | Giữ định danh nghiệp vụ, không gửi toàn entity |
-| `amountMinorUnits` | `amount: BigDecimal` | Chuyển sang đơn vị nhỏ nhất theo currency, không làm tròn âm thầm |
-| `currency` | `java.util.Currency` | Chuyển thành ISO currency code, ví dụ `USD` |
-| `occurredAt` | `Instant` | Giữ thời điểm sự kiện nghiệp vụ, không thay bằng thời điểm publish broker |
-| Email và cờ rủi ro | Có trong domain event | **Loại khỏi integration event** |
+| `eventId` | `OrderPaidInternal.eventId` | Preserved, used for correlation/deduplication |
+| `orderId` | `OrderPaidInternal.orderId` | Keeps business identifier, does not send full entity |
+| `amountMinorUnits` | `amount: BigDecimal` | Converted to smallest unit per currency, no silent rounding |
+| `currency` | `java.util.Currency` | Converted to ISO currency code, e.g., `USD` |
+| `occurredAt` | `Instant` | Keeps business event timestamp, not replaced with broker publish time |
+| Email and risk flag | Present in domain event | **Excluded from integration event** |
 
-Integration event nên nhỏ và dễ dùng từ nhiều ngôn ngữ, nhưng đừng đánh đổi độ chính xác chỉ để có ít trường: nếu việc xử lý cần refund/settlement ID, hãy đánh giá và công bố một trường có định nghĩa rõ.
+An integration event should be small and easy to consume from multiple languages, but do not trade away accuracy just for fewer fields: if processing requires a refund/settlement ID, evaluate and publish a well-defined field.
 
-## 6. Viết mapper thuần: một nơi quản lý chuyển đổi
+## 6. Writing a pure mapper: one place to govern conversion
 
-Mapper chỉ cần nhận domain event và trả integration event. Nó không cần database, Spring context, message broker hay HTTP client.
+The mapper only needs to accept the domain event and return the integration event. It does not need a database, Spring context, message broker, or HTTP client.
 
 ```java
 // com/example/shop/orders/internal/OrderPaidMapper.java
@@ -195,8 +195,8 @@ final class OrderPaidMapper {
                     "Currency has no defined minor unit");
         }
 
-        // Chuyển đổi CHÍNH XÁC: ví dụ USD 12.34 -> 1234.
-        // Không làm tròn một giá trị không biểu diễn được.
+        // EXACT conversion: e.g., USD 12.34 -> 1234.
+        // Do not round an unrepresentable value.
         long minorUnits = amount.movePointRight(digits)
                 .longValueExact();
 
@@ -211,40 +211,40 @@ final class OrderPaidMapper {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `USD 12.34` với hai chữ số thập phân → `1234` minor units.
-- `VND 150000` với số chữ số thập phân mặc định bằng không → `150000`.
-- `USD 12.345` **không được âm thầm làm tròn** thành `1235`; `longValueExact()` báo lỗi vì không thể biểu diễn chính xác theo minor unit đã chọn.
-- Số tiền vượt phạm vi `long` cũng gây lỗi, thay vì tràn im lặng.
+- `USD 12.34` with two decimal digits → `1234` minor units.
+- `VND 150000` with zero default fraction digits → `150000`.
+- `USD 12.345` **is not silently rounded** to `1235`; `longValueExact()` fails because it cannot be represented exactly in the chosen minor unit.
+- Amounts exceeding `long` range also fail instead of overflowing silently.
 
-Quy tắc trên có tính **minh họa**, cần xác nhận currency được phép, cách xử lý amount âm/zero (refund có thể cần event riêng) và chính sách decimal thực tế của sản phẩm. `Currency.getDefaultFractionDigits()` không phải nguồn chân lý tuyệt đối cho mọi loại tài sản hoặc quy ước thanh toán; hãy kiểm tra hợp đồng tài chính với domain team.
+These rules are **illustrative**; you must confirm allowed currencies, handling of negative/zero amounts (refunds may need a separate event), and the product's actual decimal policy. `Currency.getDefaultFractionDigits()` is not an absolute source of truth for all asset classes or payment conventions; verify financial contracts with the domain team.
 
-### Không đưa dữ liệu nhạy cảm vào logic serialization
+### Do not feed sensitive data into serialization logic
 
-Mapper **không gọi** `source.customerEmail()` hoặc `source.internalRiskFlag()`. Thậm chí tốt hơn, record `OrderPaidV1` **không khai báo** hai trường đó, giúp serializer không vô tình xuất chúng qua JSON dựa trên getter/record component.
+The mapper **never calls** `source.customerEmail()` or `source.internalRiskFlag()`. Even better, the `OrderPaidV1` record **does not declare** those two fields, preventing serializers from accidentally exporting them into JSON via getters/record components.
 
-Điều này không tự chứng minh toàn bộ hệ thống an toàn: log, headers, message key, custom serializer hoặc metadata khác vẫn có thể làm rò dữ liệu. Vì vậy cần thêm kiểm thử payload và rà soát quyền truy cập.
+This alone does not prove the entire system is safe: logs, headers, message keys, custom serializers, or other metadata can still leak data. Therefore, payload tests and access reviews are also needed.
 
-## 7. Sai lầm khi mapping: đổi kiểu nhưng đổi luôn nghĩa
+## 7. Mapping mistakes: changing types while also changing meaning
 
-Một mapper không chỉ chuyển tên field; nó phải bảo toàn **semantic contract**.
+A mapper does not merely move field names; it must preserve the **semantic contract**.
 
-| Sai lầm | Hệ quả | Cách kiểm soát |
+| Mistake | Consequence | Control |
 | --- | --- | --- |
-| Chuyển `BigDecimal` sang `double` rồi nhân 100 | Mất độ chính xác nhị phân, làm tròn sai | Dùng phép toán thập phân chính xác và test boundary |
-| Dùng `Instant.now()` ở mapper | Thay thời điểm nghiệp vụ bằng thời điểm publish/retry | Giữ `source.occurredAt()` |
-| Tạo `UUID.randomUUID()` cho integration event mỗi lần map | Retry trông như event mới | Giữ `source.eventId()` |
-| Copy toàn bộ domain object sang DTO | Lộ field nội bộ, coupling schema | Tạo explicit allowlist field |
-| Gộp `authorized` với `captured` | Consumer hiểu sai trạng thái thanh toán | Event name/type riêng, mô tả thời điểm |
-| Chuyển null sang chuỗi `"null"` | Consumer khó phát hiện dữ liệu thiếu | Validate bắt buộc, test trường hợp lỗi |
-| Thay event version nhưng tái sử dụng cùng schema route không kiểm soát | Consumer cũ không deserialize được | Versioning và contract test |
+| Converting `BigDecimal` to `double` then multiplying by 100 | Binary precision loss, wrong rounding | Use exact decimal arithmetic and boundary tests |
+| Using `Instant.now()` inside mapper | Replaces business timestamp with publish/retry time | Preserve `source.occurredAt()` |
+| Generating `UUID.randomUUID()` for integration event on every map | Retries look like brand-new events | Preserve `source.eventId()` |
+| Copying entire domain object into DTO | Leaks internal fields, couples schemas | Use an explicit field allowlist |
+| Conflating `authorized` with `captured` | Consumers misinterpret payment status | Separate event names/types, document timing |
+| Converting null to `"null"` string | Consumers struggle to detect missing data | Validate required fields, test error cases |
+| Changing event version while reusing same schema route unchecked | Old consumers fail to deserialize | Versioning and contract tests |
 
-Nếu một trường chỉ tồn tại để hỗ trợ implementation, không nên đưa ra integration contract vì “consumer có thể cần sau này”. Mỗi field public sẽ tăng chi phí thay đổi lâu dài.
+If a field exists solely to support implementation, do not put it into the integration contract "just in case a consumer needs it later." Every public field raises long-term change cost.
 
-## 8. Cách A — mapping tường minh rồi publish integration event
+## 8. Approach A — explicit mapping then publishing the integration event
 
-Một cách triển khai dễ theo dõi là **chuyển đổi trong module sở hữu nghiệp vụ**, sau đó phát cả domain event nội bộ và integration event công khai:
+An easy-to-follow implementation is to **transform inside the business-owning module**, then publish both the internal domain event and the public integration event:
 
 ```java
 // com/example/shop/orders/internal/PaymentCaptureService.java
@@ -281,8 +281,8 @@ class PaymentCaptureService {
             Currency currency,
             String customerEmail) {
 
-        // Thực tế: xác thực trạng thái payment, idempotency,
-        // tính nhất quán và lưu sự kiện/định danh bền vững.
+        // In practice: validate payment state, idempotency,
+        // consistency, and persist durable events/identifiers.
         ledger.recordPaid(orderId, amount, currency);
 
         var internal = new OrderPaidInternal(
@@ -295,7 +295,7 @@ class PaymentCaptureService {
                 "internal-only"
         );
 
-        events.publishEvent(internal); // listener nội bộ orders
+        events.publishEvent(internal); // internal orders listeners
         events.publishEvent(mapper.toIntegration(internal)); // outbound
 
         return internal.eventId();
@@ -303,7 +303,7 @@ class PaymentCaptureService {
 }
 ```
 
-Để chỉ rõ dependency còn thiếu trong ví dụ, `PaymentLedger` có thể là interface nội bộ:
+To make the missing dependency in the example explicit, `PaymentLedger` can be an internal interface:
 
 ```java
 // com/example/shop/orders/internal/PaymentLedger.java
@@ -318,34 +318,34 @@ interface PaymentLedger {
 }
 ```
 
-Project thực phải cung cấp bean triển khai `PaymentLedger` bằng repository/adapter phù hợp và kiểm soát giao dịch. Đoạn trên minh họa **điểm mapping/publish** chứ chưa phải một quy trình payment có khả năng xử lý concurrency, duplicate HTTP request và đối soát production.
+A real project must provide a bean implementing `PaymentLedger` with an appropriate repository/adapter and transaction control. The snippet above illustrates **the mapping/publish point**, not a production-grade payment workflow capable of handling concurrency, duplicate HTTP requests, and reconciliation.
 
-### Vì sao publish hai event không nhất thiết có nghĩa hai nghiệp vụ?
+### Why publishing two events does not necessarily mean two business operations?
 
-Ở phương án này, hai event diễn đạt **cùng một sự thật nghiệp vụ qua hai hợp đồng khác nhau**. Chúng chia sẻ `eventId`, `orderId` và `occurredAt`, nhưng không được sử dụng thay nhau:
+In this approach, the two events express **the same business fact through two different contracts**. They share `eventId`, `orderId`, and `occurredAt`, yet are not used interchangeably:
 
-- `OrderPaidInternal` chỉ dành cho listener nội bộ trong `orders`; không có `@Externalized`.
-- `OrderPaidV1` là contract công khai được đánh dấu `@Externalized`.
+- `OrderPaidInternal` is exclusively for internal listeners within `orders`; it has no `@Externalized`.
+- `OrderPaidV1` is the public contract annotated with `@Externalized`.
 
-**Không bật đồng thời một selector rộng cũng externalize `OrderPaidInternal`**, vì điều đó vừa lộ dữ liệu vừa có thể tạo hai message cho một sự kiện nghiệp vụ. Nên giữ một nguồn quyết định lựa chọn rõ ràng, kiểm tra positive/negative bằng test.
+**Do not simultaneously enable a broad selector that also externalizes `OrderPaidInternal`**, as that both leaks data and can emit two messages for one business event. Keep a single clear selection source, verified with positive/negative tests.
 
-### Cảnh báo transaction
+### Transaction warning
 
-Cả hai lệnh `publishEvent(...)` ở ví dụ diễn ra trong method `@Transactional`, nhưng thứ tự mã **không tự bảo đảm Kafka chỉ nhận message sau khi database commit**. Cần cấu hình externalization, transaction-aware handling và Event Publication Registry khi yêu cầu độ bền phù hợp.
+Both `publishEvent(...)` calls in the example occur inside a `@Transactional` method, yet code order **does not by itself guarantee Kafka only receives the message after the database commits**. Externalization, transaction-aware handling, and Event Publication Registry must be configured when durability is required.
 
-Nếu nghiệp vụ rollback, một integration event kiểu “đã thanh toán” không được công bố thành công trái với trạng thái database. Điều này phải được **kiểm thử**, không thể chứng minh chỉ bằng việc đặt `@Transactional` trên service.
+If business logic rolls back, a "paid" integration event must not be successfully published contrary to database state. This must be **tested**, not proven merely by placing `@Transactional` on the service.
 
-## 9. Cách B — mapping trong cấu hình externalization
+## 9. Approach B — mapping in externalization configuration
 
-Một hướng khác là **publish domain event một lần** rồi cho tầng externalization:
+Another direction is to **publish the domain event once** and let the externalization layer:
 
-1. Lựa chọn event nội bộ nào được xuất ra.
-2. Chuyển event đó thành payload dành cho integration.
-3. Định tuyến payload đến destination.
+1. Select which internal events are exported.
+2. Transform that event into the integration payload.
+3. Route the payload to the destination.
 
-Các phiên bản Spring Modulith hỗ trợ cấu hình externalization theo chương trình, ví dụ qua các API liên quan đến `EventExternalizationConfiguration`. Khả năng chọn type, mapping và routing cần **đối chiếu API chính xác của phiên bản đang dùng**.
+Spring Modulith versions support programmatic externalization configuration, for instance via APIs around `EventExternalizationConfiguration`. Type selection, mapping, and routing capabilities must be **checked against the exact API of the version in use**.
 
-Mô hình bằng pseudocode, **không phải Java API có thể copy trực tiếp**:
+Conceptual model in pseudocode, **not copy-pasteable Java API**:
 
 ```text
 externalization policy:
@@ -359,57 +359,57 @@ producer:
     publish OrderPaidInternal ONCE
 ```
 
-Ưu điểm: domain service không cần biết `OrderPaidV1` nếu chính sách mapping nằm ở tầng tích hợp. Nhưng **điểm mapping ảnh hưởng transaction và lưu publication**:
+Advantage: the domain service does not need to know about `OrderPaidV1` if the mapping policy lives in the integration layer. However, **where mapping happens affects transactions and publication persistence**:
 
-- Registry có ghi lại **event nguồn**, **payload đã map**, hay dữ liệu khác? Phụ thuộc cách cấu hình/phiên bản; phải xác minh.
-- Nếu event nguồn chứa email/cờ rủi ro, nó có thể đi vào storage/log của publication trước khi mapping. Rủi ro bảo mật không chỉ nằm ở broker.
-- Mapper chạy trước hay sau commit, và lỗi mapper được xử lý như thế nào? Không được suy luận từ sơ đồ khái niệm.
-- Cấu hình mapping có thể không tạo một event `OrderPaidV1` thứ hai trên internal Spring event bus; không nên viết test `PublishedEvents` kỳ vọng event mới nếu phương án thực tế chỉ biến đổi payload ngay trước externalization.
+- Does the registry store **the source event**, **the mapped payload**, or something else? Depends on configuration/version; must be verified.
+- If the source event contains email/risk flags, it might enter publication storage/logs before mapping. Security risks do not reside solely at the broker.
+- Does the mapper run before or after commit, and how are mapper errors handled? Do not infer from conceptual diagrams.
+- Mapping configuration may not emit a second `OrderPaidV1` event onto the internal Spring event bus; do not write `PublishedEvents` tests expecting the new event if the actual setup only transforms the payload right before externalization.
 
-Vì vậy, **cách A và cách B là hai chiến lược thay thế**, không phải hai bước mặc định phải bật đồng thời. Với tiêu chí cô lập payload nhạy cảm mạnh, cách A (publish một integration event an toàn ngay trong transaction) thường dễ quan sát. Với hệ thống ưu tiên giữ domain type độc lập adapter, cách B có thể thuận lợi nếu hành vi mapping/persistence đã được kiểm chứng.
+Therefore, **Approach A and Approach B are alternative strategies**, not two steps to turn on simultaneously by default. For strict isolation of sensitive payloads, Approach A (publishing a safe integration event right inside the transaction) is often easier to observe. For systems prioritizing keeping domain types adapter-independent, Approach B can be convenient once mapping/persistence behavior is verified.
 
-## 10. Đừng nhầm listener “after commit” với mapper thuần
+## 10. Do not confuse an "after commit" listener with a pure mapper
 
-Một cách thử nhanh thường thấy:
+A quick workaround often seen:
 
 ```java
-// Ý tưởng cần xem xét kỹ, KHÔNG phải mặc định đúng cho durability:
+// Idea requiring careful scrutiny, NOT default-safe for durability:
 @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
 void on(OrderPaidInternal event) {
     publisher.publishEvent(mapper.toIntegration(event));
 }
 ```
 
-Listener này có thể publish một Spring event mới **sau khi transaction gốc đã commit**. Nếu tiến trình chết sau commit nhưng trước khi chạy listener, liệu event mapped có được lưu bền vững để khôi phục? Điều đó **không tự được bảo đảm**.
+This listener can publish a new Spring event **after the original transaction commits**. If the process dies after commit but before running the listener, is the mapped event durably persisted for recovery? That is **not automatically guaranteed**.
 
-Nếu `OrderPaidInternal` được lưu bền vững trong publication registry dành cho listener, cần hiểu cơ chế completion/resubmission và transaction riêng của listener. Nếu không, việc “để mapper sau commit” có thể mở ra một **khoảng mất event**.
+If `OrderPaidInternal` is durably persisted in the publication registry for that listener, you must understand completion/resubmission semantics and the listener's own transaction. Otherwise, "deferring mapping until after commit" can open an **event loss window**.
 
-**Không khuyên dùng cấu trúc này chỉ vì nó trông thuận tiện.** Với luồng quan trọng, hãy xác minh transaction boundary và publication storage hoặc áp dụng một thiết kế outbox/registry phù hợp. Một mapper thuần (như `OrderPaidMapper`) giúp dễ test, nhưng **nơi gọi mapper** mới quyết định bảo đảm vận hành.
+**Do not recommend this pattern merely because it looks convenient.** For critical flows, verify transaction boundaries and publication storage or apply a suitable outbox/registry design. A pure mapper (like `OrderPaidMapper`) makes testing easy, yet **where the mapper is invoked** determines operational guarantees.
 
-## 11. Thiết kế mapper theo hướng deterministic
+## 11. Designing deterministic mappers
 
-Một mapper tốt nên có các tính chất:
+A good mapper should have these properties:
 
-1. **Deterministic:** cùng một domain event tạo cùng integration payload nếu quy tắc/version không thay đổi.
-2. **Không có side effect:** không gọi HTTP, database hay broker.
-3. **Không phụ thuộc giờ hiện tại:** sử dụng `occurredAt` có sẵn.
-4. **Không tự sinh ID mới:** dùng `eventId` nguồn.
-5. **Validate dữ liệu bắt buộc:** không đổi thiếu dữ liệu thành giá trị giả.
-6. **Chuyển đổi có ý nghĩa:** amount/currency/locale/time được diễn giải theo hợp đồng.
-7. **Có version rõ:** khi contract đổi không tương thích, mapper cũ vẫn giữ được trong giai đoạn chuyển tiếp.
+1. **Deterministic:** the same domain event yields the same integration payload if rules/version have not changed.
+2. **Side-effect free:** makes no HTTP, database, or broker calls.
+3. **Independent of current clock:** uses the existing `occurredAt`.
+4. **Does not mint new IDs:** uses the source `eventId`.
+5. **Validates required data:** never turns missing data into fake values.
+6. **Meaningful conversions:** amount/currency/locale/time are interpreted per contract.
+7. **Clearly versioned:** when contracts change incompatibly, the old mapper remains usable during migration.
 
 ```mermaid
 flowchart LR
     D["OrderPaidInternal<br/>eventId E1, USD 12.34"] --> M["OrderPaidMapper"]
     M --> I["OrderPaidV1<br/>eventId E1, USD 1234"]
-    D -.->|"map lại cùng dữ liệu"| M
+    D -.->|"re-map same data"| M
 ```
 
-Mapping không phải một thao tác phải chạy đúng một lần. Trong các tình huống retry, nó có thể chạy nhiều lần. Nếu mapper tự lấy đồng hồ, sinh UUID hoặc gọi dịch vụ biến động, cùng một event có thể tạo payload khác nhau giữa các lần, làm khó đối soát và dedupe.
+Mapping is not an operation guaranteed to run only once. In retry scenarios, it may run multiple times. If the mapper reads the system clock, generates UUIDs, or calls mutable services, the same event can yield different payloads across attempts, complicating reconciliation and deduplication.
 
-## 12. Test đơn vị mapper: số tiền, ID, thời gian
+## 12. Mapper unit tests: money, IDs, time
 
-Vì `OrderPaidMapper` là Java thuần, có thể test không cần Spring:
+Because `OrderPaidMapper` is plain Java, it can be tested without Spring:
 
 ```java
 // src/test/java/com/example/shop/orders/internal/OrderPaidMapperTests.java
@@ -471,14 +471,14 @@ class OrderPaidMapperTests {
 }
 ```
 
-Các test này xác nhận **phép chuyển đổi của mapper**, không cần broker. Với tiền tệ khác USD, bổ sung test cho VND/JPY (minor unit bằng 0), số rất lớn, amount không hợp lệ và null field. Nếu nghiệp vụ cho phép refund âm, xây dựng contract refund/adjustment riêng và test chính sách đó.
+These tests verify **the mapper's conversion logic** without a broker. For currencies other than USD, add tests for VND/JPY (zero minor units), very large numbers, invalid amounts, and null fields. If business rules allow negative refunds, build a dedicated refund/adjustment contract and test that policy.
 
-## 13. Test cấu trúc: dữ liệu không được phép không xuất hiện trong contract
+## 13. Structural tests: disallowed data never appears in the contract
 
-Đừng chỉ test trường cần có; hãy kiểm soát **trường không được phép**:
+Do not test only required fields; also guard **disallowed fields**:
 
 ```java
-// Một bài test bổ sung trong OrderPaidMapperTests:
+// Additional test in OrderPaidMapperTests:
 @Test
 void integrationRecordDoesNotDeclareSensitiveFields() {
     var fieldNames = java.util.Arrays.stream(
@@ -491,13 +491,13 @@ void integrationRecordDoesNotDeclareSensitiveFields() {
 }
 ```
 
-Test reflection này có giá trị như một **chốt bảo vệ contract** nhưng chưa thay thế kiểm thử serialized payload. Một custom serializer, message header hoặc mapping cấu hình khác vẫn có thể thêm dữ liệu vào message. Khi kiểm thử broker, phải xác nhận **bytes/JSON/schema và headers thật** không có trường nhạy cảm.
+This reflection test is valuable as a **contract safeguard**, yet does not replace serialized payload tests. A custom serializer, message header, or another configuration mapping could still attach data to the message. When testing the broker, verify that **actual bytes/JSON/schema and headers** omit sensitive fields.
 
-Đối với hệ thống có quy định dữ liệu cá nhân, cần thêm review về classification, retention, ACL và các dữ liệu có thể suy ra danh tính từ `orderId` hoặc metadata khác. Xóa `customerEmail` khỏi payload không có nghĩa toàn bộ dữ liệu đã ẩn danh.
+For systems subject to personal data regulations, also review classification, retention, ACLs, and whether identity can be inferred from `orderId` or other metadata. Removing `customerEmail` from the payload does not mean all data is anonymized.
 
-## 14. Kiểm thử event được phát bằng `@ApplicationModuleTest`
+## 14. Testing published events with `@ApplicationModuleTest`
 
-Để xác nhận business service thực sự publish integration event sau bước mapping, có thể dùng Spring Modulith Test:
+To confirm the business service actually publishes the integration event after mapping, you can use Spring Modulith Test:
 
 ```java
 // src/test/java/com/example/shop/orders/internal/PaymentEventsTests.java
@@ -534,28 +534,28 @@ class PaymentEventsTests {
 }
 ```
 
-Đây là test **minh họa theo cách A**. Để chạy, module test cần một bean `PaymentLedger` hoạt động và fixture giao dịch/dữ liệu; có thể cấu hình implementation test hoặc repository giả lập rõ ràng. Nếu chọn **cách B** (chỉ publish `OrderPaidInternal` rồi map trong adapter), test Spring event bus phải thay đổi tương ứng: nó không nhất thiết nhìn thấy `OrderPaidV1`.
+This test illustrates **Approach A**. To run, the module test needs an active `PaymentLedger` bean and transaction/data fixtures; you can configure a test implementation or explicit test repository. If choosing **Approach B** (publishing only `OrderPaidInternal` and mapping in the adapter), Spring event bus tests must adapt accordingly: they will not necessarily see `OrderPaidV1`.
 
-`PublishedEvents` quan sát **Spring application events đã publish trong phạm vi test**, không xác nhận broker đã nhận message. Vì vậy muốn test externalization phải đi thêm bước integration ở phần sau.
+`PublishedEvents` observes **Spring application events published within the test scope**, not whether the broker received the message. Therefore, testing externalization requires the integration step in the later section.
 
-### Phạm vi test module
+### Module test scope
 
-`@ApplicationModuleTest` có các bootstrap mode như `STANDALONE`, `DIRECT_DEPENDENCIES` và `ALL_DEPENDENCIES` để kiểm soát module được khởi tạo. Chế độ phù hợp phụ thuộc vào mapping/bean wiring thực tế. Không nới scope tới mọi module chỉ để che một dependency cycle; trước tiên cần giữ ranh giới kiến trúc hợp lệ.
+`@ApplicationModuleTest` provides bootstrap modes such as `STANDALONE`, `DIRECT_DEPENDENCIES`, and `ALL_DEPENDENCIES` to control initialized modules. The right mode depends on actual mapping/bean wiring. Do not widen scope to all modules just to hide a dependency cycle; keep architectural boundaries valid first.
 
-## 15. Bảo vệ dependency rules khi thêm mapper
+## 15. Protecting dependency rules when adding a mapper
 
-Một lỗi thiết kế là để module `reporting` hoặc module hạ tầng import `orders.internal.OrderPaidInternal` rồi thực hiện mapping:
+A design mistake is letting the `reporting` module or an infrastructure module import `orders.internal.OrderPaidInternal` to perform mapping:
 
 ```java
-// Phản ví dụ: trong reporting, truy cập domain event nội bộ của orders
+// Anti-example: inside reporting, accessing orders' internal domain event
 import com.example.shop.orders.internal.OrderPaidInternal;
 ```
 
-Với module đóng, package `orders.internal` không phải API công khai cho các module khác. Dù Java modifier có cho phép import hay không, thiết kế này làm lộ implementation và có nguy cơ vi phạm ranh giới Spring Modulith.
+With a closed module, package `orders.internal` is not a public API for other modules. Regardless of whether Java modifiers allow the import, this design leaks implementation details and risks violating Spring Modulith boundaries.
 
-**Cách rõ hơn:** mapper đặt trong `orders.internal`, công bố `orders.OrderPaidV1` khi muốn có listener Java ở module khác. Trong trường hợp mapping hoàn toàn do hạ tầng ngoài module đảm nhiệm, cần thiết kế một API có quyền truy cập rõ ràng, thay vì cho một module bất kỳ “đọc xuyên” entity nội bộ.
+**A clearer way:** keep the mapper in `orders.internal`, and publish `orders.OrderPaidV1` when Java listeners in other modules are desired. If mapping is handled entirely by external infrastructure outside the module, design an API with explicit access rules instead of letting an arbitrary module "read through" internal entities.
 
-Kiểm tra bằng JUnit:
+Verify with JUnit:
 
 ```java
 // src/test/java/com/example/shop/ModularityTests.java
@@ -572,13 +572,13 @@ class ModularityTests {
 }
 ```
 
-`verify()` kiểm tra các quy tắc kiến trúc được áp dụng, bao gồm **không có dependency cycle**, **không truy cập package nội bộ của module khác** ngoài API được công bố, và **tuân thủ `allowedDependencies` khi có khai báo**.
+`verify()` enforces applicable architectural rules, including **no dependency cycles**, **no access to internal packages of other modules** outside published APIs, and **compliance with `allowedDependencies` when declared**.
 
-Nếu listener trong `reporting` nhận `orders.OrderPaidV1`, nó tạo cạnh Java **`reporting → orders`**; đó có thể là phụ thuộc được phép nếu không vi phạm policy hoặc tạo chu trình. Kafka consumer **bên ngoài JVM** không nằm trong đồ thị application module được `verify()` phân tích.
+If a listener in `reporting` accepts `orders.OrderPaidV1`, it creates a Java edge **`reporting → orders`**; that may be an allowed dependency if it does not violate policies or form a cycle. An **out-of-JVM** Kafka consumer is outside the application-module graph analyzed by `verify()`.
 
-## 16. Mapping có thể làm phát sinh cycle không?
+## 16. Can mapping introduce a cycle?
 
-Có, nếu đặt mapper sai chiều phụ thuộc. Xét:
+Yes, if the mapper is placed in the wrong dependency direction. Consider:
 
 ```mermaid
 flowchart LR
@@ -586,15 +586,15 @@ flowchart LR
     R --> O
 ```
 
-Ví dụ `orders` dùng `reporting.ReportFormatter` để dựng event integration, trong khi `reporting` lắng nghe `orders.OrderPaidV1`. Hai tham chiếu kiểu tạo **`orders → reporting → orders`**.
+For example, `orders` uses `reporting.ReportFormatter` to build the integration event, while `reporting` listens to `orders.OrderPaidV1`. The two type references create **`orders → reporting → orders`**.
 
-Phá vòng bằng cách đưa **trách nhiệm tạo integration payload** về `orders` hoặc một hợp đồng kiến trúc được thiết kế đúng chiều, không yêu cầu module sở hữu domain import consumer. Event externalization **không tự xóa các cạnh Java đã tồn tại**.
+Break the cycle by placing **responsibility for constructing the integration payload** inside `orders` or a properly directed architectural contract, without requiring the domain-owning module to import consumers. Event externalization **does not automatically delete existing Java edges**.
 
-Giữ mapper ở module sở hữu nghiệp vụ giúp module đó quyết định nội dung được công bố; các consumer chỉ đọc hợp đồng, không yêu cầu producer biết implementation của từng consumer.
+Keeping the mapper in the business-owning module lets that module control published content; consumers only read the contract, without forcing the producer to know each consumer's implementation.
 
-## 17. Kiểm thử schema/serialization của integration event
+## 17. Testing schema/serialization of integration events
 
-Mã Java ở mapper có thể đúng nhưng serializer lại tạo JSON sai field name, format timestamp hoặc metadata không mong muốn. Vì vậy cần một **schema contract test** cho representation thực:
+Java mapper code may be right while the serializer outputs JSON with wrong field names, timestamp formats, or unwanted metadata. Therefore, a **schema contract test** for the actual representation is needed:
 
 ```json
 {
@@ -606,99 +606,99 @@ Mã Java ở mapper có thể đúng nhưng serializer lại tạo JSON sai fiel
 }
 ```
 
-Đây là **mẫu hợp đồng mong muốn**, không phải lời khẳng định adapter mặc định luôn phát JSON chính xác như trên. Có adapter dùng header/type metadata, các cấu hình ObjectMapper khác nhau hoặc schema registry riêng.
+This is a **desired contract sample**, not a claim that the default adapter always emits this exact JSON. Adapters may use headers/type metadata, different `ObjectMapper` configurations, or separate schema registries.
 
-Contract test cần kiểm tra:
+Contract tests should check:
 
-- Tên field và type: `amountMinorUnits` là số nguyên, không phải string hoặc floating point.
-- `occurredAt` theo UTC/ISO-8601 hoặc quy ước đã công bố.
-- Không có `customerEmail`, `internalRiskFlag` hay entity/proxy.
-- `eventId`/`orderId` có format đúng; event ID không đổi khi resubmit.
-- Tên sự kiện, schema version và destination nhất quán.
-- Consumer cũ có deserialize được payload theo chính sách tương thích không.
+- Field names and types: `amountMinorUnits` is an integer, not a string or floating point.
+- `occurredAt` follows UTC/ISO-8601 or the published convention.
+- No `customerEmail`, `internalRiskFlag`, or entities/proxies.
+- `eventId`/`orderId` have valid formats; event ID stays unchanged on resubmission.
+- Event name, schema version, and destination are consistent.
+- Older consumers can deserialize the payload per the compatibility policy.
 
-Nếu dùng Avro/Protobuf/JSON Schema, nên có test so với schema chính thức thay vì chỉ assert vài substring trong JSON.
+If using Avro/Protobuf/JSON Schema, test against the formal schema rather than merely asserting a few JSON substrings.
 
-## 18. Versioning: thay đổi domain mà không buộc consumer thay theo
+## 18. Versioning: changing the domain without forcing consumers to change
 
-Giả sử nội bộ đổi `OrderPaidInternal.amount` từ `BigDecimal` sang một `Money` value object mới. Nếu mapper vẫn tạo `OrderPaidV1` với cùng `amountMinorUnits`/`currency`, **consumer bên ngoài không cần thay đổi**.
+Suppose internally `OrderPaidInternal.amount` changes from `BigDecimal` to a new `Money` value object. If the mapper still produces `OrderPaidV1` with the same `amountMinorUnits`/`currency`, **external consumers need no changes**.
 
 ```mermaid
 flowchart LR
     D1["Domain v1<br/>BigDecimal + Currency"] --> M1["Mapper"]
-    D2["Domain v2<br/>Money value object"] --> M2["Mapper cập nhật"]
+    D2["Domain v2<br/>Money value object"] --> M2["Updated mapper"]
     M1 --> C["Integration OrderPaidV1"]
     M2 --> C
 ```
 
-Đây là giá trị lớn của mapping: **độc lập tiến độ thay đổi của domain model và integration schema**.
+This is the major value of mapping: **decoupling the evolution pace of the domain model and the integration schema**.
 
-Khi phải thay contract không tương thích, có thể:
+When an incompatible contract change is unavoidable, you can:
 
-1. Tạo `OrderPaidV2` với định nghĩa khác và version rõ.
-2. Định tuyến tới destination/schema mới theo chính sách.
-3. Trong giai đoạn chuyển đổi, duy trì adapter/mapping v1 và v2 nếu thật sự có consumer cần cả hai.
-4. Theo dõi consumer chuyển đổi rồi deprecate v1 có kế hoạch.
+1. Create `OrderPaidV2` with a distinct definition and clear version.
+2. Route to the new destination/schema per policy.
+3. During migration, maintain both v1 and v2 adapters/mappings if consumers genuinely need both.
+4. Track consumer migration and then deprecate v1 on schedule.
 
-Nếu đồng thời xuất cả v1 và v2 cho **cùng một nghiệp vụ**, các consumer cần biết đó là **hai representation**, không phải hai khoản thanh toán. Correlation và `eventId` phải có quy tắc rõ ràng; có thể giữ cùng định danh sự kiện cùng business fact theo hợp đồng, nhưng không được dùng chung khóa idempotency theo cách gây bỏ sót processing giữa hai phiên bản nếu chúng được xử lý vào cùng kho lưu.
+If emitting both v1 and v2 simultaneously for **the same business operation**, consumers must know they are **two representations**, not two separate payments. Correlation and `eventId` must follow clear rules; you may keep the same event identity for the same business fact per contract, yet must not share an idempotency key in a way that skips processing one version when both feed the same store.
 
-**Không đổi âm thầm field `amountMinorUnits` thành giá trị tiền đơn vị lớn** trong event v1 chỉ vì tên cột nội bộ thay đổi. Đó là thay đổi nghĩa, nguy hiểm hơn cả đổi kiểu JSON.
+**Never silently change `amountMinorUnits` to major currency units** in v1 simply because an internal column changed. That is a semantic change, even more dangerous than changing a JSON type.
 
-## 19. Event Publication Registry và thời điểm mapping
+## 19. Event Publication Registry and mapping timing
 
-Spring Modulith có cơ chế **Event Publication Registry** để theo dõi các publication liên quan đến listener/đích externalization, khi được cấu hình với thành phần lưu trữ/adapter phù hợp. Điều này giúp giải quyết một phần bài toán **khôi phục sự kiện chưa gửi hoàn tất** sau lỗi, nhưng không mặc định đảm bảo exactly-once.
+Spring Modulith provides an **Event Publication Registry** to track publications for listeners/externalization targets when configured with an appropriate storage/adapter component. This helps address part of **recovering incomplete publications** after failures, though it does not guarantee exactly-once by default.
 
-Cần xét thời điểm mapping:
+Consider mapping timing:
 
-| Phương án | Dữ liệu có thể đi vào publication storage | Cần xác minh |
+| Option | Data that may enter publication storage | What to verify |
 | --- | --- | --- |
-| **A. Publish `OrderPaidV1` đã map** | Event integration đã loại trường nội bộ, tùy cách registry lưu/serialize | Được ghi trong transaction nào, gửi sau commit thế nào |
-| **B. Publish `OrderPaidInternal`, adapter map** | Event nguồn có thể chứa email/cờ rủi ro trước khi mapping | Registry lưu source hay mapped payload, ai có quyền đọc, retry ra sao |
-| **Mapper sau commit thủ công** | Có thể chưa có publication bền vững cho event mapped | Cửa sổ mất event nếu app chết trước publish |
+| **A. Publish already-mapped `OrderPaidV1`** | Integration event already stripped of internal fields, depending on how registry persists/serializes | Which transaction writes it, how post-commit sending works |
+| **B. Publish `OrderPaidInternal`, adapter maps** | Source event may contain email/risk flag prior to mapping | Does registry store source or mapped payload, who can read it, how retry works |
+| **Manual post-commit mapper** | Mapped event might lack durable publication persistence | Event loss window if app crashes before publishing |
 
-Đừng khẳng định mọi adapter hoặc mọi phiên bản Spring Modulith dùng cùng hình thức lưu publication. **Phải kiểm tra implementation/configuration và integration test** của ứng dụng.
+Do not assert that every adapter or every Spring Modulith version persists publications in the same format. **Inspect the application's actual implementation/configuration and run integration tests.**
 
-Một kịch bản quan trọng:
+An important scenario:
 
 ```text
-DB transaction commit thành công
+DB transaction commits successfully
     ↓
-Adapter gửi integration event tới broker
+Adapter sends integration event to broker
     ↓
-Broker nhận được message
+Broker receives the message
     ↓
-Ứng dụng crash trước khi mark publication complete
+Application crashes before marking publication complete
     ↓
-Recovery có thể gửi lại cùng event
+Recovery may resend the same event
 ```
 
-Do đó, mapper phải giữ `eventId` ổn định, và consumer cần **idempotency**. Việc producer mark complete không có nghĩa consumer đã xử lý message thành công.
+Hence, the mapper must keep `eventId` stable, and consumers need **idempotency**. The producer marking complete does not mean the consumer has finished processing the message.
 
-## 20. Độ tin cậy: mapping đúng chưa đủ
+## 20. Reliability: right mapping is not enough
 
-Một pipeline externalization cần ba loại correctness:
+An externalization pipeline requires three kinds of correctness:
 
-1. **Semantic correctness:** `OrderPaidV1` mô tả đúng sự thật đã xảy ra, amount/currency/time đúng.
-2. **Architectural correctness:** không leak `orders.internal`, không tạo cycle, phụ thuộc được phép.
-3. **Delivery correctness:** event được chọn, routing/serialization đúng, retry/recovery và consumer behavior phù hợp.
+1. **Semantic correctness:** `OrderPaidV1` accurately describes the fact that happened, with right amount/currency/time.
+2. **Architectural correctness:** no leaking `orders.internal`, no cycles, allowed dependencies only.
+3. **Delivery correctness:** event selected, right routing/serialization, proper retry/recovery and consumer behavior.
 
-Ví dụ: mapper tính `USD 12.34 → 1234` chính xác nhưng broker topic sai là lỗi delivery; broker gửi đúng nhưng mapper làm tròn `12.345` thành `12.35` không được phép là lỗi semantic; cả hai đúng nhưng `reporting` import `orders.internal.PaymentLedger` là lỗi boundary.
+For example: a mapper computing `USD 12.34 → 1234` accurately while sending to the wrong broker topic is a delivery error; the broker sending properly while the mapper impermissibly rounds `12.345` to `12.35` is a semantic error; both being right while `reporting` imports `orders.internal.PaymentLedger` is a boundary error.
 
-Không có một test duy nhất bao phủ cả ba mặt. Nên phân lớp:
+No single test covers all three dimensions. Layer your tests:
 
-| Lớp kiểm thử | Điều cần chứng minh |
+| Test layer | What to prove |
 | --- | --- |
-| Unit test mapper | Field mapping, validation, amount/currency, identity, deterministic |
-| Contract/serialization test | Wire payload/schema, version, không lộ PII |
-| `ApplicationModules.verify()` | Cycle, API nội bộ, `allowedDependencies` |
-| `@ApplicationModuleTest` | Domain service publish event đúng trong phạm vi module |
-| Broker integration test | Adapter, destination, key/header, message thực |
-| Failure/recovery test | Rollback, broker outage, retry, duplicate delivery |
-| Consumer integration test | Dedupe, xử lý side effect và database đúng |
+| Mapper unit tests | Field mapping, validation, amount/currency, identity, determinism |
+| Contract/serialization tests | Wire payload/schema, version, no PII exposure |
+| `ApplicationModules.verify()` | Cycles, internal APIs, `allowedDependencies` |
+| `@ApplicationModuleTest` | Domain service publishes right events within module scope |
+| Broker integration tests | Adapter, destination, key/header, real wire message |
+| Failure/recovery tests | Rollback, broker outage, retry, duplicate delivery |
+| Consumer integration tests | Deduplication, side effects, and correct database state |
 
-## 21. Consumer idempotency với `eventId`
+## 21. Consumer idempotency with `eventId`
 
-Khi analytics nhận `OrderPaidV1` nhiều lần, không được ghi doanh thu nhiều lần cho cùng business event. Một mô hình thường dùng là có bảng `processed_events` với unique key:
+When analytics receives `OrderPaidV1` multiple times, it must not record revenue multiple times for the same business event. A common pattern is a `processed_events` table with a unique key:
 
 ```sql
 CREATE TABLE processed_events (
@@ -707,210 +707,210 @@ CREATE TABLE processed_events (
 );
 ```
 
-Tác vụ consumer (mô tả logic):
+Consumer task (logical description):
 
 ```text
 BEGIN TRANSACTION
   INSERT INTO processed_events(event_id, processed_at)
-  -- nếu unique violation vì event đã xử lý: bỏ qua một cách an toàn
+  -- if unique violation because event was already processed: safely skip
   INSERT / UPDATE analytics_projection(...)
 COMMIT
 ACK MESSAGE
 ```
 
-Thực tế cần **đảm bảo cả việc đánh dấu processed và side effect nằm trong cùng một transaction** hoặc một cơ chế idempotency tương đương. Nếu ghi processed trước nhưng lỗi ghi projection, rồi consumer bỏ qua khi retry, ta sẽ mất tác dụng nghiệp vụ. Ngược lại, nếu cập nhật projection trước mà chưa ghi marker, retry có thể tạo dữ liệu trùng.
+In practice, **ensure both marking processed and applying the side effect occur in the same transaction** or an equivalent idempotency mechanism. If you record processed first, fail writing the projection, and then skip on retry, you lose the business effect. Conversely, if you update the projection first without recording the marker, retries can create duplicate data.
 
-`eventId` trong `OrderPaidV1` do **domain event gốc** cung cấp, không được tạo lại bởi mapper hoặc adapter mỗi lần retry. Đối với một đơn có nhiều khoản thanh toán hợp lệ, `orderId` **không đủ** làm dedupe key cho mọi event thanh toán.
+`eventId` in `OrderPaidV1` comes from the **original domain event**, never regenerated by the mapper or adapter on retries. For an order with multiple valid payments, `orderId` is **not sufficient** as a deduplication key for every payment event.
 
-## 22. Broker integration test: quan sát payload đã mapping
+## 22. Broker integration test: observing the mapped payload
 
-Với Kafka/RabbitMQ/JMS, test cần nhìn thấy **message thật** sau khi Spring Modulith externalization chạy:
+With Kafka/RabbitMQ/JMS, tests must observe the **real wire message** after Spring Modulith externalization runs:
 
 ```text
 given:
-  adapter externalization đúng phiên bản/config
-  broker test đã có destination orders.paid.v1
-  dữ liệu PaymentLedger test hợp lệ
+  externalization adapter of the right version/config
+  test broker has destination orders.paid.v1
+  valid test PaymentLedger data
 
 when:
-  payment capture thực sự thành công và transaction commit
+  payment capture actually succeeds and transaction commits
 
 then:
-  broker consumer nhận message trong timeout hữu hạn
-  eventId == eventId do nghiệp vụ tạo
-  amountMinorUnits == 1234 khi amount nguồn là USD 12.34
+  broker consumer receives message within finite timeout
+  eventId == eventId generated by business logic
+  amountMinorUnits == 1234 when source amount is USD 12.34
   currency == "USD"
-  occurredAt đúng source
-  payload không có customerEmail/internalRiskFlag
+  occurredAt matches source
+  payload contains no customerEmail/internalRiskFlag
 
 and:
-  internal event OrderPaidInternal không tự xuất ra ngoài
-  trừ khi dự án chủ động có một policy khác được duyệt
+  internal event OrderPaidInternal is not emitted externally
+  unless the project intentionally has a different approved policy
 ```
 
-Với Kafka, còn kiểm tra topic, message key/partition và serializer; với AMQP, kiểm tra exchange/routing/queue binding; với JMS, kiểm tra destination và converter. Không viết test chỉ dựa vào việc `PublishedEvents` chứa `OrderPaidV1` rồi kết luận broker đã nhận.
+With Kafka, also verify topic, message key/partition, and serializer; with AMQP, verify exchange/routing/queue bindings; with JMS, verify destination and converter. Do not write a test relying solely on `PublishedEvents` containing `OrderPaidV1` to conclude the broker received it.
 
-**Test rollback** phải chứng minh event kiểu “thanh toán thành công” không ra broker khi domain transaction thất bại theo chính sách. **Test recovery** phải chứng minh publication thất bại được giữ/khôi phục nếu đã cấu hình registry bền vững. Nếu chưa có registry, đừng tuyên bố đã có khả năng phục hồi nhờ Spring Modulith.
+**Rollback tests** must prove a "payment succeeded" event never reaches the broker when the domain transaction fails per policy. **Recovery tests** must prove failed publications are retained/recovered if a durable registry is configured. If no registry is configured, do not claim recovery capability from Spring Modulith.
 
-## 23. Observability cho pipeline mapping
+## 23. Observability for the mapping pipeline
 
-Khi một consumer báo “số tiền bị sai”, cần biết lỗi nằm ở miền nghiệp vụ, mapper, serializer, broker hay consumer. Các thông tin vận hành hữu ích:
+When a consumer reports "the amount is wrong," you need to pinpoint whether the bug lies in business logic, the mapper, serializer, broker, or consumer. Useful operational telemetry:
 
-- `eventId`, `orderId` và `eventType/version` trong structured logs (không log email/thông tin nhạy cảm).
-- Metric số event nội bộ, số integration event được chọn và số publication thành công/thất bại.
-- Metric lỗi mapper phân loại theo nguyên nhân: currency unsupported, amount không hợp lệ, overflow, thiếu field.
-- Tuổi publication incomplete lớn nhất và số lượng chờ retry nếu registry hỗ trợ.
-- Broker publish latency, producer error, consumer lag và số message cần xử lý lại.
-- Schema/serialization failure và số payload bị consumer từ chối.
+- `eventId`, `orderId`, and `eventType/version` in structured logs (never log emails/sensitive info).
+- Metrics for internal event count, selected integration events, and publication successes/failures.
+- Mapper error metrics categorized by cause: unsupported currency, invalid amount, overflow, missing field.
+- Age of oldest incomplete publication and retry backlog count if the registry supports it.
+- Broker publish latency, producer errors, consumer lag, and reprocessed message count.
+- Schema/serialization failures and payloads rejected by consumers.
 
-Đừng chỉ log “published OrderPaid” khi sự kiện mới được đưa vào Spring event bus. Cần phân biệt **publish nội bộ, tạo integration payload, broker acknowledgement và consumer processing**.
+Do not merely log "published OrderPaid" when the event only entered the Spring event bus. Distinguish **internal publish, integration payload creation, broker acknowledgement, and consumer processing**.
 
-Nếu mapping thất bại, xác định chính sách giao dịch: reject command, đánh dấu lỗi cần xử lý, hay ghi nhận một tình huống cần vận hành can thiệp. Không tự nuốt lỗi mapping rồi coi thanh toán và tích hợp đã hoàn tất.
+If mapping fails, define the transaction policy: reject the command, flag an error requiring handling, or record an incident needing operational intervention. Never swallow mapping errors and treat payment and integration as complete.
 
-## 24. Quality gate CI bảo vệ mapping và contract
+## 24. CI quality gate protecting mapping and contracts
 
-Một pipeline có thể gồm:
+A pipeline might consist of:
 
 ```text
 Pull request
   |
   v
-Compile + unit test OrderPaidMapper
-  |-- amount/currency chính xác?
-  |-- eventId/occurredAt giữ nguyên?
-  '-- trường nhạy cảm không lộ?
+Compile + OrderPaidMapper unit tests
+  |-- amount/currency accurate?
+  |-- eventId/occurredAt preserved?
+  '-- sensitive fields omitted?
   |
   v
 Schema/serialization contract test
-  '-- OrderPaidV1 tương thích với consumer?
+  '-- OrderPaidV1 compatible with consumers?
   |
   v
 ModularityTests -> ApplicationModules.verify()
-  '-- đúng API, allowedDependencies, không cycle?
+  '-- valid API, allowedDependencies, no cycles?
   |
   v
 @ApplicationModuleTest + PublishedEvents
-  '-- business service publish đúng internal/integration event?
+  '-- business service publishes right internal/integration events?
   |
   v
 Broker integration test
   |-- correct route/key/headers/wire payload?
-  |-- source internal event không bị externalize nhầm?
-  '-- rollback/retry path được kiểm tra?
+  |-- source internal event not accidentally externalized?
+  '-- rollback/retry paths tested?
   |
   v
-Merge nếu các gate bắt buộc PASS
+Merge if required gates PASS
 ```
 
-Nếu project dùng hệ thống build khác nhau, pipeline phải chạy đúng các bài test đã khai báo, không bỏ qua bằng `skipTests` hoặc filter. Mỗi lần đổi field, đổi mapper, đổi serializer hoặc thay policy externalization đều là thay đổi có thể ảnh hưởng consumer; không nên chỉ chạy unit test service chính.
+If a project uses different build systems, the pipeline must run the declared tests properly without bypassing them via `skipTests` or filters. Every field change, mapper change, serializer change, or externalization policy change can impact consumers; running only core service unit tests is insufficient.
 
-Khi một bản Spring Modulith mới thay API cấu hình mapping, cần kiểm lại cách selector, mapper và adapter tương tác. **Kiểm thử thực tế tốt hơn việc suy luận rằng tên API giống nhau sẽ có hành vi hoàn toàn giống nhau giữa các phiên bản.**
+When a newer Spring Modulith version changes mapping configuration APIs, re-verify how selector, mapper, and adapter interact. **Real tests are better than inferring identical behavior across versions just because API names look similar.**
 
-## 25. Checklist thiết kế và review
+## 25. Design and review checklist
 
-Trước khi externalize một mapped event, review theo thứ tự:
+Before externalizing a mapped event, review in order:
 
-1. **Sự thật nghiệp vụ:** event thể hiện trạng thái thực sự đã xảy ra chưa?
-2. **Ownership:** module nào sở hữu domain event và integration event?
-3. **Mapping:** trường nào được chuyển, bỏ, đổi tên, chuẩn hóa?
-4. **Currency/time:** đơn vị nhỏ nhất và thời điểm có định nghĩa rõ chưa?
-5. **Identity:** `eventId` có giữ ổn định qua mapping/retry?
-6. **Privacy:** đã bỏ field nhạy cảm và rà soát header/log/metadata?
-7. **Versioning:** consumer có schema và chính sách tương thích?
-8. **Selection:** chỉ integration payload đã được duyệt được externalize?
-9. **Transaction:** khi rollback, có nguy cơ gửi event thành công giả?
-10. **Registry:** có cơ chế lưu publication bền vững/recovery nếu cam kết cần?
-11. **Architecture:** có module khác đang import `orders.internal`?
-12. **Testing:** unit, module, contract, broker và failure tests đủ mức?
-13. **Operations:** monitor incomplete publication, retry, lag và lỗi mapping?
+1. **Business fact:** does the event reflect a state that truly occurred?
+2. **Ownership:** which module owns the domain event and the integration event?
+3. **Mapping:** which fields are transferred, dropped, renamed, or normalized?
+4. **Currency/time:** are minor units and timestamps unambiguously defined?
+5. **Identity:** is `eventId` kept stable across mapping/retries?
+6. **Privacy:** are sensitive fields removed and headers/logs/metadata reviewed?
+7. **Versioning:** do consumers have schemas and compatibility policies?
+8. **Selection:** is only the approved integration payload externalized?
+9. **Transaction:** on rollback, is there any risk of emitting a false success event?
+10. **Registry:** are durable publication storage and recovery configured if required by guarantees?
+11. **Architecture:** is any other module importing `orders.internal`?
+12. **Testing:** are unit, module, contract, broker, and failure tests thorough enough?
+13. **Operations:** are incomplete publications, retries, lag, and mapping errors monitored?
 
-Checklist cần đi kèm tài liệu hợp đồng cho consumer: tên destination, ví dụ payload hợp lệ, version, cách hiểu amount/time và chính sách deprecation.
+Accompany the checklist with consumer contract docs: destination name, valid payload example, version, amount/time interpretation, and deprecation policy.
 
-## 26. Bài tập và đáp án
+## 26. Exercises and answers
 
-### Bài 1 — Copy toàn bộ domain event?
+### Exercise 1 — Copy the entire domain event?
 
-`OrderPaidInternal` chứa `customerEmail`, `internalRiskFlag` và `amount`. Analytics chỉ cần số tiền theo đơn.
+`OrderPaidInternal` contains `customerEmail`, `internalRiskFlag`, and `amount`. Analytics only needs the order amount.
 
-**Hỏi:** Có nên serialize nguyên `OrderPaidInternal` ra broker?
+**Question:** Should `OrderPaidInternal` be serialized directly to the broker?
 
-**Đáp án:** **Không nên.** Tách một integration event tối thiểu, dùng mapper chủ động chọn các trường phù hợp. Nhờ vậy consumer không phụ thuộc mô hình nội bộ và tránh nhận dữ liệu nhạy cảm không cần thiết.
+**Answer:** **No.** Separate a minimal integration event and use a mapper that intentionally selects appropriate fields. That avoids coupling consumers to internal models and prevents sending unnecessary sensitive data.
 
-### Bài 2 — Số tiền USD có ba chữ số thập phân
+### Exercise 2 — USD amount with three decimal places
 
-Source có `amount = new BigDecimal("12.345")`, `currency = USD`. Hợp đồng yêu cầu integer minor units, không cho phép làm tròn.
+Source has `amount = new BigDecimal("12.345")`, `currency = USD`. The contract requires integer minor units with no rounding allowed.
 
-**Hỏi:** Mapper trả bao nhiêu?
+**Question:** What does the mapper return?
 
-**Đáp án:** Theo mapper của bài, phép `movePointRight(2).longValueExact()` phát hiện `1234.5` không biểu diễn được bằng `long` nguyên, nên **ném `ArithmeticException`**. Không được tự chuyển thành `1235` nếu chưa có quy tắc làm tròn nghiệp vụ.
+**Answer:** Per the lesson's mapper, `movePointRight(2).longValueExact()` detects that `1234.5` cannot be represented as an integer `long`, so it **throws `ArithmeticException`**. Do not silently convert to `1235` without a business rounding rule.
 
-### Bài 3 — Retry sinh ID mới
+### Exercise 3 — Retry generates a new ID
 
-Producer đã gửi `OrderPaidV1` tới broker rồi crash trước khi mark publication complete. Trong lần retry, mapper sinh UUID khác.
+Producer sent `OrderPaidV1` to the broker and crashed before marking the publication complete. During retry, the mapper generates a different UUID.
 
-**Hỏi:** Điều gì có thể xảy ra?
+**Question:** What can happen?
 
-**Đáp án:** Consumer có thể xem đây là một event mới và ghi doanh thu hai lần. Mapper cần giữ `eventId` gốc; consumer phải có idempotency/unique constraint phù hợp.
+**Answer:** The consumer may treat it as a brand-new event and record revenue twice. The mapper must preserve the original `eventId`; the consumer must enforce appropriate idempotency/unique constraints.
 
-### Bài 4 — Mapping sau commit
+### Exercise 4 — Mapping after commit
 
-Một listener `@TransactionalEventListener(AFTER_COMMIT)` nhận `OrderPaidInternal` rồi mới phát `OrderPaidV1`. Ứng dụng chết ngay sau commit và trước listener.
+A `@TransactionalEventListener(AFTER_COMMIT)` listener receives `OrderPaidInternal` and only then publishes `OrderPaidV1`. The application crashes immediately after commit and before the listener runs.
 
-**Hỏi:** Có nguy cơ mất integration event không?
+**Question:** Is there a risk of losing the integration event?
 
-**Đáp án:** **Có thể**, nếu không có cơ chế lưu publication và khôi phục phù hợp. `AFTER_COMMIT` chỉ thể hiện thời điểm chạy listener, không tự biến toàn bộ pipeline thành outbox bền vững.
+**Answer:** **Yes, possibly**, if no suitable publication persistence and recovery mechanism exists. `AFTER_COMMIT` only specifies when the listener executes; it does not turn the whole pipeline into a durable outbox.
 
-### Bài 5 — Event đã externalized thì đã đúng kiến trúc?
+### Exercise 5 — Externalized event means valid architecture?
 
-`reporting` import `orders.internal.OrderPaidInternal` để map sang payload riêng; meanwhile `orders` import `reporting.ReportFormatter`.
+`reporting` imports `orders.internal.OrderPaidInternal` to map into its own payload; meanwhile `orders` imports `reporting.ReportFormatter`.
 
-**Hỏi:** Có thể có vi phạm nào?
+**Question:** What violations may exist?
 
-**Đáp án:** Có thể có **truy cập phần nội bộ** của module `orders` và **cycle `orders ↔ reporting`**. Spring Modulith `verify()` kiểm tra các ranh giới cấu trúc; mapping nên đặt theo đúng ownership thay vì để consumer đọc implementation của producer.
+**Answer:** There may be **internal package access** into `orders` and an **`orders ↔ reporting` cycle**. Spring Modulith `verify()` checks structural boundaries; mapping should respect ownership instead of letting consumers read the producer's internal implementation.
 
-### Bài 6 — Test `PublishedEvents` là đủ?
+### Exercise 6 — Is a `PublishedEvents` test enough?
 
-`@ApplicationModuleTest` thấy một `OrderPaidV1` đã được publish. Không có test broker.
+`@ApplicationModuleTest` observes one `OrderPaidV1` published. There are no broker tests.
 
-**Hỏi:** Đã chứng minh externalization thành công chưa?
+**Question:** Has externalization been proven successful?
 
-**Đáp án:** **Chưa.** Test này chứng minh event tồn tại trong Spring context theo phương án A. Cần broker integration test xác nhận adapter, destination, serialization, routing, event selection và delivery thật.
+**Answer:** **Not yet.** That test proves the event exists in the Spring context under Approach A. Broker integration tests are required to confirm the adapter, destination, serialization, routing, event selection, and actual delivery.
 
-### Bài 7 — Domain model thay đổi
+### Exercise 7 — Domain model changes
 
-Domain đổi `BigDecimal amount + Currency currency` thành `Money`, nhưng consumer vẫn cần `amountMinorUnits`/`currency` của v1.
+The domain replaces `BigDecimal amount + Currency currency` with `Money`, yet consumers still expect v1's `amountMinorUnits`/`currency`.
 
-**Hỏi:** Có bắt buộc ra `OrderPaidV2` không?
+**Question:** Is emitting `OrderPaidV2` mandatory?
 
-**Đáp án:** **Không nhất thiết.** Nếu mapper mới vẫn tạo đúng contract v1 về nghĩa và định dạng, consumer không cần thay đổi. Mapping giúp tách vòng đời domain khỏi integration contract.
+**Answer:** **Not necessarily.** If the updated mapper still produces the exact v1 contract in meaning and format, consumers need no changes. Mapping decouples the domain lifecycle from the integration contract.
 
-### Bài 8 — Một event nhưng hai schema
+### Exercise 8 — One event, two schemas
 
-Trong giai đoạn di chuyển, producer cần phát v1 và v2 của cùng khoản thanh toán.
+During migration, the producer needs to emit both v1 and v2 for the same payment.
 
-**Hỏi:** Cần tránh nhầm lẫn nào?
+**Question:** What confusion must be avoided?
 
-**Đáp án:** Không được xem hai payload là hai lần thanh toán. Cần liên kết business fact, event identity, route và version minh bạch; consumer phải có logic idempotency phù hợp với phiên bản/contract đang xử lý.
+**Answer:** Do not treat the two payloads as two separate payments. Link business fact, event identity, route, and version transparently; consumers must apply idempotency matching the contract/version they process.
 
-### Bài 9 — Hidden leak qua headers
+### Exercise 9 — Hidden leak via headers
 
-Mapper `OrderPaidV1` chỉ có các field an toàn, nhưng custom adapter thêm `customerEmail` vào Kafka header.
+The `OrderPaidV1` mapper contains only safe fields, yet a custom adapter attaches `customerEmail` to a Kafka header.
 
-**Hỏi:** Contract có an toàn không?
+**Question:** Is the contract safe?
 
-**Đáp án:** **Chưa.** Phải kiểm tra cả payload, metadata, headers, message key, log và chính sách truy cập. Unit test kiểm tra record components không phát hiện trường nhạy cảm do adapter thêm bên ngoài.
+**Answer:** **Not yet.** You must inspect payload, metadata, headers, message keys, logs, and access policies. Unit tests checking record components will not catch sensitive fields added externally by an adapter.
 
-## 27. Tổng kết
+## 27. Summary
 
-**Mapping event nội bộ thành integration event** không phải thao tác copy dữ liệu tự động. Nó là **ranh giới công bố** giúp module sở hữu nghiệp vụ giữ kín model, lựa chọn các field tối thiểu, chuẩn hóa đơn vị và thời gian, bảo toàn identity, version hợp đồng và bảo vệ consumer trước refactor nội bộ.
+**Mapping internal events to integration events** is not an automatic data-copy operation. It is a **publication boundary** enabling the business-owning module to keep its internal model private, choose minimal fields, normalize units and timestamps, preserve identity, version contracts, and shield consumers from internal refactoring.
 
-Trong Spring Modulith, có thể **map rõ ràng rồi publish một integration event được đánh dấu `@Externalized`**, hoặc cấu hình tầng externalization **chọn và map event nguồn** nếu API/phiên bản hỗ trợ. Hai chiến lược có ưu nhược điểm khác nhau về ownership, thời điểm mapping, dữ liệu có thể lưu trong publication registry và khả năng khôi phục; phải kiểm chứng thay vì giả định.
+In Spring Modulith, you can **explicitly map and publish an integration event annotated with `@Externalized`**, or configure the externalization layer to **select and map the source event** where API/version supports it. Both strategies have trade-offs around ownership, mapping timing, data stored in the publication registry, and recovery; verify rather than assume.
 
-Để một luồng mapping đáng tin cậy, kết hợp **unit test mapper**, **schema/serialization contract test**, **`ApplicationModules.verify()`** cho ranh giới module, **`@ApplicationModuleTest`/`PublishedEvents`** cho producer và **broker/transaction/failure integration test** cho delivery. Giữ các kiểm tra này trong quality gate CI để ngăn lỗi số tiền, lộ dữ liệu, vòng phụ thuộc và hồi quy hợp đồng liên hệ thống.
+To make a mapping flow reliable, combine **mapper unit tests**, **schema/serialization contract tests**, **`ApplicationModules.verify()`** for module boundaries, **`@ApplicationModuleTest`/`PublishedEvents`** for producers, and **broker/transaction/failure integration tests** for delivery. Keep these checks in CI quality gates to prevent monetary bugs, data leaks, dependency cycles, and cross-system contract regressions.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Modulith — Application Events, Publication Registry và Externalization](https://docs.spring.io/spring-modulith/reference/events.html)
+- [Spring Modulith — Application Events, Publication Registry, and Externalization](https://docs.spring.io/spring-modulith/reference/events.html)
 - [Spring Modulith — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html)
 - [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)
 - [Spring Framework — Application Events](https://docs.spring.io/spring-framework/reference/core/beans/context-introduction.html)

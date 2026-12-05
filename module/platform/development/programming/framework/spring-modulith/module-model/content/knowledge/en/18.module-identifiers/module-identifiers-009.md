@@ -1,22 +1,22 @@
-# Đặt quy tắc tên module cho toàn ứng dụng
+# Setting Application-Wide Module Naming Rules
 
-Spring Modulith mặc định đặt logical identifier của application module bằng tên package tương đối với root package đang được quét. Ví dụ, module nằm ở `com.acme.shop.catalog` dưới root `com.acme.shop` có identifier là `catalog`. Khi một ứng dụng có nhiều root package, các root khác nhau có thể cùng chứa package con `catalog`, dẫn đến trùng identifier.
+By default, Spring Modulith sets the logical identifier of an application module to the package name relative to the scanned root package. For example, a module residing at `com.acme.shop.catalog` under the root `com.acme.shop` has the identifier `catalog`. When an application has multiple root packages, different roots can both contain a `catalog` sub-package, leading to identifier collisions.
 
-Bạn có thể đặt quy tắc định danh dùng chung cho toàn ứng dụng bằng thuộc tính `useFullyQualifiedModuleNames` trên `@Modulithic`. Khi bật thuộc tính này, Spring Modulith dùng tên package đầy đủ làm identifier, ví dụ `com.acme.shop.catalog` và `com.acme.shared.catalog`. Đây là lựa chọn hữu ích khi dùng `additionalPackages` hoặc khi cần tên module không trùng nhau giữa nhiều namespace.
+You can set a naming rule shared across the entire application using the `useFullyQualifiedModuleNames` attribute on `@Modulithic`. When this attribute is enabled, Spring Modulith uses the full package name as the identifier, such as `com.acme.shop.catalog` and `com.acme.shared.catalog`. This is a useful option when using `additionalPackages` or when module names must not collide across multiple namespaces.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt tên module cục bộ và fully qualified module name.
-- Bật quy tắc tên đầy đủ bằng `@Modulithic(useFullyQualifiedModuleNames = true)`.
-- Hiểu mối liên hệ giữa root package, `additionalPackages` và module identifier.
-- Cập nhật `allowedDependencies` và `sharedModules` theo identifier đang sử dụng.
-- Kiểm tra identifier thực tế bằng `ApplicationModules` và `ApplicationModule.getIdentifier()`.
+- Distinguish local module names from fully qualified module names.
+- Enable the fully qualified naming rule with `@Modulithic(useFullyQualifiedModuleNames = true)`.
+- Understand the relationship between the root package, `additionalPackages`, and module identifiers.
+- Update `allowedDependencies` and `sharedModules` to match the active identifiers.
+- Inspect actual identifiers using `ApplicationModules` and `ApplicationModule.getIdentifier()`.
 
-## 1. Logical module identifier được tạo như thế nào?
+## 1. How Are Logical Module Identifiers Created?
 
-Spring Modulith phát hiện application module từ các package được chọn bên dưới root package. Mỗi module có một logical identifier để phân biệt nó trong module model. Theo mặc định, identifier là phần tên package nằm bên dưới root package.
+Spring Modulith discovers application modules from selected packages beneath the root package. Each module has a logical identifier to distinguish it in the module model. By default, the identifier is the package name portion below the root package.
 
-Ví dụ, lớp ứng dụng nằm trong `com.acme.shop`:
+For example, the application class resides in `com.acme.shop`:
 
 ```text
 com.acme.shop                         <- root package
@@ -26,28 +26,28 @@ com.acme.shop                         <- root package
 └── inventory                         <- module identifier: inventory
 ```
 
-Với cấu trúc này, identifier cục bộ lần lượt là `catalog`, `checkout` và `inventory`. Tên package đầy đủ của module `catalog` vẫn là `com.acme.shop.catalog`, nhưng identifier mặc định chỉ là `catalog`.
+With this structure, the local identifiers are `catalog`, `checkout`, and `inventory`, respectively. The full package name of the `catalog` module is still `com.acme.shop.catalog`, while the default identifier is simply `catalog`.
 
-Tên module trong mô hình không phải tên hiển thị của ứng dụng. Thuộc tính `systemName` của `@Modulithic` đặt tên logic của toàn hệ thống để dùng trong tài liệu được tạo; nó không thay đổi module identifier. Tương tự, `ApplicationModuleIdentifier` là value object đại diện cho identifier, không phải cấu hình để tự đặt một bí danh tùy ý cho package.
+The module name in the model is not the application's display name. The `systemName` attribute of `@Modulithic` sets the logical name of the overall system for generated documentation; it does not change module identifiers. Similarly, `ApplicationModuleIdentifier` is a value object representing an identifier, not a configuration for assigning an arbitrary alias to a package.
 
-## 2. Vì sao nhiều root package có thể gây trùng tên?
+## 2. Why Can Multiple Root Packages Cause Name Collisions?
 
-Một ứng dụng có thể cần phân tích thêm namespace ngoài package của lớp Spring Boot chính. `@Modulithic(additionalPackages = ...)` cho phép khai báo các root package bổ sung. Spring Modulith sẽ chạy module detection cho từng root đó.
+An application may need to analyze additional namespaces beyond the main Spring Boot application class's package. `@Modulithic(additionalPackages = ...)` allows declaring additional root packages. Spring Modulith will run module detection for each of those roots.
 
-Giả sử ứng dụng có cấu trúc:
+Suppose the application has the structure:
 
 ```text
-com.acme.shop                         <- root từ ShopApplication
+com.acme.shop                         <- root from ShopApplication
 ├── ShopApplication.java
-├── catalog                           <- module catalog của shop
-└── checkout                          <- module checkout
+├── catalog                           <- shop's catalog module
+└── checkout                          <- checkout module
 
-com.acme.shared                       <- root bổ sung
-├── catalog                           <- module catalog dùng chung
-└── configuration                     <- module cấu hình dùng chung
+com.acme.shared                       <- additional root
+├── catalog                           <- shared catalog module
+└── configuration                     <- shared configuration module
 ```
 
-Khai báo root bổ sung:
+Declaring the additional root:
 
 ```java
 package com.acme.shop;
@@ -61,11 +61,11 @@ public class ShopApplication {
 }
 ```
 
-Nếu dùng tên cục bộ, hai module `com.acme.shop.catalog` và `com.acme.shared.catalog` đều có identifier `catalog`. Tình huống này gây nhập nhằng khi khai báo phụ thuộc, chọn module trong test hoặc đọc module model.
+If local names are used, both `com.acme.shop.catalog` and `com.acme.shared.catalog` have the identifier `catalog`. This situation creates ambiguity when declaring dependencies, selecting modules in tests, or reading the module model.
 
-## 3. Bật fully qualified module names cho toàn ứng dụng
+## 3. Enabling Fully Qualified Module Names Application-Wide
 
-Thêm `useFullyQualifiedModuleNames = true` vào annotation `@Modulithic` trên lớp ứng dụng chính:
+Add `useFullyQualifiedModuleNames = true` to the `@Modulithic` annotation on the main application class:
 
 ```java
 package com.acme.shop;
@@ -82,22 +82,22 @@ public class ShopApplication {
 }
 ```
 
-Với cấu hình này, identifier được tạo từ tên package đầy đủ:
+With this configuration, identifiers are generated from full package names:
 
-| Package module | Identifier mặc định | Identifier khi bật fully qualified |
+| Module package | Default identifier | Identifier with fully qualified enabled |
 |---|---|---|
 | `com.acme.shop.catalog` | `catalog` | `com.acme.shop.catalog` |
 | `com.acme.shop.checkout` | `checkout` | `com.acme.shop.checkout` |
 | `com.acme.shared.catalog` | `catalog` | `com.acme.shared.catalog` |
 | `com.acme.shared.configuration` | `configuration` | `com.acme.shared.configuration` |
 
-Hai module cùng có tên cục bộ `catalog` giờ có identifier khác nhau. Quy tắc này được áp dụng làm mặc định cho module được tạo trong application module arrangement, bao gồm các root package bổ sung.
+The two modules sharing the local name `catalog` now have distinct identifiers. This rule is applied by default to modules created in the application module arrangement, including additional root packages.
 
-Giá trị mặc định của `useFullyQualifiedModuleNames` là `false`. Nếu không có xung đột tên giữa các root package và nhóm muốn identifier ngắn gọn, có thể giữ nguyên mặc định.
+The default value of `useFullyQualifiedModuleNames` is `false`. If there are no name collisions across root packages and the team prefers concise identifiers, you can keep the default.
 
-## 4. Có thể dùng `@Modulith` thay cho `@Modulithic`
+## 4. `@Modulith` Can Be Used Instead of `@Modulithic`
 
-Spring Modulith cũng cung cấp annotation `@Modulith`, kết hợp quy ước Modulith với `@SpringBootApplication` và cung cấp các thuộc tính tương ứng dưới dạng alias. Nếu dự án dùng annotation này cho lớp ứng dụng, có thể bật cùng tùy chọn:
+Spring Modulith also provides the `@Modulith` annotation, which combines Modulith conventions with `@SpringBootApplication` and exposes the corresponding attributes as aliases. If the project uses this annotation on the application class, the same option can be enabled:
 
 ```java
 package com.acme.shop;
@@ -112,15 +112,15 @@ public class ShopApplication {
 }
 ```
 
-Chọn annotation phù hợp với cách dự án đang khai báo lớp ứng dụng. Không cần khai báo cả `@Modulith` và `@Modulithic` trên cùng lớp chỉ để bật quy tắc tên đầy đủ.
+Choose the annotation that matches how the project declares its application class. You do not need to declare both `@Modulith` and `@Modulithic` on the same class just to enable the fully qualified naming rule.
 
-## 5. Cập nhật các nơi tham chiếu module identifier
+## 5. Updating Places That Reference Module Identifiers
 
-Khi bật fully qualified names, những cấu hình và đoạn code dùng tên module phải dùng identifier mới. Nếu giữ lại tên cục bộ cũ, Spring Modulith sẽ không tìm thấy module theo tên đó hoặc allowlist sẽ không trỏ đến module mong muốn.
+When enabling fully qualified names, configurations and code snippets using module names must use the new identifiers. If old local names are kept, Spring Modulith will not find the module under that name or the allowlist will not point to the intended module.
 
 ### `allowedDependencies`
 
-Giả sử `checkout` cần phụ thuộc vào named interface `api` của module `com.acme.shared.catalog`. Khai báo ở package của `checkout`:
+Suppose `checkout` needs to depend on the `api` named interface of module `com.acme.shared.catalog`. Declare it in the `checkout` package:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -129,11 +129,11 @@ Giả sử `checkout` cần phụ thuộc vào named interface `api` của modul
 package com.acme.shop.checkout;
 ```
 
-Phần trước `::` là fully qualified module identifier; phần sau là tên named interface. Nếu module tiêu thụ được phép dùng toàn bộ API của module đích, có thể dùng identifier đầy đủ với wildcard phù hợp, chẳng hạn `com.acme.shared.catalog::**`.
+The part before `::` is the fully qualified module identifier; the part after is the named interface name. If the consuming module is allowed to use the entire API of the target module, you can use the full identifier with the appropriate wildcard, such as `com.acme.shared.catalog::**`.
 
 ### `sharedModules`
 
-Thuộc tính `sharedModules` trên `@Modulithic` khai báo các module luôn được đưa vào bootstrap của module integration test. Khi bật fully qualified naming, hãy dùng identifier đầy đủ ở đây:
+The `sharedModules` attribute on `@Modulithic` declares modules always included in the bootstrap of module integration tests. When fully qualified naming is enabled, use the full identifier here:
 
 ```java
 @Modulithic(
@@ -146,11 +146,11 @@ public class ShopApplication {
 }
 ```
 
-Nếu một module được đánh dấu shared bằng identifier cục bộ cũ `configuration`, hãy cập nhật thành `com.acme.shared.configuration` sau khi bật tùy chọn.
+If a module was marked as shared using the old local identifier `configuration`, update it to `com.acme.shared.configuration` after enabling the option.
 
-### Truy vấn module bằng `ApplicationModules`
+### Querying Modules with `ApplicationModules`
 
-Khi cần lấy module theo tên, dùng identifier đầy đủ:
+When you need to retrieve a module by name, use the full identifier:
 
 ```java
 import org.springframework.modulith.core.ApplicationModule;
@@ -166,11 +166,11 @@ System.out.println(catalog.getIdentifier());
 System.out.println(catalog.getBasePackage());
 ```
 
-`getIdentifier()` trả về `ApplicationModuleIdentifier` của module. Bạn cũng có thể tạo value object từ chuỗi bằng `ApplicationModuleIdentifier.of("com.acme.shared.catalog")` khi API cần một identifier. Phương thức này chỉ tạo đối tượng biểu diễn tên đã chọn; nó không bật quy tắc fully qualified và không thay đổi module model.
+`getIdentifier()` returns the module's `ApplicationModuleIdentifier`. You can also create a value object from a string with `ApplicationModuleIdentifier.of("com.acme.shared.catalog")` when an API expects an identifier. This method only constructs an object representing the chosen name; it does not enable the fully qualified rule and does not modify the module model.
 
-## 6. Xác minh tên module thực tế
+## 6. Verifying Actual Module Names
 
-Sau khi thay đổi cấu hình, hãy tạo lại module model từ lớp ứng dụng chính và in các module:
+After changing the configuration, rebuild the module model from the main application class and print the modules:
 
 ```java
 import org.springframework.modulith.core.ApplicationModules;
@@ -185,9 +185,9 @@ class ModuleIdentifierInspection {
 }
 ```
 
-Đầu ra của từng module hiển thị logical name và base package. Đối chiếu identifier hiển thị với các giá trị đang dùng trong `allowedDependencies`, `sharedModules` và test. Nếu một module không xuất hiện hoặc một dependency không được nhận diện, hãy kiểm tra root package, `additionalPackages` và identifier trước khi thay đổi package Java.
+The output for each module displays its logical name and base package. Cross-check the displayed identifiers against the values used in `allowedDependencies`, `sharedModules`, and tests. If a module does not appear or a dependency is not recognized, check the root package, `additionalPackages`, and identifiers before changing Java packages.
 
-Bạn có thể thêm kiểm tra JUnit để khóa cấu hình tên:
+You can add a JUnit check to lock down the naming configuration:
 
 ```java
 import com.acme.shop.ShopApplication;
@@ -210,39 +210,39 @@ class ModularityTests {
 }
 ```
 
-Ví dụ dùng AssertJ để minh họa kiểm tra sự tồn tại của hai identifier không trùng nhau; hãy bổ sung import AssertJ theo dependency test của dự án.
+The example uses AssertJ to demonstrate verifying the existence of two non-colliding identifiers; include the AssertJ import according to the project's test dependencies.
 
-## 7. Trade-off khi chọn tên đầy đủ
+## 7. Trade-Offs When Choosing Fully Qualified Names
 
-| Tiêu chí | Tên cục bộ | Tên package đầy đủ |
+| Criterion | Local name | Full package name |
 |---|---|---|
-| Độ ngắn khi khai báo dependency | Ngắn, ví dụ `catalog` | Dài hơn, ví dụ `com.acme.shared.catalog` |
-| Nhiều root package có cùng tên module con | Có thể trùng identifier | Phân biệt được bằng package đầy đủ |
-| Đọc module model | Dễ nhìn trong ứng dụng một root | Nhìn rõ namespace sở hữu module |
-| Đổi package Java | Identifier cục bộ có thể giữ nguyên nếu vị trí tương đối không đổi | Identifier thay đổi theo package đầy đủ |
-| Cấu hình `allowedDependencies` và `sharedModules` | Dùng tên ngắn | Phải dùng identifier đầy đủ |
+| Brevity when declaring dependencies | Short, e.g. `catalog` | Longer, e.g. `com.acme.shared.catalog` |
+| Multiple root packages with same sub-module name | Identifiers may collide | Distinguished by full package |
+| Reading the module model | Easy to scan in a single-root app | Clearly shows the owning namespace |
+| Renaming Java packages | Local identifier may remain unchanged if relative position stays the same | Identifier changes with the full package |
+| Configuring `allowedDependencies` and `sharedModules` | Uses short names | Must use full identifiers |
 
-Không nên bật fully qualified names chỉ vì tên đầy đủ có vẻ rõ ràng hơn. Hãy chọn dựa trên cấu trúc root package và yêu cầu tránh xung đột. Nếu ứng dụng chỉ có một root và không có hai module cùng tên cục bộ, identifier ngắn thường dễ đọc và ít thay đổi hơn khi tái cấu trúc package cha.
+Do not enable fully qualified names merely because full names appear clearer. Choose based on the root package structure and collision-avoidance requirements. If an application has only one root and no two modules share a local name, short identifiers are usually easier to read and change less when parent packages are restructured.
 
-## 8. Phân biệt naming với module detection
+## 8. Distinguishing Naming from Module Detection
 
-`useFullyQualifiedModuleNames` chỉ quyết định cách tạo identifier từ package đã được chọn làm module. Nó không quyết định package nào được phát hiện và không thay thế detection strategy.
+`useFullyQualifiedModuleNames` only determines how identifiers are created from packages already selected as modules. It does not determine which packages are discovered and does not replace the detection strategy.
 
-| Cơ chế | Vai trò |
+| Mechanism | Role |
 |---|---|
-| `spring.modulith.detection-strategy` | Chọn các package được xem là module base package |
-| `ApplicationModuleDetectionStrategy` | Tùy chỉnh quy tắc chọn package module |
-| `@Modulithic(additionalPackages = ...)` | Bổ sung root package để chạy module detection |
-| `@Modulithic(useFullyQualifiedModuleNames = true)` | Dùng tên package đầy đủ làm module identifier |
-| `@ApplicationModule(allowedDependencies = ...)` | Giới hạn module identifier hoặc named interface mà module được phép phụ thuộc |
+| `spring.modulith.detection-strategy` | Selects packages considered module base packages |
+| `ApplicationModuleDetectionStrategy` | Customizes the rule for selecting module packages |
+| `@Modulithic(additionalPackages = ...)` | Adds root packages for running module detection |
+| `@Modulithic(useFullyQualifiedModuleNames = true)` | Uses full package names as module identifiers |
+| `@ApplicationModule(allowedDependencies = ...)` | Restricts module identifiers or named interfaces a module may depend on |
 
-Ví dụ, nếu custom detection strategy chọn `com.acme.shop.catalog`, tùy chọn fully qualified sẽ làm identifier của module đó là `com.acme.shop.catalog`. Nếu strategy không chọn package này làm module, việc bật tên đầy đủ không tự khiến package trở thành module.
+For example, if a custom detection strategy selects `com.acme.shop.catalog`, the fully qualified option will make that module's identifier `com.acme.shop.catalog`. If the strategy does not select this package as a module, enabling fully qualified names will not by itself turn the package into a module.
 
-## 9. Ghi nhớ
+## 9. Key Takeaways
 
-Theo mặc định, Spring Modulith dùng tên package tương đối với root làm logical module identifier. Khi có nhiều root package, các module con cùng tên có thể xung đột. Đặt `useFullyQualifiedModuleNames = true` trên `@Modulithic` hoặc `@Modulith` để dùng package đầy đủ làm identifier trên toàn application module arrangement. Sau khi bật, cập nhật các tham chiếu module trong `allowedDependencies`, `sharedModules` và code truy vấn module. Tùy chọn này điều chỉnh cách đặt tên module đã được phát hiện; nó không thay đổi detection strategy, package boundary hay tạo bí danh tùy ý.
+By default, Spring Modulith uses package names relative to the root as logical module identifiers. When there are multiple root packages, sub-modules with the same name can collide. Set `useFullyQualifiedModuleNames = true` on `@Modulithic` or `@Modulith` to use full packages as identifiers across the application module arrangement. After enabling it, update module references in `allowedDependencies`, `sharedModules`, and module-querying code. This option adjusts how discovered modules are named; it does not change the detection strategy, package boundaries, or create arbitrary aliases.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith 2.2.0 – Fundamentals](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith 2.2.0 API – `@Modulithic`](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/Modulithic.html)

@@ -1,21 +1,21 @@
-# Client và thay đổi URI
+# Clients and URI Changes
 
-## Mục tiêu
+## Objectives
 
-Sau bài này, bạn có thể giải thích vì sao URI của tài nguyên có thể thay đổi trong quá trình phát triển API, xây dựng client điều hướng bằng hypermedia links thay vì ghép URL theo cấu trúc nội bộ, dùng relation để tìm tài nguyên tiếp theo, xử lý URI cũ bằng redirect và triển khai migration theo từng giai đoạn. Bạn cũng có thể dùng Spring HATEOAS Traverson để duyệt API và kiểm thử hành vi khi URI thay đổi.
+After this lesson, you will be able to explain why resource URIs can change as an API evolves, build clients that navigate via hypermedia links instead of constructing URLs from internal structure, use relations to discover subsequent resources, handle legacy URIs with redirects, and execute phased migrations. You will also be able to use Spring HATEOAS Traverson to traverse APIs and test behavior when URIs change.
 
-## 1. Vì sao URI có thể thay đổi?
+## 1. Why Can URIs Change?
 
-URI thường phản ánh cách server tổ chức và công bố tài nguyên tại một thời điểm. Khi hệ thống phát triển, cấu trúc đó có thể thay đổi vì nhiều lý do:
+A URI often reflects how the server organizes and exposes resources at a given point in time. As a system evolves, that structure can change for many reasons:
 
-- Tổ chức lại API dưới base path mới, ví dụ từ `/orders` sang `/api/orders`.
-- Chuyển dịch vụ sang hostname hoặc gateway khác.
-- Thay đổi cấu trúc route sau khi tách một module thành microservice.
-- Đổi cách biểu diễn định danh, ví dụ từ số nguyên sang UUID.
-- Hợp nhất hai endpoint cũ thành một collection resource.
-- Chuyển API sang phiên bản hoặc media type mới.
+- Reorganizing the API under a new base path, such as from `/orders` to `/api/orders`.
+- Moving a service to a different hostname or gateway.
+- Changing route structures after extracting a module into a microservice.
+- Changing identifier formats, such as from integers to UUIDs.
+- Merging two legacy endpoints into a single collection resource.
+- Migrating the API to a new version or media type.
 
-Giả sử phiên bản đầu của API trả về:
+Suppose the first version of an API returns:
 
 ```json
 {
@@ -32,7 +32,7 @@ Giả sử phiên bản đầu của API trả về:
 }
 ```
 
-Sau khi tổ chức lại route, tài nguyên có thể được công bố ở URI mới:
+After reorganizing routes, the resource may be published at a new URI:
 
 ```json
 {
@@ -49,11 +49,11 @@ Sau khi tổ chức lại route, tài nguyên có thể được công bố ở 
 }
 ```
 
-Dữ liệu và ý nghĩa quan hệ vẫn như cũ; URI đích đã thay đổi. Nếu client lấy URI từ link relation, server có thể cập nhật href mà không yêu cầu client biết route mới.
+The data and relation semantics remain the same; the target URI has changed. When the client obtains URIs from link relations, the server can update the href without requiring the client to know the new route.
 
-## 2. Hypermedia giảm sự phụ thuộc vào cấu trúc URI
+## 2. Hypermedia Reduces Coupling to URI Structure
 
-Một client phụ thuộc chặt vào URI thường tự ghép đường dẫn:
+A client tightly coupled to URIs typically builds paths manually:
 
 ```java
 URI orderUri = URI.create(
@@ -61,43 +61,43 @@ URI orderUri = URI.create(
 );
 ```
 
-Cách làm này khiến client phải biết:
+This approach forces the client to know:
 
-- Base path hiện tại.
-- Tên collection.
-- Cách mã hóa ID.
-- Cấu trúc URI của item.
-- Quy tắc thêm query parameter hoặc phiên bản API.
+- The current base path.
+- The collection name.
+- How IDs are formatted.
+- The item URI structure.
+- Rules for appending query parameters or API versions.
 
-Khi server đổi `/v1/orders/{id}` thành `/api/orders/{id}`, client cần sửa code hoặc cấu hình ở mọi nơi đang ghép URL.
+When the server changes `/v1/orders/{id}` to `/api/orders/{id}`, the client must update code or configuration everywhere URLs are constructed.
 
-Với hypermedia, client bắt đầu từ một entry point đã biết, đọc representation, tìm link theo relation và theo href do server cung cấp:
+With hypermedia, the client starts from a known entry point, reads the representation, looks up links by relation, and follows the href provided by the server:
 
 ```mermaid
 flowchart TD
-    A[API entry point đã cấu hình] --> B[Đọc relation orders]
-    B --> C[GET collection URI từ href]
-    C --> D[Đọc relation self của item]
-    D --> E[GET URI item từ href]
-    E --> F[Đọc relation tiếp theo hoặc affordance]
+    A[Configured API entry point] --> B[Read orders relation]
+    B --> C[GET collection URI from href]
+    C --> D[Read item self relation]
+    D --> E[GET item URI from href]
+    E --> F[Read next relation or affordance]
 ```
 
-Client vẫn cần biết entry point, media type và các relation semantics mà nó sử dụng. Nhưng sau khi vào API, client không cần tự suy ra đường dẫn cho từng tài nguyên.
+The client still needs to know the entry point, media type, and the relation semantics it relies on. However, once inside the API, the client does not need to infer paths for individual resources.
 
-Đây là mức giảm coupling quan trọng: server có thể thay đổi URI của tài nguyên miễn là các representation tiếp tục công bố quan hệ có ý nghĩa và các link mới dẫn đến target hợp lệ.
+This is a meaningful reduction in coupling: the server can change resource URIs as long as representations continue publishing meaningful relations and the updated links point to valid targets.
 
-## 3. Relation ổn định, href có thể thay đổi
+## 3. Relations Remain Stable While Hrefs Can Change
 
-Trong một link, hai thành phần có vai trò khác nhau:
+Within a link, two components serve different roles:
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 |---|---|---|
-| Relation | Mô tả ý nghĩa của quan hệ | `self`, `orders`, `next` |
-| Href | URI cụ thể của tài nguyên đích | `/api/orders/42` |
+| Relation | Describes the meaning of the relationship | `self`, `orders`, `next` |
+| Href | Concrete URI of the target resource | `/api/orders/42` |
 
-Relation là vocabulary mà client dùng để hiểu liên kết. Href là địa chỉ hiện tại của target.
+A relation is the vocabulary the client uses to understand the link. An href is the current address of the target.
 
-Ví dụ trước khi migration:
+Example before migration:
 
 ```json
 {
@@ -112,7 +112,7 @@ Ví dụ trước khi migration:
 }
 ```
 
-Sau migration:
+After migration:
 
 ```json
 {
@@ -127,19 +127,19 @@ Sau migration:
 }
 ```
 
-Client tiếp tục tìm relation `self` hoặc `collection`; nó không cần biết href được xây từ controller nào hoặc route nào.
+The client continues looking up the `self` or `collection` relation; it does not need to know which controller or route produced the href.
 
-Không nên đổi relation chỉ vì URI đổi. Nếu semantics của quan hệ không đổi, giữ relation ổn định. Ngược lại, nếu target mang ý nghĩa khác, không tái sử dụng relation cũ chỉ để tránh thay đổi client.
+Do not change a relation just because a URI changed. If the semantics of the relationship stay the same, keep the relation stable. Conversely, if a target carries a different meaning, do not reuse an old relation merely to avoid changing clients.
 
-## 4. Client cần một entry point ổn định
+## 4. Clients Need a Stable Entry Point
 
-Hypermedia không loại bỏ mọi cấu hình phía client. Client vẫn cần biết URI bắt đầu, chẳng hạn:
+Hypermedia does not eliminate all client-side configuration. The client still needs to know a starting URI, for example:
 
 ```properties
 api.entry-point=https://api.example.com/
 ```
 
-Từ entry point, client đọc API root:
+From the entry point, the client reads the API root:
 
 ```http
 GET / HTTP/1.1
@@ -147,7 +147,7 @@ Host: api.example.com
 Accept: application/hal+json
 ```
 
-Response có thể công bố collection:
+The response can publish collections:
 
 ```json
 {
@@ -159,17 +159,17 @@ Response có thể công bố collection:
 }
 ```
 
-Client theo relation `orders` để đến collection. Nếu collection sau đó chuyển sang `/commerce/orders`, server chỉ cần công bố href mới tại entry point hoặc representation liên quan.
+The client follows the `orders` relation to reach the collection. If the collection later moves to `/commerce/orders`, the server only needs to publish the new href at the entry point or related representation.
 
-Vì vậy, entry point là một điểm bootstrap cần được duy trì hoặc phân phối qua cấu hình, DNS, service discovery hay cơ chế triển khai phù hợp. Không nên nhầm khả năng khám phá sau entry point với việc client không cần biết địa chỉ ban đầu.
+Therefore, the entry point is a bootstrap address that must be maintained or distributed via configuration, DNS, service discovery, or an appropriate deployment mechanism. Do not confuse discoverability after the entry point with the client not needing an initial address.
 
-Một API có thể dùng base path ổn định như `/` hoặc `/api` và thay đổi các route phía sau. Dù chọn cách nào, hãy công bố link từ entry point để client có một đường bắt đầu rõ ràng.
+An API can keep a stable base path like `/` or `/api` while changing routes behind it. Whichever approach is chosen, publish links from the entry point so clients have a clear starting path.
 
-## 5. Duyệt API bằng Spring HATEOAS Traverson
+## 5. Traversing an API with Spring HATEOAS Traverson
 
-Spring HATEOAS cung cấp `Traverson` để client Java duyệt API bằng chuỗi relation. Thay vì tự tạo URL ở mỗi bước, client khai báo các quan hệ cần theo.
+Spring HATEOAS provides `Traverson` so Java clients can traverse an API via a chain of relations. Instead of constructing URLs at every step, the client declares the relations to follow.
 
-Ví dụ API root công bố relation `orders`; collection công bố relation `search`; search resource công bố relation `byStatus`:
+Suppose the API root publishes the `orders` relation; the collection publishes the `search` relation; and the search resource publishes the `byStatus` relation:
 
 ```java
 import java.net.URI;
@@ -197,22 +197,22 @@ CollectionModel<EntityModel<Order>> orders = traverson
                 CollectionModel<EntityModel<Order>>>() {});
 ```
 
-Trong ví dụ:
+In this example:
 
-1. `Traverson` bắt đầu từ API entry point và gửi request với `Accept: application/hal+json`.
-2. `follow("orders")` tìm link có relation `orders` trong API root.
-3. `follow("search")` tìm link tìm kiếm trong collection.
-4. `follow("byStatus")` tìm link truy vấn theo trạng thái.
-5. `withTemplateParameters(...)` cung cấp giá trị để mở rộng URI template nếu link có biến.
-6. `toObject(...)` đọc representation cuối cùng thành kiểu Java được yêu cầu.
+1. `Traverson` starts from the API entry point and sends a request with `Accept: application/hal+json`.
+2. `follow("orders")` finds the link with the `orders` relation in the API root.
+3. `follow("search")` finds the search link in the collection.
+4. `follow("byStatus")` finds the status query link.
+5. `withTemplateParameters(...)` supplies values to expand the URI template if the link contains variables.
+6. `toObject(...)` reads the final representation into the requested Java type.
 
-Tên relation và số bước traversal phải khớp với API thực tế. `Traverson` thực hiện request qua từng bước, vì vậy một traversal nhiều relation có thể tạo nhiều HTTP request. Nếu client cần link cuối cùng thay vì deserialize body, có thể dùng API builder để lấy link hoặc response entity theo nhu cầu.
+Relation names and traversal steps must match the actual API. `Traverson` executes requests step by step, so a multi-relation traversal can issue multiple HTTP requests. If the client needs the final link rather than deserializing the body, it can use the builder API to retrieve the link or response entity as needed.
 
-Các relation là một phần hợp đồng mà client cần hiểu. Nếu server đổi URI nhưng vẫn công bố các relation này, chuỗi traversal không cần biết route mới.
+Relations are part of the contract that the client must understand. When the server changes URIs while continuing to publish these relations, the traversal chain does not need to know the new routes.
 
-## 6. Theo link self thay vì tạo URI từ ID
+## 6. Following the self Link Instead of Building URIs from IDs
 
-Sau khi nhận representation của một đơn hàng, client có thể lấy link `self`:
+After receiving an order's representation, the client can retrieve the `self` link:
 
 ```java
 import java.net.URI;
@@ -220,14 +220,14 @@ import java.net.URI;
 import org.springframework.hateoas.EntityModel;
 import org.springframework.hateoas.IanaLinkRelations;
 
-EntityModel<Order> order = /* representation đã đọc từ HAL */;
+EntityModel<Order> order = /* representation read from HAL */;
 
 URI selfUri = URI.create(
         order.getRequiredLink(IanaLinkRelations.SELF).getHref()
 );
 ```
 
-Client dùng `selfUri` cho thao tác tiếp theo. Không nên thay thế bằng:
+The client uses `selfUri` for subsequent operations. Do not replace it with:
 
 ```java
 URI selfUri = URI.create(
@@ -235,22 +235,22 @@ URI selfUri = URI.create(
 );
 ```
 
-Cách ghép URL giả định ID nằm trực tiếp trong path và route luôn có dạng `/orders/{id}`. Server có thể đổi sang UUID, slug, route lồng nhau hoặc một gateway URI mà không đổi ý nghĩa relation `self`.
+Concatenating URLs assumes the ID sits directly in the path and the route always has the form `/orders/{id}`. The server can switch to UUIDs, slugs, nested routes, or a gateway URI without changing the meaning of the `self` relation.
 
-Trong Spring HATEOAS, `getRequiredLink(...)` phù hợp khi hợp đồng yêu cầu relation phải có. Nếu link có thể không tồn tại do trạng thái hoặc quyền truy cập, dùng `getLink(...)` và xử lý trường hợp không có link:
+In Spring HATEOAS, `getRequiredLink(...)` is appropriate when the contract guarantees the relation must exist. If a link may be absent due to state or permissions, use `getLink(...)` and handle the missing-link case:
 
 ```java
 order.getLink("cancel").ifPresent(link -> {
     URI cancelUri = URI.create(link.getHref());
-    // Hiển thị hoặc gọi khả năng hủy khi link được công bố.
+    // Display or invoke the cancellation capability when the link is published.
 });
 ```
 
-Không nên giả định mọi item đều có cùng tập link. Một đơn hàng đã giao có thể không có link `cancel`; một người dùng không đủ quyền có thể không nhận được link thao tác quản trị.
+Do not assume every item has the same set of links. A delivered order may not have a `cancel` link; an unprivileged user may not receive administrative action links.
 
-## 7. Xử lý URI template do server công bố
+## 7. Handling Server-Published URI Templates
 
-Collection hoặc search link có thể là URI template:
+Collection or search links can be URI templates:
 
 ```json
 {
@@ -263,9 +263,9 @@ Collection hoặc search link có thể là URI template:
 }
 ```
 
-Client không cần biết server ghép query parameter vào path ra sao. Nó đọc template và cung cấp các biến được công bố.
+The client does not need to know how the server embeds query parameters into paths. It reads the template and supplies the published variables.
 
-Với Traverson:
+With Traverson:
 
 ```java
 Map<String, Object> parameters = Map.of(
@@ -281,61 +281,61 @@ CollectionModel<EntityModel<Order>> result = traverson
                 CollectionModel<EntityModel<Order>>>() {});
 ```
 
-Chỉ truyền các biến mà template hỗ trợ. Không tự thêm tên parameter chưa được công bố hoặc giả định mọi endpoint đều nhận `page`, `size` và `sort`.
+Only pass variables supported by the template. Do not invent unpublished parameter names or assume every endpoint accepts `page`, `size`, and `sort`.
 
-URI template không phải endpoint đã được gọi. Client phải mở rộng template với giá trị phù hợp trước khi gửi request. Nếu template thay đổi, client có thể tiếp tục làm việc miễn là nó dùng metadata được công bố và hiểu semantics của các biến.
+A URI template is not a ready-to-call endpoint. The client must expand the template with appropriate values before sending the request. If the template changes, the client can keep working as long as it uses the published metadata and understands the semantics of the variables.
 
-## 8. Thay đổi URI theo từng giai đoạn
+## 8. Phased URI Migration
 
-Một migration URI an toàn thường cần thời gian để server và client cùng chuyển đổi.
+A safe URI migration typically requires time for both server and clients to transition.
 
-**Giai đoạn 1 – Công bố URI mới**
+**Phase 1 – Publish the New URIs**
 
-Server triển khai route mới và cập nhật các link trong API root, collection và item representation. Client mới bắt đầu theo href mới. Route cũ vẫn hoạt động trong thời gian chuyển tiếp.
+The server deploys the new routes and updates links in the API root, collections, and item representations. Newer clients immediately start following the new hrefs. Old routes remain active during the transition period.
 
-**Giai đoạn 2 – Duy trì route cũ bằng redirect**
+**Phase 2 – Keep Old Routes Working via Redirects**
 
-Khi client gọi URI cũ, server trả redirect đến URI mới nếu hai URI thực sự đại diện cùng tài nguyên hoặc cùng đích theo hợp đồng. Header `Location` chứa URI mới.
+When a client calls an old URI, the server returns a redirect to the new URI if both URIs genuinely represent the same resource or target according to the contract. The `Location` header carries the new URI.
 
-**Giai đoạn 3 – Theo dõi và chuyển client**
+**Phase 3 – Monitor and Migrate Clients**
 
-Theo dõi log truy cập route cũ, cập nhật client được kiểm soát và thông báo thời hạn ngừng hỗ trợ. Client hypermedia sẽ dần nhận URI mới từ representation; client cũ có thể tiếp tục dùng route cũ trong thời gian tương thích.
+Monitor access logs on old routes, update controlled clients, and announce deprecation deadlines. Hypermedia clients naturally pick up the new URIs from representations; legacy clients can continue using old routes during the compatibility window.
 
-**Giai đoạn 4 – Ngừng route cũ**
+**Phase 4 – Retire Old Routes**
 
-Chỉ loại bỏ route cũ sau khi đã đánh giá thời hạn tương thích, traffic còn lại, cache và các bookmark hoặc tích hợp bên ngoài. Nếu không thể duy trì route cũ, trả lỗi phù hợp và cung cấp thông tin chuyển đổi thay vì để client gặp lỗi khó hiểu.
+Only remove old routes after evaluating the compatibility window, remaining traffic, caches, and external bookmarks or integrations. If an old route cannot be kept, return an appropriate error and provide migration guidance instead of leaving clients with confusing failures.
 
-Sơ đồ chuyển đổi:
+Migration diagram:
 
 ```mermaid
 flowchart TD
-    A[Client gọi API entry point] --> B[Server công bố link URI mới]
-    B --> C[Client mới theo href mới]
-    D[Client cũ gọi URI cũ] --> E[Server redirect đến URI mới]
-    C --> F[Theo dõi traffic URI cũ]
+    A[Client calls API entry point] --> B[Server publishes new URI links]
+    B --> C[New client follows new href]
+    D[Legacy client calls old URI] --> E[Server redirects to new URI]
+    C --> F[Monitor old URI traffic]
     E --> F
-    F --> G{Còn client phụ thuộc URI cũ?}
-    G -->|Có| F
-    G -->|Không, sau thời hạn hỗ trợ| H[Ngừng route cũ]
+    F --> G{Any clients still relying on old URI?}
+    G -->|Yes| F
+    G -->|No, after support window| H[Retire old route]
 ```
 
-Việc cập nhật link và việc duy trì redirect giải quyết hai nhóm client khác nhau: client đã khám phá link mới và client còn giữ URI cũ.
+Updating links and maintaining redirects serve two distinct groups of clients: clients discovering fresh links and clients still holding old URIs.
 
-## 9. Chọn HTTP redirect phù hợp
+## 9. Choosing the Appropriate HTTP Redirect
 
-Các status 3xx có semantics khác nhau. Khi thay đổi URI, cần chọn status dựa trên việc thay đổi là tạm thời hay lâu dài và có cần giữ nguyên HTTP method hay không.
+The 3xx status codes have different semantics. When changing URIs, choose a status based on whether the change is temporary or permanent and whether the HTTP method must be preserved.
 
-| Status | Ý nghĩa | Lưu ý khi migration |
+| Status | Meaning | Migration notes |
 |---|---|---|
-| `301 Moved Permanently` | URI đã chuyển vĩnh viễn | Client được khuyến nghị dùng URI mới cho tham chiếu sau; với POST, một số client có thể đổi method thành GET |
-| `308 Permanent Redirect` | URI đã chuyển vĩnh viễn | Giữ nguyên method khi tự động redirect; phù hợp khi cần bảo toàn method và body |
-| `307 Temporary Redirect` | URI tạm thời chuyển sang vị trí khác | Giữ nguyên method; client tiếp tục dùng URI cũ trong các lần sau |
-| `302 Found` | Chuyển hướng tạm thời theo semantics lịch sử | Không giả định mọi client giữ nguyên method |
-| `303 See Other` | Chuyển sang một tài nguyên khác để truy xuất kết quả | Request tiếp theo dùng GET hoặc HEAD theo semantics của status |
+| `301 Moved Permanently` | URI has moved permanently | Clients are advised to use the new URI for future references; for POST, some clients may change the method to GET |
+| `308 Permanent Redirect` | URI has moved permanently | Preserves the HTTP method during automatic redirects; suitable when method and body must be retained |
+| `307 Temporary Redirect` | URI temporarily moved to another location | Preserves the method; clients continue using the old URI in future requests |
+| `302 Found` | Temporary redirect with historical semantics | Do not assume all clients preserve the HTTP method |
+| `303 See Other` | Redirects to another resource to retrieve a result | Subsequent request uses GET or HEAD per status semantics |
 
-Với request GET đến URI cũ, `301` hoặc `308` thường có thể dùng cho migration vĩnh viễn. Với request thay đổi trạng thái như POST hoặc PATCH, cần đặc biệt chú ý semantics method. Nếu muốn redirect vĩnh viễn mà vẫn giữ nguyên method và body, `308` được định nghĩa cho mục đích đó. Nếu chỉ chuyển tạm thời và cần giữ method, dùng `307`.
+For GET requests to an old URI, `301` or `308` can generally be used for permanent migration. For state-changing requests such as POST or PATCH, pay close attention to method semantics. If you want a permanent redirect that preserves both the method and request body, `308` is defined for that purpose. If the move is only temporary and must preserve the method, use `307`.
 
-Ví dụ response:
+Example response:
 
 ```http
 HTTP/1.1 308 Permanent Redirect
@@ -343,68 +343,68 @@ Location: https://api.example.com/api/orders/42
 Cache-Control: max-age=3600
 ```
 
-`Location` chỉ rõ URI mới. Cache policy cần được lựa chọn cẩn thận vì redirect vĩnh viễn có thể được cache; nếu migration còn trong giai đoạn thử nghiệm, không nên phát cache lifetime dài trước khi chắc chắn route mới ổn định.
+`Location` specifies the new URI. Choose caching policies carefully because permanent redirects can be cached; if the migration is still experimental, avoid emitting long cache lifetimes before confirming the new route is stable.
 
-Redirect không thay thế việc cập nhật link trong representation. Client hypermedia nên nhận href mới trực tiếp từ server, còn redirect là lớp tương thích cho client đang dùng URI cũ.
+Redirects do not replace updating links inside representations. Hypermedia clients should receive the new href directly from the server, while redirects act as a compatibility layer for clients still using old URIs.
 
-## 10. URI đổi không đồng nghĩa relation đổi
+## 10. URI Changes Do Not Mean Relation Changes
 
-Khi route thay đổi nhưng target vẫn cùng ý nghĩa, giữ relation:
+When a route changes while the target keeps the same meaning, preserve the relation:
 
-- `self` tiếp tục chỉ tài nguyên hiện tại.
-- `collection` tiếp tục chỉ collection chứa tài nguyên.
-- `next` tiếp tục chỉ trang kế tiếp.
-- `search` tiếp tục chỉ khả năng tìm kiếm.
+- `self` continues pointing to the current resource.
+- `collection` continues pointing to the collection containing the resource.
+- `next` continues pointing to the next page.
+- `search` continues pointing to the search capability.
 
-Nếu target thay đổi ý nghĩa, hãy đánh giá relation riêng. Không dùng relation `customer` cho một tài nguyên tổng hợp chứa cả khách hàng, hóa đơn và lịch sử chỉ vì endpoint mới có tên gần giống.
+If the target changes meaning, evaluate a separate relation. Do not use the `customer` relation for an aggregated resource containing customer, invoices, and history simply because the new endpoint has a similar name.
 
-Cũng cần phân biệt thay đổi URI với thay đổi representation:
+Also distinguish URI changes from representation changes:
 
-| Thay đổi | Client hypermedia có tự thích ứng không? |
+| Change | Does a hypermedia client adapt automatically? |
 |---|---|
-| Đổi path nhưng giữ relation và media type | Thường có, nếu client theo href |
-| Đổi hostname nhưng link mới hợp lệ và client được phép truy cập origin đó | Có thể, tùy chính sách mạng và xác thực |
-| Đổi relation name | Không, client tìm relation cũ có thể không tìm thấy |
-| Đổi media type hoặc schema theo cách không tương thích | Không tự động |
-| Thay đổi semantics của relation | Không an toàn dù tên relation giữ nguyên |
-| Bỏ link tùy chọn | Client phải xử lý trường hợp link không tồn tại |
+| Path changes while relation and media type stay the same | Usually yes, if the client follows hrefs |
+| Hostname changes while the new link is valid and client is allowed to access that origin | Possibly, depending on network and authentication policies |
+| Relation name changes | No, clients looking for the old relation will fail to find it |
+| Incompatible media type or schema change | Not automatically |
+| Relation semantics change | Unsafe even if the relation name stays the same |
+| Optional link is removed | Client must handle the missing-link case |
 
-Hypermedia giảm coupling với URI, nhưng không tự động bảo đảm tương thích khi vocabulary, media type, schema hoặc semantics thay đổi.
+Hypermedia reduces coupling to URIs, but it does not automatically guarantee compatibility when vocabularies, media types, schemas, or semantics change.
 
-## 11. URI cũ, cache và link được lưu lại
+## 11. Stale URIs, Caching, and Stored Links
 
-Client có thể lưu representation hoặc href trong cache, database, log, bookmark hay job queue. Khi URI thay đổi, các tham chiếu đã lưu có thể trở thành stale.
+Clients may store representations or hrefs in caches, databases, logs, bookmarks, or job queues. When URIs change, stored references can become stale.
 
-Một client tốt nên:
+A well-behaved client should:
 
-- Ưu tiên link mới từ representation vừa lấy.
-- Có chiến lược refresh khi nhận 404 hoặc 410 từ một href đã lưu.
-- Không cache link lâu hơn chính sách mà API cho phép.
-- Không xem URI đã nhận là vĩnh viễn nếu API không cam kết điều đó.
-- Theo redirect theo chính sách an toàn của client.
-- Giới hạn số lần redirect và phát hiện redirect loop.
+- Prefer fresh links from newly fetched representations.
+- Have a refresh strategy when receiving 404 or 410 from a stored href.
+- Not cache links longer than permitted by the API's caching policy.
+- Not treat received URIs as permanent unless the API guarantees it.
+- Follow redirects according to the client's security policy.
+- Limit redirect hops and detect redirect loops.
 
-Server nên cân nhắc cache control cho response chứa link và cho redirect. Nếu API thay đổi href nhưng representation bị cache quá lâu, client có thể tiếp tục nhận URI cũ dù server đã triển khai route mới.
+The server should consider cache control headers both for responses containing links and for redirects. If the API updates hrefs while representations are cached for too long, clients may continue receiving old URIs even after the server deploys new routes.
 
-Đối với các hệ thống có job chạy dài, không nên lưu một URI tạm thời rồi sử dụng vô thời hạn. Có thể lưu ID nghiệp vụ hoặc khóa tham chiếu cùng entry point, sau đó khám phá lại representation khi cần. Cách này chỉ phù hợp nếu API cung cấp một đường khám phá ổn định cho tài nguyên đó.
+For systems with long-running jobs, avoid storing a temporary URI and reusing it indefinitely. Store business IDs or reference keys together with the entry point, then re-discover the representation when needed. This works cleanly when the API provides a stable discovery path for that resource.
 
-## 12. Redirect qua origin khác và thông tin xác thực
+## 12. Cross-Origin Redirects and Credentials
 
-URI mới có thể nằm trên hostname khác, ví dụ từ `api.example.com` sang `orders.example.net`. Client cần xử lý thay đổi origin có chủ đích:
+A new URI may reside on a different hostname, such as moving from `api.example.com` to `orders.example.net`. Clients must handle cross-origin changes deliberately:
 
-- Kiểm tra origin mới có nằm trong danh sách được phép hay không.
-- Không chuyển tiếp `Authorization`, cookie hoặc thông tin nhạy cảm sang origin không tin cậy.
-- Cập nhật token audience hoặc cơ chế xác thực nếu dịch vụ mới yêu cầu.
-- Xử lý TLS và chính sách CORS trong client phù hợp.
-- Không giả định redirect tự động luôn an toàn với mọi HTTP method.
+- Verify whether the new origin is on an allowed list.
+- Do not forward `Authorization`, cookies, or sensitive information to untrusted origins.
+- Update token audiences or authentication mechanisms if the new service requires it.
+- Handle TLS and CORS policies appropriately in the client.
+- Do not assume automatic redirects are safe for every HTTP method.
 
-HTTP Semantics khuyến nghị client cân nhắc loại bỏ các header nhạy cảm khi redirect, đặc biệt khi origin thay đổi. Với request không an toàn, client phải chú ý status redirect và chính sách gửi lại body. Hãy kiểm tra thư viện HTTP đang dùng thay vì mặc định mọi redirect đều được xử lý như mong muốn.
+HTTP Semantics recommends that clients consider stripping sensitive headers during redirects, especially across origin boundaries. For unsafe requests, clients must pay attention to redirect status codes and body-resending behavior. Verify how your HTTP client library behaves rather than assuming all redirects are handled as expected.
 
-## 13. Kiểm thử client khi URI thay đổi
+## 13. Testing Clients When URIs Change
 
-Kiểm thử migration nên xác nhận hai hành vi: representation mới công bố href mới và URI cũ chuyển hướng đúng.
+Migration tests should confirm two behaviors: new representations publish the new hrefs, and legacy URIs redirect properly.
 
-Kiểm tra link mới trong response HAL:
+Checking the new link in a HAL response:
 
 ```java
 mockMvc.perform(get("/api/orders/{id}", orderId)
@@ -414,7 +414,7 @@ mockMvc.perform(get("/api/orders/{id}", orderId)
             .value(endsWith("/api/orders/" + orderId)));
 ```
 
-Kiểm tra route cũ trả permanent redirect:
+Checking that the old route returns a permanent redirect:
 
 ```java
 mockMvc.perform(get("/v1/orders/{id}", orderId))
@@ -425,9 +425,9 @@ mockMvc.perform(get("/v1/orders/{id}", orderId))
     ));
 ```
 
-`isPermanentRedirect()` tương ứng với HTTP 308 trong MockMvc. Nếu migration dùng 301, hãy kiểm tra status 301 và xác định hành vi method của client riêng.
+`isPermanentRedirect()` corresponds to HTTP 308 in MockMvc. If your migration uses 301, assert status 301 and check your client's method behavior separately.
 
-Kiểm tra redirect giữ method cho request ghi:
+Checking method-preserving redirects for write requests:
 
 ```java
 mockMvc.perform(post("/v1/orders/{id}/cancel", orderId)
@@ -441,59 +441,58 @@ mockMvc.perform(post("/v1/orders/{id}/cancel", orderId)
     .andExpect(header().exists(HttpHeaders.LOCATION));
 ```
 
-Test này chỉ xác nhận server trả 308 và Location. Để chứng minh client thực sự gửi lại POST cùng body đến URI mới, cần một integration test với HTTP client đang dùng và server test nhận request đích.
+This test only verifies that the server returns 308 and `Location`. To prove the client actually resends the POST with its body to the new URI, run an integration test with your actual HTTP client and a test server receiving the target request.
 
-Ngoài ra nên kiểm tra:
+Also verify:
 
-1. API root vẫn có entry point relation cần thiết.
-2. Link `self`, `collection`, `search`, `next` trỏ đến URI mới.
-3. Client traversal bằng relation hoạt động sau khi route thay đổi.
-4. Link tùy chọn bị thiếu được client xử lý bình thường.
-5. Redirect không tạo vòng lặp.
-6. Redirect cross-origin không làm rò rỉ credential.
-7. Cache không giữ link cũ lâu hơn thời hạn tương thích đã công bố.
+1. The API root still provides the required entry point relations.
+2. `self`, `collection`, `search`, and `next` links point to the new URIs.
+3. Relation-based client traversal works after routes change.
+4. Missing optional links are handled gracefully by the client.
+5. Redirects do not form loops.
+6. Cross-origin redirects do not leak credentials.
+7. Caches do not retain stale links longer than the published compatibility window.
 
-## 14. Những lỗi thường gặp
+## 14. Common Mistakes
 
-**Ghép URL từ base path và ID.** Client phụ thuộc vào route và định dạng ID. Theo link `self` do server cung cấp.
+**Building URLs from a base path and ID.** The client becomes coupled to routes and ID formats. Follow the `self` link provided by the server.
 
-**Chỉ đổi route server mà không cập nhật link.** Client mới vẫn nhận URI cũ và phải dựa vào redirect. Cập nhật API root và mọi representation liên quan.
+**Changing server routes without updating links.** New clients still receive old URIs and are forced to rely on redirects. Update the API root and all related representations.
 
-**Xóa URI cũ ngay khi route mới hoạt động.** Client cũ, bookmark hoặc cache có thể vẫn tham chiếu URI cũ. Duy trì redirect hoặc thời hạn tương thích phù hợp.
+**Removing old URIs as soon as new routes work.** Legacy clients, bookmarks, or caches may still reference old URIs. Maintain redirects or an appropriate compatibility window.
 
-**Dùng 301 cho request POST mà không xem xét method.** Client có thể đổi POST thành GET. Dùng 308 nếu cần redirect vĩnh viễn và bảo toàn method.
+**Using 301 for POST requests without considering method preservation.** Clients may switch POST to GET. Use 308 when a permanent redirect must preserve the method.
 
-**Cho rằng HATEOAS tự giải quyết mọi breaking change.** Client vẫn phụ thuộc relation, media type, schema và semantics. Giữ các phần hợp đồng đó tương thích hoặc version chúng có chủ đích.
+**Assuming HATEOAS automatically solves every breaking change.** Clients still depend on relations, media types, schemas, and semantics. Keep those parts of the contract compatible or version them deliberately.
 
-**Giữ relation cũ nhưng thay target bằng tài nguyên mang ý nghĩa khác.** Client có thể thực hiện hành vi sai trên target mới. Relation phải phản ánh đúng semantics.
+**Keeping the old relation while replacing the target with a differently meaning resource.** Clients may perform unintended actions on the new target. Relations must accurately reflect semantics.
 
-**Tin redirect từ origin khác mà không kiểm tra.** Credential có thể bị gửi đến host không tin cậy. Xác minh origin và xử lý header nhạy cảm.
+**Trusting cross-origin redirects without validation.** Credentials could be sent to untrusted hosts. Validate origins and handle sensitive headers carefully.
 
-**Cache link vô thời hạn.** Client có thể tiếp tục gọi URI đã lỗi thời. Áp dụng cache policy và refresh khi cần.
+**Caching links indefinitely.** Clients may keep calling obsolete URIs. Apply cache policies and refresh when needed.
 
-## 15. Nguyên tắc thiết kế
+## 15. Design Principles
 
-- Cung cấp một API entry point rõ ràng để client bắt đầu traversal.
-- Dùng relation ổn định và để server công bố href hiện tại.
-- Không ghép URI từ ID, tên controller hoặc cấu trúc route.
-- Dùng link `self` cho tài nguyên đã được khám phá.
-- Công bố lại link ở API root, collection và item khi URI thay đổi.
-- Duy trì URI cũ bằng redirect trong giai đoạn tương thích khi có thể.
-- Chọn 301/308 hoặc 307 theo tính lâu dài và yêu cầu giữ HTTP method.
-- Kiểm tra redirect, cache và thay đổi origin.
-- Xử lý link tùy chọn có thể không xuất hiện.
-- Nhớ rằng relation, media type, schema và semantics vẫn phải tương thích.
-- Dùng Traverson hoặc client hypermedia tương đương để kiểm thử traversal qua nhiều URI.
+- Provide a clear API entry point for clients to start traversal.
+- Use stable relations and let the server publish current hrefs.
+- Do not assemble URIs from IDs, controller names, or route structures.
+- Use the `self` link for discovered resources.
+- Republish links in the API root, collections, and items when URIs change.
+- Maintain legacy URIs with redirects during the compatibility phase whenever possible.
+- Choose 301/308 or 307 based on permanence and method-preservation requirements.
+- Test redirects, caching, and origin changes.
+- Handle optional links that may be absent.
+- Remember that relations, media types, schemas, and semantics must remain compatible.
+- Use Traverson or an equivalent hypermedia client to test traversal across multiple URIs.
 
-## Kết luận
+## Conclusion
 
-URI là địa chỉ của tài nguyên tại một thời điểm; relation mô tả ý nghĩa của liên kết đến tài nguyên đó. Client dùng hypermedia nên bắt đầu từ entry point, tìm link theo relation và theo href server công bố thay vì tự ghép URL. Khi URI thay đổi, server cập nhật link mới và có thể duy trì URI cũ bằng redirect trong thời gian chuyển tiếp. Spring HATEOAS Traverson hỗ trợ client Java duyệt theo relation. Hypermedia giúp giảm phụ thuộc vào cấu trúc URI, nhưng client vẫn cần xử lý tương thích relation, media type, schema, cache, redirect và bảo mật khi origin thay đổi.
+A URI is a resource's address at a point in time; a relation describes the meaning of the link to that resource. Hypermedia clients should start from the entry point, look up links by relation, and follow server-published hrefs instead of assembling URLs manually. When URIs change, the server updates the new links and can preserve old URIs with redirects during the transition period. Spring HATEOAS Traverson helps Java clients navigate by relation. Hypermedia reduces coupling to URI structure, yet clients still must manage compatibility across relations, media types, schemas, caching, redirects, and security when origins change.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring HATEOAS Reference – Client-side Support and Traverson](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#client.traverson)
 - [Spring HATEOAS API – Traverson](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/client/Traverson.html)
 - [Spring HATEOAS API – Traverson.TraversalBuilder](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/client/Traverson.TraversalBuilder.html)
 - [RFC 8288 – Web Linking](https://www.rfc-editor.org/rfc/rfc8288.html)
 - [RFC 9110 – HTTP Semantics, Redirection](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.4)
-

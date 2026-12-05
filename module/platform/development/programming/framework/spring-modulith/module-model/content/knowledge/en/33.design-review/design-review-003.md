@@ -1,47 +1,47 @@
-# Đánh giá graph có cycle hoặc dependency thừa
+# Evaluating Graphs with Cycles or Unnecessary Dependencies
 
-Module graph giúp nhóm nhìn thấy các application module đang phụ thuộc lẫn nhau. Trong design review, mục tiêu không chỉ là đếm số mũi tên mà là xác định quan hệ nào phục vụ một nhu cầu nghiệp vụ thật, quan hệ nào tạo vòng phụ thuộc và quyền phụ thuộc nào đã được khai báo nhưng không còn cần thiết.
+The module graph helps the team see how application modules depend on one another. During a design review, the goal is not merely to count arrows, but to determine which relationships serve a real business need, which create dependency cycles, and which dependency permissions have been declared but are no longer needed.
 
-Spring Modulith xây dựng graph từ package, type và metadata module. Mỗi cạnh cần được đọc cùng loại dependency và source/target type tạo ra nó. Một graph có cycle thường phản ánh trách nhiệm bị đan xen hoặc hai module đang gọi trực tiếp lẫn nhau. Một `allowedDependencies` entry không được sử dụng lại là quyền truy cập dư thừa; nó không tự tạo cạnh trong graph, nhưng làm rộng phạm vi phụ thuộc mà module có thể khai báo trong tương lai.
+Spring Modulith builds the graph from packages, types, and module metadata. Each edge should be read alongside its dependency type and the source/target types that create it. A graph with cycles usually reflects intertwined responsibilities or two modules calling each other directly. Meanwhile, an unused `allowedDependencies` entry is redundant access permission; it does not create an edge in the graph by itself, but it widens the scope of dependencies a module could introduce in the future.
 
-## 1. Mục tiêu của buổi design review
+## 1. Goals of the Design Review Session
 
-Trong bài review này, nhóm sẽ xem xét một modular monolith có các module `orders`, `payments`, `catalog`, `pricing` và `checkout`. Sau khi đọc graph, nhóm cần:
+In this review, the team will examine a modular monolith with `orders`, `payments`, `catalog`, `pricing`, and `checkout` modules. After reading the graph, the team needs to:
 
-- Xác định module cycle và các cạnh tạo thành cycle.
-- Phân biệt dependency đồng bộ với quan hệ event listener.
-- Truy ngược từng cạnh về type và source code tạo dependency.
-- Phân biệt dependency thực tế với mục `allowedDependencies` chỉ cấp quyền.
-- Xác định dependency trực tiếp nào cần giữ dù đã có đường đi bắc cầu.
-- Đề xuất refactoring để đưa orchestration về đúng nơi và giảm coupling.
-- Kiểm chứng graph sau thay đổi bằng `ApplicationModules.verify()`.
+- Identify module cycles and the edges forming those cycles.
+- Distinguish synchronous dependencies from event listener relationships.
+- Trace each edge back to the types and source code creating the dependency.
+- Distinguish actual dependencies from `allowedDependencies` entries that only grant permission.
+- Identify which direct dependencies must be kept even when a transitive path exists.
+- Propose refactorings to place orchestration in the right location and reduce coupling.
+- Verify the graph after changes using `ApplicationModules.verify()`.
 
-Kết quả review nên là quyết định cụ thể cho từng cạnh: giữ, đổi hướng, thay hợp đồng, chuyển trách nhiệm hoặc xóa quyền phụ thuộc không còn dùng.
+The review output should be a concrete decision for each edge: keep, reverse direction, change contract, move responsibility, or remove an unused dependency permission.
 
-## 2. Quy ước đọc module graph
+## 2. Conventions for Reading the Module Graph
 
-Trong module dependency graph, mũi tên đi từ module nguồn tới module đích mà module nguồn phụ thuộc. Ví dụ:
+In a module dependency graph, arrows point from the source module to the target module that the source depends on. For example:
 
 ```text
 orders ─────> catalog
 ```
 
-nghĩa là code trong `orders` tham chiếu một type thuộc API được công khai bởi `catalog`. Mũi tên không biểu thị thứ tự gọi method trong một request và cũng không nhất thiết là chiều dữ liệu nghiệp vụ di chuyển.
+means code in `orders` references a type belonging to the API exposed by `catalog`. The arrow does not represent the order of method calls within a request, nor does it necessarily indicate the direction in which business data flows.
 
-Các loại dependency thường gặp:
+Common dependency types:
 
-| Loại | Ý nghĩa khi review |
+| Type | Meaning During Review |
 |---|---|
-| `USES_COMPONENT` | Module nguồn sử dụng component của module đích; thường là dependency cần module đích khi bootstrap |
-| `EVENT_LISTENER` | Module nguồn lắng nghe event được module đích công khai; chiều dependency tĩnh đi từ listener về module sở hữu event contract |
-| `ENTITY` | Module nguồn tham chiếu entity thuộc module đích |
-| `DEFAULT` | Dependency được phát hiện nhưng không được phân loại thành một loại chuyên biệt hơn |
+| `USES_COMPONENT` | Source module uses a component of the target module; typically a dependency requiring the target module at bootstrap |
+| `EVENT_LISTENER` | Source module listens to an event exposed by the target module; static dependency direction goes from the listener to the module owning the event contract |
+| `ENTITY` | Source module references an entity belonging to the target module |
+| `DEFAULT` | Dependency detected but not classified into a more specialized category |
 
-Đừng chỉ đọc tên module ở hai đầu. Cùng một cặp module có thể có nhiều dependency record với các type khác nhau. Hãy đọc `DependencyType`, source type và target type để biết chính xác cạnh đó được tạo bởi code nào.
+Do not just read the module names at both ends. The same pair of modules can have multiple dependency records with different types. Read `DependencyType`, source type, and target type to know exactly which code creates that edge.
 
-## 3. Tình huống cần review
+## 3. Scenario Under Review
 
-Giả sử ứng dụng bán hàng có graph production như sau:
+Suppose the sales application has the following production graph:
 
 ```mermaid
 flowchart LR
@@ -53,7 +53,7 @@ flowchart LR
     checkout -->|USES_COMPONENT| payments
 ```
 
-Đây là graph đã rút gọn để tập trung vào quan hệ cần review. Có một cycle trực tiếp giữa `orders` và `payments`:
+This is a simplified graph focusing on the relationships under review. There is a direct cycle between `orders` and `payments`:
 
 ```text
 orders ─────> payments
@@ -61,19 +61,19 @@ orders ─────> payments
    └─────────────┘
 ```
 
-Giả sử source code đang có các trách nhiệm sau:
+Suppose the source code currently has these responsibilities:
 
-| Module | Trách nhiệm hiện tại |
+| Module | Current Responsibility |
 |---|---|
-| `orders` | Tạo đơn hàng; gọi `PaymentAuthorization` để yêu cầu thanh toán; cung cấp `OrderLookup` cho module khác |
-| `payments` | Thực hiện authorization; gọi `OrderLookup` để đọc trạng thái đơn hàng trước khi xử lý |
-| `catalog` | Cung cấp `ProductCatalog` cho module đặt hàng |
-| `pricing` | Cung cấp quy tắc giá cho `catalog` |
-| `checkout` | Điều phối use case checkout bằng cách gọi `orders` và `payments` |
+| `orders` | Creates orders; calls `PaymentAuthorization` to request payment; provides `OrderLookup` for other modules |
+| `payments` | Performs authorization; calls `OrderLookup` to read order status before processing |
+| `catalog` | Provides `ProductCatalog` to the ordering module |
+| `pricing` | Provides pricing rules to `catalog` |
+| `checkout` | Orchestrates the checkout use case by calling `orders` and `payments` |
 
-Hai cạnh `orders -> payments` và `payments -> orders` đều là `USES_COMPONENT`. Mỗi module cần component của module kia để thực hiện trách nhiệm của mình. Đây là cycle thực sự trong dependency model, không chỉ là hai event flow ngược chiều.
+Both edges `orders -> payments` and `payments -> orders` are `USES_COMPONENT`. Each module requires a component from the other to fulfill its responsibility. This is a true cycle in the dependency model, not merely two opposite event flows.
 
-Ngoài ra, giả sử package metadata của `orders` đang khai báo:
+In addition, suppose `orders`'s package metadata declares:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -87,11 +87,11 @@ Ngoài ra, giả sử package metadata của `orders` đang khai báo:
 package com.acme.shop.orders;
 ```
 
-Trong code hiện tại, `orders` chỉ sử dụng `catalog.api` và `payments.api`. Không có type nào từ `pricing` hoặc `customers` được tham chiếu trực tiếp. Hai entry cuối là quyền phụ thuộc còn sót lại từ thiết kế cũ. Chúng không tạo cạnh trong graph nếu không có source-level dependency, nhưng vẫn làm allowlist rộng hơn mức cần thiết.
+In the current code, `orders` only uses `catalog.api` and `payments.api`. No types from `pricing` or `customers` are referenced directly. The last two entries are leftover dependency permissions from an older design. They do not create edges in the graph without a source-level dependency, yet they keep the allowlist broader than necessary.
 
-## 4. Xác minh graph trước khi đề xuất thay đổi
+## 4. Verify the Graph Before Proposing Changes
 
-Đầu tiên, tạo module model từ đúng application class:
+First, build the module model from the right application class:
 
 ```java
 import org.springframework.modulith.core.ApplicationModules;
@@ -99,25 +99,25 @@ import org.springframework.modulith.core.ApplicationModules;
 ApplicationModules modules = ApplicationModules.of(ShopApplication.class);
 ```
 
-Để xem module mà Spring Modulith phát hiện:
+To inspect the modules Spring Modulith detects:
 
 ```java
 modules.forEach(System.out::println);
 ```
 
-Danh sách này giúp xác nhận tên module và base package trước khi đọc graph. Nếu module thiếu hoặc bị nhận diện sai, cần xử lý discovery trước khi kết luận về dependency.
+This list confirms module names and base packages before reading the graph. If a module is missing or misidentified, fix discovery before drawing conclusions about dependencies.
 
-Sau khi xác nhận module model, chạy verification:
+After confirming the module model, run verification:
 
 ```java
 modules.verify();
 ```
 
-Nếu có cycle, `verify()` báo `Violations`. Đọc toàn bộ thông báo để tìm module và dependency liên quan. Không nên dừng ở dòng đầu tiên vì một thay đổi có thể làm lộ nhiều vi phạm cùng lúc.
+If there is a cycle, `verify()` reports `Violations`. Read the entire message to find the involved modules and dependencies. Do not stop at the first line because a single change can uncover multiple violations at once.
 
-## 5. Truy ngược từng cạnh về source code
+## 5. Trace Each Edge Back to Source Code
 
-Khi review một cạnh, cần biết type nào tạo ra dependency. Có thể truy vấn direct dependencies của một module:
+When reviewing an edge, you need to know which types create the dependency. You can query direct dependencies of a module:
 
 ```java
 import org.springframework.modulith.core.ApplicationModule;
@@ -138,22 +138,22 @@ orders.getDirectDependencies(modules).forEach(dependency ->
                 dependency.getTargetType().getName()));
 ```
 
-Thông tin quan trọng:
+Key information:
 
-- `getTargetModule()` cho biết module đích.
-- `getDependencyType()` cho biết loại dependency.
-- `getSourceType()` cho biết type trong module nguồn tạo ra quan hệ.
-- `getTargetType()` cho biết type được tham chiếu ở module đích.
+- `getTargetModule()` indicates the target module.
+- `getDependencyType()` indicates the dependency type.
+- `getSourceType()` indicates the type in the source module creating the relationship.
+- `getTargetType()` indicates the type referenced in the target module.
 
-Ví dụ, cạnh `orders -> payments` có thể được tạo bởi `OrderApplicationService` tham chiếu `PaymentAuthorization`. Cạnh ngược `payments -> orders` có thể được tạo bởi `PaymentService` tham chiếu `OrderLookup`. Khi đã biết hai type này, reviewer có thể mở đúng class và xác định liệu cả hai lời gọi có thực sự cần thiết hay một trách nhiệm đang đặt sai module.
+For example, the `orders -> payments` edge may be created by `OrderApplicationService` referencing `PaymentAuthorization`. The reverse edge `payments -> orders` may be created by `PaymentService` referencing `OrderLookup`. Knowing both types lets reviewers open the exact classes and determine whether both calls are truly necessary or whether a responsibility is placed in the wrong module.
 
-Ưu tiên `getDirectDependencies(...)` khi phân tích một cạnh cụ thể. Dependency bắc cầu có thể giúp hiểu phạm vi ảnh hưởng, nhưng không cho biết module nguồn trực tiếp tham chiếu type nào.
+Prefer `getDirectDependencies(...)` when analyzing a specific edge. Transitive dependencies help understand blast radius, but they do not show which types the source module directly references.
 
-## 6. Phân biệt cycle thật với event listener dependency
+## 6. Distinguish Real Cycles from Event Listener Dependencies
 
-Một lỗi review phổ biến là nhìn thấy hai module trao đổi event rồi kết luận ngay rằng chúng có cycle giống hai module gọi component của nhau. Cần đọc loại dependency trước.
+A common review mistake is seeing two modules exchange events and immediately concluding they have a cycle like two modules calling each other's components. Read the dependency type first.
 
-Ví dụ `payments` lắng nghe `OrderPlaced` do `orders` công khai:
+For example, `payments` listens to `OrderPlaced` exposed by `orders`:
 
 ```text
 Dependency graph: payments ──EVENT_LISTENER──> orders
@@ -161,40 +161,40 @@ Dependency graph: payments ──EVENT_LISTENER──> orders
 Runtime event flow: orders ──publish OrderPlaced──> payments listener
 ```
 
-Mũi tên dependency tĩnh đi từ listener tới module sở hữu event contract. Runtime event flow đi từ publisher tới listener. Hai chiều có ý nghĩa khác nhau.
+The static dependency arrow points from the listener to the module owning the event contract. The runtime event flow goes from the publisher to the listener. The two directions have different meanings.
 
-Trong review, hãy tách các câu hỏi:
+During review, separate the questions:
 
-1. Cạnh có phải `EVENT_LISTENER` hay là `USES_COMPONENT`?
-2. Module listener có gọi thêm service hoặc component của publisher không?
-3. Có dependency đồng bộ ngược chiều tạo ra một cycle trong bootstrap dependency không?
-4. Event contract có nằm trong API được công khai của module publisher không?
+1. Is the edge `EVENT_LISTENER` or `USES_COMPONENT`?
+2. Does the listener module also call services or components of the publisher?
+3. Is there a reverse synchronous dependency creating a cycle in bootstrap dependencies?
+4. Is the event contract in the publisher module's exposed API?
 
-Không gộp mọi cạnh thành một quan hệ chung. Hãy dùng loại dependency mà Spring Modulith báo để xác định chính xác vấn đề. Nếu cycle được tạo bởi hai `USES_COMPONENT` như tình huống `orders` và `payments`, việc đổi tên method hoặc đổi event listener không tự loại bỏ cycle; cần thay đổi dependency thực tế.
+Do not lump every edge into a single generic relationship. Use the dependency type reported by Spring Modulith to diagnose the exact issue. If a cycle is caused by two `USES_COMPONENT` edges as in the `orders` and `payments` scenario, renaming methods or changing event listeners will not remove the cycle by itself; actual dependencies must change.
 
-## 7. Đánh giá từng cạnh trong cycle
+## 7. Evaluate Each Edge in the Cycle
 
-Với `orders -> payments`, reviewer cần hỏi:
+For `orders -> payments`, reviewers should ask:
 
-- `orders` có cần kết quả authorization ngay để quyết định use case không?
-- Có thể chuyển điều phối checkout sang module `checkout` không?
-- `PaymentAuthorization` có phải hợp đồng công khai ổn định của `payments` không?
-- `orders` đang tham chiếu API hay đang sử dụng implementation/payment entity nội bộ?
+- Does `orders` need the authorization result immediately to decide the use case?
+- Can checkout orchestration be moved to the `checkout` module?
+- Is `PaymentAuthorization` a stable public contract of `payments`?
+- Is `orders` referencing an API, or using internal implementation/payment entities?
 
-Với `payments -> orders`, cần hỏi:
+For `payments -> orders`, ask:
 
-- Vì sao `payments` phải gọi `OrderLookup`?
-- Payment có thực sự cần toàn bộ order aggregate hay chỉ cần một snapshot gồm `orderId`, amount và currency?
-- Dữ liệu đó có thể được truyền qua command/API từ module điều phối không?
-- Module `payments` có đang đảm nhận một phần trách nhiệm của `orders` không?
+- Why does `payments` need to call `OrderLookup`?
+- Does `payments` really need the full order aggregate, or just a snapshot containing `orderId`, amount, and currency?
+- Can that data be passed via command/API from the orchestrating module?
+- Is `payments` taking on part of `orders`'s responsibility?
 
-Mục tiêu là đưa mỗi quyết định về đúng owner. `orders` sở hữu trạng thái và quy tắc đơn hàng; `payments` sở hữu authorization và trạng thái thanh toán; `checkout` có thể điều phối use case liên module.
+The goal is to put each decision back with the right owner. `orders` owns order state and rules; `payments` owns authorization and payment state; `checkout` can orchestrate cross-module use cases.
 
-## 8. Refactoring cycle bằng orchestration module
+## 8. Refactor the Cycle Using an Orchestration Module
 
-Trong tình huống này, `checkout` đã là nơi điều phối use case. Có thể chuyển hai lời gọi chéo từ `orders` và `payments` lên `checkout`:
+In this scenario, `checkout` is already the place orchestrating the use case. Both cross-calls from `orders` and `payments` can be moved up to `checkout`:
 
-**Trước refactoring:**
+**Before refactoring:**
 
 ```mermaid
 flowchart LR
@@ -204,7 +204,7 @@ flowchart LR
     checkout --> payments
 ```
 
-**Sau refactoring:**
+**After refactoring:**
 
 ```mermaid
 flowchart TD
@@ -214,9 +214,9 @@ flowchart TD
     catalog --> pricing
 ```
 
-`checkout` gọi các API công khai của `orders` và `payments`. Module `orders` không còn gọi `PaymentAuthorization`; module `payments` không còn gọi `OrderLookup`. Thay vào đó, orchestrator lấy dữ liệu đơn hàng từ API của `orders`, chuyển thông tin cần thiết sang API của `payments`, rồi điều phối kết quả theo use case.
+`checkout` calls the public APIs of `orders` and `payments`. The `orders` module no longer calls `PaymentAuthorization`; the `payments` module no longer calls `OrderLookup`. Instead, the orchestrator fetches order data from `orders`'s API, passes the required information to `payments`'s API, and coordinates the outcome according to the use case.
 
-Ví dụ facade của hai module:
+Example facades for the two modules:
 
 ```java
 // orders.api
@@ -239,7 +239,7 @@ public interface PaymentAuthorization {
 }
 ```
 
-Orchestrator phụ thuộc cả hai hợp đồng:
+The orchestrator depends on both contracts:
 
 ```java
 @Service
@@ -268,15 +268,15 @@ class CheckoutService {
 }
 ```
 
-Đây là ví dụ minh họa về hướng phụ thuộc và trách nhiệm điều phối. Trong ứng dụng thực tế, cần xác định transaction boundary, idempotency, timeout, retry và trạng thái checkout khi payment thất bại. Không nên giả định một transaction database duy nhất có thể bao phủ an toàn mọi module và mọi hệ thống thanh toán bên ngoài.
+This is an illustrative example of dependency direction and orchestration responsibility. In a real application, you must define transaction boundaries, idempotency, timeouts, retries, and checkout state when payment fails. Never assume a single database transaction can safely span every module and external payment system.
 
-Sau refactoring, graph chỉ có các cạnh đi từ orchestrator tới module capability. Các module nghiệp vụ không gọi ngược lên orchestrator hoặc gọi trực tiếp nhau để hoàn tất cùng một quy trình.
+After refactoring, the graph only has edges going from the orchestrator to capability modules. Business modules do not call back up to the orchestrator or directly call each other to complete the same workflow.
 
-## 9. Khi nào nên dùng event thay cho orchestration đồng bộ?
+## 9. When Should You Use Events Instead of Synchronous Orchestration?
 
-Không phải mọi quy trình đều cần một orchestrator gọi API đồng bộ. Nếu module khác chỉ cần phản ứng sau khi nghiệp vụ đã xảy ra, application event có thể diễn đạt quan hệ phù hợp hơn.
+Not every process needs an orchestrator calling synchronous APIs. If another module only needs to react after a business action has occurred, application events can express the relationship more appropriately.
 
-Ví dụ `orders` phát `OrderPlaced` và `inventory` lắng nghe để giữ hàng:
+For example, `orders` publishes `OrderPlaced` and `inventory` listens to reserve stock:
 
 ```java
 // orders public event contract
@@ -294,15 +294,15 @@ void on(OrderPlaced event) {
 }
 ```
 
-Trong trường hợp này, publisher không cần biết listener cụ thể. Event phù hợp khi listener phản ứng với một sự kiện đã xảy ra và publisher không cần nhận kết quả xử lý ngay trong cùng lời gọi.
+In this case, the publisher does not need to know specific listeners. Events fit when listeners react to a fact that has already happened and the publisher does not need a processing result immediately within the same call.
 
-Nếu quy trình cần kết quả authorization để quyết định bước tiếp theo trước khi trả kết quả cho người dùng, API đồng bộ hoặc orchestrator có thể phù hợp hơn. Nếu quy trình có thể tiếp tục bất đồng bộ, cần mô hình hóa trạng thái chờ, retry và xử lý trùng lặp.
+If the process needs the authorization result to decide the next step before returning to the user, a synchronous API or orchestrator may be more suitable. If the process can continue asynchronously, model waiting states, retries, and duplicate handling.
 
-Event không tự động xóa mọi dependency. Listener vẫn phụ thuộc event contract được công khai bởi publisher. Khi hai module công bố event qua lại, hãy xem xét toàn bộ graph và semantics bootstrap của dependency type, thay vì giả định event luôn loại bỏ mọi quan hệ kiến trúc.
+Events do not automatically eliminate all dependencies. Listeners still depend on the event contract exposed by the publisher. When two modules publish events back and forth, inspect the entire graph and the bootstrap semantics of the dependency types, rather than assuming events always remove architectural relationships.
 
-## 10. Đánh giá dependency thừa và allowlist quá rộng
+## 10. Evaluate Redundant Dependencies and Overly Broad Allowlists
 
-Quay lại metadata của `orders`:
+Returning to `orders`'s metadata:
 
 ```java
 @ApplicationModule(
@@ -316,9 +316,9 @@ Quay lại metadata của `orders`:
 package com.acme.shop.orders;
 ```
 
-Nếu code chỉ tham chiếu `catalog.api` và `payments.api`, hai entry `pricing` và `customers` không đại diện cho source-level dependency hiện tại. Chúng là quyền được cấp nhưng chưa sử dụng.
+If code only references `catalog.api` and `payments.api`, the two entries `pricing` and `customers` do not represent current source-level dependencies. They are granted permissions that are unused.
 
-Có thể thu hẹp allowlist:
+You can narrow the allowlist:
 
 ```java
 @ApplicationModule(
@@ -330,95 +330,95 @@ Có thể thu hẹp allowlist:
 package com.acme.shop.orders;
 ```
 
-Lợi ích của việc loại bỏ entry cũ:
+Benefits of removing old entries:
 
-- Giảm số module mà `orders` có thể vô tình phụ thuộc trong thay đổi tương lai.
-- Làm rõ hợp đồng kiến trúc mà module thực sự cần.
-- Giúp reviewer nhận ra dependency mới khi một module bắt đầu sử dụng API khác.
-- Giảm khác biệt giữa dependency policy và source code thực tế.
+- Reduces the modules `orders` can accidentally depend on in future changes.
+- Clarifies the architectural contracts the module actually needs.
+- Helps reviewers notice new dependencies when a module starts using another API.
+- Reduces drift between dependency policy and actual source code.
 
-`allowedDependencies` là allowlist, không phải lệnh tạo dependency. Thêm `"pricing"` vào allowlist không tự tạo cạnh `orders -> pricing`. Ngược lại, xóa entry khỏi allowlist trong khi source code vẫn tham chiếu `pricing` sẽ khiến verification báo dependency không được phép.
+`allowedDependencies` is an allowlist, not a command that creates dependencies. Adding `"pricing"` to the allowlist does not automatically create an `orders -> pricing` edge. Conversely, removing an entry from the allowlist while source code still references `pricing` causes verification to report an unpermitted dependency.
 
-## 11. Không nhầm dependency bắc cầu với dependency thừa
+## 11. Do Not Confuse Transitive Dependencies with Redundant Dependencies
 
-Giả sử graph có:
+Suppose the graph has:
 
 ```text
 orders ─────> catalog ─────> pricing
 ```
 
-Không có nghĩa `orders` được tự do import type từ `pricing`. Nếu `OrderApplicationService` trực tiếp tham chiếu `PricingPolicy` thuộc module `pricing`, `orders` có dependency trực tiếp tới `pricing` và cần một hợp đồng được phép. Không nên dựa vào việc `catalog` đã phụ thuộc `pricing` để che giấu coupling.
+This does not mean `orders` is free to import types from `pricing`. If `OrderApplicationService` directly references `PricingPolicy` belonging to `pricing`, `orders` has a direct dependency on `pricing` and needs a permitted contract. Do not rely on the fact that `catalog` already depends on `pricing` to hide coupling.
 
-Phân biệt ba trường hợp:
+Distinguish three cases:
 
-| Trường hợp | Đánh giá |
+| Case | Evaluation |
 |---|---|
-| `orders` import trực tiếp type từ `pricing` | Dependency trực tiếp; cần xem xét và cho phép qua API phù hợp |
-| `orders` chỉ gọi `catalog` và `catalog` gọi `pricing` | `orders -> pricing` là quan hệ bắc cầu, không cần thêm trực tiếp nếu source không tham chiếu `pricing` |
-| `orders` có `allowedDependencies` cho `pricing` nhưng không dùng type nào từ đó | Quyền phụ thuộc dư thừa; cân nhắc xóa entry |
+| `orders` directly imports types from `pricing` | Direct dependency; must be reviewed and permitted through an appropriate API |
+| `orders` only calls `catalog` and `catalog` calls `pricing` | `orders -> pricing` is transitive; no need to add directly if source does not reference `pricing` |
+| `orders` has `allowedDependencies` for `pricing` but uses no types from it | Redundant dependency permission; consider removing the entry |
 
-Một cạnh trực tiếp không trở thành thừa chỉ vì tồn tại một đường đi khác trong graph. Nếu source code trực tiếp sử dụng API của module đích, cạnh đó phản ánh coupling thật và cần được review như một hợp đồng độc lập.
+A direct edge does not become redundant just because another path exists in the graph. If source code directly uses the target module's API, that edge reflects real coupling and must be reviewed as an independent contract.
 
-## 12. Kiểm tra nhiều dependency record giữa cùng một cặp module
+## 12. Inspect Multiple Dependency Records Between the Same Module Pair
 
-Một module có thể tham chiếu nhiều type của module đích. Ví dụ `orders` dùng `ProductCatalog`, `ProductView` và một event type của `catalog`. Khi đọc graph tổng quan, các quan hệ có thể được hiển thị gọn thành một đường giữa hai module; dependency record chi tiết mới cho biết từng source/target type và loại quan hệ.
+A module may reference multiple types from a target module. For example, `orders` uses `ProductCatalog`, `ProductView`, and an event type from `catalog`. When viewing an overview graph, relationships may be collapsed into a single line between two modules; detailed dependency records reveal each source/target type and relationship type.
 
-Trong review, hãy nhóm các dependency record theo cặp module rồi đặt câu hỏi:
+During review, group dependency records by module pair and ask:
 
-- Có type nào chỉ được dùng vì một API cũ chưa được loại bỏ không?
-- Có nhiều type nội bộ bị tham chiếu thay vì một facade ổn định không?
-- Các type có cùng phục vụ một use case và nên được gom vào một named interface không?
-- Có dependency `ENTITY` cho thấy module tiêu thụ đang biết quá nhiều về persistence model của module sở hữu không?
+- Are any types only used because an old API has not been removed yet?
+- Are multiple internal types referenced instead of a stable facade?
+- Do these types serve the same use case and belong together in one named interface?
+- Are there `ENTITY` dependencies indicating the consuming module knows too much about the owner's persistence model?
 
-Không xóa một type chỉ vì graph có nhiều record. Hãy kiểm tra từng caller và thay thế bằng hợp đồng nhỏ nhất đáp ứng nhu cầu thực tế.
+Do not delete a type just because the graph has many records. Check each caller and replace with the smallest contract that meets real needs.
 
-## 13. Quy trình review graph có hệ thống
+## 13. Systematic Graph Review Process
 
-Thực hiện review theo trình tự:
+Conduct the review in sequence:
 
-1. **Xác nhận module model:** kiểm tra module được phát hiện đúng và không thiếu package gốc.
-2. **Chạy verification:** ghi nhận cycle, dependency không được phép và truy cập internal.
-3. **Đánh dấu cycle:** tìm đường đi quay lại module nguồn; ghi rõ từng cạnh và dependency type.
-4. **Truy source/target:** dùng direct dependency record để xác định class tạo ra cạnh.
-5. **Phân loại lý do:** use case đồng bộ, event listener, entity reference, shared contract hay dependency cũ.
-6. **Đánh giá quyền:** so sánh source dependency thực tế với `allowedDependencies` của module nguồn.
-7. **Chọn refactoring:** chuyển orchestration, thu hẹp API, dùng event khi phù hợp hoặc loại bỏ dependency không còn cần.
-8. **Cập nhật metadata:** sửa allowlist đúng với hợp đồng thực sự được dùng.
-9. **Sinh lại graph:** so sánh trước và sau, xác nhận cycle đã biến mất và các cạnh cần thiết vẫn còn.
-10. **Chạy test liên quan:** architecture test, module integration test và test nghiệp vụ cho use case đã thay đổi.
+1. **Confirm the module model:** verify modules are detected accurately and no root packages are missing.
+2. **Run verification:** record cycles, unpermitted dependencies, and internal accesses.
+3. **Mark cycles:** trace paths returning to the source module; note each edge and dependency type.
+4. **Trace source/target:** use direct dependency records to identify the classes creating the edge.
+5. **Classify the reason:** synchronous use case, event listener, entity reference, shared contract, or legacy dependency.
+6. **Evaluate permissions:** compare actual source dependencies against the source module's `allowedDependencies`.
+7. **Choose refactoring:** move orchestration, narrow APIs, use events where appropriate, or remove unneeded dependencies.
+8. **Update metadata:** adjust the allowlist to match actually used contracts.
+9. **Regenerate the graph:** compare before and after, confirming cycles are gone and needed edges remain.
+10. **Run relevant tests:** architecture tests, module integration tests, and business tests for changed use cases.
 
-## 14. Bảng quyết định cho từng dependency
+## 14. Decision Table for Each Dependency
 
-| Câu hỏi review | Nếu câu trả lời là có | Hướng xử lý |
+| Review Question | If Yes | Action to Take |
 |---|---|---|
-| Module nguồn trực tiếp tham chiếu API module đích? | Có dependency thực tế | Giữ cạnh và xác nhận API/allowlist đúng |
-| Dependency chỉ còn trong allowlist, không có source reference? | Quyền phụ thuộc chưa dùng | Xóa entry nếu không có kế hoạch đã được chấp thuận |
-| Hai module gọi component của nhau? | Có thể tạo cycle | Chuyển orchestration lên module điều phối hoặc thay đổi ownership |
-| Module chỉ cần phản ứng sau một event? | Không cần kết quả đồng bộ từ publisher | Cân nhắc application event và handler idempotent |
-| Module tiêu thụ truy cập entity/repository nội bộ? | Coupling vượt hợp đồng | Công khai facade/DTO phù hợp và giữ persistence internal |
-| Cạnh trực tiếp trùng với đường đi bắc cầu? | Chưa đủ để kết luận thừa | Kiểm tra source code; nếu có direct type reference thì vẫn cần cạnh trực tiếp |
-| Nhiều type tạo dependency giữa cùng hai module? | Có thể API đang quá rộng hoặc nhiều use case độc lập | Review từng type, gom hợp đồng khi có cùng ngữ nghĩa |
+| Does the source module directly reference the target module's API? | Real dependency exists | Keep the edge and verify API/allowlist accuracy |
+| Dependency exists only in the allowlist, with no source references? | Unused dependency permission | Remove entry unless an approved plan exists |
+| Do two modules call each other's components? | May form a cycle | Move orchestration up to a coordinator module or adjust ownership |
+| Does the module only need to react after an event? | No synchronous result needed from publisher | Consider application events and idempotent handlers |
+| Does the consumer access internal entities/repositories? | Coupling exceeds contract | Expose appropriate facade/DTO and keep persistence internal |
+| Does a direct edge overlap with a transitive path? | Not enough to conclude redundancy | Check source code; if direct type references exist, the direct edge is still required |
+| Do multiple types create dependencies between the same two modules? | API may be too broad or cover multiple independent use cases | Review each type, group contracts when semantics align |
 
-## 15. Checklist trước khi chấp nhận thiết kế
+## 15. Pre-Approval Design Checklist
 
-- [ ] Module graph được tạo từ đúng root package và strategy.
-- [ ] Hướng mũi tên được hiểu là dependency từ source tới target.
-- [ ] Mỗi cycle đã được xác định bằng danh sách cạnh cụ thể.
-- [ ] Đã phân biệt `USES_COMPONENT`, `EVENT_LISTENER`, `ENTITY` và `DEFAULT`.
-- [ ] Mỗi dependency quan trọng đã được truy về source type và target type.
-- [ ] Không có hai module capability gọi component của nhau mà không có lý do kiến trúc rõ ràng.
-- [ ] Orchestration liên module được đặt ở nơi sở hữu quy trình phù hợp.
-- [ ] Event chỉ được dùng khi semantics bất đồng bộ phù hợp với use case.
-- [ ] `allowedDependencies` chỉ chứa các quyền cần thiết và đã được chấp thuận.
-- [ ] Không xóa dependency trực tiếp chỉ vì có đường đi bắc cầu khác.
-- [ ] Module khác không tham chiếu repository, entity hoặc implementation nội bộ.
-- [ ] `ApplicationModules.verify()` thành công sau refactoring.
-- [ ] Graph sau thay đổi phản ánh đúng hợp đồng và trách nhiệm mới.
-- [ ] Test nghiệp vụ xác nhận hành vi của quy trình không bị thay đổi ngoài dự kiến.
+- [ ] Module graph is generated from the right root package and strategy.
+- [ ] Arrow direction is understood as dependency from source to target.
+- [ ] Every cycle has been identified with a concrete list of edges.
+- [ ] `USES_COMPONENT`, `EVENT_LISTENER`, `ENTITY`, and `DEFAULT` are distinguished.
+- [ ] Every significant dependency has been traced to source type and target type.
+- [ ] No two capability modules call each other's components without clear architectural justification.
+- [ ] Cross-module orchestration is placed in an appropriate process owner.
+- [ ] Events are only used when asynchronous semantics fit the use case.
+- [ ] `allowedDependencies` contains only necessary and approved permissions.
+- [ ] Direct dependencies are not removed solely because another transitive path exists.
+- [ ] Modules do not reference repositories, entities, or internal implementations of other modules.
+- [ ] `ApplicationModules.verify()` passes after refactoring.
+- [ ] Post-change graph accurately reflects new contracts and responsibilities.
+- [ ] Business tests confirm workflow behavior has not changed unexpectedly.
 
-Một module graph tốt không nhất thiết có ít cạnh nhất. Nó cần thể hiện đúng các hợp đồng mà module thực sự sử dụng, không có cycle làm rối quyền sở hữu và không cấp những quyền phụ thuộc đã lỗi thời. Design review có chất lượng khi mỗi cạnh đều giải thích được bằng một nhu cầu nghiệp vụ và có một owner chịu trách nhiệm cho hợp đồng đó.
+A good module graph does not necessarily have the fewest edges. It must accurately represent the contracts modules actually use, avoid cycles that blur ownership, and avoid granting outdated dependency permissions. A design review is high quality when every edge can be explained by a business need and has an owner accountable for that contract.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith – Fundamentals](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith – Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)

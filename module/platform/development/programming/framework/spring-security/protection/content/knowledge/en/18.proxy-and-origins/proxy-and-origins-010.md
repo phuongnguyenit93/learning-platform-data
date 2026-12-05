@@ -1,138 +1,138 @@
-# Header do CDN thêm, sửa hoặc giữ trong cache
+# Headers added, modified, or cached by CDNs
 
-> **Chương:** Proxy và nguồn gốc  
-> **Module:** `SPRING_SECURITY_HTTP_PROTECTION` — bảo vệ HTTP và trình duyệt bằng Spring Security, từ CSRF, CORS, security headers, CSP, HSTS, HTTP firewall đến session, trên cả Servlet và Reactive.  
-> **Trọng tâm bài:** Theo dõi các **request headers** mà CDN thêm/sửa/loại/chuyển tới Spring và các **response headers** mà CDN lưu, ghi đè hoặc phát lại từ cache; thiết kế ranh giới tin cậy và cache policy để không làm sai xác thực, dữ liệu riêng tư, CORS, CSP, HSTS hay CSRF.
+> **Chapter:** Proxy and origins  
+> **Module:** `SPRING_SECURITY_HTTP_PROTECTION` — HTTP and browser defenses with Spring Security, from CSRF, CORS, security headers, CSP, HSTS, HTTP firewall to sessions, across both Servlet and Reactive.  
+> **Lesson focus:** Tracking **request headers** that a CDN adds/modifies/strips/forwards to Spring and **response headers** that a CDN stores, overwrites, or replays from cache; designing trust boundaries and cache policies so authentication, private data, CORS, CSP, HSTS, and CSRF are never compromised.
 
-## 1. Mục tiêu học tập
+## 1. Learning outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Vẽ đường đi request/response qua browser → CDN → load balancer → Spring, phân biệt **cache HIT** và **cache MISS**.
-2. Phân loại header CDN **thêm**, **ghi đè**, **bỏ**, **giữ**, **chuẩn hóa** và **tái phát từ cache**, ở cả hai chiều.
-3. Giải thích khác nhau giữa **cache key policy**, **origin request policy** và **viewer response headers policy**.
-4. Thiết kế hợp đồng tin cậy cho `Forwarded`, `X-Forwarded-*`, `Host`, `Origin`, `Authorization`, `Cookie` và các header vendor-specific.
-5. Phân biệt chính xác `Cache-Control: no-store`, `private`, `no-cache`, `public`, `max-age`, `s-maxage` và `Vary`.
-6. Tránh caching nhầm HTML/API cá nhân hóa, thông tin tenant, session, CSRF token, `Set-Cookie`, login redirect hoặc phản hồi có `Authorization`.
-7. Hiểu vì sao cache HIT có thể **không đi qua Spring Security**, và vì sao một response trông “đúng ở origin” vẫn sai ở browser.
-8. Giữ đúng CORS theo `Origin` và cache key, HSTS/CSP theo response policy, đồng thời không biến security headers thành tín hiệu “đã xác thực”.
-9. Viết cấu hình phòng vệ cho Servlet, WebFlux và CDN, kiểm thử hai user/tenant, HIT/MISS, purge/invalidation và edge spoofing.
-10. Thiết lập checklist vận hành và quy trình phản ứng khi CDN từng cache nhầm dữ liệu nhạy cảm.
+1. Trace request/response paths through browser → CDN → load balancer → Spring, distinguishing **cache HIT** and **cache MISS**.
+2. Classify headers a CDN **adds**, **overwrites**, **strips**, **forwards**, **normalizes**, and **replays from cache** in both directions.
+3. Explain the differences between **cache key policy**, **origin request policy**, and **viewer response headers policy**.
+4. Design a trust contract for `Forwarded`, `X-Forwarded-*`, `Host`, `Origin`, `Authorization`, `Cookie`, and vendor-specific headers.
+5. Accurately distinguish `Cache-Control: no-store`, `private`, `no-cache`, `public`, `max-age`, `s-maxage`, and `Vary`.
+6. Avoid accidentally caching personalized HTML/APIs, tenant data, sessions, CSRF tokens, `Set-Cookie`, login redirects, or `Authorization`-bearing responses.
+7. Understand why a cache HIT can **bypass Spring Security completely**, and why a response that looks "right at origin" can still break in the browser.
+8. Keep CORS accurate by `Origin` and cache keys, HSTS/CSP aligned with response policies, without treating security headers as "authenticated" signals.
+9. Write defensive configs for Servlet, WebFlux, and CDNs, testing two users/tenants, HIT/MISS, purge/invalidation, and edge spoofing.
+10. Establish operational checklists and incident response workflows if a CDN ever caches sensitive data accidentally.
 
-**Nguyên tắc:** **“Đã gửi đến origin” khác “đã đưa vào cache key”, và “origin có phát header” khác “browser nhận đúng header”.** Không đánh giá tính an toàn của một ứng dụng Spring Security chỉ từ response khi gọi thẳng backend.
+**Principle:** **"Sent to origin" differs from "included in cache key", and "origin emitted header" differs from "browser received the right header".** Never judge a Spring Security app's safety solely from responses obtained by calling the backend directly.
 
-## 2. Một CDN có hai đường request hoàn toàn khác
+## 2. A CDN has two completely different request paths
 
-Giả sử browser gọi:
+Suppose the browser calls:
 
 ```text
 GET https://shop.example.test/api/catalog
 ```
 
-Triển khai:
+Deployment:
 
 ```mermaid
 flowchart TD
     U["Browser: GET /api/catalog"] --> C["CDN / Edge"]
-    C --> K{"Object đã có trong cache?"}
-    K -- "HIT" --> V["Lấy object + metadata cache\náp viewer response policy"]
+    C --> K{"Object already in cache?"}
+    K -- "HIT" --> V["Fetch cached object + metadata\napply viewer response policy"]
     V --> U
-    K -- "MISS" --> O["Tạo origin request\nheader forwarding policy"]
+    K -- "MISS" --> O["Build origin request\nheader forwarding policy"]
     O --> S["Spring Boot\nSpring Security + handler"]
     S --> R["Origin response\nCache-Control, Vary, security headers"]
-    R --> D{"Có được phép store?"}
-    D -- "Có" --> W["CDN lưu response/metadata\nvới cache key"]
-    D -- "Không" --> N["Chỉ chuyển response"]
+    R --> D{"Allowed to store?"}
+    D -- "Yes" --> W["CDN stores response/metadata\nunder cache key"]
+    D -- "No" --> N["Forward response only"]
     W --> V
     N --> U
 ```
 
-Sơ đồ khái niệm này đơn giản hóa revalidation, tiered cache, stale responses và các rule edge. Nhưng nó cho thấy điểm then chốt:
+This conceptual diagram simplifies revalidation, tiered caching, stale responses, and edge rules. Yet it highlights the critical points:
 
-- **MISS:** CDN tạo origin request theo chính sách. Spring Security có thể chạy, xác thực, kiểm CSRF/CORS và handler trả response.
-- **HIT:** CDN có thể trả response **không gửi request tới Spring**, vì vậy Spring Security **không xác thực lại request này** trừ khi edge có cơ chế kiểm tra riêng được thực thi trên **mọi HIT**.
-- **Viewer response policy:** CDN có thể thêm/sửa/xóa header khi gửi cho browser trên **cả HIT và MISS**.
-- **Cached response metadata:** CDN có thể lưu các response headers, sau đó phát lại hoặc tái tạo tùy implementation/policy. Không đồng nhất bản ghi trong cache với toàn bộ headers trên wire.
-- **Revalidation:** CDN có thể hỏi origin qua `If-None-Match`/`If-Modified-Since`; một `304 Not Modified` có thể cập nhật metadata của response đã lưu.
+- **MISS:** The CDN builds an origin request per policy. Spring Security can run, authenticate, enforce CSRF/CORS, and the handler returns a response.
+- **HIT:** The CDN can serve the response **without contacting Spring**, so Spring Security **does not re-authenticate that request** unless the edge enforces its own check on **every HIT**.
+- **Viewer response policy:** The CDN can add/modify/strip headers when delivering to the browser on **both HIT and MISS**.
+- **Cached response metadata:** The CDN may store response headers and replay or regenerate them depending on implementation/policy. Do not equate the cached record with every header on the wire.
+- **Revalidation:** The CDN may query the origin via `If-None-Match`/`If-Modified-Since`; a `304 Not Modified` can update stored response metadata.
 
-**Điều kiện nghiệm thu:** Phải test **lần đầu MISS** và **lần sau HIT**, không chỉ gửi một request rồi xem status 200.
+**Acceptance rule:** Always test **first-request MISS** and **subsequent HIT**, never sending just one request and checking for status 200.
 
-### 2.1. Phân biệt ba nơi quan sát
+### 2.1. Distinguishing three observation points
 
-| Góc nhìn | Điều thấy được | Điều không chứng minh được |
+| Perspective | What is visible | What it cannot prove |
 |---|---|---|
-| Browser → CDN | URL public, viewer request headers | Không nói origin request nhận đúng gì |
-| CDN → origin | Các header thực được CDN gửi đến Spring | Không nói response cached HIT còn header gì |
-| CDN → browser | Headers cuối sau CDN policies/cache | Không đảm bảo Spring Security đã chạy trên HIT |
+| Browser → CDN | Public URL, viewer request headers | Does not prove what the origin request received |
+| CDN → origin | Actual headers sent by CDN to Spring | Does not prove which headers a cached HIT retains |
+| CDN → browser | Final headers after CDN policies/cache | Does not guarantee Spring Security ran on HIT |
 
-Thêm một request ID tương quan có kiểm soát để đối chiếu origin logs và CDN logs; tuyệt đối không ghi raw session cookie, JWT, CSRF token hoặc webhook signature.
+Add a controlled correlation request ID to match origin logs and CDN logs; never log raw session cookies, JWTs, CSRF tokens, or webhook signatures.
 
-## 3. Các thao tác CDN có thể thực hiện với header
+## 3. Operations a CDN can perform on headers
 
-Một CDN không đơn giản là proxy “sao chép mọi thứ”. Theo sản phẩm và cấu hình, nó có thể:
+A CDN is not a naive "copy everything" proxy. Depending on product and config, it can:
 
-| Thao tác | Ví dụ | Vấn đề phải hỏi |
+| Operation | Example | Question to ask |
 |---|---|---|
-| **Add** | Thêm trace ID, client-country, `Via`, `X-Forwarded-For` | Giá trị do CDN **tự xác minh** hay phản chiếu client? |
-| **Overwrite** | Đặt `X-Forwarded-Proto` theo TLS edge; ghi đè HSTS ở viewer response | Có làm mâu thuẫn ý định origin? |
-| **Strip** | Bỏ `Authorization` hoặc request header không thuộc origin policy | Có phá authentication, CSRF, CORS? |
-| **Forward** | Chuyển `Origin`, `Authorization`, `Cookie` tới Spring | Có đưa chúng vào **cache key** không? |
-| **Normalize** | Chuẩn hóa `Accept-Encoding`, `Host`, case hoặc multi-value | Origin/framework và cache có cùng cách hiểu không? |
-| **Store** | Lưu body cùng `Cache-Control`, `ETag` hoặc security headers | Object có chứa dữ liệu theo user/tenant không? |
-| **Replay** | Trả response cached trên HIT | Có trả dữ liệu/header của user A cho user B? |
-| **Inject on delivery** | Thêm `Strict-Transport-Security` hoặc `Access-Control-Allow-Origin` theo policy | Có nhất quán giữa HIT, MISS, 304 và error response không? |
-| **Remove on delivery** | Gỡ `Vary` hoặc `Set-Cookie` | Có tạo cache poisoning/CORS mismatch hoặc làm session mất không? |
+| **Add** | Add trace ID, client-country, `Via`, `X-Forwarded-For` | Did the CDN **verify** the value or echo client input? |
+| **Overwrite** | Set `X-Forwarded-Proto` from edge TLS; override HSTS on viewer response | Does it conflict with origin intent? |
+| **Strip** | Drop `Authorization` or request headers outside origin policy | Does it break authentication, CSRF, or CORS? |
+| **Forward** | Pass `Origin`, `Authorization`, `Cookie` to Spring | Are they included in the **cache key**? |
+| **Normalize** | Normalize `Accept-Encoding`, `Host`, casing, or multi-values | Do origin/framework and cache interpret them identically? |
+| **Store** | Store body alongside `Cache-Control`, `ETag`, or security headers | Does the object contain per-user/per-tenant data? |
+| **Replay** | Return cached response on HIT | Could user A's data/headers go to user B? |
+| **Inject on delivery** | Add `Strict-Transport-Security` or `Access-Control-Allow-Origin` by policy | Is it consistent across HIT, MISS, 304, and error responses? |
+| **Remove on delivery** | Strip `Vary` or `Set-Cookie` | Could it cause cache poisoning/CORS mismatch or drop sessions? |
 
-**Không suy tính năng của một CDN thành hành vi mặc định của mọi CDN.** CloudFront, Cloudflare, Fastly, Akamai, một reverse proxy tự host và một gateway nội bộ có cách quản lý headers, cache keys và HIT behavior khác nhau.
+**Never generalize one CDN's features as default behavior for all CDNs.** CloudFront, Cloudflare, Fastly, Akamai, self-hosted reverse proxies, and internal gateways manage headers, cache keys, and HIT behavior differently.
 
-## 4. Hai nhóm header: request và response
+## 4. Two header groups: request and response
 
-### 4.1. Request headers đi từ client/edge tới Spring
+### 4.1. Request headers traveling from client/edge to Spring
 
-| Header | Nguồn thông thường | Mục đích | Nguy cơ khi thay đổi |
+| Header | Typical source | Purpose | Risk when altered |
 |---|---|---|---|
-| `Host` / HTTP/2 `:authority` | Browser, được edge validate/map | Public host, multi-tenant routing | Host poisoning/callback sai |
-| `Forwarded` / `X-Forwarded-Proto` | Proxy tin cậy tạo | Public HTTPS | HSTS/redirect/cookie sai |
-| `X-Forwarded-Host/Port/Prefix` | Proxy tin cậy tạo | Host/port/prefix public | URL/chain/path sai |
-| `X-Forwarded-For` / `X-Real-IP` | Trusted proxy chain | Audit/rate limit source | Giả client IP/bypass IP rules |
-| `Authorization` | Client credential | Bearer/API auth | Mất header → 401; truyền vào shared cache sai |
-| `Cookie` | Browser | Session, CSRF state | Không forward → logout/403; cache nhầm user |
-| `Origin` | Browser hoặc non-browser client tự khai | CORS/origin checks | Mất header hoặc key sai → CORS mismatch |
-| `Access-Control-Request-*` | Browser preflight | Phương thức/header định dùng | OPTIONS policy sai |
-| `Accept-Encoding` | Client, có thể bị CDN normalize | gzip/br variants | Trả sai encoding nếu cache key/response metadata lệch |
-| `Accept-Language` | Client | Ngôn ngữ | Variant không chia đúng hoặc tăng key cardinality |
-| `If-None-Match` / `If-Modified-Since` | Client/cache | Revalidation | Trả 304/metadata không nhất quán |
-| `Sec-Fetch-*` | Browser hỗ trợ | Fetch Metadata, defense-in-depth | Nếu bị xóa thì policy phải có fallback hợp lý |
-| CDN country/device/trace headers | CDN gắn theo rule | Analytics/routing/observability | Không phải identity/authorization |
-| `X-HTTP-Method-Override` và path override headers | Client/proxy nếu hỗ trợ | Routing tùy stack | Cache-key/path-parser differential |
+| `Host` / HTTP/2 `:authority` | Browser, validated/mapped by edge | Public host, multi-tenant routing | Host poisoning / wrong callbacks |
+| `Forwarded` / `X-Forwarded-Proto` | Created by trusted proxy | Public HTTPS | Broken HSTS/redirects/cookies |
+| `X-Forwarded-Host/Port/Prefix` | Created by trusted proxy | Public host/port/prefix | Broken URLs/chains/paths |
+| `X-Forwarded-For` / `X-Real-IP` | Trusted proxy chain | Audit/rate-limit source | Spoofed client IP / bypassed IP rules |
+| `Authorization` | Client credential | Bearer/API auth | Dropped header → 401; leaked into wrong shared cache |
+| `Cookie` | Browser | Session, CSRF state | Not forwarded → logout/403; cached across users |
+| `Origin` | Browser or self-declared by non-browser client | CORS/origin checks | Dropped header or wrong key → CORS mismatch |
+| `Access-Control-Request-*` | Browser preflight | Intended method/headers | Wrong OPTIONS policy |
+| `Accept-Encoding` | Client, possibly CDN-normalized | gzip/br variants | Wrong encoding if cache key/response metadata diverge |
+| `Accept-Language` | Client | Language | Unseparated variants or key-cardinality explosion |
+| `If-None-Match` / `If-Modified-Since` | Client/cache | Revalidation | Inconsistent 304/metadata |
+| `Sec-Fetch-*` | Supported browsers | Fetch Metadata, defense-in-depth | Policy must have sane fallback if stripped |
+| CDN country/device/trace headers | Added by CDN per rule | Analytics/routing/observability | Not identity/authorization |
+| `X-HTTP-Method-Override` and path override headers | Client/proxy if supported | Stack-specific routing | Cache-key/path-parser differential |
 
-Không phải tất cả header này Spring Security tự đọc. Chúng cần được **kiểm kê theo logic của edge, web server, filters và application**.
+Spring Security does not read all of these headers directly. They must be **audited across the logic of edge, web server, filters, and application**.
 
-### 4.2. Response headers từ Spring/CDN đến browser
+### 4.2. Response headers from Spring/CDN to browser
 
-| Header | Công dụng | Điều CDN có thể làm hỏng |
+| Header | Role | How a CDN can break it |
 |---|---|---|
-| `Cache-Control`, `Expires` | Store/reuse/revalidate policy | Override TTL/no-store |
-| `Vary` | Chọn biến thể theo request header | Gỡ/mất key dimension |
-| `Set-Cookie` | Session, CSRF cookie và các cookie khác | Bỏ cookie hoặc cache/replay không đúng |
-| `Strict-Transport-Security` | HSTS trên HTTPS | Thiếu, trùng, max-age khác |
-| `Content-Security-Policy` | Giới hạn nguồn script, connect, form... | Gỡ, override, stale CSP, nonce tái dùng |
-| `Access-Control-Allow-*` | CORS response và preflight | ACAO/credentials không theo Origin |
-| `Location` | Redirect HTTPS/login/OAuth | Cache redirect cá nhân hóa/host sai |
-| `X-Content-Type-Options`, `X-Frame-Options` | Browser protections | Gỡ/ghi đè policy |
-| `Referrer-Policy`, `Permissions-Policy` | Giảm lộ referrer/khống chế browser APIs | Mất/khác policy |
-| `ETag`, `Last-Modified` | Cache validation | Revalidation với biến thể sai |
-| `Age`, `Via`, cache-status vendor headers | Chẩn đoán hành vi cache | Bị thiếu/đổi; không chứng minh quyền |
-| `Content-Encoding`, `Content-Type` | Cách browser đọc body | Body/header không đồng bộ khi CDN transform |
-| `WWW-Authenticate` | Thách thức authentication | 401 bị cache sai hoặc mất challenge |
+| `Cache-Control`, `Expires` | Store/reuse/revalidate policy | Override TTL/`no-store` |
+| `Vary` | Select variant by request header | Strip/drop key dimension |
+| `Set-Cookie` | Session, CSRF cookies, and other cookies | Drop cookies or cache/replay wrongly |
+| `Strict-Transport-Security` | HSTS on HTTPS | Missing, duplicated, conflicting `max-age` |
+| `Content-Security-Policy` | Restrict script, connect, form sources... | Strip, override, stale CSP, reused nonce |
+| `Access-Control-Allow-*` | CORS responses and preflights | ACAO/credentials misaligned with `Origin` |
+| `Location` | HTTPS/login/OAuth redirects | Cache personalized redirect / wrong host |
+| `X-Content-Type-Options`, `X-Frame-Options` | Browser protections | Strip/overwrite policy |
+| `Referrer-Policy`, `Permissions-Policy` | Curb referrer leaks / restrict browser APIs | Lost/divergent policy |
+| `ETag`, `Last-Modified` | Cache validation | Revalidation against wrong variant |
+| `Age`, `Via`, vendor cache-status headers | Diagnose cache behavior | Missing/altered; never proves authorization |
+| `Content-Encoding`, `Content-Type` | How browsers parse bodies | Body/header mismatch after CDN transforms |
+| `WWW-Authenticate` | Authentication challenge | 401 wrongly cached or challenge stripped |
 
-CDN có thể **lưu** một object và áp policy khác khi **phát ra viewer response**. Vì vậy hãy kiểm tra đầu ra cuối, không chỉ body lưu.
+A CDN can **store** one object and apply a different policy when **emitting the viewer response**. Always inspect the final output, not just the stored body.
 
-## 5. Ba chính sách CDN phải được tách biệt
+## 5. Three CDN policies that must stay separate
 
-### 5.1. Cache key policy: “Hai request có được coi là cùng một object?”
+### 5.1. Cache key policy: "Are two requests considered the same object?"
 
-Ví dụ hai request:
+Example two requests:
 
 ```http
 GET /public/catalog HTTP/1.1
@@ -146,17 +146,17 @@ Host: shop.example.test
 Accept-Language: en
 ```
 
-Nếu response khác ngôn ngữ nhưng CDN key chỉ dựa URL, hai request có thể va chạm biến thể và nhận nội dung sai. Dùng cache key có dimensions đã được kiểm soát (ví dụ normalized language) hoặc tránh khác biệt đó ở cùng URL.
+If responses differ by language while the CDN key uses only the URL, the two requests collide on variants and receive wrong content. Use controlled cache key dimensions (e.g., normalized language) or avoid varying responses on the same URL.
 
-**Câu hỏi:** CDN key bao gồm hostname, scheme, path, query, selected headers/cookies và tenant identity nào? Có normalization/rule bỏ query/header không?
+**Questions:** Which hostname, scheme, path, query, selected headers/cookies, and tenant identities enter the CDN key? Are there normalizations or rules dropping query params/headers?
 
-### 5.2. Origin request policy: “Header nào được gửi tới backend khi MISS?”
+### 5.2. Origin request policy: "Which headers reach the backend on MISS?"
 
-Có CDN cho phép forward thêm `Origin`, `Authorization`, cookies và các header khác đến Spring nhưng **không đưa chúng vào cache key**.
+Some CDNs let you forward `Origin`, `Authorization`, cookies, and other headers to Spring **without putting them in the cache key**.
 
-Điều này rất nguy hiểm nếu Spring dùng header đó để **thay đổi nội dung trả về** rồi CDN lưu theo một key không phân biệt variant.
+This is highly dangerous if Spring uses that header to **vary the response content** while the CDN stores it under an unpartitioned key.
 
-Ví dụ:
+Example:
 
 ```text
 Cache key:             GET /api/profile
@@ -167,57 +167,57 @@ Next request:          Cookie SESSION=bob, same key
 Result:                Bob can receive Alice content on HIT
 ```
 
-**Không dùng forward headers như lời hứa rằng CDN sẽ partition cache.** CloudFront là ví dụ rõ: **origin request policy và cache policy là hai cấu hình tách biệt**, header được forward không mặc nhiên tham gia key.
+**Never treat forwarding headers as a promise that the CDN partitions the cache.** CloudFront is a clear example: **origin request policy and cache policy are two separate configurations**; forwarded headers do not enter the cache key automatically.
 
-### 5.3. Viewer response headers policy: “Header nào browser nhận?”
+### 5.3. Viewer response headers policy: "Which headers does the browser receive?"
 
-CloudFront có **response headers policies** có thể thêm, bỏ, override `Cache-Control`, CORS và các security headers trên response từ origin **hoặc cache**.
+CloudFront has **response headers policies** that add, strip, or override `Cache-Control`, CORS, and security headers on responses from origin **or cache**.
 
-Điểm quan trọng: Theo tài liệu CloudFront, thêm `Cache-Control` bằng **response headers policy cho viewer** không tự thay đổi cách CloudFront đã quyết định lưu object tại edge.
+Crucial detail: Per CloudFront documentation, adding `Cache-Control` via a **viewer response headers policy** does not alter how CloudFront already decided to store the object at the edge.
 
-Ví dụ:
+Example:
 
 ```text
-Origin:     /api/private/balance -> response đã bị cache sai
-CDN viewer: thêm Cache-Control: private, no-store
-Browser:    nhìn thấy private, no-store
-CDN edge:   object vẫn có thể tồn tại do cache policy riêng
+Origin:     /api/private/balance -> response wrongly cached
+CDN viewer: adds Cache-Control: private, no-store
+Browser:    sees private, no-store
+CDN edge:   object may still persist under separate cache policy
 ```
 
-**Không coi browser-facing `no-store` là bằng chứng edge không lưu object.** Phải kiểm chứng **edge cache behavior** và purge các object đã lưu sai.
+**Never treat browser-facing `no-store` as proof the edge does not store the object.** Inspect the **edge cache behavior** and purge any wrongly stored objects.
 
-### 5.4. Bảng đối chiếu quyết định
+### 5.4. Decision verification table
 
-| Câu hỏi | Cấu hình/chứng cứ |
+| Question | Config/evidence |
 |---|---|
-| CDN có chuyển `Cookie` đến Spring không? | Origin request policy / edge function |
-| CDN có dùng `Cookie` để phân biệt bản cache không? | Cache key policy, cache behavior |
-| CDN có cache endpoint có session không? | Route eligibility/bypass, TTL, response directives |
-| CDN có thêm HSTS vào cache HIT không? | Viewer response policy |
-| Spring có thấy public HTTPS không? | Trusted forwarded metadata trên origin MISS |
-| Cookie có được trả về browser không? | `Set-Cookie` cuối ở viewer response |
-| Ai kiểm tra authentication trên HIT? | Edge auth trên **mọi request** hoặc bắt buộc bypass |
+| Does CDN forward `Cookie` to Spring? | Origin request policy / edge function |
+| Does CDN use `Cookie` to partition cache entries? | Cache key policy, cache behavior |
+| Does CDN cache session-bearing endpoints? | Route eligibility/bypass, TTL, response directives |
+| Does CDN add HSTS to cache HITs? | Viewer response policy |
+| Does Spring see public HTTPS? | Trusted forwarded metadata on origin MISS |
+| Is the cookie returned to the browser? | Final `Set-Cookie` on viewer response |
+| Who checks authentication on HIT? | Edge auth on **every request** or mandatory bypass |
 
-## 6. `Cache-Control`: các directive không đồng nghĩa nhau
+## 6. `Cache-Control`: directives are not interchangeable
 
-Theo **RFC 9111**, có những khác biệt rất quan trọng:
+Under **RFC 9111**, critical distinctions exist:
 
-| Response directive | Ý nghĩa | Có phù hợp dữ liệu cá nhân? |
+| Response directive | Meaning | Suitable for personal data? |
 |---|---|---|
-| `no-store` | Cache tuân chuẩn không được lưu request/response liên quan | **Ưu tiên** cho auth/session/private sensitive |
-| `private` | Shared cache không được lưu; private browser cache có thể lưu theo quy tắc | Chỉ khi local caching được chấp thuận |
-| `no-cache` | Có thể **lưu**, nhưng phải revalidate thành công trước khi dùng | Không thay `no-store` |
-| `max-age=600` | Freshness lifetime cho cache phù hợp | Không áp vào private response thiếu bảo vệ |
-| `s-maxage=600` | Freshness cho shared cache, ưu tiên hơn max-age ở shared cache | **Nguy hiểm** với response cá nhân hóa |
-| `public` | Cho phép shared caching trong những trường hợp bị hạn chế nếu đủ điều kiện | Không dùng cho private auth response |
-| `must-revalidate` | Khi stale, yêu cầu xác minh lại trước reuse theo RFC | Không thay private/no-store |
-| `stale-while-revalidate` | Cho phép dùng stale trong thời gian quy định ở caches hỗ trợ | Không dùng cho nội dung nhạy cảm |
-| `no-transform` | Giới hạn proxy biến đổi representation/content | Không kiểm soát cache key hay authentication |
-| `immutable` | Gợi ý resource ít thay đổi, thường static asset versioned | Không dùng cho session/private HTML |
+| `no-store` | Compliant caches must not store the request/response | **Preferred** for auth/session/private sensitive data |
+| `private` | Shared caches must not store; private browser caches may store per rules | Only if local caching is acceptable |
+| `no-cache` | May **store**, yet must revalidate successfully before reuse | Does not replace `no-store` |
+| `max-age=600` | Freshness lifetime for eligible caches | Do not apply to unprotected private responses |
+| `s-maxage=600` | Freshness for shared caches, overriding max-age in shared caches | **Dangerous** for personalized responses |
+| `public` | Permits shared caching even in restricted cases when eligible | Never use for private auth responses |
+| `must-revalidate` | When stale, requires revalidation before reuse per RFC | Does not replace `private`/`no-store` |
+| `stale-while-revalidate` | Allows serving stale briefly in supporting caches | Never use for sensitive content |
+| `no-transform` | Restricts proxies from altering representation/content | Does not control cache keys or authentication |
+| `immutable` | Hints resource rarely changes, typically versioned static assets | Never use for session/private HTML |
 
-`Cache-Control: private, no-store` là cách diễn đạt có thể dùng cho response nhạy cảm. `no-store` là yêu cầu mạnh về **không lưu**, nhưng không bảo vệ trước một cache không tuân chuẩn, CDN rule cố tình override hay object đã được lưu từ trước.
+`Cache-Control: private, no-store` is an effective expression for sensitive responses. `no-store` strongly demands **no storage**, yet cannot protect against non-compliant caches, CDN rules deliberately overriding headers, or previously stored objects.
 
-### 6.1. Ba response đối chiếu
+### 6.1. Three reference responses
 
 **Private response:**
 
@@ -229,7 +229,7 @@ Content-Type: application/json
 {"account":"alice","balance":"..."}
 ```
 
-**Public catalog chia sẻ được:**
+**Shareable public catalog:**
 
 ```http
 HTTP/1.1 200 OK
@@ -240,7 +240,7 @@ Content-Type: application/json
 {"items":[...]}
 ```
 
-**Static asset được fingerprint theo nội dung:**
+**Content-fingerprinted static asset:**
 
 ```http
 HTTP/1.1 200 OK
@@ -248,80 +248,80 @@ Cache-Control: public, max-age=31536000, immutable
 Content-Type: text/javascript
 ```
 
-Static file cần tên/version bất biến thực; không đặt một năm cache cho `/app.js` nếu nội dung có thể thay mà URL giữ nguyên, trừ khi có chiến lược invalidation đã thiết kế.
+Static files need genuinely immutable names/versions; never set a one-year cache on `/app.js` if contents can change at the same URL without an explicit invalidation strategy.
 
-### 6.2. `Set-Cookie` không tự cấm caching
+### 6.2. `Set-Cookie` does not automatically forbid caching
 
-Một hiểu nhầm nguy hiểm là: “Response có `Set-Cookie` thì CDN chắc chắn không cache”. **Không có quy tắc HTTP phổ quát như vậy.** Nhiều CDN xử lý `Set-Cookie` khác nhau tùy mode/rule: một CDN có thể bypass, có thể strip cookie khi cache asset hoặc giữ theo policy.
+A dangerous misconception is: "If a response has `Set-Cookie`, the CDN definitely won't cache it." **No universal HTTP rule guarantees that.** Different CDNs handle `Set-Cookie` differently depending on mode/rules: one CDN may bypass, another may strip cookies while caching assets, or keep them per policy.
 
-Ví dụ, tài liệu Cloudflare mô tả **nhiều hành vi khác nhau** của `Set-Cookie` theo cache mode, origin cache control và edge TTL. Không dựa vào một behavior trừ khi đã xác minh cho **account, product, rule và tier** hiện tại.
+For example, Cloudflare documentation describes **multiple distinct `Set-Cookie` behaviors** depending on cache mode, origin cache control, and edge TTL. Never rely on a behavior unless verified for your exact **account, product, rule, and tier**.
 
-Quy tắc của bài: **Không dùng `Set-Cookie` như bộ điều khiển cache chính.** Phân loại route từ edge và phát `Cache-Control` đúng từ ứng dụng.
+Lesson rule: **Never use `Set-Cookie` as your primary cache controller.** Classify routes at the edge and emit explicit `Cache-Control` from the application.
 
-### 6.3. `Authorization` có quy tắc đặc biệt, còn `Cookie` thì sao?
+### 6.3. `Authorization` has special rules, what about `Cookie`?
 
-RFC 9111 giới hạn shared caches khi request có `Authorization`: chúng không được reuse response cho request đó trừ một số điều kiện/directive cho phép shared storage và caching tuân chuẩn.
+RFC 9111 restricts shared caches when requests carry `Authorization`: they must not reuse responses unless specific directives permit compliant shared storage and caching.
 
-Tuy nhiên:
+However:
 
-- Nếu origin vô tình trả `public` hoặc `s-maxage` cho response đã xác thực, bạn có thể **cho phép shared caching** theo semantics HTTP.
-- Request chứa `Cookie` **không hưởng cùng điều kiện cấm tự động** chỉ vì mang cookie.
-- Vendor CDN có thể sửa/bỏ `Authorization` khi forward theo policy, khiến logic ở origin khác với mong đợi.
-- Authentication tại Spring **không diễn ra trên CDN cache HIT** nếu CDN trả object trước khi gọi origin.
+- If the origin accidentally returns `public` or `s-maxage` on an authenticated response, you can **permit shared caching** under HTTP semantics.
+- Requests containing `Cookie` **receive no identical automatic prohibition** merely for carrying cookies.
+- CDN vendors can strip/modify `Authorization` when forwarding per policy, changing origin behavior from expectations.
+- Spring authentication **never runs on a CDN cache HIT** if the CDN serves the object before calling origin.
 
-Do đó hãy **bypass caching hoàn toàn cho authenticated/personalized endpoints**, thay vì trông cậy vào `Vary: Cookie`/`Authorization` để chia sẻ object cá nhân một cách an toàn.
+Therefore, **bypass caching entirely for authenticated/personalized endpoints** rather than trusting `Vary: Cookie`/`Authorization` to safely share private objects.
 
-### 6.4. `private` vs `no-store` cho browser history
+### 6.4. `private` vs. `no-store` for browser history
 
-`private` ngăn shared caches nhưng cho phép private cache lưu tùy semantics; `no-store` yêu cầu caches tuân chuẩn không lưu. Với các trang/account data nhạy cảm, `no-store` là lựa chọn phòng vệ thường gặp.
+`private` blocks shared caches while allowing private caches to store per semantics; `no-store` instructs compliant caches not to store. For sensitive pages/account data, `no-store` is the standard defense.
 
-Tuy nhiên, browser history/back-forward cache và dữ liệu render có cơ chế riêng; không khẳng định `no-store` đảm bảo user hoàn toàn không thấy dữ liệu sau logout trong mọi browser. Cần kiểm tra UX, session invalidation và chính sách dữ liệu thực.
+However, browser history/back-forward cache and rendered data follow their own mechanisms; never claim `no-store` guarantees users can never see prior data after logout in every browser. Test UX, session invalidation, and real data policies.
 
-## 7. Phân loại endpoint: đâu được cache, đâu phải bypass?
+## 7. Endpoint classification: what can be cached, what must bypass?
 
-| Nhóm đường dẫn | Ví dụ | CDN policy khuyến nghị |
+| Path group | Example | Recommended CDN policy |
 |---|---|---|
-| Tài nguyên static có fingerprint | `/assets/app.4fa2.js` | Có thể cache public lâu; versioned URL |
-| Public images/fonts/CSS | `/assets/logo.svg` | Cache public theo TTL/invalidations |
-| Public catalog chung | `/public/catalog` | Shared cache nếu response không phụ thuộc user/tenant; key đúng |
-| Public localized pages | `/public/help` | Chia variant theo normalized language khi cần |
-| Trang cá nhân | `/api/me`, `/account/balance` | **Bypass; `no-store`** |
-| Browser authenticated HTML | `/dashboard`, `/profile` | **Bypass; `no-store`** |
-| Login/logout/refresh/session | `/login`, `/logout`, `/session` | **Bypass; `no-store`** nếu response liên quan auth/session |
-| OAuth2/OIDC initiation/callback | `/oauth2/authorization/**`, `/login/oauth2/code/**` | **Bypass**; tránh cache redirect/state/cookies |
-| CSRF token issuance | `/csrf`, bootstrap HTML chứa token | **Bypass; `no-store`** |
-| Bearer-only private API | `/api/m2m/**` | **Bypass**, trừ thiết kế cache authorization-aware đã review riêng |
-| Webhook và mọi unsafe mutation | `POST /integrations/events`, `POST /api/orders` | **Không dùng shared cache**; xử lý token/signature ở origin |
-| Sensitive 401/403/error | `/api/private/**` | Không cache phản hồi theo principal; policy chặn |
-| Tenant-specific catalog | `/tenant/{id}/catalog` | Chỉ cache khi tenant được phân biệt và response được công khai đúng contract |
-| `OPTIONS` CORS preflight | `/api/web/**` | Policy rõ cho origin/method/headers; không nhầm browser preflight cache |
-| `/.well-known/**` hoặc metadata public | Tùy nội dung | Kiểm tra có chứa secret/tenant-specific field không |
+| Fingerprinted static resources | `/assets/app.4fa2.js` | Long public cache; versioned URLs |
+| Public images/fonts/CSS | `/assets/logo.svg` | Public cache per TTL/invalidations |
+| Shared public catalog | `/public/catalog` | Shared cache if independent of user/tenant; right key |
+| Public localized pages | `/public/help` | Partition variants by normalized language when needed |
+| Personal endpoints | `/api/me`, `/account/balance` | **Bypass; `no-store`** |
+| Authenticated browser HTML | `/dashboard`, `/profile` | **Bypass; `no-store`** |
+| Login/logout/refresh/session | `/login`, `/logout`, `/session` | **Bypass; `no-store`** if response touches auth/session |
+| OAuth2/OIDC initiation/callback | `/oauth2/authorization/**`, `/login/oauth2/code/**` | **Bypass**; avoid caching redirects/state/cookies |
+| CSRF token issuance | `/csrf`, bootstrap HTML containing token | **Bypass; `no-store`** |
+| Bearer-only private API | `/api/m2m/**` | **Bypass**, unless separately reviewed auth-aware cache design |
+| Webhooks and all unsafe mutations | `POST /integrations/events`, `POST /api/orders` | **No shared cache**; verify tokens/signatures at origin |
+| Sensitive 401/403/errors | `/api/private/**` | Never cache principal-specific responses; policy blocks |
+| Tenant-specific catalog | `/tenant/{id}/catalog` | Cache only if tenants are isolated and response is contractually public |
+| `OPTIONS` CORS preflight | `/api/web/**` | Explicit origin/method/headers policy; do not confuse browser preflight cache |
+| `/.well-known/**` or public metadata | Depends on content | Inspect for secrets or tenant-specific fields |
 
-Một `GET` không mặc nhiên là public/cacheable. Còn HTTP có thể cho một số POST response cache dưới điều kiện chuẩn, nhưng **chính sách bảo mật ứng dụng** nên bypass các endpoints thay đổi trạng thái và auth-sensitive flows để tránh sai hành vi.
+A `GET` is not public/cacheable by default. HTTP technically allows caching certain POST responses under strict conditions, yet **application security policy** should bypass state-changing endpoints and auth-sensitive flows to prevent misbehavior.
 
-### 7.1. Hai phương diện “không cache” phải cùng đạt
+### 7.1. Both aspects of "do not cache" must hold
 
-1. **Application response:** `Cache-Control` ngăn cache theo hợp đồng endpoint.
-2. **CDN cache behavior:** Route/policy xác định không store object dù origin hoặc rule khác cấu hình thiếu.
+1. **Application response:** `Cache-Control` forbids caching per endpoint contract.
+2. **CDN cache behavior:** Route/policy explicitly disables storing objects even if origin or another rule is misconfigured.
 
-Khi một tầng bị thay đổi, tầng kia giúp phát hiện/giảm rủi ro; nhưng nếu CDN ép TTL bất chấp origin, yêu cầu response `no-store` từ Spring **không còn đủ**.
+When one layer slips, the other mitigates/exposes risk; yet if the CDN forces a TTL ignoring origin, sending `no-store` from Spring **is no longer enough**.
 
-### 7.2. Quy tắc tránh cache key dựa user credential
+### 7.2. Rule against credential-keyed caching
 
-Có thể tưởng tượng `Vary: Cookie` hoặc cache key gồm access token sẽ phân loại user, nhưng nó tạo:
+One might imagine `Vary: Cookie` or putting access tokens in the cache key isolates users, but it creates:
 
-- Key cardinality cực lớn, rò rỉ metadata về user/token trong logs hoặc keys.
-- Rủi ro token rotation, permission changes, logout và cached data stale.
-- Khả năng CDN **không** đưa cookie/token vào key theo rules đang chạy.
-- Khó chứng minh authentication đã được thực hiện **trên mọi HIT**.
+- Massive key cardinality, leaking user/token metadata in logs or keys.
+- Risks around token rotation, permission changes, logout, and stale cached data.
+- Possibility that the CDN **omits** cookies/tokens from keys under active rules.
+- Difficulty proving authentication ran **on every HIT**.
 
-Đối với profile/account/order/private API, **bypass shared cache** là lựa chọn dễ audit hơn. Nếu một kiến trúc cache riêng có signed URLs/edge authorization, đó là **thiết kế riêng** cần xác thực mỗi request, expiry, key isolation và threat model, không áp dụng như mặc định.
+For profile/account/order/private APIs, **bypassing shared caches** is far easier to audit. If a specialized architecture caches with signed URLs/edge authorization, that is a **custom design** requiring per-request verification, expiry, key isolation, and threat modeling—never a default.
 
-## 8. CDN có thể thay `Authorization` hoặc `Cookie` khi gọi origin
+## 8. CDNs can alter `Authorization` or `Cookie` when calling origin
 
-### 8.1. Origin MISS nhận thiếu credential
+### 8.1. Origin MISS receives missing credentials
 
-Giả sử SPA gọi:
+Suppose an SPA calls:
 
 ```http
 GET /api/me HTTP/1.1
@@ -329,9 +329,9 @@ Host: shop.example.test
 Cookie: SESSION=<opaque>
 ```
 
-Nếu origin request policy không forward `Cookie`, Spring thấy request vô danh và có thể redirect `/login`. Ngược lại, nếu forward cookie đúng nhưng CDN lại cache response theo key chung, có nguy cơ dữ liệu private lọt sang user khác.
+If the origin request policy does not forward `Cookie`, Spring sees an anonymous request and may redirect to `/login`. Conversely, if cookies are forwarded properly yet the CDN caches responses under a shared key, private data can leak to other users.
 
-**Kiểm chứng hai ý riêng:** “Cookie có đến Spring không?” và “response có bị cache không?”.
+**Verify two separate questions:** "Does the cookie reach Spring?" and "Is the response cached?"
 
 ### 8.2. Bearer-only API
 
@@ -340,29 +340,29 @@ GET /api/m2m/orders HTTP/1.1
 Authorization: Bearer <access-token>
 ```
 
-CDN có thể xử lý `Authorization` theo policy và phương thức. Ví dụ CloudFront documentation cho custom origins có quy tắc mặc định khác nhau giữa `GET/HEAD` và `OPTIONS` trong một số cache configurations.
+CDNs handle `Authorization` according to policies and HTTP methods. For instance, CloudFront documentation for custom origins notes differing default rules between `GET/HEAD` and `OPTIONS` in certain cache behaviors.
 
-Không khẳng định “CloudFront luôn bỏ Authorization” cho mọi distribution; hãy kiểm tra **cache behavior và origin request policy thực tế**.
+Never claim "CloudFront always drops Authorization" across all distributions; inspect **actual cache behaviors and origin request policies**.
 
-Nếu token bị mất, backend trả 401; nếu response 401 bị cache theo key quá rộng, request hợp lệ sau đó có thể tiếp tục nhận 401 cached. Còn nếu response authenticated được cache theo key chung, nguy cơ nghiêm trọng hơn là **cross-user data exposure**.
+If the token is stripped, the backend returns 401; if that 401 response gets cached under an overly broad key, valid subsequent requests may receive a cached 401. Worse, if an authenticated response is cached under a shared key, **cross-user data exposure** occurs.
 
-### 8.3. Không sửa bằng bật forward-all tùy tiện
+### 8.3. Never fix by blindly enabling forward-all
 
-Một thao tác “forward tất cả headers/cookies/query” có thể:
+Enabling "forward all headers/cookies/queries" can:
 
-- Truyền thêm dữ liệu cá nhân đến origin không cần thiết.
-- Tạo cache key cardinality lớn hoặc mâu thuẫn khi key policy vẫn chỉ chứa một phần.
-- Mang header spoofable vào Spring.
-- Tăng khả năng cache poisoning/unkeyed input.
-- Làm hệ thống khó chẩn đoán vì phụ thuộc vendor/product mode.
+- Leak unnecessary personal data to origin.
+- Explode cache key cardinality or create conflicts when key policy covers only a subset.
+- Pass spoofable headers into Spring.
+- Increase cache poisoning / unkeyed input risks.
+- Make debugging brittle across vendor/product modes.
 
-Hãy allowlist những headers origin thực cần; với private routes, cấu hình **cache bypass** thay vì cố đưa credential vào cache key.
+Allowlist only headers the origin truly needs; for private routes, configure **cache bypass** rather than stuffing credentials into cache keys.
 
-## 9. Header CDN thêm cho client IP, vị trí và trace
+## 9. Headers added by CDNs for client IP, location, and tracing
 
-Một CDN có thể gắn các header kiểu `X-Forwarded-For`, request ID, country/region/device hints hoặc header vendor-specific.
+A CDN may attach headers like `X-Forwarded-For`, request IDs, country/region/device hints, or vendor-specific headers.
 
-### 9.1. Header “CDN nói” chỉ tin được nếu request thật qua CDN
+### 9.1. Headers "spoken by CDN" are trustworthy only if traffic truly came through the CDN
 
 ```http
 X-Forwarded-For: 198.51.100.25
@@ -372,42 +372,42 @@ X-Edge-Country: VN
 X-Request-ID: <opaque-id>
 ```
 
-Những tên header trên là **ví dụ minh họa**; `X-Edge-Country` không phải tên header chuẩn của mọi CDN.
+The header names above are **illustrative examples**; `X-Edge-Country` is not a universal standard header across all CDNs.
 
-Client bất kỳ có thể tự gửi header trùng tên, trừ khi edge **strip/overwrite** và backend không có đường bypass. Vì vậy:
+Any client can send colliding header names unless the edge **strips/overwrites** them and the backend has no bypass path. Thus:
 
-- Edge phải xác minh TLS, public Host/SNI, peer IP và xóa header forward do client tự khai.
-- CDN/ingress chỉ giữ metadata từ **trusted upstream**; nếu request bypass CDN, không được áp cùng trust policy.
-- Server Spring không trực tiếp tin `X-Forwarded-For` hoặc `X-Edge-Country` như bằng chứng user đã đăng nhập.
-- Geo/device hints có thể phục vụ personalization nhẹ hoặc analytics, **không thay authentication/authorization**.
-- IP + geo có thể là dữ liệu cá nhân; giới hạn log/retention theo policy.
+- Edge must verify TLS, public Host/SNI, peer IP, and strip client-declared forwarding headers.
+- CDN/ingress preserves metadata only from **trusted upstreams**; requests bypassing the CDN must never share the same trust policy.
+- Spring must never treat `X-Forwarded-For` or `X-Edge-Country` as proof of user login.
+- Geo/device hints may inform light personalization or analytics, **never replacing authentication/authorization**.
+- IP + geo can constitute personal data; restrict logging/retention per policy.
 
-### 9.2. Chuỗi CDN → LB → ingress
+### 9.2. CDN → LB → ingress chain
 
 ```mermaid
 flowchart LR
-    A["Client\nuntrusted headers"] --> B["CDN: strip/overwrite\nmetadata authoritative"]
-    B --> C["LB: nhận trusted CDN\npreserve theo contract"]
-    C --> D["Ingress: trusted upstream\nchuẩn hóa once"]
+    A["Client\nuntrusted headers"] --> B["CDN: strip/overwrite\nauthoritative metadata"]
+    B --> C["LB: accept trusted CDN\npreserve per contract"]
+    C --> D["Ingress: trusted upstream\nnormalize once"]
     D --> E["Spring\nforwarded strategy"]
 ```
 
-XFF `append` chỉ an toàn sau khi hop đầu đã loại dữ liệu giả và mỗi hop tiếp theo được xác minh. Không parse `X-Forwarded-For.split(",")[0]` rồi dùng kết quả cho Spring Security admin privileges.
+XFF `append` is safe only after the first hop stripped forged values and every subsequent hop is verified. Never parse `X-Forwarded-For.split(",")[0]` and use it for Spring Security admin privileges.
 
-### 9.3. Cache metadata không phải credential
+### 9.3. Cache metadata is not a credential
 
-`Age: 120`, `X-Cache: Hit from ...` hoặc `CF-Cache-Status: HIT` (tùy vendor) giúp đo behavior cache, **không chứng minh object này đã được xác thực cho viewer hiện tại**. Một HIT sai chính là rủi ro cần kiểm thử.
+`Age: 120`, `X-Cache: Hit from ...`, or `CF-Cache-Status: HIT` (vendor-dependent) diagnose cache behavior; they **never prove this object was authorized for the current viewer**. A mistaken HIT is the exact risk to test against.
 
-## 10. CORS: CDN giữ `Origin` nhưng key có phân biệt không?
+## 10. CORS: the CDN forwards `Origin`, but does the key differentiate it?
 
-Giả sử public API trả kết quả dùng chung, nhưng CORS chỉ cho phép hai frontend:
+Suppose a public API returns shared data, yet CORS allows only two frontends:
 
 ```text
 https://app.example.test
 https://partner.example.test
 ```
 
-Origin có thể phản chiếu một origin **sau khi đối chiếu allowlist**:
+The origin may echo one origin **after allowlist matching**:
 
 ```http
 HTTP/1.1 200 OK
@@ -416,98 +416,98 @@ Vary: Origin
 Cache-Control: public, max-age=60, s-maxage=600
 ```
 
-Nếu CDN cache theo URL nhưng **không phân biệt `Origin`**, request từ `partner.example.test` có thể nhận cached ACAO của `app.example.test`. Browser có thể chặn response (availability bug); với cấu hình wildcard/credentials sai, hậu quả có thể thành lỗ hổng bảo mật.
+If the CDN caches by URL **without differentiating `Origin`**, requests from `partner.example.test` can receive the cached ACAO for `app.example.test`. Browsers reject the response (availability bug); with misconfigured wildcards/credentials, it escalates into a security vulnerability.
 
-### 10.1. `Vary: Origin` cần cache hiểu và áp dụng
+### 10.1. `Vary: Origin` requires cache comprehension and enforcement
 
-Theo RFC 9111, cache tuân chuẩn phải xét các request fields được liệt kê trong `Vary` khi tái sử dụng representation, nhưng **cách CDN thực thi cache key có thể có cấu hình vendor riêng**.
+Per RFC 9111, compliant caches must key on request fields listed in `Vary` when reusing representations, yet **how CDNs implement cache keys often depends on vendor-specific configuration**.
 
-Do đó cần đồng thời:
+Therefore enforce all of:
 
-1. App trả CORS headers đúng origin đã được **allowlist**, không phản chiếu mọi `Origin` tùy ý.
-2. App phát `Vary: Origin` khi response thực sự phụ thuộc Origin.
-3. CDN cache policy xét `Origin`/variant đúng theo sản phẩm và cấu hình.
-4. CDN viewer response policy không ghi đè `Access-Control-Allow-Origin` thành `*` với credentials.
-5. Test tuần tự origin A → origin B → origin A trên **MISS/HIT**, không chỉ test mỗi origin riêng lẻ.
+1. App emits CORS headers matching an **allowlisted** origin, never echoing arbitrary `Origin`s.
+2. App emits `Vary: Origin` whenever responses vary by Origin.
+3. CDN cache policy keys on `Origin`/variants per product and config.
+4. CDN viewer response policy never overwrites `Access-Control-Allow-Origin` to `*` alongside credentials.
+5. Test sequentially origin A → origin B → origin A across **MISS/HIT**, never testing each origin in isolation.
 
-Cloudflare tài liệu hiện hành có tính năng Vary/cache keys; CloudFront có cache-key policy rõ. Hãy đọc hướng dẫn **đúng version và plan** của CDN, tránh suy một dòng `Vary` tự giải quyết mọi configuration.
+Current Cloudflare docs describe Vary/cache key features; CloudFront has explicit cache-key policies. Read docs for your **exact CDN version and plan** rather than assuming one `Vary` line configures everything.
 
-### 10.2. Credentials CORS không được mở wildcard
+### 10.2. Credentialed CORS must never open wildcards
 
-Nếu browser gửi cookie/credentials và server cho phép credentials, policy phải dùng origin cụ thể đã được cho phép và `Access-Control-Allow-Credentials` phù hợp. `Access-Control-Allow-Origin: *` không dùng để cấp quyền đọc response cho credentialed requests theo browser CORS semantics.
+When browsers send cookies/credentials and the server allows credentials, policy must specify an explicit allowed origin and matching `Access-Control-Allow-Credentials`. `Access-Control-Allow-Origin: *` cannot grant response-read access to credentialed requests under browser CORS semantics.
 
-**CORS không thay CSRF.** Một trang cross-site có thể tạo request làm thay đổi trạng thái trong những trường hợp browser cho phép gửi; việc script không đọc được response không đảm bảo side effect bị chặn.
+**CORS does not replace CSRF.** A cross-site page can still trigger state-changing requests wherever browsers permit sending; blocking JavaScript from reading responses does not block side effects.
 
-### 10.3. Preflight: hai loại cache khác nhau
+### 10.3. Preflight: two different caches
 
-Browser có thể cache kết quả preflight theo `Access-Control-Max-Age`. CDN cũng có thể cache response cho `OPTIONS` nếu policy cho phép.
+Browsers can cache preflight results per `Access-Control-Max-Age`. CDNs can also cache `OPTIONS` responses if policy allows.
 
-Đây là **hai cache độc lập**:
+These are **two independent caches**:
 
-| Loại cache | Ai quản lý | Điểm phải phân biệt |
+| Cache type | Managed by | What to separate |
 |---|---|---|
-| Browser preflight cache | Browser theo CORS semantics | Origin, method, requested headers, credentials/context |
-| CDN edge cache cho OPTIONS | CDN cache behavior | Key phải tách các request variants mà response phụ thuộc |
-| Shared HTTP cache cho GET | CDN/proxy | Không lưu API private data dù CORS đúng |
+| Browser preflight cache | Browser per CORS semantics | Origin, method, requested headers, credentials/context |
+| CDN edge cache for OPTIONS | CDN cache behavior | Key must separate every request variant the response depends on |
+| Shared HTTP cache for GET | CDN/proxy | Never store private API data even when CORS is right |
 
-Nếu cache OPTIONS, phải test `Origin` + `Access-Control-Request-Method` + `Access-Control-Request-Headers`. Nếu không chứng minh được key/policy tương ứng, **bypass OPTIONS** ở edge là phương án an toàn hơn.
+If caching `OPTIONS`, test `Origin` + `Access-Control-Request-Method` + `Access-Control-Request-Headers`. If unable to prove exact variant keying/policy, **bypassing OPTIONS** at the edge is safer.
 
-### 10.4. Cache CORS policy ở CDN hay ở Spring?
+### 10.4. Cache CORS policy at CDN or in Spring?
 
-Có thể để CDN sở hữu CORS cho **tài nguyên public đơn giản**. Nhưng nếu Spring Security quyết định CORS theo API/tenant/credentials, việc CDN gắn `Access-Control-Allow-Origin` tĩnh cho toàn distribution có thể vượt khỏi chính sách dự kiến.
+Letting the CDN own CORS can work for **simple public resources**. However, if Spring Security enforces CORS per API/tenant/credentials, having the CDN inject a static `Access-Control-Allow-Origin` across the distribution can exceed intended policy.
 
-Chọn một owner theo route, kiểm tra origin override precedence và loại header trùng/mâu thuẫn trên viewer response.
+Pick one owner per route, verify origin override precedence, and remove duplicate/conflicting headers from viewer responses.
 
-## 11. HSTS, CSP và security headers trên cache HIT
+## 11. HSTS, CSP, and security headers on cache HIT
 
-### 11.1. HSTS có thể đến từ edge thay vì Spring
+### 11.1. HSTS may come from the edge instead of Spring
 
-Spring Security thường chỉ ghi `Strict-Transport-Security` khi request được nhận diện là HTTPS. Khi CDN terminate TLS rồi gọi origin qua HTTP, Spring có thể không thấy HTTPS public nếu forwarded proto chưa được khôi phục.
+Spring Security typically emits `Strict-Transport-Security` only when requests are recognized as HTTPS. When a CDN terminates TLS and calls origin over HTTP, Spring may not see public HTTPS unless forwarded proto is restored.
 
-Hai kiến trúc hợp lệ:
+Two valid architectures:
 
-1. **CDN/TLS edge sở hữu HSTS** trên response HTTPS public, kể cả response từ cache.
-2. **Spring Security sở hữu HSTS**, CDN giữ nguyên header và Spring nhận đúng public HTTPS qua trusted forwarding.
+1. **CDN/TLS edge owns HSTS** on public HTTPS responses, including cached responses.
+2. **Spring Security owns HSTS**, the CDN preserves the header, and Spring receives accurate public HTTPS via trusted forwarding.
 
-**Không để edge và origin phát hai HSTS policies mâu thuẫn.** `max-age`, `includeSubDomains` và `preload` cần được review ở cấp hostname/domain. HSTS áp theo host, không theo path hay cache status.
+**Never emit two conflicting HSTS policies between edge and origin.** `max-age`, `includeSubDomains`, and `preload` must be reviewed at hostname/domain level. HSTS applies per host, not per path or cache status.
 
-### 11.2. CSP: body và policy phải nhất quán theo phiên bản object
+### 11.2. CSP: body and policy must stay consistent per object version
 
-Ví dụ HTML có nonce CSP:
+Example HTML with a CSP nonce:
 
 ```http
 Content-Security-Policy: script-src 'nonce-abc123' 'strict-dynamic'
 Content-Type: text/html
 ```
 
-Nếu CDN cache HTML **có nonce sinh ngẫu nhiên theo response**, body và header phải còn khớp khi serve; nhưng quan trọng hơn, **dùng lại cùng nonce qua nhiều response làm suy yếu tính bất đoán/mỗi-response của CSP nonce**. Đừng cache shared một trang động chứa CSP nonce, session state hoặc CSRF token trừ khi thiết kế an toàn đặc biệt đã được review.
+If a CDN caches HTML **with a per-response random nonce**, body and header must match on delivery; more importantly, **reusing the same nonce across multiple responses undermines the unpredictability/per-response security of CSP nonces**. Never shared-cache dynamic pages containing CSP nonces, session state, or CSRF tokens unless a specialized security design has been reviewed.
 
-Rủi ro khác:
+Other risks:
 
-- CDN ghi đè CSP của origin nhưng body chứa các script/resource không được allow.
-- CDN chỉ cache body mà viewer policy dùng CSP khác khiến app không hoạt động.
-- CDN bỏ CSP trên response HIT hoặc CDN-generated error page.
-- Edge inject `Access-Control-Allow-Origin: *` trong khi CSP chặt không bảo vệ được credentialed data leaks.
-- CDN stale-cache HTML sau deployment thay script hashes/policies.
+- CDN overrides origin CSP while the body contains scripts/resources not allowlisted.
+- CDN caches only the body while viewer policy injects a mismatched CSP breaking the app.
+- CDN omits CSP on HIT responses or CDN-generated error pages.
+- Edge injects `Access-Control-Allow-Origin: *` while strict CSP cannot stop credentialed data leaks.
+- CDN serves stale-cached HTML after deployments changing script hashes/policies.
 
-CSP **không phải cache isolation control**, cũng không thay CSRF. Cần test CSP của response **cuối** cùng body tương ứng ở cả MISS/HIT.
+CSP **is not a cache isolation control**, nor does it replace CSRF. Test the **final** response CSP paired with its body on both MISS and HIT.
 
-### 11.3. Các header bảo mật khác
+### 11.3. Other security headers
 
-Kiểm tra cả:
+Check as well:
 
-- `X-Content-Type-Options: nosniff` trên cached scripts/styles.
-- `X-Frame-Options` và CSP `frame-ancestors` trên HTML.
-- `Referrer-Policy`, đặc biệt các flow có token trong URL.
-- `Permissions-Policy`, `Cross-Origin-Opener-Policy`, `Cross-Origin-Resource-Policy` hoặc `Cross-Origin-Embedder-Policy` nếu app sử dụng.
-- `Content-Type`/`Content-Encoding` đồng bộ với body sau CDN transformations.
-- HSTS trên HTTPS errors/redirects do CDN tạo nếu tổ chức yêu cầu.
+- `X-Content-Type-Options: nosniff` on cached scripts/styles.
+- `X-Frame-Options` and CSP `frame-ancestors` on HTML.
+- `Referrer-Policy`, especially on flows with tokens in URLs.
+- `Permissions-Policy`, `Cross-Origin-Opener-Policy`, `Cross-Origin-Resource-Policy`, or `Cross-Origin-Embedder-Policy` if used.
+- `Content-Type`/`Content-Encoding` aligned with body after CDN transformations.
+- HSTS on CDN-generated HTTPS errors/redirects if required by the organization.
 
-Chính sách cần phân loại **HTML, static JS/CSS và API JSON**, không ném một CSP hoặc CORS response policy lên tất cả routes rồi suy là an toàn.
+Policies should distinguish **HTML, static JS/CSS, and JSON APIs**, never slapping one CSP or CORS response policy across every route and calling it secure.
 
-## 12. HTTP cache và Spring Security mặc định
+## 12. HTTP caching and Spring Security defaults
 
-Tài liệu Spring Security công bố header cache-control mặc định cho các response chịu security filters (nếu ứng dụng chưa tự thiết lập Cache-Control):
+Spring Security docs document default cache-control headers on responses passing through security filters (unless the app sets `Cache-Control` itself):
 
 ```http
 Cache-Control: no-cache, no-store, max-age=0, must-revalidate
@@ -515,26 +515,26 @@ Pragma: no-cache
 Expires: 0
 ```
 
-Những header này được thiết kế để giảm caching của nội dung nhạy cảm. Theo tài liệu Spring Security, **nếu ứng dụng tự cung cấp cache-control**, header writer mặc định có thể nhường chỗ; điều này cho phép cache static content khi cần.
+These headers are designed to curb caching of sensitive content. Per Spring Security docs, **when the application supplies its own cache-control**, the default header writer steps aside, permitting static content caching when appropriate.
 
-### 12.1. Không tắt cache headers toàn cục chỉ để tối ưu static assets
+### 12.1. Never disable cache headers globally just to optimize static assets
 
-Một cách sửa vội thường gặp:
+A common hasty fix:
 
 ```java
-// PHẢN VÍ DỤ: tắt toàn bộ cache-control security defaults
-// nếu vẫn có account/session endpoints trên cùng chain.
+// ANTI-PATTERN: disabling all cache-control security defaults
+// when account/session endpoints share the same chain.
 http.headers(headers -> headers
     .cacheControl(cache -> cache.disable()));
 ```
 
-Nếu làm vậy mà không gắn `no-store` cho routes nhạy cảm, CDN có thể cache response theo policy khác hoặc dựa heuristic caching. Không dùng giải pháp này chỉ để tăng CDN HIT cho CSS.
+Doing so without explicitly adding `no-store` to sensitive routes lets CDNs cache responses under other policies or heuristic caching. Never do this just to boost CSS cache HITs.
 
-**Thay vào đó:** Phân loại static/public routes, đặt explicit caching policy ở tài nguyên đủ điều kiện, giữ `no-store` cho private endpoints và cấu hình CDN cache bypass tương ứng.
+**Instead:** Classify static/public routes, apply explicit caching policies to eligible resources, retain `no-store` on private endpoints, and configure matching CDN cache bypasses.
 
-### 12.2. Servlet controller: đặt `no-store` cho dữ liệu của user
+### 12.2. Servlet controller: setting `no-store` for user data
 
-Ví dụ minh họa Spring MVC/Servlet:
+Illustrative Spring MVC/Servlet example:
 
 ```java
 import org.springframework.http.CacheControl;
@@ -557,9 +557,9 @@ class ProfileController {
 }
 ```
 
-**Tiền đề:** `/api/me` đã được Spring Security yêu cầu authenticated; code này chỉ mô tả policy response. Đừng dùng `getName()` làm thông tin duy nhất cho authorization thực tế. CDN route `/api/me` phải được cấu hình **bypass shared cache** bất kể response này.
+**Prerequisite:** `/api/me` already requires authentication in Spring Security; this code solely illustrates response policy. Never treat `getName()` as sufficient authorization in real logic. CDN route `/api/me` must still be configured to **bypass shared cache** regardless of this response.
 
-### 12.3. Servlet public catalog: cache có kiểm soát
+### 12.3. Servlet public catalog: controlled caching
 
 ```java
 import java.time.Duration;
@@ -582,9 +582,9 @@ class PublicCatalogController {
 }
 ```
 
-Chỉ làm vậy khi nội dung **thật sự công khai, giống nhau cho mọi user/tenant**, không phụ thuộc Authorization/Cookie/Origin hoặc headers ngoài cache key. Nếu CDN dùng `s-maxage`/edge TTL riêng, cần thiết kế cả client TTL lẫn shared cache TTL tương ứng; ví dụ không tự đặt `s-maxage`.
+Do this only when content is **truly public and identical across all users/tenants**, independent of `Authorization`/`Cookie`/`Origin` or unkeyed headers. When the CDN uses separate `s-maxage`/edge TTLs, design both client TTL and shared cache TTL explicitly; this example does not set `s-maxage` on its own.
 
-### 12.4. WebFlux Controller: chính sách cache vẫn nằm trên response
+### 12.4. WebFlux controller: cache policy stays on the response
 
 ```java
 import java.security.Principal;
@@ -610,59 +610,59 @@ class ReactiveProfileController {
 }
 ```
 
-WebFlux dùng `SecurityWebFilterChain`/`WebFilter` thay Servlet `SecurityFilterChain`/`Filter`, nhưng HTTP caching semantics ở browser/CDN là cùng một bài toán. Test response từ pipeline reactive thật; một test `bindToController` không bao gồm đầy đủ Security/edge.
+WebFlux uses `SecurityWebFilterChain`/`WebFilter` rather than Servlet `SecurityFilterChain`/`Filter`, yet browser/CDN HTTP caching semantics are identical. Test responses from the real reactive pipeline; a `bindToController` test omits full Security/edge layers.
 
-### 12.5. Một controller không thể thay policy của cache HIT
+### 12.5. A controller cannot change the policy of a cache HIT
 
-Nếu CDN đã có cached response theo key chung, request HIT **không gọi controller trên**. Vì vậy việc sửa Java từ `public` sang `no-store` không tự xóa object cũ. Phải **sửa policy ở CDN, invalidate/purge cached object** và xác nhận các request mới không được serve từ bản đã lưu sai.
+If the CDN already holds a cached response under a shared key, HIT requests **never invoke the controller above**. Changing Java from `public` to `no-store` does not evict stale objects automatically. You must **fix the CDN policy, invalidate/purge cached objects**, and confirm new requests are no longer served from the wrongly cached entry.
 
-## 13. Session, CSRF và các endpoint dễ cache nhầm
+## 13. Sessions, CSRF, and endpoints prone to accidental caching
 
-### 13.1. Cookie-session HTML và user-specific JSON
+### 13.1. Cookie-session HTML and user-specific JSON
 
-Một trang `GET /dashboard` có thể chứa tên, số dư, CSRF hidden field hoặc bootstrap state của user. Cần:
+A `GET /dashboard` page may embed usernames, balances, hidden CSRF fields, or bootstrap state. Require:
 
-- CDN bypass cho toàn route.
-- Response `Cache-Control: private, no-store` hoặc chính sách tương đương đã review.
-- Không đặt `public`/`s-maxage` chỉ để frontend “mở nhanh hơn”.
-- Không dựa vào `Vary: Cookie` như biện pháp bảo mật chính.
-- Không cache 302 redirect chứa URL/`state`/session-specific data.
+- Full CDN bypass for the route.
+- Response `Cache-Control: private, no-store` or an equivalent reviewed policy.
+- Never add `public`/`s-maxage` just to make the frontend "load faster".
+- Never rely on `Vary: Cookie` as primary security.
+- Never cache 302 redirects containing URLs/`state`/session-specific data.
 
-**GET không thay trạng thái** không có nghĩa response đó an toàn để chia sẻ.
+**A non-mutating GET** does not mean its response is safe to share.
 
 ### 13.2. CSRF token issuance
 
-Một endpoint `GET /csrf` hoặc HTML form chứa token anti-CSRF có thể trả token theo session/request. Nếu CDN cache chung:
+A `GET /csrf` endpoint or HTML form carrying an anti-CSRF token may issue per-session/per-request tokens. If a CDN caches them jointly:
 
 ```text
-Alice GET /csrf -> token dành cho Alice -> CDN lưu
-Bob   GET /csrf -> CDN HIT -> token của Alice
+Alice GET /csrf -> token for Alice -> CDN stores
+Bob   GET /csrf -> CDN HIT -> receives Alice's token
 ```
 
-Hậu quả có thể là token mismatch/403 hoặc tạo bề mặt tấn công tùy repository/token semantics. Không nói “token Alice sẽ luôn dùng được cho Bob” — thực tế phụ thuộc cách xác thực token.
+Outcomes range from token mismatch/403 to attack surfaces depending on repository/token semantics. Never claim "Alice's token will always work for Bob"—actual impact depends on token validation design.
 
-**Phòng vệ:** Bypass shared cache và `no-store` cho token issuance, HTML có token và session bootstrap. Test hai users, session cookies và thứ tự HIT/MISS.
+**Defense:** Shared-cache bypass and `no-store` on token issuance, token-bearing HTML, and session bootstrap. Test two users, session cookies, and HIT/MISS ordering.
 
-### 13.3. POST, logout, refresh, webhook
+### 13.3. POST, logout, refresh, webhooks
 
-- CDN phải chuyển method, body, `Authorization`/`Cookie`, CSRF headers hoặc webhook signature đúng tới origin.
-- Một `POST` đổi trạng thái **không được đáp ứng từ một cached GET** do key/path/method override sai.
-- Browser POST dùng session cookie vẫn cần CSRF token.
-- Bearer-only route có thể được cấu hình CSRF exception hẹp, **nếu không có cookie fallback**.
-- Webhook có chữ ký HMAC cần verifier/anti-replay riêng, không dựa vào cache.
-- Logout và refresh responses có `Set-Cookie`/session state riêng, không cache chung.
+- CDN must forward method, body, `Authorization`/`Cookie`, CSRF headers, or webhook signatures cleanly to origin.
+- A state-changing `POST` **must never be served from a cached GET** due to faulty key/path/method-override handling.
+- Browser POSTs using session cookies still require CSRF tokens.
+- Bearer-only routes may have narrow CSRF exemptions **if free of cookie fallback**.
+- HMAC-signed webhooks require dedicated verifiers/anti-replay, never relying on caches.
+- Logout and refresh responses carry `Set-Cookie`/session state and must never be shared-cached.
 
-### 13.4. `Sec-Fetch-*` làm defense-in-depth, không phải cache key mặc định
+### 13.4. `Sec-Fetch-*` as defense-in-depth, not a default cache key
 
-Fetch Metadata headers (`Sec-Fetch-Site`, `Sec-Fetch-Mode`, `Sec-Fetch-Dest`) có thể hỗ trợ chính sách chống cross-site request. Nhưng non-browser clients có thể khác; CDN có thể drop headers theo origin policy. Nếu app dựa vào chúng, cần xác minh đường forwarding, fallback và test; không cho phép unsafe operations chỉ vì một header “có vẻ same-origin” mà chưa xem toàn bộ auth/CSRF policy.
+Fetch Metadata headers (`Sec-Fetch-Site`, `Sec-Fetch-Mode`, `Sec-Fetch-Dest`) can strengthen cross-site defenses. Yet non-browser clients differ, and CDNs may strip headers per origin policy. If the app uses them, verify forwarding paths, fallbacks, and tests; never permit unsafe operations merely because a header "looks same-origin" without checking full auth/CSRF policy.
 
-## 14. 301/302/401/403/404 có thể bị ảnh hưởng cache
+## 14. 301/302/401/403/404 can all be affected by caching
 
-Không phải cache chỉ giữ `200 OK`.
+Caches do not store only `200 OK`.
 
-### 14.1. Login redirect hoặc OAuth2 initiation
+### 14.1. Login redirects or OAuth2 initiation
 
-Giả sử anonymous request tới `/account` trả:
+Suppose an anonymous request to `/account` returns:
 
 ```http
 HTTP/1.1 302 Found
@@ -671,38 +671,38 @@ Set-Cookie: SESSION=<opaque>
 Cache-Control: no-store
 ```
 
-CDN không nên lưu/chia sẻ redirect và session cookie này. Nếu một rule force-cache 302 theo URL chung, user đã login vẫn có thể liên tục bị điều hướng như anonymous; tệ hơn, một số flow có token/state trong redirect URI hoặc Set-Cookie nhạy cảm.
+CDNs must never store or share this redirect and session cookie. If a rule force-caches 302s by URL alone, logged-in users can keep getting redirected as anonymous; worse, flows embedding tokens/state in redirect URIs or sensitive `Set-Cookie` headers leak across users.
 
-### 14.2. 401/403 cached
+### 14.2. Cached 401/403
 
-Nếu user A bị 403 do thiếu quyền rồi CDN cache chung response đó, user B có quyền có thể gặp 403 HIT. Ngược lại, nếu một response 200 được lưu sai, người không đủ quyền có thể nhận dữ liệu.
+If user A receives 403 due to missing permissions and the CDN caches that response globally, authorized user B may receive a cached 403 HIT. Conversely, if a 200 is cached wrongly, unauthorized users receive protected data.
 
-Không giải quyết bằng cache key “status code”: **authorization phải xảy ra trên request hoặc endpoint phải bypass cache**.
+Never patch this by keying caches on "status code": **authorization must run per request or the endpoint must bypass cache**.
 
 ### 14.3. 404 negative caching
 
-CDN có thể cache 404 theo cấu hình, kể cả response do origin hoặc CDN tạo. Nếu một route mới được triển khai nhưng vẫn nhận cached 404, cần kiểm tra error caching TTL/invalidations. Với các tài nguyên có existence nhạy cảm theo user, cache 404 theo key chung còn có thể làm lộ hoặc che trạng thái tài nguyên.
+CDNs may cache 404s per configuration, whether origin- or CDN-generated. If a newly deployed route keeps returning a cached 404, inspect error-caching TTLs/invalidations. For resources whose existence is user-sensitive, shared 404 caching can also leak or obscure resource state.
 
-Không mở toàn bộ `/api/**` để cache chỉ vì muốn giảm tải 404.
+Never enable caching across all `/api/**` just to offload 404 traffic.
 
-### 14.4. 304 và revalidation
+### 14.4. 304 and revalidation
 
-`ETag`/`Last-Modified` cho phép CDN revalidate. Một 304 có thể dẫn đến cập nhật cached metadata và việc serve body đã lưu.
+`ETag`/`Last-Modified` enables CDN revalidation. A 304 can refresh cached metadata and continue serving the stored body.
 
-Test trường hợp:
+Test:
 
-1. Origin phát HSTS/CSP/CORS/Vary ở 200 đầu tiên.
-2. Cache gửi conditional request, origin trả 304.
-3. CDN phục vụ bản đã lưu sau revalidation.
-4. Browser nhận headers cuối phù hợp policy.
+1. Origin emits HSTS/CSP/CORS/Vary on initial 200.
+2. Cache sends conditional request; origin returns 304.
+3. CDN serves stored entry post-revalidation.
+4. Browser receives final headers matching policy.
 
-Không chỉ test `200 MISS` rồi nghĩ 304 không liên quan security headers. Với private data, ưu tiên **no-store + bypass** thay vì phải chứng minh toàn bộ cơ chế validator an toàn.
+Never test only `200 MISS` assuming 304 leaves security headers untouched. For private data, prefer **`no-store` + bypass** rather than having to prove every validator mechanism safe.
 
-## 15. CDN cache poisoning qua header không nằm trong cache key
+## 15. CDN cache poisoning via unkeyed headers
 
-Một input ảnh hưởng **response** nhưng không ảnh hưởng **cache key** là bề mặt cache poisoning.
+Any input affecting the **response** without entering the **cache key** is a cache poisoning surface.
 
-### 15.1. Ví dụ Host/forwarded host gây redirect sai
+### 15.1. Example: Host/forwarded host causing malicious redirects
 
 ```http
 GET /go HTTP/1.1
@@ -710,7 +710,7 @@ Host: shop.example.test
 X-Forwarded-Host: attacker.example
 ```
 
-Nếu origin dùng `X-Forwarded-Host` chưa kiểm chứng để tạo:
+If origin uses unverified `X-Forwarded-Host` to build:
 
 ```http
 HTTP/1.1 302 Found
@@ -718,36 +718,36 @@ Location: https://attacker.example/login
 Cache-Control: public, max-age=600
 ```
 
-và CDN cache chỉ theo `/go`, các viewer tiếp theo có thể bị nhận redirect độc hại.
+and the CDN keys solely on `/go`, subsequent viewers receive the poisoned redirect.
 
-**Phòng vệ:** Trusted edge strip/overwrite forwarding headers, host allowlist, absolute URL từ canonical config/verified host, và không cache auth redirects.
+**Defense:** Trusted edge strips/overwrites forwarding headers, host allowlisting, absolute URLs from canonical config/verified hosts, and never caching auth redirects.
 
-### 15.2. Prefix/path override và phân vùng route
+### 15.2. Prefix/path overrides and route partitioning
 
-`X-Forwarded-Prefix`, `X-Original-URL` hoặc `X-Rewrite-URL` chỉ được sử dụng nếu stack thực có quy ước đó. Nếu CDN key theo path A nhưng origin route theo path B sau untrusted header rewrite, response có thể được lưu dưới key sai.
+`X-Forwarded-Prefix`, `X-Original-URL`, or `X-Rewrite-URL` must only be used when the real stack supports that contract. If the CDN keys by path A while origin routes to path B after untrusted header rewriting, responses get stored under the wrong key.
 
-Đừng “chữa” bằng việc đưa mọi header client tự gửi vào key. Ưu tiên **loại bỏ header không tin cậy** trước khi định tuyến, thống nhất path normalization và route cache policy.
+Never "fix" this by shoving every client-sent header into the key. Prioritize **stripping untrusted headers** before routing, unifying path normalization, and aligning route cache policies.
 
-### 15.3. Query và tenant routing
+### 15.3. Queries and tenant routing
 
-Nếu CDN bỏ query parameter khỏi key nhưng origin dùng nó để trả dữ liệu khác:
+If the CDN drops query parameters from the key while origin uses them to return distinct data:
 
 ```text
 /api/public/products?region=vn
 /api/public/products?region=sg
 ```
 
-hai response có thể dùng chung object. Nếu region/tenant data có tính riêng tư, cần bypass; nếu là public, cần key đúng và normalize.
+two responses share one cached object. If region/tenant data is private, bypass cache; if public, key accurately and normalize.
 
-### 15.4. Cache key không phải bộ xác thực
+### 15.4. Cache keys are not authenticators
 
-Ngay cả khi cache key chứa user ID do header `X-User-ID` khai, client có thể tự đặt ID nếu edge chưa xác thực. Không xây cache identity từ header tự khai.
+Even if a cache key includes a user ID from `X-User-ID`, clients can forge that header unless the edge authenticates it. Never build cache identity from self-declared headers.
 
-Với edge-authenticated content, phải chứng minh authentication chạy **trước cache lookup** và mọi HIT được kiểm tra entitlement; đó là một thiết kế chuyên biệt có yêu cầu phê duyệt, không phải mặc định cho Spring session API.
+For edge-authenticated content, prove authentication runs **before cache lookup** and every HIT checks entitlement; that is a specialized reviewed design, never the default for Spring session APIs.
 
-## 16. `Vary` không phải cây đũa thần
+## 16. `Vary` is not a magic wand
 
-Ví dụ đúng cho một public resource thay đổi theo encoding:
+Valid example for a public resource varying by encoding:
 
 ```http
 Cache-Control: public, max-age=600
@@ -755,97 +755,97 @@ Vary: Accept-Encoding
 Content-Encoding: br
 ```
 
-Một app có thể phát `Vary: Origin` cho CORS reflection và `Vary: Accept-Language` khi localization. Nhưng:
+An app may emit `Vary: Origin` for CORS reflection and `Vary: Accept-Language` for localization. Yet:
 
-- Caches/CDNs có **policy riêng** về những fields thực sự tham gia key.
-- `Vary: Cookie` tạo key cardinality lớn, không tự làm dữ liệu private.
-- `Vary: Authorization` không thay user authorization trên cache HIT.
-- `Vary: *` có semantics không reuse mà không revalidation theo HTTP; vendor có thể bypass.
-- Nếu CDN response policy **xóa `Vary`**, browser/intermediate caches có thể reuse sai variant.
-- Header normalized ở edge nhưng không normalized trong key cũng có thể làm variant mismatch.
-- Những cached responses đã sinh trước khi sửa `Vary` cần invalidation.
+- Caches/CDNs enforce **their own policies** on which fields truly enter the cache key.
+- `Vary: Cookie` creates huge key cardinality and does not make data private by itself.
+- `Vary: Authorization` does not replace user authorization on a cache HIT.
+- `Vary: *` forbids reuse without revalidation per HTTP; vendors may simply bypass.
+- If a CDN response policy **strips `Vary`**, browsers/intermediate caches may reuse wrong variants.
+- Headers normalized at the edge yet unnormalized in the key also cause variant mismatches.
+- Cached responses generated before fixing `Vary` require invalidation.
 
-Nên đo **cặp**: request headers mà origin nhận, response `Vary` từ Spring và **cache key thực** mà CDN đang dùng.
+Always measure the **tuple**: request headers reaching origin, `Vary` returned by Spring, and the **actual cache key** used by the CDN.
 
-## 17. Thực hành định nghĩa một header contract
+## 17. Defining a header contract in practice
 
-Một bảng contract giúp team platform/CDN và team Spring không suy đoán lẫn nhau.
+A contract table prevents the platform/CDN team and Spring team from guessing about each other.
 
-| Route group | Viewer headers cần | Origin headers cần | Cache key dimensions | Response policy |
+| Route group | Viewer headers needed | Origin headers needed | Cache key dimensions | Response policy |
 |---|---|---|---|---|
-| `/assets/**` | `Accept-Encoding` | Tối thiểu | Host/path/version, encoding variant phù hợp | Public TTL, security headers |
-| `/public/catalog` | `Accept-Language` nếu locale | Language đã normalize | Host/path/query + locale khi có variant | Public `max-age`/`s-maxage` |
-| `/api/me` | `Cookie`, `Authorization` tùy auth contract | Credential hợp lệ, Origin nếu CORS | **Không cache** | `private, no-store` |
-| `/api/web/**` | Cookie, CSRF header, Origin | Tất cả headers security cần | **Không cache** | `no-store` cho private responses, CORS riêng |
-| `/api/m2m/**` | Authorization | Bearer + tracing | **Không cache** mặc định | `no-store` |
-| `/login`/`/logout` | Cookies/session flow | Cookie, Origin, CSRF theo contract | **Không cache** | `no-store`, Set-Cookie đúng |
-| `/oauth2/**` | Cookies, redirect state | Cookie/correlation metadata | **Không cache** | Không cache redirect/state |
-| `/integrations/webhook` | Signature, timestamp | Signature + body nguyên vẹn | **Không cache** | Verifier ở origin |
-| `OPTIONS /api/**` | Origin, requested method/headers | CORS headers cần | Bypass hoặc explicit variant-aware | CORS policy không wildcard credentials |
+| `/assets/**` | `Accept-Encoding` | Minimal | Host/path/version, matching encoding variant | Public TTL, security headers |
+| `/public/catalog` | `Accept-Language` if localized | Normalized language | Host/path/query + locale when varianted | Public `max-age`/`s-maxage` |
+| `/api/me` | `Cookie`, `Authorization` per auth contract | Valid credentials, `Origin` if CORS | **No cache** | `private, no-store` |
+| `/api/web/**` | Cookie, CSRF header, Origin | All needed security headers | **No cache** | `no-store` for private responses, separate CORS |
+| `/api/m2m/**` | Authorization | Bearer + tracing | **No cache** by default | `no-store` |
+| `/login`/`/logout` | Cookies/session flow | Cookie, Origin, CSRF per contract | **No cache** | `no-store`, accurate Set-Cookie |
+| `/oauth2/**` | Cookies, redirect state | Cookie/correlation metadata | **No cache** | Never cache redirects/state |
+| `/integrations/webhook` | Signature, timestamp | Signature + intact body | **No cache** | Verifier at origin |
+| `OPTIONS /api/**` | Origin, requested method/headers | Needed CORS headers | Bypass or explicit variant-aware | CORS policy without wildcard credentials |
 
-Thêm owner và version của CDN distribution/rule, Spring security chain, ingestion endpoints và cách rollback. Contract cần được review khi CDN thay cache behavior, không đợi Java code đổi.
+Document the owner and version of CDN distributions/rules, Spring security chains, ingestion endpoints, and rollback steps. Review the contract whenever CDN cache behavior changes, without waiting for Java code changes.
 
-## 18. Nginx minh họa ranh giới edge với origin
+## 18. Nginx illustrating the edge-to-origin boundary
 
-Đây là **Nginx reverse-proxy example**, không tự thay CDN cache config. Giả sử TLS terminate trực tiếp ở Nginx và app ở `spring.internal:8080`; hostname public `portal.example.test` đã được allowlist, backend không public.
+This is an **Nginx reverse-proxy example**, not a substitute for CDN cache config. Assume TLS terminates directly at Nginx with app at `spring.internal:8080`, public hostname `portal.example.test` allowlisted, and backend non-public.
 
 ```nginx
 server {
     listen 443 ssl;
     server_name portal.example.test;
 
-    # TLS cert, default reject vhost, firewall và logs
-    # được triển khai riêng, ngoài đoạn minh họa.
+    # TLS certs, default deny vhost, firewalls, and logs
+    # are deployed separately outside this illustrative snippet.
 
     location /api/ {
         proxy_pass http://spring.internal:8080;
 
-        # Metadata authoritative từ vhost/TLS listener.
+        # Authoritative metadata from vhost/TLS listener.
         proxy_set_header Host portal.example.test;
         proxy_set_header Forwarded "";
         proxy_set_header X-Forwarded-Proto https;
         proxy_set_header X-Forwarded-Host portal.example.test;
         proxy_set_header X-Forwarded-Port 443;
 
-        # Edge trực tiếp: không giữ XFF client tự gửi.
+        # Direct edge: do not preserve client-sent XFF.
         proxy_set_header X-Forwarded-For $remote_addr;
 
-        # Nếu Nginx còn bật proxy_cache ở tầng này,
-        # tắt trên private API. CDN đứng trước Nginx
-        # vẫn cần route cache bypass độc lập.
+        # If Nginx also enables proxy_cache at this tier,
+        # disable it on private APIs. A CDN in front of Nginx
+        # still requires independent route cache bypass.
         proxy_cache off;
     }
 }
 ```
 
-**Giới hạn:** `server_name` không đủ để chặn Host lạ khi thiếu default deny vhost. Nginx phía sau CDN phải có trusted upstream/real-IP config khác, và không ghi đè public HTTPS thành HTTP chỉ vì hop CDN→Nginx là HTTP nội bộ.
+**Limitation:** `server_name` alone is insufficient to block unknown Hosts without a default deny vhost. Nginx behind a CDN requires a separate trusted upstream/real-IP config, and must not overwrite public HTTPS to HTTP merely because the CDN→Nginx hop is internal HTTP.
 
-Nếu cần cache static content, cấu hình caching **riêng** ở CDN hoặc route static, không tái sử dụng cùng rule cho `/api/me`/`/login`.
+When caching static content, configure caching **separately** at the CDN or static route, never reusing the same rule for `/api/me`/`/login`.
 
-### 18.1. Hai phản ví dụ nguy hiểm
+### 18.1. Two dangerous anti-patterns
 
 ```nginx
-# PHẢN VÍ DỤ 1: cạnh Internet nhận raw client header
-# rồi cho origin tin nó.
+# ANTI-PATTERN 1: Internet edge accepting raw client headers
+# and letting origin trust them.
 proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;
 proxy_set_header X-Forwarded-Host  $http_x_forwarded_host;
 
-# PHẢN VÍ DỤ 2: ép bỏ qua Cache-Control / Set-Cookie
-# tại Nginx nếu chưa có mô hình dữ liệu an toàn.
+# ANTI-PATTERN 2: forcing Nginx to ignore Cache-Control / Set-Cookie
+# without a verified safe data model.
 proxy_ignore_headers Cache-Control Set-Cookie;
 ```
 
-Dòng `proxy_ignore_headers` được đưa ra như **phản ví dụ**, không phải khuyến nghị. Nó không chỉ làm sai cache semantics; còn có thể tạo rò rỉ dữ liệu/cookie nếu route caching được bật.
+`proxy_ignore_headers` is shown as an **anti-pattern**, not a recommendation. Beyond breaking cache semantics, it can cause data/cookie leaks if route caching is enabled.
 
-## 19. Servlet Spring Security: cache headers và browser chain
+## 19. Servlet Spring Security: cache headers and browser chains
 
-Giả sử có hai khu vực:
+Suppose three zones exist:
 
-- `/public/**` chứa nội dung public đủ điều kiện cache.
-- `/api/web/**` dùng browser session cookie, cần CSRF.
-- `/api/m2m/**` chỉ nhận Bearer header, không cookie fallback.
+- `/public/**` holds public content eligible for caching.
+- `/api/web/**` uses browser session cookies, requiring CSRF.
+- `/api/m2m/**` accepts only Bearer headers, no cookie fallback.
 
-Một ví dụ phân chain:
+Example chain split:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -879,25 +879,25 @@ SecurityFilterChain browserAndPublic(HttpSecurity http)
                 .permitAll()
             .anyRequest().authenticated())
         .formLogin(Customizer.withDefaults())
-        // Giữ CSRF và security cache-control defaults.
+        // Keep CSRF and security cache-control defaults.
         .build();
 }
 ```
 
-**Các lưu ý kiểm thử:**
+**Testing notes:**
 
-1. `permitAll` **không** tự biến response thành public-cacheable.
-2. `csrf.disable()` chỉ áp trong machine chain được match chính xác; không cho cookie fallback trong đó.
-3. Chain đầu tiên khớp chịu trách nhiệm, nhưng nếu CDN HIT, **không chain nào chạy**.
-4. `SessionCreationPolicy.STATELESS` không chứng minh một custom authentication filter không đọc cookie; cần test cookie-only.
-5. Headers `Cache-Control` trên private responses phải xuất hiện trong public response cuối.
-6. Khi muốn cache public catalog, app đặt explicit Cache-Control phù hợp **và** CDN chọn đúng route/key.
+1. `permitAll` does **not** automatically make responses public-cacheable.
+2. `csrf.disable()` applies strictly inside the matched machine chain; ensure zero cookie fallback there.
+3. The first matching chain owns the request—yet on a CDN HIT, **no chain executes**.
+4. `SessionCreationPolicy.STATELESS` does not prove a custom auth filter ignores cookies; write a cookie-only test.
+5. `Cache-Control` headers on private responses must appear in the final public response.
+6. To cache a public catalog, the app sets matching explicit `Cache-Control` **and** the CDN applies the right route/key.
 
-Đừng dùng `web.ignoring()` để loại nhiều routes khỏi Spring Security chỉ vì muốn cache. Nếu static route cần cache, vẫn có thể có security headers/authorization policy thích hợp.
+Never use `web.ignoring()` to exclude broad routes from Spring Security just for caching. Cacheable static routes can still keep appropriate security headers/authorization policies.
 
-## 20. Reactive WebFlux: cùng HTTP semantics, khác filter pipeline
+## 20. Reactive WebFlux: same HTTP semantics, different filter pipeline
 
-WebFlux sử dụng `SecurityWebFilterChain`/`CsrfWebFilter`, không dùng Servlet `Filter`. Nhưng mọi nguyên tắc cache vẫn giữ nguyên.
+WebFlux uses `SecurityWebFilterChain`/`CsrfWebFilter` instead of Servlet `Filter`. Yet every caching principle remains identical.
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -931,28 +931,28 @@ SecurityWebFilterChain browserAndPublic(ServerHttpSecurity http) {
                 .permitAll()
             .anyExchange().authenticated())
         .formLogin(Customizer.withDefaults())
-        // Giữ cache headers và CSRF defaults.
+        // Keep cache headers and CSRF defaults.
         .build();
 }
 ```
 
-Nếu app dùng Spring Boot forwarding `framework` (với WebFlux là `ForwardedHeaderTransformer`), edge vẫn phải sanitize incoming forwarded headers trước. Không suy rằng server-native Netty xử lý cache hay trusted proxy giống Servlet Tomcat.
+When using Spring Boot `framework` forwarding (in WebFlux, `ForwardedHeaderTransformer`), the edge must still sanitize incoming forwarded headers first. Never assume server-native Netty handles caches or trusted proxies like Servlet Tomcat.
 
-### 20.1. Cấu hình cache response cho WebFlux không đồng nghĩa edge bypass
+### 20.1. Setting cache responses in WebFlux does not equal edge bypass
 
-`Mono<ResponseEntity<T>>` có thể trả `Cache-Control: no-store`, nhưng nếu CDN có object cũ dưới key chung, request HIT không tới WebFlux handler. Do đó cả WebFlux test và CDN negative test đều phải đạt.
+`Mono<ResponseEntity<T>>` can return `Cache-Control: no-store`, yet if the CDN holds a stale object under a shared key, HIT requests never reach the WebFlux handler. Both WebFlux tests and CDN negative tests must pass.
 
-### 20.2. Spring Boot version khi dùng forwarded headers
+### 20.2. Spring Boot versions for forwarded headers
 
-Với các dòng Spring Boot 2.2–4.1, property thường là `server.forward-headers-strategy=framework/native/none`. Từ Spring Boot 4.2, namespace mới là `server.request.header.forwarded.strategy=framework/web-server/none`; nếu cần `X-Forwarded-Prefix`, phải chọn use-prefix theo version.
+In Spring Boot 2.2–4.1, the property is typically `server.forward-headers-strategy=framework/native/none`. From Spring Boot 4.2, the new namespace is `server.request.header.forwarded.strategy=framework/web-server/none`; if `X-Forwarded-Prefix` is needed, enable `use-prefix` per version.
 
-Dù dùng version nào, **không** để CDN hoặc một viewer-controlled header tự khai public host/proto/port/prefix cho Spring. Các thuộc tính này ảnh hưởng Location/HSTS/cookie, **không** được giải quyết chỉ bằng cache-control.
+Regardless of version, **never** let a CDN or viewer-controlled header self-declare public host/proto/port/prefix to Spring. Those attributes affect `Location`/HSTS/cookies and are **not** solved by `Cache-Control` alone.
 
-## 21. Kiểm thử origin trực tiếp: chứng minh Spring phát đúng policy
+## 21. Direct origin testing: proving Spring emits the right policy
 
-### 21.1. MockMvc với route private
+### 21.1. MockMvc on a private route
 
-Ví dụ khi `/api/me` yêu cầu authenticated và controller ở phần 12 được đăng ký:
+Assuming `/api/me` requires authentication and the controller from section 12 is registered:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -985,7 +985,7 @@ class PrivateCacheHeadersServletIT {
 }
 ```
 
-**Giới hạn:** Test này chạy Spring Security + MVC nếu app test setup đúng; nó không chứng minh CDN route `/api/me` được bypass, cũng không mô phỏng một cache HIT.
+**Limitation:** This test exercises Spring Security + MVC when the test fixture is configured cleanly; it does not prove CDN route `/api/me` is bypassed, nor does it simulate a cache HIT.
 
 ### 21.2. Reactive WebTestClient
 
@@ -1005,11 +1005,11 @@ void reactiveProfileResponseHasNoStore() {
 }
 ```
 
-**Tiền đề:** `webTestClient` đang chạy qua Spring Security và handler thật; `mockUser` chỉ kiểm test authentication flow ở ứng dụng, **không chứng minh CDN forwarding Cookie/Authorization**, và càng không chứng minh cache HIT sẽ thực hiện authorization.
+**Prerequisite:** `webTestClient` runs through real Spring Security and handlers; `mockUser` tests only app-level authentication behavior, **not CDN `Cookie`/`Authorization` forwarding**, and certainly not whether cache HITs enforce authorization.
 
 ### 21.3. CORS response contract
 
-Dùng test với hai origins:
+Test with two origins:
 
 ```http
 GET /public/info HTTP/1.1
@@ -1021,59 +1021,59 @@ GET /public/info HTTP/1.1
 Origin: https://partner.example.test
 ```
 
-Nếu app thực sự phản chiếu từng origin từ allowlist, test `Access-Control-Allow-Origin` đúng từng request và `Vary: Origin`. Sau đó phải test CDN cache key/edge behavior bằng **cùng thứ tự request**.
+If the app echoes each allowlisted origin, assert exact `Access-Control-Allow-Origin` per request and `Vary: Origin`. Then test CDN cache key/edge behavior with the **same request sequence**.
 
-### 21.4. Không đo session cookie bằng một GET không tạo session
+### 21.4. Never measure session cookies using a GET that creates no session
 
-Một GET public đơn thuần có thể không phát `Set-Cookie`. Nếu cần kiểm tra session security/cache policy, tạo/login session **thực** và assert từng `Set-Cookie` theo tên, `Secure`, `HttpOnly`, `SameSite`/`Path` cùng `Cache-Control`.
+A simple public GET may emit no `Set-Cookie`. When testing session security/cache policy, create/login a **real** session and assert each `Set-Cookie` by name, `Secure`, `HttpOnly`, `SameSite`/`Path`, alongside `Cache-Control`.
 
-Đừng log cookie values vào CI artifacts.
+Never log cookie values into CI artifacts.
 
-## 22. Kiểm thử CDN thật: HIT/MISS, hai user và hai origins
+## 22. Testing through a real CDN: HIT/MISS, two users, and two origins
 
-Các request sau chỉ dùng **staging thuộc quyền quản lý**, không chạy trên tài nguyên ngoài phạm vi cho phép.
+The requests below are strictly for **project-owned staging**, never unauthorized targets.
 
-### 22.1. Public route: kiểm tra HIT và headers
+### 22.1. Public route: checking HIT and headers
 
 ```bash
 curl -i 'https://shop.example.test/public/catalog'
 curl -i 'https://shop.example.test/public/catalog'
 ```
 
-Theo chính sách CDN, quan sát `Age`, `Via` hoặc cache-status vendor header như `X-Cache`/`CF-Cache-Status` **nếu có**. Chúng giúp chẩn đoán HIT/MISS nhưng không thay log/policy evidence.
+Per CDN policy, inspect `Age`, `Via`, or vendor cache-status headers like `X-Cache`/`CF-Cache-Status` **where present**. They help diagnose HIT/MISS without replacing logs/policy evidence.
 
-Kiểm tra response cuối có:
+Verify the final response includes:
 
-- `Cache-Control` public đúng TTL.
-- `Vary` đúng biến thể.
-- HSTS/CSP/`nosniff` theo route policy.
-- Không có `Set-Cookie` chứa session secret bị phát lại từ cache.
-- Content-Type/Content-Encoding phù hợp body ở cả hai lần.
+- Public `Cache-Control` with expected TTL.
+- Accurate `Vary` for variants.
+- HSTS/CSP/`nosniff` per route policy.
+- Zero `Set-Cookie` carrying session secrets replayed from cache.
+- `Content-Type`/`Content-Encoding` matching the body on both requests.
 
-### 22.2. Private route: hai session thật, không dùng cookie giả
+### 22.2. Private route: two real sessions, no dummy cookies
 
-Tạo **hai phiên riêng biệt** cho Alice và Bob trong staging bằng login/test fixture có quyền.
+Create **two separate sessions** for Alice and Bob in staging via authorized login/test fixtures.
 
 ```text
-1. Alice GET /api/me  -> body Alice, no-store, CDN BYPASS
-2. Bob   GET /api/me  -> body Bob,   no-store, CDN BYPASS
-3. Alice GET /api/me  -> body Alice, no-store, CDN BYPASS
-4. Anonymous GET      -> 401/302 theo policy, không Alice/Bob data
+1. Alice GET /api/me  -> Alice body, no-store, CDN BYPASS
+2. Bob   GET /api/me  -> Bob body,   no-store, CDN BYPASS
+3. Alice GET /api/me  -> Alice body, no-store, CDN BYPASS
+4. Anonymous GET      -> 401/302 per policy, no Alice/Bob data
 ```
 
-Đừng đăng access cookie/JWT thật vào shell history, CI log hoặc chat. Một request giả `Cookie: SESSION=alice` không chứng minh isolation, vì đó có thể không phải session hợp lệ.
+Never print real access cookies/JWTs into shell history, CI logs, or chat. A fake `Cookie: SESSION=alice` proves no isolation because it may not even be a valid session.
 
 ### 22.3. Bearer API
 
-Với token hợp lệ ở staging:
+With valid staging tokens:
 
-- Scope đủ → response đúng; private endpoint không được cache chung.
-- Token thiếu → 401/403 theo auth policy.
-- Token sai hoặc scope thiếu → không nhận cached 200.
-- Cookie browser hợp lệ nhưng **không Bearer** → bearer-only endpoint không được fallback.
-- Cache HIT từ unauthenticated source không được bypass Spring auth bởi cached 200.
+- Sufficient scope → valid response; private endpoints never shared-cached.
+- Missing token → 401/403 per auth policy.
+- Invalid token or insufficient scope → never receives a cached 200.
+- Valid browser cookie **without Bearer** → bearer-only endpoints must not fall back.
+- Cache HIT from an unauthenticated source must never bypass Spring auth via cached 200.
 
-Dùng test harness bí mật/secret store; không in token trong `curl -v` hay public build logs.
+Use a secret-managed test harness; never expose tokens in `curl -v` or public build logs.
 
 ### 22.4. CORS A → B → A
 
@@ -1088,7 +1088,7 @@ curl -i -H 'Origin: https://app.example.test' \
   'https://shop.example.test/public/info'
 ```
 
-Nếu app allowlist cả hai origins và trả response tùy Origin, kiểm tra ACAO chính xác cho từng origin, `Vary` và cache key. Thử origin không được phép; đừng chỉ xem status 200, hãy xem **CORS permission có được phát không**.
+If the app allowlists both origins and varies responses by Origin, verify exact ACAO for each origin, `Vary`, and cache keys. Test disallowed origins too; do not check only status 200—check whether **CORS permission was granted**.
 
 ### 22.5. OPTIONS preflight
 
@@ -1100,9 +1100,9 @@ curl -i -X OPTIONS \
   'https://shop.example.test/api/web/orders'
 ```
 
-Kiểm tra CORS policy cho preflight, đồng thời xác định CDN có cache OPTIONS hay không. Nếu cache, phải kiểm tra variant theo Origin, method, requested headers và policy vendor.
+Verify CORS preflight policy and whether the CDN caches OPTIONS. If cached, test variants across Origin, method, requested headers, and vendor policies.
 
-### 22.6. Negative forwarding header spoof
+### 22.6. Negative forwarded-header spoofing
 
 ```bash
 curl -i \
@@ -1113,86 +1113,86 @@ curl -i \
   'https://shop.example.test/public/info'
 ```
 
-Kỳ vọng: Edge **reject** hoặc **strip/overwrite** theo policy; các response/redirect/cache keys không bị host/proto/IP client giả chi phối. Cần test trực tiếp-origin network boundary để bảo đảm backend không thể bị bypass CDN.
+Expectation: Edge **rejects** or **strips/overwrites** per policy; responses/redirects/cache keys are unaffected by forged client host/proto/IP. Also test the direct-origin network boundary so the backend cannot be reached bypassing the CDN.
 
-### 22.7. Header preservation qua 304
+### 22.7. Header preservation across 304
 
-Nếu public static resource hỗ trợ `ETag`, thử request conditional/revalidation phù hợp:
+If public static resources support `ETag`, send an appropriate conditional/revalidation request:
 
 ```bash
-# ETag lấy từ response hợp lệ trước đó.
+# ETag obtained from a prior valid response.
 curl -i \
   -H 'If-None-Match: "test-etag-from-staging"' \
   'https://shop.example.test/assets/app.versioned.js'
 ```
 
-Giá trị ETag minh họa không chắc được origin chấp nhận; hãy lấy ETag thật trong test harness. Kiểm tra security/cache headers sau revalidation và response cuối với cache, không suy `304` luôn do origin hay luôn được CDN chuyển nguyên.
+An illustrative ETag value will likely be rejected by origin; capture a real ETag in your test harness. Inspect security/cache headers after revalidation and in the final cached response rather than assuming `304` always comes from origin or passes unchanged through CDNs.
 
-### 22.8. Khi CDN cache-status báo MISS mãi
+### 22.8. When CDN cache-status keeps reporting MISS
 
-Có thể route đã được bypass đúng, TTL=0, `Cache-Control: no-store`, `Vary` quá rộng, request có cookie, hoặc behavior/vendor rule khiến object không lưu. **Đừng sửa bằng force-cache tất cả**; trước tiên xác định route có đáng được cache hay không.
+The route may be properly bypassed, TTL=0, `Cache-Control: no-store`, overly broad `Vary`, requests carrying cookies, or vendor behavior/rules preventing storage. **Never fix this by force-caching everything**; first verify whether the route should even be cacheable.
 
-## 23. Test matrix nghiệm thu
+## 23. Acceptance test matrix
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 |---|---|
-| Public static GET lần 1/lần 2 | MISS/HIT hoặc revalidation đúng policy; headers cuối nhất quán |
-| Public catalog theo locale | Không nhận nhầm ngôn ngữ khi cache |
-| Private `/api/me` Alice/Bob | Bypass, không lộ chéo body/headers |
-| Session login/logout | Không cache redirect, `Set-Cookie` hoặc state |
-| OAuth2 callback `state` | Không cache, không replay |
-| CSRF token endpoint | Bypass, không chia token giữa phiên |
-| Bearer-only GET | Không cached 200 cho request thiếu/sai token |
-| 401/403/404 | Không cache authorization-sensitive response sai |
-| `Origin` A/B/C | ACAO, Vary và cache key chính xác |
-| OPTIONS method/header variants | Không dùng preflight policy cho variant khác |
-| Spring Security cache defaults | `no-store` trên private responses |
-| CDN response header override | Không làm edge lưu private object dù browser thấy no-store |
-| `Set-Cookie` trên public cached object | Không có session cookie phát lại sai |
-| HSTS/CSP sau HIT | Đúng owner/policy, không trùng/mất |
-| CSP nonce trên dynamic HTML | Không cache chung hoặc tái sử dụng nonce nguy hiểm |
-| 304/ETag | Metadata/security headers đúng sau revalidation |
-| Compression/`Accept-Encoding` | Body và Content-Encoding đúng variant |
-| `Authorization`/`Cookie` forwarding | Backend nhận đúng trên MISS, nhưng private route vẫn bypass |
-| `Forwarded`/XFF spoof | Edge loại/ghi đè hoặc reject |
-| Direct-origin bypass | Network controls chặn |
-| Route thay cache policy | Purge/invalidations đã thực hiện; object cũ không còn serve |
-| Spring Servlet & WebFlux | Cùng HTTP policy, chain đúng và không có cookie fallback |
+| Public static GET 1st / 2nd | MISS/HIT or revalidation per policy; consistent final headers |
+| Public catalog by locale | No cross-language mix-ups when cached |
+| Private `/api/me` Alice/Bob | Bypass, zero cross-leakage of body/headers |
+| Session login/logout | Never caches redirects, `Set-Cookie`, or state |
+| OAuth2 callback `state` | Never caches, never replays |
+| CSRF token endpoint | Bypass, never shares tokens across sessions |
+| Bearer-only GET | Never serves cached 200 for missing/invalid tokens |
+| 401/403/404 | Never caches authorization-sensitive responses wrongly |
+| `Origin` A/B/C | Accurate ACAO, Vary, and cache keys |
+| OPTIONS method/header variants | Never reuses preflight policy across mismatched variants |
+| Spring Security cache defaults | `no-store` on private responses |
+| CDN response header override | Never stores private objects at edge despite browser seeing `no-store` |
+| `Set-Cookie` on public cached object | No wrongly replayed session cookies |
+| HSTS/CSP after HIT | Accurate owner/policy, neither duplicated nor missing |
+| CSP nonce on dynamic HTML | Never shared-cached or dangerously replayed across users |
+| 304/ETag | Security/cache metadata remains intact after revalidation |
+| Compression/`Accept-Encoding` | Body and Content-Encoding match variants |
+| `Authorization`/`Cookie` forwarding | Backend receives them on MISS while private routes still bypass |
+| `Forwarded`/XFF spoofing | Edge strips/overwrites or rejects |
+| Direct-origin bypass | Blocked by network controls |
+| Route changes cache policy | Purge/invalidation completed; stale objects no longer served |
+| Spring Servlet & WebFlux | Same HTTP policy, right chains, zero cookie fallback |
 
-**Không dùng một status 200/302/403 hay một `Cache-Control` header đơn độc để kết luận an toàn.** Cần kết hợp body isolation, cache behavior, headers, logs/trace và authorization effects.
+**Never treat a lone 200/302/403 status or a single `Cache-Control` header as security proof.** Combine body isolation, cache behavior, headers, logs/traces, and authorization checks.
 
-## 24. Khi phát hiện CDN đã cache nhầm dữ liệu nhạy cảm
+## 24. When you discover a CDN accidentally cached sensitive data
 
-Đây là một **sự cố bảo mật tiềm tàng**, không phải lỗi tối ưu hiệu năng thông thường.
+Treat this as a **potential security incident**, not a routine performance tuning bug.
 
-### 24.1. Quy trình phản ứng
+### 24.1. Response workflow
 
-1. **Giới hạn ảnh hưởng:** Tắt cache eligibility/ép bypass ngay ở route private; có thể tạm vô hiệu hóa rule edge nguy hiểm.
-2. **Ngăn phát thêm:** Bảo đảm origin trả `Cache-Control: no-store`/`private` phù hợp; sửa authenticated route policy, Set-Cookie handling, tenant selection và CORS key nếu liên quan.
-3. **Purge/invalidate:** Xóa các objects đã cache nhầm ở edge và các tier liên quan; chỉ sửa header origin **không** tự xóa bản cached cũ.
-4. **Phạm vi sự cố:** Xem logs an toàn về URL/key, thời gian, HIT count, cache tiers, path/query/tenant, headers liên quan; không đưa tokens/PII vào báo cáo rộng.
-5. **Đánh giá dữ liệu lộ:** Có body thông tin cá nhân, private redirect, tokens, cookies hoặc secrets không? Ai có thể đã nhận? Phối hợp security/privacy incident response.
-6. **Khôi phục có kiểm chứng:** Test Alice/Bob/anonymous, cache HIT/MISS, CORS A/B, auth fail/OK, HSTS/CSP, 304, direct bypass.
-7. **Giám sát hồi quy:** Theo dõi cache HIT tại private routes (kỳ vọng không có), thay đổi cache rules và release pipelines.
-8. **Hậu kiểm:** Ghi rõ owner, policy control, test gaps, invalidation procedure và cơ chế phê duyệt thay đổi.
+1. **Contain impact:** Disable cache eligibility / force bypass immediately on private routes; temporarily disable dangerous edge rules if needed.
+2. **Stop further emission:** Ensure origin returns proper `Cache-Control: no-store`/`private`; fix authenticated route policies, `Set-Cookie` handling, tenant selection, and CORS keys where involved.
+3. **Purge/invalidate:** Evict wrongly cached objects at the edge and related tiers; fixing origin headers alone **does not** delete stale cached entries.
+4. **Scope the incident:** Safely review logs for URLs/keys, timestamps, HIT counts, cache tiers, paths/queries/tenants, and headers; omit tokens/PII from broad reports.
+5. **Assess exposed data:** Were personal bodies, private redirects, tokens, cookies, or secrets cached? Who could have received them? Coordinate with security/privacy incident response.
+6. **Verified recovery:** Test Alice/Bob/anonymous, cache HIT/MISS, CORS A/B, auth fail/OK, HSTS/CSP, 304, and direct bypass.
+7. **Regression monitoring:** Monitor private-route cache HITs (expecting zero), cache rule edits, and release pipelines.
+8. **Postmortem:** Document owners, policy controls, test gaps, invalidation procedures, and change-approval gates.
 
-Không khẳng định đã có rò rỉ chỉ vì một rule trông nguy hiểm; **điều tra thực tế**. Nhưng đừng trì hoãn containment nếu bằng chứng cho thấy private body được shared-cache lưu.
+Do not claim a breach occurred merely because a rule looks risky; **investigate facts**. Yet never delay containment when evidence shows shared caches stored private bodies.
 
-### 24.2. Những “cách sửa” không đủ
+### 24.2. Insufficient "fixes"
 
-- Thêm `no-store` ở Spring nhưng **không** sửa CDN force-cache rule.
-- Bật `Vary: Cookie` thay cho bypass private endpoints.
-- Gỡ `Set-Cookie` để CDN cache trang authenticated “sạch”.
-- Thêm HSTS/CSP để che data leak do cache key sai.
-- Gắn `Cache-Control: private` chỉ ở viewer response policy.
-- Đổi URI path để tạm né cached object nhưng giữ route cache rules nguy hiểm.
-- Tắt CSRF vì browser nhận token/session response cached không đúng.
+- Adding `no-store` in Spring while **leaving** CDN force-cache rules intact.
+- Turning on `Vary: Cookie` instead of bypassing private endpoints.
+- Stripping `Set-Cookie` so the CDN caches authenticated pages "cleanly".
+- Adding HSTS/CSP to mask data leaks caused by bad cache keys.
+- Setting `Cache-Control: private` solely in a viewer response policy.
+- Renaming URI paths temporarily to dodge cached objects while keeping dangerous route cache rules.
+- Disabling CSRF because browsers received wrongly cached tokens/sessions.
 
-**Root cause** phải được sửa ở **policy + origin response + cache key/trust boundary**, sau đó purge và regression test.
+**Root cause** must be fixed across **policy + origin responses + cache key/trust boundaries**, followed by purging and regression testing.
 
-## 25. Bài tập tình huống: CDN cache trộn hai tài khoản
+## 25. Case study: CDN cache mixing two accounts
 
-Dịch vụ Spring Boot cung cấp:
+A Spring Boot service exposes:
 
 ```text
 https://portal.example.test/assets/**
@@ -1202,114 +1202,114 @@ https://portal.example.test/api/web/orders
 https://portal.example.test/oauth2/authorization/oidc
 ```
 
-Đội platform thiết lập một CDN behavior `/api/**` để tăng HIT:
+The platform team adds a CDN behavior on `/api/**` to boost HITs:
 
 ```text
 Cache key:             host + path + query
 Origin request policy: forward Cookie, Authorization, Origin
 Edge TTL:              300 seconds, override origin Cache-Control
-Viewer header policy:  thêm Cache-Control: private, no-store
-CORS response:         ACAO phản chiếu Origin từ allowlist
+Viewer header policy:  add Cache-Control: private, no-store
+CORS response:         ACAO echoes allowlisted Origin
 ```
 
-Bên Spring:
+On Spring's side:
 
-- `GET /api/me` trả profile theo session cookie.
-- `POST /api/web/orders` dùng CSRF token.
-- `GET /public/catalog` công khai, có thể cache.
-- HSTS viết ở Spring khi request được nhận diện HTTPS.
-- CDN terminate TLS nhưng một LB sau nó ghi `X-Forwarded-Proto=http` vì hop nội bộ dùng HTTP.
+- `GET /api/me` returns profile data from session cookies.
+- `POST /api/web/orders` uses CSRF tokens.
+- `GET /public/catalog` is public and cacheable.
+- HSTS is written by Spring when requests are recognized as HTTPS.
+- The CDN terminates TLS, yet a downstream LB sets `X-Forwarded-Proto=http` because the internal hop speaks HTTP.
 
-### 25.1. Triệu chứng
+### 25.1. Symptoms
 
-- Alice gọi `/api/me` và thấy dữ liệu đúng, Bob gọi sau nhận body Alice trên cache HIT.
-- Spring access log không ghi request của Bob.
-- CDN viewer trả `Cache-Control: private, no-store` khiến developer tưởng đã an toàn.
-- SPA phía origin B nhận ACAO của origin A hoặc bị CORS error khi response là HIT.
-- HSTS đôi khi vắng trên response không do CDN response policy sở hữu.
-- Một user nhận 403 CSRF vì CSRF token/session bootstrap từng bị cache sai.
-- Một engineer đề nghị bỏ `Set-Cookie` hoặc tắt CSRF để hết lỗi.
+- Alice calls `/api/me` and sees accurate data; Bob calls next and receives Alice's body on a cache HIT.
+- Spring access logs record no request from Bob.
+- CDN viewer returns `Cache-Control: private, no-store`, fooling developers into thinking it is safe.
+- An SPA from origin B receives origin A's ACAO or hits CORS errors on HIT responses.
+- HSTS is intermittently absent on responses not owned by a CDN response policy.
+- A user hits 403 CSRF because CSRF tokens/session bootstraps were wrongly cached.
+- An engineer proposes dropping `Set-Cookie` or disabling CSRF to stop errors.
 
-### 25.2. Câu hỏi
+### 25.2. Questions
 
-1. Vì sao Bob có thể nhận body của Alice dù CDN **forward Cookie** đến origin?
-2. Vì sao viewer `no-store` không sửa được object đã cache sai?
-3. `Vary: Origin` và CDN cache key cần phối hợp thế nào?
-4. HSTS nên do CDN hay Spring sở hữu? Lỗi proto nằm ở đâu?
-5. Có nên giải quyết bằng `Vary: Cookie` hoặc tắt CSRF không?
-6. Kế hoạch fix an toàn và bộ negative tests gồm những gì?
+1. Why could Bob receive Alice's body even though the CDN **forwards Cookie** to origin?
+2. Why did viewer `no-store` fail to stop caching the wrong object?
+3. How must `Vary: Origin` and CDN cache keys coordinate?
+4. Should CDN or Spring own HSTS here? Where is the proto bug?
+5. Should this be fixed via `Vary: Cookie` or disabling CSRF?
+6. What does a safe fix plan and negative test suite include?
 
-### 25.3. Phân tích đáp án
+### 25.3. Reference analysis
 
-1. **Origin request policy ≠ cache key policy.** Spring nhận cookie Alice trên MISS và trả profile; CDN cache theo key không chứa auth context. Bob dùng cùng URL nhận HIT mà **không gọi Spring**.
-2. Viewer policy chỉ thay response đến browser, không phải policy quyết định edge object eligibility/TTL. Cần **bypass route + sửa origin no-store + purge**.
-3. Origin phải có CORS allowlist đúng và `Vary: Origin` nếu response thay đổi; CDN phải dùng key/policy phù hợp (hoặc bypass) và không ghi đè ACAO thành wildcard cho credentials. Test A→B→A.
-4. Chọn một HSTS owner và kiểm tra HTTPS public. LB không được ghi đè external proto từ trusted CDN thành HTTP nội bộ. Trust chain cần được sửa.
-5. **Không.** `Vary: Cookie` không thay auth trên HIT và tăng key cardinality. CSRF bảo vệ unsafe browser-cookie requests, cần giữ và sửa cache của token/session flow.
-6. Tắt CDN cache cho `/api/me`/`/api/web/**`/OAuth/session routes, đặt `no-store`, purge, test Alice/Bob/anonymous, auth success/fail, OPTIONS CORS variants, HSTS/CSP HIT/MISS, edge forwarding spoofing và direct-origin block.
+1. **Origin request policy ≠ cache key policy.** Spring received Alice's cookie on MISS and returned her profile; the CDN cached it under a key lacking auth context. Bob hit the same URL and got a HIT **without reaching Spring**.
+2. Viewer policy alters only browser-bound responses, not edge object storage eligibility/TTL. Require **route bypass + origin `no-store` + purge**.
+3. Origin must enforce CORS allowlists and emit `Vary: Origin` when responses vary; CDN must use compatible keys/policies (or bypass) and never overwrite ACAO to a wildcard with credentials. Test A→B→A.
+4. Designate one HSTS owner and verify public HTTPS. The LB must not overwrite external proto from the trusted CDN to internal HTTP. Fix the trust chain.
+5. **No.** `Vary: Cookie` does not perform auth on HIT and blows up key cardinality. CSRF protects unsafe browser-cookie requests; keep it and stop caching token/session flows.
+6. Disable CDN caching for `/api/me`/`/api/web/**`/OAuth/session routes, emit `no-store`, purge caches, test Alice/Bob/anonymous, auth success/fail, OPTIONS CORS variants, HSTS/CSP HIT/MISS, edge forwarding spoofing, and direct-origin blocking.
 
-**Kết luận tình huống:** Một lỗi **cache key** có thể làm Spring Security hoàn toàn không được gọi trên HIT. Đây là lý do cache là **một phần của security perimeter**, không chỉ là lớp tăng tốc.
+**Case conclusion:** A single **cache key** bug can stop Spring Security from running at all on HITs. That is why caches are **part of your security perimeter**, not merely an acceleration layer.
 
-## 26. Checklist review và CI
+## 26. Review and CI checklist
 
-- [ ] Đã vẽ sơ đồ browser → CDN → LB/ingress → Spring, gồm cache HIT/MISS và TLS termination.
-- [ ] Biết chính xác request headers CDN thêm/sửa/strip/forward, theo **mỗi route/behavior**.
-- [ ] Biết response headers CDN giữ, thay, xóa hoặc inject khi HIT và MISS.
-- [ ] Đã tách rõ **cache key**, **origin request**, **viewer response headers** policies.
-- [ ] Không coi header “được forward tới origin” là đã nằm trong cache key.
-- [ ] Không coi viewer `Cache-Control: no-store` là bằng chứng edge không store.
-- [ ] Không dựa vào `Set-Cookie` đơn lẻ để chặn caching.
-- [ ] Không coi mọi request có cookie là tự động private theo HTTP caching.
-- [ ] Response personalized/auth/session/CSRF/OAuth có `no-store` và CDN bypass.
-- [ ] Không ép `public`/`s-maxage` trên response phụ thuộc Authorization/Cookie.
-- [ ] Route public/static có cache TTL và invalidation/versioned URL rõ.
-- [ ] Query, locale, origin, encoding và host variants có cache key phù hợp khi nội dung thay theo chúng.
-- [ ] Không dùng `Vary: Cookie` như giải pháp thay thế cho private-route bypass.
-- [ ] `Vary` không bị viewer response policy strip trái ý định.
-- [ ] CORS `Access-Control-Allow-Origin` phản ánh **allowlist**, không phản chiếu tùy ý mọi Origin.
-- [ ] CORS response với Origin variation có `Vary: Origin` và CDN key tương thích.
-- [ ] CORS preflight OPTIONS có chính sách caching riêng theo Origin/method/headers hoặc bypass.
-- [ ] Credentialed CORS không dùng wildcard ACAO sai policy.
-- [ ] Edge chỉ tin public Host/proto/port/IP do trusted TLS/network hop xác minh.
-- [ ] `Forwarded`/`X-Forwarded-*` do client khai bị strip/overwrite trước Spring.
-- [ ] Backend không có direct-origin bypass hoặc được bảo vệ bằng network/service identity.
-- [ ] Không dùng raw XFF, geolocation hoặc request ID header làm authorization.
-- [ ] `Authorization` và `Cookie` thực sự tới Spring khi MISS trên route cần auth.
-- [ ] Request HIT không bỏ qua authentication đối với private resource: **phải bypass**, trừ cơ chế edge authorization đã được review riêng.
-- [ ] Spring Security cache-control defaults không bị tắt toàn cục để phục vụ static assets.
-- [ ] Controller WebFlux/Servlet đặt explicit `no-store` trên private output nếu cần.
-- [ ] `Set-Cookie` trên login/session không bị CDN strip, cache hoặc phát lại sai.
-- [ ] CSRF token/HTML session-specific không được cache shared.
-- [ ] Bearer-only API không cookie fallback, và CDN không cache auth result theo key chung.
-- [ ] Login/logout/OAuth2 callback/401/403/404 có cache behavior đúng policy.
-- [ ] HSTS có một owner rõ ràng và được test trên HTTPS response cuối.
-- [ ] CSP và HTML body/nonce không bị cache stale hoặc replay nonce qua users.
-- [ ] `nosniff`, frame controls, Referrer-Policy và security headers khác đúng trên HIT.
-- [ ] `ETag`/`304`/compression variants không làm mất metadata bảo mật.
-- [ ] Có kiểm thử hai sessions thật Alice/Bob/anonymous và tenant separation khi cần.
-- [ ] Có kiểm thử CORS A→B→A trên cache HIT/MISS.
-- [ ] Có kiểm thử header spoof `Forwarded`/XFF/Host/Origin theo contract và direct backend access.
-- [ ] Có logs/trace tương quan CDN↔origin không lộ tokens/cookies/PII.
-- [ ] Có runbook purge/invalidation và rollback CDN rules nếu lỡ cache private object.
-- [ ] Đã định nghĩa trigger review sau thay cache policy, CDN provider/plan, ingress, Spring Boot/Security version, login/session flow hoặc routes.
+- [ ] Diagram covers browser → CDN → LB/ingress → Spring, including cache HIT/MISS and TLS termination.
+- [ ] Exact request headers added/modified/stripped/forwarded by the CDN are known **per route/behavior**.
+- [ ] Response headers preserved, altered, stripped, or injected on HIT and MISS are known.
+- [ ] **Cache key**, **origin request**, and **viewer response headers** policies are separated clearly.
+- [ ] Headers "forwarded to origin" are never assumed included in the cache key.
+- [ ] Viewer `Cache-Control: no-store` is never treated as proof the edge does not store objects.
+- [ ] `Set-Cookie` alone is never relied upon to block caching.
+- [ ] Requests carrying cookies are not assumed automatically private under HTTP caching.
+- [ ] Personalized/auth/session/CSRF/OAuth responses enforce `no-store` and CDN bypass.
+- [ ] `public`/`s-maxage` are never forced on responses depending on `Authorization`/`Cookie`.
+- [ ] Public/static routes have clear cache TTLs and invalidation/versioned URLs.
+- [ ] Query, locale, origin, encoding, and host variants enter cache keys whenever content varies by them.
+- [ ] `Vary: Cookie` is never used instead of bypassing private routes.
+- [ ] `Vary` is never stripped unintentionally by viewer response policies.
+- [ ] CORS `Access-Control-Allow-Origin` reflects an **allowlist**, never arbitrary `Origin`s.
+- [ ] CORS responses varying by Origin emit `Vary: Origin` with compatible CDN keys.
+- [ ] CORS preflight OPTIONS has variant-aware caching by Origin/method/headers or bypasses cache.
+- [ ] Credentialed CORS never uses policy-violating wildcard ACAO.
+- [ ] Edge trusts only public Host/proto/port/IP verified by trusted TLS/network hops.
+- [ ] Client-declared `Forwarded`/`X-Forwarded-*` are stripped/overwritten before Spring.
+- [ ] Backend has no direct-origin bypass or is protected by network/service identity.
+- [ ] Raw XFF, geolocation, or request ID headers are never used for authorization.
+- [ ] `Authorization` and `Cookie` reach Spring cleanly on MISS for auth-required routes.
+- [ ] Cache HITs never bypass authentication for private resources: **must bypass**, unless using separately reviewed edge authorization.
+- [ ] Spring Security cache-control defaults are never disabled globally just for static assets.
+- [ ] WebFlux/Servlet controllers set explicit `no-store` on private outputs where needed.
+- [ ] `Set-Cookie` on login/session is never stripped, cached, or replayed wrongly by CDNs.
+- [ ] Session-specific CSRF tokens/HTML are never shared-cached.
+- [ ] Bearer-only APIs have no cookie fallback, and CDNs never cache auth results under shared keys.
+- [ ] Login/logout/OAuth2 callbacks/401/403/404 have policy-aligned cache behavior.
+- [ ] HSTS has one clear owner and is tested on final HTTPS responses.
+- [ ] CSP and HTML bodies/nonces are never stale-cached or replayed across users.
+- [ ] `nosniff`, frame controls, `Referrer-Policy`, and other security headers stay intact on HIT.
+- [ ] `ETag`/`304`/compression variants preserve security metadata.
+- [ ] Tests cover two real sessions (Alice/Bob/anonymous) and tenant separation where applicable.
+- [ ] Tests cover CORS A→B→A across cache HIT/MISS.
+- [ ] Tests cover spoofing `Forwarded`/XFF/Host/Origin per contract and direct backend access.
+- [ ] CDN↔origin correlation logs/traces omit tokens, cookies, and PII.
+- [ ] Runbooks exist for purging/invalidating and rolling back CDN rules if private objects are ever cached.
+- [ ] Review triggers are defined after changing cache policies, CDN providers/plans, ingress, Spring Boot/Security versions, login/session flows, or routes.
 
-## 27. Tài liệu đối chiếu
+## 27. References
 
-Các nguồn dưới đây nên được đọc cùng **version, plan và cache behavior đang thực sự chạy** (tham chiếu được kiểm tra tại thời điểm viết 26/11/2026):
+Read the resources below alongside your **exact running version, plan, and cache behavior** (references verified at time of writing, 26/11/2026):
 
-1. [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111.html): shared cache, authorization, `Vary`, `no-store`, `private`, `public`, `s-maxage`, revalidation.
-2. [Spring Security — Security HTTP Response Headers](https://docs.spring.io/spring-security/reference/features/exploits/headers.html): mặc định Cache-Control, HSTS và các HTTP security headers.
-3. [Spring Security — Reactive HTTP Response Headers](https://docs.spring.io/spring-security/reference/reactive/exploits/headers.html): cache-control của WebFlux và `SecurityWebFilterChain`.
-4. [OWASP — Web Cache Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Web_Cache_Security_Cheat_Sheet.html): phân loại private responses, cache key consistency, no-store vs no-cache, không dựa Set-Cookie.
-5. [Amazon CloudFront — Origin Request Policies](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/controlling-origin-requests.html): policy gửi headers/cookies/query tới origin và sự khác biệt với cache policy.
-6. [Amazon CloudFront — Origin Request & Cache Policy Interaction](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/understanding-how-origin-request-policies-and-cache-policies-work-together.html): forwarded inputs không tự nằm trong cache key.
-7. [Amazon CloudFront — Response Headers Policies](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/modifying-response-headers.html): thêm/gỡ/override security/CORS/Cache-Control ở viewer response; khác edge storage policy.
-8. [Amazon CloudFront — Custom Origin Request/Response Behavior](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/RequestAndResponseBehaviorCustomOrigin.html): handling của `Authorization`, `X-Forwarded-*` và các header khác tùy behavior.
-9. [Cloudflare — Cache Behavior and Set-Cookie](https://developers.cloudflare.com/cache/concepts/cache-behavior/): `Set-Cookie` khác nhau theo cache configuration.
-10. [Cloudflare — Vary](https://developers.cloudflare.com/cache/concepts/vary/): vary/cache keys theo cấu hình và plan.
-11. [Cloudflare — Cache Keys](https://developers.cloudflare.com/cache/how-to/cache-keys/): những trường nào có trong key và các customizations.
-12. [Cloudflare — Cache and CORS](https://developers.cloudflare.com/cache/cache-security/cors/): `Origin`, CORS headers và cache behavior.
-13. [MDN — Cache-Control](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Cache-Control) và [Vary](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Vary): HTTP browser/cache semantics.
-14. [Spring Framework — Forwarded Headers](https://docs.spring.io/spring-framework/reference/web/webmvc/filters.html#filters-forwarded-headers): forwarding trust boundary đối với Servlet và Reactive.
+1. [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111.html): shared caches, authorization, `Vary`, `no-store`, `private`, `public`, `s-maxage`, revalidation.
+2. [Spring Security — Security HTTP Response Headers](https://docs.spring.io/spring-security/reference/features/exploits/headers.html): default `Cache-Control`, HSTS, and HTTP security headers.
+3. [Spring Security — Reactive HTTP Response Headers](https://docs.spring.io/spring-security/reference/reactive/exploits/headers.html): WebFlux cache-control and `SecurityWebFilterChain`.
+4. [OWASP — Web Cache Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Web_Cache_Security_Cheat_Sheet.html): classifying private responses, cache key consistency, `no-store` vs. `no-cache`, not relying on `Set-Cookie`.
+5. [Amazon CloudFront — Origin Request Policies](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/controlling-origin-requests.html): policies forwarding headers/cookies/queries to origin and differences from cache policies.
+6. [Amazon CloudFront — Origin Request & Cache Policy Interaction](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/understanding-how-origin-request-policies-and-cache-policies-work-together.html): forwarded inputs do not enter cache keys automatically.
+7. [Amazon CloudFront — Response Headers Policies](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/modifying-response-headers.html): adding/removing/overriding security/CORS/`Cache-Control` in viewer responses; separate from edge storage policy.
+8. [Amazon CloudFront — Custom Origin Request/Response Behavior](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/RequestAndResponseBehaviorCustomOrigin.html): handling of `Authorization`, `X-Forwarded-*`, and other headers by behavior.
+9. [Cloudflare — Cache Behavior and Set-Cookie](https://developers.cloudflare.com/cache/concepts/cache-behavior/): `Set-Cookie` variations by cache configuration.
+10. [Cloudflare — Vary](https://developers.cloudflare.com/cache/concepts/vary/): vary/cache keys by configuration and plan.
+11. [Cloudflare — Cache Keys](https://developers.cloudflare.com/cache/how-to/cache-keys/): fields included in keys and customizations.
+12. [Cloudflare — Cache and CORS](https://developers.cloudflare.com/cache/cache-security/cors/): `Origin`, CORS headers, and cache behavior.
+13. [MDN — Cache-Control](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Cache-Control) and [Vary](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Vary): HTTP browser/cache semantics.
+14. [Spring Framework — Forwarded Headers](https://docs.spring.io/spring-framework/reference/web/webmvc/filters.html#filters-forwarded-headers): forwarding trust boundaries for Servlet and Reactive.
 
-**Ghi nhớ:** CDN có thể **thêm/sửa request header**, **forward credential tới origin nhưng không đưa vào cache key**, **lưu response nhạy cảm**, rồi **ghi đè response header trước khi browser nhận**. Vì thế hãy thiết kế **cache key + origin request + viewer response** như ba chính sách độc lập, bypass các response phụ thuộc user/session/CSRF, giữ CORS/HSTS/CSP nhất quán trên HIT/MISS và chặn mọi forwarded metadata giả ở trusted edge. Tính đúng đắn chỉ được chứng minh khi kiểm thử **Spring Security ở origin, cache behavior tại CDN và response thật ở browser** cùng nhau.
+**Remember:** CDNs can **add/modify request headers**, **forward credentials to origin without keying the cache on them**, **store sensitive responses**, and **overwrite response headers before the browser receives them**. Design **cache key + origin request + viewer response** as three independent policies, bypass user/session/CSRF-dependent responses, keep CORS/HSTS/CSP consistent across HIT/MISS, and block all spoofed forwarding metadata at the trusted edge. Correctness is proven only when testing **Spring Security at origin, cache behavior at the CDN, and real browser responses** together.

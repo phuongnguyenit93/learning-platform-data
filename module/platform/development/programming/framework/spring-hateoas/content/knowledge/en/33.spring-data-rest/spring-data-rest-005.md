@@ -1,12 +1,12 @@
-# Paged repository response
+# Paged Repository Responses
 
-Spring Data REST có thể tự xuất bản repository thành REST endpoint. Khi repository hỗ trợ phân trang và phương thức truy vấn trả về `Page<T>`, Spring Data REST tạo response dạng collection có các item, page metadata và hypermedia link để client điều hướng giữa các trang. Controller không cần tự viết vòng lặp lấy dữ liệu, tính tổng số trang hoặc ghép URL `next`.
+Spring Data REST can automatically publish repositories as REST endpoints. When a repository supports pagination and a query method returns `Page<T>`, Spring Data REST generates a collection response containing items, page metadata, and hypermedia links so clients can navigate between pages. Controllers do not need to manually write data-fetching loops, total-page calculations, or `next` URL assembly.
 
-Ví dụ, client gọi `GET /orders?page=0&size=20&sort=createdAt,desc`. Server trả một HAL document chứa `_embedded.orders`, `_links` và object `page`. Client đọc các link `next`, `prev`, `first`, `last` khi có, rồi theo link tương ứng để tiếp tục duyệt dữ liệu. Đây là cách Spring Data REST kết hợp Spring Data pagination với Spring HATEOAS.
+For example, a client calls `GET /orders?page=0&size=20&sort=createdAt,desc`. The server returns a HAL document containing `_embedded.orders`, `_links`, and a `page` object. The client reads the `next`, `prev`, `first`, and `last` links when present, and follows the appropriate link to continue browsing data. This is how Spring Data REST combines Spring Data pagination with Spring HATEOAS.
 
-## Repository được xuất bản thành collection endpoint
+## Repositories Published as Collection Endpoints
 
-Spring Data REST phát hiện repository trong ứng dụng và có thể tự tạo endpoint cho collection cùng từng item. Repository thường kế thừa `JpaRepository` hoặc một interface Spring Data phù hợp:
+Spring Data REST discovers repositories in the application and can automatically generate endpoints for collections and individual items. Repositories typically extend `JpaRepository` or an appropriate Spring Data interface:
 
 ```java
 import java.util.UUID;
@@ -21,23 +21,23 @@ public interface OrderRepository extends JpaRepository<Order, UUID> {
 }
 ```
 
-Với cấu hình mặc định và repository được export, collection endpoint có thể truy cập tại `/orders`; item endpoint có dạng `/orders/{id}`. `path` xác định segment URL công khai, còn `collectionResourceRel` xác định relation dùng cho collection trong HAL, thường là tên khóa trong `_embedded`.
+With default configuration and an exported repository, the collection endpoint can be accessed at `/orders`; item endpoints take the form `/orders/{id}`. `path` defines the public URL segment, while `collectionResourceRel` defines the relation used for the collection in HAL, usually the key name in `_embedded`.
 
-`Order` là entity của ứng dụng, ở đây giả định đã có các trường như `id`, `status`, `createdAt` và mapping persistence phù hợp. Không nên để tên bảng hoặc tên class persistence tự quyết định hợp đồng URL; dùng annotation để đặt path và relation có ý nghĩa ổn định.
+`Order` is the application entity, assumed here to have fields such as `id`, `status`, `createdAt`, and appropriate persistence mappings. Do not let table names or persistence class names dictate the URL contract; use annotations to set stable, meaningful paths and relations.
 
-Repository cần có khả năng phân trang. `JpaRepository` cung cấp các phương thức paging như `findAll(Pageable)` thông qua các interface Spring Data mà nó mở rộng. Nếu chỉ trả `List<T>` từ một phương thức tùy chỉnh, response không có đầy đủ tổng số phần tử và tổng số trang như `Page<T>`.
+The repository must support pagination. `JpaRepository` provides paging methods such as `findAll(Pageable)` through the Spring Data interfaces it extends. If a custom method only returns `List<T>`, the response lacks total element counts and total page counts like `Page<T>`.
 
-## Gửi yêu cầu phân trang
+## Sending Pagination Requests
 
-Spring Data REST nhận các query parameter phân trang và sắp xếp. Theo quy ước mặc định phổ biến, client dùng:
+Spring Data REST accepts pagination and sorting query parameters. Following common default conventions, clients use:
 
-| Parameter | Ý nghĩa | Ví dụ |
+| Parameter | Meaning | Example |
 | --- | --- | --- |
-| `page` | Chỉ số trang, bắt đầu từ 0. | `page=0` là trang đầu. |
-| `size` | Số phần tử tối đa trong một trang. | `size=20` |
-| `sort` | Tên thuộc tính và hướng sắp xếp. | `sort=createdAt,desc` |
+| `page` | Page index, starting at 0. | `page=0` is the first page. |
+| `size` | Maximum number of elements per page. | `size=20` |
+| `sort` | Property name and sort direction. | `sort=createdAt,desc` |
 
-Request ví dụ:
+Example request:
 
 ```http
 GET /orders?page=0&size=2&sort=createdAt,desc HTTP/1.1
@@ -45,19 +45,19 @@ Host: shop.example
 Accept: application/hal+json
 ```
 
-Trong đó, `page=0` yêu cầu trang đầu tiên, `size=2` yêu cầu tối đa hai order, và `sort=createdAt,desc` sắp xếp theo thời điểm tạo giảm dần. Nếu bỏ qua `page`, `size` hoặc `sort`, resolver sử dụng mặc định đang cấu hình trong ứng dụng.
+Here, `page=0` requests the first page, `size=2` requests at most two orders, and `sort=createdAt,desc` sorts by creation time descending. If `page`, `size`, or `sort` is omitted, the resolver uses the defaults configured in the application.
 
-Có thể gửi nhiều tiêu chí sort bằng cách lặp parameter:
+Multiple sort criteria can be sent by repeating the parameter:
 
 ```http
 GET /orders?page=0&size=20&sort=status,asc&sort=createdAt,desc
 ```
 
-Client không nên giả định mọi repository đều cho phép sort theo mọi property. Tên property phải hợp lệ với domain/query model và ứng dụng nên giới hạn các trường sort được hỗ trợ nếu cần bảo vệ hiệu năng hoặc giữ ổn định hợp đồng.
+Clients should not assume every repository allows sorting by every property. Property names must be valid against the domain/query model, and the application should restrict supported sort fields when needed to protect performance or preserve contract stability.
 
-## Cấu trúc paged HAL response
+## Structure of a Paged HAL Response
 
-Spring Data REST thường trả collection dưới HAL JSON. Một response trang đầu có thể có hình dạng như sau:
+Spring Data REST typically returns collections as HAL JSON. A first-page response might look like this:
 
 ```json
 {
@@ -117,46 +117,46 @@ Spring Data REST thường trả collection dưới HAL JSON. Một response tra
 }
 ```
 
-Đây là ví dụ minh họa cấu trúc; link `profile`, item relation và các relation điều hướng cụ thể phụ thuộc cấu hình, metadata repository và phiên bản Spring Data REST.
+This is an illustrative structural example; the `profile` link, item relation, and specific navigation relations depend on configuration, repository metadata, and the Spring Data REST version.
 
-### Embedded collection
+### Embedded Collection
 
-`_embedded.orders` chứa các order của trang hiện tại. Tên `orders` đến từ collection relation mà repository công bố. Mỗi item có thể có self link để client mở representation chi tiết. Client nên theo link item thay vì tự ghép URL từ ID.
+`_embedded.orders` contains the orders on the current page. The name `orders` comes from the collection relation published by the repository. Each item can include a self link so clients can open its detailed representation. Clients should follow item links rather than constructing URLs from IDs.
 
-### Page metadata
+### Page Metadata
 
-Object `page` cung cấp thông tin tổng hợp:
+The `page` object provides summary information:
 
-| Field | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `size` | Kích thước trang được áp dụng. |
-| `totalElements` | Tổng số phần tử phù hợp với truy vấn. |
-| `totalPages` | Tổng số trang. |
-| `number` | Chỉ số trang hiện tại, thường bắt đầu từ 0. |
+| `size` | Applied page size. |
+| `totalElements` | Total number of elements matching the query. |
+| `totalPages` | Total number of pages. |
+| `number` | Current page index, typically starting at 0. |
 
-Metadata giúp client hiển thị số trang, số kết quả và trạng thái điều hướng. `totalElements` và `totalPages` thường cần thông tin đếm từ repository/database; với truy vấn lớn, count query có thể tốn chi phí đáng kể.
+Metadata helps clients display page numbers, result counts, and navigation state. `totalElements` and `totalPages` usually require count information from the repository/database; for large queries, the count query can carry significant cost.
 
-### Navigation links
+### Navigation Links
 
-`_links` công bố các đường đi mà client có thể theo:
+`_links` publishes paths the client can follow:
 
-| Relation | Vai trò |
+| Relation | Role |
 | --- | --- |
-| `self` | Trang hiện tại. |
-| `first` | Trang đầu tiên. |
-| `prev` | Trang ngay trước nếu tồn tại. |
-| `next` | Trang ngay sau nếu tồn tại. |
-| `last` | Trang cuối cùng. |
-| `search` | Điểm khám phá các finder/search resource nếu repository có khai báo. |
-| `profile` | Tài liệu profile mô tả cấu trúc resource khi được công bố. |
+| `self` | Current page. |
+| `first` | First page. |
+| `prev` | Immediately preceding page, if it exists. |
+| `next` | Immediately following page, if it exists. |
+| `last` | Last page. |
+| `search` | Discovery point for finder/search resources if declared by the repository. |
+| `profile` | Profile document describing resource structure when published. |
 
-Không phải mọi relation đều xuất hiện trong mọi response. Ví dụ, trang đầu không có `prev`; trang cuối không có `next`. Nếu chỉ có một trang, các link điều hướng biên có thể trỏ về cùng trang hoặc được lược bỏ theo representation mà framework tạo.
+Not every relation appears in every response. For example, the first page has no `prev`; the last page has no `next`. If there is only one page, boundary navigation links may point to the same page or be omitted depending on the representation generated by the framework.
 
-## Theo link thay vì tự tính URL trang tiếp theo
+## Following Links Instead of Calculating Next Page URLs
 
-Client có thể dùng page metadata để hiển thị trạng thái, nhưng nên theo `next` và `prev` để điều hướng. Cách đó giữ client tách khỏi chi tiết query parameter và route của server.
+Clients can use page metadata to display status, but should follow `next` and `prev` to navigate. That keeps the client decoupled from server query parameter and route details.
 
-Ví dụ response trang đầu có:
+For example, a first-page response includes:
 
 ```json
 {
@@ -168,13 +168,13 @@ Ví dụ response trang đầu có:
 }
 ```
 
-Client đọc `href` và gửi request mới đến URI đó. Nếu server thay đổi base path, đổi tên query parameter hoặc thêm token điều hướng, client vẫn có thể theo link do server công bố. Tránh tạo URL bằng phép cộng `page + 1` rồi tự nối `size` và `sort`.
+The client reads `href` and sends a new request to that URI. If the server changes its base path, renames query parameters, or adds a navigation token, the client can still follow the links published by the server. Avoid building URLs by adding `page + 1` and manually concatenating `size` and `sort`.
 
-Khi theo `next`, các filter và sort đang áp dụng cần được giữ trong href. Client không nên bỏ các tham số này khi điều hướng, vì kết quả của trang tiếp theo phải thuộc cùng một truy vấn logic.
+When following `next`, active filters and sorts must be preserved in the href. Clients should not drop these parameters while navigating, because results on the next page must belong to the same logical query.
 
-## Finder method cũng có thể trả Page
+## Finder Methods Can Also Return Page
 
-Ngoài collection root, Spring Data REST có thể xuất bản query method trong repository dưới search resource. Một finder trả `Page<T>` sẽ nhận `Pageable` và tạo paged response tương tự:
+Beyond the collection root, Spring Data REST can publish repository query methods under the search resource. A finder returning `Page<T>` accepts `Pageable` and produces a similar paged response:
 
 ```java
 import java.util.UUID;
@@ -198,20 +198,20 @@ public interface OrderRepository extends JpaRepository<Order, UUID> {
 }
 ```
 
-Spring Data REST có thể công bố finder tại search resource, ví dụ:
+Spring Data REST can expose the finder at the search resource, for example:
 
 ```http
 GET /orders/search/by-status?status=PAID&page=0&size=20
 Accept: application/hal+json
 ```
 
-Vì method trả `Page<Order>`, response chứa các item phù hợp với trạng thái `PAID`, page metadata và các link điều hướng. `@RestResource(path = "by-status", rel = "byStatus")` đặt path và relation công khai cho finder. `@Param("status")` xác định tên query parameter.
+Because the method returns `Page<Order>`, the response includes items matching the `PAID` status, page metadata, and navigation links. `@RestResource(path = "by-status", rel = "byStatus")` sets the public path and relation for the finder. `@Param("status")` specifies the query parameter name.
 
-Link search của repository giúp client khám phá finder mà không phải biết tên method Java. Client nên lấy link từ collection/search representation khi nó được công bố, sau đó sử dụng query parameter được mô tả trong hợp đồng.
+The repository's search link lets clients discover finders without knowing Java method names. Clients should fetch the link from the collection/search representation when published, and then supply the query parameters described in the contract.
 
-## Cấu hình phân trang trong Spring Data REST
+## Configuring Pagination in Spring Data REST
 
-Có thể cấu hình page size mặc định, giới hạn tối đa và tên query parameter bằng `RepositoryRestConfiguration`. Cách thường dùng là triển khai `RepositoryRestConfigurer`:
+You can configure the default page size, maximum limit, and query parameter names using `RepositoryRestConfiguration`. A common approach is implementing `RepositoryRestConfigurer`:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -236,60 +236,60 @@ class DataRestConfiguration implements RepositoryRestConfigurer {
 }
 ```
 
-Trong ví dụ, server dùng 25 phần tử làm kích thước trang mặc định và giới hạn tối đa 100. Nếu client yêu cầu `size=500`, resolver áp dụng giới hạn theo cấu hình thay vì cho phép tải tùy ý. Hành vi cụ thể khi vượt giới hạn cần được kiểm thử trên phiên bản Spring Data REST đang dùng.
+In the example, the server uses 25 elements as the default page size and caps it at 100. If a client requests `size=500`, the resolver applies the configured limit rather than allowing arbitrary load. Exact behavior when exceeding the limit should be tested on the Spring Data REST version in use.
 
-Tên `page`, `size`, `sort` có thể được đổi để phù hợp hợp đồng API, nhưng nên giữ quy ước phổ biến nếu không có lý do tương thích rõ ràng. Khi đổi tên, client phải theo link server tạo và tài liệu API phải cập nhật cùng lúc.
+The names `page`, `size`, and `sort` can be changed to match an API contract, but stick to common conventions unless there is a clear compatibility reason. When renaming them, clients must follow server-generated links and API documentation must be updated simultaneously.
 
-`@PageableDefault` thường được dùng cho tham số `Pageable` trong controller Spring MVC do ứng dụng tự viết. Với repository endpoint do Spring Data REST tự xuất bản, cấu hình phân trang thuộc `RepositoryRestConfiguration`; không nên kỳ vọng annotation trên một controller tùy chỉnh sẽ thay đổi resolver của repository endpoint.
+`@PageableDefault` is typically used for `Pageable` parameters in custom Spring MVC controllers written by the application. For repository endpoints auto-published by Spring Data REST, pagination configuration belongs in `RepositoryRestConfiguration`; do not expect an annotation on a custom controller to alter the repository endpoint's resolver.
 
-## Khác biệt với PagedResourcesAssembler trong Spring MVC
+## Differences from PagedResourcesAssembler in Spring MVC
 
-Hai cách đều có thể tạo paged hypermedia response nhưng được dùng ở hai kiểu endpoint khác nhau:
+Both approaches can produce paged hypermedia responses, but they apply to two different kinds of endpoints:
 
-| Spring Data REST repository endpoint | Spring MVC custom controller |
+| Spring Data REST Repository Endpoint | Spring MVC Custom Controller |
 | --- | --- |
-| Framework tự xuất bản repository. | Developer tự định nghĩa controller và route. |
-| Repository method nhận `Pageable` và trả `Page<T>`. | Controller gọi service/repository, sau đó chuyển `Page<T>` bằng `PagedResourcesAssembler`. |
-| Cấu hình paging qua `RepositoryRestConfiguration`. | Cấu hình `PageableHandlerMethodArgumentResolver` và annotation/controller. |
-| HAL collection, metadata và link được Spring Data REST tạo tự động. | Developer kiểm soát `PagedModel`, item assembler và link bổ sung. |
+| The framework auto-publishes the repository. | The developer explicitly defines the controller and routes. |
+| Repository method accepts `Pageable` and returns `Page<T>`. | Controller calls a service/repository, then converts `Page<T>` using `PagedResourcesAssembler`. |
+| Paging configured via `RepositoryRestConfiguration`. | Configures `PageableHandlerMethodArgumentResolver` and controller/annotations. |
+| HAL collection, metadata, and links are generated automatically by Spring Data REST. | Developer controls `PagedModel`, item assemblers, and extra links. |
 
-Nếu cần endpoint CRUD/search trực tiếp từ repository, Spring Data REST giảm lượng code controller. Nếu cần quy trình nghiệp vụ phức tạp, response tổng hợp nhiều nguồn hoặc hợp đồng tùy biến sâu, custom controller cùng Spring HATEOAS có thể phù hợp hơn.
+When you need direct CRUD/search endpoints from a repository, Spring Data REST reduces controller code. When you need complex business workflows, responses aggregated from multiple sources, or deeply customized contracts, a custom controller with Spring HATEOAS may be a better fit.
 
-Không cần tự inject `PagedResourcesAssembler` vào repository interface. Repository chỉ khai báo kiểu truy vấn; Spring Data REST xử lý việc chuyển kết quả `Page` thành response hypermedia.
+There is no need to inject `PagedResourcesAssembler` into a repository interface. The repository only declares the query signature; Spring Data REST handles converting the `Page` result into a hypermedia response.
 
-## Collection rỗng và trang ngoài phạm vi
+## Empty Collections and Out-of-Range Pages
 
-Nếu truy vấn không có kết quả, response vẫn có thể mang page metadata và self link để mô tả truy vấn đã thực hiện. `_embedded` có thể không xuất hiện hoặc chứa collection rỗng tùy representation và phiên bản; client nên xử lý cả hai trường hợp thay vì giả định luôn có phần tử đầu tiên.
+If a query yields no results, the response can still carry page metadata and a self link describing the executed query. `_embedded` may be omitted or contain an empty collection depending on representation and version; clients should handle both cases rather than assuming a first element always exists.
 
-Nếu client yêu cầu `page` vượt quá tổng số trang, framework có thể trả trang rỗng với metadata tương ứng. Đây không nhất thiết là lỗi cú pháp request. Hãy quyết định hợp đồng có chấp nhận trang rỗng ngoài phạm vi hay chuẩn hóa hành vi khác, rồi kiểm thử nhất quán.
+If a client requests a `page` exceeding total pages, the framework may return an empty page with corresponding metadata. This is not necessarily a request syntax error. Decide whether the contract accepts out-of-range empty pages or normalizes behavior differently, and test consistently.
 
-Kích thước trang bằng 0 hoặc âm không phải request hợp lệ theo quy tắc phân trang thông thường. Server nên áp dụng resolver/configuration để chuẩn hóa hoặc từ chối giá trị không hợp lệ và công bố hành vi.
+A page size of 0 or a negative value is not a valid request under normal pagination rules. The server should apply resolver/configuration rules to normalize or reject invalid values and document the behavior.
 
-## Hiệu năng và tính ổn định của pagination
+## Pagination Performance and Stability
 
-Phân trang giúp tránh trả toàn bộ dữ liệu trong một response, nhưng `Page<T>` có thể cần count query để tính `totalElements` và `totalPages`. Với bảng lớn hoặc filter phức tạp, count query có thể trở thành chi phí đáng kể.
+Pagination avoids returning all data in one response, but `Page<T>` may require a count query to calculate `totalElements` and `totalPages`. On large tables or complex filters, the count query can become a substantial cost.
 
-Offset pagination cũng có thể tạo kết quả trùng hoặc bỏ sót khi dữ liệu thay đổi giữa hai request. Ví dụ, client đọc trang 0 rồi một order mới được chèn vào đầu danh sách trước khi client đọc trang 1; item ở ranh giới trang có thể bị lặp.
+Offset pagination can also produce duplicate or skipped results when data changes between two requests. For example, a client reads page 0 and then a new order is inserted at the top of the list before the client reads page 1; an item at the page boundary may be repeated.
 
-Các thực hành hữu ích:
+Useful practices:
 
-- Giới hạn page size tối đa và chọn default hợp lý.
-- Dùng sort ổn định; thêm khóa duy nhất làm tie-breaker nếu nhiều record có cùng giá trị sort.
-- Tạo index phù hợp với filter và sort thường dùng.
-- Kiểm tra execution plan của query và count query với dữ liệu gần quy mô production.
-- Cân nhắc Slice hoặc keyset/cursor pagination khi không cần tổng số trang hoặc dữ liệu quá lớn.
+- Cap the maximum page size and pick a sensible default.
+- Use stable sorting; add a unique key as a tie-breaker when multiple records share the same sort value.
+- Create indexes matching common filters and sorts.
+- Inspect execution plans for both the query and count query with production-scale data.
+- Consider `Slice` or keyset/cursor pagination when total page counts are unnecessary or data volume is very large.
 
-Spring Data REST paged repository response dựa trên `Page` để công bố tổng số phần tử/trang. Nếu nghiệp vụ chuyển sang cursor pagination, không nên giả lập `totalPages` không có thật; cần thiết kế response và link điều hướng phù hợp với cursor.
+Spring Data REST paged repository responses rely on `Page` to publish total elements/pages. If a use case switches to cursor pagination, do not fabricate an artificial `totalPages`; design responses and navigation links appropriate for cursors.
 
-## Projection và payload của từng item
+## Projections and Per-Item Payload
 
-Collection response có thể lớn dù đã phân trang nếu mỗi item chứa quá nhiều trường hoặc quan hệ. Spring Data REST hỗ trợ projection/excerpt projection để điều chỉnh dữ liệu được hiển thị trong collection và item representation. Chọn projection theo nhu cầu của client để giảm payload, nhưng giữ link điều hướng cần thiết.
+Even when paginated, a collection response can become large if each item carries too many fields or relationships. Spring Data REST supports projections and excerpt projections to control the data displayed in collection and item representations. Choose projections based on client needs to shrink payloads while keeping required navigation links.
 
-Projection thay đổi representation data; nó không thay đổi ý nghĩa của page metadata. Client vẫn có thể dùng `page` và `_links` để duyệt collection. Nếu thay đổi projection làm thay đổi field mà client phụ thuộc, cần xem đó là thay đổi hợp đồng và kiểm thử tương thích.
+Projections change representation data; they do not change the meaning of page metadata. Clients can still use `page` and `_links` to browse the collection. If changing a projection alters fields a client depends on, treat it as a contract change and test compatibility.
 
-## Kiểm thử paged repository response bằng MockMvc
+## Testing Paged Repository Responses with MockMvc
 
-Kiểm thử nên xác nhận media type, embedded relation, page metadata và link điều hướng. Ví dụ dưới đây giả định fixture có năm order và repository được export tại `/orders`:
+Tests should verify the media type, embedded relation, page metadata, and navigation links. The example below assumes a fixture with five orders and a repository exported at `/orders`:
 
 ```java
 import static org.hamcrest.Matchers.containsString;
@@ -345,48 +345,48 @@ class OrderRepositoryPagingTest {
 }
 ```
 
-Fixture cần có đúng năm order và sort order xác định để `totalPages=3` với `size=2`. Nếu collection relation được cấu hình khác `orders`, cập nhật JSONPath theo relation thực tế. Test cho trang cuối giả định chỉ có ba trang.
+The fixture must contain exactly five orders and a deterministic sort order so that `totalPages=3` with `size=2`. If the collection relation is configured to something other than `orders`, update the JSONPath to match the actual relation. The last-page test assumes only three pages exist.
 
-Nên bổ sung kiểm thử cho finder trả `Page`, filter được giữ trong link `next`, page size vượt giới hạn, collection rỗng và sort parameter không hợp lệ. Các test này bảo vệ cả dữ liệu lẫn hợp đồng điều hướng mà client sử dụng.
+Also add tests for finders returning `Page`, filters preserved in `next` links, out-of-bounds page sizes, empty collections, and invalid sort parameters. These tests protect both the data and the navigation contract clients use.
 
-## Bảo mật và giới hạn truy vấn
+## Security and Query Limits
 
-Repository được export không có nghĩa mọi client đều được phép đọc mọi trang. Cấu hình Spring Security và repository exposure phải giới hạn endpoint theo vai trò, tenant và chính sách dữ liệu. Không dựa vào việc client không biết URI để bảo vệ repository.
+An exported repository does not mean every client is permitted to read every page. Spring Security and repository exposure configurations must restrict endpoints by role, tenant, and data policy. Never rely on clients not knowing a URI to protect a repository.
 
-Query parameter cũng là đầu vào không đáng tin cậy. Cần:
+Query parameters are also untrusted input. You should:
 
-- Giới hạn `size` tối đa.
-- Chỉ hỗ trợ sort field phù hợp với API và hiệu năng database.
-- Áp dụng tenant/security filter cho mọi trang và finder.
-- Tránh trả entity có dữ liệu nhạy cảm qua collection representation.
-- Theo dõi truy vấn có offset lớn và count query tốn kém.
+- Cap maximum `size`.
+- Support only sort fields aligned with the API and database performance.
+- Apply tenant/security filters across all pages and finders.
+- Avoid returning entities with sensitive data in collection representations.
+- Monitor queries with large offsets and expensive count queries.
 
-Các link `next` và `last` chỉ là hướng dẫn điều hướng. Server vẫn phải xác thực và phân quyền lại trên từng request được theo.
+`next` and `last` links are merely navigation hints. The server must still re-authenticate and re-authorize every followed request.
 
-## Lỗi thường gặp
+## Common Mistakes
 
-| Vấn đề | Hệ quả | Cách xử lý |
+| Issue | Consequence | Fix |
 | --- | --- | --- |
-| Repository method trả `List<T>` khi cần page metadata | Client không biết tổng số trang và số phần tử. | Dùng phương thức trả `Page<T>` và nhận `Pageable`. |
-| Tự ghép URL trang tiếp theo | Dễ mất sort/filter hoặc sai khi đổi tên parameter. | Theo `_links.next` do server tạo. |
-| Nhầm `page` bắt đầu từ 1 | Client yêu cầu sai trang đầu. | Mặc định Spring Data dùng chỉ số từ 0; kiểm tra cấu hình cụ thể. |
-| Không giới hạn `size` | Request có thể gây tải lớn cho database và bộ nhớ. | Cấu hình default và max page size. |
-| Finder trả `Page` nhưng không tài liệu hóa query parameter | Client không biết filter và paging được kết hợp thế nào. | Đặt path/relation rõ và mô tả `@Param`, `Pageable`. |
-| Cho rằng `_embedded` luôn có phần tử | Client lỗi khi collection rỗng. | Xử lý cả `_embedded` vắng mặt và collection rỗng. |
-| Sort không ổn định | Có thể lặp hoặc bỏ sót item giữa các trang khi dữ liệu thay đổi. | Dùng thứ tự có tie-breaker duy nhất. |
-| Dùng `@PageableDefault` để cấu hình repository endpoint | Cấu hình không áp dụng vào resolver Spring Data REST. | Dùng `RepositoryRestConfiguration`. |
+| Repository method returns `List<T>` when page metadata is needed | Clients do not know total pages or total elements. | Use a method returning `Page<T>` and accepting `Pageable`. |
+| Manually assembling the next page URL | Easy to drop sorts/filters or break when parameter names change. | Follow `_links.next` generated by the server. |
+| Assuming `page` is 1-based | Clients request the wrong first page. | Spring Data uses 0-based indexing by default; verify your specific configuration. |
+| Not capping `size` | Requests can cause heavy database and memory load. | Configure default and max page sizes. |
+| Finder returns `Page` without documenting query parameters | Clients do not know how filters and paging combine. | Set clear paths/relations and document `@Param` and `Pageable`. |
+| Assuming `_embedded` always has elements | Clients crash on empty collections. | Handle both missing `_embedded` and empty collections. |
+| Unstable sorting | Items may repeat or be skipped between pages when data changes. | Use an ordering with a unique tie-breaker. |
+| Using `@PageableDefault` to configure repository endpoints | Configuration does not apply to Spring Data REST's resolver. | Use `RepositoryRestConfiguration`. |
 
-## Nguyên tắc thiết kế
+## Design Principles
 
-- Dùng repository trả `Page<T>` để Spring Data REST tạo paged collection response.
-- Đặt path và collection relation rõ bằng `@RepositoryRestResource`.
-- Dùng `page`, `size`, `sort` theo hợp đồng được công bố.
-- Đọc `_embedded`, `page` metadata và `_links` thay vì tự dựng URL.
-- Dùng finder method trả `Page<T>` khi cần collection search có phân trang.
-- Cấu hình default/max page size và tên query parameter qua `RepositoryRestConfiguration`.
-- Phân biệt repository endpoint tự xuất bản với custom MVC controller dùng `PagedResourcesAssembler`.
-- Kiểm tra count query, sort ổn định, projection và giới hạn truy vấn.
-- Kiểm thử page metadata, embedded relation, navigation links và trường hợp rỗng.
-- Bảo vệ repository và từng request bằng authorization/filter ở server.
+- Use repositories returning `Page<T>` so Spring Data REST builds paged collection responses.
+- Set paths and collection relations explicitly with `@RepositoryRestResource`.
+- Use `page`, `size`, and `sort` according to the published contract.
+- Read `_embedded`, `page` metadata, and `_links` instead of building URLs manually.
+- Use finder methods returning `Page<T>` when paginated collection search is needed.
+- Configure default/max page sizes and query parameter names through `RepositoryRestConfiguration`.
+- Distinguish auto-published repository endpoints from custom MVC controllers using `PagedResourcesAssembler`.
+- Check count queries, stable sorting, projections, and query limits.
+- Test page metadata, embedded relations, navigation links, and empty cases.
+- Protect repositories and every request with server-side authorization/filters.
 
-Paged repository response là cách Spring Data REST công bố một collection lớn theo từng trang với hypermedia. Repository cung cấp `Page<T>`; Spring Data REST tạo embedded items, page metadata và các link điều hướng trong HAL. Client có thể hiển thị trạng thái phân trang và theo link `next`/`prev` mà không phụ thuộc vào cách server xây query string. Khi page size, sort, filter và quyền truy cập được cấu hình rõ, repository endpoint vừa giảm mã tích hợp vừa tạo hợp đồng REST có thể khám phá.
+Paged repository responses are how Spring Data REST publishes a large collection page by page with hypermedia. The repository supplies `Page<T>`; Spring Data REST generates embedded items, page metadata, and navigation links in HAL. Clients can display pagination state and follow `next`/`prev` links without depending on how the server builds query strings. When page size, sorting, filtering, and access control are configured clearly, repository endpoints both reduce integration code and provide a discoverable REST contract.

@@ -1,25 +1,25 @@
-# Kiểm tra quyền và truy cập token attributes ở controller
+# Checking Permissions and Accessing Token Attributes in Controllers
 
-## 1. Controller nhận được gì sau khi opaque token được xác thực?
+## 1. What does a controller receive after an opaque token is authenticated?
 
-Opaque access token thường chỉ là một chuỗi không chứa claims có thể đọc trực tiếp. Khi Resource Server xác thực token qua `OpaqueTokenIntrospector`, Spring Security nhận về một principal đã được xác thực, gồm tên principal, attributes và authorities. Các thành phần này được đặt trong `BearerTokenAuthentication` và đưa vào `SecurityContext` cho request hiện tại.
+An opaque access token is typically just a string that does not contain directly readable claims. When the Resource Server authenticates the token via `OpaqueTokenIntrospector`, Spring Security receives an authenticated principal containing a principal name, attributes, and authorities. These components are placed into a `BearerTokenAuthentication` and stored in the `SecurityContext` for the current request.
 
-Controller có thể đọc principal để lấy thông tin đã được introspection xác nhận, chẳng hạn `sub`, `user_id`, `tenant_id` hoặc `client_id`. Authorization policy có thể dùng authorities như `SCOPE_invoice:read` để kiểm tra hành động, đồng thời so sánh `tenant_id` trong principal với tenant của tài nguyên.
+Controllers can read the principal to obtain information verified by introspection, such as `sub`, `user_id`, `tenant_id`, or `client_id`. Authorization policies can use authorities like `SCOPE_invoice:read` to check the action, while also comparing `tenant_id` in the principal against the resource's tenant.
 
-Trong module **SPRING_SECURITY_TESTING**, ta kiểm chứng xác thực, phân quyền và bảo vệ HTTP bằng `spring-security-test` trên Servlet và Reactive. Bài này tập trung vào hai việc ở controller: **đọc token attributes từ principal** và **kiểm tra quyền truy cập theo scope cùng tenant**. Ví dụ sử dụng `MockMvc` với `opaqueToken()` để cấp principal giả lập có cấu trúc xác định.
+In the **SPRING_SECURITY_TESTING** module, we verify real authentication, authorization, and HTTP protection using `spring-security-test` on Servlet and Reactive applications. This lesson focuses on two things in controllers: **reading token attributes from the principal** and **checking access permissions by scope and tenant**. Examples use `MockMvc` with `opaqueToken()` to supply a mocked principal with a deterministic structure.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích quan hệ giữa `BearerTokenAuthentication`, `OAuth2AuthenticatedPrincipal`, attributes và authorities.
-- Đọc principal trong controller bằng `@AuthenticationPrincipal`.
-- Đọc attributes trực tiếp từ `BearerTokenAuthentication#getTokenAttributes()` khi cần.
-- Kết hợp `hasAuthority(...)` với policy kiểm tra tenant trong `@PreAuthorize`.
-- Viết ca `200`, `401`, `403` cho đúng scope, thiếu scope, thiếu claim và tenant không khớp.
-- Phân biệt dữ liệu đã được introspection xác thực với dữ liệu client tự gửi trong URL, header hoặc body.
+- Explain the relationship between `BearerTokenAuthentication`, `OAuth2AuthenticatedPrincipal`, attributes, and authorities.
+- Read the principal in a controller using `@AuthenticationPrincipal`.
+- Read attributes directly from `BearerTokenAuthentication#getTokenAttributes()` when needed.
+- Combine `hasAuthority(...)` with a tenant-checking policy inside `@PreAuthorize`.
+- Write `200`, `401`, and `403` cases for valid scope, missing scope, missing claim, and mismatched tenant.
+- Distinguish data verified by introspection from data sent by the client in the URL, headers, or body.
 
-## 2. Principal, attributes và authorities là ba phần khác nhau
+## 2. Principal, attributes, and authorities are three distinct parts
 
-Khi opaque token được introspect thành công, `OpaqueTokenIntrospector` trả về một `OAuth2AuthenticatedPrincipal`. Resource Server dùng principal này để tạo `BearerTokenAuthentication`.
+When an opaque token is introspected successfully, `OpaqueTokenIntrospector` returns an `OAuth2AuthenticatedPrincipal`. The Resource Server uses this principal to create a `BearerTokenAuthentication`.
 
 ```mermaid
 flowchart TD
@@ -33,25 +33,25 @@ flowchart TD
     F --> G
     G --> H[SecurityContext]
     H --> I[Authorization policy]
-    I --> J[Controller đọc principal/attributes]
+    I --> J[Controller reads principal/attributes]
 ```
 
-| Thành phần | API thường dùng | Ý nghĩa |
+| Component | Common API | Meaning |
 | --- | --- | --- |
-| Principal name | `principal.getName()` hoặc `authentication.getName()` | Tên định danh mà introspector cung cấp; thường dựa trên `sub`, nhưng phụ thuộc implementation |
-| Token attributes | `principal.getAttribute("tenant_id")` hoặc `authentication.getTokenAttributes().get("tenant_id")` | Claims/attributes được introspection trả về |
-| Authorities | `authentication.getAuthorities()` | Quyền dùng cho `hasAuthority`, `hasRole` và các rule authorization |
-| Opaque access token | `authentication.getToken()` | Đối tượng access token, không phải map attributes |
+| Principal name | `principal.getName()` or `authentication.getName()` | Identifier name provided by the introspector; often based on `sub`, depending on implementation |
+| Token attributes | `principal.getAttribute("tenant_id")` or `authentication.getTokenAttributes().get("tenant_id")` | Claims/attributes returned by introspection |
+| Authorities | `authentication.getAuthorities()` | Permissions used for `hasAuthority`, `hasRole`, and authorization rules |
+| Opaque access token | `authentication.getToken()` | Access token object, not an attributes map |
 
-Không nhầm `getToken()` với `getTokenAttributes()`. Khi controller cần `tenant_id`, hãy đọc từ principal hoặc token attributes. Không cố parse chuỗi opaque token như JWT; opaque token không có cấu trúc claims công khai để controller tự giải mã.
+Do not confuse `getToken()` with `getTokenAttributes()`. When a controller needs `tenant_id`, read it from the principal or token attributes. Do not attempt to parse an opaque token string like a JWT; an opaque token has no public claim structure for a controller to decode on its own.
 
-### Principal name không nhất thiết là `sub`
+### Principal name is not necessarily `sub`
 
-Nhiều introspection response dùng `sub` làm subject, nhưng `OAuth2AuthenticatedPrincipal#getName()` là hợp đồng tên do principal implementation cung cấp. `OpaqueTokenIntrospector` tùy biến có thể chọn `username`, `user_name` hoặc một định danh khác. Controller nên dựa vào hợp đồng mà ứng dụng cấu hình và kiểm thử, không tự giả định `getName()` luôn bằng `sub`.
+Many introspection responses use `sub` as the subject, but `OAuth2AuthenticatedPrincipal#getName()` is a naming contract provided by the principal implementation. A custom `OpaqueTokenIntrospector` may pick `username`, `user_name`, or another identifier. Controllers should rely on the contract the application configures and tests, rather than assuming `getName()` always equals `sub`.
 
-## 3. Đọc token attributes trong controller
+## 3. Reading token attributes in a controller
 
-Giả sử endpoint hồ sơ cần trả về tên principal cùng tenant đã được xác minh. Có thể nhận `OAuth2AuthenticatedPrincipal` qua `@AuthenticationPrincipal`:
+Suppose a profile endpoint needs to return the principal name along with the verified tenant. It can accept `OAuth2AuthenticatedPrincipal` via `@AuthenticationPrincipal`:
 
 ```java
 package com.example.api;
@@ -73,7 +73,7 @@ public class ProfileController {
         Object tenantValue = principal.getAttribute("tenant_id");
         if (!(tenantValue instanceof String tenantId)) {
             throw new IllegalStateException(
-                    "Principal không có tenant_id dạng chuỗi đã xác minh");
+                    "Principal does not have a verified string tenant_id");
         }
 
         return Map.of(
@@ -83,11 +83,11 @@ public class ProfileController {
 }
 ```
 
-`@AuthenticationPrincipal` lấy principal từ `Authentication` hiện hành. Với opaque token, kiểu phù hợp thường là `OAuth2AuthenticatedPrincipal`. Đoạn code kiểm tra kiểu của attribute trước khi dùng để tránh ép kiểu mù quáng. Trong API thực tế, lỗi thiếu claim có thể được chuyển thành lỗi xác thực/authorization theo chính sách ứng dụng thay vì trả `IllegalStateException`; ví dụ ở đây làm rõ hợp đồng dữ liệu cần có.
+`@AuthenticationPrincipal` extracts the principal from the current `Authentication`. For opaque tokens, the appropriate type is typically `OAuth2AuthenticatedPrincipal`. The code checks the attribute's type before using it to avoid blind casting. In a real API, a missing claim error can be mapped to an authentication/authorization error per application policy rather than throwing `IllegalStateException`; the example here highlights the required data contract.
 
-### 3.1. Nhận trực tiếp `BearerTokenAuthentication`
+### 3.1. Receiving `BearerTokenAuthentication` directly
 
-Nếu controller cần đọc nhiều token attributes hoặc cần kiểm tra loại authentication cụ thể, có thể nhận `BearerTokenAuthentication`:
+If a controller needs to read multiple token attributes or verify a specific authentication type, it can accept `BearerTokenAuthentication`:
 
 ```java
 package com.example.api;
@@ -112,22 +112,22 @@ public class TokenInfoController {
 }
 ```
 
-`BearerTokenAuthentication` triển khai `Authentication`/`Principal`, vì vậy Spring MVC có thể cung cấp đối tượng principal phù hợp cho tham số controller. Cách này gắn controller với loại authentication opaque bearer cụ thể. Nếu muốn controller phụ thuộc abstraction principal hơn, `@AuthenticationPrincipal OAuth2AuthenticatedPrincipal` thường linh hoạt hơn.
+`BearerTokenAuthentication` implements `Authentication`/`Principal`, so Spring MVC can supply the corresponding principal object to the controller parameter. This approach couples the controller to the concrete opaque-bearer authentication type. If you prefer the controller to depend on the principal abstraction, `@AuthenticationPrincipal OAuth2AuthenticatedPrincipal` is generally more flexible.
 
-Không trả toàn bộ token attributes cho client theo kiểu debug. Introspection response có thể chứa thông tin nội bộ, định danh người dùng hoặc metadata không nên công khai. Chỉ trả các trường API thực sự cần.
+Do not return all token attributes to the client as debug output. Introspection responses may contain internal data, user identifiers, or metadata that should not be exposed publicly. Return only the fields the API actually needs.
 
-## 4. Phân quyền bằng scope và tenant
+## 4. Authorizing by scope and tenant
 
-Giả sử API đọc hóa đơn có chính sách:
+Suppose an invoice-reading API has the following policy:
 
-1. Request phải được xác thực bằng opaque bearer token.
-2. Authentication phải có authority `SCOPE_invoice:read`.
-3. Principal phải có attribute `tenant_id` dạng chuỗi.
-4. `tenant_id` đã xác minh phải trùng tenant trong đường dẫn.
+1. The request must be authenticated with an opaque bearer token.
+2. The authentication must have the `SCOPE_invoice:read` authority.
+3. The principal must have a string `tenant_id` attribute.
+4. The verified `tenant_id` must match the tenant in the path.
 
-Ta tách kiểm tra tenant thành component riêng để biểu thức `@PreAuthorize` dễ đọc và có thể kiểm thử độc lập.
+We extract the tenant check into a dedicated component so the `@PreAuthorize` expression stays readable and can be unit-tested independently.
 
-### 4.1. Policy kiểm tra tenant từ principal đã xác thực
+### 4.1. Policy checking tenant from the authenticated principal
 
 ```java
 package com.example.security;
@@ -156,9 +156,9 @@ public class OpaqueTenantPolicy {
 }
 ```
 
-Policy kiểm tra kiểu principal và attribute trước khi so sánh. Khi authentication không phải opaque-token principal hoặc thiếu `tenant_id`, policy trả `false` và request bị từ chối. Cách kiểm tra này cũng tránh `ClassCastException` nếu một test vô tình dùng `@WithMockUser` hoặc `jwt()` cho endpoint đang yêu cầu principal opaque token.
+The policy checks the principal type and attribute before comparing. When the authentication is not an opaque-token principal or lacks `tenant_id`, the policy returns `false` and the request is denied. This check also prevents `ClassCastException` if a test accidentally uses `@WithMockUser` or `jwt()` against an endpoint expecting an opaque-token principal.
 
-### 4.2. Controller áp dụng cả scope và tenant policy
+### 4.2. Controller applying both scope and tenant policy
 
 ```java
 package com.example.api;
@@ -194,26 +194,26 @@ public class InvoiceController {
 }
 ```
 
-`@EnableMethodSecurity` phải được bật để `@PreAuthorize` có hiệu lực. `@P("tenantId")` đặt tên tham số cho SpEL một cách tường minh; biểu thức dùng `#tenantId` để đọc tenant trên URL. Controller chỉ chạy sau khi scope và tenant policy đều cho phép.
+`@EnableMethodSecurity` must be enabled for `@PreAuthorize` to take effect. `@P("tenantId")` names the parameter explicitly for SpEL; the expression uses `#tenantId` to read the tenant from the URL. The controller only executes after both the scope check and tenant policy permit access.
 
-Ví dụ trả `tokenTenant` để minh họa controller đọc claim. Trong API production, chỉ trả tenant nếu hợp đồng response cần trường đó; không phản chiếu claims nhạy cảm chỉ để tiện debug.
+The example returns `tokenTenant` to illustrate reading the claim in the controller. In a production API, only return the tenant if the response contract needs it; do not echo sensitive claims just for debugging convenience.
 
-### 4.3. Không tin tenant do client tự khai báo
+### 4.3. Do not trust client-declared tenants
 
-Tenant trên URL, query parameter, header hoặc request body là dữ liệu do client gửi. Nó chỉ cho biết client đang yêu cầu tài nguyên thuộc tenant nào; nó không chứng minh người gọi có quyền với tenant đó. Giá trị dùng để xác minh phải đến từ principal đã được introspection xác thực hoặc từ membership service đáng tin cậy.
+A tenant in the URL, query parameter, header, or request body is client-supplied data. It only tells you which tenant's resource the client is requesting; it does not prove that the caller has access to that tenant. The value used for verification must come from the introspection-verified principal or a trusted membership service.
 
-Không viết policy kiểu:
+Do not write a policy like:
 
 ```java
-// Không an toàn: cả hai giá trị đều do client gửi.
+// Unsafe: both values are sent by the client.
 return requestHeaderTenant.equals(requestedTenant);
 ```
 
-Hãy so sánh tenant yêu cầu với claim/membership đã xác minh, như `OpaqueTenantPolicy` ở trên. Nếu người dùng có thể chọn tenant hoạt động, server phải xác minh membership trước khi phát hành token hoặc trước khi thiết lập principal cho request.
+Compare the requested tenant against the verified claim/membership, as `OpaqueTenantPolicy` does above. If a user is allowed to choose an active tenant, the server must verify membership before issuing the token or before establishing the principal for the request.
 
-## 5. Cấu hình Resource Server và method security
+## 5. Configuring Resource Server and method security
 
-Một cấu hình Servlet minh họa:
+An illustrative Servlet configuration:
 
 ```java
 package com.example.security;
@@ -245,11 +245,11 @@ public class ApiSecurityConfiguration {
 }
 ```
 
-`OpaqueTokenIntrospector` có thể là implementation mặc định được cấu hình từ introspection URI/client credentials hoặc implementation tùy biến. Filter chain yêu cầu request `/api/**` phải authenticated; method security kiểm tra scope và tenant chi tiết. Trong test dùng `opaqueToken()`, helper cài authentication cho request mock nên không gọi introspector; tuy nhiên application context vẫn cần bean introspector nếu cấu hình filter chain yêu cầu bean đó.
+`OpaqueTokenIntrospector` can be the default implementation configured from an introspection URI/client credentials or a custom implementation. The filter chain requires `/api/**` requests to be authenticated; method security checks detailed scopes and tenants. In tests using `opaqueToken()`, the helper sets authentication on the mock request and does not call the introspector; however, the application context still needs an introspector bean if the filter chain configuration requires that bean.
 
-## 6. Kiểm thử controller bằng `MockMvc` và `opaqueToken()`
+## 6. Testing the controller with `MockMvc` and `opaqueToken()`
 
-Dependency test với Gradle:
+Test dependencies in Gradle:
 
 ```gradle
 dependencies {
@@ -258,7 +258,7 @@ dependencies {
 }
 ```
 
-Test configuration có thể cung cấp một introspector cục bộ để application context khởi động. Khi dùng request post-processor `opaqueToken()`, introspector này không được gọi:
+A test configuration can provide a local introspector so the application context starts up. When using the `opaqueToken()` request post-processor, this introspector is not invoked:
 
 ```java
 package com.example.security;
@@ -285,9 +285,9 @@ public class OpaqueTokenTestConfiguration {
 }
 ```
 
-Đây là bean test double cho context; nó trả principal cố định nếu runtime introspector được gọi. Test `opaqueToken()` bên dưới cung cấp principal/authorities riêng cho từng request, nên không dựa vào giá trị cố định này.
+This is a test double bean for the context; it returns a fixed principal if the runtime introspector is called. The `opaqueToken()` tests below supply their own principal/authorities per request, so they do not rely on this fixed value.
 
-### 6.1. Ca được phép
+### 6.1. Allowed case
 
 ```java
 package com.example.api;
@@ -330,9 +330,9 @@ class InvoiceControllerSecurityTests {
 }
 ```
 
-Test này kiểm tra controller đọc được principal và claim, đồng thời policy cho phép đúng scope và tenant. Cần import `SimpleGrantedAuthority`; các static imports cho `opaqueToken`, `get`, `jsonPath` và `status` đã thể hiện ở đầu lớp.
+This test verifies that the controller reads the principal and claim while the policy permits the valid scope and tenant. `SimpleGrantedAuthority` must be imported; static imports for `opaqueToken`, `get`, `jsonPath`, and `status` are shown at the top of the class.
 
-### 6.2. Thiếu scope bị từ chối
+### 6.2. Missing scope is forbidden
 
 ```java
 @Test
@@ -348,9 +348,9 @@ void authenticatedPrincipalWithoutInvoiceScopeIsForbidden() throws Exception {
 }
 ```
 
-Authentication vẫn tồn tại nhưng không có `SCOPE_invoice:read`, nên method security từ chối với `403`. Đây là ca authorization; fixture không bị thiếu và factory/helper vẫn tạo principal thành công.
+The authentication is still present, but it lacks `SCOPE_invoice:read`, so method security denies it with `403`. This is an authorization case; the fixture is not broken and the factory/helper still creates the principal successfully.
 
-### 6.3. Có scope nhưng tenant không khớp
+### 6.3. Valid scope but mismatched tenant
 
 ```java
 @Test
@@ -366,9 +366,9 @@ void scopeDoesNotGrantAccessToAnotherTenant() throws Exception {
 }
 ```
 
-Ca này chứng minh scope không tự cấp quyền truy cập mọi tenant. Người dùng có quyền đọc hóa đơn nhưng chỉ được đọc dữ liệu của tenant đã xác minh.
+This case proves that a scope does not automatically grant access to every tenant. The user has permission to read invoices, but only for their verified tenant.
 
-### 6.4. Thiếu tenant attribute cũng bị từ chối
+### 6.4. Missing tenant attribute is also forbidden
 
 ```java
 @Test
@@ -381,7 +381,7 @@ void missingTenantClaimIsForbidden() throws Exception {
 }
 ```
 
-Principal đã xác thực và có scope, nhưng policy không thể chứng minh tenant membership nên từ chối. Không mặc định tenant thiếu là tenant trong URL.
+The principal is authenticated and has the scope, but the policy cannot prove tenant membership, so it denies access. Never default a missing tenant to the tenant in the URL.
 
 ### 6.5. Anonymous request
 
@@ -393,13 +393,13 @@ void requestWithoutBearerAuthenticationIsUnauthorized() throws Exception {
 }
 ```
 
-Kỳ vọng `401` giả định Resource Server bearer entry point mặc định. Nếu ứng dụng thay `AuthenticationEntryPoint`, status/response có thể tùy chỉnh. Phân biệt `401` khi chưa xác thực hoặc token bị từ chối với `403` khi authentication đã tồn tại nhưng thiếu scope/tenant.
+Expecting `401` assumes the default Resource Server bearer entry point. If the application replaces `AuthenticationEntryPoint`, the status/response can be customized. Distinguish `401` when unauthenticated or when a token is rejected from `403` when authentication exists but lacks the scope/tenant.
 
-## 7. Truy cập claim trực tiếp trong biểu thức bảo mật
+## 7. Accessing claims directly in security expressions
 
-Không phải lúc nào controller cũng cần nhận principal. Có thể dùng `@PreAuthorize` và bean policy để kiểm tra claim trước khi gọi controller/service. Cách này hữu ích khi nhiều endpoint cùng chia sẻ quy tắc tenant.
+The controller does not always need to accept the principal. You can use `@PreAuthorize` and a policy bean to check claims before invoking the controller/service. This is useful when multiple endpoints share the same tenant rule.
 
-Ví dụ policy đã nhận `Authentication`; nếu cần kiểm tra một claim khác như `client_id`, có thể mở rộng theo cùng nguyên tắc:
+For example, the policy already accepts `Authentication`; if you need to check another claim such as `client_id`, you can extend it using the same pattern:
 
 ```java
 public boolean isExpectedClient(Authentication authentication, String expectedClientId) {
@@ -411,18 +411,18 @@ public boolean isExpectedClient(Authentication authentication, String expectedCl
 }
 ```
 
-Sau đó dùng biểu thức:
+Then use the expression:
 
 ```java
 @PreAuthorize("hasAuthority('SCOPE_invoice:read') and "
         + "@opaqueTenantPolicy.isExpectedClient(authentication, 'billing-api')")
 ```
 
-Đừng đưa logic truy cập database phức tạp hoặc quyết định nghiệp vụ lớn vào SpEL. Khi policy cần tra cứu membership/resource ownership, giữ logic trong bean service có tên rõ ràng và kiểm thử riêng. Tránh gọi cùng một lookup tốn kém nhiều lần trong một biểu thức authorization.
+Do not put complex database access logic or large business decisions into SpEL. When a policy needs to look up membership/resource ownership, keep that logic in a clearly named service bean and test it separately. Avoid calling the same expensive lookup multiple times in one authorization expression.
 
-## 8. Dùng `@AuthenticationPrincipal` expression khi chỉ cần một attribute
+## 8. Using `@AuthenticationPrincipal` expression when only one attribute is needed
 
-Spring Security hỗ trợ biểu thức trên `@AuthenticationPrincipal`. Nếu một handler chỉ cần tenant ID, có thể lấy trực tiếp attribute:
+Spring Security supports expressions on `@AuthenticationPrincipal`. If a handler only needs the tenant ID, it can extract the attribute directly:
 
 ```java
 @GetMapping("/api/my-tenant")
@@ -433,34 +433,34 @@ public Map<String, String> myTenant(
 }
 ```
 
-Cách này ngắn gọn, nhưng controller không còn nhận principal đầy đủ. Nó phù hợp khi attribute luôn tồn tại và đã được xác minh trước đó. Nếu claim có thể thiếu hoặc sai kiểu, nhận `OAuth2AuthenticatedPrincipal` rồi kiểm tra tường minh sẽ dễ xử lý lỗi hơn. Expression chỉ truy cập dữ liệu principal; nó không thay thế authorization policy.
+This is concise, though the controller no longer receives the full principal. It works well when the attribute is always present and previously verified. If the claim may be missing or of the wrong type, receiving `OAuth2AuthenticatedPrincipal` and checking explicitly makes error handling cleaner. The expression only accesses principal data; it does not replace an authorization policy.
 
-## 9. Claims đã introspect và dữ liệu client gửi
+## 9. Introspected claims vs. client-sent data
 
-Một request có thể chứa cùng lúc:
+A single request can contain all of the following at once:
 
-- Bearer token trong `Authorization` header.
-- Tenant ID trong URL path.
-- Tenant ID trong query parameter hoặc request body.
-- Các header do proxy/gateway bổ sung.
+- Bearer token in the `Authorization` header.
+- Tenant ID in the URL path.
+- Tenant ID in a query parameter or request body.
+- Headers added by a proxy/gateway.
 
-Chỉ các attributes do introspection tin cậy trả về mới là dữ liệu danh tính được Resource Server xác nhận. URL/header/body là input của client, phải được kiểm tra bằng policy trước khi truy cập tài nguyên. Nếu request body có `tenantId`, không dùng nó để ghi đè `tenant_id` từ principal hoặc để quyết định người dùng thuộc tenant nào.
+Only attributes returned by trusted introspection represent identity data verified by the Resource Server. URLs/headers/bodies are client inputs that must be checked by a policy before accessing resources. If the request body includes `tenantId`, do not use it to override `tenant_id` from the principal or decide which tenant the user belongs to.
 
-| Dữ liệu | Nguồn | Dùng để |
+| Data | Source | Used for |
 | --- | --- | --- |
-| `principal.getAttribute("tenant_id")` | Introspection result | Xác định tenant đã được xác thực |
-| `principal.getName()` | Principal do introspector tạo | Định danh người gọi theo hợp đồng principal |
-| `SCOPE_invoice:read` | Authority trên authentication | Kiểm tra hành động đọc |
-| `{tenantId}` trên URL | Client request | Chọn tài nguyên được yêu cầu, cần so sánh với tenant đã xác minh |
-| `tenantId` trong JSON body | Client request | Dữ liệu nghiệp vụ cần validate; không phải bằng chứng membership |
+| `principal.getAttribute("tenant_id")` | Introspection result | Determining the authenticated tenant |
+| `principal.getName()` | Principal created by the introspector | Identifying the caller per the principal contract |
+| `SCOPE_invoice:read` | Authority on authentication | Checking the read action |
+| `{tenantId}` in URL | Client request | Selecting the requested resource, to be compared with the verified tenant |
+| `tenantId` in JSON body | Client request | Business data to validate; not proof of membership |
 
-Nếu ứng dụng cho phép user chọn tenant hoạt động, việc chuyển tenant phải qua một bước server xác minh membership. Không chỉ thay giá trị URL rồi coi đó là tenant mới của principal.
+If the application lets users select an active tenant, switching tenants must go through a server-side membership verification step. Never just swap the URL value and treat it as the principal's new tenant.
 
-## 10. Opaque token runtime: introspector quyết định attributes và authorities
+## 10. Opaque token runtime: the introspector determines attributes and authorities
 
-`opaqueToken()` trong MockMvc cấp attributes và authorities trực tiếp cho authentication giả lập. Nó không gọi `OpaqueTokenIntrospector` và không kiểm tra token thật. Muốn xác minh controller nhận đúng dữ liệu **do runtime introspection tạo**, hãy test `OpaqueTokenIntrospector` hoặc gửi bearer header qua filter chain với introspector test double.
+In MockMvc, `opaqueToken()` provides attributes and authorities directly to the mocked authentication. It does not call `OpaqueTokenIntrospector` and does not inspect a real token. To verify that the controller receives the right data **produced by runtime introspection**, test `OpaqueTokenIntrospector` or send a bearer header through the filter chain with an introspector test double.
 
-Một introspector test double có thể trả principal đã xác định:
+An introspector test double can return a fixed principal:
 
 ```java
 @Bean
@@ -472,13 +472,13 @@ OpaqueTokenIntrospector opaqueTokenIntrospector() {
 }
 ```
 
-Sau đó request dùng header `Authorization: Bearer test-token` thay vì `.with(opaqueToken())`. Request sẽ đi qua bearer filter và introspector test double. Cách này xác minh kết nối runtime giữa filter, introspector, principal và policy; nó vẫn không chứng minh authorization server thật hoạt động hoặc client credentials hợp lệ.
+Then the request uses the `Authorization: Bearer test-token` header instead of `.with(opaqueToken())`. The request goes through the bearer filter and the introspector test double. This verifies the runtime wiring between the filter, introspector, principal, and policy; it still does not prove that a real authorization server works or that client credentials are valid.
 
 ## 11. Reactive/WebFlux
 
-Trong WebFlux, Spring Security truyền authentication qua Reactor Context. Controller reactive có thể nhận principal bằng `@AuthenticationPrincipal` tương tự Servlet; policy có thể dùng `ReactiveAuthorizationManager` hoặc reactive method security tùy kiến trúc. Với `WebTestClient`, cấp principal opaque-token phù hợp qua `mockAuthentication(...)` để kiểm tra request pipeline.
+In WebFlux, Spring Security propagates authentication via the Reactor Context. Reactive controllers can receive the principal with `@AuthenticationPrincipal` just like in Servlet; policies can use `ReactiveAuthorizationManager` or reactive method security depending on the architecture. With `WebTestClient`, supply an appropriate opaque-token principal via `mockAuthentication(...)` to test the request pipeline.
 
-Ví dụ minh họa dùng authentication principal đã dựng:
+Illustrative example using a constructed authentication principal:
 
 ```java
 import java.time.Instant;
@@ -511,47 +511,47 @@ webTestClient.mutateWith(mockAuthentication(authentication))
         .expectStatus().isOk();
 ```
 
-Đây là minh họa cho cách đặt authentication trong request Reactive; các import cần thiết được liệt kê trong snippet, cùng `WebTestClient` và static import `SecurityMockServerConfigurers.mockAuthentication`. Nếu chỉ cần test authorization cho opaque token, hãy cân nhắc helper/mock configurer phù hợp với phiên bản Spring Security đang dùng. Test này không chạy introspection runtime; nó cấp sẵn principal và authorities vào Reactor Context của request.
+This illustrates how to place authentication on a Reactive request; the necessary imports are listed in the snippet, along with `WebTestClient` and static import `SecurityMockServerConfigurers.mockAuthentication`. If you only need to test opaque-token authorization, consider a helper/mock configurer appropriate for your Spring Security version. This test does not run runtime introspection; it injects a pre-built principal and authorities into the request's Reactor Context.
 
-## 12. Lỗi thường gặp
+## 12. Common errors
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | How to Fix |
 | --- | --- | --- |
-| `principal.getAttribute("tenant_id")` trả `null` | Introspector không trả claim hoặc test không cấp attribute | Kiểm tra introspection result và tên key; bổ sung fixture đúng |
-| `principal.getName()` không giống `sub` | Principal implementation chọn name từ attribute khác | Xác định hợp đồng `getName()` trong introspector và assert rõ |
-| `hasAuthority('SCOPE_invoice:read')` bị từ chối | Authority thiếu prefix hoặc mapper dùng quy ước khác | Assert authorities thực tế và thống nhất policy |
-| Đúng scope nhưng vẫn truy cập tenant khác | Policy không so sánh claim tenant với tài nguyên | Thêm tenant policy dựa trên principal đã xác minh |
-| Dùng `@WithMockUser` gây lỗi principal type | Controller yêu cầu `OAuth2AuthenticatedPrincipal` | Dùng `opaqueToken()` hoặc authentication opaque-token phù hợp |
-| Request thiếu claim trả `500` | Controller ép kiểu hoặc dereference claim trước khi validate | Kiểm tra claim trong policy/handler và xử lý thiếu dữ liệu rõ ràng |
-| `opaqueToken()` test pass nhưng bearer token thật fail | Test helper bỏ qua introspector | Test introspector và bearer filter chain riêng |
-| `401` và `403` bị nhầm lẫn | Chưa phân biệt authentication failure với authorization denial | Không có authentication hợp lệ: `401`; đã xác thực nhưng policy từ chối: `403` theo entry point/handler cấu hình |
+| `principal.getAttribute("tenant_id")` returns `null` | Introspector does not return the claim or test did not provide the attribute | Check the introspection result and key name; fix the fixture |
+| `principal.getName()` does not match `sub` | Principal implementation picks the name from a different attribute | Define the `getName()` contract in the introspector and assert explicitly |
+| `hasAuthority('SCOPE_invoice:read')` is denied | Authority is missing the prefix or mapper uses a different convention | Assert the actual authorities and align the policy |
+| Right scope still allows access to another tenant | Policy does not compare the tenant claim with the resource | Add a tenant policy based on the verified principal |
+| Using `@WithMockUser` causes a principal type error | Controller expects `OAuth2AuthenticatedPrincipal` | Use `opaqueToken()` or an appropriate opaque-token authentication |
+| Request missing a claim returns `500` | Controller casts or dereferences the claim before validating | Validate the claim in the policy/handler and handle missing data cleanly |
+| `opaqueToken()` test passes, but real bearer token fails | Test helper bypasses the introspector | Test the introspector and bearer filter chain separately |
+| `401` and `403` are confused | Not distinguishing authentication failure from authorization denial | Missing/invalid authentication: `401`; authenticated but denied by policy: `403` per configured entry point/handler |
 
-Khi debug, kiểm tra theo thứ tự: authentication có đúng loại không; principal name là gì; attribute có tồn tại và đúng kiểu không; authority có đúng chuỗi không; policy có so sánh tenant với tài nguyên không. Không in raw access token hoặc toàn bộ attributes nhạy cảm vào log.
+When debugging, check in order: whether the authentication has the right type; what the principal name is; whether the attribute exists and has the right type; whether the authority matches the exact string; and whether the policy compares the tenant against the resource. Do not log raw access tokens or full sensitive attributes.
 
-## 13. Bài thực hành
+## 13. Practice exercises
 
-Xây dựng endpoint `GET /api/tenants/{tenantId}/invoices` với scope `SCOPE_invoice:read` và claim `tenant_id`:
+Build the `GET /api/tenants/{tenantId}/invoices` endpoint with scope `SCOPE_invoice:read` and claim `tenant_id`:
 
-1. Dùng `@AuthenticationPrincipal OAuth2AuthenticatedPrincipal` để đọc `sub`/principal name và `tenant_id`.
-2. Tạo policy kiểm tra `tenant_id` là chuỗi và trùng tenant trên URL.
-3. Viết test `opaqueToken()` với scope và tenant đúng; kỳ vọng `200`.
-4. Bỏ scope nhưng giữ principal; kỳ vọng `403`.
-5. Giữ scope nhưng đổi tenant; kỳ vọng `403`.
-6. Bỏ `tenant_id`; kỳ vọng policy từ chối.
-7. Gửi request anonymous; xác nhận entry point trả `401` theo cấu hình.
-8. Viết test introspector test double và gửi bearer header qua filter chain để xác minh attributes runtime.
-9. Chuyển một endpoint sang WebFlux và kiểm tra principal trong Reactor Context bằng `WebTestClient`.
+1. Use `@AuthenticationPrincipal OAuth2AuthenticatedPrincipal` to read `sub`/principal name and `tenant_id`.
+2. Create a policy verifying that `tenant_id` is a string and matches the tenant in the URL.
+3. Write an `opaqueToken()` test with the right scope and tenant; expect `200`.
+4. Omit the scope while keeping the principal; expect `403`.
+5. Keep the scope while changing the tenant; expect `403`.
+6. Omit `tenant_id`; expect the policy to deny access.
+7. Send an anonymous request; verify the entry point returns `401` as configured.
+8. Write an introspector test double test and send a bearer header through the filter chain to verify runtime attributes.
+9. Port an endpoint to WebFlux and test the principal in the Reactor Context with `WebTestClient`.
 
-### Câu hỏi tự đánh giá
+### Self-assessment questions
 
-- `OAuth2AuthenticatedPrincipal#getName()` khác `getAttribute("sub")` ở điểm nào?
-- Vì sao controller nên đọc tenant từ principal đã introspect thay vì từ request body?
-- `BearerTokenAuthentication#getTokenAttributes()` và `getAuthorities()` phục vụ hai mục đích gì?
-- Tại sao cần cả `hasAuthority(...)` và policy so sánh tenant?
-- Một test `opaqueToken()` chứng minh được gì về controller và không chứng minh được gì về introspection runtime?
-- Khi nào nên nhận `OAuth2AuthenticatedPrincipal`, khi nào nên nhận trực tiếp `BearerTokenAuthentication`?
+- How does `OAuth2AuthenticatedPrincipal#getName()` differ from `getAttribute("sub")`?
+- Why should a controller read the tenant from the introspected principal instead of the request body?
+- What two distinct purposes do `BearerTokenAuthentication#getTokenAttributes()` and `getAuthorities()` serve?
+- Why are both `hasAuthority(...)` and a tenant-comparison policy needed?
+- What does an `opaqueToken()` test prove about a controller, and what does it not prove about runtime introspection?
+- When should you accept `OAuth2AuthenticatedPrincipal`, and when should you accept `BearerTokenAuthentication` directly?
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Security — OAuth 2.0 Resource Server Opaque Token](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/opaque-token.html)
 - [Spring Security — Testing Opaque Token Authentication](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/oauth2.html)
@@ -560,4 +560,4 @@ Xây dựng endpoint `GET /api/tenants/{tenantId}/invoices` với scope `SCOPE_i
 - [Spring Security — Method Security](https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html)
 - [Spring Security — Reactive Web Testing](https://docs.spring.io/spring-security/reference/reactive/test/web/index.html)
 
-Controller nên đọc các attributes cần thiết từ principal mà Resource Server đã xác thực, còn policy nên kiểm tra authorities và phạm vi tài nguyên trước khi cho phép thao tác. `opaqueToken()` giúp tạo principal xác định cho test authorization; kiểm thử introspector runtime riêng sẽ xác nhận claims và authorities thật được chuyển vào authentication đúng cách.
+Controllers should read required attributes from the Resource Server's authenticated principal, while policies should check authorities and resource scope before allowing operations. `opaqueToken()` helps build deterministic principals for authorization tests; testing the runtime introspector separately confirms that real claims and authorities are mapped onto the authentication properly.

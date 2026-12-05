@@ -1,74 +1,74 @@
-# Ngưỡng quá cao, topK quá nhỏ hoặc bộ lọc sai kiểu dữ liệu
+# Threshold Too High, `topK` Too Small, or Filter Type Mismatch
 
-Một truy vấn RAG có thể trả về quá ít tài liệu dù kho vector đã được nạp dữ liệu. Ba nguyên nhân thường gặp là similarity threshold đặt quá cao, topK quá nhỏ và metadata filter không khớp kiểu dữ liệu thực tế. Các lỗi này dễ bị nhầm với embedding kém hoặc corpus thiếu tài liệu, vì triệu chứng bên ngoài đều là danh sách retrieval rỗng, thiếu bằng chứng hoặc câu trả lời không đầy đủ.
+A RAG query can return too few documents even when the vector store is already populated. Three common causes are a similarity threshold set too high, `topK` set too small, and a metadata filter that does not match the actual stored data types. These errors are easily mistaken for poor embeddings or missing corpus documents, because the outward symptoms are all an empty retrieval list, missing evidence, or an incomplete answer.
 
-Trong Spring AI, cần chẩn đoán ba tham số theo thứ tự có thể quan sát được: trước hết kiểm tra candidate và score từ vector store; tiếp theo kiểm tra ảnh hưởng của threshold và topK; cuối cùng kiểm tra filter expression, tên trường và kiểu metadata đã được lưu. Thay đổi cả ba cùng lúc khiến khó xác định nguyên nhân. Với dữ liệu nhiều tenant, không được tắt filter quyền trên môi trường production để “thử xem có kết quả không”; hãy dùng corpus test cô lập và principal giả lập.
+In Spring AI, diagnose the three parameters in an observable order: first inspect candidates and scores from the vector store; next inspect the impact of threshold and `topK`; finally inspect the filter expression, field names, and stored metadata types. Changing all three at once makes it hard to isolate the root cause. With multi-tenant data, never disable permission filters in production to "see if anything comes back"; use an isolated test corpus and a simulated principal instead.
 
-## 1. Nhận diện ba nhóm lỗi
+## 1. Identifying the Three Error Categories
 
-| Triệu chứng | Nguyên nhân có thể | Dấu hiệu cần tìm |
+| Symptom | Possible Cause | Signal to Look For |
 |---|---|---|
-| Không có kết quả hoặc chỉ còn một kết quả | Similarity threshold quá cao | Candidate có score thấp hơn ngưỡng dù nội dung có liên quan |
-| Có kết quả nhưng thiếu các đoạn cần thiết | topK quá nhỏ | Bằng chứng liên quan nằm sau vị trí K |
-| Truy vấn không trả tài liệu dù bỏ threshold vẫn không có kết quả | Filter sai field, sai kiểu hoặc sai logic | Cùng query có kết quả khi dùng filter test đúng hoặc không dùng filter trong corpus test |
-| Chỉ một số tenant hoặc loại tài liệu gặp lỗi | Metadata không nhất quán | Chunk thiếu tenant/version/status hoặc lưu giá trị dưới kiểu khác |
-| Số kết quả thay đổi sau khi đổi vector store | Khác biệt pre-filter/post-filter hoặc score mapping | Adapter/provider xử lý filter, threshold và topK khác nhau |
-| Retrieval đủ nhưng câu trả lời vẫn thiếu | Context budget, reranker hoặc deduplication | Tài liệu bị loại sau bước vector search |
+| No results or only one result returned | Similarity threshold too high | Candidates have scores below the threshold despite relevant content |
+| Results returned, but required passages are missing | `topK` too small | Relevant evidence sits beyond position K |
+| Query returns no documents even after removing threshold | Wrong filter field, type, or logic | Same query returns results with a valid test filter or no filter in a test corpus |
+| Only certain tenants or document types fail | Inconsistent metadata | Chunks lack tenant/version/status or store values with a different type |
+| Result count changes after switching vector stores | Pre-filter/post-filter or score mapping differences | Adapters/providers handle filters, thresholds, and `topK` differently |
+| Retrieval is sufficient, yet answer still lacks info | Context budget, reranker, or deduplication | Documents were dropped after the vector search step |
 
-Ba tham số có quan hệ với nhau. Threshold có thể loại candidate trước hoặc sau khi backend chọn topK; filter có thể được áp dụng trước hoặc sau tìm kiếm tùy provider. Vì vậy, số lượng kết quả cuối không nhất thiết bằng topK.
+The three parameters interact. Thresholds may filter candidates before or after the backend selects `topK`; filters may be applied before or after search depending on the provider. Consequently, the final result count does not necessarily equal `topK`.
 
-## 2. Hiểu đúng topK và similarity threshold
+## 2. Understanding `topK` and Similarity Threshold Properly
 
-topK là số lượng kết quả tối đa mà yêu cầu retrieval muốn nhận. Nếu topK bằng 3, hệ thống không thể trả về bằng chứng ở vị trí thứ 4 trở xuống dù tài liệu đó có liên quan. Trong pipeline có reranker, thường cần candidate topK lớn hơn final topK để reranker có đủ lựa chọn.
+`topK` is the maximum number of results a retrieval request wants to receive. If `topK` is 3, the system cannot return evidence at rank 4 or lower even if that document is relevant. In pipelines with a reranker, candidate `topK` usually must be larger than final `topK` so the reranker has enough options.
 
-Similarity threshold là ngưỡng lọc kết quả theo mức độ tương đồng hoặc relevance score mà adapter cung cấp. Ngưỡng càng cao thường càng nghiêm ngặt, nhưng cách tính score và cách chuyển đổi từ metric của vector database phụ thuộc adapter. Không được mặc định raw cosine distance, inner product hoặc score của mọi provider có cùng chiều và cùng thang đo.
+Similarity threshold is a cutoff for filtering results by similarity or relevance score provided by the adapter. Higher thresholds are generally stricter, but how scores are computed and converted from the vector database's metric depends on the adapter. Do not assume raw cosine distance, inner product, or scores across all providers share the same direction or scale.
 
-| Tham số | Quá thấp/quá nhỏ | Quá cao/quá lớn |
+| Parameter | Too Low / Too Small | Too High / Too Large |
 |---|---|---|
-| Threshold | Nhiều kết quả yếu, tăng nhiễu context | Bỏ sót bằng chứng đúng, context rỗng |
-| topK | Thiếu bằng chứng, recall thấp | Nhiều tài liệu nhiễu, tốn token và latency |
-| Candidate depth trước reranker | Reranker không có đủ ứng viên tốt | Tăng chi phí rerank và xử lý |
-| Final topK sau reranker | Không đủ evidence cho câu hỏi nhiều phần | Context có thể vượt token budget |
+| Threshold | Many weak results, increased context noise | Drops valid evidence, empty context |
+| `topK` | Missing evidence, low recall | Many noisy documents, wasted tokens and latency |
+| Candidate depth before reranker | Reranker lacks strong candidates | Increases reranking and processing cost |
+| Final `topK` after reranker | Insufficient evidence for multi-part questions | Context may exceed token budget |
 
-Đừng chọn threshold chỉ vì một ví dụ có score 0.8 hoặc 0.9. Cần xem phân bố score của query có nhãn relevance, kiểm tra adapter cụ thể và đánh giá precision/recall ở các ngưỡng khác nhau.
+Do not pick a threshold just because one example has a score of 0.8 or 0.9. Examine the score distribution of queries with relevance labels, check the specific adapter, and evaluate precision/recall across different thresholds.
 
-## 3. Bắt đầu chẩn đoán bằng một truy vấn có thể tái hiện
+## 3. Starting Diagnosis with a Reproducible Query
 
-Chọn một query đã biết có tài liệu phù hợp trong corpus. Ghi lại các yếu tố sau trước khi thay đổi cấu hình:
+Pick a query known to have matching documents in the corpus. Record the following details before changing configuration:
 
-- Query gốc và query sau transformation nếu có.
-- Tenant/principal và security scope đã xác thực.
-- Corpus/index generation và embedding model version.
-- Retriever/vector store adapter cùng version.
-- Filter expression sau khi server dựng.
-- topK, similarity threshold và candidate depth.
-- Danh sách kết quả, source ID/version, chunk ID và score nếu adapter cung cấp.
-- Số tài liệu sau từng bước filter, threshold, rerank và context selection.
+- Original query and transformed query if any.
+- Authenticated tenant/principal and security scope.
+- Corpus/index generation and embedding model version.
+- Retriever/vector store adapter and version.
+- Server-constructed filter expression.
+- `topK`, similarity threshold, and candidate depth.
+- Returned results list, source ID/version, chunk ID, and scores if provided by the adapter.
+- Document counts after each step: filter, threshold, rerank, and context selection.
 
-Một query cố định giúp so sánh các lần chạy. Không dùng một câu hỏi mơ hồ hoặc thay đổi ngôn ngữ giữa các lần thử vì query rewrite và embedding có thể làm thay đổi kết quả.
+A fixed query makes runs comparable. Do not use an ambiguous question or change phrasing between attempts, because query rewriting and embeddings will alter the results.
 
-Ví dụ phiếu chẩn đoán:
+Example diagnostic sheet:
 
-| Thuộc tính | Giá trị cần ghi |
+| Attribute | Value to Record |
 |---|---|
-| query_id | retrieval-debug-017 |
-| query | “Điều kiện nào phải đạt trước khi dịch vụ nhận traffic?” |
-| tenant | tenant-test |
-| index_generation | kb-test-2026-11-28 |
-| embedding_model | embedding-v3 |
-| filter | tenant_id == tenant-test AND status == PUBLISHED |
-| threshold | 0.78 |
-| topK | 3 |
-| returned_count | 0 |
-| expected_source | deployment-guide@v4 |
+| `query_id` | `retrieval-debug-017` |
+| `query` | "What conditions must be met before the service receives traffic?" |
+| `tenant` | `tenant-test` |
+| `index_generation` | `kb-test-2026-11-28` |
+| `embedding_model` | `embedding-v3` |
+| `filter` | `tenant_id == tenant-test AND status == PUBLISHED` |
+| `threshold` | `0.78` |
+| `topK` | `3` |
+| `returned_count` | `0` |
+| `expected_source` | `deployment-guide@v4` |
 
-Các giá trị trong bảng là fixture minh họa. Dùng ID giả lập trong log test; không ghi raw query, source text hoặc định danh người dùng nhạy cảm vào metric label.
+The values in this table are illustrative fixtures. Use synthetic IDs in test logs; never record raw queries, source text, or sensitive user identifiers in metric labels.
 
-## 4. Cô lập threshold trước khi thay đổi topK và filter
+## 4. Isolating the Threshold Before Changing `topK` and Filters
 
-Đầu tiên kiểm tra retrieval trên một corpus test có kiểm soát, dùng filter hợp lệ và topK đủ rộng. Hạ threshold về mức baseline theo hợp đồng của adapter để quan sát candidate, sau đó tăng dần và ghi lại số lượng cùng chất lượng kết quả.
+First check retrieval on a controlled test corpus using a valid filter and a sufficiently wide `topK`. Lower the threshold to the baseline per the adapter's contract to observe candidates, then raise it incrementally and record both result counts and quality.
 
-Ví dụ cấu hình Spring AI:
+Example Spring AI configuration:
 
 ```java
 SearchRequest request = SearchRequest.builder()
@@ -81,80 +81,80 @@ SearchRequest request = SearchRequest.builder()
 List<Document> candidates = vectorStore.similaritySearch(request);
 ```
 
-Đây là baseline chẩn đoán minh họa theo API SearchRequest; hãy xác nhận ý nghĩa threshold và score mapping của đúng Spring AI adapter/provider đang dùng. Một số vector database trả distance, một số adapter chuẩn hóa thành similarity score. Không so sánh trực tiếp score giữa hai provider nếu chưa xác minh cách chuyển đổi.
+This is an illustrative diagnostic baseline using the `SearchRequest` API; confirm the threshold meaning and score mapping of the exact Spring AI adapter/provider in use. Some vector databases return distance, while some adapters normalize it into a similarity score. Do not compare scores directly across two providers without verifying the conversion.
 
-Nếu baseline trả candidate có liên quan nhưng cấu hình threshold hiện tại không trả chúng, threshold là nguyên nhân có khả năng cao. Nếu baseline vẫn không có candidate, tiếp tục kiểm tra filter, index, embedding và query thay vì giảm threshold mãi.
+If the baseline returns relevant candidates while the current threshold configuration does not, the threshold is a highly likely cause. If the baseline still returns no candidates, investigate filters, index, embeddings, and query next instead of endlessly lowering the threshold.
 
-### Bảng thử threshold
+### Threshold Sweep Table
 
-Chạy cùng query, cùng index, cùng filter và topK; chỉ thay threshold:
+Run the same query, index, filter, and `topK`, varying only the threshold:
 
-| Threshold thử | Số kết quả | Số kết quả relevant | Nhận xét |
+| Tested Threshold | Result Count | Relevant Result Count | Observation |
 |---:|---:|---:|---|
-| 0.00 | 20 | 8 | Candidate rộng để quan sát |
-| 0.45 | 16 | 8 | Giữ đủ evidence, có nhiễu |
-| 0.60 | 11 | 7 | Có thể phù hợp sau khi đánh giá thêm |
-| 0.75 | 3 | 2 | Một evidence quan trọng đã bị loại |
-| 0.88 | 0 | 0 | Ngưỡng quá nghiêm ngặt với query này |
+| 0.00 | 20 | 8 | Broad candidate pool for inspection |
+| 0.45 | 16 | 8 | Retains full evidence, includes noise |
+| 0.60 | 11 | 7 | Potentially suitable after further evaluation |
+| 0.75 | 3 | 2 | One critical piece of evidence was dropped |
+| 0.88 | 0 | 0 | Threshold too strict for this query |
 
-Số liệu trên chỉ minh họa cách đọc kết quả, không phải khuyến nghị threshold chung. Cần đánh giá nhiều query và nhiều nhóm intent; một ngưỡng phù hợp cho câu hỏi định nghĩa có thể quá cao với query dài, đa ngôn ngữ hoặc câu hỏi troubleshooting.
+These figures only illustrate how to read results, not a universal threshold recommendation. Evaluate across many queries and intent groups; a threshold suited to definitional questions may be too high for long, multilingual, or troubleshooting queries.
 
-## 5. Chọn threshold bằng dữ liệu đánh giá
+## 5. Choosing Thresholds Using Evaluation Data
 
-Threshold nên được chọn trên development/validation set có relevance judgments. Với mỗi query, chạy retrieval ở nhiều ngưỡng và tính các metric:
+Thresholds should be chosen on a development/validation set with relevance judgments. For each query, run retrieval at multiple thresholds and compute metrics:
 
-- Recall@k hoặc Evidence Recall@k để xem có giữ được các tài liệu cần thiết.
-- Precision@k để đo mức nhiễu trong danh sách.
-- MRR/nDCG để đo vị trí các kết quả liên quan.
-- Empty-result rate để phát hiện query bị loại hết.
-- Context token count và latency để đánh giá chi phí.
+- Recall@k or Evidence Recall@k to verify required documents are retained.
+- Precision@k to measure noise in the list.
+- MRR/nDCG to measure the ranking position of relevant results.
+- Empty-result rate to detect queries losing all candidates.
+- Context token count and latency to evaluate cost.
 
-Không tối ưu precision bằng cách tăng threshold đến mức bỏ mất bằng chứng quan trọng. Với RAG, false negative có thể khiến model không có căn cứ trả lời; false positive có thể đưa tài liệu nhiễu vào prompt. Cần chọn trade-off theo mức độ rủi ro và kiểu câu hỏi.
+Do not optimize precision by raising the threshold to the point of dropping critical evidence. In RAG, false negatives can leave the model without grounding to answer; false positives can inject noisy documents into the prompt. Choose the trade-off based on risk level and question type.
 
-Nên báo cáo theo slice:
+Report metrics by slice:
 
-| Nhóm query | Vì sao cần tách |
+| Query Group | Why Split |
 |---|---|
-| Câu hỏi ngắn/định nghĩa | Query thường có tín hiệu ngữ nghĩa trực tiếp |
-| Câu hỏi dài/nhiều điều kiện | Embedding có thể phân tán trọng tâm |
-| Mã lỗi/API/identifier | Exact token hoặc keyword search có thể quan trọng hơn similarity |
-| Tiếng Việt và đa ngôn ngữ | Chất lượng embedding và normalization có thể khác |
-| Follow-up hội thoại | Query rewrite và history ảnh hưởng score |
-| Câu hỏi nhiều nguồn | Cần đủ nhiều evidence thay vì một kết quả đầu tiên |
+| Short/definitional questions | Queries typically carry direct semantic signal |
+| Long/multi-condition questions | Embeddings may dilute focus |
+| Error codes/APIs/identifiers | Exact token or keyword search may matter more than similarity |
+| Vietnamese and multilingual | Embedding quality and normalization may differ |
+| Conversational follow-ups | Query rewriting and history affect scores |
+| Multi-source questions | Require broad evidence rather than just one top result |
 
-Nếu các nhóm có phân bố score khác nhau, một threshold toàn cục có thể không phù hợp. Có thể cân nhắc threshold theo loại truy vấn hoặc retriever, nhưng policy phải đơn giản, được kiểm thử và không làm giảm khả năng giải thích.
+If groups exhibit different score distributions, one global threshold may be unsuitable. Consider per-query-type or per-retriever thresholds, keeping the policy simple, tested, and explainable.
 
-## 6. Chẩn đoán topK quá nhỏ
+## 6. Diagnosing `topK` Too Small
 
-Nếu retrieval có một hoặc hai kết quả đúng nhưng câu trả lời vẫn thiếu thông tin, kiểm tra xem bằng chứng cần thiết có nằm ngoài topK hay không. Tăng topK trong môi trường test, giữ nguyên threshold/filter và quan sát thứ hạng.
+If retrieval returns one or two valid results yet the answer still lacks information, check whether the required evidence lies beyond `topK`. Increase `topK` in a test environment while keeping threshold and filters fixed, and observe the rankings.
 
-Ví dụ:
+Example:
 
-| topK | Kết quả relevant trong danh sách | Evidence cần thiết có đủ? |
+| `topK` | Relevant Results in List | Sufficient Required Evidence? |
 |---:|---:|---|
-| 2 | 2 | Không, thiếu đoạn rollback |
-| 5 | 4 | Có, đủ các điều kiện chính |
-| 10 | 6 | Có, nhưng thêm tài liệu ít liên quan |
-| 20 | 7 | Coverage tăng ít, context nhiễu và tốn token hơn |
+| 2 | 2 | No, missing the rollback passage |
+| 5 | 4 | Yes, covers the main conditions |
+| 10 | 6 | Yes, though adds less relevant documents |
+| 20 | 7 | Small coverage gain, noisier context and more tokens |
 
-Nếu tăng topK làm xuất hiện các chunk có evidence cần thiết, topK ban đầu quá nhỏ. Nếu kết quả vẫn thiếu, có thể query transformation, filter, embedding hoặc index đang có vấn đề.
+If increasing `topK` surfaces chunks with the required evidence, the initial `topK` was too small. If results are still missing, query transformation, filters, embeddings, or the index may be at fault.
 
-### Phân biệt candidate topK và final topK
+### Distinguishing Candidate `topK` and Final `topK`
 
-Trong pipeline có reranker, cần cấu hình hai giới hạn:
+In a pipeline with a reranker, configure two limits:
 
-- Candidate topK: số lượng kết quả retriever chuyển cho reranker.
-- Final topK: số lượng tài liệu được chọn sau rerank để đưa vào context.
+- Candidate `topK`: number of results the retriever passes to the reranker.
+- Final `topK`: number of documents selected after reranking to place into context.
 
-Ví dụ candidate topK 30, final topK 6. Nếu candidate topK chỉ bằng 3, reranker không thể chọn một chunk tốt ở vị trí thứ 4. Nếu final topK quá lớn, context có thể vượt token budget và làm giảm chất lượng generation.
+For example, candidate `topK` 30, final `topK` 6. If candidate `topK` is only 3, the reranker cannot pick a strong chunk sitting at rank 4. If final `topK` is too large, context can exceed the token budget and degrade generation quality.
 
-Không chỉ tăng topK để sửa mọi lỗi. Khi tăng, theo dõi số token context, độ trễ, chi phí rerank và mức độ trùng lặp. Cần deduplicate các chunk cùng nguồn và ưu tiên đa dạng evidence khi câu hỏi yêu cầu nhiều phần.
+Do not merely raise `topK` to fix every issue. When raising it, monitor context tokens, latency, reranking cost, and duplication levels. Deduplicate chunks from the same source and prioritize evidence diversity when questions span multiple parts.
 
-## 7. Kiểm tra filter sai field hoặc sai kiểu dữ liệu
+## 7. Checking Filter Field Name or Data Type Mismatches
 
-Metadata filter thường gây ra kết quả rỗng dù vector search có thể tìm được nội dung liên quan. Nguyên nhân thường nằm ở tên field, kiểu dữ liệu, giá trị hoặc logic biểu thức.
+Metadata filters frequently cause empty results even when vector search can locate relevant content. The cause usually lies in field names, data types, values, or expression logic.
 
-Ví dụ metadata thực tế:
+Example actual metadata:
 
 ```json
 {
@@ -166,33 +166,33 @@ Ví dụ metadata thực tế:
 }
 ```
 
-Filter phải dùng đúng tên và đúng kiểu:
+Filters must use the exact names and types:
 
-| Field | Kiểu thực tế | Điều kiện đúng ví dụ | Điều kiện dễ sai |
+| Field | Actual Type | Example Valid Condition | Error-Prone Condition |
 |---|---|---|---|
-| tenant_id | String | tenant_id == "tenant-a" | tenant_id == tenant-a không có quote |
-| status | String | status == "PUBLISHED" | status == true |
-| revision | Number | revision >= 12 | revision >= "12" |
-| is_public | Boolean | is_public == true | is_public == "true" |
-| published_at_epoch | Number | published_at_epoch >= 1795824000 | So sánh với chuỗi ISO nếu field là number |
+| `tenant_id` | String | `tenant_id == "tenant-a"` | `tenant_id == tenant-a` without quotes |
+| `status` | String | `status == "PUBLISHED"` | `status == true` |
+| `revision` | Number | `revision >= 12` | `revision >= "12"` |
+| `is_public` | Boolean | `is_public == true` | `is_public == "true"` |
+| `published_at_epoch` | Number | `published_at_epoch >= 1795824000` | Comparing against ISO string when field is numeric |
 
-Một field có thể được lưu thành string trong vector store dù ứng dụng ban đầu tạo metadata dạng number. Hãy kiểm tra schema và giá trị thực tế đã được ghi vào backend, không chỉ kiểm tra object Document trước indexing.
+A field may be stored as a string in the vector store even though the application originally built the metadata as a number. Inspect the schema and actual values written to the backend, not only the `Document` object prior to indexing.
 
-### Các lỗi kiểu dữ liệu thường gặp
+### Common Data Type Errors
 
-- Số nguyên được lưu thành chuỗi: "12" thay vì 12.
-- Boolean được lưu thành chuỗi: "true" thay vì true.
-- Timestamp có lúc là epoch seconds, lúc là epoch milliseconds hoặc ISO-8601 string.
-- Một field có tài liệu lưu null, tài liệu khác không có field.
-- Tags là list ở nguồn nhưng bị flatten thành chuỗi phân cách dấu phẩy.
-- Tên metadata không nhất quán: tenantId, tenant_id và tenant.
-- Giá trị status khác chữ hoa/thường: PUBLISHED, Published, published.
+- Integers stored as strings: `"12"` instead of `12`.
+- Booleans stored as strings: `"true"` instead of `true`.
+- Timestamps inconsistently stored as epoch seconds, epoch milliseconds, or ISO-8601 strings.
+- A field stored as `null` on some documents and omitted on others.
+- Tags stored as a list at source but flattened into a comma-separated string.
+- Inconsistent metadata names: `tenantId`, `tenant_id`, and `tenant`.
+- Status values differing in letter case: `PUBLISHED`, `Published`, `published`.
 
-Không nên dựa vào việc một backend tự ép kiểu. Cách chuyển đổi có thể khác giữa provider hoặc version và có thể làm query lỗi hoặc không match.
+Do not rely on automatic backend type coercion. Conversion behavior can differ across providers or versions and can cause queries to fail or miss matches.
 
-## 8. Dùng FilterExpressionBuilder để tránh ghép chuỗi tùy tiện
+## 8. Using `FilterExpressionBuilder` to Avoid Arbitrary String Concatenation
 
-Spring AI hỗ trợ biểu diễn filter qua FilterExpression và FilterExpressionBuilder. Dùng builder với giá trị có kiểu giúp code dễ đọc và giảm lỗi quote/format khi dựng điều kiện.
+Spring AI supports representing filters via `FilterExpression` and `FilterExpressionBuilder`. Using the builder with typed values makes code readable and reduces quoting/formatting errors when constructing conditions.
 
 ```java
 import org.springframework.ai.vectorstore.SearchRequest;
@@ -219,67 +219,67 @@ SearchRequest request = SearchRequest.builder()
 List<Document> results = vectorStore.similaritySearch(request);
 ```
 
-Ví dụ minh họa kiểu dữ liệu mong muốn. Hãy kiểm tra import/package và các operator được hỗ trợ trong đúng phiên bản Spring AI và vector store adapter. Không phải mọi backend đều hỗ trợ mọi toán tử hoặc mọi kiểu metadata. Nếu backend không hỗ trợ biểu thức đó, adapter có thể báo lỗi hoặc giới hạn khả năng filter.
+This example illustrates the intended data types. Check imports/packages and supported operators in your exact Spring AI version and vector store adapter. Not every backend supports every operator or every metadata type. If the backend does not support an expression, the adapter may throw an error or limit filtering capabilities.
 
-Không nối trực tiếp giá trị do người dùng gửi vào filter expression string. Tenant và ACL phải lấy từ security context phía server; các giá trị query nghiệp vụ cần được validate theo schema. Filter builder không thay thế authorization.
+Never concatenate user-supplied values directly into a filter expression string. Tenant and ACLs must come from the server-side security context; business query values must be schema-validated. A filter builder does not replace authorization.
 
-## 9. Kiểm tra tên field, operator và logic AND/OR
+## 9. Checking Field Names, Operators, and `AND`/`OR` Logic
 
-Một filter có thể hợp lệ về cú pháp nhưng sai logic:
+A filter may be syntactically valid yet logically wrong:
 
 ```text
 tenant_id == "tenant-a" AND status == "PUBLISHED" OR is_public == true
 ```
 
-Nếu không có ngoặc, cách nhóm AND/OR phụ thuộc precedence của parser/backend. Biểu thức trên có thể cho phép tài liệu public của tenant khác lọt vào tập kết quả nếu policy dự kiến yêu cầu tenant-a cho mọi trường hợp.
+Without parentheses, `AND`/`OR` grouping depends on parser/backend precedence. The expression above could let public documents from another tenant leak into results if the policy intends `tenant-a` in all cases.
 
-Hãy viết rõ nhóm điều kiện:
+Explicitly parenthesize grouped conditions:
 
 ```text
 (tenant_id == "tenant-a") AND
 (status == "PUBLISHED" OR is_public == true)
 ```
 
-Đây chỉ là ví dụ logic; với dữ liệu nhiều tenant, không được để nhánh OR mở rộng ra ngoài phạm vi tenant trừ khi policy cho phép công khai xuyên tenant. Cần có test negative xác minh một tài liệu tenant-b không bao giờ xuất hiện.
+This is purely a logic example; for multi-tenant data, never allow an `OR` branch to expand beyond tenant scope unless policy explicitly permits cross-tenant public sharing. Include negative tests confirming a `tenant-b` document never appears.
 
-Kiểm tra thêm:
+Additional checks:
 
-- Field có được index/filterable trong backend không?
-- Field có đúng tên và đúng case không?
-- Operator eq, in, gte, lte có được adapter hỗ trợ không?
-- Giá trị list/array có đúng schema và đúng toán tử không?
-- Biểu thức có dùng ngoặc khi trộn AND/OR không?
-- Field có tồn tại trên mọi chunk hay chỉ trên Document gốc?
-- Filter được áp trước retrieval hay sau retrieval?
+- Is the field indexed/filterable in the backend?
+- Are the field name and casing exact?
+- Are `eq`, `in`, `gte`, and `lte` operators supported by the adapter?
+- Do list/array values match the schema and operator?
+- Does the expression use parentheses whenever mixing `AND`/`OR`?
+- Does the field exist on every chunk or only on the original `Document`?
+- Is the filter applied before retrieval or after retrieval?
 
-## 10. Phân biệt pre-filter và post-filter
+## 10. Distinguishing Pre-Filter and Post-Filter
 
-Một số vector store áp metadata filter trước khi tìm kiếm vector; một số cách triển khai có thể tìm candidate trước rồi lọc sau. Hành vi cụ thể phụ thuộc backend, index và adapter.
+Some vector stores apply metadata filters before vector search; some implementations fetch candidates first and filter afterward. Exact behavior depends on the backend, index, and adapter.
 
-| Cách áp dụng | Ảnh hưởng |
+| Application Mode | Impact |
 |---|---|
-| Pre-filter | Chỉ tìm trong tập document thỏa điều kiện; có thể trả đủ topK trong phạm vi đó nếu đủ dữ liệu |
-| Post-filter | Tìm candidate toàn cục rồi loại các document không khớp; kết quả cuối có thể ít hơn topK dù còn tài liệu hợp lệ ở ngoài candidate pool |
+| Pre-filter | Searches only among documents satisfying the conditions; can return a full `topK` within that scope if enough data exists |
+| Post-filter | Searches candidates globally and then discards non-matching documents; final results may be fewer than `topK` even when valid documents exist outside the candidate pool |
 
-Ví dụ post-filter: vector search lấy 10 candidate toàn corpus; chỉ 2 candidate thuộc tenant hiện tại nên kết quả còn 2. Trong khi đó, có thể còn nhiều tài liệu tenant hiện tại ở vị trí thấp hơn nhưng chưa lọt candidate pool.
+Post-filter example: vector search takes 10 candidates across the entire corpus; only 2 belong to the current tenant, leaving 2 results. Meanwhile, many more documents for the current tenant may rank slightly lower and miss the candidate pool.
 
-Không được bỏ filter quyền để tăng số kết quả. Hãy xác minh provider hỗ trợ pre-filter đúng cách, tăng candidate depth trong phạm vi đã lọc hoặc dùng backend/query strategy phù hợp. Nếu filter được thực hiện ở ứng dụng sau khi truy xuất, phải đảm bảo dữ liệu ngoài quyền không đi vào prompt, log hoặc cache.
+Never drop permission filters to boost result counts. Verify the provider supports pre-filtering properly, raise candidate depth within the filtered scope, or use an appropriate backend/query strategy. If filtering runs in the application after retrieval, ensure unauthorized data never enters prompts, logs, or caches.
 
-## 11. Kiểm tra metadata trên chính các chunk đã index
+## 11. Checking Metadata on the Indexed Chunks Themselves
 
-Metadata có thể đúng trên Document gốc nhưng mất hoặc sai sau chunking, mapping, serialization hay ingestion retry.
+Metadata can be right on the source `Document` yet get lost or altered after chunking, mapping, serialization, or ingestion retries.
 
-Với một source test, kiểm tra:
+For a test source, verify:
 
-1. Document đầu vào có đủ tenant_id, source_id, source_version, status và các field filter cần dùng.
-2. Sau splitter, mọi chunk giữ các metadata nguồn bắt buộc.
-3. Sau writer, backend lưu đúng kiểu dữ liệu và tên field.
-4. Sau đọc lại hoặc truy vấn metadata, giá trị vẫn đúng.
-5. Khi cập nhật source, chunk cũ được xóa hoặc đánh dấu inactive theo version policy.
+1. The input `Document` has `tenant_id`, `source_id`, `source_version`, `status`, and all required filter fields.
+2. After the splitter, every chunk retains mandatory source metadata.
+3. After the writer, the backend stores the right data types and field names.
+4. After reading back or querying metadata, values remain intact.
+5. When updating a source, old chunks are deleted or marked inactive per the version policy.
 
-Không chỉ kiểm tra một chunk. Một tài liệu dài có thể có chunk đầu mang metadata đầy đủ nhưng các chunk sau thiếu trường do custom transformer hoặc writer mapping.
+Do not inspect only a single chunk. A long document may have complete metadata on the first chunk while subsequent chunks miss fields due to a custom transformer or writer mapping.
 
-Ví dụ test metadata ở bước chunking:
+Example metadata test at the chunking step:
 
 ```java
 @Test
@@ -304,45 +304,45 @@ void everyChunkRetainsTypedFilterMetadata() {
 }
 ```
 
-Đây là test cho output splitter. Cần có integration test với vector store để xác nhận metadata không bị đổi kiểu khi serialize hoặc ghi index.
+This tests splitter output. You also need an integration test against the vector store to confirm metadata types are not altered during serialization or index writes.
 
-## 12. Quy trình cô lập nguyên nhân theo từng bước
+## 12. Step-by-Step Root Cause Isolation Workflow
 
-Thực hiện trên corpus test hoặc môi trường an toàn có dữ liệu giả:
+Run this in a test corpus or safe environment containing synthetic data:
 
-1. Chạy query với filter hợp lệ, threshold baseline và topK đủ rộng; lưu candidate/score.
-2. Giữ nguyên query/filter/topK, thay threshold để xem kết quả nào bị loại.
-3. Khôi phục threshold baseline, giữ filter và thay topK để xem evidence nằm ngoài cutoff hay không.
-4. Giữ query/threshold/topK, kiểm tra từng filter field riêng lẻ.
-5. So sánh filter builder với filter expression string tương đương nếu adapter hỗ trợ cả hai.
-6. Kiểm tra kiểu metadata đã lưu trong backend, không chỉ trong object Java.
-7. Kiểm tra pre-filter/post-filter và giới hạn candidate pool của provider.
-8. Chạy lại full pipeline gồm reranker và context selection để xác định tài liệu bị mất ở bước nào.
+1. Run the query with a valid filter, baseline threshold, and wide `topK`; record candidates and scores.
+2. Keep query/filter/`topK` fixed, vary threshold to see which results are dropped.
+3. Restore baseline threshold, keep filter fixed, and vary `topK` to see whether evidence lies beyond the cutoff.
+4. Keep query/threshold/`topK` fixed, test each filter field individually.
+5. Compare the filter builder against an equivalent filter expression string if the adapter supports both.
+6. Inspect metadata types stored in the backend, not only inside Java objects.
+7. Check pre-filter/post-filter behavior and provider candidate pool limits.
+8. Rerun the full pipeline including reranker and context selection to pinpoint which step drops documents.
 
-Không chạy truy vấn không filter trên dữ liệu thật để điều tra lỗi tenant. Nếu cần baseline không filter, chỉ dùng collection test có dữ liệu tổng hợp, không có dữ liệu nhạy cảm và không kết nối với nguồn production.
+Do not run unfiltered queries on live production data to investigate tenant bugs. If an unfiltered baseline is needed, use only a test collection containing synthetic data, free of sensitive information, and disconnected from production sources.
 
-## 13. Ma trận chẩn đoán nhanh
+## 13. Quick Diagnostic Matrix
 
-| Kết quả quan sát | Nguyên nhân có khả năng | Bước tiếp theo |
+| Observed Outcome | Likely Cause | Next Step |
 |---|---|---|
-| Không filter, threshold baseline có kết quả; thêm filter thì rỗng | Field/type/value hoặc logic filter sai | Kiểm tra metadata backend và test từng điều kiện |
-| Threshold baseline có kết quả; threshold hiện tại rỗng | Threshold quá cao hoặc score mapping khác giả định | Xem score distribution và hiệu chỉnh trên validation |
-| Tăng topK làm xuất hiện evidence bị thiếu | topK ban đầu quá nhỏ | Tăng candidate depth có kiểm soát, đánh giá cost/context |
-| Vector search có kết quả nhưng sau reranker rỗng | Reranker threshold hoặc mapping score sai | Log candidate và score trước/sau rerank |
-| Filter đúng trên một provider nhưng sai trên provider khác | Khác biệt adapter/operator/type/pre-filter | Viết contract test riêng cho từng backend |
-| Một số chunk không có tenant/status | Metadata không được kế thừa hoặc writer mapping lỗi | Sửa ingestion, reindex và kiểm tra coverage |
-| Retrieval có kết quả nhưng context rỗng | Context selector/token budget/allow-empty policy | Kiểm tra số document sau từng bước augmentation |
-| Cache hit trả kết quả cũ | Cache key thiếu ACL/index/pipeline revision | Sửa key, invalidation và re-authorization |
+| Baseline without filter has results; adding filter returns empty | Wrong filter field/type/value or logic | Inspect backend metadata and test each condition |
+| Baseline threshold has results; current threshold returns empty | Threshold too high or score mapping differs from assumption | Inspect score distribution and calibrate on validation |
+| Raising `topK` surfaces missing evidence | Initial `topK` too small | Increase candidate depth under control, evaluate cost/context |
+| Vector search has results, empty after reranker | Reranker threshold or wrong score mapping | Log candidates and scores before/after rerank |
+| Filter works on one provider but fails on another | Adapter/operator/type/pre-filter differences | Write contract tests per backend |
+| Some chunks lack tenant/status | Metadata not inherited or writer mapping error | Fix ingestion, reindex, and check coverage |
+| Retrieval has results, context is empty | Context selector/token budget/allow-empty policy | Count documents after each augmentation step |
+| Cache hit returns stale results | Cache key missing ACL/index/pipeline revision | Fix key, invalidation, and re-authorization |
 
-## 14. Ví dụ test hồi quy cho threshold và topK
+## 14. Example Regression Test for Threshold and `topK`
 
-Nên dùng qrels nhỏ với expected source/chunk ID để bảo đảm thay đổi cấu hình không làm mất bằng chứng quan trọng.
+Use a small qrels set with expected source/chunk IDs to ensure configuration changes do not drop critical evidence.
 
 ```java
 @Test
 void thresholdAndTopKKeepRequiredEvidence() {
     SearchRequest request = SearchRequest.builder()
-        .query("Điều kiện trước khi nhận traffic là gì?")
+        .query("What are the conditions before receiving traffic?")
         .topK(10)
         .similarityThreshold(0.0)
         .filterExpression(testTenantFilter())
@@ -357,107 +357,107 @@ void thresholdAndTopKKeepRequiredEvidence() {
 }
 ```
 
-Test trên chỉ xác minh source bắt buộc xuất hiện ở baseline. Một test riêng nên kiểm tra cấu hình production threshold/topK hiện hành cũng giữ được evidence. Nếu test chỉ dùng threshold 0.0, nó không phát hiện threshold production quá cao.
+The test above only verifies that the mandatory source appears at baseline. A separate test should check that the active production threshold/`topK` configuration also retains evidence. If tests only use threshold 0.0, they will miss an overly strict production threshold.
 
-Đối với threshold, có thể chạy một tập query có nhãn và assert các metric nằm trong giới hạn chấp nhận. Tránh assert score tuyệt đối của một backend nếu score mapping không ổn định giữa version; thay vào đó, kiểm tra ranking, relevant result và metric trên cùng provider/version đã pin.
+For thresholds, run a labeled query set and assert metrics fall within acceptable bounds. Avoid asserting exact raw scores from a backend if score mapping is unstable across versions; instead, verify rankings, relevant results, and metrics on a pinned provider/version.
 
-## 15. Kiểm tra filter bằng dữ liệu có kiểu rõ ràng
+## 15. Testing Filters with Strictly Typed Data
 
-Tạo fixture gồm tài liệu thuộc tenant-a và tenant-b, trạng thái PUBLISHED/DRAFT, revision số và is_public boolean. Kiểm tra:
+Create a fixture containing documents for `tenant-a` and `tenant-b`, `PUBLISHED`/`DRAFT` statuses, numeric revisions, and boolean `is_public`. Verify:
 
-| Query filter | Kết quả mong đợi |
+| Query Filter | Expected Result |
 |---|---|
-| tenant-a AND PUBLISHED | Chỉ tài liệu đã publish của tenant-a |
-| tenant-a AND revision >= 10 | Chỉ tài liệu tenant-a có revision số từ 10 |
-| tenant-a AND is_public == true | Chỉ tài liệu public trong phạm vi tenant-a nếu policy yêu cầu tenant isolation |
-| tenant-b | Không xuất hiện trong kết quả của principal tenant-a |
-| status == "published" | Không match PUBLISHED nếu backend so sánh phân biệt hoa/thường |
-| revision >= "10" | Bị từ chối hoặc không match nếu field là Number; không phụ thuộc implicit cast |
+| `tenant-a AND PUBLISHED` | Only published documents for `tenant-a` |
+| `tenant-a AND revision >= 10` | Only `tenant-a` documents with numeric revision >= 10 |
+| `tenant-a AND is_public == true` | Only public documents within `tenant-a` if policy requires tenant isolation |
+| `tenant-b` | Never appears in results for a `tenant-a` principal |
+| `status == "published"` | Does not match `PUBLISHED` if backend compares case-sensitively |
+| `revision >= "10"` | Rejected or no match if field is Number; do not rely on implicit casts |
 
-Nếu ứng dụng cho phép public document dùng chung giữa tenant, hãy mô hình hóa điều đó bằng policy rõ ràng và test riêng. Không dùng một nhánh OR chung chung khiến tài liệu public vô tình bỏ qua trạng thái, nguồn hoặc các điều kiện khác.
+If the application permits shared public documents across tenants, model that with an explicit policy and test it separately. Never use a loose `OR` branch that lets public documents bypass status, source, or other constraints.
 
-## 16. Xử lý khi retrieval trả rỗng
+## 16. Handling Empty Retrieval Results
 
-Không nên để model tự điền câu trả lời khi context rỗng hoặc toàn bộ candidate đã bị loại. Khi retrieval không tìm thấy bằng chứng:
+Do not let the model fabricate an answer when context is empty or all candidates were filtered out. When retrieval finds no evidence:
 
-- Trả lời rõ rằng kho tài liệu hiện tại chưa cung cấp đủ bằng chứng.
-- Có thể hỏi người dùng làm rõ query nếu câu hỏi mơ hồ.
-- Có thể đề xuất nguồn hoặc phạm vi khác chỉ khi người dùng có quyền truy cập.
-- Ghi nhận reason code như NO_CANDIDATES, FILTER_NO_MATCH, THRESHOLD_REJECTED hoặc INDEX_NOT_READY.
-- Không tự động bỏ tenant/ACL filter hoặc hạ threshold production mà không có policy.
-- Không dùng context cache hoặc answer cache cũ để che lấp retrieval failure.
+- State clearly that the current knowledge base does not provide enough evidence.
+- Optionally ask the user to clarify the query if the question is ambiguous.
+- Optionally suggest other sources or scopes only if the user is authorized to access them.
+- Log reason codes such as `NO_CANDIDATES`, `FILTER_NO_MATCH`, `THRESHOLD_REJECTED`, or `INDEX_NOT_READY`.
+- Never automatically drop tenant/ACL filters or lower production thresholds without policy approval.
+- Never mask a retrieval failure using stale context caches or answer caches.
 
-Trong Spring AI, context augmenter có thể được cấu hình để xử lý trường hợp context rỗng theo policy. Cần quyết định rõ ứng dụng muốn từ chối generation, trả thông báo không đủ dữ liệu hay dùng fallback đã kiểm soát. Không để một câu trả lời tự tin được tạo từ lịch sử hoặc kiến thức mô hình khi sản phẩm yêu cầu grounded answer.
+In Spring AI, the context augmenter can be configured to handle empty context per policy. Decide explicitly whether the application refuses generation, returns an insufficient-data message, or uses a controlled fallback. Never allow a confident answer generated from chat history or parametric knowledge when the product requires grounded answers.
 
-## 17. Quan sát retrieval để lần sau tìm nguyên nhân nhanh hơn
+## 17. Observing Retrieval for Faster Future Root Cause Analysis
 
-Ghi số liệu theo từng giai đoạn, tránh chỉ log tổng số kết quả cuối:
+Record stage-by-stage metrics rather than logging only the final total count:
 
-| Metric/log field | Ý nghĩa |
+| Metric/Log Field | Meaning |
 |---|---|
-| retrieval_candidate_count | Số candidate từ vector/keyword store |
-| retrieval_after_filter_count | Số candidate sau filter nếu đo được riêng |
-| retrieval_after_threshold_count | Số kết quả sau threshold |
-| retrieval_after_rerank_count | Số kết quả sau reranker |
-| context_document_count | Số tài liệu thực sự đưa vào context |
-| requested_top_k / candidate_top_k / final_top_k | Các cutoff ở từng tầng |
-| threshold_config | Ngưỡng và adapter/config version |
-| filter_schema_version | Phiên bản metadata/filter policy |
-| empty_result_reason | Lý do trả rỗng theo stage |
-| score histogram | Phân bố score đã được chuẩn hóa theo adapter |
-| query/index/pipeline version | Khả năng tái hiện kết quả |
+| `retrieval_candidate_count` | Candidates from vector/keyword store |
+| `retrieval_after_filter_count` | Candidates after filter if measurable separately |
+| `retrieval_after_threshold_count` | Results after threshold |
+| `retrieval_after_rerank_count` | Results after reranker |
+| `context_document_count` | Documents actually placed into context |
+| `requested_top_k` / `candidate_top_k` / `final_top_k` | Cutoffs at each layer |
+| `threshold_config` | Threshold and adapter/config version |
+| `filter_schema_version` | Metadata/filter policy version |
+| `empty_result_reason` | Empty-result reason per stage |
+| `score histogram` | Score distribution normalized per adapter |
+| `query/index/pipeline version` | Result reproducibility |
 
-Không đưa raw query, source text, tenant ID hoặc user ID có độ cardinality cao vào metric label. Có thể dùng trace ID và identifier giả danh trong log có quyền truy cập hạn chế. Với score, ghi rõ provider, metric và adapter version để người đọc không so sánh nhầm các thang đo.
+Do not place raw queries, source text, or high-cardinality tenant IDs or user IDs in metric labels. Use trace IDs and pseudonymized identifiers in restricted-access logs. For scores, explicitly record the provider, metric, and adapter version so readers do not compare incompatible scales.
 
-## 18. Các lỗi triển khai thường gặp
+## 18. Common Implementation Mistakes
 
-| Lỗi | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Đặt threshold cao theo một query mẫu | Nhiều nhóm query bị rỗng | Chọn ngưỡng trên validation có nhãn |
-| Nghĩ score mọi vector store cùng thang đo | Chọn sai threshold | Kiểm tra score mapping của adapter/provider |
-| topK bằng final context count | Reranker thiếu candidate tốt | Tách candidate topK và final topK |
-| Tăng topK mà không theo dõi token | Context quá lớn, tăng latency/cost | Đo context budget và rerank/deduplicate |
-| Filter so sánh number với string | Không match hoặc backend báo lỗi | Chuẩn hóa metadata schema và test kiểu |
-| Field metadata thiếu trên một số chunk | Chỉ một phần tài liệu được truy xuất | Validate metadata trước writer và reindex |
-| OR làm bỏ qua tenant condition | Rò rỉ cross-tenant | Dùng ngoặc và test negative theo tenant |
-| Dùng filter string ghép từ input | Lỗi quote hoặc filter injection | Dùng expression builder và validate value |
-| Chỉ test object Document trước index | Không phát hiện backend serialize sai kiểu | Integration test đọc/truy vấn metadata thực tế |
-| Tắt filter production để debug | Có thể truy xuất dữ liệu ngoài quyền | Dùng fixture cô lập và principal test |
-| Không phân biệt retrieval rỗng với context rỗng | Tìm sai tầng gây lỗi | Đếm kết quả sau từng bước pipeline |
+| Setting a high threshold from one sample query | Many query groups return empty | Select thresholds on labeled validation data |
+| Assuming all vector store scores share one scale | Wrong threshold chosen | Check adapter/provider score mapping |
+| Setting `topK` equal to final context count | Reranker lacks strong candidates | Separate candidate `topK` from final `topK` |
+| Raising `topK` without tracking tokens | Context bloated, higher latency/cost | Measure context budget and rerank/deduplicate |
+| Filter compares number with string | No match or backend error | Standardize metadata schema and test types |
+| Metadata field missing on some chunks | Only part of a document is retrieved | Validate metadata before writer and reindex |
+| `OR` bypasses tenant condition | Cross-tenant leakage | Use parentheses and per-tenant negative tests |
+| Building filter strings from concatenated input | Quoting errors or filter injection | Use expression builders and validate values |
+| Testing only `Document` objects before indexing | Misses backend serialization type changes | Integration tests reading/querying actual metadata |
+| Disabling production filters to debug | May retrieve unauthorized data | Use isolated fixtures and test principals |
+| Not separating empty retrieval from empty context | Investigates the wrong layer | Count documents after each pipeline step |
 
-## 19. Quy trình khắc phục có kiểm soát
+## 19. Controlled Remediation Workflow
 
-1. Chọn query và corpus fixture có kết quả mong đợi.
-2. Ghi lại principal, tenant, index generation, embedding version, filter, threshold và topK.
-3. Chạy baseline an toàn với filter test hợp lệ và threshold baseline để quan sát candidate.
-4. Thay riêng threshold, đo số lượng và relevance của candidate bị loại.
-5. Khôi phục threshold, thay riêng topK và kiểm tra evidence ở ngoài cutoff.
-6. Kiểm tra từng filter field, operator, kiểu dữ liệu và logic AND/OR.
-7. Xác minh metadata sau chunking và sau khi ghi vector store.
-8. Kiểm tra pre-filter/post-filter cùng hành vi của adapter/provider.
-9. Chạy lại reranker/context selection và đo số document thực sự vào prompt.
-10. Chọn threshold/topK trên validation set, ghi pipeline version và thêm regression test.
-11. Triển khai canary, theo dõi empty-result rate, recall, latency, token và chi phí.
-12. Giữ tenant/ACL enforcement trong mọi lần chạy; không dùng bỏ filter quyền làm phương pháp chẩn đoán production.
+1. Select a query and corpus fixture with expected results.
+2. Record principal, tenant, index generation, embedding version, filter, threshold, and `topK`.
+3. Run a safe baseline with a valid test filter and baseline threshold to observe candidates.
+4. Vary threshold alone, measuring count and relevance of dropped candidates.
+5. Restore threshold, vary `topK` alone, and inspect evidence beyond the cutoff.
+6. Verify each filter field, operator, data type, and `AND`/`OR` logic.
+7. Verify metadata after chunking and after writing to the vector store.
+8. Check pre-filter/post-filter behavior alongside adapter/provider behavior.
+9. Rerun reranker/context selection and measure documents actually entering the prompt.
+10. Choose threshold/`topK` on the validation set, record the pipeline version, and add regression tests.
+11. Deploy as a canary, monitoring empty-result rate, recall, latency, tokens, and cost.
+12. Preserve tenant/ACL enforcement in all runs; never drop permission filters as a production diagnostic technique.
 
-## 20. Checklist trước khi kết luận đã sửa lỗi
+## 20. Checklist Before Concluding the Fix Is Complete
 
-- Query có thể tái hiện và corpus/index snapshot đã được cố định.
-- Score được hiểu theo đúng adapter/provider và vector metric.
-- Threshold được chọn từ dữ liệu validation, không từ một ví dụ đơn lẻ.
-- Candidate topK và final topK được cấu hình riêng khi có reranker.
-- Metadata field name, type, value và index schema khớp với filter.
-- Filter expression có ngoặc và test AND/OR rõ ràng.
-- Tenant/ACL filter được tạo từ security context phía server.
-- Metadata đúng trên tất cả chunk và trong vector store thực tế.
-- Pre-filter/post-filter behavior đã được xác minh.
-- Số kết quả sau retrieval, threshold, rerank và context selection được quan sát riêng.
-- Empty context không dẫn đến câu trả lời thiếu bằng chứng.
-- Regression tests bao phủ threshold, topK, typed filter và cross-tenant negative case.
+- Query is reproducible and corpus/index snapshot is pinned.
+- Scores are interpreted according to the exact adapter/provider and vector metric.
+- Threshold is selected from validation data, not a single example.
+- Candidate `topK` and final `topK` are configured separately when a reranker exists.
+- Metadata field names, types, values, and index schema match the filter.
+- Filter expressions use explicit parentheses and clear `AND`/`OR` tests.
+- Tenant/ACL filters are constructed from server-side security context.
+- Metadata is accurate across all chunks and in the actual vector store.
+- Pre-filter/post-filter behavior has been verified.
+- Result counts after retrieval, threshold, rerank, and context selection are observed separately.
+- Empty context does not produce ungrounded answers.
+- Regression tests cover thresholds, `topK`, typed filters, and cross-tenant negative cases.
 
-Threshold, topK và metadata filter đều có thể làm thay đổi tập bằng chứng của RAG. Hãy cô lập từng yếu tố bằng một query có thể tái hiện, quan sát kết quả ở từng giai đoạn và kiểm tra metadata đã lưu trong vector store. Hiệu chỉnh bằng bộ đánh giá có nhãn, đồng thời giữ nguyên tenant và ACL enforcement trong mọi môi trường.
+Threshold, `topK`, and metadata filters can all alter RAG's evidence set. Isolate each factor using a reproducible query, observe results at every stage, and verify metadata persisted in the vector store. Calibrate using a labeled evaluation set while preserving tenant and ACL enforcement in every environment.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI Reference — Vector Stores](https://docs.spring.io/spring-ai/reference/api/vectordbs.html)
 - [Spring AI API — SearchRequest](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/vectorstore/SearchRequest.html)

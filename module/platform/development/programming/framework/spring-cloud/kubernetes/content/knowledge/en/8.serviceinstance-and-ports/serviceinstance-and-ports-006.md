@@ -1,35 +1,35 @@
-# Nhận diện kết nối an toàn và thông tin HTTPS
+# Detecting secure connections and HTTPS metadata
 
-## Mục tiêu trong chương ServiceInstance và cổng
+## Objectives in the ServiceInstance and Ports chapter
 
-Trong module **SPRING_CLOUD_KUBERNETES**, ứng dụng Spring dùng DiscoveryClient để tìm nơi phục vụ request trên Kubernetes. Tìm được host và cổng mới giải quyết phần địa chỉ. Ứng dụng còn phải biết cổng đó nhận HTTP hay HTTPS, bên nào kết thúc TLS và HTTP client có xác minh được chứng thư của bên nhận hay không.
+In the **SPRING_CLOUD_KUBERNETES** module, a Spring application uses `DiscoveryClient` to locate where requests are served on Kubernetes. Finding the host and port only solves the address part. The application must also know whether that port expects HTTP or HTTPS, which component terminates TLS, and whether the HTTP client can verify the receiver's certificate.
 
-Bài học tập trung vào thông tin HTTPS của `ServiceInstance`, mối liên hệ giữa giao thức và cổng, cùng cách kiểm chứng một kết nối trong triển khai thực tế. Sau bài này, bạn có thể:
+This lesson focuses on the HTTPS metadata of `ServiceInstance`, the relationship between protocol and port, and how to verify a connection in an actual deployment. After this lesson, you will be able to:
 
-- Đọc đồng thời host, port, URI và cờ `isSecure()` để hiểu địa chỉ được discovery công bố.
-- Khai báo tín hiệu HTTPS nhất quán với listener thật của ứng dụng.
-- Phân biệt HTTPS tại Pod, HTTPS tại Ingress và mã hóa do service mesh đảm nhiệm.
-- Khoanh vùng lỗi chọn cổng, lỗi TLS, lỗi chứng thư và lỗi phân quyền Kubernetes API.
+- Read `host`, `port`, `URI`, and the `isSecure()` flag together to understand the address published by discovery.
+- Declare HTTPS signals consistently with the application's actual listener.
+- Distinguish HTTPS at the Pod, HTTPS at the Ingress, and encryption handled by a service mesh.
+- Isolate port-selection errors, TLS errors, certificate errors, and Kubernetes API permission errors.
 
-Các ví dụ giả định namespace `learning`, một ứng dụng gọi tên `checkout` và ứng dụng được gọi tên `catalog`. Đây là tên minh họa. Những đoạn YAML dưới đây là nội dung cấu hình được trình bày trong bài, không phải yêu cầu thay đổi một cluster đang chạy. Trước khi áp dụng, đối chiếu tài liệu với đúng phiên bản Spring Cloud Kubernetes và Spring Boot của dự án.
+The examples assume a `learning` namespace, a caller application named `checkout`, and a callee application named `catalog`. These are illustrative names. The YAML snippets below present configuration examples in the lesson, not a request to modify a running cluster. Before applying them, verify the documentation for your project's exact Spring Cloud Kubernetes and Spring Boot versions.
 
-## 1. Đọc thông tin HTTPS từ ServiceInstance
+## 1. Reading HTTPS metadata from ServiceInstance
 
-`ServiceInstance` là mô tả một địa chỉ dịch vụ do hệ thống discovery trả về. Những phương thức cần quan tâm gồm:
+`ServiceInstance` describes a service address returned by the discovery system. The methods to inspect include:
 
-| Phương thức | Thông tin đọc được | Cách dùng trong bài |
+| Method | Information Read | Usage in This Lesson |
 |---|---|---|
-| `getServiceId()` | Định danh dịch vụ | Kiểm tra đang tìm đúng `catalog` |
-| `getHost()` | Host của instance | Xác định client gọi DNS hay địa chỉ IP |
-| `getPort()` | Cổng của instance | Đối chiếu với listener đích |
-| `isSecure()` | Cờ cho biết cổng được mô tả là dùng HTTPS | Hiểu cách client nên chọn giao thức |
-| `getUri()` | URI của instance | Đọc scheme, host và port cùng nhau |
-| `getScheme()` | Scheme khi implementation cung cấp | Hữu ích để đối chiếu; interface cho phép giá trị mặc định `null` |
-| `getMetadata()` | Các cặp metadata | Bổ sung ngữ cảnh khi chẩn đoán |
+| `getServiceId()` | Service identifier | Confirm we are looking up `catalog` |
+| `getHost()` | Instance host | Identify whether the client calls DNS or an IP address |
+| `getPort()` | Instance port | Cross-check with the target listener |
+| `isSecure()` | Flag indicating the port is described as using HTTPS | Understand how the client should pick the protocol |
+| `getUri()` | Instance URI | Read scheme, host, and port together |
+| `getScheme()` | Scheme when provided by the implementation | Useful for comparison; the interface allows a default `null` |
+| `getMetadata()` | Metadata key-value pairs | Add context when troubleshooting |
 
-Đây là các thành phần của [hợp đồng ServiceInstance trong Spring Cloud Commons](https://github.com/spring-cloud/spring-cloud-commons/blob/main/spring-cloud-commons/src/main/java/org/springframework/cloud/client/ServiceInstance.java). Không suy ra rằng mọi implementation đều trả metadata giống nhau.
+These belong to the [ServiceInstance contract in Spring Cloud Commons](https://github.com/spring-cloud/spring-cloud-commons/blob/main/spring-cloud-commons/src/main/java/org/springframework/cloud/client/ServiceInstance.java). Do not assume every implementation returns identical metadata.
 
-Ví dụ một địa chỉ được biểu diễn như sau:
+Example of a represented address:
 
 ```text
 serviceId = catalog
@@ -39,23 +39,23 @@ secure    = true
 uri       = https://10.42.2.17:8443
 ```
 
-Dữ liệu trên cho biết client được hướng dẫn dùng HTTPS tới `10.42.2.17:8443`. Nó chưa chứng minh listener đang chạy, chứng thư còn hạn, CA được tin cậy hay địa chỉ IP có trong Subject Alternative Name của chứng thư.
+The data above tells the client to use HTTPS to `10.42.2.17:8443`. It does not prove the listener is running, the certificate is unexpired, the CA is trusted, or the IP address appears in the certificate's Subject Alternative Name.
 
-Cần tách ba câu hỏi khi đọc kết quả discovery:
+Separate three questions when reading discovery results:
 
-1. **Địa chỉ có đúng không?** Host và cổng có trỏ tới listener cần gọi không?
-2. **Giao thức có đúng không?** Listener đó nhận HTTP hay TLS cho HTTPS?
-3. **Danh tính có được xác minh không?** Client có kiểm tra chuỗi chứng thư và tên đích thành công không?
+1. **Is the address right?** Do the host and port point to the intended listener?
+2. **Is the protocol right?** Does that listener accept plain HTTP or TLS for HTTPS?
+3. **Is the identity verified?** Does the client successfully validate the certificate chain and target name?
 
-Một địa chỉ được đánh dấu HTTPS vẫn có thể thất bại ở bất kỳ bước nào trong ba bước này.
+An address marked HTTPS can still fail at any of these three steps.
 
-## 2. Spring Cloud Kubernetes nhận diện cổng HTTPS thế nào?
+## 2. How does Spring Cloud Kubernetes detect an HTTPS port?
 
-Với cơ chế mặc định được mô tả trong tài liệu DiscoveryClient, cổng đã chọn được nhận diện an toàn qua các tín hiệu: label `secured` của **Service**; nếu không có label thì xét annotation cùng tên; tiếp đến danh sách `spring.cloud.kubernetes.discovery.known-secure-ports` mặc định `[443, 8443]`; cuối cùng tên cổng `https`. Các giá trị bật cho `secured` gồm `true`, `on`, `yes`, `1`. Xem [quy tắc nhận diện secure của DiscoveryClient](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
+With the default mechanism described in the DiscoveryClient documentation, a selected port is detected as secure through these signals: the `secured` label on the **Service**; if no label exists, an annotation of the same name; next, the `spring.cloud.kubernetes.discovery.known-secure-ports` list defaulting to `[443, 8443]`; and finally the port name `https`. Truthy values for `secured` include `true`, `on`, `yes`, and `1`. See [DiscoveryClient secure detection rules](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
 
-Các tín hiệu này là quy ước mô tả giao thức. Chúng không cấu hình chứng thư cho server và không thực hiện bắt tay TLS thay cho HTTP client.
+These signals are protocol-description conventions. They do not configure server certificates and do not perform the TLS handshake on behalf of the HTTP client.
 
-Ví dụ khai báo rõ ràng cho Service chỉ công bố HTTPS:
+Explicit declaration example for a Service exposing only HTTPS:
 
 ```yaml
 apiVersion: v1
@@ -77,9 +77,9 @@ spec:
       targetPort: 8443
 ```
 
-Giả định ứng dụng phía sau thực sự nhận HTTPS trên `8443`. `secured` được đặt ở `metadata.labels` của Service, còn `spec.selector.app` dùng để chọn Pod. Đặt `secured` chỉ lên Pod không tương đương với khai báo trên Service trong cơ chế vừa nêu.
+Assume the backing application actually accepts HTTPS on `8443`. `secured` is placed under the Service's `metadata.labels`, whereas `spec.selector.app` selects Pods. Placing `secured` only on Pods is not equivalent to declaring it on the Service in the mechanism described above.
 
-Annotation có thể là lựa chọn thay thế khi tổ chức dùng annotation để mô tả thuộc tính này:
+An annotation can be an alternative when an organization uses annotations for this attribute:
 
 ```yaml
 metadata:
@@ -89,9 +89,9 @@ metadata:
     secured: "true"
 ```
 
-Không cần khai báo đồng thời cả label lẫn annotation. Tránh cấu hình chúng trái nhau rồi trông chờ một bên tự sửa ý nghĩa của bên còn lại. Đặc biệt, không dùng riêng `secured: "false"` như một cách sửa nhanh để ép HTTP khi tên cổng, số cổng hoặc cấu hình nhận diện khác vẫn gợi ý HTTPS. Hãy làm cho toàn bộ mô tả phản ánh đúng listener và đối chiếu hành vi phiên bản đang dùng.
+There is no need to declare both a label and an annotation at once. Avoid configuring conflicting values and expecting one to fix the meaning of the other. In particular, do not use `secured: "false"` alone as a quick fix to force HTTP when the port name, port number, or other detection settings still imply HTTPS. Make the entire description match the actual listener and verify your version's behavior.
 
-Nếu hệ thống chuẩn hóa HTTPS trên cổng riêng, ví dụ `9443`, có thể khai báo danh sách nhận diện phía chạy discovery:
+If the system standardizes HTTPS on a custom port such as `9443`, you can declare the detection list on the side running discovery:
 
 ```yaml
 spring:
@@ -104,36 +104,36 @@ spring:
           - 9443
 ```
 
-Cấu hình này mô tả quy ước nhận diện; nó không mở cổng `9443` và không bật TLS cho server. Giữ cả các cổng cần tiếp tục nhận diện khi khai báo danh sách. Tên thuộc tính và giá trị mặc định được liệt kê tại [phụ lục cấu hình Spring Cloud Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/appendix.html).
+This configuration expresses a detection rule; it does not open port `9443` or enable TLS on the server. Keep all ports that must remain recognized as secure when declaring the list. Property names and defaults are listed in the [Spring Cloud Kubernetes configuration appendix](https://docs.spring.io/spring-cloud-kubernetes/reference/appendix.html).
 
-Nếu dùng DiscoveryServer với HTTP DiscoveryClient, việc suy ra thông tin instance thuộc phía server. Đặt thuộc tính ở ứng dụng chỉ tiêu thụ kết quả discovery có thể không tác động tới bước tạo instance. Cần xác định thành phần nào đọc Kubernetes API trước khi chọn nơi cấu hình.
+When using DiscoveryServer with HTTP DiscoveryClient, inferring instance details happens on the server side. Setting the property only on an application consuming discovery results may not affect instance creation. Identify which component reads the Kubernetes API before choosing where to configure it.
 
-## 3. HTTPS phải gắn với đúng cổng và đúng chặng kết nối
+## 3. HTTPS must match the right port and connection hop
 
-### 3.1. Service port và cổng đích của Pod
+### 3.1. Service port and Pod target port
 
-Trong Service minh họa, hai con số có vai trò khác nhau:
+In the illustrative Service, the two numbers play different roles:
 
-| Đường gọi | Địa chỉ minh họa | Listener phải hỗ trợ |
+| Call Path | Illustrative Address | What the Listener Must Support |
 |---|---|---|
-| Qua DNS của Service | `catalog.learning.svc.cluster.local:443` | Cổng Service chuyển tiếp tới listener HTTPS của Pod |
-| Trực tiếp tới endpoint Pod | `10.42.2.17:8443` | Pod nhận HTTPS ngay tại `8443` |
+| Via Service DNS | `catalog.learning.svc.cluster.local:443` | Service port forwarding to the Pod's HTTPS listener |
+| Directly to Pod endpoint | `10.42.2.17:8443` | Pod accepts HTTPS directly on `8443` |
 
-`port: 443` là cổng của Service; `targetPort: 8443` là cổng đích. Kubernetes Service chuyển lưu lượng tới backend theo ánh xạ cổng; việc đặt tên `https` hoặc chọn số `443` không tự biến HTTP thành HTTPS. Xem [khái niệm Service và ánh xạ port/targetPort của Kubernetes](https://kubernetes.io/docs/concepts/services-networking/service/).
+`port: 443` is the Service port; `targetPort: 8443` is the target port. A Kubernetes Service forwards traffic to the backend based on port mapping; naming it `https` or choosing `443` does not turn HTTP into HTTPS automatically. See [Kubernetes Service concepts and port/targetPort mapping](https://kubernetes.io/docs/concepts/services-networking/service/).
 
 ```mermaid
 flowchart LR
-    A[checkout] -->|HTTPS đến Service :443| S[Service catalog]
-    S -->|TCP đến Pod :8443| P[catalog có TLS listener]
+    A[checkout] -->|HTTPS to Service :443| S[Service catalog]
+    S -->|TCP to Pod :8443| P[catalog with TLS listener]
 ```
 
-Với đường gọi trực tiếp Pod, chặng đi qua địa chỉ Service trong hình được bỏ qua. Vì vậy, đừng lấy số cổng của Service rồi ghép với IP của Pod. Tổ hợp `PodIP:443` có thể không tồn tại dù `ServiceDNS:443` đang hoạt động.
+On the direct-to-Pod call path, the hop through the Service address in the diagram is bypassed. Therefore, never take the Service port number and pair it with a Pod IP. `PodIP:443` might not exist even when `ServiceDNS:443` works.
 
-Trước khi bàn đến HTTPS, hãy in chính `host` và `port` mà instance trả về. Không áp một giả định chung rằng mọi chế độ discovery đều dùng DNS Service hoặc đều dùng Pod IP.
+Before discussing HTTPS, print the exact `host` and `port` returned by the instance. Do not apply a blanket assumption that every discovery mode uses Service DNS or that every mode uses Pod IPs.
 
-### 3.2. Service công bố cả HTTP và HTTPS
+### 3.2. Service exposing both HTTP and HTTPS
 
-Giả sử `catalog` có hai listener độc lập:
+Suppose `catalog` has two independent listeners:
 
 ```yaml
 apiVersion: v1
@@ -156,15 +156,15 @@ spec:
       targetPort: 8443
 ```
 
-Ví dụ chủ động chọn cổng `https`, tránh phụ thuộc thứ tự các phần tử trong danh sách. Không đặt một cờ HTTPS chung rồi bỏ mặc việc chọn cổng: nếu client chọn listener HTTP trên `8080` nhưng khởi tạo TLS, request vẫn sai.
+The example actively selects the `https` port, avoiding reliance on list element ordering. Never set a generic HTTPS flag while leaving port selection unspecified: if the client selects the HTTP listener on `8080` yet initiates TLS, requests will still fail.
 
-Nếu chỉ có một listener HTTP dành cho quản trị và một listener HTTPS dành cho API nghiệp vụ, việc chọn cổng sai còn có thể đưa request tới API quản trị. Do đó, tên cổng phải diễn tả chức năng rõ ràng và kết quả discovery phải được kiểm tra trước khi cho phép gọi dữ liệu nghiệp vụ.
+If there is an HTTP listener for management and an HTTPS listener for the business API, selecting the wrong port can even send requests to the management API. Thus, port names must clearly express their function, and discovery results must be verified before allowing business calls.
 
-### 3.3. Liên hệ với Spring Cloud LoadBalancer
+### 3.3. Relation to Spring Cloud LoadBalancer
 
-Spring Cloud Kubernetes LoadBalancer có chế độ `POD` và `SERVICE`. `POD` dùng DiscoveryClient; `SERVICE` chọn địa chỉ Service. Với Service nhiều cổng, `SERVICE` dùng thuộc tính `spring.cloud.kubernetes.loadbalancer.portName` để chọn theo tên. Hai chế độ có đường chọn địa chỉ và cổng khác nhau; xem [tài liệu LoadBalancer for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/load-balancer.html).
+Spring Cloud Kubernetes LoadBalancer has `POD` and `SERVICE` modes. `POD` uses DiscoveryClient; `SERVICE` selects the Service address. With multi-port Services, `SERVICE` uses `spring.cloud.kubernetes.loadbalancer.portName` to choose by name. The two modes follow different address- and port-selection paths; see the [LoadBalancer for Kubernetes documentation](https://docs.spring.io/spring-cloud-kubernetes/reference/load-balancer.html).
 
-Ví dụ cấu hình cho đường gọi qua Service có cổng tên `https`:
+Example configuration for the path calling through a Service with a port named `https`:
 
 ```yaml
 spring:
@@ -175,21 +175,21 @@ spring:
         portName: https
 ```
 
-Cấu hình chọn cổng chưa đủ để kết luận toàn bộ request đã dùng HTTPS. Cần kiểm tra tiếp cờ secure, URI sau khi resolve và cấu hình của HTTP client. Một client được tùy biến hoặc tự ghép URL có thể xử lý scheme khác với điều bạn dự kiến.
+Port-selection configuration alone is not enough to conclude all requests use HTTPS. You must still check the secure flag, the resolved URI, and the HTTP client configuration. A customized client or one that builds URLs manually may handle schemes differently than expected.
 
-Nếu dự án chỉ cần gọi một DNS Service ổn định và không cần metadata, lọc instance hay chính sách cân bằng tải phía ứng dụng, có thể dùng DNS Kubernetes trực tiếp. Chỉ thêm DiscoveryClient hoặc LoadBalancer khi chức năng đó giải quyết một nhu cầu cụ thể.
+If a project only needs to call a stable Service DNS name and does not need metadata, instance filtering, or client-side load-balancing policies, it can use Kubernetes DNS directly. Only add DiscoveryClient or LoadBalancer when that capability solves a concrete requirement.
 
-## 4. Xác định nơi kết thúc TLS
+## 4. Identifying where TLS terminates
 
-### 4.1. TLS kết thúc tại ứng dụng trong Pod
+### 4.1. TLS terminates at the application inside the Pod
 
 ```text
 checkout -- HTTPS --> catalog:8443
 ```
 
-Trong mô hình này, ứng dụng `catalog` phải có TLS listener; client `checkout` cần tin cậy CA cấp chứng thư cho `catalog`. Cờ secure phải mô tả đúng kết nối từ client tới listener đó.
+In this model, the `catalog` application must run a TLS listener; the `checkout` client must trust the CA that issued `catalog`'s certificate. The secure flag must accurately describe the connection from the client to that listener.
 
-Ví dụ cấu hình server Spring Boot dùng một SSL bundle PEM, với điều kiện phiên bản đang sử dụng hỗ trợ các thuộc tính này:
+Example Spring Boot server configuration using a PEM SSL bundle, assuming your running version supports these properties:
 
 ```yaml
 spring:
@@ -207,69 +207,69 @@ server:
     bundle: catalog-server
 ```
 
-Chứng thư và khóa riêng được giả định đã mount từ Secret vào đúng đường dẫn. Khai báo bundle mô tả vật liệu TLS; server phải tham chiếu bundle đó để sử dụng. Xem [SSL bundles trong Spring Boot](https://docs.spring.io/spring-boot/reference/features/ssl.html) và [cấu hình SSL cho web server](https://docs.spring.io/spring-boot/how-to/webserver.html#howto.webserver.configure-ssl).
+The certificate and private key are assumed to be mounted from a Secret at the corresponding paths. Declaring the bundle describes the TLS material; the server must reference that bundle to use it. See [SSL bundles in Spring Boot](https://docs.spring.io/spring-boot/reference/features/ssl.html) and [configuring SSL for the web server](https://docs.spring.io/spring-boot/how-to/webserver.html#howto.webserver.configure-ssl).
 
-Đây là ví dụ server một cổng HTTPS. Nó không tự tạo thêm listener HTTP `8080`; Service công bố cả hai cổng chỉ phù hợp khi backend đã được cấu hình cả hai listener.
+This example configures a single HTTPS server port. It does not automatically create an additional HTTP `8080` listener; a Service exposing both ports is only valid when the backend configures both listeners.
 
-### 4.2. TLS kết thúc tại Ingress
+### 4.2. TLS terminates at the Ingress
 
 ```mermaid
 flowchart LR
-    U[Người dùng] -->|HTTPS :443| I[Ingress controller]
-    I -->|HTTP tới backend| S[Service catalog]
+    U[User] -->|HTTPS :443| I[Ingress controller]
+    I -->|HTTP to backend| S[Service catalog]
     S -->|HTTP :8080| P[Pod catalog]
-    C[checkout nội bộ] -->|HTTP qua Service| S
+    C[internal checkout] -->|HTTP via Service| S
 ```
 
-Trong cấu hình minh họa, URL công khai là HTTPS nhưng backend vẫn nhận HTTP. Nếu `checkout` gọi thẳng Service hoặc Pod, nó không đi qua TLS listener của Ingress. Gắn `secured: "true"` lên backend HTTP chỉ vì website bên ngoài có ổ khóa sẽ khiến client chọn giao thức sai.
+In this illustrative setup, the public URL is HTTPS while the backend still receives HTTP. If `checkout` calls the Service or Pod directly, it does not pass through the Ingress TLS listener. Attaching `secured: "true"` to the HTTP backend just because the external website shows a padlock will make the client choose the wrong protocol.
 
-TLS tại Ingress bảo vệ chặng đến Ingress trong mô hình kết thúc TLS này. Nếu cần HTTPS tiếp tới backend, phải cấu hình thêm TLS ở backend và cách controller xác minh backend phù hợp. Chi tiết phụ thuộc controller; xem [TLS trong tài liệu Ingress của Kubernetes](https://kubernetes.io/docs/concepts/services-networking/ingress/#tls).
+TLS at the Ingress protects the hop up to the Ingress in this termination model. If HTTPS is also needed onward to the backend, you must configure TLS on the backend and configure how the controller verifies the backend appropriately. Details depend on the controller; see [TLS in the Kubernetes Ingress documentation](https://kubernetes.io/docs/concepts/services-networking/ingress/#tls).
 
-Một chứng thư cho `catalog.example.test` ở Ingress cũng không mặc nhiên phù hợp với `10.42.2.17` hoặc `catalog.learning.svc.cluster.local` khi client gọi nội bộ.
+A certificate for `catalog.example.test` at the Ingress also does not automatically match `10.42.2.17` or `catalog.learning.svc.cluster.local` when an internal client calls it.
 
-### 4.3. TLS do service mesh đảm nhiệm
+### 4.3. TLS handled by a service mesh
 
-Một mô hình khác có đường đi như sau:
+Another model has a path like this:
 
 ```text
-Ứng dụng A -- HTTP --> proxy A == mTLS ==> proxy B -- HTTP --> ứng dụng B
+App A -- HTTP --> proxy A == mTLS ==> proxy B -- HTTP --> App B
 ```
 
-Trong giả định này, ứng dụng trao đổi HTTP với proxy; mesh mã hóa chặng giữa các proxy. Cờ `isSecure()` cần phản ánh giao thức mà HTTP client của ứng dụng phải sử dụng trên đường gọi được cấu hình. Không đổi nó sang `true` chỉ để diễn đạt rằng hạ tầng mesh có mTLS.
+Under this assumption, the application speaks HTTP with its local proxy; the mesh encrypts the hop between proxies. The `isSecure()` flag should reflect the protocol that the application's HTTP client must use on its configured call path. Do not flip it to `true` just to express that the mesh infrastructure uses mTLS.
 
-Nếu mesh chuyển tiếp TLS đầu cuối hoặc ứng dụng tự nói HTTPS, mô hình sẽ khác. Hãy vẽ đúng các chặng, ghi giao thức ở mỗi chặng rồi mới chọn metadata và scheme cho client.
+If the mesh forwards end-to-end TLS or the application speaks HTTPS itself, the model differs. Draw every hop accurately, note the protocol on each hop, and only then choose metadata and scheme settings for the client.
 
-## 5. Thông tin discovery không thay thế cấu hình tin cậy TLS
+## 5. Discovery metadata does not replace TLS trust configuration
 
-Để một kết nối HTTPS được xác minh đúng, cần kiểm tra ít nhất các điều kiện sau:
+For an HTTPS connection to be verified properly, check at least these conditions:
 
-- Đích nhận TLS tại đúng cổng.
-- Server cung cấp chuỗi chứng thư phù hợp và còn hiệu lực.
-- Client tin cậy CA cần thiết.
-- Tên hoặc IP dùng trong URI khớp SAN của chứng thư.
-- Nếu server yêu cầu mTLS, client có chứng thư và khóa riêng hợp lệ.
+- The target accepts TLS on the right port.
+- The server presents a matching, unexpired certificate chain.
+- The client trusts the required CA.
+- The hostname or IP used in the URI matches a SAN in the certificate.
+- If the server requires mTLS, the client has a valid client certificate and private key.
 
-Ví dụ chứng thư có DNS SAN `catalog.learning.svc.cluster.local`, còn URI discovery là `https://10.42.2.17:8443`. Dù CA đã được tin cậy, xác minh danh tính vẫn có thể thất bại vì SAN không chứa IP đó.
+For example, suppose the certificate has DNS SAN `catalog.learning.svc.cluster.local`, while the discovery URI is `https://10.42.2.17:8443`. Even if the CA is trusted, identity verification can fail because the SAN does not contain that IP.
 
-Cách xử lý cần phù hợp với kiến trúc: dùng tên DNS đã được chứng thư bao phủ, chọn đường gọi qua Service phù hợp, hoặc thiết kế việc cấp chứng thư cho địa chỉ được gọi. Không sửa bằng cách vô hiệu hóa hostname verification hay tin cậy mọi chứng thư.
+The fix must fit the architecture: use a DNS name covered by the certificate, choose the appropriate Service call path, or issue certificates covering the called address. Never "fix" it by disabling hostname verification or trusting all certificates.
 
-Vai trò của từng nguồn cấu hình cũng phải rõ:
+The role of each configuration source must also be clear:
 
-| Thành phần | Nội dung phù hợp | Không có tác dụng tự động nào? |
+| Component | Appropriate Content | What Does Not Happen Automatically? |
 |---|---|---|
-| Metadata Service | Tên cổng, tín hiệu HTTPS | Không cài chứng thư vào client/server |
-| ConfigMap | Cấu hình không nhạy cảm: tên dịch vụ, cổng, quy ước discovery | Không tạo TLS listener hay thay thế kho khóa riêng |
-| Secret | Vật liệu nhạy cảm như khóa riêng, mật khẩu | Không tự bảo đảm ứng dụng đã nạp đúng chứng thư |
-| Trust material của HTTP client | CA/chứng thư dùng để xác minh peer | Không sửa host hoặc cổng bị chọn sai |
-| Configuration Watcher hoặc cơ chế refresh | Thông báo/cơ chế cập nhật cấu hình đã được thiết kế | Không mặc nhiên tái tạo mọi SSLContext hay connection pool |
+| Service metadata | Port name, HTTPS signal | Does not install certificates into client/server |
+| ConfigMap | Non-sensitive config: service name, port, discovery rules | Does not create a TLS listener or replace private keystores |
+| Secret | Sensitive material such as private keys, passwords | Does not guarantee the app has loaded the right certificate |
+| HTTP client trust material | CA/certificates used to verify peers | Does not fix a wrongly selected host or port |
+| Configuration Watcher or refresh mechanism | Designed notification/config-update flow | Does not automatically recreate every SSLContext or connection pool |
 
-Bảng trên là hướng dẫn thiết kế cho các ví dụ của bài. Khi thay Secret hoặc cấu hình TLS, phải xác định ứng dụng nạp lại thế nào, kết nối đang mở được xử lý ra sao và có cần restart hay không. Không suy từ việc dữ liệu trong Kubernetes đã đổi rằng toàn bộ client đang dùng ngay vật liệu TLS mới.
+The table above is a design guide for the examples in this lesson. When rotating a Secret or changing TLS configuration, determine how the application reloads it, how open connections are handled, and whether a restart is required. Do not assume that because Kubernetes data changed, all clients immediately use the new TLS material.
 
-RBAC đọc Service/EndpointSlice và quyền truy cập HTTPS nghiệp vụ cũng thuộc hai phạm vi khác nhau. ServiceAccount đọc được Kubernetes API không đồng nghĩa HTTP client tin cậy chứng thư `catalog`; một chứng thư hợp lệ cũng không tự cấp quyền nghiệp vụ gọi API.
+RBAC to read Services/EndpointSlices and business HTTPS access permissions also belong to two different scopes. A ServiceAccount able to read the Kubernetes API does not mean the HTTP client trusts `catalog`'s certificate; a valid certificate also does not grant business authorization to call the API.
 
-## 6. Quan sát kết quả discovery bằng Java
+## 6. Inspecting discovery results in Java
 
-Đoạn mã sau dành cho môi trường thực hành đã có Spring Boot và implementation DiscoveryClient phù hợp. Nó chỉ in các trường cần cho bài, không gọi API nghiệp vụ và không in toàn bộ metadata.
+The snippet below is for a lab environment that already has Spring Boot and a compatible DiscoveryClient implementation. It prints only the fields needed for this lesson, without calling the business API or dumping all metadata.
 
 ```java
 package example.catalog;
@@ -302,7 +302,7 @@ public class CatalogDiscoveryInspector implements ApplicationRunner {
                 discoveryClient.getInstances("catalog");
 
         if (instances.isEmpty()) {
-            log.warn("Chua tim thay instance cua catalog");
+            log.warn("No catalog instances found yet");
             return;
         }
 
@@ -319,38 +319,38 @@ public class CatalogDiscoveryInspector implements ApplicationRunner {
 }
 ```
 
-Kết quả giả định khi discovery trả endpoint của Pod:
+Assumed output when discovery returns Pod endpoints:
 
 ```text
 service=catalog host=10.42.2.17 port=8443 secure=true uri=https://10.42.2.17:8443
 service=catalog host=10.42.3.21 port=8443 secure=true uri=https://10.42.3.21:8443
 ```
 
-Đây là dữ liệu minh họa, không phải log từ cluster đã được kiểm thử. Khi thực hành, đọc toàn bộ danh sách instance: một Pod cấu hình sai cũng có thể gây lỗi ngắt quãng khi cơ chế cân bằng tải chọn trúng nó.
+This is illustrative data, not logs from a tested cluster. During hands-on practice, inspect the entire instance list: even a single misconfigured Pod can cause intermittent failures when load balancing selects it.
 
-Không chuyển mã này thành quy tắc luôn lấy phần tử đầu tiên để gọi dịch vụ. Trong ứng dụng thật, dùng cơ chế lựa chọn instance và HTTP client đã được cấu hình phù hợp với yêu cầu của hệ thống.
+Do not turn this snippet into a rule that always picks the first element to call the service. In real applications, use an instance-selection mechanism and an HTTP client configured for the system's requirements.
 
-## 7. Quy trình thực hành kiểm chứng một kết nối
+## 7. Hands-on workflow to verify a connection
 
-### Bước 1: Ghi lại đường gọi mong muốn
+### Step 1: Document the intended call path
 
-Trước khi thử request, mô tả ngắn gọn:
+Before testing a request, write a concise summary:
 
 ```text
-Caller: checkout trong namespace learning
-Đích: catalog
-Đường gọi: DNS Service hoặc endpoint Pod
-Cổng: Service 443, backend 8443
-Giao thức backend: HTTPS
-Chứng thư: SAN phải khớp host trong URI thực tế
-CA tin cậy: được cấp cho HTTP client của checkout
+Caller: checkout in namespace learning
+Target: catalog
+Call path: Service DNS or Pod endpoint
+Ports: Service 443, backend 8443
+Backend protocol: HTTPS
+Certificate: SAN must match host in the actual URI
+Trusted CA: supplied to checkout's HTTP client
 ```
 
-Nếu chưa xác định được DNS hay Pod IP, chưa thể kết luận chứng thư nào phù hợp.
+Until you determine whether DNS or Pod IP is used, you cannot conclude which certificate is valid.
 
-### Bước 2: Đối chiếu đối tượng Kubernetes và instance
+### Step 2: Cross-check Kubernetes objects and instances
 
-Các lệnh chỉ đọc dưới đây dành cho người thực hành có quyền truy cập namespace:
+The read-only commands below are for practitioners with access to the namespace:
 
 ```bash
 kubectl get service catalog -n learning -o yaml
@@ -358,13 +358,13 @@ kubectl get endpointslices -n learning -l kubernetes.io/service-name=catalog -o 
 kubectl get pods -n learning -l app=catalog -o wide
 ```
 
-Đối chiếu tên cổng, ánh xạ cổng, địa chỉ endpoint, trạng thái sẵn sàng và log từ mã Java. Với phiên bản hoặc cơ chế discovery khác, chọn đúng tài nguyên endpoint mà implementation đang sử dụng.
+Compare port names, port mappings, endpoint addresses, readiness status, and Java logs. For other versions or discovery mechanisms, inspect the exact endpoint resource used by your implementation.
 
-Nếu trả danh sách rỗng hoặc nhận `403 Forbidden` từ Kubernetes API, xử lý phạm vi namespace, selector, tài nguyên và RBAC trước khi chẩn đoán bắt tay TLS tới `catalog`. Không cấp quyền quản trị cluster chỉ để giải quyết một nhu cầu đọc tài nguyên trong namespace.
+If you receive an empty list or `403 Forbidden` from the Kubernetes API, resolve namespace scope, selector, resources, and RBAC before troubleshooting the TLS handshake to `catalog`. Do not grant cluster-admin permissions just to satisfy a namespace-scoped read requirement.
 
-### Bước 3: Thử TLS từ môi trường có cùng đường mạng
+### Step 3: Test TLS from an environment on the same network path
 
-Nếu có sẵn một Pod chẩn đoán được phép truy cập backend và có CA cần thiết, có thể thử:
+If a diagnostic Pod permitted to reach the backend and holding the required CA is available, you can test:
 
 ```bash
 curl --cacert /etc/catalog-ca/ca.crt \
@@ -373,47 +373,47 @@ curl --cacert /etc/catalog-ca/ca.crt \
   https://catalog.learning.svc.cluster.local:443/actuator/health
 ```
 
-Lệnh giả định SAN chứa tên DNS trên và endpoint health đã được công bố phù hợp. Thay đường dẫn bằng endpoint được phép dùng trong hệ thống. Không cần mở Actuator ra Internet để làm bài này.
+This command assumes the SAN includes that DNS name and the health endpoint is appropriately exposed. Substitute an endpoint permitted in your system. You do not need to expose Actuator to the Internet to perform this check.
 
-Thành công của `curl` chỉ xác nhận đường gọi, CA và cấu hình của tiến trình `curl`. HTTP client Java vẫn phải được cấu hình trust material riêng tương ứng. Nếu ứng dụng thực tế gọi Pod IP, kết quả gọi thành công bằng DNS Service chưa chứng minh đường gọi Pod IP cũng thành công.
+Success with `curl` only confirms the path, CA, and `curl`'s own configuration. The Java HTTP client must still have matching trust material configured separately. If the real application calls Pod IPs, succeeding via Service DNS does not prove the Pod IP path also succeeds.
 
-Không thêm `-k` vào tiêu chí kiểm chứng thành công: tùy chọn bỏ xác minh chứng thư sẽ che khuất chính vấn đề danh tính mà bài học cần phát hiện.
+Do not add `-k` to the verification pass criteria: skipping certificate verification hides the exact identity issue this lesson is meant to uncover.
 
-### Bước 4: Kiểm tra request của ứng dụng
+### Step 4: Verify the application's request
 
-Quan sát URI cuối cùng mà HTTP client sử dụng và kết quả thực tế:
+Observe the final URI used by the HTTP client and the actual outcome:
 
-- `secure=true` và URI HTTPS nhất quán với listener.
-- Host trong request phù hợp với chứng thư.
-- Mỗi backend đều có cấu hình đúng khi có nhiều instance.
-- Request nghiệp vụ đáp ứng yêu cầu xác thực và phân quyền riêng.
+- `secure=true` and the HTTPS URI are consistent with the listener.
+- The host in the request matches the certificate.
+- Every backend is configured properly when multiple instances exist.
+- Business requests satisfy authentication and authorization requirements separately.
 
-Một phản hồi HTTP `401` hoặc `403` từ ứng dụng có thể cho thấy request đã đi qua TLS rồi bị từ chối ở lớp nghiệp vụ. Phải đọc nguồn phản hồi: `403` từ Kubernetes API trong bước discovery là một vấn đề khác.
+An HTTP `401` or `403` response from the application may indicate the request passed TLS and was rejected at the business layer. Check the response source: a `403` from the Kubernetes API during discovery is a separate issue.
 
-## 8. Chẩn đoán các tình huống thường gặp
+## 8. Diagnosing common scenarios
 
-| Hiện tượng | Giả thuyết cần kiểm tra | Hướng xử lý |
+| Symptom | Hypothesis to Test | Resolution Path |
 |---|---|---|
-| `secure=true` nhưng không bắt tay TLS được | Cổng đích thực tế nhận HTTP; chọn nhầm cổng | Đối chiếu listener, tên cổng và cặp host/port |
-| `secure=false` dù backend chỉ nhận HTTPS | Thiếu hoặc sai tín hiệu nhận diện; cấu hình đặt nhầm thành phần | Kiểm tra Service và thành phần tạo instance |
-| Lỗi kiểu `PKIX path building failed` | Client không dựng được chuỗi tin cậy; server thiếu intermediate | Kiểm tra chuỗi chứng thư và truststore của đúng client |
-| Lỗi hostname/SAN | URI dùng DNS/IP không được chứng thư bao phủ | Đồng bộ tên đích, đường gọi và chứng thư |
-| TLS thất bại khi server yêu cầu client certificate | Thiếu/sai vật liệu mTLS phía client | Kiểm tra client certificate, private key và CA server tin cậy |
-| Connection refused | Sai cổng hoặc không có listener hoạt động | Kiểm tra Pod và cổng thật; thêm label HTTPS không giải quyết được |
-| Timeout | Có thể do đường mạng, NetworkPolicy, backend quá tải | Kiểm tra kết nối và trạng thái backend; tránh quy kết ngay cho CA |
-| URL ngoài qua Ingress chạy, gọi nội bộ lỗi | Hai đường gọi có nơi kết thúc TLS khác nhau | Vẽ lại từng chặng và thử đúng địa chỉ ứng dụng đang gọi |
-| Chỉ một số request lỗi TLS | Một số Pod có chứng thư/cấu hình cũ hoặc chọn sai backend | So sánh từng instance, tiến trình rollout và thời điểm nạp chứng thư |
+| `secure=true` yet TLS handshake fails | Target port actually speaks HTTP; wrong port chosen | Check listener, port name, and host/port pair |
+| `secure=false` even though backend only accepts HTTPS | Missing or wrong detection signal; config placed on wrong component | Inspect the Service and the component building instances |
+| Error like `PKIX path building failed` | Client cannot build trust chain; server missing intermediate | Check the certificate chain and the right client's truststore |
+| Hostname/SAN mismatch error | URI uses a DNS/IP not covered by the certificate | Align target name, call path, and certificate |
+| TLS fails when server requires client certificate | Missing or invalid client-side mTLS material | Check client certificate, private key, and server's trusted CA |
+| Connection refused | Wrong port or no active listener | Check Pod and actual port; adding an HTTPS label will not fix it |
+| Timeout | Could be network path, NetworkPolicy, or overloaded backend | Check connectivity and backend status; avoid immediately blaming CA |
+| External URL via Ingress works, internal call fails | The two call paths terminate TLS in different places | Trace each hop and test the exact address the app calls |
+| Only some requests fail TLS | Some Pods hold old certs/config or wrong backend picked | Compare each instance, rollout progress, and cert reload timing |
 
-Tên ngoại lệ cụ thể phụ thuộc thư viện HTTP và TLS provider. Bảng dùng để đặt giả thuyết ban đầu; kết luận phải dựa trên log và đường gọi đã quan sát.
+Exact exception names depend on the HTTP library and TLS provider. Use this table to form initial hypotheses; base conclusions on observed logs and call paths.
 
-Trạng thái Pod `Ready` là một tín hiệu vận hành, nhưng ý nghĩa kiểm tra phụ thuộc probe. Một probe chỉ kiểm tra TCP hoặc HTTP ở cổng khác chưa xác minh khả năng Java client bắt tay HTTPS với CA và hostname mong muốn. Hãy chọn health check phù hợp với từng mục tiêu và bổ sung quan sát từ phía caller khi cần.
+A Pod's `Ready` status is an operational signal, yet what it verifies depends on the probe. A probe checking only TCP or HTTP on another port does not verify that a Java client can complete an HTTPS handshake with the expected CA and hostname. Choose health checks matching each objective and add caller-side observation when needed.
 
-## 9. Ba tình huống áp dụng
+## 9. Three practical scenarios
 
-**Backend HTTPS tại Pod:** `catalog` nhận TLS trên `8443`, Service công bố `443 → 8443`. Với đường gọi qua Service, chứng thư phải bao phủ tên DNS Service mà client sử dụng. Nếu chuyển sang gọi Pod IP, cần xem lại tính phù hợp của danh tính trong chứng thư. Không giữ nguyên giả định về hostname khi đổi cách chọn instance.
+**HTTPS backend at the Pod:** `catalog` accepts TLS on `8443`, and the Service exposes `443 → 8443`. On the Service call path, the certificate must cover the Service DNS name used by the client. If switching to Pod IP calls, re-evaluate whether the certificate identity fits. Do not keep hostname assumptions unchanged when changing how instances are selected.
 
-**HTTPS chỉ ở Ingress:** người dùng vào `https://catalog.example.test`, Ingress gọi backend HTTP `8080`. Client nội bộ gọi thẳng backend phải dùng giao thức của backend đó. Nếu yêu cầu bảo vệ thêm chặng nội bộ, thay đổi thiết kế TLS/mesh và kiểm chứng lại trước khi thay cờ secure.
+**HTTPS only at the Ingress:** users visit `https://catalog.example.test`, and the Ingress calls the HTTP `8080` backend. Internal clients calling the backend directly must use the backend's protocol. If the internal hop must also be encrypted, update the TLS/mesh design and verify it before changing the `secure` flag.
 
-**HTTPS trên cổng riêng:** tổ chức dùng `9443` cho API TLS, đồng thời có cổng quản trị khác. Chọn đúng cổng API, khai báo tín hiệu nhận diện ở thành phần tạo instance và xác minh listener. Đưa `9443` vào danh sách nhận diện không đủ nếu client vẫn được trỏ tới cổng quản trị.
+**HTTPS on a custom port:** an organization uses `9443` for the TLS API while also having another management port. Select the right API port, declare detection signals on the component constructing instances, and verify the listener. Adding `9443` to the detection list is not enough if the client is still directed to the management port.
 
-Khi nghiệm thu một cấu hình, lưu bằng chứng gồm đường gọi dự kiến, host/port/URI discovery trả về, nơi kết thúc TLS và kết quả xác minh chứng thư từ chính HTTP client của ứng dụng. Các bằng chứng này giúp phân biệt mô tả HTTPS với một kết nối HTTPS thực sự hoạt động đúng.
+When signing off on a configuration, preserve evidence including the intended call path, the host/port/URI returned by discovery, where TLS terminates, and certificate verification results from the application's own HTTP client. That evidence distinguishes an HTTPS metadata description from a genuinely working HTTPS connection.

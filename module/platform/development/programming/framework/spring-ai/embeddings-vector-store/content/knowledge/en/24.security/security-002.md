@@ -1,257 +1,257 @@
-# Kiểm soát dữ liệu nhạy cảm trước khi gửi đến dịch vụ embeddings
+# Controlling Sensitive Data Before Sending to Embedding Services
 
-Trong kiến trúc Spring AI, nội dung tài liệu và câu truy vấn thường được chuyển đến EmbeddingModel để tạo vector. Nếu model chạy qua một dịch vụ bên ngoài, dữ liệu đầu vào có thể rời khỏi ranh giới hạ tầng của ứng dụng. Vì vậy, cần phân loại và xử lý dữ liệu nhạy cảm trước khi gọi model, đồng thời kiểm soát metadata, log, vector store và các bản sao của dữ liệu.
+In a Spring AI architecture, document content and search queries are typically passed to an `EmbeddingModel` to generate vectors. If the model runs through an external service, input data can leave the application's infrastructure boundary. Therefore, sensitive data must be classified and processed before calling the model, while also controlling metadata, logs, the vector store, and all data copies.
 
-Embedding không phải cơ chế ẩn danh. Vector được tạo từ văn bản vẫn có thể mang thông tin về cá nhân, bí mật kinh doanh hoặc dữ liệu nội bộ. Việc xóa tên trong một đoạn văn cũng chưa đủ nếu email, mã khách hàng, địa chỉ, token truy cập hoặc metadata vẫn còn nguyên. Một quy trình an toàn phải bảo vệ cả nội dung tài liệu, nội dung truy vấn và dữ liệu đi kèm trong toàn bộ vòng đời retrieval.
+Embeddings are not an anonymization mechanism. Vectors generated from text can still carry information about individuals, trade secrets, or internal data. Removing a name from a paragraph is not enough if email addresses, customer IDs, street addresses, access tokens, or metadata remain intact. A secure workflow must protect document content, query content, and accompanying data throughout the entire retrieval lifecycle.
 
-## 1. Vì sao phải xử lý dữ liệu trước khi tạo embedding?
+## 1. Why Process Data Before Generating Embeddings?
 
-Một pipeline RAG điển hình có hai luồng đưa văn bản vào embedding model:
+A typical RAG pipeline has two flows that feed text into an embedding model:
 
-- **Ingestion:** đọc tài liệu nguồn, chuẩn hóa, chia chunk, tạo embedding và lưu vào vector store.
-- **Query:** nhận câu hỏi, tạo query embedding, tìm document liên quan và đưa context vào bước sinh câu trả lời.
+- **Ingestion:** reading source documents, normalizing, chunking, generating embeddings, and storing them in a vector store.
+- **Query:** receiving a question, generating a query embedding, finding relevant documents, and passing context to the answer-generation step.
 
-Nếu chỉ bảo vệ ingestion mà bỏ qua query, người dùng vẫn có thể gửi email cá nhân, số tài khoản, mã bệnh án hoặc secret trong câu hỏi. Ngược lại, chỉ làm sạch query mà lưu tài liệu thô vào vector store cũng không giải quyết được rủi ro.
+If you only protect ingestion and skip queries, users can still send personal emails, account numbers, medical record IDs, or secrets in their questions. Conversely, sanitizing only queries while storing raw documents in the vector store does not resolve the risk either.
 
-Các nhóm dữ liệu thường gặp:
+Common data categories:
 
-| Nhóm dữ liệu | Ví dụ | Rủi ro khi gửi đến dịch vụ embedding |
+| Data category | Examples | Risk when sent to an embedding service |
 |---|---|---|
-| Thông tin định danh cá nhân | Họ tên, email, số điện thoại, địa chỉ | Tiết lộ danh tính hoặc khả năng liên kết hồ sơ |
-| Định danh nhạy cảm | Số giấy tờ, mã bệnh nhân, số tài khoản | Lộ thông tin có thể dùng để giả mạo hoặc truy cập |
-| Bí mật xác thực | API key, access token, mật khẩu, private key | Chiếm quyền dịch vụ hoặc tài khoản |
-| Dữ liệu tài chính | Giao dịch, số dư, thông tin thanh toán | Lộ hoạt động và tình trạng tài chính |
-| Dữ liệu nhân sự | Lương, đánh giá, hồ sơ tuyển dụng | Ảnh hưởng quyền riêng tư và quan hệ lao động |
-| Dữ liệu sức khỏe | Chẩn đoán, đơn thuốc, hồ sơ khám | Lộ thông tin sức khỏe có tính nhạy cảm cao |
-| Bí mật kinh doanh | Giá nội bộ, hợp đồng, kế hoạch sản phẩm | Mất lợi thế cạnh tranh hoặc vi phạm nghĩa vụ bảo mật |
-| Dữ liệu hệ thống | Host nội bộ, topology, log sự cố | Tiết lộ bề mặt tấn công và cấu hình nội bộ |
+| Personally identifiable information (PII) | Full name, email, phone number, address | Identity disclosure or record linkage |
+| Sensitive identifiers | Government ID numbers, patient IDs, account numbers | Exposure of information usable for impersonation or unauthorized access |
+| Authentication secrets | API keys, access tokens, passwords, private keys | Service or account takeover |
+| Financial data | Transactions, balances, payment details | Exposure of financial activity and status |
+| HR data | Salaries, performance reviews, recruiting records | Privacy and employment-relations impact |
+| Health data | Diagnoses, prescriptions, medical visit records | Exposure of highly sensitive health information |
+| Trade secrets | Internal pricing, contracts, product roadmaps | Loss of competitive advantage or breach of confidentiality obligations |
+| System data | Internal hosts, topology, incident logs | Exposure of attack surface and internal configuration |
 
-Phạm vi cần bảo vệ được xác định bởi chính sách phân loại dữ liệu của tổ chức, nghĩa vụ hợp đồng và quy định áp dụng. Không nên coi mọi trường dữ liệu đều có cùng mức độ nhạy cảm.
+The scope requiring protection is determined by the organization's data classification policy, contractual obligations, and applicable regulations. Do not treat all data fields as having the same sensitivity level.
 
-## 2. Mô hình luồng dữ liệu và ranh giới bảo mật
+## 2. Data Flow Model and Security Boundaries
 
-Việc xử lý phải diễn ra trước điểm dữ liệu được gửi tới embedding provider. Nếu dùng dịch vụ embedding bên ngoài, điểm gọi model là một ranh giới truyền dữ liệu cần được kiểm soát.
+Processing must occur before data is sent to the embedding provider. When using an external embedding service, the model invocation point is a data-transfer boundary that must be controlled.
 
 ~~~mermaid
 flowchart TD
-    A[Nguồn tài liệu / câu truy vấn] --> B[Tiếp nhận trong vùng tin cậy]
-    B --> C[Phân loại và phát hiện dữ liệu nhạy cảm]
-    C --> D{Theo chính sách}
-    D -->|Cho phép| E[Redact / pseudonymize / tokenize]
-    D -->|Cần kiểm tra| F[Quarantine và review]
-    D -->|Cấm gửi| G[Block và ghi audit]
-    E --> H[Kiểm tra lại nội dung và metadata]
+    A[Source document / query] --> B[Ingest within trusted zone]
+    B --> C[Classify and detect sensitive data]
+    C --> D{Per policy}
+    D -->|Allow| E[Redact / pseudonymize / tokenize]
+    D -->|Needs review| F[Quarantine and review]
+    D -->|Prohibit sending| G[Block and write audit]
+    E --> H[Re-check content and metadata]
     H --> I[Chunking / query preparation]
     I --> J[EmbeddingModel]
     J --> K[VectorStore]
-    K --> L[Retrieval có kiểm soát quyền]
+    K --> L[Access-controlled retrieval]
 ~~~
 
-Các nguyên tắc:
+Core principles:
 
-1. Xử lý dữ liệu trong vùng tin cậy trước khi gọi model.
-2. Chỉ gửi phần nội dung tối thiểu cần thiết cho mục tiêu tìm kiếm.
-3. Áp dụng cùng chính sách cho ingestion, query, retry và re-index.
-4. Kiểm tra metadata và tên file vì chúng cũng có thể chứa thông tin nhạy cảm.
-5. Không ghi văn bản gốc hoặc secret vào log, trace, exception hay metric.
-6. Nếu bộ phát hiện hoặc dịch vụ kiểm soát dữ liệu không hoạt động, không tự động bỏ qua bước bảo vệ để tiếp tục gửi.
+1. Process data inside the trusted zone before calling the model.
+2. Send only the minimum content needed for search objectives.
+3. Apply the same policy across ingestion, queries, retries, and re-indexing.
+4. Inspect metadata and filenames because they can also contain sensitive information.
+5. Never write original text or secrets into logs, traces, exceptions, or metrics.
+6. If the detector or data-control service is unavailable, do not automatically bypass protection and keep sending data.
 
-## 3. Phân loại dữ liệu trước khi xử lý
+## 3. Classifying Data Before Processing
 
-Trước khi chọn cách thay thế nội dung, cần xác định loại dữ liệu và hành động được phép.
+Before choosing how to transform content, determine the data class and permitted actions.
 
-Ví dụ một chính sách đơn giản:
+Example of a simple policy:
 
-| Phân loại | Ví dụ | Hành động trước embedding |
+| Classification | Examples | Action before embedding |
 |---|---|---|
-| Public | Tài liệu công khai đã duyệt | Cho phép theo chính sách |
-| Internal | Hướng dẫn nội bộ không chứa dữ liệu hạn chế | Chỉ gửi tới endpoint được phê duyệt |
-| Confidential | Hợp đồng, giá nội bộ, thông tin khách hàng | Redact/pseudonymize hoặc dùng model trong vùng tin cậy |
-| Restricted | Secret, thông tin định danh nhạy cảm, dữ liệu sức khỏe hạn chế | Chặn, loại bỏ hoặc chỉ xử lý theo quy trình được phê duyệt riêng |
+| Public | Approved public documentation | Allowed per policy |
+| Internal | Internal guides without restricted data | Send only to approved endpoints |
+| Confidential | Contracts, internal pricing, customer information | Redact/pseudonymize or use a model inside the trusted zone |
+| Restricted | Secrets, sensitive identifiers, restricted health data | Block, remove, or process only through a separately approved workflow |
 
-Phân loại có thể dựa trên:
+Classification can be based on:
 
-- Nhãn và quyền truy cập của tài liệu nguồn.
-- Loại hệ thống hoặc kho dữ liệu xuất phát.
-- Chủ sở hữu dữ liệu và mục đích sử dụng.
-- Detector cho PII, credential, secret và mẫu dữ liệu nghiệp vụ.
-- Metadata như tenant, classification, retention class.
+- Labels and access permissions of the source document.
+- The originating system or data repository type.
+- Data owner and intended purpose.
+- Detectors for PII, credentials, secrets, and business data patterns.
+- Metadata such as tenant, classification, and retention class.
 
-Không nên chỉ dựa vào tên file hoặc một regex. Tài liệu có thể chứa dữ liệu nhạy cảm trong bảng, ảnh OCR, code block, log, header email hoặc metadata. Với nguồn phức tạp, cần detector phù hợp với từng định dạng.
+Do not rely solely on filenames or a single regex. Documents can contain sensitive data in tables, OCR images, code blocks, logs, email headers, or metadata. For complex sources, use detectors suited to each format.
 
-## 4. Phát hiện dữ liệu nhạy cảm
+## 4. Detecting Sensitive Data
 
-### 4.1. Kết hợp nhiều kỹ thuật
+### 4.1. Combining Multiple Techniques
 
-Một bộ phát hiện phù hợp thường kết hợp:
+An effective detector typically combines:
 
-- **Pattern/rule:** nhận diện email, số điện thoại, số thẻ theo cấu trúc, token prefix và private key header.
-- **Dictionary:** từ điển tên trường, mã định danh, thuật ngữ nội bộ hoặc giá trị nhạy cảm đã biết.
-- **DLP scanner:** bộ phát hiện dữ liệu nhạy cảm theo chính sách của tổ chức.
-- **NER/classifier:** nhận diện tên người, tổ chức, địa điểm và loại thực thể trong ngữ cảnh.
-- **Secret scanner:** phát hiện API key, credential, private key, connection string và token trong mã nguồn/log.
-- **Source classification:** dùng nhãn bảo mật và quyền của nguồn để quyết định mức xử lý.
+- **Patterns/rules:** recognizing emails, phone numbers, structured card numbers, token prefixes, and private key headers.
+- **Dictionaries:** dictionaries of field names, identifiers, internal terminology, or known sensitive values.
+- **DLP scanners:** data loss prevention engines aligned with organizational policy.
+- **NER/classifiers:** recognizing person names, organizations, locations, and entity types in context.
+- **Secret scanners:** detecting API keys, credentials, private keys, connection strings, and tokens in source code/logs.
+- **Source classification:** using security labels and source permissions to decide the handling level.
 
-Regex phù hợp cho một số mẫu có cấu trúc nhưng dễ bỏ sót dữ liệu viết sai định dạng, dữ liệu đa ngôn ngữ hoặc giá trị xuất hiện trong ngữ cảnh bất thường. NER có thể nhận diện thực thể nhưng cũng có false positive và false negative. Không có một detector duy nhất đảm bảo phát hiện mọi dữ liệu nhạy cảm.
+Regex works well for certain structured patterns, but easily misses malformed data, multilingual data, or values appearing in unusual contexts. NER can identify entities, yet also produces false positives and false negatives. No single detector guarantees finding all sensitive data.
 
-### 4.2. Chuẩn hóa trước khi dò tìm
+### 4.2. Normalizing Before Scanning
 
-Trước khi chạy detector, cân nhắc:
+Before running detectors, consider:
 
-- Chuẩn hóa Unicode nhưng giữ nguyên nội dung cần thiết.
-- Chuẩn hóa line ending và khoảng trắng.
-- Giải mã định dạng đầu vào theo đúng quy tắc.
-- Xử lý HTML entities và nội dung OCR.
-- Kiểm tra nội dung trong bảng, header, footer và code block.
-- Giữ lại vị trí nguồn để có thể đối soát mà không lưu giá trị nhạy cảm vào log.
+- Normalizing Unicode while preserving necessary content.
+- Normalizing line endings and whitespace.
+- Decoding input formats according to strict rules.
+- Handling HTML entities and OCR output.
+- Inspecting content inside tables, headers, footers, and code blocks.
+- Preserving source offsets for reconciliation without logging sensitive values.
 
-Không chuẩn hóa theo cách làm thay đổi ý nghĩa của mã định danh hoặc làm detector mất khả năng nhận diện. Nên lưu bản gốc trong vùng lưu trữ nguồn được bảo vệ và chỉ truyền bản đã xử lý qua pipeline embedding.
+Do not normalize in ways that alter the meaning of identifiers or prevent detectors from matching. Store the original in a protected source store and pass only the sanitized version through the embedding pipeline.
 
-### 4.3. Phát hiện secret cần quy tắc riêng
+### 4.3. Secret Detection Needs Separate Rules
 
-Secret thường phải được xử lý nghiêm ngặt hơn PII:
+Secrets generally require stricter handling than PII:
 
-- Không gửi mật khẩu, access token, API key hoặc private key tới embedding provider.
-- Không thay secret bằng một chuỗi gần giống hoặc giữ lại phần lớn giá trị.
-- Nếu secret xuất hiện trong code/log, thay toàn bộ giá trị bằng placeholder theo loại, ví dụ [API_KEY].
-- Nếu secret có khả năng đã bị gửi đi, xử lý như sự cố credential: thu hồi/rotate và điều tra phạm vi ảnh hưởng.
+- Never send passwords, access tokens, API keys, or private keys to an embedding provider.
+- Do not replace a secret with a similar-looking string or preserve most of its value.
+- If a secret appears in code/logs, replace the entire value with a typed placeholder, such as `[API_KEY]`.
+- If a secret may have already been sent, treat it as a credential incident: revoke/rotate it and investigate the scope of exposure.
 
-Việc redaction một tài liệu không thay thế việc thu hồi credential đã lộ.
+Redacting a document does not replace revoking an exposed credential.
 
-## 5. Chọn cách xử lý: redaction, pseudonymization hay tokenization
+## 5. Choosing a Handling Method: Redaction, Pseudonymization, or Tokenization
 
-Ba kỹ thuật có mục tiêu khác nhau:
+These three techniques serve different goals:
 
-| Kỹ thuật | Cách làm | Khi phù hợp | Điểm cần lưu ý |
+| Technique | Approach | When appropriate | Key considerations |
 |---|---|---|---|
-| Redaction | Thay hoặc xóa giá trị nhạy cảm | Không cần khôi phục giá trị gốc | Có thể làm mất một phần ngữ nghĩa |
-| Pseudonymization | Thay định danh bằng mã giả ổn định | Cần liên kết các lần xuất hiện mà không gửi danh tính thật | Mã giả vẫn là dữ liệu có thể liên kết |
-| Tokenization | Thay giá trị bằng token và giữ mapping trong vault riêng | Cần khôi phục giá trị tại một luồng được cấp quyền | Vault và quyền truy cập mapping phải được bảo vệ |
+| Redaction | Replace or remove sensitive values | Original value never needs recovery | May lose some semantic context |
+| Pseudonymization | Replace identifiers with stable pseudonyms | Need to correlate occurrences without sending real identities | Pseudonyms remain linkable data |
+| Tokenization | Replace values with tokens and store mapping in a separate vault | Need to recover values in an authorized workflow | Vault and mapping access must be strictly protected |
 
 ### 5.1. Redaction
 
-Redaction thay nội dung nhạy cảm bằng nhãn mô tả:
+Redaction replaces sensitive content with descriptive labels:
 
 ~~~text
-Trước:
-Khách hàng Nguyen Van A, email a@example.com, yêu cầu khóa tài khoản.
+Before:
+Customer Nguyen Van A, email a@example.com, requested account lock.
 
-Sau:
-Khách hàng [PERSON], email [EMAIL], yêu cầu khóa tài khoản.
+After:
+Customer [PERSON], email [EMAIL], requested account lock.
 ~~~
 
-Placeholder theo loại dữ liệu giúp giữ một phần ngữ cảnh để embedding model hiểu chủ đề. Không nên thay toàn bộ đoạn văn bằng [REDACTED] nếu các thông tin còn lại cần cho tìm kiếm.
+Typed placeholders preserve partial context so the embedding model understands the topic. Avoid replacing an entire paragraph with `[REDACTED]` if the remaining information is needed for search.
 
-Với secret:
+For secrets:
 
 ~~~text
-Trước:
+Before:
 Authorization: Bearer eyJhbGciOi...
 
-Sau:
+After:
 Authorization: Bearer [ACCESS_TOKEN]
 ~~~
 
-Không giữ prefix/suffix của token trừ khi có lý do nghiệp vụ đã được đánh giá và phê duyệt.
+Do not keep token prefixes or suffixes unless there is an assessed and approved business reason.
 
 ### 5.2. Pseudonymization
 
-Pseudonymization thay một định danh bằng mã giả có thể giữ nhất quán trong phạm vi được chọn:
+Pseudonymization replaces an identifier with a pseudonym that can remain consistent within a chosen scope:
 
 ~~~text
-Trước:
-Khách hàng Nguyen Van A gửi yêu cầu ngày 12/05.
+Before:
+Customer Nguyen Van A submitted a request on 12/05.
 
-Sau:
-Khách hàng PERSON_7F3 gửi yêu cầu ngày 12/05.
+After:
+Customer PERSON_7F3 submitted a request on 12/05.
 ~~~
 
-Nếu cần tạo mã giả ổn định, có thể dùng HMAC với secret key được quản lý trong KMS/HSM thay vì hash không khóa. Hash thuần của email hoặc số điện thoại có thể bị dò bằng từ điển vì không gian giá trị dễ đoán.
+If stable pseudonyms are needed, use HMAC with a secret key managed in KMS/HSM rather than an unkeyed hash. Plain hashes of email addresses or phone numbers are vulnerable to dictionary attacks because the value space is predictable.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~java
 String pseudonym = hmacSha256(tenantScopedKey, normalizedIdentifier);
 ~~~
 
-HMAC deterministic vẫn cho phép liên kết các bản ghi có cùng định danh trong phạm vi khóa. Vì vậy:
+Deterministic HMAC still allows linking records that share the same identifier within the key's scope. Therefore:
 
-- Scope key theo tenant hoặc mục đích xử lý khi cần giảm liên kết chéo.
-- Không gửi key hoặc mapping tới embedding provider.
-- Hạn chế người và service được phép tạo/tra cứu mã giả.
-- Có version key để hỗ trợ rotate và reprocessing.
-- Không coi pseudonym là dữ liệu vô danh tuyệt đối.
+- Scope keys by tenant or processing purpose when cross-correlation must be reduced.
+- Never send the key or mapping to the embedding provider.
+- Restrict which users and services can generate or look up pseudonyms.
+- Version keys to support rotation and reprocessing.
+- Never treat pseudonyms as absolutely anonymous data.
 
 ### 5.3. Tokenization
 
-Tokenization thay giá trị bằng token ngẫu nhiên hoặc mã tham chiếu, mapping được giữ trong vault riêng:
+Tokenization replaces values with random tokens or reference IDs, keeping the mapping in a separate vault:
 
 ~~~text
-Trước:
-Số hợp đồng HD-2026-000184 thuộc khách hàng Nguyen Van A.
+Before:
+Contract number HD-2026-000184 belongs to customer Nguyen Van A.
 
-Sau:
-Số hợp đồng [CONTRACT_REF_8C2A] thuộc khách hàng [PERSON_REF_1F90].
+After:
+Contract number [CONTRACT_REF_8C2A] belongs to customer [PERSON_REF_1F90].
 ~~~
 
-Chỉ một service có quyền mới được tra token trong vault để khôi phục giá trị. Embedding pipeline chỉ nhận token và không có quyền truy cập vault.
+Only an authorized service may look up tokens in the vault to restore the original values. The embedding pipeline receives only the tokens and has no access to the vault.
 
-Tokenization phù hợp khi hệ thống cần khôi phục giá trị ở một nghiệp vụ khác, nhưng làm tăng thành phần cần vận hành và bảo vệ. Cần có audit cho mọi lần tra cứu mapping, giới hạn mục đích và thời hạn lưu.
+Tokenization is suitable when the system must recover values in another business workflow, but it adds an extra component to operate and secure. Audit every mapping lookup, restrict purpose, and enforce retention limits.
 
-## 6. Giữ ngữ nghĩa sau khi làm sạch
+## 6. Preserving Semantics After Sanitization
 
-Redaction quá rộng có thể khiến tài liệu mất thông tin cần cho tìm kiếm. Ví dụ, xóa mọi ngày tháng, số liệu và mã sản phẩm có thể làm các hướng dẫn kỹ thuật trở nên khó phân biệt.
+Overly broad redaction can strip documents of information needed for search. For example, removing every date, number, and product code can make technical guides indistinguishable.
 
-Nên phân biệt:
+Distinguish between:
 
-- Giá trị định danh trực tiếp cần loại bỏ.
-- Giá trị nghiệp vụ có thể giữ nếu không nhạy cảm và được phép.
-- Giá trị có thể tổng quát hóa, ví dụ ngày chính xác thành tháng/quý hoặc địa chỉ thành vùng.
-- Secret phải loại bỏ hoàn toàn.
-- Mã định danh có thể pseudonymize/tokenize nếu cần liên kết.
+- Direct identifying values that must be removed.
+- Business values that may remain if non-sensitive and permitted.
+- Values that can be generalized, such as exact dates to month/quarter or street addresses to region.
+- Secrets that must be removed completely.
+- Identifiers that can be pseudonymized/tokenized if correlation is needed.
 
-Ví dụ:
+Example:
 
 ~~~text
-Trước:
-Nhân viên 0909123456 truy cập hệ thống lúc 09:31 ngày 18/10/2026 từ IP 10.20.4.18.
+Before:
+Employee 0909123456 accessed the system at 09:31 on 18/10/2026 from IP 10.20.4.18.
 
-Sau (tùy mục đích tìm kiếm):
-Người dùng [PHONE] truy cập hệ thống vào buổi sáng trong tháng 10/2026 từ mạng nội bộ.
+After (depending on search purpose):
+User [PHONE] accessed the system in the morning of 10/2026 from the internal network.
 ~~~
 
-Nếu câu hỏi nghiệp vụ cần tìm theo IP hoặc timestamp để điều tra sự cố, có thể giữ dữ liệu kỹ thuật đã được phân loại và cho phép trong một index hạn chế quyền. Không có quy tắc chung rằng mọi số hoặc mọi địa chỉ đều phải xóa.
+If business queries need to search by IP or timestamp for incident investigation, classified and permitted technical data can be kept in an access-restricted index. There is no universal rule that every number or address must be deleted.
 
-### 6.1. Không làm hỏng thực thể quan trọng
+### 6.1. Avoiding Damage to Important Entities
 
-Khi redaction:
+When redacting:
 
-- Giữ tên sản phẩm công khai, mã lỗi và thuật ngữ kỹ thuật nếu chúng không phải secret.
-- Giữ quan hệ giữa các câu khi thay thực thể bằng placeholder.
-- Tránh dùng cùng một placeholder chung cho nhiều loại dữ liệu khác nhau.
-- Có thể giữ định dạng tổng quát như [DATE], [AMOUNT_RANGE], [REGION].
-- Kiểm thử retrieval trên tài liệu đã làm sạch để phát hiện suy giảm chất lượng.
+- Keep public product names, error codes, and technical terms if they are not secrets.
+- Preserve relationships across sentences when replacing entities with placeholders.
+- Avoid using the same generic placeholder for different types of data.
+- Consider keeping generalized formats such as `[DATE]`, `[AMOUNT_RANGE]`, `[REGION]`.
+- Test retrieval on sanitized documents to catch quality degradation.
 
-## 7. Vị trí của bước bảo vệ trong ingestion pipeline
+## 7. Placement of the Protection Step in the Ingestion Pipeline
 
-Thứ tự xử lý đề xuất:
+Recommended processing order:
 
-1. Tiếp nhận file hoặc bản ghi trong vùng tin cậy.
-2. Kiểm tra nguồn, quyền truy cập và classification.
-3. Parse nội dung, OCR hoặc trích xuất cấu trúc.
-4. Chuẩn hóa văn bản và metadata.
-5. Phát hiện PII, secret và dữ liệu bị hạn chế.
-6. Áp dụng policy: allow, redact, pseudonymize, tokenize, quarantine hoặc block.
-7. Quét lại nội dung đã xử lý và metadata.
-8. Chunking văn bản an toàn.
-9. Gọi EmbeddingModel.
-10. Lưu vector, nội dung đã làm sạch và metadata allowlist vào VectorStore.
+1. Ingest the file or record inside the trusted zone.
+2. Check source, access permissions, and classification.
+3. Parse content, run OCR, or extract structure.
+4. Normalize text and metadata.
+5. Detect PII, secrets, and restricted data.
+6. Apply policy: allow, redact, pseudonymize, tokenize, quarantine, or block.
+7. Re-scan processed content and metadata.
+8. Safely chunk the text.
+9. Call `EmbeddingModel`.
+10. Store vectors, sanitized content, and allowlisted metadata in `VectorStore`.
 
-Nên phát hiện và xử lý trước chunking để detector có thể nhận diện mẫu kéo dài qua ranh giới chunk. Nếu xử lý nguồn rất lớn theo streaming, detector cần có overlap/state để không bỏ sót pattern bị cắt giữa các đoạn.
+Detect and sanitize before chunking so detectors can recognize patterns spanning chunk boundaries. When streaming very large sources, detectors need overlap or state so patterns split across segments are not missed.
 
-### 7.1. Ví dụ DocumentTransformer trong Spring AI
+### 7.1. DocumentTransformer Example in Spring AI
 
-Có thể đóng gói bước làm sạch thành một DocumentTransformer để đặt trước bước tạo embedding:
+You can package the sanitization step as a `DocumentTransformer` placed before embedding generation:
 
 ~~~java
 import java.util.List;
@@ -309,13 +309,13 @@ public class SensitiveDataDocumentTransformer implements DocumentTransformer {
 }
 ~~~
 
-SensitiveDataSanitizer và SanitizationResult là abstraction do ứng dụng định nghĩa; chúng phải trả về văn bản an toàn và trạng thái policy rõ ràng. Trong triển khai thực tế, không ném exception chứa raw text hoặc giá trị nhạy cảm. Có thể chuyển document bị block vào quarantine riêng thay vì làm dừng cả batch, miễn là checkpoint và trạng thái lỗi được ghi nhận an toàn.
+`SensitiveDataSanitizer` and `SanitizationResult` are application-defined abstractions; they must return safe text and an explicit policy status. In a real implementation, never throw exceptions containing raw text or sensitive values. You can route blocked documents into a separate quarantine instead of halting the entire batch, provided checkpoints and error states are recorded safely.
 
-Ví dụ trên dùng metadata allowlist để tránh vô tình gửi các field chưa được đánh giá như ownerEmail, rawPath, authorization hoặc originalFilename. Các field allowlist cũng cần được kiểm tra giá trị; chỉ lọc tên key là chưa đủ nếu value chứa PII.
+The example above uses a metadata allowlist to avoid accidentally sending unreviewed fields such as `ownerEmail`, `rawPath`, `authorization`, or `originalFilename`. Allowlisted fields must also have their values inspected; filtering by key name alone is insufficient if a value contains PII.
 
-### 7.2. Ví dụ sanitizer tối giản
+### 7.2. Minimal Sanitizer Example
 
-Ví dụ dưới đây minh họa thay thế một số mẫu phổ biến. Đây không phải DLP engine hoàn chỉnh và không đủ để bảo vệ dữ liệu production:
+The example below illustrates replacing a few common patterns. This is not a complete DLP engine and is insufficient for protecting production data:
 
 ~~~java
 import java.util.regex.Pattern;
@@ -344,264 +344,264 @@ public class BasicSensitiveDataSanitizer {
 }
 ~~~
 
-Trong production cần bổ sung detector theo loại dữ liệu và ngôn ngữ, kiểm tra secret scanner, cấu hình false positive/false negative, xử lý số điện thoại/định danh theo khu vực, quét metadata và kiểm thử các cách mã hóa/obfuscation. Không dùng đoạn regex này như bằng chứng rằng văn bản đã được ẩn danh.
+In production, add detectors by data type and language, integrate a secret scanner, tune false positives/false negatives, handle regional phone numbers and identifiers, scan metadata, and test encoding/obfuscation variants. Never use this regex snippet as proof that text has been anonymized.
 
-## 8. Bảo vệ metadata, ID và tên nguồn
+## 8. Protecting Metadata, IDs, and Source Names
 
-Nội dung text không phải nơi duy nhất có dữ liệu nhạy cảm. Các trường sau cũng cần được kiểm tra:
+Text content is not the only place where sensitive data resides. The following fields must also be inspected:
 
-- Document.id.
-- Metadata source, owner, author, email, department.
-- Đường dẫn file có chứa tên người dùng hoặc tên khách hàng.
-- Tên bucket, tên database, tenant key hoặc ticket ID.
-- Header, label, filename và thông tin OCR.
-- Nội dung lỗi hoặc stack trace được lưu kèm document.
+- `Document.id`.
+- Metadata fields `source`, `owner`, `author`, `email`, `department`.
+- File paths containing usernames or customer names.
+- Bucket names, database names, tenant keys, or ticket IDs.
+- Headers, labels, filenames, and OCR metadata.
+- Error messages or stack traces stored alongside documents.
 
-Thiết kế metadata:
+Metadata design:
 
-| Metadata | Khuyến nghị |
+| Metadata | Recommendation |
 |---|---|
-| sourceId | Dùng ID nội bộ không tiết lộ danh tính nếu có thể |
-| tenantId | Giữ để lọc quyền nếu cần, nhưng chỉ lấy từ nguồn tin cậy |
-| classification | Giữ nhãn phân loại đã được chuẩn hóa |
-| documentType | Giữ loại tài liệu nếu không chứa dữ liệu nhạy cảm |
-| ownerEmail | Loại bỏ hoặc thay bằng principal ID được kiểm soát |
-| originalFilename | Chỉ lưu nếu đã kiểm tra; có thể chứa tên người hoặc mã hồ sơ |
-| rawContent | Không sao chép nội dung gốc vào metadata |
-| secret / authorization | Không lưu trong vector store metadata |
+| `sourceId` | Use a non-identifying internal ID whenever possible |
+| `tenantId` | Keep for access filtering if needed, populated only from a trusted source |
+| `classification` | Keep a standardized classification label |
+| `documentType` | Keep document type if it contains no sensitive data |
+| `ownerEmail` | Remove or replace with a controlled principal ID |
+| `originalFilename` | Store only if inspected; may contain personal names or case numbers |
+| `rawContent` | Never copy original content into metadata |
+| `secret` / `authorization` | Never store in vector store metadata |
 
-ID document nên ổn định để hỗ trợ retry và re-index, nhưng không nên mã hóa trực tiếp email hoặc số tài khoản vào ID. Có thể dùng UUID hoặc ID nội bộ được sinh ngẫu nhiên.
+Document IDs should be stable to support retries and re-indexing, but should not directly encode email addresses or account numbers. Use UUIDs or randomly generated internal IDs.
 
-## 9. Xử lý dữ liệu nhạy cảm trong query
+## 9. Handling Sensitive Data in Queries
 
-Query cũng cần được kiểm tra trước khi gọi embedding model. Ví dụ người dùng nhập:
+Queries must also be inspected before calling the embedding model. For example, a user enters:
 
 ~~~text
-Tìm hồ sơ của Nguyen Van A, email a@example.com, mã khách hàng CUS-9182.
+Find records for Nguyen Van A, email a@example.com, customer ID CUS-9182.
 ~~~
 
-Nếu hệ thống chỉ cần tìm quy trình xử lý hồ sơ khách hàng, có thể biến đổi thành:
+If the system only needs to look up the customer record handling procedure, it can transform this into:
 
 ~~~text
-Tìm hồ sơ của [PERSON], email [EMAIL], mã khách hàng [CUSTOMER_REF].
+Find records for [PERSON], email [EMAIL], customer ID [CUSTOMER_REF].
 ~~~
 
-Nếu mã khách hàng là điều kiện tra cứu bắt buộc, có thể dùng token nội bộ hoặc truy vấn metadata có kiểm soát trong database thay vì gửi mã định danh gốc tới embedding provider.
+If the customer ID is a required lookup condition, use an internal token or a controlled metadata query in the database rather than sending the raw identifier to the embedding provider.
 
-Luồng query an toàn:
+Safe query flow:
 
-1. Xác thực người dùng và xác định tenant/permission.
-2. Phân loại nội dung query.
-3. Phát hiện PII, secret và thông tin bị hạn chế.
-4. Redact/pseudonymize hoặc block theo policy.
-5. Tạo query embedding từ nội dung đã xử lý.
-6. Tìm kiếm với filter quyền được tạo phía server.
-7. Chỉ trả kết quả người dùng được phép xem.
+1. Authenticate the user and determine tenant/permissions.
+2. Classify the query content.
+3. Detect PII, secrets, and restricted information.
+4. Redact/pseudonymize or block per policy.
+5. Generate the query embedding from the sanitized content.
+6. Search using server-generated authorization filters.
+7. Return only results the user is permitted to view.
 
-Không ghi query gốc vào application log, tracing span hoặc telemetry. Nếu cần hỗ trợ điều tra, chỉ lưu request ID, policy version, loại detector và hành động, không lưu giá trị nhạy cảm.
+Never write the raw query into application logs, tracing spans, or telemetry. If needed for troubleshooting, log only the request ID, policy version, detector type, and action—never sensitive values.
 
-## 10. Kiểm soát embedding provider và đường truyền
+## 10. Controlling the Embedding Provider and Transport
 
-Redaction là một lớp bảo vệ. Trước khi chọn dịch vụ embedding, cần đánh giá:
+Redaction is one layer of defense. Before selecting an embedding service, evaluate:
 
-- Điều khoản xử lý dữ liệu và vai trò của nhà cung cấp.
-- Chính sách retention, deletion và backup của provider.
-- Dữ liệu có được dùng để huấn luyện/cải thiện model không.
-- Khu vực xử lý dữ liệu và yêu cầu lưu trú dữ liệu.
-- Quyền truy cập của nhân sự và nhà thầu provider.
-- Mã hóa TLS khi truyền và mã hóa khi lưu.
-- Private networking hoặc endpoint riêng nếu có.
-- Cách quản lý API key, rotation và quyền tối thiểu.
-- Log request/response và khả năng tắt hoặc giảm nội dung log.
-- Quy trình xử lý sự cố và yêu cầu xóa dữ liệu.
+- Data processing terms and the provider's role.
+- The provider's retention, deletion, and backup policies.
+- Whether data is used to train or improve models.
+- Data processing regions and data residency requirements.
+- Access permissions of provider personnel and contractors.
+- TLS encryption in transit and encryption at rest.
+- Private networking or dedicated endpoints where available.
+- API key management, rotation, and least-privilege controls.
+- Request/response logging and the ability to disable or minimize log content.
+- Incident response procedures and data deletion requests.
 
-Không gửi dữ liệu Restricted chỉ vì endpoint có TLS hoặc provider cam kết mã hóa. Mã hóa bảo vệ đường truyền và storage nhưng không làm dữ liệu trở nên vô danh đối với dịch vụ có khả năng giải mã/xử lý nó.
+Do not send Restricted data simply because an endpoint uses TLS or the provider promises encryption. Encryption protects transport and storage, but does not make data anonymous to a service capable of decrypting and processing it.
 
-Với dữ liệu không được phép rời khỏi môi trường, cân nhắc embedding model self-hosted hoặc private deployment đã được phê duyệt. Dù chạy nội bộ, vẫn cần kiểm soát quyền truy cập, log, vector store, backup và người vận hành.
+For data that must not leave the environment, consider a self-hosted embedding model or an approved private deployment. Even when running internally, you still need access controls, log hygiene, vector store security, backup protection, and operator governance.
 
-## 11. Embedding không phải dữ liệu vô danh
+## 11. Embeddings Are Not Anonymous Data
 
-Vector embedding thường khó đọc trực tiếp như văn bản, nhưng không nên mặc định rằng nó không chứa thông tin nhạy cảm. Tùy model, dữ liệu và bối cảnh, embedding có thể giữ tín hiệu về thực thể hoặc nội dung đầu vào. Các nghiên cứu và kỹ thuật tấn công có thể khai thác embedding để suy luận hoặc khôi phục một phần thông tin.
+Vector embeddings are usually not directly human-readable like plain text, but you should not assume they contain no sensitive information. Depending on the model, data, and context, embeddings can retain signals about input entities or content. Research and attack techniques can exploit embeddings to infer or partially reconstruct information.
 
-Do đó:
+Therefore:
 
-- Áp dụng phân loại và retention policy cho vector như một dạng dữ liệu dẫn xuất.
-- Không công khai vector store hoặc cho phép truy vấn không giới hạn.
-- Dùng authorization và tenant filter ở mọi đường retrieval.
-- Mã hóa database, backup và kết nối.
-- Hạn chế export vector và quyền đọc trực tiếp bảng.
-- Không đưa vector hoặc nội dung nhạy cảm vào log/trace.
-- Khi xóa dữ liệu nguồn, xác định cả vector, cache, replica và backup liên quan.
+- Apply classification and retention policies to vectors as derived data.
+- Never expose the vector store publicly or allow unrestricted queries.
+- Enforce authorization and tenant filters on every retrieval path.
+- Encrypt the database, backups, and connections.
+- Restrict vector exports and direct table read access.
+- Never put vectors or sensitive content in logs or traces.
+- When deleting source data, account for related vectors, caches, replicas, and backups.
 
-Việc redaction trước embedding làm giảm dữ liệu nhạy cảm được đưa vào vector, nhưng không tự thay thế các kiểm soát trên.
+Pre-embedding redaction reduces the sensitive data encoded into vectors, but does not by itself replace the controls above.
 
-## 12. Xử lý document bị block hoặc không chắc chắn
+## 12. Handling Blocked or Uncertain Documents
 
-Một detector có thể trả kết quả với độ tin cậy thấp hoặc không nhận diện được định dạng. Không nên luôn chọn phương án cho qua.
+A detector may return low-confidence results or fail to recognize a format. You should not default to letting everything pass through.
 
-Có thể thiết kế ba kết quả policy:
+You can design three policy outcomes:
 
-| Kết quả | Hành động |
+| Outcome | Action |
 |---|---|
-| ALLOW | Nội dung được phép gửi theo classification và provider policy |
-| SANITIZE | Nội dung đã được redact/pseudonymize/tokenize và qua bước kiểm tra lại |
-| BLOCK / QUARANTINE | Không gọi embedding; chờ xử lý thủ công hoặc quy trình riêng |
+| `ALLOW` | Content is permitted for sending per classification and provider policy |
+| `SANITIZE` | Content has been redacted/pseudonymized/tokenized and passed re-verification |
+| `BLOCK` / `QUARANTINE` | Do not call embedding; hold for manual handling or a separate workflow |
 
-Ví dụ các trường hợp cần quarantine:
+Examples of cases requiring quarantine:
 
-- Detector không thể phân tích file hoặc nội dung OCR bị lỗi.
-- Phát hiện private key hoặc credential có cấu trúc chưa rõ.
-- Tài liệu có classification cao hơn endpoint được phép.
-- Metadata chứa giá trị nhạy cảm không thể làm sạch an toàn.
-- Dịch vụ DLP timeout hoặc không sẵn sàng.
-- Policy version không xác định hoặc không tương thích.
+- The detector cannot parse the file or OCR output is corrupted.
+- A private key or credential with an unrecognized structure is detected.
+- The document has a higher classification than the target endpoint permits.
+- Metadata contains sensitive values that cannot be safely sanitized.
+- The DLP service times out or is unavailable.
+- The policy version is unknown or incompatible.
 
-Quy trình fail-closed cần ghi nhận trạng thái và lý do ở mức không chứa dữ liệu nhạy cảm. Có thể retry sau khi detector phục hồi, nhưng không được tự động bỏ qua kiểm tra.
+A fail-closed workflow must record the status and reason without including sensitive data. Retries may occur after the detector recovers, but checks must never be automatically skipped.
 
-## 13. Re-index khi phát hiện dữ liệu nhạy cảm đã được embedding
+## 13. Re-Indexing When Sensitive Data Has Been Embedded
 
-Nếu phát hiện tài liệu thô đã được gửi tới embedding provider hoặc đã lưu vector, chỉ sửa file nguồn là chưa đủ. Cần xác định toàn bộ bản sao và vòng đời dữ liệu:
+If you discover that raw documents were sent to an embedding provider or stored as vectors, fixing only the source file is not enough. You must trace all copies and the data lifecycle:
 
-1. Xác định document ID, chunk ID, tenant, model và thời điểm ingest.
-2. Tạm dừng pipeline hoặc chặn truy vấn vào vùng dữ liệu bị ảnh hưởng nếu cần.
-3. Đánh giá liệu credential cần revoke/rotate hay không.
-4. Xóa vector và nội dung liên quan khỏi vector store theo ID hoặc filter đã xác minh.
-5. Xử lý cache, replica, export, backup và bản sao downstream theo retention policy.
-6. Kiểm tra khả năng xóa/retention tại embedding provider theo hợp đồng.
-7. Làm sạch nguồn trong vùng tin cậy.
-8. Tạo lại chunk và embedding từ nội dung đã xử lý.
-9. Xác minh truy vấn không còn trả dữ liệu cũ.
-10. Lưu audit record và đóng sự cố theo quy trình.
+1. Identify document IDs, chunk IDs, tenant, model, and ingestion timestamp.
+2. Pause the pipeline or block queries against the affected data scope if needed.
+3. Assess whether credentials need revocation/rotation.
+4. Delete the associated vectors and content from the vector store by verified IDs or filters.
+5. Handle caches, replicas, exports, backups, and downstream copies per retention policy.
+6. Check deletion/retention capabilities at the embedding provider under your contract.
+7. Sanitize the source inside the trusted zone.
+8. Regenerate chunks and embeddings from the sanitized content.
+9. Verify queries no longer return old data.
+10. Save an audit record and close the incident per procedure.
 
-Nếu backend có eventual consistency hoặc backup retention, việc xóa có thể không có hiệu lực ngay trên mọi bản sao. Cần xác định thời gian lan truyền và bằng chứng xóa phù hợp.
+If the backend uses eventual consistency or backup retention, deletion may not take effect immediately across all replicas. Determine propagation windows and appropriate deletion evidence.
 
-## 14. Logging, tracing và audit an toàn
+## 14. Secure Logging, Tracing, and Auditing
 
-Observability không nên trở thành một đường rò rỉ dữ liệu thứ hai.
+Observability must not become a secondary data-leakage channel.
 
-Nên ghi:
+Do log:
 
 - Request/correlation ID.
-- Document ID nội bộ hoặc mã tham chiếu đã được làm sạch.
+- Internal document ID or sanitized reference ID.
 - Policy version.
-- Số lượng phát hiện theo loại dữ liệu, không ghi giá trị.
-- Hành động ALLOW, SANITIZE, BLOCK hoặc QUARANTINE.
-- Thời gian xử lý và trạng thái detector.
-- Model/provider identifier theo chính sách.
+- Detection counts by data type, without recording values.
+- Action taken: `ALLOW`, `SANITIZE`, `BLOCK`, or `QUARANTINE`.
+- Processing duration and detector status.
+- Model/provider identifier per policy.
 
-Không ghi:
+Do not log:
 
-- Raw document text hoặc raw query.
-- API key, token, mật khẩu hoặc private key.
-- Mapping giữa token và giá trị gốc.
-- Toàn bộ metadata chưa qua allowlist.
-- Exception có chứa payload hoặc request body.
+- Raw document text or raw queries.
+- API keys, tokens, passwords, or private keys.
+- Mappings between tokens and original values.
+- Full metadata that has not passed the allowlist.
+- Exceptions containing payloads or request bodies.
 
-Nếu cần lưu bằng chứng cho audit, dùng kho audit được kiểm soát riêng, có phân quyền, retention và integrity protection. Không biến application log thông thường thành kho lưu bản gốc nhạy cảm.
+If audit evidence must be retained, use a separately controlled audit store with access controls, retention policies, and integrity protection. Never turn general application logs into a repository for sensitive originals.
 
-## 15. Kiểm thử chính sách trước khi triển khai
+## 15. Testing Policies Before Deployment
 
-### 15.1. Unit test cho detector và sanitizer
+### 15.1. Unit Tests for Detectors and Sanitizers
 
-Tạo bộ dữ liệu tổng hợp bao gồm:
+Build a synthetic dataset covering:
 
-- Email, số điện thoại và định danh ở nhiều định dạng.
-- Secret có prefix phổ biến và secret nằm trong code block.
-- Giá trị có dấu, Unicode, khoảng trắng hoặc ký tự phân tách bất thường.
-- Nội dung đa ngôn ngữ.
-- PII nằm trong bảng, header, footer và metadata.
-- Pattern nằm sát ranh giới chunk.
-- Nội dung hợp lệ dễ bị false positive.
+- Emails, phone numbers, and identifiers in multiple formats.
+- Secrets with common prefixes and secrets inside code blocks.
+- Values with diacritics, Unicode, whitespace, or unusual delimiters.
+- Multilingual content.
+- PII inside tables, headers, footers, and metadata.
+- Patterns sitting across chunk boundaries.
+- Valid content prone to false positives.
 
-Kiểm tra cả false negative (lọt dữ liệu nhạy cảm) và false positive (xóa nhầm nội dung cần thiết).
+Test both false negatives (leaking sensitive data) and false positives (erroneously removing needed content).
 
-### 15.2. Integration test cho pipeline
+### 15.2. Pipeline Integration Tests
 
-Các kiểm thử quan trọng:
+Key test cases:
 
-1. Document có secret bị block hoặc sanitize trước khi gọi EmbeddingModel.
-2. Query chứa PII được xử lý trước khi tạo query embedding.
-3. Metadata ngoài allowlist không được gửi tới vector store.
-4. Detector lỗi hoặc timeout khiến pipeline fail-closed.
-5. Retry không gửi lại raw content.
-6. Quarantine không làm lộ nội dung trong log.
-7. Re-index xóa các chunk/vector cũ theo đúng document.
-8. Tenant A không thể truy xuất dữ liệu của tenant B.
+1. Documents containing secrets are blocked or sanitized before calling `EmbeddingModel`.
+2. Queries containing PII are processed before generating query embeddings.
+3. Metadata outside the allowlist is not sent to the vector store.
+4. Detector errors or timeouts cause the pipeline to fail closed.
+5. Retries do not re-send raw content.
+6. Quarantine does not leak content into logs.
+7. Re-indexing deletes old chunks/vectors for the exact document.
+8. Tenant A cannot retrieve data belonging to Tenant B.
 
-Có thể dùng fake embedding model để ghi nhận input mà pipeline truyền vào, sau đó xác nhận input không còn giá trị nhạy cảm. Không dùng secret thật hoặc hồ sơ cá nhân thật làm fixture kiểm thử.
+You can use a fake embedding model to capture the inputs passed by the pipeline and verify those inputs no longer contain sensitive values. Never use real secrets or real personal records as test fixtures.
 
-### 15.3. Kiểm tra retrieval quality
+### 15.3. Checking Retrieval Quality
 
-Redaction có thể làm thay đổi ngữ nghĩa. Sau khi áp dụng policy, cần đo:
+Redaction can alter semantics. After applying policies, measure:
 
-- Recall@K và Precision@K trên tập query đã làm sạch.
-- Tỷ lệ kết quả rỗng.
-- Khả năng tìm theo mã giả/token nếu nghiệp vụ cần.
-- Khả năng phân biệt tài liệu khi nhiều thực thể cùng được thay bằng [PERSON].
-- Chất lượng câu trả lời và khả năng truy nguồn.
+- Recall@K and Precision@K on a sanitized query set.
+- Empty-result rate.
+- Ability to search by pseudonym/token when required by business workflows.
+- Ability to distinguish documents when multiple entities are replaced by `[PERSON]`.
+- Answer quality and source attribution.
 
-Nếu chất lượng giảm, có thể dùng placeholder có loại cụ thể, giữ thông tin tổng quát được phép hoặc dùng token ổn định trong phạm vi an toàn. Không khôi phục dữ liệu nhạy cảm vào prompt chỉ để cải thiện recall.
+If quality drops, consider using more specific typed placeholders, keeping permitted generalized information, or using stable tokens within a safe scope. Never restore sensitive data into prompts just to improve recall.
 
-## 16. Những lỗi thường gặp
+## 16. Common Pitfalls
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Pitfall | Consequence | Fix |
 |---|---|---|
-| Chỉ làm sạch document, bỏ qua query | PII trong câu hỏi vẫn được gửi ra ngoài | Áp dụng policy cho cả ingestion và query |
-| Cho rằng embedding đã ẩn danh | Đánh giá thấp khả năng suy luận thông tin | Bảo vệ vector như dữ liệu dẫn xuất nhạy cảm |
-| Chỉ dùng regex | Bỏ sót dữ liệu viết khác định dạng hoặc trong ngữ cảnh | Kết hợp DLP, secret scanner, NER và rule |
-| Redact sau khi chunk | Pattern qua ranh giới chunk có thể bị bỏ sót | Làm sạch trước chunking hoặc dùng detector streaming có overlap |
-| Chỉ lọc nội dung, giữ metadata thô | PII vẫn xuất hiện trong vector store | Dùng metadata allowlist và kiểm tra value |
-| Hash thuần email để pseudonymize | Có thể bị dò từ điển | Dùng HMAC key được quản lý và scope phù hợp |
-| Gửi mapping token cho provider | Có thể khôi phục danh tính | Giữ vault trong vùng tin cậy, tách quyền |
-| Ghi raw text vào trace | Tạo thêm bản sao dữ liệu nhạy cảm | Log trạng thái/policy ID, không log payload |
-| Detector lỗi thì cho qua | Dữ liệu chưa kiểm tra vẫn được embedding | Fail-closed hoặc quarantine |
-| Xóa nguồn nhưng giữ vector cũ | Retrieval vẫn có thể trả nội dung nhạy cảm | Xóa/re-index vector, cache và bản sao liên quan |
-| Chỉ test detector trên mẫu đơn giản | Không phát hiện bypass hoặc false positive | Test đa ngôn ngữ, obfuscation, chunk boundary và metadata |
+| Sanitizing only documents, ignoring queries | PII in questions still gets sent externally | Apply policy to both ingestion and queries |
+| Assuming embeddings are anonymous | Underestimates information inference risks | Protect vectors as sensitive derived data |
+| Relying on regex alone | Misses differently formatted or contextual data | Combine DLP, secret scanners, NER, and rules |
+| Redacting after chunking | Patterns crossing chunk boundaries may be missed | Sanitize before chunking or use streaming detectors with overlap |
+| Filtering only content while keeping raw metadata | PII still enters the vector store | Use a metadata allowlist and inspect values |
+| Plain hashing emails for pseudonymization | Vulnerable to dictionary attacks | Use managed HMAC keys with appropriate scope |
+| Sending token mappings to the provider | Enables identity recovery | Keep the vault in the trusted zone with separate access controls |
+| Writing raw text to traces | Creates additional copies of sensitive data | Log status/policy IDs, not payloads |
+| Letting data pass when the detector fails | Unchecked data still gets embedded | Fail closed or quarantine |
+| Deleting sources while keeping old vectors | Retrieval can still return sensitive content | Delete/re-index vectors, caches, and related copies |
+| Testing detectors only on simple samples | Misses bypasses and false positives | Test multilingual text, obfuscation, chunk boundaries, and metadata |
 
-## 17. Quy trình triển khai đề xuất
+## 17. Recommended Implementation Workflow
 
-1. **Lập danh mục dữ liệu:** xác định nguồn, chủ sở hữu, classification và mục đích embedding.
-2. **Chọn provider:** phê duyệt retention, region, training use, network và access policy.
-3. **Xác định policy:** quy định loại dữ liệu được allow, sanitize, quarantine hoặc block.
-4. **Tích hợp detector:** kết hợp pattern, DLP, secret scanning và NER theo nguồn.
-5. **Sanitize nội dung:** redaction, pseudonymization hoặc tokenization trước chunking.
-6. **Lọc metadata:** allowlist key và kiểm tra value, ID, filename.
-7. **Bảo vệ query:** áp dụng cùng policy trước query embedding.
-8. **Kiểm tra lại:** quét output và chặn nếu còn dữ liệu không được phép.
-9. **Kiểm soát VectorStore:** quyền, tenant isolation, encryption, retention và deletion.
-10. **Bảo vệ observability:** loại payload khỏi log/trace và tạo audit record an toàn.
-11. **Kiểm thử:** false negative/positive, fail-closed, re-index, retrieval quality và tenant isolation.
-12. **Theo dõi:** giám sát tỷ lệ block/sanitize, lỗi detector và thay đổi policy mà không ghi giá trị gốc.
+1. **Inventory data:** identify sources, owners, classifications, and embedding purposes.
+2. **Select provider:** approve retention, region, training-use, network, and access policies.
+3. **Define policy:** specify what data types are allowed, sanitized, quarantined, or blocked.
+4. **Integrate detectors:** combine patterns, DLP, secret scanning, and NER per source.
+5. **Sanitize content:** apply redaction, pseudonymization, or tokenization before chunking.
+6. **Filter metadata:** allowlist keys and inspect values, IDs, and filenames.
+7. **Protect queries:** apply the same policy before query embedding.
+8. **Re-verify:** scan outputs and block if unpermitted data remains.
+9. **Control VectorStore:** enforce permissions, tenant isolation, encryption, retention, and deletion.
+10. **Protect observability:** strip payloads from logs/traces and create secure audit records.
+11. **Test:** verify false negatives/positives, fail-closed behavior, re-indexing, retrieval quality, and tenant isolation.
+12. **Monitor:** track block/sanitize rates, detector errors, and policy changes without logging raw values.
 
-## 18. Checklist production
+## 18. Production Checklist
 
-- [ ] Đã phân loại dữ liệu và xác định nguồn được phép embedding.
-- [ ] Có policy rõ cho ALLOW, SANITIZE, BLOCK và QUARANTINE.
-- [ ] PII và secret được phát hiện trước khi gọi EmbeddingModel.
-- [ ] Secret được loại bỏ hoàn toàn; credential có nguy cơ lộ được revoke/rotate.
-- [ ] Cả ingestion và query đều chạy qua bước kiểm soát.
-- [ ] Redaction diễn ra trước chunking hoặc detector có cơ chế xử lý ranh giới chunk.
-- [ ] Pseudonymization dùng HMAC/key management hoặc token vault phù hợp, không dùng hash thuần cho định danh dễ đoán.
-- [ ] Mapping token không rời vùng tin cậy và có audit truy cập.
-- [ ] Metadata dùng allowlist và value cũng được kiểm tra.
-- [ ] Provider đã được đánh giá về retention, training use, region, network và deletion.
-- [ ] Vector được bảo vệ như dữ liệu dẫn xuất, có quyền và retention phù hợp.
-- [ ] Detector lỗi thì pipeline fail-closed hoặc quarantine.
-- [ ] Log/trace không chứa raw text, query, secret hoặc token mapping.
-- [ ] Có quy trình xóa/re-index khi dữ liệu nhạy cảm đã được ingest.
-- [ ] Có unit/integration tests cho false positive, false negative, chunk boundary và fail-closed.
-- [ ] Retrieval quality được đo lại sau redaction.
+- [ ] Data is classified and sources permitted for embedding are identified.
+- [ ] Clear policies exist for `ALLOW`, `SANITIZE`, `BLOCK`, and `QUARANTINE`.
+- [ ] PII and secrets are detected before calling `EmbeddingModel`.
+- [ ] Secrets are completely removed; potentially exposed credentials are revoked/rotated.
+- [ ] Both ingestion and queries pass through the control step.
+- [ ] Redaction runs before chunking, or detectors handle chunk boundaries.
+- [ ] Pseudonymization uses appropriate HMAC/key management or a token vault, not plain hashes for predictable identifiers.
+- [ ] Token mappings never leave the trusted zone and access is audited.
+- [ ] Metadata uses an allowlist and values are also inspected.
+- [ ] The provider has been evaluated on retention, training use, region, networking, and deletion.
+- [ ] Vectors are protected as derived data with appropriate permissions and retention.
+- [ ] On detector errors, the pipeline fails closed or quarantines.
+- [ ] Logs/traces contain no raw text, queries, secrets, or token mappings.
+- [ ] A deletion/re-indexing procedure exists for cases where sensitive data was ingested.
+- [ ] Unit/integration tests cover false positives, false negatives, chunk boundaries, and fail-closed behavior.
+- [ ] Retrieval quality is re-measured after redaction.
 
-## 19. Ghi nhớ
+## 19. Key Takeaways
 
-- Dữ liệu nhạy cảm cần được kiểm soát trước khi nội dung được gửi tới dịch vụ embeddings.
-- Phải bảo vệ cả tài liệu ingestion, câu truy vấn, metadata, ID và tên nguồn.
-- Embedding không phải cơ chế ẩn danh; vector vẫn cần phân quyền, encryption và retention policy.
-- Redaction loại giá trị; pseudonymization thay bằng mã giả có thể liên kết; tokenization giữ mapping trong vault riêng.
-- Không gửi secret xác thực tới embedding provider; nếu credential đã lộ, cần đánh giá revoke/rotate.
-- Detector cần kết hợp rule, DLP, secret scanning và NER; regex đơn lẻ không đủ.
-- Làm sạch trước chunking giúp giảm nguy cơ pattern bị cắt qua ranh giới chunk.
-- Metadata allowlist, fail-closed, log an toàn và quy trình re-index là các phần của cùng một kiểm soát.
-- Sau khi sanitize cần đánh giá lại retrieval quality để cân bằng bảo vệ dữ liệu và khả năng tìm kiếm.
+- Sensitive data must be controlled before content is sent to embedding services.
+- Protect ingested documents, queries, metadata, IDs, and source names alike.
+- Embeddings are not an anonymization mechanism; vectors still require authorization, encryption, and retention policies.
+- Redaction removes values; pseudonymization substitutes linkable pseudonyms; tokenization keeps mappings in a separate vault.
+- Never send authentication secrets to embedding providers; if credentials were exposed, evaluate revocation/rotation.
+- Detectors should combine rules, DLP, secret scanning, and NER; regex alone is not enough.
+- Sanitizing before chunking reduces the risk of patterns being split across chunk boundaries.
+- Metadata allowlists, fail-closed handling, safe logging, and re-indexing procedures are all parts of the same control.
+- After sanitization, re-evaluate retrieval quality to balance data protection and search effectiveness.
 
-Kiểm soát dữ liệu trước embedding là một ranh giới bảo mật của toàn bộ hệ thống RAG. Khi phân loại đúng, phát hiện và xử lý dữ liệu nhạy cảm trước khi gọi model, đồng thời bảo vệ metadata, vector store và log, ứng dụng Spring AI có thể giảm nguy cơ tiết lộ thông tin mà vẫn giữ đủ ngữ cảnh cho semantic search.
+Controlling data prior to embedding is a security boundary for the entire RAG system. When data is properly classified, sensitive data is detected and handled before calling the model, and metadata, the vector store, and logs are protected, a Spring AI application can reduce information disclosure risks while preserving sufficient context for semantic search.

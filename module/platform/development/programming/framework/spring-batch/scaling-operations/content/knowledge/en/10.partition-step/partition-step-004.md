@@ -1,26 +1,26 @@
-# Alias tên step bằng `name` trong PartitionStep
+# Step name aliasing with `name` in PartitionStep
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Trong chương **PartitionStep** của module **SPRING_BATCH_SCALING_OPERATIONS**, chúng ta học cách mở rộng Spring Batch với multi-threaded step, parallel steps, partitioning và xử lý phân tán, đồng thời bảo đảm thread safety, retry/restart và vận hành job trên nguồn lực thực tế.
+In the **PartitionStep** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module, we learn how to scale Spring Batch with multi-threaded steps, parallel steps, partitioning, and distributed processing while ensuring thread safety, retry/restart, and operating jobs within real resource limits.
 
-Bài này tập trung vào một chi tiết nhỏ nhưng ảnh hưởng trực tiếp đến **định danh và khả năng restart**: khi cấu hình **PartitionStep**, vì sao tài liệu Spring Batch nhắc tới việc **đặt alias tên step bằng thuộc tính `name` thay cho `id` trong XML**, và làm thế nào để đạt cùng mục tiêu với Java configuration?
+This lesson focuses on a small detail that directly affects **identity and restartability**: when configuring **`PartitionStep`**, why does Spring Batch documentation mention **aliasing the step name with the `name` attribute instead of `id` in XML**, and how do you achieve the same goal with Java configuration?
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt tên **manager step**, tên **worker step**, tên **partition** và tên **StepExecution** thực tế lưu trong JobRepository.
-- Giải thích quy ước `workerStep:partitionName` và lý do nhiều ứng dụng chọn `workerStep:manager` cho manager.
-- Dùng thuộc tính `name` của cấu hình XML để đặt tên logic cho manager step; dùng `StepBuilder("...", jobRepository)` tương đương trong Java configuration.
-- Tránh nhầm tên bean của Spring với tên Step runtime, hoặc nhầm alias manager với tên worker trong `partitioner(workerStepName, ...)`.
-- Hiểu tác động của việc thay tên step/partition đến truy vấn metadata, restart, quan sát và triển khai phân tán.
+- Distinguish between the **manager step** name, **worker step** name, **partition** name, and actual **StepExecution** name stored in `JobRepository`.
+- Explain the `workerStep:partitionName` convention and why many applications choose `workerStep:manager` for the manager.
+- Use the `name` attribute in XML configuration to assign a logical name to the manager step; use the equivalent `StepBuilder("...", jobRepository)` in Java configuration.
+- Avoid confusing a Spring bean name with the runtime `Step` name, or confusing the manager alias with the worker name in `partitioner(workerStepName, ...)`.
+- Understand the impact of renaming a step or partition on metadata queries, restarts, observability, and distributed deployments.
 
-> **Giới hạn phiên bản:** Giải thích XML bám vào tài liệu namespace của Spring Batch 5.2.x và các phiên bản trước có hỗ trợ cú pháp này. Ví dụ Java dùng hướng cấu hình Spring Batch 5.x với `JobRepository` truyền vào builder. Nếu làm việc với Spring Batch 6.x, cần kiểm tra API/XSD đúng phiên bản đang dùng.
+> **Version scope:** XML explanations follow the Spring Batch 5.2.x namespace documentation and earlier versions supporting this syntax. Java examples follow the Spring Batch 5.x configuration style passing `JobRepository` into builders. When working with Spring Batch 6.x, verify the API/XSD matching your version.
 
-## 1. Ngữ cảnh: PartitionStep có nhiều tên liên quan
+## 1. Context: PartitionStep has several related names
 
-Khi chia một step để chạy nhiều phần dữ liệu, Spring Batch tạo **manager step** chịu trách nhiệm phối hợp công việc và các **StepExecution con** cho từng partition. Tất cả partition thường thực hiện cùng cấu hình **worker step** nhưng với `ExecutionContext` riêng.
+When splitting a step to process multiple data slices, Spring Batch creates a **manager step** responsible for coordinating work and child **StepExecution** instances for each partition. All partitions typically execute the same **worker step** configuration, each with its own `ExecutionContext`.
 
-Giả sử cần nhập 600.000 giao dịch, worker step có tên logic `tradeWorker`. `Partitioner` tạo ba khóa: `partition-0`, `partition-1`, `partition-2`.
+Suppose we need to import 600,000 trades, and the worker step has logical name `tradeWorker`. The `Partitioner` produces three keys: `partition-0`, `partition-1`, `partition-2`.
 
 ```mermaid
 flowchart TB
@@ -29,29 +29,29 @@ flowchart TB
     SPLIT --> P0["tradeWorker:partition-0"]
     SPLIT --> P1["tradeWorker:partition-1"]
     SPLIT --> P2["tradeWorker:partition-2"]
-    P0 --> W["Cùng logic worker Step: tradeWorker"]
+    P0 --> W["Shared worker Step logic: tradeWorker"]
     P1 --> W
     P2 --> W
     W --> REPO[("JobRepository / metadata")]
     M --> REPO
 ```
 
-Các chuỗi trên có các vai trò khác nhau:
+Each of these strings serves a distinct role:
 
-| Tên | Ví dụ | Ai đặt? | Mục đích |
+| Name | Example | Set by | Purpose |
 | --- | --- | --- | --- |
-| **Tên Job** | `tradeImportJob` | `JobBuilder` hoặc namespace Job | Định danh job, kết hợp identifying JobParameters để xác định JobInstance |
-| **Tên manager Step** | `tradeWorker:manager` | `name` trong XML hoặc tên truyền vào `StepBuilder` | Định danh **manager StepExecution** trong job |
-| **Tên worker Step** | `tradeWorker` | Bean Step / `StepBuilder` | Chỉ ra cấu hình xử lý được tái sử dụng cho các partition |
-| **Tên partition** | `partition-0` | Khóa trong `Map<String, ExecutionContext>` của `Partitioner` | Phân biệt các vùng dữ liệu |
-| **Tên StepExecution con** | `tradeWorker:partition-0` | `SimpleStepExecutionSplitter` ghép tên worker với khóa partition | Định danh một lần thực thi worker trên một partition |
-| **Tên Spring bean** | `tradeManagerStep` | Tên phương thức `@Bean` hoặc bean ID trong XML | Tra cứu dependency trong Spring ApplicationContext |
+| **Job name** | `tradeImportJob` | `JobBuilder` or XML job namespace | Identifies the job; combined with identifying JobParameters to determine `JobInstance` |
+| **Manager Step name** | `tradeWorker:manager` | `name` in XML or name passed to `StepBuilder` | Identifies the **manager `StepExecution`** in the job |
+| **Worker Step name** | `tradeWorker` | `Step` bean / `StepBuilder` | Indicates the processing configuration reused across partitions |
+| **Partition name** | `partition-0` | Key in `Partitioner`'s `Map<String, ExecutionContext>` | Distinguishes data slices |
+| **Child `StepExecution` name** | `tradeWorker:partition-0` | `SimpleStepExecutionSplitter` joins worker name and partition key | Identifies a single worker execution on one partition |
+| **Spring bean name** | `tradeManagerStep` | `@Bean` method name or XML bean ID | Dependency lookup in the Spring `ApplicationContext` |
 
-**Điểm then chốt:** Tên trong cột cuối cùng không phải các alias thay thế tùy ý cho nhau. Có thể đổi tên **bean** nhưng giữ nguyên tên **Step**; ngược lại, đổi tên Step runtime dù bean vẫn cùng tên sẽ ảnh hưởng metadata và khả năng restart.
+**Key point:** The names in the table above are not interchangeable aliases. You can rename a **bean** while keeping the **`Step`** name unchanged; conversely, changing the runtime `Step` name even with the same bean name affects metadata and restartability.
 
-### Công thức của tên StepExecution con
+### Formula for child StepExecution names
 
-Với `SimpleStepExecutionSplitter` thông dụng:
+With the standard `SimpleStepExecutionSplitter`:
 
 ```text
 partitionStepExecutionName = workerStepName + ":" + partitionKey
@@ -61,11 +61,11 @@ tradeWorker + ":" + partition-1 -> tradeWorker:partition-1
 tradeWorker + ":" + partition-2 -> tradeWorker:partition-2
 ```
 
-Tên `tradeWorker:manager` là **quy ước đặt tên do người triển khai chọn**; Spring Batch **không tự tạo manager step với hậu tố `:manager`**. Trong khi đó, hậu tố của StepExecution con đến từ khóa `Partitioner` theo cơ chế mặc định của splitter. Các tên này dùng trong bảng metadata, log, metric và quyết định restart.
+The name `tradeWorker:manager` is a **naming convention chosen by the developer**; Spring Batch **does not automatically create a manager step with the `:manager` suffix**. Meanwhile, child `StepExecution` suffixes come from the `Partitioner` keys under the splitter's default behavior. These names are used in metadata tables, logs, metrics, and restart decisions.
 
-## 2. Alias bằng `name` trong XML nghĩa là gì?
+## 2. What does aliasing with `name` in XML mean?
 
-Tài liệu Spring Batch khi mô tả `PartitionStep` thường đưa ví dụ XML dạng:
+Spring Batch documentation describing `PartitionStep` often gives an XML example like:
 
 ```xml
 <step id="tradeWorker.manager">
@@ -75,7 +75,7 @@ Tài liệu Spring Batch khi mô tả `PartitionStep` thường đưa ví dụ X
 </step>
 ```
 
-Khi `Partitioner` trả về khóa `partition-0`, framework tạo StepExecution tên `tradeWorker:partition-0`. Vì vậy người vận hành thường muốn đặt manager là **`tradeWorker:manager`**, để các StepExecution cùng nhóm và dễ tra cứu:
+When `Partitioner` returns the key `partition-0`, the framework creates a `StepExecution` named `tradeWorker:partition-0`. Operators therefore often want to name the manager **`tradeWorker:manager`** so that related `StepExecution` records group together and are easy to search:
 
 ```text
 tradeWorker:manager
@@ -84,9 +84,9 @@ tradeWorker:partition-1
 tradeWorker:partition-2
 ```
 
-Trong cú pháp XML namespace mà Spring Batch hỗ trợ, **thuộc tính `name` có thể dùng thay `id` để định danh step**. Điều này giúp đặt tên theo ý muốn, chẳng hạn có dấu `:`, mà không buộc tên logic phải tuân mọi quy tắc của XML ID.
+In the XML namespace syntax supported by Spring Batch, **the `name` attribute can be used instead of `id` to identify a step**. This lets you give the step a custom name—such as one containing `:`—without forcing the logical name to satisfy every rule of an XML ID.
 
-Ví dụ sau minh họa **bên trong cấu hình job dùng Spring Batch XML namespace đã khai báo**:
+The following example illustrates **inside a job configuration using the declared Spring Batch XML namespace**:
 
 ```xml
 <job id="tradeImportJob">
@@ -98,25 +98,25 @@ Ví dụ sau minh họa **bên trong cấu hình job dùng Spring Batch XML name
 </job>
 ```
 
-Trong cấu hình này:
+In this configuration:
 
-- `<step name="tradeWorker:manager">` đặt **tên logic của manager step** trong job.
-- `<partition step="tradeWorker" ...>` vẫn trỏ đến **worker step** có cấu hình được đăng ký với tên `tradeWorker`.
-- `tradePartitioner` là bean tạo ngữ cảnh từng phân vùng.
-- `partitionExecutor` là executor chạy các partition trong mô hình local partitioning.
-- Tên `tradeWorker:partition-0` được tạo về sau bởi splitter từ tên worker và khóa partition; **không** được cấu hình bằng cách thêm `<step name="...">` cho từng worker.
+- `<step name="tradeWorker:manager">` sets the **logical name of the manager step** inside the job.
+- `<partition step="tradeWorker" ...>` still points to the **worker step** whose configuration is registered under `tradeWorker`.
+- `tradePartitioner` is the bean that produces each partition's context.
+- `partitionExecutor` is the executor running the partitions in local partitioning.
+- The name `tradeWorker:partition-0` is generated later by the splitter from the worker name and partition key; it is **not** configured by adding `<step name="...">` for every worker.
 
-**Lưu ý về XML:** Ví dụ là phần cấu hình trọng tâm; để chạy cần Spring Batch namespace/schema đúng phiên bản, định nghĩa worker step, partitioner, task executor, DataSource/JobRepository và transaction manager. Không nhầm thuộc tính `name` của **step** với thẻ alias bean của Spring Framework như `<alias name="..." alias="..."/>`. Bean alias chỉ thêm tên tra cứu bean trong container; nó không mặc nhiên đổi giá trị `Step.getName()` hoặc tên StepExecution lưu trong repository.
+**Note on XML:** The snippet shows only the core configuration; running it requires the version-matched Spring Batch namespace/schema, worker step definition, partitioner, task executor, DataSource/JobRepository, and transaction manager. Do not confuse the **step** `name` attribute with Spring Framework's bean alias element such as `<alias name="..." alias="..."/>`. A bean alias only adds another bean lookup name in the container; it does not automatically change `Step.getName()` or the `StepExecution` name saved in the repository.
 
-### Vì sao `name` hữu ích hơn `id` ở trường hợp này?
+### Why is `name` more useful than `id` in this case?
 
-`id` trong cấu hình XML thường đóng vai trò định danh theo quy tắc schema/namespace; giá trị có dấu hai chấm có thể vướng ràng buộc cú pháp của `xs:ID`/tên XML. `name` được dùng để chỉ định tên step hợp với quy ước `worker:manager` mà tài liệu Spring Batch nêu.
+In XML configuration, `id` usually serves as an identifier subject to schema/namespace rules; a value with a colon can run into `xs:ID`/XML naming syntax constraints. `name` is used to specify a step name matching the `worker:manager` convention shown in the Spring Batch documentation.
 
-Cần kiểm tra XSD của bản Spring Batch thực tế: cú pháp `name` này là **cách khai báo trong XML**, không phải một phương thức Java `PartitionStep#setNameAlias`, và không có nghĩa có thể dùng `name` với mọi loại thẻ XML hoặc đổi định danh của một step đã ghi metadata mà không xem xét restart.
+Always check the XSD for your actual Spring Batch version: this `name` syntax is an **XML declaration mechanism**, not a Java method `PartitionStep#setNameAlias`, nor does it imply `name` works on every XML element or that you can rename a step with existing metadata without considering restart impact.
 
-## 3. Cách tương đương trong Java configuration
+## 3. The equivalent in Java configuration
 
-Ở dự án Spring Boot/Spring Batch hiện đại, ứng dụng thường xây dựng step trực tiếp bằng Java. Ta **không có thuộc tính XML `name`** để dùng ở đây; thay vào đó truyền tên logic cho `StepBuilder`.
+In modern Spring Boot/Spring Batch projects, applications usually build steps directly in Java. There is **no XML `name` attribute** to use here; instead, you pass the logical name to `StepBuilder`.
 
 ```java
 @Bean("tradeManagerStep")
@@ -135,17 +135,17 @@ Step tradeManagerStep(
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `@Bean("tradeManagerStep")` là **tên bean** dùng để inject `Step`.
-- `new StepBuilder("tradeWorker:manager", jobRepository)` là **tên Step runtime** của manager.
-- `partitioner("tradeWorker", tradePartitioner)` sử dụng **tên gốc của worker step** để tạo các tên StepExecution con.
-- `.step(tradeWorkerStep)` cung cấp implementation của worker step cho `TaskExecutorPartitionHandler` thực thi tại local JVM.
-- `gridSize(3)` là gợi ý về số partition. Nó không bảo đảm số thread thực thi bằng ba và cũng không bảo đảm thứ tự xử lý.
+- `@Bean("tradeManagerStep")` is the **bean name** used to inject `Step`.
+- `new StepBuilder("tradeWorker:manager", jobRepository)` is the manager's **runtime `Step` name**.
+- `partitioner("tradeWorker", tradePartitioner)` uses the **base name of the worker step** to construct child `StepExecution` names.
+- `.step(tradeWorkerStep)` supplies the worker step implementation for `TaskExecutorPartitionHandler` to run in the local JVM.
+- `gridSize(3)` is a hint for the number of partitions. It does not guarantee three concurrent execution threads, nor does it guarantee processing order.
 
-Tương ứng với ví dụ XML, cả hai kiểu cấu hình cùng thể hiện ý định đặt tên manager `tradeWorker:manager`. Đừng cố tìm `name` trên `PartitionStepBuilder` hoặc thay `@Bean("...")` và giả định nó sẽ sửa tên `StepExecution`.
+Matching the XML example, both styles express the exact intent of naming the manager `tradeWorker:manager`. Do not look for a `name` method on `PartitionStepBuilder` or change `@Bean("...")` assuming it will change the `StepExecution` name.
 
-### Định nghĩa worker step có tên trùng khớp
+### Defining the worker step with a matching name
 
 ```java
 @Bean("tradeWorkerStep")
@@ -163,32 +163,32 @@ Step tradeWorkerStep(
 }
 ```
 
-Ví dụ giả định `tradeReader` và `tradeWriter` nhận/ghi ID kiểu `Long` và được ứng dụng khai báo. Reader cần phù hợp với phạm vi partition; trong một JVM, reader/writer có mutable state phải thread-safe hoặc được tạo theo scope thích hợp. Khi dùng partitioning, nhiều `StepExecution` con có thể đồng thời chạy cùng logic worker; **không chia sẻ cursor hay bộ đệm mutable của một reader singleton** nếu nó không thread-safe.
+The example assumes `tradeReader` and `tradeWriter` read/write `Long` IDs and are declared by the application. The reader must align with partition scope; within a single JVM, readers/writers with mutable state must be thread-safe or created with an appropriate scope. With partitioning, multiple child `StepExecution` instances can execute the same worker logic concurrently; **never share a mutable cursor or buffer of a singleton reader** if it is not thread-safe.
 
-Bất biến cần giữ ở cấu hình trên:
+Invariant to maintain in the configuration above:
 
 ```text
 workerStep.getName()           = "tradeWorker"
 partitioner(workerStepName, …) = "tradeWorker"
 managerStep.getName()          = "tradeWorker:manager"
 
-Tên StepExecution con = "tradeWorker:<partitionKey>"
+Child StepExecution name = "tradeWorker:<partitionKey>"
 ```
 
-Nếu `partitioner("differentName", ...)` trỏ đến tên khác với worker step, local handler và repository có thể vẫn đi được một số đường cấu hình, nhưng tên được tạo trở nên gây hiểu lầm, và trong remote partitioning rất dễ không tìm được cấu hình step theo tên mong đợi. Luôn kiểm tra tên giữa builder, handler, worker deployment và metadata.
+If `partitioner("differentName", ...)` points to a name different from the worker step, a local handler and repository may still run in some setups, but the generated name becomes misleading, and in remote partitioning it will easily fail to locate the step configuration by the expected name. Always verify names across the builder, handler, worker deployment, and metadata.
 
-## 4. Ví dụ end-to-end: đặt tên khi xử lý các dải giao dịch
+## 4. End-to-end example: naming when processing trade ranges
 
-Giả sử job nhập 600.000 record. Ta phân 3 đoạn không chồng lấn; tất cả worker dùng cùng logic `tradeWorker` nhưng đọc `fromId`, `toId` từ `ExecutionContext`.
+Suppose the job imports 600,000 records. We split them into 3 non-overlapping segments; all workers run the same `tradeWorker` logic while reading `fromId` and `toId` from `ExecutionContext`.
 
-### 4.1. Partitioner tạo khóa ổn định
+### 4.1. Partitioner creating stable keys
 
 ```java
 @Bean
 Partitioner tradePartitioner() {
     return gridSize -> {
         long firstId = 1L;
-        long lastId = 600_000L; // Minh họa: thực tế lấy từ snapshot cố định.
+        long lastId = 600_000L; // Illustration: in practice take from a fixed snapshot.
         int count = Math.max(1, gridSize);
         long width = (lastId - firstId + count) / count;
 
@@ -210,19 +210,19 @@ Partitioner tradePartitioner() {
 }
 ```
 
-Khi `gridSize = 3`, kết quả:
+When `gridSize = 3`, the output is:
 
-| `Partitioner` key | Context `fromId` | Context `toId` | StepExecution name |
+| `Partitioner` key | Context `fromId` | Context `toId` | `StepExecution` name |
 | --- | ---: | ---: | --- |
-| `partition-0` | 1 | 200.000 | `tradeWorker:partition-0` |
-| `partition-1` | 200.001 | 400.000 | `tradeWorker:partition-1` |
-| `partition-2` | 400.001 | 600.000 | `tradeWorker:partition-2` |
+| `partition-0` | 1 | 200,000 | `tradeWorker:partition-0` |
+| `partition-1` | 200,001 | 400,000 | `tradeWorker:partition-1` |
+| `partition-2` | 400,001 | 600,000 | `tradeWorker:partition-2` |
 
-Các khóa partition chỉ cần **duy nhất trong job** và ổn định khi restart. Ta chủ động chọn `partition-N` để dễ đọc; không có quy tắc bắt buộc tên phải là số, và **`LinkedHashMap` không bảo đảm thứ tự worker thực thi**.
+Partition keys only need to be **unique within the job** and stable across restarts. We intentionally pick `partition-N` for readability; there is no rule requiring numeric names, and **`LinkedHashMap` does not guarantee worker execution order**.
 
-> Trong production, `firstId`/`lastId` phải gắn với cùng một snapshot hoặc tập dữ liệu xác định theo `JobParameters`. Nếu ID mới tiếp tục xuất hiện và partitioner tự chọn phạm vi khác sau khi job thất bại, cùng tên partition có thể đại diện tập dữ liệu khác khi restart.
+> In production, `firstId`/`lastId` must be tied to the same snapshot or dataset defined by `JobParameters`. If new IDs keep arriving and the partitioner picks different bounds after a job failure, the same partition name could represent a different dataset on restart.
 
-### 4.2. Reader nhận context của đúng partition
+### 4.2. Reader receiving the exact partition's context
 
 ```java
 @Bean
@@ -246,9 +246,9 @@ JdbcPagingItemReader<Long> tradeIdReader(
 }
 ```
 
-Ở đây `@StepScope` tạo reader theo `StepExecution`, giúp mỗi partition có phạm vi ID và trạng thái reader riêng. Một writer thực tế nên ghi idempotent theo khóa nghiệp vụ để chịu được retry/redelivery. Reader có `name("tradeIdReader")` là **tên ItemStream/reader**, **không phải** tên Step hoặc alias manager. Cần index phù hợp với `WHERE id BETWEEN ...` và `ORDER BY id`.
+Here `@StepScope` creates a reader per `StepExecution`, giving each partition its own ID range and reader state. A production writer should write idempotently by business key to tolerate retries/redeliveries. The reader's `name("tradeIdReader")` is the **`ItemStream`/reader name**, **not** the Step name or manager alias. An appropriate index is needed for `WHERE id BETWEEN ...` and `ORDER BY id`.
 
-### 4.3. Hoàn thiện job và giới hạn executor
+### 4.3. Completing the job and bounding the executor
 
 ```java
 @Bean("partitionExecutor")
@@ -273,11 +273,11 @@ Job tradeImportJob(
 }
 ```
 
-Các khối Java minh họa được ghép thành cấu hình hoàn chỉnh về **tên và topology**. Để chạy thực sự cần import Java, schema bảng `trade`, writer, DataSource, JobRepository, transaction manager, cấu hình step-scoped reader và phiên bản thư viện tương thích. Không tự chạy được nếu chỉ sao chép một khối riêng lẻ.
+The illustrative Java blocks compose a complete configuration with respect to **naming and topology**. Actually running it requires Java imports, the `trade` table schema, a writer, `DataSource`, `JobRepository`, transaction manager, step-scoped reader configuration, and compatible library versions. Copying any single block in isolation will not run on its own.
 
-## 5. Xem tên thực tế trong JobRepository
+## 5. Inspecting actual names in JobRepository
 
-Sau khi job chạy thành công, bảng `BATCH_STEP_EXECUTION` thường ghi bốn `StepExecution` cho trường hợp ba partition:
+After the job runs successfully, `BATCH_STEP_EXECUTION` typically records four `StepExecution` rows for the three-partition case:
 
 ```text
 JOB_EXECUTION_ID    STEP_NAME
@@ -288,7 +288,7 @@ JOB_EXECUTION_ID    STEP_NAME
 <job-execution-id>  tradeWorker:partition-2
 ```
 
-Truy vấn minh họa (đổi tên bảng nếu bạn cấu hình prefix schema khác):
+Illustrative query (adjust table name if you configure a different schema prefix):
 
 ```sql
 SELECT
@@ -304,7 +304,7 @@ WHERE JOB_EXECUTION_ID = :jobExecutionId
 ORDER BY STEP_EXECUTION_ID;
 ```
 
-Có thể nhóm theo quy ước tên:
+You can group by the naming convention:
 
 ```sql
 SELECT STEP_NAME, STATUS, READ_COUNT, WRITE_COUNT
@@ -314,11 +314,11 @@ WHERE JOB_EXECUTION_ID = :jobExecutionId
        OR STEP_NAME LIKE 'tradeWorker:partition-%');
 ```
 
-**Phân biệt metadata:** `STEP_EXECUTION_ID` là khóa kỹ thuật cho từng lần thực thi; `STEP_NAME` là tên logic được dùng trong quản lý step; `JOB_EXECUTION_ID` chỉ định một lần chạy cụ thể. Khi restart **cùng JobInstance**, có thể xuất hiện nhiều JobExecution với các StepExecution mới hoặc được tái sử dụng ngữ cảnh theo chính sách restart. Đừng dùng riêng `JOB_EXECUTION_ID` để kết luận toàn bộ lịch sử của JobInstance.
+**Distinguishing metadata:** `STEP_EXECUTION_ID` is the technical key for a single execution; `STEP_NAME` is the logical name used in step management; `JOB_EXECUTION_ID` identifies one specific run. When restarting **the same `JobInstance`**, multiple `JobExecution` rows may appear with new `StepExecution` rows or reused contexts depending on restart policy. Do not use `JOB_EXECUTION_ID` alone to draw conclusions about the full history of a `JobInstance`.
 
-### Gợi ý log/metric
+### Logging/metric suggestions
 
-Ghi nhận `jobName`, `jobExecutionId`, `stepName`, `stepExecutionId`, `partitionKey` hoặc phạm vi `fromId/toId` khi điều tra partition chậm. Ví dụ:
+Record `jobName`, `jobExecutionId`, `stepName`, `stepExecutionId`, `partitionKey`, or the `fromId/toId` range when investigating slow partitions. For example:
 
 ```text
 job=tradeImportJob
@@ -330,71 +330,71 @@ write=200000
 status=COMPLETED
 ```
 
-Tên `tradeWorker:manager` giúp nhóm log với `tradeWorker:partition-N`, nhưng chỉ là **quy ước dễ vận hành**. Nó không chứng minh throughput tốt, không bảo đảm ordering và không tự cấu hình metric/correlation cho hệ thống log.
+The name `tradeWorker:manager` helps group logs alongside `tradeWorker:partition-N`, but it is only an **operational convention**. It does not prove high throughput, does not guarantee ordering, and does not automatically configure metrics/correlation in your logging system.
 
-## 6. Tên có tác động thế nào đến restart?
+## 6. How do names affect restart?
 
-**Tên StepExecution là một phần quan trọng để Spring Batch tìm lại trạng thái khi restart.** `SimpleStepExecutionSplitter` dùng tên target worker step và partition key để định danh các lần thực thi con, kết hợp `JobRepository` xử lý ngữ cảnh và bước hoàn tất trước đó.
+**The `StepExecution` name is a critical piece Spring Batch uses to locate state on restart.** `SimpleStepExecutionSplitter` uses the target worker step name and partition key to identify child executions, working with `JobRepository` to handle previous context and completed steps.
 
-Ví dụ:
+For example:
 
-1. Lần chạy đầu, `tradeWorker:partition-0` và `tradeWorker:partition-1` hoàn tất; `tradeWorker:partition-2` thất bại.
-2. Khi restart cùng `JobInstance` với cấu hình định danh ổn định, Spring Batch có cơ sở nhận ra partition nào đã hoàn thành, partition nào cần xử lý tiếp.
-3. Nếu lúc triển khai giữa chừng đổi `tradeWorker` thành `newTradeWorker` hoặc đổi `partition-2` thành `region-C`, splitter có thể coi chúng là các StepExecution **khác**, dẫn tới chạy lại dữ liệu không như dự tính.
-4. Nếu chỉ đổi tên bean Java `tradeWorkerStep` nhưng vẫn giữ `StepBuilder("tradeWorker", ...)` và mapping đúng, danh tính StepExecution thường không đổi.
+1. On the first run, `tradeWorker:partition-0` and `tradeWorker:partition-1` complete; `tradeWorker:partition-2` fails.
+2. When restarting the same `JobInstance` with stable identity configuration, Spring Batch can recognize which partitions have completed and which need further processing.
+3. If a mid-flight deployment renames `tradeWorker` to `newTradeWorker` or changes `partition-2` to `region-C`, the splitter may treat them as **different** `StepExecution` instances, causing unexpected data reprocessing.
+4. If you only rename the Java bean `tradeWorkerStep` while keeping `StepBuilder("tradeWorker", ...)` and the proper wiring, `StepExecution` identity normally remains unchanged.
 
-### Các loại đổi tên cần phân biệt
+### Types of renames to distinguish
 
-| Thay đổi | Tác động thường gặp | Khuyến nghị |
+| Change | Typical impact | Recommendation |
 | --- | --- | --- |
-| `@Bean("oldWorkerBean")` → `@Bean("newWorkerBean")`, vẫn giữ tên Step runtime | Chủ yếu ảnh hưởng dependency injection | Kiểm tra mọi `@Qualifier` và tham chiếu bean |
-| `new StepBuilder("tradeWorker", ...)` → `new StepBuilder("newTradeWorker", ...)` | Đổi tên StepExecution con nếu đồng bộ splitter | Tránh đổi trong vòng đời restart của job đang dở |
-| `partitioner("tradeWorker", ...)` → `partitioner("newTradeWorker", ...)` | Đổi tiền tố tên StepExecution con | Cần kế hoạch migration/restart rõ ràng |
-| Khóa `partition-0` → `range-A` | Đổi hậu tố tên StepExecution con | Giữ khóa ổn định cho cùng snapshot/job instance |
-| `tradeWorker:manager` → `tradeWorker:coordinator` | Đổi danh tính manager Step | Đánh giá tác động đến flow, listener, metric, restart |
-| `gridSize=3` → `gridSize=5` cùng công thức chia dải | Có thể đổi phạm vi, số lượng và tên partition | Giữ chiến lược và mapping ổn định giữa lần chạy và restart |
-| Chỉ đổi `threadNamePrefix` executor | Không mặc định đổi tên StepExecution | Ít tác động metadata; kiểm tra log/alert phụ thuộc thread name |
+| `@Bean("oldWorkerBean")` → `@Bean("newWorkerBean")`, keeping runtime Step name | Mainly affects dependency injection | Check all `@Qualifier` annotations and bean references |
+| `new StepBuilder("tradeWorker", ...)` → `new StepBuilder("newTradeWorker", ...)` | Changes child `StepExecution` names if synced with splitter | Avoid changing during the restart lifecycle of an incomplete job |
+| `partitioner("tradeWorker", ...)` → `partitioner("newTradeWorker", ...)` | Changes child `StepExecution` name prefix | Requires a clear migration/restart plan |
+| Key `partition-0` → `range-A` | Changes child `StepExecution` name suffix | Keep keys stable for the same snapshot/job instance |
+| `tradeWorker:manager` → `tradeWorker:coordinator` | Changes manager `Step` identity | Assess impact on flows, listeners, metrics, and restarts |
+| `gridSize=3` → `gridSize=5` with same range formula | Can change partition ranges, count, and names | Keep strategy and mapping stable between initial run and restart |
+| Changing only executor `threadNamePrefix` | Does not change `StepExecution` names by default | Low metadata impact; check logs/alerts relying on thread names |
 
-Đổi tên **sau khi job đã hoàn tất và tạo một JobInstance mới có chủ đích** thường ít rủi ro hơn đổi tên trong một job đang cần restart. Nếu buộc phải đổi trong hệ thống đang vận hành, lập kế hoạch di trú metadata và dữ liệu nghiệp vụ, kiểm thử trên JobRepository giống production, rà soát các job chưa hoàn tất. Không chỉnh trực tiếp bảng metadata tùy tiện để “đồng bộ tên”; làm vậy có thể phá quan hệ StepExecution, ExecutionContext và trạng thái restart.
+Renaming **after a job has finished and intentionally starting a new `JobInstance`** is generally far safer than renaming inside a job that needs restarting. If forced to rename in a live system, plan metadata and business data migrations, test against a production-like `JobRepository`, and audit incomplete jobs. Never arbitrarily edit metadata tables directly to "sync names"; doing so can corrupt `StepExecution`, `ExecutionContext`, and restart state relationships.
 
-### Một lỗi khó phát hiện: giữ tên nhưng đổi ý nghĩa partition
+### A subtle bug: keeping the name while changing partition meaning
 
-Ngay cả khi `partition-0` vẫn giữ nguyên tên, nếu bản đầu đọc ID `1..200000` nhưng bản restart dùng `1..120000`, tên giống nhau không bảo đảm đúng phạm vi. Cần bảo vệ **cả tên lẫn mapping ngữ cảnh**, ví dụ cố định dataset snapshot, version thuật toán partitioner, `gridSize`, watermark và biên dữ liệu theo JobInstance.
+Even if `partition-0` keeps the exact same name, if the initial run read IDs `1..200000` while the restart uses `1..120000`, having the same name does not guarantee the right range. You must protect **both the name and the context mapping**, for example by fixing the dataset snapshot, partitioner algorithm version, `gridSize`, watermark, and data bounds per `JobInstance`.
 
-**Quy tắc:** Tên giúp nhận diện phần công việc; `ExecutionContext` và dữ liệu nguồn quyết định **phần đó đang xử lý gì**. Hai yếu tố phải nhất quán.
+**Rule:** Names identify the slice of work; `ExecutionContext` and source data determine **what that slice processes**. Both must stay consistent.
 
-## 7. Alias có liên quan gì đến scaling?
+## 7. Does aliasing relate to scaling?
 
-Alias tên manager giúp quan sát và vận hành, nhưng bản thân nó **không**:
+Manager name aliasing aids observability and operations, but by itself it **does not**:
 
-- tăng số thread hay số worker;
-- tự chia dữ liệu cho `Partitioner`;
-- biến local partitioning thành remote partitioning;
-- giải quyết race condition của ItemReader/ItemWriter;
-- bảo đảm exactly-once của side effect hoặc thứ tự hoàn thành partition.
+- increase thread or worker counts;
+- split data for `Partitioner`;
+- turn local partitioning into remote partitioning;
+- resolve race conditions in `ItemReader`/`ItemWriter`;
+- guarantee exactly-once side effects or partition completion order.
 
-Để mở rộng workload thật, cần đo đúng nút thắt và chọn cơ chế phù hợp:
+To genuinely scale a workload, measure the real bottleneck and pick the right mechanism:
 
-| Nút thắt/yêu cầu | Công cụ phù hợp | Vai trò của tên step |
+| Bottleneck/requirement | Suitable tool | Role of step names |
 | --- | --- | --- |
-| Một step có các item độc lập, có thể xử lý nhiều chunk | Multi-threaded step (nếu thread-safe) | Dùng tên Step rõ để đo throughput/skip |
-| Một step chia được theo vùng ID/file | Local partitioning | Nhóm manager và worker partition dễ truy vết |
-| Một step cần worker ở nhiều process/máy | Remote partitioning | Tên worker phải nhất quán qua manager/worker, metadata dùng chung |
-| Các công đoạn nghiệp vụ khác nhau độc lập | Parallel steps | Tên flow và step phân biệt từng nhánh |
-| DB đã bão hòa, partition chậm do lock/pool | Tối ưu SQL, pool, gridSize và concurrency | Tên giúp tìm partition chậm, **không giải quyết** DB bottleneck |
+| A step has independent items and can process multiple chunks | Multi-threaded step (if thread-safe) | Clear `Step` names help measure throughput/skips |
+| A step can be split by ID/file ranges | Local partitioning | Group manager and worker partitions for easy tracing |
+| A step needs workers across multiple processes/machines | Remote partitioning | Worker name must match across manager/workers and shared metadata |
+| Different independent business stages | Parallel steps | Flow and step names distinguish each branch |
+| DB saturated; partitions slow due to locks/pool | Tune SQL, pool, `gridSize`, and concurrency | Names help pinpoint slow partitions, **do not solve** DB bottlenecks |
 
-### Local và remote partitioning có khác cách đặt tên không?
+### Does naming differ between local and remote partitioning?
 
-**Nguyên tắc tên StepExecution con vẫn giống nhau** nếu dùng `SimpleStepExecutionSplitter` thông thường. Khác biệt chính nằm ở cơ chế giao việc:
+**Child `StepExecution` naming rules stay the same** when using the standard `SimpleStepExecutionSplitter`. The main difference is the work-dispatch mechanism:
 
-- **Local:** `TaskExecutorPartitionHandler` chạy worker Step trong cùng JVM.
-- **Remote:** handler phía manager, ví dụ `MessageChannelPartitionHandler`, chuyển yêu cầu qua transport tới worker process có cấu hình step tương ứng.
+- **Local:** `TaskExecutorPartitionHandler` executes the worker `Step` in the same JVM.
+- **Remote:** a manager-side handler, such as `MessageChannelPartitionHandler`, sends requests over a transport to worker processes hosting the corresponding step configuration.
 
-Với remote partitioning, việc đồng bộ tên càng quan trọng: manager có thể gửi yêu cầu dựa trên worker step name, worker phải có bước được đăng ký cùng định danh để tra cứu và thực thi. Cả hai cần tương thích phiên bản và truy cập metadata trong JobRepository dùng chung. Dùng alias cho **manager** không thay thế tên worker Step trong thông điệp điều phối.
+With remote partitioning, name alignment is even more critical: the manager may dispatch requests based on the worker step name, and workers must have a step registered under that exact identifier to look up and execute. Both sides must be version-compatible and access metadata in a shared `JobRepository`. Aliasing the **manager** does not replace the worker `Step` name in orchestration messages.
 
-## 8. Anti-pattern và cách sửa
+## 8. Anti-patterns and fixes
 
-### Sai lầm 1: Nhầm bean name với Step runtime name
+### Mistake 1: Confusing bean name with runtime Step name
 
 ```java
 @Bean("tradeWorker:manager")
@@ -405,11 +405,11 @@ Step tradeManager(JobRepository jobRepository, ...) {
 }
 ```
 
-Bean có tên `tradeWorker:manager`, nhưng **tên Step runtime vẫn là `tradeManager`** vì constructor builder chỉ định như vậy. Spring Batch ghi `tradeManager` trong metadata; tên bean không tự thay đổi nó.
+The bean is named `tradeWorker:manager`, yet **the runtime `Step` name is still `tradeManager`** because the builder constructor specifies it. Spring Batch writes `tradeManager` into metadata; the bean name does not override it.
 
-**Sửa:** Đặt `new StepBuilder("tradeWorker:manager", jobRepository)` và dùng tên bean Java dễ đọc, chẳng hạn `tradeManagerStep`.
+**Fix:** Use `new StepBuilder("tradeWorker:manager", jobRepository)` and pick a readable Java bean name, such as `tradeManagerStep`.
 
-### Sai lầm 2: Nhầm worker step với manager step
+### Mistake 2: Confusing worker step with manager step
 
 ```java
 new StepBuilder("tradeWorker:manager", jobRepository)
@@ -418,69 +418,69 @@ new StepBuilder("tradeWorker:manager", jobRepository)
         // ...
 ```
 
-Ở đây tên dùng trong `partitioner(...)` bị đặt theo **manager**, trong khi worker Step thực tế là `tradeWorker`. Tên con có thể trở thành `tradeWorker:manager:partition-0`, gây khó hiểu và làm sai kỳ vọng khi remote worker tra cứu step.
+Here the name passed to `partitioner(...)` is set to the **manager's** name, whereas the actual worker `Step` is `tradeWorker`. Child names may become `tradeWorker:manager:partition-0`, causing confusion and breaking expectations when remote workers look up the step.
 
-**Sửa:** `partitioner("tradeWorker", partitioner)`, còn `StepBuilder("tradeWorker:manager", ...)` chỉ đặt tên manager.
+**Fix:** Call `partitioner("tradeWorker", partitioner)`, while `StepBuilder("tradeWorker:manager", ...)` names only the manager.
 
-### Sai lầm 3: “Đặt alias thì partition sẽ chạy theo thứ tự tên”
+### Mistake 3: "Setting an alias makes partitions run in name order"
 
-Tên `partition-0`, `partition-1`, `partition-2` không quyết định thứ tự start, commit hay finish. Thread pool, độ lệch phân vùng và tài nguyên DB quyết định thời gian hoàn thành thực tế.
+The names `partition-0`, `partition-1`, `partition-2` do not control start, commit, or finish order. Thread pools, partition skew, and DB resources determine actual completion times.
 
-**Sửa:** Nếu cần output cuối có thứ tự, để worker ghi staging/file riêng rồi merge theo sort key sau khi tất cả partition thành công. Nếu side effect yêu cầu thứ tự theo business key, bảo đảm các event cùng key vào cùng worker và kiểm soát sequence.
+**Fix:** If final output requires ordering, have workers write to separate staging/files and merge by sort key after all partitions succeed. If side effects require ordering per business key, route events for the same key to the same worker and enforce sequencing.
 
-### Sai lầm 4: Đổi tên partition để “restart lại từ đầu”
+### Mistake 4: Renaming a partition to "restart from scratch"
 
-Việc đổi `partition-0` thành `partition-new` để ép chạy lại có thể làm trùng dữ liệu vì metadata cũ không khớp; ngoại tác đã commit vẫn tồn tại.
+Renaming `partition-0` to `partition-new` to force a rerun can duplicate data because old metadata no longer matches; previously committed external side effects remain.
 
-**Sửa:** Dùng cơ chế restart/reprocess có chủ đích, xác định JobInstance và idempotency key, xử lý dữ liệu staging theo run key. Không dùng tên như một nút reset ẩn.
+**Fix:** Use intentional restart/reprocess mechanisms, track `JobInstance` and idempotency keys, and scope staged data by run key. Never use names as a hidden reset button.
 
-### Sai lầm 5: Dùng tên dài hoặc chứa dữ liệu nhạy cảm
+### Mistake 5: Using long names or embedding sensitive data
 
-Nhồi số tài khoản, email, token, đường dẫn riêng tư vào tên partition vừa rối log, vừa có nguy cơ lộ thông tin trong metadata, dashboard và alert. Tên dài cũng có thể vượt giới hạn chiều dài cột `STEP_NAME` tùy schema/phiên bản.
+Stuffing account numbers, emails, tokens, or private paths into partition names clutters logs and risks leaking sensitive data in metadata, dashboards, and alerts. Long names can also exceed the `STEP_NAME` column length limit depending on schema/version.
 
-**Sửa:** Dùng tên ngắn, ổn định, ít cardinality (ví dụ `partition-17`), lưu phạm vi kỹ thuật cần thiết trong `ExecutionContext` hoặc bảng điều phối được bảo vệ phù hợp, và kiểm tra giới hạn schema.
+**Fix:** Use short, stable, low-cardinality names (e.g., `partition-17`), store required technical bounds in `ExecutionContext` or properly secured coordination tables, and check schema limits.
 
-## 9. Checklist xác minh sau khi cấu hình
+## 9. Post-configuration verification checklist
 
-### Kiểm tra về tên
+### Naming checks
 
-- [ ] Tên manager `Step.getName()` đúng quy ước, ví dụ `tradeWorker:manager`.
-- [ ] Tên worker `Step.getName()` là `tradeWorker` và `partitioner("tradeWorker", ...)` nhất quán.
-- [ ] `Partitioner` tạo khóa partition riêng biệt, ổn định, ánh xạ rõ vào phạm vi dữ liệu.
-- [ ] Nếu cấu hình bằng XML, `name` thuộc **step**, không nhầm với `name` hoặc alias của bean Spring.
-- [ ] `JobRepository` chứa tên manager và worker partitions đúng như kỳ vọng.
+- [ ] Manager `Step.getName()` follows the convention, e.g., `tradeWorker:manager`.
+- [ ] Worker `Step.getName()` is `tradeWorker` and `partitioner("tradeWorker", ...)` is consistent.
+- [ ] `Partitioner` produces distinct, stable partition keys cleanly mapped to data ranges.
+- [ ] If using XML configuration, `name` belongs to the **step**, not confused with a Spring bean `name` or alias.
+- [ ] `JobRepository` stores the expected manager and worker partition names.
 
-### Kiểm tra hành vi
+### Behavioral checks
 
-1. Chạy job với ba partition, truy vấn `BATCH_STEP_EXECUTION` để xác minh các tên `tradeWorker:manager`, `tradeWorker:partition-0`, `tradeWorker:partition-1`, `tradeWorker:partition-2`.
-2. Cố ý cho partition cuối thất bại sau một chunk, restart cùng JobInstance. Kiểm tra partition hoàn tất không gây side effect trùng, partition lỗi được xử lý theo metadata và checkpoint.
-3. Đọc lại `ExecutionContext` từng partition: dải dữ liệu không chồng lấn, không bỏ sót; tên và phạm vi giữ nguyên khi restart.
-4. Với remote partitioning, kiểm tra log manager/worker có cùng tên worker Step và có thể tra cứu đúng StepExecution qua JobRepository.
-5. Chạy benchmark `gridSize` phù hợp với số consumer, CPU, memory và connection pool; chỉ tăng concurrency khi đo thấy nút thắt có thể mở rộng.
+1. Run the job with three partitions and query `BATCH_STEP_EXECUTION` to verify `tradeWorker:manager`, `tradeWorker:partition-0`, `tradeWorker:partition-1`, and `tradeWorker:partition-2`.
+2. Intentionally fail the last partition after one chunk and restart the same `JobInstance`. Verify completed partitions produce no duplicate side effects and the failed partition recovers per metadata and checkpoints.
+3. Read back each partition's `ExecutionContext`: data ranges do not overlap or omit records; names and bounds stay unchanged on restart.
+4. For remote partitioning, verify manager/worker logs share the same worker `Step` name and can resolve the right `StepExecution` in `JobRepository`.
+5. Benchmark `gridSize` against consumer count, CPU, memory, and connection pool capacity; only raise concurrency when measurements show the bottleneck scales.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-**Câu 1.** Đổi tên phương thức `@Bean` từ `tradeManagerStep` thành `manager` có làm tên metadata đổi từ `tradeWorker:manager` thành `manager` không?
+**Question 1.** Does renaming the `@Bean` method from `tradeManagerStep` to `manager` change the metadata name from `tradeWorker:manager` to `manager`?
 
-**Trả lời:** Không, nếu `new StepBuilder("tradeWorker:manager", ...)` không đổi và bean được tham chiếu đúng.
+**Answer:** No, as long as `new StepBuilder("tradeWorker:manager", ...)` stays unchanged and the bean is wired properly.
 
-**Câu 2.** Nếu `Partitioner` trả về khóa `region-A` và `partitioner("tradeWorker", ...)`, StepExecution con được đặt tên thế nào theo splitter mặc định?
+**Question 2.** If `Partitioner` returns the key `region-A` and `partitioner("tradeWorker", ...)`, how does the default splitter name the child `StepExecution`?
 
-**Trả lời:** `tradeWorker:region-A`.
+**Answer:** `tradeWorker:region-A`.
 
-**Câu 3.** Dùng `<step name="tradeWorker:manager">` có khiến worker tự đổi tên thành `tradeWorker:manager` không?
+**Question 3.** Does using `<step name="tradeWorker:manager">` cause the worker to automatically rename itself to `tradeWorker:manager`?
 
-**Trả lời:** Không. Đây là tên logic của **manager step** trong XML. Worker vẫn được chỉ định bằng `<partition step="tradeWorker" ...>`.
+**Answer:** No. That is the logical name of the **manager step** in XML. The worker is still specified via `<partition step="tradeWorker" ...>`.
 
-**Câu 4.** Có an toàn khi đổi `partition-0` thành `segment-0` trước khi restart job lỗi?
+**Question 4.** Is it safe to rename `partition-0` to `segment-0` before restarting a failed job?
 
-**Trả lời:** Không nên. Splitter có thể coi đây là StepExecution khác; phải giữ định danh/phân vùng ổn định hoặc thực hiện kế hoạch reprocess có idempotency và xác minh dữ liệu.
+**Answer:** Not recommended. The splitter may treat it as a different `StepExecution`; keep identities/partitions stable or execute a planned reprocess with idempotency and data validation.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Batch 5.2 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/5.2/scalability.html): cấu hình `PartitionStep` bằng XML/Java và ghi chú về alias `name` thay `id`, quy tắc tên StepExecution con.
-- [Spring Batch 5.2 API — PartitionStepBuilder](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/step/builder/PartitionStepBuilder.html): `partitioner(String workerStepName, Partitioner)`, `step(...)`, `taskExecutor(...)` và `gridSize(...)`.
-- [Spring Batch 5.2 API — SimpleStepExecutionSplitter](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/partition/support/SimpleStepExecutionSplitter.html): cách hình thành tên `workerStep:partitionKey` và liên hệ với restart.
-- [Spring Batch Reference — Job Configuration](https://docs.spring.io/spring-batch/reference/5.2/job/configuring-job.html): cách đặt tên Job và sử dụng Step trong cấu hình XML/Java.
+- [Spring Batch 5.2 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/5.2/scalability.html): `PartitionStep` configuration in XML/Java, notes on aliasing `name` instead of `id`, and child `StepExecution` naming rules.
+- [Spring Batch 5.2 API — PartitionStepBuilder](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/step/builder/PartitionStepBuilder.html): `partitioner(String workerStepName, Partitioner)`, `step(...)`, `taskExecutor(...)`, and `gridSize(...)`.
+- [Spring Batch 5.2 API — SimpleStepExecutionSplitter](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/partition/support/SimpleStepExecutionSplitter.html): how `workerStep:partitionKey` names are formed and how they relate to restart.
+- [Spring Batch Reference — Job Configuration](https://docs.spring.io/spring-batch/reference/5.2/job/configuring-job.html): naming Jobs and using Steps in XML/Java configuration.
 
-**Điều cần nhớ:** `name` trong cấu hình XML giúp đặt **tên manager step** theo quy ước `workerStep:manager`; Java configuration đạt cùng mục tiêu bằng `StepBuilder("workerStep:manager", jobRepository)`. Còn tên các StepExecution con được tạo từ **worker step name** và **partition key**. Đặt tên rõ ràng giúp vận hành, nhưng để restart an toàn phải giữ cả định danh và phạm vi dữ liệu của partition ổn định.
+**Key takeaway:** `name` in XML configuration sets the **manager step name** following the `workerStep:manager` convention; Java configuration achieves the same with `StepBuilder("workerStep:manager", jobRepository)`. Child `StepExecution` names are formed from the **worker step name** and **partition key**. Clear naming helps operations, while safe restarts require keeping both partition identities and data ranges stable.

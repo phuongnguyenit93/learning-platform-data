@@ -1,168 +1,168 @@
-# Ảnh hưởng của eviction, node hỏng và scale down
+# Impact of Eviction, Node Failure, and Scale-Down
 
-Một ứng dụng Spring chạy ổn trên một Pod chưa chắc tiếp tục đúng khi Pod đó bị đẩy khỏi node, node mất kết nối hoặc số replica bị giảm. Ba tình huống cùng làm giảm năng lực phục vụ, nhưng có cơ chế khởi phát, thời gian phản ứng và cơ hội dừng an toàn khác nhau.
+A Spring application running fine on one Pod is not guaranteed to keep behaving correctly when that Pod is evicted from its node, the node loses connectivity, or replica count is scaled down. These three events all reduce serving capacity, yet they differ in trigger mechanism, reaction time, and opportunity for graceful shutdown.
 
-Bài học thuộc chương **Vòng đời Pod** của Spring Cloud Kubernetes. Ta dùng dịch vụ `catalog-api` có ba replica để phân tích tác động lên HTTP, dữ liệu, công việc nền và khả năng phục hồi. Mục tiêu là chọn đúng biện pháp: PDB cho gián đoạn qua Eviction API, tài nguyên và phân bố Pod cho sự cố node, chính sách autoscaling cho giảm replica, cùng cơ chế nghiệp vụ chịu được tiến trình mất đột ngột.
+This lesson belongs to the **Pod Lifecycle** chapter of Spring Cloud Kubernetes. We use a three-replica `catalog-api` service to analyze impacts on HTTP, data, background work, and recovery capability. The goal is choosing the right controls: a PDB for Eviction API disruptions, resources and Pod distribution for node failures, autoscaling policies for replica reductions, and business mechanisms that survive abrupt process loss.
 
-## 1. Đầu tiên phải xác định ai làm Pod rời khỏi hệ thống
+## 1. First Identify Who Caused the Pod to Leave the System
 
-| Tình huống | Bên khởi phát | Vai trò của PDB | Cơ hội graceful shutdown |
+| Scenario | Trigger | Role of PDB | Opportunity for Graceful Shutdown |
 | --- | --- | --- | --- |
-| Eviction qua API, ví dụ drain thông thường | Công cụ hoặc controller gọi `pods/eviction` | API kiểm tra ngân sách trước khi chấp nhận | Có khi node và kubelet còn hoạt động, trong grace period |
-| Node-pressure eviction | Kubelet cần thu hồi tài nguyên | Không được PDB ngăn chặn | Phụ thuộc ngưỡng soft/hard; có thể dừng ngay |
-| Node tắt nguồn, kernel panic hoặc mất mạng | Sự cố hạ tầng, sau đó control plane phản ứng | Không ngăn được gián đoạn | Không bảo đảm có callback hoặc tín hiệu đến JVM |
-| Scale down Deployment hoặc StatefulSet | Thay đổi số replica mong muốn, thủ công hoặc autoscaler | Không phải hàng rào chống giảm replica | Thường có đường dừng bình thường nếu node còn hoạt động |
-| Xóa Pod trực tiếp | Người vận hành hoặc controller dùng DELETE | Bỏ qua kiểm tra PDB của Eviction API | Phụ thuộc grace period và trạng thái node |
+| API-initiated eviction, such as normal drain | Tool or controller calling `pods/eviction` | API checks budget before admitting | Available while node and kubelet are healthy, within grace period |
+| Node-pressure eviction | Kubelet needs to reclaim resources | Not blocked by PDB | Depends on soft/hard thresholds; may stop immediately |
+| Node power loss, kernel panic, or network loss | Infrastructure failure, followed by control-plane reaction | Cannot prevent the disruption | No guarantee callbacks run or signals reach JVM |
+| Deployment or StatefulSet scale-down | Desired replica count reduced manually or by autoscaler | Not a barrier against reducing replicas | Usually has a normal shutdown path if node is healthy |
+| Direct Pod deletion | Operator or controller using DELETE | Bypasses Eviction API PDB check | Depends on grace period and node status |
 
-Không phải mọi gián đoạn do con người chủ động đều được PDB chặn. Xóa Pod trực tiếp và rollout là những ví dụ cần phân biệt với thao tác qua Eviction API. [Kubernetes — Disruptions](https://kubernetes.io/docs/concepts/workloads/pods/disruptions/).
+Not every operator-initiated disruption is gated by a PDB. Direct Pod deletions and rollouts are examples that must be distinguished from Eviction API operations. [Kubernetes — Disruptions](https://kubernetes.io/docs/concepts/workloads/pods/disruptions/).
 
-Cũng cần phân biệt **container restart** với **Pod bị thay thế**:
+Also distinguish **container restarts** from **Pod replacement**:
 
-- Container có thể restart trong cùng Pod; Pod UID vẫn giữ nguyên.
-- Pod bị eviction hoặc bị xóa không được chuyển nguyên trạng sang node khác.
-- Controller có thể tạo Pod mới với UID mới; tên và IP có thể đổi.
-- Pod đứng riêng, không có controller phù hợp, không tự có replica thay thế chỉ vì trước đó đã chạy được.
-- Khi scale từ ba xuống hai, controller duy trì mục tiêu hai; nó không tạo lại Pod thứ ba chỉ vì Pod cũ vừa dừng.
+- A container can restart inside the same Pod; the Pod UID stays unchanged.
+- An evicted or deleted Pod is not live-migrated intact to another node.
+- A controller may create a new Pod with a new UID; name and IP can change.
+- A standalone Pod without an owning controller does not automatically get a replacement replica just because it previously ran.
+- When scaling from three down to two, the controller maintains the target of two; it does not recreate a third Pod merely because the old Pod just stopped.
 
-Khi chẩn đoán, theo dõi Pod UID, owner, node, thời điểm và desired replicas. Chỉ nhìn số lần restart sẽ bỏ sót nhiều lần thay Pod.
+When diagnosing, track Pod UID, owner, node, timestamps, and desired replicas. Looking only at restart counts misses many Pod replacements.
 
-## 2. Eviction API và PodDisruptionBudget bảo vệ đến đâu?
+## 2. How Far Do the Eviction API and PodDisruptionBudget Protect You?
 
-Eviction API kiểm tra xem việc loại Pod có vi phạm PDB đang chọn Pod đó hay không. Yêu cầu có thể nhận `429 Too Many Requests` vì chưa đủ ngân sách, nhưng `429` cũng có thể đến từ giới hạn request API. Cần đọc nội dung lỗi. [Kubernetes — API-initiated Eviction](https://kubernetes.io/docs/concepts/scheduling-eviction/api-eviction/).
+The Eviction API checks whether removing a Pod would violate any PDB selecting that Pod. Requests may receive `429 Too Many Requests` when budget is insufficient, though `429` can also come from API rate limits. Always read the error body. [Kubernetes — API-initiated Eviction](https://kubernetes.io/docs/concepts/scheduling-eviction/api-eviction/).
 
-Với ba Pod đều Ready và PDB `minAvailable: 2`, ngân sách thông thường cho phép loại một Pod. Nếu một Pod đã không khỏe, việc tiếp tục loại một Pod khỏe có thể bị chặn. Gián đoạn ngoài ý muốn vẫn làm giảm số Pod khỏe và ảnh hưởng ngân sách cho thao tác tiếp theo.
+With three Ready Pods and a PDB `minAvailable: 2`, the budget normally permits evicting one Pod. If one Pod is already unhealthy, attempting to evict a healthy Pod can be blocked. Involuntary disruptions still reduce healthy Pods and consume budget for subsequent operations.
 
-`disruptionsAllowed` là trạng thái controller tính toán, không phải khóa đặt trước cho một người vận hành. Khi nhiều thao tác đồng thời, phải quan sát kết quả thực tế.
+`disruptionsAllowed` is a controller-computed state, not a reservation lock for a single operator. When multiple operations run concurrently, observe the actual outcome.
 
-PDB không làm các việc sau:
+A PDB does **not** do the following:
 
-- Tạo thêm replica hoặc tài nguyên node.
-- Bảo đảm hai Pod còn lại đủ sức chịu toàn bộ tải.
-- Bảo vệ khỏi node-pressure eviction, mất điện hoặc kernel panic.
-- Ép mọi controller sử dụng Eviction API.
-- Buộc ứng dụng hoàn tất transaction, HTTP hay công việc nền.
-- Ngăn mọi thao tác scale xuống dưới số Pod bạn mong muốn về mặt nghiệp vụ.
+- Create extra replicas or node resources.
+- Guarantee the remaining two Pods have enough capacity for full load.
+- Protect against node-pressure eviction, power loss, or kernel panics.
+- Force every controller to use the Eviction API.
+- Force the application to finish transactions, HTTP requests, or background work.
+- Block scaling down below your business-desired Pod count.
 
-Ví dụ, PDB yêu cầu hai Pod khỏe không có nghĩa là lệnh đổi desired replicas xuống một sẽ bị từ chối. Việc giảm replica và kiểm tra ngân sách eviction là hai đường điều khiển khác nhau.
+For instance, a PDB requiring two healthy Pods does not cause a command changing desired replicas to one to be rejected. Reducing replicas and checking eviction budgets are two separate control paths.
 
-### Đừng để cấu hình PDB vô tình chọn sai đối tượng
+### Do Not Accidentally Select the Wrong Objects in a PDB
 
-Dùng selector trùng nhóm Pod cần bảo vệ. Với `policy/v1`, selector rỗng `{}` chọn mọi Pod trong namespace. Một PDB chỉ khai báo `minAvailable` hoặc `maxUnavailable`, không dùng cả hai. Nếu dùng phần trăm, phải tính cả quy tắc làm tròn. [Kubernetes — Configure a PDB](https://kubernetes.io/docs/tasks/run-application/configure-pdb/).
+Use a selector matching the exact Pod group you want to protect. With `policy/v1`, an empty selector `{}` selects every Pod in the namespace. A single PDB declares either `minAvailable` or `maxUnavailable`, never both. When using percentages, account for rounding rules. [Kubernetes — Configure a PDB](https://kubernetes.io/docs/tasks/run-application/configure-pdb/).
 
-Có thể cân nhắc `unhealthyPodEvictionPolicy: AlwaysAllow` trên cluster hỗ trợ để drain được Pod Running nhưng chưa khỏe. Chính sách này không cho phép bỏ qua ngân sách với mọi Pod khỏe; phải hiểu đúng phạm vi trước khi dùng. Một Pod lỗi readiness có thể chính là lý do drain mắc lại.
+You may consider `unhealthyPodEvictionPolicy: AlwaysAllow` on supporting clusters to allow draining Running-but-unhealthy Pods. This policy does not bypass budget checks for all healthy Pods; understand its exact scope before using it. A Pod failing readiness can itself be the reason a drain stalls.
 
-## 3. Node-pressure eviction: ứng dụng có thể không được chờ
+## 3. Node-Pressure Eviction: The Application May Not Be Waited On
 
-Kubelet có thể cần thu hồi memory, dung lượng filesystem, inode hoặc PID. Khi loại Pod vì áp lực node, nó không tuân theo PDB hay bảo đảm grace period khai báo ở Pod. Hard threshold dùng khoảng dừng `0s`; soft threshold phụ thuộc cấu hình eviction của kubelet. Pod bị loại được đặt phase `Failed`. [Kubernetes — Node-pressure Eviction](https://kubernetes.io/docs/concepts/scheduling-eviction/node-pressure-eviction/).
+The kubelet may need to reclaim memory, filesystem space, inodes, or PIDs. When evicting a Pod due to node pressure, it does not honor PDBs or guarantee the Pod's declared grace period. Hard thresholds use a `0s` grace period; soft thresholds depend on kubelet eviction settings. An evicted Pod is placed in the `Failed` phase. [Kubernetes — Node-pressure Eviction](https://kubernetes.io/docs/concepts/scheduling-eviction/node-pressure-eviction/).
 
-Không được suy luận:
+Never infer:
 
 ```text
 terminationGracePeriodSeconds: 45
-⇒ mọi loại eviction đều cho JVM 45 giây dọn dẹp
+⇒ every kind of eviction gives the JVM 45 seconds to clean up
 ```
 
-Một JVM bị loại ngay có thể mất công việc chỉ lưu trong RAM, request chưa trả response và log chưa chuyển tới hệ thống tập trung.
+An abruptly evicted JVM can lose work held only in RAM, unreturned HTTP responses, and logs not yet shipped to centralized logging.
 
-### Phân biệt các tín hiệu bộ nhớ
+### Distinguishing Memory-Related Signals
 
-| Tín hiệu | Hướng hiểu |
+| Signal | How to Interpret |
 | --- | --- |
-| Java `OutOfMemoryError` | JVM không cấp phát được một loại vùng nhớ; cần xem loại lỗi và cấu hình JVM |
-| Container `OOMKilled` | Tiến trình bị kill do điều kiện OOM; kiểm tra limit và sự kiện liên quan |
-| Pod `Failed` với reason `Evicted` | Pod bị kubelet loại; xem thông điệp memory, storage hoặc tài nguyên thiếu |
-| CPU throttling | Có thể làm chậm xử lý, GC và shutdown; không đồng nghĩa Pod bị eviction |
+| Java `OutOfMemoryError` | JVM failed to allocate in a specific memory region; check error subtype and JVM flags |
+| Container `OOMKilled` | Process killed by OOM condition; inspect limits and related events |
+| Pod `Failed` with reason `Evicted` | Pod evicted by kubelet; inspect messages for memory, storage, or resource shortage |
+| CPU throttling | Can slow down request handling, GC, and shutdown; does not mean the Pod was evicted |
 
-`requests` ảnh hưởng lập lịch và là thông tin quan trọng khi quản lý tài nguyên. `limits` giới hạn việc sử dụng theo cơ chế của từng tài nguyên. QoS hoặc priority cao không khiến Pod miễn nhiễm với mọi kiểu sự cố. [Kubernetes — Resource Management](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/).
+`requests` affect scheduling and matter for resource planning. `limits` enforce caps per resource mechanism. High QoS or priority does not make a Pod immune to every failure mode. [Kubernetes — Resource Management](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/).
 
-Đối với Spring/JVM, bộ nhớ container gồm heap, metaspace, direct buffer, thread stack và các phần native khác. Đặt heap sát toàn bộ memory limit có thể khiến tiến trình bị kill dù heap chưa đạt mức mong đợi.
+For Spring/JVM workloads, container memory encompasses heap, metaspace, direct buffers, thread stacks, and other native allocations. Setting heap right up against the entire memory limit can get the process killed even before heap reaches its expected ceiling.
 
-Cần quản lý cả log, file tạm và writable layer. Tăng memory không giải quyết được `DiskPressure`; tăng ephemeral-storage request cũng không làm local filesystem trở thành nơi lưu bền.
+Manage logs, temporary files, and the container writable layer as well. Raising memory does not fix `DiskPressure`; raising `ephemeral-storage` requests does not turn the local filesystem into durable storage.
 
-## 4. Node hỏng: tách thời gian mất phục vụ khỏi thời gian tạo Pod mới
+## 4. Node Failure: Separate Service-Loss Time from Replacement-Pod Creation Time
 
-Node tắt nguồn có thể làm request thất bại ngay tại thời điểm sự cố. Control plane cần thời gian nhận biết qua trạng thái node và heartbeat/Lease; sau đó mới thực hiện các bước điều phối thích hợp. [Kubernetes — Nodes](https://kubernetes.io/docs/concepts/architecture/nodes/).
+A node losing power can fail requests immediately at the moment of failure. The control plane needs time to detect this via node status and heartbeats/Leases before executing the appropriate reconciliation steps. [Kubernetes — Nodes](https://kubernetes.io/docs/concepts/architecture/nodes/).
 
-Một dòng thời gian khái niệm:
+A conceptual timeline:
 
 ```mermaid
 flowchart TD
-    A["Node tắt hoặc mất kết nối"] --> B["Một phần request hoặc công việc bị gián đoạn"]
-    A --> C["Control plane phát hiện node không khỏe"]
-    C --> D["Cập nhật trạng thái, taint và endpoint"]
-    D --> E["Toleration và chính sách điều phối được áp dụng"]
-    E --> F["Controller có thể tạo Pod thay thế"]
-    F --> G["Scheduler tìm node, chuẩn bị volume và image"]
-    G --> H["Spring khởi động, tải cấu hình và trở thành Ready"]
-    H --> I["Caller cập nhật đích và năng lực phục vụ hồi phục"]
+    A["Node powers off or loses connectivity"] --> B["Some requests or tasks are interrupted"]
+    A --> C["Control plane detects unhealthy node"]
+    C --> D["Update status, taints, and endpoints"]
+    D --> E["Tolerations and eviction policies apply"]
+    E --> F["Controller may create replacement Pod"]
+    F --> G["Scheduler finds node, prepares volumes and image"]
+    G --> H["Spring starts, loads config, becomes Ready"]
+    H --> I["Callers update targets and capacity recovers"]
 ```
 
-Các nhánh có thể chạy song song; Pod thay thế không bảo đảm xuất hiện ngay sau khi node đổi trạng thái. Thời gian mất endpoint và thời gian đủ capacity cũng không nhất thiết trùng nhau.
+Branches can run concurrently; a replacement Pod is not guaranteed to appear immediately after the node changes status. Time to lose endpoints and time to restore full capacity do not necessarily match either.
 
-Nhiều Pod được tự động thêm toleration `300` giây cho `node.kubernetes.io/not-ready` và `node.kubernetes.io/unreachable` nếu chưa khai báo tường minh. Đây là thời gian chờ liên quan đến taint, không phải cam kết ứng dụng phục hồi đúng sau năm phút. DaemonSet và cấu hình riêng có thể khác. [Kubernetes — Taint-based Evictions](https://kubernetes.io/docs/concepts/scheduling-eviction/taint-and-toleration/#taint-based-evictions).
+Many Pods automatically receive a `300`-second toleration for `node.kubernetes.io/not-ready` and `node.kubernetes.io/unreachable` if not explicitly declared. This is a taint-related wait duration, not a guarantee that the application recovers in exactly five minutes. DaemonSets and custom configs can differ. [Kubernetes — Taint-based Evictions](https://kubernetes.io/docs/concepts/scheduling-eviction/taint-and-toleration/#taint-based-evictions).
 
-Một ngân sách phục hồi có thể phân tích thành:
+A recovery budget can be decomposed into:
 
 ```text
-T_phuc_hoi_capacity
-  ≈ T_phat_hien
-  + T_cho_chinh_sach_va_dieu_phoi
-  + T_lap_lich
-  + T_chuan_bi_image_volume
-  + T_khoi_dong_va_ready
-  + T_cap_nhat_duong_goi
+T_capacity_recovery
+  ≈ T_detection
+  + T_policy_and_reconciliation_wait
+  + T_scheduling
+  + T_image_and_volume_prep
+  + T_startup_and_ready
+  + T_call_path_update
 ```
 
-Công thức phục vụ điều tra, không thay thế đo đạc. Có thể không cần đợi Pod mới để tiếp tục phục vụ nếu các replica còn lại đủ capacity.
+This formula aids investigation rather than replacing measurements. You may not need to wait for a new Pod to keep serving if surviving replicas have enough spare capacity.
 
-### Mất kết nối không chứng minh tiến trình đã chết
+### Loss of Connectivity Does Not Prove the Process Died
 
-Node có thể mất đường tới control plane nhưng ứng dụng vẫn gọi được database hoặc broker. Vì thế, “Pod không còn được API coi là hoạt động” chưa đồng nghĩa “tiến trình cũ không còn khả năng ghi”.
+A node may lose connectivity to the control plane while the application can still reach the database or broker. Therefore, "the Pod is no longer considered active by the API" does not mean "the old process can no longer write."
 
-Với singleton worker hoặc StatefulSet, phải xét quyền sở hữu dữ liệu và fencing. Force delete có thể giải phóng danh tính trên API trong khi tiến trình cũ chưa được xác nhận đã dừng, tạo nguy cơ trùng owner hoặc split brain. [Kubernetes — Force Delete StatefulSet Pods](https://kubernetes.io/docs/tasks/run-application/force-delete-stateful-set-pod/).
+For singleton workers or StatefulSets, consider data ownership and fencing. Force-deleting can release identity in the API while the old process has not been confirmed stopped, risking duplicate owners or split brain. [Kubernetes — Force Delete StatefulSet Pods](https://kubernetes.io/docs/tasks/run-application/force-delete-stateful-set-pod/).
 
-Nếu Pod mới chờ attach volume, phải điều tra node và cơ chế storage trước khi ép detach hay tạo owner mới. PVC tồn tại không có nghĩa mọi dữ liệu local, buffer hoặc transaction chưa commit đều đã được bảo toàn.
+If a new Pod waits to attach a volume, investigate the old node and storage mechanism before forcing detachment or creating a new owner. A PVC existing does not mean local data, buffers, or uncommitted transactions were preserved.
 
-## 5. Scale down: mục tiêu mới là ít Pod hơn
+## 5. Scale-Down: The New Target Is Fewer Pods
 
-Có hai việc dễ nhầm:
+Two operations are easy to confuse:
 
-| Kiểu giảm quy mô | Mục tiêu thay đổi | Tác động chính |
+| Scaling Type | Target Changed | Primary Impact |
 | --- | --- | --- |
-| Giảm replica ứng dụng | `spec.replicas` hoặc scale subresource | Ít tiến trình ứng dụng hơn; một phần Pod bị kết thúc |
-| Giảm số node | Capacity hạ tầng | Pod cần chuyển chỗ hoặc được tạo lại; desired replicas của ứng dụng có thể vẫn giữ nguyên |
+| Application replica reduction | `spec.replicas` or scale subresource | Fewer application processes; some Pods terminate |
+| Node count reduction | Infrastructure capacity | Pods must be relocated or recreated; application desired replicas may stay unchanged |
 
-Công cụ giảm node thường cần drain và kiểm tra khả năng chuyển workload; hành vi cụ thể phụ thuộc implementation. Không suy ra mọi autoscaler đều tôn trọng PDB hoặc có cùng điều kiện dừng chỉ từ tên gọi.
+Node scale-down tools usually drain and check workload movability; exact behavior depends on the implementation. Do not assume every autoscaler honors PDBs or shares identical stopping rules based only on its name.
 
-HPA thay đổi quy mô workload theo metric và chính sách. Nếu HPA đang quản lý Deployment, một lệnh scale thủ công có thể bị vòng reconcile thay đổi lại.
+HPA scales workloads according to metrics and policies. If HPA manages a Deployment, a manual scale command can be overridden on the next reconciliation loop.
 
-Khi giảm replica, ứng dụng phải chấp nhận việc một replica bất kỳ có thể rời đi:
+During scale-down, the application must tolerate any arbitrary replica leaving:
 
-- Không giữ session quan trọng duy nhất trong RAM của Pod.
-- Không chia công việc cố định theo danh sách Pod IP chưa có cơ chế cập nhật.
-- Dừng nhận việc mới, chờ việc đang chạy trong giới hạn khi có cơ hội.
-- Với consumer, chuẩn bị rebalance và redelivery theo cơ chế broker.
-- Với leader, đóng quyền chạy cục bộ và bảo vệ kết quả khi chuyển quyền.
+- Do not store critical state solely in Pod RAM.
+- Do not shard work statically by an unrefreshed list of Pod IPs.
+- Stop accepting new work and wait for in-flight work within limits when given the chance.
+- For consumers, prepare for broker rebalancing and redelivery.
+- For leaders, close local execution authority and guard results during handoff.
 
-Scale down có thể giảm tổng số connection pool nhưng làm tăng tải trên từng replica. Cache lạnh sau các lần thay Pod và retry dồn về replica còn lại có thể kéo độ trễ lên cao dù số Pod vẫn đáp ứng cấu hình tối thiểu.
+Scaling down reduces total connection-pool capacity while increasing load per surviving replica. Cold caches after Pod replacements and retries piling onto remaining replicas can spike latency even when Pod counts still meet minimum settings.
 
-### Ví dụ tính capacity
+### Capacity Calculation Example
 
-Giả sử phép đo cho thấy một Pod phục vụ ổn định khoảng `80 request/giây` với loại tải đang xét. Hệ thống nhận `150 request/giây`:
+Suppose measurements show one Pod stably serves roughly `80 requests/sec` for the workload in question. The system receives `150 requests/sec`:
 
-| Pod thực sự phục vụ | Capacity lý tưởng hóa | Mức dùng theo phép tính đơn giản |
+| Actually Serving Pods | Idealized Capacity | Utilization by Simple Division |
 | --- | --- | --- |
-| 3 | 240 request/giây | Khoảng 62,5% |
-| 2 | 160 request/giây | Khoảng 93,8% |
-| 1 | 80 request/giây | Khoảng 187,5% |
+| 3 | 240 requests/sec | About 62.5% |
+| 2 | 160 requests/sec | About 93.8% |
+| 1 | 80 requests/sec | About 187.5% |
 
-Hai Pod Ready không có nghĩa là còn biên an toàn. Các con số chỉ minh họa; capacity không luôn tăng tuyến tính vì database, phân bố tải và tài nguyên dùng chung.
+Two Ready Pods does not mean safe headroom remains. These numbers are illustrative only; capacity rarely scales linearly due to databases, load skew, and shared resources.
 
-## 6. Một cấu hình nền để thực hành
+## 6. A Baseline Configuration for Practice
 
-Giả sử namespace `pod-resilience-lab` đã tồn tại, cluster có nhiều worker node và image chứa ứng dụng Spring Boot có web cùng Actuator. Các giá trị tài nguyên dưới đây phục vụ minh họa, cần thay bằng kết quả đo của ứng dụng.
+Assume the `pod-resilience-lab` namespace exists, the cluster has multiple worker nodes, and the image contains a Spring Boot application with Web and Actuator. Resource values below are illustrative; replace them with measurements for your application.
 
-Image được giả định chạy executable jar và chuyển tiếp đúng tín hiệu tới JVM. Các `args` là tham số dòng lệnh Spring Boot:
+The image is assumed to run an executable jar and forward signals properly to the JVM. `args` are Spring Boot command-line arguments:
 
 ```yaml
 apiVersion: apps/v1
@@ -268,27 +268,27 @@ spec:
       app: catalog-api
 ```
 
-Cần đọc cấu hình theo từng trách nhiệm:
+Read the configuration by individual responsibility:
 
-| Cấu hình | Ý nghĩa | Không bảo đảm |
+| Setting | Meaning | Does Not Guarantee |
 | --- | --- | --- |
-| `replicas: 3` | Mục tiêu của Deployment khi không bị bộ điều khiển khác đổi | Ba Pod luôn tồn tại và phục vụ tốt |
-| `minAvailable: 2` | Ngân sách kiểm tra với eviction phù hợp | Đủ capacity hoặc ngăn mọi lệnh giảm replica |
-| `ScheduleAnyway` theo hostname | Ưu tiên trải Pod giữa các node | Mỗi Pod chắc chắn trên một node riêng |
-| `maxUnavailable: 0` | Chính sách cập nhật Deployment | Chặn node crash hoặc thay PDB |
-| `terminationGracePeriodSeconds: 45` | Cơ hội dừng trong đường kết thúc bình thường | Hard eviction hoặc node mất điện vẫn chờ 45 giây |
+| `replicas: 3` | Deployment target unless modified by another controller | Three Pods always exist and serve healthily |
+| `minAvailable: 2` | Budget checked by compliant evictions | Sufficient capacity or blocking all replica reductions |
+| `ScheduleAnyway` by hostname | Prefers spreading Pods across nodes | Every Pod guaranteed on a distinct node |
+| `maxUnavailable: 0` | Deployment rollout policy | Preventing node crashes or replacing a PDB |
+| `terminationGracePeriodSeconds: 45` | Shutdown window in the normal termination path | Hard eviction or node power loss waiting 45 seconds |
 
-`ScheduleAnyway` là ưu tiên, còn `DoNotSchedule` là ràng buộc lập lịch có thể khiến Pod Pending khi thiếu miền phù hợp. Phân bố Pod cũng có thể mất cân bằng sau khi xóa hoặc scale down; scheduler không tự chuyển mọi Pod đang chạy để cân lại. [Kubernetes — Pod Topology Spread Constraints](https://kubernetes.io/docs/concepts/scheduling-eviction/topology-spread-constraints/).
+`ScheduleAnyway` is a soft preference, whereas `DoNotSchedule` is a hard scheduling constraint that can leave Pods Pending if matching domains are scarce. Pod distribution can also drift out of balance after deletions or scale-downs; the scheduler does not automatically migrate running Pods to rebalance. [Kubernetes — Pod Topology Spread Constraints](https://kubernetes.io/docs/concepts/scheduling-eviction/topology-spread-constraints/).
 
-Nếu phải chịu lỗi cả zone, cần thiết kế thêm theo `topology.kubernetes.io/zone` và capacity tại các zone còn lại. Ba node cùng một zone vẫn có chung miền lỗi.
+To survive full-zone outages, also design around `topology.kubernetes.io/zone` and spare capacity in surviving zones. Three nodes in the same zone still share a single failure domain.
 
-Spring Boot dùng `timeout-per-shutdown-phase` cho từng phase, không phải cho toàn bộ vòng đời dừng. Nếu có thêm worker, consumer hoặc `preStop`, phải tính tổng thời gian và thứ tự đóng tài nguyên. [Spring Boot — Graceful Shutdown](https://docs.spring.io/spring-boot/3.5/reference/web/graceful-shutdown.html).
+Spring Boot applies `timeout-per-shutdown-phase` per phase, not to the entire shutdown lifecycle. If workers, consumers, or `preStop` are present, sum total durations and check resource closing order. [Spring Boot — Graceful Shutdown](https://docs.spring.io/spring-boot/3.5/reference/web/graceful-shutdown.html).
 
-Readiness phải phản ánh khả năng nhận lưu lượng; liveness không nên thất bại chỉ vì API server hoặc dependency dùng chung đang lỗi. Nếu Spring Security được bật, bảo đảm kubelet gọi được các đường probe theo chính sách đã thiết kế.
+Readiness must reflect traffic-serving capability; liveness should not fail merely because the API server or a shared dependency is down. If Spring Security is enabled, ensure the kubelet can call probe paths per your designed policy.
 
-## 7. Giới hạn tốc độ scale down bằng HPA
+## 7. Limiting Scale-Down Speed with HPA
 
-Sau phần thực hành scale thủ công, có thể bổ sung HPA. Ví dụ yêu cầu Metrics API hoạt động và ứng dụng có CPU request phù hợp:
+After practicing manual scaling, you can add an HPA. The example requires a working Metrics API and an application with appropriate CPU requests:
 
 ```yaml
 apiVersion: autoscaling/v2
@@ -319,57 +319,57 @@ spec:
           periodSeconds: 60
 ```
 
-`stabilizationWindowSeconds` dùng lịch sử khuyến nghị để giảm dao động khi metric thay đổi. Policy trên giới hạn tốc độ giảm theo số Pod trong khoảng đánh giá, không ra lệnh cứ đúng mỗi phút xóa một Pod. CPU utilization còn phụ thuộc CPU request. [Kubernetes — Horizontal Pod Autoscaling](https://kubernetes.io/docs/concepts/workloads/autoscaling/horizontal-pod-autoscale/).
+`stabilizationWindowSeconds` uses recommendation history to dampen flapping as metrics fluctuate. The policy above caps the scale-down rate by Pods per evaluation window; it does not command deleting one Pod strictly every minute. CPU utilization also depends on CPU requests. [Kubernetes — Horizontal Pod Autoscaling](https://kubernetes.io/docs/concepts/workloads/autoscaling/horizontal-pod-autoscale/).
 
-Ba điểm cần phối hợp:
+Three points to coordinate:
 
-1. `minReplicas` là sàn HPA sử dụng trong điều chỉnh thông thường; nó không phải admission control ngăn mọi người có quyền sửa Deployment.
-2. Giảm tối đa một Pod trong một khoảng không bảo đảm Pod còn lại đủ capacity. Cần theo dõi latency, error rate và backlog.
-3. Metric CPU có thể không phản ánh công việc đang chờ I/O, consumer lag hoặc cache chưa nóng. Chọn metric phải phù hợp loại tải.
+1. `minReplicas` is the floor HPA respects during normal adjustments; it is not admission control blocking anyone authorized to edit the Deployment.
+2. Removing at most one Pod per window does not guarantee remaining Pods have enough capacity. Monitor latency, error rates, and backlogs.
+3. CPU metrics may not reflect I/O-bound waiting, consumer lag, or cold caches. Pick metrics suited to your workload type.
 
-Không dùng PDB để thay chính sách scale down. Cũng không giảm toleration, grace period và stabilization window cùng lúc rồi chỉ đo số Pod: sẽ khó biết thay đổi nào làm thời gian phục hồi tốt hơn hoặc làm lỗi tăng lên.
+Do not use a PDB as a substitute for scale-down policies. Nor should you lower tolerations, grace periods, and stabilization windows simultaneously and measure only Pod counts: it becomes hard to tell which change improved recovery time or increased errors.
 
-## 8. Ứng dụng Spring cần chịu được thay Pod như thế nào?
+## 8. How Must a Spring Application Tolerate Pod Replacement?
 
-### Dữ liệu và tiến độ công việc
+### Data and Work Progress
 
-| Loại trạng thái | Khi Pod hoặc node mất | Thiết kế cần xem xét |
+| State Type | When a Pod or Node Is Lost | Design Considerations |
 | --- | --- | --- |
-| Cache/session trong RAM | Không tự chuyển sang replica mới | Cache có thể tái tạo, session dùng kho phù hợp nếu cần chia sẻ |
-| File ở writable layer hoặc `emptyDir` | Không phải dữ liệu bền qua thay Pod; node hỏng có thể làm mất truy cập | Dùng storage phù hợp hoặc coi là dữ liệu tạm |
-| PVC/PV | Có lifecycle và giới hạn attach/topology riêng | Kiểm tra mode truy cập, CSI, thời gian khôi phục, backup |
-| Transaction database | Tùy trạng thái commit, rollback và kết nối | Phải xác định kết quả nghiệp vụ sau lỗi |
-| Công việc nền chưa lưu checkpoint | Có thể mất tiến độ hoặc bị chạy lại | Ghi tiến độ bền vững, chia nhỏ và xử lý lặp an toàn |
+| In-RAM cache/session | Does not automatically transfer to a new replica | Reconstructible cache; shared store for sessions if required |
+| Files in writable layer or `emptyDir` | Not durable across Pod replacement; node loss loses access | Use suitable durable storage or treat as ephemeral |
+| PVC/PV | Has its own lifecycle and attach/topology limits | Verify access modes, CSI, recovery time, and backups |
+| Database transactions | Depends on commit, rollback, and connection state | Must determine business outcome after failure |
+| Uncheckpointed background work | Progress can be lost or re-executed | Persist progress durably, chunk work, handle safe retries |
 
-`emptyDir` có thể tồn tại qua container restart trong cùng Pod, nhưng không phải cơ chế giữ dữ liệu khi Pod bị thay thế.
+`emptyDir` can survive container restarts within the same Pod, but it is not a persistence mechanism across Pod replacements.
 
-Đối với công việc có tác động bên ngoài, nên xác định khóa nghiệp vụ ổn định. Retry cùng một công việc phải giữ cùng idempotency key; tên Pod hoặc UUID mới cho mỗi lần retry sẽ không giúp khử trùng lặp.
+For work with external side effects, establish a stable business key. Retrying the same unit of work must carry the same idempotency key; a Pod name or fresh UUID per retry will not deduplicate.
 
-Nếu kết quả và bản ghi “đã xử lý” nằm trong database, chúng cần transaction phù hợp. Nếu gọi API bên ngoài, transaction local không thu hồi được request đã thành công ở phía đó. Có thể cần outbox và hỗ trợ idempotency của hệ thống đích.
+If outcomes and "already processed" markers live in the same database, wrap them in an appropriate transaction. When calling external APIs, a local transaction cannot roll back a request that already succeeded remotely. You may need an outbox pattern and idempotency support on the target system.
 
-Với bài toán một owner duy nhất, fencing tại nơi ghi giải quyết nguy cơ owner cũ vẫn còn sống. Một cờ leader trong RAM hoặc một lần `isLeader()` trước transaction không tự chặn được mọi lần ghi muộn.
+For single-owner problems, target-side fencing addresses the risk of an old owner still being alive. An in-RAM leader flag or a pre-transaction `isLeader()` check cannot block every delayed write on its own.
 
-### Đường gọi giữa các dịch vụ
+### Inter-Service Call Paths
 
-Khi một Pod biến mất, caller có thể vẫn giữ connection hoặc danh sách instance cũ trong một khoảng. Thiết kế timeout có giới hạn, retry có backoff và tránh retry đồng loạt.
+When a Pod disappears, callers may still hold old connections or instance lists briefly. Design bounded timeouts, retries with backoff, and avoid synchronized retry storms.
 
-Chỉ retry tự động khi biết thao tác an toàn hoặc có idempotency. Lỗi kết nối sau khi gửi request không chứng minh server chưa thực hiện thao tác.
+Automatically retry only when you know the operation is safe or idempotent. A connection error after sending a request does not prove the server never executed the operation.
 
-Nếu dùng Kubernetes Service DNS, có thể không cần thêm DiscoveryClient chỉ để phục hồi sau thay Pod. Nếu dùng Spring Cloud LoadBalancer chọn Pod trực tiếp, cần quan sát cả cache instance và connection pool phía caller.
+If using Kubernetes Service DNS, you may not need DiscoveryClient just to recover from Pod replacement. If using Spring Cloud LoadBalancer to select Pods directly, monitor both caller instance caches and connection pools.
 
-Trong Spring Cloud Kubernetes 3.3, `spring.cloud.kubernetes.discovery.include-not-ready-addresses` mặc định `false`. Bật nó có thể khiến caller chọn địa chỉ chưa Ready, đi ngược mục tiêu tránh Pod chưa sẵn sàng. Nguồn khám phá Endpoints hay EndpointSlice còn phụ thuộc phiên bản và cấu hình. [Spring Cloud Kubernetes — Application Properties](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/appendix.html).
+In Spring Cloud Kubernetes 3.3, `spring.cloud.kubernetes.discovery.include-not-ready-addresses` defaults to `false`. Enabling it can make callers pick unready addresses, working against avoiding unready Pods. Whether discovery reads Endpoints or EndpointSlices also depends on version and config. [Spring Cloud Kubernetes — Application Properties](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/appendix.html).
 
-### Cấu hình và RBAC lúc replica mới khởi động
+### Configuration and RBAC When Replacement Replicas Start
 
-Pod mới cần nạp lại cấu hình, Secret và hoàn thành khởi tạo. Nếu ứng dụng lấy dữ liệu qua API, `403` do ServiceAccount hoặc RoleBinding sai có thể khiến replica thay thế không trở thành Ready dù image cũ từng chạy tốt.
+New Pods must reload configuration, Secrets, and finish initialization. If the application fetches data via the API, a `403` from a misconfigured ServiceAccount or RoleBinding can prevent replacement replicas from becoming Ready even though the same image used to run fine.
 
-Phải phân biệt lỗi quyền với lỗi API tạm thời; retry nhiều lần không sửa được RBAC. Chỉ cấp quyền cần cho tính năng thật sự sử dụng.
+Distinguish permission errors from transient API errors; retrying repeatedly will not fix RBAC. Grant only the permissions needed by features actually in use.
 
-Configuration Watcher xử lý cập nhật cấu hình, không thay thế Deployment, PDB hoặc việc khôi phục tiến trình trên node hỏng. Nếu một thay đổi cấu hình gây restart đồng loạt, nó còn có thể làm giảm capacity trong lúc cluster đang xử lý gián đoạn khác.
+Configuration Watcher handles config updates; it does not replace Deployments, PDBs, or process recovery on failed nodes. If a config change triggers simultaneous restarts, it can also shrink capacity while the cluster is already handling another disruption.
 
-## 9. Chuẩn bị bằng chứng trước khi gây gián đoạn
+## 9. Gathering Baseline Evidence Before Causing Disruption
 
-Các lệnh trong bài dùng PowerShell và dành cho cluster lab. Trước khi thử, ghi nhận phiên bản cluster, controller đang quản lý ứng dụng, HPA có hoạt động không và Pod phân bố ở đâu.
+The commands in this lesson use PowerShell and target a lab cluster. Before testing, record cluster version, which controller manages the application, whether HPA is active, and where Pods are placed.
 
 ```powershell
 $labNamespace = 'pod-resilience-lab'
@@ -382,7 +382,7 @@ kubectl -n $labNamespace get pods -l app=catalog-api -o 'custom-columns=NAME:.me
 kubectl get nodes
 ```
 
-Để nhận diện replica trả lời, có thể thêm endpoint chỉ dùng trong lab vào ứng dụng mẫu:
+To identify which replica responds, you can add a lab-only endpoint to the sample application:
 
 ```java
 package example.catalog;
@@ -405,23 +405,23 @@ public class LabInstanceController {
 }
 ```
 
-Đây là endpoint chẩn đoán cho bài thực hành; nó không phải probe đánh giá readiness. Cấu hình security nếu có phải cho phép client lab gọi theo chính sách đã định.
+This is a diagnostic endpoint for the lab exercise; it is not a readiness probe. Any security configuration must allow the lab client to call it per policy.
 
-Chuẩn bị một Pod client có `curl`, tên `resilience-client`, ở ngoài node sẽ gây sự cố. Gọi qua Service:
+Prepare a client Pod with `curl`, named `resilience-client`, outside the node you plan to disrupt. Call through the Service:
 
 ```powershell
 kubectl -n $labNamespace exec resilience-client -- curl --max-time 5 -sS http://catalog-api/lab/instance
 ```
 
-Một request có thể không đi qua mọi replica. Dùng một công cụ sinh tải phù hợp để đo nhiều request, persistent connection và tỷ lệ lỗi; giữ lại Pod UID trả lời cùng request ID khi có.
+A single request will not traverse every replica. Use an appropriate load generator to measure many requests, persistent connections, and error rates; log answering Pod UIDs alongside request IDs where available.
 
-## 10. Thực hành ba đường gián đoạn riêng biệt
+## 10. Practicing Three Distinct Disruption Paths
 
-Ban đầu chỉ triển khai Deployment, Service và PDB, chưa áp HPA. Mỗi phép thử bắt đầu từ ba replica khỏe, tải thử có kiểm soát và dữ liệu có thể khôi phục.
+Start by deploying only the Deployment, Service, and PDB, without applying the HPA yet. Begin each test with three healthy replicas, controlled test load, and recoverable test data.
 
-### Thử A: Drain node qua Eviction API
+### Test A: Drain a Node via the Eviction API
 
-Chọn một worker node lab chứa Pod của bài. Drain tác động đến workload trên cả node, không chỉ namespace đang xem, nên phải kiểm tra mọi Pod trên node trước:
+Pick a lab worker node hosting one of the lesson's Pods. Draining affects workloads across the entire node, not just your current namespace, so inspect all Pods on that node first:
 
 ```powershell
 $labNode = 'replace-with-dedicated-lab-worker'
@@ -431,36 +431,36 @@ kubectl -n $labNamespace get pdb catalog-api -o yaml
 kubectl drain $labNode --ignore-daemonsets --timeout=5m
 ```
 
-Đây là node dành riêng cho phép thử, không phải control-plane node hay node chứa công việc ngoài phạm vi lab. Lệnh không bật chế độ bỏ qua eviction và không tự cho phép xóa dữ liệu `emptyDir`.
+This must be a dedicated test node, not a control-plane node or a node running non-lab workloads. The command does not disable eviction checks and does not authorize deleting `emptyDir` data.
 
-Theo dõi ở terminal khác:
+Watch in another terminal:
 
 ```powershell
 kubectl -n pod-resilience-lab get pods -l app=catalog-api -w
 kubectl -n pod-resilience-lab get pdb catalog-api -w
 ```
 
-Kỳ vọng:
+Expected behavior:
 
-- Node bị đánh dấu không nhận Pod mới theo đường lập lịch thông thường.
-- Eviction Pod khỏe bị giới hạn theo ngân sách.
-- Controller cố duy trì ba replica bằng Pod mới trên node phù hợp.
-- Nếu thiếu capacity hoặc Pod mới không Ready, drain có thể chờ hoặc timeout.
-- Service vẫn có thể phát sinh lỗi ngắn tùy kết nối và ứng dụng; PDB không cam kết không có HTTP lỗi.
+- The node is marked unschedulable for regular scheduling.
+- Eviction of healthy Pods is constrained by the budget.
+- The controller tries to maintain three replicas with new Pods on eligible nodes.
+- If capacity is lacking or new Pods fail to become Ready, drain can wait or time out.
+- The Service may still experience brief errors depending on connections and the application; a PDB does not promise zero HTTP errors.
 
-`--ignore-daemonsets` bỏ qua Pod do DaemonSet quản lý trong quá trình drain, không có nghĩa là các Pod đó đã dừng. `--disable-eviction` làm drain dùng DELETE và bỏ kiểm tra PDB, nên không dùng nó trong phép thử ngân sách. [Kubernetes — kubectl drain](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_drain/).
+`--ignore-daemonsets` skips DaemonSet-managed Pods during drain without meaning those Pods stopped. `--disable-eviction` switches drain to DELETE and bypasses PDB checks, so do not use it in budget tests. [Kubernetes — kubectl drain](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_drain/).
 
-Sau khi hoàn tất thử nghiệm và node đủ điều kiện trở lại:
+Once the test finishes and the node is eligible again:
 
 ```powershell
 kubectl uncordon $labNode
 ```
 
-Uncordon cho phép lập lịch trở lại; nó không khôi phục Pod UID cũ hoặc tự đưa mọi Pod đã chuyển đi về node ban đầu.
+Uncordoning re-enables scheduling; it does not restore old Pod UIDs or automatically move migrated Pods back to the original node.
 
-### Thử B: Scale xuống dưới minAvailable
+### Test B: Scale Below minAvailable
 
-Khi không có HPA đang reconcile và ba replica đã khỏe, giảm mục tiêu xuống một trong lab:
+With no HPA reconciling and three healthy replicas, reduce the target to one in the lab:
 
 ```powershell
 kubectl -n pod-resilience-lab scale deployment catalog-api --replicas=1
@@ -469,55 +469,55 @@ kubectl -n pod-resilience-lab get pods -l app=catalog-api -o wide
 kubectl -n pod-resilience-lab get pdb catalog-api -o wide
 ```
 
-Kỳ vọng quan trọng: PDB `minAvailable: 2` không khiến yêu cầu scale tự bị từ chối. Desired replicas trở thành một; khi trạng thái hội tụ, có thể chỉ còn một Pod phục vụ và không còn ngân sách eviction Pod khỏe đó.
+Key expectation: a PDB with `minAvailable: 2` does not cause the scale request itself to be rejected. Desired replicas becomes one; once state converges, only one serving Pod may remain and there is zero eviction budget left for that healthy Pod.
 
-Trong giai đoạn chuyển tiếp, số Pod liệt kê có thể lớn hơn một do Pod đang Terminating. Phải phân biệt desired replicas, Pod còn tồn tại, Pod Ready và năng lực thực tế.
+During the transition, listed Pods may temporarily exceed one due to Terminating Pods. Distinguish desired replicas, existing Pods, Ready Pods, and real serving capacity.
 
-Sau khi đã ghi nhận kết quả, khôi phục mục tiêu:
+After recording observations, restore the target:
 
 ```powershell
 kubectl -n pod-resilience-lab scale deployment catalog-api --replicas=3
 kubectl -n pod-resilience-lab rollout status deployment/catalog-api --timeout=3m
 ```
 
-Cuối cùng mới áp dụng HPA ở phần trước và quan sát hành vi theo metric. Nếu thử điều khiển thủ công khi HPA đang chạy, phải ghi nhận đó là hai tác nhân cùng thay đổi quy mô, không kết luận lỗi dựa trên một lần đọc.
+Finally, apply the HPA from the earlier section and observe metric-driven behavior. If you manually test scaling while HPA is running, note that two actors are modifying scale and do not draw error conclusions from a single snapshot.
 
-### Thử C: Node mất liên lạc hoặc dừng đột ngột
+### Test C: Node Unreachable or Abruptly Stopped
 
-Trong môi trường có quyền điều khiển worker lab, dùng công cụ fault injection hoặc cơ chế quản lý VM để gây đúng một loại lỗi đã chọn:
+In an environment where you control a lab worker, use a fault-injection tool or VM control mechanism to trigger one chosen failure mode:
 
-1. Xác nhận Pod và node đích, cùng các replica còn khỏe.
-2. Gây dừng worker đột ngột hoặc cô lập đường liên lạc đã xác định.
-3. Ghi thời điểm client bắt đầu lỗi và khi node đổi Ready/taint.
-4. Theo dõi endpoint, trạng thái Pod cũ và Pod mới.
-5. Ghi thời điểm Pod mới Ready và tải đạt mức ổn định.
-6. Khôi phục hạ tầng, kiểm tra tiến trình cũ và công việc có bị chạy lại không.
+1. Confirm the target Pod and node, plus the surviving healthy replicas.
+2. Abruptly stop the worker or isolate the chosen network path.
+3. Record when client errors begin and when the node changes Ready/taint status.
+4. Watch endpoints, old Pod status, and new Pod status.
+5. Record when the new Pod becomes Ready and load stabilizes.
+6. Restore infrastructure and verify whether the old process or work re-ran.
 
-Drain không mô phỏng node mất điện. Cordon cũng chỉ ngăn lập lịch mới, không chứng minh ứng dụng trên node đã chết.
+Draining does not simulate node power loss. Cordoning only prevents new scheduling; it does not prove the application on the node is dead.
 
-Với partition, phải biết đường nào bị ngắt. Ngắt control plane nhưng giữ đường database tạo tình huống khác với tắt hoàn toàn máy. Không force delete để làm biểu đồ phục hồi đẹp hơn khi chưa xác nhận quyền ghi của tiến trình cũ đã bị thu hồi.
+For network partitions, know which path was severed. Severing control-plane access while leaving the database path intact creates a different scenario from powering off the machine. Never force-delete just to make recovery graphs look cleaner before confirming old write authority was revoked.
 
-### Thử bổ sung: Pressure eviction và OOM
+### Additional Test: Pressure Eviction and OOM
 
-Nếu cần kiểm chứng pressure eviction, thực hiện trên worker lab có giới hạn và quy trình dọn dẹp riêng. Công cụ gây tải phải tạo đúng áp lực node; chỉ cho một container vượt memory limit có thể dẫn tới `OOMKilled`, không chứng minh kubelet đã thực hiện node-pressure eviction.
+If you need to verify pressure eviction, run it on a bounded lab worker with a dedicated cleanup procedure. Load tools must generate genuine node pressure; making a single container exceed its memory limit may result in `OOMKilled` without proving the kubelet performed node-pressure eviction.
 
-Bằng chứng cần có gồm condition của node, reason/message Pod, event và cấu hình eviction liên quan. Không kết luận chỉ từ việc một tiến trình Java đã biến mất.
+Required evidence includes node conditions, Pod reason/message, events, and relevant eviction settings. Never draw conclusions solely from a Java process disappearing.
 
-## 11. Điều tra theo triệu chứng, không chỉ đếm replica
+## 11. Investigate by Symptom, Not Just Replica Counts
 
-| Triệu chứng | Hướng điều tra |
+| Symptom | Investigation Path |
 | --- | --- |
-| Drain liên tục bị `429` | Nội dung lỗi, PDB selector, currentHealthy, desiredHealthy, disruptionsAllowed |
-| Pod thay thế Pending | Resource requests, node còn lại, taint, affinity/spread, quota hoặc volume topology |
-| Pod mới chạy nhưng chưa Ready | Cấu hình, Secret, RBAC, dependency, startup và đường probe |
-| Pod mới chờ volume | Trạng thái node cũ, attach/detach, CSI, quyền sở hữu dữ liệu |
-| Node NotReady nhưng Pod cũ còn Terminating | Kubelet có liên lạc được không, toleration và tiến trình thực tế |
-| Nhiều Pod Failed/Evicted | Message tài nguyên thiếu, áp lực node và phân bố workload |
-| Chỉ còn một replica dù PDB yêu cầu hai | Desired replicas, HPA, tác nhân scale; không coi PDB là minReplicas |
-| Pod đủ Ready nhưng latency tăng | Capacity mỗi Pod, retry, CPU throttling, GC, downstream, cache |
-| Hai worker cùng tạo tác động | Idempotency key, cơ chế claim, leader cũ hồi phục và fencing |
+| Drain repeatedly hits `429` | Error body, PDB selector, currentHealthy, desiredHealthy, disruptionsAllowed |
+| Replacement Pod Pending | Resource requests, remaining nodes, taints, affinity/spread, quotas, or volume topology |
+| New Pod runs yet stays unready | Config, Secrets, RBAC, dependencies, startup, and probe paths |
+| New Pod waits for volume | Old node status, attach/detach, CSI, data ownership |
+| Node NotReady while old Pod stays Terminating | Whether kubelet is reachable, tolerations, and actual process state |
+| Multiple Pods Failed/Evicted | Insufficient-resource messages, node pressure, and workload spread |
+| Only one replica left despite PDB requiring two | Desired replicas, HPA, scale actors; never treat PDB as minReplicas |
+| Enough Ready Pods yet latency rises | Per-Pod capacity, retries, CPU throttling, GC, downstream, caches |
+| Two workers both produce side effects | Idempotency keys, claim mechanism, old leader recovering, and fencing |
 
-Các lệnh đọc trạng thái:
+State-inspection commands:
 
 ```powershell
 $problemPod = 'replace-with-observed-pod'
@@ -533,32 +533,32 @@ kubectl top nodes
 kubectl -n $labNamespace top pods -l app=catalog-api
 ```
 
-Lệnh đọc HPA chỉ có kết quả khi đã tạo HPA. `kubectl top` cần hệ thống metric tương ứng và thể hiện mẫu sử dụng hiện tại; nó không thay thế lịch sử thời điểm node bị pressure.
+Reading the HPA only returns output once an HPA exists. `kubectl top` requires a metrics system and shows point-in-time usage samples; it does not replace historical timelines of when the node hit pressure.
 
-`kubectl logs --previous` có ích khi container đã restart trong một Pod vẫn còn tồn tại. Nó không tự tìm lại mọi Pod đã bị xóa. Nên thu log tập trung cùng Pod UID và node để nối được dòng thời gian.
+`kubectl logs --previous` helps when a container restarted inside an existing Pod. It does not retrieve logs from deleted Pods. Ship logs centrally with Pod UID and node metadata so timelines can be reconstructed.
 
-Một báo cáo sự cố tối thiểu nên giữ:
+A minimal incident report should preserve:
 
-- Desired replicas, Ready/Available replicas và vị trí các Pod.
-- Thời điểm bắt đầu lỗi, node đổi trạng thái, eviction/deletion và Pod mới Ready.
-- Error rate, latency và backlog trong toàn bộ khoảng phục hồi.
-- Công việc mất tiến độ, retry, trùng lặp bị chặn và lần ghi bị từ chối do quyền cũ.
-- Thay đổi nào do HPA, drain, người vận hành hoặc công cụ quản lý node thực hiện.
+- Desired replicas, Ready/Available replicas, and Pod placements.
+- Timestamps for initial errors, node state transitions, eviction/deletion, and new Pod Ready.
+- Error rate, latency, and backlog across the full recovery window.
+- Lost progress, retries, blocked duplicates, and writes rejected due to stale authority.
+- Actions taken by HPA, drain, operators, or node-management tooling.
 
-Đừng dùng “Pod mới đã Running” làm thời điểm kết thúc sự cố. Chỉ kết thúc phép đo khi chức năng cần thiết và mức phục vụ đã trở lại tiêu chí đặt trước.
+Never treat "new Pod is Running" as the end of an incident. Stop the measurement clock only once required functionality and service levels meet predefined criteria.
 
-## 12. Tiêu chí hoàn thành
+## 12. Completion Criteria
 
-Triển khai đạt yêu cầu khi có thể giải thích và chứng minh:
+A deployment meets requirements when you can explain and demonstrate:
 
-1. Đã phân loại đúng API eviction, pressure eviction, node hỏng và scale down.
-2. Hiểu PDB bảo vệ đường nào, không nhầm nó với replica tối thiểu hoặc capacity dự phòng.
-3. Đã quan sát UID và owner khi Pod bị thay thế, thay vì coi đó là chuyển nguyên Pod sang node khác.
-4. Replica được phân bố và có đủ tài nguyên để chịu mức lỗi đã chọn.
-5. Graceful shutdown được dùng khi có cơ hội, còn tính đúng đắn dữ liệu không phụ thuộc hoàn toàn vào callback.
-6. Caller xử lý được đích cũ, timeout và retry mà không tạo tác động lặp sai.
-7. HPA, chính sách node và thời gian khởi động cùng nằm trong mục tiêu phục hồi.
-8. Tiến trình cũ hồi phục không làm phát sinh owner ghi dữ liệu trái quyền.
-9. Kết quả thử nghiệm đo được cả lỗi người dùng và tiến độ nghiệp vụ.
+1. You accurately classify API eviction, pressure eviction, node failure, and scale-down.
+2. You understand what paths a PDB protects and never confuse it with minimum replicas or spare capacity.
+3. You inspect UIDs and owners when Pods are replaced rather than assuming intact migration across nodes.
+4. Replicas are distributed and resourced to survive the chosen failure level.
+5. Graceful shutdown is used when available, while data correctness does not depend entirely on callbacks.
+6. Callers handle stale targets, timeouts, and retries without creating invalid duplicate side effects.
+7. HPA, node policies, and startup time fit together inside recovery objectives.
+8. A recovering old process cannot produce an unauthorized writer.
+9. Test results measure both user-facing errors and business progress.
 
-Spring Cloud Kubernetes giúp ứng dụng tích hợp với môi trường cluster, nhưng khả năng chịu eviction, node hỏng và scale down còn phụ thuộc controller, tài nguyên, hạ tầng và thiết kế dữ liệu. Lựa chọn tính năng nên bắt đầu từ loại lỗi cần chịu và bằng chứng phục hồi cần thu thập.
+Spring Cloud Kubernetes helps applications integrate with the cluster environment, yet resilience against eviction, node loss, and scale-down still depends on controllers, resources, infrastructure, and data design. Feature choices should start from the failure modes you must survive and the recovery evidence you need to collect.

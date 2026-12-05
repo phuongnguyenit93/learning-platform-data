@@ -1,78 +1,78 @@
-# Kiểm tra tùy chọn thiếu, kiểu sai và ràng buộc chéo
+# Testing Missing Options, Wrong Types, and Cross-Option Constraints
 
-Một command Spring Shell nhận dữ liệu từ dòng lệnh qua nhiều bước: phân tích cú pháp, ánh xạ option, chuyển đổi kiểu, kiểm tra constraint rồi mới gọi method. Khi kiểm thử, cần phân biệt các bước này để xác định lỗi xuất hiện ở đâu và bảo đảm command không gọi nghiệp vụ khi đầu vào chưa hợp lệ.
+A Spring Shell command processes command-line input through several stages: syntax parsing, option mapping, type conversion, constraint validation, and finally method invocation. When testing, distinguish these stages so you know where errors originate and ensure the command never invokes business logic on invalid input.
 
-Bài học dùng Spring Shell 3.3.x và mô hình annotation legacy `@ShellMethod`/`@ShellOption`. Ví dụ kiểm thử sử dụng `@ShellTest`, `ShellTestClient` và `ShellAssertions`. Các nguyên tắc về parser, conversion và Bean Validation cũng áp dụng cho command được đăng ký bằng `CommandRegistration`.
+This lesson uses Spring Shell 3.3.x and the legacy annotation model `@ShellMethod`/`@ShellOption`. Test examples use `@ShellTest`, `ShellTestClient`, and `ShellAssertions`. The same principles for parsing, conversion, and Bean Validation also apply to commands registered with `CommandRegistration`.
 
-## 1. Phân biệt các lớp lỗi đầu vào
+## 1. Distinguishing Input Error Layers
 
-Giả sử có command tạo báo cáo theo khoảng số thứ tự:
+Suppose we have a command generating a report over an index range:
 
 ~~~text
 report range --from 10 --to 20
 ~~~
 
-Đầu vào phải đi qua các bước sau:
+Input passes through the following steps:
 
 ~~~text
-Dòng lệnh người dùng
+User command line
         |
         v
 1. Parser
-   - Tìm command
-   - Nhận diện option
-   - Kiểm tra option bắt buộc và arity
+   - Locate command
+   - Recognize options
+   - Check mandatory options and arity
         |
         v
 2. Type conversion
-   - Chuyển chuỗi "10" thành Integer
-   - Chuyển chuỗi "20" thành Integer
+   - Convert string "10" to Integer
+   - Convert string "20" to Integer
         |
         v
 3. Bean Validation
-   - Kiểm tra từng tham số
-   - Kiểm tra quan hệ giữa nhiều tham số
+   - Validate individual parameters
+   - Validate cross-parameter relationships
         |
         v
 4. Command method
         |
         v
-5. Service / nghiệp vụ
+5. Service / business logic
 ~~~
 
-Mỗi lớp có một loại lỗi riêng:
+Each layer handles a distinct error category:
 
-| Lớp | Ví dụ đầu vào sai | Kết quả mong đợi |
+| Layer | Invalid Input Example | Expected Result |
 |---|---|---|
-| Parser | Thiếu `--to` bắt buộc | Báo thiếu option; method không chạy |
-| Parser | Dùng option không được khai báo hoặc sai arity | Báo lỗi cú pháp; method không chạy |
-| Conversion | `--from abc` trong khi kiểu là `int` | Báo không chuyển đổi được; method không chạy |
-| Validation từng tham số | `--from 0` khi có `@Min(1)` | Báo vi phạm constraint; method không chạy |
-| Validation chéo | `--from 20 --to 10` | Báo quan hệ giữa hai tham số không hợp lệ |
-| Nghiệp vụ | Khoảng hợp lệ về cú pháp nhưng không có dữ liệu | Service trả kết quả nghiệp vụ tương ứng |
+| Parser | Missing mandatory `--to` | Reports missing option; method never runs |
+| Parser | Using undeclared option or wrong arity | Reports syntax error; method never runs |
+| Conversion | `--from abc` when target type is `int` | Reports conversion failure; method never runs |
+| Per-parameter validation | `--from 0` when annotated with `@Min(1)` | Reports constraint violation; method never runs |
+| Cross-parameter validation | `--from 20 --to 10` | Reports invalid relationship between parameters |
+| Business logic | Syntactically valid range with no data | Service returns corresponding business result |
 
-Đừng kiểm tra tất cả các lỗi bằng một test duy nhất. Mỗi test nên tạo đúng một điều kiện sai để chỉ ra lớp chịu trách nhiệm.
+Do not test every error inside a single test method. Each test should establish a single failure condition to isolate the responsible layer.
 
-## 2. Khai báo option bắt buộc và tùy chọn
+## 2. Declaring Required and Optional Options
 
-Trong mô hình legacy annotation của Spring Shell 3.x, option không có default value là bắt buộc theo mặc định:
+In Spring Shell 3.x's legacy annotation model, an option without a default value is mandatory by default:
 
 ~~~java
-@ShellMethod(key = "report range", value = "Tạo báo cáo theo khoảng.")
+@ShellMethod(key = "report range", value = "Generate a report for a range.")
 public String range(
         @ShellOption(value = "from") int from,
         @ShellOption(value = "to") int to) {
-    return "Đã tạo báo cáo từ " + from + " đến " + to + ".";
+    return "Generated report from " + from + " to " + to + ".";
 }
 ~~~
 
-Nếu người dùng bỏ qua `--to`, Spring Shell từ chối command trước khi gọi method. Thông báo theo tài liệu 3.1.6 có dạng:
+If the user omits `--to`, Spring Shell rejects the command before calling the method. According to the 3.1.6 documentation, the message takes the form:
 
 ~~~text
 Missing mandatory option --to.
 ~~~
 
-Nếu muốn option tùy chọn trong mô hình legacy, dùng sentinel `ShellOption.NULL`:
+To make an option optional in the legacy model, use the `ShellOption.NULL` sentinel:
 
 ~~~java
 @ShellMethod(key = "report preview")
@@ -84,58 +84,58 @@ public String preview(
 }
 ~~~
 
-Một option có default value sẽ được gán giá trị mặc định khi người dùng không truyền. Khi test option thiếu, hãy kiểm tra đúng hợp đồng:
+An option with a default value receives that default when omitted by the user. When testing missing options, verify the exact contract:
 
-- Option bắt buộc: phải báo thiếu khi không được truyền.
-- Option tùy chọn: command nhận `null` hoặc giá trị mặc định theo khai báo.
-- Option có default: không được nhầm việc bỏ qua option với lỗi parser.
+- Mandatory option: must fail as missing when omitted.
+- Optional option: command receives `null` or the declared default value.
+- Option with default: omitting the option must not be confused with a parser error.
 
-Trong mô hình annotation mới, có thể khai báo rõ `@Option(required = true)` hoặc `@Option(required = false)`. Với programmatic model, dùng `.required()` hoặc `.required(false)` trên option spec.
+In the newer annotation model, you can declare `@Option(required = true)` or `@Option(required = false)` explicitly. With the programmatic model, use `.required()` or `.required(false)` on the option spec.
 
-## 3. Kiểm tra chuyển đổi kiểu
+## 3. Testing Type Conversion
 
-Parser nhận token đầu vào dưới dạng chuỗi. Spring Shell dùng ConversionService để chuyển chuỗi sang kiểu Java của tham số command.
+The parser receives input tokens as strings. Spring Shell uses `ConversionService` to convert strings into the command parameter's Java type.
 
-Ví dụ tham số kiểu số:
+Example numeric parameter:
 
 ~~~java
 @ShellMethod(key = "stock reserve")
 public String reserve(
         @ShellOption(value = "quantity") int quantity) {
-    return "Đã nhận số lượng: " + quantity;
+    return "Received quantity: " + quantity;
 }
 ~~~
 
-Các đầu vào:
+Inputs:
 
 ~~~text
 stock reserve --quantity 12
 ~~~
 
-`12` được chuyển thành `int` và command có thể chạy.
+`12` converts to `int` and the command can execute.
 
 ~~~text
 stock reserve --quantity twelve
 ~~~
 
-`twelve` không thể chuyển thành số nguyên. Lỗi xảy ra trước khi gọi method command; service không được phép thực thi.
+`twelve` cannot convert to an integer. The failure occurs before calling the command method; the service must not execute.
 
-Các kiểu thường cần kiểm tra:
+Common types to verify:
 
-| Kiểu Java | Đầu vào hợp lệ | Đầu vào sai thường gặp |
+| Java Type | Valid Input | Common Invalid Input |
 |---|---|---|
 | `int` / `Integer` | `12`, `-4` | `twelve`, `1.5` |
-| `long` / `Long` | Số nguyên trong phạm vi | Chuỗi chữ, số vượt phạm vi |
-| `boolean` / `Boolean` | `true`, `false` | Giá trị không được hỗ trợ |
-| `enum` | Tên hằng enum hợp lệ | Giá trị không khớp hằng nào |
-| `String` | Chuỗi bất kỳ | Thường không có lỗi chuyển đổi |
-| `Path` | Đường dẫn có thể chuyển đổi | Giá trị sai định dạng theo converter |
+| `long` / `Long` | Integer within range | Non-numeric text, out-of-range integer |
+| `boolean` / `Boolean` | `true`, `false` | Unsupported literal value |
+| `enum` | Valid enum constant name | Value matching no constant |
+| `String` | Any string | Usually does not fail conversion |
+| `Path` | Convertible path string | Format rejected by converter |
 
-Kiểm thử conversion nên xác nhận hai điều: shell hiển thị lỗi phù hợp và command/service không bị gọi. Không nên chỉ kiểm tra output; một handler lỗi tùy chỉnh có thể thay đổi thông báo nhưng không được để nghiệp vụ chạy với dữ liệu sai.
+Conversion tests should verify two things: the shell displays an appropriate error, and the command/service is never invoked. Do not assert solely on output text; a custom error handler might alter the message while still failing to block business execution on invalid data.
 
-## 4. Kiểm tra constraint trên từng tham số
+## 4. Testing Per-Parameter Constraints
 
-Spring Shell tích hợp Bean Validation. Các annotation constraint trên tham số command được kiểm tra trước khi method thực thi.
+Spring Shell integrates Bean Validation. Constraint annotations on command parameters are validated before the method executes.
 
 ~~~java
 import jakarta.validation.constraints.Max;
@@ -148,47 +148,47 @@ import org.springframework.shell.standard.ShellOption;
 @ShellComponent
 public class ReportExportCommands {
 
-    @ShellMethod(key = "report export", value = "Xuất báo cáo.")
+    @ShellMethod(key = "report export", value = "Export a report.")
     public String export(
             @ShellOption(value = "name") @NotBlank String name,
             @ShellOption(value = "limit") @Min(1) @Max(500) int limit) {
-        return "Xuất " + limit + " dòng cho báo cáo " + name + ".";
+        return "Exported " + limit + " rows for report " + name + ".";
     }
 }
 ~~~
 
-Một số constraint thường dùng:
+Commonly used constraints:
 
-| Constraint | Ý nghĩa | Ví dụ |
+| Constraint | Meaning | Example |
 |---|---|---|
-| `@NotNull` | Giá trị không được null | Đối tượng bắt buộc |
-| `@NotBlank` | Chuỗi không được null, rỗng hoặc chỉ có khoảng trắng | Tên báo cáo |
-| `@NotEmpty` | Chuỗi/collection/array không được rỗng | Danh sách ID |
-| `@Min(1)` | Số phải từ 1 trở lên | Số lượng |
-| `@Max(500)` | Số không vượt quá 500 | Giới hạn bản ghi |
-| `@Positive` | Số phải dương | Số trang |
-| `@Size(min=3, max=40)` | Giới hạn độ dài hoặc kích thước | Tên người dùng |
-| `@Pattern(...)` | Chuỗi phải khớp biểu thức chính quy | Mã SKU |
+| `@NotNull` | Value must not be null | Required object |
+| `@NotBlank` | String must not be null, empty, or whitespace-only | Report name |
+| `@NotEmpty` | String/collection/array must not be empty | List of IDs |
+| `@Min(1)` | Number must be at least 1 | Quantity |
+| `@Max(500)` | Number must not exceed 500 | Record limit |
+| `@Positive` | Number must be strictly positive | Page number |
+| `@Size(min=3, max=40)` | Length or collection size bounds | Username |
+| `@Pattern(...)` | String must match regular expression | SKU code |
 
-Ví dụ, `--limit 0` vi phạm `@Min(1)`. Spring Shell hiển thị thông báo constraint và không gọi method. Trong môi trường chạy thực tế, thông báo có thể bao gồm tên option, constraint bị vi phạm và giá trị đầu vào.
+For example, `--limit 0` violates `@Min(1)`. Spring Shell displays a constraint violation message and does not invoke the method. At runtime, the message can include the option name, the violated constraint, and the rejected value.
 
-Để Bean Validation hoạt động, ứng dụng cần có implementation của Jakarta Bean Validation trên classpath. Với Spring Boot, dependency phổ biến là:
+For Bean Validation to run, a Jakarta Bean Validation implementation must be on the classpath. In Spring Boot, the common dependency is:
 
 ~~~gradle
 implementation("org.springframework.boot:spring-boot-starter-validation")
 ~~~
 
-Nếu chỉ có API mà không có provider, các annotation có thể không được thực thi như mong đợi. Hãy xác nhận dependency validation của ứng dụng trước khi kết luận test của Spring Shell sai.
+If only the API is present without a validation provider, constraint annotations may not run as expected. Check the application's validation dependencies before concluding that Spring Shell's test support is broken.
 
-## 5. Kiểm tra ràng buộc chéo giữa nhiều option
+## 5. Testing Cross-Option Constraints
 
-Constraint trên từng tham số không thể diễn đạt đầy đủ mọi quy tắc. Ví dụ, cả `--from` và `--to` đều có thể là số dương nhưng khoảng vẫn sai nếu `from > to`.
+Per-parameter constraints cannot express every rule. For instance, `--from` and `--to` may both be positive numbers yet still form an invalid range when `from > to`.
 
-Spring Shell 3.x hỗ trợ các annotation Bean Validation ở cấp method và thực hiện validation trước khi command method chạy. Có thể tạo cross-parameter constraint để kiểm tra quan hệ giữa các tham số.
+Spring Shell 3.x supports method-level Bean Validation annotations and evaluates validation before running the command method. You can build a cross-parameter constraint to validate relationships across parameters.
 
-### 5.1. Tạo annotation ValidRange
+### 5.1. Creating the ValidRange Annotation
 
-Annotation được đặt trên method command:
+The annotation is placed on the command method:
 
 ~~~java
 import jakarta.validation.Constraint;
@@ -205,7 +205,7 @@ import java.lang.annotation.Target;
 @Retention(RetentionPolicy.RUNTIME)
 public @interface ValidRange {
 
-    String message() default "from phải nhỏ hơn hoặc bằng to";
+    String message() default "from must be less than or equal to to";
 
     Class<?>[] groups() default {};
 
@@ -213,9 +213,9 @@ public @interface ValidRange {
 }
 ~~~
 
-### 5.2. Viết cross-parameter validator
+### 5.2. Writing the Cross-Parameter Validator
 
-Validator nhận mảng các tham số theo thứ tự khai báo trong method. Ví dụ command dưới đây khai báo `from` trước `to`, nên `values[0]` là `from` và `values[1]` là `to`.
+The validator receives the parameter array in the method's declaration order. In the command below, `from` is declared before `to`, so `values[0]` is `from` and `values[1]` is `to`.
 
 ~~~java
 import jakarta.validation.ConstraintValidator;
@@ -251,16 +251,16 @@ public class ValidRangeValidator
 
         context.disableDefaultConstraintViolation();
         context.buildConstraintViolationWithTemplate(
-                "from phải nhỏ hơn hoặc bằng to")
+                "from must be less than or equal to to")
                 .addConstraintViolation();
         return false;
     }
 }
 ~~~
 
-Cross-parameter validator chỉ kiểm tra quan hệ giữa các giá trị. Các constraint riêng như `@Min(1)` vẫn chịu trách nhiệm kiểm tra từng giá trị. Nếu giá trị không đúng kiểu hoặc không có mặt, parser/conversion/parameter constraint phải báo lỗi tương ứng; validator chéo không nên ép kiểu mù hoặc ném exception.
+A cross-parameter validator only checks the relationship between values. Individual parameter constraints such as `@Min(1)` remain responsible for validating each value on its own. If a value has the wrong type or is missing, the parser, conversion, or parameter constraint must report the error; the cross-parameter validator should never blindly cast values or throw exceptions.
 
-### 5.3. Gắn constraint vào command
+### 5.3. Attaching the Constraint to the Command
 
 ~~~java
 import jakarta.validation.constraints.Min;
@@ -278,37 +278,37 @@ public class ReportCommands {
     }
 
     @ValidRange
-    @ShellMethod(key = "report range", value = "Tạo báo cáo theo khoảng.")
+    @ShellMethod(key = "report range", value = "Generate a report for a range.")
     public String range(
             @ShellOption(value = "from") @Min(1) int from,
             @ShellOption(value = "to") @Min(1) int to) {
 
         reportService.generate(from, to);
-        return "Đã tạo báo cáo từ " + from + " đến " + to + ".";
+        return "Generated report from " + from + " to " + to + ".";
     }
 }
 ~~~
 
-Các trường hợp:
+Cases:
 
-| Lệnh | Kết quả |
+| Command | Outcome |
 |---|---|
-| `report range --from 10 --to 20` | Hợp lệ |
-| `report range --from 20 --to 10` | Vi phạm ràng buộc chéo |
-| `report range --from 0 --to 10` | Vi phạm `@Min(1)` |
-| `report range --from abc --to 10` | Lỗi chuyển đổi kiểu |
-| `report range --from 10` | Thiếu option bắt buộc `--to` |
+| `report range --from 10 --to 20` | Valid |
+| `report range --from 20 --to 10` | Violates cross-option constraint |
+| `report range --from 0 --to 10` | Violates `@Min(1)` |
+| `report range --from abc --to 10` | Type conversion error |
+| `report range --from 10` | Missing mandatory `--to` option |
 
-Không đặt logic ghi dữ liệu trong validator. Validator nên là hàm kiểm tra thuần, không gọi repository, không gửi request và không thay đổi trạng thái.
+Never put data-mutating logic inside a validator. A validator should be a pure check—no repository calls, no network requests, and no state mutations.
 
-## 6. Chuẩn bị Spring Shell test support
+## 6. Preparing Spring Shell Test Support
 
-Spring Shell cung cấp hai module test:
+Spring Shell provides two testing modules:
 
-- `spring-shell-test` chứa client, screen và assertion cho shell.
-- `spring-shell-test-autoconfigure` cung cấp annotation `@ShellTest` và cấu hình test tự động.
+- `spring-shell-test` contains the client, screen, and shell assertions.
+- `spring-shell-test-autoconfigure` supplies `@ShellTest` and test auto-configuration.
 
-Ví dụ dependency Gradle:
+Gradle dependency example:
 
 ~~~gradle
 dependencies {
@@ -320,9 +320,9 @@ dependencies {
 }
 ~~~
 
-Dùng Spring Shell BOM tương ứng với phiên bản ứng dụng để các module có cùng phiên bản. Không trộn module test 3.x với runtime 4.x.
+Use the Spring Shell BOM matching the application version so all modules align. Never mix 3.x test modules with a 4.x runtime.
 
-`@ShellTest` dựng Spring test context tập trung vào các thành phần shell. Có thể dùng `@ContextConfiguration` để chỉ định cấu hình ứng dụng và inject `ShellTestClient`:
+`@ShellTest` sets up a Spring test context focused on shell components. You can use `@ContextConfiguration` to point to the application configuration and inject `ShellTestClient`:
 
 ~~~java
 @ShellTest
@@ -335,11 +335,11 @@ class ReportCommandTests {
 }
 ~~~
 
-`@DirtiesContext` giúp mỗi test có context riêng, hữu ích khi shell client hoặc trạng thái command được giữ lại giữa các lần chạy.
+`@DirtiesContext` gives each test a clean context, which helps when the shell client or command state persists across runs.
 
-## 7. Kiểm tra option bắt buộc bị thiếu
+## 7. Testing Missing Mandatory Options
 
-Dùng non-interactive session để gửi command và đọc màn hình sau khi chạy:
+Use a non-interactive session to send the command and inspect the screen afterward:
 
 ~~~java
 @Test
@@ -355,16 +355,16 @@ void missingToOptionDoesNotCallService() {
 }
 ~~~
 
-Test này kiểm tra hai điều:
+This test verifies two things:
 
-1. Người dùng nhận được thông báo thiếu option bắt buộc.
-2. Service không được gọi khi parser chưa tạo được bộ tham số hợp lệ.
+1. The user receives a message reporting the missing mandatory option.
+2. The service is not called when the parser cannot construct a valid parameter set.
 
-Trong Spring Shell 3.3.x, tên API của non-interactive session là `nonInterative(...)`. Tên có lỗi chính tả này được đổi thành `nonInteractive(...)` từ Spring Shell 3.4.2. Khi viết test cho phiên bản khác, kiểm tra API của đúng version thay vì sao chép tên phương thức từ bản mới.
+In Spring Shell 3.3.x, the non-interactive session API method is spelled `nonInterative(...)`. This misspelled name was corrected to `nonInteractive(...)` in Spring Shell 3.4.2. When writing tests for a specific version, check that version's API rather than copying method names from newer releases.
 
-## 8. Kiểm tra giá trị sai kiểu
+## 8. Testing Invalid Value Types
 
-Gửi chuỗi không thể chuyển sang kiểu số:
+Send a string that cannot be converted into a number:
 
 ~~~java
 @Test
@@ -381,9 +381,9 @@ void invalidIntegerDoesNotCallService() {
 }
 ~~~
 
-Thông báo conversion có thể khác theo converter, JDK và phiên bản Spring Shell. Nếu ứng dụng có thông báo lỗi chuẩn hóa riêng, hãy kiểm tra đúng chuỗi đó. Trong mọi trường hợp, test phải xác nhận method/service không được chạy.
+Conversion messages can vary across converters, JDKs, and Spring Shell versions. If your application standardizes its own error message, assert on that exact string. In all cases, verify that the command method or service was not invoked.
 
-Có thể mở rộng với enum:
+You can extend this pattern to enums:
 
 ~~~java
 enum OutputFormat {
@@ -397,11 +397,11 @@ public String export(
 }
 ~~~
 
-Test với `--format XML` phải xác nhận conversion thất bại và không gọi phần xuất báo cáo. Với các converter tùy chỉnh, nên có unit test riêng cho converter và integration test cho đường đi qua shell.
+A test passing `--format XML` must confirm conversion fails and the report export service is not invoked. For custom converters, write dedicated unit tests for the converter itself alongside integration tests exercising the shell path.
 
-## 9. Kiểm tra constraint đơn và constraint chéo
+## 9. Testing Single and Cross-Parameter Constraints
 
-Một test cho `@Min(1)`:
+A test for `@Min(1)`:
 
 ~~~java
 @Test
@@ -419,7 +419,7 @@ void zeroFromViolatesParameterConstraint() {
 }
 ~~~
 
-Test cho cross-parameter constraint:
+Test for the cross-parameter constraint:
 
 ~~~java
 @Test
@@ -431,13 +431,13 @@ void reversedRangeViolatesCrossParameterConstraint() {
 
     await().atMost(2, TimeUnit.SECONDS).untilAsserted(() ->
             ShellAssertions.assertThat(session.screen())
-                    .containsText("from phải nhỏ hơn hoặc bằng to"));
+                    .containsText("from must be less than or equal to to"));
 
     verifyNoInteractions(reportService);
 }
 ~~~
 
-Và test đường đi hợp lệ:
+And a test for the valid path:
 
 ~~~java
 @Test
@@ -449,17 +449,17 @@ void validRangeCallsService() {
 
     await().atMost(2, TimeUnit.SECONDS).untilAsserted(() ->
             ShellAssertions.assertThat(session.screen())
-                    .containsText("Đã tạo báo cáo từ 10 đến 20"));
+                    .containsText("Generated report from 10 to 20"));
 
     verify(reportService).generate(10, 20);
 }
 ~~~
 
-Các ví dụ dùng `await()` vì terminal emulator cập nhật màn hình bất đồng bộ. Không nên giả định ngay sau `run()` thì mọi ký tự đã xuất hiện trên screen; hãy đợi điều kiện cần kiểm tra.
+These examples use `await()` because the terminal emulator updates the screen asynchronously. Never assume every character is already rendered on the screen immediately after `run()`; wait for the expected condition.
 
-## 10. Ví dụ cấu trúc test đầy đủ
+## 10. Complete Test Structure Example
 
-Một cấu hình test có thể import command cần kiểm tra và thay service bằng mock:
+A test configuration can import the command under test and replace the service with a mock:
 
 ~~~java
 @SpringBootConfiguration
@@ -511,7 +511,7 @@ class ReportCommandTests {
 
         await().atMost(2, TimeUnit.SECONDS).untilAsserted(() ->
                 ShellAssertions.assertThat(session.screen())
-                        .containsText("from phải nhỏ hơn hoặc bằng to"));
+                        .containsText("from must be less than or equal to to"));
 
         verifyNoInteractions(reportService);
     }
@@ -524,118 +524,118 @@ class ReportCommandTests {
 
         await().atMost(2, TimeUnit.SECONDS).untilAsserted(() ->
                 ShellAssertions.assertThat(session.screen())
-                        .containsText("Đã tạo báo cáo từ 10 đến 20"));
+                        .containsText("Generated report from 10 to 20"));
 
         verify(reportService).generate(10, 20);
     }
 }
 ~~~
 
-Đây là cấu trúc minh họa. Trong dự án thực tế, đặt `ReportCommands`, `ReportService`, `ValidRange` và `ValidRangeValidator` ở package phù hợp; import đúng các lớp JUnit, Mockito, Spring Boot Test, Awaitility và Jakarta Validation.
+This structure is illustrative. In a real project, place `ReportCommands`, `ReportService`, `ValidRange`, and `ValidRangeValidator` in appropriate packages and import the exact JUnit, Mockito, Spring Boot Test, Awaitility, and Jakarta Validation classes.
 
-## 11. Khi nào dùng ShellTestClient và khi nào dùng unit test?
+## 11. When to Use ShellTestClient vs Unit Tests?
 
-Không phải mọi quy tắc đều cần khởi chạy shell:
+Not every rule needs to boot the shell:
 
-| Phạm vi kiểm thử | Công cụ phù hợp | Điều cần xác nhận |
+| Testing Scope | Suitable Tool | What to Verify |
 |---|---|---|
-| Hàm kiểm tra khoảng | JUnit thuần | `from <= to` |
-| Cross-parameter validator | Jakarta Validator hoặc JUnit | Validator trả violation đúng khi khoảng đảo ngược |
-| Converter tùy chỉnh | Unit test | Chuỗi được chuyển thành đúng kiểu hoặc bị từ chối |
-| Parser và option binding | `ShellTestClient` | Thiếu option, option thừa, arity và cú pháp |
-| Type conversion qua shell | `ShellTestClient` | Chuỗi sai kiểu không đi vào command |
-| Bean Validation qua shell | `ShellTestClient` | Constraint được hiển thị và method không chạy |
-| Command và service integration | `@ShellTest` + mock/spy | Request đúng được chuyển sang service |
-| Chạy artifact từ tiến trình OS | Spring Boot integration test | Output và exit code của tiến trình |
+| Range checking helper | Plain JUnit | `from <= to` |
+| Cross-parameter validator | Jakarta Validator or JUnit | Validator returns violations when the range is inverted |
+| Custom converter | Unit test | Strings convert to the right type or get rejected |
+| Parser and option binding | `ShellTestClient` | Missing options, extra options, arity, and syntax |
+| Type conversion via shell | `ShellTestClient` | Mistyped strings never reach the command |
+| Bean Validation via shell | `ShellTestClient` | Constraints are displayed and method does not execute |
+| Command and service integration | `@ShellTest` + mock/spy | Valid requests are forwarded properly to the service |
+| Running artifact as OS process | Spring Boot integration test | Process output and exit code |
 
-Unit test nhanh và tập trung vào logic. Integration test với `ShellTestClient` chứng minh parser, conversion, validation và result handler được nối đúng trong ứng dụng.
+Unit tests run fast and stay focused on pure logic. Integration tests with `ShellTestClient` prove that the parser, conversion, validation, and result handlers are wired together properly in the application.
 
-## 12. Ma trận kiểm thử đầu vào
+## 12. Input Testing Matrix
 
-Với command `report range`, nên có ít nhất các trường hợp:
+For the `report range` command, cover at least these cases:
 
-| Nhóm | Đầu vào | Kết quả mong đợi | Service |
+| Category | Input | Expected Outcome | Service |
 |---|---|---|---|
-| Hợp lệ | `--from 10 --to 20` | Thành công | Gọi một lần |
-| Thiếu option | Chỉ có `--from 10` | Báo thiếu `--to` | Không gọi |
-| Thiếu giá trị option | Có `--to` nhưng không có giá trị | Lỗi cú pháp/arity | Không gọi |
-| Sai kiểu | `--from abc --to 20` | Lỗi conversion | Không gọi |
-| Sai kiểu enum | `--format XML` | Lỗi conversion | Không gọi |
-| Sai constraint đơn | `--from 0 --to 20` | Vi phạm `@Min(1)` | Không gọi |
-| Sai constraint chéo | `--from 20 --to 10` | Vi phạm `@ValidRange` | Không gọi |
-| Giá trị biên hợp lệ | `--from 1 --to 1` | Thành công nếu nghiệp vụ cho phép | Gọi một lần |
-| Giá trị biên không hợp lệ | `--to 0` | Vi phạm `@Min(1)` | Không gọi |
-| Option không tồn tại | `--form 10` | Báo option không hợp lệ hoặc cú pháp sai | Không gọi |
+| Valid | `--from 10 --to 20` | Success | Called once |
+| Missing option | Only `--from 10` | Reports missing `--to` | Not called |
+| Missing option value | `--to` with no value | Syntax/arity error | Not called |
+| Wrong type | `--from abc --to 20` | Conversion error | Not called |
+| Wrong enum value | `--format XML` | Conversion error | Not called |
+| Single constraint failure | `--from 0 --to 20` | Violates `@Min(1)` | Not called |
+| Cross-constraint failure | `--from 20 --to 10` | Violates `@ValidRange` | Not called |
+| Valid boundary | `--from 1 --to 1` | Succeeds if business rules allow | Called once |
+| Invalid boundary | `--to 0` | Violates `@Min(1)` | Not called |
+| Unknown option | `--form 10` | Reports invalid option or syntax error | Not called |
 
-Nếu command có default value, hãy thêm test khi option được bỏ qua để xác nhận giá trị mặc định được áp dụng. Nếu option optional, kiểm tra cả trường hợp `null` và trường hợp được truyền rõ ràng.
+If a command defines a default value, add a test omitting the option to confirm the default applies. If an option is optional, test both the omitted (`null`) case and an explicitly provided value.
 
-## 13. Kiểm tra không có side effect khi đầu vào sai
+## 13. Verifying No Side Effects on Invalid Input
 
-Một lỗi phổ biến là test chỉ kiểm tra thông báo lỗi. Điều đó chưa chứng minh service không chạy trước khi lỗi được hiển thị.
+A common mistake is writing tests that only check the error message. That alone does not prove the service avoided executing before the error appeared.
 
-Với command có ghi dữ liệu, gửi email, gọi API hoặc xóa tài nguyên, hãy dùng mock/spy để kiểm tra:
+For commands that write data, send emails, call external APIs, or delete resources, use mocks or spies to verify:
 
-- `verifyNoInteractions(service)` khi parser, conversion hoặc validation thất bại.
-- `verify(service).execute(expectedRequest)` khi đầu vào hợp lệ.
-- Không có repository write hoặc external call trong nhánh lỗi.
-- Không có bản ghi một phần khi validation thất bại.
+- `verifyNoInteractions(service)` whenever parsing, conversion, or validation fails.
+- `verify(service).execute(expectedRequest)` when input is valid.
+- Zero repository writes or external calls along failure paths.
+- No partial records left behind when validation fails.
 
-Với nghiệp vụ nhiều bước, kiểm tra transaction rollback ở tầng service bằng integration test riêng. `ShellTestClient` xác nhận đường đi qua CLI; nó không thay thế kiểm thử transaction hoặc persistence.
+For multi-step business flows, test transaction rollback at the service layer using a dedicated integration test. `ShellTestClient` verifies the CLI execution path; it does not replace persistence or transaction testing.
 
-## 14. Kiểm tra thông báo lỗi mà không làm test mong manh
+## 14. Asserting Error Messages Without Fragile Tests
 
-Thông báo lỗi của parser và converter có thể thay đổi giữa các phiên bản Spring Shell, Spring Framework và JDK. Nên ưu tiên:
+Parser and converter error wording can evolve across Spring Shell, Spring Framework, and JDK versions. Prefer:
 
-1. Kiểm tra thông báo nghiệp vụ do ứng dụng tự định nghĩa khi đó là contract công khai.
-2. Với lỗi framework, kiểm tra một phần ổn định của thông báo thay vì toàn bộ stack trace.
-3. Xác nhận command method hoặc service không được gọi.
-4. Không so sánh toàn bộ terminal screen nếu thứ tự dòng, màu ANSI hoặc prompt có thể thay đổi.
-5. Nếu dùng custom exception resolver, kiểm tra cả mã lỗi và thông báo do resolver tạo.
+1. Asserting on application-defined business error messages when they are part of your public contract.
+2. For framework errors, asserting on a stable message fragment rather than the entire stack trace.
+3. Verifying that the command method or service was never invoked.
+4. Avoiding full-screen snapshot comparisons when line ordering, ANSI colors, or prompts might shift.
+5. When using a custom exception resolver, testing both the error code and the message it produces.
 
-Ví dụ, với cross-parameter validator do ứng dụng sở hữu, có thể kiểm tra nguyên văn `from phải nhỏ hơn hoặc bằng to`. Với lỗi conversion, kiểm tra screen có nội dung chẩn đoán và service không có tương tác; không phụ thuộc vào toàn bộ câu exception của converter.
+For example, with an application-owned cross-parameter validator, you can assert verbatim on `from must be less than or equal to to`. For conversion errors, verify that the screen displays diagnostic output and the service had zero interactions, without coupling tightly to the converter's exact full sentence.
 
-## 15. Lỗi thường gặp khi kiểm thử
+## 15. Common Pitfalls When Testing
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ gọi trực tiếp command method | Bỏ qua parser và conversion | Gửi dòng lệnh qua `ShellTestClient` |
-| Không khai báo option bắt buộc rõ ràng | Test thiếu option không phản ánh hợp đồng | Dùng `@ShellOption` không có default hoặc khai báo required |
-| Dùng primitive cho option tùy chọn | Không phân biệt rõ giá trị vắng mặt và giá trị mặc định | Dùng wrapper như `Integer` và quy định default |
-| Không có Bean Validation provider | Constraint không chạy | Thêm `spring-boot-starter-validation` |
-| Chỉ test từng tham số | Bỏ sót quy tắc giữa nhiều tham số | Dùng method-level cross-parameter constraint |
-| Validator ép kiểu không an toàn | Input lỗi gây exception trong validator | Kiểm tra null, số lượng và kiểu trước khi cast |
-| Validator gọi service | Test validation tạo side effect | Giữ validator thuần, không truy cập hệ thống |
-| Chỉ kiểm tra thông báo lỗi | Service vẫn có thể đã được gọi | Dùng Mockito verifyNoInteractions |
-| Đọc screen ngay lập tức | Test chập chờn do terminal cập nhật bất đồng bộ | Dùng Awaitility hoặc chờ điều kiện |
-| Dùng sai tên API theo version | Test không biên dịch | 3.3.x dùng `nonInterative`; từ 3.4.2 dùng `nonInteractive` |
-| So sánh toàn bộ màn hình | Test dễ hỏng do prompt, màu và format | Kiểm tra đoạn text ổn định |
+| Calling command methods directly | Bypasses parser and conversion | Submit command lines via `ShellTestClient` |
+| Failing to declare required options explicitly | Missing-option tests do not match the real contract | Use `@ShellOption` without default or declare `required` |
+| Using primitives for optional options | Cannot clearly distinguish absent vs default values | Use wrappers such as `Integer` and define defaults |
+| Missing Bean Validation provider | Constraints silently do not execute | Add `spring-boot-starter-validation` |
+| Testing parameters only individually | Misses rules spanning multiple parameters | Add method-level cross-parameter constraints |
+| Unsafe casts in validators | Invalid inputs trigger exceptions inside the validator | Check null, array length, and types before casting |
+| Validator calling services | Validation tests trigger side effects | Keep validators pure with no external access |
+| Asserting only on error text | Service might still have executed | Verify with Mockito `verifyNoInteractions` |
+| Reading screen immediately | Flaky tests due to async terminal updates | Use Awaitility or bounded wait conditions |
+| Using wrong API name for version | Tests fail to compile | 3.3.x uses `nonInterative`; 3.4.2+ uses `nonInteractive` |
+| Comparing the entire screen | Brittle tests broken by prompts, colors, and layout | Assert on stable text fragments |
 
-## 16. Quy trình kiểm thử đề xuất
+## 16. Recommended Testing Workflow
 
-1. Xác định option nào bắt buộc, option nào tùy chọn và option nào có default.
-2. Ghi rõ kiểu Java của từng option và converter được sử dụng.
-3. Xác định constraint riêng cho từng tham số.
-4. Xác định quan hệ giữa nhiều tham số, ví dụ `from <= to`.
-5. Viết unit test cho validator và converter tùy chỉnh.
-6. Dùng `@ShellTest` và `ShellTestClient` để gửi command như người dùng.
-7. Kiểm tra lỗi thiếu option, thiếu giá trị, sai kiểu, vi phạm constraint đơn và constraint chéo.
-8. Dùng mock/spy xác nhận service không được gọi khi đầu vào sai.
-9. Kiểm tra command hợp lệ gọi service đúng một lần với dữ liệu đúng.
-10. Chạy thêm integration test cho transaction hoặc side effect cần bảo vệ.
+1. Identify which options are mandatory, optional, or have default values.
+2. Document each option's Java type and active converter.
+3. Identify per-parameter constraints.
+4. Identify cross-parameter relationships, such as `from <= to`.
+5. Write unit tests for custom validators and converters.
+6. Use `@ShellTest` and `ShellTestClient` to submit commands like a user.
+7. Test missing options, missing option values, wrong types, single-parameter constraint violations, and cross-parameter violations.
+8. Use mocks/spies to verify services are never invoked on invalid input.
+9. Verify valid commands invoke the service exactly once with the right arguments.
+10. Run separate integration tests for transactions or side effects that must be guarded.
 
-## 17. Tổng kết
+## 17. Summary
 
-Kiểm thử đầu vào của Spring Shell cần phân biệt lỗi parser, lỗi chuyển đổi kiểu, constraint trên từng tham số và ràng buộc chéo. Option bắt buộc bị thiếu phải bị từ chối trước khi method chạy; chuỗi sai kiểu phải thất bại ở ConversionService; constraint Bean Validation phải được đánh giá trước khi gọi command method.
+Testing Spring Shell input requires separating parser errors, type conversion errors, per-parameter constraints, and cross-option constraints. Missing mandatory options must be rejected before the method runs; mistyped strings must fail at `ConversionService`; Bean Validation constraints must be evaluated before invoking the command method.
 
-Spring Shell 3.x hỗ trợ Bean Validation trên tham số và annotation ở cấp method. Với quy tắc như `from <= to`, có thể tạo cross-parameter constraint bằng `@SupportedValidationTarget(ValidationTarget.PARAMETERS)`. Dùng `@ShellTest` và `ShellTestClient` để kiểm tra toàn bộ đường đi qua shell, sau đó xác nhận service không có tương tác khi đầu vào sai. Khi test command hợp lệ, kiểm tra service nhận đúng giá trị và được gọi đúng số lần.
+Spring Shell 3.x supports Bean Validation on parameters as well as method-level annotations. For rules like `from <= to`, build a cross-parameter constraint annotated with `@SupportedValidationTarget(ValidationTarget.PARAMETERS)`. Use `@ShellTest` and `ShellTestClient` to exercise the full shell pipeline, then verify zero service interactions on invalid inputs. For valid commands, assert that the service receives the exact values and is invoked the expected number of times.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Shell 3.1.6 — Optional Value and Mandatory Options](https://docs.spring.io/spring-shell/docs/3.1.6/docs/index.html) — option bắt buộc, option tùy chọn và thông báo thiếu option.
-- [Spring Shell 3.1.6 — Validation](https://docs.spring.io/spring-shell/docs/3.1.6/docs/index.html) — Bean Validation trên tham số và method trước khi command thực thi.
-- [Spring Shell 3.3.4 — Validation](https://docs.spring.io/spring-shell/reference/3.3/options/validation.html) — tích hợp Bean Validation cho command parameters.
-- [Spring Shell 3.3.4 — Testing Basics](https://docs.spring.io/spring-shell/reference/3.3/testing/basics.html) — test interactive/non-interactive bằng `@ShellTest` và `ShellTestClient`.
-- [ShellTest API 3.3.0](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/test/autoconfigure/ShellTest.html) — annotation cấu hình shell test context.
-- [ShellTestClient API 3.3.0](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/test/ShellTestClient.html) — tạo interactive và non-interactive test session.
-- [ShellAssertions API 3.3.0](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/test/ShellAssertions.html) — assertion cho nội dung hiển thị trên shell screen.
-- [Spring Framework — Bean Validation](https://docs.spring.io/spring-framework/reference/core/validation/beanvalidation.html) — tích hợp Bean Validation và method validation trong Spring.
+- [Spring Shell 3.1.6 — Optional Value and Mandatory Options](https://docs.spring.io/spring-shell/docs/3.1.6/docs/index.html) — mandatory options, optional options, and missing-option messages.
+- [Spring Shell 3.1.6 — Validation](https://docs.spring.io/spring-shell/docs/3.1.6/docs/index.html) — Bean Validation on parameters and methods prior to command execution.
+- [Spring Shell 3.3.4 — Validation](https://docs.spring.io/spring-shell/reference/3.3/options/validation.html) — Bean Validation integration for command parameters.
+- [Spring Shell 3.3.4 — Testing Basics](https://docs.spring.io/spring-shell/reference/3.3/testing/basics.html) — interactive and non-interactive testing with `@ShellTest` and `ShellTestClient`.
+- [ShellTest API 3.3.0](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/test/autoconfigure/ShellTest.html) — annotation configuring the shell test context.
+- [ShellTestClient API 3.3.0](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/test/ShellTestClient.html) — creating interactive and non-interactive test sessions.
+- [ShellAssertions API 3.3.0](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/test/ShellAssertions.html) — assertions for content displayed on the shell screen.
+- [Spring Framework — Bean Validation](https://docs.spring.io/spring-framework/reference/core/validation/beanvalidation.html) — Bean Validation and method validation integration in Spring.

@@ -1,34 +1,34 @@
-# Expect trạng thái
+# Expect state
 
-Trong kiểm thử event bất đồng bộ, việc xác nhận event đã được publish chưa đủ để chứng minh listener hoàn thành nghiệp vụ. Một kiểm thử hữu ích cần chờ trạng thái mà người dùng hoặc module khác quan sát được thay đổi đến giá trị mong đợi. Spring Modulith cung cấp `Scenario` API với `andWaitForStateChange(…)` và `andExpect(…)` để mô tả kiểu kiểm thử này.
+In asynchronous event testing, confirming that an event was published is not enough to prove that a listener completed the business work. A useful test waits for the state observed by users or other modules to change to the expected value. Spring Modulith provides the `Scenario` API with `andWaitForStateChange(…)` and `andExpect(…)` to express this testing style.
 
-Ví dụ, use case xác nhận đơn hàng phát `OrderConfirmed`. Listener của module projection cập nhật `OrderSummary` sau commit. Test kích hoạt use case, chờ kết quả truy vấn read model thay đổi, rồi kiểm tra trạng thái cuối là `CONFIRMED`. Cách này kiểm tra được tác động bất đồng bộ ở ranh giới nghiệp vụ thay vì phụ thuộc vào thời gian chạy thread.
+For example, the confirm-order use case publishes `OrderConfirmed`. A projection module's listener updates `OrderSummary` after commit. The test triggers the use case, waits for the read model query result to change, and then asserts that the final status is `CONFIRMED`. This tests asynchronous effects at the business boundary instead of relying on thread timing.
 
-## 1. Phân biệt event arrival và state expectation
+## 1. Distinguishing event arrival and state expectation
 
-Một luồng event có nhiều mốc:
+An event flow has several milestones:
 
-1. Use case gọi `ApplicationEventPublisher.publishEvent(…)`.
-2. Transaction nguồn commit.
-3. Listener transaction-bound được kích hoạt.
-4. Listener thực hiện cập nhật nghiệp vụ hoặc read model.
-5. Transaction của listener commit.
-6. Trạng thái mới có thể được truy vấn từ repository hoặc query service.
+1. The use case calls `ApplicationEventPublisher.publishEvent(…)`.
+2. The source transaction commits.
+3. Transaction-bound listeners are triggered.
+4. The listener performs business or read model updates.
+5. The listener's transaction commits.
+6. The new state becomes queryable from a repository or query service.
 
-Hai kiểu expectation kiểm tra các mốc khác nhau:
+The two expectation styles check different milestones:
 
-| Cách kiểm tra | Điều được xác nhận | Không tự chứng minh |
+| Verification style | What it confirms | What it does not prove on its own |
 | --- | --- | --- |
-| `andWaitForEventOfType(…).toArrive()` | Event thuộc kiểu mong đợi đã được phát trong scenario. | Listener đã xử lý thành công hoặc trạng thái nghiệp vụ đã đổi. |
-| `andWaitForStateChange(…).andExpect(…)` | Kết quả quan sát được đã thay đổi và thỏa assertion. | Chỉ event đang kiểm thử là nguyên nhân duy nhất nếu có luồng khác cùng cập nhật trạng thái. |
+| `andWaitForEventOfType(…).toArrive()` | An event of the expected type was published in the scenario. | That the listener processed it successfully or business state changed. |
+| `andWaitForStateChange(…).andExpect(…)` | The observable result changed and satisfied assertions. | That the tested event was the sole cause if another flow also updates that state. |
 
-Nếu mục tiêu là xác nhận hợp đồng publish, chờ event đến. Nếu mục tiêu là xác nhận listener cập nhật dữ liệu, chờ state change. Với luồng quan trọng, có thể kết hợp cả hai: event đúng được phát và trạng thái cuối cùng phản ánh đúng tác động.
+When the goal is verifying the publishing contract, wait for the event to arrive. When the goal is verifying that the listener updates data, wait for a state change. For critical flows, combine both: verify the right event was emitted and the final state reflects the expected effect.
 
-## 2. Scenario API trong Spring Modulith
+## 2. Scenario API in Spring Modulith
 
-`@ApplicationModuleTest` khởi động phạm vi module để kiểm thử hành vi của module và các tương tác được cấu hình. Tham số `Scenario` được Spring Modulith cung cấp trong test để kích hoạt hành động, chờ event hoặc chờ trạng thái.
+`@ApplicationModuleTest` boots a module scope to test a module's behavior and configured interactions. The `Scenario` parameter is supplied by Spring Modulith in tests to trigger actions, wait for events, or wait for state changes.
 
-Một ví dụ đơn giản:
+A simple example:
 
 ```java
 @ApplicationModuleTest
@@ -52,32 +52,32 @@ class OrderProjectionScenarioTests {
 }
 ```
 
-Trong ví dụ, `stimulate(…)` gọi use case như một hành động kích hoạt. `andWaitForStateChange(…)` nhận một `Supplier` để đọc trạng thái cần quan sát. Khi kết quả đọc thay đổi, `andExpect(…)` kiểm tra giá trị thu được. `OrderSummaryRepository`, `ConfirmOrderService` và `createPendingOrder()` là thành phần minh họa do ứng dụng cung cấp.
+In the example, `stimulate(…)` invokes the use case as the triggering action. `andWaitForStateChange(…)` accepts a `Supplier` to read the state under observation. When the read result changes, `andExpect(…)` verifies the obtained value. `OrderSummaryRepository`, `ConfirmOrderService`, and `createPendingOrder()` are illustrative application components.
 
-Scenario API có cơ chế chờ với giới hạn thời gian. Có thể cấu hình thời gian chờ tối đa bằng API được cung cấp trong phiên bản Spring Modulith đang dùng, ví dụ `andWaitAtMost(Duration.ofSeconds(5))` trên state expectation nếu phiên bản hỗ trợ. Hãy dùng đúng package và method của dependency dự án; không tự thay bằng vòng lặp hoặc `Thread.sleep()`.
+The Scenario API includes a bounded waiting mechanism. You can configure a maximum wait time using the API provided by your Spring Modulith version, such as `andWaitAtMost(Duration.ofSeconds(5))` on a state expectation if supported by your version. Use the exact packages and methods from your project's dependency; do not replace them with manual loops or `Thread.sleep()`.
 
-## 3. Điều kiện ban đầu phải khác trạng thái đích
+## 3. Initial condition must differ from target state
 
-`andWaitForStateChange(…)` cần quan sát được sự thay đổi từ trạng thái ban đầu. Vì vậy, dữ liệu fixture nên tạo một trạng thái ban đầu rõ ràng.
+`andWaitForStateChange(…)` must be able to observe a change from the initial state. Therefore, fixture data should establish a clear starting state.
 
-Ví dụ:
+For example:
 
-| Thời điểm | Trạng thái `OrderSummary` |
+| Timing | `OrderSummary` status |
 | --- | --- |
-| Trước khi kích hoạt | `PENDING` |
-| Sau khi listener xử lý | `CONFIRMED` |
+| Before triggering | `PENDING` |
+| After listener processes | `CONFIRMED` |
 
-Nếu fixture đã ở `CONFIRMED` trước khi gọi use case, test không chứng minh được listener đã cập nhật trạng thái. Tương tự, nếu supplier luôn trả về một giá trị không thay đổi hoặc không phản ánh dữ liệu mới từ database, Scenario không thể quan sát đúng chuyển đổi.
+If the fixture is already `CONFIRMED` before invoking the use case, the test fails to prove that the listener updated the state. Similarly, if the supplier always returns an unchanging value or does not reflect fresh database data, Scenario cannot properly observe the transition.
 
-Nên chuẩn bị fixture có ID riêng cho từng test, xác nhận trạng thái ban đầu trước khi kích hoạt, sau đó mới gọi scenario. Điều này giúp tránh dữ liệu còn lại từ test trước hoặc một listener khác vô tình làm assertion thành công.
+Create fixtures with unique IDs per test, verify the initial state before triggering, and then run the scenario. This prevents leftover data from an earlier test or another listener from accidentally making the assertion pass.
 
-## 4. Supplier phải đọc trạng thái mới
+## 4. Supplier must read fresh state
 
-Supplier truyền vào `andWaitForStateChange(…)` được gọi để lấy trạng thái quan sát. Supplier nên thực hiện một truy vấn mới và trả về giá trị dễ so sánh, chẳng hạn `Optional<OrderSummary>`, record snapshot hoặc enum trạng thái.
+The supplier passed to `andWaitForStateChange(…)` is called to fetch the observed state. The supplier should execute a fresh query and return an easily comparable value, such as `Optional<OrderSummary>`, a snapshot record, or a status enum.
 
-Không nên trả về một entity mutable đang được giữ trong persistence context rồi mong test nhìn thấy thay đổi từ transaction khác. Entity có thể là cùng một object reference hoặc bị cache trong first-level cache. Hãy đọc qua repository/query service với transaction đọc mới và trả về DTO bất biến nếu cần.
+Avoid returning a mutable entity held in an existing persistence context while expecting the test to see updates from another transaction. The entity may be the same object reference or cached in the first-level cache. Query through a repository/query service with a fresh read transaction and return an immutable DTO if needed.
 
-Ví dụ một query method:
+Example query method:
 
 ```java
 public Optional<OrderSummarySnapshot> findSnapshot(UUID orderId) {
@@ -96,13 +96,13 @@ public record OrderSummarySnapshot(
 ) {}
 ```
 
-Snapshot bất biến giúp phép so sánh nhận ra `PENDING` đã chuyển thành `CONFIRMED` hoặc version đã tăng. Nếu dùng một `Supplier<Boolean>`, hãy chắc rằng giá trị ban đầu và giá trị sau xử lý thực sự khác nhau; snapshot đầy đủ thường dễ chẩn đoán hơn một boolean chung.
+An immutable snapshot lets equality comparisons detect that `PENDING` transitioned to `CONFIRMED` or that the version incremented. If using a `Supplier<Boolean>`, make sure the initial value and post-processing value genuinely differ; a full snapshot is usually easier to diagnose than a bare boolean.
 
-## 5. Kiểm tra đúng trạng thái nghiệp vụ, không chỉ sự tồn tại
+## 5. Verifying business state, not just existence
 
-Assertion nên mô tả điều kiện nghiệp vụ mà listener phải tạo ra. Chỉ kiểm tra bản ghi tồn tại thường quá yếu: record có thể đã tồn tại từ trước, được tạo với trạng thái sai hoặc thiếu dữ liệu quan trọng.
+Assertions should express the business condition the listener is required to establish. Simply checking that a record exists is often too weak: the record could have existed already, been created with the wrong status, or be missing key fields.
 
-Ví dụ kiểm tra nhiều trường:
+Example asserting multiple fields:
 
 ```java
 scenario.stimulate(() -> confirmOrder.confirm(orderId))
@@ -119,13 +119,13 @@ scenario.stimulate(() -> confirmOrder.confirm(orderId))
         });
 ```
 
-Các assertion cần bám vào hợp đồng read model. Không kiểm tra mọi cột kỹ thuật nếu chúng không liên quan đến hành vi. Nếu listener chỉ có trách nhiệm cập nhật trạng thái, không nên buộc test phụ thuộc vào timestamp nội bộ hoặc thứ tự gọi repository.
+Assertions should follow the read model contract. Do not assert every technical column if it is unrelated to behavior. If a listener is only responsible for updating status, avoid coupling the test to internal timestamps or repository call order.
 
-## 6. Kết hợp event expectation và state expectation
+## 6. Combining event expectation and state expectation
 
-Event expectation và state expectation trả lời hai câu hỏi khác nhau. Có thể tách chúng thành hai test tập trung để phân biệt lỗi publisher với lỗi listener, hoặc kết hợp trong một scenario chain nếu phiên bản Scenario API đang dùng hỗ trợ và vẫn chỉ kích hoạt use case một lần.
+Event expectation and state expectation answer two different questions. You can split them into two focused tests to separate publisher errors from listener errors, or combine them in one scenario chain if supported by your Scenario API version while still invoking the use case only once.
 
-Test kiểm tra event arrival:
+Test verifying event arrival:
 
 ```java
 @ApplicationModuleTest
@@ -144,7 +144,7 @@ class OrderEventPublicationTests {
 }
 ```
 
-Test kiểm tra trạng thái projection sau cùng một hành vi nghiệp vụ, trong một test riêng:
+Test verifying projection state after the same business action, in a separate test:
 
 ```java
 @ApplicationModuleTest
@@ -167,15 +167,15 @@ class OrderProjectionStateTests {
 }
 ```
 
-Hai test dùng fixture độc lập và mỗi test chỉ kích hoạt command một lần. Nếu muốn xác nhận cả event lẫn trạng thái trong cùng test, hãy dùng khả năng chaining được tài liệu của đúng phiên bản cung cấp; không gọi lại command chỉ để tạo assertion thứ hai, vì command lặp có thể tạo side effect hoặc event trùng.
+Both tests use independent fixtures and each invokes the command only once. If you want to verify both the event and the state in the same test, use the chaining capabilities documented for your exact version; never invoke the command a second time just for a second assertion, as repeating the command can produce duplicate side effects or events.
 
-## 7. Kiểm thử listener chạy sau commit
+## 7. Testing listeners that run after commit
 
-`@ApplicationModuleListener` được thiết kế cho giao tiếp bất đồng bộ giữa các module và xử lý theo transaction phase sau commit. Test state expectation nên để transaction nguồn thực sự commit trước khi chờ trạng thái projection.
+`@ApplicationModuleListener` is designed for asynchronous inter-module communication and runs in the post-commit transaction phase. State expectation tests should let the source transaction actually commit before waiting on projection state.
 
-Một lỗi thường gặp là đặt `@Transactional` trên phương thức test. Spring Test thường rollback transaction test khi kết thúc; listener `AFTER_COMMIT` sẽ không chạy như test mong đợi. Hãy để use case mở transaction riêng và commit, hoặc điều khiển transaction tường minh bằng `TransactionTemplate`/`TestTransaction` khi cần kiểm tra commit và rollback.
+A common mistake is annotating the test method with `@Transactional`. Spring Test normally rolls back the test transaction when it finishes; an `AFTER_COMMIT` listener will not run as expected. Let the use case open and commit its own transaction, or control transactions explicitly using `TransactionTemplate`/`TestTransaction` when testing commit and rollback.
 
-Ví dụ kiểm tra rollback:
+Example testing rollback:
 
 ```java
 @SpringBootTest
@@ -204,39 +204,39 @@ class OrderRollbackScenarioTests {
 }
 ```
 
-Test này xác nhận listener sau commit không tạo projection từ transaction rollback. Nó không khẳng định `publishEvent` chưa được gọi; event có thể đã được phát trong application context nhưng transaction-bound listener không được chạy sau rollback.
+This test confirms that an after-commit listener does not create a projection from a rolled-back transaction. It does not claim `publishEvent` was never called; the event may have been published inside the application context while the transaction-bound listener did not run after rollback.
 
-## 8. Trạng thái thay đổi chậm hoặc không thay đổi
+## 8. Slow or missing state changes
 
-Nếu state expectation timeout, cần điều tra theo đúng các mốc:
+If a state expectation times out, investigate across these exact checkpoints:
 
-1. Use case có được kích hoạt và kết thúc không?
-2. Publisher có phát đúng event type và payload không?
-3. Transaction nguồn có commit không?
-4. Listener có được đăng ký và có nhận event không?
-5. Listener có ném exception hoặc rollback transaction riêng không?
-6. Repository mà supplier đọc có trỏ đến đúng database và đúng aggregate không?
-7. Có cache, transaction test hoặc persistence context cũ khiến kết quả đọc bị stale không?
-8. Publication có đang incomplete trong Event Publication Registry không?
+1. Was the use case triggered and did it complete?
+2. Did the publisher emit the right event type and payload?
+3. Did the source transaction commit?
+4. Is the listener registered and did it receive the event?
+5. Did the listener throw an exception or roll back its own transaction?
+6. Is the repository queried by the supplier pointing to the right database and aggregate?
+7. Is a cache, test transaction, or stale persistence context returning outdated reads?
+8. Is the publication still incomplete in the Event Publication Registry?
 
-Timeout là tín hiệu rằng điều kiện mong đợi chưa được quan sát trong giới hạn cho phép. Không nên tăng timeout vô hạn để làm test pass. Trước hết xác định listener có bị chậm do executor, lock, database hoặc dependency hay không.
+A timeout signals that the expected condition was not observed within the allowed window. Do not increase the timeout indefinitely just to make the test pass. First determine whether the listener is slowed down by the executor, locks, database, or a dependency.
 
-## 9. Tránh false positive khi chờ trạng thái
+## 9. Avoiding false positives when waiting for state
 
-State expectation có thể thành công vì một luồng khác cập nhật cùng record. Để test chứng minh đúng event đang kiểm thử tạo ra thay đổi, hãy cô lập dữ liệu và kiểm tra thêm dấu hiệu liên kết:
+A state expectation might succeed because another flow updated the same record. To prove that the event under test caused the change, isolate data and verify linking markers:
 
-- Dùng aggregate ID mới cho mỗi test.
-- Ghi source event ID hoặc source version vào projection nếu mô hình cho phép.
-- Kiểm tra version tăng từ giá trị ban đầu.
-- Kết hợp event arrival với state assertion khi cần xác minh publisher.
-- Không chạy test song song trên cùng fixture hoặc cùng khóa nghiệp vụ.
-- Dọn dữ liệu giữa các test và không phụ thuộc vào thứ tự chạy.
+- Use a fresh aggregate ID for each test.
+- Record the source event ID or source version in the projection if the model allows.
+- Verify that the version incremented from its initial value.
+- Pair event arrival with state assertions when the publisher also needs verification.
+- Do not run parallel tests against the same fixture or business key.
+- Clean up data between tests and do not depend on execution order.
 
-Nếu projection được cập nhật từ nhiều event type, assertion cần kiểm tra event/command đã tạo ra transition phù hợp. Chỉ nhìn thấy `CONFIRMED` không chứng minh event `OrderConfirmed` được phát nếu trạng thái có thể được cập nhật bằng một đường khác.
+If a projection is updated by multiple event types, assertions must verify that the expected event/command produced the right transition. Seeing `CONFIRMED` alone does not prove `OrderConfirmed` was published if the status can also be updated through another path.
 
-## 10. Kiểm tra trạng thái phức tạp và nhiều bước
+## 10. Testing complex and multi-step state
 
-Một event có thể cập nhật nhiều trường hoặc kích hoạt nhiều listener. Thay vì chỉ chờ một giá trị boolean, tạo snapshot thể hiện các phần quan trọng của trạng thái:
+A single event can update multiple fields or trigger multiple listeners. Instead of waiting on a single boolean, build a snapshot capturing the key parts of state:
 
 ```java
 public record OrderWorkflowSnapshot(
@@ -247,7 +247,7 @@ public record OrderWorkflowSnapshot(
 ) {}
 ```
 
-Query service có thể trả về snapshot này, sau đó Scenario chờ đến khi toàn bộ điều kiện thỏa:
+A query service can return this snapshot, and Scenario then waits until all conditions hold:
 
 ```java
 scenario.stimulate(() -> confirmOrder.confirm(orderId))
@@ -261,89 +261,89 @@ scenario.stimulate(() -> confirmOrder.confirm(orderId))
         });
 ```
 
-Chỉ dùng snapshot tổng hợp khi các trạng thái đó thực sự thuộc phạm vi kiểm thử và có thể truy vấn an toàn. Nếu Inventory và Billing là các module độc lập với thời gian xử lý khác nhau, test cần xác định thời hạn chờ và chính sách partial completion phù hợp. Không giả định mọi listener chạy theo một thứ tự cố định nếu ứng dụng không thiết kế bảo đảm đó.
+Only use a composite snapshot when those states genuinely fall within the test's scope and can be queried safely. If Inventory and Billing are independent modules with different processing times, the test needs appropriate wait limits and partial-completion handling. Do not assume all listeners run in a fixed order unless the application is explicitly designed to guarantee that.
 
-## 11. Kiểm thử trạng thái âm và sự kiện không mong đợi
+## 11. Testing negative state and unexpected events
 
-Một số test cần xác nhận trạng thái không thay đổi khi event không được phát, command không hợp lệ hoặc transaction rollback. Với điều kiện âm, cần xác định rõ khoảng quan sát. Việc đọc trạng thái ngay sau command không chứng minh một listener bất đồng bộ sẽ không chạy muộn hơn.
+Some tests must confirm that state remains unchanged when no event is published, a command is invalid, or a transaction rolls back. For negative conditions, clearly define the observation window. Reading state immediately after a command does not prove an asynchronous listener will not run later.
 
-Các cách kiểm tra phù hợp:
+Appropriate ways to test:
 
-- Với nhánh validation đồng bộ: xác nhận command ném lỗi và không có event được ghi nhận trong phạm vi test.
-- Với transaction rollback: điều khiển rollback tường minh và xác nhận listener sau commit không tạo side effect.
-- Với event bất đồng bộ không được mong đợi: kiểm tra publisher/recorded events và trạng thái sau một cơ chế chờ có giới hạn được hỗ trợ, không tự suy luận từ một lần đọc tức thời.
-- Với trạng thái cuối: xác nhận giá trị không bị thay đổi ngoài chính sách nghiệp vụ, đồng thời cô lập fixture để tránh cập nhật từ test khác.
+- For synchronous validation branches: verify the command throws an error and no event is recorded within the test scope.
+- For transaction rollbacks: control rollback explicitly and confirm after-commit listeners create no side effects.
+- For unexpected asynchronous events: check publisher/recorded events and state after a supported bounded wait mechanism, rather than inferring from an immediate single read.
+- For final state: verify values were not altered outside business policy while isolating fixtures from updates by other tests.
 
-Không dùng một assertion “không có state change ngay lập tức” để khẳng định listener không bao giờ chạy. Kiểm thử bất đồng bộ cần một giới hạn quan sát có ý nghĩa và xác định rõ điều kiện kết thúc.
+Do not use an "immediate no state change" assertion to claim a listener will never run. Asynchronous testing requires a meaningful observation window and a clearly defined completion condition.
 
-## 12. Chọn kiểu dữ liệu trả về từ Supplier
+## 12. Choosing the return type from Supplier
 
-Supplier càng đơn giản và ổn định thì test càng dễ hiểu:
+The simpler and more stable the supplier is, the easier the test is to understand:
 
-| Kiểu trả về | Khi phù hợp | Lưu ý |
+| Return type | When appropriate | Notes |
 | --- | --- | --- |
-| `Optional<DTO>` | Chờ một projection được tạo. | Ban đầu `empty`, sau đó `present`. |
-| Enum trạng thái | Chờ transition như `PENDING` sang `CONFIRMED`. | Giá trị ban đầu phải khác trạng thái đích. |
-| Immutable record | Chờ nhiều trường cùng thay đổi. | Tạo snapshot mới ở mỗi lần đọc. |
-| Version number | Chờ projection bắt kịp source version. | Assertion cần kiểm tra version tối thiểu mong đợi. |
-| Boolean | Chỉ khi điều kiện có ý nghĩa đơn giản. | Dễ mất thông tin về trạng thái ban đầu và nguyên nhân. |
+| `Optional<DTO>` | Waiting for a projection to be created. | Initially `empty`, then `present`. |
+| Status enum | Waiting for a transition like `PENDING` to `CONFIRMED`. | Initial value must differ from target state. |
+| Immutable record | Waiting for multiple fields to change together. | Create a fresh snapshot on each read. |
+| Version number | Waiting for a projection to catch up with source version. | Assertion should verify the minimum expected version. |
+| Boolean | Only when the condition has a simple meaning. | Easily loses context about initial state and cause. |
 
-Không trả về stream, entity mutable hoặc object có `equals` không phản ánh các trường nghiệp vụ cần kiểm tra. Nếu supplier ném exception khi record chưa tồn tại, hãy trả `Optional.empty()` thay vì coi “chưa có dữ liệu” là lỗi test.
+Do not return streams, mutable entities, or objects whose `equals` does not reflect the business fields under verification. If the supplier throws an exception when a record does not yet exist, return `Optional.empty()` instead of treating "data not yet present" as a test error.
 
-## 13. Timeout, độ ổn định và hiệu năng test
+## 13. Timeouts, stability, and test performance
 
-Thời gian chờ nên đủ cho môi trường test nhưng vẫn ngắn để phát hiện lỗi thật. Chọn timeout dựa trên đường đi event, số listener, transaction và môi trường CI. Không đặt timeout quá thấp khiến test flaky; cũng không đặt quá dài để che giấu listener bị treo.
+Wait durations should be long enough for the test environment yet short enough to expose real bugs. Pick timeouts based on the event path, listener count, transactions, and CI environment. Do not set timeouts so low that tests flake; do not set them so high that hung listeners are masked.
 
-Các nguyên tắc:
+Principles:
 
-- Dùng timeout hữu hạn và nhất quán.
-- Tránh `Thread.sleep()` cố định; nó không kiểm tra điều kiện và làm test chậm.
-- Giữ supplier nhẹ, chỉ truy vấn dữ liệu cần thiết.
-- Không gọi dịch vụ ngoài không liên quan trong supplier.
-- Dùng fixture riêng và dọn dữ liệu sau test.
-- Khi timeout, log aggregate ID, event ID và trạng thái quan sát được để điều tra.
-- Đảm bảo executor/listener được đóng đúng cách sau test context.
+- Use finite, consistent timeouts.
+- Avoid fixed `Thread.sleep()`; it does not verify conditions and slows down tests.
+- Keep the supplier lightweight, querying only necessary data.
+- Do not call unrelated external services inside the supplier.
+- Use isolated fixtures and clean up data after tests.
+- On timeout, log the aggregate ID, event ID, and observed state for investigation.
+- Ensure executors/listeners shut down properly when the test context closes.
 
-Scenario chờ state change có thể thực hiện nhiều lần đọc trong thời gian chờ. Supplier vì vậy cần an toàn khi được gọi lặp và không tạo side effect. Không dùng supplier để cập nhật dữ liệu hoặc phát event.
+Scenario waiting on a state change may invoke the supplier repeatedly during the wait window. Therefore, the supplier must be safe for repeated invocation and free of side effects. Never use the supplier to mutate data or publish events.
 
-## 14. Event Publication Registry và state expectation
+## 14. Event Publication Registry and state expectation
 
-Event Publication Registry theo dõi publication đến transactional listener và trạng thái hoàn tất. Nếu listener thất bại, publication có thể còn incomplete và được phát hiện để phục hồi theo cấu hình và phiên bản Spring Modulith.
+The Event Publication Registry tracks publications to transactional listeners and their completion status. If a listener fails, a publication may remain incomplete and be picked up for recovery according to configuration and the Spring Modulith version.
 
-State expectation kiểm tra kết quả nghiệp vụ/read model; registry kiểm tra trạng thái giao publication. Hai lớp này bổ sung cho nhau:
+State expectations verify business/read model outcomes; the registry verifies publication delivery status. The two layers complement each other:
 
-- State expectation thành công cho biết dữ liệu đọc đã đạt trạng thái mong đợi.
-- Publication completed cho biết listener tương ứng đã được ghi nhận hoàn tất theo registry.
-- Publication incomplete giúp điều tra listener lỗi hoặc bị gián đoạn.
+- A passing state expectation indicates the read data has reached the expected state.
+- A completed publication indicates the corresponding listener was recorded as completed in the registry.
+- An incomplete publication helps diagnose failed or interrupted listeners.
 
-Không truy cập trực tiếp bảng nội bộ của registry để làm test pass. Dùng API công khai của `EventPublicationRegistry` và Scenario API được hỗ trợ. Nếu state đã đổi nhưng publication chưa hoàn tất, cần xem xét transaction commit, lỗi lúc ghi registry hoặc listener có side effect đã commit trước khi process dừng.
+Do not query internal registry tables directly just to make a test pass. Use the public API of `EventPublicationRegistry` and supported Scenario APIs. If state changed while the publication remains incomplete, examine transaction commits, errors while updating the registry, or whether a listener committed side effects before the process stopped.
 
-## 15. Những lỗi thường gặp
+## 15. Common pitfalls
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Pitfall | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ chờ event arrival | Test pass dù listener không cập nhật dữ liệu. | Chờ state change và assert trạng thái cuối. |
-| Fixture đã có trạng thái đích | Không chứng minh được transition. | Tạo trạng thái ban đầu khác trạng thái mong đợi. |
-| Supplier trả entity mutable từ persistence context cũ | Không quan sát được cập nhật từ transaction khác. | Truy vấn mới và trả immutable snapshot. |
-| Dùng `Thread.sleep()` | Test flaky và tốn thời gian. | Dùng Scenario API với timeout hữu hạn. |
-| Test transaction luôn rollback | Listener `AFTER_COMMIT` không chạy. | Để use case commit hoặc điều khiển transaction rõ ràng. |
-| Gọi command hai lần để chờ state | Có thể tạo side effect hoặc event trùng. | Kích hoạt một lần và chờ đúng kết quả của lần đó. |
-| Chỉ assert record tồn tại | Không xác nhận dữ liệu nghiệp vụ đúng. | Assert status, version và các trường quan trọng. |
-| Chia sẻ fixture giữa test chạy song song | State change của test khác tạo false positive. | Dùng ID riêng và cô lập dữ liệu. |
+| Waiting only for event arrival | Test passes even if listener failed to update data. | Wait for state change and assert final state. |
+| Fixture already in target state | Fails to prove a transition occurred. | Establish an initial state different from the expected state. |
+| Supplier returns mutable entity from stale persistence context | Updates from another transaction are not observed. | Issue a fresh query and return an immutable snapshot. |
+| Using `Thread.sleep()` | Flaky and slow tests. | Use the Scenario API with a finite timeout. |
+| Test transaction always rolls back | `AFTER_COMMIT` listeners do not run. | Let the use case commit or manage transactions explicitly. |
+| Calling command twice to await state | May create duplicate side effects or events. | Trigger once and wait for that invocation's outcome. |
+| Asserting only that record exists | Does not confirm business data is correct. | Assert status, version, and key fields. |
+| Sharing fixtures across parallel tests | State changes from another test cause false positives. | Use dedicated IDs and isolate data. |
 
-## 16. Checklist cho `Expect trạng thái`
+## 16. Checklist for `Expect state`
 
-- [ ] Xác định state quan sát và query service sở hữu state đó.
-- [ ] Fixture có trạng thái ban đầu rõ ràng, khác trạng thái đích.
-- [ ] Dùng `@ApplicationModuleTest` và inject `Scenario` cho luồng module phù hợp.
-- [ ] Kích hoạt use case đúng một lần bằng `stimulate(…)` hoặc publish event có chủ đích.
-- [ ] Dùng `andWaitForStateChange(…)` với supplier chỉ đọc và trả snapshot ổn định.
-- [ ] Dùng `andExpect(…)` để kiểm tra trạng thái nghiệp vụ cụ thể.
-- [ ] Đặt timeout hữu hạn theo API của phiên bản Spring Modulith.
-- [ ] Không dùng `Thread.sleep()` hoặc supplier có side effect.
-- [ ] Đảm bảo transaction nguồn commit khi kiểm thử listener sau commit.
-- [ ] Phân biệt event arrival, listener completion và state change.
-- [ ] Tránh false positive bằng fixture riêng, event ID và version khi cần.
-- [ ] Kiểm tra Event Publication Registry riêng nếu cần xác minh publication recovery.
+- [ ] Identify the observable state and the query service that owns it.
+- [ ] Fixture has a clear initial state distinct from the target state.
+- [ ] Use `@ApplicationModuleTest` and inject `Scenario` for the appropriate module flow.
+- [ ] Trigger the use case exactly once with `stimulate(…)` or publish an intentional event.
+- [ ] Use `andWaitForStateChange(…)` with a read-only supplier returning a stable snapshot.
+- [ ] Use `andExpect(…)` to verify concrete business state.
+- [ ] Configure a finite timeout using your Spring Modulith version's API.
+- [ ] Do not use `Thread.sleep()` or suppliers with side effects.
+- [ ] Ensure the source transaction commits when testing after-commit listeners.
+- [ ] Distinguish event arrival, listener completion, and state change.
+- [ ] Prevent false positives with isolated fixtures, event IDs, and versions where needed.
+- [ ] Check the Event Publication Registry separately when verifying publication recovery.
 
-`Expect trạng thái` giúp kiểm thử tập trung vào kết quả mà module khác hoặc người dùng thực sự quan sát được sau khi event được xử lý. Trong Spring Modulith, `Scenario` kích hoạt hành động, `andWaitForStateChange(…)` chờ read model thay đổi và `andExpect(…)` xác nhận trạng thái cuối. Khi fixture có trạng thái ban đầu rõ ràng, supplier đọc dữ liệu mới, timeout hữu hạn và transaction sau commit được thiết lập đúng, test có thể xác nhận luồng event bất đồng bộ mà không phụ thuộc vào sleep hoặc timing ngẫu nhiên.
+`Expect state` focuses testing on the outcome actually observed by other modules or users after an event is processed. In Spring Modulith, `Scenario` triggers the action, `andWaitForStateChange(…)` waits for the read model to change, and `andExpect(…)` verifies the final state. With clear initial fixture state, fresh supplier reads, finite timeouts, and properly configured after-commit transactions, tests can verify asynchronous event flows without relying on sleeps or arbitrary timing.

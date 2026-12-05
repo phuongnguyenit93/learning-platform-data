@@ -1,78 +1,78 @@
-# EntityInformation và việc nhận diện đối tượng mới
+# EntityInformation and New-Entity Detection
 
-## Bối cảnh
+## Background
 
-Khi gọi `save(entity)` trên một Spring Data repository, framework cần quyết định entity đó đang được tạo mới hay đã có trước đó. Quyết định này ảnh hưởng tới thao tác được gọi ở tầng lưu trữ: insert một key mới hay update value tại key tương ứng.
+When calling `save(entity)` on a Spring Data repository, the framework needs to decide whether the entity is being created for the first time or already exists. This decision affects the operation invoked at the storage layer: inserting a new key or updating the value at the corresponding key.
 
-Trong Spring Data KeyValue, `EntityInformation` cung cấp metadata về kiểu entity, định danh và trạng thái mới. Repository sử dụng thông tin này để chọn luồng lưu phù hợp. Nếu hiểu sai cách nhận diện entity mới, ứng dụng có thể đi vào nhánh update dù dữ liệu chưa tồn tại, hoặc cố insert một key đã được dùng.
+In Spring Data KeyValue, `EntityInformation` provides metadata about the entity type, identifier, and newness state. The repository uses this information to choose the appropriate save path. If new-entity detection is misunderstood, an application may enter the update branch even though the data does not exist yet, or attempt to insert a key that is already in use.
 
-Module `SPRING_DATA_KEY_VALUE` thực hành entity, keyspace, `KeyValueTemplate` và repository với dữ liệu dạng khóa–giá trị. Bài này giải thích vai trò của `EntityInformation`, cách metadata KeyValue được cung cấp cho repository, quy tắc mặc định xác định entity mới và cách xử lý entity có ID được gán trước.
+The `SPRING_DATA_KEY_VALUE` module practices entities, keyspaces, `KeyValueTemplate`, and repositories with key-value data. This article explains the role of `EntityInformation`, how KeyValue metadata is supplied to repositories, the default rules for determining whether an entity is new, and how to handle entities with pre-assigned IDs.
 
-## 1. EntityInformation là gì?
+## 1. What Is EntityInformation?
 
-`EntityInformation<T, ID>` là abstraction của Spring Data mô tả thông tin cần thiết về một entity `T` và kiểu định danh `ID`. Các thông tin quan trọng gồm:
+`EntityInformation<T, ID>` is a Spring Data abstraction describing the necessary information about an entity `T` and its identifier type `ID`. Key details include:
 
-- Kiểu Java của entity.
-- Kiểu dữ liệu của ID.
-- Giá trị ID lấy từ một instance entity.
-- Entity có được xem là mới hay không thông qua `isNew(entity)`.
+- The Java type of the entity.
+- The data type of the ID.
+- The ID value extracted from an entity instance.
+- Whether the entity is considered new via `isNew(entity)`.
 
-Trong Spring Data KeyValue, repository còn cần metadata để xác định keyspace mà entity thuộc về. Mapping context cung cấp thông tin về entity, thuộc tính `@Id` và keyspace; phần repository sử dụng metadata này thông qua entity information phù hợp với KeyValue.
+In Spring Data KeyValue, the repository also needs metadata to determine which keyspace the entity belongs to. The mapping context supplies information about the entity, the `@Id` property, and the keyspace; the repository layer uses this metadata through KeyValue-appropriate entity information.
 
-Có thể hình dung trách nhiệm như sau:
+Responsibilities can be summarized as follows:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| Entity | Chứa dữ liệu và thuộc tính định danh của đối tượng miền nghiệp vụ |
-| Mapping context | Xây dựng metadata cho kiểu entity, property, ID và keyspace |
-| `EntityInformation` | Cung cấp ID, kiểu entity và quyết định `isNew` cho repository |
-| KeyValue repository | Dùng entity information để chọn thao tác lưu và xác định namespace |
-| `KeyValueAdapter` | Thực hiện thao tác trên store cụ thể sau khi repository đã xác định luồng cần chạy |
+| Entity | Holds the domain object's data and identifier property |
+| Mapping context | Builds metadata for entity type, properties, ID, and keyspace |
+| `EntityInformation` | Provides ID, entity type, and `isNew` decision to the repository |
+| KeyValue repository | Uses entity information to select the save operation and determine the namespace |
+| `KeyValueAdapter` | Executes operations on the concrete store after the repository determines the path to run |
 
-`EntityInformation` không phải một bản ghi trong store và cũng không phải thao tác truy vấn kiểm tra sự tồn tại. Nó là lớp metadata/strategy mà repository dùng để đưa ra quyết định.
+`EntityInformation` is neither a record in the store nor a query operation checking existence. It is a metadata/strategy layer that the repository uses to make decisions.
 
-## 2. Vì sao repository cần nhận diện entity mới?
+## 2. Why Does the Repository Need to Detect New Entities?
 
-Repository API cung cấp một phương thức `save` chung cho cả tạo mới và lưu thay đổi. Ở tầng ứng dụng, caller có thể chỉ cần gọi:
+The Repository API exposes a single `save` method for both creating new entities and saving changes. At the application layer, callers may simply call:
 
 ```java
 Customer saved = customerRepository.save(customer);
 ```
 
-Ở bên dưới, Spring Data cần chọn thao tác thích hợp:
+Underneath, Spring Data needs to choose the appropriate operation:
 
-- Nếu `entityInformation.isNew(entity)` trả về `true`, repository đi theo nhánh insert.
-- Nếu `isNew(entity)` trả về `false`, repository đi theo nhánh update.
+- If `entityInformation.isNew(entity)` returns `true`, the repository takes the insert branch.
+- If `isNew(entity)` returns `false`, the repository takes the update branch.
 
-Luồng khái quát:
+Conceptual flow:
 
 ```mermaid
 flowchart TD
     A[repository.save(entity)] --> B[EntityInformation.isNew(entity)]
-    B --> C{Entity mới?}
-    C -->|Có| D[Insert]
-    C -->|Không| E[Update]
+    B --> C{New entity?}
+    C -->|Yes| D[Insert]
+    C -->|No| E[Update]
     D --> F[KeyValueAdapter]
     E --> F
-    F --> G[Keyspace và key/value]
-    G --> H[Trả entity đã lưu]
+    F --> G[Keyspace and key/value]
+    G --> H[Return saved entity]
 ```
 
-Sự phân nhánh này cho phép repository cung cấp một API thống nhất, trong khi adapter vẫn có các thao tác insert và update riêng.
+This branching allows the repository to offer a unified API while the adapter still maintains separate insert and update operations.
 
-## 3. Quy tắc nhận diện mặc định
+## 3. Default Detection Rules
 
-Spring Data thường dùng metadata của entity để xác định trạng thái mới. Quy tắc mặc định ưu tiên thuộc tính version nếu entity có khai báo `@Version`; nếu không có version property thì sử dụng ID.
+Spring Data normally uses entity metadata to determine newness state. The default rule prioritizes a version property if the entity declares `@Version`; if there is no version property, it falls back to the ID.
 
-### Có thuộc tính `@Version`
+### With a `@Version` Property
 
-Nếu entity có version property, giá trị version được dùng trước ID:
+If the entity has a version property, the version value is checked before the ID:
 
-- Version có giá trị `null` thường cho biết entity mới.
-- Với version kiểu primitive, giá trị ban đầu `0` được xem là trạng thái khởi tạo.
-- Version đã có giá trị khác trạng thái ban đầu cho biết entity không còn mới theo strategy này.
+- A `null` version typically indicates a new entity.
+- For a primitive version type, an initial value of `0` is treated as the initial state.
+- A version with a value other than the initial state indicates the entity is no longer new according to this strategy.
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -112,19 +112,19 @@ public class Customer {
 }
 ```
 
-Với entity này, một instance có `id` được gán nhưng `version == null` vẫn có thể được nhận diện là mới vì version property được xét trước. Đây là điểm hữu ích khi ứng dụng tự tạo ID trước khi lưu.
+With this entity, an instance with an assigned `id` but `version == null` can still be detected as new because the version property is evaluated first. This is useful when the application generates IDs before saving.
 
-`@Version` còn được dùng trong các cơ chế optimistic locking của những module/adapter hỗ trợ versioning. Tuy nhiên, chỉ thêm annotation không đồng nghĩa mọi adapter KeyValue đều cung cấp đầy đủ optimistic locking hoặc cùng semantics cập nhật version. Hãy xác minh khả năng hỗ trợ của adapter đang dùng.
+`@Version` is also used in optimistic locking mechanisms of modules/adapters that support versioning. However, merely adding the annotation does not mean every KeyValue adapter provides full optimistic locking or the same version-incrementing semantics. Verify what the adapter in use supports.
 
-### Không có thuộc tính `@Version`
+### Without a `@Version` Property
 
-Nếu entity không có version property, strategy mặc định thường dựa vào ID:
+If the entity has no version property, the default strategy usually relies on the ID:
 
-- ID là `null`: entity được xem là mới.
-- ID khác `null`: entity được xem là đã tồn tại theo strategy nhận diện.
-- Với ID kiểu primitive, giá trị `0` được xem là giá trị ban đầu.
+- ID is `null`: the entity is considered new.
+- ID is non-`null`: the entity is considered existing according to the detection strategy.
+- For a primitive ID type, `0` is treated as the initial value.
 
-Ví dụ entity dùng ID do ứng dụng cấp:
+Example of an entity with an application-assigned ID:
 
 ```java
 @KeySpace("customers")
@@ -146,37 +146,37 @@ public class Customer {
 }
 ```
 
-Nếu `id` đã có giá trị ngay từ lúc tạo object, entity có thể được xem là không mới theo ID strategy, dù key đó chưa hề tồn tại trong Map. Đây là một trong những khác biệt quan trọng giữa “ID đã được gán” và “bản ghi đã tồn tại”.
+If `id` already has a value when the object is constructed, the entity can be considered not new under the ID strategy, even if that key has never existed in the Map. This is one of the key differences between "an assigned ID" and "an existing record."
 
-## 4. isNew không phải kiểm tra tồn tại trong store
+## 4. isNew Is Not an Existence Check in the Store
 
-`EntityInformation.isNew(entity)` đánh giá trạng thái dựa trên strategy và metadata. Nó không nhất thiết gọi `findById`, không quét keyspace và không xác nhận key đã tồn tại trong adapter.
+`EntityInformation.isNew(entity)` evaluates state based on strategy and metadata. It does not necessarily call `findById`, scan the keyspace, or verify whether the key already exists in the adapter.
 
-Hai khái niệm cần phân biệt:
+Two concepts to distinguish:
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 | --- | --- | --- |
-| Newness | Theo strategy, object này nên đi vào nhánh insert hay update? | ID null hoặc version null |
-| Existence | Store hiện có value tại key này hay không? | `findById(id)` trả về entity hoặc `Optional.empty()` |
+| Newness | According to the strategy, should this object take the insert or update branch? | Null ID or null version |
+| Existence | Does the store currently hold a value at this key? | `findById(id)` returns an entity or `Optional.empty()` |
 
-Với entity có ID được gán trước, ID strategy có thể trả `false` cho `isNew` ngay cả khi store chưa có key. Repository khi đó chọn update. Với Map adapter, update ghi qua Map và thao tác `put` có thể tạo entry nếu key chưa tồn tại. Điều này có thể khiến `save` vẫn tạo được dữ liệu trong một số tình huống, nhưng đó là hành vi của adapter, không phải bằng chứng rằng `isNew` đã kiểm tra sự tồn tại.
+For an entity with a pre-assigned ID, the ID strategy may return `false` for `isNew` even when the store does not yet have the key. The repository then selects update. With the Map adapter, update writes through the Map, and a `put` operation can create the entry if the key does not exist yet. This may allow `save` to still create data in some situations, but that is the adapter's behavior—not proof that `isNew` checked existence.
 
-Không nên dựa vào hành vi upsert của Map adapter để suy luận rằng adapter khác cũng xử lý update với key chưa có theo cùng cách. Khi chuyển backend, semantics có thể thay đổi.
+Do not rely on the Map adapter's upsert behavior to assume another adapter handles updates for non-existent keys the same way. When switching backends, semantics can change.
 
-## 5. Entity có ID được gán trước
+## 5. Entities with Pre-Assigned IDs
 
-Nhiều hệ thống dùng UUID, mã khách hàng hoặc mã nghiệp vụ do ứng dụng cấp trước khi lưu. Với entity không có `@Version`, ID khác null thường khiến entity được xem là không mới.
+Many systems use UUIDs, customer codes, or business keys assigned by the application before saving. For an entity without `@Version`, a non-null ID typically causes the entity to be treated as not new.
 
-Ví dụ:
+Example:
 
 ```java
 Customer customer = new Customer("customer-42", "an@example.com");
 Customer saved = customerRepository.save(customer);
 ```
 
-Theo ID strategy mặc định, `customer` có thể đi vào nhánh update vì ID đã được gán. Với Map adapter, update có thể tạo key mới; với adapter khác, update có thể yêu cầu key đã tồn tại hoặc có semantics khác.
+Under the default ID strategy, `customer` may enter the update branch because its ID is already set. With the Map adapter, update can create a new key; with other adapters, update may require an existing key or have different semantics.
 
-Nếu nghiệp vụ yêu cầu tạo mới nghiêm ngặt và phải từ chối khi ID đã tồn tại, hãy dùng thao tác insert rõ ràng hoặc một luồng service có kiểm tra phù hợp:
+If business logic strictly requires creation and must reject when the ID already exists, use an explicit insert operation or a service flow with appropriate checks:
 
 ```java
 public Customer create(Customer customer) {
@@ -188,13 +188,13 @@ public Customer create(Customer customer) {
 }
 ```
 
-Ví dụ giả định service inject `KeyValueOperations` và `DuplicateCustomerException` là exception của ứng dụng. `insert` có semantics tạo mới và có thể báo lỗi nếu key đã được dùng. Tuy vậy, kiểm tra trước rồi insert là hai thao tác; nếu nhiều thread cùng tạo một ID, cần dựa vào khả năng từ chối duplicate của adapter hoặc cơ chế atomic phù hợp thay vì chỉ dựa vào bước kiểm tra.
+This example assumes the service injects `KeyValueOperations` and `DuplicateCustomerException` is an application exception. `insert` carries creation semantics and can fail if the key is already taken. However, checking first and inserting afterward are two separate operations; if multiple threads create the same ID concurrently, you must rely on the adapter's duplicate rejection or an appropriate atomic mechanism rather than the check step alone.
 
-## 6. Tùy chỉnh nhận diện bằng Persistable
+## 6. Customizing Detection with Persistable
 
-Spring Data cung cấp interface `Persistable<ID>` để entity tự cung cấp ID và trạng thái mới thông qua `getId()` và `isNew()`. Khi entity triển khai `Persistable`, Spring Data có thể dùng `isNew()` do entity cung cấp thay cho quy tắc mặc định dựa trên version/ID.
+Spring Data provides the `Persistable<ID>` interface so an entity can supply its own ID and newness state via `getId()` and `isNew()`. When an entity implements `Persistable`, Spring Data can use the entity-provided `isNew()` instead of the default version/ID rule.
 
-Ví dụ khung entity:
+Example entity skeleton:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -237,31 +237,31 @@ public class Customer implements Persistable<String> {
 }
 ```
 
-Đây là khung minh họa cho custom newness strategy. Trường `newEntity` được đánh dấu `@Transient` để không lưu như dữ liệu nghiệp vụ. Ứng dụng phải quản lý chuyển trạng thái một cách đầy đủ:
+This is an illustrative skeleton for a custom newness strategy. The `newEntity` field is marked `@Transient` so it is not persisted as business data. The application must manage state transitions completely:
 
-- Entity mới bắt đầu với `newEntity = true`.
-- Sau khi insert thành công, đánh dấu entity là không mới.
-- Khi entity được đọc lại từ store, phải khôi phục trạng thái `newEntity = false` bằng callback/lifecycle hook phù hợp với adapter.
-- Khi clone hoặc tạo entity mới từ một entity cũ, phải quyết định trạng thái mới theo quy tắc nghiệp vụ.
+- A new entity starts with `newEntity = true`.
+- After a successful insert, mark the entity as not new.
+- When an entity is read back from the store, restore `newEntity = false` using an adapter-appropriate callback/lifecycle hook.
+- When cloning or creating a new entity from an existing one, set the newness state according to business rules.
 
-Nếu quên đánh dấu entity đã lưu, lần `save` tiếp theo có thể tiếp tục đi vào nhánh insert và gặp lỗi key trùng. Nếu entity được tải từ store nhưng transient flag vẫn ở trạng thái `true`, repository cũng có thể chọn nhánh insert sai. Vì vậy, chỉ dùng `Persistable` khi có lý do rõ ràng và đã kiểm thử vòng đời tạo, lưu, đọc lại và cập nhật.
+If you forget to mark a saved entity, the next `save` may continue taking the insert branch and hit a duplicate key error. If an entity is loaded from the store while the transient flag remains `true`, the repository may likewise take the insert branch by mistake. Therefore, only use `Persistable` when there is a clear reason and you have tested the full lifecycle of creation, saving, reloading, and updating.
 
-## 7. So sánh các cách xác định entity mới
+## 7. Comparing Ways to Determine New Entities
 
-| Cách xác định | Điều kiện nhận diện | Phù hợp khi | Rủi ro cần quản lý |
+| Approach | Detection Condition | Best Fit When | Risks to Manage |
 | --- | --- | --- | --- |
-| ID strategy mặc định | ID null hoặc giá trị ban đầu | ID được sinh khi lưu hoặc null biểu thị object mới | ID gán trước khiến object được xem là không mới dù key chưa tồn tại |
-| Version strategy | Version null/giá trị khởi tạo | Entity có version property và mapping hỗ trợ | Không phải adapter nào cũng hỗ trợ đầy đủ versioning/optimistic locking |
-| `Persistable.isNew()` | Entity tự quyết định | ID được gán trước hoặc có quy tắc newness riêng | Phải đồng bộ trạng thái qua save và load |
-| Kiểm tra tồn tại trong service | Đọc store theo ID | Nghiệp vụ cần phản hồi rõ khi key đã có/không có | Có race condition nếu kiểm tra và ghi không nguyên tử |
+| Default ID strategy | Null ID or initial value | ID is generated on save or null denotes a new object | Pre-assigned ID causes the object to appear not new even if the key does not exist |
+| Version strategy | Null/initial version | Entity has a version property and mapping supports it | Not every adapter fully supports versioning/optimistic locking |
+| `Persistable.isNew()` | Entity decides itself | Pre-assigned IDs or custom newness rules | Must synchronize state across both save and load |
+| Existence check in service | Read store by ID | Business logic needs explicit feedback when key exists/does not exist | Race condition if check and write are not atomic |
 
-Không có một chiến lược tốt nhất cho mọi ứng dụng. Hãy chọn cách phù hợp với chính sách cấp ID, khả năng của adapter và yêu cầu tạo mới/cập nhật.
+There is no single best strategy for every application. Choose the approach that matches your ID assignment policy, adapter capabilities, and create/update requirements.
 
-## 8. EntityInformation tham gia vào repository như thế nào?
+## 8. How Does EntityInformation Participate in the Repository?
 
-Trong kiến trúc repository, factory tạo repository cho kiểu miền nghiệp vụ và cung cấp entity information tương ứng. Entity information kết nối metadata mapping với các quyết định CRUD.
+In the repository architecture, the factory builds the repository for the domain type and supplies the corresponding entity information. Entity information connects mapping metadata to CRUD decisions.
 
-Luồng khái quát khi gọi `save`:
+Conceptual flow when calling `save`:
 
 ```mermaid
 sequenceDiagram
@@ -274,45 +274,45 @@ sequenceDiagram
     App->>Repo: save(entity)
     Repo->>Info: isNew(entity)
     Info-->>Repo: true / false
-    alt Entity mới
+    alt New entity
         Repo->>Ops: insert(entity)
-    else Entity đã có theo strategy
+    else Existing entity per strategy
         Repo->>Ops: update(entity)
     end
-    Ops->>Adapter: Ghi value theo keyspace và ID
-    Adapter-->>Ops: Kết quả
-    Ops-->>Repo: Entity đã lưu
-    Repo-->>App: Entity đã lưu
+    Ops->>Adapter: Write value by keyspace and ID
+    Adapter-->>Ops: Result
+    Ops-->>Repo: Saved entity
+    Repo-->>App: Saved entity
 ```
 
-Sơ đồ cho thấy entity information quyết định nhánh lưu; adapter thực hiện thao tác thực tế. Entity information không thay thế adapter và cũng không tự cung cấp transaction.
+The diagram shows that entity information determines the save branch; the adapter executes the actual operation. Entity information does not replace the adapter and does not provide transactions on its own.
 
-## 9. Tác động tới insert, update và save
+## 9. Impact on insert, update, and save
 
-Các thao tác có ý nghĩa khác nhau:
+These operations carry different meanings:
 
-- `insert` thể hiện ý định tạo key mới; với Map adapter, key đã tồn tại sẽ gây lỗi duplicate thay vì ghi đè.
-- `update` ghi value tại key được chỉ định; với Map adapter, thao tác `Map.put` có thể thêm entry nếu key chưa tồn tại.
-- `save` của repository dùng `isNew` để chọn nhánh insert hoặc update.
+- `insert` expresses the intent to create a new key; with the Map adapter, an already-existing key raises a duplicate error instead of overwriting.
+- `update` writes a value at the specified key; with the Map adapter, `Map.put` may add an entry if the key does not exist yet.
+- Repository `save` uses `isNew` to choose the insert or update branch.
 
-Do đó, nếu ID được gán trước và `isNew` trả về `false`, `save` có thể chọn update dù key chưa có. Trên Map adapter, update có thể tạo entry; trên adapter khác, kết quả phụ thuộc implementation. Nếu cần bảo đảm create-only, hãy dùng API insert hoặc chính sách tạo mới riêng.
+Consequently, if an ID is pre-assigned and `isNew` returns `false`, `save` may select update even though the key does not exist yet. On the Map adapter, update can create an entry; on another adapter, the outcome depends on the implementation. If you need create-only guarantees, use the insert API or a dedicated creation policy.
 
-Ngược lại, nếu `isNew` trả về `true` cho entity có key đã tồn tại, repository có thể đi vào nhánh insert và nhận lỗi duplicate. Đây thường là dấu hiệu trạng thái `Persistable` hoặc version property không được quản lý đúng, hoặc caller đang tạo object mới với ID đã sử dụng.
+Conversely, if `isNew` returns `true` for an entity whose key already exists, the repository may enter the insert branch and receive a duplicate error. This is usually a sign that `Persistable` state or a version property is not managed properly, or that the caller is creating a new object with an already-used ID.
 
-## 10. Kiểm thử nhận diện entity mới
+## 10. Testing New-Entity Detection
 
-Nên kiểm thử chiến lược `isNew` độc lập với kiểm thử adapter. Các trường hợp cơ bản:
+You should test the `isNew` strategy independently from adapter tests. Basic cases:
 
-| Trường hợp | Kỳ vọng theo strategy mặc định |
+| Case | Expected Under Default Strategy |
 | --- | --- |
-| Không có version, ID null | Mới |
-| Không có version, ID đã gán | Không mới |
-| Có version wrapper, version null | Mới, kể cả khi ID đã gán |
-| Có version wrapper, version đã có giá trị | Không mới |
-| `Persistable.isNew()` trả true | Mới theo trạng thái do entity cung cấp |
-| `Persistable.isNew()` trả false | Không mới theo trạng thái do entity cung cấp |
+| No version, null ID | New |
+| No version, assigned ID | Not new |
+| Wrapper version, null version | New, even when ID is assigned |
+| Wrapper version, non-null version | Not new |
+| `Persistable.isNew()` returns true | New according to entity-supplied state |
+| `Persistable.isNew()` returns false | Not new according to entity-supplied state |
 
-Ví dụ kiểm thử logic của entity triển khai `Persistable`:
+Example test for an entity implementing `Persistable`:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -334,40 +334,40 @@ class CustomerNewnessTest {
 }
 ```
 
-Đây chỉ kiểm tra trạng thái do entity tự quản lý. Cần có thêm integration test xác nhận repository chọn đúng nhánh lưu và callback khôi phục trạng thái sau khi đọc entity từ adapter.
+This only verifies state managed by the entity itself. Additional integration tests are needed to verify that the repository picks the right save branch and that callbacks restore state after reading the entity from the adapter.
 
-## 11. Lỗi thường gặp
+## 11. Common Pitfalls
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | How to Handle |
 | --- | --- | --- |
-| Entity có ID nhưng bị xem là không mới | ID strategy coi ID khác null là đã tồn tại | Dùng version strategy, `Persistable` hoặc luồng insert rõ ràng |
-| Insert báo duplicate | `isNew` trả true cho ID đã tồn tại | Kiểm tra version/Persistable state và chính sách cấp ID |
-| Save đi vào update dù key chưa có | ID đã được gán nên ID strategy trả false | Xác định semantics adapter; dùng insert nếu cần create-only |
-| Entity đọc lại vẫn báo mới | Transient flag của `Persistable` không được cập nhật sau load | Thêm callback/lifecycle hook và test rehydration |
-| Adapter khác hành xử khác Map | Update semantics khác nhau | Kiểm tra contract adapter, không dựa vào upsert của Map |
-| ID primitive mặc định thành 0 | Primitive không biểu diễn null | Cân nhắc wrapper type hoặc quy tắc ID rõ ràng |
+| Entity has an ID but is treated as not new | ID strategy treats non-null ID as existing | Use version strategy, `Persistable`, or an explicit insert flow |
+| Insert reports duplicate | `isNew` returns true for an existing ID | Check version/Persistable state and ID assignment policy |
+| Save enters update even though key is absent | ID was already assigned so ID strategy returns false | Check adapter semantics; use insert if create-only is needed |
+| Reloaded entity still reports new | `Persistable` transient flag not updated after load | Add callback/lifecycle hook and test rehydration |
+| Another adapter behaves differently from Map | Update semantics differ | Check adapter contract; do not rely on Map upsert behavior |
+| Primitive ID defaults to 0 | Primitives cannot represent null | Consider wrapper types or explicit ID rules |
 
-## 12. Quy trình lựa chọn chiến lược
+## 12. Strategy Selection Workflow
 
-Khi thiết kế entity, hãy trả lời các câu hỏi sau:
+When designing an entity, answer these questions:
 
-1. ID được sinh bởi ứng dụng trước khi lưu hay được sinh trong luồng insert?
-2. Entity có version property hay không?
-3. Adapter đang dùng có hỗ trợ versioning và optimistic locking không?
-4. `save` cần tự chọn insert/update hay nghiệp vụ yêu cầu create-only/update-only?
-5. ID được gán trước có thể chưa tồn tại trong store hay không?
-6. Nếu dùng `Persistable`, trạng thái được khôi phục thế nào khi entity được đọc lại?
-7. Nhiều thread hoặc nhiều instance có thể tạo/cập nhật cùng ID không?
+1. Is the ID generated by the application before saving, or generated during the insert flow?
+2. Does the entity have a version property?
+3. Does the adapter in use support versioning and optimistic locking?
+4. Should `save` choose insert/update automatically, or does business logic require create-only/update-only?
+5. Could a pre-assigned ID not yet exist in the store?
+6. If using `Persistable`, how is state restored when the entity is read back?
+7. Can multiple threads or multiple instances create/update the same ID concurrently?
 
-Đối với dữ liệu KeyValue, cần kiểm tra cả metadata keyspace. Một entity có thể có ID hợp lệ nhưng nếu keyspace được phân giải khác với lúc ghi, thao tác tìm kiếm vẫn không thấy value. Entity information và mapping context cần nhất quán với adapter/store đang sử dụng.
+For KeyValue data, also check keyspace metadata. An entity can have a valid ID, yet if the keyspace resolves differently from when it was written, lookups will still not find the value. Entity information and mapping context must align with the adapter/store in use.
 
-## Kết luận
+## Conclusion
 
-`EntityInformation` cung cấp metadata về entity và quyết định trạng thái mới thông qua `isNew`. KeyValue repository dùng kết quả đó để chọn insert hoặc update khi gọi `save`. Theo strategy mặc định của Spring Data, version property được xét trước ID; nếu không có version property, ID null hoặc giá trị primitive ban đầu thường biểu thị entity mới.
+`EntityInformation` supplies metadata about an entity and determines its newness state via `isNew`. KeyValue repositories use that result to choose insert or update when `save` is called. Under Spring Data's default strategy, a version property is evaluated before the ID; if there is no version property, a null ID or initial primitive value usually indicates a new entity.
 
-`isNew` không phải phép kiểm tra key có tồn tại trong Map hay backend hay không. Đặc biệt, entity có ID được gán trước có thể bị xem là không mới dù store chưa có dữ liệu. `Persistable` cho phép tùy chỉnh quy tắc này nhưng yêu cầu quản lý trạng thái qua cả quá trình lưu và đọc lại. Khi cần create-only hoặc update-only, hãy thể hiện ý định bằng API và quy tắc nghiệp vụ phù hợp, đồng thời kiểm tra semantics của adapter thực tế.
+`isNew` is not a check for whether the key exists in the Map or backend. In particular, an entity with a pre-assigned ID may be treated as not new even when the store has no data yet. `Persistable` lets you customize this rule, but requires managing state across both saving and reloading. When create-only or update-only behavior is needed, express that intent with the appropriate API and business rules while verifying the semantics of the actual adapter.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Commons — Persisting Entities](https://docs.spring.io/spring-data/commons/reference/is-new-state-detection.html)
 - [Spring Data Commons — Persistable API](https://docs.spring.io/spring-data/commons/reference/api/java/org/springframework/data/domain/Persistable.html)

@@ -1,34 +1,34 @@
-# Phối hợp với Spring Boot Actuator
+# Integrating with Spring Boot Actuator
 
-## 1. Tại sao Insight starter cần Spring Boot Actuator?
+## 1. Why Does Insight Starter Need Spring Boot Actuator?
 
-Trong một ứng dụng Spring Boot được chia thành các **application module** bằng Spring Modulith, lập trình viên cần quan sát cả **cấu trúc dự kiến** lẫn **hành vi khi hệ thống chạy**. Ví dụ, nhóm phát triển có thể thiết kế ba module `orders`, `inventory` và `payments`. Sơ đồ kiến trúc nói rằng `orders` dùng API của `inventory` và phát sự kiện để `payments` xử lý. Nhưng khi triển khai, nhóm vận hành còn muốn biết:
+In a Spring Boot application divided into **application modules** with Spring Modulith, developers need to observe both the **intended structure** and **runtime behavior**. For instance, a team may design three modules: `orders`, `inventory`, and `payments`. The architectural diagram says `orders` uses `inventory`'s API and publishes an event for `payments` to handle. Once deployed, however, operations also wants to know:
 
-- Phiên bản ứng dụng đang chạy thực sự nhận diện những module nào?
-- Có quan hệ phụ thuộc ngoài dự kiến giữa các module không?
-- Tần suất công bố domain event có thay đổi bất thường không?
-- Một lần xử lý đơn hàng đã đi qua những điểm vào module nào, và bước nào chậm?
+- Which modules does the running application version actually recognize?
+- Are there any unexpected dependency relationships between modules?
+- Has the publication rate of domain events changed abnormally?
+- Which module entry points did a single order flow pass through, and which step was slow?
 
-**Spring Modulith Insight starter** kết nối hai nhóm khả năng: công bố **metadata về application module** bằng Spring Boot Actuator, và tạo **dữ liệu observability** về các tương tác module bằng Micrometer. Actuator là giao diện kiểm tra/vận hành; metadata Modulith và các observation cung cấp dữ liệu cho giao diện đó hoặc cho hệ thống monitoring liên quan.
+**Spring Modulith Insight starter** connects two capability groups: exposing **metadata about application modules** via Spring Boot Actuator, and generating **observability data** about module interactions via Micrometer. Actuator serves as the inspection/operations interface; Modulith metadata and observations supply data to that interface or to connected monitoring systems.
 
-Bài này thuộc chương **Insight starter**, trong module học **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**: dùng Spring Modulith để sinh tài liệu ranh giới application module và quan sát tương tác giữa các phần trong Spring Boot. Trọng tâm bài là **phối hợp với Spring Boot Actuator**, bao gồm cách kích hoạt, cấu hình endpoint, đọc dữ liệu, bảo vệ bề mặt quản trị và kiểm chứng kết quả.
+This lesson belongs to the **Insight starter** chapter in the **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY** learning module: using Spring Modulith to generate application module boundary documentation and observe interactions across parts of Spring Boot. The focus of this lesson is **integrating with Spring Boot Actuator**, covering activation, endpoint configuration, reading data, securing the management surface, and verifying results.
 
-Sau bài học, người học cần giải thích được vì sao `/actuator/modulith` khác `/actuator/metrics`, cách expose endpoint có kiểm soát, cách xác định dữ liệu event metrics có thực sự được ghi nhận và cách lần theo nguyên nhân khi thiếu metrics hoặc tracing.
+After this lesson, learners should be able to explain why `/actuator/modulith` differs from `/actuator/metrics`, how to expose endpoints under control, how to confirm event metrics are actually recorded, and how to trace root causes when metrics or traces are missing.
 
-## 2. Mô hình tích hợp: mỗi thành phần chịu trách nhiệm gì?
+## 2. Integration Model: What Is Each Component Responsible For?
 
-| Thành phần | Vai trò trong bài | Có làm được gì? |
+| Component | Role in this lesson | What can it produce? |
 | --- | --- | --- |
-| **Spring Modulith Core** | Phát hiện module và phân tích các quan hệ trong mã nguồn | Mô hình module, API công khai, phụ thuộc module |
-| **Spring Modulith Actuator** | Đưa mô hình module vào một endpoint Actuator | Cấu trúc module qua `/actuator/modulith` |
-| **Spring Modulith Observability** | Instrument một số điểm tương tác module và sự kiện | Module-entry spans, event-publication metrics |
-| **Spring Boot Actuator** | Cung cấp hạ tầng endpoint quản trị | `/actuator/health`, `/actuator/metrics`, các endpoint được đăng ký |
-| **Micrometer** | Định nghĩa và thu thập meter/observation/trace | Counter, timer, tags, trace/span |
-| **Prometheus, Grafana, Tempo, Zipkin...** | Thu thập, lưu trữ hoặc hiển thị tín hiệu | Biểu đồ theo thời gian, truy vấn metric, phân tích traces |
+| **Spring Modulith Core** | Detects modules and analyzes relationships in source code | Module model, public APIs, module dependencies |
+| **Spring Modulith Actuator** | Exposes the module model as an Actuator endpoint | Module structure via `/actuator/modulith` |
+| **Spring Modulith Observability** | Instruments selected module interaction points and events | Module-entry spans, event-publication metrics |
+| **Spring Boot Actuator** | Provides management endpoint infrastructure | `/actuator/health`, `/actuator/metrics`, registered endpoints |
+| **Micrometer** | Defines and collects meters/observations/traces | Counters, timers, tags, traces/spans |
+| **Prometheus, Grafana, Tempo, Zipkin...** | Collects, stores, or visualizes signals | Time-series charts, metric queries, trace analysis |
 
 ```mermaid
 flowchart TB
-    CODE["Package và Spring bean của ứng dụng"] --> MODEL["Spring Modulith: application-module model"]
+    CODE["Application packages and Spring beans"] --> MODEL["Spring Modulith: application-module model"]
     MODEL --> MOD["Modulith Actuator endpoint"]
     MOD --> ACT["Spring Boot Actuator HTTP/JMX"]
     CODE --> INS["Spring Modulith observability instrumentation"]
@@ -39,18 +39,18 @@ flowchart TB
     TRA --> MON
 ```
 
-Có hai luồng thông tin cần tách biệt:
+There are two information streams to keep distinct:
 
-1. **Luồng kiến trúc:** Mô hình application module được xây từ mã nguồn và công bố qua `modulith` endpoint. Nó trả lời câu hỏi *hệ thống được chia như thế nào*.
-2. **Luồng thực thi:** Instrumentation ghi nhận những sự kiện/lời gọi thực sự xảy ra. Micrometer đưa số đo vào registry và gửi trace qua hạ tầng đã cấu hình. Nó trả lời câu hỏi *hệ thống hoạt động như thế nào*.
+1. **Structural stream:** The application module model is built from source code and exposed via the `modulith` endpoint. It answers *how the system is partitioned*.
+2. **Execution stream:** Instrumentation records events/calls that actually happen. Micrometer pushes measurements to registries and ships traces through configured infrastructure. It answers *how the system behaves*.
 
-Vì vậy, **thấy quan hệ `orders → inventory` trong JSON không đồng nghĩa đã có lời gọi runtime**, cũng như **không thấy trace** chưa đủ chứng minh không có tương tác.
+Therefore, **seeing `orders → inventory` in JSON does not mean a runtime call occurred**, just as **seeing no trace** is not enough proof that no interaction happened.
 
-## 3. Khởi tạo dependency đúng cách
+## 3. Setting Up Dependencies Properly
 
-### 3.1. Phương án gọn: dùng Insight starter
+### 3.1. Concise option: using Insight starter
 
-Với dự án Spring Boot đã quản lý các phiên bản dependency tương thích, thêm Spring Modulith Insight starter. Ví dụ Gradle Groovy:
+For a Spring Boot project already managing compatible dependency versions, add the Spring Modulith Insight starter. Gradle Groovy example:
 
 ```groovy
 dependencies {
@@ -58,19 +58,19 @@ dependencies {
 }
 ```
 
-Starter này gom các phần cần thiết cho bài toán insight:
+This starter bundles the pieces needed for insight:
 
-- `spring-modulith-actuator` để cung cấp endpoint mô tả module.
-- `spring-modulith-observability-core` và API liên quan để quan sát tương tác.
-- `spring-boot-starter-actuator` để cung cấp hạ tầng Actuator của Spring Boot.
+- `spring-modulith-actuator` to provide the module-describing endpoint.
+- `spring-modulith-observability-core` and related APIs to observe interactions.
+- `spring-boot-starter-actuator` to provide Spring Boot's Actuator infrastructure.
 
-Các artifact và phân chia module có thể khác nhau giữa những dòng phiên bản Spring Modulith. Hãy sử dụng **BOM/dependency management của dự án** tương ứng với phiên bản Spring Boot đã chọn, thay vì đoán phiên bản riêng cho từng JAR.
+Artifacts and module splits can differ across Spring Modulith release lines. Use your **project's BOM/dependency management** matching the chosen Spring Boot version rather than guessing individual JAR versions.
 
-**Chú ý:** Insight starter đưa những chức năng trên vào runtime; nó **không tự cấu hình mọi hệ thống giám sát bên ngoài**. Nếu cần xuất metrics cho Prometheus hoặc traces cho Tempo/Zipkin, vẫn phải bổ sung registry, tracing bridge và exporter tương ứng.
+**Note:** Insight starter brings these capabilities into runtime; it **does not automatically configure every external monitoring system**. If you need to export metrics to Prometheus or traces to Tempo/Zipkin, you still must add the corresponding registry, tracing bridge, and exporter.
 
-### 3.2. Phương án tách riêng khi chỉ cần Actuator
+### 3.2. Separate option when only Actuator is needed
 
-Nếu chỉ muốn kiểm tra metadata application module, không cần bật toàn bộ tính năng insight, có thể dùng:
+If you only want to inspect application module metadata without enabling full insight features, you can use:
 
 ```groovy
 dependencies {
@@ -79,9 +79,9 @@ dependencies {
 }
 ```
 
-Đây là **phương án thay thế** cho starter insight ở bước khởi tạo. Không cần khai báo đồng thời starter insight và toàn bộ dependency con khi chúng đã được starter kéo vào.
+This is an **alternative approach** to Insight starter at setup time. Do not declare both Insight starter and all its sub-dependencies simultaneously when the starter already pulls them in.
 
-Nếu cần xem số đo dạng Prometheus, bổ sung dependency tùy chọn:
+If you need Prometheus-formatted measurements, add the optional dependency:
 
 ```groovy
 dependencies {
@@ -89,27 +89,27 @@ dependencies {
 }
 ```
 
-Trên thực tế, project phải có Spring Boot application, các module nghiệp vụ và cơ chế quản lý phiên bản dependency phù hợp. Chỉ chép những dòng Gradle trên vào một dự án trống chưa tạo được một ứng dụng Spring Modulith hoàn chỉnh.
+In practice, the project must have a Spring Boot application, business modules, and appropriate dependency version management. Simply pasting those Gradle lines into an empty project does not make a complete Spring Modulith application.
 
-## 4. Cấu hình Actuator để truy cập thông tin Modulith
+## 4. Configuring Actuator to Access Modulith Information
 
-### 4.1. Endpoint tồn tại và endpoint được expose là hai việc khác nhau
+### 4.1. An endpoint existing and an endpoint being exposed are two separate things
 
-Spring Boot Actuator hỗ trợ các endpoint phục vụ quản trị. Với ứng dụng web, địa chỉ thường có dạng:
+Spring Boot Actuator supports management endpoints. For web applications, the URL typically has the form:
 
 ```text
 http://localhost:8080/actuator/{endpoint-id}
 ```
 
-Có thể xem ba lớp điều kiện để một endpoint truy cập được từ bên ngoài:
+You can view external endpoint accessibility as three layers of conditions:
 
-1. **Đã có thành phần tạo endpoint:** Ví dụ, muốn có `modulith` phải có hỗ trợ Modulith Actuator tương ứng.
-2. **Endpoint được phép truy cập và expose:** Cấu hình access/enablement và `management.endpoints.web.exposure` quyết định endpoint có sẵn qua HTTP hay không.
-3. **Yêu cầu vượt qua lớp bảo mật:** Spring Security, proxy, firewall hoặc chính sách của hệ thống phải cho phép người gọi.
+1. **The endpoint-producing component is present:** for instance, having `modulith` requires the corresponding Modulith Actuator support.
+2. **The endpoint is permitted and exposed:** access/enablement settings and `management.endpoints.web.exposure` determine whether the endpoint is available over HTTP.
+3. **The request passes security layers:** Spring Security, proxies, firewalls, or system policies must allow the caller.
 
-Theo mặc định của Spring Boot, HTTP exposure chủ yếu chỉ công bố `health`. Vì vậy, thêm Insight starter **không có nghĩa** một client bên ngoài sẽ lập tức gọi được `/actuator/modulith`.
+By Spring Boot defaults, HTTP exposure primarily exposes `health`. Thus, adding Insight starter **does not mean** an external client can immediately call `/actuator/modulith`.
 
-### 4.2. Ví dụ cấu hình dành cho môi trường local
+### 4.2. Example configuration for a local environment
 
 ```yaml
 management:
@@ -119,18 +119,18 @@ management:
         include: "health,info,modulith,metrics"
 ```
 
-Cấu hình trên chọn các endpoint cần quan sát trong bài học. Nếu ứng dụng đã cung cấp và cho phép các endpoint đó, URL thường là:
+The configuration above selects the endpoints observed in this lesson. When the application provides and permits those endpoints, URLs are typically:
 
-| URL | Thông tin chính |
+| URL | Primary information |
 | --- | --- |
-| `GET /actuator` | Discovery links của các endpoint đang được expose; có thể chứa khóa `modulith` |
-| `GET /actuator/health` | Tình trạng sức khỏe ứng dụng |
-| `GET /actuator/info` | Thông tin chung do các `InfoContributor` cung cấp |
-| `GET /actuator/modulith` | Module, base package và quan hệ phụ thuộc |
-| `GET /actuator/metrics` | Danh sách tên meter đang được đăng ký |
-| `GET /actuator/metrics/{name}` | Giá trị hiện có của một meter, có thể lọc theo tag |
+| `GET /actuator` | Discovery links for currently exposed endpoints; may include the `modulith` key |
+| `GET /actuator/health` | Application health status |
+| `GET /actuator/info` | General information supplied by `InfoContributor` beans |
+| `GET /actuator/modulith` | Modules, base packages, and dependency relationships |
+| `GET /actuator/metrics` | List of currently registered meter names |
+| `GET /actuator/metrics/{name}` | Current values of a meter, filterable by tag |
 
-Để expose `prometheus`, cần **cả registry Prometheus và tên endpoint trong danh sách expose**:
+To expose `prometheus`, you need **both the Prometheus registry and the endpoint name in the exposure list**:
 
 ```yaml
 management:
@@ -140,11 +140,11 @@ management:
         include: "health,info,modulith,metrics,prometheus"
 ```
 
-Chỉ thêm chuỗi `prometheus` vào cấu hình mà thiếu dependency registry sẽ không tự sinh số đo ở endpoint đó.
+Adding only the string `prometheus` to configuration without the registry dependency will not generate measurements at that endpoint.
 
-### 4.3. Khi thay đổi cổng hoặc base path
+### 4.3. When changing the port or base path
 
-Spring Boot cho phép triển khai cổng quản trị riêng và thay đổi base path:
+Spring Boot allows configuring a dedicated management port and changing the base path:
 
 ```yaml
 management:
@@ -157,21 +157,21 @@ management:
         include: "health,modulith,metrics"
 ```
 
-Khi ứng dụng được cấu hình như trên, kiểm tra `http://localhost:9090/manage/modulith`, **không** còn dùng `http://localhost:8080/actuator/modulith`. Đây chỉ là minh họa routing: triển khai thật cần bảo vệ cổng quản trị ở cấp mạng, proxy và ứng dụng.
+When configured as above, inspect `http://localhost:9090/manage/modulith`, **no longer** `http://localhost:8080/actuator/modulith`. This is only a routing illustration: real deployments must protect the management port at the network, proxy, and application levels.
 
-Khi không tìm thấy endpoint, hãy xác nhận trước **đúng host, port và base path** rồi mới kiểm tra dependency.
+When an endpoint cannot be found, verify the **exact host, port, and base path** first before investigating dependencies.
 
-## 5. Khám phá endpoint và đọc module graph
+## 5. Discovering Endpoints and Reading the Module Graph
 
-### 5.1. Quy trình gọi từ Actuator
+### 5.1. Calling sequence via Actuator
 
-Sau khi khởi động ứng dụng, gọi discovery endpoint:
+After starting the application, call the discovery endpoint:
 
 ```bash
 curl -i http://localhost:8080/actuator
 ```
 
-Nếu được công bố và cấu hình discovery phù hợp, response `_links` có mục tương tự:
+If exposed and discovery is configured properly, the `_links` response contains entries similar to:
 
 ```json
 {
@@ -188,15 +188,15 @@ Nếu được công bố và cấu hình discovery phù hợp, response `_links
 }
 ```
 
-Đoạn JSON là **ví dụ rút gọn**; ứng dụng thực tế có thể hiển thị thêm link. Danh sách link phụ thuộc endpoint exposure, quyền truy cập và việc bật discovery.
+The JSON snippet is an **abbreviated example**; a real application may display more links. The link list depends on endpoint exposure, access permissions, and whether discovery is enabled.
 
-Tiếp theo:
+Next:
 
 ```bash
 curl -i http://localhost:8080/actuator/modulith
 ```
 
-Một response minh họa cho hệ thống bán hàng:
+An illustrative response for the retail system:
 
 ```json
 {
@@ -228,31 +228,31 @@ Một response minh họa cho hệ thống bán hàng:
 }
 ```
 
-Đây là **dữ liệu giả lập để luyện đọc JSON**, không phải kết quả đo từ một ứng dụng đang chạy. Tên module, dependency và các trường có thể khác theo cấu trúc dự án/phiên bản Spring Modulith.
+This is **simulated data for practicing JSON reading**, not measurements from a live application. Module names, dependencies, and fields may vary by project structure or Spring Modulith version.
 
-### 5.2. Các trường quan trọng
+### 5.2. Key Fields
 
-| Đường dẫn JSON | Cách hiểu |
+| JSON path | How to interpret |
 | --- | --- |
-| `$.orders` | Module có technical identifier là `orders` |
-| `$.orders.displayName` | Tên hiển thị của module |
-| `$.orders.basePackage` | Package gốc được xác định cho module |
-| `$.orders.dependencies[]` | Các quan hệ phụ thuộc hướng **từ orders đến module khác** |
-| `$.orders.dependencies[].target` | Tên module đích |
-| `$.orders.dependencies[].types[]` | Phân loại quan hệ phụ thuộc, có thể gồm `DEFAULT`, `USES_COMPONENT`, `EVENT_LISTENER` |
-| `$.orders.parent` / `$.orders.nested` | Thông tin module lồng nhau, nếu có |
+| `$.orders` | Module with technical identifier `orders` |
+| `$.orders.displayName` | Module display name |
+| `$.orders.basePackage` | Root package determined for the module |
+| `$.orders.dependencies[]` | Dependency relationships pointing **from orders to other modules** |
+| `$.orders.dependencies[].target` | Target module name |
+| `$.orders.dependencies[].types[]` | Dependency classification, which may include `DEFAULT`, `USES_COMPONENT`, `EVENT_LISTENER` |
+| `$.orders.parent` / `$.orders.nested` | Nested module information, if any |
 
-Các loại dependency thường gặp:
+Common dependency types:
 
-- **`DEFAULT`:** Phụ thuộc kiểu dữ liệu Java thông thường.
-- **`USES_COMPONENT`:** Sử dụng Spring component/bean của module khác.
-- **`EVENT_LISTENER`:** Quan hệ liên quan tới listener của sự kiện công bố.
+- **`DEFAULT`:** Standard Java type dependency.
+- **`USES_COMPONENT`:** Uses a Spring component/bean from another module.
+- **`EVENT_LISTENER`:** Relationship involving a listener for a published event.
 
-Một quan hệ có thể mang **nhiều loại**. Chẳng hạn `orders` vừa sử dụng bean từ `inventory`, vừa phụ thuộc vào kiểu dữ liệu được module đó công bố.
+A relationship may carry **multiple types**. For example, `orders` might both use a bean from `inventory` and depend on a data type published by that module.
 
-### 5.3. Từ dữ liệu JSON đến câu hỏi kiến trúc
+### 5.3. From JSON Data to Architectural Questions
 
-Với ví dụ trên:
+From the example above:
 
 ```mermaid
 flowchart LR
@@ -260,18 +260,18 @@ flowchart LR
   P["payments"] -->|"EVENT_LISTENER"| O
 ```
 
-Dữ liệu này cho biết **Spring Modulith nhận diện quan hệ nào** tại phiên bản code đang chạy. Nó giúp:
+This data shows **which relationships Spring Modulith recognizes** in the running code version. It helps:
 
-- Đối chiếu các dependency của bản triển khai với tài liệu kiến trúc.
-- Xác nhận một module mới đã được nhận diện đúng chưa.
-- Kiểm tra hướng phụ thuộc trước khi quyết định tách hoặc tái cấu trúc module.
-- Tìm các mối liên hệ bất ngờ để kiểm tra sâu trong mã nguồn.
+- Cross-check the deployed build's dependencies against architectural documentation.
+- Confirm whether a newly added module was detected properly.
+- Check dependency directions before deciding to split or refactor a module.
+- Spot unexpected connections for deeper inspection in source code.
 
-Endpoint `modulith` **không đo số lần gọi**, **không thống kê độ trễ** và **không tự ngăn một phụ thuộc sai**. Muốn kiểm chứng quy tắc mô-đun, nên có kiểm thử kiến trúc với `ApplicationModules.verify()`; muốn xem hành vi runtime, tiếp tục dùng metrics và tracing.
+The `modulith` endpoint **does not count call frequency**, **does not summarize latency**, and **does not automatically block an invalid dependency**. To enforce module rules, write architectural tests with `ApplicationModules.verify()`; to inspect runtime behavior, use metrics and tracing.
 
-### 5.4. Kiểm chứng cấu trúc bằng test
+### 5.4. Verifying Structure with Tests
 
-Ví dụ lớp kiểm thử trong một dự án có `spring-modulith-test` hoặc dependency cung cấp `ApplicationModules`:
+Example test class in a project with `spring-modulith-test` or a dependency providing `ApplicationModules`:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -286,50 +286,50 @@ class ModuleStructureTests {
 }
 ```
 
-Kiểm thử này nhằm phát hiện các vi phạm ranh giới module như dependency vòng hoặc truy cập thành phần nội bộ không được công bố. Nó bổ sung cho Actuator: test giúp kiểm tra **đúng/sai theo quy tắc**, còn Actuator cho phép **quan sát cấu trúc** của ứng dụng ở môi trường runtime.
+This test catches module boundary violations such as cyclic dependencies or access to unexposed internal components. It complements Actuator: tests verify **pass/fail against rules**, whereas Actuator lets you **observe the structure** of the application in a runtime environment.
 
-## 6. Phối hợp với Actuator Metrics
+## 6. Integrating with Actuator Metrics
 
-### 6.1. Tại sao endpoint `metrics` quan trọng?
+### 6.1. Why Is the `metrics` Endpoint Important?
 
-Insight starter có hỗ trợ observability để ghi nhận **domain event publication metrics**. Spring Modulith cung cấp các counter:
+Insight starter includes observability support to record **domain event publication metrics**. Spring Modulith provides the counters:
 
-- `module.events.published`: tổng hợp các lần công bố domain event.
-- `module.events.published.<moduleIdentifier>.<simpleEventTypeName>`: counter dành riêng cho loại event của một module.
+- `module.events.published`: aggregate count of domain event publications.
+- `module.events.published.<moduleIdentifier>.<simpleEventTypeName>`: dedicated counter for an event type belonging to a module.
 
-Counter tổng hợp có thể gắn các low-cardinality keys như `module.identifier`, `module.name` và `module.event.type`. Counter riêng của event có thể dùng để theo dõi một loại nghiệp vụ cụ thể.
+The aggregate counter can attach low-cardinality keys such as `module.identifier`, `module.name`, and `module.event.type`. Per-event counters can track a specific business event type.
 
-Ví dụ: Module `orders` công bố `OrderPlaced` khi nhận đơn thành công. Khi event thực sự được phát và phần observability được kích hoạt, hệ thống có thể ghi nhận lần công bố.
+Example: The `orders` module publishes `OrderPlaced` when an order is accepted. When the event is actually published and observability is active, the system can record the publication.
 
-**Phân biệt:** Counter ghi nhận **publication** không chứng minh event đã được listener xử lý xong. Listener có thể thực thi bất đồng bộ, thất bại, thử lại hoặc phải đợi điều kiện giao dịch.
+**Distinction:** A counter recording **publication** does not prove listeners finished handling the event. Listeners may execute asynchronously, fail, retry, or wait for transaction conditions.
 
-### 6.2. Cách kiểm tra metric qua HTTP
+### 6.2. How to Check Metrics over HTTP
 
-Bước đầu liệt kê meter:
+First list the meters:
 
 ```bash
 curl http://localhost:8080/actuator/metrics
 ```
 
-Tìm tên `module.events.published`. Nếu meter đã tồn tại:
+Look for `module.events.published`. If the meter exists:
 
 ```bash
 curl http://localhost:8080/actuator/metrics/module.events.published
 ```
 
-Khi cần lọc theo module:
+When filtering by module:
 
 ```bash
 curl "http://localhost:8080/actuator/metrics/module.events.published?tag=module.identifier:orders"
 ```
 
-Với ứng dụng thử nghiệm, hãy chạy một nghiệp vụ tạo sự kiện trước khi truy vấn. Một số meter được tạo khi có hoạt động thực tế; endpoint `/actuator/metrics` có thể chưa liệt kê metric trong trạng thái hoàn toàn chưa có event.
+In a test application, execute a business action that creates an event before querying. Some meters are created only upon actual activity; `/actuator/metrics` may not list the metric while zero events have occurred.
 
-Actuator Metrics endpoint thích hợp để **kiểm tra trực tiếp một snapshot meter**. Nó không thay thế kho lưu trữ time series. Để xem xu hướng nhiều giờ/ngày hoặc tạo cảnh báo, cần một backend như Prometheus và hệ thống hiển thị liên quan.
+The Actuator Metrics endpoint is well-suited for **inspecting a live meter snapshot directly**. It does not replace a time-series store. To view trends over hours/days or create alerts, you need a backend like Prometheus and an associated visualization system.
 
-### 6.3. Minh họa công bố sự kiện
+### 6.3. Illustrating Event Publication
 
-Ví dụ mã nghiệp vụ đặt trong module `orders`:
+Example business code placed in the `orders` module:
 
 ```java
 package com.example.shop.orders;
@@ -358,40 +358,40 @@ public class OrderManagement {
     }
 
     public void place(UUID orderId) {
-        // Lưu đơn hàng theo logic nghiệp vụ của ứng dụng.
+        // Persist the order according to the application's business logic.
         events.publishEvent(new OrderPlaced(orderId));
     }
 }
 ```
 
-Đây là ví dụ tối giản để minh họa **nguồn tạo domain event**, không phải quy trình đặt hàng hoàn chỉnh. Phép đo event còn phụ thuộc cách instrumentation hoạt động và cấu hình application/module runtime. Khi kiểm tra production, phải xem thêm transaction, listener, xử lý lỗi và các event publication logs nếu ứng dụng có bật.
+This is a minimal example illustrating the **source of a domain event**, not a complete order-placement workflow. Event measurements also depend on how instrumentation operates and application/module runtime configuration. When checking production, also inspect transactions, listeners, error handling, and event publication logs if enabled.
 
-### 6.4. Prometheus cần registry và naming convention phù hợp
+### 6.4. Prometheus Needs the Right Registry and Naming Convention
 
-Sau khi có dependency `micrometer-registry-prometheus` và expose endpoint:
+After adding `micrometer-registry-prometheus` and exposing the endpoint:
 
 ```bash
 curl http://localhost:8080/actuator/prometheus
 ```
 
-Đừng nhầm tên meter logic trong Micrometer với tên được xuất cho Prometheus. Backend có thể biến dấu chấm thành dấu gạch dưới và thêm hậu tố như `_total` cho counter theo quy ước đặt tên của registry. Khi tra `/actuator/metrics/{name}`, sử dụng **tên meter của Micrometer**; khi viết truy vấn PromQL, sử dụng **tên mẫu xuất thực tế** quan sát được từ `/actuator/prometheus`.
+Do not confuse logical meter names in Micrometer with exported names in Prometheus. Backends may convert dots to underscores and append suffixes like `_total` for counters per registry naming conventions. When querying `/actuator/metrics/{name}`, use the **Micrometer meter name**; when writing PromQL queries, use the **actual exported metric name** observed from `/actuator/prometheus`.
 
-**Tránh high-cardinality tags:** `module.identifier=orders` là một tập giá trị nhỏ; `orderId=<UUID riêng cho từng đơn>` là tập giá trị có thể tăng không giới hạn. Không dùng ID của từng đơn hay email khách hàng làm tag metric.
+**Avoid high-cardinality tags:** `module.identifier=orders` is a small value set; `orderId=<per-order UUID>` is an unbounded value set. Never use individual order IDs or customer emails as metric tags.
 
-## 7. Phối hợp Actuator với tracing và context propagation
+## 7. Combining Actuator with Tracing and Context Propagation
 
-### 7.1. Spring Modulith tạo ra những span nào?
+### 7.1. Which Spans Does Spring Modulith Create?
 
-Spring Modulith Observability có thể gắn aspect vào các Spring component nằm ở **API của application module**, ghi nhận lần đi vào module qua những điểm được hỗ trợ. Các attribute điển hình của module-entry span gồm:
+Spring Modulith Observability can attach aspects to Spring components in an **application module's API**, recording module entries through supported points. Typical attributes on a module-entry span include:
 
-| Attribute | Ý nghĩa |
+| Attribute | Meaning |
 | --- | --- |
-| `module.identifier` | Định danh kỹ thuật module |
-| `module.name` | Tên hiển thị module |
-| `module.invocation-type` | Kiểu truy cập, ví dụ bean invocation hoặc event listener |
-| `module.method` | Phương thức được thực thi |
+| `module.identifier` | Technical module identifier |
+| `module.name` | Module display name |
+| `module.invocation-type` | Access type, e.g., bean invocation or event listener |
+| `module.method` | Executed method |
 
-Ví dụ một yêu cầu có thể tạo trace logic:
+Example of a logical trace a request might generate:
 
 ```text
 HTTP POST /orders
@@ -401,51 +401,51 @@ HTTP POST /orders
         └── payments.PaymentListener.on
 ```
 
-Sơ đồ này minh họa khả năng quan sát luồng công việc. Việc có những span thực tế nào phụ thuộc cách component được Spring quản lý, ranh giới API, thiết lập instrumentation và cơ chế thực thi của event listener. Một lời gọi Java nội bộ, tự gọi phương thức trên cùng object hoặc đoạn code không đi qua điểm instrument **không được bảo đảm** tạo span.
+This diagram illustrates workflow observability potential. Which spans actually appear depends on how components are Spring-managed, API boundaries, instrumentation setup, and event listener execution mechanics. An internal Java call, self-invocation on the same object, or code not passing through an instrumented point is **not guaranteed** to create a span.
 
-### 7.2. Actuator không tự là trace backend
+### 7.2. Actuator Is Not a Trace Backend Itself
 
-Spring Boot Actuator tích hợp với Micrometer và cung cấp khả năng quản lý/kiểm tra. Tuy nhiên, việc nhìn thấy traces trong Zipkin, Tempo hoặc một nền tảng OpenTelemetry cần đủ các mảnh ghép:
+Spring Boot Actuator integrates with Micrometer and provides management/inspection features. However, seeing traces in Zipkin, Tempo, or an OpenTelemetry platform requires all pieces in place:
 
-1. Tracing bridge tương ứng với stack lựa chọn (ví dụ Micrometer Tracing qua OpenTelemetry).
-2. Exporter và địa chỉ collector/backend có thể truy cập.
-3. Cấu hình sampling, resource/service name và propagation phù hợp.
-4. Tác vụ thật được instrument và tạo spans.
+1. A tracing bridge matching the chosen stack (e.g., Micrometer Tracing via OpenTelemetry).
+2. An exporter and reachable collector/backend address.
+3. Appropriate sampling, resource/service name, and propagation configuration.
+4. Actual work being instrumented and creating spans.
 
-Bản thân việc gọi được `/actuator/modulith` **không có nghĩa** Zipkin/Tempo đã nhận trace. Cũng không nên mặc định rằng có một endpoint `/actuator/traces` trong mọi phiên bản Spring Boot hiện đại; dữ liệu distributed tracing thường được xuất sang backend chuyên dụng.
+Being able to call `/actuator/modulith` **does not mean** Zipkin/Tempo is already receiving traces. Nor should you assume a `/actuator/traces` endpoint exists in every modern Spring Boot version; distributed tracing data is typically exported to a dedicated backend.
 
-### 7.3. Context propagation khi có listener bất đồng bộ
+### 7.3. Context Propagation with Asynchronous Listeners
 
-Trong ứng dụng modular monolith, sự kiện có thể được listener xử lý ở thread khác. Một trace cha bắt đầu từ HTTP request có thể mất liên kết với xử lý sau đó nếu **trace context** không được chuyển sang executor hoặc pipeline bất đồng bộ.
+In a modular monolith application, events can be handled by listeners on another thread. A parent trace starting from an HTTP request can lose connection to subsequent work if **trace context** is not passed to the executor or asynchronous pipeline.
 
-Những điểm cần kiểm tra khi thấy một span “đứng riêng”:
+Things to check when seeing an "orphaned" span:
 
-- Listener có chạy đồng bộ, `@Async`, qua `@ApplicationModuleListener` hoặc bằng một executor riêng không?
-- Executor có hỗ trợ cơ chế `ContextPropagatingTaskDecorator` hoặc cơ chế propagation tương ứng theo Spring Framework/Spring Boot đang dùng không?
-- Tracing bridge và exporter có hoạt động không?
-- Sampling có khiến một phần trace không được ghi/xuất không?
-- Instrumentation có áp dụng cho đúng Spring bean/module API không?
+- Does the listener run synchronously, via `@Async`, via `@ApplicationModuleListener`, or on a custom executor?
+- Does the executor support `ContextPropagatingTaskDecorator` or the corresponding propagation mechanism for your Spring Framework/Spring Boot version?
+- Are the tracing bridge and exporter working?
+- Did sampling prevent part of the trace from being recorded/exported?
+- Is instrumentation applied to the right Spring bean/module API?
 
-Một lỗi propagation là vấn đề **giữ mối liên hệ giữa các bước quan sát**. Nó không tự chứng minh event bị mất hay listener không chạy. Muốn xác định xử lý thành công hay thất bại, cần đối chiếu trạng thái nghiệp vụ, logs và cơ chế theo dõi event publication của hệ thống.
+A propagation issue is a problem of **preserving links between observation steps**. It does not prove an event was lost or a listener failed to run. To determine whether processing succeeded or failed, compare business state, logs, and the system's event publication tracking mechanism.
 
-## 8. Bảo vệ endpoint quản trị
+## 8. Securing Management Endpoints
 
-Actuator có thể tiết lộ thông tin về môi trường, cấu hình và cấu trúc nội bộ. `/actuator/modulith` chứa tên module, base package và quan hệ phụ thuộc; dù chủ yếu là metadata, đây vẫn là thông tin kiến trúc cần kiểm soát.
+Actuator can reveal information about environment, configuration, and internal structure. `/actuator/modulith` contains module names, base packages, and dependency relationships; although mainly metadata, this is still architectural information that needs access control.
 
-Các nguyên tắc khi đưa lên môi trường thật:
+Principles when deploying to real environments:
 
-- **Chỉ expose endpoint cần dùng.** Không đặt `include: "*"` trên một cổng Internet công khai chỉ để thuận tiện.
-- **Áp dụng quyền truy cập.** Người dùng vận hành có thể cần `modulith` và `metrics`; người gọi từ Internet thường chỉ cần một health check giới hạn thông tin.
-- **Giới hạn mạng.** Dùng mạng quản trị nội bộ, proxy hoặc network policy; nếu dùng cổng quản trị riêng, vẫn phải bảo vệ cổng đó.
-- **Kiểm tra Spring Security.** Khi ứng dụng tự định nghĩa `SecurityFilterChain`, cấu hình bảo mật tự động của Actuator có thể không còn áp dụng; người phát triển phải tự bảo vệ các request matcher của endpoint.
-- **Hạn chế dữ liệu lộ ra.** Không bổ sung bí mật, token, PII hoặc giá trị định danh vô hạn vào metric tags/trace attributes.
-- **Theo dõi phiên bản ứng dụng.** Metadata của bản đang chạy cần được đối chiếu đúng commit/build với tài liệu được sinh ở CI.
+- **Expose only needed endpoints.** Never set `include: "*"` on a public Internet-facing port just for convenience.
+- **Enforce access control.** Operators may need `modulith` and `metrics`; callers from the Internet usually only need a limited health check.
+- **Restrict network exposure.** Use internal management networks, proxies, or network policies; even with a separate management port, still secure that port.
+- **Check Spring Security.** When an application defines its own `SecurityFilterChain`, Actuator's default security auto-configuration may no longer apply; developers must protect endpoint request matchers explicitly.
+- **Limit exposed data.** Do not add secrets, tokens, PII, or unbounded identifiers into metric tags/trace attributes.
+- **Track application version.** Runtime metadata should be matched to the exact commit/build used to generate docs in CI.
 
-Chỉ đặt `management.endpoints.web.exposure.include` không tương đương với thiết lập xác thực. **Exposure** là quyết định công bố endpoint; **authentication/authorization** là quyết định ai được phép gọi.
+Setting `management.endpoints.web.exposure.include` alone is not equivalent to configuring authentication. **Exposure** decides whether an endpoint is published; **authentication/authorization** decides who is allowed to call it.
 
-## 9. Bài thực hành: kiểm chứng Insight + Actuator theo từng lớp
+## 9. Hands-On Exercise: Verifying Insight + Actuator Layer by Layer
 
-Giả sử một ứng dụng có package gốc `com.example.shop`:
+Suppose an application has root package `com.example.shop`:
 
 ```text
 com.example.shop
@@ -459,17 +459,17 @@ com.example.shop
     └── PaymentListener.java
 ```
 
-Mục tiêu là xác định: bản chạy đã nhận diện các module đúng chưa, endpoint quản trị được expose đúng chưa, event metric có tăng sau nghiệp vụ không và trace có phản ánh tương tác giữa các module hay không.
+The goal is to confirm: has the running build detected the modules correctly, are management endpoints exposed properly, do event metrics increment after business actions, and do traces reflect inter-module interactions?
 
-### Bước 1 — Đưa Insight starter vào build
+### Step 1 — Add Insight starter to the build
 
-Thêm `spring-modulith-starter-insight` trong runtime dependencies, sử dụng Spring Modulith BOM phù hợp. Nếu định xuất Prometheus, thêm `micrometer-registry-prometheus`. Nếu muốn xem traces trong backend, cấu hình tracing bridge/exporter thích hợp với phiên bản Spring Boot.
+Add `spring-modulith-starter-insight` to runtime dependencies using the matching Spring Modulith BOM. If exporting to Prometheus, add `micrometer-registry-prometheus`. If viewing traces in a backend, configure a tracing bridge/exporter compatible with your Spring Boot version.
 
-**Dấu hiệu đúng:** Ứng dụng khởi động được, không báo lỗi resolve dependency hoặc bean configuration.
+**Expected sign:** The application starts cleanly without dependency resolution or bean configuration errors.
 
-### Bước 2 — Chỉ expose các endpoint cần thiết
+### Step 2 — Expose only the needed endpoints
 
-Dùng cấu hình local:
+Use local configuration:
 
 ```yaml
 management:
@@ -479,111 +479,111 @@ management:
         include: "health,info,modulith,metrics,prometheus"
 ```
 
-Nếu chưa cài Prometheus registry, bỏ `prometheus` khỏi danh sách. Nếu cần quyền xác thực, chuẩn bị thông tin đăng nhập hợp lệ khi gọi Actuator.
+If no Prometheus registry is installed yet, remove `prometheus` from the list. If authentication is required, prepare valid credentials when calling Actuator.
 
-### Bước 3 — Kiểm tra health và discovery
+### Step 3 — Check health and discovery
 
 ```bash
 curl -i http://localhost:8080/actuator/health
 curl -i http://localhost:8080/actuator
 ```
 
-**Dấu hiệu đúng:** Health endpoint truy cập được theo chính sách đã cấu hình; discovery (nếu bật) cho thấy link `modulith`. Nếu không có link, xem lại exposure, access, đường dẫn và dependency.
+**Expected sign:** The health endpoint is reachable per configured policy; discovery (if enabled) shows the `modulith` link. If the link is absent, re-check exposure, access, path, and dependencies.
 
-### Bước 4 — Đối chiếu module metadata
+### Step 4 — Cross-check module metadata
 
 ```bash
 curl http://localhost:8080/actuator/modulith
 ```
 
-Đọc technical identifier của từng module, `basePackage`, `dependencies[].target` và `dependencies[].types`. Vẽ lại các cạnh và đối chiếu với sơ đồ tài liệu hoặc kết quả kiểm thử `ApplicationModules.verify()` của **cùng một phiên bản build**.
+Read each module's technical identifier, `basePackage`, `dependencies[].target`, and `dependencies[].types`. Sketch the edges and compare against documentation diagrams or `ApplicationModules.verify()` test results from the **same build version**.
 
-**Dấu hiệu đúng:** Các module và hướng phụ thuộc phản ánh cấu trúc mã đã triển khai.
+**Expected sign:** Modules and dependency directions reflect the deployed code structure.
 
-### Bước 5 — Tạo event và kiểm tra metrics
+### Step 5 — Trigger an event and check metrics
 
-Thực thi nghiệp vụ thử nghiệm có `ApplicationEventPublisher.publishEvent(new OrderPlaced(...))`, sau đó gọi:
+Execute a test flow that calls `ApplicationEventPublisher.publishEvent(new OrderPlaced(...))`, then run:
 
 ```bash
 curl http://localhost:8080/actuator/metrics
 curl http://localhost:8080/actuator/metrics/module.events.published
 ```
 
-Nếu có tag module `orders`:
+If filtering by the `orders` module tag:
 
 ```bash
 curl "http://localhost:8080/actuator/metrics/module.events.published?tag=module.identifier:orders"
 ```
 
-**Dấu hiệu đúng:** Meter được ghi nhận sau sự kiện và số đếm tăng theo số lần công bố đã instrument. Counter không dùng làm bằng chứng duy nhất rằng listener đã hoàn tất.
+**Expected sign:** The meter appears after the event and the count increments with instrumented publications. The counter is not used as sole proof that listeners completed.
 
-### Bước 6 — Kiểm tra tracing theo một lần xử lý
+### Step 6 — Check tracing on a single execution
 
-Nếu dự án cấu hình tracing backend, chạy cùng nghiệp vụ và tìm trace theo service name/timestamp/trace ID. Trong trace, xác định module-entry span và các attribute `module.identifier`, `module.invocation-type`, `module.method`.
+If the project configures a tracing backend, run the same business flow and locate the trace by service name/timestamp/trace ID. In the trace, identify module-entry spans and attributes `module.identifier`, `module.invocation-type`, `module.method`.
 
-**Dấu hiệu đúng:** Có thể nhận diện điểm vào module được instrument và liên kết giữa các đoạn xử lý. Với event bất đồng bộ, kiểm tra propagation nếu quan hệ cha–con bị đứt.
+**Expected sign:** Instrumented module entry points and links between processing segments are visible. For async events, check propagation if parent–child relationships break.
 
-### Bước 7 — Kết luận từ nhiều nguồn
+### Step 7 — Conclude from multiple sources
 
-| Câu hỏi | Bằng chứng phù hợp | Không đủ nếu chỉ có |
+| Question | Appropriate evidence | Insufficient on its own |
 | --- | --- | --- |
-| Module nào tồn tại trong bản chạy? | `/actuator/modulith` | Logs khởi động thông thường |
-| Phụ thuộc module có vi phạm quy tắc? | `ApplicationModules.verify()` + mã nguồn | HTTP 200 từ `/actuator/modulith` |
-| Domain event được công bố bao nhiêu lần? | Counter `module.events.published` | Chỉ nhìn module graph |
-| Listener xử lý thành công? | Kết quả nghiệp vụ, logs, state/event publication tracking | Chỉ counter publish |
-| Bước nào chậm trong một lần xử lý? | Trace spans/timing và logs liên quan | Chỉ tên module trong Actuator |
-| Lỗi có xu hướng tăng theo thời gian? | Metrics backend với dữ liệu chuỗi thời gian | Chỉ snapshot của `/actuator/metrics` |
+| Which modules exist in the running build? | `/actuator/modulith` | Ordinary startup logs |
+| Do module dependencies violate rules? | `ApplicationModules.verify()` + source code | HTTP 200 from `/actuator/modulith` |
+| How many times was a domain event published? | `module.events.published` counter | Looking only at the module graph |
+| Did the listener succeed? | Business outcome, logs, state/event publication tracking | Publication counter alone |
+| Which step was slow in a single execution? | Trace spans/timings and correlated logs | Module names in Actuator alone |
+| Are errors trending up over time? | Metrics backend with time-series data | Snapshot of `/actuator/metrics` alone |
 
-## 10. Xử lý sự cố thường gặp
+## 10. Troubleshooting Common Issues
 
-| Triệu chứng | Nguyên nhân khả dĩ | Thứ tự kiểm tra |
+| Symptom | Possible cause | Check order |
 | --- | --- | --- |
-| `/actuator/modulith` trả `404` | Thiếu dependency, endpoint không expose/không có access, sai port hoặc base path | Dependency → cấu hình management → địa chỉ thật → logs khởi động |
-| `/actuator/modulith` trả `401` | Chưa xác thực | Cơ chế đăng nhập, header/token, cấu hình security |
-| `/actuator/modulith` trả `403` | Đã nhận diện người gọi nhưng không đủ quyền hoặc bị security policy từ chối | Quy tắc authorization, role, proxy |
-| `/actuator` không có link `modulith` | Endpoint không công bố, discovery bị giới hạn hoặc không có endpoint | Exposure/access/discovery và dependency |
-| Module graph thiếu module mong đợi | Cách phát hiện application module không khớp với package/metadata | Package gốc, module detection customization, phiên bản build |
-| `/actuator/metrics` không thấy `module.events.published` | Chưa phát event, instrumentation chưa hoạt động, meter chưa được tạo | Chạy tác vụ thử, kiểm tra starter/config và event publisher |
-| `/actuator/prometheus` trả `404` | Thiếu Prometheus registry hoặc chưa expose | Registry dependency, `prometheus` endpoint và security |
-| Actuator thấy metric nhưng Prometheus không thấy | Sai scrape target, cổng/base path, auth hoặc tên metric đã chuyển đổi | Đọc response `/actuator/prometheus` rồi kiểm tra scrape target |
-| Không có trace ở backend | Thiếu tracing bridge/exporter, sai endpoint collector, sampling hoặc không có span phù hợp | Trace config → collector → sampling → instrumentation |
-| Async listener bị tách thành trace khác | Thiếu context propagation hoặc listener tạo ngữ cảnh riêng | Executor/pipeline, tracing context và ranh giới async |
+| `/actuator/modulith` returns `404` | Missing dependency, endpoint not exposed/no access, wrong port or base path | Dependencies → management config → actual address → startup logs |
+| `/actuator/modulith` returns `401` | Unauthenticated | Login mechanism, headers/tokens, security config |
+| `/actuator/modulith` returns `403` | Caller identified but lacks permission or rejected by security policy | Authorization rules, roles, proxy |
+| `/actuator` lacks `modulith` link | Endpoint not exposed, discovery restricted, or endpoint missing | Exposure/access/discovery and dependencies |
+| Module graph missing expected module | Application module detection does not match packages/metadata | Root package, module detection customization, build version |
+| `/actuator/metrics` lacks `module.events.published` | No event published yet, instrumentation inactive, meter not created yet | Run test action, check starter/config and event publisher |
+| `/actuator/prometheus` returns `404` | Missing Prometheus registry or not exposed | Registry dependency, `prometheus` endpoint, and security |
+| Actuator shows metric, Prometheus does not | Wrong scrape target, port/base path, auth, or transformed metric name | Inspect `/actuator/prometheus` output then check scrape target |
+| No traces in backend | Missing tracing bridge/exporter, wrong collector endpoint, sampling, or no matching spans | Trace config → collector → sampling → instrumentation |
+| Async listener split into a separate trace | Missing context propagation or listener starts a new context | Executor/pipeline, tracing context, and async boundaries |
 
-Chẩn đoán theo từng lớp sẽ nhanh hơn suy luận từ một dấu hiệu đơn lẻ. Ví dụ, `404` là lỗi **truy cập endpoint**, không phải bằng chứng Spring Modulith không có module. Và việc không tìm được trace trong backend không phải bằng chứng nghiệp vụ chưa chạy.
+Diagnosing layer by layer is faster than guessing from a single symptom. For example, `404` is an **endpoint access** error, not proof that Spring Modulith found no modules. And failing to find a trace in the backend is not proof the business operation did not run.
 
-## 11. Các hiểu lầm cần tránh
+## 11. Misconceptions to Avoid
 
-1. **Insight starter = mọi dashboard đã có sẵn.** Starter cung cấp khả năng instrument và tích hợp; backend giám sát thường cần thêm dependency, endpoint và cấu hình.
-2. **Actuator trả metadata nghĩa là kiến trúc hợp lệ.** `/actuator/modulith` trình bày mô hình nhận diện. Để kiểm tra ràng buộc nên dùng `ApplicationModules.verify()` và chính sách module rõ ràng.
-3. **Đã expose metric thì lịch sử metric tự được lưu.** Actuator chủ yếu trình bày dữ liệu hiện tại; lưu trữ, tổng hợp và cảnh báo nhiều ngày cần monitoring backend.
-4. **Counter sự kiện có thể xác định độ trễ listener.** Counter publication đếm sự kiện được công bố, không đo thời gian hoặc kết quả xử lý của listener.
-5. **Không có span = không có lời gọi module.** Instrumentation chỉ áp dụng cho những điểm được hỗ trợ; sampling và exporter cũng ảnh hưởng đến trace hiển thị.
-6. **Mở mọi endpoint là cách debug nhanh nhất.** Quá nhiều endpoint có thể lộ thông tin nội bộ. Cần xác thực và kiểm soát mạng ngay cả khi hệ thống chỉ dành cho vận hành.
-7. **Cấu hình mẫu áp dụng nguyên vẹn mọi phiên bản.** Tên artifact, dependency management và thuộc tính access có thể khác theo dòng Spring Boot/Spring Modulith; đối chiếu tài liệu đúng phiên bản đang dùng.
+1. **Insight starter = all dashboards are ready.** The starter provides instrumentation and integration capabilities; monitoring backends usually require extra dependencies, endpoints, and configuration.
+2. **Actuator returning metadata means architecture is valid.** `/actuator/modulith` presents the detected model. To enforce constraints, use `ApplicationModules.verify()` and explicit module policies.
+3. **Exposing metrics automatically stores metric history.** Actuator primarily serves current snapshots; multi-day retention, aggregation, and alerting require a monitoring backend.
+4. **Event counters determine listener latency.** Publication counters count published events, not listener duration or execution results.
+5. **No span = no module call.** Instrumentation applies only to supported points; sampling and exporters also affect visible traces.
+6. **Opening all endpoints is the fastest way to debug.** Too many endpoints can leak internal details. Require authentication and network controls even for ops-only systems.
+7. **Sample configs apply unchanged across all versions.** Artifact names, dependency management, and access properties vary across Spring Boot/Spring Modulith releases; check docs for your exact version.
 
-## 12. Tự đánh giá
+## 12. Self-Assessment
 
-Hãy giải thích các tình huống sau bằng dữ liệu có thể kiểm chứng:
+Explain the following scenarios using verifiable evidence:
 
-1. Vì sao thêm `spring-modulith-starter-insight` nhưng `GET /actuator/modulith` vẫn có thể trả về `404`?
-2. `$.orders.dependencies[].types` có `USES_COMPONENT` cho biết điều gì? Nó có đo số lần gọi thực tế không?
-3. Cần dùng `ApplicationModules.verify()` hay `/actuator/modulith` khi muốn phát hiện vi phạm ranh giới?
-4. Vì sao `/actuator/metrics/module.events.published` có thể chưa có ngay khi vừa khởi động?
-5. Cần bổ sung gì để metric hiển thị trong Prometheus và traces hiển thị trong Tempo/Zipkin?
-6. Khi listener chạy async nhưng span không nằm cùng trace với HTTP request, những cấu hình nào đáng kiểm tra?
-7. Tại sao không nên gắn `orderId` hoặc email khách hàng làm tag metric?
-8. Khi triển khai cổng quản trị riêng, địa chỉ endpoint và cấu hình bảo mật cần thay đổi như thế nào?
+1. Why can `GET /actuator/modulith` still return `404` even after adding `spring-modulith-starter-insight`?
+2. What does `USES_COMPONENT` in `$.orders.dependencies[].types` tell you? Does it measure actual call counts?
+3. Should you use `ApplicationModules.verify()` or `/actuator/modulith` when you want to detect boundary violations?
+4. Why might `/actuator/metrics/module.events.published` be absent right after startup?
+5. What additions are needed for metrics to show in Prometheus and traces to show in Tempo/Zipkin?
+6. When an async listener runs but its span is not in the same trace as the HTTP request, which settings are worth checking?
+7. Why should `orderId` or customer email not be attached as metric tags?
+8. When deploying a separate management port, how must endpoint URLs and security configuration change?
 
-Nếu trả lời được, người học có thể triển khai một chu trình quan sát tối thiểu: **xác định cấu trúc module bằng Actuator → xác minh bằng kiểm thử kiến trúc → kích hoạt nghiệp vụ → đọc event metrics/traces → đối chiếu hành vi thực tế với module graph**.
+If you can answer these, you can execute a minimal observability cycle: **identify module structure with Actuator → verify with architectural tests → trigger business actions → read event metrics/traces → cross-check runtime behavior against the module graph**.
 
-## 13. Nguồn tham khảo chính thức
+## 13. Official References
 
-- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): Insight starter, `modulith` endpoint, module spans và event metrics.
-- [Spring Modulith — Appendix / module dependencies](https://docs.spring.io/spring-modulith/reference/appendix.html): thành phần đi kèm các starter.
-- [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): kiểm chứng dependency và API module.
+- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): Insight starter, `modulith` endpoint, module spans, and event metrics.
+- [Spring Modulith — Appendix / module dependencies](https://docs.spring.io/spring-modulith/reference/appendix.html): components included with starters.
+- [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): verifying dependencies and module APIs.
 - [Spring Boot — Actuator Endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html): exposure, access, discovery, security.
 - [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): `MeterRegistry`, `/actuator/metrics`, Prometheus.
-- [Spring Boot — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): observation và context propagation.
-- [Spring Boot — Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): Micrometer Tracing, bridge, exporter, sampling.
+- [Spring Boot — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): observation and context propagation.
+- [Spring Boot — Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): Micrometer Tracing, bridges, exporters, sampling.
 
-> **Ghi nhớ:** Insight starter nối Spring Modulith với Spring Boot Actuator và Micrometer, tạo một đường đi rõ ràng từ **mô hình cấu trúc module** tới **đo lường hành vi runtime**. Endpoint `/actuator/modulith` dùng để xem module graph; `/actuator/metrics` và các backend observability dùng để theo dõi hoạt động. Dữ liệu từ các nguồn này chỉ có ý nghĩa khi hiểu rõ dependency, exposure, security và phạm vi instrumentation.
+> **Takeaway:** Insight starter connects Spring Modulith to Spring Boot Actuator and Micrometer, creating a clear path from the **module structural model** to **runtime behavioral measurement**. `/actuator/modulith` is for viewing the module graph; `/actuator/metrics` and observability backends are for tracking activity. Data from these sources is only meaningful when dependencies, exposure, security, and instrumentation scope are clearly understood.

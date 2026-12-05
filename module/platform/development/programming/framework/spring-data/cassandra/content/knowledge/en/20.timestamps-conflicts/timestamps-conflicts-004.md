@@ -1,31 +1,31 @@
-# Đơn vị thời gian và nguy cơ nhầm mili giây với micro giây
+# Time Units and the Risk of Confusing Milliseconds with Microseconds
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **thời điểm nghiệp vụ được lưu trong cột CQL `timestamp`** với **write timestamp của một mutation** mà Cassandra dùng để giải quyết xung đột.
-- Nhớ chính xác: CQL `timestamp` biểu diễn thời điểm ở độ phân giải **mili giây (ms)**; `USING TIMESTAMP` và `WRITETIME(column)` dùng **micro giây (µs)**; kiểu Java `Instant` có trường nanosecond (`ns`), nhưng độ chính xác thực tế phụ thuộc nguồn và kiểu lưu.
-- Đọc một con số epoch và xác định liệu nó đang ở đơn vị giây, mili giây, micro giây hay nano giây; nhận diện lỗi nhân/chia sai `1.000` hoặc `1.000.000`.
-- Viết chuyển đổi epoch milliseconds ↔ microseconds ↔ `Instant` bằng Java có kiểm soát tràn số và xử lý mốc **trước năm 1970**.
-- Sử dụng `USING TIMESTAMP`, `WRITETIME`, prepared statements và `CqlSession` đúng ngữ nghĩa, không nhầm chúng với thuộc tính `createdAt`/`updatedAt` của entity.
-- Giải thích **last-write-wins (LWW) theo cell**, ảnh hưởng của clock skew, retry, timestamp do client tự cung cấp, tombstone và các sự kiện đến sai thứ tự.
-- Biết khi nào cần `IF NOT EXISTS`, `IF ...` và cơ chế điều phối/version nghiệp vụ thay vì cố dùng write timestamp để xây một hệ thống optimistic locking.
-- Thiết kế test, metrics và checklist để tránh ghi dữ liệu “ở năm 1970”, giá trị thời gian quá xa trong tương lai hoặc mutation có write timestamp áp đảo các write hợp lệ.
-- Kết hợp hiểu biết timestamp với **Spring Data Cassandra**, entity mapping, `CassandraTemplate`, repository, CQL, partition key, paging và vận hành cluster phân tán.
+- Distinguish **business point-in-time values stored in a CQL `timestamp` column** from **a mutation's write timestamp** used by Cassandra to resolve conflicts.
+- Remember accurately: CQL `timestamp` represents points in time at **millisecond (ms)** resolution; `USING TIMESTAMP` and `WRITETIME(column)` use **microseconds (µs)**; Java's `Instant` has a nanosecond (`ns`) field, though actual precision depends on the source and storage type.
+- Read an epoch number and identify whether it is in seconds, milliseconds, microseconds, or nanoseconds; spot errors caused by multiplying or dividing by the wrong `1,000` or `1,000,000` factor.
+- Write epoch milliseconds <-> microseconds <-> `Instant` conversions in Java with overflow checks and proper handling for **pre-1970** instants.
+- Use `USING TIMESTAMP`, `WRITETIME`, prepared statements, and `CqlSession` with the right semantics, without confusing them with entity `createdAt`/`updatedAt` properties.
+- Explain **per-cell last-write-wins (LWW)**, the impact of clock skew, retries, client-supplied timestamps, tombstones, and out-of-order events.
+- Know when `IF NOT EXISTS`, `IF ...`, and business versioning/coordination mechanisms are needed instead of trying to build an optimistic locking system out of write timestamps.
+- Design tests, metrics, and checklists to avoid writing "1970" dates, far-future times, or mutations whose write timestamps overshadow valid writes.
+- Combine timestamp knowledge with **Spring Data Cassandra**, entity mapping, `CassandraTemplate`, repositories, CQL, partition keys, paging, and distributed cluster operations.
 
-Bài thuộc chương **Timestamp và xung đột** của **SPRING_DATA_CASSANDRA**. Mô-đun học cách truy cập Apache Cassandra bằng Spring Data Cassandra với entity mapping, repository, `CassandraTemplate` và truy vấn CQL; đồng thời thiết kế bảng theo truy vấn, partition key, consistency, paging và kiểm soát hiệu năng. Vì Cassandra phân tán dữ liệu trên nhiều replica và giải quyết xung đột ở mức cell, **đúng đơn vị thời gian là yêu cầu về tính đúng đắn dữ liệu**, không chỉ là vấn đề định dạng ngày giờ.
+This lesson belongs to the **Timestamps and Conflicts** chapter of **SPRING_DATA_CASSANDRA**. The module covers accessing Apache Cassandra with Spring Data Cassandra using entity mapping, repositories, `CassandraTemplate`, and CQL queries, as well as query-driven table design, partition keys, consistency, paging, and performance control. Because Cassandra distributes data across replicas and resolves conflicts per cell, **using the right time units is a data-correctness requirement**, not just a date/time formatting issue.
 
-> **Ghi nhớ nhanh:** `timestamp` CQL: **milliseconds** kể từ Unix epoch. `USING TIMESTAMP` / `WRITETIME`: **microseconds** kể từ Unix epoch. `Instant.getNano()`: phần nanoseconds trong giây, **không** phải số nanosecond từ epoch. `System.nanoTime()`: đồng hồ đo thời gian trôi qua, **không được dùng làm Unix timestamp**.
+> **Quick note:** CQL `timestamp`: **milliseconds** since Unix epoch. `USING TIMESTAMP` / `WRITETIME`: **microseconds** since Unix epoch. `Instant.getNano()`: the nanosecond fraction within the second, **not** total nanoseconds since epoch. `System.nanoTime()`: an elapsed-time clock, **never use it as a Unix timestamp**.
 
-## 1. Tại sao Cassandra có nhiều loại “timestamp”?
+## 1. Why Does Cassandra Have Multiple Kinds of "Timestamp"?
 
-Xét ứng dụng đơn hàng có hai sự kiện:
+Consider an order application with two events:
 
-1. Khách đặt đơn lúc 10:00:00.123 UTC.
-2. Hệ thống ghi trạng thái `PAID` vài giây sau đó.
+1. A customer places an order at 10:00:00.123 UTC.
+2. The system records the `PAID` status a few seconds later.
 
-Một bảng đơn giản:
+A simple table:
 
 ~~~sql
 CREATE TABLE orders_by_id (
@@ -36,17 +36,17 @@ CREATE TABLE orders_by_id (
 );
 ~~~
 
-Có ít nhất hai khái niệm thời gian:
+There are at least two time concepts here:
 
-| Khái niệm | Chức năng | Đơn vị/kiểu |
+| Concept | Role | Unit / Type |
 | --- | --- | --- |
-| `created_at` trong một row | Dữ liệu nghiệp vụ: đơn được tạo lúc nào | CQL `timestamp`, độ phân giải mili giây |
-| Write timestamp của cell `status` | Metadata giúp Cassandra chọn giá trị nào thắng khi mutation cạnh tranh | Số nguyên 64-bit, micro giây |
-| `Instant` Java | Biểu diễn thời điểm trong ứng dụng | Giây từ epoch + phần nanosecond |
-| Thời điểm client nhận response | Quan sát độ trễ và SLA | Đồng hồ/metrics phía ứng dụng, không đồng nghĩa metadata cell |
-| `revision` nghiệp vụ | Số phiên bản do ứng dụng định nghĩa | Số nguyên, Cassandra không tự ưu tiên giá trị lớn hơn |
+| `created_at` in a row | Business data: when the order was created | CQL `timestamp`, millisecond resolution |
+| Write timestamp of cell `status` | Metadata helping Cassandra pick which value wins when mutations compete | 64-bit integer, microseconds |
+| Java `Instant` | Represents an instant in the application | Seconds since epoch + nanosecond fraction |
+| Time client receives response | Observing latency and SLAs | Application clock/metrics, not cell metadata |
+| Business `revision` | Application-defined version number | Integer; Cassandra does not automatically favor larger values |
 
-Nếu ứng dụng gửi:
+If the application sends:
 
 ~~~sql
 INSERT INTO orders_by_id (order_id, created_at, status, revision)
@@ -58,43 +58,43 @@ VALUES (
 );
 ~~~
 
-thì giá trị `created_at` là **thời gian của một sự kiện**, không phải write timestamp mà server nhất thiết dùng cho toàn mutation. Cassandra có thể gán write timestamp riêng, thường từ cơ chế timestamp mặc định của driver/server, hoặc nhận write timestamp tường minh từ request.
+then `created_at` is **the time of an event**, not necessarily the write timestamp the server uses for the entire mutation. Cassandra assigns its own write timestamp, typically via the driver/server default timestamp mechanism, or uses an explicit write timestamp from the request.
 
-Câu hỏi “cột `created_at` đang bằng bao nhiêu?” khác với “cell `status` được ghi bằng timestamp xung đột bao nhiêu?”. Chúng có thể khác cả **ý nghĩa**, **đơn vị** lẫn **giá trị số**.
+The question "what is the `created_at` column currently set to?" is different from "what conflict-resolution timestamp was the `status` cell written with?" They can differ in **meaning**, **unit**, and **numeric value**.
 
-### 1.1. Mô hình hai lớp
+### 1.1. The Two-Layer Model
 
 ~~~mermaid
 flowchart TD
     A["Java Instant - seconds + nanos"] --> B["CQL timestamp: created_at"]
-    B --> C["Giá trị thời điểm được lưu: mili giây"]
-    D["Mutation INSERT/UPDATE"] --> E["Write timestamp: micro giây"]
-    E --> F["Last-write-wins theo cell"]
-    F --> G["Giá trị status được nhìn thấy khi đọc"]
+    B --> C["Stored instant value: milliseconds"]
+    D["INSERT/UPDATE mutation"] --> E["Write timestamp: microseconds"]
+    E --> F["Per-cell last-write-wins"]
+    F --> G["Status value observed on read"]
     C --> H["SELECT created_at"]
     G --> I["SELECT status, WRITETIME(status)"]
 ~~~
 
-Đừng dùng một biến tên `timestamp` mơ hồ cho cả hai lớp. Có thể dùng tên rõ ý nghĩa hơn:
+Do not use an ambiguous variable named `timestamp` for both layers. Use clearer names:
 
-- `createdAt`: `Instant`/giá trị thời điểm của đơn.
-- `createdAtEpochMillis`: số mili giây từ epoch.
-- `mutationTimestampMicros`: số micro giây dùng cho `USING TIMESTAMP`.
-- `statusWriteTimeMicros`: metadata đọc từ `WRITETIME(status)`.
-- `businessRevision`: version nghiệp vụ độc lập với đồng hồ.
+- `createdAt`: `Instant` / business point in time of the order.
+- `createdAtEpochMillis`: milliseconds since epoch.
+- `mutationTimestampMicros`: microseconds passed to `USING TIMESTAMP`.
+- `statusWriteTimeMicros`: metadata read from `WRITETIME(status)`.
+- `businessRevision`: business version independent of clocks.
 
-## 2. Bảng quy đổi các đơn vị thời gian
+## 2. Time Unit Conversion Table
 
-Một **Unix epoch timestamp** thường đếm thời gian kể từ `1970-01-01T00:00:00Z`. Tên “timestamp” **không nói rõ đơn vị** nếu không có hợp đồng API.
+A **Unix epoch timestamp** normally counts time since `1970-01-01T00:00:00Z`. The word "timestamp" **does not specify the unit** unless an API contract states it.
 
-| Đơn vị | Ký hiệu | Số đơn vị trong 1 giây | Trường hợp thường gặp |
+| Unit | Symbol | Units per second | Common occurrences |
 | --- | --- | ---: | --- |
-| Giây | s | 1 | `Instant.getEpochSecond()`, epoch seconds trong một số API |
-| Mili giây | ms | 1.000 | CQL `timestamp`, `System.currentTimeMillis()` |
-| Micro giây | µs/us | 1.000.000 | Cassandra `USING TIMESTAMP`, `WRITETIME` |
-| Nano giây | ns | 1.000.000.000 | Phần nanosecond của `Instant`, CQL `time` |
+| Second | s | 1 | `Instant.getEpochSecond()`, epoch seconds in some APIs |
+| Millisecond | ms | 1,000 | CQL `timestamp`, `System.currentTimeMillis()` |
+| Microsecond | µs/us | 1,000,000 | Cassandra `USING TIMESTAMP`, `WRITETIME` |
+| Nanosecond | ns | 1,000,000,000 | Nanosecond part of `Instant`, CQL `time` |
 
-Các công thức cơ bản cho thời điểm không âm:
+Basic formulas for non-negative instants:
 
 ~~~text
 epochMillis = epochSeconds * 1_000
@@ -105,57 +105,57 @@ epochMicros = epochSeconds * 1_000_000
 epochNanos  = epochSeconds * 1_000_000_000
 ~~~
 
-**Cảnh báo:** Với thời điểm **trước epoch**, integer division trong Java làm tròn về 0 có thể tạo lỗi biên. Khi muốn lấy phần giây/mili từ microseconds âm, dùng `Math.floorDiv` / `Math.floorMod` hoặc API `Instant` phù hợp, không cắt chuỗi hay chia số âm tùy tiện.
+**Warning:** For **pre-epoch** instants, Java's integer division truncates toward zero and can cause off-by-one boundary bugs. When extracting seconds/millis from negative microseconds, use `Math.floorDiv` / `Math.floorMod` or appropriate `Instant` APIs instead of string slicing or naive division of negative numbers.
 
-### 2.1. Một thời điểm, ba dạng số
+### 2.1. One Instant, Four Numeric Forms
 
-Chọn thời điểm cố định để dễ kiểm tra:
+Pick a fixed instant for easy inspection:
 
 ~~~text
 2023-11-14T22:13:20.123Z
 
-epoch seconds (nguyên):       1_700_000_000
+epoch seconds (whole):        1_700_000_000
 epoch milliseconds:           1_700_000_000_123
 epoch microseconds:           1_700_000_000_123_000
 epoch nanoseconds:            1_700_000_000_123_000_000
 ~~~
 
-Cùng một thời điểm, nhưng **khác hẳn bậc độ lớn**:
+The same instant differs dramatically in **order of magnitude**:
 
-- 10 chữ số thường gợi ý epoch seconds gần hiện tại.
-- 13 chữ số thường gợi ý milliseconds.
-- 16 chữ số thường gợi ý microseconds.
-- 19 chữ số thường gợi ý nanoseconds.
+- 10 digits usually suggest recent epoch seconds.
+- 13 digits usually suggest milliseconds.
+- 16 digits usually suggest microseconds.
+- 19 digits usually suggest nanoseconds.
 
-Đây chỉ là **mẹo phát hiện lỗi**, không phải chuẩn kiểm chứng: thời điểm trước epoch, dữ liệu lịch sử hoặc năm khác khiến số chữ số thay đổi. Hợp đồng API/schema phải nói rõ đơn vị.
+This is only a **debugging heuristic**, not a validation standard: pre-epoch dates, historical data, or distant years change the digit count. The API/schema contract must state the unit explicitly.
 
-### 2.2. Cùng giá trị số nhưng hiểu sai đơn vị
+### 2.2. Same Numeric Value, Wrong Unit Interpretation
 
-Nếu một API gửi `1_700_000_000_123` và bạn hiểu đó là **milliseconds**, nó tương ứng năm 2023 trong ví dụ. Nhưng nếu vô tình dùng trực tiếp nó như **microseconds** cho `USING TIMESTAMP`, đó là thời điểm chỉ cách epoch khoảng 19,7 ngày — vào **tháng 1 năm 1970**.
+If an API sends `1_700_000_000_123` and you treat it as **milliseconds**, it corresponds to 2023 in the example. If you accidentally pass it directly as **microseconds** to `USING TIMESTAMP`, it represents a time only ~19.7 days after the epoch — in **January 1970**.
 
-Ở chiều ngược lại, nếu đọc `1_700_000_000_123_000` microseconds từ `WRITETIME` rồi hiểu là milliseconds để tạo `Instant.ofEpochMilli(…)`, bạn đang cố mô tả một thời điểm rất xa tương lai, thậm chí vượt phạm vi nhiều hệ thống.
+Conversely, if you read `1_700_000_000_123_000` microseconds from `WRITETIME` and treat it as milliseconds in `Instant.ofEpochMilli(...)`, you describe a date far in the future, even exceeding the range of many systems.
 
-Hai lỗi phổ biến:
+Two common bugs:
 
 ~~~java
-// SAI: milliseconds bị đưa thẳng vào USING TIMESTAMP (đơn vị µs).
+// WRONG: milliseconds passed directly to USING TIMESTAMP (expects µs).
 long writeTimestampWrong = System.currentTimeMillis();
 
-// SAI: giá trị WRITETIME (µs) bị hiểu là milliseconds.
+// WRONG: WRITETIME value (µs) interpreted as milliseconds.
 Instant displayedWrong = Instant.ofEpochMilli(writeTimeMicros);
 ~~~
 
-Hệ quả có thể là:
+Consequences can include:
 
-- Mutation vô tình mang timestamp quá cũ và **không thắng** cell đang tồn tại.
-- Mutation vô tình mang timestamp rất xa tương lai và **áp đảo** nhiều cập nhật hợp lệ sau đó.
-- Dữ liệu hiển thị ở năm 1970 hoặc thời điểm không hợp lý.
-- Mapper hoặc serializer ném exception do giá trị thời gian vượt miền hỗ trợ.
-- Retry hoặc replay làm thay đổi trạng thái theo thứ tự timestamp sai, rất khó tìm nếu chỉ xem `updated_at`.
+- A mutation unintentionally carries a very old timestamp and **fails to beat** an existing cell.
+- A mutation unintentionally carries a far-future timestamp and **overshadows** many subsequent valid updates.
+- Data displays in 1970 or at nonsensical dates.
+- Mappers or serializers throw exceptions because the time value is out of supported range.
+- Retries or replays alter state in the wrong timestamp order, very hard to trace if you only inspect `updated_at`.
 
-## 3. CQL timestamp: dữ liệu thời điểm có độ phân giải mili giây
+## 3. CQL `timestamp`: Point-in-Time Data at Millisecond Resolution
 
-Kiểu CQL `timestamp` dùng để lưu **thời điểm tuyệt đối**, theo đơn vị milliseconds kể từ Unix epoch. Có thể biểu diễn bằng chuỗi ngày giờ có timezone hoặc qua driver bằng `Instant`/kiểu Java tương thích.
+The CQL `timestamp` type stores an **absolute point in time**, in milliseconds since the Unix epoch. It can be represented as an ISO date-time string with timezone or via the driver using `Instant` / compatible Java types.
 
 ~~~sql
 CREATE TABLE events_by_id (
@@ -166,7 +166,7 @@ CREATE TABLE events_by_id (
 );
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~sql
 INSERT INTO events_by_id (
@@ -180,28 +180,28 @@ VALUES (
 );
 ~~~
 
-Hai cột `occurred_at` và `recorded_at` vẫn đều là CQL `timestamp`. Chúng khác nhau ở ngữ nghĩa nghiệp vụ: thời điểm sự kiện xảy ra và thời điểm hệ thống ghi nhận.
+Both `occurred_at` and `recorded_at` are CQL `timestamp` columns. They differ in business semantics: when the event happened versus when the system recorded it.
 
-### 3.1. CQL timestamp không lưu timezone như metadata của từng cell
+### 3.1. CQL `timestamp` Does Not Store Timezone Metadata Per Cell
 
-Một thời điểm ở UTC có thể được hiển thị theo múi giờ địa phương:
+A UTC instant can be formatted in a local time zone:
 
 ~~~text
 2026-11-25T10:00:00.123Z
 2026-11-25T17:00:00.123+07:00
 ~~~
 
-Hai chuỗi mô tả **cùng một instant**, không phải hai sự kiện cách nhau bảy giờ. Cassandra lưu giá trị epoch milliseconds, không lưu “Asia/Ho_Chi_Minh” như một thành phần độc lập của kiểu `timestamp`.
+Both strings describe the **exact same instant**, not two events seven hours apart. Cassandra stores the epoch milliseconds value, not `"Asia/Ho_Chi_Minh"` as an independent part of the `timestamp` type.
 
-Cách an toàn:
+Safe practices:
 
-- Bên trong ứng dụng dùng `Instant` cho thời điểm tuyệt đối.
-- API dùng ISO-8601/RFC 3339 với `Z` hoặc offset rõ ràng.
-- Nếu nghiệp vụ cần timezone gốc của lịch hẹn, lưu **zone ID** riêng (ví dụ `Asia/Ho_Chi_Minh`) cùng với instant/giờ địa phương theo mô hình cụ thể.
-- Không parse `"2026-11-25 10:00"` thành instant nếu chưa xác định timezone.
-- Tránh đồng nhất thời gian nghiệp vụ và thời gian ghi vào Cassandra.
+- Inside the application, use `Instant` for absolute points in time.
+- In APIs, use ISO-8601/RFC 3339 with `Z` or an explicit offset.
+- If business logic needs the original timezone of a scheduled appointment, store the **zone ID** separately (e.g., `Asia/Ho_Chi_Minh`) alongside the instant/local time per your model.
+- Do not parse `"2026-11-25 10:00"` into an `Instant` without knowing its timezone.
+- Avoid conflating business event time with the time a row was written into Cassandra.
 
-### 3.2. Java Instant có nanoseconds, CQL timestamp lưu milliseconds
+### 3.2. Java `Instant` Has Nanoseconds; CQL `timestamp` Stores Milliseconds
 
 ~~~java
 import java.time.Instant;
@@ -210,12 +210,12 @@ Instant input = Instant.parse("2026-11-25T10:00:00.123456789Z");
 long epochMillis = input.toEpochMilli();
 
 System.out.println(epochMillis);
-// Giá trị milliseconds tương ứng, mất phần micro/nano dưới một ms.
+// Corresponding milliseconds value; sub-millisecond micros/nanos are lost.
 ~~~
 
-Khi `input` được lưu vào CQL `timestamp`, không nên kỳ vọng đọc lại giữ chính xác `123456789` nanoseconds. Kiểu Cassandra lưu độ phân giải **mili giây**, nên phần nhỏ hơn một mili giây không có chỗ tồn tại trong cột `timestamp`.
+When `input` is stored into a CQL `timestamp`, do not expect reading it back to preserve the exact `123456789` nanoseconds. Cassandra's type stores **millisecond** resolution, so sub-millisecond fractions have nowhere to live in a `timestamp` column.
 
-Ví dụ vòng đời:
+Round-trip example:
 
 ~~~text
 Java input:    10:00:00.123456789Z
@@ -223,44 +223,44 @@ CQL timestamp: 10:00:00.123Z
 Java readback: 10:00:00.123Z
 ~~~
 
-Đây là mất độ chính xác theo kiểu dữ liệu, không phải lỗi phân tán hay race condition.
+This is type-level precision truncation, not a distributed bug or race condition.
 
-**Lưu ý:** `Instant` có khả năng biểu diễn nanoseconds nhưng đồng hồ máy hoặc nguồn event có thể chỉ chính xác đến milliseconds/microseconds. Độ phân giải của kiểu không đồng nghĩa độ chính xác vật lý của nguồn.
+**Note:** `Instant` can represent nanoseconds, yet a machine clock or event source may only be accurate to milliseconds/microseconds. Type resolution does not equal physical source accuracy.
 
-### 3.3. Các kiểu thời gian khác không được nhầm lẫn
+### 3.3. Other Time Types Not to Confuse
 
-| Kiểu Cassandra / Java | Đại diện | Đơn vị hoặc tính chất |
+| Cassandra / Java type | Represents | Unit or property |
 | --- | --- | --- |
-| CQL `timestamp` | Thời điểm tuyệt đối | Epoch milliseconds |
-| CQL `date` | Ngày lịch | Không chứa giờ trong ngày |
-| CQL `time` | Giờ trong ngày | Nanoseconds kể từ nửa đêm, **không** phải epoch timestamp |
-| CQL `timeuuid` | UUID theo thời gian | Có phần timestamp và thứ tự đặc thù UUID v1, không phải `long` milliseconds |
-| CQL `duration` | Khoảng thời gian | Gồm tháng, ngày, nanoseconds; không phải một epoch instant |
-| Java `Instant` | Thời điểm tuyệt đối | Epoch seconds + nanoseconds |
-| Java `LocalDateTime` | Ngày/giờ **không kèm zone** | Không đủ để xác định epoch instant |
-| Java `System.nanoTime()` | Đo thời gian trôi qua | Không có origin Unix epoch được bảo đảm |
+| CQL `timestamp` | Absolute instant | Epoch milliseconds |
+| CQL `date` | Calendar date | Contains no time of day |
+| CQL `time` | Time of day | Nanoseconds since midnight, **not** an epoch timestamp |
+| CQL `timeuuid` | Time-based UUID | Contains UUID v1 timestamp and ordering, not `long` milliseconds |
+| CQL `duration` | Time span | Months, days, nanoseconds; not an epoch instant |
+| Java `Instant` | Absolute instant | Epoch seconds + nanoseconds |
+| Java `LocalDateTime` | Date/time **without zone** | Insufficient to determine an epoch instant |
+| Java `System.nanoTime()` | Elapsed time measurement | No guaranteed Unix epoch origin |
 
-Nếu hệ thống log số microseconds trong khi API lại đặt tên là `timestampMillis`, một lập trình viên khác rất dễ chuyển sai sau này. Đặt tên gắn với **đơn vị và ngữ nghĩa** là biện pháp phòng lỗi rẻ nhất.
+If the system logs microseconds while the API calls the field `timestampMillis`, another developer will easily misconvert it later. Naming variables with **units and semantics** is the cheapest bug prevention.
 
-## 4. Write timestamp của Cassandra: microseconds trên mutation
+## 4. Cassandra Write Timestamps: Microseconds on Mutations
 
-Cassandra dùng **write timestamp** để giải quyết xung đột giữa các mutation thường. Write timestamp là metadata gắn với cell/ghi, với độ phân giải **microseconds** kể từ epoch.
+Cassandra uses **write timestamps** to resolve conflicts among regular mutations. A write timestamp is metadata attached to a cell/write at **microsecond** resolution since epoch.
 
-Khác với cột `created_at timestamp`:
+Unlike a `created_at timestamp` column:
 
 ~~~text
 created_at
-  = một giá trị nghiệp vụ được lưu trong cell, độ phân giải ms
+  = a business value stored in the cell, ms resolution
 
-write timestamp của created_at
-  = thời điểm/độ ưu tiên mutation đối với cell ấy, đơn vị µs
+write timestamp of created_at
+  = mutation time/priority for that cell, µs unit
 ~~~
 
-Cassandra có cơ chế tạo timestamp mặc định khi statement không chỉ định, và Java Driver có thể tham gia việc tạo/gửi timestamp tùy configuration. Khi dùng `USING TIMESTAMP` hoặc timestamp tường minh ở driver, **ứng dụng đang trực tiếp tác động đến conflict resolution**.
+Cassandra has a default timestamp mechanism when a statement omits one, and the Java Driver can participate in generating/sending timestamps depending on configuration. When using `USING TIMESTAMP` or an explicit driver timestamp, **the application directly influences conflict resolution**.
 
-### 4.1. USING TIMESTAMP nhận microseconds
+### 4.1. `USING TIMESTAMP` Takes Microseconds
 
-Ví dụ đơn giản:
+Simple example:
 
 ~~~sql
 CREATE TABLE IF NOT EXISTS timestamp_lab (
@@ -271,7 +271,7 @@ CREATE TABLE IF NOT EXISTS timestamp_lab (
 );
 ~~~
 
-Ghi có timestamp tường minh:
+Writing with an explicit timestamp:
 
 ~~~sql
 INSERT INTO timestamp_lab (
@@ -286,11 +286,11 @@ VALUES (
 USING TIMESTAMP 1700000000123000;
 ~~~
 
-`1700000000123000` là **microseconds**, không phải milliseconds. Giá trị `observed_at` vẫn là CQL `timestamp` và lưu thời điểm theo milliseconds; `USING TIMESTAMP` chỉ định write timestamp cho những cell được mutation ghi.
+`1700000000123000` is **microseconds**, not milliseconds. `observed_at` remains a CQL `timestamp` storing milliseconds; `USING TIMESTAMP` sets the write timestamp for the cells written by this mutation.
 
-Trong ví dụ, hai giá trị cùng đại diện một thời điểm để dễ so sánh. Trong production, chúng **không bắt buộc** giống nhau: một event từ thiết bị có thể xảy ra lúc T0 nhưng được hệ thống ghi lúc T0+10 phút; hay replay event cũ vào ngày hôm nay nhưng bảo tồn write timestamp gốc có chủ ý.
+In the example, both values represent the same instant for easy comparison. In production, they **do not have to match**: a device event might occur at T0 and be written at T0+10 minutes, or an old event might be replayed today while intentionally preserving its original write timestamp.
 
-### 4.2. CQL UPDATE và DELETE cũng có timestamp cho mutation
+### 4.2. CQL `UPDATE` and `DELETE` Also Have Mutation Timestamps
 
 ~~~sql
 UPDATE timestamp_lab
@@ -299,28 +299,28 @@ SET state = 'PAID', revision = 2
 WHERE id = 33333333-3333-4333-8333-333333333333;
 ~~~
 
-Cột `state` và `revision` được cập nhật với write timestamp được chỉ định. Nếu dùng cùng primary key ở một câu lệnh sau nhưng timestamp **nhỏ hơn**, việc gọi lệnh đó muộn hơn theo đồng hồ client không bảo đảm cell mới sẽ thắng.
+The `state` and `revision` columns are updated with the specified write timestamp. If a subsequent statement uses the same primary key with a **smaller** timestamp, invoking it later on the client clock does not ensure the new cell wins.
 
-Với DELETE, Cassandra cần dấu xóa (tombstone) có timestamp để quyết định không khôi phục lại dữ liệu cũ từ replicas. Timestamp của tombstone là yếu tố thiết yếu trong conflict resolution; không nên đổi tùy tiện trong lúc cleanup hoặc replay.
+For `DELETE`, Cassandra needs a tombstone with a timestamp to prevent replicas from resurrecting old data. Tombstone timestamps are central to conflict resolution; do not alter them arbitrarily during cleanup or replay.
 
-### 4.3. Không phải điều khiển riêng cùng một write timestamp bằng giá trị cột
+### 4.3. You Do Not Control the Write Timestamp via a Column Value
 
-Đây là cách hiểu sai:
+This is a misconception:
 
 ~~~sql
--- Đây chỉ là cập nhật giá trị nghiệp vụ của updated_at,
--- KHÔNG tự đặt write timestamp của cột state bằng giá trị ấy.
+-- This only updates the business value of observed_at;
+-- it does NOT set the write timestamp of state to that value.
 UPDATE timestamp_lab
 SET observed_at = '2023-11-14T22:13:20.123Z',
     state = 'PAID'
 WHERE id = 33333333-3333-4333-8333-333333333333;
 ~~~
 
-Giá trị `observed_at` có thể rất cũ, trong khi Cassandra vẫn gán write timestamp từ cơ chế hiện tại. Kết quả trả về có thể chứa **một giá trị thời gian nghiệp vụ năm 2023 và write timestamp năm 2026** — hoàn toàn bình thường khi hệ thống ingest dữ liệu lịch sử.
+`observed_at` can be very old while Cassandra still assigns a write timestamp from the active mechanism. Reads can return **a 2023 business time with a 2026 write timestamp** — completely normal when ingesting historical data.
 
-Ngược lại, câu `USING TIMESTAMP` không tự thay đổi nội dung `observed_at` nếu cột đó không được ghi trong mutation.
+Conversely, `USING TIMESTAMP` does not alter the stored `observed_at` content unless that column is part of the mutation.
 
-### 4.4. Write timestamp áp dụng theo cell, không mặc định là row version
+### 4.4. Write Timestamps Apply Per Cell, Not as a Row Version by Default
 
 ~~~text
 Mutation A (µs = 1_700_000_000_000_000)
@@ -334,13 +334,13 @@ Mutation C (µs = 1_700_000_000_800_000)
   revision = 3
 ~~~
 
-Một row khi đọc có thể hiển thị `state='PAID'` và `revision=3`, vì hai giá trị có write timestamp thắng ở **hai cell khác nhau**. Cassandra không tự kiểm tra hai field có cùng business revision hoặc có được ghi trong một transaction toàn row không.
+When read, a row can show `state='PAID'` and `revision=3`, because those two values won by write timestamp in **two different cells**. Cassandra does not check whether the two fields belong to the same business revision or were written in a single whole-row transaction.
 
-Điều này đặc biệt quan trọng khi có hai worker thực hiện **partial updates**, hoặc khi repository save entity đầy đủ vô tình ghi lại field cũ.
+This is especially important when two workers perform **partial updates**, or when saving a full entity via a repository accidentally rewrites a stale field.
 
-## 5. WRITETIME(column) trả metadata microseconds
+## 5. `WRITETIME(column)` Returns Microsecond Metadata
 
-CQL cho phép quan sát write timestamp của một cell bằng hàm `WRITETIME` (trong phạm vi kiểu cột/phiên bản được hỗ trợ):
+CQL lets you inspect a cell's write timestamp with `WRITETIME` (for supported column types/versions):
 
 ~~~sql
 SELECT
@@ -353,19 +353,19 @@ FROM timestamp_lab
 WHERE id = 33333333-3333-4333-8333-333333333333;
 ~~~
 
-Chú ý ba kết quả:
+Note the three outputs:
 
-1. `observed_at` trả một giá trị CQL `timestamp`, tức **thời điểm nghiệp vụ tính bằng ms**.
-2. `state_write_us` trả write timestamp của cell `state`, tức **epoch microseconds**.
-3. `observed_write_us` trả write timestamp của cell `observed_at`; không bắt buộc bằng `state_write_us` nếu hai cell được ghi ở các mutation khác nhau.
+1. `observed_at` returns a CQL `timestamp`, i.e., **the business instant in ms**.
+2. `state_write_us` returns the write timestamp of the `state` cell, i.e., **epoch microseconds**.
+3. `observed_write_us` returns the write timestamp of the `observed_at` cell; it does not have to equal `state_write_us` if the two cells were written in separate mutations.
 
-### 5.1. Không dùng WRITETIME cho primary key như với cột thường
+### 5.1. Do Not Use `WRITETIME` on Primary Keys Like Regular Columns
 
-Ví dụ `WRITETIME(state)` là một phép kiểm tra hợp lý vì `state` là cột dữ liệu thường. `WRITETIME` có giới hạn với primary key và một số loại cột/collection/counter tùy phiên bản; không giả định mọi expression đều có write timestamp có thể đọc theo cùng cú pháp.
+`WRITETIME(state)` is valid because `state` is a regular data column. `WRITETIME` has restrictions on primary keys and certain column/collection/counter types depending on version; do not assume every expression exposes a readable write timestamp with the same syntax.
 
-Nếu row không có giá trị ở cell được chọn hoặc cell bị xóa, kết quả `WRITETIME` có thể là `null` trong các trường hợp phù hợp. Khi đọc bằng Java Driver, kiểm tra `row.isNull("state_write_us")` trước khi gọi `getLong`.
+If a row has no value in the selected cell or the cell was deleted, `WRITETIME` may return `null` where applicable. When reading via Java Driver, check `row.isNull("state_write_us")` before calling `getLong`.
 
-### 5.2. Java Driver đọc hai loại timestamp khác nhau
+### 5.2. Reading Both Kinds of Timestamps in Java Driver
 
 ~~~java
 import java.time.Instant;
@@ -394,93 +394,93 @@ if (row != null) {
 }
 ~~~
 
-`epochMicrosToInstant` là helper tự định nghĩa ở phần 7, không phải method có sẵn của Java Driver. Việc đổi µs sang `Instant` chỉ để hiển thị/so sánh, không khiến Cassandra tự thay đổi write metadata.
+`epochMicrosToInstant` is a custom helper defined in Section 7, not a built-in Java Driver method. Converting µs to `Instant` is only for display/comparison and does not change Cassandra's write metadata.
 
-### 5.3. Một bẫy khi debug
+### 5.3. A Debugging Trap
 
-Kỹ sư có thể thấy:
+An engineer might see:
 
 ~~~text
 observed_at:     2023-11-14T22:13:20.123Z
 state_write_us:  1795580000123456
 ~~~
 
-và cho rằng “Cassandra ghi sai thời gian” vì hai thời điểm không khớp. Nhưng `observed_at` là **data**, còn `state_write_us` là **metadata ghi**. Nếu row được replay nhiều năm sau, chênh lệch là mong đợi.
+and conclude "Cassandra wrote the wrong time" because the two values do not match. Yet `observed_at` is **data**, while `state_write_us` is **write metadata**. If a row is replayed years later, the difference is expected.
 
-Muốn so sánh, hãy đổi `state_write_us` thành ISO-8601 bằng helper đúng đơn vị; không đưa số 16 chữ số đó vào formatter mong nhận epoch milliseconds.
+To compare them, convert `state_write_us` to ISO-8601 using a unit-accurate helper; never feed that 16-digit number into a formatter expecting epoch milliseconds.
 
-## 6. Last-write-wins và nguy cơ dùng sai đơn vị
+## 6. Last-Write-Wins and the Risk of Wrong Units
 
-Cassandra thường giải quyết các mutation cạnh tranh trên cùng cell bằng **write timestamp**. Với hai mutation có timestamp khác nhau, timestamp cao hơn thường thắng. Đây là **last-write-wins theo write timestamp**, không phải “response nào về sau” hoặc “revision nghiệp vụ cao hơn”.
+Cassandra resolves competing regular mutations on the same cell by **write timestamp**. Between two mutations with different timestamps, the higher timestamp wins. This is **last-write-wins by write timestamp**, not "whichever response returned last" or "higher business revision."
 
-### 6.1. Ví dụ đơn giản
+### 6.1. Simple Example
 
 ~~~text
-Cell state, cùng primary key
+Cell state, same primary key
 
 T1 = 1_700_000_000_123_000 µs: state = 'PAID'
 T2 = 1_700_000_000_124_000 µs: state = 'CANCELLED'
 
-T2 > T1 nên giá trị của mutation T2 có thể thắng.
+T2 > T1 so mutation T2's value wins.
 ~~~
 
-Nếu request tạo ra T2 gửi **trước** request T1 nhưng phản hồi về **sau**, thứ tự phản hồi không thay đổi quy tắc so sánh timestamp.
+If the request producing T2 was sent **before** T1's request yet its response arrived **after**, response order does not alter timestamp comparison.
 
-### 6.2. Lỗi milliseconds đưa vào USING TIMESTAMP
+### 6.2. Bug: Passing Milliseconds into `USING TIMESTAMP`
 
-Giả sử cell đang có write timestamp:
+Suppose the cell currently has write timestamp:
 
 ~~~text
 state = 'PAID'
 writetime(state) = 1_700_000_000_123_000 µs
 ~~~
 
-Ứng dụng chạy:
+The application runs:
 
 ~~~sql
--- SAI ĐƠN VỊ: giá trị này là milliseconds, không phải microseconds.
+-- WRONG UNIT: this value is milliseconds, not microseconds.
 UPDATE timestamp_lab
 USING TIMESTAMP 1700000000123
 SET state = 'CANCELLED'
 WHERE id = 33333333-3333-4333-8333-333333333333;
 ~~~
 
-Giá trị 13 chữ số nhỏ hơn timestamp hiện có 16 chữ số tới hàng nghìn lần. Mutation `CANCELLED` có thể **không thắng** cell `PAID`, dù câu lệnh trả thành công theo đường CQL thông thường.
+The 13-digit value is a thousand times smaller than the existing 16-digit timestamp. The `CANCELLED` mutation **fails to beat** `PAID`, even though the statement succeeds normally via CQL.
 
-Một bài test chỉ kiểm tra “execute không ném exception” sẽ bỏ qua bug. Phải **đọc lại dữ liệu và WRITETIME** trên row fixture có timestamp đã biết để xác minh.
+A test that only checks "execute did not throw an exception" misses this bug. You must **read back the data and `WRITETIME`** on a fixture row with a known timestamp to verify it.
 
-### 6.3. Lỗi nanoseconds đưa vào microseconds
+### 6.3. Bug: Passing Nanoseconds into Microseconds
 
-Một lỗi khác:
+Another mistake:
 
 ~~~java
 Instant now = Instant.now();
 
-// SAI: đây gần với epoch nanoseconds, không phải epoch microseconds.
-// Giá trị có thể cực lớn, gây future write timestamp.
+// WRONG: this is close to epoch nanoseconds, not epoch microseconds.
+// The value can be huge, creating a future write timestamp.
 long wrong = now.getEpochSecond() * 1_000_000_000L + now.getNano();
 ~~~
 
-Nếu gửi `wrong` vào `USING TIMESTAMP`, Cassandra sẽ xem nanoseconds như microseconds, làm write timestamp lớn hơn thời gian hiện tại khoảng 1.000 lần. Mutation có thể **lấn át** những update bình thường trong thời gian dài.
+If `wrong` is passed to `USING TIMESTAMP`, Cassandra treats nanoseconds as microseconds, making the write timestamp roughly 1,000x larger than current time. That mutation can **shadow** normal updates for a very long time.
 
-Vì vậy, nếu phát hiện cell có write timestamp vô lý trong tương lai:
+Therefore, if you discover cells with absurd future write timestamps:
 
-1. Tạm dừng writer gây lỗi.
-2. Xác minh đơn vị tại ingress, mapper, prepared statement và config timestamp generator.
-3. Đọc `WRITETIME` để xác định cell/partition chịu ảnh hưởng.
-4. Lập kế hoạch sửa có kiểm soát theo Cassandra version, tombstone/TTL và cơ chế conflict resolution; đừng chỉ `UPDATE` hiện tại rồi kỳ vọng chắc chắn thắng timestamp tương lai.
-5. Thử quy trình sửa trên staging và theo dõi replication/repair/compaction.
-6. Ngăn tái phát bằng contract đơn vị rõ ràng, validation và test.
+1. Stop the offending writer.
+2. Check units at ingress, mappers, prepared statements, and timestamp generator configuration.
+3. Read `WRITETIME` to identify affected cells/partitions.
+4. Plan a controlled remediation accounting for your Cassandra version, tombstones/TTL, and conflict resolution; do not simply run a current-time `UPDATE` expecting it to beat a future timestamp.
+5. Test the remediation procedure on staging and monitor replication/repair/compaction.
+6. Prevent recurrence with clear unit contracts, validation, and tests.
 
-### 6.4. Timestamp trùng nhau cũng không phải “thứ tự request”
+### 6.4. Equal Timestamps Do Not Mean "Request Order" Either
 
-Khi hai mutation có cùng write timestamp, Cassandra có các quy tắc hòa giải quyết định (tie-breaking), bao gồm xử lý tombstone và giá trị cell theo semantics cụ thể. **Không dựa vào việc hai timestamp bằng nhau để diễn đạt ordering nghiệp vụ.**
+When two mutations share the same write timestamp, Cassandra uses deterministic tie-breaking rules covering tombstones and cell values per specific semantics. **Do not rely on equal timestamps to express business ordering.**
 
-Nếu hai lệnh khác giá trị ghi cùng microsecond, business không nên mặc định “lệnh chạy sau” thắng. Chọn đúng cơ chế đồng thuận/CAS hoặc một writer tuần tự theo khóa nếu cần thứ tự nghiệp vụ chặt.
+If two commands with different values write within the same microsecond, business logic must not assume "the second call wins." Choose proper consensus/CAS or a single-writer-per-key pattern when strict business ordering is required.
 
-## 7. Chuyển đổi an toàn giữa Instant, milliseconds và microseconds
+## 7. Safe Conversions Between `Instant`, Milliseconds, and Microseconds
 
-### 7.1. Instant → epoch milliseconds
+### 7.1. `Instant` -> Epoch Milliseconds
 
 ~~~java
 import java.time.Instant;
@@ -491,11 +491,11 @@ long millis = instant.toEpochMilli();
 // millis = 1700000000123L
 ~~~
 
-`Instant.toEpochMilli()` trả số nguyên long. Nếu Instant có độ chính xác dưới milliseconds, phần đó không còn trong kết quả. Với các thời điểm quá xa nằm ngoài miền long milliseconds, API có thể báo lỗi; đừng nuốt overflow rồi dùng dữ liệu sai.
+`Instant.toEpochMilli()` returns a `long`. If `Instant` has sub-millisecond precision, that fraction is truncated. For extreme dates outside `long` milliseconds range, the API throws an exception; never swallow overflow and use corrupted data.
 
-### 7.2. Instant → epoch microseconds, không đi qua milliseconds
+### 7.2. `Instant` -> Epoch Microseconds Without Going Through Milliseconds
 
-Khi nguồn `Instant` có phần microsecond cần bảo toàn:
+When the source `Instant` has microsecond precision that must be preserved:
 
 ~~~java
 import java.time.Instant;
@@ -516,19 +516,19 @@ public final class TimestampUnits {
 }
 ~~~
 
-Giải thích:
+Explanation:
 
-- `getEpochSecond()` là **giây nguyên** từ epoch.
-- `getNano()` là **nanoseconds trong giây hiện tại**, thuộc khoảng `0..999_999_999`.
-- Chia `1_000` chuyển nanoseconds thành microseconds trong giây.
-- `Math.multiplyExact` / `Math.addExact` giúp không âm thầm tràn `long`.
-- Phần nhỏ hơn microsecond bị bỏ, vì write timestamp cần đơn vị µs.
+- `getEpochSecond()` is **whole seconds** since epoch.
+- `getNano()` is **nanoseconds within the current second**, in `0..999_999_999`.
+- Dividing by `1_000` converts nanoseconds into microseconds within the second.
+- `Math.multiplyExact` / `Math.addExact` prevent silent `long` overflow.
+- Sub-microsecond fractions are dropped, as write timestamps require µs.
 
-**Không viết:** `instant.getEpochSecond() * 1_000_000 + instant.getNano()`; vì vế sau vẫn là nanoseconds, dẫn đến đơn vị trộn lẫn.
+**Never write:** `instant.getEpochSecond() * 1_000_000 + instant.getNano()`, because the second term is still nanoseconds, mixing units.
 
-### 7.3. Epoch microseconds → Instant
+### 7.3. Epoch Microseconds -> `Instant`
 
-Thêm phương thức sau vào lớp `TimestampUnits` ở mục 7.2:
+Add the following method to `TimestampUnits` from Section 7.2:
 
 ~~~java
 import java.time.Instant;
@@ -544,7 +544,7 @@ public static Instant epochMicrosToInstant(long micros) {
 }
 ~~~
 
-Dùng `floorDiv`/`floorMod` để xử lý thời điểm trước epoch đúng toán học:
+Using `floorDiv`/`floorMod` handles pre-epoch times mathematically correctly:
 
 ~~~text
 micros = -1
@@ -555,9 +555,9 @@ remainderMicros = 999_999
 Instant = 1969-12-31T23:59:59.999999Z
 ~~~
 
-Nếu dùng `micros / 1_000_000` và `micros % 1_000_000` rồi đặt thiếu xử lý số âm, có thể gây bug ở boundary.
+Using `micros / 1_000_000` and `micros % 1_000_000` without negative handling causes boundary bugs.
 
-### 7.4. Milliseconds → microseconds
+### 7.4. Milliseconds -> Microseconds
 
 ~~~java
 long epochMillis = 1_700_000_000_123L;
@@ -566,9 +566,9 @@ long epochMicros = Math.multiplyExact(epochMillis, 1_000L);
 // 1_700_000_000_123_000 µs
 ~~~
 
-Lưu ý **không khôi phục được** microseconds đã mất trước đó nếu ban đầu chỉ có milliseconds. `millis * 1000` chỉ tạo mốc microseconds **là bội của 1.000**.
+Note that you **cannot recover** previously lost microseconds if you only started with milliseconds. `millis * 1000` only produces microsecond timestamps **that are multiples of 1,000**.
 
-### 7.5. Microseconds → milliseconds có mất phần lẻ
+### 7.5. Microseconds -> Milliseconds Loses Sub-Millisecond Precision
 
 ~~~java
 long epochMicros = 1_700_000_000_123_456L;
@@ -577,11 +577,11 @@ long epochMillis = Math.floorDiv(epochMicros, 1_000L);
 // 1_700_000_000_123 ms
 ~~~
 
-Giá trị `456µs` dư bị mất trong milliseconds. Đối với application analytics, điều này có thể chấp nhận; nhưng nếu so sánh write timestamp để xác định thứ tự mutation xảy ra trong cùng một millisecond thì **không** được chỉ giữ milliseconds.
+The trailing `456µs` is lost in milliseconds. For analytics this may be acceptable, but if comparing write timestamps to order mutations within the same millisecond, you **must not** keep only milliseconds.
 
-### 7.6. Kiểm tra bằng bất biến
+### 7.6. Invariant Check
 
-Với một thời điểm `Instant` có chính xác microseconds:
+For an `Instant` with microsecond precision:
 
 ~~~java
 Instant original = Instant.parse("2023-11-14T22:13:20.123456Z");
@@ -594,11 +594,11 @@ if (!roundTrip.equals(original)) {
 }
 ~~~
 
-Nếu nguồn có nanoseconds không chia hết cho 1.000, round-trip sang microseconds không thể giữ các nanoseconds dư; test phải so sánh tới **microsecond**, không đòi exact equality ngoài độ phân giải.
+If the source contains nanoseconds not divisible by 1,000, round-tripping through microseconds cannot retain sub-microsecond nanoseconds; tests must compare to **microsecond** resolution rather than expecting exact equality beyond that resolution.
 
-## 8. Dùng prepared statement để truyền write timestamp đúng kiểu
+## 8. Using Prepared Statements to Pass Properly Typed Write Timestamps
 
-CQL `USING TIMESTAMP` nhận giá trị integer microseconds; có thể dùng bind marker:
+CQL `USING TIMESTAMP` takes an integer microsecond value; you can bind it with a marker:
 
 ~~~java
 import java.time.Instant;
@@ -637,37 +637,37 @@ public final class ExplicitTimestampWriter {
 }
 ~~~
 
-Ở đây, `writeInstant` là **quyết định về write timestamp**, không chỉ là metadata display. Method này chỉ nên được cung cấp cho đường ingest/replay được kiểm soát, chứ không cho phép HTTP client tùy ý gửi timestamp trong quá khứ/tương lai để ghi đè trạng thái người khác.
+Here `writeInstant` is a **write-timestamp decision**, not merely display metadata. This method should only be exposed to controlled ingestion/replay paths, never allowing HTTP clients to send arbitrary past/future timestamps to overwrite other state.
 
-Nếu không có yêu cầu đặc biệt, **đừng tự đặt `USING TIMESTAMP`**. Dùng timestamp generator/defaults của driver/server phù hợp với kiến trúc, để giảm nguy cơ sinh write timestamp sai do ứng dụng.
+If there is no specific need, **do not manually set `USING TIMESTAMP`**. Rely on the driver/server timestamp generator suited to your architecture to reduce the risk of application-induced timestamp bugs.
 
-### 8.1. Không truyền chuỗi ISO vào USING TIMESTAMP
+### 8.1. Do Not Pass an ISO String to `USING TIMESTAMP`
 
 ~~~sql
--- Sai ý tưởng: USING TIMESTAMP cần epoch microseconds,
--- không phải một CQL timestamp literal có timezone.
+-- Wrong idea: USING TIMESTAMP requires epoch microseconds,
+-- not a timezone-aware CQL timestamp literal.
 UPDATE timestamp_lab
 USING TIMESTAMP '2023-11-14T22:13:20.123Z'
 SET state = 'PAID'
 WHERE id = 33333333-3333-4333-8333-333333333333;
 ~~~
 
-Muốn chỉ định thời điểm viết bằng ISO-8601, parse thành `Instant` và **chuyển sang epoch microseconds**, hoặc dùng cơ chế client-side timestamp được cấu hình rõ. Không lẫn cú pháp `USING TIMESTAMP` với giá trị của cột CQL `timestamp`.
+To specify a write time from ISO-8601, parse it into `Instant` and **convert to epoch microseconds**, or use a clearly configured client-side timestamp mechanism. Never confuse `USING TIMESTAMP` syntax with a CQL `timestamp` column value.
 
-### 8.2. Biến `long` phải mang đơn vị trong tên và contract
+### 8.2. `long` Variables Must Carry Units in Names and Contracts
 
 ~~~java
-// Không tốt:
+// Poor:
 void save(UUID id, String state, long timestamp);
 
-// Tốt hơn:
+// Better:
 void saveWithWriteTimestampMicros(
     UUID id, String state, long writeTimestampMicros);
 ~~~
 
-Khi sử dụng nhiều lớp HTTP → Service → Repository → Driver, sai lầm đơn vị có thể đi qua các interface mà compiler không phát hiện vì cả milliseconds và microseconds đều là `long`.
+Across multiple layers (HTTP -> Service -> Repository -> Driver), unit mistakes slip through interfaces undetected by the compiler because both milliseconds and microseconds are `long`.
 
-Một hướng phòng lỗi mạnh hơn là kiểu wrapper:
+A stronger safeguard is wrapper types:
 
 ~~~java
 public record EpochMicros(long value) {
@@ -683,11 +683,11 @@ public record EpochMillis(long value) {
 }
 ~~~
 
-Lớp adapter chuyển `EpochMicros.value()` sang `USING TIMESTAMP`, trong khi DTO API chỉ dùng `EpochMillis` nếu hợp đồng API thực sự gửi milliseconds. Việc dùng wrapper làm sai lầm “truyền micro vào chỗ milli” dễ bị kiểm tra kiểu hơn.
+The adapter passes `EpochMicros.value()` to `USING TIMESTAMP`, while API DTOs use `EpochMillis` if the API contract truly sends milliseconds. Using wrappers makes "passing micros where millis are expected" catchable by the type system.
 
-## 9. Spring Data Cassandra: entity timestamp không phải write timestamp
+## 9. Spring Data Cassandra: Entity Timestamps Are Not Write Timestamps
 
-Spring Data Cassandra giúp chuyển đổi giữa Java entity và CQL row qua metadata mapping. Ví dụ:
+Spring Data Cassandra maps between Java entities and CQL rows via mapping metadata. Example:
 
 ~~~java
 import java.time.Instant;
@@ -718,7 +718,7 @@ public class OrderById {
     public OrderById() {
     }
 
-    // Constructor, getters và setters...
+    // Constructor, getters, and setters...
 }
 ~~~
 
@@ -734,9 +734,9 @@ CREATE TABLE orders_by_id (
 );
 ~~~
 
-`createdAt` và `updatedAt` là **property nghiệp vụ** của Java entity. Khi chúng được ghi vào các cột `timestamp`, độ phân giải lưu trữ của Cassandra là milliseconds. Chúng **không tự quyết định** write timestamp mà Cassandra dùng cho một `INSERT` hoặc `UPDATE`.
+`createdAt` and `updatedAt` are **business properties** on the Java entity. When written to `timestamp` columns, Cassandra stores them at millisecond resolution. They **do not determine** the write timestamp Cassandra uses for an `INSERT` or `UPDATE`.
 
-### 9.1. Repository.save không phải optimistic locking bằng thời gian
+### 9.1. `Repository.save` Is Not Time-Based Optimistic Locking
 
 ~~~java
 import java.util.UUID;
@@ -757,19 +757,19 @@ order.setStatus("PAID");
 repository.save(order);
 ~~~
 
-Đoạn mã này thể hiện thao tác lưu entity, **không** tự chứng minh rằng:
+This snippet illustrates saving an entity; it does **not** guarantee that:
 
-- Cassandra chỉ cập nhật `updated_at` và `status`.
-- Giá trị `updated_at` chắc chắn bằng write timestamp của cell `status`.
-- Không có client khác đã cập nhật row trong khoảng giữa `findById` và `save`.
-- Nếu `updatedAt` mới hơn, mutation chắc chắn thắng theo thứ tự nghiệp vụ.
-- Row được khóa như một managed entity của JPA.
+- Cassandra updates only `updated_at` and `status`.
+- `updated_at` equals the write timestamp of the `status` cell.
+- No other client updated the row between `findById` and `save`.
+- A newer `updatedAt` guarantees the mutation wins in business order.
+- The row is locked like a JPA managed entity.
 
-Spring Data Cassandra không có persistence context/dirty checking kiểu Hibernate. CQL mutation vô điều kiện thường có ngữ nghĩa **upsert** và xung đột được quyết định theo write timestamp cấp cell. Nếu cần logic chỉ chấp nhận revision cao hơn, phải có cơ chế kiểm tra thực sự.
+Spring Data Cassandra has no Hibernate-style persistence context or dirty checking. Unconditional CQL mutations normally have **upsert** semantics, and conflicts are decided by per-cell write timestamps. If business logic must accept only higher revisions, implement an actual conditional check.
 
-### 9.2. Auditing timestamp phục vụ việc gì?
+### 9.2. What Are Auditing Timestamps For?
 
-Spring Data Cassandra có hỗ trợ auditing như `@CreatedDate`, `@LastModifiedDate` khi được cấu hình phù hợp. Ví dụ khái niệm:
+Spring Data Cassandra supports auditing annotations such as `@CreatedDate` and `@LastModifiedDate` when configured. Conceptual example:
 
 ~~~java
 import java.time.Instant;
@@ -785,19 +785,19 @@ private Instant createdAt;
 private Instant updatedAt;
 ~~~
 
-Auditing có thể giúp ghi thời điểm tạo/cập nhật **ở cấp entity**, nhưng:
+Auditing helps record **entity-level** creation/modification times, but:
 
-1. Nó phải được bật/cấu hình theo Spring Data version.
-2. Kiểu cột `timestamp` vẫn lưu milliseconds.
-3. Giá trị auditing không tự là metadata `WRITETIME`.
-4. Một request ghi từ cqlsh, Java Driver thuần hoặc service khác có thể bỏ qua auditing Spring Data.
-5. Auditing không thay thế LWT, versioning hay phân quyền khi có nhiều writer.
+1. It must be enabled/configured for your Spring Data version.
+2. `timestamp` columns still store milliseconds.
+3. Auditing values are not `WRITETIME` metadata.
+4. Writes from `cqlsh`, plain Java Driver, or another service bypass Spring Data auditing.
+5. Auditing does not replace LWT, versioning, or authorization when multiple writers exist.
 
-Không lấy `updated_at` làm bằng chứng chắc chắn về mutation đã thắng ở replica nếu có nhiều đường ghi.
+Never treat `updated_at` as definitive proof of which mutation won on replicas when multiple write paths exist.
 
-### 9.3. CassandraTemplate với UPDATE chỉ một cột
+### 9.3. `CassandraTemplate` with a Single-Column `UPDATE`
 
-Nếu chỉ muốn thay `status`, một adapter có thể sử dụng CQL tường minh thay vì tạo entity chỉ gồm ID + status rồi gọi `save`:
+If you only want to change `status`, an adapter can use explicit CQL instead of constructing a partial entity with ID + status and calling `save`:
 
 ~~~java
 PreparedStatement prepared = session.prepare(
@@ -807,81 +807,81 @@ PreparedStatement prepared = session.prepare(
 session.execute(prepared.bind("PAID", orderId));
 ~~~
 
-Giữ phạm vi mutation nhỏ giúp tránh vô tình ghi lại `created_at` hoặc `revision` cũ. Dù vậy, lệnh trên vẫn là upsert **không có điều kiện**. Khi nghiệp vụ cần chuyển từ `CREATED` sang `PAID`, dùng CAS/LWT hoặc điều phối writer đúng yêu cầu.
+Keeping the mutation scope small avoids accidentally rewriting stale `created_at` or `revision` fields. Even so, the statement above is still an **unconditional upsert**. When business rules require transitioning from `CREATED` to `PAID`, use CAS/LWT or coordinate writers appropriately.
 
-### 9.4. Không dùng Instant làm cột sắp xếp toàn cụm nếu truy vấn không hỗ trợ
+### 9.4. Do Not Use `Instant` as a Cluster-Wide Sort Column Without Schema Support
 
-Ví dụ bảng `orders_by_id` với `order_id` là partition key không tự hỗ trợ:
+For instance, `orders_by_id` with `order_id` as the partition key does not naturally support:
 
 ~~~sql
--- Không phải truy vấn hiệu quả chỉ vì có updated_at timestamp:
+-- Not an efficient/valid query just because updated_at is a timestamp:
 SELECT * FROM orders_by_id
 ORDER BY updated_at DESC;
 ~~~
 
-Để hiển thị đơn mới nhất theo khách hàng, cần bảng theo truy vấn như `orders_by_customer_month` có partition key `(customer_id, month_bucket)` và clustering columns theo thời gian. Cassandra không biến `updated_at` thành global index/sort chỉ vì property đó là `Instant`.
+To display the latest orders per customer, design a query-specific table like `orders_by_customer_month` with partition key `(customer_id, month_bucket)` and time clustering columns. Cassandra does not turn `updated_at` into a global index/sort merely because the Java property is an `Instant`.
 
-## 10. Đồng hồ hệ thống, NTP và timestamp generator
+## 10. System Clocks, NTP, and Timestamp Generators
 
-### 10.1. “Giờ hiện tại” của ai?
+### 10.1. Whose "Current Time"?
 
-Trong môi trường phân tán, một mutation có thể được gửi bởi:
+In a distributed environment, a mutation can be sent by:
 
-- API service A chạy ở pod 1.
-- Worker B chạy ở máy khác.
-- Job replay sự kiện lịch sử.
-- Công cụ quản trị gửi CQL.
-- Ứng dụng chạy ở data center khác.
+- API service A running in pod 1.
+- Worker B running on another host.
+- A historical event replay job.
+- An admin tool executing CQL.
+- An application running in another datacenter.
 
-Mỗi client hoặc node có thể có đồng hồ lệch nhau, đặc biệt khi NTP chưa đồng bộ, máy ảo bị pause, hay container host có vấn đề.
+Each client or node can have clock skew, especially if NTP is out of sync, a VM pauses, or a container host experiences time drift.
 
 ~~~mermaid
 sequenceDiagram
-    participant A as Writer A (clock nhanh)
-    participant B as Writer B (clock chậm)
+    participant A as Writer A (fast clock)
+    participant B as Writer B (slow clock)
     participant C as Cassandra
 
     A->>C: state=PAID, writeTs=1005000µs
     B->>C: state=SHIPPED, writeTs=1001000µs
-    Note over C: PAID có timestamp lớn hơn dù SHIPPED gửi sau
+    Note over C: PAID has larger timestamp even though SHIPPED was sent later
     C-->>B: Mutation accepted
 ~~~
 
-Khi đọc, `state` có thể vẫn là `PAID` vì write timestamp của mutation `SHIPPED` thấp hơn. Cassandra không biết `SHIPPED` là trạng thái tiếp theo trong workflow.
+On read, `state` can still be `PAID` because `SHIPPED` had a lower write timestamp. Cassandra does not know that `SHIPPED` comes after `PAID` in the workflow.
 
-### 10.2. Client-side timestamp generation
+### 10.2. Client-Side Timestamp Generation
 
-Java Driver có khả năng tạo timestamp request theo cấu hình, có thể dùng timestamp generator nhằm tránh trùng/đi lùi timestamp trên **cùng một tiến trình**. Nhưng ngay cả một generator monotonic trên một client cũng **không** chứng minh monotonic toàn hệ thống với nhiều writer, restart, nhiều DC hoặc lỗi đồng hồ.
+The Java Driver can generate request timestamps according to configuration, using a timestamp generator to avoid duplicate or backward timestamps within **the same process**. Yet even a monotonic generator on one client does **not** guarantee system-wide monotonicity across multiple writers, restarts, multiple DCs, or clock failures.
 
-Với Cassandra, đồng bộ đồng hồ hệ thống chính xác vẫn rất quan trọng. Cần:
+With Cassandra, accurate system clock synchronization remains vital. You should:
 
-- Đồng bộ NTP/chrony giữa các node và máy chạy client phù hợp hạ tầng.
-- Giám sát clock offset, step/time adjustment và sự cố đồng hồ.
-- Tránh nhiều writer tự đặt timestamp khác quy ước.
-- Xác định chính sách thứ tự nghiệp vụ độc lập đồng hồ khi thực sự cần.
-- Chú ý rằng `System.nanoTime()` đo thời gian trôi qua chứ không có epoch; **không** dùng nó cho `USING TIMESTAMP`.
+- Synchronize NTP/chrony across nodes and client hosts per your infrastructure standards.
+- Monitor clock offsets, clock steps/adjustments, and time-sync incidents.
+- Avoid letting multiple writers assign timestamps using conflicting conventions.
+- Define a clock-independent business ordering policy whenever truly required.
+- Remember that `System.nanoTime()` measures elapsed time with no epoch origin; **never** pass it to `USING TIMESTAMP`.
 
-### 10.3. LWW không phải newest event wins
+### 10.3. LWW Is Not "Newest Event Wins"
 
-Một event sinh lúc T0 nhưng đến service sau hai phút có thể được ghi với write timestamp **T0+2 phút** nếu sử dụng timestamp hiện tại. Nếu event này là bản cũ, nó vẫn có thể thắng giá trị mới của cùng cell.
+An event generated at T0 that arrives at a service two minutes later may be written with write timestamp **T0+2 minutes** if current time is used. If that event is actually stale, it can still beat a newer value in the same cell.
 
-Ngược lại, nếu replay với timestamp gốc T0, event cũ có thể thua những mutation mới hơn — nhưng không nên chỉ dựa vào timestamp gốc như một giải pháp ordering tổng quát khi nguồn có clock skew hoặc nhiều thiết bị cùng viết.
+Conversely, replaying with the original timestamp T0 can lose to newer mutations — yet relying solely on origin timestamps is not a general ordering solution when sources have clock skew or multiple devices write concurrently.
 
-Mô hình đúng nên phân biệt:
+A sound model distinguishes:
 
-- `eventTime`: thiết bị/nguồn ghi nhận sự kiện xảy ra lúc nào.
-- `ingestTime`: service nhận sự kiện lúc nào.
-- `writeTimestampMicros`: Cassandra dùng khi hòa giải.
-- `revision` hoặc `sequenceNumber`: thứ tự nghiệp vụ do nguồn có trách nhiệm sinh.
-- `processedAt`: thời điểm worker thực thi; không nhất thiết là event time.
+- `eventTime`: when the device/source recorded the event occurring.
+- `ingestTime`: when the service received the event.
+- `writeTimestampMicros`: used by Cassandra during reconciliation.
+- `revision` or `sequenceNumber`: business ordering generated by an authoritative source.
+- `processedAt`: when the worker executed; not necessarily the event time.
 
-Nếu có nhiều nguồn, cần thỏa thuận **nguồn nào có quyền quyết định thứ tự** và cách xử lý sự kiện trễ.
+With multiple sources, establish **which source owns ordering authority** and how late events are handled.
 
-## 11. TTL, tombstone và nguy cơ timestamp tương lai
+## 11. TTL, Tombstones, and Future-Timestamp Risks
 
-### 11.1. TTL có đơn vị giây, không phải microseconds
+### 11.1. TTL Uses Seconds, Not Microseconds
 
-Cassandra hỗ trợ `TTL` cho dữ liệu có thời gian sống:
+Cassandra supports `TTL` for expiring data:
 
 ~~~sql
 INSERT INTO draft_orders_by_id (
@@ -894,65 +894,65 @@ VALUES (
 USING TTL 3600;
 ~~~
 
-Giả định bảng `draft_orders_by_id` đã có cột `draft_id` primary key và `status text`. `3600` là **giây**, tức một giờ. Đừng dùng `3_600_000` vì đó là milliseconds của một giờ; nếu được chấp nhận theo giới hạn version, dữ liệu sẽ sống lâu hơn dự định rất nhiều.
+Assume `draft_orders_by_id` has primary key `draft_id` and `status text`. `3600` is **seconds** (one hour). Do not pass `3_600_000` (milliseconds in an hour); if accepted within version limits, the data will live far longer than intended.
 
-| CQL/API | Đơn vị | Ví dụ |
+| CQL / API | Unit | Example |
 | --- | --- | --- |
-| `USING TTL 3600` | Giây | Hết hạn theo thời gian sống một giờ |
-| `TTL(status)` | Giây còn lại | Không phải thời gian tuyệt đối từ epoch |
-| `USING TIMESTAMP 1700000000123000` | Epoch microseconds | Metadata write conflict |
-| `WRITETIME(status)` | Epoch microseconds | Metadata ghi cell |
-| `created_at timestamp` | Epoch milliseconds | Giá trị một thời điểm |
+| `USING TTL 3600` | Seconds | Expires after a one-hour lifetime |
+| `TTL(status)` | Remaining seconds | Not an absolute epoch timestamp |
+| `USING TIMESTAMP 1700000000123000` | Epoch microseconds | Write conflict metadata |
+| `WRITETIME(status)` | Epoch microseconds | Cell write metadata |
+| `created_at timestamp` | Epoch milliseconds | Point-in-time value |
 
-Có thể kết hợp `TTL` và write timestamp ở những câu CQL hỗ trợ, nhưng đó là **hai chính sách khác nhau**. TTL/hạn hết phụ thuộc cơ chế xử lý của Cassandra và thời điểm ghi thực tế; không được suy “USING TIMESTAMP cũ” luôn làm TTL hết hạn từ năm cũ theo cách bạn tưởng.
+`TTL` and write timestamps can be combined in supported CQL statements, but they are **two separate policies**. TTL expiration depends on Cassandra's storage handling and actual write time; do not assume an old `USING TIMESTAMP` always makes TTL expire retroactively from a past year as you might intuitively guess.
 
-### 11.2. Retry có thể làm mới hạn sống
+### 11.2. Retries Can Refresh Expiration
 
-Giả sử API ghi `USING TTL 3600` lúc 10:00, phản hồi mất, rồi retry lúc 10:01. Lần ghi thứ hai nếu được áp dụng có thể làm mới thời điểm hết hạn cho các cell được ghi. Cùng giá trị cuối **không** đồng nghĩa cùng lifecycle.
+Suppose an API writes `USING TTL 3600` at 10:00, the response is lost, and a retry runs at 10:01. If applied, the second write refreshes the expiration time of the written cells. Identical final values **do not** imply identical lifecycles.
 
-Nếu yêu cầu “hết hạn đúng một giờ sau thời điểm tạo ban đầu”:
+If the requirement is "expire exactly one hour after initial creation":
 
-1. Lưu `expiresAt` nghiệp vụ hoặc trạng thái tạo lần đầu.
-2. Xử lý retry theo idempotency key.
-3. Tính TTL còn lại nếu dùng Cassandra TTL; nhớ đơn vị **giây** và giới hạn hợp lệ.
-4. Đọc/đối soát trạng thái khi kết quả timeout không rõ.
-5. Đừng chỉ đánh dấu statement là idempotent vì payload giống nhau.
+1. Store a business `expiresAt` or initial creation state.
+2. Handle retries via an idempotency key.
+3. Compute remaining TTL when using Cassandra TTL; remember **seconds** and valid bounds.
+4. Read/reconcile state when timeout outcomes are ambiguous.
+5. Do not mark a statement idempotent merely because the payload looks identical.
 
-### 11.3. Tombstone cũng có write timestamp
+### 11.3. Tombstones Also Carry Write Timestamps
 
-Khi bạn xóa cell/row, Cassandra cần ghi nhận dấu xóa để replica không phục hồi lại dữ liệu cũ.
+When you delete a cell/row, Cassandra records a tombstone so replicas do not resurrect old data.
 
 ~~~sql
 DELETE state FROM timestamp_lab
 WHERE id = 33333333-3333-4333-8333-333333333333;
 ~~~
 
-Nếu tombstone có timestamp thắng cell cũ, dữ liệu cũ bị che. Nếu sau đó bạn cố ghi lại với write timestamp **nhỏ hơn tombstone**, ghi mới có thể không xuất hiện.
+If the tombstone's timestamp beats the old cell, the old data is shadowed. If you later try to write again with a write timestamp **smaller than the tombstone**, the new write may not appear.
 
-Nếu một mutation vô tình dùng timestamp rất xa tương lai, cả update và delete về sau có thể bị chi phối. Việc cleanup phải hiểu timestamp của dữ liệu/tombstone, `gc_grace_seconds`, repair, compaction và khả năng zombie data; **không** xóa rồi viết lại bừa trong production.
+If a mutation accidentally used a far-future timestamp, both future updates and deletes can be affected. Cleanup must account for data/tombstone timestamps, `gc_grace_seconds`, repair, compaction, and zombie-data risks; **never** blindly delete and rewrite in production.
 
-### 11.4. Đừng tự dùng timestamp khổng lồ để ép ghi thắng
+### 11.4. Do Not Use Huge Timestamps to Force Writes to Win
 
-Một giải pháp sai khi thấy update không áp dụng như mong đợi:
+A bad workaround when an update fails to take effect:
 
 ~~~text
-"Gửi USING TIMESTAMP 999999999999999999 là chắc chắn thắng!"
+"Just send USING TIMESTAMP 999999999999999999 and it's guaranteed to win!"
 ~~~
 
-Đây là cách tạo một **future timestamp** có thể tiếp tục áp đảo các mutation hợp lệ. Nó làm dữ liệu khó sửa hơn, tăng nguy cơ mâu thuẫn khi delete/TTL/repair và không tạo optimistic locking.
+This creates a **future timestamp** that keeps overshadowing valid mutations. It makes data harder to repair, increases conflict risks around deletes/TTL/repairs, and does not provide optimistic locking.
 
-Cần tìm nguyên nhân: sai đơn vị, clock skew, concurrent writers, LWT thất bại, replay event cũ, hoặc mapper chuyển sai kiểu. Chỉ sửa timestamp khi có runbook được kiểm chứng theo version và phạm vi dữ liệu bị ảnh hưởng.
+Find the root cause: unit mismatch, clock skew, concurrent writers, failed LWT, old event replay, or mapper type misconversion. Repair timestamps only with a runbook verified for your Cassandra version and affected data scope.
 
-## 12. LWT/CAS: khi thứ tự nghiệp vụ quan trọng hơn đồng hồ
+## 12. LWT/CAS: When Business Order Matters More Than Clocks
 
-Nếu dịch vụ cần luật:
+If a service requires the rule:
 
 ~~~text
 CREATED -> PAID -> SHIPPED -> COMPLETED
-         \-> CANCELLED (khi được phép)
+         \-> CANCELLED (when allowed)
 ~~~
 
-thì write timestamp không tự biết trạng thái nào hợp lệ. Dùng mutation có điều kiện:
+then write timestamps cannot enforce valid state transitions by themselves. Use a conditional mutation:
 
 ~~~sql
 UPDATE orders_by_id
@@ -961,9 +961,9 @@ WHERE order_id = ?
 IF status = 'CREATED' AND revision = 1;
 ~~~
 
-Cassandra dùng **lightweight transaction (LWT)** để kiểm tra điều kiện và áp dụng mutation trong phạm vi hỗ trợ.
+Cassandra uses a **lightweight transaction (LWT)** to evaluate the condition and apply the mutation within supported bounds.
 
-Ví dụ driver:
+Driver example:
 
 ~~~java
 PreparedStatement payIfCreated = session.prepare(
@@ -978,35 +978,35 @@ boolean applied = session.execute(
 ).wasApplied();
 
 if (!applied) {
-    // Phân biệt đã PAID, đã CANCELLED, chưa tồn tại,
-    // hoặc một request khác vừa thay đổi state.
+    // Distinguish already PAID, already CANCELLED, missing row,
+    // or another request just changed the state.
 }
 ~~~
 
-Lưu ý:
+Notes:
 
-- `[applied] = false` là kết quả điều kiện không thỏa, không phải luôn là lỗi hạ tầng.
-- Timeout LWT có thể khiến kết quả áp dụng **không rõ** với client; cần xác minh.
-- LWT có chi phí độ trễ/đồng thuận cao hơn write thông thường.
-- Consistency thông thường và **serial consistency** (`SERIAL`/`LOCAL_SERIAL`) là hai thiết lập riêng.
-- Một CAS trên row không tự cung cấp giao dịch ACID end-to-end cho email, message broker, kho hàng và các bảng read model khác.
+- `[applied] = false` means the condition was not met, not necessarily an infrastructure failure.
+- An LWT timeout leaves the outcome **unknown** to the client; verify state before acting.
+- LWT incurs higher latency and consensus cost than regular writes.
+- Regular consistency and **serial consistency** (`SERIAL`/`LOCAL_SERIAL`) are separate settings.
+- A single-row CAS does not provide an end-to-end ACID transaction across emails, message brokers, inventory, or other read-model tables.
 
-**Đặc biệt:** Đừng thiết kế kết hợp tùy tiện `USING TIMESTAMP` với conditional mutation. Cassandra hạn chế/không hỗ trợ custom timestamp trên các câu lệnh điều kiện LWT ở những phiên bản phổ biến, do yêu cầu tính đúng đắn của giao thức đồng thuận. Khi cần CAS, dùng đúng semantics LWT và không cố “ép thắng” bằng timestamp do client tự đặt.
+**Specifically:** never arbitrarily combine `USING TIMESTAMP` with conditional mutations. Cassandra restricts/disallows custom timestamps on LWT conditional statements in mainstream versions due to consensus protocol correctness requirements. When CAS is needed, use proper LWT semantics and do not try to "force a win" with a client-assigned timestamp.
 
-### 12.1. Revision không có sức mạnh nếu chỉ là một field
+### 12.1. A `revision` Field Has No Power on Its Own
 
 ~~~sql
--- Không có IF: revision lớn hơn không tự được ưu tiên.
+-- Without IF: a larger revision does not automatically take precedence.
 UPDATE orders_by_id
 SET status = 'CREATED', revision = 7
 WHERE order_id = ?;
 ~~~
 
-Nếu một writer vừa lưu `revision=8` nhưng mutation `revision=7` về sau nhận write timestamp thắng, Cassandra vẫn có thể đọc ra revision 7. Muốn CAS, phải **so sánh revision trong điều kiện** hoặc đảm bảo thứ tự ghi qua cơ chế khác.
+If one writer just saved `revision=8` while a `revision=7` mutation later gets a winning write timestamp, Cassandra can still return revision 7. For CAS, you must **compare `revision` in the condition** or serialize writes through another mechanism.
 
-## 13. Retry, idempotency và write timestamp
+## 13. Retries, Idempotency, and Write Timestamps
 
-### 13.1. Timeouts có kết quả không rõ
+### 13.1. Timeouts Have Unknown Outcomes
 
 ~~~mermaid
 sequenceDiagram
@@ -1015,69 +1015,69 @@ sequenceDiagram
     participant Cassandra
     API->>Driver: UPDATE state = PAID
     Driver->>Cassandra: Mutation
-    Cassandra->>Cassandra: Đã ghi cell với write timestamp
-    Cassandra--xDriver: Response thất lạc
+    Cassandra->>Cassandra: Cell written with write timestamp
+    Cassandra--xDriver: Response lost
     Driver-->>API: Timeout
-    Note over API,Cassandra: Không chắc ghi có được áp dụng chưa
+    Note over API,Cassandra: Uncertain whether write was applied
     API->>Driver: Retry?
 ~~~
 
-Một lệnh retry có thể:
+A retried command can:
 
-- Được gán write timestamp khác mutation đầu.
-- Tương tác với một writer khác ghi cùng cell trong khoảng đó.
-- Làm TTL mới hơn nếu có TTL.
-- Với counter hoặc list append, tạo side effect lần nữa.
-- Với LWT, trả kết quả điều kiện khác với lần đầu.
+- Receive a different write timestamp than the first mutation.
+- Interleave with another writer mutating the same cell meanwhile.
+- Refresh TTL if TTL is set.
+- Repeat side effects for counters or list appends.
+- Return a different condition outcome for LWT than the initial attempt.
 
-Không mặc định “retry cùng CQL” có nghĩa không có side effect. Cần phân loại loại mutation và thiết kế idempotency ở tầng nghiệp vụ.
+Never assume "retrying the same CQL" has zero side effects. Classify mutation types and design idempotency at the business layer.
 
-### 13.2. Idempotency của driver không tự tạo ordering
+### 13.2. Driver Idempotency Does Not Create Ordering
 
-Java Driver 4.x có `setIdempotent(true/false)` cho statement, ảnh hưởng việc statement có đủ điều kiện retry/speculative execution theo policy hay không. Đánh dấu `true` **không** khiến Cassandra tự so sánh revision hay sửa đồng hồ.
+Java Driver 4.x provides `setIdempotent(true/false)` on statements, controlling whether a statement is eligible for policy-based retries or speculative execution. Marking `true` **does not** make Cassandra compare revisions or fix clocks.
 
 ~~~java
 BoundStatement read = preparedSelect
     .bind(orderId)
     .setIdempotent(true);
 
-// Một câu SELECT thuần không tạo mutation,
-// nên thường phù hợp để retry theo policy.
+// A pure SELECT creates no mutation,
+// so it is usually safe to retry per policy.
 ~~~
 
-Counter increment và append list thường **không lũy đẳng**. Upsert cùng giá trị scalar có thể có kết quả cuối giống nhau trong môi trường không có writer cạnh tranh, nhưng cần xét write timestamp và TTL trước khi khẳng định an toàn.
+Counter increments and list appends are generally **not idempotent**. Upserting the same scalar value may yield the same final result without concurrent writers, yet you must still evaluate write timestamps and TTL before declaring it safe.
 
-### 13.3. Khi replay event lịch sử
+### 13.3. Replaying Historical Events
 
-Có hai chiến lược cần tách rõ:
+Two strategies must be kept distinct:
 
-**Replay với write timestamp hiện tại:** đơn giản về hạ tầng nhưng event cũ có thể thắng state mới của cùng cell nếu không có CAS/order.
+**Replay with current write timestamps:** simpler operationally, but old events can beat newer cell state without CAS/ordering.
 
-**Replay với write timestamp gốc:** có thể giữ độ ưu tiên theo thời gian nguồn, nhưng gặp clock skew, nguồn không đồng bộ và các event có thứ tự nghiệp vụ khác timestamp. Dữ liệu tombstone/TTL cũng cần cân nhắc.
+**Replay with original write timestamps:** can preserve source-time priority, but faces clock skew, unsynchronized sources, and events whose business order differs from timestamps. Tombstones and TTL must also be accounted for.
 
-Không có chiến lược tổng quát đúng cho mọi nghiệp vụ. Nếu event có `sequenceNumber` hoặc `revision` do nguồn tin cậy sinh, có thể dùng một writer tuần tự theo khóa hoặc CAS để quyết định event nào được chấp nhận. `eventTime` chỉ là một tín hiệu, không tự là global order của hệ phân tán.
+No single strategy fits every domain. If events carry an authoritative `sequenceNumber` or `revision`, a single-writer-per-key or CAS can decide which events are accepted. `eventTime` is just one signal, not a global distributed order.
 
-## 14. Consistency level không sửa lỗi đơn vị
+## 14. Consistency Levels Do Not Fix Unit Mistakes
 
-Cassandra hỗ trợ consistency levels như `LOCAL_ONE` và `LOCAL_QUORUM`. Với RF=3 trong một data center, local quorum thường yêu cầu 2 replica phản hồi. Nhưng điều đó **không** thay đổi cách so sánh write timestamp của cell.
+Cassandra supports consistency levels such as `LOCAL_ONE` and `LOCAL_QUORUM`. With RF=3 in one datacenter, local quorum typically requires 2 replicas to respond. That **does not** alter how cell write timestamps are compared.
 
-Ví dụ:
+Example:
 
 ~~~text
-Replica có state='PAID' với writeTs=1_700_000_000_123_000 µs
-Client gửi state='SHIPPED' với writeTs=1_700_000_000_123 µs
+Replica holds state='PAID' with writeTs=1_700_000_000_123_000 µs
+Client sends state='SHIPPED' with writeTs=1_700_000_000_123 µs
 
-Write mới có timestamp quá cũ do nhầm ms/µs.
-Tăng consistency không làm SHIPPED thắng PAID.
+The new write's timestamp is far too old due to an ms/µs mistake.
+Raising consistency will not make SHIPPED beat PAID.
 ~~~
 
-Consistency quyết định tập replica/thời điểm xác nhận; LWW quyết định giá trị thắng khi các mutation cạnh tranh. Để chống ghi trùng/ghi sai state, phải xử lý **tính đúng đắn ở tầng dữ liệu/nghiệp vụ**, không chỉ tăng CL.
+Consistency determines replica participation and acknowledgment; LWW determines the winning value when mutations compete. To prevent duplicate or invalid state writes, fix **correctness at the data/business layer**, not merely by raising CL.
 
-Ngoài ra, nếu một đơn được lưu ở hai bảng `orders_by_id` và `orders_by_customer_month`, đó là **hai read model ứng dụng**. LOCAL_QUORUM không tự đồng bộ chúng; cần write path, projector, revision và đối soát theo thiết kế.
+Moreover, if an order is stored in both `orders_by_id` and `orders_by_customer_month`, those are **two application read models**. `LOCAL_QUORUM` does not keep them synchronized; you need proper write paths, projectors, revisions, and reconciliation by design.
 
-## 15. Thiết kế bảng thời gian và paging đúng
+## 15. Designing Time-Based Tables and Paging Properly
 
-Một nhầm lẫn liên quan: dùng `timestamp` làm clustering key mà không xem xét **độ phân giải milliseconds**.
+A related pitfall is using `timestamp` as a clustering key without accounting for **millisecond resolution**.
 
 ~~~sql
 CREATE TABLE orders_by_customer_month (
@@ -1092,25 +1092,25 @@ CREATE TABLE orders_by_customer_month (
 );
 ~~~
 
-Tại sao thêm `order_id` sau `created_at`?
+Why add `order_id` after `created_at`?
 
-- Nhiều đơn có thể được tạo **trong cùng một millisecond**.
-- Nếu chỉ dùng `created_at` làm clustering key, hai event cùng thời điểm có thể va chạm khóa và upsert vào cùng row logic.
-- `order_id` tạo tie-breaker để mỗi đơn có primary key phân biệt.
-- Cursor keyset cần mốc `(lastCreatedAt, lastOrderId)`, không chỉ một `createdAt`.
-- Khi có nhiều partition/bucket, ứng dụng phải quản lý cursor riêng; Cassandra không có global `ORDER BY`/`OFFSET` tùy ý.
+- Multiple orders can be created **within the same millisecond**.
+- If only `created_at` is used as the clustering key, two events at the same millisecond collide on the key and upsert into the same logical row.
+- `order_id` acts as a tie-breaker so every order has a distinct primary key.
+- Keyset pagination cursors need `(lastCreatedAt, lastOrderId)`, not just `createdAt`.
+- Across multiple partitions/buckets, the application must manage cursors explicitly; Cassandra has no arbitrary global `ORDER BY`/`OFFSET`.
 
-### 15.1. Đơn vị sai có thể tạo partition/bucket sai
+### 15.1. Wrong Units Can Create Wrong Partitions/Buckets
 
-Nếu `month_bucket` được tính bằng cách đọc nhầm microseconds như milliseconds, application có thể:
+If `month_bucket` is computed by misreading microseconds as milliseconds, the application may:
 
-- Ném lỗi vì năm quá xa;
-- Tính tháng/năm sai;
-- Ghi row vào partition không phù hợp;
-- Không tìm được row ở query theo tháng đúng;
-- Khó cleanup vì schema key tạo địa chỉ khác.
+- Throw errors for out-of-range years;
+- Compute the wrong month/year;
+- Write rows into the wrong partition;
+- Fail to find rows when querying the correct month;
+- Struggle to clean up because schema keys map to different locations.
 
-Khi tính bucket, hãy lấy từ một `Instant` đã được xác minh:
+When computing buckets, derive them from a verified `Instant`:
 
 ~~~java
 import java.time.Instant;
@@ -1126,23 +1126,23 @@ String monthBucket = YearMonth.from(
 // "2026-11"
 ~~~
 
-Quyết định bucket theo UTC hoặc múi giờ nghiệp vụ phải được ghi thành contract và **giữ nhất quán giữa write và read**. Không tự thay timezone rồi kỳ vọng mọi partition của dữ liệu cũ tự di chuyển.
+Whether buckets use UTC or a business timezone must be specified in the contract and **kept consistent between writes and reads**. Never change the timezone arbitrarily expecting old partitions to migrate themselves.
 
-### 15.2. timeuuid không phải giải pháp tự động cho mọi độ chính xác
+### 15.2. `timeuuid` Is Not an Automatic Cure-All for Precision
 
-`timeuuid` chứa thành phần thời gian với độ phân giải/format của UUID version 1. Nó hữu ích cho một số mô hình event ordering, nhưng không đồng nghĩa:
+`timeuuid` embeds a time component with UUID version 1 resolution/format. It helps certain event-ordering models, but it does not imply:
 
-- Đồng hồ của mọi writer được đồng bộ tuyệt đối.
-- Một UUID luôn có business ordering đúng.
-- Có thể thay `Instant` hoặc `timestamp` mà không chuyển mapping/schema.
-- Có thể tạo unique ID chỉ từ `System.currentTimeMillis()` mà không xét collision.
-- Một query qua nhiều partition sẽ tự sắp xếp toàn cụm.
+- All writers' clocks are perfectly synchronized.
+- A UUID always reflects true business ordering.
+- You can swap `Instant` or `timestamp` without updating mappings and schema.
+- Unique IDs can be safely derived from `System.currentTimeMillis()` alone without collision handling.
+- Queries spanning multiple partitions sort globally.
 
-Nếu dùng `timeuuid`, đối chiếu khả năng Java Driver/Spring Data mapping và cách sinh ID. Với cột `time`, đơn vị nanoseconds là **nanoseconds trong ngày**, không phải epoch nanoseconds; không dùng kiểu này để lưu write timestamp.
+If using `timeuuid`, verify Java Driver/Spring Data mapping and ID generation. For CQL `time` columns, nanoseconds are **nanoseconds since midnight**, not epoch nanoseconds; never store write timestamps in `time` columns.
 
-## 16. Kiểm thử chuyển đổi đơn vị bằng Java
+## 16. Testing Unit Conversions in Java
 
-Đây là bộ test minh họa dùng JUnit 5. Các phương thức `TimestampUnits.toEpochMicros` và `TimestampUnits.epochMicrosToInstant` là helpers đã định nghĩa ở phần 7.
+Below is an illustrative JUnit 5 test suite. `TimestampUnits.toEpochMicros` and `TimestampUnits.epochMicrosToInstant` are the helpers defined in Section 7.
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1204,49 +1204,49 @@ class TimestampUnitsTest {
 }
 ~~~
 
-**Điểm kiểm tra:** method `toEpochMicros` cố ý dùng `Math.multiplyExact`; test overflow giúp phát hiện sự cố thay vì để số `long` bị wrap thành âm và âm thầm tạo write timestamp quá cũ.
+**Check point:** `toEpochMicros` intentionally uses `Math.multiplyExact`; the overflow test catches failures instead of letting `long` silently wrap negative and create an ultra-old write timestamp.
 
-### 16.1. Test sự khác nhau của CQL timestamp và write timestamp
+### 16.1. Testing the Difference Between CQL `timestamp` and Write Timestamp
 
-Bài test tích hợp trên Cassandra staging/Testcontainers (nếu dự án đã có hạ tầng test) có thể:
+An integration test against staging Cassandra or Testcontainers (where test infrastructure exists) can:
 
-1. Tạo bảng `timestamp_lab` trong keyspace test.
-2. Insert row mới với `observed_at` bằng một ISO time cố định, và `USING TIMESTAMP` bằng microseconds tương ứng.
-3. Query `observed_at` và `WRITETIME(state)`.
-4. Khẳng định `observed_at` được đọc thành `Instant` chính xác tới milliseconds.
-5. Khẳng định `WRITETIME(state)` bằng giá trị microseconds đã gán.
-6. Ghi cùng cell với write timestamp **thấp hơn** và xác minh nó không thắng.
-7. Ghi cùng cell với write timestamp **cao hơn** và xác minh giá trị thắng.
-8. Kiểm tra row khác/ID khác không chịu ảnh hưởng.
-9. Dọn dữ liệu fixture trong môi trường test, không thử trên row production.
+1. Create `timestamp_lab` in a test keyspace.
+2. Insert a new row with `observed_at` set to a fixed ISO time and `USING TIMESTAMP` set to the corresponding microseconds.
+3. Query `observed_at` and `WRITETIME(state)`.
+4. Assert `observed_at` reads back as `Instant` accurate to milliseconds.
+5. Assert `WRITETIME(state)` equals the assigned microseconds.
+6. Write to the same cell with a **lower** write timestamp and verify it does not win.
+7. Write to the same cell with a **higher** write timestamp and verify the winning value.
+8. Verify other rows/IDs remain unaffected.
+9. Clean up test fixtures; never test on production rows.
 
-Cần dùng **ID mới và timestamp được kiểm soát** trong test để tránh dữ liệu cũ/tombstone có timestamp cao làm kết quả sai. Không lấy `Instant.now()` cho mọi assertion cố định vì test có thể chập chờn do clock skew hoặc thời gian thực thi.
+Use **fresh IDs and controlled timestamps** in tests so stale data or high-timestamp tombstones do not skew results. Avoid calling `Instant.now()` for fixed assertions, as tests can flake due to clock skew or execution timing.
 
-### 16.2. Test boundary và hợp đồng API
+### 16.2. Testing Boundaries and API Contracts
 
-Thêm các ca:
+Add test cases for:
 
-| Input | Điều cần xác minh |
+| Input | What to verify |
 | --- | --- |
-| Epoch seconds 10 chữ số | Không vô tình dùng làm milliseconds |
-| Epoch millis 13 chữ số | Cột CQL timestamp nhận đúng thời điểm |
-| Epoch micros 16 chữ số | USING TIMESTAMP và WRITETIME đúng |
-| Epoch nanos 19 chữ số | Không đưa trực tiếp vào microseconds |
-| `Instant` có nanoseconds lẻ | Phần dưới micro/milli bị mất theo đích chuyển |
-| `Instant` trước 1970 | `floorDiv/floorMod` và thời điểm không lệch |
-| Timestamp gần `Long.MAX_VALUE` | Overflow được phát hiện rõ |
-| DTO timezone `+07:00` | Được quy về cùng instant UTC |
-| Hai events cùng millisecond | Clustering tie-breaker vẫn phân biệt row |
-| Client retry sau timeout | Không làm sai state/TTL/counter |
-| Nhiều writers lệch đồng hồ | Không phụ thuộc LWW để bảo đảm business version |
+| 10-digit epoch seconds | Not mistakenly treated as milliseconds |
+| 13-digit epoch millis | CQL `timestamp` column receives the exact instant |
+| 16-digit epoch micros | `USING TIMESTAMP` and `WRITETIME` match |
+| 19-digit epoch nanos | Not passed directly as microseconds |
+| `Instant` with sub-micro nanos | Sub-micro/milli fractions truncated per target |
+| `Instant` before 1970 | `floorDiv/floorMod` and instant do not drift |
+| Timestamp near `Long.MAX_VALUE` | Overflow detected explicitly |
+| DTO timezone `+07:00` | Normalized to the same UTC instant |
+| Two events in the same millisecond | Clustering tie-breaker distinguishes rows |
+| Client retry after timeout | Does not corrupt state/TTL/counters |
+| Multiple writers with skewed clocks | Does not rely on LWW to protect business versions |
 
-Không áp dụng “kiểm tra số chữ số” như quy tắc duy nhất. Một hợp đồng tốt phải biết **đơn vị chuẩn** và parse/validate theo loại request, không suy mơ hồ từ một long.
+Do not rely on "digit-count sniffing" as your sole rule. A solid contract knows the **canonical unit** and parses/validates per request type rather than guessing from a bare `long`.
 
-## 17. Kiểm soát dữ liệu thời gian ở ranh giới HTTP/API
+## 17. Controlling Time Data at HTTP/API Boundaries
 
-### 17.1. Cách biểu diễn an toàn
+### 17.1. Safe Representations
 
-Ưu tiên RFC 3339 / ISO-8601 với offset:
+Prefer RFC 3339 / ISO-8601 with offset:
 
 ~~~json
 {
@@ -1256,7 +1256,7 @@ Không áp dụng “kiểm tra số chữ số” như quy tắc duy nhất. M�
 }
 ~~~
 
-Nếu giao thức bắt buộc dùng epoch number, đặt tên có đơn vị:
+If the protocol requires an epoch number, include the unit in the field name:
 
 ~~~json
 {
@@ -1264,106 +1264,106 @@ Nếu giao thức bắt buộc dùng epoch number, đặt tên có đơn vị:
 }
 ~~~
 
-Giá trị ví dụ ở trên phải được đồng bộ với thời điểm ISO thực tế khi đưa vào test; bản chất contract là **milliseconds**, không phải trường đặt tên chung `timestamp`.
+Example values should match the actual ISO instant in tests; the contract itself is **milliseconds**, not a generic field named `timestamp`.
 
-### 17.2. Một contract rõ ràng
+### 17.2. An Explicit Contract
 
-Tài liệu API nên ghi:
+API documentation should state:
 
 ~~~text
 createdAt:
-  ISO-8601 UTC/offset, parse thành Instant.
+  ISO-8601 UTC/offset, parsed into Instant.
 
 createdAtEpochMillis:
-  long epoch milliseconds, chỉ dùng nếu client không hỗ trợ ISO.
+  long epoch milliseconds, used only if clients cannot send ISO.
 
 writeTimestampMicros:
-  metadata nội bộ, không nhận từ client công khai.
+  internal metadata, never accepted from public clients.
 
 businessRevision:
-  số phiên bản nghiệp vụ, không suy từ Unix timestamp.
+  business version number, not derived from Unix timestamps.
 
 expiresAt:
-  thời điểm hết hạn nghiệp vụ; không đồng nhất với TTL seconds.
+  business expiration time; not identical to TTL seconds.
 ~~~
 
-Nếu cần nhận timestamp từ thiết bị IoT/kết nối ngoài, **không** dùng nó trực tiếp làm mutation timestamp trừ khi hệ thống thực sự muốn quyền điều khiển conflict resolution theo thời điểm thiết bị. Dữ liệu không tin cậy có thể gửi timestamp tương lai làm biến dạng state.
+If accepting timestamps from IoT devices or external integrations, **do not** use them directly as mutation timestamps unless the system intentionally delegates conflict resolution to device clocks. Untrusted clients can send future timestamps and corrupt state.
 
-### 17.3. Validation dựa trên miền thời gian
+### 17.3. Domain-Based Time Validation
 
-Đối với `createdAt` của đơn hàng “bình thường”, có thể kiểm tra nó nằm trong khoảng hợp lý quanh thời điểm server, chẳng hạn một cửa sổ do nghiệp vụ định nghĩa. Nhưng:
+For "normal" order `createdAt` values, you can validate that the value falls within a reasonable window around server time as defined by business rules. However:
 
-- Không áp dụng cửa sổ vài phút cho dữ liệu lịch sử/backfill.
-- Không sửa timestamp bị lỗi bằng cách âm thầm thay bằng `Instant.now()` nếu nguồn cần audit.
-- Ghi nhận nguồn, đơn vị đầu vào, transformation và trace ID để điều tra.
-- Giữ contract phiên bản cho event schema khi chuyển từ milliseconds sang microseconds.
-- Xem xét người dùng ở nhiều timezone và thay đổi daylight saving time ở những khu vực có DST.
+- Do not enforce a narrow multi-minute window on historical/backfill ingestion.
+- Do not silently replace an invalid timestamp with `Instant.now()` if the source requires auditing.
+- Record the source, input unit, transformation, and trace ID for investigation.
+- Version event schemas whenever transitioning between milliseconds and microseconds.
+- Account for users across timezones and Daylight Saving Time (DST) transitions in affected regions.
 
-## 18. Chẩn đoán lỗi trong production
+## 18. Diagnosing Production Issues
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | Investigation step |
 | --- | --- | --- |
-| Ngày trong UI rơi về tháng 1/1970 | Milliseconds bị hiểu là microseconds hoặc epoch seconds bị hiểu thành ms | Kiểm tra unit ở API/mapper/driver |
-| Thời gian nhảy rất xa tương lai | Micro/nano bị hiểu thành milliseconds hoặc microseconds | Kiểm tra số chữ số, Instant conversion |
-| UPDATE thành công nhưng state không đổi | Write timestamp mới thấp hơn cell hiện có | Query `WRITETIME(state)`, phát hiện lỗi đơn vị/clock |
-| State cũ ghi đè state mới | Retry/replay với timestamp lớn hơn, writer clock lệch | Theo dõi request ID, revision, source timestamp |
-| DELETE xong dữ liệu có vẻ quay lại | Tombstone/timestamp/repair hoặc writer cũ | Điều tra timestamp và lifecycle, tránh sửa bừa |
-| `updated_at` mới hơn `WRITETIME` | Chúng là hai ngữ nghĩa và đơn vị khác nhau; có thể bị lưu thủ công | So sánh sau khi quy đổi đúng đơn vị |
-| Query chậm do clock/time | Không nhất thiết do timestamp; có thể sai partition/bucket | Kiểm tra schema, clustering và paging |
-| TTL quá dài/nhanh hết | TTL nhầm mili giây với giây hoặc retry làm mới | Kiểm tra `USING TTL` và `TTL(column)` |
-| Hai events cùng thời điểm bị ghi đè | Clustering key chỉ dùng timestamp milliseconds | Thêm event ID/tie-breaker |
-| Quorum vẫn trả dữ liệu nghiệp vụ cũ | LWW/clock skew hoặc read model chưa đồng bộ | Phân biệt replica CL với CAS/projection |
-| `Instant` đọc lại mất nanoseconds | CQL timestamp chỉ giữ milliseconds | Xác nhận schema/type và kỳ vọng test |
-| Timestamp parse sai timezone | Chuỗi thiếu offset hoặc parse `LocalDateTime` sai zone | Dùng ISO-8601 có zone, parse thành Instant |
+| UI dates fall back to January 1970 | Milliseconds treated as microseconds, or epoch seconds as ms | Check units in API/mapper/driver |
+| Dates jump far into the future | Micros/nanos treated as milliseconds or microseconds | Check digit counts and `Instant` conversions |
+| UPDATE succeeds yet state does not change | New write timestamp is lower than existing cell | Query `WRITETIME(state)`; check unit/clock bugs |
+| Old state overwrites new state | Retry/replay with larger timestamp, writer clock skew | Trace request ID, revision, source timestamp |
+| Deleted data appears to come back | Tombstone/timestamp/repair or stale writer | Investigate timestamps and lifecycle; avoid ad-hoc fixes |
+| `updated_at` is newer than `WRITETIME` | Different semantics and units; possibly set manually | Compare after converting to matching units |
+| Slow queries related to time/clocks | Not necessarily timestamps; possibly bad partition/bucket | Inspect schema, clustering, and paging |
+| TTL lasts too long or expires too fast | TTL confused ms with seconds, or retries refreshed it | Check `USING TTL` and `TTL(column)` |
+| Two events at same time overwrite each other | Clustering key uses only millisecond timestamp | Add event ID/tie-breaker |
+| Quorum still returns stale business data | LWW/clock skew or lagging read model | Separate replica CL from CAS/projection |
+| Read-back `Instant` loses nanoseconds | CQL `timestamp` stores only milliseconds | Confirm schema/type and test expectations |
+| Timestamp parsed with wrong timezone | String missing offset or `LocalDateTime` parsed in wrong zone | Use offset-aware ISO-8601 and parse to `Instant` |
 
-### 18.1. Runbook điều tra một cell không cập nhật
+### 18.1. Runbook for Investigating an Un-Updating Cell
 
-1. Xác định **primary key** chính xác và cột bị ảnh hưởng.
-2. Đọc giá trị hiện tại cùng `WRITETIME(column)` trong một query có partition key đúng.
-3. Kiểm tra mutation được gửi: `USING TIMESTAMP`, driver request timestamp, nguồn dữ liệu và đơn vị.
-4. So sánh số microseconds hiện tại với request định ghi.
-5. Kiểm tra client clocks, NTP offset và timestamp generator.
-6. Xem retry/timeouts, có writer khác cùng key và có LWT/CAS không.
-7. Kiểm tra cột liên quan có TTL, tombstone hay mutation đồng thời không.
-8. Nếu xử lý nhiều bảng, xác định vấn đề thuộc **cùng cell**, **các replica**, hay **read model khác**.
-9. Tắt nguồn tạo timestamp sai trước khi sửa dữ liệu.
-10. Chọn quy trình phục hồi trên môi trường kiểm soát, đo sau khi thực hiện.
+1. Identify the exact **primary key** and affected column.
+2. Read the current value together with `WRITETIME(column)` in one query with the exact partition key.
+3. Inspect the sent mutation: `USING TIMESTAMP`, driver request timestamp, data source, and units.
+4. Compare current microseconds against the request's intended write timestamp.
+5. Check client clocks, NTP offsets, and timestamp generators.
+6. Inspect retries/timeouts, competing writers on the same key, and any LWT/CAS usage.
+7. Check whether the column has TTL, tombstones, or concurrent mutations.
+8. When multiple tables are involved, isolate whether the issue is in **the same cell**, **replicas**, or **another read model**.
+9. Disable the faulty timestamp source before repairing data.
+10. Execute recovery in a controlled manner and measure afterward.
 
-### 18.2. Những chỉ số đáng theo dõi
+### 18.2. Metrics Worth Tracking
 
-- Đồng bộ đồng hồ và offset NTP/chrony của node/hosts.
-- Driver request timeout, write timeout, unavailable, retry/speculative executions.
-- Read/write latency p95/p99, CPU, disk I/O, compaction và pending tasks.
-- Tỷ lệ CAS `[applied]=false` cho chuyển trạng thái.
-- Số mutation bị phát hiện có write timestamp quá cũ/tương lai so với policy.
-- Chênh lệch giữa `eventTime`, `ingestTime` và `processedAt` ở stream.
-- Projection lag giữa các bảng denormalized.
-- Tombstone/TTL metrics và bất thường ở partition/time bucket.
+- Clock sync health and NTP/chrony offsets across nodes and hosts.
+- Driver request timeouts, write timeouts, unavailable errors, retries, and speculative executions.
+- Read/write latency p95/p99, CPU, disk I/O, compaction, and pending tasks.
+- CAS `[applied]=false` rate for state transitions.
+- Count of mutations detected with write timestamps too far in the past/future relative to policy.
+- Lag between `eventTime`, `ingestTime`, and `processedAt` in streams.
+- Projection lag across denormalized tables.
+- Tombstone/TTL metrics and anomalies in partitions or time buckets.
 
-Không xuất mọi write timestamp/cursor hoặc dữ liệu nhạy cảm vào log công khai. Khi cần debug, log request ID, key đã ẩn danh hóa theo chính sách, loại đơn vị và chênh lệch hữu ích.
+Do not dump every write timestamp/cursor or sensitive payload into public logs. When debugging, log request IDs, keys anonymized per policy, unit types, and meaningful deltas.
 
-## 19. Bài thực hành: hệ thống đơn hàng có hai nguồn sự kiện
+## 19. Case Study: Order System with Two Event Sources
 
-### 19.1. Đề bài
+### 19.1. Problem Statement
 
-Ứng dụng nhận trạng thái đơn hàng từ:
+An application receives order status updates from:
 
-- Payment service: phát event `PAID`.
-- Shipping service: phát event `SHIPPED`.
-- Retry queue: có thể phát lại event cũ sau timeout.
+- Payment service: emits `PAID`.
+- Shipping service: emits `SHIPPED`.
+- Retry queue: may replay old events after timeouts.
 
-Một bảng chứa `orders_by_id(order_id, created_at timestamp, status text, revision bigint)`. Yêu cầu:
+A table stores `orders_by_id(order_id, created_at timestamp, status text, revision bigint)`. Requirements:
 
-1. Không cho trạng thái quay lùi từ `SHIPPED` thành `PAID`.
-2. Không nhầm `created_at` epoch millis với mutation write timestamp micros.
-3. Có thể replay event và truy vấn lịch sử phục vụ audit.
-4. Không tạo một partition vô hạn chỉ vì ghi log theo một ID.
-5. API trả kết quả ổn định khi client ở múi giờ khác.
+1. Never allow status to regress from `SHIPPED` back to `PAID`.
+2. Never confuse `created_at` epoch millis with mutation write timestamp micros.
+3. Support event replay and history queries for auditing.
+4. Avoid creating an unbounded partition by logging solely under one ID.
+5. Return consistent API timestamps across client timezones.
 
-### 19.2. Phân tích cách làm sai
+### 19.2. Analysis of Wrong Approaches
 
 ~~~java
-// SAI: eventTimeMillis (ms) bị dùng trực tiếp cho USING TIMESTAMP (µs).
+// WRONG: eventTimeMillis (ms) passed directly to USING TIMESTAMP (µs).
 long mutationTimestamp = event.getEventTimeMillis();
 
 session.execute(prepared.bind(
@@ -1373,160 +1373,159 @@ session.execute(prepared.bind(
 ));
 ~~~
 
-Lỗi này có thể làm mutation mới thua mọi cell đã ghi với microseconds đúng. Một lỗi khác:
+This bug makes new mutations lose to any cell written with proper microseconds. Another mistake:
 
 ~~~java
-// NGUY HIỂM: dùng thời gian xử lý hiện tại để cưỡng ép thắng
-// mà không kiểm tra revision, event cũ được replay có thể ghi đè.
+// DANGEROUS: using current processing time to force a win
+// without checking revision; a replayed old event can overwrite newer state.
 long mutationTimestamp = TimestampUnits.toEpochMicros(Instant.now());
 ~~~
 
-Đơn vị đã đúng nhưng semantics nghiệp vụ **vẫn có thể sai**. Correct unit là cần thiết, không đủ cho event ordering.
+The unit is now correct, yet business semantics **can still break**. Right units are necessary, not sufficient, for event ordering.
 
-### 19.3. Hướng xử lý đề xuất
+### 19.3. Recommended Design
 
-1. `eventTime` lưu thành CQL `timestamp` để biểu diễn thời điểm nghiệp vụ.
-2. `revision` hoặc sequence từ nguồn tin cậy dùng để quyết định transition.
-3. Dùng LWT `IF revision = ? AND status = ?` hoặc writer tuần tự theo `order_id` khi cần bất biến mạnh.
-4. Không tự đặt `USING TIMESTAMP` trừ đường replay có protocol được thiết kế và kiểm chứng.
-5. Với event log, lưu từng event có `event_id` riêng trong bảng `events_by_order_bucket`, partition theo order/bucket, clustering theo thời gian/event ID.
-6. Dedupe bằng `event_id` hoặc idempotency key, không dùng “gửi hai lần với cùng mili giây chắc chắn là một event”.
-7. Định nghĩa quy trình reconcile khi ghi Cassandra thành công nhưng phát sự kiện downstream thất bại.
-8. Xuất ISO-8601/UTC và để UI chuyển sang timezone người dùng.
+1. Store `eventTime` in a CQL `timestamp` column to represent business time.
+2. Use `revision` or an authoritative sequence to govern transitions.
+3. Use LWT `IF revision = ? AND status = ?` or a single-writer-per-`order_id` coordinator when strong invariants are needed.
+4. Do not set `USING TIMESTAMP` manually except on replay paths with a designed and verified protocol.
+5. For event logs, store each event with its own `event_id` in `events_by_order_bucket`, partitioned by order/bucket and clustered by time/event ID.
+6. Deduplicate using `event_id` or an idempotency key rather than assuming "two requests in the same millisecond must be the same event."
+7. Define a reconciliation workflow when Cassandra writes succeed but downstream event publishing fails.
+8. Expose ISO-8601/UTC and let the UI convert to user timezones.
 
-### 19.4. Ma trận test
+### 19.4. Test Matrix
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expected behavior |
 | --- | --- |
-| Event PAID revision 2 đến trước SHIPPED revision 3 | Cả hai được xử lý theo thứ tự phù hợp |
-| SHIPPED revision 3 đến trước PAID revision 2 | PAID cũ không làm lùi trạng thái |
-| PAID revision 2 được retry | Không phát side effect mới/trùng |
-| Client gửi milliseconds vào write micros | Validation/test phát hiện lỗi |
-| Worker clock nhanh hơn một phút | Không thể chỉ dựa vào LWW để quyết định business revision |
-| Event có timestamp nanoseconds | Chuyển đúng µs khi cần, không gửi raw ns |
-| Hai event trong cùng millisecond | `event_id`/tie-breaker ngăn va chạm row |
-| Timeout sau LWT | Đọc lại trạng thái và phân biệt đã áp dụng/chưa áp dụng |
-| Nhiều replica ở LOCAL_QUORUM | Quorum không thay thế CAS theo revision |
-| Lưu Instant có .123456789 | CQL timestamp đọc lại .123Z đúng kỳ vọng |
-| Timestamp âm trước epoch | Chuyển bằng floorDiv/floorMod |
-| Event replay lịch sử | Có policy rõ giữa eventTime, mutationTs và thứ tự nghiệp vụ |
+| PAID revision 2 arrives before SHIPPED revision 3 | Both processed in proper order |
+| SHIPPED revision 3 arrives before PAID revision 2 | Stale PAID does not regress status |
+| PAID revision 2 is retried | No duplicate/new side effects |
+| Client sends milliseconds for write micros | Validation/tests catch the error |
+| Worker clock runs one minute fast | Does not rely solely on LWW to guard business revision |
+| Event carries nanosecond timestamp | Converted cleanly to µs when needed; raw ns never sent |
+| Two events in the same millisecond | `event_id`/tie-breaker prevents row collision |
+| Timeout after LWT | Re-read state and distinguish applied vs not applied |
+| Multiple replicas under LOCAL_QUORUM | Quorum does not replace revision-based CAS |
+| Saving Instant with .123456789 | CQL timestamp reads back .123Z as expected |
+| Negative pre-epoch timestamp | Converted using `floorDiv`/`floorMod` |
+| Historical event replay | Clear policy separating eventTime, mutationTs, and business order |
 
-## 20. Các sai lầm phổ biến cần tránh
+## 20. Common Mistakes to Avoid
 
-| Nhận định sai | Thực tế |
+| Misconception | Reality |
 | --- | --- |
-| “CQL timestamp và USING TIMESTAMP là cùng đơn vị.” | Cột `timestamp` dùng **ms**, write timestamp dùng **µs** |
-| “WRITETIME trả milliseconds vì tên là timestamp.” | `WRITETIME` trả **microseconds** |
-| “Instant có nano nên Cassandra giữ nano.” | CQL `timestamp` lưu độ phân giải **milliseconds** |
-| “Instant.getNano() là epoch nanoseconds.” | Nó chỉ là phần nanosecond **trong giây** |
-| “System.nanoTime() phù hợp cho USING TIMESTAMP.” | Đồng hồ monotonic tương đối, không phải epoch timestamp |
-| “Long 13 chữ số đưa được vào USING TIMESTAMP.” | Nếu là epoch millis sẽ bị hiểu sai thành microseconds |
-| “Long 16 chữ số có thể đưa vào Instant.ofEpochMilli.” | Nếu là epoch micros, phải đổi đơn vị trước |
-| “Timestamp lớn luôn nghĩa là sự kiện mới.” | Clock skew/replay có thể làm timestamp và business order khác nhau |
-| “updated_at quyết định xung đột cell.” | Nó là giá trị dữ liệu, write timestamp mới tham gia LWW |
-| “Repository.save luôn bảo vệ revision cao hơn.” | Upsert không tự thực thi CAS/optimistic version check |
-| “LOCAL_QUORUM sửa được ghi sai đơn vị.” | CL chỉ điều khiển replica confirmations |
-| “TTL có đơn vị milliseconds giống cột timestamp.” | TTL dùng **giây** |
-| “Gửi lại INSERT TTL là hoàn toàn lũy đẳng.” | Có thể kéo dài hạn sống của cell |
-| “Hai bản ghi cùng millisecond không sao khi khóa chỉ là timestamp.” | Có thể va chạm primary key, cần tie-breaker |
-| “Hai lần write cùng timestamp, lệnh sau chắc thắng.” | Có tie-breaker theo Cassandra, không phải thứ tự request |
-| “Sửa timestamp tương lai bằng timestamp lớn hơn nữa.” | Có thể làm dữ liệu càng khó phục hồi |
-| “Đọc WRITETIME mọi cột đều được.” | Có giới hạn với primary key/kiểu cột/phiên bản |
-| “Dữ liệu thời gian chỉ là vấn đề UI.” | Sai đơn vị ảnh hưởng conflict resolution, TTL và integrity |
+| "CQL `timestamp` and `USING TIMESTAMP` use the same unit." | `timestamp` columns use **ms**; write timestamps use **µs** |
+| "`WRITETIME` returns milliseconds because it's named time." | `WRITETIME` returns **microseconds** |
+| "`Instant` has nanos so Cassandra keeps nanos." | CQL `timestamp` stores **millisecond** resolution |
+| "`Instant.getNano()` is epoch nanoseconds." | It is only the nanosecond fraction **within the second** |
+| "`System.nanoTime()` works for `USING TIMESTAMP`." | Relative monotonic clock, not an epoch timestamp |
+| "Any 13-digit `long` fits `USING TIMESTAMP`." | If it is epoch millis, it gets misread as microseconds |
+| "Any 16-digit `long` fits `Instant.ofEpochMilli`." | If it is epoch micros, convert units first |
+| "A larger timestamp always means a newer event." | Clock skew/replays can separate timestamps from business order |
+| "`updated_at` resolves cell conflicts." | It is data; only the write timestamp drives LWW |
+| "`Repository.save` always protects higher revisions." | Upserts do not run CAS/optimistic version checks |
+| "`LOCAL_QUORUM` fixes wrong-unit writes." | CL only controls replica confirmations |
+| "TTL uses milliseconds like `timestamp` columns." | TTL uses **seconds** |
+| "Resending an `INSERT` with TTL is completely idempotent." | It can extend the cell's lifetime |
+| "Two records in the same ms are fine with timestamp-only clustering." | Primary keys can collide; add a tie-breaker |
+| "With equal timestamps, the second write always wins." | Cassandra applies tie-breakers, not request order |
+| "Fix a future timestamp by writing an even larger one." | Makes the data even harder to recover |
+| "`WRITETIME` can be read on every column." | Restricted on primary keys / certain types / versions |
+| "Time representation is only a UI concern." | Wrong units break conflict resolution, TTL, and integrity |
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-Check Questions
 
-**Câu 1.** Cột CQL `timestamp` và `USING TIMESTAMP` dùng những đơn vị gì?
+**Q1.** What units do a CQL `timestamp` column and `USING TIMESTAMP` use?
 
-*Đáp án:* CQL `timestamp` biểu diễn milliseconds; `USING TIMESTAMP` dùng microseconds.
+*Answer:* CQL `timestamp` represents milliseconds; `USING TIMESTAMP` uses microseconds.
 
-**Câu 2.** Giá trị `1700000000123` là milliseconds; phải chuyển thế nào để dùng làm write timestamp?
+**Q2.** `1700000000123` is in milliseconds; how must it be converted for a write timestamp?
 
-*Đáp án:* Nhân 1.000 có kiểm soát overflow → `1700000000123000` microseconds.
+*Answer:* Multiply by 1,000 with overflow checks -> `1700000000123000` microseconds.
 
-**Câu 3.** Tại sao `Instant.getNano()` không thể cộng thẳng vào `getEpochSecond() * 1_000_000`?
+**Q3.** Why can't `Instant.getNano()` be added directly to `getEpochSecond() * 1_000_000`?
 
-*Gợi ý:* Một vế là microseconds, vế kia nanoseconds.
+*Hint:* One term is microseconds while the other is nanoseconds.
 
-**Câu 4.** `WRITETIME(status)` có bằng giá trị `updated_at timestamp` không?
+**Q4.** Does `WRITETIME(status)` equal the `updated_at timestamp` value?
 
-*Gợi ý:* Không bắt buộc. Một cái metadata ghi cell (µs), một cái data nghiệp vụ (ms).
+*Hint:* Not necessarily. One is cell write metadata (µs), and the other is business data (ms).
 
-**Câu 5.** Vì sao hai events cùng millisecond có thể đè nhau nếu chỉ dùng timestamp làm clustering key?
+**Q5.** Why can two events in the same millisecond overwrite each other if only the timestamp is used as the clustering key?
 
-*Gợi ý:* Cùng primary key logic; cần event ID/tie-breaker.
+*Hint:* Same logical primary key; an event ID/tie-breaker is needed.
 
-**Câu 6.** Với `micros = -1`, thời điểm ISO-8601 đúng là gì?
+**Q6.** For `micros = -1`, what is the exact ISO-8601 instant?
 
-*Đáp án:* `1969-12-31T23:59:59.999999Z`.
+*Answer:* `1969-12-31T23:59:59.999999Z`.
 
-**Câu 7.** Nếu retry event revision 7 sau event revision 8, việc dùng write timestamp hiện tại có đủ an toàn không?
+**Q7.** If retrying a revision-7 event after a revision-8 event, is using the current write timestamp safe?
 
-*Đáp án:* Không. Event cũ có thể thắng; dùng CAS/ordering theo revision.
+*Answer:* No. The older event could win; use CAS/ordering by revision.
 
-**Câu 8.** `USING TTL 3600` nghĩa là gì?
+**Q8.** What does `USING TTL 3600` mean?
 
-*Đáp án:* 3.600 **giây**, tức một giờ, không phải milliseconds.
+*Answer:* 3,600 **seconds** (one hour), not milliseconds.
 
-**Câu 9.** `System.nanoTime()` có thể dùng làm epoch microseconds sau khi chia 1.000 không?
+**Q9.** Can `System.nanoTime()` be used as epoch microseconds after dividing by 1,000?
 
-*Đáp án:* Không, vì không có origin Unix epoch.
+*Answer:* No, because it has no Unix epoch origin.
 
-**Câu 10.** Một write timestamp sai quá xa tương lai có thể ảnh hưởng gì?
+**Q10.** What impact can a buggy far-future write timestamp cause?
 
-*Gợi ý:* Những mutation đúng giờ sau đó có timestamp nhỏ hơn và không thắng.
+*Hint:* Subsequent on-time mutations have smaller timestamps and fail to win.
 
-**Câu 11.** Vì sao `LOCAL_QUORUM` không giúp sửa clock skew giữa các writer?
+**Q11.** Why doesn't `LOCAL_QUORUM` fix clock skew between writers?
 
-*Gợi ý:* CL không thay LWW conflict resolution hay business CAS.
+*Hint:* CL does not replace LWW conflict resolution or business CAS.
 
-**Câu 12.** Tại sao nên tách `eventTime`, `ingestTime` và `writeTimestampMicros`?
+**Q12.** Why should you separate `eventTime`, `ingestTime`, and `writeTimestampMicros`?
 
-*Gợi ý:* Chúng là các mốc có nguồn và ý nghĩa riêng.
+*Hint:* They represent distinct milestones with different origins and meanings.
 
-**Câu 13.** Java `Instant.parse("2026-11-25T10:00:00.123456789Z")` lưu vào CQL timestamp rồi đọc lại còn gì?
+**Q13.** If Java `Instant.parse("2026-11-25T10:00:00.123456789Z")` is saved to a CQL `timestamp` and read back, what remains?
 
-*Đáp án:* Độ chính xác tối đa milliseconds, tức `...00.123Z`.
+*Answer:* Millisecond precision at most, i.e., `...00.123Z`.
 
-**Câu 14.** Vì sao không dùng timestamp cực lớn để giải quyết update không thay đổi?
+**Q14.** Why shouldn't you use an enormous timestamp to fix an update that didn't take effect?
 
-*Gợi ý:* Future timestamp có thể làm mọi mutation hợp lệ về sau thua.
+*Hint:* A future timestamp can cause all subsequent valid mutations to lose.
 
-## 22. Checklist trước khi triển khai production
+## 22. Pre-Production Checklist
 
-- **Đơn vị:** Đặt tên biến/API rõ `EpochMillis`, `EpochMicros` và `Instant`; tránh `long timestamp` mơ hồ.
-- **Giá trị CQL:** `timestamp` lưu milliseconds; write metadata `USING TIMESTAMP`/`WRITETIME` là microseconds.
-- **TTL:** `USING TTL`/`TTL(column)` tính bằng giây, khác cả hai đơn vị trên.
-- **Chuyển đổi:** Dùng `Math.multiplyExact`, `Math.addExact`, `floorDiv`/`floorMod` và test trước epoch.
-- **Độ chính xác:** Không kỳ vọng CQL timestamp giữ lại nanos; xác định precision trong contract.
-- **Timezone:** API dùng ISO-8601 có `Z` hoặc offset; tính bucket theo timezone đã chốt.
-- **Nguồn sự thật:** Phân biệt event time, ingest time, mutation timestamp và business revision.
-- **Clock sync:** Giám sát NTP/chrony, clock offset và nhiều writer ở các DC.
-- **LWW:** Biết xung đột giải quyết theo cell/write timestamp, không theo thứ tự response.
-- **CAS:** Dùng điều kiện LWT/revision hoặc writer ordering khi bất biến nghiệp vụ yêu cầu.
-- **Retry:** Không retry mù counter, list append, TTL hoặc state transition cạnh tranh.
-- **Tombstone:** Xóa/TTL có metadata; tránh custom timestamp cực lớn hoặc sửa không kiểm chứng.
-- **Spring Data:** Auditing fields là data, không tự điều khiển write timestamp.
-- **Query design:** Partition key, clustering tie-breaker, bucket và paging theo access pattern.
-- **Validation:** Giới hạn timestamp từ nguồn không tin cậy; không cho client chỉnh metadata ghi tùy ý.
-- **Observability:** Theo dõi writeTs bất thường, CAS failures, lag, timeout và per-cell debug có kiểm soát.
-- **Kiểm thử:** Unit test conversion + integration test CQL/WRITETIME + concurrency/replay cases.
-- **Rollback:** Trước khi sửa timestamp sai trong production phải có runbook theo version và đối soát replicas.
+- **Units:** Name variables/APIs explicitly as `EpochMillis`, `EpochMicros`, and `Instant`; avoid ambiguous `long timestamp`.
+- **CQL values:** `timestamp` stores milliseconds; write metadata `USING TIMESTAMP`/`WRITETIME` uses microseconds.
+- **TTL:** `USING TTL`/`TTL(column)` uses seconds, distinct from both units above.
+- **Conversions:** Use `Math.multiplyExact`, `Math.addExact`, `floorDiv`/`floorMod`, and test pre-epoch instants.
+- **Precision:** Do not expect CQL `timestamp` to retain nanoseconds; document precision in contracts.
+- **Timezones:** APIs use ISO-8601 with `Z` or offset; compute buckets in a fixed, agreed timezone.
+- **Source of truth:** Separate event time, ingest time, mutation timestamp, and business revision.
+- **Clock sync:** Monitor NTP/chrony, clock offsets, and multi-writer DCs.
+- **LWW:** Understand conflicts resolve per cell/write timestamp, not by response order.
+- **CAS:** Use LWT/revision conditions or serialized writers whenever business invariants require them.
+- **Retries:** Never blindly retry counters, list appends, TTLs, or competing state transitions.
+- **Tombstones:** Deletes/TTLs carry metadata; avoid huge custom timestamps or unverified repairs.
+- **Spring Data:** Auditing fields are data and do not control write timestamps.
+- **Query design:** Match partition keys, clustering tie-breakers, buckets, and paging to access patterns.
+- **Validation:** Bound timestamps from untrusted sources; never let clients control write metadata arbitrarily.
+- **Observability:** Track abnormal write timestamps, CAS failures, lag, timeouts, and controlled per-cell diagnostics.
+- **Testing:** Unit tests for conversions + integration tests for CQL/`WRITETIME` + concurrency/replay cases.
+- **Rollback:** Before repairing bad timestamps in production, prepare a version-verified runbook and replica checks.
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Cassandra — CQL Data Types](https://cassandra.apache.org/doc/latest/cassandra/developing/cql/types.html): kiểu `timestamp`, `date`, `time`, `timeuuid` và các loại dữ liệu liên quan.
-- [Apache Cassandra — CQL Reference](https://cassandra.apache.org/doc/latest/cassandra/developing/cql/index.html): `USING TIMESTAMP`, `WRITETIME`, `TTL` và conditional updates.
-- [Apache Cassandra — Architecture](https://cassandra.apache.org/doc/latest/cassandra/architecture/): replication, timestamp conflict resolution, compaction, tombstone và consistency.
-- [Apache Cassandra Java Driver 4.x](https://apache.github.io/cassandra-java-driver/): bind values, timestamp generator, prepared statements, row mapping và request configuration.
-- [Spring Data Cassandra Reference](https://docs.spring.io/spring-data/cassandra/reference/): entity mapping, `CassandraTemplate`, repository, auditing và CQL operations.
-- [Java SE — Instant API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/time/Instant.html): `getEpochSecond`, `getNano`, `toEpochMilli` và biểu diễn thời điểm.
+- [Apache Cassandra — CQL Data Types](https://cassandra.apache.org/doc/latest/cassandra/developing/cql/types.html): `timestamp`, `date`, `time`, `timeuuid`, and related data types.
+- [Apache Cassandra — CQL Reference](https://cassandra.apache.org/doc/latest/cassandra/developing/cql/index.html): `USING TIMESTAMP`, `WRITETIME`, `TTL`, and conditional updates.
+- [Apache Cassandra — Architecture](https://cassandra.apache.org/doc/latest/cassandra/architecture/): replication, timestamp conflict resolution, compaction, tombstones, and consistency.
+- [Apache Cassandra Java Driver 4.x](https://apache.github.io/cassandra-java-driver/): bind values, timestamp generators, prepared statements, row mapping, and request configuration.
+- [Spring Data Cassandra Reference](https://docs.spring.io/spring-data/cassandra/reference/): entity mapping, `CassandraTemplate`, repositories, auditing, and CQL operations.
+- [Java SE — Instant API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/time/Instant.html): `getEpochSecond`, `getNano`, `toEpochMilli`, and instant representation.
 
-## Kết luận
+## Conclusion
 
-Trong Apache Cassandra, từ “timestamp” có **ít nhất hai nghĩa quan trọng**: giá trị kiểu CQL `timestamp` là thời điểm lưu bằng **milliseconds**, còn write timestamp dùng trong `USING TIMESTAMP` và `WRITETIME` là **microseconds** để phân xử mutation. Java `Instant` lại biểu diễn thời điểm bằng giây và phần nanosecond. Nhầm ba đơn vị này có thể đưa dữ liệu về năm 1970, tạo timestamp tương lai hoặc khiến một UPDATE thành công về mặt request nhưng không thay đổi giá trị quan sát được.
+In Apache Cassandra, the word "timestamp" has **at least two critical meanings**: a CQL `timestamp` column stores a point in time in **milliseconds**, while the write timestamp used in `USING TIMESTAMP` and `WRITETIME` is in **microseconds** for arbitrating mutations. Java `Instant`, meanwhile, represents time using seconds and a nanosecond fraction. Confusing these three units can send dates back to 1970, produce future timestamps, or cause an `UPDATE` to succeed at the request level without changing observed data.
 
-Với **SPRING_DATA_CASSANDRA**, hãy thiết kế hợp đồng thời gian tường minh, chuyển đổi bằng các helper có kiểm soát overflow, dùng `Instant` đúng độ chính xác của CQL, và **không coi auditing field hay consistency level là giải pháp giải quyết xung đột**. Khi nghiệp vụ cần thứ tự chuyển trạng thái, dùng revision/CAS hoặc writer coordination; khi cần replay và retry, phân biệt event time, write timestamp, TTL và tombstone. Chỉ khi kết hợp hiểu biết về đơn vị, partition key, paging, replication và quan sát vận hành, ứng dụng Spring Data Cassandra mới giữ được tính đúng đắn trong hệ thống phân tán.
-
+With **SPRING_DATA_CASSANDRA**, define explicit time contracts, convert using overflow-safe helpers, align `Instant` usage with CQL precision, and **never treat auditing fields or consistency levels as conflict-resolution mechanisms**. When business rules require ordered state transitions, use revisions/CAS or writer coordination; when handling replays and retries, separate event time, write timestamps, TTL, and tombstones. Only by combining solid unit handling, partition keys, paging, replication awareness, and operational observability will a Spring Data Cassandra application remain correct in a distributed system.
 
 

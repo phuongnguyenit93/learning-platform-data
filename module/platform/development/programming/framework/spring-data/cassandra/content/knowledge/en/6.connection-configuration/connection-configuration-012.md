@@ -1,72 +1,72 @@
-# Đóng session theo vòng đời Spring ApplicationContext
+# Closing a session with the Spring ApplicationContext lifecycle
 
-Trong ứng dụng **Spring Data Cassandra**, `CqlSession` là đối tượng trung tâm kết nối tới Apache Cassandra. `CassandraRepository`, `CassandraTemplate` và các truy vấn CQL phía dưới dùng session này để gửi yêu cầu tới cluster. Khi ứng dụng khởi động, session phải được tạo **trước khi** các thao tác dữ liệu bắt đầu; khi ứng dụng dừng, session cần được đóng **sau khi** những thành phần đang dùng nó đã ngừng công việc.
+In a **Spring Data Cassandra** application, `CqlSession` is the central object connecting to Apache Cassandra. `CassandraRepository`, `CassandraTemplate`, and underlying CQL queries use this session to send requests to the cluster. When the application starts, the session must be created **before** data operations begin; when the application stops, the session must be closed **after** components using it have finished their work.
 
-Bài học thuộc chương **Cấu hình kết nối** giải thích cách gắn vòng đời của `CqlSession` với **Spring `ApplicationContext`**: để Spring tạo bean, quản lý quyền sở hữu, gọi thao tác đóng phù hợp và tránh rò rỉ connection/thread. Các ví dụ dành cho Spring Boot 3.x, Spring Data Cassandra hiện đại và Java driver 4.x; nếu phiên bản dự án khác, cần đối chiếu API và tên cấu hình tương ứng.
+This lesson belongs to the **Connection Configuration** chapter and explains how to align `CqlSession`'s lifecycle with **Spring's `ApplicationContext`**: letting Spring instantiate the bean, manage ownership, invoke the right close operation, and prevent connection/thread leaks. The examples target Spring Boot 3.x, modern Spring Data Cassandra, and Java driver 4.x; if your project uses another version, verify the corresponding APIs and property names.
 
-## 1. Vì sao `CqlSession` cần được quản lý theo vòng đời ứng dụng?
+## 1. Why must `CqlSession` be managed by the application lifecycle?
 
-`CqlSession` của Java driver không đơn thuần là một socket TCP. Nó quản lý những tài nguyên có vòng đời dài, chẳng hạn kết nối CQL tới các node phù hợp, metadata về topology/schema, cơ chế cân bằng tải, request handling và tài nguyên thực thi nội bộ của driver.
+The Java driver's `CqlSession` is not merely a TCP socket. It manages long-lived resources such as CQL connections to eligible nodes, topology/schema metadata, load balancing, request handling, and internal driver execution threads.
 
-- Việc tạo session có chi phí kết nối và khởi tạo; **không nên tạo session mới cho mỗi HTTP request hay mỗi truy vấn**.
-- Session được thiết kế để sử dụng đồng thời từ nhiều luồng, nên một session được quản lý chung thường phù hợp cho một ứng dụng kết nối tới cùng một cluster/keyspace mặc định.
-- Khi ngừng ứng dụng, phải giải phóng tài nguyên của session thay vì chỉ bỏ tham chiếu Java rồi chờ garbage collector.
-- Dù connection pool do driver quản lý, **vòng đời session vẫn do phía ứng dụng/Spring sở hữu**, không do từng repository sở hữu.
+- Creating a session incurs connection and initialization overhead; **never create a new session per HTTP request or per query**.
+- A session is designed for concurrent multi-threaded use, so one shared managed session normally serves an entire application targeting one cluster/default keyspace.
+- When shutting down the application, session resources must be explicitly released rather than dropping the Java reference and waiting for garbage collection.
+- Even though connection pools are managed by the driver, **session lifecycle is owned by the application/Spring**, not by individual repositories.
 
-Ví dụ luồng sử dụng:
+Usage flow example:
 
 ```mermaid
 flowchart TB
     C["Spring ApplicationContext"]
-    C -->|"Tạo và sở hữu"| S["Bean CqlSession"]
+    C -->|"Creates and owns"| S["CqlSession bean"]
     S --> D["Java driver: connections, metadata, I/O"]
-    C --> T["Bean CassandraTemplate"]
-    C --> R["Bean CassandraRepository"]
-    T -->|"Dùng chung"| S
-    R -->|"Dùng chung"| S
+    C --> T["CassandraTemplate bean"]
+    C --> R["CassandraRepository bean"]
+    T -->|"Shares"| S
+    R -->|"Shares"| S
     D --> CL["Cassandra cluster"]
-    C -.->|"Context đóng: gọi close()"| S
+    C -.->|"Context closes: calls close()"| S
 ```
 
-Các mũi tên “dùng chung” mô tả quan hệ logic; trong thực tế repository thường đi qua các thành phần Spring Data trung gian. Điểm quan trọng là **đóng một session có thể ảnh hưởng đến mọi đối tượng còn đang sử dụng session đó**.
+The "Shares" arrows illustrate the logical relationship; in practice, repositories go through intermediate Spring Data components. The key point is that **closing a session impacts every object still using that session**.
 
-## 2. Những trạng thái vòng đời của session
+## 2. Lifecycle states of a session
 
-Khi Spring điều phối startup và shutdown thông thường:
+When Spring coordinates normal startup and shutdown:
 
-| Giai đoạn | Spring/ApplicationContext | `CqlSession` | Điều ứng dụng cần làm |
+| Phase | Spring / ApplicationContext | `CqlSession` | What the app must do |
 | --- | --- | --- | --- |
-| Khởi tạo | Đăng ký và tạo bean theo dependency | Driver mở session, khám phá kết nối/topology | Cấu hình contact points, local DC, authentication, TLS phù hợp. |
-| Hoạt động | Các bean service/repository phục vụ yêu cầu | Session còn mở, dùng chung cho nhiều thao tác | Không tự đóng trong hàm nghiệp vụ. |
-| Bắt đầu dừng | Context nhận yêu cầu đóng | Session vẫn cần phục vụ công việc đang hoàn tất | Ngừng nhận việc mới, chờ tác vụ đang xử lý theo giới hạn shutdown. |
-| Hủy bean | Spring hủy các singleton do mình quản lý | Gọi phương thức destroy/`close()` của session | Bảo đảm session có một chủ sở hữu rõ ràng. |
-| Kết thúc | Context đã đóng | Kết nối và tài nguyên driver đã được giải phóng theo quá trình close | Không tiếp tục dùng repository/template của context cũ. |
+| Initialization | Registers and creates beans by dependency order | Driver opens session and discovers connections/topology | Configure contact points, local DC, authentication, and TLS properly. |
+| Active | Service/repository beans serve requests | Session stays open, shared across many operations | Never close it inside business methods. |
+| Shutdown starts | Context receives close request | Session must still serve finishing work | Stop accepting new work; wait for in-flight tasks within shutdown limits. |
+| Bean destruction | Spring destroys managed singletons | Calls the session's destroy/`close()` method | Ensure the session has a single clear owner. |
+| Terminated | Context is closed | Connections and driver resources released by close process | Do not keep using repositories/templates from the old context. |
 
-Thứ tự tổng quan:
+Overall sequence:
 
 ```mermaid
 sequenceDiagram
     participant OS as JVM / orchestrator
     participant CTX as Spring ApplicationContext
     participant JOB as Request handlers / background jobs
-    participant DB as Bean CqlSession
+    participant DB as CqlSession bean
     participant CL as Cassandra cluster
-    OS->>CTX: Yêu cầu đóng ứng dụng
-    CTX->>JOB: Dừng nhận công việc mới
-    JOB-->>CTX: Hoàn tất hoặc ngừng công việc đang chạy
+    OS->>CTX: Application shutdown signal
+    CTX->>JOB: Stop accepting new work
+    JOB-->>CTX: Finish or cancel in-flight work
     CTX->>DB: Destroy bean / close()
-    DB->>CL: Đóng kết nối CQL
-    DB-->>CTX: Hoàn tất đóng session
-    CTX-->>OS: Kết thúc
+    DB->>CL: Close CQL connections
+    DB-->>CTX: Session close complete
+    CTX-->>OS: Exit
 ```
 
-Sơ đồ này là mục tiêu vận hành, không phải cam kết rằng Spring tự hiểu mọi luồng do ứng dụng tự tạo. Với background job, thread, scheduler hoặc callback bất đồng bộ, lập trình viên phải bảo đảm chúng dừng phù hợp trước khi session bị hủy.
+This diagram represents the operational goal, not a guarantee that Spring automatically understands every thread spawned manually by the application. For background jobs, custom threads, schedulers, or async callbacks, developers must ensure they stop cleanly before the session is destroyed.
 
-## 3. Cách khuyến nghị: để Spring Boot quản lý `CqlSession`
+## 3. Recommended approach: let Spring Boot manage `CqlSession`
 
-Nếu dự án dùng Spring Boot có Spring Data Cassandra starter và không định nghĩa session riêng, **auto-configuration** sẽ tạo các bean kết nối phù hợp với cấu hình Cassandra. Spring sở hữu bean session trong `ApplicationContext` và quản lý việc hủy bean khi context đóng.
+If a project uses Spring Boot with a Spring Data Cassandra starter and defines no custom session, **auto-configuration** creates connection beans matching your Cassandra settings. Spring owns the session bean inside `ApplicationContext` and handles destroying it when the context closes.
 
-Ví dụ `application.yml`:
+Example `application.yml`:
 
 ```yaml
 spring:
@@ -78,17 +78,17 @@ spring:
     password: ${CASSANDRA_APP_PASSWORD}
 ```
 
-Các địa chỉ, tên DC, keyspace và biến môi trường chỉ là ví dụ. Cluster cần được cấu hình mạng, authentication và TLS đúng với môi trường triển khai. Những credentials này được cung cấp an toàn tại runtime; **không commit mật khẩu thật** vào repository.
+Addresses, DC name, keyspace, and environment variables are illustrative only. The cluster must have networking, authentication, and TLS configured for your deployment environment. Credentials are supplied securely at runtime; **never commit real passwords** to repositories.
 
-Ở cấu hình tiêu chuẩn:
+In a standard setup:
 
-1. Spring Boot đọc các thuộc tính `spring.cassandra.*`.
-2. Auto-configuration khởi tạo `CqlSession` phù hợp.
-3. Hạ tầng Spring Data Cassandra tạo các thành phần như template/repository sử dụng session.
-4. Khi đóng context, Spring xử lý lifecycle của các bean do mình tạo, bao gồm việc đóng session.
-5. Một lần truy vấn không cần và không nên gọi `session.close()`.
+1. Spring Boot reads `spring.cassandra.*` properties.
+2. Auto-configuration initializes `CqlSession`.
+3. Spring Data Cassandra infrastructure creates templates/repositories backed by that session.
+4. When closing the context, Spring runs lifecycle teardown on its managed beans, including closing the session.
+5. Individual queries never need to—and must never—call `session.close()`.
 
-Ví dụ service chỉ dùng repository:
+Example service using only a repository:
 
 ```java
 import java.util.UUID;
@@ -108,32 +108,32 @@ public class CustomerQueryService {
 }
 ```
 
-Ví dụ giả định `CustomerRepository` là repository hợp lệ và `Customer` đã được ánh xạ đúng theo schema. Service **không tự tạo hoặc tự đóng session**; Spring Data sử dụng session do context quản lý.
+This assumes `CustomerRepository` is a valid repository and `Customer` is mapped to the schema. The service **neither creates nor closes the session**; Spring Data uses the context-managed session.
 
-### Vì sao không đặt `close()` trong service?
+### Why not put `close()` inside a service?
 
-Xét đoạn mã **sai về quyền sở hữu**:
+Consider this code with **broken ownership**:
 
 ```java
-// Ví dụ phản diện: KHÔNG làm như sau trong mỗi request.
+// Anti-pattern: DO NOT do this inside every request.
 public Customer load(UUID id) {
     try {
         return repository.findById(id).orElse(null);
     } finally {
-        cqlSession.close(); // Đóng tài nguyên dùng chung của cả ứng dụng!
+        cqlSession.close(); // Closes the shared resource for the entire application!
     }
 }
 ```
 
-Đóng session ở cuối một request có thể khiến các request đồng thời hoặc tiếp theo không còn kết nối để thực thi CQL. Hành vi truy vấn khi session đã đóng sẽ thất bại; thông báo cụ thể phụ thuộc driver và code path.
+Closing the session at the end of one request leaves concurrent and subsequent requests without a working connection for CQL execution. Queries executed after the session closes will fail; the exact exception depends on the driver and code path.
 
-Quy tắc: **thành phần tạo/sở hữu session chịu trách nhiệm đóng nó**. Repository, service hay controller chỉ “mượn” session của Spring để làm việc.
+Rule: **the component that creates/owns the session is responsible for closing it**. Repositories, services, and controllers merely "borrow" Spring's session to do work.
 
-## 4. Khi tự tạo session: khai báo rõ phương thức hủy bean
+## 4. When creating a session manually: explicitly declare the bean destroy method
 
-Có những dự án cần cấu hình driver đặc biệt, hoặc không dùng auto-configuration. Khi tự tạo `CqlSession`, hãy đăng ký nó làm **Spring bean có lifecycle xác định**.
+Some projects need specialized driver settings or do not use auto-configuration. When creating `CqlSession` yourself, register it as a **Spring bean with an explicit lifecycle**.
 
-Ví dụ Java configuration:
+Java configuration example:
 
 ```java
 import java.net.InetSocketAddress;
@@ -157,39 +157,39 @@ public class CassandraSessionConfiguration {
 }
 ```
 
-**Đọc ví dụ:**
+**Reading the example:**
 
-- `CqlSession.builder().build()` tạo session dùng chung và có thể sử dụng từ nhiều repository/template.
-- `@Bean` đưa session vào phạm vi quản lý của `ApplicationContext`.
-- `destroyMethod = "close"` chỉ định Spring gọi `close()` khi hủy bean singleton này.
-- Contact point `127.0.0.1` và tên `dc1` là ví dụ local; dự án thực tế phải dùng thông tin topology hợp lệ.
-- Nếu bật xác thực/TLS, builder phải được cấu hình credential/trust material phù hợp (hoặc đọc driver configuration tương ứng).
+- `CqlSession.builder().build()` constructs a shared session usable across multiple repositories/templates.
+- `@Bean` places the session under `ApplicationContext` management.
+- `destroyMethod = "close"` instructs Spring to invoke `close()` when destroying this singleton bean.
+- Contact point `127.0.0.1` and `dc1` are local examples; real projects must supply valid topology settings.
+- If authentication/TLS is enabled, configure credentials and trust material on the builder (or load the corresponding driver configuration).
 
-Spring có cơ chế suy luận destroy method đối với các kiểu tài nguyên phù hợp (chẳng hạn `close`), nhưng khai báo `destroyMethod = "close"` làm **quyền sở hữu và hành vi shutdown minh bạch** khi viết cấu hình thủ công.
+Spring can infer destroy methods for suitable resource types (such as `close`), yet declaring `destroyMethod = "close"` makes **ownership and shutdown behavior explicit** in manual configuration.
 
-Nếu đã để Spring Boot tạo session, **không thêm một `@Bean CqlSession` thứ hai chỉ để đóng**. Việc thay thế auto-configuration bằng session tùy chỉnh phải là quyết định có chủ đích; tùy cách khởi tạo, thêm bean tùy chỉnh có thể khiến auto-configuration lùi lại (*back off*).
+If Spring Boot is already creating the session, **do not add a second `@Bean CqlSession` just to close it**. Replacing auto-configuration with a custom session must be an intentional decision; depending on initialization details, adding a custom bean causes Boot auto-configuration to *back off*.
 
-### Trường hợp dùng `AbstractCassandraConfiguration` hoặc `CqlSessionFactoryBean`
+### When using `AbstractCassandraConfiguration` or `CqlSessionFactoryBean`
 
-Spring Data Cassandra cũng có các cấu hình dựa trên `AbstractCassandraConfiguration` và factory bean cho session. Khi dùng những đường cấu hình này, cần xác định bean/factory nào đang **sở hữu session** và đã đăng ký lifecycle hủy ra sao theo phiên bản Spring Data. Đừng tạo một session trong custom factory rồi đóng thêm lần nữa ở nhiều `@PreDestroy` khác nhau.
+Spring Data Cassandra also supports configurations based on `AbstractCassandraConfiguration` and session factory beans. When using these approaches, verify which bean/factory **owns the session** and how destruction is registered in your Spring Data version. Never create a session in a custom factory and also close it again across multiple `@PreDestroy` methods.
 
-Không nên trộn các cách tạo session nếu không cần thiết:
+Avoid mixing session creation strategies unnecessarily:
 
-| Cách khởi tạo | Chủ sở hữu session | Việc đóng |
+| Initialization method | Session owner | Closing |
 | --- | --- | --- |
-| Spring Boot auto-configuration | Context qua bean do Boot tạo | Để cơ chế lifecycle của Boot/Spring xử lý. |
-| `@Bean(destroyMethod = "close")` trả về session tự xây | Context qua bean tự định nghĩa | Spring gọi `close()` khi hủy bean. |
-| Factory bean Spring Data quản lý session | Factory/bean lifecycle của Spring Data | Theo cơ chế hủy đã được factory tích hợp; không đóng thủ công từ mỗi service. |
-| `CqlSession.builder().build()` bên ngoài Spring | Code đã tạo session | Chính code đó phải gọi `close()` khi kết thúc; tránh để resource sống vô thời hạn. |
+| Spring Boot auto-configuration | Context via Boot-created bean | Handled by Boot/Spring lifecycle. |
+| `@Bean(destroyMethod = "close")` returning self-built session | Context via user-defined bean | Spring calls `close()` when destroying the bean. |
+| Spring Data factory bean managing the session | Spring Data factory/bean lifecycle | Handled by factory-integrated teardown; never close manually from services. |
+| `CqlSession.builder().build()` outside Spring | Code that created the session | That same code must call `close()` when finished; never leak open resources. |
 
-## 5. `close()` và `closeAsync()` khác nhau thế nào?
+## 5. How do `close()` and `closeAsync()` differ?
 
-Java driver cung cấp phương thức đóng đồng bộ và cơ chế đóng bất đồng bộ:
+The Java driver provides both a synchronous close method and an asynchronous close mechanism:
 
-- `session.close()`: yêu cầu đóng session và chờ quá trình đóng hoàn tất theo contract của driver. Đây là cách dễ tích hợp vào destroy method đồng bộ của Spring.
-- `session.closeAsync()`: khởi tạo quá trình đóng theo API bất đồng bộ, trả về kết quả có thể theo dõi (ví dụ `CompletionStage` ở Java driver 4.x). Code quản lý vòng đời cần chờ hoặc theo dõi hoàn tất trước khi tuyên bố shutdown đã xong.
+- `session.close()`: requests session closure and blocks until closing completes per the driver's contract. Easy to integrate as Spring's synchronous destroy method.
+- `session.closeAsync()`: initiates closing asynchronously, returning an observable handle (such as `CompletionStage` in Java driver 4.x). Lifecycle code must wait on or track completion before declaring shutdown finished.
 
-Ví dụ nếu **chính code của bạn là chủ sở hữu session bên ngoài Spring**:
+Example when **your own code owns the session outside Spring**:
 
 ```java
 CqlSession session = CqlSession.builder()
@@ -198,39 +198,39 @@ CqlSession session = CqlSession.builder()
     .build();
 
 try {
-    // Sử dụng session để thực thi CQL trong một công cụ chạy ngắn.
+    // Use session to execute CQL in a short-lived tool.
     session.execute("SELECT keyspace_name FROM system_schema.keyspaces");
 } finally {
     session.close();
 }
 ```
 
-Đoạn mã trên dùng biến `session` tồn tại trong scope của công cụ/batch ngắn và chính scope đó chịu trách nhiệm đóng. Nó **không** phải mẫu áp dụng cho từng request trong ứng dụng web dùng session singleton.
+This snippet scopes `session` to a short-lived tool/batch and closes it in that exact scope. It is **not** a pattern to apply per request in a web application using a singleton session.
 
-Nếu muốn dùng `closeAsync()` để kiểm soát shutdown phức tạp, hãy xử lý hoàn tất/timeout một cách có chủ đích. **Không gọi `closeAsync()` rồi thoát JVM ngay và mặc định cho rằng mọi tài nguyên đã đóng xong.**
+If you use `closeAsync()` to orchestrate complex shutdowns, handle completion and timeouts intentionally. **Never call `closeAsync()` and exit the JVM immediately assuming everything finished closing.**
 
-## 6. Thứ tự shutdown: dừng tác vụ trước, đóng session sau
+## 6. Shutdown ordering: stop tasks first, close session last
 
-Một ứng dụng vừa nhận HTTP request, vừa có scheduled job/consumer xử lý Cassandra thường cần quy trình dừng:
+An application handling HTTP requests alongside scheduled jobs or queue consumers writing to Cassandra typically needs this shutdown sequence:
 
-1. **Ngừng nhận công việc mới:** đóng luồng nhận request/queue consumer hoặc đặt cờ không nhận thêm task.
-2. **Chờ công việc đang chạy:** để những CQL write/read quan trọng hoàn tất trong thời hạn cho phép; quyết định retry/recovery nếu hết hạn.
-3. **Dừng producer/worker và giải phóng tài nguyên của chúng:** scheduler, executor, listener, queue consumer.
-4. **Đóng `CqlSession`:** Spring hủy bean session sau khi các thành phần đang phụ thuộc hoàn tất vòng đời của mình.
-5. **Kết thúc tiến trình:** observability/log xác nhận shutdown đã hoàn tất.
+1. **Stop accepting new work:** close HTTP listeners/queue consumers or flip flags to reject new tasks.
+2. **Wait for in-flight work:** allow critical CQL writes/reads to complete within allowed deadlines; decide retry/recovery if deadlines expire.
+3. **Stop producers/workers and release their resources:** schedulers, executors, listeners, queue consumers.
+4. **Close `CqlSession`:** Spring destroys the session bean after dependent components finish their lifecycles.
+5. **Terminate the process:** observability/logs confirm shutdown completed.
 
-Spring công bố sự kiện `ContextClosedEvent` khi context bắt đầu đóng, điều phối các bean tham gia `Lifecycle`/`SmartLifecycle` dừng theo pha và thực hiện hủy singleton sau đó. **`ContextClosedEvent` không có nghĩa session đã đóng**: những bean phụ thuộc vẫn có thể cần session trong giai đoạn dừng.
+Spring publishes `ContextClosedEvent` when context shutdown begins, stops `Lifecycle`/`SmartLifecycle` beans in phase order, and destroys singletons afterward. **`ContextClosedEvent` does not mean the session is already closed**: dependent beans may still need the session during their stop phase.
 
-### Dùng `SmartLifecycle` cho tác vụ nền
+### Using `SmartLifecycle` for background tasks
 
-Nếu ứng dụng có polling worker, scheduler tự quản hoặc consumer đang ghi Cassandra, có thể triển khai `SmartLifecycle`:
+If an application runs polling workers, custom schedulers, or consumers writing to Cassandra, you can implement `SmartLifecycle`:
 
-- `start()` bắt đầu nhận và xử lý dữ liệu khi ứng dụng sẵn sàng.
-- `stop(Runnable callback)` ngừng nhận dữ liệu mới, chờ các tác vụ đang chạy đến điểm an toàn, rồi gọi `callback.run()` để báo đã dừng.
-- `getPhase()` cho phép điều phối thứ tự dừng giữa nhiều nhóm thành phần (các phase lớn thường được dừng trước).
-- Tránh giữ callback vô thời hạn; cần bounded shutdown, cancel/retry policy và theo dõi dữ liệu chưa xử lý.
+- `start()` begins accepting and processing data once the application is ready.
+- `stop(Runnable callback)` stops accepting new messages, waits for active tasks to reach a safe point, and calls `callback.run()` to signal completion.
+- `getPhase()` coordinates stop ordering across component groups (higher phases generally stop first).
+- Avoid holding the callback indefinitely; enforce bounded shutdown, cancellation/retry policies, and tracking of unprocessed work.
 
-Mẫu rút gọn cho **logic**, không phải hiện thực consumer hoàn chỉnh:
+Condensed **logic** sketch, not a complete consumer implementation:
 
 ```text
 stop(callback):
@@ -240,15 +240,15 @@ stop(callback):
         releaseConsumerResources()
         callback.run()
 
-Spring tiếp tục hủy bean:
+Spring proceeds to destroy beans:
     ... -> cqlSession.close()
 ```
 
-Trong dự án dùng `TaskScheduler`, `Executor`, Kafka listener hoặc message listener framework, ưu tiên dùng lifecycle/shutdown tích hợp sẵn của framework thay vì viết lại cơ chế dừng.
+In projects using `TaskScheduler`, `Executor`, Kafka listeners, or messaging listener frameworks, prefer the framework's built-in lifecycle/shutdown hooks instead of reinventing shutdown logic.
 
-### Cấu hình graceful shutdown của Spring Boot
+### Configuring Spring Boot graceful shutdown
 
-Ví dụ với dịch vụ HTTP:
+Example for an HTTP service:
 
 ```yaml
 server:
@@ -259,11 +259,11 @@ spring:
     timeout-per-shutdown-phase: 30s
 ```
 
-Cấu hình này giúp Spring Boot dành thời gian cho các pha graceful shutdown, ví dụ hoàn tất những HTTP request đang xử lý. **Nó không bảo đảm mọi scheduled task hoặc async query tự hoàn thành**, và cũng không tự nâng thời hạn của bộ điều phối (Docker/Kubernetes/systemd). Timeout tổng thể cần phù hợp với `terminationGracePeriodSeconds` hoặc cơ chế stop của hệ triển khai.
+This configuration gives Spring Boot time for graceful shutdown phases, such as draining active HTTP requests. **It does not guarantee all scheduled tasks or async queries automatically finish**, nor does it extend external orchestrator deadlines (Docker/Kubernetes/systemd). Total timeout must fit inside `terminationGracePeriodSeconds` or your deployment system's stop budget.
 
-### Quan hệ phụ thuộc giúp hủy theo thứ tự hợp lý
+### Dependency relationships enforce sensible destruction order
 
-Spring thường hủy singleton theo quan hệ phụ thuộc đảo ngược: một bean phụ thuộc vào session sẽ được xử lý hủy **trước** bean session. Hãy thể hiện quan hệ qua constructor injection khi cần:
+Spring normally destroys singletons in reverse dependency order: a bean depending on the session is destroyed **before** the session bean. Express dependencies via constructor injection where needed:
 
 ```java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -283,24 +283,24 @@ public class CassandraHealthProbe {
 }
 ```
 
-`isClosed()` chỉ cho biết trạng thái đóng của session, **không chứng minh cluster khỏe hoặc truy vấn sẽ thành công**. Kiểm tra readiness đầy đủ cần một tín hiệu kết nối/truy vấn an toàn, có timeout và chi phí hợp lý.
+`isClosed()` only reports the session's closed state—**it does not prove the cluster is healthy or queries will succeed**. Full readiness checks require a safe connectivity/query signal with bounded timeout and cost.
 
-Constructor injection thể hiện rõ dependency giữa `CassandraHealthProbe` và session. Để bảo đảm thứ tự dừng các tác vụ nền phức tạp, vẫn cần cơ chế lifecycle cụ thể, không chỉ dựa vào tham chiếu bean.
+Constructor injection makes the dependency between `CassandraHealthProbe` and the session explicit. To guarantee stop ordering for complex background tasks, still use proper lifecycle hooks rather than relying solely on bean references.
 
-## 7. Điều gì xảy ra khi context đóng?
+## 7. What happens when the context closes?
 
-### Trường hợp A — Ứng dụng web Spring Boot bình thường
+### Case A — Normal Spring Boot web application
 
-1. JVM nhận yêu cầu dừng hợp lệ, chẳng hạn `SIGTERM` từ hệ điều phối.
-2. Shutdown hook của Spring đóng `ApplicationContext` theo cơ chế cấu hình.
-3. Spring thực hiện graceful shutdown các thành phần đang phục vụ, dừng lifecycle beans, hủy singleton.
-4. Bean `CqlSession` được đóng; driver giải phóng các kết nối và tài nguyên do session quản lý.
+1. The JVM receives a clean stop signal, such as `SIGTERM` from the orchestrator.
+2. Spring's shutdown hook closes `ApplicationContext` according to configuration.
+3. Spring performs graceful shutdown on active servers, stops lifecycle beans, and destroys singletons.
+4. The `CqlSession` bean is closed; the driver releases connections and session-managed resources.
 
-Trong trường hợp tiến trình bị buộc chết đột ngột (ví dụ `SIGKILL`, crash nặng, mất điện), shutdown hook **không được bảo đảm chạy**. Hệ điều hành sẽ thu hồi tài nguyên tiến trình, còn Cassandra xử lý kết nối bị ngắt theo cơ chế của server. Không đặt tính đúng đắn nghiệp vụ chỉ dựa vào callback shutdown chạy thành công.
+If the process is killed abruptly (such as `SIGKILL`, hard crash, or power loss), shutdown hooks **are not guaranteed to run**. The OS reclaims process resources while Cassandra handles severed connections via server mechanisms. Never base business correctness solely on shutdown callbacks running.
 
-### Trường hợp B — Batch/command-line application tạo context rồi kết thúc
+### Case B — Batch/CLI application creating a context and exiting
 
-Khi một ứng dụng chạy lệnh ngắn cần tự quyết định khi nào hoàn tất:
+When a short-lived command-line application controls when it exits:
 
 ```java
 import org.springframework.boot.WebApplicationType;
@@ -316,88 +316,88 @@ public class BatchMain {
                      .run(args)) {
 
             context.getBean(OrderImportService.class).importOrders();
-        } // context.close() tự chạy khi thoát try-with-resources.
+        } // context.close() runs automatically when exiting try-with-resources.
     }
 }
 ```
 
-Ví dụ giả định các lớp `BatchApplication` và `OrderImportService` đã được định nghĩa; phương thức `importOrders()` phải đồng bộ hoặc tự chờ các tác vụ bất đồng bộ hoàn tất. Khi scope `try` kết thúc, context đóng và hủy session bean thuộc sở hữu của nó.
+This assumes `BatchApplication` and `OrderImportService` are defined; `importOrders()` must be synchronous or await all async work before returning. When the `try` scope exits, the context closes and destroys its owned session bean.
 
-**Không áp dụng cùng mẫu `try-with-resources` quanh `SpringApplication.run(...)` trong `main` của server HTTP thông thường**, vì phương thức `main` sẽ đóng context quá sớm ngay sau khi khởi động.
+**Do not wrap `SpringApplication.run(...)` in `try-with-resources` inside a normal HTTP server's `main` method**, because `main` will immediately close the context right after startup completes.
 
-### Trường hợp C — Test dùng Spring TestContext
+### Case C — Tests using Spring TestContext
 
-Với `@SpringBootTest` hoặc kiểm thử tích hợp có Spring TestContext:
+With `@SpringBootTest` or integration tests using Spring TestContext:
 
-- Context có thể được **cache và tái sử dụng** giữa các test để tăng tốc.
-- Test không nên gọi `CqlSession.close()` trên bean được inject, vì có thể làm hỏng các test khác dùng cùng context.
-- Framework đóng context khi bị loại khỏi cache hoặc kết thúc vòng đời test tương ứng; `@DirtiesContext` đánh dấu context cần tạo lại, nhưng không nên lạm dụng chỉ để “dọn session” sau từng phương thức test.
-- Nếu tự tạo context trong test bằng API thủ công, test phải đóng đúng context do mình tạo (ví dụ `try-with-resources`).
+- Contexts may be **cached and reused** across tests for speed.
+- Tests must never call `CqlSession.close()` on an injected bean, as doing so breaks subsequent tests sharing that context.
+- The framework closes the context upon cache eviction or test suite completion; `@DirtiesContext` marks a context for recreation, though it should not be overused merely to "clean up sessions" after every test method.
+- If a test manually builds its own context, the test must close that context itself (for example via `try-with-resources`).
 
-Trong một test cần đóng session để kiểm tra hành vi sau shutdown, nên dùng **context riêng** thay vì đóng bean trong context dùng chung.
+In a test specifically verifying post-shutdown behavior by closing the session, use a **dedicated isolated context** instead of closing a bean in a shared context.
 
-## 8. Nhiều context hoặc nhiều cluster: ai là chủ sở hữu?
+## 8. Multiple contexts or multiple clusters: who is the owner?
 
-Không phải lúc nào cũng có một `CqlSession` duy nhất trong JVM. Một tiến trình có thể kết nối đến hai cluster khác nhau, hoặc triển khai parent/child `ApplicationContext`. Lúc này cần xác định rõ:
+There is not always a single `CqlSession` in a JVM. One process may connect to two distinct clusters or deploy parent/child `ApplicationContext`s. In such setups, clearly determine:
 
-- Mỗi session thuộc bean/context nào?
-- Bean nào dùng session nào? Có cấu hình `@Qualifier`/bean name rõ không?
-- Có session nào được tạo **ngoài Spring** rồi đưa cùng instance vào nhiều context khác nhau không?
-- Context nào được phép đóng session? Có code bên ngoài vẫn dùng session sau khi context đó đóng không?
+- Which bean/context owns each session?
+- Which beans use which session? Are `@Qualifier` and bean names unambiguous?
+- Was any session created **outside Spring** and exposed into multiple contexts?
+- Which context is permitted to close the session? Could external code still use the session after that context closes?
 
-Ví dụ một bean đã có chủ sở hữu lifecycle ở hệ thống bên ngoài được đăng ký vào Spring để sử dụng có thể cần **tắt destroy method của bean adapter**, nhưng chỉ khi vòng đời ngoài Spring thực sự đảm nhận `close()`. Với session do Spring sở hữu, giữ destroy method là lựa chọn chuẩn.
+For instance, a bean whose lifecycle is owned by an external system and registered into Spring for consumption may need **bean adapter destroy-method inference disabled**, but only when external lifecycle management genuinely handles `close()`. For Spring-owned sessions, keeping the destroy method is standard practice.
 
-Bất kể số session, **tránh double ownership**: hai context hoặc hai thành phần cùng nghĩ mình có trách nhiệm đóng một instance có thể gây lỗi yêu cầu đang chạy. Gọi `close()` lần thứ hai có thể được driver xử lý an toàn trong một số trường hợp, nhưng thiết kế không nên phụ thuộc vào việc đóng trùng.
+Regardless of session count, **avoid double ownership**: two contexts or two components both believing they own closing an instance can break active work. Calling `close()` twice may be idempotent in some driver cases, yet design must never rely on duplicate closing.
 
-## 9. Lỗi thường gặp và cách xác minh
+## 9. Common errors and verification
 
-| Biểu hiện | Nguyên nhân khả dĩ | Cách kiểm tra |
+| Symptom | Possible cause | How to inspect |
 | --- | --- | --- |
-| Sau request đầu, mọi truy vấn Cassandra tiếp theo lỗi | Controller/service gọi `session.close()` sau mỗi request | Tìm chỗ tạo/đóng session; chuyển quyền sở hữu về Spring bean. |
-| Ứng dụng đã dừng nhưng vẫn thấy tài nguyên driver còn sống | Session được tạo bằng `new`/`builder` ngoài Spring và không được đóng | Đăng ký làm managed bean hoặc đóng trong scope của chủ sở hữu thực sự. |
-| Đang shutdown thì job cuối bị lỗi vì session đã đóng | Producer/scheduler vẫn gửi CQL sau thời điểm hủy session | Dừng nhận việc trước, await in-flight, dùng lifecycle có thứ tự. |
-| Test A chạy được, test B lỗi “session closed” | Test A đóng bean của context được TestContext cache | Không đóng injected bean; dùng context riêng khi kiểm thử shutdown. |
-| Startup chậm hoặc connection tăng bất thường | Tạo nhiều `CqlSession` cho từng repository/request | Chia sẻ session Spring singleton ở mức ứng dụng/cluster phù hợp. |
-| Ứng dụng thoát ngay sau khi khởi động | Dùng `try-with-resources` cho `ApplicationContext` của web server trong `main` | Để Boot tự quản lý vòng đời server. |
-| Shutdown bị timeout | Async task chưa hoàn tất, driver close đang chờ, hoặc shutdown grace quá ngắn | Đo thời gian dừng các thành phần; giới hạn in-flight, điều chỉnh deadline hợp lý. |
-| Sau khi restart, một số tác vụ mất | Công việc nền bị ngắt trong lúc dừng | Thiết kế idempotency, checkpoint/ack, retry và xử lý lỗi ở tầng nghiệp vụ. |
+| After the first request, all subsequent Cassandra queries fail | Controller/service calls `session.close()` after each request | Find where the session is created/closed; restore ownership to the Spring bean. |
+| App stopped, yet driver resources remain alive | Session built via `new`/`builder` outside Spring and never closed | Register as a managed bean or close within the true owner's scope. |
+| During shutdown, final jobs fail with session closed | Producer/scheduler still sends CQL after session destruction | Stop incoming work first, await in-flight tasks, and use ordered lifecycle phases. |
+| Test A passes, Test B fails with "session closed" | Test A closed a bean from a TestContext-cached context | Do not close injected beans; use a separate context for shutdown tests. |
+| Slow startup or unusual connection growth | Creating multiple `CqlSession` instances per repository/request | Share a Spring singleton session at the appropriate app/cluster scope. |
+| Application exits immediately after startup | Wrapping web server `ApplicationContext` in `try-with-resources` inside `main` | Let Boot manage server lifecycle. |
+| Shutdown times out | Unfinished async tasks, slow driver close, or grace period too short | Measure component stop times; bound in-flight work and adjust deadlines reasonably. |
+| After restart, some tasks are lost | Background work interrupted mid-flight during shutdown | Implement idempotency, checkpoints/acks, retries, and application-level error handling. |
 
-### Checklist kiểm tra một môi trường trước khi đưa vào vận hành
+### Pre-production operational verification checklist
 
-1. **Bean ownership:** chỉ có các `CqlSession` cần thiết và mỗi session có một owner rõ ràng.
-2. **Tạo bean:** dùng auto-configuration Spring Boot hoặc `@Bean`/factory được quản lý, tránh tạo session trong từng phương thức repository.
-3. **Đóng bean:** có destroy method phù hợp; không tự gọi `close()` trong controller/service.
-4. **Thứ tự dừng:** HTTP handlers, message consumers, schedulers và tác vụ bất đồng bộ ngừng trước khi session bị đóng.
-5. **Môi trường:** contact points, local datacenter, authentication, TLS và keyspace được cấu hình đúng.
-6. **Giới hạn shutdown:** timeout Spring phù hợp với timeout của orchestrator và ngân sách xử lý request đang chạy.
-7. **Thử nghiệm:** khởi động dịch vụ, thực hiện truy vấn mẫu, gửi tín hiệu dừng hợp lệ, quan sát log/tài nguyên và xác minh dịch vụ kết thúc trong thời hạn.
-8. **Độ bền nghiệp vụ:** công việc nền có chính sách retry/ack/checkpoint khi process bất ngờ kết thúc.
+1. **Bean ownership:** only necessary `CqlSession` beans exist, each with one clear owner.
+2. **Bean creation:** use Spring Boot auto-configuration or managed `@Bean`/factory definitions; never build sessions inside repository methods.
+3. **Bean closing:** appropriate destroy method is configured; controllers/services never call `close()`.
+4. **Stop order:** HTTP handlers, message consumers, schedulers, and async tasks finish before the session closes.
+5. **Environment:** contact points, local datacenter, authentication, TLS, and keyspace are accurately configured.
+6. **Shutdown bounds:** Spring timeouts fit within orchestrator deadlines and in-flight request budgets.
+7. **End-to-end test:** start the service, execute sample queries, send a graceful stop signal, inspect logs/resources, and confirm clean exit within deadline.
+8. **Business durability:** background jobs implement retry/ack/checkpoint policies for unexpected process termination.
 
-Các bước kiểm tra này là kiểm thử vận hành và tích hợp; không suy luận được chỉ từ việc bean có annotation đúng. Cassandra có replication, consistency và paging riêng: một session sống ổn định giúp các thao tác diễn ra nhưng **không thay thế** thiết kế partition key đúng hoặc cơ chế xử lý công việc có thể thử lại.
+These checks require operational and integration testing; they cannot be inferred merely from having the right bean annotations. Cassandra has its own replication, consistency, and paging semantics: a stable session enables operations to run, yet **does not replace** proper partition key design or retryable job handling.
 
-## 10. Bài tập tình huống
+## 10. Scenario exercises
 
-**Tình huống 1:** Một REST API dùng `CassandraRepository` để tra cứu dữ liệu. Nhóm lập trình gọi `session.close()` trong `finally` của phương thức controller nhằm “giải phóng kết nối sau khi trả lời”.
+**Scenario 1:** A REST API uses `CassandraRepository` to look up data. The dev team calls `session.close()` in a controller method's `finally` block to "release the connection after responding."
 
-- Điều gì có thể xảy ra với request đồng thời và request tiếp theo?
-- Ai mới là chủ sở hữu của session khi Spring Boot auto-configure nó?
-- Cần sửa ở đâu?
+- What can happen to concurrent and subsequent requests?
+- Who actually owns the session when Spring Boot auto-configures it?
+- Where should the fix be made?
 
-**Tình huống 2:** Một service nhận message từ queue, ghi Cassandra bất đồng bộ và vừa nhận `SIGTERM` từ Kubernetes. Hệ thống đóng `ApplicationContext` trong khi callback ghi vẫn có thể chạy.
+**Scenario 2:** A service consumes messages from a queue, writes asynchronously to Cassandra, and just received `SIGTERM` from Kubernetes. The system closes `ApplicationContext` while write callbacks may still be running.
 
-- Thành phần nào cần ngừng nhận message trước?
-- Vì sao phải chờ công việc đang xử lý trước khi đóng `CqlSession`?
-- Tại sao `spring.lifecycle.timeout-per-shutdown-phase` phải phù hợp với giới hạn dừng tiến trình bên ngoài?
+- Which component must stop accepting messages first?
+- Why must in-flight work finish before closing `CqlSession`?
+- Why must `spring.lifecycle.timeout-per-shutdown-phase` fit within the external process stop deadline?
 
-**Tình huống 3:** Một nhóm viết batch app tạo `ConfigurableApplicationContext` để xử lý một lần rồi kết thúc. Họ muốn bảo đảm session được đóng kể cả khi xử lý ném exception.
+**Scenario 3:** A team writes a batch app creating a `ConfigurableApplicationContext` to run once and exit. They want to guarantee the session closes even if processing throws an exception.
 
-- Có thể dùng cấu trúc Java nào để đóng context trong `finally` tự động?
-- Vì sao pattern ấy phù hợp với batch nhưng không phù hợp nếu đặt tương tự quanh `SpringApplication.run(...)` của web server?
+- Which Java construct closes the context automatically in a `finally` equivalent?
+- Why does that pattern fit a batch app yet fail if wrapped around a web server's `SpringApplication.run(...)`?
 
-**Đáp án gợi ý:**
+**Suggested answers:**
 
-1. Repository dùng chung session sẽ lỗi khi session bị đóng sớm; Boot/Spring sở hữu session; loại bỏ `close()` khỏi controller và để Spring lifecycle xử lý.
-2. Consumer dừng nhận việc mới, sau đó chờ/cancel an toàn các ghi đang chạy; session chỉ đóng sau khi chúng không còn cần kết nối. Giới hạn shutdown của bên ngoài phải đủ cho những pha dừng mong muốn, nếu không process có thể bị buộc kết thúc.
-3. `try (ConfigurableApplicationContext context = ...) { ... }` giúp `close()` luôn chạy khi thoát scope bình thường hoặc do exception. Batch kết thúc sau khi làm xong, còn web server cần giữ context sống để phục vụ request.
+1. Repositories sharing the session fail once it is closed prematurely; Boot/Spring owns the session; remove `close()` from the controller and let the Spring lifecycle handle it.
+2. The consumer stops taking new work, then safely awaits/cancels active writes; the session only closes once they no longer need connections. External shutdown limits must accommodate those stop phases, or the process may be force-killed.
+3. `try (ConfigurableApplicationContext context = ...) { ... }` guarantees `close()` runs whether exiting normally or via exception. A batch job exits when done, whereas a web server must keep its context alive to serve requests.
 
-**Ghi nhớ:** Trong ứng dụng Spring Data Cassandra, hãy tạo và sử dụng **`CqlSession` như tài nguyên dài hạn thuộc quyền sở hữu của Spring `ApplicationContext`**. Để Spring gọi `close()` khi dừng, chủ động kết thúc HTTP/background work trước đó, và đừng đóng session ở cấp từng truy vấn, repository hay request.
+**Remember:** In a Spring Data Cassandra application, create and use **`CqlSession` as a long-lived resource owned by the Spring `ApplicationContext`**. Let Spring invoke `close()` at shutdown, proactively drain HTTP/background work beforehand, and never close the session at the per-query, repository, or request level.

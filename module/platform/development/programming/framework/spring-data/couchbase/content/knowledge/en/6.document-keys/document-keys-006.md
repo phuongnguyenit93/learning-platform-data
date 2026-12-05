@@ -1,33 +1,33 @@
-# @IdPrefix, @IdSuffix và @IdAttribute trong ghép khóa Spring Data Couchbase
+# `@IdPrefix`, `@IdSuffix`, and `@IdAttribute` for Key Assembly in Spring Data Couchbase
 
-## 1. Mục tiêu của bộ annotation ghép khóa
+## 1. Purpose of the Key-Assembly Annotations
 
-Trong Couchbase, mỗi document có một **document ID** duy nhất trong phạm vi **collection** mà document được lưu. Spring Data Couchbase ánh xạ document ID bằng thuộc tính `@Id`. Khi một entity chưa có ID, framework có thể tạo ID dựa trên những thuộc tính được khai báo bằng `@GeneratedValue(strategy = GenerationStrategy.USE_ATTRIBUTES)`.
+In Couchbase, every document has a **document ID** unique within the **collection** where it is stored. Spring Data Couchbase maps the document ID via the `@Id` property. When an entity does not yet have an ID, the framework can build one from declared attributes using `@GeneratedValue(strategy = GenerationStrategy.USE_ATTRIBUTES)`.
 
-Ba annotation phục vụ việc ghép các thành phần định danh:
+Three annotations serve to assemble identity components:
 
-- **`@IdPrefix`:** đặt một hoặc nhiều thành phần ở **đầu** document key, thường để phân loại entity hoặc xác định namespace.
-- **`@IdAttribute`:** chọn các **thuộc tính chính** tạo định danh của document.
-- **`@IdSuffix`:** đặt một hoặc nhiều thành phần ở **cuối** document key khi hậu tố là một phần bền vững của định danh.
+- **`@IdPrefix`:** places one or more components at the **start** of the document key, typically to classify the entity or establish a namespace.
+- **`@IdAttribute`:** selects the **primary attributes** forming the document's identity.
+- **`@IdSuffix`:** places one or more components at the **end** of the document key when a suffix is a durable part of identity.
 
-Ví dụ một nền tảng đào tạo đa tenant có **đúng một bản tiến độ hiện hành** cho mỗi bộ `tenantId + learnerId + courseId`. Hợp đồng ID có thể là:
+For example, a multi-tenant learning platform has **exactly one current progress record** per `tenantId + learnerId + courseId`. The ID contract can be:
 
 ```text
 progress::acme::learner-17::course-42::current
-│        │     │           │          └─ hậu tố: loại bản ghi ổn định
-│        │     │           └──────────── thuộc tính: courseId
-│        │     └──────────────────────── thuộc tính: learnerId
-│        └────────────────────────────── thuộc tính: tenantId
-└─────────────────────────────────────── tiền tố: loại document
+│        │     │           │          └─ suffix: stable record variant
+│        │     │           └──────────── attribute: courseId
+│        │     └──────────────────────── attribute: learnerId
+│        └────────────────────────────── attribute: tenantId
+└─────────────────────────────────────── prefix: document type
 ```
 
-Khi API đã biết `tenantId`, `learnerId` và `courseId`, ứng dụng có thể tính chính xác key để đọc bằng KV, không cần truy vấn SQL++ chỉ để tìm document ID.
+When the API already knows `tenantId`, `learnerId`, and `courseId`, the application can compute the exact key to read via KV without running SQL++ just to locate the document ID.
 
-**Cần phân biệt:** các annotation này thuộc **Spring Data Couchbase**, không phải các annotation ghép khóa của JPA. Chúng ghép ra **một chuỗi document ID**; Couchbase không tạo khóa chính nhiều cột ở tầng lưu trữ.
+**Important distinction:** these annotations belong to **Spring Data Couchbase**, not JPA's composite-key annotations. They assemble **a single string document ID**; Couchbase does not create multi-column primary keys at the storage layer.
 
-## 2. Điều kiện kích hoạt: `@Id` và `@GeneratedValue`
+## 2. Activation Requirements: `@Id` and `@GeneratedValue`
 
-Để dùng các thành phần ghép khóa, entity cần khai báo trường `@Id` kèm `@GeneratedValue` của đúng package:
+To use key-assembly components, the entity must declare an `@Id` field with `@GeneratedValue` from the right package:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -45,26 +45,26 @@ public class ExampleDocument {
                     delimiter = "::")
     private String id;
 
-    // Các trường @IdPrefix, @IdAttribute, @IdSuffix ở đây.
+    // @IdPrefix, @IdAttribute, and @IdSuffix fields go here.
 }
 ```
 
-`@GeneratedValue` có hai chiến lược do Spring Data Couchbase cung cấp:
+`@GeneratedValue` has two strategies provided by Spring Data Couchbase:
 
-| Chiến lược | Nguồn ID | Quan hệ với ba annotation |
+| Strategy | ID source | Relationship with the three annotations |
 | --- | --- | --- |
-| `USE_ATTRIBUTES` | Ghép các thành phần được đánh dấu trên entity | **Chiến lược cần dùng** trong bài này |
-| `UNIQUE` | Sinh khóa UUID | Không dùng các trường nghiệp vụ làm thành phần ghép của ID |
+| `USE_ATTRIBUTES` | Concatenates components annotated on the entity | **Strategy used** in this lesson |
+| `UNIQUE` | Generates a UUID key | Does not use business fields as composite parts of the ID |
 
-Nếu không khai báo `strategy`, mặc định là **`USE_ATTRIBUTES`**. Nếu không khai báo `delimiter`, mặc định là **dấu chấm `.`**. Nên khai báo rõ cả hai trong hệ thống có nhiều service để các nơi không vô tình tạo hai định dạng khóa khác nhau.
+If `strategy` is omitted, the default is **`USE_ATTRIBUTES`**. If `delimiter` is omitted, the default is **a period `.`**. Specify both explicitly in multi-service systems so different services do not accidentally produce two different key formats.
 
-**Nếu `@Id` đã có giá trị, framework bỏ qua sinh khóa tự động.** Điều này hỗ trợ việc cập nhật entity đang tồn tại, nhưng đồng nghĩa annotation sẽ không tự sửa một ID đã được gán sai quy ước. Đường ghi và đường đọc phải thống nhất hợp đồng ID ngay từ đầu.
+**If `@Id` already has a value, the framework skips automatic key generation.** This supports updating existing entities, but it also means the annotations will not automatically fix an ID already assigned with the wrong convention. Write and read paths must agree on the ID contract from the start.
 
-## 3. Vai trò và thứ tự của từng annotation
+## 3. Role and Ordering of Each Annotation
 
-### 3.1. `@IdPrefix`: phân loại và namespace phía trước
+### 3.1. `@IdPrefix`: Leading Classification and Namespace
 
-Prefix thường diễn tả **loại document** hoặc vùng định danh ổn định:
+Prefixes typically express **document type** or a stable identity domain:
 
 ```text
 progress::acme::...
@@ -72,14 +72,14 @@ order::acme::...
 customer::acme::...
 ```
 
-Ví dụ:
+Example:
 
 ```java
 @IdPrefix(order = 0)
 private String typePrefix = "progress";
 ```
 
-Giá trị `progress` được đặt trước các `@IdAttribute`. Nếu có nhiều prefix, cần chỉ định `order` khác nhau:
+The value `progress` is placed ahead of `@IdAttribute` values. When using multiple prefixes, specify distinct `order` values:
 
 ```java
 @IdPrefix(order = 0)
@@ -89,13 +89,13 @@ private String applicationPrefix = "learning";
 private String typePrefix = "progress";
 ```
 
-Hai trường này mô tả phần đầu dạng `learning::progress` khi delimiter là `::`.
+These two fields produce a leading segment like `learning::progress` when `delimiter` is `::`.
 
-Theo tài liệu Spring Data Couchbase, `order` mặc định bằng **0** và **nhiều prefix không có order riêng có thể ghi đè nhau** trong quá trình xây dựng chuỗi. Vì vậy, tuyệt đối không dựa vào thứ tự khai báo field trong mã Java để thay thế `order`.
+According to the Spring Data Couchbase documentation, `order` defaults to **0** and **multiple prefixes without distinct orders can overwrite each other** during string construction. Therefore, never rely on Java field declaration order in place of `order`.
 
-### 3.2. `@IdAttribute`: thuộc tính xác định document
+### 3.2. `@IdAttribute`: Attributes Identifying the Document
 
-`@IdAttribute` đánh dấu giá trị nghiệp vụ hoặc định danh ổn định tham gia vào phần chính của key:
+`@IdAttribute` marks business values or stable identifiers that make up the core of the key:
 
 ```java
 @IdAttribute(order = 0)
@@ -108,51 +108,51 @@ private String learnerId;
 private String courseId;
 ```
 
-Trong ví dụ, thứ tự chủ đích là `tenantId` rồi đến `learnerId` và `courseId`. Thứ tự này **không** tự tạo chỉ mục ghép hay hỗ trợ tìm kiếm theo một phần key bằng KV.
+In this example, the deliberate order is `tenantId`, then `learnerId`, then `courseId`. This ordering does **not** create a composite index automatically or enable partial-key lookups via KV.
 
-Các trường này là dữ liệu có ý nghĩa trong body entity, giúp ứng dụng lọc theo tenant, học viên hoặc khóa học khi thiết kế truy vấn SQL++. Việc dùng `@IdAttribute` để tạo document ID không thay cho việc chọn index theo truy vấn.
+These fields remain meaningful data inside the entity body, allowing the application to filter by tenant, learner, or course when designing SQL++ queries. Using `@IdAttribute` to construct the document ID does not replace choosing indexes for queries.
 
-### 3.3. `@IdSuffix`: hậu tố cho một biến thể bất biến
+### 3.3. `@IdSuffix`: Suffix for an Immutable Variant
 
-Hậu tố phù hợp khi cùng một tập thuộc tính định danh có **những loại document riêng biệt** mà ứng dụng luôn biết lúc đọc:
+A suffix is appropriate when the same set of identifying attributes has **distinct document kinds** that the application always knows at read time:
 
 ```java
 @IdSuffix(order = 0)
 private String recordVariant = "current";
 ```
 
-Ví dụ key:
+Key examples:
 
 ```text
 progress::acme::learner-17::course-42::current
 progress::acme::learner-17::course-42::summary
 ```
 
-Hai key chỉ hợp lệ nếu nghiệp vụ thực sự lưu **hai loại bản ghi riêng** và có quy tắc ổn định về từng biến thể. Nếu `current` là trạng thái sẽ chuyển thành `completed` khi học xong, **không nên** dùng `status` làm suffix. Đổi status sẽ kéo theo đổi document ID, trong khi bản tiến độ vẫn là cùng một thực thể.
+Two keys are valid only if the domain genuinely stores **two distinct record types** with a stable rule for each variant. If `current` is a status that transitions to `completed` upon finishing, **do not** use `status` as a suffix. Changing status would force changing the document ID, even though the progress record is still the same entity.
 
-Với nhiều hậu tố, hãy dùng `order = 0, 1, ...` và mô tả rõ vì sao cả hai đều thuộc định danh.
+With multiple suffixes, use `order = 0, 1, ...` and clearly document why each belongs to identity.
 
-### 3.4. Thứ tự của các nhóm
+### 3.4. Ordering Across Groups
 
-Khi dùng `USE_ATTRIBUTES`, hợp đồng ghép có thể được đọc theo cấu trúc:
+When using `USE_ATTRIBUTES`, the assembly contract follows the structure:
 
 ```text
-(prefix theo order) + (IdAttribute theo order) + (suffix theo order)
+(prefixes by order) + (IdAttributes by order) + (suffixes by order)
 ```
 
-Giữa các giá trị dùng dấu phân cách `delimiter` của `@GeneratedValue`. Mỗi nhóm có thứ tự riêng; việc một prefix và một attribute cùng mang `order = 0` **không** có nghĩa chúng cạnh tranh vị trí với nhau. Vấn đề cần tránh là các thành phần *cùng nhóm* có thứ tự không được định nghĩa duy nhất.
+Values are joined with `@GeneratedValue`'s `delimiter`. Each group has its own order sequence; a prefix and an attribute both having `order = 0` does **not** mean they compete for the same slot. What you must avoid is components *within the same group* lacking uniquely defined orders.
 
-| Annotation | Vị trí trong key | Giá trị ví dụ | Thứ tự |
+| Annotation | Position in key | Example value | Order |
 | --- | --- | --- | --- |
-| `@IdPrefix(order=0)` | Đầu | `progress` | Prefix thứ nhất |
-| `@IdAttribute(order=0)` | Sau prefix | `acme` | Attribute thứ nhất |
-| `@IdAttribute(order=1)` | Sau `acme` | `learner-17` | Attribute thứ hai |
-| `@IdAttribute(order=2)` | Sau `learner-17` | `course-42` | Attribute thứ ba |
-| `@IdSuffix(order=0)` | Cuối | `current` | Suffix thứ nhất |
+| `@IdPrefix(order=0)` | Start | `progress` | First prefix |
+| `@IdAttribute(order=0)` | After prefix | `acme` | First attribute |
+| `@IdAttribute(order=1)` | After `acme` | `learner-17` | Second attribute |
+| `@IdAttribute(order=2)` | After `learner-17` | `course-42` | Third attribute |
+| `@IdSuffix(order=0)` | End | `current` | First suffix |
 
-## 4. Ví dụ end-to-end: tiến độ học tập theo tenant và khóa học
+## 4. End-to-End Example: Learning Progress by Tenant and Course
 
-Giả sử module Spring Data Couchbase đã được cấu hình để ghi `CourseProgressDocument` vào đúng bucket, scope và collection. Entity có cấu trúc sau:
+Assume the Spring Data Couchbase module is configured to write `CourseProgressDocument` to the proper bucket, scope, and collection. The entity has the following structure:
 
 ```java
 import java.time.Instant;
@@ -190,7 +190,7 @@ public class CourseProgressDocument {
     @IdSuffix(order = 0)
     private String variant = "current";
 
-    // Trường riêng trong body để phục vụ truy vấn, báo cáo.
+    // Separate body fields for querying and reporting.
     private String docType = "progress";
     private int completedPercent;
     private Instant updatedAt;
@@ -216,15 +216,15 @@ public class CourseProgressDocument {
 }
 ```
 
-Khi lưu một entity có `id == null`, một ID dự kiến theo hợp đồng trên là:
+When saving an entity with `id == null`, an expected ID under the contract above is:
 
 ```text
 progress::acme::learner-17::course-42::current
 ```
 
-Entity không cần tự nối chuỗi ID trong constructor. Cơ chế mapping của Spring Data xử lý phần ghép khi nó thực hiện sinh ID. Tuy nhiên, **cần xác nhận output thực tế bằng integration test với đúng phiên bản Spring Data Couchbase đang dùng** trước khi coi chuỗi này là hợp đồng chung giữa nhiều dịch vụ.
+The entity does not need to concatenate the ID string in its constructor. Spring Data's mapping mechanism handles assembly when generating the ID. However, **confirm the actual output with an integration test on your exact Spring Data Couchbase version** before treating that string as a shared contract across services.
 
-### 4.1. Repository và thao tác tạo/lấy document
+### 4.1. Repository and Document Create/Read Operations
 
 ```java
 import org.springframework.data.couchbase.repository.CouchbaseRepository;
@@ -234,7 +234,7 @@ public interface CourseProgressRepository
 }
 ```
 
-Lưu entity mới:
+Saving a new entity:
 
 ```java
 CourseProgressDocument draft =
@@ -244,26 +244,26 @@ CourseProgressDocument saved = repository.save(draft);
 String actualId = saved.getId();
 
 System.out.println(actualId);
-// Dự kiến: progress::acme::learner-17::course-42::current
+// Expected: progress::acme::learner-17::course-42::current
 ```
 
-Đọc theo chính ID nhận được:
+Reading by the exact returned ID:
 
 ```java
 var result = repository.findById(actualId);
 ```
 
-Đây là minh họa cho cách ánh xạ và lấy ID. `repository.save(...)` **không nên được suy diễn là luôn có ngữ nghĩa chỉ tạo mới khi key chưa tồn tại**. Nếu nghiệp vụ yêu cầu chống ghi đè khi tạo tiến độ lần đầu, cần thao tác insert có kiểm tra tồn tại.
+This illustrates mapping and retrieving the ID. `repository.save(...)` **should not be inferred to always carry create-only-when-key-absent semantics**. If business logic requires preventing overwrites on initial progress creation, use an existence-checked insert operation.
 
-### 4.2. Đường đọc có sẵn các thành phần nhưng chưa có ID
+### 4.2. Read Paths That Have Components Without the ID Yet
 
-Một API thường nhận `tenantId`, `learnerId`, `courseId` và muốn đọc trực tiếp bằng key:
+An API typically receives `tenantId`, `learnerId`, and `courseId` and wants to read directly by key:
 
 ```text
 GET /tenants/acme/learners/learner-17/courses/course-42/progress
 ```
 
-Vì `findById` nhận **ID hoàn chỉnh**, không phải entity để tự ghép, ứng dụng cần một **hợp đồng dựng key thống nhất**. Ví dụ hàm xác định trước theo quy ước của entity:
+Because `findById` takes **the complete ID**, not an entity to assemble from, the application needs a **consistent key-building contract**. For example, a deterministic builder matching the entity's convention:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -288,7 +288,7 @@ public final class ProgressKeys {
 
         if (key.getBytes(StandardCharsets.UTF_8).length > 250) {
             throw new IllegalArgumentException(
-                "Document ID vượt quá 250 byte");
+                "Document ID exceeds 250 bytes");
         }
         return key;
     }
@@ -297,7 +297,7 @@ public final class ProgressKeys {
         Objects.requireNonNull(value, "key component");
         if (!COMPONENT.matcher(value).matches()) {
             throw new IllegalArgumentException(
-                "Thành phần ID chưa chuẩn hóa hoặc không hợp lệ");
+                "ID component is unnormalized or invalid");
         }
         return value;
     }
@@ -305,30 +305,30 @@ public final class ProgressKeys {
 ```
 
 ```java
-String authorizedTenantId = "acme"; // Lấy từ ngữ cảnh đã xác thực.
+String authorizedTenantId = "acme"; // Obtained from the authenticated context.
 String key = ProgressKeys.current(
     authorizedTenantId, "learner-17", "course-42");
 
 var progress = repository.findById(key);
 ```
 
-**Rủi ro cần kiểm soát:** nếu sau này đổi prefix, suffix, thứ tự `@IdAttribute` hoặc delimiter mà không đổi `ProgressKeys`, đường đọc sẽ không còn khớp đường ghi. Tổ chức nên chọn một hợp đồng key có test chung hoặc một thành phần tạo key được dùng nhất quán cho cả lúc lưu và lúc đọc. Khóa trả về từ `saved.getId()` là nguồn đáng tin cậy để xác minh quy tắc mapping ở runtime.
+**Risk to control:** if you later change the prefix, suffix, `@IdAttribute` ordering, or delimiter without updating `ProgressKeys`, reads will stop matching writes. Teams should use one shared, tested key contract or one key builder used consistently on both writes and reads. The key returned by `saved.getId()` is the authoritative source for verifying the mapping rule at runtime.
 
-## 5. Prefix và suffix có được lưu trong JSON không?
+## 5. Are Prefixes and Suffixes Persisted in JSON?
 
-Theo tài liệu Spring Data Couchbase, các giá trị prefix/suffix khai báo trên entity phục vụ **sinh ID** và **không được lưu vào body chỉ vì chúng là prefix/suffix**.
+According to the Spring Data Couchbase documentation, prefix/suffix values declared on an entity exist **to generate the ID** and are **not stored in the body merely because they are prefixes/suffixes**.
 
-Đó là sự khác biệt quan trọng:
+That is an important distinction:
 
-| Thông tin | Trong document ID | Cần có trong body để query? |
+| Information | In document ID | Needed in body for queries? |
 | --- | --- | --- |
-| `kind = "progress"` với `@IdPrefix` | Có, nếu được dùng khi sinh ID | Có thể lưu trường `docType` riêng nếu cần lọc theo loại |
-| `tenantId` với `@IdAttribute` | Có | Nên lưu thuộc tính ánh xạ để lọc tenant bằng SQL++ |
-| `learnerId` và `courseId` với `@IdAttribute` | Có | Nên giữ trong body nếu cần báo cáo hoặc lập chỉ mục |
-| `variant = "current"` với `@IdSuffix` | Có | Lưu `recordVariant` riêng nếu cần query theo biến thể |
-| `id` với `@Id` | Là metadata ID | Không mặc định có trường JSON `id` trong body |
+| `kind = "progress"` with `@IdPrefix` | Yes, if used in ID generation | Can store a separate `docType` field if type filtering is needed |
+| `tenantId` with `@IdAttribute` | Yes | Store the mapped property to filter tenants in SQL++ |
+| `learnerId` and `courseId` with `@IdAttribute` | Yes | Keep in body if reporting or indexing is needed |
+| `variant = "current"` with `@IdSuffix` | Yes | Store a separate `recordVariant` if querying by variant |
+| `id` with `@Id` | Is metadata ID | Not stored as a JSON `id` field in the body by default |
 
-Nếu cần truy vấn:
+If you need to query:
 
 ```sql
 SELECT META(p).id AS documentId,
@@ -340,15 +340,15 @@ WHERE p.tenantId = $tenantId
   AND p.courseId = $courseId;
 ```
 
-thì các thuộc tính lọc phải có mặt trong body và chỉ mục SQL++ phù hợp. Việc chuỗi ID chứa `acme` hoặc `course-42` **không tự tạo index** cho `tenantId` hay `courseId`.
+then the filter attributes must be present in the body alongside an appropriate SQL++ index. Having `acme` or `course-42` inside the ID string **does not create an index** on `tenantId` or `courseId`.
 
-Sau khi đọc lại entity, cũng không nên dựa vào các field prefix/suffix như dữ liệu đã được Couchbase persist: nếu cần chúng như thuộc tính nghiệp vụ, hãy khai báo và lưu riêng một trường tương ứng.
+After reading an entity back, do not rely on prefix/suffix fields as data persisted by Couchbase either: if you need them as business attributes, declare and store separate fields for them.
 
-## 6. Thứ tự `order` và `delimiter`: các lỗi khó thấy
+## 6. `order` and `delimiter`: Subtle Bugs to Watch For
 
-### 6.1. Không khai báo `order` cho nhiều field cùng nhóm
+### 6.1. Omitting `order` on Multiple Fields in the Same Group
 
-Sai lầm:
+Mistake:
 
 ```java
 @IdPrefix
@@ -358,9 +358,9 @@ private String application = "learning";
 private String docType = "progress";
 ```
 
-Vì `order` mặc định là `0`, framework có thể ghi đè giá trị prefix khi nhiều trường cùng thứ tự. Điều này có thể làm hai loại document vốn cần prefix khác nhau bị tạo thành khóa cùng dạng.
+Because `order` defaults to `0`, the framework can overwrite prefix values when multiple fields share the same order. This can cause two document types that needed distinct prefixes to produce keys of the same shape.
 
-Nên dùng:
+Prefer:
 
 ```java
 @IdPrefix(order = 0)
@@ -370,11 +370,11 @@ private String application = "learning";
 private String docTypePrefix = "progress";
 ```
 
-Tương tự, với nhiều `@IdAttribute` hoặc `@IdSuffix`, hãy gán thứ tự tường minh và kiểm tra output ID, thay vì tin vào thứ tự trường trong mã nguồn.
+Likewise, with multiple `@IdAttribute` or `@IdSuffix` fields, assign explicit orders and verify the output ID rather than trusting source-code field order.
 
-### 6.2. Dấu phân cách mặc định là dấu chấm
+### 6.2. The Default Delimiter Is a Period
 
-Nếu bỏ tham số `delimiter`:
+If you omit the `delimiter` parameter:
 
 ```java
 @Id
@@ -382,68 +382,68 @@ Nếu bỏ tham số `delimiter`:
 private String id;
 ```
 
-quy tắc ghép dùng dấu phân cách mặc định **`.`**, không phải `::`. Chỉ một service dùng `.` trong khi nơi khác tự dựng ID bằng `::` đủ khiến `findById` không tìm thấy tài liệu.
+assembly uses the default delimiter **`.`**, not `::`. Having just one service use `.` while another builds IDs with `::` is enough to make `findById` fail to find existing documents.
 
-**Đổi delimiter là thay hợp đồng ID**, cần phương án migration cho dữ liệu đang tồn tại. Không đổi delimiter như một refactor “chỉ ảnh hưởng style”.
+**Changing the delimiter changes the ID contract** and requires a migration plan for existing data. Never change the delimiter as a "style-only" refactor.
 
-### 6.3. Hai bộ thành phần có thể cho cùng một chuỗi
+### 6.3. Two Component Tuples Producing the Same String
 
-Giả sử cho phép dữ liệu chứa chính delimiter:
+Suppose input data is allowed to contain the delimiter itself:
 
 ```text
 ["acme::school", "learner-17"] -> acme::school::learner-17
 ["acme", "school::learner-17"] -> acme::school::learner-17
 ```
 
-Hai bộ ID nghiệp vụ khác nhau bị ánh xạ thành **cùng document ID**. Không thể sửa bằng cách đặt thêm một `@IdPrefix` nếu các thành phần vẫn không được chuẩn hóa.
+Two distinct business ID tuples map to **the exact same document ID**. Adding another `@IdPrefix` cannot fix this if components remain unnormalized.
 
-Hướng kiểm soát:
+Controls:
 
-1. Xác định tập ký tự hợp lệ, tốt nhất từ định danh nội bộ đã được chuẩn hóa; không cho chứa delimiter.
-2. Khi thực sự phải nhận dữ liệu tự do, encode từng thành phần bằng một phép ánh xạ **không nhập nhằng và dùng chung** trên mọi service.
-3. Cấm cắt cụt ID quá dài, vì hai ID khác nhau có thể cùng rơi về một chuỗi sau khi cắt.
-4. Kiểm tra giới hạn **250 byte** của toàn bộ document ID, không chỉ độ dài ký tự Java.
-5. Không âm thầm lower-case nếu mã nghiệp vụ thực sự phân biệt chữ hoa và chữ thường.
+1. Define an allowed character set, ideally from normalized internal identifiers; disallow the delimiter.
+2. When free-form data truly must be accepted, encode each component with an **unambiguous mapping shared** across all services.
+3. Forbid truncating overly long IDs, because two distinct IDs can collapse to the same string after truncation.
+4. Enforce the **250-byte** limit on the full document ID, not just Java character count.
+5. Never silently lowercase if business codes are genuinely case-sensitive.
 
-### 6.4. Thành phần `null`, rỗng hoặc biến động
+### 6.4. `null`, Empty, or Volatile Components
 
-Một trường `@IdAttribute` chưa có giá trị có thể khiến ID không hoàn chỉnh, lỗi sinh khóa hoặc hành vi không phù hợp yêu cầu. Không dựa vào việc framework tự xác minh ý nghĩa nghiệp vụ; service nên validate **đầy đủ các thành phần bắt buộc** trước khi lưu.
+An unset `@IdAttribute` field can yield an incomplete ID, key-generation errors, or unintended behavior. Do not rely on the framework to validate business semantics automatically; the service should validate **all required components** before saving.
 
-Đặc biệt, không đưa `status`, `updatedAt`, tên hiển thị, địa chỉ giao hàng hoặc CAS vào `@IdAttribute`/`@IdSuffix` nếu chúng có thể thay đổi. Một key nên biểu diễn **danh tính** document, không phụ thuộc vào trạng thái hiện tại.
+In particular, never put `status`, `updatedAt`, display name, shipping address, or CAS into `@IdAttribute`/`@IdSuffix` if they can change. A key should represent document **identity**, independent of current state.
 
-## 7. Quy tắc khóa và ranh giới tenant
+## 7. Key Rules and Tenant Boundaries
 
-Với hệ thống đa tenant, nếu nhiều tenant cùng lưu vào một collection và đều có learner `learner-17`, khóa chỉ gồm `learnerId + courseId` là chưa đủ để phân biệt document. `tenantId` phải xuất hiện trong namespace định danh, hoặc dữ liệu phải được tách qua collection theo kiến trúc đã chọn.
+In a multi-tenant system, if multiple tenants share a collection and both have a learner `learner-17`, a key containing only `learnerId + courseId` is insufficient to distinguish documents. `tenantId` must appear in the identity namespace, or data must be separated across collections per your chosen architecture.
 
-Ví dụ:
+Example:
 
 ```text
 progress::acme::learner-17::course-42::current
 progress::globex::learner-17::course-42::current
 ```
 
-Dù các giá trị học viên và khóa học trùng nhau, hai key khác nhau vì tenant khác nhau.
+Even though learner and course values match, the two keys differ because the tenants differ.
 
-**Điều này không cấp quyền truy cập.** Tenant trong key phải được lấy từ ngữ cảnh đã xác thực/ủy quyền, không tin tenant ID bất kỳ do client cung cấp mà chưa kiểm soát. Nếu người dùng thuộc tenant `acme` đoán được key `globex`, tầng service vẫn phải ngăn truy cập trái phép.
+**This does not grant access rights.** The tenant in the key must come from the authenticated/authorized context; never trust an arbitrary client-supplied tenant ID without verification. If a user belonging to tenant `acme` guesses a `globex` key, the service layer must still block unauthorized access.
 
-Ngoài namespace trong chuỗi key, Couchbase còn có namespace thật: **bucket → scope → collection**. Tính duy nhất của document ID được xét trong collection. Hai collection có thể chứa cùng key nhưng là hai document khác nhau; cấu hình repository/`CouchbaseTemplate` phải chỉ đúng collection cần đọc hoặc ghi. Prefix trong ID không tự chuyển collection.
+In addition to the namespace in the key string, Couchbase has a real namespace: **bucket → scope → collection**. Document ID uniqueness is scoped to the collection. Two collections can hold the same key as two completely separate documents; repository/`CouchbaseTemplate` configuration must target the exact collection to read or write. A prefix in the ID does not switch collections automatically.
 
-## 8. Tạo mới có cạnh tranh: ghép cùng ID chưa đủ
+## 8. Concurrent Creation: Assembling the Same ID Is Not Enough
 
-Giả sử hai request tạo tiến độ cho cùng `acme + learner-17 + course-42` đồng thời. `@GeneratedValue(USE_ATTRIBUTES)` có thể tạo **cùng ID** cho cả hai. Đây là đúng về định danh, nhưng vẫn cần quy tắc ghi để tránh ghi đè:
+Suppose two requests concurrently create progress for the same `acme + learner-17 + course-42`. `@GeneratedValue(USE_ATTRIBUTES)` can produce **the same ID** for both. That is right for identity, yet you still need write rules to prevent overwrites:
 
 ```mermaid
 flowchart TD
-    A["Hai request cùng bộ tenant + learner + course"] --> B["Sinh cùng document ID"]
-    B --> C{"Tạo mới chỉ khi key chưa tồn tại?"}
-    C -->|Có| D["KV insert-if-absent"]
-    D --> E["Một request thành công"]
-    D --> F["Request còn lại: DocumentExistsException"]
-    C -->|Không| G["Cập nhật với chính sách nghiệp vụ"]
-    G --> H["Dùng CAS/@Version nếu cần chống mất cập nhật"]
+    A["Two requests with same tenant + learner + course"] --> B["Produce the same document ID"]
+    B --> C{"Create only when key does not exist?"}
+    C -->|Yes| D["KV insert-if-absent"]
+    D --> E["One request succeeds"]
+    D --> F["Other request: DocumentExistsException"]
+    C -->|No| G["Update per business policy"]
+    G --> H["Use CAS/@Version if lost updates must be prevented"]
 ```
 
-Để thể hiện rõ ngữ nghĩa tạo mới, Couchbase Java SDK có `Collection.insert(key, body)`:
+To express create-only semantics clearly, the Couchbase Java SDK provides `Collection.insert(key, body)`:
 
 ```java
 import com.couchbase.client.core.error.DocumentExistsException;
@@ -464,28 +464,28 @@ public void insertNewProgress(Collection collection, String key,
         collection.insert(key, body);
     } catch (DocumentExistsException exception) {
         throw new IllegalStateException(
-            "Tiến độ đã tồn tại", exception);
+            "Progress already exists", exception);
     }
 }
 ```
 
-Đây là ví dụ **SDK độc lập**. Khi dùng Spring Data mapping cho cùng entity, phải đảm bảo body/metadata tương thích với cách repository đọc document; không mặc định JSON tối giản do SDK ghi luôn deserialize thành một entity Spring Data đầy đủ.
+This is a **standalone SDK example**. When using Spring Data mapping for the same entity, ensure the body/metadata remain compatible with how the repository reads documents; do not assume minimal JSON written via the SDK always deserializes into a full Spring Data entity.
 
-Không coi chuỗi thao tác `existsById(key)` → `save(entity)` là giải pháp chống tạo trùng: hai request có thể đồng thời thấy chưa tồn tại. Cũng không suy diễn rằng `save` luôn có ngữ nghĩa *insert-if-absent* trong mọi trạng thái entity.
+Do not treat `existsById(key)` → `save(entity)` as a duplicate-creation guard: two requests can both observe absence at the same time. Nor should you infer that `save` always has *insert-if-absent* semantics across every entity state.
 
-- Với thao tác **create**, cần insert có kiểm tra tồn tại và xử lý trường hợp key đã có.
-- Với thao tác **update**, cần chính sách cập nhật; `@Version`/CAS giúp phát hiện thay đổi đồng thời khi được dùng đúng đường mapping.
-- Với **retry** sau timeout, cần nhận diện cùng request qua idempotency key hoặc trạng thái đã lưu để tránh xử lý nghiệp vụ lặp; trùng document key không tự chứng minh hai request hoàn toàn giống nhau.
-- Với **TTL**, document có thể hết hạn rồi cùng key được tạo lại; ID duy nhất tại thời điểm lưu không đồng nghĩa chưa từng tồn tại trong lịch sử.
+- For **create** operations, use an existence-checked insert and handle the already-exists case.
+- For **update** operations, define an update policy; `@Version`/CAS detects concurrent modifications when used on the proper mapping path.
+- For **retries** after timeouts, identify the same request via an idempotency key or saved state to avoid repeating business effects; a matching document key alone does not prove two requests are identical.
+- With **TTL**, a document can expire and the same key can be created again; uniqueness at write time does not mean the key never existed historically.
 
-## 9. Truy vấn SQL++ không thay thế hợp đồng document key
+## 9. SQL++ Queries Do Not Replace the Document Key Contract
 
-Khóa dạng `progress::acme::learner-17::course-42::current` giúp truy cập **một document biết đủ thành phần**, nhưng không tạo lệnh KV để liệt kê mọi tiến độ của một khóa học.
+A key like `progress::acme::learner-17::course-42::current` accesses **one document when all components are known**, but it does not create a KV command to list all progress records for a course.
 
-Ví dụ để lấy các học viên chưa hoàn thành khóa `course-42`:
+For example, to fetch learners who have not completed `course-42`:
 
 ```sql
--- Bucket/scope/collection được dùng minh họa.
+-- Bucket/scope/collection used for illustration.
 CREATE INDEX ix_progress_tenant_course_completed
 ON `learning`.`academy`.`progress`(
     tenantId, courseId, completedPercent
@@ -502,52 +502,52 @@ WHERE p.tenantId = $tenantId
   AND p.completedPercent < 100;
 ```
 
-Trong ví dụ này, `tenantId`, `courseId` và `completedPercent` phải có mặt trong body. Các tham số phải được bind qua API query. Cần kiểm tra kế hoạch `EXPLAIN`, chỉ mục và mức nhất quán phù hợp với luồng nghiệp vụ; truy vấn SQL++ dùng index khác với đọc KV trực tiếp theo ID.
+In this example, `tenantId`, `courseId`, and `completedPercent` must be present in the body. Parameters must be bound via the query API. Check the `EXPLAIN` plan, index, and consistency level suited to the business flow; indexed SQL++ queries behave differently from direct KV reads by ID.
 
-Khi ghép khóa từ `@IdAttribute`, **đừng nhầm thứ tự `order` với thứ tự cột index**. `@IdAttribute(order = 0)` chỉ quyết định thứ tự trong chuỗi ID; thứ tự trường trong chỉ mục phải dựa trên mẫu truy vấn thực tế.
+When assembling keys with `@IdAttribute`, **do not confuse `order` with index column order**. `@IdAttribute(order = 0)` only governs the order within the ID string; field order in an index must reflect actual query patterns.
 
-Dù dùng `CouchbaseRepository`, `CouchbaseTemplate` hay `ReactiveCouchbaseRepository`, cùng một document cần thống nhất quy ước ID. Với API reactive có thể retry/resubscribe, các thành phần ID phải được cố định trước khi tạo document; không sinh thành phần ngẫu nhiên mới trong mỗi lần thực thi lại.
+Whether using `CouchbaseRepository`, `CouchbaseTemplate`, or `ReactiveCouchbaseRepository`, the same document must follow one ID convention. With reactive APIs that can retry/resubscribe, ID components must be fixed before creating the document; never generate new random components on each re-execution.
 
-## 10. Migration khi đổi prefix, suffix hoặc thứ tự thuộc tính
+## 10. Migration When Changing Prefix, Suffix, or Attribute Order
 
-Thay một trong những điều sau sẽ tạo **ID mới** cho cùng dữ liệu đầu vào:
+Changing any of the following creates a **new ID** for the same input data:
 
-- Đổi `kind` từ `progress` thành `course-progress`.
-- Thêm `applicationPrefix` hoặc `@IdSuffix`.
-- Đổi thứ tự `tenantId`, `learnerId`, `courseId`.
-- Chuyển delimiter từ `.` sang `::`.
-- Đổi quy ước hoa/thường hoặc encode một thành phần.
+- Changing `kind` from `progress` to `course-progress`.
+- Adding `applicationPrefix` or `@IdSuffix`.
+- Reordering `tenantId`, `learnerId`, and `courseId`.
+- Switching `delimiter` from `.` to `::`.
+- Changing casing rules or component encoding.
 
-Spring Data Couchbase không tự rename document cũ khi chỉ sửa annotation trong source code. Kế hoạch chuyển đổi cần bao gồm:
+Spring Data Couchbase does not automatically rename old documents when you merely edit annotations in source code. A migration plan should include:
 
-1. Định nghĩa định dạng ID mới và đưa vào kiểm thử hồi quy.
-2. Có phương án đọc dữ liệu cũ trong giai đoạn chuyển tiếp nếu ứng dụng đã có dữ liệu thật.
-3. Sao chép/chuyển document sang key mới và xác minh TTL, body, CAS, liên kết hoặc ID được lưu ở nơi khác.
-4. Phối hợp các service đang ghi để không phát sinh hai bản dữ liệu được cập nhật độc lập.
-5. Chỉ dọn document cũ sau khi kiểm tra đường đọc, cache, sự kiện và xử lý retry.
+1. Defining the new ID format and adding regression tests.
+2. Providing a way to read legacy data during the transition window if live data already exists.
+3. Copying/migrating documents to the new keys and verifying TTL, body, CAS, links, or IDs stored elsewhere.
+4. Coordinating active writers so two independent copies are not updated concurrently.
+5. Cleaning up old documents only after verifying read paths, caches, events, and retry handling.
 
-Nếu chỉ thay đổi schema trong body, cân nhắc `schemaVersion` thay vì thay document key; namespace định danh nên ổn định hơn các thay đổi cấu trúc JSON thông thường.
+If only the body schema changes, consider a `schemaVersion` field instead of changing the document key; the identity namespace should outlive routine JSON structural changes.
 
-## 11. Kiểm thử hợp đồng sinh khóa
+## 11. Testing the Key-Assembly Contract
 
-Nên có **unit test cho cách chuẩn hóa input và tính key dự kiến** và **integration test với phiên bản Spring Data Couchbase thực tế** để xác nhận ID framework tạo ra.
+Maintain **unit tests for input normalization and expected key calculation** and **integration tests with your actual Spring Data Couchbase version** to verify the ID generated by the framework.
 
-| Kiểm thử | Kết quả mong đợi |
+| Test | Expected result |
 | --- | --- |
-| Entity mới, `@Id` rỗng, đủ thuộc tính | Tạo key đúng cấu trúc prefix → attributes → suffix |
-| Entity đã có `@Id` | Không sinh lại ID tự động |
-| Hai tenant có cùng learner/course | Khóa khác nhau |
-| Cùng bộ tenant/learner/course | Key xác định, tái tạo được |
-| Đổi `@IdAttribute(order=1)` sang `order=2` | Test phát hiện key khác hợp đồng cũ |
-| Nhiều prefix/suffix cùng thứ tự mặc định | Cấu hình bị test cảnh báo hoặc output sai bị phát hiện |
-| Dữ liệu chứa `::` | Bị validate từ chối hoặc encode an toàn |
-| Dữ liệu rỗng, null, quá dài | Bị từ chối trước khi ghi |
-| Đổi `completedPercent` | Không làm đổi document ID |
-| Hai `insert` đồng thời cùng key | Một request thành công, request kia báo key đã tồn tại |
-| Đọc lại từ đúng collection | `findById` tìm được document theo key |
-| Đọc từ collection khác dù key trùng | Không giả định là cùng document |
+| New entity, empty `@Id`, all attributes present | Builds key matching prefix → attributes → suffix structure |
+| Entity already has `@Id` | Does not regenerate ID |
+| Two tenants with the same learner/course | Distinct keys |
+| Same tenant/learner/course tuple | Deterministic, reproducible key |
+| Changing `@IdAttribute(order=1)` to `order=2` | Test catches deviation from the old contract |
+| Multiple prefixes/suffixes with default order | Configuration flagged by test or wrong output caught |
+| Input containing `::` | Rejected by validation or safely encoded |
+| Empty, null, or overly long input | Rejected before write |
+| Changing `completedPercent` | Does not change the document ID |
+| Two concurrent `insert` calls on the same key | One succeeds, the other reports key already exists |
+| Reading back from the right collection | `findById` finds the document by key |
+| Reading from a different collection even with matching key | Does not assume it is the same document |
 
-Ví dụ ý tưởng kiểm thử Java/JUnit:
+Java/JUnit test idea example:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -564,49 +564,49 @@ String otherTenant = ProgressKeys.current(
 
 assertNotEquals(expected, otherTenant);
 
-// Integration test: saved.getId() phải trùng expected
-// sau khi repository thực hiện lưu entity với @GeneratedValue.
+// Integration test: saved.getId() must match expected
+// after the repository saves the entity with @GeneratedValue.
 ```
 
-Hai assertion đầu chỉ kiểm tra helper tự ghép khóa; **không xác nhận framework thực sự sinh đúng key**. Assertion so sánh `saved.getId()` với `expected` trong integration test mới phát hiện độ lệch giữa cách tạo ID của Spring Data và hợp đồng đọc của ứng dụng.
+The first two assertions only test the manual key-building helper; they **do not confirm that the framework itself generates the right key**. Only an assertion comparing `saved.getId()` to `expected` in an integration test catches drift between Spring Data's ID generation and the application's read contract.
 
-### Bài tập vận dụng
+### Practice Exercise
 
-Một nền tảng quản lý kho có document `StockBalance`: mỗi tenant có nhiều kho; mỗi kho có đúng một số dư hiện tại cho mỗi SKU. Hệ thống còn có các bản chốt số dư theo kỳ tháng.
+An inventory platform has a `StockBalance` document: each tenant has multiple warehouses; each warehouse has exactly one current balance per SKU. The system also stores monthly balance snapshots.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Đề xuất cấu trúc key cho **số dư hiện tại**.
-2. Đề xuất cấu trúc key cho **bản chốt tháng**; xác định phần nào làm prefix, `@IdAttribute` và suffix.
-3. Nêu lý do không đưa `quantity`, `updatedAt` hoặc CAS vào key.
-4. Chỉ ra truy vấn cần SQL++ thay vì KV.
+1. Propose a key structure for **the current balance**.
+2. Propose a key structure for **monthly snapshots**; specify which parts act as prefix, `@IdAttribute`, and suffix.
+3. Explain why `quantity`, `updatedAt`, and CAS should not be put into the key.
+4. Identify a query that requires SQL++ instead of KV.
 
-**Gợi ý:** số dư hiện tại có thể dùng `balance::<tenant>::<warehouseId>::<sku>::current`; bản chốt tháng có thể dùng `balance::<tenant>::<warehouseId>::<sku>::<yyyymm>` nếu tháng là thành phần định danh bất biến. Có thể đặt `@IdPrefix(order = 0)` trên một trường mang giá trị `"balance"` như ví dụ trên, `@IdAttribute` cho tenant/kho/SKU, `@IdSuffix` cho loại hoặc kỳ chốt và `delimiter = "::"`. Truy vấn “liệt kê mọi SKU có số dư dưới ngưỡng tại một kho” cần các thuộc tính trong body và chỉ mục SQL++ tương ứng; chỉ prefix không cung cấp tính năng scan KV theo wildcard.
+**Hint:** the current balance can use `balance::<tenant>::<warehouseId>::<sku>::current`; monthly snapshots can use `balance::<tenant>::<warehouseId>::<sku>::<yyyymm>` when the month is an immutable identity component. You can place `@IdPrefix(order = 0)` on a field valued `"balance"` as in the earlier example, `@IdAttribute` on tenant/warehouse/SKU, `@IdSuffix` on variant or closing period, and `delimiter = "::"`. A query to "list all SKUs below threshold at a warehouse" needs attributes in the body and a corresponding SQL++ index; prefixes alone do not provide wildcard KV scans.
 
-## 12. Checklist trước khi triển khai
+## 12. Pre-Deployment Checklist
 
-1. Đã import `@GeneratedValue`, `@IdPrefix`, `@IdAttribute`, `@IdSuffix` từ đúng package Spring Data Couchbase?
-2. `@Id` là một trường document ID; `USE_ATTRIBUTES` được cấu hình rõ?
-3. Prefix, attribute và suffix đã được chọn từ **các thành phần bất biến**?
-4. Mỗi nhóm nhiều field đều có `order` tường minh, không trùng?
-5. `delimiter` đã được ấn định thành hợp đồng và tất cả dịch vụ dùng giống nhau?
-6. Thành phần key có được validate hoặc encode để tránh nhập nhằng delimiter?
-7. Tổng ID có nằm trong giới hạn **250 byte UTF-8**?
-8. Đã phân biệt prefix/suffix phục vụ sinh ID với các trường cần lưu để query?
-9. Tenant trong key đã được kiểm tra phân quyền và cấu hình collection đã đúng?
-10. Luồng create có ngữ nghĩa ghi chống trùng và xử lý retry/idempotency?
-11. Luồng update có CAS/`@Version` khi cần tránh lost update?
-12. SQL++ index đã được thiết kế riêng cho nhu cầu lọc, phân trang, báo cáo?
-13. Có integration test so sánh key do framework tạo với key mong đợi của đường đọc?
-14. Có kế hoạch migration nếu cần thay prefix, suffix, order hoặc delimiter trên dữ liệu đang chạy?
+1. Are `@GeneratedValue`, `@IdPrefix`, `@IdAttribute`, and `@IdSuffix` imported from the right Spring Data Couchbase package?
+2. Is `@Id` a single document ID field with `USE_ATTRIBUTES` explicitly configured?
+3. Are prefix, attributes, and suffix chosen from **immutable components**?
+4. Does every multi-field group have explicit, non-overlapping `order` values?
+5. Is `delimiter` locked into a contract and identical across all services?
+6. Are key components validated or encoded to prevent delimiter ambiguity?
+7. Does the total ID fit within the **250-byte UTF-8** limit?
+8. Have you distinguished ID-building prefixes/suffixes from fields that must be stored for querying?
+9. Is the tenant in the key authorization-checked and the collection configuration verified?
+10. Does the create flow enforce non-overwriting write semantics and retry/idempotency handling?
+11. Does the update flow use CAS/`@Version` where lost updates must be avoided?
+12. Are SQL++ indexes designed separately for filtering, pagination, and reporting?
+13. Is there an integration test comparing framework-generated keys with expected read-path keys?
+14. Is there a migration plan if prefix, suffix, order, or delimiter must change on live data?
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Data Couchbase Reference — Auto generating keys](https://docs.spring.io/spring-data/couchbase/reference/couchbase/autokeygeneration.html): quy tắc `@GeneratedValue`, `@IdPrefix`, `@IdSuffix`, `@IdAttribute`, `order` và `delimiter`.
-- [Spring Data Couchbase Javadoc — IdPrefix](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/core/mapping/id/IdPrefix.html): vai trò và thuộc tính `order`.
-- [Spring Data Couchbase Javadoc — IdAttribute](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/core/mapping/id/IdAttribute.html): các thuộc tính định danh chính của key.
-- [Spring Data Couchbase Javadoc — IdSuffix](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/core/mapping/id/IdSuffix.html): vai trò của hậu tố và thuộc tính `order`.
+- [Spring Data Couchbase Reference — Auto generating keys](https://docs.spring.io/spring-data/couchbase/reference/couchbase/autokeygeneration.html): rules for `@GeneratedValue`, `@IdPrefix`, `@IdSuffix`, `@IdAttribute`, `order`, and `delimiter`.
+- [Spring Data Couchbase Javadoc — IdPrefix](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/core/mapping/id/IdPrefix.html): role and `order` attribute.
+- [Spring Data Couchbase Javadoc — IdAttribute](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/core/mapping/id/IdAttribute.html): primary key-identifying attributes.
+- [Spring Data Couchbase Javadoc — IdSuffix](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/core/mapping/id/IdSuffix.html): suffix role and `order` attribute.
 
-## Kết luận
+## Conclusion
 
-Trong Spring Data Couchbase, **`@IdPrefix`**, **`@IdAttribute`** và **`@IdSuffix`** giúp khai báo cấu trúc document ID gồm tiền tố, thành phần định danh chính và hậu tố khi kết hợp với `@GeneratedValue(strategy = USE_ATTRIBUTES)`. Thiết kế hiệu quả cần **thứ tự `order` rõ ràng**, delimiter thống nhất, thành phần khóa bất biến và chuẩn hóa chống va chạm. Framework hỗ trợ ghép chuỗi ID, còn ứng dụng vẫn chịu trách nhiệm về namespace tenant, phân quyền, tạo mới an toàn, CAS, TTL, idempotency và truy vấn SQL++ với chỉ mục phù hợp. Một hợp đồng key được kiểm thử xuyên suốt đường ghi và đọc sẽ giúp các repository, template và reactive API truy xuất cùng document một cách nhất quán.
+In Spring Data Couchbase, **`@IdPrefix`**, **`@IdAttribute`**, and **`@IdSuffix`** declare a document ID structure composed of prefixes, primary identifying components, and suffixes when paired with `@GeneratedValue(strategy = USE_ATTRIBUTES)`. An effective design requires **explicit `order` values**, a consistent delimiter, immutable key components, and collision-safe normalization. While the framework assists with string assembly, the application remains responsible for tenant namespaces, authorization, safe creation, CAS, TTL, idempotency, and SQL++ queries with appropriate indexes. A key contract tested end-to-end across writes and reads ensures repositories, templates, and reactive APIs consistently locate the exact same document.

@@ -1,12 +1,12 @@
-# Đánh giá giới hạn giải pháp và lập phương án chuyển sang kho bền vững
+# Evaluating Solution Limitations and Planning Migration to a Durable Store
 
-Spring Data KeyValue với Map adapter là cách tốt để học mô hình keyspace, entity, `KeyValueTemplate`, repository và query engine. Nhưng Map trong JVM chỉ giữ dữ liệu trong bộ nhớ của tiến trình. Khi tiến trình dừng hoặc khởi động lại, dữ liệu có thể mất; nhiều instance ứng dụng cũng không tự chia sẻ cùng một Map. Vì vậy, trước khi dùng giải pháp này cho dữ liệu cần tồn tại lâu dài, cần đánh giá yêu cầu nghiệp vụ và lập kế hoạch chuyển sang một kho lưu trữ bền vững.
+Spring Data KeyValue with the Map adapter is a great way to learn keyspaces, entities, `KeyValueTemplate`, repositories, and query engines. However, an in-JVM Map holds data only in process memory. When the process stops or restarts, data can be lost; multiple application instances also do not automatically share the same Map. Therefore, before using this approach for data that needs to persist long-term, you must evaluate business requirements and plan a migration to a durable store.
 
-Bài capstone này đặt bạn vào vai trò thiết kế một hệ thống quản lý session. Phiên bản hiện tại lưu `Session` bằng Spring Data KeyValue và Map adapter. Hệ thống sắp triển khai nhiều instance, cần khôi phục dữ liệu sau restart, kiểm soát thời hạn session và hỗ trợ vận hành. Nhiệm vụ là đánh giá giới hạn của thiết kế hiện tại, chọn backend đích theo yêu cầu, thiết kế đường chuyển đổi dữ liệu, rồi xác định cách kiểm thử và cutover có thể kiểm soát.
+This capstone puts you in the role of designing a session management system. The current version stores `Session` using Spring Data KeyValue and the Map adapter. The system is about to scale to multiple instances, needs to survive restarts, enforce session expiration, and support operations. Your task is to evaluate the limits of the current design, choose a target backend based on requirements, design a data migration path, and define a controlled testing and cutover plan.
 
-## 1. Bối cảnh capstone
+## 1. Capstone Context
 
-Ứng dụng có entity session:
+The application has a session entity:
 
 ```java
 import java.time.Instant;
@@ -49,7 +49,7 @@ public class Session {
 }
 ```
 
-Repository hiện tại:
+Current repository:
 
 ```java
 import org.springframework.data.keyvalue.repository.KeyValueRepository;
@@ -58,117 +58,117 @@ public interface SessionRepository extends KeyValueRepository<Session, String> {
 }
 ```
 
-Giả định phiên bản đầu được chạy trên một JVM và dữ liệu được lưu trong Map adapter. Ứng dụng cần chuyển sang môi trường có các đặc điểm sau:
+Assume the initial version ran on a single JVM with data stored in the Map adapter. The application needs to transition to an environment with the following characteristics:
 
-- Có ít nhất hai instance service chạy đồng thời.
-- Session cần tồn tại qua lần restart hoặc deploy.
-- Session hết hạn cần được xử lý theo chính sách rõ ràng.
-- Các instance phải đọc và cập nhật cùng một trạng thái session.
-- Có thể export/import dữ liệu trong một đợt migration có kiểm soát.
-- Log và metric không được làm lộ session secret.
+- At least two service instances running concurrently.
+- Sessions must survive restarts or deployments.
+- Expired sessions must be handled according to a clear policy.
+- Instances must read and update the same session state.
+- Data can be exported/imported during a controlled migration window.
+- Logs and metrics must never expose session secrets.
 
-Đây là giả định của bài tập. Khi áp dụng vào hệ thống thật, hãy thay bằng số liệu và yêu cầu được chủ sản phẩm xác nhận.
+These are exercise assumptions. When applying to a real system, replace them with figures and requirements confirmed by the product owner.
 
-## 2. Đánh giá giới hạn của Map adapter
+## 2. Evaluating Map Adapter Limitations
 
-Map adapter giải quyết tốt nhu cầu thực hành hoặc lưu dữ liệu tạm trong một tiến trình. Nó không mặc nhiên đáp ứng các yêu cầu của một kho lưu trữ dùng chung và bền vững.
+The Map adapter works well for practice exercises or temporary single-process storage. It does not inherently meet the requirements of a shared, durable store.
 
-| Khía cạnh | Map trong JVM | Hệ quả khi triển khai |
+| Aspect | In-JVM Map | Deployment Consequence |
 |---|---|---|
-| Durability | Dữ liệu nằm trong heap của tiến trình | Restart/crash có thể làm mất toàn bộ dữ liệu |
-| Chia sẻ nhiều instance | Mỗi JVM có Map riêng | Instance A không tự nhìn thấy thay đổi của B |
-| Backup/restore | Không có snapshot bền vững mặc định | Phải export khi tiến trình còn sống hoặc tái tạo dữ liệu từ nguồn khác |
-| Replication/failover | Không có replication giữa JVM theo mặc định | Không thể dựa vào Map để chuyển tải khi instance hỏng |
-| Concurrency | Map concurrent có thể bảo vệ thao tác Map đơn lẻ | Chuỗi đọc–sửa–ghi entity vẫn có thể lost update |
-| Transaction | Không mặc nhiên tham gia transaction manager | Không thể giả định rollback nhiều thao tác |
-| TTL/expiry | Thường cần logic ứng dụng tự kiểm tra/xóa | Entry hết hạn có thể vẫn chiếm bộ nhớ nếu không dọn |
-| Index/query | Query theo property có thể phải duyệt value | Chi phí tăng theo số lượng entry |
-| Observability | Không có metric backend phong phú mặc định | Cần tự đo kích thước, tốc độ và lỗi trong tiến trình |
+| Durability | Data lives in the process heap | Restarts/crashes can wipe all data |
+| Multi-instance sharing | Each JVM has its own Map | Instance A does not automatically see B's changes |
+| Backup/restore | No default durable snapshots | Must export while process is alive or rebuild from another source |
+| Replication/failover | No inter-JVM replication by default | Cannot rely on Map to fail over when an instance fails |
+| Concurrency | Concurrent Map may protect individual Map operations | Entity read–modify–write sequences can still lose updates |
+| Transactions | Does not participate in a transaction manager by default | Cannot assume rollback across multiple operations |
+| TTL/expiry | Often requires application logic to check and delete | Expired entries can still occupy memory if not cleaned up |
+| Index/query | Property queries may have to scan values | Cost grows with the number of entries |
+| Observability | No rich backend metrics by default | Must measure size, throughput, and errors in-process |
 
-Một điểm quan trọng: nếu tiến trình đã dừng và Map bị mất, không thể export lại dữ liệu từ Map cũ. Migration cần được thực hiện khi dữ liệu nguồn còn tồn tại, hoặc phải có một nguồn sự thật khác để tái tạo dữ liệu. Không được hứa rằng có thể khôi phục session đã mất chỉ bằng cách chuyển adapter.
+An important point: once the process has stopped and the Map is lost, you cannot export data from the old Map. Migration must run while source data still exists, or another source of truth must exist to rebuild the data. Never promise that lost sessions can be recovered merely by switching adapters.
 
-## 3. Phân loại dữ liệu trước khi chuyển
+## 3. Classifying Data Before Migration
 
-Không phải mọi entry trong Map đều cần migration. Hãy phân loại dữ liệu theo vai trò nghiệp vụ:
+Not every entry in the Map needs migration. Classify data by business role:
 
-| Nhóm dữ liệu | Câu hỏi | Hướng xử lý có thể phù hợp |
+| Data Category | Question | Appropriate Handling |
 |---|---|---|
-| Cache có thể tái tạo | Có thể tải lại từ database hoặc API nguồn không? | Không migrate; cache lại sau cutover |
-| Session đang hoạt động | Mất session có ảnh hưởng trải nghiệm hoặc bảo mật không? | Migrate trong thời gian còn hiệu lực hoặc yêu cầu người dùng đăng nhập lại |
-| Dữ liệu nghiệp vụ | Đây có phải nguồn sự thật không? | Chuyển sang kho bền vững có backup và chính sách phục hồi |
-| Lock/counter tạm | Có thể tái tạo an toàn không? | Đánh giá riêng atomicity, expiry và semantics sau restart |
-| Audit/event | Có yêu cầu lưu giữ và truy vết không? | Dùng kho log/event bền vững; không chỉ giữ trong Map |
+| Rebuildable cache | Can it be reloaded from a source database or API? | Do not migrate; repopulate cache after cutover |
+| Active sessions | Does losing a session hurt user experience or security? | Migrate within remaining validity window or require users to sign in again |
+| Business data | Is this the source of truth? | Move to a durable store with backups and recovery policies |
+| Temporary locks/counters | Can they be recreated safely? | Evaluate atomicity, expiry, and post-restart semantics separately |
+| Audits/events | Are retention and traceability required? | Use a durable log/event store; do not keep only in a Map |
 
-Với session, cần quyết định rõ session nào phải giữ qua cutover. Session hết hạn, session đã revoke hoặc session không còn hợp lệ không nên được migrate chỉ vì nó đang tồn tại trong Map.
+For sessions, explicitly decide which sessions must be preserved across cutover. Expired, revoked, or invalid sessions should not be migrated just because they happen to exist in the Map.
 
-## 4. Xác định yêu cầu trước khi chọn backend
+## 4. Defining Requirements Before Choosing a Backend
 
-Chọn backend dựa trên access pattern và yêu cầu vận hành, không chỉ dựa trên việc backend đó cũng có API key-value.
+Choose a backend based on access patterns and operational requirements, not merely because that backend also has a key-value API.
 
-Hãy trả lời các câu hỏi:
+Answer these questions:
 
-1. Dữ liệu có phải tồn tại sau restart/crash không?
-2. Mức mất dữ liệu tối đa chấp nhận được là bao nhiêu (RPO)?
-3. Thời gian khôi phục tối đa là bao nhiêu (RTO)?
-4. Có bao nhiêu instance đọc/ghi cùng keyspace?
-5. Có cần TTL/expiry tự động không?
-6. Có cần cập nhật nguyên tử, optimistic locking hoặc transaction nhiều key không?
-7. Truy vấn chủ yếu theo ID hay theo property/filter/sort?
-8. Có cần quan hệ, join, báo cáo hoặc ràng buộc dữ liệu không?
-9. Dữ liệu có nhạy cảm, cần mã hóa, phân quyền và audit không?
-10. Quy mô entry, kích thước value và tốc độ request dự kiến là bao nhiêu?
+1. Must data survive restarts/crashes?
+2. What is the maximum acceptable data loss (RPO)?
+3. What is the maximum acceptable recovery time (RTO)?
+4. How many instances read/write the same keyspace?
+5. Is automatic TTL/expiry needed?
+6. Are atomic updates, optimistic locking, or multi-key transactions needed?
+7. Are queries primarily by ID or by property/filter/sort?
+8. Are relationships, joins, reporting, or data constraints needed?
+9. Is the data sensitive, requiring encryption, access control, and auditing?
+10. What are the expected entry count, value size, and request rate?
 
-Ví dụ yêu cầu cho capstone:
+Example requirements for the capstone:
 
-| Thuộc tính | Yêu cầu giả định |
+| Property | Assumed Requirement |
 |---|---|
-| Số instance | 2–5 instance service |
-| Dữ liệu | Session có thời hạn, đọc theo ID |
-| Durability | Cần tồn tại qua restart theo cấu hình persistence của backend |
-| Chia sẻ dữ liệu | Tất cả instance nhìn cùng một session store |
-| Expiry | Session hết hạn không được xác thực; cần dọn dữ liệu theo chính sách |
-| Concurrency | Cập nhật/revoke session phải có semantics rõ |
-| Query | Chủ yếu theo ID; một số truy vấn theo customer/state để vận hành |
-| Khôi phục | Có backup/restore và diễn tập phục hồi |
+| Instance count | 2–5 service instances |
+| Data | Expiring sessions, read by ID |
+| Durability | Must survive restarts per configured backend persistence |
+| Data sharing | All instances see the same session store |
+| Expiry | Expired sessions must fail validation; data cleaned per policy |
+| Concurrency | Session update/revocation must have clear semantics |
+| Queries | Primarily by ID; some queries by customer/state for operations |
+| Recovery | Backup/restore and recovery drills in place |
 
-Các con số trong bảng là đầu vào ví dụ, không phải SLA mặc định của Spring Data KeyValue.
+The numbers in the table are example inputs, not default SLAs of Spring Data KeyValue.
 
-## 5. So sánh các lựa chọn kho bền vững
+## 5. Comparing Durable Store Options
 
-Một số lựa chọn thường gặp:
+Common options:
 
-| Lựa chọn | Phù hợp khi | Điểm cần đánh giá |
+| Option | Suitable When | Points to Evaluate |
 |---|---|---|
-| Spring Data Redis | Dữ liệu key-value, truy cập theo key, TTL và latency thấp | Persistence, replication, eviction, transaction semantics, backup và vận hành Redis phải được cấu hình |
-| Relational database qua Spring Data JPA/JDBC | Cần transaction, ràng buộc, quan hệ và truy vấn báo cáo | Schema, index, connection pool, migration và chi phí query |
-| Document database | Value có cấu trúc document và cần truy vấn theo field | Index, consistency, document size, transaction và schema evolution |
-| Backend key-value khác | Cần throughput hoặc phân tán theo đặc tính riêng | Client/adapter, consistency, partitioning, backup và khả năng query |
+| Spring Data Redis | Key-value data, key-based access, TTL, low latency | Persistence, replication, eviction, transaction semantics, backup, and Redis operations must be configured |
+| Relational database via Spring Data JPA/JDBC | Need transactions, constraints, relations, and reporting queries | Schema, indexes, connection pools, migrations, and query cost |
+| Document database | Values have document structure and field-level queries are needed | Indexes, consistency, document size, transactions, and schema evolution |
+| Other key-value backends | Need specific throughput or distribution characteristics | Client/adapter, consistency, partitioning, backup, and query capabilities |
 
-Redis thường là lựa chọn tự nhiên cho session key-value có TTL, nhưng việc dùng Spring Data Redis không tự đảm bảo durability. Cần cấu hình persistence (ví dụ snapshot hoặc append-only log), replication, backup, eviction và giám sát theo mục tiêu RPO/RTO. Nếu dữ liệu session là nguồn sự thật quan trọng, hãy cân nhắc yêu cầu transaction và khả năng khôi phục trước khi chốt.
+Redis is often a natural fit for key-value sessions with TTL, but using Spring Data Redis does not guarantee durability automatically. You must configure persistence (e.g. snapshots or append-only logs), replication, backups, eviction, and monitoring to meet RPO/RTO targets. If session data is a critical source of truth, weigh transaction requirements and recoverability before committing.
 
-Nếu session chỉ là trạng thái tạm có thể tái tạo hoặc người dùng có thể đăng nhập lại, có thể chọn chiến lược khác: lưu token/session metadata tối thiểu trong store bền vững, còn dữ liệu cache có thể tái tạo thì không migrate. Quyết định cần dựa trên tác động nghiệp vụ khi mất session.
+If sessions are merely rebuildable temporary state or users can sign in again, another strategy is viable: store minimal tokens/session metadata in a durable store while skipping migration for rebuildable cache data. Decisions must rest on the business impact of losing a session.
 
-## 6. Decision matrix cho capstone
+## 6. Decision Matrix for the Capstone
 
-Chấm mỗi backend theo yêu cầu thực tế, chẳng hạn 1 (không phù hợp) đến 5 (phù hợp tốt). Không cộng điểm trước khi xác định tiêu chí bắt buộc; một backend không đáp ứng durability hoặc atomicity bắt buộc có thể bị loại dù điểm tổng cao.
+Score each backend against real requirements, such as 1 (unsuitable) to 5 (well suited). Do not sum scores before identifying mandatory criteria; a backend failing mandatory durability or atomicity requirements can be disqualified regardless of total score.
 
-| Tiêu chí | Trọng số ví dụ | Map | Redis được cấu hình persistence | Relational DB |
+| Criterion | Example Weight | Map | Redis with Persistence Configured | Relational DB |
 |---|---:|---:|---:|---:|
-| Dữ liệu qua restart | Bắt buộc | 1 | 4 | 5 |
-| Chia sẻ nhiều instance | Bắt buộc | 1 | 5 | 5 |
-| TTL cho session | Cao | 2 | 5 | 2 |
-| Transaction/ràng buộc | Theo use case | 1 | 2–3 | 5 |
-| Truy vấn theo key | Cao | 4 | 5 | 4 |
-| Truy vấn quan hệ/báo cáo | Thấp với session | 1 | 2 | 5 |
-| Độ đơn giản vận hành hiện tại | Cao | 5 | 3 | 3 |
+| Survives restart | Mandatory | 1 | 4 | 5 |
+| Multi-instance sharing | Mandatory | 1 | 5 | 5 |
+| Session TTL | High | 2 | 5 | 2 |
+| Transactions/constraints | Per use case | 1 | 2–3 | 5 |
+| Key-based lookup | High | 4 | 5 | 4 |
+| Relational/reporting queries | Low for sessions | 1 | 2 | 5 |
+| Current operational simplicity | High | 5 | 3 | 3 |
 
-Điểm chỉ để minh họa cách thảo luận; cần thay bằng đánh giá của nhóm vận hành và backend thực tế. Trong capstone này, giả sử nhóm chọn Redis vì truy cập chủ yếu theo key, cần TTL và nhiều instance chia sẻ trạng thái. Quyết định này chỉ hợp lệ khi persistence, replication, backup, eviction policy và restore procedure được cấu hình, kiểm thử và giám sát.
+Scores only illustrate how to frame the discussion; replace them with evaluations from your operations team and actual backend. In this capstone, assume the team selects Redis because access is primarily by key, TTL is needed, and multiple instances share state. This decision is valid only when persistence, replication, backups, eviction policies, and restore procedures are configured, tested, and monitored.
 
-Nếu session cần transaction nhiều bản ghi, báo cáo quan hệ hoặc ràng buộc mạnh, relational database có thể phù hợp hơn. Không có backend nào là lựa chọn tốt nhất cho mọi access pattern.
+If sessions require multi-record transactions, relational reporting, or strict constraints, a relational database may fit better. No single backend is optimal for every access pattern.
 
-## 7. Kiến trúc đích và ranh giới abstraction
+## 7. Target Architecture and Abstraction Boundaries
 
-Service không nên phụ thuộc trực tiếp vào Map adapter hoặc Redis client. Tạo một port theo nghiệp vụ để có thể thay implementation mà không sửa use case:
+Services should not depend directly on the Map adapter or Redis client. Create a business-oriented port so implementations can be swapped without changing use cases:
 
 ```java
 import java.time.Instant;
@@ -186,7 +186,7 @@ public interface SessionStore {
 }
 ```
 
-Service phụ thuộc vào port:
+Service depending on the port:
 
 ```java
 import java.time.Instant;
@@ -208,7 +208,7 @@ public class SessionService {
 }
 ```
 
-Implementation hiện tại có thể là `MapSessionStore`; implementation đích có thể là `RedisSessionStore`. Cả hai cùng thực hiện `SessionStore`, nhưng không cần dùng chung entity persistence nếu metadata khác nhau. Ví dụ, Spring Data KeyValue dùng `@KeySpace`, trong khi Spring Data Redis thường dùng mapping Redis như `@RedisHash`. Có thể giữ domain model chung và tạo persistence model/converter riêng cho từng adapter.
+The current implementation can be `MapSessionStore`; the target implementation can be `RedisSessionStore`. Both implement `SessionStore`, yet they do not need to share the same persistence entity if metadata differs. For instance, Spring Data KeyValue uses `@KeySpace`, whereas Spring Data Redis typically uses Redis mappings such as `@RedisHash`. You can keep a shared domain model and create separate persistence models/converters per adapter.
 
 ```mermaid
 flowchart LR
@@ -217,56 +217,56 @@ flowchart LR
     P --> R["RedisSessionStore"]
     M --> K["Spring Data KeyValue / Map adapter"]
     R --> D["Spring Data Redis / Redis"]
-    K --> V["Heap của JVM"]
-    D --> S["Redis persistence và replication đã cấu hình"]
+    K --> V["JVM heap"]
+    D --> S["Configured Redis persistence and replication"]
 ```
 
-Ở thời điểm cutover, chỉ một implementation được chọn làm writer chính. Không để cả Map và Redis cùng nhận ghi ngoài kế hoạch migration.
+At cutover time, only one implementation is designated as the primary writer. Never let both Map and Redis accept writes outside the planned migration mechanism.
 
-## 8. Thiết kế model và semantics hết hạn
+## 8. Designing the Model and Expiration Semantics
 
-Trước migration, xác định cách biểu diễn thời hạn session:
+Before migration, define how session expiration is represented:
 
-- `createdAt`: thời điểm tạo session.
-- `expiresAt`: thời điểm session hết hiệu lực.
-- `state`: ACTIVE, REVOKED hoặc trạng thái nghiệp vụ đã định nghĩa.
-- `id`: ID duy nhất của session.
-- `customerId`: liên kết tới người dùng; không tự giả định đây là foreign key nếu store không có quan hệ.
+- `createdAt`: session creation timestamp.
+- `expiresAt`: timestamp when the session expires.
+- `state`: ACTIVE, REVOKED, or defined business states.
+- `id`: unique session ID.
+- `customerId`: link to user; do not assume a foreign key if the store lacks relational constraints.
 
-Ứng dụng phải kiểm tra `expiresAt` khi xác thực session, ngay cả khi backend hỗ trợ TTL. TTL giúp dọn dữ liệu vật lý; nó không thay thế kiểm tra thời hạn nghiệp vụ. Nếu backend xóa key hơi trễ, session đã hết hạn vẫn phải bị từ chối.
+The application must check `expiresAt` when validating a session, even when the backend supports TTL. TTL cleans up physical storage; it does not replace business expiration checks. If the backend deletes an expired key slightly late, an expired session must still be rejected.
 
-Khi chuyển từ Map sang Redis, cần xác định TTL theo thời gian còn lại:
+When moving from Map to Redis, compute TTL based on remaining lifetime:
 
 ```text
 remainingTtl = expiresAt - migrationTime
 
-Nếu remainingTtl <= 0:
-    không migrate session
-Ngược lại:
-    ghi session với TTL = remainingTtl
+If remainingTtl <= 0:
+    do not migrate session
+Otherwise:
+    write session with TTL = remainingTtl
 ```
 
-Không đặt lại TTL đầy đủ từ thời điểm migration nếu session đã tồn tại trước đó; làm vậy sẽ kéo dài thời hạn session ngoài ý muốn.
+Do not reset a full TTL starting from migration time if the session already existed beforehand; doing so unintentionally extends session lifetimes.
 
-## 9. Chuẩn bị dữ liệu nguồn trước migration
+## 9. Preparing Source Data Before Migration
 
-Vì Map chỉ sống trong tiến trình, migration phải được chạy khi ứng dụng cũ còn hoạt động và dữ liệu nguồn chưa mất. Trước khi export:
+Because the Map lives only inside the process, migration must run while the old application is still running and source data has not been lost. Before exporting:
 
-1. Xác định instance nào đang giữ Map có dữ liệu cần chuyển.
-2. Nếu có nhiều instance Map độc lập, thu thập dữ liệu từ tất cả instance và phát hiện ID trùng hoặc trạng thái xung đột.
-3. Xác định thời điểm ngừng ghi hoặc cơ chế ghi nhận thay đổi trong lúc export.
-4. Kiểm tra dung lượng heap và giới hạn thời gian export.
-5. Xác định trường nào cần mask hoặc loại khỏi file trung gian.
-6. Bảo vệ file export như dữ liệu production: mã hóa, phân quyền, thời hạn lưu và xóa an toàn sau migration.
-7. Ghi lại số lượng entry theo keyspace và số session còn hiệu lực.
+1. Identify which instance holds the Map containing data to migrate.
+2. If multiple independent Map instances exist, gather data from all instances and detect duplicate IDs or conflicting states.
+3. Define the write-freeze window or change-capture mechanism during export.
+4. Check heap capacity and export time limits.
+5. Identify which fields must be masked or omitted from intermediate files.
+6. Protect export files like production data: encryption, access controls, retention periods, and secure deletion after migration.
+7. Record entry counts per keyspace and active session counts.
 
-Nếu dữ liệu chỉ nằm trong một JVM, export có thể đọc từ adapter đang chạy. Nếu dữ liệu đã mất sau restart, phải dùng nguồn sự thật khác để tái tạo; không thể phục hồi từ Map trống.
+If data resides in a single JVM, the export can read from the live adapter. If data was already lost after a restart, another source of truth must rebuild it; recovery from an empty Map is impossible.
 
-## 10. Export dữ liệu theo lô
+## 10. Batch Data Export
 
-Với Spring Data KeyValue, có thể dùng repository/template để đọc entity hoặc dùng `KeyValueAdapter.entries(keyspace)` khi cần cả key và value. `CloseableIterator` phải được đóng sau khi dùng.
+With Spring Data KeyValue, you can use a repository/template to read entities or `KeyValueAdapter.entries(keyspace)` when both keys and values are needed. `CloseableIterator` must be closed after use.
 
-Ví dụ ý tưởng export theo iterator:
+Conceptual iterator-based export example:
 
 ```java
 import java.util.Map;
@@ -282,266 +282,266 @@ try (CloseableIterator<Map.Entry<Object, Object>> entries =
         Object key = entry.getKey();
         Object value = entry.getValue();
 
-        // Validate, transform và ghi vào export sink theo lô.
+        // Validate, transform, and write to export sink in batches.
         exportSink.write(key, value);
     }
 }
 ```
 
-Đây là pseudocode ở ranh giới export; `adapter` và `exportSink` được cung cấp bởi migration job. Không ghi raw session secret vào log. Nếu file export chứa session credential, phải bảo vệ file bằng cơ chế bảo mật tương đương hoặc cao hơn store nguồn.
+This is pseudocode at the export boundary; `adapter` and `exportSink` are provided by the migration job. Never log raw session secrets. If export files contain session credentials, protect the files with security controls equal to or stronger than the source store.
 
-Với tập dữ liệu lớn, không gom tất cả entry vào một `List` nếu có thể ghi theo batch. Lưu metadata của export như timestamp, keyspace, số record, schema version và checksum; không lưu secret trong manifest.
+For large datasets, avoid collecting every entry into a single `List` when batch writing is possible. Store export metadata such as timestamp, keyspace, record count, schema version, and checksums; never store secrets in the manifest.
 
-## 11. Transform và import idempotent
+## 11. Idempotent Transform and Import
 
-Migration nên có thể chạy lại an toàn trên cùng batch. Mỗi record cần được chuyển đổi theo quy tắc rõ ràng:
+Migrations should be safely rerunnable on the same batch. Each record must be transformed according to explicit rules:
 
-1. Kiểm tra ID không rỗng và định dạng hợp lệ.
-2. Xác nhận `createdAt` và `expiresAt` có thể parse.
-3. Bỏ qua hoặc đánh dấu session đã hết hạn.
-4. Chuẩn hóa state theo schema đích.
-5. Không kéo dài TTL.
-6. Kiểm tra record trùng ID và xử lý theo quy tắc conflict đã định.
-7. Ghi bằng upsert/conditional write phù hợp với backend đích.
-8. Lưu kết quả batch để có thể retry mà không nhân đôi side effect.
+1. Verify the ID is non-empty and validly formatted.
+2. Confirm `createdAt` and `expiresAt` parse cleanly.
+3. Skip or flag expired sessions.
+4. Normalize state to the target schema.
+5. Never extend TTLs.
+6. Check for duplicate IDs and apply defined conflict rules.
+7. Write using upsert/conditional writes appropriate to the target backend.
+8. Save batch results so retries do not duplicate side effects.
 
-Ví dụ quy tắc xử lý:
+Example processing rules:
 
-| Điều kiện | Hành động |
+| Condition | Action |
 |---|---|
-| ID hợp lệ, còn hạn, chưa có ở đích | Import |
-| ID hợp lệ, đã hết hạn | Skip và đếm riêng |
-| ID đã có ở đích, checksum giống | Đánh dấu đã import |
-| ID đã có ở đích, value khác | Đưa vào conflict report, không ghi đè mù |
-| Thiếu field bắt buộc | Quarantine record để điều tra |
-| Backend đích lỗi tạm thời | Retry có giới hạn và backoff |
+| Valid ID, unexpired, absent in target | Import |
+| Valid ID, expired | Skip and count separately |
+| ID exists in target, matching checksum | Mark as imported |
+| ID exists in target, different value | Send to conflict report, do not blindly overwrite |
+| Missing required field | Quarantine record for investigation |
+| Transient target backend error | Retry with bounded attempts and backoff |
 
-Không dùng `save` mù nếu semantics của adapter đích có thể ghi đè dữ liệu mới hơn. Migration job cần biết record nào là nguồn có thẩm quyền và version/timestamp nào được phép ghi.
+Do not blindly call `save` if target adapter semantics could overwrite newer data. The migration job must know which record is authoritative and which version/timestamp is permitted to win.
 
-## 12. Kiểm chứng dữ liệu sau import
+## 12. Verifying Data After Import
 
-Đừng chỉ so sánh tổng số record. Cần xác minh nhiều lớp:
+Do not compare only total record counts. Verify across multiple layers:
 
-- Tổng số record export, import, skip expired, quarantine và conflict.
-- Số lượng theo keyspace/state hoặc nhóm nghiệp vụ.
-- ID có mặt ở đích và không bị trùng.
-- Checksum trên các field nghiệp vụ đã chuẩn hóa.
-- `createdAt`, `expiresAt` và TTL còn lại.
-- Đọc lại qua API/repository đích, không chỉ đọc raw backend.
-- Kiểm tra revoke, expiry và cập nhật đồng thời trên store mới.
+- Total counts of exported, imported, skipped expired, quarantined, and conflicted records.
+- Counts by keyspace/state or business group.
+- IDs present in target with no duplicates.
+- Checksums across normalized business fields.
+- `createdAt`, `expiresAt`, and remaining TTL.
+- Read back through the target API/repository, not only raw backend reads.
+- Test revocation, expiry, and concurrent updates on the new store.
 
-Một báo cáo đối soát có thể như sau:
+A reconciliation report might look like:
 
-| Chỉ số | Số lượng |
+| Metric | Count |
 |---|---:|
-| Exported | 12.500 |
-| Imported | 12.120 |
+| Exported | 12,500 |
+| Imported | 12,120 |
 | Skipped expired | 300 |
 | Quarantined | 20 |
 | Conflicts | 60 |
-| Reconciled total | 12.500 |
+| Reconciled total | 12,500 |
 
-Số liệu chỉ minh họa. Tổng nhóm phải đối soát được với tổng export; conflict/quarantine cần được giải quyết hoặc được chủ nghiệp vụ chấp nhận trước cutover.
+Numbers are illustrative only. Group sums must reconcile to the total exported; conflicts/quarantines must be resolved or accepted by business owners before cutover.
 
-## 13. Chọn chiến lược đồng bộ trong thời gian chuyển
+## 13. Choosing a Synchronization Strategy During Transition
 
-Có ba chiến lược phổ biến:
+There are three common strategies:
 
-| Chiến lược | Cách làm | Ưu điểm | Rủi ro |
+| Strategy | Approach | Advantages | Risks |
 |---|---|---|---|
-| Stop-the-world | Ngừng ghi, export, import, verify rồi bật store mới | Dễ đối soát, tránh dual-write | Có downtime |
-| Dual-write có kiểm soát | Ghi vào nguồn và đích trong giai đoạn chuyển | Có thể giảm downtime | Partial failure, thứ tự ghi, retry và divergence |
-| Shadow read | Writer vẫn ở nguồn; đọc song song đích để so sánh | Kiểm tra đích trước cutover | Tăng tải, cần lọc log và không để shadow result tác động response |
+| Stop-the-world | Stop writes, export, import, verify, then enable new store | Easy reconciliation, avoids dual-write | Involves downtime |
+| Controlled dual-write | Write to both source and target during transition | Can reduce downtime | Partial failures, write ordering, retries, and divergence |
+| Shadow read | Writer stays on source; parallel reads on target to compare | Tests target before cutover | Added load, requires log filtering and preventing shadow results from affecting responses |
 
-Với Map trong một JVM và session store có thể chấp nhận một khoảng bảo trì ngắn, stop-the-world thường dễ kiểm soát nhất. Nếu yêu cầu downtime thấp, cần thiết kế change log hoặc dual-write có idempotency, version và reconciliation; không chỉ thêm một lệnh ghi thứ hai vào service rồi coi migration đã an toàn.
+For an in-JVM Map and a session store that can tolerate a brief maintenance window, stop-the-world is usually easiest to control. If low downtime is required, design a change log or dual-write with idempotency, versioning, and reconciliation; never just add a second write call to the service and assume migration is safe.
 
-Map độc lập trên nhiều instance là một vấn đề đặc biệt: nếu mỗi instance có state riêng, cần thu thập và hợp nhất dữ liệu từ mọi instance trước khi tắt chúng. Nếu cùng một ID có state khác nhau, phải có quy tắc chọn phiên bản đúng hoặc yêu cầu người dùng tạo session mới.
+Independent Maps across multiple instances pose a special problem: if each instance holds separate state, gather and merge data from every instance before shutting them down. If the same ID has different states, you need a rule to pick the winning version or require users to start a new session.
 
-## 14. Kế hoạch cutover
+## 14. Cutover Plan
 
-Một kế hoạch cutover có thể chia thành các bước:
+A cutover plan can be broken into phases:
 
-1. **Freeze thay đổi:** khóa deploy và thông báo thời điểm maintenance.
-2. **Quiesce writes:** ngừng tạo/cập nhật/revoke session mới ở nguồn hoặc chuyển request sang chế độ maintenance.
-3. **Final export:** export phần dữ liệu cuối cùng từ tất cả Map instance có liên quan.
-4. **Import:** transform và import theo batch vào backend đích.
-5. **Reconcile:** so sánh counts, ID, checksum, state và TTL.
-6. **Smoke test:** tạo, đọc, revoke, expiry và restart backend/service trong môi trường cutover.
-7. **Switch writer/reader:** cấu hình service dùng implementation đích; tránh hai store cùng là nguồn sự thật.
-8. **Observe:** theo dõi error rate, latency, connection, eviction, memory, persistence và số session không tìm thấy.
-9. **Close migration:** lưu biên bản, metrics và kết quả đối soát; xóa file export theo retention policy.
+1. **Freeze changes:** lock deployments and announce the maintenance window.
+2. **Quiesce writes:** stop creating/updating/revoking sessions on the source or switch requests to maintenance mode.
+3. **Final export:** export the final delta from all relevant Map instances.
+4. **Import:** transform and batch-import into the target backend.
+5. **Reconcile:** compare counts, IDs, checksums, states, and TTLs.
+6. **Smoke test:** create, read, revoke, expire, and restart backend/service in the cutover environment.
+7. **Switch writer/reader:** configure services to use the target implementation; avoid having two stores act as simultaneous sources of truth.
+8. **Observe:** monitor error rates, latency, connections, evictions, memory, persistence, and missing-session rates.
+9. **Close migration:** archive sign-off records, metrics, and reconciliation results; delete export files per retention policy.
 
 ```mermaid
 flowchart TD
-    A["Đánh giá yêu cầu và chọn backend"] --> B["Chuẩn bị adapter đích và contract tests"]
-    B --> C["Freeze/Quiesce ghi ở Map"]
-    C --> D["Export từ mọi nguồn Map còn sống"]
-    D --> E["Transform và import idempotent"]
-    E --> F["Đối soát count, ID, checksum, TTL"]
-    F --> G{"Tất cả tiêu chí pass?"}
-    G -- "Không" --> H["Quarantine / sửa dữ liệu / rollback"]
+    A["Assess requirements and choose backend"] --> B["Prepare target adapter and contract tests"]
+    B --> C["Freeze/Quiesce writes on Map"]
+    C --> D["Export from all live Map sources"]
+    D --> E["Transform and idempotent import"]
+    E --> F["Reconcile count, ID, checksum, TTL"]
+    F --> G{"All criteria pass?"}
+    G -- "No" --> H["Quarantine / fix data / rollback"]
     H --> E
-    G -- "Có" --> I["Switch traffic sang store mới"]
-    I --> J["Theo dõi và xác nhận ổn định"]
+    G -- "Yes" --> I["Switch traffic to new store"]
+    I --> J["Monitor and confirm stability"]
 ```
 
-Không switch traffic khi còn conflict chưa được phân loại hoặc khi backend đích chưa đáp ứng persistence/restore requirement đã thống nhất.
+Do not switch traffic while unclassified conflicts remain or before the target backend satisfies agreed persistence/restore requirements.
 
-## 15. Kế hoạch rollback
+## 15. Rollback Plan
 
-Rollback phải được thiết kế trước cutover, không đợi sự cố mới quyết định:
+Rollback must be designed before cutover, not improvised during an incident:
 
-- Giữ artifact và cấu hình phiên bản cũ.
-- Giữ export snapshot an toàn trong thời gian rollback window.
-- Xác định khi nào được phép quay lại Map; nếu store mới đã nhận write, dữ liệu mới cần được xử lý trước khi rollback.
-- Nếu Map chỉ là ephemeral, rollback về Map có thể làm mất các thay đổi phát sinh sau cutover. Có thể cần export ngược hoặc buộc người dùng tạo session mới.
-- Đặt ngưỡng rollback: lỗi đọc/ghi, latency, tỷ lệ session invalid, lỗi persistence hoặc restore.
-- Diễn tập rollback trên môi trường staging với dữ liệu đại diện.
+- Keep previous release artifacts and configurations ready.
+- Keep export snapshots secure throughout the rollback window.
+- Define when reverting to Map is permitted; if the new store has already accepted writes, handle newly created data before rolling back.
+- Because Map is ephemeral, rolling back to Map may lose changes created after cutover. Reverse export or forcing users to create fresh sessions may be required.
+- Set rollback thresholds: read/write error rates, latency, invalid session ratio, persistence or restore failures.
+- Rehearse rollback in staging with representative data.
 
-Không coi việc đổi config về Map là rollback đầy đủ nếu dữ liệu mới đã chỉ tồn tại trong backend đích. Rollback phải tính đến chiều dữ liệu và tính nhất quán, không chỉ chiều code.
+Do not treat flipping config back to Map as a complete rollback if new data exists solely in the target backend. Rollback must account for data flow and consistency, not only code deployment.
 
-## 16. Kiểm thử trước và sau cutover
+## 16. Pre-Cutover and Post-Cutover Testing
 
-### Contract tests
+### Contract Tests
 
-- Insert, find, update, delete theo keyspace và ID.
-- Duplicate ID theo semantics được chọn.
-- Criteria query, count, exists, sort và range đang dùng.
-- Mapping, converter, type metadata và entity kế thừa.
-- Expiry và revoke session.
-- CloseableIterator/Stream và resource lifecycle nếu adapter hỗ trợ scan.
+- Insert, find, update, and delete by keyspace and ID.
+- Duplicate ID behavior per chosen semantics.
+- Criteria queries, count, exists, sorting, and ranges in use.
+- Mapping, converters, type metadata, and entity inheritance.
+- Session expiration and revocation.
+- CloseableIterator/Stream and resource lifecycle if the adapter supports scanning.
 
-### Integration và operational tests
+### Integration and Operational Tests
 
-- Nhiều instance cùng đọc và cập nhật một session.
-- Restart service và backend, xác minh dữ liệu còn theo yêu cầu.
+- Multiple instances reading and updating the same session concurrently.
+- Restarting services and backend, verifying data survives as required.
 - Backup/restore rehearsal.
-- Backend unavailable, timeout và retry.
-- Connection pool exhaustion hoặc network interruption.
-- TTL, eviction và memory pressure.
-- Load test theo số session và throughput dự kiến.
-- Kiểm tra log không chứa session secret.
+- Backend unavailable, timeouts, and retries.
+- Connection pool exhaustion or network interruptions.
+- TTL, eviction, and memory pressure.
+- Load testing at expected session counts and throughput.
+- Verifying logs contain no session secrets.
 
-### Migration tests
+### Migration Tests
 
-- Batch import chạy lại không nhân đôi hoặc ghi đè dữ liệu mới.
-- Session hết hạn được skip đúng.
-- Conflict và malformed record được quarantine.
-- Checksum và record count đối soát được.
-- Cutover và rollback được rehearsal.
+- Re-running batch import does not duplicate or overwrite newer data.
+- Expired sessions are skipped accurately.
+- Conflicts and malformed records are quarantined.
+- Checksums and record counts reconcile cleanly.
+- Cutover and rollback are rehearsed.
 
-## 17. Kế hoạch triển khai theo giai đoạn
+## 17. Phased Implementation Plan
 
-| Giai đoạn | Công việc | Đầu ra |
+| Phase | Tasks | Outputs |
 |---|---|---|
-| 1. Discovery | Đo keyspace, record count, access pattern, NFR và dữ liệu nhạy cảm | Baseline và requirement matrix |
-| 2. Backend decision | So sánh Redis/JPA/document store theo tiêu chí bắt buộc | ADR có lý do chọn và trade-off |
-| 3. Abstraction | Tách `SessionStore` port khỏi service | Service không phụ thuộc Map API |
-| 4. Target adapter | Cài RedisSessionStore hoặc implementation đã chọn | Adapter đích và cấu hình vận hành |
-| 5. Contract tests | Chạy cùng test trên adapter cũ/đích | Báo cáo tương thích |
-| 6. Migration rehearsal | Export/import/verify trên bản sao dữ liệu | Kết quả đối soát và thời gian thực hiện |
-| 7. Cutover | Freeze, final export, import và chuyển traffic | Store mới là nguồn ghi chính |
-| 8. Stabilization | Theo dõi, backup, restore test và xử lý lỗi | Biên bản ổn định và đóng migration |
+| 1. Discovery | Measure keyspaces, record counts, access patterns, NFRs, and sensitive data | Baseline and requirement matrix |
+| 2. Backend decision | Compare Redis/JPA/document store against mandatory criteria | ADR with rationale and trade-offs |
+| 3. Abstraction | Extract `SessionStore` port from service | Service decoupled from Map API |
+| 4. Target adapter | Implement RedisSessionStore or chosen implementation | Target adapter and operational config |
+| 5. Contract tests | Run identical tests against old/target adapters | Compatibility report |
+| 6. Migration rehearsal | Export/import/verify on a data copy | Reconciliation results and execution timing |
+| 7. Cutover | Freeze, final export, import, and traffic switch | New store is primary write source |
+| 8. Stabilization | Monitor, run backups, restore tests, and fix issues | Stability sign-off and migration closure |
 
-Mỗi giai đoạn cần owner, thời gian, điều kiện bắt đầu/kết thúc và cách rollback. Không gộp backend decision, code refactor và production cutover thành một thao tác không có điểm kiểm soát.
+Each phase needs an owner, timeline, entry/exit criteria, and rollback steps. Do not bundle backend selection, code refactoring, and production cutover into one uncheckpointed change.
 
-## 18. Tiêu chí nghiệm thu capstone
+## 18. Capstone Acceptance Criteria
 
-Capstone được xem là có phương án đủ rõ khi người review có thể trả lời “có” cho các câu hỏi sau:
+The capstone plan is sufficiently thorough when reviewers can answer "yes" to every question below:
 
-- Đã phân loại dữ liệu cần migrate và dữ liệu có thể tái tạo.
-- Đã nêu rõ giới hạn Map về restart, multi-instance, backup, transaction và concurrency.
-- Đã có yêu cầu RPO/RTO và chính sách expiry cụ thể.
-- Backend đích được chọn theo access pattern và tiêu chí bắt buộc.
-- Persistence, replication, backup, eviction và restore của backend đích được cấu hình/kiểm thử phù hợp.
-- Service phụ thuộc abstraction theo nghiệp vụ thay vì trực tiếp phụ thuộc adapter cũ.
-- Có contract test dùng chung cho adapter cũ và adapter mới.
-- Có export/import, idempotency, conflict handling và reconciliation.
-- Có cutover plan và rollback plan tính cả chiều dữ liệu.
-- Có migration rehearsal và operational monitoring.
-- Log, export artifact và secret được bảo vệ.
-- Không tuyên bố dữ liệu Map đã mất có thể khôi phục nếu không có nguồn sự thật khác.
+- Classified data requiring migration vs. rebuildable data.
+- Explicitly documented Map limits regarding restarts, multi-instance, backups, transactions, and concurrency.
+- Defined concrete RPO/RTO requirements and expiration policies.
+- Selected the target backend based on access patterns and mandatory criteria.
+- Configured/tested persistence, replication, backups, eviction, and restore on the target backend.
+- Service depends on a business abstraction rather than directly on the legacy adapter.
+- Shared contract tests exist for both old and new adapters.
+- Export/import covers idempotency, conflict handling, and reconciliation.
+- Cutover and rollback plans address data direction as well as code.
+- Migration rehearsal and operational monitoring are in place.
+- Logs, export artifacts, and secrets are protected.
+- Does not claim lost Map data can be recovered without another source of truth.
 
-## 19. Bài tập thực hành
+## 19. Practice Exercises
 
-Hãy hoàn thiện các đầu ra sau cho hệ thống session trong bối cảnh capstone:
+Produce the following deliverables for the session system in the capstone context:
 
-1. Viết bảng yêu cầu chức năng và phi chức năng, trong đó có RPO, RTO, TTL, throughput và số instance.
-2. Liệt kê ít nhất năm giới hạn của Map adapter ảnh hưởng trực tiếp tới yêu cầu.
-3. So sánh tối thiểu hai backend bền vững và giải thích lựa chọn.
-4. Vẽ kiến trúc hiện tại và kiến trúc đích, thể hiện repository/adapter/service boundary.
-5. Định nghĩa format export, schema version và checksum; không đưa secret vào log/manifest.
-6. Viết migration pseudocode có skip expired, idempotent import và quarantine conflict.
-7. Viết contract tests cho CRUD, keyspace, mapping và query.
-8. Viết integration test cho restart, nhiều instance và expiry.
-9. Lập cutover checklist cùng ngưỡng rollback.
-10. Viết ADR ghi rõ trade-off, giả định và rủi ro còn lại.
+1. Write a functional and non-functional requirements table including RPO, RTO, TTL, throughput, and instance count.
+2. List at least five Map adapter limitations directly affecting requirements.
+3. Compare at least two durable backends and justify the selection.
+4. Diagram current and target architectures showing repository/adapter/service boundaries.
+5. Define the export format, schema version, and checksum; exclude secrets from logs/manifests.
+6. Write migration pseudocode with expired-skipping, idempotent import, and conflict quarantine.
+7. Write contract tests for CRUD, keyspace, mapping, and queries.
+8. Write integration tests for restarts, multiple instances, and expiration.
+9. Build a cutover checklist with rollback thresholds.
+10. Write an ADR explicitly documenting trade-offs, assumptions, and remaining risks.
 
-### Mẫu ADR rút gọn
+### Compact ADR Template
 
 ```text
-Decision: Chuyển Session store từ Map KeyValue sang <backend đích>
+Decision: Migrate Session store from Map KeyValue to <target backend>
 
 Context:
-- Map chỉ tồn tại trong vòng đời JVM.
-- Ứng dụng cần chia sẻ session giữa nhiều instance.
-- Session cần chính sách expiry và backup/restore.
+- Map exists only for the JVM lifecycle.
+- Application needs to share sessions across multiple instances.
+- Sessions require expiry policies and backup/restore.
 
 Decision drivers:
 - Durability / RPO / RTO
-- Read/write pattern và latency
-- TTL và atomic update
-- Backup, restore, replication và vận hành
-- Chi phí và năng lực đội ngũ
+- Read/write patterns and latency
+- TTL and atomic updates
+- Backup, restore, replication, and operations
+- Cost and team capability
 
 Chosen option:
 - <backend, adapter, persistence configuration>
 
 Rejected options:
-- <lựa chọn> — <lý do>
+- <option> — <reason>
 
 Migration:
 - Freeze, export, transform, import, reconcile, cutover
 
 Rollback:
-- <điều kiện, hướng dữ liệu, ngưỡng kích hoạt>
+- <conditions, data direction, trigger threshold>
 
 Risks and follow-ups:
-- <rủi ro còn lại và owner>
+- <remaining risks and owner>
 ```
 
-## 20. Những sai lầm cần tránh
+## 20. Mistakes to Avoid
 
-**Chỉ đổi dependency và giữ nguyên giả định về Map.** Backend mới có semantics khác về query, serialization, concurrency và transaction.
+**Swapping only the dependency while keeping Map assumptions.** The new backend has different query, serialization, concurrency, and transaction semantics.
 
-**Cho rằng chọn Redis là tự có durability.** Persistence, replication, backup và restore phải được cấu hình, kiểm thử và giám sát.
+**Assuming choosing Redis automatically provides durability.** Persistence, replication, backups, and restore must be configured, tested, and monitored.
 
-**Migrate mọi entry mà không xét expiry.** Session hết hạn hoặc revoked không nên trở lại trạng thái hoạt động.
+**Migrating every entry without checking expiration.** Expired or revoked sessions should not return to active status.
 
-**Export sau khi Map đã mất.** Dữ liệu trong heap không thể phục hồi chỉ bằng migration job.
+**Attempting to export after the Map is lost.** In-heap data cannot be recovered by a migration job alone.
 
-**Dual-write mà không xử lý partial failure.** Một store có thể ghi thành công trong khi store kia thất bại.
+**Dual-writing without handling partial failures.** One store can succeed while the other fails.
 
-**Chỉ so sánh tổng số record.** Count bằng nhau không chứng minh ID, value, state và TTL đúng.
+**Comparing only total record counts.** Matching counts do not prove IDs, values, states, and TTLs are correct.
 
-**Rollback chỉ bằng cách đổi cấu hình.** Dữ liệu mới có thể chỉ tồn tại ở backend đích.
+**Rolling back solely via configuration changes.** New data may exist only in the target backend.
 
-**Dùng mock thay cho backend integration.** Mock không kiểm tra persistence, serialization, failover hoặc transaction thật.
+**Substituting mocks for backend integration tests.** Mocks do not verify real persistence, serialization, failover, or transactions.
 
-## 21. Checklist cuối cùng
+## 21. Final Checklist
 
-- [ ] Phạm vi và loại dữ liệu cần giữ đã được xác định.
-- [ ] Giới hạn của Map adapter đã được ghi nhận.
-- [ ] RPO/RTO và chính sách session expiry đã được thống nhất.
-- [ ] Backend đích đã được chọn theo decision matrix và ADR.
-- [ ] Persistence, backup, replication, eviction và restore đã được kiểm thử.
-- [ ] Service đã phụ thuộc `SessionStore` abstraction.
-- [ ] Adapter contract tests pass trên nguồn và đích.
-- [ ] Export/import hỗ trợ batch, idempotency và conflict handling.
-- [ ] Dữ liệu được đối soát theo count, ID, checksum, state và TTL.
-- [ ] Cutover và rollback đã được rehearsal.
-- [ ] Multi-instance, restart, concurrency và expiry đã được integration test.
-- [ ] Monitoring, alerting và runbook đã sẵn sàng.
-- [ ] Export file và log không làm lộ session secret.
+- [ ] Scope and categories of data to preserve are defined.
+- [ ] Map adapter limitations are documented.
+- [ ] RPO/RTO and session expiry policies are agreed upon.
+- [ ] Target backend is chosen via decision matrix and ADR.
+- [ ] Persistence, backup, replication, eviction, and restore are tested.
+- [ ] Service depends on the `SessionStore` abstraction.
+- [ ] Adapter contract tests pass on both source and target.
+- [ ] Export/import supports batching, idempotency, and conflict handling.
+- [ ] Data is reconciled by count, ID, checksum, state, and TTL.
+- [ ] Cutover and rollback are rehearsed.
+- [ ] Multi-instance, restart, concurrency, and expiry are covered by integration tests.
+- [ ] Monitoring, alerting, and runbooks are ready.
+- [ ] Export files and logs do not expose session secrets.
 
-Đánh giá giới hạn giải pháp và lập phương án chuyển sang kho bền vững là bài toán kiến trúc, dữ liệu và vận hành cùng lúc. Map adapter phù hợp để thực hành và lưu dữ liệu tạm trong một JVM; khi yêu cầu chuyển sang durability, nhiều instance và khôi phục sau sự cố, cần chọn backend theo yêu cầu đã xác nhận, giữ service độc lập với adapter, rồi migration bằng quy trình có đối soát, cutover và rollback rõ ràng.
+Evaluating solution limits and planning a migration to a durable store is simultaneously an architectural, data, and operational problem. The Map adapter works well for practice and temporary single-JVM storage; when requirements demand durability, multiple instances, and disaster recovery, select a backend matching verified requirements, keep services decoupled from adapters, and execute migration through a disciplined process with reconciliation, cutover, and rollback.

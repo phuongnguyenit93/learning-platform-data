@@ -1,95 +1,95 @@
-# Di trú tài liệu sang phiên bản mới và xác minh dữ liệu sau chuyển đổi
+# Migrating Documents to a New Version and Verifying Data After Conversion
 
-## 1. Bối cảnh bài thực hành và kết quả đầu ra
+## 1. Practice Context and Expected Deliverables
 
-Một ứng dụng Spring Data Couchbase đã lưu hàng triệu document đơn hàng ở cấu trúc **V1**. Phiên bản ứng dụng mới muốn thay các field phẳng bằng cấu trúc **V2**: nhóm thông tin khách hàng thành `customerSnapshot`, nhóm tiền thành `total`, chuẩn hóa các item, và gắn `schemaVersion`. Ứng dụng vẫn phải đọc được đơn hàng cũ trong suốt quá trình triển khai; mỗi document có thể bị một request khác cập nhật khi job migration đang chạy.
+A Spring Data Couchbase application has stored millions of order documents in the **V1** structure. The new application version replaces flat fields with the **V2** structure: grouping customer details under `customerSnapshot`, grouping monetary amounts under `total`, normalizing line items, and adding `schemaVersion`. The application must continue reading legacy orders throughout rollout; any document could be updated by another request while the migration job is running.
 
-Đây không chỉ là việc đổi tên field. Một cuộc di trú an toàn phải trả lời các câu hỏi:
+This is not merely renaming fields. A safe migration must answer these questions:
 
-- Document nào đủ điều kiện chuyển đổi? Document lỗi được đưa đi đâu?
-- Làm sao **không mất dữ liệu, không đổi ID, không đổi tenant, không đặt lại TTL** ngoài ý muốn?
-- Làm sao tránh ghi đè thay đổi mới bằng một bản V1 đã đọc trước đó?
-- Có thể chạy lại job sau crash, retry, restart hoặc deploy hai phiên bản ứng dụng không?
-- Đo và xác minh **số lượng, tổng tiền, phân bố trạng thái, phép tính từng đơn**, cũng như phản hồi API như thế nào?
-- Khi nào có thể ngừng đọc V1, và rollback khác gì với “đổi `schemaVersion` từ 2 về 1”?
+- Which documents qualify for conversion? Where do invalid documents go?
+- How do we **prevent data loss, avoid changing IDs or tenants, and avoid unintentionally resetting TTL**?
+- How do we prevent overwriting newer changes with a stale V1 snapshot read earlier?
+- Can the job be re-run after crashes, retries, restarts, or dual-version application deployments?
+- How do we measure and verify **counts, monetary totals, status distributions, per-order calculations**, as well as API responses?
+- When can V1 read support be removed, and how does rollback differ from "changing `schemaVersion` from 2 back to 1"?
 
-Bài thực hành thuộc chương **Bài thực hành** của module **SPRING_DATA_COUCHBASE**. Phạm vi bao gồm document mapping, repository, `CouchbaseTemplate`, Java SDK, SQL++, bucket/scope/collection, chỉ mục, TTL, CAS, giao dịch và lựa chọn reactive API để bảo đảm hiệu năng, tính nhất quán và khả năng vận hành.
+This exercise belongs to the **Hands-on Exercises** chapter of the **SPRING_DATA_COUCHBASE** module. Its scope covers document mapping, repositories, `CouchbaseTemplate`, Java SDK, SQL++, buckets/scopes/collections, indexes, TTL, CAS, transactions, and reactive API choices to ensure performance, consistency, and operability.
 
-**Kết quả cần bàn giao:** bộ dữ liệu lab V1/V2, đặc tả chuyển đổi, chương trình Java chuyển từng document bằng KV/CAS, cách batch và checkpoint, các câu SQL++ kiểm tra trước/sau, bảng test idempotency/concurrency, tiêu chí cutover và phương án khôi phục. Tất cả thao tác trong bài là hướng dẫn chạy ở **môi trường lab**, không phải bằng chứng rằng đã có cluster được truy cập hoặc benchmark được thực thi.
+**Deliverables to hand in:** V1/V2 lab datasets, conversion specification, Java program converting each document via KV/CAS, batching and checkpointing design, before/after SQL++ verification queries, idempotency/concurrency test matrix, cutover criteria, and recovery plan. All procedures in this article are guidelines for running in a **lab environment**, not evidence that a cluster was accessed or a benchmark executed.
 
-## 2. Mục tiêu và tiêu chí hoàn thành
+## 2. Objectives and Completion Criteria
 
-Sau khi thực hành, người học phải làm được:
+After completing this exercise, learners must be able to:
 
-1. Thiết kế migration theo giai đoạn **expand → dual-read → backfill → verify → switch → contract**.
-2. Viết rõ quy tắc ánh xạ V1 → V2, giá trị không được suy diễn và dữ liệu nào phải giữ nguyên.
-3. Thử chuyển một document bằng KV `get`/`replace` với **CAS**, validate trước khi ghi và bảo toàn expiry theo API được hỗ trợ.
-4. Chạy job theo các trang ID nhỏ, có checkpoint, xử lý retry/conflict và không phá dữ liệu V2 có sẵn.
-5. Tìm document chưa chuyển, lỗi schema, tổng tiền không khớp, bản ghi trùng theo nghiệp vụ và tài liệu bị bỏ sót.
-6. Đối chiếu counts/tổng tiền/trạng thái theo tenant và các bất biến bên trong từng document.
-7. Kiểm thử app đọc đồng thời V1/V2 qua repository/DTO; không cắt hỗ trợ V1 trước khi dữ liệu sạch.
-8. Diễn tập thất bại giữa chừng, CAS conflict, timeout, TTL, deployment rollback và re-run.
+1. Design a migration across **expand → dual-read → backfill → verify → switch → contract** phases.
+2. Specify V1 → V2 mapping rules clearly, stating which values must not be inferred and which data must remain unchanged.
+3. Convert a single document using KV `get`/`replace` with **CAS**, validating before writing and preserving expiry as supported by the API.
+4. Run the job in small ID pages with checkpointing, handling retries/conflicts without corrupting existing V2 data.
+5. Detect unmigrated documents, schema errors, mismatched totals, business-key duplicates, and skipped documents.
+6. Reconcile counts/totals/statuses per tenant alongside intra-document invariants.
+7. Test the application reading both V1 and V2 concurrently through repositories/DTOs; never drop V1 support before data is clean.
+8. Rehearse mid-flight failures, CAS conflicts, timeouts, TTL preservation, deployment rollbacks, and re-runs.
 
-### 2.1. Definition of Done cho lab
+### 2.1. Lab Definition of Done
 
-| Cổng | Điều kiện phải chứng minh |
+| Gate | Condition to Prove |
 | --- | --- |
-| C1 — Scope | Chỉ tài liệu `commerce.sales.orders` của tenant được phép, không đụng collection khác |
-| C2 — Mapping | V2 giữ nguyên ID, tenant, orderNumber, status, createdAt, field không thuộc mapping |
-| C3 — Money | `total.amountMinor` và tổng `quantity × unitPriceMinor` đúng theo quy tắc lab |
-| C4 — Concurrency | Không ghi đè document đã đổi CAS giữa `get` và `replace` |
-| C5 — Idempotency | Chạy lại không tiếp tục tăng `schemaVersion`, không làm đổi dữ liệu V2 hợp lệ |
-| C6 — Errors | Document sai được quarantine/review, không tự sửa số tiền bằng suy đoán |
-| C7 — TTL | Expiry không vô tình bị reset/làm dài thời hạn trong mutation |
-| C8 — Verification | Có số liệu before/after, diff theo ID và kiểm tra mẫu cả hai schema |
-| C9 — Cutover | App đọc V2 chính xác, còn đường đọc V1 cho tới khi kiểm chứng hoàn tất |
-| C10 — Rollback | Có phương án phục hồi/roll-forward và bản sao an toàn; không chỉ sửa version flag |
+| C1 — Scope | Only `commerce.sales.orders` documents belonging to the allowed tenant are touched; other collections are untouched |
+| C2 — Mapping | V2 preserves ID, tenant, `orderNumber`, `status`, `createdAt`, and unmapped extension fields |
+| C3 — Money | `total.amountMinor` and the sum of `quantity × unitPriceMinor` follow lab rules |
+| C4 — Concurrency | Never overwrite a document whose CAS changed between `get` and `replace` |
+| C5 — Idempotency | Re-runs do not keep bumping `schemaVersion` or alter valid V2 data |
+| C6 — Errors | Invalid documents go to quarantine/review; never guess or silently fix monetary amounts |
+| C7 — TTL | Expiry is never accidentally reset or extended during mutation |
+| C8 — Verification | Before/after counts, ID-level diffs, and spot checks across both schemas exist |
+| C9 — Cutover | App reads V2 accurately while keeping the V1 read path until verification completes |
+| C10 — Rollback | Recovery/roll-forward plans and verified backups exist; never rely solely on flipping a version flag |
 
-**Nguyên tắc:** “Job chạy không có exception” chưa đủ để đánh dấu hoàn thành. Phải kiểm tra **đúng dữ liệu** và **đúng hành vi API**.
+**Principle:** "The job ran without exceptions" is insufficient to mark completion. Both **data correctness** and **API behavior** must be verified.
 
-## 3. Chuẩn bị môi trường và quản lý rủi ro
+## 3. Environment Setup and Risk Management
 
-### 3.1. Điều kiện lab
+### 3.1. Lab Prerequisites
 
-Sử dụng:
+Use:
 
-- Couchbase Server có Query Service, Index Service và bucket/scope/collection; phiên bản tương thích với Spring Data và Java SDK.
-- Bucket `commerce`, scope `sales`, collection `orders` do lab cấp sẵn hoặc tạo theo hướng dẫn của quản trị viên.
-- User lab có quyền KV read/write trên collection và quyền SQL++/index cần thiết; **không** dùng tài khoản production.
-- Một dự án Java 17+ sử dụng Java SDK 3.x, Spring Data Couchbase tương thích; version cụ thể lấy từ dependency graph/BOM thực tế.
-- Công cụ Query Workbench/`cbq` hoặc client SQL++ được phép chạy truy vấn.
-- Snapshot/backup lab trước khi thử ghi, và một tenant thử có tiền tố ID dễ nhận diện.
+- Couchbase Server with Query Service, Index Service, and bucket/scope/collection support at a version compatible with Spring Data and Java SDK.
+- Bucket `commerce`, scope `sales`, and collection `orders` pre-provisioned by the lab or created per administrator instructions.
+- A lab user with KV read/write permissions on the collection and required SQL++/index permissions; **never** use production credentials.
+- A Java 17+ project using Java SDK 3.x and compatible Spring Data Couchbase; take exact versions from your actual dependency graph/BOM.
+- Query Workbench/`cbq` or an authorized SQL++ client to run queries.
+- A lab snapshot/backup before attempting writes, plus a test tenant with a clearly identifiable ID prefix.
 
-Chạy DDL/seed trong database thử nghiệm. Nếu bucket `commerce` đã có dữ liệu, **không dùng tên document ID trong bài để ghi đè**, không thực hiện `DELETE WHERE tenantId = ...` trên dữ liệu dùng chung; hãy chọn namespace lab riêng được cấp.
+Run DDL and seeding in a test database. If bucket `commerce` already holds data, **do not overwrite using this lesson's document IDs**, and never run `DELETE WHERE tenantId = ...` against shared data; use an isolated assigned lab namespace.
 
-### 3.2. Phân quyền theo nguyên tắc tối thiểu
+### 3.2. Least-Privilege Access Control
 
-| Thành phần | Quyền mong đợi | Hạn chế |
+| Component | Expected Permissions | Restrictions |
 | --- | --- | --- |
-| Application runtime | Đọc/ghi collection được cấp | Không tự tạo/xóa index production |
-| Migration worker | Đọc/replace document Orders theo phạm vi được phê duyệt | Không mutate Customer/Shipment ngoài kế hoạch |
-| DDL operator | Tạo/build/kiểm tra index cần thiết | Có phê duyệt và readiness gate |
-| Audit/verification | Read/query/report, dữ liệu nhạy cảm được che | Không sửa dữ liệu khi đo |
+| Application runtime | Read/write assigned collection | Must not create/drop production indexes |
+| Migration worker | Read/replace Orders documents within approved scope | Must not mutate Customer/Shipment out of scope |
+| DDL operator | Create/build/inspect required indexes | Requires approval and readiness gate |
+| Audit/verification | Read/query/report with sensitive data masked | Must not modify data during verification |
 
-Việc có quyền Query trên một collection không cho phép bỏ kiểm tra **tenant scope**. Tenant được lấy từ context job đã phê duyệt, không nhận danh sách ID tùy ý từ người dùng cuối.
+Holding Query permissions on a collection does not bypass **tenant scope** checks. Tenant scope comes from the approved job context, never from an arbitrary end-user ID list.
 
-### 3.3. Hồ sơ version bắt buộc
+### 3.3. Required Version Profile
 
-| Thành phần | Phiên bản thực | Cách chứng minh |
+| Component | Actual Version | How to Verify |
 | --- | --- | --- |
-| Spring Boot/BOM | Chưa xác định | Dependency/build report |
-| Spring Data Couchbase | Chưa xác định | Dependency graph và docs đúng version |
-| Couchbase Java SDK | Chưa xác định | Dependency graph và Javadoc |
-| Couchbase Server/edition | Chưa xác định | Cluster metadata được cấp quyền |
-| Scope/collection | `commerce.sales.orders` (lab) | Query/SDK kiểm tra |
-| TTL policy | Chưa xác định | Settings/SDK metadata khi được phép |
-| Backup/restore test | Chưa thực hiện | Phiếu khôi phục ở lab |
+| Spring Boot/BOM | Undetermined | Dependency/build report |
+| Spring Data Couchbase | Undetermined | Dependency graph and version-matched docs |
+| Couchbase Java SDK | Undetermined | Dependency graph and Javadoc |
+| Couchbase Server/edition | Undetermined | Authorized cluster metadata |
+| Scope/collection | `commerce.sales.orders` (lab) | Query/SDK inspection |
+| TTL policy | Undetermined | Authorized settings/SDK metadata |
+| Backup/restore test | Not yet executed | Lab recovery verification record |
 
-Đặc biệt xác minh trên SDK bản dùng rằng `ReplaceOptions.preserveExpiry(true)` có mặt và được Server hỗ trợ. Đừng bỏ qua expiry chỉ vì bài lab ngắn.
+Specifically verify on your exact SDK release that `ReplaceOptions.preserveExpiry(true)` is present and supported by the Server. Do not ignore expiry simply because the lab is short.
 
-## 4. Đặc tả dữ liệu V1 và V2
+## 4. V1 and V2 Data Specifications
 
-### 4.1. V1 — cấu trúc cũ
+### 4.1. V1 — Legacy Structure
 
 ID `order::TENANT-A::1001`:
 
@@ -110,11 +110,11 @@ ID `order::TENANT-A::1001`:
 }
 ```
 
-V1 có thể **không có `schemaVersion`** vì ứng dụng cũ chưa dùng versioning; khi nhận diện legacy, không được mặc định mọi document thiếu version đều là V1. Job chỉ được xử lý nếu nhận diện đúng **dấu vết schema V1** và các field bắt buộc.
+V1 documents may **lack `schemaVersion`** because the legacy app did not track schema versions; when detecting legacy docs, never assume every document missing a version is V1. The job may process a document only when it identifies clear **V1 schema markers** and required fields.
 
-### 4.2. V2 — cấu trúc mục tiêu
+### 4.2. V2 — Target Structure
 
-ID **vẫn là** `order::TENANT-A::1001`:
+ID **remains** `order::TENANT-A::1001`:
 
 ```json
 {
@@ -135,56 +135,56 @@ ID **vẫn là** `order::TENANT-A::1001`:
 }
 ```
 
-`migratedAt` trên đây chỉ minh họa trường metadata do job ghi; thời gian thực sẽ khác. VND trong lab là số nguyên theo **đơn vị nhỏ nhất được nghiệp vụ quy định cho VND**, không có thao tác nhân/chia 100; số tiền được giữ chính xác.
+`migratedAt` above only illustrates a job-written metadata field; actual timestamps will differ. In this lab, VND is stored as an integer in the **business-defined minor unit for VND**, with no ×100 or ÷100 scaling; monetary figures remain exact.
 
-### 4.3. Bảng mapping bất biến
+### 4.3. Invariant Mapping Table
 
-| V1 | V2 | Quy tắc |
+| V1 | V2 | Rule |
 | --- | --- | --- |
-| Document key | Document key | **Giữ nguyên tuyệt đối** |
-| `_class` | `_class` | Giữ alias đã dùng để Spring Data mapping |
-| `tenantId` | `tenantId` | Giữ nguyên, không lấy từ đầu vào không tin cậy |
-| `orderNumber` | `orderNumber` | Giữ nguyên |
-| `customerName` | `customerSnapshot.displayName` | Chỉ chuyển khi là chuỗi hợp lệ |
-| `totalVnd` | `total.currency = "VND"`, `total.amountMinor` | Giữ số nguyên chính xác, không đổi đơn vị |
-| `items[].qty` | `items[].quantity` | Số nguyên dương |
-| `items[].unitPriceVnd` | `items[].unitPriceMinor` | Số nguyên không âm, không nhân/chia |
-| `items[].sku` | `items[].sku` | Giữ nguyên |
-| `status` | `status` | Giữ nguyên giá trị hợp lệ |
-| `createdAt` | `createdAt` | Giữ chuỗi ISO 8601 nguyên vẹn trong lab |
-| `sourceSystem`, field mở rộng | Chính field đó | Giữ nguyên nếu không nằm trong mapping cần xóa |
-| Chưa có `schemaVersion` hoặc `1` | `schemaVersion = 2` | Chỉ sau khi chuyển đổi và validate thành công |
-| Metadata expiry/CAS | Expiry được giữ; CAS mới sau replace | CAS là metadata concurrency, không sao chép thành JSON |
+| Document key | Document key | **Keep strictly identical** |
+| `_class` | `_class` | Preserve the alias used for Spring Data mapping |
+| `tenantId` | `tenantId` | Preserve; never take from untrusted input |
+| `orderNumber` | `orderNumber` | Preserve |
+| `customerName` | `customerSnapshot.displayName` | Migrate only when a valid string |
+| `totalVnd` | `total.currency = "VND"`, `total.amountMinor` | Keep exact integer; no unit conversion |
+| `items[].qty` | `items[].quantity` | Positive integer |
+| `items[].unitPriceVnd` | `items[].unitPriceMinor` | Non-negative integer; no multiply/divide |
+| `items[].sku` | `items[].sku` | Preserve |
+| `status` | `status` | Preserve valid status |
+| `createdAt` | `createdAt` | Preserve ISO 8601 string intact in lab |
+| `sourceSystem`, extension fields | Same field names | Preserve unless listed for removal in mapping |
+| Missing `schemaVersion` or `1` | `schemaVersion = 2` | Set only after conversion and validation succeed |
+| Metadata expiry/CAS | Expiry preserved; new CAS after replace | CAS is concurrency metadata, never copied into JSON |
 
-**Đừng bỏ toàn bộ field chưa biết** chỉ vì tạo V2 bằng constructor mới. Bài thực hành sẽ copy JSON hiện có, sửa đúng các trường có trong đặc tả, rồi xóa những tên V1 đã được thay thế. Việc giữ field mở rộng được kiểm tra riêng.
+**Never drop unknown fields** simply by building V2 from a brand-new constructor. This exercise copies the existing JSON, updates only the specified fields, and removes replaced V1 field names. Preserving extension fields is tested explicitly.
 
-### 4.4. Bất biến tổng tiền cho lab
+### 4.4. Lab Monetary Total Invariant
 
-Trong bộ dữ liệu *không có giảm giá/phí/thuế độc lập*, quy tắc là:
+In a dataset *without independent discounts, fees, or taxes*, the rule is:
 
 \[
 \text{totalVnd}=\sum_{i\in items}\text{qty}_i\times\text{unitPriceVnd}_i
 \]
 
-Sau chuyển:
+After conversion:
 
 \[
 \text{total.amountMinor}=\sum_{i\in items}\text{quantity}_i\times\text{unitPriceMinor}_i
 \]
 
-Ứng dụng thực có voucher, thuế, shipping fee, refund hoặc currency conversion thì phải **mở rộng công thức theo domain**. Không áp dụng công thức demo để “sửa” hóa đơn có chiết khấu thật. Với dữ liệu tài chính, tuyệt đối tránh làm tròn bằng `double`.
+Real applications involving vouchers, taxes, shipping fees, refunds, or currency conversions must **extend the formula per domain rules**. Never apply this demo formula to "fix" invoices with real discounts. With financial data, strictly avoid `double` rounding.
 
-### 4.5. Những field tuyệt đối không suy đoán
+### 4.5. Fields That Must Never Be Guessed
 
-Không tự suy `customerId` từ `customerName` (tên có thể trùng). Không suy `PAID` từ việc có tổng tiền. Không chuyển một số float thành số nguyên chỉ bằng cast, không đổi timezone tùy tiện và không đặt TTL mặc định chỉ vì doc thiếu trường version.
+Never infer `customerId` from `customerName` (names collide). Never infer `PAID` just because a total exists. Never coerce floats to integers via casting, change timezones arbitrarily, or assign a default TTL because a document lacks a version field.
 
-Nếu thiếu một field bắt buộc hoặc không chứng minh được đơn vị tiền, đánh dấu **quarantine** để kiểm tra thay vì tạo V2 sai nghĩa.
+If a required field is missing or currency units cannot be proven, mark it **quarantine** for investigation rather than generating an invalid V2 document.
 
-## 5. Bộ dữ liệu khởi tạo trong lab
+## 5. Lab Seed Dataset
 
-Các câu SQL++ sau giả định collection lab `commerce.sales.orders` đã có. Nếu tên keyspace khác, sửa **đúng** các câu SQL++/SDK trong bài và ghi vào bảng môi trường; không sửa nhầm collection production.
+The SQL++ statements below assume lab collection `commerce.sales.orders` exists. If your keyspace name differs, update **the exact** SQL++/SDK statements and record them in the environment table; never modify a production collection by mistake.
 
-### 5.1. Ba đơn hàng V1 của TENANT-A
+### 5.1. Three V1 Orders for TENANT-A
 
 ```sql
 INSERT INTO `commerce`.`sales`.`orders` (KEY, VALUE)
@@ -238,9 +238,9 @@ VALUES (
 );
 ```
 
-Order 1003 **cố tình sai tổng tiền**: 2 × 100.000 = 200.000, khác 999.000. Bài lab yêu cầu job không tự sửa, không chuyển document này sang V2 khi chưa có quyết định nghiệp vụ.
+Order 1003 **intentionally has a wrong total**: 2 × 100,000 = 200,000, not 999,000. The lab requires the job not to auto-fix it and not to migrate it to V2 without a business decision.
 
-### 5.2. Một đơn hàng đã ở V2
+### 5.2. An Order Already on V2
 
 ```sql
 INSERT INTO `commerce`.`sales`.`orders` (KEY, VALUE)
@@ -263,9 +263,9 @@ VALUES (
 );
 ```
 
-Job migration phải **bỏ qua việc replace** document này nếu V2 hợp lệ. Không tự thêm `migratedAt` vào V2 đã có chỉ để đồng nhất bề ngoài, vì điều đó làm thay CAS và tăng workload không cần thiết.
+The migration job must **skip replacing** this document if its V2 structure is valid. Never stamp `migratedAt` onto an existing V2 doc merely for cosmetic uniformity, as doing so changes CAS and adds needless write load.
 
-### 5.3. Một đơn hàng V1 của tenant khác
+### 5.3. A V1 Order from Another Tenant
 
 ```sql
 INSERT INTO `commerce`.`sales`.`orders` (KEY, VALUE)
@@ -287,25 +287,25 @@ VALUES (
 );
 ```
 
-Job chỉ xử lý `TENANT-A` **không được** thay đổi document 2001 của `TENANT-B`.
+A job targeting `TENANT-A` **must not** modify document 2001 belonging to `TENANT-B`.
 
-### 5.4. Dữ liệu kỳ vọng ban đầu
+### 5.4. Initial Expected Data Matrix
 
-| Document | Tenant | Schema | Total | Kỳ vọng chạy migration TENANT-A |
+| Document | Tenant | Schema | Total | Expected Result During TENANT-A Migration |
 | --- | --- | --- | ---: | --- |
-| 1001 | A | V1, thiếu version | 1.500.000 | Chuyển V2 |
-| 1002 | A | V1, thiếu version | 100.000 | Chuyển V2; giữ `campaignTag` |
-| 1003 | A | V1, sai total | 999.000 | Quarantine, **không sửa** |
-| 1004 | A | V2 | 300.000 | Validate, bỏ qua replace |
-| 2001 | B | V1 | 500.000 | Không chạm trong lượt A |
+| 1001 | A | V1, missing version | 1,500,000 | Migrate to V2 |
+| 1002 | A | V1, missing version | 100,000 | Migrate to V2; preserve `campaignTag` |
+| 1003 | A | V1, invalid total | 999,000 | Quarantine; **do not fix** |
+| 1004 | A | V2 | 300,000 | Validate; skip replace |
+| 2001 | B | V1 | 500,000 | Untouched during A's run |
 
-**Dự báo** sau một lượt migrate TENANT-A chưa remediation: 4 Order A tổng cộng; 3 V2 hợp lệ và 1 V1 bị quarantine; TENANT-B vẫn có một V1. Đây là expected output của dataset minh họa, không phải kết quả thực thi.
+**Projected state** after one TENANT-A migration pass before remediation: 4 Order A documents total; 3 valid V2 and 1 quarantined V1; TENANT-B still has 1 V1. This is the expected output for the illustrative dataset, not an executed run log.
 
-## 6. Chụp baseline và ghi nhận backup
+## 6. Capturing a Baseline and Recording Backups
 
-Trước bất kỳ mutation nào, lưu một **backup/snapshot theo quy trình của môi trường lab**; nếu có yêu cầu audit nghiêm ngặt, snapshot phải có cách phục hồi đã kiểm tra chứ không chỉ có file export chưa thử. Không ghi PII thực vào báo cáo bài học.
+Before any mutation, take a **backup/snapshot following lab procedures**; where strict audit applies, the snapshot must have a tested restore procedure rather than an untested export file. Never include real PII in lesson reports.
 
-### 6.1. Kiểm tra số lượng theo tenant và version
+### 6.1. Counting by Tenant and Version
 
 ```sql
 SELECT o.tenantId,
@@ -324,9 +324,9 @@ GROUP BY o.tenantId,
 ORDER BY o.tenantId, versionLabel;
 ```
 
-Nếu Query Service trong phiên bản đang dùng không chấp nhận alias trong `ORDER BY` cho biểu thức trên, có thể bỏ `ORDER BY` hoặc dùng biểu thức tương đương; giữ nguyên logic group.
+If your Query Service version rejects an expression alias inside `ORDER BY`, omit `ORDER BY` or repeat the expression while keeping the `GROUP BY` logic intact.
 
-### 6.2. Tổng tiền tương thích cả hai schema
+### 6.2. Schema-Compatible Monetary Sum
 
 ```sql
 SELECT o.tenantId,
@@ -343,14 +343,14 @@ WHERE o.tenantId IN ["TENANT-A", "TENANT-B"]
 GROUP BY o.tenantId;
 ```
 
-Với seed:
+With the seeded dataset:
 
-- TENANT-A: 1.500.000 + 100.000 + 999.000 + 300.000 = **2.899.000**.
-- TENANT-B: **500.000**.
+- TENANT-A: 1,500,000 + 100,000 + 999,000 + 300,000 = **2,899,000**.
+- TENANT-B: **500,000**.
 
-Việc dữ liệu A có tổng 2.899.000 **không có nghĩa số tiền đúng nghiệp vụ**: Order 1003 bị cố ý sai. Nó là baseline cần **không tự thay đổi** khi chạy job chuyển schema. Khi quyết định sửa Order 1003 sau điều tra, ghi một thay đổi nghiệp vụ riêng và chụp baseline mới.
+Seeing TENANT-A total 2,899,000 **does not imply the amounts are business-correct**: Order 1003 is intentionally wrong. It serves as a baseline that the schema job must **preserve without silent alteration**. When Order 1003 is fixed after investigation, log it as a separate business remediation and capture a new baseline.
 
-### 6.3. Phân bố trạng thái và ID
+### 6.3. Status Distribution and ID Inventory
 
 ```sql
 SELECT o.tenantId, o.status,
@@ -371,22 +371,22 @@ WHERE o.tenantId IN ["TENANT-A", "TENANT-B"]
 ORDER BY documentId;
 ```
 
-Lưu `documentId` ở nơi kiểm soát; với dữ liệu thật, nên so hash/tập ID trong môi trường audit phù hợp, không in toàn bộ ID/PII vào log công khai.
+Store `documentId` lists in a controlled location; with real data, compare hashes or ID sets in an approved audit workspace rather than printing full IDs or PII into public logs.
 
-### 6.4. Tránh so tổng sai khi dữ liệu vẫn thay đổi
+### 6.4. Avoiding Invalid Sum Comparisons Under Concurrent Writes
 
-Nếu nhiều writer vẫn hoạt động, baseline và hậu kiểm có thể khác **vì nghiệp vụ phát sinh mutation**, không phải migration. Để kiểm chứng chặt:
+If writers stay active, baseline and post-check figures can diverge **due to valid business mutations**, not migration bugs. For rigorous verification:
 
-1. Chạy lab khi không có writer khác, hoặc dùng một tập document ID ổn định và thời điểm đối chiếu.
-2. Với production, xác định mutation window, watermark/event log và cách đối chiếu incremental.
-3. So số lượng và tiền **trên cùng tập ID** hoặc theo sự kiện đã chốt.
-4. Đừng đưa ra kết luận “không mất dữ liệu” chỉ vì hai câu `COUNT(*)` cách nhau vài phút bằng nhau.
+1. Run the lab with no concurrent writers, or use a fixed document ID set and reconciliation cutoff.
+2. In production, establish a mutation window, watermark/event log, and incremental reconciliation.
+3. Compare counts and totals **over the exact same ID set** or reconciled events.
+4. Never claim "zero data loss" solely because two `COUNT(*)` queries taken minutes apart match.
 
-## 7. Chuẩn bị index phục vụ quét ứng viên
+## 7. Preparing Indexes for Candidate Scanning
 
-### 7.1. Index theo tenant và version
+### 7.1. Index by Tenant and Version
 
-Ở lab có thể tạo một GSI:
+In the lab, create a GSI:
 
 ```sql
 CREATE INDEX ix_orders_migration_tenant_version
@@ -396,11 +396,11 @@ ON `commerce`.`sales`.`orders`(
 );
 ```
 
-Index này là **ứng viên** cho query tìm Order theo tenant/schemaVersion. Vì document V1 có thể thiếu `schemaVersion`, cần xác minh plan cho điều kiện `IS MISSING`; đừng mặc định optimizer dùng mọi index như mong muốn.
+This index is a **candidate** for queries finding orders by `tenantId` and `schemaVersion`. Because V1 docs may lack `schemaVersion`, verify the plan for `IS MISSING`; never assume the optimizer chooses indexes automatically as expected.
 
-Nếu index tồn tại với tên đó, đừng chạy `CREATE` lặp gây lỗi; kiểm tra catalog trước. Việc tạo/bảo trì index tăng chi phí ghi, nên phải lên lịch và có quyền DDL phù hợp.
+If an index with that name already exists, do not re-run `CREATE` blindly and trigger errors; inspect the catalog first. Index creation and maintenance add write overhead, so schedule them properly with valid DDL authorization.
 
-### 7.2. Xem catalog
+### 7.2. Inspecting the Catalog
 
 ```sql
 SELECT name, state, index_key, condition,
@@ -411,9 +411,9 @@ WHERE bucket_id = "commerce"
   AND keyspace_id = "orders";
 ```
 
-Đợi index có trạng thái phục vụ truy vấn (thường `online`) trước khi bắt đầu scan nhiều document. Với cluster lớn, có thể dùng quy trình defer/build theo chính sách ops.
+Wait until the index enters an active query-serving state (typically `online`) before scanning large volumes. On large clusters, follow ops policy for deferred index builds.
 
-### 7.3. Xem `EXPLAIN`
+### 7.3. Inspecting `EXPLAIN`
 
 ```sql
 EXPLAIN
@@ -428,29 +428,29 @@ ORDER BY META(o).id
 LIMIT 100;
 ```
 
-Kiểm tra `IndexScan`/`Fetch`/`Order`, số entry ước tính, dải `spans` và filter. Query này có thể cần sort hoặc scan nhiều hơn `LIMIT`, tùy plan. Chỉ số Index Service cũng cần được giám sát khi job chạy.
+Check `IndexScan`/`Fetch`/`Order`, estimated entry counts, `spans`, and filters. Depending on the plan, this query may sort or scan more entries than `LIMIT`. Monitor Index Service metrics while the job runs.
 
-**Không bắt buộc scan phải dùng GSI này** nếu lab ít dữ liệu hoặc phương án `range scan`/`KV scan` được SDK/phiên bản hỗ trợ phù hợp hơn. Nhưng tất cả đường scan cần có chiến lược checkpoint, giới hạn tốc độ và tenant isolation.
+**Using this GSI is not mandatory** if the lab dataset is small or a `range scan`/`KV scan` supported by your SDK/Server version fits better. Every scan strategy still requires checkpointing, rate limiting, and tenant isolation.
 
-## 8. Thiết kế job: discover ID rồi migrate bằng KV/CAS
+## 8. Job Design: Discover IDs Then Migrate via KV/CAS
 
-Job có hai phần tách biệt:
+The job splits cleanly into two phases:
 
 ```mermaid
 flowchart TD
-    A["Chọn tenant và cursor/checkpoint"] --> B["SQL++ lấy một trang document IDs"]
-    B --> C{"Có ID?"}
-    C -->|"Không"| H["Sweep hoàn thành / kiểm tra lần cuối"]
-    C -->|"Có"| D["KV GET document + CAS"]
-    D --> E{"Kiểm tra schema/bất biến"}
-    E -->|"V2 hợp lệ"| F["SKIPPED_ALREADY_V2"]
-    E -->|"V1 lỗi"| G["QUARANTINED"]
-    E -->|"V1 hợp lệ"| I["Transform JSON copy"]
+    A["Select tenant and cursor/checkpoint"] --> B["SQL++ fetches a page of document IDs"]
+    B --> C{"Any IDs?"}
+    C -->|"No"| H["Sweep complete / final check"]
+    C -->|"Yes"| D["KV GET document + CAS"]
+    D --> E{"Check schema/invariants"}
+    E -->|"Valid V2"| F["SKIPPED_ALREADY_V2"]
+    E -->|"Invalid V1"| G["QUARANTINED"]
+    E -->|"Valid V1"| I["Transform JSON copy"]
     I --> J["KV REPLACE CAS + preserve expiry"]
-    J --> K{"Kết quả?"}
+    J --> K{"Outcome?"}
     K -->|"OK"| L["MIGRATED"]
-    K -->|"CAS mismatch"| M["CONFLICT / retry có giới hạn"]
-    K -->|"Timeout/unknown"| N["Re-read + xác định kết quả"]
+    K -->|"CAS mismatch"| M["CONFLICT / bounded retry"]
+    K -->|"Timeout/unknown"| N["Re-read + determine outcome"]
     F --> O["Metrics + checkpoint"]
     G --> O
     L --> O
@@ -459,17 +459,17 @@ flowchart TD
     O --> B
 ```
 
-Phân tách **candidate discovery** qua SQL++ và **mutation** qua KV mang lại một nguyên tắc an toàn: **không replace bằng nguyên row cũ vừa SELECT từ GSI**. Luôn KV GET mới nhất ngay trước chuyển và dùng CAS nhận được ở lượt GET đó.
+Separating **candidate discovery** (via SQL++) from **mutation** (via KV) establishes one key safety invariant: **never replace using stale row data selected from a GSI**. Always issue a fresh KV GET right before transforming and use that GET's CAS token.
 
-### 8.1. Vì sao không `UPDATE` hàng loạt ngay?
+### 8.1. Why Not Run a Bulk SQL++ `UPDATE` Immediately?
 
-SQL++ `UPDATE` rất hữu ích cho biến đổi đơn giản và được kiểm soát. Nhưng với các quy tắc có nhiều validation theo item, yêu cầu quarantine từng ID, giữ field mở rộng và xử lý lỗi có phân loại, một job Java đọc–validate–CAS–replace thường dễ kiểm tra logic hơn.
+SQL++ `UPDATE` works well for simple, controlled transforms. However, with per-item validations, per-ID quarantine requirements, preserving unknown extension fields, and granular error classification, a Java read–validate–CAS–replace worker is much easier to audit and test.
 
-Một câu `UPDATE WHERE schemaVersion != 2` chạy trên hàng triệu document có thể sửa sai nếu field thiếu, giá trị không hợp lệ hoặc mutation đang xảy ra. Không dùng `UPDATE` toàn bộ chỉ để tránh viết chương trình migration mà bỏ qua validation.
+A single `UPDATE WHERE schemaVersion != 2` across millions of documents can corrupt missing fields, invalid values, or concurrent mutations. Never run a blanket `UPDATE` merely to skip writing proper validation logic.
 
-### 8.2. Candidate scan với cursor ID
+### 8.2. Candidate Scan with ID Cursor
 
-Ví dụ truy vấn mỗi lần:
+Example per-page query:
 
 ```sql
 SELECT RAW META(o).id
@@ -484,18 +484,18 @@ ORDER BY META(o).id
 LIMIT $batchSize;
 ```
 
-`$lastId` ban đầu là chuỗi rỗng trong lab, vì ID seed đều có prefix `order::...`; nên dùng cursor loại chuỗi theo thứ tự ID thống nhất. `$batchSize` là số nguyên nhỏ đã được validation.
+`$lastId` starts as an empty string in the lab because all seed IDs start with `order::...`, making string cursor ordering consistent. `$batchSize` should be a small validated integer.
 
-**Caveat:** Sau khi chuyển, document ra khỏi predicate V1; một document V1 được tạo **sau khi cursor đã vượt qua ID của nó** có thể bị bỏ sót trong lượt sweep hiện tại. Vì vậy:
+**Caveat:** Once migrated, a document leaves the V1 predicate; any new V1 document inserted **behind the cursor after it has already passed that ID** will be missed in the current sweep. Therefore:
 
-- Giữ dual-write/dual-read hoặc chặn writer tạo V1 mới ở giai đoạn phù hợp.
-- Chạy **sweep xác minh toàn dải** sau mỗi đợt; không dựa một cursor để chứng minh đã hết V1.
-- Dùng event/watermark nếu hệ thống có writer hoạt động liên tục.
-- Nếu query dùng index cập nhật bất đồng bộ, kiểm tra scan consistency/read path thích hợp; KV GET mới nhất vẫn là bước trước mutation.
+- Maintain dual-write/dual-read or fence legacy writers creating V1 at the proper phase.
+- Run a **full verification sweep** after each wave; never rely on one cursor scan to prove zero V1s remain.
+- Use event streams or watermarks if writers stay active continuously.
+- If the discovery query uses an eventually updated index, use appropriate scan consistency and read paths; a fresh KV GET remains mandatory before mutation.
 
-### 8.3. Checkpoint không chỉ là `lastId`
+### 8.3. Checkpoints Contain More Than Just `lastId`
 
-Lưu trong hệ thống vận hành có kiểm soát:
+Persist inside a controlled operational store:
 
 ```json
 {
@@ -513,13 +513,13 @@ Lưu trong hệ thống vận hành có kiểm soát:
 }
 ```
 
-Checkpoint có thể được lưu ngoài file bài học; trong **lab học viên tự chọn nơi lưu**. Không ghi checkpoint vào tên file nội dung Knowledge. Checkpoint phải được cập nhật idempotent, tương thích retry và không xác nhận “xử lý xong” cho một ID còn pending retry. Không chứa email hay document đầy đủ không cần thiết.
+Checkpoints live outside the lesson file; in **the lab, learners choose their persistence store**. Never write checkpoints into Knowledge content files. Update checkpoints idempotently and retry-safely, and never mark an ID "completed" while a retry is still pending. Exclude emails or full document bodies unnecessarily.
 
-## 9. Mã Java SDK: chuyển một document một cách có kiểm soát
+## 9. Java SDK Code: Controlled Single-Document Conversion
 
-Đây là phần lõi của lab. Đoạn code sử dụng Java 17+ và Couchbase Java SDK 3.x với các API `JsonObject`/`JsonArray`/`Collection`, `GetResult` và CAS; cần dùng đúng dependency thực và kiểm tra hỗ trợ `preserveExpiry` trước khi chạy. Constructor nhận **collection Orders đã kết nối**. Mục tiêu là minh họa một bước migration có thể review, không thay thế cấu hình ứng dụng/runner/telemetry của dự án.
+This is the core of the lab. The code targets Java 17+ and Couchbase Java SDK 3.x using `JsonObject`/`JsonArray`/`Collection`, `GetResult`, and CAS; match real dependencies and verify `preserveExpiry` support before running. The constructor accepts the **connected Orders `Collection`**. It illustrates a reviewable migration step rather than replacing your project's app config, runner, or telemetry.
 
-### 9.1. Trạng thái kết quả theo từng ID
+### 9.1. Per-ID Outcome Status
 
 ```java
 public enum MigrationOutcome {
@@ -532,9 +532,9 @@ public enum MigrationOutcome {
 }
 ```
 
-Lỗi timeout, không đủ quyền, serialize/deserialize failure và các tình huống chưa được phân loại **không** tự chuyển thành `INVALID_DATA` hoặc `NOT_FOUND`. Chúng phải đi theo nhánh retry/alert theo chính sách worker.
+Timeouts, authorization errors, serialization/deserialization failures, and unclassified runtime errors **must not** silently collapse into `INVALID_DATA` or `NOT_FOUND`. Route them to retry/alerting paths per worker policy.
 
-### 9.2. Chuyển theo bản copy và CAS
+### 9.2. Copy-and-CAS Conversion
 
 ```java
 import java.math.BigDecimal;
@@ -574,7 +574,7 @@ public final class OrderV2Migrator {
         }
 
         JsonObject source = current.contentAsObject();
-        // Không chỉ tin prefix ID. Kiểm tra tenant trong body.
+        // Do not trust ID prefix alone. Verify tenant inside the body.
         if (!allowedTenant.equals(source.getString("tenantId"))) {
             throw new SecurityException(
                 "Cross-tenant migration blocked"
@@ -596,7 +596,7 @@ public final class OrderV2Migrator {
             }
         }
 
-        // null tường minh không được coi là phiên bản V1.
+        // Explicit null must not be treated as V1.
         if (source.containsKey("schemaVersion")
                 && rawVersion == null) {
             return MigrationOutcome.UNSUPPORTED_VERSION;
@@ -628,13 +628,13 @@ public final class OrderV2Migrator {
                 return MigrationOutcome.CAS_CONFLICT;
             }
         } catch (IllegalArgumentException | ArithmeticException invalid) {
-            // Ghi reason mã hóa/được lọc ở runner; không log PII.
+            // Record an encoded/sanitized reason in the runner; do not log PII.
             return MigrationOutcome.INVALID_DATA;
         }
     }
 
     private static JsonObject convertV1(JsonObject source) {
-        // Chỉ nhận V1 khi đủ dấu vết schema cũ.
+        // Accept as V1 only when legacy schema markers are present.
         if (source.containsKey("customerSnapshot")
                 || source.containsKey("total")) {
             throw new IllegalArgumentException(
@@ -651,7 +651,7 @@ public final class OrderV2Migrator {
         if (!ALLOWED_STATES.contains(status)) {
             throw new IllegalArgumentException("Unknown status");
         }
-        // Với bài lab, timestamp phải parse được theo ISO 8601.
+        // For this lab, timestamps must parse as ISO 8601.
         try {
             Instant.parse(createdAt);
         } catch (DateTimeParseException invalidTime) {
@@ -706,7 +706,7 @@ public final class OrderV2Migrator {
             throw new IllegalArgumentException("Total mismatch");
         }
 
-        // Copy nguyên document để giữ field mở rộng hợp lệ.
+        // Deep-copy the document to preserve valid extension fields.
         JsonObject target = JsonObject.fromJson(source.toString());
         target.put("customerSnapshot",
             JsonObject.create().put("displayName", name));
@@ -812,11 +812,11 @@ public final class OrderV2Migrator {
 }
 ```
 
-**Quan trọng về snippet:** `ReplaceOptions.preserveExpiry(true)` và các API JSON/KV cần được đối chiếu với version SDK thực. Kiểm tra hỗ trợ phía Server đối với preserve expiry và chạy compile/integration test trước khi dùng; bài không tuyên bố đã build code.
+**Important note on the snippet:** Verify `ReplaceOptions.preserveExpiry(true)` and the JSON/KV APIs against your actual SDK version. Confirm server-side `preserveExpiry` support and run compile/integration tests before using; this article does not claim the code was pre-built.
 
-### 9.2.1. Gọi thử trên các ID seed
+### 9.2.1. Invoking on Seeded IDs
 
-Với `cluster` là kết nối SDK đã được cấu hình trong ứng dụng lab:
+Assuming `cluster` is the configured SDK connection in your lab app:
 
 ```java
 Collection orderCollection = cluster.bucket("commerce")
@@ -833,36 +833,36 @@ System.out.println(migrator.migrateOne("order::TENANT-A::1003"));
 System.out.println(migrator.migrateOne("order::TENANT-A::1004"));
 ```
 
-Kỳ vọng theo seed là `MIGRATED`, `MIGRATED`, `INVALID_DATA`, `ALREADY_V2`. Đây chỉ là **thử nghiệm một lượt theo ID đã biết**, chưa phải runner production với cursor, checkpoint, retry hay giám sát. Không gọi ID của TENANT-B khi migrator được cấp tenant A; kiểm thử ranh giới tenant bằng trường hợp riêng có bắt lỗi an toàn.
+Expected results on the seeded IDs are `MIGRATED`, `MIGRATED`, `INVALID_DATA`, `ALREADY_V2`. This is only a **single-pass smoke test over known IDs**, not a production runner with cursors, checkpoints, retries, or monitoring. Never invoke TENANT-B IDs on a TENANT-A migrator in normal operation; test tenant isolation in a dedicated test case expecting the security guard to trigger safely.
 
-### 9.3. Những quyết định an toàn trong code
+### 9.3. Safety Decisions in the Code
 
-1. **Không `upsert`:** chỉ `replace` trên ID đã đọc; không tạo document mới khi ID không tồn tại.
-2. **CAS từ KV GET:** nếu writer khác sửa document trước replace, trả `CAS_CONFLICT`; runner sẽ đọc lại và quyết định retry.
-3. **Không coi V2 nào cũng tốt:** `validateV2` trước khi bỏ qua; V2 sai schema bị báo `INVALID_DATA`.
-4. **Không đoán version:** `schemaVersion` lạ, số thập phân, `null` tường minh → `UNSUPPORTED_VERSION`.
-5. **Không drop field ngoài mapping:** copy source sang target, chỉ xóa `customerName`/`totalVnd` và field item V1 đã được thay.
-6. **Không sửa tổng tiền sai:** Order 1003 bị quarantine.
-7. **Không thay tenant/ID:** tenant kiểm tra trước; document key được truyền riêng và giữ nguyên.
-8. **Bảo toàn expiry:** dùng tùy chọn preserve expiry theo phiên bản, không ghi TTL mới tùy tiện.
-9. **Không log PII:** runner chỉ log ID đã che/hash, outcome, reason code, trace ID theo policy.
-10. **Không nuốt lỗi hạ tầng:** timeout/RBAC/network cần được quản lý ở tầng job, không biến thành `NOT_FOUND`.
+1. **No `upsert`:** `replace` only on an existing document read by ID; never synthesize a document when missing.
+2. **CAS from KV GET:** if another writer updates the document before `replace`, return `CAS_CONFLICT`; the runner re-reads and decides whether to retry.
+3. **Never assume every V2 is valid:** `validateV2` before skipping; malformed V2 returns `INVALID_DATA`.
+4. **Never guess versions:** unknown `schemaVersion`, decimals, or explicit `null` → `UNSUPPORTED_VERSION`.
+5. **Preserve unmapped fields:** copy source to target, deleting only `customerName`/`totalVnd` and replaced V1 item keys.
+6. **Never silently fix bad totals:** Order 1003 is quarantined.
+7. **Never alter tenant or ID:** validate tenant upfront; pass document key separately and unchanged.
+8. **Preserve expiry:** use the version-supported preserve-expiry option; never overwrite TTL arbitrarily.
+9. **No PII in logs:** runner logs only masked/hashed IDs, outcomes, reason codes, and trace IDs per policy.
+10. **Never swallow infrastructure errors:** timeouts, RBAC denials, and network faults must be handled by the job layer, never misclassified as `NOT_FOUND`.
 
-### 9.4. Độ chặt validation cần điều chỉnh theo domain
+### 9.4. Adjusting Validation Strictness per Domain
 
-Code trên giới hạn `status` trong `PAID/PENDING/CANCELLED` chỉ vì lab dùng những trạng thái đó. Ứng dụng thực có `REFUNDED`/`PARTIALLY_PAID`, discount, shipping fee... thì phải cập nhật đặc tả trước khi chạy migration. **Không xếp document nghiệp vụ hợp lệ vào invalid chỉ vì code lab thiếu trạng thái.**
+The snippet limits `status` to `PAID/PENDING/CANCELLED` purely because the lab uses those statuses. Real applications with `REFUNDED`/`PARTIALLY_PAID`, discounts, shipping fees, and so on must update the specification prior to migration. **Never classify valid business documents as invalid simply because lab code lacked an enum value.**
 
-`requiredLong` dùng `BigDecimal(...).longValueExact()` để từ chối số thập phân hoặc vượt phạm vi `long`. Nếu hệ thống lưu tiền không theo integer minor units, phải viết converter riêng theo domain thay vì ép kiểu.
+`requiredLong` uses `BigDecimal(...).longValueExact()` to reject fractional numbers or `long` overflows. If a system stores currencies in non-integer minor units, write a dedicated domain converter instead of truncating casts.
 
-### 9.5. Tránh “bỏ qua” những field V2 hỏng
+### 9.5. Avoid "Skipping" Corrupted V2 Documents
 
-`ALREADY_V2` chỉ có nghĩa **V2 hợp lệ theo validator**. Một document chứa `schemaVersion=2` nhưng thiếu `total.currency` là **schema corruption**; job không được xem version number như bằng chứng đã chuyển đổi đúng.
+`ALREADY_V2` strictly means **valid V2 according to the validator**. A document holding `schemaVersion=2` yet missing `total.currency` represents **schema corruption**; the job must never treat the version number alone as proof of valid conversion.
 
-## 10. Runner theo batch, retry và checkpoint
+## 10. Batch Runner, Retries, and Checkpoints
 
-Không đặt toàn bộ vòng lặp trong một transaction khổng lồ. Đọc danh sách ID từng trang nhỏ, migrate từng document có giới hạn đồng thời; ghi checkpoint sau khi outcome đã được ghi nhận bền vững.
+Never wrap the entire migration loop in one giant transaction. Read ID lists in small pages, migrate documents with bounded concurrency, and persist checkpoints only after outcomes are durably recorded.
 
-### 10.1. Pseudocode runner
+### 10.1. Runner Pseudocode
 
 ```text
 tenant = TENANT-A
@@ -891,52 +891,52 @@ repeat:
 runFinalFullSweepAndReconciliation()
 ```
 
-Đây là mã giả thuật toán. `recordSuccess`, `quarantine` và `persistProgressAndCheckpointSafely` là trách nhiệm của runner, không phải API SDK có sẵn.
+This is algorithmic pseudocode. `recordSuccess`, `quarantine`, and `persistProgressAndCheckpointSafely` are responsibilities of your runner, not built-in SDK APIs.
 
-### 10.2. Quản lý xung đột CAS
+### 10.2. Managing CAS Conflicts
 
-Khi outcome là `CAS_CONFLICT`:
+When outcome is `CAS_CONFLICT`:
 
-1. Không replace lại bằng target vừa tính từ source cũ.
-2. KV GET lại document hiện tại.
-3. Nếu nó đã là V2 hợp lệ, ghi nhận `ALREADY_V2`.
-4. Nếu vẫn là V1 và hợp lệ, tính lại target từ **body mới** và CAS mới.
-5. Retry theo giới hạn/backoff; nếu vẫn tranh chấp, đưa vào queue kiểm tra.
+1. Never retry `replace` using the target built from the stale source.
+2. Perform a fresh KV GET of the current document.
+3. If it is already valid V2, record `ALREADY_V2`.
+4. If still V1 and valid, recompute the target from the **fresh body** and new CAS.
+5. Retry with limits and backoff; if contention persists, route to a review queue.
 
-Không tăng số retry vô hạn khiến CPU/KV Service quá tải; đừng ép overwrite bằng cách bỏ CAS.
+Do not allow unbounded retries that overload CPU/KV Service, and never bypass CAS to force an overwrite.
 
-### 10.3. Phân loại timeout và trạng thái commit không rõ
+### 10.3. Handling Timeouts and Ambiguous Commit States
 
-Nếu `replace` timeout, request có thể đã được Server áp dụng hay chưa. **Không đoán thất bại rồi upsert lại**. Đọc lại ID:
+If `replace` times out, the mutation may or may not have succeeded on the server. **Never assume failure and fall back to upsert.** Re-read the ID:
 
-- Nếu V2 hợp lệ, có thể ghi nhận kết quả cuối đã đạt.
-- Nếu vẫn V1, thử lại theo giới hạn.
-- Nếu tài liệu có thay đổi nghiệp vụ khác, xét CAS/version và validation mới.
-- Nếu không thể đọc vì hạ tầng chưa sẵn sàng, tạm dừng/retry theo SLA.
+- If valid V2, record that the target state was achieved.
+- If still V1, retry within bounds.
+- If other business mutations occurred, examine CAS/version and run fresh validation.
+- If reads fail because infrastructure is unhealthy, pause/retry per SLA.
 
-Do việc `migratedAt` có thời điểm động, không dựa so byte-for-byte vào bản target trong bộ nhớ để quyết định thành công; xem bất biến và trạng thái hiện tại.
+Because `migratedAt` holds a dynamic timestamp, never compare byte-for-byte against an in-memory target to judge completion; inspect invariants and current document state instead.
 
-### 10.4. Checkpoint, duplicate work và idempotency
+### 10.4. Checkpoints, Duplicate Work, and Idempotency
 
-Một job có thể crash ngay sau khi replace thành công nhưng **trước khi checkpoint được lưu**. Khi restart, nó gặp lại ID đó; `validateV2` và `ALREADY_V2` giúp re-run không làm thay đổi document.
+A job can crash immediately after a successful `replace` yet **before saving the checkpoint**. Upon restart, it revisits that ID; `validateV2` and `ALREADY_V2` ensure the re-run leaves the document untouched.
 
-Nếu checkpoint được lưu **trước** khi replace hoàn tất, job có thể đánh dấu đã xử lý nhầm. Vì vậy checkpoint và danh sách retry/quarantine phải được tổ chức để không bỏ mất work chưa xác nhận. Với production, cần durable job state, alert và đối soát.
+Conversely, saving a checkpoint **before** `replace` finishes can cause the job to skip unfinished work. Organize checkpoints and retry/quarantine lists so unconfirmed work is never dropped. Production systems require durable job state, alerts, and reconciliation.
 
-### 10.5. Giới hạn concurrency và rate
+### 10.5. Limiting Concurrency and Throughput
 
-Bắt đầu ở lab với một worker tuần tự hoặc concurrency nhỏ, đo KV operation latency, CAS conflicts, Query/Index Service và tốc độ ghi. Nếu chạy nhiều worker:
+Start in the lab sequentially or with low concurrency, measuring KV latency, CAS conflicts, Query/Index load, and write throughput. When scaling workers:
 
-- Chia partition ID/tenant tránh hai worker cùng migrate một ID.
-- Vẫn giữ CAS vì partition không bảo vệ khỏi mutation từ ứng dụng.
-- Có pause/resume và ngưỡng dừng khi error rate/latency tăng.
-- Có quota/batchSize/timeout/circuit breaker.
-- Không gửi toàn bộ document 10 MB qua log/metrics.
+- Partition IDs or tenants so two workers never process the same ID simultaneously.
+- Keep CAS enabled regardless—partitioning does not guard against concurrent app writes.
+- Support pause/resume plus stop thresholds when error rates or latency spike.
+- Enforce quotas, `batchSize` limits, timeouts, and circuit breakers.
+- Never ship full 10 MB documents into logs or metrics.
 
-## 11. Chiến lược triển khai ứng dụng trong lúc migration chạy
+## 11. Application Deployment Strategy While Migration Runs
 
-### 11.1. Giai đoạn Expand: đọc cả V1 và V2
+### 11.1. Expand Phase: Reading Both V1 and V2
 
-Ứng dụng mới nên đọc:
+The new application should read:
 
 ```text
 Read order
@@ -951,7 +951,7 @@ Read order
           -> reject/quarantine/alert
 ```
 
-Một mô hình Java domain có thể luôn expose:
+A Java domain model can consistently expose:
 
 ```java
 public record OrderView(
@@ -964,13 +964,13 @@ public record OrderView(
 ) {}
 ```
 
-Adapter V1 lấy `customerName`/`totalVnd`; adapter V2 lấy `customerSnapshot.displayName`/`total.amountMinor`. Không nhất thiết phải lưu cả hai format cùng lúc trong một class persistence; chọn mapping/codec theo version và kiểm thử.
+The V1 adapter reads `customerName`/`totalVnd`; the V2 adapter reads `customerSnapshot.displayName`/`total.amountMinor`. You do not have to store both shapes in one persistence class—select a version-aware codec/mapper and test thoroughly.
 
-### 11.2. Repository và `_class`
+### 11.2. Repositories and `_class`
 
-Spring Data Couchbase có thể sử dụng discriminator `_class` hoặc `@TypeAlias` cho entity mapping. Bài giữ `_class: "salesOrder"` qua migration để tránh làm thay đổi kiểu entity ngoài yêu cầu. Nếu project cũ dùng tên class đầy đủ hoặc alias khác, **không tự ép sang `salesOrder`** mà chưa kiểm tra query/mapping phiên bản thật.
+Spring Data Couchbase may use the `_class` discriminator or `@TypeAlias` for entity mapping. This lesson keeps `_class: "salesOrder"` across migration to avoid altering entity types unnecessarily. If your legacy codebase used a fully qualified class name or another alias, **never force `"salesOrder"`** without verifying queries and mapping on your real version.
 
-Ví dụ entity V2 (rút gọn):
+Abbreviated V2 entity example:
 
 ```java
 import java.time.Instant;
@@ -1001,40 +1001,40 @@ public class SalesOrderV2 {
 }
 ```
 
-Tên class và nested classes chỉ là ví dụ mapping; `CustomerSnapshot`, `TotalAmount`, `OrderItemV2` phải được định nghĩa theo domain. Việc dùng `@Version` để ánh xạ CAS trên entity là riêng với `schemaVersion`; **đừng lấy schemaVersion 2 làm optimistic-lock version**.
+Class and nested-type names above are mapping illustrations; `CustomerSnapshot`, `TotalAmount`, and `OrderItemV2` must reflect your domain. Using `@Version` for CAS mapping is completely separate from `schemaVersion`; **never use `schemaVersion=2` as an optimistic-locking version**.
 
-### 11.3. Giai đoạn Dual-write hoặc V2-only write
+### 11.3. Dual-Write or V2-Only Write Phase
 
-Có hai phương án:
+There are two common options:
 
-- **Ưu tiên khi kiểm soát được writer:** phiên bản app mới **ghi V2**, nhưng vẫn **đọc V1/V2**; sau đó backfill V1. Mọi writer cũ phải được nâng/loại khỏi đường ghi trước contract.
-- **Khi cần rolling deployment dài:** writer phải có giao thức tương thích. Có thể giữ field V1 trong giai đoạn chuyển tiếp hoặc đưa write qua một service chuẩn hóa duy nhất; cần quy tắc rõ về nguồn chân lý và tránh hai bộ field lệch nhau.
+- **Preferred when writers are controlled:** new app instances **write V2** while still **reading V1/V2**, followed by V1 backfill. Every old writer must be upgraded or fenced off writes before the contract phase.
+- **When long rolling deployments are required:** writers must follow a compatibility protocol. Either populate transitional V1 fields temporarily or funnel writes through a single canonical writer service, keeping strict source-of-truth rules so dual fields never drift.
 
-Không cho phiên bản cũ ghi lại toàn bộ object V1 lên một document đã chuyển sang V2; nó có thể làm mất field V2 hoặc hạ cấp schema. Cần test mixed-version writer và chặn đường ghi lỗi bằng feature flag/authorization/version check.
+Never let legacy instances overwrite an already-migrated V2 document with a full V1 payload, stripping V2 fields or downgrading the schema. Test mixed-version writers and fence stale writers via feature flags, authorization, or version checks.
 
-### 11.4. Lộ trình Cutover
+### 11.4. Cutover Roadmap
 
 ```mermaid
 flowchart TD
-    A["Backup + baseline"] --> B["Deploy reader V1/V2"]
-    B --> C["Upgrade/fence writers cũ; write V2"]
-    C --> D["Backfill V1 bằng CAS"]
+    A["Backup + baseline"] --> B["Deploy V1/V2 reader"]
+    B --> C["Upgrade/fence legacy writers; write V2"]
+    C --> D["Backfill V1 via CAS"]
     D --> E["Quarantine + reconciliation"]
-    E --> F{"Verification gates đạt?"}
-    F -->|"Chưa"| G["Giữ dual-read, sửa theo policy"]
+    E --> F{"Verification gates met?"}
+    F -->|"No"| G["Keep dual-read, remediate per policy"]
     G --> D
-    F -->|"Đạt"| H["Canary V2-only read"]
-    H --> I{"Error rate/metrics ổn?"}
-    I -->|"Không"| G
-    I -->|"Có"| J["Switch phần lớn lưu lượng"]
-    J --> K["Sau cửa sổ rollback: contract V1 + dọn index"]
+    F -->|"Yes"| H["Canary V2-only read"]
+    H --> I{"Error rate/metrics healthy?"}
+    I -->|"No"| G
+    I -->|"Yes"| J["Shift majority of traffic"]
+    J --> K["After rollback window: contract V1 + cleanup indexes"]
 ```
 
-Không cắt hỗ trợ V1 khi còn quarantine, khi writer cũ chưa được chặn hoặc khi job chưa chứng minh không bỏ sót document.
+Never drop V1 read support while quarantined records exist, old writers remain unfenced, or full sweeps have yet to confirm zero missed V1 documents.
 
-## 12. Truy vấn hậu kiểm: count, money, trạng thái và version
+## 12. Post-Migration Verification Queries: Counts, Money, Statuses, and Versions
 
-### 12.1. Đếm tất cả document theo tenant
+### 12.1. Count All Documents per Tenant
 
 ```sql
 SELECT o.tenantId,
@@ -1044,9 +1044,9 @@ WHERE o.tenantId IN ["TENANT-A", "TENANT-B"]
 GROUP BY o.tenantId;
 ```
 
-Nếu chạy trên bộ seed không có writer khác: TENANT-A vẫn **4**, TENANT-B vẫn **1**. Nếu count giảm, nghi ngờ lỡ xóa document/đổi tenant/filter, hết TTL hoặc dữ liệu bị thay đổi ngoài ý muốn. Không kết luận chắc nguyên nhân trước khi so ID/log.
+On the seeded dataset with no concurrent writers: TENANT-A remains **4**, TENANT-B remains **1**. If counts drop, suspect accidental deletes, changed tenant/filter values, expired TTLs, or external interference. Never jump to conclusions before checking IDs and logs.
 
-### 12.2. Đếm version sau lượt di trú
+### 12.2. Count Versions After Migration
 
 ```sql
 SELECT o.tenantId,
@@ -1065,16 +1065,16 @@ GROUP BY o.tenantId,
 ORDER BY o.tenantId, versionLabel;
 ```
 
-**Kỳ vọng sau migrate TENANT-A khi 1003 vẫn quarantine:**
+**Expected counts after migrating TENANT-A with 1003 still quarantined:**
 
-| Tenant | V1/legacy | V2 | Tổng |
+| Tenant | V1/legacy | V2 | Total |
 | --- | ---: | ---: | ---: |
 | TENANT-A | 1 | 3 | 4 |
 | TENANT-B | 1 | 0 | 1 |
 
-Đây là **expected result**, không phải số đã đo. V2 count gồm hai document mới chuyển và một document đã V2 trước đó.
+This is an **expected result**, not measured execution output. The V2 count includes two newly migrated documents plus one document that was already V2.
 
-### 12.3. Tổng tiền trước/sau giữ nguyên khi chỉ đổi schema
+### 12.3. Before/After Monetary Sum Remains Unchanged on Pure Schema Migration
 
 ```sql
 SELECT o.tenantId,
@@ -1090,9 +1090,9 @@ WHERE o.tenantId IN ["TENANT-A", "TENANT-B"]
 GROUP BY o.tenantId;
 ```
 
-Kỳ vọng khi **chưa sửa nghiệp vụ** Order 1003: TENANT-A vẫn 2.899.000, TENANT-B vẫn 500.000. Tại sao vẫn có số tiền sai? Bởi schema migration **không được tự quyết định thay số tiền hóa đơn**; vấn đề cần một quy trình nghiệp vụ/audit riêng.
+Expected before **business remediation** of Order 1003: TENANT-A stays 2,899,000 and TENANT-B stays 500,000. Why is the wrong amount still there? Because schema migration **must never unilaterally alter invoice amounts**; that requires a separate business/audit workflow.
 
-### 12.4. Phân bố trạng thái
+### 12.4. Status Distribution
 
 ```sql
 SELECT o.tenantId, o.status,
@@ -1103,9 +1103,9 @@ GROUP BY o.tenantId, o.status
 ORDER BY o.tenantId, o.status;
 ```
 
-Status phải giữ nguyên đối với những ID được migration xử lý. Nếu số lượng theo status đổi trong khoảng có writer đồng thời, xem event/transaction log thay vì quy tất cả cho job.
+Statuses must remain identical for all IDs touched by the migration. If status counts shift while concurrent writers run, inspect event/transaction logs rather than blaming the job automatically.
 
-### 12.5. Kiểm tra field cũ còn sót trong V2
+### 12.5. Checking for Leftover Legacy Fields in V2
 
 ```sql
 SELECT META(o).id AS documentId,
@@ -1121,9 +1121,9 @@ WHERE o.tenantId = "TENANT-A"
   );
 ```
 
-Theo đặc tả lab, query này phải trả **0 row** sau migration. Nếu có, khả năng code vừa set V2 vừa quên xóa field cũ, hoặc một writer cũ đã ghi lại field V1; cần điều tra thay vì đơn giản bỏ qua.
+Per the lab spec, this query must return **0 rows** after migration. Any rows returned indicate either migration code set V2 while forgetting to remove legacy keys, or an unfenced legacy writer wrote V1 fields back; investigate rather than ignoring.
 
-### 12.6. Kiểm tra field V2 bắt buộc bị thiếu
+### 12.6. Checking for Missing Required V2 Fields
 
 ```sql
 SELECT META(o).id AS documentId
@@ -1140,11 +1140,11 @@ WHERE o.tenantId = "TENANT-A"
   );
 ```
 
-Đây là kiểm tra tối thiểu, không thay thế validation kiểu dữ liệu/giá trị trong Java. Một field tồn tại nhưng có kiểu sai vẫn cần bị phát hiện.
+This is a minimum sanity check and does not replace Java type/value validation. Fields present with wrong data types still require detection.
 
-## 13. Kiểm chứng tính đúng ở cấp từng đơn hàng
+## 13. Order-Level Correctness Verification
 
-### 13.1. Tổng từ mảng items
+### 13.1. Summing the Items Array
 
 ```sql
 SELECT META(o).id AS documentId,
@@ -1158,15 +1158,15 @@ WHERE o.tenantId = "TENANT-A"
   AND o.schemaVersion = 2;
 ```
 
-Với sample:
+On the sample data:
 
-| Order V2 | Stored total | Sum items | Kỳ vọng |
+| Order V2 | Stored total | Sum items | Expected |
 | --- | ---: | ---: | --- |
-| 1001 | 1.500.000 | 1.500.000 | Khớp |
-| 1002 | 100.000 | 100.000 | Khớp |
-| 1004 | 300.000 | 300.000 | Khớp |
+| 1001 | 1,500,000 | 1,500,000 | Match |
+| 1002 | 100,000 | 100,000 | Match |
+| 1004 | 300,000 | 300,000 | Match |
 
-Để lọc mismatch:
+Filtering mismatches:
 
 ```sql
 SELECT META(o).id AS documentId,
@@ -1184,9 +1184,9 @@ WHERE o.tenantId = "TENANT-A"
       );
 ```
 
-**Lưu ý:** Query SQL++ chỉ là một lớp đối chiếu. Nếu item/amount thiếu hoặc `NULL`, phép tính có thể trả `MISSING`/`NULL`, khiến điều kiện `!=` không chọn row. Vì vậy phải kết hợp **kiểm tra field bắt buộc, kiểu dữ liệu và validator Java**; không kết luận mọi V2 hợp lệ chỉ vì mismatch query trả 0.
+**Note:** SQL++ checks are only one layer. If an item or amount is missing or `NULL`, arithmetic may yield `MISSING`/`NULL`, causing `!=` not to match the row. Always pair this with **required-field checks, type checks, and the Java validator**; never conclude every V2 doc is valid just because the mismatch query returned 0 rows.
 
-### 13.2. Tìm tổng sai của V1 (quarantine candidates)
+### 13.2. Finding Invalid Totals in V1 (Quarantine Candidates)
 
 ```sql
 SELECT META(o).id AS documentId,
@@ -1203,9 +1203,9 @@ WHERE o.tenantId = "TENANT-A"
   );
 ```
 
-Ở seed ban đầu, Order 1003 có stored 999.000 và computed 200.000. Đây là **candidate cần review**, không được dùng `UPDATE SET totalVnd = computedTotal` một cách mù quáng.
+In the initial seed, Order 1003 shows stored 999,000 vs. computed 200,000. It is a **candidate requiring review**—never blindly run `UPDATE SET totalVnd = computedTotal`.
 
-### 13.3. Giữ field mở rộng
+### 13.3. Preserving Extension Fields
 
 ```sql
 SELECT META(o).id AS documentId,
@@ -1218,9 +1218,9 @@ WHERE META(o).id IN [
 ];
 ```
 
-Sau migrate, Order 1002 vẫn phải có `campaignTag = "NOV"`. Nếu field này biến mất, code “tạo V2 từ những field đã biết” có thể đã làm mất dữ liệu không thuộc mapping.
+After migration, Order 1002 must retain `campaignTag = "NOV"`. If it disappears, code constructing V2 solely from known fields stripped unmapped data.
 
-### 13.4. Kiểm tra ID và một bản ghi cụ thể
+### 13.4. Inspecting Specific IDs and Full Documents
 
 ```sql
 SELECT META(o).id AS documentId,
@@ -1235,25 +1235,25 @@ FROM `commerce`.`sales`.`orders` AS o
 WHERE META(o).id = "order::TENANT-A::1001";
 ```
 
-Kiểm tra bằng JSON/KV thực, không chỉ giao diện Spring Data vì custom converter có thể làm sai cách giải mã dù dữ liệu JSON đúng.
+Inspect raw JSON/KV as well as Spring Data APIs, since a custom converter can mis-decode valid JSON.
 
-## 14. Kiểm chứng tất cả ID — không chỉ tổng COUNT
+## 14. Verifying Every ID — Not Just Aggregate `COUNT`s
 
-### 14.1. Vì sao COUNT bằng nhau vẫn có thể mất dữ liệu?
+### 14.1. Why Equal `COUNT`s Can Still Hide Data Loss
 
-Ví dụ trước migration có ID A, B, C; sau có A, C, D. Cả hai đều `COUNT=3` nhưng **B đã mất** và D xuất hiện. Tương tự, hai đơn có tổng tiền bị đổi ngược chiều có thể giữ `SUM` không đổi.
+Suppose before migration IDs were `{A, B, C}` and afterward `{A, C, D}`. Both yield `COUNT=3`, yet **B disappeared** and D materialized. Similarly, two orders with equal and opposite monetary changes preserve the aggregate `SUM`.
 
-Do đó, cần so:
+Therefore, compare:
 
-1. Tập ID trước và sau trong một snapshot hoặc khoảng không có writer.
-2. Những field bất biến theo từng ID.
-3. Giá trị tiền/status/tenant trên cùng ID.
-4. Schema version và validation item cho mọi document đã chuyển.
-5. Các document phát sinh giữa hai mốc thời gian được giải thích bởi mutation log.
+1. Exact ID sets before and after across a snapshot or quiet window.
+2. Invariant fields per individual ID.
+3. Monetary values, statuses, and tenants on matching IDs.
+4. Schema versions and line-item validation on every migrated doc.
+5. Documents created between snapshots explained via mutation logs.
 
-### 14.2. Dùng fingerprint bất biến khi data lớn
+### 14.2. Using Invariant Fingerprints at Scale
 
-Với cluster lớn, có thể xuất ra một inventory kiểm soát gồm:
+For large clusters, export a controlled inventory containing:
 
 ```text
 documentId
@@ -1266,19 +1266,19 @@ sourceSystem
 snapshotWatermark
 ```
 
-Tính hash trên canonical representation theo chính sách audit, **đảm bảo thứ tự field và encoding ổn định**, rồi so diff. Không xem hash của toàn JSON là bất biến vì những field được phép thay tên/đường dẫn sẽ thay đổi theo schema.
+Hash canonical representations per audit policy—**ensuring deterministic field ordering and encoding**—and diff the sets. Never hash raw full JSON expecting invariance, because renamed fields and paths intentionally change with the schema.
 
-**Bảo mật:** inventory này có thể là dữ liệu nhạy cảm. Chỉ lưu trong nơi được phê duyệt; không xuất full Customer name/PII vào báo cáo học tập.
+**Security:** this inventory can contain sensitive data. Store it only in approved locations; never paste full customer names or PII into study reports.
 
-### 14.3. Cẩn thận với dữ liệu bị sửa đồng thời
+### 14.3. Watch Out for Concurrent Mutations
 
-Nếu document Order được cập nhật khi migration đang chạy, fingerprint trước/sau khác có thể là thay đổi **hợp pháp** của nghiệp vụ. Cần log/mutation watermark hoặc tạm đóng writer cho tập lab trước khi so sánh; không đổ mọi khác biệt cho job.
+If an Order updates mid-migration, before/after fingerprints may differ due to **legitimate business updates**. Use mutation logs/watermarks or pause lab writers during comparison; do not attribute every diff to the migration job.
 
-## 15. Thử chạy lại: idempotency và CAS
+## 15. Re-Run Testing: Idempotency and CAS
 
-### 15.1. Chạy lần thứ nhất
+### 15.1. First Run
 
-Chạy runner trên `TENANT-A`:
+Run the runner for `TENANT-A`:
 
 ```text
 Expected outcomes on seeded IDs:
@@ -1289,36 +1289,36 @@ Expected outcomes on seeded IDs:
 2001 -> not scanned (TENANT-B)
 ```
 
-Chạy query kiểm chứng ở phần 12–13. Không coi “2 MIGRATED” là toàn bộ tenant đã hoàn thành; vẫn có 1003 cần review.
+Execute verification queries from Sections 12–13. Never treat "2 MIGRATED" as full tenant completion; 1003 still requires review.
 
-### 15.2. Chạy lần thứ hai
+### 15.2. Second Run
 
-Sau khi xác nhận V2 của 1001/1002/1004 hợp lệ:
+Once V2 records 1001/1002/1004 are verified valid:
 
-- Không replace lại những document này.
-- `migratedAt` của 1001/1002 không thay đổi.
-- `CAS` của chúng không đổi **do migration chạy lần hai**, giả sử không có writer khác.
-- 1003 vẫn quarantine cho tới khi có quyết định nghiệp vụ.
-- 2001 vẫn V1 khi chỉ chạy tenant A.
+- Do not re-replace those documents.
+- `migratedAt` on 1001/1002 remains unchanged.
+- Their `CAS` values remain unchanged **due to the second migration pass**, assuming no concurrent writers.
+- 1003 stays quarantined pending a business decision.
+- 2001 remains V1 when targeting only tenant A.
 
-Kiểm tra bằng KV GET; không suy “idempotent” chỉ vì status của job là success. Một job có thể âm thầm replace V2 lần nữa, khiến CAS và TTL thay đổi dù nội dung nhìn giống nhau.
+Verify with KV GET; never infer "idempotent" solely from a green job exit code. A buggy job could silently re-replace V2 documents, mutating CAS and TTL even if fields look identical.
 
-### 15.3. Thử CAS conflict có chủ đích
+### 15.3. Intentional CAS Conflict Test
 
-Trong lab:
+In the lab:
 
-1. Job A KV GET Order 1002 và giữ CAS.
-2. Writer B cập nhật `status`/`sourceSystem` theo policy, ghi thành công, tạo CAS mới.
-3. Job A thử replace bằng CAS cũ.
-4. Kỳ vọng: bị `CAS_CONFLICT`; không đè lên cập nhật mới của B.
-5. Job A re-read, tính lại transform từ body mới, retry giới hạn.
-6. Kiểm tra V2 giữ field đã cập nhật của B.
+1. Job A performs KV GET on Order 1002 and holds its CAS.
+2. Writer B updates `status`/`sourceSystem` per policy, saves cleanly, producing a new CAS.
+3. Job A attempts `replace` with the stale CAS.
+4. Expected: `CAS_CONFLICT`; Writer B's update is preserved.
+5. Job A re-reads, recalculates the transform from the fresh body, and performs bounded retry.
+6. Verify the V2 document retains Writer B's updates.
 
-Không bỏ CAS “để cho bài chạy qua”. Đây chính là mục tiêu của bài thực hành về di trú an toàn khi có traffic.
+Never strip CAS checks "just to make the test pass." Handling live traffic conflicts safely is the point of this exercise.
 
-### 15.4. Thử crash ngay sau commit
+### 15.4. Simulating a Crash Right After Commit
 
-Giả lập:
+Simulate:
 
 ```text
 REPLACE V2 -> success
@@ -1326,55 +1326,55 @@ process crashes before checkpoint
 restart -> scan ID again -> detect V2 -> ALREADY_V2
 ```
 
-Phải chứng minh document không bị ghi lại/làm sai. Nếu checkpoint đã lưu nhưng mutation chưa xác nhận, job phải có retry queue/full sweep để không bỏ ID.
+Verify the document is neither overwritten nor corrupted. Conversely, if a checkpoint saved before commit confirmation, the job needs a retry queue or full sweep so no ID is skipped.
 
-## 16. TTL, CAS và độ bền: không làm thay đổi vòng đời vô tình
+## 16. TTL, CAS, and Durability: Avoid Unintended Lifecycle Changes
 
-### 16.1. Vì sao `replace` có thể nguy hiểm với expiry?
+### 16.1. Why `replace` Can Endanger Expiry
 
-Document có thể có expiry trên KV metadata, không hiện trong JSON body. Nếu code đọc JSON rồi `upsert/replace` bằng option mặc định không giữ expiry theo phiên bản SDK/Server, thời gian sống có thể thay đổi.
+Documents can carry KV-level expiry metadata invisible inside the JSON body. If code reads JSON and calls `upsert/replace` with defaults that do not preserve expiry on your SDK/Server version, document lifetimes change unexpectedly.
 
-Trong lab:
+In the lab:
 
-1. Insert một Order V1 tạm thời với TTL, **khác ID seed chính**.
-2. Đọc metadata expiry bằng API hỗ trợ ở version đang dùng hoặc công cụ được phép.
-3. Chạy migrate dùng `preserveExpiry(true)`.
-4. Kiểm tra expiry không bị gia hạn/xóa ngoài chính sách.
-5. Chờ TTL qua thời gian thử có timeout giới hạn và xác minh document hết hạn như dự kiến.
+1. Insert a temporary V1 Order with a TTL, **distinct from core seeded IDs**.
+2. Inspect expiry metadata using version-supported APIs or authorized admin tools.
+3. Migrate using `preserveExpiry(true)`.
+4. Verify expiry was neither extended nor cleared out of policy.
+5. Wait past the short test TTL (with a bounded timeout) and verify the document expires as expected.
 
-Không khẳng định “CAS bảo toàn TTL”: CAS chỉ phục vụ concurrency. Expiry cần xử lý riêng.
+Never claim "CAS preserves TTL": CAS handles concurrency only. Expiry requires explicit handling.
 
-### 16.2. CAS bảo vệ gì?
+### 16.2. What Does CAS Protect?
 
-CAS từ `GetResult.cas()` giúp thao tác replace phát hiện **document đã thay đổi kể từ lần GET**. CAS không bảo đảm:
+CAS from `GetResult.cas()` lets `replace` detect **whether the document changed since GET**. CAS does not guarantee:
 
-- V1 mapping đúng nghiệp vụ (phải validate).
-- Các document Customer/Shipment khác cùng đổi nguyên tử.
-- Mọi writer tuân thủ version.
-- Không có object mới được tạo trong lúc SQL++ scan.
+- Business correctness of V1 mapping (validation is required).
+- Atomic updates across Customer/Shipment documents.
+- That all writers respect schema versions.
+- That no new objects appear during an SQL++ scan.
 
-Nếu migration phải thay đồng thời **nhiều document** như Order + read model/claim, cân nhắc transaction hoặc saga/outbox với idempotency theo yêu cầu; không tự dùng CAS trên Order rồi tuyên bố toàn bộ hệ thống atomic.
+If migration must update **multiple documents** together (e.g., Order plus read model or claim), evaluate transactions or idempotent saga/outbox patterns; never rely on single-document CAS on Order and declare the workflow system-wide atomic.
 
-### 16.3. Durability khác validation
+### 16.3. Durability Is Distinct from Validation
 
-Tùy SDK/Couchbase Server, mutation có thể cấu hình durability level. Durability tăng điều kiện xác nhận ghi nhưng không đảm bảo JSON đã được map đúng, các field cần được chuyển và các tổng tiền khớp.
+Depending on SDK/Couchbase Server, mutations can specify durability levels. Durability strengthens write acknowledgment guarantees but does not verify JSON shapes, migrated field names, or matching sums.
 
-Do đó cần thiết lập **durability SLA** riêng và vẫn thực hiện hậu kiểm nội dung. Không coi “durable write success” là thay thế bất biến business.
+Set **durability SLAs** independently and still perform content verification. Never equate "durable write succeeded" with business-invariant validity.
 
-### 16.4. GSI scan consistency
+### 16.4. GSI Scan Consistency
 
-Query lấy candidate IDs có thể dùng GSI cập nhật bất đồng bộ:
+Candidate ID queries may use an eventually updated GSI:
 
-| Chế độ | Tác động |
+| Mode | Effect |
 | --- | --- |
-| `NOT_BOUNDED` | Không đợi index bắt kịp mutation trước query; có thể thấy candidate list tạm cũ |
-| `REQUEST_PLUS` | Yêu cầu chờ index bắt kịp mutation tại thời điểm query; có thể làm tăng latency |
+| `NOT_BOUNDED` | Does not wait for indexes to catch up prior to querying; candidate lists may be slightly stale |
+| `REQUEST_PLUS` | Waits for indexes to catch up to mutations at query time; can increase query latency |
 
-`REQUEST_PLUS` không khóa mọi writer tạo V1 mới sau lần quét; vì vậy **final full sweep**, version-aware writers và watermark vẫn quan trọng.
+`REQUEST_PLUS` does not block writers from inserting new V1 documents after the scan; hence a **final full sweep**, version-aware writers, and watermarks remain essential.
 
-## 17. Dữ liệu lỗi: quarantine không phải “chuyển tạm cho đủ 100%”
+## 17. Invalid Data: Quarantine Does Not Mean "Force-Convert to Hit 100%"
 
-### 17.1. Order 1003 sai tổng tiền
+### 17.1. Order 1003 Total Mismatch
 
 ```text
 stored totalVnd = 999000
@@ -1382,9 +1382,9 @@ calculated items = 2 * 100000 = 200000
 difference = 799000
 ```
 
-Không thể biết liệu `totalVnd` sai, `qty` sai, `unitPriceVnd` sai, hay một discount chưa được model hóa trong V1. Job phải ghi reason `TOTAL_MISMATCH`, giữ document V1 không bị sửa và đưa vào queue kiểm tra.
+It is impossible to know automatically whether `totalVnd` is wrong, `qty` is wrong, `unitPriceVnd` is wrong, or an unmodeled V1 discount applies. The job must log reason `TOTAL_MISMATCH`, leave the V1 document untouched, and enqueue it for review.
 
-### 17.2. Hồ sơ quarantine mẫu
+### 17.2. Sample Quarantine Record
 
 ```json
 {
@@ -1399,35 +1399,35 @@ Không thể biết liệu `totalVnd` sai, `qty` sai, `unitPriceVnd` sai, hay m�
 }
 ```
 
-Không lưu toàn bộ document hoặc tên Customer trong message queue/log chỉ để debug nếu không được phép. Ghi ID đủ để quay lại dữ liệu nguồn trong kho kiểm soát.
+Never copy entire documents or customer names into message queues/logs just for debugging unless authorized. Record the ID cleanly to trace back to source storage securely.
 
-### 17.3. Quy trình remediation riêng
+### 17.3. Dedicated Remediation Workflow
 
-1. Đối chiếu source of truth/biên lai/import log.
-2. Xác định thật sự thiếu điều kiện tính tiền hay một field bị hỏng.
-3. Có phê duyệt nghiệp vụ cho việc sửa tiền (nếu cần).
-4. Ghi thay đổi bằng operation có CAS/transaction phù hợp, có audit trail.
-5. Chụp baseline mới sau remediation được phê duyệt.
-6. Re-run migration trên ID đó, verify V2 và đóng case quarantine.
+1. Reconcile against source-of-truth systems, receipts, or import logs.
+2. Determine whether a pricing rule was missing or a field corrupted.
+3. Obtain business sign-off before adjusting financial values.
+4. Apply the fix via CAS/transactions as appropriate with an audit trail.
+5. Capture a fresh baseline after approved remediation.
+6. Re-run migration on that ID, verify V2, and close the quarantine item.
 
-Nếu lab chọn sửa 1003 thành 200.000, tổng tiền TENANT-A sẽ chuyển từ 2.899.000 thành **2.100.000** do **một nghiệp vụ sửa dữ liệu**, không phải do chuyển schema. Báo cáo phải tách hai thay đổi; nếu không, hậu kiểm có thể “báo mất 799.000” dù migration đã giữ đúng giá trị lúc chạy.
+If the lab fixes 1003 to 200,000, TENANT-A's total shifts from 2,899,000 to **2,100,000** due to **a business data fix**, not schema migration. Reports must separate both events; otherwise post-checks falsely flag "799,000 lost" even though migration preserved values accurately.
 
-## 18. Rollback: code, schema và dữ liệu là ba việc khác nhau
+## 18. Rollback: Code, Schema, and Data Are Three Separate Concerns
 
-### 18.1. Rollback code không tự khôi phục V1
+### 18.1. Rolling Back Code Does Not Restore V1
 
-Sau khi 1001 đã chuyển sang V2 và xóa `customerName`/`totalVnd`, một binary ứng dụng cũ **chỉ đọc V1** có thể không hiểu document ấy. Deploy lại binary cũ mà không có **đường đọc V2** có thể làm API lỗi.
+Once 1001 converts to V2 and drops `customerName`/`totalVnd`, a legacy **V1-only reader** binary may fail to parse it. Redeploying the old binary without a **V2 read path** causes API failures.
 
-Vì vậy khi planning:
+Therefore, plan ahead:
 
-- Giữ app dual-read trong cửa sổ rollback.
-- Không xóa adapter V1 quá sớm.
-- Có phương án restore từ backup hoặc **reverse migration** được thiết kế và validate.
-- Với writer cũ, dùng fence/version checks để không overwrite V2.
+- Keep the app dual-read capable throughout the rollback window.
+- Never delete V1 adapters prematurely.
+- Keep a tested backup restore path or an explicitly designed and validated **reverse migration**.
+- Fence legacy writers via version checks so they never overwrite V2.
 
-### 18.2. Reverse migration không phải sửa flag
+### 18.2. Reverse Migration Is Not Flipping a Flag
 
-Sai:
+Wrong:
 
 ```sql
 UPDATE `commerce`.`sales`.`orders` AS o
@@ -1435,63 +1435,63 @@ SET o.schemaVersion = 1
 WHERE o.schemaVersion = 2;
 ```
 
-Câu này chỉ đổi cờ, để nguyên `customerSnapshot`/`total`/`items.quantity`; document sẽ **không** biến thành V1 hợp lệ.
+That query merely flips a number while leaving `customerSnapshot`/`total`/`items.quantity` intact; documents **will not** become valid V1.
 
-Một reverse migration thật phải map:
+A true reverse migration must map:
 
 ```text
 customerSnapshot.displayName -> customerName
 total.amountMinor -> totalVnd
 items[].quantity -> items[].qty
 items[].unitPriceMinor -> items[].unitPriceVnd
-remove V2-only fields theo policy
+remove V2-only fields per policy
 validate & CAS replace & preserve expiry
 ```
 
-Nếu trong thời gian V2 có tính năng mới ghi field không thể biểu diễn ở V1, reverse mapping có thể **không còn lossless**; khi đó restore/roll-forward cần một kế hoạch khác và không được giả vờ rollback an toàn.
+If new V2 features introduced data unrepresentable in V1, reverse mapping may **no longer be lossless**; recovery/roll-forward needs an explicit plan rather than pretending rollback is safe.
 
-### 18.3. Khôi phục từ backup có thể ghi đè mutation hợp lệ
+### 18.3. Restoring from Backup Can Overwrite Valid Mutations
 
-Một restore toàn collection từ snapshot cũ có thể làm mất những đơn hàng được tạo/sửa sau backup. Cần xác định **RPO/RTO, dữ liệu nào được phép mất, phương pháp khôi phục chọn lọc và event replay**, kiểm thử trên lab trước. Không chạy restore production chỉ vì một bài lab thất bại.
+A full collection restore from an old snapshot drops orders created or edited afterward. Define **RPO/RTO, acceptable data loss bounds, selective restore procedures, and event replay**, testing them in the lab first. Never execute production restores casually over a failed lab trial.
 
-### 18.4. Roll-forward nhiều khi phù hợp hơn
+### 18.4. Roll-Forward Is Often Preferable
 
-Nếu phần lớn V2 đã đúng và lỗi chỉ ở một số document, có thể:
+When most V2 documents are valid and failures affect only a subset:
 
-1. Giữ ứng dụng dual-read.
-2. Dừng worker khi lỗi vượt ngưỡng.
-3. Sửa converter/validation.
-4. Chạy lại những ID chưa hoàn thành bằng CAS.
-5. Verify lại và tiếp tục canary.
+1. Keep the app in dual-read mode.
+2. Pause the worker if errors exceed threshold.
+3. Fix the converter/validation logic.
+4. Re-run unfinished/affected IDs using CAS.
+5. Re-verify and resume canary rollout.
 
-Phương án này vẫn đòi backup, checkpoint và kiểm thử; không thể “cứ chạy lại là xong” nếu converter có bug làm mất dữ liệu.
+Roll-forward still requires backups, checkpoints, and testing; never rely on "just re-run it" if a converter bug actively corrupted data.
 
-## 19. Những lỗi thường gặp và cách điều tra
+## 19. Common Failures and Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Count V1 không giảm dù worker chạy | Scan sai keyspace/tenant, query không dùng index, writer tiếp tục tạo V1 | Xem statement thực, `EXPLAIN`, version của writers |
-| Một số ID bị bỏ sót | Cursor/partition sai hoặc GSI chưa cập nhật | Final full sweep, watermark/retry queue |
-| V2 bị ghi lại lần hai | Runner không kiểm tra version/validator | `ALREADY_V2` không replace, kiểm CAS |
-| Field mở rộng biến mất | Rebuild JSON từ subset thay vì copy | So invariant fields, copy rồi chỉ xóa fields đã map |
-| Tổng tiền sai sau migration | Làm tròn/nhầm đơn vị hoặc converter sai | BigDecimal/long exact, sums và audit |
-| Invalid 1003 vẫn chuyển V2 | Chạy replace trước validation | Validate trước, quarantine |
-| Writer mới bị mất status | CAS bị bỏ qua hoặc replace từ source cũ | Re-read sau CAS conflict |
-| TTL bị kéo dài | Replace không preserve expiry | Verify SDK option/metadata, test TTL |
-| Query hậu kiểm không thấy V2 vừa ghi | GSI lag | Consistency theo SLA, đối chiếu KV |
-| Một V2 có field V1 lẫn V2 | Writer cũ/dual-write lệch | Fence writer và mixed-schema validation |
-| Query Spring Data không map document | `_class`/converter/schema version khác | Kiểm tra JSON thật và mapping dual-read |
-| Cắt V1 rồi API lỗi | Vẫn còn quarantine/V1 hoặc writer cũ | Giữ dual-read, gate cutover |
-| COUNT bằng nhưng một ID mất | Chỉ so aggregate, không so tập ID | Inventory/fingerprint theo ID |
-| Job timeout sau nhiều replace | KV/Index Service quá tải | Giảm batch/concurrency, backoff, capacity |
-| Cache hiện data cũ | Cache key/invalidation không theo schema | Version cache hoặc invalidate |
-| Reactive job bắn quá nhiều request | `flatMap` concurrency không giới hạn | Bounded concurrency/backpressure |
-| Retry tạo dữ liệu trùng | `upsert`/ID mới mỗi lần retry | Giữ document ID, dùng replace CAS |
-| Rollback chỉ sửa version flag | JSON vẫn V2 | Reverse mapping thật/restore có kiểm soát |
+| V1 count stays flat while worker runs | Scanning wrong keyspace/tenant, query misses index, active V1 writers | Inspect executed SQL++, `EXPLAIN`, active writer versions |
+| Some IDs missed | Cursor/partition bug or GSI lag | Final full sweep, watermarks, retry queue |
+| V2 written twice | Runner skips version check/validator | Ensure `ALREADY_V2` skips replace; inspect CAS |
+| Extension fields vanish | Rebuilding JSON from field subset instead of copying | Check invariant fields; deep-copy and delete mapped V1 keys only |
+| Totals wrong after migration | Rounding, unit mismatch, or converter bug | Enforce exact `BigDecimal`/long math, sums, and audits |
+| Invalid 1003 migrated anyway | Replaced before validation ran | Validate upfront, route to quarantine |
+| New writer lost status update | Ignored CAS or replaced from stale scan | Re-read after CAS conflict |
+| TTL extended | Replace omitted preserve-expiry | Verify SDK option/metadata and test short TTL |
+| Post-check misses fresh V2 | GSI lag | Match consistency to SLA and reconcile via KV |
+| V2 holds mixed V1 and V2 fields | Unfenced old writer / misaligned dual-write | Fence old writers and check mixed-schema validator |
+| Spring Data query fails to map | `_class`/converter/schema version mismatch | Inspect raw JSON and dual-read mapper |
+| API breaks after dropping V1 | Quarantined docs or old writers remain | Retain dual-read and enforce cutover gates |
+| `COUNT` matches yet an ID disappeared | Checked aggregates without ID sets | Use ID inventories/fingerprints |
+| Job times out after many replaces | Overloaded KV/Index Service | Reduce batch size/concurrency, add backoff, verify capacity |
+| Cache serves stale structure | Cache keys/invalidation ignore schema | Version cache keys or invalidate properly |
+| Reactive job floods requests | Unbounded `flatMap` concurrency | Enforce bounded concurrency / backpressure |
+| Retries create duplicates | Using `upsert` or generating new IDs | Keep original document ID; use CAS `replace` |
+| Rollback only flipped version flag | Payload still V2 JSON | Run true reverse mapper or controlled restore |
 
-## 20. Reactive migration và giới hạn tải
+## 20. Reactive Migration and Load Limiting
 
-Với Reactor, có thể điều phối một tập ID bằng `Flux`:
+With Reactor, a batch of IDs can be coordinated using `Flux`:
 
 ```java
 Flux.fromIterable(ids)
@@ -1502,171 +1502,171 @@ Flux.fromIterable(ids)
     );
 ```
 
-Đây là ví dụ **chỉ để minh họa phối hợp code synchronous SDK trên scheduler dành cho blocking**. Nó chưa tự subscribe hoặc commit checkpoint, chưa phân loại mọi lỗi và không phải giải pháp non-blocking thuần. Từ `Mono.fromCallable` bọc sync KV, mỗi task vẫn thực hiện I/O synchronous; nếu muốn reactive thực sự, dùng SDK reactive/`ReactiveCouchbaseRepository` với một pipeline tương ứng, giữ logic validation/CAS/error handling.
+This snippet **only illustrates coordinating synchronous SDK calls on a blocking scheduler**. It omits subscribing, committing checkpoints, and full error routing, and is not pure non-blocking I/O. Wrapping sync KV inside `Mono.fromCallable` still executes blocking I/O per task; for true non-blocking reactive execution, build the pipeline on reactive SDK / `ReactiveCouchbaseRepository` APIs while keeping the same validation, CAS, and error-handling logic.
 
-**Quan trọng:**
+**Important:**
 
-- `flatMap(..., 8)` chỉ giới hạn concurrency ví dụ, không làm mỗi mutation rẻ hơn.
-- Có thể cần `flatMapSequential` nếu muốn giữ thứ tự output, nhưng checkpoint vẫn dựa trên **ID đã hoàn tất**, không dựa thứ tự phát kết quả một cách mù quáng.
-- Không gọi `subscribe()` rồi báo job hoàn thành trước khi stream kết thúc.
-- Không biến mọi lỗi thành `Mono.empty()`; phải có retry/quarantine/alert.
-- Kiểm tra memory, cancellation, deadline và CAS conflicts.
-- Có thể giữ runner đồng bộ/tuần tự ở lab trước; tối ưu concurrency sau khi có benchmark.
+- `flatMap(..., 8)` only caps concurrency illustratively—it does not make each mutation cheaper.
+- Use `flatMapSequential` if output order matters, though checkpoints must track **completed IDs**, never blindly trust emission ordering.
+- Never call `subscribe()` and declare completion before the stream terminates.
+- Never collapse errors into `Mono.empty()`; handle retries, quarantine, and alerts explicitly.
+- Verify memory usage, cancellation, deadlines, and CAS conflicts.
+- Keep the initial lab runner synchronous/sequential first; tune concurrency only after benchmarking.
 
-## 21. Vận hành: giám sát, canary và gate dừng
+## 21. Operations: Monitoring, Canaries, and Stop Gates
 
-### 21.1. Các metric cần có
+### 21.1. Essential Metrics
 
-| Metric gợi ý | Ý nghĩa |
+| Suggested Metric | Meaning |
 | --- | --- |
-| `migration.documents.scanned` | Tổng document được kiểm tra |
-| `migration.documents.migrated` | Thành công chuyển V1 → V2 |
-| `migration.documents.already_v2` | Đã ở V2 hợp lệ, không ghi |
-| `migration.documents.invalid` | Không thỏa dữ liệu/shape |
-| `migration.documents.conflict` | CAS conflict |
-| `migration.documents.not_found` | ID biến mất sau scan |
-| `migration.retry.pending` | Số ID còn chờ xử lý |
-| `migration.quarantine.open` | Case cần quyết định |
-| `migration.elapsed` | Thời gian chạy toàn job |
-| `migration.kv.replace.latency` | Độ trễ mutation |
-| `migration.query.scan.latency` | Độ trễ candidate scan |
-| `migration.verification.mismatch` | Số lệch dữ liệu phát hiện hậu kiểm |
+| `migration.documents.scanned` | Total documents inspected |
+| `migration.documents.migrated` | Successfully migrated V1 → V2 |
+| `migration.documents.already_v2` | Already valid V2; skipped write |
+| `migration.documents.invalid` | Failed data/shape validation |
+| `migration.documents.conflict` | CAS conflict count |
+| `migration.documents.not_found` | ID disappeared after scan |
+| `migration.retry.pending` | IDs awaiting retry |
+| `migration.quarantine.open` | Open cases awaiting review |
+| `migration.elapsed` | Total job runtime |
+| `migration.kv.replace.latency` | Mutation latency |
+| `migration.query.scan.latency` | Candidate scan latency |
+| `migration.verification.mismatch` | Post-check discrepancies detected |
 
-Không đưa raw `orderId`, `customerName` hoặc email vào metric labels. Dùng trace/correlation ID, outcome codes và các nhóm tenant được phép.
+Never embed raw `orderId`, `customerName`, or emails inside metric labels. Use trace/correlation IDs, outcome codes, and approved tenant groupings.
 
-### 21.2. Gate tạm dừng job
+### 21.2. Job Pause Gates
 
-Dừng/pause migration và đánh giá nếu:
+Stop/pause migration and evaluate if:
 
-- Tỷ lệ `INVALID_DATA` tăng bất ngờ so với baseline.
-- Thấy V2 total sai hoặc field mở rộng bị mất ở mẫu kiểm tra.
-- CAS conflict rate quá cao, gợi ý áp lực concurrent writers.
-- KV/Query/Index Service có latency/error vượt budget.
-- Có V1 mới được tạo bởi writer cũ sau khi được tuyên bố write-V2-only.
-- TTL bị thay đổi ngoài chính sách.
-- Không còn đảm bảo phục hồi/backup.
+- `INVALID_DATA` rate jumps unexpectedly above baseline.
+- Spot checks find wrong V2 totals or stripped extension fields.
+- CAS conflict rates spike, signaling heavy concurrent writer contention.
+- KV/Query/Index Services exceed latency or error budgets.
+- New V1 documents appear from legacy writers after write-V2-only was declared.
+- TTLs are altered outside policy.
+- Backup/recovery assurances are no longer valid.
 
-Không đặt một ngưỡng “5%” như chuẩn chung; xác định theo độ nghiêm trọng và khối lượng nghiệp vụ thật. Một lỗi làm sai tiền có thể là lý do dừng ngay dù chỉ trên một document.
+Do not pick an arbitrary universal "5%" error threshold; set gates based on business impact and actual volume. Even a single monetary corruption error can warrant an immediate halt.
 
-### 21.3. Canary theo tenant hoặc nhóm ID
+### 21.3. Canarying by Tenant or ID Group
 
-Chạy từ 5–10 ID lab, rồi một tenant nhỏ, sau đó nhóm dữ liệu lớn hơn. Ở mỗi bước, verify:
+Progress from 5–10 lab IDs to a small pilot tenant, then larger cohorts. At each stage verify:
 
-1. Chuyển đúng/sai được phân loại.
-2. Số liệu aggregate và bất biến từng document.
-3. API đọc V1/V2 và quyền tenant.
-4. CAS/TTL/transaction behavior dưới tải.
-5. Kế hoạch rollback vẫn thực hiện được.
+1. Valid/invalid records classify accurately.
+2. Aggregates and per-document invariants hold.
+3. V1/V2 API reads and tenant isolation succeed.
+4. CAS, TTL, and transaction behaviors hold under load.
+5. Rollback procedures remain executable.
 
-Đừng chạy toàn bộ keyspace vì một batch 10 document đã thành công. Độ biến thiên data legacy thường lớn hơn dataset demo.
+Never roll out to the entire keyspace solely because a 10-document batch succeeded. Legacy data variance in the wild almost always exceeds small demo datasets.
 
-## 22. Ma trận kiểm thử bắt buộc
+## 22. Required Test Matrix
 
-| Test | Setup | Kỳ vọng |
+| Test | Setup | Expected |
 | --- | --- | --- |
-| Happy path V1 | 1001 hợp lệ, thiếu version | V2 đúng, ID giữ nguyên |
-| V1 có field mở rộng | 1002 có `campaignTag` | Field còn sau migration |
-| Tổng tiền sai | 1003 | Quarantine, document không đổi |
-| Đã V2 | 1004 | `ALREADY_V2`, không replace |
-| Khác tenant | 2001 trong lượt TENANT-A | Không migrate, không đọc/sửa trái phạm vi |
-| Schema version không hỗ trợ | `schemaVersion=99` | `UNSUPPORTED_VERSION` |
-| Version `null` tường minh | Field tồn tại, giá trị null | Quarantine/unsupported, không đoán V1 |
-| Thiếu `customerName` | V1 thiếu field bắt buộc | `INVALID_DATA` |
-| Số tiền thập phân | `totalVnd=12.5` | Từ chối, không truncate |
-| Tổng tiền overflow | Giá/trọng lượng vượt `long` | Từ chối overflow |
-| `items=[]` | Mảng rỗng | Từ chối theo contract lab |
-| Field item mở rộng | Item có `giftMessage` | Giữ field khi chuyển |
-| Concurrent writer | Status đổi sau GET | CAS conflict và re-read |
-| Timeout sau replace | Trạng thái commit không chắc | Re-read để xác định outcome |
-| Crash trước checkpoint | Replace đã commit | Re-run thấy V2 và không ghi lại |
-| TTL ngắn | V1 có expiry | Expiry được giữ theo version |
-| GSI lag | V2 vừa ghi nhưng scan chưa thấy | Consistency/reconciliation phù hợp |
-| Spring Data mapping | V1/V2 qua adapter | DTO cùng nghĩa |
-| Old writer | Writer cũ cố ghi V1 lên V2 | Bị chặn/phát hiện |
-| Rollback test | V2-only dữ liệu mới | Không đổi version flag rồi coi là V1 |
+| Happy path V1 | Valid 1001, missing version | Valid V2, ID preserved |
+| V1 with extension field | 1002 with `campaignTag` | Field intact post-migration |
+| Invalid total | 1003 | Quarantined; document untouched |
+| Already V2 | 1004 | `ALREADY_V2`, no replace |
+| Different tenant | 2001 during TENANT-A run | Untouched; cross-tenant blocked safely |
+| Unsupported schema version | `schemaVersion=99` | `UNSUPPORTED_VERSION` |
+| Explicit `null` version | Key present, value null | Quarantine/unsupported; never assume V1 |
+| Missing `customerName` | V1 missing required field | `INVALID_DATA` |
+| Decimal amount | `totalVnd=12.5` | Rejected; no truncation |
+| Total overflow | Qty/price overflows `long` | Overflow rejected |
+| `items=[]` | Empty array | Rejected per lab contract |
+| Item extension field | Item carries `giftMessage` | Preserved during conversion |
+| Concurrent writer | Status changed after GET | CAS conflict and re-read |
+| Timeout after replace | Uncertain commit outcome | Re-read to reconcile state |
+| Crash before checkpoint | Replace committed | Re-run sees V2 and skips rewrite |
+| Short TTL | V1 with expiry | Expiry preserved per version support |
+| GSI lag | Newly written V2 invisible to scan | Handled via consistency/reconciliation |
+| Spring Data mapping | V1/V2 via adapter | Equivalent domain DTO |
+| Legacy writer | Old writer tries writing V1 over V2 | Blocked/detected |
+| Rollback test | Fresh V2-only data | Never flip version flag and pretend it is V1 |
 
-### 22.1. Bài tập lỗi giả lập
+### 22.1. Fault-Injection Exercises
 
-Yêu cầu học viên cố tình:
+Have learners deliberately:
 
-1. Bỏ `cas(current.cas())` trong lab và chạy concurrent writer để quan sát nguy cơ lost update.
-2. Tạo V1 với `totalVnd` không khớp, so job có quarantine hay âm thầm chuyển.
-3. Thử `replace` không preserve expiry **trên document lab có TTL**, đo trước/sau, rồi khôi phục code an toàn.
-4. Giữ worker cũ ghi V1 sau khi backfill, quan sát mixed schema và phương án fence.
-5. Tắt job sau một ID đã commit nhưng trước checkpoint, chạy lại.
+1. Remove `cas(current.cas())` in the lab and run a concurrent writer to observe lost-update risk.
+2. Create a V1 with mismatched `totalVnd` and verify whether the job quarantines or silently converts it.
+3. Test `replace` without preserve-expiry **on a TTL-enabled lab doc**, compare TTLs before/after, then restore the safe option.
+4. Let an old worker write V1 post-backfill to observe mixed schemas and test writer fencing.
+5. Kill the job after committing one ID yet before checkpointing, then restart cleanly.
 
-Không thử gây lỗi trên dữ liệu production, không dùng một `UPDATE` hàng loạt có thể phá hoại dữ liệu thật.
+Never inject faults into production data or execute bulk `UPDATE` statements that could corrupt live datasets.
 
-## 23. Checklist trước khi tuyên bố migration hoàn thành
+## 23. Checklist Before Declaring Migration Complete
 
-- [ ] Có backup/restore lab và bản ghi RPO/RTO phù hợp.
-- [ ] Mọi writer mới đã ghi V2 hoặc có protocol tương thích; writer cũ bị kiểm soát.
-- [ ] Bộ mapping đã được review và không tự đoán các field nhạy cảm/tiền tệ.
-- [ ] Validation tài liệu V1 và V2 đủ cho schema thật; document lỗi được quarantine.
-- [ ] CAS, retry, timeout, TTL và conflict được integration test.
-- [ ] Job có checkpoint, resume, stop conditions và final sweep.
-- [ ] GSI/index trên đúng scope/collection; `EXPLAIN` và readiness được kiểm chứng.
-- [ ] Không mất ID; cùng tập ID có count/amount/status/tenant bất biến hoặc diff nghiệp vụ đã được phê duyệt.
-- [ ] V2 không còn legacy fields theo contract; không mất field mở rộng.
-- [ ] Mọi `items` V2 có quantity/price hợp lệ, computed total phù hợp domain.
-- [ ] Không còn V1 chưa giải quyết, hoặc có quyết định trì hoãn cutover rõ ràng.
-- [ ] API Spring Data đọc hai schema đúng, `_class` mapping không đổi ngoài kế hoạch.
-- [ ] Canary đạt SLA và không lộ dữ liệu khác tenant.
-- [ ] Rollback/roll-forward/backup restore có phương án đã thử.
-- [ ] Tài liệu vận hành, người phê duyệt, mốc cutover và audit trail đã được lưu.
+- [ ] Lab backup/restore tested with verified RPO/RTO records.
+- [ ] All active writers write V2 or follow a compatible protocol; legacy writers fenced.
+- [ ] Mapping rules reviewed with zero guessing of sensitive or monetary fields.
+- [ ] V1 and V2 validators enforce real schema rules; invalid documents quarantined.
+- [ ] CAS, retries, timeouts, TTL preservation, and conflicts integration-tested.
+- [ ] Job implements checkpointing, resume, stop conditions, and final full sweep.
+- [ ] GSI/indexes deployed on target scope/collection; `EXPLAIN` and readiness verified.
+- [ ] Zero lost IDs; matching ID sets preserve count/amount/status/tenant or approved diffs.
+- [ ] V2 docs contain zero leftover legacy keys per contract and retain extension fields.
+- [ ] All V2 `items` carry valid quantities/prices matching domain totals.
+- [ ] Zero unresolved V1 records remain, or an explicit cutover deferral exists.
+- [ ] Spring Data API reads both schemas cleanly; `_class` mapping remains intact.
+- [ ] Canary meets SLAs with zero cross-tenant leakage.
+- [ ] Rollback, roll-forward, and backup restore paths rehearsed.
+- [ ] Runbooks, sign-offs, cutover timestamps, and audit trails archived.
 
-Nếu Order 1003 vẫn bị quarantine, **không đánh dấu C10 “đã chuyển hết”**. Có thể báo “backfill các record hợp lệ đã xong, một case chờ remediation”, chứ chưa tuyên bố toàn tenant đã ở V2.
+If Order 1003 remains quarantined, **do not mark C10 "100% migrated."** Report "valid-record backfill complete; one case pending remediation," rather than declaring the whole tenant cleanly on V2.
 
-## 24. Câu hỏi tự kiểm tra và nhiệm vụ mở rộng
+## 24. Self-Check Questions and Extension Tasks
 
-1. Vì sao di trú schema không được tự ý sửa `totalVnd` khi tổng line item không khớp?
-2. `schemaVersion` khác `@Version`/CAS ở điểm nào?
-3. Vì sao query chọn ID qua GSI rồi replace bằng toàn row đã SELECT có nguy cơ lost update?
-4. `CAS_CONFLICT` cần được xử lý thế nào để không đè thay đổi của writer khác?
-5. Vì sao `upsert` không phù hợp khi mong đợi chỉ sửa một document đã tồn tại?
-6. Điều kiện nào cho phép coi document thiếu `schemaVersion` là V1?
-7. Vì sao `schemaVersion=2` không tự chứng minh V2 hợp lệ?
-8. Tại sao không đưa `customerId` vào V2 bằng cách suy từ `customerName`?
-9. Vì sao phải bảo toàn `_class` và mọi field mở rộng?
-10. `total.amountMinor` đang dùng đơn vị nào trong lab? Có nhân 100 không?
-11. Khi nào tổng COUNT và SUM bằng nhau nhưng vẫn mất dữ liệu?
-12. Vì sao final full sweep quan trọng nếu cursor đã quét xong?
-13. GSI `REQUEST_PLUS` giúp gì và không ngăn được trường hợp nào?
-14. Tại sao retry từ checkpoint có thể gặp lại ID đã chuyển?
-15. Vì sao không replace V2 chỉ để thêm `migratedAt` trong lần chạy lại?
-16. Có thể khôi phục V1 chỉ bằng `UPDATE schemaVersion = 1` không?
-17. Rollback code khác rollback dữ liệu thế nào?
-18. Vì sao restore từ backup cũ có thể làm mất những Order được tạo sau snapshot?
-19. Khi nào nên giữ dual-read lâu hơn dự định?
-20. Nếu ứng dụng reactive dùng `flatMap` concurrency lớn, cần đo chỉ số nào?
+1. Why must schema migration never silently adjust `totalVnd` when line items fail to add up?
+2. How does `schemaVersion` differ from `@Version`/CAS?
+3. Why does scanning IDs via GSI and updating straight from the `SELECT` payload risk lost updates?
+4. How must `CAS_CONFLICT` be handled to avoid overwriting concurrent writes?
+5. Why is `upsert` inappropriate when only existing documents should be transformed?
+6. Under what conditions may a document missing `schemaVersion` be treated as V1?
+7. Why does `schemaVersion=2` alone fail to prove a V2 document is valid?
+8. Why must `customerId` never be inferred from `customerName` into V2?
+9. Why must `_class` and all unmapped extension fields be preserved?
+10. Which monetary unit does `total.amountMinor` use in this lab? Is it multiplied by 100?
+11. How can `COUNT` and `SUM` remain identical while documents were silently lost?
+12. Why is a final full sweep still necessary after cursor scanning finishes?
+13. What does GSI `REQUEST_PLUS` prevent, and what does it fail to prevent?
+14. Why can resuming from a checkpoint encounter an already-migrated ID again?
+15. Why must re-runs avoid updating existing valid V2 docs merely to populate `migratedAt`?
+16. Can V1 documents be restored simply by running `UPDATE ... SET schemaVersion = 1`?
+17. How does rolling back application code differ from rolling back stored data?
+18. Why can restoring from an earlier backup lose Orders created after that snapshot?
+19. When should dual-read remain active longer than originally scheduled?
+20. If a reactive migration app sets a high `flatMap` concurrency limit, which metrics must be monitored?
 
-### Nhiệm vụ mở rộng A — schemaVersion=3
+### Extension Task A — `schemaVersion=3`
 
-Thiết kế V3 bổ sung `taxMinor` hoặc `discountMinor` nhưng không giả định mọi V2 có khoản đó. Hãy viết migration path **V1 → V2 → V3**, validator cho từng bước, checkpoint và khả năng skip V3 đã có. Chỉ nâng target khi tất cả code đọc/ghi và kiểm thử tương thích.
+Design V3 adding `taxMinor` or `discountMinor` without assuming every V2 record holds those values. Implement **V1 → V2 → V3** conversion paths, step validators, checkpoints, and skipping already-valid V3 records. Advance the target version only after all readers, writers, and tests pass compatibility.
 
-### Nhiệm vụ mở rộng B — chia bucket hoặc collection
+### Extension Task B — Moving Across Buckets or Collections
 
-Chuyển document từ `commerce.sales.orders` sang một collection mới, trong khi document ID giữ hoặc đổi theo policy. Khác với bài hiện tại, đây có thể là **copy-verify-switch-delete**, nhiều document/keyspace và race/dual-write phức tạp hơn. Hãy thiết kế idempotency, read routing, data verification, rollback và quá trình xử lý reference từ Shipment trước khi triển khai.
+Migrate documents from `commerce.sales.orders` to a new collection while keeping or transforming IDs per policy. Unlike in-place upgrades, this becomes **copy-verify-switch-delete**, spanning keyspaces with more complex dual-write races. Design idempotency, read routing, data verification, rollback, and Shipment reference updates before implementation.
 
-### Nhiệm vụ mở rộng C — đối chiếu dưới traffic thật
+### Extension Task C — Live-Traffic Reconciliation
 
-Thiết kế snapshot/watermark và event replay để so aggregate trên cùng tập ID khi mutation vẫn diễn ra. Phải mô tả rõ cách phân biệt **thay đổi nghiệp vụ hợp lệ** với **thay đổi do converter**; không được yêu cầu đóng toàn bộ sản phẩm production chỉ để chạy một query đếm.
+Design snapshots, watermarks, and event replay to reconcile aggregates across identical ID sets while writes continue. Clearly separate **valid business updates** from **converter mutations**; never demand halting the entire production platform just to run a counting query.
 
-## 25. Tài liệu tham khảo và giới hạn ví dụ
+## 25. References and Example Boundaries
 
-Tham khảo tài liệu chính thức **theo phiên bản thực dùng**:
+Consult official documentation **for your exact installed versions**:
 
-- [Spring Data Couchbase Reference](https://docs.spring.io/spring-data/couchbase/reference/): mapping, repositories, `@Version`, operations, configuration.
-- [Couchbase Java SDK — KV Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): `get`, `replace`, CAS, expiry và error types.
-- [Couchbase Java SDK — Query](https://docs.couchbase.com/java-sdk/current/howtos/n1ql-queries-with-sdk.html): SQL++ parameters và query options.
-- [Couchbase Java SDK — Transactions](https://docs.couchbase.com/java-sdk/current/howtos/distributed-acid-transactions-from-the-sdk.html): giới hạn và semantics của nhiều document mutation.
-- [Couchbase Server SQL++ — CREATE INDEX](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/createindex.html): index cho scan/validation và chi phí.
-- [Couchbase Server SQL++ — EXPLAIN](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/explain.html): kế hoạch truy vấn.
+- [Spring Data Couchbase Reference](https://docs.spring.io/spring-data/couchbase/reference/): mapping, repositories, `@Version`, operations, and configuration.
+- [Couchbase Java SDK — KV Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): `get`, `replace`, CAS, expiry, and error types.
+- [Couchbase Java SDK — Query](https://docs.couchbase.com/java-sdk/current/howtos/n1ql-queries-with-sdk.html): SQL++ parameters and query options.
+- [Couchbase Java SDK — Transactions](https://docs.couchbase.com/java-sdk/current/howtos/distributed-acid-transactions-from-the-sdk.html): limits and semantics of multi-document mutations.
+- [Couchbase Server SQL++ — CREATE INDEX](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/createindex.html): scan/validation indexes and overhead.
+- [Couchbase Server SQL++ — EXPLAIN](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/explain.html): query execution plans.
 
-Các API như `preserveExpiry`, enum lỗi CAS, cursor scan, Query Profile hoặc entity mapping có thể khác theo phiên bản. Mã Java là ví dụ cho một đường migrate **mỗi lần một document**, chưa bao gồm cấu hình `Cluster`, hệ thống phân quyền, runner bền vững và thử nghiệm compilation. Người học phải chạy compile/integration test trong lab trước khi áp dụng.
+APIs such as `preserveExpiry`, CAS exception hierarchies, cursor scans, Query Profiles, or entity mapping vary across releases. The Java snippet demonstrates an isolated **single-document migration path**, omitting `Cluster` setup, authorization config, durable runners, and compilation checks. Learners must compile and run integration tests in their lab before applying them.
 
-## 26. Kết luận
+## 26. Conclusion
 
-**Di trú document là một quy trình thay đổi dữ liệu có kiểm chứng, không phải một lệnh đổi tên field.** Với Spring Data Couchbase, ứng dụng phải tách schema version khỏi CAS, định nghĩa mapping giữ nguyên ý nghĩa nghiệp vụ, validation trước replace, dùng KV GET mới nhất cùng CAS, bảo toàn TTL, và xử lý xung đột/retry/timeout có thể lặp lại. Quá trình đọc V1/V2, backfill, quarantine, hậu kiểm và cutover cần được điều phối như một release có cổng chất lượng.
+**Document migration is a verifiable data change process, not a simple field-renaming script.** With Spring Data Couchbase, applications must decouple schema versions from CAS, define semantics-preserving mappings, validate before replacing, fetch fresh KV documents with CAS, preserve TTLs, and handle conflicts, retries, and timeouts idempotently. Dual-reading V1/V2, backfilling, quarantining, post-verification, and cutover must be orchestrated like a gated release.
 
-Một bài thực hành chỉ hoàn thành khi người học chứng minh được **không mất document, không đổi tiền/tenant/trạng thái ngoài chủ đích, không ghi đè update mới, không bỏ qua dữ liệu lỗi và có thể tiếp tục an toàn sau sự cố**. Đếm số document chỉ là điểm bắt đầu: phải kiểm tra từng bất biến, tình trạng index, API mapping, TTL, checkpoint và phương án phục hồi. Khi tất cả những bằng chứng ấy được lưu, việc chuyển đổi mới thực sự **đúng, có thể lặp lại và đủ tin cậy để vận hành lâu dài**.
+An exercise succeeds only when learners prove **zero lost documents, zero unintended currency/tenant/status mutations, zero overwritten concurrent updates, zero silent corruption passes, and safe crash resumability**. Counting documents is merely step one: inspect every invariant, index status, API mapping, TTL, checkpoint, and recovery drill. Once all of that evidence is recorded, the schema evolution is truly **accurate, repeatable, and production-worthy**.

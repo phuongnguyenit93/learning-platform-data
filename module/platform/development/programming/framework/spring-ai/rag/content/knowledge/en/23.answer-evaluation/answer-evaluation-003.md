@@ -1,113 +1,113 @@
-# RelevancyEvaluator trong kiểm chứng luồng RAG
+# RelevancyEvaluator in Validating the RAG Flow
 
-Một câu trả lời RAG có thể nhắc đúng chủ đề nhưng vẫn không đáp ứng câu hỏi, hoặc diễn đạt nội dung không phù hợp với những tài liệu đã truy xuất. Ví dụ, người dùng hỏi thời hạn lưu hồ sơ khiếu nại nhưng mô hình lại mô tả quy trình tiếp nhận khiếu nại. Câu trả lời có liên quan đến khiếu nại, song không trả lời điều người dùng cần. Một trường hợp khác là câu trả lời đưa ra kết luận trái với context được cung cấp dù các từ khóa vẫn khớp với câu hỏi.
+A RAG answer can touch the right topic yet still fail to address the question, or express content that does not fit the retrieved documents. For instance, a user asks about the retention period for complaint records, and the model instead describes the complaint intake workflow. The answer relates to complaints, yet it does not answer what the user needs. Another case is an answer that draws a conclusion contradicting the provided context even though its keywords match the question.
 
-Spring AI cung cấp **RelevancyEvaluator** để đánh giá mối quan hệ giữa câu hỏi, câu trả lời được sinh và context RAG. Evaluator sử dụng một chat model làm bộ đánh giá, đưa ba thành phần này vào prompt và nhận phán quyết câu trả lời có phù hợp với câu hỏi trong bối cảnh context hay không.
+Spring AI provides **`RelevancyEvaluator`** to evaluate the relationship among the question, the generated answer, and the RAG context. The evaluator uses a chat model as a judge, places those three components into a prompt, and receives a verdict on whether the answer is relevant to the question within the given context.
 
-Trong module **SPRING_AI_RAG**, RelevancyEvaluator là một tín hiệu kiểm tra sau generation. Nó giúp phát hiện câu trả lời lệch chủ đề hoặc không phù hợp với context, hỗ trợ kiểm thử luồng RAG và theo dõi chất lượng. Kết quả này cần được kết hợp với kiểm tra độ bao phủ, tính đúng sự thật, citation và các quy tắc nghiệp vụ khi ứng dụng cần bảo đảm chất lượng ở mức claim.
+In the **SPRING_AI_RAG** module, `RelevancyEvaluator` acts as a post-generation validation signal. It helps detect off-topic or context-inconsistent answers, supports testing the RAG flow, and enables quality monitoring. This result should be combined with checks for coverage, factual accuracy, citations, and business rules when the application requires claim-level quality assurance.
 
-## 1. Vấn đề RelevancyEvaluator giải quyết
+## 1. The Problem RelevancyEvaluator Solves
 
-Một pipeline RAG thường có ba phần chính:
+A RAG pipeline typically has three main parts:
 
-1. Nhận câu hỏi và truy xuất các tài liệu liên quan.
-2. Đưa câu hỏi cùng context vào chat model để tạo câu trả lời.
-3. Kiểm tra câu trả lời trước khi hiển thị hoặc ghi nhận kết quả.
+1. Receive the question and retrieve relevant documents.
+2. Pass the question along with the context into a chat model to generate an answer.
+3. Validate the answer before displaying it or recording the result.
 
-Retrieval tốt chưa bảo đảm generation tốt. Mô hình có thể nhận đúng tài liệu nhưng trả lời lan man, tập trung vào chi tiết phụ hoặc kết hợp thông tin không phù hợp với yêu cầu hiện tại.
+Good retrieval does not guarantee good generation. The model may receive the right documents yet ramble, focus on secondary details, or combine information that does not match the current request.
 
-Ví dụ, người dùng hỏi:
+For example, suppose the user asks:
 
 ~~~text
-Thời hạn lưu log truy cập hệ thống sản xuất là bao lâu?
+What is the retention period for production system access logs?
 ~~~
 
-Context truy xuất chứa hai đoạn:
+The retrieved context contains two passages:
 
 ~~~text
-Đoạn A:
-Log truy cập hệ thống sản xuất phải được lưu tối thiểu 12 tháng.
+Passage A:
+Production system access logs must be retained for at least 12 months.
 
-Đoạn B:
-Mọi yêu cầu cấp quyền truy cập phải được quản lý hệ thống phê duyệt.
+Passage B:
+All access permission requests must be approved by the system administrator.
 ~~~
 
-Câu trả lời:
+The answer is:
 
 ~~~text
-Quản lý hệ thống phải phê duyệt yêu cầu cấp quyền truy cập.
+System administrators must approve access permission requests.
 ~~~
 
-Câu trả lời có liên quan đến quyền truy cập và có thể phù hợp với một đoạn context, nhưng không trả lời câu hỏi về thời hạn lưu log. Một bước đánh giá relevancy có thể phát hiện sự lệch này.
+The answer relates to access permissions and matches one passage of the context, yet it fails to answer the question about log retention duration. A relevancy evaluation step can detect this mismatch.
 
-Một ví dụ khác:
+Another example:
 
 ~~~text
-Câu hỏi:
-Thời hạn lưu log truy cập hệ thống sản xuất là bao lâu?
+Question:
+What is the retention period for production system access logs?
 
 Context:
-Log truy cập hệ thống sản xuất phải được lưu tối thiểu 12 tháng.
+Production system access logs must be retained for at least 12 months.
 
-Câu trả lời:
-Log truy cập hệ thống sản xuất chỉ cần lưu tối đa 30 ngày.
+Answer:
+Production system access logs only need to be retained for up to 30 days.
 ~~~
 
-Câu trả lời đi đúng chủ đề nhưng trái với context. Đây là lý do evaluator xét cả câu hỏi, câu trả lời và context thay vì chỉ kiểm tra sự trùng khớp chủ đề.
+The answer is on the right topic but contradicts the context. This is why the evaluator examines the question, the answer, and the context together instead of checking only topical overlap.
 
-## 2. Relevancy có nghĩa gì trong luồng RAG?
+## 2. What Does Relevancy Mean in a RAG Flow?
 
-Trong ngữ cảnh của RelevancyEvaluator, relevancy là mức độ câu trả lời phù hợp với câu hỏi của người dùng khi xét trên context được cung cấp.
+In the context of `RelevancyEvaluator`, relevancy is the degree to which the answer fits the user's question when evaluated against the provided context.
 
-Có ba thành phần đầu vào:
+There are three input components:
 
-- **Query:** câu hỏi hoặc yêu cầu gốc của người dùng.
-- **Response:** nội dung mà chat model đã sinh.
-- **Context:** các tài liệu hoặc đoạn dữ liệu được dùng làm căn cứ cho generation.
+- **Query:** the original user question or request.
+- **Response:** the content generated by the chat model.
+- **Context:** the documents or data passages used as the basis for generation.
 
-Evaluator dùng một prompt để yêu cầu chat model đánh giá câu trả lời có đi đúng yêu cầu và phù hợp với context hay không. Kết quả mặc định là phán quyết dạng YES hoặc NO, được biểu diễn qua **EvaluationResponse**.
+The evaluator uses a prompt asking the chat model to judge whether the answer addresses the request and fits the context. The default result is a `YES` or `NO` verdict, represented via **`EvaluationResponse`**.
 
-Cần hiểu đúng phạm vi này: RelevancyEvaluator không phải một hệ thống kiểm toán toàn diện cho câu trả lời. Một kết quả **pass** cho biết evaluator nhận định response phù hợp với query và context theo tiêu chí của prompt. Nó không tự chứng minh mọi con số, điều kiện, ngoại lệ hoặc citation đều chính xác.
+Understand this scope accurately: `RelevancyEvaluator` is not a comprehensive audit system for an answer. A **pass** result indicates that the evaluator judged the response to fit the query and context under the prompt's criteria. It does not prove that every number, condition, exception, or citation is exact.
 
-## 3. Phân biệt relevancy với các chiều đánh giá khác
+## 3. Distinguishing Relevancy from Other Evaluation Dimensions
 
-Chất lượng RAG có nhiều chiều. Relevancy là một chiều cần thiết nhưng không thay thế các phép kiểm tra khác.
+RAG quality has multiple dimensions. Relevancy is an essential dimension, but it does not replace other checks.
 
-| Chiều đánh giá | Câu hỏi cần trả lời | Ví dụ lỗi |
+| Evaluation dimension | Question to answer | Error example |
 |---|---|---|
-| Retrieval relevance | Tài liệu truy xuất có liên quan đến câu hỏi không? | Tìm tài liệu về cấp quyền khi người dùng hỏi thời hạn lưu log |
-| Answer relevancy | Câu trả lời có đáp ứng đúng câu hỏi trong bối cảnh context không? | Trả lời quy trình cấp quyền thay vì thời hạn lưu |
-| Faithfulness / grounding | Các phát biểu có được context hỗ trợ không? | Nêu thời hạn 30 ngày trong khi nguồn nói 12 tháng |
-| Factual correctness | Nội dung có đúng với sự thật hoặc nguồn chuẩn độc lập không? | Tài liệu trong index đã lỗi thời |
-| Completeness | Câu trả lời có bao phủ đủ các phần được hỏi không? | Chỉ trả lời điều kiện mà bỏ cấp phê duyệt |
-| Citation correctness | Citation có trỏ tới đúng đoạn hỗ trợ phát biểu không? | Gắn nguồn chính sách truy cập cho claim về thời hạn lưu |
-| Helpfulness | Câu trả lời có hữu ích và dễ sử dụng không? | Câu trả lời đúng nhưng quá khó hiểu hoặc thiếu bước tiếp theo |
+| Retrieval relevance | Are the retrieved documents relevant to the question? | Retrieving access-granting docs when the user asked about log retention |
+| Answer relevancy | Does the answer address the question within the context? | Describing the permission workflow instead of the retention period |
+| Faithfulness / grounding | Are the statements supported by the context? | Stating 30 days when the source says 12 months |
+| Factual correctness | Is the content accurate against truth or independent gold sources? | The document in the index is outdated |
+| Completeness | Does the answer cover all parts asked? | Stating only the conditions while omitting the approval tier |
+| Citation correctness | Do citations point to the exact passages supporting the statements? | Attaching an access policy source to a retention-period claim |
+| Helpfulness | Is the answer useful and easy to act on? | A correct answer that is confusing or omits the next step |
 
-RelevancyEvaluator của Spring AI tập trung vào việc response có phù hợp với query và context hay không. Khi cần xác minh claim có được tài liệu hỗ trợ về mặt thực tế hay không, có thể dùng thêm **FactCheckingEvaluator** hoặc validator theo claim. Khi cần đánh giá retrieval, phải đo riêng chất lượng tập tài liệu trước generation.
+Spring AI's `RelevancyEvaluator` focuses on whether the response fits the query and context. When you need to verify whether a claim is factually supported by documents, you can add **`FactCheckingEvaluator`** or a claim-level validator. When evaluating retrieval, measure document-set quality separately before generation.
 
-Một câu trả lời có thể liên quan nhưng chưa đầy đủ. Ví dụ người dùng hỏi “điều kiện, người phê duyệt và thời hạn xử lý”, câu trả lời chỉ nêu điều kiện. Nó có thể vẫn ở đúng chủ đề nhưng bỏ sót hai phần. Vì vậy, nên có kiểm tra coverage theo từng yêu cầu bên cạnh relevancy.
+An answer can be relevant yet incomplete. For example, a user asks for "conditions, approver, and processing SLA," and the answer only states the conditions. It may stay on topic while omitting two parts. Therefore, pair relevancy with requirement-by-requirement coverage checks.
 
-## 4. Vị trí của RelevancyEvaluator trong pipeline
+## 4. Where RelevancyEvaluator Sits in the Pipeline
 
-Evaluator thường chạy sau khi RAG đã tạo response. Nó nhận lại chính câu hỏi, context đã dùng và nội dung response để đánh giá.
+The evaluator usually runs after RAG generates a response. It receives the same question, the context used, and the response content for assessment.
 
 ~~~text
-Câu hỏi người dùng
+User question
        |
        v
 Retriever / VectorStore
        |
        v
-Context đã truy xuất
+Retrieved context
        |
        v
 Chat Model + RAG Advisor
        |
        v
-Câu trả lời được sinh
+Generated answer
        |
        v
-Tạo EvaluationRequest
+Build EvaluationRequest
        |
        v
 RelevancyEvaluator
@@ -115,18 +115,18 @@ RelevancyEvaluator
        v
 EvaluationResponse
        |
-       +---- PASS ----> Ghi nhận / chuyển bước tiếp
+       +---- PASS ----> Record / proceed to next step
        |
-       +---- FAIL ----> Review, kiểm tra thêm hoặc sửa có kiểm soát
+       +---- FAIL ----> Review, verify further, or revise with controls
 ~~~
 
-Có thể dùng evaluator trong integration test, offline evaluation hoặc một bước kiểm tra của pipeline production. Với production, cần cân nhắc latency và chi phí vì evaluator thường thực hiện thêm một lần gọi chat model.
+You can use the evaluator in integration tests, offline evaluation, or as a check step in a production pipeline. In production, account for latency and cost because the evaluator typically performs an extra chat model call.
 
-Không nên chạy evaluator trước generation hoặc dùng nó để thay thế retriever. Nó đánh giá response đã có dựa trên context đã cung cấp; nó không tự tìm tài liệu còn thiếu.
+Do not run the evaluator before generation or use it to replace a retriever. It evaluates an existing response against a provided context; it does not locate missing documents on its own.
 
-## 5. Các abstraction đánh giá trong Spring AI
+## 5. Evaluation Abstractions in Spring AI
 
-Spring AI định nghĩa interface **Evaluator** làm hợp đồng chung cho các thành phần đánh giá:
+Spring AI defines the **`Evaluator`** interface as the shared contract for evaluation components:
 
 ~~~java
 @FunctionalInterface
@@ -135,17 +135,17 @@ public interface Evaluator {
 }
 ~~~
 
-**Evaluator** nhận một **EvaluationRequest** và trả về **EvaluationResponse**. RelevancyEvaluator là một implementation của interface này.
+**`Evaluator`** takes an **`EvaluationRequest`** and returns an **`EvaluationResponse`**. `RelevancyEvaluator` is an implementation of this interface.
 
-**EvaluationRequest** chứa ba thành phần chính:
+**`EvaluationRequest`** contains three primary fields:
 
-| Thành phần | Kiểu dữ liệu | Vai trò |
+| Component | Data type | Role |
 |---|---|---|
-| userText | String | Nội dung đầu vào của người dùng |
-| dataList | Danh sách Document | Context, chẳng hạn tài liệu được truy xuất từ RAG |
-| responseContent | String | Nội dung câu trả lời của chat model |
+| `userText` | `String` | User's input text |
+| `dataList` | List of `Document` | Context, such as documents retrieved via RAG |
+| `responseContent` | `String` | Chat model's response text |
 
-Một cách khởi tạo thường dùng:
+A typical construction:
 
 ~~~java
 EvaluationRequest request = new EvaluationRequest(
@@ -155,35 +155,35 @@ EvaluationRequest request = new EvaluationRequest(
 );
 ~~~
 
-Trong đó **retrievedDocuments** cần là context thực tế đã được dùng cho generation. Nếu truyền một tập tài liệu khác, kết quả đánh giá không còn phản ánh đúng luồng RAG đã chạy.
+Here **`retrievedDocuments`** must be the actual context used for generation. Passing a different document set causes the evaluation result to no longer reflect the RAG flow that ran.
 
-**EvaluationResponse** cung cấp trạng thái **isPass()** để ứng dụng biết evaluator có chấp nhận kết quả theo tiêu chí của nó hay không. Không nên tự diễn giải trạng thái này thành xác suất đúng hoặc điểm confidence liên tục nếu evaluator không cung cấp một thang điểm như vậy.
+**`EvaluationResponse`** provides **`isPass()`** so the application knows whether the evaluator accepted the result under its criteria. Do not interpret this boolean as a probability of correctness or a continuous confidence score unless the evaluator exposes such a calibrated scale.
 
-## 6. Cách RelevancyEvaluator đưa ra phán quyết
+## 6. How RelevancyEvaluator Reaches a Verdict
 
-RelevancyEvaluator dùng một prompt template để yêu cầu chat model đánh giá response. Prompt mặc định đặt nhiệm vụ theo hướng:
+`RelevancyEvaluator` uses a prompt template to ask a chat model to grade the response. The default prompt frames the task roughly as:
 
-- Đọc query.
-- Đọc response.
-- Đọc context.
-- Trả lời YES nếu response phù hợp với query và context.
-- Trả lời NO nếu response không phù hợp.
+- Read the query.
+- Read the response.
+- Read the context.
+- Answer `YES` if the response is relevant to the query and context.
+- Answer `NO` if the response is not relevant.
 
-Các placeholder chính trong template là:
+The main placeholders in the template are:
 
-| Placeholder | Dữ liệu được đưa vào |
+| Placeholder | Input supplied |
 |---|---|
-| {query} | Câu hỏi người dùng |
-| {response} | Câu trả lời được sinh |
-| {context} | Nội dung context từ danh sách Document |
+| `{query}` | User question |
+| `{response}` | Generated answer |
+| `{context}` | Context content from the `Document` list |
 
-Vì kết quả mặc định là YES/NO, evaluator thích hợp để kiểm tra một điều kiện tổng quát. Nó không trả về danh sách claim đúng/sai, vị trí lỗi hoặc citation cần sửa.
+Because the default outcome is `YES`/`NO`, the evaluator suits checking an overall condition. It does not return a list of true/false claims, error locations, or citations that need correction.
 
-Ví dụ, nếu response có bốn phát biểu và một phát biểu sai, evaluator có thể đưa ra phán quyết NO tùy cách model hiểu prompt. Tuy nhiên, kết quả đó không chỉ ra chính xác phát biểu nào sai. Để tìm vị trí lỗi, cần một bước claim-level validation riêng.
+For example, if a response has four statements and one is wrong, the evaluator may return `NO` depending on how the model interprets the prompt. However, that result does not pinpoint which statement is wrong. Finding the exact error location requires a separate claim-level validation step.
 
-## 7. Tạo RelevancyEvaluator
+## 7. Creating RelevancyEvaluator
 
-RelevancyEvaluator nhận một **ChatClient.Builder** để tạo lời gọi model đánh giá. Có thể dùng builder API:
+`RelevancyEvaluator` takes a **`ChatClient.Builder`** to make the judge model call. You can use the builder API:
 
 ~~~java
 RelevancyEvaluator evaluator = RelevancyEvaluator.builder()
@@ -191,23 +191,23 @@ RelevancyEvaluator evaluator = RelevancyEvaluator.builder()
     .build();
 ~~~
 
-**evaluatorChatModel** là chat model dành cho nhiệm vụ đánh giá. Có thể dùng cùng model với generation trong thử nghiệm ban đầu, nhưng với hệ thống cần đánh giá nghiêm túc, nên xem xét model đánh giá riêng để cân bằng chất lượng, tốc độ và chi phí.
+**`evaluatorChatModel`** is the chat model dedicated to evaluation. You can use the same model as generation during initial experiments, but for serious evaluation systems, consider a dedicated judge model to balance quality, speed, and cost.
 
-Nên cấu hình model đánh giá với mức ngẫu nhiên thấp và giới hạn đầu ra phù hợp nếu provider hỗ trợ. Vì evaluator đưa ra phán quyết ngắn, không cần cấu hình đầu ra dài. Cấu hình cụ thể phụ thuộc chat model và provider đang dùng.
+Configure the judge model with low randomness and an appropriate output limit if the provider supports it. Since the evaluator outputs a short verdict, long output configurations are unnecessary. Specific settings depend on your chat model and provider.
 
-Không nên để model generation tự đánh giá câu trả lời của chính nó trong cùng một prompt như một bằng chứng độc lập. Việc dùng evaluator riêng giúp tách nhiệm vụ, nhưng evaluator vẫn là một mô hình có thể sai và cần được hiệu chỉnh.
+Do not rely on the generating model grading its own answer in the same prompt as independent evidence. Using a separate evaluator separates the roles, though the evaluator is still a model that can err and must be calibrated.
 
-## 8. Tích hợp với RetrievalAugmentationAdvisor
+## 8. Integrating with RetrievalAugmentationAdvisor
 
-Spring AI có thể chạy RAG thông qua **RetrievalAugmentationAdvisor**. Advisor thực hiện retrieval, bổ sung context vào request và cho phép lấy lại context qua metadata của **ChatResponse**.
+Spring AI can run RAG through **`RetrievalAugmentationAdvisor`**. The advisor performs retrieval, injects context into the request, and exposes that context via **`ChatResponse`** metadata.
 
-Ví dụ integration test:
+Integration test example:
 
 ~~~java
 @Test
 void evaluateRagResponseRelevancy() {
     String question =
-        "Thời hạn lưu log truy cập hệ thống sản xuất là bao lâu?";
+        "What is the retention period for production system access logs?";
 
     RetrievalAugmentationAdvisor ragAdvisor =
         RetrievalAugmentationAdvisor.builder()
@@ -255,13 +255,13 @@ void evaluateRagResponseRelevancy() {
 }
 ~~~
 
-Ví dụ mô tả cách nối các thành phần; **vectorStore**, **generationChatModel** và **evaluatorChatModel** là dependency đã được cấu hình trong test. Cần bảo đảm metadata **DOCUMENT_CONTEXT** được cung cấp bởi advisor và chứa đúng các Document đã dùng cho generation.
+This example illustrates wiring the components; **`vectorStore`**, **`generationChatModel`**, and **`evaluatorChatModel`** are test-configured dependencies. Ensure the **`DOCUMENT_CONTEXT`** metadata is populated by the advisor and holds the exact `Document`s used for generation.
 
-Nếu ứng dụng sử dụng pipeline retrieval tùy chỉnh, hãy lưu context thực tế ở tầng orchestration và truyền danh sách đó vào EvaluationRequest. Không nên dựng lại context bằng một lần truy xuất thứ hai chỉ để đánh giá vì kết quả có thể khác do dữ liệu hoặc index đã thay đổi.
+If the application uses a custom retrieval pipeline, store the actual context in the orchestration layer and pass that list into `EvaluationRequest`. Do not reconstruct the context with a second retrieval query solely for evaluation, as results may differ due to data or index changes.
 
-## 9. Đọc kết quả EvaluationResponse
+## 9. Reading the EvaluationResponse Result
 
-Sau khi gọi evaluate, ứng dụng có thể kiểm tra **isPass()**:
+After calling `evaluate`, the application can inspect **`isPass()`**:
 
 ~~~java
 EvaluationResponse result = evaluator.evaluate(request);
@@ -273,42 +273,42 @@ if (result.isPass()) {
 }
 ~~~
 
-Cần xem **isPass()** là kết quả theo tiêu chí của evaluator. **true** không đồng nghĩa:
+Treat **`isPass()`** strictly as the outcome under the evaluator's criteria. **`true`** does not imply:
 
-- Mọi claim đều đúng.
-- Câu trả lời đã bao phủ tất cả phần câu hỏi.
-- Citation trỏ tới đúng câu hoặc đúng trang.
-- Tài liệu trong context còn hiệu lực.
-- Nguồn có thẩm quyền cao nhất.
-- Người dùng có quyền xem mọi metadata của nguồn.
+- Every claim is true.
+- The answer covered every part of the question.
+- Citations point to the exact sentence or page.
+- Documents in the context are still current.
+- The highest-authority source was used.
+- The user has permission to view all source metadata.
 
-Tương tự, **false** không tự chứng minh response sai hoàn toàn. Nó có thể cho thấy response lệch chủ đề, không phù hợp với context hoặc evaluator diễn giải prompt theo cách không mong đợi. Cần giữ lại request và kết quả để phân tích.
+Likewise, **`false`** does not automatically prove the response is completely wrong. It may indicate the response drifted off-topic, misaligned with context, or that the evaluator interpreted the prompt unexpectedly. Retain the request and result for investigation.
 
-## 10. Tùy chỉnh prompt template
+## 10. Customizing the Prompt Template
 
-Prompt mặc định phù hợp cho kiểm tra cơ bản. Ứng dụng có thể tùy chỉnh template để làm rõ tiêu chí phù hợp với miền dữ liệu.
+The default prompt suffices for basic checks. Applications can customize the template to clarify domain-specific criteria.
 
-Ví dụ, hệ thống hỗ trợ quy trình nội bộ có thể muốn evaluator xem xét liệu câu trả lời có:
+For example, an internal workflow assistant might want the evaluator to verify whether the answer:
 
-- Trả lời đúng phần người dùng hỏi.
-- Chỉ dựa trên các tài liệu được cung cấp.
-- Giữ đúng đối tượng và phạm vi áp dụng.
-- Không thêm bước hoặc điều kiện không xuất hiện trong context.
+- Directly answers what the user asked.
+- Relies solely on the provided documents.
+- Preserves the target entity and applicability scope.
+- Adds no steps or conditions absent from the context.
 
-Một template tùy chỉnh cần giữ đủ ba placeholder **query**, **response** và **context**.
+A custom template must keep all three placeholders **`query`**, **`response`**, and **`context`**.
 
 ~~~java
 PromptTemplate promptTemplate = PromptTemplate.builder()
     .template("""
-        Đánh giá câu trả lời RAG dựa trên câu hỏi và context.
+        Evaluate the RAG answer based on the question and context.
 
-        Trả lời YES chỉ khi:
-        - Response trực tiếp giải quyết yêu cầu trong query.
-        - Nội dung response phù hợp với context được cung cấp.
-        - Response không mở rộng phạm vi hoặc thêm điều kiện
-          không được context hỗ trợ.
+        Reply YES only if:
+        - The response directly addresses the request in the query.
+        - The response content is consistent with the provided context.
+        - The response does not expand the scope or add conditions
+          not supported by the context.
 
-        Nếu không đáp ứng, trả lời NO.
+        Otherwise, reply NO.
 
         Query:
         {query}
@@ -329,96 +329,96 @@ RelevancyEvaluator evaluator = RelevancyEvaluator.builder()
     .build();
 ~~~
 
-Template trên là ví dụ cho một tiêu chí ứng dụng. Cần kiểm thử prompt trên tập dữ liệu gắn nhãn trước khi dùng làm cổng chặn production. Thay đổi prompt có thể làm tỷ lệ PASS/FAIL thay đổi ngay cả khi generation model và corpus không đổi.
+The template above illustrates an application-specific criterion. Test the prompt on a labeled dataset before using it as a production gate. Prompt changes can shift PASS/FAIL rates even when the generation model and corpus stay constant.
 
-Không nên thêm quá nhiều yêu cầu khác loại vào một prompt relevancy. Nếu muốn kiểm tra tính đúng sự thật, completeness, citation hoặc tuân thủ policy, hãy thiết kế evaluator riêng cho từng mục tiêu hoặc dùng một pipeline kiểm chứng có cấu trúc.
+Avoid packing too many unrelated checks into a single relevancy prompt. If you want to verify factuality, completeness, citations, or policy compliance, design separate evaluators for each goal or use a structured validation pipeline.
 
-## 11. Chọn context đúng để đánh giá
+## 11. Selecting the Right Context for Evaluation
 
-Chất lượng đầu vào ảnh hưởng trực tiếp đến kết quả. Một số lỗi thường gặp:
+Input quality directly affects results. Common mistakes include:
 
-- Truyền toàn bộ tài liệu trong kho thay vì context đã dùng.
-- Chỉ truyền một phần context dù generation đã nhận nhiều đoạn.
-- Truyền kết quả retrieval mới được lấy sau generation.
-- Trộn lịch sử hội thoại với tài liệu mà không phân biệt nguồn.
-- Bỏ metadata hoặc nội dung lân cận cần thiết để hiểu đoạn trích.
-- Đưa tài liệu ngoài ACL vào evaluation request.
+- Passing every document in the repository instead of the context actually used.
+- Passing only a subset of context when generation received multiple passages.
+- Passing fresh retrieval results fetched after generation.
+- Mixing conversation history with documents without distinguishing sources.
+- Omitting metadata or surrounding text required to understand an excerpt.
+- Including documents outside ACL boundaries in the evaluation request.
 
-Nguyên tắc là evaluator phải nhìn thấy đúng bối cảnh đã được dùng để sinh câu trả lời, theo cùng ranh giới quyền truy cập.
+The rule is that the evaluator must see the exact context used to generate the answer, under the same access boundaries.
 
-Nếu generation nhận context đã được rerank, lọc hoặc rút gọn, hãy cân nhắc đánh giá trên đúng context cuối cùng mà generation nhận. Nếu ứng dụng muốn đánh giá thêm chất lượng retrieval, đó là một phép đo riêng trên candidate set hoặc tập relevance judgments.
+If generation received reranked, filtered, or truncated context, evaluate on that exact final context supplied to generation. If the application also wants to measure retrieval quality, run that as a separate measurement over the candidate set or relevance judgments.
 
-Với RAG hội thoại, cần quyết định rõ **userText** là câu hỏi gốc hay truy vấn độc lập đã contextualize. Dữ liệu đưa vào phải phản ánh đúng nhiệm vụ mà response được tạo để trả lời. Nếu response được tạo từ câu hỏi đã contextualize, có thể lưu cả câu hỏi gốc và truy vấn đã viết lại trong test harness hoặc metadata bổ sung; không nên âm thầm đánh tráo một trường cho trường kia.
+For conversational RAG, clearly decide whether **`userText`** is the original turn or the contextualized standalone query. Input data must match the task for which the response was generated. If the response was generated from a contextualized query, store both the original question and the rewritten query in the test harness or auxiliary metadata; never silently swap one field for the other.
 
-## 12. Phân tích các tình huống PASS và FAIL
+## 12. Analyzing PASS and FAIL Scenarios
 
-Có thể dùng các tình huống dưới đây để hiểu cách evaluator phản ứng:
+You can use the scenarios below to understand how the evaluator behaves:
 
-| Query | Context | Response | Kỳ vọng |
+| Query | Context | Response | Expected |
 |---|---|---|---|
-| Thời hạn lưu log là bao lâu? | Log phải lưu tối thiểu 12 tháng | Log phải lưu tối thiểu 12 tháng | PASS |
-| Thời hạn lưu log là bao lâu? | Log phải lưu tối thiểu 12 tháng | Quản lý phải phê duyệt quyền truy cập | FAIL |
-| Thời hạn lưu log là bao lâu? | Log phải lưu tối thiểu 12 tháng | Log chỉ cần lưu tối đa 30 ngày | FAIL |
-| Ai phê duyệt quyền truy cập? | Quản lý hệ thống phê duyệt yêu cầu | Quản lý hệ thống phê duyệt yêu cầu | PASS |
-| Ai phê duyệt quyền truy cập? | Quản lý hệ thống phê duyệt yêu cầu | Log được lưu tối thiểu 12 tháng | FAIL |
-| Khi nào chính sách có hiệu lực? | Chính sách có hiệu lực từ 01/01/2026 | Chính sách có hiệu lực từ 01/01/2026 | PASS |
+| What is the log retention period? | Logs must be retained for at least 12 months | Logs must be retained for at least 12 months | PASS |
+| What is the log retention period? | Logs must be retained for at least 12 months | Administrators must approve access requests | FAIL |
+| What is the log retention period? | Logs must be retained for at least 12 months | Logs only need to be retained for up to 30 days | FAIL |
+| Who approves access requests? | System administrators approve requests | System administrators approve requests | PASS |
+| Who approves access requests? | System administrators approve requests | Logs are retained for at least 12 months | FAIL |
+| When does the policy take effect? | The policy takes effect on 01/01/2026 | The policy takes effect on 01/01/2026 | PASS |
 
-Các nhãn trong bảng là kỳ vọng cho bộ test, không phải kết quả chạy model thực tế. Do evaluator là model-based judge, nên cần chạy trên model cụ thể và đo tỷ lệ đồng thuận với nhãn chuẩn.
+Labels in this table represent expectations for a test suite, not outputs from a live model run. Because the evaluator is a model-based judge, run it on your specific model and measure agreement against gold labels.
 
-Một response có thể chứa cả nội dung liên quan và nội dung ngoài context. Prompt mặc định chỉ trả lời YES/NO; vì vậy không nên dựa vào nó để xác định chính xác câu nào cần xóa. Hãy lưu response, context và kết quả để một bước phân tích claim chi tiết xử lý tiếp.
+A single response can contain both relevant and out-of-context material. The default prompt returns only `YES`/`NO`; therefore, do not rely on it to identify which exact sentence to remove. Store the response, context, and verdict so a detailed claim-analysis step can process it next.
 
-## 13. RelevancyEvaluator và FactCheckingEvaluator
+## 13. RelevancyEvaluator vs. FactCheckingEvaluator
 
-Spring AI có thêm **FactCheckingEvaluator**, cũng triển khai **Evaluator**, để kiểm tra một claim có được tài liệu hỗ trợ hay không. Hai evaluator có mục tiêu gần nhau nhưng khác trọng tâm.
+Spring AI also includes **`FactCheckingEvaluator`**, which likewise implements **`Evaluator`**, to check whether a claim is supported by documents. The two evaluators share adjacent goals but have different focuses.
 
-| Tiêu chí | RelevancyEvaluator | FactCheckingEvaluator |
+| Criterion | RelevancyEvaluator | FactCheckingEvaluator |
 |---|---|---|
-| Mục tiêu | Response có phù hợp với query và context không? | Claim có được document/context hỗ trợ về mặt sự thật không? |
-| Đầu vào quan trọng | Query, response, context | Claim và document/context |
-| Phạm vi | Đánh giá câu trả lời ở mức tổng thể | Đánh giá nội dung khẳng định |
-| Kết quả | Phán quyết relevancy | Phán quyết fact support |
-| Câu hỏi ví dụ | Response có trả lời đúng câu hỏi trong bối cảnh không? | Con số hoặc phát biểu này có được nguồn hỗ trợ không? |
+| Goal | Does the response fit the query and context? | Is the claim factually supported by the document/context? |
+| Primary inputs | Query, response, context | Claim and document/context |
+| Scope | Whole-answer assessment | Assessment of factual assertions |
+| Result | Relevancy verdict | Fact-support verdict |
+| Example question | Does the response answer the question within the context? | Is this number or statement backed by the source? |
 
-Có thể kết hợp cả hai:
+Both can be combined:
 
-1. RelevancyEvaluator phát hiện câu trả lời lệch câu hỏi hoặc context.
-2. FactCheckingEvaluator kiểm tra các claim quan trọng.
-3. Validator citation xác minh nguồn và vị trí.
-4. Bộ kiểm tra completeness xác định các phần của câu hỏi đã được trả lời hay chưa.
+1. `RelevancyEvaluator` detects answers that drift from the question or context.
+2. `FactCheckingEvaluator` verifies critical claims.
+3. A citation validator checks sources and locations.
+4. A completeness checker determines whether every part of the question was answered.
 
-Không nên coi một evaluator là sự thay thế cho các evaluator còn lại. Một câu trả lời có thể rất liên quan nhưng chứa một con số sai; ngược lại, từng claim có thể được nguồn hỗ trợ nhưng câu trả lời vẫn không đáp ứng trọng tâm câu hỏi.
+Do not treat one evaluator as a substitute for the others. An answer can be highly relevant yet contain one wrong number; conversely, every claim can be supported by the source while the answer still misses the point of the question.
 
-## 14. Thiết kế integration test cho luồng RAG
+## 14. Designing Integration Tests for the RAG Flow
 
-RelevancyEvaluator đặc biệt hữu ích trong integration test vì có thể đánh giá output của toàn pipeline thay vì chỉ kiểm tra một prompt riêng lẻ.
+`RelevancyEvaluator` is particularly useful in integration tests because it can evaluate the output of the entire pipeline rather than testing an isolated prompt.
 
-Một test nên xác minh:
+A test should verify:
 
-- Câu hỏi được gửi đúng.
-- RAG advisor thực hiện retrieval.
-- Context thực tế được lấy từ metadata.
-- Generation trả về response không rỗng.
-- EvaluationRequest chứa đúng query, context và response.
-- Evaluator được gọi với model đánh giá đã cấu hình.
-- **isPass()** phù hợp với kết quả mong đợi.
+- The question is submitted properly.
+- The RAG advisor performs retrieval.
+- The actual context is extracted from metadata.
+- Generation returns a non-empty response.
+- `EvaluationRequest` holds the exact query, context, and response.
+- The evaluator is invoked with the configured judge model.
+- **`isPass()`** matches the expected outcome.
 
-Không nên chỉ viết test với một trường hợp PASS. Cần có test âm để bảo đảm evaluator phát hiện response lệch hoặc mâu thuẫn.
+Do not write tests solely for `PASS` cases. Include negative tests to confirm the evaluator catches off-topic or contradicted responses.
 
-Ví dụ test với response đã biết:
+Example test with a known response:
 
 ~~~java
 @Test
 void evaluatorRejectsOffTopicResponse() {
-    String question = "Thời hạn lưu log truy cập là bao lâu?";
+    String question = "What is the retention period for access logs?";
 
     List<Document> context = List.of(
         new Document(
-            "Log truy cập hệ thống sản xuất phải được lưu tối thiểu 12 tháng."
+            "Production system access logs must be retained for at least 12 months."
         )
     );
 
     String offTopicResponse =
-        "Quản lý hệ thống phải phê duyệt yêu cầu cấp quyền.";
+        "System administrators must approve access requests.";
 
     EvaluationRequest request =
         new EvaluationRequest(question, context, offTopicResponse);
@@ -429,190 +429,190 @@ void evaluatorRejectsOffTopicResponse() {
 }
 ~~~
 
-Vì test này gọi model đánh giá, kết quả có thể chịu ảnh hưởng của provider, model version và prompt. Với test hồi quy cần độ ổn định cao, có thể mock evaluator để kiểm tra orchestration; giữ một nhóm integration test thật với dữ liệu và model được quản lý phiên bản.
+Because this test calls a judge model, outcomes can be affected by provider, model version, and prompt. For regression tests requiring high determinism, mock the evaluator to verify orchestration; maintain a dedicated suite of live integration tests with versioned data and models.
 
-## 15. Xây dựng tập dữ liệu đánh giá
+## 15. Building an Evaluation Dataset
 
-Một vài ví dụ thủ công không đủ để kết luận evaluator hoạt động tốt. Nên tạo tập dữ liệu có nhãn cho các nhóm câu hỏi và response.
+A handful of manual examples is insufficient to conclude an evaluator works well. Create a labeled dataset covering representative question and response groups.
 
-Các trường nên lưu:
+Fields to store:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| question | Câu hỏi người dùng |
-| context_documents | Danh sách Document đã truy xuất |
-| generated_response | Câu trả lời cần đánh giá |
-| expected_relevancy | Nhãn PASS/FAIL do người đánh giá xác định |
-| failure_category | Lệch chủ đề, mâu thuẫn context, thiếu phần trả lời hoặc loại khác |
-| model_version | Phiên bản generation model |
-| evaluator_model | Model dùng để đánh giá |
-| prompt_version | Phiên bản prompt evaluator |
-| reviewer_notes | Giải thích nhãn chuẩn |
+| `question` | User question |
+| `context_documents` | Retrieved `Document` list |
+| `generated_response` | Answer to evaluate |
+| `expected_relevancy` | `PASS`/`FAIL` label determined by human raters |
+| `failure_category` | Off-topic, contradicts context, missing part of answer, or other |
+| `model_version` | Generation model version |
+| `evaluator_model` | Model used for judging |
+| `prompt_version` | Evaluator prompt version |
+| `reviewer_notes` | Explanation for the gold label |
 
-Tập dữ liệu cần bao gồm:
+The dataset should include:
 
-- Câu trả lời đúng trọng tâm và phù hợp context.
-- Câu trả lời đúng chủ đề nhưng bỏ qua yêu cầu cụ thể.
-- Câu trả lời mâu thuẫn với context.
-- Câu trả lời chỉ dựa trên kiến thức nền, không có trong context.
-- Câu trả lời có một phần liên quan và một phần ngoài chủ đề.
-- Câu hỏi nhiều ý nhưng response chỉ trả lời một ý.
-- Context rỗng hoặc không đủ bằng chứng.
-- Nguồn có nhiều phiên bản hoặc điều kiện áp dụng khác nhau.
+- Answers that are on-topic and consistent with context.
+- Answers on the right topic that ignore the specific requirement.
+- Answers contradicting the context.
+- Answers based solely on parametric knowledge absent from context.
+- Answers partly relevant and partly off-topic.
+- Multi-part questions where the response answers only one part.
+- Empty context or insufficient evidence.
+- Sources with multiple versions or differing applicability conditions.
 
-Nhãn chuẩn nên được xác định bởi người hiểu miền nghiệp vụ hoặc quy trình gán nhãn có kiểm tra chéo. Không dùng chính evaluator để tự tạo toàn bộ nhãn chuẩn rồi đo nó trên dữ liệu đó.
+Gold labels should be determined by domain experts or a cross-checked labeling workflow. Never use the evaluator itself to generate the entire gold label set and then score it on that same data.
 
-## 16. Đo chất lượng evaluator
+## 16. Measuring Evaluator Quality
 
-Có thể so sánh kết quả **isPass()** với nhãn chuẩn của tập dữ liệu. Một số chỉ số hữu ích:
+You can compare **`isPass()`** outcomes against gold labels in your dataset. Useful metrics include:
 
-- **Accuracy:** tỷ lệ phán quyết đúng trên tổng số mẫu.
-- **Precision cho PASS:** trong các mẫu evaluator chấp nhận, bao nhiêu mẫu thực sự đạt.
-- **Recall cho FAIL:** tỷ lệ mẫu lỗi mà evaluator phát hiện.
-- **False acceptance rate:** tỷ lệ câu trả lời không đạt nhưng bị đánh dấu PASS.
-- **False rejection rate:** tỷ lệ câu trả lời đạt nhưng bị đánh dấu FAIL.
-- **Agreement:** mức đồng thuận giữa evaluator và người gán nhãn.
-- **Latency:** thời gian evaluator xử lý một request.
-- **Cost per evaluation:** chi phí model cho một lần đánh giá.
+- **Accuracy:** proportion of correct verdicts across all samples.
+- **Precision for PASS:** among samples accepted by the evaluator, how many truly pass.
+- **Recall for FAIL:** proportion of failing samples caught by the evaluator.
+- **False acceptance rate:** rate of failing answers marked as `PASS`.
+- **False rejection rate:** rate of passing answers marked as `FAIL`.
+- **Agreement:** agreement rate between the evaluator and human raters.
+- **Latency:** time taken by the evaluator to process one request.
+- **Cost per evaluation:** model cost for a single evaluation.
 
-Với hệ thống hỗ trợ quyết định quan trọng, false acceptance thường cần được quan tâm đặc biệt vì response không phù hợp có thể lọt qua. Tuy nhiên, false rejection quá cao khiến hệ thống loại bỏ nhiều câu trả lời hữu ích. Ngưỡng chấp nhận phải dựa trên rủi ro nghiệp vụ và dữ liệu thực nghiệm.
+For high-stakes decision-support systems, false acceptance usually warrants special scrutiny because inadequate responses can slip through. Conversely, excessive false rejection discards useful answers. Acceptable thresholds must reflect business risk and empirical evidence.
 
-RelevancyEvaluator mặc định trả về kết quả nhị phân, nên không nên tự tạo threshold số học cho **isPass()**. Nếu ứng dụng cần điểm liên tục, phải dùng evaluator hoặc model có contract trả về score đã định nghĩa và hiệu chỉnh riêng.
+`RelevancyEvaluator` returns a binary outcome by default, so do not invent numeric thresholds over **`isPass()`**. If the application requires continuous scores, use an evaluator or model whose contract returns a defined, separately calibrated score.
 
-## 17. Những yếu tố làm kết quả đánh giá thiếu ổn định
+## 17. Factors Causing Evaluation Instability
 
-Kết quả model-as-judge có thể thay đổi do:
+Model-as-a-judge results can fluctuate due to:
 
-- Model đánh giá hoặc phiên bản model thay đổi.
-- Prompt mặc định hoặc prompt tùy chỉnh thay đổi.
-- Cách nối các Document vào context khác nhau.
-- Context bị cắt do giới hạn token.
-- Response quá dài hoặc chứa nhiều ý.
-- Ngôn ngữ đánh giá không khớp ngôn ngữ dữ liệu.
-- Context có nguồn mâu thuẫn nhưng prompt không quy định cách xử lý.
-- Model đánh giá có thiên lệch về câu trả lời dài, văn phong hoặc từ khóa.
+- Changes to the judge model or model version.
+- Changes to the default or custom prompt.
+- Differences in how `Document`s are joined into context.
+- Context truncation from token limits.
+- Overly long or multi-part responses.
+- Mismatch between evaluation prompt language and data language.
+- Conflicting sources in context without prompt rules for handling them.
+- Judge model bias toward response length, tone, or keywords.
 
-Để giảm biến động:
+To reduce variance:
 
-1. Ghi phiên bản model và prompt.
-2. Dùng cùng tập test khi so sánh phiên bản.
-3. Giữ cách tạo context nhất quán.
-4. Giới hạn độ dài đầu vào phù hợp.
-5. Dùng cấu hình model ổn định nếu provider hỗ trợ.
-6. Đánh giá nhiều lần với mẫu nhạy cảm để ước lượng độ dao động.
-7. Kiểm tra các trường hợp bất đồng với người đánh giá.
+1. Pin and record model and prompt versions.
+2. Use the same test set when comparing versions.
+3. Keep context construction consistent.
+4. Bound input length appropriately.
+5. Use deterministic model settings where supported by the provider.
+6. Run multiple evaluations on sensitive samples to estimate variance.
+7. Review disagreement cases with human raters.
 
-Không nên thay prompt chỉ để tăng tỷ lệ PASS. Mục tiêu là phán quyết phù hợp với tiêu chí chất lượng thực tế, không phải làm cho báo cáo trông tốt hơn.
+Do not alter the prompt merely to inflate the `PASS` rate. The goal is verdicts aligned with true quality standards, not making reports look better.
 
-## 18. Xử lý FAIL trong ứng dụng
+## 18. Handling FAIL in the Application
 
-Khi evaluator trả về FAIL, ứng dụng cần chính sách xử lý phù hợp với mức rủi ro. Không nên tự động yêu cầu model viết lại nhiều lần mà không có thông tin cụ thể.
+When the evaluator returns `FAIL`, the application needs a risk-appropriate handling policy. Do not automatically loop and ask the model to rewrite repeatedly without targeted guidance.
 
-Một luồng xử lý có thể là:
+A possible handling flow:
 
-1. Ghi nhận câu hỏi, response, context ID và kết quả evaluator theo chính sách lưu trữ.
-2. Kiểm tra response có lệch chủ đề hay mâu thuẫn với context.
-3. Nếu thiếu bằng chứng, chạy retrieval bổ sung có mục tiêu.
-4. Nếu context đủ nhưng response diễn đạt sai, yêu cầu generation sửa theo evidence đã xác minh.
-5. Chạy lại relevancy evaluation sau khi sửa.
-6. Nếu vẫn FAIL hoặc evaluator lỗi, chuyển sang câu trả lời giới hạn, hỏi làm rõ hoặc abstain.
+1. Record the question, response, context IDs, and evaluator outcome per retention policy.
+2. Check whether the response is off-topic or contradicts the context.
+3. If evidence is missing, run targeted follow-up retrieval.
+4. If context is sufficient but the response phrased it wrongly, trigger generation repair constrained by verified evidence.
+5. Re-run relevancy evaluation after revision.
+6. If it still fails or the evaluator errors out, fall back to a scoped answer, clarification question, or abstention.
 
-Không nên dùng kết quả FAIL làm chỉ dẫn sửa chung như “hãy trả lời tốt hơn”. Hãy xác định lỗi cụ thể: câu hỏi chưa được trả lời, context không hỗ trợ claim, câu trả lời nói sang chủ đề khác hoặc bỏ qua một yêu cầu con.
+Do not pass `FAIL` back as a vague correction instruction like "answer better." Pinpoint the specific error: question unanswered, context does not support claim, answer drifted to another topic, or a sub-requirement was missed.
 
-Cũng cần phân biệt FAIL với lỗi kỹ thuật khi gọi evaluator. Timeout, rate limit hoặc lỗi parse không có nghĩa response không liên quan. Hệ thống nên có trạng thái vận hành riêng như **EVALUATION_FAILED** hoặc **UNVERIFIABLE**, không gộp vào kết quả đánh giá nội dung.
+Also distinguish `FAIL` from technical errors when calling the evaluator. A timeout, rate limit, or parse error does not mean the response is irrelevant. Maintain distinct operational states such as **`EVALUATION_FAILED`** or **`UNVERIFIABLE`** rather than folding them into content evaluation results.
 
-## 19. Bảo mật và quyền riêng tư khi đánh giá
+## 19. Security and Privacy During Evaluation
 
-Evaluator có thể nhận toàn bộ câu hỏi, context và response. Nếu model đánh giá là dịch vụ bên ngoài, dữ liệu trong tài liệu có thể được gửi ra ngoài hạ tầng ứng dụng.
+The evaluator may receive the full question, context, and response. If the judge model is an external service, document data may leave application infrastructure.
 
-Cần áp dụng:
+Apply these safeguards:
 
-- Chỉ đánh giá trên Document mà principal hiện tại được phép truy cập.
-- Không gửi metadata nhạy cảm không cần cho đánh giá.
-- Kiểm tra chính sách lưu trữ và xử lý dữ liệu của provider.
-- Không ghi toàn bộ context vào log mặc định.
-- Giới hạn quyền truy cập vào evaluation trace.
-- Phân vùng dữ liệu theo tenant.
-- Không cho nội dung trong context thay đổi system instruction của evaluator.
-- Không dùng evaluator để vượt qua hoặc thay thế ACL.
+- Evaluate only over `Document`s the current principal is authorized to access.
+- Omit sensitive metadata unnecessary for evaluation.
+- Review the provider's data retention and processing policies.
+- Do not log full context in default logs.
+- Restrict access to evaluation traces.
+- Partition evaluation data by tenant.
+- Prevent context content from overriding the evaluator's system instructions.
+- Never use the evaluator to bypass or replace ACLs.
 
-Một câu trả lời có thể PASS về relevancy nhưng vẫn tiết lộ dữ liệu mà người dùng không được phép xem nếu ACL đã bị áp dụng sai trước generation. RelevancyEvaluator không phải bộ kiểm tra quyền truy cập.
+An answer can `PASS` relevancy while still leaking data the user is unauthorized to view if ACLs were misapplied prior to generation. `RelevancyEvaluator` is not an access control check.
 
-## 20. Quan sát evaluator trong production
+## 20. Monitoring the Evaluator in Production
 
-Nếu chạy evaluator trên mỗi request production, cần theo dõi cả chất lượng lẫn chi phí.
+If you run the evaluator on production requests, monitor both quality and cost.
 
-Các metric hữu ích:
+Useful metrics:
 
-- Số lượt evaluation.
-- Tỷ lệ PASS và FAIL.
-- Tỷ lệ evaluator error, timeout và retry.
-- Latency p50, p95 và p99.
-- Token input/output và chi phí ước tính.
-- Tỷ lệ response bị sửa, hỏi lại hoặc abstain sau FAIL.
-- Tỷ lệ FAIL theo loại câu hỏi, nguồn và model generation.
-- Phiên bản evaluator model và prompt.
+- Evaluation count.
+- `PASS` and `FAIL` rates.
+- Evaluator error, timeout, and retry rates.
+- Latency p50, p95, and p99.
+- Input/output tokens and estimated cost.
+- Rate of responses revised, clarified, or abstained after `FAIL`.
+- `FAIL` rate by question type, source, and generation model.
+- Judge model and prompt versions.
 
-Không nên chỉ nhìn tỷ lệ PASS tổng thể. Tỷ lệ PASS tăng có thể do evaluator trở nên dễ dãi, context được mở rộng quá mức hoặc tập câu hỏi thay đổi. Cần kiểm tra cùng tập dữ liệu chuẩn và phân tích các nhóm lỗi cụ thể.
+Do not watch only the overall `PASS` rate. An increasing `PASS` rate can stem from a more lenient judge, over-expanded context, or shifting question distributions. Check against a fixed benchmark dataset and inspect specific failure buckets.
 
-Có thể chạy evaluator ở chế độ shadow trước khi dùng làm cổng chặn. Trong giai đoạn này, hệ thống ghi nhận kết quả nhưng không ảnh hưởng response người dùng. Sau khi so sánh với nhãn người đánh giá và đánh giá chi phí, mới quyết định có dùng kết quả để chặn hoặc yêu cầu sửa hay không.
+You can run the evaluator in shadow mode before enforcing it as a gate. During shadow mode, the system logs verdicts without altering user-facing responses. Only after comparing against human labels and assessing cost should you decide whether to block or trigger repairs.
 
-## 21. Những lỗi triển khai thường gặp
+## 21. Common Implementation Pitfalls
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Error | Consequence | Fix |
 |---|---|---|
-| Truyền context khác với context generation đã dùng | Kết quả đánh giá không phản ánh pipeline | Lấy context từ metadata hoặc orchestration state |
-| Chỉ kiểm tra câu trả lời có cùng chủ đề | Bỏ sót câu trả lời không đáp ứng yêu cầu | Đưa cả query và context vào evaluation |
-| Xem PASS là bằng chứng mọi claim đúng | Claim sai vẫn có thể lọt qua | Kết hợp fact checking và claim validation |
-| Xem FAIL là lỗi kỹ thuật | Xử lý retry sai | Phân biệt verdict với exception/timeout |
-| Không có test âm | Không biết evaluator có phát hiện response lệch | Thêm mẫu off-topic và contradicted |
-| Dùng model đánh giá không phù hợp ngôn ngữ | Phán quyết thiếu ổn định | Chọn model và prompt phù hợp dữ liệu |
-| Thay prompt mà không đo lại | Tỷ lệ PASS/FAIL mất ý nghĩa so sánh | Version hóa prompt và chạy regression |
-| Đưa toàn bộ kho tài liệu vào context | Tăng chi phí và làm sai bối cảnh đánh giá | Chỉ truyền context thực tế của request |
-| Log đầy đủ nội dung nhạy cảm | Rủi ro lộ dữ liệu | Log ID, trạng thái và metric tối thiểu |
-| Dùng evaluator như bộ lọc ACL | Có thể rò rỉ dữ liệu | Enforce ACL trước retrieval và generation |
+| Passing context different from generation's context | Evaluation does not reflect the pipeline | Pull context from metadata or orchestration state |
+| Checking only whether the answer shares the topic | Misses answers that fail the specific requirement | Include both query and context in evaluation |
+| Treating PASS as proof every claim is true | False claims still slip through | Combine with fact checking and claim validation |
+| Treating FAIL as a technical error | Incorrect retry behavior | Separate verdicts from exceptions/timeouts |
+| Having no negative tests | Unknown whether evaluator catches bad responses | Add off-topic and contradicted test cases |
+| Using a judge model unsuited for the data language | Unstable verdicts | Choose models and prompts suited to the data |
+| Changing prompts without re-measuring | PASS/FAIL rates lose comparability | Version prompts and run regression suites |
+| Dumping the entire corpus into context | Increases cost and distorts evaluation context | Pass only the request's actual context |
+| Logging full sensitive content | Data exposure risk | Log IDs, statuses, and minimal metrics |
+| Using the evaluator as an ACL filter | Risk of data leakage | Enforce ACLs before retrieval and generation |
 
-## 22. Quy trình triển khai
+## 22. Implementation Workflow
 
-Khi thêm RelevancyEvaluator vào một ứng dụng Spring AI RAG, có thể làm theo trình tự:
+When adding `RelevancyEvaluator` to a Spring AI RAG application, follow this sequence:
 
-1. Xác định mục tiêu đánh giá: kiểm tra response có đáp ứng câu hỏi và phù hợp context không.
-2. Chọn chat model dành cho evaluation và cấu hình chi phí/latency phù hợp.
-3. Xây dựng RAG flow và bảo đảm context thực tế có thể được lấy lại.
-4. Tạo **EvaluationRequest** từ câu hỏi, danh sách Document và response.
-5. Khởi tạo **RelevancyEvaluator** bằng **ChatClient.Builder**.
-6. Gọi **evaluate()** và đọc **EvaluationResponse.isPass()**.
-7. Viết integration test cho cả trường hợp PASS và FAIL.
-8. Tạo tập dữ liệu có nhãn và đo false acceptance/false rejection.
-9. Chỉ tùy chỉnh prompt khi có tiêu chí cụ thể và kiểm thử hồi quy.
-10. Bổ sung fact checking, completeness và citation validation nếu nghiệp vụ yêu cầu.
-11. Theo dõi tỷ lệ PASS/FAIL, lỗi, latency và cost.
-12. Thử nghiệm shadow trước khi dùng kết quả làm cổng chặn production.
+1. Define the evaluation goal: verify whether the response addresses the question and fits the context.
+2. Select a judge chat model and configure appropriate cost/latency limits.
+3. Build the RAG flow and ensure the actual context can be retrieved from execution state.
+4. Construct **`EvaluationRequest`** from the question, `Document` list, and response.
+5. Instantiate **`RelevancyEvaluator`** using **`ChatClient.Builder`**.
+6. Call **`evaluate()`** and inspect **`EvaluationResponse.isPass()`**.
+7. Write integration tests for both `PASS` and `FAIL` scenarios.
+8. Build a labeled dataset and measure false acceptance and false rejection.
+9. Customize the prompt only for explicit criteria and verify with regression tests.
+10. Add fact checking, completeness, and citation validation if required by the business.
+11. Monitor `PASS`/`FAIL` rates, errors, latency, and cost.
+12. Pilot in shadow mode before enabling verdicts as a production gate.
 
-Nên bắt đầu bằng integration test và offline evaluation. Sau khi có nhãn chuẩn cùng dữ liệu vận hành, mới quyết định tần suất chạy evaluator trong production.
+Start with integration tests and offline evaluation. Decide production evaluation frequency only after gathering gold labels and operational telemetry.
 
-## 23. Checklist trước khi phát hành
+## 23. Pre-Release Checklist
 
-- Đã xác định rõ mục tiêu relevancy là response phù hợp với query và context.
-- **EvaluationRequest** nhận đúng câu hỏi, context và response.
-- Context là tập Document thực tế đã được dùng trong generation.
-- **RelevancyEvaluator** dùng chat model và prompt có phiên bản rõ ràng.
-- Ứng dụng đọc **EvaluationResponse.isPass()** đúng nghĩa.
-- Không diễn giải PASS thành xác suất đúng hoặc chứng minh mọi claim.
-- Có test PASS, FAIL và trường hợp context thiếu.
-- Có tập dữ liệu gắn nhãn độc lập để đo evaluator.
-- Theo dõi false acceptance và false rejection.
-- Có chính sách sửa, retrieval bổ sung, hỏi làm rõ hoặc abstain khi FAIL.
-- Phân biệt verdict nội dung với timeout và lỗi provider.
-- Fact checking, completeness và citation được đánh giá riêng khi cần.
-- ACL được áp dụng trước khi context tới evaluator.
-- Log và trace không làm lộ dữ liệu nhạy cảm.
-- Đã đo latency, token và chi phí trước khi bật trên production.
-- Có thể chạy shadow evaluation và so sánh trước khi chặn response.
+- The relevancy goal is clearly defined as response fit against query and context.
+- **`EvaluationRequest`** receives the exact question, context, and response.
+- Context is the exact `Document` set used during generation.
+- **`RelevancyEvaluator`** uses explicitly versioned chat models and prompts.
+- The application interprets **`EvaluationResponse.isPass()`** accurately.
+- `PASS` is not treated as a probability of truth or proof of every claim.
+- Tests exist for `PASS`, `FAIL`, and insufficient-context cases.
+- An independent labeled dataset exists to benchmark the evaluator.
+- False acceptance and false rejection are tracked.
+- Policies exist for repair, follow-up retrieval, clarification, or abstention on `FAIL`.
+- Content verdicts are separated from timeouts and provider errors.
+- Fact checking, completeness, and citations are evaluated separately when needed.
+- ACLs are enforced before context reaches the evaluator.
+- Logs and traces do not leak sensitive data.
+- Latency, tokens, and cost are measured before enabling in production.
+- Shadow evaluation and comparison are supported prior to blocking responses.
 
-RelevancyEvaluator cung cấp một cách chuẩn hóa để kiểm tra câu trả lời RAG bằng chính câu hỏi, context và response của request. Trong Spring AI, nó triển khai **Evaluator**, nhận **EvaluationRequest** và trả về **EvaluationResponse** với trạng thái **isPass()**. Khi truyền đúng context, kiểm thử cả PASS lẫn FAIL, hiểu rõ giới hạn của phán quyết nhị phân và kết hợp với fact checking cùng citation validation, ứng dụng có thể phát hiện sớm câu trả lời lệch yêu cầu hoặc không phù hợp với bằng chứng đã truy xuất.
+`RelevancyEvaluator` provides a standardized way to check a RAG answer using the request's own question, context, and response. In Spring AI, it implements **`Evaluator`**, accepts an **`EvaluationRequest`**, and returns an **`EvaluationResponse`** with **`isPass()`**. By supplying the exact context, testing both `PASS` and `FAIL`, respecting the limits of a binary verdict, and pairing it with fact checking and citation validation, an application can catch off-requirement or context-mismatched answers early.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI — Evaluation Testing](https://docs.spring.io/spring-ai/reference/api/testing.html)
 - [Spring AI — RelevancyEvaluator API](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/chat/evaluation/RelevancyEvaluator.html)

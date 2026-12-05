@@ -1,114 +1,114 @@
-# Checklist thiết kế event
+# Event Design Checklist
 
-## Mục tiêu
+## Objective
 
-Application events là một cơ chế quan trọng để các module Spring Modulith thông báo cho nhau về những thay đổi nghiệp vụ. Event được thiết kế tốt giúp module phát và nhận giao tiếp qua contract rõ ràng, giảm phụ thuộc trực tiếp và giữ ranh giới sở hữu dữ liệu. Event được thiết kế thiếu ngữ nghĩa, payload mơ hồ hoặc delivery không có quy tắc có thể tạo duplicate side effect, phụ thuộc vòng, backlog và khó khăn khi thay đổi phiên bản.
+Application events are a key mechanism for Spring Modulith modules to notify one another about business changes. Well-designed events enable emitting and receiving modules to communicate through clear contracts, reduce direct dependencies, and preserve data ownership boundaries. Events designed with unclear semantics, ambiguous payloads, or undisciplined delivery can cause duplicate side effects, circular dependencies, backlogs, and difficulties when evolving versions.
 
-Bài này tổng hợp một **checklist thiết kế event** có thể dùng khi tạo event mới, review pull request, externalize event ra broker hoặc đánh giá một luồng event đang chạy production. Checklist bao quát vòng đời từ ý nghĩa nghiệp vụ, producer/consumer, transaction, payload, reliability, bảo mật đến kiểm thử và vận hành.
+This lesson brings together an **event design checklist** that you can use when creating a new event, reviewing a pull request, externalizing an event to a broker, or evaluating a production event flow. The checklist covers the lifecycle from business meaning, producer/consumer, transactions, payload, reliability, and security to testing and operations.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định event có thực sự là cách giao tiếp phù hợp.
-- Làm rõ producer owner, consumer và business semantics.
-- Thiết kế payload, metadata, version và transaction boundary.
-- Chọn delivery, ordering, idempotency, retry và recovery policy.
-- Bảo vệ dữ liệu và giữ contract tương thích khi hệ thống tiến hóa.
-- Review event bằng checklist có thể kiểm chứng và ghi nhận quyết định thiết kế.
+- Determine whether an event is truly the right communication mechanism.
+- Clarify the producer owner, consumers, and business semantics.
+- Design payloads, metadata, versioning, and transaction boundaries.
+- Choose delivery, ordering, idempotency, retry, and recovery policies.
+- Protect data and keep contracts compatible as the system evolves.
+- Review events using a verifiable checklist and document design decisions.
 
-## 1. Bắt đầu từ nhu cầu nghiệp vụ
+## 1. Start from the Business Need
 
-Trước khi tạo class event, hãy xác định vấn đề mà event cần giải quyết. Không nên phát event chỉ vì muốn tránh một lời gọi method hoặc vì hệ thống đã có broker.
+Before creating an event class, identify the problem the event needs to solve. Do not emit an event just to avoid a method call or because the system already has a broker.
 
-### Câu hỏi định hướng
+### Guiding Questions
 
-- Có một sự kiện nghiệp vụ đã xảy ra mà module khác cần biết không?
-- Consumer cần phản ứng độc lập hay producer cần nhận kết quả ngay để tiếp tục use case?
-- Các module có thể giao tiếp qua API công khai hoặc command rõ ràng hơn không?
-- Có cần xử lý bất đồng bộ, fan-out hoặc tích hợp với hệ thống ngoài không?
-- Nếu consumer tạm ngừng, event có cần được lưu và xử lý lại không?
-- Ai sở hữu trạng thái nghiệp vụ và quyết định cuối cùng?
+- Did a business event occur that another module needs to know about?
+- Should consumers react independently, or does the producer need an immediate result to continue the use case?
+- Could modules communicate more clearly via a public API or command?
+- Is asynchronous processing, fan-out, or integration with an external system needed?
+- If a consumer is temporarily down, does the event need to be stored and processed later?
+- Who owns the business state and the final decision?
 
-Event phù hợp khi producer công bố một fact và consumer có thể phản ứng mà không cần producer biết implementation của consumer. Nếu producer cần một kết quả đồng bộ để quyết định có tiếp tục hay không, application API hoặc command-response có thể phù hợp hơn.
+Events are appropriate when the producer announces a fact and consumers can react without the producer knowing the consumers' implementations. If the producer needs a synchronous result to decide whether to proceed, an application API or command-response may be more appropriate.
 
-### Event, command và query
+### Event, Command, and Query
 
-| Message | Ý nghĩa | Ví dụ |
+| Message | Meaning | Example |
 | --- | --- | --- |
-| Command | Yêu cầu một owner thực hiện hành động. | `ReserveInventory`, `CapturePayment`. |
-| Event | Thông báo một fact đã xảy ra. | `InventoryReserved`, `PaymentCaptured`. |
-| Query | Yêu cầu dữ liệu hiện tại. | `GetOrderDetails`, `FindAvailableStock`. |
+| Command | Requests an owner to perform an action. | `ReserveInventory`, `CapturePayment`. |
+| Event | Announces a fact that has happened. | `InventoryReserved`, `PaymentCaptured`. |
+| Query | Requests current data. | `GetOrderDetails`, `FindAvailableStock`. |
 
-Tên event nên mô tả điều đã xảy ra, thường ở dạng quá khứ. `OrderPlaced` diễn đạt một đơn đã được tạo; `PlaceOrder` là yêu cầu tạo đơn. Phân biệt đúng giúp consumer không nhầm một yêu cầu đang chờ với kết quả đã hoàn tất.
+Event names should describe something that has happened, typically in the past tense. `OrderPlaced` expresses that an order has been created; `PlaceOrder` is a request to create an order. Distinguishing them properly prevents consumers from mistaking a pending request for a completed outcome.
 
-## 2. Checklist ownership và ranh giới module
+## 2. Ownership and Module Boundary Checklist
 
-Mỗi event cần một producer owner rõ ràng. Owner chịu trách nhiệm về ý nghĩa, điều kiện phát và contract; consumer sở hữu cách phản ứng trong phạm vi dữ liệu của mình.
+Every event needs a clear producer owner. The owner is responsible for the meaning, emission conditions, and contract; consumers own how they react within their own data scope.
 
-### Producer cần xác định
+### Producer Must Define
 
-- [ ] Module và component nào có quyền phát event?
-- [ ] Use case hoặc domain transition nào tạo event?
-- [ ] Module nào sở hữu aggregate/dữ liệu liên quan?
-- [ ] Ai review thay đổi payload và version?
-- [ ] Event có được phát từ nhiều use case không; nếu có, semantics có giống nhau không?
-- [ ] Có phân biệt event nội bộ và integration event không?
+- [ ] Which module and component is authorized to emit the event?
+- [ ] Which use case or domain transition creates the event?
+- [ ] Which module owns the related aggregate/data?
+- [ ] Who reviews changes to the payload and version?
+- [ ] Is the event emitted from multiple use cases; if so, are the semantics identical?
+- [ ] Is there a distinction between internal events and integration events?
 
-### Consumer cần xác định
+### Consumers Must Define
 
-- [ ] Những listener/module/service nào tiêu thụ event?
-- [ ] Mỗi consumer dùng event để làm gì?
-- [ ] Consumer có cập nhật dữ liệu do chính nó sở hữu không?
-- [ ] Consumer có phát event tiếp theo không?
-- [ ] Có event flow cycle hoặc chuỗi phản hồi không?
-- [ ] Consumer nào cần xử lý theo thứ tự hoặc có thể chạy song song?
+- [ ] Which listeners/modules/services consume the event?
+- [ ] What does each consumer use the event for?
+- [ ] Does the consumer update data owned by itself?
+- [ ] Does the consumer emit subsequent events?
+- [ ] Are there event flow cycles or feedback loops?
+- [ ] Which consumers require ordered processing or can run concurrently?
 
-### Nguyên tắc ranh giới
+### Boundary Principles
 
-Module không nên truy cập repository hoặc entity nội bộ của module khác chỉ vì nó nhận event. Consumer dùng contract công khai để quyết định hành vi; module sở hữu dữ liệu chịu trách nhiệm xác thực và thực hiện transition.
+A module should not access another module's internal repositories or entities just because it receives an event. Consumers use public contracts to decide behavior; the module that owns the data is responsible for validating and executing transitions.
 
-Ví dụ với luồng đặt hàng:
+Example with an order placement flow:
 
-| Module | Dữ liệu sở hữu | Event liên quan |
+| Module | Owned Data | Related Events |
 | --- | --- | --- |
-| Orders | Trạng thái đơn hàng | Phát `OrderPlaced`, nhận kết quả reservation/payment. |
-| Inventory | Tồn kho và reservation | Nhận `OrderPlaced`, phát `InventoryReserved` hoặc `InventoryRejected`. |
-| Payments | Giao dịch thanh toán | Nhận yêu cầu thanh toán, phát `PaymentCaptured` hoặc `PaymentRejected`. |
-| Shipping | Shipment và trạng thái giao hàng | Nhận yêu cầu giao, phát `ShipmentCreated` hoặc `ShipmentFailed`. |
+| Orders | Order state | Emits `OrderPlaced`, receives reservation/payment outcomes. |
+| Inventory | Stock and reservations | Receives `OrderPlaced`, emits `InventoryReserved` or `InventoryRejected`. |
+| Payments | Payment transactions | Receives payment requests, emits `PaymentCaptured` or `PaymentRejected`. |
+| Shipping | Shipments and delivery status | Receives shipping requests, emits `ShipmentCreated` or `ShipmentFailed`. |
 
-Không để nhiều module cùng quyết định trạng thái authoritative của một aggregate. Nếu workflow nhiều bước cần điều phối, cân nhắc process manager/saga có state rõ ràng.
+Do not let multiple modules independently decide the authoritative state of one aggregate. If a multi-step workflow needs orchestration, consider a process manager/saga with explicit state.
 
-## 3. Checklist semantics và trigger
+## 3. Semantics and Trigger Checklist
 
-Event contract phải trả lời chính xác “điều gì đã xảy ra?”. Một tên dễ đọc chưa đủ nếu người viết và consumer hiểu khác nhau.
+The event contract must answer "what happened?" accurately. A readable name is not enough if the author and consumer interpret it differently.
 
-- [ ] Mô tả event bằng một câu nghiệp vụ rõ ràng.
-- [ ] Xác định event biểu diễn yêu cầu, quyết định hay kết quả đã hoàn tất.
-- [ ] Ghi precondition và điều kiện phát.
-- [ ] Nêu rõ điều event không có nghĩa là gì.
-- [ ] Xác định event phát một lần cho mỗi transition hay có thể phát lại.
-- [ ] Phân biệt thời điểm nghiệp vụ xảy ra với thời điểm publish/receive.
-- [ ] Không phát event chỉ vì một entity được save nếu không có transition nghiệp vụ mới.
+- [ ] Describe the event in one clear business sentence.
+- [ ] Determine whether the event represents a request, decision, or completed result.
+- [ ] Document preconditions and emission criteria.
+- [ ] State explicitly what the event does not mean.
+- [ ] Specify whether the event is emitted once per transition or can be re-emitted.
+- [ ] Distinguish the business occurrence timestamp from the publish/receive timestamps.
+- [ ] Do not emit an event merely because an entity was saved if no new business transition occurred.
 
-Ví dụ:
+Example:
 
-> `OrderPlaced` được phát khi use case PlaceOrder hoàn tất validation, lưu trạng thái PLACED và transaction tạo đơn commit thành công. Event không khẳng định hàng đã được giữ hoặc thanh toán đã hoàn tất.
+> `OrderPlaced` is emitted when the PlaceOrder use case completes validation, persists the PLACED status, and the order creation transaction commits successfully. The event does not assert that inventory has been reserved or payment has completed.
 
-Mô tả này giúp consumer hiểu rằng Inventory có thể bắt đầu giữ hàng sau event, nhưng không được coi đơn là đã thanh toán.
+This description tells consumers that Inventory can start reserving stock upon receiving the event, but must not treat the order as paid.
 
-## 4. Checklist transaction và thời điểm publish
+## 4. Transaction and Publish Timing Checklist
 
-Transaction boundary quyết định event phản ánh dữ liệu đã commit hay mới chỉ là ý định đang được xử lý.
+The transaction boundary determines whether an event reflects committed data or merely an in-flight intent.
 
-- [ ] Producer có chạy trong transaction không?
-- [ ] Event được publish ở đâu trong use case?
-- [ ] Listener xử lý đồng bộ hay bất đồng bộ?
-- [ ] Listener có chạy sau commit không?
-- [ ] Điều gì xảy ra khi transaction publisher rollback?
-- [ ] Publication được theo dõi bởi Event Publication Registry không?
-- [ ] Externalization có dùng outbox hoặc cơ chế bền vững tương đương không?
-- [ ] Có kiểm thử commit, rollback và crash window không?
+- [ ] Does the producer run inside a transaction?
+- [ ] Where in the use case is the event published?
+- [ ] Do listeners process synchronously or asynchronously?
+- [ ] Do listeners run after commit?
+- [ ] What happens when the publisher transaction rolls back?
+- [ ] Are publications tracked by the Event Publication Registry?
+- [ ] Does externalization use an outbox or an equivalent durable mechanism?
+- [ ] Are commit, rollback, and crash windows tested?
 
-### Ví dụ trong Spring Modulith
+### Example in Spring Modulith
 
 ```java
 @Service
@@ -134,36 +134,36 @@ class OrderApplicationService {
 }
 ```
 
-Publisher phát event trong transaction. Listener được cấu hình theo semantics tương ứng, ví dụ `@ApplicationModuleListener` cho xử lý module bất đồng bộ sau commit. Cần kiểm tra behavior của phiên bản Spring Modulith đang dùng và transaction manager của ứng dụng; không suy luận rằng mọi listener đều chạy cùng transaction publisher.
+The publisher emits the event inside a transaction. Listeners are configured according to the desired semantics, such as `@ApplicationModuleListener` for asynchronous post-commit module handling. Verify the behavior of the Spring Modulith version in use and the application's transaction manager; do not infer that every listener runs in the same publisher transaction.
 
-### Phân biệt trách nhiệm của các cơ chế
+### Distinguishing Mechanism Responsibilities
 
-| Cơ chế | Vai trò |
+| Mechanism | Role |
 | --- | --- |
-| `ApplicationEventPublisher` | Phát application event trong Spring application context. |
-| `@ApplicationModuleListener` | Khai báo listener module với mô hình xử lý bất đồng bộ/sau commit của Spring Modulith. |
-| `@TransactionalEventListener` | Gắn listener với transaction phase của Spring. |
-| Event Publication Registry | Theo dõi publication tới listener được quản lý và trạng thái hoàn tất. |
-| Outbox | Lưu message cần externalize cùng transaction nghiệp vụ để dispatcher gửi sau. |
+| `ApplicationEventPublisher` | Emits application events within the Spring application context. |
+| `@ApplicationModuleListener` | Declares a module listener with Spring Modulith's asynchronous/post-commit processing model. |
+| `@TransactionalEventListener` | Binds a listener to a Spring transaction phase. |
+| Event Publication Registry | Tracks publications to managed listeners and their completion state. |
+| Outbox | Stores messages to externalize in the same business transaction for a dispatcher to send later. |
 
-Các cơ chế có thể kết hợp nhưng không thay thế nhau. Event Publication Registry không mặc định là event store lưu toàn bộ lịch sử nghiệp vụ; broker cũng không thay thế transaction database của producer.
+These mechanisms can be combined, but they do not replace each other. The Event Publication Registry is not by default an event store retaining full business history; neither does a broker replace the producer's database transaction.
 
-## 5. Checklist payload và contract
+## 5. Payload and Contract Checklist
 
-Payload nên tối thiểu nhưng đủ để consumer thực hiện trách nhiệm của nó. Không gửi toàn bộ aggregate chỉ để consumer tự tìm field cần dùng.
+The payload should be minimal yet sufficient for consumers to carry out their responsibilities. Do not send the entire aggregate just for consumers to hunt for the fields they need.
 
-- [ ] Có event type/name ổn định và mô tả rõ.
-- [ ] Có `eventId` duy nhất cho mỗi event.
-- [ ] Có aggregate/business key nếu consumer cần định danh đối tượng.
-- [ ] Có aggregate version/sequence nếu thứ tự thay đổi quan trọng.
-- [ ] Field có kiểu, required/optional và nullability rõ.
-- [ ] Timestamp có format/timezone và semantics rõ.
-- [ ] Tiền, số lượng và đơn vị đo có precision/unit rõ.
-- [ ] Enum có quy tắc xử lý giá trị chưa biết.
-- [ ] Không expose entity, lazy proxy hoặc object graph nội bộ.
-- [ ] Không chứa credential, token, private key hoặc dữ liệu nhạy cảm không cần thiết.
+- [ ] Has a stable event type/name and clear description.
+- [ ] Has a unique `eventId` per event.
+- [ ] Has an aggregate/business key if consumers need to identify the object.
+- [ ] Has an aggregate version/sequence if change ordering matters.
+- [ ] Fields have clear types, required/optional status, and nullability.
+- [ ] Timestamps have clear formats/timezones and semantics.
+- [ ] Money, quantities, and units of measure have clear precision/units.
+- [ ] Enums have rules for handling unknown values.
+- [ ] Does not expose internal entities, lazy proxies, or internal object graphs.
+- [ ] Does not contain credentials, tokens, private keys, or unnecessary sensitive data.
 
-### Ví dụ DTO
+### DTO Example
 
 ```java
 public record OrderPlacedV1(
@@ -175,9 +175,9 @@ public record OrderPlacedV1(
         long totalAmountMinor) {}
 ```
 
-DTO này thể hiện event contract bên ngoài. `totalAmountMinor` dùng số nguyên thay cho floating point; contract cần quy định rõ cách diễn giải đơn vị nhỏ nhất theo `currency`.
+This DTO represents an external event contract. `totalAmountMinor` uses an integer instead of floating point; the contract must explicitly specify how minor units are interpreted per `currency`.
 
-### Ví dụ JSON envelope
+### JSON Envelope Example
 
 ```json
 {
@@ -196,42 +196,42 @@ DTO này thể hiện event contract bên ngoài. `totalAmountMinor` dùng số 
 }
 ```
 
-Đây là envelope minh họa do ứng dụng định nghĩa, không phải format mặc định của Spring Modulith. Nếu một phần metadata nằm trong broker headers, tài liệu cần chỉ rõ nguồn chuẩn và quy tắc mapping.
+This is an illustrative application-defined envelope, not a default Spring Modulith format. If part of the metadata resides in broker headers, documentation must specify the authoritative source and mapping rules.
 
-## 6. Checklist metadata và khả năng truy vết
+## 6. Metadata and Traceability Checklist
 
-Metadata hỗ trợ nối các bước trong workflow và điều tra event bị trễ, trùng hoặc sai thứ tự.
+Metadata helps correlate workflow steps and investigate delayed, duplicate, or out-of-order events.
 
-| Metadata | Mục đích | Lưu ý |
+| Metadata | Purpose | Notes |
 | --- | --- | --- |
-| `eventId` | Định danh event | Giữ ổn định khi retry cùng event. |
-| `correlationId` | Nối các hoạt động trong một workflow | Có thể được tạo từ request/process ban đầu. |
-| `causationId` | Xác định event/command trực tiếp gây ra event hiện tại | Hữu ích khi dựng chuỗi nguyên nhân. |
-| `aggregateId` | Định danh aggregate | Dùng làm key nếu cần partition theo aggregate. |
-| `aggregateVersion` | Xác định version state | Phát hiện stale event hoặc version gap. |
-| `eventType` | Xác định loại event | Phải ổn định và có namespace phù hợp. |
-| `schemaVersion` | Chọn schema/mapper | Có một nguồn version chuẩn. |
-| `occurredAt` | Thời điểm nghiệp vụ | Không đồng nhất với `publishedAt` hoặc `receivedAt`. |
+| `eventId` | Identifies the event | Keep stable when retrying the same event. |
+| `correlationId` | Correlates activities within a workflow | Can be generated from the initial request/process. |
+| `causationId` | Identifies the event/command that directly caused the current event | Useful when reconstructing causal chains. |
+| `aggregateId` | Identifies the aggregate | Used as a key when partitioning by aggregate is needed. |
+| `aggregateVersion` | Identifies the state version | Detects stale events or version gaps. |
+| `eventType` | Identifies the event kind | Must be stable and properly namespaced. |
+| `schemaVersion` | Selects schema/mapper | Have a single authoritative version source. |
+| `occurredAt` | Business occurrence time | Do not conflate with `publishedAt` or `receivedAt`. |
 
-Không đưa payload nhạy cảm vào trace. Tránh dùng event ID, aggregate ID hoặc correlation ID làm metric label có cardinality không giới hạn; dùng log/trace có kiểm soát để tra cứu từng event.
+Do not include sensitive payloads in traces. Avoid using event ID, aggregate ID, or correlation ID as unbounded-cardinality metric labels; use controlled logs/traces to look up individual events.
 
-## 7. Checklist delivery và reliability
+## 7. Delivery and Reliability Checklist
 
-Thiết kế phải nói rõ event được giao theo semantics nào và hệ thống phục hồi ra sao khi process hoặc dependency lỗi.
+The design must specify the semantics under which events are delivered and how the system recovers when a process or dependency fails.
 
-- [ ] Xác định delivery semantics thực tế: at-most-once, at-least-once hoặc guarantee cụ thể theo transport.
-- [ ] Consumer có idempotent khi nhận cùng event nhiều lần không?
-- [ ] Có inbox/unique constraint cho side effect quan trọng không?
-- [ ] Có retry policy với số lần, backoff, jitter và deadline không?
-- [ ] Phân biệt lỗi transient và permanent.
-- [ ] Có DLQ/quarantine và quy trình replay không?
-- [ ] Có xử lý publication chưa hoàn tất sau restart không?
-- [ ] Có giới hạn queue/concurrency và backpressure không?
-- [ ] Có xác định hành vi khi broker hoặc database unavailable không?
+- [ ] Define actual delivery semantics: at-most-once, at-least-once, or transport-specific guarantees.
+- [ ] Are consumers idempotent when receiving the same event multiple times?
+- [ ] Are there inboxes/unique constraints for critical side effects?
+- [ ] Is there a retry policy with attempt count, backoff, jitter, and deadline?
+- [ ] Distinguish transient errors from permanent errors.
+- [ ] Are DLQ/quarantine and replay procedures in place?
+- [ ] Are incomplete publications handled after restarts?
+- [ ] Are queue/concurrency limits and backpressure configured?
+- [ ] Is behavior defined when the broker or database is unavailable?
 
 ### Idempotency
 
-Event có thể được giao lại sau crash hoặc retry. Consumer nên ghi nhận event đã xử lý cùng transaction với thay đổi nghiệp vụ:
+Events may be redelivered after crashes or retries. Consumers should record processed events in the same transaction as business changes:
 
 ```text
 BEGIN TRANSACTION
@@ -241,138 +241,138 @@ BEGIN TRANSACTION
 COMMIT
 ```
 
-Nếu insert inbox gặp duplicate key, consumer có thể kết luận event đã được xử lý theo policy. Cách này bền vững hơn một `Set` trong bộ nhớ, vốn mất khi restart và không chia sẻ giữa nhiều instance.
+If inserting into the inbox hits a duplicate key, the consumer can conclude the event was already processed according to policy. This is more durable than an in-memory `Set`, which is lost on restart and not shared across instances.
 
-### Retry và quarantine
+### Retry and Quarantine
 
-Retry chỉ phù hợp với lỗi có khả năng phục hồi. Lỗi dữ liệu/schema hoặc authorization thường cần sửa nguyên nhân trước khi thử lại. Khi hết retry budget, chuyển event sang quarantine/DLQ kèm event ID, correlation, lỗi và thông tin cần thiết để điều tra; không lưu secret trong failure record.
+Retries are only suitable for recoverable errors. Data/schema or authorization errors usually require fixing the root cause before retrying. When the retry budget is exhausted, move the event to quarantine/DLQ along with the event ID, correlation, error, and diagnostic context; do not store secrets in failure records.
 
-Không retry vô hạn vì có thể khuếch đại quá tải và che giấu lỗi contract.
+Do not retry indefinitely, as doing so can amplify overload and hide contract errors.
 
-## 8. Checklist ordering và event flow
+## 8. Ordering and Event Flow Checklist
 
-Không mặc định event được xử lý theo thứ tự publish. Phải xác định thứ tự nào có ý nghĩa nghiệp vụ và phạm vi cần bảo đảm.
+Do not assume events are processed in publish order. You must determine which ordering has business significance and the scope within which it must be guaranteed.
 
-- [ ] Có yêu cầu thứ tự toàn hệ thống hay chỉ theo aggregate?
-- [ ] Event có aggregate ID và version phù hợp không?
-- [ ] Broker partition/queue key có giữ thứ tự cần thiết không?
-- [ ] Consumer có dispatch bất đồng bộ làm completion order thay đổi không?
-- [ ] Consumer xử lý event cũ, duplicate và version gap thế nào?
-- [ ] Event flow có chu trình hoặc phản hồi ping-pong không?
-- [ ] Workflow có terminal state và timeout rõ không?
+- [ ] Is global ordering required, or only per-aggregate ordering?
+- [ ] Does the event have an appropriate aggregate ID and version?
+- [ ] Does the broker partition/queue key preserve the required ordering?
+- [ ] Does asynchronous consumer dispatch alter completion order?
+- [ ] How do consumers handle stale events, duplicates, and version gaps?
+- [ ] Does the event flow have cycles or ping-pong feedback loops?
+- [ ] Does the workflow have clear terminal states and timeouts?
 
-Ví dụ, Kafka có thể giữ thứ tự record trong cùng partition, nhưng nếu consumer đẩy record sang thread pool và xử lý song song, side effect vẫn có thể hoàn tất ngược thứ tự. Nếu thứ tự theo `orderId` là bắt buộc, cần key theo aggregate và giữ xử lý tuần tự theo key hoặc kiểm tra version ở consumer.
+For example, Kafka can preserve record order within the same partition, but if a consumer hands records off to a thread pool for parallel processing, side effects can still complete out of order. If ordering by `orderId` is mandatory, key by aggregate and keep processing sequential per key or check versions in the consumer.
 
-### Phòng ngừa phụ thuộc vòng
+### Preventing Circular Dependencies
 
-Vẽ event flow graph gồm producer, consumer và event tiếp theo. Xác định module sở hữu trạng thái và chỉ phát event khi có transition mới. Với workflow nhiều bước, dùng process manager/saga có state, step, retry budget và terminal state. `ApplicationModules.verify()` giúp kiểm tra một số dependency rule trong mã nguồn nhưng không thay thế phân tích runtime event graph.
+Draw an event flow graph showing producers, consumers, and downstream events. Identify the module owning each state and emit events only on new transitions. For multi-step workflows, use a process manager/saga with explicit state, steps, retry budgets, and terminal states. `ApplicationModules.verify()` helps check certain dependency rules in source code, but does not replace runtime event graph analysis.
 
-## 9. Checklist bảo mật và quyền riêng tư
+## 9. Security and Privacy Checklist
 
-Event thường được lưu trong broker, log, archive hoặc hệ thống phân tích lâu hơn request gốc. Payload cần được xem như dữ liệu có vòng đời riêng.
+Events are often retained in brokers, logs, archives, or analytics systems longer than the original request. Payloads must be treated as data with their own lifecycle.
 
-- [ ] Payload chỉ chứa dữ liệu consumer thực sự cần.
-- [ ] Có phân loại dữ liệu cá nhân, tài chính và dữ liệu nhạy cảm.
-- [ ] Không gửi password, token, API key hoặc private key trong event/header.
-- [ ] Xác định TLS/mTLS, authentication và authorization ở transport.
-- [ ] Producer chỉ có quyền publish destination cần thiết.
-- [ ] Consumer chỉ có quyền đọc topic/queue cần thiết.
-- [ ] Có retention, archive và deletion policy phù hợp.
-- [ ] Log/trace redact dữ liệu nhạy cảm.
-- [ ] Có quy tắc xử lý dữ liệu khi replay hoặc đưa vào DLQ.
+- [ ] The payload contains only data consumers truly need.
+- [ ] Personal, financial, and sensitive data are classified.
+- [ ] Do not send passwords, tokens, API keys, or private keys in events/headers.
+- [ ] TLS/mTLS, authentication, and authorization are defined at the transport layer.
+- [ ] Producers only have permission to publish to required destinations.
+- [ ] Consumers only have permission to read required topics/queues.
+- [ ] Appropriate retention, archiving, and deletion policies exist.
+- [ ] Logs/traces redact sensitive data.
+- [ ] Rules exist for handling data during replay or when routed to DLQs.
 
-Credential của Kafka, RabbitMQ, Schema Registry hoặc database phải được cấp qua secret manager/workload identity theo policy của nền tảng. Event không phải kênh chuyển credential giữa các module.
+Credentials for Kafka, RabbitMQ, Schema Registry, or databases must be provisioned via a secret manager/workload identity according to platform policy. Events are not a channel for passing credentials between modules.
 
-## 10. Checklist versioning và compatibility
+## 10. Versioning and Compatibility Checklist
 
-Event contract có thể được consumer sử dụng lâu dài. Thay đổi cấu trúc và semantics đều cần được đánh giá tương thích.
+Event contracts can remain in use by consumers for a long time. Both structural and semantic changes must be evaluated for compatibility.
 
-- [ ] Có event type và schema version rõ ràng.
-- [ ] Có nguồn version chuẩn giữa payload, header, schema registry và topic.
-- [ ] Consumer cũ có đọc được payload mới không?
-- [ ] Consumer mới có đọc được payload cũ không?
-- [ ] Thay đổi có làm đổi unit, timezone, enum hoặc business meaning không?
-- [ ] Có payload fixture của các version còn hỗ trợ không?
-- [ ] Có upcaster/adapter nếu cần đọc lịch sử không?
-- [ ] Có consumer inventory và owner xác nhận trước breaking change không?
-- [ ] Có deprecation window và điều kiện loại bỏ version cũ không?
+- [ ] Clear event type and schema version exist.
+- [ ] There is a single authoritative version source across payload, header, schema registry, and topic.
+- [ ] Can older consumers read new payloads?
+- [ ] Can newer consumers read old payloads?
+- [ ] Does the change alter units, timezones, enums, or business meaning?
+- [ ] Are payload fixtures available for all still-supported versions?
+- [ ] Are upcasters/adapters available if historical replay is needed?
+- [ ] Is there a consumer inventory and owner sign-off before breaking changes?
+- [ ] Are a deprecation window and retirement criteria defined for old versions?
 
-### Chiến lược expand-migrate-contract
+### Expand-Migrate-Contract Strategy
 
-1. **Expand:** triển khai consumer đọc được cả V1 và V2 trong khi producer vẫn phát V1.
-2. **Migrate:** chuyển producer sang V2 hoặc dual-publish có kiểm soát; theo dõi consumer và side effect.
-3. **Contract:** ngừng V1 khi không còn consumer cần nó và đã hết retention/replay window.
+1. **Expand:** deploy consumers capable of reading both V1 and V2 while the producer still emits V1.
+2. **Migrate:** switch the producer to V2 or perform controlled dual-publishing; monitor consumers and side effects.
+3. **Contract:** retire V1 when no consumers need it anymore and the retention/replay window has elapsed.
 
-Không dual-publish nếu consumer có thể xử lý cùng business event hai lần mà không có identity/deduplication rõ ràng.
+Do not dual-publish if consumers could process the same business event twice without clear identity/deduplication.
 
-## 11. Checklist kiểm thử
+## 11. Testing Checklist
 
-Test nên xác minh contract ở nhiều lớp, từ logic producer tới transport và consumer.
+Tests should verify contracts across multiple layers, from producer logic to transport and consumers.
 
-| Loại test | Câu hỏi cần trả lời |
+| Test Type | Question to Answer |
 | --- | --- |
-| Unit test producer | Use case hợp lệ có phát đúng event/payload không? |
-| Module test | Spring Modulith có nối đúng listener trong ranh giới module không? |
-| Transaction test | Commit/rollback có tạo đúng behavior không? |
-| Serialization test | Payload round-trip có giữ đúng type, unit và timestamp không? |
-| Contract test | Consumer có đọc được các version được hỗ trợ không? |
-| Broker integration test | Routing, ack, redelivery, partition và DLQ có đúng không? |
-| Failure test | Retry, duplicate, restart và dependency outage có an toàn không? |
-| Architecture test | Module dependency có tuân thủ boundary rule không? |
+| Producer unit test | Does a valid use case emit the right event/payload? |
+| Module test | Does Spring Modulith wire listeners correctly within module boundaries? |
+| Transaction test | Do commit/rollback produce the expected behavior? |
+| Serialization test | Does payload round-trip preserve types, units, and timestamps? |
+| Contract test | Can consumers read all supported versions? |
+| Broker integration test | Do routing, ack, redelivery, partitions, and DLQ behave properly? |
+| Failure test | Are retries, duplicates, restarts, and dependency outages handled safely? |
+| Architecture test | Do module dependencies comply with boundary rules? |
 
-Với listener bất đồng bộ, chờ điều kiện hoàn tất bằng Scenario, latch, future hoặc Awaitility có timeout. Tránh `Thread.sleep()` vì test dễ phụ thuộc tốc độ máy/CI.
+For asynchronous listeners, wait for completion conditions using `Scenario`, latches, futures, or Awaitility with timeouts. Avoid `Thread.sleep()`, as tests easily become flaky depending on machine/CI speed.
 
-Với broker thật, dùng Testcontainers hoặc môi trường integration phù hợp để xác minh semantics phụ thuộc Kafka/RabbitMQ. Mock/fake phù hợp cho logic mapping và policy nhưng không chứng minh broker protocol, acknowledgement hoặc routing.
+For real brokers, use Testcontainers or an appropriate integration environment to verify Kafka/RabbitMQ-dependent semantics. Mocks/fakes are suitable for mapping logic and policies, but do not prove broker protocol, acknowledgment, or routing behavior.
 
-## 12. Checklist observability và vận hành
+## 12. Observability and Operations Checklist
 
-Một event cần có đủ dấu vết để operator xác định nó được phát, giao, xử lý và hoàn tất ở đâu.
+An event needs sufficient trails for operators to pinpoint where it was emitted, delivered, processed, and completed.
 
-- [ ] Log/trace có event ID, correlation ID, causation ID và event type.
-- [ ] Có producer/consumer/module identity và aggregate version khi cần.
-- [ ] Có metric publish rate, completion rate và error rate.
-- [ ] Có latency histogram theo listener hoặc event flow.
-- [ ] Theo dõi publication incomplete và tuổi publication lâu nhất.
-- [ ] Theo dõi executor queue, rejected task và consumer lag.
-- [ ] Theo dõi retry, duplicate, DLQ/quarantine và event age.
-- [ ] Có dashboard/runbook và owner trực vận hành.
-- [ ] Có cảnh báo theo SLO, backlog age và dependency health.
+- [ ] Logs/traces include event ID, correlation ID, causation ID, and event type.
+- [ ] Producer/consumer/module identity and aggregate version are included when needed.
+- [ ] Metrics exist for publish rate, completion rate, and error rate.
+- [ ] Latency histograms exist per listener or event flow.
+- [ ] Incomplete publications and oldest publication age are tracked.
+- [ ] Executor queues, rejected tasks, and consumer lag are monitored.
+- [ ] Retries, duplicates, DLQ/quarantine, and event age are tracked.
+- [ ] Dashboards/runbooks and on-call owners are assigned.
+- [ ] Alerts exist based on SLOs, backlog age, and dependency health.
 
-Tên metric có thể theo convention như `event_published_total`, `event_listener_completed_total`, `event_listener_failed_total` hoặc `event_publication_incomplete`. Đây là gợi ý đặt tên; không giả định mọi metric được Spring Modulith tự cung cấp. Instrument bằng Micrometer/observability stack của ứng dụng.
+Metric names can follow conventions such as `event_published_total`, `event_listener_completed_total`, `event_listener_failed_total`, or `event_publication_incomplete`. These are naming suggestions; do not assume all metrics are provided automatically by Spring Modulith. Instrument using your application's Micrometer/observability stack.
 
-## 13. Ví dụ review một event mới
+## 13. Example Review of a New Event
 
-Giả sử module Orders muốn phát `OrderPlaced`. Reviewer có thể đi qua các bước sau:
+Suppose the Orders module wants to emit `OrderPlaced`. A reviewer can walk through these steps:
 
-1. **Mục đích:** Inventory cần biết đơn đã được tạo để bắt đầu quy trình giữ hàng; analytics cần cập nhật dữ liệu báo cáo.
-2. **Owner:** Orders sở hữu trạng thái đơn và quyết định phát event.
-3. **Semantics:** Event chỉ có nghĩa đơn đã commit ở trạng thái PLACED.
-4. **Payload:** Gồm event ID, order ID, aggregate version, occurredAt, currency, total amount và các dòng hàng tối thiểu.
-5. **Transaction:** Event được phát trong transaction; listener module xử lý theo after-commit semantics đã cấu hình.
-6. **Delivery:** Consumer chấp nhận at-least-once và dùng event ID để idempotency.
-7. **Ordering:** Event của cùng order dùng order ID làm key nếu broker hỗ trợ partitioning; consumer vẫn kiểm tra version.
-8. **Security:** Không đưa thông tin thanh toán nhạy cảm hoặc credential vào payload.
-9. **Compatibility:** Contract V1 có schema và fixture; thay đổi bắt buộc tạo version mới theo migration plan.
-10. **Testing/operations:** Có producer/module/contract test, metric completion, retry và runbook DLQ.
+1. **Purpose:** Inventory needs to know an order was created to start stock reservation; analytics needs to update reporting data.
+2. **Owner:** Orders owns order state and decides when to emit the event.
+3. **Semantics:** The event only means the order committed in PLACED status.
+4. **Payload:** Includes event ID, order ID, aggregate version, occurredAt, currency, total amount, and minimal line items.
+5. **Transaction:** The event is emitted inside a transaction; module listeners process per configured after-commit semantics.
+6. **Delivery:** Consumers accept at-least-once and use event ID for idempotency.
+7. **Ordering:** Events for the same order use order ID as the key if the broker supports partitioning; consumers still check versions.
+8. **Security:** Do not include sensitive payment details or credentials in the payload.
+9. **Compatibility:** The V1 contract has a schema and fixtures; breaking changes require creating a new version with a migration plan.
+10. **Testing/operations:** Has producer/module/contract tests, completion metrics, retries, and a DLQ runbook.
 
-Nếu một mục chưa có câu trả lời, reviewer ghi rõ owner và hành động cần hoàn tất trước khi công bố event.
+If an item lacks an answer, the reviewer records the owner and action required before publishing the event.
 
-## 14. Mẫu decision record cho event
+## 14. Event Decision Record Template
 
-Đối với event quan trọng hoặc externalized, ghi một decision record ngắn để lưu lại lý do thiết kế:
+For important or externalized events, record a short decision record to capture design rationale:
 
 ```yaml
 event: OrderPlaced
 owner: orders
-meaning: Đơn hàng đã được tạo hợp lệ và transaction đã commit.
+meaning: The order was validly created and the transaction committed.
 producer:
   component: OrderApplicationService.place
   transaction: order creation transaction
 consumers:
   - module: inventory
-    purpose: Bắt đầu giữ hàng
+    purpose: Start stock reservation
   - service: order-analytics
-    purpose: Cập nhật dữ liệu phân tích
+    purpose: Update analytics data
 contract:
   version: 1
   schema: contracts/orders/order-placed/v1/schema.json
@@ -387,76 +387,76 @@ operations:
   deadLetter: orders.events.dlq
 ```
 
-Đây là mẫu minh họa. Các giá trị như destination, classification, retry policy và schema path phải được xác nhận theo môi trường thực tế; không sao chép mẫu thành cấu hình production mà chưa review.
+This is an illustrative template. Values such as destination, classification, retry policy, and schema path must be validated against the real environment; do not copy a template into production configuration without review.
 
-## 15. Những dấu hiệu cần dừng review
+## 15. Signals to Halt Review
 
-Không nên công bố event khi còn một trong các vấn đề sau:
+Do not publish an event while any of the following issues remain:
 
-- Không xác định được module owner hoặc ý nghĩa event.
-- Event name thực chất là command nhưng không có owner xử lý.
-- Payload chứa entity nội bộ hoặc dữ liệu nhạy cảm không có lý do.
-- Không rõ transaction/commit semantics.
-- Consumer có thể tạo side effect lặp nhưng không có idempotency.
-- Có event cycle không có state machine hoặc điều kiện kết thúc.
-- Breaking change không có migration/compatibility plan.
-- Không có cách quan sát publication, listener failure hoặc backlog.
-- Credential hoặc quyền broker được cấp quá rộng.
-- Không có test chứng minh contract quan trọng.
+- Module owner or event meaning is undefined.
+- The event name is actually a command without a designated handling owner.
+- The payload contains internal entities or sensitive data without justification.
+- Transaction/commit semantics are unclear.
+- Consumers can produce duplicate side effects without idempotency.
+- An event cycle exists without a state machine or termination condition.
+- A breaking change lacks a migration/compatibility plan.
+- There is no way to observe publications, listener failures, or backlogs.
+- Credentials or broker permissions are overly broad.
+- No tests prove critical contract guarantees.
 
-Các vấn đề này cần owner và phương án xử lý cụ thể trước khi event được đưa vào luồng production.
+These issues require an owner and concrete remediation plan before the event enters production flows.
 
-## 16. Checklist tổng hợp trước khi công bố
+## 16. Consolidated Pre-Release Checklist
 
-### Nghiệp vụ và ownership
+### Business and Ownership
 
-- [ ] Event biểu diễn một fact đã xảy ra.
-- [ ] Producer owner, consumer và mục đích được ghi rõ.
-- [ ] Trigger, precondition và transaction boundary được xác định.
-- [ ] Mỗi aggregate/state có owner authoritative.
-- [ ] Event flow không tạo vòng lặp ngoài ý muốn.
+- [ ] The event represents a fact that has happened.
+- [ ] Producer owner, consumers, and purpose are clearly documented.
+- [ ] Trigger, preconditions, and transaction boundaries are defined.
+- [ ] Each aggregate/state has an authoritative owner.
+- [ ] The event flow does not create unintended cycles.
 
-### Contract và dữ liệu
+### Contract and Data
 
-- [ ] Event type, version và schema source of truth được xác định.
-- [ ] Payload tối thiểu, có type/unit/nullability/semantics rõ.
-- [ ] Có event ID, correlation/causation và aggregate version khi cần.
-- [ ] Timestamp và ordering semantics rõ.
-- [ ] Không expose implementation nội bộ hoặc secret.
+- [ ] Event type, version, and schema source of truth are defined.
+- [ ] Payload is minimal, with clear types/units/nullability/semantics.
+- [ ] Event ID, correlation/causation, and aggregate version are included when needed.
+- [ ] Timestamp and ordering semantics are clear.
+- [ ] Internal implementations or secrets are not exposed.
 
-### Reliability và transport
+### Reliability and Transport
 
-- [ ] Delivery semantics, idempotency và retry được định nghĩa.
-- [ ] Có policy DLQ/quarantine/replay.
-- [ ] Có bounded concurrency/queue và backpressure phù hợp.
-- [ ] Broker routing, key, serializer và ACL đã được xác minh nếu externalize.
-- [ ] Có kế hoạch xử lý restart, duplicate và dependency outage.
+- [ ] Delivery semantics, idempotency, and retries are defined.
+- [ ] DLQ/quarantine/replay policies exist.
+- [ ] Bounded concurrency/queues and backpressure are appropriate.
+- [ ] Broker routing, keys, serializers, and ACLs are verified if externalized.
+- [ ] Plans exist to handle restarts, duplicates, and dependency outages.
 
-### Bảo mật và lifecycle
+### Security and Lifecycle
 
-- [ ] Data classification, retention và quyền truy cập rõ.
-- [ ] Credential lấy từ secret manager/workload identity.
-- [ ] Có compatibility, deprecation và migration plan.
-- [ ] Consumer inventory và owner được cập nhật.
+- [ ] Data classification, retention, and access permissions are clear.
+- [ ] Credentials come from a secret manager/workload identity.
+- [ ] Compatibility, deprecation, and migration plans exist.
+- [ ] Consumer inventory and owners are updated.
 
-### Kiểm thử và vận hành
+### Testing and Operations
 
-- [ ] Có unit/module/contract/integration tests phù hợp.
-- [ ] Có test commit/rollback, duplicate, retry và ordering khi cần.
-- [ ] Có metric, log/trace, dashboard, alert và runbook.
-- [ ] Có owner chịu trách nhiệm sau khi triển khai.
+- [ ] Appropriate unit/module/contract/integration tests exist.
+- [ ] Tests cover commit/rollback, duplicates, retries, and ordering when needed.
+- [ ] Metrics, logs/traces, dashboards, alerts, and runbooks exist.
+- [ ] An owner is accountable after deployment.
 
-## 17. Quy trình áp dụng trong nhóm phát triển
+## 17. Adopting the Checklist in the Development Team
 
-Để checklist trở thành một phần của quy trình thay vì tài liệu tham khảo rời rạc:
+To make the checklist part of the workflow rather than a disconnected reference document:
 
-1. Khi đề xuất event mới, producer owner mô tả business fact và consumer cần biết.
-2. Thiết kế contract cùng module boundary, transaction và delivery semantics.
-3. Review payload, metadata, security và version với consumer/platform owner.
-4. Viết test chứng minh producer, listener và contract trước khi merge.
-5. Bổ sung catalog, schema reference, dashboard và runbook.
-6. Khi thay đổi event, đánh giá consumer impact và thực hiện migration có kiểm soát.
-7. Sau deploy, theo dõi throughput, latency, backlog, retry và publication incomplete.
-8. Định kỳ rà soát event không còn consumer, contract cũ và quyền broker không còn cần thiết.
+1. When proposing a new event, the producer owner describes the business fact and what consumers need to know.
+2. Design the contract alongside module boundaries, transactions, and delivery semantics.
+3. Review payload, metadata, security, and versioning with consumer/platform owners.
+4. Write tests proving the producer, listener, and contract before merging.
+5. Add catalog entries, schema references, dashboards, and runbooks.
+6. When changing an event, assess consumer impact and execute a controlled migration.
+7. After deployment, monitor throughput, latency, backlog, retries, and incomplete publications.
+8. Periodically review events with no remaining consumers, old contracts, and unnecessary broker permissions.
 
-Checklist thiết kế event không nhằm bắt mọi event phải có cùng độ phức tạp. Event nội bộ đơn giản có thể cần ít metadata và hạ tầng hơn integration event quan trọng. Điều cần giữ nhất quán là ý nghĩa nghiệp vụ, ownership, transaction, contract và cách xử lý lỗi phải phù hợp với mức độ ảnh hưởng của event. Khi những quyết định này được ghi rõ và kiểm thử, application events giúp các module Spring Modulith giao tiếp độc lập mà vẫn có thể kiểm soát tính đúng đắn và vận hành lâu dài.
+The event design checklist is not meant to force every event into the same level of complexity. Simple internal events may require less metadata and infrastructure than critical integration events. What must stay consistent is that business meaning, ownership, transactions, contracts, and error handling match the event's impact. When these decisions are clearly documented and tested, application events help Spring Modulith modules communicate independently while keeping correctness and long-term operations under control.

@@ -1,37 +1,37 @@
-# Media, MIME type và Resource trong thông điệp
+# Media, MIME Types, and Resources in Messages
 
-Một thông điệp gửi tới chat model không nhất thiết chỉ chứa văn bản. Spring AI cho phép đính kèm ảnh, âm thanh, video hoặc tài liệu vào `UserMessage` thông qua `Media`. Mỗi media có một MIME type mô tả định dạng và dữ liệu được lấy từ `Resource`, `URI` hoặc dạng dữ liệu được hỗ trợ khác.
+A message sent to a chat model does not have to contain only text. Spring AI lets you attach images, audio, video, or documents to a `UserMessage` via `Media`. Each media item has a MIME type describing its format, and its data is retrieved from a `Resource`, `URI`, or another supported data source.
 
-Ba khái niệm này giải quyết ba câu hỏi khác nhau:
+These three concepts address three distinct questions:
 
-- **`Media`** mô tả một tệp hoặc nội dung đa phương thức được đính kèm vào message.
-- **MIME type** cho biết dữ liệu thuộc định dạng nào, ví dụ `image/png` hoặc `application/pdf`.
-- **`Resource`** cung cấp cách truy cập nội dung từ classpath, filesystem, bộ nhớ hoặc nguồn dữ liệu khác.
+- **`Media`** describes a file or multimodal content attached to a message.
+- **MIME type** specifies what format the data is in, such as `image/png` or `application/pdf`.
+- **`Resource`** provides a way to access the content from the classpath, filesystem, memory, or another data source.
 
-Trong Spring AI 2.1.0, nội dung `UserMessage` được biểu diễn bằng danh sách `MessagePart` có thứ tự, gồm `TextPart` và `MediaPart`. Điều này cho phép kết hợp văn bản và nhiều media trong cùng một message.
+In Spring AI 2.1.0, `UserMessage` content is represented as an ordered list of `MessagePart` objects, consisting of `TextPart` and `MediaPart`. This allows combining text and multiple media items in the same message.
 
-## 1. Media nằm ở đâu trong message?
+## 1. Where does Media live in a message?
 
-`Media` thuộc package `org.springframework.ai.content`. Một đối tượng `Media` chứa MIME type, dữ liệu thô và metadata tùy chọn như `id` hoặc `name`. Nó được dùng làm nội dung của `MediaPart` trong `UserMessage`.
+`Media` belongs to the `org.springframework.ai.content` package. A `Media` object contains a MIME type, raw data, and optional metadata such as `id` or `name`. It is used as the content of a `MediaPart` inside a `UserMessage`.
 
 ```mermaid
 flowchart TD
     A[Prompt] --> B[UserMessage]
-    B --> C[TextPart: câu hỏi / chỉ dẫn]
+    B --> C[TextPart: question / instruction]
     B --> D[MediaPart]
     D --> E[Media]
     E --> F[MimeType]
     E --> G[Resource / URI / bytes]
-    B --> H[MessagePart có thứ tự]
+    B --> H[Ordered MessagePart]
 ```
 
-Một message có thể chỉ có văn bản, chỉ có media hoặc kết hợp cả hai. Với tác vụ đa phương thức, ứng dụng thường gửi câu hỏi bằng text cùng một hay nhiều media để model phân tích.
+A message can contain only text, only media, or a combination of both. For multimodal tasks, an application typically sends a text question alongside one or more media items for the model to analyze.
 
-Ví dụ: người dùng hỏi “Biểu đồ này cho thấy xu hướng nào?” và đính kèm ảnh PNG. Câu hỏi nằm trong `TextPart`, ảnh nằm trong `MediaPart`.
+For example, a user asks “What trend does this chart show?” and attaches a PNG image. The question resides in `TextPart`, and the image resides in `MediaPart`.
 
-## 2. Tạo Media với MIME type và Resource
+## 2. Creating Media with a MIME type and Resource
 
-Constructor cơ bản của `Media` nhận `MimeType` và `Resource`:
+The basic constructor of `Media` accepts a `MimeType` and a `Resource`:
 
 ```java
 import org.springframework.ai.content.Media;
@@ -47,9 +47,9 @@ Media media = new Media(
 );
 ```
 
-`MimeTypeUtils.IMAGE_PNG` biểu diễn `image/png`. MIME type là thông tin định dạng được gửi cùng media để adapter/provider biết cách diễn giải dữ liệu. Nó không tự kiểm tra nội dung file có thực sự là PNG hay không.
+`MimeTypeUtils.IMAGE_PNG` represents `image/png`. The MIME type is format metadata sent along with the media so the adapter/provider knows how to interpret the data. It does not itself verify whether the file content is actually PNG.
 
-Có thể tạo `Media` bằng builder khi cần thêm tên hoặc ID:
+You can create `Media` using the builder when you need to add a name or ID:
 
 ```java
 Media media = Media.builder()
@@ -59,28 +59,28 @@ Media media = Media.builder()
     .build();
 ```
 
-`Media.Builder` hỗ trợ dữ liệu từ `Resource`, `byte[]`, `String`, `URI` hoặc `URL`. `mimeType` và `data` là bắt buộc khi gọi `build()`. Khi đọc nội dung `Resource` thất bại, builder có thể ném `IllegalArgumentException`.
+`Media.Builder` supports data from `Resource`, `byte[]`, `String`, `URI`, or `URL`. `mimeType` and `data` are required when calling `build()`. If reading the `Resource` content fails, the builder may throw an `IllegalArgumentException`.
 
-Tên media là nhãn hướng tới model. Hãy dùng tên trung tính như `sales-chart` hoặc `attachment-01`; tránh đặt tên mang nội dung như một chỉ thị. Tên media có thể ảnh hưởng cách model diễn giải dữ liệu và cần được kiểm soát như một phần của prompt.
+The media name is a model-facing label. Use neutral names like `sales-chart` or `attachment-01`; avoid names that look like instructions. Media names can influence how the model interprets the data and should be controlled as part of the prompt.
 
-## 3. MIME type là gì và chọn như thế nào?
+## 3. What is a MIME type and how should you choose one?
 
-MIME type (media type) mô tả loại dữ liệu theo dạng `type/subtype`, đôi khi kèm tham số. Spring AI dùng `org.springframework.util.MimeType` của Spring Framework.
+A MIME type (media type) describes a data type in `type/subtype` form, sometimes with parameters. Spring AI uses `org.springframework.util.MimeType` from Spring Framework.
 
-Một số MIME type thường gặp:
+Some common MIME types:
 
-| Nội dung | MIME type ví dụ |
+| Content | Example MIME type |
 |---|---|
 | PNG | `image/png` |
 | JPEG | `image/jpeg` |
 | GIF | `image/gif` |
 | WebP | `image/webp` |
 | PDF | `application/pdf` |
-| MP3 | `audio/mp3` hoặc giá trị provider yêu cầu |
+| MP3 | `audio/mp3` or the value required by the provider |
 | WAV | `audio/wav` |
 | MP4 | `video/mp4` |
 
-Có thể dùng hằng có sẵn trong `MimeTypeUtils` hoặc parse chuỗi MIME type:
+You can use predefined constants in `MimeTypeUtils` or parse a MIME type string:
 
 ```java
 import org.springframework.util.MimeType;
@@ -90,43 +90,43 @@ MimeType pdfType = MimeTypeUtils.parseMimeType("application/pdf");
 MimeType audioType = MimeTypeUtils.parseMimeType("audio/mp3");
 ```
 
-Chọn MIME type theo nội dung thực tế và hợp đồng của provider. Không suy ra chắc chắn chỉ từ phần mở rộng tên file. Ví dụ, đổi tên `report.txt` thành `report.pdf` không biến dữ liệu văn bản thành PDF.
+Choose the MIME type based on the actual content and the provider's contract. Do not rely solely on the filename extension. For instance, renaming `report.txt` to `report.pdf` does not turn text data into a PDF.
 
-### 3.1. MIME type không bảo đảm model hỗ trợ media
+### 3.1. A MIME type does not guarantee model support
 
-MIME type chỉ mô tả định dạng; khả năng tiếp nhận còn phụ thuộc chat model, provider, endpoint và cấu hình. Một provider có thể nhận PNG nhưng không nhận GIF; một model có thể hiểu ảnh nhưng không hỗ trợ audio hoặc video.
+A MIME type only describes the format; acceptance also depends on the chat model, provider, endpoint, and configuration. One provider may accept PNG but not GIF; a model may understand images but not support audio or video.
 
-Trước khi gửi media, kiểm tra:
+Before sending media, check:
 
-- Model và endpoint có hỗ trợ modality đó hay không.
-- Định dạng MIME type có nằm trong danh sách được provider chấp nhận không.
-- Có giới hạn kích thước, thời lượng, độ phân giải hoặc số lượng media không.
-- Provider nhận dữ liệu thô, URL hay cả hai.
-- Model cần một định dạng cụ thể, ví dụ audio WAV thay vì MP3, hay không.
+- Whether the model and endpoint support that modality.
+- Whether the MIME type format is in the provider's accepted list.
+- Whether there are limits on size, duration, resolution, or media count.
+- Whether the provider accepts raw data, URLs, or both.
+- Whether the model requires a specific format, such as WAV audio instead of MP3.
 
-Ví dụ, tài liệu OpenAI Chat của Spring AI nêu các loại audio input được hỗ trợ cho integration đó là `audio/mp3` và `audio/wav`; giới hạn này không nên suy rộng sang provider hoặc endpoint khác.
+For example, Spring AI's OpenAI Chat documentation lists `audio/mp3` and `audio/wav` as supported audio input types for that integration; this limit should not be assumed to apply to other providers or endpoints.
 
-## 4. Resource là gì?
+## 4. What is Resource?
 
-`Resource` là abstraction của Spring để truy cập nội dung mà không buộc mã ứng dụng phụ thuộc vào một loại nguồn cụ thể. Thay vì tự mở file hoặc tự đọc stream trong từng provider adapter, ứng dụng truyền một `Resource` cho `Media`.
+`Resource` is Spring's abstraction for accessing content without coupling application code to a specific source type. Instead of manually opening files or reading streams in each provider adapter, the application passes a `Resource` to `Media`.
 
-Các implementation thường dùng:
+Commonly used implementations:
 
-| Resource | Nguồn dữ liệu | Khi sử dụng |
+| Resource | Data source | When to use |
 |---|---|---|
-| `ClassPathResource` | Tệp đóng gói trong classpath | Ảnh mẫu, tài liệu đi kèm ứng dụng |
-| `FileSystemResource` | Tệp trên filesystem | Tệp trong thư mục upload hoặc vùng lưu trữ được kiểm soát |
-| `ByteArrayResource` | Mảng byte trong bộ nhớ | Dữ liệu upload đã đọc hoặc nội dung được tạo trong ứng dụng |
-| `InputStreamResource` | Một input stream | Luồng dữ liệu chỉ đọc một lần, cần quản lý vòng đời cẩn thận |
+| `ClassPathResource` | File packaged on the classpath | Sample images, documents bundled with the application |
+| `FileSystemResource` | File on the filesystem | Files in an upload directory or controlled storage area |
+| `ByteArrayResource` | Byte array in memory | Already-read upload data or content generated in the application |
+| `InputStreamResource` | An input stream | Single-read data stream, requiring careful lifecycle management |
 
-Ví dụ với classpath:
+Classpath example:
 
 ```java
 Resource image = new ClassPathResource("/images/product.png");
 Media media = new Media(MimeTypeUtils.IMAGE_PNG, image);
 ```
 
-Ví dụ với filesystem:
+Filesystem example:
 
 ```java
 import org.springframework.core.io.FileSystemResource;
@@ -136,7 +136,7 @@ Resource image = new FileSystemResource(
 Media media = new Media(MimeTypeUtils.IMAGE_PNG, image);
 ```
 
-Ví dụ với byte array:
+Byte array example:
 
 ```java
 import org.springframework.core.io.ByteArrayResource;
@@ -146,19 +146,19 @@ Resource image = new ByteArrayResource(imageBytes);
 Media media = new Media(MimeTypeUtils.IMAGE_PNG, image);
 ```
 
-Tên hàm `loadValidatedImageBytes()` ở ví dụ đại diện cho bước đọc và xác thực dữ liệu của ứng dụng.
+The method name `loadValidatedImageBytes()` in the example represents the application's step for reading and validating the data.
 
-### 4.1. Chọn Resource có thể đọc lại
+### 4.1. Choosing a re-readable Resource
 
-Một số `Resource` có thể mở stream nhiều lần, ví dụ `ClassPathResource`, `FileSystemResource` và `ByteArrayResource`. `InputStreamResource` thường đại diện cho stream một lần; nếu provider adapter cần đọc lại nội dung hoặc request được retry, stream có thể đã bị tiêu thụ.
+Some `Resource` implementations can open a stream multiple times, such as `ClassPathResource`, `FileSystemResource`, and `ByteArrayResource`. `InputStreamResource` typically represents a one-time stream; if a provider adapter needs to re-read the content or a request is retried, the stream may already be consumed.
 
-Với nội dung có thể được gửi nhiều lần, hãy ưu tiên Resource có thể đọc lại hoặc lưu byte array đã xác thực. Cân nhắc bộ nhớ khi tải file lớn vào `ByteArrayResource`.
+For content that may be sent multiple times, prefer a re-readable Resource or store the validated byte array. Consider memory usage when loading large files into a `ByteArrayResource`.
 
-Không phải `Resource` nào cũng có `contentLength()` đáng tin cậy. Nếu cần giới hạn kích thước, hãy kiểm tra ở bước nhận file hoặc dùng metadata của nguồn lưu trữ thay vì giả định mọi Resource đều có kích thước xác định.
+Not every `Resource` has a reliable `contentLength()`. If you need to enforce size limits, check them when receiving the file or use storage metadata rather than assuming every Resource has a known length.
 
-## 5. Dùng URI thay cho Resource
+## 5. Using a URI instead of a Resource
 
-`Media` cũng có constructor nhận `MimeType` và `URI`. Cách này có thể phù hợp khi provider hỗ trợ tham chiếu media bằng URL:
+`Media` also has a constructor that accepts a `MimeType` and a `URI`. This can be suitable when the provider supports referencing media by URL:
 
 ```java
 import java.net.URI;
@@ -171,21 +171,21 @@ Media media = new Media(
 );
 ```
 
-URI tham chiếu đến tài nguyên, không phải nội dung file đã được ứng dụng đọc vào bộ nhớ. Khả năng sử dụng URI phụ thuộc provider: có adapter gửi URL cho dịch vụ AI, có adapter hoặc endpoint yêu cầu dữ liệu thô.
+A URI references a resource rather than file content already read into memory by the application. URI usability depends on the provider: some adapters pass the URL to the AI service, while other adapters or endpoints require raw data.
 
-Nếu dùng URL, hãy bảo đảm provider có thể truy cập tài nguyên. URL nội bộ như `localhost`, đường dẫn filesystem trên máy ứng dụng hoặc URL chỉ truy cập được trong mạng riêng thường không thể được dịch vụ cloud tải về.
+If using a URL, ensure the provider can access the resource. Internal URLs like `localhost`, filesystem paths on the application host, or URLs only reachable within a private network usually cannot be downloaded by a cloud service.
 
-Không đưa URL do người dùng cung cấp trực tiếp vào request mà không kiểm tra. Nếu ứng dụng tự tải nội dung từ URL, cần chống SSRF bằng cách giới hạn scheme `https`, allowlist host khi phù hợp, chặn địa chỉ loopback/private/link-local, kiểm soát redirect, timeout và kích thước tải.
+Do not pass user-supplied URLs directly into requests without validation. If the application fetches content from a URL itself, mitigate SSRF by restricting to the `https` scheme, allowlisting hosts where appropriate, blocking loopback/private/link-local addresses, and controlling redirects, timeouts, and download size.
 
-## 6. Gắn media vào UserMessage
+## 6. Attaching media to a UserMessage
 
-Trong chat, media đầu vào thường được đính kèm vào `UserMessage`. Cách đơn giản là dùng builder với `.text(...)` và `.media(...)`:
+In chat, input media is usually attached to a `UserMessage`. A simple approach is using the builder with `.text(...)` and `.media(...)`:
 
 ```java
 import org.springframework.ai.chat.messages.UserMessage;
 
 UserMessage userMessage = UserMessage.builder()
-    .text("Hãy mô tả biểu đồ và nêu xu hướng chính.")
+    .text("Describe the chart and highlight the main trend.")
     .media(new Media(
         MimeTypeUtils.IMAGE_PNG,
         new ClassPathResource("/images/sales-chart.png")
@@ -193,9 +193,9 @@ UserMessage userMessage = UserMessage.builder()
     .build();
 ```
 
-Cách viết này tạo message gồm phần text và media. Với builder tiện ích `.text(...).media(...)`, text được đặt trước media.
+This creates a message containing a text part and media. With the convenience `.text(...).media(...)` builder calls, the text is placed before the media.
 
-Có thể tạo `Prompt` và gọi `ChatModel`:
+You can create a `Prompt` and call `ChatModel`:
 
 ```java
 import org.springframework.ai.chat.model.ChatModel;
@@ -206,11 +206,11 @@ ChatResponse response = chatModel.call(new Prompt(userMessage));
 String answer = response.getResult().getOutput().getText();
 ```
 
-Model cần hỗ trợ modality tương ứng. Nếu model chỉ nhận text, việc tạo `Media` thành công ở phía Java không làm model tự hiểu được nội dung ảnh hoặc audio.
+The model must support the corresponding modality. If the model only accepts text, successfully constructing `Media` in Java will not make the model understand image or audio content.
 
-## 7. Điều khiển thứ tự TextPart và MediaPart
+## 7. Controlling the order of TextPart and MediaPart
 
-Từ Spring AI 2.1.0, `UserMessage` lưu nội dung dưới dạng danh sách `MessagePart` có thứ tự. Khi cần xen kẽ text và media, hãy thêm từng part theo đúng thứ tự:
+Starting in Spring AI 2.1.0, `UserMessage` stores its content as an ordered list of `MessagePart` instances. When you need to interleave text and media, add each part in the exact desired order:
 
 ```java
 import org.springframework.ai.chat.messages.UserMessage;
@@ -218,23 +218,23 @@ import org.springframework.ai.chat.messages.part.MediaPart;
 import org.springframework.ai.chat.messages.part.TextPart;
 
 UserMessage userMessage = UserMessage.builder()
-    .part(TextPart.of("Đây là biểu đồ doanh thu quý I: "))
+    .part(TextPart.of("Here is the Q1 revenue chart: "))
     .part(MediaPart.of(new Media(
         MimeTypeUtils.IMAGE_PNG,
         new ClassPathResource("/images/q1.png")
     )))
-    .part(TextPart.of(" Còn đây là biểu đồ quý II: "))
+    .part(TextPart.of(" And here is the Q2 chart: "))
     .part(MediaPart.of(new Media(
         MimeTypeUtils.IMAGE_PNG,
         new ClassPathResource("/images/q2.png")
     )))
-    .part(TextPart.of("Hãy so sánh hai giai đoạn."))
+    .part(TextPart.of("Please compare the two periods."))
     .build();
 ```
 
-Thứ tự part là thứ tự nội dung được gửi tới model. Điều này quan trọng khi văn bản tham chiếu đến một ảnh hoặc tài liệu cụ thể.
+Part order is the order in which content is sent to the model. This matters when the text refers to a specific image or document.
 
-Có thể truyền message đã tạo vào `ChatClient` bằng `.messages(userMessage)`:
+You can pass the built message into `ChatClient` using `.messages(userMessage)`:
 
 ```java
 String answer = chatClient.prompt()
@@ -243,16 +243,16 @@ String answer = chatClient.prompt()
     .content();
 ```
 
-`ChatClient` không có `part(...)` trên user spec. Khi cần xen kẽ nhiều phần text/media, hãy xây dựng `UserMessage` bằng `MediaPart` và `TextPart`, sau đó truyền qua `.messages(...)`.
+`ChatClient` does not have `part(...)` on the user spec. When you need to interleave multiple text/media sections, build a `UserMessage` with `MediaPart` and `TextPart`, then pass it via `.messages(...)`.
 
-## 8. Dùng media qua ChatClient fluent API
+## 8. Using media through the ChatClient fluent API
 
-Với trường hợp chỉ cần text trước media, `ChatClient` có API ngắn gọn:
+When you only need text before media, `ChatClient` provides a concise API:
 
 ```java
 String answer = chatClient.prompt()
     .user(user -> user
-        .text("Mô tả sản phẩm trong ảnh và đọc nhãn nếu nhìn thấy.")
+        .text("Describe the product in the image and read the label if visible.")
         .media(
             MimeTypeUtils.IMAGE_PNG,
             new ClassPathResource("/images/product.png")
@@ -261,15 +261,15 @@ String answer = chatClient.prompt()
     .content();
 ```
 
-Cách này phù hợp cho một user message gồm văn bản và một media. Nếu cần nhiều media hoặc muốn đặt media giữa các đoạn text, hãy tạo `UserMessage` với ordered parts như phần trước.
+This works well for a single user message containing text and one media item. If you need multiple media items or want to place media between text segments, build a `UserMessage` with ordered parts as shown in the previous section.
 
-## 9. Gắn nhiều media vào cùng message
+## 9. Attaching multiple media items to the same message
 
-Một message có thể chứa nhiều ảnh hoặc các loại media khác nhau nếu provider và model hỗ trợ. Ví dụ so sánh hai ảnh:
+A message can contain multiple images or different media types if supported by the provider and model. Example comparing two images:
 
 ```java
 UserMessage comparison = UserMessage.builder()
-    .part(TextPart.of("So sánh sản phẩm trong hai ảnh sau:"))
+    .part(TextPart.of("Compare the products in the following two images:"))
     .part(MediaPart.of(new Media(
         MimeTypeUtils.IMAGE_PNG,
         new ClassPathResource("/images/product-a.png")
@@ -286,13 +286,13 @@ String answer = chatClient.prompt()
     .content();
 ```
 
-Nếu trộn nhiều modality, hãy viết prompt chỉ rõ vai trò từng media và thứ tự liên quan. Không giả định provider hỗ trợ mọi tổ hợp, ví dụ ảnh cộng video cộng audio trong một request.
+If mixing multiple modalities, write the prompt to specify each media item's role and its relative order. Do not assume the provider supports every combination, such as image plus video plus audio in a single request.
 
-## 10. Dùng Media cho PDF và audio
+## 10. Using Media for PDF and audio
 
-Cách biểu diễn `Media` không giới hạn ở ảnh. Có thể tạo media cho tài liệu hoặc audio bằng MIME type phù hợp, nếu chat model và provider chấp nhận định dạng đó.
+Representing `Media` is not limited to images. You can create media for documents or audio using the appropriate MIME type, provided the chat model and provider accept that format.
 
-Ví dụ minh họa PDF:
+Illustrative PDF example:
 
 ```java
 import org.springframework.util.MimeTypeUtils;
@@ -304,12 +304,12 @@ Media pdfMedia = new Media(
 );
 
 UserMessage message = UserMessage.builder()
-    .text("Tóm tắt các điều khoản chính trong tài liệu.")
+    .text("Summarize the key terms in the document.")
     .media(pdfMedia)
     .build();
 ```
 
-Ví dụ minh họa audio:
+Illustrative audio example:
 
 ```java
 Resource audio = new ClassPathResource("/audio/meeting.mp3");
@@ -319,16 +319,16 @@ Media audioMedia = new Media(
 );
 
 UserMessage message = UserMessage.builder()
-    .text("Tóm tắt nội dung cuộc họp trong bản ghi âm này.")
+    .text("Summarize the meeting content in this audio recording.")
     .media(audioMedia)
     .build();
 ```
 
-Đây là cách tạo message ở tầng Spring AI. Việc request thực sự chạy được còn phụ thuộc endpoint/model hỗ trợ PDF hoặc audio input. Một số tác vụ audio có thể cần API chuyên biệt như speech-to-text thay vì chat model đa phương thức.
+This is how messages are constructed at the Spring AI layer. Whether the request actually runs still depends on the endpoint/model supporting PDF or audio input. Some audio tasks may require a dedicated API such as speech-to-text rather than a multimodal chat model.
 
-## 11. Nhận biết media trong message
+## 11. Inspecting media in a message
 
-`UserMessage` cung cấp `getParts()` để đọc toàn bộ nội dung theo thứ tự và `getMedia()` để lấy các media part. `getText()` là góc nhìn tiện ích về phần văn bản.
+`UserMessage` provides `getParts()` to read all content in order and `getMedia()` to retrieve media parts. `getText()` is a convenience view of the text portion.
 
 ```java
 var parts = userMessage.getParts();
@@ -342,71 +342,71 @@ for (Media mediaItem : mediaItems) {
 }
 ```
 
-`getMedia()` là danh sách xem các media part theo thứ tự; không nên sửa danh sách trả về để thêm media. Hãy thêm part thông qua `UserMessage.Builder`.
+`getMedia()` returns a view list of the media parts in order; do not modify the returned list to add media. Add parts through `UserMessage.Builder`.
 
-Nếu cần kiểm tra nội dung, `Media` cung cấp `getData()` và `getDataAsByteArray()`. Hãy tránh log byte array hoặc nội dung media vì chúng có thể chứa dữ liệu cá nhân, bí mật hoặc tài liệu nội bộ.
+If you need to inspect the content, `Media` provides `getData()` and `getDataAsByteArray()`. Avoid logging byte arrays or media content because they may contain personal data, secrets, or internal documents.
 
-## 12. Xử lý file upload an toàn trước khi tạo Media
+## 12. Safely handling uploaded files before creating Media
 
-MIME type do trình duyệt hoặc client gửi lên không đáng tin cậy. Tên file và phần mở rộng cũng có thể bị giả mạo. Trước khi tạo `Media`, ứng dụng nên:
+MIME types sent by browsers or clients are untrusted. Filenames and extensions can also be spoofed. Before creating `Media`, the application should:
 
-1. Giới hạn kích thước file và số lượng file trong một request.
-2. Kiểm tra MIME type theo allowlist của nghiệp vụ và provider.
-3. Kiểm tra chữ ký nội dung (magic bytes) hoặc dùng thư viện nhận diện định dạng phù hợp.
-4. Quét malware khi quy trình dữ liệu yêu cầu.
-5. Từ chối file hỏng, mã hóa không hỗ trợ hoặc nội dung vượt giới hạn.
-6. Dùng tên media trung tính; không chuyển nguyên tên file do người dùng kiểm soát thành chỉ dẫn cho model.
-7. Kiểm soát quyền truy cập tới file trước khi đưa nó vào prompt.
+1. Limit file size and the number of files in a single request.
+2. Validate the MIME type against a business and provider allowlist.
+3. Check content signatures (magic bytes) or use an appropriate format detection library.
+4. Scan for malware when required by the data pipeline.
+5. Reject corrupted files, unsupported encodings, or content exceeding limits.
+6. Use neutral media names; do not pass raw user-controlled filenames as instructions to the model.
+7. Verify access permissions to the file before including it in the prompt.
 
-Ví dụ, một ảnh hóa đơn có thể chứa tên, địa chỉ và số tài khoản. Chỉ gửi những dữ liệu người dùng hiện tại được phép xử lý, và chỉ lưu nội dung theo chính sách retention của ứng dụng.
+For example, an invoice image may contain names, addresses, and account numbers. Send only the data the current user is authorized to process, and retain content only according to the application's retention policy.
 
-### 12.1. Kiểm soát URL và URI
+### 12.1. Controlling URLs and URIs
 
-Nếu nhận URL từ người dùng, không tải tùy ý mọi địa chỉ. Kẻ tấn công có thể cung cấp địa chỉ metadata service, localhost hoặc máy chủ nội bộ. Dùng allowlist host khi có thể, chặn địa chỉ private và link-local, giới hạn redirect và không cho phép scheme không cần thiết.
+If accepting URLs from users, do not fetch arbitrary addresses. An attacker may supply a metadata service address, localhost, or an internal server. Use a host allowlist when possible, block private and link-local addresses, limit redirects, and disallow unnecessary schemes.
 
-Khi dùng `Media.Builder.data(URL)`, Spring AI giữ protocol của URL để lớp phía sau có thể thực hiện kiểm tra bảo mật, ví dụ chặn scheme khác HTTP/HTTPS hoặc địa chỉ nội bộ. Ứng dụng vẫn phải áp dụng chính sách URL trước khi tạo media.
+When using `Media.Builder.data(URL)`, Spring AI preserves the URL protocol so downstream layers can perform security checks, such as blocking non-HTTP/HTTPS schemes or internal addresses. The application must still enforce URL policies before creating the media.
 
-## 13. Giới hạn kích thước và hiệu năng
+## 13. Size limits and performance
 
-Media có thể làm request lớn hơn đáng kể so với text prompt. Ảnh độ phân giải cao, audio dài hoặc PDF nhiều trang có thể làm tăng thời gian xử lý, token usage và chi phí.
+Media can make requests significantly larger than text prompts. High-resolution images, long audio files, or multi-page PDFs can increase processing time, token usage, and cost.
 
-Một số cách giảm tải:
+Ways to reduce load:
 
-- Resize ảnh về độ phân giải phù hợp với tác vụ.
-- Nén ảnh khi không ảnh hưởng tới chi tiết cần nhận diện.
-- Cắt audio theo đoạn có ý nghĩa hoặc dùng speech-to-text trước.
-- Chỉ chọn trang PDF liên quan thay vì gửi toàn bộ tài liệu.
-- Giới hạn số media và tổng kích thước request.
-- Lưu file ở object storage và dùng URI có thời hạn ngắn nếu provider hỗ trợ URL.
-- Theo dõi latency, lỗi upload, token usage và kích thước payload.
+- Resize images to a resolution appropriate for the task.
+- Compress images when it does not degrade details needed for recognition.
+- Segment audio into meaningful chunks or run speech-to-text first.
+- Select only relevant PDF pages instead of sending the entire document.
+- Limit the media count and total request payload size.
+- Store files in object storage and use short-lived URIs if the provider supports URLs.
+- Monitor latency, upload errors, token usage, and payload sizes.
 
-Không nên đọc mọi file lớn vào `byte[]` nếu có thể xử lý bằng Resource hoặc URL được kiểm soát. Ngược lại, với file nhỏ cần gửi lặp lại, `ByteArrayResource` có thể đơn giản và dễ đọc lại.
+Avoid reading every large file into `byte[]` if it can be handled with a Resource or controlled URL. Conversely, for small files that need to be sent repeatedly, `ByteArrayResource` can be simple and easy to re-read.
 
-## 14. Những lỗi thường gặp
+## 14. Common errors
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Provider báo unsupported media type | MIME type hoặc modality không được endpoint hỗ trợ | Đối chiếu MIME type và model support matrix |
-| Model không nhận ra ảnh | Chọn model chỉ hỗ trợ text | Chọn model vision/multimodal tương thích |
-| File đọc thất bại | Resource không tồn tại hoặc stream đã bị tiêu thụ | Kiểm tra Resource và dùng nguồn có thể đọc lại |
-| Nội dung bị hiểu sai định dạng | MIME type không khớp nội dung thực | Kiểm tra chữ ký file và MIME type trước khi tạo Media |
-| URL media không truy cập được | Provider không thể truy cập URL hoặc URL hết hạn | Dùng URL công khai có thời hạn phù hợp hoặc gửi Resource bytes |
-| Request quá lớn hoặc timeout | File lớn, audio dài hoặc nhiều media | Resize, nén, chia đoạn và giới hạn payload |
-| Text tham chiếu nhầm ảnh | Các part được thêm không đúng thứ tự | Dùng `TextPart` và `MediaPart` theo đúng trình tự mong muốn |
-| Nội dung media bị lộ trong log | Log toàn bộ message hoặc byte array | Chỉ log metadata cần thiết và che thông tin nhạy cảm |
+| Provider reports unsupported media type | MIME type or modality is not supported by the endpoint | Check the MIME type against the model support matrix |
+| Model does not recognize image | Selected a text-only model | Choose a compatible vision/multimodal model |
+| File read failure | Resource does not exist or stream was already consumed | Check the Resource and use a re-readable source |
+| Content misinterpreted as wrong format | MIME type does not match actual content | Check file magic bytes and MIME type before creating Media |
+| Media URL unreachable | Provider cannot access the URL or URL expired | Use a public URL with an appropriate TTL or send Resource bytes |
+| Request too large or times out | Large file, long audio, or too many media items | Resize, compress, split, and limit payload size |
+| Text references the wrong image | Parts were added in the wrong order | Use `TextPart` and `MediaPart` in the exact intended order |
+| Media content exposed in logs | Logging full messages or byte arrays | Log only necessary metadata and redact sensitive data |
 
-## 15. Kiểm thử message chứa media
+## 15. Testing messages containing media
 
-Có thể kiểm tra cấu trúc message mà không gọi model thật. Những điều nên xác minh:
+You can test message structure without calling a real model. What to verify:
 
-- `UserMessage` chứa đúng số lượng part.
-- Text và media xuất hiện theo thứ tự dự kiến.
-- MIME type của mỗi media chính xác.
-- Resource có thể đọc và có dữ liệu.
-- Trường hợp Resource không tồn tại hoặc rỗng được xử lý rõ ràng.
-- File sai MIME type hoặc vượt kích thước bị từ chối trước khi gọi model.
+- `UserMessage` contains the expected number of parts.
+- Text and media appear in the expected order.
+- Each media item's MIME type is accurate.
+- The Resource is readable and non-empty.
+- Missing or empty Resources are handled explicitly.
+- Files with invalid MIME types or oversized payloads are rejected before calling the model.
 
-Ví dụ kiểm tra media được tạo từ byte array:
+Example testing media created from a byte array:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -432,24 +432,24 @@ class MediaMessageTest {
 }
 ```
 
-Mảng byte trong test chỉ là dữ liệu giả để kiểm tra mapping; đây không phải file PNG thực. Integration test với provider cần một file hợp lệ và model có hỗ trợ modality đó.
+The byte array in this test is only dummy data to verify mapping; it is not a real PNG file. Integration tests against a provider require a valid file and a model that supports that modality.
 
-## 16. Tự kiểm tra kiến thức
+## 16. Knowledge self-check
 
-1. `Media`, MIME type và `Resource` giải quyết ba trách nhiệm khác nhau nào?
-2. Vì sao phần mở rộng `.png` không đủ để xác nhận dữ liệu là PNG?
-3. Khi nào nên dùng `ClassPathResource`, `FileSystemResource` và `ByteArrayResource`?
-4. Khác biệt giữa truyền `Resource` và truyền `URI` là gì?
-5. Vì sao thứ tự `TextPart` và `MediaPart` có thể ảnh hưởng cách model hiểu prompt?
-6. Khi nào nên dùng `.messages(userMessage)` thay vì `.user(...)` của ChatClient?
-7. Vì sao không nên dùng `InputStreamResource` một cách tùy tiện trong luồng có retry?
-8. Những kiểm tra bảo mật nào cần thực hiện trước khi tạo `Media` từ file upload hoặc URL?
+1. Which three distinct responsibilities do `Media`, MIME type, and `Resource` address?
+2. Why is a `.png` file extension insufficient to confirm that data is PNG?
+3. When should you use `ClassPathResource`, `FileSystemResource`, and `ByteArrayResource`?
+4. What is the difference between passing a `Resource` and passing a `URI`?
+5. Why can the order of `TextPart` and `MediaPart` affect how the model understands a prompt?
+6. When should you use `.messages(userMessage)` instead of ChatClient's `.user(...)`?
+7. Why should `InputStreamResource` not be used indiscriminately in flows with retries?
+8. What security checks are needed before creating `Media` from an uploaded file or URL?
 
-## Kết luận
+## Conclusion
 
-`Media` gắn dữ liệu đa phương thức vào message; MIME type mô tả định dạng; `Resource` hoặc `URI` xác định cách ứng dụng cung cấp nội dung. Dùng `UserMessage` để kết hợp text và media, dùng `TextPart`/`MediaPart` khi cần kiểm soát thứ tự, và truyền message vào `Prompt` hoặc `ChatClient`. MIME type phải khớp dữ liệu thực, Resource phải đọc được, còn provider/model phải hỗ trợ modality tương ứng. Trước khi gửi, hãy giới hạn kích thước, xác thực nội dung, kiểm soát URL và bảo vệ dữ liệu nhạy cảm.
+`Media` attaches multimodal data to a message; the MIME type describes the format; and `Resource` or `URI` defines how the application supplies the content. Use `UserMessage` to combine text and media, use `TextPart`/`MediaPart` when you need to control ordering, and pass the message into `Prompt` or `ChatClient`. The MIME type must match the actual data, the Resource must be readable, and the provider/model must support the corresponding modality. Before sending, enforce size limits, validate content, control URLs, and protect sensitive data.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI 2.1.0 – Multimodality API](https://docs.spring.io/spring-ai/reference/api/multimodality.html)
 - [Spring AI 2.1.0 – Media API](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/content/Media.html)

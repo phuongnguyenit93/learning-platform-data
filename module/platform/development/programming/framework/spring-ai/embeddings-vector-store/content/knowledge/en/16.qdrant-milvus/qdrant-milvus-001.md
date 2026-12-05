@@ -1,41 +1,41 @@
-# Mô hình collection và sự khác nhau giữa Qdrant với Milvus
+# Collection Model and Differences Between Qdrant and Milvus
 
-Qdrant và Milvus đều tổ chức dữ liệu tìm kiếm vector theo collection, nhưng cấu trúc bên trong collection của hai hệ thống khác nhau. Qdrant tập trung vào point: mỗi point có ID, vector và payload metadata tùy chọn. Milvus tổ chức collection theo schema: mỗi entity tuân theo các field đã khai báo, thường gồm primary key, vector field và scalar fields. Sự khác biệt này ảnh hưởng đến cách thiết kế metadata, phân vùng dữ liệu, index, truy vấn và tích hợp với Spring AI.
+Both Qdrant and Milvus organize vector search data into collections, but the internal structure of a collection differs between the two systems. Qdrant centers around points: each point has an ID, vector(s), and optional payload metadata. Milvus organizes collections by schema: each entity conforms to declared fields, typically including a primary key, vector field(s), and scalar fields. This difference affects metadata design, data partitioning, indexing, querying, and Spring AI integration.
 
-Hiểu đúng mô hình collection giúp chọn database phù hợp với cấu trúc dữ liệu và workload. Nếu chỉ nhìn thấy cùng tên collection hoặc cùng API VectorStore, ta dễ cho rằng hai hệ thống có thể thay thế trực tiếp mà không cần thay đổi schema hay cách vận hành. Thực tế, Spring AI thống nhất một phần thao tác ở tầng Java; các khả năng chuyên biệt vẫn phụ thuộc Qdrant hoặc Milvus.
+Understanding the collection model helps you choose the right database for your data structure and workload. If you only see the shared "collection" name or the common VectorStore API, it is easy to assume the two systems can be swapped directly without changing schemas or operations. In practice, Spring AI unifies a subset of operations at the Java layer; specialized capabilities still depend on Qdrant or Milvus.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích collection, point, vector và payload trong Qdrant.
-- Giải thích collection, schema, entity, field, partition, shard và segment trong Milvus.
-- So sánh cách hai hệ thống mô hình hóa vector và metadata.
-- Phân biệt partition, shard và segment trong từng kiến trúc.
-- Hiểu cách index và filter tác động đến tìm kiếm.
-- Cấu hình QdrantVectorStore hoặc MilvusVectorStore trong Spring AI.
-- Chọn mô hình phù hợp với dữ liệu, truy vấn và yêu cầu vận hành.
+- Explain collections, points, vectors, and payloads in Qdrant.
+- Explain collections, schemas, entities, fields, partitions, shards, and segments in Milvus.
+- Compare how the two systems model vectors and metadata.
+- Distinguish partitions, shards, and segments in each architecture.
+- Understand how indexes and filters affect search.
+- Configure QdrantVectorStore or MilvusVectorStore in Spring AI.
+- Choose the model that fits your data, queries, and operational requirements.
 
-## 1. Collection là đơn vị tổ chức dữ liệu tìm kiếm
+## 1. Collection as the Unit of Search Data Organization
 
-Collection là một nhóm dữ liệu mà ứng dụng truy vấn bằng vector similarity search. Collection thường xác định hoặc ràng buộc cấu hình vector, metric, schema và cách dữ liệu được phân phối.
+A collection is a group of data that an application queries via vector similarity search. A collection typically defines or constrains vector configuration, distance metrics, schema, and how data is distributed.
 
-Một ứng dụng quản lý tri thức có thể tạo collection knowledge_articles để lưu các chunk tài liệu. Mỗi chunk cần có:
+A knowledge management application might create a knowledge_articles collection to store document chunks. Each chunk needs:
 
-- Nội dung văn bản.
-- Vector embedding được tạo từ nội dung.
-- ID ổn định để cập nhật hoặc xóa.
-- Metadata như tenant, source, loại tài liệu, phiên bản và quyền truy cập.
+- Text content.
+- An embedding vector generated from the content.
+- A stable ID for updates or deletions.
+- Metadata such as tenant, source, document type, version, and access permissions.
 
-Qdrant và Milvus đều có thể lưu những thông tin này. Điểm khác biệt nằm ở cách mô tả bản ghi và cách quản lý các thuộc tính.
+Both Qdrant and Milvus can store this information. The difference lies in how records are described and how attributes are managed.
 
 ~~~mermaid
 flowchart TD
     A[Document / chunk] --> B[EmbeddingModel]
     B --> C[Vector]
-    A --> D[ID và metadata]
+    A --> D[ID and metadata]
     C --> E[Vector database]
     D --> E
     E --> F[Similarity search + filter]
-    F --> G[Document kết quả]
+    F --> G[Result documents]
     subgraph Q[Qdrant]
         E1[Collection]
         E2[Point = ID + vector(s) + payload]
@@ -47,25 +47,25 @@ flowchart TD
         M3[Entity = primary key + fields]
         M1 --> M2 --> M3
     end
-    E -. mô hình dữ liệu .-> E1
-    E -. mô hình dữ liệu .-> M1
+    E -. data model .-> E1
+    E -. data model .-> M1
 ~~~
 
-Collection không có cùng một cấu trúc vật lý ở mọi vector database. Khi thiết kế, cần phân biệt khái niệm logic của ứng dụng với cách backend lưu và truy vấn dữ liệu.
+Collections do not share the same physical structure across all vector databases. When designing, distinguish the application's logical concept from how the backend stores and queries data.
 
-## 2. Mô hình dữ liệu của Qdrant
+## 2. Qdrant Data Model
 
-### 2.1. Collection và point
+### 2.1. Collections and Points
 
-Trong Qdrant, collection là tập hợp có tên gồm các point có thể tìm kiếm cùng nhau. Point là đơn vị dữ liệu cơ bản, gồm:
+In Qdrant, a collection is a named set of points that can be searched together. A point is the fundamental data unit, consisting of:
 
-- id: định danh point, có thể là số nguyên không dấu 64-bit hoặc UUID.
-- vector: một hoặc nhiều vector đã được cấu hình trong collection.
-- payload: metadata có cấu trúc, là tùy chọn.
+- id: the point identifier, which can be a 64-bit unsigned integer or a UUID.
+- vector: one or more vectors configured in the collection.
+- payload: structured metadata, which is optional.
 
-Một point đại diện cho một đối tượng tìm kiếm, chẳng hạn một chunk tài liệu, một sản phẩm hoặc một hình ảnh. Qdrant không yêu cầu mỗi point phải chứa toàn bộ nội dung gốc; payload có thể lưu nội dung hoặc chỉ lưu metadata và tham chiếu về nguồn bên ngoài.
+A point represents a searchable object, such as a document chunk, a product, or an image. Qdrant does not require each point to contain the full original content; the payload can store the content directly or store only metadata and a reference to an external source.
 
-Ví dụ point:
+Point example:
 
 ~~~json
 {
@@ -75,16 +75,16 @@ Ví dụ point:
     "tenant_id": "tenant-42",
     "source_id": "policy-001",
     "chunk_index": 3,
-    "content": "Quản trị viên có thể thu hồi quyền truy cập..."
+    "content": "Administrators can revoke access permissions..."
   }
 }
 ~~~
 
-Đây là ví dụ minh họa với vector bốn chiều. Trong ứng dụng thực tế, kích thước vector phải khớp cấu hình collection và EmbeddingModel.
+This is an illustrative example using a four-dimensional vector. In a real application, the vector dimensions must match the collection configuration and the EmbeddingModel.
 
-### 2.2. Cấu hình vector ở cấp collection
+### 2.2. Vector Configuration at the Collection Level
 
-Khi tạo collection, Qdrant xác định cấu hình vector như kích thước và distance metric. Với collection dùng một vector không đặt tên, cấu hình có dạng:
+When creating a collection, Qdrant specifies vector settings such as dimensions and distance metric. For a collection using a single unnamed vector, the configuration looks like:
 
 ~~~json
 {
@@ -95,22 +95,22 @@ Khi tạo collection, Qdrant xác định cấu hình vector như kích thước
 }
 ~~~
 
-Các metric phổ biến gồm:
+Common metrics include:
 
-- Cosine: so sánh hướng vector; thường dùng cho embedding văn bản.
-- Dot: tích vô hướng.
-- Euclid: khoảng cách Euclidean.
-- Manhattan: khoảng cách L1.
+- Cosine: compares vector direction; commonly used for text embeddings.
+- Dot: dot product.
+- Euclid: Euclidean distance.
+- Manhattan: L1 distance.
 
-Các vector trong cùng một vector space phải tuân theo kích thước và metric đã cấu hình. Không ghi vector từ model khác kích thước vào cùng vector field chỉ vì cả hai đều là mảng số.
+Vectors within the same vector space must follow the configured dimensions and metric. Do not write vectors from a model with different dimensions into the same vector field simply because both are number arrays.
 
-### 2.3. Named vectors
+### 2.3. Named Vectors
 
-Qdrant cho phép một point chứa nhiều vector có tên khác nhau. Mỗi named vector có thể có kích thước, metric và loại vector riêng. Ví dụ một point có thể chứa:
+Qdrant allows a single point to contain multiple named vectors. Each named vector can have its own dimensions, metric, and vector type. For example, a point can contain:
 
-- text: dense vector từ nội dung văn bản.
-- image: dense vector từ hình ảnh.
-- text_sparse: sparse vector cho lexical retrieval.
+- text: dense vector from text content.
+- image: dense vector from an image.
+- text_sparse: sparse vector for lexical retrieval.
 
 ~~~json
 {
@@ -130,15 +130,15 @@ Qdrant cho phép một point chứa nhiều vector có tên khác nhau. Mỗi na
 }
 ~~~
 
-Named vectors hữu ích khi một đối tượng có nhiều cách biểu diễn. Ví dụ sản phẩm có vector văn bản và vector hình ảnh nhưng vẫn dùng chung ID và payload mô tả sản phẩm. Qdrant cũng hỗ trợ dense, sparse và multivector; mỗi loại có yêu cầu cấu hình và cách tìm kiếm riêng.
+Named vectors are useful when an object has multiple representations. For instance, a product can have both a text vector and an image vector while sharing the same ID and descriptive payload. Qdrant also supports dense, sparse, and multivector types; each has its own configuration requirements and search behavior.
 
-Khi truy vấn named vector, request cần chỉ rõ vector space sẽ dùng. Nếu collection có nhiều vector nhưng ứng dụng không chỉ định đúng tên vector, truy vấn có thể không chạy theo representation mong muốn.
+When querying a named vector, the request must specify which vector space to use. If a collection has multiple vectors and the application does not specify the right vector name, the query may not run against the intended representation.
 
-### 2.4. Payload và payload index
+### 2.4. Payload and Payload Index
 
-Payload là metadata gắn với point. Payload có thể chứa chuỗi, số, boolean, mảng và object lồng nhau. Ứng dụng dùng payload để lọc, hiển thị hoặc truy vết nguồn.
+A payload is metadata attached to a point. A payload can contain strings, numbers, booleans, arrays, and nested objects. Applications use payloads for filtering, display, or source tracing.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -150,9 +150,9 @@ Ví dụ:
 }
 ~~~
 
-Qdrant cho phép tạo payload index cho từng field được dùng trong filter. Index này giúp tăng tốc lọc và hỗ trợ query planner ước lượng số point thỏa điều kiện. Không cần index tất cả payload field: index làm tăng bộ nhớ, dung lượng lưu trữ và chi phí cập nhật. Ưu tiên field thường được filter và có khả năng thu hẹp tập kết quả đáng kể.
+Qdrant lets you create a payload index for each field used in filters. This index speeds up filtering and helps the query planner estimate how many points match a condition. You do not need to index every payload field: indexes increase memory usage, storage footprint, and update overhead. Prioritize fields that are filtered frequently and significantly narrow the result set.
 
-Ví dụ tạo payload index cho tenant_id:
+Example of creating a payload index for tenant_id:
 
 ~~~json
 {
@@ -161,74 +161,74 @@ Ví dụ tạo payload index cho tenant_id:
 }
 ~~~
 
-Payload filter và payload index là hai khái niệm khác nhau. Filter là điều kiện truy vấn; index là cấu trúc hỗ trợ thực hiện điều kiện đó hiệu quả hơn.
+Payload filters and payload indexes are two distinct concepts. A filter is a query condition; an index is a structure that helps execute that condition more efficiently.
 
-## 3. Mô hình dữ liệu của Milvus
+## 3. Milvus Data Model
 
-### 3.1. Collection và schema
+### 3.1. Collections and Schemas
 
-Milvus tổ chức collection theo schema. Có thể hình dung collection giống một bảng: mỗi entity là một hàng, mỗi field là một cột. Schema định nghĩa các field và kiểu dữ liệu mà entity phải tuân theo.
+Milvus organizes collections by schema. You can think of a collection like a table: each entity is a row, and each field is a column. The schema defines the fields and data types that entities must follow.
 
-Một collection thường có:
+A collection typically has:
 
-- Primary key field để nhận diện entity.
-- Ít nhất một vector field để thực hiện vector search.
-- Scalar fields để lưu metadata như tenant, loại tài liệu, trạng thái hoặc ngày tạo.
-- Có thể có JSON field hoặc dynamic field nếu cần metadata linh hoạt.
+- A primary key field to identify the entity.
+- At least one vector field to perform vector search.
+- Scalar fields to store metadata such as tenant, document type, status, or creation date.
+- Optionally a JSON field or dynamic field if flexible metadata is needed.
 
-Ví dụ schema logic cho một collection tài liệu:
+Example logical schema for a document collection:
 
-| Field | Kiểu dữ liệu | Vai trò |
+| Field | Data Type | Role |
 |---|---|---|
-| id | INT64 hoặc VARCHAR | Primary key |
-| embedding | FLOAT_VECTOR | Vector embedding của chunk |
-| tenant_id | VARCHAR | Phân vùng logic và lọc tenant |
-| source_id | VARCHAR | Tham chiếu tài liệu gốc |
-| chunk_index | INT64 | Vị trí chunk trong tài liệu |
-| status | VARCHAR | Trạng thái tài liệu |
-| content | VARCHAR hoặc TEXT theo phiên bản | Nội dung chunk nếu lưu trong Milvus |
+| id | INT64 or VARCHAR | Primary key |
+| embedding | FLOAT_VECTOR | Chunk embedding vector |
+| tenant_id | VARCHAR | Logical partitioning and tenant filtering |
+| source_id | VARCHAR | Reference to source document |
+| chunk_index | INT64 | Position of chunk in document |
+| status | VARCHAR | Document status |
+| content | VARCHAR or TEXT depending on version | Chunk content if stored in Milvus |
 
-Kiểu field, giới hạn độ dài và khả năng index phải tuân theo phiên bản Milvus đang triển khai. Không nên sao chép schema ví dụ mà bỏ qua giới hạn dữ liệu thực tế.
+Field types, length limits, and indexing capabilities must adhere to the deployed Milvus version. Do not copy an example schema while ignoring real data constraints.
 
-### 3.2. Entity và field
+### 3.2. Entities and Fields
 
-Entity là một bản ghi trong collection. Khác với Qdrant payload linh hoạt, các field schema-defined của Milvus có tên và kiểu dữ liệu được khai báo trước. Mọi entity phải đáp ứng schema khi insert.
+An entity is a record in a collection. Unlike Qdrant's flexible payload, Milvus's schema-defined fields have predeclared names and data types. Every entity must satisfy the schema upon insertion.
 
-Điều này có lợi khi ứng dụng cần dữ liệu có cấu trúc ổn định, kiểu field rõ ràng và scalar index cho các điều kiện lọc thường xuyên. Đổi lại, khi thêm metadata field mới, nhóm phát triển cần xem xét thay đổi schema và quy trình migration.
+This is advantageous when an application needs a stable data structure, explicit field types, and scalar indexes for frequent filter conditions. On the other hand, when adding new metadata fields, the development team needs to consider schema changes and migration processes.
 
-### 3.3. Dynamic field và JSON field
+### 3.3. Dynamic Fields and JSON Fields
 
-Milvus hỗ trợ dynamic field để nhận các thuộc tính không khai báo trong schema. Khi bật, các field chưa định nghĩa được lưu trong một JSON field nội bộ có tên $meta.
+Milvus supports dynamic fields to accept attributes not declared in the schema. When enabled, undefined fields are stored in an internal JSON field named $meta.
 
-Ví dụ schema chỉ khai báo id và embedding, nhưng entity có thêm department và category. Nếu dynamic field được bật, các thuộc tính này có thể được lưu trong $meta.
+For example, suppose a schema only declares id and embedding, but an entity also has department and category. If dynamic fields are enabled, these attributes can be stored in $meta.
 
-Dynamic field phù hợp với metadata tùy chọn hoặc thay đổi theo loại entity. Những field quan trọng, được dùng thường xuyên trong filter, vẫn nên được khai báo rõ trong schema và tạo scalar index khi phù hợp.
+Dynamic fields fit optional metadata or attributes that vary by entity type. Important fields used frequently in filters should still be explicitly declared in the schema and given scalar indexes when appropriate.
 
-JSON field là field được khai báo tường minh trong schema. Nó phù hợp khi một nhóm thuộc tính có cấu trúc lồng nhau. Dynamic field và JSON field không đồng nghĩa: dynamic field tự gom các field chưa khai báo vào $meta, còn JSON field là một field cụ thể do ứng dụng thiết kế.
+A JSON field is a field explicitly declared in the schema. It fits cases where a group of attributes has a nested structure. Dynamic fields and JSON fields are not synonymous: dynamic fields automatically collect undeclared fields into $meta, whereas a JSON field is a specific field designed by the application.
 
-## 4. Partition, shard và segment trong Milvus
+## 4. Partitions, Shards, and Segments in Milvus
 
-Ba khái niệm này phục vụ những mục đích khác nhau và không nên dùng thay thế cho nhau.
+These three concepts serve different purposes and should not be used interchangeably.
 
 ### 4.1. Partition
 
-Partition là một phần dữ liệu thuộc collection, dùng chung schema với collection cha. Ứng dụng có thể giới hạn search/query trong một hoặc nhiều partition để giảm phạm vi tìm kiếm.
+A partition is a subset of data within a collection, sharing the same schema as the parent collection. An application can restrict a search/query to one or more partitions to narrow the search scope.
 
-Milvus tạo partition mặc định _default. Nếu không quản lý partition riêng, entity được ghi vào partition mặc định. Với partition thủ công, ứng dụng có thể chia dữ liệu theo thời gian, khu vực hoặc nhóm nghiệp vụ. Số partition thủ công có giới hạn theo phiên bản; tài liệu hiện hành mô tả tối đa 1.024 partition trong một collection.
+Milvus creates a default _default partition. If you do not manage partitions explicitly, entities are written to the default partition. With manual partitions, an application can split data by time, region, or business group. The number of manual partitions has version-specific limits; current documentation specifies a maximum of 1,024 partitions per collection.
 
-Partition key cho phép chọn một scalar field để Milvus phân phối entity vào các partition dựa trên giá trị field. Khi search có filter theo partition key, Milvus có thể thu hẹp phạm vi partition cần truy vấn. Đây là một lựa chọn cho multi-tenancy, nhưng không thay thế kiểm tra quyền truy cập ở tầng ứng dụng.
+A partition key lets you designate a scalar field so Milvus distributes entities across partitions based on the field's value. When a search filters on the partition key, Milvus can narrow down which partitions need to be queried. This is an option for multi-tenancy, though it does not replace access control checks at the application layer.
 
 ### 4.2. Shard
 
-Shard là lát cắt ngang dùng để phân phối luồng ghi và công việc trên các node. Trong Milvus, shard gắn với data input channel; tăng số shard có thể giúp tận dụng nhiều Streaming Node và tăng khả năng xử lý ghi song song.
+A shard is a horizontal slice used to distribute write streams and work across nodes. In Milvus, a shard is tied to a data input channel; increasing the number of shards can help leverage multiple Streaming Nodes and increase parallel write throughput.
 
-Shard không phải một nhóm dữ liệu mà người dùng chọn để filter như partition. Số shard thường được xác định khi tạo collection dựa trên throughput, dung lượng và topology triển khai.
+A shard is not a data group that users select to filter like a partition. The number of shards is typically determined when creating a collection based on throughput, capacity, and deployment topology.
 
 ### 4.3. Segment
 
-Segment là đơn vị tổ chức dữ liệu bên trong collection. Milvus có growing segment cho dữ liệu đang nhận ghi và sealed segment cho dữ liệu đã được đóng để xử lý lịch sử. Khi growing segment đạt ngưỡng, dữ liệu có thể được flush/seal, index được xây dựng và segment được chuyển giao cho các Query Node để phục vụ truy vấn.
+A segment is the internal data organization unit within a collection. Milvus has growing segments for incoming write data and sealed segments for closed historical data. When a growing segment reaches a threshold, data can be flushed/sealed, indexes are built, and the segment is handed off to Query Nodes to serve queries.
 
-Segment là chi tiết lifecycle và vận hành nội bộ. Ứng dụng thông thường không thiết kế metadata nghiệp vụ dựa trên segment ID.
+Segments are an internal lifecycle and operational detail. Applications normally do not design business metadata around segment IDs.
 
 ~~~mermaid
 flowchart TD
@@ -240,78 +240,78 @@ flowchart TD
     E --> G[Entities]
     F --> H[Growing / Sealed segments]
     G --> I[Growing / Sealed segments]
-    B -. phân phối ingest .-> J[Shards / channels]
+    B -. distributes ingest .-> J[Shards / channels]
 ~~~
 
-Partition giúp tổ chức và giới hạn phạm vi dữ liệu; shard phân phối tải; segment phục vụ lưu trữ, index và truy vấn nội bộ.
+Partitions organize and bound data scope; shards distribute load; segments handle internal storage, indexing, and querying.
 
-## 5. Sharding và replication trong Qdrant
+## 5. Sharding and Replication in Qdrant
 
-Qdrant phân phối point của collection qua các shard. Khi tạo collection, có thể cấu hình shard_number. Trong cluster, shard được phân bố trên các node. Replica là bản sao của shard để tăng khả năng chịu lỗi và có thể hỗ trợ throughput đọc.
+Qdrant distributes a collection's points across shards. When creating a collection, you can configure shard_number. In a cluster, shards are distributed across nodes. A replica is a copy of a shard to improve fault tolerance and potentially support read throughput.
 
-Hai tham số cần phân biệt:
+Two parameters to distinguish:
 
-- shard_number: số shard logic mà collection được chia.
-- replication_factor: số bản sao shard được duy trì trong cluster.
+- shard_number: the number of logical shards into which the collection is divided.
+- replication_factor: the number of shard replicas maintained in the cluster.
 
-Replication factor bằng 1 nghĩa là không có bản sao bổ sung. Tăng replication factor làm tăng dung lượng cần thiết. Hành vi thay đổi replication factor sau khi tạo collection còn phụ thuộc cách triển khai: Qdrant Cloud có cơ chế tự cân bằng/điều chỉnh, trong khi self-hosted có thể cần thao tác shard replica thủ công.
+A replication factor of 1 means no extra replicas. Increasing the replication factor increases required storage capacity. How changing the replication factor after collection creation behaves depends on the deployment: Qdrant Cloud provides automatic rebalancing/adjustment mechanisms, while self-hosted setups may require manual shard replica operations.
 
-Qdrant dùng Raft để đồng bộ topology cluster và cấu trúc collection. Việc bật cluster mode không tự động đồng nghĩa dữ liệu đã được replicate; cần cấu hình và kiểm tra shard placement, replica và trạng thái cluster.
+Qdrant uses Raft to synchronize cluster topology and collection structure. Enabling cluster mode does not automatically mean data is replicated; you must configure and verify shard placement, replicas, and cluster status.
 
-Với multi-tenancy, Qdrant có thể dùng payload filter, tenant payload index hoặc custom shard key. Chỉ nên dùng custom sharding khi đặc tính tenant và truy vấn phù hợp; tạo shard riêng cho quá nhiều tenant nhỏ có thể làm tăng chi phí quản lý.
+For multi-tenancy, Qdrant can use payload filters, tenant payload indexes, or custom shard keys. Only use custom sharding when tenant characteristics and query patterns warrant it; creating dedicated shards for too many small tenants can increase management overhead.
 
-## 6. Index và tìm kiếm trong hai hệ thống
+## 6. Indexing and Search in Both Systems
 
 ### 6.1. Qdrant
 
-Qdrant kết hợp vector index với payload index:
+Qdrant combines vector indexes with payload indexes:
 
-- Vector index như HNSW giúp tìm nearest neighbors.
-- Payload index giúp thực thi filter trên metadata.
-- Sparse vector index phục vụ tìm kiếm sparse.
-- Quantization có thể giảm chi phí lưu trữ và tìm kiếm vector.
+- Vector indexes such as HNSW help find nearest neighbors.
+- Payload indexes help execute filters on metadata.
+- Sparse vector indexes serve sparse search.
+- Quantization can reduce vector storage and search costs.
 
-Một collection không nhất thiết lập chỉ mục mọi point ngay lập tức. Optimizer có thể tạo index segment khi dữ liệu đạt ngưỡng. Vì vậy, một số count như points_count và indexed_vectors_count là số liệu nội bộ mang tính xấp xỉ và không nên dùng thay cho count API chính xác.
+A collection does not necessarily index every point immediately. The optimizer may create segment indexes once data reaches a threshold. Consequently, certain counts such as points_count and indexed_vectors_count are approximate internal metrics and should not be used in place of an exact count API.
 
 ### 6.2. Milvus
 
-Milvus cho phép tạo vector index theo loại vector và metric. Các loại index phổ biến gồm FLAT, IVF_FLAT, IVF_SQ8, IVF_PQ, HNSW và DISKANN, tùy phiên bản và loại vector. Milvus cũng hỗ trợ scalar index để tăng tốc filter trên field không phải vector.
+Milvus lets you create vector indexes by vector type and metric. Common index types include FLAT, IVF_FLAT, IVF_SQ8, IVF_PQ, HNSW, and DISKANN, depending on the version and vector type. Milvus also supports scalar indexes to speed up filtering on non-vector fields.
 
-Sau khi tạo index, collection/partition cần được load theo cơ chế của Milvus trước khi search. Việc load và phân phối segment ảnh hưởng bộ nhớ, tài nguyên query node và độ trễ truy vấn. Cần đưa index build, load/release và compaction vào kế hoạch vận hành.
+After creating an index, the collection/partition must be loaded according to Milvus's mechanism before searching. Loading and distributing segments affect memory, query node resources, and query latency. Index builds, load/release, and compaction must be part of your operational plan.
 
-### 6.3. Filter
+### 6.3. Filters
 
-Qdrant dùng payload filter trên các key trong payload. Milvus dùng filter expression trên scalar field, JSON field hoặc dynamic field. Hai cú pháp filter không giống nhau và semantics của một số kiểu dữ liệu có thể khác.
+Qdrant uses payload filters on keys in the payload. Milvus uses filter expressions on scalar fields, JSON fields, or dynamic fields. The two filter syntaxes are not identical, and the semantics of certain data types may differ.
 
-Ví dụ điều kiện logic:
+Example logical condition:
 
     tenant_id = 'tenant-42' AND status = 'published'
 
-Trong Qdrant, điều kiện được biểu diễn bằng filter object với các clause như must, should, must_not. Trong Milvus, điều kiện thường được biểu diễn bằng expression trên field, ví dụ tenant_id == "tenant-42" and status == "published".
+In Qdrant, the condition is represented by a filter object with clauses such as must, should, and must_not. In Milvus, the condition is typically represented by a field expression, such as tenant_id == "tenant-42" and status == "published".
 
-Không nối trực tiếp input người dùng vào filter string. Tenant và quyền truy cập phải lấy từ security context đã xác thực ở server.
+Never concatenate user input directly into a filter string. Tenant and access permissions must come from an authenticated server-side security context.
 
-## 7. So sánh mô hình collection
+## 7. Comparing Collection Models
 
-| Khía cạnh | Qdrant | Milvus |
+| Aspect | Qdrant | Milvus |
 |---|---|---|
-| Đơn vị dữ liệu | Point | Entity |
-| Cấu trúc bản ghi | ID + vector(s) + payload tùy chọn | Primary key + fields theo schema |
-| Metadata | Payload linh hoạt, có thể lồng nhau | Scalar fields, JSON field hoặc dynamic $meta |
-| Vector | Một hoặc nhiều named vectors; dense, sparse, multivector | Một hoặc nhiều vector fields được khai báo trong schema |
-| Metric | Cấu hình theo vector space | Chọn metric phù hợp với vector field/index |
-| Phân vùng logic | Collection, payload filter, tenant index hoặc shard key | Partition và partition key |
-| Phân phối dữ liệu | Collection shards và shard replicas | Shards/data channels, partitions và segments |
-| Index metadata | Payload index theo field | Scalar index và JSON indexing tùy field |
-| Index vector | HNSW, sparse index và quantization | FLAT, IVF, HNSW, DISKANN và loại khác tùy phiên bản |
-| Trạng thái truy vấn | Tìm kiếm trên collection, filter theo payload | Collection/partition cần load; consistency level có thể điều chỉnh |
-| Tính linh hoạt schema | Payload linh hoạt, vector schema khai báo ở collection | Schema-first, có dynamic field cho metadata thay đổi |
+| Data unit | Point | Entity |
+| Record structure | ID + vector(s) + optional payload | Primary key + schema-defined fields |
+| Metadata | Flexible payload, supports nesting | Scalar fields, JSON field, or dynamic $meta |
+| Vectors | One or more named vectors; dense, sparse, multivector | One or more vector fields declared in schema |
+| Metric | Configured per vector space | Chosen to match vector field/index |
+| Logical partitioning | Collection, payload filter, tenant index, or shard key | Partition and partition key |
+| Data distribution | Collection shards and shard replicas | Shards/data channels, partitions, and segments |
+| Metadata indexing | Per-field payload index | Scalar index and JSON indexing depending on field |
+| Vector indexing | HNSW, sparse index, and quantization | FLAT, IVF, HNSW, DISKANN, and others depending on version |
+| Query state | Search across collection, filter by payload | Collection/partition must be loaded; adjustable consistency level |
+| Schema flexibility | Flexible payload, vector schema declared at collection level | Schema-first, with dynamic fields for changing metadata |
 
-Hai hệ thống đều có thể phục vụ semantic search và hybrid retrieval. Bảng so sánh mô tả mô hình khái niệm; khả năng cụ thể còn phụ thuộc phiên bản server, client và Spring AI integration.
+Both systems can serve semantic search and hybrid retrieval. The comparison table describes conceptual models; specific capabilities also depend on the server version, client, and Spring AI integration.
 
-## 8. Ví dụ cấu hình Spring AI với Qdrant
+## 8. Spring AI Configuration Example with Qdrant
 
-Spring AI cung cấp starter riêng cho Qdrant:
+Spring AI provides a dedicated starter for Qdrant:
 
 ~~~xml
 <dependency>
@@ -320,7 +320,7 @@ Spring AI cung cấp starter riêng cho Qdrant:
 </dependency>
 ~~~
 
-Ví dụ cấu hình:
+Configuration example:
 
 ~~~yaml
 spring:
@@ -333,13 +333,13 @@ spring:
         initialize-schema: false
 ~~~
 
-Port 6334 là cổng gRPC thường dùng trong cấu hình Qdrant. Hãy kiểm tra endpoint và TLS theo môi trường triển khai. Nên tạo collection trước với dimensions, metric và named vectors phù hợp. Nếu collection chưa tồn tại, QdrantVectorStore có thể thử tạo collection dựa trên cấu hình dimensions hoặc EmbeddingModel; mặc định similarity được dùng trong hướng dẫn Spring AI là Cosine.
+Port 6334 is the gRPC port commonly used in Qdrant configurations. Verify the endpoint and TLS settings according to your deployment environment. You should create the collection in advance with appropriate dimensions, metric, and named vectors. If the collection does not exist yet, QdrantVectorStore may attempt to create it based on configured dimensions or the EmbeddingModel; the default similarity used in Spring AI guides is Cosine.
 
-Schema initialization của Spring AI phải được bật tường minh nếu muốn integration tạo collection. Trong production, nên quản lý collection bằng migration/deployment step riêng để kiểm soát vector configuration và payload index.
+Spring AI's schema initialization must be enabled explicitly if you want the integration to create the collection. In production, manage collections via a separate migration/deployment step to control vector configuration and payload indexes.
 
-## 9. Ví dụ cấu hình Spring AI với Milvus
+## 9. Spring AI Configuration Example with Milvus
 
-Spring AI cung cấp starter riêng cho Milvus:
+Spring AI provides a dedicated starter for Milvus:
 
 ~~~xml
 <dependency>
@@ -348,7 +348,7 @@ Spring AI cung cấp starter riêng cho Milvus:
 </dependency>
 ~~~
 
-Ví dụ cấu hình:
+Configuration example:
 
 ~~~yaml
 spring:
@@ -367,13 +367,13 @@ spring:
         initializeSchema: false
 ~~~
 
-Port 19530 là cổng gRPC thường dùng của Milvus. embeddingDimension phải khớp EmbeddingModel và vector field trong schema. indexType và metricType phải tương thích với phiên bản Milvus, kiểu vector và mục tiêu truy vấn.
+Port 19530 is Milvus's commonly used gRPC port. embeddingDimension must match the EmbeddingModel and the vector field in the schema. indexType and metricType must be compatible with the Milvus version, vector type, and query goals.
 
-Schema initialization cũng phải được bật tường minh. Nếu collection có schema tùy chỉnh với scalar field, partition hoặc nhiều vector field, hãy tạo và quản lý schema bằng native Milvus client hoặc quy trình triển khai phù hợp rồi cấu hình Spring AI trỏ đúng collection.
+Schema initialization must also be enabled explicitly. If a collection has a custom schema with scalar fields, partitions, or multiple vector fields, create and manage the schema using the native Milvus client or an appropriate deployment process, then configure Spring AI to point to that collection.
 
-## 10. Cùng một VectorStore API, khác backend capabilities
+## 10. Same VectorStore API, Different Backend Capabilities
 
-Ở tầng Java, cả hai integration đều cung cấp VectorStore. Ứng dụng có thể dùng chung các thao tác cơ bản:
+At the Java layer, both integrations provide a VectorStore. Applications can share common basic operations:
 
 ~~~java
 import java.util.List;
@@ -415,154 +415,154 @@ public class KnowledgeService {
 }
 ~~~
 
-Ví dụ dùng tenant-42 để minh họa. Trong ứng dụng thật, tenant phải lấy từ security context; không hard-code hoặc nhận tenant do client tự khai báo.
+The example uses tenant-42 for illustration. In a real application, the tenant must be retrieved from the security context; never hard-code it or accept a client-declared tenant.
 
-API chung giúp mã nghiệp vụ không phụ thuộc trực tiếp vào request object của database. Tuy nhiên, một VectorStore chung không tự bộc lộ tất cả khả năng native như Qdrant named vector, custom shard key, Milvus partition key, partition load hoặc consistency level.
+The common API keeps business code from depending directly on database-specific request objects. However, a shared VectorStore does not automatically expose every native capability such as Qdrant named vectors, custom shard keys, Milvus partition keys, partition loading, or consistency levels.
 
-Khi cần tính năng riêng, Spring AI integration có thể cung cấp native client thông qua getNativeClient() tùy implementation. Qdrant dùng client gRPC của Qdrant; Milvus dùng MilvusServiceClient. Hãy đặt thao tác native sau một adapter riêng để phần phụ thuộc backend không lan rộng khắp service.
+When specific features are needed, Spring AI integrations may expose the native client via getNativeClient() depending on the implementation. Qdrant uses the Qdrant gRPC client; Milvus uses MilvusServiceClient. Place native operations behind a dedicated adapter so backend dependencies do not spread across services.
 
-Nếu cùng ứng dụng cấu hình cả QdrantVectorStore và MilvusVectorStore, cần đặt tên bean hoặc dùng @Qualifier để tránh inject nhầm hoặc gặp lỗi nhiều bean cùng kiểu VectorStore.
+If the same application configures both QdrantVectorStore and MilvusVectorStore, name the beans or use @Qualifier to avoid injecting the wrong bean or encountering errors from multiple VectorStore beans.
 
-## 11. Chọn collection và phân vùng theo dữ liệu
+## 11. Choosing Collections and Partitioning by Data
 
-Không nên tạo collection riêng cho mọi tài liệu hoặc mọi tenant một cách máy móc. Số collection, partition, shard và index đều có chi phí quản lý.
+Do not mechanically create a separate collection for every document or every tenant. Every collection, partition, shard, and index carries management overhead.
 
-### 11.1. Khi nào tách collection?
+### 11.1. When to Split Collections?
 
-Tách collection khi các tập dữ liệu có khác biệt rõ về:
+Split collections when datasets differ significantly in:
 
-- Embedding model hoặc số chiều.
-- Metric hoặc vector schema.
-- Quyền quản trị và vòng đời dữ liệu.
-- Workload, SLA hoặc chính sách lưu trữ.
-- Khả năng cô lập cần thiết.
+- Embedding model or dimensions.
+- Metric or vector schema.
+- Administrative permissions and data lifecycle.
+- Workload, SLA, or retention policy.
+- Required isolation level.
 
-Nếu chỉ khác một vài metadata như tenant, status hoặc source type, filter hoặc cơ chế multi-tenancy có thể phù hợp hơn việc tạo hàng nghìn collection.
+If datasets only differ in a few metadata attributes like tenant, status, or source type, filters or multi-tenancy mechanisms may be better suited than creating thousands of collections.
 
 ### 11.2. Qdrant
 
-Một collection có thể chứa nhiều point và payload của nhiều tenant. Dùng payload filter và payload index để giới hạn truy vấn. Với workload multi-tenant đặc thù, Qdrant còn có tenant index và custom sharding; cần đánh giá cardinality tenant, mức cô lập và cách triển khai cluster.
+A single collection can hold points and payloads for many tenants. Use payload filters and payload indexes to scope queries. For specialized multi-tenant workloads, Qdrant also offers tenant indexes and custom sharding; evaluate tenant cardinality, isolation levels, and cluster deployment topology.
 
 ### 11.3. Milvus
 
-Một collection có thể dùng scalar field làm partition key để nhóm entity theo tenant hoặc thuộc tính khác. Khi query có điều kiện theo partition key, Milvus có thể thu hẹp phạm vi partition. Partition thủ công hữu ích với tập nhóm nhỏ, ổn định; không tạo partition riêng cho mỗi tenant nếu số tenant có thể tăng rất lớn.
+A collection can use a scalar field as a partition key to group entities by tenant or another attribute. When a query filters by the partition key, Milvus can narrow the partition scope. Manual partitions work well for small, stable groups; do not create a separate partition per tenant if the number of tenants can grow very large.
 
-Partition key là tối ưu hóa phạm vi tìm kiếm. Ứng dụng vẫn phải kiểm tra quyền truy cập và áp dụng filter chính xác.
+A partition key is a search-scope optimization. The application must still verify access permissions and apply exact filters.
 
-## 12. Consistency và khả năng nhìn thấy dữ liệu mới
+## 12. Consistency and Visibility of New Data
 
-Milvus cung cấp các consistency level gồm Strong, Bounded Staleness, Session và Eventually. Mức mặc định hiện hành là Bounded Staleness. Ứng dụng có thể chọn mức phù hợp theo nhu cầu đọc dữ liệu vừa ghi và latency.
+Milvus provides consistency levels including Strong, Bounded Staleness, Session, and Eventually. The current default is Bounded Staleness. Applications can select the appropriate level based on read-your-writes requirements and latency.
 
-- Strong: ưu tiên đọc được dữ liệu mới nhất, thường có chi phí latency cao hơn.
-- Bounded Staleness: chấp nhận một khoảng trễ có giới hạn.
-- Session: cung cấp đảm bảo phù hợp trong phạm vi session.
-- Eventually: ưu tiên hiệu năng và cho phép độ trễ đồng bộ lớn hơn.
+- Strong: prioritizes reading the latest data, usually with higher latency cost.
+- Bounded Staleness: tolerates a bounded staleness window.
+- Session: provides consistent guarantees within a session scope.
+- Eventually: prioritizes performance and allows larger synchronization delays.
 
-Đừng giả định rằng insert xong thì mọi truy vấn trên mọi replica đều nhìn thấy dữ liệu ngay lập tức với cùng semantics. Nếu nghiệp vụ cần read-after-write, hãy xác định consistency level và kiểm thử trên phiên bản Milvus đang dùng.
+Do not assume that once an insert finishes, every query across every replica immediately sees the data with identical semantics. If the business requires read-after-write, specify the consistency level and test it on your Milvus version.
 
-Qdrant có cơ chế WAL, replica và các tham số read/write consistency riêng. Không nên ánh xạ tên consistency của Milvus sang một cấu hình Qdrant tương đương một-một. Cần đọc semantics của từng API và deployment.
+Qdrant has its own WAL, replica, and read/write consistency parameters. Do not map Milvus consistency names one-to-one to an equivalent Qdrant configuration. Read the semantics of each API and deployment.
 
-## 13. Quy trình thiết kế collection
+## 13. Collection Design Workflow
 
-Trước khi tạo collection, hãy thực hiện các bước:
+Before creating a collection, follow these steps:
 
-1. Xác định đơn vị tìm kiếm: tài liệu, chunk, sản phẩm hay đối tượng khác.
-2. Chọn ID ổn định và quy tắc cập nhật/xóa.
-3. Chốt EmbeddingModel, dimensions, loại vector và metric.
-4. Liệt kê metadata cần filter, sort, hiển thị và phân quyền.
-5. Chọn cấu trúc payload của Qdrant hoặc schema fields của Milvus.
-6. Xác định có cần named vectors, nhiều vector fields hoặc sparse vector không.
-7. Chọn collection boundary, partition, shard và replication theo workload.
-8. Chọn vector index và metadata/scalar index.
-9. Tạo collection và kiểm tra schema/index trước khi ingestion quy mô lớn.
-10. Benchmark ingestion, search, filter, update và delete.
-11. Kiểm tra backup, restore, migration và tenant isolation.
+1. Identify the unit of search: document, chunk, product, or another object.
+2. Choose stable IDs and update/delete rules.
+3. Finalize the EmbeddingModel, dimensions, vector type, and metric.
+4. List metadata needed for filtering, sorting, display, and authorization.
+5. Choose Qdrant payload structure or Milvus schema fields.
+6. Determine whether named vectors, multiple vector fields, or sparse vectors are needed.
+7. Choose collection boundaries, partitions, shards, and replication based on workload.
+8. Select vector indexes and metadata/scalar indexes.
+9. Create the collection and verify the schema/indexes before large-scale ingestion.
+10. Benchmark ingestion, search, filtering, updates, and deletes.
+11. Verify backup, restore, migration, and tenant isolation.
 
-Một thay đổi embedding model hoặc dimensions thường cần chiến lược migration. Qdrant có thể dùng named vector mới để chạy song song trong một collection nếu schema phù hợp; Milvus cần thay đổi schema/index hoặc tạo collection mới tùy khả năng version. Không ghi vector mới đè vào field cũ khi dimensions hoặc metric không tương thích.
+A change in embedding model or dimensions usually requires a migration strategy. Qdrant can use a new named vector to run side-by-side within a collection if the schema permits; Milvus requires schema/index changes or creating a new collection depending on version capabilities. Never overwrite an existing field with new vectors when dimensions or metrics are incompatible.
 
-## 14. Đánh giá Qdrant và Milvus theo workload
+## 14. Evaluating Qdrant and Milvus by Workload
 
-Không có một hệ thống thắng trong mọi trường hợp. Hãy chạy benchmark với cùng dữ liệu, model, dimensions, filter và tập query.
+No single system wins in every scenario. Run benchmarks with the same data, model, dimensions, filters, and query set.
 
-| Tiêu chí | Câu hỏi cần đo |
+| Criterion | Questions to Measure |
 |---|---|
-| Ingestion throughput | Bao nhiêu point/entity mỗi giây? |
-| Search latency | p50/p95/p99 với topK thực tế là bao nhiêu? |
-| Recall@K | ANN có tìm được tài liệu liên quan như exact baseline không? |
-| Filter performance | Filter tenant, status, time và kết hợp nhiều field có ảnh hưởng thế nào? |
-| Update/delete | Upsert và xóa point/entity có làm tăng latency hoặc tạo backlog không? |
-| Resource usage | RAM, CPU, disk, network và index size? |
-| Scale-out | Thêm node/shard có cải thiện throughput và latency không? |
-| Operations | Backup, restore, reindex, compaction và upgrade mất bao lâu? |
-| Isolation | Truy vấn của tenant này có thể đọc dữ liệu tenant khác không? |
+| Ingestion throughput | How many points/entities per second? |
+| Search latency | What are p50/p95/p99 with realistic topK? |
+| Recall@K | Does ANN find relevant documents as well as an exact baseline? |
+| Filter performance | How do tenant, status, time, and multi-field filters affect performance? |
+| Update/delete | Do upserts and deletions increase latency or build up a backlog? |
+| Resource usage | RAM, CPU, disk, network, and index size? |
+| Scale-out | Does adding nodes/shards improve throughput and latency? |
+| Operations | How long do backup, restore, reindex, compaction, and upgrades take? |
+| Isolation | Can one tenant's query read another tenant's data? |
 
-Với Qdrant, đo ảnh hưởng của payload index, HNSW, quantization, shard và replica. Với Milvus, đo vector/scalar index, partition key, load state, segment compaction và consistency level. So sánh kết quả cuối cùng theo SLA và chi phí vận hành, không chỉ theo tốc độ truy vấn không filter.
+With Qdrant, measure the impact of payload indexes, HNSW, quantization, shards, and replicas. With Milvus, measure vector/scalar indexes, partition keys, load state, segment compaction, and consistency levels. Compare final results against SLAs and operational costs, not just unfiltered query speed.
 
-## 15. Khi nào nên chọn Qdrant?
+## 15. When to Choose Qdrant?
 
-Qdrant thường phù hợp khi:
+Qdrant is typically a good fit when:
 
-- Mô hình dữ liệu tự nhiên là point với vector và payload.
-- Cần một point có nhiều named vector, dense/sparse hoặc multivector.
-- Metadata linh hoạt và filter payload là trọng tâm.
-- Muốn tổ chức cluster bằng collection shard và shard replica.
-- Ứng dụng cần các khả năng vector search, payload filter và hybrid query của Qdrant.
+- The data model naturally maps to points with vectors and payloads.
+- A single point needs multiple named vectors, dense/sparse, or multivectors.
+- Flexible metadata and payload filtering are central.
+- You want to organize the cluster using collection shards and shard replicas.
+- The application relies on Qdrant's vector search, payload filtering, and hybrid query capabilities.
 
-Hãy kiểm tra số named vector, kích thước payload, payload index và chiến lược shard trước khi tạo collection production.
+Verify the number of named vectors, payload size, payload indexes, and sharding strategy before creating production collections.
 
-## 16. Khi nào nên chọn Milvus?
+## 16. When to Choose Milvus?
 
-Milvus thường phù hợp khi:
+Milvus is typically a good fit when:
 
-- Dữ liệu có schema rõ ràng với primary key, vector field và scalar fields.
-- Cần quản lý partition và partition key để giới hạn phạm vi truy vấn.
-- Muốn kiểm soát vector index, scalar index, load và segment lifecycle.
-- Workload cần kiến trúc phân tách compute/storage và khả năng mở rộng theo các node chuyên trách.
-- Ứng dụng cần lựa chọn consistency level theo yêu cầu đọc/ghi.
+- Data has an explicit schema with primary key, vector field(s), and scalar fields.
+- You need partition and partition key management to bound query scope.
+- You want fine-grained control over vector indexes, scalar indexes, loading, and segment lifecycle.
+- The workload requires a disaggregated compute/storage architecture with independent scaling of specialized nodes.
+- The application needs selectable consistency levels based on read/write requirements.
 
-Hãy thiết kế schema, shard, partition, index và load policy theo workload. Những khái niệm này có ảnh hưởng trực tiếp đến tài nguyên và độ trễ.
+Design schemas, shards, partitions, indexes, and load policies around your workload. These concepts directly impact resource consumption and latency.
 
-## 17. Các lỗi thường gặp
+## 17. Common Pitfalls
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Pitfall | Consequence | Mitigation |
 |---|---|---|
-| Cho rằng collection Qdrant và Milvus giống nhau | Thiết kế schema và migration sai | Phân biệt point/payload với entity/schema |
-| Lưu mọi metadata thành field động | Filter quan trọng khó tối ưu hoặc khó kiểm soát kiểu | Khai báo field thường xuyên dùng trong schema/index |
-| Tạo payload index cho mọi key | Tăng RAM, disk và chi phí ghi | Chỉ index field filter quan trọng |
-| Nhầm partition với shard | Phân vùng dữ liệu không đúng mục tiêu | Partition giới hạn phạm vi; shard phân phối tải |
-| Coi segment là partition do ứng dụng quản lý | Can thiệp sai lifecycle nội bộ | Hiểu growing/sealed segment là cơ chế của Milvus |
-| Dùng nhiều collection cho mọi tenant nhỏ | Tăng số lượng object và chi phí quản trị | Đánh giá payload filter, tenant index hoặc partition key |
-| Không đồng bộ dimensions và metric | Insert/search lỗi hoặc kết quả sai | Khóa embedding profile và vector schema |
-| Tạo index không phù hợp với filter | Search chậm hoặc recall thấp | Benchmark vector index và metadata/scalar index |
-| Quên load collection/partition trong Milvus | Search không sẵn sàng hoặc không trả kết quả | Quản lý load state theo lifecycle |
-| Cho rằng VectorStore API bộc lộ mọi native feature | Không cấu hình được named vector, partition hay consistency | Dùng native client sau adapter |
-| Giả định read-after-write giống nhau | Ứng dụng đọc thiếu dữ liệu mới | Xác minh consistency và replica semantics |
-| Không kiểm thử tenant isolation | Nguy cơ trả dữ liệu sai tenant | Test search, query, update và delete với nhiều tenant |
+| Assuming Qdrant and Milvus collections are identical | Wrong schema and migration design | Distinguish point/payload from entity/schema |
+| Storing all metadata as dynamic fields | Important filters are hard to optimize or type-check | Declare frequently used fields in schema/indexes |
+| Creating payload indexes for every key | Increased RAM, disk, and write overhead | Only index critical filter fields |
+| Confusing partitions with shards | Data partitioning misses its intended goal | Partitions bound scope; shards distribute load |
+| Treating segments as application-managed partitions | Improper interference with internal lifecycle | Understand growing/sealed segments as Milvus internals |
+| Creating separate collections for every small tenant | Proliferation of objects and management overhead | Evaluate payload filters, tenant indexes, or partition keys |
+| Mismatched dimensions and metrics | Insert/search failures or incorrect results | Lock down embedding profiles and vector schemas |
+| Using indexes ill-suited for filters | Slow search or low recall | Benchmark vector and metadata/scalar indexes |
+| Forgetting to load collections/partitions in Milvus | Search unavailable or returns no results | Manage load state as part of the lifecycle |
+| Assuming VectorStore API exposes all native features | Cannot configure named vectors, partitions, or consistency | Use the native client behind an adapter |
+| Assuming identical read-after-write behavior | Application misses newly written data | Verify consistency and replica semantics |
+| Not testing tenant isolation | Risk of leaking data across tenants | Test search, query, update, and delete across tenants |
 
-## Ghi nhớ
+## Key Takeaways
 
-- Qdrant collection là tập point; point có ID, vector hoặc named vectors và payload tùy chọn.
-- Milvus collection được định nghĩa bằng schema; entity có primary key, vector field và scalar fields.
-- Qdrant payload linh hoạt; Milvus dùng scalar/JSON fields hoặc dynamic field $meta.
-- Qdrant named vectors cho phép nhiều vector space trên cùng point; Milvus khai báo vector field trong collection schema.
-- Trong Milvus, partition giới hạn phạm vi dữ liệu, shard phân phối tải ghi và segment là đơn vị lifecycle/index nội bộ.
-- Trong Qdrant, collection shard phân phối point; replication factor điều khiển số bản sao shard.
-- Index vector và metadata/scalar index đều ảnh hưởng đến search và filter.
-- Spring AI cung cấp QdrantVectorStore và MilvusVectorStore với API VectorStore chung, nhưng native features vẫn khác nhau.
-- Chọn backend bằng benchmark cùng workload, đồng thời kiểm tra ingestion, filter, consistency, scale và vận hành.
+- A Qdrant collection is a set of points; a point has an ID, vector or named vectors, and an optional payload.
+- A Milvus collection is defined by a schema; an entity has a primary key, vector field(s), and scalar fields.
+- Qdrant payloads are flexible; Milvus uses scalar/JSON fields or the dynamic $meta field.
+- Qdrant named vectors enable multiple vector spaces on the same point; Milvus declares vector fields in the collection schema.
+- In Milvus, partitions bound data scope, shards distribute write load, and segments are internal lifecycle/index units.
+- In Qdrant, collection shards distribute points; the replication factor controls the number of shard copies.
+- Both vector indexes and metadata/scalar indexes affect search and filtering.
+- Spring AI provides QdrantVectorStore and MilvusVectorStore with a shared VectorStore API, though native features still differ.
+- Choose a backend by benchmarking with the same workload while checking ingestion, filtering, consistency, scaling, and operations.
 
-## Tài liệu tham khảo
+## References
 
-- [Qdrant – Collections](https://qdrant.tech/documentation/manage-data/collections/): collection, vector configuration, named vectors, shard và collection settings.
-- [Qdrant – Points](https://qdrant.tech/documentation/manage-data/points/): point ID, vector, payload và upsert.
-- [Qdrant – Payload](https://qdrant.tech/documentation/manage-data/payload/): metadata payload và filtering.
-- [Qdrant – Indexing](https://qdrant.tech/documentation/manage-data/indexing/): vector index và payload index.
-- [Qdrant – Distributed Deployment](https://qdrant.tech/documentation/distributed_deployment/): shard, replication factor và cluster.
-- [Milvus – Schema Explained](https://milvus.io/docs/schema.md): collection schema, primary key, vector field và scalar fields.
-- [Milvus – Create Collection](https://milvus.io/docs/create-collection.md): schema, shard number và collection properties.
-- [Milvus – Manage Partitions](https://milvus.io/docs/manage-partitions.md): partition và partition key.
+- [Qdrant – Collections](https://qdrant.tech/documentation/manage-data/collections/): collections, vector configuration, named vectors, shards, and collection settings.
+- [Qdrant – Points](https://qdrant.tech/documentation/manage-data/points/): point IDs, vectors, payloads, and upserts.
+- [Qdrant – Payload](https://qdrant.tech/documentation/manage-data/payload/): metadata payloads and filtering.
+- [Qdrant – Indexing](https://qdrant.tech/documentation/manage-data/indexing/): vector indexes and payload indexes.
+- [Qdrant – Distributed Deployment](https://qdrant.tech/documentation/distributed_deployment/): shards, replication factor, and clusters.
+- [Milvus – Schema Explained](https://milvus.io/docs/schema.md): collection schemas, primary keys, vector fields, and scalar fields.
+- [Milvus – Create Collection](https://milvus.io/docs/create-collection.md): schemas, shard numbers, and collection properties.
+- [Milvus – Manage Partitions](https://milvus.io/docs/manage-partitions.md): partitions and partition keys.
 - [Milvus – Dynamic Field](https://milvus.io/docs/enable-dynamic-field.md): dynamic $meta field.
-- [Milvus – Data Processing](https://milvus.io/docs/data_processing.md): growing/sealed segments và luồng truy vấn.
-- [Milvus – Consistency](https://milvus.io/docs/consistency.md): các consistency level.
-- [Spring AI – Qdrant](https://docs.spring.io/spring-ai/reference/api/vectordbs/qdrant.html): QdrantVectorStore, starter và cấu hình.
-- [Spring AI – Milvus](https://docs.spring.io/spring-ai/reference/api/vectordbs/milvus.html): MilvusVectorStore, starter và cấu hình.
+- [Milvus – Data Processing](https://milvus.io/docs/data_processing.md): growing/sealed segments and query flow.
+- [Milvus – Consistency](https://milvus.io/docs/consistency.md): consistency levels.
+- [Spring AI – Qdrant](https://docs.spring.io/spring-ai/reference/api/vectordbs/qdrant.html): QdrantVectorStore, starter, and configuration.
+- [Spring AI – Milvus](https://docs.spring.io/spring-ai/reference/api/vectordbs/milvus.html): MilvusVectorStore, starter, and configuration.

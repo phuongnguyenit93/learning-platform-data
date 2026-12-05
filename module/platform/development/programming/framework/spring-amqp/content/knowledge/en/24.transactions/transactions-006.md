@@ -1,74 +1,74 @@
-# Rollback, acknowledgement và xếp lại thông điệp
+# Rollback, Acknowledgement, and Message Requeuing
 
-> **Chương:** Giao dịch  
-> **Công nghệ:** Spring AMQP, RabbitMQ  
-> **Trọng tâm:** Khi một listener thất bại, AMQP transaction được rollback ra sao, ai quyết định `ack`/`reject`, và thông điệp được **requeue** vào vị trí nào?
+> **Chapter:** Transactions  
+> **Technology:** Spring AMQP, RabbitMQ  
+> **Focus:** When a listener fails, how is the AMQP transaction rolled back, who decides `ack`/`reject`, and **where** is the message requeued?
 
-## 1. Bài toán: rollback rồi thông điệp sẽ đi đâu?
+## 1. The Problem: After Rollback, Where Does the Message Go?
 
-Một dịch vụ xử lý đơn hàng nhận các sự kiện từ RabbitMQ. Với mỗi sự kiện, listener ghi trạng thái đơn hàng vào cơ sở dữ liệu, có thể gửi thông điệp tiếp theo bằng `RabbitTemplate`, rồi xác nhận đã xử lý. Một lần cập nhật có thể thất bại giữa chừng. Hệ thống cần tránh xác nhận sớm, không bỏ mất yêu cầu chưa hoàn thành, và biết khi nào phải chuyển một yêu cầu lỗi sang dead-letter queue (DLQ).
+An order processing service receives events from RabbitMQ. For each event, the listener writes the order status to a database, may send a follow-up message with `RabbitTemplate`, and then acknowledges processing. An update can fail midway. The system must avoid premature acknowledgement, never drop incomplete requests, and know when to move a failing request to a dead-letter queue (DLQ).
 
-Trong **Spring AMQP**, `@RabbitListener` có thể chạy trên channel hỗ trợ giao dịch AMQP. Nếu xử lý thành công, container xác nhận delivery và commit giao dịch. Nếu xử lý lỗi, container có thể rollback rồi **reject/requeue** hoặc **reject không requeue** theo cấu hình. Tuy nhiên, hai quyết định *"rollback"* và *"xếp lại vào queue"* **không phải một hành động duy nhất**.
+In **Spring AMQP**, `@RabbitListener` can run on a channel supporting AMQP transactions. If processing succeeds, the container acknowledges the delivery and commits the transaction. If processing fails, the container can roll back and then **reject/requeue** or **reject without requeue** according to configuration. However, the two decisions *"roll back"* and *"put back into the queue"* **are not a single action**.
 
-Đây cũng là lý do cần hiểu sự khác nhau giữa **acknowledgement**, **transaction commit/rollback**, **requeue** và **redelivery**. Chúng ở những lớp khác nhau trong quá trình giao nhận bất đồng bộ.
+This is also why you must understand the differences between **acknowledgement**, **transaction commit/rollback**, **requeue**, and **redelivery**. They sit at different layers of asynchronous delivery.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích `channelTransacted`, `AcknowledgeMode.AUTO`, `MANUAL` và `NONE` trong Spring AMQP.
-- Theo dõi hành vi `ack`, `rollback`, `reject`, `requeue`, `dead-letter` khi listener thành công hoặc ném exception.
-- Dựng ví dụ có exchange, queue, binding, `RabbitTemplate`, `@RabbitListener` và DLX để quan sát một thông điệp được giao lại.
-- Hiểu vì sao requeue **không bảo đảm thứ tự FIFO tuyệt đối** khi có nhiều consumer, prefetch, ưu tiên hoặc các thông điệp đang xử lý.
-- Nhận diện giới hạn của transaction AMQP khi phối hợp với giao dịch database và thiết kế retry/idempotency an toàn.
+- Explain `channelTransacted`, `AcknowledgeMode.AUTO`, `MANUAL`, and `NONE` in Spring AMQP.
+- Trace `ack`, `rollback`, `reject`, `requeue`, and `dead-letter` behavior when a listener succeeds or throws an exception.
+- Build an example with exchange, queue, binding, `RabbitTemplate`, `@RabbitListener`, and DLX to observe a message being redelivered.
+- Understand why requeuing **does not guarantee strict FIFO order** when there are multiple consumers, prefetch, priorities, or in-flight messages.
+- Recognize the limits of AMQP transactions when coordinated with database transactions and design safe retries/idempotency.
 
-## 2. Các thuật ngữ cần phân biệt
+## 2. Terms to Distinguish
 
-| Thuật ngữ | Diễn giải | Ai thực hiện/quyết định? |
+| Term | Explanation | Who Performs / Decides? |
 | --- | --- | --- |
-| **Delivery** | Một lần broker gửi message từ queue tới consumer; trên channel có `deliveryTag` riêng. | RabbitMQ phát, consumer nhận. |
-| **`basicAck`** | Báo delivery đã xử lý; broker có thể loại thông điệp khỏi trạng thái chờ xác nhận. | Consumer hoặc Spring listener container. |
-| **`basicReject` / `basicNack`** | Báo delivery không được xử lý thành công; cờ `requeue` quyết định có đưa trở lại queue hay không. | Consumer hoặc container. |
-| **`tx.commit`** | Hoàn tất các thao tác AMQP trong transaction channel, gồm publish và ack nằm trong transaction. | Client/Spring AMQP gửi tới RabbitMQ. |
-| **`tx.rollback`** | Hủy các thao tác AMQP chưa commit trên channel; riêng việc xác định số phận delivery còn liên quan quy trình reject của Spring. | Client/Spring AMQP. |
-| **Requeue** | Đưa message chưa xử lý thành công trở lại hàng đợi có thể được giao tiếp. | Broker, theo yêu cầu nack/reject hoặc khi consumer mất kết nối mà chưa ack. |
-| **Redelivery** | Broker giao lại một message đã từng được giao trước đó. Cờ `redelivered=true` là tín hiệu hữu ích, nhưng không phải bộ đếm retry. | RabbitMQ. |
-| **Dead-letter** | Định tuyến message bị reject với `requeue=false`, hết TTL hoặc gặp điều kiện dead-letter khác qua DLX (nếu được cấu hình). | RabbitMQ. |
+| **Delivery** | An instance of the broker sending a message from a queue to a consumer; carries a channel-scoped `deliveryTag`. | Sent by RabbitMQ, received by consumer. |
+| **`basicAck`** | Signals the delivery was processed; the broker can remove the message from the unacknowledged state. | Consumer or Spring listener container. |
+| **`basicReject` / `basicNack`** | Signals the delivery was not processed successfully; the `requeue` flag decides whether to return it to the queue. | Consumer or container. |
+| **`tx.commit`** | Completes AMQP operations in the channel transaction, including publishes and acks within the transaction. | Client / Spring AMQP sends to RabbitMQ. |
+| **`tx.rollback`** | Discards uncommitted AMQP operations on the channel; determining the delivery's fate also involves Spring's reject flow. | Client / Spring AMQP. |
+| **Requeue** | Returns an unprocessed message to the queue so it can be delivered again. | Broker, upon nack/reject request or when a consumer disconnects before acking. |
+| **Redelivery** | The broker re-sends a message that was previously delivered. The `redelivered=true` flag is a useful signal, not a retry counter. | RabbitMQ. |
+| **Dead-letter** | Routes a message rejected with `requeue=false`, expired by TTL, or hitting another dead-letter condition through a DLX (if configured). | RabbitMQ. |
 
-Ví dụ, một listener đã nhận `order-42` và bắt đầu ghi database. Nếu ứng dụng chết trước khi broker chấp nhận ack, message có thể được giao lại khi channel/connection đóng. Ngược lại, nếu đã ack thành công trước khi ghi database hoàn tất, broker có thể xem message đã xử lý dù thay đổi nghiệp vụ chưa thành công.
+For example, a listener received `order-42` and began writing to the database. If the application crashes before the broker accepts the ack, the message may be redelivered when the channel/connection closes. Conversely, if it acked successfully before the database write finished, the broker may consider the message processed even though the business change failed.
 
-### 2.1. `AUTO` trong Spring không phải `autoAck` của RabbitMQ
+### 2.1. `AUTO` in Spring Is Not RabbitMQ's `autoAck`
 
-`AcknowledgeMode.AUTO` là lựa chọn mặc định phổ biến của Spring listener container: **container gửi acknowledgement sau khi listener xử lý thành công**. Nó khác `AcknowledgeMode.NONE`, tương ứng chế độ broker tự coi delivery đã được xác nhận lúc gửi (*RabbitMQ automatic acknowledgement*).
+`AcknowledgeMode.AUTO` is the common default for Spring listener containers: **the container sends an acknowledgement after the listener finishes processing successfully**. It differs from `AcknowledgeMode.NONE`, which corresponds to the broker treating a delivery as acknowledged immediately upon sending (*RabbitMQ automatic acknowledgement*).
 
-| Spring AMQP mode | Hành vi với delivery | Kết hợp `channelTransacted=true` |
+| Spring AMQP mode | Behavior with delivery | Combined with `channelTransacted=true` |
 | --- | --- | --- |
-| `AUTO` | Container ack khi listener thành công; nếu listener lỗi, container xử lý reject/requeue theo chính sách. | **Phù hợp**: ack cần commit AMQP transaction. |
-| `MANUAL` | Mã listener phải gọi `Channel.basicAck` / `basicNack` đúng `deliveryTag` trên đúng channel. | Có thể dùng, nhưng ứng dụng chịu trách nhiệm ack và cần hiểu cả commit/rollback. |
-| `NONE` | Broker xem delivery đã ack ngay khi gửi; listener không cần gửi ack. | **Không tương thích** với `channelTransacted=true`. |
+| `AUTO` | Container acks when the listener succeeds; if the listener fails, container handles reject/requeue per policy. | **Compatible**: ack commits with the AMQP transaction. |
+| `MANUAL` | Listener code must call `Channel.basicAck` / `basicNack` with the right `deliveryTag` on the right channel. | Usable, but the application owns acks and must handle commit/rollback too. |
+| `NONE` | Broker treats the delivery as acked immediately when sent; listener does not send acks. | **Incompatible** with `channelTransacted=true`. |
 
-Không nên dùng `NONE` trong luồng cần phục hồi sau lỗi xử lý, vì khi listener thất bại broker có thể đã xem thông điệp được giao xong.
+Do not use `NONE` in flows requiring recovery after processing errors, because when the listener fails the broker has already considered the message delivered.
 
-## 3. `channelTransacted` thay đổi điều gì?
+## 3. What Does `channelTransacted` Change?
 
-Trong AMQP 0-9-1, channel giao dịch dùng các lệnh `tx.select`, `tx.commit` và `tx.rollback`. Đặt `channelTransacted=true` yêu cầu Spring AMQP dùng transactional channel cho các thao tác gửi/nhận trên channel đó. Việc commit/rollback phụ thuộc kết quả của lời gọi hoặc transaction context hiện hành.
+In AMQP 0-9-1, a transactional channel uses `tx.select`, `tx.commit`, and `tx.rollback`. Setting `channelTransacted=true` instructs Spring AMQP to use a transactional channel for send/receive operations on that channel. Whether commit or rollback occurs depends on the call outcome or the active transaction context.
 
 ```mermaid
 flowchart TD
-    Q[("work.queue")] --> D["Broker giao một delivery"]
-    D --> L["@RabbitListener xử lý"]
-    L --> E{"Listener thành công?"}
-    E -->|"Có"| A["Spring xử lý acknowledgement"]
+    Q[("work.queue")] --> D["Broker sends a delivery"]
+    D --> L["@RabbitListener processes"]
+    L --> E{"Listener succeeds?"}
+    E -->|"Yes"| A["Spring handles acknowledgement"]
     A --> C["Commit AMQP transaction"]
-    E -->|"Không"| R["Rollback AMQP transaction"]
-    R --> P{"Có requeue không?"}
-    P -->|"Có"| B["Trả về queue, chờ redelivery"]
-    P -->|"Không"| X["Dead-letter qua DLX hoặc loại bỏ"]
+    E -->|"No"| R["Rollback AMQP transaction"]
+    R --> P{"Requeue?"}
+    P -->|"Yes"| B["Return to queue, await redelivery"]
+    P -->|"No"| X["Dead-letter via DLX or discard"]
 ```
 
-Sơ đồ mô tả **kết quả logic**. Ở mức thực thi, Spring phải phối hợp rollback với thao tác reject delivery, đặc biệt khi đang đồng bộ với một transaction của Spring. **Rollback AMQP không được hiểu là lời hứa RabbitMQ sẽ tự đặt lại message vào đúng vị trí ban đầu.**
+The diagram describes the **logical outcome**. At execution level, Spring must pair rollback with rejecting the delivery, especially when synchronizing with a Spring transaction. **AMQP rollback must not be mistaken for a promise that RabbitMQ will automatically restore the message to its exact original slot.**
 
-Khi `channelTransacted=false` (mặc định), container vẫn có thể `ack` hoặc `reject` theo chế độ acknowledgement, nhưng **không có AMQP transaction** để rollback các thao tác publish/ack. Khi cấu hình một external `PlatformTransactionManager` (ví dụ JDBC) mà không bật `channelTransacted`, giao dịch cơ sở dữ liệu vẫn có thể rollback, trong khi các thao tác AMQP đã được xác nhận độc lập.
+When `channelTransacted=false` (default), the container can still `ack` or `reject` according to the acknowledgement mode, but **there is no AMQP transaction** to roll back publish/ack operations. When configuring an external `PlatformTransactionManager` (e.g., JDBC) without enabling `channelTransacted`, the database transaction can still roll back while AMQP operations have already been confirmed independently.
 
-### 3.1. Transaction trên `RabbitTemplate`
+### 3.1. Transactions on `RabbitTemplate`
 
 ```java
 RabbitTemplate template = new RabbitTemplate(connectionFactory);
@@ -76,36 +76,36 @@ template.setChannelTransacted(true);
 template.convertAndSend("demo.tx.exchange", "task", "order-42");
 ```
 
-Nếu không có external Spring transaction đang hoạt động, `RabbitTemplate` thường hoàn tất một AMQP transaction cục bộ cho lời gọi gửi này. Khi phương thức gửi chạy trong một Spring transaction đã được đồng bộ và `channelTransacted=true`, Spring AMQP có thể trì hoãn việc commit/rollback của AMQP channel đến giai đoạn kết thúc transaction bao ngoài.
+If no external Spring transaction is active, `RabbitTemplate` typically completes a local AMQP transaction for this send call. When the send method runs inside a synchronized Spring transaction and `channelTransacted=true`, Spring AMQP can defer committing/rolling back the AMQP channel until the outer transaction completes.
 
-**Đừng nhầm transaction với publisher confirms:** Một channel AMQP đang ở transaction mode **không thể đồng thời ở confirm mode**. Transaction và publisher confirms là những cơ chế giao nhận khác nhau; không thể bật `tx.select` và `confirm.select` trên cùng channel.
+**Do not confuse transactions with publisher confirms:** An AMQP channel in transaction mode **cannot simultaneously be in confirm mode**. Transactions and publisher confirms are distinct delivery-assurance mechanisms; `tx.select` and `confirm.select` cannot both be enabled on the same channel.
 
-## 4. Listener lỗi: rollback, reject và requeue là ba vấn đề
+## 4. Failing Listener: Rollback, Reject, and Requeue Are Three Separate Concerns
 
-Giả sử message `A` được giao vào listener có `channelTransacted=true` và `AcknowledgeMode.AUTO`.
+Suppose message `A` is delivered to a listener with `channelTransacted=true` and `AcknowledgeMode.AUTO`.
 
-**Trường hợp thành công:** Listener trả về bình thường. Container hoàn tất acknowledgement cùng AMQP transaction, broker coi message đã xử lý và loại khỏi danh sách unacknowledged.
+**Success case:** The listener returns normally. The container completes the acknowledgement along with the AMQP transaction; the broker marks the message processed and removes it from unacknowledged deliveries.
 
-**Trường hợp lỗi:** Listener ném exception, AMQP transaction bị rollback. Để giải quyết delivery đã nhận, Spring còn phải thực hiện hành vi reject phù hợp. Mặc định `defaultRequeueRejected=true` nên lỗi nghiệp vụ thông thường có thể dẫn đến message được requeue và giao lại. Nếu không muốn requeue, cấu hình `defaultRequeueRejected=false` hoặc ném `AmqpRejectAndDontRequeueException`.
+**Failure case:** The listener throws an exception and the AMQP transaction rolls back. To settle the received delivery, Spring must also execute the appropriate reject action. By default `defaultRequeueRejected=true`, so ordinary business exceptions can cause the message to be requeued and redelivered. If you do not want requeuing, configure `defaultRequeueRejected=false` or throw `AmqpRejectAndDontRequeueException`.
 
-| Tình huống | Giao dịch/ack logic | Kết quả message |
+| Scenario | Transaction / Ack Logic | Message Outcome |
 | --- | --- | --- |
-| Listener thành công | Ack và commit. | Được xem là xử lý xong. |
-| Listener ném exception thông thường, `defaultRequeueRejected=true` | Rollback, reject với hành vi requeue. | Có thể redeliver liên tục nếu lỗi không biến mất. |
-| Listener ném exception thông thường, `defaultRequeueRejected=false` | Rollback, reject không requeue. | Qua DLX nếu hợp lệ; không có DLX thì bị loại bỏ. |
-| Listener ném `AmqpRejectAndDontRequeueException` | Yêu cầu không requeue, kể cả khi `defaultRequeueRejected=true`. | Dead-letter hoặc loại bỏ. |
-| Listener ném `ImmediateRequeueAmqpException` | Yêu cầu requeue, kể cả khi cấu hình mặc định là không requeue. | Quay về queue và có thể được giao lại. |
-| Channel đóng khi có delivery chưa ack | Broker phát hiện delivery chưa được xử lý hoàn tất. | Thường tự requeue những delivery chưa ack. |
+| Listener succeeds | Ack and commit. | Considered processed. |
+| Listener throws normal exception, `defaultRequeueRejected=true` | Rollback, reject with requeue. | May redeliver continuously if the error persists. |
+| Listener throws normal exception, `defaultRequeueRejected=false` | Rollback, reject without requeue. | Routes via DLX if valid; discarded if no DLX. |
+| Listener throws `AmqpRejectAndDontRequeueException` | Requests no requeue, even when `defaultRequeueRejected=true`. | Dead-lettered or discarded. |
+| Listener throws `ImmediateRequeueAmqpException` | Requests requeue, even when the default config is no requeue. | Returns to queue and can be redelivered. |
+| Channel closes with unacked deliveries | Broker detects deliveries were not finished. | Typically requeues unacked deliveries automatically. |
 
-Đối với lỗi chuyển đổi message xảy ra **trước khi** vào mã listener, `ConditionalRejectingErrorHandler` mặc định có thể xem lỗi là không thể phục hồi và reject không requeue, ngay cả khi `defaultRequeueRejected=true`. Vì thế cần phân biệt lỗi dữ liệu độc hại với lỗi tạm thời khi phân tích message “biến mất”.
+For message conversion errors occurring **before** entering listener code, the default `ConditionalRejectingErrorHandler` may treat the error as fatal and reject without requeue, even when `defaultRequeueRejected=true`. Thus, distinguish malformed payloads from transient errors when investigating "missing" messages.
 
-Với external transaction manager, Spring AMQP hiện hành cũng áp dụng logic requeue thông thường khi transaction rollback. Thuộc tính tương thích `alwaysRequeueWithTxManagerRollback=true` có thể buộc requeue khi rollback với transaction manager; chỉ dùng nếu thực sự cần hành vi đó và hiểu nguy cơ retry vô hạn.
+With an external transaction manager, modern Spring AMQP also applies standard requeue logic when the transaction rolls back. The compatibility property `alwaysRequeueWithTxManagerRollback=true` can force requeue on transaction manager rollback; only use it if you truly need that behavior and understand the infinite-retry risk.
 
-## 5. Thực hành: quan sát rollback và redelivery
+## 5. Practice: Observing Rollback and Redelivery
 
-Ví dụ dùng Spring Boot với `spring-boot-starter-amqp` và một RabbitMQ broker đang chạy. Cấu hình ba phần: exchange/queue/binding, listener container transactional, và publisher. Tất cả thuộc tính được đặt bằng Java Config để dễ quan sát; không cần tạo queue thủ công trên UI.
+This example uses Spring Boot with `spring-boot-starter-amqp` and a running RabbitMQ broker. Configure three parts: exchange/queue/bindings, the transactional listener container, and the publisher. All settings are written in Java Config for visibility; there is no need to create queues manually in the UI.
 
-### 5.1. Topology: work queue và dead-letter queue
+### 5.1. Topology: Work Queue and Dead-Letter Queue
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -188,11 +188,11 @@ public class TxDemoConfig {
 }
 ```
 
-`setConcurrentConsumers(1)` và `setPrefetchCount(1)` giúp việc thử nghiệm dễ theo dõi vì mỗi lần chỉ một delivery được xử lý tại consumer demo. Chúng **không chứng minh** transaction luôn giữ nguyên thứ tự trong hệ thống nhiều consumer. `setBatchSize(1)` giữ một message mỗi chu kỳ commit trong `SimpleMessageListenerContainer`; tăng batch size có thể khiến nhiều acknowledgement/message cùng nằm trong một transaction và thay đổi phạm vi rollback.
+`setConcurrentConsumers(1)` and `setPrefetchCount(1)` make testing easier to follow because only one delivery is handled at a time in the demo consumer. They **do not prove** transactions always preserve ordering in multi-consumer systems. `setBatchSize(1)` keeps one message per commit cycle in `SimpleMessageListenerContainer`; increasing batch size can group multiple acknowledgements/messages into a single transaction and alter the rollback scope.
 
-Trong production, RabbitMQ khuyến nghị quản lý DLX qua policy khi cần thay đổi linh hoạt. Queue cùng tên đã tồn tại với arguments khác có thể bị broker từ chối khai báo lại; hãy thử trên các queue demo trống.
+In production, RabbitMQ recommends managing DLXs via policies when flexible changes are needed. A pre-existing queue with the same name and differing arguments will be rejected on redeclaration by the broker; test on clean demo queues.
 
-### 5.2. Một message lỗi lần đầu rồi thành công khi được giao lại
+### 5.2. A Message Failing Once and Succeeding on Redelivery
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -224,11 +224,11 @@ public class TxDemoListener {
 }
 ```
 
-`AtomicInteger` chỉ là công cụ mô phỏng lỗi một lần **trong một tiến trình**; reset khi ứng dụng khởi động lại, không phải cơ chế retry count bền vững. Ví dụ có tác dụng quan sát redelivery, không nhằm mô phỏng giao dịch database thật.
+`AtomicInteger` is only a tool to simulate a one-time error **within a single process**; it resets on application restart and is not a durable retry counter. The example is meant to observe redelivery, not to simulate a real database transaction.
 
-Với `defaultRequeueRejected=true`, lần nhận đầu của A có thể ghi `redelivered=false` rồi ném exception; container rollback AMQP, thực hiện reject/requeue. Ở lần nhận sau, broker thường gửi message với `redelivered=true`; listener xử lý thành công và container ack/commit. Nếu message chưa từng được giao trước đó thì cờ có thể là `false`. Cờ redelivered **không nói lần thứ mấy** và không chứng minh mọi tác dụng phụ trước đó đã rollback.
+With `defaultRequeueRejected=true`, the first receipt of A may log `redelivered=false` and throw an exception; the container rolls back AMQP and executes reject/requeue. On the next receipt, the broker typically delivers the message with `redelivered=true`; the listener succeeds and the container acks/commits. If the message had never been delivered before, the flag would be `false`. The `redelivered` flag **does not indicate which attempt number it is** and does not prove all prior side effects rolled back.
 
-### 5.3. Gửi A, B, C để xem thứ tự
+### 5.3. Sending A, B, C to Observe Ordering
 
 ```java
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -252,9 +252,9 @@ public class TxDemoPublisher {
 }
 ```
 
-Để chạy, gọi `TxDemoPublisher.sendSample()` một lần bằng endpoint thử nghiệm, `CommandLineRunner` riêng, hoặc công cụ gọi bean trong môi trường demo. Với listener đang chạy, broker có thể giao A ngay khi publish, trước khi cả B/C đến queue. Muốn quan sát backlog rõ ràng, tạm dừng listener rồi publish A, B, C, sau đó bật listener.
+To run this, call `TxDemoPublisher.sendSample()` once via a test endpoint, a dedicated `CommandLineRunner`, or a bean-invocation tool in the demo environment. If the listener is already running, the broker may deliver A immediately upon publish, before B and C even reach the queue. To observe a clear backlog, pause the listener, publish A, B, and C, and then resume the listener.
 
-Một log **có thể** xuất hiện với một consumer, prefetch 1:
+A log **might** look like this with one consumer and prefetch 1:
 
 ```text
 received=A-FAIL-ONCE, redelivered=false
@@ -267,53 +267,53 @@ received=C, redelivered=false
 processed=C
 ```
 
-Thứ tự trên là kết quả **thường gặp**, không phải cam kết RabbitMQ sẽ luôn giao lại A trước B. Nếu thay `factory.setDefaultRequeueRejected(false)` rồi chạy lại trên queue trống, A thất bại sẽ được **reject không requeue** và có thể xuất hiện trong `demo.tx.dead` nhờ DLX; B/C tiếp tục được xử lý. Hãy dùng một thông điệp mới hoặc khởi động lại demo khi đổi chính sách để reset bộ đếm thử nghiệm.
+The order above is a **typical** outcome, not a guarantee that RabbitMQ will always redeliver A before B. If you change `factory.setDefaultRequeueRejected(false)` and rerun on an empty queue, failing A is **rejected without requeue** and can appear in `demo.tx.dead` via the DLX; B and C continue processing. Use a fresh message or restart the demo when changing policies to reset the test counter.
 
-## 6. “Xếp lại” có phải đưa message về cuối queue không?
+## 6. Does "Requeue" Mean Putting the Message at the Back of the Queue?
 
-**Không.** Khi một delivery bị `basicReject`/`basicNack` với `requeue=true`, RabbitMQ cố gắng đưa message về **vị trí ban đầu** trong queue nếu điều kiện cho phép. Khi có consumer khác nhận đồng thời, nhiều acknowledgement đang diễn ra hoặc cấu trúc queue đã thay đổi, message có thể được đặt ở một vị trí **gần đầu queue** thay vì đúng vị trí cũ.
+**No.** When a delivery is rejected with `basicReject`/`basicNack` and `requeue=true`, RabbitMQ attempts to return the message to its **original position** in the queue if conditions permit. When other consumers are receiving concurrently, multiple acknowledgements are in flight, or queue state has changed, the message may be placed **near the head of the queue** rather than its exact prior spot.
 
 ```text
-Ban đầu:                 A  B  C  D
-                           (A được giao cho consumer 1)
+Initially:               A  B  C  D
+                           (A is delivered to consumer 1)
 
-Đang xử lý đồng thời:   Consumer 1: A (lỗi)
-                        Consumer 2: B (thành công)
-                        Consumer 3: C (đang xử lý)
+Concurrent processing:   Consumer 1: A (error)
+                        Consumer 2: B (success)
+                        Consumer 3: C (in progress)
 
-Sau requeue(A):          A có thể gần đầu queue,
-                        nhưng B đã được xử lý trước khi A thành công;
-                        consumer khác có thể nhận D trong lúc A đang retry.
+After requeue(A):        A may be near head of queue,
+                        yet B was already processed before A succeeded;
+                        another consumer may receive D while A is retrying.
 ```
 
-Điều này có các hệ quả:
+This has several consequences:
 
-1. **Rollback không khôi phục thứ tự xử lý đã diễn ra.** B có thể đã ghi database trước khi A thành công, dù A được publish trước B.
-2. **Requeue có thể tạo vòng lặp nóng.** Một message lỗi vĩnh viễn được đưa lại gần đầu queue liên tục, chiếm tài nguyên và làm chậm message phía sau.
-3. **Prefetch và concurrency thay đổi thứ tự quan sát.** Prefetch cao cho phép nhiều message chưa ack nằm trên các consumer; xử lý bất đồng bộ có thể hoàn thành lệch thứ tự nhận.
-4. **TTL, queue priority và retry topology** còn có thể tác động tới message nào được giao tiếp; không nên lấy vị trí requeue làm hợp đồng FIFO xuyên suốt nghiệp vụ.
+1. **Rollback does not restore the observed processing order.** B may have already written to the database before A succeeds, even though A was published before B.
+2. **Requeuing can create a tight loop.** A permanently failing message is repeatedly placed near the head of the queue, consuming resources and delaying messages behind it.
+3. **Prefetch and concurrency alter observed order.** High prefetch allows many unacked messages to sit across consumers; asynchronous processing can finish out of receipt order.
+4. **TTL, queue priorities, and retry topologies** can also affect which message is delivered next; never treat requeue placement as a business-wide FIFO contract.
 
-Muốn thứ tự chặt chẽ trong một luồng, giảm concurrency, cân nhắc `prefetch=1` và giới hạn nguồn dữ liệu cùng một queue; nhưng ngay cả vậy, khi có retry, crash hoặc DLX thì nên thiết kế business sequence/idempotency riêng. Với các sự kiện `order-v1`, `order-v2`, đừng để side effect phụ thuộc hoàn toàn thứ tự mà broker giao lại.
+If you need strict ordering in a stream, reduce concurrency, consider `prefetch=1`, and scope the data source to one queue; even then, once retries, crashes, or DLXs are involved, design explicit business sequencing/idempotency. For events like `order-v1` and `order-v2`, never let side effects depend purely on broker redelivery order.
 
-### 6.1. Phân biệt `requeue=true` với việc republish vào retry queue
+### 6.1. Distinguishing `requeue=true` from Republishing to a Retry Queue
 
-| Cách làm | Hành vi | Tình huống phù hợp |
+| Approach | Behavior | Best-Fit Scenario |
 | --- | --- | --- |
-| `basicNack(..., requeue=true)` hoặc reject/requeue của container | Trả message về queue gốc; có thể được giao lại gần như ngay. | Lỗi rất ngắn, có thể hết ngay; vẫn cần giới hạn lặp. |
-| `requeue=false` với DLX | Broker đưa message sang dead-letter exchange theo routing; queue đích tùy binding. | Lỗi không thể phục hồi hoặc cần điều tra sau khi hết retry. |
-| Retry qua queue có TTL rồi DLX quay lại work queue | Message đi qua queue chờ, được gửi lại sau khoảng thời gian cấu hình. | Backoff theo mốc cố định; phải kiểm soát số lần thử, TTL và vòng lặp DLX. |
-| Republish message mới có `attempt`/`operationId` | Ứng dụng quyết định khi nào publish lại, theo ID nghiệp vụ. | Cần điều khiển retry linh hoạt, bổ sung metadata và idempotency. |
+| `basicNack(..., requeue=true)` or container reject/requeue | Returns message to original queue; can be redelivered almost immediately. | Very brief transient errors that clear quickly; still needs loop bounds. |
+| `requeue=false` with DLX | Broker routes message to the dead-letter exchange; target queue depends on bindings. | Unrecoverable errors or errors needing investigation after retries are exhausted. |
+| Retry via TTL queue then DLX back to work queue | Message sits in a wait queue and is re-sent after a configured delay. | Fixed-tier backoff; must control attempt counts, TTLs, and DLX loops. |
+| Republish new message with `attempt`/`operationId` | Application decides when to republish, keyed by business ID. | Flexible retry control, adding metadata, and idempotency. |
 
-**Không kết hợp requeue ngay lập tức với một lỗi vĩnh viễn** như dữ liệu không hợp lệ: listener có thể được gọi lại hàng nghìn lần và không bao giờ tiến đến các message khác. Với dead-letter, queue phải được khai báo DLX và routing key hợp lệ; nếu không, `requeue=false` có thể loại bỏ message mà không lưu được ở DLQ.
+**Never pair immediate requeue with a permanent error** such as invalid payload data: the listener can be invoked thousands of times and never advance to other messages. For dead-lettering, the queue must declare a valid DLX and routing key; otherwise `requeue=false` can discard the message without saving it in a DLQ.
 
-## 7. Khi có database transaction: rollback có thật sự cùng lúc?
+## 7. With a Database Transaction: Do Both Roll Back Atomically?
 
-Một hiểu nhầm phổ biến là chỉ cần `@Transactional` trên listener thì database và RabbitMQ sẽ rollback **nguyên tử** cùng nhau. Thực tế:
+A common misconception is that putting `@Transactional` on a listener makes the database and RabbitMQ roll back **atomically** together. In reality:
 
-- `channelTransacted=true` tạo transactional channel để commit/rollback các thao tác AMQP.
-- `PlatformTransactionManager` như `DataSourceTransactionManager` quản lý transaction database.
-- Spring AMQP có thể **đồng bộ** AMQP transaction với external Spring transaction: một lỗi DB làm rollback DB và AMQP; trường hợp điển hình gọi là *Best Efforts 1 Phase Commit*.
-- Sự đồng bộ đó **không phải XA/two-phase commit** giữa RabbitMQ và database. Có khoảng hở nếu một bên commit thành công còn bên kia commit thất bại.
+- `channelTransacted=true` creates a transactional channel to commit/roll back AMQP operations.
+- A `PlatformTransactionManager` such as `DataSourceTransactionManager` manages the database transaction.
+- Spring AMQP can **synchronize** the AMQP transaction with an external Spring transaction: a DB error rolls back both DB and AMQP; the standard pattern is called *Best Efforts 1 Phase Commit*.
+- That synchronization **is not XA/two-phase commit** between RabbitMQ and the database. A gap exists if one side commits while the other fails to commit.
 
 ```mermaid
 sequenceDiagram
@@ -322,64 +322,64 @@ sequenceDiagram
     participant DB as Database
 
     Q->>L: Deliver event A
-    L->>DB: Bắt đầu/cập nhật trong DB transaction
-    DB-->>L: Commit DB thành công
+    L->>DB: Begin/update inside DB transaction
+    DB-->>L: DB commit succeeds
     L->>Q: Commit AMQP transaction/ack
-    Note over L,Q: Nếu AMQP commit lỗi sau khi DB commit, A có thể redeliver
-    Note over L,DB: DB phải nhận biết A đã xử lý để tránh ghi hai lần
+    Note over L,Q: If AMQP commit fails after DB commit, A may redeliver
+    Note over L,DB: DB must recognize A was processed to avoid double writes
 ```
 
-`RabbitTransactionManager` là transaction manager **chỉ cho RabbitMQ resources**; nó không tự tạo transaction phân tán cho JDBC. Dù dùng cơ chế đồng bộ transaction phù hợp, không nên hứa "exactly once" cho một thay đổi gồm DB + message broker.
+`RabbitTransactionManager` is a transaction manager **for RabbitMQ resources only**; it does not automatically create distributed transactions for JDBC. Even when using proper transaction synchronization, never promise "exactly once" for a change spanning a DB + message broker.
 
-**Thiết kế an toàn:** gán `messageId` hoặc `operationId`, lưu danh sách ID đã xử lý trong cùng transaction DB với thay đổi nghiệp vụ, và xử lý redelivery theo cách idempotent. Khi cần phát sự kiện sau khi ghi DB mà không mất sự kiện, đánh giá **transactional outbox**: ghi bản ghi outbox và dữ liệu nghiệp vụ trong một transaction DB, sau đó có publisher riêng gửi RabbitMQ và xử lý publisher confirms. Outbox cũng cần deduplication vì sự kiện có thể được publish lặp.
+**Safe design:** assign a `messageId` or `operationId`, record processed IDs in the same DB transaction as the business update, and handle redeliveries idempotently. When you must emit events after DB writes without losing events, evaluate **transactional outbox**: write the outbox record and business data in one DB transaction, then have a separate publisher send to RabbitMQ and handle publisher confirms. Outboxes also require deduplication because events can be published more than once.
 
-Một lỗi cần tránh: bắt exception trong listener rồi chỉ `log.error(...)` mà **không ném lại**. Khi phương thức trả về bình thường, container có thể xem đó là thành công và ack/commit, dù nghiệp vụ chưa hoàn tất.
+One pitfall to avoid: catching an exception in the listener and only calling `log.error(...)` **without rethrowing**. When the method returns normally, the container may treat it as a success and ack/commit, even though business processing did not complete.
 
-## 8. Cách quan sát và chẩn đoán trên RabbitMQ
+## 8. Observing and Diagnosing on RabbitMQ
 
-Với topology demo ở trên, quan sát RabbitMQ Management UI hoặc metrics:
+With the demo topology above, inspect the RabbitMQ Management UI or metrics:
 
-| Dấu hiệu | Ý nghĩa có thể có | Cần kiểm tra thêm |
+| Signal | Possible Meaning | What Else to Check |
 | --- | --- | --- |
-| `messages_unacknowledged` tăng | Consumer đã nhận message nhưng chưa ack/commit. | Listener xử lý lâu, prefetch, transaction size, consumer bị kẹt. |
-| `redelivered=true` | Broker đã giao message trước đó và đang giao lại. | Vì exception, nack/requeue, crash hay connection loss? Không phải attempt count. |
-| Message xuất hiện ở DLQ với `x-death` reason `rejected` | Message đã được reject không requeue rồi dead-letter. | Cấu hình DLX, routing key, nguồn lỗi và số lần retry. |
-| Publish rate cao nhưng ack rate thấp | Đầu vào tăng nhanh hơn tốc độ hoàn thành/commit. | Độ trễ DB, kích thước transaction, concurrency, throughput. |
-| Cùng `operationId` được xử lý hai lần | Có thể có redelivery hoặc phát trùng từ producer. | Kiểm tra idempotency ledger, publisher retry và thời điểm commit. |
+| `messages_unacknowledged` rising | Consumers received messages but have not acked/committed yet. | Slow listener processing, prefetch, transaction size, stalled consumers. |
+| `redelivered=true` | The broker delivered the message earlier and is delivering it again. | Exception, nack/requeue, crash, or connection loss? Not an attempt count. |
+| Message appears in DLQ with `x-death` reason `rejected` | Message was rejected without requeue and dead-lettered. | DLX configuration, routing key, error source, and retry count. |
+| High publish rate but low ack rate | Ingress exceeds completion/commit rate. | DB latency, transaction size, concurrency, throughput. |
+| Same `operationId` processed twice | Possible redelivery or duplicate emission from producer. | Check idempotency ledger, publisher retries, and commit timing. |
 
-Trong log ứng dụng, ghi ít nhất `messageId`/`operationId`, queue, `redelivered`, thời điểm bắt đầu/kết thúc, kết quả DB và exception. Tránh chỉ dựa vào `redelivered` để đếm lần thử: với quorum queue, broker có thể cung cấp thêm metadata về số lần giao tùy loại queue và cấu hình, nhưng số lần thử nghiệp vụ vẫn nên do ứng dụng kiểm soát khi cần chính xác.
+In application logs, record at least `messageId`/`operationId`, queue, `redelivered`, start/end timestamps, DB result, and exception. Avoid relying solely on `redelivered` to count attempts: with quorum queues, the broker may expose additional delivery count metadata depending on queue type and config, yet business attempt counts should still be tracked by the application when accuracy matters.
 
-## 9. Lỗi thường gặp và cách sửa
+## 9. Common Mistakes and Fixes
 
-| Nhận định sai | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 | --- | --- |
-| "`@RabbitListener` chạy xong là RabbitMQ auto-ack ngay khi giao." | `AcknowledgeMode.AUTO` của Spring ack **sau khi listener hoàn thành**; `NONE` mới là broker autoAck. |
-| "Rollback transaction nghĩa là message chắc chắn được đưa về cuối queue." | Requeue cố gắng trở lại vị trí cũ hoặc gần đầu queue; không có bảo đảm về cuối queue hay thứ tự xử lý. |
-| "Bật `@Transactional` là RabbitMQ và JDBC cùng commit nguyên tử." | Cần cấu hình AMQP transaction và cơ chế đồng bộ; Best Efforts 1 Phase Commit không phải XA. |
-| "Bất kỳ listener exception nào cũng đến DLQ." | Mặc định nhiều exception sẽ requeue; chỉ reject không requeue và có DLX phù hợp mới đưa tới DLQ. |
-| "`defaultRequeueRejected=false` sẽ chuyển mọi message lỗi sang DLQ." | Nếu DLX không tồn tại hoặc binding sai, message có thể bị loại bỏ. |
-| "`redelivered=false` chứng minh message chưa từng được xử lý." | Đây là metadata của delivery, không xác thực tình trạng side effect ở database. |
-| "Bật publisher confirm trên transactional channel để tăng độ an toàn." | `confirm.select` và `tx.select` không dùng chung trên một channel. |
-| "Có thể `basicAck` ở bất cứ thread/channel nào." | Delivery tag chỉ có giá trị trên **channel đã nhận**; ack sai channel có thể làm channel đóng vì lỗi giao thức. |
+| "`@RabbitListener` runs with RabbitMQ auto-ack on delivery." | Spring's `AcknowledgeMode.AUTO` acks **after the listener finishes**; `NONE` is broker autoAck. |
+| "Rolling back the transaction definitely puts the message at the back of the queue." | Requeue tries to restore the old position or places it near the head; no back-of-queue or ordering guarantee exists. |
+| "Enabling `@Transactional` makes RabbitMQ and JDBC commit atomically." | Requires AMQP transaction configuration and synchronization; Best Efforts 1 Phase Commit is not XA. |
+| "Any listener exception goes to the DLQ." | By default many exceptions requeue; only rejecting without requeue plus a valid DLX routes to the DLQ. |
+| "`defaultRequeueRejected=false` moves every failing message to the DLQ." | If no DLX exists or the binding is wrong, the message can be discarded. |
+| "`redelivered=false` proves the message was never processed." | That is delivery metadata; it does not verify database side-effect state. |
+| "Enable publisher confirms on a transactional channel for extra safety." | `confirm.select` and `tx.select` cannot share a single channel. |
+| "You can call `basicAck` from any thread or channel." | A delivery tag is valid only on **the channel that received it**; acking on the wrong channel closes it with a protocol error. |
 
-## 10. Quy tắc chọn cấu hình
+## 10. Configuration Selection Guide
 
-| Nhu cầu | Hướng thiết kế | Lưu ý |
+| Requirement | Design Direction | Notes |
 | --- | --- | --- |
-| Rollback các thao tác AMQP trong một listener, tránh ack trước khi xử lý xong | `channelTransacted=true`, `AcknowledgeMode.AUTO`; xác định rõ `defaultRequeueRejected`. | Transaction có chi phí round-trip; đo throughput thực tế. |
-| Lỗi nghiệp vụ vĩnh viễn | Reject không requeue, DLX + DLQ để điều tra. | Phải khai báo DLX/binding và tránh mất dữ liệu. |
-| Lỗi tạm thời cần thử lại | Retry hữu hạn có backoff, sau đó dead-letter nếu hết lần thử. | Không để requeue nóng vô hạn hoặc làm nghẽn queue. |
-| Đồng bộ DB + xử lý message | External DB transaction kết hợp cấu hình AMQP phù hợp; nghiệp vụ idempotent. | Không có XA; cần chấp nhận khả năng redelivery sau DB commit. |
-| Đòi hỏi thứ tự nghiệp vụ | Giới hạn parallelism và thiết kế sequence theo khóa nghiệp vụ. | Rollback, requeue, DLX và nhiều consumer có thể làm thay đổi thứ tự thực thi. |
+| Roll back AMQP operations in a listener, avoid acking before work finishes | `channelTransacted=true`, `AcknowledgeMode.AUTO`; explicitly set `defaultRequeueRejected`. | Transactions add round-trip cost; measure actual throughput. |
+| Permanent business error | Reject without requeue, DLX + DLQ for investigation. | Must declare DLX/binding to avoid dropping data. |
+| Transient error needing retries | Bounded retries with backoff, then dead-letter when attempts are exhausted. | Never allow infinite tight requeues or queue stalls. |
+| Sync DB + message processing | External DB transaction combined with proper AMQP config; idempotent business logic. | Not XA; accept possible redelivery after DB commit. |
+| Strict business ordering required | Limit parallelism and design sequencing by business key. | Rollbacks, requeues, DLXs, and multiple consumers can alter execution order. |
 
-## 11. Tổng kết
+## 11. Summary
 
-Trong Spring AMQP, **rollback** hủy các thao tác AMQP chưa commit, **acknowledgement** xác nhận một delivery, còn **requeue** quyết định message lỗi có trở lại queue để được giao tiếp hay không. Với `@RabbitListener` và `channelTransacted=true`, lỗi có thể dẫn đến rollback và reject/requeue; `defaultRequeueRejected`, `AmqpRejectAndDontRequeueException` và `ImmediateRequeueAmqpException` điều khiển việc xếp lại. RabbitMQ cố gắng giữ message ở gần vị trí cũ khi requeue, nhưng **không bảo đảm thứ tự xử lý** trong hệ thống có concurrency hoặc redelivery. Khi phối hợp RabbitMQ với database, cần idempotency, retry hữu hạn, DLQ và quan sát transaction vì cơ chế đồng bộ transaction không phải commit phân tán nguyên tử.
+In Spring AMQP, **rollback** discards uncommitted AMQP operations, **acknowledgement** confirms a delivery, and **requeue** determines whether a failed message returns to the queue for another delivery. With `@RabbitListener` and `channelTransacted=true`, errors can trigger rollback and reject/requeue; `defaultRequeueRejected`, `AmqpRejectAndDontRequeueException`, and `ImmediateRequeueAmqpException` control requeue behavior. RabbitMQ tries to place requeued messages near their original spot, yet **does not guarantee processing order** in systems with concurrency or redelivery. When coordinating RabbitMQ with a database, idempotency, bounded retries, DLQs, and transaction observability are essential because transaction synchronization is not an atomic distributed commit.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring AMQP — Transactions](https://docs.spring.io/spring-amqp/reference/amqp/transactions.html): `channelTransacted`, external transaction, rollback delivery, requeue và Best Efforts 1 Phase Commit.
-- [Spring AMQP — Resilience: Recovering from Errors and Broker Failures](https://docs.spring.io/spring-amqp/reference/amqp/resilience-recovering-from-errors-and-broker-failures.html): `defaultRequeueRejected`, exceptions điều khiển requeue và retry/recoverer.
+- [Spring AMQP — Transactions](https://docs.spring.io/spring-amqp/reference/amqp/transactions.html): `channelTransacted`, external transactions, delivery rollback, requeue, and Best Efforts 1 Phase Commit.
+- [Spring AMQP — Resilience: Recovering from Errors and Broker Failures](https://docs.spring.io/spring-amqp/reference/amqp/resilience-recovering-from-errors-and-broker-failures.html): `defaultRequeueRejected`, exceptions controlling requeue, and retry/recoverers.
 - [Spring AMQP — Message Listener Container Configuration](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html): `AcknowledgeMode`, `prefetchCount`, `batchSize`, concurrency.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): ack/nack, requeue, redelivery, transactional channel và publisher confirm.
-- [RabbitMQ — Negative Acknowledgements](https://www.rabbitmq.com/docs/nack): khi requeue, message được đặt về vị trí ban đầu nếu có thể hoặc gần đầu queue.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): ack/nack, requeue, redelivery, transactional channels, and publisher confirms.
+- [RabbitMQ — Negative Acknowledgements](https://www.rabbitmq.com/docs/nack): on requeue, messages are placed back in their original position if possible or near the head of the queue.

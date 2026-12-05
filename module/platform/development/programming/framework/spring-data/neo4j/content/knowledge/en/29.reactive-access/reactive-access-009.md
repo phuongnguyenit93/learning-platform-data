@@ -1,12 +1,12 @@
-# Lựa chọn xử lý tuần tự hoặc có giới hạn đồng thời cho thao tác ghi
+# Choosing Sequential or Bounded-Concurrency Processing for Write Operations
 
-Khi ghi nhiều entity bằng Spring Data Neo4j (SDN) reactive, cách ghép các publisher quyết định có bao nhiêu thao tác được thực hiện cùng lúc và kết quả được phát ra theo thứ tự nào. `concatMap` xử lý từng thao tác một, phù hợp khi thứ tự quan trọng hoặc nhiều thay đổi cùng tác động lên một aggregate. `flatMap` cho phép nhiều thao tác chạy đồng thời; cần truyền giới hạn concurrency tường minh để kiểm soát số request đang chờ Neo4j.
+When writing multiple entities with reactive Spring Data Neo4j (SDN), how publishers are composed determines how many operations execute concurrently and the order in which results are emitted. `concatMap` processes operations one at a time, fitting cases where ordering matters or multiple changes target the same aggregate. `flatMap` lets multiple operations run concurrently; pass an explicit concurrency limit to control the number of in-flight requests to Neo4j.
 
-Chọn toán tử phù hợp còn phụ thuộc vào ranh giới transaction. Một luồng `concatMap` nằm trong một reactive transaction có thể giữ các thao tác tuần tự trong cùng đơn vị commit/rollback. Ngược lại, xử lý đồng thời các bản ghi độc lập thường phù hợp hơn khi mỗi bản ghi có transaction riêng. Không nên tăng concurrency một cách máy móc nếu nhiều lệnh đang sửa cùng node hoặc cùng relationship.
+Choosing the right operator also depends on transaction boundaries. A `concatMap` flow inside a single reactive transaction can keep sequential operations within one commit/rollback unit. Conversely, concurrent processing of independent records generally fits better when each record has its own transaction. Do not raise concurrency mechanically when multiple commands mutate the same node or relationship.
 
-## 1. Reactive write trả về publisher
+## 1. Reactive Writes Return Publishers
 
-Reactive repository sử dụng `Mono<T>` cho kết quả đơn và `Flux<T>` cho một luồng kết quả. Ví dụ:
+Reactive repositories use `Mono<T>` for single results and `Flux<T>` for streams of results. For example:
 
 ~~~java
 import org.springframework.data.neo4j.repository.ReactiveNeo4jRepository;
@@ -16,17 +16,17 @@ public interface PersonRepository
 }
 ~~~
 
-Phương thức `save` trả về một `Mono<Person>`. Lệnh ghi chỉ được thực thi khi publisher được subscribe; việc tạo publisher chưa đồng nghĩa dữ liệu đã được lưu.
+The `save` method returns a `Mono<Person>`. The write command only executes when the publisher is subscribed to; creating the publisher does not mean the data has already been saved.
 
 ~~~java
 Mono<Person> saved = personRepository.save(person);
 ~~~
 
-Trong reactive pipeline, hãy trả publisher về cho caller hoặc ghép nó vào pipeline lớn hơn. Không gọi `subscribe()` thủ công trong service chỉ để khởi chạy lệnh ghi, vì cách đó tách thao tác khỏi vòng đời xử lý lỗi, backpressure và transaction context của caller.
+In a reactive pipeline, return the publisher to the caller or compose it into a larger pipeline. Do not call `subscribe()` manually inside a service just to launch the write, because that detaches the operation from the caller's error handling, backpressure, and transaction context lifecycle.
 
-## 2. `concatMap`: xử lý từng thao tác theo thứ tự
+## 2. `concatMap`: Processing Each Operation in Order
 
-`concatMap` subscribe vào publisher con theo thứ tự phần tử nguồn và đợi publisher con hiện tại hoàn tất trước khi xử lý phần tử tiếp theo. Vì vậy, tại một thời điểm chỉ có một thao tác ghi từ chuỗi này đang được thực hiện.
+`concatMap` subscribes to inner publishers in source element order and waits for the current inner publisher to complete before processing the next element. Consequently, at most one write operation from this chain runs at a time.
 
 ~~~java
 import reactor.core.publisher.Flux;
@@ -36,24 +36,24 @@ public Flux<Person> saveSequentially(Flux<Person> incoming) {
 }
 ~~~
 
-Nếu nguồn phát ra `A`, `B`, `C`, thứ tự xử lý sẽ là:
+If the source emits `A`, `B`, `C`, the processing order is:
 
 ~~~text
-save(A) hoàn tất -> save(B) hoàn tất -> save(C) hoàn tất
+save(A) completes -> save(B) completes -> save(C) completes
 ~~~
 
-Đặc điểm của `concatMap`:
+Characteristics of `concatMap`:
 
-- Giữ thứ tự xử lý theo nguồn.
-- Không chạy đồng thời các publisher con.
-- Giới hạn số thao tác ghi đang hoạt động ở mức một trong chuỗi.
-- Phù hợp khi thao tác sau phụ thuộc kết quả hoặc trạng thái do thao tác trước tạo ra.
+- Preserves processing order matching the source.
+- Does not run inner publishers concurrently.
+- Bounds active write operations in the chain to one.
+- Fits when a later operation depends on the result or state created by an earlier operation.
 
-Ví dụ, nếu mỗi command cập nhật cùng một node `Account`, việc tuần tự hóa giúp tránh để hai lệnh trong cùng luồng cạnh tranh cập nhật version của entity đó.
+For example, if every command updates the same `Account` node, serializing avoids having two commands in the same stream contend on updating that entity's version.
 
-## 3. Đặt `concatMap` trong một reactive transaction
+## 3. Placing `concatMap` Inside a Reactive Transaction
 
-Khi một batch cần tính nguyên tử, có thể đặt transaction ở service và dùng `concatMap` để xử lý từng phần tử trong cùng pipeline:
+When a batch requires atomicity, you can place the transaction at the service level and use `concatMap` to process each element in the same pipeline:
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -76,15 +76,15 @@ public class PersonImportService {
 }
 ~~~
 
-Với reactive transaction management, transaction được gắn vào Reactor context và tồn tại trong quá trình publisher được subscribe, chạy và hoàn tất. Các thao tác SDN trong pipeline có thể tham gia cùng transaction. Nếu một thao tác phát lỗi và lỗi được truyền ra ngoài, transaction có thể rollback toàn bộ batch.
+With reactive transaction management, the transaction is attached to the Reactor context and remains active while the publisher is subscribed, executing, and completing. SDN operations in the pipeline can participate in the same transaction. If an operation emits an error that propagates outward, the transaction can roll back the entire batch.
 
-Hãy giữ batch trong giới hạn hợp lý. Một stream rất dài hoặc không kết thúc trong một transaction sẽ giữ transaction và tài nguyên lâu, tăng contention và khiến rollback tốn kém. Có thể chia nguồn thành các batch hữu hạn, mỗi batch là một đơn vị transaction độc lập.
+Keep batches reasonably bounded. A very long or unending stream inside a single transaction holds the transaction and resources open for a long time, increases contention, and makes rollbacks costly. You can split the source into finite batches, each forming an independent transaction unit.
 
-Không gọi `block()` hoặc `subscribe()` bên trong method transactional reactive. Làm vậy có thể khiến công việc chạy ngoài pipeline hoặc làm mất transaction context.
+Do not call `block()` or `subscribe()` inside a reactive transactional method. Doing so can cause work to run outside the pipeline or lose the transaction context.
 
-## 4. `flatMap`: cho phép nhiều thao tác chạy đồng thời
+## 4. `flatMap`: Allowing Multiple Operations to Run Concurrently
 
-`flatMap` subscribe vào nhiều publisher con trước khi publisher trước hoàn tất. Đây là lựa chọn phù hợp khi các bản ghi độc lập và không cần giữ thứ tự thực thi:
+`flatMap` subscribes to multiple inner publishers before prior ones finish. This is an appropriate choice when records are independent and execution order does not need to be preserved:
 
 ~~~java
 public Flux<Person> saveConcurrently(
@@ -95,15 +95,15 @@ public Flux<Person> saveConcurrently(
 }
 ~~~
 
-Tham số `concurrency` giới hạn số publisher con được subscribe đồng thời. Ví dụ, `concurrency = 4` cho phép tối đa bốn thao tác save từ pipeline này đang hoạt động cùng lúc.
+The `concurrency` parameter caps how many inner publishers are subscribed to simultaneously. For example, `concurrency = 4` allows at most four save operations from this pipeline to be active at once.
 
-Kết quả có thể được phát ra theo thứ tự hoàn tất, không nhất thiết theo thứ tự phần tử đầu vào. Nếu `save(C)` hoàn tất trước `save(A)`, kết quả `C` có thể được phát trước `A`.
+Results may be emitted in completion order rather than input element order. If `save(C)` finishes before `save(A)`, result `C` may be emitted before `A`.
 
-Không nên dùng `flatMap(mapper)` không giới hạn theo ý định nghiệp vụ khi chưa đánh giá tải. Overload có tham số concurrency giúp giới hạn số thao tác đồng thời và giảm nguy cơ tạo quá nhiều request, transaction hoặc công việc chờ trong driver.
+Do not use an unbounded `flatMap(mapper)` by default without assessing load. The overload accepting a concurrency argument bounds concurrent operations and reduces the risk of queuing excessive requests, transactions, or pending work in the driver.
 
-## 5. Giới hạn concurrency theo cấu hình ứng dụng
+## 5. Bounding Concurrency via Application Configuration
 
-Concurrency nên là cấu hình được kiểm soát ở phía server, không nhận một con số tùy ý từ client:
+Concurrency should be a server-controlled configuration setting rather than accepting an arbitrary number from clients:
 
 ~~~java
 import org.springframework.beans.factory.annotation.Value;
@@ -129,7 +129,7 @@ public class PersonBatchService {
 }
 ~~~
 
-Ví dụ cấu hình:
+Example configuration:
 
 ~~~yaml
 app:
@@ -137,9 +137,9 @@ app:
     write-concurrency: 4
 ~~~
 
-Giá trị `4` chỉ là điểm khởi đầu minh họa. Concurrency phù hợp phụ thuộc kích thước connection pool, năng lực Neo4j, độ phức tạp Cypher, độ trễ mạng và mức độ tranh chấp dữ liệu. Nên đo thời gian phản hồi, số transaction đang hoạt động, queue và tỷ lệ lỗi trước khi điều chỉnh.
+The value `4` is only an illustrative starting point. Suitable concurrency depends on connection pool size, Neo4j capacity, Cypher complexity, network latency, and data contention. Measure response times, active transactions, queue depth, and error rates before tuning.
 
-Validate cấu hình khi ứng dụng khởi động để tránh giá trị bằng không hoặc âm:
+Validate configuration at application startup to avoid zero or negative values:
 
 ~~~java
 if (writeConcurrency < 1 || writeConcurrency > 16) {
@@ -149,11 +149,11 @@ if (writeConcurrency < 1 || writeConcurrency > 16) {
 }
 ~~~
 
-Giới hạn trên `16` trong ví dụ là chính sách ứng dụng, không phải giới hạn cố định của Neo4j hay Reactor.
+The upper bound `16` in the example is an application policy, not a fixed Neo4j or Reactor limit.
 
-## 6. `flatMapSequential`: phát kết quả theo thứ tự nhưng vẫn chạy đồng thời
+## 6. `flatMapSequential`: Emitting Results in Order While Running Concurrently
 
-`flatMapSequential` cho phép subscribe vào publisher con đồng thời giống `flatMap`, nhưng giữ thứ tự phát kết quả theo thứ tự phần tử nguồn:
+`flatMapSequential` subscribes to inner publishers concurrently like `flatMap`, while preserving result emission order matching the source element order:
 
 ~~~java
 public Flux<Person> saveConcurrentlyInSourceOrder(
@@ -167,25 +167,25 @@ public Flux<Person> saveConcurrentlyInSourceOrder(
 }
 ~~~
 
-Điểm cần phân biệt:
+Key distinctions:
 
-| Toán tử | Thực thi publisher con | Thứ tự phát kết quả |
+| Operator | Inner Publisher Execution | Result Emission Order |
 |---|---|---|
-| `concatMap` | Tuần tự, một publisher con tại một thời điểm | Theo thứ tự nguồn |
-| `flatMap` | Đồng thời theo giới hạn concurrency | Theo thứ tự hoàn tất |
-| `flatMapSequential` | Đồng thời theo giới hạn concurrency | Theo thứ tự nguồn |
+| `concatMap` | Sequential, one inner publisher at a time | Source order |
+| `flatMap` | Concurrent up to concurrency limit | Completion order |
+| `flatMapSequential` | Concurrent up to concurrency limit | Source order |
 
-`flatMapSequential` không biến các lệnh ghi thành tuần tự. Các thao tác vẫn có thể chạy đồng thời và cạnh tranh cập nhật cùng dữ liệu. Chỉ dùng nó khi cần giữ thứ tự kết quả ở downstream nhưng các thao tác con độc lập và có thể chạy song song.
+`flatMapSequential` does not serialize writes. Operations can still run concurrently and contend when updating the same data. Only use it when downstream requires source-ordered output while inner operations are independent and safe to execute in parallel.
 
-## 7. Chọn transaction boundary khi ghi đồng thời
+## 7. Choosing Transaction Boundaries for Concurrent Writes
 
-Một điểm quan trọng là `flatMap` không tự tạo transaction riêng cho từng phần tử. Transaction phụ thuộc vào cách publisher được gọi và context mà nó nhận:
+An important point is that `flatMap` does not automatically create a separate transaction per element. Transactions depend on how the publisher is invoked and the context it receives:
 
-- Nếu toàn bộ pipeline nằm trong một method `@Transactional` reactive, các thao tác con có thể tham gia cùng transaction hiện tại.
-- Nếu mỗi thao tác được gọi qua một bean có method reactive `@Transactional` và không có transaction bên ngoài, mỗi subscription có thể mở transaction riêng.
-- Nếu có transaction bên ngoài với propagation `REQUIRED`, method con thường tham gia transaction đó thay vì tự tạo transaction độc lập.
+- If the entire pipeline sits inside a reactive `@Transactional` method, inner operations may join that active transaction.
+- If each operation goes through a bean with a reactive `@Transactional` method and no outer transaction exists, each subscription can open its own transaction.
+- If an outer transaction exists with `REQUIRED` propagation, the inner method normally joins that transaction rather than starting an independent one.
 
-Đối với các bản ghi độc lập cần concurrency, có thể tách một lần ghi vào bean riêng:
+For independent records requiring concurrency, you can isolate a single write into a separate bean:
 
 ~~~java
 import org.springframework.stereotype.Component;
@@ -208,7 +208,7 @@ public class PersonWriteUnit {
 }
 ~~~
 
-Orchestrator không mở transaction bao quanh toàn bộ batch:
+The orchestrator does not open a transaction wrapping the entire batch:
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -232,40 +232,40 @@ public class ConcurrentPersonImportService {
 }
 ~~~
 
-`PersonWriteUnit` là bean khác nên lời gọi đi qua Spring proxy. Khi không có transaction bao ngoài, mỗi publisher `saveOne` được subscribe có thể mở transaction riêng. Không đặt `@Transactional` lên `importIndependent` nếu mục tiêu là mỗi record có transaction riêng; nếu có transaction bao ngoài, propagation mặc định `REQUIRED` có thể khiến các lần ghi tham gia cùng transaction đó.
+`PersonWriteUnit` is a distinct bean, so calls pass through the Spring proxy. With no outer transaction, each subscribed `saveOne` publisher can open its own transaction. Do not annotate `importIndependent` with `@Transactional` if the goal is per-record transactions; if an outer transaction is present, default `REQUIRED` propagation can cause all writes to join that shared transaction.
 
-Với cách này, các record có thể commit độc lập. Nếu một record lỗi, những record khác đã commit có thể vẫn còn trong database. Đây không phải một batch all-or-nothing.
+With this approach, records can commit independently. If one record fails, other already-committed records may remain in the database. This is not an all-or-nothing batch.
 
-## 8. Khi nào cần cùng transaction và khi nào cần transaction riêng?
+## 8. When to Share a Transaction vs. Use Separate Transactions?
 
-| Yêu cầu nghiệp vụ | Cách tổ chức phù hợp | Hệ quả |
+| Business Requirement | Appropriate Structure | Consequence |
 |---|---|---|
-| Nhiều thay đổi phải cùng thành công hoặc cùng rollback | Một transaction reactive, dùng `concatMap` | Có tính nguyên tử trong phạm vi transaction |
-| Các node độc lập, chấp nhận commit từng phần | Một transaction cho mỗi lần ghi, dùng `flatMap` có giới hạn | Có thể đạt throughput cao hơn; batch có thể hoàn thành một phần |
-| Nhiều command cùng sửa một aggregate | Tuần tự hóa theo aggregate/key | Giảm cạnh tranh và xung đột version |
-| Cần phát kết quả theo thứ tự nguồn nhưng ghi độc lập | `flatMapSequential` với concurrency giới hạn | Thứ tự output được giữ, execution vẫn đồng thời |
-| Dữ liệu rất lớn, cần commit theo lô | Chia thành batch hữu hạn rồi xử lý từng batch | Giới hạn thời gian sống và kích thước transaction |
+| Multiple changes must succeed or roll back together | Single reactive transaction, using `concatMap` | Atomic within the transaction scope |
+| Independent nodes, partial commits acceptable | One transaction per write, using bounded `flatMap` | Potentially higher throughput; batch may partially complete |
+| Multiple commands modify the same aggregate | Serialize by aggregate/key | Reduces contention and version conflicts |
+| Must emit results in source order while writing independently | `flatMapSequential` with bounded concurrency | Output order preserved, execution remains concurrent |
+| Very large dataset requiring batch commits | Split into finite batches and process batch-by-batch | Caps transaction lifetime and size |
 
-Đừng dùng một transaction khổng lồ chỉ để đạt tính nguyên tử cho hàng triệu bản ghi. Hãy xác định đơn vị nghiệp vụ thực sự cần commit cùng nhau và chia nhỏ phần còn lại.
+Do not use one massive transaction merely to achieve atomicity across millions of records. Identify the true business unit that must commit together and break up the rest.
 
-## 9. Tránh cập nhật đồng thời cùng một entity
+## 9. Avoiding Concurrent Updates to the Same Entity
 
-Giới hạn concurrency không tự bảo đảm an toàn khi hai phần tử cùng tham chiếu một node. Nếu hai publisher cùng tải một entity có `@Version`, sửa và lưu, một thao tác có thể thành công còn thao tác kia gặp `OptimisticLockingFailureException`.
+Bounding concurrency does not automatically ensure safety when two elements reference the same node. If two publishers concurrently load an entity with `@Version`, modify it, and save, one operation can succeed while the other fails with `OptimisticLockingFailureException`.
 
-Ví dụ, hai command cùng cập nhật một `Person`:
+For example, two commands updating the same `Person`:
 
 ~~~java
 commands.flatMap(command -> personService.apply(command), 4);
 ~~~
 
-Nếu các command có thể cùng `personKey`, chúng có thể chạy đồng thời trên cùng aggregate. Hãy cân nhắc:
+If commands can share a `personKey`, they may execute concurrently against the same aggregate. Consider:
 
-- Dùng `concatMap` nếu thứ tự command toàn luồng phải được giữ.
-- Nhóm command theo aggregate key rồi xử lý tuần tự trong từng nhóm, đồng thời cho phép các nhóm độc lập chạy song song.
-- Thiết kế thao tác idempotent hoặc dùng optimistic locking cùng chính sách xử lý conflict.
-- Dùng constraint ở Neo4j để bảo vệ invariant dữ liệu mà nhiều request cùng có thể vi phạm.
+- Using `concatMap` if global stream command order must be preserved.
+- Grouping commands by aggregate key and processing sequentially within each group, while allowing independent groups to run in parallel.
+- Designing idempotent operations or using optimistic locking with an explicit conflict-handling policy.
+- Defining constraints in Neo4j to protect data invariants that concurrent requests could violate.
 
-Một pattern theo key có thể được biểu diễn như sau:
+A key-based pattern can be expressed as follows:
 
 ~~~java
 commands
@@ -273,26 +273,26 @@ commands
     .flatMap(group -> group.concatMap(personService::apply), 4);
 ~~~
 
-Các command của cùng một `personKey` được xử lý tuần tự trong group đó; tối đa bốn group có thể được xử lý đồng thời. Với nguồn có số lượng key rất lớn hoặc không giới hạn, cần cân nhắc vòng đời group và bộ nhớ của `groupBy`; không dùng pattern này mà không kiểm soát cardinality.
+Commands for the same `personKey` are processed sequentially within that group; up to four groups can be processed concurrently. For sources with very high or unbounded key cardinality, consider group lifecycle and memory overhead of `groupBy`; do not use this pattern without controlling cardinality.
 
-## 10. Backpressure và tải lên Neo4j
+## 10. Backpressure and Load on Neo4j
 
-Reactive Streams có cơ chế backpressure để downstream điều tiết lượng phần tử upstream phát ra. Tuy nhiên, backpressure không thay thế giới hạn tài nguyên ở mọi tầng:
+Reactive Streams includes backpressure so downstream regulates how many elements upstream emits. However, backpressure does not replace resource limits at every layer:
 
-- `flatMap` với concurrency lớn vẫn có thể tạo nhiều transaction đồng thời.
-- Driver connection pool có giới hạn riêng; thao tác có thể phải chờ connection.
-- Cypher nặng có thể làm Neo4j quá tải dù số publisher không quá lớn.
-- Một upstream phát nhanh có thể tạo hàng đợi nếu pipeline giữ nhiều phần tử chờ xử lý.
+- `flatMap` with high concurrency can still create many simultaneous transactions.
+- The driver connection pool has its own limits; operations may wait for a connection.
+- Heavy Cypher queries can overload Neo4j even when publisher concurrency is modest.
+- A fast upstream can build up queues if the pipeline holds many pending elements.
 
-Hãy điều chỉnh concurrency dựa trên đo đạc thực tế. Theo dõi latency, throughput, lỗi timeout, số connection đang sử dụng và tải server. Tăng concurrency có thể cải thiện throughput đến một ngưỡng; sau ngưỡng đó, contention và queue có thể khiến latency tăng.
+Tune concurrency based on real measurements. Monitor latency, throughput, timeout errors, active connections, and server load. Raising concurrency can improve throughput up to a threshold; beyond that point, contention and queuing can increase latency.
 
-Nếu cần ghi rất nhiều node theo cùng một mẫu, hãy đánh giá một Cypher query nhận danh sách map và dùng `UNWIND` để ghi theo lô. Batch query có thể giảm round trip, nhưng phải kiểm soát kích thước batch và transaction duration.
+If you need to write a large number of nodes following the same pattern, evaluate a single Cypher query accepting a list of maps and using `UNWIND` for batched writes. Batched queries reduce round trips, though batch size and transaction duration still need to be bounded.
 
-## 11. Xử lý lỗi trong pipeline ghi
+## 11. Error Handling in Write Pipelines
 
-Mặc định, lỗi phát ra từ một publisher con có thể kết thúc pipeline `flatMap` và hủy các publisher còn lại chưa hoàn tất. Với các transaction riêng, một số thao tác khác có thể đã commit trước khi lỗi được truyền ra. Vì vậy, kết quả batch có thể là một phần thành công.
+By default, an error emitted from an inner publisher terminates the `flatMap` pipeline and cancels remaining in-flight publishers. With separate transactions, some other operations may already have committed before the error propagates. Thus, batch outcomes can represent partial success.
 
-Nếu nghiệp vụ yêu cầu tiếp tục xử lý các phần tử còn lại và thu thập lỗi từng record, hãy chuyển lỗi thành kết quả ở phạm vi publisher con:
+If business logic requires continuing with remaining elements and collecting per-record errors, convert errors into outcome values within the inner publisher scope:
 
 ~~~java
 public Flux<WriteOutcome> writeAndCollectOutcomes(
@@ -312,44 +312,44 @@ public Flux<WriteOutcome> writeAndCollectOutcomes(
 }
 ~~~
 
-`WriteOutcome` là DTO kết quả do ứng dụng định nghĩa. Cách này biến lỗi của từng phần tử thành dữ liệu để downstream tổng hợp. Chỉ dùng khi nghiệp vụ chấp nhận partial success và đã xác định lỗi nào có thể tiếp tục. Không nên nuốt mọi exception; lỗi cấu hình, lỗi xác thực hoặc lỗi hệ thống nghiêm trọng có thể cần dừng cả pipeline.
+`WriteOutcome` is an application-defined result DTO. This converts per-element failures into data for downstream aggregation. Only use this when the business process allows partial success and you have identified which errors are safe to continue past. Do not swallow every exception; configuration errors, authentication failures, or severe system errors may require halting the entire pipeline.
 
-Không dùng `onErrorContinue` như một cách bỏ qua lỗi chung chung cho mọi lệnh ghi. Hãy xử lý lỗi ở publisher con tương ứng để biết chính xác record nào thất bại và giữ được ngữ nghĩa transaction.
+Do not use `onErrorContinue` as a blanket way to ignore errors across all writes. Handle errors on the specific inner publisher so you know exactly which record failed and preserve transaction semantics.
 
-## 12. Những lỗi thường gặp
+## 12. Common Pitfalls
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 |---|---|---|
-| Dùng `flatMap` không giới hạn cho batch lớn | Quá nhiều transaction và request đồng thời | Truyền concurrency giới hạn theo cấu hình |
-| Dùng `flatMap` nhưng kỳ vọng thứ tự nguồn | Kết quả có thể phát theo thứ tự hoàn tất | Dùng `concatMap` hoặc `flatMapSequential` nếu cần output order |
-| Nghĩ `flatMapSequential` thực thi tuần tự | Các publisher con vẫn chạy đồng thời | Dùng `concatMap` nếu cần tuần tự hóa thao tác ghi |
-| Đặt `flatMap` trong một transaction chung rồi giả định mỗi record commit riêng | Các thao tác có thể tham gia cùng transaction | Thiết kế transaction boundary ở bean ghi riêng và không có transaction bao ngoài |
-| Dùng `flatMap` cho nhiều command cùng sửa một aggregate | Tăng optimistic locking conflict hoặc race condition | Tuần tự hóa theo aggregate key hoặc thiết kế xử lý conflict |
-| Dùng một transaction cho stream vô hạn | Giữ transaction và tài nguyên quá lâu | Chia stream thành batch hữu hạn |
-| Gọi `subscribe()` hoặc `block()` trong service | Mất liên kết với backpressure, error và transaction context | Trả `Mono`/`Flux` và ghép pipeline |
-| Cho rằng batch có transaction riêng sẽ all-or-nothing | Một số record có thể đã commit trước khi record khác lỗi | Chọn một transaction chung hoặc chấp nhận partial success |
-| Nuốt lỗi để pipeline tiếp tục | Mất thông tin record thất bại và lỗi hệ thống | Chuyển lỗi thành outcome có cấu trúc, chỉ tiếp tục theo chính sách |
+| Using unbounded `flatMap` for large batches | Too many concurrent transactions and requests | Pass configured bounded concurrency |
+| Using `flatMap` while expecting source order | Results may emit in completion order | Use `concatMap` or `flatMapSequential` when output order matters |
+| Assuming `flatMapSequential` executes sequentially | Inner publishers still run concurrently | Use `concatMap` when writes must be serialized |
+| Putting `flatMap` inside a shared transaction while expecting per-record commits | Operations may join the same transaction | Place transaction boundaries on a separate writer bean with no outer transaction |
+| Using `flatMap` for multiple commands mutating one aggregate | Increases optimistic locking conflicts or race conditions | Serialize by aggregate key or design conflict handling |
+| Using one transaction for an unbounded stream | Holds transactions and resources too long | Split streams into finite batches |
+| Calling `subscribe()` or `block()` inside services | Breaks backpressure, error propagation, and transaction context | Return `Mono`/`Flux` and compose pipelines |
+| Assuming a batch with per-record transactions is all-or-nothing | Earlier records may commit before another fails | Choose a single shared transaction or accept partial success |
+| Swallowing errors so the pipeline continues | Loses failed record info and system errors | Map errors into structured outcomes and continue only per policy |
 
-## 13. Quy trình lựa chọn toán tử
+## 13. Operator Selection Workflow
 
-1. Xác định các thao tác có độc lập dữ liệu hay cùng sửa một aggregate.
-2. Xác định có cần giữ thứ tự xử lý, thứ tự output hay cả hai.
-3. Nếu cần tuần tự và cùng transaction, dùng `concatMap` trong một reactive transaction có giới hạn kích thước.
-4. Nếu các thao tác độc lập và có thể commit riêng, dùng `flatMap` với concurrency được cấu hình và đo đạc.
-5. Nếu chỉ cần giữ thứ tự phát kết quả trong khi thao tác độc lập chạy đồng thời, cân nhắc `flatMapSequential`.
-6. Đặt transaction boundary đúng chỗ; không để một transaction ngoài vô tình làm các lần ghi độc lập tham gia cùng transaction.
-7. Xác định chính sách lỗi: rollback toàn bộ, dừng khi lỗi đầu tiên hay trả outcome riêng cho từng record.
-8. Kiểm thử tải, optimistic locking conflict, partial failure và việc hủy pipeline.
+1. Determine whether operations are data-independent or modify the same aggregate.
+2. Determine whether processing order, output order, or both must be preserved.
+3. If sequential execution and a shared transaction are needed, use `concatMap` inside a bounded reactive transaction.
+4. If operations are independent and can commit separately, use `flatMap` with configured and measured concurrency.
+5. If only result emission order matters while independent operations run concurrently, consider `flatMapSequential`.
+6. Place transaction boundaries carefully; do not let an outer transaction accidentally pull independent writes into one shared transaction.
+7. Define an error policy: full rollback, fail-fast on first error, or per-record outcome reporting.
+8. Test under load, optimistic locking conflicts, partial failures, and pipeline cancellation.
 
-## 14. Tự kiểm tra
+## 14. Self-Check
 
-1. `concatMap` khác `flatMap` ở cách subscribe publisher con như thế nào?
-2. Vì sao `flatMap` nên nhận tham số concurrency khi ghi vào Neo4j?
-3. `flatMapSequential` giữ thứ tự nào và có tuần tự hóa thao tác ghi không?
-4. Khi nào một reactive transaction bao quanh toàn bộ pipeline?
-5. Vì sao mỗi lần ghi độc lập cần một transaction boundary riêng nếu dùng bounded concurrency?
-6. Điều gì có thể xảy ra khi nhiều publisher cùng cập nhật một entity có `@Version`?
-7. Vì sao một batch dùng transaction riêng cho từng record có thể chỉ thành công một phần?
-8. Khi nào nên dùng `groupBy(...).concatMap(...)`?
+1. How does `concatMap` differ from `flatMap` in how it subscribes to inner publishers?
+2. Why should `flatMap` take a concurrency parameter when writing to Neo4j?
+3. Which order does `flatMapSequential` preserve, and does it serialize write operations?
+4. When does a reactive transaction wrap an entire pipeline?
+5. Why does each independent write need its own transaction boundary when using bounded concurrency?
+6. What can happen when multiple publishers concurrently update an entity with `@Version`?
+7. Why can a batch using per-record transactions succeed only partially?
+8. When should you use `groupBy(...).concatMap(...)`?
 
-Hãy chọn `concatMap` khi cần tuần tự hóa thao tác ghi và giữ thứ tự; chọn `flatMap` với concurrency giới hạn khi các thao tác độc lập có thể chạy trong những transaction riêng; dùng `flatMapSequential` khi chỉ cần giữ thứ tự phát kết quả trong lúc thực thi đồng thời. Quyết định cuối cùng phải phù hợp với aggregate đang được cập nhật, transaction boundary và chính sách partial failure của nghiệp vụ.
+Choose `concatMap` when writes must be serialized and ordered; choose `flatMap` with bounded concurrency when independent operations can run in separate transactions; use `flatMapSequential` when only output emission order needs to be preserved during concurrent execution. The final choice must align with the aggregate being updated, transaction boundaries, and business partial-failure policies.

@@ -1,38 +1,38 @@
-# Spring LDAP giải quyết những khó khăn nào của JNDI?
+# What Pain Points of JNDI Does Spring LDAP Solve?
 
-## 1. Từ JNDI đến Spring LDAP: vấn đề nằm ở đâu?
+## 1. From JNDI to Spring LDAP: Where Is the Problem?
 
-Trong một ứng dụng Java, **LDAP (Lightweight Directory Access Protocol)** thường được dùng để truy cập dịch vụ thư mục chứa tài khoản, nhóm, đơn vị tổ chức hoặc thông tin định danh. Ví dụ, một ứng dụng nội bộ cần tìm người dùng theo `uid`, đọc tên hiển thị và email, xác thực mật khẩu hoặc cập nhật thuộc tính của một entry trong LDAP.
+In a Java application, **LDAP (Lightweight Directory Access Protocol)** is commonly used to access a directory service containing accounts, groups, organizational units, or identity information. For example, an internal application needs to look up a user by `uid`, read display names and emails, verify passwords, or update attributes on an LDAP entry.
 
-Java cung cấp **JNDI (Java Naming and Directory Interface)**, một API cấp thấp cho các thao tác này. Với JNDI, lập trình viên trực tiếp tạo `DirContext`, xây dựng DN và bộ lọc tìm kiếm, gọi phương thức trên context, duyệt `NamingEnumeration`, xử lý `NamingException` và đóng tài nguyên. JNDI linh hoạt nhưng khiến cùng một lượng mã hạ tầng phải xuất hiện ở nhiều nơi trong ứng dụng.
+Java provides **JNDI (Java Naming and Directory Interface)**, a low-level API for these operations. With JNDI, developers directly construct `DirContext`, build DNs and search filters, invoke methods on the context, iterate over `NamingEnumeration`, handle `NamingException`, and close resources. JNDI is flexible, but it forces the same infrastructure boilerplate to be repeated across many places in the application.
 
-**Spring LDAP** xây dựng một lớp trừu tượng trên cơ chế truy cập LDAP của Java. Nó không phải máy chủ LDAP hay một giao thức thay thế JNDI. Mục tiêu của Spring LDAP là giảm mã lặp, tập trung cấu hình kết nối, cung cấp thao tác tìm kiếm/cập nhật dễ dùng hơn, chuyển đổi lỗi sang hệ ngoại lệ nhất quán của Spring và hỗ trợ ánh xạ entry thành đối tượng Java.
+**Spring LDAP** builds an abstraction layer on top of Java's LDAP access mechanism. It is neither an LDAP server nor a protocol that replaces JNDI. Spring LDAP's goal is to reduce boilerplate code, centralize connection configuration, provide easier-to-use search/update operations, translate errors into Spring's consistent exception hierarchy, and support mapping entries to Java objects.
 
-Trong bức tranh tổng thể, quan hệ giữa các lớp có thể hình dung như sau:
+In the big picture, the relationship between layers can be visualized as follows:
 
 ```text
-Ứng dụng nghiệp vụ (UserDirectoryService, GroupService, ...)
+Business Application (UserDirectoryService, GroupService, ...)
                        |
                        v
 Spring LDAP (LdapTemplate / LdapClient / ODM)
                        |
                        v
-          ContextSource và các cơ chế JNDI
+         ContextSource and JNDI Mechanisms
                        |
                        v
-              Giao thức LDAP / TLS
+               LDAP / TLS Protocol
                        |
                        v
-        Máy chủ thư mục (OpenLDAP, AD, ...)
+         Directory Server (OpenLDAP, AD, ...)
 ```
 
-`LdapTemplate` là lựa chọn phổ biến để minh họa. `LdapClient` cung cấp cách gọi dạng fluent ở các phiên bản Spring LDAP có hỗ trợ; ODM (Object-Directory Mapping) phù hợp khi cần biểu diễn entry bằng lớp Java. Cả ba đều cần hiểu DN, schema, filter và quyền truy cập của máy chủ LDAP.
+`LdapTemplate` is a common choice for illustration. `LdapClient` provides a fluent calling style in Spring LDAP versions that support it; ODM (Object-Directory Mapping) fits when entries should be modeled as Java classes. All three still require understanding DNs, schemas, filters, and LDAP server access permissions.
 
-## 2. Những khó khăn khi làm việc trực tiếp với JNDI
+## 2. Difficulties When Working Directly with JNDI
 
-### 2.1. Phải tự quản lý vòng đời kết nối và tài nguyên
+### 2.1. Manual Management of Connection and Resource Lifecycles
 
-Một truy vấn JNDI thường cần khởi tạo môi trường, mở context, đặt phạm vi tìm kiếm, duyệt kết quả và đóng cả `NamingEnumeration` lẫn `DirContext`:
+A JNDI query typically requires initializing an environment, opening a context, configuring search scope, iterating over results, and closing both `NamingEnumeration` and `DirContext`:
 
 ```java
 import java.util.Hashtable;
@@ -57,7 +57,7 @@ try {
     SearchControls controls = new SearchControls();
     controls.setSearchScope(SearchControls.SUBTREE_SCOPE);
 
-    // Giá trị filter cố định nhằm tập trung minh họa vòng đời JNDI.
+    // Hardcoded filter value to focus on illustrating the JNDI lifecycle.
     results = context.search("ou=people", "(uid=alice)", controls);
     while (results.hasMore()) {
         SearchResult entry = results.next();
@@ -74,37 +74,37 @@ try {
 }
 ```
 
-Đoạn mã này vẫn chưa xử lý mọi trường hợp lỗi hay thuộc tính bị thiếu. Nếu có nhiều phương thức tra cứu người dùng, nhóm và tổ chức, việc mở/đóng context, duyệt kết quả và chuyển đổi thuộc tính dễ lặp lại, làm tăng nguy cơ rò rỉ tài nguyên hoặc xử lý lỗi thiếu nhất quán.
+This snippet still does not handle all error cases or missing attributes. If there are multiple lookup methods for users, groups, and organizations, opening/closing contexts, iterating results, and converting attributes easily get duplicated, increasing the risk of resource leaks or inconsistent error handling.
 
-**Spring LDAP giải quyết:** `LdapTemplate` thực thi các thao tác qua `ContextSource`, quản lý việc lấy/trả/đóng context và đóng tài nguyên tìm kiếm theo vòng đời của thao tác. Mã nghiệp vụ tập trung vào truy vấn và cách chuyển kết quả thành đối tượng cần dùng.
+**How Spring LDAP solves it:** `LdapTemplate` executes operations via `ContextSource`, managing acquiring, returning, and closing contexts as well as closing search resources over the lifecycle of each operation. Business code focuses on the query and how to map results into the needed objects.
 
-### 2.2. Truy vấn dễ bị trộn với mã hạ tầng
+### 2.2. Queries Easily Mix with Infrastructure Code
 
-Trong JNDI, việc xác định base DN, scope, filter, danh sách thuộc tính và vòng lặp duyệt kết quả thường nằm trong cùng một phương thức. Khi cần thay đổi quy tắc tìm người dùng, người đọc phải phân biệt đâu là logic nghiệp vụ, đâu là mã thao tác với LDAP.
+In JNDI, specifying the base DN, scope, filter, attribute list, and result-iteration loop often lives in the same method. When user-lookup rules need to change, readers have to untangle what is business logic from what is LDAP plumbing.
 
-**Spring LDAP giải quyết:** `LdapQueryBuilder` diễn đạt rõ các thành phần của truy vấn; `LdapTemplate.search(...)` nhận một hàm ánh xạ kết quả. Nhờ vậy, một truy vấn như “tìm `cn` của người dùng có `uid` cho trước trong `ou=people`” có thể được viết gọn mà vẫn thể hiện đúng mục đích.
+**How Spring LDAP solves it:** `LdapQueryBuilder` expresses the query components clearly; `LdapTemplate.search(...)` accepts a result-mapping callback. As a result, a query like "find the `cn` of a user with a given `uid` under `ou=people`" can be written concisely while clearly expressing its intent.
 
-### 2.3. DN và LDAP filter có quy tắc escape khác nhau
+### 2.3. DNs and LDAP Filters Have Different Escaping Rules
 
-**DN (Distinguished Name)** định vị một entry, ví dụ `uid=alice,ou=people,dc=example,dc=org`. **Filter** lựa chọn các entry thỏa điều kiện, ví dụ `(uid=alice)`. Chúng là hai cú pháp khác nhau. Nối chuỗi trực tiếp với dữ liệu đầu vào có thể tạo filter sai, dẫn đến LDAP injection, hoặc tạo DN không đúng khi giá trị có dấu phẩy, dấu cộng, dấu bằng và các ký tự đặc biệt.
+A **DN (Distinguished Name)** locates an entry, e.g. `uid=alice,ou=people,dc=example,dc=org`. A **Filter** selects entries matching criteria, e.g. `(uid=alice)`. They are two different syntaxes. Directly concatenating strings with input data can produce malformed filters, leading to LDAP injection, or produce invalid DNs when values contain commas, plus signs, equals signs, and other special characters.
 
-**Spring LDAP giải quyết:** dùng `LdapNameBuilder` để ghép DN và `LdapQueryBuilder`/các đối tượng filter để mã hóa giá trị theo ngữ cảnh. Không lấy giá trị đã escape cho DN rồi dùng nguyên làm giá trị filter, hay ngược lại. Các builder chỉ giúp tạo cú pháp an toàn hơn; quyền truy cập, giới hạn dữ liệu và kiểm soát đầu vào vẫn là trách nhiệm của ứng dụng và máy chủ.
+**How Spring LDAP solves it:** use `LdapNameBuilder` to assemble DNs and `LdapQueryBuilder`/filter objects to encode values according to context. Never take a value escaped for a DN and use it as-is in a filter, or vice versa. Builders only help construct safer syntax; access permissions, data limits, and input validation remain the responsibility of the application and server.
 
-### 2.4. Ngoại lệ khó dùng thống nhất trong ứng dụng Spring
+### 2.4. Exceptions Are Hard to Handle Uniformly in a Spring Application
 
-JNDI trả về các ngoại lệ dạng `javax.naming.NamingException` và các lớp con. Khi triển khai nhiều repository, lập trình viên phải tự phân loại lỗi không tìm thấy DN, sai thông tin xác thực, lỗi kết nối và lỗi schema để quyết định cách phản hồi.
+JNDI throws `javax.naming.NamingException` and its subclasses. When implementing multiple repositories, developers must manually distinguish DN-not-found, invalid credentials, connection errors, and schema errors to decide how to respond.
 
-**Spring LDAP giải quyết:** chuyển các ngoại lệ JNDI phù hợp sang hệ ngoại lệ LDAP của Spring, phần lớn là ngoại lệ không kiểm tra (*unchecked exceptions*). Chẳng hạn, ứng dụng có thể bắt các loại lỗi LDAP cụ thể của Spring ở ranh giới dịch vụ để ghi log, ánh xạ thông báo hoặc quyết định có thử lại hay không. Cần phân biệt “tìm kiếm không có kết quả” (thường là danh sách rỗng) với lỗi tra cứu DN hoặc lỗi kết nối thực sự.
+**How Spring LDAP solves it:** translates appropriate JNDI exceptions into Spring's LDAP exception hierarchy, mostly *unchecked exceptions*. For example, an application can catch specific Spring LDAP exception types at service boundaries to log, map messages, or decide whether to retry. Distinguish "search returned no results" (usually an empty list) from DN lookup failures or actual connection errors.
 
-### 2.5. Chuyển đổi Attributes thành đối tượng Java dễ lặp
+### 2.5. Converting Attributes into Java Objects Is Repetitive
 
-Với JNDI, kết quả thường là `Attributes` và `Attribute`. Nghiệp vụ phải lấy từng giá trị, kiểm tra thuộc tính có tồn tại không, xử lý thuộc tính đa trị và ép kiểu. Cùng cấu trúc người dùng có thể bị chuyển đổi khác nhau ở mỗi lớp.
+With JNDI, results are typically `Attributes` and `Attribute`. Business code must extract each value, check whether an attribute exists, handle multi-valued attributes, and cast types. The same user structure can end up converted differently in each class.
 
-**Spring LDAP giải quyết:** dùng `AttributesMapper` cho phép ánh xạ ngay trong thao tác tìm kiếm; `ContextMapper` khi cần cả ngữ cảnh entry; ODM khi muốn ánh xạ tập trung các entry vào lớp Java và làm việc theo mô hình đối tượng. ODM không loại bỏ yêu cầu phải hiểu `objectClass`, schema hay các thuộc tính bắt buộc của LDAP.
+**How Spring LDAP solves it:** `AttributesMapper` lets you map directly inside the search operation; `ContextMapper` handles cases needing the entry context as well; ODM fits when you want centralized mapping of entries to Java classes and an object-oriented model. ODM does not eliminate the need to understand `objectClass`, schemas, or required LDAP attributes.
 
-## 3. Một ví dụ đầy đủ: tìm tên hiển thị theo UID
+## 3. A Complete Example: Looking Up Display Name by UID
 
-Giả sử máy chủ chứa các entry như sau:
+Suppose the server contains the following entry:
 
 ```ldif
 dn: uid=alice,ou=people,dc=example,dc=org
@@ -115,7 +115,7 @@ sn: Nguyen
 mail: alice@example.org
 ```
 
-Ta muốn xây dựng một repository tìm `cn` theo `uid`. Ví dụ dưới đây cấu hình Spring LDAP bằng Java và lấy thông tin kết nối từ biến môi trường. Dùng `ldaps://` giả định máy chủ đã cấu hình TLS và ứng dụng đã tin cậy chứng chỉ phù hợp.
+We want to build a repository that looks up `cn` by `uid`. The example below configures Spring LDAP in Java and reads connection settings from environment variables. Using `ldaps://` assumes the server has TLS configured and the application trusts the appropriate certificate.
 
 ```java
 import org.springframework.beans.factory.annotation.Value;
@@ -138,7 +138,7 @@ class LdapConfiguration {
         source.setBase(base);
         source.setUserDn(bindDn);
         source.setPassword(password);
-        return source; // Spring gọi afterPropertiesSet() cho bean.
+        return source; // Spring invokes afterPropertiesSet() on the bean.
     }
 
     @Bean
@@ -158,7 +158,7 @@ app:
     bind-password: ${LDAP_BIND_PASSWORD}
 ```
 
-`base` là hậu tố DN dùng chung. Với cấu hình này, truy vấn tương đối `ou=people` sẽ tìm trong nhánh `ou=people,dc=example,dc=org`. Tài khoản `bind-dn` là danh tính kết nối dành cho ứng dụng và chỉ nên có quyền cần thiết.
+`base` is the shared DN suffix. With this configuration, a relative query to `ou=people` searches under `ou=people,dc=example,dc=org`. The `bind-dn` account is the application's connection identity and should only hold the permissions it needs.
 
 ```java
 import java.util.List;
@@ -183,30 +183,30 @@ class UserDirectoryRepository {
 }
 ```
 
-Các thành phần trong ví dụ có nhiệm vụ riêng:
+Each component in the example has a specific role:
 
-1. `LdapContextSource` chứa cấu hình địa chỉ LDAP, base DN và thông tin bind; `LdapTemplate` dùng source này cho các thao tác.
-2. `query().base("ou=people").where("uid").is(uid)` tạo truy vấn theo giá trị `uid`, tránh nối trực tiếp đầu vào vào chuỗi filter.
-3. `search(...)` trả về danh sách kết quả, dùng lambda ánh xạ thuộc tính `cn` sang `String`. Không tìm thấy người dùng thì danh sách rỗng; nếu có nhiều entry trùng `uid`, có thể có nhiều phần tử.
-4. Ví dụ giả định mọi entry phù hợp đều có `cn`. Với schema thực tế, mapper cần xử lý thuộc tính tùy chọn, thuộc tính đa trị và dữ liệu thiếu để tránh `NullPointerException`.
+1. `LdapContextSource` holds the LDAP URL, base DN, and bind credentials; `LdapTemplate` uses this source for operations.
+2. `query().base("ou=people").where("uid").is(uid)` builds a query on `uid`, avoiding direct input concatenation into a filter string.
+3. `search(...)` returns a list of results, using a lambda to map the `cn` attribute to a `String`. If no user is found, the list is empty; if multiple entries share the same `uid`, multiple elements may be returned.
+4. The example assumes every matching entry has `cn`. With real-world schemas, the mapper must handle optional attributes, multi-valued attributes, and missing data to avoid `NullPointerException`.
 
-Khi xử lý dữ liệu từ người dùng, hãy truyền `uid` như một giá trị cho query builder. Ví dụ, ký tự `*` trong đầu vào phải được coi là dữ liệu cần escape nếu mục tiêu là tìm UID đúng bằng ký tự đó, chứ không trở thành wildcard của LDAP filter.
+When handling user-supplied input, pass `uid` as a value to the query builder. For example, a `*` character in the input must be treated as literal data to escape when the goal is an exact UID match, rather than becoming an LDAP filter wildcard.
 
-## 4. Ngoài tìm kiếm: tạo, sửa, xóa và xác thực
+## 4. Beyond Searching: Create, Modify, Delete, and Authenticate
 
-Sau khi hiểu ví dụ tìm kiếm, có thể áp dụng cùng cơ chế với những thao tác thường gặp:
+Once you understand the search example, the same mechanism applies to common operations:
 
-| Nhu cầu | API Spring LDAP thường dùng | Điều cần chú ý |
+| Need | Commonly Used Spring LDAP API | What to Watch Out For |
 | --- | --- | --- |
-| Tìm entry theo điều kiện | `LdapTemplate.search(...)` | Base, scope, filter, thuộc tính được trả về, giới hạn kết quả |
-| Đọc một entry theo DN | `LdapTemplate.lookup(...)` | DN tuyệt đối/tương đối với base cấu hình; xử lý entry không tồn tại |
-| Tạo entry | `LdapTemplate.bind(...)` | DN hợp lệ, `objectClass` và thuộc tính bắt buộc theo schema |
-| Cập nhật thuộc tính | `LdapTemplate.modifyAttributes(...)` | Quyền ghi, thao tác thêm/thay/xóa và thuộc tính đa trị |
-| Xóa entry | `LdapTemplate.unbind(...)` | Quyền xóa, phụ thuộc entry con và quy định máy chủ |
-| Kiểm tra thông tin đăng nhập LDAP | `LdapTemplate.authenticate(...)` | Tìm đúng danh tính cần xác thực, bind an toàn qua TLS, lỗi không đồng nghĩa mật khẩu sai |
-| Ánh xạ entry thành đối tượng | `AttributesMapper`, `ContextMapper`, ODM | Khả năng thiếu/đa trị của thuộc tính, schema và phiên bản thư viện |
+| Search entries by condition | `LdapTemplate.search(...)` | Base, scope, filter, returned attributes, result limits |
+| Read a single entry by DN | `LdapTemplate.lookup(...)` | Absolute/relative DN against configured base; handling missing entries |
+| Create an entry | `LdapTemplate.bind(...)` | Valid DN, `objectClass`, and required attributes per schema |
+| Update attributes | `LdapTemplate.modifyAttributes(...)` | Write permissions, add/replace/remove operations, and multi-valued attributes |
+| Delete an entry | `LdapTemplate.unbind(...)` | Delete permissions, child entry dependencies, and server rules |
+| Verify LDAP credentials | `LdapTemplate.authenticate(...)` | Resolving the right identity, binding securely over TLS, errors do not imply wrong password |
+| Map entries to objects | `AttributesMapper`, `ContextMapper`, ODM | Missing/multi-valued attributes, schema, and library version |
 
-Ví dụ, nếu muốn xây DN tương đối để cập nhật entry của người dùng, thay vì nối chuỗi `"uid=" + uid + ",ou=people"`, có thể dùng builder:
+For example, if you want to build a relative DN to update a user's entry, instead of concatenating `"uid=" + uid + ",ou=people"`, you can use the builder:
 
 ```java
 import javax.naming.Name;
@@ -215,54 +215,54 @@ import org.springframework.ldap.support.LdapNameBuilder;
 Name userDn = LdapNameBuilder.newInstance("ou=people")
         .add("uid", uid)
         .build();
-// userDn dùng trong các thao tác của LdapTemplate,
-// tương đối với base dc=example,dc=org của ContextSource.
+// userDn is used in LdapTemplate operations,
+// relative to the ContextSource base dc=example,dc=org.
 ```
 
-Việc xác thực cần phân biệt **bind của ứng dụng** với **xác thực người dùng**. Bind cấu hình trong `ContextSource` thường dùng tài khoản dịch vụ để tìm entry. Để kiểm tra mật khẩu của một người dùng, ứng dụng có thể dùng cơ chế `authenticate(...)` nhằm tìm DN người dùng rồi thử bind bằng thông tin người dùng đó, với chính sách kết nối và phân quyền phù hợp. Đừng kiểm tra mật khẩu bằng cách so sánh chuỗi đọc từ thuộc tính LDAP. Nếu ứng dụng dùng Spring Security, cần xác định rõ phần nào thuộc cơ chế xác thực/ủy quyền của Spring Security và phần nào là truy cập thư mục do Spring LDAP thực hiện.
+Authentication must distinguish **application bind** from **user authentication**. The bind configured in `ContextSource` typically uses a service account to look up entries. To verify a user's password, the application can use `authenticate(...)` to find the user's DN and then attempt a bind with that user's credentials, under appropriate connection and authorization policies. Do not verify passwords by comparing strings read from an LDAP attribute. If the application uses Spring Security, clearly define which part belongs to Spring Security's authentication/authorization flow and which part is directory access handled by Spring LDAP.
 
-## 5. Spring LDAP giải quyết được gì, và không tự giải quyết được gì?
+## 5. What Spring LDAP Solves, and What It Does Not Solve Automatically
 
-| Vấn đề | JNDI trực tiếp | Spring LDAP |
+| Concern | Raw JNDI | Spring LDAP |
 | --- | --- | --- |
-| Khởi tạo và quản lý context | Tự mở, đóng và bảo vệ tài nguyên quanh mỗi thao tác | `ContextSource` và template gom vòng đời tài nguyên |
-| Truy vấn LDAP | Tự lắp `SearchControls`, filter, duyệt `NamingEnumeration` | Query builder và các phương thức `search`, `lookup` |
-| Xây DN / escape filter | Lập trình viên phải chủ động dùng API/escaping đúng | Có `LdapNameBuilder` và bộ dựng filter, vẫn cần hiểu cú pháp |
-| Xử lý kết quả | Thường tự thao tác `SearchResult`/`Attributes` | Mapper và ODM giúp quy đổi có hệ thống |
-| Xử lý lỗi | Hệ `javax.naming.NamingException` | Hệ ngoại lệ LDAP của Spring nhất quán hơn |
-| Cấu hình và kiểm thử | Tự chia sẻ cấu hình và thay thế kết nối | Bean `ContextSource` dễ cấu hình, tiêm phụ thuộc, thay bằng môi trường kiểm thử |
-| Bảo mật, quyền truy cập, schema | Phải cấu hình/thiết kế đúng | Vẫn phải cấu hình/thiết kế đúng; framework không tự cấp quyền hay sửa schema |
+| Context initialization and management | Manually open, close, and guard resources around every operation | `ContextSource` and templates encapsulate the resource lifecycle |
+| LDAP queries | Manually assemble `SearchControls`, filters, iterate `NamingEnumeration` | Query builder and `search`, `lookup` methods |
+| Building DNs / escaping filters | Developers must proactively apply correct APIs/escaping | Provides `LdapNameBuilder` and filter builders, still requires understanding syntax |
+| Result handling | Typically handle `SearchResult`/`Attributes` manually | Mappers and ODM standardize conversion |
+| Error handling | `javax.naming.NamingException` hierarchy | More consistent Spring LDAP exception hierarchy |
+| Configuration and testing | Manually share config and swap connections | `ContextSource` bean is easy to configure, inject, and swap in tests |
+| Security, access rights, schema | Must be configured/designed properly | Still must be configured/designed properly; the framework does not grant permissions or fix schemas |
 
-Một số giới hạn quan trọng:
+Several important limitations:
 
-- **TLS và chứng chỉ:** Chọn LDAPS hoặc StartTLS theo hạ tầng; xác minh chứng chỉ và hostname, quản lý truststore đúng cách. Spring LDAP không biến kết nối LDAP không mã hóa thành an toàn chỉ bằng cách dùng `LdapTemplate`. Không gửi mật khẩu bind qua kết nối không bảo vệ.
-- **Pooling và hiệu năng:** Chọn chiến lược tái sử dụng context khi phù hợp; cần xem tương thích với xác thực theo người dùng, StartTLS và môi trường triển khai. Pooling không đương nhiên được bật cho mọi tình huống; không nên tùy ý chia sẻ một kết nối đã bind bằng danh tính nhạy cảm.
-- **Timeout, paging và tải lớn:** Cần đặt timeout, scope, giới hạn truy vấn, phân trang và kiểm soát độ lớn kết quả theo đặc tính máy chủ. Template không tự giải quyết truy vấn chậm, LDAP server-side limits hay số lượng entry quá lớn.
-- **Schema và ACL:** `objectClass`, thuộc tính bắt buộc, quan hệ DN cha/con và quyền đọc/ghi do máy chủ quyết định. Mapper giúp thao tác dữ liệu nhưng không thay thế việc hiểu schema.
-- **Lỗi mạng và vận hành:** Phải phân biệt sai mật khẩu, người dùng không tồn tại, máy chủ không khả dụng và lỗi chứng chỉ. Đặc biệt, không được coi mọi lỗi xác thực hoặc kết nối là “sai thông tin đăng nhập”. Việc retry cần giới hạn, có log phù hợp và tránh ghi mật khẩu, token hoặc giá trị nhạy cảm.
+- **TLS and certificates:** Choose LDAPS or StartTLS according to your infrastructure; verify certificates and hostnames, and manage the truststore properly. Spring LDAP does not turn an unencrypted LDAP connection into a secure one just by using `LdapTemplate`. Never send bind passwords over an unprotected connection.
+- **Pooling and performance:** Choose a context reuse strategy when appropriate; check compatibility with per-user authentication, StartTLS, and the deployment environment. Pooling should not be enabled blindly for every scenario; avoid arbitrarily sharing a connection bound with sensitive credentials.
+- **Timeouts, paging, and large loads:** Set timeouts, scopes, query limits, paging, and result size controls according to server characteristics. The template does not automatically fix slow queries, LDAP server-side limits, or oversized result sets.
+- **Schema and ACLs:** `objectClass`, required attributes, parent/child DN relationships, and read/write permissions are enforced by the server. Mappers help manipulate data, not replace understanding the schema.
+- **Network and operational errors:** Distinguish wrong passwords, nonexistent users, unavailable servers, and certificate errors. In particular, never treat every authentication or connection failure as "invalid credentials". Retries should be bounded, logged appropriately, and must never log passwords, tokens, or sensitive values.
 
-## 6. Nên chọn cách tiếp cận nào?
+## 6. Which Approach Should You Choose?
 
-**Dùng JNDI trực tiếp** khi ứng dụng rất nhỏ, phải thao tác với khả năng JNDI đặc thù hoặc không sử dụng hệ sinh thái Spring. Khi đó vẫn phải xử lý an toàn vòng đời context, escape đúng chuẩn, ngoại lệ và TLS.
+**Use raw JNDI** when the application is tiny, must use specialized JNDI capabilities, or does not use the Spring ecosystem. Even then, you still must safely manage context lifecycles, proper escaping, exceptions, and TLS.
 
-**Dùng `LdapTemplate`** khi ứng dụng Spring cần thực hiện các thao tác LDAP rõ ràng: tìm người dùng, đọc nhóm, tạo/sửa entry, xác thực với danh tính phù hợp. Đây là điểm bắt đầu dễ kiểm soát vì việc truy cập và ánh xạ hiển thị ngay trong từng phương thức.
+**Use `LdapTemplate`** when a Spring application needs clear, explicit LDAP operations: searching users, reading groups, creating/updating entries, or authenticating with an appropriate identity. It is an easy-to-control starting point because data access and mapping are visible directly in each method.
 
-**Cân nhắc `LdapClient`** nếu phiên bản Spring LDAP đang sử dụng hỗ trợ API fluent và nhóm muốn viết truy vấn, thao tác theo cú pháp dạng chuỗi lời gọi. Khả năng và chữ ký phương thức cụ thể phụ thuộc phiên bản, vì vậy cần đối chiếu tài liệu tương ứng với dependency của dự án.
+**Consider `LdapClient`** if the Spring LDAP version in use supports the fluent API and your team prefers writing queries and operations in a chained call style. Specific capabilities and method signatures depend on the version, so check the documentation matching your project's dependency.
 
-**Cân nhắc ODM** khi có nhiều loại entry, schema tương đối ổn định và nhu cầu ánh xạ chúng thành các lớp Java. Với tác vụ LDAP đơn giản, mapper của `LdapTemplate` thường đã đủ.
+**Consider ODM** when there are many entry types, a relatively stable schema, and a need to map them into Java classes. For simple LDAP tasks, `LdapTemplate` mappers are usually sufficient.
 
-## 7. Thực hành và tự kiểm tra
+## 7. Practice and Self-Check
 
-Hãy dùng một thư mục LDAP thử nghiệm có nhánh `ou=people,dc=example,dc=org` để làm bài tập sau:
+Use a test LDAP directory with an `ou=people,dc=example,dc=org` branch to complete the following exercises:
 
-1. Cấu hình `LdapContextSource` bằng biến môi trường cho địa chỉ LDAPS, base DN và tài khoản chỉ có quyền đọc. Kiểm tra đường tin cậy chứng chỉ trước khi kết nối.
-2. Nhờ tài khoản có quyền ghi chuẩn bị hai entry có `uid`, `cn`, `sn` và `objectClass` hợp lệ; sau đó dùng tài khoản chỉ đọc với `LdapTemplate.search(...)` tìm theo một `uid` có thật rồi một `uid` không tồn tại. Quan sát sự khác nhau giữa danh sách có kết quả và danh sách rỗng.
-3. Thử giá trị đầu vào có `*`, dấu ngoặc hoặc dấu gạch chéo ngược, và xác nhận bộ dựng filter xử lý chúng như dữ liệu khi thực hiện so khớp bằng nhau. Dùng `LdapNameBuilder` với một RDN chứa ký tự đặc biệt và kiểm tra DN được tạo.
-4. Thử tình huống tài khoản bind không có quyền đọc, sai chứng chỉ TLS hoặc máy chủ ngắt kết nối. Quan sát loại lỗi và thiết kế phản hồi không tiết lộ thông tin nội bộ.
-5. So sánh lượng mã nghiệp vụ và số thao tác quản lý tài nguyên giữa ví dụ JNDI và bản Spring LDAP. Xác định phần nào được framework hỗ trợ, phần nào vẫn do bạn chịu trách nhiệm.
+1. Configure `LdapContextSource` using environment variables for the LDAPS URL, base DN, and a read-only account. Verify the certificate trust path before connecting.
+2. Using an account with write permissions, prepare two entries with valid `uid`, `cn`, `sn`, and `objectClass`; then use the read-only account with `LdapTemplate.search(...)` to search for an existing `uid` and a nonexistent `uid`. Observe the difference between a populated list and an empty list.
+3. Test input values containing `*`, parentheses, or backslashes, and verify that the query builder treats them as literal data during equality matching. Use `LdapNameBuilder` with an RDN containing special characters and inspect the resulting DN.
+4. Test scenarios where the bind account lacks read permissions, has an invalid TLS certificate, or the server drops the connection. Observe the exception types and design responses that do not leak internal details.
+5. Compare the amount of business code and resource-management calls between the JNDI example and the Spring LDAP version. Identify what the framework handles and what remains your responsibility.
 
-**Câu hỏi củng cố:** Vì sao `LdapTemplate` giúp giảm lỗi đóng tài nguyên nhưng không tự ngăn được mọi lỗi bảo mật LDAP? Vì sao một tìm kiếm trả về danh sách rỗng phải được xử lý khác với lỗi không kết nối được máy chủ? Khi nào bạn chọn mapper đơn giản thay vì ODM?
+**Review questions:** Why does `LdapTemplate` reduce resource-closing bugs without automatically preventing all LDAP security flaws? Why must a search returning an empty list be handled differently from a failure to connect to the server? When would you choose a simple mapper over ODM?
 
-### Ghi nhớ
+### Takeaways
 
-Spring LDAP làm việc với dịch vụ thư mục LDAP thông qua những khái niệm vẫn quen thuộc như DN, schema, filter, base, scope và bind. Giá trị chính so với JNDI trực tiếp nằm ở **quản lý tài nguyên, truy vấn rõ ràng, ánh xạ dữ liệu, ngoại lệ nhất quán và tích hợp cấu hình Spring**. Để sử dụng an toàn, người học vẫn cần hiểu giao thức LDAP, dùng TLS, phân quyền tối thiểu, xây DN/filter đúng cách và kiểm thử với dữ liệu, schema, lỗi mạng thực tế.
+Spring LDAP interacts with an LDAP directory service through familiar concepts such as DN, schema, filter, base, scope, and bind. Its core value over raw JNDI lies in **resource management, clearer queries, data mapping, consistent exceptions, and Spring configuration integration**. To use it safely, learners still need to understand the LDAP protocol, enforce TLS, apply least privilege, build DNs/filters properly, and test against realistic data, schemas, and network failures.

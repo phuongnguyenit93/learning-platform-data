@@ -1,19 +1,19 @@
-# API ở root package và implementation ở sub-package
+# API in the Root Package and Implementation in Sub-packages
 
-Khi tổ chức một application module của Spring Modulith, cách đặt package giúp thể hiện rõ phần nào là hợp đồng công khai và phần nào là chi tiết triển khai. Theo quy ước mặc định, **package gốc của module (base package) là API công khai**, còn các sub-package được xem là phần nội bộ. Ta có thể dựa vào quy ước này để module khác chỉ phụ thuộc vào những kiểu dữ liệu mà module sở hữu chủ động công bố.
+When organizing a Spring Modulith application module, package placement clearly shows which part is the public contract and which part is implementation detail. By default convention, **the module's root package (base package) is the public API**, while sub-packages are considered internal. You can rely on this convention so that other modules depend only on the types that the owning module intentionally exposes.
 
-Ví dụ, module `catalog` cung cấp chức năng tra cứu sản phẩm cho module `orders`. `catalog` nên đặt interface mà bên ngoài được phép sử dụng ở package gốc; phần service triển khai, repository và entity được đặt trong các sub-package nội bộ.
+For example, the `catalog` module provides product lookup functionality to the `orders` module. `catalog` should place the interface allowed for external use in its root package; the service implementation, repository, and entity are placed in internal sub-packages.
 
-## 1. Cấu trúc package thể hiện ranh giới API
+## 1. Package structure expressing API boundaries
 
-Giả sử ứng dụng Spring Boot có cấu trúc:
+Suppose a Spring Boot application has the following structure:
 
 ```text
 com.example.shop
 ├── ShopApplication.java
 ├── catalog
-│   ├── ProductCatalog.java          # API công khai
-│   ├── ProductSummary.java          # Kiểu dữ liệu trả về
+│   ├── ProductCatalog.java          # Public API
+│   ├── ProductSummary.java          # Return data type
 │   └── internal
 │       ├── DefaultProductCatalog.java
 │       ├── ProductRepository.java
@@ -23,17 +23,17 @@ com.example.shop
         └── OrderService.java
 ```
 
-Trong cấu trúc này:
+In this structure:
 
-- `com.example.shop.catalog` là package gốc của module `catalog`. Các kiểu được đặt trực tiếp tại đây tạo thành API mặc định mà module khác có thể sử dụng.
-- `com.example.shop.catalog.internal` là sub-package. Nó chứa phần triển khai của `catalog` và được xem là nội bộ theo quy ước mặc định.
-- `com.example.shop.orders` là module khác. Mã nguồn của nó nên gọi `ProductCatalog` thay vì phụ thuộc vào `DefaultProductCatalog`, `ProductRepository` hoặc `ProductEntity`.
+- `com.example.shop.catalog` is the root package of the `catalog` module. Types placed directly here form the default API that other modules can use.
+- `com.example.shop.catalog.internal` is a sub-package. It contains the implementation of `catalog` and is treated as internal under the default convention.
+- `com.example.shop.orders` is another module. Its source code should call `ProductCatalog` instead of depending on `DefaultProductCatalog`, `ProductRepository`, or `ProductEntity`.
 
-Ranh giới này giúp người đọc nhận biết hợp đồng của module ngay từ cấu trúc mã nguồn. Khi cần thay đổi cách lưu dữ liệu hoặc thuật toán xử lý, nhóm có thể sửa các lớp trong `internal` mà không buộc module gọi phải thay đổi theo.
+This boundary lets readers recognize the module's contract directly from the source code structure. When changing how data is stored or how processing algorithms work, the team can modify classes in `internal` without forcing calling modules to change as well.
 
-## 2. Đặt interface công khai ở package gốc
+## 2. Placing public interfaces in the root package
 
-Hãy thiết kế API theo nghiệp vụ mà module muốn cung cấp. Ví dụ, module `catalog` công khai một interface để tìm thông tin sản phẩm:
+Design the API around the business functionality the module wants to provide. For example, the `catalog` module exposes an interface to look up product information:
 
 ```java
 package com.example.shop.catalog;
@@ -47,7 +47,7 @@ public interface ProductCatalog {
 }
 ```
 
-Kiểu dữ liệu trả về cũng thuộc hợp đồng công khai nên được đặt ở package gốc:
+The return data type is also part of the public contract, so it should be placed in the root package:
 
 ```java
 package com.example.shop.catalog;
@@ -62,11 +62,11 @@ public record ProductSummary(
 }
 ```
 
-Hai kiểu này cho module khác biết chức năng `catalog` hỗ trợ và dữ liệu mà nó trả về. Chúng không để lộ cách module truy vấn database hoặc lưu trữ sản phẩm.
+These two types tell other modules what functionality `catalog` supports and what data it returns. They do not expose how the module queries the database or stores products.
 
-## 3. Đặt implementation trong sub-package nội bộ
+## 3. Placing implementations in internal sub-packages
 
-Phần triển khai interface có thể nằm trong package `internal`:
+The implementation of the interface can reside in the `internal` package:
 
 ```java
 package com.example.shop.catalog.internal;
@@ -98,13 +98,13 @@ class DefaultProductCatalog implements ProductCatalog {
 }
 ```
 
-`DefaultProductCatalog` là một Spring bean do `@Service` đăng ký, nhưng nó vẫn thuộc package nội bộ của module `catalog`. `ProductRepository` và `ProductEntity` cũng có thể được đặt trong package này hoặc các sub-package nội bộ khác.
+`DefaultProductCatalog` is a Spring bean registered via `@Service`, yet it still belongs to the internal package of the `catalog` module. `ProductRepository` and `ProductEntity` can also be placed in this package or other internal sub-packages.
 
-Điểm quan trọng là **bean có thể được Spring quản lý trong runtime mà vẫn là implementation nội bộ về mặt kiến trúc**. Việc một lớp có annotation `@Service` không khiến lớp đó tự động trở thành API công khai của application module.
+The important point is that **a bean can be managed by Spring at runtime while still being an internal implementation architecturally**. Annotating a class with `@Service` does not automatically make that class part of the application module's public API.
 
-## 4. Module khác chỉ phụ thuộc vào API công khai
+## 4. Other modules depend only on the public API
 
-Module `orders` sử dụng interface ở package gốc của `catalog`:
+The `orders` module uses the interface in `catalog`'s root package:
 
 ```java
 package com.example.shop.orders.internal;
@@ -126,40 +126,40 @@ class OrderService {
     void validateProduct(UUID productId) {
         var product = productCatalog.findById(productId)
                 .orElseThrow(() ->
-                        new IllegalArgumentException("Không tìm thấy sản phẩm"));
+                        new IllegalArgumentException("Product not found"));
 
-        // Tiếp tục xử lý đơn hàng với thông tin sản phẩm.
+        // Continue order processing with the product information.
     }
 }
 ```
 
-Spring inject bean triển khai `ProductCatalog` vào `OrderService`. Mã nguồn của `orders` chỉ biết interface và kiểu dữ liệu công khai. Nó không cần biết bean cụ thể là `DefaultProductCatalog` hay dữ liệu được lấy từ repository nào.
+Spring injects the bean implementing `ProductCatalog` into `OrderService`. The `orders` code only knows about the public interface and data type. It does not need to know that the concrete bean is `DefaultProductCatalog` or which repository supplies the data.
 
-Khi `catalog` thay đổi từ JPA sang một cơ chế lưu trữ khác, miễn là vẫn giữ hợp đồng `ProductCatalog`, module `orders` không phải phụ thuộc vào thay đổi nội bộ đó.
+When `catalog` switches from JPA to another persistence mechanism, as long as the `ProductCatalog` contract is preserved, the `orders` module does not have to depend on that internal change.
 
-## 5. Vì sao không nên đặt implementation ở package gốc?
+## 5. Why should implementations not be placed in the root package?
 
-Nếu đặt cả API lẫn implementation trong package gốc, tất cả các kiểu đó đều nằm trong vùng API mặc định của module. Người dùng module có thể bắt đầu phụ thuộc vào những lớp vốn chỉ được tạo ra để phục vụ triển khai.
+If both the API and implementation are placed in the root package, all of those types sit in the module's default API area. Consumers of the module might start depending on classes that were created purely for implementation purposes.
 
-Ví dụ, khi `ProductRepository` hoặc `DefaultProductCatalog` nằm ở `com.example.shop.catalog`, một module khác có thể import trực tiếp chúng. Khi đó, việc thay đổi repository, framework persistence hoặc cách khởi tạo service dễ gây ảnh hưởng lan sang module gọi.
+For example, when `ProductRepository` or `DefaultProductCatalog` sits in `com.example.shop.catalog`, another module could import them directly. Then changing the repository, persistence framework, or how the service is instantiated can easily ripple into calling modules.
 
-Đặt implementation vào sub-package giúp phân biệt rõ:
+Placing implementations in sub-packages establishes a clear distinction:
 
-| Thành phần | Vị trí đề xuất | Lý do |
+| Component | Recommended location | Reason |
 |---|---|---|
-| Interface nghiệp vụ công khai | Package gốc, ví dụ `catalog` | Là hợp đồng cho module khác |
-| DTO hoặc kiểu trả về công khai | Package gốc, ví dụ `catalog` | Là một phần của hợp đồng API |
-| Service triển khai interface | Sub-package, ví dụ `catalog.internal` | Chi tiết xử lý của module sở hữu |
-| Repository và adapter persistence | Sub-package nội bộ | Không để module khác phụ thuộc vào cách lưu trữ |
-| Entity và kiểu dữ liệu persistence | Sub-package nội bộ | Giữ mô hình lưu trữ bên trong module |
+| Public business interface | Root package, e.g., `catalog` | Serves as the contract for other modules |
+| Public DTO or return type | Root package, e.g., `catalog` | Part of the API contract |
+| Service implementing the interface | Sub-package, e.g., `catalog.internal` | Processing details of the owning module |
+| Repositories and persistence adapters | Internal sub-package | Prevents other modules from depending on storage details |
+| Entities and persistence data types | Internal sub-package | Keeps the persistence model inside the module |
 
-Không phải mọi kiểu dữ liệu đều cần được công khai. Chỉ đưa vào package gốc những kiểu mà module thực sự muốn cam kết hỗ trợ cho bên gọi. Đặc biệt, tránh để entity JPA, repository hoặc kiểu phụ thuộc framework trở thành hợp đồng xuyên module nếu bên gọi chỉ cần một API nghiệp vụ đơn giản.
+Not every type needs to be made public. Put only the types that the module genuinely commits to supporting for callers into the root package. In particular, avoid letting JPA entities, repositories, or framework-dependent types become cross-module contracts when callers only need a simple business API.
 
-## 6. Spring Modulith kiểm tra việc truy cập sub-package
+## 6. Spring Modulith verifies sub-package access
 
-Trong Java, một lớp `public` ở sub-package vẫn có thể được import về mặt ngôn ngữ. Java coi `com.example.shop.catalog` và `com.example.shop.catalog.internal` là hai package khác nhau, nhưng từ khóa `public` vẫn cho phép lớp ở package khác truy cập lớp công khai. Vì vậy, chỉ dựa vào visibility của Java chưa đủ để thể hiện đầy đủ quy tắc kiến trúc.
+In Java, a `public` class in a sub-package can still be imported at the language level. Java treats `com.example.shop.catalog` and `com.example.shop.catalog.internal` as two different packages, yet the `public` keyword still allows classes in other packages to access public classes. Therefore, relying on Java visibility alone is not enough to express full architectural rules.
 
-Spring Modulith xem các sub-package là nội bộ theo mặc định và có thể phát hiện việc module khác truy cập vào chúng khi ta kiểm tra mô hình:
+Spring Modulith treats sub-packages as internal by default and can detect when another module accesses them when verifying the model:
 
 ```java
 package com.example.shop;
@@ -176,25 +176,25 @@ class ModularityTests {
 }
 ```
 
-Nếu `orders` import `com.example.shop.catalog.internal.ProductRepository`, kiểm tra kiến trúc có thể báo lỗi do truy cập package nội bộ của module `catalog`. Khi đó, hãy điều chỉnh bên gọi để dùng API công khai hoặc thay đổi thiết kế ranh giới nếu có lý do nghiệp vụ rõ ràng.
+If `orders` imports `com.example.shop.catalog.internal.ProductRepository`, the architecture verification can report an error for accessing an internal package of the `catalog` module. In that case, adjust the caller to use the public API or revise the boundary design if there is a clear business reason.
 
-## 7. Khi cần công khai một sub-package
+## 7. When a sub-package needs to be exposed
 
-Đôi khi một module cần cung cấp nhiều nhóm API và muốn tổ chức chúng trong sub-package riêng. Spring Modulith hỗ trợ `@NamedInterface` để công khai có chọn lọc một sub-package.
+Sometimes a module needs to provide multiple API groups and wants to organize them in separate sub-packages. Spring Modulith supports `@NamedInterface` to selectively expose a sub-package.
 
-Ví dụ, module `catalog` muốn cung cấp một nhóm API tên `api`:
+For example, the `catalog` module wants to expose an API group named `api`:
 
 ```java
 @org.springframework.modulith.NamedInterface("api")
 package com.example.shop.catalog.api;
 ```
 
-Khi đó, `catalog.api` trở thành named interface của module. Module khác có thể được cấu hình để phụ thuộc vào `catalog::api` nếu cần. Những sub-package khác vẫn là nội bộ nếu chúng không được công khai bằng cơ chế tương ứng.
+Then `catalog.api` becomes a named interface of the module. Other modules can be configured to depend on `catalog::api` if needed. Other sub-packages remain internal unless exposed through the corresponding mechanism.
 
-Named interface là một lựa chọn khi API cần được nhóm riêng hoặc khi module có nhiều hợp đồng công khai. Với module nhỏ, đặt interface ở package gốc thường đơn giản và dễ hiểu hơn. Dù chọn cách nào, hãy công khai đúng phần hợp đồng mà module muốn duy trì.
+A named interface is an option when APIs need to be grouped separately or when a module has multiple public contracts. For small modules, placing interfaces in the root package is usually simpler and easier to understand. Whichever option you choose, expose only the contract that the module intends to maintain.
 
-## 8. Quy tắc thực hành
+## 8. Practical rule of thumb
 
-Khi tổ chức package cho mỗi application module, hãy bắt đầu bằng một package gốc rõ ràng. Đặt interface nghiệp vụ và kiểu dữ liệu công khai tại đó. Đưa service triển khai, repository, adapter, entity và các chi tiết kỹ thuật vào sub-package nội bộ. Module khác chỉ import các kiểu trong API công khai hoặc named interface đã được khai báo.
+When organizing packages for each application module, start with a clear root package. Place business interfaces and public data types there. Put service implementations, repositories, adapters, entities, and technical details in internal sub-packages. Other modules should import only types in the public API or declared named interfaces.
 
-Sau đó, dùng `ApplicationModules.of(ShopApplication.class).verify()` trong kiểm thử kiến trúc để phát hiện truy cập trái phép vào sub-package và các vi phạm phụ thuộc khác. Cấu trúc package khi ấy trở thành một phần của hợp đồng kiến trúc có thể kiểm tra tự động, giúp các module phát triển độc lập hơn mà vẫn giữ được ranh giới nghiệp vụ rõ ràng.
+Then use `ApplicationModules.of(ShopApplication.class).verify()` in your architecture tests to catch unauthorized access to sub-packages and other dependency violations. The package structure then becomes part of an automatically verifiable architectural contract, helping modules evolve more independently while keeping business boundaries clear.

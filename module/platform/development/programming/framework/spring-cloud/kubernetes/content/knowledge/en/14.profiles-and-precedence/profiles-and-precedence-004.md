@@ -1,81 +1,81 @@
-# Ưu tiên giữa nhiều ConfigMap và nhiều Secret
+# Precedence Between Multiple ConfigMaps and Multiple Secrets
 
-Trong module **SPRING_CLOUD_KUBERNETES**, ứng dụng Spring được tích hợp với Kubernetes qua DiscoveryClient, ConfigMap, Secret, Spring Cloud LoadBalancer và Configuration Watcher. Bài thuộc chương **Profile và ưu tiên**, giải quyết một vấn đề cụ thể: khi nhiều tài nguyên cùng cung cấp một khóa, giá trị nào thực sự được ứng dụng sử dụng, và làm sao thiết kế cấu hình để kết quả đó rõ ràng?
+In the **SPRING_CLOUD_KUBERNETES** module, a Spring application integrates with Kubernetes through DiscoveryClient, ConfigMap, Secret, Spring Cloud LoadBalancer, and Configuration Watcher. This lesson belongs to the **Profiles and Precedence** chapter and solves a concrete problem: when multiple resources define the same key, which value does the application actually use, and how should configuration be designed so that outcome stays clear?
 
-Một ứng dụng có thể nhận cấu hình chung của nền tảng, cấu hình riêng của dịch vụ, thông tin xác thực cho nhiều hệ thống và những điều chỉnh theo môi trường. Tách chúng thành nhiều tài nguyên giúp phân chia trách nhiệm, nhưng cũng tạo ra các lớp ghi đè. Đọc được tất cả tài nguyên chưa chứng minh rằng ứng dụng đang dùng giá trị mong muốn.
+An application may receive shared platform configuration, service-specific configuration, credentials for multiple systems, and environment adjustments. Splitting them across multiple resources separates responsibilities, yet also introduces override layers. Being able to read every resource does not prove the application is using the intended value.
 
-## 1. Quy tắc chính và phạm vi áp dụng
+## 1. Core Rules and Applicability Scope
 
-Kubernetes không tự gộp mọi ConfigMap và Secret thành một bộ cấu hình có ưu tiên chung. Trong đường nạp qua API, **Spring Cloud Kubernetes** chọn tài nguyên, tạo các `PropertySource` và đưa chúng vào Spring `Environment`.
+Kubernetes does not automatically merge all ConfigMaps and Secrets into a single configuration set with shared precedence. Along the API loading path, **Spring Cloud Kubernetes** selects resources, creates `PropertySource` instances, and registers them into Spring's `Environment`.
 
-Ví dụ chính trong bài chốt theo **Spring Cloud Kubernetes 5.0.3**, dùng **Config Data** với `spring.config.import: "kubernetes:"`. Các nguồn được chọn bằng tên, không dùng prefix và tắt việc tự tìm tài nguyên theo profile. Trong phạm vi đó:
+The main example in this lesson targets **Spring Cloud Kubernetes 5.0.3**, using **Config Data** with `spring.config.import: "kubernetes:"`. Sources are selected by name, without prefixes, and with automatic profile-specific resource lookup disabled. Within that scope:
 
-| Xung đột | Quy tắc áp dụng |
+| Conflict | Applicable rule |
 | --- | --- |
-| Hai ConfigMap trong `config.sources` cùng có một khóa | Nguồn khai báo sau có ưu tiên hơn |
-| Hai Secret trong `secrets.sources` cùng có một khóa | Ở phiên bản 5.0.3, nguồn khai báo sau có ưu tiên hơn |
-| Một ConfigMap và một Secret cùng có một khóa | Nhóm ConfigMap có ưu tiên hơn nhóm Secret |
-| Nguồn ưu tiên cao không có khóa đang tra cứu | Spring tiếp tục tìm ở nguồn thấp hơn |
-| Có biến môi trường hoặc đối số ưu tiên cao hơn Config Data | Nguồn đó có thể quyết định giá trị cuối cùng |
+| Two ConfigMaps in `config.sources` define the same key | The source declared later has higher precedence |
+| Two Secrets in `secrets.sources` define the same key | In version 5.0.3, the source declared later has higher precedence |
+| A ConfigMap and a Secret define the same key | The ConfigMap group has higher precedence than the Secret group |
+| Higher-precedence source lacks the queried key | Spring continues searching lower-precedence sources |
+| An environment variable or argument has higher precedence than Config Data | That source can determine the final value |
 
-Thứ tự ConfigMap so với Secret được nêu trong [Order of ConfigMaps and Secrets](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/order_of_configMaps_and_secrets.html) và [tài liệu của nhánh mới](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/order_of_configMaps_and_secrets.html). Đây là thứ tự của các nguồn do thư viện nạp, không phải quy tắc rằng mọi dữ liệu có xuất xứ từ ConfigMap luôn thắng mọi dữ liệu có xuất xứ từ Secret, bất kể đường truyền vào ứng dụng.
+The ordering between ConfigMaps and Secrets is documented in [Order of ConfigMaps and Secrets](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/order_of_configMaps_and_secrets.html) and [the latest branch docs](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/order_of_configMaps_and_secrets.html). This ordering applies to sources loaded by the library, not a universal rule that data originating from a ConfigMap always beats data originating from a Secret regardless of delivery path.
 
-### Khác biệt phiên bản cần biết
+### Version Differences You Must Know
 
-Không áp dụng máy móc quy tắc của 5.0.3 cho mọi bản thư viện. Ở tag **3.3.3**, `SecretsPropertySourceLocator` chuyển danh sách nguồn thành `HashSet`, không bảo toàn thứ tự khai báo. Vì vậy, không thể suy ra Secret đặt cuối YAML sẽ luôn thắng trong phiên bản đó. Đây là kết luận từ [mã nguồn SecretsPropertySourceLocator 3.3.3](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.3/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/config/SecretsPropertySourceLocator.java), không phải khẳng định rằng giá trị sẽ ngẫu nhiên đổi ở mọi lần chạy.
+Do not mechanically apply the 5.0.3 rule to every library release. At tag **3.3.3**, `SecretsPropertySourceLocator` converts the source list into a `HashSet`, which does not preserve declaration order. Consequently, you cannot conclude that the Secret listed last in YAML will always win in that version. This conclusion comes from [the SecretsPropertySourceLocator 3.3.3 source code](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.3/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/config/SecretsPropertySourceLocator.java), not a claim that the value changes randomly on every run.
 
-Ở **5.0.3**, cả hai loại nguồn đi qua bộ xử lý chung dùng tập hợp giữ thứ tự và đưa nguồn sau lên trước trong composite. Quy tắc nguồn sau thắng được suy ra từ [CommonPropertySourceLocator 5.0.3](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v5.0.3/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/config/CommonPropertySourceLocator.java).
+In **5.0.3**, both source types pass through a common processor that uses an order-preserving set and places later sources ahead in the composite. The last-declared-wins rule is derived from [CommonPropertySourceLocator 5.0.3](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v5.0.3/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/config/CommonPropertySourceLocator.java).
 
-Nếu hệ thống đang dùng phiên bản khác, ghi nhận phiên bản thực tế và kiểm chứng kết quả trên chính phiên bản đó. Với thông tin xác thực, tách khóa hoặc dùng prefix thường tạo ra hợp đồng rõ hơn việc dựa vào một va chạm giữa nhiều Secret.
+If your system runs a different version, record the actual version and verify behavior on that exact version. For credentials, using distinct keys or prefixes usually produces a clearer contract than relying on collisions across multiple Secrets.
 
-## 2. Phân biệt ba loại thứ tự
+## 2. Distinguishing Three Kinds of Ordering
 
-Có ba câu hỏi độc lập:
+There are three independent questions:
 
-1. **Nguồn nào được chọn?** Tên tài nguyên, namespace, label selector và profile quyết định tập nguồn.
-2. **Các nguồn Kubernetes ghi đè nhau thế nào?** Thứ tự trong từng danh sách, thứ tự giữa nhóm ConfigMap và Secret, cùng cách đặt prefix quyết định các khóa cạnh tranh.
-3. **Nguồn nào thắng trong toàn bộ Environment?** Biến môi trường, system property, đối số và các import khác còn có thể ghi đè.
+1. **Which sources are selected?** Resource names, namespace, label selectors, and profiles determine the candidate set.
+2. **How do Kubernetes sources override one another?** Order within each list, order between ConfigMap and Secret groups, and prefix settings govern competing keys.
+3. **Which source wins across the entire `Environment`?** Environment variables, system properties, arguments, and other imports can still override.
 
-Nếu nguồn chưa được chọn hoặc không đọc được, chưa có xung đột ưu tiên để phân tích. Nếu khóa được đổi tên bởi prefix, hai giá trị có thể không còn cạnh tranh với nhau.
+If a source has not been selected or cannot be read, there is no precedence conflict to analyze yet. If keys are renamed by prefixes, two values may no longer compete at all.
 
 ```mermaid
 flowchart TD
-    A[Tên, namespace, labels và profile] --> B[Tập ConfigMap được chọn]
-    A --> C[Tập Secret được chọn]
-    B --> D[Đặt prefix và tạo nhóm ConfigMap]
-    C --> E[Đặt prefix và tạo nhóm Secret]
-    D --> F[PropertySources trong Environment]
+    A[Names, namespace, labels, and profiles] --> B[Selected ConfigMap set]
+    A --> C[Selected Secret set]
+    B --> D[Apply prefixes and build ConfigMap group]
+    C --> E[Apply prefixes and build Secret group]
+    D --> F[PropertySources in Environment]
     E --> F
-    G[Biến môi trường, JVM và đối số] --> F
-    F --> H[Giá trị hiệu lực theo từng khóa]
-    H --> I[Binding, validation và bean sử dụng]
+    G[Environment variables, JVM, and args] --> F
+    F --> H[Effective value per key]
+    H --> I[Binding, validation, and consumer beans]
 ```
 
-Tên như `override`, `final`, `prod` hoặc `priority-100` không tự tạo ưu tiên. Thời điểm tạo tài nguyên, thứ tự chạy `kubectl apply` và thứ tự viết các khóa trong `data` cũng không thay thế chính sách nguồn của Spring.
+Names like `override`, `final`, `prod`, or `priority-100` do not grant precedence by themselves. Resource creation timestamps, `kubectl apply` order, and key order inside `data` also do not replace Spring's source policy.
 
-## 3. Mô hình gộp theo từng khóa
+## 3. Per-Key Overlay Model
 
-Gọi `overlay(A, B)` là thao tác lấy dữ liệu của A, rồi cho các khóa có trong B ghi đè khóa tương ứng. Với các nguồn có tên riêng trong ví dụ 5.0.3:
+Let `overlay(A, B)` represent taking A's data and having any keys present in B overwrite the corresponding keys. With the named sources in the 5.0.3 example:
 
 ```text
-secrets    = overlay(secretChung, secretUngDung)
-configMaps = overlay(configMapChung, configMapUngDung)
+secrets    = overlay(sharedSecret, appSecret)
+configMaps = overlay(sharedConfigMap, appConfigMap)
 kubernetes = overlay(secrets, configMaps)
 ```
 
-Đây là mô hình để suy luận kết quả của các giá trị đơn trong phạm vi đã nêu, không phải mã nguồn của loader.
+This is a mental model for reasoning about single values within the stated scope, not the loader's source code.
 
-Điểm đáng chú ý là **ghi đè theo khóa**, không phải chọn nguyên một tài nguyên rồi bỏ tất cả tài nguyên còn lại. Một ConfigMap riêng chỉ đặt `demo.mode` vẫn có thể kế thừa `demo.shared-only` từ ConfigMap chung.
+A key detail is **per-key overriding**, rather than picking one entire resource and discarding all others. An app-specific ConfigMap that sets only `demo.mode` still inherits `demo.shared-only` from the shared ConfigMap.
 
-Ngược lại, chuỗi rỗng vẫn là một giá trị. Nếu nguồn ưu tiên cao khai báo `some.key: ""`, đừng mặc định Spring sẽ bỏ qua để lấy chuỗi không rỗng ở nguồn thấp. Tương tự, một giá trị ưu tiên cao sai định dạng có thể làm binding thất bại thay vì tự quay về giá trị hợp lệ ở dưới.
+Conversely, an empty string is still a value. If a higher-precedence source declares `some.key: ""`, do not assume Spring skips it to take a non-empty string from a lower source. Likewise, a malformed value at higher precedence can cause binding to fail instead of falling back to a valid value underneath.
 
-Đối với danh sách và cấu trúc phức tạp, còn phải xét quy tắc binding. Một danh sách ở nguồn ưu tiên cao không mặc nhiên được nối vào danh sách ở nguồn thấp. Phần thực hành sau dùng các khóa đơn để tách rõ vấn đề ưu tiên.
+For lists and complex structures, binding rules also apply. A list in a higher-precedence source is not automatically appended to a list in a lower-precedence source. The hands-on section below uses scalar keys to isolate precedence cleanly.
 
-## 4. Khai báo hai danh sách nguồn tường minh
+## 4. Declaring Two Explicit Source Lists
 
-Ví dụ dùng ứng dụng `order-service` trong namespace `precedence-lab`. Project cần Spring Boot và Spring Cloud BOM tương thích với Spring Cloud Kubernetes 5.0.x; chẳng hạn dòng Spring Boot 4.0.x đi với Spring Cloud 2025.1.x. Chọn phiên bản cụ thể qua [bảng tương thích Spring Cloud](https://spring.io/projects/spring-cloud/), thay vì trộn tùy ý phiên bản của từng starter.
+The example uses `order-service` in the `precedence-lab` namespace. The project needs a Spring Boot and Spring Cloud BOM compatible with Spring Cloud Kubernetes 5.0.x; for example, the Spring Boot 4.0.x line pairs with Spring Cloud 2025.1.x. Choose exact versions from the [Spring Cloud compatibility matrix](https://spring.io/projects/spring-cloud/) rather than arbitrarily mixing starter versions.
 
-Chỉ cần starter cấu hình phù hợp với client đã chọn:
+Only the config starter matching the chosen client is needed:
 
 ```xml
 <dependency>
@@ -84,9 +84,9 @@ Chỉ cần starter cấu hình phù hợp với client đã chọn:
 </dependency>
 ```
 
-Nếu dự án dùng Fabric8, dùng starter `spring-cloud-starter-kubernetes-fabric8-config` nhất quán. Không cần thêm DiscoveryClient, Spring Cloud LoadBalancer hoặc starter `-all` chỉ để thực hành thứ tự cấu hình.
+If the project uses Fabric8, consistently use `spring-cloud-starter-kubernetes-fabric8-config`. There is no need to add DiscoveryClient, Spring Cloud LoadBalancer, or `-all` starters just to practice configuration ordering.
 
-Deployment thực hành bên dưới dùng một tiến trình web chạy liên tục. Với Spring Boot 4.0, bổ sung web starter để máy chủ nhúng giữ ứng dụng hoạt động sau khi runner in kết quả:
+The hands-on Deployment below runs a long-lived web process. With Spring Boot 4.0, add the web starter so the embedded server keeps the application alive after the runner prints output:
 
 ```xml
 <dependency>
@@ -95,9 +95,9 @@ Deployment thực hành bên dưới dùng một tiến trình web chạy liên 
 </dependency>
 ```
 
-Đây là dependency phục vụ cách chạy ví dụ; loader cấu hình không yêu cầu ứng dụng phải là web service. Xem [web starter của Spring Boot 4.0](https://docs.spring.io/spring-boot/4.0/tutorial/first-application/index.html).
+This dependency supports how the example runs; the config loader itself does not require the application to be a web service. See [Spring Boot 4.0 web starter](https://docs.spring.io/spring-boot/4.0/tutorial/first-application/index.html).
 
-Trong `application.yml`:
+In `application.yml`:
 
 ```yaml
 spring:
@@ -105,7 +105,7 @@ spring:
     name: order-service
 ```
 
-Trong `application-kubernetes.yml`:
+In `application-kubernetes.yml`:
 
 ```yaml
 spring:
@@ -133,18 +133,18 @@ spring:
           - name: order-credentials
 ```
 
-Đây là cấu hình cho nhánh **5.0.x**. Thuộc tính `enabled: true` bật đường đọc Secret của nhánh này; không sao chép nguyên xi cách bật API của nhánh cũ. Ở **3.3.x**, ví dụ đọc Secret qua API còn cần `spring.cloud.kubernetes.secrets.enable-api: true`, trong khi thứ tự giữa các Secret có lưu ý phiên bản ở phần 1. Tham khảo [SecretsConfigProperties 5.0.3](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v5.0.3/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/config/SecretsConfigProperties.java) và [Secrets PropertySource 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/secrets-propertysource.html).
+This configuration targets the **5.0.x** branch. `enabled: true` activates Secret reading in this branch; do not copy old API-enablement settings verbatim from older branches. In **3.3.x**, reading Secrets via the API also required `spring.cloud.kubernetes.secrets.enable-api: true`, alongside the Secret ordering caveat noted in section 1. Refer to [SecretsConfigProperties 5.0.3](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v5.0.3/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/config/SecretsConfigProperties.java) and [Secrets PropertySource 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/secrets-propertysource.html).
 
-Hai điểm cần giữ rõ trong cấu hình:
+Two points to keep clear in this configuration:
 
-- `config.sources` và `secrets.sources` là **hai danh sách độc lập**. Đặt khối `secrets` sau khối `config` trong YAML không làm Secret vượt ưu tiên ConfigMap.
-- Khi đã cung cấp `sources`, phải liệt kê những lớp muốn đọc. Không giả định tài nguyên mang tên `spring.application.name` hoặc một nguồn mặc định khác vẫn tự được thêm trước danh sách. Cách chọn nguồn được thể hiện trong [SourceConfigProperties 5.0.3](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v5.0.3/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/config/SourceConfigProperties.java).
+- `config.sources` and `secrets.sources` are **two independent lists**. Placing the `secrets` block after the `config` block in YAML does not give Secrets higher precedence than ConfigMaps.
+- Once `sources` is specified, list every layer you intend to read. Do not assume a resource named after `spring.application.name` or another default source is still automatically prepended. Source selection is implemented in [SourceConfigProperties 5.0.3](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v5.0.3/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/config/SourceConfigProperties.java).
 
-Thông tin chọn nguồn phải có trước khi loader đọc nguồn: import, profile, namespace và danh tính truy cập không được đặt duy nhất trong một ConfigMap mà ứng dụng chưa biết cách tìm.
+Source selection metadata must be available before the loader reads sources: import, profile, namespace, and access identity must not live solely inside a ConfigMap the application does not yet know how to locate.
 
-## 5. Bốn tài nguyên để quan sát xung đột
+## 5. Four Resources to Observe Conflicts
 
-Các giá trị trong Secret sau đây đều là dữ liệu giả dành cho thực hành. `demo.secret-source` chỉ là nhãn quan sát không nhạy cảm, không phải mật khẩu.
+All values in the Secrets below are dummy data for practice. `demo.secret-source` is merely a non-sensitive observation label, not a password.
 
 ```yaml
 apiVersion: v1
@@ -195,31 +195,31 @@ stringData:
   payments.api-token: "training-only-payments"
 ```
 
-Các ConfigMap dùng chuỗi trong `data`, bao gồm `"10"` và `"25"`. `stringData` của Secret cho phép khai báo chuỗi trực tiếp; trường `data` sử dụng biểu diễn base64. Base64 không tạo ra quyền ưu tiên hoặc cơ chế mã hóa bảo mật. Xem [tài liệu Secret của Kubernetes](https://kubernetes.io/docs/concepts/configuration/secret/).
+ConfigMaps use strings under `data`, including `"10"` and `"25"`. Secret `stringData` lets you declare plain strings directly; the `data` field uses base64 representation. Base64 provides neither precedence nor cryptographic protection. See [Kubernetes Secret documentation](https://kubernetes.io/docs/concepts/configuration/secret/).
 
-Với cấu hình phần 4, cả bốn tài nguyên đều đọc được và không có nguồn ngoài ghi đè, kết quả là:
+With section 4's configuration, when all four resources are readable and no external source overrides them, the result is:
 
-| Khóa | Giá trị hiệu lực | Giải thích |
+| Key | Effective value | Explanation |
 | --- | --- | --- |
-| `demo.mode` | `production` | `order-settings` thắng ConfigMap chung; nhóm ConfigMap thắng nhóm Secret |
-| `demo.timeout-seconds` | `25` | ConfigMap khai báo sau trong `config.sources` thắng |
-| `demo.shared-only` | `retained-from-platform` | ConfigMap riêng không có khóa này |
-| `demo.app-only` | `orders` | Chỉ ConfigMap riêng cung cấp |
-| `demo.secret-source` | `orders-v2` | Không ConfigMap nào có khóa; Secret khai báo sau thắng trong 5.0.3 |
-| `messaging.password` | Không đưa vào log | Chỉ Secret chung cung cấp |
-| `payments.api-token` | Không đưa vào log | Chỉ Secret riêng cung cấp |
+| `demo.mode` | `production` | `order-settings` beats the shared ConfigMap; ConfigMap group beats Secret group |
+| `demo.timeout-seconds` | `25` | Later ConfigMap in `config.sources` wins |
+| `demo.shared-only` | `retained-from-platform` | App-specific ConfigMap lacks this key |
+| `demo.app-only` | `orders` | Provided only by the app-specific ConfigMap |
+| `demo.secret-source` | `orders-v2` | Neither ConfigMap has this key; later Secret wins in 5.0.3 |
+| `messaging.password` | Not logged | Provided only by the shared Secret |
+| `payments.api-token` | Not logged | Provided only by the app-specific Secret |
 
-Ba phép thay đổi giúp đọc đúng quy tắc:
+Three experiments help verify the rules accurately:
 
-1. Đảo hai mục trong `config.sources`: `demo.mode` trở thành `shared`, `demo.timeout-seconds` thành `10`; các khóa chỉ có ở một nguồn vẫn tồn tại.
-2. Đảo hai mục trong `secrets.sources` ở 5.0.3: `demo.secret-source` thành `shared-v1`, nhưng `demo.mode` vẫn do ConfigMap quyết định.
-3. Xóa khóa `demo.mode` khỏi cả hai ConfigMap: giá trị từ nhóm Secret mới có cơ hội quyết định khóa đó, nếu không có nguồn ngoài ưu tiên cao hơn.
+1. Swap the two entries in `config.sources`: `demo.mode` becomes `shared`, `demo.timeout-seconds` becomes `10`; single-source keys remain intact.
+2. Swap the two entries in `secrets.sources` on 5.0.3: `demo.secret-source` becomes `shared-v1`, while `demo.mode` is still decided by ConfigMaps.
+3. Remove `demo.mode` from both ConfigMaps: only then can the Secret group decide that key, provided no higher-precedence external source exists.
 
-Đảo vị trí các khối tài nguyên trong file manifest hoặc apply lại Secret sau ConfigMap không tạo ra các kết quả trên. Cần thay đổi đúng cấu hình nguồn hoặc dữ liệu liên quan.
+Reordering resource blocks in the manifest file or re-applying Secrets after ConfigMaps will not produce those changes. You must modify the actual source configuration or underlying data.
 
-## 6. RBAC là điều kiện đọc nguồn, không phải ưu tiên
+## 6. RBAC Is a Prerequisite to Read Sources, Not Precedence
 
-Trước khi phân tích xung đột, cần đảm bảo ứng dụng thực sự có thể đọc cả hai loại tài nguyên. Dưới đây là quyền đọc dành cho namespace thực hành:
+Before analyzing conflicts, ensure the application can actually read both resource types. Below are read permissions for the practice namespace:
 
 ```yaml
 apiVersion: v1
@@ -253,15 +253,15 @@ roleRef:
   name: precedence-reader
 ```
 
-Role này cấp quyền đọc toàn bộ ConfigMap và Secret trong namespace, phù hợp với cách đọc theo lô mặc định của ví dụ. Danh sách tên trong `sources` không tự thu hẹp quyền RBAC xuống bốn tài nguyên. Nếu cần giới hạn đến từng tên, thiết kế đồng thời chế độ đọc và policy tương ứng với phiên bản/client, thay vì chỉ thêm `resourceNames` vào một policy dành cho thao tác liệt kê. Xem [RBAC của Kubernetes](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
+This Role grants read access to all ConfigMaps and Secrets in the namespace, matching the example's default batch-listing behavior. Listing names in `sources` does not automatically narrow RBAC down to just four resources. If you must restrict access to specific names, design both the reading mode and policy together for your exact version/client rather than merely adding `resourceNames` to a list-based policy. See [Kubernetes RBAC](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
 
-Không có quyền ghi hoặc `watch` trong Role này. Nạp lúc khởi động không đòi hỏi triển khai luôn Configuration Watcher. Nếu một nguồn bị `403`, đó là lỗi quyền đọc; không nên giải thích việc mất giá trị của nó như một quy tắc ưu tiên.
+There are no write or `watch` permissions in this Role. Startup loading does not require deploying Configuration Watcher. If a source fails with `403`, that is a read-permission error; do not explain its missing values as a precedence rule.
 
-Namespace cũng không tạo ưu tiên tự động. Một nguồn ở namespace khác chỉ tham gia nếu được cấu hình để chọn và danh tính ứng dụng có quyền đọc namespace đó.
+Namespace also creates no automatic precedence. A resource in another namespace participates only if configured for selection and the application identity has permission to read that namespace.
 
-## 7. Quan sát kết quả mà không in thông tin xác thực
+## 7. Observing Results Without Printing Credentials
 
-Ứng dụng thực hành dùng starter cấu hình và web starter đã nêu. Ví dụ Java sau in các khóa đánh dấu không nhạy cảm và tên các nguồn theo thứ tự Spring nhìn thấy:
+The hands-on app uses the config starter and web starter shown earlier. The following Java example prints keys marked non-sensitive and source names in the order Spring sees them:
 
 ```java
 package com.example.precedence;
@@ -292,7 +292,7 @@ public class PrecedenceApplication {
                 System.out.printf("%s=%s%n", key,
                         environment.getProperty(key));
             }
-            System.out.println("PropertySources: ưu tiên cao đến thấp");
+            System.out.println("PropertySources: highest to lowest precedence");
             for (PropertySource<?> source : environment.getPropertySources()) {
                 printSourceNames(source, "  ");
             }
@@ -311,7 +311,7 @@ public class PrecedenceApplication {
 }
 ```
 
-Phần giá trị mong đợi với dữ liệu ban đầu:
+Expected key values with the initial dataset:
 
 ```text
 demo.mode=production
@@ -321,13 +321,13 @@ demo.app-only=orders
 demo.secret-source=orders-v2
 ```
 
-Tên cụ thể của `PropertySource` tùy phiên bản và client. Một composite có thể chứa nhiều nguồn con; nhìn tên composite mà không mở phần con có thể bỏ sót thứ tự cần phân tích. Ngoài ra, một wrapper như `configurationProperties` không phải một ConfigMap độc lập mới.
+Exact `PropertySource` names vary by version and client. A composite can hold multiple child sources; looking only at the composite's name without expanding its children can miss the ordering you need to analyze. Additionally, a wrapper such as `configurationProperties` is not an independent new ConfigMap.
 
-Đoạn code chỉ in giá trị của danh sách khóa cho phép và tên nguồn; nó không duyệt rồi in mọi giá trị trong Secret. Với khóa nhạy cảm, chẩn đoán bằng tên nguồn, sự hiện diện của khóa hoặc phiên bản credential do hệ thống quản lý, thay vì ghi giá trị gốc vào log.
+This code prints only values for an allowlisted set of keys and source names; it does not iterate and print every value inside Secrets. For sensitive keys, diagnose using source names, key presence, or secret-manager version identifiers rather than logging raw values.
 
-### Chạy ví dụ trên Kubernetes
+### Running the Example on Kubernetes
 
-Đóng gói ứng dụng và thay `image` dưới đây bằng image của bạn. Lưu phần tài nguyên dữ liệu và RBAC vào các file thực hành của riêng bạn rồi apply trước Deployment:
+Package the application and replace `image` below with your own image. Save the data resources and RBAC manifests to your own practice files and apply them before the Deployment:
 
 ```yaml
 apiVersion: apps/v1
@@ -358,7 +358,7 @@ spec:
                   fieldPath: metadata.namespace
 ```
 
-Web starter khởi động máy chủ nhúng và giữ tiến trình hoạt động sau `ApplicationRunner`; không cần tạo endpoint để đọc kết quả của bài. Sau khi apply Deployment, chờ rollout và đọc log:
+The web starter starts an embedded server and keeps the process alive after `ApplicationRunner`; no HTTP endpoint is needed to read the lesson output. After applying the Deployment, wait for rollout and inspect logs:
 
 ```shell
 kubectl -n precedence-lab rollout status deployment/precedence-demo
@@ -366,13 +366,13 @@ kubectl -n precedence-lab get pods -l app=precedence-demo
 kubectl -n precedence-lab logs deployment/precedence-demo
 ```
 
-Với nhiều replica, đọc log từng Pod để gắn kết quả với một instance cụ thể. Các thay đổi trong file `application-kubernetes.yml` nằm trong image cần được đưa vào image mới và triển khai lại; sửa chúng trên máy phát triển không sửa ứng dụng đang chạy trong cluster.
+With multiple replicas, read logs per Pod to correlate output with a specific instance. Changes to `application-kubernetes.yml` inside the image must be packaged into a new image and redeployed; editing them on a developer workstation does not update the running cluster application.
 
-## 8. Prefix chuyển bài toán ghi đè thành các khóa độc lập
+## 8. Prefixes Turn Overriding into Independent Keys
 
-Khi hai hệ thống đều dùng khóa chung như `url`, `username` hoặc `password`, đôi khi mục tiêu là giữ cả hai giá trị. Khi đó cần đổi không gian tên của property thay vì quyết định một giá trị thắng.
+When two systems both use common keys like `url`, `username`, or `password`, sometimes the goal is to keep both values. In that case, change the property namespace rather than picking one winner.
 
-Với hai ConfigMap hiện có, có thể thay phần nguồn ConfigMap bằng:
+With the two existing ConfigMaps, you can replace the ConfigMap sources section with:
 
 ```yaml
 spring:
@@ -388,59 +388,59 @@ spring:
             explicit-prefix: orders
 ```
 
-Đây là một lựa chọn thay thế cho phần `config` trước đó, cần giữ các thuộc tính import và bật tính năng trong cấu hình hoàn chỉnh. Khi áp dụng, các khóa trở thành:
+This is a replacement snippet for the earlier `config` block; retain the import and enablement properties in the complete configuration. Once applied, the keys become:
 
-| Tài nguyên và khóa gốc | Khóa sau prefix | Giá trị |
+| Resource and original key | Prefixed key | Value |
 | --- | --- | --- |
 | `platform-defaults`: `demo.mode` | `platform.demo.mode` | `shared` |
 | `order-settings`: `demo.mode` | `orders.demo.mode` | `production` |
 | `platform-defaults`: `demo.timeout-seconds` | `platform.demo.timeout-seconds` | `10` |
 | `order-settings`: `demo.timeout-seconds` | `orders.demo.timeout-seconds` | `25` |
 
-Hai khóa `platform.demo.mode` và `orders.demo.mode` không cạnh tranh với nhau. Nhưng **prefix cũng đổi hợp đồng mà code đọc**: `environment.getProperty("demo.mode")` không tự hiểu nó cần chọn `orders.demo.mode`.
+The two keys `platform.demo.mode` and `orders.demo.mode` do not compete with each other. However, **prefixes also change the contract that code reads**: `environment.getProperty("demo.mode")` does not automatically know to pick `orders.demo.mode`.
 
-Trong ví dụ này, hai Secret vẫn cung cấp khóa không prefix `demo.mode`. Vì vậy, sau khi prefix toàn bộ ConfigMap, lần đọc `demo.mode` có thể nhận giá trị từ nhóm Secret. Cần đổi code sang các khóa mới hoặc chủ động tạo một lớp cấu hình ánh xạ về tên chuẩn; không chỉ bật prefix rồi giả định hành vi cũ được giữ nguyên.
+In this example, the two Secrets still supply the unprefixed key `demo.mode`. Therefore, after prefixing all ConfigMaps, reading `demo.mode` may pull the value from the Secret group. Update application code to the new keys or intentionally create a configuration layer mapping back to canonical names; do not merely enable prefixes and assume old behavior remains intact.
 
-Các lựa chọn prefix có thứ tự quyết định riêng:
+Prefix options follow their own resolution order:
 
-1. `explicit-prefix` của một mục nguồn chỉ định prefix cụ thể.
-2. Nếu không có prefix cụ thể, `use-name-as-prefix` ở mục nguồn ghi đè lựa chọn cùng tên ở cấp nhóm.
-3. Nếu mục nguồn không có lựa chọn riêng, dùng `use-name-as-prefix` chung.
+1. `explicit-prefix` on a source entry specifies an exact prefix.
+2. If no explicit prefix is set, `use-name-as-prefix` on the source entry overrides the group-level setting of the same name.
+3. If the source entry specifies neither, the group-level `use-name-as-prefix` applies.
 
-Chẳng hạn, `use-name-as-prefix: true` với nguồn `order-settings` sẽ tạo khóa dạng `order-settings.demo.mode`. Có thể dùng prefix tường minh như `orders` để code không phụ thuộc tên tài nguyên Kubernetes. Cách quyết định prefix được thể hiện trong [ConfigUtils 5.0.3](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v5.0.3/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/config/ConfigUtils.java).
+For example, `use-name-as-prefix: true` on `order-settings` produces keys like `order-settings.demo.mode`. An explicit prefix like `orders` decouples code from Kubernetes resource names. Prefix resolution is implemented in [ConfigUtils 5.0.3](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v5.0.3/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/config/ConfigUtils.java).
 
-Secret cũng hỗ trợ các lựa chọn prefix tại `secrets.sources`. Nếu cấp cùng một prefix cho hai nguồn vẫn có khóa gốc trùng nhau, xung đột vẫn tồn tại. Prefix không tạo quyền truy cập và không tự thêm namespace Kubernetes vào tên property.
+Secrets also support prefix options under `secrets.sources`. Assigning the same prefix to two sources that share original keys still leaves a conflict. Prefixes do not grant access permissions and do not automatically prepend the Kubernetes namespace to property names.
 
-## 9. Nhiều Secret có thể tạo ra một bộ credential bị trộn
+## 9. Multiple Secrets Can Produce a Mixed Credential Set
 
-Việc gộp theo khóa có một hệ quả thực tế. Giả sử Secret nền tảng cung cấp:
+Per-key merging has a practical consequence. Suppose a platform Secret provides:
 
 ```text
 database.username = account-a
 database.password = password-a
 ```
 
-Secret ứng dụng ưu tiên cao hơn chỉ cung cấp:
+A higher-precedence application Secret provides only:
 
 ```text
 database.password = password-b
 ```
 
-Trong mô hình giữ thứ tự của ví dụ, ứng dụng có thể nhận `account-a` cùng `password-b`. Không có quy tắc tự động yêu cầu các khóa cùng prefix phải đến từ một Secret duy nhất. Cả hai chuỗi đều không rỗng nhưng tổ hợp có thể không đăng nhập được.
+Under the example's order-preserving model, the application can end up with `account-a` paired with `password-b`. No automatic rule requires keys sharing a prefix to originate from a single Secret. Both strings are non-empty, yet the combination may fail authentication.
 
-Cách tổ chức phù hợp tùy mục tiêu:
+The right structure depends on the goal:
 
-- Nếu hai Secret đại diện hai hệ thống khác nhau, dùng khóa nghiệp vụ khác nhau hoặc prefix riêng.
-- Nếu Secret riêng thay thế trọn bộ credential của cùng một hệ thống, cung cấp đủ các trường liên quan và quản lý chúng như một bộ.
-- Nếu đang xoay vòng credential, chọn nguồn hoạt động một cách tường minh hoặc đổi tham chiếu đến phiên bản credential theo quy trình triển khai, thay vì dựa vào tên `new` hay thời điểm tạo.
+- If two Secrets represent two distinct systems, use distinct business keys or separate prefixes.
+- If a specific Secret replaces the full credential set of one system, supply all related fields and manage them as a unit.
+- During credential rotation, select the active source explicitly or switch references to the credential version through your deployment workflow rather than relying on names like `new` or creation time.
 
-Validation kiểu `@NotBlank` kiểm tra sự hiện diện của dữ liệu; nó không chứng minh username và password thuộc cùng một bộ. Tương tự, giá trị cấu hình hợp lệ không chứng minh nguồn cung cấp là nguồn dự định.
+Validation like `@NotBlank` checks for data presence; it does not verify that username and password belong to the same credential pair. Similarly, a valid configuration value does not prove it came from the intended source.
 
-Đối với xung đột giữa ConfigMap và Secret, không đặt giá trị mặc định cho khóa nhạy cảm trong ConfigMap rồi mong Secret ghi đè: trong đường loader đang xét, ConfigMap có ưu tiên cao hơn. Nên phân chia quyền sở hữu khóa, chẳng hạn ConfigMap chứa timeout và chế độ hoạt động, còn Secret chứa token và mật khẩu.
+For conflicts between ConfigMap and Secret, never put a default value for a sensitive key in a ConfigMap expecting a Secret to override it: on this loader path, ConfigMap has higher precedence. Partition key ownership cleanly—for example, ConfigMaps for timeouts and operating modes, Secrets for tokens and passwords.
 
-## 10. Label selector chọn tập nguồn, không biểu diễn lớp ưu tiên
+## 10. Label Selectors Choose a Source Set, Not a Precedence Tier
 
-Một mục nguồn có thể dùng label để tìm nhiều tài nguyên. Ví dụ một phần khai báo:
+A source entry can use labels to match multiple resources. Example partial declaration:
 
 ```yaml
 sources:
@@ -449,25 +449,25 @@ sources:
     use-name-as-prefix: true
 ```
 
-Một mục YAML như vậy không nhất thiết tương ứng đúng một ConfigMap hoặc Secret. Nếu selector khớp nhiều tài nguyên, cần phân biệt **thứ tự các mục trong `sources`** với **cách xử lý nhiều kết quả bên trong một mục selector**.
+One such YAML entry does not necessarily correspond to a single ConfigMap or Secret. If a selector matches multiple resources, distinguish **the order of entries in `sources`** from **how multiple matches inside a single selector entry are processed**.
 
-Không coi thứ tự hiển thị của `kubectl get`, tên sắp xếp theo chữ cái hay thời điểm tạo là hợp đồng ghi đè cho selector. Nếu hai tài nguyên cùng selector phải cung cấp hai lớp ghi đè có thứ tự nghiệp vụ, danh sách tên tường minh thường dễ giải thích hơn. Nếu muốn giữ nhiều cấu hình độc lập, dùng prefix theo tên tài nguyên và kiểm tra các khóa cuối cùng.
+Do not treat `kubectl get` display order, alphabetical names, or creation timestamps as an override contract for a selector. If two resources matching the same selector must form two business-ordered override layers, an explicit list of names is usually far easier to reason about. If you want to keep multiple independent configurations, prefix by resource name and inspect the resulting keys.
 
-Hỗ trợ selector và prefix cho ConfigMap cũng như Secret được mô tả trong [Using a ConfigMap PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/configmap-propertysource.html). Trong cấu hình phức tạp, xác minh tập nguồn thực tế được chọn; một selector rộng hơn dự kiến có thể đưa thêm nguồn vào trước khi bạn bắt đầu phân tích ưu tiên.
+Label selector and prefix support for ConfigMaps and Secrets is documented in [Using a ConfigMap PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/configmap-propertysource.html). In complex setups, verify the actual set of selected sources; a broader selector than intended can introduce extra sources before you even begin precedence analysis.
 
-## 11. Profile có thể thay đổi tập nguồn và cả danh sách nguồn
+## 11. Profiles Can Change Both the Source Set and the Source List
 
-### 11.1. Tài nguyên theo profile là một chiều mở rộng
+### 11.1. Profile-Specific Resources Are an Expansion Dimension
 
-Khi bật `include-profile-specific-sources`, thư viện có thể đọc thêm tài nguyên có tên gắn profile, chẳng hạn `order-settings-prod` khi profile `prod` hoạt động. Một tên kết thúc bằng `-prod` không tự bật profile đó.
+When `include-profile-specific-sources` is enabled, the library can read additional profile-suffixed resources, such as `order-settings-prod` when the `prod` profile is active. A name ending in `-prod` does not activate that profile itself.
 
-Ví dụ chính tắt mở rộng này cho cả ConfigMap và Secret để bốn tài nguyên được liệt kê là những lớp có chủ đích. Nếu bật lại, cần đưa các tài nguyên phát sinh vào bảng phân tích, thay vì chỉ nhìn các tên viết trực tiếp trong `sources`.
+The main example disables this expansion for both ConfigMaps and Secrets so the four listed resources form an intentional set of layers. If re-enabled, include any derived resources in your analysis rather than looking only at names written directly in `sources`.
 
-Không suy luận rằng mọi giá trị từ Secret theo profile sẽ thắng ConfigMap chung. Profile tham gia việc chọn và xử lý nguồn, còn thứ tự giữa các nhóm và các nguồn trong toàn bộ `Environment` vẫn phải được xét. Nếu muốn cấu trúc dễ dự đoán, có thể liệt kê tường minh nguồn chung rồi nguồn theo môi trường và tiếp tục tắt mở rộng tự động.
+Do not deduce that every value from a profile-specific Secret beats a shared ConfigMap. Profiles participate in source selection and processing, while group ordering and full `Environment` precedence still apply. For a predictable structure, you can explicitly list shared sources followed by environment sources and keep automatic expansion disabled.
 
-### 11.2. Danh sách `sources` có thể bị thay thế khi đổi profile
+### 11.2. The `sources` List Itself Can Be Replaced Across Profiles
 
-Cần xét cả ưu tiên của **cấu hình dùng để chọn nguồn**. Giả sử file cơ sở khai báo:
+Also consider precedence of **the configuration that selects sources**. Suppose the base file declares:
 
 ```yaml
 spring:
@@ -479,7 +479,7 @@ spring:
           - name: order-settings
 ```
 
-Một file profile có ưu tiên cao hơn lại khai báo:
+A higher-precedence profile file then declares:
 
 ```yaml
 spring:
@@ -490,13 +490,13 @@ spring:
           - name: order-settings-prod
 ```
 
-Với quy tắc binding danh sách của Spring Boot, không mặc định có ba nguồn được nối lại. Danh sách ở lớp ưu tiên cao có thể thay thế cả danh sách trước, khiến `platform-defaults` biến mất khỏi tập nguồn. Nếu cần cả cấu hình chung và cấu hình production, khai báo lại đầy đủ danh sách theo thứ tự mong muốn tại lớp đó. Xem phần gộp kiểu dữ liệu phức tạp trong [Externalized Configuration](https://docs.spring.io/spring-boot/3.5/reference/features/external-config.html).
+Under Spring Boot's list-binding rules, the three sources are not concatenated by default. The list in the higher-precedence layer can replace the earlier list entirely, causing `platform-defaults` to disappear from the source set. If you need both shared and production configuration, redeclare the full list in the desired order at that layer. See the section on merging complex types in [Externalized Configuration](https://docs.spring.io/spring-boot/3.5/reference/features/external-config.html).
 
-Đây là lỗi **chọn thiếu nguồn**, khác với lỗi nguồn chung vẫn được đọc nhưng giá trị của nó bị ghi đè.
+This is a **missing source selection** issue, distinct from a shared source being read yet having its value overridden.
 
-## 12. Đừng gộp quy tắc loader với quy tắc biến môi trường
+## 12. Do Not Conflate Loader Rules with Environment Variable Rules
 
-Giả sử nhóm ConfigMap đang cho `demo.mode=production`. Deployment bổ sung:
+Suppose the ConfigMap group yields `demo.mode=production`. The Deployment adds:
 
 ```yaml
 env:
@@ -504,63 +504,63 @@ env:
     value: emergency
 ```
 
-Trong cơ chế Config Data thông thường, biến môi trường có thể ghi đè giá trị từ import Kubernetes, nên ứng dụng nhận `emergency`. Không cần đảo danh sách ConfigMap để giải thích kết quả đó.
+In the standard Config Data flow, an environment variable can override values from the Kubernetes import, so the application receives `emergency`. You do not need to reorder the ConfigMap list to explain that result.
 
-Tương tự, nếu biến `DEMO_MODE` được cấp bằng `secretKeyRef`, giá trị đến từ Secret nhưng tham gia Spring với vai trò **biến môi trường**. Không áp dụng kết luận ConfigMap thắng Secret của loader để dự đoán trường hợp này.
+Similarly, if `DEMO_MODE` is populated via `secretKeyRef`, the value comes from a Secret yet enters Spring in the role of an **environment variable**. Do not apply the loader's ConfigMap-beats-Secret rule to predict this case.
 
-Nếu Secret được mount và import bằng `configtree:`, thứ tự import và vị trí tài liệu Config Data tham gia quyết định ưu tiên. Đó là một cấu trúc nguồn khác với cả hai nhóm cùng được nạp qua `kubernetes:`. Trước khi so sánh, ghi rõ mỗi giá trị đi vào ứng dụng bằng đường nào.
+If a Secret is mounted and imported via `configtree:`, import order and Config Data document placement determine precedence. That is a different source structure than loading both groups via `kubernetes:`. Before comparing, write down the exact delivery path each value takes into the application.
 
-Ví dụ điều chỉnh ở mức biến môi trường trên Deployment đang chạy:
+Example environment variable adjustment on a running Deployment:
 
 ```shell
 kubectl -n precedence-lab set env deployment/precedence-demo DEMO_MODE=emergency
 kubectl -n precedence-lab rollout status deployment/precedence-demo
 ```
 
-Lệnh này cập nhật Pod template và tạo Pod mới. Khi kết thúc phép quan sát, gỡ giá trị ghi đè:
+This command updates the Pod template and creates a new Pod. Once observation is complete, remove the override:
 
 ```shell
 kubectl -n precedence-lab set env deployment/precedence-demo DEMO_MODE-
 ```
 
-Mỗi lần đổi biến môi trường sẽ thay Pod template và kích hoạt một đợt rollout; đọc log của Pod mới để quan sát lần nạp mới.
+Each environment variable change modifies the Pod template and triggers a rollout; read logs from the new Pod to observe the fresh load.
 
-## 13. Đổi ưu tiên không đồng nghĩa mọi bean tự cập nhật
+## 13. Changing Precedence Does Not Mean Every Bean Updates Automatically
 
-Ứng dụng có thể tiếp tục dùng cấu hình đã nạp từ trước dù ConfigMap hoặc Secret vừa được sửa. Sửa dữ liệu trong Kubernetes không tự chứng minh rằng `Environment` và mọi đối tượng Java đã được cập nhật đồng thời.
+An application may keep using previously loaded configuration even after a ConfigMap or Secret was just edited. Modifying data in Kubernetes does not prove that `Environment` and every Java object updated simultaneously.
 
-Nếu dùng cách chỉ nạp lúc khởi động, triển khai lại ứng dụng sau khi đổi dữ liệu hoặc chính sách nguồn. Khi nhiều nguồn được chỉnh độc lập, cũng không nên giả định lần đọc của ứng dụng là một giao dịch nguyên tử trên toàn bộ các tài nguyên đó; một đợt triển khai có thể bắt gặp các phiên bản nguồn không đồng bộ.
+If using startup-only loading, redeploy the application after changing data or source policies. When multiple sources are edited independently, also do not assume the application's read is an atomic transaction across all those resources; a rollout can observe mismatched source versions.
 
-Nếu dùng Configuration Watcher, thiết kế riêng đường phát hiện thay đổi và refresh, rồi quan sát lại nguồn lẫn giá trị hiệu lực sau sự kiện. DiscoveryClient hoặc LoadBalancer chỉ nên được thêm khi thiết kế đó cần chúng. Xem [Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
+If using Configuration Watcher, explicitly design change detection and refresh paths, then re-inspect both sources and effective values after the event. Add DiscoveryClient or LoadBalancer only when that design requires them. See [Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
 
-Pod `Ready` chỉ cho biết trạng thái sẵn sàng theo probe đang dùng; nó không chứng minh `demo.mode` đến từ ConfigMap mong muốn, hay mọi replica đang giữ cùng phiên bản credential. Khi theo dõi triển khai, gắn thông tin cấu hình không nhạy cảm với từng Pod và lần khởi động để đối chiếu.
+A `Ready` Pod indicates readiness according to its configured probe; it does not prove `demo.mode` came from the expected ConfigMap, or that every replica holds the same credential version. When tracking deployments, correlate non-sensitive configuration details with each Pod and startup instance.
 
-## 14. Quy trình truy nguyên một khóa bị ghi đè
+## 14. Workflow for Tracing an Overridden Key
 
-Với mỗi khóa có kết quả bất ngờ, lập một bảng nhỏ trước khi sửa dữ liệu:
+For any key producing an unexpected result, build a small table before editing data:
 
-| Nội dung cần ghi nhận | Ví dụ |
+| Item to record | Example |
 | --- | --- |
-| Khóa mà code đọc | `demo.mode` |
-| Phiên bản thư viện và cơ chế nạp | Spring Cloud Kubernetes 5.0.3, Config Data |
-| Profile đang hoạt động | `kubernetes` |
-| Danh sách nguồn sau khi binding | Hai ConfigMap, hai Secret như phần 4 |
-| Namespace và quyền đọc | `precedence-lab`, danh tính `precedence-reader` |
-| Khóa sau prefix | Không prefix trong ví dụ ban đầu |
-| Các nguồn Kubernetes có khóa | Cả bốn tài nguyên |
-| Nguồn ngoài Kubernetes loader | Có `DEMO_MODE`, JVM property hoặc đối số không? |
-| Instance đang quan sát | Tên Pod và thời điểm khởi động |
+| Key read by code | `demo.mode` |
+| Library version and loading mode | Spring Cloud Kubernetes 5.0.3, Config Data |
+| Active profiles | `kubernetes` |
+| Source list after binding | Two ConfigMaps, two Secrets as in section 4 |
+| Namespace and read permissions | `precedence-lab`, `precedence-reader` identity |
+| Key after prefixing | No prefix in the initial example |
+| Kubernetes sources containing the key | All four resources |
+| Sources outside Kubernetes loader | Is there a `DEMO_MODE`, JVM property, or arg? |
+| Observed instance | Pod name and startup timestamp |
 
-Sau đó đối chiếu theo thứ tự:
+Then verify in order:
 
-1. Xác nhận nguồn được chọn và đọc thành công. Kiểm tra lỗi kết nối, `401`, `403`, namespace hoặc tên sai trước khi phân tích ưu tiên.
-2. Xác nhận prefix và tên khóa cuối cùng. Khóa tồn tại dưới tên khác không phải khóa bị mất.
-3. Tính kết quả trong từng nhóm theo quy tắc của đúng phiên bản.
-4. Áp dụng ưu tiên giữa nhóm ConfigMap và Secret trong đường loader đang dùng.
-5. Kiểm tra các nguồn cao hơn trong `Environment` và cơ chế binding.
-6. Kiểm tra thời điểm nạp, refresh và bean thực sự sử dụng cấu hình.
+1. Confirm the sources are selected and read successfully. Check connection errors, `401`, `403`, wrong namespace, or wrong names before analyzing precedence.
+2. Confirm prefixes and the final key name. A key existing under a different name is not a missing key.
+3. Evaluate the outcome within each group using the exact version's rules.
+4. Apply precedence between the ConfigMap group and Secret group for your loader path.
+5. Check higher-precedence sources in `Environment` and binding behavior.
+6. Check load time, refresh behavior, and the bean actually consuming the configuration.
 
-Các lệnh hữu ích với dữ liệu thực hành:
+Useful commands with the practice dataset:
 
 ```shell
 kubectl -n precedence-lab get configmap platform-defaults -o yaml
@@ -570,6 +570,6 @@ kubectl -n precedence-lab get deployment precedence-demo -o yaml
 kubectl -n precedence-lab get pods -l app=precedence-demo
 ```
 
-Lệnh liệt kê Secret ở đây không xuất nội dung credential. Khi chẩn đoán nguồn nhạy cảm, giữ sự phân biệt giữa việc xác nhận tài nguyên tồn tại, việc xác nhận danh tính ứng dụng có quyền đọc, và việc kiểm tra giá trị bên trong bằng kênh được kiểm soát.
+The Secret listing command here does not print credential contents. When diagnosing sensitive sources, preserve the distinction between confirming a resource exists, confirming the application identity has read access, and inspecting inner values through a controlled channel.
 
-Một thiết kế dễ vận hành cần ghi rõ ai sở hữu từng nhóm khóa, nguồn nào là mặc định, nguồn nào được phép ghi đè và phiên bản thư viện đang áp dụng chính sách đó. Khi một giá trị thay đổi, nhóm vận hành có thể giải thích được đường đi từ tài nguyên đến bean mà không phải đoán theo tên tài nguyên hoặc thứ tự tạo trong cluster.
+An operable design clearly states who owns each key group, which source provides defaults, which sources are allowed to override, and which library version enforces that policy. When a value changes, operations teams can trace the path from resource to bean without guessing from resource names or cluster creation order.

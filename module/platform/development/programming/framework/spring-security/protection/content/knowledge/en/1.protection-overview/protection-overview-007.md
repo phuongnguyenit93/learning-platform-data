@@ -1,47 +1,47 @@
-# Phạm vi hỗ trợ trên Servlet và WebFlux
+# Support Scope on Servlet and WebFlux
 
-> **Chương:** Bản đồ bảo vệ  
-> **Học phần:** `SPRING_SECURITY_HTTP_PROTECTION` — phòng vệ HTTP và trình duyệt trong Spring Security, gồm CSRF, CORS, security headers, Content Security Policy (CSP), HSTS, HTTP firewall và bảo vệ session; tập trung vào cấu hình và kiểm thử cho cả **Servlet (Spring MVC)** lẫn **Reactive (Spring WebFlux)**.
+> **Chapter:** Protection Map  
+> **Module:** `SPRING_SECURITY_HTTP_PROTECTION` — HTTP and browser protection in Spring Security, including CSRF, CORS, security headers, Content Security Policy (CSP), HSTS, HTTP firewall, and session protection; focusing on configuration and testing for both **Servlet (Spring MVC)** and **Reactive (Spring WebFlux)**.
 
-## 1. Cùng một mục tiêu bảo mật, nhưng không cùng một bộ API
+## 1. Same Security Goal, Not the Same Set of APIs
 
-Một hệ thống quản lý đơn hàng có thể xây dựng trên Spring MVC hoặc Spring WebFlux. Dù chọn công nghệ nào, những yêu cầu bảo mật nền tảng vẫn tương tự:
+An order management system can be built on Spring MVC or Spring WebFlux. Regardless of which stack is chosen, the foundational security requirements remain similar:
 
-- Chỉ người dùng xác thực mới đọc được đơn hàng riêng tư.
-- Người đã đăng nhập không được sửa đơn của tenant khác.
-- Request thay đổi trạng thái dùng session cookie phải được phòng vệ trước CSRF.
-- Frontend khác origin cần CORS đúng mà không mở quyền đọc API vô tội vạ.
-- Trình duyệt phải nhận response headers phù hợp: CSP, frame policy, HSTS, MIME và cache.
-- URL/method bất thường không được dẫn tới bypass authorization.
-- Phiên đăng nhập và cookie phải có vòng đời an toàn, kể cả login, logout và hết hạn.
+- Only authenticated users can read private orders.
+- Authenticated users must not modify orders belonging to another tenant.
+- State-changing requests using session cookies must be defended against CSRF.
+- Cross-origin frontends need accurate CORS without indiscriminately opening API read access.
+- Browsers must receive appropriate response headers: CSP, frame policy, HSTS, MIME, and cache controls.
+- Unusual URLs/methods must not lead to authorization bypasses.
+- Login sessions and cookies must have a secure lifecycle across login, logout, and expiration.
 
-Tuy nhiên, **Servlet và WebFlux không chia sẻ toàn bộ đối tượng, filter, session API và cách truyền security context**. Sao chép đoạn cấu hình `HttpSecurity` vào ứng dụng `ServerHttpSecurity` có thể không biên dịch; chuyển một kiểm tra quyền sử dụng `SecurityContextHolder` thread-local sang pipeline Reactive có thể đọc sai ngữ cảnh.
+However, **Servlet and WebFlux do not share all objects, filters, session APIs, or security context propagation mechanisms**. Copying an `HttpSecurity` configuration into a `ServerHttpSecurity` app may fail to compile; moving a permission check relying on thread-local `SecurityContextHolder` into a Reactive pipeline can read the wrong context.
 
-Bài này trả lời bốn câu hỏi:
+This lesson answers four questions:
 
-1. **Những cơ chế nào có ở cả hai stack?**
-2. **Cơ chế tương đương được biểu diễn bằng API nào?**
-3. **Những giới hạn hoặc khác biệt cần thiết kế riêng?**
-4. **Làm thế nào để xác nhận hệ thống thật sự bảo vệ đúng request qua test và môi trường deploy?**
+1. **Which mechanisms exist in both stacks?**
+2. **Which APIs represent the equivalent mechanisms?**
+3. **Which limitations or differences require dedicated design?**
+4. **How do you verify the system genuinely protects requests via tests and live deployments?**
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt `SecurityFilterChain`/`HttpSecurity` với `SecurityWebFilterChain`/`ServerHttpSecurity`.
-- Chọn đúng loại CSRF repository, CORS source, HTTP firewall, context holder và test framework của từng stack.
-- Hiểu khi nào các quy tắc về CSRF, CORS, CSP, HSTS và cookie **giống nhau về threat model** nhưng **khác nhau về cách hiện thực**.
-- Viết cấu hình bảo mật cho ứng dụng Servlet và WebFlux dùng cookie/session; nhận biết trường hợp bearer-only API có policy khác.
-- Kiểm thử request được phép, request bị từ chối và lỗi tích hợp với browser/proxy.
-- Tránh trộn API Servlet vào luồng Reactor hoặc tưởng rằng gọi thư viện Reactive làm một ứng dụng Spring MVC tự biến thành WebFlux.
+- Distinguish `SecurityFilterChain`/`HttpSecurity` from `SecurityWebFilterChain`/`ServerHttpSecurity`.
+- Pick the right CSRF repository, CORS source, HTTP firewall, context holder, and test framework for each stack.
+- Understand when CSRF, CORS, CSP, HSTS, and cookie rules **share the same threat model** yet **differ in implementation**.
+- Write security configurations for Servlet and WebFlux applications using cookies/sessions; recognize when bearer-only APIs use a different policy.
+- Test permitted requests, rejected requests, and browser/proxy integration issues.
+- Avoid mixing Servlet APIs into Reactor streams or assuming that calling Reactive libraries automatically turns a Spring MVC app into WebFlux.
 
-## 2. Servlet và Reactive khác nhau từ kiến trúc xử lý HTTP
+## 2. Servlet and Reactive Differ From HTTP Request Processing Architecture Up
 
-### 2.1. Servlet: request được xử lý qua Servlet Filter chain
+### 2.1. Servlet: Requests Traverse a Servlet Filter Chain
 
-Trong Spring MVC truyền thống, request đến Servlet container và đi qua các `Filter`. Spring Security tích hợp một `DelegatingFilterProxy`, từ đó chuyển request tới `FilterChainProxy` chứa các `SecurityFilterChain`.
+In traditional Spring MVC, a request arrives at the Servlet container and passes through `Filter`s. Spring Security plugs in a `DelegatingFilterProxy`, which delegates to `FilterChainProxy` containing `SecurityFilterChain` instances.
 
-`HttpSecurity` tạo cấu hình các security filters, bao gồm authentication, authorization, CSRF, security headers và những bộ lọc khác tùy theo chain. Servlet có đối tượng `HttpServletRequest`, `HttpServletResponse`, `HttpSession` và các cơ chế request/thread liên quan.
+`HttpSecurity` configures security filters, including authentication, authorization, CSRF, security headers, and other filters per chain. Servlet provides `HttpServletRequest`, `HttpServletResponse`, `HttpSession`, and associated request/thread mechanisms.
 
 ```mermaid
 flowchart LR
@@ -53,13 +53,13 @@ flowchart LR
     F --> G["Controller → Service → Repository"]
 ```
 
-Spring MVC có thể dùng kiểu bất đồng bộ và tích hợp một số thư viện Reactive; điều đó **không làm mất ngăn xếp Servlet** nếu yêu cầu HTTP vẫn được Spring MVC xử lý.
+Spring MVC can use asynchronous return types and integrate some Reactive libraries; that **does not remove the Servlet stack** as long as Spring MVC handles the HTTP request.
 
-### 2.2. WebFlux: security được tích hợp bằng WebFilter và Reactor context
+### 2.2. WebFlux: Security Uses `WebFilter`s and the Reactor Context
 
-Trong Spring WebFlux, request được xử lý bởi mô hình HTTP Reactive và các `WebFilter`. Spring Security dùng `WebFilterChainProxy` cùng các `SecurityWebFilterChain` được cấu hình bởi `ServerHttpSecurity`.
+In Spring WebFlux, requests are processed by the Reactive HTTP model and `WebFilter`s. Spring Security uses `WebFilterChainProxy` with `SecurityWebFilterChain` instances configured by `ServerHttpSecurity`.
 
-Ngữ cảnh bảo mật đi theo **Reactor context** thay vì giả định một request nằm trên một thread duy nhất từ đầu tới cuối. Mã Reactive cần tránh lấy `Authentication` bằng cách tùy tiện đọc `SecurityContextHolder` thread-local ở các toán tử `Mono`/`Flux`.
+The security context travels via the **Reactor context** instead of assuming a request stays on a single thread from start to finish. Reactive code must avoid arbitrarily reading thread-local `SecurityContextHolder` to obtain `Authentication` inside `Mono`/`Flux` operators.
 
 ```mermaid
 flowchart LR
@@ -71,138 +71,138 @@ flowchart LR
     F --> G["Mono / Flux / Reactive data access"]
 ```
 
-**Reactive không tự mang lại an toàn hơn.** WebFlux vẫn cần authentication, quyền trên tài nguyên, CSRF nếu dùng cookie, CORS nếu khác origin, security headers, firewall và quản lý session. Nếu trong pipeline dùng blocking database driver hoặc gọi `block()` tùy tiện, còn có nguy cơ làm nghẽn event-loop.
+**Reactive does not make an application inherently more secure.** WebFlux still needs authentication, resource permissions, CSRF if using cookies, CORS if cross-origin, security headers, firewall protection, and session management. Calling a blocking database driver or invoking `block()` carelessly inside the pipeline also risks stalling the event loop.
 
-### 2.3. Cách xác định stack thật sự
+### 2.3. How to Identify the Real Stack
 
-Cần xem hệ thống dùng **Spring MVC Servlet** hay **Spring WebFlux** để xử lý request. Không suy từ tên class hoặc sự xuất hiện của `Mono` ở service. Nếu cả Spring MVC và WebFlux nằm trên classpath trong một ứng dụng Spring Boot, Boot thường ưu tiên mô hình Servlet trừ khi được cấu hình khác. Hãy xác minh `ApplicationContext` và HTTP runtime của môi trường thực tế trước khi áp dụng cấu hình.
+Verify whether the system uses **Spring MVC Servlet** or **Spring WebFlux** to process HTTP requests. Do not guess from class names or the presence of `Mono` in services. If both Spring MVC and WebFlux sit on the classpath in a Spring Boot app, Boot usually favors the Servlet model unless configured otherwise. Verify the actual runtime `ApplicationContext` and HTTP server before applying configurations.
 
-## 3. Ma trận phạm vi hỗ trợ Spring Security Protection
+## 3. Spring Security Protection Support Scope Matrix
 
-| Nhu cầu bảo mật | Servlet / Spring MVC | Reactive / WebFlux | Điều giữ nguyên về chính sách |
+| Security Need | Servlet / Spring MVC | Reactive / WebFlux | Policy Invariant |
 | --- | --- | --- | --- |
-| Security chain | `SecurityFilterChain` | `SecurityWebFilterChain` | Chain phải khớp request, có fallback rõ ràng |
-| Cấu hình HTTP | `HttpSecurity` | `ServerHttpSecurity` | Chọn cơ chế và phạm vi áp dụng |
-| Route authorization | `authorizeHttpRequests` | `authorizeExchange` | Luôn cần quyền trên hành động và đối tượng |
-| Method authorization | `@EnableMethodSecurity` | `@EnableReactiveMethodSecurity` | Kiểm tra quyền ở service khi phù hợp |
-| Security context | `SecurityContextHolder` và cơ chế request/thread | `ReactiveSecurityContextHolder` trong Reactor context | Chỉ tin principal đã xác thực |
-| CSRF filter | `CsrfFilter` | `CsrfWebFilter` | Giữ phòng vệ nếu credential được trình duyệt tự gửi |
-| CSRF repository | `CsrfTokenRepository`, thường là `HttpSessionCsrfTokenRepository` | `ServerCsrfTokenRepository`, thường là `WebSessionServerCsrfTokenRepository` | Frontend phải có cách lấy/gửi token |
-| CORS source | `org.springframework.web.cors.CorsConfigurationSource` | `org.springframework.web.cors.reactive.CorsConfigurationSource` | Origin/method/headers/credentials phải rõ |
-| Response headers | `HttpSecurity.headers(...)` | `ServerHttpSecurity.headers(...)` | CSP và header policy phải phù hợp response |
-| HSTS | HTTP response headers/TLS trong Servlet | HTTP response headers/TLS trong Reactive | Browser chỉ ghi nhận HSTS qua HTTPS hợp lệ |
-| HTTP firewall | `HttpFirewall`, `StrictHttpFirewall` | `ServerWebExchangeFirewall`, `StrictServerWebExchangeFirewall` | Hạn chế path/method bất thường |
-| Session | `HttpSession` | `WebSession` | Bảo vệ login/logout, cookie và hết hạn |
-| Security context persistence | `SecurityContextRepository` | `ServerSecurityContextRepository` | Lưu/khôi phục context phải phù hợp mô hình authn |
-| Request matcher | Servlet `RequestMatcher` | Reactive `ServerWebExchangeMatcher` | Chain selection và route rules phải nhất quán |
-| Test HTTP | `MockMvc` + `spring-security-test` | `WebTestClient` + `spring-security-test` | Cần test cả request bị chặn và request hợp lệ |
-| Bearer JWT resource server | `oauth2ResourceServer(...jwt(...))` trong `HttpSecurity` | Tương ứng trong `ServerHttpSecurity` | Token validation, scopes và quyền dữ liệu |
-| Gateway và proxy | Servlet forwarded headers/container integration | Reactive forwarded headers/web integration | Chỉ tin forwarding metadata từ proxy đáng tin |
+| Security chain | `SecurityFilterChain` | `SecurityWebFilterChain` | Chain must match requests with a clear fallback |
+| HTTP configuration | `HttpSecurity` | `ServerHttpSecurity` | Choose mechanisms and scope |
+| Route authorization | `authorizeHttpRequests` | `authorizeExchange` | Action and object permissions are always needed |
+| Method authorization | `@EnableMethodSecurity` | `@EnableReactiveMethodSecurity` | Enforce service-level permissions where appropriate |
+| Security context | `SecurityContextHolder` and request/thread mechanics | `ReactiveSecurityContextHolder` in Reactor context | Trust only an authenticated principal |
+| CSRF filter | `CsrfFilter` | `CsrfWebFilter` | Retain protection if browsers auto-send credentials |
+| CSRF repository | `CsrfTokenRepository`, commonly `HttpSessionCsrfTokenRepository` | `ServerCsrfTokenRepository`, commonly `WebSessionServerCsrfTokenRepository` | Frontend must have a way to obtain/send tokens |
+| CORS source | `org.springframework.web.cors.CorsConfigurationSource` | `org.springframework.web.cors.reactive.CorsConfigurationSource` | Origins/methods/headers/credentials must be explicit |
+| Response headers | `HttpSecurity.headers(...)` | `ServerHttpSecurity.headers(...)` | CSP and header policies must fit responses |
+| HSTS | HTTP response headers/TLS in Servlet | HTTP response headers/TLS in Reactive | Browsers record HSTS only over valid HTTPS |
+| HTTP firewall | `HttpFirewall`, `StrictHttpFirewall` | `ServerWebExchangeFirewall`, `StrictServerWebExchangeFirewall` | Restrict anomalous paths/methods |
+| Session | `HttpSession` | `WebSession` | Protect login/logout, cookies, and expiration |
+| Security context persistence | `SecurityContextRepository` | `ServerSecurityContextRepository` | Context persistence must match the auth model |
+| Request matcher | Servlet `RequestMatcher` | Reactive `ServerWebExchangeMatcher` | Chain selection and route rules must stay consistent |
+| HTTP testing | `MockMvc` + `spring-security-test` | `WebTestClient` + `spring-security-test` | Test both blocked and permitted requests |
+| Bearer JWT resource server | `oauth2ResourceServer(...jwt(...))` on `HttpSecurity` | Corresponding config on `ServerHttpSecurity` | Token validation, scopes, and data permissions |
+| Gateway and proxy | Servlet forwarded headers/container integration | Reactive forwarded headers/web integration | Trust forwarding metadata only from trusted proxies |
 
-Các API được nêu là **họ API phổ biến của Spring Security hiện đại**, không phải lời khẳng định tất cả phiên bản đã phát hành đều có cùng phương thức hoặc mặc định. Khi dùng vào dự án, cần đối chiếu dependency và chữ ký API đang chạy.
+The listed APIs are **common modern Spring Security API families**, not a claim that every released version shares identical methods or defaults. Always verify against your running dependency and API signatures.
 
-## 4. Phạm vi bảo vệ không chỉ do stack quyết định mà còn do security chain
+## 4. Protection Scope Depends on Security Chains as Well as the Stack
 
-Một ứng dụng có thể có nhiều chuỗi bảo mật:
+An application can define multiple security chains:
 
-- Các trang browser dùng cookie/session và CSRF.
-- `/api/**` dùng bearer token.
-- Health/metrics có chính sách riêng.
-- Webhook có xác minh chữ ký request thay vì form login.
+- Browser pages using cookies/sessions and CSRF.
+- `/api/**` using bearer tokens.
+- Health/metrics endpoints with dedicated policies.
+- Webhooks verifying request signatures instead of form login.
 
-Trong Servlet, Spring Security chọn một `SecurityFilterChain` phù hợp; trong WebFlux, chọn một `SecurityWebFilterChain` phù hợp. **Một request không mặc nhiên chạy qua tất cả chains nối tiếp nhau.** Rule ở chain khác không bảo vệ request đã được một chain ưu tiên cao hơn xử lý.
+In Servlet, Spring Security picks one matching `SecurityFilterChain`; in WebFlux, it picks one matching `SecurityWebFilterChain`. **A single request does not run through every chain sequentially.** Rules in another chain do not protect a request already handled by a higher-priority chain.
 
 ```mermaid
 flowchart TD
-    R["Request HTTP"] --> M{"Khớp chain API ưu tiên?"}
-    M -- Có --> API["API chain\nJWT / route permissions"]
-    M -- Không --> W{"Khớp browser chain?"}
-    W -- Có --> B["Browser chain\nSession + CSRF"]
-    W -- Không --> N["Không có chain khớp:\nnguy cơ thiếu lớp bảo vệ"]
+    R["HTTP Request"] --> M{"Matches priority API chain?"}
+    M -- Yes --> API["API chain\nJWT / route permissions"]
+    M -- No --> W{"Matches browser chain?"}
+    W -- Yes --> B["Browser chain\nSession + CSRF"]
+    W -- No --> N["No matching chain:\nrisk of missing protection layers"]
 ```
 
-Vì vậy, trước khi debug `403` hay một endpoint không bị chặn, cần biết **request đi qua chain nào**, không chỉ nhìn thấy một cấu hình `csrf(...)` hoặc `headers(...)` ở đâu đó trong codebase.
+Therefore, before debugging a `403` or an unprotected endpoint, identify **which chain handled the request**, rather than merely spotting a `csrf(...)` or `headers(...)` call somewhere in the codebase.
 
-### 4.1. Những câu hỏi kiểm kê chain
+### 4.1. Chain Inventory Questions
 
-1. Stack thật sự của endpoint là Servlet hay WebFlux?
-2. Chain nào có matcher khớp request này, với order nào?
-3. Chain đó có authentication, authorization và CSRF policy gì?
-4. Endpoint chưa được khai báo sẽ bị từ chối hay có thể vượt ngoài security chain?
-5. Response được sinh ở ứng dụng hay gateway/CDN trước khi tới security chain?
+1. Is the endpoint's real stack Servlet or WebFlux?
+2. Which chain has a matcher matching this request, and at what order?
+3. What authentication, authorization, and CSRF policies does that chain enforce?
+4. Will undeclared endpoints be denied, or could they fall outside any security chain?
+5. Was the response produced by the application or by a gateway/CDN before reaching the security chain?
 
-## 5. CSRF: hai cách triển khai, một mô hình tấn công
+## 5. CSRF: Two Implementations, One Attack Model
 
-### 5.1. Vì sao Servlet và WebFlux đều cần CSRF khi dùng cookie?
+### 5.1. Why Do Both Servlet and WebFlux Need CSRF When Using Cookies?
 
-Giả sử người dùng đăng nhập bằng cookie phiên rồi mở một website không tin cậy. Website đó có thể tìm cách khiến browser gửi request thay đổi dữ liệu mang theo cookie theo các quy tắc cookie hiện hành.
+Suppose a user logs in with a session cookie and then visits an untrusted site. That site can try to make the browser send a state-changing request carrying the cookie under active cookie rules.
 
-Authentication có thể thành công vì cookie của nạn nhân được gửi, nhưng request không nhất thiết phản ánh ý định của họ. **CSRF token** là một biện pháp server-side để từ chối request thay đổi trạng thái không vượt kiểm tra phù hợp.
+Authentication may succeed because the victim's cookie is attached, yet the request does not necessarily reflect their intent. A **CSRF token** is a server-side control to reject state-changing requests that fail verification.
 
-Phân biệt:
+Distinguish:
 
-- Cookie session được browser tự gửi theo `Domain`, `Path`, `SameSite`, `Secure` và bối cảnh request.
-- Bearer token do client chủ động gửi trong `Authorization` không thể bị một HTML form từ origin lạ tự biết và đính kèm, nếu API thật sự chỉ chấp nhận cơ chế đó.
-- CORS không thay CSRF: một cross-origin form có thể **gửi** request ngay cả khi JavaScript nguồn không được **đọc** response.
+- Session cookies are auto-sent by the browser per `Domain`, `Path`, `SameSite`, `Secure`, and request context.
+- Bearer tokens explicitly set in `Authorization` by a client cannot be guessed and attached by an HTML form from an external origin, provided the API genuinely accepts only that mechanism.
+- CORS does not replace CSRF: a cross-origin form can **send** a request even when the originating JavaScript cannot **read** the response.
 
-### 5.2. Servlet CSRF: request filter và repository
+### 5.2. Servlet CSRF: Request Filter and Repository
 
-Trong Servlet:
+In Servlet:
 
-- `CsrfFilter` xử lý request cần bảo vệ.
-- `CsrfTokenRepository` lưu/lấy expected token; `HttpSessionCsrfTokenRepository` là lựa chọn mặc định thông dụng.
-- `CsrfTokenRequestHandler` điều khiển cách token được cung cấp/giải quyết trên request trong các phiên bản hiện đại.
-- `CookieCsrfTokenRepository` có thể phục vụ một số kiểu SPA, nhưng không tự làm SPA an toàn nếu token lifecycle và request handler không được thiết kế phù hợp.
+- `CsrfFilter` inspects protected requests.
+- `CsrfTokenRepository` stores/loads the expected token; `HttpSessionCsrfTokenRepository` is the common default.
+- `CsrfTokenRequestHandler` controls how tokens are supplied and resolved on requests in modern versions.
+- `CookieCsrfTokenRepository` can serve certain SPAs, yet does not automatically make an SPA secure if token lifecycle and request handlers are improperly wired.
 
-Ví dụ chủ đích giữ CSRF trong `HttpSecurity`:
+Example intentionally keeping CSRF in `HttpSecurity`:
 
 ```java
 .csrf(Customizer.withDefaults())
 ```
 
-Đoạn này **không tự tạo** biểu mẫu frontend hoặc khai báo endpoint cấp token. Với form server-rendered, tích hợp template có thể tự chèn token; với SPA cần thiết kế cách lấy và gửi lại token.
+This line **does not automatically generate** frontend forms or expose a token-issuing endpoint. With server-rendered forms, template integrations can inject the token automatically; with SPAs, design explicit token retrieval and resubmission.
 
-### 5.3. WebFlux CSRF: WebFilter và WebSession repository
+### 5.3. WebFlux CSRF: `WebFilter` and `WebSession` Repository
 
-Trong WebFlux:
+In WebFlux:
 
-- `CsrfWebFilter` thực hiện bảo vệ.
-- `ServerCsrfTokenRepository` là abstraction tương ứng.
-- `WebSessionServerCsrfTokenRepository` là repository thường dùng mặc định.
-- Token có thể được cung cấp qua các đối tượng Reactive và attributes của exchange, không dùng `HttpServletRequest`/`HttpSession`.
+- `CsrfWebFilter` enforces protection.
+- `ServerCsrfTokenRepository` is the corresponding abstraction.
+- `WebSessionServerCsrfTokenRepository` is the common default repository.
+- Tokens are provided via Reactive types and exchange attributes rather than `HttpServletRequest`/`HttpSession`.
 
-Ví dụ:
+Example:
 
 ```java
 .csrf(Customizer.withDefaults())
 ```
 
-Cú pháp tương tự nhưng **được gọi trên `ServerHttpSecurity`**, không phải `HttpSecurity`. Repository, context và các cách xử lý token của WebFlux khác Servlet.
+The syntax looks identical, yet **it is invoked on `ServerHttpSecurity`**, not `HttpSecurity`. WebFlux repositories, contexts, and token resolution differ from Servlet.
 
-### 5.4. Phạm vi kiểm tra CSRF: safe methods và ngoại lệ có chủ đích
+### 5.4. CSRF Scope: Safe Methods and Intentional Exemptions
 
-Các phương thức `GET`, `HEAD`, `OPTIONS` và `TRACE` được coi là safe theo HTTP semantics. Cấu hình CSRF thông dụng không yêu cầu token cho các phương thức này, nên ứng dụng **không được dùng GET để duyệt đơn, chuyển tiền hoặc thay đổi email**.
+`GET`, `HEAD`, `OPTIONS`, and `TRACE` are considered safe under HTTP semantics. Standard CSRF configs skip token checks for these methods, so applications **must never use GET to approve orders, transfer money, or change email addresses**.
 
-Với API bearer-only, có thể xem xét miễn CSRF cho phạm vi đã chứng minh không chấp nhận cookie/session hoặc credential được browser tự gắn. Không dựa vào tên “REST”, “JWT” hoặc `STATELESS` để quyết định tắt CSRF toàn cục.
+For bearer-only APIs, CSRF exemption can be considered for the scope proven not to accept cookies/sessions or browser auto-attached credentials. Never rely on labels like "REST", "JWT", or `STATELESS` to disable CSRF globally.
 
-### 5.5. Ma trận lỗi CSRF ở hai stack
+### 5.5. CSRF Error Matrix Across Both Stacks
 
-| Tình huống | Servlet cần kiểm tra | WebFlux cần kiểm tra |
+| Scenario | Servlet Checks | WebFlux Checks |
 | --- | --- | --- |
-| POST thiếu token | `CsrfFilter`, form, request header | `CsrfWebFilter`, token trên exchange |
-| Token sai sau login/logout | `HttpSession`, repository, handler, token lifecycle | `WebSession`, repository và lifecycle |
-| SPA đọc token từ cookie | `CookieCsrfTokenRepository` + cách resolve token/masked token | Repository/handler phù hợp với SPA WebFlux |
-| Request preflight OPTIONS | CORS integration trước auth từ chối | Reactive CORS integration trước auth từ chối |
-| Test request có token | `MockMvc` với `with(csrf())` | `WebTestClient` với `mutateWith(csrf())` |
-| Request bị `403` dù token đúng | URL/method/object authorization | `authorizeExchange` và quyền reactive service |
+| POST missing token | `CsrfFilter`, form, request header | `CsrfWebFilter`, token on exchange |
+| Invalid token after login/logout | `HttpSession`, repository, handler, token lifecycle | `WebSession`, repository, and lifecycle |
+| SPA reads token from cookie | `CookieCsrfTokenRepository` + token/masked-token resolver | Repository/handler suited for WebFlux SPA |
+| Preflight `OPTIONS` request | CORS integration before rejecting auth | Reactive CORS integration before rejecting auth |
+| Testing requests with tokens | `MockMvc` with `with(csrf())` | `WebTestClient` with `mutateWith(csrf())` |
+| Request returns `403` despite valid token | URL/method/object authorization | `authorizeExchange` and reactive service permissions |
 
-**Điều cần nhớ:** tên “CSRF” giống nhau không có nghĩa có thể dùng repository hoặc test helper từ Servlet trong WebFlux.
+**Key reminder:** sharing the name "CSRF" does not mean Servlet repositories or test helpers work in WebFlux.
 
-## 6. CORS: cùng quy tắc browser, khác nguồn cấu hình Spring
+## 6. CORS: Same Browser Rules, Different Spring Configuration Sources
 
-### 6.1. CORS hoạt động ngoài sự khác biệt Servlet/WebFlux
+### 6.1. CORS Operates Outside Servlet/WebFlux Differences
 
-Giả sử frontend ở `https://portal.example.com` và API ở `https://api.example.com`. Đây là **hai origin khác nhau**. Browser có thể gửi preflight khi method/header của request yêu cầu:
+Suppose the frontend is at `https://portal.example.com` and the API is at `https://api.example.com`. These are **two distinct origins**. The browser may send a preflight when request method/headers require it:
 
 ```http
 OPTIONS /api/orders/42 HTTP/1.1
@@ -212,13 +212,13 @@ Access-Control-Request-Method: PUT
 Access-Control-Request-Headers: content-type,x-csrf-token
 ```
 
-Preflight thường **không mang cookie phiên**. CORS cần được xử lý trước thành phần authentication có thể bác bỏ preflight. Server phản hồi allow-origin, allowed methods, allowed headers và credentials policy phù hợp; browser quyết định JavaScript có được đọc response hay không.
+Preflights usually **carry no session cookies**. CORS must run before authentication components that could reject preflight. The server responds with appropriate allow-origin, allowed methods, allowed headers, and credentials policy; the browser decides whether JavaScript may read the response.
 
-Khi trả credentialed CORS response, không dùng `Access-Control-Allow-Origin: *`. Chỉ cho phép những origin có thật trong topology, và không phản chiếu tùy tiện mọi `Origin` của client.
+When returning credentialed CORS responses, never use `Access-Control-Allow-Origin: *`. Allow only real origins in your topology, and never blindly reflect arbitrary client `Origin` headers.
 
-### 6.2. Servlet: CorsConfigurationSource của Spring Web
+### 6.2. Servlet: Spring Web `CorsConfigurationSource`
 
-Trong Servlet, `UrlBasedCorsConfigurationSource` thuộc package `org.springframework.web.cors`:
+In Servlet, `UrlBasedCorsConfigurationSource` lives in `org.springframework.web.cors`:
 
 ```java
 @Bean
@@ -236,17 +236,17 @@ UrlBasedCorsConfigurationSource servletCorsSource() {
 }
 ```
 
-Có thể tích hợp vào `HttpSecurity` qua cấu hình `cors(...)` và source cụ thể:
+It can be wired into `HttpSecurity` via `cors(...)` with a specific source:
 
 ```java
 .cors(cors -> cors.configurationSource(servletCorsSource))
 ```
 
-Trong ví dụ, `servletCorsSource` là dependency được inject vào cấu hình chain; đoạn code không tự nói ứng dụng đã thiết kế xong login, logout hoặc CSRF token flow.
+In this example, `servletCorsSource` is a bean injected into the chain configuration; the snippet does not imply login, logout, or CSRF token flows are complete.
 
-### 6.3. WebFlux: CorsConfigurationSource của Spring Web Reactive
+### 6.3. WebFlux: Spring Web Reactive `CorsConfigurationSource`
 
-Trong WebFlux, class cùng tên nằm trong package Reactive. Vì tên trùng, cách import rất quan trọng.
+In WebFlux, the identically named class lives in the Reactive package. Because names collide, imports matter greatly.
 
 ```java
 @Bean
@@ -266,50 +266,50 @@ org.springframework.web.cors.reactive.UrlBasedCorsConfigurationSource
 }
 ```
 
-Nguồn này có thể được truyền vào cấu hình `ServerHttpSecurity.cors(...)` bằng reactive CORS configuration source. **Không import `org.springframework.web.cors.UrlBasedCorsConfigurationSource` kiểu Servlet** chỉ vì IDE gợi ý class có cùng tên.
+This source can be passed to `ServerHttpSecurity.cors(...)` as a reactive CORS configuration source. **Do not import Servlet's `org.springframework.web.cors.UrlBasedCorsConfigurationSource`** merely because your IDE autocompletes the matching class name.
 
-### 6.4. Những điều CORS không giải quyết
+### 6.4. What CORS Does Not Solve
 
-- Không xác thực principal.
-- Không thay quyền trên đơn hàng/tài liệu.
-- Không chặn mọi HTTP client như `curl`, ứng dụng mobile hay server-to-server.
-- Không thay token CSRF khi browser tự gửi cookie.
-- Không tự bật CORS cho response do proxy/WAF tự tạo trước Spring Security.
+- Does not authenticate principals.
+- Does not replace permissions on orders/documents.
+- Does not block non-browser HTTP clients like `curl`, mobile apps, or server-to-server callers.
+- Does not replace CSRF tokens when browsers auto-send cookies.
+- Does not automatically add CORS to responses generated by a proxy/WAF before Spring Security.
 
-**Kiểm thử phải xem preflight và actual request**, cả trong browser và response cuối qua proxy; chỉ test `curl` GET thành công là không đủ.
+**Tests must check both preflights and actual requests**, in a browser and on final post-proxy responses; a passing `curl` GET alone is insufficient.
 
-## 7. Security headers: API ghi header ở cả hai stack, hiệu lực thuộc browser
+## 7. Security Headers: Header-Writing APIs on Both Stacks, Browser Enforcement
 
-Spring Security có cơ chế ghi security response headers trong cả Servlet và WebFlux:
+Spring Security provides APIs to write security response headers in both Servlet and WebFlux:
 
 - Servlet: `HttpSecurity.headers(...)`.
 - Reactive: `ServerHttpSecurity.headers(...)`.
 
-Một số header thông dụng có thể được bật theo mặc định ở cấu hình web tiêu chuẩn, như cache control, `X-Content-Type-Options: nosniff`, `X-Frame-Options` và HSTS với điều kiện HTTPS. Tập header và giá trị cụ thể **phụ thuộc phiên bản, cấu hình, chain, scheme và lớp proxy**.
+Common headers may be enabled by default in standard web setups, such as cache control, `X-Content-Type-Options: nosniff`, `X-Frame-Options`, and HSTS under HTTPS conditions. The exact header set and values **depend on version, configuration, chain, scheme, and proxy layers**.
 
-### 7.1. Phân biệt header do framework hỗ trợ với policy do ứng dụng chọn
+### 7.1. Framework-Supported Headers vs. Application-Chosen Policies
 
-| Header/policy | Servlet | WebFlux | Điều do ứng dụng quyết định |
+| Header / Policy | Servlet | WebFlux | What the Application Decides |
 | --- | --- | --- | --- |
-| `X-Content-Type-Options` | Header writer cho response Servlet | Header writer cho response Reactive | Content type đúng; policy upload/download |
-| Cache headers | Header writer | Header writer | Đâu là dữ liệu riêng tư, đâu là asset được phép cache |
-| `X-Frame-Options` | Header writer | Header writer | Cho phép frame nào? CSP `frame-ancestors` |
-| `Content-Security-Policy` | DSL content security policy | DSL tương ứng | Sources, nonce/hash, iframe và frontend thực tế |
-| `Referrer-Policy` | Có cấu hình hỗ trợ theo version | Có cấu hình hỗ trợ theo version | Mức dữ liệu được gửi qua referrer |
-| `Strict-Transport-Security` | HTTP response trên HTTPS | HTTP response trên HTTPS | `max-age`, subdomain, preload và TLS owner |
-| `Set-Cookie` | Container/Spring Session/cơ chế cookie | WebSession/cookie resolver | Secure, HttpOnly, SameSite, Domain, Path |
+| `X-Content-Type-Options` | Servlet response header writer | Reactive response header writer | Accurate content types; upload/download policies |
+| Cache headers | Header writer | Header writer | Which data is private vs. cacheable assets |
+| `X-Frame-Options` | Header writer | Header writer | Which frames are permitted? CSP `frame-ancestors` |
+| `Content-Security-Policy` | Content security policy DSL | Corresponding DSL | Sources, nonces/hashes, iframes, and live frontend needs |
+| `Referrer-Policy` | Version-dependent config support | Version-dependent config support | Level of URL data shared via referrer |
+| `Strict-Transport-Security` | HTTP response over HTTPS | HTTP response over HTTPS | `max-age`, subdomains, preload, and TLS owner |
+| `Set-Cookie` | Container / Spring Session / cookie mechanism | `WebSession` / cookie resolver | `Secure`, `HttpOnly`, `SameSite`, `Domain`, `Path` |
 
-Một policy có hiệu lực khi **trình duyệt nhận header trên response đúng tài liệu**. Ví dụ SPA HTML do CDN ở `https://portal.example.com` phục vụ, còn API JSON từ `https://api.example.com`: header CSP trên JSON API không tự áp dụng cho script của HTML ở portal.
+A policy only takes effect when **the browser receives the header on the right document response**. For example, if SPA HTML is served by a CDN at `https://portal.example.com` and JSON comes from `https://api.example.com`, CSP on the JSON API does not automatically govern scripts in the portal's HTML.
 
-### 7.2. CSP trên cả hai stack
+### 7.2. CSP on Both Stacks
 
-CSP không thể tự suy ra script/asset nào hợp lệ. Ví dụ policy cơ bản:
+CSP cannot automatically guess which scripts/assets are legitimate. Basic policy example:
 
 ```http
 Content-Security-Policy: default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'
 ```
 
-Với Servlet, định nghĩa trên `HttpSecurity`:
+In Servlet, configure on `HttpSecurity`:
 
 ```java
 .headers(headers -> headers
@@ -320,7 +320,7 @@ Với Servlet, định nghĩa trên `HttpSecurity`:
 )
 ```
 
-Với WebFlux, cú pháp DSL có thể tương tự nhưng đặt trên `ServerHttpSecurity`:
+In WebFlux, the DSL syntax is similar on `ServerHttpSecurity`:
 
 ```java
 .headers(headers -> headers
@@ -331,39 +331,39 @@ Với WebFlux, cú pháp DSL có thể tương tự nhưng đặt trên `ServerH
 )
 ```
 
-Các đoạn trên minh họa **DSL**, không phải chương trình Java độc lập. Nếu frontend dùng inline scripts, CDN, workers, WebSockets, frames hoặc font bên ngoài, cần chọn `script-src`/`connect-src`/`style-src`/`img-src` và các directive khác phù hợp.
+These snippets illustrate the **DSL**, not standalone Java programs. If the frontend uses inline scripts, CDNs, workers, WebSockets, frames, or external fonts, configure `script-src`/`connect-src`/`style-src`/`img-src` and other directives accordingly.
 
-CSP giảm tác động XSS nhưng **không thay output encoding hoặc sanitization**. Có thể thử nghiệm bằng `Content-Security-Policy-Report-Only` trước khi bật chế độ blocking. Với clickjacking, phân biệt `frame-ancestors` (ai được nhúng trang này) với `frame-src` (trang này được nhúng nguồn nào).
+CSP reduces XSS impact yet **does not replace output encoding or sanitization**. You can trial with `Content-Security-Policy-Report-Only` before enforcing blocking mode. For clickjacking, distinguish `frame-ancestors` (who may embed this page) from `frame-src` (which sources this page may embed).
 
-### 7.3. Dữ liệu nhạy cảm và cache
+### 7.3. Sensitive Data and Caching
 
-Các header cache ngăn việc lưu/tái sử dụng response theo chính sách, nhưng CDN có thể có rule riêng. Một response chứa hồ sơ Alice có thể bị phát cho Bob nếu shared cache được cấu hình sai, cho dù cả Servlet/WebFlux đã kiểm tra quyền của request đầu tiên.
+Cache headers restrict storage/reuse per policy, though CDNs may enforce their own rules. A response holding Alice's profile can still be served to Bob if a shared cache is misconfigured, even when Servlet or WebFlux properly authorized the first request.
 
-- Dữ liệu đặc biệt nhạy cảm có thể cần `Cache-Control: no-store`.
-- Static assets có hash tên file có thể cache dài.
-- CORS có `Vary: Origin` không tự biến dữ liệu người dùng thành an toàn để cache công khai.
+- Highly sensitive data may require `Cache-Control: no-store`.
+- Fingerprinted static assets can use long-term caching.
+- `Vary: Origin` for CORS never makes personal user data safe for public caching.
 
-Kiểm tra response **sau gateway/CDN**, không chỉ header từ application trong test.
+Inspect responses **behind the gateway/CDN**, not just application headers in local tests.
 
-## 8. HTTPS và HSTS: cơ chế không phụ thuộc Servlet hay Reactive
+## 8. HTTPS and HSTS: Mechanisms Independent of Servlet or Reactive
 
-TLS thường được kết thúc tại ứng dụng hoặc reverse proxy. HSTS được công bố trong `Strict-Transport-Security` nhưng **trình duyệt thực thi** sau khi đã nhận policy qua HTTPS hợp lệ.
+TLS typically terminates at the application or a reverse proxy. HSTS is announced in `Strict-Transport-Security`, yet **enforced by the browser** once received over valid HTTPS.
 
 ```http
 Strict-Transport-Security: max-age=31536000
 ```
 
-Các điểm giống nhau giữa hai stack:
+Common points across both stacks:
 
-1. Thêm Spring Security không tự cấu hình chứng chỉ, TLS và redirect HTTP → HTTPS cho toàn bộ tuyến.
-2. HSTS chỉ được browser ghi nhận khi đến qua HTTPS hợp lệ; HTTP response không thể thay việc triển khai TLS.
-3. `includeSubDomains` có thể ảnh hưởng tới host cũ/staging; `preload` cần tuân thủ điều kiện và kế hoạch vận hành.
-4. Backend sau TLS proxy có thể nhận HTTP nội bộ; nếu application dựa vào `request.isSecure()` hoặc equivalent reactive scheme không được khôi phục đúng, việc phát HSTS/redirect có thể sai.
-5. Có thể giao **edge** hoặc **app** làm chủ HSTS; cần kiểm tra response cuối đến browser và tránh policy mâu thuẫn.
+1. Adding Spring Security does not configure certificates, TLS, or HTTP → HTTPS redirects across your infrastructure.
+2. Browsers record HSTS only over valid HTTPS; HTTP responses never substitute for TLS deployment.
+3. `includeSubDomains` can impact legacy/staging hosts; `preload` requires meeting criteria and operational commitments.
+4. Backends behind a TLS proxy may receive internal HTTP; if `request.isSecure()` or the reactive scheme equivalent is not restored accurately, HSTS and redirects can break.
+5. Either the **edge** or the **app** can own HSTS; inspect final browser-facing responses and avoid conflicting policies.
 
-### 8.1. Forwarded headers: phân biệt abstraction nhưng cùng nguyên tắc tin cậy
+### 8.1. Forwarded Headers: Different Abstractions, Same Trust Principle
 
-Reverse proxy có thể gửi:
+A reverse proxy may send:
 
 ```http
 Forwarded: for=198.51.100.10;proto=https;host=api.example.com
@@ -371,126 +371,126 @@ X-Forwarded-Proto: https
 X-Forwarded-Host: api.example.com
 ```
 
-Những header này **không đáng tin nếu client Internet được phép tự gắn rồi đưa trực tiếp tới backend**. Proxy cần xóa/ghi đè các giá trị do client tạo; backend chỉ nhận forwarding metadata từ hop đáng tin.
+These headers **are untrustworthy if Internet clients can forge them directly against the backend**. Proxies must strip/overwrite client-sent values; backends should accept forwarding metadata only from trusted hops.
 
-Cơ chế xử lý forwarded headers của Spring Framework khác nhau:
+Spring Framework's forwarded-header mechanisms differ:
 
-- Servlet có `ForwardedHeaderFilter` và cơ chế integration container/Boot.
-- WebFlux có `ForwardedHeaderTransformer` và integration với Reactive server/Boot.
+- Servlet uses `ForwardedHeaderFilter` and container/Boot integration.
+- WebFlux uses `ForwardedHeaderTransformer` and Reactive server/Boot integration.
 
-Ví dụ Spring Boot, **chỉ dùng khi đã thiết kế trusted proxy**:
+Spring Boot example—**use only after designing a trusted proxy**:
 
 ```yaml
 server:
   forward-headers-strategy: framework
 ```
 
-Một số môi trường dùng `native` của container/server phù hợp hơn. Không giả định cấu hình này tự tạo trust boundary; phải hạn chế quyền truy cập backend và ngăn spoof forwarding headers tại edge.
+Some environments work better with `native` container/server handling. Never assume this setting creates a trust boundary on its own; restrict direct backend access and sanitize forwarding headers at the edge.
 
-### 8.2. Test đúng môi trường
+### 8.2. Test in the Real Environment
 
-Không chỉ test backend local:
+Do not test only the local backend:
 
-- TLS thực sự hợp lệ ở browser?
-- Redirect đến đúng `https://...` hay bị lặp?
-- HSTS có trên response HTTPS đúng hostname?
-- Cookie `Secure` được phát đúng?
-- OAuth2 callback/absolute URL sử dụng external scheme/host chính xác?
-- HSTS và CSP có còn sau khi CDN/WAF trả response lỗi?
+- Is TLS actually valid in the browser?
+- Do redirects lead cleanly to `https://...` without loops?
+- Does HSTS appear on HTTPS responses for the right hostname?
+- Are `Secure` cookies emitted properly?
+- Do OAuth2 callbacks and absolute URLs use the right external scheme/host?
+- Do HSTS and CSP remain present when a CDN/WAF returns error responses?
 
-## 9. HTTP firewall: hai implementation với mục tiêu tương ứng
+## 9. HTTP Firewall: Two Implementations with Matching Goals
 
-Servlet sử dụng `HttpFirewall` và `StrictHttpFirewall` thường được tích hợp vào `FilterChainProxy`. WebFlux có `ServerWebExchangeFirewall` và `StrictServerWebExchangeFirewall` tương ứng.
+Servlet uses `HttpFirewall` and `StrictHttpFirewall`, typically wired into `FilterChainProxy`. WebFlux uses `ServerWebExchangeFirewall` and `StrictServerWebExchangeFirewall` correspondingly.
 
-Firewall giúp hạn chế request có path/method được biểu diễn theo cách gây nhập nhằng giữa proxy, parser, authorization matcher và handler:
+Firewalls block requests whose paths/methods are structured in ways that cause ambiguity across proxies, parsers, authorization matchers, and handlers:
 
-- Slash mã hóa `%2F`, nhiều slash `//`.
-- Dấu `;` trong path hoặc matrix variables.
-- Backslash, ký tự điều khiển, dot segments, encoding bất thường.
-- HTTP methods không mong đợi.
+- Encoded slashes `%2F` and multiple slashes `//`.
+- Semicolons `;` in paths or matrix variables.
+- Backslashes, control characters, dot segments, and unusual encodings.
+- Unexpected HTTP methods.
 
-### 9.1. Servlet: mở một quy tắc chỉ khi có lý do
+### 9.1. Servlet: Relax One Rule Only with Justification
 
-Ví dụ nới semicolon trong Servlet:
+Example relaxing semicolons in Servlet:
 
 ```java
 @Bean
 StrictHttpFirewall httpFirewall() {
     StrictHttpFirewall firewall = new StrictHttpFirewall();
 
-    // Chỉ cho phép khi thực sự dùng matrix variables
-    // và đã kiểm thử proxy → firewall → matcher → handler.
+    // Enable only when matrix variables are genuinely used
+    // and you have tested proxy -> firewall -> matcher -> handler.
     firewall.setAllowSemicolon(true);
 
     return firewall;
 }
 ```
 
-**Không nên coi đây là cấu hình mặc định khuyến nghị.** Việc cho phép semicolon có thể làm thay đổi cách nhiều lớp diễn giải URL, tăng nguy cơ matcher/handler không nhất quán.
+**Do not treat this as a recommended default.** Allowing semicolons can alter how multiple layers parse URLs, increasing matcher/handler mismatch risk.
 
-### 9.2. Reactive: không thể dùng Servlet HttpFirewall bean thay thế
+### 9.2. Reactive: You Cannot Substitute a Servlet `HttpFirewall` Bean
 
-Trong WebFlux, `StrictServerWebExchangeFirewall` làm việc với `ServerWebExchange` chứ không phải `HttpServletRequest`. Đăng ký bean `StrictHttpFirewall` kiểu Servlet **không tự cấu hình** firewall cho `WebFilterChainProxy`.
+In WebFlux, `StrictServerWebExchangeFirewall` operates on `ServerWebExchange`, not `HttpServletRequest`. Registering a Servlet `StrictHttpFirewall` bean **does not configure** the firewall for `WebFilterChainProxy`.
 
-Phải xem API và integration của phiên bản Reactive được dùng nếu muốn tùy biến. Nếu mục tiêu chỉ là cho phép URL hợp lệ, tốt hơn nên chọn URL không nhập nhằng hoặc thay rule đúng phạm vi thay vì tắt firewall.
+Consult the Reactive APIs and integration for your version when customizing. If your goal is simply supporting valid URLs, prefer unambiguous URLs or narrow rule changes rather than disabling the firewall.
 
-### 9.3. Firewall không biết quyền trên tài nguyên
+### 9.3. The Firewall Knows Nothing About Resource Permissions
 
-Một path `GET /api/orders/42` hoàn toàn hợp lệ vẫn có thể là BOLA/IDOR nếu Bob truy cập đơn của Alice. Firewall không phân quyền owner/tenant; cả hai stack đều phải kiểm tra quyền trong service hoặc các thành phần authorization phù hợp.
+A completely valid path `GET /api/orders/42` can still be a BOLA/IDOR flaw if Bob accesses Alice's order. The firewall does not check owners/tenants; both stacks must enforce permissions in services or matching authorization components.
 
-## 10. Session: HttpSession khác WebSession và security context repository
+## 10. Sessions: `HttpSession` Differs From `WebSession` and Security Context Repositories
 
-### 10.1. Servlet session
+### 10.1. Servlet Sessions
 
-Trong Servlet, `HttpSession` gắn với Servlet container/session store. Spring Security có các cơ chế lưu `SecurityContext` qua `SecurityContextRepository` và các tích hợp session management.
+In Servlet, `HttpSession` ties to the Servlet container/session store. Spring Security persists `SecurityContext` via `SecurityContextRepository` and session-management integrations.
 
-Với form login tiêu chuẩn:
+With standard form login:
 
-- Authentication thành công có thể tạo/đổi session ID theo chính sách.
-- Servlet hỗ trợ session fixation protection; `changeSessionId` là chiến lược thường dùng trên container hiện đại.
-- Logout cần vô hiệu hóa session phù hợp, xóa cookie khi được cấu hình.
-- Session timeout/concurrency/cluster storage phụ thuộc các quyết định ứng dụng và hạ tầng.
+- Successful authentication can create/rotate the session ID per policy.
+- Servlet supports session fixation protection; `changeSessionId` is common on modern containers.
+- Logout must invalidate the session properly and clear cookies when configured.
+- Session timeouts, concurrency, and clustered storage depend on app and infra choices.
 
-Không giả định mọi custom authentication filter tự lưu security context đúng; cần kiểm tra cơ chế persistence thực tế của framework/phiên bản.
+Never assume every custom authentication filter persists the security context automatically; verify your framework/version's persistence behavior.
 
-### 10.2. Reactive WebSession
+### 10.2. Reactive `WebSession`
 
-Trong WebFlux, `WebSession` và `ServerSecurityContextRepository` là các abstraction riêng. Context bảo mật có thể được lưu/khôi phục theo `WebSession` hoặc repository khác, tùy mô hình authn.
+In WebFlux, `WebSession` and `ServerSecurityContextRepository` are distinct abstractions. Security context may be stored/restored via `WebSession` or another repository depending on the auth model.
 
-Điểm khác:
+Key differences:
 
-- Không dùng trực tiếp `HttpSession` và Servlet session event listeners.
-- Không sao chép các API session concurrency/fixation của Servlet sang Reactive mà không kiểm tra hỗ trợ riêng ở phiên bản đang dùng.
-- Reactive security context truyền qua Reactor context; request có thể chuyển thread.
-- Logout/cookie lifecycle và persistence vẫn phải được kiểm tra bằng HTTP thực.
+- Do not use `HttpSession` or Servlet session event listeners directly.
+- Do not copy Servlet concurrency/fixation APIs to Reactive without checking version-specific Reactive support.
+- Reactive security context flows via the Reactor context; requests can switch threads.
+- Logout/cookie lifecycles and persistence must still be verified with real HTTP calls.
 
-### 10.3. Cookie do ai phát?
+### 10.3. Who Emits the Cookie?
 
-Cookie có thể được tạo bởi Servlet container, Spring Session hoặc cơ chế WebSession/cookie của Reactive. Spring Security không đảm bảo chỉ bằng một chain rằng mọi cookie đã có đúng:
+Cookies may be issued by the Servlet container, Spring Session, or Reactive `WebSession`/cookie handling. A single Spring Security chain alone does not guarantee every cookie carries:
 
 ```http
 Set-Cookie: SESSION=<opaque-value>; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-Cần chọn:
+Choose explicitly:
 
-- `Secure` nếu cookie chỉ được dùng trên HTTPS.
-- `HttpOnly` cho session cookie mà JS không cần đọc.
-- `SameSite` theo topology same-site/cross-site và login redirect.
-- `Domain`/`Path` không quá rộng.
-- Timeout cookie và expiration session ở server phù hợp.
+- `Secure` whenever cookies should travel only over HTTPS.
+- `HttpOnly` for session cookies JavaScript must not read.
+- `SameSite` matching same-site/cross-site topology and login redirects.
+- Narrow `Domain`/`Path` scopes.
+- Aligned browser cookie lifetimes and server session expiration.
 
-`SameSite=None` thường cần `Secure` trong browser hiện đại, nhưng các hạn chế third-party cookie có thể vẫn tác động. `HttpOnly` ngăn JS đọc trực tiếp cookie, **không làm XSS vô hại**: script chạy trong origin vẫn có thể gửi request mang cookie.
+`SameSite=None` generally requires `Secure` in modern browsers, though third-party cookie restrictions may still apply. `HttpOnly` stops JavaScript from reading cookies directly, yet **does not make XSS harmless**: scripts running in-origin can still fire requests using the cookie.
 
-### 10.4. Bearer-only API
+### 10.4. Bearer-Only APIs
 
-Ở cả Servlet lẫn WebFlux, một API chỉ dựa trên bearer token có thể lựa chọn **không lưu authentication vào session** và áp dụng một chính sách CSRF khác cookie app. Phải xác minh token validation, expiry, issuer, audience, scopes và object authorization. Việc gọi `STATELESS` không phải bằng chứng mọi filter đã ngừng chấp nhận cookie/ambient credentials.
+In both Servlet and WebFlux, an API relying solely on bearer tokens can opt **not to store authentication in a session** and apply a different CSRF policy than cookie apps. Still verify token validation, expiry, issuer, audience, scopes, and object authorization. Calling `STATELESS` does not prove every filter stopped accepting cookies/ambient credentials.
 
-## 11. Authentication/authorization: API khác, quyết định nghiệp vụ giống nhau
+## 11. Authentication/Authorization: Different APIs, Same Business Decisions
 
-### 11.1. Route và method authorization
+### 11.1. Route and Method Authorization
 
-Servlet dùng:
+Servlet uses:
 
 ```java
 .authorizeHttpRequests(auth -> auth
@@ -499,7 +499,7 @@ Servlet dùng:
     .anyRequest().authenticated())
 ```
 
-WebFlux dùng:
+WebFlux uses:
 
 ```java
 .authorizeExchange(auth -> auth
@@ -508,16 +508,16 @@ WebFlux dùng:
     .anyExchange().authenticated())
 ```
 
-Hai đoạn minh họa quyền **theo route**, chưa quyết định Bob có thể đọc order 42 của Alice hay không. Cả hai stack cần object-level authorization dựa vào tenant, owner, ACL và trạng thái nghiệp vụ.
+Both snippets enforce **route-level** rules; neither decides whether Bob can read Alice's order #42. Both stacks need object-level authorization checking tenant, owner, ACL, and business state.
 
-### 11.2. Method security và Reactive return types
+### 11.2. Method Security and Reactive Return Types
 
-Với Servlet có thể bật `@EnableMethodSecurity` để áp dụng annotation như `@PreAuthorize` trên method phù hợp. Với WebFlux, dùng `@EnableReactiveMethodSecurity` và cần lưu ý các quy tắc được thực thi trong môi trường Reactive; method return types và context phải tương thích.
+In Servlet, enable `@EnableMethodSecurity` to apply annotations like `@PreAuthorize` on methods. In WebFlux, use `@EnableReactiveMethodSecurity` and note that rules execute inside Reactive pipelines; method return types and contexts must align.
 
-Ví dụ ý tưởng chính sách:
+Illustrative policy idea:
 
 ```java
-// Ví dụ nghiệp vụ; policy, repository và kiểu Order là giả định.
+// Business example; policy, repository, and Order type are assumed.
 boolean canRead(Authentication actor, Order order) {
     return actor.getAuthorities().stream()
         .anyMatch(a -> a.getAuthority().equals("ORDER_READ"))
@@ -526,18 +526,18 @@ boolean canRead(Authentication actor, Order order) {
 }
 ```
 
-Trong WebFlux, nếu policy cần truy vấn Reactive, dùng `Mono`/`Flux` và `flatMap` để kiểm tra; đừng `block()` trong request pipeline. Không lấy tenant do client gửi làm bằng chứng quyền.
+In WebFlux, if policy checks perform reactive I/O, return `Mono<Boolean>` and compose via `flatMap`; never call `block()` inside a request pipeline. Never trust a client-supplied tenant ID as proof of permission.
 
-### 11.3. Lỗi dễ gặp khi di chuyển từ Servlet sang WebFlux
+### 11.3. Common Mistake When Migrating From Servlet to WebFlux
 
-Mã Servlet có thể đọc:
+Servlet code often reads:
 
 ```java
 Authentication authentication =
     SecurityContextHolder.getContext().getAuthentication();
 ```
 
-Mẫu trên **không phải cách chung an toàn để lấy principal trong một Reactive pipeline**. Trong WebFlux có thể inject principal/`Authentication` qua handler arguments, hoặc truy cập ngữ cảnh qua:
+That pattern **is not a safe general way to fetch the principal in a Reactive pipeline**. In WebFlux, inject the principal/`Authentication` via handler parameters, or read the context via:
 
 ```java
 Mono<Authentication> currentAuthentication =
@@ -545,17 +545,17 @@ Mono<Authentication> currentAuthentication =
         .map(SecurityContext::getAuthentication);
 ```
 
-Mã này là mẫu Reactive, cần được thực hiện trong subscription mang Reactor security context. Không `block()` để lấy principal rồi mang ra ngoài bối cảnh request.
+This Reactive pattern must execute within the subscription carrying the Reactor security context. Never call `block()` to extract the principal outside the reactive flow.
 
-## 12. Cấu hình mẫu đầy đủ: Servlet dùng form login và session cookie
+## 12. Full Example Config: Servlet with Form Login and Session Cookie
 
-Giả định:
+Assumptions:
 
-- Ứng dụng Servlet phục vụ HTML và API **cùng origin**.
-- Người dùng đăng nhập bằng cookie/session.
-- API `POST /api/orders/{id}/approve` là hành động thay đổi dữ liệu.
-- Có authority `ORDER_APPROVE`, nhưng quyền trên từng đơn hàng được kiểm tra thêm ở service.
-- Trình duyệt cần CSP cho HTML.
+- Servlet app serves HTML and APIs on the **same origin**.
+- Users sign in via cookie/session.
+- `POST /api/orders/{id}/approve` mutates data.
+- `ORDER_APPROVE` authority exists, while per-order permissions are checked additionally in the service.
+- Browsers need a CSP for HTML pages.
 
 ```java
 @Configuration
@@ -593,28 +593,28 @@ class ServletHttpProtectionConfig {
 }
 ```
 
-**Giải thích cấu hình:**
+**Configuration breakdown:**
 
-- `csrf(withDefaults())` giữ bảo vệ cho các request unsafe dùng cookie; frontend phải gửi CSRF token.
-- `headers(...contentSecurityPolicy(...))` thêm CSP chủ đích; cần sửa policy nếu frontend dùng script inline, CDN hoặc kết nối ngoài.
-- `authorizeHttpRequests` xác định quyền chức năng, **không thay object authorization**.
-- `formLogin` sử dụng cơ chế đăng nhập; cần nguồn xác thực và lưu session thích hợp.
-- `anyRequest().denyAll()` là lựa chọn chặt để mọi route chưa khai báo bị từ chối; app thật cần bổ sung route cần hoạt động, kể cả page HTML.
-- HSTS, cache, cookie và session phải được kiểm tra trên response thực tế; CSP chỉ bảo vệ **HTML thực sự đi qua chain này**.
+- `csrf(withDefaults())` preserves protection on cookie-backed unsafe requests; the frontend must submit CSRF tokens.
+- `headers(...contentSecurityPolicy(...))` attaches an explicit CSP; adapt it if the frontend uses inline scripts, CDNs, or external connections.
+- `authorizeHttpRequests` enforces functional roles, **never replacing object authorization**.
+- `formLogin` configures login handling; pair with a user store and proper session storage.
+- `anyRequest().denyAll()` strictly rejects undeclared routes; real apps must declare all active routes, including HTML pages.
+- Verify HSTS, caching, cookies, and sessions on live responses; CSP only protects **HTML actually passing through this chain**.
 
-Đây là **cấu hình học tập**, chưa phải chương trình biên dịch độc lập: cần imports, user store, controllers, token flow và mã kiểm tra quyền nghiệp vụ.
+This is an **educational configuration**, not a standalone compilable program: supply imports, user store, controllers, token flow, and business permission logic.
 
-### 12.1. Nếu API và frontend khác origin
+### 12.1. If API and Frontend Have Different Origins
 
-Bổ sung chính sách CORS cho đúng origin và bật tích hợp trong `HttpSecurity`. Với cookie session, vẫn cần CSRF token. Không thể chỉ gọi `cors(withDefaults())` rồi giả định một allowlist đúng đã được tạo.
+Add a CORS policy for the exact origin and enable integration in `HttpSecurity`. With cookie sessions, CSRF tokens remain necessary. Never call `cors(withDefaults())` alone and assume a proper allowlist exists.
 
-### 12.2. Nếu ứng dụng có gateway và TLS termination
+### 12.2. If Running Behind a Gateway and TLS Termination
 
-Kiểm tra forwarding metadata đáng tin, redirect, cookie Secure và HSTS. Nếu Spring Security thấy request nội bộ là HTTP, header HSTS có thể không được phát. Có thể giao edge phát HSTS nếu đây là kiến trúc đã được thống nhất.
+Verify trusted forwarding metadata, redirects, `Secure` cookies, and HSTS. If Spring Security sees internal plain HTTP, HSTS may be omitted. You may assign HSTS emission to the edge if that matches your agreed architecture.
 
-## 13. Cấu hình mẫu đầy đủ: WebFlux dùng form login và WebSession
+## 13. Full Example Config: WebFlux with Form Login and `WebSession`
 
-Giả định **cùng threat model** với mục 12 nhưng API chạy trên WebFlux:
+Assume the **same threat model** as Section 12, except the application runs on WebFlux:
 
 ```java
 @Configuration
@@ -651,18 +651,18 @@ class ReactiveHttpProtectionConfig {
 }
 ```
 
-Các nguyên tắc giống Servlet, nhưng **không thể hoán đổi class và request APIs**:
+The security principles match Servlet, yet **classes and request APIs cannot be swapped**:
 
-- `ServerHttpSecurity` cấu hình `SecurityWebFilterChain`.
-- `authorizeExchange` dùng matcher của Reactive `ServerWebExchange`.
-- CSRF dùng `CsrfWebFilter` và repository tương ứng.
-- Session là `WebSession`; security context truyền trong Reactor context.
-- CSP tác động lên response HTML; HSTS phụ thuộc HTTPS/trusted proxy.
-- Route authorization vẫn không thay object authorization ở reactive service.
+- `ServerHttpSecurity` configures `SecurityWebFilterChain`.
+- `authorizeExchange` uses Reactive `ServerWebExchange` matchers.
+- CSRF uses `CsrfWebFilter` and its matching repository.
+- Sessions use `WebSession`; security context propagates via Reactor context.
+- CSP applies to HTML responses; HSTS depends on HTTPS/trusted proxies.
+- Route authorization still never replaces object authorization in reactive services.
 
-### 13.1. Reactive service: kiểm tra quyền đối tượng trong pipeline
+### 13.1. Reactive Service: Checking Object Permissions in the Pipeline
 
-Ví dụ với repository Reactive, chỉ để minh họa cấu trúc:
+Example using a Reactive repository, purely to show structure:
 
 ```java
 Mono<OrderView> readOrder(
@@ -680,20 +680,20 @@ Mono<OrderView> readOrder(
 }
 ```
 
-Các component `orderRepository`, `orderPolicy`, `orderMapper` và exception giả định đã được ứng dụng khai báo. Nếu `canRead` thực hiện I/O Reactive, cần viết tương ứng thành `Mono<Boolean>` và kết hợp bằng `flatMap`, không dùng `block()`.
+Components `orderRepository`, `orderPolicy`, `orderMapper`, and exceptions are assumed to be defined by your application. If `canRead` performs reactive I/O, return `Mono<Boolean>` and combine via `flatMap`, never `block()`.
 
-## 14. Cấu hình cho bearer-only API: khác biệt kiến trúc quan trọng hơn khác biệt stack
+## 14. Configuration for Bearer-Only APIs: Architectural Difference Matters More Than Stack Difference
 
-Không phải API nào cũng dùng cookie/session. Nếu ứng dụng **chỉ nhận JWT bearer trong `Authorization`**, không nhận cookie hay Basic browser auth trên các endpoint API, nguy cơ CSRF khác form-login app. Trong phạm vi đã được xác minh đó, có thể miễn CSRF.
+Not every API uses cookies/sessions. If an app **only accepts bearer JWTs in `Authorization`**, with no cookies or browser Basic auth on API endpoints, CSRF risk differs from form-login apps. Within that verified scope, CSRF can be exempted.
 
-### 14.1. Servlet bearer-only
+### 14.1. Servlet Bearer-Only
 
 ```java
 @Bean
 SecurityFilterChain apiChain(HttpSecurity http) throws Exception {
     return http
         .securityMatcher("/api/**")
-        .csrf(csrf -> csrf.disable()) // Chỉ cho API bearer-only
+        .csrf(csrf -> csrf.disable()) // Only for bearer-only APIs
         .authorizeHttpRequests(auth -> auth
             .requestMatchers(HttpMethod.GET, "/api/public/**")
                 .permitAll()
@@ -704,7 +704,7 @@ SecurityFilterChain apiChain(HttpSecurity http) throws Exception {
 }
 ```
 
-### 14.2. Reactive bearer-only
+### 14.2. Reactive Bearer-Only
 
 ```java
 @Bean
@@ -712,7 +712,7 @@ SecurityWebFilterChain apiChain(ServerHttpSecurity http) {
     return http
         .securityMatcher(
             new PathPatternParserServerWebExchangeMatcher("/api/**"))
-        .csrf(csrf -> csrf.disable()) // Chỉ cho API bearer-only
+        .csrf(csrf -> csrf.disable()) // Only for bearer-only APIs
         .authorizeExchange(auth -> auth
             .pathMatchers(HttpMethod.GET, "/api/public/**")
                 .permitAll()
@@ -723,19 +723,19 @@ SecurityWebFilterChain apiChain(ServerHttpSecurity http) {
 }
 ```
 
-Cả hai ví dụ đều cần **JWT decoder/issuer/JWK config**, xác minh signature, issuer, audience, expiry và mapping authorities phù hợp. Các ví dụ không tự tạo một hệ thống xác thực hoàn chỉnh.
+Both examples require **JWT decoder/issuer/JWK configuration**, signature/issuer/audience/expiry validation, and appropriate authority mapping. Neither snippet forms a complete auth system by itself.
 
-Nếu trong cùng ứng dụng còn có browser pages dùng cookie, cần chain riêng **giữ CSRF**, matcher/order chính xác và fallback phù hợp. Không gọi `csrf.disable()` trên toàn ứng dụng chỉ vì một tập endpoint dùng JWT.
+If the same application also serves cookie-based browser pages, create a separate chain **keeping CSRF active**, with precise matchers/ordering and a proper fallback. Never disable CSRF app-wide simply because one group of endpoints uses JWTs.
 
-Cũng không tự cho rằng gọi `sessionCreationPolicy(STATELESS)` hoặc không khai báo `formLogin` đủ chứng minh mọi đường xác thực cookie/ambient credential đều vắng mặt. Hãy viết test xác nhận **cookie đơn thuần không được chấp nhận** ở API bearer-only.
+Likewise, never assume calling `sessionCreationPolicy(STATELESS)` or omitting `formLogin` proves all cookie/ambient credential paths are absent. Write a test confirming **cookies alone cannot authenticate** the bearer-only API.
 
-## 15. Kiểm thử trên Servlet bằng MockMvc
+## 15. Testing on Servlet with `MockMvc`
 
-`MockMvc` tích hợp Spring Security qua `spring-security-test` để mô phỏng request mà không cần khởi chạy web server ngoài; phải bảo đảm filter chain được áp dụng trong cấu hình test.
+`MockMvc` integrates Spring Security via `spring-security-test` to simulate requests without starting an external web server; make sure the filter chain is wired into the test setup.
 
-### 15.1. Kiểm thử thiếu CSRF token
+### 15.1. Testing Missing CSRF Token
 
-Giả sử Alice có authority `ORDER_APPROVE`:
+Assuming Alice holds authority `ORDER_APPROVE`:
 
 ```java
 mvc.perform(post("/api/orders/42/approve")
@@ -744,9 +744,9 @@ mvc.perform(post("/api/orders/42/approve")
    .andExpect(status().isForbidden());
 ```
 
-Nếu dùng cookie/session và CSRF mặc định được giữ, request unsafe không token bị từ chối. Test cũng cần xác minh database không thay đổi.
+When using cookies/sessions with default CSRF retained, unsafe requests without tokens are rejected. Tests should also verify the database stays unchanged.
 
-### 15.2. Kiểm thử token hợp lệ nhưng thiếu quyền
+### 15.2. Testing Valid Token Without Permission
 
 ```java
 mvc.perform(post("/api/orders/42/approve")
@@ -755,9 +755,9 @@ mvc.perform(post("/api/orders/42/approve")
    .andExpect(status().isForbidden());
 ```
 
-`with(csrf())` giúp vượt lớp CSRF trong test, nhưng không cấp authority `ORDER_APPROVE` hoặc quyền trên đơn 42.
+`with(csrf())` satisfies CSRF in the test, yet does not grant `ORDER_APPROVE` or access to order #42.
 
-### 15.3. Kiểm thử header trên response của chain
+### 15.3. Testing Headers on Chain Responses
 
 ```java
 mvc.perform(get("/login").secure(true))
@@ -765,15 +765,15 @@ mvc.perform(get("/login").secure(true))
        "X-Content-Type-Options", "nosniff"));
 ```
 
-Khi muốn test HSTS, request cần được xem là HTTPS và chain đang thực sự có trách nhiệm phát HSTS. Đừng kết luận backend thiếu HSTS chỉ vì test một request HTTP không có header này.
+When testing HSTS, mark the request as HTTPS and ensure the active chain actually emits HSTS. Never conclude the backend lacks HSTS simply because a plain-HTTP test request omitted it.
 
-**Lưu ý:** `user()` và `csrf()` giả principal/token cho test. Chúng không kiểm chứng password hashing, OIDC login, cookie attributes, session fixation hoặc TLS tại proxy. Các kiểm thử đó cần integration/browser/e2e bổ sung.
+**Note:** `user()` and `csrf()` mock principal/token state for tests. They do not verify password hashing, OIDC login, cookie attributes, session fixation, or proxy TLS. Those require additional integration/browser/e2e tests.
 
-## 16. Kiểm thử trên Reactive bằng WebTestClient
+## 16. Testing on Reactive with `WebTestClient`
 
-`WebTestClient` và `spring-security-test` cung cấp các test mutators tương ứng. Cần tích hợp Spring Security vào WebTestClient sử dụng cho ứng dụng Reactive.
+`WebTestClient` and `spring-security-test` provide matching test mutators. Integrate Spring Security into `WebTestClient` for Reactive apps.
 
-### 16.1. CSRF thiếu token bị chặn
+### 16.1. Missing CSRF Token Is Blocked
 
 ```java
 webTestClient.mutateWith(mockUser("alice")
@@ -784,7 +784,7 @@ webTestClient.mutateWith(mockUser("alice")
     .expectStatus().isForbidden();
 ```
 
-### 16.2. CSRF hợp lệ không tự cấp quyền
+### 16.2. Valid CSRF Does Not Grant Permissions
 
 ```java
 webTestClient.mutateWith(mockUser("bob"))
@@ -795,9 +795,9 @@ webTestClient.mutateWith(mockUser("bob"))
     .expectStatus().isForbidden();
 ```
 
-### 16.3. JWT giả để test route permissions
+### 16.3. Mocking JWTs to Test Route Permissions
 
-Với Reactive API bearer-only, helper `mockJwt()` có thể tạo principal/scopes giả trong test:
+For bearer-only Reactive APIs, `mockJwt()` creates mock principals/scopes in tests:
 
 ```java
 webTestClient.mutateWith(mockJwt()
@@ -808,232 +808,232 @@ webTestClient.mutateWith(mockJwt()
     .exchange();
 ```
 
-Điểm cần nhớ: `mockJwt()` **không xác minh cryptographic signature, issuer hay audience** của JWT decoder thật. Cần integration test với resource server config đúng và token invalid/hết hạn để đảm bảo authentication có hiệu lực.
+Remember: `mockJwt()` **does not verify cryptographic signatures, issuers, or audiences** against a real JWT decoder. Write separate integration tests with your resource server config and invalid/expired tokens to verify real authentication.
 
-### 16.4. So sánh ngắn các helper
+### 16.4. Quick Helper Comparison
 
-| Nhu cầu | Servlet | WebFlux |
+| Need | Servlet | WebFlux |
 | --- | --- | --- |
-| Giả người dùng đăng nhập | `.with(user("alice"))` | `.mutateWith(mockUser("alice"))` |
-| Thêm CSRF token hợp lệ | `.with(csrf())` | `.mutateWith(csrf())` |
-| Giả bearer JWT | `jwt()` test support phù hợp Servlet | `mockJwt()` test support Reactive |
-| Test HTTP request | `mvc.perform(...)` | `webTestClient...exchange()` |
-| Kiểm tra response | `andExpect(...)` | `expectStatus()`, `expectHeader()` |
-| Test token verification thật | Integration test decoder/resource server | Integration test decoder/resource server |
+| Mock logged-in user | `.with(user("alice"))` | `.mutateWith(mockUser("alice"))` |
+| Add valid CSRF token | `.with(csrf())` | `.mutateWith(csrf())` |
+| Mock bearer JWT | Servlet `jwt()` test support | Reactive `mockJwt()` test support |
+| Execute HTTP test | `mvc.perform(...)` | `webTestClient...exchange()` |
+| Assert response | `andExpect(...)` | `expectStatus()`, `expectHeader()` |
+| Test real token validation | Decoder/resource server integration test | Decoder/resource server integration test |
 
-## 17. Kiểm thử HTTP và browser: cùng công cụ ngoài ứng dụng
+## 17. HTTP and Browser Testing: Stack-Agnostic External Tools
 
-Các kiểm thử HTTP bên ngoài không phụ thuộc stack:
+External HTTP tests do not depend on the server stack:
 
 ```bash
-# Quan sát CORS preflight tới API.
+# Inspect CORS preflight to the API.
 curl -i -X OPTIONS https://api.example.com/api/orders/42 \
   -H 'Origin: https://portal.example.com' \
   -H 'Access-Control-Request-Method: PUT' \
   -H 'Access-Control-Request-Headers: content-type,x-csrf-token'
 
-# So sánh với origin không được phép.
+# Compare with a disallowed origin.
 curl -i -X OPTIONS https://api.example.com/api/orders/42 \
   -H 'Origin: https://untrusted.example.net' \
   -H 'Access-Control-Request-Method: PUT'
 
-# Quan sát response headers browser có thể nhận qua HTTPS.
+# Inspect response headers browsers receive over HTTPS.
 curl -I https://portal.example.com/
 ```
 
-`curl` chỉ là HTTP client. Nó **không áp dụng** same-origin policy/CORS, CSP, HSTS, cookie SameSite hay clickjacking protection như browser. Vì vậy phải dùng trình duyệt thật để xác minh:
+`curl` is only an HTTP client. It **does not enforce** same-origin policy/CORS, CSP, HSTS, `SameSite` cookies, or clickjacking defenses like a browser. Verify in a real browser that:
 
-- JavaScript từ origin được phép đọc được API; origin ngoài allowlist bị chặn đọc.
-- Cookie được gửi/không gửi theo `Secure`, `SameSite`, `Domain`, `Path` và fetch credentials.
-- CSP của **HTML document** chặn script không hợp lệ.
-- `X-Frame-Options`/`frame-ancestors` chặn iframe trái policy.
-- HTTPS response có HSTS đúng và browser ghi nhận.
-- Logout làm session cũ không dùng được.
-- CDN không phát lại response dữ liệu riêng tư cho người khác.
+- JavaScript from allowed origins can read the API; disallowed origins are blocked from reading.
+- Cookies are sent/omitted per `Secure`, `SameSite`, `Domain`, `Path`, and fetch credentials.
+- The **HTML document's** CSP blocks disallowed scripts.
+- `X-Frame-Options`/`frame-ancestors` blocks unauthorized iframes.
+- HTTPS responses carry proper HSTS and the browser records it.
+- Logout renders old sessions unusable.
+- CDNs never serve private responses to other users.
 
-## 18. Xung đột triển khai: lỗi có giống nhau ở Servlet và WebFlux không?
+## 18. Deployment Conflicts: Do Failures Look the Same in Servlet and WebFlux?
 
-Nhiều lỗi có **triệu chứng giống nhau**, nhưng phải kiểm tra class và cấu hình của stack đúng.
+Many issues share **identical symptoms**, yet you must inspect the classes and configs of the right stack.
 
-| Triệu chứng | Servlet cần xem | WebFlux cần xem | Nguyên tắc chung |
+| Symptom | Check in Servlet | Check in WebFlux | General Rule |
 | --- | --- | --- | --- |
-| POST cookie trả `403` | `CsrfFilter`, Servlet repository/handler | `CsrfWebFilter`, Reactive repository/handler | Đừng tắt CSRF trước khi xác định token và session |
-| Preflight `OPTIONS` bị `401/403` | Servlet CORS source, `HttpSecurity.cors` | Reactive CORS source, `ServerHttpSecurity.cors` | Xử lý CORS trước auth có thể chặn preflight |
-| `GET /api/**` không đúng chain | `SecurityFilterChain` matcher/order | `SecurityWebFilterChain` matcher/order | Xác minh chain thực sự nhận request |
-| Session không lưu authentication | `SecurityContextRepository`/`HttpSession` | `ServerSecurityContextRepository`/`WebSession` | Kiểm tra authn persistence và login flow |
-| Cookie không gửi | Servlet container cookie config | WebSession cookie resolver/config | Kiểm tra attributes và browser |
-| CSP thiếu trên HTML | Header writer ở HTML chain | Header writer ở HTML chain | CSP phải xuất hiện ở HTML document đúng origin |
-| HSTS thiếu sau TLS proxy | `ForwardedHeaderFilter`/container | `ForwardedHeaderTransformer`/Reactive runtime | Trusted forwarded headers hoặc edge sở hữu HSTS |
-| URL có `%2F` bị `400` | `StrictHttpFirewall`, Servlet parser | `StrictServerWebExchangeFirewall`, reactive parser | Xem proxy/path normalize trước khi nới firewall |
-| `Authentication` null khi async | SecurityContext propagation tùy Servlet task/executor | Reactor context bị mất qua bridge sai | Đừng giả định một thread/context duy nhất |
-| JWT test pass nhưng token thật bị từ chối | Decoder/issuer/audience/mapping | Decoder/issuer/audience/mapping | Mock principal không thay cryptographic validation |
-| Browser CORS lỗi, curl lại thành công | Headers cuối qua Servlet/edge | Headers cuối qua WebFlux/edge | Browser thực thi CORS, curl thì không |
-| Route đúng nhưng người khác tenant đọc được | Service object authorization | Reactive service object authorization | BOLA/IDOR không do CSRF/firewall sửa được |
+| Cookie POST returns `403` | `CsrfFilter`, Servlet repository/handler | `CsrfWebFilter`, Reactive repository/handler | Never disable CSRF before checking token and session |
+| Preflight `OPTIONS` gets `401/403` | Servlet CORS source, `HttpSecurity.cors` | Reactive CORS source, `ServerHttpSecurity.cors` | Run CORS before auth that can block preflights |
+| `GET /api/**` hits wrong chain | `SecurityFilterChain` matcher/order | `SecurityWebFilterChain` matcher/order | Confirm which chain handles the request |
+| Session fails to save auth | `SecurityContextRepository`/`HttpSession` | `ServerSecurityContextRepository`/`WebSession` | Inspect authn persistence and login flow |
+| Cookie not sent | Servlet container cookie config | `WebSession` cookie resolver/config | Inspect attributes and browser behavior |
+| CSP missing on HTML | Header writer on HTML chain | Header writer on HTML chain | CSP must sit on the right origin's HTML document |
+| HSTS missing behind TLS proxy | `ForwardedHeaderFilter`/container | `ForwardedHeaderTransformer`/Reactive runtime | Trusted forwarded headers or edge-owned HSTS |
+| URL with `%2F` gets `400` | `StrictHttpFirewall`, Servlet parser | `StrictServerWebExchangeFirewall`, reactive parser | Inspect proxy/path normalization before relaxing firewall |
+| `Authentication` null in async code | SecurityContext propagation across Servlet tasks/executors | Reactor context lost across improper bridge | Never assume a single thread/context |
+| JWT tests pass, real tokens fail | Decoder/issuer/audience/mapping | Decoder/issuer/audience/mapping | Mock principals do not replace cryptographic checks |
+| Browser reports CORS, curl succeeds | Final headers via Servlet/edge | Final headers via WebFlux/edge | Browsers enforce CORS; curl does not |
+| Route passes yet wrong tenant reads data | Service object authorization | Reactive service object authorization | BOLA/IDOR cannot be fixed by CSRF or firewalls |
 
-### 18.1. Tìm lỗi ở đúng vị trí
+### 18.1. Pinpointing Errors in the Right Layer
 
-1. **Xác định stack:** Servlet container + Spring MVC hay WebFlux?
-2. **Xác định chain:** matcher nào, order nào, CSRF/headers/CORS của chain đó?
-3. **Xác định credential:** cookie/session, bearer, SSO, gateway identity header?
-4. **Xác định bên từ chối:** HTTP parser, proxy/WAF, firewall, CSRF, authentication, authorization hay browser?
-5. **Xem response cuối:** headers, status, redirect, `Set-Cookie`, CDN cache.
-6. **Sửa nhỏ nhất có thể kiểm chứng:** bổ sung token, sửa CORS allowlist, quyền object, forwarding metadata hoặc matcher, thay vì tắt một lớp protection.
-7. **Chạy lại test hợp lệ và test bị cấm:** dữ liệu không thay đổi khi request bị chặn và không lộ qua bản sao/cache.
+1. **Confirm the stack:** Servlet container + Spring MVC or WebFlux?
+2. **Confirm the chain:** which matcher, which order, and what CSRF/headers/CORS does that chain apply?
+3. **Confirm credentials:** cookie/session, bearer, SSO, or gateway identity headers?
+4. **Confirm the rejecting party:** HTTP parser, proxy/WAF, firewall, CSRF, authentication, authorization, or browser?
+5. **Inspect the final response:** headers, status, redirects, `Set-Cookie`, CDN cache.
+6. **Apply the smallest verifiable fix:** fix token flow, CORS allowlist, object permissions, forwarding metadata, or matchers—instead of turning off a protection layer.
+7. **Re-run positive and negative tests:** ensure data stays unchanged on rejected requests and never leaks through copies/caches.
 
-## 19. Giới hạn: những thành phần không được tự bảo vệ chỉ vì dùng Spring Security Web
+## 19. Limits: Components Not Automatically Protected Just by Using Spring Security Web
 
-Spring Security HTTP protection là một phần của phòng vệ ứng dụng, không bao trùm tất cả các giao thức hoặc lớp nghiệp vụ.
+Spring Security HTTP protection is one part of application defense; it does not cover every protocol or business layer.
 
-### 19.1. WebSocket, SSE và RSocket
+### 19.1. WebSocket, SSE, and RSocket
 
-- **WebSocket** có giai đoạn HTTP handshake nhưng các message sau khi kết nối thành công không đơn giản là HTTP request mới đi lại qua cùng security filter chain. Authorization ở cấp message/STOMP cần được thiết kế bằng cơ chế phù hợp.
-- **Server-Sent Events (SSE)** là luồng HTTP dài hạn; authentication và authorization ban đầu không tự đảm bảo quyền không thay đổi trong suốt luồng hoặc không có dữ liệu vượt tenant.
-- **RSocket** có cơ chế bảo mật và mô hình truyền tải riêng; không mặc định chịu toàn bộ `HttpSecurity`/`ServerHttpSecurity` như HTTP endpoint.
+- **WebSocket** begins with an HTTP handshake, yet messages sent after upgrade do not simply re-enter the same HTTP security filter chain as new HTTP requests. Message/STOMP-level authorization requires dedicated configuration.
+- **Server-Sent Events (SSE)** are long-lived HTTP streams; initial authentication and authorization do not guarantee permissions won't change mid-stream or prevent cross-tenant data emission.
+- **RSocket** has its own security model and transport semantics; it does not automatically inherit every `HttpSecurity`/`ServerHttpSecurity` rule like HTTP endpoints.
 
-Không dùng cấu hình CSRF cho HTML form để kết luận đã bảo vệ đầy đủ các kênh giao tiếp đặc biệt này.
+Never assume an HTML-form CSRF configuration protects these specialized communication channels.
 
-### 19.2. Nội dung upload, XSS và dữ liệu nghiệp vụ
+### 19.2. Uploaded Content, XSS, and Business Data
 
-CSP giúp giảm tác động script không tin cậy nhưng không thay:
+CSP limits untrusted script impact yet does not replace:
 
-- Output encoding/sanitization theo ngữ cảnh.
-- Kiểm tra loại/kích thước tệp, lưu file và cách phục vụ download.
-- Phân quyền owner/tenant trên tài liệu.
-- Tránh mass assignment và business logic manipulation.
-- Rate limiting và chống brute force theo nhu cầu sản phẩm.
-- Audit, logging redaction và giám sát an ninh.
+- Context-aware output encoding/sanitization.
+- File type/size validation, safe storage, and safe download serving.
+- Owner/tenant permissions on documents.
+- Guarding against mass assignment and business-logic abuse.
+- Rate limiting and brute-force defenses per product needs.
+- Auditing, log redaction, and security monitoring.
 
-### 19.3. Frontend tách khỏi backend
+### 19.3. Frontend Separated From Backend
 
-Nếu HTML SPA được CDN phục vụ, cấu hình CSP trong Spring Security của API JSON **không tự đưa CSP vào HTML của SPA**. Phải quản lý security headers ở nơi thực sự gửi HTML, kể cả lỗi và cache responses.
+If SPA HTML is served by a CDN, configuring CSP inside your JSON API's Spring Security config **does not inject CSP into the SPA's HTML**. Manage security headers wherever HTML is actually served, including error and cached responses.
 
-## 20. Khi nào chọn Servlet, khi nào chọn WebFlux?
+## 20. When to Choose Servlet vs. When to Choose WebFlux?
 
-**Chọn stack là quyết định kiến trúc ứng dụng, không phải lựa chọn mức bảo mật.**
+**Choosing a stack is an architectural decision, not a security-strength decision.**
 
-| Tiêu chí | Servlet/Spring MVC | Reactive/WebFlux |
+| Criterion | Servlet / Spring MVC | Reactive / WebFlux |
 | --- | --- | --- |
-| Mô hình lập trình | Request/response và controller quen thuộc; hỗ trợ async tùy nhu cầu | Non-blocking pipelines `Mono`/`Flux` |
-| Thư viện hiện có | Tương thích tốt với nhiều framework Servlet/JPA | Phù hợp hệ Reactive từ HTTP đến data client |
-| Security context | Thường dựa vào tích hợp request/thread | Dựa vào Reactor context |
+| Programming model | Familiar request/response and controllers; optional async | Non-blocking `Mono`/`Flux` pipelines |
+| Ecosystem libraries | Strong fit for Servlet/JPA frameworks | Suited for end-to-end Reactive HTTP and data clients |
+| Security context | Typically tied to request/thread integration | Tied to Reactor context |
 | Session | `HttpSession` | `WebSession` |
-| HTTP protection | Đầy đủ các nhóm cơ bản nêu trong bài | Có các cơ chế tương ứng cho nhóm HTTP/web |
-| Kiểm thử | `MockMvc`, Servlet integration tests | `WebTestClient`, Reactive integration tests |
-| Điều cần tránh | Trộn cách đọc context vào async thread không kiểm soát | Blocking I/O và `block()` trên event-loop |
-| Quyết định bảo mật | Dựa trên threat model và cấu hình thực | Cũng dựa trên threat model và cấu hình thực |
+| HTTP protection | Full core protections discussed here | Equivalent mechanisms for HTTP/web protection |
+| Testing | `MockMvc`, Servlet integration tests | `WebTestClient`, Reactive integration tests |
+| What to avoid | Reading context carelessly across unmanaged async threads | Blocking I/O and `block()` on event-loop threads |
+| Security decisions | Driven by threat model and actual config | Equally driven by threat model and actual config |
 
-Nếu ứng dụng là MVC sử dụng JPA blocking và giao diện server-rendered, Servlet thường phù hợp về tính thực tiễn. Nếu ứng dụng dùng I/O non-blocking xuyên tuyến, WebFlux có thể hữu ích. **Không chuyển stack chỉ để mong CSRF, CORS hay CSP “mạnh hơn”.**
+If an application is MVC using blocking JPA and server-rendered views, Servlet is usually the practical fit. If an application runs non-blocking I/O end-to-end, WebFlux can help. **Never switch stacks hoping for "stronger" CSRF, CORS, or CSP.**
 
-## 21. Bài tập tổng hợp: chuyển một cấu hình Servlet sang WebFlux
+## 21. Synthesis Exercise: Migrating a Servlet Configuration to WebFlux
 
-### Bối cảnh
+### Context
 
-Ứng dụng quản lý hợp đồng ban đầu chạy Servlet:
+A contract management app originally runs on Servlet:
 
-- User login bằng session cookie.
-- Trang HTML và API cùng origin.
-- GET `/api/contracts/42` xem hợp đồng.
-- POST `/api/contracts/42/approve` duyệt hợp đồng.
-- CSP chặn iframe và script ngoài origin.
-- Reverse proxy kết thúc TLS; browser nhận HTTPS.
+- Users sign in with session cookies.
+- HTML pages and API share the same origin.
+- `GET /api/contracts/42` views a contract.
+- `POST /api/contracts/42/approve` approves a contract.
+- CSP blocks iframes and external scripts.
+- A reverse proxy terminates TLS; browsers connect over HTTPS.
 
-Nhóm kỹ thuật định chuyển API sang WebFlux nhưng giữ nguyên mô hình login và trình duyệt.
+The engineering team plans to migrate the API to WebFlux while keeping the same login model and browser behavior.
 
-### Câu hỏi
+### Questions
 
-1. Thay `SecurityFilterChain` bằng kiểu nào?
-2. Thay `HttpSecurity.authorizeHttpRequests` bằng API nào?
-3. CSRF có cần giữ không nếu vẫn dùng cookie?
-4. Repository CSRF nên dựa vào `HttpSession` hay `WebSession`?
-5. Security context trong Reactor được truy cập ở đâu?
-6. Servlet `CorsConfigurationSource` có thể import nguyên cho WebFlux không?
-7. Bean `StrictHttpFirewall` có tự bảo vệ WebFlux không?
-8. CSP trên HTML có còn cần không? HSTS tại proxy thuộc trách nhiệm ai?
-9. Test trước đây dùng `MockMvc.with(csrf())` thì chuyển sang công cụ nào?
-10. Hai user cùng authority `CONTRACT_READ` có thể xem hợp đồng khác tenant không?
+1. Which type replaces `SecurityFilterChain`?
+2. Which API replaces `HttpSecurity.authorizeHttpRequests`?
+3. Must CSRF remain enabled if cookies are still used?
+4. Should the CSRF repository be backed by `HttpSession` or `WebSession`?
+5. How is the security context accessed inside Reactor?
+6. Can Servlet's `CorsConfigurationSource` be imported directly into WebFlux?
+7. Does a `StrictHttpFirewall` bean automatically protect WebFlux?
+8. Is CSP on HTML still needed? Who is responsible for HSTS at the proxy?
+9. Which tool replaces `MockMvc.with(csrf())` in tests?
+10. Can two users with `CONTRACT_READ` view contracts from different tenants?
 
-### Đáp án gợi ý
+### Suggested Answers
 
-| Câu | Gợi ý |
+| Question | Suggested Answer |
 | --- | --- |
 | 1 | `SecurityWebFilterChain` |
 | 2 | `ServerHttpSecurity.authorizeExchange(...)` |
-| 3 | **Có**, vì browser vẫn dùng session cookie |
-| 4 | Dùng `ServerCsrfTokenRepository`, thường là `WebSessionServerCsrfTokenRepository` |
-| 5 | `ReactiveSecurityContextHolder`/handler principal trong Reactor context |
-| 6 | **Không**, chọn package Reactive tương ứng |
-| 7 | **Không**, dùng `ServerWebExchangeFirewall`/`StrictServerWebExchangeFirewall` |
-| 8 | **Có** CSP trên HTML; HSTS cần có ở response HTTPS cuối từ bên được giao sở hữu |
-| 9 | `WebTestClient.mutateWith(csrf())` và các test helper Reactive |
-| 10 | **Không**, phải kiểm tra object-level authorization và tenant |
+| 3 | **Yes**, because browsers still send session cookies |
+| 4 | Use `ServerCsrfTokenRepository`, typically `WebSessionServerCsrfTokenRepository` |
+| 5 | `ReactiveSecurityContextHolder` / handler principal in the Reactor context |
+| 6 | **No**, import the corresponding Reactive package |
+| 7 | **No**, use `ServerWebExchangeFirewall` / `StrictServerWebExchangeFirewall` |
+| 8 | **Yes**, CSP on HTML; HSTS must appear on final HTTPS responses from whichever party owns it |
+| 9 | `WebTestClient.mutateWith(csrf())` and Reactive test helpers |
+| 10 | **No**, object-level and tenant authorization must still be enforced |
 
-### Mẫu kiểm thử phải viết sau khi chuyển
+### Sample Tests to Write After Migrating
 
-- POST duyệt hợp đồng với session hợp lệ nhưng thiếu CSRF → bị từ chối, dữ liệu không đổi.
-- POST có CSRF nhưng thiếu authority duyệt → bị từ chối.
-- GET hợp đồng khác tenant dù user có authority đọc → không lộ dữ liệu.
-- Preflight từ origin hợp lệ → được xử lý theo CORS; origin lạ không đọc được response.
-- HTML có CSP phù hợp; iframe từ origin lạ bị chặn.
-- HTTPS response qua proxy có HSTS hợp lệ, không redirect loop.
-- Logout xong không thể dùng lại session cũ.
-- URL có slash mã hóa/semicolon bất thường không bypass matcher.
+- POST approving a contract with a valid session but missing CSRF → rejected, data unchanged.
+- POST with CSRF but missing approval authority → rejected.
+- GET a contract from another tenant even with read authority → no data leaked.
+- Preflight from allowed origin → handled via CORS; external origin cannot read response.
+- HTML includes proper CSP; external iframes are blocked.
+- HTTPS responses behind the proxy include valid HSTS with no redirect loops.
+- Old session cannot be reused after logout.
+- URLs with unusual encoded slashes/semicolons do not bypass matchers.
 
-## 22. Checklist rà soát trước khi triển khai cả hai stack
+## 22. Pre-Deployment Review Checklist for Both Stacks
 
-- [ ] Đã xác định runtime của từng service là Servlet hay Reactive thật sự, không suy từ tên dependency.
-- [ ] Mỗi service có đúng loại security chain, matcher, order và fallback an toàn.
-- [ ] Route và method authorization được thiết lập; object-level/tenant authorization nằm trong nghiệp vụ.
-- [ ] Với cookie/session, CSRF bật và frontend gửi token hợp lệ trên unsafe methods.
-- [ ] Với bearer-only, bất kỳ miễn CSRF nào đều có bằng chứng không còn ambient credentials.
-- [ ] CORS source đúng package của stack; allowed origins/methods/headers/credentials được giới hạn.
-- [ ] CORS preflight xử lý trước auth có thể chặn request thiếu cookie.
-- [ ] CSP trên HTML response thực tế, không chỉ JSON API; có kiểm thử browser.
-- [ ] Security headers, cache, X-Frame-Options/nosniff và HSTS được kiểm tra qua edge.
-- [ ] HTTPS/trusted forwarding đúng; proxy không để client giả mạo forwarded headers.
-- [ ] HTTP firewall đúng stack; chỉ nới URL/method rule khi có lý do và regression tests.
-- [ ] Cookie `Secure`/`HttpOnly`/`SameSite`, session rotation/timeout/logout được kiểm tra thực.
-- [ ] Không dùng `SecurityContextHolder` Servlet theo cách không kiểm soát trong Reactor pipeline.
-- [ ] Không dùng `block()` trên event-loop để truy cập security context hoặc database.
-- [ ] Test MockMvc hoặc WebTestClient đã gắn Spring Security; negative cases assert không thay đổi dữ liệu.
-- [ ] JWT decoder thật được test riêng, không chỉ dựa vào `mockJwt()`.
-- [ ] Những kênh ngoài HTTP request thông thường (WebSocket, SSE, RSocket) có đánh giá bảo mật riêng.
-- [ ] Các response do proxy/CDN tạo không vô tình thiếu headers hoặc cache dữ liệu riêng tư.
+- [ ] Confirm each service's runtime is genuinely Servlet or Reactive, without guessing from dependency names.
+- [ ] Give each service the right security chain type, matchers, ordering, and safe fallback.
+- [ ] Configure route and method authorization; keep object/tenant checks in business logic.
+- [ ] For cookies/sessions, keep CSRF enabled and ensure frontends send valid tokens on unsafe methods.
+- [ ] For bearer-only APIs, back any CSRF exemption with proof that no ambient credentials remain.
+- [ ] Import the stack-matching CORS source; restrict allowed origins/methods/headers/credentials.
+- [ ] Run CORS preflight handling before authentication that rejects cookie-less requests.
+- [ ] Place CSP on real HTML responses, not only JSON APIs; verify in browsers.
+- [ ] Inspect security headers, cache controls, `X-Frame-Options`/`nosniff`, and HSTS through the edge.
+- [ ] Verify HTTPS/trusted forwarding; ensure proxies prevent clients from spoofing forwarded headers.
+- [ ] Use the stack-appropriate HTTP firewall; relax URL/method rules only with justification and regression tests.
+- [ ] Test `Secure`/`HttpOnly`/`SameSite` cookies, session rotation/timeouts, and logout live.
+- [ ] Never call Servlet `SecurityContextHolder` carelessly inside Reactor pipelines.
+- [ ] Never call `block()` on event-loop threads to access security contexts or databases.
+- [ ] Integrate `MockMvc` or `WebTestClient` with Spring Security; assert data stays unchanged on negative tests.
+- [ ] Test the real JWT decoder independently rather than relying solely on `mockJwt()`.
+- [ ] Assess non-standard HTTP channels (WebSocket, SSE, RSocket) separately for security.
+- [ ] Verify proxy/CDN-generated responses do not drop headers or cache private data.
 
-## 23. Câu hỏi tự kiểm tra
+## 23. Self-Check Questions
 
-**1. WebFlux có CSRF và security headers tương đương Servlet không?**  
-Có, nhưng chúng được cấu hình bằng `ServerHttpSecurity`, `SecurityWebFilterChain` và các abstraction Reactive; không thể dùng trực tiếp mọi class của Servlet.
+**1. Does WebFlux have CSRF and security headers equivalent to Servlet?**  
+Yes, configured through `ServerHttpSecurity`, `SecurityWebFilterChain`, and Reactive abstractions; Servlet classes cannot all be reused directly.
 
-**2. Vì sao phải phân biệt `HttpSession` và `WebSession`?**  
-Chúng thuộc hai ngăn xếp khác nhau, gắn với cơ chế lưu session và security context khác nhau. Cookie policy và session lifecycle phải được kiểm chứng riêng.
+**2. Why must `HttpSession` and `WebSession` be kept distinct?**  
+They belong to different stacks with different session stores and security context propagation. Cookie policies and session lifecycles must be verified separately.
 
-**3. Có thể dùng `SecurityContextHolder.getContext()` tùy tiện trong `Mono` không?**  
-Không. Reactive security context được truyền qua Reactor context và thread có thể thay đổi.
+**3. Can `SecurityContextHolder.getContext()` be used safely anywhere inside a `Mono`?**  
+No. Reactive security context propagates through the Reactor context and execution can switch threads.
 
-**4. CORS khác CSRF như thế nào trên WebFlux?**  
-Không khác về mô hình đe dọa so với Servlet: CORS là chính sách browser cho khả năng đọc response cross-origin; CSRF là kiểm tra phía server đối với request giả mạo khi dùng ambient credentials.
+**4. How does CORS differ from CSRF in WebFlux?**  
+The threat model is identical to Servlet: CORS is a browser policy governing cross-origin response reads; CSRF is a server-side defense against forged requests when ambient credentials are used.
 
-**5. Tắt CSRF khi chuyển từ MVC sang WebFlux có đúng không?**  
-Không nếu vẫn dùng login cookie/session. Stack không quyết định có cần CSRF; cách xác thực và nguy cơ quyết định.
+**5. Is it right to disable CSRF when migrating from MVC to WebFlux?**  
+Not if you still use cookie/session login. Stack choice does not determine CSRF need; authentication mechanisms and threats do.
 
-**6. Tại sao CSP trên JSON API chưa chắc bảo vệ SPA?**  
-Vì CSP kiểm soát document được browser render. Cần có CSP trên response HTML của SPA ở host phục vụ trang.
+**6. Why might CSP on a JSON API fail to protect an SPA?**  
+Because CSP governs the document rendered by the browser. CSP must sit on the SPA's HTML response from the page-serving host.
 
-**7. API bearer-only ở Servlet và WebFlux khác nhau ở đâu?**  
-DSL, context, filter và test APIs khác; nguyên tắc validation JWT, scopes, quyền đối tượng và TLS tương tự.
+**7. How do bearer-only APIs differ between Servlet and WebFlux?**  
+DSL, context, filters, and test APIs differ; JWT validation, scopes, object permissions, and TLS principles stay the same.
 
-**8. HTTP firewall WebFlux có tự dùng bean `StrictHttpFirewall` không?**  
-Không. Reactive có abstraction và implementation firewall riêng.
+**8. Does WebFlux's HTTP firewall automatically pick up a `StrictHttpFirewall` bean?**  
+No. Reactive has its own firewall abstraction and implementation.
 
-**9. Vì sao một test địa phương pass nhưng HSTS mất trên production?**  
-Proxy có thể kết thúc TLS làm backend nhận HTTP, hoặc CDN/edge tự tạo response không có header. Cần xem HTTPS response cuối.
+**9. Why might a local test pass while HSTS disappears in production?**  
+A proxy may terminate TLS so the backend sees plain HTTP, or a CDN/edge may generate responses without the header. Inspect the final HTTPS response.
 
-**10. Khi migrate stack, đâu là mục tiêu quan trọng nhất?**  
-Giữ nguyên **security invariants** (ai được truy cập gì, request giả mạo phải bị từ chối, response có header đúng, session được bảo vệ) thay vì chỉ chuyển đổi tên API.
+**10. What is the top priority when migrating stacks?**  
+Preserve **security invariants** (who can access what, forged requests fail, responses carry proper headers, sessions stay protected) rather than merely renaming APIs.
 
-## 24. Tài liệu tham khảo và hướng dẫn đối chiếu phiên bản
+## 24. References and Version Verification Guide
 
-Nên kiểm tra tài liệu chính thức tương ứng **phiên bản Spring Security/Spring Boot đang sử dụng**, đặc biệt nếu method, matcher hoặc header mặc định thay đổi:
+Consult official documentation matching your **active Spring Security/Spring Boot version**, especially where methods, matchers, or default headers evolve:
 
 - [Spring Security — Servlet architecture](https://docs.spring.io/spring-security/reference/servlet/architecture.html)
 - [Spring Security — Reactive architecture](https://docs.spring.io/spring-security/reference/reactive/architecture.html)
@@ -1058,5 +1058,4 @@ Nên kiểm tra tài liệu chính thức tương ứng **phiên bản Spring Se
 - [MDN — Content Security Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Content-Security-Policy)
 - [MDN — Strict Transport Security](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Strict-Transport-Security)
 
-**Kết quả học tập cần đạt:** người học biết rằng **Servlet và WebFlux có các cơ chế HTTP/browser protection tương ứng nhưng không hoàn toàn hoán đổi API**. Họ có thể chọn đúng chain, CSRF/CORS repositories, header configurers, firewall, session và test toolkit của từng stack, đồng thời giữ nguyên các nguyên tắc bảo mật khi thiết kế, triển khai hoặc chuyển đổi kiến trúc.
-
+**Target learning outcome:** learners understand that **Servlet and WebFlux provide corresponding HTTP/browser protection mechanisms without completely interchangeable APIs**. They can pick the right chain, CSRF/CORS repositories, header configurers, firewall, session handling, and test toolkit for each stack while preserving security invariants across design, implementation, and migrations.

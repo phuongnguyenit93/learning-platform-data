@@ -1,41 +1,41 @@
-# Biểu diễn enum, danh sách, đối tượng lồng nhau và giá trị tùy chọn
+# Representing Enums, Arrays, Nested Objects, and Optional Values
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong chương **Thiết kế hợp đồng công cụ và JSON Schema** của module **SPRING_AI_MCP**, bài học này tập trung vào cách biểu diễn kiểu dữ liệu của **đầu vào MCP tool** một cách rõ ràng, đặc biệt khi một lời gọi có nhiều lựa chọn, nhiều phần tử, nhiều cấp đối tượng và các tham số có thể bỏ qua.
+In the **Tool Contracts and JSON Schema Design** chapter of the **SPRING_AI_MCP** module, this lesson focuses on representing **MCP tool input** data types clearly—especially when an invocation involves finite choices, multiple items, multi-level objects, and skippable parameters.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Đọc và thiết kế `inputSchema` cho MCP tool theo cấu trúc JSON Schema dạng `object`.
-- Biểu diễn tập lựa chọn hữu hạn bằng **`enum`**, tập phần tử bằng **`array`/`items`**, và dữ liệu nhiều cấp bằng **`object`/`properties`**.
-- Phân biệt chính xác **trường bắt buộc**, **trường tùy chọn**, **giá trị `null`**, **chuỗi rỗng** và **giá trị mặc định**.
-- Ánh xạ các cấu trúc này sang kiểu Java, annotation `@Tool`/`@ToolParam` và callback provider của Spring AI.
-- Nhận biết chỗ JSON Schema giúp client/mô hình tạo đối số hợp lệ và chỗ server vẫn phải tự kiểm tra dữ liệu, quyền truy cập và quy tắc nghiệp vụ.
-- Xây bộ ca kiểm thử để phát hiện lỗi schema, dữ liệu lồng nhau, tương thích phiên bản và hành vi khi gọi tool qua MCP Client/`ChatClient`.
+- Read and design `inputSchema` for an MCP tool using an `object`-based JSON Schema structure.
+- Represent finite sets of choices with **`enum`**, collections with **`array`/`items`**, and multi-level data with **`object`/`properties`**.
+- Accurately distinguish **required fields**, **optional fields**, **`null` values**, **empty strings**, and **default values**.
+- Map these structures to Java types, `@Tool`/`@ToolParam` annotations, and Spring AI callback providers.
+- Identify where JSON Schema helps clients/models construct valid arguments and where the server must still enforce data validation, access control, and business rules.
+- Build a test suite to catch schema bugs, nested-data issues, version incompatibilities, and tool-calling behavior via MCP Client/`ChatClient`.
 
-Spring AI hỗ trợ xây **MCP Server và MCP Client**, công bố **tools, resources, prompts** theo hợp đồng thống nhất. Khi kết nối MCP Client với `ChatClient`, mô hình có thể dựa vào tên, mô tả và schema của tool để đề xuất lời gọi. Tuy nhiên, **JSON Schema là hợp đồng dữ liệu đầu vào**, không phải bằng chứng cấp quyền hay cam kết mọi ràng buộc sẽ được SDK tự thực thi. Các API Spring AI và mức hỗ trợ keyword JSON Schema cụ thể cần đối chiếu với release đang dùng.
+Spring AI supports building **MCP Servers and MCP Clients**, publishing **tools, resources, and prompts** under a unified contract. When wiring an MCP Client into `ChatClient`, the model relies on tool names, descriptions, and schemas to propose tool calls. However, **JSON Schema is an input data contract**, not proof of authorization or a guarantee that every constraint will be enforced by the SDK. Exact Spring AI APIs and supported JSON Schema keywords must be checked against your target release.
 
-## 1. `inputSchema` nằm ở đâu trong MCP?
+## 1. Where Does `inputSchema` Live in MCP?
 
-MCP Client khám phá công cụ bằng phương thức `tools/list`. Mỗi tool thường công bố **tên**, **mô tả** và **`inputSchema`**. Đối số gửi trong `tools/call` phải phù hợp với hợp đồng đầu vào của tool tương ứng.
+An MCP Client discovers tools using the `tools/list` method. Each tool typically publishes a **name**, **description**, and **`inputSchema`**. Arguments sent in `tools/call` must conform to the corresponding tool's input contract.
 
-Ví dụ, một tool báo giá vận chuyển tên `estimate_shipping` có bốn nhóm thông tin:
+For example, a shipping quote tool named `estimate_shipping` has four groups of information:
 
-1. `serviceLevel`: mức dịch vụ, chỉ cho chọn **`STANDARD`** hoặc **`EXPRESS`**.
-2. `packages`: danh sách kiện hàng, mỗi kiện có mã sản phẩm và số lượng.
-3. `destination`: đối tượng địa chỉ nhận hàng với các trường bắt buộc và một trường tùy chọn.
-4. `promoCode`: mã khuyến mại có thể bỏ qua.
+1. `serviceLevel`: service tier, restricted to **`STANDARD`** or **`EXPRESS`**.
+2. `packages`: list of packages, each with a SKU and quantity.
+3. `destination`: destination address object with required fields and one optional field.
+4. `promoCode`: promotional code that may be omitted.
 
-Luồng dữ liệu:
+Data flow:
 
 ```mermaid
 flowchart LR
-    U["Người dùng"] --> H["Host / ChatClient"]
-    H --> M["Mô hình AI"]
-    M -->|"Đề xuất estimate_shipping<br/>và arguments JSON"| H
+    U["User"] --> H["Host / ChatClient"]
+    H --> M["AI Model"]
+    M -->|"Proposes estimate_shipping<br/>and JSON arguments"| H
     H --> C["MCP Client"]
-    C -->|"tools/call"| S["MCP Server Spring AI"]
-    S --> V["Kiểm schema / quy tắc<br/>nghiệp vụ / quyền"]
+    C -->|"tools/call"| S["Spring AI MCP Server"]
+    S --> V["Schema / business rules /<br/>permission checks"]
     V --> Q["ShippingQuoteService"]
     Q --> V
     V --> S
@@ -43,7 +43,7 @@ flowchart LR
     C --> H
 ```
 
-Lời gọi MCP minh họa sau khi client đã khởi tạo phiên:
+Illustrative MCP call after the client has initialized the session:
 
 ```json
 {
@@ -60,24 +60,24 @@ Lời gọi MCP minh họa sau khi client đã khởi tạo phiên:
       ],
       "destination": {
         "countryCode": "VN",
-        "city": "Hà Nội",
-        "addressLine1": "12 Phố Huế",
-        "apartment": "Tầng 2"
+        "city": "Hanoi",
+        "addressLine1": "12 Pho Hue",
+        "apartment": "Floor 2"
       }
     }
   }
 }
 ```
 
-Lời gọi **không có** `promoCode`, nên trường đó cần được định nghĩa là tùy chọn. Một MCP Server có thể nhận request qua **STDIO** hoặc **Streamable HTTP**; cách mô tả `arguments` vẫn là hợp đồng ở lớp MCP, không phụ thuộc riêng transport.
+The call **omits** `promoCode`, so that field must be defined as optional. An MCP Server can receive requests over **STDIO** or **Streamable HTTP**; describing `arguments` remains an MCP-layer contract, independent of transport.
 
-### Hợp đồng đầu vào và kết quả đầu ra là hai việc khác nhau
+### Input Contracts and Output Results Are Separate Concerns
 
-`inputSchema` mô tả **`arguments`** của lời gọi tool. MCP tool result có thể được trả dưới dạng phần tử `content` và, với những phiên bản/tính năng phù hợp, dữ liệu có cấu trúc qua `structuredContent`. Nếu muốn cam kết cấu trúc **đầu ra**, cần thiết kế và kiểm thử hợp đồng đầu ra riêng; đừng xem `inputSchema` là công cụ kiểm tra mặc định mọi response.
+`inputSchema` describes the **`arguments`** of a tool invocation. MCP tool results can be returned as `content` items and, in supporting versions/features, structured data via `structuredContent`. If you want to guarantee an **output** structure, design and test an output contract separately; never treat `inputSchema` as an implicit check on responses.
 
-## 2. JSON Schema mục tiêu cho tool báo giá
+## 2. Target JSON Schema for the Shipping Quote Tool
 
-Dưới đây là một **schema minh họa hoàn chỉnh** cho phần `inputSchema` của `estimate_shipping`:
+Below is a **complete illustrative schema** for the `inputSchema` of `estimate_shipping`:
 
 ```json
 {
@@ -86,13 +86,13 @@ Dưới đây là một **schema minh họa hoàn chỉnh** cho phần `inputSch
     "serviceLevel": {
       "type": "string",
       "enum": ["STANDARD", "EXPRESS"],
-      "description": "Mức dịch vụ giao hàng"
+      "description": "Shipping service tier"
     },
     "packages": {
       "type": "array",
       "minItems": 1,
       "maxItems": 10,
-      "description": "Các kiện cần báo giá",
+      "description": "Packages to quote",
       "items": {
         "type": "object",
         "properties": {
@@ -107,7 +107,7 @@ Dưới đây là một **schema minh họa hoàn chỉnh** cho phần `inputSch
           },
           "fragile": {
             "type": "boolean",
-            "description": "Có dễ vỡ hay không, mặc định false theo nghiệp vụ"
+            "description": "Whether the item is fragile; defaults to false per business rules"
           }
         },
         "required": ["sku", "quantity"],
@@ -142,7 +142,7 @@ Dưới đây là một **schema minh họa hoàn chỉnh** cho phần `inputSch
     "promoCode": {
       "type": "string",
       "pattern": "^[A-Z0-9]{3,20}$",
-      "description": "Mã khuyến mại, nếu có"
+      "description": "Promotional code, if any"
     }
   },
   "required": ["serviceLevel", "packages", "destination"],
@@ -150,49 +150,49 @@ Dưới đây là một **schema minh họa hoàn chỉnh** cho phần `inputSch
 }
 ```
 
-Đây là **hợp đồng mục tiêu** để học cách đọc/thiết kế. Không nên giả định Spring AI tự suy ra **mọi** keyword như `minItems`, `maxItems`, `pattern`, `additionalProperties` từ các kiểu Java trong ví dụ phía sau. Cần xem schema được xuất bản thực tế qua `tools/list`, sau đó chọn cơ chế định nghĩa schema/validation phù hợp với phiên bản SDK nếu cần ràng buộc chặt.
+This is a **target contract** for learning how to read and design schemas. Do not assume Spring AI automatically infers **every** keyword such as `minItems`, `maxItems`, `pattern`, or `additionalProperties` from the Java types in the later example. Inspect the schema actually published via `tools/list`, then choose schema definition/validation mechanisms supported by your SDK version if strict constraints are needed.
 
-Bảng phân tích:
+Breakdown table:
 
-| Thuộc tính | JSON Schema | Ý nghĩa đối với client |
+| Property | JSON Schema | Meaning for Clients |
 | --- | --- | --- |
-| `serviceLevel` | `type: string`, `enum` gồm hai chuỗi | Chỉ chọn một trong hai mức dịch vụ. |
-| `packages` | `type: array`, `items` là `object`, `minItems: 1` | Truyền danh sách có ít nhất một kiện; mỗi phần tử có cấu trúc riêng. |
-| `packages[].quantity` | `type: integer`, `minimum: 1` | Số lượng là số nguyên dương. |
-| `packages[].fragile` | `boolean`, không nằm trong `required` của item | Có thể bỏ qua; quy tắc mặc định do nghiệp vụ áp dụng. |
-| `destination` | `type: object` và `properties` lồng nhau | Địa chỉ là đối tượng, không phải một chuỗi tự do. |
-| `destination.apartment` | `string`, không nằm trong `required` của destination | Trường tùy chọn **ở cấp đối tượng lồng nhau**. |
-| `promoCode` | `string`, không nằm trong `required` ở cấp gốc | Toàn bộ trường có thể không xuất hiện. |
-| `additionalProperties: false` | Áp dụng riêng ở gốc, item và destination | Không chấp nhận field lạ tại từng cấp được cấu hình. |
+| `serviceLevel` | `type: string`, `enum` of two strings | Choose only one of the two service levels. |
+| `packages` | `type: array`, `items` is `object`, `minItems: 1` | Pass a list with at least one package; each element has its own structure. |
+| `packages[].quantity` | `type: integer`, `minimum: 1` | Quantity is a positive integer. |
+| `packages[].fragile` | `boolean`, not in item's `required` | Can be omitted; default rule applied by business logic. |
+| `destination` | `type: object` with nested `properties` | Address is an object, not a free-form string. |
+| `destination.apartment` | `string`, not in destination's `required` | Optional field **at the nested object level**. |
+| `promoCode` | `string`, not in root `required` | Entire field may be omitted. |
+| `additionalProperties: false` | Applied separately at root, item, and destination | Rejects unknown fields at each configured level. |
 
-Một keyword chỉ có hiệu lực ở **schema object đang chứa nó**. Ví dụ, `required` ở cấp gốc không quyết định `sku` có bắt buộc trong từng phần tử `packages` hay không; yêu cầu đó phải đặt ở **schema của item**.
+A keyword applies only to **its enclosing object schema**. For instance, root-level `required` does not govern whether `sku` is required inside each `packages` element; that requirement belongs on the **item schema**.
 
-## 3. Biểu diễn enum
+## 3. Representing `enum`
 
-### 3.1. Enum dùng để khóa tập giá trị hợp lệ
+### 3.1. Using `enum` to Lock Down Valid Choices
 
-Khi nghiệp vụ có tập lựa chọn hữu hạn và ổn định, biểu diễn bằng `enum` giúp mô hình và client không tự bịa giá trị.
+When the domain has a finite, stable set of options, modeling them with `enum` prevents models and clients from inventing values.
 
 ```json
 {
   "type": "string",
   "enum": ["STANDARD", "EXPRESS"],
-  "description": "Mức dịch vụ giao hàng"
+  "description": "Shipping service tier"
 }
 ```
 
-Bốn đối số minh họa:
+Four illustrative values:
 
-| Giá trị `serviceLevel` | Hợp lệ theo schema? | Giải thích |
+| `serviceLevel` Value | Schema-Valid? | Explanation |
 | --- | --- | --- |
-| `"STANDARD"` | Có | Trùng một giá trị được liệt kê. |
-| `"EXPRESS"` | Có | Trùng một giá trị được liệt kê. |
-| `"express"` | Không | JSON Schema so khớp giá trị, không tự đổi chữ thường thành chữ hoa. |
-| `"SAME_DAY"` | Không | Không nằm trong enum hiện tại. |
+| `"STANDARD"` | Yes | Matches one of the listed values. |
+| `"EXPRESS"` | Yes | Matches one of the listed values. |
+| `"express"` | No | JSON Schema compares exact values and does not auto-uppercase. |
+| `"SAME_DAY"` | No | Not in the current enum. |
 
-Nên dùng **giá trị máy đọc ổn định**, chẳng hạn `STANDARD`, `EXPRESS`, thay vì dùng câu tiếng Việt làm giá trị kỹ thuật nếu ứng dụng có nhiều ngôn ngữ. Có thể viết `description` tiếng Việt để giải thích giá trị.
+Use **stable machine-readable values** like `STANDARD` and `EXPRESS` rather than natural-language sentences as technical values, especially for multilingual apps. Keep `description` human-friendly to explain what each value means.
 
-### 3.2. Enum trong Java
+### 3.2. `enum` in Java
 
 ```java
 public enum ServiceLevel {
@@ -201,13 +201,13 @@ public enum ServiceLevel {
 }
 ```
 
-Một tham số Java kiểu `ServiceLevel` thường là nguồn thích hợp để công cụ sinh schema biết đây là tập lựa chọn hữu hạn. Tuy nhiên, **kiểu JSON cuối cùng, tên giá trị và cách xử lý enum không hợp lệ** phải được xác minh bằng `tools/list` và kiểm thử lời gọi thực tế, đặc biệt nếu dự án tùy chỉnh Jackson serialization.
+A Java parameter of type `ServiceLevel` is usually an appropriate signal for schema generators to emit a finite set of choices. Still, the **final JSON type, value names, and invalid-enum handling** must be verified via `tools/list` and live invocation tests, particularly if the project customizes Jackson serialization.
 
-Tránh âm thầm ánh xạ mọi chuỗi không biết về `STANDARD`: hành vi đó che mất lỗi và có thể khiến người dùng chọn dịch vụ khác dự kiến.
+Avoid silently mapping every unknown string to `STANDARD`: that hides errors and may select a different service tier than the user intended.
 
-### 3.3. Enum số và enum kết hợp
+### 3.3. Numeric and Mixed Enums
 
-JSON Schema có thể mô tả `enum` của giá trị số:
+JSON Schema can express an `enum` of numeric values:
 
 ```json
 {
@@ -216,15 +216,15 @@ JSON Schema có thể mô tả `enum` của giá trị số:
 }
 ```
 
-Nhưng với hợp đồng tool mà mô hình AI phải tự điền đối số, **chuỗi có nghĩa rõ ràng** thường dễ đọc, dễ kiểm tra và tránh nhầm đơn vị hơn số mã nội bộ. Khi đổi hoặc thêm giá trị enum, cần kiểm thử khả năng xử lý của client cũ và logic server: một nhánh `switch` xử lý tập enum đóng có thể chưa biết giá trị mới.
+However, for tool contracts populated by AI models, **clearly named strings** are easier to read, validate, and less prone to unit mix-ups than opaque numeric codes. When adding or modifying enum values, test existing clients and server handlers: a `switch` statement expecting a closed enum may fail on new values.
 
-## 4. Biểu diễn danh sách và phần tử trong danh sách
+## 4. Representing Arrays and Array Elements
 
-Một trường danh sách dùng `type: "array"`. Keyword `items` mô tả **schema của từng phần tử**, không phải schema của toàn bộ mảng.
+A list field uses `type: "array"`. The `items` keyword defines **each element's schema**, not the schema of the array itself.
 
-### 4.1. Mảng chuỗi đơn giản
+### 4.1. Simple String Arrays
 
-Ví dụ tool tìm sản phẩm theo nhiều thẻ:
+Example of a tool filtering products by multiple tags:
 
 ```json
 {
@@ -239,11 +239,11 @@ Ví dụ tool tìm sản phẩm theo nhiều thẻ:
 }
 ```
 
-Kết quả: `["java", "spring-ai"]` phù hợp; `[]` không phù hợp vì ít hơn một phần tử; `["java", "java"]` không phù hợp vì `uniqueItems: true`. Nếu nghiệp vụ không cần các giá trị duy nhất, không nên bật `uniqueItems` một cách máy móc.
+Result: `["java", "spring-ai"]` is valid; `[]` fails because it has fewer than one element; `["java", "java"]` fails because of `uniqueItems: true`. If business logic does not require unique elements, do not enable `uniqueItems` mechanically.
 
-### 4.2. Mảng đối tượng
+### 4.2. Arrays of Objects
 
-Với `packages`, mỗi phần tử vừa có mã `sku` vừa có `quantity` và `fragile` tùy chọn:
+For `packages`, each element has `sku`, `quantity`, and optional `fragile`:
 
 ```json
 {
@@ -262,7 +262,7 @@ Với `packages`, mỗi phần tử vừa có mã `sku` vừa có `quantity` và
 }
 ```
 
-Dữ liệu hợp lệ:
+Valid data:
 
 ```json
 [
@@ -271,7 +271,7 @@ Dữ liệu hợp lệ:
 ]
 ```
 
-Dữ liệu không hợp lệ:
+Invalid data:
 
 ```json
 [
@@ -280,25 +280,25 @@ Dữ liệu không hợp lệ:
 ]
 ```
 
-Trong phần tử đầu, `quantity` là chuỗi thay vì số nguyên. Trong phần tử sau, `quantity` bị thiếu. Một parser Java có thể cố ép kiểu ở một số cấu hình, nhưng **không nên xem ép kiểu ngầm là hợp đồng**: tool phải xử lý hoặc từ chối dữ liệu không đáp ứng schema đã công bố.
+In the first element, `quantity` is a string instead of an integer. In the second element, `quantity` is missing. A Java parser might attempt coercion under certain settings, yet **implicit coercion should never be treated as the contract**: the tool should validate or reject payloads failing the published schema.
 
-### 4.3. Giới hạn kích thước danh sách
+### 4.3. Bounding List Size
 
-`minItems` và `maxItems` giúp công bố phạm vi hợp lý, nhưng backend còn phải **giới hạn tổng chi phí xử lý**. Mười phần tử với số lượng tối đa một nghìn có thể gây tải khác xa một phần tử có số lượng một.
+`minItems` and `maxItems` advertise reasonable bounds, while the backend must also **bound total processing cost**. Ten items each with quantity 1,000 can generate very different load than one item with quantity 1.
 
-Nên xác định thêm:
+Also define:
 
-- Giới hạn số phần tử mỗi lời gọi và giới hạn số lượng ở từng phần tử.
-- Quy tắc xử lý SKU trùng: gộp số lượng, từ chối hay giữ nguyên các dòng?
-- Quy tắc xử lý phần tử `null` nếu schema không cho phép `null`.
-- Tổng kích thước payload, thời gian xử lý và số lượt gọi tool trong một phiên.
-- Hành vi khi mảng không có phần tử: cho phép `[]` hay yêu cầu ít nhất một phần tử?
+- Maximum items per call and maximum quantity per item.
+- Duplicate SKU handling: merge quantities, reject duplicates, or keep separate lines?
+- Handling `null` elements when the schema does not allow `null`.
+- Total payload size, execution timeout, and tool-call rate limits per session.
+- Empty array behavior: is `[]` allowed, or is at least one element required?
 
-## 5. Biểu diễn đối tượng lồng nhau
+## 5. Representing Nested Objects
 
-`type: "object"` kết hợp `properties` mô tả một nhóm trường có ý nghĩa chung. Nếu trường con lại là đối tượng hoặc mảng, schema có thể **lồng nhiều cấp**.
+`type: "object"` combined with `properties` models a cohesive group of fields. When child fields are themselves objects or arrays, schemas can be **multi-level nested**.
 
-### 5.1. Sơ đồ cấu trúc
+### 5.1. Structural Diagram
 
 ```text
 estimate_shipping.arguments (object)
@@ -316,49 +316,49 @@ estimate_shipping.arguments (object)
 └── promoCode (string)                          [optional]
 ```
 
-Đây là lý do cần đặt `required` đúng cấp. `destination` xuất hiện trong `required` ở gốc, còn `countryCode`, `city` và `addressLine1` xuất hiện trong `required` của **destination**.
+This illustrates why `required` must be placed at the proper level. `destination` appears in root `required`, whereas `countryCode`, `city`, and `addressLine1` appear in **`destination`'s `required`**.
 
-### 5.2. Một đối tượng lồng nhau hợp lệ
+### 5.2. A Valid Nested Object
 
 ```json
 {
   "countryCode": "VN",
-  "city": "Đà Nẵng",
-  "addressLine1": "32 Nguyễn Văn Linh"
+  "city": "Da Nang",
+  "addressLine1": "32 Nguyen Van Linh"
 }
 ```
 
-Không có `apartment` vẫn hợp lệ. Ngược lại:
+Omitting `apartment` is still valid. Conversely:
 
 ```json
 {
   "countryCode": "VN",
-  "addressLine1": "32 Nguyễn Văn Linh",
+  "addressLine1": "32 Nguyen Van Linh",
   "postalBox": "P-18"
 }
 ```
 
-Dữ liệu này **thiếu `city`** và có thêm `postalBox` không được khai báo trong schema đặt `additionalProperties: false`.
+This payload **misses `city`** and adds `postalBox`, which is undeclared while `additionalProperties: false` is set.
 
-### 5.3. Vì sao không truyền toàn bộ địa chỉ dưới dạng string?
+### 5.3. Why Not Pass the Entire Address as a Single String?
 
-Một chuỗi như `"32 Nguyễn Văn Linh, Đà Nẵng, Việt Nam"` dễ đọc với con người nhưng khó kiểm tra country, city, độ dài và quy tắc nghiệp vụ. Đối tượng có trường riêng giúp:
+A string like `"32 Nguyen Van Linh, Da Nang, Vietnam"` is easy for humans to read, but hard to validate for country, city, length, and business rules. An object with explicit fields helps:
 
-- Mô hình được hướng dẫn điền thông tin có cấu trúc.
-- Server dễ báo lỗi theo đường dẫn trường, ví dụ `destination.city`.
-- Tách địa chỉ giao hàng khỏi mã quốc gia hay hướng dẫn tầng/phòng.
-- Mở rộng có kiểm soát bằng trường tùy chọn khi cần.
-- Không phải phân tích tự do một câu văn để suy ra quyền hay địa chỉ.
+- Guide the model to fill structured data accurately.
+- Let the server report errors by field path, e.g., `destination.city`.
+- Separate street address from country code or apartment/floor details.
+- Evolve cleanly by adding optional fields when needed.
+- Avoid parsing free-form prose to infer permissions or delivery zones.
 
-Tuy vậy, không phải càng lồng nhiều cấp càng tốt. Một schema quá sâu hoặc quá nhiều lựa chọn có thể khiến mô hình tạo sai đối số, làm khó client cũ và tăng chi phí xử lý. Hãy tách tool khi một tác vụ thực chất bao gồm nhiều thao tác nghiệp vụ không liên quan.
+Still, deeper nesting is not automatically better. Overly deep schemas or too many choices cause models to emit bad arguments, break older clients, and increase parsing cost. Split tools when a task actually spans unrelated business operations.
 
-## 6. Giá trị tùy chọn: thiếu trường, null, rỗng và default
+## 6. Optional Values: Missing Fields, Null, Empty Strings, and Defaults
 
-Đây là phần dễ gây lỗi nhất khi ánh xạ JSON Schema sang Java.
+This is the single most error-prone area when mapping JSON Schema to Java.
 
-### 6.1. Trường không nằm trong `required`
+### 6.1. Fields Omitted from `required`
 
-Ở cấp gốc:
+At the root level:
 
 ```json
 {
@@ -372,13 +372,13 @@ Tuy vậy, không phải càng lồng nhiều cấp càng tốt. Một schema qu
 }
 ```
 
-Với schema này, `{"serviceLevel":"EXPRESS"}` **hợp lệ** vì `promoCode` được phép vắng mặt. Nhưng `{"serviceLevel":"EXPRESS","promoCode":null}` **không hợp lệ** vì `promoCode` nếu đã có mặt phải là `string`.
+With this schema, `{"serviceLevel":"EXPRESS"}` is **valid** because `promoCode` may be omitted. However, `{"serviceLevel":"EXPRESS","promoCode":null}` is **invalid** because when `promoCode` is present, it must be a `string`.
 
-**Tùy chọn** trả lời câu hỏi “trường có thể không xuất hiện không?”. **Nullable** trả lời “nếu trường xuất hiện, giá trị `null` có được chấp nhận không?”. Hai câu hỏi độc lập.
+**Optional** answers "can the field be absent?" **Nullable** answers "if the field is present, is `null` allowed?" These are two independent questions.
 
-### 6.2. Khi thật sự muốn cho phép null
+### 6.2. When You Truly Want to Allow `null`
 
-Trong JSON Schema hiện đại, có thể biểu diễn một chuỗi hoặc null:
+In modern JSON Schema, you can allow either a string or null:
 
 ```json
 {
@@ -387,23 +387,23 @@ Trong JSON Schema hiện đại, có thể biểu diễn một chuỗi hoặc nu
 }
 ```
 
-Nếu không nằm trong `required`, trường này được phép **vắng mặt**, hoặc **có mặt với string**, hoặc **có mặt với null**. Chỉ dùng nullable khi cần phân biệt các tình huống này và biết chắc client/SDK hỗ trợ kiểu schema đã chọn. Một số bộ phát sinh/tiêu thụ schema hoặc công cụ AI có thể hỗ trợ tập keyword hạn chế; nên kiểm thử tính tương thích thay vì giả định mọi phiên bản xử lý tốt `type` dạng mảng.
+If omitted from `required`, this field may be **absent**, **present as a string**, or **present as `null`**. Use nullable types only when distinguishing these cases matters and you are sure your client/SDK supports that schema form. Some schema generators/consumers or AI providers support a restricted keyword subset; test compatibility instead of assuming every runtime handles array-form `type` cleanly.
 
-### 6.3. Chuỗi rỗng không giống thiếu trường
+### 6.3. Empty String Is Not Missing Field
 
-Với `{"type":"string"}`, giá trị `""` vẫn là chuỗi hợp lệ về mặt kiểu dữ liệu. Nếu không cho rỗng, thêm `minLength: 1`, nhưng vẫn cần xét dấu cách: `"   "` có độ dài lớn hơn 1. Nghiệp vụ nên chuẩn hóa hoặc kiểm tra `isBlank()` tương ứng.
+With `{"type":"string"}`, `""` is still type-valid. To forbid empty strings, add `minLength: 1`, and keep whitespace in mind: `"   "` has length greater than 1. Business logic should normalize or check `isBlank()` accordingly.
 
-| Dữ liệu gửi | `promoCode` có mặt? | Hợp lệ nếu type chỉ là string? | Ý nghĩa nên thiết kế |
+| Payload Sent | Is `promoCode` Present? | Valid If Type Is Only `string`? | Intended Semantics |
 | --- | --- | --- | --- |
-| Không có khóa `promoCode` | Không | Có, nếu trường không `required` | Không áp mã khuyến mại. |
-| `"promoCode": "SAVE10"` | Có | Có | Thử áp mã được gửi. |
-| `"promoCode": null` | Có | Không | Chỉ nhận nếu schema công khai cho phép null. |
-| `"promoCode": ""` | Có | Có về kiểu, trừ khi có `minLength` | Nên từ chối hoặc chuẩn hóa rõ ràng theo nghiệp vụ. |
-| `"promoCode": 10` | Có | Không | Sai kiểu dữ liệu; không tự suy ra chuỗi. |
+| Key `promoCode` omitted | No | Yes, if not in `required` | Do not apply a promo code. |
+| `"promoCode": "SAVE10"` | Yes | Yes | Attempt to apply the provided code. |
+| `"promoCode": null` | Yes | No | Accept only if schema explicitly allows `null`. |
+| `"promoCode": ""` | Yes | Type-valid unless `minLength` set | Reject or normalize explicitly per business rules. |
+| `"promoCode": 10` | Yes | No | Type mismatch; never silently coerce to string. |
 
-### 6.4. Keyword `default` không có nghĩa server sẽ tự điền
+### 6.4. The `default` Keyword Does Not Mean the Server Auto-Populates It
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -412,24 +412,24 @@ Ví dụ:
 }
 ```
 
-Keyword `default` là **metadata diễn đạt giá trị mong muốn**, không bắt buộc một JSON Schema validator tự chèn trường thiếu vào request. Vì vậy, nếu `packages[].fragile` vắng mặt, Java service phải chủ động diễn giải là `false` nếu đó là quy tắc đã công bố.
+The `default` keyword is **metadata expressing intended fallback behavior**, not a mandate that JSON Schema validators inject missing fields into requests. Thus, if `packages[].fragile` is absent, the Java service must explicitly treat it as `false` if that is the published rule.
 
-Thực hành nhất quán là:
+Consistent practice:
 
-1. Công bố quy tắc mặc định trong mô tả hợp đồng.
-2. Thực thi mặc định ở server/service.
-3. Kiểm thử lời gọi **không chứa trường** và lời gọi **chứa giá trị tường minh**.
-4. Tránh đổi giá trị mặc định của tool đã triển khai mà không xử lý tương thích client cũ.
+1. Document the default rule in the contract description.
+2. Enforce the default in the server/service.
+3. Test both calls **omitting the field** and calls **supplying explicit values**.
+4. Avoid changing default values of deployed tools without checking backward compatibility for older clients.
 
-### 6.5. Java `Optional<T>` không phải lúc nào cũng cần thiết
+### 6.5. Java `Optional<T>` Is Not Always Necessary
 
-Trong Java, có thể dùng kiểu nullable như `String promoCode` cho tham số tùy chọn và kiểm tra `promoCode == null`. Cũng có thể dùng `Optional<String>` ở lớp nghiệp vụ, nhưng **khả năng ánh xạ `Optional<T>` sang JSON Schema và deserializer cụ thể phụ thuộc framework**.
+In Java, you can use nullable types like `String promoCode` for optional parameters and check `promoCode == null`. You can also use `Optional<String>` in business layers, though **how `Optional<T>` maps to JSON Schema and specific deserializers depends on the framework**.
 
-Không nên cho rằng chỉ thay `String` bằng `Optional<String>` sẽ khiến schema được sinh ra đúng ý định. Hãy luôn kiểm tra kết quả `tools/list` và thử gọi tool với trường bị lược bỏ, `null` và giá trị hợp lệ.
+Do not assume that merely changing `String` to `Optional<String>` yields the schema you want. Always verify `tools/list` output and test invoking the tool with omitted fields, `null`, and valid values.
 
-## 7. Ánh xạ sang Spring AI `@Tool` và Java
+## 7. Mapping to Spring AI `@Tool` and Java
 
-Dưới đây là mã minh họa một MCP tool Java. `QuoteService` và `QuoteResult` là kiểu nghiệp vụ tự xây trong ứng dụng; chúng không thuộc MCP SDK.
+Below is illustrative Java code for an MCP tool. `QuoteService` and `QuoteResult` are application-defined domain types; they are not part of the MCP SDK.
 
 ```java
 import java.util.List;
@@ -471,20 +471,20 @@ public class ShippingTools {
 
     @Tool(
         name = "estimate_shipping",
-        description = "Báo giá vận chuyển cho một địa chỉ và danh sách kiện hàng"
+        description = "Calculate a shipping quote for a destination address and list of packages"
     )
     public QuoteResult estimateShipping(
-            @ToolParam(description = "STANDARD hoặc EXPRESS")
+            @ToolParam(description = "STANDARD or EXPRESS")
             ServiceLevel serviceLevel,
 
-            @ToolParam(description = "Danh sách kiện hàng cần báo giá")
+            @ToolParam(description = "List of packages to quote")
             List<PackageLine> packages,
 
-            @ToolParam(description = "Địa chỉ nhận hàng")
+            @ToolParam(description = "Destination address")
             Destination destination,
 
             @ToolParam(
-                description = "Mã khuyến mại, có thể bỏ qua",
+                description = "Optional promotional code",
                 required = false
             )
             String promoCode) {
@@ -501,11 +501,11 @@ public class ShippingTools {
             String promoCode) {
 
         if (serviceLevel == null) {
-            throw new IllegalArgumentException("Thiếu serviceLevel");
+            throw new IllegalArgumentException("Missing serviceLevel");
         }
 
         if (packages == null || packages.isEmpty() || packages.size() > 10) {
-            throw new IllegalArgumentException("Cần từ 1 đến 10 kiện hàng");
+            throw new IllegalArgumentException("Between 1 and 10 packages are required");
         }
 
         for (PackageLine line : packages) {
@@ -513,9 +513,9 @@ public class ShippingTools {
                     || !line.sku().matches("[A-Z0-9-]{3,32}")
                     || line.quantity() == null
                     || line.quantity() < 1 || line.quantity() > 1000) {
-                throw new IllegalArgumentException("Kiện hàng không hợp lệ");
+                throw new IllegalArgumentException("Invalid package line");
             }
-            // Boolean.TRUE.equals(line.fragile()) => thiếu/null được hiểu false.
+            // Boolean.TRUE.equals(line.fragile()) => missing/null is treated as false.
         }
 
         if (destination == null
@@ -524,37 +524,37 @@ public class ShippingTools {
                 || destination.city().isBlank()
                 || destination.addressLine1() == null
                 || destination.addressLine1().isBlank()) {
-            throw new IllegalArgumentException("Địa chỉ không hợp lệ");
+            throw new IllegalArgumentException("Invalid destination address");
         }
 
         if (destination.apartment() != null
                 && destination.apartment().length() > 100) {
-            throw new IllegalArgumentException("Apartment quá dài");
+            throw new IllegalArgumentException("Apartment is too long");
         }
 
         if (promoCode != null
                 && !promoCode.matches("[A-Z0-9]{3,20}")) {
-            throw new IllegalArgumentException("Mã khuyến mại không hợp lệ");
+            throw new IllegalArgumentException("Invalid promo code");
         }
     }
 }
 ```
 
-Mẫu này có hai lớp bảo vệ:
+This pattern provides two layers of defense:
 
-- **Metadata/schema**: `ServiceLevel` gợi ý một enum; `List<PackageLine>` thể hiện danh sách đối tượng; `Destination` là object lồng nhau; `@ToolParam(required = false)` biểu thị `promoCode` tùy chọn ở **tham số method**.
-- **Kiểm tra nghiệp vụ tại server**: đảm bảo số kiện, số lượng, định dạng SKU, quốc gia được hỗ trợ, các trường bắt buộc trong destination và mã khuyến mại hợp lệ trước khi tính giá.
+- **Metadata/schema:** `ServiceLevel` implies an enum; `List<PackageLine>` models an array of objects; `Destination` is a nested object; `@ToolParam(required = false)` marks `promoCode` optional on the **method parameter**.
+- **Server-side business validation:** verifies package count, quantities, SKU format, supported country, required destination fields, and valid promo code before calculating a quote.
 
-Một số điều **chưa thể kết luận chỉ từ mã Java**:
+Several things **cannot be concluded from the Java code alone**:
 
-1. Các field của Java `record` bên trong `Destination` và `PackageLine` có được generator đánh dấu `required` chính xác như schema mục tiêu hay không.
-2. `minItems`, `maxItems`, `minimum`, `pattern` và `additionalProperties: false` có được generator tự sinh hoặc SDK thực thi ở transport layer hay không.
-3. Khi thiếu `fragile` hoặc `apartment`, SDK/Jackson tạo đối tượng như thế nào.
-4. Một enum sai giá trị bị từ chối trước khi vào method hay được ánh xạ theo một tùy chỉnh nào đó.
+1. Whether fields inside Java `record` types `Destination` and `PackageLine` are marked `required` by the generator exactly like the target schema.
+2. Whether `minItems`, `maxItems`, `minimum`, `pattern`, and `additionalProperties: false` are auto-generated or enforced at the transport layer by the SDK.
+3. How the SDK/Jackson instantiates records when `fragile` or `apartment` is omitted.
+4. Whether an unknown enum value is rejected prior to method invocation or handled via custom deserialization.
 
-**Hãy kiểm tra schema thực tế** trong `tools/list`, rồi bổ sung cơ chế định nghĩa schema hoặc validation cụ thể mà phiên bản Spring AI/MCP SDK hỗ trợ khi phải đáp ứng một hợp đồng cố định. `@ToolParam(required = false)` ở tham số ngoài **không tự chứng minh** field tùy chọn trong record lồng nhau cũng được công bố là tùy chọn. Nếu cần kiểm soát chặt các trường lồng nhau, có thể dùng DTO/annotation tương ứng với cơ chế tạo schema của dự án hoặc cung cấp schema tường minh qua API callback được phiên bản hỗ trợ.
+**Always inspect the live schema** in `tools/list`, then add explicit schema definition or validation mechanisms supported by your Spring AI/MCP SDK version when a strict contract is required. `@ToolParam(required = false)` on an outer parameter **does not prove** that optional fields inside a nested record are also published as optional. If tight control over nested fields is required, use DTO/annotation mechanisms matching your project's schema generator or supply an explicit schema via version-supported callback APIs.
 
-### Đăng ký tool cho Spring AI MCP Server
+### Registering the Tool for Spring AI MCP Server
 
 ```java
 import org.springframework.ai.tool.ToolCallbackProvider;
@@ -574,20 +574,20 @@ class ShippingToolConfiguration {
 }
 ```
 
-Khi dùng Spring AI MCP Server starter phù hợp, tool callbacks có thể được công bố qua MCP. Ở phía ứng dụng host, MCP Client có thể nhận callback rồi đưa những tool được duyệt vào `ChatClient`. Chỉ đăng ký callback không bảo đảm mô hình sẽ luôn chọn công cụ đó; muốn kiểm thử chắc chắn, hãy gọi trực tiếp `tools/list` và `tools/call` bằng MCP Client/Inspector.
+With a matching Spring AI MCP Server starter, tool callbacks can be published via MCP. On the host side, an MCP Client receives callbacks and exposes approved tools to `ChatClient`. Registering callbacks alone does not guarantee the model will always choose the tool; to test reliably, invoke `tools/list` and `tools/call` directly with an MCP Client or Inspector.
 
-## 8. Kiểm tra schema thực sự công bố qua `tools/list`
+## 8. Verifying the Schema Actually Published via `tools/list`
 
-Dữ liệu mà Java code **định nói** và dữ liệu mà MCP Client **thực nhận** có thể khác nhau. Vì thế, sau khi khởi động MCP Server, thực hiện:
+What Java code **intends to express** and what the MCP Client **actually receives** can diverge. Therefore, after starting the MCP Server:
 
-1. MCP Client kết nối qua STDIO hoặc HTTP và hoàn tất `initialize` theo giao thức.
-2. Gọi `tools/list`; tìm tool `estimate_shipping`.
-3. Đọc `inputSchema` từ response, không chỉ xem annotation trong IDE.
-4. Đối chiếu từng kiểu dữ liệu, enum, `required`, `items` và schema nested.
-5. Thử `tools/call` với dữ liệu hợp lệ và sai ở từng cấp.
-6. Kiểm tra những trường không được schema mô tả không thể gây hành vi ngoài dự kiến tại service.
+1. Have the MCP Client connect over STDIO or HTTP and complete `initialize`.
+2. Call `tools/list` and locate `estimate_shipping`.
+3. Inspect `inputSchema` from the response rather than just reading annotations in the IDE.
+4. Check every type, enum, `required` list, `items` definition, and nested schema.
+5. Test `tools/call` with valid and invalid payloads at every nesting level.
+6. Verify that undeclared properties cannot trigger unintended behavior in the service.
 
-Một request `tools/list` sau khi khởi tạo có thể có hình dạng:
+A post-initialization `tools/list` request can look like:
 
 ```json
 {
@@ -598,24 +598,24 @@ Một request `tools/list` sau khi khởi tạo có thể có hình dạng:
 }
 ```
 
-Kết quả chứa mảng tool có `name`, `description` và `inputSchema`; phần schema của `estimate_shipping` nên được đánh giá theo các điều kiện:
+The result contains an array of tools with `name`, `description`, and `inputSchema`; evaluate `estimate_shipping`'s schema against these checks:
 
-| Câu hỏi | Kỳ vọng theo hợp đồng mục tiêu |
+| Question | Expectation per Target Contract |
 | --- | --- |
-| Gốc có phải `object`? | Có, các đối số là một JSON object. |
-| `serviceLevel` có enum không? | Có, hai lựa chọn ổn định. |
-| `packages` có `items` mô tả object không? | Có, ít nhất có `sku` và `quantity`. |
-| `destination` có `properties` lồng nhau? | Có, country/city/address. |
-| `promoCode` có nằm trong `required` gốc? | Không. |
-| `apartment` có nằm trong `required` của destination? | Không. |
-| `fragile` có nằm trong `required` của PackageLine? | Không. |
-| Các giới hạn nghiệp vụ có được công bố? | Càng đầy đủ càng tốt; nếu thiếu trong schema cần kiểm tra ở service và xem xét bổ sung schema. |
+| Is the root `object`? | Yes, arguments are a JSON object. |
+| Does `serviceLevel` have an enum? | Yes, two stable choices. |
+| Does `packages` have `items` describing an object? | Yes, with at least `sku` and `quantity` required. |
+| Does `destination` have nested `properties`? | Yes, country/city/address. |
+| Is `promoCode` in root `required`? | No. |
+| Is `apartment` in destination's `required`? | No. |
+| Is `fragile` in `PackageLine`'s `required`? | No. |
+| Are business bounds published? | As completely as supported; anything missing from schema must still be checked in the service and added to schema if needed. |
 
-Không chỉ nhìn thấy từ khóa `"type": "object"` rồi kết luận đã xong. Một schema có đối tượng lồng nhau nhưng đánh dấu mọi trường là bắt buộc sẽ **không thể hiện đúng** yêu cầu giá trị tùy chọn.
+Never glance at `"type": "object"` and assume you are done. A schema with nested objects that marks every field as required **fails to express** optional-value requirements.
 
-### Khi dùng `$defs` và `$ref`
+### Using `$defs` and `$ref`
 
-JSON Schema cho phép tái sử dụng một định nghĩa bằng `$defs` và `$ref` ở những phiên bản/dialect hỗ trợ. Ví dụ rút gọn:
+JSON Schema allows reusing definitions via `$defs` and `$ref` in supporting versions/dialects. Condensed example:
 
 ```json
 {
@@ -636,138 +636,138 @@ JSON Schema cho phép tái sử dụng một định nghĩa bằng `$defs` và `
 }
 ```
 
-Cách này giảm lặp schema lớn nhưng không phải MCP Client, công cụ AI hay SDK nào cũng xử lý mọi kiểu tham chiếu giống nhau. Với một schema đơn giản hoặc khi client chỉ hỗ trợ một tập con, có thể cần **nội tuyến hóa schema** sau khi xác minh khả năng tương thích. Không dựa vào việc JSON Schema nói chung hỗ trợ một keyword để suy ra môi trường MCP cụ thể đã hỗ trợ đầy đủ keyword đó.
+This reduces duplication in large schemas, yet not all MCP Clients, AI tools, or SDKs handle every reference style identically. For simple schemas or clients supporting a restricted subset, you may need to **inline schemas** after verifying compatibility. Do not infer that a specific MCP environment supports a keyword simply because JSON Schema in general defines it.
 
-## 9. Validation: JSON Schema không thay thế kiểm tra nghiệp vụ
+## 9. Validation: JSON Schema Does Not Replace Business Checks
 
-Ngay cả khi request đã được xác nhận là phù hợp schema, server vẫn cần kiểm tra những điều kiện **không được xác định đầy đủ bằng kiểu dữ liệu**.
+Even after a request passes schema validation, the server must still enforce rules that **cannot be fully captured by data types**.
 
-### Ví dụ: đối số hợp lệ nhưng không có quyền
+### Example: Schema-Valid Arguments Without Permission
 
-Một request có `countryCode="VN"`, hai kiện hàng và địa chỉ hợp lệ về cấu trúc vẫn có thể bị từ chối nếu người dùng không được phép xem giá dành cho một hợp đồng khách hàng cụ thể. **Danh tính phải lấy từ cơ chế xác thực đáng tin cậy của server**, không lấy từ trường `userId` do mô hình tự điền.
+A request with `countryCode="VN"`, two packages, and a structurally valid address must still be rejected if the user is not authorized to view pricing for a specific customer contract. **Identity must come from a trusted server authentication mechanism**, never from a `userId` field filled in by the model.
 
-### Ví dụ: tham số tự mâu thuẫn
+### Example: Self-Contradictory Parameters
 
-`packages` có thể chứa cùng SKU hai lần. Schema cho phép mảng gồm hai object khác nhau, nhưng nghiệp vụ cần quyết định **gộp số lượng**, **giữ các dòng riêng** hay **từ chối trùng**. `uniqueItems` so sánh phần tử JSON, không tự hiểu “hai phần tử có cùng `sku` nhưng `quantity` khác” là trùng nghiệp vụ.
+`packages` could list the same SKU twice. The schema allows an array of two distinct objects, yet business logic must decide whether to **sum quantities**, **preserve separate lines**, or **reject duplicates**. `uniqueItems` compares JSON elements structurally; it does not treat "two objects with the same `sku` but different `quantity`" as a business duplicate.
 
-### Ví dụ: đơn vị tiền và số lượng
+### Example: Currency Units and Quantities
 
-`"quantity": 2` là số nguyên hợp lệ, nhưng chưa chứng minh số lượng tồn kho đáp ứng. Một trường `weight` là số dương chưa xác định **đơn vị gram hay kilogram** nếu description và tên trường không nói rõ. Tránh định nghĩa schema mơ hồ rồi dùng sự suy diễn của mô hình làm logic nghiệp vụ.
+`"quantity": 2` is a valid integer, but does not prove inventory is available. A positive `weight` number does not clarify **grams vs. kilograms** unless names and descriptions state it explicitly. Avoid ambiguous schemas that force the model to guess business rules.
 
-### Một quy trình xử lý an toàn
+### A Safe Processing Flow
 
 ```mermaid
 flowchart TD
-    A["MCP tools/call"] --> B{"Tên tool được phép?"}
-    B -->|Không| E1["Từ chối"]
-    B -->|Có| C{"Schema và dữ liệu hợp lệ?"}
-    C -->|Không| E2["Lỗi validation có kiểm soát"]
-    C -->|Có| D{"Principal và quyền nghiệp vụ hợp lệ?"}
-    D -->|Không| E3["Từ chối truy cập"]
-    D -->|Có| F["Áp default và kiểm quy tắc liên trường"]
-    F --> G["Tính báo giá"]
-    G --> H["Chỉ trả thông tin được phép"]
+    A["MCP tools/call"] --> B{"Is tool name allowed?"}
+    B -->|No| E1["Reject"]
+    B -->|Yes| C{"Are schema and types valid?"}
+    C -->|No| E2["Controlled validation error"]
+    C -->|Yes| D{"Are principal and business permissions valid?"}
+    D -->|No| E3["Deny access"]
+    D -->|Yes| F["Apply defaults and check cross-field rules"]
+    F --> G["Calculate quote"]
+    G --> H["Return permitted information only"]
 ```
 
-Lỗi phải giúp client hiểu yêu cầu sai ở đâu nhưng không được lộ token, dữ liệu người dùng khác, stack trace hoặc thông tin hệ thống nội bộ. Với tool ghi dữ liệu, thêm yêu cầu xác nhận và chống thực thi lặp theo nghiệp vụ; schema hợp lệ không tự chứng minh việc thực thi là an toàn.
+Errors should tell the client where the request failed without leaking tokens, other users' data, stack traces, or internal system details. For data-mutating tools, add confirmation requirements and duplicate-execution protection per business rules; a valid schema never proves execution is safe.
 
-## 10. Kiểm thử các tình huống quan trọng
+## 10. Testing Key Scenarios
 
-Một bộ kiểm thử hợp đồng tốt cần kiểm tra **đối số tại biên schema**, **cách ánh xạ vào Java** và **quy tắc thực thi tại server**. Chạy unit test Java là có ích, nhưng ít nhất một kiểm thử tích hợp cần đi qua **MCP Client → MCP Server → tool callback** để chứng minh schema công bố hoạt động như dự kiến.
+A solid contract test suite should cover **arguments at schema boundaries**, **Java deserialization**, and **server execution rules**. Java unit tests are useful, yet at least one integration test must traverse **MCP Client → MCP Server → tool callback** to prove the published schema behaves as intended.
 
-| Trường hợp | Dữ liệu thử | Kết quả mong đợi |
+| Case | Test Input | Expected Outcome |
 | --- | --- | --- |
-| Enum hợp lệ | `serviceLevel="EXPRESS"` | Chấp nhận. |
-| Enum khác chữ hoa/thường | `serviceLevel="express"` | Từ chối hoặc lỗi parse có kiểm soát; không tự đổi mức dịch vụ âm thầm. |
-| Enum không biết | `serviceLevel="OVERNIGHT"` | Bị từ chối vì ngoài tập lựa chọn. |
-| Danh sách hợp lệ | `packages` chứa 1–10 item đúng kiểu | Chấp nhận nếu nghiệp vụ cho phép. |
-| Danh sách rỗng | `packages=[]` | Từ chối theo `minItems: 1` hoặc validation nghiệp vụ. |
-| Danh sách quá dài | 11 kiện hàng | Từ chối và không xử lý một phần âm thầm. |
-| Item không đủ trường | `{"sku":"BOOK-01"}` | Từ chối do thiếu `quantity`. |
-| Item sai kiểu | `{"sku":"BOOK-01","quantity":"2"}` | Từ chối hoặc lỗi ánh xạ an toàn theo hợp đồng, không lệ thuộc ép kiểu ngầm. |
-| Item `null` | `packages=[null]` | Từ chối khi `items` chỉ cho phép object. |
-| Item có field lạ | `{"sku":"BOOK-01","quantity":2,"admin":true}` | Không dùng field lạ; nếu `additionalProperties:false` được thực thi thì từ chối. |
-| Đối tượng lồng nhau thiếu field | `destination` không có `city` | Từ chối. |
-| Đối tượng lồng nhau có trường tùy chọn | `destination` có `apartment` string hợp lệ | Chấp nhận. |
-| Đối tượng lồng nhau không có trường tùy chọn | Không gửi `apartment` | Chấp nhận, không sinh lỗi thiếu trường. |
-| Tùy chọn ở cấp gốc bị lược bỏ | Không gửi `promoCode` | Chấp nhận; không áp khuyến mại. |
-| `promoCode` là `null` | Gửi `"promoCode":null` | Từ chối nếu schema chỉ cho phép string; có thể cho phép nếu đã khai báo nullable. |
-| `promoCode` rỗng | `promoCode=""` | Từ chối nếu nghiệp vụ không cho rỗng. |
-| Boolean tùy chọn | Bỏ qua `fragile` | Nghiệp vụ áp mặc định false rõ ràng. |
-| Chỉ thay mô tả schema | Description có thay đổi | Kiểm thử mô hình có chọn tool và điền trường đúng không. |
-| Quyền dữ liệu | Request đúng schema nhưng ngoài tenant | Từ chối tại service; không trả thông tin ngoài quyền. |
-| Trường bất ngờ trong response | Service trả giá kèm secret/debug | Chặn hoặc lọc theo hợp đồng đầu ra. |
+| Valid enum | `serviceLevel="EXPRESS"` | Accepted. |
+| Case mismatch in enum | `serviceLevel="express"` | Rejected or controlled parse error; never silently mapped. |
+| Unknown enum | `serviceLevel="OVERNIGHT"` | Rejected as outside allowed values. |
+| Valid list | `packages` containing 1–10 validly typed items | Accepted if business rules allow. |
+| Empty list | `packages=[]` | Rejected per `minItems: 1` or business validation. |
+| Oversized list | 11 packages | Rejected without silent partial processing. |
+| Item missing field | `{"sku":"BOOK-01"}` | Rejected for missing `quantity`. |
+| Item wrong type | `{"sku":"BOOK-01","quantity":"2"}` | Rejected or safe mapping error per contract; no silent coercion. |
+| `null` item | `packages=[null]` | Rejected when `items` allows objects only. |
+| Item with extra field | `{"sku":"BOOK-01","quantity":2,"admin":true}` | Extra field ignored; rejected if `additionalProperties:false` is enforced. |
+| Nested object missing field | `destination` omitting `city` | Rejected. |
+| Nested object with optional field | `destination` includes valid `apartment` string | Accepted. |
+| Nested object omitting optional field | `apartment` omitted | Accepted without missing-field errors. |
+| Root optional omitted | `promoCode` omitted | Accepted; no promo applied. |
+| `promoCode` is `null` | `"promoCode":null` sent | Rejected if schema allows strings only; allowed only if declared nullable. |
+| Empty `promoCode` | `promoCode=""` | Rejected if business rules forbid empty strings. |
+| Optional boolean | `fragile` omitted | Business logic explicitly applies default `false`. |
+| Description-only change | Description edited | Test whether the model still picks the tool and fills fields accurately. |
+| Data authorization | Schema-valid request targeting another tenant | Denied in service; no out-of-scope data returned. |
+| Unexpected response field | Service returns quote with debug/secret fields | Blocked or stripped per output contract. |
 
-### Pseudotest mức hợp đồng
+### Contract-Level Pseudotest
 
 ```text
-Given: MCP Server công bố tool estimate_shipping
-And:   MCP Client đã initialize
+Given: MCP Server exposes tool estimate_shipping
+And:   MCP Client has completed initialize
 
-When:  Client gọi tools/list
-Then:  inputSchema có serviceLevel enum ["STANDARD","EXPRESS"]
-And:   packages là array của object có sku và quantity bắt buộc
-And:   destination là object có countryCode/city/addressLine1 bắt buộc
-And:   promoCode không nằm trong required ở cấp gốc
+When:  Client calls tools/list
+Then:  inputSchema has serviceLevel enum ["STANDARD","EXPRESS"]
+And:   packages is an array of objects with required sku and quantity
+And:   destination is an object with required countryCode/city/addressLine1
+And:   promoCode is not in root required
 
-When:  Client gọi estimate_shipping với một request hợp lệ,
-       không có promoCode, không có destination.apartment
-Then:  Tool vẫn được thực thi và trả báo giá hợp lệ
+When:  Client calls estimate_shipping with a valid request,
+       without promoCode and without destination.apartment
+Then:  Tool executes and returns a valid quote
 
-When:  Client gọi với serviceLevel="OVERNIGHT"
-Then:  Request bị từ chối có kiểm soát
+When:  Client calls with serviceLevel="OVERNIGHT"
+Then:  Request is rejected in a controlled manner
 
-When:  Client gọi với packages[0].quantity="2"
-Then:  Request sai kiểu được xử lý theo chính sách validation
+When:  Client calls with packages[0].quantity="2"
+Then:  Type-invalid request is handled according to validation policy
 
-When:  Client gọi với một đơn không thuộc quyền truy cập
-Then:  Tool bị từ chối bởi quyền nghiệp vụ, dù JSON Schema hợp lệ
+When:  Client calls for an unauthorized order
+Then:  Tool is denied by business authorization even though JSON Schema is valid
 ```
 
-Ở bài lab thực tế, đọc `tools/list` để xác nhận các trường đã được xuất bản **thật sự** đúng như mục tiêu, thay vì chỉ so khớp file schema viết tay.
+In hands-on labs, inspect `tools/list` to confirm published fields **actually** match the target rather than merely comparing against a handwritten schema file.
 
-## 11. Tương thích phiên bản khi thay đổi enum, mảng và optional
+## 11. Version Compatibility When Changing Enums, Arrays, and Optionals
 
-MCP dùng hợp đồng chung nhưng **không tự biến một thay đổi schema phá vỡ tương thích thành tương thích ngược**. Một client cũ có thể lưu tên tool/schema hoặc mô hình đã được điều chỉnh cho cách điền đối số cũ.
+MCP uses a shared contract, yet **it does not automatically make breaking schema changes backward-compatible**. Older clients may cache tool names/schemas, or models/prompts may rely on legacy argument patterns.
 
-| Thay đổi trên tool đã công bố | Nguy cơ | Cách xử lý |
+| Change to Published Tool | Risk | Mitigation |
 | --- | --- | --- |
-| Thêm `promoCode` tùy chọn, không thay hành vi mặc định | Thường thấp | Vẫn kiểm thử client cũ không gửi trường mới. |
-| Đổi `promoCode` thành bắt buộc | Cao | Client cũ thiếu trường; cần giữ hợp đồng cũ hoặc tạo tool mới. |
-| Thêm `apartment` tùy chọn vào destination | Thường thấp | Giữ cách xử lý nếu trường vắng; kiểm thử DTO/schema generator. |
-| Đổi `destination` từ string sang object | Cao | Request cũ sai kiểu; phát hành tool mới hoặc adapter rõ ràng. |
-| Đổi `packages` từ object đơn sang array | Cao | Tất cả client gửi object cũ có thể hỏng. |
-| Thêm giá trị `SAME_DAY` vào enum | Có điều kiện | Server hỗ trợ nhưng client strict hoặc prompt cũ chưa biết; kiểm thử từng nhóm. |
-| Đổi `EXPRESS` thành `FAST` | Cao | Client cũ vẫn gửi giá trị bị xóa. |
-| Đổi cách tính `quantity` hoặc đơn vị tiền nhưng giữ kiểu | Cao về ngữ nghĩa | Client có thể đọc dữ liệu thành công mà xử lý sai. |
-| Từ chấp nhận field lạ sang `additionalProperties:false` | Có điều kiện | Client cũ có thể đang gửi metadata ngoài schema. |
-| Đổi mặc định `fragile` từ false sang true | Cao về nghiệp vụ | Request cũ không gửi trường sẽ có kết quả khác. |
+| Add optional `promoCode` without changing default behavior | Usually low | Still test legacy clients omitting the new field. |
+| Make `promoCode` required | High | Legacy clients omit it; keep legacy contract or version tool. |
+| Add optional `apartment` to `destination` | Usually low | Preserve handling when absent; test DTO/schema generator. |
+| Change `destination` from string to object | High | Legacy requests fail type checks; publish a new tool or explicit adapter. |
+| Change `packages` from single object to array | High | All clients sending a single object break. |
+| Add `SAME_DAY` to enum | Conditional | Server supports it, yet strict clients or prompts may not; test each group. |
+| Rename `EXPRESS` to `FAST` | High | Legacy clients still send the removed value. |
+| Change `quantity` calculation or currency unit while keeping type | High semantically | Clients parse responses successfully but miscompute amounts. |
+| Switch from allowing extra fields to `additionalProperties:false` | Conditional | Legacy clients may currently send extension metadata. |
+| Change `fragile` default from false to true | High business impact | Legacy calls omitting the field receive different behavior. |
 
-Khi có thay đổi lớn, cân nhắc công bố tool `estimate_shipping_v2` và duy trì adapter `estimate_shipping` trong thời gian các client cũ còn được hỗ trợ. Đối với thay đổi nhỏ, vẫn cần kiểm thử trực tiếp phiên bản client cũ với server mới.
+For major changes, consider publishing `estimate_shipping_v2` and maintaining an `estimate_shipping` adapter while older clients remain supported. Even for minor changes, test legacy client versions directly against the upgraded server.
 
-Đừng chỉ chạy test trong tiến trình Java rồi kết luận tương thích: một MCP Client khác ngôn ngữ hoặc một `ChatClient` nhận tool callbacks qua SDK khác có thể phản ứng khác với enum mới hoặc record lồng nhau.
+Do not run only in-process Java tests and declare compatibility: an MCP Client in another language or a `ChatClient` wired through another SDK may behave differently with updated enums or nested records.
 
-## 12. Bài tập thực hành
+## 12. Hands-On Exercise
 
-Bạn có một Spring AI MCP Server phục vụ hệ thống đặt lịch giao hàng. Hãy thiết kế tool `create_delivery_slot` nhận:
+You run a Spring AI MCP Server for a delivery scheduling system. Design a `create_delivery_slot` tool accepting:
 
-- `mode`: enum `HOME` hoặc `PICKUP`, bắt buộc.
-- `items`: danh sách đối tượng `{"sku": "...", "quantity": ...}`, từ 1 đến 20 phần tử, bắt buộc.
-- `address`: đối tượng có `countryCode`, `city` bắt buộc và `unit` tùy chọn.
-- `instructions`: chuỗi tùy chọn, tối đa 200 ký tự.
-- `contact`: đối tượng chứa `name` bắt buộc và `phone` tùy chọn.
+- `mode`: enum `HOME` or `PICKUP`, required.
+- `items`: list of `{"sku": "...", "quantity": ...}` objects, 1 to 20 items, required.
+- `address`: object with required `countryCode` and `city`, plus optional `unit`.
+- `instructions`: optional string, maximum 200 characters.
+- `contact`: object containing required `name` and optional `phone`.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Viết `inputSchema` dạng object có `properties`, `required` đúng từng cấp, `enum`, `array`/`items` và giới hạn độ dài/số phần tử.
-2. Cho ba payload hợp lệ, trong đó ít nhất một payload bỏ `instructions` và `address.unit`.
-3. Cho ba payload sai: enum không hỗ trợ, danh sách rỗng và thiếu field bắt buộc trong một đối tượng lồng nhau.
-4. Đề xuất các Java `record`/enum và method `@Tool` phù hợp; ghi rõ cách kiểm tra schema do Spring AI thật sự xuất bản.
-5. Phân tích sự khác nhau giữa `instructions` vắng mặt, `instructions: null` và `instructions: ""`.
-6. Giải thích vì sao tool thực hiện **đặt lịch thật** cần thêm kiểm quyền, xác nhận theo nghiệp vụ và chống tạo lịch trùng khi retry sau timeout.
+1. Write an `object` `inputSchema` with `properties`, level-appropriate `required`, `enum`, `array`/`items`, and length/count constraints.
+2. Provide three valid payloads, with at least one omitting `instructions` and `address.unit`.
+3. Provide three invalid payloads: unsupported enum, empty list, and missing required field inside a nested object.
+4. Propose matching Java `record`/enum types and a `@Tool` method; describe how you will inspect the schema actually published by Spring AI.
+5. Analyze the difference between omitted `instructions`, `instructions: null`, and `instructions: ""`.
+6. Explain why a tool that **actually books a delivery slot** also requires authorization checks, business confirmation, and duplicate-booking prevention on timeout retries.
 
-**Tiêu chí đạt:** schema mô tả được cả bốn kiểu dữ liệu trọng tâm (enum, array, nested object, optional); `required` được đặt đúng cấp; Java và JSON Schema nhất quán ở mức đã kiểm thử; service không dựa vào nội dung do mô hình tạo ra để xác lập danh tính/quyền.
+**Acceptance criteria:** the schema accurately models all four core concepts (enum, array, nested object, optional); `required` sits at the right levels; Java types and JSON Schema align as verified; and the service never relies on model-generated fields to establish identity or permissions.
 
-## Ghi nhớ
+## Key Takeaways
 
-Đối với MCP tool của Spring AI, **`enum` khóa tập giá trị**, **`array` và `items` định nghĩa danh sách**, **`object` cùng `properties` mô tả cấu trúc lồng nhau**, còn **`required` quyết định trường nào không được bỏ qua tại từng cấp**. **Tùy chọn**, **nullable**, **rỗng** và **default** có ý nghĩa khác nhau. Java `@Tool`/`@ToolParam` giúp công bố hợp đồng cho MCP Client và `ChatClient`, nhưng cần kiểm tra `inputSchema` thực tế qua `tools/list`, kiểm thử `tools/call` và tiếp tục áp validation cùng phân quyền tại server.
+For Spring AI MCP tools, **`enum` locks down valid choices**, **`array` and `items` define lists**, **`object` with `properties` models nested structures**, and **`required` specifies which fields cannot be omitted at each level**. **Optional**, **nullable**, **empty**, and **default** carry distinct meanings. Java `@Tool`/`@ToolParam` publish contracts to MCP Clients and `ChatClient`, yet you must verify the live `inputSchema` via `tools/list`, test `tools/call`, and continue enforcing validation and authorization on the server.

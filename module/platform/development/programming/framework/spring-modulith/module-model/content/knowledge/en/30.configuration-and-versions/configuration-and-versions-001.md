@@ -1,46 +1,46 @@
-# Chọn artifact Modulith theo tính năng cần dùng
+# Choosing Modulith Artifacts by Required Features
 
-Spring Modulith được chia thành nhiều artifact độc lập để ứng dụng chỉ đưa vào những khả năng mình cần. Với một ứng dụng Spring Boot thông thường, điểm bắt đầu thuận tiện là `spring-modulith-starter-core`; sau đó chọn thêm starter hoặc JAR riêng cho event publication, lưu trữ publication registry, kiểm thử module, Actuator và observability.
+Spring Modulith is split into multiple independent artifacts so an application only includes the capabilities it needs. For a typical Spring Boot application, a convenient starting point is `spring-modulith-starter-core`; then you can add starters or individual JARs for event publication, publication registry persistence, module testing, Actuator, and observability.
 
-Để các artifact tương thích với nhau, hãy import `spring-modulith-bom` và để BOM quản lý phiên bản cho toàn bộ dependency Modulith. Phạm vi dependency cũng cần phù hợp với vòng đời sử dụng: thư viện và annotation dùng trong production code thuộc compile scope; thành phần chỉ chạy lúc ứng dụng vận hành có thể thuộc runtime scope; test support thuộc test scope.
+To keep artifacts compatible with one another, import `spring-modulith-bom` and let the BOM manage versions for all Modulith dependencies. Dependency scopes also need to match their usage lifecycle: libraries and annotations used in production code belong in the compile scope; components that only run at application runtime can belong in the runtime scope; and test support belongs in the test scope.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Chọn starter phù hợp với tính năng Spring Modulith cần triển khai.
-- Phân biệt starter tổng hợp và JAR chuyên biệt.
-- Quản lý phiên bản bằng Spring Modulith BOM.
-- Chọn compile, runtime và test scope đúng mục đích.
-- Chọn event publication registry theo JDBC, JPA, MongoDB hoặc Neo4j.
-- Bổ sung externalization, Actuator và observability mà không kéo nhầm tính năng.
-- Tránh trộn các phiên bản Modulith hoặc khai báo trùng những dependency đã được starter kéo vào.
+- Choose the right starter for the Spring Modulith features you need to implement.
+- Distinguish between aggregate starters and specialized JARs.
+- Manage versions using the Spring Modulith BOM.
+- Choose compile, runtime, and test scopes for their intended purpose.
+- Choose an event publication registry backed by JDBC, JPA, MongoDB, or Neo4j.
+- Add externalization, Actuator, and observability without pulling in unintended features.
+- Avoid mixing Modulith versions or declaring duplicate dependencies that a starter already pulls in.
 
-## 1. Bắt đầu bằng tính năng, không bắt đầu bằng tên JAR
+## 1. Start with Features, Not JAR Names
 
-Trước khi thêm dependency, hãy xác định ứng dụng cần làm gì:
+Before adding dependencies, determine what the application needs to do:
 
-| Nhu cầu | Artifact thường dùng |
+| Need | Commonly used artifact |
 |---|---|
-| Phân tích application module, khai báo metadata và sử dụng runtime support cơ bản | `spring-modulith-starter-core` |
-| Kiểm thử từng module bằng `@ApplicationModuleTest`, `Scenario` | `spring-modulith-starter-test` trong test scope |
-| Hiển thị module model qua Spring Boot Actuator và theo dõi tương tác module | `spring-modulith-starter-insight` trong runtime scope |
-| Lưu trạng thái event publication bằng JDBC | `spring-modulith-starter-jdbc` |
-| Lưu trạng thái event publication bằng JPA | `spring-modulith-starter-jpa` |
-| Lưu trạng thái event publication bằng MongoDB | `spring-modulith-starter-mongodb` |
-| Lưu trạng thái event publication bằng Neo4j | `spring-modulith-starter-neo4j` |
-| Externalize event sang Kafka, AMQP, JMS hoặc Spring Messaging | JAR `spring-modulith-events-*` tương ứng |
-| Tạo tài liệu module bằng `Documenter` hoặc tối ưu test theo thay đổi module | `spring-modulith-docs` hoặc `spring-modulith-junit` trong test scope |
+| Analyze application modules, declare metadata, and use basic runtime support | `spring-modulith-starter-core` |
+| Test individual modules with `@ApplicationModuleTest` and `Scenario` | `spring-modulith-starter-test` in test scope |
+| Expose the module model via Spring Boot Actuator and monitor module interactions | `spring-modulith-starter-insight` in runtime scope |
+| Persist event publication state with JDBC | `spring-modulith-starter-jdbc` |
+| Persist event publication state with JPA | `spring-modulith-starter-jpa` |
+| Persist event publication state with MongoDB | `spring-modulith-starter-mongodb` |
+| Persist event publication state with Neo4j | `spring-modulith-starter-neo4j` |
+| Externalize events to Kafka, AMQP, JMS, or Spring Messaging | Corresponding `spring-modulith-events-*` JAR |
+| Generate module documentation with `Documenter` or optimize tests based on module changes | `spring-modulith-docs` or `spring-modulith-junit` in test scope |
 
-Starter là tập dependency được chọn sẵn cho một nhóm tính năng. JAR riêng cho phép chọn hẹp hơn khi ứng dụng đã có một số thành phần hoặc muốn tự kiểm soát dependency graph.
+A starter is a curated set of dependencies for a group of features. Individual JARs allow a narrower selection when the application already has certain components or wants to control the dependency graph directly.
 
-## 2. Quản lý phiên bản bằng Spring Modulith BOM
+## 2. Managing Versions with the Spring Modulith BOM
 
-Các artifact Modulith được phát hành cùng một version train. Nếu tự ghi version cho từng JAR, dự án có thể vô tình kết hợp các module khác phiên bản. BOM giải quyết vấn đề đó bằng cách quản lý version tập trung.
+Modulith artifacts are released as part of the same version train. If you specify versions manually for each JAR, a project can accidentally mix modules from different versions. The BOM solves this by managing versions centrally.
 
-Ví dụ dưới đây dùng Spring Modulith `2.2.0`; hãy chọn version phù hợp với Spring Boot của dự án theo compatibility matrix chính thức.
+The examples below use Spring Modulith `2.2.0`; choose the version compatible with your project's Spring Boot version according to the official compatibility matrix.
 
 ### Maven
 
-Import BOM trong `dependencyManagement`:
+Import the BOM in `dependencyManagement`:
 
 ```xml
 <dependencyManagement>
@@ -56,7 +56,7 @@ Import BOM trong `dependencyManagement`:
 </dependencyManagement>
 ```
 
-Sau đó khai báo dependency mà không cần lặp version:
+Then declare dependencies without repeating the version:
 
 ```xml
 <dependencies>
@@ -75,7 +75,7 @@ Sau đó khai báo dependency mà không cần lặp version:
 
 ### Gradle
 
-Có thể import BOM bằng native platform support của Gradle:
+You can import the BOM using Gradle's native platform support:
 
 ```groovy
 dependencies {
@@ -86,32 +86,32 @@ dependencies {
 }
 ```
 
-Nếu dự án đã import Spring Modulith BOM ở một convention plugin hoặc version catalog, không cần import lại ở từng module Gradle. Hãy bảo đảm các dependency Modulith nhận cùng version được quản lý.
+If the project already imports the Spring Modulith BOM in a convention plugin or version catalog, there is no need to import it again in every Gradle module. Make sure all Modulith dependencies receive the same managed version.
 
-Không nên chỉ nâng riêng `spring-modulith-runtime` hoặc `spring-modulith-events-jdbc` trong khi các artifact Modulith khác vẫn ở version cũ. Khi nâng version train, hãy kiểm tra Spring Boot compatibility matrix và release notes tương ứng.
+Do not upgrade only `spring-modulith-runtime` or `spring-modulith-events-jdbc` while leaving other Modulith artifacts on an older version. When upgrading the version train, check the Spring Boot compatibility matrix and the corresponding release notes.
 
-## 3. `spring-modulith-starter-core`: nền tảng module model
+## 3. `spring-modulith-starter-core`: The Module Model Foundation
 
-Starter core là điểm bắt đầu phổ biến cho ứng dụng muốn dùng các khái niệm cốt lõi của Spring Modulith. Theo module catalog của Spring Modulith 2.2.0, starter này bao gồm:
+The core starter is the common starting point for applications wanting to use Spring Modulith's core concepts. According to the Spring Modulith 2.2.0 module catalog, this starter includes:
 
-- `spring-modulith-api` ở compile scope: annotation và abstraction dùng trong production code để tùy chỉnh hành vi mặc định.
-- `spring-modulith-apt` ở compile scope: annotation processor hỗ trợ trích xuất Javadoc cho Application Module Canvases.
-- `spring-modulith-moments` ở compile scope: các sự kiện liên quan đến thời gian.
-- `spring-modulith-core` ở runtime scope: module model và API phân tích cấu trúc ứng dụng.
-- `spring-modulith-runtime` ở runtime scope: bootstrap module model và runtime support.
+- `spring-modulith-api` in compile scope: annotations and abstractions used in production code to customize default behavior.
+- `spring-modulith-apt` in compile scope: annotation processor supporting Javadoc extraction for Application Module Canvases.
+- `spring-modulith-moments` in compile scope: time-related events.
+- `spring-modulith-core` in runtime scope: the module model and API for analyzing application structure.
+- `spring-modulith-runtime` in runtime scope: module model bootstrap and runtime support.
 
-Với starter core, ứng dụng có thể khai báo `@ApplicationModule`, `@NamedInterface`, tạo module model, xác minh cấu trúc và sử dụng các tính năng runtime cơ bản được starter kéo vào. Runtime verification khi khởi động vẫn cần bật property tương ứng; việc có JAR trên classpath không đồng nghĩa mọi tính năng đều tự động được bật.
+With the core starter, an application can declare `@ApplicationModule` and `@NamedInterface`, build the module model, verify structure, and use the basic runtime features pulled in by the starter. Runtime verification at startup still requires enabling the corresponding property; having the JAR on the classpath does not mean every feature is automatically enabled.
 
-Nếu dự án chỉ muốn dùng một phần rất nhỏ và tự kiểm soát từng JAR, có thể khai báo các artifact riêng. Tuy nhiên, với đa số ứng dụng Spring Boot, starter core giảm công sức lựa chọn các dependency nền tảng tương thích.
+If a project only wants to use a very small subset and control every JAR individually, it can declare individual artifacts. However, for most Spring Boot applications, the core starter reduces the effort of selecting compatible foundational dependencies.
 
-## 4. `spring-modulith-starter-test`: kiểm thử module
+## 4. `spring-modulith-starter-test`: Module Testing
 
-Thêm starter test trong test scope khi muốn dùng:
+Add the test starter in test scope when you want to use:
 
-- `@ApplicationModuleTest` để khởi tạo một module hoặc một nhóm dependency.
-- `Scenario` để phát event, gọi bean, chờ event hoặc state change.
-- Các tiện ích kiểm thử module của Spring Modulith.
-- API tài liệu cần thiết cho một số test/documentation workflow.
+- `@ApplicationModuleTest` to bootstrap a single module or a group of dependencies.
+- `Scenario` to publish events, invoke beans, and wait for events or state changes.
+- Spring Modulith's module testing utilities.
+- Documentation APIs required for certain test/documentation workflows.
 
 Maven:
 
@@ -131,20 +131,20 @@ dependencies {
 }
 ```
 
-Starter test không nên được đưa vào production runtime. Test support thuộc test classpath để build có thể biên dịch và chạy các module integration test mà không đóng gói các tiện ích kiểm thử vào ứng dụng triển khai.
+The test starter should not be included in production runtime. Test support belongs on the test classpath so the build can compile and run module integration tests without packaging test utilities into the deployed application.
 
-Nếu muốn tối ưu việc chọn test theo module bị thay đổi, có thể thêm `spring-modulith-junit` trong test scope. JUnit extension này dựa trên module arrangement và thay đổi của project để bỏ qua những test không bị ảnh hưởng trong các điều kiện được hỗ trợ. Đây là tối ưu hóa tùy chọn; nó không thay thế việc chạy toàn bộ test trong các tình huống mà extension chủ động tắt tối ưu hóa.
+If you want to optimize test selection based on modified modules, you can add `spring-modulith-junit` in test scope. This JUnit extension uses the module arrangement and project changes to skip unaffected tests under supported conditions. This is an optional optimization; it does not replace running the full test suite in situations where the extension intentionally disables the optimization.
 
-## 5. `spring-modulith-starter-insight`: Actuator và observability
+## 5. `spring-modulith-starter-insight`: Actuator and Observability
 
-Khi cần quan sát kiến trúc và tương tác module ở runtime, starter insight là lựa chọn tổng hợp. Nó bao gồm:
+When you need to observe module architecture and interactions at runtime, the insight starter is the all-in-one choice. It includes:
 
-- `spring-modulith-actuator` để expose module arrangement qua Spring Boot Actuator.
-- `spring-modulith-observability-api` để tùy chỉnh observability.
-- `spring-modulith-observability-core` để tạo hạ tầng metrics và tracing cho tương tác module.
-- `spring-boot-starter-actuator` để kích hoạt Actuator support của Spring Boot.
+- `spring-modulith-actuator` to expose the module arrangement via Spring Boot Actuator.
+- `spring-modulith-observability-api` to customize observability.
+- `spring-modulith-observability-core` to provide metrics and tracing infrastructure for module interactions.
+- `spring-boot-starter-actuator` to enable Spring Boot's Actuator support.
 
-Khai báo trong runtime scope:
+Declare in runtime scope:
 
 ```groovy
 dependencies {
@@ -152,28 +152,28 @@ dependencies {
 }
 ```
 
-Khi endpoint được expose theo cấu hình Actuator, module structure có thể được truy cập qua `GET /actuator/modulith`. Observability support có thể tạo spans cho lời gọi Spring component thuộc module API và metrics cho event publication.
+When the endpoint is exposed according to Actuator configuration, the module structure can be accessed via `GET /actuator/modulith`. Observability support can create spans for calls to Spring components belonging to a module API and metrics for event publication.
 
-Starter insight không tự cung cấp backend thu thập trace. Nếu muốn gửi dữ liệu đến hệ thống như OpenTelemetry Collector, Zipkin hoặc nền tảng giám sát khác, ứng dụng vẫn cần các bridge/exporter và cấu hình tương ứng của Spring Boot Micrometer Tracing.
+The insight starter does not provide a trace collection backend by itself. If you want to send data to a system such as OpenTelemetry Collector, Zipkin, or another monitoring platform, the application still needs the corresponding Spring Boot Micrometer Tracing bridges/exporters and configuration.
 
-Nếu production code cần tham chiếu trực tiếp API để tùy chỉnh observability, chẳng hạn `ModulithEventMetricsCustomizer`, hãy khai báo `spring-modulith-observability-api` ở compile scope. Starter insight thường được khai báo ở runtime scope nên không nên giả định các API tùy chỉnh đã có sẵn trên compile classpath.
+If production code needs to directly reference APIs to customize observability, such as `ModulithEventMetricsCustomizer`, declare `spring-modulith-observability-api` in compile scope. The insight starter is typically declared in runtime scope, so you should not assume customization APIs are already available on the compile classpath.
 
-Nếu chỉ cần endpoint module structure mà không cần tracing/metrics, có thể dùng `spring-modulith-actuator` cùng `spring-boot-starter-actuator`. Nếu chỉ cần instrumentation mà không cần endpoint, có thể dùng `spring-modulith-observability-core` và các dependency quan sát phù hợp.
+If you only need the module structure endpoint without tracing/metrics, you can use `spring-modulith-actuator` along with `spring-boot-starter-actuator`. If you only need instrumentation without the endpoint, you can use `spring-modulith-observability-core` and the appropriate observability dependencies.
 
-## 6. Chọn event publication registry theo persistence technology
+## 6. Choosing an Event Publication Registry by Persistence Technology
 
-Spring Modulith có thể ghi nhận event publication để theo dõi listener đã nhận và hoàn thành xử lý event hay chưa. Publication registry cần một backend lưu trữ. Chọn starter tương ứng với công nghệ persistence mà ứng dụng sử dụng:
+Spring Modulith can record event publications to track whether listeners have received and completed processing an event. The publication registry requires a storage backend. Choose the starter corresponding to the persistence technology used by your application:
 
-| Starter | Backend publication registry | Thành phần được kéo vào ngoài core |
+| Starter | Publication registry backend | Components pulled in beyond core |
 |---|---|---|
 | `spring-modulith-starter-jdbc` | JDBC | `events-api`, `events-core`, `events-jdbc`, `events-jackson` |
 | `spring-modulith-starter-jpa` | JPA | `events-api`, `events-core`, `events-jpa`, `events-jackson` |
 | `spring-modulith-starter-mongodb` | MongoDB | `events-api`, `events-core`, `events-mongodb`, `events-jackson` |
 | `spring-modulith-starter-neo4j` | Neo4j | `events-api`, `events-core`, `events-neo4j`, `events-jackson` |
 
-Các starter persistence này cũng kéo `spring-modulith-starter-core`. Vì vậy, nếu ứng dụng đã dùng một trong các starter này, thường không cần khai báo thêm starter core lần nữa chỉ để có module model.
+These persistence starters also pull in `spring-modulith-starter-core`. Therefore, if your application already uses one of these starters, you usually do not need to declare the core starter again just to get the module model.
 
-Ví dụ ứng dụng dùng JPA:
+Example for an application using JPA:
 
 ```xml
 <dependency>
@@ -182,7 +182,7 @@ Ví dụ ứng dụng dùng JPA:
 </dependency>
 ```
 
-Ví dụ Gradle với JDBC:
+Gradle example with JDBC:
 
 ```groovy
 dependencies {
@@ -190,34 +190,34 @@ dependencies {
 }
 ```
 
-Các starter này cung cấp tích hợp Spring Modulith cho publication registry; chúng không thay thế driver database, Spring Data, cấu hình datasource hoặc transaction manager mà ứng dụng cần. Hãy bảo đảm backend thực tế đã được cấu hình và tương thích với starter đã chọn.
+These starters provide Spring Modulith integration for the publication registry; they do not replace the database driver, Spring Data, datasource configuration, or transaction manager required by your application. Ensure the actual backend is configured and compatible with the chosen starter.
 
-Không chọn đồng thời JDBC và JPA chỉ vì ứng dụng vừa dùng `JdbcTemplate` vừa dùng Spring Data JPA. Hãy chọn một publication registry phù hợp với chiến lược transaction và persistence của ứng dụng. Chỉ phối hợp nhiều backend khi có yêu cầu kiến trúc rõ ràng và đã xác minh cách cấu hình registry.
+Do not choose both JDBC and JPA simultaneously just because the application uses both `JdbcTemplate` and Spring Data JPA. Choose a single publication registry that fits the application's transaction and persistence strategy. Only combine multiple backends when there is a clear architectural requirement and you have verified how the registry is configured.
 
-## 7. Chọn JAR riêng cho event publication và externalization
+## 7. Choosing Individual JARs for Event Publication and Externalization
 
-Khi cần kiểm soát dependency chi tiết hơn, có thể chọn từng JAR:
+When finer-grained dependency control is needed, you can choose individual JARs:
 
-| Artifact | Vai trò |
+| Artifact | Role |
 |---|---|
-| `spring-modulith-events-api` | API để tùy chỉnh event features |
-| `spring-modulith-events-core` | Event publication registry abstraction và implementation cốt lõi |
-| `spring-modulith-events-jackson` | Serializer dựa trên Jackson cho event publication |
-| `spring-modulith-events-jdbc` | Publication registry dùng JDBC |
-| `spring-modulith-events-jpa` | Publication registry dùng JPA |
-| `spring-modulith-events-mongodb` | Publication registry dùng MongoDB |
-| `spring-modulith-events-neo4j` | Publication registry dùng Neo4j |
-| `spring-modulith-events-kafka` | Externalize event sang Kafka |
-| `spring-modulith-events-amqp` | Externalize event qua AMQP |
-| `spring-modulith-events-jms` | Externalize event qua JMS |
-| `spring-modulith-events-messaging` | Externalize event vào Spring Messaging `MessageChannel` |
+| `spring-modulith-events-api` | API for customizing event features |
+| `spring-modulith-events-core` | Event publication registry abstraction and core implementation |
+| `spring-modulith-events-jackson` | Jackson-based serializer for event publication |
+| `spring-modulith-events-jdbc` | Publication registry using JDBC |
+| `spring-modulith-events-jpa` | Publication registry using JPA |
+| `spring-modulith-events-mongodb` | Publication registry using MongoDB |
+| `spring-modulith-events-neo4j` | Publication registry using Neo4j |
+| `spring-modulith-events-kafka` | Externalize events to Kafka |
+| `spring-modulith-events-amqp` | Externalize events via AMQP |
+| `spring-modulith-events-jms` | Externalize events via JMS |
+| `spring-modulith-events-messaging` | Externalize events to a Spring Messaging `MessageChannel` |
 
-Publication registry và externalization giải quyết hai việc khác nhau:
+The publication registry and externalization solve two different problems:
 
-- Registry theo dõi trạng thái publication và xử lý của listener trong ứng dụng.
-- Externalization gửi event ra hệ thống messaging bên ngoài.
+- The registry tracks the publication status and listener processing within the application.
+- Externalization sends events to external messaging systems.
 
-Ví dụ, một ứng dụng có thể dùng `spring-modulith-starter-jpa` để lưu publication registry bằng JPA và thêm `spring-modulith-events-kafka` để externalize một số event sang Kafka. Hai artifact phục vụ hai vai trò khác nhau.
+For example, an application can use `spring-modulith-starter-jpa` to store the publication registry using JPA and add `spring-modulith-events-kafka` to externalize certain events to Kafka. The two artifacts serve two distinct roles.
 
 ```groovy
 dependencies {
@@ -226,48 +226,48 @@ dependencies {
 }
 ```
 
-Các artifact externalization không thay thế Kafka client, broker hoặc cấu hình serializer/connection của ứng dụng. Hãy thêm các dependency và cấu hình Spring Kafka, AMQP hoặc JMS phù hợp với hạ tầng thực tế.
+Externalization artifacts do not replace the Kafka client, broker, or the application's serializer/connection configuration. Add the Spring Kafka, AMQP, or JMS dependencies and configuration appropriate for your actual infrastructure.
 
-## 8. Các JAR hỗ trợ riêng
+## 8. Specialized Supporting JARs
 
-Ngoài các starter, một số JAR phục vụ use case hẹp:
+Besides starters, some JARs serve narrow use cases:
 
-| Artifact | Scope điển hình | Khi nào cần |
+| Artifact | Typical scope | When needed |
 |---|---|---|
-| `spring-modulith-api` | compile | Production code cần abstraction/annotation Modulith mà không muốn dùng toàn bộ starter core |
-| `spring-modulith-core` | runtime | Cần module model và API phân tích cấu trúc |
-| `spring-modulith-runtime` | runtime | Cần bootstrap module model trong runtime; thường đã được kéo gián tiếp bởi starter core, actuator hoặc observability |
-| `spring-modulith-actuator` | runtime | Cần expose module structure qua Actuator mà không dùng starter insight |
-| `spring-modulith-observability-api` | compile | Cần tùy chỉnh observability bằng API |
-| `spring-modulith-observability-core` | runtime | Cần instrumentation cho module interactions và event publication |
-| `spring-modulith-docs` | test | Cần `Documenter` để tạo tài liệu Asciidoctor hoặc PlantUML từ module model |
-| `spring-modulith-junit` | test | Cần tối ưu test execution dựa trên module structure và thay đổi code |
-| `spring-modulith-apt` | compile | Cần annotation processor trích Javadoc cho Application Module Canvases |
-| `spring-modulith-moments` | compile | Dùng sự kiện về thời gian và `TimeMachine` |
+| `spring-modulith-api` | compile | Production code needs Modulith abstractions/annotations without wanting the full core starter |
+| `spring-modulith-core` | runtime | Need the module model and structure analysis API |
+| `spring-modulith-runtime` | runtime | Need to bootstrap the module model at runtime; usually already pulled transitively by the core starter, actuator, or observability |
+| `spring-modulith-actuator` | runtime | Need to expose the module structure via Actuator without using the insight starter |
+| `spring-modulith-observability-api` | compile | Need to customize observability via API |
+| `spring-modulith-observability-core` | runtime | Need instrumentation for module interactions and event publication |
+| `spring-modulith-docs` | test | Need `Documenter` to generate Asciidoctor or PlantUML documentation from the module model |
+| `spring-modulith-junit` | test | Need to optimize test execution based on module structure and code changes |
+| `spring-modulith-apt` | compile | Need the annotation processor to extract Javadoc for Application Module Canvases |
+| `spring-modulith-moments` | compile | Use time-based events and `TimeMachine` |
 
-Không cần khai báo lại JAR riêng nếu starter đã kéo đúng artifact đó. Ví dụ, starter insight đã bao gồm Actuator và observability support; starter test đã bao gồm module test support và docs API theo module catalog.
+There is no need to re-declare an individual JAR if a starter already pulls in that exact artifact. For example, the insight starter already includes Actuator and observability support; the test starter already includes module test support and docs APIs according to the module catalog.
 
-## 9. Quy tắc chọn dependency scope
+## 9. Rules for Choosing Dependency Scopes
 
-Ba scope thường gặp cần được phân biệt:
+Three common scopes need to be distinguished:
 
-| Scope | Maven | Gradle | Ví dụ |
+| Scope | Maven | Gradle | Examples |
 |---|---|---|---|
-| Compile/production | Mặc định `compile` | `implementation` | `spring-modulith-starter-core`, `spring-modulith-starter-jpa` |
-| Runtime | `runtime` | `runtimeOnly` | `spring-modulith-starter-insight`, `spring-modulith-runtime`, externalization adapter |
+| Compile/production | Default `compile` | `implementation` | `spring-modulith-starter-core`, `spring-modulith-starter-jpa` |
+| Runtime | `runtime` | `runtimeOnly` | `spring-modulith-starter-insight`, `spring-modulith-runtime`, externalization adapters |
 | Test | `test` | `testImplementation` | `spring-modulith-starter-test`, `spring-modulith-junit`, `spring-modulith-docs` |
 
-Scope ảnh hưởng đến classpath và artifact được đóng gói:
+Scopes affect the classpath and the packaged artifact:
 
-- Compile dependency có sẵn khi biên dịch production code và runtime.
-- Runtime dependency có sẵn khi chạy ứng dụng nhưng không cần thiết để biên dịch source code thông thường.
-- Test dependency chỉ có trong test compile/runtime classpath, không được đưa vào ứng dụng production.
+- Compile dependencies are available when compiling production code and at runtime.
+- Runtime dependencies are available when running the application, but are not required for compiling normal source code.
+- Test dependencies only exist on the test compile/runtime classpath and are not packaged into the production application.
 
-Đừng khai báo `spring-modulith-starter-test` ở compile scope hoặc đưa test utilities vào production dependencies. Ngược lại, nếu production code dùng annotation hoặc abstraction từ `spring-modulith-api`, artifact chứa API đó phải có trên compile classpath; starter core cung cấp sẵn điều này.
+Do not declare `spring-modulith-starter-test` in compile scope or put test utilities into production dependencies. Conversely, if production code uses annotations or abstractions from `spring-modulith-api`, the artifact containing that API must be on the compile classpath; the core starter provides this out of the box.
 
-## 10. Ví dụ chọn dependency theo ba cấu hình phổ biến
+## 10. Dependency Examples for Three Common Configurations
 
-### Ứng dụng cần module model và module integration tests
+### Application needing module model and module integration tests
 
 Maven:
 
@@ -285,7 +285,7 @@ Maven:
 </dependencies>
 ```
 
-### Ứng dụng dùng JPA, module tests và Actuator/observability
+### Application using JPA, module tests, and Actuator/observability
 
 Gradle:
 
@@ -299,9 +299,9 @@ dependencies {
 }
 ```
 
-`starter-jpa` đã kéo `starter-core`, nên không cần thêm `starter-core` lần nữa. `starter-insight` bổ sung Actuator và observability; `starter-test` chỉ dùng trong test.
+`starter-jpa` already pulls in `starter-core`, so there is no need to add `starter-core` again. `starter-insight` adds Actuator and observability; `starter-test` is only used in tests.
 
-### Ứng dụng dùng JDBC registry và externalize event sang Kafka
+### Application using a JDBC registry and externalizing events to Kafka
 
 ```groovy
 dependencies {
@@ -313,13 +313,13 @@ dependencies {
 }
 ```
 
-Ứng dụng cần thêm Spring Kafka, JDBC driver và cấu hình broker/database tương ứng. Các dependency đó không được thay thế chỉ bằng việc thêm Modulith starter.
+The application also needs Spring Kafka, the JDBC driver, and the corresponding broker/database configuration. Those dependencies are not replaced simply by adding a Modulith starter.
 
-## 11. Cây quyết định chọn artifact
+## 11. Artifact Selection Decision Tree
 
 ```mermaid
 flowchart TD
-    start["Ứng dụng cần tính năng gì?"] --> core["Module model / annotations / runtime cơ bản"]
+    start["What features does the application need?"] --> core["Module model / annotations / basic runtime"]
     core --> coreStarter["starter-core"]
     start --> test["Module integration tests"]
     test --> testStarter["starter-test · test scope"]
@@ -339,54 +339,54 @@ flowchart TD
     transport -->|MessageChannel| messaging["events-messaging"]
 ```
 
-Sau khi chọn artifact, import BOM để đồng bộ version và kiểm tra dependency tree để tránh kéo hai implementation registry không cần thiết hoặc khai báo trùng JAR đã có trong starter.
+After choosing artifacts, import the BOM to synchronize versions and inspect the dependency tree to avoid pulling in two unnecessary registry implementations or declaring duplicate JARs already included in a starter.
 
-## 12. Kiểm tra dependency tree và nâng phiên bản
+## 12. Checking the Dependency Tree and Upgrading Versions
 
-Khi ứng dụng khởi động lỗi do `NoSuchMethodError`, `ClassNotFoundException` hoặc auto-configuration không hoạt động như mong đợi, một nguyên nhân có thể là các artifact Modulith không cùng version train hoặc dependency bị override ngoài ý muốn.
+When an application fails at startup with `NoSuchMethodError`, `ClassNotFoundException`, or auto-configuration does not behave as expected, one possible cause is that Modulith artifacts are not on the same version train or a dependency was inadvertently overridden.
 
-Hãy kiểm tra:
+Check the following:
 
-1. BOM Spring Modulith đã được import đúng chưa.
-2. Có dependency Modulith nào khai báo version trực tiếp và ghi đè BOM không.
-3. Có starter nào đã kéo sẵn artifact mà dự án lại khai báo thêm một version khác không.
-4. Scope có đúng với nơi sử dụng API không.
-5. Spring Boot version có nằm trong compatibility matrix của Spring Modulith release đang dùng không.
-6. Với externalization, dependency client và cấu hình broker đã được khai báo chưa.
+1. Has the Spring Modulith BOM been imported properly?
+2. Does any Modulith dependency declare a version directly and override the BOM?
+3. Does a starter already pull in an artifact while the project declares a different version of it?
+4. Does the scope match where the API is used?
+5. Is the Spring Boot version listed in the compatibility matrix of the Spring Modulith release in use?
+6. For externalization, have the client dependencies and broker configuration been declared?
 
-Maven có thể xem dependency tree bằng:
+In Maven, you can view the dependency tree with:
 
 ```bash
 mvn dependency:tree -Dincludes=org.springframework.modulith
 ```
 
-Gradle có thể xem dependency insight hoặc dependency tree theo configuration:
+In Gradle, you can view dependency insight or the dependency tree per configuration:
 
 ```bash
 ./gradlew dependencies --configuration runtimeClasspath
 ```
 
-Các lệnh trên chỉ là cách chẩn đoán dependency khi dự án gặp vấn đề. Hãy xem version được resolve thực tế thay vì chỉ nhìn các dòng khai báo trong build file.
+The commands above are simply ways to diagnose dependencies when a project runs into issues. Inspect the actually resolved versions rather than only looking at the lines declared in the build file.
 
-## 13. Lỗi thường gặp
+## 13. Common Mistakes
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Các JAR Modulith resolve khác version | Ghi version riêng cho từng artifact hoặc BOM không được import | Dùng một `spring-modulith-bom` và bỏ version lặp ở dependency |
-| Thiếu `@ApplicationModule` hoặc API annotation khi compile | Chỉ thêm runtime JAR nhưng production source cần API | Dùng `starter-core` hoặc khai báo `spring-modulith-api` ở compile scope |
-| `@ApplicationModuleTest` không có trên test classpath | Thiếu test starter hoặc khai báo sai scope | Thêm `spring-modulith-starter-test` ở test scope |
-| Không thấy `/actuator/modulith` | Chưa thêm Actuator support hoặc endpoint chưa được expose | Thêm `starter-insight` hoặc actuator JAR cùng Spring Boot Actuator và cấu hình exposure |
-| Có module structure nhưng không có trace | Thiếu observability backend/exporter hoặc cấu hình tracing | Thêm bridge/exporter Micrometer phù hợp và cấu hình hệ thống thu thập |
-| Event publication không được lưu bền vững | Chưa có registry implementation tương ứng với persistence | Chọn starter JDBC/JPA/MongoDB/Neo4j phù hợp và cấu hình database |
-| Event không được gửi sang broker | Chỉ thêm registry persistence, chưa có externalization adapter | Thêm `events-kafka`, `events-amqp`, `events-jms` hoặc `events-messaging` theo transport |
-| Đưa test library vào production artifact | Dùng compile/implementation thay vì test scope | Chuyển sang Maven `test` hoặc Gradle `testImplementation` |
-| Khai báo trùng JAR | Starter đã kéo artifact nhưng build file thêm lại thủ công | Kiểm tra module catalog và dependency tree trước khi thêm |
+| Modulith JARs resolve to different versions | Specifying individual versions per artifact or BOM not imported | Use a single `spring-modulith-bom` and remove repeated versions on dependencies |
+| Missing `@ApplicationModule` or API annotations at compile time | Only runtime JARs were added, while production source needs the API | Use `starter-core` or declare `spring-modulith-api` in compile scope |
+| `@ApplicationModuleTest` not on the test classpath | Missing test starter or declared in the wrong scope | Add `spring-modulith-starter-test` in test scope |
+| `/actuator/modulith` is missing | Actuator support not added or endpoint not exposed | Add `starter-insight` or the actuator JAR along with Spring Boot Actuator and configure exposure |
+| Module structure is present, but no traces appear | Missing observability backend/exporter or tracing configuration | Add the appropriate Micrometer bridge/exporter and configure the collection system |
+| Event publications are not persisted | Missing registry implementation matching the persistence layer | Choose the appropriate JDBC/JPA/MongoDB/Neo4j starter and configure the database |
+| Events are not sent to the broker | Only registry persistence was added, without an externalization adapter | Add `events-kafka`, `events-amqp`, `events-jms`, or `events-messaging` according to the transport |
+| Test libraries packaged into the production artifact | Using compile/implementation instead of test scope | Switch to Maven `test` or Gradle `testImplementation` |
+| Duplicate JAR declarations | A starter already pulls in the artifact, yet the build file adds it manually again | Check the module catalog and dependency tree before adding |
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-Chọn Spring Modulith artifact theo tính năng cần dùng. Dùng `spring-modulith-starter-core` cho nền tảng module model; `starter-test` cho module integration tests; `starter-insight` cho Actuator và observability; starter JDBC/JPA/MongoDB/Neo4j cho event publication registry theo persistence backend. Dùng JAR `events-kafka`, `events-amqp`, `events-jms` hoặc `events-messaging` khi cần externalize event. Import `spring-modulith-bom` để đồng bộ version, đặt dependency đúng compile/runtime/test scope và kiểm tra compatibility với Spring Boot. Trước khi thêm một JAR riêng, hãy xác nhận starter hiện tại chưa kéo nó vào.
+Choose Spring Modulith artifacts based on the features you need. Use `spring-modulith-starter-core` for the module model foundation; `starter-test` for module integration tests; `starter-insight` for Actuator and observability; and the JDBC/JPA/MongoDB/Neo4j starters for the event publication registry matching your persistence backend. Use `events-kafka`, `events-amqp`, `events-jms`, or `events-messaging` JARs when you need to externalize events. Import `spring-modulith-bom` to synchronize versions, assign dependencies to the proper compile/runtime/test scopes, and check compatibility with Spring Boot. Before adding an individual JAR, verify that your current starter does not already pull it in.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith 2.2.0 – Overview and BOM](https://docs.spring.io/spring-modulith/reference/)
 - [Spring Modulith 2.2.0 – Appendix B: Configuration Properties and Appendix C: Modules](https://docs.spring.io/spring-modulith/reference/appendix.html)

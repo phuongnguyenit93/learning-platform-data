@@ -1,35 +1,35 @@
-# Giá trị scalar, projection và kết quả không có entity
+# Scalar Values, Projections, and Non-Entity Results
 
-Repository không bắt buộc luôn trả về entity. Một màn hình có thể chỉ cần tổng tiền, một cờ tồn tại, danh sách mã tham chiếu hoặc các dòng báo cáo gồm vài trường. Chọn đúng kiểu kết quả giúp biểu đạt chính xác dữ liệu cần lấy và tránh mang theo hợp đồng của entity khi bài toán chỉ cần dữ liệu đọc.
+Repositories are not required to always return entities. A screen may only need a total amount, an existence flag, a list of reference codes, or report rows consisting of a few fields. Choosing the right result type helps express the exact data to fetch and avoids carrying entity contracts when the problem only calls for read data.
 
-Trong chương **Kiểu kết quả truy vấn** của module `SPRING_DATA_COMMONS`, bài này phân biệt scalar, projection và các kết quả khác không phải entity; giải thích cách kết hợp chúng với số lượng kết quả, nullability và cơ chế ánh xạ của từng store.
+In the **Query Result Types** chapter of the `SPRING_DATA_COMMONS` module, this lesson distinguishes scalars, projections, and other non-entity results; it explains how to combine them with result cardinality, nullability, and the mapping mechanisms of each store.
 
-Commons cung cấp abstraction repository và metadata kết quả dùng chung. Việc chọn trường, tính toán tổng hợp, tạo projection hoặc chuyển kiểu cụ thể vẫn cần sự hỗ trợ của module như JPA, MongoDB hay một store khác. Các ví dụ có JPQL và `@Query` của JPA bên dưới được ghi rõ phạm vi, không phải cú pháp truy vấn chung cho mọi Spring Data repository.
+Commons provides the shared repository abstraction and result metadata. Selecting specific fields, computing aggregations, creating projections, or converting concrete types still requires support from a module such as JPA, MongoDB, or another store. The examples with JPQL and JPA's `@Query` below explicitly note their scope and are not universal query syntax for every Spring Data repository.
 
-## 1. Nhìn kiểu kết quả theo hai chiều
+## 1. Viewing Result Types Along Two Dimensions
 
-Một kiểu trả về chứa ít nhất hai thông tin khác nhau:
+A return type carries at least two distinct pieces of information:
 
-1. **Một phần tử là gì?** Entity, scalar hay một dạng projection.
-2. **Có bao nhiêu phần tử và truy cập thế nào?** Một kết quả, tối đa một kết quả, collection, trang hoặc luồng.
+1. **What is a single element?** An entity, a scalar, or some form of projection.
+2. **How many elements and how are they accessed?** A single result, at most one result, a collection, a page, or a stream.
 
-| Khai báo minh họa | Dạng phần tử | Hình dạng kết quả |
+| Illustrative declaration | Element form | Result shape |
 | --- | --- | --- |
-| `Purchase` | Entity | Một kết quả theo hợp đồng nullability |
-| `Optional<Purchase>` | Entity | Tối đa một kết quả |
-| `long` | Scalar số | Một giá trị |
-| `Optional<BigDecimal>` | Scalar số tiền | Tối đa một giá trị có mặt |
-| `List<String>` | Scalar chuỗi | Nhiều phần tử |
-| `List<PurchaseSummary>` | Projection | Nhiều phần tử |
-| `Page<PurchaseRow>` | DTO projection | Một trang có metadata tổng số |
+| `Purchase` | Entity | Single result per nullability contract |
+| `Optional<Purchase>` | Entity | At most one result |
+| `long` | Numeric scalar | Single value |
+| `Optional<BigDecimal>` | Monetary scalar | At most one present value |
+| `List<String>` | String scalar | Multiple elements |
+| `List<PurchaseSummary>` | Projection | Multiple elements |
+| `Page<PurchaseRow>` | DTO projection | One page with total-count metadata |
 
-`List` hoặc `Optional` không quyết định phần tử bên trong có phải entity hay không. Ngược lại, một DTO không quyết định query trả một hay nhiều dòng.
+`List` or `Optional` does not decide whether the element inside is an entity. Conversely, a DTO does not decide whether the query returns one row or many.
 
-Vì vậy, khi đọc chữ ký repository, cần tách wrapper khỏi kiểu phần tử. `Optional<PurchaseSummary>` và `List<PurchaseSummary>` có thể cùng mô tả một dạng dữ liệu đọc, nhưng khác hợp đồng số lượng.
+Therefore, when reading a repository signature, separate the wrapper from the element type. `Optional<PurchaseSummary>` and `List<PurchaseSummary>` may describe the same read-data shape, yet have different cardinality contracts.
 
-## 2. Mô hình dùng trong các ví dụ
+## 2. Model Used in the Examples
 
-Giả sử có `Purchase` với các property Java:
+Suppose `Purchase` has the following Java properties:
 
 ```text
 Purchase
@@ -41,7 +41,7 @@ Purchase
   currency: String
 ```
 
-Và enum:
+And the enum:
 
 ```java
 enum PurchaseStatus {
@@ -51,25 +51,25 @@ enum PurchaseStatus {
 }
 ```
 
-Trong các ví dụ JPA, giả định `Purchase` là entity có entity name `Purchase`, `id` là định danh, `status` được ánh xạ phù hợp và những property còn lại có thể dùng trong JPQL. `total` có thể thiếu giá trị để minh họa hành vi aggregate với `null`.
+In the JPA examples, assume `Purchase` is an entity with entity name `Purchase`, `id` is the identifier, `status` is mapped appropriately, and the remaining properties can be used in JPQL. `total` can be missing a value to illustrate aggregate behavior with `null`.
 
-Các đoạn mã là những phần khai báo cần cho chủ đề, chưa gồm toàn bộ cấu hình persistence, entity, package scanning hoặc transaction của một ứng dụng. Những interface repository ở các phần khác nhau có thể được ghép lại khi tên method và kiểu trả về không xung đột.
+The code snippets are the declarations needed for the topic, not the full persistence, entity, package scanning, or transaction configuration of an application. Repository interfaces across different sections can be combined when method names and return types do not conflict.
 
-Vì số tiền đi kèm đơn vị tiền tệ, các ví dụ cộng tổng đều lọc theo `currency`. Một kiểu `BigDecimal` hợp lệ không tự làm phép cộng nhiều loại tiền trở nên đúng về nghiệp vụ.
+Because monetary amounts accompany a currency unit, the summing examples all filter by `currency`. A valid `BigDecimal` type does not make summing multiple currencies valid in business terms.
 
-## 3. Scalar: một giá trị đơn thay vì một đối tượng miền
+## 3. Scalars: A Single Value Instead of a Domain Object
 
-Scalar là một giá trị như số, chuỗi, boolean hoặc một kiểu giá trị đơn được store và cơ chế chuyển đổi hỗ trợ. Ví dụ thường gặp:
+A scalar is a value such as a number, string, boolean, or single-value type supported by the store and conversion mechanism. Common examples include:
 
-- Số bản ghi phù hợp điều kiện.
-- Cờ có tồn tại dữ liệu hay không.
-- Mã tham chiếu của một giao dịch.
-- Tổng tiền hoặc giá trị lớn nhất.
-- Một mốc thời gian được query chọn ra.
+- Number of records matching criteria.
+- Flag indicating whether data exists.
+- Reference code of a transaction.
+- Total amount or maximum value.
+- A timestamp selected by a query.
 
-### 3.1. count và exists có ý nghĩa riêng
+### 3.1. `count` and `exists` Have Distinct Semantics
 
-Ví dụ derived query, giả định store hỗ trợ các subject tương ứng:
+Derived query example, assuming the store supports the corresponding subjects:
 
 ```java
 import org.springframework.data.repository.Repository;
@@ -85,13 +85,13 @@ interface PurchaseRepository extends Repository<Purchase, Long> {
 }
 ```
 
-`countByStatus` biểu đạt số lượng, còn `existsByCustomerIdAndStatus` biểu đạt sự tồn tại. Chúng không yêu cầu ứng dụng tải danh sách entity rồi tự tính `size()` hoặc kiểm tra `isEmpty()`.
+`countByStatus` expresses a count, while `existsByCustomerIdAndStatus` expresses existence. They do not require the application to load a list of entities and compute `size()` or check `isEmpty()`.
 
-Cách store thực hiện hai thao tác có thể khác nhau. Không suy một method `exists` luôn chạy đúng cùng query với `count` rồi so sánh kết quả lớn hơn không; đây là hợp đồng kết quả, còn thuật toán thuộc implementation.
+How the store executes the two operations may differ. Do not assume an `exists` method always runs the exact same query as `count` and checks if the result is greater than zero; this is the result contract, whereas the algorithm belongs to the implementation.
 
-### 3.2. Một property đơn cần được chọn ra đúng cách
+### 3.2. A Single Property Must Be Selected Properly
 
-Ví dụ riêng cho Spring Data JPA:
+Spring Data JPA-specific example:
 
 ```java
 import java.util.Optional;
@@ -109,32 +109,32 @@ interface PurchaseReferenceRepository extends Repository<Purchase, Long> {
 }
 ```
 
-Query chọn `p.reference`, vì vậy một phần tử kết quả là `String`, không phải `Purchase`. Điều kiện theo định danh bảo đảm tối đa một entity phù hợp trong mô hình này.
+The query selects `p.reference`, so each result element is a `String`, not a `Purchase`. Filtering by identifier guarantees at most one matching entity in this model.
 
-Có hai việc cùng phải khớp:
+Two things must align:
 
 ```text
-SELECT chọn ra gì?          -> p.reference
-Repository mong nhận gì?   -> Optional<String>
+What does SELECT pick?           -> p.reference
+What does the repository expect? -> Optional<String>
 ```
 
-Chỉ đổi return type mà vẫn chọn `p` không tự biến query entity thành query lấy một property.
+Merely changing the return type while still selecting `p` does not turn an entity query into a single-property query.
 
-### 3.3. Tên mô tả trước By không phải mệnh đề SELECT
+### 3.3. The Descriptive Name Before `By` Is Not a SELECT Clause
 
-Không có quy tắc chung trong Commons rằng:
+There is no general rule in Commons that:
 
 ```java
 List<String> findReferenceByStatus(PurchaseStatus status);
 ```
 
-sẽ tự chọn property `reference` chỉ vì có từ `Reference` trong tên. Phần mô tả của subject không phải một ngôn ngữ chọn cột tùy ý.
+will automatically select the `reference` property simply because the word `Reference` appears in the name. The subject description is not an arbitrary column-selection language.
 
-Nếu muốn lấy scalar thuộc tính, cần dùng cơ chế mà module hỗ trợ, chẳng hạn query khai báo rõ biểu thức chọn, cấu hình field projection hoặc một projection phù hợp. Không dựa vào việc tên method trông có vẻ mô tả đúng dữ liệu để kết luận store sẽ chọn đúng trường.
+If you want a property scalar, use a mechanism supported by the module, such as a query explicitly declaring the selection expression, field projection configuration, or an appropriate projection. Do not conclude the store will pick the right field merely because the method name looks descriptive of the data.
 
-## 4. Giá trị aggregate: đúng số lượng và đúng kiểu số
+## 4. Aggregate Values: Right Cardinality and Right Numeric Type
 
-Ví dụ JPA tính tổng:
+JPA sum example:
 
 ```java
 import java.math.BigDecimal;
@@ -151,38 +151,38 @@ Optional<BigDecimal> sumTotalByStatusAndCurrency(
 );
 ```
 
-Đoạn method này giả định nằm trong một repository JPA của `Purchase`, dùng các import `@Query` và `@Param` ở phần trước. Text block yêu cầu mức Java phù hợp.
+This method snippet is assumed to reside in a JPA repository for `Purchase`, using the `@Query` and `@Param` imports from earlier. Text blocks require a compatible Java level.
 
-### 4.1. Kiểu số được quyết định bởi biểu thức query
+### 4.1. Numeric Type Is Determined by the Query Expression
 
-Trong JPQL, một số quy tắc điển hình là:
+In JPQL, several typical rules are:
 
-| Biểu thức | Kiểu kết quả điển hình theo JPQL |
+| Expression | Typical JPQL result type |
 | --- | --- |
 | `count(p)` | `Long` |
-| `sum(p.total)` với `total` là `BigDecimal` | `BigDecimal` |
-| `avg` trên giá trị số | `Double` |
-| `min` hoặc `max` trên một property hợp lệ | Kiểu của property được chọn |
+| `sum(p.total)` where `total` is `BigDecimal` | `BigDecimal` |
+| `avg` over numeric values | `Double` |
+| `min` or `max` on a valid property | Type of the selected property |
 
-Bảng này thuộc ngữ nghĩa JPQL. Query native SQL, aggregation của document store và các API khác có thể trả những kiểu số khác tùy cơ sở dữ liệu, driver và cơ chế mapping.
+This table reflects JPQL semantics. Native SQL queries, document store aggregations, and other APIs may return different numeric types depending on the database, driver, and mapping mechanism.
 
-Không ép mọi kết quả số thành `Long`, cũng không mặc định `SUM` luôn có cùng kiểu với mọi kiểu property số đầu vào. Ví dụ tổng trên một property số nguyên không nhất thiết giữ nguyên kiểu số nguyên nhỏ đó.
+Do not cast every numeric result to `Long`, and do not assume `SUM` always has the exact same type as every input numeric property type. For example, summing an integer property does not necessarily preserve that smaller integer type.
 
-Nếu cần chuyển kiểu, phải kiểm tra miền giá trị, độ chính xác và quy tắc làm tròn. Thay `BigDecimal` bằng `double` chỉ để ép kiểu dễ hơn có thể làm thay đổi hợp đồng số tiền.
+If type conversion is needed, verify value ranges, precision, and rounding rules. Replacing `BigDecimal` with `double` just to make casting easier can alter the monetary contract.
 
-### 4.2. COUNT bằng 0 khác SUM bằng null
+### 4.2. `COUNT` Equal to 0 Differs from `SUM` Equal to `null`
 
-Với một aggregate không có `GROUP BY`:
+For an aggregate without `GROUP BY`:
 
-- `COUNT` trên tập không có dữ liệu phù hợp cho kết quả `0`.
-- `SUM`, `AVG`, `MIN`, `MAX` có thể cho `null` khi không có giá trị đầu vào phù hợp.
-- Các giá trị property `null` không tham gia phép tính aggregate theo ngữ nghĩa JPQL thông thường.
+- `COUNT` over a set with no matching data yields `0`.
+- `SUM`, `AVG`, `MIN`, and `MAX` can yield `null` when there are no matching input values.
+- `null` property values do not participate in aggregate calculations under standard JPQL semantics.
 
-Vì vậy, `Optional<BigDecimal>` là một cách biểu đạt rằng tổng có thể không có giá trị trong ví dụ JPA trên. Một kiểu primitive không biểu diễn được `null`; không nên dùng primitive cho biểu thức có thể trả `null` mà chưa xử lý rõ trường hợp đó.
+Therefore, `Optional<BigDecimal>` is a way to express that the sum may have no value in the JPA example above. A primitive type cannot represent `null`; do not use a primitive for an expression that can return `null` without explicitly handling that case.
 
-### 4.3. Không tự đánh đồng thiếu dữ liệu với số 0
+### 4.3. Do Not Equate Missing Data with 0 by Default
 
-Ứng dụng có thể chọn:
+The application can choose:
 
 ```java
 BigDecimal total = repository
@@ -190,15 +190,15 @@ BigDecimal total = repository
     .orElse(BigDecimal.ZERO);
 ```
 
-Cách này phù hợp khi nghiệp vụ muốn biểu diễn tổng của tập rỗng bằng `0`. Nó cũng làm mất khả năng phân biệt một số tình huống không có giá trị aggregate.
+This approach fits when business logic wants to represent the sum of an empty set as `0`. It also removes the ability to distinguish certain cases where no aggregate value exists.
 
-Chẳng hạn, “không có giao dịch” và “có giao dịch nhưng mọi giá trị total đều null” có thể cùng dẫn tới aggregate `null`. Nếu cần phân biệt, hãy lấy thêm số bản ghi hoặc số giá trị không-null, thay vì chỉ nhìn kết quả `SUM`.
+For instance, "no transactions exist" and "transactions exist but all `total` values are null" can both lead to a `null` aggregate. If distinguishing them is necessary, also retrieve the record count or non-null value count, rather than looking solely at the `SUM` result.
 
-Có thể xử lý giá trị thay thế ngay trong query nếu store hỗ trợ. Khi đó vẫn cần bảo đảm kiểu của biểu thức thay thế tương thích với kiểu kết quả, đặc biệt với số tiền và query native.
+Fallback values can be handled directly in the query if the store supports it. Even then, ensure the fallback expression's type is compatible with the result type, especially for monetary values and native queries.
 
-## 5. Projection interface: một góc nhìn có tên cho dữ liệu đọc
+## 5. Interface Projections: A Named View for Read Data
 
-Giả sử màn hình chỉ cần mã tham chiếu và số tiền:
+Suppose a screen only needs the reference code and amount:
 
 ```java
 import java.math.BigDecimal;
@@ -209,7 +209,7 @@ interface PurchaseAmounts {
 }
 ```
 
-Ví dụ JPA với các alias rõ ràng:
+JPA example with explicit aliases:
 
 ```java
 @Query("""
@@ -222,18 +222,18 @@ List<PurchaseAmounts> findAmountsByStatus(
 );
 ```
 
-Các alias tương ứng với tên property của projection:
+The aliases correspond to the projection's property names:
 
 ```text
 reference -> getReference()
 total     -> getTotal()
 ```
 
-Đây là cách trả một dòng gồm nhiều giá trị có tên, thay vì trả entity đầy đủ hoặc để caller nhớ chỉ số trong một mảng.
+This is a way to return a row of multiple named values, instead of returning the full entity or making callers remember indices in an array.
 
-### 5.1. Closed projection
+### 5.1. Closed Projection
 
-Một interface có các accessor tương ứng với property của domain type có thể là closed projection:
+An interface whose accessors correspond to properties of the domain type can be a closed projection:
 
 ```java
 interface PurchaseSummary {
@@ -243,50 +243,50 @@ interface PurchaseSummary {
 }
 ```
 
-Khai báo derived query minh họa:
+Illustrative derived query declaration:
 
 ```java
 List<PurchaseSummary> findByStatus(PurchaseStatus status);
 ```
 
-Khi module hỗ trợ, metadata của closed projection có thể giúp tối ưu dữ liệu cần chọn. Tuy nhiên, không coi đó là bảo đảm rằng mọi query chỉ đọc đúng các cột nhìn thấy trên interface.
+When supported by the module, closed projection metadata can help optimize which data is selected. However, do not treat this as a guarantee that every query reads only the exact columns visible on the interface.
 
-Query khai báo sẵn, nested projection, quan hệ và implementation của store đều ảnh hưởng đến việc có tải entity hoặc dữ liệu bổ sung hay không. Với nested projection trong một số đường query, một quan hệ có thể được join hoặc materialize rộng hơn điều người đọc interface hình dung.
+Explicitly declared queries, nested projections, relationships, and store implementations all affect whether entities or extra data are loaded. With nested projections in some query paths, a relationship may be joined or materialized more broadly than someone reading the interface might imagine.
 
-### 5.2. Open projection
+### 5.2. Open Projection
 
-Một projection có accessor được tính bằng biểu thức, chẳng hạn SpEL trong cơ chế projection của Spring Data, không còn đơn giản chỉ là danh sách property cần chọn.
+A projection with an accessor computed via an expression, such as SpEL in Spring Data's projection mechanism, is no longer simply a list of properties to select.
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ```java
 @Value("#{target.reference + ' / ' + target.currency}")
 String getLabel();
 ```
 
-Đây là accessor trong một projection dùng `org.springframework.beans.factory.annotation.Value`, không phải một method repository độc lập. Biểu thức cần dữ liệu từ target nên không có cùng giả định tối ưu truy vấn như closed projection.
+This is an accessor inside a projection using `org.springframework.beans.factory.annotation.Value`, not a standalone repository method. The expression requires data from the target, so it does not share the same query-optimization assumptions as a closed projection.
 
-Không suy một interface chỉ có một accessor `getLabel()` nghĩa là store chỉ cần đọc đúng một trường. Việc tính toán tại projection cũng khác với chọn một biểu thức đã được database tính ngay trong query.
+Do not assume that an interface with only a `getLabel()` accessor means the store only needs to read a single field. Computing at the projection level also differs from selecting an expression already computed by the database directly in the query.
 
-### 5.3. Projection không đồng nghĩa chắc chắn không có entity bên trong
+### 5.3. A Projection Does Not Guarantee No Entity Exists Internally
 
-Caller nhận một interface projection không có nghĩa implementation chưa từng tạo hoặc sử dụng entity. Một projection có thể được dựng từ tuple các giá trị, hoặc bọc một target khác, tùy query và store.
+The caller receiving an interface projection does not mean the implementation never created or used an entity. A projection can be built from a value tuple, or wrap another target, depending on the query and store.
 
-Cần phân biệt:
+Distinguish between:
 
 ```text
-Kiểu dữ liệu public trả cho caller
-và
-Dữ liệu được tải, ánh xạ hoặc quản lý bên trong
+The public data type returned to the caller
+and
+The data loaded, mapped, or managed internally
 ```
 
-Nếu mục tiêu là giảm dữ liệu tải, phải xem query thực tế và cách module xử lý projection. Chỉ nhìn return type chưa đủ để kết luận về số cột, số query hay trạng thái managed của dữ liệu nội bộ.
+If the goal is to reduce loaded data, inspect the actual query and how the module handles projections. Looking only at the return type is insufficient to conclude column counts, query counts, or the managed state of internal data.
 
-## 6. DTO projection: biểu diễn kết quả bằng một kiểu dữ liệu riêng
+## 6. DTO Projections: Representing Results with a Dedicated Data Type
 
-DTO hữu ích khi muốn một hợp đồng dữ liệu cụ thể, có constructor và không phụ thuộc caller vào entity.
+A DTO is useful when you want a concrete data contract with a constructor and without coupling callers to the entity.
 
-Ví dụ record dùng Java 17 trở lên:
+Record example using Java 17 or higher:
 
 ```java
 package com.example.reporting;
@@ -301,7 +301,7 @@ public record PurchaseRow(
 }
 ```
 
-Với JPA, có thể dùng constructor expression tường minh:
+With JPA, an explicit constructor expression can be used:
 
 ```java
 @Query("""
@@ -316,49 +316,49 @@ List<PurchaseRow> findRowsByStatus(
 );
 ```
 
-Ví dụ giả định repository đã import `com.example.reporting.PurchaseRow`, `java.util.List` và các annotation query. JPQL cần tên lớp đầy đủ trong constructor expression; thứ tự và kiểu đối số phải phù hợp với constructor.
+The example assumes the repository has imported `com.example.reporting.PurchaseRow`, `java.util.List`, and the query annotations. JPQL requires the fully qualified class name in a constructor expression; argument order and types must match the constructor.
 
-### 6.1. Constructor expression khác alias của interface projection
+### 6.1. Constructor Expressions Differ from Interface Projection Aliases
 
-Trong ví dụ interface trước đó, query dùng:
+In the earlier interface example, the query used:
 
 ```text
 p.reference as reference
 p.total as total
 ```
 
-để biểu diễn tên các giá trị cho accessor. Trong constructor expression JPQL, dữ liệu được truyền theo các đối số constructor:
+to name the values for accessors. In a JPQL constructor expression, data is passed positionally as constructor arguments:
 
 ```text
 new PurchaseRow(p.id, p.reference, p.total)
 ```
 
-Không sao chép các alias `as reference` hoặc `as total` vào bên trong danh sách đối số của constructor expression như một quy tắc chung. Hai cơ chế có cách ánh xạ khác nhau.
+Do not copy aliases like `as reference` or `as total` inside the constructor expression argument list as a general rule. The two mechanisms map differently.
 
-Một số module và phiên bản có thể hỗ trợ DTO projection từ derived query hoặc viết lại query. Bài dùng constructor expression tường minh để chỉ rõ phần chọn dữ liệu; không giả định mọi store tự thực hiện cùng một phép viết lại.
+Some modules and versions may support DTO projections from derived queries or query rewriting. This lesson uses an explicit constructor expression to make the selection clear; do not assume every store performs the same rewrite automatically.
 
-### 6.2. DTO không tự có vòng đời entity
+### 6.2. DTOs Do Not Inherently Have an Entity Lifecycle
 
-`PurchaseRow` không phải `Purchase` được đổi tên. Nó không tự trở thành entity managed chỉ vì có component `id`.
+`PurchaseRow` is not a renamed `Purchase`. It does not become a managed entity merely because it has an `id` component.
 
-Các hệ quả thực tế:
+Practical consequences:
 
-- Với DTO mutable, đổi dữ liệu không đồng nghĩa thay đổi được tự ghi xuống store.
-- Repository `save` cho entity `Purchase` không tự nhận một DTO bất kỳ làm đối tượng thay thế.
-- Callback hoặc auditing của entity không tự chạy chỉ vì tạo một dòng báo cáo.
-- Nếu DTO cần dữ liệu mà query không cung cấp hoặc constructor không nhận được, việc ánh xạ có thể thất bại.
+- With a mutable DTO, changing data does not mean changes are automatically written to the store.
+- A repository `save` for entity `Purchase` does not accept an arbitrary DTO as a substitute.
+- Entity callbacks or auditing do not run just because a report row was created.
+- If the DTO needs data the query does not supply or the constructor cannot accept, mapping can fail.
 
-Một DTO vẫn có thể chứa entity nếu chính query chọn và truyền entity vào constructor. Vì vậy, muốn một kết quả hoàn toàn bằng giá trị đọc, cần xem cả cấu trúc DTO lẫn các biểu thức query chọn, không chỉ xem annotation của lớp DTO.
+A DTO can still contain an entity if the query itself selects and passes the entity into the constructor. Therefore, to obtain a result composed purely of read values, check both the DTO structure and the query selection expressions, not just annotations on the DTO class.
 
-## 7. Dynamic projection: chọn dạng kết quả ở từng lời gọi
+## 7. Dynamic Projections: Choosing the Result Shape Per Call
 
-Trong phạm vi module hỗ trợ, repository có thể khai báo:
+Where supported by the module, a repository can declare:
 
 ```java
 <T> List<T> findByStatus(PurchaseStatus status, Class<T> type);
 ```
 
-Caller chọn dạng dữ liệu:
+The caller chooses the data shape:
 
 ```java
 List<PurchaseSummary> summaries = repository.findByStatus(
@@ -372,17 +372,17 @@ List<Purchase> entities = repository.findByStatus(
 );
 ```
 
-Đây là cùng một dạng điều kiện nhưng hai kiểu phần tử được yêu cầu. Truyền `Purchase.class` có thể yêu cầu kết quả entity; truyền một projection hợp lệ yêu cầu dạng projection tương ứng.
+This is the same condition shape with two requested element types. Passing `Purchase.class` can request entity results; passing a valid projection requests the corresponding projection shape.
 
-`Class<T>` được nhận diện là tham số dynamic projection khi đáp ứng các quy tắc metadata của Spring Data. Nó không mặc định là một giá trị cần bind vào điều kiện truy vấn. Ngược lại, không phải mọi tham số `Class` xuất hiện trong mọi method đều mang vai trò projection.
+`Class<T>` is recognized as a dynamic projection parameter when it meets Spring Data's metadata rules. It is not treated by default as a value to bind into a query predicate. Conversely, not every `Class` parameter appearing in any method serves a projection role.
 
-Dynamic projection không có nghĩa caller có thể truyền tùy ý một lớp không liên quan rồi framework tự tìm cách tạo nó. Constructor, accessor, property và query vẫn phải phù hợp với cơ chế của store.
+Dynamic projection does not mean the caller can pass any unrelated class and the framework will figure out how to construct it. Constructors, accessors, properties, and the query must still align with the store's mechanism.
 
-Đặc biệt, việc truyền `String.class` không phải một ngôn ngữ chọn property: framework không thể biết caller muốn `reference`, `currency` hay chuỗi nào khác chỉ từ lớp `String`.
+In particular, passing `String.class` is not a property-selection language: the framework cannot know whether the caller wants `reference`, `currency`, or another string solely from the `String` class.
 
-## 8. Báo cáo theo nhóm: mỗi dòng kết quả không phải một entity
+## 8. Grouped Reports: Each Result Row Is Not an Entity
 
-Một báo cáo tổng hợp theo trạng thái có thể trả những dòng không tương ứng một-một với `Purchase`.
+An aggregated report by status can return rows that do not correspond one-to-one with `Purchase`.
 
 Projection:
 
@@ -394,7 +394,7 @@ interface PurchaseStatusReport {
 }
 ```
 
-Query JPA:
+JPA query:
 
 ```java
 @Query("""
@@ -410,91 +410,91 @@ List<PurchaseStatusReport> summarizeByStatus(
 );
 ```
 
-Mỗi dòng đại diện cho **một nhóm trạng thái** trong đơn vị tiền tệ được chọn. Không cần gán một định danh entity giả cho dòng báo cáo chỉ để trả nó qua repository.
+Each row represents **one status group** in the selected currency. There is no need to assign a synthetic entity identifier to a report row just to return it through a repository.
 
-### 8.1. COUNT trên nhóm khác tổng số nhóm
+### 8.1. `COUNT` per Group Differs from Total Number of Groups
 
-`count(p)` trong một dòng báo cáo đếm số `Purchase` của nhóm đó. Nó không đếm số dòng báo cáo.
+`count(p)` in a report row counts the number of `Purchase` instances in that group. It does not count the number of report rows.
 
-Nếu kết quả có hai nhóm `NEW` và `PAID`, tổng số dòng báo cáo là hai, dù các nhóm chứa hàng nghìn giao dịch.
+If the result has two groups `NEW` and `PAID`, the total number of report rows is two, even if the groups contain thousands of transactions.
 
-Khi phân trang báo cáo nhóm, metadata tổng số phần tử cần nói về số nhóm phù hợp. Một count query đếm toàn bộ giao dịch có thể tạo metadata sai cho trang báo cáo. Không giả định framework luôn tự sinh count query đúng cho mọi query nhóm phức tạp.
+When paginating a grouped report, total-element metadata needs to refer to the number of matching groups. A count query counting all transactions can produce wrong metadata for the report page. Do not assume the framework always generates a correct count query automatically for every complex grouped query.
 
-### 8.2. GROUP BY có thể làm thay đổi số dòng
+### 8.2. `GROUP BY` Can Change the Row Count
 
-Một aggregate toàn bộ không có `GROUP BY` như `count(p)` cho một giá trị, kể cả khi giá trị đó là `0`.
+An ungrouped aggregate without `GROUP BY`, such as `count(p)`, produces one value, even when that value is `0`.
 
-Với `GROUP BY`, mỗi nhóm có dữ liệu tạo một dòng. Nếu không có dữ liệu phù hợp thì có thể không có nhóm nào, do đó collection báo cáo rỗng. Không có quy tắc tự tạo một dòng `count = 0` cho mọi enum trạng thái.
+With `GROUP BY`, each group with data produces one row. If there is no matching data, there may be zero groups, resulting in an empty report collection. There is no rule that automatically generates a `count = 0` row for every status enum value.
 
-Nếu màn hình cần hiển thị đủ tất cả trạng thái dù không có giao dịch, phải thiết kế query hoặc bước bổ sung dữ liệu phù hợp. Kiểu projection không tự tạo các nhóm còn thiếu.
+If a screen must display all statuses even with no transactions, design the query or an appropriate data-enrichment step. The projection type does not create missing groups on its own.
 
-### 8.3. COUNT entity và COUNT property không giống nhau
+### 8.3. `COUNT` of Entity vs. `COUNT` of Property Are Not Identical
 
-Trong JPQL, `count(p)` đếm các entity phù hợp; `count(p.total)` chỉ đếm các giá trị `total` không-null.
+In JPQL, `count(p)` counts matching entities; `count(p.total)` counts only non-null `total` values.
 
-Một nhóm có ba giao dịch nhưng chỉ hai giao dịch có `total` sẽ có hai con số này khác nhau. Alias và tên accessor nên mô tả đúng loại số lượng đang trả, chẳng hạn `purchaseCount` khác `totalValueCount`.
+A group with three transactions where only two have a `total` will yield different numbers for those two counts. Aliases and accessor names should accurately describe the type of count being returned, such as `purchaseCount` versus `totalValueCount`.
 
-## 9. Số lượng kết quả và nullability là hợp đồng riêng
+## 9. Result Cardinality and Nullability Are Separate Contracts
 
-| Kiểu khai báo | Khi không có kết quả | Khi có nhiều kết quả |
+| Declared type | When no results exist | When multiple results exist |
 | --- | --- | --- |
-| `T` cho kết quả đơn | Phụ thuộc hợp đồng nullability và cơ chế repository | Thường báo lỗi nếu vượt số lượng cho phép |
-| `Optional<T>` | `Optional.empty()` | Thường báo lỗi nếu vượt số lượng cho phép |
-| `List<T>` | Collection rỗng theo hợp đồng collection của repository | Chứa các phần tử kết quả |
-| Primitive như `long` | Cần query tạo được giá trị hợp lệ, chẳng hạn count bằng `0` | Không dùng để biểu diễn nhiều dòng |
+| `T` for single result | Depends on nullability contract and repository mechanism | Usually throws an error if exceeding the allowed count |
+| `Optional<T>` | `Optional.empty()` | Usually throws an error if exceeding the allowed count |
+| `List<T>` | Empty collection per repository collection contract | Contains the result elements |
+| Primitive such as `long` | Requires a query producing a valid value, such as count `0` | Not used to represent multiple rows |
 
-Bảng không thay thế ngữ nghĩa query. Một query chọn `SUM` có thể có một dòng nhưng giá trị trong dòng là `null`; một query chọn property có thể không có dòng nào; một query nhóm có thể có nhiều dòng.
+This table does not replace query semantics. A query selecting `SUM` may have one row whose value is `null`; a query selecting a property may have zero rows; a grouped query may have multiple rows.
 
-### 9.1. Optional không che lỗi quá nhiều dòng
+### 9.1. `Optional` Does Not Mask Too-Many-Rows Errors
 
-Nếu một query scalar hoặc projection có thể trả nhiều dòng, đổi return type thành `Optional` không làm nó tự chọn dòng đầu tiên.
+If a scalar or projection query can return multiple rows, changing the return type to `Optional` does not make it automatically pick the first row.
 
-Nếu cần nhiều kết quả, dùng collection hoặc wrapper nhiều phần tử được hỗ trợ. Nếu thật sự cần một kết quả đầu tiên, phải thể hiện giới hạn và thứ tự theo cơ chế thích hợp, hoặc bảo đảm điều kiện là duy nhất trong dữ liệu.
+If multiple results are needed, use a supported collection or multi-element wrapper. If strictly the first result is genuinely needed, express a limit and ordering through an appropriate mechanism, or ensure the condition is unique in the data.
 
-Không dựa vào việc nhiều bản ghi tình cờ có cùng giá trị scalar để coi query là duy nhất. Cần thiết kế rõ query và ràng buộc dữ liệu phù hợp với hợp đồng một kết quả.
+Do not rely on multiple records happening to share the same scalar value to treat a query as unique. Explicitly design the query and data constraints to fit a single-result contract.
 
-### 9.2. Không có dòng và giá trị null có thể bị gộp lại
+### 9.2. No Row and a `null` Value Can Collapse Together
 
-Với query lấy `reference` theo định danh:
+For a query fetching `reference` by identifier:
 
 ```text
-Không có Purchase phù hợp             -> không có reference
-Có Purchase nhưng reference là null   -> cũng không có giá trị reference
+No matching Purchase exists            -> no reference
+Purchase exists, but reference is null -> also no reference value
 ```
 
-Một kết quả `Optional<String>` có thể không giữ đủ thông tin để phân biệt hai trường hợp này.
+An `Optional<String>` result may not retain enough information to distinguish these two cases.
 
-Nếu cần phân biệt, hãy chọn thêm định danh không-null cùng giá trị nullable trong một projection hoặc DTO. Khi đó caller có thể giữ thông tin rằng dòng thực sự tồn tại, dù một property của dòng chưa có giá trị.
+If distinguishing them is necessary, also select the non-null identifier alongside the nullable value in a projection or DTO. Then the caller can preserve the fact that the row actually exists, even if one property of the row has no value yet.
 
-### 9.3. Collection không-null không làm mọi property thành không-null
+### 9.3. A Non-Null Collection Does Not Make Every Property Non-Null
 
-Một repository trả `List<PurchaseAmounts>` rỗng khi không có dữ liệu không có nghĩa `getTotal()` của từng phần tử luôn khác `null`.
+A repository returning an empty `List<PurchaseAmounts>` when no data exists does not mean `getTotal()` on each element is always non-`null`.
 
-Tương tự, collection không-null và từng giá trị được chọn không-null là hai hợp đồng khác nhau. Dùng kiểu boxed hoặc wrapper nullable phù hợp cho dữ liệu có thể thiếu, đồng thời xác định nullability của accessor và DTO constructor.
+Similarly, a non-null collection and each selected value being non-null are two different contracts. Use boxed types or appropriate nullable wrappers for data that can be missing, and clarify the nullability of accessors and DTO constructors.
 
-Các quy ước annotation về nullability phụ thuộc phiên bản và cấu hình package. Không kết luận mọi method trả `T` đều được phép trả `null` chỉ vì không dùng `Optional`.
+Nullability annotation conventions depend on the version and package configuration. Do not conclude every method returning `T` is permitted to return `null` just because it does not use `Optional`.
 
-## 10. Object[], tuple và Map: kết quả thô cần hợp đồng rõ
+## 10. `Object[]`, Tuples, and `Map`: Raw Results Need Clear Contracts
 
-Một số query và adapter store có thể trả nhiều giá trị dưới dạng mảng, tuple hoặc map. Đây không phải một kiểu kết quả đa cột mặc định áp dụng giống nhau cho mọi module Commons.
+Some queries and store adapters can return multiple values as arrays, tuples, or maps. This is not a uniform default multi-column result type applying identically across every Commons module.
 
-Những điểm cần xác định gồm:
+Details to determine include:
 
-| Dạng kết quả | Điều caller phải biết |
+| Result form | What the caller must know |
 | --- | --- |
-| `Object[]` | Thứ tự từng biểu thức và kiểu thực tế của mỗi vị trí |
-| Tuple | API tuple, alias và khả năng hỗ trợ của provider |
-| Map | Quy tắc tên khóa, alias và kiểu giá trị do adapter trả |
+| `Object[]` | Order of each expression and actual runtime type at each position |
+| Tuple | Tuple API, aliases, and provider support |
+| Map | Key naming rules, aliases, and value types returned by the adapter |
 
-Ví dụ, đổi thứ tự biểu thức chọn trong query có thể làm đoạn code đọc `row[0]` sai nghĩa dù code vẫn biên dịch. Query native còn có thể trả kiểu số khác với dự kiến của một phép cast trực tiếp.
+For example, reordering selected expressions in a query can silently break code reading `row[0]` semantically even though the code still compiles. Native queries may also return numeric types different from what a direct cast expects.
 
-Khi kết quả được dùng ổn định bởi nhiều nơi, interface projection hoặc DTO có tên thường giúp thể hiện hợp đồng rõ hơn. Nếu dùng kết quả thô cho báo cáo linh hoạt, vẫn cần ghi rõ alias, kiểu số, nullability và thứ tự; không chuyển trách nhiệm mapping sang caller mà bỏ mất hợp đồng đó.
+When results are consumed steadily by multiple callers, named interface projections or DTOs usually express the contract more clearly. If using raw results for flexible reports, still document aliases, numeric types, nullability, and order; do not push mapping responsibility to callers while losing that contract.
 
-## 11. Số dòng bị tác động và void không phải query SELECT thông thường
+## 11. Affected Row Counts and `void` Are Not Regular `SELECT` Queries
 
-Kết quả không có entity còn có thể đến từ thao tác thay đổi dữ liệu.
+Non-entity results can also come from data-modifying operations.
 
-Ví dụ riêng cho JPA:
+JPA-specific example:
 
 ```java
 @Modifying
@@ -509,36 +509,36 @@ int changeStatus(
 );
 ```
 
-Đoạn này dùng `org.springframework.data.jpa.repository.Modifying` và các annotation query của JPA. Operation cần chạy trong transaction phù hợp, thường được tổ chức ở service hoặc cấu hình transaction tương ứng.
+This snippet uses `org.springframework.data.jpa.repository.Modifying` and JPA query annotations. The operation must run inside an appropriate transaction, typically arranged at the service or corresponding transaction configuration.
 
-Giá trị `int` biểu diễn số lượng bị tác động theo hợp đồng update của API, không phải một scalar được chọn từ `SELECT`, cũng không phải danh sách entity đã đổi trạng thái.
+The `int` value represents the affected count per the update API's contract, not a scalar selected from a `SELECT`, nor a list of entities whose status changed.
 
-JPA bulk update có ngữ nghĩa khác với tải từng entity rồi gọi setter. Trạng thái entity đã có trong persistence context và các callback/auditing theo vòng đời từng entity cần được xem xét riêng; một con số trả về không chứng minh những cơ chế đó đã được chạy theo cách của thao tác từng entity.
+JPA bulk updates have different semantics from loading each entity and calling a setter. Entity state already in the persistence context and per-entity lifecycle callbacks/auditing must be considered separately; a returned number does not prove those mechanisms ran as they would for single-entity operations.
 
-Một method `void` có thể phù hợp khi thao tác cho phép bỏ qua kết quả. Nó không tự biến một query đọc nhiều cột thành một operation hợp lệ chỉ bằng cách che return type. Cần chọn đúng loại operation, annotation và contract mà module hỗ trợ.
+A `void` method can be appropriate when an operation allows discarding the result. It does not turn a multi-column read query into a valid operation merely by hiding the return type. Choose the exact operation type, annotations, and contract supported by the module.
 
-## 12. Kết hợp với collection, phân trang và luồng
+## 12. Combining with Collections, Pagination, and Streams
 
-Sau khi chọn kiểu phần tử, chọn wrapper theo nhu cầu truy cập dữ liệu:
+After choosing the element type, choose the wrapper based on data-access needs:
 
-| Nhu cầu | Dạng kết quả cần cân nhắc |
+| Need | Result shape to consider |
 | --- | --- |
-| Một giá trị tổng hợp | Scalar hoặc wrapper tùy khả năng null |
-| Tối đa một dòng dữ liệu đọc | `Optional<Projection>` hoặc `Optional<DTO>` |
-| Danh sách dữ liệu đọc | `List<Projection>` hoặc `List<DTO>` |
-| Trang có tổng số phần tử | `Page<Projection>` hoặc `Page<DTO>` |
-| Chỉ cần biết còn phần tiếp theo | `Slice` trong phạm vi store hỗ trợ |
-| Xử lý theo luồng | Kiểu stream/reactive mà store hỗ trợ |
+| One aggregated value | Scalar or wrapper depending on nullability |
+| At most one read row | `Optional<Projection>` or `Optional<DTO>` |
+| List of read data | `List<Projection>` or `List<DTO>` |
+| Page with total element count | `Page<Projection>` or `Page<DTO>` |
+| Only need to know if a next chunk exists | `Slice` within the store's supported scope |
+| Stream-based processing | Stream/reactive type supported by the store |
 
-Một query projection trả `Page` vẫn cần metadata phân trang đúng. Query đếm bổ sung có thể cần thiết, nhưng không phải mọi lời gọi đều buộc chạy đúng hai query; hạ tầng có thể suy ra tổng trong những trường hợp hợp lệ.
+A projection query returning `Page` still needs accurate pagination metadata. An extra count query may be required, though not every call must execute exactly two queries; the infrastructure can infer totals in valid cases.
 
-Một projection nhỏ không làm cho `List` tự phân trang. Ngược lại, đổi sang stream không tự biến một query thành không dùng tài nguyên: một stream gắn với tài nguyên store có thể cần transaction và phải được đóng đúng vòng đời.
+A small projection does not make `List` paginate automatically. Conversely, switching to a stream does not make a query resource-free: a stream tied to store resources may require a transaction and must be closed according to its lifecycle.
 
-Với repository reactive, cần dùng wrapper và kiểu kết quả được module reactive hỗ trợ. Không bọc một API đồng bộ tùy ý rồi coi đó là khả năng reactive của store, cũng không suy tất cả các tổ hợp như `Page`, projection và publisher đều được hỗ trợ như nhau.
+With reactive repositories, use wrappers and result types supported by the reactive module. Do not wrap a synchronous API arbitrarily and treat it as reactive store capability, nor assume all combinations like `Page`, projections, and publishers are supported identically.
 
-## 13. Bộ dữ liệu thực hành để phân biệt các trường hợp
+## 13. Practice Dataset to Distinguish Cases
 
-Giả sử có dữ liệu:
+Suppose the data contains:
 
 | `id` | `reference` | `customerId` | `status` | `total` | `currency` |
 | --- | --- | --- | --- | --- | --- |
@@ -547,95 +547,95 @@ Giả sử có dữ liệu:
 | 3 | `P-003` | 7 | `NEW` | `null` | `VND` |
 | 4 | `P-004` | 7 | `PAID` | 9.00 | `USD` |
 
-Các giá trị số tiền được hiểu theo kiểu thập phân của mô hình. Khi tạo dữ liệu bằng Java, có thể dùng chuỗi thập phân như `new BigDecimal("100.00")` để thể hiện giá trị mong muốn.
+Monetary amounts follow the model's decimal type. When creating data in Java, decimal strings such as `new BigDecimal("100.00")` can be used to express the intended values.
 
-### 13.1. Scalar và tính tồn tại
+### 13.1. Scalars and Existence
 
-| Lời gọi | Kết quả cần kiểm chứng |
+| Call | Result to verify |
 | --- | --- |
 | `countByStatus(PAID)` | `3` |
 | `existsByCustomerIdAndStatus(7L, CANCELLED)` | `false` |
-| `findReferenceByPurchaseId(1L)` | Có giá trị `P-001` |
-| `findReferenceByPurchaseId(999L)` | Rỗng |
+| `findReferenceByPurchaseId(1L)` | Present with value `P-001` |
+| `findReferenceByPurchaseId(999L)` | Empty |
 
-Trong bảng, `PAID` và `CANCELLED` là cách viết ngắn của các hằng `PurchaseStatus` tương ứng.
+In the table, `PAID` and `CANCELLED` are shorthand for the corresponding `PurchaseStatus` enum constants.
 
-### 13.2. Tổng tiền và giá trị thiếu
+### 13.2. Total Amount and Missing Values
 
-| Điều kiện tính tổng | Kết quả query SUM |
+| Sum criteria | SUM query result |
 | --- | --- |
 | `PAID`, `VND` | 350.00 |
 | `PAID`, `USD` | 9.00 |
-| `NEW`, `VND` | `null` vì không có giá trị total không-null |
-| `CANCELLED`, `VND` | `null` vì không có dữ liệu phù hợp |
+| `NEW`, `VND` | `null` because there are no non-null total values |
+| `CANCELLED`, `VND` | `null` because there is no matching data |
 
-Với return type `Optional<BigDecimal>`, hai dòng cuối có thể cùng được biểu diễn bằng `Optional.empty()`. Nếu nghiệp vụ cần phân biệt chúng, kết quả SUM đơn lẻ chưa đủ.
+With a return type of `Optional<BigDecimal>`, the last two rows can both be represented by `Optional.empty()`. If business logic needs to distinguish them, a single SUM result is insufficient.
 
-Không cộng 350.00 VND với 9.00 USD chỉ vì cả hai đều là `BigDecimal`. Query phải giữ đúng phạm vi đơn vị tiền tệ, hoặc sử dụng một quy tắc quy đổi được thiết kế riêng.
+Do not add 350.00 VND and 9.00 USD just because both are `BigDecimal`. The query must enforce currency scope, or use a specifically designed conversion rule.
 
-### 13.3. Projection báo cáo
+### 13.3. Report Projection
 
-`summarizeByStatus("VND")` có hai nhóm:
+`summarizeByStatus("VND")` has two groups:
 
 | `status` | `purchaseCount` | `grossTotal` |
 | --- | --- | --- |
 | `NEW` | 1 | `null` |
 | `PAID` | 2 | 350.00 |
 
-Không có nhóm `CANCELLED` tự động với số lượng bằng không. Trong nhóm `NEW`, `count(p)` là 1 nhưng `count(p.total)` sẽ là 0.
+There is no automatic `CANCELLED` group with count zero. In the `NEW` group, `count(p)` is 1 whereas `count(p.total)` will be 0.
 
-Các bảng trên mô tả tập kết quả mong đợi, không bảo đảm thứ tự khi query không có `ORDER BY`. Đây là kịch bản thiết kế thực hành, không phải kết quả của một bộ test đã được chạy trong bài.
+The tables above describe expected result sets and do not guarantee order when the query lacks `ORDER BY`. This is a practical design scenario, not the output of a test suite executed inside this lesson.
 
-## 14. Chẩn đoán lỗi theo hợp đồng kết quả
+## 14. Diagnosing Errors by Result Contract
 
-Khi một method trả scalar hoặc projection thất bại, cần kiểm tra cả query và return type thay vì chỉ thay một kiểu Java cho đến khi hết lỗi.
+When a method returning a scalar or projection fails, inspect both the query and the return type instead of blindly swapping Java types until the error disappears.
 
-| Dấu hiệu | Điều cần đối chiếu |
+| Symptom | What to verify |
 | --- | --- |
-| Query chọn entity nhưng method mong `String` | Biểu thức SELECT có thật sự chọn property scalar không |
-| Accessor projection không có giá trị mong đợi | Tên alias, property và cách module tạo projection |
-| Không tạo được DTO | Tên lớp, constructor, thứ tự và kiểu đối số |
-| Không chuyển được kiểu số | Kiểu aggregate/native result thực tế và kiểu khai báo |
-| Primitive không nhận được kết quả | Biểu thức có thể trả null hay không |
-| Lỗi nhiều kết quả cho method đơn | Điều kiện, GROUP BY, tính duy nhất và giới hạn |
-| Page báo tổng không đúng | Count query đang đếm entity, giá trị distinct hay nhóm |
-| Projection nhỏ nhưng truy cập store vẫn nhiều | Query thực tế, nested projection và cách tải dữ liệu |
+| Query selects entity yet method expects `String` | Does the SELECT expression actually pick the scalar property? |
+| Projection accessor lacks expected value | Alias names, property names, and how the module builds projections |
+| Cannot instantiate DTO | Class name, constructor, argument order, and types |
+| Cannot convert numeric type | Actual aggregate/native result type vs. declared type |
+| Primitive receives no result | Can the expression return null? |
+| Multiple-result error on a single method | Criteria, GROUP BY, uniqueness, and limit |
+| Page reports wrong total | Is the count query counting entities, distinct values, or groups? |
+| Small projection yet store access remains heavy | Actual query, nested projections, and data-loading strategy |
 
-Một trình tự đọc hữu ích:
+A useful reading sequence:
 
-1. Xác định chính xác những biểu thức được query chọn.
-2. Xác định có bao nhiêu dòng và mỗi dòng có bao nhiêu giá trị.
-3. Xác định kiểu runtime và khả năng null của từng giá trị.
-4. Đối chiếu với scalar, accessor hoặc constructor được khai báo.
-5. Đối chiếu wrapper một/nhiều kết quả cùng quy tắc của module store.
+1. Identify the exact expressions selected by the query.
+2. Identify how many rows exist and how many values each row holds.
+3. Identify the runtime type and nullability of each value.
+4. Match against the declared scalar, accessor, or constructor.
+5. Match against the single/multi-result wrapper and the store module's rules.
 
-Nếu dùng query native, cần kiểm tra alias và kiểu do driver/provider trả về. Không dùng quy tắc kiểu của JPQL làm bằng chứng rằng một giá trị native chắc chắn có cùng lớp Java.
+If using native queries, verify aliases and types returned by the driver/provider. Do not use JPQL type rules as proof that a native value is guaranteed to have the same Java class.
 
-## 15. Chọn hợp đồng theo mục đích sử dụng
+## 15. Choosing a Contract by Purpose
 
-| Mục đích | Lựa chọn thường phù hợp |
+| Purpose | Typically suitable choice |
 | --- | --- |
-| Chỉ cần số lượng | Query count trả scalar số |
-| Chỉ cần biết có dữ liệu hay không | Query exists trả boolean |
-| Chỉ cần một property | Query chọn scalar rõ ràng |
-| Màn hình danh sách với vài trường | Closed projection hoặc DTO theo khả năng store |
-| Kết quả đọc cần cấu trúc ổn định | DTO có constructor phù hợp |
-| Báo cáo nhiều aggregate và khóa nhóm | Projection/DTO có tên từng giá trị |
-| Cần làm việc với trạng thái và vòng đời entity | Trả entity trong phạm vi nghiệp vụ và store phù hợp |
+| Only need count | Count query returning numeric scalar |
+| Only need to know if data exists | Exists query returning boolean |
+| Only need one property | Query explicitly selecting a scalar |
+| List screen with a few fields | Closed projection or DTO per store capabilities |
+| Read result needing a stable structure | DTO with an appropriate constructor |
+| Report with multiple aggregates and group keys | Projection/DTO naming each value |
+| Need to work with entity state and lifecycle | Return entity within appropriate business scope and store |
 
-Không chọn một projection chỉ vì nó trông nhẹ hơn trên chữ ký, rồi mặc định đã đạt mục tiêu hiệu năng. Cũng không tải entity chỉ để lấy một số lượng nếu store có query aggregate phù hợp.
+Do not pick a projection solely because it looks lighter in the signature and assume performance goals are met. Likewise, do not load entities just to obtain a count if the store supports an appropriate aggregate query.
 
-Với truy vấn phức tạp, có thể cần query khai báo hoặc custom repository fragment. Các abstraction như Query by Example giúp biểu diễn một số loại điều kiện trong phạm vi hỗ trợ, nhưng không tự cung cấp ngôn ngữ SELECT hay GROUP BY tổng quát cho mọi store.
+For complex queries, a declared query or custom repository fragment may be needed. Abstractions like Query by Example help express certain criteria within supported limits, but do not provide a general-purpose SELECT or GROUP BY language for every store.
 
-## 16. Tự kiểm tra mức độ hiểu
+## 16. Self-Check Questions
 
-1. `List<String>` khác `Optional<String>` ở số lượng như thế nào, và query phải chọn dữ liệu gì để có scalar chuỗi?
-2. Vì sao `findReferenceByStatus` không tự bảo đảm chọn property `reference` trong mọi module Commons?
-3. Trong JPQL, COUNT trên tập rỗng khác SUM trên tập không có giá trị đầu vào ra sao?
-4. Khi nào `Optional<BigDecimal>` làm mất khả năng phân biệt hai tình huống nghiệp vụ?
-5. Alias của interface projection khác đối số constructor DTO ở điểm nào?
-6. Vì sao một interface projection không chứng minh rằng entity chưa từng được tải?
-7. Số giao dịch trong nhóm khác số dòng báo cáo như thế nào khi phân trang?
-8. Điều gì cần kiểm tra lại khi chuyển một query từ JPQL sang native SQL hoặc sang store khác?
+1. How does `List<String>` differ from `Optional<String>` in cardinality, and what must the query select to yield a string scalar?
+2. Why does `findReferenceByStatus` not automatically guarantee selecting the `reference` property across every Commons module?
+3. In JPQL, how does `COUNT` over an empty set differ from `SUM` over a set with no input values?
+4. When does `Optional<BigDecimal>` lose the ability to distinguish two business situations?
+5. How do interface projection aliases differ from DTO constructor arguments?
+6. Why does an interface projection not prove that an entity was never loaded?
+7. How does the transaction count within a group differ from the report row count when paginating?
+8. What must be re-verified when migrating a query from JPQL to native SQL or to another store?
 
-Một hợp đồng kết quả rõ ràng phải nối được **biểu thức dữ liệu được chọn**, **kiểu của một phần tử**, **số lượng kết quả** và **cách xử lý giá trị thiếu**. Khi bốn phần này khớp nhau, repository có thể phục vụ scalar, projection và báo cáo mà không cần trả entity cho mọi nhu cầu đọc.
+A clear result contract must connect the **selected data expression**, the **type of a single element**, the **result cardinality**, and **missing-value handling**. When these four parts align, repositories can serve scalars, projections, and reports without returning entities for every read need.

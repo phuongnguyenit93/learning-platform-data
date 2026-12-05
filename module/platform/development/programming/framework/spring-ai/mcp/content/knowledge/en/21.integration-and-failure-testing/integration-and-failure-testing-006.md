@@ -1,78 +1,78 @@
-# Tiêm lỗi arguments sai kiểu, thiếu trường và tool không tồn tại
+# Injecting Wrong-Type Arguments, Missing Fields, and Non-Existent Tools
 
-> **Chương:** Kiểm thử tích hợp và các tình huống lỗi  
+> **Chapter:** Integration Testing and Failure Scenarios  
 > **Module:** SPRING_AI_MCP  
-> **Bối cảnh:** Spring AI triển khai Model Context Protocol (MCP) để ứng dụng AI sử dụng tools, resources và prompts qua hợp đồng thống nhất. Khi `ChatClient` chọn tool, các arguments do mô hình sinh có thể thiếu trường, sai kiểu hoặc dùng tên tool đã không còn được đăng ký. MCP Client khác cũng có thể gửi request trực tiếp, không đi qua mô hình. Để xây dựng hệ thống tin cậy, cần **tiêm lỗi có chủ đích** rồi chứng minh server từ chối đúng, không gây side effect, không lộ thông tin và không làm hỏng các phiên MCP khác.
+> **Context:** Spring AI implements the Model Context Protocol (MCP) so AI applications can use tools, resources, and prompts under a unified contract. When `ChatClient` selects a tool, model-generated arguments may omit fields, use the wrong types, or reference a tool name that is no longer registered. Other MCP Clients can also send requests directly without going through a model. To build reliable systems, you must **inject faults deliberately** and prove the server rejects properly, causes zero side effects, leaks no information, and leaves other MCP sessions intact.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt lỗi `tools/call.params` ở tầng JSON-RPC, lỗi validation của `inputSchema` và lỗi nghiệp vụ sau khi tool đã được chọn.
-2. Xây dựng bộ dữ liệu kiểm thử các arguments **sai kiểu**, **thiếu trường bắt buộc**, `null`, thừa trường và giá trị ngoài ràng buộc.
-3. Tiêm lời gọi **tên tool không tồn tại**, phân biệt với một JSON-RPC `method` hoàn toàn không được hỗ trợ.
-4. Đọc `tools/list` để xác minh schema công bố và thực hiện kiểm thử hợp đồng qua MCP Client thật.
-5. Dùng Spring AI `@McpTool` và `@McpToolParam` kết hợp validation nghiệp vụ mà không trông chờ mô hình luôn tạo input đúng.
-6. Phân biệt JSON-RPC `error` với kết quả `CallToolResult.isError`, tránh khẳng định mọi lỗi có cùng mã.
-7. Viết JUnit 5 parameterized tests, fake repository/counter và các phép kiểm tra **không có I/O hoặc side effect** khi request bị từ chối.
-8. Kiểm thử qua STDIO và Streamable HTTP; làm rõ khác biệt phiên bản MCP 2025 và MCP 2026.
-9. Tích hợp `ChatClient` bằng model giả/stub để tạo lỗi tái hiện được, tránh phụ thuộc đầu ra ngẫu nhiên của một LLM thật.
-10. Đặt tiêu chí chấp nhận về error classification, bảo mật, tương thích, tính ổn định và observability trước khi phát hành.
+1. Distinguish `tools/call.params` errors at the JSON-RPC layer, `inputSchema` validation errors, and business errors after a tool is selected.
+2. Build test datasets for **wrong-type**, **missing required field**, `null`, extra-field, and out-of-range arguments.
+3. Inject calls with a **non-existent tool name**, distinguishing them from an unsupported JSON-RPC `method`.
+4. Read `tools/list` to verify the published schema and run contract tests via a real MCP Client.
+5. Use Spring AI `@McpTool` and `@McpToolParam` combined with business validation without expecting models to always produce valid inputs.
+6. Distinguish JSON-RPC `error` from `CallToolResult.isError`, avoiding hardcoding that all errors share the same code.
+7. Write JUnit 5 parameterized tests, fake repositories/counters, and assertions proving **zero I/O or side effects** when requests are rejected.
+8. Test over STDIO and Streamable HTTP; clarify differences between MCP 2025 and MCP 2026.
+9. Integrate `ChatClient` using a fake/stub model to generate reproducible faults instead of relying on stochastic live LLM output.
+10. Set acceptance criteria for error classification, security, compatibility, stability, and observability before release.
 
-## 1. Lý do phải tiêm lỗi ở ranh giới tool calling
+## 1. Why Faults Must Be Injected at the Tool-Calling Boundary
 
-Một luồng thành công có thể trông như sau:
+A happy path may look like this:
 
 ~~~text
-Người dùng hỏi phí vận chuyển
+User asks for shipping fee
     ↓
-ChatClient + model chọn quote_shipping
+ChatClient + model picks quote_shipping
     ↓
-MCP Client gửi tools/call
+MCP Client sends tools/call
     ↓
-MCP Server chọn handler, validate args
+MCP Server selects handler, validates args
     ↓
-Business service tính phí
+Business service computes fee
     ↓
-CallToolResult thành công
+Successful CallToolResult
     ↓
-ChatClient dùng kết quả để trả lời
+ChatClient answers using the result
 ~~~
 
-Chỉ thử một lời gọi với arguments hợp lệ không kiểm được việc hệ thống sẽ làm gì khi model:
+Testing only valid arguments does not reveal what the system does when a model:
 
-- Gửi `"weightGrams": "1000"` thay vì một JSON number.
-- Bỏ hẳn `postalCode`.
-- Gửi `"express": null` khi schema chỉ cho Boolean.
-- Gọi `quote_shippings` thay vì `quote_shipping`.
-- Gọi một tên tool từng tồn tại nhưng đã bị xóa khi server cập nhật catalog.
+- Sends `"weightGrams": "1000"` instead of a JSON number.
+- Omits `postalCode` completely.
+- Sends `"express": null` when the schema only allows Boolean.
+- Calls `quote_shippings` instead of `quote_shipping`.
+- Calls a tool name that used to exist before the server updated its catalog.
 
-Một server dễ dãi có thể ép kiểu ngầm, dùng giá trị mặc định sai, gây `NullPointerException` hoặc thực thi hành động trước khi phát hiện lỗi. Một client dễ dãi có thể nhận thông báo lỗi và diễn giải nhầm thành kết quả thành công.
+A lenient server might coerce types silently, substitute broken defaults, throw `NullPointerException`, or execute an action before spotting the error. A lenient client might receive an error message and misinterpret it as a successful result.
 
 ~~~mermaid
 flowchart TD
-    A["Request tools/call có lỗi"] --> B{"JSON-RPC envelope hợp lệ?"}
-    B -- "Không" --> C["Lỗi giao thức / request"]
-    B -- "Có" --> D{"Tên tool được đăng ký và được phép?"}
-    D -- "Không" --> E["Unknown tool / quyền bị chặn"]
-    D -- "Có" --> F{"Arguments đạt schema và validation?"}
-    F -- "Không" --> G["Validation failure"]
-    F -- "Có" --> H["Thực thi handler"]
-    H --> I{"Business thành công?"}
-    I -- "Không" --> J["Tool execution error"]
-    I -- "Có" --> K["Kết quả hợp đồng"]
-    C --> L["Không gây side effect"]
+    A["Faulty tools/call request"] --> B{"Valid JSON-RPC envelope?"}
+    B -- "No" --> C["Protocol / request error"]
+    B -- "Yes" --> D{"Tool name registered and authorized?"}
+    D -- "No" --> E["Unknown tool / permission denied"]
+    D -- "Yes" --> F{"Arguments pass schema & validation?"}
+    F -- "No" --> G["Validation failure"]
+    F -- "Yes" --> H["Execute handler"]
+    H --> I{"Business logic succeeds?"}
+    I -- "No" --> J["Tool execution error"]
+    I -- "Yes" --> K["Contract result"]
+    C --> L["Zero side effects"]
     E --> L
     G --> L
 ~~~
 
-**Điều kiện chất lượng quan trọng nhất:** với input sai ở bước validation hoặc tool name không tồn tại, không được thực hiện tác vụ nghiệp vụ, kể cả khi thông báo lỗi bên ngoài trông hợp lý.
+**The top quality invariant:** for invalid inputs at validation or non-existent tool names, no business action may execute, even if the outward error message looks reasonable.
 
-## 2. Tạo một tool mẫu có hợp đồng rõ ràng
+## 2. Creating a Sample Tool with a Clear Contract
 
-Bài dùng tool `quote_shipping` để tính phí vận chuyển dự kiến, không tạo đơn, không phát email và không ghi dữ liệu.
+This lesson uses the `quote_shipping` tool to estimate shipping fees—creating no orders, sending no emails, and persisting no data.
 
-### 2.1. InputSchema mục tiêu
+### 2.1. Target InputSchema
 
 ~~~json
 {
@@ -83,17 +83,17 @@ Bài dùng tool `quote_shipping` để tính phí vận chuyển dự kiến, kh
       "pattern": "^[0-9]{5}$",
       "minLength": 5,
       "maxLength": 5,
-      "description": "Mã bưu chính gồm đúng năm chữ số"
+      "description": "Five-digit postal code"
     },
     "weightGrams": {
       "type": "integer",
       "minimum": 1,
       "maximum": 30000,
-      "description": "Khối lượng tính theo gram"
+      "description": "Weight in grams"
     },
     "express": {
       "type": "boolean",
-      "description": "Dùng giao hàng nhanh"
+      "description": "Use express shipping"
     }
   },
   "required": ["postalCode", "weightGrams"],
@@ -101,18 +101,18 @@ Bài dùng tool `quote_shipping` để tính phí vận chuyển dự kiến, kh
 }
 ~~~
 
-**Hợp đồng ứng dụng:**
+**Application contract:**
 
-- `postalCode` là **string năm chữ số**, không phải số nguyên. Số 01234 có số 0 đầu, nên dùng number có thể làm mất thông tin.
-- `weightGrams` là **integer từ 1 đến 30.000**.
-- `express` là **Boolean tùy chọn**, khi vắng mặt dùng `false`.
-- Không chấp nhận trường ngoài `postalCode`, `weightGrams`, `express`.
-- Không tự ép chuỗi `"1000"` thành số 1000 hay chuỗi `"false"` thành Boolean.
-- `null` khác với một trường vắng mặt; nếu schema không khai `null`, `null` không hợp lệ.
+- `postalCode` is a **five-digit string**, not an integer. `01234` has a leading zero, so storing it as a number loses information.
+- `weightGrams` is an **integer from 1 to 30,000**.
+- `express` is an **optional Boolean**, defaulting to `false` when omitted.
+- No fields outside `postalCode`, `weightGrams`, `express` are accepted.
+- Do not coerce `"1000"` into 1000 or `"false"` into Boolean.
+- `null` differs from an omitted field; since the schema does not declare `null`, `null` is invalid.
 
-Các ràng buộc này do **ứng dụng ví dụ chọn**, không phải chuẩn chung cho mọi MCP tool.
+These constraints are chosen by the **example application**, not a universal rule for all MCP tools.
 
-### 2.2. Lời gọi hợp lệ
+### 2.2. Valid Calls
 
 ~~~json
 {
@@ -130,7 +130,7 @@ Các ràng buộc này do **ứng dụng ví dụ chọn**, không phải chuẩ
 }
 ~~~
 
-Lời gọi khác cũng hợp lệ vì `express` là optional:
+Another valid call because `express` is optional:
 
 ~~~json
 {
@@ -147,11 +147,11 @@ Lời gọi khác cũng hợp lệ vì `express` là optional:
 }
 ~~~
 
-Nếu service có chính sách mặc định `express = false`, hai lời gọi trên phải cho kết quả tính phí tương đương. Đây là một **positive control** để xác minh bài test không vô tình cấu hình mọi request đều thất bại.
+If the service policy defaults `express = false`, both calls must return the same fee calculation. This serves as a **positive control** verifying the test suite does not accidentally fail every request.
 
-### 2.3. Công bố schema qua `tools/list`
+### 2.3. Publishing the Schema via `tools/list`
 
-Ở MCP Server dùng dòng 2025-06-18, client có thể gọi:
+On an MCP Server using the 2025-06-18 line, the client can call:
 
 ~~~json
 {
@@ -162,7 +162,7 @@ Nếu service có chính sách mặc định `express = false`, hai lời gọi 
 }
 ~~~
 
-Một phần response minh họa:
+Illustrative response excerpt:
 
 ~~~json
 {
@@ -172,7 +172,7 @@ Một phần response minh họa:
     "tools": [
       {
         "name": "quote_shipping",
-        "description": "Tính phí vận chuyển dự kiến",
+        "description": "Estimate shipping fee",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -189,15 +189,15 @@ Một phần response minh họa:
 }
 ~~~
 
-Trong integration test, **không tự giả định schema sinh từ annotations trùng mẫu**. Cần thực sự gọi `tools/list`, tìm tool theo `name` và kiểm `required`, kiểu dữ liệu, ràng buộc và các field extension mà SDK sinh ra.
+In integration tests, **never assume the annotation-generated schema matches the sample verbatim**. Actually call `tools/list`, locate the tool by `name`, and inspect `required`, data types, constraints, and extension fields generated by the SDK.
 
-MCP tool catalog có thể hỗ trợ pagination; test phải đi đủ các trang khi server công bố `nextCursor`. Một bài test chỉ xét phần tử đầu tiên trong một catalog nhiều trang có thể nhầm rằng tool không tồn tại.
+An MCP tool catalog may support pagination; tests must traverse all pages whenever the server returns `nextCursor`. A test checking only the first page of a multi-page catalog might falsely conclude a tool is missing.
 
-## 3. Phân biệt sai kiểu, thiếu trường và null
+## 3. Distinguishing Wrong Types, Missing Fields, and Null
 
-JSON có kiểu riêng: string, number, Boolean, object, array và null.
+JSON has distinct types: string, number, Boolean, object, array, and null.
 
-### 3.1. Sai kiểu
+### 3.1. Wrong Type
 
 ~~~json
 {
@@ -207,9 +207,9 @@ JSON có kiểu riêng: string, number, Boolean, object, array và null.
 }
 ~~~
 
-`"1000"` là **JSON string**, không phải integer. Một tool có Java parameter `Integer weightGrams` có thể bị thư viện JSON binder ép kiểu tùy cấu hình; do đó không được coi việc Java method nhận được giá trị 1000 là bằng chứng schema đã được thực thi đúng.
+`"1000"` is a **JSON string**, not an integer. A tool with Java parameter `Integer weightGrams` may be coerced by a JSON binder depending on config; therefore, seeing the Java method receive `1000` is not proof that the schema was enforced properly.
 
-Một biến thể khác:
+Another variant:
 
 ~~~json
 {
@@ -219,9 +219,9 @@ Một biến thể khác:
 }
 ~~~
 
-Ở đây cả `postalCode` và `express` đều sai kiểu.
+Here both `postalCode` and `express` have the wrong types.
 
-### 3.2. Thiếu required field
+### 3.2. Missing Required Field
 
 ~~~json
 {
@@ -230,9 +230,9 @@ Một biến thể khác:
 }
 ~~~
 
-Trường `postalCode` vắng mặt; theo `required`, request không hợp lệ. Không được âm thầm gán một mã bưu chính mặc định rồi tính phí.
+`postalCode` is absent; per `required`, the request is invalid. Never silently fill in a default postal code and compute a fee.
 
-Một trường hợp độc lập:
+An independent case:
 
 ~~~json
 {
@@ -240,9 +240,9 @@ Một trường hợp độc lập:
 }
 ~~~
 
-Trường `weightGrams` vắng mặt; server không được biến nó thành `0` hoặc `1` do giá trị mặc định Java primitive.
+`weightGrams` is absent; the server must not turn it into `0` or `1` via Java primitive defaults.
 
-### 3.3. Explicit null
+### 3.3. Explicit Null
 
 ~~~json
 {
@@ -252,11 +252,11 @@ Trường `weightGrams` vắng mặt; server không được biến nó thành `
 }
 ~~~
 
-`required` chỉ yêu cầu sự **hiện diện** của field; giá trị `null` vẫn cần được kiểm `type`. Schema ở trên không khai kiểu `null`, nên cả hai trường `weightGrams` và `express` nhận `null` đều không đạt.
+`required` checks only for field **presence**; a `null` value must still satisfy `type`. The schema above does not allow `null`, so both `weightGrams` and `express` receiving `null` fail validation.
 
-**Optional không đồng nghĩa nullable.** Trường `express` có thể vắng mặt nhưng không tự có quyền nhận `null`. Nếu ứng dụng muốn cả hai, phải thiết kế schema rõ và kiểm semantics tương ứng.
+**Optional does not mean nullable.** `express` may be omitted, yet it is not permitted to be `null`. If an app intends to allow both, design the schema explicitly and test matching semantics.
 
-### 3.4. Giá trị hợp kiểu nhưng không hợp lệ
+### 3.4. Valid Type, Invalid Value
 
 ~~~json
 {
@@ -266,42 +266,42 @@ Trường `weightGrams` vắng mặt; server không được biến nó thành `
 }
 ~~~
 
-`postalCode` là string, `weightGrams` là number, nhưng không đạt `pattern` và `minimum`.
+`postalCode` is a string and `weightGrams` is a number, yet they violate `pattern` and `minimum`.
 
-Cần test cả **schema validation** lẫn **domain validation**. Ví dụ mức phí vượt giới hạn tài chính nội bộ là vấn đề nghiệp vụ, dù JSON đã đúng kiểu.
+Test both **schema validation** and **domain validation**. For example, a fee exceeding internal financial limits is a business error even when JSON types are valid.
 
-## 4. Ma trận dữ liệu lỗi cho arguments
+## 4. Fault Matrix for Arguments
 
-Đối với tool `quote_shipping`:
+For the `quote_shipping` tool:
 
-| Mã | Payload `arguments` | Điều kiện sai | Kỳ vọng |
+| Code | `arguments` Payload | Fault Condition | Expectation |
 | --- | --- | --- | --- |
-| T1 | `{"postalCode":"01234","weightGrams":1000}` | Không sai | Thành công, `express=false` |
-| T2 | `{"postalCode":"01234","weightGrams":1000,"express":true}` | Không sai | Thành công, trả phí nhanh |
-| W1 | `{"postalCode":"01234","weightGrams":"1000"}` | String thay integer | Từ chối, không tính phí |
-| W2 | `{"postalCode":1234,"weightGrams":1000}` | Number thay string | Từ chối |
-| W3 | `{"postalCode":"01234","weightGrams":1000,"express":"false"}` | String thay Boolean | Từ chối |
-| W4 | `{"postalCode":"01234","weightGrams":true}` | Boolean thay integer | Từ chối |
-| W5 | `{"postalCode":"01234","weightGrams":[1000]}` | Array thay integer | Từ chối |
-| W6 | `{"postalCode":{"value":"01234"},"weightGrams":1000}` | Object thay string | Từ chối |
-| W7 | `{"postalCode":"01234","weightGrams":1.5}` | Số không nguyên | Từ chối |
-| W8 | `{"postalCode":"01234","weightGrams":0}` | Nhỏ hơn minimum | Từ chối |
-| W9 | `{"postalCode":"01234","weightGrams":30001}` | Lớn hơn maximum | Từ chối |
-| W10 | `{"postalCode":"12AB4","weightGrams":1000}` | Không đạt pattern | Từ chối |
-| W11 | `{"postalCode":"","weightGrams":1000}` | String rỗng | Từ chối |
-| W12 | `{"postalCode":"01234","weightGrams":1000,"role":"admin"}` | Field ngoài schema | Từ chối nếu contract strict |
-| M1 | `{"weightGrams":1000}` | Thiếu postalCode | Từ chối |
-| M2 | `{"postalCode":"01234"}` | Thiếu weightGrams | Từ chối |
-| M3 | `{}` | Thiếu cả hai | Từ chối |
-| M4 | `{"postalCode":"01234","weightGrams":null}` | Null thay integer | Từ chối |
-| M5 | `{"postalCode":null,"weightGrams":1000}` | Null thay string | Từ chối |
-| M6 | `{"postalCode":"01234","weightGrams":1000,"express":null}` | Optional có null | Từ chối theo schema mẫu |
+| T1 | `{"postalCode":"01234","weightGrams":1000}` | Valid | Succeeds, `express=false` |
+| T2 | `{"postalCode":"01234","weightGrams":1000,"express":true}` | Valid | Succeeds, returns express fee |
+| W1 | `{"postalCode":"01234","weightGrams":"1000"}` | String instead of integer | Rejected, no fee calculated |
+| W2 | `{"postalCode":1234,"weightGrams":1000}` | Number instead of string | Rejected |
+| W3 | `{"postalCode":"01234","weightGrams":1000,"express":"false"}` | String instead of Boolean | Rejected |
+| W4 | `{"postalCode":"01234","weightGrams":true}` | Boolean instead of integer | Rejected |
+| W5 | `{"postalCode":"01234","weightGrams":[1000]}` | Array instead of integer | Rejected |
+| W6 | `{"postalCode":{"value":"01234"},"weightGrams":1000}` | Object instead of string | Rejected |
+| W7 | `{"postalCode":"01234","weightGrams":1.5}` | Non-integer number | Rejected |
+| W8 | `{"postalCode":"01234","weightGrams":0}` | Below minimum | Rejected |
+| W9 | `{"postalCode":"01234","weightGrams":30001}` | Above maximum | Rejected |
+| W10 | `{"postalCode":"12AB4","weightGrams":1000}` | Fails pattern | Rejected |
+| W11 | `{"postalCode":"","weightGrams":1000}` | Empty string | Rejected |
+| W12 | `{"postalCode":"01234","weightGrams":1000,"role":"admin"}` | Extra field outside schema | Rejected if contract is strict |
+| M1 | `{"weightGrams":1000}` | Missing postalCode | Rejected |
+| M2 | `{"postalCode":"01234"}` | Missing weightGrams | Rejected |
+| M3 | `{}` | Missing both | Rejected |
+| M4 | `{"postalCode":"01234","weightGrams":null}` | Null instead of integer | Rejected |
+| M5 | `{"postalCode":null,"weightGrams":1000}` | Null instead of string | Rejected |
+| M6 | `{"postalCode":"01234","weightGrams":1000,"express":null}` | Null on optional field | Rejected per sample schema |
 
-### 4.1. Không dùng một test chung che hai lỗi
+### 4.1. Do Not Mask Two Faults in One Test
 
-Nếu payload đồng thời sai ba trường, kết quả reject chỉ chứng minh **ít nhất một** lỗi được chặn. Để xác định chính xác từng ràng buộc, tạo cases riêng biệt như W1–W12 và M1–M6.
+If a payload breaks three fields at once, rejection proves only that **at least one** rule fired. To verify each constraint individually, maintain single-fault cases like W1–W12 and M1–M6.
 
-Sau đó có thể bổ sung **combined faults** như:
+Afterwards you can add **combined faults** such as:
 
 ~~~json
 {
@@ -312,19 +312,19 @@ Sau đó có thể bổ sung **combined faults** như:
 }
 ~~~
 
-Nhưng không thay những test đơn nguyên nhân bằng một payload phức tạp.
+Never replace single-cause tests with one compound payload.
 
-### 4.2. JSON number và Java numeric conversion
+### 4.2. JSON Numbers and Java Numeric Conversion
 
-JSON Schema phân biệt `integer` và `number` về **giá trị số**. Một số validator JSON Schema coi `1000.0` là số nguyên về mặt toán học, trong khi Jackson `JsonNode.isIntegralNumber()` chỉ true với dạng numeric node nguyên.
+JSON Schema distinguishes `integer` and `number` by **numeric value**. Some JSON Schema validators treat `1000.0` as mathematically integral, whereas Jackson's `JsonNode.isIntegralNumber()` is true only for integral numeric nodes.
 
-Nếu ứng dụng muốn từ chối ký pháp `1000.0` dù giá trị bằng 1000, đó là **quy tắc bổ sung ở application boundary** cần được công bố và test riêng, không được khẳng định JSON Schema chuẩn luôn từ chối cách viết đó.
+If an application wants to reject `1000.0` notation even though its value equals 1000, that is an **extra application-boundary rule** that must be documented and tested explicitly—never claim standard JSON Schema always rejects that notation.
 
-Ngược lại, một giá trị như `1.5` chắc chắn không đạt `type: integer`. Test nên sử dụng giá trị không mơ hồ khi xác minh tuân thủ JSON Schema.
+Conversely, `1.5` definitely fails `type: integer`. Tests should use unambiguous values when verifying JSON Schema compliance.
 
-### 4.3. Chú ý overflow và precision
+### 4.3. Watch Out for Overflow and Precision
 
-Các payload như:
+Payloads like:
 
 ~~~json
 {
@@ -333,11 +333,11 @@ Các payload như:
 }
 ~~~
 
-phải bị từ chối an toàn, không wrap sang số âm hoặc giá trị nhỏ do ép kiểu sang Java `int`. Kiểm `minimum`, `maximum` **trước** khi chuyển kiểu nguy hiểm, và dùng decoder/validator có giới hạn numeric precision rõ ràng.
+must be rejected safely rather than wrapping into negative or truncated values when cast to Java `int`. Check `minimum` and `maximum` **before** narrowing conversions, and use decoders/validators with bounded numeric precision.
 
-### 4.4. Dữ liệu bị trùng key JSON
+### 4.4. Duplicate JSON Keys
 
-Một payload có hai `weightGrams`:
+A payload with two `weightGrams` keys:
 
 ~~~json
 {
@@ -347,15 +347,15 @@ Một payload có hai `weightGrams`:
 }
 ~~~
 
-có thể được các JSON parsers xử lý khác nhau (giữ key đầu hoặc cuối). Khi strict security là yêu cầu, cân nhắc parser bật duplicate-key detection tại boundary. Test cần đảm bảo không có chuyện gateway và tool service nhìn thấy hai giá trị khác nhau.
+may be handled differently across JSON parsers (first-wins vs. last-wins). Where strict security is required, consider enabling duplicate-key detection at the boundary parser. Tests should guarantee a gateway and tool service never see two different values.
 
-Đây là **lỗi parsing/normalization** chứ không chỉ schema validation; đừng chỉ gửi một Map Java đã mất thông tin duplicate keys rồi cho rằng đã test được.
+This is a **parsing/normalization issue**, not purely schema validation; never pass a Java `Map` that has already lost duplicate keys and assume you tested it.
 
-## 5. Tiêm lỗi tên tool không tồn tại
+## 5. Injecting Non-Existent Tool Names
 
-MCP có **phương thức** `tools/call`, và bên trong request có **tên tool** `params.name`. Hai thứ không được nhầm.
+MCP has the `tools/call` **method**, and inside the request sits the **tool name** `params.name`. Never confuse the two.
 
-### 5.1. Unknown tool name
+### 5.1. Unknown Tool Name
 
 ~~~json
 {
@@ -372,9 +372,9 @@ MCP có **phương thức** `tools/call`, và bên trong request có **tên tool
 }
 ~~~
 
-`tools/call` là RPC hợp lệ, nhưng `quote_shippings` không được đăng ký.
+`tools/call` is a valid RPC method, yet `quote_shippings` is not registered.
 
-Các đặc tả MCP Tools có ví dụ **JSON-RPC protocol error** với `code: -32602` cho một unknown tool. Ví dụ minh họa:
+MCP Tools specs illustrate a **JSON-RPC protocol error** with `code: -32602` for an unknown tool. Illustrative example:
 
 ~~~json
 {
@@ -387,11 +387,11 @@ Các đặc tả MCP Tools có ví dụ **JSON-RPC protocol error** với `code:
 }
 ~~~
 
-**Không hardcode thông điệp nguyên văn cho mọi SDK.** Kiểm thật server đã khóa version; một implementation có thể đặt thông điệp khác hoặc dùng error classification tương đương theo hợp đồng. Tối thiểu phải bảo đảm tên lạ **không thực thi bất kỳ tool nào** và không trả kết quả thành công giả.
+**Never hardcode exact message strings across all SDKs.** Verify against your locked server version; an implementation may format messages differently or use an equivalent contract error classification. At minimum, ensure an unknown name **executes no tool whatsoever** and never returns a fake success.
 
-### 5.2. Unknown JSON-RPC method khác unknown tool
+### 5.2. Unknown JSON-RPC Method vs. Unknown Tool
 
-Request sau có **method** không hỗ trợ:
+The request below has an unsupported **method**:
 
 ~~~json
 {
@@ -408,78 +408,78 @@ Request sau có **method** không hỗ trợ:
 }
 ~~~
 
-Đây là lỗi khác với `params.name` sai. JSON-RPC thường dùng `-32601 Method not found` cho một method không được đăng ký.
+This differs from an invalid `params.name`. JSON-RPC typically returns `-32601 Method not found` for an unregistered method.
 
-Không viết một test “unknown tool” rồi thay `method` thành `tools/calls`; nó chỉ kiểm router JSON-RPC, **không kiểm tool registry**.
+Never write an "unknown tool" test by changing `method` to `tools/calls`; that only exercises the JSON-RPC router, **not the tool registry**.
 
-### 5.3. Các biến thể tên tool cần thử
+### 5.3. Tool Name Variants to Test
 
-| Mã | `params.name` | Kỳ vọng |
+| Code | `params.name` | Expectation |
 | --- | --- | --- |
-| U1 | `quote_shipping` | Được tìm thấy |
+| U1 | `quote_shipping` | Found |
 | U2 | `quote_shippings` | Unknown tool |
-| U3 | `Quote_Shipping` | Không tự đổi case nếu contract case-sensitive |
-| U4 | `quote_shipping ` | Không trim thầm nếu contract không cho phép |
-| U5 | `""` | Invalid/unknown name, không gọi handler |
+| U3 | `Quote_Shipping` | Must not fold case if contract is case-sensitive |
+| U4 | `quote_shipping ` | Must not silently trim if contract disallows it |
+| U5 | `""` | Invalid/unknown name, handler not called |
 | U6 | `null` | Invalid request params |
-| U7 | Vắng `name` | Invalid request params |
-| U8 | `123` | Sai kiểu của `name` |
-| U9 | `"refund_payment"` không được đăng ký trong test server | Unknown tool, không gọi downstream |
-| U10 | Tên tool cũ sau khi rename/redeploy | Unknown tool; client phải refresh discovery |
-| U11 | Tên tool đã đăng ký nhưng caller thiếu quyền | Authorization denial, **không nhầm với tool không tồn tại** trong audit |
-| U12 | Tên cực dài hoặc chứa control characters | Reject an toàn, giới hạn size/log |
+| U7 | Missing `name` | Invalid request params |
+| U8 | `123` | Wrong type for `name` |
+| U9 | `"refund_payment"` unregistered in test server | Unknown tool, no downstream call |
+| U10 | Old tool name after rename/redeploy | Unknown tool; client must refresh discovery |
+| U11 | Registered tool name yet caller lacks permission | Authorization denial; **never logged as unknown tool** in audit |
+| U12 | Extremely long name or control characters | Safe rejection, bounded size/logs |
 
-Tùy chính sách chống liệt kê tool nội bộ, response gửi caller có thể không tiết lộ tool tồn tại nhưng thiếu quyền. Tuy vậy audit phía server cần phân biệt **unknown target** và **known-but-forbidden** để điều tra.
+Depending on anti-enumeration policy, the caller response may hide whether a forbidden tool exists. Still, server-side audit logs must distinguish **unknown target** from **known-but-forbidden** for investigations.
 
-### 5.4. Tool catalog có thể thay đổi
+### 5.4. Tool Catalogs Can Change
 
-Nếu client cache `tools/list` rồi server xóa/đổi tên tool, một lời gọi tên cũ có thể thất bại. Đó có thể là lỗi contract/versioning, không phải lý do cho phép fallback tự động sang tool có side effect gần giống.
+If a client caches `tools/list` and the server deletes or renames a tool, calling the old name can fail. That is a contract/versioning failure, never a license to auto-fallback to another side-effecting tool.
 
-Khi server hỗ trợ `notifications/tools/list_changed` hoặc cơ chế cache/discovery của phiên bản hiện hành, client có thể làm mới danh sách. Tuy nhiên, **refresh catalog không tự cấp phép** gọi tool đã đổi quyền; server phải kiểm authorization tại mỗi invocation.
+When the server supports `notifications/tools/list_changed` or the active revision's cache/discovery mechanism, the client can refresh the list. However, **refreshing the catalog does not grant permission** to invoke tools whose access rules changed; the server must enforce authorization on every invocation.
 
-## 6. Lỗi request envelope khác lỗi arguments
+## 6. Request Envelope Errors vs. Arguments Errors
 
-Ngoài tên tool và field nghiệp vụ, còn những lỗi ở cấu trúc JSON-RPC:
+Beyond tool names and business fields, faults can hit the JSON-RPC envelope itself:
 
-| Mã | Lỗi | Ý nghĩa |
+| Code | Fault | Meaning |
 | --- | --- | --- |
-| P1 | JSON text malformed | Không parse được JSON |
-| P2 | `jsonrpc` khác `"2.0"` | Sai phiên bản JSON-RPC envelope |
-| P3 | `method` vắng | Invalid JSON-RPC request |
-| P4 | `method` là `tools/calls` | Method not found |
-| P5 | `params` là array thay object | Sai shape lời gọi `tools/call` |
-| P6 | `params.name` thiếu | Sai cấu trúc `CallToolRequest` |
-| P7 | `params.arguments` là string thay object | Sai cấu trúc arguments |
-| P8 | `params.arguments` không có dù tool yêu cầu fields | Từ chối tại request/schema validation theo version |
-| P9 | JSON-RPC `id` sai kiểu | Invalid request/ID semantics |
-| P10 | Message quá giới hạn kích thước | Từ chối trước xử lý, không OOM |
+| P1 | Malformed JSON text | JSON cannot be parsed |
+| P2 | `jsonrpc` other than `"2.0"` | Wrong JSON-RPC envelope version |
+| P3 | Missing `method` | Invalid JSON-RPC request |
+| P4 | `method` is `tools/calls` | Method not found |
+| P5 | `params` is array instead of object | Invalid `tools/call` shape |
+| P6 | Missing `params.name` | Invalid `CallToolRequest` structure |
+| P7 | `params.arguments` is string instead of object | Invalid arguments structure |
+| P8 | `params.arguments` omitted when tool requires fields | Rejected at request/schema validation per version |
+| P9 | Wrong type for JSON-RPC `id` | Invalid request/ID semantics |
+| P10 | Message exceeds size limit | Rejected before processing, no OOM |
 
-**Phân biệt lớp:** payload JSON không parse được thường dùng JSON-RPC Parse error `-32700`; request structure sai có thể dùng `-32600 Invalid Request` hoặc `-32602 Invalid params` theo vị trí lỗi; unknown JSON-RPC method dùng `-32601`. Riêng lỗi HTTP transport hoặc authentication có thể bị chặn trước JSON-RPC, nên response không bắt buộc có body JSON-RPC.
+**Layer separation:** unparseable JSON typically yields JSON-RPC Parse error `-32700`; invalid request structures yield `-32600 Invalid Request` or `-32602 Invalid params` depending on where the error lies; unknown JSON-RPC methods yield `-32601`. HTTP transport or authentication failures may be blocked before JSON-RPC, so responses need not carry a JSON-RPC body.
 
-Không viết test cứng rằng **mọi** lỗi thuộc nhóm P luôn trả HTTP `400`. STDIO không có HTTP status; Streamable HTTP có thêm quy tắc handshake, headers và transport.
+Never hardcode assertions that **every** P-group failure returns HTTP `400`. STDIO has no HTTP status; Streamable HTTP introduces handshake, header, and transport rules.
 
-### 6.1. Trường optional trong `CallToolRequest` khác required tool fields
+### 6.1. Optional `CallToolRequest` Fields vs. Required Tool Fields
 
-Một số tool không nhận arguments hoặc chấp nhận `arguments: {}`. Việc vắng `arguments` có thể được một SDK xử lý tương đương object rỗng theo version.
+Some tools accept no arguments or `arguments: {}`. Omitting `arguments` may be treated as an empty object by some SDK versions.
 
-Nhưng **tool `quote_shipping`** cần `postalCode` và `weightGrams`, nên request cuối cùng phải bị từ chối nếu chúng không có. Đặt assertion ở **contract đã đăng ký**, không kết luận mọi lời gọi MCP bắt buộc luôn gửi một object arguments có dữ liệu.
+However, **`quote_shipping`** requires `postalCode` and `weightGrams`, so the request must still be rejected if they are absent. Anchor assertions on the **registered contract**, rather than claiming every MCP call must always send a populated arguments object.
 
-### 6.2. Chưa biết version thì chưa nên assert response cụ thể
+### 6.2. Do Not Assert Concrete Response Shapes Without Knowing the Version
 
-Với MCP 2025-06-18, ví dụ Tool Call thành công thường có `result.content` và `result.isError` tùy tình huống. Với MCP 2026-07-28, kết quả hoàn chỉnh trên **wire** có thể mang `resultType: "complete"` và yêu cầu các trường `_meta` theo giao thức.
+In MCP 2025-06-18, a successful Tool Call result typically carries `result.content` and optional `result.isError`. In MCP 2026-07-28, a complete result on the **wire** may carry `resultType: "complete"` and require protocol `_meta` fields.
 
-Các JSON minh họa ở trên dùng kiểu **legacy request** để dễ đọc. Nếu test server modern, dùng MCP Client SDK có đúng per-request `_meta`, capabilities và protocol version; nếu thiếu phần đó, một lỗi metadata có thể xảy ra **trước** lỗi arguments mà bạn định tiêm.
+The illustrative JSON snippets above use **legacy request** style for readability. When testing a modern server, use an MCP Client SDK producing proper per-request `_meta`, capabilities, and protocol version; otherwise, a metadata failure may fire **before** the argument fault you intended to inject.
 
-**Không đưa thiếu `_meta` vào một test “wrong argument type”**: như vậy không biết bạn đang kiểm cái gì.
+**Never leave `_meta` missing in a "wrong argument type" test**: you will not know which check actually failed.
 
-## 7. Protocol error và Tool Execution Error
+## 7. Protocol Errors vs. Tool Execution Errors
 
-Đặc tả MCP tách hai đường lỗi quan trọng:
+The MCP specification separates two key error paths:
 
-1. **JSON-RPC error**: dùng cho vấn đề request/protocol như unknown tool và malformed request.
-2. **Tool execution error**: một `tools/call` đã được xử lý như lời gọi tool nhưng thất bại, được báo bằng `result.isError: true` để client/model có thể hiểu và điều chỉnh.
+1. **JSON-RPC error**: for request/protocol issues such as unknown tools and malformed requests.
+2. **Tool execution error**: a `tools/call` handled as a tool invocation that failed, reported via `result.isError: true` so the client/model can understand and recover.
 
-### 7.1. Ví dụ tool execution error
+### 7.1. Tool Execution Error Example
 
 ~~~json
 {
@@ -497,38 +497,38 @@ Các JSON minh họa ở trên dùng kiểu **legacy request** để dễ đọc
 }
 ~~~
 
-Đây là mẫu **lỗi domain/validation trong handler**, không phải bằng chứng rằng mọi JSON Schema violation phải được trả đúng hình thức này.
+This illustrates a **handler-level domain/validation error**, not proof that every JSON Schema violation must return this exact shape.
 
-### 7.2. Vì sao một lỗi sai kiểu có thể đi hai đường?
+### 7.2. Why a Wrong-Type Error Can Take Two Paths
 
-Một request với `weightGrams: "1000"` có thể bị chặn:
+A request with `weightGrams: "1000"` can be blocked:
 
-- **Trước handler** bởi validator của `CallToolRequest`/`inputSchema`, kết quả là lỗi protocol.
-- **Trong binding/handler** khi SDK chuyển kiểu hoặc service phát hiện input không hợp lệ; lỗi có thể được chuyển thành `CallToolResult.isError` tùy framework.
-- **Trước cả MCP** nếu HTTP auth, content type hoặc transport chưa hợp lệ; kết quả là lỗi HTTP/transport.
+- **Before the handler** by the `CallToolRequest`/`inputSchema` validator, producing a protocol error.
+- **During binding/handler** when the SDK coerces types or the service detects invalid input; depending on framework, this may become `CallToolResult.isError`.
+- **Before MCP altogether** if HTTP auth, Content-Type, or transport is invalid, producing an HTTP/transport error.
 
-Do đó nên có **hai loại assertion**:
+Therefore maintain **two kinds of assertions**:
 
-- **Bất biến chung:** không thành công, không chạy business action, lỗi an toàn và giữ session server hoạt động.
-- **Hợp đồng cố định theo build/version:** JSON-RPC error hay `isError`, mã lỗi, nội dung tối thiểu theo chính sách thực tế.
+- **General invariants:** no success, no business action executed, safe error, server session stays healthy.
+- **Version/build-pinned contract:** JSON-RPC error vs. `isError`, error codes, and minimum content per actual policy.
 
-Sau khi khóa Spring AI/MCP Java SDK version, contract test cần **đóng đinh** hình thức lỗi đã quyết định; đừng mãi cho qua mọi kiểu response nếu sản phẩm đã cam kết một error contract cụ thể.
+Once you lock the Spring AI/MCP Java SDK version, contract tests should **pin down** the exact chosen error representation; do not leave assertions loose forever if the product commits to a specific error contract.
 
-### 7.3. Spring AI `@McpTool` exception behavior
+### 7.3. Spring AI `@McpTool` Exception Behavior
 
-Trong tài liệu Spring AI MCP Server Annotations (các dòng hiện hành được công bố), `RuntimeException` do method `@McpTool` ném có thể được chuyển thành tool-error result để model thấy; declared checked exception có thể lan ra tầng gọi, và `McpError` thuộc protocol được xử lý riêng.
+In published Spring AI MCP Server Annotations docs (current lines), a `RuntimeException` thrown by an `@McpTool` method may be converted into a tool-error result visible to the model; declared checked exceptions may propagate outward, and protocol `McpError` exceptions are handled distinctly.
 
-Điều này có nghĩa:
+This means:
 
-- Không ném raw exception chứa secret, SQL, IP nội bộ hoặc stack trace cho model.
-- Không dùng `NullPointerException` làm “validation strategy”.
-- Phải chủ động map validation/domain error sang thông báo được kiểm soát.
-- Không ngầm coi checked exception là mã JSON-RPC cố định.
-- Việc lỗi bị phát hiện **trước method invocation** có thể không đi qua exception handler trong method.
+- Never throw raw exceptions containing secrets, SQL, internal IPs, or stack traces to the model.
+- Never use `NullPointerException` as a "validation strategy".
+- Actively map validation/domain failures to controlled messages.
+- Never assume a checked exception maps to a fixed JSON-RPC code.
+- Failures caught **before method invocation** may bypass method-level exception handlers.
 
-Chính xác cơ chế phụ thuộc version Spring AI và MCP SDK; **đo bằng integration test**, đừng suy từ unit test Java thuần.
+Exact mechanics depend on Spring AI and MCP SDK versions; **measure with integration tests** instead of inferring from plain Java unit tests.
 
-### 7.4. Client phải phân biệt errors
+### 7.4. Clients Must Distinguish Error Layers
 
 Pseudocode:
 
@@ -545,19 +545,19 @@ else:
     return success
 ~~~
 
-Không chuyển `isError=true` thành giá trị business thành công. Không đưa JSON-RPC error text trực tiếp vào prompt như dữ liệu đã kiểm chứng. Một unknown tool thường cần sửa cấu hình/discovery, **không** retry vô hạn.
+Never treat `isError=true` as a successful business value. Never inject raw JSON-RPC error text directly into prompts as verified data. An unknown tool usually requires fixing configuration/discovery, **not** infinite retries.
 
-## 8. Spring AI: khai báo một tool có tham số bắt buộc
+## 8. Spring AI: Declaring a Tool with Required Parameters
 
-Ví dụ ở lớp Spring AI MCP Server Annotations:
+Example using the Spring AI MCP Server Annotations layer:
 
 ~~~java
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.springframework.stereotype.Component;
 
-// Import @McpTool và @McpToolParam theo package/phiên bản
-// Spring AI MCP Server Annotations đang dùng.
+// Import @McpTool and @McpToolParam matching your Spring AI
+// MCP Server Annotations package/version.
 
 @Component
 public class ShippingTools {
@@ -567,24 +567,24 @@ public class ShippingTools {
 
     @McpTool(
         name = "quote_shipping",
-        description = "Tính phí vận chuyển dự kiến")
+        description = "Estimate shipping fee")
     public String quoteShipping(
             @McpToolParam(
-                description = "Mã bưu chính năm chữ số",
+                description = "Five-digit postal code",
                 required = true)
             String postalCode,
 
             @McpToolParam(
-                description = "Khối lượng tính bằng gram",
+                description = "Weight in grams",
                 required = true)
             Integer weightGrams,
 
             @McpToolParam(
-                description = "Có giao hàng nhanh không",
+                description = "Use express shipping",
                 required = false)
             Boolean express) {
 
-        // Validation ngữ nghĩa bổ sung: không tin binder luôn strict.
+        // Additional semantic validation: never assume binder is always strict.
         if (postalCode == null
                 || !postalCode.matches("[0-9]{5}")) {
             throw new IllegalArgumentException(
@@ -613,30 +613,30 @@ public class ShippingTools {
 }
 ~~~
 
-**Đây là integration skeleton**, không phải project Java hoàn chỉnh. `@McpTool` và `@McpToolParam` được cung cấp theo module annotation tương ứng của Spring AI/MCP SDK; import, auto-registration và cách conversion phụ thuộc dependency version. Để hệ thống production đạt đúng schema ở mục 2, phải:
+**This is an integration skeleton**, not a standalone Java project. `@McpTool` and `@McpToolParam` come from the matching Spring AI/MCP SDK annotation module; imports, auto-registration, and type conversion depend on dependency versions. For production to match the Section 2 schema:
 
-1. Bật/kiểm scanner phù hợp với server type.
-2. Xác minh actual `tools/list[].inputSchema`.
-3. Cấu hình JSON Schema validator tại raw arguments boundary nếu cần strict type và `additionalProperties=false`.
-4. Kiểm domain rule trước mọi I/O hoặc side effect.
-5. Kiểm quyền caller/tenant độc lập với arguments.
-6. Test thật tool invocation qua SDK/transport, không chỉ gọi `quoteShipping(...)` bằng Java.
+1. Enable/verify the scanner matching your server type.
+2. Inspect the actual `tools/list[].inputSchema`.
+3. Configure a JSON Schema validator at the raw arguments boundary if strict types and `additionalProperties=false` are needed.
+4. Check domain rules before any I/O or side effect.
+5. Check caller/tenant permissions independently of arguments.
+6. Test real tool invocations over SDK/transport, not just calling `quoteShipping(...)` in Java.
 
-### 8.1. Vì sao dùng `Integer` và `Boolean` thay `int`/`boolean`?
+### 8.1. Why Use `Integer` and `Boolean` Instead of `int`/`boolean`?
 
-Ở nhiều Java frameworks, một field thiếu có thể khiến primitive mặc định thành `0`/`false`. Khi field `weightGrams` là bắt buộc, dùng `Integer` giúp phát hiện null nếu method được gọi.
+In many Java frameworks, a missing field defaults primitives to `0`/`false`. When `weightGrams` is required, `Integer` lets the method detect null if invoked directly.
 
-Tuy nhiên **nullable Java parameter không tự bảo đảm binding nghiêm ngặt**. Nếu binder ép `"1000"` sang `1000`, method vẫn thấy `Integer 1000`, nên cần schema-level negative tests. Với `Boolean express` optional, method phân biệt vắng (null) với giá trị true/false theo nghiệp vụ.
+However, **nullable Java parameters do not guarantee strict binding**. If a binder coerces `"1000"` into `1000`, the method still sees `Integer 1000`, so schema-level negative tests are still mandatory. For optional `Boolean express`, the method distinguishes omitted (null) from explicit true/false per business logic.
 
-### 8.2. Counter đặt sau validation
+### 8.2. Increment Counters After Validation
 
-`businessInvocations` tăng **sau** kiểm đầu vào; với invalid arguments, giá trị phải không đổi.
+`businessInvocations` increments **after** input checks; invalid arguments must leave the count unchanged.
 
-Trong test production, nên quan sát một **fake domain service hoặc repository spy** thay vì chỉ dựa vào counter trong handler. Nếu counter nằm sau khi handler đã gọi external API, test vẫn có thể PASS dù gây side effect trước đó.
+In production test suites, observe a **fake domain service or repository spy** rather than relying solely on a handler counter. If a counter sits after an external API call, tests could pass even though side effects already fired.
 
-## 9. Validation ở lớp JSON thô: một ví dụ độc lập SDK
+## 9. Validation at the Raw JSON Layer: An SDK-Independent Example
 
-Để bắt sai kiểu **trước khi Java binder ép kiểu**, có thể kiểm `JsonNode` hoặc dùng thư viện JSON Schema validator thực sự tại boundary. Đoạn sau minh họa **chính sách nghiêm ngặt của ứng dụng** trên JSON thô, không tự tuyên bố là implementation đầy đủ của JSON Schema Draft 2020-12.
+To catch wrong types **before Java binders coerce values**, inspect `JsonNode` or use a real JSON Schema validator at the boundary. The snippet below illustrates **strict application policy** on raw JSON and does not claim to be a complete JSON Schema Draft 2020-12 implementation.
 
 ~~~java
 import java.util.Iterator;
@@ -701,33 +701,33 @@ public final class QuoteArgumentsValidator {
 }
 ~~~
 
-### 9.1. Trách nhiệm của raw JSON validation
+### 9.1. Responsibilities of Raw JSON Validation
 
-- Bắt `"1000"` là textual, không phải integer.
-- Bắt `"false"` là textual, không phải Boolean.
-- Bắt field missing bằng `args.get(...) == null`.
-- Bắt explicit JSON null vì `NullNode` không đáp ứng `isTextual`/`isIntegralNumber`/`isBoolean`.
-- Bắt thừa `role` hoặc `tenantId`.
-- Bắt overflow trước khi chuyển sang Java `int`.
-- Bắt object/array ở vị trí scalar.
-- Tách parsing khỏi business side effects.
+- Rejects `"1000"` as textual rather than integer.
+- Rejects `"false"` as textual rather than Boolean.
+- Rejects missing fields via `args.get(...) == null`.
+- Rejects explicit JSON null because `NullNode` fails `isTextual`/`isIntegralNumber`/`isBoolean`.
+- Rejects extra `role` or `tenantId`.
+- Rejects overflow before converting to Java `int`.
+- Rejects objects/arrays in scalar slots.
+- Separates parsing from business side effects.
 
-### 9.2. Giới hạn rõ ràng
+### 9.2. Clear Limitations
 
-Một validator thủ công như trên có rủi ro **drift khỏi inputSchema** nếu schema công bố thay đổi nhưng code không đổi. Trong production, ưu tiên:
+A hand-written validator like this risks **drifting from `inputSchema`** if the published schema changes while code does not. In production, prefer:
 
-- Một nguồn JSON Schema chính thức và thư viện validation tương thích.
-- Kiểm actual generated schema từ `tools/list`.
-- Contract test so sánh schema và hành vi của server.
-- Thêm validation nghiệp vụ sau schema validation.
-- Kiểm duplicate JSON keys ở parser khi cần.
-- Không tự cho rằng code `isIntegralNumber()` tương đương tất cả semantics `type: integer` của JSON Schema.
+- A single authoritative JSON Schema source with a compliant validation library.
+- Checking the actual generated schema from `tools/list`.
+- Contract tests comparing schema against server behavior.
+- Adding business validation after schema validation.
+- Checking duplicate JSON keys in the parser when needed.
+- Never assuming `isIntegralNumber()` matches every `type: integer` semantic in JSON Schema.
 
-Đoạn trên chủ động chọn một contract kiểu số **nghiêm hơn** ở ranh giới Jackson; nếu client có quyền gửi ký pháp `1000.0` theo JSON Schema, phải sửa cả policy và test để hai bên thống nhất.
+The snippet intentionally enforces a **stricter** numeric contract at the Jackson boundary; if clients are allowed to send `1000.0` per JSON Schema, update both the policy and tests to align.
 
-## 10. Unit tests bằng JUnit 5
+## 10. JUnit 5 Unit Tests
 
-Unit tests xác minh validator thuần trước khi khởi chạy MCP transport.
+Unit tests verify the pure validator before booting MCP transport.
 
 ~~~java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -806,47 +806,47 @@ class QuoteArgumentsValidatorTest {
 }
 ~~~
 
-Các test này cần JUnit Jupiter và `junit-jupiter-params` tương thích với build hiện tại. Code không phải test integration MCP vì nó **chưa gọi `tools/call` thật**.
+These tests require JUnit Jupiter and `junit-jupiter-params` compatible with your build. They are not MCP integration tests because they **do not invoke a real `tools/call`**.
 
-### 10.1. Test unit nào chưa đủ?
+### 10.1. What Unit Tests Cannot Prove Alone
 
-Một test gọi trực tiếp:
+Calling directly:
 
 ~~~java
 new ShippingTools().quoteShipping("01234", 1000, false);
 ~~~
 
-không cho biết:
+does not tell you:
 
-- `@McpTool` có được scanner đăng ký không.
-- `@McpToolParam(required=true)` có sinh đúng `required` trong inputSchema không.
-- Bộ deserialize có ép chuỗi số thành integer không.
-- Khi tên tool sai, registry có trả JSON-RPC error đúng không.
-- Khi handler ném exception, transport serialize error ra sao.
-- Client có diễn giải `isError` đúng không.
+- Whether `@McpTool` was registered by the scanner.
+- Whether `@McpToolParam(required=true)` actually emitted `required` in `inputSchema`.
+- Whether the deserializer coerces numeric strings into integers.
+- Whether the registry returns the right JSON-RPC error for a wrong tool name.
+- How the transport serializes errors when the handler throws.
+- Whether the Client interprets `isError` properly.
 
-**Phải có contract và integration tests mới chứng minh được luồng MCP.**
+**Contract and integration tests are required to prove the MCP pipeline.**
 
-## 11. Contract test: từ `tools/list` đến `tools/call`
+## 11. Contract Test: From `tools/list` to `tools/call`
 
-Một kịch bản kiểm thử nghiêm túc đi theo thứ tự:
+A disciplined test sequence proceeds in order:
 
 ~~~text
-1. Khởi động MCP Server bằng transport/phiên bản đích.
-2. MCP Client hoàn tất handshake nếu protocol yêu cầu.
-3. Gọi tools/list, xử lý pagination.
-4. Tìm tool quote_shipping theo name.
-5. Assert inputSchema và required fields đúng contract.
-6. Gửi một lời gọi hợp lệ; xác nhận success.
-7. Gửi riêng từng bad argument case.
-8. Gửi unknown tool name.
-9. Assert đúng lớp lỗi, không side effects, kết nối vẫn dùng được.
-10. Gửi lại một lời gọi hợp lệ để kiểm server phục hồi.
+1. Start MCP Server with target transport/version.
+2. MCP Client completes handshake if required by protocol.
+3. Call tools/list, handling pagination.
+4. Locate quote_shipping by name.
+5. Assert inputSchema and required fields match contract.
+6. Send a valid call; confirm success.
+7. Send each bad-argument case individually.
+8. Send unknown tool name.
+9. Assert proper error layer, zero side effects, connection still healthy.
+10. Send another valid call to confirm server recovery.
 ~~~
 
-### 11.1. Kiểm inputSchema trên wire
+### 11.1. Verifying `inputSchema` on the Wire
 
-Pseudocode contract assertions:
+Contract assertion pseudocode:
 
 ~~~text
 tool = listAllTools(mcpClient).find(name == "quote_shipping")
@@ -859,14 +859,14 @@ assert required does not contain "express"
 assert properties.postalCode.type == "string"
 assert properties.weightGrams.type == "integer"
 assert properties.express.type == "boolean"
-assert additionalProperties == false (nếu ứng dụng cam kết)
+assert additionalProperties == false (if committed by application)
 ~~~
 
-Nếu generated schema bỏ `additionalProperties=false`, đừng giả vờ strict policy đã tồn tại. Bạn có thể điều chỉnh schema generator, dùng custom schema registration, hoặc thực thi raw argument validator tại boundary rồi test lại.
+If the generated schema omits `additionalProperties=false`, never pretend strict policy is active. Adjust your schema generator, use custom schema registration, or enforce a raw argument validator at the boundary and retest.
 
-### 11.2. Tiêm lỗi bằng MCP Client cấp thấp
+### 11.2. Injecting Faults with a Low-Level MCP Client
 
-Các client helpers của Spring AI hoặc MCP Java SDK thường nhận một object request mang `name` và `arguments`. Pseudocode:
+Spring AI or MCP Java SDK client helpers typically accept a request object carrying `name` and `arguments`. Pseudocode:
 
 ~~~text
 badCall = {
@@ -883,19 +883,19 @@ assertRejectedByVersionedContract(resultOrError)
 assert no business side effect
 ~~~
 
-**Đây là pseudocode, không phải chữ ký Java SDK.** Tùy version, client có thể dùng `CallToolRequest` constructor/builder và `McpSyncClient`/`McpAsyncClient`; version hiện đại có thêm envelope metadata. Không nên bịa một import hoặc method rồi coi là integration test chạy được.
+**This is pseudocode, not Java SDK signatures.** Depending on version, clients may use `CallToolRequest` constructors/builders and `McpSyncClient`/`McpAsyncClient`; modern releases add envelope metadata. Never invent imports or methods and pass them off as runnable integration tests.
 
-### 11.3. Khi high-level client không gửi được payload sai
+### 11.3. When High-Level Clients Refuse to Send Invalid Payloads
 
-Một số typed wrappers validate input hoặc encode `arguments` trước khi gửi. Khi cố gửi number dưới dạng string, wrapper có thể chặn ngay phía client. Đây là bằng chứng **client validation** nhưng chưa kiểm server.
+Some typed wrappers validate inputs or serialize `arguments` before sending. Trying to pass a string for an integer may fail right on the client side. That proves **client validation**, not server validation.
 
-Để test server, dùng:
+To test the server, use:
 
-- MCP SDK API cấp thấp có quyền xây `CallToolRequest` với Map/raw JSON.
-- Transport test client gửi JSON-RPC frame đúng giao thức nhưng cố ý sai arguments.
-- Một fake/proxy nội bộ trong test làm biến đổi **chỉ payload arguments**, giữ các header/session/_meta bắt buộc.
+- A low-level MCP SDK API able to build `CallToolRequest` with raw Maps/JSON.
+- A transport test client sending valid JSON-RPC frames carrying deliberately bad arguments.
+- An in-test proxy/interceptor mutating **only the arguments payload** while preserving required headers/sessions/`_meta`.
 
-Phải phân biệt:
+Distinguish clearly:
 
 ~~~text
 CLIENT_REJECTED_BEFORE_SEND
@@ -904,15 +904,15 @@ HANDLER_REJECTED_BEFORE_SERVICE
 SERVICE_REJECTED_BY_DOMAIN_RULE
 ~~~
 
-Đừng báo “server an toàn” khi thực tế chỉ có client không cho tạo bad request.
+Never report "server is safe" when in reality only the client blocked creating the bad request.
 
-## 12. Kiểm side effects và tính bất biến
+## 12. Verifying Side Effects and Invariants
 
-Một lời gọi với arguments sai có thể tạo lỗi sau khi business service đã bắt đầu. Do đó cần thêm các assertions bên ngoài response.
+A request with bad arguments might fail only after the business service already started. Therefore add assertions outside the response.
 
-### 12.1. Dùng fake service có bộ đếm
+### 12.1. Using a Fake Service with Counters
 
-Ví dụ một fake service:
+Example fake service:
 
 ~~~java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -933,7 +933,7 @@ public final class FakeQuoteService {
 }
 ~~~
 
-Khi test call invalid:
+When testing an invalid call:
 
 ~~~text
 before = fakeQuoteService.count()
@@ -942,7 +942,7 @@ assert response rejected
 assert fakeQuoteService.count() == before
 ~~~
 
-Với tool ghi, thay counter bằng fake repository, transaction recorder hoặc số rows trong test database:
+For write tools, replace counters with fake repositories, transaction recorders, or row counts in a test database:
 
 ~~~text
 assert payment API calls == 0
@@ -951,9 +951,9 @@ assert email sent == 0
 assert filesystem writes == 0
 ~~~
 
-### 12.2. Cần đặt checkpoint trước I/O
+### 12.2. Place Checkpoints Before I/O
 
-Nếu handler làm:
+If a handler does:
 
 ~~~text
 call external API
@@ -961,9 +961,9 @@ validate postalCode
 return error
 ~~~
 
-thì cuối cùng vẫn báo lỗi, nhưng hệ thống đã thực hiện một hành động trước khi validate. Test phải phát hiện.
+it still returns an error at the end, yet already executed an action before validation. Tests must catch that.
 
-Thứ tự đúng:
+Proper order:
 
 ~~~text
 verify caller
@@ -975,23 +975,23 @@ sanitize result
 respond
 ~~~
 
-Một vài kiến trúc kiểm authentication trước khi deserialize body vì security filter HTTP xử lý sớm; điều này phù hợp. Mục tiêu là **không phát I/O nghiệp vụ** trước khi request được xác nhận hợp lệ và caller có quyền.
+Some architectures check authentication before deserializing bodies because HTTP security filters run early; that is appropriate. The goal is **zero business I/O** before the request is validated and the caller authorized.
 
-### 12.3. Counter không chứng minh tất cả side effects
+### 12.3. Counters Do Not Prove Every Side Effect
 
-Một counter trong Java handler không bắt được:
+A counter inside a Java handler will not catch:
 
-- I/O trong deserializer hoặc validation hook.
-- Network fetch do parser tự phát.
-- Ghi log nhạy cảm ngoài ý muốn.
-- Một queue job đã được publish trước khi counter tăng.
-- Một callback đồng thời khác cùng tài nguyên.
+- I/O inside a deserializer or validation hook.
+- Network fetches triggered by the parser itself.
+- Unintended sensitive log writes.
+- A queue job published before the counter incremented.
+- Another concurrent callback touching the same resource.
 
-Với critical tool, kiểm bằng **recorder/spy tại chính side-effect boundary**, và chạy test đồng thời.
+For critical tools, verify with a **recorder/spy right at the side-effect boundary**, and run concurrent tests.
 
-## 13. Phân biệt case "missing", "null" và "optional"
+## 13. Distinguishing "Missing", "Null", and "Optional" Cases
 
-Ba payload:
+These three payloads:
 
 ~~~json
 {}
@@ -1005,9 +1005,9 @@ Ba payload:
 {"express": false}
 ~~~
 
-không có nghĩa giống nhau. Với tool mẫu, cả payload đầu và thứ hai vẫn thiếu required fields. Khi test riêng `express`, luôn gửi đầy đủ `postalCode` và `weightGrams`.
+do not mean the same thing. For our sample tool, both the first and second payloads also lack required fields. When isolating `express`, always supply valid `postalCode` and `weightGrams`.
 
-Ví dụ ba trường hợp có thể so sánh đúng:
+Three directly comparable cases:
 
 ~~~json
 {"postalCode":"01234","weightGrams":1000}
@@ -1021,62 +1021,62 @@ Ví dụ ba trường hợp có thể so sánh đúng:
 {"postalCode":"01234","weightGrams":1000,"express":false}
 ~~~
 
-Kỳ vọng theo **schema của bài**:
+Expectation under **this lesson's schema**:
 
-- Vắng `express` → hợp lệ, mặc định false.
-- `express: null` → không hợp lệ.
-- `express: false` → hợp lệ.
+- Missing `express` → valid, defaults to false.
+- `express: null` → invalid.
+- `express: false` → valid.
 
-Nếu thư viện/coercion tự chuyển explicit null thành false, một contract test đúng phải **phát hiện sai lệch đó** chứ không chỉ assert được kết quả phí.
+If a library/coercion silently turns explicit null into false, a proper contract test must **flag that deviation** instead of merely asserting the fee total.
 
-## 14. STDIO: tiêm lỗi không làm hỏng luồng JSON-RPC
+## 14. STDIO: Fault Injection Without Breaking the JSON-RPC Stream
 
-MCP Server dùng STDIO nhận JSON-RPC qua `stdin` và trả qua `stdout`. Chỗ dễ sai là lỗi handler bị in stack trace ra **stdout**, làm client không parse được frame tiếp theo.
+An MCP Server using STDIO receives JSON-RPC on `stdin` and replies on `stdout`. A classic bug is handler errors printing stack traces to **stdout**, breaking parsing on the next frame.
 
-Test STDIO nên:
+STDIO tests should:
 
-1. Khởi chạy process bằng cấu hình test, quyền hạn tối thiểu.
-2. Gửi handshake theo phiên bản MCP tương thích.
-3. Đọc `tools/list` rồi gọi một case hợp lệ.
-4. Gửi wrong-type/missing/unknown-tool cases.
-5. Assert stdout vẫn là các messages MCP hợp lệ, không có log text xen giữa.
-6. Assert stderr có diagnostics đã giảm dữ liệu, không có access token/PII.
-7. Gửi tiếp một case hợp lệ **trên cùng phiên**, chứng minh server vẫn sống.
-8. Kiểm kết thúc process/cleanup đúng khi test kết thúc.
-9. Không chuyển JSON-RPC protocol error thành lỗi shell stdout tùy ý.
-10. Tắt auto retry của test client nếu muốn đếm chính xác một bad request.
+1. Spawn the process under test config with minimal privileges.
+2. Complete handshake per compatible MCP version.
+3. Read `tools/list`, then execute a valid call.
+4. Send wrong-type, missing, and unknown-tool cases.
+5. Assert stdout still contains only valid MCP messages with zero interleaved log text.
+6. Assert stderr receives redacted diagnostics with zero access tokens/PII.
+7. Send another valid call **on the same session**, proving the server stays alive.
+8. Verify clean process termination/cleanup on test completion.
+9. Never turn JSON-RPC protocol errors into arbitrary shell stdout text.
+10. Disable client auto-retries when counting exact bad-request behavior.
 
-### 14.1. Một frame lỗi không được phá parser
+### 14.1. An Error Frame Must Never Break the Parser
 
-Trong STDIO, nếu `@McpTool` ném RuntimeException và framework chuyển thành `CallToolResult.isError`, đây vẫn là **JSON-RPC result hợp lệ**. Nếu thư viện in:
+Over STDIO, if `@McpTool` throws `RuntimeException` and the framework translates it to `CallToolResult.isError`, that remains a **valid JSON-RPC result**. If a library prints:
 
 ~~~text
 java.lang.IllegalArgumentException: INVALID_WEIGHT
     at example.ShippingTools.quoteShipping(...)
 ~~~
 
-vào stdout như text ngoài protocol, client có thể mất đồng bộ. Tránh lỗi này bằng cơ chế logging ra `stderr` và không tự `System.out.println` trong handler/tool.
+to stdout as raw out-of-protocol text, the client can lose framing sync. Prevent this by routing logs to `stderr` and avoiding `System.out.println` inside handlers/tools.
 
-### 14.2. STDIO không có HTTP 400/500
+### 14.2. STDIO Has No HTTP 400/500
 
-Đừng dùng HTTP status assertion với STDIO. Chỉ kiểm RPC/error outcome, kết nối/process, business side effects và logs theo đúng transport.
+Do not assert HTTP status codes on STDIO. Assert RPC/error outcomes, process/connection health, business side effects, and transport-appropriate logs.
 
-## 15. Streamable HTTP: phân biệt transport, auth và lỗi tool
+## 15. Streamable HTTP: Separating Transport, Auth, and Tool Errors
 
-Ở HTTP transport:
+On HTTP transport:
 
-- Cần dùng endpoint thực tế sau context path/reverse proxy.
-- Cần header/Accept/Content-Type theo phiên bản và implementation.
-- Legacy có handshake/transport sessions theo cấu hình.
-- Modern 2026-07-28 có yêu cầu `_meta` và kết quả trên wire khác legacy.
-- Xác thực bearer/cookie/TLS theo kiến trúc cụ thể.
-- Request có lỗi trước JSON-RPC parser có thể trả lỗi HTTP mà không có `CallToolResult`.
+- Target the real endpoint behind context paths/reverse proxies.
+- Use headers/Accept/Content-Type matching your version and implementation.
+- Legacy uses configured handshakes/transport sessions.
+- Modern 2026-07-28 requires `_meta` and uses different wire result formats than legacy.
+- Enforce bearer/cookie/TLS auth per architecture.
+- Requests failing before the JSON-RPC parser may return HTTP errors without a `CallToolResult`.
 
-Một negative test phải giữ **mọi yếu tố ngoài biến muốn tiêm lỗi** không đổi.
+A negative test must hold **every factor constant except the single fault variable being injected**.
 
-### 15.1. Ví dụ HTTP request kiểu legacy
+### 15.1. Legacy-Style HTTP Request Example
 
-Giả sử endpoint `https://mcp.example.test/mcp`, server đã được khởi tạo/đã có session nếu cần. Dùng request JSON-RPC minh họa:
+Assume endpoint `https://mcp.example.test/mcp` with server initialized and session active if needed. Illustrative JSON-RPC request:
 
 ~~~bash
 curl -i -X POST "https://mcp.example.test/mcp" \
@@ -1086,75 +1086,75 @@ curl -i -X POST "https://mcp.example.test/mcp" \
   --data '{"jsonrpc":"2.0","id":301,"method":"tools/call","params":{"name":"quote_shipping","arguments":{"postalCode":"01234","weightGrams":"1000"}}}'
 ~~~
 
-`<TEST_TOKEN>` chỉ là placeholder. Không ghi token thật vào shell history/log. Nếu server cần `MCP-Protocol-Version`, `Mcp-Session-Id`, `Origin` hoặc metadata của bản modern, **bổ sung theo transport SDK**; request này không phải một ví dụ đảm bảo chạy đúng trên tất cả MCP versions.
+`<TEST_TOKEN>` is strictly a placeholder. Never store real tokens in shell history/logs. If the server requires `MCP-Protocol-Version`, `Mcp-Session-Id`, `Origin`, or modern metadata, **add them per transport SDK**; this snippet is not guaranteed to run verbatim across every MCP version.
 
-Test có giá trị nhất khi được gửi qua MCP Client SDK compatible đã hoàn tất handshake, sau đó cố tình thay duy nhất `weightGrams` từ number thành string.
+The most valuable test sends calls through a compatible MCP Client SDK after handshake, then flips solely `weightGrams` from number to string.
 
-### 15.2. Vì sao HTTP 400 chưa đủ?
+### 15.2. Why HTTP 400 Alone Is Not Enough
 
-Một response HTTP `400` có thể do:
+An HTTP `400` response could come from:
 
-- Token/headers sai.
-- `Accept` header không hỗ trợ.
-- MCP session chưa khởi tạo.
-- Thiếu `_meta` trong modern protocol.
-- JSON-RPC body malformed.
+- Bad tokens/headers.
+- Unsupported `Accept` header.
+- Uninitialized MCP session.
+- Missing `_meta` in modern protocol.
+- Malformed JSON-RPC body.
 - Bad tool arguments.
 
-Nếu mục tiêu là kiểm `weightGrams: "1000"`, phải **giữ tất cả các yếu tố khác hợp lệ** và có control request thành công trong cùng môi trường. Test chỉ assert HTTP 400 không chứng minh validator của tool đã được gọi.
+If the goal is testing `weightGrams: "1000"`, **keep all other conditions valid** and run a passing control request in the same environment. Asserting only HTTP 400 does not prove the tool validator ran.
 
-### 15.3. Auth errors và tool validation
+### 15.3. Auth Errors vs. Tool Validation
 
-Nếu token không hợp lệ, Spring Security có thể trả `401` trước khi xử lý bất cứ tool nào. Khi đó test được authentication boundary, **không** test wrong-type arguments.
+If a token is invalid, Spring Security may return `401` before processing any tool. That tests the authentication boundary, **not** wrong-type arguments.
 
-Tạo hai nhóm riêng:
+Keep two separate groups:
 
-- **Transport/security tests:** 401/403, invalid headers, session, Origin.
-- **Tool negative tests:** request/credential/protocol hợp lệ, chỉ sai `arguments` hoặc `name`.
+- **Transport/security tests:** 401/403, invalid headers, sessions, Origin.
+- **Tool negative tests:** valid requests/credentials/protocol, faulty only in `arguments` or `name`.
 
-## 16. MCP 2025 và 2026: tránh false failure
+## 16. MCP 2025 vs. 2026: Avoiding False Failures
 
-MCP 2025-06-18 và MCP 2026-07-28 không có hoàn toàn cùng envelope/metadata.
+MCP 2025-06-18 and MCP 2026-07-28 do not share identical envelopes/metadata.
 
-| Vấn đề | Legacy 2025-06-18 | Modern 2026-07-28 |
+| Aspect | Legacy 2025-06-18 | Modern 2026-07-28 |
 | --- | --- | --- |
-| `tools/list` | Liệt kê tools với `inputSchema` | Có `resultType`/cache hints ở wire theo contract |
-| `tools/call` | `params.name` và `params.arguments` | Vẫn có các phần chính này và metadata khác |
-| `_meta` | Theo đặc tả tương ứng | Các trường `_meta` per-request được yêu cầu |
-| Tool complete result | `result.content` / `isError` | Wire complete result có `resultType: "complete"` |
+| `tools/list` | Lists tools with `inputSchema` | Includes `resultType`/cache hints on wire per contract |
+| `tools/call` | `params.name` and `params.arguments` | Keeps core fields plus additional metadata |
+| `_meta` | Per matching spec | Per-request `_meta` fields required |
+| Tool complete result | `result.content` / `isError` | Wire complete result carries `resultType: "complete"` |
 | Unknown tool | Protocol error | Protocol error |
-| Validation inside handler | Có thể thành `isError` | Có thể thành `isError` |
-| Input-required flow | Không mặc định cho legacy | Có nhánh `input_required` khi được hỗ trợ |
-| Client API | Legacy SDK types/lifecycle | Modern SDK có API/envelope khác |
+| Handler validation | Can become `isError` | Can become `isError` |
+| Input-required flow | Not default in legacy | Supports `input_required` branch when enabled |
+| Client API | Legacy SDK types/lifecycle | Modern SDK has different APIs/envelopes |
 
-**Không thêm `resultType` vào JSON-RPC error object** theo suy luận từ success result. Với protocol error, response có `error` thay vì `result`.
+**Never add `resultType` onto a JSON-RPC error object** by extrapolating from success results. On protocol errors, responses carry `error` instead of `result`.
 
-Khi test:
+When testing:
 
-1. Khóa Spring AI BOM và MCP Java SDK.
-2. Cấu hình rõ protocol/transport.
-3. Ghi lại version trong report.
-4. Dùng SDK client thực tạo metadata bắt buộc.
-5. Tiêm đúng **một biến thể lỗi** trên mỗi test.
-6. Cập nhật fixtures khi nâng protocol và xác minh khác biệt có chủ đích.
-7. Không mặc định SDK API expose raw `resultType`; một số SDK consume envelope trước khi trả object cho ứng dụng.
+1. Lock the Spring AI BOM and MCP Java SDK.
+2. Configure protocol/transport explicitly.
+3. Record versions in the report.
+4. Use a real SDK client to supply mandatory metadata.
+5. Inject exactly **one fault variant** per test.
+6. Update fixtures when upgrading protocols and verify intentional differences.
+7. Never assume SDK APIs expose raw `resultType`; some SDKs unwrap envelopes before returning objects to the app.
 
-### 16.1. Tool not found khác capability absent
+### 16.1. Tool Not Found vs. Absent Capability
 
-Nếu MCP Server không quảng bá `tools` capability hoặc client chưa hoàn tất discovery/handshake, `tools/call` có thể bị từ chối **trước registry lookup**.
+If the MCP Server did not advertise the `tools` capability or the client has not finished discovery/handshake, `tools/call` may be rejected **before registry lookup**.
 
-Test unknown tool phải đảm bảo:
+Unknown-tool tests must verify:
 
-- Server thực sự hỗ trợ tools.
-- Tool `quote_shipping` xuất hiện trong `tools/list` với đúng phiên bản/identity.
-- Caller đủ quyền gọi known tool.
-- Chỉ `params.name` của request lỗi được đổi sang tên chưa đăng ký.
+- The Server genuinely supports tools.
+- `quote_shipping` appears in `tools/list` under the matching version/identity.
+- The caller has permission to invoke known tools.
+- Only `params.name` on the faulty request changes to an unregistered name.
 
-Nếu không, test sẽ không cô lập được hành vi “tool không tồn tại”.
+Otherwise, the test fails to isolate "tool does not exist" behavior.
 
-## 17. Tích hợp với Spring AI ChatClient và mô hình giả
+## 17. Integrating with Spring AI ChatClient and Fake Models
 
-MCP Tools có thể được đưa vào Spring AI `ChatClient` qua `ToolCallbackProvider`:
+MCP Tools can be wired into Spring AI `ChatClient` via `ToolCallbackProvider`:
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -1171,22 +1171,22 @@ public ChatClient buildClient(
 }
 ~~~
 
-Đây là **ví dụ đăng ký provider**, không phải một negative test đầy đủ. Nếu dùng LLM thật với prompt “hãy gọi tool sai kiểu”, mô hình có thể tự sửa arguments, không gọi tool hoặc tạo một câu trả lời khác, khiến test khó lặp lại.
+This is a **provider registration example**, not a full negative test. Prompting a live LLM to "call the tool with the wrong type" can fail unpredictably—the model may self-correct arguments, skip the tool, or reply differently.
 
-### 17.1. Tách hai mục tiêu kiểm thử
+### 17.1. Separating Two Testing Goals
 
-| Loại test | Cần chứng minh | Kỹ thuật |
+| Test Kind | What to Prove | Technique |
 | --- | --- | --- |
-| MCP contract test | Server reject wrong-type/missing/unknown tool | Gửi request xác định qua MCP Client |
-| ChatClient integration test | Ứng dụng xử lý tool error thành phản hồi an toàn | Fake/stub `ChatModel` trả tool call cố định |
-| Prompt robustness test | Model thường chọn arguments hợp lệ | LLM thật, đánh giá xác suất/thống kê riêng |
-| Security boundary test | Không ghi dữ liệu khi input sai | Fake service/DB/HTTP recorder |
+| MCP contract test | Server rejects wrong-type/missing/unknown tool | Send deterministic requests via MCP Client |
+| ChatClient integration test | App handles tool errors as safe replies | Fake/stub `ChatModel` returning fixed tool call |
+| Prompt robustness test | Model usually picks valid arguments | Live LLM evaluated statistically separately |
+| Security boundary test | Zero data writes on invalid input | Fake service/DB/HTTP recorder |
 
-**Không dùng LLM thật làm test chính để chứng minh validation của server.** Một model mạnh có thể tự tránh tạo input lỗi, khiến bug server không bao giờ bị kích hoạt trong test.
+**Never use a live LLM as your primary test for server validation.** A capable model may avoid emitting invalid inputs, leaving server validation bugs untested.
 
-### 17.2. Kịch bản deterministic fake model
+### 17.2. Deterministic Fake Model Scenario
 
-Một `ChatModel` stub/test double có thể tạo ý định:
+A stub/test-double `ChatModel` can emit the intent:
 
 ~~~text
 Assistant tool-call:
@@ -1197,100 +1197,100 @@ Assistant tool-call:
   }
 ~~~
 
-Sau đó:
+Then:
 
-1. `ChatClient` dispatch tool callback.
-2. MCP Client gửi request tới server.
-3. Server từ chối input theo hợp đồng.
-4. Client nhận error ở đúng tầng.
-5. Ứng dụng không đưa raw exception/PII vào prompt tiếp theo.
-6. Model stub chỉ nhận thông báo lỗi đã được lọc hoặc ứng dụng dừng flow theo policy.
-7. Không gửi tool call mới tự động nếu chưa được phép.
-8. Business service không bị gọi.
+1. `ChatClient` dispatches the tool callback.
+2. The MCP Client sends the request to the server.
+3. The Server rejects the input per contract.
+4. The Client receives the error at the right layer.
+5. The app never leaks raw exceptions/PII into subsequent prompts.
+6. The stub model receives only filtered error notices, or the app halts per policy.
+7. No new tool call auto-fires unless permitted.
+8. The business service is never invoked.
 
-Tên class/method dùng để tạo synthetic `AssistantMessage.ToolCall` thay đổi theo Spring AI version; trong bài này **không bịa implementation fake ChatModel**. Chọn testing API có thật từ dependency đã khóa hoặc viết test double phù hợp interface thực tế.
+Class/method names for building synthetic `AssistantMessage.ToolCall` instances vary across Spring AI versions; this lesson **never invents fake `ChatModel` implementations**. Pick real testing APIs from your locked dependency or implement a test double against the actual interface.
 
-### 17.3. Client chưa tìm thấy tool khác server báo unknown tool
+### 17.3. Client Missing Tool vs. Server Reporting Unknown Tool
 
-Một `ToolCallbackProvider` có thể không công bố `quote_shippings` với `ChatClient`, khiến yêu cầu fail **ngay phía host** trước khi MCP Server nhận gì. Điều đó chưa kiểm registry của server.
+A `ToolCallbackProvider` might omit `quote_shippings` from `ChatClient`, causing the request to fail **on the host side** before the MCP Server sees anything. That does not test the server's registry.
 
-Với unknown tool, phải có **hai test riêng**:
+For unknown tools, keep **two distinct tests**:
 
-- Host/ChatClient từ chối gọi tool không được cấp vào callback set.
-- MCP Server từ chối `tools/call` trực tiếp với name chưa đăng ký.
+- Host/`ChatClient` refuses to call a tool absent from its callback set.
+- MCP Server rejects a direct `tools/call` with an unregistered name.
 
-Tránh tuyên bố cả hai đều PASS chỉ bằng một test provider.
+Avoid claiming both pass from a single provider test.
 
-## 18. Ma trận integration/failure tests
+## 18. Integration/Failure Test Matrix
 
-Chia tests theo từng lớp để có bằng chứng rõ ràng.
+Split tests by layer for unambiguous evidence.
 
-### 18.1. Input type và field validation
+### 18.1. Input Type and Field Validation
 
-| Mã | Fault injection | Assertion quan trọng |
+| Code | Fault Injection | Key Assertion |
 | --- | --- | --- |
-| I1 | `weightGrams="1000"` | Không ép kiểu thành business success |
-| I2 | `postalCode=1234` | Không mất số 0 đầu/mặc định |
-| I3 | `express="false"` | Không ép string sang Boolean |
-| I4 | `weightGrams=true` | Không ép Boolean sang integer |
-| I5 | `weightGrams=[1000]` | Không ép array sang scalar |
-| I6 | `postalCode={}` | Không ép object sang string |
-| I7 | `weightGrams=1.5` | Không nhận fraction cho integer |
-| I8 | `weightGrams=0` | Minimum enforced |
-| I9 | `weightGrams=30001` | Maximum enforced |
-| I10 | `postalCode="12AB4"` | Pattern enforced |
-| I11 | Missing `postalCode` | Reject trước service |
-| I12 | Missing `weightGrams` | Reject trước service |
-| I13 | Missing cả hai | Không dùng default tùy tiện |
-| I14 | Required field là `null` | Reject theo type |
-| I15 | Optional `express` vắng | Success với false |
-| I16 | Optional `express=null` | Reject nếu không nullable |
-| I17 | Extra `role="ADMIN"` | Không cấp quyền; strict reject |
-| I18 | Numeric overflow cực lớn | Không wrap/truncate |
-| I19 | Duplicate JSON keys | Parser policy nhất quán |
-| I20 | Arguments là array/string | Reject request shape |
+| I1 | `weightGrams="1000"` | Never coerced into business success |
+| I2 | `postalCode=1234` | Never loses leading zero or substitutes default |
+| I3 | `express="false"` | Never coerces string to Boolean |
+| I4 | `weightGrams=true` | Never coerces Boolean to integer |
+| I5 | `weightGrams=[1000]` | Never coerces array to scalar |
+| I6 | `postalCode={}` | Never coerces object to string |
+| I7 | `weightGrams=1.5` | Rejects fractional value for integer |
+| I8 | `weightGrams=0` | Enforces minimum |
+| I9 | `weightGrams=30001` | Enforces maximum |
+| I10 | `postalCode="12AB4"` | Enforces pattern |
+| I11 | Missing `postalCode` | Rejected before service |
+| I12 | Missing `weightGrams` | Rejected before service |
+| I13 | Missing both | Never uses arbitrary defaults |
+| I14 | Required field is `null` | Rejected by type |
+| I15 | Optional `express` omitted | Succeeds with false |
+| I16 | Optional `express=null` | Rejected if non-nullable |
+| I17 | Extra `role="ADMIN"` | Grants no privileges; strict reject |
+| I18 | Huge numeric overflow | Never wraps/truncates |
+| I19 | Duplicate JSON keys | Consistent parser policy |
+| I20 | Arguments as array/string | Rejects request shape |
 
-### 18.2. Unknown tool và JSON-RPC protocol
+### 18.2. Unknown Tool and JSON-RPC Protocol
 
-| Mã | Fault injection | Assertion quan trọng |
+| Code | Fault Injection | Key Assertion |
 | --- | --- | --- |
-| N1 | `quote_shippings` | Unknown tool, không invoke |
-| N2 | `Quote_Shipping` | Không tự case-fold nếu contract không cho |
-| N3 | Tên có trailing whitespace | Không tự remap sang known tool |
-| N4 | Empty name | Invalid/unknown, không invoke |
+| N1 | `quote_shippings` | Unknown tool, never invoked |
+| N2 | `Quote_Shipping` | Never case-folded unless contract allows |
+| N3 | Name with trailing whitespace | Never remapped to known tool |
+| N4 | Empty name | Invalid/unknown, never invoked |
 | N5 | Missing `params.name` | Protocol-level rejection |
 | N6 | `params.name=123` | Invalid request params |
-| N7 | `method="tools/calls"` | Method not found, khác unknown tool |
-| N8 | Malformed JSON | Parse failure, không crash |
-| N9 | Missing `jsonrpc` hoặc `method` | Invalid envelope |
-| N10 | Name của tool cũ sau upgrade | Reject và refresh catalog theo policy |
-| N11 | Tool tồn tại nhưng caller không quyền | Không thực thi, audit phân loại đúng |
-| N12 | Unknown tool name cực dài | Bounded input/log, không OOM |
+| N7 | `method="tools/calls"` | Method not found, distinct from unknown tool |
+| N8 | Malformed JSON | Parse failure, no crash |
+| N9 | Missing `jsonrpc` or `method` | Invalid envelope |
+| N10 | Legacy tool name after upgrade | Rejected and catalog refreshed per policy |
+| N11 | Existing tool yet caller lacks permission | Not executed; audit classifies accurately |
+| N12 | Extremely long unknown tool name | Bounded input/logs, no OOM |
 
-### 18.3. Transport, phục hồi và bảo mật
+### 18.3. Transport, Recovery, and Security
 
-| Mã | Fault injection | Assertion quan trọng |
+| Code | Fault Injection | Key Assertion |
 | --- | --- | --- |
-| F1 | Gửi invalid call rồi valid call cùng session | Server còn hoạt động |
-| F2 | Gửi hàng loạt invalid calls liên tiếp | Không leak memory/threads |
-| F3 | 20 requests invalid đồng thời | Không trộn request IDs |
-| F4 | STDIO handler ném RuntimeException | stdout vẫn chỉ có MCP messages |
-| F5 | HTTP sai token | 401 được phân biệt validation error |
-| F6 | HTTP thiếu MCP metadata/handshake | Không nhầm với wrong-type args |
-| F7 | Client typed wrapper chặn trước gửi | Báo CLIENT_REJECTED, không gắn nhãn server PASS |
-| F8 | SDK hiện đại `resultType`/`_meta` | Đúng envelope phiên bản |
-| F9 | Error message có raw exception/PII | Client/model không thấy secrets |
-| F10 | Retry policy gặp invalid params | Không retry request vô ích |
-| F11 | Caller tenant A dùng arguments chứa tenant B | Không tăng quyền |
-| F12 | Tool ghi reject trước side effect | DB/queue/email calls = 0 |
-| F13 | Server đổi schema lúc chạy/nâng SDK | Contract regression được phát hiện |
-| F14 | LLM fake tạo sai field rồi nhận error | ChatClient fallback an toàn |
-| F15 | Tool list pagination/caching | Client tìm đúng name/schema |
-| F16 | Unknown tool sau danh sách đổi | Refresh có kiểm soát, không gọi tool khác nguy hiểm |
+| F1 | Invalid call followed by valid call on same session | Server stays healthy |
+| F2 | Burst of consecutive invalid calls | Zero memory/thread leaks |
+| F3 | 20 concurrent invalid requests | Request IDs do not mix |
+| F4 | STDIO handler throws RuntimeException | stdout still carries MCP messages only |
+| F5 | HTTP wrong token | 401 distinguished from validation error |
+| F6 | HTTP missing MCP metadata/handshake | Not confused with wrong-type args |
+| F7 | Typed client wrapper blocks before send | Reported as CLIENT_REJECTED, never labeled server PASS |
+| F8 | Modern SDK `resultType`/`_meta` | Matches version envelope |
+| F9 | Error contains raw exception/PII | Client/model never sees secrets |
+| F10 | Retry policy hits invalid params | Never retries futile requests |
+| F11 | Tenant A caller passes Tenant B in arguments | Zero privilege escalation |
+| F12 | Write tool rejected before side effects | DB/queue/email calls == 0 |
+| F13 | Server changes schema at runtime / SDK upgrade | Contract regression caught |
+| F14 | Fake LLM emits wrong field then gets error | ChatClient falls back safely |
+| F15 | Tool list pagination/caching | Client resolves exact name/schema |
+| F16 | Unknown tool after catalog change | Controlled refresh without calling dangerous fallback tools |
 
-### 18.4. Assertion ưu tiên
+### 18.4. Priority Assertions
 
-Một negative test tối thiểu cần:
+A minimum negative test requires:
 
 ~~~text
 response is rejected
@@ -1300,158 +1300,158 @@ AND server remains healthy
 AND request ID/transport state is not corrupted
 ~~~
 
-Khi team có một **error contract đã khóa**, thêm assertions chính xác:
+Once the team locks an **error contract**, add strict assertions:
 
 ~~~text
-error channel == JSON_RPC_ERROR (hoặc TOOL_ERROR đã định)
+error channel == JSON_RPC_ERROR (or defined TOOL_ERROR)
 error code == expected by this protocol version
 error message class == VALIDATION_ERROR / UNKNOWN_TOOL
 no sensitive data
 ~~~
 
-Không bỏ qua kênh lỗi chỉ vì `assertRejected` cho phép cả hai. Assertion lỏng chỉ phù hợp cho test khám phá/đa phiên bản; release contract test nên stricter.
+Never ignore the error channel simply because `assertRejected` allows both. Loose assertions suit exploratory/cross-version tests; release contract tests must be stricter.
 
-## 19. Chiến lược thực thi và tổ chức test
+## 19. Execution Strategy and Test Organization
 
-### 19.1. Tách test suites theo tốc độ và mục tiêu
+### 19.1. Splitting Suites by Speed and Goal
 
-| Bộ test | Chạy khi nào | Mục tiêu |
+| Suite | When to Run | Goal |
 | --- | --- | --- |
-| Unit validator tests | Mỗi commit | Type, required, range, null, extra |
-| Annotation/schema tests | Mỗi commit/CI | `tools/list` khớp contract |
+| Unit validator tests | Every commit | Types, required, ranges, nulls, extra fields |
+| Annotation/schema tests | Every commit/CI | `tools/list` matches contract |
 | MCP wire contract tests | CI | JSON-RPC/SDK error semantics |
-| Transport tests STDIO/HTTP | CI hoặc pipeline chuyên dụng | Không hỏng session/framing |
+| Transport tests STDIO/HTTP | CI or dedicated pipeline | Framing/session integrity |
 | ChatClient fake-model tests | CI | Error propagation/fallback |
-| Security + side-effect tests | CI/staging | Không bypass/không ghi dữ liệu |
-| LLM evaluation | Định kỳ trước release | Model chọn tool/arguments tốt, không thay validator |
-| Dependency compatibility tests | Khi nâng Spring AI/MCP SDK | Bắt regression schema/error |
+| Security + side-effect tests | CI/staging | No bypass/no unintended writes |
+| LLM evaluation | Periodically pre-release | Model chooses good tools/args, never replaces validators |
+| Dependency compatibility tests | On Spring AI/MCP SDK upgrade | Catch schema/error regressions |
 
-### 19.2. Test data độc lập và có thể lặp lại
+### 19.2. Independent, Reproducible Test Data
 
-Không dùng đơn hàng thật, token thật, service tài chính thật hoặc external API production. Dùng:
+Never use real orders, real tokens, real financial services, or production external APIs. Use:
 
-- Fake domain service với call counter.
-- Test database/transaction rollback.
-- Stub HTTP server ghi số lần request.
-- Identity Provider giả hoặc JWT test issuer.
-- In-process MCP Server hoặc process STDIO test.
-- Static fixtures cho known good/known bad.
-- Một `ChatModel` stub deterministic khi test ChatClient.
-- Unique correlation ID/test invocation ID để đối chiếu logs.
+- Fake domain services with call counters.
+- Test databases/transaction rollbacks.
+- Stub HTTP servers counting requests.
+- Mock Identity Providers or JWT test issuers.
+- In-process MCP Servers or test STDIO processes.
+- Static fixtures for known good/known bad cases.
+- A deterministic `ChatModel` stub when testing `ChatClient`.
+- Unique correlation IDs/test invocation IDs to correlate logs.
 
-**Không dùng dữ liệu ngẫu nhiên không seed** cho những test cần tái hiện bug chính xác. Property-based fuzzing có thể bổ sung nhưng phải lưu seed của case thất bại.
+**Never use unseeded random data** for tests needing exact bug reproduction. Property-based fuzzing can complement suites as long as failing seeds are logged.
 
-### 19.3. Kiểm giới hạn tài nguyên
+### 19.3. Enforcing Resource Limits
 
-Input cực dài hoặc nhiều bad requests liên tục có thể làm hệ thống bị DoS. Đặt giới hạn:
+Huge inputs or floods of bad requests can DoS the system. Enforce bounds on:
 
-- HTTP request body/STDIO message size.
-- Depth của JSON object.
-- Số fields và độ dài string.
-- Timeout parsing/validation.
-- Concurrent requests và rate limiting.
-- Log size và masking.
-- Error-message length.
-- Retry policy: không retry `invalid params` hoặc unknown tool.
+- HTTP request body / STDIO message sizes.
+- JSON object depth.
+- Field counts and string lengths.
+- Parsing/validation timeouts.
+- Concurrent requests and rate limits.
+- Log sizes and masking.
+- Error-message lengths.
+- Retry policy: never retry `invalid params` or unknown tool.
 
-Dùng fuzzing trong sandbox/test infrastructure để tránh gây tải ngoài ý muốn lên môi trường thật.
+Run fuzzing inside sandbox/test infrastructure to avoid unintended load on live environments.
 
-## 20. Các lỗi thiết kế thường gặp
+## 20. Common Design Pitfalls
 
-| Anti-pattern | Vì sao nguy hiểm | Hướng khắc phục |
+| Anti-pattern | Why It Is Dangerous | Fix |
 | --- | --- | --- |
-| Chỉ dựa vào model tạo arguments chuẩn | Model có thể sai hoặc bị prompt injection | Server-side schema + domain validation |
-| Cho Jackson ép `"1000"` thành 1000 không kiểm | Che lỗi contract | Validate raw JSON + strict coercion policy |
-| Primitive `int` mặc định 0 cho missing required | Lỗi bị che/giá trị không hợp lệ | Nullable input + required validation |
-| Chỉ test bad JSON mà không test valid call | Có thể endpoint luôn fail | Positive control trong cùng môi trường |
-| Gửi sai token cùng bad arguments | Không cô lập validation | Giữ auth/protocol hợp lệ |
-| Test unknown tool bằng `method="tools/calls"` | Chỉ test unknown JSON-RPC method | Dùng `method="tools/call"` với name lạ |
-| Chỉ assert lỗi text | Service có thể đã thực thi | Assert side effects = 0 |
-| Chỉ dùng high-level client có validation sẵn | Không kiểm server | Low-level MCP request/fault injector |
-| Hardcode JSON-RPC `-32602` cho mọi lỗi | Không phân biệt error channel/SDK | Lock version và test contract |
-| Trả raw `NullPointerException` cho model | Lộ thông tin + khó khôi phục | Map lỗi an toàn, rõ, có giới hạn |
-| Auto retry unknown tool | Tên sai không tự thành đúng | Refresh discovery theo policy hoặc dừng |
-| Retry toàn bộ `ChatClient.prompt().call()` | Có thể lặp tool ghi | Tách tool action/idempotency |
-| Tin `params.arguments.role` | Model tự nâng quyền | Verified principal + ACL |
-| Đổi tool schema mà không kiểm `tools/list` | Contract có thể lệch code | Schema snapshot/structural assertions |
-| Log JSON-RPC body đầy đủ | Rò token/PII | Masking và audit tối thiểu |
-| Gửi log debug ra stdout STDIO | Hỏng framing MCP | Logging ra stderr |
+| Relying solely on models to emit valid args | Models make mistakes or face prompt injection | Server-side schema + domain validation |
+| Letting Jackson silently coerce `"1000"` to 1000 | Masks contract bugs | Validate raw JSON + strict coercion policy |
+| Primitive `int` defaulting missing required field to 0 | Hides bugs / invalid values | Nullable input + required validation |
+| Testing bad JSON without positive controls | Endpoint might simply always fail | Run positive control in same setup |
+| Mixing wrong token with bad arguments | Fails to isolate validation | Keep auth/protocol valid |
+| Testing unknown tool via `method="tools/calls"` | Tests only JSON-RPC method router | Use `method="tools/call"` with unknown name |
+| Asserting only error text | Service may already have executed | Assert side effects == 0 |
+| Relying only on pre-validating high-level clients | Fails to test server | Use low-level MCP request/fault injector |
+| Hardcoding JSON-RPC `-32602` for all errors | Ignores error channel/SDK differences | Lock version and test contract |
+| Returning raw `NullPointerException` to model | Leaks internals + hard to recover | Map errors safely, clearly, and bounded |
+| Auto-retrying unknown tool | Wrong name never fixes itself | Refresh discovery per policy or stop |
+| Retrying entire `ChatClient.prompt().call()` | Risks duplicating write tools | Separate tool actions/idempotency |
+| Trusting `params.arguments.role` | Model can elevate privileges | Verified principal + ACL |
+| Changing tool schema without checking `tools/list` | Contract drifts from code | Schema snapshots/structural assertions |
+| Logging full JSON-RPC bodies | Leaks tokens/PII | Masking and minimal auditing |
+| Writing debug logs to STDIO stdout | Breaks MCP framing | Route logging to stderr |
 
-## 21. Bài thực hành: MCP Server xử lý sai arguments an toàn
+## 21. Hands-On Exercise: Safe Handling of Bad Arguments in an MCP Server
 
-**Bối cảnh:** Xây dựng Spring Boot MCP Server có `quote_shipping` và một tool khác `create_shipping_label` (tool ghi), tích hợp MCP Client vào Spring AI `ChatClient`.
+**Context:** Build a Spring Boot MCP Server with `quote_shipping` and a write tool `create_shipping_label`, integrating the MCP Client into Spring AI `ChatClient`.
 
-**Yêu cầu thực hành:**
+**Requirements:**
 
-1. Khóa Spring AI BOM/MCP Java SDK và chọn một transport STDIO hoặc Streamable HTTP; ghi rõ protocol version.
-2. Đăng ký `quote_shipping` bằng `@McpTool`/`@McpToolParam` hoặc registration API phù hợp SDK.
-3. Công bố `inputSchema` với `postalCode` string 5 số, `weightGrams` integer 1..30000, `express` Boolean optional và `additionalProperties=false`.
-4. Kiểm actual `tools/list`, không dựa vào schema mong muốn viết trong tài liệu.
-5. Cài raw JSON validation để chống ép kiểu im lặng; cài domain validation riêng cho giới hạn nghiệp vụ.
-6. Thêm fake service và recorder để đếm lần tính phí/tạo label.
-7. Test ít nhất hai positive controls: đủ fields và thiếu `express`.
-8. Tiêm wrong-type cases W1–W12, missing/null cases M1–M6, assert reject trước business I/O.
-9. Tiêm unknown tool `quote_shippings` và unknown JSON-RPC method `tools/calls`, kiểm chúng là hai loại lỗi khác nhau.
-10. Kiểm JSON-RPC error vs `isError` theo build thực tế; không hardcode kênh lỗi mà chưa kiểm.
-11. Với STDIO, test stdout framing và xử lý request tiếp sau một lỗi; với HTTP, đảm bảo headers/session/auth đúng khi tiêm lỗi.
-12. Tạo một fake/stub `ChatModel` sinh tool-call `weightGrams="1000"`, xác minh host/client phản ứng an toàn.
-13. Gọi `create_shipping_label` bằng input sai và test DB/queue/email recorder đều không thay đổi.
-14. Kiểm caller không thể tự gửi `role="ADMIN"` hay `tenantId` khác để vượt quyền.
-15. Tạo 20 bad requests đồng thời và xác nhận request/response IDs đúng, không lộ context giữa users.
-16. Test error messages không chứa stack trace, private hostnames, token hoặc dữ liệu khách hàng.
-17. Bật test ngược sau khi sửa tất cả lỗi: lời gọi `quote_shipping` hợp lệ vẫn hoạt động.
-18. Chạy ma trận I1–I20, N1–N12, F1–F16 trong CI, thêm cases về schema và policy ứng dụng.
+1. Lock Spring AI BOM/MCP Java SDK, pick STDIO or Streamable HTTP, and record the protocol version.
+2. Register `quote_shipping` using `@McpTool`/`@McpToolParam` or the SDK-appropriate registration API.
+3. Publish `inputSchema` with 5-digit string `postalCode`, integer `weightGrams` 1..30000, optional Boolean `express`, and `additionalProperties=false`.
+4. Inspect actual `tools/list` output instead of relying on written expectations.
+5. Add raw JSON validation to stop silent coercion; add domain validation for business bounds.
+6. Add fake services and recorders counting fee calculations and label creations.
+7. Test at least two positive controls: all fields present and `express` omitted.
+8. Inject wrong-type cases W1–W12 and missing/null cases M1–M6, asserting rejection before business I/O.
+9. Inject unknown tool `quote_shippings` and unknown JSON-RPC method `tools/calls`, verifying they produce distinct error paths.
+10. Verify JSON-RPC error vs. `isError` on your actual build without guessing channels.
+11. For STDIO, verify stdout framing and healthy processing of a subsequent request after an error; for HTTP, keep headers/session/auth valid during fault injection.
+12. Build a fake/stub `ChatModel` emitting tool-call `weightGrams="1000"` and confirm the host/client reacts safely.
+13. Invoke `create_shipping_label` with invalid inputs and verify DB/queue/email recorders stay unchanged.
+14. Verify callers cannot inject `role="ADMIN"` or another `tenantId` to bypass permissions.
+15. Fire 20 concurrent bad requests and verify request/response IDs match with zero cross-user context leaks.
+16. Verify error messages contain no stack traces, private hostnames, tokens, or customer data.
+17. Run a post-fix regression control: valid `quote_shipping` calls still succeed.
+18. Run matrices I1–I20, N1–N12, and F1–F16 in CI, adding app-specific schema and policy cases.
 
-**Tiêu chí hoàn thành:** mọi payload sai kiểu/thiếu trường/null/trường ngoài schema bị xử lý theo contract, không âm thầm ép kiểu; tên tool chưa đăng ký bị từ chối bởi server; các lỗi được phân biệt đúng tầng; không có side effects khi input bị chặn; không làm hỏng phiên MCP; `ChatClient` không diễn giải lỗi thành phí vận chuyển đã xác nhận.
+**Completion criteria:** every wrong-type, missing-field, null, or out-of-schema payload is handled per contract without silent coercion; unregistered tool names are rejected by the server; errors are classified at the right layer; zero side effects occur on blocked inputs; MCP sessions remain healthy; `ChatClient` never interprets errors as confirmed shipping quotes.
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-Check Questions
 
-**1.** `weightGrams: "1000"` khác `weightGrams: 1000` thế nào?  
-**Đáp án:** Giá trị đầu là JSON string, giá trị sau là number. Theo hợp đồng `integer` của bài, string phải bị từ chối; không nên âm thầm ép kiểu.
+**1.** How does `weightGrams: "1000"` differ from `weightGrams: 1000`?  
+**Answer:** The first is a JSON string, the second a number. Under this lesson's `integer` contract, the string must be rejected rather than silently coerced.
 
-**2.** Nếu thiếu `postalCode` nhưng Java method nhận String null, vậy input có hợp lệ?  
-**Đáp án:** Không. `postalCode` nằm trong `required`; null/missing phải bị chặn theo schema và validation.
+**2.** If `postalCode` is omitted and the Java method receives a null String, is the input valid?  
+**Answer:** No. `postalCode` is in `required`; null/missing values must be blocked by schema and validation.
 
-**3.** `express` không bắt buộc có nghĩa `express: null` được phép?  
-**Đáp án:** Không. Optional là có thể vắng; null chỉ hợp lệ khi schema khai nhận null.
+**3.** Does `express` being optional mean `express: null` is allowed?  
+**Answer:** No. Optional means it can be omitted; `null` is valid only if the schema explicitly permits null.
 
-**4.** Tại sao phải test `tools/list` trước khi tiêm lỗi?  
-**Đáp án:** Để xác minh tool được đăng ký và inputSchema thực sự công bố; tránh test nhầm một contract do mình tưởng tượng.
+**4.** Why check `tools/list` before injecting faults?  
+**Answer:** To verify the tool is registered and inspect the actually published `inputSchema`, avoiding tests against an imagined contract.
 
-**5.** Khác nhau giữa `method: "tools/calls"` và `params.name: "quote_shippings"`?  
-**Đáp án:** Trường hợp đầu sai JSON-RPC method; trường hợp sau dùng method hợp lệ nhưng tên tool không tồn tại.
+**5.** What is the difference between `method: "tools/calls"` and `params.name: "quote_shippings"`?  
+**Answer:** The first uses an invalid JSON-RPC method; the second uses a valid method with a non-existent tool name.
 
-**6.** Unknown tool thường xuất hiện ở kênh lỗi nào?  
-**Đáp án:** Theo đặc tả MCP Tools, unknown tool là protocol error; các ví dụ dùng JSON-RPC error `-32602`. Cần kiểm thông điệp cụ thể theo SDK.
+**6.** Which error channel typically reports an unknown tool?  
+**Answer:** Under MCP Tools specs, unknown tool is a protocol error; examples use JSON-RPC error `-32602`. Verify exact messages against your SDK.
 
-**7.** Có phải mọi input schema violation đều trả `CallToolResult.isError: true`?  
-**Đáp án:** Không. Nó có thể bị chặn ở protocol/schema layer hoặc trong handler; test phải biết vị trí và contract của server phiên bản cụ thể.
+**7.** Does every input schema violation return `CallToolResult.isError: true`?  
+**Answer:** No. It may be rejected at the protocol/schema layer or inside the handler; tests must match the server version's contract.
 
-**8.** Nếu HTTP trả 400 cho bad arguments, đã chứng minh server validation đúng chưa?  
-**Đáp án:** Chưa. Có thể do Content-Type, session, authorization hoặc metadata sai. Cần positive control và giữ những điều kiện khác hợp lệ.
+**8.** If HTTP returns 400 on bad arguments, has server validation been proved?  
+**Answer:** Not yet. It could be Content-Type, session, authorization, or metadata. You need a positive control holding everything else valid.
 
-**9.** Nếu high-level MCP Client tự từ chối payload sai, có đủ chứng minh MCP Server an toàn?  
-**Đáp án:** Không. Phải gửi raw/low-level request hợp lệ về giao thức nhưng sai arguments để kiểm server.
+**9.** If a high-level MCP Client rejects bad payloads locally, is that enough to prove the MCP Server is safe?  
+**Answer:** No. Send protocol-valid raw/low-level requests with bad arguments to test the server directly.
 
-**10.** Vì sao phải kiểm side effects bằng recorder?  
-**Đáp án:** Server có thể gọi database/HTTP/queue rồi mới báo lỗi. Response lỗi đúng không chứng minh chưa thực hiện hành động.
+**10.** Why verify side effects with a recorder?  
+**Answer:** A server might hit a database, HTTP API, or queue before throwing an error. Seeing an error response does not prove no action occurred.
 
-**11.** Nên dùng model thật để test lỗi sai kiểu không?  
-**Đáp án:** Dùng model giả/stub để tạo tool-call xác định cho integration test; model thật phù hợp evaluation riêng, không bảo đảm tạo lỗi lặp lại.
+**11.** Should a live model be used to test wrong-type errors?  
+**Answer:** Use a fake/stub model for deterministic tool calls in integration tests; live models suit separate evaluations and cannot guarantee reproducible errors.
 
-**12.** Vì sao không retry mã lỗi unknown tool hoặc invalid params?  
-**Đáp án:** Cùng lời gọi vẫn sai. Cần sửa schema/name/discovery thay vì lặp lại; với tool ghi còn có nguy cơ side effect trùng.
+**12.** Why not retry unknown tool or invalid params errors?  
+**Answer:** Repeating the exact call still fails. Fix the schema, name, or discovery rather than looping; for write tools, retries also risk duplicate side effects.
 
-**13.** Một optional Boolean trong Java nên dùng `boolean` hay `Boolean`?  
-**Đáp án:** Dùng `Boolean` giúp thấy null/missing và xử lý default rõ, nhưng vẫn cần schema validation để từ chối explicit null nếu contract yêu cầu.
+**13.** Should an optional Boolean in Java use `boolean` or `Boolean`?  
+**Answer:** Using `Boolean` reveals null/missing states and makes defaults explicit, though schema validation is still needed to reject explicit null if required.
 
-**14.** Tại sao STDIO cần test request hợp lệ sau request lỗi?  
-**Đáp án:** Để xác nhận lỗi không làm hỏng stdout framing, parser hoặc phiên MCP đang chạy.
+**14.** Why does STDIO need a valid request tested after an error request?  
+**Answer:** To confirm the error did not corrupt stdout framing, the parser, or the active MCP session.
 
-**15.** `role: "ADMIN"` trong arguments có thể cấp quyền không?  
-**Đáp án:** Không. Đó là dữ liệu client/model kiểm soát, không phải verified principal hoặc authority.
+**15.** Can `role: "ADMIN"` inside arguments grant permissions?  
+**Answer:** No. Arguments are client/model-controlled data, never a verified principal or authority.
 
-## Tài liệu đối chiếu
+## Reference Documentation
 
 - MCP Specification — Tools (2025-06-18): https://modelcontextprotocol.io/specification/2025-06-18/server/tools
 - MCP Specification — Tools (2026-07-28): https://modelcontextprotocol.io/specification/2026-07-28/server/tools
@@ -1461,8 +1461,8 @@ Dùng fuzzing trong sandbox/test infrastructure để tránh gây tải ngoài �
 - JSON Schema — Understanding JSON Schema: https://json-schema.org/understanding-json-schema/
 - JUnit 5 — User Guide: https://junit.org/junit5/docs/current/user-guide/
 
-**Lưu ý phiên bản:** Các ví dụ JSON-RPC chính trong bài theo phong cách MCP legacy để tập trung vào arguments. Khi triển khai Spring AI/MCP Java SDK modern 2026-07-28, phải sử dụng đúng request `_meta`, version negotiation và wire result discriminators; một số APIs/annotation packages thay đổi theo BOM. Khóa version, kiểm actual `tools/list` và test với MCP Client thật trước khi đưa kết luận về error code hoặc exception mapping.
+**Version note:** Core JSON-RPC snippets in this lesson follow legacy MCP style to keep focus on arguments. When implementing modern Spring AI/MCP Java SDK 2026-07-28, supply proper request `_meta`, version negotiation, and wire result discriminators; some APIs/annotation packages shift across BOMs. Lock versions, inspect actual `tools/list`, and test with a real MCP Client before finalizing error codes or exception mappings.
 
-## Ghi nhớ
+## Takeaways
 
-**Tiêm lỗi arguments sai kiểu, thiếu trường và tool không tồn tại** là cách chứng minh MCP Server có ranh giới hợp đồng vững chắc khi mô hình hoặc client gửi request không đúng. Bộ kiểm thử cần kết hợp **positive control**, kiểm `tools/list.inputSchema`, gửi bad `tools/call` ở tầng thấp, phân biệt **unknown JSON-RPC method** với **unknown tool name**, kiểm JSON-RPC `error` và `CallToolResult.isError` theo SDK thực tế, và đặc biệt xác minh **không có side effects** khi request bị từ chối. Cần giữ handshake, authentication và transport metadata hợp lệ để cô lập đúng lỗi; đồng thời kiểm server tiếp tục hoạt động, không rò thông tin và `ChatClient` không tự chế kết quả thành công. Unit tests đảm bảo validator đúng, contract tests đảm bảo wire/schema đúng, integration tests và test nhiều tenant bảo đảm hệ thống an toàn khi lỗi xảy ra trong thực tế.
+**Injecting wrong-type arguments, missing fields, and non-existent tools** proves an MCP Server maintains firm contract boundaries when models or clients send bad requests. Suites should pair **positive controls**, `tools/list.inputSchema` verification, low-level bad `tools/call` injection, separation of **unknown JSON-RPC methods** from **unknown tool names**, verification of JSON-RPC `error` vs. `CallToolResult.isError` per SDK, and above all proof of **zero side effects** on rejected calls. Keep handshakes, authentication, and transport metadata valid to isolate the fault cleanly; verify the server stays healthy, leaks nothing, and `ChatClient` never hallucinates confirmed results out of errors. Unit tests prove validator logic, contract tests prove wire/schema alignment, and integration/multi-tenant tests prove the system remains safe when real-world faults occur.

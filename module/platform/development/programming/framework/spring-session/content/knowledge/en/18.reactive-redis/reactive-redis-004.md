@@ -1,50 +1,50 @@
-# Tạo, đọc, lưu, xóa phiên trong chuỗi `Mono`
+# Creating, Reading, Saving, and Deleting Sessions in a `Mono` Chain
 
-Với Spring Session reactive, repository cung cấp các thao tác tạo, tìm, lưu và xóa session dưới dạng `Mono`. Điều này cho phép ứng dụng WebFlux kết hợp thao tác session với truy vấn reactive khác mà không chặn event-loop. Mỗi thao tác chỉ thực sự chạy khi publisher được subscribe; vì vậy, cách ghép `Mono` quyết định thứ tự thực thi, cách truyền dữ liệu và cách lỗi được xử lý.
+With Spring Session reactive, the repository provides operations to create, find, save, and delete sessions as `Mono`. This allows a WebFlux application to combine session operations with other reactive queries without blocking the event loop. Each operation executes only when the publisher is subscribed to; therefore, how you compose `Mono` determines execution order, data propagation, and error handling.
 
-Các API chính nằm trong `ReactiveSessionRepository<S extends Session>`:
+The core APIs reside in `ReactiveSessionRepository<S extends Session>`:
 
-- `createSession()` tạo session mới và trả `Mono<S>`.
-- `findById(id)` tìm session theo ID và trả `Mono<S>`; nếu không có phiên hợp lệ, publisher hoàn tất rỗng.
-- `save(session)` lưu trạng thái session và trả `Mono<Void>`.
-- `deleteById(id)` xóa session và trả `Mono<Void>`.
+- `createSession()` creates a new session and returns `Mono<S>`.
+- `findById(id)` finds a session by ID and returns `Mono<S>`; if no valid session exists, the publisher completes empty.
+- `save(session)` persists session state and returns `Mono<Void>`.
+- `deleteById(id)` deletes a session and returns `Mono<Void>`.
 
-Trong bài này, các thao tác được ghép bằng `flatMap`, `map`, `then`, `switchIfEmpty` và `onErrorResume`. Ví dụ dùng Redis reactive làm kho lưu trữ, nhưng cách ghép publisher cũng áp dụng cho repository reactive khác. Trong ứng dụng WebFlux thông thường, controller nên ưu tiên `WebSession`; gọi repository trực tiếp phù hợp với service hạ tầng, tác vụ quản trị, kiểm thử hoặc luồng cần kiểm soát rõ thao tác lưu trữ.
+In this lesson, operations are composed using `flatMap`, `map`, `then`, `switchIfEmpty`, and `onErrorResume`. Examples use reactive Redis as the store, though the publisher composition patterns apply to other reactive repositories as well. In a typical WebFlux application, controllers should prefer `WebSession`; calling the repository directly suits infrastructure services, administrative tasks, tests, or flows requiring explicit control over persistence operations.
 
-## 1. Vì sao các thao tác trả về `Mono`?
+## 1. Why Do Operations Return `Mono`?
 
-`Mono<T>` biểu diễn một kết quả bất đồng bộ có thể phát ra tối đa một phần tử kiểu `T`, hoặc hoàn tất mà không phát phần tử nào. `Mono<Void>` biểu diễn một thao tác chỉ cần báo hoàn tất hoặc lỗi, không trả dữ liệu.
+`Mono<T>` represents an asynchronous result that can emit at most one item of type `T`, or complete without emitting anything. `Mono<Void>` represents an operation that only signals completion or error without returning data.
 
-| API | Kiểu trả về | Ý nghĩa |
+| API | Return Type | Meaning |
 |---|---|---|
-| `createSession()` | `Mono<S>` | Một session mới khi tạo thành công |
-| `findById(id)` | `Mono<S>` | Session tìm được hoặc `Mono.empty()` |
-| `save(session)` | `Mono<Void>` | Hoàn tất khi lưu xong, hoặc phát lỗi |
-| `deleteById(id)` | `Mono<Void>` | Hoàn tất khi xóa xong, hoặc phát lỗi |
+| `createSession()` | `Mono<S>` | A new session when creation succeeds |
+| `findById(id)` | `Mono<S>` | The found session or `Mono.empty()` |
+| `save(session)` | `Mono<Void>` | Completes when saving finishes, or emits an error |
+| `deleteById(id)` | `Mono<Void>` | Completes when deletion finishes, or emits an error |
 
-Các publisher thường lazy: gọi `repository.save(session)` chỉ tạo mô tả thao tác. Việc truy cập Redis được thực hiện khi publisher được subscribe, chẳng hạn khi WebFlux ghi response hoặc khi test gọi `StepVerifier`.
+Publishers are typically lazy: calling `repository.save(session)` only builds an operation description. Redis access happens when the publisher is subscribed to, such as when WebFlux writes the response or when a test uses `StepVerifier`.
 
-Vì vậy, đoạn code sau không lưu session:
+Therefore, the following code does not save the session:
 
 ```java
-repository.save(session); // Tạo Mono nhưng không ai subscribe.
-return Mono.just("Đã xử lý");
+repository.save(session); // Creates a Mono, but nobody subscribes.
+return Mono.just("Processed");
 ```
 
-Publisher lưu session đã bị bỏ đi. Phải trả publisher đó hoặc nối nó vào chuỗi đang được trả về:
+The session-saving publisher was discarded. You must return that publisher or chain it into the returned pipeline:
 
 ```java
 return repository.save(session)
-        .thenReturn("Đã lưu phiên");
+        .thenReturn("Session saved");
 ```
 
-Không gọi `subscribe()` thủ công trong service chỉ để ép thao tác chạy. Việc đó tách thao tác khỏi vòng đời request, làm caller không còn chờ kết quả và khó xử lý lỗi. Hãy để framework hoặc tầng gọi cao hơn subscribe vào publisher được trả về.
+Do not call `subscribe()` manually in a service just to force an operation to run. Doing so detaches the operation from the request lifecycle, prevents the caller from awaiting the result, and makes error handling difficult. Let the framework or higher calling layer subscribe to the returned publisher.
 
-## 2. Tạo session bằng `createSession()`
+## 2. Creating a Session with `createSession()`
 
-`createSession()` tạo một đối tượng session mới với ID và các giá trị ban đầu do implementation cung cấp. Ở bước này, session có thể chưa được ghi xuống Redis; việc lưu bền vững được thực hiện qua `save(session)` theo hợp đồng repository.
+`createSession()` creates a new session object with an ID and initial values provided by the implementation. At this stage, the session may not yet be written to Redis; durable persistence happens via `save(session)` per the repository contract.
 
-Ví dụ tạo session chứa mã giỏ hàng:
+Example creating a session containing a cart ID:
 
 ```java
 import java.time.Duration;
@@ -76,20 +76,20 @@ class ReactiveSessionService<S extends Session> {
 }
 ```
 
-Trong ví dụ, `flatMap` nhận session được tạo, gán timeout và attribute, sau đó đợi `save` hoàn tất mới phát session ID. `thenReturn` bỏ kết quả `Void` của thao tác lưu và phát ra ID đã tạo.
+In this example, `flatMap` receives the created session, sets the timeout and attributes, and then waits for `save` to complete before emitting the session ID. `thenReturn` discards the `Void` result of the save operation and emits the generated ID.
 
-Không nên trả ID cho client trước khi lưu thành công nếu client sẽ dùng ID đó để đọc session ngay. Nếu `save` thất bại, chuỗi sẽ phát lỗi và không phát ID như một kết quả thành công.
+Do not return the ID to the client before saving succeeds if the client will immediately use that ID to read the session. If `save` fails, the chain emits an error and does not emit the ID as a successful result.
 
-### `map` hay `flatMap`?
+### `map` or `flatMap`?
 
-`map` dùng khi chuyển đổi đồng bộ một giá trị thành giá trị khác. `flatMap` dùng khi hàm chuyển đổi trả về một publisher khác và cần nối publisher đó vào chuỗi.
+Use `map` when synchronously transforming one value into another. Use `flatMap` when the transformation function returns another publisher and you need to chain that publisher into the sequence.
 
 ```java
 Mono<String> id = repository.createSession()
         .map(Session::getId);
 ```
 
-Đoạn trên chỉ lấy ID từ session; nó không lưu session. Khi cần lưu trước khi trả ID, dùng `flatMap`:
+The snippet above only extracts the ID from the session; it does not save the session. When you need to save before returning the ID, use `flatMap`:
 
 ```java
 Mono<String> id = repository.createSession()
@@ -97,9 +97,9 @@ Mono<String> id = repository.createSession()
                 .thenReturn(session.getId()));
 ```
 
-## 3. Đọc session bằng `findById()`
+## 3. Reading a Session with `findById()`
 
-`findById(id)` trả về session nếu repository tìm thấy phiên còn hợp lệ. Nếu ID không tồn tại, session đã hết hạn hoặc đã bị xóa, publisher thường hoàn tất rỗng thay vì phát `null`.
+`findById(id)` returns the session if the repository finds a valid one. If the ID does not exist, or the session has expired or been deleted, the publisher normally completes empty rather than emitting `null`.
 
 ```java
 Mono<SessionView> findSession(String sessionId) {
@@ -112,9 +112,9 @@ Mono<SessionView> findSession(String sessionId) {
 }
 ```
 
-Trong ví dụ, `map` chỉ chạy khi repository phát ra session. Nếu repository trả `Mono.empty()`, kết quả cũng là `Mono.empty()`.
+In the example, `map` runs only when the repository emits a session. If the repository returns `Mono.empty()`, the result is also `Mono.empty()`.
 
-Một DTO có thể định nghĩa như sau:
+A DTO can be defined as follows:
 
 ```java
 import java.time.Instant;
@@ -127,17 +127,17 @@ record SessionView(
 }
 ```
 
-Đây là DTO minh họa cho service nội bộ. Không nên trả session ID thực ra API công khai nếu không có nhu cầu và cơ chế bảo vệ rõ ràng; session ID là thông tin mang quyền sử dụng phiên. API cho người dùng nên trả metadata đã chọn lọc, không trả toàn bộ session attributes.
+This DTO is an example for internal services. Do not expose real session IDs in public APIs without a clear need and explicit protection mechanisms; a session ID is a bearer credential granting access to the session. User-facing APIs should return selected metadata, not raw session attributes.
 
-### Xử lý `Mono.empty()` bằng `switchIfEmpty`
+### Handling `Mono.empty()` with `switchIfEmpty`
 
-Nếu nghiệp vụ cần báo lỗi khi không tìm thấy session, dùng `switchIfEmpty`:
+If business logic needs to raise an error when a session is not found, use `switchIfEmpty`:
 
 ```java
 Mono<SessionView> findRequiredSession(String sessionId) {
     return repository.findById(sessionId)
             .switchIfEmpty(Mono.error(
-                    new SessionNotFoundException("Không tìm thấy phiên")))
+                    new SessionNotFoundException("Session not found")))
             .map(session -> new SessionView(
                     session.getId(),
                     session.getCreationTime(),
@@ -146,19 +146,19 @@ Mono<SessionView> findRequiredSession(String sessionId) {
 }
 ```
 
-`switchIfEmpty` chỉ chạy nhánh thay thế khi publisher hoàn tất mà không phát phần tử. Nó không bắt lỗi kết nối Redis; lỗi được xử lý bằng các toán tử error như `onErrorResume`.
+`switchIfEmpty` runs the alternative branch only when the publisher completes without emitting an item. It does not catch Redis connection errors; errors are handled by error operators such as `onErrorResume`.
 
-Nếu việc tạo lỗi thay thế cần tính toán lazy hoặc tốn chi phí, dùng `Mono.defer(...)` để chỉ tạo publisher khi nhánh đó thực sự được chọn.
+If creating the fallback error is expensive or requires lazy evaluation, use `Mono.defer(...)` so the publisher is created only when that branch is actually taken.
 
-## 4. Cập nhật và lưu session bằng `save()`
+## 4. Updating and Saving a Session with `save()`
 
-Khi đã tải được session, có thể thay đổi attribute rồi gọi `save(session)`. Repository lưu trạng thái mới theo semantics của implementation.
+Once a session is loaded, you can modify attributes and call `save(session)`. The repository persists the new state according to the implementation's semantics.
 
 ```java
 Mono<Void> updateCheckoutStep(String sessionId, int nextStep) {
     return repository.findById(sessionId)
             .switchIfEmpty(Mono.error(
-                    new SessionNotFoundException("Phiên không còn tồn tại")))
+                    new SessionNotFoundException("Session no longer exists")))
             .flatMap(session -> {
                 session.setAttribute("checkout.step", nextStep);
                 return repository.save(session);
@@ -166,17 +166,17 @@ Mono<Void> updateCheckoutStep(String sessionId, int nextStep) {
 }
 ```
 
-Chuỗi xử lý gồm ba bước:
+The processing chain has three steps:
 
-1. `findById` tải session.
-2. `flatMap` cập nhật attribute khi đã có session.
-3. `save` được subscribe như một phần của publisher trả về; `Mono<Void>` chỉ hoàn tất sau khi thao tác lưu kết thúc.
+1. `findById` loads the session.
+2. `flatMap` updates the attribute once the session is available.
+3. `save` is subscribed to as part of the returned publisher; `Mono<Void>` completes only after the save operation finishes.
 
-Không dùng `map` để trả về `repository.save(session)` vì khi đó kết quả sẽ là `Mono<Mono<Void>>`, tức publisher lồng nhau. Dùng `flatMap` để làm phẳng publisher.
+Do not use `map` to return `repository.save(session)`, as the result would be `Mono<Mono<Void>>`—a nested publisher. Use `flatMap` to flatten the publisher.
 
-### Lưu attribute và object mutable
+### Saving Attributes and Mutable Objects
 
-Nếu attribute là object mutable, cần hiểu repository và save mode phát hiện thay đổi như thế nào. Ví dụ:
+If an attribute is a mutable object, understand how the repository and save mode detect changes. Example:
 
 ```java
 CartState cart = session.getAttribute("cart");
@@ -185,11 +185,11 @@ session.setAttribute("cart", cart);
 return repository.save(session);
 ```
 
-Việc đặt lại attribute sau khi sửa object giúp thể hiện rõ thay đổi với các cơ chế theo dõi thao tác set attribute. Tốt hơn nữa, giữ session nhỏ: lưu `cartId` trong session và lưu chi tiết giỏ hàng trong database nghiệp vụ.
+Re-setting the attribute after mutating the object makes the change explicit to mechanisms that track attribute-set operations. Better yet, keep sessions small: store `cartId` in the session and store cart details in the business database.
 
-## 5. Xóa session bằng `deleteById()`
+## 5. Deleting a Session with `deleteById()`
 
-`deleteById(id)` xóa session theo ID ở tầng repository và trả `Mono<Void>`. Không có phần tử kết quả để ánh xạ; caller quan tâm đến việc thao tác hoàn tất hay phát lỗi.
+`deleteById(id)` deletes a session by ID at the repository layer and returns `Mono<Void>`. There is no result item to map; the caller cares whether the operation completes or emits an error.
 
 ```java
 Mono<Void> deleteSession(String sessionId) {
@@ -197,22 +197,22 @@ Mono<Void> deleteSession(String sessionId) {
 }
 ```
 
-Có thể nối hành động sau khi xóa thành công bằng `then`:
+You can chain an action after successful deletion using `then`:
 
 ```java
 Mono<String> deleteAndConfirm(String sessionId) {
     return repository.deleteById(sessionId)
-            .thenReturn("Đã gửi thao tác xóa phiên");
+            .thenReturn("Session deletion requested");
 }
 ```
 
-Thông điệp xác nhận chỉ nên được phát sau khi publisher xóa hoàn tất. Nếu Redis lỗi, publisher phát lỗi và `thenReturn` không chạy.
+The confirmation message should be emitted only after the deletion publisher completes. If Redis errors, the publisher emits an error and `thenReturn` does not run.
 
-`deleteById` là thao tác ở tầng repository. Nếu đang xử lý request WebFlux và muốn kết thúc session hiện tại cùng lúc hết hạn cookie/header, hãy dùng `WebSession.invalidate()` để `WebSessionManager` và `WebSessionIdResolver` xử lý cả trạng thái server lẫn định danh client. Xóa trực tiếp repository không tự xóa cookie trong response.
+`deleteById` is a repository-layer operation. When handling a WebFlux request and wanting to end the current session while expiring the cookie/header, use `WebSession.invalidate()` so `WebSessionManager` and `WebSessionIdResolver` handle both server state and client identifiers. Deleting directly from the repository does not automatically clear cookies on the response.
 
-## 6. Ghép nhiều thao tác theo đúng thứ tự
+## 6. Chaining Multiple Operations in Order
 
-Reactive chain giúp mô tả thứ tự bất đồng bộ mà không chặn thread. Ví dụ, tạo session, lưu, rồi đọc lại:
+Reactive chains express asynchronous ordering without blocking threads. For example, creating a session, saving it, and reading it back:
 
 ```java
 Mono<SessionView> createThenRead(String cartId) {
@@ -230,30 +230,30 @@ Mono<SessionView> createThenRead(String cartId) {
 }
 ```
 
-`then(...)` chờ thao tác trước hoàn tất rồi mới subscribe publisher tiếp theo. Nếu `save` lỗi, `findById` không chạy. Nếu `findById` hoàn tất rỗng, cả chuỗi cũng rỗng.
+`then(...)` waits for the previous operation to complete before subscribing to the next publisher. If `save` errors, `findById` does not run. If `findById` completes empty, the whole chain is empty as well.
 
-Một số toán tử thường dùng:
+Commonly used operators:
 
-| Toán tử | Dùng khi |
+| Operator | When to Use |
 |---|---|
-| `map` | Chuyển một giá trị đồng bộ |
-| `flatMap` | Chuyển giá trị thành publisher và nối publisher đó |
-| `then(next)` | Bỏ giá trị trước, đợi hoàn tất rồi chạy publisher kế tiếp |
-| `thenReturn(value)` | Bỏ giá trị trước, sau khi hoàn tất phát một giá trị cố định |
-| `switchIfEmpty(alternative)` | Dùng publisher thay thế khi không có phần tử |
-| `defaultIfEmpty(value)` | Cung cấp giá trị mặc định khi publisher rỗng |
-| `onErrorResume(...)` | Chuyển lỗi thành publisher thay thế |
-| `doOnNext(...)` | Quan sát phần tử bằng side effect đồng bộ ngắn |
-| `doOnError(...)` | Quan sát lỗi, ví dụ ghi metric |
-| `doFinally(...)` | Quan sát kết thúc do complete, error hoặc cancel |
+| `map` | Synchronously transform a value |
+| `flatMap` | Transform a value into a publisher and flatten/chain it |
+| `then(next)` | Discard the previous value, wait for completion, then run the next publisher |
+| `thenReturn(value)` | Discard the previous value, then emit a fixed value upon completion |
+| `switchIfEmpty(alternative)` | Switch to an alternative publisher when no item is emitted |
+| `defaultIfEmpty(value)` | Provide a default value when the publisher is empty |
+| `onErrorResume(...)` | Convert an error into a fallback publisher |
+| `doOnNext(...)` | Observe emitted items with a short synchronous side effect |
+| `doOnError(...)` | Observe errors, e.g., recording metrics |
+| `doFinally(...)` | Observe termination due to completion, error, or cancellation |
 
-Không dùng `then` nếu cần giữ giá trị session để thao tác tiếp; dùng `flatMap` hoặc lưu giá trị trong lambda. Không dùng `map` cho một hàm trả `Mono`.
+Do not use `then` if you need to keep the session value for subsequent operations; use `flatMap` or keep the value in scope inside the lambda. Do not use `map` for a function that returns `Mono`.
 
-## 7. Xử lý lỗi Redis trong chuỗi `Mono`
+## 7. Handling Redis Errors in a `Mono` Chain
 
-Lỗi kết nối, timeout, xác thực Redis hoặc lỗi serialization sẽ đi theo nhánh error của publisher. Nếu không xử lý tại chỗ, lỗi truyền lên controller hoặc global error handler của WebFlux.
+Connection, timeout, Redis authentication, or serialization errors travel along the publisher's error channel. If not handled locally, errors propagate to the WebFlux controller or global error handler.
 
-Có thể quan sát lỗi và giữ nguyên việc truyền lỗi:
+You can observe errors while preserving error propagation:
 
 ```java
 Mono<Void> saveWithMetrics(Session session) {
@@ -262,7 +262,7 @@ Mono<Void> saveWithMetrics(Session session) {
 }
 ```
 
-`doOnError` chỉ quan sát lỗi; nó không chuyển lỗi thành thành công. Nếu muốn chuyển một lỗi hạ tầng thành lỗi nghiệp vụ, có thể dùng `onErrorMap` hoặc `onErrorResume` có chọn lọc.
+`doOnError` only observes the error; it does not turn the error into a success. To translate an infrastructure failure into a domain error, use `onErrorMap` or selective `onErrorResume`.
 
 ```java
 Mono<SessionView> loadSession(String sessionId) {
@@ -270,15 +270,15 @@ Mono<SessionView> loadSession(String sessionId) {
             .map(this::toView)
             .onErrorMap(RedisConnectionFailureException.class,
                     error -> new SessionStoreUnavailableException(
-                            "Kho session tạm thời không khả dụng", error));
+                            "Session store temporarily unavailable", error));
 }
 ```
 
-Không nên biến mọi lỗi Redis thành `Mono.empty()`. Làm vậy khiến ứng dụng nhầm lỗi hạ tầng với session không tồn tại, có thể tạo session mới và làm mất ngữ cảnh đăng nhập mà không có thông báo phù hợp.
+Do not turn every Redis error into `Mono.empty()`. Doing so tricks the application into mistaking infrastructure errors for missing sessions, potentially creating new sessions and losing login context without appropriate feedback.
 
-### Retry có chọn lọc
+### Selective Retries
 
-Có thể retry lỗi tạm thời nếu thao tác an toàn để lặp và chính sách retry có giới hạn:
+Transient errors can be retried if the operation is safe to repeat and the retry policy is bounded:
 
 ```java
 Mono<Void> saveWithRetry(Session session) {
@@ -288,13 +288,13 @@ Mono<Void> saveWithRetry(Session session) {
 }
 ```
 
-Đây là ví dụ minh họa; cần import và cấu hình `Retry` theo Reactor đang dùng. Không retry vô hạn. Retry làm tăng tải trong lúc Redis đang lỗi và có thể khuếch đại sự cố. Đánh giá timeout tổng, backoff, jitter, circuit breaker và số lần thử phù hợp.
+This is an illustrative example; import and configure `Retry` according to your Reactor version. Never retry infinitely. Retries add load while Redis is already failing and can amplify incidents. Evaluate overall timeouts, backoff, jitter, circuit breakers, and retry limits carefully.
 
-Với `save`, cần xem xét khả năng lặp an toàn của repository và serialization. Với một chuỗi gồm nhiều thao tác, retry toàn bộ chuỗi có thể tạo session mới lần nữa nếu lần trước đã ghi thành công nhưng response bị mất. Đặt ranh giới retry đúng thao tác và dùng ID/khóa idempotency khi nghiệp vụ cần tránh tạo trùng.
+For `save`, evaluate whether the repository and serialization are safe to repeat. In a multi-operation chain, retrying the whole chain could create another session if a previous write succeeded on Redis but the response was lost. Place retry boundaries around the right operations and use idempotency IDs/keys when business logic must avoid duplicates.
 
-## 8. Tạo session có điều kiện và tránh tạo trùng
+## 8. Conditional Session Creation and Avoiding Duplicates
 
-Một luồng có thể đọc session theo ID và tạo phiên mới nếu không tìm thấy. Dùng `switchIfEmpty`:
+A flow may look up a session by ID and create a new one if not found. Use `switchIfEmpty`:
 
 ```java
 Mono<String> getOrCreate(String sessionId) {
@@ -307,103 +307,103 @@ Mono<String> getOrCreate(String sessionId) {
 }
 ```
 
-`Mono.defer` bảo đảm thao tác tạo chỉ được khởi tạo khi nhánh `findById` rỗng. Nếu đặt `repository.createSession()` trực tiếp vào biểu thức được tạo sớm, publisher vẫn lazy, nhưng `defer` làm rõ ranh giới và hữu ích khi việc tạo publisher có side effect hoặc tính toán cần thực hiện đúng lúc subscribe.
+`Mono.defer` guarantees creation is initialized only when the `findById` branch is empty. Even if `repository.createSession()` is already lazy, `defer` makes the boundary explicit and helps when constructing the publisher has side effects or work that should run only upon subscription.
 
-Tuy nhiên, `getOrCreate` không phải thao tác nguyên tử. Hai request đồng thời có thể cùng không tìm thấy ID rồi cùng tạo session mới. Nếu nghiệp vụ cần duy nhất một session cho một khóa, cần cơ chế đồng bộ hoặc unique constraint/atomic operation ở kho dữ liệu. Không giả định một chuỗi `Mono` tự bảo đảm tính nguyên tử giữa nhiều request hoặc nhiều instance.
+However, `getOrCreate` is not an atomic operation. Two concurrent requests may both fail to find the ID and both create new sessions. If business rules require strictly one session per key, you need synchronization or unique constraints/atomic operations in the data store. Never assume a `Mono` chain automatically guarantees atomicity across concurrent requests or multiple instances.
 
-## 9. Phân biệt `Mono.empty()`, `Mono<Void>` và lỗi
+## 9. Distinguishing `Mono.empty()`, `Mono<Void>`, and Errors
 
-Ba trạng thái này có ý nghĩa khác nhau:
+These three states have different meanings:
 
-| Trạng thái | Ví dụ | Cách hiểu |
+| State | Example | Interpretation |
 |---|---|---|
-| Có phần tử | `Mono<Session>` phát session | Đã tìm thấy hoặc tạo được session |
-| Rỗng | `findById` trả `Mono.empty()` | Không có session tương ứng |
-| Hoàn tất không giá trị | `save`/`deleteById` trả `Mono<Void>` | Thao tác hoàn tất thành công |
-| Error | Redis timeout hoặc deserialize lỗi | Thao tác không hoàn tất bình thường |
+| Has item | `Mono<Session>` emits a session | Session was found or created |
+| Empty | `findById` returns `Mono.empty()` | No matching session exists |
+| Completes without value | `save`/`deleteById` returns `Mono<Void>` | Operation completed successfully |
+| Error | Redis timeout or deserialization error | Operation did not complete normally |
 
-`Mono<Void>` thường không phát phần tử nhưng vẫn có thể hoàn tất thành công. Vì vậy, không dùng `switchIfEmpty` sau `save()` để kết luận lưu thất bại; publisher `Void` hoàn tất thành công mà không phát giá trị là hành vi bình thường.
+`Mono<Void>` never emits an item yet still completes successfully. Therefore, do not use `switchIfEmpty` after `save()` to conclude that saving failed; a `Void` publisher completing without emitting a value is normal behavior.
 
-Ví dụ đúng:
+Correct example:
 
 ```java
 return repository.save(session)
         .then(Mono.just("saved"));
 ```
 
-Ví dụ sai về ý nghĩa:
+Semantically wrong example:
 
 ```java
 return repository.save(session)
         .switchIfEmpty(Mono.error(new IllegalStateException("Save failed")));
 ```
 
-`switchIfEmpty` không phải cách phát hiện lỗi của thao tác `save`; lỗi thực sự được truyền qua error signal.
+`switchIfEmpty` is not how you detect errors from `save`; real errors are transmitted through the error signal.
 
-## 10. Không chặn bằng `block()` hoặc `subscribe()` thủ công
+## 10. Do Not Block with `block()` or Manual `subscribe()`
 
-Trong WebFlux, không dùng `block()` để lấy session đồng bộ:
+In WebFlux, do not use `block()` to fetch a session synchronously:
 
 ```java
-// Không làm như vậy trong controller/service reactive.
+// Do not do this in a reactive controller/service.
 Session session = repository.findById(sessionId).block();
 ```
 
-`block()` chờ thread hiện tại và có thể chặn event-loop, làm giảm khả năng xử lý đồng thời hoặc gây lỗi khi gọi trên thread không cho phép blocking. Thay vào đó, tiếp tục chuỗi:
+`block()` waits on the current thread and can block the event loop, reducing concurrency or throwing an exception when called on threads that disallow blocking. Instead, continue the chain:
 
 ```java
 return repository.findById(sessionId)
         .map(this::toView);
 ```
 
-Tương tự, không làm:
+Similarly, do not do this:
 
 ```java
 repository.deleteById(sessionId).subscribe();
-return Mono.just("Đã đăng xuất");
+return Mono.just("Logged out");
 ```
 
-Cách này trả response trước khi xóa hoàn tất và tách lỗi khỏi request. Hãy nối thao tác:
+This returns the response before deletion completes and detaches errors from the request. Chain the operation instead:
 
 ```java
 return repository.deleteById(sessionId)
-        .thenReturn("Đã đăng xuất");
+        .thenReturn("Logged out");
 ```
 
-Với logout dựa trên `WebSession`, dùng `session.invalidate()` và trả `Mono<Void>` đó cho WebFlux/Spring Security để cookie hoặc header ID được xử lý cùng vòng đời session.
+For `WebSession`-based logout, use `session.invalidate()` and return that `Mono<Void>` to WebFlux/Spring Security so cookies or header IDs are handled together with the session lifecycle.
 
-## 11. Tác động đến cookie và `WebSession`
+## 11. Impact on Cookies and `WebSession`
 
-Repository chỉ biết session ID và dữ liệu lưu trữ. Nó không trực tiếp phát hành hay hết hạn cookie. Trong ứng dụng WebFlux, `WebSessionManager` và `WebSessionIdResolver` quản lý việc trao đổi ID với client.
+The repository only knows about session IDs and stored data. It does not directly issue or expire cookies. In a WebFlux application, `WebSessionManager` and `WebSessionIdResolver` manage ID exchange with the client.
 
-Vì vậy:
+Therefore:
 
-- Tạo session trực tiếp bằng `ReactiveSessionRepository` không tự phát `Set-Cookie`.
-- `deleteById(id)` xóa dữ liệu server nhưng không tự xóa cookie đang nằm trong trình duyệt.
-- `WebSession.invalidate()` là thao tác ở tầng web session; manager/resolver có thể hết hạn ID phía client trong response.
-- Nếu dùng header resolver, client phải ngừng gửi header ID cũ khi logout.
+- Creating a session directly with `ReactiveSessionRepository` does not automatically emit `Set-Cookie`.
+- `deleteById(id)` deletes server-side data, but does not automatically delete a cookie sitting in the browser.
+- `WebSession.invalidate()` is a web-session-layer operation; the manager/resolver can expire the client-side ID in the response.
+- If using a header resolver, the client must stop sending the old header ID after logout.
 
-Nếu service quản trị xóa session của một thiết bị khác, trình duyệt thiết bị đó có thể vẫn giữ cookie. Request sau gửi ID cũ sẽ không tìm được session trong repository và phải được xử lý như chưa có phiên hợp lệ. Không ghi session ID đầy đủ vào log hoặc gửi ID của người dùng khác ra giao diện quản trị.
+If an administrative service deletes another device's session, that device's browser may still hold the cookie. Subsequent requests sending the old ID will not find a session in the repository and must be treated as having no valid session. Never log full session IDs or send another user's ID to an admin UI.
 
-## 12. Đồng thời và thứ tự cập nhật
+## 12. Concurrency and Update Ordering
 
-Mỗi `Mono` mô tả một chuỗi thao tác, nhưng không tự biến nhiều request thành một giao dịch. Hai request dùng cùng session có thể tải hai bản snapshot, sửa attribute và lưu theo thứ tự khác nhau.
+Each `Mono` describes a chain of operations, but it does not turn multiple requests into a single transaction. Two requests sharing the same session can load two snapshots, modify attributes, and save in different orders.
 
-Ví dụ, request A đọc `counter = 4`, request B cũng đọc `counter = 4`; A ghi 5 và B ghi 5. Kết quả cuối là 5 thay vì 6. Đây là lost update. Cách xử lý tùy yêu cầu:
+For example, request A reads `counter = 4` and request B also reads `counter = 4`; A writes 5 and B writes 5. The final result is 5 instead of 6. This is a lost update. How to handle it depends on requirements:
 
-- Tránh dùng session cho bộ đếm hoặc dữ liệu nghiệp vụ cần cập nhật nguyên tử.
-- Lưu dữ liệu chuẩn trong database có transaction/optimistic locking.
-- Dùng atomic operation của kho dữ liệu nếu phù hợp và có thể bảo đảm semantics.
-- Giữ thao tác session đơn giản, ít cập nhật và attribute nhỏ.
-- Kiểm thử request đồng thời, logout cùng lúc với update và request đến nhiều instance.
+- Avoid using sessions for counters or business data that require atomic updates.
+- Store authoritative data in a database with transactions or optimistic locking.
+- Use atomic store operations when appropriate and when semantics can be guaranteed.
+- Keep session operations simple, infrequent, and attributes small.
+- Test concurrent requests, logout racing with updates, and requests hitting multiple instances.
 
-Nếu một request đã tải session trước khi request khác xóa nó, request đang chạy vẫn có thể giữ bản session trong bộ nhớ. Xóa repository không hủy request đang thực thi. Với thao tác nhạy cảm, cần kiểm tra trạng thái quyền tại thời điểm thực hiện nghiệp vụ.
+If a request loaded the session before another request deleted it, the in-flight request may still hold its in-memory copy of the session. Repository deletion does not cancel an executing request. For sensitive actions, verify authorization state at the moment the business action executes.
 
-## 13. Kiểm thử chuỗi `Mono` bằng StepVerifier
+## 13. Testing `Mono` Chains with StepVerifier
 
-Reactor `StepVerifier` cho phép kiểm tra publisher mà không cần gọi `block()` trong code ứng dụng. Có thể kiểm tra các trường hợp tạo, đọc, lưu và xóa bằng repository test hoặc Redis Testcontainer.
+Reactor's `StepVerifier` lets you test publishers without calling `block()` in application code. You can verify create, read, save, and delete scenarios with a test repository or a Redis Testcontainer.
 
-Ví dụ kiểm thử thứ tự tạo và lưu:
+Example testing creation and saving order:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -422,47 +422,47 @@ class ReactiveSessionServiceTest {
 }
 ```
 
-Đoạn mã giả định `service` đã được cấu hình với repository test. `assertNext` xác nhận publisher phát ID; `verifyComplete` xác nhận chuỗi hoàn tất. Nếu `save` phát lỗi, test sẽ thất bại thay vì nhận ID thành công.
+This snippet assumes `service` is configured with a test repository. `assertNext` verifies the publisher emits an ID; `verifyComplete` verifies the chain completes. If `save` emits an error, the test fails instead of receiving the ID successfully.
 
-Các tình huống nên kiểm thử:
+Scenarios to test:
 
-1. `createSession` tạo ID mới và `save` hoàn tất trước khi ID được trả về.
-2. `findById` tìm được session đã lưu.
-3. `findById` với ID không tồn tại trả `Mono.empty()` hoặc lỗi nghiệp vụ theo service contract.
-4. Cập nhật attribute rồi lưu; request sau đọc được giá trị mới.
-5. `deleteById` hoàn tất và lần đọc sau không tìm thấy session.
-6. Lỗi Redis được truyền lên hoặc chuyển đổi theo chính sách đã định.
-7. Retry có giới hạn và không tạo session trùng ngoài dự kiến.
-8. Publisher không bị bỏ quên hoặc subscribe thủ công ngoài luồng.
-9. Nhiều request cùng session không làm mất cập nhật quan trọng.
+1. `createSession` generates a new ID and `save` completes before the ID is returned.
+2. `findById` finds the saved session.
+3. `findById` with a nonexistent ID returns `Mono.empty()` or a business error per the service contract.
+4. Updating an attribute and saving lets subsequent reads observe the new value.
+5. `deleteById` completes and subsequent reads no longer find the session.
+6. Redis errors propagate or are translated according to the defined policy.
+7. Retries are bounded and do not create unexpected duplicate sessions.
+8. Publishers are never dropped or subscribed to manually out of band.
+9. Concurrent requests on the same session do not lose critical updates.
 
-Với Redis thật, dùng database/namespace riêng cho test. Không chạy `FLUSHDB` hoặc `FLUSHALL` trên Redis dùng chung. Kiểm thử timeout nên chờ theo điều kiện và có thời gian chờ hợp lý, vì expiration không nhất thiết được xử lý đúng mili giây TTL về 0.
+With real Redis, use a dedicated database or namespace for tests. Never run `FLUSHDB` or `FLUSHALL` on a shared Redis instance. Timeout tests should await conditions with reasonable margins, because expiration is not necessarily processed at the exact millisecond the TTL hits 0.
 
-## 14. Các lỗi thường gặp
+## 14. Common Mistakes
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Session không được lưu | Tạo `Mono` từ `save` nhưng không trả/nối publisher | Trả `Mono<Void>` hoặc dùng `then`/`flatMap` |
-| `Mono<Mono<Void>>` | Dùng `map` cho hàm trả publisher | Đổi sang `flatMap` |
-| Không tìm thấy session bị biến thành lỗi Redis | Dùng sai nhánh `switchIfEmpty` hoặc bắt lỗi quá rộng | Tách rõ empty và error signal |
-| Save bị coi là rỗng nên báo lỗi | Áp dụng `switchIfEmpty` lên `Mono<Void>` | Dùng `then` để xác nhận hoàn tất |
-| Logout trả response trước khi xóa xong | Gọi `subscribe()` thủ công rồi trả response | Nối delete/invalidate vào publisher trả về |
-| Request bị nghẽn | Gọi `block()` hoặc dùng JDBC blocking trên event-loop | Dùng reactive chain và client reactive |
-| Redis lỗi nhưng app tạo session mới | `onErrorResume` đổi mọi lỗi thành empty | Chỉ fallback cho lỗi được xác định rõ |
-| Session bị ghi đè khi nhiều request | Read-modify-save không nguyên tử | Đưa dữ liệu quan trọng ra kho có concurrency control |
-| Cookie còn sau `deleteById` | Repository không quản lý response cookie | Dùng `WebSession.invalidate()` cho request hiện tại hoặc xử lý resolver/client riêng |
+| Session is not saved | Created `Mono` from `save` without returning/chaining the publisher | Return `Mono<Void>` or use `then`/`flatMap` |
+| `Mono<Mono<Void>>` | Used `map` with a function returning a publisher | Switch to `flatMap` |
+| Missing session turns into a Redis error | Misused `switchIfEmpty` or caught errors too broadly | Separate empty signals from error signals cleanly |
+| Save treated as empty and throws error | Applied `switchIfEmpty` to `Mono<Void>` | Use `then` to confirm completion |
+| Logout returns response before deletion finishes | Called `subscribe()` manually and returned response immediately | Chain delete/invalidate into the returned publisher |
+| Requests stall | Called `block()` or used blocking JDBC on the event loop | Use reactive chains and reactive clients |
+| Redis errors yet app creates a new session | `onErrorResume` turns all errors into empty | Fall back only for clearly identified errors |
+| Session overwritten under concurrent requests | Non-atomic read-modify-save | Move critical data to a store with concurrency control |
+| Cookie remains after `deleteById` | Repository does not manage response cookies | Use `WebSession.invalidate()` for current requests or handle resolver/client separately |
 
-## 15. Checklist xây dựng service reactive session
+## 15. Checklist for Building a Reactive Session Service
 
-- Inject `ReactiveSessionRepository` đúng implementation và kiểu session.
-- Tạo session bằng `createSession()`, đặt timeout và attribute trước khi lưu.
-- Nối `save()` vào publisher và chỉ phát kết quả sau khi lưu hoàn tất.
-- Dùng `findById()` và xử lý `Mono.empty()` riêng với error signal.
-- Dùng `flatMap` khi bước tiếp theo trả publisher; dùng `map` cho chuyển đổi đồng bộ.
-- Dùng `then`/`thenReturn` với thao tác `Mono<Void>`.
-- Dùng `deleteById()` cho xóa ở tầng repository; dùng `WebSession.invalidate()` khi cần xử lý cả client ID.
-- Không gọi `block()` hoặc `subscribe()` thủ công trong đường xử lý request.
-- Xử lý timeout, retry, backoff và lỗi Redis có giới hạn, không che lỗi hạ tầng thành session không tồn tại.
-- Kiểm thử empty, error, create/read/save/delete, concurrency và nhiều instance bằng `StepVerifier` cùng integration test.
+- Inject `ReactiveSessionRepository` with the right implementation and session type.
+- Create sessions with `createSession()`, setting timeouts and attributes before saving.
+- Chain `save()` into the publisher and emit results only after saving completes.
+- Use `findById()` and handle `Mono.empty()` separately from error signals.
+- Use `flatMap` when the next step returns a publisher; use `map` for synchronous transformations.
+- Use `then`/`thenReturn` for `Mono<Void>` operations.
+- Use `deleteById()` for repository-layer deletion; use `WebSession.invalidate()` when client IDs must also be handled.
+- Never call `block()` or manual `subscribe()` on the request-processing path.
+- Apply bounded timeouts, retries, backoff, and Redis error handling without masking infrastructure failures as missing sessions.
+- Test empty, error, create/read/save/delete, concurrency, and multi-instance cases with `StepVerifier` and integration tests.
 
-Trong Spring Session reactive, tạo, đọc, lưu và xóa session đều là các thao tác bất đồng bộ. Ghép chúng đúng bằng `map`, `flatMap`, `then` và `switchIfEmpty` giúp giữ thứ tự và truyền lỗi nhất quán mà không chặn event-loop. Phân biệt rõ `Mono.empty()`, `Mono<Void>` và error signal, đồng thời để publisher được subscribe trong đúng vòng đời request, là nền tảng để quản lý session Redis ổn định trong ứng dụng WebFlux.
+In Spring Session reactive, creating, reading, saving, and deleting sessions are all asynchronous operations. Composing them properly with `map`, `flatMap`, `then`, and `switchIfEmpty` preserves ordering and propagates errors consistently without blocking the event loop. Clearly distinguishing `Mono.empty()`, `Mono<Void>`, and error signals, while letting publishers be subscribed to within the proper request lifecycle, is the foundation for reliable Redis session management in WebFlux applications.

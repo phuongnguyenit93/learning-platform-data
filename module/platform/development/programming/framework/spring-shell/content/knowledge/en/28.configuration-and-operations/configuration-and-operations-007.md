@@ -1,38 +1,38 @@
-# Ghi nhận tên lệnh, thời lượng và kết quả nhưng che dữ liệu nhạy cảm
+# Recording Command Name, Duration, and Outcome While Masking Sensitive Data
 
-Trong ứng dụng dòng lệnh, log giúp trả lời những câu hỏi vận hành quan trọng: người dùng hoặc service account đã chạy lệnh nào, lệnh bắt đầu trong ngữ cảnh nào, mất bao lâu và kết thúc thành công hay thất bại? Những thông tin này hữu ích khi điều tra sự cố, theo dõi thao tác quản trị và đối chiếu hoạt động giữa nhiều hệ thống.
+In a command-line application, logs help answer critical operational questions: which command did a user or service account run, in what context did it start, how long did it take, and did it succeed or fail? This information is valuable when investigating incidents, tracking administrative actions, and correlating activity across systems.
 
-Tuy nhiên, command line cũng thường mang theo dữ liệu nhạy cảm như token, mật khẩu, email, mã khách hàng, đường dẫn riêng tư hoặc nội dung file. Ghi toàn bộ dòng lệnh, argument, `CommandContext` hay kết quả trả về có thể biến log thành nơi lưu trữ bí mật ngoài ý muốn.
+However, the command line frequently carries sensitive data such as tokens, passwords, email addresses, customer IDs, private file paths, or file contents. Logging the entire command line, arguments, `CommandContext`, or return values can accidentally turn logs into a secret store.
 
-Thiết kế phù hợp là tạo một audit event nhỏ với các trường được cho phép rõ ràng: tên command, actor tham chiếu, correlation ID, thời lượng, outcome và error code đã chuẩn hóa. Không đưa raw arguments, raw output hoặc exception message vào audit event. Bài này dùng API Spring Shell 4.0.4.
+The right design is creating a compact audit event with an explicit allowlist of fields: command name, actor reference, correlation ID, duration, outcome, and a standardized error code. Never put raw arguments, raw output, or exception messages into audit events. This article uses Spring Shell 4.0.4 APIs.
 
-## 1. Phân biệt audit log, application log và metrics
+## 1. Distinguishing Audit Logs, Application Logs, and Metrics
 
-Ba loại dữ liệu này có mục tiêu khác nhau:
+These three data types serve different purposes:
 
-| Loại | Câu hỏi cần trả lời | Ví dụ |
+| Type | Question Answered | Example |
 |---|---|---|
-| Audit event | Ai đã thực hiện hành động nào và kết quả ra sao? | Actor `usr_8f2a` chạy `customer import`, thành công sau 820 ms |
-| Application log | Ứng dụng gặp vấn đề gì và cần chẩn đoán thế nào? | Database timeout khi ghi batch thứ 4 |
-| Metric | Hệ thống hoạt động nhanh/chậm và ổn định ra sao theo thời gian? | p95 thời lượng `customer import` là 1,2 giây |
+| Audit event | Who performed what action and what was the result? | Actor `usr_8f2a` ran `customer import`, succeeded in 820 ms |
+| Application log | What problem did the app encounter and how to diagnose it? | Database timeout while writing batch 4 |
+| Metric | How fast/slow and reliable is the system over time? | p95 duration of `customer import` is 1.2 seconds |
 
-Không nên dùng một dòng log chứa toàn bộ input và stack trace để phục vụ cả ba mục tiêu. Audit event cần schema ổn định và tối thiểu; application log có thể chứa diagnostics trong hệ thống được kiểm soát; metric cần nhãn có số lượng giá trị hữu hạn.
+Do not use a single log line containing all inputs and stack traces to serve all three goals. Audit events need a stable, minimal schema; application logs can hold diagnostics in controlled systems; metrics need labels with bounded cardinality.
 
-## 2. Chọn trường được phép ghi
+## 2. Selecting Permitted Fields
 
-Trước khi triển khai, hãy xác định schema audit event. Ví dụ:
+Before implementing, define the audit event schema. For example:
 
-| Trường | Nội dung | Quy tắc |
+| Field | Contents | Rules |
 |---|---|---|
-| `event` | Loại sự kiện | Giá trị cố định `shell.command.completed` |
-| `command` | Tên command | Tên khai báo tĩnh trong ứng dụng |
-| `actor_ref` | Người hoặc service account thực hiện | ID giả danh hoặc mã tham chiếu đã được duyệt |
-| `correlation_id` | Liên kết log của cùng một lần xử lý | ID do ứng dụng/tracing tạo, không chứa dữ liệu người dùng |
-| `duration_ms` | Thời lượng thực thi | Đo bằng đồng hồ monotonic |
-| `outcome` | Kết quả tổng quát | `SUCCESS` hoặc `FAILURE` |
-| `error_code` | Nhóm lỗi | Mã cố định như `VALIDATION_FAILED`, `UNEXPECTED` |
+| `event` | Event type | Fixed value `shell.command.completed` |
+| `command` | Command name | Static name declared in the application |
+| `actor_ref` | Executing user or service account | Pseudonymous ID or approved reference code |
+| `correlation_id` | Links logs from the same execution | App/tracing-generated ID, containing no user data |
+| `duration_ms` | Execution duration | Measured with a monotonic clock |
+| `outcome` | Overall outcome | `SUCCESS` or `FAILURE` |
+| `error_code` | Error category | Fixed code such as `VALIDATION_FAILED`, `UNEXPECTED` |
 
-Một audit event có thể trông như sau:
+An audit event might look like this:
 
 ```json
 {
@@ -46,58 +46,58 @@ Một audit event có thể trông như sau:
 }
 ```
 
-Event không chứa tên khách hàng, email, token, đường dẫn file, nội dung argument hoặc dữ liệu trả về. Nếu đội vận hành cần thêm thông tin, hãy thêm từng trường sau khi phân loại độ nhạy và xác định mục đích sử dụng.
+The event contains no customer names, emails, tokens, file paths, argument values, or return data. If operations needs additional fields, add each field only after classifying its sensitivity and defining its intended use.
 
-## 3. Vì sao không nên log toàn bộ command line?
+## 3. Why Not Log the Full Command Line?
 
-Một lệnh có thể chứa bí mật trực tiếp trong option:
+A command may carry secrets directly inside options:
 
 ```bash
 customer api configure --token "secret-value"
 ```
 
-Nếu ghi nguyên dòng lệnh, bí mật có thể xuất hiện trong log collector, artifact, shell history hoặc bản sao lưu. Tương tự, command có thể nhận email, mã hồ sơ, đường dẫn chứa tên người dùng hoặc dữ liệu cá nhân.
+Logging the raw command line can expose secrets in log collectors, artifacts, shell history, or backups. Similarly, commands may receive emails, case IDs, paths containing usernames, or personal data.
 
-Các nguồn dễ vô tình làm lộ dữ liệu gồm:
+Sources that easily leak data unintentionally include:
 
-- `String[] args` lúc khởi động process.
-- Dòng lệnh thô do terminal đọc được.
-- `CommandContext.parsedInput()` và các option/argument đã parse.
+- `String[] args` at process startup.
+- Raw command lines read by the terminal.
+- `CommandContext.parsedInput()` and parsed options/arguments.
 - `CommandOption.value()`.
 - `CommandContext.toString()`.
-- Mảng tham số truyền vào command method hoặc `ProceedingJoinPoint.getArgs()`.
-- Chuỗi kết quả command, exception message và stack trace.
-- Shell history hoặc script file có chứa giá trị bí mật.
+- Parameter arrays passed to command methods or `ProceedingJoinPoint.getArgs()`.
+- Command result strings, exception messages, and stack traces.
+- Shell history or script files containing secret values.
 
-Trong Spring Shell 4, `CommandContext` là một record chứa `ParsedInput`, `CommandRegistry`, `PrintWriter` và `InputReader`. `toString()` do Java record sinh ra thể hiện các thành phần của record; vì vậy log `CommandContext` hoặc `parsedInput` có thể làm lộ input. `CommandOption` cũng có trường `value` chứa giá trị option lúc chạy.
+In Spring Shell 4, `CommandContext` is a record containing `ParsedInput`, `CommandRegistry`, `PrintWriter`, and `InputReader`. The Java record's generated `toString()` exposes the record's components, so logging `CommandContext` or `parsedInput` can leak inputs. `CommandOption` also has a `value` field holding the runtime option value.
 
-Nguyên tắc an toàn là không serialize toàn bộ context và không duyệt toàn bộ argument để ghi log. Chỉ tạo audit event từ các trường allowlist đã được chọn trước.
+The safe rule is never to serialize the entire context or iterate through all arguments to log them. Build audit events exclusively from pre-selected allowlisted fields.
 
-## 4. Không log secret ngay từ thiết kế command
+## 4. Keep Secrets Out of Logs Starting at Command Design
 
-Nếu có thể, đừng truyền password, access token hoặc private key như một option thông thường. Giá trị command line có thể bị lưu trong shell history, process listing, CI log hoặc telemetry của môi trường chạy.
+Whenever possible, never pass passwords, access tokens, or private keys as ordinary options. Command-line values may be captured in shell history, process listings, CI logs, or runtime telemetry.
 
-Ưu tiên các cách sau:
+Prefer these approaches:
 
-- Lấy secret từ secret manager hoặc cơ chế quản lý credential của nền tảng.
-- Inject secret vào process bằng cơ chế bảo mật của CI/CD hoặc container runtime.
-- Đọc từ file secret được mount với quyền tối thiểu và vòng đời ngắn.
-- Với phiên tương tác, dùng input reader có cơ chế nhập password phù hợp và không echo nội dung ra terminal.
-- Truyền một tham chiếu không nhạy cảm tới secret thay vì truyền giá trị secret.
+- Retrieve secrets from a secret manager or platform credential management mechanism.
+- Inject secrets into processes using CI/CD or container runtime security mechanisms.
+- Read from mounted secret files with minimal permissions and short lifetimes.
+- For interactive sessions, use an input reader with proper password prompting that does not echo characters to the terminal.
+- Pass a non-sensitive reference to the secret rather than the secret value itself.
 
-Ví dụ command chỉ nhận tên cấu hình credential:
+Example command accepting only a credential configuration name:
 
 ```text
 customer api configure --credential-ref production-customer-api
 ```
 
-Service dùng `credential-ref` để tra secret từ kho được bảo vệ. Audit event có thể ghi tên command và kết quả, nhưng không ghi secret hoặc nội dung cấu hình sau khi giải mã.
+The service uses `credential-ref` to look up the secret from a protected store. The audit event can record the command name and outcome, without recording the secret or decrypted configuration contents.
 
-Biến môi trường cũng cần được bảo vệ: không dump toàn bộ environment vào log và không in giá trị secret khi báo lỗi cấu hình.
+Environment variables must also be protected: never dump the entire environment into logs and never print secret values when reporting configuration errors.
 
-## 5. Đo thời lượng bằng đồng hồ monotonic
+## 5. Measuring Duration with a Monotonic Clock
 
-Không dùng `LocalDateTime.now()` hoặc `Instant.now()` để tính thời lượng. Đồng hồ hệ thống có thể được đồng bộ hoặc điều chỉnh trong lúc command chạy. `System.nanoTime()` phù hợp để đo khoảng thời gian vì nó là đồng hồ monotonic, không biểu diễn thời điểm lịch.
+Do not use `LocalDateTime.now()` or `Instant.now()` to compute elapsed duration. The system clock can be synchronized or adjusted while a command is running. `System.nanoTime()` is suitable for measuring elapsed intervals because it is a monotonic clock and does not represent wall-clock time.
 
 ```java
 long startedAt = System.nanoTime();
@@ -111,46 +111,46 @@ finally {
 }
 ```
 
-Nếu cần ghi thời điểm bắt đầu/kết thúc, dùng `Instant.now()` riêng cho timestamp. Dùng `nanoTime()` để tính elapsed time và `Instant` để ghi mốc thời gian lịch.
+If start/end wall-clock timestamps are needed, use `Instant.now()` separately for timestamps. Use `nanoTime()` to calculate elapsed time and `Instant` to record calendar timestamps.
 
-## 6. Xác định đúng ranh giới cần audit
+## 6. Choosing the Right Audit Boundary
 
-Có nhiều thời điểm trong vòng đời command:
+There are several stages in a command's lifecycle:
 
 ```text
-Nhận input
+Receive input
     |
     v
-Parse và resolve command
+Parse and resolve command
     |
     v
-Kiểm tra availability / bind argument
+Check availability / bind arguments
     |
     v
-Gọi command method
+Invoke command method
     |
     v
-Xử lý kết quả và render output
+Process result and render output
     |
     v
-Kết thúc lần thực thi
+Finish execution
 ```
 
-Một aspect đặt quanh method `@Command` ghi thời lượng method và outcome của lời gọi method đó. Nó không tự bao phủ lỗi parse, command không tồn tại, command không khả dụng hoặc lỗi xảy ra sau khi method trả về trong giai đoạn render output.
+An aspect around a `@Command` method records the method's duration and the outcome of that method call. It does not automatically cover parse errors, unknown commands, unavailable commands, or errors occurring after the method returns during output rendering.
 
-Hãy quyết định cần ghi nhận phạm vi nào:
+Decide which scope needs recording:
 
-- **Command method audit:** phù hợp để ghi các thao tác nghiệp vụ đã đi vào method command.
-- **Command dispatch audit:** cần thêm lớp điều phối quanh command executor nếu muốn ghi kết quả sau khi Spring Shell trả `ExitStatus`.
-- **Process/attempt audit:** cần lớp runner hoặc process supervisor nếu phải ghi cả lỗi parse, command không tồn tại và lỗi khởi động.
+- **Command method audit:** suitable for recording business operations that reach the command method.
+- **Command dispatch audit:** requires a wrapper around the command executor if you want outcomes after Spring Shell returns `ExitStatus`.
+- **Process/attempt audit:** requires a runner or process supervisor layer if parse errors, unknown commands, and startup failures must also be recorded.
 
-Không mô tả một aspect quanh method như thể nó ghi nhận mọi lần người dùng thử chạy command. Với yêu cầu audit toàn diện, cần kiểm tra cả các đường lỗi trước và sau method.
+Do not describe a method-level aspect as capturing every user command attempt. For comprehensive audit requirements, cover error paths both before and after the method invocation.
 
-## 7. Dùng AOP để ghi thời lượng method `@Command`
+## 7. Using AOP to Record `@Command` Method Duration
 
-Spring Shell 4 đánh dấu command bằng annotation `org.springframework.shell.core.command.annotation.Command` trên method của một Spring bean. Có thể dùng Spring AOP để bao quanh các method có annotation này.
+Spring Shell 4 marks commands with the `org.springframework.shell.core.command.annotation.Command` annotation on methods of a Spring bean. You can use Spring AOP to wrap methods carrying this annotation.
 
-Thêm AOP starter nếu ứng dụng chưa có:
+Add the AOP starter if the application does not already have it:
 
 ```groovy
 dependencies {
@@ -158,7 +158,7 @@ dependencies {
 }
 ```
 
-Tạo record audit chỉ chứa các trường an toàn:
+Create an audit record containing only safe fields:
 
 ```java
 public record CommandAuditEvent(
@@ -171,7 +171,7 @@ public record CommandAuditEvent(
 }
 ```
 
-Định nghĩa interface lấy actor hiện tại. Implementation có thể tích hợp Spring Security hoặc service account của ứng dụng, nhưng chỉ trả về mã tham chiếu đã được phép ghi:
+Define an interface to obtain the current actor. Implementations may integrate with Spring Security or application service accounts, returning only an approved reference code:
 
 ```java
 public interface AuditActorProvider {
@@ -180,7 +180,7 @@ public interface AuditActorProvider {
 }
 ```
 
-Aspect đo thời lượng và ghi outcome:
+Aspect measuring duration and recording outcome:
 
 ```java
 import java.util.concurrent.TimeUnit;
@@ -246,7 +246,7 @@ class CommandAuditAspect {
                 auditSink.append(event);
             }
             catch (RuntimeException auditFailure) {
-                // Fallback diagnostics; không ghi input hoặc exception message của command.
+                // Fallback diagnostics; never log command inputs or exception messages.
                 System.getLogger(CommandAuditAspect.class.getName()).log(
                         System.Logger.Level.ERROR,
                         "Unable to append shell command audit event: " + commandName);
@@ -283,21 +283,21 @@ class CommandAuditAspect {
 }
 ```
 
-`CustomerValidationException` và `CustomerNotFoundException` là exception nghiệp vụ của ứng dụng. Hàm `classify(...)` trả mã cố định, không ghi `exception.getMessage()` vì message có thể chứa input, SQL hoặc dữ liệu cá nhân.
+`CustomerValidationException` and `CustomerNotFoundException` are application business exceptions. `classify(...)` returns a fixed code and never logs `exception.getMessage()` because messages can contain inputs, SQL, or personal data.
 
-`safeLabel(...)` chỉ dùng cho các nhãn actor/correlation có nguồn từ ứng dụng. Nó thay control character và giới hạn độ dài. Không dùng hàm này như bộ lọc bí mật cho raw command line; raw input không nên được đưa vào event ngay từ đầu.
+`safeLabel(...)` is only for application-sourced actor/correlation labels. It replaces control characters and bounds length. Do not use this method as a secret filter for raw command lines; raw inputs must not enter the event in the first place.
 
-Nếu actor provider tạm thời không lấy được chủ thể, ví dụ dùng `unknown` và phát diagnostics riêng. Đừng để lỗi tra actor làm command nghiệp vụ không được chạy, trừ khi chính sách bảo mật của use case yêu cầu phải có actor xác thực trước khi thực hiện.
+If the actor provider temporarily fails to resolve the principal, fall back to `unknown` and emit separate diagnostics. Do not let an actor lookup error block a business command from running, unless the use case's security policy requires an authenticated actor before execution.
 
-Aspect trên ghi `SUCCESS` khi method trả bình thường và `FAILURE` khi method ném exception. Nếu ứng dụng biểu diễn thất bại bằng một object kết quả trả về thay vì exception, hãy mở rộng outcome classifier để kiểm tra kiểu kết quả đó hoặc ghi event tường minh trong command adapter.
+The aspect above records `SUCCESS` when the method returns normally and `FAILURE` when the method throws an exception. If the application represents failures with a returned result object instead of an exception, extend the outcome classifier to inspect that result type or emit events explicitly in the command adapter.
 
-Ví dụ lấy tên từ `@Command.name()` giả định annotation chứa toàn bộ tên command. Nếu class dùng `@CommandGroup(prefix = "customer")` và method chỉ khai báo `@Command(name = "import")`, cần ghép prefix từ `@CommandGroup` hoặc ánh xạ method sang một audit name cố định để event ghi `customer import`. Không ghi nhầm tên method ngắn thành tên command đầy đủ.
+Reading the name from `@Command.name()` assumes the annotation contains the full command name. If the class uses `@CommandGroup(prefix = "customer")` and the method declares only `@Command(name = "import")`, prepend the prefix from `@CommandGroup` or map the method to a fixed audit name so the event records `customer import`. Do not mistakenly log the short method name as the full command name.
 
-Nếu dự án còn dùng Spring Shell 3.3, command method thường được đánh dấu bằng `@ShellMethod` trong `org.springframework.shell.standard`. Khi đó, đổi pointcut sang annotation của 3.3 và lấy tên từ metadata `key`; không trộn `@Command` 4.x với API command 3.x trong cùng ví dụ.
+If the project still uses Spring Shell 3.3, command methods are typically annotated with `@ShellMethod` in `org.springframework.shell.standard`. In that case, switch the pointcut to the 3.3 annotation and read the name from the `key` metadata; do not mix 4.x `@Command` with 3.x command APIs in the same example.
 
-## 8. Tạo sink ghi audit bằng structured logging
+## 8. Creating an Audit Sink Using Structured Logging
 
-Tách việc tạo event khỏi nơi ghi log giúp kiểm thử schema độc lập và có thể thay sink sau này.
+Decoupling event construction from log output lets you test the schema independently and swap sinks later.
 
 ```java
 public interface CommandAuditSink {
@@ -306,7 +306,7 @@ public interface CommandAuditSink {
 }
 ```
 
-Implementation dùng SLF4J fluent key-value API:
+Implementation using SLF4J's fluent key-value API:
 
 ```java
 import org.slf4j.Logger;
@@ -338,7 +338,7 @@ class StructuredCommandAuditSink implements CommandAuditSink {
 }
 ```
 
-Spring Boot hỗ trợ structured logging dạng JSON như ECS, GELF và Logstash. Ví dụ bật ECS cho console:
+Spring Boot supports JSON structured logging formats such as ECS, GELF, and Logstash. Example enabling ECS for console:
 
 ```yaml
 logging:
@@ -347,160 +347,160 @@ logging:
       console: ecs
 ```
 
-Structured logging giúp hệ thống thu thập log đọc các key-value riêng biệt thay vì phải parse một chuỗi tự do. Vẫn phải giới hạn giá trị được ghi; JSON không tự làm cho dữ liệu nhạy cảm trở nên an toàn.
+Structured logging lets log collectors parse individual key-value pairs rather than parsing free-form strings. You must still restrict which values are logged; JSON does not automatically make sensitive data safe.
 
-## 9. Correlation ID và actor reference
+## 9. Correlation ID and Actor Reference
 
-Correlation ID giúp nối một command với các log liên quan ở service, database gateway hoặc HTTP client. Nếu ứng dụng dùng tracing, lấy trace ID hiện có từ tracing/MDC thay vì tự tạo nhiều ID không liên kết.
+Correlation IDs connect a command to related logs in services, database gateways, or HTTP clients. If the application uses tracing, read the existing trace ID from tracing/MDC rather than generating multiple unlinked IDs.
 
-Actor reference xác định chủ thể thực hiện hành động. Có thể là user ID giả danh, service account ID hoặc một nhãn như `scheduler`. Không nên ghi username/email đầy đủ nếu audit chỉ cần phân biệt chủ thể.
+Actor references identify the principal performing the action. They can be pseudonymous user IDs, service account IDs, or labels like `scheduler`. Avoid logging full usernames/emails if the audit only needs to distinguish principals.
 
-Nếu cần liên kết ổn định với một ID nhạy cảm, dùng HMAC với khóa bí mật do hệ thống quản lý. Hash không khóa của email hoặc số điện thoại thường có thể bị dò bằng từ điển; không coi SHA-256 trực tiếp là ẩn danh hóa.
+If stable linkage to a sensitive ID is required, use an HMAC with a system-managed secret key. Unkeyed hashes of emails or phone numbers are often vulnerable to dictionary attacks; do not treat plain SHA-256 as anonymization.
 
-Không đưa correlation ID, actor ID hoặc session ID vào metric tag. Các giá trị này có thể tạo cardinality rất lớn. Chúng phù hợp với log/tracing, còn metrics nên dùng nhãn có tập giá trị nhỏ.
+Never put correlation IDs, actor IDs, or session IDs into metric tags. Those values create unbounded cardinality. They belong in logs/tracing, while metrics should use tags with small, bounded value sets.
 
-## 10. Không ghi raw output hoặc kết quả nghiệp vụ
+## 10. Do Not Log Raw Output or Business Results
 
-Method command có thể trả về `String`, DTO, bảng hoặc một object khác để Spring Shell render. Không nên log `result.toString()` một cách tổng quát.
+Command methods can return a `String`, DTO, table, or another object for Spring Shell to render. Never log `result.toString()` indiscriminately.
 
-Kết quả có thể chứa:
+Results may contain:
 
-- Email, tên, địa chỉ hoặc mã hồ sơ.
-- Token vừa tạo hoặc thông tin credential.
-- Nội dung file, câu truy vấn hoặc dữ liệu khách hàng.
-- Đường dẫn tuyệt đối chứa username hoặc tên dự án nội bộ.
-- Dữ liệu lỗi do hệ thống bên ngoài trả về.
+- Emails, names, addresses, or record IDs.
+- Newly generated tokens or credential details.
+- File contents, queries, or customer data.
+- Absolute paths containing usernames or internal project names.
+- Error payloads returned by external systems.
 
-Trong audit event, ghi `outcome=SUCCESS` hoặc `outcome=FAILURE`. Nếu cần số liệu tổng hợp, chỉ ghi các trường đã được phê duyệt như `records_processed` hoặc `records_rejected`, sau khi xác nhận chúng không tiết lộ thông tin cá nhân trong ngữ cảnh ứng dụng.
+In audit events, record `outcome=SUCCESS` or `outcome=FAILURE`. If aggregate metrics are needed, log only approved fields such as `records_processed` or `records_rejected`, after confirming they do not reveal personal information in the application context.
 
-Không dùng độ dài output hoặc một đoạn đầu output làm đại diện mặc định. Ngay cả một đoạn ngắn cũng có thể chứa secret.
+Do not use output length or a leading substring of output by default. Even a short snippet can contain a secret.
 
-## 11. Mask, omit hay pseudonymize?
+## 11. Mask, Omit, or Pseudonymize?
 
-Không phải dữ liệu nhạy cảm nào cũng cần được che theo cùng cách:
+Not all sensitive data should be redacted in the same way:
 
-| Cách xử lý | Khi nào phù hợp | Lưu ý |
+| Approach | When Appropriate | Notes |
 |---|---|---|
-| Omit | Giá trị không cần cho mục đích audit | Lựa chọn mặc định tốt nhất |
-| Mask | Người vận hành cần nhận diện một phần giá trị | Phần còn lại vẫn có thể là dữ liệu cá nhân |
-| Pseudonymize | Cần liên kết nhiều event của cùng một chủ thể | Dùng HMAC hoặc token tham chiếu có kiểm soát |
-| Encrypt | Có yêu cầu lưu trường nhạy cảm có thể khôi phục | Khóa và quyền truy cập phải được quản lý riêng |
+| Omit | Value is not needed for audit purposes | Best default choice |
+| Mask | Operators need to recognize part of a value | Remaining characters may still constitute personal data |
+| Pseudonymize | Need to correlate multiple events for the same actor | Use HMAC or controlled reference tokens |
+| Encrypt | Requirement to store recoverable sensitive fields | Keys and access permissions must be managed separately |
 
-Ví dụ email được mask có thể là `a***@example.com`, nhưng ngay cả phần domain hoặc ký tự đầu vẫn có thể nhận diện một người trong hệ thống nhỏ. Chỉ ghi dạng mask nếu mục đích và chính sách dữ liệu cho phép.
+For example, a masked email might look like `a***@example.com`, yet even the domain or first character can identify someone in a small system. Log masked forms only when the purpose and data policy allow it.
 
-Không dùng regex để cố tìm mọi token hoặc PII trong một dòng log tự do rồi mới che. Tốt hơn là xây dựng event từ allowlist và không đưa raw value vào event.
+Do not rely on regexes trying to find every token or PII inside a free-form log line and redact after the fact. It is much safer to construct events from an allowlist and never put raw values into events.
 
-## 12. Ngăn log injection
+## 12. Preventing Log Injection
 
-Input do người dùng kiểm soát có thể chứa newline, carriage return hoặc ký tự điều khiển. Nếu ghi trực tiếp vào log văn bản, kẻ tấn công có thể tạo dòng giả hoặc làm sai cấu trúc log.
+User-controlled input may contain newlines, carriage returns, or control characters. When written directly to plain-text logs, attackers can forge log lines or corrupt log structure.
 
-Các nguyên tắc cần áp dụng:
+Principles to apply:
 
-- Ưu tiên structured logging với encoder JSON đúng chuẩn.
-- Giữ message template cố định và dùng key-value/placeholder.
-- Sanitize mọi chuỗi không tin cậy trước khi ghi.
-- Loại CR/LF và control characters khỏi label tự do.
-- Giới hạn độ dài các trường có thể thay đổi.
-- Không ghép raw input vào message bằng string concatenation.
-- Validate event fields; nếu một field không hợp lệ, bỏ hoặc thay field đó nhưng vẫn giữ các dữ kiện audit an toàn còn lại.
+- Prefer structured logging with a compliant JSON encoder.
+- Keep message templates fixed and use key-value/placeholders.
+- Sanitize all untrusted strings before logging.
+- Strip CR/LF and control characters from free-form labels.
+- Bound the length of variable fields.
+- Never concatenate raw input into messages via string concatenation.
+- Validate event fields; if a field is invalid, drop or replace it while preserving the remaining safe audit facts.
 
-Parameterized logging giảm lỗi định dạng nhưng tự nó không bảo vệ khỏi CR/LF injection. Encoder structured phải escape đúng và ứng dụng vẫn cần giới hạn dữ liệu đầu vào.
+Parameterized logging reduces formatting bugs but does not by itself prevent CR/LF injection. Structured encoders must escape properly, and the application still needs to constrain input data.
 
-## 13. Exception message và stack trace cần được xử lý riêng
+## 13. Exception Messages and Stack Traces Must Be Handled Separately
 
-Exception message đôi khi chứa nội dung input, câu SQL, đường dẫn, hostname nội bộ hoặc response từ hệ thống khác. Vì vậy, audit event chỉ nên ghi error code đã chuẩn hóa.
+Exception messages sometimes contain input values, SQL statements, file paths, internal hostnames, or responses from external systems. Therefore, audit events should record only a standardized error code.
 
-Diagnostics chi tiết có thể được ghi ở logger riêng với quyền truy cập hẹp hơn, retention phù hợp và quy tắc redaction riêng. Không tự động chuyển toàn bộ exception message sang audit event.
+Detailed diagnostics can go to a separate logger with tighter access controls, appropriate retention, and separate redaction rules. Do not automatically copy full exception messages into audit events.
 
-Một quy ước ví dụ:
+An example convention:
 
-| Tình huống | Audit event | Diagnostics log |
+| Situation | Audit Event | Diagnostics Log |
 |---|---|---|
-| Validation thất bại | `VALIDATION_FAILED` | Tên field và quy tắc lỗi đã lọc, nếu được phép |
-| Không tìm thấy tài nguyên | `NOT_FOUND` | Resource type và mã tham chiếu an toàn |
-| Database timeout | `DEPENDENCY_TIMEOUT` | Stack trace và dependency name trong log hạn chế |
-| Lỗi lập trình | `UNEXPECTED` | Stack trace trong hệ thống diagnostics |
+| Validation failed | `VALIDATION_FAILED` | Filtered field name and violated rule, if permitted |
+| Resource not found | `NOT_FOUND` | Resource type and safe reference code |
+| Database timeout | `DEPENDENCY_TIMEOUT` | Stack trace and dependency name in restricted log |
+| Programming error | `UNEXPECTED` | Stack trace in diagnostics system |
 
-Không trả stack trace cho người dùng terminal chỉ vì đang bật debug. Thông báo command nên ngắn gọn và dùng correlation ID để người vận hành tra cứu diagnostics có quyền truy cập.
+Never return stack traces to terminal users merely because debug is enabled. Command messages should be concise and include a correlation ID so authorized operators can inspect diagnostics.
 
-## 14. Ghi nhận command status và thời lượng bằng metrics
+## 14. Recording Command Status and Duration with Metrics
 
-Log ghi từng event; metrics giúp theo dõi xu hướng. Có thể dùng Micrometer `Timer` với tag `command` và `outcome`:
+Logs record individual events; metrics track trends. You can use a Micrometer `Timer` with `command` and `outcome` tags:
 
 ```java
 Timer.builder("spring.shell.command.duration")
-        .description("Thời lượng thực thi command Spring Shell")
+        .description("Spring Shell command execution duration")
         .tag("command", commandName)
         .tag("outcome", outcome)
         .register(meterRegistry)
         .record(durationNanos, TimeUnit.NANOSECONDS);
 ```
 
-Các tag phù hợp là tên command tĩnh, kết quả và có thể là nhóm chức năng. Không dùng email, username, actor ID, correlation ID, tên file hoặc raw option value làm tag. Mỗi giá trị tag mới có thể tạo một time series riêng và làm hệ thống metrics tăng cardinality nhanh chóng.
+Appropriate tags are static command names, outcomes, and optionally functional groups. Never use emails, usernames, actor IDs, correlation IDs, filenames, or raw option values as tags. Each distinct tag value creates a separate time series and quickly explodes metric cardinality.
 
-Nếu cần alert khi command thất bại, dùng counter theo `command` và `outcome`; nếu cần latency, dùng timer/histogram. Không dùng audit log làm nguồn duy nhất cho dashboard hiệu năng.
+If you need alerts on command failures, use counters by `command` and `outcome`; for latency, use timers/histograms. Do not use audit logs as the sole source for performance dashboards.
 
-## 15. Giới hạn của AOP và trường hợp cần audit rộng hơn
+## 15. AOP Limitations and Cases Requiring Broader Auditing
 
-Spring AOP chỉ hỗ trợ method execution join point trên Spring beans. Aspect ở trên có một số giới hạn:
+Spring AOP only supports method execution join points on Spring beans. The aspect above has several limitations:
 
-- Chỉ bắt method có `@Command` và thực sự đi qua Spring proxy.
-- Tự gọi một method khác trong cùng bean (self-invocation) không đi qua proxy, nên advice có thể không chạy cho lời gọi đó.
-- Không bắt lỗi parser hoặc command không tồn tại vì chưa gọi tới command method.
-- Không bao trọn thời gian render kết quả sau khi method trả về.
-- Với method trả `CompletableFuture`, aspect kết thúc khi method trả future; muốn đo toàn bộ tác vụ bất đồng bộ phải ghi event khi future hoàn tất.
+- Only intercepts methods with `@Command` actually invoked through a Spring proxy.
+- Calling another method within the same bean (self-invocation) bypasses the proxy, so advice may not run for that call.
+- Does not catch parse errors or unknown commands because the command method is never reached.
+- Does not cover result rendering time after the method returns.
+- For methods returning `CompletableFuture`, the aspect finishes when the method returns the future; measuring the full async task requires recording the event when the future completes.
 
-Nếu cần audit tất cả command attempt, kể cả input sai hoặc command không tìm thấy, cần đặt instrumentation ở lớp runner/dispatch hoặc process supervisor. Spring Shell 4 có `CommandExecutor.execute(CommandContext)` trả về `ExitStatus`, nhưng không nên tự suy ra rằng một aspect quanh method đã bao phủ toàn bộ executor lifecycle.
+If you need to audit every command attempt—including malformed input or unknown commands—place instrumentation at the runner/dispatch layer or process supervisor. Spring Shell 4 has `CommandExecutor.execute(CommandContext)` returning `ExitStatus`, though you should not assume a method-level aspect covers the entire executor lifecycle.
 
-Với command được đăng ký bằng `Command.Builder`, method annotation pointcut không áp dụng. Hãy bọc execution function bằng một audit decorator hoặc dùng một lớp dispatcher chung để các command programmatic và annotation-based có cùng schema audit.
+For commands registered via `Command.Builder`, method annotation pointcuts do not apply. Wrap the execution function with an audit decorator or use a shared dispatcher layer so programmatic and annotation-based commands emit the same audit schema.
 
-## 16. Lựa chọn thời điểm ghi audit và độ tin cậy
+## 16. Choosing When to Write Audits and Reliability Guarantees
 
-Audit log có thể được ghi đồng bộ ngay sau command hoặc được gửi bất đồng bộ tới hệ thống tập trung. Mỗi cách có trade-off:
+Audit logs can be written synchronously right after a command or shipped asynchronously to a central system. Each approach has trade-offs:
 
-| Cách ghi | Ưu điểm | Rủi ro |
+| Approach | Pros | Risks |
 |---|---|---|
-| Ghi đồng bộ vào logger | Đơn giản, event gần với thời điểm command kết thúc | I/O logging có thể tăng latency; appender lỗi có thể làm mất event |
-| Gửi qua queue | Tách command khỏi hệ thống lưu log, dễ mở rộng | Có thể mất event nếu queue không bền hoặc chưa flush khi process dừng |
-| Transactional outbox | Gắn event nghiệp vụ với transaction dữ liệu | Cần worker gửi event và quản lý retry/deduplication |
-| Audit store append-only | Dễ kiểm soát truy cập và truy vết | Cần vận hành retention, backup và integrity |
+| Synchronous logger write | Simple, event emitted right as command finishes | Logging I/O can add latency; appender failure can drop events |
+| Queue-backed delivery | Decouples commands from log storage, easy to scale | Events can be lost if the queue is non-durable or unflushed on shutdown |
+| Transactional outbox | Ties business events to data transactions | Requires a worker to publish events and manage retries/deduplication |
+| Append-only audit store | Easy access control and traceability | Requires operating retention, backups, and integrity |
 
-Quyết định audit failure có làm command thất bại hay không phải được nêu rõ. Với telemetry vận hành thông thường, có thể fail-open để lỗi sink không chặn command và phát cảnh báo riêng. Với audit bắt buộc để đáp ứng yêu cầu kiểm soát, cần một cơ chế lưu bền như outbox hoặc audit store và xác định fail-closed ở các thao tác quan trọng. Không nên vô tình chọn policy chỉ vì `logger.info()` không ném exception.
+Whether an audit failure fails the command must be stated explicitly. For standard operational telemetry, fail-open may be acceptable so sink errors do not block commands while raising a separate alert. For mandatory compliance auditing, use durable storage such as an outbox or audit store and enforce fail-closed behavior for critical operations. Do not make this policy choice accidentally simply because `logger.info()` does not throw exceptions.
 
-## 17. Bảo vệ log sau khi đã ghi
+## 17. Protecting Logs After They Are Written
 
-Redaction ở ứng dụng mới là bước đầu. Hệ thống lưu trữ log cũng cần kiểm soát:
+Application-side redaction is only the first step. The log storage system also needs controls:
 
-- Quyền đọc theo vai trò và mục đích công việc.
-- Mã hóa khi truyền và khi lưu nếu môi trường yêu cầu.
-- Retention và xóa theo chính sách dữ liệu.
-- Theo dõi truy cập, export và thay đổi cấu hình logging.
-- Tách audit stream khỏi log debug có độ nhạy cao hơn.
-- Đồng bộ thời gian giữa các node hoặc ghi timestamp UTC rõ ràng.
-- Giới hạn quyền sửa/xóa event đối với hệ thống audit quan trọng.
+- Role-based read permissions tied to job function.
+- Encryption in transit and at rest where required by the environment.
+- Retention and deletion aligned with data policy.
+- Monitoring access, exports, and logging configuration changes.
+- Separating audit streams from higher-sensitivity debug logs.
+- Time synchronization across nodes or explicit UTC timestamps.
+- Restricting modify/delete permissions on events in critical audit systems.
 
-Không giữ log vô thời hạn nếu không có mục đích và cơ sở phù hợp. Log cũng là dữ liệu cần quản trị, không phải nơi lưu trữ miễn phí cho mọi thông tin runtime.
+Do not retain logs indefinitely without a valid purpose and basis. Logs are governed data too, not a free dumping ground for all runtime information.
 
-## 18. Kiểm thử để chứng minh secret không xuất hiện
+## 18. Testing to Prove Secrets Never Appear
 
-Kiểm thử audit không chỉ xác nhận event được ghi. Cần xác nhận những trường không được phép ghi thực sự vắng mặt.
+Audit testing does not stop at verifying an event was emitted. You must verify disallowed fields are truly absent.
 
-Các tình huống cần kiểm thử:
+Scenarios to test:
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 |---|---|
-| Command thành công | Có tên command, duration, actor ref, outcome `SUCCESS` |
-| Command ném validation exception | Có outcome `FAILURE`, error code `VALIDATION_FAILED` |
-| Command ném lỗi bất ngờ | Chỉ ghi mã `UNEXPECTED`, không ghi exception message |
-| Argument chứa token giả | Token không xuất hiện trong serialized audit event |
-| Input chứa CR/LF | Không tạo thêm dòng log giả |
-| Actor reference quá dài | Bị giới hạn độ dài hoặc từ chối |
-| Không có trace ID | Dùng giá trị fallback đã quy định |
-| Audit sink bị lỗi | Hành vi tuân theo fail-open/fail-closed policy |
-| Command method chạy async | Duration được đo theo đúng ranh giới đã công bố |
-| Unknown command / parse error | Được ghi bởi instrumentation ở lớp phù hợp nếu yêu cầu audit bao gồm attempt đó |
+| Command succeeds | Includes command name, duration, actor ref, outcome `SUCCESS` |
+| Command throws validation exception | Outcome `FAILURE`, error code `VALIDATION_FAILED` |
+| Command throws unexpected error | Logs only code `UNEXPECTED`, never exception message |
+| Argument contains dummy token | Token does not appear in serialized audit event |
+| Input contains CR/LF | Does not forge extra log lines |
+| Oversized actor reference | Truncated to bounded length or rejected |
+| Missing trace ID | Uses the defined fallback value |
+| Audit sink fails | Behavior follows the fail-open/fail-closed policy |
+| Async command method | Duration is measured up to the documented boundary |
+| Unknown command / parse error | Recorded by appropriate layer instrumentation if scope covers attempts |
 
-Ví dụ kiểm tra event bằng mock sink:
+Example verifying the event with a mock sink:
 
 ```java
 String secret = "test-token-do-not-log";
@@ -518,50 +518,50 @@ assertThat(event.durationMs()).isGreaterThanOrEqualTo(0);
 assertThat(event.toString()).doesNotContain(secret);
 ```
 
-Test cần gọi command bean qua Spring proxy để xác nhận AOP thực sự được áp dụng. Ngoài unit test, thêm một test tích hợp đọc output structured log và kiểm tra token giả không xuất hiện trong bất kỳ field nào.
+Tests must invoke the command bean through its Spring proxy to confirm AOP actually applies. Beyond unit tests, add an integration test reading structured log output and asserting the dummy token appears in no field.
 
-## 19. Bài tập thực hành
+## 19. Practice Exercise
 
-Ứng dụng có ba command quản trị:
+An application has three administrative commands:
 
-1. `customer import --file ...` nhập dữ liệu khách hàng.
-2. `customer credential rotate --credential-ref ...` thay credential.
-3. `customer delete --customer-id ...` xóa khách hàng.
+1. `customer import --file ...` imports customer data.
+2. `customer credential rotate --credential-ref ...` rotates a credential.
+3. `customer delete --customer-id ...` deletes a customer.
 
-Hãy thiết kế audit logging với yêu cầu:
+Design audit logging with these requirements:
 
-- Ghi tên command, actor reference, correlation ID, thời lượng, outcome và error code.
-- Không ghi raw argument, token, email, nội dung file hoặc kết quả command.
-- Dùng AOP cho method `@Command` và ghi rõ phạm vi mà aspect bao phủ.
-- Phân biệt validation failure, not found và unexpected failure bằng mã cố định.
-- Dùng structured JSON logging.
-- Tạo metric duration và failure count chỉ với tag có cardinality thấp.
-- Kiểm thử CR/LF injection, secret leakage, sink failure và command exception.
-- Đề xuất cách audit parser error và unknown command ở lớp runner/process.
-- Xác định retention, quyền đọc log và chính sách fail-open/fail-closed.
+- Record command name, actor reference, correlation ID, duration, outcome, and error code.
+- Never log raw arguments, tokens, emails, file contents, or command results.
+- Use AOP for `@Command` methods and document the exact scope covered by the aspect.
+- Distinguish validation failure, not found, and unexpected failure with fixed codes.
+- Use structured JSON logging.
+- Create duration and failure count metrics using only low-cardinality tags.
+- Test CR/LF injection, secret leakage, sink failure, and command exceptions.
+- Propose how to audit parser errors and unknown commands at the runner/process layer.
+- Define retention, log read permissions, and fail-open/fail-closed policy.
 
-**Kết quả cần nộp:** schema `CommandAuditEvent`, `AuditActorProvider`, aspect hoặc wrapper, sink structured logging, cấu hình logging, test redaction và tài liệu chính sách audit.
+**Deliverables:** `CommandAuditEvent` schema, `AuditActorProvider`, aspect or wrapper, structured logging sink, logging configuration, redaction tests, and an audit policy document.
 
-## 20. Checklist trước khi bật audit logging
+## 20. Pre-Enablement Checklist for Audit Logging
 
-- [ ] Event schema có allowlist trường được phép ghi.
-- [ ] Tên command lấy từ metadata tĩnh, không từ raw input.
-- [ ] Actor được biểu diễn bằng reference đã được duyệt.
-- [ ] Duration đo bằng `System.nanoTime()`.
-- [ ] Outcome và error code có tập giá trị cố định.
-- [ ] Không log `CommandContext`, `ParsedInput`, `CommandOption.value()` hoặc `getArgs()`.
-- [ ] Không log raw output, secret, exception message hoặc stack trace vào audit stream.
-- [ ] Label không tin cậy được sanitize và giới hạn độ dài.
-- [ ] Structured logging encode dữ liệu đúng định dạng.
-- [ ] Correlation ID được dùng nhất quán và không làm metric cardinality tăng.
-- [ ] Metrics chỉ dùng tag có số lượng giá trị nhỏ.
-- [ ] Đã ghi rõ giới hạn AOP và các lỗi parse/dispatch nằm ngoài phạm vi.
-- [ ] Async command được đo đến đúng thời điểm hoàn tất.
-- [ ] Audit sink failure tuân theo policy đã công bố.
-- [ ] Log store có quyền truy cập, retention và integrity phù hợp.
-- [ ] Test chứng minh token/PII giả không xuất hiện trong audit event.
+- [ ] Event schema defines an allowlist of permitted fields.
+- [ ] Command names come from static metadata, never raw input.
+- [ ] Actors are represented by approved references.
+- [ ] Duration is measured with `System.nanoTime()`.
+- [ ] Outcome and error code have fixed value sets.
+- [ ] Never log `CommandContext`, `ParsedInput`, `CommandOption.value()`, or `getArgs()`.
+- [ ] Never log raw output, secrets, exception messages, or stack traces to the audit stream.
+- [ ] Untrusted labels are sanitized and length-bounded.
+- [ ] Structured logging encodes data in a compliant format.
+- [ ] Correlation IDs are used consistently without inflating metric cardinality.
+- [ ] Metrics use only low-cardinality tags.
+- [ ] AOP limitations and out-of-scope parse/dispatch errors are documented.
+- [ ] Async commands are measured through actual completion.
+- [ ] Audit sink failures obey the documented policy.
+- [ ] Log storage has appropriate access controls, retention, and integrity protections.
+- [ ] Tests prove dummy tokens/PII never appear in audit events.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell 4.0.4 API — `@Command`](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/annotation/Command.html)
 - [Spring Shell 4.0.4 API — `@CommandGroup`](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/annotation/CommandGroup.html)

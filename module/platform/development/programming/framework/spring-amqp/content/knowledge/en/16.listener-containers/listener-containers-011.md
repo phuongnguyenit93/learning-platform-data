@@ -1,14 +1,14 @@
-# Missing queue, sai thuộc tính queue và chính sách dừng container
+# Missing Queues, Queue Property Mismatches, and Container Stop Policies
 
-Trong chương **Listener container** của **SPRING_AMQP**, phương thức **@RabbitListener** không tự mình quản lý kết nối, consumer, việc tìm queue hay khôi phục khi RabbitMQ gặp sự cố. Phần lớn công việc này được thực hiện bởi **message listener container**. Container có thể khởi động, kiểm tra queue, tạo consumer, nhận message, ACK/NACK và thử phục hồi khi kết nối bị gián đoạn.
+In the **Listener container** chapter of **SPRING_AMQP**, a **@RabbitListener** method does not itself manage connections, consumers, queue discovery, or recovery when RabbitMQ encounters errors. Most of that work is performed by the **message listener container**. The container starts, checks queues, creates consumers, receives messages, sends ACK/NACK, and attempts recovery when connections drop.
 
-Một tình huống vận hành rất thường gặp là ứng dụng chạy được nhưng **queue chưa được tạo**, hoặc queue đã có trên broker với **thuộc tính khác** so với định nghĩa trong code. Câu hỏi khi đó không chỉ là “làm sao hết lỗi 404/406?”, mà là **có nên cho container tiếp tục chờ, dừng consumer hay làm ứng dụng khởi động thất bại?**
+A very common operational scenario is when the application runs cleanly, yet **the queue has not been created yet**, or a queue already exists on the broker with **different properties** than defined in code. The question then is not merely "how do we silence the 404/406 error?", but **should the container keep waiting, stop the consumer, or fail application startup?**
 
-Bài học hướng dẫn nhận diện missing queue, lỗi queue không tương đương, phân biệt việc **RabbitAdmin khai báo tài nguyên** với việc **container tiêu thụ tài nguyên**, chọn các chính sách **missingQueuesFatal**, **mismatchedQueuesFatal**, **autoDeclare** và **autoStartup**, cũng như xây quy trình kiểm tra và khôi phục an toàn. Những kiến thức này hỗ trợ việc xử lý RabbitTemplate, @RabbitListener, exchange/queue/binding, ACK, retry, dead-letter và giám sát trong các luồng bất đồng bộ đáng tin cậy.
+This lesson teaches how to diagnose missing queues and inequivalent queue errors, distinguish **RabbitAdmin declaring resources** from the **container consuming resources**, choose between **missingQueuesFatal**, **mismatchedQueuesFatal**, **autoDeclare**, and **autoStartup**, and build safe verification and recovery workflows. These concepts support handling `RabbitTemplate`, `@RabbitListener`, exchanges/queues/bindings, ACK, retries, dead-lettering, and monitoring in reliable asynchronous flows.
 
-> **Điểm cần nhớ:** **missingQueuesFatal=true** không đồng nghĩa “một queue bất kỳ bị thiếu thì luôn dừng mọi container”; trong cấu hình nhiều queue, việc có ít nhất một queue còn dùng được làm thay đổi hành vi. **mismatchedQueuesFatal=false** cũng **không** làm RabbitMQ chấp nhận queue sai thuộc tính. Hai thuộc tính điều khiển những tình huống khác nhau.
+> **Key point to remember:** **missingQueuesFatal=true** does not mean "if any single queue is missing, every container always stops"; in a multi-queue setup, having at least one usable queue changes behavior. Likewise, **mismatchedQueuesFatal=false** **does not** make RabbitMQ accept a queue with wrong properties. The two flags govern different situations.
 
-## 1. Một listener container làm những gì?
+## 1. What Does a Listener Container Do?
 
 ~~~mermaid
 flowchart LR
@@ -19,37 +19,37 @@ flowchart LR
     Q -->|"Deliveries"| C
     C -->|"Invoke handler"| L["Business logic"]
     L -->|"Success/error"| C
-    C -->|"ACK/NACK theo policy"| B
-    R["RabbitAdmin"] -.->|"Active declare<br/>khi được cấu hình"| Q
+    C -->|"ACK/NACK per policy"| B
+    R["RabbitAdmin"] -.->|"Active declare<br/>when configured"| Q
 ~~~
 
-Container cung cấp những chức năng như:
+The container provides functions such as:
 
-- Quản lý vòng đời **start/stop**, khởi tạo consumer và thread liên quan.
-- Xác minh khả năng dùng các queue đã cấu hình và đăng ký **basic.consume**.
-- Kích hoạt handler của **@RabbitListener** khi có message.
-- Quản lý **ACK**, **prefetch**, concurrency, retry/requeue theo cấu hình.
-- Cố gắng khôi phục consumer sau lỗi **không fatal**.
-- Phát một số **application events** để vận hành giám sát.
+- Managing the **start/stop** lifecycle, creating consumers and associated threads.
+- Verifying availability of configured queues and registering **basic.consume**.
+- Invoking **@RabbitListener** handlers when messages arrive.
+- Managing **ACK**, **prefetch**, concurrency, and retry/requeue per configuration.
+- Attempting consumer recovery after **non-fatal** errors.
+- Emitting **application events** for operational monitoring.
 
-**RabbitAdmin và listener container không phải cùng một vai trò**. RabbitAdmin giúp khai báo exchange, queue và binding; listener container gắn với queue và nhận message. Tuy nhiên, container có thể **yêu cầu RabbitAdmin khai báo lại tài nguyên** khi phát hiện queue thiếu, tùy thuộc cấu hình autoDeclare và các bean AMQP hiện có.
+**`RabbitAdmin` and the listener container do not have the same role.** `RabbitAdmin` declares exchanges, queues, and bindings; the listener container attaches to queues and receives messages. However, the container can **ask `RabbitAdmin` to redeclare resources** when it detects missing queues, depending on `autoDeclare` settings and available AMQP beans.
 
-### 1.1. Hai loại container phổ biến
+### 1.1. Two Common Container Types
 
-| Đặc điểm | SimpleMessageListenerContainer (SMLC) | DirectMessageListenerContainer (DMLC) |
+| Characteristic | SimpleMessageListenerContainer (SMLC) | DirectMessageListenerContainer (DMLC) |
 |---|---|---|
-| Cách gọi listener | Chuyển delivery từ RabbitMQ client sang thread consumer của Spring | Gọi listener gần hơn với thread của RabbitMQ client |
+| How listener is invoked | Hands deliveries from RabbitMQ client to Spring consumer threads | Invokes listener closer to RabbitMQ client threads |
 | Concurrency | **concurrentConsumers**, **maxConcurrentConsumers** | **consumersPerQueue** |
-| Nhiều queue | Một consumer SMLC có thể phục vụ nhiều queue | Consumer được tổ chức theo từng queue |
-| Đổi danh sách queue khi đang chạy | Có thể phải tái tạo các consumer liên quan | Có thể thay đổi consumer của queue đích, ít ảnh hưởng queue khác |
-| Khôi phục sau consumer failure | **recoveryInterval/recoveryBackOff** | Giám sát và phục hồi theo **monitorInterval** |
-| Kiểm tra sai thuộc tính queue | Hỗ trợ mismatchedQueuesFatal | Hỗ trợ mismatchedQueuesFatal |
+| Multiple queues | One SMLC consumer can serve multiple queues | Consumers are organized per individual queue |
+| Changing queue list at runtime | May need to recreate affected consumers | Can update target queue's consumers with minimal impact on other queues |
+| Recovery after consumer failure | **recoveryInterval/recoveryBackOff** | Monitored and recovered via **monitorInterval** |
+| Queue mismatch checks | Supports `mismatchedQueuesFatal` | Supports `mismatchedQueuesFatal` |
 
-Spring Boot thông dụng tự tạo **SimpleRabbitListenerContainerFactory** nếu ứng dụng không chỉ định factory. Có thể chuyển sang direct container bằng thuộc tính **spring.rabbitmq.listener.type=direct**. Các tên option và hành vi cụ thể cần đối chiếu phiên bản Spring Boot/Spring AMQP của dự án.
+Spring Boot commonly creates a **SimpleRabbitListenerContainerFactory** automatically if no custom factory is specified. You can switch to the direct container via **spring.rabbitmq.listener.type=direct**. Check exact option names and behaviors against your project's Spring Boot / Spring AMQP version.
 
-## 2. Missing queue là lỗi gì?
+## 2. What Error Is a Missing Queue?
 
-Một listener có thể khai báo:
+A listener might declare:
 
 ~~~java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -64,9 +64,9 @@ public class TaskConsumer {
 }
 ~~~
 
-Nếu **orders.tasks.q** chưa tồn tại trong vhost mà connection đang dùng, consumer không thể đăng ký nhận message từ queue đó.
+If **orders.tasks.q** does not exist in the connection's vhost, the consumer cannot subscribe to receive messages from that queue.
 
-Một log của broker có thể mang thông điệp tương tự:
+A broker log may contain a message like:
 
 ~~~text
 NOT_FOUND - no queue 'orders.tasks.q' in vhost 'app_dev'
@@ -74,35 +74,35 @@ reply-code=404
 channel.close
 ~~~
 
-Ở cấp giao thức, một **passive queue declare** trên queue chưa tồn tại có thể gây **404 NOT_FOUND** và broker đóng **channel** đang dùng. Tình huống này khác với việc nhận một message rồi xử lý thất bại.
+At the protocol level, a **passive queue declare** on a nonexistent queue triggers **404 NOT_FOUND** and the broker closes the active **channel**. This differs from receiving a message and failing to process it.
 
-Các nguyên nhân thường gặp:
+Common causes:
 
-1. Pipeline provisioning chưa tạo queue hoặc binding.
-2. Ứng dụng kết nối sai **virtual host**, host hoặc RabbitMQ cluster.
-3. Tên queue bị đổi, sai chữ hoa/chữ thường hoặc sai profile môi trường.
-4. Queue auto-delete hoặc queue có expiration đã biến mất sau giai đoạn không còn consumer.
-5. Queue bị xóa bằng công cụ quản trị hoặc trong lúc rollout/migration.
-6. Consumer chỉ biết tên queue nhưng không có quyền hoặc cơ chế tự tạo tài nguyên tương ứng.
+1. The provisioning pipeline has not created the queue or binding yet.
+2. The app is connecting to the wrong **virtual host**, host, or RabbitMQ cluster.
+3. Queue name typo, case mismatch, or wrong environment profile.
+4. An auto-delete or expiring queue vanished after a period with zero consumers.
+5. The queue was deleted via admin tooling or during a rollout/migration.
+6. The consumer only names the queue without permissions or an auto-creation mechanism for that resource.
 
-**Không thấy message đến listener không luôn có nghĩa queue thiếu.** Nếu queue tồn tại nhưng producer dùng sai exchange/routing key, message có thể không được route. Nếu queue có message mà consumer không nhận, còn phải kiểm tra consumer count, quyền read, ACK và trạng thái container.
+**Not seeing messages arrive at a listener does not always mean the queue is missing.** If the queue exists yet producers use the wrong exchange/routing key, messages will not be routed. If the queue holds messages yet consumers receive none, check consumer count, read permissions, ACKs, and container state.
 
-### 2.1. Missing queue khác broker không kết nối được
+### 2.1. Missing Queue vs. Unreachable Broker
 
-| Sự cố | Hiện tượng điển hình | Bước kiểm tra |
+| Incident | Typical symptom | Verification step |
 |---|---|---|
-| **Queue chưa tồn tại** | 404 NOT_FOUND ở passive declare, queue không có trong vhost | Tên queue, vhost, provisioning |
-| **Broker chưa sẵn sàng** | Connection refused, timeout, DNS/TLS failure | Host/port, mạng, TLS, readiness của broker |
-| **Sai tài khoản/quyền** | ACCESS_REFUSED hoặc authentication failure | Username, vhost permissions |
-| **Queue exclusive bị chiếm** | RESOURCE_LOCKED / exclusive consumer conflict | Connection/consumer đang sở hữu |
-| **Queue có nhưng không có binding** | Consumer có thể chạy nhưng không nhận message mới | Exchange, routing key, binding |
-| **Queue có message nhưng consumer đã dừng** | Ready tăng, Consumers = 0 | Lifecycle, container events, log |
+| **Queue does not exist** | 404 NOT_FOUND on passive declare; queue absent in vhost | Queue name, vhost, provisioning |
+| **Broker unavailable** | Connection refused, timeout, DNS/TLS failure | Host/port, network, TLS, broker readiness |
+| **Wrong credentials / permissions** | ACCESS_REFUSED or authentication failure | Username, vhost permissions |
+| **Exclusive queue occupied** | RESOURCE_LOCKED / exclusive consumer conflict | Owning connection/consumer |
+| **Queue exists without binding** | Consumer runs yet receives no new messages | Exchange, routing key, binding |
+| **Queue has messages yet consumers stopped** | Ready climbs, Consumers = 0 | Lifecycle, container events, logs |
 
-Đừng chỉ tăng thời gian chờ hoặc bật retry vô hạn để “chữa” một lỗi sai vhost hoặc thiếu quyền.
+Do not merely lengthen wait times or enable infinite retries to "cure" a wrong vhost or missing permissions.
 
-## 3. Sai thuộc tính queue: vì sao RabbitMQ trả 406?
+## 3. Queue Property Mismatches: Why Does RabbitMQ Return 406?
 
-Giả sử RabbitMQ đã có queue:
+Suppose RabbitMQ already has the queue:
 
 ~~~text
 Queue: orders.tasks.q
@@ -113,7 +113,7 @@ x-queue-type: classic
 x-message-ttl: 60000
 ~~~
 
-Một bản ứng dụng mới active declare cùng tên nhưng với:
+A new application release actively declares the same name with:
 
 ~~~text
 Queue: orders.tasks.q
@@ -121,7 +121,7 @@ durable: false
 x-message-ttl: 30000
 ~~~
 
-RabbitMQ không âm thầm chuyển queue đang tồn tại thành định nghĩa mới. Broker có thể đóng channel khai báo với:
+RabbitMQ does not silently alter an existing queue to match the new definition. The broker closes the declaring channel with:
 
 ~~~text
 PRECONDITION_FAILED - inequivalent arg 'durable'
@@ -129,112 +129,112 @@ for queue 'orders.tasks.q' in vhost 'app_dev'
 reply-code=406
 ~~~
 
-Tùy thuộc sự khác biệt cụ thể, thông báo có thể chỉ rõ **x-message-ttl**, **x-queue-type**, **auto-delete** hoặc argument khác.
+Depending on the mismatch, the error message names **x-message-ttl**, **x-queue-type**, **auto-delete**, or another argument.
 
-### 3.1. Những thuộc tính nên đối chiếu
+### 3.1. Properties Worth Comparing
 
-| Thuộc tính | Ví dụ | Ghi chú |
+| Property | Example | Note |
 |---|---|---|
-| **durable** | true / false | Không thể chuyển tùy ý bằng declare lại |
-| **exclusive** | true / false | Liên quan quyền sở hữu connection và vòng đời queue |
-| **autoDelete** | true / false | Có thể bị broker xóa sau khi không còn consumer thỏa điều kiện |
-| **x-queue-type** | classic / quorum | Không đổi classic sang quorum bằng một active declare cùng tên |
-| **x-max-priority** | 4 / 8 | Cấu hình lúc tạo classic priority queue |
-| **x-message-ttl** | 60000 | Có thể liên quan policy/arguments; xem nguồn cấu hình thực tế |
-| **x-dead-letter-exchange** | tasks.dlx | Ảnh hưởng retry/DLQ, cần kiểm tra topology |
-| **x-max-length** | 10000 | Có thể do policy hoặc argument quản lý |
+| **durable** | true / false | Cannot be altered arbitrarily by redeclaring |
+| **exclusive** | true / false | Tied to connection ownership and queue lifecycle |
+| **autoDelete** | true / false | May be deleted by broker when qualifying consumers disconnect |
+| **x-queue-type** | classic / quorum | Cannot convert classic to quorum by redeclaring the same name |
+| **x-max-priority** | 4 / 8 | Configured when creating classic priority queues |
+| **x-message-ttl** | 60000 | Can involve policies/arguments; check actual config source |
+| **x-dead-letter-exchange** | tasks.dlx | Affects retry/DLQ; verify topology |
+| **x-max-length** | 10000 | Can be managed by policy or argument |
 
-Không phải mọi argument đều có cùng quy tắc tương đương giữa các phiên bản RabbitMQ. **Đọc chính reply-text của lỗi 406** và so sánh định nghĩa thực tế trong broker, policy/operator policy với bean Java. Không suy đoán rằng một thay đổi trong application.yml sẽ tự sửa queue cũ.
+Not every argument follows identical equivalence rules across RabbitMQ versions. **Read the exact reply-text of the 406 error** and compare the broker's actual definition, policies/operator policies, and Java beans. Never assume editing `application.yml` automatically updates an existing queue.
 
-### 3.2. Passive declare không xác thực đầy đủ thuộc tính
+### 3.2. Passive Declare Does Not Validate All Properties
 
-**queueDeclarePassive(name)** chỉ xác nhận queue có tồn tại và trả về thông tin như số Ready/consumer ở thời điểm kiểm tra. Nó **không xác thực trọn vẹn** durable, autoDelete, x-dead-letter-exchange hoặc các arguments.
+**queueDeclarePassive(name)** only confirms the queue exists and returns current counts such as Ready/consumers. It **does not fully validate** `durable`, `autoDelete`, `x-dead-letter-exchange`, or arguments.
 
-**Active declare** có cơ chế kiểm tra tính tương đương và có thể trả 406. Vì vậy, nếu muốn **fail-fast khi topology không đúng**, cần chiến lược kiểm tra/khai báo có quyền phù hợp thay vì chỉ passive check.
+**Active declare** performs equivalence checks and can return 406. Therefore, if you want to **fail-fast when topology disagrees**, you need an appropriately permissioned check/declaration strategy rather than passive checks alone.
 
-## 4. Hai cấu hình fatal có mục đích khác nhau
+## 4. Two Fatal Flags with Different Purposes
 
-Hai thuộc tính quan trọng của Spring AMQP listener container:
+Key properties of a Spring AMQP listener container:
 
-| Thuộc tính | Mặc định thông dụng | Phát hiện | Kết quả khi bật |
+| Property | Common default | Detection | Outcome when enabled |
 |---|---|---|---|
-| **missingQueuesFatal** | **true** | Không có queue khả dụng trong nhóm queue được cấu hình cho container sau các lần thử | Khởi động có thể thất bại; trong lúc chạy container có thể ngừng khi không phục hồi được |
-| **mismatchedQueuesFatal** | **false** | Các queue declarable trong context không tương đương với broker, với RabbitAdmin thích hợp | Có thể fail startup hoặc stop container trong recovery |
-| **autoDeclare** | **true** | Container thấy queue của mình bị thiếu và có RabbitAdmin phù hợp | Cố gắng khai báo lại AMQP objects |
-| **autoStartup** | **true** | Container tham gia Spring lifecycle | Tự start khi application context khởi động |
+| **missingQueuesFatal** | **true** | No usable queue among the container's configured queues after retries | Startup can fail; at runtime container can stop when unrecoverable |
+| **mismatchedQueuesFatal** | **false** | Declarable queues in context are inequivalent to broker, via matching `RabbitAdmin` | Can fail startup or stop container during recovery |
+| **autoDeclare** | **true** | Container sees its queues missing and has a matching `RabbitAdmin` | Attempts to redeclare AMQP objects |
+| **autoStartup** | **true** | Container participates in Spring lifecycle | Auto-starts when application context starts |
 
-**Fatal** là chính sách container, không phải một “bit” làm RabbitMQ bỏ qua lỗi. Nếu container dừng, producer vẫn có thể publish vào queue còn tồn tại, làm backlog tăng; ACK/retry của các delivery trước đó phụ thuộc thời điểm dừng và trạng thái channel.
+**Fatal** is a container policy, not a switch telling RabbitMQ to ignore errors. If the container stops, producers can still publish to surviving queues, growing backlog; ACK/retry of prior deliveries depends on stop timing and channel state.
 
 ### 4.1. missingQueuesFatal = true
 
-Theo tài liệu Spring AMQP, khi **không queue nào** trong các queue mà container định nghe có thể được sử dụng, trạng thái này được xem là fatal nếu **missingQueuesFatal=true**. Trong khởi động bình thường, application context có thể thất bại khi consumer không tạo được.
+Per Spring AMQP documentation, when **none** of the queues the container listens to are usable, that state is treated as fatal if **missingQueuesFatal=true**. During normal startup, the application context can fail when consumers cannot be created.
 
-Nếu queue bị xóa trong lúc consumer đang chạy, container có các lần thử tái đăng ký/kiểm tra trước khi quyết định dừng. Ví dụ cấu hình mặc định thường có **3 lần retry sau lần đầu**, cách nhau khoảng 5 giây. Các tham số này có thể điều chỉnh và không nên coi mốc thời gian là SLA chính xác cho mọi phiên bản và môi trường.
+If a queue is deleted while consumers are running, the container retries re-registration/checks before stopping. For example, default config typically makes **3 retry attempts after the first failure**, spaced roughly 5 seconds apart. These parameters are tunable; do not treat those timings as a strict SLA across every version and environment.
 
-**Điểm tinh tế:** Container có **nhiều queue** không nhất thiết dừng hoàn toàn nếu chỉ **một phần queue thiếu**. Nó có thể tiếp tục tiêu thụ từ các queue có sẵn và định kỳ kiểm tra lại queue bị thiếu.
+**Subtle detail:** A container listening to **multiple queues** does not necessarily stop completely if only **some queues are missing**. It can keep consuming from available queues and periodically re-check the missing ones.
 
 ### 4.2. missingQueuesFatal = false
 
-Khi **false**, container có thể tiếp tục vòng **recovery** sau khi hết các lần passive-declare ban đầu thay vì coi việc thiếu toàn bộ queue là fatal. Với SMLC, nó thử lại theo **recoveryInterval/recoveryBackOff**; với DMLC, consumer được giám sát/phục hồi theo **monitorInterval**.
+When **false**, the container continues its **recovery** loop after initial passive-declare attempts fail instead of treating all-missing queues as fatal. With SMLC, it retries via **recoveryInterval/recoveryBackOff**; with DMLC, consumers are monitored/recovered via **monitorInterval**.
 
-Điều này hữu ích nếu provisioning queue diễn ra **sau khi ứng dụng khởi động**, hoặc queue tạm thời biến mất trong quy trình dự kiến. Nhưng container vẫn không thể nhận message cho đến khi queue có sẵn và consumer thực sự đăng ký thành công.
+This helps when queue provisioning happens **after application startup**, or when a queue vanishes temporarily during a planned workflow. Still, the container cannot receive messages until the queue exists and a consumer registers successfully.
 
-**False không có nghĩa đã kết nối hoặc đã có consumer hoạt động.** Nếu không có cảnh báo về tình trạng consumer và queue, ứng dụng có thể trông như healthy trong khi không xử lý được một message nào.
+**False does not mean connected or actively consuming.** Without alerts on consumer and queue health, the app can appear healthy while processing zero messages.
 
 ### 4.3. mismatchedQueuesFatal = true
 
-Khi bật, listener container dùng cơ chế RabbitAdmin để kiểm tra tính tương đương của các queue đã khai báo trong **ApplicationContext** với broker. Nếu phát hiện xung đột thuộc tính, container có thể làm **startup thất bại**, hoặc **ngừng khi phát hiện trong recovery**.
+When enabled, the listener container uses `RabbitAdmin` to verify equivalence between queues declared in the **ApplicationContext** and the broker. If an attribute conflict is detected, the container can **fail startup** or **stop when detected during recovery**.
 
-Có các điều kiện đáng chú ý:
+Notable preconditions:
 
-- Cần **một RabbitAdmin duy nhất** trong context, hoặc chỉ định một RabbitAdmin cụ thể cho container.
-- Việc kiểm tra có thể bao phủ **các queue declarable của toàn context**, không chỉ các queue listener này đang dùng. Muốn giới hạn phạm vi, cần RabbitAdmin được cấu hình phù hợp và conditional declarations.
-- Khi broker chưa sẵn sàng lúc application startup, kiểm tra có thể được thực hiện **khi connection thiết lập lại**; không mặc định startup thất bại ngay tại thời điểm broker đang offline.
-- Với bean **@RabbitListener được đánh dấu @Lazy**, kiểm tra mismatch/missing lúc khởi tạo có những giới hạn nhằm tránh deadlock; nên preflight queue trước khi truy cập bean lazy.
+- Requires **a single `RabbitAdmin`** in the context, or an explicit `RabbitAdmin` assigned to the container.
+- Validation can cover **all declarable queues in the entire context**, not only queues this listener uses. To narrow scope, configure a dedicated `RabbitAdmin` and conditional declarations.
+- When the broker is offline at application startup, checks may run **once connection is established**; do not assume startup fails immediately while the broker is unreachable.
+- For **@RabbitListener beans marked @Lazy**, mismatch/missing checks at initialization have limits to avoid deadlocks; preflight queues before accessing lazy beans.
 
-### 4.4. mismatchedQueuesFatal = false không loại bỏ lỗi 406
+### 4.4. mismatchedQueuesFatal = false Does Not Suppress 406 Errors
 
-Một nhầm lẫn nghiêm trọng là cho rằng đặt **mismatchedQueuesFatal=false** sẽ cho phép ứng dụng ghi đè queue đang tồn tại. Không đúng.
+A serious misconception is thinking **mismatchedQueuesFatal=false** lets the app overwrite an existing queue. False.
 
-Nếu **RabbitAdmin** hoặc một thành phần khác **active declare** với thuộc tính không tương đương, RabbitMQ vẫn có thể báo **406 PRECONDITION_FAILED** và đóng channel. Thuộc tính mismatch fatal chỉ điều khiển một lớp kiểm tra/chính sách container; không tắt kiểm tra thuộc tính của broker.
+If **RabbitAdmin** or another component executes an **active declare** with inequivalent attributes, RabbitMQ still returns **406 PRECONDITION_FAILED** and closes the channel. The mismatch fatal flag only controls one container check/policy layer; it does not disable broker validation.
 
-Do đó, **“bỏ cờ fatal để ứng dụng chạy” không phải giải pháp sửa topology**.
+Hence, **"turning off the fatal flag so the app starts" is never a topology fix**.
 
-## 5. Container có thể tự khai báo lại queue: autoDeclare
+## 5. Containers Can Redeclare Missing Queues: autoDeclare
 
-Spring AMQP có cơ chế để container nhờ **RabbitAdmin** khai báo lại queue/exchange/binding khi phát hiện thiếu queue, ví dụ một queue **auto-delete** hoặc có expiration đã bị broker xóa.
+Spring AMQP lets the container ask **RabbitAdmin** to redeclare queues/exchanges/bindings when missing queues are detected—for example, an **auto-delete** or expiring queue removed by the broker.
 
 ~~~mermaid
 flowchart TD
-    S["Listener container start"] --> Q{"Queue khả dụng?"}
-    Q -->|"Có"| C["Đăng ký consumer"]
-    Q -->|"Thiếu"| A{"autoDeclare và RabbitAdmin phù hợp?"}
-    A -->|"Có"| D["RabbitAdmin active declare topology"]
-    D --> E{"Declare thành công?"}
-    E -->|"Có"| C
-    E -->|"Không"| R["Retry/fatal theo lỗi và cấu hình"]
-    A -->|"Không"| R
+    S["Listener container start"] --> Q{"Queue available?"}
+    Q -->|"Yes"| C["Register consumer"]
+    Q -->|"Missing"| A{"autoDeclare and RabbitAdmin configured?"}
+    A -->|"Yes"| D["RabbitAdmin actively declares topology"]
+    D --> E{"Declare succeeded?"}
+    E -->|"Yes"| C
+    E -->|"No"| R["Retry/fatal per error and config"]
+    A -->|"No"| R
 ~~~
 
-Lưu ý:
+Notes:
 
-1. **autoDeclare** là thuộc tính **của listener container**. Nó điều khiển việc container chủ động đề nghị khai báo lại khi cần.
-2. **RabbitAdmin** cũng có vòng đời tự khai báo riêng khi connection được thiết lập. Tắt autoDeclare của container **không nhất thiết tắt** toàn bộ hành vi auto-declaration của RabbitAdmin.
-3. RabbitAdmin cần được ánh xạ đúng với những declarables. Nếu nhiều RabbitAdmin mà không xác định ownership, cơ chế tự khai báo có thể không như mong đợi.
-4. Việc container gọi RabbitAdmin không thể biến queue đã tồn tại với thuộc tính sai thành queue đúng; 406 vẫn có thể xảy ra.
+1. **autoDeclare** is a **listener container** property. It controls whether the container actively requests redeclaration when needed.
+2. **RabbitAdmin** also has its own auto-declare lifecycle when connections open. Disabling container `autoDeclare` **does not necessarily disable** all `RabbitAdmin` auto-declaration behavior.
+3. `RabbitAdmin` must map properly to declarables. With multiple `RabbitAdmin`s without clear ownership, auto-declaration may behave unexpectedly.
+4. Having the container call `RabbitAdmin` cannot convert an existing queue with mismatched properties into the right queue; 406 still occurs.
 
-### 5.1. Hai mô hình ownership
+### 5.1. Two Ownership Models
 
-| Mô hình | Ai tạo queue/exchange/binding? | Hướng cấu hình |
+| Model | Who creates queues/exchanges/bindings? | Configuration direction |
 |---|---|---|
-| **Ứng dụng sở hữu topology** | RabbitAdmin/bean Queue, Exchange, Binding | Cho phép auto-declaration có kiểm soát; theo dõi 406 khi code/broker khác nhau |
-| **Hạ tầng sở hữu topology** | Terraform, Helm, operator, deployment job, RabbitMQ definitions | Consumer chỉ dùng queue đã provisioning, preflight và điều khiển fatal/recovery rõ ràng |
+| **Application owns topology** | `RabbitAdmin` / `Queue`, `Exchange`, `Binding` beans | Allow controlled auto-declaration; monitor 406 when code and broker diverge |
+| **Infrastructure owns topology** | Terraform, Helm, operator, deployment job, RabbitMQ definitions | Consumers only use pre-provisioned queues, with preflight checks and explicit fatal/recovery rules |
 
-Nếu đội hạ tầng sở hữu topology, **không nên âm thầm tạo queue mới với mặc định thiếu DLX, TTL, queue type hoặc binding** chỉ để consumer khởi động. Queue sai có thể nhận message ở đường định tuyến không đạt yêu cầu độ bền, retry và dead-letter.
+When infrastructure owns topology, **never silently create a new queue with bare defaults lacking DLX, TTL, queue type, or bindings** just to let a consumer start. A misconfigured queue can accept messages along routes lacking durability, retry, and dead-letter guarantees.
 
-### 5.2. Không để RabbitAdmin che khuất bài test missing queue
+### 5.2. Do Not Let RabbitAdmin Mask a Missing-Queue Test
 
-Nếu bạn khai báo:
+If you declare:
 
 ~~~java
 @Bean
@@ -243,22 +243,22 @@ public Queue ordersQueue() {
 }
 ~~~
 
-và Spring Boot đã tạo RabbitAdmin tự động, bean queue có thể được active-declare **trước khi listener kiểm tra**. Khi đó thí nghiệm “queue bị thiếu thì sao” không còn kiểm tra trạng thái thiếu ban đầu, vì queue đã được tạo lại.
+and Spring Boot auto-created `RabbitAdmin`, the queue bean may be actively declared **before the listener checks**. Your "what happens when the queue is missing?" experiment will no longer test the missing state because the queue was already recreated.
 
-Muốn thử **missing queue thật sự**:
+To test a **true missing queue**:
 
-- Dùng profile/ứng dụng chỉ có **@RabbitListener(queues = "...")**, **không đăng ký bean Queue/Declarables** cho queue đó.
-- Tắt **Spring Boot tự tạo AmqpAdmin** bằng cấu hình **spring.rabbitmq.dynamic=false** nếu cần, đồng thời bảo đảm không có RabbitAdmin tự tạo khác.
-- Chuẩn bị một vhost phát triển riêng và xác minh queue không có trong Management UI.
-- Chọn missingQueuesFatal rõ ràng để quan sát fail-fast hoặc recovery.
+- Use a profile/app containing only **@RabbitListener(queues = "...")**, **without registering a `Queue`/`Declarables` bean** for that queue.
+- Disable **Spring Boot's auto-created `AmqpAdmin`** via **spring.rabbitmq.dynamic=false** if needed, ensuring no manual `RabbitAdmin` exists.
+- Use a dedicated dev vhost and verify the queue does not exist in the Management UI.
+- Set `missingQueuesFatal` explicitly to observe fail-fast vs. recovery.
 
-Cấu hình **spring.rabbitmq.dynamic=false** chỉ ngăn **Spring Boot tự tạo AmqpAdmin**; nếu ứng dụng tự khai báo một RabbitAdmin, phải quản lý vòng đời của bean đó riêng.
+**spring.rabbitmq.dynamic=false** only prevents **Spring Boot from auto-creating `AmqpAdmin`**; if your app manually declares a `RabbitAdmin` bean, manage that bean's lifecycle separately.
 
-## 6. Thực hành A: phân biệt chính sách fail-fast và chờ khôi phục
+## 6. Lab A: Distinguishing Fail-Fast and Wait-for-Recovery Policies
 
-Ví dụ này dùng **Spring Boot 3.x + Spring AMQP 3.x**, nhưng các khái niệm cũng áp dụng cho phiên bản mới hơn sau khi đối chiếu API. Chọn **SimpleMessageListenerContainer** để minh họa.
+This example uses **Spring Boot 3.x + Spring AMQP 3.x**, though the concepts also apply to newer versions after checking APIs. We use **SimpleMessageListenerContainer** for illustration.
 
-### 6.1. Maven và kết nối
+### 6.1. Maven and Connection
 
 ~~~xml
 <dependency>
@@ -280,9 +280,9 @@ spring:
       type: simple
 ~~~
 
-Trong ví dụ, **dynamic=false** kết hợp với **không khai báo Queue bean** giúp quan sát khả năng queue bị thiếu khi container start. Thực tế cần cung cấp password bằng môi trường và đảm bảo user/vhost được cấp quyền.
+In this example, **dynamic=false** combined with **no `Queue` bean declaration** lets us observe missing-queue behavior on container start. Provide the password via environment variables and ensure the user/vhost has permissions.
 
-### 6.2. Hai container factory với hai chính sách
+### 6.2. Two Container Factories with Two Policies
 
 ~~~java
 import org.springframework.amqp.rabbit.config.SimpleRabbitListenerContainerFactory;
@@ -320,9 +320,9 @@ public class ListenerPoliciesConfig {
 }
 ~~~
 
-**Hai factory không đồng nghĩa sẽ có hai consumer.** Chúng là hai lựa chọn cấu hình; một listener chỉ chọn factory qua **containerFactory**. Khi thử, chạy **một listener và một chính sách tại một thời điểm** để tránh can thiệp nhau.
+**Two factories do not mean two consumers will run.** They are two configuration options; a listener selects one factory via **containerFactory**. When testing, run **one listener and one policy at a time** to avoid interference.
 
-Tạo listener cho queue có tên cố định:
+Create a listener for a fixed-name queue:
 
 ~~~java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -342,32 +342,32 @@ public class OrdersTaskListener {
 }
 ~~~
 
-Để thử fail-fast, đổi **containerFactory** thành **strictListenerFactory** rồi khởi động lại. Không thay đổi queue đã tồn tại chỉ để “tạo lỗi”, mà hãy dùng một vhost/broker test nơi bạn có thể kiểm soát rõ dữ liệu.
+To test fail-fast, switch **containerFactory** to **strictListenerFactory** and restart. Never alter an existing queue just to "create an error"—use a test vhost/broker where you fully control data.
 
-### 6.3. Kết quả mong đợi
+### 6.3. Expected Outcomes
 
-| Trường hợp | strictListenerFactory | recoveringListenerFactory |
+| Case | `strictListenerFactory` | `recoveringListenerFactory` |
 |---|---|---|
-| Queue tồn tại | Consumer đăng ký nhận | Consumer đăng ký nhận |
-| Queue không tồn tại, broker hoạt động | Sau các lần thử, có thể làm startup fail vì missingQueuesFatal=true | Không coi missing là fatal; tiếp tục vòng recovery |
-| Queue được tạo **sau** khi app chạy | Nếu app đã fail startup thì cần start lại/điều phối restart | Container đang chờ có thể khôi phục consumer |
-| Sai quyền read hoặc sai vhost | Không phải đơn thuần retry missing | Không tự sửa được quyền hoặc vhost |
+| Queue exists | Consumer registers and receives | Consumer registers and receives |
+| Queue missing, broker running | After retries, startup can fail due to `missingQueuesFatal=true` | Missing is non-fatal; continues recovery loop |
+| Queue created **after** app starts | If app failed startup, requires restart/orchestration | Waiting container can recover consumer |
+| Wrong read permission or wrong vhost | Not a simple missing-queue retry | Cannot self-heal permissions or vhost |
 
-Quy trình:
+Procedure:
 
-1. Không tạo queue **orders.tasks.q** trong vhost **app_dev**.
-2. Chạy thử **strictListenerFactory** và quan sát log startup, broker và container.
-3. Chạy thử **recoveringListenerFactory**, quan sát việc kết nối/retry nhưng không có consumer nhận message.
-4. Trước khi tạo queue đúng bằng Management UI hoặc quy trình provisioning của môi trường thử nghiệm, kiểm tra vhost và danh sách queue:
+1. Leave queue **orders.tasks.q** uncreated in vhost **app_dev**.
+2. Run with **strictListenerFactory** and observe startup, broker, and container logs.
+3. Run with **recoveringListenerFactory** and observe connection/retry logs with zero consumers receiving messages.
+4. Before creating the queue properly via the Management UI or your test environment's provisioning, inspect vhosts and queues:
    
    ~~~bash
    rabbitmqctl list_vhosts
    rabbitmqctl list_queues -p app_dev name durable auto_delete arguments
    ~~~
 
-   Các lệnh trên chỉ **đọc thông tin**. Sau đó mới tạo queue bằng Management UI hoặc lệnh provisioning chính thức dành cho môi trường thử nghiệm.
-5. Sau khi queue được tạo với quyền phù hợp, quan sát consumer ở recovering factory tự đăng ký và bắt đầu nhận message.
-6. Publish thử bằng RabbitTemplate đến **default exchange**:
+   These commands are **read-only**. Then create the queue via Management UI or official test provisioning.
+5. Once the queue exists with proper permissions, observe the recovering factory's consumer register automatically and start receiving messages.
+6. Publish a test message via `RabbitTemplate` to the **default exchange**:
 
    ~~~java
    rabbitTemplate.convertAndSend(
@@ -377,17 +377,17 @@ Quy trình:
    );
    ~~~
 
-7. Xác minh listener in **Received task job-001**.
+7. Verify the listener prints **Received task job-001**.
 
-**Chú ý:** Việc queue tự xuất hiện có thể do RabbitAdmin hoặc thành phần provisioning khác. Thử nghiệm chỉ thực sự phản ánh recovery khi bạn kiểm soát được những nguồn tạo queue.
+**Note:** A queue appearing automatically could come from `RabbitAdmin` or another provisioner. The test truly reflects recovery only when you control all queue-creation sources.
 
-## 7. Thực hành B: mismatch queue và chính sách dừng
+## 7. Lab B: Queue Mismatch and Stop Policies
 
-Phần này sử dụng **vhost phát triển riêng**, không dùng queue chứa message quan trọng. Mục tiêu là minh họa lỗi 406 và tác dụng của mismatch detection, **không** phải thay đổi queue production.
+This section uses an **isolated dev vhost**, never queues containing important messages. The goal is demonstrating 406 errors and mismatch detection, **not** modifying production queues.
 
-### 7.1. Tạo trước một queue với thuộc tính trái ngược
+### 7.1. Pre-Create a Queue with Conflicting Properties
 
-Ví dụ tạo bằng công cụ quản trị:
+For example, create via admin tooling:
 
 ~~~text
 Queue name: orders.tasks.strict.q
@@ -396,7 +396,7 @@ autoDelete: false
 queue type: classic
 ~~~
 
-Giữ queue này không có message. Phía Spring AMQP lại khai báo:
+Keep this queue empty. On the Spring AMQP side, declare:
 
 ~~~java
 import org.springframework.amqp.core.Queue;
@@ -416,9 +416,9 @@ public class StrictQueueTopology {
 }
 ~~~
 
-Khi RabbitAdmin active-declare queue **durable=true** trên một queue hiện có **durable=false**, broker có thể trả **406 PRECONDITION_FAILED**. Queue cũ không được âm thầm đổi sang durable.
+When `RabbitAdmin` actively declares **durable=true** against an existing queue with **durable=false**, the broker returns **406 PRECONDITION_FAILED**. The existing queue is not silently converted to durable.
 
-### 7.2. Bật mismatch fatal trên container factory
+### 7.2. Enabling Mismatch Fatal on the Container Factory
 
 ~~~java
 import org.springframework.amqp.rabbit.config.SimpleRabbitListenerContainerFactory;
@@ -443,7 +443,7 @@ public class StrictQueueCheckConfig {
 }
 ~~~
 
-Ví dụ listener:
+Example listener:
 
 ~~~java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -463,30 +463,30 @@ public class StrictOrdersListener {
 }
 ~~~
 
-**Điều kiện để mismatch detection hoạt động đúng:** ứng dụng cần đúng một **RabbitAdmin** có thể xử lý queue declarable trong context, hoặc container phải tham chiếu tới một RabbitAdmin phù hợp. Nếu chạy ví dụ với **spring.rabbitmq.dynamic=false** và không có RabbitAdmin tùy chỉnh, kiểm tra mismatch fatal **không có đủ điều kiện**. Vì vậy, chạy phần này trong **profile riêng** với RabbitAdmin/auto-declaration được bật.
+**Precondition for mismatch detection:** the application needs exactly one **`RabbitAdmin`** able to inspect declarable queues in the context, or the container must reference a matching `RabbitAdmin`. If you run this example with **spring.rabbitmq.dynamic=false** and no custom `RabbitAdmin`, mismatch fatal checks **cannot run**. Run this section in a **separate profile** with `RabbitAdmin`/auto-declaration enabled.
 
-**Mức độ fail và thời điểm exception phụ thuộc đường đi khai báo**:
+**Failure timing and severity depend on the declaration path**:
 
-- RabbitAdmin có thể gặp **406** trước khi listener tiến đến bước kiểm tra mismatch.
-- Container có thể phát hiện sự không tương đương khi **mismatchedQueuesFatal=true**.
-- Trong cả hai trường hợp, lỗi thật nằm ở **khai báo queue không tương đương**; việc bỏ cờ mismatch fatal không sửa được nó.
+- `RabbitAdmin` may hit **406** before the listener reaches its mismatch check.
+- The container may detect inequivalence when **mismatchedQueuesFatal=true**.
+- In both cases, the root cause is **inequivalent queue declarations**; disabling `mismatchedQueuesFatal` does not fix it.
 
-### 7.3. Khắc phục một mismatch đúng cách
+### 7.3. Fixing a Mismatch Properly
 
-1. Đọc reply-text để biết thuộc tính gây lỗi.
-2. Xem queue thực tế trong **đúng vhost** và đối chiếu với Queue bean.
-3. Xác định nguồn chân lý: broker provisioning hay định nghĩa ứng dụng.
-4. Nếu code sai, sửa bean để **khớp** queue đúng nghiệp vụ.
-5. Nếu cần thay thuộc tính **không đổi được trực tiếp**, tạo queue tên mới, thiết kế binding và chuyển backlog có kiểm soát.
-6. Kiểm chứng message còn chờ và consumer đã xử lý trước khi retire queue cũ.
+1. Read the reply-text to identify the conflicting attribute.
+2. Inspect the actual queue in the **right vhost** and compare with the `Queue` bean.
+3. Determine the source of truth: broker provisioning or application definition.
+4. If the code is wrong, fix the bean to **match** the business-approved queue.
+5. If an **immutable attribute** must change, create a new queue name, set up bindings, and migrate backlogs carefully.
+6. Verify pending messages and consumers finished draining before retiring the old queue.
 
-**Không xóa queue đang chứa dữ liệu để giải quyết 406.** Việc xóa có thể mất Ready/Unacked và gây gián đoạn các service khác.
+**Never delete a queue holding data to solve a 406.** Deletion can lose Ready/Unacked messages and disrupt other services.
 
-## 8. AutoStartup và chính sách dừng có chủ đích
+## 8. AutoStartup and Intentional Stop Policies
 
-Có những hệ thống chỉ muốn listener chạy **sau khi** topology, database và downstream services sẵn sàng. Khi đó, dùng **autoStartup=false** để trì hoãn start, thay vì cho listener thử sai vô hạn.
+Some systems require listeners to run **only after** topology, databases, and downstream services are ready. Use **autoStartup=false** to defer startup instead of letting the listener fail repeatedly.
 
-### 8.1. Cấu hình từ application.yml
+### 8.1. Configuring from application.yml
 
 ~~~yaml
 spring:
@@ -496,9 +496,9 @@ spring:
         auto-startup: false
 ~~~
 
-Khi cấu hình này áp dụng cho factory mặc định, listener container được tạo nhưng không tự tham gia nhận message khi context start. Ứng dụng hoặc bộ điều phối phải gọi start khi các điều kiện đã đủ.
+When applied to the default factory, the listener container is created yet does not begin receiving messages when the context starts. The application or orchestrator must invoke `start()` once preconditions are met.
 
-Bạn cũng có thể chỉ định trên listener cụ thể:
+You can also specify it on an individual listener:
 
 ~~~java
 @RabbitListener(
@@ -511,9 +511,9 @@ public void handleManuallyStarted(String jobId) {
 }
 ~~~
 
-**Lưu ý:** Đây là một **listener khác** với OrdersTaskListener ở mục 6, dùng cho bài thử độc lập. Nếu bật cả hai cùng nghe một queue, chúng trở thành competing consumers.
+**Note:** This is a **different listener** from `OrdersTaskListener` in section 6, meant for isolated testing. Enabling both on the same queue turns them into competing consumers.
 
-### 8.2. Start/stop qua RabbitListenerEndpointRegistry
+### 8.2. Start/Stop via RabbitListenerEndpointRegistry
 
 ~~~java
 import org.springframework.amqp.rabbit.listener.MessageListenerContainer;
@@ -548,25 +548,25 @@ public class ListenerLifecycleControl {
 }
 ~~~
 
-**start() không tự chứng minh queue đã tồn tại hoặc consumer đã sẵn sàng**; cần quan sát events/metrics và xác nhận broker. Không gọi start/stop liên tục từ mọi request; hãy dùng quy trình lifecycle có trạng thái rõ ràng.
+**`start()` does not prove the queue exists or consumers are ready**; verify events/metrics and broker state. Never toggle start/stop on every request; use a clear stateful lifecycle workflow.
 
-### 8.3. Stop bình thường, forceStop và message đang Unacked
+### 8.3. Normal Stop, forceStop, and Unacked Messages
 
-Các listener container có thể nhận nhiều message trước khi ACK, tùy **prefetch** và chế độ xác nhận.
+Listener containers can hold multiple received messages before ACKing, depending on **prefetch** and acknowledgement mode.
 
-| Lựa chọn | Hành vi cần hiểu |
+| Option | Behavior to understand |
 |---|---|
-| **container.stop()** | Yêu cầu ngừng nhận; cách xử lý message đã prefetch phụ thuộc loại container và cấu hình |
-| **forceStop=false** (mặc định trong SMLC ở các bản hiện hành) | Container thường cố xử lý các message đã prefetch trước khi dừng |
-| **forceStop=true** | Có thể dừng sau message đang xử lý và để message prefetch còn lại được requeue |
-| **shutdownTimeout** | Giới hạn chờ graceful shutdown |
-| **forceCloseChannel** | Khi consumer không dừng trong thời hạn, đóng channel có thể khiến Unacked được broker requeue |
+| **container.stop()** | Requests stopping consumption; handling of already-prefetched messages depends on container type and config |
+| **forceStop=false** (default in SMLC in current versions) | Container generally finishes processing prefetched messages before stopping |
+| **forceStop=true** | Can stop after the current message and allow remaining prefetched messages to requeue |
+| **shutdownTimeout** | Maximum wait time for graceful shutdown |
+| **forceCloseChannel** | When consumers do not stop within timeout, closing channels lets the broker requeue Unacked messages |
 
-Đây là các **điều khiển lifecycle**, không phải policy dành cho missing queue. Đừng nhầm **forceStop** với **missingQueuesFatal**. Khi triển khai rolling deployment, cần bảo đảm consumer không ACK quá sớm, idempotency khi redelivery và đủ thời gian để job đang chạy hoàn tất.
+These are **lifecycle controls**, not missing-queue policies. Never confuse **forceStop** with **missingQueuesFatal**. During rolling deployments, ensure consumers do not ACK prematurely, remain idempotent on redeliveries, and have enough time for in-flight jobs to complete.
 
-## 9. Nếu container đang nghe nhiều queue, mất một queue thì sao?
+## 9. When Listening to Multiple Queues, What Happens If One Queue Goes Missing?
 
-Giả sử một listener container được cấu hình với hai queue:
+Suppose a listener container is configured with two queues:
 
 ~~~java
 @RabbitListener(
@@ -579,30 +579,30 @@ public void process(String body) {
 }
 ~~~
 
-Nếu **orders.tasks.q** tồn tại nhưng **orders.audit.q** tạm thiếu, container có thể **tiếp tục tiêu thụ queue đang có** và định kỳ passive-check queue bị thiếu. Không nên khái quát rằng chỉ một missing queue làm mọi listener trong ứng dụng dừng ngay.
+If **orders.tasks.q** exists while **orders.audit.q** is temporarily missing, the container can **keep consuming the available queue** and periodically passive-check the missing queue. Do not generalize that a single missing queue halts every listener in the application immediately.
 
-Spring AMQP cho phép thêm/xóa queue ở runtime:
+Spring AMQP also allows adding/removing queues at runtime:
 
-- **SimpleMessageListenerContainer** có thể tái tạo các consumer khi cấu hình queue thay đổi.
-- **DirectMessageListenerContainer** quản lý consumer của từng queue riêng, giảm ảnh hưởng tới queue khác.
-- Nếu một queue bị xóa vĩnh viễn, phải **cập nhật cấu hình listener** thay vì để container liên tục tìm một queue không còn được sử dụng.
+- **SimpleMessageListenerContainer** may recreate consumers when queue configuration changes.
+- **DirectMessageListenerContainer** manages each queue's consumers separately, reducing impact on other queues.
+- If a queue is retired permanently, **update the listener configuration** instead of leaving the container polling an unused queue forever.
 
-Trong thực hành, một container đa queue có thể tạo **partial availability**: một loại message vẫn được xử lý, loại khác không. Đối với nghiệp vụ quan trọng, nên có **metrics/alert theo từng queue**, không chỉ một cờ “container running”.
+In practice, a multi-queue container can produce **partial availability**: one message type keeps flowing while another stalls. For critical business domains, maintain **per-queue metrics/alerts**, not just a single "container running" flag.
 
-## 10. DMLC, SMLC và chính sách recovery
+## 10. DMLC, SMLC, and Recovery Policies
 
-SMLC và DMLC đều hỗ trợ các cơ chế quản lý queue và consumer, nhưng có sự khác biệt khi consumer gặp lỗi và khi thêm/xóa queue.
+Both SMLC and DMLC support queue and consumer management, but differ when consumers fail or queues are added/removed.
 
-| Điều kiện | SMLC | DMLC |
+| Condition | SMLC | DMLC |
 |---|---|---|
-| Retry lỗi non-fatal | **recoveryInterval/recoveryBackOff** | **monitorInterval** giám sát và tái tạo consumer |
-| Consumer concurrency | concurrentConsumers / maxConcurrentConsumers | consumersPerQueue |
-| Nhiều queue bị cấu hình thiếu một phần | Có thể tiếp tục queue còn tồn tại | Có thể phục hồi consumer của queue thiếu độc lập |
-| Thay đổi cấu hình queue runtime | Có thể recycle consumers | Có thể cập nhật consumer của queue đích |
-| Missing queues fatal | Có | Có |
-| Mismatched queues fatal | Có | Có |
+| Non-fatal error retries | **recoveryInterval/recoveryBackOff** | **monitorInterval** checks and recreates consumers |
+| Consumer concurrency | `concurrentConsumers` / `maxConcurrentConsumers` | `consumersPerQueue` |
+| Multi-queue with partial missing queues | Can continue on surviving queues | Can recover missing queue's consumers independently |
+| Runtime queue config changes | May recycle consumers | Can update target queue's consumers |
+| Missing queues fatal | Yes | Yes |
+| Mismatched queues fatal | Yes | Yes |
 
-Để chọn DMLC trong Spring Boot:
+To select DMLC in Spring Boot:
 
 ~~~yaml
 spring:
@@ -614,15 +614,15 @@ spring:
         consumers-per-queue: 2
 ~~~
 
-Đoạn này chỉ minh họa cách chọn **DMLC** cùng chính sách missing queue. Tránh đồng thời đặt các tùy chọn concurrency dành riêng cho SMLC và kỳ vọng chúng điều khiển DMLC. **mismatchedQueuesFatal** có thể cấu hình qua factory/container hoặc topology validation có kiểm soát; không giả định mọi thuộc tính Java đều có đối ứng trực tiếp trong Boot YAML.
+This snippet illustrates choosing **DMLC** with a missing-queue policy. Avoid setting SMLC-specific concurrency properties expecting them to control DMLC. **mismatchedQueuesFatal** can be configured via factory/container or controlled topology validation; do not assume every Java attribute has a direct Boot YAML key.
 
-Cần đối chiếu phiên bản Spring Boot cụ thể: property names và hỗ trợ API thay đổi theo release.
+Verify against your exact Spring Boot release: property names and API support evolve across releases.
 
-## 11. Đọc trạng thái container từ Spring application events
+## 11. Reading Container State from Spring Application Events
 
-Spring AMQP có application events cho các tình huống như **MissingQueueEvent**, **ListenerContainerConsumerFailedEvent**, consumer bắt đầu/khôi phục và listener idle.
+Spring AMQP emits application events for conditions such as **MissingQueueEvent**, **ListenerContainerConsumerFailedEvent**, consumer start/recovery, and listener idle.
 
-Ví dụ quan sát:
+Observability example:
 
 ~~~java
 import org.slf4j.Logger;
@@ -654,55 +654,55 @@ public class ListenerEventsLogger {
 }
 ~~~
 
-Đây là quan sát, **không tự sửa queue**. Các sự kiện fatal/non-fatal giúp phân biệt lỗi khiến container ngừng với lỗi mà container sẽ thử phục hồi.
+This is purely observability—**it does not fix missing queues**. Fatal vs. non-fatal events distinguish errors that stop the container from errors the container will retry recovering from.
 
-Ghi log và tăng metric theo **queue, listener id, vhost, error type và fatal flag**. Tránh ghi mỗi một log của từng vòng retry mà không có giới hạn để khỏi làm log quá tải khi queue thiếu lâu dài.
+Log and increment metrics tagged by **queue, listener id, vhost, error type, and fatal flag**. Avoid emitting unbounded logs on every retry cycle so logs do not flood when a queue stays missing for hours.
 
-### 11.1. Metrics và readiness
+### 11.1. Metrics and Readiness
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| **Queue exists** | Tài nguyên có tồn tại trong đúng vhost? |
-| **Consumer count** | Có consumer đăng ký trên broker? |
-| **Container running** | Container đã được start? |
-| **Listener failure events** | Có lỗi fatal/non-fatal mới xảy ra? |
-| **Queue Ready** | Message chưa được giao đang tồn đọng? |
-| **Queue Unacked** | Có message đang giao nhưng chưa ACK? |
-| **Oldest message age** (nếu đo được) | Message cũ nhất đang chờ bao lâu? |
-| **Mismatch / 406 count** | Topology đã drift khỏi định nghĩa chưa? |
-| **Missing / 404 count** | Queue nào liên tục không tìm thấy? |
+| **Queue exists** | Does the resource exist in the right vhost? |
+| **Consumer count** | Are consumers registered on the broker? |
+| **Container running** | Has the container started? |
+| **Listener failure events** | Did fatal/non-fatal errors occur recently? |
+| **Queue Ready** | Are undelivered messages piling up? |
+| **Queue Unacked** | Are messages delivered yet unacknowledged? |
+| **Oldest message age** (if available) | How long has the oldest message waited? |
+| **Mismatch / 406 count** | Has topology drifted from definitions? |
+| **Missing / 404 count** | Which queues are repeatedly missing? |
 
-**Container.isRunning() không tự chứng minh consumer của mọi queue đã đăng ký thành công.** Readiness đối với dịch vụ xử lý message quan trọng nên kiểm tra trạng thái queue/consumer theo hợp đồng, hoặc dựa trên sự kiện xác nhận consumer hoạt động cùng metrics broker.
+**`Container.isRunning()` does not prove consumers registered successfully on every queue.** Readiness for critical message-processing services should validate queue/consumer contracts or combine active-consumer confirmation events with broker metrics.
 
-Nếu bạn dùng **missingQueuesFatal=false** để cho app chạy trong khi queue chưa có, phải bảo đảm việc app được xem là ready **không đánh lừa hệ thống điều phối** rằng mọi chức năng nghiệp vụ đã sẵn sàng.
+If you set **missingQueuesFatal=false** so the app starts while queues are absent, ensure your readiness check **does not mislead orchestrators** into assuming all business capabilities are ready.
 
-## 12. Quy trình chẩn đoán từ log đến nguyên nhân gốc
+## 12. Diagnostic Workflow from Logs to Root Cause
 
 ~~~mermaid
 flowchart TD
-    A["Listener không nhận message"] --> B{"Có connection tới đúng RabbitMQ/vhost?"}
-    B -->|"Không"| C["Sửa host/port/vhost/TLS/user/quyền"]
-    B -->|"Có"| D{"Queue tồn tại?"}
-    D -->|"Không"| E["404 missing queue<br/>xem provisioning/RabbitAdmin"]
-    D -->|"Có"| F{"Queue properties đúng hợp đồng?"}
-    F -->|"Không"| G["406 / topology mismatch<br/>sửa định nghĩa hoặc migration"]
-    F -->|"Có"| H{"Consumer count > 0?"}
-    H -->|"Không"| I["Container lifecycle, fatal/recovery, quyền"]
-    H -->|"Có"| J["Kiểm tra exchange/binding,<br/>Ready/Unacked, ACK và handler"]
+    A["Listener receives no messages"] --> B{"Connected to right RabbitMQ/vhost?"}
+    B -->|"No"| C["Fix host/port/vhost/TLS/user/permissions"]
+    B -->|"Yes"| D{"Does queue exist?"}
+    D -->|"No"| E["404 missing queue<br/>check provisioning/RabbitAdmin"]
+    D -->|"Yes"| F{"Queue properties match contract?"}
+    F -->|"No"| G["406 / topology mismatch<br/>fix definition or migrate"]
+    F -->|"Yes"| H{"Consumer count > 0?"}
+    H -->|"No"| I["Container lifecycle, fatal/recovery, permissions"]
+    H -->|"Yes"| J["Check exchange/binding,<br/>Ready/Unacked, ACK, and handler"]
 ~~~
 
-Các bước thực hiện:
+Step-by-step procedure:
 
-1. Ghi lại **listener ID**, tên queue, exchange, routing key, vhost và thời gian lỗi.
-2. Xem **RabbitMQ Management UI** trong **đúng vhost**.
-3. Xác nhận queue tồn tại, durable/autoDelete/type/arguments đúng contract.
-4. Xem log **RabbitAdmin**, **listener container** và lỗi channel đầu tiên; đừng chỉ đọc stack trace cuối.
-5. Nếu là **404**, xác định vì sao queue thiếu; không tự tạo queue sai hợp đồng.
-6. Nếu là **406**, đối chiếu thuộc tính broker và code; không xóa queue đang có message.
-7. Nếu queue đúng nhưng listener dừng, xem **missingQueuesFatal/mismatchedQueuesFatal**, autoStartup và sự kiện fatal.
-8. Nếu consumer chạy nhưng không nhận message, kiểm tra producer RabbitTemplate, binding, Ready/Unacked và permission.
+1. Record **listener ID**, queue name, exchange, routing key, vhost, and timestamp.
+2. Inspect **RabbitMQ Management UI** in the **exact vhost**.
+3. Confirm the queue exists and `durable`/`autoDelete`/type/arguments match the contract.
+4. Check **`RabbitAdmin`**, **listener container** logs, and the *first* channel error—do not read only the final stack trace.
+5. For **404**, identify why the queue is missing; never manually create an out-of-contract queue.
+6. For **406**, compare broker attributes against code; never delete a queue containing messages.
+7. If the queue is valid yet the listener stopped, inspect **missingQueuesFatal/mismatchedQueuesFatal**, `autoStartup`, and fatal events.
+8. If consumers are running yet receive nothing, check producer `RabbitTemplate`, bindings, Ready/Unacked, and permissions.
 
-Các lệnh CLI chỉ đọc dưới đây hữu ích khi có quyền quản trị broker:
+These read-only CLI commands are useful when you have broker admin access:
 
 ~~~bash
 rabbitmq-diagnostics server_version
@@ -711,119 +711,119 @@ rabbitmqctl list_queues -p app_dev name durable auto_delete arguments consumers 
 rabbitmqctl list_bindings -p app_dev source_name destination_name routing_key
 ~~~
 
-Lưu ý RabbitMQ CLI có thể chạy trên node broker hoặc qua môi trường container tùy hạ tầng. Không dùng lệnh xóa queue để “kiểm tra” trong hệ thống đang mang dữ liệu.
+Depending on your infrastructure, RabbitMQ CLI runs on a broker node or inside a container. Never run queue deletion commands to "test" systems carrying real data.
 
-### 12.1. Bảng nhanh: triệu chứng và chính sách liên quan
+### 12.1. Quick Reference: Symptoms and Related Policies
 
-| Triệu chứng | Nguyên nhân/cấu hình cần xét |
+| Symptom | Cause / config to examine |
 |---|---|
-| **404 NOT_FOUND khi queueDeclarePassive** | Queue không tồn tại trong vhost, sai tên hoặc bị xóa |
-| **406 PRECONDITION_FAILED khi RabbitAdmin declare** | Queue cùng tên sai durable/type/arguments |
-| Application không khởi động, queue thiếu | missingQueuesFatal=true cùng tình huống all queues unavailable |
-| Application chạy nhưng không consumer | missingQueuesFatal=false đang recovery, autoStartup=false, hoặc lỗi khác |
-| Container dừng sau khi mất queue | Fatal policy và các lần retry/recovery thất bại |
-| Một queue thiếu nhưng listener vẫn xử lý queue khác | Partial availability trong multi-queue listener |
-| Mismatch flag false mà vẫn 406 | Broker luôn kiểm tra active declaration |
-| Container running nhưng backlog tăng | Consumer không đủ, listener lỗi, prefetch/ACK, queue routing |
-| Không thấy MissingQueueEvent lúc startup của bean @Lazy | Giới hạn kiểm tra ở lazy initialization, cần preflight riêng |
+| **404 NOT_FOUND on `queueDeclarePassive`** | Queue does not exist in vhost, typo, or deleted |
+| **406 PRECONDITION_FAILED on `RabbitAdmin` declare** | Existing queue has different durable/type/arguments |
+| App fails startup with missing queue | `missingQueuesFatal=true` when all queues are unavailable |
+| App runs yet zero consumers | `missingQueuesFatal=false` recovering, `autoStartup=false`, or other error |
+| Container stops after queue disappears | Fatal policy and failed retry/recovery attempts |
+| One queue missing yet listener still handles another | Partial availability in a multi-queue listener |
+| Mismatch flag false yet 406 still occurs | Broker always validates active declarations |
+| Container running yet backlog climbs | Insufficient consumers, handler errors, prefetch/ACK, routing |
+| No `MissingQueueEvent` at startup for `@Lazy` bean | Lazy initialization defers checks; add separate preflight |
 
-## 13. Chọn chính sách cho từng loại workload
+## 13. Choosing Policies by Workload Type
 
-| Bối cảnh | Chính sách nên cân nhắc | Lý do |
+| Context | Policy to consider | Reason |
 |---|---|---|
-| Queue **bắt buộc** cho một chức năng chính | Fail-fast + readiness nghiêm ngặt, mismatch detection | Không cho dịch vụ nhận traffic khi topology chưa đúng |
-| Queue do hạ tầng tạo sau khi app start | missingQueuesFatal=false + cảnh báo và deadline provisioning | Cho phép recover mà không cần khởi động lại liên tục |
-| Queue auto-delete/ephemeral | Recovery + RabbitAdmin phù hợp | Queue có thể biến mất theo lifecycle |
-| Queue consumer phụ trợ, không cản trở chức năng chính | Container riêng, recovery riêng, giám sát partial outage | Không kéo sập toàn bộ chức năng không liên quan |
-| Queue dùng để xử lý tài chính quan trọng | Fail-fast cho schema/topology drift, migration có kiểm soát | Sai DLX/TTL/type có thể gây mất hoặc trễ message |
-| Nhiều queue và nhiều bounded context | Tách listener container/factory theo SLA | Tránh một queue thiếu làm khó xác định trạng thái toàn hệ thống |
+| Queue **mandatory** for a core feature | Fail-fast + strict readiness, mismatch detection | Prevent service from accepting traffic with broken topology |
+| Queue created by infra after app starts | `missingQueuesFatal=false` + alerts and provisioning deadline | Allows recovery without constant crash loops |
+| Auto-delete / ephemeral queue | Recovery + matching `RabbitAdmin` | Queue can disappear per lifecycle |
+| Auxiliary consumer queue, non-blocking for core features | Separate container, separate recovery, partial-outage monitoring | Avoid bringing down unrelated features |
+| Queue handling critical financial flows | Fail-fast on schema/topology drift, controlled migrations | Wrong DLX/TTL/type can lose or delay messages |
+| Many queues across bounded contexts | Separate listener containers/factories per SLA | Prevent one missing queue from obscuring whole-system state |
 
-### 13.1. Một chính sách hợp lý cần có những gì?
+### 13.1. What Should a Proper Policy Document?
 
-Không chỉ đặt các flag true/false, hãy ghi rõ:
+Go beyond setting true/false flags; specify:
 
-- Ai **sở hữu topology** và nguồn định nghĩa chính thức.
-- Queue nào là **bắt buộc** để service được xem là ready.
-- Queue nào được phép vắng mặt tạm thời và trong **bao lâu**.
-- Có **autoDeclare** hay hoàn toàn provisioning bên ngoài.
-- Khi lỗi **404, 406, ACCESS_REFUSED** thì ai được cảnh báo, có tự retry không.
-- Khi recovery vượt SLO thì container dừng, deployment restart hay cần can thiệp.
-- Khi phải đổi queue type/arguments thì có kế hoạch **migration** và bảo toàn backlog thế nào.
+- Who **owns topology** and the authoritative definition source.
+- Which queues are **mandatory** for the service to count as ready.
+- Which queues may be temporarily absent and for **how long**.
+- Whether **`autoDeclare`** is used or provisioning is strictly external.
+- On **404, 406, ACCESS_REFUSED**, who is paged and whether retries occur.
+- When recovery exceeds SLO, whether containers stop, deployments restart, or operators intervene.
+- When immutable queue types/arguments must change, the **migration** and backlog-preservation plan.
 
-**Retry vô hạn không có cảnh báo** có thể che giấu một hệ thống ngừng xử lý message hàng giờ. **Fail-fast mọi queue** lại có thể làm một thành phần phụ trợ kéo sập cả dịch vụ. Cấu hình đúng phải theo mức độ quan trọng của từng nghiệp vụ.
+**Unbounded retries without alerts** can hide a broken consumer pipeline for hours. **Fail-fast on every queue** can let an auxiliary component take down the whole service. Tune policies to each business flow's criticality.
 
-## 14. Bài thực hành có kiểm soát
+## 14. Controlled Practice Labs
 
-Chỉ thực hiện các thí nghiệm với RabbitMQ/vhost **dành riêng cho phát triển**. Không xóa hoặc chỉnh queue đang có message quan trọng.
+Run experiments only on RabbitMQ/vhosts **dedicated to development**. Never delete or alter queues carrying important messages.
 
-### Bài A — Missing queue và fail-fast
+### Lab A — Missing Queue and Fail-Fast
 
-1. Đặt **spring.rabbitmq.dynamic=false**, không khai báo Queue bean cho **orders.tasks.q**.
-2. Dùng **strictListenerFactory**.
-3. Khởi động listener khi queue chưa tồn tại.
-4. Ghi lại log 404, số lần thử và kết quả startup/container.
-5. Tạo queue đúng và thử lại, đối chiếu kết quả.
+1. Set **spring.rabbitmq.dynamic=false**, with no `Queue` bean for **orders.tasks.q**.
+2. Use **strictListenerFactory**.
+3. Start the listener while the queue does not exist.
+4. Record the 404 logs, retry count, and startup/container outcome.
+5. Create the queue properly, retry, and compare results.
 
-### Bài B — Missing queue và tự khôi phục
+### Lab B — Missing Queue and Self-Recovery
 
-1. Dùng **recoveringListenerFactory** với **missingQueuesFatal=false**.
-2. Khởi động khi queue chưa tồn tại.
-3. Quan sát app không coi missing là fatal nhưng **không có consumer xử lý message**.
-4. Provision queue sau đó và quan sát consumer khôi phục.
-5. Publish **job-001**, xác nhận listener nhận message và queue Ready giảm.
+1. Use **recoveringListenerFactory** with **missingQueuesFatal=false**.
+2. Start while the queue does not exist.
+3. Observe that the app does not treat missing as fatal, yet **no consumer processes messages**.
+4. Provision the queue afterward and watch the consumer recover.
+5. Publish **job-001**, confirm the listener receives it and Ready drops.
 
-### Bài C — Mismatch và lỗi 406
+### Lab C — Mismatch and 406 Error
 
-1. Tạo queue **orders.tasks.strict.q** có **durable=false**, không có message.
-2. Chạy profile có Queue bean **durable=true** và một RabbitAdmin phù hợp.
-3. Quan sát lỗi **PRECONDITION_FAILED / inequivalent arg**.
-4. Kiểm tra queue trên broker vẫn giữ durable ban đầu.
-5. Sửa định nghĩa/provisioning cho nhất quán mà **không xóa queue production**.
-6. Giải thích vì sao **mismatchedQueuesFatal=false** không tắt kiểm tra của RabbitMQ.
+1. Create empty queue **orders.tasks.strict.q** with **durable=false**.
+2. Run a profile with a **durable=true** `Queue` bean and matching `RabbitAdmin`.
+3. Observe **PRECONDITION_FAILED / inequivalent arg**.
+4. Verify the broker queue keeps its original `durable` attribute.
+5. Align definitions/provisioning consistently **without deleting production queues**.
+6. Explain why **mismatchedQueuesFatal=false** does not disable RabbitMQ's validation.
 
-### Bài D — Multi-queue partial availability
+### Lab D — Multi-Queue Partial Availability
 
-1. Tạo **orders.tasks.q**, không tạo **orders.audit.q**.
-2. Dùng listener đa queue ở mục 9 cùng factory recovery.
-3. Gửi message vào tasks, kiểm tra vẫn nhận được.
-4. Tạo audit queue và quan sát listener bắt đầu nhận message từ cả hai.
-5. Ghi metrics riêng cho từng queue; giải thích tại sao một cờ running không đủ.
+1. Create **orders.tasks.q**, leaving **orders.audit.q** uncreated.
+2. Use the multi-queue listener from section 9 with the recovery factory.
+3. Send messages to tasks and verify they still arrive.
+4. Create the audit queue and observe the listener begin consuming from both.
+5. Record per-queue metrics; explain why a single `running` flag is insufficient.
 
-### Bài E — Điều khiển lifecycle
+### Lab E — Lifecycle Control
 
-1. Đặt **@RabbitListener(autoStartup="false")** cho một listener thử nghiệm.
-2. Khởi động ứng dụng, xác minh chưa có consumer.
-3. Gọi **RabbitListenerEndpointRegistry.getListenerContainer(id).start()** sau khi queue tồn tại.
-4. Quan sát consumer tăng; publish message và kiểm tra xử lý.
-5. Gọi stop khi còn backlog; quan sát Ready/Unacked và cách message được xử lý lại nếu có.
+1. Set **@RabbitListener(autoStartup="false")** on a test listener.
+2. Start the app and confirm zero consumers exist.
+3. Call **RabbitListenerEndpointRegistry.getListenerContainer(id).start()** once the queue exists.
+4. Observe consumer count rise; publish messages and verify processing.
+5. Call `stop()` while a backlog remains; observe Ready/Unacked and how any unacked messages are handled.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Vì sao **404 NOT_FOUND** khi passive declare khác **406 PRECONDITION_FAILED** khi active declare?
-2. **missingQueuesFatal=true** có luôn dừng toàn bộ container khi thiếu đúng một trong ba queue không?
-3. Vì sao bật **missingQueuesFatal=false** có thể làm ứng dụng trông healthy nhưng vẫn không xử lý được message?
-4. Vì sao đặt **mismatchedQueuesFatal=false** không cho phép đổi durable queue bằng khai báo lại?
-5. RabbitAdmin tự tạo queue có thể khiến bài kiểm tra missing queue bị sai như thế nào?
-6. Khi nào chọn **autoStartup=false** thay vì để container tự recover?
-7. Tại sao cần kiểm tra **Consumer count** cùng với **container running** khi đánh giá readiness?
-8. Nếu một queue đang có message mà cần chuyển classic sang quorum, vì sao phải có migration?
+1. Why does **404 NOT_FOUND** on passive declare differ from **406 PRECONDITION_FAILED** on active declare?
+2. Does **missingQueuesFatal=true** always stop the entire container when exactly one of three queues is missing?
+3. Why can setting **missingQueuesFatal=false** make an app appear healthy while still processing zero messages?
+4. Why does setting **mismatchedQueuesFatal=false** not allow changing a durable queue by redeclaring it?
+5. How can `RabbitAdmin` auto-creating queues invalidate a missing-queue test?
+6. When would you choose **autoStartup=false** instead of letting the container auto-recover?
+7. Why check **Consumer count** alongside **container running** when evaluating readiness?
+8. If a queue holding messages must move from classic to quorum, why is a migration required?
 
-## 15. Tổng kết
+## 15. Summary
 
-- **Listener container** quản lý vòng đời consumer, passive queue checks, ACK và recovery; **RabbitAdmin** quản lý việc khai báo tài nguyên, dù container có thể yêu cầu khai báo lại.
-- **Missing queue** thường biểu hiện 404 ở passive declaration; **queue sai thuộc tính** thường biểu hiện 406 khi active declaration không tương đương.
-- **missingQueuesFatal=true** mặc định xử lý việc **không có queue khả dụng** là fatal sau các lần thử; **false** cho phép recovery tiếp tục.
-- **mismatchedQueuesFatal=false** là mặc định, nhưng không tắt khả năng RabbitMQ từ chối active declare sai thuộc tính. Bật **true** cần RabbitAdmin phù hợp và hiểu phạm vi kiểm tra.
-- **autoDeclare** không đồng nghĩa với mọi hành vi tự khai báo của RabbitAdmin; **autoStartup** chỉ điều khiển thời điểm container start.
-- **SMLC** phục hồi theo recovery interval/backoff; **DMLC** giám sát consumer theo monitor interval và quản lý queue riêng linh hoạt hơn.
-- **Container running** không chứng minh mọi queue đã có consumer. Cần events, metrics và readiness theo từng queue/bounded context.
-- Khi topology sai, **sửa định nghĩa hoặc migration có kiểm soát** thay vì tắt mọi cờ fatal hoặc xóa queue; đây là nền tảng cho một luồng RabbitTemplate/@RabbitListener có retry, dead-letter và độ tin cậy thực tế.
+- **Listener containers** manage consumer lifecycle, passive queue checks, ACKs, and recovery; **`RabbitAdmin`** manages resource declarations, though containers can request redeclaration.
+- **Missing queues** typically surface as 404 on passive declaration; **queue property mismatches** surface as 406 when active declaration is inequivalent.
+- **missingQueuesFatal=true** treats **all queues unavailable** as fatal after retries; **false** lets recovery continue.
+- **mismatchedQueuesFatal=false** is the default, yet does not stop RabbitMQ from rejecting mismatched active declarations. Enabling **true** requires an appropriate `RabbitAdmin` and awareness of validation scope.
+- **autoDeclare** is distinct from all `RabbitAdmin` auto-declaration behavior; **autoStartup** only controls when the container starts.
+- **SMLC** recovers via recovery interval/backoff; **DMLC** monitors consumers via monitor interval and manages individual queues more flexibly.
+- **Container running** does not prove every queue has active consumers. You need events, metrics, and per-queue/bounded-context readiness.
+- When topology is wrong, **fix the definition or run a controlled migration** instead of disabling fatal flags or deleting queues; this is the foundation for reliable `RabbitTemplate`/`@RabbitListener` flows with retries and dead-lettering.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
-- [Spring AMQP — Message Listener Container Configuration](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html): missingQueuesFatal, mismatchedQueuesFatal, autoDeclare, autoStartup và recovery.
-- [Spring AMQP — Listener Container Queues](https://docs.spring.io/spring-amqp/reference/amqp/listener-queues.html): nhiều queue, thiếu một phần và thêm/xóa queue runtime.
-- [Spring AMQP — Choosing a Container](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/choose-container.html): so sánh SMLC/DMLC.
-- [Spring AMQP — Consumer Events](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/consumer-events.html): ListenerContainerConsumerFailedEvent và MissingQueueEvent.
-- [Spring Boot — AMQP](https://docs.spring.io/spring-boot/reference/messaging/amqp.html): cấu hình @RabbitListener, default factory và listener type.
-- [RabbitMQ — Queues](https://www.rabbitmq.com/docs/queues): khai báo queue, vòng đời, thuộc tính và consumer.
+- [Spring AMQP — Message Listener Container Configuration](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html): `missingQueuesFatal`, `mismatchedQueuesFatal`, `autoDeclare`, `autoStartup`, and recovery.
+- [Spring AMQP — Listener Container Queues](https://docs.spring.io/spring-amqp/reference/amqp/listener-queues.html): multiple queues, partial availability, and runtime queue add/remove.
+- [Spring AMQP — Choosing a Container](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/choose-container.html): SMLC vs. DMLC comparison.
+- [Spring AMQP — Consumer Events](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/consumer-events.html): `ListenerContainerConsumerFailedEvent` and `MissingQueueEvent`.
+- [Spring Boot — AMQP](https://docs.spring.io/spring-boot/reference/messaging/amqp.html): `@RabbitListener`, default factories, and listener types.
+- [RabbitMQ — Queues](https://www.rabbitmq.com/docs/queues): queue declaration, lifecycle, properties, and consumers.

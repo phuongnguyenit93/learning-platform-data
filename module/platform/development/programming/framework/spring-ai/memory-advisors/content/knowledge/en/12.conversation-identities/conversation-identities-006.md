@@ -1,85 +1,85 @@
-# Hành vi khi thiếu hoặc rỗng mã hội thoại theo phiên bản
+# Behavior When Conversation IDs Are Missing or Empty Across Versions
 
-## 1. Vì sao một mã hội thoại bị thiếu lại là vấn đề bảo mật?
+## 1. Why Is a Missing Conversation ID a Security Issue?
 
-Hãy tưởng tượng một ứng dụng trợ giảng Java có hai người dùng. Người A nói: “Mình đang học Java 17”, người B nói: “Mình đang học Java 21”. Sau đó cả hai hỏi: “Mình đang học phiên bản nào?”. Ứng dụng đã tích hợp `MessageChatMemoryAdvisor` với `ChatClient` để nhớ các lượt trước, nhưng lập trình viên **quên truyền mã hội thoại** trên một số request.
+Imagine a Java tutoring application with two users. User A says: "I am learning Java 17," and user B says: "I am learning Java 21." Later both ask: "Which version am I learning?" The application integrated `MessageChatMemoryAdvisor` with `ChatClient` to remember earlier turns, yet the developer **forgot to pass the conversation ID** on certain requests.
 
-Nếu hệ thống dùng **một mã mặc định chung**, lời nhắn của A và B có thể bị ghi vào cùng vùng nhớ; khi đó B có nguy cơ nhận nội dung của A. Ngược lại, nếu phiên bản Spring AI **bắt buộc truyền mã**, request thiếu mã sẽ dừng bằng lỗi thay vì dùng chung một vùng nhớ. Cả hai kết quả đều quan trọng khi bạn nâng cấp thư viện hoặc thiết kế API phục vụ nhiều người dùng.
+If the system uses **a shared default ID**, messages from A and B can be written into the same memory region, exposing A's content to B. Conversely, if the Spring AI version **requires passing an ID**, a request missing the ID fails with an error instead of sharing a memory region. Both outcomes matter when upgrading the library or designing multi-user APIs.
 
-Đây là nội dung của bài **“Hành vi khi thiếu hoặc rỗng mã hội thoại theo phiên bản”** thuộc chương **Định danh hội thoại** trong module **SPRING_AI_MEMORY_ADVISORS**. Kiến thức được đặt trong bối cảnh dùng `ChatMemory`, `ChatMemoryRepository` và Advisor gắn với `ChatClient`; quản lý các message được lưu/truy xuất, cửa sổ ngữ cảnh, bộ nhớ ngữ nghĩa qua Vector Store và trách nhiệm kiểm soát riêng tư, chi phí, tính nhất quán.
+This lesson covers **"Behavior When Conversation IDs Are Missing or Empty Across Versions"** in the **Conversation Identities** chapter of the **SPRING_AI_MEMORY_ADVISORS** module. The concepts sit within using `ChatMemory`, `ChatMemoryRepository`, and Advisors attached to `ChatClient`; managing stored/retrieved messages, context windows, semantic memory via Vector Stores, and controlling privacy, cost, and consistency.
 
-**Sau bài này, bạn có thể:**
+**After this lesson, you will be able to:**
 
-1. Phân biệt **không có khóa**, **giá trị `null`**, **`""`**, **`"   "`** và một mã hợp lệ.
-2. Tra cứu đúng hành vi theo **dòng và bản vá Spring AI**, không mặc định mọi bản đều dùng `"default"` hoặc đều ném cùng loại exception.
-3. Hiểu lý do Spring AI loại `ChatMemory.DEFAULT_CONVERSATION_ID` và `Builder.conversationId(...)`.
-4. Đặt mã vào **Advisor context của từng request** thay vì chỉ đưa ID vào prompt hoặc dùng một biến cố định của bean.
-5. Kiểm tra đầu vào sớm, trả lỗi API rõ ràng và xác minh quyền sở hữu conversation trước khi đọc/ghi memory.
-6. Phân biệt lỗi **`IllegalArgumentException` của Chat Memory Advisor** và **`IllegalStateException` khi Session Advisor thiếu ID**.
-7. Viết kiểm thử hồi quy cho nâng cấp phiên bản và cho tình huống hai người dùng không được thấy dữ liệu của nhau.
+1. Distinguish **missing key**, **`null` value**, **`""`**, **`"   "`**, and a valid ID.
+2. Look up exact behavior by **Spring AI release line and patch**, without assuming every version falls back to `"default"` or throws the same exception type.
+3. Understand why Spring AI removed `ChatMemory.DEFAULT_CONVERSATION_ID` and `Builder.conversationId(...)`.
+4. Place the ID in **each request's Advisor context** rather than injecting the ID into prompt text or storing it in a bean-level field.
+5. Validate input early, return clear API errors, and verify conversation ownership before reading or writing memory.
+6. Distinguish **`IllegalArgumentException` from Chat Memory Advisors** vs. **`IllegalStateException` when Session Advisor lacks an ID**.
+7. Write regression tests for version upgrades and scenarios ensuring two users never see each other's data.
 
-## 2. Bốn trạng thái đầu vào dễ nhầm
+## 2. Four Easily Confused Input States
 
-`conversationId` là một **khóa định danh logic** gắn các thông điệp thuộc cùng cuộc hội thoại. Nó không phải `requestId`, không phải nội dung `UserMessage` và cũng không phải bằng chứng người gọi có quyền xem conversation.
+`conversationId` is a **logical identifier key** grouping messages belonging to the same conversation. It is neither `requestId`, nor `UserMessage` text, nor proof that the caller has permission to view the conversation.
 
-| Trạng thái | Ví dụ | Ý nghĩa |
+| State | Example | Meaning |
 | --- | --- | --- |
-| **Thiếu khóa (absent)** | Không gọi `.advisors(a -> a.param(...))` với khóa conversation ID. | Advisor context không có khóa cần thiết. |
-| **Giá trị `null`** | Có ý định đặt khóa, nhưng giá trị ID chưa được tạo/lấy được. | Không có mã khả dụng. Tùy API, lỗi có thể xảy ra ngay ở bước đặt tham số. |
-| **Chuỗi rỗng** | `conversationId = ""` | Có đối tượng `String` nhưng không có ký tự nhận diện nào. |
-| **Chỉ khoảng trắng** | `conversationId = "   "` hoặc `"\t"` | Có ký tự nhưng không có nội dung định danh hữu ích. |
-| **Chuỗi chữ “null”** | `conversationId = "null"` | Là **chuỗi không rỗng**, không phải Java `null`; nếu chấp nhận tùy tiện, mọi request lỗi có thể trùng khóa `"null"`. |
-| **ID hợp lệ** | `"550e8400-e29b-41d4-a716-446655440000"` | Một khóa do server tạo/quản lý, gắn với cuộc hội thoại có quyền truy cập đã được xác nhận. |
+| **Missing key (absent)** | Not calling `.advisors(a -> a.param(...))` with the conversation ID key. | The Advisor context lacks the required key. |
+| **`null` value** | Intending to set the key, yet the ID value was not generated or resolved. | No usable ID. Depending on the API, failure may occur right when setting the parameter. |
+| **Empty string** | `conversationId = ""` | A `String` object exists, with zero identifying characters. |
+| **Whitespace only** | `conversationId = "   "` or `"\t"` | Characters exist, with no meaningful identifying content. |
+| **Literal string `"null"`** | `conversationId = "null"` | A **non-empty string**, not Java `null`; if accepted carelessly, failing requests could all collide under the `"null"` key. |
+| **Valid ID** | `"550e8400-e29b-41d4-a716-446655440000"` | A server-generated/managed key bound to a conversation with verified access permissions. |
 
-**Điểm mấu chốt:** không có khóa và có khóa với `""` **không phải cùng tình trạng ở tầng Java**. Một tầng Advisor có thể chỉ kiểm tra `null`, trong khi tầng `ChatMemory` có thể kiểm tra cả chuỗi rỗng bằng `Assert.hasText`. Mỗi tầng có thể ném lỗi **ở thời điểm khác nhau**.
+**Key takeaway:** lacking the key and passing `""` **are not the same state at the Java layer**. An Advisor layer may check only `null`, whereas the `ChatMemory` layer may check empty strings as well via `Assert.hasText`. Different layers can throw errors **at different points**.
 
-Đừng thiết kế logic kiểu `conversationId == null ? "default" : conversationId` trong ứng dụng nhiều người dùng. Cách “vá” đó đưa trở lại chính vấn đề chia sẻ vùng nhớ mà các phiên bản Spring AI đã sửa.
+Never write logic like `conversationId == null ? "default" : conversationId` in a multi-user application. That "workaround" reintroduces the exact shared-memory bug Spring AI patched.
 
-## 3. Dòng thời gian của hành vi theo phiên bản
+## 3. Timeline of Behavior Across Versions
 
-Thay đổi này có lịch sử rõ ràng, không nên diễn giải đơn giản là “Spring AI 1.x có mặc định; 2.x thì không”. Một số **bản vá trong cùng nhánh 1.x** đã sửa hành vi nguy hiểm.
+This change has a clear history and should not be oversimplified as "Spring AI 1.x has a default; 2.x does not." Several **patch releases within the 1.x line** fixed the unsafe behavior.
 
-| Nhánh/phiên bản | Thiếu conversation ID khi dùng built-in Memory Advisor | Điều cần biết |
+| Branch/Version | Missing Conversation ID with Built-in Memory Advisors | Key Details |
 | --- | --- | --- |
-| **1.0.0–1.0.6** | Có thể dùng **ID mặc định chung** nếu ứng dụng không cấu hình ID riêng. | Thuộc dải phiên bản ảnh hưởng bởi **CVE-2026-41712**. |
-| **1.1.0–1.1.5** | Cũng có nguy cơ rơi về **ID mặc định chung**. | Thuộc cùng cảnh báo bảo mật. |
-| **1.0.7 trở lên trong nhánh 1.0** | Bản vá bảo mật loại ID mặc định ngầm; không truyền ID sẽ lỗi. | Spring công bố **1.0.7** là bản sửa; *Upgrade Notes* nhánh 1.0 mô tả thay đổi dưới mục **1.0.8**. Khi nâng cấp, đối chiếu bản thực tế đang chạy. |
-| **1.1.6 trở lên trong nhánh 1.1** | Bắt buộc cung cấp ID tường minh; thiếu/`null` gây `IllegalArgumentException` trong built-in Memory Advisor. | Spring công bố **1.1.6** là bản sửa. |
-| **2.0.0-M6 và các bản 2.0 tiếp theo** | Không còn ID ngầm. Thiếu/`null` gây `IllegalArgumentException`. | API `ChatMemory.DEFAULT_CONVERSATION_ID` và `Builder.conversationId(...)` đã bị loại. |
-| **2.1.0: Chat Memory API cũ** | Vẫn bắt buộc truyền ID; không tự dùng `"default"`. | Các API `ChatMemory`/`MessageChatMemoryAdvisor` được đánh dấu *deprecated* hướng tới 3.0. |
-| **2.1.0: Session Memory API mới** | Thiếu session ID trong Advisor context gây **`IllegalStateException`**. | `SessionAdvisors.session(id)` là cách đưa mã vào context mỗi request. |
+| **1.0.0–1.0.6** | May fall back to a **shared default ID** if no custom ID is configured. | Affected version range under **CVE-2026-41712**. |
+| **1.1.0–1.1.5** | Also risks falling back to a **shared default ID**. | Covered by the same security advisory. |
+| **1.0.7 and later in 1.0.x** | Security patch removes the implicit default ID; omitting the ID fails. | Spring cites **1.0.7** as the fix; 1.0 *Upgrade Notes* describe the change under **1.0.8**. When upgrading, verify the exact running artifact. |
+| **1.1.6 and later in 1.1.x** | Explicit ID required; missing/`null` throws `IllegalArgumentException` in built-in Memory Advisors. | Spring cites **1.1.6** as the fix. |
+| **2.0.0-M6 and later 2.0 releases** | No implicit ID. Missing/`null` throws `IllegalArgumentException`. | `ChatMemory.DEFAULT_CONVERSATION_ID` and `Builder.conversationId(...)` removed. |
+| **2.1.0: Classic Chat Memory API** | Still requires an explicit ID; never defaults to `"default"`. | `ChatMemory`/`MessageChatMemoryAdvisor` APIs marked *deprecated* toward 3.0. |
+| **2.1.0: New Session Memory API** | Missing session ID in Advisor context throws **`IllegalStateException`**. | `SessionAdvisors.session(id)` supplies the ID to context per request. |
 
-**Nguồn để đối chiếu:** [Spring Security Advisory CVE-2026-41712](https://spring.io/security/cve-2026-41712/), [Upgrade Notes nhánh 1.0](https://docs.spring.io/spring-ai/reference/1.0/upgrade-notes.html), [Upgrade Notes nhánh 1.1](https://docs.spring.io/spring-ai/reference/1.1/upgrade-notes.html), [Upgrade Notes nhánh 2.0](https://docs.spring.io/spring-ai/reference/2.0/upgrade-notes.html), [Session ChatClient Integration](https://docs.spring.io/spring-ai/reference/api/session/chat-client.html).
+**Reference sources:** [Spring Security Advisory CVE-2026-41712](https://spring.io/security/cve-2026-41712/), [1.0 Upgrade Notes](https://docs.spring.io/spring-ai/reference/1.0/upgrade-notes.html), [1.1 Upgrade Notes](https://docs.spring.io/spring-ai/reference/1.1/upgrade-notes.html), [2.0 Upgrade Notes](https://docs.spring.io/spring-ai/reference/2.0/upgrade-notes.html), [Session ChatClient Integration](https://docs.spring.io/spring-ai/reference/api/session/chat-client.html).
 
-### 3.1. Cảnh báo bảo mật CVE-2026-41712
+### 3.1. Security Advisory CVE-2026-41712
 
-Theo cảnh báo chính thức của Spring công bố ngày **08/05/2026**, các bản **1.0.0–1.0.6** và **1.1.0–1.1.5** chịu ảnh hưởng bởi ID hội thoại mặc định có thể khiến dữ liệu memory bị chia sẻ ngoài ý muốn giữa người dùng. Spring nêu bản sửa **1.0.7** và **1.1.6**.
+Per Spring's official advisory published on **May 8, 2026**, versions **1.0.0–1.0.6** and **1.1.0–1.1.5** are affected by a default conversation ID that can cause unintended memory sharing across users. Spring lists **1.0.7** and **1.1.6** as the fixed versions.
 
-Nguyên nhân thiết kế không phải do mã `"default"` tự nó độc hại; vấn đề là **một instance Advisor được tái sử dụng giữa nhiều request có thể đặt các cuộc hội thoại không liên quan vào cùng khóa nếu ứng dụng quên truyền ID**.
+The design issue is not that the string `"default"` is inherently malicious; rather, **a single Advisor instance reused across requests can route unrelated conversations to the same key if the application forgets to pass an ID**.
 
-Điều phải làm:
+Required actions:
 
-- Nâng cấp ra khỏi dải phiên bản có lỗ hổng theo thông báo bảo mật.
-- Rà soát **mọi đường gọi `ChatClient` có Memory Advisor**, kể cả REST, job nền, streaming và thử nghiệm.
-- Truyền ID **trên từng lời gọi**, gắn với conversation đã kiểm tra quyền.
-- Xác định dữ liệu đã từng được lưu ở khóa chung `"default"` và xử lý theo quy trình bảo mật/quyền riêng tư nếu hệ thống cũ bị ảnh hưởng.
+- Upgrade out of the vulnerable version range per the security advisory.
+- Audit **every `ChatClient` call site using a Memory Advisor**, including REST endpoints, background jobs, streaming, and tests.
+- Pass an ID **per invocation**, tied to an authorized conversation.
+- Identify any legacy data written under the shared `"default"` key and remediate per security and privacy procedures if your system was affected.
 
-Chỉ cập nhật thư viện mà không sửa các request thiếu ID có thể chuyển lỗi **rò ngữ cảnh âm thầm** thành lỗi runtime **rõ ràng**. Đây là thay đổi mong muốn về an toàn nhưng có thể ảnh hưởng ứng dụng nếu chưa có kiểm thử.
+Upgrading the dependency without fixing requests missing IDs converts a **silent context leak** into an **explicit runtime failure**. That safety improvement is desirable, though it can disrupt unvalidated call sites if test coverage is lacking.
 
-### 3.2. Vì sao có khác biệt tên phiên bản trong tài liệu?
+### 3.2. Why Do Version Numbers Differ in the Documentation?
 
-*Upgrade Notes* của nhánh 1.0 trình bày thay đổi “conversation ID required” dưới mục **1.0.8**, trong khi **Spring Security Advisory** xác định phiên bản khắc phục lỗ hổng là **1.0.7**. Vì vậy, khi mô tả **bản sửa bảo mật**, ưu tiên phạm vi và phiên bản khắc phục trong advisory; khi sửa **API**, đọc đúng upgrade notes, Javadoc và dependency đang dùng.
+The 1.0 *Upgrade Notes* document the "conversation ID required" change under section **1.0.8**, whereas the **Spring Security Advisory** identifies **1.0.7** as the patched version. Therefore, when referencing **the security fix**, follow the affected range and patched version in the advisory; when updating **APIs**, consult the upgrade notes, Javadoc, and exact dependency version in use.
 
-Không kết luận rằng **1.0.7 vẫn có lỗ hổng** chỉ vì thay đổi được mô tả trong mục tài liệu 1.0.8. Ngược lại, không suy ra mọi API hoặc công cụ ngoại vi của toàn bộ 1.0.x/1.1.x có cùng cách xử lý `""`; phần kiểm thử bên dưới là cách xác minh.
+Do not conclude that **1.0.7 is still vulnerable** merely because the docs describe the change under 1.0.8. Conversely, do not assume every API or external component across 1.0.x/1.1.x handles `""` identically; verify with the tests shown below.
 
-## 4. Trước và sau bản sửa: điều gì xảy ra với code?
+## 4. Before and After the Fix: What Happens to Code?
 
-### 4.1. Cách cũ có nguy cơ dùng một ID chung
+### 4.1. Old Pattern Risking a Shared ID
 
-Ở các phiên bản cũ bị ảnh hưởng, các cách như không cung cấp ID hoặc dựa vào `ChatMemory.DEFAULT_CONVERSATION_ID` có thể dẫn đến vùng memory chung.
+In affected older versions, omitting an ID or relying on `ChatMemory.DEFAULT_CONVERSATION_ID` could route requests to a shared memory area.
 
 ```java
-// MINH HỌA LỐI VIẾT CŨ — KHÔNG dùng cho ứng dụng mới!
+// ILLUSTRATES LEGACY STYLE — DO NOT use in new applications!
 ChatClient client = ChatClient.builder(chatModel)
         .defaultAdvisors(
                 MessageChatMemoryAdvisor.builder(chatMemory).build()
@@ -87,25 +87,25 @@ ChatClient client = ChatClient.builder(chatModel)
         .build();
 
 String answer = client.prompt()
-        .user("Mình đang học Java phiên bản nào?")
+        .user("Which Java version am I learning?")
         .call()
-        .content(); // Không có conversation ID của request.
+        .content(); // No per-request conversation ID.
 ```
 
-Trên bản cũ có fallback, request có thể dùng chung ID mặc định. Trên bản đã sửa, request này **ném lỗi** thay vì tự dùng vùng chung. Trong trường hợp **không có Memory Advisor** nào được đăng ký, việc thiếu ID không nhất thiết gây lỗi; đơn giản là `ChatClient` không tự có cơ chế ghi/đọc memory của Advisor.
+On older versions with fallback, this request could use the shared default ID. On patched versions, this request **throws an exception** rather than sharing a memory pool. When **no Memory Advisor** is registered, omitting the ID does not necessarily error; `ChatClient` simply has no Advisor reading or writing memory.
 
-Một mẫu builder lịch sử từng được hỗ trợ là:
+A historical builder pattern that used to be supported was:
 
 ```java
-// CHỈ ĐỂ ĐỌC MÃ NGUỒN CŨ — KHÔNG biên dịch trên API đã sửa.
+// FOR READING LEGACY CODE ONLY — DOES NOT compile on patched APIs.
 MessageChatMemoryAdvisor.builder(chatMemory)
         .conversationId("legacy-conversation")
         .build();
 ```
 
-Từ các phiên bản sửa hành vi ID mặc định, `.conversationId(String)` trên builder của các memory advisor tương ứng đã bị loại. `ChatMemory.DEFAULT_CONVERSATION_ID` cũng không còn. **Không chuyển từ mã cũ sang một literal `"default"` tự chế**; hãy truyền ID do ứng dụng xác định tại từng request.
+Since the versions fixing default ID behavior, `.conversationId(String)` on the corresponding memory advisor builders was removed, along with `ChatMemory.DEFAULT_CONVERSATION_ID`. **Do not migrate legacy code to a homemade `"default"` literal**; pass an application-determined ID on every request.
 
-### 4.2. Cách đúng trên Chat Memory API hiện hành
+### 4.2. Right Pattern on the Current Chat Memory API
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -126,47 +126,47 @@ ChatClient chatClient = ChatClient.builder(chatModel)
 String conversationId = "550e8400-e29b-41d4-a716-446655440000";
 
 String answer = chatClient.prompt()
-        .user("Mình đang học phiên bản Java nào?")
+        .user("Which Java version am I learning?")
         .advisors(a -> a.param(
                 ChatMemory.CONVERSATION_ID, conversationId))
         .call()
         .content();
 ```
 
-`chatModel` là bean/đối tượng `ChatModel` đã cấu hình provider, được cung cấp từ môi trường Spring Boot hoặc chương trình thử nghiệm. ID là giá trị minh họa; **không** dùng một chuỗi cố định giống nhau cho mọi người dùng ở production.
+`chatModel` is a provider-configured `ChatModel` bean/instance supplied by Spring Boot or a test harness. The ID above is illustrative; **never** hardcode one fixed string for all production users.
 
-`ChatMemory.CONVERSATION_ID` là khóa tham số trong **Advisor context**, không phải một header HTTP được Spring AI tự đọc hay một chuỗi nằm trong prompt. Mỗi lần gọi có memory Advisor đều phải nhận khóa/giá trị tương ứng.
+`ChatMemory.CONVERSATION_ID` is a parameter key in the **Advisor context**, not an HTTP header automatically read by Spring AI or a string embedded in the prompt. Every invocation involving a memory Advisor must supply the corresponding key/value.
 
-### 4.3. Hai lượt cùng một ID
+### 4.3. Two Turns with the Same ID
 
 ```java
 String id = java.util.UUID.randomUUID().toString();
 
 String first = chatClient.prompt()
-        .user("Mình đang học Java 21.")
+        .user("I am learning Java 21.")
         .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, id))
         .call().content();
 
 String second = chatClient.prompt()
-        .user("Mình đang học Java phiên bản nào?")
+        .user("Which Java version am I learning?")
         .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, id))
         .call().content();
 ```
 
-Lượt hai có thể nhớ “Java 21” vì Advisor nạp message của **cùng ID**. Nếu đổi `id` ở lượt hai, model không có căn cứ từ memory của lượt một. Nếu bỏ tham số ở lượt hai, bản đã sửa sẽ báo lỗi **thay vì tự kế thừa ID của lượt một**.
+The second turn remembers "Java 21" because the Advisor loads messages for **the same ID**. Changing `id` on turn two leaves the model with no memory from turn one. Omitting the parameter on turn two causes patched versions to throw an error **rather than inheriting turn one's ID**.
 
-## 5. Không có khóa, null, rỗng và trắng: lỗi xảy ra ở đâu?
+## 5. Missing Key, `null`, Empty, and Blank: Where Do Errors Occur?
 
-Đối với **Chat Memory API đã sửa** (ví dụ `MessageChatMemoryAdvisor` + `MessageWindowChatMemory`), cần phân biệt hai tầng.
+For the **patched Chat Memory API** (e.g., `MessageChatMemoryAdvisor` + `MessageWindowChatMemory`), distinguish two layers.
 
-### 5.1. Tầng Advisor: bắt buộc khóa không null
+### 5.1. Advisor Layer: Requires a Non-Null Key
 
-Tài liệu nâng cấp nêu rằng `BaseChatMemoryAdvisor.getConversationId(context)` (hoặc `MemoryAdvisor.getConversationId(context)` trên 2.1+) lấy ID từ context và không chấp nhận **absent/null**, phát sinh `IllegalArgumentException`.
+Upgrade documentation notes that `BaseChatMemoryAdvisor.getConversationId(context)` (or `MemoryAdvisor.getConversationId(context)` on 2.1+) reads the ID from context and rejects **absent/null**, throwing `IllegalArgumentException`.
 
-Trong triển khai thông dụng, việc lấy ID có dạng tương đương với:
+In typical implementations, extracting the ID looks equivalent to:
 
 ```java
-// PSEUDOCODE: bản rút gọn về kiểm tra, không phải API để gọi trực tiếp.
+// PSEUDOCODE: simplified check, not an API to call directly.
 Object id = context.get(ChatMemory.CONVERSATION_ID);
 if (id == null) {
     throw new IllegalArgumentException("conversationId is required");
@@ -174,55 +174,55 @@ if (id == null) {
 String conversationId = id.toString();
 ```
 
-**Đáng chú ý:** kiểm tra “khác `null`” không đồng nghĩa kiểm tra “có text”. Nếu ai đó truyền `""` hoặc `"   "`, một tầng Advisor có thể lấy ra được một chuỗi, nhưng tầng xử lý tiếp theo vẫn có quyền từ chối.
+**Notably:** checking "non-`null`" is not the same as checking "has text." If someone passes `""` or `"   "`, an Advisor layer might extract a string, while the next processing layer rejects it.
 
-### 5.2. Tầng MessageWindowChatMemory: yêu cầu hasText
+### 5.2. `MessageWindowChatMemory` Layer: Requires `hasText`
 
-`MessageWindowChatMemory` dùng `Assert.hasText(conversationId, ...)` trong các thao tác `add`, `get` và `clear`. Vì vậy trực tiếp dùng bộ nhớ này với `null`, chuỗi rỗng hoặc toàn khoảng trắng đều gây `IllegalArgumentException`.
+`MessageWindowChatMemory` calls `Assert.hasText(conversationId, ...)` in `add`, `get`, and `clear`. Therefore, calling this memory implementation directly with `null`, an empty string, or whitespace-only strings throws `IllegalArgumentException`.
 
 ```java
 ChatMemory memory = MessageWindowChatMemory.builder().build();
 
-memory.get("");     // IllegalArgumentException từ kiểm tra hasText
-memory.get("   ");  // IllegalArgumentException từ kiểm tra hasText
-memory.clear("");   // IllegalArgumentException tương tự
+memory.get("");     // IllegalArgumentException from hasText check
+memory.get("   ");  // IllegalArgumentException from hasText check
+memory.clear("");   // Same IllegalArgumentException
 ```
 
-Đoạn này **không gọi model** nên giúp xác nhận trực tiếp một implementation cụ thể. Với `MessageChatMemoryAdvisor`, nếu truyền `""` nhưng request đã vượt qua các bước xây dựng tham số, thao tác `chatMemory.get("")` của Advisor sẽ gặp kiểm tra `hasText` tại memory.
+This snippet **does not invoke a model**, making it easy to verify a specific implementation directly. With `MessageChatMemoryAdvisor`, if `""` passes parameter-building steps, the Advisor's `chatMemory.get("")` call hits the `hasText` check inside memory.
 
-**Không khẳng định mọi repository hoặc mọi Advisor đều cùng một quy tắc cho `""`.** Ví dụ `VectorStoreChatMemoryAdvisor` sử dụng Vector Store chứ không gọi `MessageWindowChatMemory.get`; do đó cách xử lý empty/blank có thể khác. Với Session Memory, cả nơi kiểm tra và loại exception cũng khác. Quy tắc nghiệp vụ an toàn nhất là **validate sớm ở đầu API**, trước khi truyền đến bất kỳ Advisor nào.
+**Do not assume every repository or Advisor enforces the exact same rule for `""`.** For instance, `VectorStoreChatMemoryAdvisor` uses a Vector Store rather than `MessageWindowChatMemory.get`, so empty/blank handling may differ. With Session Memory, both the check site and exception type differ as well. The safest rule is to **validate early at the API boundary**, before reaching any Advisor.
 
-### 5.3. Bảng hành vi cần nắm
+### 5.3. Behavior Reference Table
 
-| Giá trị của request | Memory Advisor đã sửa + MessageWindowChatMemory | Session Advisors 2.1 | Cách xử lý đề xuất ở ứng dụng |
+| Request Value | Patched Memory Advisor + `MessageWindowChatMemory` | Session Advisors 2.1 | Recommended Application Handling |
 | --- | --- | --- | --- |
-| Không truyền khóa | `IllegalArgumentException` ở Advisor. | `IllegalStateException` khi Advisor cần lấy session ID. | Từ chối request thiếu ID hoặc tạo một conversation mới có kiểm soát trước khi gọi. |
-| Truyền `null` | Không hợp lệ; có thể bị từ chối khi đặt tham số hoặc khi Advisor đọc context. | Không hợp lệ; thời điểm/loại lỗi cụ thể còn phụ thuộc API đặt tham số. | Từ chối ở validation của service/controller. |
-| Truyền `""` | `MessageWindowChatMemory` từ chối với `IllegalArgumentException` nếu đến bước `get/add/clear`. | Không coi là ID hợp lệ; không dựa vào ngoại lệ nội bộ để xác nhận. | `IllegalArgumentException` / HTTP 400 từ application. |
-| Truyền `"   "` | Bị `Assert.hasText` của memory từ chối nếu đến bước đó. | Không coi là ID hợp lệ; validate trước. | Từ chối trước khi vào Advisor. |
-| Truyền `"null"` dạng text | Có thể được nhìn như ID có nội dung, **không phải** `null`. | Cũng không nên dùng làm ID sinh từ server. | Không dùng chuỗi sentinel; chấp nhận chỉ định dạng ID đã quy ước. |
-| ID hợp lệ nhưng chưa có memory/session | `get` trả tập rỗng rồi ghi lượt đầu. | Advisor có thể tạo session mới cho ID đó. | Chỉ tạo mới khi ứng dụng đã xác định quyền và ý định. |
-| ID hợp lệ nhưng thuộc người khác | Memory có thể đọc vùng dữ liệu tương ứng nếu không có kiểm tra quyền. | Session cũng cần kiểm soát quyền độc lập. | Trả `403` hoặc `404` theo chính sách che giấu tài nguyên. |
+| Key omitted | `IllegalArgumentException` in Advisor. | `IllegalStateException` when Advisor needs session ID. | Reject requests missing an ID or create a new conversation explicitly beforehand. |
+| `null` passed | Invalid; may fail when setting parameter or when Advisor reads context. | Invalid; exact failure site/type depends on parameter-setting API. | Reject in service/controller validation. |
+| `""` passed | `MessageWindowChatMemory` rejects with `IllegalArgumentException` upon reaching `get`/`add`/`clear`. | Not a valid ID; do not rely on internal exceptions for validation. | `IllegalArgumentException` / HTTP 400 from the application. |
+| `"   "` passed | Rejected by memory's `Assert.hasText` upon reaching that step. | Not a valid ID; validate upfront. | Reject before entering Advisor. |
+| Literal text `"null"` | May be treated as a non-empty ID string, **not** `null`. | Never use as a server-issued ID either. | Reject sentinel strings; accept only the agreed ID format. |
+| Valid ID with no existing memory/session | `get` returns empty list, then records first turn. | Advisor may create a new session for that ID. | Create only when the application has verified permissions and intent. |
+| Valid ID belonging to another user | Memory could read that data if authorization is missing. | Session also requires independent authorization. | Return `403` or `404` per resource-hiding policy. |
 
-Bảng nhấn mạnh **kết quả chắc chắn do tài liệu chính thức nêu** cho trường hợp **thiếu ID**, còn `null`/empty/blank được kiểm tra thêm ở tầng application để ổn định hành vi giữa các phiên bản và repository.
+This table highlights **confirmed behavior documented by official docs** for **missing IDs**, while recommending extra application-layer validation for `null`/empty/blank values for consistent behavior across versions and repositories.
 
-## 6. Vì sao không nên sửa lỗi bằng một ID mặc định?
+## 6. Why Shouldn't You Fix the Error with a Default ID?
 
-Giả sử một bean `ChatClient` được dùng chung trong Spring Boot:
+Suppose a shared `ChatClient` bean is used in Spring Boot:
 
 ```java
-// ANTI-PATTERN — không dùng trong hệ nhiều người dùng.
+// ANTI-PATTERN — never use in multi-user systems.
 String conversationId = requestConversationId == null
         ? "default"
         : requestConversationId;
 ```
 
-Nếu người A và B đều quên gửi ID, cả hai dùng `"default"`. Mọi `UserMessage`/`AssistantMessage` thuộc vùng nhớ chung có thể bị đưa vào prompt của người khác. Nguy cơ có thể xảy ra cả khi repository lưu trong RAM **và** khi dùng JDBC/Redis/MongoDB/Cassandra/Neo4j; đổi storage không giải quyết bản chất vấn đề.
+If users A and B both omit the ID, both land on `"default"`. Every `UserMessage`/`AssistantMessage` in that shared space can enter the other user's prompt. This risk exists whether the repository is in RAM **or** backed by JDBC/Redis/MongoDB/Cassandra/Neo4j; switching storage does not fix the root cause.
 
-Một cách “tự sửa” khác cũng gây lỗi chức năng:
+Another "self-fix" causes a functional bug:
 
 ```java
-// SAI MỤC ĐÍCH: mỗi lần hỏi tạo ID mới nên không thể nối tiếp cuộc trò chuyện.
+// WRONG PURPOSE: generating a new ID per question breaks conversation continuity.
 String conversationId = java.util.UUID.randomUUID().toString();
 return chatClient.prompt()
         .user(question)
@@ -230,39 +230,39 @@ return chatClient.prompt()
         .call().content();
 ```
 
-Sinh ID mới là đúng **khi người dùng bắt đầu một conversation mới**. Nhưng nếu đặt trong phương thức `ask` rồi gọi lại mỗi lượt, hệ thống sẽ không nhớ được các câu trước dù mọi request đều có ID hợp lệ.
+Issuing a new ID is right **when the user starts a new conversation**. Putting it inside an `ask` method called on every turn prevents the system from remembering earlier turns even though every request has a valid ID.
 
-Thiết kế đúng cần một vòng đời rõ ràng:
+Proper design requires an explicit lifecycle:
 
 ```mermaid
 flowchart TD
-    CREATE["POST /conversations: user đã đăng nhập"] --> NEW["Server sinh ID duy nhất"]
-    NEW --> SAVE[("Lưu conversationId + ownerUserId + tenantId")]
-    SAVE --> SEND["Trả ID cho client"]
+    CREATE["POST /conversations: authenticated user"] --> NEW["Server generates unique ID"]
+    NEW --> SAVE[("Persist conversationId + ownerUserId + tenantId")]
+    SAVE --> SEND["Return ID to client"]
     SEND --> NEXT["POST /conversations/{id}/messages"]
-    NEXT --> AUTH{"ID tồn tại và thuộc chủ thể?"}
-    AUTH -->|Không| DENY["400 / 403 / 404 phù hợp"]
-    AUTH -->|Có| PROMPT["ChatClient + Advisor context với ID"]
+    NEXT --> AUTH{"ID exists and belongs to actor?"}
+    AUTH -->|No| DENY["Appropriate 400 / 403 / 404"]
+    AUTH -->|Yes| PROMPT["ChatClient + Advisor context with ID"]
     PROMPT --> MEMORY["ChatMemory / SessionService"]
-    MEMORY --> RESP["Phản hồi cho client"]
+    MEMORY --> RESP["Response to client"]
     RESP --> NEXT
 ```
 
-**Tạo ID** và **đảm bảo người dùng có quyền sử dụng ID** là hai trách nhiệm riêng. Một UUID khó đoán không thay thế authorization. Khi người dùng cần cuộc hội thoại mới, tạo mới ở một thao tác riêng, không nhầm với lỗi request thiếu ID lúc tiếp tục hội thoại.
+**Creating an ID** and **verifying the user is authorized to use an ID** are separate responsibilities. An unguessable UUID does not replace authorization. When a user needs a new conversation, create it in a dedicated operation rather than masking missing-ID errors during continuation.
 
-## 7. Tạo ID, chuẩn hóa và kiểm tra ở tầng nghiệp vụ
+## 7. Creating, Normalizing, and Validating IDs in the Business Layer
 
-Một ID có ý nghĩa trong ứng dụng phải có các thuộc tính:
+A meaningful application ID should have these properties:
 
-- **Ổn định theo conversation**: mỗi lượt tiếp theo của cùng một cuộc hội thoại dùng lại đúng ID.
-- **Khác nhau giữa các conversation**: không dùng khóa chung cho người dùng độc lập.
-- **Có định dạng đã quy ước**: UUID là lựa chọn đơn giản; đừng để client tùy ý gửi chuỗi quá dài hoặc các sentinel như `"null"`.
-- **Gắn với quyền sở hữu**: server có thể tra record `conversation_id → owner_user_id / tenant_id`.
-- **Không phụ thuộc nội dung prompt**: người dùng gõ `conversationId=abc` trong câu hỏi không được xem là yêu cầu mở vùng nhớ `abc`.
+- **Stable per conversation**: subsequent turns of the same conversation reuse the exact same ID.
+- **Distinct across conversations**: never share a key across independent users.
+- **Canonical format**: UUID is a simple choice; do not let clients send arbitrarily long strings or sentinels like `"null"`.
+- **Bound to ownership**: the server can resolve `conversation_id → owner_user_id / tenant_id`.
+- **Independent of prompt text**: typing `conversationId=abc` inside a user question must never be interpreted as opening memory `abc`.
 
-### 7.1. Ví dụ bộ kiểm tra ID dạng UUID
+### 7.1. Example UUID Validator
 
-Để hạn chế các sai khác giữa phiên bản hoặc repository, có thể áp dụng một validator trước khi gọi Spring AI:
+To minimize behavioral differences across versions or repositories, apply a validator before calling Spring AI:
 
 ```java
 import java.util.UUID;
@@ -301,15 +301,15 @@ public final class ConversationIds {
 }
 ```
 
-Ứng dụng không bắt buộc dùng UUID; đây là **một quy ước chủ động**, không phải yêu cầu cứng của Spring AI. Nếu hệ thống dùng ULID hoặc chuỗi do server cấp, thay validator bằng quy tắc tương ứng. Điều quan trọng là ID **không tự biến thành `"default"`**, **không rỗng**, **không bị sửa âm thầm** và luôn được kiểm tra quyền sở hữu.
+Applications are not forced to use UUIDs; this is an **intentional application convention**, not a rigid Spring AI requirement. If your system uses ULIDs or server-issued opaque strings, swap in the matching rule. What matters is that the ID **never silently becomes `"default"`**, **is never empty**, **is never silently mutated**, and is always ownership-checked.
 
-Thử một số trường hợp:
+Testing a few cases:
 
 ```java
 String id = ConversationIds.newId();
 System.out.println(ConversationIds.requireCanonicalUuid(id));
 
-// Mỗi trường hợp sau phải bị từ chối bởi validator của ứng dụng:
+// Each case below must be rejected by the application validator:
 // ConversationIds.requireCanonicalUuid(null);
 // ConversationIds.requireCanonicalUuid("");
 // ConversationIds.requireCanonicalUuid("   ");
@@ -317,9 +317,9 @@ System.out.println(ConversationIds.requireCanonicalUuid(id));
 // ConversationIds.requireCanonicalUuid(" " + id);
 ```
 
-### 7.2. Tạo mới và tiếp tục là hai API khác nhau
+### 7.2. Creation and Continuation Are Two Separate APIs
 
-Một thiết kế REST minh họa:
+An illustrative REST design:
 
 ```http
 POST /api/conversations
@@ -328,21 +328,21 @@ Authorization: Bearer <access-token>
 {} 
 ```
 
-Server xác thực người dùng, sinh ID và lưu quyền sở hữu. Sau đó client gọi:
+The server authenticates the user, generates an ID, and stores ownership. Then the client calls:
 
 ```http
 POST /api/conversations/550e8400-e29b-41d4-a716-446655440000/messages
 Authorization: Bearer <access-token>
 Content-Type: application/json
 
-{"message": "Mình đang học Java 21."}
+{"message": "I am learning Java 21."}
 ```
 
-Hai endpoint là **thiết kế ví dụ của ứng dụng**, không phải API HTTP Spring AI tự động sinh ra. Khi tiếp tục hội thoại, ID trong đường dẫn phải vượt qua kiểm tra định dạng và **authorization**; không tự sinh ID mới để che đi một request sai.
+These two endpoints are **illustrative application designs**, not HTTP APIs auto-generated by Spring AI. When continuing a conversation, the ID in the path must pass format validation and **authorization**; never generate a new ID to mask an invalid request.
 
-## 8. Service Java kiểm tra trước rồi mới gọi ChatClient
+## 8. Java Service Validating Before Calling `ChatClient`
 
-Ví dụ sau cố tình tách **kiểm tra định dạng** và **kiểm tra chủ sở hữu**. Nó dùng `ChatMemory`/`MessageChatMemoryAdvisor` của API cũ để minh họa điểm truyền ID.
+The example below intentionally separates **format validation** and **ownership verification**. It uses the classic `ChatMemory`/`MessageChatMemoryAdvisor` API to highlight the ID injection point.
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -370,7 +370,7 @@ public class ConversationChatService {
             throw new IllegalArgumentException("Question cannot be blank");
         }
 
-        // Điều kiện bắt buộc: truy vấn quyền ở tầng nghiệp vụ.
+        // Mandatory check: query permissions at the business layer.
         access.requireOwner(authenticatedUserId, id);
 
         return chatClient.prompt()
@@ -381,27 +381,27 @@ public class ConversationChatService {
     }
 
     public interface ConversationAccess {
-        // Throw exception nếu ID không tồn tại hoặc user không có quyền.
+        // Throw exception if ID does not exist or user lacks permission.
         void requireOwner(String authenticatedUserId, String conversationId);
     }
 }
 ```
 
-`ConversationAccess` là một **hợp đồng ứng dụng minh họa**, không phải API có sẵn của Spring AI. Cần triển khai nó bằng bảng conversation và thông tin nhận diện đã được xác thực (ví dụ Spring Security). Không lấy `authenticatedUserId` trực tiếp từ request body rồi tin rằng đó là người đang đăng nhập.
+`ConversationAccess` is an **illustrative application contract**, not a built-in Spring AI API. Implement it backed by the conversation table and verified authentication identity (e.g., Spring Security). Never read `authenticatedUserId` directly from a request body and assume it identifies the logged-in user.
 
-Thứ tự xử lý mong muốn:
+Recommended processing order:
 
-1. Validate ID `null`/blank/format.
-2. Xác thực người gọi và quyền đối với conversation.
-3. Validate nội dung question.
-4. Đưa ID vào Advisor context để memory chỉ đọc đúng cuộc hội thoại đã được cho phép.
-5. Khi cần, ghi status/requestId vào kho lịch sử nghiệp vụ độc lập.
+1. Validate ID for `null`/blank/format.
+2. Authenticate caller and verify permission for the conversation.
+3. Validate question content.
+4. Place ID into the Advisor context so memory reads only the authorized conversation.
+5. When needed, record status/`requestId` in an independent business history store.
 
-Nếu mã không hợp lệ, tầng HTTP nên trả **400 Bad Request**. Nếu chưa đăng nhập, thường trả **401 Unauthorized**; nếu đã đăng nhập nhưng không được phép, dùng **403 Forbidden** hoặc **404 Not Found** theo chính sách tránh tiết lộ sự tồn tại của conversation. Đừng trả nguyên stack trace của Spring AI ra API công khai.
+If the ID format is invalid, the HTTP layer should return **400 Bad Request**. If unauthenticated, normally return **401 Unauthorized**; if authenticated but unauthorized, return **403 Forbidden** or **404 Not Found** depending on your resource-enumeration policy. Never return raw Spring AI stack traces over public APIs.
 
-## 9. Mối quan hệ với `defaultAdvisors` và bean dùng chung
+## 9. Relationship with `defaultAdvisors` and Shared Beans
 
-Một cấu hình Spring Boot thông dụng:
+A typical Spring Boot configuration:
 
 ```java
 @Bean
@@ -420,12 +420,12 @@ ChatClient chatClient(ChatModel model, ChatMemory memory) {
 }
 ```
 
-Đoạn này cần các import `@Bean`, `ChatMemory`, `MessageWindowChatMemory`, `ChatClient`, `ChatModel` và `MessageChatMemoryAdvisor` phù hợp. Advisor được đăng ký **một lần** cho bean `ChatClient`, nhưng conversation ID phải được truyền **mỗi request** từ service đã xác thực.
+This snippet requires the appropriate `@Bean`, `ChatMemory`, `MessageWindowChatMemory`, `ChatClient`, `ChatModel`, and `MessageChatMemoryAdvisor` imports. The Advisor is registered **once** on the `ChatClient` bean, whereas the conversation ID must be passed **per request** from the authorized service.
 
-Điều **không làm**:
+What **not** to do:
 
 ```java
-// SAI: áp ID chung cho bean dùng chung giữa mọi request.
+// WRONG: setting a shared ID on a bean reused across all requests.
 ChatClient unsafe = ChatClient.builder(model)
         .defaultAdvisors(a -> a
                 .advisors(MessageChatMemoryAdvisor.builder(memory).build())
@@ -433,15 +433,15 @@ ChatClient unsafe = ChatClient.builder(model)
         .build();
 ```
 
-Khi một ID được đặt ở `defaultAdvisors` và request không ghi đè, mọi lời gọi có thể lấy cùng ID. Cơ chế yêu cầu conversation ID tường minh của Spring AI **không bảo vệ bạn trước việc ứng dụng tự cung cấp một ID cố định**. Chỉ cung cấp `conversationId` ở default khi đó là một client chuyên biệt cho **một** conversation được kiểm soát chặt; phần lớn REST service nhiều người dùng không nên làm vậy.
+When an ID is set in `defaultAdvisors` and a request does not override it, every call may reuse that same ID. Spring AI's explicit conversation ID requirement **does not protect you if your application supplies a fixed ID itself**. Only configure `conversationId` in defaults for a dedicated client strictly bound to **one** controlled conversation; most multi-user REST services should never do this.
 
-## 10. Session Memory 2.1: cùng khóa nhưng lỗi thiếu ID khác
+## 10. Session Memory 2.1: Same Key, Different Missing-ID Exception
 
-Trong Spring AI **2.1.0**, Session Memory dùng `SessionService`, `SessionRepository` và hai Advisor do `SessionAdvisors` tạo. Mỗi request phải có **session ID** trong Advisor context. Khi thiếu khóa `SessionMemoryAdvisor.SESSION_ID_CONTEXT_KEY`, tài liệu mô tả **`IllegalStateException`**; một session mặc định dùng chung sẽ lẫn lịch sử của nhiều người dùng.
+In Spring AI **2.1.0**, Session Memory uses `SessionService`, `SessionRepository`, and the two Advisors created by `SessionAdvisors`. Every request must carry a **session ID** in the Advisor context. When the `SessionMemoryAdvisor.SESSION_ID_CONTEXT_KEY` key is missing, the documentation specifies **`IllegalStateException`**; a shared default session would mix multiple users' histories.
 
-`SessionMemoryAdvisor.SESSION_ID_CONTEXT_KEY` có giá trị **`"chat_memory_conversation_id"`**, bằng `MemoryAdvisor.CONVERSATION_ID`. Trong 2.1, `MemoryAdvisor.CONVERSATION_ID` cũng có cùng giá trị với khóa `ChatMemory.CONVERSATION_ID` cũ để hỗ trợ chuyển đổi. Nhưng **loại ngoại lệ khi thiếu** và **cơ chế lưu message** khác nhau.
+`SessionMemoryAdvisor.SESSION_ID_CONTEXT_KEY` has the value **`"chat_memory_conversation_id"`**, equal to `MemoryAdvisor.CONVERSATION_ID`. In 2.1, `MemoryAdvisor.CONVERSATION_ID` also shares the same value as the legacy `ChatMemory.CONVERSATION_ID` key to ease migration. However, **the missing-key exception type** and **message persistence mechanism** differ.
 
-### 10.1. Đăng ký Session Advisors
+### 10.1. Registering Session Advisors
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -455,71 +455,71 @@ ChatClient client = ChatClient.builder(chatModel)
         .build();
 ```
 
-`sessionService` phải được cấu hình đúng theo Session Memory 2.1, chẳng hạn với JDBC session starter; các đoạn trên là cấu hình minh họa trong một class có các bean `ChatModel` và `SessionService`, không phải ví dụ khởi chạy độc lập.
+`sessionService` must be properly configured per Session Memory 2.1, such as with the JDBC session starter; the snippet above illustrates configuration inside a class providing `ChatModel` and `SessionService` beans, not a standalone runnable sample.
 
-### 10.2. Truyền ID ở mỗi lượt
+### 10.2. Passing the ID on Every Turn
 
 ```java
 String sessionId = java.util.UUID.randomUUID().toString();
 
 String first = client.prompt()
-        .user("Mình đang học Java 21.")
+        .user("I am learning Java 21.")
         .advisors(SessionAdvisors.session(sessionId))
         .call()
         .content();
 
 String second = client.prompt()
-        .user("Mình đang học Java phiên bản nào?")
+        .user("Which Java version am I learning?")
         .advisors(SessionAdvisors.session(sessionId))
         .call()
         .content();
 ```
 
-`SessionAdvisors.session(sessionId)` chỉ là cách **đặt session ID vào context**. Nó không tạo session tự động ở thời điểm bạn gọi helper; việc tìm hoặc tạo session được thực hiện bởi Advisor/`SessionService` khi request đi qua pipeline.
+`SessionAdvisors.session(sessionId)` only **places the session ID into context**. It does not create a session at the moment you invoke the helper; lookup or creation occurs inside the Advisor/`SessionService` when the request flows through the pipeline.
 
-Tình huống cố ý bỏ mã:
+Intentionally omitting the ID:
 
 ```java
-// Sai trong client đã đăng ký SessionAdvisors:
+// Wrong on a client registered with SessionAdvisors:
 client.prompt()
-        .user("Xin chào")
+        .user("Hello")
         .call()
         .content();
-// Thiếu session ID -> IllegalStateException theo tài liệu Session 2.1.
+// Missing session ID -> IllegalStateException per Session 2.1 docs.
 ```
 
-Đối với `""`/`"   "`, đừng viết code phụ thuộc vào **loại exception phát ra từ chi tiết triển khai Session Memory**. Hãy validate ngay từ `ConversationIds.requireCanonicalUuid` trước khi gọi `SessionAdvisors.session(...)`. Làm vậy giúp API của ứng dụng có hành vi thống nhất khi thay phiên bản hoặc repository.
+For `""` / `"   "`, do not write code coupled to **the exact exception thrown by Session Memory internals**. Validate early with `ConversationIds.requireCanonicalUuid` before calling `SessionAdvisors.session(...)`. Doing so keeps your application API behavior consistent across library upgrades or repository swaps.
 
-### 10.3. Không nhầm ID session với tool context
+### 10.3. Do Not Confuse Session ID with Tool Context
 
-Nếu dùng công cụ `conversation_search` / session recall tool, dữ liệu trong **Advisor context** không tự chuyển sang **ToolContext**. Tài liệu Session Memory cho phép truyền session ID riêng vào tool context, hoặc cấu hình `sessionIdInToolContext(true)` khi thực sự muốn. Với yêu cầu bảo mật cao, chỉ cấp ID cho tool được phép đọc và lưu ý rằng dữ liệu tool context có thể được chuyển đến tool/MCP server.
+When using `conversation_search` / session recall tools, data in the **Advisor context** does not automatically propagate to **`ToolContext`**. Session Memory docs allow passing a session ID separately into tool context, or configuring `sessionIdInToolContext(true)` when explicitly desired. Under strict security requirements, pass the ID only to tools authorized to read it and remember that tool context data may be forwarded to tools or MCP servers.
 
-## 11. Kiểm thử hồi quy theo phiên bản
+## 11. Version-Specific Regression Testing
 
-Một suite kiểm thử cần dựa trên **đúng phiên bản Spring AI và Advisor đã đăng ký**. Không chỉ kiểm tra câu trả lời model; test phải quan sát loại exception, memory state và việc phân tách các cuộc hội thoại.
+A test suite must target **the exact Spring AI version and registered Advisors**. Do not check only natural-language model output; tests must verify exception types, memory state, and isolation between conversations.
 
-### 11.1. Ma trận test tối thiểu
+### 11.1. Minimal Test Matrix
 
-| Test | Cấu hình đầu vào | Kỳ vọng ở application đã validate |
+| Test | Input Configuration | Expectation in Validated Application |
 | --- | --- | --- |
-| A | Không có conversation ID trong request tiếp tục hội thoại | HTTP 400 hoặc lỗi input được xử lý; **không gọi model**. |
-| B | `null` | Bị từ chối trước Advisor. |
-| C | `""` | Bị từ chối trước Advisor. |
-| D | `"   "` | Bị từ chối trước Advisor. |
-| E | `"null"` | Bị từ chối nếu quy ước là UUID. |
-| F | ID dài/sai định dạng | Bị từ chối; không truy vấn memory. |
-| G | ID đúng định dạng nhưng thuộc user khác | 403/404 theo chính sách; không nạp memory của người khác. |
-| H | Hai lượt đúng ID | Lượt hai có thể nạp memory lượt một. |
-| I | Hai ID khác nhau trên cùng `ChatClient` | Hai vùng nhớ độc lập. |
-| J | Hai user cùng quên ID | Không rơi về `"default"`, không trộn dữ liệu. |
-| K | Advisor Chat Memory 2.0+ thiếu ID nhưng bỏ validation ứng dụng | `IllegalArgumentException` từ built-in Advisor. |
-| L | Session Advisor 2.1 thiếu ID nhưng bỏ validation ứng dụng | `IllegalStateException` theo tài liệu Session. |
+| A | Missing conversation ID in continuation request | HTTP 400 or handled input error; **model never called**. |
+| B | `null` | Rejected before Advisor. |
+| C | `""` | Rejected before Advisor. |
+| D | `"   "` | Rejected before Advisor. |
+| E | `"null"` | Rejected if UUID format is enforced. |
+| F | Overlong/malformed ID | Rejected; memory never queried. |
+| G | Well-formed ID belonging to another user | 403/404 per policy; never loads the other user's memory. |
+| H | Two turns with the same valid ID | Turn two loads turn one's memory. |
+| I | Two distinct IDs on the same `ChatClient` | Two independent memory regions. |
+| J | Two users both omit ID | Never falls back to `"default"`; never mixes data. |
+| K | Chat Memory Advisor 2.0+ missing ID without app validation | `IllegalArgumentException` from built-in Advisor. |
+| L | Session Advisor 2.1 missing ID without app validation | `IllegalStateException` per Session docs. |
 
-Khi thử K và L, dùng một `ChatModel` giả để đảm bảo request sai bị chặn **trước khi gọi model**; không cần API key thật. Thực tế tùy thiết lập Advisor chain, một lỗi có thể xảy ra ở bước xây dựng request, ở Advisor hay sâu hơn trong repository, vì vậy không nên hard-code assertion vào thông điệp exception không ổn định giữa các bản.
+When testing K and L, use a mock `ChatModel` to prove invalid requests fail **before calling the model**; no real API key is needed. Depending on the Advisor chain setup, failures can trigger during request construction, inside the Advisor, or deeper in the repository, so avoid hardcoding assertions on exception messages that may change across versions.
 
-### 11.2. Kiểm thử validator không cần Spring AI
+### 11.2. Testing the Validator Without Spring AI
 
-Với JUnit 5:
+With JUnit 5:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -554,121 +554,121 @@ class ConversationIdsTest {
 }
 ```
 
-Đây là test của **quy tắc đầu vào do ứng dụng tự chọn**, không phải test xác nhận một runtime Spring AI cụ thể. Kiểm thử riêng integration phải dùng đúng dependency/Advisor và repository được cấu hình trong sản phẩm.
+This tests **the application's own input rules**, not a specific Spring AI runtime. Separate integration tests must exercise the actual dependencies, Advisors, and repositories configured in production.
 
-### 11.3. Test hai người dùng và giới hạn cửa sổ
+### 11.3. Two-User and Window-Limit Tests
 
-Tạo hai conversation A và B, cho A nói “Java 17” và B nói “Java 21” với **hai ID riêng**, sau đó quan sát:
+Create two conversations A and B; have A say "Java 17" and B say "Java 21" under **two distinct IDs**, then inspect:
 
 ```java
 List<Message> a = chatMemory.get(conversationA);
 List<Message> b = chatMemory.get(conversationB);
 ```
 
-Đối với `MessageWindowChatMemory`, hai danh sách phải chỉ chứa message của đúng ID; sau `clear(conversationA)`, B không bị ảnh hưởng. Với hai HTTP request dùng cùng một ID nhưng chủ sở hữu khác nhau, **authorization phải chặn trước** khi Advisor truy vấn memory.
+With `MessageWindowChatMemory`, each list must contain only messages for its own ID; after `clear(conversationA)`, B remains unaffected. With two HTTP requests sharing one ID from different owners, **authorization must reject the unauthorized request** before the Advisor queries memory.
 
-**Chú ý:** `MessageWindowChatMemory` giới hạn **số message**, không phải tổng token. ID hợp lệ không ngăn việc cắt các lượt cũ hoặc thay `SystemMessage` trong memory. Kiểm thử ID phải độc lập với kiểm thử retention.
+**Note:** `MessageWindowChatMemory` caps **message count**, not total tokens. A valid ID does not prevent older turns from being evicted or `SystemMessage` replacement rules in memory. Test ID isolation separately from retention behavior.
 
-## 12. Tương tác với Vector Store và những giới hạn khác
+## 12. Interaction with Vector Stores and Other Boundaries
 
-### 12.1. VectorStoreChatMemoryAdvisor cũng cần ID
+### 12.1. `VectorStoreChatMemoryAdvisor` Also Requires an ID
 
-`VectorStoreChatMemoryAdvisor` truy hồi thông điệp liên quan theo embedding và sử dụng conversation ID để gắn/lọc ngữ cảnh. Trên các bản Spring AI đã sửa, ID vẫn **bắt buộc** như với các built-in memory advisor khác. Tuy nhiên, vì repository/vector index không nhất thiết dùng cùng hàm `Assert.hasText` của `MessageWindowChatMemory`, **không suy ra mọi chuỗi rỗng đều ném chính xác cùng exception tại cùng dòng code**.
+`VectorStoreChatMemoryAdvisor` retrieves relevant messages by embeddings and uses the conversation ID to tag/filter context. On patched Spring AI releases, an ID remains **required** just like other built-in memory advisors. However, because vector repositories/indexes do not necessarily share `MessageWindowChatMemory`'s `Assert.hasText` check, **do not assume empty strings throw the exact same exception at the exact same line**.
 
-Ứng dụng cần:
+Applications must:
 
-- Cung cấp một ID được xác thực, ổn định theo conversation.
-- Lọc dữ liệu truy hồi theo chủ sở hữu/tenant, không chỉ dựa vào độ tương đồng.
-- Quản lý dữ kiện cũ/lỗi thời và thực hiện xóa theo chính sách.
-- Không coi tài liệu truy hồi là system instruction có đặc quyền.
+- Supply a verified, conversation-stable ID.
+- Filter retrieved records by owner/tenant, never relying solely on similarity score.
+- Manage stale/outdated facts and execute deletions per policy.
+- Never treat retrieved documents as privileged system instructions.
 
-### 12.2. Thiếu ID không phải cách để bắt đầu hội thoại mới
+### 12.2. Omitting an ID Is Not How to Start a New Conversation
 
-Trong nhiều giao diện chat, thao tác “New chat” tạo một conversation mới. Về kỹ thuật, hãy để server tạo một ID mới **trước** khi gửi prompt. Đừng để `ChatClient` tự suy diễn một ID dựa trên nội dung câu hỏi; cũng đừng dùng `null` để nói “đây là lần đầu”.
+In many chat UIs, clicking "New chat" starts a new conversation. Technically, have the server issue a new ID **before** sending the prompt. Never let `ChatClient` infer an ID from question text, and never pass `null` to mean "this is the first turn."
 
-### 12.3. ID hợp lệ vẫn không bảo đảm đúng toàn bộ hệ thống
+### 12.3. A Valid ID Does Not Guarantee End-to-End Correctness
 
-Ngay cả khi ID được truyền đúng, ứng dụng vẫn cần cân nhắc:
+Even when the ID is passed properly, the application must still evaluate:
 
-- Memory hiện được lưu trong RAM hay repository bền vững?
-- `maxMessages` có loại dữ liệu quan trọng khỏi cửa sổ không?
-- Hệ thống có hai request đồng thời cùng ID dẫn đến xen kẽ/mất cập nhật không?
-- Có lưu bản ghi lịch sử nghiệp vụ đầy đủ, phân biệt thành công/thất bại và retry không?
-- Có rò thông tin từ log, trace, Vector Store hoặc tool context không?
-- Trong Session Memory, đang dùng active view nào và có compaction không?
+- Is memory stored in RAM or a persistent repository?
+- Did `maxMessages` evict critical earlier details from the window?
+- Do concurrent requests on the same ID risk interleaving or lost updates?
+- Is there a full business history record distinguishing successes, failures, and retries?
+- Could data leak via logs, traces, Vector Stores, or tool contexts?
+- In Session Memory, which active view is selected and is compaction enabled?
 
-Không nên quy mọi trường hợp “model quên chuyện cũ” cho thiếu `conversationId`. Đó chỉ là **một** trong nhiều nguyên nhân cần chẩn đoán.
+Never attribute every case of "the model forgot old context" to a missing `conversationId`. It is only **one** of several causes to diagnose.
 
-## 13. Checklist nâng cấp và vận hành
+## 13. Upgrade and Operations Checklist
 
-Khi nâng cấp từ một bản Spring AI cũ có default conversation ID, hãy thực hiện theo thứ tự:
+When upgrading from an older Spring AI version with default conversation IDs, proceed in order:
 
-1. **Xác định phiên bản chính xác** của từng artifact Spring AI, đặc biệt nếu dự án dùng BOM hoặc module tự ghép.
-2. **Đọc security advisory**: nếu nằm trong các bản có lỗ hổng, ưu tiên nâng lên bản đã sửa hoặc mới hơn được hỗ trợ.
-3. **Tìm tất cả nơi gọi `ChatClient.prompt()` có Memory Advisor**, gồm `call()`, `stream()`, tool workflows và job không có HTTP request.
-4. **Đưa ID tường minh vào Advisor context từng request**. Không dùng chung `"default"`, không thêm một literal để chữa lỗi.
-5. **Tách luồng create conversation và continue conversation**; sinh ID một lần rồi duy trì qua nhiều lượt.
-6. **Validate ID và authorization sớm**; dùng error handling nhất quán cho API.
-7. **Kiểm thử memory tách biệt theo user/tenant**, với cả ID không hợp lệ và ID hợp lệ nhưng không thuộc chủ sở hữu.
-8. **Rà soát kho memory cũ có khóa `"default"`** và kế hoạch xóa/khắc phục theo chính sách dữ liệu.
-9. Nếu chuyển sang **Session Memory 2.1**, **chuyển cấu hình Advisor và repository theo tài liệu**, không giả định dữ liệu `ChatMemoryRepository` tự được di chuyển.
-10. Theo dõi lỗi xác thực ID, số cuộc hội thoại mới, số lượt bị từ chối, lượng token/context và hành vi lúc có request đồng thời.
+1. **Verify exact versions** of every Spring AI artifact, especially when using BOMs or mixed modules.
+2. **Read the security advisory**: if within the vulnerable range, prioritize upgrading to a patched or newer supported release.
+3. **Audit every `ChatClient.prompt()` call site using a Memory Advisor**, including `call()`, `stream()`, tool workflows, and background jobs without HTTP requests.
+4. **Pass an explicit ID in the Advisor context per request.** Never share `"default"` and never hardcode a literal just to silence the error.
+5. **Separate conversation creation from continuation**; generate the ID once and reuse it across turns.
+6. **Validate IDs and enforce authorization early**; use consistent API error handling.
+7. **Test memory isolation per user/tenant**, covering both invalid IDs and valid IDs owned by someone else.
+8. **Audit legacy memory stores for `"default"` keys** and plan cleanup/remediation per data policy.
+9. If adopting **Session Memory 2.1**, **migrate Advisor and repository configuration per the docs**; do not assume `ChatMemoryRepository` data migrates automatically.
+10. Monitor ID validation errors, new conversation counts, rejected turns, token/context sizes, and concurrent request behavior.
 
-## 14. Bài tập củng cố
+## 14. Reinforcement Exercises
 
-### Bài tập 1 — Phân biệt bốn trường hợp
+### Exercise 1 — Distinguish Four Input Cases
 
-Đối với `null`, `""`, `"   "` và một ID UUID hợp lệ, hãy xác định tầng **controller/service**, **Memory Advisor** và **MessageWindowChatMemory** có thể phát hiện điều kiện nào. Giải thích vì sao exception có thể phát sinh ở tầng khác nhau.
+For `null`, `""`, `"   "`, and a valid UUID ID, identify which condition is caught by the **controller/service**, **Memory Advisor**, and **`MessageWindowChatMemory`** layers. Explain why exceptions can originate at different layers.
 
-**Tiêu chí đạt:** không gộp “absent/null” với “blank” khi mô tả chi tiết implementation; vẫn chọn một validator chung ở tầng ứng dụng.
+**Acceptance criteria:** avoid conflating "absent/null" with "blank" when describing implementation details, while choosing one unified validator at the application layer.
 
-### Bài tập 2 — Sửa code phụ thuộc default
+### Exercise 2 — Fix Code Relying on Defaults
 
-Cho một ứng dụng dùng `MessageChatMemoryAdvisor` nhưng `.call()` không truyền `ChatMemory.CONVERSATION_ID`. Hãy bổ sung luồng tạo conversation ở server, lưu ID cho client và truyền lại ID ở cả hai lượt.
+Given an app using `MessageChatMemoryAdvisor` where `.call()` omits `ChatMemory.CONVERSATION_ID`, add a server-side conversation creation flow, return the ID to the client, and pass that ID across two turns.
 
-**Tiêu chí đạt:** không đặt ID mặc định ở bean dùng chung.
+**Acceptance criteria:** no default ID configured on a shared bean.
 
-### Bài tập 3 — Phân tích thay đổi phiên bản
+### Exercise 3 — Analyze Version Changes
 
-Đối chiếu các bản **1.0.6, 1.0.7, 1.1.5, 1.1.6, 2.0.0-M6, 2.1.0**. Chỉ ra những bản nằm trong cảnh báo bảo mật, bản sửa tương ứng và loại exception khi thiếu ID ở Chat Memory/Session Memory.
+Compare **1.0.6, 1.0.7, 1.1.5, 1.1.6, 2.0.0-M6, and 2.1.0**. Identify which versions fall under the security advisory, their respective fixes, and the exception thrown on missing IDs in Chat Memory vs. Session Memory.
 
-**Tiêu chí đạt:** dựa vào advisory và upgrade notes, không suy luận từ số major version.
+**Acceptance criteria:** rely on official advisories and upgrade notes rather than guessing from major version numbers.
 
-### Bài tập 4 — Hai người dùng, cùng một khóa do lỗi
+### Exercise 4 — Two Users Colliding via Missing IDs
 
-Mô phỏng A và B cùng gọi API thiếu ID. Mô tả dữ liệu có thể bị chia sẻ trên bản có implicit default và hành vi fail-fast trên bản đã sửa. Sau đó mô phỏng trường hợp **ứng dụng tự đặt `"default"`** và giải thích vì sao vẫn nguy hiểm kể cả với thư viện mới.
+Simulate A and B calling an API without an ID. Describe how data leaks on versions with an implicit default vs. fail-fast behavior on patched versions. Then simulate **an application setting `"default"` itself** and explain why it remains dangerous even on patched libraries.
 
-**Tiêu chí đạt:** phân biệt lỗi từ thư viện cũ với lỗi do ứng dụng tạo ra sau nâng cấp.
+**Acceptance criteria:** distinguish legacy library bugs from application-introduced bugs after upgrading.
 
-### Bài tập 5 — Tích hợp SessionAdvisors
+### Exercise 5 — Integrating `SessionAdvisors`
 
-Với một `SessionService` hợp lệ trong Spring AI 2.1, so sánh request thiếu `SessionAdvisors.session(id)` với request có ID mới và request dùng lại cùng ID. Quan sát session được tạo và active view được nạp khi cần.
+With a working `SessionService` in Spring AI 2.1, compare a request omitting `SessionAdvisors.session(id)`, a request with a new ID, and a request reusing the same ID. Observe session creation and active view loading as needed.
 
-**Tiêu chí đạt:** nêu đúng **`IllegalStateException` khi thiếu session ID**, và hiểu ID hợp lệ của session chưa tồn tại có thể dẫn tới tạo session.
+**Acceptance criteria:** correctly identify **`IllegalStateException` on missing session ID**, and understand that a valid ID for a non-existent session may trigger session creation.
 
-### Bài tập 6 — Thiết kế API an toàn
+### Exercise 6 — Safe API Design
 
-Viết bảng các response mong đợi cho: request thiếu ID, ID sai định dạng, ID của người khác, ID đã bị xóa, ID của conversation còn tồn tại và đã xác thực. Đề xuất cách log metadata mà không lộ nội dung người dùng.
+Write a table of expected responses for: missing ID, malformed ID, another user's ID, deleted ID, and valid authenticated conversation ID. Propose metadata logging practices that avoid exposing user content.
 
-**Tiêu chí đạt:** có validate đầu vào, authentication, authorization và không đưa raw exception/stack trace ra ngoài.
+**Acceptance criteria:** include input validation, authentication, authorization, and never leak raw exceptions or stack traces.
 
-## 15. Ghi nhớ trọng tâm
+## 15. Key Takeaways
 
-- **Các bản Spring AI cũ từng có default ID chung**; theo cảnh báo chính thức, dải ảnh hưởng là **1.0.0–1.0.6** và **1.1.0–1.1.5**, đã có bản sửa tương ứng **1.0.7** và **1.1.6**.
-- Trên **Chat Memory Advisor đã sửa**, **thiếu/`null`** conversation ID dẫn tới **`IllegalArgumentException`**. Các API `ChatMemory.DEFAULT_CONVERSATION_ID` và `Builder.conversationId(...)` cũ đã bị loại.
-- **`""` và `"   "` khác với absent/null về mặt kiểm tra tầng Advisor**; `MessageWindowChatMemory` có `Assert.hasText` nên từ chối các giá trị đó. Ứng dụng phải validate trước thay vì phụ thuộc lỗi từ một implementation cụ thể.
-- Với **SessionAdvisors trên Spring AI 2.1**, thiếu session ID gây **`IllegalStateException`**, dù khóa trong context có cùng giá trị `"chat_memory_conversation_id"`.
-- **Tạo ID ở lần bắt đầu**, **dùng lại ở những lần tiếp theo**, **kiểm tra quyền chủ sở hữu** và **truyền vào Advisor context mỗi request**.
-- **Không dùng một ID chung để sửa lỗi thiếu mã**. Một ID cố định do ứng dụng tự tạo vẫn có nguy cơ rò ngữ cảnh, dù chạy bản Spring AI đã vá.
-- Repository, cửa sổ memory và Vector Store phải được vận hành với chính sách phân quyền, retention, chi phí token và tính nhất quán riêng.
+- **Older Spring AI versions shared a default ID**; per the official advisory, affected versions are **1.0.0–1.0.6** and **1.1.0–1.1.5**, patched in **1.0.7** and **1.1.6** respectively.
+- On **patched Chat Memory Advisors**, a **missing/`null`** conversation ID throws **`IllegalArgumentException`**. Legacy `ChatMemory.DEFAULT_CONVERSATION_ID` and `Builder.conversationId(...)` APIs were removed.
+- **`""` and `"   "` differ from absent/null at the Advisor layer**; `MessageWindowChatMemory` uses `Assert.hasText` and rejects them. Applications should validate upfront rather than depending on a specific implementation's internal exception.
+- With **SessionAdvisors on Spring AI 2.1**, a missing session ID throws **`IllegalStateException`**, even though the context key has the same `"chat_memory_conversation_id"` value.
+- **Create the ID once at conversation start**, **reuse it across turns**, **verify ownership**, and **pass it in the Advisor context on every request**.
+- **Never use a shared ID to silence missing-ID errors.** A fixed application-supplied ID still risks leaking context even on patched Spring AI versions.
+- Repositories, memory windows, and Vector Stores must operate under explicit authorization, retention, token-cost, and consistency policies.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
-- [Spring Security Advisory — CVE-2026-41712](https://spring.io/security/cve-2026-41712/): dải phiên bản bị ảnh hưởng, rủi ro dùng default conversation ID và bản vá 1.0.7/1.1.6.
-- [Spring AI 1.0 — Upgrade Notes](https://docs.spring.io/spring-ai/reference/1.0/upgrade-notes.html): bỏ implicit default, thay đổi builder và `getConversationId`.
-- [Spring AI 1.1 — Upgrade Notes](https://docs.spring.io/spring-ai/reference/1.1/upgrade-notes.html): thay đổi ID bắt buộc từ 1.1.6.
-- [Spring AI 2.0 — Upgrade Notes](https://docs.spring.io/spring-ai/reference/2.0/upgrade-notes.html): thay đổi từ 2.0.0-M6 và cách đặt `ChatMemory.CONVERSATION_ID`.
-- [Spring AI — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): API `ChatMemory` và yêu cầu truyền ID cho Memory Advisor.
-- [Spring AI source — MessageWindowChatMemory](https://github.com/spring-projects/spring-ai/blob/main/spring-ai-model/src/main/java/org/springframework/ai/chat/memory/MessageWindowChatMemory.java): kiểm tra `Assert.hasText` trong `add`, `get` và `clear`.
-- [Spring AI 2.1 — Session ChatClient Integration](https://docs.spring.io/spring-ai/reference/api/session/chat-client.html): `SessionAdvisors.session(id)`, khóa context và `IllegalStateException` khi thiếu session ID.
-- [Spring AI 2.1 — Upgrading](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/upgrading/spring-ai-2-1.html): deprecated Chat Memory và khóa `MemoryAdvisor.CONVERSATION_ID`.
+- [Spring Security Advisory — CVE-2026-41712](https://spring.io/security/cve-2026-41712/): affected versions, default conversation ID risk, and patches 1.0.7/1.1.6.
+- [Spring AI 1.0 — Upgrade Notes](https://docs.spring.io/spring-ai/reference/1.0/upgrade-notes.html): removal of implicit defaults, builder changes, and `getConversationId`.
+- [Spring AI 1.1 — Upgrade Notes](https://docs.spring.io/spring-ai/reference/1.1/upgrade-notes.html): mandatory ID changes starting in 1.1.6.
+- [Spring AI 2.0 — Upgrade Notes](https://docs.spring.io/spring-ai/reference/2.0/upgrade-notes.html): changes from 2.0.0-M6 and setting `ChatMemory.CONVERSATION_ID`.
+- [Spring AI — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): `ChatMemory` API and Memory Advisor ID requirements.
+- [Spring AI source — MessageWindowChatMemory](https://github.com/spring-projects/spring-ai/blob/main/spring-ai-model/src/main/java/org/springframework/ai/chat/memory/MessageWindowChatMemory.java): `Assert.hasText` checks in `add`, `get`, and `clear`.
+- [Spring AI 2.1 — Session ChatClient Integration](https://docs.spring.io/spring-ai/reference/api/session/chat-client.html): `SessionAdvisors.session(id)`, context keys, and `IllegalStateException` on missing session ID.
+- [Spring AI 2.1 — Upgrading](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/upgrading/spring-ai-2-1.html): deprecated Chat Memory APIs and the `MemoryAdvisor.CONVERSATION_ID` key.

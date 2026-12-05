@@ -1,72 +1,72 @@
-# Fail-fast và retry khi không đọc được nguồn
+# Fail-Fast and Retry When a Source Cannot Be Read
 
-## Mục tiêu và phạm vi
+## Objectives and Scope
 
-Trong chương **Nạp Config Data** của module **SPRING_CLOUD_KUBERNETES**, ứng dụng Spring có thể lấy cấu hình từ ConfigMap hoặc Secret trong quá trình khởi động. Nếu Kubernetes API chưa truy cập được, ServiceAccount thiếu quyền hoặc nguồn cấu hình sai tên, ứng dụng cần có hành vi rõ ràng: tiếp tục với cấu hình thay thế đã được chấp nhận, hay dừng sau một số lần thử hữu hạn.
+In the **Config Data Loading** chapter of the **SPRING_CLOUD_KUBERNETES** module, a Spring application can retrieve configuration from a ConfigMap or Secret during startup. If the Kubernetes API is not yet reachable, the ServiceAccount lacks permissions, or the configuration source name is wrong, the application needs deterministic behavior: either continue with approved fallback configuration, or stop after a bounded number of attempts.
 
-Bài này giúp bạn:
+This lesson helps you:
 
-- Phân biệt lỗi đọc nguồn với lỗi thiếu hoặc sai giá trị cấu hình.
-- Cấu hình fail-fast và retry cho từng loại nguồn Kubernetes.
-- Ước lượng thời gian chờ, phối hợp với probe và cơ chế khởi động lại container.
-- Kiểm chứng hành vi bằng log của đúng tiến trình, trạng thái Pod và các tình huống lỗi có kiểm soát.
+- Distinguish source-reading errors from missing or invalid configuration values.
+- Configure fail-fast and retry per Kubernetes source type.
+- Estimate wait durations and coordinate with probes and container restart mechanisms.
+- Verify behavior using logs from the exact process, Pod state, and controlled failure scenarios.
 
-Phép thử chỉ cần tính năng nạp cấu hình và quyền RBAC tương ứng. DiscoveryClient, Spring Cloud LoadBalancer và Configuration Watcher phục vụ các nhu cầu khác trong module; không cần bật chúng để chữa lỗi nạp Config Data lúc khởi động.
+The test requires only configuration loading features and corresponding RBAC permissions. DiscoveryClient, Spring Cloud LoadBalancer, and Configuration Watcher serve other needs in the module; do not enable them to fix startup Config Data loading failures.
 
-## 1. Bốn cơ chế giải quyết bốn câu hỏi khác nhau
+## 1. Four Mechanisms Solve Four Different Questions
 
-| Cơ chế | Câu hỏi được giải quyết | Giới hạn cần nhớ |
+| Mechanism | Question solved | Limit to remember |
 | --- | --- | --- |
-| Fail-fast của nguồn Kubernetes | Khi thao tác đọc nguồn phát sinh lỗi, ứng dụng có dừng khởi động không? | Không tự kiểm tra mọi khóa nghiệp vụ bắt buộc |
-| Retry của nguồn Kubernetes | Có gọi lại thao tác đọc đã thất bại trong tiến trình hiện tại không? | Không tự sửa namespace, RBAC hay dữ liệu sai |
-| `optional:` trong Config Data | Có được bỏ qua tình huống location/resource được coi là không tồn tại không? | Không phải chỉ thị bỏ qua mọi exception |
-| Validation cấu hình ứng dụng | Giá trị cuối cùng có đủ và hợp lệ để ứng dụng làm việc không? | Lỗi validation sau khi nạp không tự được retry bởi bộ nạp nguồn |
+| Kubernetes source fail-fast | When reading the source raises an error, does the app halt startup? | Does not automatically check every required business key |
+| Kubernetes source retry | Should a failed read operation be retried within the current process? | Does not fix namespace, RBAC, or bad data on its own |
+| `optional:` in Config Data | Should a location/resource treated as nonexistent be skipped? | Not a directive to ignore all exceptions |
+| Application configuration validation | Are the final values complete and valid for the app to operate? | Post-load validation errors are not automatically retried by the source loader |
 
-**Fail-fast có thể đi cùng retry.** Khi retry được bật đúng điều kiện, lỗi đọc được thử lại trong giới hạn đã chọn; nếu vẫn thất bại thì quá trình khởi động kết thúc bằng lỗi. Vì vậy, fail-fast không nhất thiết có nghĩa là thoát ngay sau yêu cầu HTTP đầu tiên.
+**Fail-fast can pair with retry.** When retry is properly enabled, read failures are retried within the chosen budget; if they still fail, startup terminates with an error. Thus, fail-fast does not necessarily mean exiting immediately after the very first HTTP request.
 
-Luồng quyết định cho một nguồn bắt buộc:
+Decision flow for a required source:
 
 ~~~mermaid
 flowchart TD
-    A[Bắt đầu nạp nguồn] --> B{Đọc thành công?}
-    B -->|Có| C[Bind và kiểm tra giá trị cấu hình]
-    C --> D{Dữ liệu hợp lệ?}
-    D -->|Có| E[Tiếp tục khởi động]
-    D -->|Không| F[Dừng với lỗi validation]
-    B -->|Không| G{Fail-fast có hiệu lực?}
-    G -->|Không| H[Tiếp tục theo xử lý lỗi của bộ nạp]
+    A[Start loading source] --> B{Read succeeded?}
+    B -->|Yes| C[Bind and validate configuration values]
+    C --> D{Data valid?}
+    D -->|Yes| E[Continue startup]
+    D -->|No| F[Fail with validation error]
+    B -->|No| G{Fail-fast active?}
+    G -->|No| H[Continue per loader error handling]
     H --> C
-    G -->|Có| I{Retry hoạt động và còn lượt?}
-    I -->|Có| J[Chờ backoff]
+    G -->|Yes| I{Retry active and attempts left?}
+    I -->|Yes| J[Wait backoff]
     J --> A
-    I -->|Không| K[Dừng với lỗi đọc nguồn]
+    I -->|No| K[Fail with source read error]
 ~~~
 
-Sơ đồ thể hiện chính sách của bài, không khẳng định mọi lỗi hoặc mọi nguồn thiếu đều được chuyển thành cùng một loại exception.
+The diagram depicts this lesson's policy, not an assertion that every error or every missing source maps to the exact same exception type.
 
-## 2. Phân loại lỗi trước khi chọn chính sách
+## 2. Classify Errors Before Choosing a Policy
 
-| Dấu hiệu | Khả năng hồi phục chỉ bằng chờ và thử lại | Việc cần làm |
+| Symptom | Recoverable solely by waiting and retrying? | Action needed |
 | --- | --- | --- |
-| Timeout, kết nối bị ngắt trong thời gian ngắn | Có thể | Retry hữu hạn, đồng thời kiểm tra mạng và timeout của client |
-| API trả lỗi máy chủ hoặc quá tải | Có thể | Backoff và giới hạn tổng thời gian; xem tình trạng control plane |
-| HTTP 401 | Thường cần sửa xác thực | Kiểm tra token, cấu hình client và cơ chế cấp thông tin xác thực |
-| HTTP 403 / Forbidden | Thường cần sửa phân quyền | Kiểm tra ServiceAccount, namespace, Role và RoleBinding |
-| Không tìm thấy ConfigMap/Secret dự kiến | Thường cần sửa tên hoặc thứ tự triển khai | Xác nhận nguồn tồn tại; kiểm tra cách implementation xử lý nguồn vắng mặt |
-| YAML sai, giá trị không chuyển được kiểu | Thường cần sửa dữ liệu | Sửa nội dung và triển khai lại cấu hình đúng |
-| Đọc được nguồn nhưng thiếu khóa bắt buộc | Cần bổ sung hoặc sửa nguồn | Dùng validation để ngăn ứng dụng chạy với dữ liệu thiếu |
+| Timeout, brief connection drop | Possibly | Bounded retry, while checking network and client timeouts |
+| API returns server error or overload | Possibly | Backoff and total time cap; inspect control plane health |
+| HTTP 401 | Usually requires fixing authentication | Check token, client config, and credential provisioning |
+| HTTP 403 / Forbidden | Usually requires fixing authorization | Check ServiceAccount, namespace, Role, and RoleBinding |
+| Expected ConfigMap/Secret not found | Usually requires fixing name or deployment order | Confirm source exists; check how the implementation handles absent sources |
+| Malformed YAML, value fails type conversion | Usually requires fixing data | Fix contents and redeploy valid configuration |
+| Source readable, but required key missing | Requires adding or fixing source | Use validation to block running with incomplete data |
 
-Một lỗi thường xuyên có thể trở thành tạm thời nếu hệ thống bên ngoài được sửa trong lúc ứng dụng đang thử lại. Tuy nhiên, cấu hình retry không bảo đảm bộ nạp tự phân biệt và chỉ retry các lỗi tạm thời. Có thể thấy 403 bị lặp lại đến hết ngân sách; điều đó không làm RoleBinding tự xuất hiện.
+A persistent error can become transient if an external system is fixed while the application is retrying. However, configuring retry does not guarantee the loader classifies errors and retries only transient ones. You may see 403 repeated until the budget runs out; that will not make a RoleBinding appear on its own.
 
-Đối với cấu hình quan trọng như thông tin kết nối hoặc giới hạn xử lý nghiệp vụ, nên chọn chính sách dừng rõ ràng khi không thể có dữ liệu hợp lệ. Chỉ tiếp tục khi dữ liệu thay thế đã được xác định, kiểm tra và chấp nhận cho đúng môi trường.
+For critical configuration such as connection details or business processing limits, choose an explicit fail-stop policy when valid data cannot be obtained. Continue only when fallback data has been defined, verified, and approved for that specific environment.
 
-## 3. Đặt chính sách ở nơi có thể đọc trước nguồn từ xa
+## 3. Place Policy Settings Where They Can Be Read Before Remote Sources
 
-Các thiết lập để tìm nguồn, xử lý lỗi và retry phải có sẵn trước khi đọc nguồn đó. Đặt chúng trong cấu hình đóng gói cùng ứng dụng, biến môi trường của container hoặc tham số khởi động phù hợp.
+Settings for locating sources, error handling, and retry must be available before reading that source. Put them in configuration packaged with the application, container environment variables, or appropriate startup arguments.
 
-Không đặt duy nhất `fail-fast`, số lần retry hay namespace trong chính ConfigMap đang không đọc được. Khi lỗi xảy ra trước lúc nạp nội dung, các giá trị nằm trong nguồn ấy chưa thể điều khiển thao tác đang thất bại.
+Do not place `fail-fast`, retry counts, or namespace exclusively inside the unreadable ConfigMap itself. When an error happens before loading contents, values inside that source cannot govern the failing operation.
 
-Bài dùng Config Data import:
+This lesson uses Config Data import:
 
 ~~~yaml
 spring:
@@ -74,17 +74,17 @@ spring:
     import: "kubernetes:"
 ~~~
 
-Không bật thêm legacy bootstrap cho cùng cơ chế nạp. Tài liệu Spring Cloud Kubernetes quy định chọn Config Data hoặc bootstrap, không dùng cả hai cách đồng thời. Xem [Kubernetes PropertySource implementations — 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config.html).
+Do not additionally enable legacy bootstrap for the same loading path. Spring Cloud Kubernetes documentation specifies choosing Config Data or bootstrap, never both simultaneously. See [Kubernetes PropertySource implementations — 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config.html).
 
-Đây cũng là lý do một phương thức nghiệp vụ gắn `@Retryable`, một `ApplicationRunner` hoặc vòng lặp trong controller không sửa được lỗi Config Data xảy ra trước khi application context được tạo xong.
+This is also why a business method annotated with `@Retryable`, an `ApplicationRunner`, or a loop inside a controller cannot fix a Config Data error that occurs before the application context finishes building.
 
-## 4. Cấu hình minh họa cho ConfigMap
+## 4. Illustrative Configuration for ConfigMap
 
-### 4.1. Phạm vi phiên bản và dependency
+### 4.1. Version Scope and Dependencies
 
-Phần dependency dưới đây minh họa theo **Spring Cloud Kubernetes 3.3.x**, dùng Fabric8. Sử dụng BOM Spring Cloud tương thích với Spring Boot của ứng dụng; không tự gán phiên bản độc lập cho từng thư viện. Nếu dự án dùng nhánh khác, đối chiếu tài liệu của chính nhánh đó, nhất là dependency hỗ trợ retry/AOP.
+The dependency snippet below illustrates **Spring Cloud Kubernetes 3.3.x** using Fabric8. Use the Spring Cloud BOM compatible with your application's Spring Boot version; do not assign independent versions to individual libraries manually. If your project uses another branch, cross-check that branch's documentation, especially retry/AOP dependencies.
 
-Trong dự án Spring Boot web thực hành, các dependency cần thiết cho ví dụ gồm:
+In a hands-on Spring Boot web project, the dependencies needed for the example include:
 
 ~~~xml
 <dependency>
@@ -113,11 +113,11 @@ Trong dự án Spring Boot web thực hành, các dependency cần thiết cho v
 </dependency>
 ~~~
 
-Với nhánh được minh họa, tài liệu yêu cầu bật fail-fast và có các dependency retry/AOP để sử dụng retry. Chỉ khai báo `retry.enabled=true` không đủ nếu thiếu thành phần cần thiết. Xem [ConfigMap PropertySource — fail-fast và retry, phiên bản 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/configmap-propertysource.html).
+For the illustrated branch, documentation requires enabling fail-fast and having retry/AOP dependencies to use retry. Declaring `retry.enabled=true` alone is insufficient if required components are missing. See [ConfigMap PropertySource — fail-fast and retry, version 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/configmap-propertysource.html).
 
-### 4.2. Cấu hình local của ứng dụng
+### 4.2. Application Local Configuration
 
-Ứng dụng có tên `config-demo`, chạy trong namespace lab `config-lab`:
+The application is named `config-demo`, running in the lab namespace `config-lab`:
 
 ~~~yaml
 spring:
@@ -161,11 +161,11 @@ logging:
     org.springframework.retry.support.RetryTemplate: DEBUG
 ~~~
 
-Chỉ một ConfigMap được chỉ định để lượt thử dễ giải thích. Secrets bị tắt trong lượt thử này; một lỗi từ nguồn khác sẽ không làm lẫn kết quả. Không bật Configuration Watcher hoặc cơ chế reload.
+Only one ConfigMap is specified so the test run is easy to trace. Secrets are disabled in this run so errors from another source do not muddy results. Neither Configuration Watcher nor a reload mechanism is enabled.
 
-Trong môi trường thực tế, chỉ giữ mức log chi tiết trong thời gian cần điều tra. Không ghi toàn bộ Environment hoặc nội dung Secret để chứng minh việc nạp nguồn.
+In production environments, keep verbose logging enabled only during active investigation. Never log the entire Environment or Secret contents to prove source loading.
 
-### 4.3. ConfigMap chứa dữ liệu nghiệp vụ
+### 4.3. ConfigMap Containing Business Data
 
 ~~~yaml
 apiVersion: v1
@@ -178,11 +178,11 @@ data:
   catalog.timeout-ms: "1500"
 ~~~
 
-ConfigMap này chứa giá trị ứng dụng sử dụng. Các thiết lập điều khiển việc đọc vẫn nằm ở cấu hình local của ứng dụng.
+This ConfigMap holds values used by the application. Settings controlling how it is read remain in the application's local configuration.
 
-## 5. Kiểm tra dữ liệu sau khi nạp
+## 5. Validate Data After Loading
 
-Trong dự án Java 17 trở lên dùng Jakarta Validation, khai báo cấu hình có kiểm tra ràng buộc:
+In a Java 17+ project using Jakarta Validation, declare validated configuration:
 
 ~~~java
 package example.configdemo;
@@ -201,7 +201,7 @@ public record CatalogProperties(
 }
 ~~~
 
-Đăng ký kiểu cấu hình và thêm một dấu mốc sau khi bind thành công:
+Register the configuration type and add a marker after successful binding:
 
 ~~~java
 package example.configdemo;
@@ -233,88 +233,88 @@ public class ConfigDemoApplication {
 }
 ~~~
 
-Trong ví dụ, thiếu `catalog.region` hoặc timeout ngoài khoảng sẽ làm việc tạo bean cấu hình thất bại. Không thêm giá trị mặc định cho hai khóa này trong lượt thử, vì giá trị mặc định có thể che tình huống nguồn chưa cung cấp dữ liệu.
+In the example, missing `catalog.region` or an out-of-range timeout causes configuration bean creation to fail. Do not add defaults for these two keys during the test, because defaults could mask a case where the source did not supply data.
 
-Dấu mốc `CONFIG_BOUND` cho thấy bean đã được bind và vượt qua các ràng buộc trên; nó không thay thế trạng thái Ready của toàn ứng dụng, cũng không chứng minh nguồn duy nhất của giá trị là ConfigMap. Biến môi trường hoặc tham số có độ ưu tiên cao hơn có thể cung cấp cùng khóa. Trước khi thử lỗi nguồn, kiểm tra rằng không có các override như `CATALOG_REGION` hoặc `CATALOG_TIMEOUTMS`.
+The `CONFIG_BOUND` marker shows the bean bound and passed the constraints above; it does not substitute for application-wide Ready status, nor does it prove the sole source of the values was the ConfigMap. Higher-precedence environment variables or arguments could supply the same keys. Before testing source failures, verify there are no overrides such as `CATALOG_REGION` or `CATALOG_TIMEOUTMS`.
 
-Các ràng buộc được kiểm tra trên **giá trị cuối cùng**. Nếu nghiệp vụ yêu cầu chứng minh nguồn gốc hoặc phiên bản cấu hình, cần thêm cơ chế xác nhận tương ứng; validation giá trị không tự xác minh nguồn gốc. Quy tắc binding và thứ tự nguồn được trình bày trong [Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html).
+Constraints are checked on the **final values**. If business requirements demand proving provenance or configuration version, add a corresponding verification mechanism; value validation does not verify provenance on its own. Binding rules and source ordering are covered in [Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html).
 
-## 6. Retry thực sự chờ bao lâu?
+## 6. How Long Does Retry Actually Wait?
 
-### 6.1. Đọc đúng các tham số
+### 6.1. Reading the Parameters Correctly
 
-| Tham số dưới `spring.cloud.kubernetes.config.retry` | Giá trị minh họa | Ý nghĩa trong lượt thử |
+| Parameter under `spring.cloud.kubernetes.config.retry` | Illustrative value | Meaning in the test run |
 | --- | ---: | --- |
-| `enabled` | `true` | Cho phép retry nếu các điều kiện kích hoạt khác thỏa mãn |
-| `max-attempts` | `4` | Tối đa bốn lần thực hiện, gồm lần đầu và tối đa ba lần thử lại |
-| `initial-interval` | `1000` | Khoảng chờ ban đầu, đơn vị mili giây |
-| `multiplier` | `2.0` | Tăng khoảng chờ theo hệ số hai |
-| `max-interval` | `4000` | Giới hạn khoảng chờ của mỗi bước backoff, đơn vị mili giây |
+| `enabled` | `true` | Allows retry when other activation conditions are met |
+| `max-attempts` | `4` | Up to four executions total, including the initial attempt and up to three retries |
+| `initial-interval` | `1000` | Initial wait interval, in milliseconds |
+| `multiplier` | `2.0` | Multiplies the wait interval by a factor of two |
+| `max-interval` | `4000` | Maximum wait cap per backoff step, in milliseconds |
 
-Với chính sách minh họa và các lần đọc đều lỗi:
-
-~~~text
-Lần 1 thất bại -> chờ 1 giây
-Lần 2 thất bại -> chờ 2 giây
-Lần 3 thất bại -> chờ 4 giây
-Lần 4 thất bại -> hết lượt, truyền lỗi lên
-
-Tổng backoff = 1 + 2 + 4 = 7 giây
-~~~
-
-Không có khoảng ngủ retry sau lần cuối cùng. Thời gian mỗi lần gọi không nằm trong bảy giây trên.
-
-Ở cơ chế Config Data của nhánh minh họa, retry bao quanh thao tác locator, không phải lời hứa rằng một attempt luôn tương ứng đúng một HTTP request đến API. Nếu có nhiều nguồn, profile hoặc retry của HTTP client bên dưới, số API request và số dòng log có thể khác số attempt. Cách bọc retry thể hiện trong [ConfigDataRetryableConfigMapPropertySourceLocator — mã nguồn chính thức](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/3.3.x/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/config/ConfigDataRetryableConfigMapPropertySourceLocator.java).
-
-### 6.2. Tính một ngân sách khởi động
-
-Có thể ước lượng cho một chuỗi thao tác đơn giản:
+With the illustrative policy when every read fails:
 
 ~~~text
-Tổng thời gian ≈ tổng thời gian các attempt
-              + tổng backoff
-              + thời gian khởi tạo ứng dụng còn lại
+Attempt 1 fails -> wait 1 second
+Attempt 2 fails -> wait 2 seconds
+Attempt 3 fails -> wait 4 seconds
+Attempt 4 fails -> attempts exhausted, propagate error
+
+Total backoff = 1 + 2 + 4 = 7 seconds
 ~~~
 
-Ví dụ giả định mỗi attempt hoàn tất trong tối đa hai giây, có bốn attempt, tổng backoff bảy giây và phần khởi tạo còn lại mất năm giây:
+There is no retry sleep after the final attempt. The duration of each call itself is not included in those seven seconds.
+
+In the illustrated branch's Config Data mechanism, retry wraps the locator operation, not a promise that one attempt always maps to exactly one HTTP request to the API. If there are multiple sources, profiles, or underlying HTTP client retries, the number of API requests and log lines can differ from the attempt count. How retry wraps the locator is shown in [ConfigDataRetryableConfigMapPropertySourceLocator — official source](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/3.3.x/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/config/ConfigDataRetryableConfigMapPropertySourceLocator.java).
+
+### 6.2. Calculate a Startup Budget
+
+You can estimate for a simple sequence of operations:
 
 ~~~text
-4 × 2 + 7 + 5 = 20 giây
+Total time ≈ sum of attempt durations
+              + total backoff
+              + remaining application initialization time
 ~~~
 
-Đây là phép tính minh họa với giả định đã nêu, không phải thời hạn cứng do `max-attempts` bảo đảm. Phải giới hạn connect/read timeout của đúng Kubernetes client đang dùng. Một attempt chứa nhiều API request, timeout không được giới hạn hoặc retry lồng nhau có thể làm tổng thời gian dài hơn nhiều.
+For example, assuming each attempt finishes in at most two seconds, with four attempts, seven seconds total backoff, and five seconds for remaining initialization:
 
-Với nhiều ConfigMap và Secret, hãy đo toàn bộ tiến trình khởi động thay vì nhân một công thức cố định rồi coi đó là kết quả chính xác. Cần dành dư địa cho máy chậm, kết nối TLS và tải control plane.
+~~~text
+4 × 2 + 7 + 5 = 20 seconds
+~~~
 
-## 7. Phân biệt `optional:`, nguồn vắng mặt và lỗi đọc
+This is an illustrative calculation under the stated assumptions, not a hard deadline guaranteed by `max-attempts`. You must bound connect/read timeouts of the exact Kubernetes client in use. An attempt making multiple API requests, unbounded timeouts, or nested retries can make total time much longer.
 
-Một ví dụ Config Data ở cấp Spring Boot:
+With multiple ConfigMaps and Secrets, measure the entire startup process instead of multiplying a fixed formula and treating it as exact. Leave headroom for slow nodes, TLS handshakes, and control plane load.
+
+## 7. Distinguish `optional:`, Absent Sources, and Read Errors
+
+A Spring Boot-level Config Data example:
 
 ~~~properties
 spring.config.import=optional:file:/etc/app/extra.properties
 ~~~
 
-Tiền tố `optional:` cho phép bỏ qua việc location được coi là không tồn tại. Nó không có nghĩa là chấp nhận YAML hỏng, lỗi validation hay mọi lỗi mạng/xác thực. Quy tắc chung nằm ở phần Optional Locations của [Spring Boot Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html).
+The `optional:` prefix permits ignoring a location considered nonexistent. It does not mean accepting broken YAML, validation errors, or arbitrary network/auth errors. General rules are in Optional Locations of [Spring Boot Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html).
 
-Tương tự, không lấy:
+Likewise, do not treat:
 
 ~~~properties
 spring.config.import=optional:kubernetes:
 ~~~
 
-làm cách thay thế việc cấu hình `spring.cloud.kubernetes.config.fail-fast` hoặc `spring.cloud.kubernetes.secrets.fail-fast`. Tác dụng còn phụ thuộc exception mà implementation Kubernetes chuyển lên cho Config Data. Đặc biệt, exception Kubernetes API 403 không tự biến thành lỗi location-not-found chỉ vì thêm `optional:`.
+as a substitute for configuring `spring.cloud.kubernetes.config.fail-fast` or `spring.cloud.kubernetes.secrets.fail-fast`. Its effect also depends on what exception the Kubernetes implementation propagates up to Config Data. Specifically, a Kubernetes API 403 exception does not become a location-not-found error merely by adding `optional:`.
 
-Chiều ngược lại cũng cần chú ý: `spring.config.import=kubernetes:` không có `optional:` **chưa tự bảo đảm mọi ConfigMap có tên dự kiến đều tồn tại và mọi khóa đều được cấp**. Bộ nạp có thể đọc API thành công nhưng nhận một tập dữ liệu không chứa nguồn mong muốn. Ví dụ implementation Fabric8 của nhánh 3.3 có đường xử lý dữ liệu rỗng khi không có ConfigMap phù hợp; đó khác với một API request phát sinh lỗi. Xem [Fabric8ConfigUtils — mã nguồn chính thức](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/3.3.x/spring-cloud-kubernetes-fabric8-config/src/main/java/org/springframework/cloud/kubernetes/fabric8/config/Fabric8ConfigUtils.java).
+The converse also requires care: `spring.config.import=kubernetes:` without `optional:` **does not automatically guarantee every expected named ConfigMap exists and every key is supplied**. The loader may read the API successfully yet receive a dataset lacking the intended source. For example, the Fabric8 implementation in the 3.3 branch has a path producing empty data when no matching ConfigMap exists; that differs from an API request raising an error. See [Fabric8ConfigUtils — official source](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/3.3.x/spring-cloud-kubernetes-fabric8-config/src/main/java/org/springframework/cloud/kubernetes/fabric8/config/Fabric8ConfigUtils.java).
 
-Hệ quả đối với phép thử:
+Consequences for testing:
 
-- Dùng lỗi đọc thực sự, chẳng hạn 403 có kiểm soát trong lab, để kiểm chứng fail-fast và retry của bộ nạp.
-- Dùng nguồn thiếu khóa hoặc dữ liệu sai để kiểm chứng validation riêng.
-- Nếu việc không tìm thấy nguồn không phát sinh lỗi ở bộ nạp, retry của bộ nạp không tự chờ đến lúc khóa nghiệp vụ xuất hiện.
+- Use an actual read error, such as a controlled 403 in the lab, to verify loader fail-fast and retry.
+- Use a source missing keys or containing invalid data to verify validation separately.
+- If failing to find a source does not raise a loader error, loader retry will not wait around until the business key appears.
 
-## 8. Secret có chính sách và đường nạp riêng
+## 8. Secrets Have Their Own Policy and Loading Path
 
-Nếu ứng dụng thực sự đọc Secret qua Kubernetes API, cần bật đường đọc đó và cấu hình namespace, tên nguồn, quyền phù hợp. Một mẫu riêng cho Secret:
+If the application genuinely reads Secrets via the Kubernetes API, enable that reading path and configure the matching namespace, source name, and permissions. A separate template for Secrets:
 
 ~~~yaml
 spring:
@@ -334,17 +334,17 @@ spring:
           max-interval: 4000
 ~~~
 
-`config.fail-fast` và `config.retry.*` không tự đặt chính sách cho Secret. Nếu cần cả hai nguồn, khai báo chính sách cho cả `config` và `secrets`. Với nhánh minh họa, đường Secret API không bật mặc định; bật fail-fast nhưng để đường API tắt không tạo ra phép thử đọc Secret qua API. Xem [Secrets PropertySource — 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/secrets-propertysource.html).
+`config.fail-fast` and `config.retry.*` do not automatically set policies for Secrets. If both sources are needed, declare policies for both `config` and `secrets`. In the illustrated branch, the Secret API path is disabled by default; setting fail-fast while leaving the API path disabled does not test reading Secrets via the API. See [Secrets PropertySource — 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/secrets-propertysource.html).
 
-Nếu Secret được mount thành file rồi ứng dụng dùng `configtree:`, hãy kiểm tra hành vi của Config Data filesystem, quyền đọc file và việc mount volume. Nếu Kubernetes chưa khởi động được container vì thiếu nguồn mount hoặc tham chiếu environment bắt buộc, Spring chưa chạy để thực hiện retry. Các thuộc tính retry Kubernetes ở trên không điều khiển mọi đường nạp Secret vào Pod.
+If a Secret is mounted as files and the application uses `configtree:`, check filesystem Config Data behavior, file read permissions, and volume mounting. If Kubernetes cannot start the container due to a missing mount source or required environment reference, Spring has not started yet to execute retries. The Kubernetes retry properties above do not govern every way a Secret enters a Pod.
 
-Trong bài thực hành chính, giữ `secrets.enabled=false`; không tạo Secret thật chỉ để kiểm chứng retry và không in giá trị nhạy cảm vào log.
+In the main exercise, keep `secrets.enabled=false`; do not create real Secrets just to test retry, and do not print sensitive values to logs.
 
-## 9. RBAC và probe cho môi trường lab
+## 9. RBAC and Probes for the Lab Environment
 
-### 9.1. Một danh tính đọc được và một danh tính bị từ chối
+### 9.1. One Permitted Identity and One Denied Identity
 
-Giả sử namespace `config-lab` đã được tạo riêng cho thực hành. Các tài nguyên RBAC minh họa:
+Assume the `config-lab` namespace has been created specifically for practice. Illustrative RBAC resources:
 
 ~~~yaml
 apiVersion: v1
@@ -384,24 +384,24 @@ roleRef:
   name: config-reader
 ~~~
 
-Deployment `config-demo` cần chạy image chứa mã và cấu hình ở trên, dùng `serviceAccountName: config-demo`, có nhãn `app=config-demo` và cho phép client xác thực đến Kubernetes API.
+The `config-demo` Deployment must run an image containing the code and configuration above, use `serviceAccountName: config-demo`, carry label `app=config-demo`, and allow the client to authenticate to the Kubernetes API.
 
-Role chỉ đọc ConfigMap trong namespace lab. Đường đọc của Fabric8 3.3 có thể list ConfigMap trong namespace rồi lọc theo tên; chỉ cấp `get` cho một tên chưa chắc đủ. Ở phiên bản khác, đối chiếu thao tác API thực tế trước khi quyết định quyền. Không thêm quyền Secret hoặc quyền quản trị cluster để vượt qua một lỗi ConfigMap.
+The Role grants read access only to ConfigMaps in the lab namespace. The Fabric8 3.3 read path can list ConfigMaps in the namespace and filter by name; granting only `get` for a single name is not guaranteed to suffice. On other versions, check the actual API calls before finalizing permissions. Do not add Secret permissions or cluster-admin permissions to work around a ConfigMap error.
 
-ServiceAccount `config-denied` chỉ được dùng để tạo lỗi trong lượt thử. Không giả định rằng tên này luôn không có quyền: xác minh nó không được cấp quyền gián tiếp bởi RoleBinding hoặc ClusterRoleBinding khác.
+The `config-denied` ServiceAccount exists only to produce an error in the test run. Do not assume that name always lacks permissions: verify it is not indirectly granted permissions by another RoleBinding or ClusterRoleBinding.
 
-Nếu tài khoản vận hành được phép impersonation, kiểm tra:
+If the operator account has impersonation permission, test:
 
 ~~~powershell
 kubectl auth can-i list configmaps -n config-lab --as=system:serviceaccount:config-lab:config-demo
 kubectl auth can-i list configmaps -n config-lab --as=system:serviceaccount:config-lab:config-denied
 ~~~
 
-Kỳ vọng lần lượt là `yes` và `no`. Nếu lệnh bị từ chối impersonation, cần người có quyền phù hợp kiểm tra; đó chưa phải bằng chứng về quyền của ứng dụng.
+Expected results are `yes` and `no`, respectively. If the command denies impersonation, have an authorized administrator check; that denial is not yet proof of the application's permissions.
 
-### 9.2. Cho phép thời gian khởi động nhưng không nhận tải sớm
+### 9.2. Allow Startup Time Without Serving Traffic Early
 
-Phần probe có thể ghép vào container web thực hành:
+The probe section to merge into the practice web container:
 
 ~~~yaml
 ports:
@@ -425,19 +425,19 @@ livenessProbe:
   periodSeconds: 10
 ~~~
 
-Đây là fragment của container, không phải Deployment đầy đủ. Với thiết lập minh họa, startup probe dành khoảng 120 giây theo chu kỳ kiểm tra; hãy chọn ngân sách dựa trên thời gian khởi động đo được.
+This is a container fragment, not a full Deployment. With the illustrative settings, the startup probe allows roughly 120 seconds across its check cycle; choose your budget based on measured startup time.
 
-Startup probe bảo vệ khoảng khởi động trước khi liveness/readiness bắt đầu kiểm tra theo cơ chế probe. Readiness điều khiển việc Pod đủ điều kiện nhận lưu lượng qua Service; liveness có thể dẫn đến khởi động lại container. Xem [Configure Liveness, Readiness and Startup Probes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/).
+The startup probe protects the startup window before liveness/readiness begin checking on their schedules. Readiness governs whether the Pod is eligible to receive traffic through a Service; liveness can trigger container restarts. See [Configure Liveness, Readiness and Startup Probes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/).
 
-Startup probe không giữ tiến trình sống nếu chính ứng dụng thoát do fail-fast. Sau khi ứng dụng đã có cấu hình hợp lệ, cũng không nên tự làm liveness phụ thuộc việc Kubernetes API luôn truy cập được chỉ để đọc lại cấu hình không cần thiết.
+A startup probe does not keep a process alive if the application itself exits due to fail-fast. Once the application has valid configuration, do not make liveness depend on continuous Kubernetes API reachability just to re-read configuration unnecessarily.
 
-## 10. Kiểm chứng bằng các lượt thử có kiểm soát
+## 10. Verify with Controlled Test Runs
 
-Các thao tác dưới đây dành cho namespace lab và Deployment mẫu đã triển khai. Chúng không phải hướng dẫn làm gián đoạn control plane. Giữ một replica để dễ theo dõi và phục hồi các override giữa các lượt thử.
+The operations below target the lab namespace and deployed sample Deployment. They are not instructions to disrupt the control plane. Keep one replica for easy observation and revert overrides between test runs.
 
-### Lượt A — Đọc thành công
+### Run A — Successful Read
 
-Chạy với ServiceAccount `config-demo`, ConfigMap hợp lệ và cấu hình retry ban đầu. Kiểm tra:
+Run with ServiceAccount `config-demo`, a valid ConfigMap, and the initial retry configuration. Inspect:
 
 ~~~powershell
 kubectl -n config-lab rollout status deployment/config-demo
@@ -445,88 +445,88 @@ kubectl -n config-lab get pods -l app=config-demo
 kubectl -n config-lab logs deployment/config-demo --timestamps --tail=200
 ~~~
 
-Kỳ vọng có `CONFIG_BOUND region=ap-southeast timeoutMs=1500`, ứng dụng khởi động và Pod Ready. Không cần thấy retry khi thao tác đọc đã thành công.
+Expect `CONFIG_BOUND region=ap-southeast timeoutMs=1500`, application startup completion, and a Ready Pod. No retries should appear when reading succeeds.
 
-### Lượt B — Lỗi đọc, fail-fast bật, retry tắt
+### Run B — Read Error, Fail-Fast Enabled, Retry Disabled
 
-Giữ `fail-fast=true`, tắt retry bằng override và đổi ServiceAccount:
+Keep `fail-fast=true`, disable retry via override, and switch the ServiceAccount:
 
 ~~~powershell
 kubectl -n config-lab set env deployment/config-demo SPRING_CLOUD_KUBERNETES_CONFIG_RETRY_ENABLED=false
 kubectl -n config-lab set serviceaccount deployment/config-demo config-denied
 ~~~
 
-Hai lệnh làm thay đổi Pod template; chỉ bắt đầu thu thập kết quả sau khi xác định Pod mới thuộc cấu hình cuối cùng. Kỳ vọng lỗi Forbidden từ việc đọc ConfigMap, không có `CONFIG_BOUND` trong lần khởi động lỗi và không hoàn tất khởi động ứng dụng.
+Both commands mutate the Pod template; start collecting results only after confirming the new Pod reflects the final configuration. Expect a Forbidden error from reading the ConfigMap, no `CONFIG_BOUND` in the failed startup, and startup failing to complete.
 
-Không dùng thời gian rất ngắn hay đúng một dòng log làm bằng chứng duy nhất. Dù đã tắt retry của nguồn, Kubernetes client bên dưới vẫn có hành vi kết nối và timeout riêng.
+Do not use a very short interval or a single log line as sole proof. Even with source retry disabled, the underlying Kubernetes client still has its own connection and timeout behavior.
 
-### Lượt C — Lỗi đọc, retry bật nhưng không khôi phục quyền
+### Run C — Read Error, Retry Enabled Without Permission Recovery
 
-Giữ ServiceAccount bị từ chối và bật lại retry:
+Keep the denied ServiceAccount and re-enable retry:
 
 ~~~powershell
 kubectl -n config-lab set env deployment/config-demo SPRING_CLOUD_KUBERNETES_CONFIG_RETRY_ENABLED=true
 ~~~
 
-Với cấu hình local bốn attempt, quan sát việc thử lại có giới hạn và cuối cùng khởi động thất bại. Đối chiếu timestamp, log retry và exception cuối cùng trong **cùng một lần chạy container**. Không lấy số lần restart của container làm số attempt retry.
+With the local configuration of four attempts, observe bounded retries followed by startup failure. Correlate timestamps, retry logs, and the final exception within **the same container run**. Do not count container restarts as Spring retry attempts.
 
-### Lượt D — Khôi phục quyền trong khi cùng tiến trình đang retry
+### Run D — Recover Permissions While the Same Process Is Retrying
 
-Để dễ thao tác bằng tay, dùng ngân sách riêng cho lượt này:
+To make manual timing manageable, use a dedicated budget for this run:
 
 ~~~powershell
 kubectl -n config-lab set env deployment/config-demo SPRING_CLOUD_KUBERNETES_CONFIG_RETRY_MAXATTEMPTS=6 SPRING_CLOUD_KUBERNETES_CONFIG_RETRY_INITIALINTERVAL=5000 SPRING_CLOUD_KUBERNETES_CONFIG_RETRY_MAXINTERVAL=10000
 ~~~
 
-Hệ số vẫn là 2.0. Nếu tất cả các lần đều lỗi, riêng tổng backoff là `5 + 10 + 10 + 10 + 10 = 45` giây, chưa tính thời gian đọc. Ngay khi thấy các attempt thất bại của container mới, cấp quyền bằng một RoleBinding tạm trong terminal khác:
+The multiplier remains 2.0. If all attempts fail, total backoff alone is `5 + 10 + 10 + 10 + 10 = 45` seconds, excluding read durations. As soon as failed attempts appear in the new container, grant permission via a temporary RoleBinding in another terminal:
 
 ~~~powershell
 kubectl -n config-lab create rolebinding retry-lab-recovery --role=config-reader --serviceaccount=config-lab:config-denied
 ~~~
 
-Nếu thay đổi quyền có hiệu lực trước khi hết lượt, một lần đọc tiếp theo có thể thành công. Tiêu chí cần kiểm chứng là **cùng Pod UID và cùng lần chạy container** chuyển từ lỗi đọc sang `CONFIG_BOUND` rồi Ready, không phải container đã restart và thành công ở lần khởi động mới.
+If the permission change takes effect before attempts run out, a subsequent read can succeed. The verification criterion is **the same Pod UID and the same container run** transitioning from read error to `CONFIG_BOUND` and then Ready—not a restarted container succeeding in a brand-new startup.
 
-Đây là mô phỏng khôi phục một điều kiện bên ngoài. Nó không có nghĩa là 403 thông thường sẽ tự hết. Nếu hết lượt trước khi được cấp quyền, ghi nhận là khởi động thất bại; chỉ coi lần sau là một lượt khởi động mới.
+This simulates recovery of an external condition. It does not mean ordinary 403 errors resolve themselves. If attempts exhaust before permission is granted, record it as a startup failure; treat a later restart only as a new startup run.
 
-### Lượt E — Đọc được nhưng giá trị không hợp lệ
+### Run E — Readable Source with Invalid Values
 
-Khôi phục ServiceAccount đọc được, rồi trong bản ConfigMap lab đặt `catalog.region` thành chuỗi rỗng hoặc `catalog.timeout-ms` thành `50`. Khởi động Pod mới để nạp lại dữ liệu.
+Restore the permitted ServiceAccount, then in the lab ConfigMap set `catalog.region` to an empty string or `catalog.timeout-ms` to `50`. Start a new Pod to reload data.
 
-Kỳ vọng lỗi bind/validation và không có dấu mốc thành công. Không mong chờ bộ retry đọc nguồn lặp lại chỉ vì một bean nghiệp vụ không vượt qua validation sau đó. Sửa ConfigMap về dữ liệu hợp lệ và khởi động lại cho lượt xác nhận cuối.
+Expect a bind/validation error and no success marker. Do not expect source-read retry to loop just because a business bean fails validation afterward. Restore valid data in the ConfigMap and restart for the final verification pass.
 
-### Cách đọc đúng log và trạng thái
+### How to Read Logs and Status Properly
 
-Trước tiên lấy tên và UID Pod mới cần quan sát:
+First get the name and UID of the new Pod to observe:
 
 ~~~powershell
 kubectl -n config-lab get pods -l app=config-demo -o custom-columns='NAME:.metadata.name,UID:.metadata.uid,RESTARTS:.status.containerStatuses[0].restartCount'
 ~~~
 
-Sau đó dùng đúng tên Pod hiển thị, thay `TEN_POD` trong các lệnh:
+Then use the exact Pod name shown, replacing `POD_NAME` in the commands:
 
 ~~~powershell
-kubectl -n config-lab logs TEN_POD --timestamps --tail=300
-kubectl -n config-lab describe pod TEN_POD
-kubectl -n config-lab logs TEN_POD --previous --timestamps --tail=300
+kubectl -n config-lab logs POD_NAME --timestamps --tail=300
+kubectl -n config-lab describe pod POD_NAME
+kubectl -n config-lab logs POD_NAME --previous --timestamps --tail=300
 ~~~
 
-`--previous` chỉ có dữ liệu khi container đã có lần chạy trước còn log được giữ lại. Nếu Pod có nhiều container, chọn đúng container ứng dụng bằng `-c`. Trong rolling update, Pod cũ còn Ready có thể làm Deployment vẫn phục vụ được dù Pod mới liên tục lỗi; không suy ra phiên bản mới đã khởi động thành công chỉ từ tình trạng phục vụ chung.
+`--previous` has data only when the container had an earlier run whose logs are still retained. If a Pod has multiple containers, select the application container with `-c`. During a rolling update, an old Ready Pod can keep the Deployment serving even while the new Pod repeatedly fails; do not deduce the new version started successfully solely from overall service availability.
 
-Bảng ghi kết quả nên có:
+A results table should capture:
 
-| Lượt | Pod UID / lần chạy container | Chính sách đang có hiệu lực | Lỗi gốc | Diễn biến retry | Kết quả cuối |
+| Run | Pod UID / container run | Active policy | Root error | Retry progression | Final outcome |
 | --- | --- | --- | --- | --- | --- |
-| A | Ghi thực tế | Đọc được | Không | Không cần thử lại | Bound và Ready |
-| B | Ghi thực tế | Fail-fast, retry tắt | Forbidden | Không retry ở tầng nguồn | Khởi động lỗi |
-| C | Ghi thực tế | Retry hữu hạn | Forbidden | Hết ngân sách | Khởi động lỗi |
-| D | Ghi thực tế | Retry, được khôi phục quyền | Forbidden rồi đọc được | Thành công trước khi hết lượt | Cùng tiến trình tiếp tục |
-| E | Ghi thực tế | Đọc được, validation bật | Giá trị không hợp lệ | Không retry vì lỗi validation này | Khởi động lỗi |
+| A | Record actual | Readable | None | No retry needed | Bound and Ready |
+| B | Record actual | Fail-fast, retry off | Forbidden | No source-layer retry | Startup failed |
+| C | Record actual | Bounded retry | Forbidden | Budget exhausted | Startup failed |
+| D | Record actual | Retry, permission restored | Forbidden then readable | Succeeded before budget exhausted | Same process continued |
+| E | Record actual | Readable, validation on | Invalid value | No retry for this validation error | Startup failed |
 
-Đây là các kết quả kỳ vọng của thiết kế phép thử, không phải số liệu đã chạy sẵn.
+These are the expected outcomes of the experiment design, not pre-executed measurements.
 
-### Phục hồi môi trường sau các lượt lỗi
+### Restore the Environment After Error Runs
 
-Đưa Deployment về ServiceAccount ban đầu, gỡ các override retry để quay về cấu hình đóng gói và xóa đúng RoleBinding tạm đã tạo:
+Return the Deployment to the original ServiceAccount, remove retry overrides to revert to packaged configuration, and delete the temporary RoleBinding created earlier:
 
 ~~~powershell
 kubectl -n config-lab set serviceaccount deployment/config-demo config-demo
@@ -535,36 +535,36 @@ kubectl -n config-lab delete rolebinding retry-lab-recovery --ignore-not-found
 kubectl -n config-lab rollout status deployment/config-demo
 ~~~
 
-Khôi phục dữ liệu ConfigMap hợp lệ trước lần xác nhận cuối. Thay đổi ConfigMap không tự bảo đảm tiến trình đang chạy đã nạp lại; với lượt thử không bật reload, khởi động lại Pod theo quy trình triển khai của lab để xác nhận cấu hình mới.
+Restore valid ConfigMap data before the final confirmation run. Editing a ConfigMap does not automatically guarantee a running process reloaded it; in runs without reload enabled, restart Pods via the lab deployment workflow to confirm the new configuration.
 
-## 11. Các nhầm lẫn thường gặp
+## 11. Common Misconceptions
 
-| Nhầm lẫn | Cách xử lý |
+| Misconception | Resolution |
 | --- | --- |
-| Bật `retry.enabled` nhưng không có backoff | Kiểm tra fail-fast, dependency và việc chính sách có sẵn trước lúc import |
-| Dùng `spring.cloud.config.retry.*` cho Kubernetes | Dùng đúng nhóm `spring.cloud.kubernetes.config.retry.*`; nhóm đầu thuộc Spring Cloud Config Server client |
-| Bật fail-fast của ConfigMap rồi mong Secret có cùng hành vi | Khai báo chính sách Secret riêng nếu đường đọc Secret được dùng |
-| Không có ConfigMap nhưng không thấy lỗi đọc | Kiểm tra hành vi nguồn rỗng và dùng validation cho khóa bắt buộc |
-| Lặp 403 rất lâu | Sửa RBAC; giảm ngân sách retry nếu chỉ kéo dài một lỗi cấu hình cố định |
-| Chỉ tăng `max-attempts` khi startup vẫn bị dừng | Đối chiếu API timeout, startup probe, deadline triển khai và retry lồng nhau |
-| Đếm `CrashLoopBackOff` là retry của Spring | Phân biệt restart của kubelet với attempt bên trong một lần chạy ứng dụng |
-| Mong Configuration Watcher chữa một context chưa khởi động | Chữa đường nạp ban đầu; watcher xử lý thay đổi cấu hình theo cơ chế và điều kiện riêng |
-| Đặt mọi giá trị local mặc định để ứng dụng luôn Ready | Chỉ dùng fallback khi nghiệp vụ chấp nhận; kiểm tra dữ liệu cuối cùng và dấu hiệu vận hành |
+| Enabling `retry.enabled` yet seeing no backoff | Check fail-fast, dependencies, and that policy settings are available before import |
+| Using `spring.cloud.config.retry.*` for Kubernetes | Use `spring.cloud.kubernetes.config.retry.*`; the former belongs to the Spring Cloud Config Server client |
+| Enabling ConfigMap fail-fast and expecting Secrets to behave identically | Declare Secret policy separately if the Secret reading path is used |
+| Missing ConfigMap yet seeing no read error | Check empty-source behavior and use validation on required keys |
+| Retrying 403 for a very long time | Fix RBAC; shrink retry budget if it only prolongs a static configuration error |
+| Only increasing `max-attempts` when startup still gets killed | Cross-check API timeouts, startup probe, rollout deadline, and nested retries |
+| Counting `CrashLoopBackOff` as Spring retries | Distinguish kubelet restarts from attempts inside one application run |
+| Expecting Configuration Watcher to fix an unstarted context | Fix initial loading; Watcher handles config changes under its own mechanism and conditions |
+| Providing local defaults for everything so Pods stay Ready | Use fallbacks only when business allows; verify final data and operational signals |
 
-Đặc biệt, sau khi container thoát do fail-fast, chính sách restart của Pod có thể khiến nó tiếp tục khởi động lại. Mỗi lần chạy có một ngân sách retry mới. Retry hữu hạn trong Spring vì vậy không đồng nghĩa cả Pod sẽ chỉ thử khởi động hữu hạn trong suốt vòng đời.
+In particular, after a container exits due to fail-fast, the Pod's restart policy can keep restarting it. Each run gets a fresh retry budget. Bounded retry in Spring therefore does not mean the Pod as a whole tries to start only a bounded number of times over its lifetime.
 
-Nếu nhiều replica khởi động đồng thời, các lịch backoff giống nhau có thể tạo các đợt gọi API cùng thời điểm. Chọn ngân sách hợp lý, kiểm soát tốc độ rollout và đo tải thực tế. Nếu cần jitter hoặc phân loại exception tùy chỉnh, dùng cơ chế được phiên bản thư viện hỗ trợ; không tự bịa thêm một thuộc tính cấu hình không có trong phiên bản đang chạy.
+If many replicas start simultaneously, identical backoff schedules can produce synchronized bursts of API calls. Choose reasonable budgets, pace rollouts, and measure real load. If jitter or custom exception classification is needed, use mechanisms supported by your library version; do not invent a configuration property that does not exist in the running version.
 
-## 12. Tiêu chí hoàn tất
+## 12. Completion Criteria
 
-Bạn đã kiểm chứng được chính sách khi có bằng chứng cho cả đường thành công và đường thất bại:
+You have verified the policy when you have evidence for both success and failure paths:
 
-1. Xác định chính xác ConfigMap/Secret nào, namespace nào và đường đọc API hay filesystem.
-2. Xác nhận chính sách fail-fast/retry có hiệu lực từ trước khi đọc nguồn.
-3. Chứng minh thao tác đọc lỗi được thử lại hữu hạn hoặc không retry đúng theo cấu hình.
-4. Phân biệt số attempt, API request và số lần khởi động lại container.
-5. Chứng minh thiếu hoặc sai giá trị bắt buộc bị chặn bởi validation.
-6. Đối chiếu thời gian khởi động với probe và xác nhận Pod chỉ Ready sau khi ứng dụng đủ điều kiện phục vụ.
-7. Phục hồi quyền, dữ liệu và các override của môi trường lab.
+1. Identified the exact ConfigMap/Secret, namespace, and API vs. filesystem read path.
+2. Confirmed fail-fast/retry policy is effective before source reading begins.
+3. Demonstrated that failed reads are retried finitely or not retried as configured.
+4. Distinguished attempt count, API requests, and container restart count.
+5. Demonstrated that missing or invalid required values are blocked by validation.
+6. Aligned startup duration with probes and confirmed the Pod becomes Ready only after the app meets serving prerequisites.
+7. Restored permissions, data, and overrides in the lab environment.
 
-Một chính sách phù hợp cho triển khai phải cho biết ứng dụng chấp nhận chờ bao lâu, chờ lỗi nào có cơ hội hồi phục và khi nào cần dừng để người vận hành sửa nguyên nhân. Việc lựa chọn đúng tính năng Spring Cloud Kubernetes bắt đầu từ những bằng chứng đó.
+A production-ready policy must state how long an application is willing to wait, which recoverable errors merit waiting, and when to halt so operators can fix the root cause. Choosing the right Spring Cloud Kubernetes features begins with that evidence.

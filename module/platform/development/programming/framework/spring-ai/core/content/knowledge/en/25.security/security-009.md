@@ -1,143 +1,143 @@
-# Chính sách lưu trữ dữ liệu và khu vực xử lý của nhà cung cấp
+# Provider Data Retention Policies and Processing Regions
 
-Khi tích hợp mô hình AI vào ứng dụng Spring Boot, dữ liệu gửi qua Spring AI có thể đi qua nhiều hệ thống: ứng dụng, gateway, nhà cung cấp model, dịch vụ ghi log, kho file, vector store và các bên xử lý phụ. Vì vậy, bảo mật không chỉ là bảo vệ API key. Ứng dụng cần biết dữ liệu nào được gửi đi, được xử lý ở khu vực nào, được lưu trong bao lâu, có được dùng để cải thiện model hay không và cách yêu cầu xóa dữ liệu.
+When integrating AI models into a Spring Boot application, data sent through Spring AI can traverse multiple systems: the application, gateways, model providers, logging services, file stores, vector stores, and subprocessors. Consequently, security is more than protecting an API key. The application needs to know what data is sent, in which region it is processed, how long it is retained, whether it is used to improve models, and how to request data deletion.
 
-Spring AI cung cấp abstraction để gọi model và xử lý nội dung, nhưng không tự quyết định chính sách lưu trữ hoặc nơi provider chạy inference. Những điều này phụ thuộc hợp đồng, cấu hình tài khoản, model, endpoint, khu vực triển khai và chính sách hiện hành của từng nhà cung cấp. Ứng dụng phải chọn provider/region phù hợp, giảm dữ liệu gửi đi và xác minh các cam kết bằng tài liệu chính thức cùng điều khoản áp dụng.
+Spring AI provides abstractions for calling models and processing content, but it does not decide retention policies or where a provider runs inference. Those depend on contracts, account configurations, models, endpoints, deployment regions, and each provider's current policies. The application must choose appropriate providers/regions, minimize outbound data, and verify commitments using official documentation and applicable terms.
 
-## 1. Phân biệt lưu trữ, xử lý và vị trí dữ liệu
+## 1. Distinguishing Storage, Processing, and Data Location
 
-Các thuật ngữ thường được dùng gần nhau nhưng có ý nghĩa khác nhau:
+Closely related terms carry distinct meanings:
 
-- **Data residency:** nơi dữ liệu được lưu trữ, ví dụ object storage, database, bản sao lưu hoặc log.
-- **Data localization:** yêu cầu dữ liệu thuộc một phạm vi pháp lý hoặc tổ chức phải được giữ trong một lãnh thổ/khu vực nhất định.
-- **Processing region:** khu vực mà request được xử lý, ví dụ nơi model inference chạy hoặc nơi dịch vụ giải mã file.
-- **Data transfer:** dữ liệu được truyền qua mạng hoặc được truy cập từ một khu vực khác, kể cả bởi nhân viên hỗ trợ hoặc subprocessor.
+- **Data residency:** where data is stored, such as object storage, databases, backups, or logs.
+- **Data localization:** a requirement that data within a legal or organizational scope remain inside a specific territory/region.
+- **Processing region:** the region where requests are processed, such as where model inference runs or where a service decodes files.
+- **Data transfer:** data transmitted over a network or accessed from another region, including by support staff or subprocessors.
 
-Một provider có thể lưu dữ liệu tại một khu vực nhưng xử lý inference tại khu vực khác. Một endpoint có tên region cũng chưa đủ để chứng minh mọi bản sao, telemetry, support access hoặc backup đều nằm trong khu vực đó.
+A provider may store data in one region while running inference in another. An endpoint bearing a region name does not by itself prove that all copies, telemetry, support access, or backups stay within that region.
 
-Khi đánh giá cam kết “dữ liệu ở trong khu vực”, hãy xác định rõ phạm vi: dữ liệu nào, trạng thái nào (in transit, in use, at rest), dịch vụ nào, loại tài khoản nào và ngoại lệ nào.
+When evaluating an "in-region data" commitment, clarify the exact scope: which data, which states (in transit, in use, at rest), which services, which account tiers, and which exceptions.
 
-## 2. Nhận diện toàn bộ dữ liệu đi qua hệ thống AI
+## 2. Identifying All Data Flowing Through the AI System
 
-Không chỉ prompt và câu trả lời mới là dữ liệu cần bảo vệ. Một luồng Spring AI có thể chứa:
+Prompts and answers are not the only data requiring protection. A Spring AI flow can include:
 
-| Loại dữ liệu | Ví dụ | Nơi có thể xuất hiện |
+| Data Type | Examples | Where It May Appear |
 |---|---|---|
-| Prompt | system/user message, lịch sử hội thoại | Provider request, application log |
-| Model response | văn bản, JSON, refusal | Provider response, database, cache |
-| File đa phương thức | ảnh, audio, video hoặc tài liệu | Object storage, upload service, provider |
-| Embedding | vector và nội dung dùng để tạo vector | Embedding provider, vector database |
-| Tool call | tên công cụ, arguments, tool result | Provider conversation, backend service, audit |
+| Prompt | system/user messages, conversation history | Provider requests, application logs |
+| Model response | text, JSON, refusals | Provider responses, databases, caches |
+| Multimodal files | images, audio, video, or documents | Object storage, upload services, providers |
+| Embeddings | vectors and text used to generate vectors | Embedding providers, vector databases |
+| Tool calls | tool names, arguments, tool results | Provider conversations, backend services, audits |
 | Metadata | model ID, token usage, request ID, timestamp | Telemetry, billing, provider logs |
-| Dữ liệu định danh | user ID, tenant ID, email, account number | Prompt, tool arguments, application logs |
-| Dữ liệu vận hành | IP, user agent, trace, lỗi HTTP | Gateway, monitoring, provider security logs |
+| Identifying data | user ID, tenant ID, email, account number | Prompts, tool arguments, application logs |
+| Operational data | IP, user agent, traces, HTTP errors | Gateways, monitoring, provider security logs |
 
-Một prompt có thể chứa dữ liệu cá nhân hoặc bí mật dù người dùng không tải file. Tool result từ database cũng có thể đưa thông tin nội bộ ra khỏi hệ thống nếu được gửi trở lại model. Embedding không thể được coi là vô danh chỉ vì nó không còn là văn bản gốc; vector vẫn có thể liên kết với tài liệu hoặc cá nhân thông qua metadata và khả năng truy xuất.
+A prompt can contain personal data or secrets even when no file is uploaded. Tool results from a database can also leak internal information externally if sent back to the model. Embeddings cannot be treated as anonymous merely because they are no longer raw text; vectors can still link back to documents or individuals via metadata and retrieval capabilities.
 
-Hãy lập data inventory theo từng use case. Với mỗi trường dữ liệu, ghi mục đích, nguồn, mức nhạy cảm, nơi truyền đến, nơi lưu, thời hạn và chủ sở hữu.
+Build a data inventory per use case. For each data field, record its purpose, source, sensitivity level, transmission destinations, storage locations, retention duration, and owner.
 
-## 3. Hiểu vòng đời của một request AI
+## 3. Understanding the Lifecycle of an AI Request
 
-Một request có thể đi qua nhiều chặng trước khi bị xóa:
+A request can pass through many stages before deletion:
 
 ~~~mermaid
 flowchart TD
-    U[Người dùng / ứng dụng] --> A[Spring Boot và Spring AI]
+    U[User / application] --> A[Spring Boot and Spring AI]
     A --> G[Gateway / proxy]
-    G --> P[Provider API và model inference]
-    P --> R[Response về ứng dụng]
+    G --> P[Provider API and model inference]
+    P --> R[Response back to application]
     R --> D[Database / cache / object storage]
     A --> O[Logs / traces / metrics]
     P --> L[Provider operational logs]
     D --> B[Backup / archive]
-    P --> S[Subprocessor nếu có]
+    P --> S[Subprocessors if any]
 ~~~
 
-Ở mỗi chặng, hãy trả lời:
+At each stage, answer:
 
-1. Dữ liệu nào được truyền hoặc tạo ra?
-2. Ai kiểm soát hệ thống đó?
-3. Dữ liệu được xử lý và lưu ở khu vực nào?
-4. Mục đích xử lý là cung cấp dịch vụ, chống lạm dụng, đo lường hay cải thiện model?
-5. Có thể cấu hình retention, xóa hoặc giới hạn truy cập không?
-6. Bản sao, backup và bản xuất có tuân theo cùng chính sách không?
+1. What data is transmitted or generated?
+2. Who controls that system?
+3. In which region is the data processed and stored?
+4. Is the processing purpose service delivery, abuse prevention, telemetry, or model improvement?
+5. Can retention, deletion, or access limits be configured?
+6. Do replicas, backups, and exports follow the same policy?
 
-Chính sách của provider chỉ bao phủ phần dịch vụ do provider kiểm soát. Nó không tự động áp dụng cho log của ứng dụng, APM, vector store, object storage hoặc công cụ hỗ trợ khách hàng của tổ chức.
+A provider's policy covers only the services controlled by that provider. It does not automatically extend to your organization's application logs, APM, vector stores, object storage, or customer support tools.
 
-## 4. Phân biệt retention và việc dùng dữ liệu để huấn luyện
+## 4. Distinguishing Retention from Training Data Usage
 
-Hai câu hỏi này cần được xác minh riêng:
+Verify these two questions separately:
 
-- **Retention:** provider có giữ request, response hoặc metadata sau khi xử lý không, và giữ trong bao lâu?
-- **Training/improvement:** provider có dùng dữ liệu đó để huấn luyện, tinh chỉnh hoặc cải thiện model/dịch vụ không?
+- **Retention:** does the provider retain requests, responses, or metadata after processing, and for how long?
+- **Training/improvement:** does the provider use that data to train, fine-tune, or improve models/services?
 
-Tắt việc dùng dữ liệu để huấn luyện không đồng nghĩa với việc request bị xóa ngay sau inference. Provider vẫn có thể lưu một số dữ liệu trong thời gian nhất định để vận hành, bảo mật, chống lạm dụng, điều tra sự cố hoặc đáp ứng nghĩa vụ pháp lý theo điều khoản áp dụng.
+Opting out of training usage does not mean requests are deleted immediately after inference. A provider may still retain certain data for a period for operations, security, abuse prevention, incident investigation, or legal obligations under applicable terms.
 
-Ngược lại, chính sách retention ngắn hoặc zero-retention không tự chứng minh rằng dữ liệu không được dùng cho mọi mục đích khác. Cần đọc riêng điều khoản về training, product improvement, abuse monitoring, service logs và các ngoại lệ.
+Conversely, a short-retention or zero-retention policy does not automatically prove data is excluded from all other uses. Read separate terms covering training, product improvement, abuse monitoring, service logs, and exceptions.
 
-Không suy ra một cam kết chung từ tên gói dịch vụ, tên model hoặc một tùy chọn trong dashboard. Hãy xác minh:
+Never infer a blanket commitment from a plan name, model name, or a single dashboard toggle. Verify:
 
-- Chính sách áp dụng cho tài khoản API hay sản phẩm người dùng cuối.
-- Phạm vi project, organization, endpoint và model.
-- Cấu hình có cần được bật hoặc phê duyệt riêng không.
-- Loại dữ liệu nào nằm ngoài phạm vi zero-retention.
-- Metadata, abuse/security logs, file, batch, fine-tuning và tool data có cùng chính sách không.
-- Thời hạn xóa sau khi đóng tài khoản hoặc chấm dứt hợp đồng.
+- Whether the policy applies to API accounts or consumer products.
+- Scope across projects, organizations, endpoints, and models.
+- Whether settings require explicit opt-in or separate approval.
+- Which data types fall outside zero-retention coverage.
+- Whether metadata, abuse/security logs, files, batch jobs, fine-tuning, and tool data share the same policy.
+- Deletion timelines after account closure or contract termination.
 
-Nếu provider công bố chính sách thay đổi theo thời gian, hãy lưu ngày kiểm tra, phiên bản điều khoản và bằng chứng phê duyệt trong hồ sơ vendor của tổ chức.
+Because provider policies change over time, record the review date, terms version, and approval evidence in your organization's vendor records.
 
-## 5. Những nơi có thể lưu dữ liệu và bản sao
+## 5. Where Data and Copies Can Be Stored
 
-Khi đánh giá retention, đừng chỉ hỏi “provider giữ prompt bao lâu?”. Hãy tách các loại lưu trữ:
+When assessing retention, do not ask only "how long does the provider keep prompts?" Separate storage layers:
 
-| Nơi lưu | Câu hỏi cần xác minh |
+| Storage Location | Questions to Verify |
 |---|---|
-| Request/response processing | Dữ liệu có được lưu sau khi xử lý hay chỉ tồn tại trong bộ nhớ tạm? |
-| Abuse/security monitoring | Nội dung hoặc metadata nào có thể được giữ để điều tra lạm dụng? |
-| Application logs | Ứng dụng có ghi prompt, response, tool arguments hoặc file URL không? |
-| Provider logs/telemetry | Request ID, usage, IP, latency và lỗi được giữ bao lâu? |
-| File/object storage | Bản gốc, file chuyển đổi và bản tạm được xóa theo lifecycle nào? |
-| Cache | Prompt, response, embedding hoặc kết quả tool có được cache không? |
-| Vector database | Vector, metadata và tài liệu nguồn có cùng retention không? |
-| Backup/archive | Bản sao lưu được giữ bao lâu và xóa theo lịch nào? |
-| Support/incident records | Nhân viên hỗ trợ có thể truy cập nội dung hay bản trích xuất không? |
+| Request/response processing | Is data persisted post-processing or held strictly in volatile memory? |
+| Abuse/security monitoring | What content or metadata may be retained for abuse investigations? |
+| Application logs | Does the app log prompts, responses, tool arguments, or file URLs? |
+| Provider logs/telemetry | How long are request IDs, usage, IPs, latencies, and errors kept? |
+| File/object storage | Under what lifecycle are originals, converted files, and temp files deleted? |
+| Cache | Are prompts, responses, embeddings, or tool results cached? |
+| Vector database | Do vectors, metadata, and source documents share the same retention? |
+| Backup/archive | How long are backups retained and on what schedule do they expire? |
+| Support/incident records | Can support staff access raw content or excerpts? |
 
-“Xóa” cũng cần được định nghĩa. Một record có thể bị xóa khỏi ứng dụng ngay nhưng còn trong backup cho đến khi hết chu kỳ lưu. Một request có thể không được giữ làm nội dung nhưng metadata vận hành vẫn còn. Hãy ghi rõ thời gian xóa khỏi hệ thống chính, thời gian hết hạn backup và ngoại lệ legal hold nếu có.
+"Deletion" must also be defined. A record may be deleted from the application immediately yet remain in backups until the retention cycle expires. A request's body may not be stored while operational metadata persists. Document primary-system deletion timelines, backup expiration windows, and any legal hold exceptions.
 
-## 6. Xác minh khu vực xử lý của provider
+## 6. Verifying Provider Processing Regions
 
-Khu vực xử lý có thể phụ thuộc vào endpoint, model, loại workload và cấu hình tài khoản. Khi đánh giá một provider, cần xác minh ít nhất:
+Processing regions can depend on endpoint, model, workload type, and account settings. When evaluating a provider, verify at minimum:
 
-1. Khu vực của API endpoint mà ứng dụng gọi.
-2. Khu vực model inference thực sự chạy.
-3. Khu vực lưu request/response, file và telemetry.
-4. Khu vực backup, disaster recovery và failover.
-5. Khu vực mà subprocessor hoặc support personnel có thể truy cập.
-6. Các trường hợp provider có thể chuyển request sang khu vực khác.
+1. The region of the API endpoint the application calls.
+2. The region where model inference actually executes.
+3. The region storing requests/responses, files, and telemetry.
+4. The region for backups, disaster recovery, and failover.
+5. The regions from which subprocessors or support personnel can access data.
+6. Conditions under which the provider may route requests to another region.
 
-Không dựa duy nhất vào hostname hoặc tên region trong URL. Endpoint khu vực có thể kiểm soát routing chính nhưng không tự chứng minh vị trí của mọi dịch vụ phụ trợ. Cần đối chiếu tài liệu chính thức, hợp đồng, DPA, danh sách subprocessor và câu trả lời bằng văn bản từ provider khi yêu cầu nghiêm ngặt.
+Never rely solely on hostnames or region names in URLs. A regional endpoint may control primary routing without proving the location of every supporting service. Cross-check official documentation, contracts, DPAs, subprocessor lists, and written confirmations from the provider when strict requirements apply.
 
-Hãy hỏi provider về cả dữ liệu lúc truyền, lúc xử lý và lúc lưu. Nếu có yêu cầu không chuyển dữ liệu khỏi một lãnh thổ, cần xác minh cả failover, support access, log và backup thay vì chỉ chọn endpoint gần khu vực đó.
+Ask the provider about data in transit, in processing, and at rest. If data must not leave a territory, verify failover, support access, logs, and backups rather than merely picking the closest endpoint.
 
-## 7. Khu vực của provider và khu vực của ứng dụng phải khớp
+## 7. Aligning Provider Regions with Application Regions
 
-Chọn endpoint provider đúng khu vực chỉ là một phần. Ứng dụng cũng cần xem xét:
+Picking an appropriately regional provider endpoint is only part of the picture. Also examine your own application:
 
-- Spring Boot chạy ở region nào.
-- Gateway, load balancer và API management có chuyển tiếp qua khu vực khác không.
-- Database, object storage và vector store đặt ở đâu.
-- Embedding model có chạy cùng vùng với vector database không.
-- Log, trace, APM và alert có gửi sang dịch vụ tập trung ở vùng khác không.
-- Backup và disaster recovery có sao chép xuyên biên giới không.
-- Tool callback có gọi hệ thống nội bộ ở region khác không.
+- Which region does Spring Boot run in?
+- Do gateways, load balancers, and API management layers route traffic through other regions?
+- Where are databases, object storage, and vector stores hosted?
+- Does the embedding model run in the same region as the vector database?
+- Are logs, traces, APM, and alerts shipped to a centralized service in another region?
+- Do backups and disaster recovery replicate across borders?
+- Do tool callbacks call internal systems in different regions?
 
-Một pipeline RAG có thể giữ tài liệu trong database tại khu vực được phép nhưng gửi đoạn trích sang model ở khu vực khác. Tương tự, ứng dụng có thể gọi model đúng vùng nhưng ghi prompt vào log tập trung ở nơi khác. Hãy vẽ data flow end-to-end thay vì chỉ kiểm tra một endpoint.
+A RAG pipeline might keep documents in a permitted regional database yet send excerpts to a model in another region. Similarly, an application might call an in-region model while writing prompts to centralized logs elsewhere. Map the data flow end-to-end rather than inspecting just one endpoint.
 
-## 8. Chính sách dữ liệu trong ứng dụng Spring AI
+## 8. Data Policies Inside the Spring AI Application
 
-Spring AI không có một thuộc tính chung để áp đặt retention hoặc data residency cho tất cả provider. ChatModel, ChatClient, EmbeddingModel và các abstraction khác giúp chuẩn hóa cách gọi; chính sách về region và lưu trữ vẫn thuộc cấu hình provider và kiến trúc ứng dụng.
+Spring AI has no universal property to enforce retention or data residency across all providers. `ChatModel`, `ChatClient`, `EmbeddingModel`, and other abstractions standardize invocation; region and storage policies belong to provider configuration and application architecture.
 
-Một cách tổ chức là tạo policy ở tầng use case:
+One way to organize this is defining policies at the use-case layer:
 
 ~~~java
 public enum DataClassification {
@@ -164,13 +164,13 @@ public record AiDataPolicy(
 }
 ~~~
 
-Đây là kiểu dữ liệu do ứng dụng định nghĩa, không phải API chuẩn của Spring AI. Policy nên được quyết định từ use case, tenant và data classification đã được xác thực. Không để model hoặc request body tự khai báo rằng dữ liệu là PUBLIC để bỏ qua kiểm soát.
+These are application-defined types, not standard Spring AI APIs. Policies should be determined from authenticated use case, tenant, and data classification. Never let models or request bodies self-declare data as `PUBLIC` to bypass controls.
 
-Ví dụ, một yêu cầu chứa dữ liệu restricted có thể không được gửi đến provider bên ngoài. Một yêu cầu confidential chỉ được route đến endpoint đã được tổ chức phê duyệt. Quyết định này nên xảy ra trước khi tạo prompt và gọi model.
+For example, a request containing restricted data may be blocked from reaching external providers. A confidential request may route only to organization-approved endpoints. This decision must occur before building prompts and calling models.
 
-## 9. Route đến ChatClient theo region đã được phê duyệt
+## 9. Routing to ChatClient by Approved Region
 
-Nếu ứng dụng có nhiều ChatClient được cấu hình cho các provider hoặc khu vực khác nhau, có thể chọn client từ registry dựa trên policy. Mỗi client phải được cấu hình bằng endpoint, credential và model tương ứng theo tài liệu provider.
+If an application configures multiple `ChatClient` beans for different providers or regions, select clients from a policy-driven registry. Each client must be configured with the appropriate endpoint, credentials, and model per provider documentation.
 
 ~~~java
 import java.util.Map;
@@ -200,7 +200,7 @@ public class RegionChatClientRegistry {
 }
 ~~~
 
-Tạo map có key là enum tường minh bằng một bean cấu hình riêng. Spring tự tổng hợp map bean theo tên thường dùng key kiểu String; vì vậy không nên kỳ vọng constructor tự nhận map có key ProcessingRegion nếu chưa khai báo bean đó:
+Build an explicit enum-keyed map via a dedicated configuration bean. Spring's automatic map injection by bean name typically uses `String` keys; therefore, do not expect a constructor to receive a `ProcessingRegion`-keyed map without declaring that bean:
 
 ~~~java
 import java.util.Map;
@@ -225,7 +225,7 @@ public class RegionChatClientConfiguration {
 }
 ~~~
 
-Khi khai báo bean, cần đặt qualifier hoặc tên bean rõ ràng để tránh inject nhầm nhiều ChatClient. Cách tạo ChatClient phụ thuộc ChatModel và starter của provider đang dùng; ví dụ khái niệm:
+When declaring beans, use clear qualifiers or bean names to avoid injecting the wrong `ChatClient`. How a `ChatClient` is built depends on the provider's `ChatModel` and starter; conceptual example:
 
 ~~~java
 @Bean("euChatClient")
@@ -234,153 +234,153 @@ ChatClient euChatClient(@Qualifier("euChatModel") ChatModel model) {
 }
 ~~~
 
-Không coi tên bean euChatClient là bằng chứng endpoint thực sự nằm ở EU. Hãy cấu hình model bằng endpoint region-specific theo tài liệu provider và xác minh bằng audit/configuration. Ví dụ này chỉ minh họa cách tách client ở tầng ứng dụng.
+Do not treat a bean name like `euChatClient` as proof the endpoint actually resides in the EU. Configure the model with the region-specific endpoint per provider documentation and verify via configuration audits. This example illustrates only application-layer client separation.
 
-## 10. Fail closed khi không có region phù hợp
+## 10. Fail Closed When No Compliant Region Is Available
 
-Nếu policy yêu cầu một khu vực cụ thể nhưng client khu vực đó không khả dụng, ứng dụng không nên âm thầm chuyển sang client mặc định ở khu vực khác. Đây là lỗi có thể làm vi phạm chính sách dữ liệu dù request vẫn thành công về mặt kỹ thuật.
+If policy mandates a specific region and that region's client is unavailable, the application must never silently fall back to a default client in another region. Doing so violates data policies even though the request technically succeeds.
 
-Quy tắc routing nên là:
+Routing rules should follow:
 
-1. Xác định classification và region từ policy đáng tin cậy.
-2. Chọn đúng client đã được phê duyệt cho region đó.
-3. Nếu không có client hoặc endpoint không sẵn sàng, từ chối hoặc đưa request vào queue.
-4. Chỉ failover sang region khác khi policy và hợp đồng cho phép rõ ràng.
-5. Ghi nhận quyết định routing và lý do fallback mà không ghi nội dung nhạy cảm.
+1. Determine classification and region from trusted policy.
+2. Select the exact approved client for that region.
+3. If no client exists or the endpoint is unavailable, reject or queue the request.
+4. Fail over to another region only when policy and contracts explicitly allow it.
+5. Record the routing decision and fallback reason without logging sensitive content.
 
-Failover xuyên vùng là một quyết định về dữ liệu và pháp lý, không chỉ là quyết định availability. Nếu có fallback, cần xác định trước vùng đích, loại dữ liệu được phép, điều kiện kích hoạt và cách thông báo/ghi audit.
+Cross-region failover is a data and legal decision, not purely an availability decision. If fallback is allowed, predefine the target region, permitted data types, trigger conditions, and notification/audit handling.
 
-## 11. Giảm dữ liệu trước khi gửi provider
+## 11. Minimize Data Before Sending to Providers
 
-Biện pháp hiệu quả nhất để giảm rủi ro retention là không gửi dữ liệu không cần thiết:
+The most effective way to reduce retention risk is not sending unnecessary data:
 
-- Chỉ đưa vào prompt các trường cần để trả lời use case.
-- Redact email, số điện thoại, số tài khoản và định danh trực tiếp khi không cần.
-- Pseudonymize ID bằng mã nội bộ nếu model không cần biết danh tính thật.
-- Giới hạn lịch sử hội thoại và số đoạn RAG được đưa vào context.
-- Không đưa toàn bộ database record hoặc tool result vào prompt.
-- Loại bỏ metadata file không cần thiết trước khi upload.
-- Dùng dữ liệu tổng hợp hoặc đã ẩn danh trong môi trường thử nghiệm.
-- Tách thông tin xác định danh tính khỏi nội dung model xử lý khi kiến trúc cho phép.
+- Put into prompts only fields needed to fulfill the use case.
+- Redact emails, phone numbers, account numbers, and direct identifiers when unneeded.
+- Pseudonymize IDs with internal codes if the model does not need real identities.
+- Bound conversation history and RAG chunk counts placed into context.
+- Never place entire database records or tool results into prompts.
+- Strip unnecessary file metadata before uploading.
+- Use synthetic or anonymized data in test environments.
+- Keep identity details decoupled from content processed by the model wherever architecture permits.
 
-Pseudonymization không giống anonymization. Nếu tổ chức vẫn có bảng ánh xạ để khôi phục danh tính, dữ liệu vẫn có thể là dữ liệu cá nhân theo chính sách áp dụng. Redaction cũng phải được thực hiện trước khi gửi provider; xóa khỏi log sau đó không thu hồi được dữ liệu đã truyền đi.
+Pseudonymization is not anonymization. If the organization still holds a mapping table to re-identify individuals, the data may still count as personal data under applicable policies. Redaction must also happen before sending to the provider; deleting from logs afterward does not recall already-transmitted data.
 
-## 12. Kiểm soát logging, tracing và observability
+## 12. Controlling Logging, Tracing, and Observability
 
-Không bật log toàn bộ prompt/response ở production chỉ để debug. Thay vào đó, ưu tiên metadata vận hành:
+Never enable full prompt/response logging in production solely for debugging. Prefer operational metadata instead:
 
-| Nên ghi khi phù hợp | Tránh ghi mặc định |
+| Log When Appropriate | Avoid Logging by Default |
 |---|---|
-| Correlation ID nội bộ | Toàn bộ prompt và response |
-| Provider/model ID | API key, bearer token, header xác thực |
-| Region/client route đã chọn | File URL có chữ ký hoặc credential |
-| Latency, status và retry count | Raw audio/image/document payload |
-| Token usage nếu cần cho billing | Tool arguments/result chứa dữ liệu khách hàng |
-| Mã lỗi đã chuẩn hóa | Stack trace hoặc nội dung nhạy cảm trong event client |
+| Internal correlation ID | Full prompts and responses |
+| Provider/model ID | API keys, bearer tokens, auth headers |
+| Selected region/client route | Signed file URLs or credentials |
+| Latency, status, and retry count | Raw audio/image/document payloads |
+| Token usage when needed for billing | Tool arguments/results containing customer data |
+| Normalized error code | Stack traces or sensitive payloads in client events |
 
-Nếu cần ghi nội dung để điều tra, phải có mục đích rõ ràng, quyền truy cập hạn chế, thời hạn lưu ngắn và cơ chế redaction. Kiểm tra cả log của HTTP client, gateway, APM agent và exception handler; tắt log nội dung ở một lớp không có nghĩa các lớp khác cũng không ghi.
+If content must be logged for investigation, require a clear purpose, restricted read access, short retention, and redaction controls. Check HTTP client, gateway, APM agent, and exception handler logs as well; disabling content logging in one layer does not prevent other layers from recording it.
 
-## 13. Embedding, RAG và vector database cũng nằm trong phạm vi
+## 13. Embeddings, RAG, and Vector Databases Are Also in Scope
 
-Một kiến trúc RAG có ít nhất ba loại dữ liệu cần quản lý:
+A RAG architecture has at least three data categories to govern:
 
-1. Tài liệu gốc và bản chunk.
-2. Embedding vector được tạo từ nội dung.
-3. Metadata liên kết vector với tenant, nguồn và quyền truy cập.
+1. Source documents and chunks.
+2. Embedding vectors generated from content.
+3. Metadata linking vectors to tenants, sources, and access permissions.
 
-Nếu dùng embedding provider bên ngoài, nội dung chunk được gửi ra provider giống như prompt. Nếu vector database nằm ở region khác, truy vấn và kết quả truy xuất có thể tạo thêm một luồng chuyển dữ liệu. Khi xóa tài liệu gốc, cần xóa hoặc đánh dấu hết hiệu lực cả chunk, vector, cache và bản sao liên quan.
+When using an external embedding provider, chunk content leaves for the provider just like a prompt. If the vector database resides in another region, queries and retrieval results create an additional data transfer flow. When a source document is deleted, delete or invalidate its chunks, vectors, caches, and related copies.
 
-Không dùng chung index giữa các tenant nếu thiếu bộ lọc quyền đáng tin cậy. Metadata tenant do model sinh hoặc do client không xác thực gửi lên không được dùng làm ranh giới phân quyền.
+Never share an index across tenants without reliable permission filters. Model-generated or unauthenticated client-supplied tenant metadata must never serve as an authorization boundary.
 
-## 14. Hợp đồng, DPA và subprocessor
+## 14. Contracts, DPAs, and Subprocessors
 
-Trước khi đưa dữ liệu thật vào provider, bộ phận phụ trách cần xem xét tài liệu và điều khoản phù hợp:
+Before sending real data to a provider, responsible teams must review relevant agreements and terms:
 
-- Terms of Service hoặc hợp đồng dịch vụ API.
-- Data Processing Addendum (DPA) và vai trò controller/processor.
-- Chính sách retention, deletion và backup.
-- Điều khoản sử dụng dữ liệu để training/product improvement.
-- Danh sách subprocessor và cơ chế thông báo thay đổi.
-- Khu vực xử lý, transfer mechanism và quyền truy cập support.
-- Quy trình thông báo sự cố, hỗ trợ yêu cầu của chủ thể dữ liệu và chấm dứt dịch vụ.
-- Cam kết bảo mật, mã hóa, kiểm soát truy cập và audit.
+- Terms of Service or API service agreement.
+- Data Processing Addendum (DPA) and controller/processor roles.
+- Retention, deletion, and backup policies.
+- Terms governing data usage for training/product improvement.
+- Subprocessor list and change-notification mechanisms.
+- Processing regions, transfer mechanisms, and support access rules.
+- Incident notification procedures, data subject request support, and service termination terms.
+- Security commitments, encryption, access controls, and audits.
 
-Tài liệu marketing hoặc trang mô tả tính năng không thay thế điều khoản hợp đồng. Nếu một yêu cầu về vị trí dữ liệu là bắt buộc, cần có bằng chứng phù hợp với gói dịch vụ và cấu hình thực tế, đồng thời nhờ bộ phận pháp lý/bảo mật đánh giá nghĩa vụ áp dụng cho tổ chức.
+Marketing pages or feature overview docs do not supersede contractual terms. If a data residency requirement is mandatory, obtain evidence matching your actual service tier and configuration, and have legal/security teams assess organizational obligations.
 
-## 15. Quản lý retention ở phía ứng dụng
+## 15. Managing Retention on the Application Side
 
-Ngay cả khi provider có chính sách retention phù hợp, ứng dụng vẫn cần lịch lưu trữ riêng:
+Even when a provider offers compliant retention policies, the application still needs its own retention schedule:
 
-| Dữ liệu | Chính sách cần định nghĩa |
+| Data | Policy to Define |
 |---|---|
-| Conversation history | Mục đích lưu, thời hạn, quyền xem và xóa |
-| Prompt/response cache | TTL, key isolation và điều kiện invalidation |
-| Uploaded files | Thời hạn lưu bản gốc, file tạm và file dẫn xuất |
-| Transcript | Quan hệ với audio gốc và chính sách xóa đồng bộ |
-| Embeddings/chunks | Xóa theo tài liệu, tenant và index |
-| Logs/traces | Redaction, retention và quyền truy cập |
-| Backups | Chu kỳ, thời gian hết hạn và quy trình restore |
-| Audit records | Trường tối thiểu cần lưu và nghĩa vụ retention |
+| Conversation history | Storage purpose, duration, view and delete permissions |
+| Prompt/response cache | TTL, key isolation, and invalidation triggers |
+| Uploaded files | Retention for originals, temp files, and derived artifacts |
+| Transcripts | Link to source audio and synchronized deletion policy |
+| Embeddings/chunks | Deletion by document, tenant, and index |
+| Logs/traces | Redaction, retention, and access controls |
+| Backups | Rotation cadence, expiration, and restore procedures |
+| Audit records | Minimum required fields and retention obligations |
 
-Thiết kế một quy trình xóa theo định danh tài nguyên để có thể lần theo các bản sao. Xóa một conversation row không đủ nếu prompt đã được ghi vào cache, trace hoặc kho analytics. Khi không thể xóa ngay backup bất biến, phải ghi rõ thời hạn hết hạn và bảo đảm dữ liệu không được phục hồi vào hệ thống hoạt động mà không áp dụng lại yêu cầu xóa.
+Design a resource-ID-driven deletion workflow capable of tracking down copies. Deleting a conversation row is insufficient if prompts were written into caches, traces, or analytics stores. When immutable backups cannot be purged immediately, document expiration timelines and ensure deleted data is not restored into production without re-applying deletion requests.
 
-## 16. Kiểm tra chính sách trước khi phát hành
+## 16. Pre-Release Policy Verification
 
-Một checklist đánh giá provider và hệ thống:
+A checklist for reviewing providers and the system:
 
-- [ ] Đã phân loại dữ liệu theo từng use case.
-- [ ] Đã lập sơ đồ data flow từ client đến model, storage, logs và subprocessor.
-- [ ] Đã xác minh retention của prompt, response, file và metadata.
-- [ ] Đã xác minh việc sử dụng dữ liệu cho training/product improvement riêng biệt.
-- [ ] Đã xác minh inference region, storage region, backup region và support access.
-- [ ] Đã kiểm tra phạm vi endpoint/model/account và các ngoại lệ của cam kết.
-- [ ] Đã xác minh DPA, subprocessor và transfer mechanism phù hợp.
-- [ ] Đã cấu hình client theo region được phê duyệt.
-- [ ] Đã kiểm thử fail-closed và không fallback xuyên vùng ngoài policy.
-- [ ] Đã rà soát prompt logging, traces, cache, vector store và file storage.
-- [ ] Đã kiểm thử quy trình retention, deletion và quyền truy cập theo tenant.
-- [ ] Đã lưu bằng chứng, ngày kiểm tra và người phê duyệt.
+- [ ] Data is classified per use case.
+- [ ] End-to-end data flows are mapped from client to model, storage, logs, and subprocessors.
+- [ ] Retention for prompts, responses, files, and metadata is verified.
+- [ ] Data usage for training/product improvement is verified separately.
+- [ ] Inference region, storage region, backup region, and support access are verified.
+- [ ] Endpoint/model/account scope and commitment exceptions are checked.
+- [ ] DPA, subprocessors, and transfer mechanisms are verified.
+- [ ] Clients are configured for approved regions.
+- [ ] Fail-closed behavior and absence of out-of-policy cross-region fallback are tested.
+- [ ] Prompt logging, traces, caches, vector stores, and file storage are reviewed.
+- [ ] Retention, deletion, and per-tenant access controls are tested.
+- [ ] Evidence, review date, and approver are documented.
 
-## 17. Kiểm thử routing và không rò dữ liệu qua vùng khác
+## 17. Testing Routing and Preventing Cross-Region Leaks
 
-Không nên chỉ kiểm thử rằng service trả về kết quả. Cần kiểm tra quyết định chính sách:
+Do not test only that the service returns a response. Test policy decisions:
 
-1. Dữ liệu public được route theo policy tương ứng.
-2. Dữ liệu confidential chỉ dùng client/endpoint được duyệt.
-3. Dữ liệu restricted bị chặn nếu policy không cho phép external provider.
-4. Thiếu client ở region bắt buộc phải fail closed.
-5. Provider client không được tự fallback sang endpoint không được duyệt.
-6. Log và trace không chứa prompt hoặc secret ngoài chính sách.
-7. Xóa tài nguyên làm sạch conversation, file, cache và vector liên quan theo quy trình.
+1. Public data routes according to its policy.
+2. Confidential data uses only approved clients/endpoints.
+3. Restricted data is blocked when policy disallows external providers.
+4. Missing clients in a required region fail closed.
+5. Provider clients never silently fall back to unapproved endpoints.
+6. Logs and traces contain no out-of-policy prompts or secrets.
+7. Resource deletion cleans up conversations, files, caches, and related vectors per workflow.
 
-Có thể dùng mock registry để unit test routing. Integration test cần xác minh endpoint thực tế trong cấu hình triển khai và bằng chứng audit của provider. Không gửi dữ liệu nhạy cảm chỉ để kiểm tra vị trí; dùng dữ liệu canary không nhạy cảm và quy trình được phê duyệt.
+Use a mock registry to unit test routing. Integration tests should verify actual endpoints in deployment config and provider audit evidence. Never send real sensitive data merely to test location routing; use non-sensitive canary data and approved procedures.
 
-## 18. Theo dõi thay đổi chính sách của provider
+## 18. Tracking Provider Policy Changes
 
-Chính sách retention, region, model availability và subprocessor có thể thay đổi. Một lần đánh giá lúc tích hợp không đủ cho toàn bộ vòng đời sản phẩm.
+Retention policies, regions, model availability, and subprocessors can change. A one-time integration review does not last the entire product lifecycle.
 
-Nên thiết lập quy trình định kỳ:
+Establish a recurring review process:
 
-- Theo dõi thay đổi terms, DPA, privacy/security documentation và subprocessor list.
-- Định kỳ xác minh model/endpoint đang dùng vẫn có cùng cam kết.
-- Rà soát khi chuyển model, đổi gói dịch vụ, bật batch/fine-tuning hoặc thêm tính năng đa phương thức.
-- Lưu phiên bản policy, ngày đánh giá và kết quả phê duyệt.
-- Có người chịu trách nhiệm quyết định khi provider thay đổi region hoặc retention.
-- Tạm ngừng gửi loại dữ liệu bị ảnh hưởng nếu cam kết cần thiết không còn được đáp ứng.
+- Track changes to terms, DPAs, privacy/security docs, and subprocessor lists.
+- Periodically re-verify that active models/endpoints retain the same commitments.
+- Re-review when switching models, changing service tiers, enabling batch/fine-tuning, or adding multimodal features.
+- Record policy versions, review dates, and approval outcomes.
+- Assign an owner responsible for decisions when providers alter regions or retention.
+- Pause sending affected data categories if required commitments are no longer met.
 
-Không nên mã hóa một giả định về retention hoặc region vào code rồi coi đó là sự thật lâu dài. Code chỉ có thể thực thi routing và giới hạn đã được cấu hình; bằng chứng về cam kết của provider phải được cập nhật ngoài code.
+Never hardcode assumptions about retention or region into code and treat them as permanent facts. Code can only enforce configured routing and bounds; evidence of provider commitments must be maintained outside code.
 
-## 19. Quy trình tích hợp có kiểm soát
+## 19. Controlled Integration Workflow
 
-1. Xác định mục đích xử lý và phân loại dữ liệu đầu vào.
-2. Lập data flow cho prompt, response, file, embedding, tool và telemetry.
-3. Chọn provider/model/region dựa trên hợp đồng và chính sách đã xác minh.
-4. Cấu hình ChatModel, ChatClient và các model khác theo endpoint được phê duyệt.
-5. Route theo policy ở tầng ứng dụng và fail closed khi không có đích phù hợp.
-6. Minimize/redact dữ liệu trước khi gửi ra ngoài.
-7. Cấu hình retention, deletion, cache, logs, vector store và backup ở từng hệ thống.
-8. Kiểm thử routing, quyền truy cập, logging và quy trình xóa.
-9. Ghi lại bằng chứng phê duyệt và ngày cần rà soát lại.
-10. Theo dõi thay đổi provider và đánh giá lại khi kiến trúc hoặc use case thay đổi.
+1. Define processing purpose and classify input data.
+2. Map data flows for prompts, responses, files, embeddings, tools, and telemetry.
+3. Select providers/models/regions based on verified contracts and policies.
+4. Configure `ChatModel`, `ChatClient`, and other models to approved endpoints.
+5. Route by policy at the application layer and fail closed when no compliant target exists.
+6. Minimize/redact data before sending externally.
+7. Configure retention, deletion, caches, logs, vector stores, and backups across every system.
+8. Test routing, access controls, logging, and deletion workflows.
+9. Record approval evidence and next review date.
+10. Monitor provider changes and re-evaluate whenever architecture or use cases evolve.
 
-Spring AI chuẩn hóa cách ứng dụng gọi model, nhưng không tự bảo đảm dữ liệu được lưu hoặc xử lý ở một khu vực cụ thể. Muốn đáp ứng yêu cầu bảo mật và residency, cần quản lý toàn bộ vòng đời dữ liệu, xác minh retention/training/region theo hợp đồng và cấu hình thực tế, route request theo policy đã phê duyệt, đồng thời kiểm soát cả storage, logs, embeddings, backups và subprocessor. Chỉ khi các lớp này cùng được quản lý, ứng dụng Spring Boot mới có thể sử dụng AI mà vẫn giữ được khả năng kiểm soát dữ liệu.
+Spring AI standardizes how applications invoke models, yet it does not guarantee data is stored or processed in a specific region. Meeting security and residency requirements demands managing the full data lifecycle, verifying retention/training/regions against actual contracts and configurations, routing requests per approved policies, and governing storage, logs, embeddings, backups, and subprocessors together. Only when all these layers are managed cohesively can a Spring Boot application leverage AI while maintaining full control over its data.

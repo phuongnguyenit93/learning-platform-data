@@ -1,35 +1,35 @@
-# Cơ chế tự cấu hình ContextSource, LdapTemplate và Repository
+# How Auto-Configuration of ContextSource, LdapTemplate, and Repositories Works
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong **SPRING_DATA_LDAP**, ứng dụng Java truy cập LDAP directory qua **repository** hoặc **LdapTemplate**. Dữ liệu LDAP được tổ chức thành các entry có **distinguished name (DN)**, **objectClass**, schema và các thuộc tính có thể ánh xạ sang đối tượng Java. Khi dùng Spring Boot, nhiều dự án chỉ cần thêm starter, đặt thông tin kết nối trong **application.yml**, rồi inject repository mà không tự tạo từng đối tượng hạ tầng.
+In **SPRING_DATA_LDAP**, a Java application accesses an LDAP directory via **repositories** or **LdapTemplate**. LDAP data is organized into entries with a **distinguished name (DN)**, **objectClass**, schema, and attributes that can be mapped to Java objects. With Spring Boot, many projects only need to add the starter, put connection details in **application.yml**, and inject a repository without manually instantiating every infrastructure object.
 
-Điều này không có nghĩa Spring Boot “đoán” tất cả cấu trúc directory. Framework chỉ **tạo và nối các bean theo điều kiện cấu hình**; directory server vẫn quyết định DN có tồn tại không, objectClass nào hợp lệ, filter có khớp không, tài khoản bind có quyền gì và kết nối TLS có an toàn hay không.
+This does not mean Spring Boot "guesses" the entire directory structure. The framework only **creates and wires beans according to configuration conditions**; the directory server still determines whether a DN exists, which objectClasses are valid, whether filters match, what permissions the bind account holds, and whether the TLS connection is secure.
 
-Bài thuộc chương **Khởi tạo**, giải thích **cơ chế tự cấu hình ContextSource, LdapTemplate và Repository**. Sau bài, bạn có thể:
+This lesson belongs to the **Setup** chapter and explains **how auto-configuration of ContextSource, LdapTemplate, and Repositories works**. After this lesson, you will be able to:
 
-- Vẽ được chuỗi **LDAP properties → ContextSource → LdapTemplate → repository factory/proxy → LDAP server**.
-- Hiểu **auto-configuration** của Spring Boot phụ thuộc classpath, cấu hình, bean hiện có và phạm vi package quét như thế nào.
-- Phân biệt việc **tạo ContextSource**, **tạo LdapTemplate**, **quét repository** và **ánh xạ LDAP entry**.
-- Dùng **spring-boot-starter-data-ldap** và **spring.ldap.*** để cấu hình kết nối an toàn.
-- Dùng **@EnableLdapRepositories** và **ldapTemplateRef** khi không muốn phụ thuộc vào package scan mặc định.
-- Biết khi nào cần khai báo bean thủ công, đặc biệt khi có **nhiều directory/ContextSource**.
-- Chẩn đoán lỗi không có repository bean, bean trùng, DN sai, mật khẩu bind sai, schema lỗi và chứng chỉ TLS không hợp lệ.
-- Viết kiểm thử tách riêng **khởi tạo Spring context** khỏi **truy cập LDAP thật**.
+- Trace the chain **LDAP properties → ContextSource → LdapTemplate → repository factory/proxy → LDAP server**.
+- Understand how Spring Boot **auto-configuration** depends on the classpath, configuration, existing beans, and scanned package scope.
+- Distinguish between **creating ContextSource**, **creating LdapTemplate**, **scanning repositories**, and **mapping LDAP entries**.
+- Use **spring-boot-starter-data-ldap** and **spring.ldap.*** to configure secure connections.
+- Use **@EnableLdapRepositories** and **ldapTemplateRef** when you do not want to rely on default package scanning.
+- Know when to declare beans manually, especially when working with **multiple directories/ContextSources**.
+- Diagnose missing repository beans, duplicate beans, wrong DNs, wrong bind passwords, schema errors, and invalid TLS certificates.
+- Write tests that separate **Spring context startup** from **real LDAP access**.
 
-## 1. Ba thành phần chính và trách nhiệm riêng
+## 1. Three Core Components and Their Separate Responsibilities
 
-Một ứng dụng đọc người dùng có thể được biểu diễn:
+An application that reads users can be represented as:
 
 ~~~mermaid
 flowchart TD
-    A["application.yml / cấu hình tin cậy"] --> B["Spring Boot LDAP auto-configuration"]
+    A["application.yml / trusted config"] --> B["Spring Boot LDAP auto-configuration"]
     B --> C["ContextSource"]
     C --> D["LdapTemplate"]
     B --> E["Repository auto-configuration"]
     E --> F["Repository factory / proxy"]
     D --> F
-    G["Service của ứng dụng"] --> F
+    G["Application Service"] --> F
     G --> D
     F --> D
     D --> C
@@ -37,53 +37,53 @@ flowchart TD
     H --> I["LDAP server: DN, schema, ACL"]
 ~~~
 
-| Thành phần | Nó làm gì? | Nó **không** làm gì? |
+| Component | What Does It Do? | What Does It **Not** Do? |
 | --- | --- | --- |
-| **ContextSource** | Cung cấp LDAP context/kết nối theo URL, base DN, bind DN, mật khẩu, cấu hình môi trường và TLS | Không phải DAO, không tự ánh xạ entry thành domain object |
-| **LdapTemplate** | Quản lý vòng đời LDAP context và cung cấp lookup, search, bind, modify, unbind | Không tự biết nghiệp vụ nào được phép sửa, cũng không định nghĩa schema của LDAP server |
-| **Spring Data LDAP repository** | Sinh bean proxy từ interface, ánh xạ entry qua ODM và thực hiện CRUD/query bằng hạ tầng LDAP | Không tạo schema, không tự chuyển sang server khác theo DN, không bảo đảm directory đang kết nối được |
+| **ContextSource** | Provides LDAP contexts/connections based on URL, base DN, bind DN, password, environment settings, and TLS | Not a DAO; does not map entries to domain objects on its own |
+| **LdapTemplate** | Manages LDAP context lifecycles and provides lookup, search, bind, modify, and unbind operations | Does not know business rules for allowed edits, nor does it define the LDAP server schema |
+| **Spring Data LDAP repository** | Generates proxy beans from interfaces, maps entries via ODM, and runs CRUD/queries using the LDAP layer | Does not create schemas, route to another server by DN, or guarantee directory reachability |
 
-**ContextSource** trong Spring LDAP là một abstraction cung cấp LDAP context; triển khai phổ biến là **LdapContextSource**. **LdapTemplate** dùng ContextSource cho các thao tác LDAP. **LdapRepository** là interface thuộc Spring Data LDAP, được Spring Data tạo proxy và thường thực thi trên cơ sở LdapTemplate cùng metadata **@Entry/@Id/@Attribute**.
+In Spring LDAP, **ContextSource** is an abstraction supplying LDAP contexts; the common implementation is **LdapContextSource**. **LdapTemplate** uses ContextSource for LDAP operations. **LdapRepository** is a Spring Data LDAP interface for which Spring Data creates a proxy, typically backed by LdapTemplate and **@Entry/@Id/@Attribute** metadata.
 
-Nhờ tách tầng, một ứng dụng có thể dùng đồng thời:
+Thanks to this separation of layers, a single application can simultaneously use:
 
-- Repository để tìm **PersonEntry** theo uid, lưu entry hoặc lấy theo DN.
-- LdapTemplate để tìm với **SearchScope** cụ thể, lấy một tập thuộc tính nhỏ hoặc sửa chính xác một giá trị **member** của nhóm.
-- ContextSource để cấu hình URL, thông tin xác thực, TLS và chính sách kết nối cho cả hai.
+- Repositories to look up a **PersonEntry** by uid, save entries, or fetch by DN.
+- LdapTemplate to search with a specific **SearchScope**, fetch a small attribute subset, or update a specific group **member** value precisely.
+- ContextSource to configure URLs, credentials, TLS, and connection policies for both.
 
-**Không nhầm LDAP ContextSource với ApplicationContext của Spring.** ApplicationContext là container chứa Spring beans; ContextSource là một bean cung cấp context kết nối LDAP.
+**Do not confuse LDAP ContextSource with Spring's ApplicationContext.** ApplicationContext is the container holding Spring beans; ContextSource is a bean supplying LDAP connection contexts.
 
-## 2. Spring Boot auto-configuration thực chất hoạt động ra sao?
+## 2. How Does Spring Boot Auto-Configuration Actually Work?
 
-**Auto-configuration** là việc Spring Boot thêm cấu hình có điều kiện khi thấy các thư viện và môi trường phù hợp. Nó không đồng nghĩa với một chương trình cứng luôn tạo mọi bean.
+**Auto-configuration** is Spring Boot conditionally adding configuration when matching libraries and environment conditions are present. It does not mean a rigid program unconditionally creates every bean.
 
-Khi ứng dụng dùng Spring Boot và các thư viện LDAP cần thiết:
+When an application uses Spring Boot and the required LDAP libraries:
 
-1. Spring Boot đọc cấu hình và phát hiện các thư viện có trên **classpath**.
-2. Nếu điều kiện LDAP auto-configuration phù hợp, Boot tạo hoặc dùng **ContextSource** đã có.
-3. Nếu điều kiện tương ứng phù hợp, Boot tạo hoặc dùng **LdapTemplate/LdapOperations** đã có.
-4. Nếu module Spring Data LDAP khả dụng và repository support được bật, hạ tầng Spring Data tìm **repository interfaces** trong các base package đã đăng ký.
-5. Với mỗi interface hợp lệ, Spring Data đăng ký factory bean và tạo **repository proxy** dựa trên LdapTemplate, domain metadata và các phương thức đã khai báo.
-6. Khi service gọi phương thức, proxy/template mới gửi thao tác LDAP thật theo cấu hình (trừ các thành phần nào đó chủ động kiểm tra kết nối sớm).
+1. Spring Boot reads configuration and inspects libraries on the **classpath**.
+2. If LDAP auto-configuration conditions match, Boot creates or uses an existing **ContextSource**.
+3. If the corresponding conditions match, Boot creates or uses an existing **LdapTemplate/LdapOperations**.
+4. If the Spring Data LDAP module is available and repository support is enabled, Spring Data infrastructure scans for **repository interfaces** under registered base packages.
+5. For each valid interface, Spring Data registers a factory bean and creates a **repository proxy** backed by LdapTemplate, domain metadata, and declared methods.
+6. When a service invokes a method, the proxy/template sends the real LDAP operation per configuration (unless some component eagerly checks connectivity early).
 
-**Cần nhớ tính có điều kiện:** ví dụ tên lớp auto-configuration, điều kiện **@ConditionalOnClass**, **@ConditionalOnMissingBean**, cơ chế bật repository và package đăng ký có thể khác giữa các phiên bản Spring Boot. Phân tích cấu hình thực tế bằng **condition evaluation report** và tài liệu đúng phiên bản đang triển khai; không mặc định một cấu hình tự động luôn thắng mọi bean người dùng khai báo.
+**Remember conditionality:** exact auto-configuration class names, **@ConditionalOnClass** / **@ConditionalOnMissingBean** conditions, repository enablement mechanisms, and registration packages can differ across Spring Boot versions. Inspect the actual setup with the **condition evaluation report** and the docs for your deployed version; do not assume auto-configuration always overrides every user-declared bean.
 
-### 2.1. Điều kiện quan trọng
+### 2.1. Key Conditions
 
-| Điều kiện | Nếu đáp ứng | Nếu không đáp ứng |
+| Condition | If Satisfied | If Not Satisfied |
 | --- | --- | --- |
-| Có **Spring LDAP** trên classpath | Boot có thể cấu hình ContextSource/Template | Không thể tự cấu hình thành phần LDAP nếu thiếu thư viện |
-| Có **Spring Data LDAP** | Có thể kích hoạt repository infrastructure | Chỉ dùng LdapTemplate/JNDI, không có repository proxy của module này |
-| Có thông tin **spring.ldap.*** thích hợp | ContextSource có cơ sở để tạo kết nối | Có thể thiếu thông số URL/bind; lỗi cấu hình hoặc runtime |
-| Chưa có bean thủ công phù hợp với điều kiện back-off | Boot có thể tạo bean mặc định | Boot thường **back off** và để bean được khai báo xử lý |
-| Repository scanning được bật và chọn đúng package | Interface repository được đăng ký | Service có thể gặp lỗi không tìm thấy repository bean |
-| Domain class có ODM metadata hợp lệ | Có thể tạo mapping cho repository | Có thể lỗi metadata/query khi bootstrap hoặc lúc thực thi |
+| **Spring LDAP** on classpath | Boot can configure ContextSource/Template | Cannot auto-configure LDAP components without the library |
+| **Spring Data LDAP** present | Can activate repository infrastructure | Only LdapTemplate/JNDI is available; no module repository proxies |
+| Suitable **spring.ldap.*** values present | ContextSource has parameters to open connections | Missing URL/bind parameters; configuration or runtime failure |
+| No manual bean triggering back-off | Boot can create default beans | Boot typically **backs off** and lets the declared bean take over |
+| Repository scanning enabled with right packages | Repository interfaces are registered | Services may fail with missing repository bean errors |
+| Domain class has valid ODM metadata | Mappings can be built for the repository | Metadata/query errors at bootstrap or execution time |
 
-Đây là **sơ đồ điều kiện khái niệm**, không thay cho việc kiểm tra annotation/source của một Spring Boot version cụ thể. Đặc biệt, một ContextSource do bạn tự định nghĩa có thể ảnh hưởng tới việc Boot quyết định tạo ContextSource mặc định, trong khi LdapTemplate cũng có thể được cấu hình thủ công.
+This is a **conceptual condition table**, not a substitute for checking annotations/source in a specific Spring Boot version. In particular, a custom ContextSource you define may affect whether Boot creates the default ContextSource, while LdapTemplate can also be configured manually.
 
-### 2.2. Hai loại “quét” khác nhau
+### 2.2. Two Different Kinds of "Scanning"
 
-**Quét repository** tìm các **Java interface trên classpath** để tạo bean. Nó khác hoàn toàn với **LDAP search** quét các entry trong directory:
+**Repository scanning** finds **Java interfaces on the classpath** to create beans. It is completely different from an **LDAP search** scanning entries in the directory:
 
 ~~~text
 Bootstrap:
@@ -92,15 +92,15 @@ Bootstrap:
 
 Runtime:
   repository.findByUid("an")
-      -> LDAP Search trong ou=people,dc=example,dc=org
-      -> ánh xạ attributes -> PersonEntry
+      -> LDAP Search in ou=people,dc=example,dc=org
+      -> map attributes -> PersonEntry
 ~~~
 
-**@ComponentScan** tìm các lớp component như **@Service**, còn cơ chế Spring Data repository chuyên xử lý **interface**. **@Entry** mô tả LDAP object-directory mapping, không tự tạo repository bean và không thay thế **@EnableLdapRepositories** khi phạm vi quét cần được cấu hình rõ ràng.
+**@ComponentScan** discovers component classes such as **@Service**, whereas Spring Data repository infrastructure specifically handles **interfaces**. **@Entry** describes LDAP object-directory mapping; it does not create a repository bean by itself and does not replace **@EnableLdapRepositories** when scan scope needs explicit configuration.
 
-## 3. Khởi tạo ứng dụng tối thiểu
+## 3. Bootstrapping a Minimal Application
 
-Một ví dụ project Java 17+ dùng Spring Boot có cấu trúc:
+An example Java 17+ project using Spring Boot has the layout:
 
 ~~~text
 org.example.directory
@@ -113,9 +113,9 @@ org.example.directory
     └── PersonService.java
 ~~~
 
-Khi class **@SpringBootApplication** ở **org.example.directory**, các package **entry**, **repository** và **service** là package con của nó. Cấu trúc này phù hợp với cơ chế xác định base packages mặc định của Spring Boot.
+When the **@SpringBootApplication** class resides in **org.example.directory**, the **entry**, **repository**, and **service** packages are subpackages of it. This layout aligns with Spring Boot's default base package discovery.
 
-### 3.1. Dependency
+### 3.1. Dependencies
 
 Gradle (Groovy DSL):
 
@@ -125,11 +125,11 @@ dependencies {
 }
 ~~~
 
-Starter cung cấp hạ tầng liên quan đến Spring LDAP/Spring Data LDAP theo dependency management của phiên bản Spring Boot được chọn. Thông thường **không cần tự gắn các phiên bản spring-ldap-core và spring-data-ldap khác nhau** khi đang dùng một Spring Boot BOM đã kiểm thử tương thích.
+The starter provides Spring LDAP/Spring Data LDAP infrastructure managed by the chosen Spring Boot version's BOM. Normally **you do not need to manually pin separate spring-ldap-core and spring-data-ldap versions** when using a tested Spring Boot BOM.
 
-Nếu dự án chỉ cần **LdapTemplate** mà không dùng repository, có thể sử dụng dependency Spring LDAP thích hợp thay cho toàn bộ starter data LDAP, tùy cấu trúc build và phiên bản Boot. Nhưng bài này dùng starter để minh họa **đủ cả ba thành phần**.
+If a project only needs **LdapTemplate** without repositories, you can use the appropriate Spring LDAP dependency instead of the full Data LDAP starter, depending on your build setup and Boot version. This lesson uses the starter to illustrate **all three components**.
 
-### 3.2. Cấu hình kết nối
+### 3.2. Connection Configuration
 
 ~~~yaml
 spring:
@@ -140,26 +140,26 @@ spring:
     password: ${LDAP_BIND_PASSWORD}
 ~~~
 
-| Property | Ý nghĩa | Cần lưu ý |
+| Property | Meaning | Things to Note |
 | --- | --- | --- |
-| **spring.ldap.urls** | LDAP endpoint được phép kết nối | **ldaps://** dùng TLS ngay khi kết nối; hostname phải khớp certificate SAN |
-| **spring.ldap.base** | Base DN mặc định cho những thao tác tương đối | Không phải URL server hay bind DN |
-| **spring.ldap.username** | DN được ứng dụng dùng để bind/xác thực | Cần đầy đủ và có quyền tối thiểu |
-| **spring.ldap.password** | Bí mật của bind identity | Lấy từ secret manager/biến môi trường; không commit |
+| **spring.ldap.urls** | Permitted LDAP endpoints | **ldaps://** uses TLS from connection start; hostname must match certificate SAN |
+| **spring.ldap.base** | Default base DN for relative operations | Not a server URL or bind DN |
+| **spring.ldap.username** | DN used by the application to bind/authenticate | Must be full and have least-privilege permissions |
+| **spring.ldap.password** | Secret for the bind identity | Supplied from a secret manager/env var; never committed |
 
-Trong ví dụ:
+In this example:
 
 ~~~text
 Server URL:     ldaps://ldap.example.org:636
 Base DN:        dc=example,dc=org
 Bind DN:        uid=svc-directory,ou=service-accounts,dc=example,dc=org
-Entry đầy đủ:   uid=an,ou=people,dc=example,dc=org
-DN tương đối:   uid=an,ou=people
+Full Entry:     uid=an,ou=people,dc=example,dc=org
+Relative DN:    uid=an,ou=people
 ~~~
 
-**LDAPS phải xác minh certificate chain và hostname**, không cấu hình trust-all để vượt qua lỗi TLS. Nếu LDAP server dùng CA riêng, JVM cần tin CA phù hợp qua truststore được quản trị. **StartTLS trên ldap:// không tự bật chỉ nhờ đổi URL**: phải có cấu hình authentication strategy/ContextSource thật sự nâng cấp kết nối và từ chối simple bind nếu TLS thất bại.
+**LDAPS must verify the certificate chain and hostname**; never configure trust-all to bypass TLS errors. If the LDAP server uses a private CA, the JVM must trust that CA via a managed truststore. **StartTLS on ldap:// is not enabled automatically just by changing the URL**: it requires an authentication strategy/ContextSource configuration that genuinely upgrades the connection and rejects simple bind if TLS fails.
 
-### 3.3. Class khởi động
+### 3.3. Application Entry Point
 
 ~~~java
 package org.example.directory;
@@ -175,21 +175,21 @@ public class DirectoryApplication {
 }
 ~~~
 
-Không cần tự khai báo **LdapContextSource**, **LdapTemplate** và **@EnableLdapRepositories** trong trường hợp Spring Boot auto-configuration nhận diện được toàn bộ dependency, có thông tin kết nối hợp lệ và các repository nằm đúng vùng scan.
+You do not need to manually declare **LdapContextSource**, **LdapTemplate**, or **@EnableLdapRepositories** when Spring Boot auto-configuration detects all dependencies, valid connection details are present, and repositories sit inside the default scan scope.
 
-**Mặc định cần được kiểm tra, không được giả định:** nếu ứng dụng có custom ContextSource/LdapTemplate hoặc chủ động thêm **@EnableLdapRepositories**, việc tạo bean và vùng quét có thể thay đổi. Hãy chỉ dùng **một chiến lược rõ ràng** cho cùng một nhóm repository.
+**Verify defaults rather than assuming them:** if the application defines a custom ContextSource/LdapTemplate or explicitly adds **@EnableLdapRepositories**, bean creation and scan scope may change. Use **one clear strategy** for any given repository group.
 
-## 4. Từ ContextSource đến LdapTemplate
+## 4. From ContextSource to LdapTemplate
 
-### 4.1. ContextSource quản lý thông tin kết nối
+### 4.1. ContextSource Manages Connection Details
 
-**org.springframework.ldap.core.ContextSource** là giao diện cung cấp các **DirContext** dùng cho LDAP operations. Triển khai phổ biến:
+**org.springframework.ldap.core.ContextSource** is the interface providing **DirContext** instances for LDAP operations. Common implementation:
 
 ~~~java
 org.springframework.ldap.core.support.LdapContextSource
 ~~~
 
-Trong trường hợp auto-configuration, bạn thường **inject bean**, không cần new thủ công:
+With auto-configuration, you normally **inject the bean** instead of calling `new` manually:
 
 ~~~java
 package org.example.directory.service;
@@ -211,13 +211,13 @@ public class DirectoryConnectionInspector {
 }
 ~~~
 
-Phương thức trên chỉ xác minh **có bean được inject**; nó **không kiểm tra server đang online** hoặc credentials có đúng. Dùng nó để hiểu DI, **không sử dụng như health check thực tế**.
+The method above only verifies that **a bean was injected**; it **does not check whether the server is online** or whether credentials are valid. Use it to understand DI, **not as a real health check**.
 
-Trong Spring LDAP, ContextSource cung cấp context cho thao tác với **username/password** được cấu hình hoặc cho một nhu cầu xác thực cụ thể. Spring LDAP quản lý cách lấy và đóng context; ứng dụng thông thường nên gọi **LdapTemplate** thay vì tự mở, đóng DirContext khắp service.
+In Spring LDAP, ContextSource supplies contexts for operations using the configured **username/password** or for a specific authentication request. Spring LDAP manages acquiring and closing contexts; normal application code should call **LdapTemplate** rather than manually opening and closing DirContext everywhere in services.
 
-### 4.2. LdapTemplate loại bỏ mã JNDI lặp lại
+### 4.2. LdapTemplate Eliminates Boilerplate JNDI Code
 
-Nếu dùng JNDI trực tiếp, mã nguồn phải tự lấy LDAP context, đóng search results/NamingEnumeration và xử lý ngoại lệ. **LdapTemplate** tập trung các bước này trong một API nhất quán:
+When using JNDI directly, application code must manually acquire an LDAP context, close search results/NamingEnumerations, and handle exceptions. **LdapTemplate** centralizes these steps into one consistent API:
 
 ~~~java
 package org.example.directory.service;
@@ -238,7 +238,7 @@ public class DirectorySearchService {
 
     public List<String> findCommonNamesByUid(String uid) {
         if (uid == null || !uid.matches("[A-Za-z0-9._-]{1,64}")) {
-            throw new IllegalArgumentException("uid không hợp lệ");
+            throw new IllegalArgumentException("Invalid uid");
         }
 
         return ldapTemplate.search(
@@ -252,30 +252,30 @@ public class DirectorySearchService {
 }
 ~~~
 
-**LdapQueryBuilder** mã hóa giá trị filter, giúp tránh nối chuỗi raw input thành LDAP filter. **attributes("cn")** giới hạn dữ liệu cần đọc; **base("ou=people")** là DN tương đối so với ContextSource base. Filter dùng objectClass phù hợp với schema entry, nhưng **server vẫn chịu trách nhiệm quyền đọc, matching rule và tính hợp lệ của dữ liệu**.
+**LdapQueryBuilder** encodes filter values, preventing raw input concatenation into LDAP filters. **attributes("cn")** limits which attributes are retrieved; **base("ou=people")** is a DN relative to the ContextSource base. The filter uses an objectClass matching the entry schema, yet **the server remains responsible for read permissions, matching rules, and data validity**.
 
-Với Spring Boot thông thường, **bean LdapTemplate được inject** từ cấu hình tự động mà không cần tự gọi **new LdapTemplate(...)**. Khi bạn muốn tạo LdapTemplate thủ công, nó phải tham chiếu đúng **ContextSource**.
+In typical Spring Boot setups, the **LdapTemplate bean is injected** from auto-configuration without calling **new LdapTemplate(...)** manually. When you create LdapTemplate manually, it must reference the right **ContextSource**.
 
-### 4.3. LDAP operation chỉ thành công khi directory cho phép
+### 4.3. LDAP Operations Succeed Only When the Directory Permits Them
 
-LdapTemplate có các thao tác:
+LdapTemplate provides these operations:
 
-| Nhóm thao tác | Ví dụ | Ràng buộc thực tế |
+| Operation Group | Example | Real-World Constraints |
 | --- | --- | --- |
-| **Đọc một entry** | **lookup(dn, mapper)** | DN thực sự tồn tại, tài khoản có quyền đọc |
-| **Tìm kiếm** | **search(query, mapper)** | Base, scope, filter, index và ACL ảnh hưởng kết quả |
-| **Tạo** | **bind(dn, null, attrs)** | Parent tồn tại, schema hợp lệ, DN chưa trùng |
-| **Sửa** | **modifyAttributes(dn, items)** | Quyền ghi thuộc tính, ràng buộc schema, DN đúng |
-| **Xóa** | **unbind(dn)** | Quyền xóa, chính sách server, child entries |
-| **Đổi tên** | **rename(oldDn, newDn)** | Điều kiện naming, quyền đổi RDN/di chuyển |
+| **Read one entry** | **lookup(dn, mapper)** | DN actually exists; account has read permission |
+| **Search** | **search(query, mapper)** | Base, scope, filter, indexes, and ACLs affect results |
+| **Create** | **bind(dn, null, attrs)** | Parent exists, valid schema, DN not already taken |
+| **Modify** | **modifyAttributes(dn, items)** | Attribute write permission, schema constraints, right DN |
+| **Delete** | **unbind(dn)** | Delete permission, server policy, no child entries |
+| **Rename** | **rename(oldDn, newDn)** | Naming rules, RDN change / move permissions |
 
-Không phải vì có bean **LdapTemplate** là mọi phương thức CRUD có thể thực hiện. LDAP server luôn kiểm tra schema/objectClass, DN, ACL và chính sách sản phẩm.
+Simply having an **LdapTemplate** bean does not mean every CRUD method can execute. The LDAP server always enforces schemas/objectClasses, DNs, ACLs, and directory policies.
 
-## 5. Tự cấu hình repository: interface được biến thành bean ra sao?
+## 5. Repository Auto-Configuration: How Interfaces Become Beans
 
-Một Java interface không thể khởi tạo bằng **new**; tuy nhiên Spring Data có **repository infrastructure** để đăng ký factory bean rồi sinh proxy từ metadata của interface.
+A Java interface cannot be instantiated with **new**; however, Spring Data includes **repository infrastructure** that registers a factory bean and generates a proxy from the interface's metadata.
 
-### 5.1. Domain class theo LDAP ODM
+### 5.1. Domain Class Using LDAP ODM
 
 ~~~java
 package org.example.directory.entry;
@@ -330,9 +330,9 @@ public class PersonEntry {
 }
 ~~~
 
-Ở đây **@Entry** cho biết những objectClass LDAP được dùng, **@Id** chứa **DN kiểu javax.naming.Name**, còn **@Attribute** ánh xạ property Java sang tên LDAP attribute. **@Entry không tự tạo entry LDAP**, không đưa schema lên server và không đăng ký một repository bean.
+Here **@Entry** specifies which LDAP objectClasses are used, **@Id** holds the **DN of type javax.naming.Name**, and **@Attribute** maps a Java property to an LDAP attribute name. **@Entry does not create an LDAP entry**, does not push schemas to the server, and does not register a repository bean.
 
-Ví dụ LDIF phù hợp:
+Matching LDIF example:
 
 ~~~ldif
 dn: uid=an,ou=people,dc=example,dc=org
@@ -346,9 +346,9 @@ sn: Tran
 mail: an@example.org
 ~~~
 
-**cn** và **sn** là các thuộc tính bắt buộc qua objectClass **person**. Nếu mapping sai hoặc thiếu thuộc tính khi tạo, LDAP server có thể trả lỗi schema ngay cả khi Spring context khởi tạo thành công.
+**cn** and **sn** are required attributes via the **person** objectClass. If the mapping is wrong or an attribute is missing on creation, the LDAP server can return a schema error even though the Spring context started cleanly.
 
-### 5.2. Repository interface
+### 5.2. Repository Interface
 
 ~~~java
 package org.example.directory.repository;
@@ -363,17 +363,17 @@ public interface PersonRepository extends LdapRepository<PersonEntry> {
 }
 ~~~
 
-Khác với **JpaRepository<T, ID>**, **LdapRepository<T>** chỉ nhận kiểu domain class; danh tính LDAP được thể hiện bằng DN kiểu **Name**. Không khai báo nhầm **LdapRepository<PersonEntry, Long>**.
+Unlike **JpaRepository<T, ID>**, **LdapRepository<T>** takes only the domain class type; LDAP identity is represented by a DN of type **Name**. Do not mistakenly declare **LdapRepository<PersonEntry, Long>**.
 
-**findByUid** và **findByCommonName** là derived query methods. Spring Data phân tích tên property Java, dùng ODM metadata để dịch **commonName** sang LDAP attribute **cn**, rồi tạo search phù hợp. Hãy trả **List** khi dữ liệu có thể không duy nhất trong phạm vi tìm kiếm. **uid** không tự có ràng buộc duy nhất trên toàn directory nếu server/chính sách không đặt ra.
+**findByUid** and **findByCommonName** are derived query methods. Spring Data parses the Java property name, uses ODM metadata to translate **commonName** to the LDAP attribute **cn**, and builds the matching search. Return a **List** when data may not be unique within the search scope. **uid** does not automatically carry a directory-wide uniqueness constraint unless enforced by server policy.
 
-### 5.3. Proxy được tạo từ đâu?
+### 5.3. Where Does the Proxy Come From?
 
-Ở mức khái niệm:
+Conceptually:
 
 ~~~mermaid
 flowchart LR
-    A["Quét PersonRepository interface"] --> B["Đăng ký repository bean definition"]
+    A["Scan PersonRepository interface"] --> B["Register repository bean definition"]
     B --> C["LdapRepositoryFactoryBean"]
     C --> D["LdapRepositoryFactory"]
     D --> E["Repository proxy"]
@@ -382,57 +382,57 @@ flowchart LR
     G --> H["LdapTemplate -> ContextSource -> LDAP"]
 ~~~
 
-Những lớp hạ tầng như **LdapRepositoryFactoryBean**, **LdapRepositoryFactory** và triển khai CRUD cơ sở **SimpleLdapRepository** xử lý phần mà bạn không viết tay. Khi service inject **PersonRepository**, Spring trả về một proxy cung cấp các method của interface.
+Infrastructure classes such as **LdapRepositoryFactoryBean**, **LdapRepositoryFactory**, and the base CRUD implementation **SimpleLdapRepository** handle everything you do not write by hand. When a service injects **PersonRepository**, Spring supplies a proxy implementing the interface's methods.
 
-**Proxy không nằm trong LDAP server**. Đây là bean Java trong Spring container; nó gọi LDAP qua LdapTemplate khi có yêu cầu. Cơ chế query derivation và ODM không bảo đảm một query có index, không thay thế validation của LDAP server và không tự gán quyền đọc/ghi cho tài khoản bind.
+**The proxy does not live in the LDAP server.** It is a Java bean inside the Spring container that calls LDAP via LdapTemplate when invoked. Query derivation and ODM do not guarantee an indexed query, do not replace LDAP server validation, and do not grant read/write permissions to the bind account.
 
-## 6. Những package nào được quét tự động?
+## 6. Which Packages Are Scanned Automatically?
 
-Spring Boot thường dựa vào package của class **@SpringBootApplication** và các package được cấu hình như **auto-configuration packages**. Ví dụ:
+Spring Boot typically relies on the package of the **@SpringBootApplication** class and configured **auto-configuration packages**. For example:
 
 ~~~text
-org.example.directory.DirectoryApplication       <- package gốc
-org.example.directory.repository.PersonRepository <- được quét
-org.example.directory.entry.PersonEntry           <- model
-org.example.directory.service.PersonService       <- component
+org.example.directory.DirectoryApplication          <- root package
+org.example.directory.repository.PersonRepository    <- scanned
+org.example.directory.entry.PersonEntry              <- model
+org.example.directory.service.PersonService          <- component
 ~~~
 
-Nếu thay bằng:
+If changed to:
 
 ~~~text
 org.example.app.DirectoryApplication
 org.example.shared.ldap.PersonRepository
 ~~~
 
-thì **PersonRepository không nằm dưới package gốc org.example.app**. Việc ứng dụng khởi động bình thường không chứng minh interface này sẽ được phát hiện; service inject repository có thể thất bại do không tồn tại bean.
+then **PersonRepository is not under the root package org.example.app**. Normal application startup does not guarantee this interface will be discovered; a service injecting the repository may fail because no such bean exists.
 
-### 6.1. Component scan và repository scan là hai cơ chế
+### 6.1. Component Scan and Repository Scan Are Two Separate Mechanisms
 
-| Cơ chế | Thường phát hiện | Điều cần có |
+| Mechanism | Typically Discovers | Requirements |
 | --- | --- | --- |
-| **@ComponentScan** (bao hàm trong @SpringBootApplication) | **@Service**, **@Component**, **@Configuration** và stereotype tương ứng | Class có thể tạo Spring bean |
-| **Spring Data repository scanning** | Interface kế thừa **LdapRepository** hoặc repository được module nhận diện | Hạ tầng Spring Data LDAP, package scan đúng |
-| **ODM mapping** | Class **@Entry**, thuộc tính **@Id/@Attribute** | Metadata ánh xạ và domain class hợp lệ |
+| **@ComponentScan** (included in @SpringBootApplication) | **@Service**, **@Component**, **@Configuration**, and related stereotypes | Instantiable Spring bean classes |
+| **Spring Data repository scanning** | Interfaces extending **LdapRepository** or recognized by the module | Spring Data LDAP infrastructure, proper scan packages |
+| **ODM mapping** | **@Entry** classes, **@Id/@Attribute** fields | Valid mapping metadata and domain class |
 
-**@Repository đặt trên một interface không tự thay thế repository scanning.** Ngược lại, đặt **@Entry** trên domain class không làm Spring tự tạo một PersonRepository nếu chưa khai báo interface.
+**Placing @Repository on an interface does not replace repository scanning.** Conversely, placing **@Entry** on a domain class does not cause Spring to create a PersonRepository if you have not declared the interface.
 
-### 6.2. Nhiều Spring Data modules
+### 6.2. Multiple Spring Data Modules
 
-Nếu cùng ứng dụng có JPA, MongoDB và LDAP, Spring Data có thể phải xác định interface nào thuộc datastore nào. Kế thừa **LdapRepository<PersonEntry>** và dùng **@Entry** là tín hiệu rõ ràng cho LDAP. Không mặc định một interface **CrudRepository** generic sẽ luôn được xử lý bởi đúng module khi có nhiều Spring Data implementations.
+If the same application includes JPA, MongoDB, and LDAP, Spring Data may need to determine which interface belongs to which datastore. Extending **LdapRepository<PersonEntry>** and using **@Entry** gives an explicit signal for LDAP. Do not assume a generic **CrudRepository** interface will always be claimed by the right module when multiple Spring Data implementations are present.
 
-Các repository JPA, MongoDB và LDAP nên có **package riêng** nếu hệ thống phức tạp. Việc phân vùng giúp giảm các trường hợp scan trùng hoặc Spring Data không biết module nào chịu trách nhiệm.
+Keep JPA, MongoDB, and LDAP repositories in **separate packages** in complex systems. Partitioning reduces overlapping scans or ambiguity over which Spring Data module owns an interface.
 
-## 7. Khi nào cần @EnableLdapRepositories?
+## 7. When Do You Need @EnableLdapRepositories?
 
-Ở ứng dụng Spring Boot đơn giản, auto-configuration thường đủ. **@EnableLdapRepositories** hữu ích khi:
+In a simple Spring Boot application, auto-configuration is usually sufficient. **@EnableLdapRepositories** is useful when:
 
-- Repository nằm ngoài package được auto scan.
-- Bạn muốn **chỉ rõ basePackages** hoặc **basePackageClasses**.
-- Cần gắn repository với **LdapTemplate** có tên riêng.
-- Có nhiều directory, nhiều ContextSource hoặc vùng repository khác nhau.
-- Không dùng Spring Boot auto-configuration hoặc cần cấu hình hạ tầng rõ ràng.
+- Repositories reside outside the auto-scanned packages.
+- You want to **explicitly specify basePackages** or **basePackageClasses**.
+- You need to bind repositories to a named **LdapTemplate**.
+- You have multiple directories, multiple ContextSources, or distinct repository zones.
+- You are not using Spring Boot auto-configuration or need explicit infrastructure configuration.
 
-Ví dụ JavaConfig:
+JavaConfig example:
 
 ~~~java
 package org.example.directory.config;
@@ -450,9 +450,9 @@ public class LdapRepositoryConfiguration {
 }
 ~~~
 
-**basePackageClasses** dùng package chứa **PersonRepository** làm gốc quét, tránh gõ nhầm string package. **ldapTemplateRef** chọn bean LdapTemplate có tên tương ứng.
+**basePackageClasses** uses the package containing **PersonRepository** as the scan root, avoiding string typos. **ldapTemplateRef** selects the matching LdapTemplate bean by name.
 
-Một dạng khác:
+Another form:
 
 ~~~java
 @EnableLdapRepositories(
@@ -460,13 +460,13 @@ Một dạng khác:
 )
 ~~~
 
-**@EnableLdapRepositories không có tham số** dùng package của class khai báo annotation làm cơ sở quét. Nếu class cấu hình nằm trong **org.example.directory.config** mà repository nằm ở **org.example.directory.repository**, hai package là anh em: mặc định có thể không quét repository như bạn kỳ vọng.
+**@EnableLdapRepositories with no arguments** scans starting from the package of the annotated configuration class. If the configuration class sits in **org.example.directory.config** while repositories live in **org.example.directory.repository**, the two packages are siblings: scanning will likely miss the repositories you expected it to find.
 
-**Tránh bật nhiều lần cùng một phạm vi repository**. Không cấu hình auto scan, một @EnableLdapRepositories thủ công và thêm @Enable khác cùng quét một interface nếu không có chủ đích phân vùng; các cấu hình chồng lấn có thể dẫn đến bean definition trùng hoặc factory bị gắn nhầm template.
+**Avoid enabling the same repository scope multiple times.** Do not combine auto-scan, a manual @EnableLdapRepositories, and another @Enable annotation scanning the same interface unless intentionally partitioning; overlapping configurations can cause duplicate bean definitions or wire factories to the wrong template.
 
-### 7.1. Có thể tắt auto-configuration repository
+### 7.1. Disabling Repository Auto-Configuration
 
-Spring Boot cung cấp cơ chế điều khiển repository auto-configuration, ví dụ thuộc tính thường gặp:
+Spring Boot provides a mechanism to control repository auto-configuration, such as the common property:
 
 ~~~yaml
 spring:
@@ -476,15 +476,15 @@ spring:
         enabled: false
 ~~~
 
-Thuộc tính này dùng để **tắt repository auto-configuration** của Boot khi được phiên bản tương ứng hỗ trợ; nó **không phải lệnh tắt mọi LdapTemplate hoặc ContextSource**. Đồng thời, nếu bạn chủ động khai báo **@EnableLdapRepositories**, annotation đó vẫn có thể kích hoạt repository scanning độc lập với việc tắt cơ chế tự cấu hình của Boot.
+This property **disables Boot's repository auto-configuration** when supported by your Boot version; it **is not a switch to disable LdapTemplate or ContextSource**. Moreover, if you explicitly declare **@EnableLdapRepositories**, that annotation can still activate repository scanning independently of disabling Boot's auto-configuration.
 
-Không nên coi property này là một cách sửa lỗi scan thiếu package. Trước hết phải xác định bạn muốn **không có repository** hay **có repository nhưng cần quét đúng phạm vi**.
+Do not treat this property as a fix for missing package scans. First decide whether you want **no repositories** or **repositories scanned in the right scope**.
 
-## 8. Khi bạn tự khai báo ContextSource hoặc LdapTemplate
+## 8. When You Declare ContextSource or LdapTemplate Manually
 
-Trong Spring Boot, auto-configuration thường có điều kiện **back off** khi đã tồn tại bean cùng vai trò. Cách viết rõ ràng khi cần cấu hình thủ công là cung cấp ContextSource và LdapTemplate chính xác, sau đó chọn nó cho repository.
+In Spring Boot, auto-configuration normally backs off (**backs off**) when a bean of the same role already exists. The clean pattern for manual configuration is to provide the exact ContextSource and LdapTemplate, then bind repositories to it.
 
-Ví dụ một directory riêng có base DN và service account:
+Example of a dedicated directory with its own base DN and service account:
 
 ~~~yaml
 app:
@@ -527,8 +527,8 @@ public class PeopleDirectoryConfiguration {
         source.setBase(base);
         source.setUserDn(bindDn);
         source.setPassword(password);
-        // Spring quản lý vòng đời bean; không cần tự gọi
-        // afterPropertiesSet() bên trong method @Bean.
+        // Spring manages bean lifecycles; no need to call
+        // afterPropertiesSet() manually inside a @Bean method.
         return source;
     }
 
@@ -540,40 +540,40 @@ public class PeopleDirectoryConfiguration {
 }
 ~~~
 
-**Đoạn này là một phương án THAY THẾ** cho ví dụ tự cấu hình mặc định ở phần 3, không phải cấu hình cần thêm chồng lên nguyên trạng project tối thiểu. Nếu dùng nó, phải đánh giá auto-configuration đang tạo bean nào, liệu có bean ContextSource/LdapTemplate mặc định khác không và repository đã được quét đúng một lần chưa.
+**This snippet is an ALTERNATIVE** to the default auto-configuration example in section 3, not something to stack on top of the minimal project as-is. If you use it, check which beans auto-configuration is creating, whether default ContextSource/LdapTemplate beans still exist, and whether repositories are scanned exactly once.
 
-Ở đây:
+Here:
 
-- **@Bean("peopleContextSource")** khai báo hạ tầng kết nối LDAP.
-- **@Bean("peopleLdapTemplate")** chỉ rõ template sử dụng ContextSource nào.
-- **@EnableLdapRepositories(ldapTemplateRef=...)** gắn repository proxy với template đó.
-- **@Qualifier** tránh tình huống có nhiều ContextSource mà Spring không biết chọn bean nào.
+- **@Bean("peopleContextSource")** declares the LDAP connection infrastructure.
+- **@Bean("peopleLdapTemplate")** specifies which ContextSource the template uses.
+- **@EnableLdapRepositories(ldapTemplateRef=...)** binds repository proxies to that template.
+- **@Qualifier** prevents ambiguity when multiple ContextSources exist.
 
-Thông tin **bind DN** là DN đầy đủ của service account, còn **base** là suffix cho các DN tương đối trong thao tác. Cấu hình manual không tự làm chứng chỉ TLS hợp lệ; JVM vẫn cần truststore được quản trị và hostname phải khớp SAN.
+The **bind DN** is the service account's full DN, while **base** is the suffix for relative DNs in operations. Manual configuration does not make TLS certificates valid on its own; the JVM still requires a managed truststore and matching certificate SAN/hostname.
 
-### 8.1. Một ứng dụng có hai directory
+### 8.1. One Application with Two Directories
 
-Ví dụ tổ chức có:
+Suppose an organization has:
 
 ~~~text
 People LDAP  -> ldaps://people-ldap.example.org:636
 Groups LDAP  -> ldaps://groups-ldap.example.org:636
 ~~~
 
-Khi đó không nên inject một **LdapTemplate** không được phân biệt vào tất cả repository rồi hy vọng nó tự chọn endpoint. Một phương án:
+In that case, do not inject an undifferentiated **LdapTemplate** into all repositories expecting it to route endpoints automatically. One approach:
 
 ~~~text
 org.example.directory.people.repository  -> peopleLdapTemplate
 org.example.directory.groups.repository  -> groupsLdapTemplate
 ~~~
 
-Mỗi vùng có một cấu hình **@EnableLdapRepositories** với **basePackages** và **ldapTemplateRef** tách biệt, cùng ContextSource tương ứng. Không để hai annotation quét chồng cùng một package.
+Each zone gets a separate **@EnableLdapRepositories** configuration with distinct **basePackages** and **ldapTemplateRef**, paired with its corresponding ContextSource. Never let two annotations scan overlapping packages.
 
-Với Active Directory, có thể cần GC qua **3269** để đọc tìm kiếm toàn forest và DC qua **636** để đọc chi tiết/ghi vào domain. Một repository gắn với template GC **không tự đổi sang DC khi gọi save**. Cần phân quyền và định tuyến rõ ở service/gateway; không viết thiết kế CRUD trên giả định GC tương đương một writable domain DC.
+With Active Directory, you may need GC on **3269** for forest-wide read searches and a DC on **636** for detailed reads/writes to a domain. A repository bound to a GC template **does not automatically switch to a DC when calling save**. Separate permissions and routing clearly in your service/gateway layer; do not design CRUD flows assuming GC behaves like a writable domain DC.
 
-### 8.2. Cẩn thận khi có nhiều bean cùng kiểu
+### 8.2. Be Careful When Multiple Beans Share the Same Type
 
-Khi có nhiều ContextSource hoặc LdapTemplate:
+When multiple ContextSources or LdapTemplates exist:
 
 ~~~java
 public PersonService(
@@ -582,46 +582,46 @@ public PersonService(
 }
 ~~~
 
-Hãy đảm bảo **tên @Qualifier khớp** với bean thực tế. Nếu repository cần một template cụ thể, dùng **ldapTemplateRef** của vùng repository ấy; chỉ @Qualifier trên service **không thay đổi template mà repository proxy đã được gắn**.
+Ensure the **@Qualifier name matches** the actual bean. If a repository needs a specific template, set **ldapTemplateRef** on that repository zone; putting @Qualifier on a service **does not change which template a repository proxy is bound to**.
 
-Việc khai báo bean thủ công có thể khiến một phần auto-configuration **không tạo bean mặc định** theo chính sách @ConditionalOnMissingBean; nên ghi lại rõ **bean nào là nguồn sự thật** và tránh trộn config không có chủ đích.
+Declaring manual beans can cause parts of auto-configuration to **skip creating default beans** under @ConditionalOnMissingBean rules; document clearly **which beans are the source of truth** and avoid unintended configuration mixing.
 
-## 9. Tách biệt khởi tạo ứng dụng và kết nối LDAP thành công
+## 9. Separating Application Startup from Successful LDAP Connectivity
 
-Một ngộ nhận phổ biến là: “Ứng dụng đã start nên LDAP chắc chắn hoạt động.” Thực tế phải xét các giai đoạn:
+A common misconception is: "The application started, so LDAP must be working." In reality, look at each stage:
 
-| Thời điểm | Điều có thể xác minh | Điều chưa chắc chắn |
+| Stage | What Can Be Verified | What Remains Unproven |
 | --- | --- | --- |
-| **Đọc properties** | URL, base, tên bean được bind hợp lệ | Server online hay offline |
-| **Tạo ContextSource** | Có bean và thông tin cấu hình | TLS/bind đã thành công hay chưa |
-| **Tạo LdapTemplate** | Inject được ContextSource | Mọi thao tác LDAP có thể chạy |
-| **Quét repository** | Interface đã được phát hiện | Entry được tìm đúng, schema hợp lệ |
-| **Dựng repository proxy** | Metadata/query có thể được tạo | Account có quyền, DN tồn tại |
-| **Thực hiện query thật** | Kết nối, TLS, bind, scope/filter và mapping | Mọi thao tác ghi khác cũng được cho phép |
+| **Property binding** | URL, base, bean names bind validly | Whether server is online or offline |
+| **ContextSource creation** | Bean and configuration details exist | Whether TLS/bind succeeded |
+| **LdapTemplate creation** | ContextSource injected | Whether all LDAP operations can run |
+| **Repository scanning** | Interfaces discovered | Whether entries match or schemas are valid |
+| **Repository proxy build** | Metadata/queries can be constructed | Whether account has permissions or DNs exist |
+| **Executing a real query** | Network, TLS, bind, scope/filter, and mapping | Whether other write operations are also permitted |
 
-Khi auto-configure bean, framework **thường không bắt buộc liên hệ network LDAP ngay**. Một phần mã tùy chỉnh, connection pool, health checker hoặc khởi tạo sớm có thể làm kết nối xảy ra ngay lúc startup. Vì vậy không có quy tắc “mọi lỗi LDAP chỉ xuất hiện sau startup”, cũng không có quy tắc “startup PASS chứng minh directory khỏe”.
+During bean auto-configuration, the framework **usually does not need to contact LDAP over the network immediately**. Custom code, connection pools, health checks, or eager initialization can trigger connectivity at startup. Thus, there is neither a rule that "all LDAP errors appear only after startup" nor a rule that "a passing startup proves the directory is healthy."
 
-### 9.1. Không gửi LDAP request tùy ý trong constructor
+### 9.1. Do Not Send Arbitrary LDAP Requests in Constructors
 
-Tránh đặt thao tác tìm kiếm rộng hoặc bind thử với dữ liệu production vào **constructor/@PostConstruct** chỉ để “chắc chắn repository đã sẵn sàng”. Điều đó có thể:
+Avoid placing broad searches or test binds against production data inside a **constructor/@PostConstruct** just to "be sure the repository is ready." Doing so can:
 
-- Làm mọi instance fail startup khi LDAP chậm hoặc đang bảo trì.
-- Tăng tải lên directory khi nhiều pod khởi động cùng lúc.
-- Kéo theo vòng phụ thuộc bean hoặc lỗi cấu hình khó chẩn đoán.
+- Cause every instance to fail startup when LDAP is slow or under maintenance.
+- Spike load on the directory when many pods start simultaneously.
+- Introduce circular bean dependencies or hard-to-diagnose startup errors.
 
-Nếu cần readiness/health check, hãy định nghĩa một thao tác **nhẹ, giới hạn thời gian, có quyền tối thiểu** và phân biệt **liveness** của ứng dụng với **readiness** phụ thuộc LDAP. Không để dữ liệu cá nhân xuất hiện trong health response.
+If a readiness/health check is needed, define a **lightweight, time-bounded, least-privilege** operation and separate application **liveness** from LDAP-dependent **readiness**. Never expose personal data in health responses.
 
-## 10. Debug auto-configuration theo từng tầng
+## 10. Debugging Auto-Configuration Layer by Layer
 
-### 10.1. Xem condition evaluation report
+### 10.1. Inspecting the Condition Evaluation Report
 
-Khi không rõ vì sao Boot tạo hoặc không tạo bean, có thể chạy ứng dụng trong môi trường phát triển với báo cáo auto-configuration:
+When it is unclear why Boot did or did not create a bean, run the application in development with the auto-configuration report:
 
 ~~~text
 --debug
 ~~~
 
-Hoặc bật logging có kiểm soát:
+Or enable controlled logging:
 
 ~~~yaml
 logging:
@@ -632,13 +632,13 @@ logging:
     org.springframework.ldap: INFO
 ~~~
 
-Xem **positive/negative matches** của LDAP auto-configuration và repository auto-configuration, số repository tìm được, cùng lỗi query/mapping. Log này dùng để xác định **điều kiện cấu hình**, không thay thế integration test network.
+Inspect **positive/negative matches** for LDAP auto-configuration and repository auto-configuration, the count of discovered repositories, and any query/mapping errors. These logs diagnose **configuration conditions**, not network integration tests.
 
-**Không bật LDAP debug quá chi tiết trong production** nếu nó ghi DN, filter, thuộc tính nhạy cảm hoặc mật khẩu; luôn đặt chính sách redact/retention phù hợp.
+**Do not turn on overly verbose LDAP debugging in production** if it prints DNs, filters, sensitive attributes, or passwords; always enforce proper redaction and retention policies.
 
-### 10.2. Quan sát bean qua ApplicationContext
+### 10.2. Observing Beans Through ApplicationContext
 
-Ví dụ một test xác minh ContextSource, template và repository đều có bean:
+Example test verifying that ContextSource, template, and repository beans all exist:
 
 ~~~java
 package org.example.directory;
@@ -668,13 +668,13 @@ class LdapBootstrapTest {
 }
 ~~~
 
-**Test này cần profile có cấu hình beans phù hợp**, nhưng chỉ kiểm tra DI và bootstrap. Nó chưa chứng minh kết nối LDAP thực sự thành công; cũng không bảo đảm chỉ có một bean nếu bạn cấu hình nhiều ContextSource/Template.
+**This test requires a profile with valid bean configuration**, yet it only verifies DI and bootstrap. It does not prove LDAP connectivity actually works, nor does it guarantee only one bean exists if you configured multiple ContextSources/Templates.
 
-Nếu có nhiều bean, hãy bổ sung **@Qualifier** và kiểm tra định danh bean cụ thể thay vì inject theo type rồi để việc chọn bean phụ thuộc vào sự trùng hợp cấu hình.
+If multiple beans exist, add **@Qualifier** and verify specific bean names rather than injecting by type alone and relying on accidental configuration precedence.
 
-## 11. Kiểm thử LDAP thật sau khi bootstrap
+## 11. Testing Against a Real LDAP Directory After Bootstrapping
 
-Một integration test cần **directory đã cấu hình**, schema và dữ liệu seed. Ví dụ LDAP thử nghiệm có suffix **dc=example,dc=org**:
+An integration test requires a **configured directory**, schemas, and seeded data. Example test LDAP with suffix **dc=example,dc=org**:
 
 ~~~ldif
 dn: dc=example,dc=org
@@ -698,9 +698,9 @@ sn: Tran
 mail: an@example.org
 ~~~
 
-Nếu LDAP server đã có suffix và OU, không nạp trùng những entry đó. Directory thử nghiệm có thể dùng container hoặc server nhúng phù hợp, nhưng **schema/ACL/TLS của LDAP nhúng không luôn giống production**.
+If the LDAP server already has the suffix and OU, do not load duplicate entries for them. The test directory can use an appropriate container or embedded server, but **embedded LDAP schemas/ACLs/TLS do not always match production**.
 
-Test repository:
+Repository test:
 
 ~~~java
 package org.example.directory;
@@ -729,9 +729,9 @@ class LdapRepositoryIntegrationTest {
 }
 ~~~
 
-**Test này có điều kiện:** phải có LDAP server test, cấu hình ContextSource và fixture **uid=an**. Nếu LDAP dùng LDAPS, CA/SAN phải hợp lệ trong truststore của môi trường test. Không dùng tài khoản production hoặc tắt TLS verification để test chạy.
+**This test has prerequisites:** a running test LDAP server, ContextSource configuration, and the **uid=an** fixture. If LDAP uses LDAPS, the CA/SAN must be valid in the test environment's truststore. Never use production accounts or disable TLS verification just to make tests pass.
 
-Một test qua LdapTemplate:
+An LdapTemplate test:
 
 ~~~java
 package org.example.directory;
@@ -765,99 +765,99 @@ class LdapTemplateIntegrationTest {
 }
 ~~~
 
-Hai test sử dụng **cùng directory/fixture** nhưng đi qua các API khác nhau. Nếu test repository thất bại trong khi test LdapTemplate thành công, hãy điều tra **repository scanning, ODM metadata và query derivation** trước khi sửa URL hoặc bind password.
+Both tests use the **same directory/fixture** through different APIs. If the repository test fails while the LdapTemplate test succeeds, investigate **repository scanning, ODM metadata, and query derivation** before changing URLs or bind passwords.
 
-### 11.1. Ma trận kiểm thử thiết lập
+### 11.1. Setup Test Matrix
 
-| Ca | Thiết lập | Kết quả cần quan sát |
+| Case | Setup | Expected Observation |
 | --- | --- | --- |
-| Starter và package đúng | Classpath đủ, repository dưới package gốc | Có ContextSource, LdapTemplate và repository proxy |
-| Thiếu Spring Data LDAP | Chỉ có API Spring LDAP | Có thể dùng LdapTemplate, không có repository tự tạo |
-| Repository ngoài vùng scan | Interface nằm ở package khác | Bean repository không được đăng ký |
-| EnableLdapRepositories đúng package | Dùng **basePackageClasses** | Interface được phát hiện |
-| Nhiều scan trùng | Hai config cùng chọn một interface | Phát hiện xung đột bean/sai template, sửa phạm vi |
-| Custom ContextSource | Khai báo bean thủ công | Kiểm tra Boot back-off và template dùng đúng source |
-| Hai directory | Hai template và hai vùng repository | Mỗi repository gọi đúng endpoint và base |
-| Invalid bind password | Dùng service credentials sai | Operation LDAP thất bại, không nhầm với lỗi scan |
-| Certificate CA/SAN sai | LDAPS certificate không hợp lệ | Kết nối bị từ chối an toàn |
-| Base DN sai | ContextSource base không khớp cây | Search/lookup lỗi hoặc không trả dữ liệu |
-| Thiếu objectClass/required attribute | Entry test vi phạm schema | Ghi bị từ chối dù bean tồn tại |
-| ACL read-only | Dùng tài khoản không có quyền ghi | Truy vấn đọc có thể thành công, ghi bị từ chối |
-| Repo query sai property | Khai báo **findByUnknownField** | Lỗi tạo query/metadata trong quá trình bootstrap hoặc gọi |
-| Directory tạm unavailable | Tắt server test sau khởi tạo | Context vẫn có bean nhưng LDAP operation thất bại |
+| Starter and packages right | Complete classpath, repository under root package | ContextSource, LdapTemplate, and repository proxy exist |
+| Missing Spring Data LDAP | Only Spring LDAP APIs present | LdapTemplate works; no auto-generated repositories |
+| Repository outside scan scope | Interface sits in another package | Repository bean is not registered |
+| EnableLdapRepositories right package | Uses **basePackageClasses** | Interface is discovered |
+| Duplicate scans | Two configs target the same interface | Bean conflict / wrong template detected; fix scope |
+| Custom ContextSource | Manual bean declared | Verify Boot back-off and template uses the right source |
+| Two directories | Two templates and two repository zones | Each repository hits its designated endpoint and base |
+| Invalid bind password | Wrong service credentials used | LDAP operation fails; not confused with scan error |
+| Wrong CA/SAN certificate | Invalid LDAPS certificate | Connection securely rejected |
+| Wrong Base DN | ContextSource base mismatches tree | Search/lookup errors or returns empty |
+| Missing objectClass/required attribute | Test entry violates schema | Write rejected even though beans exist |
+| Read-only ACL | Account lacks write permissions | Reads succeed; writes rejected |
+| Repo query wrong property | Declares **findByUnknownField** | Query/metadata error at bootstrap or invocation |
+| Directory temporarily unavailable | Test server stopped after startup | Context still holds beans, but LDAP operations fail |
 
-## 12. Những lỗi dễ nhầm trong dự án thật
+## 12. Mistakes Easily Confused in Real Projects
 
-| Triệu chứng | Tầng đáng kiểm tra | Hướng xử lý |
+| Symptom | Layer to Inspect | How to Handle |
 | --- | --- | --- |
-| **No qualifying bean of type ContextSource** | Auto-config classpath hoặc custom bean | Kiểm tra dependency, điều kiện cấu hình và @Bean |
-| **No qualifying bean of type LdapTemplate** | Template auto-config/back-off | Kiểm tra bean ContextSource, bean template và thứ tự cấu hình |
-| **No qualifying bean of type PersonRepository** | Repository scanning | Kiểm tra package, dependency Spring Data LDAP, @EnableLdapRepositories |
-| **Found 0 LDAP repository interfaces** | Scan base không đúng | Đặt @SpringBootApplication ở package bao phủ hoặc khai báo basePackageClasses |
-| **Duplicate bean / bean override conflict** | Nhiều vùng scan đè nhau | Dùng một chiến lược scan cho mỗi repository |
-| **No bean named ldapTemplate** | ldapTemplateRef hoặc tên bean | Sửa tên template mà repository factory tham chiếu |
-| **NoUniqueBeanDefinitionException** | Nhiều template/context source cùng kiểu | Dùng @Qualifier hoặc tên bean rõ ràng |
-| **PropertyReferenceException** | Derived query gọi property không có trên ODM entity | Sửa tên Java property hoặc @Attribute mapping |
-| **No such object (32)** | LDAP DN/base hoặc parent không tồn tại | So DN tương đối, full DN và subtree thực tế |
-| **Invalid credentials (49)** | Bind identity/password | Kiểm tra secret và trạng thái service account |
-| **Insufficient access rights (50)** | ACL LDAP | Cấp quyền tối thiểu theo thao tác cần thiết |
-| **Object class violation (65)** | Schema/objectClass | Kiểm tra cn/sn, attribute MUST/MAY và loại entry |
-| **SSLHandshakeException/PKIX** | TLS truststore/certificate | Sửa CA/hostname, không tắt verification |
-| **Directory unavailable / timeout** | Network, server, DNS, firewall | Kiểm tra endpoint và timeout/retry có kiểm soát |
+| **No qualifying bean of type ContextSource** | Auto-config classpath or custom beans | Check dependencies, config conditions, and @Bean definitions |
+| **No qualifying bean of type LdapTemplate** | Template auto-config/back-off | Check ContextSource bean, template bean, and config ordering |
+| **No qualifying bean of type PersonRepository** | Repository scanning | Check package, Spring Data LDAP dependency, @EnableLdapRepositories |
+| **Found 0 LDAP repository interfaces** | Incorrect scan base | Place @SpringBootApplication in a covering package or specify basePackageClasses |
+| **Duplicate bean / bean override conflict** | Overlapping scan zones | Use one scanning strategy per repository |
+| **No bean named ldapTemplate** | ldapTemplateRef or bean name | Fix the template name referenced by the repository factory |
+| **NoUniqueBeanDefinitionException** | Multiple templates/context sources of same type | Use @Qualifier or explicit bean names |
+| **PropertyReferenceException** | Derived query references property absent from ODM entity | Fix Java property name or @Attribute mapping |
+| **No such object (32)** | LDAP DN/base or parent does not exist | Compare relative DN, full DN, and actual subtree |
+| **Invalid credentials (49)** | Bind identity/password | Check secret and service account status |
+| **Insufficient access rights (50)** | LDAP ACL | Grant least-privilege permissions for needed operations |
+| **Object class violation (65)** | Schema/objectClass | Check cn/sn, MUST/MAY attributes, and entry type |
+| **SSLHandshakeException/PKIX** | TLS truststore/certificate | Fix CA/hostname; never disable verification |
+| **Directory unavailable / timeout** | Network, server, DNS, firewall | Check endpoint and controlled timeout/retry settings |
 
-### 12.1. Quy trình chẩn đoán theo thứ tự
+### 12.1. Ordered Diagnostic Workflow
 
-1. **Có bean chưa?** Xem condition report và log scan để xác định ContextSource/Template/Repository.
-2. **Bean có đúng cấu hình không?** Xác nhận URL, base DN, tên template và ldapTemplateRef, nhưng không log password.
-3. **TLS có hợp lệ không?** Kiểm tra CA, SAN, hostname, protocol/cổng và policy của JVM.
-4. **Bind đúng danh tính không?** Kiểm tra service account và quyền cụ thể.
-5. **LDAP tree có đúng không?** So root/suffix, DN, RDN, objectClass và thuộc tính thực.
-6. **Repository mapping/query đúng không?** Kiểm tra @Entry/@Id/@Attribute, tên property và filter.
-7. **Có kiểm thử với directory thật chưa?** Seed fixture, gọi lookup/search, xác minh kết quả và dọn dữ liệu.
+1. **Do the beans exist?** Check the condition report and scan logs to confirm ContextSource/Template/Repositories.
+2. **Are the beans configured rightly?** Verify URL, base DN, template name, and ldapTemplateRef, without logging passwords.
+3. **Is TLS valid?** Check CA, SAN, hostname, protocol/port, and JVM policy.
+4. **Is Bind using the right identity?** Check the service account and specific permissions.
+5. **Is the LDAP tree right?** Compare root/suffix, DN, RDN, objectClass, and actual attributes.
+6. **Are repository mapping/queries right?** Check @Entry/@Id/@Attribute, property names, and filters.
+7. **Have you tested against a real directory?** Seed a fixture, run lookup/search, verify results, and clean up.
 
-Phân lớp lỗi như vậy giúp tránh việc sửa **LDAP password** để chữa lỗi **repository không được scan**, hoặc thêm **@EnableLdapRepositories** để chữa lỗi **chứng chỉ server đã hết hạn**.
+Layering errors this way prevents changing an **LDAP password** to fix a **missing repository scan**, or adding **@EnableLdapRepositories** to fix an **expired server certificate**.
 
-## 13. Bảo mật và vận hành của lớp cấu hình
+## 13. Security and Operations for the Configuration Layer
 
-Việc tự tạo ContextSource làm cho kết nối thuận tiện hơn, nhưng cũng tạo ra trách nhiệm kiểm soát:
+Auto-configuring ContextSource makes connectivity convenient, yet still brings operational control responsibilities:
 
-- **TLS:** dùng LDAPS hoặc StartTLS, luôn xác minh certificate chain và hostname.
-- **Bí mật:** đặt bind password trong hệ thống secrets; tránh hardcode và không in Environment hay toàn bộ cấu hình ra log.
-- **Quyền tối thiểu:** reader/writer có quyền khác nhau; ContextSource cho mỗi vai trò có thể dùng account khác nhau.
-- **Endpoint allowlist:** không nhận LDAP URL, base DN, bind DN hoặc password từ request ngoài rồi chuyển thẳng thành ContextSource.
-- **Filter/DN:** xây DN bằng **LdapNameBuilder**, filter bằng **LdapQueryBuilder**; không nối chuỗi từ input.
-- **Giới hạn truy vấn:** base/scope, attributes, count/time limits, paging khi cần và rate limiting cho API.
-- **Kết nối/pool:** nếu có pooling, kiểm soát số kết nối, timeout, idle và cách tái tạo khi rotate TLS certificate/credentials.
-- **Theo dõi phụ thuộc:** đo latency, lỗi bind/TLS, timeouts và kích hoạt cảnh báo theo mức độ ảnh hưởng.
-- **Tính nhất quán:** LDAP và database quan hệ không tự nằm trong cùng transaction chỉ vì một Spring @Transactional bao quanh các method.
+- **TLS:** use LDAPS or StartTLS; always verify the certificate chain and hostname.
+- **Secrets:** store bind passwords in a secrets system; avoid hardcoding and never print Environment or full configs to logs.
+- **Least privilege:** readers and writers need different permissions; ContextSources for distinct roles can use separate accounts.
+- **Endpoint allowlist:** never accept an LDAP URL, base DN, bind DN, or password from an external request and turn it directly into a ContextSource.
+- **Filters/DNs:** build DNs with **LdapNameBuilder** and filters with **LdapQueryBuilder**; never concatenate untrusted input.
+- **Query bounds:** restrict base/scope, attributes, count/time limits, paging where needed, and API rate limiting.
+- **Connections/pooling:** if pooling is enabled, control pool size, timeouts, idle eviction, and recreation when TLS certificates/credentials rotate.
+- **Dependency monitoring:** track latency, bind/TLS errors, and timeouts, triggering alerts by severity.
+- **Consistency:** LDAP and relational databases do not automatically share a single transaction just because a Spring @Transactional wraps methods.
 
-Trong ứng dụng nhiều người dùng, **không khởi tạo ContextSource mới cho mỗi HTTP request** với URL/credentials từ client. ContextSource là cấu hình hạ tầng do ứng dụng sở hữu, được Spring quản lý vòng đời; nếu cần xác thực một người dùng LDAP, hãy dùng cơ chế xác thực được thiết kế riêng và có kiểm soát bảo mật.
+In multi-user applications, **never instantiate a new ContextSource per HTTP request** using client-supplied URLs/credentials. ContextSource is application-owned infrastructure whose lifecycle is managed by Spring; if you need to authenticate an LDAP user, use a dedicated authentication mechanism with proper security controls.
 
-## 14. Tổng kết và câu hỏi tự luyện
+## 14. Summary and Self-Practice Questions
 
-**Spring Boot tự cấu hình ContextSource, LdapTemplate và Repository** bằng cách kết hợp **dependency trên classpath**, **các điều kiện auto-configuration**, **properties**, **bean do lập trình viên khai báo** và **phạm vi quét repository**. ContextSource là nền tảng kết nối; LdapTemplate thực hiện LDAP operations; Spring Data LDAP tạo proxy cho **LdapRepository** và dùng ODM để ánh xạ entry sang Java.
+**Spring Boot auto-configures ContextSource, LdapTemplate, and Repositories** by combining **classpath dependencies**, **auto-configuration conditions**, **properties**, **developer-declared beans**, and **repository scan scope**. ContextSource is the connection foundation; LdapTemplate executes LDAP operations; Spring Data LDAP generates proxies for **LdapRepository** and uses ODM to map entries to Java.
 
-Hiểu thứ tự phụ thuộc này giúp bạn quyết định **khi nào để Boot làm mặc định**, khi nào cần **@EnableLdapRepositories**, **ldapTemplateRef** hay cấu hình thủ công nhiều directory. Việc Spring container tạo bean thành công không đồng nghĩa directory đã chấp nhận kết nối, xác thực, schema hoặc CRUD: những điều đó chỉ được xác minh khi có LDAP operation/test thực tế.
+Understanding this dependency chain lets you decide **when to rely on Boot defaults**, and when to use **@EnableLdapRepositories**, **ldapTemplateRef**, or manual multi-directory configuration. Successful bean creation in the Spring container does not mean the directory has accepted the connection, authentication, schema, or CRUD operations: those are only verified through real LDAP operations and tests.
 
-**Câu hỏi tự luyện:**
+**Self-practice questions:**
 
-1. Vẽ đường đi từ **spring.ldap.urls** và **spring.ldap.base** đến **PersonRepository.findByUid("an")**. Bean nào phụ thuộc vào bean nào?
-2. Vì sao **@Entry** không tự động tạo PersonRepository? Vì sao **@ComponentScan** không hoàn toàn tương đương quét repository?
-3. Nếu **DirectoryApplication** nằm ở **org.example.app** và repository ở **org.example.shared.ldap**, bạn sẽ thay đổi cấu hình quét thế nào?
-4. Hai bean **LdapTemplate** được khai báo cho hai ContextSource. **@Qualifier** trên service và **ldapTemplateRef** trên @EnableLdapRepositories khác nhau ở điểm nào?
-5. Điều gì xảy ra khi một ContextSource do ứng dụng khai báo khiến auto-configuration quyết định back off? Cách xác minh bằng condition report?
-6. Vì sao Spring Boot khởi động thành công nhưng lần đầu gọi repository lại nhận **invalidCredentials (49)** hoặc **SSLHandshakeException**?
-7. Phân biệt **DN đầy đủ**, **DN tương đối**, **base DN** và **bind DN** trong ví dụ **uid=an,ou=people,dc=example,dc=org**.
-8. Dựng kiểm thử bootstrap và kiểm thử thực với LDAP. Test nào chứng minh có repository bean, test nào chứng minh LDAP server đã trả đúng uid=an?
-9. Tại sao một repository trỏ vào Active Directory Global Catalog không nên mặc định được dùng để ghi vào bất kỳ domain nào?
-10. Nếu ứng dụng kết nối LDAPS bằng service account, những kiểm soát nào vẫn cần có ngoài việc cấu hình URL và password?
+1. Trace the path from **spring.ldap.urls** and **spring.ldap.base** to **PersonRepository.findByUid("an")**. Which beans depend on which?
+2. Why doesn't **@Entry** automatically create PersonRepository? Why isn't **@ComponentScan** completely equivalent to repository scanning?
+3. If **DirectoryApplication** resides in **org.example.app** and the repository is in **org.example.shared.ldap**, how would you change the scan configuration?
+4. Two **LdapTemplate** beans are declared for two ContextSources. How do **@Qualifier** on a service and **ldapTemplateRef** on @EnableLdapRepositories differ?
+5. What happens when an application-declared ContextSource causes auto-configuration to back off? How do you verify it via the condition report?
+6. Why can Spring Boot start cleanly yet return **invalidCredentials (49)** or **SSLHandshakeException** on the first repository call?
+7. Distinguish **full DN**, **relative DN**, **base DN**, and **bind DN** in the example **uid=an,ou=people,dc=example,dc=org**.
+8. Write a bootstrap test and a real LDAP test. Which test proves the repository bean exists, and which proves the LDAP server returned `uid=an`?
+9. Why shouldn't a repository pointing at an Active Directory Global Catalog be used by default to write to any domain?
+10. If an application connects over LDAPS using a service account, what controls are still required beyond configuring the URL and password?
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Boot Reference — LDAP](https://docs.spring.io/spring-boot/reference/data/nosql.html) — cấu hình Spring LDAP và Spring Data LDAP repositories trong Boot (đối chiếu theo phiên bản sử dụng).
-- [Spring Boot Application Properties](https://docs.spring.io/spring-boot/appendix/application-properties/index.html) — tra cứu nhóm **spring.ldap.*** và **spring.data.ldap.***.
-- [Spring LDAP Reference](https://docs.spring.io/spring-ldap/reference/) — ContextSource, LdapTemplate và kết nối/truy vấn LDAP.
-- [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/) — repository configuration, ODM và query methods.
-- [Spring Data LDAP — Creating Repository Instances](https://docs.spring.io/spring-data/ldap/reference/repositories/create-instances.html) — repository scanning, factory bean và proxy.
-- [Spring Data LDAP — EnableLdapRepositories Javadoc](https://docs.spring.io/spring-data/ldap/reference/api/java/org/springframework/data/ldap/repository/config/EnableLdapRepositories.html) — basePackages, basePackageClasses và ldapTemplateRef.
-- [RFC 4511 — LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511) và [RFC 4513 — Authentication and Security](https://www.rfc-editor.org/rfc/rfc4513) — thao tác LDAP, bind và bảo mật truyền tải.
+- [Spring Boot Reference — LDAP](https://docs.spring.io/spring-boot/reference/data/nosql.html) — configuring Spring LDAP and Spring Data LDAP repositories in Boot (check against your version).
+- [Spring Boot Application Properties](https://docs.spring.io/spring-boot/appendix/application-properties/index.html) — reference for **spring.ldap.*** and **spring.data.ldap.***.
+- [Spring LDAP Reference](https://docs.spring.io/spring-ldap/reference/) — ContextSource, LdapTemplate, and LDAP connectivity/queries.
+- [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/) — repository configuration, ODM, and query methods.
+- [Spring Data LDAP — Creating Repository Instances](https://docs.spring.io/spring-data/ldap/reference/repositories/create-instances.html) — repository scanning, factory beans, and proxies.
+- [Spring Data LDAP — EnableLdapRepositories Javadoc](https://docs.spring.io/spring-data/ldap/reference/api/java/org/springframework/data/ldap/repository/config/EnableLdapRepositories.html) — basePackages, basePackageClasses, and ldapTemplateRef.
+- [RFC 4511 — LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511) and [RFC 4513 — Authentication and Security](https://www.rfc-editor.org/rfc/rfc4513) — LDAP operations, bind, and transport security.

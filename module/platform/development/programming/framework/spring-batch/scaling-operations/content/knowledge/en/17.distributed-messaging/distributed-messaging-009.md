@@ -1,41 +1,41 @@
-# Version hóa message contract trong Spring Batch phân tán
+# Versioning Message Contracts in Distributed Spring Batch
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Định nghĩa **message contract** giữa manager, broker và worker trong remote partitioning hoặc remote chunking, phân biệt schema, semantics, delivery và transaction.
-- Giải thích **backward compatibility**, **forward compatibility**, **full compatibility**, và rủi ro khi manager/worker chạy đồng thời nhiều phiên bản.
-- Thiết kế envelope thông điệp có `messageType`, `schemaVersion`, định danh nghiệp vụ, correlation, payload và các trường tùy chọn rõ nghĩa.
-- Phân loại thay đổi **tương thích** hoặc **breaking**: thêm field, đổi kiểu, đổi tên, enum mới, thay ý nghĩa đơn vị hoặc cách diễn giải checkpoint.
-- Viết một codec JSON minh họa bằng Java 17/Jackson để worker đọc được hai phiên bản contract, từ chối phiên bản chưa biết và validate dữ liệu.
-- Lập kế hoạch rolling deployment, rollback, xử lý backlog cũ, retry/DLQ, schema migration và kiểm thử hợp đồng liên phiên bản.
-- Bảo vệ idempotency, restart và kết quả nghiệp vụ khi message bị giao lại, reply thất lạc hoặc hai worker chạy khác phiên bản.
-- Đo throughput hữu ích, lỗi deserialize, backlog theo schema và tình trạng tài nguyên để chọn chiến lược scale phù hợp.
+- Define a **message contract** among manager, broker, and workers in remote partitioning or remote chunking, separating schema, semantics, delivery, and transactions.
+- Explain **backward compatibility**, **forward compatibility**, **full compatibility**, and the risks when manager/workers run multiple versions concurrently.
+- Design a message envelope containing `messageType`, `schemaVersion`, business identity, correlation, payload, and well-defined optional fields.
+- Classify **compatible** vs. **breaking** changes: adding fields, changing types, renaming, new enums, shifting unit meanings, or changing checkpoint interpretation.
+- Write an illustrative JSON codec in Java 17/Jackson so a worker reads two contract versions, rejects unknown versions, and validates data.
+- Plan rolling deployments, rollbacks, legacy backlog handling, retries/DLQ, schema migrations, and cross-version contract testing.
+- Protect idempotency, restarts, and business outcomes when messages redeliver, replies get lost, or two workers run different versions.
+- Measure useful throughput, deserialization errors, per-schema backlogs, and resource status to choose the right scaling strategy.
 
-## 1. Vì sao version hóa message contract quan trọng?
+## 1. Why Does Message Contract Versioning Matter?
 
-Trong module **SPRING_BATCH_SCALING_OPERATIONS**, một job xử lý dữ liệu lớn có thể tăng thông lượng bằng parallel steps, partitioning hoặc các worker chạy trên nhiều JVM. Khi công việc chuyển qua broker, **manager và worker không còn gọi nhau bằng một method Java thông thường**: dữ liệu phải được mã hóa thành message, gửi qua mạng, giải mã và diễn giải lại.
+In the **SPRING_BATCH_SCALING_OPERATIONS** module, a large data job can raise throughput via parallel steps, partitioning, or workers running across multiple JVMs. When work crosses a broker, **manager and worker no longer invoke a regular in-process Java method**: data must be encoded into a message, sent over the network, decoded, and reinterpreted.
 
-Giả sử một job remote chunking đang chạy liên tục ba giờ:
+Suppose a remote chunking job runs continuously for three hours:
 
-1. Manager phiên bản **v1** phát các request chứa 200 đơn hàng/chunk.
-2. RabbitMQ hoặc Kafka còn backlog gồm hàng nghìn request v1.
-3. Nhóm triển khai worker **v2** để thêm mã phân loại dữ liệu.
-4. Worker v2 không đọc được field đã đổi tên, hoặc dùng đơn vị tiền mới thay cho đơn vị cũ.
-5. Các request cũ bị retry/DLQ; manager tiếp tục phát việc mới, khiến SLA trễ và khó restart.
+1. Manager version **v1** emits requests containing 200 orders per chunk.
+2. RabbitMQ or Kafka holds a backlog of thousands of v1 requests.
+3. The team deploys worker **v2** to add a data classification code.
+4. Worker v2 fails to read a renamed field, or treats a monetary unit using the new scale instead of the old one.
+5. Old requests bounce through retries/DLQs while the manager keeps publishing new work, breaking SLAs and complicating restarts.
 
-Có trường hợp message deserialize được nhưng **diễn giải sai**: đây còn nguy hiểm hơn lỗi parse, vì worker có thể commit kết quả sai mà job vẫn báo thành công.
+Sometimes a message deserializes cleanly yet is **misinterpreted**: that is even more dangerous than a parse failure, because workers can commit wrong results while the job reports success.
 
-**Version hóa message contract** là quy trình định nghĩa, công bố, thay đổi và kiểm thử **định dạng lẫn ngữ nghĩa** thông điệp để nhiều phiên bản producer/consumer có thể vận hành an toàn trong cùng một thời gian.
+**Message contract versioning** is the discipline of defining, publishing, evolving, and testing **both format and semantics** of messages so multiple producer/consumer versions can coexist safely.
 
 ~~~mermaid
 flowchart LR
-    M1["Manager v1"] --> Q["Broker: request cũ và mới"]
+    M1["Manager v1"] --> Q["Broker: old and new requests"]
     M2["Manager v2"] --> Q
     Q --> W1["Worker v1"]
     Q --> W2["Worker v2"]
-    W1 --> D["Business DB / API dùng chung"]
+    W1 --> D["Shared Business DB / API"]
     W2 --> D
     W1 --> R["Reply channel"]
     W2 --> R
@@ -43,27 +43,27 @@ flowchart LR
     R --> M1
 ~~~
 
-Đừng chỉ hỏi “JSON còn parse được không?”. Cần hỏi cả “worker có hiểu đúng cùng business operation không?”, “reply có được manager cũ hiểu không?” và “chạy lại message có tạo thêm side effect không?”.
+Never ask only "can the JSON still parse?". Ask as well: "does the worker understand the exact same business operation?", "will the old manager understand the reply?", and "will replaying the message create extra side effects?".
 
-## 2. Xác định ranh giới hợp đồng trước khi chọn công cụ
+## 2. Identify Contract Boundaries Before Choosing Tools
 
-Một pipeline phân tán trong Spring Batch có nhiều hợp đồng, không phải một JSON duy nhất.
+A distributed Spring Batch pipeline spans multiple contracts, not just one JSON document.
 
-| Hợp đồng | Bên sản xuất / bên tiêu thụ | Nội dung | Cơ chế tương thích |
+| Contract | Producer / Consumer | Content | Compatibility Mechanism |
 | --- | --- | --- | --- |
-| **Request message** | Manager → worker | Phân công step/partition hoặc chunk item | Message serializer, schema, routing |
-| **Reply message** | Worker → manager | Kết quả, correlation, trạng thái và thông tin lỗi | Reply decoder của manager |
-| **`ExecutionContext` metadata** | Spring Batch ↔ `JobRepository` | Assignment, checkpoint, state job/step | `ExecutionContextSerializer`, JDBC metadata |
-| **Business data contract** | Worker → DB/API/file | Business key, version và hiệu ứng cuối | Schema DB, API contract, idempotency |
-| **Observability contract** | Manager/worker → monitoring | Mã lỗi, trace/correlation, version tags | Log/metric naming và compatibility |
+| **Request message** | Manager → worker | Step/partition assignment or chunk items | Message serializer, schema, routing |
+| **Reply message** | Worker → manager | Outcome, correlation, status, and error details | Manager's reply decoder |
+| **`ExecutionContext` metadata** | Spring Batch ↔ `JobRepository` | Assignments, checkpoints, job/step state | `ExecutionContextSerializer`, JDBC metadata |
+| **Business data contract** | Worker → DB/API/file | Business keys, versions, and final side effects | DB schema, API contracts, idempotency |
+| **Observability contract** | Manager/worker → monitoring | Error codes, trace/correlation, version tags | Log/metric naming and compatibility |
 
-Trong **remote partitioning**, manager thường giao **định danh của một `StepExecution`** hoặc metadata cần thiết để worker tra step và context. Worker thường tự đọc dữ liệu của partition.
+In **remote partitioning**, the manager typically dispatches **a `StepExecution` identifier** or metadata sufficient for the worker to load the step and context. The worker usually reads its own partition data.
 
-Trong **remote chunking**, manager đọc input, tạo chunk và gửi **nội dung item** đến worker xử lý/ghi. Việc version hóa payload item có thể quan trọng hơn vì broker chứa dữ liệu nghiệp vụ thật.
+In **remote chunking**, the manager reads input, builds chunks, and sends **item contents** to workers for processing/writing. Versioning item payloads is often even more critical because the broker carries real business data.
 
 ~~~mermaid
 flowchart TD
-    A["Manager tạo work"] --> B["Message converter / wire schema"]
+    A["Manager creates work"] --> B["Message converter / wire schema"]
     B --> C["RabbitMQ / Kafka / Middleware"]
     C --> D["Worker message converter"]
     D --> E["Business operation"]
@@ -71,60 +71,60 @@ flowchart TD
     E --> G["Reply converter / reply schema"]
     G --> H["Manager correlation"]
     A --> J["Spring Batch JobRepository"]
-    E -. "Worker StepExecution state khi dùng" .-> J
-    J --> K["ExecutionContextSerializer: định dạng metadata riêng"]
+    E -. "Worker StepExecution state when used" .-> J
+    J --> K["ExecutionContextSerializer: separate metadata format"]
 ~~~
 
-**Phân biệt quan trọng:** thay đổi `ExecutionContextSerializer` trong `JobRepository` **không tự đổi** message converter của broker. Ngược lại, đổi JSON/Avro/Protobuf trên request channel **không tự migration** các checkpoint đã lưu.
+**Critical distinction:** changing `ExecutionContextSerializer` in `JobRepository` **does not change** the broker's message converter. Conversely, switching JSON/Avro/Protobuf on the request channel **does not migrate** already-persisted checkpoints.
 
-Khi bài học nói “version message contract”, mặc định đề cập **wire contract request/reply**. Những ảnh hưởng tới `JobRepository` và `ExecutionContext` cần được phân tích riêng vì cùng một worker có thể phải đọc cả hai loại state.
+When this lesson says "versioning a message contract," by default it refers to **the request/reply wire contract**. Impacts on `JobRepository` and `ExecutionContext` must be analyzed separately because one worker may need to read both kinds of state.
 
-## 3. Message contract bao gồm gì?
+## 3. What Does a Message Contract Include?
 
-Một hợp đồng tốt định nghĩa nhiều hơn tên field:
+A solid contract defines far more than field names:
 
-| Thành phần | Ví dụ | Câu hỏi cần khóa trước khi deploy |
+| Element | Examples | Question to Lock Down Before Deploy |
 | --- | --- | --- |
-| **Message type** | `order-chunk-request`, `order-chunk-result` | Làm sao consumer chọn đúng handler? |
-| **Schema version** | `schemaVersion=1` hoặc `2` | Phiên bản nào được chấp nhận? |
-| **Business/work identity** | `snapshotId`, `operationKey` | Replay cùng công việc có giữ key ổn định không? |
-| **Correlation** | `requestId`, `chunkKey` | Reply liên kết với request/step nào? |
-| **Payload** | Danh sách item hoặc `stepExecutionId` | Kiểu, required fields, đơn vị và giới hạn kích thước? |
-| **Headers** | Content type, trace, tenant, attempt | Header nào thực sự được broker chuyển tiếp? |
-| **Status/result** | `SUCCESS`, `RETRYABLE_ERROR` | Manager cũ xử lý status mới thế nào? |
-| **Validation** | Range hợp lệ, key không rỗng | Sai dữ liệu phải reject hay dùng default? |
-| **Delivery semantics** | Ack, redelivery, retry, DLQ | Message có thể xử lý nhiều lần không? |
-| **Security** | Auth, allowed type, payload size | Có ngăn deserialization nguy hiểm và replay trái phép không? |
+| **Message type** | `order-chunk-request`, `order-chunk-result` | How does the consumer choose the right handler? |
+| **Schema version** | `schemaVersion=1` or `2` | Which versions are accepted? |
+| **Business/work identity** | `snapshotId`, `operationKey` | Does replaying the same work keep the key stable? |
+| **Correlation** | `requestId`, `chunkKey` | Which request/step does this reply tie to? |
+| **Payload** | Item list or `stepExecutionId` | Types, required fields, units, and size bounds? |
+| **Headers** | Content type, trace, tenant, attempt | Which headers actually survive broker transit? |
+| **Status/result** | `SUCCESS`, `RETRYABLE_ERROR` | How does an older manager handle a new status? |
+| **Validation** | Valid ranges, non-empty keys | Should bad data be rejected or defaulted? |
+| **Delivery semantics** | Ack, redelivery, retry, DLQ | Can a message be processed more than once? |
+| **Security** | Auth, allowed types, payload size | Does it block unsafe deserialization and unauthorized replays? |
 
-Một số field đại diện cho **schema**, một số thuộc **protocol/lifecycle**. Ví dụ thêm `traceId` là thay đổi về quan sát; đổi ý nghĩa của `operationKey` từ “một chunk logic” sang “mỗi attempt” là **thay đổi semantics breaking** dù cả hai vẫn là String.
+Some fields represent **schema**, while others belong to **protocol/lifecycle**. For instance, adding `traceId` is an observability change; changing `operationKey`'s meaning from "one logical chunk" to "per attempt" is a **breaking semantic change** even though both remain Strings.
 
-### Ba định danh nên tách riêng
+### Three Identifiers to Keep Separate
 
-- **`messageId`**: định danh một message được publish, có thể đổi nếu có attempt mới; hữu ích cho truy dấu transport.
-- **`operationKey`**: định danh công việc logic cần bảo vệ khỏi việc thực hiện lặp, phải ổn định qua retry/redelivery của **cùng công việc**.
-- **Business key**: ví dụ `(snapshotId, orderId, sourceVersion)` để ghi đúng kết quả nghiệp vụ ngay cả khi partition/chunk được chia lại.
+- **`messageId`**: identifies a published message, which may change on new attempts; useful for transport tracing.
+- **`operationKey`**: identifies a logical unit of work protected against duplicate execution; must remain stable across retries/redeliveries of **the same work**.
+- **Business key**: e.g. `(snapshotId, orderId, sourceVersion)` to write the right business outcome even if partitions/chunks are re-sliced.
 
-Không dựa duy nhất vào `JobExecutionId` hoặc `StepExecutionId` để chống side effect trùng **xuyên những lần reprocess/instance khác nhau**: ID kỹ thuật có thể thay đổi, trong khi một order nghiệp vụ vẫn là order cũ.
+Never rely solely on `JobExecutionId` or `StepExecutionId` to guard against duplicate side effects **across distinct reprocess runs/instances**: technical IDs can change while the underlying business order remains the same order.
 
-## 4. Backward, forward và full compatibility
+## 4. Backward, Forward, and Full Compatibility
 
-Hai chiều tương thích phải được phát biểu bằng **producer** và **consumer**.
+Both compatibility directions must be stated in terms of **producer** and **consumer**.
 
-- **Backward compatibility**: **consumer mới** có thể đọc/hiểu message do **producer cũ** tạo.
-- **Forward compatibility**: **consumer cũ** có thể đọc/hiểu message do **producer mới** tạo.
-- **Full compatibility**: cả hai chiều được bảo đảm trong phạm vi thay đổi đã công bố.
-- **Breaking change**: có ít nhất một chiều không còn được hỗ trợ mà nếu triển khai sai thứ tự sẽ làm gián đoạn hoặc hỏng dữ liệu.
+- **Backward compatibility**: **new consumers** can read/interpret messages created by **old producers**.
+- **Forward compatibility**: **old consumers** can read/interpret messages created by **new producers**.
+- **Full compatibility**: both directions hold across the announced scope of change.
+- **Breaking change**: at least one direction breaks, causing outages or corrupted data if deployed out of order.
 
-| Producer phát | Consumer nhận | Câu hỏi tương thích |
+| Producer Emits | Consumer Reads | Compatibility Question |
 | --- | --- | --- |
-| v1 | v1 | Baseline đã có |
-| v1 | v2 | **Backward**: worker mới có đọc được backlog cũ? |
-| v2 | v1 | **Forward**: worker cũ có đọc được request mới? |
-| v2 | v2 | Phiên bản mới hoạt động độc lập có đúng không? |
+| v1 | v1 | Existing baseline |
+| v1 | v2 | **Backward**: can new workers drain old backlogs? |
+| v2 | v1 | **Forward**: can old workers read new requests? |
+| v2 | v2 | Does the new version operate cleanly standalone? |
 
-Không phải cứ thêm một field tùy chọn là chắc chắn forward-compatible. Nếu decoder của v1 **từ chối unknown fields**, v2 thêm `traceId` vẫn khiến worker v1 lỗi. Nếu worker v1 kiểm tra `schemaVersion == 1`, nó cũng có thể từ chối message v2 dù mọi field cũ còn nguyên.
+Simply adding an optional field does not automatically guarantee forward compatibility. If v1's decoder **rejects unknown fields**, v2 adding `traceId` still breaks v1 workers. If worker v1 enforces `schemaVersion == 1`, it also rejects v2 messages even though every old field remains intact.
 
-### Một ví dụ thay đổi tưởng như nhỏ
+### Example of a Seemingly Small Change
 
 V1:
 
@@ -140,7 +140,7 @@ V1:
 }
 ~~~
 
-V2 thêm `traceId`:
+V2 adds `traceId`:
 
 ~~~json
 {
@@ -155,44 +155,44 @@ V2 thêm `traceId`:
 }
 ~~~
 
-Worker v2 có thể được viết để hiểu **cả schema 1 và 2**; đó là backward compatibility. Worker v1 chỉ biết schema 1 có thể từ chối schema 2; khi đó **không có forward compatibility**. Cách triển khai an toàn là **nâng toàn bộ consumer cần thiết lên bản hiểu v2 trước khi producer bắt đầu phát v2**.
+Worker v2 can be written to understand **both schema 1 and 2**; that is backward compatibility. Worker v1 knowing only schema 1 may reject schema 2; in that case there is **no forward compatibility**. The safe rollout order is **upgrading all relevant consumers to understand v2 before any producer begins emitting v2**.
 
-Nếu muốn một thay đổi additive thực sự đọc được bởi worker v1, cần thiết kế trước quy tắc unknown fields và chính sách version (chẳng hạn giữ major version của contract tương thích, hoặc worker v1 đã chấp nhận extension). Đừng giả định thay số version một cách tùy ý mà không cần thay decoder.
+If an additive change truly needs to be readable by worker v1, design unknown-field rules and versioning policies upfront (such as keeping the compatible contract's major version, or ensuring v1 already tolerates extensions). Never arbitrarily bump version numbers expecting decoders to adapt automatically.
 
-## 5. Phân loại thay đổi schema và thay đổi ngữ nghĩa
+## 5. Classifying Schema Changes vs. Semantic Changes
 
-| Thay đổi | Khả năng tương thích | Điều kiện cụ thể |
+| Change | Compatibility | Specific Conditions |
 | --- | --- | --- |
-| Thêm field **optional** với default rõ | Thường có thể tương thích | Consumer cũ bỏ qua field lạ, consumer mới đọc message thiếu field |
-| Thêm **required** field không có default | Thường breaking với dữ liệu cũ | Consumer mới không thể hiểu message cũ thiếu field |
-| Đổi tên `snapshotId` thành `sourceId` | Thường breaking | Cần alias/migration và không đổi nghĩa |
-| Đổi `orderId` từ `long` sang String | Có thể breaking | Decoder, precision, canonicalization và equality phải được kiểm thử |
-| Thêm enum `PARTIALLY_APPLIED` | Có thể breaking | Consumer cũ không biết status mới, không được coi mặc định là success |
-| Đổi `amountMinor` từ cent sang đồng | **Breaking về semantics** | JSON vẫn là số nhưng kết quả tiền bị sai |
-| Đổi giờ từ giây sang mili-giây | **Breaking về semantics** | Cần field mới hoặc marker đơn vị rõ ràng |
-| Thay nghĩa `operationKey` theo attempt | **Breaking về idempotency** | Replay có thể tạo hiệu ứng trùng |
-| Bỏ field trước đây consumer bắt buộc | Breaking | Chỉ bỏ sau khi mọi consumer hỗ trợ field vắng |
-| Thay thứ tự field trong JSON object | Thường không breaking nếu parser theo tên | Không dùng parser theo thứ tự chuỗi |
-| Thêm phần tử vào mảng item | Có thể phù hợp với schema, nhưng khác **nội dung công việc** | Key/dedup, count và semantics chunk phải xét riêng |
-| Thay cách mã hóa compression/content type | Breaking nếu receiver không hỗ trợ | Codec negotiation, header và rollout |
-| Sửa đường dẫn reply/route | Breaking về protocol | Message cũ có thể gửi vào destination không còn consumer |
+| Add **optional** field with clear default | Often compatible | Old consumers ignore unknown fields; new consumers handle missing field |
+| Add **required** field with no default | Usually breaking against old data | New consumers cannot understand old messages lacking the field |
+| Rename `snapshotId` to `sourceId` | Usually breaking | Requires aliasing/migration without changing meaning |
+| Change `orderId` from `long` to String | Potentially breaking | Decoder, precision, canonicalization, and equality must be tested |
+| Add enum `PARTIALLY_APPLIED` | Potentially breaking | Old consumers do not know new status; must never default to success |
+| Change `amountMinor` from cents to whole currency units | **Semantically breaking** | JSON stays numeric yet monetary results become wrong |
+| Change duration from seconds to milliseconds | **Semantically breaking** | Needs a new field or explicit unit marker |
+| Change `operationKey` semantics to per-attempt | **Idempotency breaking** | Replays can create duplicate effects |
+| Remove field previously required by consumers | Breaking | Remove only after every consumer handles absence |
+| Reorder fields in a JSON object | Usually non-breaking with name-based parsers | Avoid positional string parsing |
+| Add elements to item array | Schema-valid yet changes **work content** | Keys/dedup, counts, and chunk semantics require separate checks |
+| Change compression/content-type encoding | Breaking if receiver lacks support | Requires codec negotiation, headers, and staged rollout |
+| Change reply path/routing | Protocol breaking | Old messages may target destinations with no remaining consumers |
 
-**Nguyên tắc:** tương thích ở mức schema chỉ là điều kiện cần. Một thay đổi khiến cùng business key cho kết quả khác, hoặc khiến retry mất idempotency, vẫn là breaking change cho hệ batch phân tán.
+**Principle:** schema-level compatibility is only a necessary condition. Any change causing the same business key to compute a different outcome, or breaking retry idempotency, is still a breaking change for distributed batch systems.
 
-### Không “nuốt lỗi” khi thiếu field quan trọng
+### Never "Swallow Errors" When Essential Fields Are Missing
 
-- Thiếu `traceId`: có thể cho phép null nếu field chỉ phục vụ tracing.
-- Thiếu `snapshotId` hoặc `operationKey`: phải reject/fail rõ vì không xác định được data scope hoặc dedup.
-- `orderId=0` do parser trả default cho một trường required bị thiếu: nên coi là message không hợp lệ nếu domain yêu cầu ID dương.
-- Enum unknown: không tự gán `SUCCESS` hoặc `COMPLETED`.
+- Missing `traceId`: may be nullable if used purely for tracing.
+- Missing `snapshotId` or `operationKey`: must reject/fail explicitly since data scope or deduplication cannot be determined.
+- `orderId=0` produced by a parser defaulting a missing required field: treat as invalid if the domain requires positive IDs.
+- Unknown enum: never default to `SUCCESS` or `COMPLETED`.
 
-Đặt default chỉ khi nó đúng về nghiệp vụ cho **tất cả dữ liệu lịch sử cần hỗ trợ**.
+Provide defaults only when valid in business terms across **all historical data still supported**.
 
-## 6. Chiến lược đánh số version và contract envelope
+## 6. Version Numbering Strategy and Contract Envelope
 
-Không có một sơ đồ số version bắt buộc cho mọi broker. Điều quan trọng là thống nhất **cách phát và cách nhận**.
+No single version numbering scheme is mandatory across all brokers. What matters is agreeing on **how messages are emitted and decoded**.
 
-Một contract có thể có:
+A contract might look like:
 
 ~~~json
 {
@@ -208,35 +208,35 @@ Một contract có thể có:
 }
 ~~~
 
-Quy ước gợi ý:
+Suggested conventions:
 
-1. `messageType` xác định **loại request/reply**, không dựa vào class name của JVM.
-2. `schemaVersion` mô tả **hợp đồng payload của message type ấy**, không phải version của ứng dụng hay `JobRepository`.
-3. `messageId` phục vụ transport/tracing, có thể khác ở mỗi publish attempt.
-4. `operationKey` và business key phục vụ xử lý lại an toàn.
-5. `snapshotId` phải trỏ input có version/manifest ổn định.
-6. `traceId` là optional; v1 thiếu vẫn phải diễn giải được bởi decoder mới.
-7. `amountMinor` có đơn vị rõ ngay trong tên; tránh field `amount` không định nghĩa currency/scale.
-8. Những dữ liệu nhạy cảm, access token hoặc secret không nên nằm trong envelope.
+1. `messageType` identifies the **request/reply kind**, independent of JVM class names.
+2. `schemaVersion` describes **the payload contract of that message type**, not the application release or `JobRepository` version.
+3. `messageId` serves transport/tracing and can differ on every publish attempt.
+4. `operationKey` and business keys enable safe reprocessing.
+5. `snapshotId` must point to versioned/manifest-pinned input.
+6. `traceId` is optional; v1 messages lacking it must still decode cleanly on newer decoders.
+7. `amountMinor` bakes the unit directly into its name; avoid an ambiguous `amount` field lacking currency/scale.
+8. Sensitive data, access tokens, or secrets must not appear in the envelope.
 
-Nếu dùng `major.minor`, có thể quy ước **major** cho thay đổi breaking, **minor** cho additive compatible. Tuy nhiên, điều này chỉ có ý nghĩa nếu serializer/decoder và registry thực sự biết version nào được chấp nhận. Ví dụ Java ở mục sau dùng `schemaVersion` là **số nguyên**, với v1 và v2 được xử lý có chủ đích; không ngầm áp dụng Semantic Versioning của thư viện vào wire format.
+If using `major.minor`, you can reserve **major** for breaking changes and **minor** for additive compatible changes. However, this only works if serializers/decoders and registries actively enforce accepted versions. The Java example in the next section uses an **integer** `schemaVersion`, handling v1 and v2 explicitly; do not blindly apply library Semantic Versioning to wire formats.
 
-### Version đặt trong payload hay header?
+### Version in Payload or Header?
 
-| Vị trí | Điểm thuận lợi | Rủi ro |
+| Location | Advantage | Risk |
 | --- | --- | --- |
-| Payload `schemaVersion` | Di chuyển cùng bytes khi lưu lại/replay | Consumer phải đọc envelope để biết codec |
-| Broker header | Có thể chọn converter/handler trước khi parse payload | Header có thể không được copy qua bridge/retry/DLQ |
-| Schema Registry ID | Quản lý Avro/Protobuf/JSON Schema tập trung | Cần registry/quy trình triển khai và cache/availability |
-| Topic/queue theo version | Cách ly consumer incompatible | Tăng routing, migration và theo dõi backlog |
+| Payload `schemaVersion` | Travels alongside raw bytes when persisted/replayed | Consumer must parse the envelope to pick a codec |
+| Broker header | Can select converter/handler before parsing payload | Headers may be stripped across bridges/retries/DLQs |
+| Schema Registry ID | Centralized Avro/Protobuf/JSON Schema governance | Requires registry infrastructure, rollout flow, and caching/availability |
+| Per-version topic/queue | Isolates incompatible consumers | Increases routing, migration, and backlog tracking complexity |
 
-Có thể phối hợp hai nơi (ví dụ header `contentType` và payload `schemaVersion`), nhưng phải định nghĩa **nguồn sự thật** nếu hai giá trị mâu thuẫn. Nếu thông tin schema chỉ nằm ở header, cần xác minh mọi adapter/middleware giữ header khi redelivery, bridge sang topic khác và DLQ.
+You can combine both (e.g., `contentType` header and `schemaVersion` in payload), provided you define **the source of truth** if they ever conflict. If schema metadata lives solely in headers, verify every adapter/middleware preserves headers across redeliveries, topic bridges, and DLQs.
 
-## 7. Ví dụ Java 17: decoder đọc V1 và V2 có kiểm soát
+## 7. Java 17 Example: Decoder Handling V1 and V2 Safely
 
-Đây là **ví dụ ứng dụng tự định nghĩa contract** cho một request remote chunking; **không phải JSON mặc định** của `ChunkRequest` hoặc `StepExecutionRequest` bên trong Spring Batch Integration.
+This is an **application-defined contract example** for a remote chunking request; it is **not the built-in JSON** of `ChunkRequest` or `StepExecutionRequest` inside Spring Batch Integration.
 
-Chúng ta dùng Jackson Databind phiên bản hỗ trợ Java record. Decoder v2 chấp nhận cả message v1, v2; version khác bị từ chối rõ ràng. `traceId` chỉ có ở v2.
+We use Jackson Databind supporting Java records. The v2 decoder accepts both v1 and v2 messages; any other version is explicitly rejected. Only v2 carries `traceId`.
 
 ~~~java
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -250,7 +250,7 @@ import java.util.Set;
 
 public final class OrderChunkCodec {
 
-    private static final int MAX_BYTES = 1024 * 1024; // Chỉ là ví dụ.
+    private static final int MAX_BYTES = 1024 * 1024; // Example only.
     private static final ObjectMapper MAPPER = new ObjectMapper()
             .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
 
@@ -271,7 +271,7 @@ public final class OrderChunkCodec {
             List<Item> items,
             String traceId) {}
 
-    // Shape nội bộ ổn định của worker sau khi decode từng version.
+    // Stable internal worker shape after decoding either version.
     public record CanonicalRequest(
             String snapshotId,
             String operationKey,
@@ -344,29 +344,29 @@ public final class OrderChunkCodec {
 }
 ~~~
 
-### Đọc kỹ ý nghĩa của ví dụ
+### Examining the Example Carefully
 
-- `decode` là **boundary** giữa dữ liệu transport không tin cậy hoàn toàn và logic nghiệp vụ. Chỉ sau khi decode/validate mới đưa vào worker.
-- V1 không có `traceId` được chuẩn hóa thành null. Không tự coi các required field khác là optional.
-- Mọi version được liệt kê rõ. V3 chưa biết sẽ bị từ chối có chủ đích.
-- `FAIL_ON_UNKNOWN_PROPERTIES=false` là **quyết định tương thích cho các field bổ sung** trong hai version đã nhận; vẫn cần kiểm tra field bắt buộc và giới hạn payload. Nó không được dùng để im lặng chấp nhận mọi version hoặc dữ liệu sai.
-- Đoạn code giới hạn message ở 1 MiB để minh họa. Giới hạn thực tế phải dựa trên broker, payload p95/p99, bộ nhớ và SLA.
-- Ví dụ coi `orderId` dương, `amountMinor` không âm; domain thật có thể cần trạng thái refund/signed amount, currency và phép kiểm tra bổ sung.
-- Các record DTO là **wire schema có version**, không nên dùng thay thế trực tiếp business entity/JPA entity.
+- `decode` acts as the **boundary** between semi-trusted transport bytes and business logic. Only after decoding/validation do items reach worker logic.
+- V1 lacking `traceId` normalizes to null. Never treat other required fields as optional.
+- Every accepted version is explicitly listed. An unknown v3 is deliberately rejected.
+- `FAIL_ON_UNKNOWN_PROPERTIES=false` is a **compatibility choice for additive fields** within supported versions; required fields and payload bounds are still enforced. It must never be used to silently accept arbitrary versions or bad data.
+- The code caps messages at 1 MiB for illustration. Real caps depend on the broker, p95/p99 payload sizes, memory, and SLAs.
+- The example assumes positive `orderId` and non-negative `amountMinor`; real domains may need refunds/signed amounts, currency codes, and extra checks.
+- The record DTOs represent **versioned wire schemas**, and should not directly replace business entities/JPA entities.
 
-**Không sao chép bean Spring Batch vào chính codec này.** Trong hệ thống thật, adapter Spring Integration hoặc consumer gọi codec, chuyển sang `CanonicalRequest` rồi mới thực hiện service/worker logic.
+**Never embed Spring Batch beans inside this codec.** In a real system, a Spring Integration adapter or consumer invokes the codec, converts to `CanonicalRequest`, and then delegates to service/worker logic.
 
-### Tại sao V1 chưa chắc đọc được V2?
+### Why Might V1 Still Fail to Read V2?
 
-Worker v1 có thể chỉ chấp nhận `schemaVersion=1`. Worker v2 như ví dụ chấp nhận cả 1 và 2. Vì vậy muốn phát `schemaVersion=2`, cần nâng consumer trước. `FAIL_ON_UNKNOWN_PROPERTIES=false` của worker v2 **không quyết định** worker v1 có chấp nhận V2 hay không.
+Worker v1 may accept only `schemaVersion=1`. Worker v2 as shown accepts both 1 and 2. Hence, before emitting `schemaVersion=2`, upgrade consumers first. Setting `FAIL_ON_UNKNOWN_PROPERTIES=false` on worker v2 **has no effect** on whether worker v1 accepts V2.
 
-Nếu muốn tiếp tục dùng v1 wire cho đến khi rollout xong, producer v2 có thể **tạm phát V1** theo cờ cấu hình. Đừng dùng `dual-publish` tự phát hai bản của cùng operation lên hai queue mà không có định danh/dedup/owner rõ ràng: hai worker có thể cùng ghi một business effect.
+To stay on the v1 wire format until rollout finishes, producer v2 can **temporarily emit V1** behind a feature flag. Never `dual-publish` two copies of the same operation onto two queues without explicit identity/dedup/ownership: two workers could write the same business effect simultaneously.
 
-## 8. Hợp đồng reply phải được version hóa độc lập
+## 8. Reply Contracts Must Be Versioned Independently
 
-Nhiều nhóm chỉ version hóa request, rồi quên rằng manager cũng là một **consumer của reply**.
+Many teams version requests and forget that the manager is also a **reply consumer**.
 
-Ví dụ reply logic:
+Illustrative logical reply:
 
 ~~~json
 {
@@ -379,13 +379,13 @@ Ví dụ reply logic:
 }
 ~~~
 
-Một phiên bản mới có thể thêm `resultChecksum`, `retryAfterMs` hoặc trạng thái `PARTIAL`. Khi đó:
+A newer version might add `resultChecksum`, `retryAfterMs`, or status `PARTIAL`. In that case:
 
-- Manager cũ có thể không hiểu `PARTIAL`. Không được mặc định unknown status = `SUCCESS`.
-- `processedCount` phải chỉ rõ là số item đọc, item được ghi hay business effect duy nhất được commit.
-- `operationKey` trong reply phải khớp request logic; không thay bằng publish attempt ID.
-- Reply bị trễ có thể đến **sau** timeout hoặc khi manager đã xử lý lại K. Correlation và dedup phải chấp nhận reply duplicate/out-of-order theo contract.
-- `schemaVersion` của reply có thể phát triển với nhịp khác request. Dùng **type + version** để quyết định decoder.
+- An older manager may not recognize `PARTIAL`. Never default unknown statuses to `SUCCESS`.
+- `processedCount` must clarify whether it counts items read, items written, or distinct committed business effects.
+- `operationKey` in the reply must match the logical request, never a publish attempt ID.
+- Late replies may arrive **after** timeout or while the manager already reprocessed K. Correlation and dedup must tolerate duplicate/out-of-order replies per contract.
+- Reply `schemaVersion` can evolve on a different cadence from requests. Use **type + version** to select the decoder.
 
 ~~~mermaid
 sequenceDiagram
@@ -397,105 +397,105 @@ sequenceDiagram
     Q->>W: Deliver K
     W->>DB: Commit effect K
     W->>Q: Reply v1 / K / SUCCESS
-    Note over Q,M: Reply chậm hoặc thất lạc
-    Q-->>M: Reply K (có thể duplicate)
-    M->>M: Dedup / correlate theo K và trạng thái step
+    Note over Q,M: Reply delayed or lost
+    Q-->>M: Reply K (possibly duplicate)
+    M->>M: Dedup / correlate by K and step status
 ~~~
 
-Sơ đồ chỉ minh họa **contract tự định nghĩa**, không khẳng định Spring Batch sử dụng chính xác các trường JSON đó. Nếu dùng framework adapter có protocol riêng, phải giữ giao thức và message converter phù hợp release.
+This diagram illustrates **custom-defined contracts**, not claiming Spring Batch uses those exact JSON fields. When using framework adapters with built-in protocols, preserve the release-appropriate protocol and message converters.
 
-## 9. Tương tác với remote partitioning, remote chunking và JobRepository
+## 9. Interaction with Remote Partitioning, Remote Chunking, and `JobRepository`
 
-### 9.1. Remote partitioning
+### 9.1. Remote Partitioning
 
-Một worker remote thường được giao `StepExecution` chứa thông tin partition. Với các triển khai Spring Batch Integration quen thuộc, manager gửi request có định danh như `stepExecutionId` và worker truy cập `JobRepository` để lấy metadata.
+A remote worker is typically assigned a `StepExecution` holding partition metadata. In common Spring Batch Integration setups, the manager sends a request carrying an identifier such as `stepExecutionId` and the worker queries `JobRepository` for metadata.
 
-Khi version hóa hệ thống này:
+When versioning this architecture:
 
-- Không tự sửa schema của `StepExecutionRequest` mà không bảo đảm adapter manager/worker đều hiểu.
-- Kiểm tra version framework, serializer/converter của transport, header/correlation và khả năng worker đọc repository.
-- Đảm bảo các key ứng dụng trong `StepExecutionContext` (`inputKey`, `startId`, `endExclusive`) không bị đổi type/ngữ nghĩa khi restart.
-- Kiểm tra **`ExecutionContextSerializer` của metadata** độc lập với message converter.
-- Nếu manager cũ còn request chờ trong broker, worker mới phải hiểu **request cũ** hoặc đợi queue cũ hoàn tất trước khi thay giao thức.
+- Never alter `StepExecutionRequest` schemas without ensuring both manager and worker adapters understand them.
+- Check framework versions, transport serializers/converters, headers/correlation, and worker access to the repository.
+- Ensure application keys in `StepExecutionContext` (`inputKey`, `startId`, `endExclusive`) do not change types/semantics across restarts.
+- Test **metadata `ExecutionContextSerializer`** independently from the message converter.
+- If an old manager still has pending requests queued in the broker, new workers must understand **old requests** or let old queues drain before switching protocols.
 
-### 9.2. Remote chunking
+### 9.2. Remote Chunking
 
-Manager thường đọc và tạo chunk, worker xử lý và ghi. Do message mang item, sự thay đổi `OrderV1 → OrderV2` có thể tác động trực tiếp lên:
+The manager usually reads and builds chunks while workers process and write. Because messages carry items, changing `OrderV1 → OrderV2` directly impacts:
 
-- Deserialization của chunk trong broker.
-- Business validation và mapping.
-- Đơn vị tiền, timezone, nullability, thứ tự và version nguồn.
-- Batch writer và constraint ở DB đích.
-- Reply protocol và checkpoint của manager.
+- Chunk deserialization in the broker.
+- Business validation and mapping.
+- Monetary units, timezones, nullability, ordering, and source versions.
+- Batch writers and target DB constraints.
+- Reply protocols and manager checkpoints.
 
-**Manager đọc xong không có nghĩa chunk đã commit.** Một request có thể được giao lại khi worker ghi DB xong nhưng ack/reply thất lạc. Vì vậy contract mới phải giữ được business key và semantics idempotency, không chỉ giữ kiểu JSON.
+**The manager finishing reading does not mean chunks committed.** Requests can redeliver when a worker commits DB yet loses the ACK/reply. Thus, new contracts must preserve business keys and idempotency semantics, not just JSON types.
 
-### 9.3. Không trộn version của các loại state
+### 9.3. Never Conflate Versions Across State Layers
 
-| Version | Quản lý ở đâu | Có phải cùng version? |
+| Version | Where Managed | Always the Same Version? |
 | --- | --- | --- |
-| Message wire schema | Request/reply adapter, registry hoặc payload | **Không** |
-| `ExecutionContext` application state | `JobRepository`, worker metadata | **Không** |
-| Business snapshot version | Manifest/JobParameters/source DB | **Không** |
-| Service/app release | Artifact/container image | **Không** |
-| DB schema migration | Flyway/Liquibase hoặc vận hành DB | **Không** |
+| Message wire schema | Request/reply adapters, registry, or payload | **No** |
+| `ExecutionContext` application state | `JobRepository`, worker metadata | **No** |
+| Business snapshot version | Manifest/`JobParameters`/source DB | **No** |
+| Service/app release | Artifact/container image | **No** |
+| DB schema migration | Flyway/Liquibase or DBA ops | **No** |
 
-Một ứng dụng release 2.3 có thể cần đọc message contract v1/v2, metadata checkpoint v1 và snapshot v7. Gắn mọi thứ thành “version 2” duy nhất sẽ làm triển khai cuốn chiếu và rollback khó hơn.
+An application release 2.3 may need to decode v1/v2 message contracts, v1 metadata checkpoints, and v7 snapshots. Collapsing everything into a single "version 2" makes rolling deployments and rollbacks much harder.
 
-## 10. Chọn JSON Schema, Avro, Protobuf hay DTO tự quản lý?
+## 10. Choosing JSON Schema, Avro, Protobuf, or Managed DTOs?
 
-Mỗi lựa chọn có trade-off, không có một định dạng đúng cho mọi job:
+Every option brings trade-offs; no single format fits every job:
 
-| Lựa chọn | Ưu điểm | Rủi ro / điều kiện |
+| Choice | Pros | Risks / Conditions |
 | --- | --- | --- |
-| JSON + DTO có decoder rõ | Dễ đọc/log, dễ thử bằng fixture | Phải tự quản lý required fields, enum, units và compatibility |
-| JSON Schema | Có validation contract độc lập ứng dụng | Phải chuẩn hóa versioning/validator và kiểm thử consumer thực |
-| Avro + Schema Registry | Schema evolution và compatibility checks có công cụ hỗ trợ | Cần registry/quy trình, producer/consumer dùng đúng subject và policy |
-| Protobuf | Payload gọn, schema fields được định số, codegen | Không tái sử dụng field number, cần quản lý unknown/default semantics |
-| Java native serialization | Dễ dùng object Java trong cùng hệ | Ràng buộc classpath, bảo mật/compatibility, ít phù hợp với message không tin cậy |
-| DTO protocol riêng của Spring Batch Integration | Tích hợp sẵn với flow Batch | Không sửa trường/codec nội bộ tùy tiện; phụ thuộc version framework |
+| JSON + explicit DTO decoder | Human-readable/loggable, easy fixture testing | Must manually enforce required fields, enums, units, and compatibility |
+| JSON Schema | App-independent contract validation | Must standardize versioning/validators and run real consumer tests |
+| Avro + Schema Registry | Tooling-enforced schema evolution and compatibility checks | Needs registry/ops workflow; producers/consumers must align subjects and policies |
+| Protobuf | Compact payloads, numbered schema fields, codegen | Never reuse field numbers; manage unknown/default semantics |
+| Java native serialization | Convenient for Java objects in one system | Classpath coupling, security/compatibility risks, poor fit for untrusted messages |
+| Spring Batch Integration protocol DTOs | Native Batch flow integration | Do not alter internal fields/codecs arbitrarily; bound to framework version |
 
-Schema Registry có thể chặn một số thay đổi phá compatibility theo luật cấu hình, nhưng **không thể tự phát hiện** bạn đã đổi `amountMinor` từ cent sang một đơn vị khác hoặc đổi ý nghĩa của `operationKey`. Vẫn cần contract test và review nghiệp vụ.
+A Schema Registry can block certain compatibility-breaking structural changes per configured rules, yet **cannot detect** that you changed `amountMinor` from cents to whole units or altered `operationKey` semantics. Contract tests and business reviews remain essential.
 
-Với Protobuf, giữ nguyên **field number** và reserve number/name của field đã xóa để tránh tái sử dụng mang ý nghĩa khác. Với Avro, cần hiểu reader/writer schema, default và thứ tự evolution. Với JSON, cần chốt cách xử lý unknown/null/missing fields và kiểu số lớn.
+With Protobuf, preserve **field numbers** and reserve removed field numbers/names to prevent accidental semantic reuse. With Avro, understand reader/writer schemas, defaults, and evolution order. With JSON, specify rules for unknown/null/missing fields and large numeric types.
 
-Không chỉ dựa vào việc “schema check PASS” để tuyên bố an toàn trong distributed transaction/retry.
+Never declare distributed transaction/retry safety solely because a "schema check PASSED."
 
-## 11. Kế hoạch rolling deployment an toàn
+## 11. Safe Rolling Deployment Plan
 
-Một job batch đang chạy dài có thể có message tồn tại **trước, trong và sau** đợt deploy. Vì vậy phải thiết kế rollout theo các giai đoạn có kiểm chứng.
+A long-running batch job can have messages in flight **before, during, and after** a deployment. Stage rollouts into verified phases.
 
-**Pha 0 — Inventory:** ghi nhận producer/consumer đang chạy, danh sách topic/queue, message types/versions còn trong backlog và reply channel. Kiểm tra `JobInstance` nào còn cần restart với metadata cũ.
+**Phase 0 — Inventory:** record running producers/consumers, topics/queues, message types/versions sitting in backlogs and reply channels, and which `JobInstance`s may still need restarting against old metadata.
 
-**Pha 1 — Expand-read:** triển khai worker mới **đọc được cả v1 và v2**, nhưng manager **tiếp tục chỉ phát v1**. Kiểm tra worker mới xử lý backlog v1, xử lý error/retry và ghi dữ liệu đúng.
+**Phase 1 — Expand-read:** deploy new workers capable of **reading both v1 and v2**, while the manager **continues emitting only v1**. Verify new workers drain v1 backlogs, handle errors/retries, and write accurate data.
 
-**Pha 2 — Kiểm tra năng lực:** khi mọi consumer có thể nhận message mới (bao gồm worker quay lại từ autoscaling, standby và môi trường rollback), phát canary v2 vào luồng có kiểm soát. Kiểm tra reply manager cũng hiểu phiên bản worker phát.
+**Phase 2 — Readiness check:** once every consumer understands the new contract (including autoscaled workers, standbys, and rollback targets), emit controlled v2 canaries. Verify the manager also understands replies emitted by new workers.
 
-**Pha 3 — Switch-write:** bật producer phát v2. Theo dõi lỗi decode, tỷ lệ version, backlog, DLQ, throughput hữu ích và reconciliation. Có feature flag/rollback plan thực tế.
+**Phase 3 — Switch-write:** flip producers to emit v2. Monitor decode errors, version ratios, backlogs, DLQs, useful throughput, and reconciliation. Maintain a real feature flag and rollback plan.
 
-**Pha 4 — Contract-read:** chỉ ngừng hỗ trợ v1 khi **không còn message v1 đang đợi, in-flight, retry, DLQ cần replay, hoặc `JobInstance` phải phục hồi theo contract cũ**. Quy trình lưu trữ/retention và nghiệp vụ quyết định thời hạn này.
+**Phase 4 — Contract-read:** drop v1 support only when **zero v1 messages remain pending, in-flight, retrying, in DLQs awaiting replay, or in `JobInstance`s needing old-contract restarts**. Retention policies and business windows dictate this timeline.
 
 ~~~mermaid
 flowchart TD
-    A["Đo backlog v1 và inventory"] --> B["Deploy consumers đọc v1 + v2"]
-    B --> C["Giữ producer phát v1, test rollback"]
-    C --> D["Canary phát v2"]
-    D --> E{"Consumer/reply/DB đều ổn?"}
-    E -->|"Có"| F["Switch-write v2, giám sát"]
-    E -->|"Không"| G["Quay producer về v1, xử lý v2 đã phát"]
-    F --> H["Drain v1 + retry/DLQ/restart còn tồn"]
-    H --> I["Khi không còn phụ thuộc, bỏ support v1"]
+    A["Measure v1 backlog and inventory"] --> B["Deploy consumers reading v1 + v2"]
+    B --> C["Keep producers emitting v1, test rollback"]
+    C --> D["Canary emit v2"]
+    D --> E{"Consumers/replies/DB healthy?"}
+    E -->|"Yes"| F["Switch-write v2, monitor"]
+    E -->|"No"| G["Revert producer to v1, handle already-emitted v2"]
+    F --> H["Drain remaining v1 + retries/DLQ/restarts"]
+    H --> I["Once zero dependencies remain, drop v1 support"]
 ~~~
 
-### Bẫy rollback
+### Rollback Traps
 
-Nếu manager đã phát nhiều message v2, **rollback tất cả worker về v1** có thể làm backlog v2 không consumer nào đọc được. Một kế hoạch rollback an toàn thường phải giữ ít nhất một nhóm worker đọc được v2 để drain/đối soát, hoặc có migration/replay đã kiểm thử. “Quay Docker image về bản cũ” chưa phải rollback hoàn chỉnh.
+Once the manager has published many v2 messages, **rolling all workers back to v1** can leave a v2 backlog with no consumers able to read it. A safe rollback plan typically keeps at least a pool of v2-capable workers to drain/reconcile, or includes tested migrations/replays. "Reverting the Docker image to the previous tag" is not a complete rollback.
 
-Tương tự, **dual-publish** một operation vào hai topic v1 và v2 không phải free upgrade: có nguy cơ xử lý song song hai lần. Nếu thật sự cần dual-run để so sánh, tách đường shadow không ghi effect hoặc dùng idempotency/correlation/owner rõ ràng.
+Likewise, **dual-publishing** one operation to both v1 and v2 topics is no free upgrade: it risks parallel double processing. If shadow runs are genuinely needed for comparison, isolate a non-mutating shadow path or enforce strict idempotency/correlation/ownership.
 
-## 12. Retry, redelivery và idempotency xuyên version
+## 12. Retry, Redelivery, and Cross-Version Idempotency
 
-Messaging thường có tình huống **at-least-once delivery**: cùng request có thể được xử lý nhiều lần. Contract phải giữ khóa xác định hiệu ứng giống nhau qua retry, qua worker version và qua những bước chuyển đổi wire format.
+Messaging commonly delivers **at-least-once**: the same request may execute multiple times. Contracts must keep the key identifying identical effects stable across retries, worker versions, and wire format transitions.
 
 ~~~mermaid
 sequenceDiagram
@@ -507,24 +507,24 @@ sequenceDiagram
     M->>Q: Request v1, operation K
     Q->>A: Deliver K
     A->>D: Commit order 421
-    Note over A,M: ACK/reply mất
+    Note over A,M: ACK/reply lost
     Q->>B: Redeliver v1 / K
-    B->>D: Thử ghi order 421
-    D-->>B: PK/UPSERT/ledger ngăn side effect trùng
-    B-->>M: Reply đã hoàn tất K
+    B->>D: Attempt write order 421
+    D-->>B: PK/UPSERT/ledger blocks duplicate side effect
+    B-->>M: Reply completed K
 ~~~
 
-Để an toàn:
+To stay safe:
 
-- **Business key** phải bền vững và có định nghĩa giống nhau giữa worker v1/v2.
-- `operationKey` không được sinh UUID mới chỉ vì request được retry.
-- Cơ sở dữ liệu nên có unique constraint/ledger/idempotency guard đủ cho nghiệp vụ.
-- Cùng schemaVersion không bảo đảm transaction chung giữa broker và DB.
-- Không đổi ý nghĩa phép cộng dồn, version, đơn vị tiền hoặc outbox event trong khi chỉ cập nhật schema.
-- Reply cũ đến trễ vẫn phải được manager nhận diện theo correlation và trạng thái hiện tại.
-- Khi business effect đã commit nhưng metadata/ack chưa được cập nhật, worker mới có thể xử lý lại; phải **đối soát** chứ không chỉ tin offset/queue depth.
+- **Business keys** must stay durable and identically defined across worker v1 and v2.
+- `operationKey` must never mint a fresh UUID merely because a request retried.
+- Databases should enforce unique constraints/ledgers/idempotency guards matching business rules.
+- Matching `schemaVersion` does not create a shared transaction across broker and DB.
+- Never alter accumulation rules, versions, monetary units, or outbox events while claiming "just a schema update."
+- Late old replies must still be recognized by the manager via correlation and current state.
+- When business effects committed yet metadata/ACKs lagged, a new worker may reprocess; **reconcile outputs** rather than trusting offsets or queue depth alone.
 
-Ví dụ PostgreSQL bảo vệ bản ghi theo business key và source version:
+PostgreSQL example protecting records by business key and source version:
 
 ~~~sql
 CREATE TABLE imported_order (
@@ -547,113 +547,113 @@ SET source_version = EXCLUDED.source_version,
 WHERE imported_order.source_version < EXCLUDED.source_version;
 ~~~
 
-Điều kiện trên tránh replay phiên bản cũ ghi đè phiên bản mới. Nó **không tự xử lý** một khoản thanh toán API, trigger audit, email hoặc event outbox nếu mỗi lần gọi lại tạo side effect. Những hệ đó cần idempotency key riêng, transactional outbox/inbox hoặc phép bù theo contract.
+That condition stops an older-version replay from overwriting a newer version. It **does not automatically guard** payment API calls, audit triggers, emails, or outbox events if each invocation triggers external side effects. Those require dedicated downstream idempotency keys, transactional outbox/inbox, or compensation per contract.
 
-**Lưu ý:** khi một chunk có nhiều item, `operationKey` cấp chunk giúp correlation/dedup request, nhưng writer vẫn nên chống duplicate **theo từng business item**, vì cách chia chunk có thể thay đổi trong một reprocess có chủ đích.
+**Note:** when one chunk contains multiple items, a chunk-level `operationKey` helps request correlation/dedup, yet writers should still deduplicate **per business item**, because chunk boundaries can shift during deliberate reprocessing.
 
-## 13. Backlog, retry topic, DLQ và message cũ
+## 13. Backlogs, Retry Topics, DLQs, and Stale Messages
 
-Không phải mọi message cũ đều nằm trong ready queue:
+Not all old messages sit neatly in the ready queue:
 
-| Nơi có message | Tình huống khi nâng version | Hành động |
+| Where Messages Sit | Situation During Version Upgrade | Action |
 | --- | --- | --- |
-| Request ready queue | Producer v1 tạo backlog chưa được giao | Worker mới phải đọc được v1 |
-| Unacked / in-flight | Worker cũ đang xử lý, có thể redelivery | Không cắt bỏ worker cũ mà không hiểu ownership/ack |
-| Retry/delayed queue | Message v1 chờ backoff nhiều giờ | Giữ decoder cũ cho đến khi xử lý xong |
-| DLQ | Poison message cũ có thể cần replay sau nhiều ngày | Giữ fixture/codec và chính sách replay được kiểm thử |
-| Reply channel | Reply v1 đến sau khi manager nâng version | Manager phải đọc reply cũ |
-| Kafka retained log | Record v1 còn trong partition/log theo retention | Consumer mới phải hiểu record cần đọc theo offset |
-| `JobRepository` | Checkpoint cũ tồn tại sau khi queue trống | Metadata codec và state migration là bài toán riêng |
+| Request ready queue | Producer v1 built an undelivered backlog | New workers must decode v1 |
+| Unacked / in-flight | Old workers processing, may redeliver | Do not terminate old workers without understanding ownership/ACKs |
+| Retry/delayed queue | V1 messages waiting hours in backoff | Retain old decoder until drained |
+| DLQ | Old poison messages replayed days later | Keep fixtures/codecs and tested replay policies |
+| Reply channel | V1 reply arrives after manager upgraded | Manager must decode older replies |
+| Kafka retained log | V1 records remain in partitions within retention | New consumers must understand records at their offsets |
+| `JobRepository` | Old checkpoints remain after queues empty | Metadata codecs and state migrations are separate concerns |
 
-Nếu consumer v2 chỉ đọc schema v2, một message v1 có thể bị coi là poison và retry vô hạn. Ngược lại, consumer có thể **đọc được v1 nhưng mapping sai**, âm thầm commit dữ liệu sai. Cả hai đều phải được kiểm tra bằng fixture.
+If consumer v2 accepts only schema v2, a v1 message can look like poison and loop indefinitely. Conversely, a consumer might **decode v1 yet mis-map fields**, silently committing wrong data. Both failure modes must be caught with fixtures.
 
-### Phân loại lỗi ngay tại boundary
+### Classify Errors Right at the Boundary
 
-1. **Transport transient**: broker/network timeout; retry có backoff và giới hạn.
-2. **Dependency transient**: DB deadlock, API 429; retry có quota/backoff, giữ business key.
-3. **Schema unknown**: `schemaVersion=3` khi worker chỉ biết 1/2; fail rõ, chuyển tới compatibility/DLQ workflow, không retry nóng.
-4. **Message malformed**: thiếu `snapshotId`, sai kiểu, payload quá lớn; reject/quarantine tùy policy.
-5. **Business permanent**: source record vi phạm quy tắc; đưa vào kênh xử lý dữ liệu, không coi là lỗi serialization tạm thời.
-6. **Reply/correlation mismatch**: worker có thể đã commit nhưng manager không ghép được reply; đối soát trước khi phát lại.
+1. **Transport transient**: broker/network timeout; bounded retries with backoff.
+2. **Dependency transient**: DB deadlock, API 429; bounded retries with backoff, keeping the business key intact.
+3. **Schema unknown**: `schemaVersion=3` when worker only knows 1/2; fail explicitly and route to compatibility/DLQ workflows—no hot retry loop.
+4. **Message malformed**: missing `snapshotId`, wrong type, oversized payload; reject/quarantine per policy.
+5. **Business permanent**: source record violates domain rules; route to data exception handling rather than treating as transient serialization errors.
+6. **Reply/correlation mismatch**: worker may have committed while manager could not correlate the reply; reconcile before resending.
 
-**DLQ không có nghĩa job đã thành công.** Nếu message trong DLQ là business item bắt buộc, step/job phải có cơ chế báo lỗi hoặc không cho bước publish cuối hoàn tất. Khi replay DLQ, đừng cấp `operationKey` mới để tránh guard chống trùng.
+**A DLQ does not mean the job succeeded.** If DLQ messages represent mandatory business items, steps/jobs must report failure or block final publishing steps from completing. When replaying from a DLQ, never assign a new `operationKey` that bypasses deduplication guards.
 
-RabbitMQ có ready/unacked và dead-letter semantics theo queue/exchange; Kafka có consumer group offsets, partition lag và retry topic theo ứng dụng/framework. **Đừng dùng một metric backlog chung** mà bỏ qua sự khác nhau của middleware.
+RabbitMQ has ready/unacked counts and dead-letter semantics per queue/exchange; Kafka has consumer group offsets, partition lag, and application/framework retry topics. **Never rely on a single generic backlog metric** ignoring middleware differences.
 
-## 14. Bảo mật và validation của schema
+## 14. Security and Schema Validation
 
-Khi worker deserialize message, nó xử lý dữ liệu đến từ một trust boundary qua mạng hoặc broker. Dù producer là service nội bộ, payload vẫn có thể lỗi do cấu hình, bug, retry cũ hoặc kênh bị lạm dụng.
+When deserializing messages, workers process data crossing a network/broker trust boundary. Even when producers are internal services, payloads can break due to misconfigurations, bugs, stale retries, or compromised channels.
 
-Một số nguyên tắc:
+Key principles:
 
-- Chỉ chấp nhận `messageType` và `schemaVersion` thuộc **allowlist** được triển khai rõ.
-- Hạn chế kích thước bytes, số item/chunk, độ sâu JSON, độ dài String và giới hạn object graph.
-- Không sử dụng Java native serialization với dữ liệu từ nguồn không tin cậy nếu không có kiểm soát phù hợp; tránh deserialization gadget/rủi ro thực thi mã.
-- Không bật Jackson default typing không giới hạn để nhận bất kỳ tên class nào từ payload.
-- Với Avro/Protobuf, kiểm tra schema ID/subject, loại message, compatibility policy và giới hạn kích thước.
-- Dùng TLS, xác thực broker, ACL topic/queue, quyền tối thiểu để ngăn worker giả mạo kết quả.
-- Không gửi access token, password, private key, `DataSource` hoặc object Spring runtime như một phần contract.
-- Không để `inputKey`/URL từ message tùy ý làm worker đọc file ngoài phạm vi hoặc gọi nội bộ gây SSRF/path traversal.
-- Log lỗi có thể in `schemaVersion`, `messageType`, hash/correlation và mã lỗi; không dump toàn bộ payload khách hàng.
-- Kiểm soát bí mật và quyền truy cập của DLQ; message thất bại vẫn có thể chứa dữ liệu nhạy cảm.
+- Accept only `messageType` and `schemaVersion` values on an explicitly deployed **allowlist**.
+- Bound byte sizes, items per chunk, JSON nesting depth, String lengths, and object graph size.
+- Never run Java native serialization on untrusted data without strict controls; guard against deserialization gadgets and code execution risks.
+- Never enable unrestricted Jackson default typing accepting arbitrary class names from payloads.
+- For Avro/Protobuf, validate schema IDs/subjects, message types, compatibility policies, and size caps.
+- Enforce TLS, broker auth, topic/queue ACLs, and least privilege to prevent spoofed worker results.
+- Never embed access tokens, passwords, private keys, `DataSource`s, or Spring runtime beans in the contract.
+- Never let `inputKey`/URLs from messages make workers read arbitrary files or hit internal endpoints (SSRF/path traversal).
+- Error logs may include `schemaVersion`, `messageType`, hashes/correlations, and error codes; never dump full customer payloads.
+- Restrict secrets and access controls on DLQs; failed messages still contain sensitive data.
 
-**Không dùng unknown-field tolerance thay cho validation.** Ví dụ codec mục 7 bỏ qua trường mới trong *version đã hỗ trợ*, nhưng vẫn bắt buộc `snapshotId`, `operationKey` và items hợp lệ.
+**Never substitute unknown-field tolerance for validation.** Section 7's codec ignores additive fields within *supported versions* while still enforcing `snapshotId`, `operationKey`, and valid items.
 
-## 15. Monitoring: theo dõi contract chứ không chỉ CPU
+## 15. Monitoring: Watch Contracts, Not Just CPU
 
-Một lần đổi message contract có thể làm throughput nghiệp vụ giảm dù worker pod vẫn khỏe, vì consumer chuyển sang retry/DLQ hoặc manager không xử lý được reply.
+A message contract change can tank business throughput even while worker pods look healthy, because consumers divert into retries/DLQs or the manager cannot process replies.
 
-| Số đo logic | Mục đích |
+| Logical Metric | Purpose |
 | --- | --- |
-| `messages_consumed_total{type,version}` | Biết phiên bản thật còn được nhận |
-| `messages_published_total{type,version}` | Kiểm tra producer đã bật write version mới chưa |
-| `decode_failure_total{type,version,reason}` | Phát hiện lỗi schema/field/size |
-| `unknown_schema_version_total` | Biết có producer phát version worker không hiểu |
-| `retry_attempts_total` / `dlq_count` | Phát hiện poison message hoặc rollout sai |
-| `request_ready` / `inflight` / `reply_backlog` | Xác định công việc đang kẹt ở đâu |
-| `message_oldest_age_seconds` | Biết backlog cũ đã được drain chưa |
-| `chunk_end_to_end_seconds` p95/p99 | Từ publish tới manager xác nhận |
-| `business_items_committed_unique_per_second` | Throughput **hữu ích**, không đếm retry thành công mới |
-| `step_execution_failed_by_contract_version` | Liên kết lỗi schema với trạng thái batch |
-| `reconciliation_missing_or_duplicate` | Phát hiện mất/ghi trùng business key |
+| `messages_consumed_total{type,version}` | Shows which versions are actively received |
+| `messages_published_total{type,version}` | Verifies whether producers switched to writing the new version |
+| `decode_failure_total{type,version,reason}` | Detects schema/field/size errors |
+| `unknown_schema_version_total` | Detects producers emitting versions workers cannot decode |
+| `retry_attempts_total` / `dlq_count` | Spots poison messages or botched rollouts |
+| `request_ready` / `inflight` / `reply_backlog` | Pinpoints where work is stalled |
+| `message_oldest_age_seconds` | Shows whether old backlogs are draining |
+| `chunk_end_to_end_seconds` p95/p99 | End-to-end time from publish to manager confirmation |
+| `business_items_committed_unique_per_second` | **Useful** throughput, avoiding inflating numbers with retries |
+| `step_execution_failed_by_contract_version` | Links schema errors to batch state |
+| `reconciliation_missing_or_duplicate` | Detects lost or duplicated business keys |
 
-Tên metric là **gợi ý**, không phải metric có sẵn trong tất cả bản Spring Batch, RabbitMQ, Kafka hay Micrometer. Label nên dùng tập giá trị **nhỏ và có kiểm soát** (`type`, `major version`, `reason`), tránh label `messageId`/`orderId` vì cardinality lớn.
+Metric names are **illustrative suggestions**, not built-in defaults across all Spring Batch, RabbitMQ, Kafka, or Micrometer setups. Keep labels **low-cardinality and bounded** (`type`, `major version`, `reason`); avoid `messageId`/`orderId` labels that explode time-series cardinality.
 
-### SLO/alert gợi ý
+### Suggested SLOs/Alerts
 
-- Chặn phát v2 khi chưa đạt tỷ lệ consumer sẵn sàng và test canary.
-- Cảnh báo ngay khi `unknown_schema_version_total` tăng.
-- Cảnh báo khi số lượng message v1 **không giảm** trong giai đoạn drain.
-- Cảnh báo reply backlog tăng dù request backlog giảm.
-- Đo số business item thực đã commit sau upsert/dedup, không lấy delivery attempts/s thay thông lượng.
-- Dự báo drain-time của retry queue/DLQ so với deadline job; một message quan trọng còn kẹt vẫn có thể làm business window chưa hoàn tất.
+- Block v2 publishing until consumer readiness thresholds and canary checks pass.
+- Alert immediately if `unknown_schema_version_total` increases.
+- Alert if v1 message counts **fail to decline** during the drain window.
+- Alert if reply backlog grows while request backlog shrinks.
+- Measure distinct business items committed post-upsert/dedup rather than equating delivery attempts/s with throughput.
+- Forecast retry-queue/DLQ drain time against job deadlines; a single stuck critical message can keep the business window incomplete.
 
-## 16. Bộ kiểm thử contract và compatibility
+## 16. Contract and Compatibility Test Suite
 
-Cần kiểm tra cả **wire format**, **semantics** và **khả năng phục hồi**.
+Test **wire format**, **semantics**, and **resilience**:
 
-| Nhóm test | Tình huống | Kỳ vọng |
+| Test Group | Scenario | Expectation |
 | --- | --- | --- |
-| V1 → consumer v2 | Golden JSON v1 từ production-like fixture | Decode thành canonical request đúng dữ liệu |
-| V2 → consumer v2 | JSON v2 hợp lệ có optional trace | Decode và bảo toàn required fields |
-| V2 → consumer v1 | Worker cũ trong rolling deploy | Có hỗ trợ thực sự hoặc deployment phải ngăn đường này |
-| Unknown v3 | Worker v2 chỉ hỗ trợ 1/2 | Reject có mã lỗi, không retry vô hạn |
-| Unknown field | Request thêm trace/metadata | Xử lý theo policy, không làm mất required validation |
-| Missing `snapshotId` | Message malformed | Fail, không đọc mọi shard |
-| New enum status | Manager cũ | Không coi unknown = success |
-| Unit change | `amountMinor` đổi ý nghĩa | Contract test phát hiện sai semantics |
-| Big payload | Vượt max bytes/items | Reject trước khi tiêu tốn quá nhiều memory |
-| Duplicate items | Cùng `orderId` trong một chunk | Phát hiện hoặc xử lý theo domain contract |
-| Commit rồi mất reply | Worker v1/v2 nhận lại cùng business item | Không có side effect trùng |
-| Broker backlog cũ | Message v1 còn trong retry/DLQ | Worker mới vẫn xử lý hoặc có migration |
-| Metadata cũ | JobInstance cần restart | `ExecutionContext` đọc lại được riêng với wire codec |
-| Rolling deploy | Manager/worker hai phiên bản | Matrix compatibility PASS theo thứ tự rollout |
-| Rollback | Đã phát message v2 | Có worker đủ mới để drain v2 hoặc kế hoạch xử lý |
-| End-to-end reconciliation | Nhiều version cùng xử lý snapshot | Đủ business keys, đúng payload/version |
+| V1 → v2 consumer | Production-like golden v1 JSON fixture | Decodes to exact canonical request |
+| V2 → v2 consumer | Valid v2 JSON with optional trace | Decodes preserving all required fields |
+| V2 → v1 consumer | Old worker during rolling deploy | Explicitly supported or blocked by deployment rules |
+| Unknown v3 | Worker v2 supports only 1/2 | Rejects with error code; no infinite retries |
+| Unknown fields | Request adds extra trace/metadata | Handled per policy without bypassing required validation |
+| Missing `snapshotId` | Malformed message | Fails without scanning all shards |
+| New enum status | Old manager | Never treats unknown as success |
+| Unit change | `amountMinor` changes meaning | Contract test catches semantic drift |
+| Oversized payload | Exceeds max bytes/items | Rejects before exhausting memory |
+| Duplicate items | Same `orderId` inside one chunk | Detected or handled per domain contract |
+| Commit then lost reply | Worker v1/v2 receives same business item again | Zero duplicate side effects |
+| Old broker backlog | V1 messages in retry/DLQ | New worker decodes or migration runs cleanly |
+| Old metadata | `JobInstance` needs restart | `ExecutionContext` decodes independently of wire codec |
+| Rolling deploy | Two-version manager/worker matrix | Compatibility matrix passes in rollout order |
+| Rollback | V2 messages already published | Enough v2-capable workers remain to drain v2 or run recovery |
+| End-to-end reconciliation | Multiple versions process same snapshot | Complete business keys, accurate payloads/versions |
 
-### Java: một số test contract bằng JUnit 5
+### Java: Sample JUnit 5 Contract Tests
 
-Giả sử `OrderChunkCodec` ở mục 7 nằm trong test classpath:
+Assuming `OrderChunkCodec` from Section 7 is on the test classpath:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -737,42 +737,42 @@ class OrderChunkCodecTest {
 }
 ~~~
 
-Bộ test trên kiểm tra **một codec ứng dụng minh họa**. Với môi trường thật, cần lưu **golden fixtures** từ các bản producer đang sử dụng (request và reply), kiểm tra các cặp version thực tế và xác minh adapter/broker cũng preserve header/correlation. Chỉ unit test JSON không chứng minh transaction/restart của Spring Batch đúng.
+These tests exercise **an illustrative application codec**. In real environments, save **golden fixtures** from live producers (both requests and replies), test actual version pairs, and verify adapters/brokers preserve headers and correlation. JSON unit tests alone do not prove Spring Batch transactions or restarts work.
 
-### Các kịch bản tích hợp bắt buộc
+### Mandatory Integration Scenarios
 
-1. Tạo một `JobInstance` từ snapshot cố định; để một partition `COMPLETED` và một partition `FAILED` rồi restart.
-2. Worker v1 commit business DB, mất ACK/reply; worker v2 nhận redelivery và writer vẫn idempotent.
-3. Manager v2 đọc reply v1 tồn đọng; thử cả duplicate reply và reply trễ.
-4. Giữ message v1 trong retry/DLQ rồi deploy v2, sau đó replay đúng business key.
-5. Đổi codec `ExecutionContext` trên bản sao `JobRepository` để chứng minh metadata migration là bài toán độc lập.
-6. Chạy tải đại diện với 1, 2, 4, 8 worker; đo broker lag, DB lock, pool pending, p95 latency và throughput hữu ích.
-7. Dừng một worker khi nó còn work in-flight; xác minh owner/lease/fencing hoặc takeover theo protocol.
-8. Đối soát nguồn–đích bằng business key/version và side effect ngoài DB trước khi kết luận job thành công.
+1. Create a `JobInstance` from a fixed snapshot; let one partition finish `COMPLETED` and one finish `FAILED`, then restart.
+2. Worker v1 commits business DB, loses ACK/reply; worker v2 receives redelivery and writer remains idempotent.
+3. Manager v2 reads lingering v1 replies; test both duplicate replies and late replies.
+4. Hold v1 messages in retry/DLQ, deploy v2, then replay preserving business keys.
+5. Switch `ExecutionContext` codec on a copied `JobRepository` to verify metadata migration is an independent concern.
+6. Run representative load with 1, 2, 4, and 8 workers; measure broker lag, DB locks, pool waits, p95 latency, and useful throughput.
+7. Kill a worker mid-flight; verify ownership/leasing/fencing or takeover per protocol.
+8. Reconcile source–target by business key/version and external side effects before declaring the job successful.
 
-## 17. Checklist phát hành contract mới
+## 17. Release Checklist for a New Contract
 
-Trước khi bật producer phát schema mới, nhóm triển khai nên trả lời được:
+Before flipping producers to emit a new schema, the deployment team should confirm:
 
-- [ ] Message types, request/reply versions, required fields, semantics và units được ghi thành contract có version.
-- [ ] Có **compatibility matrix** cho manager cũ/mới và worker cũ/mới.
-- [ ] Consumer mới đọc được **golden fixtures cũ**, kể cả message còn trong retry/DLQ.
-- [ ] Producer chỉ chuyển sang version mới khi mọi consumer liên quan có decoder phù hợp.
-- [ ] Unknown schema/status bị reject rõ, không tự suy luận thành success.
-- [ ] Correlation, `operationKey` và business key có semantics ổn định xuyên retry/version.
-- [ ] JobRepository/`ExecutionContextSerializer` đã được kiểm tra **riêng** khỏi broker codec.
-- [ ] Có chiến lược rollback **sau khi v2 đã được publish**, không chỉ rollback container image.
-- [ ] Thử nghiệm commit rồi mất reply, redelivery, worker crash và restart cùng `JobInstance`.
-- [ ] DLQ/replay có người sở hữu, metric, retention và kế hoạch xử lý payload cũ.
-- [ ] Đã đo giới hạn byte message, chunk size, DB connection, broker backlog và SLA.
-- [ ] Có đối soát output nghiệp vụ và quan sát lỗi schema theo version.
-- [ ] Trường nhạy cảm không bị dump vào log/DLQ ngoài chính sách; deserialization bị giới hạn loại/size.
+- [ ] Message types, request/reply versions, required fields, semantics, and units are documented in a versioned contract.
+- [ ] A **compatibility matrix** covers old/new managers and old/new workers.
+- [ ] New consumers decode **old golden fixtures**, including messages sitting in retry/DLQ queues.
+- [ ] Producers switch to the new version only after all relevant consumers deploy matching decoders.
+- [ ] Unknown schemas/statuses fail explicitly rather than defaulting to success.
+- [ ] Correlation, `operationKey`, and business keys preserve stable semantics across retries and versions.
+- [ ] `JobRepository`/`ExecutionContextSerializer` is verified **separately** from broker codecs.
+- [ ] A rollback plan exists **post-v2 publishing**, not just reverting container images.
+- [ ] Tested commit-then-lost-reply, redelivery, worker crashes, and restarts of the same `JobInstance`.
+- [ ] DLQs/replays have clear owners, metrics, retention, and legacy-payload handling plans.
+- [ ] Message byte limits, chunk sizes, DB connections, broker backlogs, and SLAs are measured.
+- [ ] Business output reconciliation and per-version schema error monitoring are active.
+- [ ] Sensitive fields are kept out of logs/DLQs per policy; deserialization restricts types and sizes.
 
-Nếu một trong các điều kiện bắt buộc chưa xác nhận, nên giữ producer ở contract cũ và tiếp tục mở rộng phía consumer/test. **Tốc độ rollout không được đánh đổi bằng việc làm mất khả năng restart.**
+If any mandatory condition remains unverified, keep producers on the older contract while expanding consumer/test coverage. **Rollout speed must never come at the cost of breaking restartability.**
 
-## 18. Bài tập tình huống
+## 18. Scenario Exercise
 
-Một hệ thống Spring Batch remote chunking nhập **5 triệu đơn hàng trong 90 phút** qua RabbitMQ. Manager v1 gửi JSON:
+A Spring Batch remote chunking system imports **5 million orders in 90 minutes** over RabbitMQ. Manager v1 emits JSON:
 
 ~~~json
 {
@@ -786,49 +786,49 @@ Một hệ thống Spring Batch remote chunking nhập **5 triệu đơn hàng t
 }
 ~~~
 
-Nhóm chuẩn bị worker v2 với các thay đổi:
+The team prepares worker v2 with these changes:
 
-- Thêm `traceId` optional.
-- Đổi tên `amountMinor` thành `amount` và bắt đầu coi giá trị là **đồng** thay vì **đơn vị nhỏ nhất**.
-- Thêm reply status `PARTIAL`.
-- Dự định đổi `operationKey` thành UUID mới mỗi lần retry.
-- Khi triển khai, còn 10.000 request v1 trong request queue, một số request v1 đang retry; manager v1 vẫn tiêu thụ reply v1.
-- `JobRepository` vẫn giữ metadata của những partition/step chưa hoàn tất.
+- Add optional `traceId`.
+- Rename `amountMinor` to `amount` and start interpreting the number as **major currency units** instead of **minor units**.
+- Add reply status `PARTIAL`.
+- Plan to regenerate `operationKey` as a fresh UUID on every retry.
+- At deploy time, 10,000 v1 requests remain in the request queue, some v1 requests are retrying, and manager v1 is still consuming v1 replies.
+- `JobRepository` still holds metadata for unfinished partitions/steps.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Thay đổi nào có thể additive compatible nếu decoder được chuẩn bị đúng? Thay đổi nào breaking về semantics?
-2. Nếu chỉ deploy worker v2 mà không nâng manager, reply status `PARTIAL` có rủi ro gì?
-3. Vì sao phải giữ khả năng xử lý request v1 trong cả ready, in-flight, retry và DLQ?
-4. Đổi `operationKey` thành UUID mới trên mỗi retry có tác động gì tới idempotency?
-5. Nếu worker v2 đã commit order 20001 nhưng reply mất, hành vi đúng khi message v1 được giao lại là gì?
-6. Có nên sửa serializer của `ExecutionContext` chỉ vì JSON request đổi schema không?
-7. Nếu producer đã phát request v2, cần kiểm tra gì trước khi rollback worker về v1?
-8. Đề xuất thứ tự triển khai an toàn và ít rủi ro nhất.
+1. Which change can be additive-compatible if decoders are prepared properly? Which changes are semantically breaking?
+2. If only worker v2 is deployed without upgrading the manager, what risk does reply status `PARTIAL` pose?
+3. Why must v1 request handling remain intact across ready, in-flight, retry, and DLQ queues?
+4. What impact does minting a new UUID for `operationKey` on every retry have on idempotency?
+5. If worker v2 committed order 20001 yet the reply was lost, what is the right behavior when the v1 message redelivers?
+6. Should you alter the `ExecutionContext` serializer just because the JSON request schema changed?
+7. If the producer already emitted v2 requests, what must be checked before rolling workers back to v1?
+8. Propose the safest, lowest-risk deployment sequence.
 
-### Gợi ý lời giải
+### Suggested Answers
 
-- **(1)** `traceId` optional có thể tương thích khi old consumer chấp nhận unknown field và new consumer chấp nhận absent field. Đổi tên `amountMinor` và **đổi đơn vị** là breaking; phải tạo field mới có định nghĩa rõ hoặc một adapter chuyển đổi có kiểm thử.
-- **(2)** Manager v1 có thể không hiểu `PARTIAL` và xử lý sai trạng thái; cần version reply/manager decoder trước hoặc giữ reply status cũ cho đến khi tương thích.
-- **(3)** Backlog không chỉ nằm trong ready; message cũ có thể xuất hiện lại sau timeout hoặc nhiều ngày trong DLQ.
-- **(4)** UUID mới phá khóa dedup logic; cùng tác dụng có thể bị thực hiện nhiều lần.
-- **(5)** Dùng cùng business key để upsert/dedup hoặc ledger, xác minh kết quả rồi reply/correlate; không coi mất reply là chưa commit.
-- **(6)** Không. Wire codec và metadata `ExecutionContextSerializer` là hai lớp độc lập.
-- **(7)** Worker v1 có đọc được v2 và reply liên quan không? Nếu không, giữ nhóm worker đọc v2 để drain hoặc có migration/replay an toàn.
-- **(8)** Giữ producer v1, deploy consumer đọc v1/v2, cập nhật manager reply decoder, chạy canary, chuyển producer sang v2, giám sát/reconcile, đợi hết v1 trong mọi kênh rồi mới bỏ support v1.
+- **(1)** Optional `traceId` can be compatible when old consumers ignore unknown fields and new consumers allow absent fields. Renaming `amountMinor` and **changing its unit** is breaking; introduce a clearly defined new field or a thoroughly tested conversion adapter.
+- **(2)** Manager v1 may not recognize `PARTIAL` and misclassify status; upgrade the reply/manager decoder first or keep emitting legacy reply statuses until compatible.
+- **(3)** Backlogs do not live only in ready queues; stale messages can resurface after timeouts or days later from DLQs.
+- **(4)** New UUIDs break logical dedup keys; the same side effect can execute multiple times.
+- **(5)** Use the same business key to upsert/dedup or check the ledger, confirm the result, then reply/correlate; never treat a lost reply as uncommitted work.
+- **(6)** No. Wire codecs and metadata `ExecutionContextSerializer` are two independent layers.
+- **(7)** Can worker v1 read v2 and its related replies? If not, retain a pool of v2-capable workers to drain or run a safe migration/replay.
+- **(8)** Keep producer on v1, deploy consumers reading v1/v2, update manager reply decoders, run a canary, switch producer to v2, monitor/reconcile, wait until v1 drains from every channel, and only then drop v1 support.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Batch Reference – Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): remote partitioning, remote chunking và giới hạn mô hình.
-- [Spring Batch Reference – Spring Batch Integration](https://docs.spring.io/spring-batch/reference/spring-batch-integration.html): message channels, manager/worker adapters và request/reply.
-- [Spring Batch Reference – ExecutionContext / JobRepository](https://docs.spring.io/spring-batch/reference/domain.html): state, `JobInstance`, `StepExecution` và checkpoint.
-- [Spring Integration Reference](https://docs.spring.io/spring-integration/reference/): cấu hình message conversion, routing và retry.
-- [RabbitMQ Documentation – Consumer Acknowledgements](https://www.rabbitmq.com/docs/confirms): ACK/confirm và các trường hợp redelivery.
-- [Apache Kafka Documentation](https://kafka.apache.org/documentation/): consumer offsets, partitions, record format và delivery semantics.
-- [Apache Avro Specification](https://avro.apache.org/docs/current/specification/): schema resolution, default values và schema evolution.
-- [Protocol Buffers – Updating a Message Type](https://protobuf.dev/programming-guides/proto3/#updating): quy tắc bổ sung/xóa field, field number và compatibility.
-- [Jackson Databind Documentation](https://github.com/FasterXML/jackson-databind): mapping JSON sang DTO Java và kiểm soát cấu hình decoder.
+- [Spring Batch Reference – Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): remote partitioning, remote chunking, and model boundaries.
+- [Spring Batch Reference – Spring Batch Integration](https://docs.spring.io/spring-batch/reference/spring-batch-integration.html): message channels, manager/worker adapters, and request/reply.
+- [Spring Batch Reference – ExecutionContext / JobRepository](https://docs.spring.io/spring-batch/reference/domain.html): state, `JobInstance`, `StepExecution`, and checkpoints.
+- [Spring Integration Reference](https://docs.spring.io/spring-integration/reference/): configuring message conversion, routing, and retries.
+- [RabbitMQ Documentation – Consumer Acknowledgements](https://www.rabbitmq.com/docs/confirms): ACKs/confirms and redelivery scenarios.
+- [Apache Kafka Documentation](https://kafka.apache.org/documentation/): consumer offsets, partitions, record formats, and delivery semantics.
+- [Apache Avro Specification](https://avro.apache.org/docs/current/specification/): schema resolution, default values, and schema evolution.
+- [Protocol Buffers – Updating a Message Type](https://protobuf.dev/programming-guides/proto3/#updating): rules for adding/removing fields, field numbers, and compatibility.
+- [Jackson Databind Documentation](https://github.com/FasterXML/jackson-databind): mapping JSON to Java DTOs and controlling decoder behavior.
 
-## Ghi nhớ
+## Key Takeaway
 
-**Version hóa message contract là giữ cho producer cũ/mới và consumer cũ/mới trao đổi đúng dữ liệu lẫn đúng ngữ nghĩa trong suốt vòng đời batch phân tán.** Cần version hóa request và reply, kiểm soát field required/optional, enum, đơn vị, correlation và business key; phân biệt wire schema với `ExecutionContext` metadata. Khi rollout, triển khai consumer đọc nhiều version **trước**, chuyển producer **sau**, và chỉ xóa decoder cũ khi backlog/retry/DLQ cùng yêu cầu restart cũ đã được giải quyết. Cuối cùng, schema tương thích không thay thế transaction, idempotency, backpressure và đối soát: **một message có thể được xử lý lại, nhưng hiệu ứng nghiệp vụ vẫn phải đúng**.
+**Versioning message contracts ensures old/new producers and old/new consumers exchange both valid syntax and valid semantics across the entire distributed batch lifecycle.** Version both requests and replies; govern required/optional fields, enums, units, correlation, and business keys; and separate wire schemas from `ExecutionContext` metadata. During rollouts, deploy multi-version consumers **first**, switch producers **second**, and remove old decoders only after backlogs, retries, DLQs, and legacy restart paths have drained. Ultimately, compatible schemas never replace transactions, idempotency, backpressure, or reconciliation: **a message may be reprocessed, yet its business effect must remain right**.

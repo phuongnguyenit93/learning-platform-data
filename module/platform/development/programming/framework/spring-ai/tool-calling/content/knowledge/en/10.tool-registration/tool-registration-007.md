@@ -1,78 +1,78 @@
-# Phát hiện trùng tên giữa nhiều nguồn công cụ
+# Detecting Duplicate Names Across Multiple Tool Sources
 
-Trong Spring AI, mô hình gọi công cụ bằng tên được công bố trong `ToolDefinition`. Khi ứng dụng kết hợp công cụ từ nhiều nguồn như phương thức `@Tool`, `FunctionToolCallback`, callback tự triển khai và MCP server, tất cả tên công cụ cùng xuất hiện trong một request phải duy nhất. Nếu hai callback cùng công bố tên `search`, mô hình không có cách phân biệt callback nào cần được thực thi.
+In Spring AI, the model calls tools by the name advertised in `ToolDefinition`. When an application combines tools from multiple sources—such as `@Tool` methods, `FunctionToolCallback`, custom callbacks, and MCP servers—all tool names appearing together in a single request must be unique. If two callbacks both advertise the name `search`, the model has no way to distinguish which callback should be executed.
 
-Vấn đề không phụ thuộc vào hai callback có cùng lớp Java hay không. Hai callback khác implementation, khác schema hoặc đến từ hai MCP server khác nhau vẫn xung đột nếu `getToolDefinition().name()` trả về cùng một chuỗi. Vì vậy, cần kiểm tra tên hiệu lực sau khi các nguồn đã tạo callback và trước khi đưa tập callback vào `ChatClient` hoặc `ChatModel`.
+The issue does not depend on whether the two callbacks live in the same Java class. Two callbacks with different implementations, different schemas, or from two different MCP servers still conflict if `getToolDefinition().name()` returns the same string. Therefore, you must validate the effective names after all sources have produced callbacks and before passing the callback set into `ChatClient` or `ChatModel`.
 
-## Vì sao trùng tên gây lỗi?
+## Why do duplicate names cause errors?
 
-Tên công cụ là khóa định tuyến khi Spring AI nhận tool call từ mô hình. Mô hình trả về tên cùng JSON arguments; `ToolCallingManager` dùng tên đó để tìm callback tương ứng. Nếu có hai callback cùng tên, việc định tuyến trở nên mơ hồ.
+The tool name is the routing key when Spring AI receives a tool call from the model. The model returns the name along with JSON arguments; `ToolCallingManager` uses that name to locate the matching callback. If two callbacks share the same name, routing becomes ambiguous.
 
-Ví dụ hai nhóm nghiệp vụ cùng khai báo phương thức `search`:
+For example, two business groups both declare a `search` method:
 
 ```java
 class CustomerTools {
-    @Tool(description = "Tìm khách hàng theo tên hoặc email")
+    @Tool(description = "Search customers by name or email")
     public String search(String query) {
-        return "Kết quả khách hàng";
+        return "Customer results";
     }
 }
 
 class ProductTools {
-    @Tool(description = "Tìm sản phẩm theo tên hoặc SKU")
+    @Tool(description = "Search products by name or SKU")
     public String search(String query) {
-        return "Kết quả sản phẩm";
+        return "Product results";
     }
 }
 ```
 
-Nếu không đặt tên rõ ràng, cả hai công cụ có thể cùng dùng tên mặc định `search`. Mô hình không thể chọn một trong hai bằng cách dựa vào kiểu Java hoặc tên class. Nó chỉ gửi tên công cụ mà nó đã nhận trong định nghĩa.
+Without explicit names, both tools may end up using the default name `search`. The model cannot pick one over the other based on Java type or class name. It only sends the tool name it received in the definition.
 
-Đặt tên rõ ràng ngay ở nơi khai báo:
+Assign clear names right at the declaration site:
 
 ```java
 class CustomerTools {
-    @Tool(name = "customers_search", description = "Tìm khách hàng theo tên hoặc email")
+    @Tool(name = "customers_search", description = "Search customers by name or email")
     public String search(String query) {
-        return "Kết quả khách hàng";
+        return "Customer results";
     }
 }
 
 class ProductTools {
-    @Tool(name = "products_search", description = "Tìm sản phẩm theo tên hoặc SKU")
+    @Tool(name = "products_search", description = "Search products by name or SKU")
     public String search(String query) {
-        return "Kết quả sản phẩm";
+        return "Product results";
     }
 }
 ```
 
-Tên mới thể hiện cả miền nghiệp vụ và hành động. Mô hình có thể chọn đúng công cụ, log cũng dễ đọc hơn, và người phát triển dễ tìm nguồn tạo callback.
+The new names express both the business domain and the action. The model can pick the right tool, logs become easier to read, and developers can quickly trace which source created a callback.
 
-## Các nguồn có thể tạo ra tên trùng
+## Sources that can produce duplicate names
 
-Một tập công cụ của request có thể được lắp ghép từ nhiều kiểu khai báo:
+A request's tool set can be assembled from multiple declaration styles:
 
-| Nguồn | Cách tạo tên | Ví dụ xung đột |
+| Source | How the Name Is Determined | Conflict Example |
 | --- | --- | --- |
-| Đối tượng có phương thức `@Tool` | Dùng `name` trong annotation; nếu bỏ qua thì dùng tên phương thức | Hai class đều có method `search`. |
-| `FunctionToolCallback` | Tên truyền vào `FunctionToolCallback.builder(name, function)` | Hai bean function đều đăng ký `lookup`. |
-| Custom `ToolCallback` | Tên trả về từ `getToolDefinition().name()` | Callback nội bộ và callback adapter cùng dùng `getCustomer`. |
-| `ToolCallbackProvider` | Tên trong từng callback mà provider trả về | Hai provider cung cấp callback `search`. |
-| MCP server | Tên tool do MCP server công bố và callback adapter giữ lại | Hai server đều công bố tool `search`. |
+| Object with `@Tool` methods | Uses `name` in the annotation; if omitted, uses the method name | Two classes both have a `search` method. |
+| `FunctionToolCallback` | Name passed to `FunctionToolCallback.builder(name, function)` | Two function beans both register `lookup`. |
+| Custom `ToolCallback` | Name returned by `getToolDefinition().name()` | An internal callback and an adapter callback both use `getCustomer`. |
+| `ToolCallbackProvider` | Name inside each callback returned by the provider | Two providers supply a `search` callback. |
+| MCP server | Tool name advertised by the MCP server and preserved by the adapter callback | Two servers both expose a `search` tool. |
 
-Một lỗi thường gặp là mỗi nhóm được phát triển và kiểm thử riêng nên tên không trùng trong phạm vi cục bộ. Khi ứng dụng ghép các nhóm thành một request, xung đột mới xuất hiện. Hãy xem danh sách công cụ cuối cùng mà request sẽ sử dụng, không chỉ xem từng class riêng lẻ.
+A common mistake is developing and testing each group separately so names do not collide locally. Only when the application composes the groups into a single request does the conflict appear. Always inspect the final tool list the request will use, not just individual classes in isolation.
 
-## Những điểm cần kiểm tra trong Spring AI 1.0.x
+## What to check in Spring AI 1.0.x
 
-Spring AI yêu cầu tên công cụ duy nhất trong toàn bộ tập công cụ cung cấp cho một chat request. `ToolCallingChatOptions` có phương thức `validateToolCallbacks(...)` để kiểm tra một danh sách callback. MCP `SyncMcpToolCallbackProvider` và `AsyncMcpToolCallbackProvider` cũng kiểm tra tên trùng khi tổng hợp công cụ từ các MCP client; provider đồng bộ ném `IllegalStateException` nếu phát hiện tên trùng giữa các server.
+Spring AI requires unique tool names across the entire tool set provided to a chat request. `ToolCallingChatOptions` provides `validateToolCallbacks(...)` to validate a list of callbacks. MCP's `SyncMcpToolCallbackProvider` and `AsyncMcpToolCallbackProvider` also check for duplicate names when aggregating tools from MCP clients; the synchronous provider throws `IllegalStateException` if it detects a duplicate name across servers.
 
-Với `ChatClient` trong Spring AI 1.0.x, công cụ runtime được truyền vào request sẽ thay thế tập công cụ mặc định của builder khi cả hai cùng được cấu hình. Đừng giả định hai tập mặc định và runtime luôn được hợp nhất. Tuy nhiên, một request vẫn có thể có tên trùng khi chính tập runtime được ghép từ nhiều nguồn, hoặc khi ứng dụng tự tổng hợp các callback trước khi đăng ký.
+With `ChatClient` in Spring AI 1.0.x, runtime tools passed to a request replace the builder's default tool set when both are configured. Do not assume the default and runtime sets are always merged. However, a single request can still have duplicate names when the runtime set itself is assembled from multiple sources, or when the application aggregates callbacks manually before registration.
 
-Khi gọi `ChatModel` trực tiếp, ứng dụng thường tự tạo `ToolCallingChatOptions`. Hãy kiểm tra danh sách callback sau khi đã hợp nhất các nguồn và trước khi gửi prompt. Không nên dựa vào việc một provider hoặc model cụ thể có thể phát hiện trùng tên ở thời điểm nào đó; kiểm tra tập callback tại ranh giới đăng ký giúp lỗi được phát hiện sớm và có thông tin nguồn rõ ràng.
+When calling `ChatModel` directly, the application typically builds `ToolCallingChatOptions` itself. Validate the callback list after merging sources and before sending the prompt. Do not rely on a specific provider or model eventually catching duplicate names; validating the callback set at the registration boundary catches errors early with clear source attribution.
 
-## Thu thập callback từ nhiều nguồn
+## Collecting callbacks from multiple sources
 
-Ví dụ dưới đây lấy callback từ hai nhóm `@Tool`, một function callback và một MCP provider. Mỗi nguồn được gắn nhãn để thông báo lỗi có thể chỉ ra nơi tạo callback.
+The example below gathers callbacks from two `@Tool` groups, a function callback, and an MCP provider. Each source is labeled so error messages can pinpoint where a callback originated.
 
 ```java
 import java.util.ArrayList;
@@ -95,13 +95,13 @@ List<ToolSource> sources = List.of(
 );
 ```
 
-`ToolCallbacks.from(...)` chuyển các phương thức `@Tool` thành `ToolCallback`. Function callback có thể được tạo bằng `FunctionToolCallback.builder(...)`. Provider như MCP trả về mảng callback qua `getToolCallbacks()`.
+`ToolCallbacks.from(...)` converts `@Tool` methods into `ToolCallback` instances. Function callbacks can be built with `FunctionToolCallback.builder(...)`. Providers such as MCP return a callback array via `getToolCallbacks()`.
 
-Lưu ý: nếu một `ToolCallbackProvider` tự phát hiện tên trùng trong nội bộ, lời gọi `getToolCallbacks()` có thể ném lỗi trước khi danh sách được chuyển đến bước kiểm tra chung. Với MCP provider, trường hợp này xảy ra khi hai MCP server được tổng hợp và cùng công bố một tên. Phần xử lý MCP ở phía dưới trình bày cách lọc hoặc đổi tên trước khi tổng hợp.
+Note: if a `ToolCallbackProvider` detects duplicate names internally, calling `getToolCallbacks()` may throw an error before the list reaches the shared validation step. For an MCP provider, this happens when two MCP servers are aggregated and both advertise the same name. The MCP section below shows how to filter or rename before aggregating.
 
-## Viết bước kiểm tra trùng tên có thông tin nguồn
+## Writing a duplicate-name check with source details
 
-Có thể tự kiểm tra danh sách callback bằng `getToolDefinition().name()`. Hàm sau vừa phát hiện tên trùng vừa liệt kê nguồn đã đăng ký tên đó:
+You can validate a callback list yourself using `getToolDefinition().name()`. The following helper both detects duplicates and lists the sources that registered that name:
 
 ```java
 static List<ToolCallback> flattenAndValidate(List<ToolSource> sources) {
@@ -125,57 +125,57 @@ static List<ToolCallback> flattenAndValidate(List<ToolSource> sources) {
 
     if (!duplicates.isEmpty()) {
         throw new IllegalStateException(
-                "Trùng tên tool trong tập đăng ký: " + String.join("; ", duplicates));
+                "Duplicate tool names in registration set: " + String.join("; ", duplicates));
     }
 
     return List.copyOf(callbacks);
 }
 ```
 
-Sử dụng kết quả đã kiểm tra để đăng ký công cụ:
+Use the validated result to register tools:
 
 ```java
 List<ToolCallback> callbacks = flattenAndValidate(sources);
 
-// Lớp kiểm tra của Spring AI là một hàng rào bổ sung cho danh sách callback.
+// Spring AI's check serves as an additional guardrail for the callback list.
 ToolCallingChatOptions.validateToolCallbacks(callbacks);
 
 String answer = chatClient.prompt()
-        .user("Tìm khách hàng và kiểm tra sản phẩm liên quan")
+        .user("Find the customer and check related products")
         .toolCallbacks(callbacks.toArray(ToolCallback[]::new))
         .call()
         .content();
 ```
 
-Kiểm tra riêng giúp thông báo lỗi chứa cả tên nguồn, trong khi `ToolCallingChatOptions.validateToolCallbacks(...)` là kiểm tra bổ sung của Spring AI. Nên gọi hàm kiểm tra ở lúc khởi tạo cấu hình hoặc xây dựng tool set, không đợi đến khi người dùng gửi request đầu tiên.
+A custom check puts source names right in the error message, while `ToolCallingChatOptions.validateToolCallbacks(...)` provides Spring AI's additional check. Run the validation function at configuration startup or when constructing the tool set, rather than waiting for the first user request.
 
-## Tách tên theo miền nghiệp vụ
+## Separating names by business domain
 
-Giải pháp đơn giản nhất là đặt tên tường minh và thống nhất quy ước. Một số mẫu thường dùng:
+The simplest solution is explicit naming and consistent conventions. Some common patterns:
 
-| Nhóm nghiệp vụ | Mẫu tên | Ví dụ |
+| Business Group | Naming Pattern | Example |
 | --- | --- | --- |
-| Khách hàng | `customers_<action>` | `customers_search`, `customers_get` |
-| Đơn hàng | `orders_<action>` | `orders_search`, `orders_cancel` |
-| Kho hàng | `inventory_<action>` | `inventory_lookup`, `inventory_reserve` |
-| Thanh toán | `payments_<action>` | `payments_get_status`, `payments_refund` |
-| Tìm kiếm từ MCP server | `<server>_<action>` | `crm_search`, `catalog_search` |
+| Customers | `customers_<action>` | `customers_search`, `customers_get` |
+| Orders | `orders_<action>` | `orders_search`, `orders_cancel` |
+| Inventory | `inventory_<action>` | `inventory_lookup`, `inventory_reserve` |
+| Payments | `payments_<action>` | `payments_get_status`, `payments_refund` |
+| Search from MCP server | `<server>_<action>` | `crm_search`, `catalog_search` |
 
-Với `@Tool`, khai báo `@Tool(name = "orders_get")`. Với function callback, truyền tên có namespace vào builder:
+With `@Tool`, declare `@Tool(name = "orders_get")`. With a function callback, pass the namespaced name to the builder:
 
 ```java
 ToolCallback inventoryLookup = FunctionToolCallback
         .builder("inventory_lookup", inventoryService::lookup)
-        .description("Tra cứu tồn kho theo mã SKU")
+        .description("Look up inventory by SKU")
         .inputType(InventoryRequest.class)
         .build();
 ```
 
-Tên cần ngắn, ổn định và có nghĩa. Không dùng tên class Java làm namespace ngầm vì mô hình chỉ nhìn thấy tên tool công bố; đổi class không nên vô tình đổi contract.
+Names should be short, stable, and meaningful. Do not rely on Java class names as an implicit namespace, because the model only sees the published tool name; refactoring a class should not accidentally change the contract.
 
-## Xử lý xung đột từ nhiều MCP server
+## Handling conflicts from multiple MCP servers
 
-MCP server là nguồn công cụ độc lập. Hai server có thể cùng cung cấp tên phổ biến như `search`, `read_file` hoặc `get_status`. Trong Spring AI 1.0.9, `SyncMcpToolCallbackProvider` có constructor nhận một `BiPredicate<McpSyncClient, McpSchema.Tool>` để lọc tool trong lúc discovery. Có thể chọn một nguồn sở hữu tên bị trùng:
+MCP servers are independent tool sources. Two servers may both expose common names such as `search`, `read_file`, or `get_status`. In Spring AI 1.0.9, `SyncMcpToolCallbackProvider` has a constructor accepting a `BiPredicate<McpSyncClient, McpSchema.Tool>` to filter tools during discovery. You can pick one source to own a colliding name:
 
 ```java
 Set<String> namesOwnedByLocalTools = Set.of("search");
@@ -187,9 +187,9 @@ ToolCallbackProvider mcpProvider = new SyncMcpToolCallbackProvider(
 ToolCallback[] mcpCallbacks = mcpProvider.getToolCallbacks();
 ```
 
-Trong ví dụ, công cụ `search` do local tool đảm nhiệm nên mọi MCP tool cùng tên bị loại khỏi provider. Các tool MCP có tên khác vẫn được giữ lại. Nếu muốn giữ một trong nhiều MCP tool trùng tên, predicate có thể kiểm tra client cụ thể và chỉ nhận tool từ server được chọn.
+In this example, the `search` tool is owned by local tools, so any MCP tool with the same name is excluded from the provider. MCP tools with other names are kept. If you want to keep one of several colliding MCP tools, the predicate can inspect the specific client and accept the tool only from the chosen server.
 
-Nếu cần sử dụng tất cả công cụ trùng tên từ các MCP server, có thể tạo provider riêng cho từng client, lấy callback riêng rồi bọc callback để đổi tên hiển thị trước khi hợp nhất. Wrapper chỉ đổi `ToolDefinition.name()`; lời gọi thực thi vẫn được chuyển đến callback gốc:
+If you need to use all colliding tools across MCP servers, create a separate provider per client, retrieve each client's callbacks, and wrap each callback to rename its advertised name before merging. The wrapper only changes `ToolDefinition.name()`; execution calls still delegate to the original callback:
 
 ```java
 import org.springframework.ai.chat.model.ToolContext;
@@ -234,41 +234,41 @@ final class NamespacedToolCallback implements ToolCallback {
 }
 ```
 
-Ví dụ, callback `search` từ server CRM có thể được công bố thành `crm_search`, còn callback từ server catalog thành `catalog_search`. Không dùng cách đổi tên này để che giấu một xung đột chưa hiểu rõ: hãy kiểm tra hai công cụ có thật sự khác mục đích, schema và quyền truy cập hay không. Nếu chúng thực chất là cùng một chức năng, nên chọn một nguồn duy nhất.
+For example, the `search` callback from the CRM server can be advertised as `crm_search`, while the callback from the catalog server becomes `catalog_search`. Do not use renaming to mask a poorly understood conflict: verify whether the two tools truly have distinct purposes, schemas, and access rights. If they actually serve the same function, pick a single authoritative source.
 
-Lưu ý rằng provider được tạo từ nhiều MCP client có thể tự kiểm tra tên trùng trước khi trả callback. Vì vậy, nếu dùng wrapper để giữ cả hai công cụ, hãy lấy callback từ từng client riêng biệt trước khi đổi tên; không gọi một provider tổng hợp đã thất bại do trùng tên rồi mới mong bọc được kết quả.
+Note that a provider created from multiple MCP clients may itself check for duplicate names before returning callbacks. Therefore, if you use a wrapper to keep both tools, fetch callbacks from each client separately before renaming; do not call a combined provider that already fails on duplicates expecting to wrap its output afterward.
 
-## Phân biệt lỗi nội bộ provider và lỗi khi ghép toàn request
+## Distinguishing provider-internal errors from request-assembly errors
 
-Có hai thời điểm phát hiện xung đột:
+Conflicts surface at two distinct moments:
 
-1. **Trong một provider:** provider tự tổng hợp nhiều nguồn con và phát hiện tên trùng ngay khi `getToolCallbacks()` chạy. Ví dụ `SyncMcpToolCallbackProvider` phát hiện hai MCP server cùng công bố `search` và ném `IllegalStateException`.
-2. **Giữa các provider/nguồn đã tách riêng:** mỗi nguồn tạo callback thành công, nhưng ứng dụng ghép các callback vào một tập chung. Bước kiểm tra `flattenAndValidate(...)` phát hiện tên trùng trước khi gọi model.
+1. **Inside a single provider:** the provider aggregates multiple child sources and detects a duplicate name as soon as `getToolCallbacks()` runs. For example, `SyncMcpToolCallbackProvider` detects two MCP servers both exposing `search` and throws `IllegalStateException`.
+2. **Across separate providers/sources:** each source builds callbacks successfully, but the application merges those callbacks into a shared set. The `flattenAndValidate(...)` check catches the duplicate name before calling the model.
 
-Phân biệt hai trường hợp giúp tìm đúng nơi cần sửa. Nếu lỗi phát sinh trong MCP provider, kiểm tra danh sách MCP client và bộ lọc discovery. Nếu lỗi chỉ xuất hiện sau khi hợp nhất, kiểm tra các nhóm `@Tool`, function callback, custom callback và provider đang cùng được gắn vào request.
+Distinguishing these two cases pinpoints where to fix the issue. If the error originates inside an MCP provider, inspect the MCP client list and discovery filter. If the error only appears after merging, inspect the `@Tool` groups, function callbacks, custom callbacks, and providers being attached together to the request.
 
-## Tránh hiểu nhầm về default tools và runtime tools
+## Avoiding misconceptions about default tools and runtime tools
 
-Trong Spring AI 1.0.x, nếu cấu hình công cụ mặc định trên `ChatClient.Builder` và đồng thời truyền công cụ runtime cho một request, tập runtime thay thế tập mặc định cho request đó. Cơ chế này không có nghĩa mọi nguồn callback trong ứng dụng tự động được nối vào nhau.
+In Spring AI 1.0.x, if you configure default tools on `ChatClient.Builder` and also pass runtime tools for a request, the runtime set replaces the default set for that request. This behavior does not mean every callback source in the application is automatically concatenated together.
 
 ```java
 ChatClient client = ChatClient.builder(chatModel)
         .defaultToolCallbacks(commonTools.toArray(ToolCallback[]::new))
         .build();
 
-// Request này dùng runtimeTools thay cho commonTools theo semantics 1.0.x.
+// This request uses runtimeTools instead of commonTools per 1.0.x semantics.
 String answer = client.prompt()
-        .user("Tra cứu đơn hàng")
+        .user("Look up order")
         .toolCallbacks(runtimeTools.toArray(ToolCallback[]::new))
         .call()
         .content();
 ```
 
-Nếu request cần cả công cụ mặc định và công cụ runtime, hãy chủ động tạo một danh sách cuối cùng gồm tất cả callback cần thiết, kiểm tra tên duy nhất rồi truyền danh sách đó theo đúng cách đăng ký của phiên bản đang dùng. Đừng trông chờ vào việc builder tự ghép hai danh sách.
+If a request needs both default tools and runtime tools, explicitly construct one final list containing all required callbacks, validate name uniqueness, and pass that list using the registration method for your Spring AI version. Do not expect the builder to merge two lists automatically.
 
-## Kiểm thử tên công cụ
+## Testing tool names
 
-Nên kiểm tra tool set như một phần của kiểm thử cấu hình ứng dụng. Một test đơn giản có thể xác nhận tên sau khi hợp nhất:
+Test the tool set as part of application configuration tests. A simple test can assert name uniqueness after merging:
 
 ```java
 @Test
@@ -286,7 +286,7 @@ void toolNamesMustBeUniqueAcrossSources() {
 }
 ```
 
-Ngoài ca thành công, cần có test xác nhận lỗi nêu đúng tên và nguồn xung đột:
+In addition to the happy path, add a test confirming the error names both the colliding tool name and its sources:
 
 ```java
 @Test
@@ -304,32 +304,32 @@ void duplicateToolNamesReportTheirSources() {
 }
 ```
 
-Các tình huống nên kiểm thử:
+Scenarios worth testing:
 
-- Hai `@Tool` class có cùng tên phương thức mặc định.
-- Hai `FunctionToolCallback` được tạo với cùng tên.
-- Custom `ToolCallback` trùng tên với callback sinh từ annotation.
-- Hai `ToolCallbackProvider` cùng trả về một tên.
-- Hai MCP server cùng công bố một tool name.
-- Bộ lọc MCP loại đúng nguồn bị xung đột.
-- Wrapper đổi tên vẫn chuyển `call(...)`, `ToolContext` và `ToolMetadata` đến callback gốc.
-- Danh sách công cụ cuối cùng không trùng tên trước khi gửi request.
+- Two `@Tool` classes with the same default method name.
+- Two `FunctionToolCallback` instances created with the same name.
+- Custom `ToolCallback` colliding with an annotation-derived callback.
+- Two `ToolCallbackProvider` instances both returning the same name.
+- Two MCP servers both exposing the same tool name.
+- MCP filter excluding the right conflicting source.
+- Renaming wrapper still forwarding `call(...)`, `ToolContext`, and `ToolMetadata` to the original callback.
+- Final tool list has no duplicate names before sending the request.
 
-Không chỉ kiểm tra số lượng callback. Hai callback có thể khác object nhưng cùng tên. Hãy lấy tên từ `getToolDefinition().name()` vì đó là tên thực tế mô hình và bộ điều phối sử dụng.
+Do not check only the callback count. Two callbacks can be different objects yet share the same name. Extract names from `getToolDefinition().name()`, since that is the actual name used by the model and orchestrator.
 
-## Quy trình xử lý khi gặp lỗi trùng tên
+## Workflow for resolving duplicate-name errors
 
-1. Lấy tên bị trùng từ thông báo lỗi hoặc duyệt toàn bộ callback trong tool set.
-2. Gắn nhãn nguồn cho từng callback: class `@Tool`, function bean, custom callback hay MCP connection.
-3. Xác định hai công cụ có cùng mục đích hay là hai chức năng độc lập.
-4. Nếu cùng chức năng, chọn một nguồn sở hữu và bỏ nguồn còn lại.
-5. Nếu khác chức năng, đặt tên tường minh theo namespace nghiệp vụ hoặc bọc callback để đổi tên.
-6. Với MCP provider, xử lý xung đột trong bước discovery bằng filter hoặc tách provider theo từng client trước khi đổi tên.
-7. Chạy kiểm tra uniqueness ở startup và unit test để ngăn xung đột quay lại.
+1. Extract the duplicate name from the error message or scan every callback in the tool set.
+2. Label the origin of each callback: `@Tool` class, function bean, custom callback, or MCP connection.
+3. Determine whether the two tools serve the same purpose or are two independent capabilities.
+4. If they perform the same capability, pick one owning source and drop the other.
+5. If they perform different capabilities, assign explicit namespaced names by business domain or wrap callbacks to rename them.
+6. For MCP providers, resolve conflicts during discovery with a filter or split providers per client before renaming.
+7. Run uniqueness checks at startup and in unit tests to prevent regressions.
 
-Tên công cụ duy nhất giúp mô hình chọn đúng hành động và giúp `ToolCallingManager` định tuyến lời gọi chính xác. Khi ứng dụng có nhiều nguồn công cụ, một bước kiểm tra tập callback cuối cùng cùng quy ước namespace rõ ràng sẽ giúp phát hiện xung đột sớm, giải thích được nguồn gốc và tránh thực thi nhầm công cụ.
+Unique tool names allow the model to choose the right action and enable `ToolCallingManager` to route calls accurately. When an application draws from multiple tool sources, validating the final callback set alongside a clear namespacing convention catches conflicts early, explains their origin, and prevents executing the wrong tool.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI 1.0.9 Reference — Tool Calling](https://docs.spring.io/spring-ai/reference/1.0/api/tools.html)
 - [Spring AI 1.0.9 API — ToolCallingChatOptions](https://docs.spring.io/spring-ai/docs/1.0.x/api/org/springframework/ai/model/tool/ToolCallingChatOptions.html)

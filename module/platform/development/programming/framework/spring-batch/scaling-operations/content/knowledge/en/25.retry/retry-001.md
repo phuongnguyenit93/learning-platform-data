@@ -1,60 +1,60 @@
-# Retry lỗi tạm thời trong worker Spring Batch
+# Retrying Transient Errors in a Spring Batch Worker
 
-Khi Spring Batch xử lý hàng triệu bản ghi bằng **multi-threaded step**, **partitioning** hoặc các worker phân tán, lỗi mạng chập chờn, deadlock trong cơ sở dữ liệu và dịch vụ bên ngoài quá tải có thể xuất hiện dù dữ liệu đầu vào hoàn toàn hợp lệ. **Retry** cho phép worker thử lại một thao tác *có khả năng thành công ở lần sau* mà không cần khởi chạy toàn bộ job từ đầu.
+When Spring Batch processes millions of records using a **multi-threaded step**, **partitioning**, or distributed workers, flaky network errors, database deadlocks, and overloaded external services can occur even when the input data is completely valid. **Retry** allows a worker to re-attempt an operation *that is likely to succeed on a subsequent try* without restarting the entire job from the beginning.
 
-Retry hiệu quả cần đồng thời trả lời bốn câu hỏi: **Lỗi nào có thể phục hồi? Thử lại ở phạm vi nào? Thử tối đa bao nhiêu lần và chờ bao lâu? Làm sao để thử lại không tạo ra tác dụng phụ trùng lặp?** Các câu hỏi này đặc biệt quan trọng với `SPRING_BATCH_SCALING_OPERATIONS`, vì nhiều worker cùng retry có thể biến một lỗi tạm thời thành nút thắt hoặc sự cố quá tải toàn hệ thống.
+Effective retry requires answering four questions simultaneously: **Which errors are recoverable? At what scope should retries occur? How many attempts at most, and how long to wait? How do we ensure retries do not produce duplicate side effects?** These questions are especially important for `SPRING_BATCH_SCALING_OPERATIONS`, because multiple workers retrying simultaneously can turn a transient error into a bottleneck or a system-wide overload incident.
 
-## 1. Khi nào một lỗi trong worker đáng retry?
+## 1. When Is a Worker Error Worth Retrying?
 
-Lỗi **tạm thời (transient)** là lỗi có khả năng tự hết khi điều kiện môi trường thay đổi, trong khi đầu vào và logic xử lý vẫn đúng. Retry là quyết định có điều kiện, không phải cách sửa mọi exception.
+A **transient** error is one that is likely to resolve itself when environmental conditions change, while the input and processing logic remain correct. Retry is a conditional decision, not a fix for every exception.
 
-| Tình huống trong worker | Đặc điểm | Hành động thường phù hợp |
+| Situation in Worker | Characteristics | Typically Appropriate Action |
 | --- | --- | --- |
-| Deadlock hoặc lock timeout khi ghi database | Tranh chấp giữa các giao dịch có thể biến mất | Retry có giới hạn, có backoff; kiểm tra thời gian giữ lock |
-| Mất kết nối ngắn, timeout mạng | Có thể phục hồi nhưng **không biết chắc server đã xử lý yêu cầu hay chưa** | Retry nếu thao tác idempotent hoặc có thể kiểm tra kết quả |
-| HTTP `429 Too Many Requests` | Phụ thuộc hạn mức hoặc tải dịch vụ | Tôn trọng `Retry-After` khi có; giảm đồng thời, giới hạn tần suất |
-| HTTP `503 Service Unavailable` | Dịch vụ tạm không sẵn sàng | Backoff, có thể áp dụng circuit breaker ở tầng tích hợp |
-| HTTP `400`, dữ liệu sai schema, lỗi validation | Đầu vào sai và thử lại không đổi dữ liệu | Không retry; xử lý dữ liệu lỗi hoặc fail/skip theo nghiệp vụ |
-| Lỗi lập trình, cấu hình, credential bị từ chối | Lỗi có tính bền vững cho đến khi sửa | Fail nhanh, cảnh báo; không che giấu bằng retry |
-| Không đủ dung lượng lưu trữ, hết quota cố định | Retry liên tục thường không hiệu quả | Fail hoặc dừng chờ can thiệp; không tự tăng tần suất |
+| Deadlock or lock timeout when writing to the database | Contention between transactions may disappear | Bounded retry with backoff; inspect lock hold duration |
+| Brief connection drop, network timeout | Recoverable, but **uncertain whether the server processed the request** | Retry if the operation is idempotent or the result can be verified |
+| HTTP `429 Too Many Requests` | Depends on quota or service load | Honor `Retry-After` when present; reduce concurrency, rate-limit requests |
+| HTTP `503 Service Unavailable` | Service temporarily unavailable | Backoff, optionally apply a circuit breaker at the integration layer |
+| HTTP `400`, malformed schema, validation error | Input is invalid and retrying does not change the data | Do not retry; handle invalid data or fail/skip per business rules |
+| Programming bug, misconfiguration, rejected credentials | Error is persistent until fixed | Fail fast, alert; do not mask with retries |
+| Insufficient storage space, exhausted fixed quota | Continuous retries are generally ineffective | Fail or pause for intervention; do not increase retry frequency |
 
-Không phân loại dựa vào tên exception một cách máy móc: cùng một `SocketTimeoutException` có thể xảy ra **trước** khi yêu cầu đến server hoặc **sau** khi server đã xử lý. Với thao tác ghi ra hệ thống ngoài, phải tính tới kết quả *không xác định* này.
+Do not classify mechanically based on exception names: the same `SocketTimeoutException` can occur **before** the request reaches the server or **after** the server has already processed it. For operations that write to an external system, you must account for this *indeterminate* outcome.
 
-## 2. Retry nằm ở đâu trong mô hình batch scaling?
+## 2. Where Does Retry Live in the Batch Scaling Model?
 
-Với partitioning, **manager step** chia phạm vi công việc; mỗi **worker step** thực hiện chunk hoặc tasklet trong partition của mình. Thông thường, retry lỗi đọc/xử lý/ghi dữ liệu được đặt tại worker, nơi Spring Batch quản lý lỗi và transaction của chunk.
+With partitioning, the **manager step** divides the scope of work; each **worker step** executes chunks or tasklets within its partition. Typically, retrying read/process/write errors is configured on the worker, where Spring Batch manages errors and chunk transactions.
 
 ```mermaid
 flowchart TD
-    M[Manager step] --> P[Partitioner phân chia dữ liệu]
-    P --> H[PartitionHandler phân phối phần việc]
+    M[Manager step] --> P[Partitioner splits data]
+    P --> H[PartitionHandler distributes work]
     H --> W1[Worker partition A]
     H --> W2[Worker partition B]
     W1 --> C[Chunk transaction]
-    C --> R{Lỗi có retry được?}
-    R -- Không --> F[Fail hoặc skip theo policy]
-    R -- Có --> L{Còn lượt thử?}
-    L -- Có --> B[Rollback nếu cần, backoff]
+    C --> R{Is the error retryable?}
+    R -- No --> F[Fail or skip per policy]
+    R -- Yes --> L{Attempts remaining?}
+    L -- Yes --> B[Rollback if needed, backoff]
     B --> C
-    L -- Hết --> F
-    R -- Thành công --> K[Commit chunk]
+    L -- Exhausted --> F
+    R -- Success --> K[Commit chunk]
 ```
 
-Sơ đồ minh họa logic xử lý; chi tiết rollback, re-read và phục hồi state tùy reader, writer, loại exception và giao dịch. Trong chunk-oriented step, Spring Batch có cơ chế **fault tolerance** để quyết định retry/skip. Không nên tự bao quanh toàn bộ `workerStep.execute(...)` bằng một vòng `while` vô hạn, vì cách đó bỏ qua thông tin checkpoint và cơ chế điều phối chuẩn.
+The diagram illustrates the processing logic; details of rollback, re-read, and state recovery depend on the reader, writer, exception type, and transaction. In a chunk-oriented step, Spring Batch provides **fault tolerance** mechanisms to decide retry/skip. You should not wrap the entire `workerStep.execute(...)` in an unbounded `while` loop yourself, as that bypasses checkpoint information and standard orchestration mechanisms.
 
-### Phân biệt ba phạm vi phục hồi
+### Distinguishing Three Recovery Scopes
 
-| Cơ chế | Phạm vi | Khi nào áp dụng? |
+| Mechanism | Scope | When to Apply? |
 | --- | --- | --- |
-| **Retry tại item/chunk** | Một lỗi khi đọc, xử lý hoặc ghi trong chunk của worker; Spring Batch quản lý trạng thái retry | Lỗi transient trong một lần thực thi worker step |
-| **Restart một worker/partition** | Chạy tiếp hoặc chạy lại phần chưa hoàn thành dựa trên `StepExecution` và `ExecutionContext` | Worker thất bại sau khi hết retry hoặc tiến trình bị dừng |
-| **Restart job** | Khởi chạy lại cùng `JobInstance` theo metadata trong `JobRepository` | Job thất bại, cần khôi phục các step/partition chưa hoàn thành |
+| **Retry at item/chunk** | An error while reading, processing, or writing in a worker chunk; Spring Batch manages retry state | Transient error during a single worker step execution |
+| **Restart a worker/partition** | Resume or re-run unfinished work based on `StepExecution` and `ExecutionContext` | Worker fails after exhausting retries or the process is stopped |
+| **Restart job** | Re-launch the same `JobInstance` using metadata in `JobRepository` | Job fails and unfinished steps/partitions need recovery |
 
-**Retry không phải restart:** retry xảy ra trong quá trình worker đang chạy; restart dùng dữ liệu thực thi đã lưu sau khi worker/job lỗi hoặc bị gián đoạn. Retry count thông thường không phải một ngân sách toàn cục kéo dài xuyên qua mọi lần restart; cần thêm cơ chế lưu số lần tổng nếu nghiệp vụ yêu cầu giới hạn như vậy.
+**Retry is not restart:** retry occurs while the worker is still running; restart uses persisted execution metadata after a worker/job fails or is interrupted. A normal retry count is not a global budget spanning across all restarts; you need an additional mechanism to persist the cumulative total if business rules require such a limit.
 
-## 3. Thiết lập retry tại chunk-oriented worker step
+## 3. Configuring Retry on a Chunk-Oriented Worker Step
 
-Ví dụ dưới đây dùng API cấu hình Java của **Spring Batch 5.x**, trong đó worker đọc đơn hàng, xử lý và ghi kết quả. Ta chỉ retry họ lỗi truy cập dữ liệu tạm thời do Spring Data Access cung cấp, với tối đa ba lần thử.
+The example below uses the **Spring Batch 5.x** Java configuration API, where a worker reads orders, processes them, and writes results. We only retry the transient data access exception family provided by Spring Data Access, with a maximum of three attempts.
 
 ```java
 import org.springframework.batch.core.Step;
@@ -78,7 +78,7 @@ public class WorkerRetryConfiguration {
         ExponentialBackOffPolicy policy = new ExponentialBackOffPolicy();
         policy.setInitialInterval(200L); // 200 ms
         policy.setMultiplier(2.0);
-        policy.setMaxInterval(2000L);     // Trần 2 giây
+        policy.setMaxInterval(2000L);     // Cap at 2 seconds
         return policy;
     }
 
@@ -105,61 +105,61 @@ public class WorkerRetryConfiguration {
 }
 ```
 
-`Order` và `ProcessedOrder` là các kiểu dữ liệu ứng dụng; reader/processor/writer được cấu hình thành bean ở phần khác của ứng dụng. Đây là ví dụ xây dựng worker step, không phải toàn bộ cấu hình manager/partitioning. Việc cấu hình `BackOffPolicy` yêu cầu thư viện Spring Retry tương thích với phiên bản Spring Batch đang dùng.
+`Order` and `ProcessedOrder` are application data types; the reader/processor/writer are configured as beans elsewhere in the application. This is an example of building a worker step, not the complete manager/partitioning configuration. Configuring `BackOffPolicy` requires a Spring Retry library compatible with the Spring Batch version in use.
 
-Ý nghĩa cấu hình:
+Configuration breakdown:
 
-- `.faultTolerant()` kích hoạt các chính sách xử lý lỗi cho chunk.
-- `.retry(TransientDataAccessException.class)` cho phép retry lỗi thuộc họ exception này, chẳng hạn những lỗi lock/deadlock mà tầng truy cập dữ liệu chuyển đổi thành exception transient.
-- `.retryLimit(3)` giới hạn **tối đa ba lần thử gồm lần đầu**, tức tối đa hai lần thử lại cho một trường hợp lỗi đủ điều kiện.
-- `.backOffPolicy(...)` giãn khoảng chờ giữa các lần thử; với ví dụ này khoảng chờ tăng dần theo cấp số nhân đến trần 2 giây.
+- `.faultTolerant()` enables fault-handling policies for the chunk.
+- `.retry(TransientDataAccessException.class)` allows retrying exceptions belonging to this family, such as lock/deadlock errors that the data access layer translates into transient exceptions.
+- `.retryLimit(3)` caps attempts at **at most three tries including the initial attempt**, meaning up to two retries for an eligible error instance.
+- `.backOffPolicy(...)` spaces out wait intervals between attempts; in this example, the delay grows exponentially up to a 2-second cap.
 
-Không tự động retry mọi `Exception` hoặc `RuntimeException` trong production. Cách đó có thể làm dữ liệu sai bị lặp lại vô ích, kéo dài thời gian lỗi và gây thêm tải. Nếu cơ sở dữ liệu/driver ném một exception chưa được chuyển đổi sang họ `TransientDataAccessException`, cần kiểm tra exception thực tế và chọn policy tương ứng.
+Do not automatically retry every `Exception` or `RuntimeException` in production. Doing so can pointlessly repeat invalid data, prolong failures, and add load. If the database/driver throws an exception not yet translated into the `TransientDataAccessException` hierarchy, inspect the actual exception and choose the appropriate policy.
 
-### Chuyện gì xảy ra khi writer thất bại?
+### What Happens When the Writer Fails?
 
-Giả sử chunk chứa 100 bản ghi. Writer ghi được một phần rồi gặp deadlock:
+Suppose a chunk contains 100 records. The writer writes part of it and then encounters a deadlock:
 
-1. Transaction của chunk thất bại và **rollback các thay đổi thuộc chính transaction đó**.
-2. Nếu exception được phân loại retryable và còn lượt thử, Spring Batch áp dụng chính sách retry/backoff rồi thử xử lý lại theo ngữ cảnh chunk.
-3. Các thao tác đọc, xử lý hoặc ghi có thể được gọi lại. Đặc biệt, writer có thể thấy lại những item của chunk; không được giả định rằng mỗi item chỉ gọi writer một lần.
-4. Nếu lần thử sau thành công, chunk có thể commit; nếu hết retry, step sẽ fail trừ khi có skip policy phù hợp và còn skip limit.
+1. The chunk's transaction fails and **rolls back the changes belonging to that transaction**.
+2. If the exception is classified as retryable and attempts remain, Spring Batch applies the retry/backoff policy and re-attempts processing in the chunk context.
+3. Read, process, or write operations may be invoked again. In particular, the writer may see items from the chunk again; you must not assume the writer is only called once per item.
+4. If a subsequent attempt succeeds, the chunk can commit; if retries are exhausted, the step fails unless a matching skip policy is configured and skip limit remains.
 
-Nếu writer ghi qua HTTP, gửi email, ghi file ngoài giao dịch hoặc kích hoạt message ở hệ thống khác, rollback transaction cơ sở dữ liệu **không hoàn tác** những tác dụng phụ đó. Vì vậy, retry **phải đi kèm thiết kế idempotency hoặc ranh giới giao dịch rõ ràng**.
+If the writer writes over HTTP, sends emails, writes to a non-transactional file, or emits messages to another system, rolling back the database transaction **does not undo** those side effects. Therefore, retry **must be paired with idempotency design or clear transaction boundaries**.
 
-## 4. Retry, skip và rollback không thể dùng thay thế nhau
+## 4. Retry, Skip, and Rollback Are Not Interchangeable
 
-| Cơ chế | Mục tiêu | Ví dụ |
+| Mechanism | Purpose | Example |
 | --- | --- | --- |
-| Retry | Chờ sự cố có thể phục hồi rồi thử lại | Deadlock, timeout tạm thời |
-| Skip | Bỏ qua một item lỗi được nghiệp vụ cho phép và tiếp tục xử lý | Dòng CSV sai định dạng đã được ghi nhận để đối soát |
-| Rollback | Hủy những thay đổi chưa commit trong transaction | Chunk ghi database lỗi |
-| Restart | Khôi phục job/step sau khi đã thất bại hoặc dừng | Partition A hoàn tất, partition B lỗi |
+| Retry | Wait for a recoverable incident and try again | Deadlock, temporary timeout |
+| Skip | Bypass a business-permitted faulty item and continue processing | Malformed CSV row logged for reconciliation |
+| Rollback | Discard uncommitted changes in a transaction | Chunk database write failure |
+| Restart | Recover a job/step after it has failed or stopped | Partition A completed, partition B failed |
 
-Thứ tự xử lý phụ thuộc loại lỗi và cấu hình của Spring Batch, nhưng một ý cốt lõi là: **lỗi dữ liệu cố định không nên retry nhiều lần, lỗi hạ tầng transient không nên skip âm thầm**, và rollback cần được xác định bởi transaction boundary thật. Ví dụ, nếu nghiệp vụ cho phép bỏ qua dòng đầu vào sai:
+The exact order of handling depends on the error type and Spring Batch configuration, but a core principle is: **permanent data errors should not be retried multiple times, transient infrastructure errors should not be silently skipped**, and rollback should be defined by real transaction boundaries. For example, if business rules allow skipping invalid input rows:
 
 ```java
-// Đoạn bổ sung trong chuỗi cấu hình faultTolerant() của worker step:
+// Additional snippet in the worker step's faultTolerant() configuration chain:
 .skip(org.springframework.batch.item.validator.ValidationException.class)
 .skipLimit(10)
 ```
 
-Không dùng `skipLimit` làm ngưỡng bỏ qua deadlock hàng loạt. Nếu database đang lỗi, tiếp tục bỏ qua các item có thể làm đầu ra thiếu dữ liệu mà job vẫn có vẻ hoàn thành. Cũng không mặc định `noRollback(...)` cho exception ghi dữ liệu để giữ giao dịch đang lỗi; tùy transaction manager, có những exception khiến giao dịch bắt buộc phải rollback.
+Do not use `skipLimit` as a threshold to skip mass deadlocks. If the database is failing, continuing to skip items can produce incomplete output while the job still appears to complete. Nor should you default to `noRollback(...)` on data write exceptions to preserve a failing transaction; depending on the transaction manager, certain exceptions force the transaction to roll back.
 
-## 5. Trách nhiệm của worker khi xử lý retry
+## 5. Worker Responsibilities When Handling Retries
 
-### 5.1. Thiết kế thao tác ghi có tính idempotent
+### 5.1. Designing Idempotent Write Operations
 
-Một writer **idempotent** tạo cùng trạng thái kết quả khi nhận lại một yêu cầu đã áp dụng thành công. Đây là nguyên tắc quan trọng vì hệ thống có thể không biết lần gọi trước đã commit ở đích hay chưa.
+An **idempotent** writer produces the same resulting state when receiving a request that was already successfully applied. This is a critical principle because the system may not know whether the previous call committed at the destination.
 
-Các cách triển khai thường gặp:
+Common implementation approaches:
 
-- Dùng unique key cho bản ghi đầu ra và cơ chế `UPSERT`/`MERGE` phù hợp với hệ quản trị dữ liệu, ví dụ khóa nghiệp vụ `(order_id, processing_version)`.
-- Gửi **idempotency key** ổn định theo dữ liệu nghiệp vụ tới API bên ngoài nếu API hỗ trợ; key không thay đổi giữa các lần retry.
-- Với message/event, dùng outbox, deduplication hoặc thiết kế consumer idempotent khi yêu cầu.
-- Tránh `balance = balance + amount` trên cùng giao dịch có thể được gửi lại nếu không có mã giao dịch duy nhất để chống áp dụng hai lần.
+- Use a unique key on output records and an `UPSERT`/`MERGE` mechanism appropriate for the database engine, such as a business key `(order_id, processing_version)`.
+- Send a stable **idempotency key** derived from business data to external APIs if the API supports it; the key must not change between retries.
+- For messages/events, use an outbox, deduplication, or design an idempotent consumer when required.
+- Avoid `balance = balance + amount` on the same transaction that may be resent unless there is a unique transaction ID to prevent double application.
 
-Ví dụ minh họa PostgreSQL:
+PostgreSQL illustration example:
 
 ```sql
 INSERT INTO order_summary (order_id, total_amount)
@@ -168,18 +168,18 @@ ON CONFLICT (order_id)
 DO UPDATE SET total_amount = EXCLUDED.total_amount;
 ```
 
-Câu lệnh trên phù hợp khi kết quả cần lưu chính là giá trị cuối cùng cho từng `order_id`. Nó không tự bảo vệ tất cả tác dụng phụ khác (chẳng hạn phát thông báo hoặc thay đổi số dư). Với nghiệp vụ tạo lịch sử bất biến, cần thiết kế khóa nghiệp vụ và quy tắc ghi tương ứng.
+The statement above is suitable when the stored result is simply the final value for each `order_id`. It does not automatically protect all other side effects (such as sending notifications or mutating balances). For workflows creating immutable history records, design the business key and write rules accordingly.
 
-### 5.2. Không chia sẻ trạng thái mutable giữa các worker
+### 5.2. Do Not Share Mutable State Across Workers
 
-Trong **multi-threaded step** hoặc **local partitioning**, các worker có thể cùng chạy trong một JVM. Reader lưu con trỏ, writer chứa buffer, bộ đếm retry tự viết hoặc client có state không được chia sẻ tùy tiện giữa nhiều thread.
+In a **multi-threaded step** or **local partitioning**, workers may run together in a single JVM. A reader holding a cursor, a writer holding a buffer, custom retry counters, or stateful clients must not be arbitrarily shared across multiple threads.
 
-- Dùng `@StepScope` khi reader/writer cần nhận tham số riêng từ `stepExecutionContext` của từng partition.
-- Giữ các bean singleton không có trạng thái mutable hoặc bảo đảm thread safety được kiểm chứng.
-- Không lưu số lần retry trong biến `static` hay biến chung của worker để suy ra trạng thái từng item; dùng cơ chế retry policy/context được hỗ trợ.
-- Trong remote partitioning, mỗi worker có vòng đời tiến trình riêng; thông tin partition và checkpoint cần nằm ở nơi có thể khôi phục, không dựa vào RAM của manager.
+- Use `@StepScope` when a reader/writer needs to receive its own parameters from each partition's `stepExecutionContext`.
+- Keep singleton beans free of mutable state or ensure verified thread safety.
+- Do not store retry counts in a `static` variable or a shared worker variable to infer per-item state; use supported retry policy/context mechanisms.
+- In remote partitioning, each worker has its own process lifecycle; partition info and checkpoints must reside in recoverable storage, not in the manager's RAM.
 
-Ví dụ một worker nhận phạm vi dữ liệu đã do `Partitioner` tạo:
+Example of a worker receiving a data range generated by a `Partitioner`:
 
 ```java
 @Bean
@@ -187,92 +187,92 @@ Ví dụ một worker nhận phạm vi dữ liệu đã do `Partitioner` tạo:
 public ItemReader<Order> orderReader(
         @Value("#{stepExecutionContext['fromId']}") Long fromId,
         @Value("#{stepExecutionContext['toId']}") Long toId) {
-    // Tạo reader riêng đọc miền [fromId, toId].
-    // Cấu hình truy vấn, resource và cơ chế checkpoint tại đây.
+    // Create a dedicated reader for range [fromId, toId].
+    // Configure query, resources, and checkpoint mechanism here.
     return createOrderReader(fromId, toId);
 }
 ```
 
-Đây là đoạn minh họa sử dụng `@StepScope`; `createOrderReader(...)` là hàm ứng dụng cần tự hiện thực. Nó cho thấy retry và partitioning phối hợp qua `ExecutionContext`, không biến `Partitioner` thành nơi thực hiện retry.
+This snippet illustrates using `@StepScope`; `createOrderReader(...)` is an application method you must implement yourself. It shows how retry and partitioning coordinate via `ExecutionContext`, without turning the `Partitioner` into the place that executes retries.
 
-### 5.3. Phối hợp timeout, backoff và giới hạn tài nguyên
+### 5.3. Coordinating Timeouts, Backoff, and Resource Limits
 
-Nếu 20 worker cùng gọi một API và cùng nhận HTTP 503, retry ngay lập tức có thể tạo **retry storm**: các request lỗi quay trở lại cùng lúc, làm dịch vụ tiếp tục nghẽn.
+If 20 workers call an API simultaneously and all receive HTTP 503, immediate retries can trigger a **retry storm**: failed requests return all at once, keeping the service congested.
 
-Các biện pháp phòng ngừa:
+Preventive measures:
 
-1. Giới hạn `retryLimit`; đặt `connect timeout` và `read timeout` phù hợp ở HTTP/JDBC client để một lần thử không treo vô hạn.
-2. Dùng **exponential backoff** và cân nhắc **jitter** (dao động ngẫu nhiên trong thời gian chờ) để các worker không cùng thức dậy và gửi request đồng loạt. `ExponentialBackOffPolicy` trong ví dụ chỉ cấu hình tăng thời gian; nếu cần jitter, chọn chính sách triển khai hỗ trợ hoặc tự xây chính sách phù hợp.
-3. Tôn trọng `Retry-After` nếu dịch vụ cung cấp; cần viết tầng tích hợp/policy đọc header và điều chỉnh thời gian chờ thay vì giả định cấu hình exponential cố định tự làm việc này.
-4. Giảm concurrency ở `PartitionHandler`/`TaskExecutor` hoặc bộ điều phối worker từ xa khi database/API đã bão hòa; số partition có thể lớn hơn số worker hoạt động đồng thời.
-5. Kiểm tra giới hạn JDBC connection pool, DB locks, thread pool, HTTP connection pool, queue capacity và rate limit chung của toàn bộ hệ thống.
+1. Cap `retryLimit`; set appropriate `connect timeout` and `read timeout` on HTTP/JDBC clients so a single attempt does not hang indefinitely.
+2. Use **exponential backoff** and consider **jitter** (random variation in wait time) so workers do not wake up and send requests simultaneously. `ExponentialBackOffPolicy` in the example only configures increasing intervals; if jitter is needed, choose an implementation policy that supports it or build a suitable policy.
+3. Honor `Retry-After` if provided by the service; write an integration layer/policy that reads the header and adjusts wait times rather than assuming a fixed exponential configuration handles this automatically.
+4. Reduce concurrency at the `PartitionHandler`/`TaskExecutor` or remote worker coordinator when the database/API is saturated; the number of partitions can exceed the number of concurrently active workers.
+5. Check limits of the JDBC connection pool, DB locks, thread pool, HTTP connection pool, queue capacity, and overall system-wide rate limits.
 
-Ví dụ, 8 worker có tối đa 3 lần thử một request có thể tạo tới 24 lượt gọi từ nhóm công việc đó trong trường hợp mọi lượt đều bị lỗi. Tổng số không tăng vô hạn, nhưng nếu hàng trăm chunk cùng lỗi tại thời điểm gần nhau, số request dồn vào dịch vụ vẫn rất lớn. Giảm concurrency và phân tán lịch retry thường quan trọng hơn tăng `retryLimit`.
+For example, 8 workers with up to 3 attempts per request can generate up to 24 calls from that group of work if every attempt fails. The total does not grow unboundedly, but if hundreds of chunks fail around the same time, the burst of requests hitting the service is still massive. Reducing concurrency and spreading out retry schedules is often more important than increasing `retryLimit`.
 
-## 6. Retry và restart khi có nhiều partition
+## 6. Retry and Restart with Multiple Partitions
 
-Giả sử job có ba partition:
+Suppose a job has three partitions:
 
 ```text
 partition-000 [1..1000]     COMPLETED
-partition-001 [1001..2000]  FAILED sau khi hết retry
+partition-001 [1001..2000]  FAILED after exhausting retries
 partition-002 [2001..3000]  COMPLETED
 ```
 
-Khi restart **cùng `JobInstance`**, Spring Batch dùng trạng thái các `StepExecution` trong `JobRepository` để quyết định partition nào cần xử lý lại theo chính sách restart. Các partition hoàn thành thường không cần chạy lại; partition thất bại có thể được thực hiện lại từ checkpoint phù hợp. Tuy nhiên, kết quả cụ thể phụ thuộc cấu hình step, tính ổn định của tên partition và state của reader/writer.
+When restarting **the same `JobInstance`**, Spring Batch uses the status of `StepExecution` records in `JobRepository` to decide which partitions need re-processing according to the restart policy. Completed partitions usually do not need to run again; the failed partition can be re-executed from an appropriate checkpoint. However, exact behavior depends on step configuration, stability of partition names, and reader/writer state.
 
-Những điều kiện cần bảo đảm:
+Conditions to guarantee:
 
-- **Ranh giới partition giữ nguyên:** cùng tên và cùng phạm vi dữ liệu qua restart; nếu dữ liệu gốc thay đổi, phải có snapshot hoặc cơ chế xác định tập bản ghi cần xử lý.
-- **Metadata bền vững:** `JobRepository` lưu trạng thái; `ExecutionContext` chỉ chứa thông tin cần thiết có thể tuần tự hóa. Một cache trong JVM không thay thế checkpoint bền vững.
-- **Dữ liệu đầu ra chống trùng:** một chunk có thể được gọi lại sau rollback, restart hoặc khi kết quả gọi từ xa không rõ ràng. Dùng khóa idempotent và đối soát trạng thái đích.
-- **Remote worker có thể mất liên lạc:** manager có thể không phân biệt worker đã hoàn thành ghi hay đã mất trước khi thông báo kết quả; giao thức phân phối và thao tác ghi phải chịu được khả năng giao lại công việc.
-- **Retry và restart có ngân sách khác nhau:** nếu yêu cầu tối đa năm lần gọi API qua mọi lần chạy, phải lưu ngân sách ở tầng nghiệp vụ thay vì chỉ dùng `.retryLimit(5)`.
+- **Stable partition boundaries:** identical names and identical data ranges across restarts; if source data changes, use a snapshot or a mechanism to identify the target record set.
+- **Persistent metadata:** `JobRepository` stores execution state; `ExecutionContext` should only hold necessary serializable information. An in-JVM cache cannot replace a persistent checkpoint.
+- **Duplicate-resistant output:** a chunk may be invoked again after rollback, restart, or when a remote call outcome is ambiguous. Use idempotent keys and destination state reconciliation.
+- **Remote workers can lose connectivity:** the manager might not distinguish whether a worker finished writing or died before reporting results; the distribution protocol and write operations must tolerate re-dispatching work.
+- **Retry and restart have separate budgets:** if business rules require at most five API calls across all runs, persist that budget at the business layer rather than relying solely on `.retryLimit(5)`.
 
-Với remote partitioning hoặc remote chunking, lỗi có thể nằm ở **đường truyền thông điệp** chứ không nằm ở item processor/writer. Retry tại messaging middleware có thể giao message lại độc lập với retry tại chunk của Spring Batch; cần xem chính sách ack, redelivery và idempotency của hệ thống truyền tin. Không cộng dồn retry không kiểm soát ở mọi tầng.
+With remote partitioning or remote chunking, errors can occur in the **messaging transport** rather than in the item processor/writer. Retries in messaging middleware can redeliver messages independently of Spring Batch chunk retries; examine the messaging system's ack, redelivery, and idempotency policies. Do not stack uncontrolled retries across every layer.
 
-## 7. Quan sát và đo tác động của retry
+## 7. Observing and Measuring Retry Impact
 
-Để biết retry cứu được job hay đang che giấu nút thắt, theo dõi ít nhất:
+To tell whether retry is saving the job or masking a bottleneck, monitor at least:
 
-| Tín hiệu | Cách diễn giải |
+| Signal | Interpretation |
 | --- | --- |
-| `retry attempts` theo exception và worker | Lỗi xảy ra ở đâu, có tăng đồng loạt không |
-| `successful after retry` | Retry thực sự cứu được bao nhiêu thao tác |
-| `retry exhausted` | Số thao tác hết lượt và làm step fail |
-| `backoff time` tổng và trung bình | Thời gian chờ chiếm bao nhiêu thời gian job |
-| `chunk commit/rollback counts` | Tỷ lệ giao dịch lỗi và chi phí thử lại |
-| Throughput, p95/p99 latency từng partition | Partition bị chậm do tải, tranh chấp hoặc dữ liệu lệch |
-| Connection pool wait, DB deadlocks, HTTP 429/503 | Nút thắt thực ở hệ thống bên ngoài |
+| `retry attempts` by exception and worker | Where errors happen, whether they spike simultaneously |
+| `successful after retry` | How many operations retry actually rescued |
+| `retry exhausted` | Number of operations that ran out of attempts and failed the step |
+| Total and average `backoff time` | How much of job duration is spent waiting |
+| `chunk commit/rollback counts` | Transaction failure rate and retry overhead |
+| Throughput, p95/p99 latency per partition | Partitions slowed by load, contention, or data skew |
+| Connection pool wait, DB deadlocks, HTTP 429/503 | Actual bottlenecks in external systems |
 
-Spring Batch có `StepExecution` và `JobRepository` để xem trạng thái step, các bộ đếm tổng như `commitCount`/`rollbackCount`, đọc/ghi và skip. **Bộ đếm retry attempts chi tiết theo nguyên nhân không tự xuất hiện đầy đủ chỉ từ các bộ đếm này**; có thể bổ sung `RetryListener`, log có cấu trúc hoặc metric ở tầng client để đo phù hợp.
+Spring Batch provides `StepExecution` and `JobRepository` to inspect step status and aggregate counters like `commitCount`/`rollbackCount`, reads/writes, and skips. **Detailed retry attempt counters by root cause do not automatically appear in full from these counters alone**; you can add a `RetryListener`, structured logging, or client-layer metrics for proper measurement.
 
-Gắn thông tin `jobExecutionId`, `stepExecutionId`, tên partition, ID bản ghi/khóa nghiệp vụ (đã xử lý dữ liệu nhạy cảm), loại exception, lần thử và thời gian backoff vào log. Với remote worker, bổ sung correlation ID để lần theo cùng một đơn vị công việc giữa manager, message broker và worker.
+Attach `jobExecutionId`, `stepExecutionId`, partition name, record ID/business key (with sensitive data masked), exception type, attempt number, and backoff duration to logs. For remote workers, include a correlation ID to trace the same unit of work across the manager, message broker, and worker.
 
-## 8. Kịch bản kiểm thử thực tế
+## 8. Practical Testing Scenarios
 
-Không nên chỉ kiểm tra rằng `.retryLimit(3)` tồn tại trong cấu hình. Các bài kiểm thử có ý nghĩa gồm:
+Do not merely assert that `.retryLimit(3)` exists in configuration. Meaningful tests include:
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 | --- | --- |
-| Writer lỗi transient lần đầu, thành công lần thứ hai | Worker hoàn thành; số lần thử đúng giới hạn; dữ liệu ghi đúng một lần về mặt kết quả |
-| Writer lỗi transient liên tục hơn giới hạn | Worker/step thất bại rõ ràng; không có commit một phần ngoài ý muốn |
-| Item có dữ liệu validation sai | Không retry vô ích; fail hoặc skip theo đúng policy đã định |
-| Worker chết sau khi hệ thống ngoài đã nhận request nhưng trước khi ack | Khi chạy lại, idempotency key ngăn tác dụng phụ nhân đôi |
-| Nhiều worker cùng gặp 429/503 | Giới hạn request và backoff hoạt động; không làm connection pool hoặc downstream bão hòa |
-| Partition thứ hai fail, hai partition còn lại completed | Restart đúng `JobInstance` xử lý phần cần thiết; kết quả cuối không thiếu/trùng |
+| Writer throws transient error on first attempt, succeeds on second | Worker completes; attempt count matches limit; data is written effectively once |
+| Writer throws transient error continuously past limit | Worker/step fails cleanly; no unintended partial commits |
+| Item has invalid validation data | No pointless retries; fails or skips according to defined policy |
+| Worker crashes after external system received request but before ack | On re-run, idempotency key prevents duplicate side effects |
+| Multiple workers hit 429/503 simultaneously | Request throttling and backoff engage; connection pool or downstream does not saturate |
+| Second partition fails, other two partitions completed | Restarting the same `JobInstance` processes only what is needed; final output has no gaps or duplicates |
 
-Khi thử lỗi database, bảo đảm thao tác thử thuộc cùng transaction để quan sát rollback chính xác. Với API ngoài giao dịch, chủ động mô phỏng timeout **sau khi** server đã xử lý thành công để kiểm tra idempotency; đây là trường hợp dễ bị bỏ sót khi chỉ giả lập lỗi trước khi gửi request.
+When testing database errors, ensure the simulated failure occurs within the same transaction so rollback is accurately observed. For non-transactional APIs, proactively simulate timeouts **after** the server has successfully processed the request to test idempotency; this case is easily missed when only mocking failures before sending the request.
 
-## 9. Quy tắc quyết định nhanh
+## 9. Quick Decision Checklist
 
-Trước khi bật retry cho một worker, có thể tự hỏi theo thứ tự:
+Before enabling retry on a worker, ask in order:
 
-1. **Tạm thời hay vĩnh viễn?** Nếu lỗi không tự phục hồi, fail hoặc skip theo nghiệp vụ.
-2. **Thử lại có an toàn không?** Nếu thao tác có side effect, thiết kế idempotency/transaction trước.
-3. **Thử lại ở lớp nào?** Với item/chunk, dùng fault tolerance của worker step; với message/API, phối hợp chính sách của client/middleware để tránh retry nhiều tầng.
-4. **Giới hạn và thời gian chờ?** Chọn số lần thử, timeout, exponential backoff và jitter theo SLA và khả năng chịu tải.
-5. **Khi hết lượt thử thì sao?** Cho step thất bại đúng nghĩa hoặc xử lý lỗi nghiệp vụ rõ ràng; bảo đảm khả năng restart và đối soát.
-6. **Làm sao biết retry hiệu quả?** Đo lỗi, rollback, thời gian chờ, throughput và tình trạng hệ thống đích khi tăng số worker.
+1. **Transient or permanent?** If the error cannot self-recover, fail or skip per business rules.
+2. **Is retrying safe?** If the operation has side effects, design idempotency/transactions first.
+3. **At which layer to retry?** For items/chunks, use worker step fault tolerance; for messages/APIs, coordinate client/middleware policies to avoid multi-layer retry amplification.
+4. **Limits and wait times?** Choose attempt counts, timeouts, exponential backoff, and jitter based on SLAs and capacity.
+5. **What happens when attempts are exhausted?** Let the step fail cleanly or handle the business error explicitly; ensure restartability and reconciliation.
+6. **How do we know retry is working?** Measure errors, rollbacks, wait times, throughput, and downstream health as worker count scales.
 
-> **Ghi nhớ:** Trong Spring Batch scaling, retry là một cơ chế **phục hồi có giới hạn tại worker**, không phải giải pháp chung cho mọi lỗi. Hệ thống vận hành an toàn khi retry đúng loại lỗi, backoff hợp lý, giới hạn concurrency, ghi idempotent và khôi phục được từng partition qua `JobRepository`.
+> **Remember:** In Spring Batch scaling, retry is a **bounded recovery mechanism at the worker**, not a universal fix for every error. A system operates safely when retrying the right exception types, backing off sensibly, bounding concurrency, writing idempotently, and recovering per partition via `JobRepository`.

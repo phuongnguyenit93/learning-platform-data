@@ -1,35 +1,35 @@
-# MessageConversionException, sai content type hoặc kiểu JSON
+# MessageConversionException, Wrong Content Type, or JSON Shape
 
-Một producer gửi sự kiện `OrderCreated` qua `RabbitTemplate`. Trên RabbitMQ Management UI, message đã nằm trong queue và `@RabbitListener` đã được đăng ký. Nhưng consumer không chạy vào dòng đầu tiên của handler, log liên tục hiển thị `MessageConversionException`, và message bị reject, redeliver hoặc chuyển vào dead-letter queue (DLQ).
+A producer sends an `OrderCreated` event via `RabbitTemplate`. In the RabbitMQ Management UI, the message is sitting in the queue and `@RabbitListener` is registered. Yet the consumer never enters the first line of its handler, logs repeatedly print `MessageConversionException`, and the message is rejected, redelivered, or routed to a dead-letter queue (DLQ).
 
-Đây thường **không phải lỗi định tuyến exchange–binding–queue**. Message đã tới nơi; thất bại xảy ra khi Spring AMQP **diễn giải bytes thành kiểu Java mà listener mong đợi**. Nguyên nhân có thể là `contentType` không phù hợp, JSON bị serialize hai lần thành một chuỗi, body không phải JSON, type metadata `__TypeId__` trỏ đến class sai, DTO đổi cấu trúc, hoặc cấu hình converter không thống nhất giữa producer và consumer.
+This is usually **not an exchange–binding–queue routing failure**. The message arrived at its destination; failure occurs when Spring AMQP **interprets raw bytes into the Java type expected by the listener**. Causes include an incompatible `contentType`, JSON double-serialized as a string, non-JSON bytes, `__TypeId__` metadata pointing to the wrong class, DTO structure drift, or mismatched converter configurations between producer and consumer.
 
-Bài thuộc chương **Chẩn đoán sự cố** của module **SPRING_AMQP**. Mục tiêu là có quy trình xác minh từ **raw AMQP message → content type/encoding → message converter → listener argument → nghiệp vụ**, đồng thời bảo vệ độ tin cậy bằng publisher confirms, ACK đúng thời điểm, retry có giới hạn, DLQ và idempotency.
+This article belongs to the **Troubleshooting** chapter of the **SPRING_AMQP** module. Its goal is a verification workflow from **raw AMQP message -> content type/encoding -> message converter -> listener argument -> business logic**, while protecting reliability with publisher confirms, timely ACKs, bounded retries, DLQs, and idempotency.
 
-> **Phạm vi phiên bản:** Ví dụ Java dùng phong cách Spring Boot 3.x / Spring AMQP 3.x với `Jackson2JsonMessageConverter`. Tên class và API JSON converter có thể đổi khi nâng lên dòng Spring AMQP/Jackson mới hơn. Luôn đối chiếu dependency thực tế; các nguyên tắc về bytes, metadata, type inference và lỗi trước listener vẫn giữ giá trị.
+> **Version scope:** Java examples follow the Spring Boot 3.x / Spring AMQP 3.x style using `Jackson2JsonMessageConverter`. JSON converter class names and APIs may change in newer Spring AMQP/Jackson releases. Always check your actual dependencies; the principles around raw bytes, metadata, type inference, and pre-listener errors remain the same.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt lỗi **publish/routing**, **AMQP message conversion**, **method argument conversion**, **validation** và **business handler**.
-2. Kiểm tra `contentType`, `contentEncoding`, body bytes, charset, compression và type headers trước khi kết luận lỗi nằm ở DTO.
-3. Giải thích sự khác biệt giữa `SimpleMessageConverter`, JSON converter dùng Jackson và cấu hình message converter cho `RabbitTemplate`/listener container.
-4. Nhận diện trường hợp JSON hợp lệ nhưng **sai hình dạng**: JSON string thay vì object, array thay vì object, class/field không tương thích.
-5. Hiểu `__TypeId__`, inferred listener argument type và quyền ưu tiên type mapping; tránh phụ thuộc tên Java class xuyên dịch vụ.
-6. Xử lý `MessageConversionException` ném ra **trước khi phương thức `@RabbitListener` chạy**.
-7. Phân loại lỗi không thể phục hồi để reject/DLQ; không retry vô hạn hoặc requeue khiến poison message chiếm queue.
-8. Thiết kế bài kiểm thử, metric, log an toàn và runbook chẩn đoán sự cố chuyển đổi payload.
+1. Distinguish errors in **publish/routing**, **AMQP message conversion**, **method argument conversion**, **validation**, and **business handlers**.
+2. Inspect `contentType`, `contentEncoding`, body bytes, charset, compression, and type headers before blaming the DTO.
+3. Explain the difference between `SimpleMessageConverter`, Jackson JSON converters, and converter wiring on `RabbitTemplate`/listener containers.
+4. Spot valid JSON with the **wrong shape**: JSON string instead of object, array instead of object, or incompatible classes/fields.
+5. Understand `__TypeId__`, inferred listener argument types, and type-mapping precedence; avoid coupling across services via Java class names.
+6. Handle `MessageConversionException` thrown **before the `@RabbitListener` method executes**.
+7. Classify unrecoverable errors for reject/DLQ; avoid infinite retries or requeues that let poison messages clog queues.
+8. Design tests, metrics, safe logs, and a diagnostic runbook for payload conversion failures.
 
-## 2. Đường đi của message và nơi conversion có thể thất bại
+## 2. Message Path and Where Conversion Can Fail
 
-Một message RabbitMQ AMQP 0-9-1 về cơ bản gồm:
+A RabbitMQ AMQP 0-9-1 message fundamentally consists of:
 
-- **Body**: dãy bytes.
-- **Properties**: `contentType`, `contentEncoding`, `messageId`, `correlationId`, delivery mode, headers, timestamp và các thông tin khác.
-- **Routing context**: message được publish vào exchange với routing key, sau đó broker chuyển vào queue theo binding.
+- **Body**: a sequence of bytes.
+- **Properties**: `contentType`, `contentEncoding`, `messageId`, `correlationId`, delivery mode, headers, timestamp, and other metadata.
+- **Routing context**: published to an exchange with a routing key, then routed into queues via bindings.
 
-Broker **không cần hiểu JSON schema của nghiệp vụ** mới đưa message vào queue. Nó định tuyến chủ yếu theo exchange/routing key/binding và các tính năng/policy liên quan.
+The broker **does not need to understand business JSON schemas** to enqueue a message. It routes primarily on exchange/routing key/bindings and related policies.
 
 ~~~mermaid
 flowchart LR
@@ -37,34 +37,34 @@ flowchart LR
     E -->|"Binding"| Q["Queue"]
     Q --> D["AMQP delivery"]
     D --> MC{"MessageConverter"}
-    MC -->|"DTO hợp lệ"| LA["Listener argument"]
+    MC -->|"Valid DTO"| LA["Listener argument"]
     LA --> SV["Business service"]
-    MC -->|"Sai bytes/contentType/type"| ER["Conversion exception"]
+    MC -->|"Wrong bytes/contentType/type"| ER["Conversion exception"]
     ER --> EH["Container error handling"]
     EH --> DLQ["Reject / DLX / DLQ"]
 ~~~
 
-### 2.1. Tầng chuyển đổi 1: đối tượng Java thành AMQP message
+### 2.1. Conversion Layer 1: Java Object to AMQP Message
 
-Producer gọi:
+Producer calls:
 
 ~~~java
 rabbitTemplate.convertAndSend(
         "orders.exchange", "orders.created", event);
 ~~~
 
-`RabbitTemplate` sử dụng **message converter đang được cấu hình trên template** để tạo bytes và properties. Converter gửi JSON thường cho body dạng `{"eventId":"..."}` và property `contentType=application/json`. Một converter khác có thể gửi String dưới dạng text, hoặc byte[] dưới dạng `application/octet-stream`.
+`RabbitTemplate` uses **the message converter configured on that template** to produce bytes and properties. A JSON converter normally produces a body like `{"eventId":"..."}` and `contentType=application/json`. Another converter may send a `String` as plain text or `byte[]` as `application/octet-stream`.
 
-Nếu producer gọi:
+If the producer calls:
 
 ~~~java
 rabbitTemplate.send(
         "orders.exchange", "orders.created", rawAmqpMessage);
 ~~~
 
-thì message đã chứa body/properties sẵn; không nên giả định template sẽ tự chuyển đổi lại nội dung như `convertAndSend()`.
+the message already carries its own body and properties; do not assume the template re-converts its content the way `convertAndSend()` does.
 
-### 2.2. Tầng chuyển đổi 2: AMQP bytes thành Java argument
+### 2.2. Conversion Layer 2: AMQP Bytes to Java Argument
 
 Consumer:
 
@@ -75,49 +75,49 @@ public void handle(OrderCreated event) {
 }
 ~~~
 
-Trước khi `handle()` thực sự được gọi, listener adapter/converter phải diễn giải message thành `OrderCreated`. Có hai mức cần phân biệt:
+Before `handle()` can be invoked, the listener adapter/converter must turn the message into `OrderCreated`. Two levels must be distinguished:
 
-1. **AMQP message conversion:** từ `org.springframework.amqp.core.Message` (bytes/properties) sang Java payload bằng message converter (ví dụ Jackson).
-2. **Method argument conversion:** payload được gắn vào tham số phương thức, có thể đi qua argument resolver/conversion service và validation.
+1. **AMQP message conversion:** from `org.springframework.amqp.core.Message` (bytes/properties) into a Java payload via a message converter (e.g., Jackson).
+2. **Method argument conversion:** binding that payload to method parameters, potentially involving argument resolvers, conversion services, and validation.
 
-Một lỗi ở giai đoạn bất kỳ **có thể khiến handler chưa được gọi**. Thêm `try/catch` bên trong `handle()` sẽ không bắt được lỗi phát sinh trước khi phương thức được thực thi.
+A failure at either stage **prevents the handler from ever being called**. Putting `try/catch` inside `handle()` will not catch errors thrown before method invocation.
 
-## 3. Bảng triệu chứng để khoanh vùng trong vài phút đầu
+## 3. Symptom Table for Triage in the First Few Minutes
 
-| Triệu chứng | Vị trí có khả năng lỗi | Thao tác đầu tiên |
+| Symptom | Likely failure point | First check |
 | --- | --- | --- |
-| Queue không nhận message | Producer/routing/binding, publish blocked | Kiểm tra exchange, routing key, mandatory returns, publisher confirms |
-| Queue có message nhưng listener không được gọi | Conversion/argument mapping hoặc container startup | Kiểm tra stack trace đầy đủ và content type |
-| `Cannot convert from [[B] to [OrderCreated]` hoặc tương tự | Body còn `byte[]`, converter không xử lý được JSON | Kiểm tra converter của listener và `contentType` |
-| `Unrecognized token` / `Unexpected character` | Body không phải JSON hợp lệ | Xem raw body theo cách an toàn, charset/compression |
-| `Cannot deserialize value of type ... from String value` | JSON string thay vì object, hoặc field type sai | Kiểm tra JSON shape và code gửi |
-| `Cannot construct instance` / `InvalidDefinitionException` | DTO thiếu creator, thiếu module hoặc type không thể dựng | Kiểm tra record/constructor/Jackson modules |
-| `InvalidTypeIdException` / type id không giải quyết được | Header type hoặc polymorphic subtype không tương thích | Kiểm tra `__TypeId__`, allowlist và schema |
-| `ListenerExecutionFailedException` bọc conversion exception | Adapter/container lỗi trước handler | Xem *root cause*, không xử lý dựa vào wrapper |
-| Payload vào handler được nhưng validation lỗi | Bean Validation hoặc business rules | Phân biệt schema với input invalid và logic handler |
-| Cùng message redeliver liên tục | Requeue/retry policy sai đối với poison | Kiểm tra error handler, reject, DLX/DLQ |
+| Queue never receives messages | Producer/routing/binding, blocked publish | Check exchange, routing key, mandatory returns, publisher confirms |
+| Queue has messages yet listener is never called | Conversion/argument mapping or container startup | Inspect full stack trace and content type |
+| `Cannot convert from [[B] to [OrderCreated]` or similar | Body remains `byte[]`, converter cannot parse JSON | Check listener converter and `contentType` |
+| `Unrecognized token` / `Unexpected character` | Body is not valid JSON | Safely inspect raw body, charset/compression |
+| `Cannot deserialize value of type ... from String value` | JSON string instead of object, or wrong field type | Inspect JSON shape and sender code |
+| `Cannot construct instance` / `InvalidDefinitionException` | DTO lacks creator, missing module, or non-instantiable type | Inspect record/constructors/Jackson modules |
+| `InvalidTypeIdException` / unresolvable type id | Incompatible type header or polymorphic subtype | Check `__TypeId__`, allowlist, and schema |
+| `ListenerExecutionFailedException` wrapping a conversion exception | Adapter/container failed before handler | Read *root cause*; do not handle based on wrapper alone |
+| Payload enters handler yet validation fails | Bean Validation or business rules | Separate schema issues from invalid input and handler logic |
+| Same message redelivers endlessly | Wrong requeue/retry policy for poison messages | Check error handler, reject behavior, DLX/DLQ |
 
-**Quy tắc quan trọng:** exception name ở dòng log đầu có thể là wrapper; cần đọc chuỗi `Caused by` tới nguyên nhân gốc. `MessageConversionException` có thể xuất hiện ở nhiều package, đặc biệt `org.springframework.amqp.support.converter` và `org.springframework.messaging.converter`, tùy tầng chuyển đổi.
+**Key rule:** the exception name on the first log line may just be a wrapper; follow the `Caused by` chain down to the root cause. `MessageConversionException` exists in multiple packages—notably `org.springframework.amqp.support.converter` and `org.springframework.messaging.converter`—depending on the conversion layer.
 
-## 4. Những thông tin phải thu thập trước khi sửa code
+## 4. Information to Collect Before Editing Code
 
-Đối với một message lỗi, ghi lại bộ bằng chứng tối thiểu:
+For a failing message, record a minimal evidence bundle:
 
-| Nhóm | Trường cần kiểm tra | Vì sao |
+| Group | Fields to check | Why |
 | --- | --- | --- |
-| Nguồn | Producer service, version, deployment, thời điểm | Phân biệt bản deploy mới với dữ liệu cũ |
-| Định tuyến | Exchange, routing key, vhost, queue, binding | Xác minh đúng đường gửi |
-| Media | `contentType`, `contentEncoding`, body length | Xác minh định dạng trên wire |
-| Type metadata | `__TypeId__`, `__ContentTypeId__`, `__KeyTypeId__` khi có | Xác định source của Java type |
-| Correlation | `messageId`, `correlationId`, `eventId` ở payload | Theo dõi một event qua retry/DLQ |
-| Consumer | Spring AMQP version, converter bean, listener method signature | Kiểm tra cách suy luận kiểu |
-| Exception | Exception class, root cause, stack trace, field/path Jackson | Tìm đúng điểm hỏng |
-| Retry | Redelivered flag, `x-death`, retry attempts nếu có | Xem có poison loop hay không |
-| Business | Có vào handler không, DB đã commit chưa | Đánh giá duplicate/mất side effect |
+| Origin | Producer service, version, deployment, timestamp | Separate new deployments from older queued data |
+| Routing | Exchange, routing key, vhost, queue, binding | Confirm exact delivery path |
+| Media | `contentType`, `contentEncoding`, body length | Verify wire format |
+| Type metadata | `__TypeId__`, `__ContentTypeId__`, `__KeyTypeId__` if present | Identify Java type origin |
+| Correlation | `messageId`, `correlationId`, `eventId` in payload | Track an event across retries/DLQ |
+| Consumer | Spring AMQP version, converter bean, listener method signature | Inspect type inference behavior |
+| Exception | Exception class, root cause, stack trace, Jackson field/path | Pinpoint exact failure point |
+| Retry | Redelivered flag, `x-death`, retry attempts if tracked | Check for poison loops |
+| Business | Entered handler or not, DB committed or not | Assess duplicate/lost side effects |
 
-**Không log nguyên body trên production một cách mặc định.** JSON có thể chứa PII, token hoặc thông tin thanh toán. Trước tiên ghi `eventId`, byte length, content type, schema version, error category và **hash có kiểm soát**; chỉ giữ raw sample trong kho quarantine có mã hóa và quyền truy cập phù hợp nếu thực sự cần.
+**Never log raw message bodies in production by default.** JSON may contain PII, tokens, or payment details. Start by logging `eventId`, byte length, content type, schema version, error category, and a **controlled hash**; retain raw samples only in an encrypted, access-controlled quarantine store when truly needed.
 
-### 4.1. Một log chẩn đoán hữu ích
+### 4.1. A Useful Diagnostic Log Entry
 
 ~~~text
 service=orders-consumer
@@ -133,91 +133,91 @@ errorClass=UNSUPPORTED_CONTENT_TYPE
 redelivered=false
 ~~~
 
-Đây là **định dạng log minh họa của ứng dụng**, không phải mọi field được Spring AMQP xuất tự động. Đặc biệt, nếu lỗi xảy ra trước khi deserialize, `eventId` có thể chưa đọc được từ payload; có thể sử dụng `messageId` đã đặt bởi producer và correlation ID trong message properties.
+This is an **illustrative application log format**, not fields automatically emitted by Spring AMQP. Notably, if conversion fails before deserialization, `eventId` may not yet be readable from the payload; rely on `messageId` and correlation IDs set by the producer in message properties.
 
-## 5. `contentType`: metadata ảnh hưởng converter, không phải lời bảo đảm
+## 5. `contentType`: Metadata That Guides the Converter, Not a Guarantee
 
-Một message chứa bytes trông giống JSON không có nghĩa consumer chắc chắn parse JSON. Converter còn xét **`contentType`** hoặc các điều kiện hỗ trợ khác.
+A message holding JSON-looking bytes does not guarantee a consumer will parse JSON. Converters also inspect **`contentType`** and related conditions.
 
-| Content type | Body ví dụ | Kết quả cần dự kiến |
+| Content type | Example body | Expected outcome |
 | --- | --- | --- |
-| `application/json` | `{"orderId":"O-1"}` | JSON converter phù hợp thường deserialize |
-| `application/octet-stream` | Bytes của JSON | Tùy converter và phiên bản; không nên mặc định |
-| `text/plain` | `{"orderId":"O-1"}` | Có thể bị coi là text/bytes thay vì JSON |
-| `application/x-protobuf` | Protobuf binary | Cần converter Protobuf, không dùng Jackson JSON trực tiếp |
-| `application/gzip` hoặc metadata nén riêng | GZIP bytes | Cần giải nén đúng trước khi parse |
-| `application/json` | Bytes Java serialization | Media type nói sai; JSON parsing sẽ thất bại |
+| `application/json` | `{"orderId":"O-1"}` | Matching JSON converter normally deserializes |
+| `application/octet-stream` | Bytes of JSON | Depends on converter and version; do not assume |
+| `text/plain` | `{"orderId":"O-1"}` | May be treated as plain text/bytes instead of JSON |
+| `application/x-protobuf` | Protobuf binary | Requires a Protobuf converter, not Jackson JSON |
+| `application/gzip` or custom compression metadata | GZIP bytes | Must decompress before parsing |
+| `application/json` | Java serialization bytes | Dishonest media type; JSON parsing will fail |
 
-### 5.1. Trường hợp thiếu content type
+### 5.1. Missing Content Type
 
-Spring AMQP Jackson JSON converters ở một số phiên bản có cơ chế **giả định JSON** khi `contentType` thiếu hoặc là `application/octet-stream`, ví dụ tùy chọn `assumeSupportedContentType`. Tuy nhiên hành vi/giá trị mặc định **phụ thuộc class và phiên bản converter**, và client khác không bắt buộc chia sẻ giả định đó.
+In some versions, Spring AMQP Jackson JSON converters have a mechanism to **assume JSON** when `contentType` is missing or `application/octet-stream`, such as the `assumeSupportedContentType` option. However, exact behavior and defaults **depend on converter class and version**, and non-Spring clients may not share that assumption.
 
-Vì vậy **đừng dạy một quy tắc tuyệt đối** rằng “thiếu content type thì Jackson luôn thất bại” hoặc “luôn parse được”. Chuẩn hợp đồng producer/consumer nên yêu cầu **`contentType=application/json` rõ ràng** và có test cho các message legacy thiếu metadata.
+Therefore **never teach an absolute rule** that "missing content type always breaks Jackson" or "always parses fine." Producer/consumer contracts should require an **explicit `contentType=application/json`** and include tests for legacy messages missing metadata.
 
-### 5.2. Vì sao sửa mỗi content type đôi khi không đủ?
+### 5.2. Why Fixing Content Type Alone Is Sometimes Not Enough
 
-Giả sử body là:
+Suppose the body is:
 
 ~~~text
 "not-json"
 ~~~
 
-Đây là một JSON **string** hợp lệ, nhưng listener cần một **object `OrderCreated`**. Chỉnh property `contentType` sang `application/json` chỉ bảo converter được phép parse; không thay được hình dạng JSON. Cần sửa producer để gửi object phù hợp, hoặc đổi hợp đồng consumer trong một migration được kiểm soát.
+This is a valid JSON **string**, yet the listener expects an **`OrderCreated` object**. Setting `contentType` to `application/json` only tells the converter it may parse JSON; it does not reshape the JSON. You must fix the producer to emit the proper object, or evolve the consumer contract through a controlled migration.
 
-Ngược lại, nếu body thực sự là protobuf nhưng bị gắn `application/json`, sửa DTO hay type headers không thể biến bytes protobuf thành JSON.
+Conversely, if the body is actually Protobuf bytes mislabeled `application/json`, editing the DTO or type headers will never turn Protobuf bytes into JSON.
 
-## 6. `contentEncoding` và charset: body đúng về cấu trúc nhưng sai bytes
+## 6. `contentEncoding` and Charset: Right Structure, Wrong Bytes
 
-Producer và consumer cần đồng thuận:
+Producer and consumer must agree on:
 
-- Encoding của text, thường là UTF-8.
-- Có nén/mã hóa body hay không, thứ tự giải nén/giải mã.
-- Content type và version của schema.
-- Cách xử lý non-ASCII: tên người, tiếng Việt, ký tự emoji.
-- Có BOM hoặc ký tự không hợp lệ trước dấu mở JSON không.
+- Text encoding, typically UTF-8.
+- Whether the body is compressed or encrypted, and the decompression/decryption order.
+- Content type and schema version.
+- Non-ASCII handling: person names, Vietnamese diacritics, emoji characters.
+- Absence of BOM or stray bytes before the opening JSON token.
 
-Ví dụ JSON hợp lệ:
+Valid JSON example:
 
 ~~~json
 {
   "eventId": "81dfe285-5bcc-4c94-aec5-e11b3ba5cc2c",
   "orderId": "ORD-1001",
-  "customerNote": "Giao hàng trước 17 giờ"
+  "customerNote": "Deliver before 5 PM"
 }
 ~~~
 
-Nếu producer mã hóa UTF-8 mà consumer diễn giải nhầm thành một charset khác, trường text có thể hỏng hoặc JSON parser gặp lỗi khi byte không hợp lệ. Với JSON business events, **UTF-8 là lựa chọn thông dụng và nên thống nhất**.
+If the producer encodes UTF-8 while the consumer decodes with another charset, text fields corrupt or the JSON parser fails on invalid byte sequences. For JSON business events, **UTF-8 is standard and should be enforced consistently**.
 
-### 6.1. Body bị nén nhưng gửi như JSON
+### 6.1. Compressed Body Sent as Plain JSON
 
-Một mẫu lỗi:
+A failure pattern:
 
 ~~~text
 body: 1F 8B 08 ...        # GZIP bytes
 contentType: application/json
-contentEncoding: UTF-8   # sai hợp đồng nếu đây vẫn là bytes nén
+contentEncoding: UTF-8   # broken contract if bytes are still compressed
 ~~~
 
-Jackson không thể parse body GZIP trực tiếp. Cần thống nhất **cơ chế decompression** trước JSON conversion và khai báo metadata nén nhất quán. Không “thử mọi decoder” vô điều kiện trên payload từ nguồn không đáng tin cậy vì tạo rủi ro bảo mật và tài nguyên.
+Jackson cannot parse GZIP bytes directly. Agree on a **decompression step** ahead of JSON conversion and set compression metadata consistently. Never blindly "try every decoder" on untrusted payloads, as that creates security and resource risks.
 
-## 7. `SimpleMessageConverter` khác `Jackson2JsonMessageConverter`
+## 7. `SimpleMessageConverter` vs `Jackson2JsonMessageConverter`
 
-`SimpleMessageConverter` và JSON converter có mục tiêu khác nhau:
+`SimpleMessageConverter` and JSON converters serve different purposes:
 
-| Input gửi | Converter producer | Body/properties thường gặp | Consumer JSON DTO |
+| Sent input | Producer converter | Typical wire body/properties | JSON DTO consumer |
 | --- | --- | --- | --- |
-| `String` | `SimpleMessageConverter` | Bytes text, `text/plain` | Có thể không parse thành DTO |
-| `byte[]` | `SimpleMessageConverter` | Raw bytes, binary content type | Không tự hiểu schema |
-| Serializable Java object | `SimpleMessageConverter` | Java serialized representation | Không tương thích JSON; có rủi ro an toàn |
-| `OrderCreated` | Jackson JSON converter | JSON object + `application/json` | Hoạt động nếu DTO/schema/type đúng |
-| JSON text `"{...}"` | Jackson JSON converter | **JSON string có escape** | Sai nếu listener cần object |
-| Raw `Message` đã set body/properties | `RabbitTemplate.send()` | Đúng những gì đã set | Phụ thuộc body và metadata |
+| `String` | `SimpleMessageConverter` | Text bytes, `text/plain` | May fail to parse into DTO |
+| `byte[]` | `SimpleMessageConverter` | Raw bytes, binary content type | Does not infer schema |
+| Serializable Java object | `SimpleMessageConverter` | Java serialized representation | Incompatible with JSON; security risks |
+| `OrderCreated` | Jackson JSON converter | JSON object + `application/json` | Works when DTO/schema/type match |
+| JSON text `"{...}"` | Jackson JSON converter | **Escaped JSON string** | Fails if listener expects an object |
+| Raw `Message` with explicit body/properties | `RabbitTemplate.send()` | Exact body and properties set | Depends on body and metadata |
 
-**Không dùng Java native serialization như giải pháp lâu dài** cho messaging xuyên dịch vụ. Nó phụ thuộc classpath, version và có rủi ro deserialization. Với dữ liệu từ nguồn bên ngoài, phải giới hạn kiểu được phép deserialize và ưu tiên format/schema rõ ràng.
+**Never use Java native serialization as a long-term cross-service messaging format.** It couples classpath and versions and introduces deserialization vulnerabilities. For external inputs, strictly restrict deserializable types and prefer explicit formats/schemas.
 
-### 7.1. Lỗi điển hình: publisher gửi một chuỗi đã là JSON
+### 7.1. Classic Bug: Publisher Sends an Already-Serialized JSON String
 
-Producer tạo JSON text trước:
+Producer builds JSON text upfront:
 
 ~~~java
 String jsonText = """
@@ -229,15 +229,15 @@ rabbitTemplate.convertAndSend(
         "orders.exchange", "orders.created", jsonText);
 ~~~
 
-Nếu `RabbitTemplate` dùng Jackson converter, nó nhận một **Java String**, nên có thể serialize thành **JSON string**:
+If `RabbitTemplate` uses a Jackson converter, it receives a **Java String**, so it may serialize it into a **JSON string**:
 
 ~~~json
 "{\"eventId\":\"81dfe285-5bcc-4c94-aec5-e11b3ba5cc2c\",\"orderId\":\"ORD-1001\"}"
 ~~~
 
-Listener đợi `OrderCreated` sẽ gặp lỗi kiểu “cannot deserialize object from String” hoặc lỗi conversion khác. Đây là **double serialization**: JSON object bị bọc trong một JSON string.
+A listener expecting `OrderCreated` fails with an error like "cannot deserialize object from String" or another conversion failure. This is **double serialization**: a JSON object wrapped inside a JSON string.
 
-**Cách sửa ưu tiên:** gửi **DTO**, không gửi JSON text vào API yêu cầu object:
+**Preferred fix:** pass the **DTO**, not JSON text, to `convertAndSend()`:
 
 ~~~java
 OrderCreated event = new OrderCreated(
@@ -249,26 +249,26 @@ rabbitTemplate.convertAndSend(
         "orders.exchange", "orders.created", event);
 ~~~
 
-Nếu thực sự phải gửi raw JSON bytes do một hệ thống khác tạo, hãy xây `Message` có `body`, `contentType`, encoding và headers **được kiểm soát**, rồi dùng `send()` thay vì gọi `convertAndSend()` với String và mong converter không mã hóa lại.
+If you genuinely must send raw JSON bytes produced by another system, construct a `Message` with explicit `body`, `contentType`, encoding, and headers, and call `send()` instead of passing a `String` to `convertAndSend()` hoping the converter skips encoding it.
 
-## 8. Kiểu Java/DTO có thể sai dù JSON và content type đều đúng
+## 8. Java/DTO Types Can Fail Even When JSON and Content Type Are Valid
 
-JSON hợp lệ về cú pháp vẫn có thể không dựng được đối tượng Java:
+Syntactically valid JSON can still fail to instantiate a Java object:
 
-| JSON | DTO đang mong đợi | Kiểu lỗi thường thấy |
+| JSON | Expected DTO | Common error |
 | --- | --- | --- |
-| `{"eventId":"abc"}` | `UUID eventId` | Invalid format cho UUID |
-| `{"createdAt":"yesterday"}` | `Instant createdAt` | Không parse được thời gian |
-| `{"quantity":"a lot"}` | `int quantity` | Sai kiểu số |
-| `[]` | `OrderCreated` object | JSON array thay vì object |
-| `null` | Tham số bắt buộc/validation | Có thể thành null, sau đó validation hoặc business fail |
-| `{"payment":{...}}` | DTO cũ yêu cầu `orderId` ở root | Không đúng schema |
-| `{"unknown":1,...}` | DTO cấu hình fail on unknown | Unrecognized field |
-| `{"amount":0}` | Business yêu cầu amount dương | **Có thể deserialize được**, fail ở validation |
+| `{"eventId":"abc"}` | `UUID eventId` | Invalid UUID format |
+| `{"createdAt":"yesterday"}` | `Instant createdAt` | Cannot parse timestamp |
+| `{"quantity":"a lot"}` | `int quantity` | Invalid numeric value |
+| `[]` | `OrderCreated` object | JSON array instead of object |
+| `null` | Required parameter/validation | Deserializes null, then validation or business fails |
+| `{"payment":{...}}` | Old DTO expecting `orderId` at root | Schema mismatch |
+| `{"unknown":1,...}` | DTO configured to fail on unknown | Unrecognized field |
+| `{"amount":0}` | Business requires positive amount | **Deserializes fine**, fails validation |
 
-### 8.1. Record và Jackson Java Time
+### 8.1. Records and Jackson Java Time
 
-Ví dụ DTO Java 17+:
+Java 17+ DTO example:
 
 ~~~java
 package com.example.orders.contract;
@@ -283,11 +283,11 @@ public record OrderCreated(
 ) {}
 ~~~
 
-Jackson cần cấu hình phù hợp để hỗ trợ Java Time (`Instant`), ví dụ module `jackson-datatype-jsr310` qua `ObjectMapper` do Spring Boot cấu hình. Nếu tạo một `new ObjectMapper()` độc lập không đăng ký module cần thiết, `Instant` có thể thất bại, dù Spring MVC JSON ở cùng ứng dụng đang chạy bình thường.
+Jackson requires appropriate configuration for Java Time (`Instant`), such as `jackson-datatype-jsr310` via Spring Boot's managed `ObjectMapper`. Instantiating a standalone `new ObjectMapper()` without registering the module causes `Instant` deserialization to fail, even while Spring MVC JSON endpoints in the same app work fine.
 
-### 8.2. Conversion khác Bean Validation
+### 8.2. Conversion Differs from Bean Validation
 
-Jackson có thể tạo `OrderCreated(eventId=null, orderId=null, ...)` nếu DTO không có ràng buộc bắt buộc được áp dụng ở conversion. Nếu sử dụng Bean Validation:
+Jackson can instantiate `OrderCreated(eventId=null, orderId=null, ...)` if no conversion-time constraint rejects nulls. If using Bean Validation:
 
 ~~~java
 public record OrderCreated(
@@ -297,11 +297,11 @@ public record OrderCreated(
 ) {}
 ~~~
 
-cần có cơ chế kích hoạt validation phù hợp ở listener hoặc service. **`@NotNull` không tự bảo đảm Jackson sẽ ném `MessageConversionException`.** Validation exception và conversion exception là hai bước khác nhau, dù đều có thể dẫn tới việc message bị từ chối.
+you need a configured validation mechanism on the listener or service. **`@NotNull` does not automatically cause Jackson to throw `MessageConversionException`.** Validation and conversion are separate steps, even though both can lead to message rejection.
 
-## 9. `__TypeId__` và inferred type của listener
+## 9. `__TypeId__` and Listener Inferred Types
 
-Spring AMQP JSON converter có thể sử dụng những headers mô tả Java type như:
+Spring AMQP JSON converters can attach headers describing Java types, such as:
 
 ~~~text
 __TypeId__ = com.example.orders.contract.OrderCreated
@@ -309,9 +309,9 @@ __ContentTypeId__ = java.lang.String
 __KeyTypeId__ = java.lang.String
 ~~~
 
-Đây là **type metadata** cho converter, không phải routing metadata của RabbitMQ. Exchange/binding không đọc `__TypeId__` để quyết định queue.
+These are **type metadata** for the converter, not RabbitMQ routing metadata. Exchanges and bindings never read `__TypeId__` to pick queues.
 
-### 9.1. Producer và consumer không cùng classpath
+### 9.1. Producer and Consumer Do Not Share a Classpath
 
 Producer:
 
@@ -329,9 +329,9 @@ Listener argument:
   com.billing.contract.OrderCreated
 ~~~
 
-Nếu type mapper cố tìm class từ header nhưng class đó không tồn tại hoặc không thuộc trusted packages, conversion có thể thất bại **dù JSON object đúng schema**. Đây là rủi ro khi để tên Java class của producer thành hợp đồng liên dịch vụ.
+If the type mapper resolves the class from the header and that class does not exist or falls outside trusted packages, conversion can fail **even when the JSON object matches the schema**. This is the risk of turning producer Java class names into a cross-service contract.
 
-### 9.2. Ai quyết định kiểu: method signature hay header?
+### 9.2. Which Wins: Method Signature or Header?
 
 ~~~java
 @RabbitListener(queues = "orders.events.queue")
@@ -340,30 +340,30 @@ public void onEvent(OrderCreated event) {
 }
 ~~~
 
-Trong nhiều phiên bản Spring AMQP, adapter có thể suy luận một **inferred type cụ thể** từ argument `OrderCreated` và JSON converter có thể ưu tiên nó hơn header producer. Nhưng khi method nhận `Object`, interface, abstract type, generic collection hoặc handler nhiều phương thức, header type và cơ chế type mapping có thể được dùng theo cách khác.
+In many Spring AMQP versions, the adapter infers a **concrete inferred type** from `OrderCreated` and the JSON converter can prioritize it over producer headers. However, when a method accepts `Object`, an interface, an abstract type, a generic collection, or uses multi-method `@RabbitHandler`, type headers and mapper rules apply differently.
 
-Không có một quy tắc tuyệt đối rằng “header luôn thắng” hoặc “listener signature luôn thắng” trong mọi kiểu method. Hãy kiểm tra `TypePrecedence`, inferred argument, converter class, mapper và version Spring AMQP thực tế.
+There is no universal rule that "headers always win" or "listener signature always wins" across every method signature. Check `TypePrecedence`, inferred arguments, converter class, mapper, and your actual Spring AMQP version.
 
-### 9.3. Không bật trustedPackages("*") để chữa lỗi tùy tiện
+### 9.3. Never Blindly Set `trustedPackages("*")` to Silence Errors
 
 ~~~java
-// Cách sửa nhanh nguy hiểm cho dữ liệu không tin cậy:
+// Dangerous quick fix on untrusted data:
 typeMapper.setTrustedPackages("*");
 ~~~
 
-Cho header từ nguồn không tin cậy điều khiển kiểu Java được deserialize có thể mở rộng bề mặt tấn công. Giải pháp bền vững hơn:
+Allowing headers from untrusted sources to dictate which Java classes are deserialized widens your attack surface. Safer solutions:
 
-1. Chỉ trust **các package được phê duyệt**.
-2. Đặt listener argument là DTO cụ thể khi phù hợp.
-3. Dùng type ID ổn định và ánh xạ ID → class theo allowlist.
-4. Không bật polymorphic deserialization mở cho message chưa đáng tin cậy.
-5. Giới hạn producer có quyền publish vào exchange theo virtual host/permission.
+1. Trust only **explicitly approved packages**.
+2. Declare concrete DTO parameters on listeners where appropriate.
+3. Use stable logical type IDs mapped via an explicit allowlist.
+4. Never enable open polymorphic deserialization for untrusted messages.
+5. Restrict which producers may publish to exchanges via vhosts and permissions.
 
-## 10. Cấu hình JSON converter nhất quán bằng Spring Boot
+## 10. Consistent JSON Converter Configuration in Spring Boot
 
-Một nguyên nhân thường gặp là producer đã dùng JSON converter nhưng listener vẫn dùng `SimpleMessageConverter` mặc định hoặc một `ObjectMapper` không có Java Time module.
+A common root cause is the producer using a JSON converter while the listener still uses the default `SimpleMessageConverter` or an `ObjectMapper` missing the Java Time module.
 
-Ví dụ **Spring Boot 3.x / Spring AMQP 3.x**:
+Example for **Spring Boot 3.x / Spring AMQP 3.x**:
 
 ~~~java
 package com.example.orders.messaging;
@@ -412,9 +412,9 @@ public class OrdersRabbitJsonConfiguration {
 }
 ~~~
 
-Ví dụ dùng `ObjectMapper` do Spring Boot quản lý để thống nhất Java Time và những tính năng Jackson đã định nghĩa. **Khi tạo custom `RabbitTemplate` hay listener factory, không mặc định mọi property Boot dành cho auto-configured beans được áp dụng nguyên vẹn**. Kiểm tra đúng bean đang được inject.
+This example reuses Spring Boot's managed `ObjectMapper` for consistent Java Time and Jackson configuration. **When defining custom `RabbitTemplate` or listener factory beans, never assume all Boot properties for auto-configured beans automatically apply untouched.** Inspect the exact injected beans.
 
-### 10.1. Cấu hình Boot tham khảo
+### 10.1. Reference Boot Configuration
 
 ~~~yaml
 spring:
@@ -432,17 +432,17 @@ spring:
         default-requeue-rejected: false
 ~~~
 
-Nếu ứng dụng có nhiều connection factory, listener factory, custom template hoặc nhiều broker, cần xác định bean thực đang publish/consume chứ không nhìn YAML rồi suy đoán.
+If an app has multiple connection factories, listener factories, custom templates, or multiple brokers, verify which actual beans publish and consume rather than guessing from YAML.
 
-### 10.2. ObjectMapper và schema contract
+### 10.2. `ObjectMapper` and Schema Contracts
 
-Tự tạo `new ObjectMapper()` có thể khác `ObjectMapper` Boot đã cấu hình; `Instant`, naming strategies, enum format và các setting khác có thể xử lý khác. Nhưng việc nới lỏng mọi kiểm tra JSON để “parse được” có thể che đi **breaking change** ở schema.
+Constructing `new ObjectMapper()` can differ from Boot's configured `ObjectMapper`: `Instant`, naming strategies, enum formats, and other settings may behave differently. On the other hand, loosening every JSON check just "so it parses" can hide **breaking schema changes**.
 
-Ví dụ tắt `FAIL_ON_UNKNOWN_PROPERTIES` có thể hỗ trợ thêm field tương thích trong một số contract, nhưng **không** sửa được field đổi kiểu, DTO đổi ý nghĩa hay event ID không hợp lệ.
+For example, disabling `FAIL_ON_UNKNOWN_PROPERTIES` helps handle additive optional fields in some contracts, yet **cannot** repair changed field types, altered field semantics, or invalid event IDs.
 
-## 11. Producer gửi DTO hay raw JSON theo cách khác nhau
+## 11. Producer Sending DTOs vs Raw JSON
 
-### 11.1. Gửi DTO bằng `convertAndSend()`
+### 11.1. Sending a DTO with `convertAndSend()`
 
 ~~~java
 package com.example.orders.messaging;
@@ -479,7 +479,7 @@ public class OrderEventPublisher {
 }
 ~~~
 
-Với JSON converter phù hợp, kết quả trên wire thường có:
+With a matching JSON converter, wire output typically looks like:
 
 ~~~text
 exchange: orders.events.exchange
@@ -489,11 +489,11 @@ messageId: <eventId>
 body: {"eventId":"...","orderId":"...","occurredAt":"..."}
 ~~~
 
-Body/header chính xác phụ thuộc ObjectMapper và converter version. Producer có thể thêm type headers; chúng không thay thế định danh nghiệp vụ `eventId`.
+Exact body and headers depend on `ObjectMapper` and converter version. Producers may add type headers; those never replace business `eventId`s.
 
-### 11.2. Gửi JSON raw bằng `send()`, không serialize lần thứ hai
+### 11.2. Sending Raw JSON with `send()`, Without Re-Serializing
 
-Nếu JSON body đã được sản sinh bởi một nguồn tin cậy và đã được validate:
+When a JSON body already comes from a trusted, validated source:
 
 ~~~java
 package com.example.orders.messaging;
@@ -527,9 +527,9 @@ public final class RawJsonPublisher {
 }
 ~~~
 
-`send()` gửi một `Message` đã có bytes/properties và **không bọc String thành JSON string mới**. Tuy vậy, raw JSON vẫn cần validation/schema; không cho producer không tin cậy tự ý khai báo Java type header.
+`send()` dispatches a `Message` with explicit bytes/properties and **does not wrap the String as a new JSON string**. Raw JSON still requires schema validation, and untrusted producers must never dictate Java type headers.
 
-### 11.3. Listener phải sử dụng đúng factory
+### 11.3. Listener Must Reference the Right Factory
 
 ~~~java
 package com.example.orders.messaging;
@@ -556,13 +556,13 @@ public class OrderCreatedListener {
 }
 ~~~
 
-`IdempotentOrderService` là service nghiệp vụ cần triển khai; phải commit transaction trước khi listener return. Nếu dùng Bean Validation, phải cấu hình kích hoạt validation đúng với listener/service, không coi JSON conversion đồng nghĩa mọi annotation validation đã chạy.
+`IdempotentOrderService` is the business service to implement; transactions must commit before the listener returns. If using Bean Validation, configure validation explicitly on the listener or service—never assume JSON conversion automatically runs validation annotations.
 
-## 12. Type mapper có allowlist và event envelope
+## 12. Allowlisted Type Mappers and Event Envelopes
 
-### 12.1. Cấu hình mapper cho DTO được phép
+### 12.1. Configuring a Mapper for Allowed DTOs
 
-Trong Spring AMQP 3.x với các API mapper tương ứng:
+In Spring AMQP 3.x with matching mapper APIs:
 
 ~~~java
 import org.springframework.amqp.support.converter.Jackson2JsonMessageConverter;
@@ -579,11 +579,11 @@ typeMapper.setTypePrecedence(
 jsonConverter.setJavaTypeMapper(typeMapper);
 ~~~
 
-Đoạn code minh họa được đặt trong cấu hình nơi biến `jsonConverter` đã tồn tại. Không copy làm một class độc lập. Sau khi đổi type precedence/allowlist phải kiểm thử generic listeners, subtype, message cũ và producer khác.
+This snippet belongs inside a configuration method where `jsonConverter` already exists; do not copy it as a standalone class. After changing type precedence or allowlists, test generic listeners, subtypes, older messages, and other producers.
 
-### 12.2. Envelope tránh coupling tên class Java
+### 12.2. Envelopes Avoid Coupling to Java Class Names
 
-Thay vì bắt consumer biết FQCN của producer, dùng định danh hợp đồng:
+Instead of forcing consumers to know producer FQCNs, use contract identifiers:
 
 ~~~json
 {
@@ -597,31 +597,31 @@ Thay vì bắt consumer biết FQCN của producer, dùng định danh hợp đ�
 }
 ~~~
 
-Consumer chọn schema/DTO từ **`eventType` + `schemaVersion`** theo allowlist, rồi validate. Envelope giúp kiểm soát migration và quarantine event không được hỗ trợ; nó **không tự làm mọi schema change tương thích**. Ngoài ra, `eventId` giữ ổn định qua retry, redelivery và DLQ replay.
+The consumer selects the schema/DTO from **`eventType` + `schemaVersion`** via an allowlist and then validates. Envelopes help manage migrations and quarantine unsupported events; they **do not automatically make every schema change compatible**. Keep `eventId` stable across retries, redeliveries, and DLQ replays.
 
-## 13. Phân loại exception theo tầng xảy ra
+## 13. Classifying Exceptions by Layer
 
-Tìm **root cause** trong stack trace thay vì xử lý theo tên exception bao ngoài.
+Find the **root cause** in the stack trace rather than reacting to the outer wrapper exception name.
 
-| Exception hoặc họ lỗi | Tầng thường gặp | Hướng điều tra |
+| Exception or error family | Typical layer | Investigation direction |
 | --- | --- | --- |
 | `org.springframework.amqp.support.converter.MessageConversionException` | AMQP converter | Bytes, content type, type headers, Jackson configuration |
-| `org.springframework.messaging.converter.MessageConversionException` | Spring Messaging method argument | Payload chưa chuyển được sang tham số listener |
-| `ListenerExecutionFailedException` | Adapter/container wrapper | Xem `Caused by` tới lỗi bên trong |
-| Jackson `JsonParseException` | Cú pháp/bytes JSON | Body, charset, nén/giải mã |
-| Jackson `MismatchedInputException` | JSON shape sai DTO | Object/array/string, nested structure |
-| Jackson `InvalidFormatException` | Giá trị không thể đổi kiểu | UUID, số, enum, thời gian |
-| Jackson `InvalidDefinitionException` | DTO/module/constructor cấu hình thiếu | Java Time module, records, creators |
-| Jackson `InvalidTypeIdException` | Mapping subtype/type metadata | `__TypeId__`, polymorphism, allowlist |
-| Validation exception | Validation sau chuyển đổi | `@Valid`/validator và business constraints |
-| `AmqpRejectAndDontRequeueException` | Listener error policy | Container được yêu cầu reject không requeue |
-| Connection/channel `AmqpException` | Hạ tầng RabbitMQ | Auth, permissions, channel closed, network |
+| `org.springframework.messaging.converter.MessageConversionException` | Spring Messaging method argument | Payload failed conversion to listener parameter |
+| `ListenerExecutionFailedException` | Adapter/container wrapper | Inspect `Caused by` for inner failure |
+| Jackson `JsonParseException` | JSON syntax/bytes | Body, charset, compression/encoding |
+| Jackson `MismatchedInputException` | JSON shape mismatches DTO | Object/array/string, nested structure |
+| Jackson `InvalidFormatException` | Value unconvertible to target type | UUID, number, enum, timestamp |
+| Jackson `InvalidDefinitionException` | DTO/module/constructor misconfigured | Java Time module, records, creators |
+| Jackson `InvalidTypeIdException` | Subtype/type metadata mapping | `__TypeId__`, polymorphism, allowlist |
+| Validation exception | Post-conversion validation | `@Valid`/validator and business constraints |
+| `AmqpRejectAndDontRequeueException` | Listener error policy | Container instructed to reject without requeue |
+| Connection/channel `AmqpException` | RabbitMQ infrastructure | Auth, permissions, closed channel, network |
 
-**Lưu ý:** những lớp lỗi có thể được bọc thêm trong `ListenerExecutionFailedException` hoặc một exception do framework sinh. Một log chỉ chứa dòng đầu và không có `Caused by` dễ dẫn tới sửa sai nơi.
+**Note:** these errors may be wrapped inside `ListenerExecutionFailedException` or another framework exception. Logging only the first line without `Caused by` often sends you to the wrong layer.
 
-### 13.1. Ba stack trace rút gọn
+### 13.1. Three Condensed Stack Traces
 
-**Sai converter hoặc media type:**
+**Wrong converter or media type:**
 
 ~~~text
 ListenerExecutionFailedException
@@ -629,9 +629,9 @@ ListenerExecutionFailedException
     Cannot convert from [[B] to [com.example.OrderCreated]
 ~~~
 
-Kiểm tra converter thực của listener và `contentType`. Không sửa DTO ngay khi body chưa được parse.
+Check the listener's actual converter and `contentType`. Do not edit the DTO before the body is even parsed.
 
-**JSON string thay vì object:**
+**JSON string instead of object:**
 
 ~~~text
 MessageConversionException
@@ -639,9 +639,9 @@ MessageConversionException
     Cannot construct OrderCreated from String value
 ~~~
 
-Kiểm tra producer có dùng Jackson converter để gửi String đã chứa JSON hay không.
+Check whether the producer passed an already-serialized JSON `String` to a Jackson converter.
 
-**Java Time thiếu module:**
+**Java Time missing module:**
 
 ~~~text
 MessageConversionException
@@ -649,17 +649,17 @@ MessageConversionException
     Java 8 date/time type java.time.Instant not supported
 ~~~
 
-Kiểm tra `ObjectMapper` thực đang được converter sử dụng và module Java Time. MVC REST controller hoạt động bình thường **không chứng minh** AMQP converter dùng cùng mapper.
+Check the actual `ObjectMapper` used by the converter and its Java Time module. Working MVC REST controllers **do not prove** the AMQP converter uses the same mapper.
 
-### 13.2. Validation là lỗi khác với conversion
+### 13.2. Validation Is Distinct from Conversion
 
-Ví dụ `orderId=""` có thể được Jackson dựng thành String rỗng. Sau đó service hoặc `@Valid` phát hiện điều kiện `@NotBlank`. Nếu ta gom cả hai thành “JSON parse error”, dashboard và retry policy sẽ thiếu chính xác.
+For instance, `orderId=""` deserializes cleanly into an empty `String`, after which `@Valid` or the service catches `@NotBlank`. Lumping both under "JSON parse error" skews dashboards and retry policies.
 
-Cần đặt phân loại riêng: `malformed_json`, `unsupported_media_type`, `invalid_type_id`, `schema_mismatch`, `validation_failed`, `business_error` và `transient_downstream`.
+Classify separately: `malformed_json`, `unsupported_media_type`, `invalid_type_id`, `schema_mismatch`, `validation_failed`, `business_error`, and `transient_downstream`.
 
-## 14. Lỗi xảy ra trước `@RabbitListener`: try/catch trong handler không đủ
+## 14. Pre-`@RabbitListener` Errors: Try/Catch Inside the Handler Is Not Enough
 
-Đoạn sau **không bắt được lỗi chuyển đổi trước khi gọi method**:
+The code below **cannot catch conversion errors occurring before method invocation**:
 
 ~~~java
 @RabbitListener(queues = "orders.events.queue")
@@ -667,63 +667,63 @@ public void onCreated(OrderCreated event) {
     try {
         orderService.applyOnce(event);
     } catch (Exception ex) {
-        // Chỉ thấy lỗi xảy ra SAU khi event đã được dựng thành DTO.
+        // Only sees errors AFTER event was already constructed into a DTO.
     }
 }
 ~~~
 
-Khi converter không tạo được `OrderCreated`, framework không thể gọi method với tham số đúng kiểu. Lỗi đi qua **listener adapter/container error handling**.
+When the converter cannot build `OrderCreated`, the framework cannot invoke the method with that parameter type. Failures flow to **listener adapter/container error handling**.
 
-### 14.1. `ConditionalRejectingErrorHandler` và lỗi fatal
+### 14.1. `ConditionalRejectingErrorHandler` and Fatal Errors
 
-Trong nhiều phiên bản Spring AMQP, `ConditionalRejectingErrorHandler` phân loại một số lỗi là **fatal**, trong đó có những lỗi message conversion/argument mapping; container có thể chuyển chúng thành tín hiệu reject không requeue. Mục đích là tránh poison message được giao lại liên tục mà không bao giờ biến thành DTO hợp lệ.
+In many Spring AMQP versions, `ConditionalRejectingErrorHandler` treats certain failures—including message conversion and argument mapping errors—as **fatal**, allowing the container to reject without requeueing. This stops poison messages from infinitely cycling when they can never become valid DTOs.
 
-Nhưng hành vi thực tế còn phụ thuộc:
+Exact runtime behavior still depends on:
 
-- Spring AMQP version và error handler class thực đang gắn.
-- `FatalExceptionStrategy` do ứng dụng tùy biến hay mặc định.
-- Listener container factory và advice chain.
-- Có DLX/DLQ hay không, queue type và broker version.
-- Header `x-death`/chính sách xử lý message đã dead-letter trước đó.
+- Spring AMQP version and configured error handler class.
+- Default or custom `FatalExceptionStrategy`.
+- Listener container factory and advice chain.
+- Presence of DLX/DLQ, queue type, and broker version.
+- `x-death` headers / handling of previously dead-lettered messages.
 
-**Đừng khẳng định mọi conversion error tự động tới DLQ.** Hãy chạy test thực, đo DLQ count và xác minh route. Nếu không có DLX hợp lệ, reject không requeue có thể khiến message không còn trong work queue mà **không có bản để điều tra**.
+**Never assume every conversion error automatically lands in a DLQ.** Run real tests, measure DLQ counts, and verify routing. Without a valid DLX, rejecting without requeue removes the message from the work queue **leaving no copy for investigation**.
 
-### 14.2. `defaultRequeueRejected=false` không phải giải pháp cho mọi exception
+### 14.2. `defaultRequeueRejected=false` Is Not a Cure-All for Every Exception
 
 ~~~java
 factory.setDefaultRequeueRejected(false);
 ~~~
 
-Tùy error flow, thiết lập này giúp tránh một số exception dẫn đến requeue vô hạn. Nhưng nó có thể làm **lỗi tạm thời** bị reject ngay nếu chưa áp dụng retry/chính sách phân loại phù hợp.
+Depending on error flow, this prevents certain exceptions from triggering infinite requeues. However, it can also immediately discard/DLQ **transient failures** if you lack proper retries or error classification.
 
-Nên phân loại:
+Classify clearly:
 
-- **Permanent conversion/schema error:** reject không requeue; đưa vào DLQ/quarantine; sửa hợp đồng hoặc dữ liệu.
-- **Transient DB/HTTP error:** retry có backoff hữu hạn, hoặc delay retry queue có ngân sách.
-- **Duplicate đã commit:** bỏ qua side effect, xử lý thành công và ACK.
-- **Deploy mismatch khiến hàng loạt event hợp lệ đối với phiên bản cũ bị từ chối:** dừng rollout, sửa tương thích, không purge message.
-- **Authentication/channel error:** sửa kết nối/quyền, không chỉnh type mapper tùy tiện.
+- **Permanent conversion/schema error:** reject without requeue; send to DLQ/quarantine; fix contract or data.
+- **Transient DB/HTTP error:** bounded retry with backoff, or a budgeted delayed retry queue.
+- **Already-committed duplicate:** skip side effects, succeed, and ACK.
+- **Deployment mismatch rejecting valid older events:** halt rollout and restore compatibility; never purge messages.
+- **Authentication/channel error:** fix connections/permissions; do not loosen type mappers arbitrarily.
 
-### 14.3. Manual ACK cũng không tự sửa lỗi conversion
+### 14.3. Manual ACK Does Not Fix Conversion Errors Either
 
-Chuyển sang `AcknowledgeMode.MANUAL` không làm DTO đột nhiên parse được. Lỗi vẫn có thể xảy ra trước listener, và cần một error handler có đường xử lý cụ thể. Đừng bật no-ack vô điều kiện chỉ để queue depth giảm: khi message chưa được xử lý mà đã coi là delivered thành công, có thể mất dữ liệu nghiệp vụ.
+Switching to `AcknowledgeMode.MANUAL` will not make an invalid DTO parse. Failures still happen before the listener executes and require a concrete error handler. Never enable no-ack unconditionally just to shrink queue depth: marking unprocessed messages as delivered loses business data.
 
-## 15. Dead-letter topology cho message không thể chuyển đổi
+## 15. Dead-Letter Topology for Unconvertible Messages
 
-Một giải pháp vận hành là **work queue → DLX → terminal DLQ**:
+A sound operational design is **work queue -> DLX -> terminal DLQ**:
 
 ~~~mermaid
 flowchart LR
     P["Publisher / JSON DTO"] --> E["orders.events.exchange"]
     E -->|"order.created"| W["orders.events.queue"]
     W --> L["Converter + @RabbitListener"]
-    L -->|"OK: DB commit rồi ACK"| OK["Đã xử lý"]
-    L -->|"Fatal: reject không requeue"| X["orders.events.dlx"]
+    L -->|"OK: DB commit then ACK"| OK["Processed"]
+    L -->|"Fatal: reject without requeue"| X["orders.events.dlx"]
     X -->|"order.invalid"| D["orders.events.dlq"]
-    D --> T["Triage / sửa lỗi / replay"]
+    D --> T["Triage / fix / replay"]
 ~~~
 
-### 15.1. Khai báo topology bằng Spring AMQP
+### 15.1. Declaring Topology in Spring AMQP
 
 ~~~java
 package com.example.orders.messaging;
@@ -772,7 +772,7 @@ public class OrdersTopology {
 
     @Bean
     Queue ordersDlq() {
-        // Terminal DLQ không dead-letter vòng về queue nguồn.
+        // Terminal DLQ does not dead-letter back into the source queue.
         return QueueBuilder.durable(DLQ).build();
     }
 
@@ -785,25 +785,25 @@ public class OrdersTopology {
 }
 ~~~
 
-Lưu ý: việc hard-code `x-dead-letter-exchange` vào queue arguments có thể khó thay đổi nếu queue đã tồn tại. RabbitMQ policy có thể thích hợp hơn trong vận hành để giảm nhu cầu redeclare; cần kiểm tra precedence của policy/arguments và đặc tính queue type. **Không redeclare queue production với arguments không tương đương chỉ để thử sửa lỗi JSON.**
+Note: hardcoding `x-dead-letter-exchange` in queue arguments is difficult to change once the queue exists. RabbitMQ policies are often better operationally to avoid redeclarations; check policy/argument precedence and queue type behavior. **Never redeclare a production queue with inequivalent arguments just while trying to fix a JSON error.**
 
-### 15.2. Phải kiểm chứng DLQ end-to-end
+### 15.2. Verify the DLQ End-to-End
 
-Một reject không requeue **không chứng minh** message đã được bảo vệ:
+Rejecting without requeue **does not prove** the message was safely retained:
 
-1. Exchange DLX có tồn tại trên cùng vhost không?
-2. Binding và dead-letter routing key có đúng không?
-3. Queue DLQ có durable và retention theo chính sách không?
-4. Có vòng dead-letter quay về work queue không?
-5. Với broker/queue type thực, dead-letter có bảo đảm giao đến đích phù hợp không?
-6. Message properties và dữ liệu điều tra có còn đủ không?
-7. Có alert khi DLQ nhận message mới và quy trình triage/replay không?
+1. Does the DLX exchange exist in the same vhost?
+2. Are the binding and dead-letter routing key accurate?
+3. Is the DLQ durable with appropriate retention policies?
+4. Is there any dead-letter loop routing back to the work queue?
+5. With your actual broker/queue type, does dead-lettering reliably deliver to the target?
+6. Are message properties and diagnostic metadata preserved?
+7. Are alerts wired when the DLQ receives new messages, with a triage/replay procedure?
 
-Nếu DLX/queue đích sai, message có thể không nằm trong DLQ như mong đợi. Phải chạy fault injection trong staging, không chỉ review Java code.
+If the DLX/target queue is misconfigured, messages may never arrive in the expected DLQ. Run fault-injection tests in staging rather than only reviewing Java code.
 
-## 16. Retry hữu hạn cho business errors, không retry JSON hỏng mãi
+## 16. Bounded Retries for Business Errors, Not Infinite Retries on Broken JSON
 
-Một ví dụ Spring AMQP 3.x dùng `RetryInterceptorBuilder`:
+Example in Spring AMQP 3.x using `RetryInterceptorBuilder`:
 
 ~~~java
 package com.example.orders.messaging;
@@ -841,29 +841,29 @@ public class RetryingListenerConfiguration {
 }
 ~~~
 
-`maxAttempts(3)` **bao gồm lần đầu**, nghĩa là tối đa hai lần thử lại in-process trong các đường lỗi có đi qua retry advice. Đây không phải **ba lần broker redelivery**. Với lỗi conversion trước phương thức listener, error handler/fatal exception strategy có thể có vai trò khác và **không nên giả định mọi lỗi JSON sẽ được retry đúng ba lần**.
+`maxAttempts(3)` **includes the initial attempt**, meaning at most two in-process retries for error paths passing through the retry advice. It is not **three broker redeliveries**. For pre-listener conversion failures, the error handler / fatal exception strategy may act differently, so **do not assume every JSON error will be retried three times**.
 
-Nếu một JSON body sai schema vĩnh viễn, retry ba lần liên tiếp vẫn không sửa được dữ liệu. Tốt nhất là **fail fast** tới DLQ/quarantine và báo hợp đồng sai; retry nên dành cho lỗi có khả năng tự hồi phục như transient DB/HTTP.
+If a JSON body is permanently schema-invalid, retrying three times cannot repair the bytes. It is better to **fail fast** to a DLQ/quarantine and flag the broken contract; save retries for self-healing transient DB/HTTP errors.
 
-### 16.1. Retry in-process khác delayed retry
+### 16.1. In-Process Retry vs Delayed Retry
 
-| Cơ chế | Điều kiện | Tác động |
+| Mechanism | Condition | Impact |
 | --- | --- | --- |
-| Stateless Spring Retry quanh handler | Lỗi tạm thời ngắn | Giữ consumer thread trong khoảng backoff |
-| Requeue ngay vào work queue | Message có thể tới lại ngay | Dễ tạo vòng lặp, cạnh tranh với message hợp lệ |
-| TTL + DLX/delayed retry queue | Muốn lùi thời gian retry | Cần topology/limit rõ, có nguy cơ vòng nếu cấu hình sai |
-| Terminal DLQ/quarantine | Lỗi permanent hoặc hết retry budget | Để điều tra, không tự phát lại vô hạn |
-| Application outbox retry | Publish chưa có xác nhận | Không cùng mục đích với consumer business retry |
+| Stateless Spring Retry around handler | Brief transient failures | Holds consumer thread during backoff |
+| Immediate requeue into work queue | Message may redeliver instantly | Easily loops and starves valid messages |
+| TTL + DLX / delayed retry queue | Need deferred retry spacing | Needs clear topology/limits; risks loops if misconfigured |
+| Terminal DLQ/quarantine | Permanent errors or exhausted retry budget | Held for investigation, never endlessly replayed |
+| Application outbox retry | Publish lacks confirmation | Different purpose from consumer business retries |
 
-Đối với lỗi deserialize, **không thể tạo một DTO hợp lệ chỉ bằng việc tăng số lần retry**. Cần sửa schema, producer, converter hoặc thực hiện có kiểm soát một bước chuyển dữ liệu legacy.
+For deserialization errors, **you cannot make an invalid payload turn into a valid DTO by increasing retry counts**. Fix the schema, producer, converter, or run a controlled legacy migration.
 
-## 17. Đọc raw AMQP message để kiểm tra lỗi mà không làm hỏng queue
+## 17. Inspecting Raw AMQP Messages Without Corrupting Production Queues
 
-Khi lỗi conversion khiến listener không nhận được DTO, có thể chẩn đoán bằng **raw `org.springframework.amqp.core.Message`** ở môi trường test, hoặc tiêu thụ một **bản sao đã được quarantine**.
+When conversion errors prevent DTO listeners from executing, diagnose with a **raw `org.springframework.amqp.core.Message`** in a test environment, or inspect a **quarantined copy**.
 
-Không thêm một listener raw “để xem thử” vào **cùng queue production** nếu không có kế hoạch: consumer mới sẽ cạnh tranh với consumer nghiệp vụ và có thể lấy mất message. Dùng staging, một queue debug riêng qua binding phù hợp, hoặc đọc bản sao trong DLQ/quarantine theo runbook.
+Never attach an ad-hoc raw listener "just to peek" onto the **live production queue**: that new consumer competes with business consumers and can steal messages. Use staging, a dedicated debug queue bound appropriately, or read copies from DLQ/quarantine per runbook.
 
-### 17.1. Ví dụ raw listener không parse JSON ở handler
+### 17.1. Raw Listener Example Without JSON Parsing in the Handler
 
 ~~~java
 package com.example.orders.diagnostics;
@@ -894,32 +894,32 @@ public class RawMessageDiagnostics {
                 body.length,
                 prefixHex);
 
-        // Chỉ metadata và prefix giới hạn; không log body JSON chứa PII.
+        // Metadata and bounded prefix only; never log JSON bodies with PII.
     }
 }
 ~~~
 
-Với Java 17+, `HexFormat` có sẵn. Cần định nghĩa `rawDiagnosticsFactory` với converter/cấu hình raw phù hợp, dùng queue chẩn đoán **không trộn** với queue nghiệp vụ. Không coi handler này là hệ thống logging tự động được bật trên mọi message; đây là công cụ test điều tra có giới hạn truy cập.
+`HexFormat` is built into Java 17+. Define `rawDiagnosticsFactory` with a raw-friendly converter/config and point it at a diagnostic queue **isolated** from business queues. Do not treat this handler as always-on production logging; it is an access-controlled diagnostic tool.
 
-### 17.2. Khi có DLQ, hãy giữ bản sao cho phép replay
+### 17.2. With a DLQ, Preserve Copies for Replay
 
-Để điều tra một message trong DLQ:
+To investigate a DLQ message:
 
-1. Xác định message ID/correlation ID và số lượng message lỗi.
-2. Sao lưu/quarantine raw body + properties **an toàn** trước khi sửa.
-3. Kiểm tra `contentType`, encoding và dấu đầu bytes (magic bytes nếu nén).
-4. Đọc `x-death` đúng nghĩa dead-letter history, không coi là số lần mọi exception.
-5. Kiểm tra schema/version và producer release.
-6. Thử parse trong test bằng converter và DTO kỳ vọng.
-7. Chỉ replay sau khi có correction plan và idempotency.
+1. Record message ID / correlation ID and affected message count.
+2. Back up/quarantine raw body + properties **safely** before modifying anything.
+3. Inspect `contentType`, encoding, and leading bytes (magic bytes if compressed).
+4. Read `x-death` accurately as dead-letter history, not a count of every exception.
+5. Check schema/version and producer release.
+6. Test parsing offline with the expected converter and DTO.
+7. Replay only after an approved correction plan and verified idempotency.
 
-**Không dùng `basic.get` hoặc một consumer phụ trên queue production tùy tiện** vì một thao tác đọc có thể thay đổi delivery/ACK/requeue state và ảnh hưởng thứ tự.
+**Never run `basic.get` or attach an extra consumer casually on production queues** because reading alters delivery/ACK/requeue states and message ordering.
 
-## 18. Kiểm thử converter độc lập để tách lỗi JSON khỏi lỗi broker
+## 18. Standalone Converter Tests to Separate JSON Bugs from Broker Bugs
 
-Một bài kiểm thử converter không cần RabbitMQ server: tạo một `Message` có bytes/properties rồi gọi converter để biết có dựng được DTO không.
+A converter test requires no RabbitMQ server: construct a `Message` with bytes and properties and invoke the converter to see if it builds the DTO.
 
-Ví dụ **JUnit 5** (Spring AMQP 3.x):
+**JUnit 5** example (Spring AMQP 3.x):
 
 ~~~java
 package com.example.orders.messaging;
@@ -968,53 +968,53 @@ class OrderJsonConversionTest {
 }
 ~~~
 
-Đoạn test giả định dependency `jackson-datatype-jsr310` có mặt để `findAndRegisterModules()` hỗ trợ `Instant`. Nếu dự án dùng converter/API khác, điều chỉnh theo phiên bản thực tế.
+This test assumes `jackson-datatype-jsr310` is on the classpath so `findAndRegisterModules()` supports `Instant`. Adjust for your project's converter/API version.
 
-### 18.1. Bài test nên bao gồm cả trường hợp thất bại
+### 18.1. Tests Should Cover Failure Cases Too
 
-- Raw JSON object đúng type/media → deserialize thành DTO.
-- JSON string bọc JSON text → **phải** phát hiện sai shape.
-- `text/plain` với JSON body → ghi nhận behavior converter thực.
-- Thiếu `contentType` → xác minh behavior `assumeSupportedContentType` phiên bản đang dùng.
-- Invalid UTF-8 hoặc GZIP bytes sai media → không được xem là JSON hợp lệ.
-- Type header chứa Java class không trust → không được vô tình mở allowlist.
-- JSON có UUID/Instant sai → exception có nguyên nhân rõ.
-- JSON schema version mới → được đọc theo migration contract hoặc quarantine.
+- Valid raw JSON object with right type/media -> deserializes into DTO.
+- JSON string wrapping JSON text -> **must** catch the shape mismatch.
+- `text/plain` with JSON body -> document actual converter behavior.
+- Missing `contentType` -> verify `assumeSupportedContentType` behavior for your version.
+- Invalid UTF-8 or GZIP bytes with wrong media type -> must not pass as valid JSON.
+- Type header naming an untrusted Java class -> must not silently bypass the allowlist.
+- JSON with invalid UUID/Instant -> exception gives clear cause.
+- Newer JSON schema version -> handled per migration contract or quarantined.
 
-Nếu unit test parse được nhưng listener vẫn lỗi, hãy kiểm tra **bean converter nào thực đang được sử dụng** và bước argument conversion. Không kết luận broker làm hỏng JSON khi một converter được tạo thủ công trong test khác converter trong production.
+If a unit test parses fine while the live listener still fails, check **which converter bean is actually wired** and the argument conversion step. Never blame the broker for corrupting JSON when a hand-built test converter differs from production.
 
-## 19. Schema evolution: producer nâng phiên bản trước consumer
+## 19. Schema Evolution: Producer Upgrades Before Consumer
 
-Một số lỗi `MessageConversionException` chỉ xuất hiện sau deployment vì producer và consumer không còn dùng cùng contract.
+Many `MessageConversionException` incidents surface right after deployment because producer and consumer no longer share the same contract.
 
-| Thay đổi | Có thể tương thích? | Rủi ro |
+| Change | Potentially compatible? | Risk |
 | --- | --- | --- |
-| Thêm một field tùy chọn | Thường có thể | Consumer có thể fail khi bật strict unknown properties |
-| Thêm một field bắt buộc | Cần migration | Message cũ thiếu field |
-| Đổi `int amount` sang `String amount` | Breaking nếu không có adapter | Jackson coercion không đảm bảo semantic |
-| Đổi tên `orderId` thành `id` | Cần hỗ trợ alias/version | Consumer cũ thiếu trường quan trọng |
-| Đổi ngày từ ISO-8601 sang epoch integer | Cần agreement/module | Sai cách parse/timezone |
-| Đổi từ object sang array | Breaking | Mismatched JSON shape |
-| Đổi `eventType` hoặc type header | Có thể breaking | Consumer không tìm class/schema |
-| Xóa enum value hoặc thêm enum mới | Cần compatibility plan | Consumer cũ không nhận giá trị mới |
+| Add an optional field | Often yes | Consumer fails if strict unknown-properties checking is on |
+| Add a required field | Needs migration | Older messages lack the field |
+| Change `int amount` to `String amount` | Breaking without adapter | Jackson coercion may silently corrupt semantics |
+| Rename `orderId` to `id` | Needs alias/versioning | Old consumer misses required field |
+| Change ISO-8601 date to epoch integer | Needs agreement/module | Wrong parsing or timezone distortion |
+| Change object to array | Breaking | Mismatched JSON shape |
+| Change `eventType` or type header | Potentially breaking | Consumer cannot resolve class/schema |
+| Remove enum value or add new enum | Needs compatibility plan | Old consumer rejects unknown enum constant |
 
-### 19.1. Quy trình rollout tương thích
+### 19.1. Safe Compatible Rollout Workflow
 
-Một chiến lược thường an toàn:
+A generally safe rollout sequence:
 
-1. Định nghĩa **schemaVersion** và compatibility policy (backward/forward/both nếu cần).
-2. Đưa consumer mới lên trước nếu nó đọc được cả payload phiên bản cũ và mới.
-3. Nâng producer sau khi consumer mới được triển khai đầy đủ.
-4. Theo dõi conversion failures theo producer version, event type và schema version.
-5. Đợi khoảng retention/retry/replay window; consumer mới vẫn có thể nhận message cũ từ DLQ.
-6. Chỉ xóa compatibility path khi không còn nguồn phát hoặc replay payload cũ.
-7. Giữ migration/replay script có kiểm soát cho message đã quarantine.
+1. Define **`schemaVersion`** and a compatibility policy (backward/forward/both as required).
+2. Deploy the new consumer first if it can read both old and new payload versions.
+3. Upgrade the producer once the new consumer is fully rolled out.
+4. Monitor conversion failures by producer version, event type, and schema version.
+5. Wait out retention/retry/replay windows; new consumers may still receive old messages from DLQs.
+6. Remove legacy compatibility paths only after no old producers or historical replays remain.
+7. Maintain controlled migration/replay scripts for quarantined messages.
 
-**Không lấy “hai service deploy đồng thời” làm đảm bảo**: RabbitMQ có thể giữ lại message từ trước đợt deploy; DLQ có thể chứa dữ liệu từ tháng trước. Consumer phải kiểm thử cả **message lịch sử**, không chỉ message mới do producer cùng version tạo.
+**Never assume "both services deployed together" guarantees safety**: RabbitMQ may hold messages queued before deployment, and DLQs may hold data from last month. Consumers must be tested against **historical messages**, not only fresh payloads from the matching producer version.
 
-### 19.2. Ví dụ alias cho thay đổi tên trường
+### 19.2. Alias Example for Field Renames
 
-Với Jackson:
+With Jackson:
 
 ~~~java
 package com.example.orders.contract;
@@ -1030,34 +1030,34 @@ public record OrderCreated(
 ) {}
 ~~~
 
-`@JsonAlias` cho phép một số tên input thay thế trong quá trình deserialization. Đây có thể là **bước chuyển tiếp**, không bảo đảm hai tên có cùng ý nghĩa nghiệp vụ hay tự xử lý mọi trường hợp hai trường cùng xuất hiện. Cần test cách xử lý precedence và không duy trì alias vô hạn khi có thể gây mơ hồ.
+`@JsonAlias` accepts alternative input names during deserialization. It works as a **transitional bridge**, not a guarantee that two names share identical business semantics or handle messages containing both fields simultaneously. Test precedence behavior and avoid keeping ambiguous aliases forever.
 
-### 19.3. Collection, generic và đa hình
+### 19.3. Collections, Generics, and Polymorphism
 
-Listener nhận `List<OrderCreated>` hoặc `Map<String,OrderCreated>` cần cơ chế mang type information đầy đủ; một `List.class` đơn thuần có thể chỉ cho ra `List<LinkedHashMap>`. Với polymorphic hierarchy, phải xác định subtype hợp lệ bằng allowlist và hợp đồng schema.
+Listeners expecting `List<OrderCreated>` or `Map<String,OrderCreated>` need full type preservation; plain `List.class` can yield `List<LinkedHashMap>`. For polymorphic hierarchies, enforce allowed subtypes with an explicit allowlist and schema contract.
 
-Nếu listener chuyển từ một DTO cụ thể sang `Object` để “né lỗi”, conversion có thể thành generic map nhưng service lỗi ở bước cast hoặc mất validation. **Không coi trả về Map là đã sửa compatibility** trừ khi ứng dụng chủ động phân loại schema và validate từng type.
+If a listener switches from a concrete DTO to `Object` just to "dodge errors," conversion yields a generic map while downstream code breaks on casts or loses validation. **Never treat switching to `Map` as fixing compatibility** unless the app explicitly classifies schemas and validates each variant.
 
-## 20. Quan sát lỗi trước khi listener được gọi
+## 20. Observing Errors Before the Listener Is Invoked
 
-Để biết message lỗi ở đâu, cần metrics/logging ở **producer, container/error handler, DLQ và business service**.
+To pinpoint where messages fail, instrument metrics and logs across **producer, container/error handler, DLQ, and business service**.
 
-| Metric (tên minh họa) | Nguồn | Ý nghĩa |
+| Metric (illustrative name) | Source | Meaning |
 | --- | --- | --- |
-| `app_amqp_conversion_failed_total` | Listener container/error handler instrumentation | Số message không chuyển đổi được |
-| `app_amqp_handler_failed_total` | Business service | Lỗi sau khi có DTO |
-| `app_amqp_handler_completed_total` | Business service | Số event hoàn tất/commit |
-| `app_amqp_duplicate_suppressed_total` | Consumer inbox | Message đã xử lý trước đó được chặn trùng |
-| `app_amqp_publisher_returned_total` | RabbitTemplate returns | Publish không route được |
-| `app_amqp_publish_confirm_timeout_total` | Producer | Publish outcome chưa rõ |
-| `app_amqp_dlq_arrivals_total` | DLQ monitor | Message bị cách ly |
-| `rabbitmq_detailed_queue_messages_ready` | RabbitMQ Prometheus khi family phù hợp | Độ sâu ready queue |
+| `app_amqp_conversion_failed_total` | Listener container / error handler instrumentation | Count of unconvertible messages |
+| `app_amqp_handler_failed_total` | Business service | Failures after DTO creation |
+| `app_amqp_handler_completed_total` | Business service | Completed/committed events |
+| `app_amqp_duplicate_suppressed_total` | Consumer inbox | Previously processed messages deduplicated |
+| `app_amqp_publisher_returned_total` | RabbitTemplate returns | Unroutable publishes |
+| `app_amqp_publish_confirm_timeout_total` | Producer | Unknown publish outcomes |
+| `app_amqp_dlq_arrivals_total` | DLQ monitor | Quarantined messages |
+| `rabbitmq_detailed_queue_messages_ready` | RabbitMQ Prometheus (when enabled) | Ready queue depth |
 
-Các tên `app_` trong bảng là **quy ước của ứng dụng**, không phải metric chắc chắn được Spring Boot/Micrometer xuất tự động. Đừng gắn nhãn `eventId` hay nguyên exception message cho counter vì Prometheus cardinality có thể bùng nổ.
+`app_` names in this table are **application conventions**, not metrics automatically exported by Spring Boot/Micrometer. Never attach `eventId` or raw exception messages as Prometheus counter labels, or cardinality will explode.
 
-### 20.1. Phân loại log hữu ích
+### 20.1. Useful Log Classification
 
-Một log lỗi chuyển đổi nên có:
+A conversion error log should capture:
 
 ~~~text
 level=ERROR
@@ -1077,293 +1077,293 @@ redelivered=false
 action=REJECT_TO_DLQ
 ~~~
 
-`jsonPath` và `typeId` không phải lúc nào cũng có; chỉ ghi khi lấy được từ exception/metadata một cách an toàn. **Không đưa PII/secret hoặc raw JSON** vào logs trừ khi đã qua redaction và chính sách truy cập.
+`jsonPath` and `typeId` are not always available; log them only when safely extracted from exceptions/metadata. **Never log PII, secrets, or raw JSON** unless redacted and governed by access policies.
 
-### 20.2. Lỗi conversion có thể trùng với resource alarm hoặc mất consumer
+### 20.2. Conversion Failures Can Coincide with Resource Alarms or Missing Consumers
 
-Nếu message vào DLQ rất nhiều sau deploy, có thể conversion mismatch. Nếu queue `ready` tăng nhưng không có DLQ và consumer count=0, có thể listener không đăng ký do startup/auth/topology chứ chưa từng deserialize. Nếu publisher bị resource alarm chặn, có thể message **chưa vào queue**. Chẩn đoán cần nhìn:
+If DLQs spike right after a deployment, suspect conversion mismatch. If queue `ready` grows with no DLQ entries and `consumers=0`, listeners likely never subscribed due to startup/auth/topology errors—never reaching deserialization. If publishers hit broker resource alarms, messages may **not even be reaching queues**. Check together:
 
-1. Publisher confirm/return và outbox age.
-2. Queue ready/unacked, consumer count và broker alarms.
-3. Listener container logs và conversion error count.
-4. DLQ routing và message IDs.
-5. DB commits và business SLO.
+1. Publisher confirms/returns and outbox age.
+2. Queue ready/unacked, consumer count, and broker alarms.
+3. Listener container logs and conversion error counts.
+4. DLQ routing and message IDs.
+5. DB commits and business SLOs.
 
-**Không suy luận rằng queue trống nghĩa là mọi JSON đều parse tốt.** Message có thể đã bị dead-letter/drop hoặc chưa từng được route tới work queue.
+**Never infer from an empty queue that all JSON parsed cleanly.** Messages may have been dead-lettered/dropped or never routed to the work queue.
 
-## 21. Cây quyết định chẩn đoán
+## 21. Diagnostic Decision Tree
 
 ~~~mermaid
 flowchart TD
-    A["Message có ở queue mong đợi?"] -->|"Không"| B["Kiểm tra exchange/key/binding, confirms, returns, outbox"]
-    A -->|"Có"| C["Consumer có đăng ký và nhận delivery?"]
-    C -->|"Không"| D["Kiểm tra vhost, auth, listener container, queue declare"]
-    C -->|"Có"| E{"Handler đã vào dòng đầu?"}
-    E -->|"Có"| F["Business validation, DB/API, transaction"]
-    E -->|"Không"| G["Kiểm tra root cause conversion/argument"]
-    G --> H{"Body có phải bytes JSON đúng?"}
-    H -->|"Không"| I["Fix producer format/charset/compression"]
-    H -->|"Có"| J{"contentType và converter phù hợp?"}
-    J -->|"Không"| K["Fix media type/bean/factory"]
-    J -->|"Có"| L{"DTO/type headers/schema hợp lệ?"}
-    L -->|"Không"| M["Fix DTO/type mapper/version; quarantine"]
-    L -->|"Có"| N["Kiểm tra method argument và validation"]
+    A["Is message in expected queue?"] -->|"No"| B["Check exchange/key/binding, confirms, returns, outbox"]
+    A -->|"Yes"| C["Is consumer registered and receiving deliveries?"]
+    C -->|"No"| D["Check vhost, auth, listener container, queue declare"]
+    C -->|"Yes"| E{"Did handler enter line 1?"}
+    E -->|"Yes"| F["Business validation, DB/API, transaction"]
+    E -->|"No"| G["Inspect conversion/argument root cause"]
+    G --> H{"Are body bytes valid JSON?"}
+    H -->|"No"| I["Fix producer format/charset/compression"]
+    H -->|"Yes"| J{"Do contentType and converter match?"}
+    J -->|"No"| K["Fix media type/bean/factory"]
+    J -->|"Yes"| L{"Are DTO/type headers/schema valid?"}
+    L -->|"No"| M["Fix DTO/type mapper/version; quarantine"]
+    L -->|"Yes"| N["Check method arguments and validation"]
 ~~~
 
-### 21.1. Trình tự thực hiện bằng chứng
+### 21.1. Evidence-First Sequence
 
-**Bước 1 — Xác định phạm vi.** Chỉ một message ID, một queue, một producer version hay tất cả consumer? Lỗi bắt đầu sau khi deploy producer hay consumer?
+**Step 1 — Define scope.** One message ID, one queue, one producer version, or all consumers? Did errors start after a producer or consumer deployment?
 
-**Bước 2 — Kiểm tra dữ liệu gốc.** Dùng staging/DLQ hoặc bản sao raw có quyền phù hợp để đọc content type, charset, byte length, JSON shape và type headers. Đừng tự consume khỏi production queue.
+**Step 2 — Inspect original data.** Use staging/DLQ or an authorized raw copy to check content type, charset, byte length, JSON shape, and type headers. Never consume ad hoc from production queues.
 
-**Bước 3 — Xác minh converter thực.** Kiểm tra bean `RabbitTemplate`, `containerFactory` được chọn và cấu hình `ObjectMapper` thực, không chỉ nhìn file YAML.
+**Step 3 — Verify live converters.** Check the actual `RabbitTemplate` bean, selected `containerFactory`, and configured `ObjectMapper`, not just YAML files.
 
-**Bước 4 — Tái tạo offline.** Dùng bài test converter/DTO với cùng body/properties và dependency versions, sau đó kiểm tra full listener adapter bằng integration test khi cần.
+**Step 4 — Reproduce offline.** Write a unit test for the converter/DTO using the exact body, properties, and dependency versions, then verify full listener adapter behavior with an integration test when needed.
 
-**Bước 5 — Phân loại retry.** Permanent schema/type error không được requeue mãi; transient infrastructure/business error có retry budget riêng.
+**Step 5 — Classify retries.** Permanent schema/type errors must never requeue forever; transient infrastructure/business errors belong under bounded retry budgets.
 
-**Bước 6 — Khôi phục và đối soát.** Sau khi sửa code/config, replay có chọn lọc các message trong DLQ, giữ event ID và dùng idempotency trước khi xác nhận incident đã giải quyết.
+**Step 6 — Recover and reconcile.** After fixing code/config, selectively replay DLQ messages preserving original event IDs and idempotency before closing the incident.
 
-## 22. Mười bốn kịch bản kiểm thử thực hành
+## 22. Fourteen Hands-On Test Scenarios
 
-Các bài thử dưới đây nên chạy trong staging với broker, vhost, exchange, queue và data riêng. Với mỗi kịch bản, ghi **root cause**, conversion error, DLQ count, message ID, ACK/reject và business commit.
+Run these scenarios in staging with isolated broker/vhost/exchange/queue and test data. For each, record **root cause**, conversion error, DLQ count, message ID, ACK/reject outcome, and business commit.
 
-### A. JSON đúng, converter đúng
+### A. Valid JSON, Matching Converter
 
-1. Producer gửi `OrderCreated` bằng Jackson converter với `application/json`.
-2. Listener nhận DTO cụ thể và converter cùng contract.
-3. Xác minh body thành JSON object, listener chạy, DB commit.
-4. Kiểm tra ACK và metrics success.
+1. Producer sends `OrderCreated` via Jackson converter with `application/json`.
+2. Listener expects concrete DTO with matching converter contract.
+3. Verify body is a JSON object, listener runs, DB commits.
+4. Check ACK and success metrics.
 
-**Kỳ vọng:** đường chuẩn hoạt động; làm baseline cho các lỗi khác.
+**Expected:** baseline healthy path; reference point for all failure scenarios.
 
-### B. JSON bytes nhưng `text/plain`
+### B. JSON Bytes with `text/plain`
 
-1. Gửi raw JSON body nhưng set `contentType=text/plain`.
-2. Listener đợi DTO và dùng Jackson converter.
-3. Quan sát behavior conversion/argument mapper theo version.
-4. Sửa producer thành `application/json` và thử lại.
+1. Send raw JSON body with `contentType=text/plain`.
+2. Listener expects DTO using Jackson converter.
+3. Observe version-specific conversion/argument mapping behavior.
+4. Fix producer to `application/json` and retest.
 
-**Kỳ vọng:** hiểu ảnh hưởng của media type; không kết luận JSON body hỏng khi chỉ property sai.
+**Expected:** understand media type impact; avoid blaming JSON bytes when only a property is wrong.
 
-### C. Không đặt `contentType`
+### C. Missing `contentType`
 
-1. Gửi raw JSON mà không set media type.
-2. Thử trên converter/version thực tế.
-3. Kiểm tra cơ chế `assumeSupportedContentType` nếu có.
-4. So với khi set explicit `application/json`.
+1. Send raw JSON without setting media type.
+2. Test against your actual converter/version.
+3. Check `assumeSupportedContentType` behavior if present.
+4. Compare against explicit `application/json`.
 
-**Kỳ vọng:** không dựa vào giả định một version trên mọi hệ thống.
+**Expected:** do not generalize one version's fallback assumption across all systems.
 
-### D. Double serialization của Java String
+### D. Double Serialization of a Java String
 
-1. Đưa một String đã chứa JSON vào `convertAndSend()` dùng Jackson converter.
-2. Xem raw body dạng JSON quoted string.
-3. Listener đợi `OrderCreated`, quan sát conversion error.
-4. Sửa producer gửi DTO hoặc dùng `send()` với raw Message.
+1. Pass a String already containing JSON to `convertAndSend()` using a Jackson converter.
+2. Observe raw body as a quoted JSON string.
+3. Listener expecting `OrderCreated` fails conversion.
+4. Fix producer to pass the DTO or use `send()` with a raw `Message`.
 
-**Kỳ vọng:** phân biệt JSON object với JSON string chứa JSON text.
+**Expected:** distinguish a JSON object from a JSON string containing JSON text.
 
-### E. Body GZIP nhưng content type JSON
+### E. GZIP Body Marked as JSON
 
-1. Nén JSON body rồi gắn nhầm `application/json`.
-2. Cho converter parse trực tiếp.
-3. Quan sát lỗi parser/byte signature.
-4. Thêm bước giải nén đúng contract trong test.
+1. Compress a JSON body and mistakenly label it `application/json`.
+2. Let the converter parse it directly.
+3. Observe parser/byte-signature errors.
+4. Add contract-compliant decompression in the test.
 
-**Kỳ vọng:** biết khi nào lỗi là content encoding/compression, không phải DTO.
+**Expected:** recognize compression/content-encoding errors vs DTO bugs.
 
-### F. UUID và Instant sai định dạng
+### F. Malformed UUID and Instant
 
-1. Gửi `eventId="abc"` hoặc `occurredAt="yesterday"`.
-2. Quan sát Jackson `InvalidFormatException`/lỗi liên quan.
-3. Sửa payload đúng schema.
-4. Bổ sung validation cho các ràng buộc nghiệp vụ sau conversion.
+1. Send `eventId="abc"` or `occurredAt="yesterday"`.
+2. Observe Jackson `InvalidFormatException` / related failure.
+3. Fix payload to match schema.
+4. Add post-conversion validation for business constraints.
 
-**Kỳ vọng:** không cho một giá trị sai bị retry vô hạn.
+**Expected:** never retry invalid field formats indefinitely.
 
-### G. Thiếu Java Time module trong ObjectMapper
+### G. Missing Java Time Module in `ObjectMapper`
 
-1. Tạo converter bằng `new ObjectMapper()` không đăng ký module thời gian phù hợp.
-2. Deserialize DTO chứa `Instant`.
-3. So với `ObjectMapper` đã cấu hình module tương ứng.
-4. Kiểm tra converter bean thực trong listener.
+1. Build converter with plain `new ObjectMapper()` without registering the time module.
+2. Deserialize a DTO containing `Instant`.
+3. Compare with a properly configured `ObjectMapper`.
+4. Verify the actual converter bean wired into the listener.
 
-**Kỳ vọng:** phát hiện mismatch giữa MVC object mapper và AMQP converter.
+**Expected:** catch mismatches between MVC object mappers and AMQP converters.
 
-### H. Type header trỏ tới class không tồn tại
+### H. Type Header Pointing to Nonexistent Class
 
-1. Gửi body JSON hợp lệ và `__TypeId__` của class chỉ tồn tại ở producer.
-2. Cấu hình consumer để trường hợp test thực sự dùng header type.
-3. Quan sát lỗi class resolution/type mapping hoặc trusted package.
-4. Chuyển sang inferred DTO hoặc type mapping allowlist.
+1. Send valid JSON body with `__TypeId__` naming a producer-only class.
+2. Configure consumer so the test actually exercises header-based type lookup.
+3. Observe class-resolution/type-mapping or trusted-package failures.
+4. Switch to inferred DTOs or an allowlisted type mapping.
 
-**Kỳ vọng:** không mở `trustedPackages("*")` một cách tùy tiện.
+**Expected:** never open `trustedPackages("*")` recklessly.
 
-### I. DTO ở producer đổi field hoặc enum
+### I. Producer Evolves DTO Fields or Enums
 
-1. Producer thêm/đổi một field theo schema mới.
-2. Consumer cũ nhận message trong queue.
-3. Quan sát lỗi chuyển đổi/validation nếu có.
-4. Dùng schema version/alias/migration tương thích, kiểm tra lại.
-5. Thử cả message cũ trong DLQ sau khi đã deploy consumer mới.
+1. Producer adds/changes a field under a new schema.
+2. Older consumer pulls message from the queue.
+3. Observe conversion/validation failures if incompatible.
+4. Apply compatible schema versions/aliases/migration and retest.
+5. Also test old DLQ messages after deploying the new consumer.
 
-**Kỳ vọng:** đánh giá compatibility xuyên deployment và retention window.
+**Expected:** evaluate compatibility across deployments and retention windows.
 
-### J. Handler không được gọi nên try/catch không chạy
+### J. Handler Never Invoked so Try/Catch Never Runs
 
-1. Gửi JSON không parse được tới listener typed.
-2. Đặt metric/log tại dòng đầu method.
-3. Xác minh dòng đầu không chạy.
-4. Xem error handler/container logs và cách message bị reject.
+1. Send unparseable JSON to a typed listener.
+2. Place a metric/log on line 1 of the method.
+3. Verify line 1 never executes.
+4. Inspect container/error handler logs and rejection behavior.
 
-**Kỳ vọng:** đặt điểm giám sát đúng trước listener.
+**Expected:** place observability hooks ahead of the listener method.
 
-### K. Poison message và terminal DLQ
+### K. Poison Message and Terminal DLQ
 
-1. Gửi một payload permanent-invalid.
-2. Kiểm tra error handler/fatal strategy trên phiên bản thực.
-3. Xác minh message vào DLQ đúng, không lặp requeue.
-4. Ghi lại body/properties qua quarantine có quyền.
-5. Sửa lỗi và replay bằng ID gốc.
+1. Send a permanently invalid payload.
+2. Check error handler / fatal strategy on your actual version.
+3. Verify message enters DLQ cleanly with no requeue loop.
+4. Inspect body/properties from authorized quarantine.
+5. Fix and replay using original ID.
 
-**Kỳ vọng:** không mất message lỗi và không tạo retry storm.
+**Expected:** zero lost error messages and no retry storms.
 
-### L. DLX/binding bị cấu hình sai
+### L. Misconfigured DLX/Binding
 
-1. Cố tình đặt DLX hoặc routing key sai trong queue test.
-2. Gửi message conversion lỗi.
-3. Kiểm tra work queue, DLQ và broker logs.
-4. Sửa topology bằng migration hợp lệ.
-5. Thử lại với test event mới.
+1. Intentionally misconfigure DLX or dead-letter routing key on a test queue.
+2. Send a conversion-failing message.
+3. Check work queue, DLQ, and broker logs.
+4. Fix topology through a valid migration.
+5. Retest with a new test event.
 
-**Kỳ vọng:** reject không đồng nghĩa message chắc chắn có trong DLQ.
+**Expected:** reject does not guarantee the message landed in a DLQ.
 
-### M. DB commit nhưng consumer ACK bị mất
+### M. DB Commits Yet Consumer ACK Is Lost
 
-1. Cho một event hợp lệ xử lý và commit DB.
-2. Mô phỏng mất connection trước ACK broker nhận.
-3. Cho message redeliver.
-4. Kiểm tra inbox/unique constraint ngăn duplicate effect.
-5. Phân biệt redelivery hợp lệ với message poison.
+1. Process and commit a valid event to DB.
+2. Simulate connection drop before the broker receives ACK.
+3. Allow redelivery.
+4. Verify inbox/unique constraint blocks duplicate side effects.
+5. Distinguish valid redeliveries from poison messages.
 
-**Kỳ vọng:** lỗi connection không bị chẩn đoán nhầm là conversion error.
+**Expected:** connection failures are not misdiagnosed as conversion errors.
 
-### N. Lỗi route/publish chứ không phải conversion
+### N. Publish/Routing Bug Instead of Conversion Bug
 
-1. Gửi event hợp lệ nhưng dùng routing key không có binding.
-2. Bật mandatory/returns và correlated publisher confirms.
-3. Xác minh event không tới work queue.
-4. Khắc phục routing và phát lại từ outbox với event ID gốc.
-5. Kiểm tra listener DTO hoạt động sau khi route đúng.
+1. Send a valid event with an unbound routing key.
+2. Enable mandatory/returns and correlated publisher confirms.
+3. Verify the event never reached the work queue.
+4. Fix routing and replay from outbox with original event ID.
+5. Verify DTO listener succeeds once routed.
 
-**Kỳ vọng:** xử lý đúng tầng; không sửa converter khi message chưa đến consumer.
+**Expected:** fix the right layer; do not touch converters when messages never reached the consumer.
 
-## 23. Runbook ứng phó khi conversion errors tăng sau deploy
+## 23. Runbook When Conversion Errors Spike After Deploy
 
-Tình huống: vài phút sau một bản phát hành, `orders.events.queue` bắt đầu tăng DLQ, một số event không được xử lý và log xuất hiện `MessageConversionException`.
+Scenario: minutes after a release, `orders.events.queue` begins filling the DLQ, events stall, and logs emit `MessageConversionException`.
 
-**Mục tiêu:** dừng lan rộng, không mất dữ liệu, xác định đúng producer/consumer/schema mismatch và khôi phục xử lý có kiểm chứng.
+**Goal:** contain blast radius, lose no data, isolate the producer/consumer/schema mismatch, and verify recovery.
 
-### Pha 1 — Giữ an toàn dữ liệu
+### Phase 1 — Protect Data
 
-1. Xác định **vhost, queue, producer version, consumer version, thời gian bắt đầu**.
-2. Kiểm tra resource alarm, consumer count và publisher confirms/returns để phân biệt sự cố broker với lỗi converter.
-3. Đảm bảo DLX và DLQ hoạt động; nếu DLQ đang thiếu/bị cấu hình sai, **dừng luồng gây lỗi theo runbook** trước khi có thêm message bị drop.
-4. Không purge work queue hoặc DLQ để “giảm số đỏ”.
-5. Giữ outbox tại producer cho các event chưa có publish outcome đáng tin cậy.
-6. Thu thập một số message ID/body sample đã được bảo vệ, tránh log payload nhạy cảm.
+1. Identify **vhost, queue, producer version, consumer version, and start time**.
+2. Check broker resource alarms, consumer counts, and publisher confirms/returns to separate broker issues from converter failures.
+3. Verify DLX and DLQ are functioning; if DLQ is missing/misconfigured, **halt the failing flow per runbook** before more messages are dropped.
+4. Never purge work queues or DLQs to "clear red alerts."
+5. Keep events in producer outboxes whenever publish outcomes are uncertain.
+6. Safely capture a few protected message IDs/samples without dumping sensitive payloads.
 
-### Pha 2 — Tìm nguyên nhân
+### Phase 2 — Find Root Cause
 
-1. Đọc root cause của stack trace; xác định AMQP converter hay method argument/validation.
-2. So sánh raw body/properties giữa một message thành công và một message thất bại.
-3. Đối chiếu `contentType`, `contentEncoding`, `__TypeId__` và `schemaVersion`.
-4. Kiểm tra producer có gửi DTO, raw JSON hay String đã serialize.
-5. Xác định `RabbitTemplate` và `containerFactory` thực sử dụng converter nào.
-6. Kiểm tra `ObjectMapper`, Java Time module, type mapping và trusted packages.
-7. Tái tạo bằng unit test converter; bổ sung integration test với broker khi cần.
+1. Read the root cause in stack traces; separate AMQP conversion from method argument/validation failures.
+2. Compare raw body and properties between one succeeding message and one failing message.
+3. Check `contentType`, `contentEncoding`, `__TypeId__`, and `schemaVersion`.
+4. Verify whether the producer sends DTOs, raw JSON, or double-serialized Strings.
+5. Identify which converters `RabbitTemplate` and `containerFactory` actually use.
+6. Check `ObjectMapper`, Java Time module, type mapping, and trusted packages.
+7. Reproduce in a converter unit test; add a real-broker integration test when needed.
 
-### Pha 3 — Khắc phục tương thích
+### Phase 3 — Restore Compatibility
 
-1. Nếu producer mới tạo payload không tương thích, **rollback producer** hoặc phát triển consumer đọc cả hai version.
-2. Nếu converter/listener bean sai, sửa cấu hình và triển khai canary.
-3. Nếu media type sai, sửa producer trước; với message legacy, dùng adapter/migration được kiểm soát.
-4. Nếu schema đổi, sửa DTO, envelope/schema registry policy hoặc versioned deserializer; tránh nới rộng type allowlist không an toàn.
-5. Giữ retry riêng cho lỗi transient; permanent conversion lỗi đưa tới DLQ/quarantine với điểm dừng.
+1. If a new producer emits incompatible payloads, **roll back the producer** or deploy a dual-reading consumer.
+2. If converter/listener beans are miswired, fix config and canary deploy.
+3. If media type is wrong, fix the producer first; use controlled adapters/migrations for legacy queued messages.
+4. If schema drifted, update DTOs, envelope/schema registry policies, or versioned deserializers; never weaken type allowlists unsafely.
+5. Keep retries for transient failures; send permanent conversion errors to DLQ/quarantine with a clear stop.
 
-### Pha 4 — Replay và nghiệm thu
+### Phase 4 — Replay and Sign-Off
 
-1. Kiểm tra một message trước đó lỗi giờ có thể deserialize trong staging.
-2. Replay một tập nhỏ từ DLQ bằng **eventId gốc**.
-3. Theo dõi duplicate suppression, DB commit, ACK, publisher confirm và DLQ.
-4. Chỉ tăng tốc replay khi downstream còn capacity; không gây resource alarm.
-5. Đối soát nguồn event với đích theo ID, không chỉ so số message.
-6. Kiểm tra toàn bộ producer versions và dữ liệu cũ có thể còn trong backlog/DLQ.
-7. Ghi lại root cause, các test regression, guardrail và người chịu trách nhiệm.
+1. Verify a previously failing message now deserializes in staging.
+2. Replay a small batch from DLQ preserving **original `eventId`**.
+3. Watch duplicate suppression, DB commits, ACKs, publisher confirms, and DLQ counts.
+4. Scale replay speed only within downstream capacity without triggering resource alarms.
+5. Reconcile source events against targets by ID, not raw message counts alone.
+6. Audit all active producer versions and older messages remaining in backlogs/DLQs.
+7. Document root cause, regression tests, guardrails, and owners.
 
-**Tiêu chí đóng incident:** conversion failures trở về baseline, DLQ đã được triage hoặc có owner xử lý, event hợp lệ được commit trong SLO và không có event nguồn bị thất lạc/side effect trùng chưa đối soát.
+**Incident closure criteria:** conversion failures return to baseline, DLQs are triaged or owned, valid events commit within SLO, and zero source events are lost or left with unreconciled duplicate side effects.
 
-## 24. Những sai lầm phổ biến
+## 24. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ đọc exception ngoài cùng | Sửa sai tầng | Xem `Caused by` và exception class gốc |
-| Nghĩ broker tự validate JSON | Nhầm routing với conversion | Kiểm tra body/properties phía consumer |
-| JSON body có vẻ đúng thì bỏ qua content type | Converter có thể trả byte[] | Xác minh media type và converter version |
-| Gửi String đã là JSON qua Jackson `convertAndSend()` | JSON bị bọc trong JSON string | Gửi DTO hoặc raw `Message` bằng `send()` |
-| Dùng `SimpleMessageConverter` cho DTO JSON | Không có mapping tự động thành DTO | Cấu hình Jackson converter thống nhất |
-| Tạo `ObjectMapper` riêng thiếu modules | `Instant`/enum/format fail | Dùng mapper đã cấu hình và test |
-| Đổi `__TypeId__` tùy tiện | Consumer không nhận class hoặc sai type | Có versioned contract và allowlist |
-| Bật `trustedPackages("*")` | Mở rộng rủi ro deserialization | Trusted packages tối thiểu |
-| Nhận `Object`/`Map` để né hết lỗi schema | Lỗi chuyển sang runtime cast/validation | DTO/version rõ và kiểm tra contract |
-| Đặt try/catch trong listener để bắt pre-listener conversion | Catch không bao giờ chạy | Container error handler và DLQ |
-| Requeue mọi exception vô hạn | Poison message chiếm queue | Phân loại permanent/transient, retry budget |
-| Tắt retry cho mọi lỗi | Lỗi DB tạm thời bị DLQ quá sớm | Retry có backoff theo loại lỗi |
-| Coi reject là chắc chắn đã tới DLQ | DLX/binding có thể sai | Test routing và theo dõi DLQ |
-| Bật no-ack để queue trống | Message có thể mất trước business commit | ACK sau commit và idempotency |
-| Chỉ nhìn queue depth | Message có thể chưa được route hoặc đã DLQ | Publisher confirms/returns, outbox, DLQ |
-| Dùng eventId làm Prometheus label | Cardinality lớn | EventId trong log/trace, label theo error class |
-| Replay DLQ với ID mới | Duplicate side effects | Giữ ID ổn định và dedup ở storage |
-| Quên message cũ sau schema rollout | Dữ liệu tồn/delay queue vẫn không đọc được | Compatibility test với historical messages |
+| Reading only the outermost exception | Fixes the wrong layer | Follow `Caused by` to root cause |
+| Assuming the broker validates JSON | Confuses routing with conversion | Inspect consumer body/properties |
+| Ignoring `contentType` when body looks like JSON | Converter may return raw `byte[]` | Verify media type and converter version |
+| Passing JSON `String` to Jackson `convertAndSend()` | JSON wrapped inside a JSON string | Send DTO or raw `Message` via `send()` |
+| Using `SimpleMessageConverter` for JSON DTOs | No automatic DTO mapping | Configure Jackson converter consistently |
+| Creating custom `ObjectMapper` without modules | `Instant`/enum/format failures | Share Boot-configured mapper and test |
+| Changing `__TypeId__` casually | Consumer misses class or resolves wrong type | Use versioned contracts and allowlists |
+| Enabling `trustedPackages("*")` | Widens deserialization attack surface | Minimal trusted package allowlist |
+| Accepting `Object`/`Map` to dodge schema checks | Errors move to runtime casts/missing validation | Explicit DTO/versions and contract tests |
+| Putting try/catch inside listener for pre-listener errors | Catch block never runs | Use container error handlers and DLQs |
+| Infinitely requeueing every exception | Poison messages clog queues | Separate permanent vs transient; bound retries |
+| Disabling retries for all errors | Transient DB errors prematurely hit DLQ | Retry with backoff per error class |
+| Assuming reject guarantees DLQ delivery | DLX/binding may be broken | Test DLX routing and monitor DLQ |
+| Enabling no-ack just to empty queues | Messages lost before business commits | ACK post-commit with idempotency |
+| Watching queue depth alone | Messages may be unrouted or DLQ'd | Track confirms/returns, outbox, DLQ |
+| Using `eventId` as a Prometheus label | Cardinality explosion | Log/trace `eventId`; label by error class |
+| Replaying DLQ with new event IDs | Duplicate side effects | Keep IDs stable and dedup in storage |
+| Forgetting older messages after schema rollout | Backlog/delay queues stay unreadable | Test compatibility against historical messages |
 
-## 25. Checklist production cho contract JSON và lỗi conversion
+## 25. Production Checklist for JSON Contracts and Conversion Errors
 
-### Trước khi phát hành producer
+### Before Releasing Producer
 
-- [ ] Producer sử dụng DTO và converter rõ ràng; không vô tình double serialization.
-- [ ] Body là định dạng đã công bố, `contentType` và encoding được đặt nhất quán.
-- [ ] Event có `eventId` ổn định, `eventType` và `schemaVersion` nếu cần.
-- [ ] Không dựa vào Java FQCN producer làm hợp đồng cho mọi consumer.
-- [ ] Có contract test với các consumer tương thích hoặc fixture đã được chia sẻ.
-- [ ] Có publisher confirms/returns và outbox cho các event không được phép mất.
+- [ ] Producer uses explicit DTOs and converters; no accidental double serialization.
+- [ ] Body matches published format; `contentType` and encoding set consistently.
+- [ ] Events carry stable `eventId`, `eventType`, and `schemaVersion` as needed.
+- [ ] No reliance on producer Java FQCNs as universal consumer contracts.
+- [ ] Contract tests run against compatible consumers or shared fixtures.
+- [ ] Publisher confirms/returns and outbox protect events that cannot be lost.
 
-### Trước khi phát hành consumer
+### Before Releasing Consumer
 
-- [ ] Listener dùng đúng `containerFactory` và converter bean đã xác minh.
-- [ ] ObjectMapper có Java Time/module/enum/naming settings đúng.
-- [ ] DTO có constructor/record và validation phù hợp.
-- [ ] Type mapper ưu tiên phù hợp; allowlist không mở toàn bộ package tùy tiện.
-- [ ] Unit test raw body/properties đúng/sai, type header, JSON string và schema evolution.
-- [ ] Integration test conversion error xảy ra **trước listener method**.
-- [ ] Permanent errors reject/quarantine có điểm dừng; transient retries có backoff.
-- [ ] DLX/terminal DLQ đã thử với message sai content type và JSON.
-- [ ] Consumer commit trước ACK; inbox/idempotency xử lý redelivery/replay.
+- [ ] Listener uses the verified `containerFactory` and converter bean.
+- [ ] `ObjectMapper` has proper Java Time, modules, enum, and naming configuration.
+- [ ] DTO has valid constructors/records and validation rules.
+- [ ] Type mapper precedence is explicit; allowlists never open arbitrary packages.
+- [ ] Unit tests cover valid/invalid bodies/properties, type headers, JSON strings, and schema evolution.
+- [ ] Integration tests verify conversion failures trigger **before the listener method**.
+- [ ] Permanent errors reject/quarantine cleanly; transient errors retry with backoff.
+- [ ] DLX/terminal DLQ tested with wrong content types and malformed JSON.
+- [ ] Consumer commits before ACK; inbox/idempotency protects redeliveries and replays.
 
-### Vận hành và quan sát
+### Operations and Observability
 
-- [ ] Dashboard có conversion error rate, handler failure, DLQ arrivals và queue age.
-- [ ] Có structured log an toàn với content type, byte length, type metadata, error class.
-- [ ] Không log payload nhạy cảm và không dùng eventId làm metric label.
-- [ ] Có alert khi error rate tăng sau producer/consumer deployment.
-- [ ] Có owner cho DLQ, retention và replay policy.
-- [ ] Có runbook rollback producer, triển khai converter canary và xử lý message lịch sử.
-- [ ] Có kịch bản mất ACK sau commit và unknown publisher confirm để tránh duplicate/missing effects.
-- [ ] Có điều kiện nghiệm thu là **business commit và reconciliation**, không chỉ queue trống.
+- [ ] Dashboards track conversion error rates, handler failures, DLQ arrivals, and queue age.
+- [ ] Safe structured logs record content type, byte length, type metadata, and error class.
+- [ ] Never log sensitive payloads or use `eventId` as metric labels.
+- [ ] Alerts fire when conversion errors spike after producer/consumer deployments.
+- [ ] Clear ownership exists for DLQ triage, retention, and replay policy.
+- [ ] Runbooks exist for producer rollbacks, converter canaries, and historical message handling.
+- [ ] Tested lost-ACK-after-commit and unknown-publisher-confirm recovery without duplicates/losses.
+- [ ] Acceptance criteria verify **business commits and reconciliation**, not just empty queues.
 
-## 26. Tài liệu tham khảo và tổng kết
+## 26. References and Summary
 
-Những nguồn chính thức nên đối chiếu với **Spring AMQP, Spring Boot, Jackson và RabbitMQ versions đang chạy**:
+Official resources to verify against your **running Spring AMQP, Spring Boot, Jackson, and RabbitMQ versions**:
 
 - [Spring AMQP Reference — Message Converters](https://docs.spring.io/spring-amqp/reference/amqp/message-converters.html)
 - [Spring AMQP Reference — Exception Handling](https://docs.spring.io/spring-amqp/reference/amqp/exception-handling.html)
@@ -1373,12 +1373,11 @@ Những nguồn chính thức nên đối chiếu với **Spring AMQP, Spring Bo
 - [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx)
 - [Jackson Databind Documentation](https://github.com/FasterXML/jackson-databind)
 
-**`MessageConversionException` không phải một lỗi duy nhất.** Nó có thể đến từ raw bytes không phải JSON, `contentType` không được converter chấp nhận, sai charset/compression, String JSON bị serialize hai lần, type header/trusted package không phù hợp hoặc DTO/Jackson module bị lệch. Đôi khi lỗi đã chuyển qua tầng argument binding hoặc validation, nên cần đọc **root cause và nơi phát sinh**, không chỉ tên exception.
+**`MessageConversionException` is not one single error.** It can stem from non-JSON bytes, a `contentType` rejected by the converter, charset/compression mismatches, double-serialized JSON strings, incompatible type headers/trusted packages, or drifted DTO/Jackson modules. Sometimes the failure shifts into argument binding or validation, so inspect **the root cause and layer** rather than just the outer exception name.
 
-Trong **SPRING_AMQP**, đường chẩn đoán hiệu quả là: **xác minh publish và routing → xem raw body/properties an toàn → xác định converter thực tế → so method signature, type mapper, JSON schema → tái tạo bằng test → xử lý fatal/retry/DLQ phù hợp → replay/idempotent và đối soát nghiệp vụ**.
+In **SPRING_AMQP**, an effective diagnostic flow is: **verify publish and routing -> safely inspect raw body/properties -> verify live converters -> check method signature, type mapper, and JSON schema -> reproduce in tests -> apply proper fatal/retry/DLQ policy -> replay idempotently and reconcile business outcomes**.
 
-Bản tin sai định dạng cần có nơi cách ly và sửa chữa, không được requeue vô hạn. Bản tin hợp lệ cũng có thể được giao lại sau mất ACK, nên consumer phải bảo vệ side effect bằng **eventId ổn định, transaction và idempotency**. Đích cuối cùng không phải “hết stack trace”, mà là **event được diễn giải đúng, xử lý bền vững và có thể phục hồi khi một phần đường truyền thất bại**.
-
+Malformed messages need isolation and repair, never infinite requeues. Valid messages can also redeliver after lost ACKs, so consumers must guard side effects with **stable `eventId`s, transactions, and idempotency**. The ultimate goal is not "zero stack traces," but **events accurately parsed, durably processed, and safely recoverable when part of the pipeline fails**.
 
 
 

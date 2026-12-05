@@ -1,37 +1,37 @@
-# Nhiều customizer và thứ tự áp dụng trong Spring Modulith event metrics
+# Multiple Customizers and Application Order in Spring Modulith Event Metrics
 
-## 1. Tình huống: hai nhóm cùng muốn gắn nhãn vào event counter
+## 1. Scenario: Two Teams Both Want to Tag an Event Counter
 
-Một ứng dụng Spring Boot được tổ chức bằng **Spring Modulith** có module `ordering` công bố domain event `OrderPlaced`. Khi quan sát ứng dụng, nhóm vận hành muốn xem **số lượt công bố event theo kênh** (`web`, `mobile`). Nhóm sản phẩm lại muốn phân biệt **nguồn tạo đơn** (`self-service`, `staff`).
+A Spring Boot application organized with **Spring Modulith** has an `ordering` module that publishes the `OrderPlaced` domain event. When observing the application, the operations team wants to track **event publication counts by channel** (`web`, `mobile`). The product team also wants to distinguish **order creation origin** (`self-service`, `staff`).
 
-Spring Modulith hỗ trợ **`ModulithEventMetricsCustomizer`** để điều chỉnh các Micrometer counters theo loại event. Vì những phần khác nhau của ứng dụng có thể khai báo customizer của riêng mình, ta gặp ba câu hỏi:
+Spring Modulith supports **`ModulithEventMetricsCustomizer`** to adjust Micrometer counters per event type. Because different parts of an application can declare their own customizers, three questions arise:
 
-1. Có thể khai báo **nhiều bean `ModulithEventMetricsCustomizer`** không?
-2. Khi **nhiều customizer cùng đăng ký cho `OrderPlaced`**, chúng được áp dụng theo thứ tự nào?
-3. Nếu các quy tắc cùng sửa một thuộc tính trên `Counter.Builder`, kết quả có luôn là “customizer cuối cùng thắng” không?
+1. Can you declare **multiple `ModulithEventMetricsCustomizer` beans**?
+2. When **multiple customizers register rules for `OrderPlaced`**, in what order are they applied?
+3. If rules modify the same property on `Counter.Builder`, is the outcome always "last customizer wins"?
 
-Bài học này phân biệt rõ **thứ tự của Spring beans**, **thứ tự đăng ký quy tắc cho event** và **thứ tự tạo/hoàn thiện `Counter.Builder`**. Cách tiếp cận an toàn là không phụ thuộc vào thứ tự ngầm định khi thiết kế metric contracts.
+This lesson clearly distinguishes **Spring bean ordering**, **rule registration order for an event**, and **`Counter.Builder` creation/enrichment order**. The safe approach is never to rely on implicit ordering when designing metric contracts.
 
-> **Mục tiêu:** biết cách ghép nhiều customizer, tránh ghi đè/xung đột, hiểu ý nghĩa của `@Order`, và kiểm chứng tên/tags của meter thực tế qua Actuator hoặc một bài kiểm thử tích hợp.
+> **Goal:** learn how to combine multiple customizers, avoid overrides/conflicts, understand what `@Order` does, and verify actual meter names and tags via Actuator or an integration test.
 
-## 2. Customizer thực sự tùy biến cái gì?
+## 2. What Does a Customizer Actually Customize?
 
-Spring Modulith cung cấp hai dạng counter liên quan đến việc công bố domain event:
+Spring Modulith provides two counter forms related to domain event publication:
 
-| Meter Micrometer | Ý nghĩa |
+| Micrometer Meter | Meaning |
 | --- | --- |
-| `module.events.published` | Counter tổng hợp các lượt công bố event, dùng tags để phân loại |
-| `module.events.published.$moduleIdentifier.$simpleEventTypeName` | Counter riêng theo module và tên kiểu event Java, có thể thêm tags theo giá trị của event |
+| `module.events.published` | Aggregate counter of event publications, using tags for categorization |
+| `module.events.published.$moduleIdentifier.$simpleEventTypeName` | Individual counter by module and Java event type name; supports adding tags from event values |
 
-Ví dụ một lượt công bố `OrderPlaced` thuộc module `ordering` có thể làm tăng meter logic:
+For example, publishing `OrderPlaced` in the `ordering` module can increment the logical meter:
 
 ```text
 module.events.published.ordering.OrderPlaced
 ```
 
-`ModulithEventMetricsCustomizer` được dùng để tùy biến **cách tạo counter riêng cho event**; nó không phải một hook tự động sửa mọi meter trong `MeterRegistry` và cũng không phải hook điều khiển trình tự gọi các event listeners.
+`ModulithEventMetricsCustomizer` is used to customize **how the individual counter for an event is built**; it is not a hook that automatically modifies every meter in `MeterRegistry`, nor does it control the invocation order of event listeners.
 
-Trong API Spring Modulith:
+In the Spring Modulith API:
 
 ```java
 @FunctionalInterface
@@ -40,48 +40,48 @@ public interface ModulithEventMetricsCustomizer {
 }
 ```
 
-`ModulithEventMetrics` có hai cách đăng ký tùy biến:
+`ModulithEventMetrics` offers two ways to register customizations:
 
 ```java
-// Kiểu 1: làm giàu Counter.Builder đã được tạo
+// Form 1: enrich an already-created Counter.Builder
 <T> ModulithEventMetrics customize(
         Class<T> type,
         BiConsumer<T, Counter.Builder> consumer);
 
-// Kiểu 2: cung cấp logic tạo Counter.Builder
+// Form 2: supply the logic to create Counter.Builder
 <T> ModulithEventMetrics customize(
         Class<T> type,
         Function<T, Counter.Builder> factory);
 ```
 
-Đây là **chữ ký API để giải thích**, không phải các method được phép viết trực tiếp ngoài interface. Trong ứng dụng, thường dùng một lambda nhận `metrics` và gọi overload cần thiết.
+These are **API signatures for explanation**, not methods you rewrite outside the interface. In an application, you typically pass a lambda receiving `metrics` and invoke the needed overload.
 
-Điểm đáng chú ý từ JavaDoc:
+Notable details from the Javadoc:
 
-- `BiConsumer` nhận **event instance** và **Counter.Builder**, phù hợp để bổ sung tags theo dữ liệu event.
-- Overload `Function` tùy biến việc **tạo builder**. Builder được tạo theo cơ chế này **vẫn được áp dụng** các tùy biến đã đăng ký qua `BiConsumer`.
-- API không tuyên bố rằng hai rule cùng thay đổi một tag key sẽ có một chiến lược merge/ghi đè ổn định xuyên mọi phiên bản backend.
+- `BiConsumer` receives the **event instance** and **`Counter.Builder`**, making it suitable for adding tags from event data.
+- The `Function` overload customizes **builder creation**. A builder created this way **still receives** customizations registered via `BiConsumer`.
+- The API does not guarantee that two rules mutating the same tag key will follow a uniform merge/overwrite strategy across all backend versions.
 
-Vì vậy, nên tách hai giai đoạn: **tạo builder → làm giàu builder → đăng ký counter vào registry**. Không nhầm giai đoạn này với **thứ tự Spring gọi các bean customizer khi khởi tạo cấu hình**.
+Therefore, separate the two stages: **create builder → enrich builder → register counter in registry**. Do not confuse these stages with **the order Spring invokes customizer beans during configuration initialization**.
 
 ```mermaid
 flowchart TD
-    A["Spring context<br/>ModulithEventMetricsCustomizer beans"] --> B["Đăng ký quy tắc<br/>theo event type"]
-    B --> C["Có một event được publish"]
-    C --> D["Tạo Counter.Builder<br/>default hoặc factory"]
-    D --> E["Áp dụng quy tắc làm giàu<br/>BiConsumer cho event"]
-    E --> F["Đăng ký/tìm Counter<br/>trong MeterRegistry"]
-    F --> G["COUNT tăng"]
-    G --> H["/actuator/metrics<br/>hoặc monitoring backend"]
+    A["Spring context<br/>ModulithEventMetricsCustomizer beans"] --> B["Register rules<br/>by event type"]
+    B --> C["An event is published"]
+    C --> D["Create Counter.Builder<br/>default or factory"]
+    D --> E["Apply enrichment rules<br/>BiConsumer for event"]
+    E --> F["Register/find Counter<br/>in MeterRegistry"]
+    F --> G["COUNT increments"]
+    G --> H["/actuator/metrics<br/>or monitoring backend"]
 ```
 
-Sơ đồ là **mô hình khái niệm**. Cách lưu, chọn, gom quy tắc và thời điểm thực thi có thể thay đổi theo nhánh Spring Modulith; muốn khẳng định precedence trong ứng dụng cụ thể phải xem source/test của đúng phiên bản.
+This diagram is a **conceptual model**. How rules are stored, selected, merged, and executed can change across Spring Modulith branches; to assert exact precedence in a given app, inspect the source/tests of that exact version.
 
-## 3. Nhiều customizer cho **những event khác nhau**
+## 3. Multiple Customizers for **Different Events**
 
-Đây là trường hợp dễ quản lý nhất: mỗi customizer sở hữu một event type hoặc một nhóm event riêng, không cùng can thiệp vào cùng builder.
+This is the easiest case to manage: each customizer owns a separate event type or event group without touching the same builder.
 
-Giả sử:
+Suppose:
 
 ```java
 package com.example.shop.ordering;
@@ -95,7 +95,7 @@ package com.example.shop.payment;
 public record PaymentAuthorized(String paymentId, String provider) {}
 ```
 
-Ta khai báo hai Spring beans ở `com.example.shop.config`:
+We declare two Spring beans in `com.example.shop.config`:
 
 ```java
 package com.example.shop.config;
@@ -135,19 +135,19 @@ class DomainEventMetricsConfiguration {
 }
 ```
 
-Với cách tổ chức này:
+With this organization:
 
-- Quy tắc `orderEventTags` chỉ gắn tag `channel` cho `OrderPlaced`.
-- Quy tắc `paymentEventTags` chỉ gắn tag `provider` cho `PaymentAuthorized`.
-- Vì hai rule không cạnh tranh trên **cùng loại event và cùng tag**, thứ tự bean được gọi thường **không ảnh hưởng kết quả mong muốn**.
+- `orderEventTags` only attaches the `channel` tag to `OrderPlaced`.
+- `paymentEventTags` only attaches the `provider` tag to `PaymentAuthorized`.
+- Since the two rules do not compete on **the same event type and tag**, bean invocation order generally **does not affect the expected outcome**.
 
-Cần lưu ý: tự tạo bean không đồng nghĩa metric xuất hiện ngay khi ứng dụng khởi động. Counter riêng thường được đăng ký hoặc có dữ liệu sau khi event phù hợp được ghi nhận. Nếu không thấy metric, hãy kiểm tra event publication thực tế, runtime observability và tên meter của bản đang chạy.
+Note: creating the bean does not mean the metric appears immediately at startup. Individual counters are usually registered or populated only after a matching event is recorded. If a metric is missing, check actual event publication, runtime observability, and meter names in your running version.
 
-## 4. Nhiều customizer cho **cùng event type**
+## 4. Multiple Customizers for **the Same Event Type**
 
-Tình huống khó hơn: module `ordering` muốn thêm `channel`, còn một thư viện nội bộ muốn thêm `origin` cho chính `OrderPlaced`.
+A trickier scenario: the `ordering` module wants to add `channel`, while an internal library wants to add `origin` for the same `OrderPlaced` event.
 
-Ví dụ hai bean độc lập:
+Example with two independent beans:
 
 ```java
 @Bean
@@ -167,9 +167,9 @@ ModulithEventMetricsCustomizer orderOriginTags() {
 }
 ```
 
-Đoạn này minh họa hai method `@Bean` đặt trong một class `@Configuration` có sẵn và một helper `normalizeChannel(...)`. Các quy tắc **không trùng tag key**; trong cấu hình hỗ trợ tích lũy nhiều rule cho cùng event, kỳ vọng sẽ thu được cả `channel` và `origin`.
+This snippet shows two `@Bean` methods in an existing `@Configuration` class with a `normalizeChannel(...)` helper. The rules **do not collide on tag keys**; in setups supporting accumulating multiple rules per event, both `channel` and `origin` are expected.
 
-Tuy nhiên, để **không phụ thuộc** vào việc framework lưu/duyệt nhiều rule cùng type và không phải tranh luận bean nào chạy trước, có thể gom các rule liên quan vào một customizer với thứ tự được viết ra rõ ràng:
+However, to **avoid depending** on how the framework stores/iterates multiple rules for the same type and avoid debating which bean runs first, you can consolidate related rules into one customizer with an explicit sequence:
 
 ```java
 package com.example.shop.config;
@@ -201,37 +201,37 @@ class OrderEventMetricRules {
 }
 ```
 
-Ở đoạn mã này, **thứ tự lệnh bên trong lambda** là thứ tự Java đã định nghĩa: gắn `channel` rồi gắn `origin`. Nhưng tốt hơn nữa là dùng **hai tên tag khác nhau**, để kết quả không cần dựa vào việc Micrometer xử lý trùng key theo kiểu “first wins” hay “last wins”.
+In this code, the **statement order inside the lambda** is well-defined by Java: attach `channel`, then attach `origin`. Even better, use **two distinct tag names** so the outcome never relies on whether Micrometer handles duplicate keys as "first wins" or "last wins."
 
-### 4.1. Khi nào nên tách và khi nào nên gom?
+### 4.1. When to Split vs. Consolidate?
 
-| Tình huống | Cách tổ chức nên ưu tiên |
+| Situation | Preferred Organization |
 | --- | --- |
-| Hai rule thuộc **hai loại event độc lập** | Tách customizer bean để phân quyền sở hữu |
-| Một event cần thêm nhiều tag độc lập, tập quy tắc nhỏ | Một `BiConsumer` với các lệnh `builder.tag(...)` rõ ràng |
-| Nhiều module cùng muốn bổ sung tag cho một event | Có một nơi điều phối contract của metric; có thể nhận các rule độc lập rồi ghép có thứ tự chủ động |
-| Nhiều rule ghi **cùng tag key** hoặc thay tên meter | Không dựa vào độ ưu tiên ngầm; giải quyết xung đột bằng một quy tắc duy nhất |
-| Cần thay đổi cách khởi tạo `Counter.Builder` | Cân nhắc overload `Function` nhưng kiểm tra kỹ naming và tags chuẩn |
+| Two rules belong to **two independent event types** | Split customizer beans to separate ownership |
+| One event needs several independent tags with small rule logic | One `BiConsumer` with clear `builder.tag(...)` calls |
+| Multiple modules want to enrich tags on the same event | Have one coordinator for the metric contract; accept independent rules and compose them explicitly |
+| Multiple rules write **the same tag key** or change meter name | Do not rely on implicit precedence; resolve conflicts in a single rule |
+| Need to alter how `Counter.Builder` is initialized | Consider the `Function` overload, checking naming and standard tags carefully |
 
-Không có yêu cầu tất cả customizer toàn ứng dụng phải được gom thành một class. Điều cần bảo vệ là **mỗi metric có contract nhất quán**: tên, tập tag keys, ý nghĩa giá trị tag và chính sách về cardinality.
+There is no requirement to collapse every customizer across the application into one class. What must be protected is **a consistent contract for each metric**: name, tag-key set, tag-value semantics, and cardinality policy.
 
-## 5. Hiểu đúng **ba loại thứ tự**
+## 5. Properly Understanding **Three Kinds of Ordering**
 
-Một nguyên nhân của lỗi khó chẩn đoán là dùng cùng từ “order” cho ba việc khác nhau:
+One source of hard-to-diagnose bugs is using the single word "order" for three distinct things:
 
-| Thứ tự | Áp dụng tại đâu? | Điều có thể đảm bảo |
+| Order | Where Does It Apply? | What Can Be Guaranteed |
 | --- | --- | --- |
-| **A. Thứ tự duyệt Spring beans** | Spring cung cấp các bean `ModulithEventMetricsCustomizer` cho auto-configuration | `@Order`/`Ordered` chỉ có tác dụng khi phía tiêu thụ **sử dụng cơ chế duyệt có thứ tự** |
-| **B. Thứ tự đăng ký rule** | `metrics.customize(Event.class, ...)` được gọi để đăng ký từng rule | Phụ thuộc cách SPI/implementation lưu các rule; không được tự suy từ tên bean |
-| **C. Thứ tự xử lý builder** | Khi có event: tạo builder rồi chạy callback làm giàu | JavaDoc bảo đảm builder từ overload `Function` vẫn chịu các rule `BiConsumer`; **không** mặc định bảo đảm precedence giữa nhiều callback xung đột |
+| **A. Spring bean iteration order** | Spring supplies `ModulithEventMetricsCustomizer` beans to auto-configuration | `@Order`/`Ordered` only takes effect when the consumer **uses ordered traversal** |
+| **B. Rule registration order** | `metrics.customize(Event.class, ...)` is called to register each rule | Depends on how the SPI/implementation stores rules; cannot be inferred from bean names |
+| **C. Builder processing order** | On an event: create builder then run enrichment callbacks | Javadoc guarantees a builder from the `Function` overload still receives `BiConsumer` rules; it does **not** guarantee precedence across conflicting callbacks |
 
-Chính vì vậy, “bean A có `@Order(1)`” **không tương đương** với “tag A chắc chắn thắng khi hai callback cùng sửa một key”.
+Consequently, "bean A has `@Order(1)`" is **not equivalent** to "tag A definitely wins when two callbacks mutate the same key."
 
-### 5.1. `@Order` của Spring làm được gì?
+### 5.1. What Does Spring's `@Order` Actually Do?
 
-Trong Spring, annotation `@Order` và interface `Ordered` mô tả **độ ưu tiên** của một bean trong các cấu trúc collection/list có cơ chế sort. Theo thông lệ Spring, **số càng nhỏ thì mức ưu tiên càng cao**.
+In Spring, the `@Order` annotation and `Ordered` interface express a bean's **priority** inside sorted collections/lists. By Spring convention, **smaller numbers have higher priority**.
 
-Ví dụ:
+For example:
 
 ```java
 import org.springframework.core.annotation.Order;
@@ -253,17 +253,17 @@ ModulithEventMetricsCustomizer secondCustomizer() {
 }
 ```
 
-Hai `@Bean` này là mã minh họa trong `@Configuration`. Nếu một consumer gọi `ObjectProvider<ModulithEventMetricsCustomizer>.orderedStream()`, Spring sẽ trả các bean theo chính sách order, tức ưu tiên 10 trước 20. Tuy nhiên:
+These two `@Bean` methods are illustrative snippets inside a `@Configuration`. If a consumer calls `ObjectProvider<ModulithEventMetricsCustomizer>.orderedStream()`, Spring returns beans by order policy—priority 10 before 20. However:
 
-- Chỉ có `@Order` **chưa chứng minh** phiên bản Spring Modulith đang chạy tiêu thụ customizers theo `orderedStream()`.
-- Kể cả thứ tự **gọi `customize(metrics)`** đã rõ, thứ tự **áp dụng callback cho event** còn phụ thuộc implementation.
-- Nếu hai callback trùng tag key hoặc thay builder factory, `@Order` không tự tạo một hợp đồng merge được công bố.
+- Having `@Order` alone **does not prove** your running Spring Modulith version consumes customizers via `orderedStream()`.
+- Even when **`customize(metrics)` invocation order** is known, the order in which **callbacks run per event** still depends on the implementation.
+- If two callbacks collide on a tag key or replace the builder factory, `@Order` does not establish a documented merge contract.
 
-Nói cách khác, **`@Order` là tín hiệu ordering cho Spring**, không phải quy tắc ghi đè chung cho mọi API tùy biến.
+In other words, **`@Order` is an ordering hint to Spring**, not a universal override policy across customization APIs.
 
-### 5.2. Nếu bắt buộc có thứ tự cố định, hãy làm rõ tại một nơi
+### 5.2. If Fixed Ordering Is Mandatory, Make It Explicit in One Place
 
-Thay vì để hai bean cùng tranh chấp một tag, tạo **một** bean customizer và thực hiện các bước theo trình tự đã duyệt:
+Instead of letting two beans fight over a tag, create **one** customizer bean and run steps in an explicit sequence:
 
 ```java
 @Bean
@@ -273,126 +273,126 @@ ModulithEventMetricsCustomizer orderedOrderPlacedRules() {
             (event, builder) -> {
                 String channel = normalizeChannel(event.channel());
 
-                // 1. Chuẩn hóa dữ liệu nghiệp vụ.
+                // 1. Normalize business data.
                 builder.tag("channel", channel);
 
-                // 2. Bổ sung nguồn đã được định nghĩa duy nhất.
+                // 2. Add a single well-defined origin.
                 builder.tag("origin", "checkout");
 
-                // 3. Không thêm một tag "channel" lần nữa.
+                // 3. Do not add a second "channel" tag.
             });
 }
 ```
 
-Đoạn trên giả định helper `normalizeChannel` đã được định nghĩa. Thứ tự Java trong callback là rõ ràng, nhưng **kết quả không phụ thuộc vào xung đột** vì mỗi tag key được thêm một lần. Đây là cách đáng tin cậy hơn so với dự đoán “rule chạy cuối sẽ thay thế giá trị của rule chạy trước”.
+This snippet assumes `normalizeChannel` is already defined. Java execution order inside the callback is explicit, yet **the outcome does not depend on conflicts** because each tag key is added once. That is far more reliable than guessing "the last rule overwrites the earlier rule."
 
-### 5.3. Overload `Function` và `BiConsumer`: thứ tự có hợp đồng riêng
+### 5.3. `Function` and `BiConsumer` Overloads: A Separate Phased Contract
 
-JavaDoc của `ModulithEventMetrics` cho biết:
+The `ModulithEventMetrics` Javadoc states:
 
-- `customize(Class<T>, Function<T, Counter.Builder>)` cung cấp **cách tạo builder** cho event type đó.
-- `customize(Class<T>, BiConsumer<T, Counter.Builder>)` cung cấp **cách làm giàu builder**.
-- Builder được tạo bởi factory tùy biến **vẫn được xử lý** bởi các callback làm giàu đã đăng ký.
+- `customize(Class<T>, Function<T, Counter.Builder>)` supplies **how to create the builder** for that event type.
+- `customize(Class<T>, BiConsumer<T, Counter.Builder>)` supplies **how to enrich the builder**.
+- A builder created by a custom factory **is still processed** by registered enrichment callbacks.
 
-Điều này cho phép rút ra thứ tự **theo pha**:
+This yields a **phased** ordering:
 
 ```text
-Chọn builder (mặc định hoặc factory tùy biến)
-    → áp dụng các rule làm giàu (BiConsumer)
-    → đăng ký meter và ghi nhận publication
+Choose builder (default or custom factory)
+    → apply enrichment rules (BiConsumer)
+    → register meter and record publication
 ```
 
-Nhưng không đủ để kết luận rằng **hai factory đăng ký cho cùng một event type** sẽ cộng dồn được, hay factory A/B nào thắng khi xung đột. Nếu cần đổi tên metric hoặc thay cách dựng builder, nên quy định **một đầu mối sở hữu factory cho mỗi event type**.
+However, this is not enough to conclude that **two factories registered for the same event type** compose additively, or which of factory A/B wins on conflict. If you must change metric names or builder construction, designate **one owner for the factory per event type**.
 
-**Cảnh báo:** một `Counter.Builder` tùy biến có thể làm mất naming convention hoặc tag chuẩn nếu xây dựng không đúng. Khi đó dashboard theo `module.events.published.$moduleIdentifier.$simpleEventTypeName` có thể không còn hoạt động. Hãy ưu tiên overload `BiConsumer` khi nhu cầu chỉ là thêm tags.
+**Warning:** a custom `Counter.Builder` can drop standard naming conventions or default tags if built carelessly. Dashboards querying `module.events.published.$moduleIdentifier.$simpleEventTypeName` may stop working. Prefer the `BiConsumer` overload when you only need to add tags.
 
-## 6. Các xung đột cần tránh
+## 6. Conflicts to Avoid
 
-### 6.1. Hai quy tắc dùng cùng tag key
+### 6.1. Two Rules Using the Same Tag Key
 
-Ví dụ customizer A viết `channel=web`, B viết `channel=mobile` cho cùng event. Không nên giả định một trong hai có thể ghi đè mà không có hậu quả:
+For example, customizer A writes `channel=web` and B writes `channel=mobile` for the same event. Do not assume one silently overrides the other without side effects:
 
-- Micrometer làm việc với **meter identity** có tên và tập tags. Thêm trùng tag key có thể gây kết quả không như mong đợi hoặc dẫn đến series khác với dashboard đã viết.
-- Một số registry/backend còn có quy tắc riêng về **sự nhất quán của tag keys** cho các meter cùng tên.
-- Ngay cả khi thấy một giá trị thắng trong bản hiện tại, điều đó không phải hợp đồng nghiệp vụ nên phụ thuộc qua các nâng cấp.
+- Micrometer operates on **meter identity** defined by name and tag set. Adding duplicate tag keys can yield unexpected results or series differing from dashboard queries.
+- Some registries/backends also enforce **tag-key consistency** across meters sharing the same name.
+- Even if one value appears to win in the current release, that is not a business contract to rely on across upgrades.
 
-**Giải pháp:** chuẩn hóa giá trị `channel` ở một bước duy nhất, sau đó thêm nó **một lần**. Muốn thêm thông tin khác, dùng một key rõ nghĩa khác như `origin`.
+**Solution:** normalize the `channel` value in a single place, then add it **once**. To record a different piece of information, use another clearly named key such as `origin`.
 
-### 6.2. Hai rule cùng thay cách tạo builder
+### 6.2. Two Rules Both Replacing Builder Creation
 
-Nếu hai nơi cùng đăng ký overload `Function` cho `OrderPlaced.class`, có thể nảy sinh xung đột tên meter, base unit, description hoặc tags. Không nên gắn `@Order` để “chữa” điều này nếu chưa biết implementation xử lý nhiều factory như thế nào.
+If two places both register the `Function` overload for `OrderPlaced.class`, conflicts can arise over meter name, base unit, description, or tags. Do not slap `@Order` on them as a "fix" without knowing how the implementation handles multiple factories.
 
-**Giải pháp:** thống nhất **một factory cho mỗi event type** nếu thực sự cần thay factory; các thành phần khác chỉ đăng ký tag enrichments có tên riêng và được kiểm soát.
+**Solution:** agree on **one factory per event type** if replacing the factory is truly required; other components should only register controlled tag enrichments with distinct keys.
 
-### 6.3. Tags thay đổi cấu trúc theo dữ liệu
+### 6.3. Tags Changing Structure Based on Data
 
-Ví dụ:
+For example:
 
 ```java
-// Không nên: cùng một meter đôi lúc có tag "discount", đôi lúc không.
+// Avoid: the same meter sometimes has the "discount" tag and sometimes does not.
 if (event.hasDiscount()) {
     builder.tag("discount", "yes");
 }
 ```
 
-Khi cùng một metric name có tập tag keys không ổn định giữa các event, các exporter có thể khó tổng hợp hoặc không chấp nhận series. Nên dùng một tag key nhất quán:
+When the same metric name has an inconsistent set of tag keys across events, exporters may struggle to aggregate or reject series. Use a consistent tag key:
 
 ```java
 builder.tag("discount", event.hasDiscount() ? "yes" : "no");
 ```
 
-Đây là **mã minh họa** giả định event có method `hasDiscount()`; không phải method của record `OrderPlaced` ở ví dụ đầu bài.
+This is **illustrative code** assuming the event has a `hasDiscount()` method; it is not a method on the `OrderPlaced` record from the opening example.
 
-### 6.4. Cardinality và rò rỉ dữ liệu
+### 6.4. Cardinality and Data Leaks
 
-Không thêm `orderId`, `paymentId`, email, token, timestamp hay URL chứa ID vào metric tags. Những thuộc tính này có thể làm phát sinh vô số time series, tăng tải bộ nhớ và chi phí backend. Với `channel` hay `provider`, hãy giới hạn vào tập giá trị nhỏ, chuẩn hóa input không hợp lệ thành `other` và tuyệt đối không dùng dữ liệu bí mật làm nhãn.
+Never add `orderId`, `paymentId`, emails, tokens, timestamps, or URLs containing IDs to metric tags. These attributes can spawn unbounded time series, inflating memory load and backend costs. For `channel` or `provider`, restrict to small value sets, normalize invalid inputs to `other`, and never put secrets into labels.
 
-## 7. Một cấu hình khuyến nghị dễ mở rộng
+## 7. A Recommended Extensible Configuration
 
-Một cấu hình cho ứng dụng nhiều module có thể quy định:
+A configuration for a multi-module application can follow these rules:
 
-1. **Mỗi event type có một chủ sở hữu metric contract**: tên meter/tags và cách chuẩn hóa.
-2. **Mỗi tag key chỉ có một nơi quyết định giá trị**.
-3. Chỉ tách customizer bean khi các event/rule **độc lập**, hoặc có bằng chứng implementation hỗ trợ kết hợp theo ý định.
-4. Với các rule phải chạy theo thứ tự, đặt chúng **trong một chuỗi rõ ràng** ở một customizer thay vì trông chờ thứ tự quét Spring beans.
-5. Khi cần thay factory, tách riêng quyền sở hữu factory khỏi các rule làm giàu; kiểm tra kết quả trên `MeterRegistry`.
+1. **Each event type has one metric-contract owner:** meter/tag names and normalization rules.
+2. **Each tag key has only one place determining its value.**
+3. Split customizer beans only when events/rules are **independent**, or when implementation behavior explicitly supports the intended composition.
+4. For rules that must execute in sequence, place them **in an explicit chain** inside one customizer rather than relying on Spring bean scan order.
+5. When replacing the factory, separate factory ownership from enrichment rules and verify the result in `MeterRegistry`.
 
-Ví dụ:
+Example:
 
 ```mermaid
 flowchart LR
     A["order module<br/>OrderPlaced"] --> C["Metric contract<br/>ordering.OrderPlaced"]
     B["payment module<br/>PaymentAuthorized"] --> D["Metric contract<br/>payment.PaymentAuthorized"]
-    C --> E["Tag channel + origin<br/>một callback thống nhất"]
-    D --> F["Tag provider<br/>callback độc lập"]
+    C --> E["Tags channel + origin<br/>one unified callback"]
+    D --> F["Tag provider<br/>independent callback"]
     E --> G["MeterRegistry"]
     F --> G
     G --> H["Actuator / metrics"]
 ```
 
-Mẫu này phù hợp với triết lý Spring Modulith: từng application module có ranh giới rõ ràng, còn quan sát runtime có một contract ổn định, giúp kiểm tra tương tác và tránh coupling ẩn từ các module khác vào metrics của nhau.
+This pattern fits Spring Modulith's philosophy: each application module has clear boundaries, while runtime observability maintains a stable contract, making interactions verifiable without hidden cross-module coupling in metrics.
 
-## 8. Kiểm chứng số liệu và thứ tự sau khi chạy ứng dụng
+## 8. Verifying Metrics and Ordering After Running the Application
 
 ### 8.1. Dependencies
 
-Nếu dự án Spring Boot đã có BOM/dependency management Spring Modulith tương thích, có thể thêm:
+If your Spring Boot project already manages versions with a compatible Spring Modulith BOM/dependency management, add:
 
 ```kotlin
 dependencies {
-    // Cần compile API khi mã ứng dụng tham chiếu customizer.
+    // Compile-time API required when application code references the customizer.
     implementation("org.springframework.modulith:spring-modulith-observability-api")
 
-    // Insight cung cấp module observability và Spring Boot Actuator.
+    // Insight provides module observability and Spring Boot Actuator.
     runtimeOnly("org.springframework.modulith:spring-modulith-starter-insight")
 }
 ```
 
-Đây là ví dụ **Gradle Kotlin DSL** không ghim version vì giả định đã có BOM. Nếu chỉ cần module observability, có thể dùng artifact observability core thay vì starter Insight, nhưng để truy cập `/actuator/metrics` còn cần nền tảng Spring Boot Actuator và endpoint được expose.
+This **Gradle Kotlin DSL** example omits versions assuming a BOM is configured. If you only need module observability, you can use the observability core artifact instead of the Insight starter, though accessing `/actuator/metrics` still requires Spring Boot Actuator and endpoint exposure.
 
-### 8.2. Bật và xem meter trên Actuator
+### 8.2. Enabling and Inspecting Meters in Actuator
 
-Ví dụ `application.yml` cho môi trường học tập:
+Example `application.yml` for a learning environment:
 
 ```yaml
 management:
@@ -402,22 +402,22 @@ management:
         include: health, metrics, modulith
 ```
 
-Sau khi chạy ứng dụng và publish một event mẫu:
+After starting the app and publishing a sample event:
 
 ```bash
-# Liệt kê meter đã đăng ký
+# List registered meters
 curl -sS http://localhost:8080/actuator/metrics
 
-# Tìm counter logic riêng cho OrderPlaced
+# Look up the logical individual counter for OrderPlaced
 curl -sS \
   http://localhost:8080/actuator/metrics/module.events.published.ordering.OrderPlaced
 ```
 
-Response Actuator có thể có `name`, `measurements` và `availableTags`; nếu customizers hoạt động, ta kỳ vọng xuất hiện các key như `channel`, `origin` trong thông tin tags của counter riêng. Giá trị cụ thể cần xác minh trong ứng dụng của bạn.
+The Actuator response can include `name`, `measurements`, and `availableTags`; if customizers work, you expect keys like `channel` and `origin` in the individual counter's tag list. Verify exact values in your own application.
 
-**Đừng kết luận “customizer thứ hai không chạy” chỉ vì endpoint liệt kê một giá trị `COUNT`.** Counter có thể được gộp theo tags hoặc chưa có event thực sự tương ứng. Hãy truy vấn từng tổ hợp tag hoặc xem trực tiếp `MeterRegistry` trong bài kiểm thử tích hợp.
+**Do not conclude "the second customizer didn't run" just because the endpoint shows a single `COUNT` value.** Counters may be aggregated across tags, or matching events may not have been published yet. Query each tag combination or inspect `MeterRegistry` directly in an integration test.
 
-Ví dụ lọc tag trên metrics endpoint:
+Example of filtering by tags on the metrics endpoint:
 
 ```bash
 curl -G \
@@ -426,98 +426,98 @@ curl -G \
   http://localhost:8080/actuator/metrics/module.events.published.ordering.OrderPlaced
 ```
 
-`/actuator/modulith` giúp xác minh tên module theo runtime; endpoint này **không** trả lời thứ tự customizer. Tracing spans có thể liên hệ event với request, nhưng cũng không thay thế việc kiểm tra tags của metric.
+`/actuator/modulith` helps verify module names at runtime; this endpoint does **not** report customizer ordering. Tracing spans can correlate events with requests, yet also do not replace checking metric tags.
 
-### 8.3. Một bài kiểm thử tích hợp nên khẳng định điều gì?
+### 8.3. What Should an Integration Test Assert?
 
-Không chỉ kiểm tra rằng ứng dụng có hai bean. Hãy kiểm tra **sản phẩm cuối cùng**:
+Do not only assert that the application has two beans. Verify the **final output**:
 
-| Tình huống thử | Kết quả cần kiểm chứng |
+| Test Case | Outcome to Verify |
 | --- | --- |
-| Publish `OrderPlaced("o1", "web")` | Meter riêng `ordering.OrderPlaced` có tag `channel=web` và `origin=checkout` |
-| Publish `OrderPlaced("o2", "mobile")` | Có series mang `channel=mobile`, không làm mất series web |
-| Publish `OrderPlaced("o3", "unexpected")` | Chuyển thành `channel=other`, không tạo tag động vô hạn |
-| Publish `PaymentAuthorized` | Counter của payment có `provider`; không mặc định thừa tag `channel` của ordering |
-| Có hai rule vô tình dùng cùng tag key | Test/phần review báo xung đột; không coi “bean thứ hai thắng” là đặc tả |
-| Nâng version Spring Modulith/Micrometer | Bộ test tích hợp vẫn xác minh naming, tags, giá trị và thứ tự khi cần |
+| Publish `OrderPlaced("o1", "web")` | Individual meter `ordering.OrderPlaced` has `channel=web` and `origin=checkout` |
+| Publish `OrderPlaced("o2", "mobile")` | Series with `channel=mobile` exists without losing the `web` series |
+| Publish `OrderPlaced("o3", "unexpected")` | Normalized to `channel=other`, no unbounded dynamic tag |
+| Publish `PaymentAuthorized` | Payment counter has `provider`; does not inherit ordering's `channel` tag |
+| Two rules accidentally use the same tag key | Test/review flags the conflict; do not treat "second bean wins" as a spec |
+| Upgrade Spring Modulith/Micrometer version | Integration test suite still verifies naming, tags, values, and ordering if needed |
 
-Trong test Spring Boot có thể inject `ApplicationEventPublisher` và `MeterRegistry` rồi kiểm tra các `Counter` bằng tên + tag keys/values sau khi publish event. Không cần đoán thứ tự bằng log của constructor hay tên phương thức `@Bean`. Đặt tên module vào assertion theo **identifier thực tế**, không suy chỉ từ package khi dự án có module detection tùy chỉnh.
+In a Spring Boot test, inject `ApplicationEventPublisher` and `MeterRegistry` and assert on `Counter` instances by name + tag keys/values after publishing events. Do not guess ordering from constructor logs or `@Bean` method names. Assert module names using the **actual identifier**, rather than guessing from package names alone if custom module detection is configured.
 
-Nếu muốn kiểm tra riêng **Spring bean order**, có thể lấy `ObjectProvider<ModulithEventMetricsCustomizer>.orderedStream()` từ application context. Song **thứ tự được Spring trả về** không tự chứng minh đó là thứ tự callback chạy trong ModuleEventCounterFactory. Test đúng nhất vẫn quan sát counter đã tạo.
+If you specifically want to inspect **Spring bean order**, fetch `ObjectProvider<ModulithEventMetricsCustomizer>.orderedStream()` from the application context. Still, **the order returned by Spring** does not by itself prove callback execution order inside `ModuleEventCounterFactory`. Observing the created counter remains the definitive test.
 
-### 8.4. Thử nghiệm “hai rule cùng loại event” an toàn
+### 8.4. Safely Testing "Two Rules on the Same Event Type"
 
-Để nghiên cứu thứ tự trong phiên bản đang dùng mà không dựa vào giả định:
+To study ordering in your active version without relying on assumptions:
 
-1. Đăng ký hai customizer bổ sung hai key khác nhau, chẳng hạn `channel` và `origin`.
-2. Publish một event và xác minh **cả hai tag có xuất hiện** trên meter.
-3. Gắn `@Order(10)` và `@Order(20)`; đảo hai giá trị rồi khởi động lại.
-4. Quan sát xem tập tags có đổi không; với hai key độc lập, kết quả **nên tương đương**.
-5. Nếu cần chứng minh thứ tự callback, tạo **bài kiểm thử có instrumentation thứ tự gọi** dành riêng cho implementation/phiên bản đó; không biến thử nghiệm xung đột tag thành hợp đồng production.
+1. Register two customizers adding two distinct keys, such as `channel` and `origin`.
+2. Publish one event and verify **both tags appear** on the meter.
+3. Add `@Order(10)` and `@Order(20)`; swap the values and restart.
+4. Observe whether the tag set changes; with two independent keys, the outcome **should be equivalent**.
+5. If you must prove callback invocation order, write a **test instrumenting call order** specifically for that implementation/version; never turn a tag-conflict test into a production contract.
 
-Không yêu cầu phải sửa cấu hình production để thử; dùng hồ sơ local hoặc một test context.
+You do not need to modify production configuration to test this; use a local profile or a test context.
 
-## 9. Phân biệt customizer với event listener và tracing
+## 9. Distinguishing Customizers from Event Listeners and Tracing
 
-Một kiến trúc có thể có nhiều listener của `OrderPlaced`, nhưng **số listener khác số customizer**:
+An architecture can have multiple listeners for `OrderPlaced`, yet **listener count is unrelated to customizer count**:
 
-- `@ApplicationModuleListener` hoặc `@EventListener` xử lý **nghiệp vụ sau khi có event**.
-- `ModulithEventMetricsCustomizer` cấu hình **cách ghi counter của việc công bố event**.
-- `ModulithObservationConvention` điều chỉnh **convention cho module observations/spans**, không đồng nghĩa tùy biến event counter.
-- `ApplicationModules` và `/actuator/modulith` mô tả **ranh giới module và phụ thuộc được phát hiện**, không có thông tin precedence của metrics customizers.
+- `@ApplicationModuleListener` or `@EventListener` handles **business logic after the event occurs**.
+- `ModulithEventMetricsCustomizer` configures **how counters for event publication are recorded**.
+- `ModulithObservationConvention` adjusts **conventions for module observations/spans**, which is distinct from customizing event counters.
+- `ApplicationModules` and `/actuator/modulith` describe **module boundaries and detected dependencies**, containing no information about metrics customizer precedence.
 
-Kể cả khi counter `module.events.published.ordering.OrderPlaced` tăng, điều đó không chứng minh tất cả listeners đã hoàn tất. Muốn biết publication/listener completion cần dùng Event Publication Registry hoặc telemetry tương ứng. Muốn biết event đi qua các module nào trong một request, cần traces/spans và context propagation phù hợp, đặc biệt qua `@Async` hoặc message broker.
+Even when `module.events.published.ordering.OrderPlaced` increments, that does not prove all listeners completed. To check publication/listener completion, use the Event Publication Registry or corresponding telemetry. To see which modules an event passed through during a request, use traces/spans and proper context propagation, especially across `@Async` or message brokers.
 
-## 10. Lỗi thường gặp và cách xử lý
+## 10. Common Errors and How to Handle Them
 
-| Hiện tượng | Nguyên nhân có thể | Hành động |
+| Symptom | Possible Cause | Action |
 | --- | --- | --- |
-| Có hai customizer beans nhưng chỉ thấy một tag | Phiên bản không tích lũy rule cùng type như kỳ vọng, điều kiện đăng ký khác nhau, hoặc tag bị lọc | Đọc meter từ registry; chuyển sang một customizer điều phối rõ ràng nếu cần |
-| Đổi `@Order` mà kết quả metric không đổi | Hai rule độc lập, hoặc consumer không dùng thứ tự bean để quyết định builder callbacks | Không suy lỗi; kiểm tra source/API và yêu cầu thứ tự thật |
-| Tag trùng key có kết quả khó hiểu | Nhiều rule cùng ghi một key | Chỉ giữ một chủ sở hữu giá trị tag |
-| Meter chưa xuất hiện ngay khi start | Counter riêng chưa được tạo/ghi nhận vì chưa có event phù hợp | Publish event trong test; liệt kê `/actuator/metrics` |
-| Counter có tên khác dự đoán | Module identifier, simple event type name hoặc custom builder factory thay đổi | Xem `/actuator/modulith` và tên meter thực tế |
-| Một series biến mất sau refactor | Event class/module đổi tên, hoặc tag contract thay đổi | Review dashboard và migration metric names/tags |
-| Mỗi event có tag keys khác nhau | Callback thêm tag theo điều kiện | Giữ tập tag keys ổn định; dùng `other`/`none` làm giá trị |
-| Số lượng time series tăng vọt | Gắn event ID, user ID hoặc giá trị tự do vào tags | Dùng low-cardinality tags và chuẩn hóa input |
-| Counter tăng nhưng listener không hoàn tất | Counter đo publish, không đo kết quả xử lý listener | Kiểm tra publication status, logs và tracing |
-| Tracing không nối spans giữa modules | Mất context qua async/executor/broker | Kiểm tra context propagation, không đổ lỗi cho metrics customizer |
+| Two customizer beans exist, but only one tag appears | Version does not accumulate same-type rules as expected, registration conditions differ, or tags are filtered | Inspect meters in registry; consolidate into one explicit coordinating customizer if needed |
+| Changing `@Order` does not change metric output | Rules are independent, or consumer does not use bean order to determine builder callbacks | Do not assume a bug; check source/API and actual ordering requirement |
+| Confusing results for duplicate tag keys | Multiple rules write the same key | Keep a single owner for each tag key's value |
+| Meter missing right after startup | Individual counter not created/recorded until a matching event occurs | Publish an event in a test; list `/actuator/metrics` |
+| Counter has a different name than predicted | Module identifier, simple event type name, or custom builder factory changed | Check `/actuator/modulith` and actual meter names |
+| A series disappears after refactoring | Event class/module renamed, or tag contract changed | Review dashboards and migrate metric names/tags |
+| Different events have different tag-key sets | Callback adds tags conditionally | Keep tag keys consistent; use `other`/`none` as values |
+| Time-series count skyrockets | Event ID, user ID, or free-form strings attached to tags | Use low-cardinality tags and normalize inputs |
+| Counter increments while listener fails | Counter measures publish, not listener completion | Inspect publication status, logs, and tracing |
+| Tracing does not connect spans across modules | Context lost across async/executor/broker | Fix context propagation; do not blame the metrics customizer |
 
-## 11. Bài tập tự kiểm tra
+## 11. Self-Check Exercises
 
-**Bài tập 1.** Hai bean customizer lần lượt thêm `channel` và `origin` cho `OrderPlaced`. Có thể khẳng định bean có `@Order(20)` chạy **sau** bean có `@Order(10)` trong mọi implementation Spring Modulith và chắc chắn ghi đè tag trùng key không?
+**Exercise 1.** Two customizer beans add `channel` and `origin` respectively to `OrderPlaced`. Can we assert that the bean with `@Order(20)` runs **after** `@Order(10)` in every Spring Modulith implementation and definitely overrides a colliding tag key?
 
-**Gợi ý:** Không. `@Order` có ý nghĩa trong cơ chế collection/stream được sắp xếp của Spring. Việc SPI triển khai thế nào và callback áp dụng theo thứ tự nào phải kiểm tra trong phiên bản cụ thể. Đừng thiết kế xung đột tag key.
+**Hint:** No. `@Order` applies within Spring's ordered collection/stream mechanisms. How the SPI is implemented and in what order callbacks execute must be verified in the specific version. Never design colliding tag keys.
 
-**Bài tập 2.** Một customizer sử dụng overload `Function` để tạo builder, customizer khác dùng `BiConsumer` để gắn tag. JavaDoc cho phép kết luận gì?
+**Exercise 2.** One customizer uses the `Function` overload to create the builder, while another uses `BiConsumer` to attach tags. What does the Javadoc allow us to conclude?
 
-**Gợi ý:** Builder từ factory vẫn chịu các rule `BiConsumer`. Nhưng chưa thể kết luận thứ tự/precedence giữa **nhiều factory** cho cùng type hoặc giữa nhiều rule cùng sửa một thuộc tính.
+**Hint:** A builder from the factory still receives `BiConsumer` rules. However, you cannot assume ordering/precedence across **multiple factories** for the same type or across multiple rules mutating the same attribute.
 
-**Bài tập 3.** Một event có `channel=null`, event tiếp theo có `channel="mobile"`. Vì sao nên chuẩn hóa?
+**Exercise 3.** One event has `channel=null`, and the next has `channel="mobile"`. Why should we normalize?
 
-**Gợi ý:** Tags yêu cầu giá trị hợp lệ và tập giá trị kiểm soát được; nên biến trường hợp null/không thuộc danh sách thành `other`, tránh lỗi và cardinality không dự đoán được.
+**Hint:** Tags require valid values and a controlled value set; convert null/out-of-list cases to `other` to avoid errors and unpredictable cardinality.
 
-**Bài tập 4.** Trong cấu hình nhiều module, làm sao chứng minh mọi rule `OrderPlaced` đã tạo ra đúng tập tags sau một lần publish?
+**Exercise 4.** In a multi-module configuration, how can you prove all `OrderPlaced` rules produced the right tag set after a single publication?
 
-**Gợi ý:** Dùng bài kiểm thử tích hợp với event publisher và `MeterRegistry` hoặc truy vấn `/actuator/metrics` kèm bộ lọc `tag`. Kiểm chứng metric cuối cùng thay vì chỉ đếm số bean có mặt.
+**Hint:** Write an integration test using the event publisher and `MeterRegistry`, or query `/actuator/metrics` with `tag` filters. Verify the resulting metric directly rather than merely counting registered beans.
 
-## 12. Tổng kết
+## 12. Summary
 
-Khi có **nhiều `ModulithEventMetricsCustomizer`**, quy tắc thực dụng là:
+When working with **multiple `ModulithEventMetricsCustomizer` beans**, the pragmatic rules are:
 
-1. Phân biệt **Spring bean order**, **thứ tự đăng ký các rule** và **thứ tự xử lý `Counter.Builder`**.
-2. **`@Order`** chỉ có tác dụng khi nơi tiêu thụ dùng collection/stream có ordering; không tự bảo đảm một chính sách “last wins” cho các tag bị sửa trùng.
-3. Hai overload `customize(...)` có trách nhiệm khác nhau: `Function` tạo builder; `BiConsumer` làm giàu builder sau khi được tạo.
-4. Ưu tiên **các customizer độc lập cho event khác nhau**, và **một nơi điều phối** nếu nhiều rule cùng tác động lên một event, nhất là khi trùng tag key hoặc cùng thay factory.
-5. Luôn kiểm chứng **meter name, tags và số liệu thực tế**; các giới hạn về cardinality, event publication vs listener completion và context propagation vẫn phải được xem xét riêng.
+1. Distinguish **Spring bean order**, **rule registration order**, and **`Counter.Builder` processing order**.
+2. **`@Order`** only matters when the consumer uses an ordered collection/stream; it never guarantees a "last wins" policy for conflicting tag mutations.
+3. The two `customize(...)` overloads have distinct responsibilities: `Function` creates the builder; `BiConsumer` enriches the builder after creation.
+4. Prefer **independent customizers for different events**, and **one coordinator** when multiple rules affect the same event—especially if tag keys could collide or a factory is replaced.
+5. Always verify **actual meter names, tags, and measurements**; cardinality limits, event publication vs. listener completion, and context propagation still require separate attention.
 
-Áp dụng đúng giúp dashboard ổn định khi ứng dụng Spring Modulith tăng số module, nhiều nhóm cùng mở rộng metrics và hệ thống cần đối chiếu **module graph, Actuator, event metrics và tracing** trong vận hành.
+Applying these practices keeps dashboards stable as a Spring Modulith app grows in modules, multiple teams extend metrics, and operations correlates the **module graph, Actuator, event metrics, and tracing**.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Modulith — Production-ready Features: Observability Metrics](https://docs.spring.io/spring-modulith/reference/production-ready.html): tên counters và ví dụ `ModulithEventMetricsCustomizer`.
-- [Spring Modulith — `ModulithEventMetricsCustomizer` API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/observability/ModulithEventMetricsCustomizer.html): callback `customize(ModulithEventMetrics)`.
-- [Spring Modulith — `ModulithEventMetrics` API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/observability/ModulithEventMetrics.html): overload `Function` và `BiConsumer` và quan hệ giữa các phase tùy biến.
-- [Spring Modulith — Module Observability Auto-configuration API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/observability/autoconfigure/ModuleObservabilityAutoConfiguration.html): nhận `ObjectProvider<ModulithEventMetricsCustomizer>` khi tạo counter factory.
-- [Spring Framework — `ObjectProvider.orderedStream()`](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/beans/factory/ObjectProvider.html): thứ tự bean dựa trên Spring ordering conventions.
-- [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): MeterRegistry, `/actuator/metrics` và cách kiểm tra tags.
+- [Spring Modulith — Production-ready Features: Observability Metrics](https://docs.spring.io/spring-modulith/reference/production-ready.html): counter names and `ModulithEventMetricsCustomizer` examples.
+- [Spring Modulith — `ModulithEventMetricsCustomizer` API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/observability/ModulithEventMetricsCustomizer.html): `customize(ModulithEventMetrics)` callback.
+- [Spring Modulith — `ModulithEventMetrics` API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/observability/ModulithEventMetrics.html): `Function` and `BiConsumer` overloads and the relationship between customization phases.
+- [Spring Modulith — Module Observability Auto-configuration API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/observability/autoconfigure/ModuleObservabilityAutoConfiguration.html): consuming `ObjectProvider<ModulithEventMetricsCustomizer>` when creating the counter factory.
+- [Spring Framework — `ObjectProvider.orderedStream()`](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/beans/factory/ObjectProvider.html): bean order based on Spring ordering conventions.
+- [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): `MeterRegistry`, `/actuator/metrics`, and how to inspect tags.

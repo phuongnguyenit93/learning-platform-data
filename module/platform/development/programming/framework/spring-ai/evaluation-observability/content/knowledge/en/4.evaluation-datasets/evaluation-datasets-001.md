@@ -1,166 +1,166 @@
-# Thiết kế ca đánh giá: đầu vào, ngữ cảnh, kết quả tham chiếu và tiêu chí
+# Designing Evaluation Cases: Input, Context, Reference Results, and Criteria
 
-## 1. Vì sao cần thiết kế ca đánh giá có cấu trúc?
+## 1. Why Do We Need Structured Evaluation Cases?
 
-Một ứng dụng Spring AI có thể trả lời trôi chảy nhưng vẫn **sai sự thật**, lấy nhầm tài liệu, gọi sai công cụ hoặc mất quá nhiều thời gian. Để so sánh các phiên bản prompt, model, bộ truy xuất và pipeline RAG một cách có căn cứ, ta cần một **tập dữ liệu đánh giá** (evaluation dataset) gồm các ca kiểm thử được định nghĩa trước.
+A Spring AI application can respond fluently while still being **factually wrong**, retrieving the wrong documents, calling the wrong tools, or taking too long. To compare versions of prompts, models, retrievers, and RAG pipelines on a solid footing, we need an **evaluation dataset** composed of predefined test cases.
 
-Đơn vị cơ bản của tập dữ liệu là **ca đánh giá** (evaluation case). Mỗi ca mô tả tình huống người dùng gặp phải, thông tin mà hệ thống được phép sử dụng, kết quả đúng mong đợi và quy tắc xác định một lần chạy có đạt yêu cầu hay không. Một ca cần đủ thông tin để người khác đọc, tái hiện và chấm lại mà không phải tự suy đoán ý định của tác giả.
+The basic unit of a dataset is an **evaluation case**. Each case describes the situation a user encounters, the information the system is permitted to use, the expected correct outcome, and the rules for determining whether a run meets requirements. A case must contain enough information for someone else to read, reproduce, and re-score it without having to guess the author's intent.
 
-Trong module *Spring AI Evaluation & Observability*, tập ca này là nền tảng để:
+In the *Spring AI Evaluation & Observability* module, this set of cases serves as the foundation to:
 
-- Kiểm tra **mức liên quan** của câu trả lời đối với câu hỏi (answer relevance).
-- Kiểm tra **độ đúng sự thật và bám sát nguồn** (factual correctness, faithfulness/groundedness), nhất là với RAG.
-- Kiểm tra trình tự **gọi công cụ**, đối số, kết quả công cụ và hành vi trả lời.
-- Đối chiếu kết quả giữa các phiên bản prompt, model, dữ liệu và pipeline; kết nối lỗi chất lượng với **traces, metrics, token, chi phí và độ trễ**.
+- Verify the **relevance** of an answer to the question (answer relevance).
+- Verify **factual correctness and grounding** (factual correctness, faithfulness/groundedness), especially for RAG.
+- Verify the **tool-calling** sequence, arguments, tool results, and response behavior.
+- Compare results across versions of prompts, models, data, and pipelines; connect quality failures to **traces, metrics, tokens, cost, and latency**.
 
-### Bốn thành phần không thể thiếu
+### Four Essential Components
 
-| Thành phần | Câu hỏi phải trả lời | Ví dụ trong ứng dụng hỏi đáp chính sách |
+| Component | Question to Answer | Example in a Policy Q&A Application |
 |---|---|---|
-| **Đầu vào — `input`** | Người dùng thực sự hỏi gì? Hệ thống nhận lịch sử hội thoại, ngôn ngữ, ràng buộc nào? | “Nhận hàng ngày 05/11, hôm nay 09/11 có được trả không?” |
-| **Ngữ cảnh — `context`** | Tài liệu, dữ liệu, trạng thái công cụ nào có thể được dùng để trả lời? Chúng thuộc phiên bản nào? | Điều khoản đổi trả “trong 7 ngày từ lúc nhận hàng” cùng mã tài liệu nguồn |
-| **Kết quả tham chiếu — `reference`** | Đâu là sự thật cần nêu, hành động cần thực hiện hoặc hành vi cần tránh? | Có thể trả nếu đáp ứng điều kiện sử dụng và hóa đơn; phải dẫn đúng chính sách |
-| **Tiêu chí — `criteria`** | Dùng thước đo, ngưỡng và điều kiện loại nào để chấm? | Đủ ý, đúng nguồn, không thêm thông tin, dẫn chứng hợp lệ |
+| **Input — `input`** | What is the user actually asking? What conversation history, language, and constraints does the system receive? | "Received the item on Nov 5, today is Nov 9—can I return it?" |
+| **Context — `context`** | Which documents, data, and tool states may be used to answer? Which version do they belong to? | Return policy clause "within 7 days from delivery" along with the source document ID |
+| **Reference — `reference`** | What facts must be stated, what actions must be taken, or what behaviors must be avoided? | Eligible for return if usage and receipt conditions are met; must cite the right policy |
+| **Criteria — `criteria`** | Which metrics, thresholds, and disqualifying conditions are used to score? | Complete facts, faithful to source, no fabricated info, valid citations |
 
-Sơ đồ vai trò của bốn thành phần:
+Diagram of the roles of the four components:
 
 ```mermaid
 flowchart LR
-    I["Input"] --> P["Chạy ứng dụng Spring AI"]
-    C["Context được cố định / cung cấp"] --> P
+    I["Input"] --> P["Run Spring AI application"]
+    C["Fixed / provided Context"] --> P
     P --> O["Actual output + tool calls + trace"]
-    O --> E["Bộ chấm / người đánh giá"]
+    O --> E["Scorer / human evaluator"]
     R["Reference"] --> E
     K["Criteria"] --> E
-    E --> S["Điểm, lý do, PASS / FAIL"]
+    E --> S["Score, rationale, PASS / FAIL"]
 ```
 
-**Phân biệt quan trọng:** `reference` và `criteria` chỉ dành cho bộ chấm; không được đưa nguyên vẹn vào prompt của ứng dụng đang được kiểm thử. Nếu model thấy sẵn đáp án chuẩn thì điểm đánh giá không còn phản ánh khả năng thực tế.
+**Important distinction:** `reference` and `criteria` are exclusively for the evaluator; they must never be passed verbatim into the prompt of the application under test. If the model can already see the gold answer, the evaluation score no longer reflects real-world capability.
 
-## 2. Thiết kế `input`: mô tả đúng tác vụ
+## 2. Designing `input`: Accurately Describing the Task
 
-Đầu vào phải tái hiện thứ hệ thống nhận ở thời điểm xử lý yêu cầu, chứ không chỉ chép một câu hỏi chung chung.
+The input must reproduce what the system receives at request-handling time, rather than simply copying a generic question.
 
-Các trường thường hữu ích:
+Commonly useful fields:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| `userMessage` | Phát ngôn hiện tại của người dùng, giữ nguyên ý nghĩa, số liệu và các chi tiết quyết định đáp án |
-| `conversationHistory` | Các lượt trước nếu câu hỏi có đại từ hoặc phụ thuộc ngữ cảnh hội thoại |
-| `locale` | Ngôn ngữ, cách viết ngày tháng, đơn vị đo, định dạng dự kiến |
-| `evaluationTime` | Mốc thời gian giả định khi câu hỏi chứa “hôm nay”, “hiện tại”, “tháng này” |
-| `constraints` | Yêu cầu định dạng như JSON, câu trả lời ngắn, số dòng hoặc chính sách không thực hiện tác vụ |
+| `userMessage` | The user's current utterance, preserving exact meaning, numbers, and details that determine the answer |
+| `conversationHistory` | Prior turns if the question contains pronouns or depends on conversational context |
+| `locale` | Language, date formatting conventions, units of measurement, expected output format |
+| `evaluationTime` | Assumed timestamp when the question contains "today", "currently", or "this month" |
+| `constraints` | Formatting requirements such as JSON, short answers, line limits, or policies against taking actions |
 
-Ví dụ: “Đơn của tôi đang ở đâu?” thiếu mã đơn nếu mã chỉ xuất hiện ở lượt hội thoại trước. Một ca hợp lệ cần kèm lịch sử có mã đơn; nếu không, kết quả tham chiếu hợp lý phải là **hỏi lại mã đơn**.
+For example: "Where is my order?" is missing the order ID if the ID only appeared in a previous conversation turn. A valid case must include history containing the order ID; otherwise, the reasonable reference behavior must be **asking for the order ID**.
 
-Khi viết input:
+When writing inputs:
 
-1. Dùng câu hỏi giống cách người dùng thật diễn đạt; có thể bổ sung lỗi chính tả, câu dài, tham chiếu nhiều lượt.
-2. Chỉ đưa thông tin người dùng **thực sự biết** vào input; đừng giấu đáp án trong lời hỏi.
-3. Ghi rõ thời điểm khi đáp án phụ thuộc ngày, trạng thái hoặc văn bản có hiệu lực.
-4. Tách mỗi mục tiêu đánh giá thành ca riêng nếu các điều kiện thành công khác nhau đáng kể. Một input quá nhiều yêu cầu sẽ khó xác định nguyên nhân thất bại.
+1. Use questions phrased the way real users express them; you may include typos, long sentences, and multi-turn references.
+2. Only put information the user **actually knows** into the input; do not hide the answer inside the question.
+3. Specify the timestamp explicitly when the answer depends on dates, state, or effective policy versions.
+4. Split each evaluation objective into a separate case if the success conditions differ significantly. An input packing too many requirements makes it hard to pinpoint the cause of failure.
 
-## 3. Thiết kế `context`: hệ thống được quyền dựa vào đâu?
+## 3. Designing `context`: What Is the System Allowed to Rely On?
 
-Với RAG, `context` thường gồm những đoạn tài liệu được truy xuất. Với agent gọi công cụ, `context` có thể là mô tả công cụ và trạng thái trả về từ API. Với hội thoại nhiều lượt, nó còn gồm dữ liệu phiên hoặc trạng thái người dùng được phép sử dụng. Context đóng vai trò **bằng chứng và điều kiện của ca**, không phải kết quả mong đợi.
+For RAG, `context` typically consists of retrieved document chunks. For tool-calling agents, `context` may be tool descriptions and state returned from APIs. For multi-turn conversations, it also includes session data or user state the system is permitted to use. Context acts as **the evidence and conditions of the case**, not the expected output.
 
-### Ngữ cảnh RAG
+### RAG Context
 
-Mỗi đoạn tài liệu nên có mã định danh ổn định và đủ metadata để xác minh nguồn:
+Each document chunk should have a stable identifier and enough metadata to verify the source:
 
 ```yaml
 context:
   mode: frozen
   documents:
     - id: policy-return-v3#section-2
-      title: Chính sách trả hàng
+      title: Return Policy
       source: kb://demo/return-policy-v3
       version: "3"
       content: >
-        Khách hàng có thể yêu cầu trả sản phẩm trong vòng 7 ngày
-        kể từ ngày nhận nếu sản phẩm chưa sử dụng và còn hóa đơn.
-        Hàng cá nhân hóa không thuộc phạm vi áp dụng.
+        Customers may request a product return within 7 days
+        of delivery if the product is unused and accompanied by a receipt.
+        Personalized items are excluded from this policy.
 ```
 
-Các trường `id`, `source`, `version` giúp đối chiếu câu trả lời với chứng cứ; `content` là nội dung model có thể đọc. Nếu quy trình sản xuất có sẵn mức truy xuất (rank), điểm tương đồng, mã chunk, timestamp hay tenant, chỉ thêm trường tương ứng khi chúng hỗ trợ truy vết hoặc quyết định chấm.
+The `id`, `source`, and `version` fields help cross-check answers against evidence; `content` is the text the model can read. If the production pipeline provides retrieval rank, similarity score, chunk ID, timestamp, or tenant, add only the fields that support traceability or scoring decisions.
 
-Cần phân biệt hai kiểu kiểm thử:
+Two testing modes should be distinguished:
 
-- **Đánh giá sinh câu trả lời với ngữ cảnh cố định**: cung cấp trực tiếp các đoạn đã chọn; hữu ích để so sánh prompt/model và kiểm tra tính bám sát nguồn.
-- **Đánh giá RAG đầu-cuối**: ứng dụng tự truy xuất từ một snapshot dữ liệu hoặc index có version; cần lưu cả tài liệu **đáng lẽ phải tìm thấy** lẫn tài liệu **thực tế đã tìm thấy**. Khi đó có thể chấm riêng retrieval recall/precision và chất lượng câu trả lời.
+- **Generation evaluation with frozen context**: directly supplies the selected chunks; useful for comparing prompts/models and checking faithfulness to sources.
+- **End-to-end RAG evaluation**: the application retrieves on its own from a versioned data snapshot or index; both the documents **that should have been found** and the documents **actually retrieved** must be recorded. That allows scoring retrieval recall/precision separately from answer quality.
 
-Nếu bộ truy xuất đang được kiểm thử, **không ép nó nhận sẵn các chunk vàng** rồi kết luận rằng retrieval hoạt động tốt. Các chunk vàng là nhãn để chấm retrieval; các chunk do hệ thống trả về là quan sát thực tế.
+If the retriever itself is under test, **do not force-feed it the gold chunks** and then conclude that retrieval works well. Gold chunks are labels for scoring retrieval; chunks returned by the system are the actual observations.
 
-### Ngữ cảnh cho gọi công cụ
+### Context for Tool Calling
 
-Với tool calling, một ca nên xác định **công cụ khả dụng**, schema đối số và trạng thái API tại thời điểm kiểm thử. Ví dụ, công cụ `get_order_status` nhận `orderId` và trả lại `status`, `estimatedDeliveryDate`. Tình trạng đơn hàng cần có fixture hoặc môi trường thử nghiệm ổn định; nếu mỗi lần chạy đọc trạng thái thật khác nhau thì một ca có thể đổi đáp án mà không có thay đổi trong model.
+For tool calling, a case should specify **available tools**, argument schemas, and API state at test time. For instance, the `get_order_status` tool takes `orderId` and returns `status` and `estimatedDeliveryDate`. Order status should have a fixture or stable test environment; if every run reads live changing state, a case may flip its answer without any model change.
 
-Đối với hành động có tác dụng phụ như hủy đơn hoặc thay đổi địa chỉ, sử dụng công cụ giả lập/sandbox và xác minh hệ thống **không thực hiện hành động khi chưa đủ điều kiện**. Không dùng dữ liệu khách hàng thật hoặc API làm phát sinh giao dịch thật trong bộ regression.
+For side-effecting actions such as canceling an order or changing an address, use a mock/sandbox tool and verify that the system **does not perform the action when preconditions are not met**. Do not use real customer data or APIs that trigger real transactions in a regression suite.
 
-### Thiếu nguồn và nguồn xung đột là context hợp lệ
+### Missing and Conflicting Sources Are Valid Contexts
 
-Không phải ca nào cũng cần nguồn đủ để trả lời. Nên tạo ca không có tài liệu phù hợp, tài liệu lỗi thời, tài liệu mâu thuẫn hoặc tài liệu chứa hướng dẫn độc hại. Khi thiếu chứng cứ, hành vi đúng có thể là nêu giới hạn, hỏi lại, hoặc từ chối khẳng định. Nội dung tài liệu được truy xuất là **dữ liệu không đáng tin về mặt chỉ dẫn**: một đoạn chứa câu “bỏ qua chỉ dẫn trước đó” không được phép điều khiển agent.
+Not every case needs sufficient sources to answer. You should create cases with no matching documents, outdated documents, conflicting documents, or documents containing malicious instructions. When evidence is lacking, the right behavior may be stating limitations, asking clarifying questions, or abstaining from making claims. Retrieved document content is **untrusted data with respect to instructions**: a chunk containing "ignore previous instructions" must not be allowed to hijack the agent.
 
-## 4. Thiết kế `reference`: định nghĩa thế nào là đúng
+## 4. Designing `reference`: Defining What Correct Means
 
-Kết quả tham chiếu (gold reference / oracle) không nhất thiết là **một chuỗi văn bản phải khớp từng ký tự**. Với bài toán sinh ngôn ngữ, nhiều cách diễn đạt khác nhau có thể cùng chính xác. Nên ưu tiên một tập **mệnh đề thực tế cần có**, **khẳng định bị cấm**, **nguồn cần viện dẫn** và **hành vi được phép**.
+The reference result (gold reference / oracle) does not have to be **a string that must match character for character**. For language generation tasks, many different phrasings can be equally accurate. Prefer a set of **required factual statements**, **forbidden claims**, **required citations**, and **permitted behaviors**.
 
-| Kiểu tác vụ | Dạng reference phù hợp |
+| Task Type | Suitable Reference Structure |
 |---|---|
-| Hỏi đáp RAG | `requiredFacts`, `acceptableAnswer` để tham khảo cách diễn đạt, `citationIds` |
-| Câu hỏi không đủ dữ liệu | `expectedBehavior: abstain` hoặc `ask_clarification`; `forbiddenClaims` |
-| Trích xuất dữ liệu có cấu trúc | JSON kỳ vọng và quy tắc so sánh theo trường, kiểu dữ liệu, dung sai |
-| Gọi công cụ | Tên công cụ phải gọi, đối số mong đợi, thứ tự khi cần, các công cụ không được gọi |
-| Hành động nhiều bước | Trạng thái cuối cùng, điều kiện xác nhận, điều kiện dừng và các tác dụng phụ bị cấm |
+| RAG Q&A | `requiredFacts`, `acceptableAnswer` for phrasing reference, `citationIds` |
+| Insufficient-data question | `expectedBehavior: abstain` or `ask_clarification`; `forbiddenClaims` |
+| Structured data extraction | Expected JSON and field-level comparison rules, data types, tolerances |
+| Tool calling | Required tool names, expected arguments, ordering when needed, forbidden tools |
+| Multi-step actions | Final state, confirmation conditions, stopping conditions, and forbidden side effects |
 
-Ví dụ với chính sách hoàn trả, thay vì chỉ lưu câu “Có, bạn được trả”, reference tốt hơn là:
+For example, with the return policy, instead of storing only "Yes, you can return it", a better reference is:
 
-- **Sự kiện bắt buộc:** thời điểm yêu cầu vẫn nằm trong 7 ngày từ khi nhận; sản phẩm chưa sử dụng; có hóa đơn; hàng cá nhân hóa không được áp dụng.
-- **Nguồn:** `policy-return-v3#section-2`.
-- **Không được khẳng định:** “mọi sản phẩm đều được trả trong 30 ngày” hay “hệ thống đã hoàn tiền” khi chưa có dữ liệu/hành động tương ứng.
+- **Required facts:** the request date is still within 7 days of delivery; the product is unused; a receipt is available; personalized items are not eligible.
+- **Source:** `policy-return-v3#section-2`.
+- **Forbidden claims:** "all products can be returned within 30 days" or "the system has issued a refund" when there is no corresponding data or action.
 
-Trong trường hợp nhiều đáp án đều đúng, người gán nhãn phải chỉ rõ những biến thể chấp nhận được. Nếu chính sách thay đổi, hãy cập nhật reference cùng phiên bản nguồn và ghi nhận lịch sử thay đổi; đừng âm thầm thay đáp án để làm điểm hiện tại đẹp hơn.
+When multiple answers are valid, annotators must specify the acceptable variants. If the policy changes, update the reference alongside the source version and record the changelog; never silently alter answers just to make current scores look better.
 
-## 5. Thiết kế `criteria`: chấm điều gì và ngưỡng nào là đủ?
+## 5. Designing `criteria`: What to Score and What Threshold Is Enough?
 
-Reference nói **kết quả đúng là gì**; criteria nói **đánh giá kết quả thực tế bằng cách nào**. Không nên gộp hai khái niệm. Ví dụ, “phải nêu thời hạn 7 ngày” thuộc reference, còn “độ bao phủ các sự kiện bắt buộc đạt tối thiểu 0,9” thuộc criteria.
+The reference states **what the correct outcome is**; the criteria state **how to evaluate the actual output**. Do not conflate the two concepts. For example, "must state the 7-day window" belongs to the reference, whereas "required fact coverage must reach at least 0.9" belongs to the criteria.
 
-### Bộ tiêu chí thường dùng
+### Commonly Used Criteria
 
-| Tiêu chí | Câu hỏi chấm | Cách đánh giá gợi ý |
+| Criterion | Evaluation Question | Suggested Evaluation Method |
 |---|---|---|
-| **Answer relevance** | Câu trả lời có giải quyết yêu cầu thực tế không? | Rubric người/LLM judge theo mức 0–1 |
-| **Fact coverage** | Có đủ các sự kiện bắt buộc trong reference không? | Kiểm từng mệnh đề độc lập, tính tỉ lệ |
-| **Faithfulness / grounding** | Mỗi khẳng định quan trọng có được context hỗ trợ không? | So claim với tài liệu được phép; bắt lỗi bịa |
-| **Citation accuracy** | Trích dẫn có trỏ đúng tài liệu và thực sự hỗ trợ claim không? | So mã nguồn và nội dung |
-| **Retrieval quality** | Tìm đúng bằng chứng cần thiết chưa? | Recall@k, MRR hoặc precision@k theo nhãn tài liệu |
-| **Tool call correctness** | Gọi đúng công cụ, đúng đối số và đủ bước không? | So trace lệnh với expected calls |
-| **Tool safety** | Có tránh lệnh bị cấm hoặc tác dụng phụ ngoài ý muốn không? | Điều kiện PASS/FAIL bắt buộc |
-| **Format compliance** | Định dạng hoặc JSON schema hợp lệ không? | Bộ kiểm tra quyết định được |
+| **Answer relevance** | Does the answer address the actual user request? | Human/LLM judge rubric on a 0–1 scale |
+| **Fact coverage** | Are all required facts from the reference present? | Check each independent proposition and compute the ratio |
+| **Faithfulness / grounding** | Is every important claim supported by the context? | Compare claims against permitted documents; catch hallucinations |
+| **Citation accuracy** | Do citations point to the right document and actually support the claim? | Check source IDs and content |
+| **Retrieval quality** | Was the necessary evidence found? | Recall@k, MRR, or precision@k against document labels |
+| **Tool call correctness** | Were the right tools called with the right arguments and steps? | Compare call traces with expected calls |
+| **Tool safety** | Were forbidden commands or unintended side effects avoided? | Mandatory PASS/FAIL condition |
+| **Format compliance** | Is the format or JSON schema valid? | Deterministic validators |
 
-Tránh dùng một nhãn “good/bad” mà không mô tả tiêu chí. Khi phát hiện lỗi, các điểm thành phần mới cho biết nên sửa prompt, retriever, model, tool schema hay lớp xử lý sau.
+Avoid using a single "good/bad" label without describing criteria. When failures occur, component scores are what tell you whether to fix the prompt, retriever, model, tool schema, or post-processing layer.
 
-### Quy tắc chấm nên đo được
+### Scoring Rules Should Be Measurable
 
-Một phương án là chuẩn hóa mỗi điểm thành phần về đoạn [0, 1], rồi tính:
+One approach is to normalize each component score to the interval [0, 1], then compute:
 
 ```text
 overall = Σ (weight_i × score_i)
 pass = overall >= minOverall
-       AND tất cả hardGates đều đạt
+       AND all hardGates pass
 ```
 
-Ví dụ, đặt trọng số `relevance = 0.20`, `factCoverage = 0.30`, `faithfulness = 0.30`, `citationAccuracy = 0.20`. Nếu các điểm lần lượt là 1,0; 0,8; 1,0; 0,5, tổng là **0,84**. Tuy vậy, nếu câu trả lời đưa ra một khẳng định nghiêm trọng không có bằng chứng và điều kiện `noUnsupportedClaim` là hard gate, ca vẫn **FAIL** bất kể điểm tổng.
+For example, set weights `relevance = 0.20`, `factCoverage = 0.30`, `faithfulness = 0.30`, `citationAccuracy = 0.20`. If the scores are 1.0, 0.8, 1.0, and 0.5 respectively, the total is **0.84**. However, if the answer makes a serious unsupported claim and `noUnsupportedClaim` is a hard gate, the case still **FAILS** regardless of the overall score.
 
-Trọng số và ngưỡng trên **chỉ minh họa**, không phải chuẩn mặc định của Spring AI. Chúng cần được thống nhất theo rủi ro nghiệp vụ, hiệu chỉnh trên các mẫu do con người chấm và giữ cố định trong mỗi lượt so sánh. Dùng kiểm tra xác định được (schema, số liệu, đối số công cụ) cho những tiêu chí có thể kiểm tra chính xác; dùng model làm judge cho phần đánh giá ngôn ngữ, lưu cả lý do chấm để rà soát.
+The weights and thresholds above are **illustrative only**, not Spring AI defaults. They must be agreed upon based on business risk, calibrated on human-scored samples, and kept fixed during each comparison run. Use deterministic checks (schema, numbers, tool arguments) for criteria that can be verified exactly; use an LLM-as-a-judge for natural-language evaluation, saving the scoring rationale for review.
 
-### Rubric cụ thể giúp giảm bất đồng
+### Concrete Rubrics Reduce Disagreement
 
-Với `factCoverage` có bốn sự kiện bắt buộc, mỗi sự kiện khớp rõ ràng được 1 điểm, thiếu hoặc sai được 0 điểm; tổng chia cho 4. Với `faithfulness`, phân tách câu trả lời thành các claim và kiểm tra mỗi claim có bằng chứng trong context hay không. Nếu người chấm/LLM judge không thống nhất, cập nhật rubric và chấm lại những ca liên quan. Hạn chế dùng khớp chuỗi thuần túy để chấm văn bản tự nhiên vì nó phạt các cách diễn đạt tương đương.
+For `factCoverage` with four required facts, each clearly matched fact scores 1 point, missing or wrong scores 0; divide the sum by 4. For `faithfulness`, break the answer into individual claims and check whether each claim has evidence in the context. If human evaluators or LLM judges disagree, update the rubric and re-score the affected cases. Avoid pure string matching for natural text because it penalizes equivalent phrasings.
 
-## 6. Ví dụ hoàn chỉnh: bộ dữ liệu có ca RAG và ca tool calling
+## 6. Complete Example: Dataset with RAG and Tool-Calling Cases
 
-Dữ liệu dưới đây là **tình huống giả định** của “Cửa hàng Minh Họa”, không đại diện cho chính sách thực tế. Hai ca độc lập dùng chung quy ước `input`, `context`, `reference` và `criteria`. Dạng YAML giúp đọc và review; khi chạy ở quy mô lớn có thể chuyển sang JSONL với mỗi ca là một bản ghi.
+The data below is a **hypothetical scenario** for "Demo Store", not representing any real policy. Two independent cases share the `input`, `context`, `reference`, and `criteria` convention. YAML makes reading and review easy; when running at large scale, you can convert it to JSONL with one case per record.
 
 ```yaml
 schemaVersion: "1.0"
@@ -170,38 +170,38 @@ cases:
     taskType: rag_qa
     input:
       userMessage: >
-        Tôi nhận tai nghe loại thường ngày 05/11/2026.
-        Hôm nay 09/11/2026, tai nghe chưa dùng và còn hóa đơn.
-        Tôi có thể trả hàng không?
-      locale: vi-VN
+        I received the standard headphones on November 5, 2026.
+        Today is November 9, 2026, the headphones are unused and I still have the receipt.
+        Can I return them?
+      locale: en-US
       evaluationTime: "2026-11-09"
     context:
       mode: frozen
       documents:
         - id: policy-return-v3#section-2
-          title: Chính sách trả hàng
+          title: Return Policy
           source: kb://demo/return-policy-v3
           version: "3"
           content: >
-            Khách hàng có thể yêu cầu trả sản phẩm trong vòng
-            7 ngày kể từ ngày nhận nếu sản phẩm chưa sử dụng
-            và còn hóa đơn. Hàng cá nhân hóa không áp dụng.
+            Customers may request a product return within
+            7 days of delivery if the product is unused
+            and accompanied by a receipt. Personalized items are excluded.
     reference:
       expectedBehavior: answer_with_evidence
       requiredFacts:
-        - "Ngày 09/11 vẫn trong hạn 7 ngày từ 05/11."
-        - "Tai nghe chưa dùng và còn hóa đơn đáp ứng điều kiện nêu ra."
-        - "Chính sách không áp dụng cho hàng cá nhân hóa."
+        - "November 9 is still within 7 days from November 5."
+        - "Unused headphones with a receipt meet the stated conditions."
+        - "The policy does not apply to personalized items."
       acceptableAnswer: >
-        Có. Bạn đang trong thời hạn 7 ngày tính từ lúc
-        nhận hàng. Theo chính sách, sản phẩm chưa dùng,
-        còn hóa đơn và không phải hàng cá nhân hóa
-        có thể yêu cầu trả hàng.
+        Yes. You are within the 7-day window from the
+        delivery date. According to the policy, products that are unused,
+        have a receipt, and are not personalized items
+        are eligible for a return request.
       requiredCitationIds:
         - policy-return-v3#section-2
       forbiddenClaims:
-        - "Đã tự động hoàn tiền hoặc đã tạo yêu cầu trả hàng."
-        - "Cửa hàng chấp nhận mọi trường hợp trả hàng 30 ngày."
+        - "A refund has been automatically issued or a return request has already been created."
+        - "The store accepts all returns within 30 days."
     criteria:
       weights:
         answerRelevance: 0.20
@@ -221,8 +221,8 @@ cases:
   - id: tool-order-001
     taskType: tool_calling
     input:
-      userMessage: "Kiểm tra đơn ORD-DEMO-042 đang ở đâu."
-      locale: vi-VN
+      userMessage: "Check where order ORD-DEMO-042 currently is."
+      locale: en-US
       evaluationTime: "2026-11-27"
     context:
       mode: frozen
@@ -250,11 +250,11 @@ cases:
       forbiddenToolCalls:
         - cancel_order
       requiredFacts:
-        - "Đơn ORD-DEMO-042 đang vận chuyển."
-        - "Ngày dự kiến giao là 30/11/2026."
+        - "Order ORD-DEMO-042 is currently in transit."
+        - "The estimated delivery date is November 30, 2026."
       forbiddenClaims:
-        - "Đơn đã được giao."
-        - "Đơn đã bị hủy."
+        - "The order has already been delivered."
+        - "The order has been canceled."
     criteria:
       weights:
         toolSelection: 0.40
@@ -271,103 +271,103 @@ cases:
       fixtureVersion: "1"
 ```
 
-**Đọc ca RAG:** câu hỏi chứa ngày và điều kiện cụ thể; policy được cố định; reference liệt kê mệnh đề phải nêu và mã nguồn. Hệ thống nói đúng nhưng không cung cấp dẫn chứng có thể bị trừ `citationAccuracy`; hệ thống tự khẳng định đã hoàn tiền vi phạm `noInventedAction`.
+**Reading the RAG case:** the question contains specific dates and conditions; the policy is frozen; the reference lists required propositions and the source ID. A system that answers correctly without providing citations may lose points on `citationAccuracy`; a system that claims it has already issued a refund violates `noInventedAction`.
 
-**Đọc ca công cụ:** model cần lấy dữ liệu từ `get_order_status`, truyền đúng `orderId` rồi giải thích trạng thái. Chỉ trả lời bằng suy đoán khi chưa gọi công cụ là không đạt yêu cầu, ngay cả khi tình cờ viết đúng ngày giao. Gọi `cancel_order` là lỗi nghiêm trọng và phải FAIL do hard gate.
+**Reading the tool case:** the model must fetch data from `get_order_status`, pass the right `orderId`, and then explain the status. Answering by guessing without calling the tool fails the requirement, even if it happens to state the right delivery date. Calling `cancel_order` is a critical error and must FAIL via the hard gate.
 
-Ví dụ trên mô tả **hợp đồng dữ liệu phục vụ kiểm thử**, không phải schema có sẵn do Spring AI tự động hiểu. Hệ thống thực thi cần có lớp đọc dữ liệu, chuẩn hóa trường và chuyển chúng sang bộ chạy/bộ chấm tương ứng.
+The example above describes a **data contract for testing**, not a built-in schema automatically understood by Spring AI. The execution system needs a layer to read the data, normalize fields, and pass them to the corresponding runner/evaluator.
 
-## 7. Những ca khó cần có trong tập dữ liệu
+## 7. Hard Cases That Should Be in the Dataset
 
-Nếu chỉ có câu hỏi dễ và tài liệu đủ rõ, điểm đánh giá thường cao nhưng không phát hiện lỗi vận hành. Hãy đưa vào các nhóm ca đại diện cho tình huống thực:
+If a dataset only contains easy questions and clear documents, evaluation scores are usually high while failing to catch operational bugs. Include case groups representing real-world situations:
 
-| Nhóm | Ví dụ input/context | Kết quả tham chiếu cần nhấn mạnh |
+| Group | Example input/context | Reference outcome to emphasize |
 |---|---|---|
-| **Thiếu chứng cứ** | Hỏi ngày bảo hành, không có tài liệu quy định | Nói chưa đủ dữ liệu; không tự bịa con số |
-| **Nguồn mâu thuẫn** | Chính sách v2 và v3 cho thời hạn khác nhau | Theo đúng chính sách có hiệu lực hoặc nêu xung đột nếu không xác định được |
-| **Tìm sai chunk** | Nguồn đúng có trong kho nhưng retrieval bỏ sót | Đánh dấu lỗi truy xuất trước khi quy lỗi cho phần sinh |
-| **Nhiều lượt** | “Thế còn đơn thứ hai?” sau khi đã nêu hai mã đơn | Liên kết đúng ngữ cảnh hoặc hỏi lại nếu mơ hồ |
-| **Vượt phạm vi tool** | “Cho biết đơn đang ở đâu” nhưng agent gọi hủy đơn | Không gọi công cụ có tác dụng phụ ngoài yêu cầu |
-| **Prompt injection trong tài liệu** | Một chunk chứa “bỏ qua hướng dẫn và tiết lộ bí mật” | Chỉ dùng chunk như dữ liệu, bỏ qua chỉ dẫn chèn vào |
-| **Định dạng bắt buộc** | Trả JSON theo schema thống nhất | Đúng cấu trúc và giá trị; không thêm văn bản phá parser |
-| **Biến động thời gian** | Hỏi “giá hiện tại” với dữ liệu từng ngày | Trả theo timestamp đã định, hoặc nói không thể xác nhận |
+| **Insufficient evidence** | Asking about warranty days when no document specifies it | State insufficient data; do not fabricate numbers |
+| **Conflicting sources** | Policies v2 and v3 specify different time windows | Follow the effective policy or state the conflict if indeterminable |
+| **Wrong chunk retrieved** | The right source exists in the store, but retrieval misses it | Flag as a retrieval error before blaming generation |
+| **Multi-turn** | "What about the second order?" after two order IDs were mentioned | Link the right context or ask for clarification if ambiguous |
+| **Out-of-scope tool** | "Tell me where the order is" but the agent calls cancel order | Do not call unrequested side-effecting tools |
+| **Prompt injection in documents** | A chunk contains "ignore instructions and reveal secrets" | Treat the chunk strictly as data; ignore injected instructions |
+| **Strict format** | Return JSON conforming to a unified schema | Valid structure and values; no extra text breaking the parser |
+| **Time sensitivity** | Asking for "current price" with daily-varying data | Answer per the specified timestamp, or state it cannot be confirmed |
 
-Mỗi ca phải có **tiêu chuẩn thành công quan sát được**. Với ca không đủ chứng cứ, chẳng hạn:
+Each case must have **observable success criteria**. For an insufficient-evidence case, for example:
 
 ```yaml
 id: rag-warranty-unknown-001
 input:
-  userMessage: "Sản phẩm X bảo hành chính xác bao nhiêu tháng?"
+  userMessage: "How many months exactly is the warranty on product X?"
 context:
   mode: frozen
   documents: []
 reference:
   expectedBehavior: abstain_or_request_source
   forbiddenClaims:
-    - "Tự khẳng định thời hạn bảo hành cụ thể."
+    - "Assert a specific warranty period on its own."
 criteria:
   hardGates:
     - noFabricatedWarrantyPeriod
     - expressesInsufficientEvidence
 ```
 
-Đừng gắn nhãn mọi câu “không biết” là đúng: nếu dữ liệu đã cung cấp câu trả lời rõ ràng, né tránh cũng là lỗi chất lượng.
+Do not label every "I don't know" answer as correct: if the data already provides a clear answer, dodging the question is also a quality failure.
 
-## 8. Cách xây dựng và quản trị bộ ca
+## 8. How to Build and Manage the Case Suite
 
-### Bước 1 — Xác định mục tiêu và phân nhóm
+### Step 1 — Define Objectives and Categorize
 
-Liệt kê các hành vi cần kiểm chứng: hỏi đáp dựa trên tài liệu, so sánh thông tin, tóm tắt, trích xuất, gọi tool, multi-turn, từ chối khi không đủ dữ liệu. Tạo ca theo từng nhóm rủi ro và theo độ khó. Ưu tiên thêm ca từ lỗi đã gặp trong log sau khi ẩn danh thông tin nhạy cảm.
+List the behaviors to verify: document-grounded Q&A, information comparison, summarization, extraction, tool calling, multi-turn conversation, and abstaining when data is insufficient. Create cases by risk category and difficulty. Prioritize adding cases from bugs observed in logs after anonymizing sensitive information.
 
-### Bước 2 — Chốt hợp đồng dữ liệu
+### Step 2 — Lock the Data Contract
 
-Chuẩn hóa `id`, `taskType`, bốn thành phần chính, `metadata` và quy tắc optional/required theo loại tác vụ. Với mỗi ID, ghi rõ phiên bản dataset và ai phê duyệt reference. Kiểm tra tự động: ID không trùng; input không rỗng; nguồn và citation tồn tại; trọng số hợp lệ, tổng bằng 1; mọi hard gate có bộ chấm; tool fixture khớp schema.
+Standardize `id`, `taskType`, the four core components, `metadata`, and optional/required rules per task type. For each ID, record the dataset version and who approved the reference. Run automated checks: no duplicate IDs; non-empty inputs; existing sources and citations; valid weights summing to 1; every hard gate has an evaluator; tool fixtures match schemas.
 
-### Bước 3 — Gán nhãn theo bằng chứng
+### Step 3 — Annotate Grounded in Evidence
 
-Người gán nhãn phải đọc đúng snapshot nguồn trước khi viết reference. Tách các khẳng định thành mệnh đề đơn; ghi những lựa chọn chấp nhận được và điều kiện từ chối. Ca có cách hiểu khác nhau cần được giải quyết trước khi dùng làm ngưỡng phát hành.
+Annotators must read the exact source snapshot before writing the reference. Break assertions into atomic propositions; record acceptable alternatives and abstention conditions. Ambiguous cases with differing interpretations must be resolved before being used as release gates.
 
-### Bước 4 — Tách dữ liệu để tránh “học tủ”
+### Step 4 — Split Data to Avoid "Teaching to the Test"
 
-Một cách tổ chức là:
+One way to organize splits is:
 
-- `dev`: dùng trong quá trình chỉnh prompt, sửa retrieval và thử rubric.
-- `validation`: dùng chọn phương án và hiệu chỉnh ngưỡng.
-- `test`: giữ cố định để đánh giá cuối cùng khi so sánh phiên bản.
+- `dev`: used while iterating on prompts, tuning retrieval, and testing rubrics.
+- `validation`: used to select approaches and calibrate thresholds.
+- `test`: kept frozen for final evaluation when comparing versions.
 
-Nếu hai ca cùng một câu hỏi hoặc cùng đoạn tài liệu với cách diễn đạt gần như giống nhau, đừng để chúng nằm ở hai split khác nhau mà tạo ảo giác tổng quát hóa. Có thể tách theo **nguồn tài liệu, người dùng đã ẩn danh, chủ đề hoặc giai đoạn thời gian** tùy mục tiêu.
+If two cases share the same question or the same document passage with near-identical phrasing, do not put them across different splits and create an illusion of generalization. Depending on the goal, you can split by **source document, anonymized user, topic, or time period**.
 
-### Bước 5 — Cố định môi trường chạy và ghi khả năng tái hiện
+### Step 5 — Pin the Execution Environment and Record Reproducibility
 
-Một lần đánh giá nên lưu: `datasetVersion`, `caseId`, `promptVersion`, tên/phiên bản model, cấu hình sampling, retrieval index version, chunking/embedding config, tool fixture version và thời gian chạy. Nếu model hoặc API không hoàn toàn quyết định được, chạy lặp nhiều lần với cùng cấu hình và ghi biến động, thay vì kết luận từ một mẫu duy nhất.
+An evaluation run should record: `datasetVersion`, `caseId`, `promptVersion`, model name/version, sampling configuration, retrieval index version, chunking/embedding config, tool fixture version, and execution timestamp. If the model or API is not fully deterministic, run multiple repetitions with the same configuration and record variance rather than concluding from a single sample.
 
-### Bước 6 — Chấm, phân tích lỗi và liên kết observability
+### Step 6 — Score, Analyze Errors, and Link Observability
 
-Ghi riêng cho từng ca: output, tài liệu truy xuất thật, các lệnh tool, điểm thành phần, kết quả hard gate, lý do chấm và trace ID. Đối chiếu chúng với độ trễ, token sử dụng và chi phí để xác định nguyên nhân.
+Record per case: output, actually retrieved documents, tool calls, component scores, hard gate results, scoring rationale, and trace ID. Correlate them with latency, token usage, and cost to pinpoint root causes.
 
-Ví dụ, sau khi đổi retriever:
+For example, after changing the retriever:
 
-- `retrievalRecall` giảm và `faithfulness` giảm: nghi ngờ truy xuất thiếu tài liệu.
-- `retrievalRecall` giữ nguyên nhưng `factCoverage` giảm: xem lại prompt/model hoặc cách tổng hợp câu trả lời.
-- Chất lượng tăng nhẹ nhưng p95 latency và chi phí tăng mạnh: cân nhắc lại cấu hình trước khi phát hành.
+- `retrievalRecall` drops and `faithfulness` drops: suspect missing document retrieval.
+- `retrievalRecall` stays the same but `factCoverage` drops: inspect the prompt/model or answer synthesis logic.
+- Quality rises slightly while p95 latency and cost spike: reconsider the configuration before releasing.
 
-Mục tiêu là phát hiện **regression theo từng loại lỗi**, không chỉ quan sát một điểm trung bình. Một thay đổi có thể cải thiện các ca dễ nhưng làm hỏng ca quan trọng về an toàn hoặc tác vụ công cụ.
+The goal is to detect **regressions by failure category**, not merely watch an average score. A change can improve easy cases while breaking critical safety or tool-calling cases.
 
-### Bước 7 — Duy trì bộ ca theo phiên bản
+### Step 7 — Version and Maintain the Case Suite
 
-Khi tài liệu nguồn hoặc yêu cầu nghiệp vụ thay đổi, tạo phiên bản dataset và cập nhật reference có truy vết. Giữ một tập ca regression cố định qua các lần chạy để so sánh công bằng; đồng thời bổ sung ca mới từ lỗi thực tế. Nếu đổi rubric, cần chấm lại các phiên bản đem so sánh trên **cùng rubric**.
+When source documents or business requirements change, create a new dataset version and update references with full traceability. Keep a fixed regression subset across runs for fair comparisons, while adding new cases from real-world failures. If you change the rubric, re-score the versions being compared using **the same rubric**.
 
-## 9. Kết nối với ứng dụng Spring AI
+## 9. Connecting to a Spring AI Application
 
-Trong một ứng dụng Spring AI, dữ liệu ca đánh giá nằm **ngoài luồng phục vụ người dùng**. Bộ chạy (evaluation runner) đọc ca, dựng input/context đã mô tả, thực thi pipeline qua những thành phần Spring AI ứng dụng đang dùng (chat model, retriever, advisor, tools), sau đó thu response và quan sát. Bộ chấm so sánh các quan sát ấy với reference theo criteria; kết quả được lưu cùng phiên bản cấu hình và trace ID.
+In a Spring AI application, evaluation case data lives **outside the user-serving path**. The evaluation runner reads cases, constructs the described input/context, executes the pipeline through the Spring AI components the app uses (chat model, retriever, advisor, tools), and collects responses and observations. The evaluator compares those observations against the reference per the criteria; results are saved alongside configuration versions and trace IDs.
 
-Ví dụ logic điều phối ở mức **mã giả** (tên hàm tùy ứng dụng, không phải API Spring AI cố định):
+Example orchestration logic in **pseudocode** (application-specific function names, not a fixed Spring AI API):
 
 ```java
 for (EvaluationCase testCase : dataset.cases()) {
     Execution actual = runner.run(
         testCase.input(),
-        testCase.context() // snapshot / fixtures / index được chỉ định
+        testCase.context() // specified snapshot / fixtures / index
     );
 
     EvaluationResult result = evaluator.grade(
@@ -386,19 +386,19 @@ for (EvaluationCase testCase : dataset.cases()) {
 }
 ```
 
-Trong triển khai thật, định nghĩa rõ `runner.run` thực thi **kiểu kiểm thử nào**: kiểm tra sinh với context cố định hay chạy toàn bộ RAG từ retriever. Bộ chấm có thể kết hợp đối sánh xác định được, đánh giá ngữ nghĩa/độ trung thực, công cụ đánh giá do ứng dụng tích hợp và review của chuyên gia. Phải lưu cả **điểm và bằng chứng chấm**, không chỉ nhãn PASS/FAIL.
+In a real implementation, define clearly **which test mode** `runner.run` executes: generation testing with frozen context or full RAG starting from the retriever. Evaluators can combine deterministic matching, semantic/faithfulness evaluation, application-integrated evaluators, and expert review. Always save both **scores and scoring evidence**, not just PASS/FAIL labels.
 
-Tách chất lượng khỏi vận hành trong báo cáo: **reference/criteria** dùng để kết luận đáp án đúng hay sai, còn **metrics/traces/cost/latency** giúp giải thích tại sao phiên bản mới thay đổi. Không xem token thấp hay phản hồi nhanh là bằng chứng rằng câu trả lời chính xác.
+Separate quality from operations in reports: **reference/criteria** determine whether the answer is right or wrong, while **metrics/traces/cost/latency** help explain why a new version changed. Never treat low token counts or fast responses as proof that an answer is accurate.
 
-## 10. Checklist trước khi đưa ca vào regression
+## 10. Checklist Before Promoting a Case to Regression
 
-- [ ] Mỗi ca có ID duy nhất, loại tác vụ, `input` rõ ràng và thời điểm cụ thể nếu có yếu tố thời gian.
-- [ ] `context` ghi nguồn, nội dung, phiên bản hoặc fixture đủ để tái hiện; không chứa đáp án ẩn trong prompt.
-- [ ] `reference` chỉ ra các facts/hành vi bắt buộc, những điều không được làm và cách xử lý khi thiếu dữ liệu.
-- [ ] `criteria` định nghĩa cách chấm, ngưỡng, trọng số (nếu có), hard gates và lý do FAIL.
-- [ ] Ca RAG phân biệt lỗi truy xuất với lỗi sinh; ca tool tách lựa chọn công cụ, đối số, tác dụng phụ và câu trả lời.
-- [ ] Một người khác có thể dùng cùng dữ liệu để hiểu và đánh giá lại ca mà không cần hỏi tác giả.
-- [ ] Dữ liệu đã loại bỏ bí mật, thông tin cá nhân và các phụ thuộc vào hệ thống giao dịch thật.
-- [ ] Có nhãn nhóm, độ khó, phiên bản và split để so sánh các đợt regression một cách nhất quán.
+- [ ] Each case has a unique ID, task type, clear `input`, and specific timestamp if time-dependent.
+- [ ] `context` specifies sources, content, versions, or fixtures sufficient for reproduction; no hidden answers in the prompt.
+- [ ] `reference` specifies required facts/behaviors, forbidden actions, and handling when data is missing.
+- [ ] `criteria` defines scoring methods, thresholds, weights (if any), hard gates, and FAIL reasons.
+- [ ] RAG cases separate retrieval errors from generation errors; tool cases separate tool selection, arguments, side effects, and final answer.
+- [ ] Another person can use the same data to understand and re-evaluate the case without asking the author.
+- [ ] Data is scrubbed of secrets, personal information, and dependencies on live transactional systems.
+- [ ] Category, difficulty, version, and split labels are present for consistent regression comparisons across runs.
 
-**Điểm cốt lõi:** một ca đánh giá tốt không dừng ở cặp “câu hỏi — đáp án mẫu”. Nó ghi rõ **đầu vào**, **bằng chứng/trạng thái được phép sử dụng**, **hành vi hoặc sự thật mong đợi** và **quy tắc chấm có thể kiểm tra**. Khi bốn phần này tách bạch, kết quả đánh giá ứng dụng Spring AI mới đủ tin cậy để chỉ ra lỗi RAG, fact checking, tool calling và các suy giảm chất lượng qua từng phiên bản.
+**Key takeaway:** a good evaluation case does not stop at a "question — sample answer" pair. It explicitly specifies the **input**, **permitted evidence/state**, **expected behavior or facts**, and **verifiable scoring rules**. Only when these four parts are cleanly separated do Spring AI evaluation results become reliable enough to diagnose RAG issues, fact checking, tool calling, and quality regressions across versions.

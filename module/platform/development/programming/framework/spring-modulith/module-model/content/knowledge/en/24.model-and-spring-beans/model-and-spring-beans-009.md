@@ -1,17 +1,17 @@
-# Kiểm tra bean dependency bằng ví dụ thực tế
+# Inspecting Bean Dependencies with a Practical Example
 
-Trong một modular monolith, Spring bean thường là cách một module cung cấp chức năng cho module khác. Ví dụ, `orders` cần tra cứu sản phẩm từ `catalog`; `OrderService` có thể inject một bean triển khai hợp đồng `ProductCatalog`. Khi số lượng bean dependency tăng lên, ta cần biết bean nào tạo ra quan hệ, module đích là module nào và quan hệ đó có đang kéo quá nhiều implementation vào module sử dụng hay không.
+In a modular monolith, Spring beans are often how one module provides functionality to another. For example, `orders` needs to look up products from `catalog`; `OrderService` can inject a bean implementing the `ProductCatalog` contract. As the number of bean dependencies grows, we need to know which bean creates the relationship, which module is the target, and whether that relationship is pulling too much implementation into the consuming module.
 
-Spring Modulith cung cấp hai góc nhìn để điều tra:
+Spring Modulith provides two perspectives for investigation:
 
-- `ApplicationModule.getSpringBeans()` cho biết các Spring bean type thuộc một module và metadata như bean có được xem là API bean hay không.
-- `ApplicationModule.getDirectDependencies(...)` cùng `ApplicationModuleDependency` cho biết các quan hệ dependency thực tế giữa module, bao gồm source type, target type và dependency type.
+- `ApplicationModule.getSpringBeans()` shows the Spring bean types belonging to a module along with metadata such as whether a bean is considered an API bean.
+- `ApplicationModule.getDirectDependencies(...)` together with `ApplicationModuleDependency` shows the actual dependency relationships between modules, including source type, target type, and dependency type.
 
-Hai góc nhìn này bổ sung cho nhau. Danh sách bean cho biết module có những component nào; dependency model cho biết component nào đang tham chiếu sang module khác.
+These two perspectives complement each other. The bean list shows which components a module contains; the dependency model shows which components are referencing other modules.
 
-## 1. Ví dụ: orders sử dụng bean của catalog
+## 1. Example: orders Uses a Bean from catalog
 
-Giả sử ứng dụng bán hàng có package tree:
+Suppose the shop application has the package tree:
 
 ```text
 com.example.shop
@@ -27,7 +27,7 @@ com.example.shop
         └── OrderService.java
 ```
 
-Module `catalog` công khai hợp đồng tra cứu sản phẩm:
+The `catalog` module publishes a product lookup contract:
 
 ```java
 package com.example.shop.catalog;
@@ -40,7 +40,7 @@ public interface ProductCatalog {
 }
 ```
 
-Kiểu dữ liệu trả về cũng nằm trong API package:
+The return data type also resides in the API package:
 
 ```java
 package com.example.shop.catalog;
@@ -51,7 +51,7 @@ public record ProductView(String sku, String name, BigDecimal price) {
 }
 ```
 
-Implementation được giữ trong package nội bộ:
+The implementation is kept in the internal package:
 
 ```java
 package com.example.shop.catalog.internal;
@@ -80,7 +80,7 @@ class DefaultProductCatalog implements ProductCatalog {
 }
 ```
 
-Module `orders` inject hợp đồng `ProductCatalog`:
+The `orders` module injects the `ProductCatalog` contract:
 
 ```java
 package com.example.shop.orders.internal;
@@ -99,18 +99,18 @@ public class OrderService {
 
     void validateProduct(String sku) {
         var product = productCatalog.findBySku(sku)
-                .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy sản phẩm"));
+                .orElseThrow(() -> new IllegalArgumentException("Product not found"));
 
-        // Tiếp tục xử lý đơn hàng bằng dữ liệu công khai.
+        // Continue processing the order using public data.
     }
 }
 ```
 
-Ở đây, `OrderService` là bean nguồn trong module `orders`; `DefaultProductCatalog` là bean triển khai trong module `catalog`; `ProductCatalog` là type hợp đồng mà `orders` tham chiếu.
+Here, `OrderService` is the source bean in the `orders` module; `DefaultProductCatalog` is the implementation bean in the `catalog` module; `ProductCatalog` is the contract type that `orders` references.
 
-## 2. Tạo mô hình application module
+## 2. Building the Application Module Model
 
-Đầu tiên, tạo mô hình từ lớp Spring Boot application:
+First, build the model from the Spring Boot application class:
 
 ```java
 package com.example.shop;
@@ -122,21 +122,21 @@ import org.springframework.modulith.core.ApplicationModules;
 ApplicationModules modules = ApplicationModules.of(ShopApplication.class);
 ```
 
-Tìm module sở hữu các type cần kiểm tra:
+Find the modules owning the types to inspect:
 
 ```java
 var orders = modules.getModuleByType(OrderService.class)
-        .orElseThrow(() -> new IllegalStateException("Không tìm thấy module orders"));
+        .orElseThrow(() -> new IllegalStateException("orders module not found"));
 
 var catalog = modules.getModuleByType(ProductCatalog.class)
-        .orElseThrow(() -> new IllegalStateException("Không tìm thấy module catalog"));
+        .orElseThrow(() -> new IllegalStateException("catalog module not found"));
 ```
 
-`getModuleByType(Class<?>)` trả về module chứa type được truyền vào. Ta dùng nó để xác định module nguồn và module đích trước khi xem bean hoặc dependency.
+`getModuleByType(Class<?>)` returns the module containing the passed-in type. We use it to identify the source and target modules before inspecting beans or dependencies.
 
-## 3. Liệt kê Spring bean trong từng module
+## 3. Listing Spring Beans in Each Module
 
-`ApplicationModule.getSpringBeans()` trả về danh sách `SpringBean` thuộc module. `SpringBean` là mô hình về **kiểu bean**, không phải một instance đang chạy trong `ApplicationContext`.
+`ApplicationModule.getSpringBeans()` returns the list of `SpringBean`s belonging to the module. `SpringBean` is a model of a **bean type**, not a running instance in `ApplicationContext`.
 
 ```java
 import org.springframework.modulith.core.SpringBean;
@@ -156,21 +156,21 @@ for (SpringBean bean : catalog.getSpringBeans()) {
 }
 ```
 
-Các phương thức đáng chú ý của `SpringBean`:
+Notable methods on `SpringBean`:
 
-| Phương thức | Ý nghĩa |
+| Method | Meaning |
 |---|---|
-| `getFullyQualifiedTypeName()` | Tên đầy đủ của kiểu bean |
-| `getType()` | `JavaClass` đại diện cho kiểu bean trong mô hình ArchUnit |
-| `isApiBean()` | Bean được xem là API bean nếu type công khai thuộc API package hoặc implementation thực thi một API interface được công khai |
-| `isAssignableTo(Class<?>)` | Kiểm tra bean có thể gán cho kiểu được truyền vào không |
-| `getInterfacesWithinModule()` | Các interface mà bean triển khai và nằm trong cùng application module |
+| `getFullyQualifiedTypeName()` | Fully qualified name of the bean type |
+| `getType()` | `JavaClass` representing the bean type in the ArchUnit model |
+| `isApiBean()` | Bean is considered an API bean if its public type belongs to an API package or the implementation fulfills an exposed API interface |
+| `isAssignableTo(Class<?>)` | Checks whether the bean is assignable to the passed-in type |
+| `getInterfacesWithinModule()` | Interfaces implemented by the bean that reside in the same application module |
 
-Trong ví dụ, `DefaultProductCatalog` nằm trong `catalog.internal`, nhưng nó triển khai `ProductCatalog` là interface công khai. Vì vậy, `SpringBean.isApiBean()` có thể xem implementation này là API bean thông qua interface mà nó triển khai. Điều đó không có nghĩa consumer nên import trực tiếp implementation class.
+In the example, `DefaultProductCatalog` resides in `catalog.internal`, yet it implements the public interface `ProductCatalog`. Therefore, `SpringBean.isApiBean()` can treat this implementation as an API bean via the interface it implements. That does not mean consumers should directly import the implementation class.
 
-## 4. Tìm bean triển khai một API cụ thể
+## 4. Finding Beans Implementing a Specific API
 
-Overload `getSpringBeans(Class<?>)` trả về các bean có kiểu assignable với kiểu được truyền vào. Đây là cách hữu ích để tìm implementation của một interface:
+The `getSpringBeans(Class<?>)` overload returns beans whose type is assignable to the passed-in type. This is a useful way to find implementations of an interface:
 
 ```java
 var productCatalogBeans = catalog.getSpringBeans(ProductCatalog.class);
@@ -182,13 +182,13 @@ for (SpringBean bean : productCatalogBeans) {
 }
 ```
 
-Với ví dụ trên, danh sách có thể chứa `DefaultProductCatalog`, vì class này triển khai `ProductCatalog`.
+With the example above, the list can contain `DefaultProductCatalog`, because this class implements `ProductCatalog`.
 
-Phương thức này giúp trả lời câu hỏi: module `catalog` có những bean type nào có thể cung cấp hợp đồng `ProductCatalog`? Nó không trả về tên bean trong Spring, qualifier, profile đang hoạt động hoặc instance thực tế được chọn khi ứng dụng chạy.
+This method helps answer the question: which bean types in the `catalog` module can provide the `ProductCatalog` contract? It does not return Spring bean names, qualifiers, active profiles, or the actual instance selected when the application runs.
 
-## 5. Truy vấn bean dependency giữa các module
+## 5. Querying Bean Dependencies Between Modules
 
-Danh sách bean không cho biết quan hệ inject. Để tìm dependency giữa module, dùng `getDirectDependencies(...)` và lọc theo `DependencyType.USES_COMPONENT`:
+The bean list does not show injection relationships. To find dependencies between modules, use `getDirectDependencies(...)` and filter by `DependencyType.USES_COMPONENT`:
 
 ```java
 import org.springframework.modulith.core.ApplicationModuleDependency;
@@ -207,7 +207,7 @@ for (ApplicationModuleDependency dependency : beanDependencies.stream().toList()
 }
 ```
 
-Với ví dụ `OrderService` inject `ProductCatalog`, kết quả minh họa có dạng:
+For the example of `OrderService` injecting `ProductCatalog`, the illustrative output looks like:
 
 ```text
 com.example.shop.orders.internal.OrderService
@@ -216,33 +216,33 @@ com.example.shop.catalog.ProductCatalog
   (module: Catalog)
 ```
 
-`ApplicationModuleDependency` cung cấp các thông tin:
+`ApplicationModuleDependency` provides the following information:
 
-- `getSourceType()`: type tạo ra dependency, trong ví dụ là `OrderService`.
-- `getTargetType()`: type được tham chiếu, trong ví dụ là `ProductCatalog`.
-- `getTargetModule()`: module sở hữu type đích, trong ví dụ là `catalog`.
-- `getDependencyType()`: loại dependency, trong ví dụ là `USES_COMPONENT`.
+- `getSourceType()`: the type creating the dependency, in this example `OrderService`.
+- `getTargetType()`: the referenced type, in this example `ProductCatalog`.
+- `getTargetModule()`: the module owning the target type, in this example `catalog`.
+- `getDependencyType()`: the dependency kind, in this example `USES_COMPONENT`.
 
-Một module có thể có nhiều bean dependency tới cùng module đích. Vì vậy, hãy duyệt từng dependency nếu cần tìm bean nguồn và type đích cụ thể; `uniqueModules()` chỉ phù hợp khi muốn lấy danh sách module đích không trùng lặp.
+A module can have multiple bean dependencies on the same target module. Therefore, iterate through each dependency if you need to find the specific source bean and target type; `uniqueModules()` is only appropriate when you want a deduplicated list of target modules.
 
-## 6. Phân biệt USES_COMPONENT với các dependency khác
+## 6. Distinguishing USES_COMPONENT from Other Dependencies
 
-Spring Modulith phân loại các quan hệ module bằng `DependencyType`:
+Spring Modulith classifies module relationships using `DependencyType`:
 
-| Loại | Ý nghĩa | Có phải bean dependency không? |
+| Type | Meaning | Is it a bean dependency? |
 |---|---|---|
-| `USES_COMPONENT` | Module nguồn phụ thuộc vào component của module đích; module đích cần được bootstrap để chạy module nguồn | Có |
-| `EVENT_LISTENER` | Module nguồn khai báo listener cho event do module đích công bố | Không phải component injection |
-| `ENTITY` | Module nguồn tham chiếu entity của module đích | Không nhất thiết |
-| `DEFAULT` | Dependency type thông thường không thuộc các nhóm chuyên biệt ở trên | Không nên mặc định xem là bean injection |
+| `USES_COMPONENT` | Source module depends on a component of the target module; the target module needs to be bootstrapped to run the source module | Yes |
+| `EVENT_LISTENER` | Source module declares a listener for an event published by the target module | Not component injection |
+| `ENTITY` | Source module references an entity of the target module | Not necessarily |
+| `DEFAULT` | General dependency type not belonging to the specialized groups above | Should not be assumed to be bean injection |
 
-Khi mục tiêu là kiểm tra bean dependency, lọc `USES_COMPONENT` giúp tập trung vào các quan hệ component. Nếu muốn xem mọi loại dependency trực tiếp của module, gọi `getDirectDependencies(modules)` mà không truyền bộ lọc.
+When the goal is inspecting bean dependencies, filtering by `USES_COMPONENT` focuses on component relationships. If you want to see all direct dependency types of a module, call `getDirectDependencies(modules)` without passing a filter.
 
-Điểm khác biệt quan trọng là `EVENT_LISTENER` không yêu cầu module phát hành event phải được bootstrap chỉ để chạy module listener. Ngược lại, `USES_COMPONENT` biểu thị dependency component khiến module đích cần có mặt trong bootstrap của module nguồn.
+An important distinction is that `EVENT_LISTENER` does not require the event-publishing module to be bootstrapped just to run the listener module. Conversely, `USES_COMPONENT` indicates a component dependency requiring the target module to be present when bootstrapping the source module.
 
-## 7. Kết hợp bean inventory và dependency để tìm coupling
+## 7. Combining Bean Inventory and Dependencies to Find Coupling
 
-Ta có thể kết hợp hai API để đọc quan hệ đầy đủ hơn:
+We can combine the two APIs to inspect relationships more thoroughly:
 
 ```java
 var dependencies = orders.getDirectDependencies(
@@ -268,9 +268,9 @@ for (var dependency : dependencies.stream().toList()) {
 }
 ```
 
-Trong một số trường hợp, target type của dependency là interface, còn bean triển khai interface lại có tên class khác. Khi đó, dùng `targetModule.getSpringBeans(ProductCatalog.class)` hoặc `SpringBean.isAssignableTo(ProductCatalog.class)` để tìm implementation assignable với hợp đồng, thay vì so sánh tên type tuyệt đối.
+In some cases, the dependency's target type is an interface, while the bean implementing the interface has a different class name. In that case, use `targetModule.getSpringBeans(ProductCatalog.class)` or `SpringBean.isAssignableTo(ProductCatalog.class)` to find implementations assignable to the contract, rather than comparing exact type names.
 
-Ví dụ:
+Example:
 
 ```java
 catalog.getSpringBeans(ProductCatalog.class).forEach(bean ->
@@ -278,13 +278,13 @@ catalog.getSpringBeans(ProductCatalog.class).forEach(bean ->
                 bean.getFullyQualifiedTypeName()));
 ```
 
-Nhờ vậy, ta có thể lần theo đường đi từ bean nguồn, qua hợp đồng mà nó inject, đến bean type trong module đích có khả năng cung cấp hợp đồng đó.
+This lets us trace the path from the source bean, through the contract it injects, to the bean types in the target module capable of providing that contract.
 
-## 8. Dùng dependency model để đánh giá coupling
+## 8. Using the Dependency Model to Evaluate Coupling
 
-Một dependency tới API bean công khai thường là cách tích hợp hợp lệ. Tuy nhiên, số lượng và độ rộng của bean dependency có thể cho thấy mức độ gắn kết giữa hai module.
+A dependency on a public API bean is normally a valid integration pattern. However, the count and breadth of bean dependencies can indicate how tightly coupled two modules are.
 
-Ví dụ, nếu `orders` inject nhiều component khác nhau của `inventory`:
+For example, if `orders` injects many different components from `inventory`:
 
 ```text
 orders
@@ -295,23 +295,23 @@ orders
  └── StockRepository
 ```
 
-Hãy đặt các câu hỏi:
+Ask these questions:
 
-1. `orders` có thực sự cần tất cả các capability này không?
-2. Có type nào thuộc package nội bộ hoặc là chi tiết persistence không?
-3. Có nhiều bean đang thể hiện một use case có thể được gom sau một API nghiệp vụ gắn kết hơn không?
-4. Một số tương tác có phù hợp với event nghiệp vụ một chiều thay vì lời gọi component đồng bộ không?
-5. Dependency có đang tạo chu kỳ hoặc làm allow-list quá rộng không?
+1. Does `orders` truly need all of these capabilities?
+2. Are any of the types in an internal package or persistence details?
+3. Are multiple beans expressing a single use case that could be consolidated behind a more cohesive business API?
+4. Would some interactions fit a one-way business event better than synchronous component calls?
+5. Are the dependencies creating cycles or making the allow-list overly broad?
 
-Không nên đánh giá coupling chỉ bằng số lượng bean. Một module có thể cần vài component chuyên biệt vì chúng đại diện cho các use case khác nhau. Điều cần xem là consumer có phụ thuộc vào những hợp đồng ổn định, có ý nghĩa và thuộc quyền sở hữu của module đích hay không.
+Do not evaluate coupling solely by bean count. A module may need several specialized components because they represent distinct use cases. What matters is whether the consumer depends on stable, meaningful contracts owned by the target module.
 
-Spring Modulith cũng lưu ý rằng nếu một module cần quá nhiều bean từ module khác, đây thường là dấu hiệu coupling cao. Nhóm nên xem lại những dependency có thể thay bằng domain event khi nghiệp vụ cho phép.
+Spring Modulith also notes that if a module needs too many beans from another module, it is often a sign of high coupling. Teams should review which dependencies can be replaced by domain events when business semantics allow.
 
-## 9. Kiểm tra wiring thực tế bằng ApplicationModuleTest
+## 9. Verifying Actual Wiring with ApplicationModuleTest
 
-`ApplicationModules` và `SpringBean` mô tả mô hình tĩnh từ code. Chúng không khởi động Spring `ApplicationContext` và không xác nhận bean instance nào được chọn khi áp dụng `@Primary`, `@Qualifier`, profile hoặc conditional configuration.
+`ApplicationModules` and `SpringBean` describe the static model derived from code. They do not boot a Spring `ApplicationContext` and do not confirm which bean instance is selected when `@Primary`, `@Qualifier`, profiles, or conditional configurations apply.
 
-Để kiểm tra wiring thực tế, dùng `@ApplicationModuleTest`. Ví dụ, test module `orders` trong chế độ mặc định `STANDALONE` chỉ bootstrap module hiện tại. Nếu `OrderService` cần `ProductCatalog` từ `catalog`, test có thể mock hợp đồng bên ngoài:
+To verify actual wiring, use `@ApplicationModuleTest`. For example, testing the `orders` module in the default `STANDALONE` mode bootstraps only the current module. If `OrderService` requires `ProductCatalog` from `catalog`, the test can mock the external contract:
 
 ```java
 package com.example.shop.orders.internal;
@@ -333,24 +333,24 @@ class OrderIntegrationTests {
 
     @Test
     void startsOrdersModuleWithCatalogContractMocked() {
-        // Kiểm tra use case orders với hợp đồng catalog được thay bằng mock.
+        // Test the orders use case with the catalog contract replaced by a mock.
     }
 }
 ```
 
-Spring Boot tạo bean mock cho `ProductCatalog` trong application context được bootstrap cho test. Cách này giữ test tập trung vào module `orders`, trong khi hợp đồng bên ngoài được kiểm soát rõ ràng.
+Spring Boot creates a mock bean for `ProductCatalog` in the application context bootstrapped for the test. This keeps the test focused on the `orders` module while external contracts are explicitly controlled.
 
-## 10. Chọn bootstrap mode phù hợp
+## 10. Choosing the Right Bootstrap Mode
 
-Nếu muốn dùng bean thật từ các module phụ thuộc, có thể chọn bootstrap mode khác:
+If you want to use real beans from dependent modules, you can choose another bootstrap mode:
 
-| Mode | Phạm vi bootstrap |
+| Mode | Bootstrap scope |
 |---|---|
-| `STANDALONE` | Chỉ module đang được test; đây là mặc định |
-| `DIRECT_DEPENDENCIES` | Module đang test và các module mà nó phụ thuộc trực tiếp |
-| `ALL_DEPENDENCIES` | Module đang test và toàn bộ cây dependency bắc cầu |
+| `STANDALONE` | Only the module under test; this is the default |
+| `DIRECT_DEPENDENCIES` | The module under test and modules it directly depends on |
+| `ALL_DEPENDENCIES` | The module under test and the entire transitive dependency tree |
 
-Ví dụ, nếu muốn test `orders` cùng các module mà nó phụ thuộc trực tiếp:
+For example, if you want to test `orders` together with the modules it directly depends on:
 
 ```java
 @ApplicationModuleTest(
@@ -358,39 +358,39 @@ Ví dụ, nếu muốn test `orders` cùng các module mà nó phụ thuộc tr�
 )
 class OrderIntegrationTests {
 
-    // Các bean thật của orders và direct dependencies được bootstrap.
+    // Real beans of orders and direct dependencies are bootstrapped.
 }
 ```
 
-Hãy chọn mode theo mục tiêu test. Nếu đang kiểm tra riêng hành vi của `orders`, mock các bean đích bên ngoài thường giúp test độc lập hơn. Nếu mục tiêu là kiểm tra tích hợp thực sự giữa `orders` và `catalog`, có thể bootstrap các dependency cần thiết.
+Choose the mode according to the test's goal. If testing `orders` behavior in isolation, mocking external target beans usually keeps tests more independent. If the goal is testing real integration between `orders` and `catalog`, you can bootstrap the necessary dependencies.
 
-Nếu một module có nhiều bean reference xuyên module mà test chỉ chạy được khi mở rộng bootstrap rất rộng, hãy xem lại thiết kế dependency. Đừng tự động chọn `ALL_DEPENDENCIES` chỉ để che khuất mức coupling.
+If a module has so many cross-module bean references that tests only run when expanding bootstrap very broadly, revisit the dependency design. Do not automatically pick `ALL_DEPENDENCIES` merely to mask high coupling.
 
-## 11. Phân biệt các thao tác kiểm tra
+## 11. Distinguishing Verification Operations
 
-| Thao tác | Trả lời câu hỏi nào? | Có khởi động Spring context không? |
+| Operation | Which question does it answer? | Does it boot the Spring context? |
 |---|---|---|
-| `module.getSpringBeans()` | Module chứa những Spring bean type nào? | Không |
-| `module.getSpringBeans(SomeType.class)` | Module có bean type nào assignable với hợp đồng này? | Không |
-| `module.getDirectDependencies(modules, USES_COMPONENT)` | Module có component dependency trực tiếp nào? | Không |
-| `ApplicationModules.verify()` | Dependency có tuân thủ quy tắc kiến trúc module không? | Không |
-| `@ApplicationModuleTest` | Các bean trong module có khởi tạo và wiring được trong phạm vi bootstrap đã chọn không? | Có |
+| `module.getSpringBeans()` | Which Spring bean types does the module contain? | No |
+| `module.getSpringBeans(SomeType.class)` | Which bean types in the module are assignable to this contract? | No |
+| `module.getDirectDependencies(modules, USES_COMPONENT)` | Which direct component dependencies does the module have? | No |
+| `ApplicationModules.verify()` | Do dependencies adhere to module architecture rules? | No |
+| `@ApplicationModuleTest` | Can beans in the module instantiate and wire within the chosen bootstrap scope? | Yes |
 
-Phân biệt các bước này giúp tránh kết luận quá mức. Một dependency được phát hiện trong model không chứng minh rằng bean runtime đã được tạo thành công; ngược lại, application context khởi động thành công cũng không chứng minh toàn bộ dependency đang đi qua API kiến trúc phù hợp.
+Distinguishing these steps prevents overreaching conclusions. A dependency detected in the model does not prove the runtime bean was instantiated successfully; conversely, an application context starting up successfully does not prove all dependencies go through appropriate architectural APIs.
 
-## 12. Quy trình kiểm tra bean dependency
+## 12. Workflow for Inspecting Bean Dependencies
 
-Khi muốn rà soát bean dependency của một module, hãy làm theo trình tự:
+When reviewing a module's bean dependencies, follow this sequence:
 
-1. Tạo `ApplicationModules` từ lớp Spring Boot application.
-2. Tìm module nguồn và module đích bằng `getModuleByType()`.
-3. Duyệt `getSpringBeans()` để biết bean type trong từng module.
-4. Dùng `isApiBean()` để xem bean nào được nhận diện là API bean.
-5. Gọi `getDirectDependencies(modules, DependencyType.USES_COMPONENT)` để lấy component dependency trực tiếp.
-6. Đọc source type, target type và target module của từng dependency.
-7. Dùng `getSpringBeans(TargetContract.class)` để tìm bean trong module đích có thể triển khai hợp đồng.
-8. Chạy `ApplicationModules.verify()` để kiểm tra boundary, allow-list và chu trình module.
-9. Dùng `@ApplicationModuleTest` để xác nhận wiring thực tế; mock dependency ngoài module hoặc chọn bootstrap mode phù hợp.
-10. Nếu module phụ thuộc quá nhiều bean bên ngoài, xem lại API, quyền sở hữu use case và khả năng giao tiếp bằng domain event.
+1. Build `ApplicationModules` from the Spring Boot application class.
+2. Find the source and target modules using `getModuleByType()`.
+3. Iterate `getSpringBeans()` to see the bean types in each module.
+4. Use `isApiBean()` to see which beans are recognized as API beans.
+5. Call `getDirectDependencies(modules, DependencyType.USES_COMPONENT)` to retrieve direct component dependencies.
+6. Read the source type, target type, and target module of each dependency.
+7. Use `getSpringBeans(TargetContract.class)` to find beans in the target module that can implement the contract.
+8. Run `ApplicationModules.verify()` to check boundaries, allow-lists, and module cycles.
+9. Use `@ApplicationModuleTest` to confirm actual wiring; mock out-of-module dependencies or choose an appropriate bootstrap mode.
+10. If a module depends on too many external beans, review the API, use case ownership, and possibilities for communicating via domain events.
 
-Tài liệu tham khảo: [Spring Modulith – Fundamentals](https://docs.spring.io/spring-modulith/reference/fundamentals.html), [Spring Modulith – Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html), [ApplicationModule Javadoc](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModule.html), [SpringBean Javadoc](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/SpringBean.html), [ApplicationModuleDependency Javadoc](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModuleDependency.html), [DependencyType Javadoc](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/DependencyType.html).
+References: [Spring Modulith – Fundamentals](https://docs.spring.io/spring-modulith/reference/fundamentals.html), [Spring Modulith – Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html), [ApplicationModule Javadoc](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModule.html), [SpringBean Javadoc](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/SpringBean.html), [ApplicationModuleDependency Javadoc](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModuleDependency.html), [DependencyType Javadoc](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/DependencyType.html).

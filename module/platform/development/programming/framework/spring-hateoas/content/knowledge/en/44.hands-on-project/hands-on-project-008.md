@@ -1,35 +1,35 @@
-# Dự án thực hành: Thêm affordance
+# Hands-on Project: Adding Affordances
 
-Trong dự án này, bạn sẽ mở rộng một Orders API bằng Spring HATEOAS để client không chỉ đọc được trạng thái đơn hàng mà còn khám phá được cách thực hiện các thao tác hợp lệ. Bạn sẽ thêm affordance cho việc đổi địa chỉ giao hàng và hủy đơn hàng, mô tả input bằng HAL-FORMS, rồi kiểm thử để bảo đảm affordance xuất hiện đúng theo trạng thái nghiệp vụ.
+In this project, you will extend an Orders API with Spring HATEOAS so clients can not only read order state but also discover how to perform valid operations. You will add affordances for changing the delivery address and cancelling an order, describe inputs using HAL-FORMS, and write tests to ensure affordances appear strictly according to business state.
 
-Kết quả cần đạt là một client có thể bắt đầu từ `GET /api/orders/{id}`, đọc representation và các form được server công bố, sau đó gửi request tới target cùng HTTP method và dữ liệu phù hợp. Client không phải tự suy luận endpoint hay tự đoán các field cần gửi.
+The target outcome is that a client can start from `GET /api/orders/{id}`, read the representation and server-advertised forms, and then send a request to the target with the appropriate HTTP method and payload. Clients do not have to infer endpoints or guess which fields to send.
 
-## Bối cảnh dự án
+## Project Context
 
-Bạn đang xây dựng API quản lý đơn hàng. Mỗi đơn hàng có mã, trạng thái, tổng tiền và địa chỉ giao hàng. Ứng dụng hiện đã có endpoint đọc đơn hàng và representation có link `self`.
+You are building an order management API. Each order has an ID, status, total amount, and delivery address. The application already has an order read endpoint and a representation with a `self` link.
 
-Nhóm sản phẩm yêu cầu client hỗ trợ hai thao tác:
+The product team requires clients to support two operations:
 
-1. **Đổi địa chỉ giao hàng:** người dùng có thể cập nhật địa chỉ trước khi đơn được giao cho đơn vị vận chuyển.
-2. **Hủy đơn hàng:** người dùng có thể hủy đơn khi đơn vẫn đang chờ thanh toán. Request hủy phải có lý do.
+1. **Change delivery address:** users can update the address before the order is handed over to the shipping carrier.
+2. **Cancel order:** users can cancel the order while it is still pending payment. The cancellation request must include a reason.
 
-Hai thao tác có input khác nhau và chỉ hợp lệ trong một số trạng thái. Client cần khám phá các điều kiện này từ representation nhận được. Server vẫn phải xác thực request và kiểm tra nghiệp vụ khi thao tác được gửi tới.
+The two operations have different inputs and are only valid in certain states. Clients need to discover these conditions from the received representation. The server must still validate requests and enforce business rules when an operation arrives.
 
-## Mục tiêu và tiêu chí hoàn thành
+## Goals and Completion Criteria
 
-Sau khi hoàn thành, API phải đáp ứng các yêu cầu sau:
+Upon completion, the API must satisfy the following requirements:
 
-- `GET /api/orders/{id}` trả về `EntityModel<OrderRepresentation>` có link `self`.
-- Link `self` mang affordance cho `PUT /api/orders/{id}/delivery-address` khi đơn chưa được giao.
-- Link `self` mang affordance cho `POST /api/orders/{id}/cancellation` khi đơn đang chờ thanh toán.
-- Response HAL-FORMS mô tả HTTP method, target và các property của request body.
-- Affordance không xuất hiện khi thao tác không hợp lệ với trạng thái đơn hàng.
-- Controller/service vẫn kiểm tra trạng thái và validation, kể cả khi client gọi trực tiếp URI không được công bố.
-- MockMvc xác nhận đúng media type, link, template, property và hành vi theo trạng thái.
+- `GET /api/orders/{id}` returns an `EntityModel<OrderRepresentation>` with a `self` link.
+- The `self` link carries an affordance for `PUT /api/orders/{id}/delivery-address` when the order has not yet been shipped.
+- The `self` link carries an affordance for `POST /api/orders/{id}/cancellation` when the order is pending payment.
+- The HAL-FORMS response describes the HTTP method, target, and request body properties.
+- Affordances do not appear when an operation is invalid for the order's state.
+- Controllers/services still check state and validation, even when a client calls an unadvertised URI directly.
+- MockMvc verifies the correct media type, links, templates, properties, and state-dependent behavior.
 
-## Chuẩn bị project
+## Project Setup
 
-Sử dụng ứng dụng Spring Boot có Spring MVC và Spring HATEOAS. Nếu project đã có các dependency tương ứng, giữ nguyên cấu hình hiện tại. Với Gradle, các dependency cần thiết có thể khai báo như sau:
+Use a Spring Boot application with Spring MVC and Spring HATEOAS. If the project already has the corresponding dependencies, keep the existing configuration. With Gradle, the required dependencies can be declared as follows:
 
 ```kotlin
 dependencies {
@@ -41,13 +41,13 @@ dependencies {
 }
 ```
 
-Với Maven, dùng các starter tương đương và để Spring Boot dependency management quản lý version. Không thêm version riêng cho Spring HATEOAS nếu project đang dùng Spring Boot BOM.
+With Maven, use the equivalent starters and let Spring Boot dependency management manage versions. Do not add a standalone version for Spring HATEOAS if the project uses the Spring Boot BOM.
 
-### Bật HAL-FORMS
+### Enabling HAL-FORMS
 
-HAL-FORMS bổ sung `_templates` để mô tả các form/action gắn với link. HAL và HAL-FORMS là hai media type riêng; client phải yêu cầu đúng media type.
+HAL-FORMS adds `_templates` to describe forms/actions attached to links. HAL and HAL-FORMS are two distinct media types; clients must request the right media type.
 
-Nếu ứng dụng chưa cấu hình hypermedia support, có thể khai báo:
+If the application has not configured hypermedia support yet, you can declare:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -60,13 +60,13 @@ public class HypermediaConfiguration {
 }
 ```
 
-Nếu ứng dụng đã có cấu hình Spring HATEOAS hoặc Spring Boot auto-configuration, hãy tích hợp HAL-FORMS vào cấu hình hiện có thay vì đăng ký nhiều cấu hình hypermedia trùng nhau. Kiểm tra media type `application/prs.hal-forms+json` thực sự được hỗ trợ trước khi viết test.
+If the application already has Spring HATEOAS configuration or Spring Boot auto-configuration, integrate HAL-FORMS into the existing configuration instead of registering duplicate hypermedia configurations. Verify that the `application/prs.hal-forms+json` media type is actually supported before writing tests.
 
-Lưu ý với Spring Boot: auto-configuration HATEOAS đã đăng ký mapper phù hợp cho hypermedia. Khi dùng `@EnableHypermediaSupport` để tự điều khiển cấu hình media type, Spring Boot chuyển quyền cấu hình cho ứng dụng và không áp dụng một số tùy chỉnh `JsonMapper` auto-configured như trước. Nếu chọn cách này, hãy bảo đảm mapper/customizer và các module cần thiết được cấu hình theo project.
+Note on Spring Boot: HATEOAS auto-configuration already registers the appropriate mapper for hypermedia. When using `@EnableHypermediaSupport` to manually control media type configuration, Spring Boot hands configuration control over to the application and does not apply certain auto-configured `JsonMapper` customizations as before. If you choose this approach, ensure the mapper/customizers and required modules are configured for your project.
 
-## Bước 1: Xác định trạng thái và capability của đơn hàng
+## Step 1: Define Order States and Capabilities
 
-Dùng state model đơn giản sau cho bài thực hành:
+Use the following simplified state model for this hands-on exercise:
 
 ```mermaid
 stateDiagram-v2
@@ -79,17 +79,17 @@ stateDiagram-v2
     CANCELLED --> [*]
 ```
 
-Quy tắc công bố affordance:
+Rules for exposing affordances:
 
-| Trạng thái | Đổi địa chỉ giao hàng | Hủy đơn |
+| Status | Change delivery address | Cancel order |
 |---|---|---|
-| `PENDING_PAYMENT` | Có | Có |
-| `PAID` | Có, nếu chưa giao cho vận chuyển | Không |
-| `SHIPPED` | Không | Không |
-| `DELIVERED` | Không | Không |
-| `CANCELLED` | Không | Không |
+| `PENDING_PAYMENT` | Yes | Yes |
+| `PAID` | Yes, if not yet handed over for shipping | No |
+| `SHIPPED` | No | No |
+| `DELIVERED` | No | No |
+| `CANCELLED` | No | No |
 
-Tạo enum và domain object. Bạn có thể điều chỉnh tên package theo project:
+Create the enum and domain object. You may adjust package names to match your project:
 
 ```java
 public enum OrderStatus {
@@ -123,11 +123,11 @@ public record Order(
 }
 ```
 
-Trong hệ thống thật, trạng thái `PAID` chỉ cho phép đổi địa chỉ nếu quy trình fulfillment chưa bắt đầu. Bài lab dùng enum trên để thể hiện rõ cách state ảnh hưởng tới affordance.
+In a real system, the `PAID` status only allows address changes if fulfillment has not started yet. This lab uses the enum above to clearly demonstrate how state affects affordances.
 
-## Bước 2: Tạo representation và request DTO
+## Step 2: Create Representation and Request DTOs
 
-Không đưa domain entity trực tiếp vào form input. Tạo DTO riêng cho representation đọc và từng thao tác ghi.
+Do not pass domain entities directly as form inputs. Create separate DTOs for the read representation and each write operation.
 
 ```java
 import java.math.BigDecimal;
@@ -150,7 +150,7 @@ public record OrderRepresentation(
 }
 ```
 
-Request đổi địa chỉ:
+Address change request:
 
 ```java
 import jakarta.validation.constraints.NotBlank;
@@ -175,7 +175,7 @@ public record ChangeDeliveryAddressRequest(
 ) {}
 ```
 
-Request hủy đơn:
+Order cancellation request:
 
 ```java
 import jakarta.validation.constraints.NotBlank;
@@ -190,11 +190,11 @@ public record CancelOrderRequest(
 ) {}
 ```
 
-Các annotation validation vừa bảo vệ request khi được gửi tới controller, vừa cung cấp metadata để Spring HATEOAS có thể mô tả một phần ràng buộc của property trong HAL-FORMS. HAL-FORMS không thay thế validation ở server.
+Validation annotations both protect requests arriving at the controller and provide metadata so Spring HATEOAS can describe part of the property constraints in HAL-FORMS. HAL-FORMS does not replace server-side validation.
 
-## Bước 3: Khai báo controller method cho từng affordance
+## Step 3: Declare Controller Methods for Each Affordance
 
-Spring HATEOAS phân tích controller method được tham chiếu để xác định HTTP method, target, input và output metadata. Vì vậy, hãy khai báo endpoint thật trước khi gắn affordance.
+Spring HATEOAS inspects the referenced controller method to determine HTTP method, target, input, and output metadata. Therefore, declare the real endpoints before attaching affordances.
 
 ```java
 import java.util.UUID;
@@ -256,9 +256,9 @@ public class OrderController {
 }
 ```
 
-`OrderService` là service nghiệp vụ của project, cần cung cấp các method `findRequired`, `changeDeliveryAddress` và `cancel`. Trong mỗi command, service phải kiểm tra trạng thái hiện tại trước khi cập nhật. Nếu thao tác không hợp lệ, trả lỗi nghiệp vụ phù hợp (ví dụ `409 Conflict`).
+`OrderService` is the project's business service and needs to provide `findRequired`, `changeDeliveryAddress`, and `cancel`. In each command, the service must check the current state before updating. If the operation is invalid, return an appropriate business error (for example `409 Conflict`).
 
-Contract tối thiểu của service:
+Minimal service contract:
 
 ```java
 import java.util.UUID;
@@ -274,11 +274,11 @@ public interface OrderService {
 }
 ```
 
-Implementation có thể dùng repository hoặc test fixture. Với project hoàn chỉnh, hãy kiểm tra trạng thái và quyền trong service trước khi ghi dữ liệu; không dựa vào việc assembler đã ẩn affordance.
+The implementation can use a repository or test fixture. In a complete project, check state and permissions in the service before writing data; do not rely on the assembler having hidden the affordance.
 
-## Bước 4: Gắn affordance vào link self
+## Step 4: Attach Affordances to the self Link
 
-Đây là phần chính của dự án. Tạo `OrderModelAssembler` để xây representation và mô tả các thao tác gắn với link `self`.
+This is the core part of the project. Create `OrderModelAssembler` to build the representation and describe operations attached to the `self` link.
 
 ```java
 import org.springframework.hateoas.EntityModel;
@@ -320,20 +320,20 @@ public class OrderModelAssembler implements
 }
 ```
 
-Các điểm cần hiểu:
+Key points to understand:
 
-- `linkTo(methodOn(...).one(id))` tạo URI theo mapping của controller thay vì nối chuỗi URI thủ công.
-- `withSelfRel()` đánh dấu link trỏ tới chính đơn hàng.
-- `afford(methodOn(...))` lấy metadata từ controller method được chỉ định.
-- `andAffordance(...)` gắn thao tác bổ sung vào link `self`.
-- Đối số `null` trong `methodOn` là placeholder cho `@RequestBody`; Spring HATEOAS đọc chữ ký method và annotation để mô tả input. Giá trị đó không được gửi đi trong lúc tạo link.
-- Điều kiện state quyết định affordance nào được công bố.
+- `linkTo(methodOn(...).one(id))` creates the URI from controller mappings instead of concatenating URI strings manually.
+- `withSelfRel()` marks the link as pointing to the order itself.
+- `afford(methodOn(...))` extracts metadata from the specified controller method.
+- `andAffordance(...)` attaches additional operations to the `self` link.
+- The `null` argument in `methodOn` is a placeholder for `@RequestBody`; Spring HATEOAS inspects the method signature and annotations to describe inputs. That value is not sent during link creation.
+- State conditions decide which affordances are advertised.
 
-Trong HAL-FORMS, các affordance sẽ được chuyển thành form template. Với cấu hình phù hợp, template có thể mô tả HTTP method, target, content type và properties của request body. Trong HAL JSON thông thường, client chủ yếu thấy link; thông tin form không được biểu diễn đầy đủ như HAL-FORMS.
+In HAL-FORMS, affordances are rendered into form templates. With proper configuration, templates can describe the HTTP method, target, content type, and request body properties. In plain HAL JSON, clients mainly see links; form metadata is not expressed as richly as in HAL-FORMS.
 
-## Bước 5: Kiểm tra representation trả về
+## Step 5: Inspect the Returned Representation
 
-Khởi chạy ứng dụng và gửi request yêu cầu HAL-FORMS:
+Start the application and send a request asking for HAL-FORMS:
 
 ```http
 GET /api/orders/8b8c6c22-4f9e-4e90-8f7c-6f53e2a1d1a0 HTTP/1.1
@@ -341,14 +341,14 @@ Host: localhost:8080
 Accept: application/prs.hal-forms+json
 ```
 
-Với đơn hàng `PENDING_PAYMENT`, response có dạng khái quát:
+For a `PENDING_PAYMENT` order, the response generally looks like:
 
 ```json
 {
   "id": "8b8c6c22-4f9e-4e90-8f7c-6f53e2a1d1a0",
   "status": "PENDING_PAYMENT",
   "total": 125000,
-  "deliveryAddress": "12 Nguyen Trai, Quan 1",
+  "deliveryAddress": "12 Nguyen Trai, District 1",
   "_links": {
     "self": {
       "href": "http://localhost:8080/api/orders/8b8c6c22-4f9e-4e90-8f7c-6f53e2a1d1a0"
@@ -377,13 +377,13 @@ Với đơn hàng `PENDING_PAYMENT`, response có dạng khái quát:
 }
 ```
 
-Đây là representation minh họa. URI thực tế được tạo theo host, context path và request hiện tại; metadata property phụ thuộc DTO, validation annotations và cấu hình HAL-FORMS. Tên template mặc định được suy ra từ tên controller method; nếu đổi tên method, tên template có thể đổi theo. Nếu client cần tên ổn định độc lập với tên method, hãy cân nhắc đặt tên affordance tường minh bằng API builder phù hợp.
+This is an illustrative representation. Actual URIs are generated based on host, context path, and the current request; property metadata depends on DTOs, validation annotations, and HAL-FORMS configuration. Default template names are derived from controller method names; renaming a method may change the template name. If clients need stable names independent of method names, consider naming affordances explicitly using the appropriate builder API.
 
-Với đơn hàng `SHIPPED`, response vẫn có link `self` nhưng không nên có `_templates.changeDeliveryAddress` hoặc `_templates.cancelOrder`.
+For a `SHIPPED` order, the response still has the `self` link, but should not contain `_templates.changeDeliveryAddress` or `_templates.cancelOrder`.
 
-## Bước 6: Gửi request theo affordance
+## Step 6: Send Requests Using Affordances
 
-Client đọc template và gửi đúng method, target cùng payload. Ví dụ đổi địa chỉ:
+Clients read the template and send the matching method, target, and payload. Address change example:
 
 ```http
 PUT /api/orders/8b8c6c22-4f9e-4e90-8f7c-6f53e2a1d1a0/delivery-address HTTP/1.1
@@ -398,7 +398,7 @@ Accept: application/prs.hal-forms+json
 }
 ```
 
-Ví dụ hủy đơn:
+Order cancellation example:
 
 ```http
 POST /api/orders/8b8c6c22-4f9e-4e90-8f7c-6f53e2a1d1a0/cancellation HTTP/1.1
@@ -411,11 +411,11 @@ Accept: application/prs.hal-forms+json
 }
 ```
 
-Khi thao tác thành công, server trả representation mới. Client nên đọc lại các link và template từ response mới vì trạng thái đơn hàng có thể đã thay đổi, khiến một số affordance biến mất.
+When the operation succeeds, the server returns the updated representation. Clients should re-read links and templates from the new response because the order state may have changed, causing some affordances to disappear.
 
-## Bước 7: Kiểm thử affordance bằng MockMvc
+## Step 7: Test Affordances with MockMvc
 
-Test cần kiểm tra cả trạng thái, media type, target và template. Ví dụ dưới đây giả định test fixture có một đơn `PENDING_PAYMENT` và một đơn `SHIPPED`.
+Tests should verify status, media type, target, and templates. The example below assumes test fixtures contain one `PENDING_PAYMENT` order and one `SHIPPED` order.
 
 ```java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -471,11 +471,11 @@ class OrderAffordanceTest {
 }
 ```
 
-Nếu muốn tránh gọi trực tiếp `Matchers.containsString` trong assertion, có thể thêm static import `containsString`. Các ID phải được tạo bởi fixture/test database với trạng thái tương ứng.
+If you prefer not to reference `Matchers.containsString` directly in the assertion, add a static import for `containsString`. The IDs must be seeded in the fixture/test database with the corresponding statuses.
 
-### Kiểm thử server vẫn chặn thao tác không hợp lệ
+### Testing That the Server Still Blocks Invalid Operations
 
-Ẩn affordance không phải cơ chế authorization hoặc business validation. Bổ sung test gửi trực tiếp request hủy đơn đã giao:
+Hiding an affordance is not an authorization or business validation mechanism. Add a test sending a cancellation request directly for a shipped order:
 
 ```java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -491,11 +491,11 @@ mockMvc.perform(post("/api/orders/0eacfe70-fb1f-40c7-85b4-5bd55dd11f6d/cancellat
     .andExpect(status().isConflict());
 ```
 
-Đây là test bổ sung trong cùng class; import `MediaType` và static import request matcher cần thiết. Service phải từ chối thao tác vì trạng thái `SHIPPED`, dù client tự biết URI.
+This is an additional test in the same class; import `MediaType` and the necessary static request/result matchers. The service must reject the operation due to `SHIPPED` status, even if the client knows the URI directly.
 
-## Bước 8: Kiểm tra validation metadata
+## Step 8: Check Validation Metadata
 
-Thử gửi request đổi địa chỉ thiếu `street` hoặc có `postalCode` quá dài. Controller phải từ chối request qua Bean Validation. Ví dụ:
+Try sending an address change request missing `street` or with an overly long `postalCode`. The controller must reject the request via Bean Validation. Example:
 
 ```http
 PUT /api/orders/8b8c6c22-4f9e-4e90-8f7c-6f53e2a1d1a0/delivery-address HTTP/1.1
@@ -508,11 +508,11 @@ Content-Type: application/json
 }
 ```
 
-Kết quả mong đợi là response lỗi validation theo cơ chế exception handling của ứng dụng. Nếu API đã chuẩn hóa lỗi bằng Problem Details, giữ media type và schema lỗi nhất quán. Đồng thời kiểm tra HAL-FORMS template có đánh dấu các property bắt buộc dựa trên metadata mà Spring HATEOAS nhận diện.
+The expected result is a validation error response following the application's exception handling mechanism. If the API standardizes errors with Problem Details, keep the media type and error schema consistent. Also check whether the HAL-FORMS template marks required properties based on the metadata recognized by Spring HATEOAS.
 
-## Bước 9: Thử nghiệm bằng HTTP client
+## Step 9: Try with an HTTP Client
 
-Có thể dùng `curl` để kiểm tra nhanh luồng end-to-end:
+You can use `curl` to quickly test the end-to-end flow:
 
 ```bash
 curl -i \
@@ -520,65 +520,65 @@ curl -i \
   http://localhost:8080/api/orders/8b8c6c22-4f9e-4e90-8f7c-6f53e2a1d1a0
 ```
 
-Sau khi đọc `_templates`, gửi request tới `target` với `method` và body đúng template. Khi kiểm tra thủ công, không hard-code target từ ví dụ; hãy lấy target từ response vì host, context path và API mapping có thể khác.
+After reading `_templates`, send a request to `target` with the `method` and body matching the template. When testing manually, do not hardcode targets from examples; take the target from the response because host, context path, and API mappings may differ.
 
-## Sản phẩm cần nộp
+## Deliverables
 
-Hoàn thành project khi có đủ các kết quả sau:
+The project is complete when it includes all of the following:
 
-1. `OrderController` có GET resource, PUT đổi địa chỉ và POST hủy đơn.
-2. Request DTO có Bean Validation constraints.
-3. `OrderModelAssembler` tạo link `self` và gắn affordance từ controller method.
-4. HAL-FORMS được bật và response có `_templates`.
-5. Affordance thay đổi theo trạng thái đơn hàng.
-6. Test xác nhận method, target, properties và trường hợp affordance vắng mặt.
-7. Test xác nhận server từ chối thao tác không hợp lệ dù request được gửi trực tiếp.
-8. Có ít nhất một lần kiểm tra response thực tế bằng HTTP client.
+1. `OrderController` with GET resource, PUT address change, and POST order cancellation.
+2. Request DTOs with Bean Validation constraints.
+3. `OrderModelAssembler` creating the `self` link and attaching affordances from controller methods.
+4. HAL-FORMS enabled and responses containing `_templates`.
+5. Affordances changing dynamically according to order state.
+6. Tests verifying method, target, properties, and absent affordances.
+7. Tests verifying the server rejects invalid operations even when called directly.
+8. At least one live response check with an HTTP client.
 
-## Thang đánh giá
+## Grading Rubric
 
-| Tiêu chí | Điểm |
+| Criterion | Points |
 |---|---:|
-| Controller mapping và request DTO rõ ràng | 15 |
-| Gắn affordance đúng controller method | 25 |
-| HAL-FORMS mô tả đúng method, target và input | 20 |
-| Công bố affordance đúng theo state | 15 |
-| Validation và business rule ở server | 10 |
-| MockMvc tests bao phủ có/không affordance | 10 |
-| Mã nguồn dễ đọc, tách assembler/service | 5 |
-| **Tổng** | **100** |
+| Clear controller mappings and request DTOs | 15 |
+| Affordances attached to the right controller methods | 25 |
+| HAL-FORMS accurately describes method, target, and inputs | 20 |
+| Affordances exposed strictly according to state | 15 |
+| Server-side validation and business rules | 10 |
+| MockMvc tests covering present/absent affordances | 10 |
+| Readable code separating assembler and service | 5 |
+| **Total** | **100** |
 
-## Thử thách mở rộng
+## Extension Challenges
 
-Sau khi hoàn thành yêu cầu chính, hãy thử một hoặc nhiều phần sau:
+After completing the main requirements, try one or more of the following:
 
-- Thêm affordance `PATCH` để cập nhật một phần ghi chú giao hàng.
-- Dùng `@InputType`, `@Pattern`, `@Size` hoặc `@NotNull` để cải thiện metadata của form.
-- Đặt title và prompt cho template/property bằng `rest-messages.properties`.
-- Tách custom relation hoặc action link thành URI relation có tài liệu.
-- Bổ sung affordance phụ thuộc quyền người dùng hiện tại và viết test cho hai principal khác nhau.
-- So sánh response HAL JSON với HAL-FORMS để thấy sự khác nhau giữa link điều hướng và mô tả thao tác.
-- Viết client test đọc template rồi gửi request dựa trên target/method thay vì tự ghép URI.
+- Add a `PATCH` affordance to partially update delivery notes.
+- Use `@InputType`, `@Pattern`, `@Size`, or `@NotNull` to enrich form metadata.
+- Set titles and prompts for templates/properties using `rest-messages.properties`.
+- Extract custom relations or action links into documented relation URIs.
+- Add affordances dependent on the current user's permissions and write tests for two different principals.
+- Compare HAL JSON and HAL-FORMS responses to see the difference between navigation links and action descriptions.
+- Write a client test that reads the template and sends requests based on target/method instead of constructing URIs manually.
 
-## Lỗi thường gặp và cách xử lý
+## Common Mistakes and Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 |---|---|---|
-| Không có `_templates` | Client gửi `Accept: application/hal+json` hoặc HAL-FORMS chưa được cấu hình | Kiểm tra `Accept` và hypermedia configuration |
-| Có `self` nhưng không có action template | Affordance chưa được gắn vào link hoặc controller method không được ánh xạ đúng | Kiểm tra `andAffordance(afford(methodOn(...)))` và mapping annotation |
-| Template thiếu property | Request DTO không được nhận diện hoặc property không có metadata phù hợp | Kiểm tra `@RequestBody`, DTO accessor/record component và validation annotations |
-| Template không có contentType | Controller mapping không khai báo `consumes` | Khai báo `consumes = application/json` nếu endpoint nhận JSON |
-| Action xuất hiện sai trạng thái | Điều kiện assembler không đồng nhất với business rule | Đưa quy tắc capability về domain/policy dùng chung |
-| Request trực tiếp vẫn thực hiện được khi không có link | Endpoint không kiểm tra state/permission | Thêm validation tại service và authorization tại endpoint |
-| Target bị hard-code sai host/context path | Tự nối URI thay vì dùng `WebMvcLinkBuilder` | Tạo link từ `methodOn` và kiểm tra forwarded headers khi chạy sau proxy |
+| No `_templates` present | Client sends `Accept: application/hal+json` or HAL-FORMS is not configured | Check `Accept` header and hypermedia configuration |
+| `self` exists but action templates are missing | Affordance not attached to link or controller method not mapped properly | Check `andAffordance(afford(methodOn(...)))` and mapping annotations |
+| Template missing properties | Request DTO not recognized or properties lack appropriate metadata | Check `@RequestBody`, DTO accessors/record components, and validation annotations |
+| Template missing contentType | Controller mapping does not declare `consumes` | Declare `consumes = application/json` if the endpoint accepts JSON |
+| Action appears in wrong state | Assembler conditions diverge from business rules | Move capability rules into shared domain/policy logic |
+| Direct requests succeed even without link | Endpoint does not check state/permissions | Add validation in service and authorization at endpoint |
+| Target hardcoded with wrong host/context path | Concatenating URIs manually instead of using `WebMvcLinkBuilder` | Build links from `methodOn` and check forwarded headers behind proxies |
 
-## Kết luận
+## Conclusion
 
-Affordance giúp representation mô tả cách client có thể tương tác với resource, gồm HTTP method, target và input cần gửi. Trong Spring HATEOAS, bạn có thể gắn affordance vào link bằng `afford(methodOn(...))` và `andAffordance(...)`; HAL-FORMS chuyển metadata đó thành `_templates` mà client có thể đọc để tạo form hoặc gửi request. Khi kết hợp assembler, DTO validation và điều kiện theo trạng thái, client khám phá được thao tác hợp lệ từ response hiện tại. Server vẫn phải kiểm tra quyền và business rule ở endpoint để bảo đảm request trực tiếp hoặc response cache cũ không vượt qua quy tắc nghiệp vụ.
+Affordances enable a representation to describe how clients can interact with a resource, including the HTTP method, target, and required input. In Spring HATEOAS, you attach affordances to links using `afford(methodOn(...))` and `andAffordance(...)`; HAL-FORMS turns that metadata into `_templates` that clients can read to build forms or send requests. Combining assemblers, DTO validation, and state-based conditions lets clients discover valid actions from the current response. The server must still enforce permissions and business rules at endpoints so direct requests or stale cached responses cannot bypass business invariants.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring HATEOAS Reference – Affordances](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#server.affordances): gắn controller method vào link bằng `afford(...)` và `andAffordance(...)`.
-- [Spring HATEOAS Reference – HAL-FORMS](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#mediatypes.hal-forms): cấu hình HAL-FORMS, `_templates` và metadata property.
-- [Spring HATEOAS – WebMvcLinkBuilder API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/server/mvc/WebMvcLinkBuilder.html): tạo link và affordance từ Spring MVC controller method.
-- [HAL-FORMS Specification](https://rwcbook.github.io/hal-forms/): cấu trúc template, method, target và property.
+- [Spring HATEOAS Reference – Affordances](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#server.affordances): attaching controller methods to links with `afford(...)` and `andAffordance(...)`.
+- [Spring HATEOAS Reference – HAL-FORMS](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#mediatypes.hal-forms): configuring HAL-FORMS, `_templates`, and property metadata.
+- [Spring HATEOAS – WebMvcLinkBuilder API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/server/mvc/WebMvcLinkBuilder.html): building links and affordances from Spring MVC controller methods.
+- [HAL-FORMS Specification](https://rwcbook.github.io/hal-forms/): structure of templates, methods, targets, and properties.

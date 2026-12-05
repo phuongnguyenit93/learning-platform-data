@@ -1,29 +1,29 @@
 # Test local partitioning
 
-Trong Spring Batch, **local partitioning** chia một bước xử lý dữ liệu thành nhiều **worker StepExecution** chạy trên các thread khác nhau **trong cùng một JVM**. Manager step lập danh sách partition, một `PartitionHandler` phân phối công việc qua `TaskExecutor`, và mỗi worker step nhận `ExecutionContext` riêng để đọc/ghi phần dữ liệu được giao. Mô hình này giúp tận dụng nhiều CPU, chồng lấp thời gian I/O và xử lý những nguồn lớn; đồng thời nó tạo ra rủi ro **phân vùng bị trùng hoặc thiếu, bean state bị chia sẻ sai, tranh chấp database, retry/restart khó đoán và những bài test “xanh” dù thực tế chỉ chạy tuần tự**.
+In Spring Batch, **local partitioning** splits a data processing step into multiple **worker StepExecutions** running on different threads **within the same JVM**. The manager step creates the partition list, a `PartitionHandler` distributes work via a `TaskExecutor`, and each worker step receives its own `ExecutionContext` to read/write its assigned data slice. This model helps utilize multiple CPUs, overlap I/O time, and process large sources; at the same time, it introduces risks of **overlapping or missing partitions, improperly shared bean state, database contention, unpredictable retry/restart, and tests that stay "green" even when execution is actually sequential**.
 
-Bài học thuộc chương **Testing concurrency** của module **SPRING_BATCH_SCALING_OPERATIONS**. Module hướng tới mở rộng Spring Batch cho workload dữ liệu lớn qua multi-threaded step, parallel steps, partitioning và các mô hình phân tán phù hợp; đo bottleneck, bảo đảm thread safety, retry/restart, vận hành job và lựa chọn kiến trúc theo tài nguyên thực tế. Nội dung tập trung vào **kiểm thử local partitioning có bằng chứng**: từ partition ranges, concurrency thực, isolation của `ExecutionContext`, JDBC transactions và output tới failure injection, restart và kiểm thử tải.
+This lesson belongs to the **Testing concurrency** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module. The module aims to scale Spring Batch for large data workloads through multi-threaded steps, parallel steps, partitioning, and suitable distributed models; measuring bottlenecks, ensuring thread safety, retry/restart, job operations, and selecting architectures based on real resources. The content focuses on **evidence-based local partitioning testing**: from partition ranges, actual concurrency, `ExecutionContext` isolation, JDBC transactions, and output to fault injection, restart, and load testing.
 
-> **Nguyên tắc:** một `JobExecution` có `BatchStatus.COMPLETED` **không tự chứng minh** mọi record đã được xử lý đúng một lần, các partition không chồng nhau hoặc thực sự có nhiều worker chạy cùng lúc. Kiểm thử concurrency phải phân biệt **tính đúng đắn dữ liệu**, **mức song song thực tế** và **khả năng phục hồi**; cả ba cần assertion riêng.
+> **Principle:** a `JobExecution` with `BatchStatus.COMPLETED` **does not by itself prove** that every record was processed exactly once, that partitions do not overlap, or that multiple workers actually ran simultaneously. Concurrency testing must separate **data correctness**, **actual parallelism**, and **recoverability**; all three require dedicated assertions.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích vai trò của `PartitionStep`, `Partitioner`, `TaskExecutorPartitionHandler`, `TaskExecutor`, worker `StepExecution` và `ExecutionContext`.
-2. Tạo fixture dữ liệu và partition theo khoảng khóa **nửa mở** `[startInclusive, endExclusive)` với định danh ổn định.
-3. Kiểm tra partition **không overlap**, **không bỏ sót**, đúng phạm vi tenant/batch và hoạt động với empty/sparse inputs.
-4. Phân biệt `gridSize`/số partitions với **số thread thực sự đồng thời**; dùng `CountDownLatch`/`CyclicBarrier` để chứng minh concurrency.
-5. Tạo worker reader `@StepScope`, tránh chia sẻ `ItemStream` có mutable cursor giữa partitions.
-6. Kiểm tra `JobRepository` ghi đúng số `StepExecution`, counts, status và khả năng restart.
-7. Dùng idempotent writer, unique business keys và kiểm tra dữ liệu theo **tập khóa và giá trị**, không chỉ `COUNT(*)`.
-8. Tiêm lỗi chính xác ở một partition, chunk transaction hoặc trước/sau commit để kiểm tra rollback/restart.
-9. Đo lock contention, connection pool, executor queue, throughput, skew và hiệu quả tăng `gridSize`.
-10. Phân biệt test local partitioning với test multi-threaded step, parallel flows và remote partitioning.
+1. Explain the roles of `PartitionStep`, `Partitioner`, `TaskExecutorPartitionHandler`, `TaskExecutor`, worker `StepExecution`, and `ExecutionContext`.
+2. Build data fixtures and partition using **half-open** key ranges `[startInclusive, endExclusive)` with stable identifiers.
+3. Verify partitions have **no overlap**, **no gaps**, match the right tenant/batch scope, and work with empty/sparse inputs.
+4. Distinguish `gridSize`/partition count from **actual concurrent thread count**; use `CountDownLatch`/`CyclicBarrier` to prove concurrency.
+5. Create `@StepScope` worker readers, avoiding sharing `ItemStream` instances with mutable cursors across partitions.
+6. Verify `JobRepository` records the right number of `StepExecution`s, counts, statuses, and restart capability.
+7. Use idempotent writers, unique business keys, and verify data by **key set and values**, not just `COUNT(*)`.
+8. Inject faults precisely in one partition, a chunk transaction, or before/after commit to test rollback/restart.
+9. Measure lock contention, connection pools, executor queues, throughput, skew, and the effect of increasing `gridSize`.
+10. Distinguish local partitioning tests from multi-threaded step, parallel flows, and remote partitioning tests.
 
-**Tình huống xuyên suốt:** một job import 40.000 giao dịch của `batchKey=daily-settlement-2026-11-26` từ bảng staging bất biến. Manager tạo bốn partition theo `record_id` và dùng bốn thread. Worker đọc dữ liệu trong khoảng được giao, chuẩn hóa số tiền rồi ghi vào PostgreSQL. Bộ test phải chứng minh **mỗi record hợp lệ thuộc đúng một partition, tất cả output đúng, và restart một partition lỗi không làm tăng tác động nghiệp vụ**.
+**Running scenario:** a job imports 40,000 transactions for `batchKey=daily-settlement-2026-11-26` from an immutable staging table. The manager creates four partitions by `record_id` and uses four threads. Workers read data within their assigned range, normalize amounts, and write to PostgreSQL. The test suite must prove **every valid record belongs to exactly one partition, all outputs are accurate, and restarting a failed partition does not duplicate business effects**.
 
-## 2. Kiến trúc local partitioning cần kiểm thử
+## 2. Local partitioning architecture under test
 
 ~~~mermaid
 flowchart TB
@@ -46,43 +46,43 @@ flowchart TB
     M -. "Manager metadata" .-> JR
 ~~~
 
-Trong local partitioning:
+In local partitioning:
 
-- **Manager step** điều phối; nó không nhất thiết trực tiếp đọc từng item nghiệp vụ.
-- **Partitioner** trả về `Map<String, ExecutionContext>`. Mỗi key định danh một partition, mỗi context chứa phạm vi dữ liệu worker sẽ nhận.
-- **PartitionHandler** chạy các worker steps; `TaskExecutorPartitionHandler` dùng local executor để gọi worker steps trong **cùng JVM**.
-- **Worker step** vẫn là Spring Batch step bình thường với reader, processor, writer, transaction/chunk, listener, skip/retry và metadata.
-- **JobRepository** quản lý manager và worker `StepExecution`, trạng thái/counters để hỗ trợ vận hành và restart.
+- **Manager step** orchestrates; it does not necessarily read individual business items directly.
+- **Partitioner** returns `Map<String, ExecutionContext>`. Each key identifies a partition, and each context holds the data range the worker will receive.
+- **PartitionHandler** runs the worker steps; `TaskExecutorPartitionHandler` uses a local executor to invoke worker steps within the **same JVM**.
+- **Worker step** is still a regular Spring Batch step with reader, processor, writer, transaction/chunk, listeners, skip/retry, and metadata.
+- **JobRepository** manages both manager and worker `StepExecution`s, statuses, and counters to support operations and restart.
 
-**Đừng gọi mô hình này là remote partitioning:** local không cần broker/worker JVM khác. Với remote partitioning cần kiểm thêm transport, request/reply correlation, lease và node crash. Ở local partitioning, thread safety, shared datasource, executor và process crash là trọng tâm.
+**Do not call this model remote partitioning:** local requires no broker or separate worker JVMs. Remote partitioning additionally requires testing transport, request/reply correlation, leases, and node crashes. In local partitioning, thread safety, shared datasources, executors, and process crashes are the primary focus.
 
-## 3. Phân biệt các loại concurrency để không test nhầm
+## 3. Distinguishing concurrency types so you don't test the wrong thing
 
-| Mô hình | Đơn vị song song | Reader ở đâu? | Test đặc trưng |
+| Model | Unit of parallelism | Where is the reader? | Typical tests |
 | --- | --- | --- | --- |
-| **Multi-threaded step** | Nhiều chunk của **một StepExecution** | Có thể là một reader được gọi từ nhiều thread | Shared reader/processor/writer thread safety, chunk order |
-| **Local partitioning** | Nhiều **worker StepExecution** | Mỗi partition có reader/state riêng theo thiết kế | Partition boundaries, `ExecutionContext`, concurrency, restart từng worker |
-| **Parallel steps/flows** | Các steps/flows khác nhau | Theo từng step | Branch order, dependency, data races giữa flows |
-| **Remote partitioning** | Worker steps ở nhiều JVM/nodes | Worker JVM | Broker, failover, correlation, duplicate dispatch |
-| **Remote chunking** | Chunks được phát qua middleware | Manager giữ reader; worker process/write | Request/reply, ACK, duplicate chunks và remote worker |
+| **Multi-threaded step** | Multiple chunks of **one StepExecution** | May be a single reader called from multiple threads | Shared reader/processor/writer thread safety, chunk ordering |
+| **Local partitioning** | Multiple **worker StepExecutions** | Each partition has its own reader/state by design | Partition boundaries, `ExecutionContext`, concurrency, per-worker restart |
+| **Parallel steps/flows** | Different steps/flows | Per step | Branch ordering, dependencies, data races across flows |
+| **Remote partitioning** | Worker steps across multiple JVMs/nodes | Worker JVM | Broker, failover, correlation, duplicate dispatch |
+| **Remote chunking** | Chunks dispatched over middleware | Manager holds reader; workers process/write | Request/reply, ACK, duplicate chunks, and remote workers |
 
-Trong local partitioning, `Step` có thể là một **bean cấu hình dùng chung**, nhưng mỗi worker thực thi một `StepExecution` khác nhau. Một reader singleton có cursor mutable **không trở thành an toàn chỉ vì nó được sử dụng trong partitioned step**. Dùng `@StepScope` hoặc factory tạo reader riêng per worker execution, và kiểm tra chính xác số instance/lifecycle trong integration test.
+In local partitioning, `Step` can be a **shared configuration bean**, yet each worker executes a distinct `StepExecution`. A singleton reader with a mutable cursor **does not become thread-safe simply because it is used in a partitioned step**. Use `@StepScope` or a factory creating a separate reader per worker execution, and verify the exact instance count and lifecycle in integration tests.
 
-## 4. Ba lớp bằng chứng bắt buộc
+## 4. Three mandatory layers of evidence
 
-| Lớp | Assertion cần có | Assertion không đủ |
+| Layer | Required assertions | Insufficient assertions |
 | --- | --- | --- |
-| **Partition correctness** | Union ranges = toàn bộ source snapshot; không overlap/gap; đúng tenant/version | `partitioner.partition(4).size() == 4` |
-| **Actual concurrency** | Ít nhất 2 worker cùng có mặt trước barrier; thread IDs/name và max active phù hợp | Executor có `corePoolSize=4` hoặc `gridSize=4` |
-| **Business correctness** | Expected key set/value = output; không duplicate/extra; status/count hợp lệ | Job `COMPLETED` hoặc output `COUNT(*)` đúng |
-| **Recovery correctness** | Sau fault/restart: work không mất, effects không nhân đôi, failed partitions có outcome đúng | Chạy job lần hai không ném exception |
-| **Resource safety** | DB pool, executor queue, locks, latency không vượt giới hạn | CPU cao hoặc throughput tăng một lần |
+| **Partition correctness** | Union of ranges = entire source snapshot; no overlap/gaps; right tenant/version | `partitioner.partition(4).size() == 4` |
+| **Actual concurrency** | At least 2 workers present together at a barrier; appropriate thread IDs/names and max active | Executor has `corePoolSize=4` or `gridSize=4` |
+| **Business correctness** | Expected key set/values = output; no duplicates/extras; valid statuses/counts | Job `COMPLETED` or output `COUNT(*)` matches |
+| **Recovery correctness** | After fault/restart: no lost work, no duplicated effects, failed partitions have proper outcome | Second job run throws no exception |
+| **Resource safety** | DB pool, executor queue, locks, latency stay within limits | High CPU or a one-time throughput bump |
 
-Mỗi bài test phải chỉ rõ **nó chứng minh gì và không chứng minh gì**. Ví dụ test `CountDownLatch` xác nhận concurrency **không** thay thế SQL reconciliation; SQL reconciliation xác nhận output cuối **không** chứng minh đã chạy song song.
+Every test must make clear **what it proves and what it does not prove**. For example, a `CountDownLatch` test confirming concurrency **does not** replace SQL reconciliation; SQL reconciliation confirming final output **does not** prove parallel execution.
 
-## 5. Chuẩn bị fixture bất biến và expected outcomes
+## 5. Preparing immutable fixtures and expected outcomes
 
-Giả sử nguồn là PostgreSQL staging:
+Assume the source is PostgreSQL staging:
 
 ~~~sql
 CREATE TABLE staged_payment (
@@ -105,21 +105,21 @@ CREATE INDEX idx_staged_payment_range
     ON staged_payment (batch_key, record_id);
 ~~~
 
-**Data fixture cần chứa nhiều kiểu phân bố:**
+**The data fixture should include diverse distributions:**
 
-1. **Dãy liên tục**: 0..39.999 để nhìn rõ union và các ranh giới.
-2. **Dãy có lỗ**: IDs 1, 2, 9, 100, 10.000 để chứng minh range query không cần ID liên tục.
-3. **Nguồn rỗng** và chỉ một record.
-4. **Mốc biên**: ID đúng `startInclusive`, ngay trước `endExclusive` và đúng `endExclusive`.
-5. **Hai tenants/batches** dùng cùng record IDs để phát hiện thiếu predicate về batch/tenant.
-6. **Input bất biến**: snapshot `batch_key` không được append/thay giữa test và restart.
-7. **Giá trị kiểm tra được**: expected net amount có thể tính độc lập với processor để tránh test lập lại đúng chính bug.
+1. **Contiguous sequence**: 0..39,999 to clearly inspect unions and boundaries.
+2. **Gapped sequence**: IDs 1, 2, 9, 100, 10,000 to prove range queries do not require contiguous IDs.
+3. **Empty source** and single-record source.
+4. **Boundary points**: IDs equal to `startInclusive`, right before `endExclusive`, and equal to `endExclusive`.
+5. **Two tenants/batches** sharing the same record IDs to catch missing batch/tenant predicates.
+6. **Immutable input**: the `batch_key` snapshot must not be appended to or mutated between the test and restart.
+7. **Verifiable values**: expected net amounts should be computed independently from the processor so the test does not merely replicate the same bug.
 
-**Không dùng random seed không cố định trong correctness test**. Khi muốn stress/probabilistic test, lưu seed và fixture manifest để tái hiện failure. Mọi test nên cleanup theo `batchKey` riêng, không dùng `DELETE FROM output` toàn hệ khi nhiều tests chạy song song.
+**Do not use unfixed random seeds in correctness tests**. When running stress/probabilistic tests, save the seed and fixture manifest to reproduce failures. Each test should clean up by its own `batchKey`, never executing a global `DELETE FROM output` when multiple tests run concurrently.
 
-## 6. Dùng khoảng nửa mở cho partition
+## 6. Using half-open ranges for partitions
 
-Một cách chia dễ kiểm chứng là `[startInclusive, endExclusive)`:
+An easily verifiable split is `[startInclusive, endExclusive)`:
 
 ~~~text
 Source IDs: 0 ... 19
@@ -131,9 +131,9 @@ partition2: [10, 15)  -> 10..14
 partition3: [15, 20)  -> 15..19
 ~~~
 
-So với hai đầu inclusive, khoảng nửa mở tránh việc record tại boundary xuất hiện ở hai partitions khi một người viết `BETWEEN start AND end` còn người khác dùng `start=end+1`.
+Compared to closed intervals, half-open ranges prevent a boundary record from appearing in two partitions when one person writes `BETWEEN start AND end` while another uses `start=end+1`.
 
-Predicate đọc **phải khớp** hợp đồng partition:
+The read predicate **must match** the partition contract:
 
 ~~~sql
 SELECT record_id, tenant_id, amount
@@ -144,11 +144,11 @@ WHERE batch_key = :batchKey
 ORDER BY record_id;
 ~~~
 
-Đừng vô tình dùng `BETWEEN :startInclusive AND :endExclusive`: PostgreSQL `BETWEEN` bao gồm cả hai biên, gây overlap. Nếu có tenant isolation, cần thêm `tenant_id=:tenantId` hoặc đảm bảo `batchKey` đã là namespace được xác thực; test phải chứng minh record tenant khác không rò vào output.
+Do not accidentally use `BETWEEN :startInclusive AND :endExclusive`: PostgreSQL `BETWEEN` is inclusive on both ends, causing overlaps. If tenant isolation is required, add `tenant_id=:tenantId` or ensure `batchKey` is already a validated namespace; tests must prove records from other tenants do not leak into the output.
 
-## 7. Ví dụ Partitioner theo range trong Spring Batch 5.x
+## 7. Range-based Partitioner example in Spring Batch 5.x
 
-Ví dụ Java 17+ với cận đã chốt từ **immutable source snapshot**:
+Java 17+ example with bounds locked from an **immutable source snapshot**:
 
 ~~~java
 import java.util.LinkedHashMap;
@@ -179,8 +179,8 @@ final class HalfOpenRangePartitioner implements Partitioner {
         }
         long total = Math.subtractExact(maxExclusive, minInclusive);
         if (total == 0) {
-            // Hợp đồng test: không tạo empty partitions.
-            // Manager workflow phải xử lý empty input rõ ràng.
+            // Test contract: do not create empty partitions.
+            // Manager workflow must handle empty input explicitly.
             return Map.of();
         }
 
@@ -209,23 +209,23 @@ final class HalfOpenRangePartitioner implements Partitioner {
 }
 ~~~
 
-**Điều kiện:**
+**Conditions:**
 
-- `maxExclusive` là cận **loại trừ**, phải lấy đúng từ snapshot. Ví dụ nguồn có ID cao nhất `39_999` thì `maxExclusive=40_000`, với kiểm tra overflow.
-- `Math.subtractExact`/`Math.addExact` giúp phát hiện overflow arithmetic; với miền ID quá lớn hoặc `Long.MAX_VALUE` cần phương án tránh `max+1` tràn số.
-- `gridSize` là **hint/budget chia**, không nhất thiết số partitions trả về bằng đúng `gridSize`. Khi khoảng chỉ có 2 đơn vị mà gridSize=8, ví dụ trả 2 partitions.
-- Map key `partition0`, `partition1`... phải **ổn định qua restart** cùng JobInstance và input snapshot. Không dùng UUID hoặc thời gian hiện tại làm partition key.
-- Với **sparse IDs**, có partition chứa **0 record** dù khoảng ID không rỗng; điều này hợp lệ nếu partitioning theo range, nhưng ảnh hưởng cân bằng tải.
-- Trả `Map.of()` cho nguồn rỗng là **policy của ví dụ**, không mặc định framework sẽ tạo một step COMPLETED như mong muốn; phải có integration test empty-work case, hoặc chọn một explicit no-op flow.
+- `maxExclusive` is an **exclusive** bound and must be taken accurately from the snapshot. For example, if the source's highest ID is `39_999`, then `maxExclusive=40_000`, with overflow checking.
+- `Math.subtractExact`/`Math.addExact` help detect arithmetic overflow; for very large ID domains or `Long.MAX_VALUE`, a strategy is needed to avoid `max+1` overflow.
+- `gridSize` is a **splitting hint/budget**, not necessarily the exact number of partitions returned. When the range only has 2 units and `gridSize=8`, the example returns 2 partitions.
+- Map keys `partition0`, `partition1`... must remain **stable across restarts** of the same `JobInstance` and input snapshot. Do not use UUIDs or the current timestamp as partition keys.
+- With **sparse IDs**, some partitions may contain **0 records** even though the ID range is non-empty; this is valid for range partitioning, though it affects load balancing.
+- Returning `Map.of()` for an empty source is **this example's policy**, not a guarantee that the framework will automatically produce a `COMPLETED` step as desired; you must have an empty-work integration test or choose an explicit no-op flow.
 
-## 8. Unit test các bất biến của partitioner
+## 8. Unit testing partitioner invariants
 
-Kiểm tra ít nhất bốn tính chất:
+Verify at least four properties:
 
-1. Mỗi khoảng hợp lệ: `start < end`.
-2. Sắp theo start, các khoảng sát nhau: `end(i) == start(i+1)`.
-3. Biên đầu/cuối: `start(0)==min` và `end(last)==maxExclusive`.
-4. Tổng độ dài các khoảng bằng `maxExclusive-minInclusive`; kết quả độc lập với lịch chạy threads.
+1. Each range is valid: `start < end`.
+2. Sorted by start, ranges are adjacent: `end(i) == start(i+1)`.
+3. Start/end boundaries: `start(0)==min` and `end(last)==maxExclusive`.
+4. The sum of range lengths equals `maxExclusive-minInclusive`; results are independent of thread scheduling.
 
 ~~~java
 @Test
@@ -258,39 +258,39 @@ void partitionRangesAreDisjointAndCoverWholeDomain() {
 }
 ~~~
 
-### Ma trận edge cases
+### Edge case matrix
 
-| Input | `gridSize` | Kỳ vọng |
+| Input | `gridSize` | Expected |
 | --- | ---: | --- |
-| `[0,20)` | 4 | 4 ranges không overlap, đủ 20 IDs |
-| `[0,23)` | 4 | Phân đều 6,6,6,5; không mất 3 IDs lẻ |
+| `[0,20)` | 4 | 4 non-overlapping ranges, covering all 20 IDs |
+| `[0,23)` | 4 | Evenly split 6,6,6,5; no lost remainder IDs |
 | `[10,11)` | 8 | 1 non-empty range |
-| `[10,10)` | 4 | Empty-work policy rõ, không crash |
-| `[100,150)` | 1 | Một range, không chứng minh concurrency |
-| `[0,100)` | 0 | Reject cấu hình sai |
-| Sparse IDs [1,9,100] | 4 | Range union đầy đủ; reader chỉ chọn IDs có thực |
-| IDs gần giới hạn long | 4 | Không overflow khi tạo cận exclusive |
-| Hai tenants cùng IDs | 4 | Predicate không cross-tenant |
+| `[10,10)` | 4 | Clear empty-work policy, no crash |
+| `[100,150)` | 1 | Single range, does not prove concurrency |
+| `[0,100)` | 0 | Rejects invalid configuration |
+| Sparse IDs [1,9,100] | 4 | Complete range union; reader selects only existing IDs |
+| IDs near long limit | 4 | No overflow when computing exclusive bound |
+| Two tenants with same IDs | 4 | Predicate does not cross tenants |
 
-Nếu dùng **partition theo file list** thay range, thay tính chất coverage của các khoảng bằng **mỗi immutable file identity xuất hiện đúng một lần**, không có file ngoài manifest, không có cùng file ở hai `ExecutionContext`. Không cần giả định mọi partition chứa số file bằng nhau.
+If using **file-list partitioning** instead of ranges, replace range coverage with **each immutable file identity appearing exactly once**, no files outside the manifest, and no duplicate file across two `ExecutionContext`s. There is no need to assume every partition contains the exact same number of files.
 
-## 9. Property-based test giúp tìm lỗi biên khó thấy
+## 9. Property-based testing to uncover subtle boundary bugs
 
-Viết generator tạo `minInclusive`, `maxExclusive` và `gridSize` hợp lệ, rồi kiểm các bất biến `start/end/coverage` trên hàng trăm cấu hình. Đối với miền nhỏ, có thể xây **tập expected IDs** để kiểm một cách độc lập thay vì chỉ cộng kích thước:
+Write a generator producing valid `minInclusive`, `maxExclusive`, and `gridSize`, then check `start/end/coverage` invariants across hundreds of configurations. For small domains, you can construct an **expected ID set** to verify independently rather than merely summing sizes:
 
 ~~~text
 Expected = { min, min+1, ..., maxExclusive-1 }
-Actual = union(IDs của mọi partition)
+Actual = union(IDs of all partitions)
 
 Assert Actual == Expected.
-Assert mỗi ID có frequency == 1.
+Assert each ID has frequency == 1.
 ~~~
 
-Ví dụ seed 42, miền từ -50 đến 150, gridSize từ 1 đến 32. Cần đảm bảo generator tránh `Long` overflow trước khi truyền vào partitioner. **Property test của Partitioner không thay integration test query reader**, vì SQL có thể dùng nhầm điều kiện inclusive hoặc thiếu batch predicate dù partitioner đúng.
+For example, seed 42, domain from -50 to 150, `gridSize` from 1 to 32. Ensure the generator avoids `Long` overflow before passing bounds to the partitioner. **Partitioner property tests do not replace reader query integration tests**, because SQL could mistakenly use inclusive bounds or omit a batch predicate even when the partitioner itself is correct.
 
-## 10. Tạo một mô hình kiểm thử có expected output độc lập
+## 10. Building a test model with an independent expected output
 
-Giả sử quy tắc nghiệp vụ đơn giản: `netAmount = amount * 0.95` làm tròn 2 số thập phân theo `HALF_UP`, nhưng expected values được tính từ **fixture/SQL độc lập** trong test để tránh chỉ copy/paste logic processor.
+Suppose a simple business rule: `netAmount = amount * 0.95` rounded to 2 decimal places using `HALF_UP`, but expected values are computed from **independent fixtures/SQL** in the test to avoid copy/pasting processor logic.
 
 ~~~text
 Staging:
@@ -299,19 +299,19 @@ Staging:
  (batch-A, id=9, tenant=B, amount=300.00)
  (batch-B, id=1, tenant=X, amount=999.00)
 
-Output expected chỉ batch-A:
+Expected output for batch-A only:
  id 0 = 95.00
  id 1 = 190.00
  id 9 = 285.00
 
-Không có id 1 của batch-B trong output batch-A.
+No id 1 from batch-B in batch-A output.
 ~~~
 
-Khi chạy test concurrency, không so sánh **thứ tự commit của partitions** với thứ tự ID. Các worker có thể hoàn thành theo lịch tùy ý; chỉ yêu cầu **set/key/value đúng**. Nếu nghiệp vụ thật cần thứ tự, phải thiết kế một serialization/ordering contract riêng, không áp đặt giả lên local partitioning.
+When running concurrency tests, do not compare **partition commit order** against ID order. Workers may finish in arbitrary schedules; only require **the right set/key/value**. If real business logic requires ordering, design a dedicated serialization/ordering contract rather than forcing it falsely onto local partitioning.
 
-## 11. Worker reader phải riêng cho mỗi StepExecution
+## 11. Worker readers must be isolated per StepExecution
 
-Với partition theo khoảng ID, một reader `@StepScope` nhận cận từ `stepExecutionContext` và giữ cursor/state riêng theo worker.
+With ID-range partitioning, a `@StepScope` reader receives bounds from `stepExecutionContext` and maintains per-worker cursor/state.
 
 ~~~java
 record PaymentRow(
@@ -360,20 +360,20 @@ JdbcCursorItemReader<PaymentRow> paymentReader(
 }
 ~~~
 
-**Cách đọc mẫu:**
+**How to read this pattern:**
 
-- `@StepScope` tạo reader per worker `StepExecution`, tránh chia sẻ mutable cursor giữa các worker.
-- Cận lấy từ `ExecutionContext` **khác nhau** theo partition, không lấy từ một biến static hay một singleton mutable.
-- Reader lưu state vào metadata khi framework mở/cập nhật `ItemStream`; tên reader phải không gây xung đột key state **trong cùng StepExecution**. Các worker StepExecutions có context riêng nên dùng cùng tên reader nhất quán thường phù hợp.
-- `ORDER BY record_id` giúp thứ tự ổn định **trong partition** nếu snapshot bất biến; nó không ép thứ tự completion giữa partitions.
-- `JdbcCursorItemReader` giữ JDBC cursor/connection trong lifecycle, vì thế pool và connection lifetime phải được đo. Nếu datasource không thể giữ nhiều cursor lâu, cân nhắc paging reader với sort key unique, nhưng vẫn cần snapshot consistency.
-- Các null/cận sai trong context phải **fail sớm**, không mặc định `start=0`/`end=MAX` làm nhiều worker cùng đọc toàn bộ bảng.
+- `@StepScope` creates a reader per worker `StepExecution`, avoiding sharing a mutable cursor across workers.
+- Bounds come from **distinct** `ExecutionContext`s per partition, not from a static variable or mutable singleton.
+- The reader persists state into metadata when the framework opens/updates `ItemStream`; reader names must not collide on state keys **within the same StepExecution**. Worker `StepExecution`s have isolated contexts, so using a consistent reader name is normally appropriate.
+- `ORDER BY record_id` keeps ordering stable **within a partition** given an immutable snapshot; it does not enforce completion order across partitions.
+- `JdbcCursorItemReader` holds a JDBC cursor/connection for its lifecycle, so pool sizing and connection lifetime must be measured. If the datasource cannot hold many long-lived cursors, consider a paging reader with a unique sort key, while still ensuring snapshot consistency.
+- Null or invalid bounds in the context must **fail fast**, never defaulting to `start=0`/`end=MAX` which would cause multiple workers to scan the entire table.
 
-**Cảnh báo:** `@StepScope` không tự bảo vệ writer singleton có state hoặc service mutable khác. Nó chỉ quản lý bean scope; race vẫn có thể xảy ra ở processor, caches, counters, formatter không thread-safe và downstream.
+**Warning:** `@StepScope` does not automatically protect a stateful singleton writer or other mutable services. It only manages bean scope; races can still occur in processors, caches, counters, non-thread-safe formatters, and downstream systems.
 
-## 12. Processor thuần và writer chống replay
+## 12. Pure processor and replay-safe writer
 
-Ở ví dụ dưới, processor không có state thay đổi giữa các item:
+In the example below, the processor holds no mutable state across items:
 
 ~~~java
 @Bean
@@ -388,7 +388,7 @@ ItemProcessor<PaymentRow, PaymentResult> normalizePayment() {
 }
 ~~~
 
-Writer có **business key** `(batch_key, record_id)`, cho phép replay mà không tạo hai rows:
+The writer uses a **business key** `(batch_key, record_id)`, allowing replay without creating two rows:
 
 ~~~java
 @Bean
@@ -412,13 +412,13 @@ JdbcBatchItemWriter<PaymentResult> paymentWriter(DataSource ds) {
 }
 ~~~
 
-**Giới hạn quan trọng:** `ON CONFLICT DO NOTHING` chỉ ngăn tạo **dòng trùng**, không phát hiện cùng key mang `net_amount` khác. Production cần xác minh giá trị/tenant/rule version khi conflict, hoặc dùng một **idempotency ledger** có payload hash và policy fail với mismatch. Nếu nghiệp vụ dùng `balance = balance + delta`, unique row ở output không tự chống cộng hai lần; cần ghi operation ledger và hiệu ứng trong **cùng transaction**.
+**Important limitation:** `ON CONFLICT DO NOTHING` only prevents creating **duplicate rows**; it does not detect the same key carrying a different `net_amount`. Production must verify value/tenant/rule version on conflict, or use an **idempotency ledger** with a payload hash and fail-on-mismatch policy. If business logic uses `balance = balance + delta`, a unique output row does not automatically prevent double-addition; record the operation ledger and its effect in the **same transaction**.
 
-Test phải kiểm **source key set, output key set và netAmount**. Khi writer dedup, hai partitions đọc trùng có thể vẫn cho `COUNT(*)` đầu ra đúng — vì vậy nên có thêm **read/processor visit audit trong test happy-path không retry** để phát hiện overlap.
+Tests must verify **source key set, output key set, and netAmount**. When the writer deduplicates, two overlapping partitions can still yield the right output `COUNT(*)` — so add a **read/processor visit audit in non-retry happy-path tests** to catch overlaps.
 
-## 13. Cấu hình worker StepBuilder trong Spring Batch 5.x
+## 13. Worker StepBuilder configuration in Spring Batch 5.x
 
-Ví dụ một worker step chunk-oriented sử dụng `JobRepository` và business transaction manager:
+Example of a chunk-oriented worker step using `JobRepository` and a business transaction manager:
 
 ~~~java
 @Bean
@@ -438,13 +438,13 @@ Step workerStep(
 }
 ~~~
 
-Trong Java config thực, `paymentReader` thường là một **scoped proxy** do Spring quản lý, còn instance reader thật được tạo trong worker execution. Các imports, datasource, Boot/Spring Batch configuration và transaction manager phải phù hợp phiên bản dùng.
+In real Java config, `paymentReader` is typically a **scoped proxy** managed by Spring, while the actual reader instance is created inside the worker execution. Imports, datasource, Boot/Spring Batch configuration, and transaction manager must match the version used.
 
-**Không mặc định sử dụng `.taskExecutor(...)` trên chính worker step** nếu mục tiêu test **local partitioning**. Làm vậy sẽ tạo thêm cấp multi-threaded chunk processing trong từng partition, khiến tính toán concurrency, reader thread safety và transaction ordering phức tạp hơn. Trước tiên test **một worker step tuần tự bên trong mỗi partition**, nhưng nhiều worker StepExecutions chạy trên các thread khác nhau.
+**Do not enable `.taskExecutor(...)` on the worker step itself by default** when your goal is testing **local partitioning**. Doing so introduces a second level of multi-threaded chunk processing inside each partition, complicating concurrency calculations, reader thread safety, and transaction ordering. Test **a sequential worker step inside each partition** first, with multiple worker `StepExecution`s running on different threads.
 
-## 14. ThreadPoolTaskExecutor và TaskExecutorPartitionHandler
+## 14. ThreadPoolTaskExecutor and TaskExecutorPartitionHandler
 
-`gridSize` biểu thị số partition được yêu cầu/tạo theo partitioner; `corePoolSize` và `maxPoolSize` xác định khả năng thực thi đồng thời. Không thể suy ra có bốn worker chạy song song chỉ vì `gridSize(4)`.
+`gridSize` indicates the number of partitions requested/created by the partitioner; `corePoolSize` and `maxPoolSize` determine concurrent execution capacity. You cannot conclude four workers run in parallel simply because `gridSize(4)` is set.
 
 ~~~java
 @Bean
@@ -472,7 +472,7 @@ TaskExecutorPartitionHandler localPartitionHandler(
 }
 ~~~
 
-Với nhiều worker steps hơn capacity của thread pool, một số partitions sẽ **xếp hàng**, không biến mất. `TaskExecutorPartitionHandler` dùng local executor; khi request tasks vượt thread/queue giới hạn, submission có thể bị **rejected** theo policy của executor. Test cần đo rejection và failure status, không assume mọi partition sẽ luôn bắt đầu.
+With more worker steps than thread pool capacity, some partitions will **queue** rather than disappear. `TaskExecutorPartitionHandler` uses a local executor; when submitted tasks exceed thread and queue limits, submissions may be **rejected** per the executor's policy. Tests must measure rejections and failure statuses rather than assuming every partition always starts.
 
 ### Manager PartitionStep
 
@@ -498,25 +498,25 @@ Job localPartitionJob(JobRepository repository,
 }
 ~~~
 
-`immutableRangePartitioner` phải được cấu hình bằng **snapshot bounds và batchKey đã chốt**, không tính lại `MIN/MAX` tùy ý từ bảng đang thay đổi khi restart. Có thể sử dụng `@JobScope` để nhận JobParameters/snapshot manifest, nhưng cần xét scope trong luồng manager và bảo đảm partition names/context **ổn định**.
+`immutableRangePartitioner` must be configured with **locked snapshot bounds and batchKey**, not by recomputing `MIN/MAX` arbitrarily from a mutating table on restart. `@JobScope` can be used to receive `JobParameters` or a snapshot manifest, but verify scoping in the manager flow and ensure partition names/contexts remain **stable**.
 
-**Các code block là bộ khung để học/test Spring Batch 5.x, không phải một project copy-paste đầy đủ**: các bean nguồn, imports, wiring, transaction manager, package, dependencies và test fixture cần được cung cấp rõ trong ứng dụng.
+**These code blocks are a skeleton for learning/testing Spring Batch 5.x, not a complete copy-paste project**: source beans, imports, wiring, transaction manager, packages, dependencies, and test fixtures must be explicitly provided in the application.
 
-## 15. Kiểm thử trạng thái và metadata worker StepExecution
+## 15. Verifying worker StepExecution status and metadata
 
-Khi job hoàn tất, nên kiểm:
+When the job finishes, verify:
 
-1. `JobExecution.getStatus()==BatchStatus.COMPLETED` và `ExitStatus` hợp lệ.
-2. Có đúng các worker `StepExecution` mà partitioner đã tạo; không chỉ manager `StepExecution`.
-3. Worker step names chứa partition identity đúng, ví dụ `workerStep:partition0`.
-4. Mỗi worker `StepExecution` có `ExecutionContext` chứa `batchKey/startInclusive/endExclusive` mong đợi.
-5. `readCount`, `writeCount`, `filterCount`, `readSkipCount/processSkipCount/writeSkipCount` phù hợp từng partition và tổng job.
-6. Input/output theo khóa thực tế đúng; không có record ngoài snapshot/tenant.
-7. Mọi worker có status đúng sau normal run; khi fault injection, failed partition phải hiện diện trong metadata/diagnostics.
+1. `JobExecution.getStatus()==BatchStatus.COMPLETED` and valid `ExitStatus`.
+2. Exactly the worker `StepExecution`s created by the partitioner exist; not just the manager `StepExecution`.
+3. Worker step names contain the right partition identity, e.g., `workerStep:partition0`.
+4. Each worker `StepExecution` has an `ExecutionContext` containing the expected `batchKey/startInclusive/endExclusive`.
+5. `readCount`, `writeCount`, `filterCount`, `readSkipCount/processSkipCount/writeSkipCount` are consistent per partition and for the overall job.
+6. Actual input/output by key matches; no records outside the snapshot/tenant.
+7. Every worker has the expected status after a normal run; during fault injection, the failed partition appears in metadata/diagnostics.
 
-**Đừng lấy manager `StepExecution.readCount` rồi so sánh với 40.000**. Manager là step điều phối, dữ liệu read/write nghiệp vụ nằm ở các **worker StepExecutions**. Bộ đếm tổng cần aggregate đúng các worker theo tên/partition và làm rõ cơ chế retry/skip/filter.
+**Do not take the manager `StepExecution.readCount` and compare it to 40,000**. The manager is an orchestration step; business read/write counts live on the **worker StepExecutions**. Total counts must be aggregated properly across workers by name/partition while accounting for retry/skip/filter semantics.
 
-### Ví dụ kiểm worker metadata trong integration test
+### Example verifying worker metadata in an integration test
 
 ~~~java
 List<StepExecution> workerExecutions = jobExecution
@@ -535,11 +535,11 @@ long totalRead = workerExecutions.stream()
 assertEquals(40_000L, totalRead);
 ~~~
 
-**Phụ thuộc fixture:** giả định batch có đúng 40.000 records hợp lệ và mỗi partition reader không retry từ đầu trong happy-path. Nếu IDs sparse, filter/skip hoặc failure/restart, `readCount` và `writeCount` có thể phản ánh những điều khác; test phải mô tả semantics thay vì cố ép bằng số `gridSize*chunkSize`.
+**Fixture dependency:** this assumes the batch has exactly 40,000 valid records and each partition reader does not re-read from the start in the happy path. If IDs are sparse, or filtering/skipping or failure/restart occurs, `readCount` and `writeCount` may reflect other totals; tests must describe semantics rather than forcing `gridSize*chunkSize`.
 
-## 16. @SpringBatchTest integration test: từ job đến database
+## 16. @SpringBatchTest integration test: from job to database
 
-Một test ví dụ dùng `spring-batch-test`, JUnit 5 và ứng dụng Spring Boot/Spring Batch đã có một Job bean target:
+An example test using `spring-batch-test`, JUnit 5, and a Spring Boot/Spring Batch application with a target `Job` bean:
 
 ~~~java
 @SpringBatchTest
@@ -554,7 +554,7 @@ class LocalPartitioningIntegrationTest {
 
     @Test
     void allPartitionsCommitExpectedOutput() throws Exception {
-        // Fixture riêng: 40_000 staged_payment rows cho batchKey này.
+        // Isolated fixture: 40,000 staged_payment rows for this batchKey.
         String batchKey = "it-local-partition-001";
         insertImmutableFixture(batchKey);
 
@@ -585,13 +585,13 @@ class LocalPartitioningIntegrationTest {
 }
 ~~~
 
-`insertImmutableFixture` và `assertExactBusinessKeyAndValueCoverage` là **test helpers phải tự hiện thực**: fixture cần được tạo bằng SQL/CSV độc lập, test cleanup theo batchKey và assertion coverage kiểm **khóa + giá trị + tenant**, không chỉ COUNT. Nếu project có nhiều Job beans, cấu hình rõ Job cho `JobLauncherTestUtils` (ví dụ `setJob(...)`); không dựa vào auto-selection mơ hồ.
+`insertImmutableFixture` and `assertExactBusinessKeyAndValueCoverage` are **test helpers you must implement yourself**: fixtures should be seeded via independent SQL/CSV, tests should clean up by `batchKey`, and coverage assertions must check **keys + values + tenant**, not just `COUNT`. If the project has multiple `Job` beans, explicitly configure the `Job` on `JobLauncherTestUtils` (e.g., `setJob(...)`); do not rely on ambiguous auto-selection.
 
-**Không sử dụng một JobParameters đã có status COMPLETED để chạy lại cùng JobInstance rồi mong job xử lý lại**: Spring Batch thường từ chối rerun job instance đã hoàn tất theo hợp đồng restart. Test khác nhau cần batchKey/snapshot version xác định riêng; **restart test** phải cố tình dùng lại identifying parameters của JobInstance chưa hoàn tất.
+**Do not reuse JobParameters that already have status COMPLETED to re-run the same JobInstance expecting it to reprocess**: Spring Batch normally rejects rerunning a completed job instance under its restart contract. Different tests need distinct identifying `batchKey`/snapshot version values; **restart tests** must intentionally reuse the identifying parameters of an incomplete `JobInstance`.
 
-## 17. Assertion dữ liệu: so sánh tập khóa và giá trị
+## 17. Data assertions: comparing key sets and values
 
-Ví dụ PostgreSQL kiểm input **thiếu output**:
+PostgreSQL example checking input **missing output**:
 
 ~~~sql
 SELECT s.record_id
@@ -603,7 +603,7 @@ WHERE s.batch_key = :batchKey
   AND o.record_id IS NULL;
 ~~~
 
-Và output **không thuộc input**:
+And output **not belonging to input**:
 
 ~~~sql
 SELECT o.record_id
@@ -615,7 +615,7 @@ WHERE o.batch_key = :batchKey
   AND s.record_id IS NULL;
 ~~~
 
-Đối với giá trị:
+For values:
 
 ~~~sql
 SELECT s.record_id, s.tenant_id, o.tenant_id, s.amount, o.net_amount
@@ -630,13 +630,13 @@ WHERE s.batch_key = :batchKey
   );
 ~~~
 
-**Kỳ vọng:** cả ba truy vấn **không có rows** cho fixture tất cả-record-hợp-lệ. Nếu policy có filter/skip, thêm các tập **approved filtered/quarantined** vào phép đối soát; không xem record vắng output như bug khi nó đã được loại theo chính sách.
+**Expected:** all three queries return **zero rows** for an all-valid-records fixture. If the policy includes filtering/skipping, incorporate the **approved filtered/quarantined** sets into reconciliation; do not treat a record absent from output as a bug when it was excluded by policy.
 
-**Vì sao COUNT(*) không đủ?** Hai worker có thể cùng đọc `id=100` và bỏ qua `id=101`; nếu writer có unique key, output count chỉ giảm một, và một lỗi khác có thể bù lại count. Assertions theo **tập ID/tenant/value** phát hiện gap/overlap mà số lượng đơn thuần không phát hiện.
+**Why isn't `COUNT(*)` enough?** Two workers could both read `id=100` and skip `id=101`; if the writer enforces a unique key, the output count only drops by one, and another bug could mask that count. Assertions on **ID/tenant/value sets** catch gaps and overlaps that raw counts miss.
 
-## 18. Chứng minh thật sự có nhiều worker đồng thời
+## 18. Proving multiple workers truly run concurrently
 
-Khai báo bốn worker threads **không bảo đảm** có ít nhất hai thread thực thi cùng lúc: executor có thể bị cấu hình sai, hàng chờ che giấu tuần tự hoặc partitioner chỉ tạo một partition. Một **barrier trong worker StepExecution** giúp test thất bại rõ khi không có concurrency.
+Declaring four worker threads **does not guarantee** at least two threads execute simultaneously: the executor may be misconfigured, queueing may mask sequential runs, or the partitioner may emit only one partition. A **barrier inside the worker StepExecution** causes the test to fail clearly when concurrency is absent.
 
 ~~~java
 final class ConcurrentWorkerStartProbe
@@ -682,7 +682,7 @@ final class ConcurrentWorkerStartProbe
 }
 ~~~
 
-Gắn listener **vào worker step**, không manager step:
+Attach the listener **to the worker step**, not the manager step:
 
 ~~~java
 return new StepBuilder("workerStep", jobRepository)
@@ -694,7 +694,7 @@ return new StepBuilder("workerStep", jobRepository)
         .build();
 ~~~
 
-Sau job:
+After the job:
 
 ~~~java
 assertEquals(BatchStatus.COMPLETED, execution.getStatus());
@@ -702,50 +702,50 @@ assertTrue(probe.distinctThreads() >= 2);
 assertTrue(probe.maxActive() >= 2);
 ~~~
 
-**Ý nghĩa của barrier:** worker thứ nhất **đợi** worker thứ hai vào `beforeStep`. Nếu executor chỉ có một thread, worker thứ hai không bao giờ tới barrier trong thời gian chờ, nên test fail. Điều này có giá trị hơn việc assert `gridSize=4` hoặc nhìn tên thread trong log.
+**Meaning of the barrier:** the first worker **waits** for the second worker to enter `beforeStep`. If the executor has only one thread, the second worker never reaches the barrier within the timeout, so the test fails. This is far stronger than asserting `gridSize=4` or spotting thread names in logs.
 
-**Giới hạn:** probe là **test-only, singleton thread-safe**, nhưng cần reset/new instance cho mỗi test để latch không mang kết quả lần chạy trước. Listener `beforeStep`/`afterStep` kiểm cửa vào worker step, chưa chứng minh **hai DB transactions commit chồng nhau** hay throughput tăng; nếu muốn, cần probe bên trong processor/write/transaction và metric latency riêng. Nếu `beforeStep` throw, code instrumentation cần được quản lý để không để các tests khác bị ảnh hưởng; mỗi test nên có context/fixture riêng.
+**Limitations:** the probe is **test-only, thread-safe singleton**, so reset or instantiate a fresh one per test so latches do not carry over prior run state. `beforeStep`/`afterStep` checks worker step entry, not yet proving **two DB transactions commit concurrently** or throughput gains; for that, place probes inside processor/write/transaction hooks and collect dedicated latency metrics. If `beforeStep` throws, manage test instrumentation so other tests are unaffected; each test should have its own context/fixture.
 
-## 19. Dùng barrier có kiểm soát, tránh tự tạo deadlock trong test
+## 19. Using controlled barriers without deadlocking your tests
 
-`CountDownLatch(4)` ở **mỗi item** có thể khiến test treo nếu:
+A `CountDownLatch(4)` on **every item** can hang the test if:
 
-- Partitioner chỉ tạo ba worker vì input ít.
-- Executor chỉ có hai active threads, hai tasks còn lại đang queue.
-- Một partition không chứa record nên processor không được gọi.
-- Một partition lỗi trước khi tới barrier.
+- The partitioner only creates three workers due to small input.
+- The executor only has two active threads, leaving two tasks queued.
+- A partition has zero records, so the processor is never called.
+- One partition fails before reaching the barrier.
 
-**Cách tốt hơn:** đặt barrier ở một mốc chắc chắn có đủ participants, chẳng hạn `beforeStep` với `CountDownLatch(2)` khi đã cấu hình ít nhất hai worker tasks và hai active threads. Nếu bắt buộc cần bốn participants, cấu hình pool tối thiểu bốn threads, tạo bốn non-empty partitions và đặt timeout rõ.
+**Better approach:** place the barrier at a point guaranteed to have enough participants, such as `beforeStep` with `CountDownLatch(2)` when at least two worker tasks and two active threads are configured. If four participants are strictly required, configure a pool of at least four threads, create four non-empty partitions, and set explicit timeouts.
 
-### Kiểm thử concurrent write phải khác kiểm thử start
+### Testing concurrent writes must differ from testing startup
 
-Để kiểm tra locking/throughput khi ghi, có thể tạo test harness:
+To test locking/throughput during writes, build a test harness:
 
 ~~~text
-Worker A vào transaction và cập nhật bảng output.
-Barrier A báo đã tới trước COMMIT.
-Worker B vào transaction khác cùng lúc.
-Test runner xác nhận cả hai active.
-Cho A và B commit hoặc rollback theo thứ tự chỉ định.
-Assert output và locks không tạo lost update/deadlock.
+Worker A enters transaction and updates output table.
+Barrier A signals arrival before COMMIT.
+Worker B enters another transaction simultaneously.
+Test runner confirms both are active.
+Allow A and B to commit or roll back in a specified order.
+Assert outputs and locks cause no lost update or deadlock.
 ~~~
 
-Muốn chứng minh transaction A thực sự **COMMIT**, không chỉ báo `writer.write()` trả về: callback writer thường chạy **trong transaction**, và dữ liệu có thể bị rollback sau callback. Dùng transaction synchronization hook/test DB session khác để xác minh mốc commit đúng.
+To prove transaction A actually **COMMIT**ted, do not just observe `writer.write()` returning: writer callbacks typically execute **inside the transaction**, and data can still be rolled back afterward. Use transaction synchronization hooks or a separate DB session to verify the exact commit point.
 
-## 20. Kiểm tra state isolation của worker beans
+## 20. Verifying state isolation of worker beans
 
-Ở local partitioning, nhiều worker threads dùng chung Spring ApplicationContext. Những state sau **không được vô tình chia sẻ**:
+In local partitioning, multiple worker threads share the Spring `ApplicationContext`. The following state **must not be accidentally shared**:
 
-- Reader cursor, current item/line number, paging state, `ItemStream`.
-- Một `SimpleDateFormat` static không thread-safe (thay bằng `DateTimeFormatter` immutable).
-- Bộ đếm dạng `int processed++` trên singleton.
-- Mutable `List`, `HashMap` hoặc cache nội bộ không có concurrency policy.
-- `ExecutionContext` bị lưu tham chiếu chung ngoài scope.
-- HTTP client/session, writer buffer hoặc file handle được chia sẻ sai.
+- Reader cursors, current item/line numbers, paging state, `ItemStream`.
+- A static non-thread-safe `SimpleDateFormat` (replace with immutable `DateTimeFormatter`).
+- Counters like `int processed++` on a singleton.
+- Mutable `List`, `HashMap`, or internal caches without a concurrency policy.
+- `ExecutionContext` references retained outside their scope.
+- Improperly shared HTTP clients/sessions, writer buffers, or file handles.
 
-### Một test kiểm source range ở từng worker
+### A test checking per-worker source ranges
 
-Thêm test-only `ItemProcessListener` hoặc processor decorator lưu dấu:
+Add a test-only `ItemProcessListener` or processor decorator that records visits:
 
 ~~~java
 final class SourceVisitAudit {
@@ -764,13 +764,13 @@ final class SourceVisitAudit {
 }
 ~~~
 
-Trong **happy-path không có retry/rollback**, processor decorator gọi `audit.seen(row.recordId())` và assert mỗi expected ID có `visitCount==1`. Đây là bằng chứng giúp phát hiện overlap **đã bị writer dedup che giấu**.
+In a **happy-path run without retries/rollbacks**, the processor decorator calls `audit.seen(row.recordId())` and asserts every expected ID has `visitCount==1`. This evidence catches overlaps **masked by writer deduplication**.
 
-**Không áp dụng assertion `visitCount==1` cho retry/restart tests**: item có thể được processor gọi nhiều lần hợp lệ do retry/rollback. Trong test phục hồi, tiêu chí đúng là **logical business effect cuối cùng**, source coverage và counts/status, không phải chính xác một lần gọi Java.
+**Do not apply `visitCount==1` to retry/restart tests**: an item can legitimately be passed to the processor multiple times due to retry/rollback. In recovery tests, the right criteria are the **final logical business effect**, source coverage, and counts/statuses—not an exact Java invocation count.
 
-## 21. Kiểm thử transaction boundary khi các partitions commit độc lập
+## 21. Testing transaction boundaries when partitions commit independently
 
-Mỗi worker step xử lý các chunks với transaction riêng. **Không tồn tại một global DB transaction** mặc định bao trùm mọi partition từ lúc manager bắt đầu đến khi tất cả worker hoàn tất.
+Each worker step processes chunks in its own transactions. **There is no global DB transaction** by default spanning all partitions from manager start until every worker finishes.
 
 ~~~mermaid
 sequenceDiagram
@@ -784,27 +784,27 @@ sequenceDiagram
     B->>D: Chunk B1 COMMIT
     A->>D: Chunk A2 COMMIT
     B--xD: Chunk B2 ROLLBACK
-    Note over A,B: Partition B FAILED; A có thể đã commit nhiều chunks
-    M-->>M: Manager/Job status theo kết quả tổng hợp
+    Note over A,B: Partition B FAILED; A may have committed several chunks
+    M-->>M: Manager/Job status follows aggregated outcome
 ~~~
 
-**Kịch bản assertion:**
+**Assertion scenario:**
 
-1. Cho partition 0/1 xử lý hợp lệ.
-2. Tiêm lỗi permanent vào partition 2 khi các partitions khác đã commit một vài chunks.
-3. Xác minh partition 2/manager/job thất bại theo policy, **nhưng các chunks đã commit ở partition khác không tự rollback**.
-4. Khi restart, records của các chunks đã commit không được tạo business effect lần hai.
-5. Chỉ chuyển batch sang `PUBLISHED` sau khi toàn bộ partitions đạt success và dữ liệu được đối soát, không sau partition đầu tiên hoàn thành.
+1. Let partitions 0/1 process validly.
+2. Inject a permanent failure into partition 2 after other partitions have committed several chunks.
+3. Verify partition 2, manager, and job fail per policy, **while committed chunks from other partitions are not automatically rolled back**.
+4. On restart, records from already-committed chunks do not apply their business effect a second time.
+5. Transition the batch to `PUBLISHED` only after all partitions succeed and data is reconciled, never after the first partition finishes.
 
-### Kiểm thử với hai database
+### Testing with two databases
 
-Nếu business writer và `JobRepository` dùng hai datasources/transaction managers, kết quả business commit và metadata checkpoint có thể **lệch thời điểm**. Cần một test: business DB commit thành công nhưng metadata update/lưu execution context thất bại, sau đó restart/replay. **Idempotency ở sink** phải giữ dữ liệu đúng dù reader checkpoint trễ.
+If the business writer and `JobRepository` use separate datasources/transaction managers, business commits and metadata checkpoints can **diverge in timing**. Write a test where the business DB commit succeeds while metadata update/execution context save fails, followed by restart/replay. **Sink idempotency** must keep data accurate even when reader checkpoints lag behind.
 
-Không suy ra thêm `@Transactional` vào processor sẽ làm DB business, JobRepository và file/broker có một transaction ACID chung.
+Do not assume adding `@Transactional` to a processor gives the business DB, `JobRepository`, and files/brokers a single shared ACID transaction.
 
-## 22. Đừng cho cả bốn partitions tranh chấp cùng một hot row
+## 22. Do not let all four partitions contend on the same hot row
 
-Phân vùng dữ liệu đọc đúng không bảo đảm writer không tranh nhau một **aggregate row**. Ví dụ mỗi record ở các partitions khác nhau đều cập nhật một dòng `daily_total`:
+Correct read partitioning does not prevent writers from contending on an **aggregate row**. For example, if every record across different partitions updates a single `daily_total` row:
 
 ~~~sql
 UPDATE daily_total
@@ -812,13 +812,13 @@ SET total_amount = total_amount + :amount
 WHERE batch_key = :batchKey;
 ~~~
 
-**Rủi ro:**
+**Risks:**
 
-- DB serialize các transactions qua row lock, khiến throughput không tăng dù bốn workers hoạt động.
-- Retry sau deadlock/timeout có thể **cộng lại** nếu business operation ID không được kiểm tra.
-- Những code kiểu `SELECT total; UPDATE total=newTotal` ở hai transactions có thể dẫn tới lost update nếu isolation/locking không đủ.
+- The DB serializes transactions via row locks, preventing throughput gains even with four active workers.
+- Retries after deadlocks/timeouts can **double-add** if business operation IDs are not checked.
+- Patterns like `SELECT total; UPDATE total=newTotal` across two transactions can cause lost updates if isolation/locking is insufficient.
 
-**Kiến trúc/test thay thế:** mỗi partition ghi **kết quả riêng theo partition/batch/record**, rồi một bước reduce/aggregate sau đó chạy theo transaction xác định; hoặc dùng operation ledger/atomic upsert đủ idempotent.
+**Alternative architecture/test:** have each partition write **its own per-partition/batch/record result**, followed by a deterministic reduce/aggregate step in a dedicated transaction; or use a sufficiently idempotent operation ledger/atomic upsert.
 
 ~~~sql
 CREATE TABLE partition_totals (
@@ -833,50 +833,50 @@ FROM partition_totals
 WHERE batch_key = :batchKey;
 ~~~
 
-Nếu mỗi partition ghi một tổng cuối có khóa riêng, người tổng hợp chỉ được publish khi **toàn bộ partitions đã hoàn tất hợp lệ**. Một partition retry không được cộng tổng cũ vào tổng mới; write kết quả partition phải replay-safe và theo source version.
+If each partition writes one keyed final total, the aggregator may publish only when **all partitions have completed validly**. A retried partition must not add its old total onto the new one; partition result writes must be replay-safe and scoped to the source version.
 
-## 23. Connection pool, cursor và executor tạo nút thắt chung
+## 23. Connection pools, cursors, and executors form shared bottlenecks
 
-Local partitioning có thể tạo N worker threads, nhưng chúng vẫn chia sẻ:
+Local partitioning can spawn N worker threads, yet they still share:
 
-- `DataSource` connection pool.
-- PostgreSQL/MySQL database server và locks/indexes.
-- JobRepository connection/metadata update capacity.
-- CPU/memory/GC của **một JVM**.
-- Disk I/O hoặc network resource của input source.
+- The `DataSource` connection pool.
+- The PostgreSQL/MySQL database server and its locks/indexes.
+- `JobRepository` connections and metadata update capacity.
+- CPU/memory/GC of a **single JVM**.
+- Disk I/O or network bandwidth of the input source.
 
-Ví dụ cấu hình:
+Example configuration:
 
 ~~~text
 Partitions returned:         16
 Executor max active threads:  4
 Hikari maximumPoolSize:       3
-Cursor reader:                1 connection/active worker (tùy setup)
-Writer/metadata:              cần thêm connections tùy transaction config
+Cursor reader:                1 connection/active worker (depending on setup)
+Writer/metadata:              requires extra connections depending on transaction config
 
-=> Có thể có worker chờ connection, throughput thấp,
-   hoặc timeouts nếu pool không đủ cho concurrency thực.
+=> Workers may wait for connections, throughput drops,
+   or timeouts occur if the pool is undersized for actual concurrency.
 ~~~
 
-**Không dùng một công thức cố định `poolSize=gridSize`**. Reader kiểu cursor, writer transactions, JobRepository, coordinator, validation và những services khác có nhu cầu connection khác nhau. Hãy **đo số connection active/pending**, xác định readers giữ connection bao lâu, rồi chọn pool với headroom và giới hạn phù hợp DB.
+**Do not rely on a rigid formula `poolSize=gridSize`**. Cursor readers, writer transactions, `JobRepository`, coordinators, validation, and other services have different connection needs. **Measure active/pending connections**, determine how long readers hold connections, and size the pool with headroom within DB limits.
 
-### Kiểm thử khả năng chịu tải connection
+### Connection load resilience testing
 
-| Tình huống | Biến đổi | Assertion |
+| Scenario | Variation | Assertion |
 | --- | --- | --- |
-| Pool đủ cho workload | 4 active workers, pool được sizing từ đo đạc | Job thành công, wait hợp lý, đúng output |
-| Pool thiếu | Giảm pool có chủ đích | Timeout/fail rõ, không deadlock vô thời hạn |
-| Executor queue đầy | Nhiều partitions, queue nhỏ | Rejection policy xử lý được, không mất work âm thầm |
-| Slow reader | Thêm I/O latency kiểm soát | Backpressure/monitoring có hiệu lực |
-| Hot DB row | Cho nhiều partitions cùng update một key | Đo lock wait, không lost update/duplicate effect |
-| Vary chunk size | 50/200/1.000 | So throughput, latency, rollback cost và memory |
-| Sparse/skewed data | Một range có 80% records | Nhận diện tail latency, thiết kế phân vùng phù hợp |
+| Sufficient pool for workload | 4 active workers, pool sized from measurements | Job succeeds, reasonable wait times, accurate output |
+| Insufficient pool | Intentionally shrink pool | Clear timeout/failure, no indefinite deadlock |
+| Full executor queue | Many partitions, small queue | Rejection policy handles it, no silent work loss |
+| Slow reader | Add controlled I/O latency | Backpressure/monitoring takes effect |
+| Hot DB row | Multiple partitions update the same key | Measure lock wait, no lost updates/duplicate effects |
+| Vary chunk size | 50/200/1,000 | Compare throughput, latency, rollback cost, and memory |
+| Sparse/skewed data | One range has 80% of records | Identify tail latency, design appropriate partitioning |
 
-**Chỉ số tối ưu là thời gian kết thúc job và tính đúng**, không phải số thread nhiều nhất. Nếu DB là bottleneck, tăng `gridSize` có thể làm chậm thêm vì locks, context switches và pool contention.
+**The optimization metric is job completion time and correctness**, not maximum thread count. If the DB is the bottleneck, increasing `gridSize` can make runs slower due to locks, context switches, and pool contention.
 
-## 24. Kiểm thử executor queue và số partitions thực sự chạy
+## 24. Testing executor queues and actually running partitions
 
-Giả sử partitioner trả 12 partitions nhưng executor chỉ có 3 workers, 3 tasks queue. Mọi partition có thể **cuối cùng** chạy, nhưng đồng thời chỉ tối đa 3.
+Suppose the partitioner returns 12 partitions, but the executor only has 3 workers and a queue of 3 tasks. All partitions may **eventually** run, yet at most 3 execute concurrently.
 
 ~~~text
 gridSize                 = 12
@@ -885,23 +885,23 @@ corePoolSize             = 3
 maxPoolSize              = 3
 queueCapacity            = 3
 
-Không suy ra 12 worker chạy cùng lúc.
-Nếu submit 12 tasks nhanh hơn khả năng drain, queue có thể đầy.
+Do not infer 12 workers run simultaneously.
+If 12 tasks are submitted faster than they drain, the queue can fill up.
 ~~~
 
-`ThreadPoolTaskExecutor` có thể reject tasks khi pool/queue đầy tùy cấu hình. Trong môi trường Spring Batch, rejection phải được bộc lộ thành **failure rõ**, không được đánh dấu worker StepExecution thành công khi task chưa chạy. Test cần:
+`ThreadPoolTaskExecutor` may reject tasks when the pool and queue are full depending on configuration. In a Spring Batch environment, rejections must surface as **explicit failures**, never marking a worker `StepExecution` successful when its task never ran. Tests must:
 
-1. Cố ý cấu hình số partitions lớn và queue nhỏ.
-2. Làm worker chậm có kiểm soát để queue được lấp đầy.
-3. Xác nhận outcome: các tasks thực chạy, task nào bị reject, manager/job status, có đủ `StepExecutions` và business output không.
-4. Thay đổi pool/queue hoặc rate điều phối theo capacity đã đo rồi chạy lại.
-5. Không dùng timeout quá ngắn rồi cho rằng mọi scheduler có lỗi; phân biệt **expected overload test** và correctness test bình thường.
+1. Intentionally configure a large partition count and small queue.
+2. Slow workers in a controlled manner so the queue fills.
+3. Verify the outcome: which tasks ran, which were rejected, manager/job status, whether all `StepExecution`s and business outputs exist.
+4. Adjust pool/queue or dispatch rate to measured capacity and re-run.
+5. Do not use overly short timeouts and blame the scheduler; separate **expected overload tests** from regular correctness tests.
 
-**`CallerRunsPolicy` nếu được dùng** có thể làm task được chạy trên thread caller, thay đổi mô hình concurrency và ảnh hưởng đến việc manager đang điều phối. Không tự áp dụng policy ấy chỉ để che rejection mà chưa kiểm thử propagation/context và throughput.
+**If `CallerRunsPolicy` is used**, tasks may execute on the caller thread, altering the concurrency model and affecting the manager's orchestration. Never apply that policy simply to mask rejections without testing context propagation and throughput.
 
-## 25. Failure injection: cho đúng một partition thất bại
+## 25. Fault injection: failing exactly one partition
 
-Một cách kiểm thử đơn giản là đặt **fault switch** trong test-controlled processor cho một record thuộc partition xác định:
+A straightforward way to test this is to place a **fault switch** in a test-controlled processor for a record belonging to a specific partition:
 
 ~~~java
 final class FaultSwitch {
@@ -945,42 +945,42 @@ final class InjectedFailureProcessor
 }
 ~~~
 
-**Cấu hình test:** processor cho test có thể thay thế bean production qua `@TestConfiguration`/test profile. Không cấu hình `skip(IllegalStateException.class)` hoặc retry vô hạn cho lỗi này, vì mục đích là **partition FAILED**. `FaultSwitch` phải được test điều khiển, không bật nhầm trong production.
+**Test configuration:** the test processor can replace the production bean via `@TestConfiguration`/test profile. Do not configure `skip(IllegalStateException.class)` or infinite retry for this exception, because the goal is a **`FAILED` partition**. `FaultSwitch` must be test-controlled and never enabled accidentally in production.
 
-### Quy trình test
+### Test workflow
 
 ~~~text
-1. Lập input snapshot và gán failingId vào partition2.
+1. Build input snapshot and place failingId in partition2.
 2. fault.enable().
-3. Run JobInstance lần 1 -> FAILED do partition2.
-4. Xác minh những partitions/chunks thành công có output đã commit.
+3. Run JobInstance attempt 1 -> FAILED due to partition2.
+4. Verify successful partitions/chunks have committed outputs.
 5. fault.disable().
-6. Restart CÙNG JobInstance/identifying JobParameters.
-7. Verify Job COMPLETED, đầy đủ output keys, không duplicate effects.
-8. Xem StepExecutions: failed partition có attempt tiếp theo,
-   partitions completed trước đó không được làm sai đầu ra.
+6. Restart the SAME JobInstance / identifying JobParameters.
+7. Verify Job COMPLETED, complete output keys, no duplicate effects.
+8. Inspect StepExecutions: the failed partition has a subsequent attempt,
+   previously completed partitions did not corrupt output.
 ~~~
 
-Một `AtomicBoolean` sống trong JVM giúp điều khiển lỗi **giữa hai executions trong cùng test process**; nó không mô phỏng một lỗi thực sự bật/tắt qua **whole-JVM crash** vì khi JVM mới khởi động switch có thể reset. Test crash process cần **fault configuration bên ngoài và bền vững** hoặc script harness điều khiển theo phase.
+An `AtomicBoolean` living in the JVM controls faults **between two executions in the same test process**; it does not simulate a fault toggled across a **whole-JVM crash** because the switch resets when a new JVM starts. Process-crash tests need **external persistent fault configuration** or a phased script harness.
 
-## 26. Restart: cùng JobInstance, cùng partition identity
+## 26. Restart: same JobInstance, same partition identity
 
-Spring Batch gắn `JobInstance` với identifying `JobParameters`. Khi job thất bại, restart thường tạo **JobExecution mới** của cùng JobInstance; worker StepExecutions cũ/hợp lệ giúp framework quyết định phần nào đã hoàn tất và phần nào cần chạy lại theo hợp đồng `PartitionStep`.
+Spring Batch binds `JobInstance` to identifying `JobParameters`. When a job fails, restarting normally creates a **new JobExecution** for the same `JobInstance`; valid prior worker `StepExecution`s help the framework determine what finished and what needs re-execution per the `PartitionStep` contract.
 
-**Điều bắt buộc cho test:**
+**Mandatory rules for tests:**
 
-- Dùng lại cùng identifying parameters trong **restart**; đừng thêm `run.id` mới rồi gọi đó là restart cùng JobInstance.
-- Không thay source snapshot, `batchKey`, partition names hoặc logic chia range giữa hai lần chạy.
-- Đừng dùng `Math.random()`, current timestamp hoặc worker hostname làm partition name trong `Partitioner`.
-- `ExecutionContext` chứa những giá trị serializable/đơn giản, không lưu JDBC connection, stream hoặc service object.
-- Worker reader checkpoint có thể được framework dùng khi step restart; business writer vẫn idempotent khi checkpoint trễ hơn DB commit.
-- Không tự sửa JobRepository thành COMPLETED nếu một partition chưa hoàn tất hoặc còn outcome không rõ.
+- Reuse the same identifying parameters during **restart**; do not add a new `run.id` and call it restarting the same `JobInstance`.
+- Do not alter the source snapshot, `batchKey`, partition names, or range-splitting logic between runs.
+- Never use `Math.random()`, current timestamps, or worker hostnames as partition names in a `Partitioner`.
+- `ExecutionContext` stores simple/serializable values—never JDBC connections, streams, or service objects.
+- Worker reader checkpoints can be used by the framework on step restart; the business writer must remain idempotent when checkpoints lag behind DB commits.
+- Never manually update `JobRepository` to `COMPLETED` if a partition has not finished or has an unclear outcome.
 
-**Phân biệt restart và chạy batch mới:** nếu cần xử lý một snapshot đã thay đổi sau lỗi, đó có thể là **correction/new batch** theo policy, không phải vô tư restart JobInstance cũ với dữ liệu khác.
+**Distinguish restart from running a new batch:** if you need to process a snapshot that changed after a failure, that may be a **correction/new batch** per policy—not blindly restarting the old `JobInstance` against different data.
 
-## 27. Thử restart thật với @SpringBatchTest
+## 27. Testing real restarts with @SpringBatchTest
 
-Một skeleton integration test:
+An integration test skeleton:
 
 ~~~java
 @Test
@@ -998,7 +998,7 @@ void restartAfterOnePartitionFailsKeepsBusinessEffectsCorrect()
     JobExecution first = jobs.launchJob(params);
     assertEquals(BatchStatus.FAILED, first.getStatus());
 
-    // Checkpoint/output/failed partition assertions ở đây.
+    // Checkpoint/output/failed partition assertions here.
     assertPartitionFailureIsVisible(first);
 
     faultSwitch.disable();
@@ -1011,56 +1011,56 @@ void restartAfterOnePartitionFailsKeepsBusinessEffectsCorrect()
 }
 ~~~
 
-Đây là **bộ khung**, cần fixture, bean `FaultSwitch`, test profile và helper assertions. `jobs.launchJob(params)` lần hai có ý nghĩa restart **nếu JobInstance trước ở trạng thái có thể restart và Job/config cho phép**. Trong trường hợp một JobExecution còn `STARTED/UNKNOWN` sau process crash, không được assume lời gọi trên luôn chạy ngay; phải xử lý metadata/liveness/recovery theo hợp đồng framework.
+This is a **skeleton** requiring fixtures, a `FaultSwitch` bean, test profiles, and assertion helpers. The second `jobs.launchJob(params)` performs a restart **if the previous JobInstance is in a restartable state and the Job/config allows it**. If a `JobExecution` remains `STARTED/UNKNOWN` after a process crash, do not assume the call runs immediately; handle metadata/liveness/recovery per the framework contract.
 
-### Test không nên chỉ assert COMPLETED
+### Tests must not assert only COMPLETED
 
-Sau restart cần kiểm:
+After restart, verify:
 
-1. `JobInstance ID` giữ nguyên.
-2. `JobExecution ID` thay đổi (một execution mới).
-3. Partition names và source ranges giữ nguyên.
-4. Những business operations đã commit trước khi fail không tăng đôi.
-5. Những records còn thiếu được xử lý đúng.
-6. Tổng output và values match source snapshot.
-7. Metadata cuối phù hợp, không còn failed partition chưa giải quyết.
+1. `JobInstance ID` remains unchanged.
+2. `JobExecution ID` changes (a new execution).
+3. Partition names and source ranges remain unchanged.
+4. Business operations committed before failure are not doubled.
+5. Remaining missing records are processed properly.
+6. Total output and values match the source snapshot.
+7. Final metadata is consistent, with no unresolved failed partitions remaining.
 
-## 28. Whole-JVM crash khác lỗi một worker thread
+## 28. Whole-JVM crash vs. single worker thread failure
 
-**Local partitioning chạy trong một JVM.** Khi một worker throw exception, các worker threads khác vẫn có thể đã commit hoặc đang xử lý tùy lifecycle và cấu hình. Nhưng khi **JVM process bị kill**, **tất cả các worker threads và manager trong process đó đều chết cùng lúc**.
+**Local partitioning runs inside a single JVM.** When one worker throws an exception, other worker threads may still commit or keep processing depending on lifecycle and configuration. However, when the **JVM process is killed**, **all worker threads and the manager in that process die simultaneously**.
 
-Do đó cần **hai tầng test riêng**:
+Therefore, **two separate test layers** are needed:
 
-| Tầng | Cách gây lỗi | Điều chứng minh |
+| Layer | How failure is triggered | What it proves |
 | --- | --- | --- |
-| Worker-level fault | Processor/writer ném exception ở partition2 | Step failure aggregation, transaction rollback, restart partition |
-| Whole-JVM fault | Kill process đang chạy manager + workers | Crash recovery của JobRepository, dữ liệu partial committed, restart trên JVM mới |
+| Worker-level fault | Processor/writer throws exception in partition2 | Step failure aggregation, transaction rollback, partition restart |
+| Whole-JVM fault | Kill the process running manager + workers | `JobRepository` crash recovery, partially committed data, restart on a new JVM |
 
-**Không gọi “worker node failover” là local partitioning** nếu chỉ một thread bị exception trong cùng JVM. Node/process crash là sự cố chung cho tất cả partitions local ở thời điểm ấy.
+**Do not call it "worker node failover" in local partitioning** when only one thread throws an exception in the same JVM. A node/process crash affects all local partitions simultaneously.
 
 ### Whole-JVM crash test harness
 
 ~~~text
-1. Spawn child JVM chạy Spring Batch job trên DB bền vững.
-2. Chờ test hook báo các worker đã commit >= N chunks.
-3. Kill child JVM (không gọi graceful shutdown).
-4. Test runner dùng connection độc lập đối soát output.
-5. Khởi động JVM mới cùng JobInstance/snapshot.
-6. Áp dụng recovery hợp lệ cho metadata trạng thái bất thường.
-7. Kiểm tra output cuối đúng, JobRepository không bị đánh dấu giả.
+1. Spawn a child JVM running the Spring Batch job against a persistent DB.
+2. Wait for a test hook signaling workers have committed >= N chunks.
+3. Kill the child JVM (without graceful shutdown).
+4. Test runner uses an independent connection to reconcile output.
+5. Start a new JVM with the same JobInstance/snapshot.
+6. Apply valid recovery for abnormal metadata states.
+7. Verify final output is accurate and JobRepository is not falsely marked.
 ~~~
 
-**Lưu ý:** Spring Batch không bảo đảm mọi JobExecution `STARTED` bị bỏ lại sau kill có thể restart ngay mà không cần xử lý stale metadata; phải dùng quy trình recovery tương ứng phiên bản/framework và tránh ép chạy song song trên JobInstance chưa rõ owner.
+**Note:** Spring Batch does not guarantee that every `STARTED` `JobExecution` left behind after a kill can immediately restart without handling stale metadata; apply the recovery procedure appropriate for your framework version and avoid launching concurrent runs on a `JobInstance` with an unclear owner.
 
-## 29. Kiểm thử retry/skip không được làm sai business correctness
+## 29. Testing retry/skip without breaking business correctness
 
-Trong local partitioning, mỗi worker `StepExecution` có thể dùng `faultTolerant()`, `retry()`, `skip()`. Cần phân biệt:
+In local partitioning, each worker `StepExecution` can use `faultTolerant()`, `retry()`, and `skip()`. Distinguish:
 
-- **Transient DB deadlock/timeout:** retry hữu hạn/backoff nếu phù hợp, không mặc định skip item tốt.
-- **Validation exception gắn với record:** skip chỉ khi business policy cho phép, có durable quarantine và đối soát.
-- **Lỗi cấu hình/serializer/SQL:** fail, không nuốt dưới `skip(Exception.class)`.
+- **Transient DB deadlock/timeout:** bounded retry with backoff if appropriate; do not skip valid items by default.
+- **Record-specific validation exception:** skip only when business policy allows, with durable quarantine and reconciliation.
+- **Configuration/serialization/SQL errors:** fail, never swallow under `skip(Exception.class)`.
 
-Ví dụ worker step cho phép retry transient (chỉ minh họa, phải xác minh tính idempotent):
+Example worker step allowing transient retries (illustrative only; idempotency must be verified):
 
 ~~~java
 return new StepBuilder("workerStep", jobRepository)
@@ -1074,15 +1074,15 @@ return new StepBuilder("workerStep", jobRepository)
         .build();
 ~~~
 
-**Test:** tiêm lỗi một lần rồi phục hồi, xác nhận item không được skip và output cuối đúng. Tiêm lỗi thường trực cho đến hết retry, xác nhận partition/job thất bại **hoặc** xử lý theo policy rõ; không được completed với dữ liệu thiếu. Khi rollback xảy ra, processor có thể được gọi lại nhiều lần; assertion `processCallCount==sourceRowCount` không còn phù hợp.
+**Tests:** inject a single transient failure and recover, verifying the item is not skipped and final output is accurate. Inject a permanent failure until retries are exhausted, verifying the partition/job fails **or** follows an explicit policy—never completing with missing data. When rollbacks occur, the processor may be invoked multiple times; asserting `processCallCount==sourceRowCount` is no longer valid.
 
-### Skip budget khi có nhiều partition
+### Skip budget across multiple partitions
 
-`skipLimit(10)` áp dụng cho một worker `StepExecution`, không tự tạo giới hạn **10 records toàn JobExecution** khi có 20 partitions. Nếu SLA cho phép tối đa 10 errors toàn batch, cần **quality gate** sau worker completion và tổng hợp đúng dữ liệu. Test phải có scenario từng partition chỉ skip vài records nhưng tổng job vượt policy, và xác minh batch **không được PUBLISHED**.
+`skipLimit(10)` applies to a single worker `StepExecution`, and does not automatically enforce a **10-record limit across the entire JobExecution** when there are 20 partitions. If the SLA allows at most 10 errors across the whole batch, add a **quality gate** after worker completion and aggregate totals accurately. Tests should include a scenario where each partition skips only a few records while the job total exceeds policy, verifying the batch is **not `PUBLISHED`**.
 
-## 30. Race và deadlock với output ghi theo thứ tự khác nhau
+## 30. Races and deadlocks with writes occurring in different orders
 
-Một số bugs chỉ lộ khi hai worker tranh nhiều DB rows theo thứ tự khác nhau:
+Some bugs only surface when two workers contend for multiple DB rows in opposite orders:
 
 ~~~text
 Partition A:
@@ -1091,43 +1091,43 @@ Partition A:
 Partition B:
   lock account_2 -> lock account_1
 
-Hai transactions có thể deadlock.
+The two transactions can deadlock.
 ~~~
 
-Các biện pháp:
+Mitigations:
 
-- Giữ **lock ordering ổn định** ở writer (ví dụ cập nhật accounts theo ID tăng dần) khi nghiệp vụ cho phép.
-- Giữ chunk transactions đủ ngắn.
-- Index chính xác theo partition keys; giảm full-table scans gây lock contention.
-- Retry deadlock theo bounded policy và bảo đảm business idempotency.
-- Dùng integration test DB thật, vì H2/in-memory DB có thể khác transaction/locking semantics so với PostgreSQL/MySQL/Oracle.
+- Maintain **consistent lock ordering** in the writer (for instance, updating accounts in ascending ID order) when business logic permits.
+- Keep chunk transactions short enough.
+- Index accurately on partition keys; reduce full-table scans that trigger lock contention.
+- Retry deadlocks under a bounded policy while ensuring business idempotency.
+- Run integration tests against a real DB, because H2/in-memory DBs can differ in transaction/locking semantics from PostgreSQL/MySQL/Oracle.
 
-**Assertion:** test không kết thúc vô hạn, lỗi deadlock được báo/chuyển theo policy, không có lost update hoặc double-apply sau retry. Không chấp nhận chỉ tăng isolation level vô tội vạ nếu làm throughput giảm hoặc tạo thêm deadlocks.
+**Assertions:** tests do not hang indefinitely, deadlock errors are reported/handled per policy, and there are no lost updates or double-applies after retry. Never blindly raise the isolation level if doing so degrades throughput or introduces more deadlocks.
 
-## 31. Snapshot thay đổi giữa các lần chạy: một negative test quan trọng
+## 31. Snapshot changing between runs: a critical negative test
 
-Partition ranges chỉ đúng khi chúng được xây từ **một source snapshot xác định**. Một lỗi tinh vi là manager tính `MIN(record_id)` và `MAX(record_id)` ở lần chạy đầu, nhưng khi restart lại tính từ bảng staging **đã được bổ sung/xóa record**.
+Partition ranges are only valid when built from a **deterministic source snapshot**. A subtle bug occurs when the manager computes `MIN(record_id)` and `MAX(record_id)` on the first run, and then recomputes them on restart from a staging table **where records were added or deleted**.
 
 ~~~text
 Run 1:
   snapshot=batch-A-v1, IDs 0..9999
   partition0=[0,2500), partition1=[2500,5000), ...
-  75% chunks đã commit, rồi job thất bại.
+  75% of chunks committed, then job failed.
 
-Trước restart:
-  upstream thêm ID 10000 hoặc sửa record 2000.
+Before restart:
+  upstream inserts ID 10000 or modifies record 2000.
 
-Run 2 tính lại partition ranges và reader query bảng mutable:
-  record có thể bị bỏ, xử lý lại hoặc lệch giá trị.
+Run 2 recomputes partition ranges and reader queries mutable table:
+  records may be skipped, reprocessed, or have mismatched values.
 ~~~
 
-**Test âm:** cố tình thay input trong lúc job FAILED, rồi restart. Hệ thống phải **phát hiện sourceVersion/snapshot mismatch và fail/quarantine** hoặc áp dụng một protocol snapshot versioned đã định nghĩa. Không được âm thầm tiếp tục với dữ liệu mới và tuyên bố old JobInstance đã phục hồi đúng.
+**Negative test:** intentionally modify input while the job is `FAILED`, then restart. The system must **detect the `sourceVersion`/snapshot mismatch and fail/quarantine**, or follow a defined versioned snapshot protocol. It must never silently continue with new data and claim the old `JobInstance` recovered cleanly.
 
-**Cách tốt hơn:** stage dữ liệu vào một tập immutable có `batchKey`, high-water mark hoặc snapshot ID được chốt trước khi manager tạo partition. Đối với file, manifest lưu `fileId/sourceVersion/checksum`; với database source, có thể dùng bảng staging đã khóa phiên nhập hoặc snapshot keys đã persist. Chỉ `ORDER BY record_id` không ngăn nguồn bị thay đổi giữa các transaction.
+**Better approach:** stage data into an immutable set locked by `batchKey`, high-water mark, or snapshot ID before the manager creates partitions. For files, a manifest stores `fileId/sourceVersion/checksum`; for database sources, use an ingestion-locked staging table or persisted snapshot keys. `ORDER BY record_id` alone does not prevent the source from changing between transactions.
 
-## 32. Partition skew: đều theo range chưa chắc đều theo khối lượng
+## 32. Partition skew: equal range width does not mean equal workload
 
-Nếu IDs phân bố không đều:
+If IDs are unevenly distributed:
 
 ~~~text
 partition0: [0,2500)      50 records
@@ -1136,191 +1136,191 @@ partition2: [5000,7500)   37,000 records
 partition3: [7500,10000)  2,750 records
 ~~~
 
-Thời gian job gần như bị partition 2 chi phối; ba threads khác kết thúc sớm rồi rảnh. **Bộ test correctness có thể pass hoàn toàn**, nhưng scalability không tốt.
+Job duration is almost completely dominated by partition 2; the other three threads finish early and sit idle. **The correctness test suite can pass completely**, yet scalability is poor.
 
-Các hướng phân vùng:
+Partitioning strategies:
 
-- **Range theo số lượng item** dựa trên sorted key snapshot, không theo numeric width.
-- **Partition theo file/object** nếu mỗi file có record count ước lượng.
-- **Hash/modulo partition** như `MOD(record_id, N)` khi query/index và restart mapping cho phép.
-- **Pre-shard** file hoặc stage logical record IDs để cân bằng.
-- **Dynamic work queue** nếu số lượng file rất lớn và độ lệch lớn; quản lý claim/lease/recovery riêng.
+- **Item-count ranges** based on a sorted key snapshot, rather than numeric width.
+- **File/object partitioning** if each file has an estimated record count.
+- **Hash/modulo partitioning** such as `MOD(record_id, N)` when queries/indexes and restart mapping allow.
+- **Pre-sharding** files or staging logical record IDs for balance.
+- **Dynamic work queues** when file counts are very large and skew is severe; manage claims/leases/recovery separately.
 
-**Test không chỉ xem partition count**: đo `readCount`, thời gian theo partition, CPU/I/O, idle time và end-to-end elapsed. Với bài test đơn giản, tạo fixture skew 95/5, chạy gridSize 1/2/4/8 và quan sát tail; đừng tăng số threads mà không thay partition strategy khi skew là nút thắt.
+**Tests should not inspect only partition count**: measure `readCount`, duration per partition, CPU/I/O, idle time, and end-to-end elapsed time. For a simple test, build a 95/5 skewed fixture, run `gridSize` 1/2/4/8, and observe the tail; do not add threads without changing the partitioning strategy when skew is the bottleneck.
 
-## 33. Stress test: chạy lặp để phát hiện race
+## 33. Stress testing: repeated runs to surface races
 
-Một test functional duy nhất không chứng minh code không có race. Test concurrency có tính **nondeterministic** khi thread scheduling, GC, database latency và máy CI khác nhau.
+A single functional test does not prove code is race-free. Concurrency tests are **nondeterministic** as thread scheduling, GC, database latency, and CI hosts vary.
 
-Chiến lược stress:
+Stress strategy:
 
-1. Chạy nhiều vòng với **batchKey riêng và input seed cố định**.
-2. Thay đổi executor pool 1/2/4/8 và `gridSize` 1/2/4/8/16.
-3. Chèn jitter/controlled pauses trong processor hoặc writer, nhưng không dựa chúng làm bằng chứng overlap.
-4. Giữ processor/reader/writer state isolation và ghi test audit để phát hiện duplicate visits ở happy-path.
-5. Mỗi vòng kiểm set difference, business values, không có output ngoài snapshot và metadata hợp lệ.
-6. Theo dõi tests bị treo, connection pending, deadlocks, repeated `StepExecution` và queue rejection.
-7. Khi có failure, giữ **seed, JobParameters, partition ranges, thread dump/logs và DB snapshot** đủ để tái hiện.
+1. Run multiple iterations with **unique `batchKey`s and a fixed input seed**.
+2. Vary executor pool 1/2/4/8 and `gridSize` 1/2/4/8/16.
+3. Inject controlled jitter/pauses in the processor or writer, without relying on them as proof of overlap.
+4. Maintain processor/reader/writer state isolation and record test audits to catch duplicate visits on the happy path.
+5. On every iteration, verify set differences, business values, no out-of-snapshot output, and valid metadata.
+6. Watch for hung tests, pending connections, deadlocks, repeated `StepExecution`s, and queue rejections.
+7. When a failure occurs, capture **seed, `JobParameters`, partition ranges, thread dumps/logs, and DB snapshot** sufficient to reproduce it.
 
-### Không dùng randomness như một lời giải
+### Do not treat randomness as a solution
 
-Gắn `Thread.sleep(randomDelay)` vào code có thể làm race dễ hoặc khó xảy ra, nhưng **không bảo đảm** đụng đúng cửa sổ race. Hãy dùng `CountDownLatch`/barrier có timeout để tạo **happens-before/overlap mong muốn**, và dùng randomized stress như **lớp bổ sung**.
+Adding `Thread.sleep(randomDelay)` to code may make races more or less frequent, but **cannot guarantee** hitting the exact race window. Use `CountDownLatch`/barriers with timeouts to create the **desired happens-before/overlap**, and use randomized stress as a **complementary layer**.
 
-### Thread safety của test harness cũng phải đúng
+### Test harness thread safety must also be right
 
-Đừng để test tự có race khiến nó báo sai:
+Do not let the test itself contain races that cause false reports:
 
 ~~~java
-// Sai: cùng ArrayList bị nhiều worker threads add.
+// Wrong: shared ArrayList modified by multiple worker threads.
 List<Long> visited = new ArrayList<>();
 
-// Đúng hơn cho audit đồng thời:
+// Better for concurrent auditing:
 ConcurrentMap<Long, AtomicInteger> visited =
         new ConcurrentHashMap<>();
 ~~~
 
-Khi dùng `AtomicInteger` cho bộ đếm, cần phân biệt **số lần gọi processor** và **số logical effects đã commit**. Processor visit tăng trước commit có thể cao hơn số dòng DB sau rollback; điều này không nhất thiết là bug.
+When using `AtomicInteger` for counters, distinguish **processor invocation count** from **committed logical effects**. Processor visits incremented before commit can exceed committed DB rows after a rollback; that is not necessarily a bug.
 
-## 34. Measurement: speedup, hiệu suất và tính đúng
+## 34. Measurement: speedup, efficiency, and correctness
 
-Một phép đo scaling tối thiểu:
+A minimal scaling measurement:
 
-| `gridSize` | Executor active max | Job wall time | Throughput | DB wait | Kết quả |
+| `gridSize` | Executor active max | Job wall time | Throughput | DB wait | Outcome |
 | ---: | ---: | ---: | ---: | ---: | --- |
-| 1 | 1 | Đo thực tế | Đo | Đo | Đối soát PASS/FAIL |
-| 2 | 2 | Đo thực tế | Đo | Đo | Đối soát PASS/FAIL |
-| 4 | 4 | Đo thực tế | Đo | Đo | Đối soát PASS/FAIL |
-| 8 | 8 | Đo thực tế | Đo | Đo | Đối soát PASS/FAIL |
+| 1 | 1 | Measured | Measured | Measured | Reconcile PASS/FAIL |
+| 2 | 2 | Measured | Measured | Measured | Reconcile PASS/FAIL |
+| 4 | 4 | Measured | Measured | Measured | Reconcile PASS/FAIL |
+| 8 | 8 | Measured | Measured | Measured | Reconcile PASS/FAIL |
 
-Tính:
+Compute:
 
 \[
 \text{Speedup}(N) = \frac{T_1}{T_N},\qquad
 \text{Efficiency}(N) = \frac{\text{Speedup}(N)}{N}
 \]
 
-Trong đó `T1` là thời gian với một worker và `TN` là thời gian cùng workload/DB/storage khi dùng N active workers. **Không so sánh hai fixture khác nhau**, hoặc môi trường đầu vào còn warm cache khác mà không ghi chú; chạy warm-up và lặp nhiều lần khi cần đo đáng tin cậy.
+Where `T1` is duration with one worker and `TN` is duration on the same workload/DB/storage with N active workers. **Do not compare two different fixtures**, or environments with different cache warmth without noting it; run warm-ups and multiple repetitions for reliable measurements.
 
-### Những điều cần nhìn ngoài throughput
+### What to watch beyond throughput
 
-- **CPU usage**: CPU cao ở manager JVM hay DB server?
-- **DB connection pending**: có đang đợi pool không?
+- **CPU usage**: is high CPU on the manager JVM or the DB server?
+- **DB connection pending**: are threads waiting on the pool?
 - **Lock waits/deadlocks**: writer hot rows, index contention.
-- **Disk/network IOPS**: nhiều readers đụng cùng storage.
-- **GC pause và heap**: mỗi reader giữ buffer/state riêng.
-- **Thread count và executor queue**: gridSize có nhiều partitions nhưng active workers có ít không?
-- **JobRepository update latency**: metadata persistence bị nghẽn?
-- **Retry/rollback rate**: throughput báo cao nhưng nhiều work bị làm lại?
-- **Correctness**: mọi kết quả phải PASS; throughput cao nhưng duplicate/missing records không có giá trị.
+- **Disk/network IOPS**: multiple readers hitting the same storage.
+- **GC pauses and heap**: each reader holds its own buffers/state.
+- **Thread count and executor queue**: does `gridSize` have many partitions while active workers are few?
+- **JobRepository update latency**: is metadata persistence bottlenecking?
+- **Retry/rollback rate**: does reported throughput look high while substantial work is being redone?
+- **Correctness**: every run must PASS; high throughput with duplicate or missing records has no value.
 
-**Local partitioning scale theo tài nguyên của một JVM/host**, không phải tự động scale ngang qua nodes. Nếu CPU/heap/I/O của một máy là giới hạn, remote partitioning có thể cần thiết nhưng mang thêm chi phí messaging, failover và consistency.
+**Local partitioning scales within the resources of a single JVM/host**, rather than automatically scaling horizontally across nodes. If a single machine's CPU/heap/I/O is the limit, remote partitioning may be necessary, bringing added messaging, failover, and consistency costs.
 
-## 35. Các kịch bản test nên có trong một test suite
+## 35. Test scenarios to include in a test suite
 
-| Test | Đầu vào/điểm lỗi | Kết quả mong đợi |
+| Test | Input / fault point | Expected outcome |
 | --- | --- | --- |
-| T01. Coverage | 40.000 IDs, 4 partitions | Đủ ranges, không overlap/gap |
-| T02. Sparse IDs | 1,2,9,100,10.000 | Đọc đúng actual rows, không giả định IDs liên tiếp |
-| T03. Edge boundaries | IDs đúng start/end | `start` included, `end` excluded |
-| T04. Empty input | 0 records | Explicit no-op path, không metadata sai |
-| T05. Grid larger than domain | 1 record, grid=8 | Không tạo overlap/empty không kiểm soát |
-| T06. Isolation | Hai batches/tenants cùng IDs | Không cross-batch/cross-tenant output |
-| T07. Actual parallelism | 4 partitions, pool 4, barrier 2 | Ít nhất 2 worker start đồng thời |
-| T08. Thread safety | Shared processor/writer + readers scoped | Không race/mutable cursor lẫn partitions |
-| T09. Idempotent sink | Duplicate logical record | Không áp dụng side effect hai lần |
-| T10. Business reconciliation | SQL set/value checks | Không thiếu, trùng, thừa, sai tiền/tenant |
-| T11. One worker fails | Inject exception partition2 | Job/manager fail rõ; partial commits được ghi nhận |
-| T12. Restart | Disable fault, same JobInstance | Hoàn tất sau replay, không duplicate effect |
-| T13. JVM kill | Kill process sau chunks commit | Restart/recover theo metadata, output đúng |
-| T14. Pool exhaustion | Pool intentionally undersized | Timeout/alert rõ, không treo vĩnh viễn |
-| T15. Queue rejection | Nhiều partitions, queue nhỏ | Worker/job không báo COMPLETED giả |
-| T16. DB deadlock | Hai workers lock inverse order | Retry/fail theo policy, không lost update |
-| T17. Source mutation | Thay input snapshot trước restart | Detect mismatch, fail/reconcile |
-| T18. Skip budget | Nhiều partitions skip dưới local limit | Global policy chặn publish khi vượt |
-| T19. Skew | Một partition chứa 80–95% records | Đo tail latency và nhận diện bottleneck |
-| T20. Repeat stress | Lặp nhiều lần và thay pool/grid | Không race/data corruption, kết quả ổn định |
+| T01. Coverage | 40,000 IDs, 4 partitions | Complete ranges, no overlap/gaps |
+| T02. Sparse IDs | 1,2,9,100,10,000 | Reads actual rows accurately, no contiguous-ID assumption |
+| T03. Edge boundaries | IDs at start/end | `start` included, `end` excluded |
+| T04. Empty input | 0 records | Explicit no-op path, no corrupted metadata |
+| T05. Grid larger than domain | 1 record, grid=8 | No overlap or uncontrolled empty tasks |
+| T06. Isolation | Two batches/tenants with same IDs | No cross-batch/cross-tenant output |
+| T07. Actual parallelism | 4 partitions, pool 4, barrier 2 | At least 2 workers start concurrently |
+| T08. Thread safety | Shared processor/writer + scoped readers | No races or shared mutable cursor across partitions |
+| T09. Idempotent sink | Duplicate logical record | Side effect not applied twice |
+| T10. Business reconciliation | SQL set/value checks | No missing, duplicate, extra, or wrong amount/tenant |
+| T11. One worker fails | Inject exception in partition2 | Job/manager fails clearly; partial commits recorded |
+| T12. Restart | Disable fault, same JobInstance | Completes after replay, no duplicate effects |
+| T13. JVM kill | Kill process after chunk commits | Restart/recover per metadata, accurate output |
+| T14. Pool exhaustion | Pool intentionally undersized | Clear timeout/alert, no permanent hang |
+| T15. Queue rejection | Many partitions, small queue | Worker/job does not falsely report `COMPLETED` |
+| T16. DB deadlock | Two workers lock in inverse order | Retries/fails per policy, no lost update |
+| T17. Source mutation | Mutate input snapshot before restart | Detects mismatch, fails/reconciles |
+| T18. Skip budget | Multiple partitions skip under local limit | Global policy blocks publishing when exceeded |
+| T19. Skew | One partition holds 80–95% of records | Measure tail latency and identify bottleneck |
+| T20. Repeat stress | Multiple iterations varying pool/grid | No races/data corruption, stable results |
 
-**Không nhất thiết chạy tất cả trong mỗi unit-test commit**. Có thể phân tầng **fast deterministic tests → DB integration tests → destructive crash/chaos tests → performance benchmarks**; nhưng các tests quan trọng về tính đúng và restart phải được chạy thường xuyên ở môi trường sát production.
+**Not every test needs to run on every unit-test commit**. You can tier **fast deterministic tests → DB integration tests → destructive crash/chaos tests → performance benchmarks**; however, critical correctness and restart tests must run regularly in a production-like environment.
 
-## 36. Tổ chức test suite trong CI
+## 36. Organizing the test suite in CI
 
-Một đề xuất phân lớp:
+A suggested tiering:
 
-**Lớp A — Unit, vài giây**
+**Tier A — Unit, seconds**
 
 - Partitioner coverage/property tests, grid edge cases.
-- Processor thuần và validation logic.
-- Serialization của `ExecutionContext` chỉ chứa simple values.
-- Config fail-fast khi thiếu `batchKey`/range hoặc snapshot mismatch.
+- Pure processor and validation logic.
+- `ExecutionContext` serialization containing only simple values.
+- Fail-fast config checks when `batchKey`/range is missing or snapshot mismatches.
 
-**Lớp B — Integration DB với Spring Batch**
+**Tier B — DB Integration with Spring Batch**
 
-- `@SpringBatchTest`, `JobLauncherTestUtils`, `JobRepository` và PostgreSQL test container/schema.
-- 4 workers thật, bounded executor, `StepScope` reader, output writer.
-- Barriers/latches, StepExecutions, SQL reconciliation.
-- Fault injection ở một partition, restart cùng JobInstance.
-- Isolation, transactional/idempotent SQL và connection pool constraints.
+- `@SpringBatchTest`, `JobLauncherTestUtils`, `JobRepository`, and PostgreSQL test container/schema.
+- 4 real workers, bounded executor, `@StepScope` reader, output writer.
+- Barriers/latches, `StepExecution`s, SQL reconciliation.
+- Fault injection in one partition, restart of the same `JobInstance`.
+- Isolation, transactional/idempotent SQL, and connection pool constraints.
 
-**Lớp C — Process-level crash/chaos**
+**Tier C — Process-level crash/chaos**
 
-- Chạy child JVM, điều khiển commit hook rồi terminate process.
-- DB/JobRepository persistence survive process restart.
-- Xử lý stale metadata/partial commits theo recovery protocol.
-- Với nguồn file, kiểm source version/checksum và ổn định partition mapping.
+- Spawn a child JVM, trigger a commit hook, then terminate the process.
+- DB/`JobRepository` persistence survives process restart.
+- Handle stale metadata/partial commits per recovery protocol.
+- For file sources, verify source version/checksum and partition mapping stability.
 
-**Lớp D — Load/performance**
+**Tier D — Load/performance**
 
-- Dataset đủ lớn, pool/grid/chunk size matrix, skewed ranges.
-- So throughput, resource utilization, oldest partition age, rollback/retry rate.
-- Kiểm bảo đảm data correctness sau mỗi lần bench, không chỉ wall time.
+- Sufficiently large dataset, pool/grid/chunk size matrix, skewed ranges.
+- Compare throughput, resource utilization, oldest partition age, rollback/retry rate.
+- Verify data correctness after every benchmark, not just wall time.
 
-### Giữ môi trường test độc lập
+### Keeping test environments independent
 
-- Mỗi test có `batchKey`/schema hoặc fixture được dọn đúng phạm vi.
-- Không dùng chung `JobRepository` state cũ giữa các bài test mà không kiểm soát, vì identifying parameters có thể đụng JobInstance đã COMPLETED.
-- Không reset/truncate cả production-like database trong lúc các tests chạy song song.
-- Test concurrency dùng clock/timeouts hợp lý và cleanup executor/threads/DB connections.
-- Capture cấu hình `gridSize`, pool sizes, DB version, Java/Spring Batch versions cùng failed seed để điều tra.
+- Each test has its own `batchKey`/schema or properly scoped fixture cleanup.
+- Never share old `JobRepository` state across tests uncontrollably, as identifying parameters can collide with an already-`COMPLETED` `JobInstance`.
+- Never reset/truncate an entire production-like database while tests run in parallel.
+- Concurrency tests use reasonable clocks/timeouts and clean up executors/threads/DB connections.
+- Capture `gridSize`, pool sizes, DB version, Java/Spring Batch versions, and failed seeds for investigation.
 
-**Một test flaky không nên được chữa bằng cách tăng `Thread.sleep` vô thời hạn.** Tìm race điều kiện setup, dùng barrier khi cần; nếu chỉ là performance variation, tách SLA perf test khỏi deterministic correctness test.
+**A flaky test should never be fixed by indefinitely increasing `Thread.sleep`.** Find the setup race condition and use barriers where needed; if it is merely performance variance, separate SLA performance tests from deterministic correctness tests.
 
-## 37. Telemetry cần thu trong integration test
+## 37. Telemetry to collect in integration tests
 
-Thay vì in một log “thread started”, nên thu các tín hiệu đủ phân biệt lỗi scheduling, DB và business data:
+Instead of printing a single "thread started" log, collect signals that distinguish scheduling, DB, and business data failures:
 
-| Metric/signal | Ý nghĩa | Khi bất thường |
+| Metric/signal | Meaning | When abnormal |
 | --- | --- | --- |
-| `partitions_created` | Partitioner tạo mấy partitions? | Khác manifest/snapshot dự kiến |
-| `worker_step_executions` | JobRepository thấy những worker steps nào? | Thiếu/trùng partition identity |
-| `executor_active_threads` | Bao nhiêu threads thực chạy? | Thấp hơn concurrency mong muốn |
-| `executor_queue_size` | Tasks đang chờ? | Backlog tăng; grid quá lớn |
-| `partition_read_count` | Phân bố input theo partition | Skew/hole bất thường |
-| `partition_commit_count` | Số chunk commits | Có worker treo hoặc rollback nhiều |
-| `partition_rollback_count` | Chunks bị rollback | Retry loop, SQL contention |
-| `db_pool_active/pending` | Có chờ connection? | Hết pool hoặc cursor giữ connection |
-| `db_lock_wait_seconds` | Nút thắt lock DB | Hot keys, deadlock |
-| `job_repository_latency` | Metadata update có chậm? | Quá nhiều StepExecutions/commits |
-| `worker_failure_total` | Partition nào fail/loại lỗi? | Permanent source bug hoặc hạ tầng |
-| `input_output_mismatch_total` | Có thiếu/trùng/sai dữ liệu? | Không publish |
-| `job_restart_lag` | Thời gian khôi phục sau crash | Vượt SLA |
+| `partitions_created` | How many partitions did the Partitioner create? | Differs from expected manifest/snapshot |
+| `worker_step_executions` | Which worker steps does JobRepository see? | Missing/duplicate partition identities |
+| `executor_active_threads` | How many threads are actually running? | Lower than desired concurrency |
+| `executor_queue_size` | Queued tasks waiting? | Growing backlog; grid too large |
+| `partition_read_count` | Input distribution per partition | Abnormal skew/holes |
+| `partition_commit_count` | Number of chunk commits | Worker hung or excessive rollbacks |
+| `partition_rollback_count` | Rolled-back chunks | Retry loops, SQL contention |
+| `db_pool_active/pending` | Waiting for connections? | Pool exhausted or cursors holding connections |
+| `db_lock_wait_seconds` | DB lock bottleneck | Hot keys, deadlocks |
+| `job_repository_latency` | Is metadata persistence slow? | Too many `StepExecution`s/commits |
+| `worker_failure_total` | Which partition failed / error type? | Permanent source bug or infrastructure issue |
+| `input_output_mismatch_total` | Missing/duplicate/wrong data? | Do not publish |
+| `job_restart_lag` | Recovery time after crash | Exceeds SLA |
 
-**Không dùng `recordId`/transactionId của hàng triệu records làm metric labels** vì cardinality lớn; log/tracing có quyền truy cập có thể chứa IDs cần điều tra, metrics nên aggregate theo job, step, partition class, worker pool và failure code.
+**Do not use `recordId`/`transactionId` across millions of records as metric labels** due to high cardinality; authorized logs/tracing can carry IDs for investigation, while metrics should aggregate by job, step, partition class, worker pool, and failure code.
 
-### Nguyên tắc đo cạnh tranh
+### Principles for measuring contention
 
 ~~~text
-gridSize       = số partition yêu cầu/được trả từ Partitioner
-poolSize       = capacity thực của executor
-activeThreads  = số thread đang chạy ở thời điểm đo
-inFlightChunks = chunks chưa hoàn tất transaction
-DB connections = connections active/idle/pending ở pool
+gridSize       = number of partitions requested/returned by Partitioner
+poolSize       = actual executor capacity
+activeThreads  = threads executing at the moment of measurement
+inFlightChunks = chunks with incomplete transactions
+DB connections = active/idle/pending connections in the pool
 ~~~
 
-Các con số **không tương đương**. Một thread có thể bị DB blocked, một reader cursor có thể giữ connection lâu, còn một chunk chưa commit không thể đếm như thành công chỉ vì processor đã xong.
+These numbers are **not equivalent**. A thread may be blocked on the DB, a reader cursor may hold a connection for a long time, and an uncommitted chunk cannot be counted as successful simply because the processor returned.
 
-## 38. Logging và trace context nên giữ gì?
+## 38. What logging and trace context should be preserved?
 
-Khi nhiều worker threads log xen kẽ, cần định danh:
+When multiple worker threads interleave logs, identify:
 
 ~~~text
 jobInstanceId
@@ -1335,9 +1335,9 @@ chunkCommitOutcome
 retryAttempt / failureCode
 ~~~
 
-Không dùng chỉ `Thread.currentThread().getName()` làm business identity: executor threads được tái sử dụng, một thread có thể chạy nhiều partitions. **Partition name + StepExecution ID + JobExecution ID** phân biệt logical work và runtime attempt rõ hơn.
+Do not rely solely on `Thread.currentThread().getName()` as business identity: executor threads are reused, and one thread can run multiple partitions. **Partition name + `StepExecution` ID + `JobExecution` ID** distinguish logical work from runtime attempts much more clearly.
 
-Ví dụ một trace sự cố:
+Example of an incident trace:
 
 ~~~text
 09:12:01 managerStep partitioner produced partition2=[20000,30000)
@@ -1349,136 +1349,136 @@ Ví dụ một trace sự cố:
 09:12:19 workerStep:partition2 status=COMPLETED
 ~~~
 
-**Không log “COMMIT OK” từ `ItemWriter.write` khi transaction chưa thực sự commit**. Trong test có thể instrument transaction synchronization `afterCommit` theo đúng Spring transaction manager để phân biệt write method return và outcome commit.
+**Do not log "COMMIT OK" from `ItemWriter.write` before the transaction actually commits**. In tests, instrument transaction synchronization `afterCommit` on the Spring transaction manager to distinguish write-method return from commit outcome.
 
-## 39. Runbook khi test local partitioning fail
+## 39. Runbook when a local partitioning test fails
 
-Khi job `FAILED`, bị treo hoặc `COMPLETED` nhưng output thiếu:
+When a job is `FAILED`, hangs, or is `COMPLETED` with missing output:
 
-1. **Khoanh vùng:** JobInstance/Execution, identifying params, source snapshot, manager step, partition count/ranges.
-2. **Xác minh partitions:** có overlap/gap, range exclusive/inclusive sai, tên partition thay đổi qua restart hay không?
-3. **Xác minh worker metadata:** mỗi worker `StepExecution` status, `ExecutionContext`, read/write/filter/skip counts, failure exceptions.
-4. **Xem executor:** core/max pool, queue capacity, rejected submissions, actual active threads, lingering tasks.
-5. **Xem DB resources:** connections, cursor lifetimes, lock waits, deadlocks, transaction timeouts, JobRepository latency.
-6. **Kiểm tra input:** `batchKey`/tenant/sourceVersion còn bất biến hay staging đã bị sửa sau khi partitions được tạo?
-7. **Đối soát business data:** expected source key set vs output/filter/quarantine, giá trị và side effects.
-8. **Phân loại fail:** worker-level exception, DB transaction, manager aggregation, whole-JVM crash hay metadata state bị treo.
-9. **Chọn recovery hợp lệ:** retry/restart cùng JobInstance nếu status cho phép, giữ partition mapping và source; xử lý stale `STARTED/UNKNOWN` theo protocol.
-10. **Chặn replay nguy hiểm:** bảo đảm writer idempotent, không gọi external side effect hai lần; không reset toàn bộ output mù quáng.
-11. **Đo lại sau sửa:** chạy correctness/integration test trước, mới performance; giữ seed, thread dumps và SQL evidence.
-12. **Đóng sự cố:** ghi nguyên nhân, partition ảnh hưởng, commit boundary, thời gian recovery và những test mới được bổ sung.
+1. **Scope:** `JobInstance`/`JobExecution`, identifying params, source snapshot, manager step, partition count/ranges.
+2. **Verify partitions:** are there overlaps/gaps, wrong inclusive/exclusive bounds, or partition names changing across restarts?
+3. **Verify worker metadata:** each worker `StepExecution`'s status, `ExecutionContext`, read/write/filter/skip counts, and failure exceptions.
+4. **Inspect executor:** core/max pool, queue capacity, rejected submissions, actual active threads, lingering tasks.
+5. **Inspect DB resources:** connections, cursor lifetimes, lock waits, deadlocks, transaction timeouts, `JobRepository` latency.
+6. **Check input:** are `batchKey`/tenant/`sourceVersion` still immutable, or was staging modified after partitions were created?
+7. **Reconcile business data:** expected source key set vs. output/filter/quarantine, values, and side effects.
+8. **Classify failure:** worker-level exception, DB transaction, manager aggregation, whole-JVM crash, or stuck metadata state.
+9. **Choose valid recovery:** retry/restart the same `JobInstance` if status permits, keeping partition mapping and source intact; handle stale `STARTED`/`UNKNOWN` states per protocol.
+10. **Prevent dangerous replay:** ensure writers are idempotent and external side effects are not triggered twice; never blindly wipe all output.
+11. **Re-measure after fix:** run correctness/integration tests first, then performance; preserve seeds, thread dumps, and SQL evidence.
+12. **Close incident:** document root cause, affected partitions, commit boundaries, recovery time, and newly added tests.
 
-### Một lỗi điển hình: test chỉ có một thread
+### Typical bug: test only has one thread
 
 ~~~text
-Test expected: 4 workers đồng thời.
+Test expected: 4 concurrent workers.
 Actual:
-  partitioner trả 4 contexts.
-  TaskExecutor bị cấu hình SyncTaskExecutor (hoặc pool=1).
-  Worker steps chạy tuần tự.
-  Job vẫn COMPLETED, output hoàn toàn đúng.
+  partitioner returned 4 contexts.
+  TaskExecutor configured as SyncTaskExecutor (or pool=1).
+  Worker steps ran sequentially.
+  Job still COMPLETED, output completely accurate.
 
-Barriers ở beforeStep phát hiện không có worker thứ hai,
-trong khi test chỉ assert COMPLETED sẽ bỏ sót.
+Barriers in beforeStep catch the missing second worker,
+whereas tests asserting only COMPLETED miss it.
 ~~~
 
-### Một lỗi điển hình khác: overlap bị writer che giấu
+### Another typical bug: overlap masked by the writer
 
 ~~~text
 partition0=[0,101)
 partition1=[100,200)
-Record 100 được đọc ở cả hai partitions.
-ON CONFLICT DO NOTHING khiến output chỉ có 1 row ID=100.
-Job vẫn COMPLETED.
+Record 100 was read in both partitions.
+ON CONFLICT DO NOTHING left only 1 row for ID=100 in output.
+Job still COMPLETED.
 
-Unit test ranges + visit audit happy-path phát hiện record 100
-đã được processor gọi hai lần.
+Range unit tests + happy-path visit audit catch that record 100
+was passed to the processor twice.
 ~~~
 
-**Không sửa `BATCH_STEP_EXECUTION` bằng tay để chuyển thành COMPLETED và làm xanh dashboard.** Nếu job có outcome không rõ, cần reconciliation/recovery có căn cứ theo transaction boundaries thay vì che dấu data correctness bug.
+**Never manually edit `BATCH_STEP_EXECUTION` to `COMPLETED` just to turn dashboards green.** If a job has an unclear outcome, perform evidence-based reconciliation/recovery along transaction boundaries instead of hiding data correctness bugs.
 
-## 40. Anti-patterns trong bộ kiểm thử
+## 40. Anti-patterns in the test suite
 
-| Anti-pattern | Vì sao nguy hiểm | Thay bằng |
+| Anti-pattern | Why it is dangerous | Replace with |
 | --- | --- | --- |
-| Chỉ assert `BatchStatus.COMPLETED` | Không thấy missing/duplicate business effects | Full key/value reconciliation |
-| Chỉ assert `gridSize=4` | Có thể chạy tuần tự | Barrier + actual active thread evidence |
-| `Thread.sleep` để “ép race” | Không deterministic, flaky | `CountDownLatch`/barrier và explicit failpoint |
-| Dùng `ArrayList` chia sẻ trong test audit | Test harness tự có data race | Concurrent structures/atomic counters |
-| Reader singleton mutable | Cursor/state lẫn partitions | `@StepScope` hoặc factory riêng |
-| SQL dùng `BETWEEN start AND end` | End inclusive gây overlap | `>= start AND < endExclusive` |
-| Tên partitions sinh bằng UUID | Restart mapping thay đổi | Stable partition names/context |
-| Rerun với `run.id` mới rồi gọi là restart | JobInstance mới, không kiểm checkpoint | Same identifying params/job instance |
-| Dùng H2 làm bằng chứng mọi DB locking | Isolation/SQL khác production | PostgreSQL/Testcontainers hoặc DB thật tương ứng |
-| Giả định step counts là rows DB đã commit | Retry/skip/conflict khác nhau | Query business DB + metadata |
-| Dùng `ON CONFLICT DO NOTHING` và thôi | Che duplicate khác payload | Verify existing values/hash |
-| Kỳ vọng item processor gọi đúng một lần trong restart | Retry/rollback có thể gọi lại | Assert logical business effect |
-| Chia quá nhiều partitions cho ít dữ liệu | Metadata/queue overhead, empty tasks | Bounded partitioning, measured grid |
-| Đọc dữ liệu đang thay đổi | Restart sai source snapshot | Immutable input/manifest |
-| Dùng global `skipLimit` tưởng có sẵn | Per StepExecution không bằng whole job | Quality gate aggregate |
-| Crash test chỉ throw exception ở một worker | Không mô phỏng kill JVM | Process-level test riêng |
-| Đo throughput nhưng bỏ correctness | Scaling che lỗi dữ liệu | Mọi benchmark kèm reconciliation |
+| Asserting only `BatchStatus.COMPLETED` | Misses missing/duplicate business effects | Full key/value reconciliation |
+| Asserting only `gridSize=4` | May still run sequentially | Barrier + actual active thread evidence |
+| `Thread.sleep` to "force a race" | Non-deterministic, flaky | `CountDownLatch`/barrier and explicit failpoints |
+| Shared `ArrayList` in test audit | Test harness itself has a data race | Concurrent structures/atomic counters |
+| Mutable singleton reader | Cursor/state leaks across partitions | `@StepScope` or dedicated factory |
+| SQL using `BETWEEN start AND end` | Inclusive end causes overlap | `>= start AND < endExclusive` |
+| Partition names generated with UUID | Mapping changes across restarts | Stable partition names/contexts |
+| Rerunning with a new `run.id` and calling it restart | New `JobInstance`, does not test checkpoint | Same identifying params/job instance |
+| Using H2 as proof of all DB locking | Isolation/SQL differs from production | PostgreSQL/Testcontainers or matching real DB |
+| Assuming step counts equal committed DB rows | Retry/skip/conflict counts differ | Query business DB + metadata |
+| Using `ON CONFLICT DO NOTHING` and stopping there | Hides duplicates with different payloads | Verify existing values/hash |
+| Expecting processor called once during restart | Retry/rollback can re-invoke it | Assert logical business effect |
+| Creating too many partitions for small data | Metadata/queue overhead, empty tasks | Bounded partitioning, measured grid |
+| Reading mutating data | Restart hits wrong source snapshot | Immutable input/manifest |
+| Assuming global `skipLimit` exists out of the box | Per `StepExecution` does not equal whole job | Aggregate quality gate |
+| Crash test only throwing exception in one worker | Does not simulate killing the JVM | Dedicated process-level test |
+| Measuring throughput without correctness | Scaling hides data corruption | Every benchmark paired with reconciliation |
 
-## 41. Bài thực hành tổng hợp
+## 41. Capstone exercise
 
-**Yêu cầu:** triển khai một Spring Batch local partitioning job với `HalfOpenRangePartitioner`, `TaskExecutorPartitionHandler`, `@StepScope` JDBC reader và writer idempotent. Dữ liệu giả lập gồm 100.000 records của một `batchKey`, trong đó có sparse IDs, hai tenants và một nhóm records dùng chung tài khoản tổng hợp để tạo tranh chấp có kiểm soát.
+**Requirement:** implement a Spring Batch local partitioning job with `HalfOpenRangePartitioner`, `TaskExecutorPartitionHandler`, `@StepScope` JDBC reader, and an idempotent writer. Simulated data consists of 100,000 records for one `batchKey`, including sparse IDs, two tenants, and a group of records sharing an aggregate account to create controlled contention.
 
-**Phần A — Unit và correctness**
+**Part A — Unit and correctness**
 
-1. Chia `[0,100_000)` theo `gridSize=1,2,4,8` và assert union/không overlap.
-2. Test boundary `start/end`, empty domain, một record và sparse IDs.
-3. Thêm batch/tenant khác có cùng IDs để xác minh predicate và business output isolation.
-4. Tạo expected key/value set độc lập, không chỉ assert counts.
+1. Split `[0,100_000)` with `gridSize=1,2,4,8` and assert full union/no overlap.
+2. Test `start/end` boundaries, empty domain, single record, and sparse IDs.
+3. Add another batch/tenant with overlapping IDs to verify predicate and business output isolation.
+4. Build an independent expected key/value set rather than asserting counts alone.
 
-**Phần B — Concurrency và resources**
+**Part B — Concurrency and resources**
 
-5. Dùng pool 4, gridSize 4; gắn `ConcurrentWorkerStartProbe` và assert có ít nhất hai workers đồng thời.
-6. Chạy negative control pool 1 để thấy barrier test fail đúng mục đích.
-7. Đo số worker `StepExecution`, thread names, `ExecutionContext` và max active threads.
-8. Giảm pool DB có chủ đích, quan sát chờ connection/timeout và fail rõ.
-9. Tạo skew/hot key để đo lock contention và tail latency.
+5. Use pool 4, `gridSize` 4; attach `ConcurrentWorkerStartProbe` and assert at least two concurrent workers.
+6. Run a pool-1 negative control to confirm the barrier test fails as intended.
+7. Measure worker `StepExecution` count, thread names, `ExecutionContext`, and max active threads.
+8. Intentionally shrink the DB pool and observe connection waits/timeouts and clear failures.
+9. Introduce skew/hot keys to measure lock contention and tail latency.
 
-**Phần C — Fail/restart**
+**Part C — Fail/restart**
 
-10. Tiêm lỗi ở partition 2 sau khi các partitions khác đã commit vài chunks.
-11. Xác nhận JobExecution failed, partial business data còn và metadata đúng.
-12. Tắt lỗi và restart **cùng JobInstance**, giữ nguyên snapshot/partition names.
-13. Kiểm tra output cuối có đúng mỗi logical business key với giá trị chuẩn.
-14. Kill whole JVM sau một số chunks commit trong test process-level; khôi phục theo JobRepository status.
-15. Cố tình sửa source snapshot trước restart; test phải từ chối source mismatch.
+10. Inject a fault in partition 2 after other partitions have committed several chunks.
+11. Verify `JobExecution` failed, partial business data remains, and metadata is accurate.
+12. Disable the fault and restart the **same JobInstance**, preserving snapshot and partition names.
+13. Verify final output has every logical business key with accurate values.
+14. Kill the whole JVM after a few chunk commits in a process-level test; recover based on `JobRepository` status.
+15. Intentionally mutate the source snapshot before restart; the test must reject the source mismatch.
 
-**Phần D — Scaling**
+**Part D — Scaling**
 
-16. Lặp với grids 1/2/4/8, concurrency budgets tương ứng và chunk sizes 50/200/1.000.
-17. Báo throughput, wall time, DB pool wait, lock waits, GC, metadata latency và data correctness.
-18. Đề xuất grid/pool/chunk size dựa trên nút thắt thật thay vì lấy số CPU làm đáp án cố định.
+16. Repeat with grids 1/2/4/8, corresponding concurrency budgets, and chunk sizes 50/200/1,000.
+17. Report throughput, wall time, DB pool wait, lock waits, GC, metadata latency, and data correctness.
+18. Recommend grid/pool/chunk sizes based on measured bottlenecks rather than blindly picking CPU count.
 
-**Tiêu chí đạt:** phân vùng không overlap/gap, ít nhất hai worker thực sự chạy song song trong test có điều kiện, output đủ từng key/value, fault injection hiện đúng FAILED state, restart không nhân đôi business effect và đo performance kèm giải thích bottleneck.
+**Acceptance criteria:** partitions have no overlaps/gaps, at least two workers genuinely run in parallel in controlled tests, output covers every key/value, fault injection surfaces proper `FAILED` state, restart does not duplicate business effects, and performance measurements include bottleneck explanations.
 
-## 42. Checklist trước production
+## 42. Pre-production checklist
 
-- [ ] Đã phân biệt local partitioning với multi-threaded step, parallel flows và remote partitioning.
-- [ ] Partition names và `ExecutionContext` ổn định qua restart cùng JobInstance/snapshot.
-- [ ] Có unit/property tests cho range boundaries, empty/sparse input và tenant isolation.
-- [ ] Reader SQL khớp `[startInclusive,endExclusive)`, không dùng `BETWEEN` làm overlap.
-- [ ] `ItemReader/ItemStream` state tách per worker (`@StepScope` hoặc factory phù hợp).
-- [ ] Shared processor/writer/listeners được kiểm tra thread safety và resource lifecycle.
-- [ ] Test chứng minh **actual concurrency** bằng barrier/latch, không chỉ cấu hình grid/pool.
-- [ ] Mỗi worker `StepExecution` được kiểm status, context, counts và failure exceptions.
-- [ ] Có source snapshot bất biến và kiểm source version trước restart.
-- [ ] Writer idempotent theo business key, có phát hiện duplicate khác nội dung.
-- [ ] Có đối soát source/output theo tập khóa và giá trị; không chỉ COUNT(*).
-- [ ] Có failure injection tại một partition và test rollback/partial commits.
-- [ ] Có restart cùng JobInstance, giữ nguyên identifying params và partition mapping.
-- [ ] Có process-level crash test riêng vì local partitions cùng một JVM.
-- [ ] Có kế hoạch khi StepExecution/JobExecution còn STARTED/UNKNOWN sau kill.
-- [ ] Có retry/skip policy đúng phân loại lỗi, global quality gate nếu cần.
-- [ ] Đã đo DB pool, executor queue, connection wait, lock contention và metadata overhead.
-- [ ] Có test skew, stress lặp, pool exhaustion và queue rejection.
-- [ ] Không mặc định order commit/worker completion ổn định giữa các lần chạy.
-- [ ] Benchmark speedup/efficiency luôn kèm business correctness assertions.
-- [ ] Có logs/metrics mang partition/StepExecution identity nhưng tránh high-cardinality metric tags.
-- [ ] CI phân tầng deterministic unit, DB integration, destructive crash và performance.
-- [ ] Có runbook xử lý failed/unknown partition và không sửa metadata mù quáng.
+- [ ] Distinguished local partitioning from multi-threaded steps, parallel flows, and remote partitioning.
+- [ ] Partition names and `ExecutionContext` are stable across restarts of the same `JobInstance`/snapshot.
+- [ ] Unit/property tests cover range boundaries, empty/sparse input, and tenant isolation.
+- [ ] Reader SQL matches `[startInclusive,endExclusive)`, avoiding `BETWEEN` overlap.
+- [ ] `ItemReader/ItemStream` state is isolated per worker (`@StepScope` or appropriate factory).
+- [ ] Shared processors/writers/listeners are verified for thread safety and resource lifecycle.
+- [ ] Tests prove **actual concurrency** with barriers/latches, not just grid/pool configuration.
+- [ ] Each worker `StepExecution` is checked for status, context, counts, and failure exceptions.
+- [ ] Immutable source snapshot is used and source version is checked before restart.
+- [ ] Writer is idempotent by business key and detects payload-mismatched duplicates.
+- [ ] Source/output reconciliation checks key sets and values; not just `COUNT(*)`.
+- [ ] Fault injection in one partition tests rollback and partial commits.
+- [ ] Restart tests use the same `JobInstance`, preserving identifying params and partition mapping.
+- [ ] Separate process-level crash test exists because local partitions share one JVM.
+- [ ] Recovery plan exists for `StepExecution/JobExecution` stuck in `STARTED/UNKNOWN` after a kill.
+- [ ] Retry/skip policy classifies errors properly, with a global quality gate if needed.
+- [ ] Measured DB pool, executor queue, connection wait, lock contention, and metadata overhead.
+- [ ] Tested skew, repeated stress, pool exhaustion, and queue rejection.
+- [ ] Tests do not assume stable commit/worker completion order across runs.
+- [ ] Speedup/efficiency benchmarks are always paired with business correctness assertions.
+- [ ] Logs/metrics include partition/`StepExecution` identity while avoiding high-cardinality metric tags.
+- [ ] CI tiers deterministic unit, DB integration, destructive crash, and performance suites.
+- [ ] Runbook exists for handling failed/unknown partitions without blindly editing metadata.
 
-**Ghi nhớ:** test local partitioning không dừng ở `job.getStatus() == COMPLETED`. Một hệ thống Spring Batch mở rộng đúng cần **phân vùng xác định không trùng/không thiếu, worker execution thật sự đồng thời, reader state tách biệt, writer idempotent, JobRepository metadata nhất quán và recovery khi transaction lỗi**. Hãy phối hợp **unit/property test của Partitioner, integration test với DB thật và barrier, fault/restart test cùng JobInstance, whole-JVM crash test và load measurements** để chứng minh cả **độ đúng dữ liệu lẫn lợi ích mở rộng thực tế**.
+**Remember:** testing local partitioning does not stop at `job.getStatus() == COMPLETED`. A properly scaled Spring Batch system requires **deterministic partitioning with no overlaps/gaps, genuinely concurrent worker execution, isolated reader state, idempotent writers, consistent `JobRepository` metadata, and safe recovery on transaction failure**. Combine **Partitioner unit/property tests, real-DB integration tests with barriers, same-JobInstance fault/restart tests, whole-JVM crash tests, and load measurements** to prove both **data correctness and real scaling benefits**.

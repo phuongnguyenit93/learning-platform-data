@@ -1,12 +1,12 @@
-# Bind tham số bằng $name, @Param và tên tham số Java
+# Binding Parameters with $name, @Param, and Java Parameter Names
 
-Khi khai báo Cypher tùy chỉnh trong Spring Data Neo4j (SDN), truy vấn thường cần nhận dữ liệu từ method repository hoặc từ service. Thay vì ghép giá trị đầu vào trực tiếp vào chuỗi Cypher, hãy dùng tham số có tên theo cú pháp `$name`. Spring Data liên kết tham số đó với đối số Java thông qua `@Param` hoặc tên tham số Java được giữ lại khi biên dịch.
+When declaring custom Cypher in Spring Data Neo4j (SDN), queries often need to receive data from a repository method or a service. Instead of concatenating input values directly into the Cypher string, use named parameters with the `$name` syntax. Spring Data binds those parameters to Java arguments through `@Param` or Java parameter names preserved at compile time.
 
-Bind tham số giúp một câu truy vấn được tái sử dụng với nhiều giá trị, làm rõ ranh giới giữa cấu trúc truy vấn và dữ liệu đầu vào, đồng thời tránh lỗi cú pháp và nguy cơ Cypher injection do nối chuỗi không an toàn.
+Parameter binding allows a query to be reused with different values, maintains a clear boundary between query structure and input data, and prevents syntax errors and Cypher injection risks caused by unsafe string concatenation.
 
-## 1. Cú pháp tham số trong Cypher
+## 1. Parameter Syntax in Cypher
 
-Trong Cypher, tham số có tên được viết với dấu `$` đứng trước tên. Ví dụ, `$email`, `$minimumAge` và `$status` là các tham số:
+In Cypher, named parameters are written with a `$` prefix before the name. For example, `$email`, `$minimumAge`, and `$status` are parameters:
 
 ```cypher
 MATCH (p:Person)
@@ -16,13 +16,13 @@ WHERE p.email = $email
 RETURN p;
 ```
 
-Các giá trị được truyền khi thực thi truy vấn. Cypher phân tích cấu trúc truy vấn riêng với giá trị tham số, vì vậy cùng một câu lệnh có thể chạy với nhiều email, độ tuổi hoặc trạng thái khác nhau.
+Values are passed when executing the query. Cypher parses the query structure separately from parameter values, so the same statement can run with many different emails, ages, or statuses.
 
-Tên tham số trong Cypher phải tương ứng với tên được bind từ Java. Ví dụ, truy vấn có `$email` thì phía repository phải cung cấp tham số tên `email`.
+Parameter names in Cypher must correspond to the names bound from Java. For instance, if the query contains `$email`, the repository side must supply a parameter named `email`.
 
-## 2. Dùng `@Param` để liên kết tên Java với `$name`
+## 2. Using `@Param` to Link Java Names with `$name`
 
-Với repository method có `@Query`, cách rõ ràng và ổn định là gắn `@Param("...")` cho từng tham số. Annotation `@Param` được import từ `org.springframework.data.repository.query.Param`.
+For repository methods with `@Query`, the clearest and most reliable approach is annotating each parameter with `@Param("...")`. The `@Param` annotation is imported from `org.springframework.data.repository.query.Param`.
 
 ```java
 import java.util.Optional;
@@ -41,24 +41,24 @@ public interface PersonRepository extends Neo4jRepository<Person, String> {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `$email` là placeholder trong câu Cypher.
-- `@Param("email")` khai báo tên tham số mà Spring Data dùng để bind.
-- `email` sau `String` là tên biến Java trong method.
+- `$email` is the placeholder in the Cypher statement.
+- `@Param("email")` declares the parameter name Spring Data uses for binding.
+- `email` after `String` is the Java variable name in the method.
 
-Tên trong `@Param` phải khớp với placeholder `$email`. Tên biến Java có thể khác nếu annotation chỉ rõ tên bind:
+The name inside `@Param` must match the `$email` placeholder. The Java variable name can differ if the annotation specifies the binding name explicitly:
 
 ```java
 @Query("MATCH (p:Person {email: $email}) RETURN p")
 Optional<Person> findPerson(@Param("email") String address);
 ```
 
-Ở đây biến Java tên `address`, nhưng Spring Data bind giá trị của nó vào tham số Cypher tên `email`. Đây là cách hữu ích khi tên tham số trong API Java khác tên được dùng trong câu truy vấn.
+Here the Java variable is named `address`, yet Spring Data binds its value to the Cypher parameter named `email`. This is useful when the parameter name in the Java API differs from the name used in the query.
 
-## 3. Dùng tên tham số Java mà không cần `@Param`
+## 3. Using Java Parameter Names Without `@Param`
 
-Spring Data có thể suy ra tên tham số từ chữ ký method nếu mã Java được biên dịch với tùy chọn `-parameters`. Khi đó, method sau có thể bind `email` vào `$email` mà không cần annotation:
+Spring Data can infer parameter names from the method signature if the Java code is compiled with the `-parameters` option. In that case, the following method can bind `email` to `$email` without an annotation:
 
 ```java
 @Query("""
@@ -68,7 +68,7 @@ Spring Data có thể suy ra tên tham số từ chữ ký method nếu mã Java
 Optional<Person> findByEmail(String email);
 ```
 
-Để giữ tên tham số trong bytecode, có thể bật `-parameters` trong Gradle với Groovy DSL:
+To preserve parameter names in bytecode, you can enable `-parameters` in Gradle using the Groovy DSL:
 
 ```groovy
 tasks.withType(JavaCompile).configureEach {
@@ -76,13 +76,13 @@ tasks.withType(JavaCompile).configureEach {
 }
 ```
 
-Nếu không bật tùy chọn này, tên tham số có thể không còn khả dụng ở runtime để Spring Data suy ra. Khi đó, việc bind theo tên có thể thất bại lúc khởi tạo hoặc thực thi truy vấn. Với code cần hoạt động ổn định giữa các cấu hình build, khai báo `@Param` tường minh là lựa chọn dễ kiểm tra hơn.
+If this option is not enabled, parameter names may not be available at runtime for Spring Data to infer. Name-based binding can then fail during query initialization or execution. For code that needs to behave consistently across build configurations, declaring `@Param` explicitly is easier to verify.
 
-Không nên dựa vào tên biến cục bộ hoặc tên tham số hiển thị trong IDE; điều quan trọng là tên tham số mà Spring Data thực sự có thể đọc từ bytecode hoặc annotation.
+Do not rely on local variable names or parameter names displayed in the IDE; what matters is the parameter name Spring Data can actually read from bytecode or annotations.
 
-## 4. Bind nhiều tham số trong cùng một truy vấn
+## 4. Binding Multiple Parameters in One Query
 
-Một method có thể nhận nhiều đối số. Mỗi placeholder có tên riêng và được liên kết bằng `@Param` tương ứng:
+A method can accept multiple arguments. Each placeholder has its own name and is linked via a corresponding `@Param`:
 
 ```java
 import java.util.List;
@@ -107,21 +107,21 @@ public interface ProductRepository extends Neo4jRepository<Product, String> {
 }
 ```
 
-Ánh xạ tham số trong ví dụ:
+Parameter mapping in the example:
 
-| Placeholder Cypher | Tham số Java | Giá trị mẫu |
+| Cypher Placeholder | Java Parameter | Sample Value |
 |---|---|---|
 | `$categoryCode` | `categoryCode` | `HARDWARE` |
 | `$maxPriceMinor` | `maxPriceMinor` | `2500000` |
 | `$status` | `status` | `ACTIVE` |
 
-Các điều kiện có thể dùng lại cùng một tham số nhiều lần. Không cần tạo thêm đối số Java nếu cùng một giá trị được sử dụng ở nhiều vị trí trong truy vấn.
+Conditions can reuse the same parameter multiple times. There is no need to create extra Java arguments if the same value is used in multiple places within the query.
 
-## 5. Bind danh sách và map
+## 5. Binding Lists and Maps
 
-Tham số Cypher không chỉ nhận giá trị scalar. Có thể truyền collection để dùng với `IN`, hoặc truyền map để thao tác với nhiều property.
+Cypher parameters do not only accept scalar values. You can pass collections to use with `IN`, or pass maps to work with multiple properties.
 
-### Truyền danh sách
+### Passing a List
 
 ```java
 import java.util.List;
@@ -141,11 +141,11 @@ public interface ProductRepository extends Neo4jRepository<Product, String> {
 }
 ```
 
-`$skus` nhận một danh sách giá trị. Cypher kiểm tra `p.sku` có thuộc danh sách hay không. Nếu danh sách rỗng, truy vấn không tìm được sản phẩm nào; hãy xác định trước cách API muốn xử lý trường hợp đầu vào rỗng.
+`$skus` receives a list of values. Cypher checks whether `p.sku` is in the list. If the list is empty, the query finds no products; decide beforehand how the API should handle empty input.
 
-### Truyền map
+### Passing a Map
 
-Cypher có thể nhận map để cập nhật tập property:
+Cypher can receive a map to update a set of properties:
 
 ```cypher
 MATCH (p:Product {sku: $sku})
@@ -153,17 +153,17 @@ SET p += $changes
 RETURN p;
 ```
 
-Ở đây `$changes` là map các cặp key-value. `SET p += $changes` thêm hoặc cập nhật những property được truyền; các property khác của node được giữ lại. Nếu map chứa key có giá trị `null`, Cypher có thể loại bỏ property tương ứng. Vì vậy, hãy xác thực nội dung map và chỉ cho phép những key nghiệp vụ được cập nhật. Không chuyển nguyên một map tùy ý từ request bên ngoài vào node mà không kiểm soát.
+Here `$changes` is a map of key-value pairs. `SET p += $changes` adds or updates the provided properties; other properties on the node are preserved. If the map contains keys with `null` values, Cypher may remove the corresponding properties. Therefore, validate map contents and only allow business-permitted keys to be updated. Do not pass an arbitrary map directly from an external request onto a node without validation.
 
-## 6. Tham số hóa giúp tránh Cypher injection
+## 6. Parameterization Prevents Cypher Injection
 
-Không ghép trực tiếp dữ liệu người dùng vào chuỗi Cypher. Ví dụ sau không an toàn:
+Do not concatenate user input directly into Cypher strings. The following example is unsafe:
 
 ```java
 String query = "MATCH (p:Person) WHERE p.email = '" + email + "' RETURN p";
 ```
 
-Nếu `email` chứa dấu nháy hoặc đoạn cú pháp Cypher, chuỗi truy vấn có thể bị thay đổi ngoài ý định. Cách đúng là giữ nguyên cấu trúc truy vấn và bind giá trị:
+If `email` contains quotes or Cypher syntax fragments, the query string can be altered unintentionally. The right way is to keep the query structure fixed and bind the value:
 
 ```java
 import java.util.Optional;
@@ -182,28 +182,28 @@ public interface PersonRepository extends Neo4jRepository<Person, String> {
 }
 ```
 
-Driver gửi giá trị tham số riêng với câu lệnh Cypher. Giá trị đầu vào vì vậy không thể biến thành một phần cú pháp của truy vấn.
+The driver sends parameter values separately from the Cypher statement. Input values therefore cannot become part of the query syntax.
 
-Tham số hóa cũng giúp Neo4j tái sử dụng kế hoạch truy vấn khi cấu trúc truy vấn giữ nguyên và chỉ thay đổi giá trị. Hiệu quả thực tế còn phụ thuộc query plan cache, schema, index và phiên bản máy chủ.
+Parameterization also helps Neo4j reuse query plans when the query structure remains unchanged and only values vary. Actual effectiveness also depends on the query plan cache, schema, indexes, and server version.
 
-## 7. Tham số dùng cho giá trị, không thay thế tùy ý cấu trúc Cypher
+## 7. Parameters Are for Values, Not Arbitrary Cypher Structure
 
-Placeholder `$name` được dùng cho dữ liệu như chuỗi, số, boolean, ngày giờ, point, list hoặc map. Nó không phải cách thay thế tùy ý cho tên label, relationship type, property key hoặc từ khóa Cypher.
+The `$name` placeholder is meant for data such as strings, numbers, booleans, dates/times, points, lists, or maps. It is not an arbitrary replacement for label names, relationship types, property keys, or Cypher keywords.
 
-Ví dụ, không thể coi truy vấn sau là cách bind động label:
+For example, you cannot treat the following query as a way to bind a label dynamically:
 
 ```cypher
 MATCH (n:$label)
 RETURN n;
 ```
 
-Nếu cần lựa chọn giữa các label hoặc relationship type, hãy thiết kế các nhánh truy vấn cố định, hoặc dùng cú pháp dynamic token được phiên bản Neo4j của dự án hỗ trợ. Nếu phải xây dựng một phần cấu trúc truy vấn động trong ứng dụng, chỉ chọn từ danh sách identifier được whitelist trong code; không đưa nguyên văn identifier do người dùng gửi vào chuỗi truy vấn.
+If you need to choose between different labels or relationship types, design fixed query branches, or use dynamic token syntax supported by the project's Neo4j version. If you must construct part of the query structure dynamically in the application, only choose from a code-level allowlist of identifiers; never insert raw user-supplied identifiers into the query string.
 
-Tương tự, `$propertyName` không tự thay thế tên property ở mọi vị trí cú pháp. Hãy kiểm tra khả năng dynamic property access của phiên bản Neo4j đang dùng nếu nghiệp vụ thực sự cần truy cập property động.
+Similarly, `$propertyName` does not automatically replace a property name in every syntactic position. Check the dynamic property access capabilities of the Neo4j version in use if the business logic genuinely requires dynamic property access.
 
-## 8. Bind tham số với `Neo4jClient`
+## 8. Binding Parameters with `Neo4jClient`
 
-Ngoài repository `@Query`, SDN cung cấp `Neo4jClient` để thực hiện Cypher linh hoạt hơn. Có thể dùng `.bind(value).to("name")` để bind giá trị vào placeholder `$name`:
+In addition to repository `@Query`, SDN provides `Neo4jClient` for more flexible Cypher execution. You can use `.bind(value).to("name")` to bind a value to the `$name` placeholder:
 
 ```java
 import java.util.Optional;
@@ -233,39 +233,39 @@ public class PersonLookup {
 }
 ```
 
-`.bind(email).to("email")` liên kết giá trị Java với placeholder `$email`. Tên trong `to(...)` không có dấu `$`; dấu `$` chỉ xuất hiện trong câu Cypher. `mappedBy(...)` chuyển cột `total` trong record thành kiểu Java `Long`.
+`.bind(email).to("email")` links the Java value to the `$email` placeholder. The name in `to(...)` does not include `$`; the `$` sign appears only in the Cypher statement. `mappedBy(...)` converts the `total` column in the record into a Java `Long`.
 
-Khi bind nhiều giá trị, gọi `.bind(value).to("parameterName")` cho từng tham số. Cách này giữ nguyên nguyên tắc: dữ liệu được truyền riêng, câu lệnh Cypher không cần ghép chuỗi.
+When binding multiple values, call `.bind(value).to("parameterName")` for each parameter. This preserves the same principle: data is transmitted separately, and the Cypher statement needs no string concatenation.
 
-## 9. Quy tắc đặt tên và kiểm tra lỗi bind
+## 9. Naming Conventions and Checking Binding Errors
 
-Để code dễ đọc và ít lỗi, hãy thống nhất quy tắc đặt tên:
+To keep code readable and less error-prone, follow consistent naming conventions:
 
-1. Dùng tên thể hiện ý nghĩa, ví dụ `$customerId`, `$fromDate`, `$maxPriceMinor`.
-2. Với repository method, đặt `@Param` trùng chính xác với placeholder trong Cypher.
-3. Khai báo `@Param` cho tất cả tham số của custom query nếu muốn tránh phụ thuộc vào compiler option.
-4. Không dùng một tên cho hai giá trị khác ý nghĩa trong cùng truy vấn.
-5. Kiểm tra kiểu Java tương thích với kiểu dữ liệu mà Cypher mong đợi.
-6. Xử lý rõ `null`, collection rỗng và trường hợp không có kết quả theo quy tắc nghiệp vụ.
+1. Use meaningful names, such as `$customerId`, `$fromDate`, `$maxPriceMinor`.
+2. For repository methods, make `@Param` match the placeholder in Cypher exactly.
+3. Declare `@Param` for all custom query parameters if you want to avoid relying on compiler options.
+4. Do not reuse the same name for two values with different meanings in the same query.
+5. Check that Java types are compatible with the data types Cypher expects.
+6. Handle `null`, empty collections, and empty results explicitly according to business rules.
 
-Ví dụ lỗi tên tham số:
+Example of a parameter naming mistake:
 
 ```java
 @Query("MATCH (p:Person {email: $email}) RETURN p")
 Optional<Person> findByEmail(@Param("mail") String email);
 ```
 
-Placeholder là `$email`, nhưng annotation khai báo tên bind là `mail`. Spring Data không thể tự suy ra rằng hai tên này có cùng ý nghĩa. Sửa thành:
+The placeholder is `$email`, but the annotation declares the binding name `mail`. Spring Data cannot infer that these two names mean the same thing. Fix it to:
 
 ```java
 Optional<Person> findByEmail(@Param("email") String email);
 ```
 
-Khi gặp lỗi parameter không được bind, hãy kiểm tra ba vị trí: tên placeholder `$...` trong Cypher, giá trị `@Param("...")` và tên Java nếu đang dựa vào parameter name discovery. Với `Neo4jClient`, kiểm tra tên trong `.to("...")` có khớp placeholder hay không.
+When encountering an unbound parameter error, check three places: the `$...` placeholder name in Cypher, the `@Param("...")` value, and the Java parameter name if relying on parameter name discovery. With `Neo4jClient`, check whether the name in `.to("...")` matches the placeholder.
 
-## 10. Bài tập thực hành
+## 10. Practice Exercise
 
-Tạo repository tìm sản phẩm theo danh mục, trạng thái và giới hạn giá:
+Create a repository to search for products by category, status, and price limit:
 
 ```java
 import java.util.List;
@@ -290,18 +290,18 @@ public interface ProductRepository extends Neo4jRepository<Product, String> {
 }
 ```
 
-Thực hiện các yêu cầu:
+Complete these tasks:
 
-1. Gọi method với `categoryCode = "HARDWARE"`, `status = "ACTIVE"` và một giới hạn giá cụ thể.
-2. Đổi tên biến Java `categoryCode` thành `category` nhưng giữ `@Param("categoryCode")`; xác nhận truy vấn vẫn bind theo tên annotation.
-3. Bỏ `@Param` và bật `-parameters`; kiểm tra Spring Data đọc đúng tên tham số Java.
-4. Tắt `-parameters` trong môi trường thử nghiệm và quan sát khác biệt khi không khai báo `@Param`.
-5. Viết method nhận `List<String> skus` và dùng `p.sku IN $skus`.
-6. Thử đầu vào có dấu nháy để xác nhận tham số hóa giữ nguyên giá trị dữ liệu, không làm thay đổi cú pháp Cypher.
-7. Dùng `Neo4jClient` với `.bind(value).to("name")` để chạy truy vấn đếm kết quả theo email.
+1. Call the method with `categoryCode = "HARDWARE"`, `status = "ACTIVE"`, and a specific price limit.
+2. Rename the Java variable `categoryCode` to `category` while keeping `@Param("categoryCode")`; verify the query still binds by the annotation name.
+3. Remove `@Param` and enable `-parameters`; verify Spring Data reads the Java parameter names properly.
+4. Disable `-parameters` in a test environment and observe the difference when `@Param` is not declared.
+5. Write a method accepting `List<String> skus` and using `p.sku IN $skus`.
+6. Test an input containing quotes to verify parameterization preserves the data value without altering Cypher syntax.
+7. Use `Neo4jClient` with `.bind(value).to("name")` to run a query counting results by email.
 
-Sau bài tập, hãy giải thích được cách `$name` liên kết với `@Param`, khi nào có thể dựa vào tên tham số Java, vì sao `-parameters` quan trọng và vì sao không nên nối chuỗi đầu vào vào Cypher.
+After the exercise, be able to explain how `$name` binds to `@Param`, when you can rely on Java parameter names, why `-parameters` matters, and why input strings should never be concatenated into Cypher.
 
-## Kết luận
+## Conclusion
 
-Trong custom Cypher của Spring Data Neo4j, `$name` là placeholder cho giá trị dữ liệu. `@Param("name")` liên kết rõ ràng đối số Java với placeholder; nếu không dùng annotation, Spring Data cần tên tham số Java được giữ lại trong bytecode, thường bằng tùy chọn biên dịch `-parameters`. Với `Neo4jClient`, dùng `.bind(value).to("name")`. Hãy tham số hóa mọi giá trị đầu vào, giữ tên bind nhất quán và chỉ xây dựng cấu trúc truy vấn động từ identifier được kiểm soát. Cách làm này giúp truy vấn an toàn, dễ đọc và dễ bảo trì.
+In Spring Data Neo4j custom Cypher, `$name` is the placeholder for data values. `@Param("name")` explicitly links a Java argument to the placeholder; without the annotation, Spring Data needs Java parameter names preserved in bytecode, typically via the `-parameters` compiler option. With `Neo4jClient`, use `.bind(value).to("name")`. Parameterize all input values, keep binding names consistent, and only construct dynamic query structure from controlled identifiers. This approach keeps queries safe, readable, and maintainable.

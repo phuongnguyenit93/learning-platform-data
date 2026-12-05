@@ -1,14 +1,14 @@
-# Ước lượng kích thước, tốc độ tăng và số hàng của partition
+# Estimating Partition Size, Growth Rate, and Row Count
 
-Khi thiết kế bảng cho **Apache Cassandra** và truy cập qua **Spring Data Cassandra**, câu hỏi quan trọng không chỉ là “truy vấn này cần những cột nào?” mà còn là **“mỗi partition sẽ chứa bao nhiêu hàng, lớn đến đâu và tăng nhanh thế nào?”**. Một partition quá lớn có thể khiến việc đọc, compaction, streaming, repair và xử lý tombstone tốn nhiều tài nguyên; một partition nhận phần lớn lưu lượng có thể trở thành **hot partition** ngay cả khi dung lượng chưa lớn.
+When designing tables for **Apache Cassandra** and accessing them via **Spring Data Cassandra**, the crucial question is not only "which columns does this query need?" but also **"how many rows will each partition hold, how large will it grow, and how fast will it grow?"**. An oversized partition can make reads, compaction, streaming, repair, and tombstone handling resource-intensive; a partition receiving the majority of traffic can become a **hot partition** even when its total storage size is still modest.
 
-Bài này thuộc phần **Thiết kế theo truy vấn** của Spring Data Cassandra. Ta sẽ đi từ nhu cầu truy vấn đến cách tính kích thước partition, dự báo theo thời gian, chọn bucket/shard, rồi đối chiếu bằng dữ liệu vận hành. Các nguyên tắc cũng áp dụng khi viết CQL, ánh xạ entity, dùng repository hoặc `CassandraTemplate`, phân trang và lựa chọn consistency level.
+This lesson belongs to the **Query-Driven Design** section of Spring Data Cassandra. We will go from query requirements to calculating partition size, forecasting over time, choosing buckets/shards, and validating against operational metrics. These principles also apply when writing CQL, mapping entities, using repositories or `CassandraTemplate`, paginating, and selecting consistency levels.
 
-## 1. Partition cần được ước lượng trước khi tạo bảng
+## 1. Partitions must be estimated before creating tables
 
-Trong Cassandra, các hàng có **cùng giá trị partition key** nằm trong một partition logic. Partition key xác định token dùng để phân phối dữ liệu đến các replica. **Clustering columns** phân biệt và sắp xếp hàng bên trong partition; chúng không tạo thêm partition.
+In Cassandra, rows with the **same partition key value** reside in one logical partition. The partition key determines the token used to distribute data across replicas. **Clustering columns** distinguish and order rows inside the partition; they do not create additional partitions.
 
-Giả sử ứng dụng cần hiển thị **100 sự kiện mới nhất của một tenant trong một ngày**, từ mới đến cũ. Thiết kế ban đầu:
+Suppose an application needs to display **the 100 most recent events for a tenant in a day**, newest to oldest. Initial design:
 
 ```sql
 CREATE TABLE telemetry_ks.events_by_tenant_day (
@@ -22,25 +22,25 @@ CREATE TABLE telemetry_ks.events_by_tenant_day (
 ) WITH CLUSTERING ORDER BY (occurred_at DESC, event_id DESC);
 ```
 
-**Partition key** là `(tenant_id, event_day)`. Với một tenant và một ngày cụ thể, mọi sự kiện có cùng hai giá trị này thuộc **một partition**, kể cả khi `occurred_at` và `event_id` khác nhau.
+The **partition key** is `(tenant_id, event_day)`. For a specific tenant and day, all events sharing those two values belong to **one partition**, even though `occurred_at` and `event_id` differ.
 
 ```text
 tenant_id = A, event_day = 2026-11-25
-└── một partition
+└── one partition
     ├── 10:03:22 | event_03
     ├── 09:18:01 | event_02
     └── 08:41:05 | event_01
 
 tenant_id = A, event_day = 2026-11-26
-└── một partition khác
+└── another partition
 
 tenant_id = B, event_day = 2026-11-25
-└── một partition khác
+└── another partition
 ```
 
-Các ký hiệu A, B, `event_01` chỉ để minh họa; cột `uuid` khi thực thi CQL cần giá trị UUID hợp lệ.
+Labels A, B, `event_01` are illustrative only; `uuid` columns require valid UUID values when executing CQL.
 
-Truy vấn phù hợp với thiết kế:
+Query matching this design:
 
 ```sql
 SELECT occurred_at, event_id, event_type, payload_ref
@@ -49,35 +49,35 @@ WHERE tenant_id = ? AND event_day = ?
 LIMIT 100;
 ```
 
-Truy vấn theo một partition và thứ tự clustering đã định thường dễ kiểm soát hơn quét nhiều partition. Nhưng cần xác nhận rằng **partition của tenant có nhiều sự kiện nhất trong ngày** vẫn có quy mô và mức tải chấp nhận được. Không thể lấy mức trung bình toàn hệ thống để thay cho trường hợp lớn nhất.
+Querying a single partition along the defined clustering order is generally easier to control than scanning multiple partitions. However, you must confirm that **the partition of the highest-volume tenant on a given day** still has an acceptable scale and load. You cannot substitute a system-wide average for the largest case.
 
-## 2. Ba đại lượng bắt buộc phải tách biệt
+## 2. Three quantities that must be separated
 
-| Đại lượng | Câu hỏi cần trả lời | Đơn vị thường dùng |
+| Quantity | Question to answer | Common unit |
 | --- | --- | --- |
-| **Số hàng/partition** (`N_p`) | Một tổ hợp partition key có tối đa bao nhiêu hàng còn tồn tại? | rows/partition |
-| **Kích thước/partition** (`S_p`) | Partition đó chiếm bao nhiêu dữ liệu thực tế trên mỗi replica? | byte, MiB, GiB/partition |
-| **Tốc độ ghi/partition** (`W_p`) | Trong giờ hoặc giây cao điểm, partition nhận bao nhiêu lần ghi? | writes/s/partition |
+| **Rows/partition** (`N_p`) | How many live rows at most exist for one partition key combination? | rows/partition |
+| **Size/partition** (`S_p`) | How much actual data does that partition occupy per replica? | bytes, MiB, GiB/partition |
+| **Write rate/partition** (`W_p`) | During peak hours or seconds, how many writes hit the partition? | writes/s/partition |
 
-Ba đại lượng không thay thế cho nhau:
+These three quantities do not substitute for one another:
 
-- Một partition có **nhiều hàng nhỏ** vẫn làm tăng số mục cần xử lý và chi phí scan.
-- Một partition có **ít hàng nhưng payload rất lớn** vẫn có thể nặng.
-- Một partition dung lượng chỉ vài MiB nhưng bị ghi/đọc hàng nghìn lần mỗi giây vẫn có thể nóng.
+- A partition with **many tiny rows** still increases the number of entries to process and scan cost.
+- A partition with **few rows but very large payloads** can still be heavy.
+- A partition of only a few MiB receiving thousands of writes/reads per second can still run hot.
 
-Vì vậy cần xét **giá trị trung bình, đỉnh, độ lệch giữa các tenant và xu hướng tăng trưởng**. Với bảng không giới hạn theo thời gian (chỉ dùng `tenant_id` làm partition key), một tenant hoạt động lâu dài sẽ tiếp tục tích lũy hàng trong cùng partition nếu không có cơ chế hết hạn hoặc xóa dữ liệu.
+Therefore, consider **averages, peaks, inter-tenant skew, and growth trends**. With a table unbounded by time (using only `tenant_id` as the partition key), a long-lived active tenant will keep accumulating rows in the same partition unless data expires or is deleted.
 
-## 3. Công thức ước lượng ban đầu
+## 3. Initial estimation formulas
 
-Định nghĩa:
+Definitions:
 
-- `r`: số **hàng mới khác primary key** được tạo trong một giây, tính cho **một tenant** (không phải toàn cluster).
-- `T`: thời lượng mỗi time bucket tính bằng giây, ví dụ một ngày là 86.400 giây.
-- `k`: số shard trong một time bucket, mặc định `1`.
-- `b`: số byte trung bình trên một hàng, được **ước lượng hoặc đo** theo mô hình dữ liệu thực tế.
-- `h`: chi phí bổ sung cho partition và cấu trúc lưu trữ, thay đổi theo dữ liệu/phiên bản/cấu hình.
+- `r`: number of **new rows with distinct primary keys** created per second, for **one tenant** (not cluster-wide).
+- `T`: duration of each time bucket in seconds, e.g., 86,400 seconds for one day.
+- `k`: number of shards within a time bucket, default `1`.
+- `b`: average bytes per row, **estimated or measured** under the actual data model.
+- `h`: additional partition and storage structure overhead, varying by data/version/configuration.
 
-Khi tải tương đối đều giữa các shard:
+When load is relatively uniform across shards:
 
 \[
 N_{p} \approx \frac{r\times T}{k}
@@ -87,111 +87,111 @@ N_{p} \approx \frac{r\times T}{k}
 S_{p} \approx N_{p}\times b+h
 \]
 
-Nếu dự báo theo ngày với `V_d` hàng mới của một tenant/ngày và partition theo ngày:
+When forecasting daily with `V_d` new rows per tenant/day and daily partitioning:
 
 \[
 N_{p,\mathrm{day}} \approx \frac{V_d}{k}
 \]
 
-Đây là **công thức lập kế hoạch**, không phải định luật cho mọi workload. Cần điều chỉnh khi có cập nhật lại cùng primary key, xóa, TTL, dữ liệu có độ lớn thay đổi, phân phối shard lệch hoặc thời điểm ghi đột biến. Đặc biệt, `COUNT(*)` trên một partition lớn không nên được dùng liên tục để đo số hàng trong production: truy vấn đếm vẫn phải duyệt dữ liệu và có thể tốn tài nguyên.
+These are **planning formulas**, not universal laws for every workload. Adjust them for updates to the same primary key, deletes, TTLs, variable-sized payloads, skewed shard distribution, or bursty writes. In particular, `COUNT(*)` on a large partition should not be run continuously to measure row counts in production: a count query still scans the data and can consume significant resources.
 
-### Kích thước hàng là gì?
+### What is row size?
 
-Không nên lấy `length(payload)` rồi coi là kích thước đầy đủ của hàng trên đĩa. Kích thước thực tế còn phụ thuộc vào:
+Do not take `length(payload)` and treat it as the full on-disk row size. Actual size also depends on:
 
-- Byte của partition/clustering key, giá trị các cột, metadata của cell và timestamp.
-- Số lượng cột đã ghi, giá trị `null`, collection, kiểu dữ liệu, encoding của chuỗi.
-- Cách SSTable tổ chức dữ liệu, compression, index và metadata.
-- Update/delete/TTL tạo tombstone, số SSTable cùng tồn tại và compaction.
+- Bytes of partition/clustering keys, column values, cell metadata, and timestamps.
+- Number of populated columns, `null` markers, collections, data types, and string encoding.
+- How SSTables organize data, compression, indexes, and metadata.
+- Updates/deletes/TTLs creating tombstones, co-existing SSTables, and compaction.
 
-`b` nên được đo trên **dữ liệu đại diện** sau khi ghi và flush theo cách phù hợp môi trường. Nếu chưa có dữ liệu thật, dùng nhiều kịch bản (nhỏ, thường gặp, lớn) rồi bổ sung hệ số dự phòng; đừng khẳng định một hàng JSON 1 KiB chắc chắn chiếm đúng 1 KiB trên đĩa.
+`b` should be measured on **representative data** after writing and flushing in an environment-appropriate way. When real data is not yet available, model multiple scenarios (small, typical, large) and add headroom; never assert that a 1 KiB JSON row will occupy exactly 1 KiB on disk.
 
-## 4. Ví dụ tính bằng số cụ thể
+## 4. Concrete numerical example
 
-Giả sử ứng dụng ghi sự kiện cho từng tenant; để đơn giản, **dùng 800 byte/hàng làm giả định lập kế hoạch** sau khi đã tính sơ bộ chi phí lưu trữ. Mỗi ngày là một bucket, chưa chia shard (`k = 1`).
+Suppose the application records events per tenant; for simplicity, **use 800 bytes/row as a planning assumption** after rough storage accounting. Each day is one bucket, without sharding (`k = 1`).
 
-| Mức sử dụng của một tenant | Hàng mới/ngày | Hàng/partition ngày | Dung lượng ước lượng/partition |
+| Tenant usage level | New rows/day | Rows/daily partition | Estimated size/partition |
 | --- | ---: | ---: | ---: |
-| Ít hoạt động | 2.000 | 2.000 | 1,6 MB |
-| Thông thường | 12.000 | 12.000 | 9,6 MB |
-| Hoạt động cao | 120.000 | 120.000 | 96 MB |
-| Ngày bùng nổ | 500.000 | 500.000 | 400 MB |
+| Low activity | 2,000 | 2,000 | 1.6 MB |
+| Typical | 12,000 | 12,000 | 9.6 MB |
+| High activity | 120,000 | 120,000 | 96 MB |
+| Burst day | 500,000 | 500,000 | 400 MB |
 
-Ở bảng này, **MB là đơn vị thập phân** (`1 MB = 1.000.000 byte`), chưa cộng phần overhead `h`. Số thực tế có thể chênh lệch đáng kể khi dữ liệu được nén, sửa đổi, hết hạn hoặc compact.
+In this table, **MB uses decimal units** (`1 MB = 1,000,000 bytes`), excluding overhead `h`. Actual values can differ substantially once data is compressed, modified, expired, or compacted.
 
-Với tenant trung bình 12.000 hàng/ngày:
-
-```text
-12.000 hàng/ngày × 800 byte/hàng
-  = 9.600.000 byte/ngày
-  = 9,6 MB cho partition của tenant trong ngày đó
-
-30 ngày × 9,6 MB/ngày
-  = 288 MB dữ liệu logic của tenant trên 30 partition ngày
-  ≠ một partition 288 MB
-```
-
-Nếu để **cùng dữ liệu của 30 ngày trong một partition theo tháng**, ta có khoảng `360.000` hàng và `288 MB` trên **một partition tháng** (giả sử không hết hạn/ghi đè). Chọn bucket ngày làm giảm số hàng trong từng partition, nhưng các truy vấn đọc 30 ngày phải lấy và ghép dữ liệu từ nhiều partition.
-
-**Tình huống đáng lo:** tenant đạt 500.000 sự kiện trong một ngày tạo partition khoảng 400 MB theo giả định. Dù tổng dữ liệu cluster chưa lớn, partition này có thể gây áp lực riêng lên các replica chứa nó. Đồng thời cần tính **tốc độ ghi cao điểm**: 500.000 sự kiện dồn vào 10 phút rất khác 500.000 sự kiện rải đều 24 giờ.
-
-### Dung lượng logic, replica và dung lượng cluster
-
-Giả sử tổng dữ liệu của một bảng (đã tính ở mức một bản sao) là `D`, và keyspace dùng replication factor `RF = 3` tại một datacenter có đủ node:
+For a typical tenant with 12,000 rows/day:
 
 ```text
-Dung lượng dữ liệu trên các replica ≈ D × 3
+12,000 rows/day × 800 bytes/row
+  = 9,600,000 bytes/day
+  = 9.6 MB for that tenant's partition on that day
+
+30 days × 9.6 MB/day
+  = 288 MB of logical tenant data across 30 daily partitions
+  ≠ one 288 MB partition
 ```
 
-Ví dụ `288 MB × 3 = 864 MB` là ước lượng **tổng dung lượng bản sao** cho 30 ngày của một tenant, không phải kích thước một partition. Nếu nhiều datacenter có RF khác nhau, tính riêng từng datacenter rồi cộng lại. Dung lượng cấp phát thực tế phải chừa chỗ cho SSTable, compaction, repair, snapshot/backup (nếu có), tăng trưởng và phân bố không đều; không chỉ nhân RF là xong.
+If we placed **the same 30 days of data in a single monthly partition**, we would have roughly `360,000` rows and `288 MB` in **one monthly partition** (assuming no expiration/overwrites). Choosing daily buckets lowers the row count per partition, but queries reading 30 days must fetch and merge data from multiple partitions.
 
-## 5. Dự báo tốc độ tăng thay vì chỉ đo hiện tại
+**Warning scenario:** a tenant reaching 500,000 events in a single day creates roughly a 400 MB partition under this assumption. Even if total cluster data is modest, this partition can put isolated pressure on the replicas holding it. Also account for **peak write rate**: 500,000 events concentrated into 10 minutes is very different from 500,000 events spread evenly over 24 hours.
 
-Hệ thống mới triển khai có thể chưa xuất hiện partition lớn. Vì vậy phải ước tính theo **số tháng hoạt động, mức tăng người dùng và tenant có tải cao nhất**.
+### Logical size, replicas, and cluster capacity
 
-Giả sử tenant điển hình bắt đầu ở `12.000` sự kiện/ngày, khối lượng sự kiện tăng `20%` mỗi tháng, kích thước trung bình giữ ở `800 byte/hàng`. Với `m` là số tháng:
+Suppose total table data (counted at one copy) is `D`, and the keyspace uses replication factor `RF = 3` in a datacenter with sufficient nodes:
+
+```text
+Data size across replicas ≈ D × 3
+```
+
+For example, `288 MB × 3 = 864 MB` estimates the **total replica storage** for 30 days of one tenant, not the size of one partition. With multiple datacenters using different RFs, calculate per datacenter and sum them up. Actual provisioned capacity must leave room for SSTables, compaction, repair, snapshots/backups (if any), growth, and uneven distribution; multiplying by RF alone is not enough.
+
+## 5. Forecasting growth rather than measuring only the present
+
+A newly deployed system may not show large partitions yet. Therefore, estimate across **months of operation, user growth, and the highest-load tenant**.
+
+Suppose a typical tenant starts at `12,000` events/day, event volume grows `20%` per month, and average row size stays at `800 bytes/row`. With `m` as the number of months:
 
 \[
-V_d(m)=12.000\times(1+0,20)^m
+V_d(m)=12,000\times(1+0.20)^m
 \]
 
-| Thời điểm | Hàng/ngày xấp xỉ | MB/partition ngày nếu chưa shard |
+| Time | Approx. rows/day | MB/daily partition without sharding |
 | --- | ---: | ---: |
-| Hiện tại (`m=0`) | 12.000 | 9,6 |
-| Sau 3 tháng | 20.736 | 16,6 |
-| Sau 6 tháng | 35.832 | 28,7 |
+| Present (`m=0`) | 12,000 | 9.6 |
+| After 3 months | 20,736 | 16.6 |
+| After 6 months | 35,832 | 28.7 |
 
-Đây là một **kịch bản giả định** chứ không phải dự báo thực tế của mọi sản phẩm. Ngoài tăng trưởng của một tenant, còn cần dự báo:
+This is an **illustrative scenario**, not an actual forecast for every product. Beyond single-tenant growth, also project:
 
-1. **Số tenant:** ảnh hưởng số partition và tổng dung lượng toàn cluster.
-2. **Mức tăng của tenant lớn nhất:** ảnh hưởng partition lớn nhất và hot partition.
-3. **Số sự kiện trên một thao tác nghiệp vụ:** thay đổi số hàng/partition ngay cả khi lượng người dùng không đổi.
-4. **Thời gian lưu trữ:** ảnh hưởng số bucket còn dữ liệu và tổng dữ liệu đang tồn tại.
-5. **Phân phối theo thời gian:** tải có thể dồn vào vài phút, ca làm việc hoặc chiến dịch.
-6. **Kích thước hàng theo thời gian:** thêm cột hoặc payload dài hơn làm tăng byte/hàng dù số hàng không đổi.
+1. **Number of tenants:** affects partition count and total cluster storage.
+2. **Growth of the largest tenant:** determines the largest partition and hot partitions.
+3. **Events per business action:** changes rows/partition even if user counts stay constant.
+4. **Retention period:** affects the number of live buckets and total retained data.
+5. **Temporal distribution:** traffic may spike into minutes, work shifts, or campaigns.
+6. **Row size over time:** adding columns or longer payloads increases bytes/row even with constant row counts.
 
-Nếu retention là 30 ngày và mỗi tenant phát sinh dữ liệu mỗi ngày, với một shard/ngày sẽ có **khoảng 30 partition ngày chứa dữ liệu còn hiệu lực cho mỗi tenant** ở trạng thái ổn định. Với bốn shard/ngày, tối đa khoảng `30 × 4 = 120` partition đang chứa dữ liệu còn hiệu lực cho tenant đó; không có ghi vào một shard/ngày thì partition tương ứng có thể không được tạo. Con số này chưa nói gì về thời điểm SSTable cũ/tombstone thực sự được dọn.
+With a 30-day retention and every tenant generating data daily, using one shard/day yields **roughly 30 daily partitions holding live data per tenant** at steady state. With four shards/day, at most around `30 × 4 = 120` partitions hold live data for that tenant; if a shard/day receives no writes, its partition might not be created. This number does not indicate when old SSTables/tombstones are physically reclaimed.
 
-## 6. Chọn bucket theo thời gian: ngày, giờ hay tháng?
+## 6. Choosing time buckets: day, hour, or month?
 
-Độ rộng time bucket quyết định **số hàng của một partition** khi partition key bao gồm tenant và bucket đó.
+Time-bucket width dictates **the number of rows in a partition** when the partition key consists of tenant and that bucket.
 
-| Thiết kế partition key | Mức tăng mỗi partition | Số partition phải đọc cho 30 ngày | Phù hợp khi |
+| Partition key design | Growth per partition | Partitions to read for 30 days | Best suited when |
 | --- | --- | --- | --- |
-| `(tenant_id)` | Có thể tích lũy lâu dài | 1, nhưng có nguy cơ cực lớn | Tập dữ liệu có giới hạn tự nhiên rất nhỏ |
-| `(tenant_id, event_month)` | Tổng hàng của cả tháng | Khoảng 1–2 | Lượng sự kiện thấp, chủ yếu xem theo tháng |
-| `(tenant_id, event_day)` | Tổng hàng của một ngày | Khoảng 30–31 | Truy vấn theo ngày, lưu lượng vừa phải |
-| `(tenant_id, event_hour)` | Tổng hàng của một giờ | Khoảng 720 | Tenant ghi rất nhiều, truy vấn thường theo giờ |
+| `(tenant_id)` | Can accumulate long-term | 1, but risks growing huge | Dataset has a very small natural bound |
+| `(tenant_id, event_month)` | Total rows of an entire month | About 1–2 | Low event volume, mostly viewed monthly |
+| `(tenant_id, event_day)` | Total rows of one day | About 30–31 | Daily queries, moderate traffic |
+| `(tenant_id, event_hour)` | Total rows of one hour | About 720 | High-write tenants, queries often hourly |
 
-Các con số partition cần đọc chỉ mang tính minh họa khi truy vấn trọn khoảng thời gian; thực tế phụ thuộc cách xác định biên bucket, khoảng truy vấn và số bucket có dữ liệu.
+The partition read counts above are illustrative for querying the full interval; actual counts depend on bucket boundaries, query range, and how many buckets contain data.
 
-**Bucket quá dài**: partition tích lũy nhiều hàng, phạm vi compaction/đọc có thể nặng. **Bucket quá ngắn**: số partition tăng, truy vấn khoảng dài phải fan-out tới nhiều partition, thêm chi phí định tuyến và ghép kết quả. Hãy bắt đầu từ **truy vấn bắt buộc**, số hàng dự kiến và phân phối tải; không có đáp án “luôn chọn theo ngày”.
+**Bucket too wide**: partitions accumulate many rows, making compaction/read scopes heavy. **Bucket too narrow**: partition count rises, and long-range queries must fan out across many partitions, adding routing and merging overhead. Start from **required queries**, expected row counts, and load distribution; there is no "always pick daily" rule.
 
-**Lưu ý về đồng hồ và múi giờ:** thời điểm sự kiện nên được chuẩn hóa nhất quán (thường UTC), còn bucket ngày/giờ phải có quy ước rõ ràng. Nếu ngày nghiệp vụ dùng múi giờ của tenant, việc tính `event_day` phải ổn định và khớp giữa ghi lẫn đọc, nhất là tại ranh giới ngày hoặc khi có chuyển đổi giờ mùa hè.
+**Note on clocks and timezones:** normalize event timestamps consistently (typically UTC), while daily/hourly buckets must follow a clear convention. If business days use the tenant's timezone, computing `event_day` must be consistent and match between writes and reads, especially around day boundaries or daylight saving transitions.
 
-## 7. Khi cần chia shard bên trong time bucket
+## 7. When sharding inside a time bucket is needed
 
-Nếu một tenant có thể ghi 120.000 sự kiện/ngày (ước lượng 96 MB/partition với `b=800` byte), ta có thể cân nhắc thêm `shard` vào partition key:
+If a tenant can write 120,000 events/day (estimated 96 MB/partition at `b=800` bytes), consider adding `shard` to the partition key:
 
 ```sql
 CREATE TABLE telemetry_ks.events_by_tenant_day_shard (
@@ -206,14 +206,14 @@ CREATE TABLE telemetry_ks.events_by_tenant_day_shard (
 ) WITH CLUSTERING ORDER BY (occurred_at DESC, event_id DESC);
 ```
 
-Nếu chia **bốn shard tương đối đều**:
+When split into **four relatively even shards**:
 
 ```text
-120.000 hàng/ngày ÷ 4 shard = 30.000 hàng/shard/ngày
-96 MB/ngày ÷ 4 shard = khoảng 24 MB/partition
+120,000 rows/day ÷ 4 shards = 30,000 rows/shard/day
+96 MB/day ÷ 4 shards = approx. 24 MB/partition
 ```
 
-Shard có thể được chọn từ một phép băm ổn định của `event_id` rồi lấy phần dư theo số shard, để cùng sự kiện luôn đi vào một shard. Phải xử lý phép modulo âm theo ngôn ngữ lập trình và duy trì cùng quy tắc định tuyến khi đọc/ghi.
+A shard can be chosen using a deterministic hash of `event_id` modulo the shard count so the same event always lands in the same shard. Handle negative modulo behavior per programming language and maintain identical routing rules across reads and writes.
 
 ```text
 tenant A, 2026-11-25
@@ -223,7 +223,7 @@ tenant A, 2026-11-25
   └── shard 3 -> partition (A, 2026-11-25, 3)
 ```
 
-CQL đọc **một shard**:
+CQL reading **one shard**:
 
 ```sql
 SELECT occurred_at, event_id, event_type
@@ -234,69 +234,69 @@ WHERE tenant_id = ?
 LIMIT 100;
 ```
 
-**Đánh đổi rất quan trọng:** thêm shard giúp giảm kích thước và tốc độ ghi trên từng partition, nhưng màn hình “100 sự kiện mới nhất của tenant trong ngày” giờ phải **đọc các shard liên quan và merge theo `occurred_at`/`event_id`** ở tầng ứng dụng. Thứ tự clustering chỉ có hiệu lực **trong từng partition**, không tạo thứ tự toàn cục giữa shard. Việc phân trang qua nhiều shard cần giữ paging state của từng luồng và chiến lược ghép/tránh trùng; một paging state Cassandra không đại diện cho toàn bộ kết quả merge.
+**Crucial trade-off:** adding shards reduces per-partition size and write rate, but the screen "100 most recent events of the tenant today" must now **read the relevant shards and merge by `occurred_at`/`event_id`** at the application layer. Clustering order applies only **within each partition**, not globally across shards. Paginating across multiple shards requires keeping each stream's paging state and a merge/deduplication strategy; a single Cassandra paging state does not represent the entire merged result.
 
-Với partition theo giờ, đôi khi không cần shard; với tải quá lệch theo giờ, có thể cần cả **hour bucket + shard**. Chọn số shard dựa trên tải xấu nhất và chi phí đọc fan-out. Tăng số shard của dữ liệu cũ mà không có kế hoạch routing/migration có thể khiến việc đọc không biết sự kiện trước đây nằm ở đâu.
+With hourly partitions, sharding is sometimes unnecessary; with severely skewed hourly traffic, both **hour bucket + shard** may be needed. Choose shard counts based on worst-case load and fan-out read cost. Increasing the shard count for historical data without a routing/migration plan can leave reads unable to locate older events.
 
-## 8. Tốc độ ghi, độ lệch tải và hot partition
+## 8. Write rate, load skew, and hot partitions
 
-Kích thước cuối ngày không phản ánh mọi rủi ro. Cần tính thêm:
+End-of-day size does not capture every risk. Also calculate:
 
 \[
-W_{p,\mathrm{peak}} \approx \frac{\text{lượt ghi trong khoảng cao điểm}}{\text{số giây của khoảng đó}\times k}
+W_{p,\mathrm{peak}} \approx \frac{\text{writes during peak window}}{\text{seconds in that window}\times k}
 \]
 
-Ví dụ cùng 120.000 sự kiện/ngày:
+For the same 120,000 events/day:
 
-- Nếu phân bố đều 24 giờ: `120.000 / 86.400 ≈ 1,39` sự kiện/giây cho tenant đó.
-- Nếu 60.000 sự kiện dồn vào 10 phút: `60.000 / 600 = 100` sự kiện/giây trong khoảng đỉnh; với bốn shard đều tải, khoảng 25 sự kiện/giây/partition.
+- If spread evenly over 24 hours: `120,000 / 86,400 ≈ 1.39` events/second for that tenant.
+- If 60,000 events hit within 10 minutes: `60,000 / 600 = 100` events/second during the peak window; with four evenly loaded shards, roughly 25 events/second/partition.
 
-Các con số chỉ minh họa; chi phí một ghi còn phụ thuộc kích thước, số cột, read/write mix, replica, consistency level, cấu hình phần cứng và các workload khác trên node. Khi một partition được truy cập liên tục, **ba replica của partition vẫn có thể cùng bị nóng**; RF không tự động biến một partition thành nhiều partition key độc lập.
+These numbers are illustrative; single-write cost also depends on row size, column count, read/write mix, replicas, consistency level, hardware specs, and other workloads on the node. When one partition is accessed continuously, **all three replicas of that partition can run hot simultaneously**; RF does not automatically turn one partition into multiple independent partition keys.
 
-Hãy đo riêng theo **tenant, khoảng thời gian và partition key**, ít nhất gồm: hàng/partition, byte/partition ước lượng, writes/s, reads/s, kích thước payload, độ trễ p95/p99 và số partition tham gia mỗi truy vấn. Chú ý cả **đỉnh của tenant lớn nhất** lẫn percentiles của toàn bộ tenant; trung bình thấp không chứng minh không có hot partition.
+Measure separately by **tenant, time interval, and partition key**, covering at least: rows/partition, estimated bytes/partition, writes/s, reads/s, payload size, p95/p99 latency, and partitions touched per query. Watch both **the largest tenant's peak** and percentiles across all tenants; a low average does not prove no hot partitions exist.
 
-## 9. TTL, update, delete và tombstone thay đổi phép tính
+## 9. TTL, updates, deletes, and tombstones change the math
 
-Số hàng “đã từng ghi” khác số hàng “đang tồn tại về mặt logic” và khác cả số byte “hiện vẫn nằm trên đĩa”.
+Rows "ever written" differ from rows "logically live," and both differ from bytes "currently sitting on disk."
 
-**Trường hợp có TTL:** nếu một bảng/sự kiện có thời gian sống 30 ngày, sau 30 ngày dữ liệu hết hạn về mặt logic. Tuy nhiên dữ liệu hết hạn và tombstone có thể còn nằm trong SSTable cho đến khi đủ điều kiện và được xử lý qua compaction. Thời điểm giải phóng đĩa không đúng bằng thời điểm TTL hết hạn.
+**With TTL:** if a table/event has a 30-day lifetime, data expires logically after 30 days. However, expired data and tombstones can remain inside SSTables until eligible and processed by compaction. Disk reclamation does not coincide exactly with TTL expiration.
 
-**Trường hợp cập nhật cùng primary key:** Cassandra có ngữ nghĩa upsert; ghi lại cùng partition key và clustering key không tạo hàng logic mới, dù vẫn tạo công việc ghi và có thể làm tăng dữ liệu vật lý tạm thời trong SSTable đến khi compaction.
+**With updates to the same primary key:** Cassandra uses upsert semantics; rewriting the same partition key and clustering key does not create a new logical row, though it still creates write work and can temporarily increase physical data in SSTables until compaction.
 
-**Trường hợp delete hoặc nhiều cột thay đổi:** tombstone và các phiên bản cell làm chi phí đọc/compaction khác với `N_p × b`. Phần dữ liệu lịch sử chưa được thu gom có thể lớn đáng kể khi workload update/delete thường xuyên.
+**With deletes or frequently changing columns:** tombstones and cell versions make read/compaction cost deviate from `N_p × b`. Uncollected historical data can be substantial under frequent update/delete workloads.
 
-Vì vậy nên có **hai ước lượng song song**:
+Therefore, maintain **two parallel estimates**:
 
-1. **Dung lượng logic**: dữ liệu còn hợp lệ theo retention, phục vụ dự đoán số hàng có thể được đọc.
-2. **Dung lượng vật lý**: dung lượng SSTable/metadata/replica, tombstone và khoảng trống cần thiết cho compaction/repair, phục vụ dự đoán capacity.
+1. **Logical capacity**: data still valid under retention, used to predict rows eligible to be read.
+2. **Physical capacity**: SSTable/metadata/replica size, tombstones, and headroom needed for compaction/repair, used for capacity planning.
 
-Không nên giả định `TTL = 30 ngày` sẽ giới hạn tất cả dữ liệu trên đĩa chính xác ở 30 ngày, hoặc time bucket tự xóa khi hết ngày.
+Do not assume `TTL = 30 days` caps all on-disk data strictly at 30 days, or that a time bucket deletes itself when the day ends.
 
-## 10. Đo bằng dữ liệu đại diện và đối chiếu dự báo
+## 10. Measuring with representative data and reconciling forecasts
 
-**Bước 1 — Đếm từ nguồn ghi hoặc thống kê nghiệp vụ.** Khi ứng dụng tiếp nhận sự kiện, thống kê theo `(tenant_id, event_day)` hoặc khóa bucket/shard tương ứng: số lần ghi, số **event_id mới**, phân vị số hàng/partition, số hàng tối đa, tần suất theo phút/giờ. Nên sử dụng counter/metric phù hợp ở tầng ingestion thay vì liên tục đếm bằng CQL trên production.
+**Step 1 — Count from the write source or business telemetry.** As the application ingests events, track stats by `(tenant_id, event_day)` or the corresponding bucket/shard key: write count, **new `event_id` count**, rows/partition percentiles, max rows, and per-minute/per-hour rates. Use appropriate counters/metrics in the ingestion layer rather than continuously running CQL counts in production.
 
-**Bước 2 — Ước lượng byte/hàng từ dữ liệu thật.** Tạo workload thử nghiệm đại diện cho kích thước payload, update, TTL, compression và số cột; ghi đủ dữ liệu để tránh nhiễu do overhead cố định. Từ dung lượng SSTable và số hàng/partition thực tế, suy ra khoảng ước lượng `b` với điều kiện thử nghiệm được ghi rõ.
+**Step 2 — Estimate bytes/row from real data.** Build a test workload representative of payload size, updates, TTL, compression, and column counts; write enough data to avoid distortion from fixed overhead. From SSTable size and actual rows/partition, derive an estimated range for `b` under documented test conditions.
 
-**Bước 3 — Quan sát Cassandra.** Công cụ quản trị có thể cung cấp số liệu cấp bảng, chẳng hạn:
+**Step 3 — Observe Cassandra.** Administration tools expose table-level statistics, such as:
 
 ```bash
 nodetool tablestats telemetry_ks.events_by_tenant_day_shard
 ```
 
-Tùy phiên bản Cassandra, thông tin và cú pháp đối số có thể khác nhau; hãy kiểm tra phần trợ giúp của đúng phiên bản đang vận hành. Các số liệu min/max/mean partition size (nếu có), SSTable count, disk space, tombstones, read/write latency, cùng metrics/JMX/monitoring là **tín hiệu để đối chiếu**, không bảo đảm trực tiếp cho phân vị mỗi tenant. Cần kết hợp với số liệu ứng dụng để nhận diện partition lớn nhất và tải bị lệch.
+Depending on the Cassandra version, reported fields and flag syntax may differ; check the help output for your exact running version. Min/max/mean partition size (where reported), SSTable count, disk space, tombstones, read/write latency, and metrics/JMX/monitoring are **signals for reconciliation**, not direct guarantees of per-tenant percentiles. Combine them with application metrics to spot the largest partitions and skewed load.
 
-**Bước 4 — Thử truy vấn thật.** Đọc một ngày, nhiều ngày, lấy trang tiếp theo, kiểm tra ngày lớn nhất và payload lớn nhất. Xem độ trễ, số partition/quy mô dữ liệu được đọc, tombstone scan và ảnh hưởng đến replica dưới tải đồng thời. Paging có thể giảm kích thước một response, nhưng không khắc phục partition cực lớn hoặc truy vấn thiếu partition key.
+**Step 4 — Run real queries.** Read one day, multiple days, fetch next pages, and test the heaviest day and largest payloads. Inspect latency, partitions/data volume scanned, tombstone scans, and impact on replicas under concurrent load. Paging shrinks a single response size, but does not cure an oversized partition or a query missing its partition key.
 
-**Bước 5 — Tính dự phòng và kiểm tra định kỳ.** So sánh dự báo với số liệu sau từng đợt tăng trưởng; cập nhật `b`, tốc độ ghi đỉnh và số tenant. Ưu tiên đặt **ngưỡng vận hành do hệ thống của bạn kiểm chứng**, thay vì coi một con số hàng/partition hay MiB/partition là giới hạn an toàn tuyệt đối cho mọi phiên bản và workload.
+**Step 5 — Add headroom and review periodically.** Compare forecasts against actuals after each growth phase; update `b`, peak write rates, and tenant counts. Prefer setting **operational thresholds verified on your own system** rather than treating a single row/partition or MiB/partition figure as an absolute universal safe limit for all versions and workloads.
 
-> **Cảnh báo thực hành:** Không chạy `SELECT COUNT(*)` hoặc quét toàn bảng định kỳ để tìm partition lớn trên cluster production có tải cao. Cách đo đó tự tạo tải lớn và thường không cho bức tranh phân bố tốt bằng thống kê từ đường ghi kết hợp metrics Cassandra.
+> **Practical warning:** Do not run `SELECT COUNT(*)` or periodic full-table scans to hunt for large partitions on a heavily loaded production cluster. That measurement method generates heavy load itself and rarely gives as clear a distribution picture as write-path stats combined with Cassandra metrics.
 
-## 11. Liên hệ Spring Data Cassandra: mapping đúng khóa và truy vấn
+## 11. Connecting to Spring Data Cassandra: mapping keys and queries properly
 
-Spring Data Cassandra **không tự giải quyết** vấn đề partition lớn. Entity mapping phải khớp với schema CQL; repository hoặc `CassandraTemplate` chỉ thực thi các truy vấn bạn thiết kế.
+Spring Data Cassandra **does not automatically fix** large-partition problems. Entity mapping must match the CQL schema; repositories or `CassandraTemplate` only execute the queries you design.
 
-Với bảng `events_by_tenant_day_shard`, khóa Java có thể được mô hình hóa như sau (lược bỏ import, constructor, accessor và `equals/hashCode` để tập trung vào phân chia khóa):
+For `events_by_tenant_day_shard`, the Java key can be modeled as follows (omitting imports, constructors, accessors, and `equals/hashCode` to focus on key partitioning):
 
 ```java
 @PrimaryKeyClass
@@ -337,44 +337,44 @@ public class EventRow {
 }
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `tenantId`, `eventDay`, `shard` được đánh dấu `PARTITIONED`: chúng xác định **một partition**.
-- `occurredAt`, `eventId` được đánh dấu `CLUSTERED`: chúng phân biệt và sắp xếp hàng **bên trong partition**. Thứ tự `DESC` được định nghĩa bằng DDL CQL ở trên; entity thực tế cần đồng bộ metadata/mapping với schema và phiên bản Spring Data sử dụng.
-- `CassandraRepository<EventRow, EventKey>` có thể thao tác theo **toàn bộ primary key**; câu hỏi “100 sự kiện gần nhất của tenant trong ngày” cần truy vấn riêng cung cấp **đủ partition key**, hoặc nhiều truy vấn và bước merge nếu ngày đã được shard.
-- Với paging, ưu tiên các API dựa trên **paging state** của Cassandra/driver. Không coi paging kiểu offset trên bảng quan hệ là thao tác nhảy đến hàng thứ N không tốn chi phí. Với nhiều shard phải quản lý trạng thái từng shard và thứ tự merge.
-- Consistency level của lần đọc/ghi ảnh hưởng số replica cần phản hồi và độ trễ; nó **không thay đổi** công thức tính số hàng logic hay giúp giảm kích thước của một partition. RF tăng dung lượng bản sao ở cấp cluster, chứ không chia nhỏ một partition key.
+- `tenantId`, `eventDay`, and `shard` are marked `PARTITIONED`: they identify **one partition**.
+- `occurredAt` and `eventId` are marked `CLUSTERED`: they distinguish and sort rows **within the partition**. The `DESC` order is defined by the CQL DDL above; actual entities should keep mapping metadata aligned with the schema and Spring Data version in use.
+- `CassandraRepository<EventRow, EventKey>` operates on the **full primary key**; the requirement "100 most recent events of the tenant in a day" needs a dedicated query supplying the **complete partition key**, or multiple queries plus a merge step if the day is sharded.
+- For paging, favor APIs built on Cassandra/driver **paging state**. Do not treat relational-style offset paging as a zero-cost jump to the Nth row. Across multiple shards, manage per-shard state and merge order.
+- Read/write consistency level affects how many replicas must respond and latency; it **does not change** the logical row-count math or shrink a partition's size. RF increases replica storage cluster-wide rather than splitting a single partition key.
 
-Entity ở trên là minh họa; khi đưa vào ứng dụng cần bổ sung các thành phần Java thích hợp để ánh xạ/khởi tạo khóa, đồng thời xác thực mapping với phiên bản Spring Data Cassandra thực tế.
+The entities above are illustrative; in an application, add the appropriate Java members for key mapping/instantiation and validate mappings against your actual Spring Data Cassandra version.
 
-## 12. Checklist trước khi chốt partition key
+## 12. Checklist before finalizing a partition key
 
-| Câu hỏi kiểm tra | Bằng chứng mong muốn |
+| Check question | Desired evidence |
 | --- | --- |
-| Truy vấn nóng nhất biết chính xác những thành phần partition key nào? | Có danh sách CQL với điều kiện `WHERE` rõ ràng |
-| Tenant lớn nhất ghi bao nhiêu hàng **trong một bucket**? | Trung bình, p95/p99, đỉnh và dự báo |
-| Kích thước hàng thực tế biến thiên thế nào? | Đo trên mẫu dữ liệu, tính cả overhead và workload update/TTL |
-| Tốc độ ghi/đọc cao điểm vào cùng partition là bao nhiêu? | Metrics theo phút/giây và theo tenant/bucket |
-| Trong 3, 6, 12 tháng, partition lớn nhất dự kiến tới đâu? | Kịch bản tăng trưởng và mức dự phòng |
-| Bucket ngày/giờ/tháng có phù hợp truy vấn khoảng thời gian? | Số partition cần đọc, chi phí fan-out và latency |
-| Có cần shard để tránh partition lớn hoặc nóng không? | Phép tính size/throughput và phương án merge/paging |
-| TTL, update, delete và compaction đã được tính chưa? | Dung lượng logic và vật lý được theo dõi riêng |
-| RF và số datacenter ảnh hưởng capacity thế nào? | Dự báo dung lượng theo từng datacenter và headroom |
+| Which exact partition key components does the hottest query know? | CQL list with explicit `WHERE` conditions |
+| How many rows does the largest tenant write **in one bucket**? | Average, p95/p99, peak, and forecast |
+| How does actual row size vary? | Measured on sample data, including overhead and update/TTL workloads |
+| What is the peak write/read rate into the same partition? | Per-minute/per-second metrics by tenant/bucket |
+| In 3, 6, 12 months, how large is the largest partition projected to get? | Growth scenarios and headroom levels |
+| Does the daily/hourly/monthly bucket fit time-range queries? | Partitions to read, fan-out cost, and latency |
+| Is sharding needed to avoid oversized or hot partitions? | Size/throughput math and merge/paging plan |
+| Are TTL, updates, deletes, and compaction accounted for? | Logical and physical capacity tracked separately |
+| How do RF and datacenter count affect capacity? | Per-datacenter capacity forecast and headroom |
 
-### Tự kiểm tra với ba tình huống
+### Self-check with three scenarios
 
-**Tình huống A.** Tenant tạo 24.000 hàng/ngày, mỗi hàng 1.000 byte theo giả định lập kế hoạch. Partition key `(tenant_id, event_day)` chứa bao nhiêu dữ liệu cho một ngày?
+**Scenario A.** A tenant generates 24,000 rows/day, 1,000 bytes/row under planning assumptions. How much data does partition key `(tenant_id, event_day)` hold for one day?
 
-**Đáp án:** khoảng 24.000 hàng và `24 MB`/partition, chưa tính overhead và khác biệt nén thực tế.
+**Answer:** roughly 24,000 rows and `24 MB`/partition, excluding overhead and actual compression differences.
 
-**Tình huống B.** Một tenant có 240.000 hàng/ngày, chọn bốn shard cân bằng trong một bucket ngày. Dự kiến mỗi partition bao nhiêu hàng? Đổi lại điều gì?
+**Scenario B.** A tenant has 240,000 rows/day and chooses four balanced shards within a daily bucket. How many rows per partition are expected? What is the trade-off?
 
-**Đáp án:** khoảng 60.000 hàng/partition. Truy vấn toàn bộ ngày cần truy cập tối đa bốn shard và ghép kết quả theo thứ tự thời gian; paging phức tạp hơn.
+**Answer:** roughly 60,000 rows/partition. Querying the whole day requires hitting up to four shards and merging results in chronological order; paging becomes more complex.
 
-**Tình huống C.** Dữ liệu có TTL 14 ngày. Sau ngày thứ 14, có thể khẳng định dữ liệu đã biến mất hoàn toàn khỏi đĩa và không cần tính dung lượng cho compaction không?
+**Scenario C.** Data has a 14-day TTL. After day 14, can we conclude the data has completely vanished from disk and compaction capacity can be ignored?
 
-**Đáp án:** Không. TTL làm dữ liệu hết hạn về mặt logic; việc thu hồi không gian lưu trữ vật lý còn phụ thuộc tombstone, SSTable và compaction.
+**Answer:** No. TTL expires data logically; physical storage reclamation still depends on tombstones, SSTables, and compaction.
 
 ---
 
-**Ghi nhớ:** khi thiết kế bảng Cassandra theo truy vấn, hãy dự toán **`số hàng/partition × byte/hàng`**, kiểm tra cả **tốc độ ghi/đọc vào partition lớn nhất** và **tăng trưởng trong tương lai**. Time bucketing và sharding là công cụ điều chỉnh quy mô partition, nhưng tạo thêm chi phí đọc, merge và paging. Spring Data Cassandra giúp ánh xạ và truy vấn theo thiết kế đã chọn; chất lượng partition key vẫn quyết định phần lớn khả năng vận hành hiệu quả của hệ thống phân tán.
+**Takeaway:** when designing Cassandra tables from queries, project **`rows/partition × bytes/row`**, check both **read/write rates on the largest partition** and **future growth**. Time bucketing and sharding are tools to tune partition scale, at the cost of extra read orchestration, merging, and paging. Spring Data Cassandra helps map and query the chosen design; partition key quality still determines most of a distributed system's operational efficiency.

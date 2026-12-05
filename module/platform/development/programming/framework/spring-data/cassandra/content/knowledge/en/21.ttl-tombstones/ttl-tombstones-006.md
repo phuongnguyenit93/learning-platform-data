@@ -1,42 +1,42 @@
-# Giá trị UNSET và ý nghĩa giữ nguyên dữ liệu hiện có trong Spring Data Cassandra
+# UNSET Values and Preserving Existing Data in Spring Data Cassandra
 
-## 1. Tình huống thực tế: một yêu cầu PATCH không muốn xóa những trường còn lại
+## 1. Real-World Scenario: A PATCH Request That Must Not Wipe Remaining Fields
 
-Một dịch vụ Spring Boot dùng **Spring Data Cassandra** lưu hồ sơ người dùng. Người dùng chỉ muốn sửa tên hiển thị, không muốn thay đổi tiểu sử hay ảnh đại diện. API nhận:
+A Spring Boot service using **Spring Data Cassandra** stores user profiles. A user wants to update only their display name without altering their bio or avatar. The API receives:
 
 ~~~json
 {
-  "displayName": "An Nguyễn"
+  "displayName": "An Nguyen"
 }
 ~~~
 
-Nếu chương trình gán mọi trường vắng mặt thành `null` rồi phát một câu CQL cập nhật đầy đủ các cột, nó có thể **xóa những giá trị đang tồn tại**. Trong Cassandra, ghi `null` vào một cột thông thường không có nghĩa “bỏ qua”; việc xóa thường được biểu diễn bằng **tombstone**.
+If the application sets every absent field to `null` and issues a CQL update touching every column, it can **delete existing values**. In Cassandra, writing `null` to a regular column does not mean "ignore"; deletion is typically represented with a **tombstone**.
 
-Với một yêu cầu cập nhật từng phần, cần phân biệt ba ý định:
+For a partial update request, three distinct intents must be separated:
 
-1. **Không gửi trường**: giữ nguyên giá trị cột đã lưu.
-2. **Gửi trường với giá trị null**: xóa giá trị cột, nếu hợp đồng API định nghĩa như vậy.
-3. **Gửi một giá trị cụ thể**: thay thế giá trị cột bằng dữ liệu mới.
+1. **Field omitted**: preserve the stored column value.
+2. **Field sent as null**: delete the column value, if the API contract defines it that way.
+3. **Field sent with a concrete value**: replace the column value with new data.
 
-Ở tầng giao thức/Java driver Cassandra, ý định thứ nhất tương ứng với **UNSET** đối với một bind variable nằm trong vị trí hỗ trợ bỏ qua giá trị. Đó là trọng tâm bài học **“Giá trị UNSET và ý nghĩa giữ nguyên dữ liệu hiện có”** trong chương **TTL và tombstone**, thuộc module **SPRING_DATA_CASSANDRA**.
+At the Cassandra protocol/Java driver level, the first intent corresponds to **UNSET** on a bind variable in a position that supports skipping the value. That is the core of this lesson **"UNSET Values and Preserving Existing Data"** in the **TTL and tombstones** chapter of the **SPRING_DATA_CASSANDRA** module.
 
-Bạn sẽ học cách dùng UNSET trong Java driver, hiểu sự khác biệt với `NULL` và câu CQL bỏ hẳn một cột, quản lý TTL/tombstone đúng khi PATCH, rồi kết nối với entity mapping, repository, `CassandraTemplate`, consistency và kiểm soát hiệu năng hệ dữ liệu phân tán.
+You will learn how to use UNSET in the Java driver, understand how it differs from `NULL` and omitting a column in CQL, handle TTL/tombstones properly during PATCH, and connect this to entity mapping, repositories, `CassandraTemplate`, consistency, and distributed database performance.
 
-**Mục tiêu sau bài học:**
+**After this lesson, you will be able to:**
 
-- Mô tả chính xác ý nghĩa của **UNSET**, **NULL**, **giá trị cụ thể** và **trường không xuất hiện trong câu lệnh**.
-- Biết khi nào UNSET **giữ nguyên giá trị và TTL hiện có** của một cột; khi nào NULL tạo xóa/tombstone.
-- Dùng `PreparedStatement`/`BoundStatement` của Java driver 4.x với `unset(...)`, `setToNull(...)`, `setString(...)`.
-- Thiết kế API PATCH biểu diễn **ba trạng thái** mà không nhập nhằng `Optional.empty()`.
-- Nhận biết nơi **không được dùng UNSET** như partition key, clustering key hay điều kiện `WHERE` bắt buộc.
-- Kiểm thử update từng phần, TTL hết hạn, đồng thời ghi, lỗi mạng và sự khác nhau giữa repository save với CQL tường minh.
+- Accurately describe **UNSET**, **NULL**, **concrete values**, and **fields absent from the statement**.
+- Know when UNSET **preserves a column's existing value and TTL**, and when NULL creates a deletion/tombstone.
+- Use Java driver 4.x `PreparedStatement`/`BoundStatement` with `unset(...)`, `setToNull(...)`, and `setString(...)`.
+- Design PATCH APIs representing **three states** without ambiguous `Optional.empty()`.
+- Recognize where **UNSET must not be used**, such as partition keys, clustering keys, or mandatory `WHERE` conditions.
+- Test partial updates, TTL expiration, concurrent writes, network errors, and differences between repository `save` and explicit CQL.
 
-## 2. Thiết kế bảng theo truy vấn trước khi nghĩ đến UNSET
+## 2. Design Query-Driven Tables Before Thinking About UNSET
 
-Ví dụ hồ sơ người dùng được truy vấn theo `user_id`:
+Example user profile queried by `user_id`:
 
 ~~~sql
--- Keyspace app_ks được chuẩn bị trước với replication thích hợp.
+-- Keyspace app_ks is provisioned beforehand with appropriate replication.
 CREATE TABLE app_ks.user_profiles_by_id (
     user_id uuid PRIMARY KEY,
     display_name text,
@@ -47,16 +47,16 @@ CREATE TABLE app_ks.user_profiles_by_id (
 );
 ~~~
 
-| Cột | Vai trò | Ý nghĩa |
+| Column | Role | Meaning |
 | --- | --- | --- |
-| `user_id` | Partition key và toàn bộ primary key | Xác định chính xác hàng cần cập nhật |
-| `display_name` | Cột thường | Có thể giữ nguyên, xóa hoặc ghi giá trị mới |
-| `bio` | Cột thường | Ví dụ tiêu biểu cho dữ liệu có TTL hoặc cần xóa |
-| `avatar_url` | Cột thường | Trường tùy chọn của hồ sơ |
-| `city` | Cột thường | Cũng có thể xuất hiện trong PATCH |
-| `updated_at` | Cột thường | Thời điểm nghiệp vụ; cần quy định có cập nhật khi no-op không |
+| `user_id` | Partition key and entire primary key | Identifies the exact row to update |
+| `display_name` | Regular column | Can be kept, deleted, or overwritten |
+| `bio` | Regular column | Representative example for data with TTL or needing deletion |
+| `avatar_url` | Regular column | Optional profile field |
+| `city` | Regular column | May also appear in PATCH |
+| `updated_at` | Regular column | Business timestamp; decide whether to update on no-ops |
 
-Query đọc theo khóa:
+Keyed read query:
 
 ~~~sql
 SELECT user_id, display_name, bio, avatar_url, city, updated_at
@@ -64,23 +64,23 @@ FROM app_ks.user_profiles_by_id
 WHERE user_id = ?;
 ~~~
 
-Trong một ứng dụng Cassandra, **UNSET không thay thế quy tắc truy vấn theo partition key**. Nếu cần sửa hàng theo `user_id`, ta vẫn phải bind khóa này đầy đủ. Việc một cột không muốn sửa có thể UNSET không có nghĩa `WHERE user_id = ?` được phép để trống.
+In a Cassandra application, **UNSET does not replace partition-key query rules**. If updating a row by `user_id`, you must still bind that key completely. Being able to UNSET an untouched column does not mean `WHERE user_id = ?` can be left empty.
 
-Nếu nghiệp vụ tìm theo city, cần thiết kế thêm đường đọc/index phù hợp; UNSET không tạo ra index hay cho phép lọc hiệu quả trên một cột thường.
+If the business needs lookup by city, design an appropriate read path/index; UNSET does not create indexes or enable efficient filtering on regular columns.
 
-## 3. Bốn trường hợp cần tách biệt
+## 3. Four Cases to Separate Clearly
 
-Giả sử hàng hiện có:
+Suppose the existing row is:
 
 ~~~text
 user_id      = A
 display_name = "An"
-bio          = "Thích chạy bộ"
+bio          = "Loves running"
 avatar_url   = "https://example.invalid/a.png"
-city         = "Đà Nẵng"
+city         = "Da Nang"
 ~~~
 
-Và câu CQL được chuẩn bị:
+And the prepared CQL statement is:
 
 ~~~sql
 UPDATE app_ks.user_profiles_by_id
@@ -88,110 +88,110 @@ SET display_name = ?, bio = ?, avatar_url = ?
 WHERE user_id = ?;
 ~~~
 
-Với bind variable của `bio`, kết quả cần phân biệt:
+For the `bio` bind variable, distinguish these outcomes:
 
-| Đầu vào đối với `bio` | Ý nghĩa mong muốn | Hành vi của mutation đối với `bio` |
+| Input for `bio` | Desired Intent | Mutation Behavior on `bio` |
 | --- | --- | --- |
-| **UNSET** | Giữ nguyên | Không tạo cập nhật giá trị cho cột đó trong statement hỗ trợ UNSET |
-| **NULL** | Xóa nội dung | Ghi xóa, thường tạo **tombstone** cho cột |
-| **`"Tiểu sử mới"`** | Thay bằng giá trị mới | Ghi một phiên bản mới của cột |
-| **Không có `bio` trong CQL `SET`** | Không đụng đến cột này | Câu lệnh không yêu cầu cập nhật cột đó |
+| **UNSET** | Keep existing | Emits no value update for that column in UNSET-supporting statements |
+| **NULL** | Delete content | Writes a deletion, typically creating a **tombstone** for the column |
+| **`"New bio"`** | Replace with new value | Writes a new version of the column |
+| **`bio` absent from CQL `SET`** | Do not touch this column | Statement does not request updating that column |
 
-Một trường hợp khác là chuỗi rỗng `""`. Nó **không tự động là NULL hoặc UNSET**: đây là **một giá trị text cụ thể** nếu schema/validation chấp nhận. API phải quyết định có cho phép tên/tiểu sử rỗng không.
+Another case is the empty string `""`. It **is not automatically NULL or UNSET**: it is **a concrete text value** if schema/validation allows it. The API must decide whether empty names/bios are permitted.
 
-### 3.1. UNSET không phải một giá trị được lưu trong bảng
+### 3.1. UNSET Is Not a Value Stored in the Table
 
-UNSET **không phải dữ liệu nghiệp vụ** được persist để sau đó `SELECT bio` trả về một loại “unset”. Nó là tín hiệu ở **lần thực thi statement** rằng một bind variable không cung cấp mutation cho vị trí đó, trong những ngữ cảnh CQL/protocol hỗ trợ.
+UNSET **is not business data** persisted so that `SELECT bio` later returns some kind of "unset". It is a **statement-execution** signal that a bind variable provides no mutation at that position in supported CQL/protocol contexts.
 
 ~~~mermaid
 flowchart TD
-    A[PATCH yêu cầu sửa hồ sơ] --> B{Trạng thái field bio?}
-    B -->|Vắng mặt| C[Bind UNSET: không cập nhật bio]
-    B -->|Có và null| D[Bind NULL: xóa bio / tombstone]
-    B -->|Có giá trị| E[Bind text: ghi phiên bản mới]
-    C --> F[Giá trị và TTL bio hiện tại giữ nguyên]
-    D --> G[Bio không còn giá trị sống sau khi xóa thành công]
-    E --> H[Bio mang giá trị mới với write timestamp / TTL áp dụng]
+    A[PATCH requests profile update] --> B{State of bio field?}
+    B -->|Absent| C[Bind UNSET: do not update bio]
+    B -->|Present and null| D[Bind NULL: delete bio / tombstone]
+    B -->|Present with value| E[Bind text: write new version]
+    C --> F[Existing bio value and TTL remain intact]
+    D --> G[Bio has no live value after deletion succeeds]
+    E --> H[Bio holds new value with applied write timestamp / TTL]
 ~~~
 
-Vì vậy, `unset` không phải `delete`, không phải `null` và cũng không có nghĩa “chưa đọc dữ liệu nên không biết”. Phải biểu diễn rõ ý định update của caller.
+Therefore, `unset` is not `delete`, not `null`, and does not mean "haven't read the data so don't know". The caller's update intent must be expressed explicitly.
 
-### 3.2. Trường không có trong SQL và bind marker UNSET
+### 3.2. Field Omitted from SQL vs. UNSET Bind Marker
 
-Hai cách viết có thể có tác dụng **không sửa bio**:
+Two ways to achieve **not modifying `bio`**:
 
 ~~~sql
--- Cách 1: không đưa bio vào SET.
+-- Approach 1: omit bio from SET.
 UPDATE app_ks.user_profiles_by_id
 SET display_name = ?
 WHERE user_id = ?;
 
--- Cách 2: một query shape cố định có thêm bind marker cho bio.
+-- Approach 2: one fixed query shape with a bind marker for bio.
 UPDATE app_ks.user_profiles_by_id
 SET display_name = ?, bio = ?
 WHERE user_id = ?;
 ~~~
 
-Với cách 2, ta **bind UNSET** vào vị trí `bio` khi không muốn cập nhật. Hai cách đều tránh chủ động sửa bio, nhưng khác về **cấu trúc query**:
+With Approach 2, you **bind UNSET** at the `bio` slot when you do not want to update it. Both avoid modifying `bio`, but differ in **query shape**:
 
-- Cách 1 tạo các mẫu CQL riêng cho tổ hợp field được cập nhật.
-- Cách 2 có thể tái sử dụng một prepared statement có cấu trúc cố định cho nhiều PATCH, miễn CQL và protocol cho phép UNSET ở những vị trí đó.
+- Approach 1 generates distinct CQL templates for each combination of updated fields.
+- Approach 2 reuses a single fixed-shape prepared statement across many PATCHes, provided CQL and the protocol allow UNSET in those positions.
 
-Không phải mọi vị trí dấu `?` đều được phép UNSET; phần 9 sẽ chỉ rõ giới hạn.
+Not every `?` placeholder can be UNSET; Section 9 explains the restrictions.
 
-## 4. Vì sao NULL tạo tombstone nhưng UNSET không?
+## 4. Why Does NULL Create a Tombstone While UNSET Does Not?
 
-Cassandra dùng **tombstone** để ghi nhận việc một giá trị/hàng đã bị xóa. Tombstone quan trọng trong hệ thống nhân bản: nếu chỉ xóa vật lý ở một replica mà không để lại dấu xóa, một replica cũ có thể gửi lại giá trị đã bị xóa trong quá trình đồng bộ.
+Cassandra uses **tombstones** to record that a value/row was deleted. Tombstones matter in replicated systems: if one replica simply erased data physically without leaving a deletion marker, a stale replica could send the deleted value back during synchronization.
 
-Với một cột thường:
+For a regular column:
 
 ~~~sql
--- Xóa giá trị ở cột bio: về ngữ nghĩa là mutation xóa.
+-- Delete value in bio column: semantically a delete mutation.
 UPDATE app_ks.user_profiles_by_id
 SET bio = null
 WHERE user_id = ?;
 
--- Cách thể hiện việc xóa cột một cách tường minh.
+-- Explicit syntax for deleting a column.
 DELETE bio
 FROM app_ks.user_profiles_by_id
 WHERE user_id = ?;
 ~~~
 
-Hai câu trên có thể biểu đạt việc loại bỏ giá trị cột trong tình huống thông thường; server ghi nhận thông tin xóa/tombstone theo ngữ nghĩa Cassandra.
+Both statements express removing the column value in standard scenarios; the server records deletion/tombstone metadata per Cassandra semantics.
 
-Ngược lại:
+Conversely:
 
 ~~~text
 UPDATE ... SET bio = ? WHERE user_id = ?
                ^
                |
-         Bind marker này được UNSET
+         This bind marker is UNSET
 ~~~
 
-thì statement **không yêu cầu mutation đối với bio**. Nếu bio đang có giá trị sống, nó vẫn giữ nguyên; nếu bio đã bị xóa trước đó, UNSET **không hoàn tác xóa**, không làm tombstone cũ biến mất. Nếu bio chưa từng có giá trị, nó vẫn chưa có giá trị.
+means the statement **requests no mutation for `bio`**. If `bio` currently has a live value, it stays intact; if `bio` was previously deleted, UNSET **does not undo the deletion** or erase the existing tombstone. If `bio` never held a value, it remains unpopulated.
 
-### 4.1. Một bảng so sánh tác động
+### 4.1. Impact Comparison Table
 
-| Trạng thái trước đó của bio | UNSET | NULL | Ghi `"Mới"` |
+| Prior State of `bio` | UNSET | NULL | Write `"New"` |
 | --- | --- | --- | --- |
-| Có giá trị sống | Giữ nguyên | Xóa; tạo marker xóa | Ghi giá trị mới |
-| Không có giá trị | Không chủ động tạo mới | Có thể ghi thêm thông tin xóa tùy trường hợp | Tạo giá trị mới |
-| Đã có tombstone | Không xóa tombstone | Có thể tạo marker xóa mới | Ghi giá trị; kết quả còn tùy write timestamp/tombstone đang có |
-| Giá trị có TTL đang chạy | **Không làm mới TTL** | Xóa giá trị | Tạo phiên bản mới; TTL do lần ghi mới quyết định |
+| Has live value | Preserved | Deleted; creates deletion marker | Writes new value |
+| No value | Does not actively create anything | May write deletion marker depending on case | Creates new value |
+| Already has tombstone | Does not remove tombstone | May write a new deletion marker | Writes value; outcome depends on write timestamp/existing tombstone |
+| Value with active TTL | **Does not refresh TTL** | Deletes value | Creates new version; TTL governed by new write |
 
-**Quan trọng:** tombstone không phải “một hàng null” đơn giản. `SELECT bio` trả null không chứng minh hệ thống không có tombstone; dữ liệu đã xóa có thể tiếp tục tồn tại ở dạng marker phục vụ replication/compaction.
+**Important:** a tombstone is not simply "a null row". `SELECT bio` returning null does not prove the system has no tombstones; deleted data can persist as markers for replication/compaction.
 
-### 4.2. Tombstone nhiều ảnh hưởng đến đọc thế nào?
+### 4.2. How Do Excessive Tombstones Affect Reads?
 
-Khi query cần đi qua nhiều cell/hàng đã hết hạn hoặc bị xóa, Cassandra có thể phải xử lý nhiều tombstone trước khi trả một số hàng sống. Điều này có thể gây **read amplification**, tăng CPU/I/O và độ trễ, nhất là với partition lớn hoặc truy vấn rộng.
+When a query must traverse many expired or deleted cells/rows, Cassandra may process many tombstones before returning live rows. This causes **read amplification**, higher CPU/I/O, and latency spikes, especially on large partitions or wide queries.
 
-UNSET giảm **những lần xóa không cần thiết phát sinh do PATCH**, nhưng không xóa tombstone có sẵn, không sửa được partition key không phù hợp và không thay thế chính sách repair/compaction.
+UNSET reduces **unnecessary deletions caused by PATCHes**, but it does not erase existing tombstones, fix poorly chosen partition keys, or replace repair/compaction policies.
 
-## 5. TTL: UNSET giữ nguyên đồng hồ hết hạn của cột
+## 5. TTL: UNSET Preserves the Column's Expiration Timer
 
-TTL (**time-to-live**) cho phép một giá trị hết hạn sau số giây được cấu hình. Với Cassandra, TTL được áp dụng theo ngữ nghĩa **cell/column** và cách câu ghi được thực thi, chứ không đơn giản là một đồng hồ TTL duy nhất cho cả object Java.
+TTL (**time-to-live**) lets a value expire after a configured number of seconds. In Cassandra, TTL follows **cell/column** semantics and how write statements execute, rather than being a single TTL clock for an entire Java object.
 
-Ví dụ ghi bio với TTL 120 giây:
+Example writing `bio` with a 120-second TTL:
 
 ~~~sql
 UPDATE app_ks.user_profiles_by_id
@@ -200,7 +200,7 @@ SET bio = ?
 WHERE user_id = ?;
 ~~~
 
-Sau khi ghi thành công, `bio` có thời gian sống 120 giây tính từ lần ghi này theo cơ chế TTL. Ta có thể quan sát:
+Once written, `bio` has a 120-second lifespan from this write under TTL rules. You can observe:
 
 ~~~sql
 SELECT bio, TTL(bio), WRITETIME(bio)
@@ -208,43 +208,43 @@ FROM app_ks.user_profiles_by_id
 WHERE user_id = ?;
 ~~~
 
-`TTL(bio)` thường trả số giây còn lại với cell có TTL; `WRITETIME(bio)` trả write timestamp của cell được hỗ trợ. Chúng không tương đương: **TTL tính theo giây**, còn **write timestamp có độ phân giải microsecond**. Với giá trị không có TTL, kết quả `TTL(...)` có thể là null; với cột không tồn tại/đã hết hạn, các biểu thức cũng có thể trả null theo trạng thái dữ liệu.
+`TTL(bio)` typically returns remaining seconds for a cell with TTL; `WRITETIME(bio)` returns the write timestamp of a supported cell. They are not equivalent: **TTL is in seconds**, whereas **write timestamp has microsecond resolution**. For values without TTL, `TTL(...)` may be null; for absent/expired columns, both expressions may return null depending on data state.
 
-### 5.1. Dòng thời gian minh họa
+### 5.1. Illustrative Timeline
 
-Giả sử `bio` được ghi ở thời điểm `t = 0` với TTL 120 giây:
+Suppose `bio` is written at `t = 0` with a 120-second TTL:
 
-| Thời điểm | Thao tác | `bio` sau thao tác | TTL/expiration |
+| Time | Operation | `bio` After Operation | TTL / Expiration |
 | --- | --- | --- | --- |
-| `t = 0` | Ghi `"A"` với TTL 120 | `"A"` | Dự kiến hết hạn ở `t ≈ 120` |
-| `t = 50` | PATCH `display_name`; bind **UNSET** cho bio | `"A"` | **Vẫn hết hạn khoảng t = 120** |
-| `t = 50` | Nếu thay bằng ghi lại bio `"A"` với TTL 120 | `"A"` | TTL **được khởi động lại** cho lần ghi này, khoảng t = 170 |
-| `t = 50` | Nếu thay bằng bind **NULL** cho bio | Bị xóa | Marker xóa được ghi; không còn giá trị sống |
-| `t ≈ 120` | Bio ban đầu hết hạn nếu chỉ UNSET lúc t=50 | Không còn giá trị sống | Hết hạn được thể hiện bằng cơ chế tombstone/expiration |
+| `t = 0` | Write `"A"` with TTL 120 | `"A"` | Expected to expire at `t ≈ 120` |
+| `t = 50` | PATCH `display_name`; bind **UNSET** for `bio` | `"A"` | **Still expires around `t = 120`** |
+| `t = 50` | If instead rewritten `bio = "A"` with TTL 120 | `"A"` | TTL **restarts** from this write, around `t = 170` |
+| `t = 50` | If instead bound **NULL** for `bio` | Deleted | Deletion marker written; no live value |
+| `t ≈ 120` | Original `bio` expires if only UNSET at t=50 | No live value | Expiration represented via tombstone/expiration mechanism |
 
-Ba nhánh ở `t=50` là **ba kịch bản độc lập**, không diễn ra đồng thời trên cùng hàng.
+The three branches at `t=50` are **three independent scenarios**, not happening simultaneously on the same row.
 
-**Kết luận thiết kế:** nếu mục tiêu là **giữ nguyên giá trị và thời hạn hiện tại**, hãy **không ghi lại cell**. UNSET hữu ích vì câu PATCH vẫn có thể dùng một query shape cố định nhưng không reset TTL cho field không thay đổi.
+**Design takeaway:** if the goal is to **keep the current value and expiration**, **do not rewrite the cell**. UNSET is valuable because a PATCH can keep a single fixed query shape without resetting TTL on unchanged fields.
 
-### 5.2. Ghi lại cùng giá trị cũng là một mutation
+### 5.2. Rewriting the Same Value Is Still a Mutation
 
-Người học đôi khi nghĩ “bio vẫn bằng `A` thì Cassandra sẽ không làm gì”. Điều này không đúng nói chung. Một `UPDATE` ghi lại cùng giá trị có thể thay đổi **write timestamp** và thông tin TTL của cell, dù chuỗi mà `SELECT` trả về nhìn không khác.
+Learners sometimes assume "if `bio` already equals `A`, Cassandra won't do anything". That is generally false. An `UPDATE` rewriting the same value can alter the cell's **write timestamp** and TTL metadata, even if the string returned by `SELECT` looks identical.
 
-Ví dụ:
+Example:
 
 ~~~sql
--- Ghi rõ giá trị, không phải UNSET.
+-- Explicitly writes a value, not UNSET.
 UPDATE app_ks.user_profiles_by_id
 USING TTL 300
 SET bio = 'A'
 WHERE user_id = ?;
 ~~~
 
-Nếu mutation mới thắng theo quy tắc timestamp, nó tạo một phiên bản mới của bio và có thể đổi expiration. Không nên tự đồng nhất “giá trị bằng nhau” với “không có cập nhật”.
+If the new mutation wins by timestamp rules, it creates a new version of `bio` and can change its expiration. Never equate "equal values" with "no update occurred".
 
-## 6. TTL khi câu UPDATE có nhiều cột
+## 6. TTL When `UPDATE` Spans Multiple Columns
 
-Giả sử chỉ muốn đổi tên và giữ nguyên bio:
+Suppose you only want to change the name and keep `bio`:
 
 ~~~sql
 UPDATE app_ks.user_profiles_by_id
@@ -253,16 +253,16 @@ SET display_name = ?, bio = ?
 WHERE user_id = ?;
 ~~~
 
-Khi bind:
+When binding:
 
-- `display_name = "An mới"`: cột được ghi với TTL áp dụng theo statement.
-- `bio = UNSET`: **không có mutation cho bio**, vì vậy TTL đang tồn tại của bio **không được làm mới** bởi câu lệnh này.
+- `display_name = "New An"`: column is written with the statement's TTL.
+- `bio = UNSET`: **no mutation for `bio`**, so any existing TTL on `bio` **is not refreshed** by this statement.
 
-Ngược lại, nếu bind cả hai bằng giá trị cụ thể, **cả hai cột được ghi** và TTL có thể thay đổi theo lần ghi mới. Nếu bind bio thành NULL, đó là hành động xóa, không phải “giữ TTL như cũ”.
+Conversely, if both are bound with concrete values, **both columns are written** and their TTLs update per the new write. Binding `bio` to NULL deletes it—it does not "keep its old TTL".
 
-### 6.1. Không có USING TTL không nhất thiết giữ TTL cũ khi ghi lại giá trị
+### 6.1. Omitting `USING TTL` Does Not Preserve Old TTL When Rewriting a Value
 
-Một điểm rất dễ nhầm:
+A very easy mistake:
 
 ~~~sql
 UPDATE app_ks.user_profiles_by_id
@@ -270,51 +270,51 @@ SET display_name = ?, bio = ?
 WHERE user_id = ?;
 ~~~
 
-Nếu `bio` là **UNSET**, TTL của bio cũ không bị can thiệp.
+If `bio` is **UNSET**, the old `bio` TTL is untouched.
 
-Nếu `bio` được bind giá trị cụ thể, đây là **lần ghi mới cho bio**. Việc không nêu `USING TTL` không có nghĩa tự động sao chép TTL còn lại của phiên bản trước. Với bảng không có default TTL, lần ghi mới thông thường có thể làm cột không còn TTL cũ; với bảng có `default_time_to_live`, TTL áp dụng lại theo quy tắc của schema.
+If `bio` is bound to a concrete value, this is a **new write for `bio`**. Omitting `USING TTL` does not automatically copy the remaining seconds from the previous version. On a table without default TTL, a normal rewrite strips the old TTL; on a table with `default_time_to_live`, TTL applies per schema rules.
 
-Vì vậy, khi update từng phần, không thể coi một câu `UPDATE` ghi lại mọi field bằng giá trị trước đó là tương đương với việc chỉ cập nhật field được gửi.
+Thus, during partial updates, an `UPDATE` rewriting every field with its prior values is never equivalent to updating only the submitted fields.
 
-### 6.2. Table default_time_to_live
+### 6.2. Table `default_time_to_live`
 
-Cassandra có thể cấu hình TTL mặc định ở mức bảng:
+Cassandra supports configuring a table-level default TTL:
 
 ~~~sql
--- DDL minh họa; dùng bảng thử nghiệm riêng nếu cần lab.
+-- Illustrative DDL; use a separate test table for lab exercises.
 ALTER TABLE app_ks.user_profiles_by_id
 WITH default_time_to_live = 86400;
 ~~~
 
-Đây là **thay đổi schema** và có ảnh hưởng rộng; **không áp dụng trên bảng production chỉ để thử bài học**. Khi bảng có default TTL:
+This is a **schema change** with broad impact; **never run it on a production table just to test this lesson**. When a table has a default TTL:
 
-- Cell được ghi mới chịu quy tắc TTL mặc định hoặc TTL được chỉ định tường minh theo cú pháp cho phép.
-- Cell được **UNSET** không phải cell mới được ghi, nên việc PATCH field khác không tự “gia hạn” TTL của nó.
-- `TTL 0`, default TTL và các giới hạn tương thích có quy tắc riêng tùy phiên bản. Hãy xác minh trước khi dùng chúng để biểu đạt “không bao giờ hết hạn”.
-- Thay đổi default TTL ở schema **không có nghĩa gia hạn đồng loạt mọi cell hiện có** như khi ứng dụng ghi lại tất cả.
+- Newly written cells follow the default TTL or an explicit TTL per allowed syntax.
+- **UNSET** cells are not newly written cells, so PATCHing another field does not "extend" their TTL.
+- `TTL 0`, default TTL, and compatibility bounds have version-specific rules. Verify them before using them to mean "never expire".
+- Changing default TTL in the schema **does not bulk-renew all existing cells** as if the application had rewritten everything.
 
-Với dữ liệu cần giữ lâu dài, hãy thiết kế TTL/retention theo use case và phiên bản Cassandra, không dùng một giá trị mặc định mơ hồ cho tất cả entity.
+For long-lived data, design TTL/retention around the use case and Cassandra version rather than a vague blanket default for all entities.
 
-## 7. Giữ nguyên giá trị không đồng nghĩa ngăn hết hạn
+## 7. Keeping a Value Does Not Prevent Expiration
 
-UNSET chỉ có nghĩa **lần ghi này không thay đổi cell đó**. Nó **không đóng băng thời gian**.
+UNSET only means **this write does not alter that cell**. It **does not freeze time**.
 
 ~~~text
-0s:  bio = "A", TTL 120
-50s: PATCH display_name, bio = UNSET
-90s: SELECT -> bio có thể vẫn là "A"
-125s: SELECT -> bio đã hết TTL, có thể quan sát null
+0s:   bio = "A", TTL 120
+50s:  PATCH display_name, bio = UNSET
+90s:  SELECT -> bio may still be "A"
+125s: SELECT -> bio hit TTL, may observe null
 ~~~
 
-Không được diễn giải “giữ nguyên” thành “đảm bảo bio luôn tồn tại sau PATCH”. Nếu yêu cầu nghiệp vụ là **gia hạn TTL**, phải thực hiện **mutation chủ động** với TTL mới trên cột cần gia hạn và chấp nhận tác động của write timestamp/replication.
+Never interpret "preserve" as "guarantee `bio` remains alive after PATCH". If the business requirement is to **extend TTL**, perform an **active mutation** with a new TTL on the column to extend, accepting write timestamp and replication implications.
 
-Tương tự, nếu client PATCH chỉ đổi avatar nhưng một writer khác xóa bio cùng lúc, UNSET **không khôi phục bio** và cũng không khóa bio chống concurrent writer. UNSET là **bỏ qua một cột trong một mutation**, không phải consistency guard.
+Similarly, if a PATCH updates only the avatar while another writer concurrently deletes `bio`, UNSET **does not restore `bio`** and does not lock `bio` against concurrent writers. UNSET simply **skips a column in a mutation**; it is not a consistency guard.
 
-## 8. Java driver 4.x: UNSET trên BoundStatement
+## 8. Java Driver 4.x: UNSET on `BoundStatement`
 
-Trong Java driver Cassandra 4.x, `PreparedStatement` định nghĩa các bind variables; `BoundStatement` chứa giá trị cụ thể cho **một lần thực thi**. Các phương thức như `setString(...)`, `setToNull(...)` và `unset(...)` giúp diễn đạt ba ý định.
+In Cassandra Java driver 4.x, `PreparedStatement` defines bind variables; `BoundStatement` holds concrete values for **one execution**. Methods like `setString(...)`, `setToNull(...)`, and `unset(...)` express the three intents.
 
-Ví dụ CQL cố định:
+Fixed CQL example:
 
 ~~~sql
 UPDATE app_ks.user_profiles_by_id
@@ -322,16 +322,16 @@ SET display_name = ?, bio = ?, avatar_url = ?
 WHERE user_id = ?;
 ~~~
 
-Vị trí bind (đếm từ 0):
+Bind positions (0-based):
 
-| Vị trí | Bind marker | Yêu cầu |
+| Position | Bind Marker | Requirement |
 | ---: | --- | --- |
-| 0 | `display_name` | VALUE, NULL hoặc UNSET tùy PATCH |
-| 1 | `bio` | VALUE, NULL hoặc UNSET tùy PATCH |
-| 2 | `avatar_url` | VALUE, NULL hoặc UNSET tùy PATCH |
-| 3 | `user_id` trong `WHERE` | **Bắt buộc bind UUID hợp lệ** |
+| 0 | `display_name` | VALUE, NULL, or UNSET depending on PATCH |
+| 1 | `bio` | VALUE, NULL, or UNSET depending on PATCH |
+| 2 | `avatar_url` | VALUE, NULL, or UNSET depending on PATCH |
+| 3 | `user_id` in `WHERE` | **Must bind a valid UUID** |
 
-### 8.1. Ví dụ giữ nguyên bio và avatar
+### 8.1. Example Preserving `bio` and `avatar`
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -364,32 +364,32 @@ public final class ProfilePatchGateway {
 }
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-1. Mẫu CQL được chuẩn bị **một lần** trên `CqlSession` có vòng đời dài.
-2. Mỗi request tạo một `BoundStatement` mới.
-3. `setString(0, newName)` ghi tên mới.
-4. `unset(1)` và `unset(2)` bỏ qua bio/avatar, không yêu cầu xóa chúng.
-5. `setUuid(3, userId)` đặt **partition key bắt buộc**.
-6. Đây là `UPDATE` không điều kiện: nếu hàng chưa tồn tại, Cassandra có thể thực hiện upsert. Nếu nghiệp vụ chỉ cho phép sửa hàng đã có, cần `IF EXISTS`/CAS hoặc quy trình phù hợp.
+1. The CQL template is prepared **once** on a long-lived `CqlSession`.
+2. Each request creates a new `BoundStatement`.
+3. `setString(0, newName)` writes the new display name.
+4. `unset(1)` and `unset(2)` skip `bio`/`avatar` without requesting their deletion.
+5. `setUuid(3, userId)` sets the **mandatory partition key**.
+6. This is an unconditional `UPDATE`: if the row does not exist yet, Cassandra may upsert it. If business rules allow updating only existing rows, use `IF EXISTS`/CAS or an appropriate workflow.
 
-**Quan trọng đối với driver 4.x:** những phương thức thay đổi option/giá trị trên `BoundStatement` thường trả về **một BoundStatement mới** theo API bất biến. Hãy **gán/chain kết quả** như ví dụ, không gọi `statement.unset(1)` rồi bỏ qua giá trị trả về.
+**Important for driver 4.x:** methods modifying options/values on `BoundStatement` generally return **a new `BoundStatement`** under the immutable API. Always **assign/chain the return value** as shown, rather than calling `statement.unset(1)` and discarding the result.
 
-### 8.2. NULL là một hành động khác
+### 8.2. NULL Is a Different Action
 
 ~~~java
 BoundStatement clearBio = patch.bind()
-    .unset(0)            // Giữ nguyên display_name.
-    .setToNull(1)        // Xóa bio -> mutation/tombstone.
-    .unset(2)            // Giữ nguyên avatar_url.
+    .unset(0)            // Keep display_name.
+    .setToNull(1)        // Delete bio -> mutation/tombstone.
+    .unset(2)            // Keep avatar_url.
     .setUuid(3, userId);
 
 session.execute(clearBio);
 ~~~
 
-Đừng hoán đổi `setToNull(1)` và `unset(1)` chỉ vì cả hai cùng “không có chuỗi để ghi”. Đó là **hai lệnh nghiệp vụ khác nhau**.
+Never swap `setToNull(1)` and `unset(1)` just because neither passes a string to write. They are **two completely different business commands**.
 
-### 8.3. Ghi giá trị rỗng không phải xóa
+### 8.3. Writing an Empty Value Is Not Deletion
 
 ~~~java
 BoundStatement setEmptyBio = patch.bind()
@@ -399,42 +399,42 @@ BoundStatement setEmptyBio = patch.bind()
     .setUuid(3, userId);
 ~~~
 
-Nếu validation cho phép chuỗi rỗng, mutation này có ý nghĩa **đặt bio thành chuỗi rỗng**, không phải UNSET hoặc NULL. Ứng dụng có thể chọn quy tắc “chuỗi chỉ có khoảng trắng là invalid”, nhưng phải biến đó thành **hợp đồng API rõ ràng**, không để driver quyết định thay cho nghiệp vụ.
+If validation allows empty strings, this mutation means **set `bio` to an empty string**, not UNSET or NULL. The application may enforce "whitespace-only strings are invalid", but must codify that as an **explicit API contract** instead of letting the driver decide for the business.
 
-## 9. Không được UNSET mọi bind marker
+## 9. Not Every Bind Marker Can Be UNSET
 
-Tính năng UNSET được thiết kế cho các **vị trí hợp lệ** trong câu CQL/protocol. Những trường dùng để **định vị dữ liệu hoặc kiểm tra điều kiện** thường không thể bị bỏ trống một cách hợp lệ.
+The UNSET feature is designed for **valid positions** in a CQL statement/protocol. Fields used to **locate data or evaluate conditions** generally cannot be validly left unset.
 
-Ví dụ sau là **sai ý định**:
+The following example has **invalid intent**:
 
 ~~~java
 BoundStatement wrong = patch.bind()
     .setString(0, "An")
     .unset(1)
     .unset(2)
-    .unset(3);  // Không cung cấp user_id trong WHERE.
+    .unset(3);  // Fails to supply user_id in WHERE.
 
-session.execute(wrong); // Truy vấn không có khóa định vị hợp lệ.
+session.execute(wrong); // Query lacks a valid locating key.
 ~~~
 
-**Nguyên tắc:**
+**Rules:**
 
-- Partition key/clustering key trong `WHERE` hoặc `INSERT` phải có giá trị hợp lệ theo schema.
-- Bind variable trong các điều kiện `IF version = ?`, `IF state = ?` không được coi là “nếu UNSET thì tự bỏ qua điều kiện” trừ khi cú pháp và phiên bản hỗ trợ cụ thể, được kiểm chứng. **Không thiết kế logic dựa trên giả định đó.**
-- UNSET không dùng để thay **tên bảng**, **tên cột**, `ORDER BY` hay cấu trúc CQL.
-- Những thao tác với collections, counters, conditional updates và kiểu dữ liệu đặc biệt có hạn chế riêng; cần kiểm tra compatibility theo driver/protocol/Cassandra version.
+- Partition keys / clustering keys in `WHERE` or `INSERT` must have valid values per the schema.
+- Bind variables in conditions like `IF version = ?`, `IF state = ?` must not be assumed to "auto-skip the condition if UNSET" unless specifically supported and verified for your syntax and version. **Do not design logic around that assumption.**
+- UNSET cannot substitute for **table names**, **column names**, `ORDER BY`, or CQL structure.
+- Operations involving collections, counters, conditional updates, and special data types have specific limitations; verify compatibility against your driver/protocol/Cassandra version.
 
-**UNSET không phải từ khóa CQL chung để chèn tùy ý vào câu query.** Nó là trạng thái bind value ở giao thức/driver đối với vị trí được hỗ trợ; không viết `SET bio = UNSET` rồi giả định tương đương với `BoundStatement.unset(...)`.
+**UNSET is not a general CQL keyword you can insert anywhere into a query.** It is a protocol/driver bind-value state for supported positions; do not write `SET bio = UNSET` assuming it is equivalent to `BoundStatement.unset(...)`.
 
-### 9.1. Protocol và phiên bản
+### 9.1. Protocol and Versions
 
-Hỗ trợ UNSET trong prepared statements gắn với **native protocol** tương ứng (các phiên bản protocol hiện đại, từ v4, hỗ trợ unset values). Nếu cluster/driver cũ hoặc dùng một API trừu tượng che đi bind state, hành vi có thể khác.
+UNSET support in prepared statements ties to the corresponding **native protocol** (modern protocol versions, starting from v4, support unset values). On older clusters/drivers or through abstractions that hide bind state, behavior may differ.
 
-Khi dùng Spring Data Cassandra, cần kiểm chứng **phiên bản Spring Data + Java driver + Cassandra server** đang chạy; không suy diễn tất cả API repository đều cho caller truyền trạng thái UNSET trực tiếp.
+When using Spring Data Cassandra, verify your running **Spring Data + Java driver + Cassandra server** versions; do not assume every repository API lets callers pass UNSET directly.
 
-## 10. INSERT và sự khác biệt giữa không gửi cột với gửi null
+## 10. `INSERT` and Omitting a Column vs. Sending Null
 
-Trong Cassandra, `INSERT` có thể **upsert** hàng hiện có. Khi muốn giữ giá trị cũ của một cột mà câu insert không cần sửa, cách đơn giản nhất là **không nêu cột đó**.
+In Cassandra, `INSERT` can **upsert** an existing row. When you want to keep an existing column's value untouched during an insert, the simplest way is to **omit that column**.
 
 ~~~sql
 INSERT INTO app_ks.user_profiles_by_id
@@ -442,9 +442,9 @@ INSERT INTO app_ks.user_profiles_by_id
 VALUES (?, ?);
 ~~~
 
-Với hàng đã có `bio` và `avatar_url`, những cột không xuất hiện trong câu `INSERT` này thường **không bị ghi đè chỉ vì không được liệt kê**. Nó không giống việc thêm `bio = null` một cách chủ động.
+For a row that already has `bio` and `avatar_url`, columns omitted from this `INSERT` are generally **not overwritten merely for being absent**. This is not the same as actively setting `bio = null`.
 
-Nếu dùng một câu `INSERT` chuẩn bị sẵn có nhiều cột:
+If using a multi-column prepared `INSERT`:
 
 ~~~sql
 INSERT INTO app_ks.user_profiles_by_id
@@ -452,62 +452,62 @@ INSERT INTO app_ks.user_profiles_by_id
 VALUES (?, ?, ?, ?);
 ~~~
 
-Khi bind UNSET vào các giá trị cột thông thường được hỗ trợ, ý định là **không cập nhật những cột đó**; bind NULL vào chúng lại biểu đạt xóa. Primary key `user_id` phải được cung cấp.
+Binding UNSET to supported regular columns expresses **do not update those columns**; binding NULL expresses deletion. Primary key `user_id` must be supplied.
 
-### 10.1. Không được nhầm insert/update với replace toàn bộ document
+### 10.1. Do Not Confuse Insert/Update with Full Document Replacement
 
-Cassandra không tự hiểu mỗi câu `INSERT` là “replace toàn bộ row giống thao tác PUT một document”. Các cột không được mutation động đến có thể vẫn giữ giá trị trước đó. Điều này giúp cập nhật từng phần, nhưng cũng là lý do cần định nghĩa rõ API:
+Cassandra does not treat every `INSERT` as "replace the entire row like an HTTP PUT on a document". Columns untouched by a mutation can retain their prior values. That enables partial updates, which is also why APIs must be clearly defined:
 
-- **POST create-only:** thường cần `IF NOT EXISTS` khi không muốn tạo đè một hàng có sẵn.
-- **PATCH partial update:** chỉ thay các field được yêu cầu; UNSET phù hợp.
-- **PUT replace:** nếu hợp đồng yêu cầu “field thiếu phải bị xóa”, phải chủ động thể hiện những xóa đó, không nhầm với UNSET.
+- **POST create-only:** typically needs `IF NOT EXISTS` to avoid overwriting an existing row.
+- **PATCH partial update:** alters only requested fields; UNSET fits well.
+- **PUT replace:** if the contract says "missing fields must be deleted", explicitly express those deletions instead of confusing them with UNSET.
 
-Chọn ngữ nghĩa HTTP trước, sau đó ánh xạ sang CQL một cách có chủ đích.
+Define HTTP semantics first, then map intentionally to CQL.
 
-## 11. JSON CQL: DEFAULT UNSET và DEFAULT NULL
+## 11. CQL JSON: `DEFAULT UNSET` vs. `DEFAULT NULL`
 
-Cassandra có cú pháp **`INSERT ... JSON`** cho trường hợp ghi giá trị từ JSON CQL. Ở những phiên bản hỗ trợ, phần `DEFAULT UNSET` cho phép **các cột vắng mặt trong JSON** được coi là không ghi, trong khi `DEFAULT NULL` diễn đạt việc coi cột thiếu như null theo ngữ nghĩa câu lệnh.
+Cassandra offers **`INSERT ... JSON`** syntax for inserting values from a CQL JSON payload. In supported versions, `DEFAULT UNSET` treats **fields absent from the JSON** as unwritten, whereas `DEFAULT NULL` treats missing fields as null under the statement's semantics.
 
-Ví dụ minh họa, nếu bảng đã có dữ liệu:
+Illustrative example if the table already holds data:
 
 ~~~sql
--- Chỉ cập nhật những cột được nêu trong JSON.
+-- Updates only the columns specified in JSON.
 INSERT INTO app_ks.user_profiles_by_id JSON
 '{"user_id":"11111111-1111-4111-8111-111111111111",
-  "display_name":"An mới"}'
+  "display_name":"New An"}'
 DEFAULT UNSET;
 ~~~
 
-Nếu chọn:
+If instead you choose:
 
 ~~~sql
--- Cẩn thận: cột vắng mặt có thể bị hiểu là null/xóa.
+-- Caution: absent columns may be treated as null/deleted.
 INSERT INTO app_ks.user_profiles_by_id JSON
 '{"user_id":"11111111-1111-4111-8111-111111111111",
-  "display_name":"An mới"}'
+  "display_name":"New An"}'
 DEFAULT NULL;
 ~~~
 
-thì hậu quả đối với các cột thiếu khác biệt đáng kể. **Không nhầm tùy chọn `DEFAULT UNSET` của CQL JSON với trạng thái UNSET bind variable của Java driver**: hai cơ chế có liên hệ về mục đích bỏ qua cập nhật, nhưng được biểu diễn ở hai API khác nhau.
+the impact on missing fields differs dramatically. **Do not confuse CQL JSON's `DEFAULT UNSET` option with the Java driver's UNSET bind-variable state**: both relate to skipping updates, but live in two different APIs.
 
-Lưu ý:
+Notes:
 
-- Phải kiểm tra **cú pháp và hành vi mặc định** của `INSERT JSON` ở phiên bản Cassandra đang triển khai.
-- Một field **xuất hiện rõ ràng với giá trị JSON `null`** không giống field **vắng mặt** khi dùng `DEFAULT UNSET`.
-- Ví dụ JSON này dành cho **CQL JSON literal** trong môi trường học; API web vẫn phải validate dữ liệu và tránh ghép JSON không tin cậy trực tiếp vào chuỗi CQL.
-- Đối với ứng dụng Java cần kiểm soát từng cột và prepared statement, thường ưu tiên **bind markers** rõ ràng.
+- Always check the **syntax and default behavior** of `INSERT JSON` on your deployed Cassandra version.
+- A field **explicitly present with JSON `null`** differs from an **absent** field under `DEFAULT UNSET`.
+- This JSON example shows a **CQL JSON literal** for learning; web APIs must still validate input and avoid concatenating untrusted JSON into CQL strings.
+- For Java applications requiring per-column control and prepared statements, explicit **bind markers** are usually preferred.
 
-## 12. API PATCH cần ba trạng thái, Optional không đủ
+## 12. PATCH APIs Need Three States; `Optional` Is Not Enough
 
-Trong Java, `Optional<String>` có thể biểu đạt “có giá trị” và “không có giá trị”, nhưng **không biểu đạt đầy đủ ba trạng thái**:
+In Java, `Optional<String>` expresses "present" vs. "absent", but **cannot represent all three states**:
 
 ~~~text
-field không được gửi   -> KEEP (UNSET)
-field được gửi = null  -> CLEAR (NULL)
-field được gửi = "A"   -> SET ("A")
+field not sent         -> KEEP (UNSET)
+field sent as null     -> CLEAR (NULL)
+field sent as "A"      -> SET ("A")
 ~~~
 
-Nếu DTO chỉ có:
+If a DTO only has:
 
 ~~~java
 public record ProfilePatchRequest(
@@ -517,9 +517,9 @@ public record ProfilePatchRequest(
 ) {}
 ~~~
 
-thì trong cách mapping JSON thông thường, cả **vắng mặt** lẫn **JSON null** đều dễ trở thành Java `null`. Khi đó server không biết client muốn **giữ nguyên** hay **xóa**.
+then under standard JSON mapping, both **absent** and **JSON null** become Java `null`. The server cannot tell whether the client wanted to **keep** or **delete**.
 
-### 12.1. Mô hình PatchField với ba ý định
+### 12.1. Modeling `PatchField` with Three Intents
 
 ~~~java
 import java.util.Objects;
@@ -552,19 +552,19 @@ public record PatchField<T>(Mode mode, T value) {
 }
 ~~~
 
-Mô hình này giữ được sự khác biệt giữa:
+This model preserves the distinction among:
 
 ~~~java
 PatchField<String> unchanged = PatchField.keep();
 PatchField<String> deleted = PatchField.clear();
-PatchField<String> written = PatchField.set("Tiểu sử mới");
+PatchField<String> written = PatchField.set("New bio");
 ~~~
 
-Không nên ép `PatchField.keep()` thành Java `null` rồi ở tầng gateway lại diễn giải thành xóa. Cần truyền nguyên ý định cho tới lúc bind CQL.
+Never collapse `PatchField.keep()` into Java `null` only to have the gateway later interpret `null` as deletion. Carry the exact intent all the way down to CQL binding.
 
-### 12.2. Đọc trạng thái field từ JSON
+### 12.2. Reading Field State from JSON
 
-Với Jackson `JsonNode`, có thể phân biệt **field vắng mặt** và **field null**:
+With Jackson `JsonNode`, you can distinguish **absent fields** from **null fields**:
 
 ~~~java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -588,25 +588,25 @@ static PatchField<String> readTextPatch(
 }
 ~~~
 
-`body.has(name)` trả true khi field **có tồn tại trong object, kể cả JSON null**; `hasNonNull(...)` không phù hợp nếu cần phân biệt null với vắng mặt. Ví dụ giả định `body` là JSON object không null, controller đã validate quyền truy cập và giới hạn kích thước nội dung.
+`body.has(name)` returns true whenever the field **exists in the object, including JSON null**; `hasNonNull(...)` is unsuitable when null must be distinguished from absent. The example assumes `body` is a non-null JSON object and the controller already validated access permissions and payload size limits.
 
-### 12.3. Quy ước PATCH không phải thuộc tính tự động của Cassandra
+### 12.3. PATCH Conventions Are Not Automatic Cassandra Properties
 
-Có thể định nghĩa:
+You can define:
 
-| JSON request | Ý định tầng HTTP | CQL |
+| JSON Request | HTTP-Layer Intent | CQL |
 | --- | --- | --- |
-| `{}` | Không đổi gì | Không phát update |
-| `{"bio": null}` | Xóa bio | Bind NULL hoặc `DELETE bio` |
-| `{"bio": ""}` | Đặt bio thành chuỗi rỗng | Bind chuỗi rỗng (nếu hợp lệ) |
-| `{"bio": "Mới"}` | Đặt giá trị mới | Bind VALUE |
-| `{"displayName": "An mới"}` | Chỉ đổi tên | Bind VALUE cho tên, UNSET cho bio/avatar |
+| `{}` | Change nothing | Emit no update |
+| `{"bio": null}` | Delete `bio` | Bind NULL or `DELETE bio` |
+| `{"bio": ""}` | Set `bio` to empty string | Bind empty string (if valid) |
+| `{"bio": "New"}` | Set new value | Bind VALUE |
+| `{"displayName": "New An"}` | Change name only | Bind VALUE for name, UNSET for bio/avatar |
 
-Một hệ thống khác có thể chọn ngữ nghĩa HTTP riêng; quan trọng là **có tài liệu và test khẳng định** quy tắc. Không để tình cờ của JSON mapper quyết định hành vi xóa dữ liệu.
+Another system may choose different HTTP semantics; what matters is **documenting and testing** the rules. Never let accidental JSON mapper defaults dictate data deletion.
 
-## 13. Kết hợp PatchField và BoundStatement bất biến
+## 13. Combining `PatchField` and Immutable `BoundStatement`
 
-Ta mở rộng gateway để hỗ trợ PATCH nhiều cột với query shape ổn định:
+We extend the gateway to support multi-column PATCH with a stable query shape:
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -652,7 +652,7 @@ public final class ProfilePatchServiceGateway {
         if (displayName.mode() == PatchField.Mode.KEEP
                 && bio.mode() == PatchField.Mode.KEEP
                 && avatar.mode() == PatchField.Mode.KEEP) {
-            return; // Không cần phát mutation khi tất cả đều KEEP.
+            return; // No need to emit a mutation when all are KEEP.
         }
 
         BoundStatement statement = patch.bind().setUuid(3, userId);
@@ -664,67 +664,67 @@ public final class ProfilePatchServiceGateway {
 }
 ~~~
 
-Đoạn code dùng **Java 17+** vì `record` và switch expression, cùng Java driver 4.x. Với dự án Java thấp hơn, có thể viết POJO và switch statement tương đương. Kiểu dữ liệu `PatchField<String>` được định nghĩa ở phần trước; service phải validate length, authorization và content-policy.
+This snippet uses **Java 17+** for `record` and switch expressions alongside Java driver 4.x. For older Java versions, write an equivalent POJO and switch statement. `PatchField<String>` was defined in the previous section; the service must validate lengths, authorization, and content policies.
 
-**Lợi ích:**
+**Benefits:**
 
-- Một `PreparedStatement` có **cấu trúc CQL ổn định**, không phải tạo chuỗi query mới cho từng request.
-- Mỗi field KEEP → UNSET; CLEAR → NULL; SET → giá trị cụ thể.
-- Mỗi request tạo `BoundStatement` riêng; không chia sẻ statement với giá trị bind giữa các luồng.
-- Trường hợp toàn KEEP được xử lý như **no-op**, không giả định server sẽ tự tối ưu mọi câu UPDATE chỉ có UNSET.
+- One `PreparedStatement` with a **stable CQL structure**, avoiding building new query strings per request.
+- Every KEEP field → UNSET; CLEAR → NULL; SET → concrete value.
+- Each request creates its own `BoundStatement`; bound statements are never shared across threads.
+- All-KEEP requests are handled as **no-ops** rather than assuming the server optimizes all-UNSET updates.
 
-**Giới hạn:**
+**Limitations:**
 
-- Đây là `UPDATE` không điều kiện, có thể tạo hàng nếu khóa chưa có và một số field được ghi.
-- Nó **không bảo vệ lost update** đối với hai request cùng sửa một cột.
-- Nó không kiểm tra JSON PATCH có quyền sửa mọi field hay không.
-- Việc ghi giá trị NULL tạo tombstone; khi có hàng triệu PATCH xóa field, cần đo chi phí đọc/compaction.
+- This is an unconditional `UPDATE`, which can create a row if the key does not exist yet and some fields are written.
+- It **does not prevent lost updates** when two requests edit the same column concurrently.
+- It does not verify whether the JSON PATCH is authorized to edit every field.
+- Writing NULL creates tombstones; if millions of PATCHes clear fields, measure read/compaction cost.
 
-## 14. Cập nhật một cột ở client khác khi ta UNSET cột đó
+## 14. Another Client Updates a Column While You UNSET It
 
-Giả sử:
+Suppose:
 
 ~~~text
 T0: bio = "A", avatar_url = "a.png"
-T1: Request X đổi avatar_url thành "b.png", UNSET bio
-T2: Request Y đổi bio thành "B", UNSET avatar_url
+T1: Request X changes avatar_url to "b.png", UNSET bio
+T2: Request Y changes bio to "B", UNSET avatar_url
 ~~~
 
-Với hai mutation trên **hai cell khác nhau** và không có điều kiện nghiệp vụ phức tạp, Cassandra có thể giữ cả hai thay đổi:
+With two mutations touching **two different cells** and no cross-field invariants, Cassandra can preserve both updates:
 
 ~~~text
 bio = "B"
 avatar_url = "b.png"
 ~~~
 
-Đây là một lợi ích của việc **không ghi lại các cột không thay đổi**. Nếu cả hai request đều ghi snapshot đầy đủ chứa giá trị cũ của cột còn lại, một request có thể ghi đè cập nhật của request kia theo timestamp.
+This is a key benefit of **not rewriting unchanged columns**. If both requests wrote full snapshots carrying the old value of the other column, one request could overwrite the other's update by timestamp.
 
-Tuy nhiên:
+However:
 
-- Nếu hai request cùng **sửa bio**, UNSET không giúp giải quyết conflict trên bio.
-- Nếu thay đổi avatar và bio phải hợp lệ **như một tổ hợp**, update các cell độc lập không tự bảo vệ invariant đó.
-- Concurrent writes vẫn được hòa giải theo Cassandra write timestamp; **UNSET không cung cấp khóa, transaction hay kiểm tra version**.
-- Nếu cần “chỉ PATCH trên phiên bản vừa đọc”, phải dùng LWT/optimistic concurrency phù hợp, ví dụ `IF version = ?`.
+- If two requests both **edit `bio`**, UNSET does not resolve conflicts on `bio`.
+- If `avatar` and `bio` must remain valid **together as a pair**, independent cell updates do not protect that invariant.
+- Concurrent writes still reconcile by Cassandra write timestamp; **UNSET provides no lock, transaction, or version check**.
+- If you need "PATCH only against the version just read", use LWT/optimistic concurrency such as `IF version = ?`.
 
-## 15. UNSET và optimistic locking bằng LWT: hai mục đích khác nhau
+## 15. UNSET vs. Optimistic Locking with LWT: Two Different Goals
 
-UNSET trả lời câu hỏi:
+UNSET answers:
 
-> “Tôi **không định sửa cột này** trong mutation hiện tại.”
+> "I **do not intend to modify this column** in the current mutation."
 
-LWT/CAS trả lời:
+LWT/CAS answers:
 
-> “Chỉ thực hiện mutation **nếu trạng thái hiện tại vẫn khớp** điều kiện tôi mong đợi.”
+> "Execute this mutation **only if the current state still matches** my expected condition."
 
-Ví dụ bảng có thêm `version bigint` được quản lý nhất quán theo ứng dụng:
+Example table adding an application-managed `version bigint`:
 
 ~~~sql
--- Ví dụ DDL bổ sung trong lab, không chạy nếu cột đã tồn tại.
+-- Illustrative DDL addition in lab; skip if column already exists.
 ALTER TABLE app_ks.user_profiles_by_id
 ADD version bigint;
 ~~~
 
-Câu conditional PATCH:
+Conditional PATCH statement:
 
 ~~~sql
 UPDATE app_ks.user_profiles_by_id
@@ -733,22 +733,22 @@ WHERE user_id = ?
 IF version = ?;
 ~~~
 
-Với cách này:
+With this pattern:
 
-- Cột PATCH **KEEP** có thể bind UNSET ở vị trí SET tương ứng.
-- Cột PATCH **CLEAR** bind NULL.
-- Cột PATCH **SET** bind giá trị mới.
-- `version` mới phải được cung cấp và tăng theo quy tắc ứng dụng.
-- `user_id` trong `WHERE` và `expectedVersion` trong `IF` phải có giá trị hợp lệ; **không UNSET chúng**.
-- Kết quả phải được đọc qua `[applied]`/`ResultSet.wasApplied()`, và việc dùng UNSET ở conditional statement cần được **kiểm chứng trên Cassandra/driver phiên bản thực tế**.
+- **KEEP** PATCH columns bind UNSET in their `SET` positions.
+- **CLEAR** PATCH columns bind NULL.
+- **SET** PATCH columns bind the new value.
+- The new `version` must be provided and incremented per application rules.
+- `user_id` in `WHERE` and `expectedVersion` in `IF` must have valid values; **never UNSET them**.
+- Outcomes must be checked via `[applied]`/`ResultSet.wasApplied()`, and using UNSET in conditional statements should be **verified on your exact Cassandra/driver versions**.
 
-**LWT không làm mất ý nghĩa của UNSET:** một CAS thành công vẫn chỉ ghi các cell được yêu cầu; cell UNSET tiếp tục giữ nguyên giá trị và TTL hiện có.
+**LWT does not negate UNSET:** a successful CAS still writes only requested cells; UNSET cells keep their existing values and TTLs.
 
-**Đánh đổi:** Paxos cần thêm phối hợp replica và chi phí so với write thường. Chỉ áp dụng khi nghiệp vụ phải bảo vệ concurrent update, không bật LWT cho mọi PATCH theo phản xạ.
+**Trade-off:** Paxos requires extra replica coordination and cost compared to normal writes. Apply it only where concurrent updates must be guarded—never enable LWT reflexively on every PATCH.
 
-## 16. Spring Data Cassandra: repository save có nghĩa gì với null?
+## 16. Spring Data Cassandra: What Does Repository `save` Mean for Null?
 
-Spring Data Cassandra cung cấp `CassandraRepository` và `CassandraTemplate` cho thao tác entity. Ví dụ entity:
+Spring Data Cassandra provides `CassandraRepository` and `CassandraTemplate` for entity operations. Example entity:
 
 ~~~java
 import java.util.UUID;
@@ -788,53 +788,53 @@ public interface UserProfileRepository
 }
 ~~~
 
-### 16.1. Đừng suy diễn từ Java null ra CQL UNSET
+### 16.1. Do Not Infer CQL UNSET from Java `null`
 
-Một entity Java có `bio == null` **không tự cho bạn biết** caller muốn:
+A Java entity with `bio == null` **does not tell you** whether the caller meant:
 
-- Giữ nguyên bio cũ vì request PATCH không gửi bio.
-- Xóa bio cũ vì request PATCH gửi `"bio": null`.
-- Biểu diễn một hàng vừa đọc không có bio.
+- Keep the old `bio` because the PATCH omitted `bio`.
+- Delete the old `bio` because the PATCH sent `"bio": null`.
+- Represent a newly read row that had no `bio`.
 
-Tùy phiên bản, mapping strategy, write options và loại thao tác của Spring Data Cassandra, các trường null có thể bị bỏ qua, được gửi null hoặc được xử lý theo cơ chế riêng. Vì vậy **không thể tuyên bố chung** “`repository.save(entity)` luôn tương đương UNSET cho null” hoặc “luôn ghi tombstone”.
+Depending on Spring Data Cassandra version, mapping strategy, write options, and operation type, null fields may be skipped, sent as null, or handled specially. Therefore, **you cannot make a blanket claim** that "`repository.save(entity)` always treats null as UNSET" or "always writes a tombstone".
 
-**Cách làm an toàn:** đối với PATCH cần phân biệt chính xác KEEP/CLEAR/SET, sử dụng API update có **định nghĩa CQL tường minh**, bind trạng thái rõ ràng, hoặc xác minh khả năng mapping/update options của đúng phiên bản Spring Data Cassandra với integration test.
+**Safe approach:** for a PATCH that must strictly distinguish KEEP/CLEAR/SET, use an update API with **explicit CQL**, explicit bind states, or verify the mapping/update-option behavior of your exact Spring Data Cassandra version via integration tests.
 
-### 16.2. Load–modify–save có thể làm thay đổi field không liên quan
+### 16.2. Load–Modify–Save Can Alter Unrelated Fields
 
-Một cách triển khai thường thấy:
+A common pattern:
 
 ~~~java
 UserProfile entity = repository.findById(userId)
     .orElseThrow();
-// Chỉ thay displayName ở entity Java.
+// Modify only displayName on the Java entity.
 repository.save(entity);
 ~~~
 
-Nếu cơ chế save ghi lại các cột từ snapshot entity, và một writer khác đã cập nhật `bio` trong khoảng giữa read/save, mutation mới có thể **ghi lại bio cũ**. Kết quả phụ thuộc mapping/query thực tế, nhưng đây là **nguy cơ lost update** cần tránh bằng selective update hoặc CAS.
+If `save` writes columns from the entity snapshot and another writer updated `bio` between the read and the save, the new mutation can **overwrite `bio` with the old value**. Exact behavior depends on mapping/queries, yet this is a **lost-update risk** best avoided via selective updates or CAS.
 
-Ngoài ra, nếu bio có TTL, việc ghi lại cùng giá trị cũ có thể làm thay đổi expiration. Dùng entity save như thao tác PATCH toàn năng mà không kiểm tra CQL phát ra là thiết kế rủi ro.
+Additionally, if `bio` has a TTL, rewriting the same old value can alter its expiration. Using entity `save` as a catch-all PATCH without checking the emitted CQL is risky design.
 
-### 16.3. @Transient và @Nullable không đồng nghĩa UNSET theo request
+### 16.3. `@Transient` and `@Nullable` Do Not Mean Per-Request UNSET
 
-- `@Transient` của mapping dùng để **không persist một property** trong những ngữ cảnh tương ứng, không có nghĩa “field này chỉ UNSET ở request PATCH hôm nay”.
-- Annotation nullability của Java/Spring chủ yếu biểu đạt hợp đồng null, không tự mã hóa ba trạng thái KEEP/CLEAR/SET.
-- `Optional<T>` phù hợp cho nhiều API đọc nhưng không tự phân biệt “không xuất hiện” với “được gửi null” trong JSON PATCH.
+- Mapping `@Transient` marks a property **not to be persisted** in relevant contexts—not "UNSET this field only in today's PATCH request".
+- Java/Spring nullability annotations express null contracts, not three-state KEEP/CLEAR/SET encoding.
+- `Optional<T>` works well for many read APIs, but does not distinguish "absent" from "sent as null" in JSON PATCH.
 
-Với update từng phần, **mô hình hóa ý định ở tầng request/service**, không buộc toàn bộ ngữ nghĩa vào trạng thái null của một entity.
+For partial updates, **model intent at the request/service layer** rather than forcing all semantics onto an entity's null state.
 
-## 17. Chọn giữa CqlTemplate, CassandraTemplate và CqlSession
+## 17. Choosing Between `CqlTemplate`, `CassandraTemplate`, and `CqlSession`
 
-| API | Điểm mạnh | Điều phải kiểm tra với UNSET |
+| API | Strengths | What to Check Regarding UNSET |
 | --- | --- | --- |
-| `CassandraRepository` | CRUD theo khóa, mapping entity | `save(...)` xử lý null/bỏ qua field ra sao, có ghi lại cột khác không |
-| `CassandraTemplate` | Entity mapping, truy vấn theo tiêu chí, update API | Mapping của update/null và write options ở phiên bản thực tế |
-| `CqlTemplate`/`CqlOperations` | CQL và RowMapper tường minh | Phương thức bind có cho kiểm soát UNSET/NULL riêng hay không |
-| **`CqlSession` Java driver** | Trực tiếp chuẩn bị/bind statement và setToNull/unset | Trách nhiệm query, codec, CL, validation và vòng đời session |
+| `CassandraRepository` | Keyed CRUD, entity mapping | How `save(...)` treats nulls/skipped fields and whether other columns are rewritten |
+| `CassandraTemplate` | Entity mapping, criteria queries, update API | Update/null mapping and write options in your exact version |
+| `CqlTemplate`/`CqlOperations` | Explicit CQL and `RowMapper` | Whether binding methods allow independent UNSET/NULL control |
+| **`CqlSession` Java driver** | Direct statement prep/binding and `setToNull`/`unset` | Owning queries, codecs, CL, validation, and session lifecycle |
 
-Với bài toán cần **đúng ba trạng thái** cho từng bind variable, `CqlSession`/`BoundStatement` thường là đường **minh bạch** để học semantics. Một ứng dụng production có thể đóng gói nó thành **custom repository fragment** và vẫn dùng repository cho những thao tác khác.
+For problems requiring **exact three-state semantics** per bind variable, `CqlSession`/`BoundStatement` is usually the **clearest** path to learn and enforce semantics. A production app can encapsulate it in a **custom repository fragment** while still using repositories elsewhere.
 
-### 17.1. Spring quản lý session dài hạn
+### 17.1. Spring Manages Long-Lived Sessions
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -851,70 +851,70 @@ public class ProfileGatewayConfig {
 }
 ~~~
 
-Nếu Spring Boot đã tạo `CqlSession`, hãy inject và dùng lại; **không tạo một session mới cho mỗi HTTP PATCH**. Không đóng session trong `patch(...)`; vòng đời kết nối do Spring/application owner quản lý. Nếu có nhiều keyspace/session, dùng `@Qualifier` và tên bảng đầy đủ để tránh cập nhật nhầm dữ liệu.
+When Spring Boot provides `CqlSession`, inject and reuse it; **never create a new session per HTTP PATCH**. Do not close the session inside `patch(...)`; connection lifecycle belongs to Spring/the application context. With multiple keyspaces/sessions, use `@Qualifier` and keyspace-qualified table names to avoid updating the wrong data.
 
-## 18. UNSET và các kiểu collection, UDT, counter
+## 18. UNSET with Collections, UDTs, and Counters
 
-Cassandra có list/set/map, user-defined type (UDT) và counter. Cách cập nhật không luôn giống cột text đơn giản:
+Cassandra has lists/sets/maps, user-defined types (UDTs), and counters. Update rules do not always match plain text columns:
 
-1. **Collection bình thường:** ghi lại toàn bộ collection có thể thay thế nội dung đã lưu; nếu muốn giữ nguyên, không gửi mutation cho cột. Cú pháp thêm/xóa phần tử có semantics khác với replace toàn bộ.
-2. **Collection element:** đối với `map[key]` hoặc các phép biến đổi riêng, không được suy rằng bind UNSET ở mọi vị trí có nghĩa “bỏ qua” hợp lệ. Phải kiểm chứng đúng cú pháp CQL.
-3. **Frozen UDT/collection:** thường được coi là một giá trị nguyên khối khi ghi; UNSET cả cột sẽ giữ nguyên khối cũ, còn NULL có thể xóa khối. Muốn cập nhật một phần có thể cần đọc–ghi nguyên khối hoặc mô hình khác.
-4. **Counter:** có quy tắc cập nhật riêng với phép cộng/trừ và ràng buộc CQL; không đưa ví dụ `SET counter = NULL/UNSET` rồi khẳng định giống text.
-5. **Static columns:** gắn với partition theo quy tắc riêng, ảnh hưởng nhiều hàng clustering; cần hiểu scope trước khi áp dụng update từng phần.
+1. **Regular collections:** writing an entire collection replaces stored contents; to preserve it, emit no mutation for the column. Element add/remove syntax has different semantics from full replacement.
+2. **Collection elements:** for `map[key]` or targeted mutations, never assume binding UNSET in arbitrary positions means valid "skip". Verify exact CQL syntax.
+3. **Frozen UDTs/collections:** usually treated as a single atomic blob on write; UNSET on the whole column keeps the blob, while NULL can delete the blob. Partial updates may require read-modify-write or a different schema.
+4. **Counters:** follow special increment/decrement rules and CQL restrictions; do not extrapolate `SET counter = NULL/UNSET` as behaving like text.
+5. **Static columns:** scoped to the partition under specific rules, affecting multiple clustering rows; understand scope before partial updates.
 
-**Nguyên tắc:** chỉ áp dụng ví dụ `setString/unset/setToNull` một cách cơ học cho những loại cột thông thường được hỗ trợ; dữ liệu phân tán có nhiều kiểu mutation, và mỗi kiểu phải có test.
+**Rule:** apply the `setString/unset/setToNull` pattern mechanically only to supported regular scalar columns; distributed data has varied mutation types, and each needs its own tests.
 
-## 19. Tác động hiệu năng và tombstone: tránh xóa ngoài ý muốn
+## 19. Performance and Tombstone Impact: Avoiding Accidental Deletions
 
-Giả sử API mỗi ngày xử lý một triệu PATCH chỉ đổi `display_name`. Nếu mỗi PATCH vô tình bind `bio = null` và `avatar_url = null`:
+Suppose an API processes one million PATCHes per day changing only `display_name`. If every PATCH accidentally binds `bio = null` and `avatar_url = null`:
 
-- Hệ thống có thể phát sinh một lượng lớn marker xóa không cần thiết.
-- Replica cần xử lý thêm mutation và tombstone.
-- Các truy vấn đọc có thể chịu read amplification/GC/compaction pressure tùy phân bố dữ liệu, TTL và schema.
-- Các giá trị còn dùng được của người dùng có thể bị xóa — đây là lỗi **tính đúng đắn**, không chỉ lỗi hiệu năng.
+- The system generates huge volumes of unnecessary deletion markers.
+- Replicas process extra mutations and tombstones.
+- Read queries can suffer read amplification and GC/compaction pressure depending on data distribution, TTL, and schema.
+- Useful user data gets wiped — a **correctness bug**, not just a performance bug.
 
-Nếu bind UNSET hoặc không đưa hai field đó vào mutation:
+If those two fields are bound as UNSET or omitted from the mutation:
 
-- Không tạo xóa mới cho các field không được yêu cầu.
-- Giữ nguyên TTL và write timestamp hiện có của những cell đó.
-- Tránh làm mất cập nhật riêng của writer khác đối với các field không liên quan.
+- No new deletions are created for unrequested fields.
+- Existing TTLs and write timestamps on those cells stay intact.
+- Concurrent updates by other writers to unrelated fields are not clobbered.
 
-Tuy nhiên UNSET **không làm giảm mọi loại tombstone**:
+However, UNSET **does not eliminate all tombstones**:
 
-- TTL vốn có vẫn có thể hết hạn và trở thành tombstone.
-- Những lệnh DELETE/NULL thực sự vẫn tạo marker xóa.
-- Tombstone đã tồn tại không bị loại bỏ chỉ vì request sau dùng UNSET.
-- Compaction, repair và các quy tắc giữ tombstone vẫn cần quản lý độc lập.
+- Existing TTLs can still expire and become tombstones.
+- Genuine `DELETE`/NULL operations still create deletion markers.
+- Pre-existing tombstones are not removed just because later requests use UNSET.
+- Compaction, repair, and tombstone retention rules still require independent management.
 
-### 19.1. gc_grace_seconds không phải “thời gian UNSET có hiệu lực”
+### 19.1. `gc_grace_seconds` Is Not "How Long UNSET Takes Effect"
 
-Thông số `gc_grace_seconds` liên quan thời gian/điều kiện an toàn để tombstone có thể được dọn trong các quy trình lưu trữ/compaction theo phiên bản và topology. Nó **không** quyết định khi nào một trường UNSET được cập nhật.
+`gc_grace_seconds` governs the safety window/conditions under which tombstones can be purged during storage/compaction per Cassandra version and topology. It does **not** govern when an UNSET field is updated.
 
-Không hạ `gc_grace_seconds` tùy tiện chỉ vì thấy tombstone nhiều: nếu replica cũ không được repair/hội tụ đúng thời hạn, có nguy cơ dữ liệu đã xóa **xuất hiện lại** sau khi marker xóa bị dọn. Cần tuân theo chính sách repair, maintenance và tính năng tombstone GC của phiên bản Cassandra thực tế.
+Do not lower `gc_grace_seconds` carelessly just because tombstone counts look high: if stale replicas are not repaired/converged in time, deleted data risks **reappearing** once markers are purged. Follow repair, maintenance, and tombstone-GC rules for your actual Cassandra version.
 
-### 19.2. Quan sát thay vì suy đoán
+### 19.2. Observe Instead of Guessing
 
-Các tín hiệu hữu ích:
+Useful signals:
 
-| Quan sát | Ý nghĩa |
+| Observation | Meaning |
 | --- | --- |
-| Số PATCH chỉ đổi một field | Đánh giá khả năng selective update tiết kiệm mutation |
-| Tỷ lệ field CLEAR/SET/KEEP | Phát hiện API gửi null ngoài dự kiến |
-| `TTL(bio)` trước/sau KEEP | Xác minh không refresh TTL |
-| `WRITETIME(bio)` trước/sau KEEP | Xác minh không ghi phiên bản bio mới |
-| Tombstone metrics/warnings | Đánh giá chi phí xóa/TTL trên query thực |
-| Kích thước partition và số row đọc | Phát hiện vấn đề query-first ngoài phạm vi UNSET |
-| P95/P99 latency và timeout | Kiểm tra ảnh hưởng dưới tải và lỗi node |
-| Write conflict / LWT not applied | Tách cạnh tranh nghiệp vụ khỏi PATCH KEEP |
+| Count of single-field PATCHes | Evaluates how much mutation traffic selective updates save |
+| Ratio of CLEAR/SET/KEEP fields | Detects clients/APIs sending unexpected nulls |
+| `TTL(bio)` before/after KEEP | Verifies TTL was not refreshed |
+| `WRITETIME(bio)` before/after KEEP | Verifies no new `bio` version was written |
+| Tombstone metrics/warnings | Evaluates delete/TTL cost on real queries |
+| Partition size and rows read | Detects query-first issues outside UNSET's scope |
+| P95/P99 latency and timeouts | Checks impact under load and node faults |
+| Write conflicts / LWT not applied | Separates business contention from PATCH KEEP |
 
-Vì dữ liệu phân tán có độ trễ, consistency và compaction, một lệnh `SELECT` duy nhất không đủ làm bằng chứng hệ thống không có tombstone. Kết hợp test chức năng với metrics và kiểm tra schema.
+Because distributed data involves latency, consistency, and compaction, a single `SELECT` cannot prove no tombstones exist. Combine functional tests with metrics and schema checks.
 
-## 20. Bài lab: so sánh UNSET, NULL và VALUE
+## 20. Lab Exercise: Comparing UNSET, NULL, and VALUE
 
-### 20.1. Chuẩn bị dữ liệu
+### 20.1. Preparing Data
 
-Tạo bảng `user_profiles_by_id` như phần 2 trong keyspace thử nghiệm. Thêm một hàng:
+Create `user_profiles_by_id` as in Section 2 inside a test keyspace. Insert one row:
 
 ~~~sql
 INSERT INTO app_ks.user_profiles_by_id
@@ -922,13 +922,13 @@ INSERT INTO app_ks.user_profiles_by_id
 VALUES (
     11111111-1111-4111-8111-111111111111,
     'An',
-    'Thích chạy bộ',
+    'Loves running',
     'https://example.invalid/a.png',
-    'Đà Nẵng'
+    'Da Nang'
 );
 ~~~
 
-Kiểm tra:
+Verify:
 
 ~~~sql
 SELECT display_name, bio, avatar_url, city,
@@ -937,55 +937,55 @@ FROM app_ks.user_profiles_by_id
 WHERE user_id = 11111111-1111-4111-8111-111111111111;
 ~~~
 
-### 20.2. Trường hợp A: UNSET bio và avatar
+### 20.2. Case A: UNSET `bio` and `avatar`
 
-Trên Java driver, dùng gateway phần 8 với:
+In Java driver, use the gateway from Section 8 with:
 
 ~~~text
-display_name = VALUE("An mới")
+display_name = VALUE("New An")
 bio          = UNSET
 avatar_url   = UNSET
-user_id      = UUID của hàng thử nghiệm
+user_id      = UUID of test row
 ~~~
 
-**Kỳ vọng:** tên đổi, bio/avatar vẫn giữ giá trị cũ; `WRITETIME(bio)` không đổi do mutation này. Nếu bio có TTL đang chạy, nó tiếp tục đếm xuống và không bị reset vì KEEP.
+**Expected:** name changes; `bio`/`avatar` keep old values; `WRITETIME(bio)` does not change from this mutation. If `bio` has an active TTL, it continues counting down without being reset by KEEP.
 
-### 20.3. Trường hợp B: NULL bio
+### 20.3. Case B: NULL `bio`
 
 ~~~text
 display_name = UNSET
 bio          = NULL
 avatar_url   = UNSET
-user_id      = UUID của hàng thử nghiệm
+user_id      = UUID of test row
 ~~~
 
-**Kỳ vọng:** bio không còn giá trị sống sau mutation xóa được áp dụng; avatar và tên không bị sửa vì câu này. Trong Cassandra, xóa cell thường sinh tombstone; chỉ nhìn thấy null trên SELECT không đo trực tiếp được số tombstone.
+**Expected:** `bio` has no live value after the delete mutation applies; `avatar` and name are untouched by this statement. In Cassandra, cell deletion normally generates a tombstone; seeing null on `SELECT` alone does not directly measure tombstone count.
 
-### 20.4. Trường hợp C: VALUE rỗng hoặc mới
+### 20.4. Case C: Empty or New VALUE
 
 ~~~text
 display_name = UNSET
 bio          = VALUE("")
 avatar_url   = UNSET
-user_id      = UUID của hàng thử nghiệm
+user_id      = UUID of test row
 ~~~
 
-**Kỳ vọng:** bio có giá trị chuỗi rỗng, khác với null. Tiếp tục đặt `bio = "Đã cập nhật"` và so sánh `WRITETIME(bio)`.
+**Expected:** `bio` holds an empty string, distinct from null. Next set `bio = "Updated"` and compare `WRITETIME(bio)`.
 
-### 20.5. Trường hợp D: TTL không được làm mới khi KEEP
+### 20.5. Case D: TTL Is Not Refreshed on KEEP
 
-1. Ghi bio với TTL 120 giây trên **hàng mới riêng**.
-2. Đọc `TTL(bio)`, đợi một thời gian ngắn trong môi trường test có thể kiểm soát.
-3. PATCH tên với **bio UNSET**.
-4. Đọc lại `TTL(bio)` và `WRITETIME(bio)`, so sánh.
-5. Ghi lại bio với **TTL 120** bằng VALUE rồi quan sát TTL/WRITETIME mới.
-6. Không chạy test dựa trên giấc ngủ thời gian thật quá dài; dùng khung thời gian hợp lý và tolerance để tránh flaky test.
+1. Write `bio` with a 120-second TTL on a **separate fresh row**.
+2. Read `TTL(bio)`, wait briefly in a controlled test environment.
+3. PATCH display name with **`bio` UNSET**.
+4. Read `TTL(bio)` and `WRITETIME(bio)` again, and compare.
+5. Rewrite `bio` with **TTL 120** using VALUE and observe the new TTL/WRITETIME.
+6. Avoid tests sleeping for excessively long wall-clock durations; use reasonable time windows and tolerances to avoid flaky tests.
 
-**Không dùng chính hồ sơ production** cho thử nghiệm TTL và xóa dữ liệu.
+**Never use production profiles** for TTL and data-deletion experiments.
 
-## 21. Test Java cho PATCH ba trạng thái
+## 21. Java Tests for Three-State PATCH
 
-### 21.1. Unit test chuyển JSON thành KEEP/CLEAR/SET
+### 21.1. Unit Test Converting JSON to KEEP/CLEAR/SET
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1012,11 +1012,11 @@ void distinguishesAbsentNullAndValue() throws Exception {
 }
 ~~~
 
-Đoạn test dùng Java phù hợp với `var`, JUnit 5, Jackson và hai helper đã định nghĩa. Nó kiểm tra **ngữ nghĩa DTO**, chưa chứng minh Cassandra nhận UNSET đúng cách.
+This test uses Java compatible with `var`, JUnit 5, Jackson, and the two helpers defined earlier. It tests **DTO semantics**, not yet proving Cassandra receives UNSET properly.
 
-### 21.2. Integration test: UNSET giữ nguyên dữ liệu
+### 21.2. Integration Test: UNSET Preserves Existing Data
 
-Trong cluster Cassandra thử nghiệm, chuẩn bị `CqlSession session`, schema và một hàng có `bio = 'A'`:
+Against a test Cassandra cluster, prepare `CqlSession session`, the schema, and a row with `bio = 'A'`:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1036,7 +1036,7 @@ void unsetKeepsExistingBio() {
     session.execute(insert.bind(id, "An", "A"));
 
     ProfilePatchGateway gateway = new ProfilePatchGateway(session);
-    gateway.changeDisplayName(id, "An mới");
+    gateway.changeDisplayName(id, "New An");
 
     PreparedStatement select = session.prepare(
         "SELECT display_name, bio " +
@@ -1045,116 +1045,116 @@ void unsetKeepsExistingBio() {
     Row row = session.execute(select.bind(id)).one();
 
     assertNotNull(row);
-    assertEquals("An mới", row.getString("display_name"));
+    assertEquals("New An", row.getString("display_name"));
     assertEquals("A", row.getString("bio"));
 }
 ~~~
 
-Test giả định `session` được chia sẻ qua fixture và đã cấu hình keyspace/DC đúng. Dùng bind parameter cả cho câu đọc lẫn ghi; dữ liệu test phải được dọn theo chính sách của môi trường. Đây là test **trạng thái giá trị**, cần test riêng nếu muốn kiểm tra TTL/WRITETIME hoặc tombstone metrics.
+The test assumes `session` is shared via a fixture with valid keyspace/DC settings. Use bound parameters on both reads and writes; clean up test data per environment policy. This tests **value state**; add separate tests to verify TTL/WRITETIME or tombstone metrics.
 
-### 21.3. Ma trận test cần có
+### 21.3. Essential Test Matrix
 
-| Trường hợp | Trạng thái trước | Thao tác | Kỳ vọng |
+| Case | Prior State | Operation | Expected |
 | --- | --- | --- | --- |
-| KEEP trên cột có dữ liệu | `bio = A` | UNSET bio | Vẫn A |
-| CLEAR trên cột có dữ liệu | `bio = A` | NULL bio | Không còn giá trị sống |
-| SET giá trị mới | `bio = A` | VALUE B | B |
-| SET chuỗi rỗng | `bio = A` | VALUE `""` | Chuỗi rỗng nếu hợp lệ |
-| KEEP trên cột null | `bio` không có | UNSET bio | Không tạo giá trị |
-| KEEP trên cột có TTL | Bio đang đếm TTL | UNSET bio | TTL tiếp tục đếm, không refresh |
-| SET lại giá trị có TTL | Bio đang đếm TTL | Ghi VALUE mới với TTL | TTL theo mutation mới |
-| CLEAR một cột | Avatar cũng đang có | NULL bio, UNSET avatar | Avatar không đổi |
-| PATCH hoàn toàn rỗng | Có hồ sơ | Tất cả KEEP | Gateway không phát update |
-| PK UNSET | Có dữ liệu bất kỳ | Bỏ `user_id` | Bị từ chối, không tạo PATCH vô đích |
-| Hai PATCH cột khác nhau | Bio và avatar có sẵn | Hai writer, mỗi bên UNSET cột kia | Không chủ động ghi đè cột không sửa |
-| Hai PATCH cùng bio | `bio = A` | Cùng ghi B/C | Cần chính sách conflict/LWT nếu muốn ngăn ghi đè |
-| API gửi null | `bio = A` | JSON `{"bio":null}` | Mapped thành CLEAR |
-| API không gửi field | `bio = A` | JSON `{}` | Mapped thành KEEP |
-| Cassandra timeout | Có hoặc không có hàng | PATCH bất kỳ | Exception/trạng thái chưa chắc chắn, không giả thành KEEP |
+| KEEP on populated column | `bio = A` | UNSET `bio` | Still `A` |
+| CLEAR on populated column | `bio = A` | NULL `bio` | No live value |
+| SET new value | `bio = A` | VALUE `B` | `B` |
+| SET empty string | `bio = A` | VALUE `""` | Empty string if valid |
+| KEEP on null column | `bio` absent | UNSET `bio` | Creates no value |
+| KEEP on column with TTL | `bio` counting TTL | UNSET `bio` | TTL keeps counting down, no refresh |
+| SET value with TTL again | `bio` counting TTL | Write new VALUE with TTL | TTL follows new mutation |
+| CLEAR one column | Avatar also exists | NULL `bio`, UNSET `avatar` | Avatar unchanged |
+| Completely empty PATCH | Profile exists | All KEEP | Gateway emits no update |
+| PK UNSET | Any data | Omit `user_id` | Rejected, no aimless PATCH |
+| Two PATCHes on different columns | Both bio and avatar exist | Two writers, each UNSETs the other | Neither actively overwrites untouched column |
+| Two PATCHes on `bio` | `bio = A` | Concurrent writes B/C | Needs conflict/LWT policy to prevent overwrite |
+| API sends null | `bio = A` | JSON `{"bio":null}` | Mapped to CLEAR |
+| API omits field | `bio = A` | JSON `{}` | Mapped to KEEP |
+| Cassandra timeout | Row exists or not | Any PATCH | Uncertain state/exception, never assumed KEEP |
 
-### 21.4. Test thời gian và kết quả đọc
+### 21.4. Testing Time and Read Results
 
-Khi kiểm tra TTL:
+When testing TTL:
 
-- Cassandra có độ phân giải thời gian và cách tính TTL riêng, nên không assert chính xác từng giây nếu dựa trên wall clock.
-- Có thể so sánh `WRITETIME(bio)` trước/sau UNSET; với một mutation chỉ thay tên, write timestamp của bio **không nên đổi** vì nó không được ghi.
-- Khi kiểm tra null sau CLEAR, không nên kết luận **tombstone đã được compaction dọn** chỉ vì query không thấy giá trị.
-- Dùng consistency level phù hợp để test quan sát kết quả ghi; nếu chạy cluster đa replica và dùng CL thấp, stale read có thể ảnh hưởng kết luận.
+- Cassandra has its own time resolution and TTL computation, so do not assert exact wall-clock seconds.
+- Compare `WRITETIME(bio)` before/after UNSET; a mutation changing only the name **must not alter** `bio`'s write timestamp since it was not written.
+- When verifying null after CLEAR, never conclude **tombstones were purged by compaction** merely because the query returns no value.
+- Use an appropriate consistency level so tests observe write results reliably; on multi-replica clusters with low CL, stale reads can skew conclusions.
 
-## 22. Sai lầm thường gặp và cách sửa
+## 22. Common Mistakes and Fixes
 
-| Hiểu nhầm | Điều đúng hơn |
+| Misconception | Accurate Reality |
 | --- | --- |
-| “Java null luôn nghĩa giữ nguyên cột.” | Null có thể biểu đạt xóa/tombstone, tùy đường mapping; phải phân biệt UNSET |
-| “UNSET là một giá trị được Cassandra lưu.” | UNSET là trạng thái bind/không ghi vào mutation, không phải cell value |
-| “UNSET sẽ xóa tombstone trước đó.” | UNSET không thay đổi cell, kể cả tombstone/TTL sẵn có |
-| “Cứ ghi lại cùng giá trị sẽ giữ TTL cũ.” | Việc ghi lại có thể làm đổi write timestamp và expiration |
-| “Nếu có USING TTL thì cả cột UNSET cũng được gia hạn.” | TTL áp dụng cho những cell được mutation ghi, không tự refresh cell UNSET |
-| “Trường JSON thiếu và JSON null giống nhau.” | PATCH nên phân biệt KEEP với CLEAR |
-| “Optional.empty() đủ biểu diễn mọi PATCH.” | Cần ba trạng thái để biểu diễn vắng mặt, null và giá trị |
-| “Có thể UNSET partition key và Cassandra tự tìm đúng hàng.” | PK cần giá trị hợp lệ để định vị |
-| “UNSET cột khác sẽ ngăn writer cạnh tranh trên cột đang sửa.” | UNSET không phải CAS/version guard |
-| “Dùng repository.save() luôn bỏ qua mọi null.” | Phải kiểm tra phiên bản Spring Data/mapper/write options |
-| “Gọi BoundStatement.unset() không cần nhận giá trị trả về.” | Driver 4.x dùng API statement bất biến; cần chain/gán lại |
-| “Khi SELECT trả null tức không có tombstone.” | Tombstone/TTL có thể còn trong lưu trữ và ảnh hưởng đọc |
-| “Giảm gc_grace_seconds sẽ xử lý tận gốc lỗi PATCH xóa nhầm.” | Phải sửa semantics PATCH; giảm grace tùy tiện có rủi ro dữ liệu sống lại |
-| “DEFAULT UNSET của INSERT JSON là một option Java driver.” | Đây là cú pháp của CQL JSON, khác với bind marker UNSET |
-| “CqlSession phải close sau mỗi PATCH.” | Dùng session có vòng đời dài, Spring quản lý |
+| "Java null always means keep the column unchanged." | Null can mean deletion/tombstone depending on mapping path; distinguish UNSET |
+| "UNSET is a value stored by Cassandra." | UNSET is a bind/skip state on a mutation, not a cell value |
+| "UNSET clears prior tombstones." | UNSET leaves the cell untouched, including existing tombstones/TTLs |
+| "Rewriting the same value preserves the old TTL." | Rewriting can alter write timestamp and expiration |
+| "With `USING TTL`, UNSET columns also get extended." | TTL applies only to cells written by the mutation, never auto-refreshing UNSET cells |
+| "Missing JSON field and JSON null are identical." | PATCH should separate KEEP from CLEAR |
+| "`Optional.empty()` suffices for any PATCH." | Three states are needed for absent, null, and concrete value |
+| "You can UNSET the partition key and Cassandra finds the row." | PK needs a valid locating value |
+| "UNSETting other columns blocks concurrent writers on the edited column." | UNSET is not CAS or a version guard |
+| "`repository.save()` always skips all nulls." | Verify your exact Spring Data version, mapper, and write options |
+| "Calling `BoundStatement.unset()` doesn't need capturing the return value." | Driver 4.x uses an immutable statement API; chain or reassign it |
+| "When `SELECT` returns null, there are no tombstones." | Tombstones/expired TTLs may remain in storage and impact reads |
+| "Lowering `gc_grace_seconds` fixes buggy null-wiping PATCHes." | Fix PATCH semantics; lowering grace carelessly risks zombie data |
+| "`DEFAULT UNSET` in `INSERT JSON` is a Java driver option." | It is CQL JSON syntax, distinct from UNSET bind markers |
+| "`CqlSession` must be closed after each PATCH." | Use a long-lived Spring-managed session |
 
-## 23. Bài tập tổng hợp: triển khai PATCH hồ sơ an toàn
+## 23. Capstone Exercise: Implementing a Safe Profile PATCH
 
-**Đề bài:** xây endpoint `PATCH /users/{userId}/profile` với ba trường `displayName`, `bio`, `avatarUrl`. Yêu cầu của client:
+**Prompt:** build `PATCH /users/{userId}/profile` with three fields: `displayName`, `bio`, and `avatarUrl`. Client requirements:
 
-- Field **vắng mặt**: **giữ nguyên** giá trị và TTL hiện có.
-- Field **có JSON null**: **xóa** giá trị.
-- Field **có chuỗi hợp lệ**: **ghi mới**, kể cả chuỗi rỗng nếu contract cho phép.
-- Request **không có thay đổi**: trả kết quả no-op, không phát write.
-- Không được xóa hoặc đổi những field ngoài yêu cầu.
+- **Absent** field: **preserve** existing value and TTL.
+- Field with **JSON null**: **delete** value.
+- Field with **valid string**: **write new value**, including empty string if allowed by contract.
+- Request with **no changes**: return no-op result without issuing a write.
+- Never delete or modify unrequested fields.
 
-Các bước:
+Steps:
 
-1. Tạo bảng `user_profiles_by_id` với partition key `user_id` theo schema của bài.
-2. Ghi một profile có đầy đủ tên, bio và avatar.
-3. Viết parser JSON phân biệt absent/null/text bằng `JsonNode.has(...)`.
-4. Chuyển từng field thành `PatchField.KEEP`, `CLEAR` hoặc `SET`.
-5. Tạo một `PreparedStatement` có đủ các bind markers cho những field cho phép update.
-6. Mỗi request gọi `bind()` mới; dùng `unset`, `setToNull` hoặc `setString` theo từng ý định; luôn bind `user_id`.
-7. Kiểm thử request chỉ đổi tên, bio/avatar không đổi.
-8. Kiểm thử request xóa bio, avatar vẫn giữ nguyên; quan sát semantics tombstone.
-9. Ghi bio với TTL 120 giây, sau đó PATCH avatar với bio UNSET; kiểm tra bio không được gia hạn TTL.
-10. Kiểm thử PATCH toàn KEEP và xác minh service không thực thi mutation.
-11. Thử hai PATCH đồng thời, mỗi PATCH thay một field khác nhau; so sánh với cách cập nhật snapshot đầy đủ.
-12. Nếu cần ngăn lost update, thêm `version`/LWT thích hợp và kiểm tra `ResultSet.wasApplied()`.
-13. Chạy integration test với đúng Spring Data Cassandra và Java driver của dự án; không dựa hoàn toàn vào unit test DTO.
-14. Đo số update, tỷ lệ field bị CLEAR, tombstone warnings và độ trễ khi dữ liệu tăng.
+1. Create `user_profiles_by_id` with partition key `user_id` using the lesson schema.
+2. Insert a profile populated with name, bio, and avatar.
+3. Write a JSON parser distinguishing absent/null/text via `JsonNode.has(...)`.
+4. Convert each field into `PatchField.KEEP`, `CLEAR`, or `SET`.
+5. Create a single `PreparedStatement` containing bind markers for all patchable fields.
+6. On each request call a fresh `bind()`; use `unset`, `setToNull`, or `setString` per intent; always bind `user_id`.
+7. Test a request changing only display name, leaving bio/avatar intact.
+8. Test a request clearing `bio`, leaving avatar intact; observe tombstone semantics.
+9. Write `bio` with a 120-second TTL, then PATCH avatar with `bio` UNSET; verify `bio`'s TTL was not extended.
+10. Test an all-KEEP PATCH and verify the service executes no mutation.
+11. Run two concurrent PATCHes modifying different fields; compare against full-snapshot updates.
+12. If lost updates must be prevented, add `version`/LWT and inspect `ResultSet.wasApplied()`.
+13. Run integration tests against your project's actual Spring Data Cassandra and Java driver versions; do not rely solely on DTO unit tests.
+14. Measure update volume, CLEAR field ratio, tombstone warnings, and latency as data grows.
 
-**Tiêu chí hoàn thành:** từ một JSON request bất kỳ, người học chỉ ra chính xác cột nào **giữ nguyên**, cột nào **bị xóa**, cột nào **được ghi mới**, TTL của từng cột có thay đổi không, và request có rủi ro cạnh tranh cần CAS không.
+**Completion criteria:** given any JSON request, the learner can identify exactly which columns are **preserved**, which are **deleted**, which are **rewritten**, whether each column's TTL changes, and whether the request carries concurrency risk requiring CAS.
 
-## 24. Câu hỏi tự kiểm tra
+## 24. Self-Check Questions
 
-1. UNSET trong prepared statement khác gì với bind NULL?
-2. Một cột **không xuất hiện trong `SET`** và một cột có bind marker UNSET giống và khác nhau ở đâu?
-3. Vì sao UPDATE bind NULL vào một cột có thể phát sinh tombstone?
-4. UNSET có dọn tombstone đã có của lần xóa trước không?
-5. Nếu bio có TTL 120 giây, PATCH tên với bio UNSET ở giây 50 có gia hạn bio đến giây 170 không?
-6. Ghi lại `bio = "A"` với TTL mới có tương đương giữ nguyên bio không? Vì sao?
-7. Nếu một câu UPDATE không chỉ định TTL nhưng ghi lại một cell có TTL cũ, có thể mặc định TTL cũ được giữ không?
-8. `TTL(bio)` và `WRITETIME(bio)` khác nhau về ý nghĩa và đơn vị?
-9. Vì sao `SELECT bio` trả null không chứng minh không còn tombstone?
-10. Tại sao `UNSET` không phải giá trị dữ liệu của một hàng?
-11. Điều gì có thể xảy ra nếu UNSET `user_id` trong `WHERE user_id = ?`?
-12. Trong Java driver 4.x, vì sao phải chain hoặc gán lại giá trị trả từ `BoundStatement.unset(...)`?
-13. `setString(index, "")` khác gì với `setToNull(index)` và `unset(index)`?
-14. Vì sao request JSON `{}` phải khác `{"bio":null}` nếu API PATCH yêu cầu ba trạng thái?
-15. Vì sao `Optional<String>` đơn thuần chưa đủ để mô tả PATCH?
-16. `INSERT JSON ... DEFAULT UNSET` khác gì với `DEFAULT NULL`?
-17. Vì sao `repository.save(entity)` không nên được mặc nhiên coi là selective PATCH?
-18. Khi hai writer sửa **hai cột khác nhau** và UNSET cột còn lại, rủi ro ghi đè giảm như thế nào?
-19. Khi hai writer cùng sửa **bio**, UNSET có bảo vệ được cả hai không? Khi nào cần LWT?
-20. Vì sao một PATCH tất cả KEEP nên được xử lý như no-op ở service?
-21. UNSET có đảm bảo không phát request mạng nào hay không? Vì sao?
-22. Vì sao không nên tự giảm `gc_grace_seconds` để giải quyết lượng tombstone do PATCH null sai?
-23. Những integration test nào cần chạy để chứng minh TTL của cột không bị reset khi UNSET?
-24. Trong một hệ thống có nhiều keyspace, vì sao cần inject đúng `CqlSession` và đặt tên bảng rõ ràng?
+1. How does UNSET in a prepared statement differ from binding NULL?
+2. How are a column **omitted from `SET`** and a column with an **UNSET bind marker** similar and different?
+3. Why can an UPDATE binding NULL to a column generate a tombstone?
+4. Does UNSET clear an existing tombstone from a previous deletion?
+5. If `bio` has a 120-second TTL, does PATCHing the name with `bio` UNSET at second 50 extend `bio` to second 170?
+6. Is rewriting `bio = "A"` with a new TTL equivalent to keeping `bio` unchanged? Why or why not?
+7. If an UPDATE omits TTL yet rewrites a cell that had an old TTL, is the old TTL automatically preserved?
+8. How do `TTL(bio)` and `WRITETIME(bio)` differ in meaning and units?
+9. Why does `SELECT bio` returning null not prove no tombstones remain?
+10. Why is `UNSET` not a row's stored data value?
+11. What happens if you UNSET `user_id` in `WHERE user_id = ?`?
+12. In Java driver 4.x, why must you chain or reassign the value returned by `BoundStatement.unset(...)`?
+13. How does `setString(index, "")` differ from `setToNull(index)` and `unset(index)`?
+14. Why must JSON `{}` behave differently from `{"bio":null}` if a PATCH API needs three states?
+15. Why is plain `Optional<String>` insufficient to model PATCH?
+16. How does `INSERT JSON ... DEFAULT UNSET` differ from `DEFAULT NULL`?
+17. Why shouldn't `repository.save(entity)` be assumed to act as a selective PATCH?
+18. When two writers edit **two different columns** and UNSET the other, how is overwrite risk reduced?
+19. When two writers edit **`bio` simultaneously**, does UNSET protect both? When is LWT needed?
+20. Why should an all-KEEP PATCH be treated as a no-op in the service?
+21. Does UNSET guarantee zero network requests? Why or why not?
+22. Why shouldn't you lower `gc_grace_seconds` to solve tombstones caused by buggy null PATCHes?
+23. Which integration tests are needed to prove a column's TTL is not reset on UNSET?
+24. In a system with multiple keyspaces, why must you inject the right `CqlSession` and qualify table names clearly?
 
-**Ghi nhớ:** **UNSET nghĩa là không áp dụng mutation cho bind variable được hỗ trợ**, nên một cell đang có giá trị **giữ nguyên cả dữ liệu lẫn thông tin TTL/write timestamp hiện có**; UNSET không bảo vệ nó khỏi hết hạn hoặc ghi đồng thời. **NULL là hành động xóa có thể tạo tombstone**, còn **VALUE là một lần ghi mới** dù giá trị trông giống trước đó. Với Spring Data Cassandra, hãy mô hình hóa PATCH thành **KEEP/CLEAR/SET**, kiểm chứng cách framework ánh xạ null và dùng Java driver `BoundStatement.unset(...)`/`setToNull(...)` khi cần kiểm soát chính xác. Điều đó giúp tránh xóa nhầm dữ liệu, không reset TTL ngoài ý muốn và giảm tombstone không cần thiết, nhưng vẫn phải thiết kế đúng partition key, consistency, paging và cơ chế CAS cho các xung đột nghiệp vụ.
+**Key takeaway:** **UNSET means applying no mutation to a supported bind variable**, so an existing cell **preserves both its stored data and its current TTL/write timestamp**; UNSET does not shield it from expiring or from concurrent writes. **NULL is a deletion action that can create tombstones**, whereas **VALUE is a new write** even when the value looks identical to before. In Spring Data Cassandra, model PATCH as **KEEP/CLEAR/SET**, verify how the framework maps nulls, and use the Java driver's `BoundStatement.unset(...)`/`setToNull(...)` when exact control is required. That prevents accidental data wipes, avoids unintended TTL resets, and cuts unnecessary tombstones—while still requiring sound partition keys, consistency, paging, and CAS mechanisms for business conflicts.

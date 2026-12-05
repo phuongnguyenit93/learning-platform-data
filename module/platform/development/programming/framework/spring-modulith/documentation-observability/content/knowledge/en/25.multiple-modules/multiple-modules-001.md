@@ -1,17 +1,17 @@
-# Quan sát tương tác giữa các module trong cùng ứng dụng
+# Observing Interactions Between Modules Within the Same Application
 
-Một ứng dụng Spring Boot có thể được tổ chức thành nhiều **application module** mà vẫn được triển khai như một tiến trình duy nhất. Chẳng hạn, module `orders` xử lý đơn hàng, `inventory` quản lý tồn kho, còn `notifications` gửi thông báo. Các module tương tác qua lời gọi bean, sự kiện ứng dụng và dữ liệu chia sẻ có kiểm soát. Nếu chỉ nhìn vào log HTTP hoặc biểu đồ CPU toàn ứng dụng, ta khó biết một yêu cầu đi qua module nào và sự phụ thuộc thực tế có đúng kiến trúc mong muốn không.
+A Spring Boot application can be organized into multiple **application modules** while still being deployed as a single process. For example, the `orders` module handles orders, `inventory` manages stock, and `notifications` sends notifications. Modules interact through bean calls, application events, and controlled shared data. Looking only at HTTP logs or application-wide CPU charts makes it hard to tell which modules a request traverses and whether actual dependencies match the intended architecture.
 
-**Spring Modulith Documentation & Observability** giúp giải quyết vấn đề này bằng hai nguồn bằng chứng bổ sung cho nhau:
+**Spring Modulith Documentation & Observability** addresses this problem with two complementary sources of evidence:
 
-- **Tài liệu cấu trúc:** nhận diện application module, các ranh giới API và phụ thuộc giữa chúng; sinh module graph hoặc module canvas để xem kiến trúc **có thể** tương tác như thế nào.
-- **Quan sát khi chạy:** dùng Spring Boot Actuator, Micrometer Observation, metrics và tracing để xem **lời gọi nào thực sự xảy ra**, thời gian ở mỗi đoạn, lỗi phát sinh ở đâu và context được truyền ra sao khi xử lý bất đồng bộ.
+- **Structural documentation:** identifies application modules, their API boundaries, and dependencies between them; generates a module graph or module canvas to show how the architecture **can** interact.
+- **Runtime observability:** uses Spring Boot Actuator, Micrometer Observation, metrics, and tracing to show **which calls actually occur**, the time spent in each segment, where errors originate, and how context is propagated during asynchronous processing.
 
-Bài học thuộc chương **Nhiều module**, tập trung vào quan sát tương tác **giữa các module trong cùng một ứng dụng Spring Boot**. Nó không yêu cầu tách ứng dụng thành microservice; dù một số kỹ thuật tracing cũng dùng được khi hệ thống gọi dịch vụ bên ngoài.
+This lesson belongs to the **Multiple Modules** chapter and focuses on observing interactions **between modules within the same Spring Boot application**. It does not require splitting the application into microservices, although several tracing techniques also apply when the system calls external services.
 
-## 1. Phân biệt ranh giới module, quan hệ phụ thuộc và luồng thực thi
+## 1. Distinguishing Module Boundaries, Dependency Relationships, and Execution Flows
 
-Trong mô hình mặc định phổ biến của Spring Modulith, các package trực tiếp bên dưới package chứa lớp `@SpringBootApplication` được nhận diện thành application module. Ví dụ:
+In the common default model of Spring Modulith, packages directly beneath the package containing the `@SpringBootApplication` class are recognized as application modules. For example:
 
 ```text
 com.acme.shop
@@ -30,26 +30,26 @@ com.acme.shop
         └── OrderNotificationListener.java
 ```
 
-Trong ví dụ này, `orders`, `inventory` và `notifications` là ba module. Các kiểu đặt trong **base package** của module có thể làm API công khai của module trong mô hình mặc định; các implementation nằm dưới `internal` nên được xem là chi tiết nội bộ. Spring Modulith cũng hỗ trợ những cách khai báo ranh giới và named interface khác: phải căn cứ cấu hình thực tế của dự án khi đọc graph.
+In this example, `orders`, `inventory`, and `notifications` are three modules. Types placed in a module's **base package** can serve as the module's public API in the default model; implementations under `internal` should be treated as internal details. Spring Modulith also supports other ways of declaring boundaries and named interfaces: you must refer to the project's actual configuration when reading the graph.
 
-Cần phân biệt ba khái niệm:
+Three concepts need to be distinguished:
 
-| Khái niệm | Ý nghĩa | Công cụ/bằng chứng phù hợp |
+| Concept | Meaning | Appropriate tool/evidence |
 | --- | --- | --- |
-| Ranh giới module | Phần nào được sở hữu và công khai bởi module nào | Phân tích application modules và quy tắc truy cập nội bộ |
-| Phụ thuộc tĩnh | Module A tham chiếu tới kiểu/bean/API của module B | `ApplicationModules`, kiểm tra kiến trúc, module graph |
-| Tương tác lúc chạy | Trong một request cụ thể, component nào đã được gọi, mất bao lâu và có lỗi không | Observation, trace/span, metrics, log có correlation |
+| Module boundary | Which parts are owned and exposed by which module | Analyzing application modules and internal access rules |
+| Static dependency | Module A references types/beans/APIs of module B | `ApplicationModules`, architecture verification, module graph |
+| Runtime interaction | In a specific request, which components were called, how long they took, and whether errors occurred | Observation, trace/span, metrics, correlated logs |
 
-**Phụ thuộc tĩnh không phải bằng chứng một lời gọi đã xảy ra.** `orders` có thể được phép gọi `inventory`, nhưng không phải request nào cũng kiểm tra tồn kho. Ngược lại, một trace thể hiện `orders → inventory` mới cho biết luồng đó **đã xảy ra trong một lần chạy được quan sát**, chứ không chứng minh mọi nhánh xử lý hay mọi phụ thuộc có thể có của ứng dụng.
+**A static dependency is not evidence that a call occurred.** `orders` may be permitted to call `inventory`, yet not every request checks inventory. Conversely, a trace showing `orders → inventory` only tells you that this flow **occurred during an observed run**; it does not prove every processing branch or every possible dependency in the application.
 
-## 2. Ba hình thức tương tác giữa các module
+## 2. Three Forms of Interaction Between Modules
 
-### 2.1. Lời gọi đồng bộ qua public API
+### 2.1. Synchronous Calls via Public API
 
-Giả sử `orders` cần giữ hàng trước khi xác nhận đơn. Thay vì inject trực tiếp `inventory.internal.InventoryService`, module `orders` gọi một interface công khai:
+Suppose `orders` needs to reserve stock before confirming an order. Instead of directly injecting `inventory.internal.InventoryService`, the `orders` module calls a public interface:
 
 ```java
-// File thuộc base package của module inventory.
+// File in the base package of the inventory module.
 package com.acme.shop.inventory;
 
 import java.util.UUID;
@@ -59,7 +59,7 @@ public interface InventoryOperations {
 }
 ```
 
-Implementation nằm trong nội bộ module `inventory`:
+The implementation lives inside the `inventory` module:
 
 ```java
 package com.acme.shop.inventory.internal;
@@ -72,13 +72,13 @@ import org.springframework.stereotype.Service;
 class InventoryService implements InventoryOperations {
     @Override
     public void reserve(UUID productId, int quantity) {
-        // Kiểm tra và giữ hàng theo nghiệp vụ thật.
-        // Có thể ném ngoại lệ nghiệp vụ nếu không đủ tồn kho.
+        // Check and reserve stock according to real business rules.
+        // May throw a business exception if inventory is insufficient.
     }
 }
 ```
 
-Phía `orders` chỉ biết API của `inventory`:
+The `orders` side only knows the API of `inventory`:
 
 ```java
 package com.acme.shop.orders;
@@ -97,16 +97,16 @@ public class OrderService {
 
     public void placeOrder(UUID productId, int quantity) {
         inventory.reserve(productId, quantity);
-        // Lưu đơn hàng sau khi xử lý các quy tắc nghiệp vụ cần thiết.
+        // Save the order after processing the required business rules.
     }
 }
 ```
 
-Lời gọi trên là **lời gọi Java trong cùng JVM**. Spring Modulith mô tả ranh giới ứng dụng; bản thân nó không biến lời gọi này thành HTTP hoặc RPC. Vì thế, khi xem trace, ta cần hiểu các span module như những đoạn thực thi trong tiến trình chứ không suy luận có thêm network latency.
+The call above is an **in-JVM Java method call**. Spring Modulith describes application boundaries; by itself, it does not turn this call into HTTP or RPC. Therefore, when inspecting traces, module spans should be understood as execution segments within the same process rather than assuming additional network latency.
 
-### 2.2. Tương tác qua sự kiện ứng dụng
+### 2.2. Interaction via Application Events
 
-Sau khi hoàn tất một nghiệp vụ, `orders` có thể phát `OrderPlaced` để `notifications` xử lý:
+After completing a business action, `orders` can publish `OrderPlaced` for `notifications` to handle:
 
 ```java
 package com.acme.shop.orders;
@@ -127,31 +127,31 @@ import org.springframework.stereotype.Component;
 class OrderNotificationListener {
     @EventListener
     void on(OrderPlaced event) {
-        // Ghi nhận yêu cầu gửi thông báo.
+        // Record the request to send a notification.
     }
 }
 ```
 
-Với `@EventListener` thông thường, listener mặc định chạy **đồng bộ trên thread phát sự kiện**, trừ khi cấu hình thực thi bất đồng bộ. Không được mặc định mọi event trong Spring Modulith đều là message broker hoặc background job. Nếu sử dụng `@ApplicationModuleListener`, `@TransactionalEventListener` hay `@Async`, cần ghi rõ ranh giới transaction, thời điểm xử lý và executor tương ứng vì chúng ảnh hưởng trực tiếp đến trace và ngữ nghĩa lỗi.
+With a standard `@EventListener`, the listener runs **synchronously on the event-publishing thread** by default unless asynchronous execution is configured. You must not assume that every event in Spring Modulith implies a message broker or background job. If `@ApplicationModuleListener`, `@TransactionalEventListener`, or `@Async` is used, you should explicitly note the transaction boundary, execution timing, and corresponding executor because they directly affect traces and error semantics.
 
-### 2.3. Tương tác bất đồng bộ và tiếp diễn công việc
+### 2.3. Asynchronous Interaction and Work Continuation
 
-Trong xử lý bất đồng bộ, một request có thể hoàn tất trước khi tác vụ gửi thông báo hoàn thành. Một trace HTTP đơn lẻ không nhất thiết bao trùm toàn bộ vòng đời nghiệp vụ. Hệ thống cần có cách quan sát **sự kiện đã phát**, **handler đã bắt đầu**, **handler thành công/thất bại** và **công việc còn chờ hoặc cần thử lại**, tùy hạ tầng sử dụng.
+In asynchronous processing, a request can finish before the notification task completes. A single HTTP trace does not necessarily encompass the entire business lifecycle. The system needs ways to observe **events published**, **handlers started**, **handler success/failure**, and **work still pending or needing retries**, depending on the infrastructure used.
 
-| Kiểu tương tác | Thời điểm hoàn tất phía gọi | Điều nên đo |
+| Interaction type | When the caller completes | What should be measured |
 | --- | --- | --- |
-| Method call đồng bộ | Sau khi method trả về/ném lỗi | Thời gian gọi, module nguồn/đích, lỗi |
-| `@EventListener` đồng bộ | Sau khi các listener đồng bộ chạy xong | Thời gian xử lý từng listener và tác động lên request gốc |
-| Listener bất đồng bộ | Có thể trước khi listener hoàn thành | Số event phát/nhận, thời gian chờ, thời gian xử lý, lỗi/retry |
-| Event publication có cơ chế lưu bền | Phụ thuộc thời điểm ghi publication và thời điểm listener hoàn tất | Publication đang chờ, hoàn thành, retry; trạng thái transaction |
+| Synchronous method call | After the method returns/throws | Call duration, source/target module, errors |
+| Synchronous `@EventListener` | After synchronous listeners finish | Processing time of each listener and impact on the origin request |
+| Asynchronous listener | Possibly before the listener finishes | Events published/received, wait time, processing time, errors/retries |
+| Persisted event publication | Depends on publication recording time and listener completion time | Pending, completed, retried publications; transaction status |
 
-Không coi việc event đã được **publish** là bằng chứng nghiệp vụ phía listener đã **hoàn thành**. Nếu sử dụng Event Publication Registry của Spring Modulith, hãy theo dõi trạng thái publication thông qua cấu hình persistence và cách xử lý retry của chính ứng dụng; thư viện hỗ trợ theo dõi publication nhưng không thay thế một bảo đảm end-to-end tự động cho mọi kiểu listener và lỗi.
+Do not treat the fact that an event was **published** as proof that the listener's business processing has **completed**. If using Spring Modulith's Event Publication Registry, track publication states via the application's own persistence configuration and retry handling; the library helps track publications but does not replace an automatic end-to-end guarantee across every listener type and failure mode.
 
-## 3. Sinh module graph để biết kiến trúc mong muốn
+## 3. Generating a Module Graph to Know the Intended Architecture
 
-Trước khi phân tích trace, cần có **bản đồ module tĩnh**. Spring Modulith cung cấp `ApplicationModules` để phân tích cấu trúc và xác minh các ràng buộc module.
+Before analyzing traces, you need a **static module map**. Spring Modulith provides `ApplicationModules` to analyze structure and verify module constraints.
 
-Ví dụ kiểm tra trong test:
+Example check in a test:
 
 ```java
 package com.acme.shop;
@@ -168,9 +168,9 @@ class ArchitectureTests {
 }
 ```
 
-`verify()` kiểm tra các quy tắc kiến trúc mà Spring Modulith hỗ trợ, chẳng hạn một module không được truy cập API nội bộ của module khác và không có chu trình phụ thuộc bị cấm. Cần xem kết quả kiểm tra và các ràng buộc `allowedDependencies` hoặc named interface đã khai báo để hiểu cụ thể vì sao một cạnh trong graph hợp lệ.
+`verify()` checks the architectural rules supported by Spring Modulith, such as ensuring one module does not access internal APIs of another module and that no forbidden dependency cycles exist. You should inspect the verification output along with any declared `allowedDependencies` or named interfaces to understand specifically why an edge in the graph is valid.
 
-Để sinh tài liệu cấu trúc, thêm module tài liệu hóa Spring Modulith vào phạm vi test theo BOM/phiên bản phù hợp, rồi dùng `Documenter`:
+To generate structural documentation, add the Spring Modulith documentation module to the test scope according to the matching BOM/version, then use `Documenter`:
 
 ```java
 package com.acme.shop;
@@ -192,9 +192,9 @@ class ModuleDocumentationTests {
 }
 ```
 
-Các tài liệu được tạo biểu diễn **quan hệ phụ thuộc tĩnh**. Tên phương thức API, định dạng và vị trí output cần đối chiếu với phiên bản Spring Modulith đang dùng; một số bản còn hỗ trợ module canvas hoặc biểu diễn bổ sung. Kết quả sinh tài liệu nên được lưu cùng build hoặc công bố trong tài liệu nội bộ để dễ đối chiếu về sau.
+The generated documents represent **static dependency relationships**. API method names, output formats, and output locations should be checked against the Spring Modulith version in use; some versions also support a module canvas or additional representations. Generated documentation should be stored alongside the build or published in internal docs for easy comparison later.
 
-Hình sau mô tả ý tưởng graph tĩnh:
+The following diagram illustrates the concept of a static graph:
 
 ```mermaid
 flowchart LR
@@ -202,13 +202,13 @@ flowchart LR
     N["notifications"] -->|"OrderPlaced (event type)"| O
 ```
 
-Trong graph, cạnh `orders → inventory` đến từ tham chiếu API đồng bộ. `notifications → orders` có thể tồn tại do listener phụ thuộc vào **kiểu sự kiện** `OrderPlaced` của module `orders`. Dòng *phát sự kiện lúc chạy* thường đi theo chiều `orders → notifications`, nhưng chiều này khác với chiều **phụ thuộc kiểu Java**. Đây là điểm dễ gây hiểu nhầm khi so tài liệu kiến trúc với trace.
+In the graph, the edge `orders → inventory` comes from a synchronous API reference. `notifications → orders` can exist because the listener depends on the `OrderPlaced` **event type** from the `orders` module. The *runtime event flow* typically goes in the direction `orders → notifications`, which differs from the direction of the **Java type dependency**. This is a common source of confusion when comparing architecture docs with traces.
 
-**Mục tiêu của bước này** là có một danh sách module, public API, phụ thuộc được phép và những cạnh bị cấm. Nếu kiến trúc tĩnh đã sai, cần sửa ranh giới/API trước khi dùng tracing để tối ưu lời gọi.
+**The goal of this step** is to have a clear list of modules, public APIs, allowed dependencies, and forbidden edges. If the static architecture is already flawed, fix boundaries/APIs before using tracing to optimize calls.
 
-## 4. Kích hoạt observability cho Spring Modulith
+## 4. Enabling Observability for Spring Modulith
 
-Để quan sát tương tác lúc chạy, ứng dụng Spring Boot cần hạ tầng **Observation/tracing** và phần tích hợp dành cho Spring Modulith. Trong hệ sinh thái Spring Boot 3.x/Spring Modulith tương thích, cấu hình minh họa Maven như sau:
+To observe runtime interactions, the Spring Boot application needs **Observation/tracing** infrastructure and Spring Modulith's observability integration. In a compatible Spring Boot 3.x / Spring Modulith ecosystem, an illustrative Maven configuration looks like this:
 
 ```xml
 <dependencies>
@@ -234,9 +234,9 @@ Trong graph, cạnh `orders → inventory` đến từ tham chiếu API đồng 
 </dependencies>
 ```
 
-Các dependency trên là **ví dụ cho một stack dùng OpenTelemetry**. Dùng BOM của Spring Boot và Spring Modulith phù hợp để quản lý phiên bản; không tự ghép các release không tương thích. Nếu chọn Brave thay OpenTelemetry, dùng bridge tương ứng và một đường xuất trace phù hợp, tránh vô tình cấu hình hai tracing bridge song song. Việc thêm starter không đảm bảo collector đã chạy, span đã được lấy mẫu hoặc exporter đã gửi dữ liệu thành công.
+The dependencies above are **an example for an OpenTelemetry-based stack**. Use the appropriate Spring Boot and Spring Modulith BOMs to manage versions; do not mix incompatible releases manually. If choosing Brave instead of OpenTelemetry, use the corresponding bridge and a single matching trace export path, avoiding accidentally configuring two tracing bridges side by side. Adding the starter alone does not guarantee that a collector is running, spans are being sampled, or the exporter is sending data successfully.
 
-Ví dụ `application.yml` cho môi trường thực hành với OTLP/HTTP collector:
+Example `application.yml` for a hands-on environment with an OTLP/HTTP collector:
 
 ```yaml
 management:
@@ -252,35 +252,35 @@ management:
         include: health,info,metrics
 ```
 
-Địa chỉ collector, tên property và exporter phụ thuộc phiên bản Spring Boot và môi trường triển khai. Mức sampling `1.0` chỉ thích hợp khi thử nghiệm có lưu lượng kiểm soát; ở production cần chính sách sampling theo chi phí, SLO và yêu cầu điều tra. Không đưa endpoint quản trị nhạy cảm ra mạng công cộng chỉ vì cần quan sát.
+The collector address, property names, and exporter depend on the Spring Boot version and deployment environment. A sampling rate of `1.0` is only suitable for controlled testing traffic; in production, set a sampling policy based on cost, SLOs, and investigation needs. Do not expose sensitive management endpoints to the public network just for observability.
 
-Phân vai các thành phần:
+Component responsibilities:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| Spring Modulith observability | Xác định ngữ cảnh module để bổ sung observation cho các tương tác được hỗ trợ giữa module |
-| Micrometer Observation | Mô hình hóa công việc được quan sát và gắn thông tin low/high cardinality |
-| Micrometer Tracing + bridge | Tạo và liên kết span/trace thông qua tracing backend được chọn |
-| Actuator | Cung cấp thông tin vận hành, health và metrics endpoint nếu được kích hoạt/phơi bày |
-| Tracing collector/backend | Nhận và hiển thị chuỗi span, giúp lọc theo service, trace ID, thời gian và lỗi |
-| Metrics registry/dashboard | Lưu thống kê về số lần, độ trễ, tỷ lệ lỗi, tài nguyên; hỗ trợ cảnh báo xu hướng |
+| Spring Modulith observability | Identifies module context to add observations for supported interactions between modules |
+| Micrometer Observation | Models observed work and attaches low/high-cardinality information |
+| Micrometer Tracing + bridge | Creates and links spans/traces via the chosen tracing backend |
+| Actuator | Exposes operational info, health, and metrics endpoints when enabled/exposed |
+| Tracing collector/backend | Receives and displays span trees, enabling filtering by service, trace ID, timing, and errors |
+| Metrics registry/dashboard | Stores statistics on counts, latency, error rates, and resources; supports trend alerting |
 
-Spring Modulith có thể tạo observation khi một Spring component thuộc module này được gọi **từ module khác** qua các điểm tích hợp được hỗ trợ. Đừng mặc định mọi method Java đều có span riêng: lời gọi trực tiếp bằng `new`, self-invocation trong cùng bean, lời gọi nội bộ module, hoặc code chạy ngoài Spring container không nhất thiết được instrument tự động. Việc có span còn phụ thuộc proxy, phiên bản và cấu hình tracing.
+Spring Modulith can create observations when a Spring component belonging to one module is called **from another module** through supported integration points. Do not assume every Java method gets its own span: direct calls via `new`, self-invocation within the same bean, intra-module calls, or code running outside the Spring container are not necessarily instrumented automatically. Whether a span exists also depends on proxies, versions, and tracing configuration.
 
-## 5. Đọc một trace tương tác giữa nhiều module
+## 5. Reading a Trace Across Multiple Modules
 
-Xét luồng người dùng tạo đơn hàng:
+Consider the user flow for placing an order:
 
-1. HTTP controller nhận `POST /orders`.
-2. `orders.OrderService` gọi public API `inventory.InventoryOperations.reserve(...)`.
-3. `orders` lưu đơn và publish `OrderPlaced`.
-4. `notifications` xử lý sự kiện để gửi thông báo.
+1. The HTTP controller receives `POST /orders`.
+2. `orders.OrderService` calls the public API `inventory.InventoryOperations.reserve(...)`.
+3. `orders` saves the order and publishes `OrderPlaced`.
+4. `notifications` handles the event to send a notification.
 
-Mô tả luồng logic:
+Logical flow diagram:
 
 ```mermaid
 sequenceDiagram
-    actor U as Người dùng
+    actor U as User
     participant C as OrdersController
     participant O as orders
     participant I as inventory
@@ -292,14 +292,14 @@ sequenceDiagram
     I-->>O: reserved / exception
     O->>E: publish OrderPlaced
     E-->>N: on(OrderPlaced)
-    N-->>E: hoàn thành xử lý
-    O-->>C: kết quả đặt hàng
+    N-->>E: processing completed
+    O-->>C: order placement result
     C-->>U: HTTP response
 ```
 
-Sơ đồ trên giả định listener **đồng bộ** để minh họa. Nếu listener chạy bất đồng bộ hoặc sau transaction commit, vị trí thời gian và quan hệ giữa các span sẽ khác.
+The diagram above assumes a **synchronous** listener for illustration. If the listener runs asynchronously or after transaction commit, the timeline positions and span relationships will differ.
 
-Một trace có thể được đọc theo dạng phân cấp sau (tên span chỉ mang tính minh họa):
+A trace can be read in the following hierarchical form (span names are illustrative only):
 
 ```text
 Trace abc123
@@ -310,34 +310,34 @@ Trace abc123
             └── notifications: on(OrderPlaced)
 ```
 
-Trên backend tracing thực tế, hãy xác nhận từng span có mặt thay vì coi sơ đồ là output bảo đảm của framework. Một số thành phần chỉ tạo span riêng khi được instrument thủ công; listener async có thể tiếp tục với trace context khác nếu propagation không được cấu hình.
+In a real tracing backend, verify the presence of each span rather than treating the diagram as guaranteed framework output. Some components only create separate spans when manually instrumented; an async listener may continue under a different trace context if propagation is not configured.
 
-### Những câu hỏi một trace tốt cần trả lời
+### Questions a Good Trace Should Answer
 
-- **Đi qua module nào?** Quan sát được `orders`, `inventory`, `notifications` trong một yêu cầu cụ thể không?
-- **Lời gọi nào tốn thời gian?** Thời gian nằm ở `inventory.reserve`, listener thông báo hay một dependency khác?
-- **Lỗi bắt đầu ở đâu?** Lỗi thiếu hàng do module `inventory` ném, hay do `orders` xử lý sai?
-- **Có bước nào thiếu không?** Controller log đã nhận request nhưng không có event handler; vì event chưa publish, bị chặn transaction, chưa chạy hoặc trace bị lấy mẫu?
-- **Có bất thường về quan hệ module không?** Runtime thể hiện lời gọi ngoài dự kiến so với module graph; cần kiểm tra code path và cách instrument trước khi khẳng định vi phạm kiến trúc.
+- **Which modules were traversed?** Are `orders`, `inventory`, and `notifications` observable within a specific request?
+- **Which call took the most time?** Was the time spent in `inventory.reserve`, the notification listener, or another dependency?
+- **Where did the error start?** Was an out-of-stock error thrown by the `inventory` module, or caused by faulty handling in `orders`?
+- **Is any step missing?** The controller logged receiving the request, yet no event handler appears; was the event never published, blocked by a transaction, not yet executed, or dropped by trace sampling?
+- **Are there unexpected module relationships?** Runtime shows a call that differs from the module graph; inspect the code path and instrumentation before concluding an architecture violation.
 
-Không đánh giá hiệu năng bằng cách cộng tổng duration tất cả span con: nhiều span lồng nhau, nên việc cộng sẽ tính **lặp lại** thời gian của cùng một đoạn thực thi. Khi cần tìm điểm nghẽn, xem critical path, độ trễ riêng của mỗi span và thời gian chờ thực tế, đồng thời so với latency của request gốc.
+Do not evaluate performance by summing the durations of all child spans: many spans are nested, so summing them **double-counts** the time of the same execution segment. When hunting bottlenecks, examine the critical path, each span's self-time, and actual wait times, and compare against the root request latency.
 
-## 6. Metrics khác trace ở điều gì?
+## 6. How Do Metrics Differ from Traces?
 
-**Trace** cho biết câu chuyện của một request được lấy mẫu. **Metrics** cho biết xu hướng ở quy mô hàng nghìn hoặc hàng triệu request. Một hệ thống quan sát được cần cả hai.
+A **trace** tells the story of a single sampled request. **Metrics** reveal trends across thousands or millions of requests. An observable system needs both.
 
-| Câu hỏi vận hành | Loại số liệu | Gợi ý phân tích |
+| Operational question | Metric / data type | Analysis tip |
 | --- | --- | --- |
-| Module nào bị gọi nhiều nhất? | Số lời gọi theo module nguồn/đích và operation | Tìm module có mức phụ thuộc vận hành cao |
-| Độ trễ khi `orders` gọi `inventory` tăng? | Histogram p50/p95/p99, số lần và tỉ lệ lỗi | So trước/sau deploy, phân biệt latency trung bình và tail latency |
-| Event `OrderPlaced` bị xử lý chậm? | Số event publish/start/complete/fail, processing duration, lag nếu đo được | Tách event đã nhận khỏi handler đã xử lý xong |
-| Lỗi ở module nào? | Tỉ lệ exception, trạng thái nghiệp vụ, retry | Không coi mọi exception đều là lỗi hệ thống; phân loại đúng |
-| Trace bị đứt khi qua async? | Tỉ lệ span có parent/correlation hợp lệ, log context | Kiểm tra propagation trên executor và đường event |
-| Ứng dụng quá tải? | CPU, heap, GC, thread pool, queue, database pool | Phân biệt lỗi do module với nghẽn hạ tầng chung |
+| Which module is called most often? | Call count by source/target module and operation | Identify modules with high operational coupling |
+| Did latency increase when `orders` calls `inventory`? | p50/p95/p99 histograms, call counts, and error rates | Compare before/after deploy; distinguish average latency from tail latency |
+| Is the `OrderPlaced` event being processed slowly? | Counts of event publish/start/complete/fail, processing duration, lag if measurable | Separate event receipt from handler completion |
+| Which module is failing? | Exception rate, business outcome status, retries | Do not treat every exception as a system error; classify properly |
+| Are traces breaking across async boundaries? | Ratio of spans with valid parent/correlation, log context | Check propagation on executors and event paths |
+| Is the application overloaded? | CPU, heap, GC, thread pools, queues, database pools | Distinguish module-specific bugs from shared infrastructure bottlenecks |
 
-Không giả định có sẵn **tên metric cụ thể cho mọi module/event** ở tất cả phiên bản Spring Modulith. Dùng `/actuator/metrics` hoặc cấu hình exporter tương ứng để xác nhận meter thực sự được đăng ký. Nếu muốn đo event "publish/start/complete/fail" đầy đủ, có thể cần instrumentation nghiệp vụ hoặc registry bổ sung. Tên, nhãn và mức cardinality cần được thiết kế trước khi tạo dashboard.
+Do not assume that **specific metric names exist out of the box for every module/event** across all Spring Modulith versions. Use `/actuator/metrics` or the corresponding exporter configuration to verify which meters are actually registered. If you want complete event "publish/start/complete/fail" measurements, you may need business-level instrumentation or additional registry configuration. Metric names, tags, and cardinality levels should be designed before building dashboards.
 
-Ví dụ tự gắn low-cardinality tag cho một observation nghiệp vụ do ứng dụng sở hữu:
+Example of manually attaching a low-cardinality tag to an application-owned business observation:
 
 ```java
 import io.micrometer.observation.Observation;
@@ -358,13 +358,13 @@ public class CheckoutProbe {
 }
 ```
 
-Đây là ví dụ đo **một nghiệp vụ** bên ngoài phép đo module tự động. Khi gắn thêm observation, cần tránh đếm trùng hoặc dùng cùng tên meter nhưng khác ý nghĩa. Chỉ dùng nhãn có số giá trị hạn chế cho metrics, ví dụ `module=orders|inventory`, `outcome=success|failure`. Không đưa `orderId`, email, token, payload SOAP hay UUID tùy ý làm low-cardinality tag: chúng làm bùng nổ số time series. Nếu cần correlation ở trace, dùng trace ID/log được bảo vệ hoặc high-cardinality metadata theo chính sách dữ liệu.
+This example measures **one business operation** outside automatic module instrumentation. When adding custom observations, avoid double-counting or reusing the same meter name with different semantics. Only use tags with a bounded, small set of values for metrics, such as `module=orders|inventory` and `outcome=success|failure`. Never put `orderId`, emails, tokens, SOAP payloads, or arbitrary UUIDs into low-cardinality tags: they cause time-series cardinality explosions. When correlation is needed in traces, use trace IDs, protected logs, or high-cardinality metadata in accordance with data policies.
 
-## 7. Truyền context qua xử lý bất đồng bộ
+## 7. Propagating Context Across Asynchronous Processing
 
-Context tracing thường được gắn với **thread thực thi hiện tại**. Khi một công việc chuyển từ thread HTTP sang executor của `@Async` hoặc một consumer chạy sau đó, trace ID, current span và baggage có thể bị mất nếu cơ chế chuyển context không được cấu hình phù hợp.
+Tracing context is typically bound to the **current execution thread**. When work moves from an HTTP thread to an `@Async` executor or a downstream consumer, the trace ID, current span, and baggage can be lost unless context propagation is properly configured.
 
-Ví dụ:
+Example:
 
 ```text
 HTTP thread
@@ -376,9 +376,9 @@ HTTP thread
                           traceId = ? 
 ```
 
-Hậu quả là backend tracing có thể hiển thị hai trace rời rạc dù chúng thuộc cùng một nghiệp vụ. Khi đó rất khó xác định nguyên nhân notification chậm hay đã thất bại.
+As a result, the tracing backend may display two disconnected traces even though they belong to the same business flow. That makes it very hard to determine why a notification was slow or failed.
 
-Trong ứng dụng dùng Spring Framework 6.1+ và Micrometer Context Propagation tương thích, có thể dùng `ContextPropagatingTaskDecorator` cho executor được chỉ định:
+In applications using Spring Framework 6.1+ and a compatible Micrometer Context Propagation library, you can configure `ContextPropagatingTaskDecorator` on the designated executor:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -403,129 +403,129 @@ class AsyncTracingConfiguration {
 }
 ```
 
-Ví dụ này cấu hình **một executor cụ thể**. Để nó có tác dụng, handler hoặc `@Async("moduleTaskExecutor")` thực sự phải dùng executor đó; khai báo một bean nhưng runtime chạy trên executor khác sẽ không truyền context như mong muốn. Với Spring phiên bản cũ hoặc hệ thống dùng RabbitMQ/Kafka, phải chọn cách propagation phù hợp từng executor/message transport. Đối với task chạy sau khi request context đã kết thúc, tiếp diễn có thể được biểu diễn bằng span mới hoặc span link tùy thư viện; đừng cố giữ span cha mở vô hạn chỉ để có cùng một cây trace.
+This example configures **one specific executor**. For it to take effect, the handler or `@Async("moduleTaskExecutor")` must actually use that executor; declaring a bean while runtime runs on another executor will not propagate context as intended. With older Spring versions or systems using RabbitMQ/Kafka, you must select a propagation mechanism suited to each executor or message transport. For tasks running after the request context has ended, continuation may be represented as a new span or span link depending on the library; do not try to keep the parent span open indefinitely just to stay in the same trace tree.
 
-Khi làm việc với event, cần cân nhắc:
+When working with events, consider:
 
-1. **Thời điểm phát:** sự kiện có thể publish bên trong transaction; listener AFTER_COMMIT sẽ không chạy như listener đồng bộ ngay lúc publish.
-2. **Lựa chọn executor:** listener dùng `@Async`, `@ApplicationModuleListener` hoặc cơ chế của framework có thể chạy bằng executor khác; phải kiểm tra cấu hình.
-3. **Context tại thời điểm chuyển giao:** snapshot/capture phải được tạo tại nơi submit công việc để truyền đúng trace/correlation.
-4. **Bảo mật và dữ liệu cá nhân:** chỉ truyền những giá trị thực sự cần; không tự động đưa credential hoặc mọi thuộc tính thread-local vào baggage.
-5. **Retry:** một lần retry có thể là một attempt/span mới; cần lưu correlation ID hoặc event ID để gộp chúng vào cùng hành trình nghiệp vụ mà không làm sai quan hệ thời gian.
+1. **Publishing timing:** events may be published inside a transaction; an AFTER_COMMIT listener will not run immediately at publish time like a synchronous listener.
+2. **Executor selection:** listeners using `@Async`, `@ApplicationModuleListener`, or framework mechanisms may run on different executors; inspect the configuration.
+3. **Context at handoff time:** the snapshot/capture must be taken where the work is submitted to carry the correct trace/correlation.
+4. **Security and personal data:** propagate only values that are genuinely needed; never automatically put credentials or every thread-local attribute into baggage.
+5. **Retries:** a retry attempt can be a new attempt/span; store a correlation ID or event ID to group them into the same business journey without distorting timing relationships.
 
-Context propagation giúp nối dấu vết; nó **không bảo đảm** handler được thực hiện thành công hoặc transaction được commit. Tính tin cậy của event cần được kiểm chứng riêng qua logging, persistence, trạng thái publication và chính sách retry.
+Context propagation helps connect execution trails; it **does not guarantee** that the handler succeeds or that the transaction commits. Event reliability must be verified separately through logging, persistence, publication status, and retry policies.
 
-## 8. Kiểm chứng kiến trúc bằng cách đối chiếu graph và trace
+## 8. Verifying Architecture by Cross-Checking the Graph and Traces
 
-Sử dụng module graph làm **kỳ vọng tĩnh**, rồi dựng bảng đối chiếu với quan sát lúc chạy:
+Use the module graph as the **static expectation**, then build a comparison table against runtime observations:
 
-| Luồng mong đợi | Module graph | Runtime trace / metrics | Điều cần kết luận |
+| Expected flow | Module graph | Runtime trace / metrics | Conclusion to draw |
 | --- | --- | --- | --- |
-| `orders → inventory` qua API | Có cạnh phụ thuộc hợp lệ | Có span/call ở request đặt hàng | Đúng luồng đồng bộ được mong đợi |
-| `orders` publish `OrderPlaced` | Kiểu event công khai; notification có phụ thuộc vào event type | Có publication và handler khi điều kiện kích hoạt đúng | Kiểm tra event đã xử lý, không chỉ đã phát |
-| `notifications` xử lý async | Phụ thuộc tĩnh có thể không cho biết thread | Trace nối được hoặc có correlation event ID | Kiểm tra executor và context propagation |
-| `orders` chạm `inventory.internal` | Kiểm tra kiến trúc phải phát hiện truy cập nội bộ bị cấm | Có thể vẫn chạy nếu không kiểm tra | Sửa dependency sang public API; trace không thay thế `verify()` |
-| Request không có span module | Graph vẫn có thể đúng | Không có dữ liệu quan sát đủ | Kiểm tra sampling/instrumentation trước khi nói luồng không xảy ra |
+| `orders → inventory` via API | Valid dependency edge exists | Span/call present on order placement requests | Matches expected synchronous flow |
+| `orders` publishes `OrderPlaced` | Public event type; notification depends on event type | Publication and handler appear when trigger condition is met | Verify the event was processed, not merely published |
+| `notifications` processes asynchronously | Static dependency may not indicate thread | Connected trace or correlated event ID present | Check executor and context propagation |
+| `orders` touches `inventory.internal` | Architecture check should detect forbidden internal access | May still execute at runtime if unchecked | Refactor dependency to public API; traces do not replace `verify()` |
+| Request has no module spans | Graph may still be valid | Insufficient observational data | Check sampling/instrumentation before claiming the flow never ran |
 
-Một ứng dụng có thể có **graph đúng nhưng tương tác lúc chạy không hiệu quả**: ví dụ vòng gọi lặp lại `orders → inventory` hàng trăm lần cho một batch. Ngược lại, một trace đẹp không chứng minh module không có dependency bị cấm ở nhánh code chưa được thực thi. Vì thế hai nguồn bằng chứng bổ trợ cho nhau.
+An application can have a **valid graph yet inefficient runtime interactions**: for instance, a loop calling `orders → inventory` hundreds of times for a single batch. Conversely, a clean trace does not prove a module has no forbidden dependency on an unexecuted code branch. Therefore, the two sources of evidence complement each other.
 
-### Quy trình đối chiếu từng bước
+### Step-by-Step Cross-Check Procedure
 
-1. Chạy phép kiểm tra `ApplicationModules.of(...).verify()` trong test và sinh module graph từ đúng commit đang triển khai.
-2. Chọn một use case có đầu vào xác định, ví dụ đặt một đơn với hai sản phẩm, và ghi kỳ vọng module được gọi.
-3. Kích hoạt tracing/exporter và kiểm tra một trace HTTP gốc có trace ID, thời gian và kết quả.
-4. Lọc span theo trace ID; xác nhận tương tác `orders → inventory` xuất hiện trong trường hợp có đặt giữ hàng.
-5. Nếu có event, quan sát được phần publish và xử lý riêng; với async, kiểm tra correlation và completion.
-6. So module graph với các đường thực tế, ghi nhận sự khác biệt và chỉ kết luận sau khi loại trừ sampling, thiếu instrumentation và các đường xử lý không được kích hoạt.
-7. Lặp lại với lỗi thiếu hàng, ngoại lệ của handler và đường trả kết quả thành công để kiểm tra các nhánh khó thấy.
+1. Run `ApplicationModules.of(...).verify()` in tests and generate the module graph from the exact commit being deployed.
+2. Pick a use case with deterministic inputs, such as placing an order with two items, and write down the expected modules to be called.
+3. Enable tracing/exporter and inspect a root HTTP trace for its trace ID, duration, and outcome.
+4. Filter spans by trace ID; confirm that the `orders → inventory` interaction appears when stock reservation occurs.
+5. If events are involved, observe publishing and handling separately; for async flows, verify correlation and completion.
+6. Compare the module graph against actual runtime paths, record discrepancies, and draw conclusions only after ruling out sampling, missing instrumentation, and untriggered code paths.
+7. Repeat with an out-of-stock error, a handler exception, and a success path to cover hard-to-spot branches.
 
-## 9. Chẩn đoán các tình huống thường gặp
+## 9. Diagnosing Common Scenarios
 
-### 9.1. Không có span module nhưng vẫn có HTTP span
+### 9.1. HTTP Span Exists Without Module Spans
 
-Các khả năng cần kiểm tra:
+Possibilities to check:
 
-- Chưa thêm starter observability của Spring Modulith, hoặc version giữa Spring Boot, Spring Modulith và Micrometer không tương thích.
-- Module được nhận diện khác kỳ vọng; cần xác minh lại package, module graph và cách khai báo application module.
-- Lời gọi đi qua `new` hoặc self-invocation, không qua điểm chặn/bean được instrument hỗ trợ.
-- Tracing bridge/exporter không hoạt động, collector chưa nhận dữ liệu, hoặc sampling đã loại trace.
-- Chỉ xem metric HTTP toàn ứng dụng mà chưa bật thành phần dành cho module; kỳ vọng mọi method đều có span dù framework không tự instrument ở mức đó.
+- The Spring Modulith observability starter was not added, or versions of Spring Boot, Spring Modulith, and Micrometer are incompatible.
+- Modules are detected differently than expected; re-verify packages, the module graph, and application module declarations.
+- Calls happen via `new` or self-invocation rather than through supported instrumented interception/bean boundaries.
+- The tracing bridge/exporter is not active, the collector is not receiving data, or sampling dropped the trace.
+- You are only viewing application-wide HTTP metrics without enabling module-level components, or expecting every method to produce a span even when the framework does not auto-instrument at that granularity.
 
-Kiểm tra cả actuator health/metrics, log khởi động và tracing backend. Có thể tạm tăng sampling trong môi trường thử nghiệm, gửi một request cố định và xem trace ID có đi từ HTTP span đến module span hay không.
+Check actuator health/metrics, startup logs, and the tracing backend. You can temporarily raise sampling in a test environment, send a deterministic request, and check whether the trace ID flows from the HTTP span into module spans.
 
-### 9.2. Thời gian xử lý của module tăng sau khi thêm listener
+### 9.2. Module Processing Time Increases After Adding a Listener
 
-Đầu tiên xác định listener chạy đồng bộ hay bất đồng bộ. Nếu `@EventListener` đồng bộ, listener có thể kéo dài thời gian trả response vì nó chạy trên luồng phát sự kiện. Nếu listener chạy sau commit hoặc trong executor riêng, latency HTTP có thể thấp hơn trong khi độ trễ end-to-end của nghiệp vụ thông báo **không giảm**. Cần đo cả **request latency** và **thời gian event đến completion**; không tối ưu chỉ một số liệu.
+First determine whether the listener runs synchronously or asynchronously. If `@EventListener` is synchronous, the listener can prolong response time because it executes on the event-publishing thread. If the listener runs after commit or on a separate executor, HTTP latency may be lower while the end-to-end latency of the notification business flow **does not decrease**. Measure both **request latency** and **time from event to completion**; do not optimize only one metric.
 
-### 9.3. Trace bị đứt ở bất đồng bộ
+### 9.3. Traces Break Across Asynchronous Boundaries
 
-Kiểm tra executor thực sự được dùng, task decorator, tracer/context propagation library và cách capture/restore context. Nếu truyền qua broker, cần thiết lập propagation cho message headers và consumer theo cơ chế tương thích. Ghi thêm event/correlation ID để phân tích khi tracing bị sampling hoặc khi một event được retry ở thời điểm khác.
+Check the executor actually being used, the task decorator, the tracer/context propagation library, and how context is captured/restored. If passing through a broker, configure propagation for message headers and consumers using a compatible mechanism. Also log event/correlation IDs for analysis when traces are sampled out or when an event is retried later.
 
-### 9.4. Module trở thành nút cổ chai
+### 9.4. A Module Becomes a Bottleneck
 
-Một module có nhiều incoming call không nhất thiết bị lỗi thiết kế: có thể đó là API chủ đích dùng chung. Hãy xem:
+A module receiving many incoming calls is not necessarily a design flaw: it may be an intentionally shared API. Examine:
 
-- **Call count và fan-out:** một thao tác đặt đơn gây bao nhiêu lần truy cập `inventory`?
-- **Latency distribution:** p95/p99 của lời gọi có tăng khi concurrency lớn không?
-- **Lỗi và retry:** số attempt có tăng và gây khuếch đại lưu lượng không?
-- **Tài nguyên chung:** nghẽn thread, database connection, cache hoặc heap ảnh hưởng nhiều module cùng lúc không?
-- **Ranh giới kiến trúc:** có nên gom thao tác batch qua public API thay vì nhiều lời gọi lẻ, vẫn tuân thủ contract không?
+- **Call count and fan-out:** how many `inventory` accesses does a single order placement trigger?
+- **Latency distribution:** do p95/p99 call latencies rise under high concurrency?
+- **Errors and retries:** are attempt counts climbing and amplifying traffic?
+- **Shared resources:** are thread, database connection, cache, or heap bottlenecks affecting multiple modules simultaneously?
+- **Architectural boundaries:** should batch operations be grouped through a public API instead of many individual calls, while still honoring the contract?
 
-Chỉ sau khi có dữ liệu mới quyết định điều chỉnh API, mô hình event hoặc cách xử lý nghiệp vụ.
+Only after gathering data should you decide to adjust the API, event model, or business processing.
 
-## 10. Bảo vệ dữ liệu quan sát và duy trì chi phí hợp lý
+## 10. Protecting Observability Data and Keeping Costs Reasonable
 
-Tracing và metrics cũng có chi phí vận hành: ghi nhận observation, tạo span, truyền dữ liệu tới collector, lưu trữ và truy vấn. Khi thêm quan sát mức module:
+Tracing and metrics also carry operational overhead: recording observations, creating spans, transmitting data to collectors, storing, and querying. When adding module-level observability:
 
-- Chọn **sampling** phù hợp lưu lượng thật và khả năng lưu trữ; giữ cách đo metrics ổn định để không mất xu hướng khi sampling trace.
-- Dùng nhãn metrics có tập giá trị nhỏ và hữu hạn như module, operation dạng chuẩn hóa, outcome. Tránh request path chứa ID và tên operation xây từ dữ liệu người dùng.
-- Giới hạn logging nội dung request/event. Không đưa mật khẩu, access token, thông tin thẻ, XML/SOAP body hoặc dữ liệu cá nhân vào span attribute chỉ để debug.
-- Quản lý quyền truy cập endpoint Actuator, dashboard và trace storage; thiết lập retention phù hợp.
-- Có thể cần che thông tin nhạy cảm trong exception message; bảo đảm correlation vẫn dùng được cho điều tra.
-- Đo overhead quan sát khi tăng sampling hoặc thêm instrumentation tùy biến để không gây ảnh hưởng không kiểm soát đến độ trễ.
+- Choose **sampling** suited to real traffic and storage capacity; keep metrics collection stable so trends are not lost when traces are sampled.
+- Use metric tags with small, bounded value sets such as module, normalized operation, and outcome. Avoid request paths containing IDs or operation names built from user input.
+- Limit logging of request/event payloads. Do not place passwords, access tokens, card details, XML/SOAP bodies, or personal data into span attributes just for debugging.
+- Manage access control for Actuator endpoints, dashboards, and trace storage; set appropriate retention policies.
+- Mask sensitive details in exception messages where needed while keeping correlation usable for investigations.
+- Measure observability overhead when increasing sampling or adding custom instrumentation so it does not cause uncontrolled latency impact.
 
-Sự tồn tại của dashboard không có nghĩa hệ thống đã quan sát đầy đủ. Cần biết **đường nào được instrument**, **đường nào bị sampling** và **thành phần nào không có metrics tự động**.
+Having a dashboard does not mean the system is fully observable. You must know **which paths are instrumented**, **which paths are sampled**, and **which components lack automatic metrics**.
 
-## 11. Bài thực hành: quan sát một luồng đi qua ba module
+## 11. Hands-On Exercise: Observing a Flow Across Three Modules
 
-### Yêu cầu
+### Requirements
 
-Xây dựng hoặc dùng một ứng dụng Spring Boot gồm `orders`, `inventory` và `notifications`, với những tiêu chí sau:
+Build or use a Spring Boot application containing `orders`, `inventory`, and `notifications` with the following criteria:
 
-1. `orders` gọi public API `InventoryOperations` để giữ hàng khi đặt đơn.
-2. Khi thành công, `orders` phát `OrderPlaced`; `notifications` có listener tương ứng.
-3. Có ít nhất một đường lỗi: tồn kho không đủ hoặc listener xử lý thông báo thất bại.
-4. Tạo module graph, bật observability và thu được trace/log/metrics đủ để đánh giá cả đường thành công và thất bại.
+1. `orders` calls the public API `InventoryOperations` to reserve stock when placing an order.
+2. On success, `orders` publishes `OrderPlaced`; `notifications` has a corresponding listener.
+3. Include at least one error path: insufficient inventory or a notification listener failure.
+4. Generate the module graph, enable observability, and collect traces/logs/metrics sufficient to evaluate both success and failure paths.
 
-### Thực hiện
+### Execution
 
-**Bước 1 — Xác minh cấu trúc.** Chạy test `ApplicationModules.of(ShopApplication.class).verify()`. Sinh module graph bằng `Documenter` và ghi rõ các cạnh tĩnh. Nếu phát hiện `orders` import `inventory.internal`, sửa code để chỉ dùng public API trước khi đo.
+**Step 1 — Verify structure.** Run the test `ApplicationModules.of(ShopApplication.class).verify()`. Generate the module graph with `Documenter` and document the static edges. If `orders` is found importing `inventory.internal`, refactor the code to use only the public API before measuring.
 
-**Bước 2 — Bật quan sát.** Khai báo starter Spring Modulith observability, Actuator, tracing bridge và exporter tương thích. Kết nối backend nhận trace; kiểm tra exporter thực sự nhận span. Với môi trường lab, có thể bật sampling 100% trong khoảng thử ngắn.
+**Step 2 — Enable observability.** Declare the Spring Modulith observability starter, Actuator, tracing bridge, and a compatible exporter. Connect a trace backend and verify the exporter actually receives spans. In a lab environment, you can enable 100% sampling for a short test window.
 
-**Bước 3 — Quan sát luồng đồng bộ.** Gửi request đặt đơn hợp lệ; tìm trace gốc và sự kiện gọi `orders → inventory`. Ghi duration end-to-end, thời gian ở module `inventory`, mã kết quả và log correlation.
+**Step 3 — Observe the synchronous flow.** Send a valid order placement request; locate the root trace and the `orders → inventory` call. Record end-to-end duration, time spent in `inventory`, result status, and log correlation.
 
-**Bước 4 — Quan sát event.** Ghi số event đã publish, bắt đầu xử lý, hoàn thành và thất bại. Nếu listener đồng bộ, giải thích quan hệ của nó với HTTP response latency. Nếu đổi sang async, kiểm tra executor cùng khả năng truyền trace context và đo thời gian từ publish đến completion.
+**Step 4 — Observe events.** Record counts of events published, started, completed, and failed. If the listener is synchronous, explain its relationship to HTTP response latency. If switched to async, verify the executor along with trace context propagation and measure the time from publish to completion.
 
-**Bước 5 — Kiểm thử nhánh lỗi.** Cố ý tạo thiếu hàng hoặc lỗi gửi thông báo có kiểm soát. Chỉ ra exception bắt đầu ở module nào, có bị chuyển thành lỗi nghiệp vụ hay không, event có được phát không và handler có retry hay không.
+**Step 5 — Test error branches.** Intentionally trigger an out-of-stock condition or a controlled notification failure. Identify which module threw the exception first, whether it was translated into a business error, whether the event was published, and whether the handler retried.
 
-**Bước 6 — So sánh.** Đặt module graph, trace và bảng metrics cạnh nhau; mô tả một quan hệ tĩnh **được xác nhận** bởi runtime, một quan hệ tĩnh **không được thực thi** trong ca thử, và một điểm chưa đủ dữ liệu để kết luận.
+**Step 6 — Compare.** Place the module graph, trace, and metrics table side by side; describe one static relationship **confirmed** by runtime, one static relationship **not executed** in the test case, and one point lacking enough data to conclude.
 
-### Mẫu báo cáo kết quả
+### Result Report Template
 
-| Hạng mục | Bằng chứng cần cung cấp | Trạng thái |
+| Item | Evidence to provide | Status |
 | --- | --- | --- |
-| Kiểm tra kiến trúc | Kết quả `verify()` và module graph cùng commit | Chưa đo |
-| Đồng bộ `orders → inventory` | Trace ID, span/call duration, kết quả nghiệp vụ | Chưa đo |
-| Xử lý `OrderPlaced` | Count publish/start/complete/fail và latency xử lý | Chưa đo |
-| Context propagation | Correlation giữa HTTP request và listener async | Chưa đo |
-| Xử lý lỗi | Bằng chứng exception/Fault, retry hoặc outcome | Chưa đo |
-| Hiệu năng observability | Metrics request latency, CPU/overhead nếu đo được | Chưa đo |
+| Architecture check | `verify()` result and module graph from the same commit | Not measured |
+| Synchronous `orders → inventory` | Trace ID, span/call duration, business outcome | Not measured |
+| `OrderPlaced` processing | Publish/start/complete/fail counts and processing latency | Not measured |
+| Context propagation | Correlation between HTTP request and async listener | Not measured |
+| Error handling | Exception/fault evidence, retries, or outcome | Not measured |
+| Observability overhead | Request latency metrics, CPU/overhead if measured | Not measured |
 
-Ô **Chưa đo** là chỗ dành cho kết quả thực tế, không phải kết quả giả định. Nên đính kèm cấu hình sampling, phiên bản thư viện, trace mẫu đã loại dữ liệu nhạy cảm và mô tả đường code được chạy để người khác tái lập.
+Cells marked **Not measured** are placeholders for actual measurements, not assumed results. Include the sampling configuration, library versions, sanitized sample traces, and a description of the executed code path so others can reproduce the findings.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-Người học có thể giải thích được vì sao **module graph** cho biết quan hệ phụ thuộc ở cấp kiến trúc, còn **trace/metrics** cho biết tương tác thực tế; xác định được một lời gọi đồng bộ giữa hai module, theo dõi được một event và nhận ra trường hợp mất context khi chuyển thread; đồng thời chứng minh các tương tác quan sát được không phá vỡ ranh giới module đã kiểm tra.
+Learners can explain why the **module graph** shows architectural dependency relationships whereas **traces/metrics** show actual runtime interactions; identify a synchronous call between two modules, trace an event, and recognize context loss when crossing threads; and prove that the observed interactions do not violate verified module boundaries.
 
-Khi tài liệu module, Actuator, event metrics, tracing và context propagation được dùng cùng nhau, đội phát triển có thể **kiểm chứng kiến trúc mô-đun trong lúc hệ thống vận hành**: nhìn thấy nơi tương tác diễn ra, tìm điểm chậm/lỗi, và phát hiện sự khác biệt giữa thiết kế mong muốn với đường chạy thực tế trong cùng ứng dụng Spring Boot.
+When module documentation, Actuator, event metrics, tracing, and context propagation are used together, development teams can **verify modular architecture while the system is running**: seeing where interactions occur, locating slowdowns and errors, and spotting discrepancies between the intended design and actual execution paths inside the same Spring Boot application.

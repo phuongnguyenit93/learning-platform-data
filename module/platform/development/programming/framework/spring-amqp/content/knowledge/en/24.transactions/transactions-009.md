@@ -1,34 +1,34 @@
-# Giới hạn kết hợp channel transaction với publisher confirm trong Spring AMQP
+# Limitations of Combining Channel Transactions with Publisher Confirms in Spring AMQP
 
-Khi gửi message bằng `RabbitTemplate`, ứng dụng có thể muốn biết broker đã nhận message hay chưa, hoặc muốn nhiều thao tác gửi message cùng thành công/thất bại. RabbitMQ cung cấp hai cơ chế dễ bị nhầm là **channel transaction** và **publisher confirm**. Cả hai liên quan đến độ tin cậy của publish, nhưng **không thể kích hoạt đồng thời trên cùng một AMQP channel**.
+When sending messages with `RabbitTemplate`, an application may want to know whether the broker received a message, or want multiple send operations to succeed or fail together. RabbitMQ provides two mechanisms that are easily confused: **channel transactions** and **publisher confirms**. Both relate to publish reliability, yet **they cannot be enabled simultaneously on the same AMQP channel**.
 
-Đây là giới hạn quan trọng trong chương **Giao dịch** của **SPRING_AMQP**. Khi kết hợp `RabbitTemplate`, exchange, queue, binding, xử lý retry, dead-letter và quan sát hệ thống, cần chọn đúng cơ chế xác nhận, phân định rõ ranh giới giao dịch và tránh kỳ vọng sai về việc message đã được consumer xử lý.
+This is an important constraint in the **Transactions** chapter of **SPRING_AMQP**. When combining `RabbitTemplate`, exchanges, queues, bindings, retries, dead-lettering, and system observability, you must choose the right confirmation mechanism, define clear transaction boundaries, and avoid false expectations about whether a message has already been processed by a consumer.
 
-## 1. Nắm vững ba mức bảo đảm khác nhau
+## 1. Understanding Three Different Levels of Guarantees
 
-Trước khi chọn API, hãy tách riêng ba câu hỏi:
+Before choosing an API, separate three questions:
 
-1. **Broker có chấp nhận publish không?** Publisher confirm giúp producer nhận tín hiệu `ack` hoặc `nack` của broker cho các lần publish.
-2. **Các thao tác AMQP có được commit/rollback cùng nhau không?** Channel transaction cho phép thực hiện `tx.select`, `tx.commit`, `tx.rollback` trên một channel.
-3. **Consumer có xử lý nghiệp vụ thành công không?** Cần listener, consumer acknowledgement, trạng thái nghiệp vụ hoặc request–reply; publish confirm và channel commit không trả lời trực tiếp câu hỏi này.
+1. **Did the broker accept the publish?** Publisher confirms let the producer receive `ack` or `nack` signals from the broker for publishes.
+2. **Are AMQP operations committed/rolled back together?** Channel transactions allow running `tx.select`, `tx.commit`, and `tx.rollback` on a single channel.
+3. **Did the consumer process the business logic successfully?** This requires listeners, consumer acknowledgements, business state, or request–reply; publish confirms and channel commits do not directly answer this question.
 
-| Cơ chế | Phạm vi chính | Tín hiệu thành công | Điều **không** bảo đảm |
+| Mechanism | Primary Scope | Success Signal | What Is **Not** Guaranteed |
 |---|---|---|---|
-| Channel transaction | Các thao tác AMQP được thực hiện trong transaction trên một channel | Broker xử lý `tx.commit` thành công | Transaction SQL cùng commit; consumer đã hoàn tất nghiệp vụ |
-| Publisher confirm | Các lần publish trên một confirm channel | Broker gửi `basic.ack` cho publish; có thể gửi `basic.nack` | Message chắc chắn có consumer hoặc consumer đã xử lý |
-| Consumer acknowledgement | Delivery đến consumer | Consumer xác nhận delivery theo policy | Producer đã biết nghiệp vụ thành công; giao dịch DB luôn atomic |
-| RabbitMQ publisher return | Publish đến exchange nhưng không định tuyến được theo điều kiện mandatory | Message bị trả lại kèm routing metadata | Broker chưa nhận publish; return cũng không thay confirm |
+| Channel transaction | AMQP operations executed inside a transaction on one channel | Broker processes `tx.commit` successfully | That a SQL transaction committed together; that a consumer finished business processing |
+| Publisher confirm | Publishes on a confirm channel | Broker sends `basic.ack` for publish; may send `basic.nack` | That a message necessarily has a consumer or was processed by a consumer |
+| Consumer acknowledgement | Delivery to a consumer | Consumer acknowledges delivery per policy | That the producer knows business succeeded; that DB transactions are always atomic |
+| RabbitMQ publisher return | Publish reached exchange but could not route under `mandatory` | Message is returned with routing metadata | That the broker did not receive the publish; returns also do not replace confirms |
 
-Đặc biệt, **publisher confirm `ack` vẫn có thể xảy ra khi message không được định tuyến tới queue nào** nếu publish đã đến exchange hợp lệ. Để phát hiện tình huống không có binding phù hợp, cần cơ chế `mandatory` và xử lý returned message, hoặc cơ chế định tuyến tương đương theo thiết kế.
+In particular, **a publisher confirm `ack` can still occur when a message is routed to no queue at all** if the publish reached a valid exchange. To detect cases with no matching binding, use `mandatory` and handle returned messages, or an equivalent routing safeguard by design.
 
-## 2. Tại sao transaction và confirm loại trừ nhau trên cùng channel?
+## 2. Why Are Transactions and Confirms Mutually Exclusive on the Same Channel?
 
-Trong AMQP 0-9-1, channel là luồng giao tiếp logic bên trong một connection. RabbitMQ cung cấp hai chế độ:
+In AMQP 0-9-1, a channel is a logical communication stream inside a connection. RabbitMQ provides two modes:
 
-- **Transactional channel:** client gọi `tx.select`, sau đó thực hiện các thao tác AMQP và gọi `tx.commit` hoặc `tx.rollback`.
-- **Confirm channel:** client gọi `confirm.select`; broker gửi publisher acknowledgement cho các lần publish trên channel đó.
+- **Transactional channel:** the client calls `tx.select`, executes AMQP operations, and calls `tx.commit` or `tx.rollback`.
+- **Confirm channel:** the client calls `confirm.select`; the broker sends publisher acknowledgements for publishes on that channel.
 
-RabbitMQ **không hỗ trợ đồng thời hai chế độ này cho cùng một channel**. Không có API cấu hình nào của Spring AMQP biến một channel đã bật transaction thành confirm channel cùng lúc. Cố gắng bật cả hai có thể dẫn đến lỗi protocol/channel thay vì tạo ra cơ chế bảo đảm mạnh hơn.
+RabbitMQ **does not support both modes concurrently on the same channel**. No Spring AMQP configuration API turns a transacted channel into a confirm channel at the same time. Attempting to enable both can cause a protocol/channel error rather than creating a stronger guarantee.
 
 ```text
 RabbitMQ connection
@@ -41,29 +41,29 @@ RabbitMQ connection
 └── Channel B: confirm.select
     ├── basic.publish(message-3)
     ├── basic.publish(message-4)
-    └── basic.ack / basic.nack cho các publish
+    └── basic.ack / basic.nack for publishes
 
-Không hợp lệ: cùng Channel A vừa tx.select vừa confirm.select.
+Invalid: the same Channel A having both tx.select and confirm.select.
 ```
 
-**Giới hạn nằm ở channel, không phải toàn broker.** Cùng một RabbitMQ broker, thậm chí cùng một connection về mặt giao thức, có thể phục vụ các channel khác nhau theo những chế độ khác nhau. Trong ứng dụng Spring, cách dễ quản lý là **tách cấu hình và đường đi publish**, đặc biệt nếu sử dụng `CachingConnectionFactory` và nhiều `RabbitTemplate`.
+**The limitation is per channel, not per broker.** The same RabbitMQ broker—and even the same connection at the protocol level—can serve different channels in different modes. In a Spring application, the cleanest way to manage this is to **separate configurations and publish paths**, especially when using `CachingConnectionFactory` and multiple `RabbitTemplate` instances.
 
-### Không nhầm với xác nhận message ở consumer
+### Do Not Confuse with Consumer Message Acknowledgements
 
-`basic.ack` có hai ngữ cảnh khác nhau:
+`basic.ack` has two distinct contexts:
 
-- Trong **publisher confirms**, broker xác nhận việc publish cho producer.
-- Trong **consumer acknowledgements**, consumer xác nhận delivery đã xử lý với broker.
+- In **publisher confirms**, the broker acknowledges a publish to the producer.
+- In **consumer acknowledgements**, the consumer acknowledges a processed delivery to the broker.
 
-Chúng khác chiều giao tiếp, mục đích và ý nghĩa. Một confirm `ack` từ broker không phải `ack` của `@RabbitListener`.
+They differ in direction, purpose, and meaning. A confirm `ack` from the broker is not an `@RabbitListener` `ack`.
 
-## 3. Channel transaction với `RabbitTemplate`
+## 3. Channel Transactions with `RabbitTemplate`
 
-Spring AMQP dùng `RabbitTemplate.setChannelTransacted(true)` để yêu cầu thao tác trên transactional channel. Với transaction do Spring quản lý, `RabbitTransactionManager` có thể gắn một channel vào transaction hiện hành; lúc đó nhiều thao tác `RabbitTemplate` trong cùng phạm vi transaction có thể commit/rollback như một đơn vị AMQP.
+Spring AMQP uses `RabbitTemplate.setChannelTransacted(true)` to request operations on a transactional channel. With Spring-managed transactions, `RabbitTransactionManager` can bind a channel to the active transaction; multiple `RabbitTemplate` operations within that same transaction scope can then commit/roll back as a single AMQP unit.
 
-### Ví dụ: gửi hai message trong một transaction RabbitMQ
+### Example: Sending Two Messages in One RabbitMQ Transaction
 
-Giả sử một hệ thống tạo hai sự kiện kỹ thuật cần cùng commit về mặt AMQP. Cấu hình connection factory **chỉ dành cho transaction**, không bật publisher confirms:
+Suppose a system generates two technical events that must commit together at the AMQP level. Configure a connection factory **dedicated to transactions**, with publisher confirms disabled:
 
 ```java
 import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
@@ -104,9 +104,9 @@ public class TransactionalAmqpConfig {
 }
 ```
 
-Đây là cấu hình minh họa dùng broker cục bộ. Trước khi gửi message, ứng dụng phải khai báo exchange, queue và binding hợp lệ, chẳng hạn exchange `order.events` cùng các routing key `order.created` và `order.audit`. Môi trường thực tế cần quản lý host, credentials, TLS và cấu hình connection pool phù hợp; nếu đã có bean `ConnectionFactory` do Spring Boot tạo, tránh khai báo bean trùng hoặc khiến autoconfiguration chọn nhầm factory.
+This is an illustrative configuration using a local broker. Before sending messages, the application must declare valid exchanges, queues, and bindings, such as exchange `order.events` with routing keys `order.created` and `order.audit`. Production environments must manage hosts, credentials, TLS, and appropriate connection pool settings; if a `ConnectionFactory` bean created by Spring Boot already exists, avoid declaring duplicate beans or causing autoconfiguration to pick the wrong factory.
 
-Service gửi message:
+Message-sending service:
 
 ```java
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -132,30 +132,30 @@ public class TransactionalEventPublisher {
                 "order.events", "order.audit", orderId);
 
         if (orderId.isBlank()) {
-            throw new IllegalArgumentException("orderId trống");
+            throw new IllegalArgumentException("orderId is blank");
         }
     }
 }
 ```
 
-Khi method được gọi **qua Spring proxy** trong một transaction đang hoạt động:
+When the method is called **through a Spring proxy** inside an active transaction:
 
-1. `RabbitTransactionManager` gắn tài nguyên AMQP vào transaction.
-2. `RabbitTemplate` có `channelTransacted=true` thực hiện hai publish qua tài nguyên transactional tương ứng.
-3. Nếu method hoàn tất thành công, Spring yêu cầu broker commit transaction AMQP.
-4. Nếu exception khiến transaction bị rollback, Spring yêu cầu rollback các thao tác AMQP chưa commit.
+1. `RabbitTransactionManager` binds the AMQP resource to the transaction.
+2. `RabbitTemplate` with `channelTransacted=true` executes both publishes over that transactional resource.
+3. If the method completes normally, Spring instructs the broker to commit the AMQP transaction.
+4. If an exception rolls back the transaction, Spring requests rollback of uncommitted AMQP operations.
 
-Đừng kỳ vọng `@Transactional` luôn có tác dụng khi gọi nội bộ method cùng bean (`self-invocation`), khi dùng nhầm transaction manager hoặc khi publisher hoạt động ở thread khác không được truyền context.
+Do not expect `@Transactional` to take effect on internal calls within the same bean (`self-invocation`), when using the wrong transaction manager, or when a publisher runs on another thread without context propagation.
 
-**Giới hạn:** `RabbitTransactionManager` quản lý tài nguyên RabbitMQ; nó **không tạo giao dịch ACID phân tán** với cơ sở dữ liệu SQL. Ngay cả khi cả database và AMQP đều tham gia một luồng Spring transaction, vẫn có khoảng thời gian một bên commit thành công trong khi bên kia thất bại.
+**Limitation:** `RabbitTransactionManager` manages RabbitMQ resources; it **does not create a distributed ACID transaction** with a SQL database. Even when both a database and AMQP join a Spring transaction flow, there remains a window where one side commits successfully while the other fails.
 
-## 4. Publisher confirm với `RabbitTemplate`
+## 4. Publisher Confirms with `RabbitTemplate`
 
-Publisher confirm là lựa chọn phổ biến cho producer cần biết broker đã chấp nhận các message nào, đặc biệt trong luồng publish throughput cao. Khi dùng `CachingConnectionFactory`, có thể cấu hình `ConfirmType.CORRELATED` để liên kết kết quả xác nhận với từng publish.
+Publisher confirms are a popular choice for producers that need to know which messages the broker accepted, especially in high-throughput publish flows. When using `CachingConnectionFactory`, you can configure `ConfirmType.CORRELATED` to correlate confirmation results with individual publishes.
 
-### Ví dụ: cấu hình đường gửi sử dụng confirms
+### Example: Configuring a Send Path Using Confirms
 
-Ví dụ dưới đây dùng **connection factory khác** với đường transactional ở mục 3. Chỉ sử dụng `channelTransacted=false` cho template này.
+The example below uses a **different connection factory** from the transactional path in section 3. Keep `channelTransacted=false` for this template.
 
 ```java
 import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
@@ -207,14 +207,14 @@ public class ConfirmAmqpConfig {
 }
 ```
 
-Ở ví dụ trên:
+In the example above:
 
-- `ConfirmType.CORRELATED` bật khả năng nhận confirms và đối chiếu từng lần publish.
-- `setMandatory(true)` cùng `setPublisherReturns(true)` và `ReturnsCallback` giúp phát hiện message không định tuyến đến queue thích hợp khi broker trả lại message.
-- `ConfirmCallback` phân biệt broker `ack` / `nack`. Callback có thể chạy sau khi method gửi message đã return; không nên dựa vào thứ tự thực thi đồng bộ.
-- Logging bằng `System.out` chỉ nhằm minh họa; môi trường thật nên ghi metric, log có cấu trúc và cập nhật trạng thái publish bền vững.
+- `ConfirmType.CORRELATED` enables receiving confirms and correlating each publish.
+- `setMandatory(true)` together with `setPublisherReturns(true)` and `ReturnsCallback` detects messages that do not route to any suitable queue when the broker returns them.
+- `ConfirmCallback` distinguishes broker `ack` / `nack`. The callback may run after the send method has already returned; do not rely on synchronous execution order.
+- Logging via `System.out` is only illustrative; real environments should emit metrics, structured logs, and durable publish state updates.
 
-Ví dụ sử dụng đường confirm:
+Example using the confirm path:
 
 ```java
 import java.util.UUID;
@@ -243,32 +243,32 @@ public class ConfirmEventPublisher {
                 orderId,
                 correlationData);
 
-        return publishId; // Chưa có nghĩa broker đã confirm tại thời điểm return
+        return publishId; // Does not yet mean the broker has confirmed at return time
     }
 }
 ```
 
-`publishId` là ID để nối lần publish với kết quả confirm, log và metric. Nó **khác** ID nghiệp vụ cần dùng để chống xử lý trùng (ví dụ `orderId` hoặc `eventId` ổn định qua retry). Nếu cần bảo đảm đáng tin cậy hơn khi ứng dụng bị restart, phải lưu ý định danh và trạng thái publish vào một nơi bền vững.
+`publishId` is the ID tying a publish attempt to its confirm outcome, logs, and metrics. It is **different** from the business ID used to prevent duplicate processing (such as an `orderId` or an `eventId` stable across retries). If stronger reliability across application restarts is required, persist the identifier and publish state in durable storage.
 
-Với publisher confirm, có thể gửi nhiều message liên tiếp trên confirm channel rồi nhận confirm bất đồng bộ, thay vì chờ broker phản hồi sau từng publish. Khi yêu cầu đồng bộ trong một phạm vi hẹp, `RabbitTemplate.invoke(...)` có thể dùng channel chuyên dụng và `waitForConfirms(...)` / `waitForConfirmsOrDie(...)` ở cấu hình confirm phù hợp; **đó vẫn là confirm mode, không phải channel transaction**.
+With publisher confirms, you can send multiple messages back-to-back on a confirm channel and receive confirms asynchronously instead of waiting for the broker after every publish. When synchronous waiting is needed in a narrow scope, `RabbitTemplate.invoke(...)` can use a dedicated channel with `waitForConfirms(...)` / `waitForConfirmsOrDie(...)` under an appropriate confirm config; **that is still confirm mode, not a channel transaction**.
 
-## 5. Điều gì xảy ra khi bật cả hai trên cùng đường gửi?
+## 5. What Happens If Both Are Enabled on the Same Send Path?
 
-Những tổ hợp dưới đây cần phân biệt:
+Distinguish the following combinations:
 
-| Cấu hình | Có phù hợp? | Giải thích |
+| Configuration | Valid? | Explanation |
 |---|---|---|
-| `channelTransacted=true`, connection factory chỉ dành cho transaction | Có | Publish được commit/rollback theo channel transaction |
-| `channelTransacted=false`, confirm type `CORRELATED` | Có | Publish nhận broker confirms, có thể theo dõi theo `CorrelationData` |
-| Một channel gọi cả `tx.select` và `confirm.select` | **Không** | Giao thức RabbitMQ không cho hai chế độ cùng tồn tại trên channel |
-| Hai channel tách biệt, một transactional và một confirm | Có | Phân tách chế độ ở cấp channel; không có atomicity xuyên hai channel |
-| Hai `RabbitTemplate` cùng trỏ tới một factory và hy vọng tự động cô lập mọi cấu hình | Cần kiểm tra | Channel cache và cấu hình factory ảnh hưởng loại channel được dùng; tên template khác nhau chưa phải bằng chứng hai chế độ được cô lập |
-| Một giao dịch SQL và một confirm `ack` | Không tạo atomicity | Database commit và broker confirm là hai sự kiện độc lập |
+| `channelTransacted=true`, transaction-only connection factory | Yes | Publishes commit/roll back via channel transaction |
+| `channelTransacted=false`, confirm type `CORRELATED` | Yes | Publishes receive broker confirms, trackable via `CorrelationData` |
+| One channel calling both `tx.select` and `confirm.select` | **No** | RabbitMQ protocol forbids both modes coexisting on one channel |
+| Two separate channels, one transactional and one confirm | Yes | Mode isolation at the channel level; no atomicity across the two channels |
+| Two `RabbitTemplate` beans pointing to one factory hoping all settings isolate automatically | Needs verification | Channel caching and factory settings affect which channel type is used; distinct template names do not prove mode isolation |
+| One SQL transaction and one confirm `ack` | Does not create atomicity | Database commit and broker confirm are two independent events |
 
-Một cấu hình dễ gây nhầm:
+A misconfiguration to avoid:
 
 ```java
-// Ví dụ cấu hình cần tránh khi chưa cô lập loại channel:
+// Configuration example to avoid without channel-type isolation:
 connectionFactory.setPublisherConfirmType(
         CachingConnectionFactory.ConfirmType.CORRELATED);
 
@@ -276,57 +276,57 @@ RabbitTemplate template = new RabbitTemplate(connectionFactory);
 template.setChannelTransacted(true);
 ```
 
-**Không lấy việc các setter trên biên dịch thành công làm chứng cứ rằng hai chế độ tương thích.** Cần hiểu Spring tạo channel như thế nào, cấu hình confirm của factory và phạm vi transaction của template. Khi mục tiêu là giảng dạy hoặc vận hành rõ ràng, tách hai factory/template như ví dụ giúp giảm nguy cơ cấu hình nhập nhằng. Trong ứng dụng đã có factory tùy biến, có thể tổ chức cô lập ở cấp channel theo cơ chế framework hỗ trợ, nhưng vẫn phải tuân thủ quy tắc *một channel chỉ một chế độ*.
+**Do not treat the setters above compiling cleanly as proof that the two modes are compatible.** Understand how Spring creates channels, the factory's confirm configuration, and the template's transaction scope. When clarity for learning or operations is the goal, separating two factories/templates as in the examples reduces ambiguity risk. In applications with a single customized factory, channel-level isolation can be arranged using framework-supported mechanisms, while still obeying the rule *one channel, one mode*.
 
-### Vì sao không thể “transaction + confirm” để tăng gấp đôi độ an toàn?
+### Why Can't "Transaction + Confirm" Double Safety?
 
-Publisher confirm và channel transaction không phải hai xác nhận độc lập có thể chồng lên cùng một publish. Chúng là **hai cơ chế điều khiển channel thay thế nhau**. Dù tách thành hai channel, publish trên channel A không nằm trong transaction của channel B, và confirm nhận được trên B không xác nhận publish của A.
+Publisher confirms and channel transactions are not two independent acknowledgements that stack on the same publish. They are **two mutually exclusive channel-control mechanisms**. Even when split across two channels, a publish on channel A is not inside channel B's transaction, and a confirm received on B does not confirm A's publish.
 
-## 6. So sánh khi có lỗi
+## 6. Comparison Under Failure Conditions
 
-Ví dụ producer cần gửi `order.created` vào RabbitMQ. Các tình huống cần xử lý:
+Suppose a producer needs to send `order.created` to RabbitMQ. Scenarios to handle:
 
-| Tình huống | Với channel transaction | Với publisher confirm |
+| Scenario | With Channel Transactions | With Publisher Confirms |
 |---|---|---|
-| Gửi thành công, broker phản hồi bình thường | `tx.commit` hoàn tất | Có `ack` của broker cho publish |
-| Lỗi trước khi commit | Có thể `tx.rollback` các thao tác chưa commit | Các publish trước đó có thể đã được broker nhận; phải theo dõi confirm từng publish |
-| Broker `nack` một publish | Không sử dụng confirm trên transactional channel | Callback nhận `ack=false`; cần phân loại và retry |
-| Exchange tồn tại nhưng routing key không tới queue | Giao dịch vẫn có thể commit; không tự có consumer | Confirm `ack` vẫn có thể xuất hiện; dùng `mandatory` + returns để phát hiện |
-| Mất connection khi chờ kết quả | Có thể không biết broker đã commit hay chưa | Có thể không biết publish đã được broker nhận hay chưa |
-| Consumer xử lý thất bại sau đó | AMQP commit không chứng minh nghiệp vụ consumer thành công | Publisher `ack` cũng không chứng minh nghiệp vụ consumer thành công |
+| Send succeeds, broker responds normally | `tx.commit` completes | Broker `ack` received for publish |
+| Error before commit | Uncommitted operations can `tx.rollback` | Earlier publishes may already be accepted by broker; must track confirms per publish |
+| Broker `nack`s a publish | Confirms are not used on transactional channels | Callback receives `ack=false`; classify and retry |
+| Exchange exists, routing key reaches no queue | Transaction can still commit; no consumer receives it | Confirm `ack` can still arrive; use `mandatory` + returns to detect |
+| Connection drops while awaiting result | May not know whether broker committed | May not know whether broker received the publish |
+| Consumer fails later | AMQP commit does not prove consumer business success | Publisher `ack` also does not prove consumer business success |
 
-Điểm chung nguy hiểm là **trạng thái không xác định sau lỗi mạng**. Ví dụ producer gửi xong, broker đã commit hoặc xác nhận, nhưng đường truyền bị cắt trước khi client nhận kết quả. Việc gửi lại có thể tạo message trùng.
+The shared hazard is **indeterminate state after a network failure**. For instance, the producer finishes sending and the broker commits or confirms, yet the connection drops before the client receives the response. Retrying can create duplicate messages.
 
-Trong RabbitMQ, cơ chế publish tin cậy thường gắn với *at-least-once delivery* ở cấp ứng dụng khi có retry. Vì vậy, consumer nên xử lý idempotent, dựa trên `eventId` hoặc khóa nghiệp vụ ổn định, thay vì mặc định mỗi event chỉ được nhận đúng một lần.
+In RabbitMQ, reliable publishing usually pairs with application-level *at-least-once delivery* when retries exist. Thus consumers should be idempotent, keyed by `eventId` or a stable business key, instead of assuming each event arrives only once.
 
-## 7. Khi vừa ghi database vừa gửi RabbitMQ
+## 7. Writing to a Database and Sending to RabbitMQ Together
 
-Đây là chỗ dễ suy luận sai nhất. Ví dụ service muốn lưu đơn hàng trong PostgreSQL rồi phát `order.created`.
+This is where faulty reasoning happens most often. Suppose a service wants to save an order in PostgreSQL and then emit `order.created`.
 
 ```mermaid
 sequenceDiagram
     participant A as Order Service
     participant D as Database
     participant R as RabbitMQ
-    A->>D: COMMIT đơn hàng
+    A->>D: COMMIT order
     D-->>A: Commit OK
     A->>R: Publish order.created
-    Note over A,R: Ứng dụng có thể crash trước hoặc sau publish
+    Note over A,R: Application may crash before or after publish
     R-->>A: Publisher confirm
 ```
 
-Nếu database commit thành công nhưng ứng dụng crash trước publish, đơn hàng đã có mà event chưa được gửi. Đổi sang channel transaction **không làm hai tài nguyên commit nguyên tử**. Nếu publish/confirm xảy ra trước DB commit, database rollback có thể để lại event về một đơn hàng chưa từng được lưu.
+If the database commit succeeds but the application crashes before publishing, the order exists while the event was never sent. Switching to channel transactions **does not make the two resources commit atomically**. If publishing/confirming happens before DB commit, a database rollback can leave behind an event for an order that was never saved.
 
-### Giới hạn của `@Transactional`
+### Limits of `@Transactional`
 
-`@Transactional` với transaction manager của database không tự biến broker thành một phần của transaction SQL. Một số cơ chế đồng bộ transaction của Spring AMQP có thể trì hoãn AMQP commit cho đến lúc giao dịch ngoài hoàn tất, nhưng đó vẫn là **best-effort one-phase commit** với khả năng một bên commit thành công còn bên kia lỗi. `RabbitTransactionManager` cũng không triển khai XA hai pha bao trùm database và RabbitMQ.
+`@Transactional` with a database transaction manager does not turn the broker into part of the SQL transaction. Some Spring AMQP transaction synchronization features can defer AMQP commit until the outer transaction finishes, yet that remains **best-effort one-phase commit** where one side can succeed while the other fails. `RabbitTransactionManager` also does not implement two-phase XA across a database and RabbitMQ.
 
-Nếu nghiệp vụ cần chắc chắn “đơn hàng đã lưu thì event sẽ được gửi”, hãy cân nhắc **transactional outbox**:
+If business rules require "once an order is saved, the event will be sent," consider a **transactional outbox**:
 
-1. Trong **cùng một database transaction**, lưu hàng `orders` và hàng `outbox_events` với `eventId` ổn định.
-2. Một tiến trình publisher đọc outbox chưa gửi rồi publish lên RabbitMQ bằng confirm channel.
-3. Khi nhận publisher confirm thích hợp và đã xử lý trường hợp returned/unroutable, cập nhật trạng thái gửi trong outbox.
-4. Nếu publisher crash trước khi đánh dấu đã gửi, outbox vẫn còn để gửi lại; consumer dùng `eventId` để tránh tác động trùng.
+1. Within **the same database transaction**, save the `orders` row and an `outbox_events` row with a stable `eventId`.
+2. A publisher process reads unsent outbox rows and publishes them to RabbitMQ on a confirm channel.
+3. Upon receiving a valid publisher confirm and handling any returned/unroutable case, update the send status in the outbox.
+4. If the publisher crashes before marking as sent, the outbox entry remains for resending; the consumer uses `eventId` to prevent duplicate effects.
 
 ```mermaid
 flowchart LR
@@ -335,76 +335,76 @@ flowchart LR
     O --> P[Outbox publisher]
     P --> R[RabbitMQ exchange]
     R --> Q[Consumer queue]
-    P --> C{Confirm và định tuyến?}
-    C -->|Đạt| M[Đánh dấu đã gửi]
-    C -->|Lỗi hoặc chưa biết| T[Retry có kiểm soát]
+    P --> C{Confirmed and routed?}
+    C -->|Yes| M[Mark as sent]
+    C -->|Failed or unknown| T[Controlled retry]
     T --> P
 ```
 
-Outbox không loại bỏ hoàn toàn message trùng; nó chuyển bài toán từ “có thể mất event” sang “có thể gửi lại event”, một tình huống có thể xử lý bằng idempotency và theo dõi trạng thái. Nếu yêu cầu nhất quán chỉ nằm trong các thao tác AMQP trên một channel, channel transaction có thể đủ; nếu nghiệp vụ trải qua database và broker, outbox thường là mô hình phù hợp hơn.
+An outbox does not eliminate duplicate messages completely; it shifts the problem from "events can be lost" to "events can be re-sent," which is solvable via idempotency and state tracking. If consistency requirements cover only AMQP operations on one channel, channel transactions may suffice; if business state spans a database and a broker, an outbox is usually the better model.
 
-## 8. Chọn cơ chế theo yêu cầu thực tế
+## 8. Choosing a Mechanism for Real Requirements
 
-| Yêu cầu | Hướng lựa chọn | Lưu ý |
+| Requirement | Recommended Choice | Notes |
 |---|---|---|
-| Cần commit/rollback một nhóm thao tác AMQP trên cùng channel | `channelTransacted=true` và transaction manager phù hợp | Không bật confirms cùng channel; đánh giá chi phí commit |
-| Gửi nhiều event độc lập, muốn biết broker nhận từng event | `ConfirmType.CORRELATED` + `CorrelationData` | Xử lý cả `nack`, timeout và kết quả không xác định |
-| Cần phát hiện publish đến exchange nhưng không có queue nhận | `mandatory` + returned-message callback, cùng confirm khi phù hợp | Confirm `ack` tự nó không chứng minh routing thành công |
-| Cần đảm bảo event gắn với transaction của SQL | Transactional outbox | Cần job retry, đánh dấu trạng thái và dedup phía consumer |
-| Cần biết consumer đã xử lý thành công | ACK ở consumer kết hợp trạng thái nghiệp vụ hoặc reply | Publisher confirm không thay thế consumer ack |
-| Cần throughput publish cao | Thường ưu tiên batched/asynchronous publisher confirms | Channel transaction từng message có thêm round trip và giảm throughput |
+| Commit/roll back a group of AMQP operations on the same channel | `channelTransacted=true` and matching transaction manager | Do not enable confirms on the same channel; evaluate commit overhead |
+| Send many independent events and know the broker received each | `ConfirmType.CORRELATED` + `CorrelationData` | Handle `nack`, timeouts, and indeterminate results |
+| Detect publishes to an exchange with no matching queue | `mandatory` + returned-message callback, plus confirms when appropriate | Confirm `ack` alone does not prove routing succeeded |
+| Ensure events are tied to a SQL transaction | Transactional outbox | Requires retry job, status tracking, and consumer deduplication |
+| Know the consumer succeeded in business processing | Consumer ACK paired with business status or reply | Publisher confirms do not replace consumer acks |
+| High publish throughput required | Usually prefer batched/asynchronous publisher confirms | Per-message channel transactions add round-trips and reduce throughput |
 
-Một transaction AMQP riêng cho mỗi message thường tạo chi phí trao đổi thêm với broker. Confirms cho phép pipeline nhiều publish và nhận kết quả theo lô hoặc bất đồng bộ, phù hợp hơn với nhiều luồng gửi tải cao. Tuy nhiên, kết quả thực tế còn phụ thuộc queue type, persistence, độ trễ broker, kích thước message và cách ứng dụng đợi confirm.
+A separate AMQP transaction per message adds extra broker round-trips. Confirms allow pipelining many publishes and receiving results in batches or asynchronously, fitting high-load publishing flows better. Still, real performance depends on queue type, persistence, broker latency, message size, and how the application awaits confirms.
 
-## 9. Thiết kế retry, quan sát và vận hành
+## 9. Designing Retries, Observability, and Operations
 
-**Publisher retry:** Phân biệt lỗi có thể retry với lỗi cấu hình không thể tự lành, ví dụ exchange không tồn tại hoặc routing key sai. Khi kết quả publish **không xác định**, retry có thể sinh trùng; dùng ID ổn định và lưu trạng thái nếu cần chống mất event.
+**Publisher retries:** Distinguish retryable errors from non-self-healing configuration errors, such as a missing exchange or wrong routing key. When a publish outcome is **unknown**, retrying can produce duplicates; use stable IDs and persist state if event loss must be prevented.
 
-**Định tuyến:** Khai báo exchange, queue và binding bằng `RabbitAdmin` hoặc quản lý topology rõ ràng. Bật mandatory/returns khi cần phát hiện unroutable messages; kiểm tra return cùng confirm theo ngữ nghĩa ứng dụng.
+**Routing:** Declare exchanges, queues, and bindings with `RabbitAdmin` or explicit topology management. Enable `mandatory`/returns when detecting unroutable messages matters; correlate returns with confirms per application semantics.
 
-**Consumer:** Cấu hình `@RabbitListener`, acknowledge mode, retry/backoff và dead-letter exchange/queue (DLX/DLQ) để xử lý message lỗi. Dù publisher đã nhận confirm, consumer vẫn có thể thất bại, bị redelivery hoặc bị chuyển DLQ.
+**Consumer:** Configure `@RabbitListener`, acknowledge mode, retry/backoff, and dead-letter exchange/queue (DLX/DLQ) to handle failing messages. Even after the publisher receives a confirm, the consumer can still fail, experience redeliveries, or route to a DLQ.
 
-**Chỉ số nên theo dõi:** số lần publish, số publisher `ack/nack`, số message returned, số lần AMQP commit/rollback và thời gian commit, tỷ lệ retry, outbox backlog, số event trùng, queue depth, số message unacked, tỷ lệ dead-letter và thời gian xử lý listener.
+**Metrics to monitor:** publish counts, publisher `ack/nack` counts, returned message counts, AMQP commit/rollback counts and commit duration, retry rate, outbox backlog, duplicate event count, queue depth, unacked message count, dead-letter rate, and listener processing time.
 
-**Log:** Gắn `eventId` (định danh nghiệp vụ), `publishId` hoặc `CorrelationData.id` (định danh lần gửi) cùng tên exchange/routing key. Khi có tracing, liên kết trace của producer và consumer bằng metadata phù hợp. Không log payload chứa thông tin nhạy cảm.
+**Logging:** Attach `eventId` (business identifier), `publishId` or `CorrelationData.id` (send attempt identifier), along with exchange/routing key names. When tracing is enabled, propagate trace context between producer and consumer via appropriate metadata. Do not log payloads containing sensitive data.
 
-**Shutdown:** Producer sử dụng confirm bất đồng bộ cần có quy trình chờ hoặc ghi nhận các publish chưa được xác nhận trước khi kết thúc ứng dụng; không nên tự giả định method `convertAndSend()` return là đã giao hàng thành công.
+**Shutdown:** Producers using asynchronous confirms need a process to drain or record unconfirmed publishes before application shutdown; never assume `convertAndSend()` returning means delivery succeeded.
 
-## 10. Những tình huống nên kiểm thử
+## 10. Scenarios Worth Testing
 
-Kiểm thử unit có thể chứng minh logic xử lý callback và trạng thái outbox, nhưng không đủ để xác nhận hành vi giao thức RabbitMQ. Với integration test dùng broker thật, cần kiểm tra:
+Unit tests can verify callback handling and outbox state transitions, but are insufficient to validate RabbitMQ protocol behavior. For integration tests against a real broker, verify:
 
-| Tình huống | Điều cần quan sát |
+| Scenario | What to Observe |
 |---|---|
-| Một template transactional gửi hai message và method rollback | Hai publish chưa commit không được coi là đã thành công |
-| Một template confirm gửi message đến exchange/queue hợp lệ | Nhận confirm `ack` tương ứng với `CorrelationData` |
-| Routing key không khớp binding, mandatory bật | Nhận returned message; không đánh đồng confirm `ack` với định tuyến thành công |
-| Thử bật transaction và confirm trên cùng channel | Thấy lỗi không tương thích; không được dựa vào kết quả giả định |
-| Broker/ngắt mạng quanh thời điểm commit hoặc confirm | Xử lý được trạng thái không xác định và quy trình retry |
-| Gửi trùng cùng `eventId` | Consumer không tạo side effect lặp |
-| DB commit thành công nhưng publisher crash trước khi gửi | Outbox vẫn giữ event cho lần gửi sau |
-| Consumer ném exception | Kiểm tra retry, requeue hoặc DLQ độc lập với kết quả publisher confirm |
+| A transactional template sends two messages and the method rolls back | Neither uncommitted publish is treated as succeeded |
+| A confirm template sends a message to a valid exchange/queue | Confirm `ack` arrives matching `CorrelationData` |
+| Routing key matches no binding, mandatory enabled | Returned message callback fires; confirm `ack` is not equated with successful routing |
+| Attempting to enable transactions and confirms on the same channel | Incompatibility error occurs; never rely on assumed behavior |
+| Broker/network drop around commit or confirm time | Indeterminate state and retry flow handled cleanly |
+| Duplicate delivery with the same `eventId` | Consumer creates no duplicate side effects |
+| DB commit succeeds but publisher crashes before sending | Outbox preserves the event for later sending |
+| Listener throws an exception | Verify retries, requeue, or DLQ independently of publisher confirm outcome |
 
-Khi đo hiệu năng, so sánh publish đơn lẻ có transaction, confirms đồng bộ theo lô và confirms bất đồng bộ. Giữ cùng topology, persistence, mức tải và điều kiện broker để số liệu có ý nghĩa.
+When benchmarking, compare single-message transactional publishes, batched synchronous confirms, and asynchronous confirms. Keep topology, persistence, load level, and broker conditions constant for meaningful numbers.
 
-## 11. Các hiểu lầm cần tránh
+## 11. Misconceptions to Avoid
 
-**“`setChannelTransacted(true)` và `ConfirmType.CORRELATED` cùng bật sẽ an toàn hơn.”** Sai ở cấp channel: transaction và publisher confirm là hai chế độ loại trừ nhau.
+**"Enabling both `setChannelTransacted(true)` and `ConfirmType.CORRELATED` is safer."** False at the channel level: transactions and publisher confirms are mutually exclusive modes.
 
-**“Đã nhận publisher confirm `ack` thì consumer chắc chắn xử lý xong.”** Sai: đó là broker xác nhận publish; consumer acknowledgement và kết quả nghiệp vụ xảy ra sau, độc lập.
+**"Receiving a publisher confirm `ack` means the consumer finished processing."** False: that is the broker confirming the publish; consumer acknowledgement and business results happen later and independently.
 
-**“Chỉ cần bật `@Transactional` là SQL và RabbitMQ commit nguyên tử.”** Sai: không có transaction phân tán tự động. Thiết kế outbox hoặc cơ chế nhất quán phù hợp.
+**"Just adding `@Transactional` makes SQL and RabbitMQ commit atomically."** False: there is no automatic distributed transaction. Design an outbox or suitable consistency mechanism.
 
-**“Publisher confirm `ack` có nghĩa message đã vào đúng queue.”** Chưa chắc: nếu không route được mà không dùng mandatory/returns phù hợp, publish vẫn có thể được confirm.
+**"Publisher confirm `ack` means the message entered the right queue."** Not necessarily: if unroutable without proper `mandatory`/returns handling, a publish can still be confirmed.
 
-**“Retry publish sau mất kết nối chắc chắn không trùng.”** Sai: broker có thể đã nhận message trước khi client mất kết nối. Consumer phải có cơ chế idempotency.
+**"Retrying a publish after a disconnect definitely won't duplicate."** False: the broker may have received the message before the client lost connection. Consumers must implement idempotency.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao `tx.select` và `confirm.select` không thể kích hoạt trên cùng AMQP channel?
-2. Hai `RabbitTemplate` khác tên đã đủ bảo đảm transaction và confirm được cô lập chưa? Cần xem thêm cấu hình gì?
-3. Tại sao publisher confirm `ack` không chứng minh đã có consumer xử lý message?
-4. Trong trường hợp database commit rồi ứng dụng crash trước publish, channel transaction giải quyết được vấn đề không?
-5. Vì sao transactional outbox vẫn cần `eventId` và consumer idempotent?
+1. Why cannot `tx.select` and `confirm.select` be enabled on the same AMQP channel?
+2. Are two differently named `RabbitTemplate` beans sufficient to ensure transactions and confirms are isolated? What other configuration must be checked?
+3. Why does a publisher confirm `ack` not prove a consumer processed the message?
+4. When a database commits and the application crashes before publishing, can channel transactions solve the problem?
+5. Why does a transactional outbox still need an `eventId` and an idempotent consumer?
 
-**Ghi nhớ:** **channel transaction và publisher confirm không thể kết hợp trên cùng channel**. Hãy chọn cơ chế phù hợp hoặc dùng channel/connection factory riêng, hiểu rằng cả hai chỉ xử lý một phần của độ tin cậy truyền message. Với luồng vừa ghi cơ sở dữ liệu vừa phát sự kiện RabbitMQ, cần thiết kế thêm outbox, retry, idempotency và khả năng quan sát để đảm bảo xử lý bất đồng bộ đáng tin cậy.
+**Takeaway:** **Channel transactions and publisher confirms cannot be combined on the same channel**. Choose the right mechanism or use separate channels/connection factories, understanding that both only cover part of message delivery reliability. For flows that both write to a database and emit RabbitMQ events, design an outbox, retries, idempotency, and observability to ensure reliable asynchronous processing.

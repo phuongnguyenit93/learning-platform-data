@@ -1,67 +1,67 @@
-# CompletionContext và CompletionProposal theo API phiên bản
+# CompletionContext and CompletionProposal by API Version
 
-Khi người dùng nhấn Tab trong một phiên Spring Shell tương tác, shell cần biết con trỏ đang ở đâu trong dòng lệnh và command đang được nhập là gì. Từ ngữ cảnh đó, bộ cung cấp completion tạo ra các đề xuất để người dùng chọn. Hai kiểu dữ liệu trung tâm của quá trình này là `CompletionContext` và `CompletionProposal`.
+When a user presses Tab in an interactive Spring Shell session, the shell needs to know where the cursor is in the command line and which command is being typed. From that context, the completion provider generates proposals for the user to choose from. The two central types in this process are `CompletionContext` and `CompletionProposal`.
 
-`CompletionContext` mô tả dòng lệnh chưa hoàn chỉnh tại vị trí con trỏ. `CompletionProposal` mô tả một lựa chọn có thể được chèn vào dòng lệnh, kèm thông tin trình bày như nhãn, mô tả hoặc nhóm. Cả hai kiểu tồn tại trong Spring Shell 3.x và 4.x, nhưng package, một số accessor và cách gắn provider đã thay đổi đáng kể.
+`CompletionContext` describes the incomplete command line at the cursor position. `CompletionProposal` describes a choice that can be inserted into the command line, along with presentation details such as a label, description, or category. Both types exist in Spring Shell 3.x and 4.x, but their packages, some accessors, and how providers are attached have changed significantly.
 
-## Luồng xử lý completion
+## Completion Processing Flow
 
-Completion không thực thi command. Nó chỉ giúp người dùng hoàn thành tên command, tên option hoặc giá trị của một tham số trước khi nhấn Enter.
+Completion does not execute the command. It only helps the user complete a command name, option name, or parameter value before pressing Enter.
 
 ```mermaid
 flowchart TD
-    A[Người dùng nhập một phần command] --> B[Nhấn Tab]
-    B --> C[Shell đọc buffer và vị trí con trỏ]
-    C --> D[Tạo CompletionContext]
+    A[User types a partial command] --> B[Presses Tab]
+    B --> C[Shell reads buffer and cursor position]
+    C --> D[Creates CompletionContext]
     D --> E[CompletionProvider / resolver]
-    E --> F[Đọc context và lấy dữ liệu gợi ý]
-    F --> G[Tạo List CompletionProposal]
-    G --> H[Shell/JLine hiển thị các lựa chọn]
-    H --> I[Người dùng chọn một đề xuất]
-    I --> J[Giá trị được chèn vào buffer]
-    J --> K[Người dùng tiếp tục nhập hoặc nhấn Enter]
+    E --> F[Reads context and fetches suggestion data]
+    F --> G[Builds List of CompletionProposal]
+    G --> H[Shell/JLine displays options]
+    H --> I[User selects a proposal]
+    I --> J[Value is inserted into buffer]
+    J --> K[User continues typing or presses Enter]
 ```
 
-Ví dụ, người dùng đang nhập:
+For example, the user is typing:
 
 ```text
 shell:>deploy --environment st
 ```
 
-Provider có thể nhận ra con trỏ đang ở giá trị của option `--environment`, rồi trả về các lựa chọn `staging` và `staging-eu`. Khi người dùng chọn `staging`, shell chèn giá trị đó vào buffer. Command `deploy` chỉ được thực thi khi người dùng nhấn Enter.
+The provider can recognize that the cursor is at the value of the `--environment` option and return the choices `staging` and `staging-eu`. When the user chooses `staging`, the shell inserts that value into the buffer. The `deploy` command only executes when the user presses Enter.
 
-## CompletionContext chứa thông tin gì?
+## What Information Does CompletionContext Contain?
 
-`CompletionContext` đại diện cho buffer tại thời điểm completion được yêu cầu. Nó không chỉ chứa chuỗi đã gõ mà còn mô tả vị trí con trỏ. Nhờ đó, provider có thể phân biệt người dùng đang hoàn thành tên option, giá trị option hay một đối số vị trí.
+`CompletionContext` represents the buffer at the moment completion is requested. It contains not only the typed string but also the cursor position. As a result, a provider can distinguish whether the user is completing an option name, an option value, or a positional argument.
 
-Các thông tin quan trọng gồm:
+Key fields include:
 
-| Thành phần | Ý nghĩa |
+| Element | Meaning |
 |---|---|
-| `words` | Các từ trong buffer, không bao gồm tên command |
-| `wordIndex` | Chỉ số của từ mà con trỏ đang đứng |
-| `position` | Vị trí con trỏ bên trong từ hiện tại |
-| Command hiện tại | Command đã được phân giải, nếu có |
-| Option hiện tại | Option mà người dùng đang nhập giá trị, nếu có |
-| `currentWord()` | Toàn bộ từ đang chứa con trỏ; có thể trả `null` nếu con trỏ nằm sau từ cuối |
-| `currentWordUpToCursor()` | Phần từ từ đầu từ đến vị trí con trỏ |
-| `upToCursor()` | Phần buffer từ đầu dòng đến vị trí con trỏ |
-| `drop(n)` | Tạo một context mới như thể đã bỏ qua `n` từ đầu danh sách words |
+| `words` | Words in the buffer, excluding the command name |
+| `wordIndex` | Index of the word where the cursor is located |
+| `position` | Cursor position inside the current word |
+| Current command | The resolved command, if available |
+| Current option | The option for which the user is entering a value, if available |
+| `currentWord()` | Entire word containing the cursor; may return `null` if the cursor is after the last word |
+| `currentWordUpToCursor()` | Portion of the word from the start of the word up to the cursor position |
+| `upToCursor()` | Portion of the buffer from the start of the line up to the cursor position |
+| `drop(n)` | Creates a new context as if the first `n` words in the words list were skipped |
 
-`words` không chứa tên command. Điều này hữu ích khi provider xử lý các token sau command mà không cần tự loại bỏ phần tên lệnh. Các trường command và option có thể không có giá trị khi người dùng đang hoàn thành ở đầu dòng hoặc ở vị trí chưa được parser phân giải; hãy kiểm tra `null` trước khi truy cập.
+`words` does not include the command name. This is helpful when a provider processes tokens after the command without having to strip the command name itself. The command and option fields may have no value when the user is completing at the start of the line or at a position not yet resolved by the parser; check for `null` before accessing them.
 
-Trong API 4.x, cả `currentWord()` và `currentWordUpToCursor()` đều có thể trả `null` khi con trỏ nằm sau từ cuối. Provider nên xử lý trường hợp này như một prefix rỗng hoặc trả danh sách rỗng, tùy mục tiêu gợi ý.
+In the 4.x API, both `currentWord()` and `currentWordUpToCursor()` can return `null` when the cursor is after the last word. A provider should treat this case as an empty prefix or return an empty list, depending on the suggestion goal.
 
-## API Spring Shell 3.4.x
+## Spring Shell 3.4.x API
 
-Trong Spring Shell 3.4.3, `CompletionContext` và `CompletionProposal` nằm trong package `org.springframework.shell`:
+In Spring Shell 3.4.3, `CompletionContext` and `CompletionProposal` reside in the `org.springframework.shell` package:
 
 ```java
 import org.springframework.shell.CompletionContext;
 import org.springframework.shell.CompletionProposal;
 ```
 
-Các accessor chính của `CompletionContext` là:
+The main accessors on `CompletionContext` are:
 
 ```java
 List<String> words = context.getWords();
@@ -76,30 +76,30 @@ String bufferPrefix = context.upToCursor();
 CompletionContext remaining = context.drop(1);
 ```
 
-`getCommandRegistration()` cung cấp registration đang được xử lý; `getCommandOption()` cung cấp option liên quan đến vị trí completion. `CommandOption` của 3.x là interface và có các accessor dạng JavaBean như `getLongNames()`, `getShortNames()`, `getCompletion()` và `getType()`.
+`getCommandRegistration()` provides the registration being processed; `getCommandOption()` provides the option associated with the completion position. In 3.x, `CommandOption` is an interface with JavaBean-style accessors such as `getLongNames()`, `getShortNames()`, `getCompletion()`, and `getType()`.
 
-Ví dụ kiểm tra option hiện tại:
+Example checking the current option:
 
 ```java
 CommandOption option = context.getCommandOption();
 if (option != null) {
     String[] longNames = option.getLongNames();
-    // Dùng tên option để chọn tập giá trị cần gợi ý.
+    // Use the option name to choose the set of values to suggest.
 }
 ```
 
-Trong 3.x, `CompletionContext` có constructor nhận `words`, `wordIndex`, `position`, `CommandRegistration` và `CommandOption`. Constructor này hữu ích khi viết unit test cho provider mà không cần khởi chạy terminal.
+In 3.x, `CompletionContext` has a constructor taking `words`, `wordIndex`, `position`, `CommandRegistration`, and `CommandOption`. This constructor is useful when writing unit tests for a provider without launching a terminal.
 
-## API Spring Shell 4.0.x
+## Spring Shell 4.0.x API
 
-Trong Spring Shell 4.0.4, hai lớp chuyển sang package `org.springframework.shell.core.command.completion`:
+In Spring Shell 4.0.4, both classes move to the `org.springframework.shell.core.command.completion` package:
 
 ```java
 import org.springframework.shell.core.command.completion.CompletionContext;
 import org.springframework.shell.core.command.completion.CompletionProposal;
 ```
 
-Các thông tin về buffer và con trỏ vẫn giữ cách dùng tương tự, nhưng accessor của command thay đổi:
+Buffer and cursor details keep a similar usage pattern, while the command accessor changes:
 
 ```java
 List<String> words = context.getWords();
@@ -114,9 +114,9 @@ String bufferPrefix = context.upToCursor();
 CompletionContext remaining = context.drop(1);
 ```
 
-Khác biệt quan trọng là `getCommand()` thay cho `getCommandRegistration()`. `Command` và `CommandOption` có thể là `null`, nên provider cần kiểm tra trước khi đọc metadata.
+An important difference is that `getCommand()` replaces `getCommandRegistration()`. `Command` and `CommandOption` can be `null`, so a provider needs to check before reading metadata.
 
-Trong 4.x, `CommandOption` là record, các accessor dùng tên thành phần như `longName()`, `shortName()`, `description()`, `value()` và `type()`:
+In 4.x, `CommandOption` is a record, and its accessors use component names such as `longName()`, `shortName()`, `description()`, `value()`, and `type()`:
 
 ```java
 CommandOption option = context.getCommandOption();
@@ -125,84 +125,84 @@ if (option != null && "environment".equals(option.longName())) {
 }
 ```
 
-`value()` là giá trị runtime gắn với option trong context; nó có thể chưa có khi người dùng mới bắt đầu nhập option. Không giả định mọi lần gọi completion đều có command hoặc option đã được phân giải đầy đủ.
+`value()` is the runtime value bound to the option in the context; it may not yet be present when the user has just started typing the option. Do not assume every completion invocation has a fully resolved command or option.
 
-## So sánh CompletionContext giữa 3.x và 4.x
+## Comparing CompletionContext Between 3.x and 4.x
 
-| Nội dung | Spring Shell 3.4.x | Spring Shell 4.0.x |
+| Item | Spring Shell 3.4.x | Spring Shell 4.0.x |
 |---|---|---|
 | Package | `org.springframework.shell` | `org.springframework.shell.core.command.completion` |
-| Lớp command | `CommandRegistration` | `Command` |
-| Lấy command | `getCommandRegistration()` | `getCommand()` |
-| Lấy option | `getCommandOption()` | `getCommandOption()` |
-| Lấy danh sách từ | `getWords()` | `getWords()` |
-| Chỉ số từ | `getWordIndex()` | `getWordIndex()` |
-| Vị trí con trỏ trong từ | `getPosition()` | `getPosition()` |
-| Từ hiện tại | `currentWord()` | `currentWord()` |
-| Phần từ đã nhập đến con trỏ | `currentWordUpToCursor()` | `currentWordUpToCursor()` |
-| Buffer đến con trỏ | `upToCursor()` | `upToCursor()` |
-| Bỏ qua các từ đầu | `drop(int)` | `drop(int)` |
+| Command class | `CommandRegistration` | `Command` |
+| Get command | `getCommandRegistration()` | `getCommand()` |
+| Get option | `getCommandOption()` | `getCommandOption()` |
+| Get word list | `getWords()` | `getWords()` |
+| Word index | `getWordIndex()` | `getWordIndex()` |
+| Cursor position in word | `getPosition()` | `getPosition()` |
+| Current word | `currentWord()` | `currentWord()` |
+| Typed portion up to cursor | `currentWordUpToCursor()` | `currentWordUpToCursor()` |
+| Buffer up to cursor | `upToCursor()` | `upToCursor()` |
+| Skip leading words | `drop(int)` | `drop(int)` |
 
-Khi nâng cấp, cần đổi cả import lẫn accessor command. Chỉ đổi package mà giữ `getCommandRegistration()` sẽ không biên dịch trong 4.x.
+When upgrading, you must update both imports and the command accessor. Changing only the package while keeping `getCommandRegistration()` will not compile in 4.x.
 
-## CompletionProposal biểu diễn một đề xuất
+## CompletionProposal Represents a Suggestion
 
-`CompletionProposal` chứa giá trị sẽ được chèn vào buffer và metadata giúp shell trình bày đề xuất. Constructor cơ bản nhận một chuỗi:
+`CompletionProposal` holds the value to be inserted into the buffer and metadata helping the shell present the suggestion. The basic constructor accepts a string:
 
 ```java
 CompletionProposal proposal = new CompletionProposal("staging");
 ```
 
-Các thuộc tính chính:
+Key properties:
 
-| Thuộc tính | Vai trò |
+| Property | Role |
 |---|---|
-| `value` | Chuỗi completion đưa vào dòng lệnh |
-| `displayText` | Nhãn hiển thị cho người dùng; có thể khác `value` |
-| `description` | Mô tả ngắn về lựa chọn |
-| `category` | Nhóm hoặc loại của lựa chọn |
-| `complete` | Cờ trạng thái hoàn tất của đề xuất |
-| `dontQuote` | Cờ yêu cầu không tự thêm dấu nháy cho giá trị |
+| `value` | Completion string inserted into the command line |
+| `displayText` | Label displayed to the user; may differ from `value` |
+| `description` | Short description of the choice |
+| `category` | Group or category of the choice |
+| `complete` | Completion status flag for the proposal |
+| `dontQuote` | Flag requesting not to automatically quote the value |
 
-Ví dụ tạo đề xuất có phần hiển thị dễ đọc:
+Example creating a proposal with readable presentation:
 
 ```java
 CompletionProposal proposal = new CompletionProposal("--environment=staging")
         .displayText("staging")
-        .description("Môi trường kiểm thử trước khi phát hành")
+        .description("Pre-release testing environment")
         .category("Environment");
 ```
 
-Người dùng nhìn thấy `staging` và mô tả, trong khi chuỗi được chèn vào buffer là `--environment=staging`. Đây là cách tách nội dung giao diện khỏi cú pháp thực tế.
+The user sees `staging` and the description, while the string inserted into the buffer is `--environment=staging`. This separates display content from actual syntax.
 
-`dontQuote` hữu ích khi giá trị cần giữ nguyên mà không được shell tự bọc dấu nháy. Chỉ bật cờ này khi đã hiểu quy tắc quoting của parser và giá trị thực sự không cần quote. Với đường dẫn hoặc tên chứa khoảng trắng, cần kiểm tra hành vi chèn để tránh tạo dòng lệnh không hợp lệ.
+`dontQuote` is useful when a value must be kept as-is without the shell wrapping it in quotes. Enable this flag only after understanding the parser's quoting rules and confirming the value truly does not need quoting. For paths or names containing spaces, verify insertion behavior to avoid producing an invalid command line.
 
-API cũng có `complete()` và `complete(boolean)` để đọc/đặt cờ hoàn tất của đề xuất. Javadoc liệt kê cờ này nhưng không mô tả đầy đủ mọi hiệu ứng giao diện của từng line reader. Nếu không có yêu cầu đặc biệt, hãy giữ mặc định; khi thay đổi cờ, kiểm thử hành vi Tab với đúng cấu hình shell/JLine của ứng dụng.
+The API also provides `complete()` and `complete(boolean)` to read/set the proposal's completion flag. The Javadoc lists this flag without fully describing every UI effect across individual line readers. Unless specifically required, keep the default; when toggling this flag, test Tab behavior with the application's actual shell/JLine configuration.
 
-## CompletionProposal trong 3.x và 4.x
+## CompletionProposal in 3.x and 4.x
 
-Các thuộc tính của `CompletionProposal` gần như giữ nguyên giữa hai dòng phiên bản, nhưng package thay đổi:
+The properties of `CompletionProposal` remain largely unchanged between the two version lines, though the package changed:
 
-| Nội dung | Spring Shell 3.4.x | Spring Shell 4.0.x |
+| Item | Spring Shell 3.4.x | Spring Shell 4.0.x |
 |---|---|---|
 | Package | `org.springframework.shell.CompletionProposal` | `org.springframework.shell.core.command.completion.CompletionProposal` |
-| Tạo đề xuất | `new CompletionProposal(value)` | `new CompletionProposal(value)` |
-| Giá trị chèn | `value()` / `value(String)` | `value()` / `value(String)` |
-| Nhãn hiển thị | `displayText()` / `displayText(String)` | `displayText()` / `displayText(String)` |
-| Mô tả | `description()` / `description(String)` | `description()` / `description(String)` |
-| Nhóm | `category()` / `category(String)` | `category()` / `category(String)` |
-| Cờ hoàn tất | `complete()` / `complete(boolean)` | `complete()` / `complete(boolean)` |
-| Không tự quote | `dontQuote()` / `dontQuote(boolean)` | `dontQuote()` / `dontQuote(boolean)` |
+| Create proposal | `new CompletionProposal(value)` | `new CompletionProposal(value)` |
+| Inserted value | `value()` / `value(String)` | `value()` / `value(String)` |
+| Display label | `displayText()` / `displayText(String)` | `displayText()` / `displayText(String)` |
+| Description | `description()` / `description(String)` | `description()` / `description(String)` |
+| Category | `category()` / `category(String)` | `category()` / `category(String)` |
+| Complete flag | `complete()` / `complete(boolean)` | `complete()` / `complete(boolean)` |
+| Do not auto-quote | `dontQuote()` / `dontQuote(boolean)` | `dontQuote()` / `dontQuote(boolean)` |
 
-Khi chuyển code, thường chỉ cần đổi import của `CompletionProposal`. Tuy nhiên, vẫn phải kiểm tra nơi tạo proposal để bảo đảm chuỗi `value` phù hợp với cơ chế provider mới và cú pháp parser 4.x.
+When migrating code, updating the `CompletionProposal` import is usually sufficient. However, you should still inspect where proposals are created to ensure `value` strings match the new provider mechanism and 4.x parser syntax.
 
-## Spring Shell 3.x: các cách cung cấp đề xuất
+## Spring Shell 3.x: Ways to Provide Proposals
 
-Trong 3.x, completion được tổ chức theo nhiều mức. Tài liệu mô tả ba cách chính: resolver dùng chung, completion theo từng option trong đăng ký programmatic và `ValueProvider` cho annotation legacy.
+In 3.x, completion is organized at multiple levels. The documentation describes three main approaches: shared resolvers, per-option completion in programmatic registration, and `ValueProvider` for legacy annotations.
 
-### CompletionResolver dùng chung
+### Shared CompletionResolver
 
-`CompletionResolver` là một interface mở rộng `CompletionProvider`, được dùng cho các resolver tổng quát có thể áp dụng trên nhiều command. Resolver nhận `CompletionContext` và trả về `List<CompletionProposal>`.
+`CompletionResolver` is an interface extending `CompletionProvider`, used for general-purpose resolvers that can apply across multiple commands. A resolver accepts a `CompletionContext` and returns a `List<CompletionProposal>`.
 
 ```java
 import java.util.List;
@@ -225,11 +225,11 @@ class EnvironmentCompletionResolver implements CompletionResolver {
 }
 ```
 
-Resolver dạng bean phù hợp khi một chính sách gợi ý có thể dùng ở nhiều nơi. Nếu resolver chỉ nên tác động đến một option hoặc một command, hãy kiểm tra metadata trong context trước khi trả đề xuất để không làm lộ lựa chọn sang command khác.
+A bean-based resolver fits when a suggestion policy applies in multiple places. If a resolver should only affect a specific option or command, check context metadata before returning proposals so choices do not leak to other commands.
 
-### Completion riêng cho option trong CommandRegistration
+### Per-Option Completion in CommandRegistration
 
-Với command đăng ký bằng builder, có thể cấu hình completion ngay trên option:
+For commands registered with the builder, completion can be configured directly on an option:
 
 ```java
 CommandRegistration registration = CommandRegistration.builder()
@@ -243,11 +243,11 @@ CommandRegistration registration = CommandRegistration.builder()
         .build();
 ```
 
-Ở mô hình này, hàm completion được gắn trực tiếp với option. Đây là lựa chọn đơn giản khi danh sách gợi ý chỉ phụ thuộc vào option đang hoàn thành.
+In this model, the completion function is attached directly to the option. This is a straightforward choice when the suggestion list depends only on the option being completed.
 
-### ValueProvider với annotation legacy
+### ValueProvider with Legacy Annotations
 
-Trong mô hình annotation legacy, `ValueProvider` cung cấp giá trị cho `@ShellOption(valueProvider = ...)`. Provider phải được đăng ký thành bean:
+In the legacy annotation model, `ValueProvider` supplies values for `@ShellOption(valueProvider = ...)`. The provider must be registered as a bean:
 
 ```java
 import java.util.List;
@@ -269,24 +269,24 @@ class EnvironmentValueProvider implements ValueProvider {
 }
 ```
 
-Sau đó, gắn provider vào option legacy:
+Then attach the provider to the legacy option:
 
 ```java
-@ShellMethod(value = "Triển khai ứng dụng", key = "deploy")
+@ShellMethod(value = "Deploy the application", key = "deploy")
 public String deploy(
         @ShellOption(valueProvider = EnvironmentValueProvider.class)
         String environment) {
-    return "Triển khai lên " + environment;
+    return "Deploy to " + environment;
 }
 ```
 
-`ValueProvider` là cơ chế của annotation legacy. Annotation model mới `@Command`/`@Option` trong 3.4.x không có thuộc tính `valueProvider` tương ứng. Nếu command dùng model mới và cần completion tùy chỉnh, hãy dùng `CommandRegistration` hoặc resolver phù hợp thay vì đưa thuộc tính legacy vào `@Option`.
+`ValueProvider` is part of the legacy annotation mechanism. The newer `@Command`/`@Option` annotation model in 3.4.x has no corresponding `valueProvider` attribute on `@Option`. If a command uses the new model and needs custom completion, use `CommandRegistration` or an appropriate resolver instead of adding legacy attributes to `@Option`.
 
-## Spring Shell 4.x: CompletionProvider ở cấp command
+## Spring Shell 4.x: Command-Level CompletionProvider
 
-Spring Shell 4.x tập trung completion ở cấp command. `CompletionProvider` là functional interface tương đương `Function<CompletionContext, List<CompletionProposal>>`; có thể triển khai bằng class hoặc lambda.
+Spring Shell 4.x centralizes completion at the command level. `CompletionProvider` is a functional interface equivalent to `Function<CompletionContext, List<CompletionProposal>>`; it can be implemented with a class or a lambda.
 
-Đăng ký provider thành bean rồi tham chiếu tên bean từ `@Command(completionProvider = "...")`:
+Register the provider as a bean and reference the bean name from `@Command(completionProvider = "...")`:
 
 ```java
 import java.util.List;
@@ -304,14 +304,14 @@ class CompletionConfiguration {
         return context -> List.of("dev", "staging", "production").stream()
                 .map(value -> new CompletionProposal("--environment=" + value)
                         .displayText(value)
-                        .description("Môi trường " + value)
+                        .description("Environment " + value)
                         .category("Environment"))
                 .toList();
     }
 }
 ```
 
-Command tham chiếu provider:
+Command referencing the provider:
 
 ```java
 import org.springframework.shell.core.command.annotation.Command;
@@ -323,17 +323,17 @@ class DeploymentCommands {
 
     @Command(
             name = "deploy",
-            description = "Triển khai ứng dụng",
+            description = "Deploy the application",
             completionProvider = "environmentCompletionProvider"
     )
     public String deploy(
             @Option(longName = "environment") String environment) {
-        return "Triển khai lên " + environment;
+        return "Deploy to " + environment;
     }
 }
 ```
 
-Với cách này, provider chịu trách nhiệm trả về các đề xuất phù hợp cho command. Trong mô hình programmatic, có thể gắn provider trực tiếp qua `Command.Builder.completionProvider(...)`:
+With this approach, the provider is responsible for returning appropriate proposals for the command. In the programmatic model, a provider can be attached directly via `Command.Builder.completionProvider(...)`:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -345,19 +345,19 @@ Command deployCommand(CompletionProvider environmentCompletionProvider) {
     return Command.builder()
             .name("deploy")
             .completionProvider(environmentCompletionProvider)
-            .execute(context -> "Đã nhận yêu cầu triển khai")
+            .execute(context -> "Deployment request received")
             .build();
 }
 ```
 
-## Completion liên thuộc tính trong 4.x
+## Cross-Option Completion in 4.x
 
-Một lợi ích của provider cấp command là có thể xét nhiều option cùng lúc. Ví dụ, danh sách tên người nhận có thể phụ thuộc vào giới tính đã chọn:
+One benefit of a command-level provider is the ability to inspect multiple options at once. For example, the list of recipient names can depend on the selected gender:
 
-- Nếu `--gender FEMALE`, gợi ý `Alice` và `Eve`.
-- Nếu `--gender MALE`, gợi ý `Bob` và `Charlie`.
+- If `--gender FEMALE`, suggest `Alice` and `Eve`.
+- If `--gender MALE`, suggest `Bob` and `Charlie`.
 
-Provider có thể kiểm tra option đang được hoàn thành qua `getCommandOption()` và đọc các từ đã nhập trước con trỏ qua `getWords()`:
+The provider can inspect the option currently being completed via `getCommandOption()` and read the words typed before the cursor via `getWords()`:
 
 ```java
 import java.util.List;
@@ -393,7 +393,7 @@ class HelloCompletionProvider implements CompletionProvider {
             return names.stream()
                     .map(value -> new CompletionProposal("--name=" + value)
                             .displayText(value)
-                            .description("Tên gợi ý")
+                            .description("Suggested name")
                             .category("Name"))
                     .toList();
         }
@@ -420,22 +420,22 @@ class HelloCompletionProvider implements CompletionProvider {
 }
 ```
 
-Hàm `previousOptionValue()` chỉ minh họa cách đọc một option đã nhập trước vị trí con trỏ từ các token trong context. Nếu ứng dụng hỗ trợ alias, tên option ngắn, nhiều cách quoting hoặc cú pháp đặc biệt, hãy mở rộng hàm theo parser thực tế hoặc dùng metadata của `CommandOption` khi có sẵn.
+The `previousOptionValue()` helper only illustrates how to read an option typed before the cursor position from context tokens. If the application supports aliases, short option names, multiple quoting styles, or special syntax, extend the helper according to the actual parser or use `CommandOption` metadata when available.
 
-Provider trả về token đầy đủ như `--name=Alice`, trong khi `displayText` chỉ hiển thị `Alice`. Điều này giúp người dùng chọn giá trị ngắn gọn mà shell vẫn chèn được cú pháp option chính xác.
+The provider returns the full token such as `--name=Alice`, while `displayText` shows only `Alice`. This lets users choose a concise value while the shell still inserts valid option syntax.
 
-## Các provider dựng sẵn trong 4.x
+## Built-in Providers in 4.x
 
-Spring Shell 4.x cung cấp một số provider có thể tái sử dụng:
+Spring Shell 4.x provides several reusable providers:
 
-| Provider | Mục đích |
+| Provider | Purpose |
 |---|---|
-| `DefaultCompletionProvider` | Gợi ý enum option và tên option theo prefix trong context |
-| `EnumCompletionProvider` | Gợi ý các hằng số của một enum; có thể thêm prefix cho dạng `key=value` |
-| `FileNameCompletionProvider` | Gợi ý tên file và thư mục từ working directory |
-| `CompositeCompletionProvider` | Kết hợp nhiều provider thành một provider |
+| `DefaultCompletionProvider` | Suggests enum options and option names matching the prefix in context |
+| `EnumCompletionProvider` | Suggests constants of an enum; can prepend a prefix for `key=value` format |
+| `FileNameCompletionProvider` | Suggests file and directory names from the working directory |
+| `CompositeCompletionProvider` | Combines multiple providers into one provider |
 
-Ví dụ ghép provider enum và provider tùy chỉnh:
+Example combining an enum provider and a custom provider:
 
 ```java
 import org.springframework.shell.core.command.completion.CompositeCompletionProvider;
@@ -457,70 +457,70 @@ CompletionProvider helloCompletionProvider() {
 }
 ```
 
-`EnumCompletionProvider` hữu ích khi option nhận enum và không cần tự viết danh sách giá trị. `FileNameCompletionProvider` phù hợp với option đường dẫn file. `CompositeCompletionProvider` cho phép kết hợp các nguồn gợi ý độc lập.
+`EnumCompletionProvider` is useful when an option takes an enum and you do not want to manually write out the value list. `FileNameCompletionProvider` fits file path options. `CompositeCompletionProvider` lets you combine independent suggestion sources.
 
-## So sánh mô hình completion 3.x và 4.x
+## Comparing 3.x and 4.x Completion Models
 
-| Nội dung | Spring Shell 3.4.x | Spring Shell 4.0.x |
+| Item | Spring Shell 3.4.x | Spring Shell 4.0.x |
 |---|---|---|
 | Context/Proposal package | `org.springframework.shell` | `org.springframework.shell.core.command.completion` |
 | Provider package | `org.springframework.shell.completion` | `org.springframework.shell.core.command.completion` |
-| Provider chính | `CompletionProvider`, `CompletionResolver` | `CompletionProvider` |
-| Completion theo option programmatic | `CommandRegistration.OptionSpec.completion(...)` | Provider cấp command |
-| Annotation legacy | `@ShellOption(valueProvider = ...)` với `ValueProvider` | Đã loại bỏ |
-| Annotation model mới | `@Command`/`@Option`; không có thuộc tính completion provider riêng trên `@Option` | `@Command(completionProvider = "beanName")` |
+| Main providers | `CompletionProvider`, `CompletionResolver` | `CompletionProvider` |
+| Programmatic per-option completion | `CommandRegistration.OptionSpec.completion(...)` | Command-level provider |
+| Legacy annotations | `@ShellOption(valueProvider = ...)` with `ValueProvider` | Removed |
+| New annotation model | `@Command`/`@Option`; no dedicated completion provider attribute on `@Option` | `@Command(completionProvider = "beanName")` |
 | Programmatic command | `CommandRegistration` | `Command.Builder.completionProvider(...)` |
-| Completion xuyên option | Hạn chế vì completion được gắn riêng theo option | Provider cấp command có thể xét các option khác đã nhập |
-| Provider enum/file | `EnumValueProvider`, `FileValueProvider` | `EnumCompletionProvider`, `FileNameCompletionProvider` |
+| Cross-option completion | Limited because completion is attached per option | Command-level provider can inspect other entered options |
+| Enum/file providers | `EnumValueProvider`, `FileValueProvider` | `EnumCompletionProvider`, `FileNameCompletionProvider` |
 
-Migration guide v4 nêu rõ completion 3.x tách riêng theo từng option, gây khó khăn khi một đề xuất phụ thuộc vào option khác. Trong 4.x, completion được tập trung ở cấp command để provider có thể xem toàn bộ context và tạo đề xuất liên thuộc tính.
+The v4 migration guide explicitly notes that 3.x completion was isolated per option, making it difficult when one proposal depended on another option. In 4.x, completion is centralized at the command level so providers can inspect the full context and produce cross-option proposals.
 
-## Interactive completion và completion của shell hệ điều hành
+## Interactive Completion vs. OS Shell Completion
 
-Không nên nhầm completion khi đang ở phiên Spring Shell với completion của shell hệ điều hành:
+Do not confuse completion inside a Spring Shell session with operating system shell completion:
 
-- **Interactive completion:** người dùng đang ở prompt Spring Shell và nhấn Tab. Spring Shell/JLine tạo `CompletionContext`, gọi provider và hiển thị `CompletionProposal`.
-- **Command-line completion:** người dùng đang ở Bash hoặc shell hệ điều hành và muốn shell đó gợi ý tên chương trình/đối số trước khi ứng dụng được khởi chạy. Cơ chế này cần script tích hợp với shell hệ điều hành.
+- **Interactive completion:** the user is at the Spring Shell prompt and presses Tab. Spring Shell/JLine creates a `CompletionContext`, invokes the provider, and displays `CompletionProposal` items.
+- **Command-line completion:** the user is in Bash or an OS shell and wants that shell to suggest program names/arguments before the application is launched. This mechanism requires integration scripts for the OS shell.
 
-Tài liệu Spring Shell 3.4.1 ghi nhận completion dòng lệnh hỗ trợ Bash thông qua command `completion` tích hợp. Trong migration guide v4, command `completion` đã bị loại bỏ; việc cấu hình completion cho Bash, Zsh hoặc shell khác do người dùng dự án thực hiện theo shell mục tiêu. `CompletionContext` và `CompletionProposal` chủ yếu phục vụ luồng gợi ý tương tác trong ứng dụng.
+Spring Shell 3.4.1 documentation notes command-line completion support for Bash through the built-in `completion` command. In the v4 migration guide, the `completion` command has been removed; configuring completion for Bash, Zsh, or other shells is handled by the project maintainers according to the target shell. `CompletionContext` and `CompletionProposal` primarily serve interactive suggestion flows inside the application.
 
-## Thiết kế provider nhanh và an toàn
+## Designing Fast and Safe Providers
 
-Provider có thể được gọi nhiều lần khi người dùng di chuyển con trỏ hoặc nhấn Tab liên tiếp. Vì vậy, cần thiết kế nó như một hàm nhẹ và có thể gọi lặp:
+A provider may be called repeatedly as the user moves the cursor or presses Tab consecutively. Therefore, design it as a lightweight, repeatable function:
 
-1. **Đọc context, không thay đổi context.** Dùng `getWords()`, `currentWordUpToCursor()` và metadata option để quyết định đề xuất.
-2. **Lọc theo prefix.** Chỉ trả các giá trị bắt đầu bằng phần người dùng đã nhập, tránh danh sách quá dài.
-3. **Giới hạn số lượng.** Nếu có hàng nghìn tài nguyên, trả một số kết quả đầu phù hợp thay vì nạp toàn bộ.
-4. **Tránh truy vấn chậm theo từng lần Tab.** Không gọi nhiều API mạng hoặc truy vấn database nặng trong provider; dùng cache hoặc service có giới hạn thời gian.
-5. **Không làm thay đổi nghiệp vụ.** Provider chỉ gợi ý, không kết nối, không đăng nhập, không tạo tài nguyên và không thực thi command.
-6. **Không tiết lộ dữ liệu nhạy cảm.** Chỉ đề xuất những giá trị mà người dùng hiện tại được phép nhìn thấy.
-7. **Trả danh sách rỗng khi chưa đủ ngữ cảnh.** Nếu chưa biết môi trường hoặc command/option hiện tại, không nên đoán dữ liệu.
-8. **Giữ `value` hợp lệ.** Giá trị được chèn phải là cú pháp mà parser có thể nhận, kể cả khi `displayText` ngắn hơn.
+1. **Read context, do not mutate context.** Use `getWords()`, `currentWordUpToCursor()`, and option metadata to decide proposals.
+2. **Filter by prefix.** Only return values starting with what the user has typed, avoiding overly long lists.
+3. **Limit result counts.** If there are thousands of resources, return a suitable top subset instead of loading everything.
+4. **Avoid slow queries on every Tab press.** Do not make multiple network API calls or heavy database queries inside a provider; use caches or time-bounded services.
+5. **Do not mutate business state.** Providers only suggest values; they must not connect, log in, create resources, or execute commands.
+6. **Do not leak sensitive data.** Only suggest values that the current user is permitted to see.
+7. **Return an empty list when context is insufficient.** If the environment or current command/option is unknown, do not guess data.
+8. **Keep `value` valid.** The inserted value must use syntax the parser accepts, even if `displayText` is shorter.
 
-Completion không thay thế validation hoặc authorization. Một giá trị có thể xuất hiện trong gợi ý nhưng vẫn cần được xác thực lại khi command thực thi, vì dữ liệu có thể thay đổi giữa thời điểm gợi ý và thời điểm người dùng nhấn Enter.
+Completion does not replace validation or authorization. A value may appear in suggestions and still need re-validation when the command executes, because data can change between suggestion time and the moment the user presses Enter.
 
-## Kiểm thử CompletionContext và CompletionProposal
+## Testing CompletionContext and CompletionProposal
 
-Nên kiểm thử provider độc lập với terminal trước, sau đó kiểm thử tích hợp với shell:
+Test the provider independently of the terminal first, then run integration tests with the shell:
 
-| Trường hợp | Điều cần xác nhận |
+| Case | What to verify |
 |---|---|
-| Buffer rỗng | Provider không ném lỗi và trả danh sách hợp lý hoặc rỗng |
-| Người dùng nhập prefix một phần | Chỉ các đề xuất phù hợp được trả về |
-| Con trỏ nằm giữa từ | Provider dùng `currentWordUpToCursor()` thay vì giả định con trỏ luôn ở cuối |
-| Con trỏ sau từ cuối | Xử lý `currentWord() == null` |
-| Đang hoàn thành option | `getCommandOption()` được kiểm tra null và nhận diện đúng option |
-| Đã nhập option phụ thuộc | Provider sử dụng các giá trị trước con trỏ để lọc đề xuất |
-| Giá trị có khoảng trắng | Proposal được quote/escape đúng với parser |
-| Giá trị có dấu `=` hoặc dấu gạch ngang | Chuỗi `value` được chèn đúng và không bị nhầm thành option khác |
-| Không có dữ liệu phù hợp | Trả danh sách rỗng, không ném exception |
-| Dữ liệu thay đổi hoặc quyền thay đổi | Provider không hiển thị dữ liệu người dùng không được phép xem |
+| Empty buffer | Provider throws no errors and returns a reasonable or empty list |
+| User types a partial prefix | Only matching proposals are returned |
+| Cursor in the middle of a word | Provider uses `currentWordUpToCursor()` rather than assuming the cursor is always at the end |
+| Cursor after the last word | Handles `currentWord() == null` |
+| Completing an option | `getCommandOption()` is null-checked and the option is identified accurately |
+| Dependent option already entered | Provider uses values before the cursor to filter proposals |
+| Value contains spaces | Proposal is quoted/escaped properly for the parser |
+| Value contains `=` or hyphens | `value` string is inserted cleanly without being misread as another option |
+| No matching data | Returns an empty list without throwing exceptions |
+| Data or permissions change | Provider does not expose data the user is not allowed to see |
 
-### Unit test provider
+### Unit Testing the Provider
 
-Unit test có thể tạo `CompletionContext` trực tiếp. Constructor của 3.x nhận `CommandRegistration`; constructor 4.x nhận `Command`. Hãy dùng constructor và kiểu option của đúng version đang kiểm thử.
+Unit tests can instantiate `CompletionContext` directly. The 3.x constructor takes `CommandRegistration`; the 4.x constructor takes `Command`. Use the constructor and option type matching the version under test.
 
-Với Spring Shell 4.x, có thể kiểm tra trực tiếp kết quả provider:
+With Spring Shell 4.x, you can verify provider output directly:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -558,59 +558,59 @@ void suggestsEnvironmentValues() {
 }
 ```
 
-Ví dụ trên minh họa cách kiểm tra dữ liệu đề xuất mà không tạo terminal. Trong test thực tế, cần căn `wordIndex` và `position` theo buffer đang mô phỏng; nếu provider dùng command metadata, truyền thêm `Command` tương ứng.
+This example shows how to verify proposal data without creating a terminal. In real tests, align `wordIndex` and `position` with the simulated buffer; if the provider reads command metadata, pass the corresponding `Command` as well.
 
-### Integration test trong shell
+### Integration Testing in the Shell
 
-Unit test không kiểm tra JLine có hiển thị và chèn candidate đúng hay không. Hãy có kiểm thử tích hợp cho những luồng quan trọng:
+Unit tests do not verify whether JLine displays and inserts candidates properly. Maintain integration tests for critical flows:
 
-1. Nhập command và nhấn Tab ở vị trí tên command.
-2. Nhập `--environment=` và nhấn Tab để xem giá trị môi trường.
-3. Chọn một môi trường, sau đó hoàn thành `--resource=` và xác nhận chỉ tài nguyên thuộc môi trường đó xuất hiện.
-4. Chọn đề xuất có dấu cách hoặc ký tự đặc biệt và xác nhận parser nhận đúng giá trị sau khi chèn.
-5. Kiểm tra completion không gọi command target và không tạo thay đổi nghiệp vụ.
+1. Type a command and press Tab at the command name position.
+2. Type `--environment=` and press Tab to view environment values.
+3. Select an environment, then complete `--resource=` and confirm only resources belonging to that environment appear.
+4. Select a proposal containing spaces or special characters and confirm the parser receives the correct value after insertion.
+5. Verify that completion does not invoke the target command and causes no business state changes.
 
-## Lỗi thường gặp
+## Common Errors
 
-| Biểu hiện | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Không biên dịch `getCommandRegistration()` trong 4.x | API đã đổi sang `getCommand()` | Đổi accessor và import đúng package 4.x |
-| Không tìm thấy `CompletionContext` hoặc `CompletionProposal` | Dùng package 3.x trong dự án 4.x hoặc ngược lại | Kiểm tra version và namespace |
-| Provider không được gọi | Chưa đăng ký bean hoặc chưa gắn vào command/option | Kiểm tra `completionProvider` bean name hoặc cấu hình registration |
-| `getCommandOption()` trả null | Con trỏ chưa nằm ở giá trị option hoặc parser chưa phân giải option | Kiểm tra null và xử lý cả completion ở cấp command |
-| Gợi ý không thay thế đúng token | `value` không khớp cú pháp parser mong đợi | Trả token đầy đủ cần chèn; kiểm tra `displayText` riêng |
-| Giá trị có khoảng trắng bị chèn sai | Quoting/escaping không phù hợp | Kiểm tra `dontQuote` và parser; không tắt quote nếu không cần |
-| Completion phụ thuộc option khác nhưng không hoạt động ở 3.x | Mô hình 3.x gắn provider riêng theo option | Dùng resolver hoặc chuyển sang provider cấp command trong 4.x |
-| Provider làm terminal chậm | Truy vấn dữ liệu nặng mỗi lần Tab | Cache, giới hạn kết quả và tối ưu truy vấn |
-| Annotation `@ShellOption(valueProvider=...)` không còn biên dịch | Đang dùng Spring Shell 4.x | Chuyển sang `@Command(completionProvider=...)` và `CompletionProvider` |
-| `EnumValueProvider` không tồn tại | Provider dựng sẵn đã đổi tên trong 4.x | Dùng `EnumCompletionProvider` |
+| `getCommandRegistration()` fails to compile in 4.x | API changed to `getCommand()` | Update accessor and import 4.x packages |
+| `CompletionContext` or `CompletionProposal` not found | Using 3.x package in a 4.x project or vice versa | Check version and namespace |
+| Provider is not invoked | Bean not registered or not attached to command/option | Check `completionProvider` bean name or registration configuration |
+| `getCommandOption()` returns null | Cursor is not on an option value or parser has not resolved the option | Check for null and also handle command-level completion |
+| Suggestion does not replace the right token | `value` does not match expected parser syntax | Return the full token to insert; configure `displayText` separately |
+| Value with spaces is inserted incorrectly | Incompatible quoting/escaping | Check `dontQuote` and parser behavior; do not disable quoting unnecessarily |
+| Cross-option completion fails in 3.x | 3.x attaches providers per option | Use a resolver or move to a command-level provider in 4.x |
+| Provider slows down the terminal | Heavy data query on every Tab press | Cache, limit results, and optimize queries |
+| `@ShellOption(valueProvider=...)` no longer compiles | Running Spring Shell 4.x | Migrate to `@Command(completionProvider=...)` and `CompletionProvider` |
+| `EnumValueProvider` does not exist | Built-in provider renamed in 4.x | Use `EnumCompletionProvider` |
 
-## Quy trình triển khai completion
+## Completion Implementation Workflow
 
-Khi thêm completion cho một command, hãy thực hiện theo trình tự:
+When adding completion to a command, follow this sequence:
 
-1. Xác định phiên bản Spring Shell và mô hình command đang dùng.
-2. Xác định completion ở cấp command hay chỉ ở một option.
-3. Đọc `CompletionContext` để xác định từ hiện tại, vị trí con trỏ, command và option.
-4. Tạo `CompletionProposal` với `value` đúng cú pháp; thêm display text và description nếu cần.
-5. Gắn provider theo API của phiên bản: resolver/option completion/ValueProvider trong 3.x hoặc CompletionProvider cấp command trong 4.x.
-6. Giữ provider nhanh, không có side effect và chỉ trả dữ liệu người dùng được phép xem.
-7. Viết unit test cho prefix, vị trí con trỏ, option phụ thuộc và trường hợp không có kết quả.
-8. Kiểm thử Tab trong shell để xác nhận nội dung được hiển thị và chèn đúng.
+1. Identify the Spring Shell version and command model in use.
+2. Decide whether completion applies at the command level or only to a single option.
+3. Read `CompletionContext` to determine the current word, cursor position, command, and option.
+4. Create `CompletionProposal` instances with syntactically valid `value`; add display text and description if needed.
+5. Attach the provider via the version's API: resolver/option completion/`ValueProvider` in 3.x or command-level `CompletionProvider` in 4.x.
+6. Keep the provider fast, free of side effects, and restricted to data the user is allowed to see.
+7. Write unit tests for prefixes, cursor positions, dependent options, and empty-result cases.
+8. Test Tab behavior in the shell to confirm suggestions are displayed and inserted properly.
 
-Khi tách rõ context, provider và proposal, logic gợi ý có thể được kiểm thử độc lập với terminal. Đồng thời, việc nắm đúng API theo version giúp tránh lỗi do package, getter hoặc mô hình đăng ký đã thay đổi giữa Spring Shell 3.x và 4.x.
+Separating context, provider, and proposal lets suggestion logic be tested independently of the terminal. At the same time, tracking the exact API for your version avoids errors caused by packages, getters, or registration models that changed between Spring Shell 3.x and 4.x.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Shell 3.4.1 — Completion](https://docs.spring.io/spring-shell/reference/completion.html): luồng interactive completion, resolver toàn cục, completion theo option và Bash completion.
-- [Spring Shell 3.4.3 API — CompletionContext](https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/CompletionContext.html): words, vị trí con trỏ, registration và option.
-- [Spring Shell 3.4.3 API — CompletionProposal](https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/CompletionProposal.html): value và metadata của đề xuất.
-- [Spring Shell 3.4.3 API — CompletionProvider](https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/completion/CompletionProvider.html): hợp đồng provider 3.x.
-- [Spring Shell 3.4.3 API — CompletionResolver](https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/completion/CompletionResolver.html): resolver dùng chung.
-- [Spring Shell 3.4.3 API — ValueProvider](https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/standard/ValueProvider.html): provider cho annotation legacy.
-- [Spring Shell 4.0.4 — Command Completion](https://docs.spring.io/spring-shell/reference/commands/completion.html): provider cấp command, annotation và programmatic configuration.
-- [Spring Shell 4.0.4 API — CompletionContext](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/completion/CompletionContext.html): context của buffer và command hiện tại.
-- [Spring Shell 4.0.4 API — CompletionProposal](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/completion/CompletionProposal.html): value, display text, description, category và các cờ completion.
-- [Spring Shell 4.0.4 API — CompletionProvider](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/completion/CompletionProvider.html): functional interface nhận context và trả danh sách proposal.
-- [Spring Shell 4.0.4 API — Command annotation](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/annotation/Command.html): thuộc tính `completionProvider`.
-- [Spring Shell v4 Migration Guide](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide): thay đổi từ completion theo option trong 3.x sang provider cấp command trong 4.x; loại bỏ `ValueProvider` và command tạo Bash completion cũ.
+- [Spring Shell 3.4.1 — Completion](https://docs.spring.io/spring-shell/reference/completion.html): interactive completion flow, global resolvers, per-option completion, and Bash completion.
+- [Spring Shell 3.4.3 API — CompletionContext](https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/CompletionContext.html): words, cursor position, registration, and option.
+- [Spring Shell 3.4.3 API — CompletionProposal](https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/CompletionProposal.html): proposal value and metadata.
+- [Spring Shell 3.4.3 API — CompletionProvider](https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/completion/CompletionProvider.html): 3.x provider contract.
+- [Spring Shell 3.4.3 API — CompletionResolver](https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/completion/CompletionResolver.html): shared resolver.
+- [Spring Shell 3.4.3 API — ValueProvider](https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/standard/ValueProvider.html): provider for legacy annotations.
+- [Spring Shell 4.0.4 — Command Completion](https://docs.spring.io/spring-shell/reference/commands/completion.html): command-level provider, annotation and programmatic configuration.
+- [Spring Shell 4.0.4 API — CompletionContext](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/completion/CompletionContext.html): context for the buffer and current command.
+- [Spring Shell 4.0.4 API — CompletionProposal](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/completion/CompletionProposal.html): value, display text, description, category, and completion flags.
+- [Spring Shell 4.0.4 API — CompletionProvider](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/completion/CompletionProvider.html): functional interface taking context and returning a list of proposals.
+- [Spring Shell 4.0.4 API — Command annotation](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/annotation/Command.html): `completionProvider` attribute.
+- [Spring Shell v4 Migration Guide](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide): shift from per-option completion in 3.x to command-level providers in 4.x; removal of `ValueProvider` and legacy Bash completion generator command.

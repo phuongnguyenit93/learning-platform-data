@@ -1,85 +1,85 @@
-# Đối chiếu ChatMemory với SessionService, SessionRepository và SessionAdvisors trong Spring AI
+# Comparing ChatMemory with SessionService, SessionRepository, and SessionAdvisors in Spring AI
 
-## 1. Vì sao cần đối chiếu trước khi nâng phiên bản?
+## 1. Why Compare Before Upgrading Versions?
 
-Một ứng dụng trợ lý học Java đang sử dụng `ChatClient`, `MessageChatMemoryAdvisor`, `MessageWindowChatMemory` và `JdbcChatMemoryRepository`. Sau khi cập nhật Spring AI, IDE xuất hiện các cảnh báo deprecated. Nhóm phát triển thử thay class `MessageChatMemoryAdvisor` bằng `SessionAdvisors`, khởi động lại và nhận thấy:
+A Java learning assistant currently uses `ChatClient`, `MessageChatMemoryAdvisor`, `MessageWindowChatMemory`, and `JdbcChatMemoryRepository`. After upgrading Spring AI, the IDE shows deprecation warnings. The team tries swapping `MessageChatMemoryAdvisor` for `SessionAdvisors`, restarts, and observes:
 
-- Cuộc hội thoại cũ không xuất hiện trong lịch sử session mới.
-- Một câu hỏi có tool call giờ được lưu dưới nhiều event hơn trước.
-- Cửa sổ ngữ cảnh nhỏ đi nhưng tổng số record trong database không giảm.
-- Một số phiên trước dùng MongoDB/Redis cho chat memory, trong khi starter session JDBC mới lại yêu cầu loại kho khác.
-- Một custom Advisor đọc `chatMemory.get(conversationId)` không còn phản ánh nguồn dữ liệu mới.
-- Việc “quên lịch sử” bằng compaction không thực sự xóa transcript trong event log.
+- Past conversations do not appear in the new session history.
+- A single question involving a tool call is now stored as multiple events instead of two messages.
+- The context window shrinks, yet total rows in the database do not decrease.
+- Earlier threads used MongoDB/Redis for chat memory, whereas the new JDBC session starter targets a different store type.
+- A custom Advisor reading `chatMemory.get(conversationId)` no longer reflects the new data source.
+- "Forgetting history" via compaction does not actually delete transcripts from the event log.
 
-Đó là các dấu hiệu **chuyển mô hình lưu trữ và điều phối**, không chỉ là đổi tên API. Nếu chuyển đổi bằng tìm–thay class hoặc thêm cả hai nhóm Advisor trên cùng một `ChatClient`, hệ thống có thể ghi trùng, đọc thiếu, phá thứ tự tool message hoặc gây lệch quyền truy cập.
+These are signs of **a storage and coordination model shift**, not merely an API rename. Migrating via class find-and-replace or attaching both Advisor groups to the same `ChatClient` can cause double writes, missing reads, corrupted tool-message order, or broken access controls.
 
-Bài thuộc chương **Tương thích phiên bản**, đề mục **“Đối chiếu ChatMemory với SessionService, SessionRepository và SessionAdvisors”**, trong module **SPRING_AI_MEMORY_ADVISORS**. Mục tiêu module là học quản lý ngữ cảnh hội thoại bằng `ChatMemory`, `ChatMemoryRepository` và các Advisor gắn với `ChatClient`; thực hành lưu/truy xuất message, cửa sổ ngữ cảnh, bộ nhớ ngữ nghĩa Vector Store và kiểm soát quyền riêng tư, chi phí, tính nhất quán.
+This lesson belongs to the **Version Compatibility** chapter, titled **"Comparing ChatMemory with SessionService, SessionRepository, and SessionAdvisors"**, in the **SPRING_AI_MEMORY_ADVISORS** module. The module's goal is learning conversation context management with `ChatMemory`, `ChatMemoryRepository`, and Advisors attached to `ChatClient`; practicing message persistence/retrieval, context windows, Vector Store semantic memory, and controlling privacy, cost, and consistency.
 
-**Thông điệp chính:** `SessionService` không phải cách viết khác của `ChatMemory`, `SessionRepository` không phải một `ChatMemoryRepository` được đổi tên, còn `SessionAdvisors` là **cặp Advisor phối hợp ở hai cấp độ**: một cấp model round và một cấp toàn lượt ChatClient.
+**Core message:** `SessionService` is not just another spelling of `ChatMemory`, `SessionRepository` is not a renamed `ChatMemoryRepository`, and `SessionAdvisors` is a **coordinated pair of Advisors operating at two levels**: one at the model-round level and one across the entire `ChatClient` turn.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Nhận diện API legacy và API Session Memory từ Spring AI 2.1.
-2. Đối chiếu `ChatMemory.add/get/clear` với các thao tác `SessionService`, hiểu cả phần **không tương đương**.
-3. Phân biệt **flat message list**, **append-only event log**, **active view** và **compaction boundary**.
-4. Phân biệt trách nhiệm `SessionService`, `SessionRepository`, `SessionMemoryAdvisor` và `SessionTurnAdvisor`.
-5. Viết cấu hình `ChatClient` mới với `SessionAdvisors.builder(sessionService)` và truyền session ID đúng cách.
-6. Chuyển chiến lược cửa sổ `maxMessages` sang `EventFilter`/compaction với điều kiện tương đương có giới hạn.
-7. Hiểu cách tool calls, tool results, stream và message filters khác với Memory Advisor legacy.
-8. Xác định những backend và starter được hỗ trợ thực tế ở phiên bản đang dùng.
-9. Lập kế hoạch chuyển dữ liệu cũ, kiểm thử hai môi trường và rollback mà không ghi trùng.
-10. Định nghĩa chính sách authorization, TTL, delete, backup, concurrency và semantic memory riêng.
+1. Identify legacy APIs vs. Spring AI 2.1 Session Memory APIs.
+2. Map `ChatMemory.add/get/clear` to `SessionService` operations, including where they are **not equivalent**.
+3. Distinguish a **flat message list**, an **append-only event log**, an **active view**, and a **compaction boundary**.
+4. Separate the responsibilities of `SessionService`, `SessionRepository`, `SessionMemoryAdvisor`, and `SessionTurnAdvisor`.
+5. Configure `ChatClient` with `SessionAdvisors.builder(sessionService)` and pass session IDs properly.
+6. Translate `maxMessages` window strategies into `EventFilter`/compaction within well-understood equivalence bounds.
+7. Understand how tool calls, tool results, streaming, and message filters differ from legacy Memory Advisors.
+8. Identify which backends and starters are actually supported in the running version.
+9. Plan legacy data migration, dual-environment testing, and rollback without duplicate writes.
+10. Define independent policies for authorization, TTL, deletion, backups, concurrency, and semantic memory.
 
-## 2. Mốc phiên bản: chính xác phần nào bị deprecated?
+## 2. Version Milestone: Exactly What Was Deprecated?
 
-Theo tài liệu chính thức Spring AI **2.1.0**, các thành phần legacy sau được đánh dấu **deprecated từ 2.1.0 và dự kiến bị loại bỏ trong 3.0.0**:
+Per official Spring AI **2.1.0** documentation, the following legacy components are marked **deprecated as of 2.1.0 and slated for removal in 3.0.0**:
 
 - `ChatMemory`.
 - `MessageWindowChatMemory`.
-- `ChatMemoryRepository` và `InMemoryChatMemoryRepository`.
+- `ChatMemoryRepository` and `InMemoryChatMemoryRepository`.
 - `MessageChatMemoryAdvisor`.
-- Các chat memory repositories JDBC, Cassandra, Neo4j, MongoDB và Redis cùng auto-configuration liên quan.
+- JDBC, Cassandra, Neo4j, MongoDB, and Redis chat memory repositories and their associated auto-configurations.
 
-Spring AI 2.1 cung cấp Session Memory thay thế dựa trên `Session`, `SessionEvent`, `SessionService`, `SessionRepository` và các `SessionAdvisors`.
+Spring AI 2.1 introduces Session Memory as the replacement based on `Session`, `SessionEvent`, `SessionService`, `SessionRepository`, and `SessionAdvisors`.
 
-**Quan trọng:** deprecated không đồng nghĩa bị xóa ngay khi chạy 2.1. Các API legacy vẫn có thể hoạt động trong dòng tương thích; thời hạn loại bỏ ở 3.0 là **kế hoạch nêu trong tài liệu tại thời điểm đối chiếu**, không nên đoán kết quả của release chưa xác minh.
+**Important:** deprecated does not mean removed immediately when running 2.1. Legacy APIs continue working within compatible releases; the 3.0 removal timeline is **the plan stated in docs at the time of reference**, and you should never guess outcomes for unverified future releases.
 
-Một thành phần khác có tên gần giống nhưng **không thuộc nhóm deprecated ở thông báo trên** là `VectorStoreChatMemoryAdvisor`. Nó phục vụ truy hồi ký ức ngữ nghĩa từ Vector Store, không phải API lưu các lượt hội thoại tuần tự.
+A similarly named component **excluded from that deprecation notice** is `VectorStoreChatMemoryAdvisor`. It performs semantic memory retrieval from a Vector Store rather than sequential turn history persistence.
 
-| Dòng được xét | ChatMemory/MessageChatMemoryAdvisor | Session Memory |
+| Branch Considered | ChatMemory / MessageChatMemoryAdvisor | Session Memory |
 | --- | --- | --- |
-| Spring AI 1.x | Đường memory được tài liệu dùng rộng rãi | Không suy rằng API 2.1 tồn tại |
-| Spring AI 2.0.x | Chọn theo API thực tế của bản đã khóa | Không sao chép ví dụ 2.1 nếu chưa nâng |
-| Spring AI 2.1.0 | Legacy còn hoạt động nhưng deprecated | API mới cho session/event log/advisors |
-| Spring AI 2.1.x/SNAPSHOT | Đối chiếu changelog/Javadoc bản cụ thể | Có thể có chỉnh sửa; không coi SNAPSHOT là cam kết ổn định |
-| Spring AI 3.0 (dự kiến theo roadmap) | Legacy được đánh dấu để loại bỏ | Phải xác minh khi release thực có mặt |
+| Spring AI 1.x | Widely documented memory path | Do not assume 2.1 APIs exist |
+| Spring AI 2.0.x | Follow actual APIs of pinned version | Do not copy 2.1 examples before upgrading |
+| Spring AI 2.1.0 | Legacy still works, though deprecated | New API for sessions / event logs / advisors |
+| Spring AI 2.1.x / SNAPSHOT | Check changelog / Javadoc of exact release | Subject to change; do not treat SNAPSHOT as stability guarantee |
+| Spring AI 3.0 (planned per roadmap) | Legacy slated for removal | Verify once actual release ships |
 
-**Luôn xem Maven/Gradle dependency tree và BOM của dự án**, không suy phiên bản Spring AI chỉ từ phiên bản Spring Boot.
+**Always inspect your project's Maven/Gradle dependency tree and BOM**; never infer the Spring AI version solely from the Spring Boot version.
 
-## 3. Bản đồ thay thế chính thức — và các điểm không có phép đổi 1:1
+## 3. Official Replacement Map — and Where 1:1 Translation Breaks Down
 
-| API/khái niệm legacy | API Session Memory 2.1 | Điều kiện/khác biệt |
+| Legacy API / Concept | Spring AI 2.1 Session Memory | Conditions / Differences |
 | --- | --- | --- |
-| `ChatMemory` | `SessionService` + view của session | Service quản lý session và event, không chỉ message list |
-| `ChatMemoryRepository` | `SessionRepository` | SPI lưu metadata session và append-only event log |
-| `InMemoryChatMemoryRepository` | `InMemorySessionRepository` | Test/demo trong RAM; restart mất dữ liệu |
-| `JdbcChatMemoryRepository` | `JdbcSessionRepository` | Schema/bảng khác, cần migrate dữ liệu cũ |
-| `MessageWindowChatMemory` | `EventFilter.lastN(...)` và/hoặc compaction | Read-time window khác persistent view boundary |
-| `chatMemory.add(id, message)` | `sessionService.appendMessage(id, message)` | **Session phải tồn tại**; append event thay vì read–modify–saveAll |
-| `chatMemory.get(id)` | `sessionService.getActiveMessages(id)` | Chỉ giống mục đích đọc context; view semantics khác |
-| Xem toàn transcript | `sessionService.getMessages(id)` / `getEvents(id)` | Đọc cả event từng bị compaction che |
-| `chatMemory.clear(id)` | `sessionService.delete(id)` | Xóa session **và các event**; phải phân quyền |
-| `ChatMemory.CONVERSATION_ID` | `MemoryAdvisor.CONVERSATION_ID` hoặc `SessionAdvisors.session(id)` | Key giữ nguyên giá trị |
-| `MessageChatMemoryAdvisor.builder(memory)` | `SessionAdvisors.builder(sessionService)` | Trả về **hai Advisor** phối hợp |
-| Nạp lịch sử trước model | `SessionMemoryAdvisor` | Hoạt động **mỗi model round** |
-| Theo dõi toàn lượt/tool-loop | `SessionTurnAdvisor` | Hoạt động **mỗi ChatClient call**, xử lý compaction và tool-edge cases |
-| Memory tùy biến qua `ChatMemory` | Custom `SessionRepository`/decorated `SessionService`/Advisor | Chọn điểm mở rộng theo nhiệm vụ mới |
+| `ChatMemory` | `SessionService` + session view | Service manages sessions and events, not just message lists |
+| `ChatMemoryRepository` | `SessionRepository` | SPI stores session metadata and append-only event logs |
+| `InMemoryChatMemoryRepository` | `InMemorySessionRepository` | In-RAM test/demo; lost on restart |
+| `JdbcChatMemoryRepository` | `JdbcSessionRepository` | Different schema/tables; requires migrating old data |
+| `MessageWindowChatMemory` | `EventFilter.lastN(...)` and/or compaction | Read-time window differs from persistent view boundary |
+| `chatMemory.add(id, message)` | `sessionService.appendMessage(id, message)` | **Session must exist**; appends events instead of read–modify–saveAll |
+| `chatMemory.get(id)` | `sessionService.getActiveMessages(id)` | Similar intent for reading context; different view semantics |
+| Read full transcript | `sessionService.getMessages(id)` / `getEvents(id)` | Reads even events hidden by compaction |
+| `chatMemory.clear(id)` | `sessionService.delete(id)` | Deletes session **and events**; must enforce authorization |
+| `ChatMemory.CONVERSATION_ID` | `MemoryAdvisor.CONVERSATION_ID` or `SessionAdvisors.session(id)` | Key string value stays identical |
+| `MessageChatMemoryAdvisor.builder(memory)` | `SessionAdvisors.builder(sessionService)` | Returns **two** coordinated Advisors |
+| Load history before model | `SessionMemoryAdvisor` | Runs **on every model round** |
+| Track full turn / tool loop | `SessionTurnAdvisor` | Runs **once per ChatClient call**, handles compaction and tool edge cases |
+| Custom memory via `ChatMemory` | Custom `SessionRepository` / decorated `SessionService` / Advisor | Pick extension points matching the new lifecycle |
 
-**Không diễn giải bảng như danh sách lệnh sửa code tự động.** Ví dụ `getActiveMessages` không có nghĩa dữ liệu lưu cũ sẽ tự xuất hiện, và `delete` không xóa Vector Store, transcript ngoài session hay backup.
+**Do not read this table as an automated refactoring script.** For instance, `getActiveMessages` does not magically surface legacy rows, and `delete` does not erase Vector Stores, external transcripts, or backups.
 
-## 4. Kiến trúc trước và sau chuyển đổi
+## 4. Architecture Before and After Migration
 
 ### Legacy ChatMemory
 
@@ -88,51 +88,51 @@ flowchart TD
     C1[ChatClient] --> A1[MessageChatMemoryAdvisor]
     A1 --> M1[ChatMemory: MessageWindowChatMemory]
     M1 --> R1[ChatMemoryRepository]
-    R1 --> S1[(List Message theo conversationId)]
+    R1 --> S1[(List of Messages per conversationId)]
     A1 --> L1[ChatModel]
 ```
 
-Khi Advisor cần history, nó đọc `ChatMemory.get(id)`; khi lưu thông điệp, `ChatMemory.add(id, ...)` áp dụng chính sách cửa sổ rồi ghi vào `ChatMemoryRepository`. Một repository hỗ trợ các method như `findByConversationId`, `saveAll` và `deleteByConversationId`.
+When the Advisor needs history, it calls `ChatMemory.get(id)`; when saving messages, `ChatMemory.add(id, ...)` applies the window policy and writes to `ChatMemoryRepository`. Repositories provide methods like `findByConversationId`, `saveAll`, and `deleteByConversationId`.
 
 ### Session Memory
 
 ```mermaid
 flowchart TD
-    C2[ChatClient] --> T[SessionTurnAdvisor: toàn lượt]
-    T --> TC[ToolCallingAdvisor: vòng tool]
-    TC --> M2[SessionMemoryAdvisor: từng model round]
+    C2[ChatClient] --> T[SessionTurnAdvisor: whole turn]
+    T --> TC[ToolCallingAdvisor: tool loop]
+    TC --> M2[SessionMemoryAdvisor: per model round]
     M2 --> SS[SessionService]
     T --> SS
     SS --> R2[SessionRepository]
     R2 --> S2[(Session metadata)]
     R2 --> E2[(Append-only SessionEvent log)]
-    E2 --> V[Active view: lọc và compaction]
+    E2 --> V[Active view: filter & compaction]
     M2 --> L2[ChatModel]
 ```
 
-Ở kiến trúc Session Memory, `SessionRepository` giữ log và metadata, `SessionService` cung cấp thao tác nghiệp vụ/query/compaction, còn Advisor phối hợp với `ChatClient`. **State nằm ở session**, không phải nằm trong một `ChatClient` cụ thể.
+In Session Memory architecture, `SessionRepository` holds the log and metadata, `SessionService` exposes business operations, queries, and compaction, and Advisors coordinate with `ChatClient`. **State lives in the session**, not inside a particular `ChatClient` bean.
 
-### Trách nhiệm không nên gộp
+### Responsibilities That Should Not Be Conflated
 
-- `ChatClient` điều phối prompt/model; bản thân nó không phải database.
-- `SessionTurnAdvisor` không tự nạp toàn bộ history thay `SessionMemoryAdvisor`.
-- `SessionMemoryAdvisor` một mình không đảm nhiệm compaction và các trường hợp tool loop kết thúc không có model round.
-- `SessionService` là API để truy cập session/event; không phải một ChatModel.
-- `SessionRepository` là SPI lưu trữ, không phải nơi đặt toàn bộ chính sách prompt.
+- `ChatClient` orchestrates prompts/models; it is not a database itself.
+- `SessionTurnAdvisor` does not load full history in place of `SessionMemoryAdvisor`.
+- `SessionMemoryAdvisor` alone does not handle compaction or tool loops ending without a final model round.
+- `SessionService` is the API for accessing sessions/events; it is not a `ChatModel`.
+- `SessionRepository` is a storage SPI, not where prompt policies live.
 
-## 5. Flat message list khác append-only event log như thế nào?
+## 5. How Does a Flat Message List Differ from an Append-Only Event Log?
 
-Memory legacy có thể trông như sau:
+Legacy memory behaves like:
 
 ```text
 Conversation C:
   [User U1, Assistant A1, User U2, Assistant A2]
 
 MessageWindowChatMemory(maxMessages=2):
-  add U3, A3 -> repository có thể chỉ còn [U3, A3]
+  add U3, A3 -> repository may retain only [U3, A3]
 ```
 
-Trong Session Memory, một session có log:
+In Session Memory, a session holds a log:
 
 ```text
 seq 1: SessionEvent(MESSAGE, User U1)
@@ -143,44 +143,44 @@ seq 5: SessionEvent(MESSAGE, User U3)
 seq 6: SessionEvent(MESSAGE, Assistant A3)
 ```
 
-Một **compaction** để giữ lượt gần nhất sẽ append một event `COMPACTION` định nghĩa active view, **không xóa seq 1–4 khỏi log**. Lần đọc active view có thể thấy U3/A3, trong khi `getEvents` vẫn thấy các event cũ.
+A **compaction** keeping the latest turn appends a `COMPACTION` event defining the active view **without deleting seq 1–4 from the log**. Active-view reads see U3/A3, while `getEvents` still sees the older events.
 
-| Câu hỏi | Legacy | Session |
+| Question | Legacy | Session |
 | --- | --- | --- |
-| Dữ liệu cơ bản | Danh sách message | Các event có ID, timestamp, type, metadata |
-| Ghi thêm | Có thể đọc list, merge/cắt, `saveAll` | Append một hay nhiều events |
-| Cắt context | `MessageWindowChatMemory` có thể thay list đã lưu | View filter hoặc compaction boundary |
-| Xem lịch sử đã nằm ngoài context | Không chắc còn trong repository | Event log còn nếu session chưa bị xóa/hết hạn |
-| Hỗ trợ non-message events | Không phải mục tiêu của ChatMemory API | Có thể append custom session events |
-| Bộ nhớ công tác vs log nguồn | Có thể trùng nhau | Phân tách rõ log và active view |
+| Primary data | List of messages | Events with ID, timestamp, type, metadata |
+| Appending | Read list, merge/trim, `saveAll` | Append one or more events |
+| Context trimming | `MessageWindowChatMemory` can alter stored list | View filter or compaction boundary |
+| Viewing out-of-context history | Not guaranteed to still exist in repository | Event log retains history unless deleted/expired |
+| Non-message events | Not a goal of ChatMemory API | Supports appending custom session events |
+| Working memory vs. source log | Often identical | Cleanly separates log from active view |
 
-**Append-only không có nghĩa bất tử.** `SessionService.delete(id)` xóa session cùng event, và expiry cleanup cũng có thể xóa. Ngoài ra có backup, cache, Vector Store ngoài phạm vi session.
+**Append-only does not mean immortal.** `SessionService.delete(id)` removes the session and its events, and expiry cleanup deletes expired rows. Backups, caches, and Vector Stores also live outside session scope.
 
-## 6. SessionEvent chứa những gì?
+## 6. What Does a SessionEvent Contain?
 
-`SessionEvent` đại diện một sự kiện trong vòng đời session, có:
+A `SessionEvent` represents one event in a session's lifecycle, containing:
 
-- ID sự kiện: dùng cho correlation và retry.
-- `sessionId`: khóa hội thoại.
-- Loại sự kiện, ví dụ `MESSAGE` hoặc `COMPACTION`.
-- Timestamp và metadata.
-- Payload: có thể mang `Message` hoặc dữ liệu nghiệp vụ.
-- Dấu hiệu synthetic trong những event do compaction/summarization tạo ra khi thích hợp.
+- Event ID: used for correlation and retries.
+- `sessionId`: conversation key.
+- Event type, such as `MESSAGE` or `COMPACTION`.
+- Timestamp and metadata.
+- Payload: can hold a `Message` or domain payload.
+- Synthetic markers on events generated by compaction/summarization where applicable.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```text
 Session id = "tenant-A:conversation-47"
 
 Event e-001:
   type      = MESSAGE
-  message   = UserMessage("Tôi chọn PostgreSQL")
+  message   = UserMessage("I chose PostgreSQL")
   timestamp = ...
   metadata  = {...}
 
 Event e-002:
   type      = MESSAGE
-  message   = AssistantMessage("Đã ghi nhận")
+  message   = AssistantMessage("Noted")
   timestamp = ...
 
 Event e-003:
@@ -188,38 +188,38 @@ Event e-003:
   payload   = CompactionBoundary(...)
 ```
 
-**Các record minh họa không phải constructor Java của `SessionEvent`.** Dữ liệu event thực có thể chứa tool/media/reasoning parts theo schema phiên bản. Không tự serialise một JSON đơn giản rồi gọi đó là round-trip của `SessionRepository`.
+**These illustrative records are not Java constructors of `SessionEvent`.** Real event payloads can include tool, media, or reasoning parts per the version's schema. Never serialize a simplistic JSON blob yourself and assume it satisfies `SessionRepository` round-trips.
 
-## 7. Session là identity và metadata, không tự chứng minh ownership
+## 7. Session Provides Identity and Metadata, Not Automatic Ownership Proof
 
-`Session` giữ ID, `createdAt`, `expiresAt` và một map metadata. SessionService có thể tạo session với TTL; tài liệu Spring AI 2.1 mô tả default service TTL **60 ngày** nếu request không chỉ định khác.
+`Session` holds ID, `createdAt`, `expiresAt`, and a metadata map. `SessionService` can create sessions with a TTL; Spring AI 2.1 docs note a default service TTL of **60 days** unless specified otherwise.
 
-Nhưng:
+However:
 
-- `sessionId` **không** là mã bí mật cấp quyền.
-- Metadata như `SessionAttributes.PRINCIPAL_NAME` phục vụ tìm kiếm theo chủ sở hữu khi ứng dụng gắn đúng.
-- `findByMetadata(...)` không tự thay thế authorization.
-- `expiresAt` là thời điểm hạn dùng; việc **xóa vật lý** session hết hạn cần một tiến trình gọi `deleteExpiredSessions(...)` nếu deployment không tự cấu hình cleanup.
-- Nếu dùng `InMemorySessionRepository` trong pod, session không tự được chia sẻ giữa nhiều JVM.
+- `sessionId` is **not** a secret authorization credential.
+- Metadata such as `SessionAttributes.PRINCIPAL_NAME` enables querying by owner when populated accurately.
+- `findByMetadata(...)` does not replace authorization checks.
+- `expiresAt` is an expiration timestamp; **physical deletion** of expired sessions requires running `deleteExpiredSessions(...)` unless deployment handles cleanup separately.
+- Using `InMemorySessionRepository` inside a pod does not share sessions across JVMs.
 
-Một ID của session trong module học có thể được namespaced theo tenant, ví dụ `tenantA:thread17`. ID namespace giảm nguy cơ đụng độ nhưng **vẫn phải kiểm tra principal/ownership** trước khi đọc, ghi, export và xóa.
+In a learning module, session IDs can be namespaced by tenant, e.g. `tenantA:thread17`. Namespacing reduces collisions, yet you **must still verify principal/ownership** before every read, write, export, and delete.
 
-## 8. Năm lớp trách nhiệm trên kiến trúc Session Memory
+## 8. Five Responsibility Layers in the Session Memory Architecture
 
-| Lớp | Trách nhiệm | Khi nào dùng trực tiếp |
+| Layer | Responsibility | When Used Directly |
 | --- | --- | --- |
-| `SessionRepository` | Lưu session metadata, event log và version, đọc event theo filter, xóa | Viết adapter storage/test contract backend |
-| `DefaultSessionService` | Thực thi `SessionService` trên repository | Cấu hình core service |
-| `SessionService` | Tạo/tìm/xóa session, append, đọc active/full, search, compact | Service nghiệp vụ và harness tùy biến |
-| `SessionMemoryAdvisor` | Nạp active view và lưu user/tool/model messages trên mỗi model round | ChatClient memory integration |
-| `SessionTurnAdvisor` | Bao toàn lượt, chuẩn bị session, giải quyết kết thúc tool không có model round và compaction | ChatClient turn lifecycle |
-| `SessionAdvisors` | Builder ghép hai Advisor đúng thứ tự mặc định | Cấu hình tiêu chuẩn, ít lỗi order |
+| `SessionRepository` | Store session metadata, event log, and version; read filtered events; delete | Implementing storage adapters / backend contract tests |
+| `DefaultSessionService` | Implements `SessionService` over a repository | Core service configuration |
+| `SessionService` | Create/find/delete sessions, append, read active/full, search, compact | Business services and custom harnesses |
+| `SessionMemoryAdvisor` | Load active view and persist user/tool/model messages per model round | `ChatClient` memory integration |
+| `SessionTurnAdvisor` | Wrap full turn, prepare session, resolve tool loops ending without model rounds, compact | `ChatClient` turn lifecycle |
+| `SessionAdvisors` | Builder assembling both Advisors with proper default ordering | Standard setup minimizing ordering mistakes |
 
-Đừng để controller gọi `SessionRepository.appendEvent` trực tiếp cho mỗi token stream nếu ứng dụng đã có `SessionAdvisors` tự ghi message. Khi đã dùng một owner ghi theo vòng đời, một writer thứ hai có thể tạo bản trùng hoặc tool sequence sai.
+Never let controllers call `SessionRepository.appendEvent` directly per streamed token when `SessionAdvisors` is already managing persistence. Once one lifecycle owner handles writes, a second writer creates duplicates or broken tool sequences.
 
-## 9. SessionService: các method quan trọng cần biết
+## 9. SessionService: Key Methods to Know
 
-Các phương thức trong `org.springframework.ai.session.SessionService` (Spring AI 2.1):
+Methods in `org.springframework.ai.session.SessionService` (Spring AI 2.1):
 
 ```java
 Session create(CreateSessionRequest request);
@@ -248,19 +248,19 @@ int deleteExpiredSessions(Instant before);
 List<SessionEvent> searchEvents(String sessionId, EventQuery query);
 ```
 
-Đây là **danh sách chữ ký rút gọn cho mục đích học**, không phải mã thay thế file interface: các annotation nullability, default methods và imports được lược bỏ.
+This is an **abbreviated signature list for learning purposes**, not a drop-in interface replacement: nullability annotations, default methods, and imports are omitted.
 
-### Ba kiểu đọc phải phân biệt
+### Three Read Methods to Distinguish
 
-- `getEvents(id)`: các sự kiện trong **toàn log**, không chỉ message.
-- `getMessages(id)`: các message từ **toàn log**, bao gồm phần đã bị compaction che; không nên dùng nguyên danh sách cho prompt.
-- `getActiveMessages(id)`: các message trong **active view**, dùng khi xây ngữ cảnh model theo chính sách session.
+- `getEvents(id)`: events across the **entire log**, including non-message events.
+- `getMessages(id)`: messages across the **entire log**, including compaction-covered entries and synthetic summaries; avoid feeding this raw list directly into prompts.
+- `getActiveMessages(id)`: messages in the **active view**, used when constructing model context per session policy.
 
-Với `EventFilter`, có thể giới hạn kiểu event, message type, số lượng/window, synthetic và active/full view theo mục đích. Không nhầm "đã bị che khỏi prompt" với "đã bị xóa".
+With `EventFilter`, you can restrict event types, message types, counts/windows, synthetic flags, and active/full views as needed. Never confuse "hidden from prompt" with "deleted."
 
-## 10. SessionRepository không phải kho lưu list thay thế
+## 10. SessionRepository Is Not a Drop-In List-Replacement Store
 
-`SessionRepository` có hợp đồng:
+`SessionRepository`'s contract:
 
 ```text
 save(Session) / saveIfAbsent(Session)
@@ -276,61 +276,61 @@ delete(sessionId)
 deleteExpiredSessions(before)
 ```
 
-Ở repository Session, event log là **append-only** trong vòng đời session. `appendEvent` có semantics idempotent theo ID event trong session; `appendEvents` dùng `expectedVersion` để ghi **một batch có điều kiện**.
+In a Session repository, the event log is **append-only** over the session's lifetime. `appendEvent` supports idempotency by event ID within a session; `appendEvents` uses `expectedVersion` for **conditional batch appends**.
 
-Ngược lại, `ChatMemoryRepository.saveAll(conversationId, messages)` của legacy **thay toàn bộ list hiện có**. Dù cả hai đều “lưu lịch sử”, chúng khác lớn về consistency, replay và conflict handling.
+By contrast, legacy `ChatMemoryRepository.saveAll(conversationId, messages)` **replaces the entire existing list**. Although both "store history," they differ drastically in consistency, replay, and conflict handling.
 
-### Vì sao không tự làm một adapter `ChatMemoryRepository` cho Session?
+### Why Not Just Write a `ChatMemoryRepository` Adapter for Session?
 
-Adapter có thể dùng cho giai đoạn chuyển tiếp, nhưng cần xử lý rõ:
+An adapter can help temporarily during transition, provided you account for:
 
-- List legacy không có event ID/metadata/timestamp tương ứng.
-- `saveAll` theo kiểu replace không có phép tương đương tự nhiên trên append-only log.
-- Cắt window legacy không có nghĩa xóa event nguồn.
-- Cập nhật system message và tool-call parts phải giữ role/metadata.
-- Hai writer có thể gây duplicate nếu gọi `appendMessage` dựa trên mỗi lần `saveAll`.
+- Legacy lists lack corresponding event IDs, metadata, and timestamps.
+- Replace-style `saveAll` has no natural 1:1 mapping onto an append-only log.
+- Legacy window trimming does not imply deleting source events.
+- System message updates and tool-call parts must preserve roles and metadata.
+- Multiple writers can cause duplicates if `appendMessage` fires on every `saveAll`.
 
-Không tuyên bố chỉ cần interface adapter là đã tương thích semantics.
+Never claim an interface adapter alone achieves semantic compatibility.
 
-## 11. SessionRepository và optimistic concurrency
+## 11. SessionRepository and Optimistic Concurrency
 
-Repository hỗ trợ:
+The repository supports:
 
 ```java
 long observedVersion = sessionService.getEventVersion(sessionId);
 
-// Sau khi đọc snapshot/phân tích các event và xây batch mới:
+// After reading snapshot/analyzing events and building a new batch:
 boolean appended = sessionService.appendEvents(
         sessionId, pendingEvents, observedVersion);
 
 if (!appended) {
-    // Session đã có writer khác: đọc lại version/log,
-    // xây lại batch với bối cảnh mới, không retry mù.
+    // Another writer updated the session: reload version/log,
+    // rebuild the batch with fresh context; do not retry blindly.
 }
 ```
 
-`pendingEvents` là danh sách `SessionEvent` **do ứng dụng đã dựng hợp lệ**; đây là đoạn code minh họa transaction boundary, không phải ví dụ tạo event cụ thể.
+`pendingEvents` is a valid `SessionEvent` list constructed by the app; this illustrates the transaction boundary rather than concrete event construction.
 
-### Bảo đảm được cung cấp
+### Guarantees Provided
 
-- Nếu version hiện tại không còn bằng `observedVersion`, batch **không được append**.
-- Nếu đúng version, batch được append theo thứ tự trong một thao tác của repository.
-- Các bước phục vụ compaction tận dụng cơ chế này.
-- `appendEvent` hỗ trợ idempotency dựa trên event ID do caller kiểm soát khi retry.
+- If the current version no longer equals `observedVersion`, the batch is **not appended**.
+- If versions match, the batch is appended in order atomically by the repository.
+- Compaction steps leverage this mechanism.
+- `appendEvent` supports idempotency via caller-controlled event IDs on retries.
 
-### Những điều KHÔNG được tự suy
+### What You Must NOT Assume Automatically
 
-- Mỗi conversation chỉ có một request đang chạy.
-- Một ChatModel chỉ được gọi một lần dù timeout.
-- Tool side effect có exactly-once.
-- Một user turn được append như một transaction đơn ngay cả khi model chưa trả lời.
-- Nhiều service/bên ngoài cùng dùng một distributed transaction.
+- Only one request is active per conversation.
+- `ChatModel` is called at most once despite timeouts.
+- Tool side effects are exactly-once.
+- A user turn is appended as one single transaction even if the model fails to reply.
+- Multiple external services share a single distributed transaction.
 
-**Log version không thay orchestration theo conversation.** Tài liệu Session Advisors vẫn khuyến nghị **một ChatClient call tại một thời điểm trên cùng session**, đặc biệt với tool loop và các lượt đang đợi người dùng xác nhận.
+**Log versioning does not replace per-conversation orchestration.** Session Advisors docs still recommend **one active ChatClient call at a time per session**, especially with tool loops and human-confirmation pauses.
 
-## 12. Mẫu cấu hình legacy — dành để nhận diện trước khi đổi
+## 12. Legacy Configuration Pattern — For Identification Before Changing
 
-Ví dụ theo ChatMemory API:
+ChatMemory API example:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -357,24 +357,24 @@ final class LegacyMemorySetup {
 }
 ```
 
-Gọi với conversation ID:
+Calling with a conversation ID:
 
 ```java
 String answer = legacyClient.prompt()
-        .user("Tôi chọn PostgreSQL, hãy ghi nhớ.")
+        .user("I chose PostgreSQL, please remember that.")
         .advisors(a -> a.param(
                 ChatMemory.CONVERSATION_ID, authorizedConversationId))
         .call()
         .content();
 ```
 
-`legacyClient` và `authorizedConversationId` là biến đã được ứng dụng cung cấp, trong đó ID phải được phân quyền. `InMemoryChatMemoryRepository` phù hợp demo/test, **không dùng làm bằng chứng dữ liệu tồn tại qua restart**.
+`legacyClient` and `authorizedConversationId` are application-supplied, with ID ownership verified. `InMemoryChatMemoryRepository` fits demos/tests, **never proof of survival across restarts**.
 
-Đây là code **để so sánh**, không phải hướng khuyến nghị cho dự án mới dùng Spring AI 2.1 khi có thể chọn Session Memory.
+This code is **for comparison**, not the recommendation for new Spring AI 2.1 projects where Session Memory is suitable.
 
-## 13. Cấu hình Session Memory — core + advisors trong RAM
+## 13. Session Memory Setup — Core + Advisors in RAM
 
-Đoạn sau theo ví dụ Spring AI **2.1.0**:
+Spring AI **2.1.0** example:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -400,30 +400,30 @@ final class SessionMemorySetup {
 }
 ```
 
-Gọi:
+Calling:
 
 ```java
 String answer = sessionClient.prompt()
-        .user("Tôi chọn PostgreSQL, hãy ghi nhớ.")
+        .user("I chose PostgreSQL, please remember that.")
         .advisors(SessionAdvisors.session(authorizedSessionId))
         .call()
         .content();
 ```
 
-`SessionAdvisors.session(id)` truyền session ID vào context đúng cách. Một session chưa tồn tại được tạo **khi sử dụng lần đầu** theo integration. Không cần tự `sessionService.findOrCreate` trước mọi lời gọi `ChatClient` khi đã dùng hai Advisors tiêu chuẩn; tự tạo trước chỉ khi nghiệp vụ cần metadata/TTL rõ ngay từ đầu.
+`SessionAdvisors.session(id)` passes the session ID properly into context. A nonexistent session is created **on first use** by the integration. You do not need to call `sessionService.findOrCreate` manually before every `ChatClient` call when using the standard Advisors; pre-create explicitly only when business logic requires upfront metadata or TTL.
 
-### Điều không tự có trong ví dụ
+### What Is NOT Automatically Included in This Example
 
-- Dữ liệu bền vững sau restart.
-- Authorization cho session ID.
-- Cửa sổ ngữ cảnh bị cắt đúng policy của sản phẩm.
-- Migration các message legacy.
-- Cleanup dữ liệu khi hết TTL.
+- Persistence across restarts.
+- Authorization checks for the session ID.
+- Context window trimming tuned to product policy.
+- Migration of legacy messages.
+- Cleanup of expired data when TTL elapses.
 - Vector Store semantic memory.
 
-## 14. Có thể giữ context key cũ nhưng phải đổi tầng lưu
+## 14. You Can Keep the Old Context Key, Yet Must Change Storage
 
-Spring AI 2.1 giữ tương thích **giá trị key**:
+Spring AI 2.1 preserves **key value compatibility**:
 
 ```java
 ChatMemory.CONVERSATION_ID
@@ -431,9 +431,9 @@ MemoryAdvisor.CONVERSATION_ID
 SessionMemoryAdvisor.SESSION_ID_CONTEXT_KEY
 ```
 
-Các constant trên dùng cùng tên context key `"chat_memory_conversation_id"` trong tài liệu Session Advisors.
+All three constants resolve to the same context key `"chat_memory_conversation_id"` in Session Advisors documentation.
 
-Vì thế một request legacy dùng:
+Thus a legacy request using:
 
 ```java
 .advisors(a -> a.param(
@@ -441,38 +441,38 @@ Vì thế một request legacy dùng:
         authorizedConversationId))
 ```
 
-có thể được Session Advisors nhận qua cùng key nếu các thành phần đều ở phiên bản tương thích. Tuy nhiên, khi viết code mới, dùng `SessionAdvisors.session(id)` hoặc `MemoryAdvisor.CONVERSATION_ID` để tránh phụ thuộc API deprecated.
+is recognized by Session Advisors via that shared key when components are on compatible versions. Still, for new code, use `SessionAdvisors.session(id)` or `MemoryAdvisor.CONVERSATION_ID` to avoid depending on deprecated APIs.
 
-**Đừng nhầm tương thích key với tương thích dữ liệu:** đổi Advisor không khiến `JdbcSessionRepository` đọc các bảng `JdbcChatMemoryRepository` cũ. Tài liệu chính thức nói rõ hai hệ này **không dùng chung bảng**.
+**Do not confuse key compatibility with data compatibility:** swapping Advisors does not make `JdbcSessionRepository` read old `JdbcChatMemoryRepository` tables. Official docs explicitly confirm the two systems **do not share tables**.
 
-## 15. Không có session ID mặc định để chia sẻ cho mọi người
+## 15. No Shared Default Session ID Across Users
 
-Tài liệu Session Advisors yêu cầu session ID ở mỗi request. Thiếu ID, `SessionMemoryAdvisor` ném `IllegalStateException`; đây là một thay đổi an toàn vì default ID chung có thể trộn hội thoại của nhiều user.
+Session Advisors documentation requires a session ID on every request. When missing, `SessionMemoryAdvisor` throws `IllegalStateException`; this is a safety improvement because a shared default ID can mix conversations across users.
 
 ```java
 String answer = chatClient.prompt()
-        .user("Tôi đã lựa chọn gì?")
+        .user("What did I choose?")
         .advisors(SessionAdvisors.session(sessionId))
         .call()
         .content();
 ```
 
-`sessionId` phải do lớp server xác thực hoặc cấp từ nguồn an toàn.
+`sessionId` must be validated or issued by the server from a trusted source.
 
-### Không dùng một ID chung
+### Never Use One Shared ID
 
 ```java
-// PHẢN MẪU khi dùng chung giữa nhiều người:
+// ANTI-PATTERN when shared across multiple users:
 .advisors(SessionAdvisors.session("default"))
 ```
 
-Nếu nhiều người dùng lưu vào cùng ID, toàn bộ message và tool events có thể bị trộn. Dù ID có UUID đủ dài, **kiến thức về ID không cấp quyền đọc**.
+If multiple users write to the same ID, all messages and tool events mix together. Even with long UUIDs, **possessing an ID never grants read permission**.
 
-### Tenant ID và metadata
+### Tenant ID and Metadata
 
-Nếu cần gắn owner, `Session` metadata có thể chứa `SessionAttributes.PRINCIPAL_NAME`. Việc ứng dụng lưu metadata chính xác giúp tìm session theo principal, nhưng **mọi thao tác đọc/ghi/xóa vẫn phải kiểm tra ownership ở service/API**.
+When attaching ownership, `Session` metadata can store `SessionAttributes.PRINCIPAL_NAME`. Storing metadata accurately helps list sessions by principal, yet **every read/write/delete operation must still check ownership at the service/API layer**.
 
-## 16. Đối chiếu cửa sổ: maxMessages không phải EventFilter.lastN
+## 16. Window Comparison: maxMessages Is Not EventFilter.lastN
 
 Legacy:
 
@@ -491,50 +491,50 @@ SessionMemoryAdvisor.builder(sessionService)
         .build();
 ```
 
-Hai cấu hình **không tương đương tuyệt đối**:
+These two setups are **not strictly equivalent**:
 
-| Tiêu chí | Legacy maxMessages(20) | Session EventFilter.lastN(20) |
+| Criterion | Legacy `maxMessages(20)` | Session `EventFilter.lastN(20)` |
 | --- | --- | --- |
-| Đối tượng giới hạn | Những `Message` còn ở memory | Những `SessionEvent` phù hợp filter |
-| Thời điểm | Khi thêm và cắt memory list | Khi **đọc** view cho prompt |
-| Log cũ | Có thể không còn trong repository | Vẫn còn trong event log |
-| Tool events | Phụ thuộc Advisor placement và backend | Có thể gồm các vòng tool, đủ ID/metadata |
-| Ranh giới lượt | Theo chính sách implementation/version | Window được mở rộng về đầu lượt |
-| Bảo đảm token | Không; đếm message | Không; đếm event |
-| Bảo đảm giới hạn record | Có thể cắt list | Không xóa record chỉ vì read filter |
+| Unit constrained | `Message` entries kept in memory | `SessionEvent` entries matching filter |
+| When applied | On add, trimming the memory list | On **read**, constructing the prompt view |
+| Older records | May no longer exist in repository | Remain preserved in the event log |
+| Tool events | Depends on Advisor placement and backend | Can include full tool rounds with IDs/metadata |
+| Turn boundaries | Follows implementation/version policy | Window expands backward to turn start |
+| Token guarantee | None; counts messages | None; counts events |
+| Record cap guarantee | Can truncate stored list | Never deletes records merely via read filter |
 
-Ví dụ: `EventFilter.lastN(20)` có thể trả hơn 20 events nếu cần mở rộng đến đầu của lượt chứa tool call. Không nên viết test khẳng định size luôn nhỏ hơn hoặc bằng 20 mà bỏ qua hợp đồng ranh giới lượt.
+For example, `EventFilter.lastN(20)` can return more than 20 events when expanding back to the start of a tool-heavy turn. Never write tests asserting `size <= 20` while ignoring turn-boundary contracts.
 
-## 17. Compaction: giữ log, thu nhỏ active view
+## 17. Compaction: Keeps the Log, Shrinks the Active View
 
-Một khác biệt lớn của Session Memory là **compaction có lưu dấu vết**:
+A major distinction in Session Memory is **auditable compaction**:
 
 ```text
-Trước:
+Before:
   log:  U1 A1 U2 A2 U3 A3 U4 A4
   view: U1 A1 U2 A2 U3 A3 U4 A4
 
-Sau compaction giữ hai lượt:
+After compaction keeping two turns:
   log:  U1 A1 U2 A2 U3 A3 U4 A4 COMPACTION(boundary)
   view: U3 A3 U4 A4
 ```
 
-`COMPACTION` event chứa boundary chỉ ra những event còn thuộc view. Với summarization, có thể append thêm những synthetic summary events để đại diện phần bị che.
+The `COMPACTION` event holds a boundary marking which events belong to the active view. With summarization, synthetic summary events may also be appended to represent covered turns.
 
-**Khác với `MessageWindowChatMemory`, compaction không xóa event nguồn.** Để thực sự xóa session, dùng `SessionService.delete` và cả deletion workflow ngoài session nếu có Vector Store/cache/backup.
+**Unlike `MessageWindowChatMemory`, compaction does not delete source events.** To delete a session permanently, call `SessionService.delete` and execute external deletion workflows for Vector Stores, caches, or backups.
 
-### Khi nào dùng read filter thay compaction?
+### When to Use a Read Filter Instead of Compaction?
 
-- `EventFilter.lastN`: mỗi request dùng một read window, không thay persistent active view.
-- `SessionService.compact`: ghi một boundary bền vững để **mọi lần đọc active view tiếp theo** dùng cùng phạm vi đã compact.
-- `EventFilter` cho request: có thể thu hẹp thêm view cho lời gọi cụ thể.
-- Summary compaction: tốn model call/chi phí nhưng giúp giữ các dữ kiện được tóm tắt trong prompt.
+- `EventFilter.lastN`: applies a per-request read window without altering the persistent active view.
+- `SessionService.compact`: writes a durable boundary so **all subsequent active-view reads** use the compacted scope.
+- Request-level `EventFilter`: can narrow the view further for one specific call.
+- Summary compaction: costs an extra model call/tokens while keeping summarized facts in the prompt.
 
-Không bật summarizer với API key/chi phí production nếu yêu cầu chỉ là test add/get. Các chiến lược lưu context cần được đánh giá về độ chính xác và rủi ro lộ dữ liệu.
+Do not enable a summarizer using production API keys/billing when tests only check add/get. Evaluate context strategies for both accuracy and data-exposure risk.
 
-## 18. Cấu hình SessionAdvisors với compaction theo lượt
+## 18. Configuring SessionAdvisors with Turn-Based Compaction
 
-Ví dụ trích từ mô hình API Spring AI 2.1:
+Example modeled on Spring AI 2.1 APIs:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -556,59 +556,59 @@ ChatClient client = ChatClient.builder(chatModel)
         .build();
 ```
 
-`chatModel` và `sessionService` là dependency đã cấu hình. Code này thiết lập trigger khi active view vượt **ngưỡng lượt** và giữ gần nhất 10 lượt (trong ranh giới chính sách).
+`chatModel` and `sessionService` are preconfigured dependencies. This configures a trigger when the active view exceeds the **turn threshold** and retains the most recent 10 turns (within policy bounds).
 
-### Tại sao cần thiết lập trigger và strategy cùng nhau?
+### Why Configure Trigger and Strategy Together?
 
-`SessionTurnAdvisor` đòi cả trigger và strategy nếu sử dụng compaction. Chỉ đặt một trong hai có thể khiến builder `build()` từ chối. Trong kiến trúc tiêu chuẩn, `SessionAdvisors` tạo cặp Advisors; không phải tự thêm `MessageWindowChatMemory` bên ngoài để còn cắt một lần nữa.
+`SessionTurnAdvisor` requires both a trigger and a strategy when compaction is enabled. Setting only one can fail `build()`. In the standard setup, `SessionAdvisors` wires the Advisor pair; do not wrap an extra `MessageWindowChatMemory` outside it to trim a second time.
 
-### Async compaction
+### Async Compaction
 
-`asyncCompaction(true)` có thể chạy compaction sau khi response đã trả, giảm latency người dùng nhưng tạo cửa sổ thời gian trước khi active view được cập nhật. Tài liệu mô tả một phiên chạy compaction/session trong một Advisor và dùng optimistic version; **đó không phải khóa toàn cục cho mọi ChatClient call cùng session**.
+`asyncCompaction(true)` can run compaction after returning the response, cutting user latency while introducing a short window before the active view updates. Docs describe per-Advisor single-session compaction using optimistic versioning; **this is not a global distributed lock across all ChatClient calls on the session**.
 
-## 19. SessionTurnAdvisor và SessionMemoryAdvisor khác nhau ở cấp nào?
+## 19. How Do SessionTurnAdvisor and SessionMemoryAdvisor Differ?
 
-Đây là điểm so sánh quan trọng nhất.
+This is the most critical comparison.
 
-`SessionTurnAdvisor` đứng **ngoài ToolCallingAdvisor** và nhìn toàn bộ một `ChatClient` call. Nó:
+`SessionTurnAdvisor` sits **outside `ToolCallingAdvisor`** and observes an entire `ChatClient` call. It:
 
-- Tìm hoặc tạo session trước khi xử lý lượt.
-- Bao quanh vòng tool calling.
-- Hoàn thiện các trường hợp tool loop kết thúc không đi qua một model round sau đó, ví dụ `returnDirect`.
-- Xử lý các tool calls từ lượt trước còn chưa có results theo policy.
-- Kích hoạt compaction sau khi lượt kết thúc.
+- Finds or creates the session before the turn runs.
+- Wraps the entire tool-calling loop.
+- Finalizes tool loops that terminate without a subsequent model round, such as `returnDirect`.
+- Handles dangling tool calls from earlier turns lacking recorded results per policy.
+- Triggers compaction after the turn completes.
 
-`SessionMemoryAdvisor` đứng **bên trong ToolCallingAdvisor**, chạy mỗi **model round**. Nó:
+`SessionMemoryAdvisor` sits **inside `ToolCallingAdvisor`**, running on every **model round**. It:
 
-- Nạp active view và ghép prompt phù hợp với turn đang chạy.
-- Ghi user message hoặc tool result của request vào event log.
-- Ghi assistant reply của model, kể cả tool-call-bearing message theo chính sách.
-- Dùng `MessageFilter` khi ghi, `EventFilter` khi đọc.
-- Bảo vệ tính hợp lệ của tool call/result trong prompt.
+- Loads the active view and assembles prompts aligned with the ongoing turn.
+- Appends the request's user message or tool results into the event log.
+- Appends the model's assistant reply, including tool-call-bearing messages per policy.
+- Applies `MessageFilter` on write and `EventFilter` on read.
+- Guards validity of tool call/result pairs in prompts.
 
-| Câu hỏi | SessionTurnAdvisor | SessionMemoryAdvisor |
+| Question | SessionTurnAdvisor | SessionMemoryAdvisor |
 | --- | --- | --- |
-| Chạy khi nào? | Mỗi `ChatClient` call | Mỗi lần model được gọi trong loop |
-| Đọc history đưa model? | Không phải nhiệm vụ chính | Có |
-| Ghi UserMessage/assistant thường? | Không trực tiếp như memory Advisor | Có |
-| Quản lý compaction? | Có | Không |
-| Xử lý `returnDirect` không có model round cuối? | Có | Một mình có thể thiếu |
-| Chỉ dùng riêng có đủ lịch sử? | Không | Có history nhưng thiếu compaction/edge cases |
-| Cách sử dụng khuyến nghị | Đi cùng memory Advisor | Đi cùng turn Advisor qua SessionAdvisors |
+| When does it run? | Once per `ChatClient` call | On every model invocation in the loop |
+| Loads history for model? | Not its primary role | Yes |
+| Saves normal UserMessage/assistant? | Not directly like the memory Advisor | Yes |
+| Manages compaction? | Yes | No |
+| Handles `returnDirect` without final model round? | Yes | Alone, can miss it |
+| Sufficient history if used alone? | No | Has history, lacks compaction and edge cases |
+| Recommended usage | Paired with memory Advisor | Paired with turn Advisor via `SessionAdvisors` |
 
-**Không coi SessionTurnAdvisor là “ChatMemoryAdvisor thứ hai” rồi chỉ chọn một trong hai.** Đây là hai tầng trách nhiệm khác nhau.
+**Never treat `SessionTurnAdvisor` as a "second ChatMemoryAdvisor" and pick only one.** They occupy two distinct layers of responsibility.
 
-## 20. Vì sao thứ tự Advisor khác mô hình legacy?
+## 20. Why Does Advisor Order Differ from the Legacy Model?
 
-Spring AI 2.1 mô tả order mặc định:
+Spring AI 2.1 defines default orders:
 
-| Advisor | Order | Vị trí |
+| Advisor | Order | Position |
 | --- | --- | --- |
-| `SessionTurnAdvisor` | `Ordered.HIGHEST_PRECEDENCE + 200` | Ngoài tool loop |
-| `ToolCallingAdvisor` | `Ordered.HIGHEST_PRECEDENCE + 300` | Bản thân loop |
-| `SessionMemoryAdvisor` | `Ordered.HIGHEST_PRECEDENCE + 1000` | Bên trong, theo model round |
+| `SessionTurnAdvisor` | `Ordered.HIGHEST_PRECEDENCE + 200` | Outside the tool loop |
+| `ToolCallingAdvisor` | `Ordered.HIGHEST_PRECEDENCE + 300` | The loop itself |
+| `SessionMemoryAdvisor` | `Ordered.HIGHEST_PRECEDENCE + 1000` | Inside, per model round |
 
-Giá trị **nhỏ hơn** chạy trước ở chiều request, và phần xử lý response quay ngược ra ngoài.
+**Lower** values execute earlier on the request path, unwinding in reverse order on the response path.
 
 ```mermaid
 sequenceDiagram
@@ -619,9 +619,9 @@ sequenceDiagram
     participant S as SessionService
     participant A as ChatModel
     participant Tool as Tool Handler
-    C->>T: Lượt user
+    C->>T: User turn
     T->>S: findOrCreate(session)
-    T->>L: Bắt đầu tool loop
+    T->>L: Start tool loop
     L->>M: Model round 1
     M->>S: Read view, append user
     M->>A: Prompt + history
@@ -632,7 +632,7 @@ sequenceDiagram
     Tool-->>L: Tool result
     L->>M: Model round 2
     M->>S: Append tool result, read view
-    M->>A: Prompt với tool result
+    M->>A: Prompt with tool result
     A-->>M: Assistant final
     M->>S: Append final answer
     M-->>L: Response
@@ -641,54 +641,54 @@ sequenceDiagram
     T-->>C: Final response
 ```
 
-Sơ đồ mô tả đường thành công, không mô phỏng mọi trường hợp fail, pause hoặc returnDirect. **Đừng gán cùng order cho hai custom Advisors rồi dựa vào thứ tự liệt kê**; nếu dùng Advisor tự viết, phải kiểm tra order thực theo phiên bản.
+This diagram illustrates the happy path, not every failure, pause, or `returnDirect` case. **Never assign the same order to two custom Advisors and rely on registration order**; always verify effective ordering for custom Advisors in your target version.
 
-## 21. Tool calling: session giữ phần trung gian nhiều hơn
+## 21. Tool Calling: Session Retains Far More Intermediate Context
 
-Legacy `MessageChatMemoryAdvisor` ở order mặc định thường **nằm ngoài tool loop**. Nó có thể lưu user và assistant cuối, không thấy các message trung gian:
+Legacy `MessageChatMemoryAdvisor` at its default order typically sits **outside the tool loop**. It saves the user question and final assistant answer without seeing intermediate messages:
 
 ```text
 Legacy memory:
-  User("Tìm lịch")
-  Assistant("Đã tìm lịch ngày mai")
+  User("Find schedule")
+  Assistant("Found tomorrow's schedule")
 ```
 
-Session Memory chạy `SessionMemoryAdvisor` trong loop, nên log có thể lưu:
+Session Memory runs `SessionMemoryAdvisor` inside the loop, so the log records:
 
 ```text
 Session events:
-  User("Tìm lịch")
+  User("Find schedule")
   Assistant(toolCall: calendar.search)
   ToolResponse(calendar.search: ...)
-  Assistant("Đã tìm lịch ngày mai")
+  Assistant("Found tomorrow's schedule")
 ```
 
-Điều này giúp audit/replay và hiểu tool rounds, nhưng đồng thời:
+This aids auditing, replay, and understanding tool rounds, while also introducing trade-offs:
 
-- Tốn thêm dung lượng/serialization.
-- Lưu tool results có thể chứa dữ liệu riêng tư.
-- Nếu tool result không có counterpart, prompt có thể bị provider từ chối.
-- Summary/context window phải giữ nguyên lượt và quan hệ tool call/result.
-- Khi tool tạo side effect, replay event không được hiểu là cần chạy tool lần nữa.
+- Higher storage and serialization overhead.
+- Tool results persisted in logs may contain private data.
+- Missing counterpart messages can cause providers to reject prompts.
+- Summaries/context windows must preserve turn integrity and tool call/result links.
+- When tools cause side effects, replaying events must never be mistaken for re-executing tools.
 
-**Điểm kiểm thử:** Không so sánh số message giữa legacy và session như thể cùng một storage contract. So sánh kết quả nghiệp vụ và tính hợp lệ của prompt/tool sequence.
+**Testing note:** do not compare raw message counts between legacy and session as if they shared the same storage contract. Compare business outcomes and validity of prompt/tool sequences.
 
-## 22. Cách hệ Session Memory bảo vệ tính hợp lệ của tool-call history
+## 22. How Session Memory Protects Tool-Call History Integrity
 
-Tài liệu Session Memory 2.1 mô tả:
+Spring AI 2.1 Session Memory documentation details four safeguards:
 
-1. Window đọc mở rộng về **đầu lượt** để không cắt ngang một tool sequence.
-2. Guard ở read path loại bỏ các tool-call messages còn thiếu tool results trực tiếp tương ứng hoặc tool results mồ côi.
-3. Write path luôn giữ các tool call và tool result cần thiết ngay cả khi `MessageFilter` tùy biến không chấp nhận một số loại message thường.
-4. `SessionTurnAdvisor` có thể bổ sung result mô tả khi tool call từ lượt cũ bị bỏ dở, để model lần sau không nhận một tool call không được trả lời.
+1. Read windows expand to the **start of the turn** so a tool sequence is never sliced in half.
+2. Read-path guards strip out tool-call messages missing direct tool results as well as orphaned tool results.
+3. Write paths always retain required tool calls and tool results even when a custom `MessageFilter` rejects certain normal messages.
+4. `SessionTurnAdvisor` can insert descriptive placeholder results when an older turn's tool call was interrupted, preventing the next model call from seeing an unanswered tool call.
 
-Các điều này làm Session Memory có khả năng theo dõi vòng tool tốt hơn mặc định legacy. **Nhưng không thay thế nghiệp vụ idempotency:** tool có thể đã thực hiện side effect dù log chưa có result vì lỗi/network timeout.
+These safeguards give Session Memory stronger tool-loop tracking than legacy defaults. **They do not replace business idempotency:** a tool may have executed a real side effect even if a crash/network timeout prevented saving its result.
 
-Nếu cùng session có nhiều request cùng lúc, một request mới có thể hiểu một tool call đang chạy là “bỏ dở” và thêm kết quả giả trong khi tool thật trả về sau. Vì vậy **serialize mỗi session** khi nghiệp vụ cần tính hợp lệ của một hội thoại đang thực thi.
+If concurrent requests hit the same session simultaneously, a second request may misinterpret an in-flight tool call as "abandoned" and inject a placeholder result before the real tool finishes. Therefore **serialize requests per session** whenever ongoing conversations require strict tool-call validity.
 
-## 23. MessageFilter và EventFilter: cùng chữ “filter” nhưng khác chiều
+## 23. MessageFilter and EventFilter: Same Word "Filter," Opposite Directions
 
-`EventFilter` dùng khi **đọc** event đã lưu:
+`EventFilter` runs when **reading** stored events:
 
 ```java
 SessionMemoryAdvisor.builder(sessionService)
@@ -696,7 +696,7 @@ SessionMemoryAdvisor.builder(sessionService)
         .build();
 ```
 
-`MessageFilter` dùng khi **ghi** message vào log:
+`MessageFilter` runs when **writing** messages to the log:
 
 ```java
 SessionMemoryAdvisor.builder(sessionService)
@@ -704,15 +704,15 @@ SessionMemoryAdvisor.builder(sessionService)
         .build();
 ```
 
-| Điểm | EventFilter | MessageFilter |
+| Aspect | EventFilter | MessageFilter |
 | --- | --- | --- |
-| Thời điểm | Đọc history cho prompt/API | Trước khi persist một message |
-| Đối tượng | `SessionEvent` đã tồn tại | `Message` đang được ghi |
-| Loại trừ | Dữ liệu còn trong log nhưng không thấy ở view truy vấn | Message bị loại không được lưu vào log |
-| Dùng để | lastN, types, active view, synthetic | skip empty, data policy theo message |
-| Cẩn trọng | Lọc tool result có thể làm orphan tool call trong view | Filter nhầm có thể mất một phần lịch sử |
+| Timing | Reading history for prompts/APIs | Before persisting a message |
+| Target | Existing `SessionEvent` records | Outgoing/incoming `Message` being written |
+| Exclusion effect | Data remains in log, omitted from queried view | Filtered message is never written to the log |
+| Used for | `lastN`, types, active view, synthetic flags | `skipEmpty`, message-level write policies |
+| Caution | Filtering tool results can orphan tool calls in views | Over-filtering can silently drop history |
 
-### Ví dụ lọc ghi có chính sách
+### Policy-Aware Write Filtering Example
 
 ```java
 SessionMemoryAdvisor memory = SessionMemoryAdvisor
@@ -722,27 +722,27 @@ SessionMemoryAdvisor memory = SessionMemoryAdvisor
         .build();
 ```
 
-Đây là default behavior hữu ích: một assistant message rỗng hoàn toàn (không text, tool call, media) thường không nên phát lại vào prompt, vì một số provider không chấp nhận. Nếu thay MessageFilter tùy biến, nên **compose** với `skipEmptyMessages()` nếu vẫn muốn giữ protection đó.
+This default behavior is useful: a completely blank assistant message (no text, tool calls, or media) should generally not be replayed into prompts because some providers reject it. If replacing `MessageFilter` with custom logic, **compose** with `skipEmptyMessages()` to keep that protection.
 
-**Đừng nhầm `MessageFilter` với kiểm duyệt dữ liệu nhạy cảm của tổ chức:** không được cho rằng một filter text đơn giản đã đáp ứng mọi yêu cầu retention và privacy.
+**Never mistake `MessageFilter` for organizational sensitive-data governance:** a simple text filter does not satisfy full retention and privacy requirements.
 
-## 24. Context keys mới ngoài session ID
+## 24. New Context Keys Beyond Session ID
 
-Spring AI 2.1 mô tả những context keys:
+Spring AI 2.1 documents these context keys:
 
-| Hằng số | Ý nghĩa |
+| Constant | Meaning |
 | --- | --- |
-| `SessionMemoryAdvisor.SESSION_ID_CONTEXT_KEY` | Session ID đang dùng; cùng giá trị key conversation |
-| `SESSION_METADATA_CONTEXT_KEY` | Metadata khi tạo session lần đầu |
-| `EVENT_FILTER_CONTEXT_KEY` | EventFilter riêng cho request |
-| `REQUEST_EVENT_ID_CONTEXT_KEY` | ID event đã lưu user/tool request khi có |
-| `RESPONSE_EVENT_IDS_CONTEXT_KEY` | Các ID event assistant trong response context |
+| `SessionMemoryAdvisor.SESSION_ID_CONTEXT_KEY` | Active session ID; shares value with conversation ID key |
+| `SESSION_METADATA_CONTEXT_KEY` | Metadata applied when creating a session on first call |
+| `EVENT_FILTER_CONTEXT_KEY` | Per-request `EventFilter` override |
+| `REQUEST_EVENT_ID_CONTEXT_KEY` | Event ID of the saved user/tool request when available |
+| `RESPONSE_EVENT_IDS_CONTEXT_KEY` | Assistant event IDs populated in response context |
 
-Ví dụ một lời gọi có read filter riêng:
+Example call with a per-request read filter:
 
 ```java
 String answer = chatClient.prompt()
-        .user("Tóm tắt bối cảnh ngắn.")
+        .user("Summarize context briefly.")
         .advisors(a -> a
                 .param(
                         SessionMemoryAdvisor.SESSION_ID_CONTEXT_KEY,
@@ -754,11 +754,11 @@ String answer = chatClient.prompt()
         .content();
 ```
 
-**Lưu ý:** các context key không tự xác thực quyền. Khi session đã tồn tại, metadata gửi mới từ request sẽ không tùy tiện thay ownership ban đầu. Và ở đường streaming, các chunk trung gian không tự mang `RESPONSE_EVENT_IDS_CONTEXT_KEY`; phải quan sát aggregate/final response hoặc repository theo contract thật.
+**Note:** context keys do not enforce permissions on their own. Once a session already exists, new metadata passed on a request will not arbitrarily overwrite original ownership. Also, during streaming, intermediate chunks do not carry `RESPONSE_EVENT_IDS_CONTEXT_KEY`; inspect the aggregated/final response or repository per contract.
 
-## 25. Tạo session có chủ đích trước khi dùng: metadata và TTL
+## 25. Intentionally Pre-Creating Sessions: Metadata and TTL
 
-Trong một service cần kiểm soát thông tin session ngay lúc tạo:
+In a service that needs strict control over session metadata upon creation:
 
 ```java
 import java.time.Duration;
@@ -780,19 +780,19 @@ Session session = sessionService.findOrCreate(
                 .build());
 ```
 
-Các biến `authenticatedPrincipalName`, `authenticatedTenantId` và `authorizedSessionId` phải lấy từ lớp server đã xác thực. Không chấp nhận metadata owner do user gửi để tự gán quyền đọc session của người khác.
+`authenticatedPrincipalName`, `authenticatedTenantId`, and `authorizedSessionId` must come from authenticated server layers. Never trust user-supplied owner metadata to grant read access to another user's session.
 
-### Những điều cần biết
+### Things to Know
 
-- `create` và `findOrCreate` khác nhau: một bên yêu cầu session mới, một bên chấp nhận đã tồn tại.
-- Metadata của một session đã có không tự bị thay bởi `findOrCreate` theo cùng request.
-- Default TTL của `DefaultSessionService` theo tài liệu 2.1 là 60 ngày nếu không cấu hình khác; tránh mặc định đó phù hợp mọi tổ chức.
-- `expiresAt` không tự dọn dữ liệu ngay trên mọi backend; `deleteExpiredSessions(Instant)` cần lịch chạy vận hành.
-- Không đặt secret/token vào metadata vì có thể xuất hiện trong DB/log/index.
+- `create` and `findOrCreate` differ: one requires a brand-new session, the other accepts an existing one.
+- Existing session metadata is not automatically overwritten by `findOrCreate` on subsequent calls.
+- `DefaultSessionService`'s default TTL in 2.1 docs is 60 days if unset; never assume that default fits every organization.
+- `expiresAt` does not delete data immediately on every backend; `deleteExpiredSessions(Instant)` needs scheduled operational execution.
+- Never place secrets/tokens inside metadata because metadata may appear in DBs, logs, or indexes.
 
-## 26. Lệnh appendMessage cần session tồn tại
+## 26. appendMessage Requires the Session to Exist
 
-Nếu bạn dùng `SessionService` trực tiếp:
+When calling `SessionService` directly:
 
 ```java
 sessionService.findOrCreate(
@@ -802,33 +802,33 @@ sessionService.findOrCreate(
 
 sessionService.appendMessage(
         sessionId,
-        new UserMessage("Tôi chọn PostgreSQL."));
+        new UserMessage("I chose PostgreSQL."));
 
 List<Message> active =
         sessionService.getActiveMessages(sessionId);
 ```
 
-Cách này khác `chatMemory.add(id, message)` trong legacy: `SessionService.appendMessage` ghi **event mới** cho session hiện có, không tự tính “số message còn lại trong window” và thay repository list.
+This differs from legacy `chatMemory.add(id, message)`: `SessionService.appendMessage` writes a **new event** to an existing session without computing a "window trim" or replacing a repository list.
 
-### Chỉ một owner cho cùng một message
+### Single Owner per Message
 
-Nếu `ChatClient` đã gắn `SessionAdvisors`, đừng tự `appendMessage(sessionId, user)` trước khi gọi `chatClient.prompt().user(user)` rồi cho Advisor ghi lại cùng user. Đó là **double-write**.
+When `ChatClient` already uses `SessionAdvisors`, never call `appendMessage(sessionId, user)` manually before calling `chatClient.prompt().user(user)` and letting the Advisor write the same user message again. That causes **double writes**.
 
-Trường hợp thật sự cần ghi event ngoài ChatClient (ví dụ workflow do ứng dụng điều phối), phải xác định rõ ranh giới: event nào đã được ghi, event nào do Advisor còn trách nhiệm và cách chống trùng bằng ID/idempotency.
+When external event writes are genuinely required outside `ChatClient` (e.g. app-orchestrated workflows), define clear boundaries showing which events are written externally vs. by Advisors, backed by ID-based deduplication.
 
-## 27. Đọc full history và active history với một ví dụ
+## 27. Reading Full History vs. Active History: Concrete Example
 
-Giả sử session đã có:
+Suppose a session contains:
 
 ```text
 Log:
-  U1 A1 U2 A2 U3 A3 [COMPACTION giữ lượt 3]
+  U1 A1 U2 A2 U3 A3 [COMPACTION keeping turn 3]
 
 Active view:
   U3 A3
 ```
 
-Khi đó:
+Then:
 
 ```java
 List<Message> view = sessionService.getActiveMessages(sessionId);
@@ -836,24 +836,24 @@ List<Message> allMessages = sessionService.getMessages(sessionId);
 List<SessionEvent> fullEvents = sessionService.getEvents(sessionId);
 ```
 
-- `view` dùng khi xây prompt theo active view.
-- `allMessages` phản ánh message trong log, gồm phần đã covered và synthetic summary nếu có.
-- `fullEvents` gồm các event không phải message như compaction boundary.
+- `view` builds prompts from the active view.
+- `allMessages` reflects all messages in the log, including covered ones and any synthetic summary.
+- `fullEvents` includes non-message events such as compaction boundaries.
 
-**Không dùng `allMessages` làm prompt mặc định**: khi có compaction, bạn có thể vô tình đưa dữ liệu cũ và summary cùng lúc, phá token budget và semantics view.
+**Never feed `allMessages` directly into prompts by default:** after compaction, doing so sends both old turns and summaries together, blowing token budgets and breaking view semantics.
 
-### EventFilter.lastN là phép đọc, không làm log ngắn đi
+### EventFilter.lastN Is a Read Operation, Not Log Truncation
 
 ```java
 List<SessionEvent> latest =
         sessionService.getEvents(sessionId, EventFilter.lastN(10));
 ```
 
-Một lần đọc có window không xóa mười nghìn event còn lại; xóa dữ liệu cần gọi API deletion với chính sách/authorization riêng.
+A windowed read does not delete the other ten thousand events; deleting data requires invoking the deletion API with dedicated policies and authorization.
 
-## 28. Session recall là tìm kiếm keyword, không đồng nghĩa Vector Store
+## 28. Session Recall Is Keyword Search, Not Vector Store Search
 
-Spring AI 2.1 có `SessionService.searchEvents(id, EventQuery)`:
+Spring AI 2.1 provides `SessionService.searchEvents(id, EventQuery)`:
 
 ```java
 List<SessionEvent> found =
@@ -862,66 +862,66 @@ List<SessionEvent> found =
                 EventQuery.keyword("PostgreSQL"));
 ```
 
-Đây là **keyword search trên log** trong phạm vi session, không tự động embedding/query ANN. Nó có thể tìm message cũ đã bị compaction che khỏi active view.
+This is a **keyword search over the log** within a single session, not automatic embedding or ANN vector search. It can surface older messages covered by compaction.
 
-Khác với:
+Contrast with:
 
 ```java
 vectorStore.similaritySearch(
         SearchRequest.builder()
-                .query("database đã chọn")
+                .query("chosen database")
                 .topK(5)
                 .build());
 ```
 
-Phép thứ hai là semantic search bằng embedding/vector database; cần filter tenant/conversation và authorization riêng.
+The latter performs semantic similarity search over embeddings/vector DBs, requiring separate tenant/conversation filters and authorization.
 
-### Ba mức “nhớ”
+### Three Levels of "Memory"
 
-1. **Active view:** model thấy trực tiếp trong prompt gần đây.
-2. **Session recall:** tra message cũ trong log theo keyword hoặc công cụ recall, đưa dữ kiện quay lại khi cần.
-3. **Vector semantic memory:** tra tri thức/ký ức dẫn xuất theo độ gần embedding, có chi phí và quyền riêng.
+1. **Active view:** directly visible to the model in the recent prompt.
+2. **Session recall:** searches older messages in the log via keyword or recall tool, bringing facts back on demand.
+3. **Vector semantic memory:** retrieves derived memories/knowledge by embedding proximity, with separate cost and access controls.
 
-Không tự động coi `SessionService` là vector database hoặc xóa `VectorStoreChatMemoryAdvisor` chỉ vì đã chuyển sang Session Memory. Hai hướng phục vụ nhu cầu khác nhau.
+Never treat `SessionService` as a vector database or delete `VectorStoreChatMemoryAdvisor` simply because you adopted Session Memory. They serve complementary needs.
 
-## 29. SessionRecallTools và rủi ro truyền ID vào tool context
+## 29. SessionRecallTools and the Risk of Exposing IDs in ToolContext
 
-Session Memory hỗ trợ công cụ `SessionRecallTools` để model tìm kiếm các message đã bị che khỏi active view qua `conversation_search`.
+Session Memory offers `SessionRecallTools`, enabling the model to search messages hidden from the active view via `conversation_search`.
 
-Khác biệt quan trọng: **Advisor context** và **tool context** không tự đồng nhất.
+Key distinction: **Advisor context** and **tool context** are not automatically identical.
 
-Với `SessionAdvisors.session(sessionId)`, Session Advisors biết ID. Nhưng tool cần ID ở tool context, nếu không nó có thể không biết session nào phải tra cứu. Tài liệu mô tả hai cách:
+With `SessionAdvisors.session(sessionId)`, Session Advisors know the ID. Tools, however, expect the ID in tool context; otherwise they cannot know which session to query. Docs describe two options:
 
-- Truyền ID vào tool context cho từng call.
-- Bật `sessionIdInToolContext(true)` trên `SessionAdvisors`/`SessionTurnAdvisor`.
+- Pass the ID into tool context per call.
+- Enable `sessionIdInToolContext(true)` on `SessionAdvisors`/`SessionTurnAdvisor`.
 
-### Cảnh báo quyền riêng tư
+### Privacy Warning
 
-Nếu bật `sessionIdInToolContext(true)`, **mọi tool trong lượt** có thể thấy session ID, kể cả MCP tools nhận metadata tương ứng. Đây không phải lựa chọn bảo mật mặc định nên nó **tắt theo mặc định**.
+Enabling `sessionIdInToolContext(true)` exposes the session ID to **every tool in the turn**, including MCP tools that forward tool-context metadata. Because this widens exposure, it is **disabled by default**.
 
-Với ứng dụng đa tenant, xem session ID là metadata có thể nhạy cảm, không đưa vào mọi tool một cách vô thức. Tool vẫn phải kiểm tra quyền theo principal/tenant đáng tin, không dùng session ID làm bằng chứng sở hữu.
+In multi-tenant applications, treat session IDs as potentially sensitive metadata and avoid leaking them to arbitrary tools indiscriminately. Tools must still verify principal/tenant permissions independently rather than treating a session ID as proof of ownership.
 
-## 30. Session Memory và tool-call confirmation/pause
+## 30. Session Memory and Tool-Call Confirmation / Pause
 
-Những workflow phức tạp có thể dừng để người dùng xác nhận một tool call. Log session giữ event của tool call và quyết định/resume.
+Complex workflows may pause for user confirmation before running a tool call. Session logs capture tool-call events and resume/decision events.
 
-Nếu một lượt trước kết thúc còn open tool call mà lượt mới bắt đầu, `SessionTurnAdvisor` có thể ghi một tool result mô tả **chưa có kết quả được ghi**, để prompt mới không có orphan tool call. Điều này **không chứng minh tool chưa hề chạy**: có thể có side effect thực nhưng result chưa được lưu do lỗi.
+If an earlier turn ended with an open tool call and a new turn starts, `SessionTurnAdvisor` can record a synthetic result stating **no result was recorded**, preventing an orphaned tool call in the next prompt. This **does not prove the tool never ran**: side effects may have occurred before a crash prevented saving the result.
 
-### Hậu quả khi viết migration
+### Migration Implications
 
-- Không dựa vào số lượng message legacy để suy số lượng event mới.
-- Không di chuyển chỉ final assistant text mà bỏ sót tool-call linkage nếu ứng dụng muốn replay phiên tool.
-- Kiểm tra behavior khi `returnDirect` hoặc tool-call limit kết thúc loop.
-- Serialize request per session nếu tool đang chạy hoặc đang chờ xác nhận.
-- Tool effect như đặt lịch/gửi email phải có idempotency ở tool service.
+- Never infer new event counts from legacy message counts.
+- Never migrate only final assistant text while discarding tool-call links if your app requires tool-session replay.
+- Test behavior when `returnDirect` or tool-call limits end the loop.
+- Serialize requests per session while tools run or await confirmation.
+- Side-effecting tools (scheduling, emailing) require idempotency inside the tool service.
 
-`SessionService` không phải transactional coordinator cho các side effect ngoài database.
+`SessionService` is not a distributed transaction coordinator for external side effects.
 
-## 31. Streaming: đừng suy kết quả từ UI hiển thị
+## 31. Streaming: Never Infer Persistence from UI Rendering
 
-`SessionMemoryAdvisor` và `SessionTurnAdvisor` đều hỗ trợ đường `.stream()`; tài liệu 2.1 mô tả đọc/ghi session được thực thi qua `Scheduler` phù hợp thay vì chặn model streaming thread.
+Both `SessionMemoryAdvisor` and `SessionTurnAdvisor` support `.stream()`; 2.1 docs describe session reads/writes executing on an appropriate `Scheduler` rather than blocking the model streaming thread.
 
-Tuy nhiên:
+Still:
 
 ```text
 Model emits:
@@ -931,32 +931,32 @@ Browser displays:
   full text
 
 Client disconnects/cancels before final callback:
-  SessionService có thể chưa append assistant final
+  SessionService may not have appended the final assistant yet
 ```
 
-**Các trường hợp cần test riêng:** `onComplete`, `onError`, downstream cancel, storage write fail, stream/tool response aggregation, và readback sau commit.
+**Test separately:** `onComplete`, `onError`, downstream `cancel`, storage write failure, stream/tool-response aggregation, and post-commit readback.
 
-`RESPONSE_EVENT_IDS_CONTEXT_KEY` không nằm trên **từng streamed chunk**, nên không thể dùng nó để suy rằng mỗi delta đã có event ID persist.
+`RESPONSE_EVENT_IDS_CONTEXT_KEY` is not attached to **each individual streamed chunk**, so never inspect chunk headers assuming every delta already has a persisted event ID.
 
-### Không tự subscribe thêm lần thứ hai
+### Never Subscribe a Second Time Manually
 
-`Flux` lạnh có thể gọi model hai lần khi controller vừa `subscribe()` để log vừa trả Flux cho framework subscribe. Điều này có thể tạo hai lượt memory song song dù code “chỉ gọi ChatClient một lần” ở source.
+A cold `Flux` can invoke the model twice if a controller calls `subscribe()` to log while also returning the `Flux` for WebFlux to subscribe. That creates two parallel memory turns even when the source looks like "one `ChatClient` call."
 
-Cách đúng là dùng Reactor `doOnNext/doFinally` trên cùng publisher để quan sát, không tạo một subscription riêng không kiểm soát.
+Instead, use Reactor hooks like `doOnNext`/`doFinally` on the single returned publisher without creating a second subscription.
 
-## 32. Dữ liệu cũ không tự di chuyển sang bảng Session
+## 32. Legacy Data Does Not Auto-Migrate into Session Tables
 
-Đây là điều kiện bắt buộc của migration.
+This is a mandatory migration constraint.
 
-Legacy JDBC thường lưu ở cấu trúc như:
+Legacy JDBC typically stores rows in:
 
 ```text
 SPRING_AI_CHAT_MEMORY
   conversation_id
-  content / type / timestamp ... (tùy schema)
+  content / type / timestamp ... (schema-dependent)
 ```
 
-Session JDBC sử dụng các bảng riêng:
+Session JDBC uses separate tables:
 
 ```text
 AI_SESSION
@@ -969,53 +969,53 @@ AI_SESSION_EVENT
   ordered SessionEvent log
 ```
 
-Thêm `spring-ai-starter-model-session-jdbc` và thay Advisor không tự chạy quá trình **copy/transformation** từ legacy table sang session event log.
+Adding `spring-ai-starter-model-session-jdbc` and swapping Advisors does not execute a **copy/transformation** from legacy tables into session event logs.
 
-### Kế hoạch dữ liệu
+### Data Migration Plan
 
-1. Kiểm kê tất cả legacy conversation IDs và owner/tenant.
-2. Kiểm tra có transcript đầy đủ hay chỉ có `MessageWindowChatMemory` đã bị cắt.
-3. Xác định message type hỗ trợ (User/Assistant/System/Tool).
-4. Chọn session ID namespace và owner metadata.
-5. Chuyển từng message hiện còn thành `SessionEvent` với ID ổn định; giữ chronology.
-6. Quyết định có giữ historical timestamps/source event IDs không, trong phạm vi API cho phép.
-7. Đánh dấu phiên bản/mốc cutover, tránh ghi trùng khi chuyển.
-8. Đọc lại session mới và đối chiếu role/text/order/tool relations.
-9. Kiểm tra hệ thống cũ đã ngừng ghi trước khi chuyển owner sang Session Advisors.
-10. Duy trì lộ trình rollback có bảo vệ dữ liệu phát sinh sau cutover.
+1. Inventory all legacy conversation IDs and owners/tenants.
+2. Check whether full transcripts exist or only truncated `MessageWindowChatMemory` rows.
+3. Identify supported message types (User/Assistant/System/Tool).
+4. Choose session ID namespaces and owner metadata.
+5. Convert surviving messages into `SessionEvent` records with stable IDs and preserved chronology.
+6. Decide whether to preserve historical timestamps/source event IDs within API support.
+7. Mark cutover versions/checkpoints to prevent duplicate imports.
+8. Read back new sessions and verify roles, text, order, and tool links.
+9. Confirm legacy systems stopped writing before handing ownership to Session Advisors.
+10. Maintain a rollback plan that protects new post-cutover events.
 
-**Không thể khôi phục những message đã bị legacy window xóa từ lâu nếu không có nguồn transcript/backup hợp lệ.** Session Memory không tái tạo dữ liệu chưa tồn tại.
+**Messages evicted long ago by a legacy window cannot be recovered without a separate transcript or backup.** Session Memory cannot reconstruct data that no longer exists.
 
-## 33. Một migration không nên thay toàn bộ hệ thống trong một bước
+## 33. Never Migrate an Entire System in One Blind Leap
 
 ```mermaid
 flowchart TD
     P[Preflight: BOM, backend, schema, policy] --> I[Inventory legacy IDs + ownership]
-    I --> B[Backfill session events trong kho mới]
-    B --> V[Verify order, role, data scope]
-    V --> G{Coverage đạt?}
-    G -->|Chưa| R[Fix importer hoặc định nghĩa phần dữ liệu thiếu]
+    I --> B[Backfill session events in new store]
+    B --> V[Verify order, roles, data scope]
+    V --> G{Coverage passes?}
+    G -->|Not yet| R[Fix importer or document missing gaps]
     R --> B
-    G -->|Đạt| C[Chặn ghi cũ/thiết lập cutover]
-    C --> N[Chuyển ChatClient sang SessionAdvisors]
-    N --> T[Canary test + monitoring]
+    G -->|Passes| C[Fence legacy writes / establish cutover]
+    C --> N[Switch ChatClient to SessionAdvisors]
+    N --> T[Canary tests + monitoring]
     T --> D{Pass?}
-    D -->|Không| X[Rollback có đối chiếu event mới]
-    D -->|Có| S[Kiểm tra retention, backup, decommission legacy]
+    D -->|No| X[Rollback accounting for new events]
+    D -->|Yes| S[Verify retention, backup, decommission legacy]
 ```
 
-### Bốn khối công việc song song về mặt kế hoạch
+### Four Parallel Planning Tracks
 
-- **Schema & storage:** chọn SessionRepository hỗ trợ, tạo bảng/index.
-- **Prompt behavior:** so sánh history được gửi model trước/sau.
-- **Tool & streaming:** test các vòng, cancellation và response persist.
-- **Governance:** quyền riêng tư, session TTL, xóa/backup, dữ liệu tạm.
+- **Schema & storage:** pick a supported `SessionRepository`, create tables/indexes.
+- **Prompt behavior:** compare model-facing history before vs. after.
+- **Tools & streaming:** test loops, cancellations, and response persistence.
+- **Governance:** privacy, session TTLs, deletion/backups, and transient data.
 
-Không cần chạy hai bộ Memory Advisors trên **cùng request** để “chắc ăn”: chúng có thể cùng nạp history và cùng ghi U/A. Có thể chạy canary riêng biệt trên client/kho khác nhau **có kiểm soát**, nhưng phải định nghĩa owner và quyền đọc chính xác.
+Do not run both Memory Advisor suites on **the exact same request** "just to be safe": both will inject history and double-write U/A. You can run controlled canaries across isolated clients/stores provided ownership and read permissions are unambiguous.
 
-## 34. Cẩn thận với dual-write trong migration
+## 34. Beware of Naive Dual-Writing During Migration
 
-Một ý tưởng nguy hiểm:
+A dangerous pattern:
 
 ```java
 ChatClient.builder(chatModel)
@@ -1026,41 +1026,41 @@ ChatClient.builder(chatModel)
         .build();
 ```
 
-Đoạn này chỉ là **phản mẫu kiến trúc**, không nên copy như code hoàn chỉnh; các overload `defaultAdvisors` nhận List/Advisor theo phiên bản có thể không nhận hai loại cùng cách trên. Vấn đề chính là **hai hệ thống cùng chủ động nạp/ghi lịch sử**.
+This is strictly an **architectural anti-pattern**, not runnable best-practice code; `defaultAdvisors` overloads vary across versions and may not even accept this mix the same way. The deeper flaw is **two systems actively loading and writing history simultaneously**.
 
-Hệ quả:
+Consequences:
 
-- Prompt có thể chứa history trùng lặp.
-- Một user request bị lưu hai lần ở hai hệ hoặc lặp trong cùng event log.
-- Một bên ghi assistant trước khi bên kia fail.
-- Tool messages có thể khác nhau vì vị trí Advisor trong loop.
-- Rollback khó xác định nguồn nào là chính.
+- Prompts contain duplicated history.
+- A single user request is written twice across stores or duplicated in logs.
+- One store persists assistant replies while the other fails.
+- Tool messages diverge due to differing loop positions.
+- Rollbacks struggle to tell which store holds ground truth.
 
-### Nếu bắt buộc shadow migration
+### If Shadow Migration Is Mandatory
 
-Hãy thiết kế **out-of-band copier/shadow read** có kiểm tra ID/turn ownership, không gắn hai memory Advisors như những writer ngang quyền trong cùng chain. Nếu doanh nghiệp cần dual-write, phải có idempotency/transactional outbox, xác minh side effects và reconciliation đầy đủ — vượt khỏi cấu hình mặc định.
+Design an **out-of-band copier / shadow reader** with explicit ID and turn-ownership checks, rather than stacking two memory Advisors as peer writers in one chain. Enterprise dual-write requires idempotency, transactional outboxes, side-effect checks, and full reconciliation — far beyond default configuration.
 
-## 35. Kho Session JDBC: các backend hiện hỗ trợ và giới hạn
+## 35. Session JDBC Store: Supported Backends and Limits
 
-Theo tài liệu Spring AI **2.1.0**:
+Per Spring AI **2.1.0** documentation:
 
-- `spring-ai-session-jdbc` hỗ trợ **PostgreSQL, MySQL, MariaDB, Microsoft SQL Server và H2**.
-- `spring-ai-starter-model-session-jdbc` mang JDBC starter và auto-configuration.
-- `spring-ai-session` chứa core service/repository.
-- `spring-ai-session-advisor` tích hợp `ChatClient`.
-- Những repository session cho Cassandra, Neo4j, MongoDB, Redis và một số dialect khác **được lên kế hoạch**, không tự coi đã có trên chính 2.1.0.
+- `spring-ai-session-jdbc` supports **PostgreSQL, MySQL, MariaDB, Microsoft SQL Server, and H2**.
+- `spring-ai-starter-model-session-jdbc` provides the JDBC starter and auto-configuration.
+- `spring-ai-session` contains core services/repositories.
+- `spring-ai-session-advisor` provides `ChatClient` integration.
+- Session repositories for Cassandra, Neo4j, MongoDB, Redis, and other dialects are **planned**, not automatically available in 2.1.0 itself.
 
-Một hệ legacy đang chạy MongoDB/Redis có thể **không có bản thay thế session repository 1:1** trên version cụ thể. Có ba hướng:
+A legacy app running MongoDB/Redis may **lack a 1:1 session repository replacement** in 2.1.0. Three realistic options exist:
 
-1. Duy trì API legacy trong thời gian được hỗ trợ, lên lịch migration.
-2. Triển khai `SessionRepository` tương thích contract trên backend hiện dùng.
-3. Chuyển sang một backend session được hỗ trợ, ví dụ JDBC, kèm migration dữ liệu và kiểm thử.
+1. Stay on legacy APIs while supported and schedule migration.
+2. Implement a contract-compliant `SessionRepository` over your current backend.
+3. Migrate to a supported session backend (such as JDBC) with data migration and thorough testing.
 
-Không chọn giải pháp chỉ dựa vào tên lớp “Repository”. Phải kiểm tra schema, transaction, message/tool serialization, SLA và công cụ backup.
+Never pick a solution solely because a class ends in `Repository`. Inspect schemas, transactions, message/tool serialization, SLAs, and backup tooling.
 
-## 36. Khai báo JDBC starter đúng dòng
+## 36. Declaring the JDBC Starter Properly
 
-Maven (dự án phải có Spring AI BOM và DataSource được cấu hình riêng):
+Maven (project must import Spring AI BOM and configure a `DataSource`):
 
 ```xml
 <dependency>
@@ -1069,15 +1069,15 @@ Maven (dự án phải có Spring AI BOM và DataSource được cấu hình ri�
 </dependency>
 ```
 
-Ví dụ cấu hình dành cho **môi trường phát triển**, khi muốn auto-init schema:
+**Development-environment** setting to auto-initialize schemas:
 
 ```properties
 spring.ai.session.repository.jdbc.initialize-schema=always
 ```
 
-**Không tự bật `always` ở production** nếu tổ chức dùng Flyway/Liquibase hoặc policy migrations có kiểm soát. Spring AI cung cấp schema scripts cho dialect tương ứng, có thể đưa chúng vào migration tool theo cách quản trị của dự án.
+**Never enable `always` blindly in production** when Flyway/Liquibase or controlled DB migrations govern schema changes. Spring AI provides dialect schema scripts that you can incorporate into your controlled migration pipeline.
 
-### Cấu hình thủ công nếu không dùng starter
+### Manual Configuration Without the Starter
 
 ```java
 import org.springframework.ai.session.SessionRepository;
@@ -1094,20 +1094,20 @@ SessionService sessionService = DefaultSessionService.builder()
         .build();
 ```
 
-`dataSource` là dependency JDBC đã cấu hình. Nếu đã có bean auto-configured, đừng tạo thêm một `SessionService` dùng repository khác mà không chủ ý; ChatClient có thể ghi vào bean A trong khi diagnostics đọc bean B.
+`dataSource` is an already-configured JDBC dependency. If an auto-configured bean exists, do not accidentally instantiate a second `SessionService` backed by a different repository; `ChatClient` could write to bean A while diagnostics read bean B.
 
-## 37. Session expired không có nghĩa dữ liệu đã bị xóa ngay
+## 37. An Expired Session Is Not Immediately Purged Data
 
-Một session có `expiresAt` nhưng không nên ngầm coi TTL đồng nghĩa physical deletion tức thì.
+Sessions carry `expiresAt`, yet you must not assume TTL means instant physical deletion.
 
 ```java
 int deletedCount = sessionService.deleteExpiredSessions(
         java.time.Instant.now());
 ```
 
-Tài liệu Spring AI 2.1 nói rõ việc cleanup này **không được tự gọi mặc định bởi method**, nên deployment cần scheduler/maintenance phù hợp.
+Spring AI 2.1 docs state explicitly that cleanup is **not invoked automatically on a background schedule by the method itself**, so deployments need a scheduler or maintenance job.
 
-### Kịch bản lỗi
+### Failure Scenario
 
 ```text
 Session expiresAt=2026-12-01T00:00:00Z
@@ -1116,125 +1116,125 @@ JDBC still holds AI_SESSION_EVENT rows
 No cleanup job has run.
 ```
 
-Trong trường hợp này, người quản trị có thể tưởng rằng TTL đã bảo đảm xóa mọi bản ghi. Nhưng expiry là điều kiện, còn deletion là một thao tác vận hành riêng. Cần đo tuổi oldest-expired session, thời điểm cleanup cuối, lỗi cleanup và backup retention.
+Admins may assume TTL already purged every row. Expiration is only a condition; physical deletion is a separate operational task. Monitor oldest-expired session age, last cleanup timestamp, cleanup errors, and backup retention.
 
-**Xóa session không tự xóa các mẩu ký ức đã được ghi sang Vector Store**, không xóa logs/cache/provider data hoặc backup; phải có deletion workflow theo data lineage.
+**Deleting a session does not delete memories written to a Vector Store**, nor does it scrub logs, caches, provider data, or backups; maintain data-lineage-aware deletion workflows.
 
-## 38. Session Memory và bảo mật đa tenant
+## 38. Session Memory and Multi-Tenant Security
 
-Mỗi request phải có session ID đã được phê duyệt từ server. Ở tầng API:
+Every request needs a server-approved session ID. At the API layer:
 
 ```text
 HTTP request
   -> Authenticate principal
   -> Resolve tenant
   -> Verify session owner / permission
-  -> Build sessionId đã được phép
+  -> Build authorized sessionId
   -> SessionAdvisors.session(sessionId)
   -> ChatClient.call/stream
 ```
 
-**Chỉ có metadata `SessionAttributes.PRINCIPAL_NAME` không tạo security boundary.** Repository cung cấp tìm kiếm theo metadata để ứng dụng có thể liệt kê session; service phải kiểm tra quyền khi sử dụng.
+**Setting `SessionAttributes.PRINCIPAL_NAME` metadata alone creates no security boundary.** The repository provides metadata queries so apps can list sessions; the service must still enforce authorization on every access.
 
-### Những điều cần test
+### Security Cases to Test
 
-- User A không đọc được session của B dù biết ID.
-- User A không xóa/append vào session của B.
-- Tenant A và tenant B không chia sẻ raw ID dẫn tới collision.
-- Một request thiếu ID fail closed.
-- Tool context không gửi session ID cho MCP tool ngoài ý muốn.
-- Event search chỉ đọc session đã được xác thực.
-- Debug logs không in toàn bộ prompt/session events.
-- Deletion cleanup không làm lộ dữ liệu người dùng.
+- User A cannot read B's session even if A knows the ID.
+- User A cannot delete or append to B's session.
+- Tenant A and tenant B never share raw IDs causing collisions.
+- Requests missing an ID fail closed.
+- Tool context does not leak session IDs to unintended MCP tools.
+- Event search reads only authenticated, authorized sessions.
+- Debug logs never dump full prompts or session events.
+- Deletion cleanup never leaks user data.
 
-Nếu ChatClient nằm sau một proxy hoặc service khác, xác thực không được chỉ dựa vào header user ID chưa được tin cậy.
+If `ChatClient` sits behind a proxy or gateway, never trust unverified user-ID headers for authorization.
 
-## 39. Concurrency: append-only không tự bảo đảm đúng thứ tự turn
+## 39. Concurrency: Append-Only Does Not Automatically Guarantee Turn Order
 
-So với kiểu `findByConversationId` → `saveAll`, append-only version checking giúp giảm một số lost updates khi các writer áp dụng contract đúng.
+Compared to `findByConversationId` → `saveAll`, append-only version checks reduce lost updates when writers follow the contract.
 
-Nhưng hãy xét:
+Still, consider:
 
 ```text
-T0: U1 bắt đầu tool call, chờ xác nhận
-T1: U2 được gửi cùng session trước khi U1 kết thúc
-T2: SessionTurnAdvisor thấy tool call cũ chưa có result
-T3: Tool thật của U1 trả về
+T0: U1 starts tool call, awaiting confirmation
+T1: U2 sent to same session before U1 finishes
+T2: SessionTurnAdvisor sees legacy tool call without a result
+T3: U1's real tool returns
 ```
 
-U2 có thể gây sự kiện “no result recorded” cho một tool call tưởng đã bỏ dở; kết quả thật đến sau trở thành phần trùng hoặc không hợp lệ. Log version giúp ngăn một số race, **nhưng không biết turn nào còn đang chạy**.
+U2 can insert a "no result recorded" event for a tool call that was actually still running; U1's delayed result becomes duplicate or invalid. Log versioning prevents certain races, **yet cannot tell which turn is still in flight**.
 
-Chính tài liệu Session Advisors khuyến nghị **mỗi session chỉ có một call đang chạy** để đảm bảo tool-call integrity.
+Session Advisors documentation explicitly recommends **at most one active call per session** to guarantee tool-call integrity.
 
-### Cách thực thi
+### How to Enforce It
 
-- Queue tuần tự theo `sessionId` hoặc lock/lease phù hợp distributed deployment.
-- Idempotency key cho mỗi user turn.
-- Version-based state transition khi điều phối.
-- Không chỉ dùng `synchronized` trong một JVM nếu chạy nhiều replica.
-- Có timeout/cancel semantics rõ cho stream và pause.
-- Test hai request có thời gian hoàn thành đảo ngược.
+- Per-`sessionId` sequential queues or distributed locks/leases across replicas.
+- Idempotency keys on every user turn.
+- Version-checked state transitions during orchestration.
+- Never rely solely on JVM-local `synchronized` when running multiple replicas.
+- Clear timeout/cancellation semantics for streams and paused turns.
+- Test two concurrent requests whose completion times invert.
 
-## 40. Tính nhất quán khi model hoặc repository lỗi
+## 40. Consistency When the Model or Repository Fails
 
-Trong `SessionMemoryAdvisor`, request user/tool result có thể được append **trước** khi model trả response; assistant output append sau khi có response hợp lệ. Đây vẫn là **hai thời điểm ghi**.
+In `SessionMemoryAdvisor`, user requests / tool results may be appended **before** the model responds; assistant outputs append after a valid response arrives. These remain **two separate write points**.
 
-Vì vậy:
+Consequently:
 
-| Lỗi | Hệ quả có thể thấy |
+| Failure | Observable Outcome |
 | --- | --- |
-| Session create/find lỗi | Không thể nạp history hoặc bắt đầu theo flow |
-| Append request lỗi | Model có thể chưa được gọi qua advisor chain |
-| Model timeout sau append user | Log có U nhưng không có assistant cuối |
-| Model thành công, append assistant lỗi | Model đã tạo output nhưng event reply chưa được xác nhận |
-| Streaming cancel trước callback final | UI có delta nhưng event assistant có thể thiếu |
-| Tool side effect xong nhưng final model lỗi | Tool đã thay đổi thế giới, log có thể thiếu final reply |
-| Async compaction lỗi | User call có thể thành công, view compaction chưa thay |
-| HTTP response gửi lỗi sau session append | Log có thể đầy đủ dù browser chưa nhận |
+| Session create/find fails | Cannot load history or start the flow |
+| Request append fails | Model may never be invoked by the chain |
+| Model times out after user append | Log contains U without a final assistant |
+| Model succeeds, assistant append fails | User/caller sees model failed to save reply event |
+| Stream cancelled before final callback | UI shows deltas, yet assistant event may be missing |
+| Tool side effect succeeds, final model fails | External world changed; log may lack final reply |
+| Async compaction fails | User call succeeds; compacted view lags behind |
+| HTTP response fails after session append | Log is complete even though browser missed reply |
 
-Session Memory cải thiện event integrity, nhưng không tự tạo distributed ACID transaction bao trùm ChatModel, tools, repository và UI.
+Session Memory improves event integrity, yet does not conjure a distributed ACID transaction spanning `ChatModel`, tools, repositories, and browsers.
 
-### Không coi mọi timeout là FAILED chắc chắn
+### Never Assume Every Timeout Means Definitely Failed
 
-Nếu DB hoặc provider timeout sau khi đã commit/hoàn tất, trạng thái thực có thể chưa biết. Với ứng dụng cần exactly-once effects, phải có request/turn ledger, event IDs, reconciliation và policy retry độc lập.
+If the DB or provider times out after committing/completing, true state is unknown. Apps needing exactly-once effects require request/turn ledgers, event IDs, reconciliation, and dedicated retry policies.
 
-## 41. Một ma trận kiểm thử tương thích cho migration
+## 41. Compatibility Test Matrix for Migration
 
-| Case | Cấu hình | Kỳ vọng cần xác minh |
+| Case | Setup | Expected Verification |
 | --- | --- | --- |
-| C1 | Legacy message list U1/A1 | Đọc đúng ở legacy |
-| C2 | Session event log U1/A1 | Đọc đúng ở `getActiveMessages` |
-| C3 | Nâng client nhưng chưa chuyển bảng | Không ngộ nhận session đã có legacy history |
-| C4 | Backfill data sang SessionRepository | Role, order, owner và text khớp |
-| C5 | Session mới không có metadata owner | API từ chối đọc nếu không rõ quyền |
-| C6 | Hai users dùng cùng raw session ID | Không trộn dữ liệu |
-| C7 | ChatClient không truyền session ID | Advisor ném lỗi theo 2.1 |
-| C8 | `EventFilter.lastN(2)` | Window theo **lượt**, không cắt tool pair |
-| C9 | Compaction giữ 2 lượt | View ngắn, log cũ vẫn còn |
-| C10 | `SessionService.delete(id)` | Session/event không còn trong active store |
-| C11 | Session expired | Cleanup job mới xóa theo policy |
-| C12 | SessionMemoryAdvisor alone | Có history, không tự có compaction/returnDirect result |
-| C13 | SessionTurnAdvisor alone | Không có memory history đầy đủ |
-| C14 | SessionAdvisors combined | Tool rounds và compaction đúng |
-| C15 | Tool call + tool response | Không có orphan tool call ở prompt |
-| C16 | Tool `returnDirect` | Result được ghi theo SessionTurnAdvisor contract |
-| C17 | Tool result thiếu | Read guard xử lý theo policy |
-| C18 | Stream complete | Assistant event/readback hợp lệ |
-| C19 | Stream cancel/error | Không giả assistant hoàn chỉnh |
-| C20 | Concurrent turns same ID | Có serialization/expected-version behavior |
-| C21 | Vector semantic memory tồn tại | Không nhầm session search với vector retrieval |
-| C22 | Delete session, vector còn | Deletion workflow riêng phát hiện |
-| C23 | Missing/blank assistant | MessageFilter đúng policy |
-| C24 | Custom EventFilter | Không làm mất log data |
-| C25 | JDBC session DB restart | Dữ liệu tồn tại; in-memory thì không |
-| C26 | Backup restore từ trước cutover | Phải replay quyền xóa/cutover và reconcile |
-| C27 | Upgrade SNAPSHOT/patch | API/build/tests theo BOM thực chạy |
+| C1 | Legacy message list U1/A1 | Reads accurately in legacy |
+| C2 | Session event log U1/A1 | Reads accurately via `getActiveMessages` |
+| C3 | Upgraded client before table migration | Never falsely expect legacy history in sessions |
+| C4 | Backfilled data into `SessionRepository` | Roles, order, owner, and text match |
+| C5 | New session lacking owner metadata | App API denies reads when ownership is unclear |
+| C6 | Two users pass same raw session ID | Zero data mixing |
+| C7 | `ChatClient` omits session ID | Advisor throws per 2.1 contract |
+| C8 | `EventFilter.lastN(2)` | Windows by **turn**, never splits tool pairs |
+| C9 | Compaction keeping 2 turns | View shrinks; full log retains older events |
+| C10 | `SessionService.delete(id)` | Session/events gone from active store |
+| C11 | Expired session | Cleanup job purges per policy |
+| C12 | `SessionMemoryAdvisor` alone | Has history; lacks compaction and `returnDirect` handling |
+| C13 | `SessionTurnAdvisor` alone | Lacks full memory history |
+| C14 | Combined `SessionAdvisors` | Tool rounds and compaction work cleanly |
+| C15 | Tool call + tool response | No orphaned tool calls in prompt |
+| C16 | `returnDirect` tool | Result saved per `SessionTurnAdvisor` contract |
+| C17 | Missing tool result | Read guard handles per policy |
+| C18 | Stream complete | Valid assistant event and readback |
+| C19 | Stream cancel/error | No bogus complete assistant written |
+| C20 | Concurrent turns on same ID | Serialization / expected-version behavior holds |
+| C21 | Vector semantic memory present | Do not conflate session search with vector retrieval |
+| C22 | Session deleted, vectors remain | Separate deletion workflow catches and cleans vectors |
+| C23 | Missing/blank assistant | `MessageFilter` applies policy |
+| C24 | Custom `EventFilter` | Never deletes log records |
+| C25 | JDBC session DB restart | Data survives; in-memory does not |
+| C26 | Backup restore from pre-cutover | Replay deletion events/ledger before serving |
+| C27 | SNAPSHOT / patch upgrade | APIs/build/tests match exact resolved BOM |
 
-Đối với test session, dùng `InMemorySessionRepository` cho unit test nhanh; thêm `JdbcSessionRepository`/backend thật cho contract test persistence, version và concurrency.
+For session tests, use `InMemorySessionRepository` for fast unit tests; add `JdbcSessionRepository` / real backends for contract tests covering persistence, versioning, and concurrency.
 
-## 42. Ví dụ test SessionService trong RAM không dùng model
+## 42. Example Model-Free In-Memory SessionService Test
 
-Một test JUnit 5 đơn giản:
+A simple JUnit 5 test:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1260,7 +1260,7 @@ class SessionServiceBasicsTest {
         service.findOrCreate(
                 CreateSessionRequest.builder().id(id).build());
 
-        service.appendMessage(id, new UserMessage("Xin chào"));
+        service.appendMessage(id, new UserMessage("Hello"));
         assertEquals(1, service.getActiveMessages(id).size());
         assertEquals(1, service.getMessages(id).size());
 
@@ -1272,25 +1272,25 @@ class SessionServiceBasicsTest {
 }
 ```
 
-Bài test này xác nhận **API SessionService cơ bản**, không kiểm tra model/Advisor streaming, tool loop, JDBC hay tính nguyên tử xuyên provider.
+This test verifies **basic `SessionService` APIs**, without testing model/Advisor streaming, tool loops, JDBC, or cross-provider atomicity.
 
-### Cách tránh flaky test
+### Avoiding Flaky Tests
 
-- Tạo repository mới cho mỗi test, không dùng static state.
-- Gắn session ID riêng cho fixture.
-- Dùng fake ChatModel có output xác định khi test Advisor.
-- Không assert timestamp sinh tự động bằng equality đến mili/nano nếu không cố định clock.
-- Khi test async compaction, chờ trạng thái view/trigger bằng bounded await, không dùng `Thread.sleep` tùy ý.
-- Với JDBC, dùng DB/container test có cleanup theo scope.
+- Instantiate a fresh repository per test; avoid static shared state.
+- Assign distinct session IDs per fixture.
+- Use a deterministic fake `ChatModel` when testing Advisors.
+- Never assert auto-generated timestamps to millisecond/nanosecond equality without fixing a clock.
+- When testing async compaction, poll view/trigger state with bounded waits instead of arbitrary `Thread.sleep`.
+- For JDBC, use scoped test DBs/containers with clean teardown.
 
-## 43. Integration test SessionAdvisors với ChatClient
+## 43. Integration Testing SessionAdvisors with ChatClient
 
-Mục tiêu: chứng minh hai Advisors đã gắn đúng và storage nhận lượt.
+Goal: prove both Advisors are wired properly and storage records turns.
 
 ```text
 Arrange:
-  SessionService trên InMemorySessionRepository
-  Fake ChatModel trả "A1", rồi "A2"
+  SessionService over InMemorySessionRepository
+  Fake ChatModel returns "A1", then "A2"
   ChatClient.defaultAdvisors(SessionAdvisors.builder(service).build())
   sessionId = "test-advisors"
 
@@ -1300,30 +1300,30 @@ Act:
 
 Assert:
   getActiveMessages(sessionId):
-    U1, A1, U2, A2 (theo policy/filter)
-  SessionEvents có event IDs ổn định.
-  Không có duplicated messages trong prompt lượt 2.
-  session khác không bị tác động.
+    U1, A1, U2, A2 (per policy/filter)
+  SessionEvents have stable event IDs.
+  No duplicated messages in turn-2 prompt.
+  Other sessions remain unaffected.
 ```
 
-### Thử tool loop
+### Testing the Tool Loop
 
-Dùng fake tool + fake model:
+Using a fake tool and fake model:
 
 ```text
 User U1
   Model round 1 -> Assistant(toolCall)
   Tool -> ToolResponse
-  Model round 2 -> Assistant("Xong")
+  Model round 2 -> Assistant("Done")
 ```
 
-Assert log có đúng role/order/tool IDs và prompt round 2 hợp lệ. Khi một tool `returnDirect`, xác minh SessionTurnAdvisor lưu result dù không có thêm model round.
+Assert the log holds exact roles, ordering, and tool IDs, and round 2's prompt is valid. With a `returnDirect` tool, verify `SessionTurnAdvisor` saves the result even with no extra model round.
 
-**Nếu chỉ unit test SessionMemoryAdvisor riêng**, đừng suy rằng đã kiểm thử compaction hoặc cleanup toàn lượt. Phải test cặp Advisors đúng hành vi sản phẩm.
+**Unit testing `SessionMemoryAdvisor` alone** never proves compaction or full-turn cleanup works. Always test the Advisor pair together under production-like behavior.
 
-## 44. Kiểm thử compaction không xóa dữ liệu cũ
+## 44. Testing Non-Destructive Compaction
 
-Một bài lab cho session:
+A session lab scenario:
 
 ```text
 Session events:
@@ -1337,11 +1337,11 @@ Strategy:
 
 Expected:
   getActiveMessages(id): U3, A3, U4, A4
-  getEvents(id): vẫn chứa U1,A1,U2,A2 và COMPACTION event
-  getMessages(id): còn các message từ toàn log
+  getEvents(id): still contains U1,A1,U2,A2 and COMPACTION event
+  getMessages(id): retains messages from the full log
 ```
 
-Ví dụ lời gọi tường minh:
+Explicit invocation example:
 
 ```java
 CompactionResult result = sessionService.compact(
@@ -1352,197 +1352,197 @@ CompactionResult result = sessionService.compact(
                 .build());
 ```
 
-`CompactionResult` có các thông tin về sự kiện bị covered/preserved và trạng thái unchanged. Kỳ vọng cụ thể dựa trên số lượt không synthetic, ranh giới tool và cách trigger tính ngưỡng.
+`CompactionResult` reports covered/preserved counts and unchanged status. Exact expectations depend on non-synthetic turn counts, tool boundaries, and how the trigger evaluates thresholds.
 
-**Không xóa những message cũ bằng cách ép `getActiveMessages` trả rỗng.** Đó chỉ là thay view, không phải policy xóa dữ liệu.
+**Do not simulate deleting old messages by forcing `getActiveMessages` to return empty.** That only alters the view, not data deletion policy.
 
-## 45. VectorStoreChatMemoryAdvisor không bị thay bằng SessionAdvisors
+## 45. VectorStoreChatMemoryAdvisor Is Not Replaced by SessionAdvisors
 
-Hai Advisor có mục đích khác:
+The two Advisors serve different goals:
 
-- `SessionAdvisors` lưu **cấu trúc tiến trình hội thoại** theo event, mang history gần nhất và tool rounds.
-- `VectorStoreChatMemoryAdvisor` truy hồi **ký ức ngữ nghĩa liên quan**, sử dụng embedding/Vector Store để tìm document.
-- Vector Store cần lifecycle document, metadata filter tenant/conversation, quy tắc không lưu dữ liệu nhạy cảm, re-embedding khi đổi model và deletion riêng.
+- `SessionAdvisors` tracks **conversational progress** as ordered events, carrying recent history and tool rounds.
+- `VectorStoreChatMemoryAdvisor` retrieves **relevant semantic memories** via embeddings/Vector Store document queries.
+- Vector Stores need document lifecycles, tenant/conversation metadata filters, sensitive-data exclusion rules, re-embedding on model upgrades, and independent deletion.
 
-Có thể thiết kế hệ dùng **cả Session Memory lẫn semantic memory**, nhưng phải tránh:
+You can combine **both Session Memory and semantic memory**, while avoiding:
 
-- Nạp cùng nội dung hai lần vào prompt.
-- Truy hồi vector không filter theo tenant/user.
-- Tự ghi semantic fact từ mỗi U/A mà không có policy retention.
-- Giả định `sessionService.delete(id)` tự xóa vectors.
-- Cho `SessionRecallTools` và vector search cùng trả dữ liệu dài vượt token budget.
+- Injecting identical content twice into prompts.
+- Running vector retrieval without tenant/user filters.
+- Auto-writing semantic facts from every U/A without retention rules.
+- Assuming `sessionService.delete(id)` deletes vectors.
+- Letting `SessionRecallTools` and vector search both flood prompts past token budgets.
 
-**Session keyword recall không bằng semantic retrieval.** Người học cần tách hai lớp để tối ưu relevance, chi phí và quyền riêng tư.
+**Session keyword recall does not equal semantic retrieval.** Keep both layers distinct to optimize relevance, cost, and privacy.
 
-## 46. Checklist khi chuyển đổi production
+## 46. Production Migration Checklist
 
-| Hạng mục | Trạng thái phải được chứng minh |
+| Item | State That Must Be Proven |
 | --- | --- |
-| Spring AI BOM đúng | Có API Session 2.1 tương thích Spring Boot |
-| Deprecated list đã kiểm kê | Không còn phụ thuộc legacy không chủ đích |
-| `spring-ai-session` và advisor module | Đúng dependency |
-| Session storage đã chọn | In-memory cho test, JDBC/backend phù hợp production |
-| JDBC schema | Có AI_SESSION/INDEX/EVENT và migration kiểm soát |
-| Legacy data migration | Đã import hoặc khai báo không khả dụng |
-| Owner/tenant mapping | Có authorization trước read/write/delete |
-| Session ID | Bắt buộc, không dùng shared default |
-| Session TTL/cleanup | Có scheduler và retention policy |
-| Active view | Đúng EventFilter/window/compaction |
-| Tool calls/results | Không orphan, không nhân side effects |
-| Turn ordering | Serialize session hoặc policy concurrency rõ |
-| Stream complete/error/cancel | Persist semantics theo contract |
-| Tracing/event IDs | Quan sát request/response không log PII |
-| Async compaction | Có failure handling và visibility policy |
-| Vector Store | Truy hồi bảo mật và xóa độc lập |
-| Backups | Restore không hồi sinh dữ liệu đã xóa |
-| Rollback | Có cách reconcile turn mới sau cutover |
-| CI tests | Unit SessionService + integration ChatClient/backend |
-| Documentation | User/ops biết behavior mới và giới hạn |
+| Exact Spring AI BOM | Ships 2.1 Session APIs compatible with Spring Boot |
+| Deprecated inventory | No unintended legacy dependencies remain |
+| `spring-ai-session` and advisor modules | Accurate coordinates |
+| Session store chosen | In-memory for tests; supported JDBC/backend for prod |
+| JDBC schema | `AI_SESSION`/`INDEX`/`EVENT` deployed via controlled migration |
+| Legacy data migration | Imported or explicitly documented as unavailable |
+| Owner/tenant mapping | Authorization enforced before read/write/delete |
+| Session ID | Mandatory; zero shared defaults |
+| Session TTL/cleanup | Scheduled cleanup and retention policy active |
+| Active view | `EventFilter`/window/compaction validated |
+| Tool calls/results | Zero orphans; no duplicate side effects |
+| Turn ordering | Per-session serialization or explicit concurrency policy |
+| Stream complete/error/cancel | Persistence semantics match contract |
+| Tracing/event IDs | Request/response correlation without logging PII |
+| Async compaction | Failure handling and visibility rules defined |
+| Vector Store | Scoped retrieval and independent deletion |
+| Backups | Restores never resurrect deleted data |
+| Rollback | Plan reconciles new post-cutover turns |
+| CI tests | Unit `SessionService` + integration `ChatClient`/backend |
+| Documentation | Users/ops understand new behavior and limits |
 
-## 47. Bài thực hành chuyển đổi có kiểm chứng
+## 47. Verified Migration Lab
 
-### Bước 1 — ghi nhận hiện trạng
+### Step 1 — Document Current State
 
-Liệt kê trong tài liệu kiến trúc (không sửa repo ngoài phạm vi bài) Spring AI BOM, ChatMemory implementation, repository, maxMessages, loại ChatModel, tool calls, streaming, dữ liệu lưu và số lượng conversations.
+Record in architecture notes (without altering unrelated repo files) your Spring AI BOM, `ChatMemory` implementation, repository, `maxMessages`, `ChatModel` type, tool calls, streaming flows, stored data, and conversation volume.
 
-### Bước 2 — xác định khả năng lưu trữ mới
+### Step 2 — Validate New Storage Capabilities
 
-Dùng `InMemorySessionRepository` trong test. Nếu chạy production, đối chiếu `JdbcSessionRepository` hoặc adapter custom, không mặc định Mongo/Redis session store đã tồn tại ở 2.1.0.
+Use `InMemorySessionRepository` in unit tests. For production, validate `JdbcSessionRepository` or a custom adapter — never assume Mongo/Redis session stores exist out of the box in 2.1.0.
 
-### Bước 3 — cấu hình SessionService
+### Step 3 — Configure SessionService
 
-Tạo `DefaultSessionService.builder().sessionRepository(...).build()`. Kiểm tra `findOrCreate`, `appendMessage`, `getActiveMessages`, `getMessages`, `delete` theo phạm vi test.
+Build `DefaultSessionService.builder().sessionRepository(...).build()`. Test `findOrCreate`, `appendMessage`, `getActiveMessages`, `getMessages`, and `delete` within test scope.
 
-### Bước 4 — thay Advisor
+### Step 4 — Swap Advisors
 
-Thay `MessageChatMemoryAdvisor` bằng `SessionAdvisors.builder(sessionService).build()` trên client dành riêng cho test. Không để hai nhóm Advisor cùng ghi history trong một chain.
+Replace `MessageChatMemoryAdvisor` with `SessionAdvisors.builder(sessionService).build()` on a test client. Never run both Advisor groups writing history in one chain.
 
-### Bước 5 — truyền session ID
+### Step 5 — Pass Session IDs
 
-Dùng `.advisors(SessionAdvisors.session(sessionId))`. Thử thiếu ID để xác minh fail closed. Thử cùng raw ID ở hai tenant và bảo đảm security layer chặn/namespace đúng.
+Use `.advisors(SessionAdvisors.session(sessionId))`. Omit the ID in a negative test to confirm fail-closed behavior. Test identical raw IDs across two tenants to verify isolation/namespacing.
 
-### Bước 6 — test hai lượt đơn giản
+### Step 6 — Test Two Simple Turns
 
-Dùng fake ChatModel. Assert U1,A1,U2,A2 theo active view và `getEvents`. Xác minh câu hỏi lượt sau chỉ có history một lần.
+Use a fake `ChatModel`. Assert U1, A1, U2, A2 in active view and `getEvents`. Verify turn 2's prompt includes history only once.
 
-### Bước 7 — test cửa sổ
+### Step 7 — Test Windowing
 
-Dùng `EventFilter.lastN` để hiểu read filter, rồi cấu hình compaction `TurnCountTrigger` + `WindowCompactionStrategy.lastTurns`. So sánh active view và toàn log trước/sau.
+Use `EventFilter.lastN` to explore read filtering, then configure compaction with `TurnCountTrigger` + `WindowCompactionStrategy.lastTurns`. Compare active view vs. full log before and after.
 
-### Bước 8 — test tool loop
+### Step 8 — Test Tool Loops
 
-Cho model gọi một tool test rồi trả final text. Đọc `SessionEvent` để kiểm tra tool call/result pairing, không chỉ final assistant string.
+Have the fake model invoke a test tool then return final text. Inspect `SessionEvent` records for tool call/result pairing rather than just checking the final assistant string.
 
-### Bước 9 — test streaming
+### Step 9 — Test Streaming
 
-Dùng Flux giả phát ba chunks rồi complete/error/cancel. Kiểm tra commit và event IDs; không lưu partial thành assistant hoàn chỉnh nếu policy không cho phép.
+Use a fake `Flux` emitting three chunks before complete/error/cancel. Check commits and event IDs; never mark partial streams as completed assistant messages when policy forbids it.
 
-### Bước 10 — test storage bền vững
+### Step 10 — Test Durable Storage
 
-Dùng JDBC repository test, restart service/bean, xác nhận session/event còn. Test database version concurrency và schema upgrade, không dùng RAM như bằng chứng durability.
+Run JDBC repository tests, restart services/beans, and confirm sessions/events persist. Test DB version concurrency and schema upgrades — never treat RAM as durability proof.
 
-### Bước 11 — kiểm tra migration history
+### Step 11 — Test History Migration
 
-Backfill một conversation legacy chỉ chứa U/A, kiểm tra order/role, ghi nhận những message đã bị eviction không thể khôi phục. Thử request mới sau import.
+Backfill a legacy conversation containing U/A pairs, verify ordering/roles, and document evicted messages that cannot be recovered. Run a fresh turn after import.
 
-### Bước 12 — kiểm tra deletion và rollback
+### Step 12 — Test Deletion and Rollback
 
-Xóa session test, xác minh event log trong kho active không còn; kiểm tra Vector Store/cache riêng. Lập runbook restore từ backup trước cutover nhưng phải apply deletion events/ledger trước khi phục vụ.
+Delete a test session and verify active event logs are gone; check Vector Stores and caches separately. Write a rollback runbook restoring from pre-cutover backups while reapplying deletion ledgers before serving traffic.
 
-### Bước 13 — đo token và chi phí
+### Step 13 — Measure Tokens and Cost
 
-So sánh prompt token giữa legacy 20 messages và Session Memory có tool rounds/lastN/compaction. Nếu dùng summarizer, đo thêm model cost và tính đúng sai của summary.
+Compare prompt tokens between legacy 20 messages and Session Memory with tool rounds/`lastN`/compaction. If using a summarizer, also measure extra model costs and summary accuracy.
 
-### Bước 14 — bàn giao
+### Step 14 — Handover
 
-Tài liệu hóa mọi khác biệt chưa tương đương, cách truy vết bằng session event ID, chính sách retention và kiểm thử regression cho những bản Spring AI nâng cấp tiếp theo.
+Document all non-equivalent behaviors, how to trace via session event IDs, retention policies, and regression tests for future Spring AI upgrades.
 
-## 48. Các lỗi hay gặp
+## 48. Troubleshooting Common Issues
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | Diagnostic Direction |
 | --- | --- | --- |
-| Thay Advisor xong “mất” history | Kho mới không đọc legacy table | Migration/dual-read plan, không giả định tự chuyển |
-| Session chỉ tồn tại một lần gọi | In-memory repository khác instance/pod | Chọn backend bền vững |
-| `getActiveMessages` thiếu message | EventFilter, compaction, write filter | So sánh `getEvents`/`getMessages` |
-| Session có mọi message nhưng prompt quá dài | Không cấu hình window/compaction | TokenCountTrigger/strategy và budget |
-| Cắt tool call mất tool result | Filter custom sai hoặc backend serialization | Test tool pairing/read guard |
-| Tool `returnDirect` thiếu result | Chỉ gắn SessionMemoryAdvisor | Dùng cả SessionTurnAdvisor |
-| Không có memory nhưng chỉ gắn SessionTurnAdvisor | Turn advisor không nạp history | Gắn SessionMemoryAdvisor |
-| Missing session ID | `SessionAdvisors.session(id)` chưa được truyền | Truyền ID đã phân quyền mỗi request |
-| Hai người thấy chung history | Dùng ID chung/không check ownership | Namespaced ID + authorization |
-| Session event bị ghi hai lần | Manual append cộng SessionAdvisors tự ghi | Một owner ghi |
-| Context lặp trong prompt | Gắn legacy + session memory cùng chain | Không dual memory advisor |
-| Data không bị xóa khi quá TTL | Thiếu cleanup `deleteExpiredSessions` | Scheduler và retention monitoring |
-| DB có bảng cũ mà không có session | Starter mới tạo schema riêng | AI_SESSION/INDEX/EVENT, import |
-| MongoDB repo cũ không chạy với Session | Backend thay thế chưa hỗ trợ trong release | Custom SessionRepository hoặc migrate backend |
-| Read-after-write lúc load balance bị thiếu | InMemory repo/pod khác hoặc replication | Backend và topology |
-| Async compaction lỗi nhưng chat OK | Best-effort compaction | Metric/log và retry policy |
-| Khi stream stop có user nhưng không có assistant | Cancellation trước aggregate | Reactor terminal signal và readback |
-| `appendEvents` trả false | Stale expectedVersion | Reload/rebuild batch |
-| Tool chạy hai lần sau retry | Không có idempotency phía tool | Tool request IDs và status |
-| Custom `ChatMemory` không nâng được | Semantics list replace khác event append | Thiết kế Session adapter |
-| Vector memory còn dữ liệu cũ sau xóa session | Kho độc lập | Deletion workflow và lineage |
-| Build fail sau upgrade | Dependency/BOM/package chưa đồng bộ | Javadoc 2.1 stable + dependency tree |
+| History "vanished" after swapping Advisors | New store does not read legacy table | Build migration/dual-read plan; never assume auto-transfer |
+| Session survives only a single call | In-memory repo across instances/pods | Switch to durable backend |
+| `getActiveMessages` missing messages | `EventFilter`, compaction, write filter | Compare `getEvents` vs. `getMessages` |
+| Session stores everything, prompt explodes | No window/compaction configured | Configure `TokenCountTrigger`/strategy and budgets |
+| Cutting tool call loses tool result | Bad custom filter or serialization | Test tool pairing / read guards |
+| `returnDirect` tool lacks saved result | Attached `SessionMemoryAdvisor` only | Use full `SessionAdvisors` with `SessionTurnAdvisor` |
+| No memory when only `SessionTurnAdvisor` attached | Turn advisor does not load history | Include `SessionMemoryAdvisor` |
+| Missing session ID error | `SessionAdvisors.session(id)` omitted | Pass authorized ID on every request |
+| Two users see shared history | Shared ID / missing ownership check | Namespace IDs + enforce authorization |
+| Session event recorded twice | Manual append plus `SessionAdvisors` auto-write | Designate a single write owner |
+| Duplicate context in prompt | Legacy + session memory in same chain | Never stack dual memory advisors |
+| Data remains past TTL | Missing `deleteExpiredSessions` job | Add scheduler and retention monitoring |
+| DB has old tables, no session tables | New starter uses separate schema | Deploy `AI_SESSION/INDEX/EVENT` and import |
+| Legacy MongoDB repo won't run with Session | Backend lacks built-in Session support in release | Custom `SessionRepository` or migrate backend |
+| Read-after-write misses under load balancing | In-memory repo per pod or replication lag | Inspect backend and topology |
+| Async compaction fails while chat works | Best-effort compaction | Add metrics/logs and retry policy |
+| Interrupted stream saves user, no assistant | Cancelled before aggregation | Check Reactor terminal signals and readback |
+| `appendEvents` returns false | Stale `expectedVersion` | Reload and rebuild batch |
+| Tool runs twice after retry | Tool lacks idempotency | Track tool request IDs and status |
+| Custom `ChatMemory` won't port cleanly | List-replace differs from event-append | Design a Session adapter |
+| Vector memory lingers after session delete | Independent stores | Lineage-based deletion workflow |
+| Build fails after upgrade | Misaligned dependencies/BOM/packages | Check stable 2.1 Javadoc + dependency tree |
 
-## 49. Câu hỏi tự đánh giá
+## 49. Self-Assessment Questions
 
-1. Vì sao không thể coi `SessionService` chỉ là `ChatMemory` đổi tên?
-2. `ChatMemoryRepository.saveAll` khác `SessionRepository.appendEvent` thế nào?
-3. Thành phần legacy nào deprecated từ Spring AI 2.1.0?
-4. `VectorStoreChatMemoryAdvisor` có thuộc danh sách deprecated này không?
-5. `SessionAdvisors` tạo bao nhiêu Advisor và trách nhiệm của mỗi Advisor?
-6. Vì sao `SessionMemoryAdvisor` chạy trong tool loop, còn `SessionTurnAdvisor` chạy ngoài?
-7. Nếu chỉ gắn `SessionTurnAdvisor`, chuyện gì xảy ra với history?
-8. Nếu chỉ gắn `SessionMemoryAdvisor`, chuyện gì thiếu với `returnDirect` hoặc compaction?
-9. `EventFilter.lastN(20)` khác `MessageWindowChatMemory.maxMessages(20)` thế nào?
-10. Compaction có xóa các `SessionEvent` đã covered không?
-11. `getMessages` và `getActiveMessages` khác nhau ở phạm vi nào?
-12. Vì sao `sessionService.delete(id)` không xóa ký ức ở Vector Store?
-13. Key `ChatMemory.CONVERSATION_ID` có thể tiếp tục hoạt động với Session Advisors vì sao?
-14. Giữ nguyên context key có đồng nghĩa dữ liệu legacy tự được migrate không?
-15. Mục đích của `SessionAttributes.PRINCIPAL_NAME` là gì?
-16. `findByMetadata` có thay thế authorization không?
-17. Tại sao session ID thiếu phải fail closed?
-18. Mục đích của `appendEvents(..., expectedVersion)` là gì?
-19. Optimistic version có đủ để cho hai ChatClient calls/tool loops cùng session chạy đồng thời không?
-20. Vì sao Session event log có thể chứa nhiều record hơn flat memory legacy?
-21. Cách nào tìm lại message cũ đã bị compaction che khỏi prompt?
-22. Session recall có dùng embedding/vector search không?
-23. Khi bật `sessionIdInToolContext(true)`, dữ liệu ID có thể bị truyền đến đâu?
-24. Phiên bản 2.1.0 hỗ trợ những dialect `JdbcSessionRepository` nào?
-25. Tại sao cần scheduler xóa session đã hết `expiresAt`?
-26. Khi model stream bị cancel, sự kiện assistant đã được ghi chưa?
-27. Nếu migrate repository nhưng không migrate dữ liệu, hệ thống thấy gì?
-28. Vì sao chạy hai Memory Advisors trên cùng ChatClient có thể gây lặp?
-29. Vì sao rollback cần xử lý session events được tạo sau cutover?
-30. Các kiểm thử nào cần có trước khi tắt legacy repository?
+1. Why cannot `SessionService` simply be viewed as a renamed `ChatMemory`?
+2. How does `ChatMemoryRepository.saveAll` differ from `SessionRepository.appendEvent`?
+3. Which legacy components were deprecated starting in Spring AI 2.1.0?
+4. Does `VectorStoreChatMemoryAdvisor` belong to that deprecated list?
+5. How many Advisors does `SessionAdvisors` create, and what does each do?
+6. Why does `SessionMemoryAdvisor` run inside the tool loop while `SessionTurnAdvisor` runs outside?
+7. What happens to history if you attach only `SessionTurnAdvisor`?
+8. What breaks for `returnDirect` or compaction if you attach only `SessionMemoryAdvisor`?
+9. How does `EventFilter.lastN(20)` differ from `MessageWindowChatMemory.maxMessages(20)`?
+10. Does compaction delete covered `SessionEvent` entries?
+11. How do `getMessages` and `getActiveMessages` differ in scope?
+12. Why does `sessionService.delete(id)` not delete memories stored in a Vector Store?
+13. Why can `ChatMemory.CONVERSATION_ID` continue working with Session Advisors?
+14. Does keeping the same context key mean legacy data migrates automatically?
+15. What is the purpose of `SessionAttributes.PRINCIPAL_NAME`?
+16. Does `findByMetadata` replace authorization?
+17. Why must a missing session ID fail closed?
+18. What is the purpose of `appendEvents(..., expectedVersion)`?
+19. Is optimistic versioning enough to allow concurrent `ChatClient` calls/tool loops on one session?
+20. Why can a Session event log contain more records than legacy flat memory?
+21. How can you retrieve an old message hidden from prompts by compaction?
+22. Does session recall use embeddings/vector search?
+23. When `sessionIdInToolContext(true)` is enabled, where can the session ID travel?
+24. Which `JdbcSessionRepository` dialects are supported in 2.1.0?
+25. Why do you still need a scheduled job to purge sessions past `expiresAt`?
+26. When a model stream is cancelled, is the assistant event guaranteed to be written?
+27. What happens if you migrate the repository class without migrating data?
+28. Why can attaching two Memory Advisors on the same `ChatClient` cause duplicates?
+29. Why must rollbacks account for session events written after cutover?
+30. Which tests must pass before decommissioning a legacy repository?
 
-## 50. Kết luận: chuyển tư duy từ danh sách message sang session event lifecycle
+## 50. Conclusion: Shifting Mindset from Message Lists to Session Event Lifecycles
 
-**Sự khác biệt cốt lõi giữa hai API không nằm ở cách đặt tên.** `ChatMemory` và `ChatMemoryRepository` giải quyết lưu/truy xuất danh sách thông điệp theo conversation ID, có thể áp một cửa sổ được ghi lại như trạng thái mới. `SessionService` và `SessionRepository` quản lý **identity session, event log, version và active view**; compaction giúp ngữ cảnh gọn đi trong khi event nguồn vẫn có thể được tra cứu lại.
+**The core difference between the two APIs is not naming.** `ChatMemory` and `ChatMemoryRepository` persist and retrieve message lists per conversation ID, applying a window written back as the new state. `SessionService` and `SessionRepository` manage **session identity, append-only event logs, versioning, and active views**; compaction keeps prompts concise while leaving source events queryable.
 
-**`SessionAdvisors` là một cặp phối hợp.** `SessionTurnAdvisor` làm việc ở ranh giới toàn lượt và xử lý compaction/tool-edge cases; `SessionMemoryAdvisor` nạp history và lưu request/response theo từng model round. Chỉ gắn một trong hai không tương đương cấu hình chuẩn; gắn thêm Memory Advisor legacy trên cùng request lại gây nguy cơ hai owner ghi.
+**`SessionAdvisors` is a coordinated pair.** `SessionTurnAdvisor` operates at the full-turn boundary to handle compaction and tool edge cases; `SessionMemoryAdvisor` loads history and writes requests/responses per model round. Attaching only one falls short of the standard setup, while stacking a legacy Memory Advisor alongside it risks dual-write corruption.
 
-Khi nâng lên Spring AI 2.1+, hãy **khóa BOM, chọn SessionRepository thực có hỗ trợ, kiểm tra session ID đã được phân quyền, chuyển dữ liệu cũ bằng kế hoạch riêng, định nghĩa window/compaction, test tool/stream/concurrency và quản lý retention/deletion**. Không tuyên bố migration hoàn thành chỉ vì IDE không còn cảnh báo deprecated.
+When upgrading to Spring AI 2.1+, **pin your BOM, pick a genuinely supported `SessionRepository`, enforce authorized session IDs, migrate legacy data via a dedicated plan, configure windows/compaction, test tools/streaming/concurrency, and manage retention/deletion**. Never declare migration finished simply because IDE deprecation warnings disappeared.
 
-Trong module **SPRING_AI_MEMORY_ADVISORS**, mục tiêu cuối không phải dùng API mới bằng mọi giá, mà là **giữ đúng lịch sử, tránh lộ dữ liệu, bảo toàn tính hợp lệ của tool messages và có thể phục hồi qua các lần nâng phiên bản**.
+In the **SPRING_AI_MEMORY_ADVISORS** module, the ultimate goal is not chasing new APIs for their own sake, but **preserving accurate history, preventing data leaks, keeping tool messages valid, and staying resilient across version upgrades**.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Spring AI 2.1 – Session Memory](https://docs.spring.io/spring-ai/reference/api/session.html): kiến trúc session, event log, module/starter, in-memory và JDBC.
-- [Spring AI 2.1 – ChatClient Integration](https://docs.spring.io/spring-ai/reference/api/session/chat-client.html): `SessionAdvisors`, order, tool loop, context keys, `MessageFilter`/`EventFilter`.
-- [Spring AI 2.1 – Session Concepts](https://docs.spring.io/spring-ai/reference/api/session/concepts.html): metadata, event types, active view, turns.
-- [Spring AI 2.1 – Compaction](https://docs.spring.io/spring-ai/reference/api/session/compaction.html): trigger/strategy, window theo lượt, compaction boundary và summary.
-- [Spring AI 2.1 – Event Filtering](https://docs.spring.io/spring-ai/reference/api/session/event-filter.html): filter khi đọc, active vs full log, lastN window.
-- [Spring AI 2.1 – Recall](https://docs.spring.io/spring-ai/reference/api/session/recall.html): `searchEvents`, `EventQuery` và `SessionRecallTools`.
-- [Spring AI 2.1 – JDBC Repository](https://docs.spring.io/spring-ai/reference/api/session/jdbc.html): các bảng `AI_SESSION`, `AI_SESSION_EVENT`, dialects, serialization và transaction.
-- [Spring AI 2.1 – Session Extension Points](https://docs.spring.io/spring-ai/reference/api/session/extending.html): event types, version checking và custom Advisors/services.
-- [Spring AI – Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): API legacy, deprecation và sự khác biệt với Vector Store memory.
-- [Spring AI – Upgrade Notes](https://docs.spring.io/spring-ai/reference/upgrade-notes.html): thông báo deprecated từ 2.1.0 và lộ trình 3.0.
-- [Spring AI – Migrating to Session Memory](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/upgrading/session-memory.html): bảng mapping và lưu ý hai hệ JDBC không dùng chung tables; cần đối chiếu stable release với tài liệu SNAPSHOT.
-- [Spring AI 2.1 Javadoc – SessionService](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/session/SessionService.html): method thực.
-- [Spring AI 2.1 Javadoc – SessionRepository](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/session/SessionRepository.html): append, event version, delete, expiry.
-- [Spring AI 2.1 Javadoc – SessionAdvisors](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/session/advisor/SessionAdvisors.html): package, builder và helper truyền session ID.
-- [Spring AI – Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): vị trí Memory Advisor legacy và tool loop.
+- [Spring AI 2.1 – Session Memory](https://docs.spring.io/spring-ai/reference/api/session.html): session architecture, event logs, modules/starters, in-memory, and JDBC.
+- [Spring AI 2.1 – ChatClient Integration](https://docs.spring.io/spring-ai/reference/api/session/chat-client.html): `SessionAdvisors`, order, tool loops, context keys, and `MessageFilter`/`EventFilter`.
+- [Spring AI 2.1 – Session Concepts](https://docs.spring.io/spring-ai/reference/api/session/concepts.html): metadata, event types, active views, and turns.
+- [Spring AI 2.1 – Compaction](https://docs.spring.io/spring-ai/reference/api/session/compaction.html): triggers/strategies, turn-aware windows, compaction boundaries, and summaries.
+- [Spring AI 2.1 – Event Filtering](https://docs.spring.io/spring-ai/reference/api/session/event-filter.html): read-side filters, active vs. full logs, and `lastN` windows.
+- [Spring AI 2.1 – Recall](https://docs.spring.io/spring-ai/reference/api/session/recall.html): `searchEvents`, `EventQuery`, and `SessionRecallTools`.
+- [Spring AI 2.1 – JDBC Repository](https://docs.spring.io/spring-ai/reference/api/session/jdbc.html): `AI_SESSION` / `AI_SESSION_EVENT` tables, dialects, serialization, and transactions.
+- [Spring AI 2.1 – Session Extension Points](https://docs.spring.io/spring-ai/reference/api/session/extending.html): event types, version checks, and custom Advisors/services.
+- [Spring AI – Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): legacy APIs, deprecations, and differences from Vector Store memory.
+- [Spring AI – Upgrade Notes](https://docs.spring.io/spring-ai/reference/upgrade-notes.html): 2.1.0 deprecation notices and 3.0 roadmap.
+- [Spring AI – Migrating to Session Memory](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/upgrading/session-memory.html): mapping tables and note that both JDBC systems use separate tables; verify SNAPSHOT docs against stable releases.
+- [Spring AI 2.1 Javadoc – SessionService](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/session/SessionService.html): concrete method signatures.
+- [Spring AI 2.1 Javadoc – SessionRepository](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/session/SessionRepository.html): append, event versioning, delete, and expiry.
+- [Spring AI 2.1 Javadoc – SessionAdvisors](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/session/advisor/SessionAdvisors.html): package, builder, and session ID helpers.
+- [Spring AI – Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): legacy Memory Advisor placement and tool loop.
 
-*Các đoạn code minh họa API Spring AI 2.1.0 hoặc API legacy có phân biệt rõ. Người học cần kiểm tra BOM, Java/Spring Boot version và Javadoc của release thực dùng; những tính năng mới ở SNAPSHOT không tự được coi là có trong production. Nội dung local được viết trong STEP 4, còn Content QA học thuật và integration/compile tests thuộc STEP 6 của quy trình.*
+*Code snippets illustrate either Spring AI 2.1.0 APIs or clearly marked legacy APIs. Learners must verify the BOM, Java/Spring Boot versions, and Javadoc of the release actually in use; SNAPSHOT features must not be assumed production-ready. Local content was authored in STEP 4, while academic Content QA and integration/compile tests belong to STEP 6 of the workflow.*

@@ -1,58 +1,58 @@
-# Đánh giá lựa chọn populator, tác vụ ứng dụng hoặc công cụ migration
+# Evaluating the choice of populator, application task, or migration tool
 
-## 1. Bài toán: cùng là tạo dữ liệu nhưng khác trách nhiệm
+## 1. The problem: creating data with different responsibilities
 
-Một ứng dụng dùng Spring Data có thể cần nạp danh mục mẫu khi chạy local, bổ sung cấu hình nghiệp vụ sau một bản phát hành, hoặc chuyển dữ liệu cũ sang cấu trúc mới. Cả ba việc đều có thao tác ghi dữ liệu, nhưng yêu cầu về thời điểm thực thi, khả năng chạy lại và lịch sử thay đổi rất khác nhau.
+An application using Spring Data may need to load sample catalogs when running locally, add business configuration after a release, or transform legacy data into a new structure. All three involve writing data, yet their requirements for execution timing, re-runnability, and change history differ widely.
 
-Trong phạm vi Spring Data Commons, cần phân biệt ba lựa chọn:
+Within the scope of Spring Data Commons, distinguish three options:
 
-- **Repository populator** đọc dữ liệu đầu vào, xác định kiểu đối tượng và ghi thông qua repository. Cách này phù hợp với bộ dữ liệu nhỏ, có sẵn, thường dùng cho demo hoặc môi trường phát triển.
-- **Tác vụ ứng dụng** là mã Java do ứng dụng điều phối, có thể gọi repository, dịch vụ nghiệp vụ và các thành phần khác. Cách này phù hợp khi việc khởi tạo cần tính toán, điều kiện hoặc quy trình riêng.
-- **Công cụ migration** quản lý các thay đổi dữ liệu hoặc cấu trúc theo phiên bản và lưu lịch sử thực thi. Cách này phù hợp với quá trình nâng cấp có kiểm soát, đặc biệt trong môi trường production.
+- **Repository populator** reads input data, determines object types, and writes through repositories. This fits small, static datasets typically used for demos or development environments.
+- **Application task** is application-orchestrated Java code that can invoke repositories, business services, and other components. This fits initialization requiring calculations, conditions, or custom workflows.
+- **Migration tool** manages versioned data or structural changes and records execution history. This fits controlled upgrades, especially in production environments.
 
-Repository, CRUD và metadata kiểu miền là các abstraction dùng chung. Chúng không làm cho transaction, upsert, khóa, tạo index hoặc migration trở nên giống nhau trên mọi kho dữ liệu. Quyết định phải dựa trên yêu cầu nghiệp vụ và khả năng của Spring Data module cùng datastore thực tế.
+Repositories, CRUD, and domain-type metadata are shared abstractions. They do not make transactions, upserts, locking, index creation, or migrations identical across all data stores. Decisions must rest on business requirements and the capabilities of the actual Spring Data module and datastore.
 
-### Tình huống xuyên suốt
+### Cross-cutting scenario
 
-Hệ thống quản lý học tập có ba nhu cầu:
+A learning management system has three needs:
 
-1. Local cần một số khách hàng và khóa học để lập trình viên thử phân trang, sắp xếp và truy vấn.
-2. Môi trường triển khai cần tạo bản ghi cấu hình mặc định khi chưa tồn tại, với giá trị phụ thuộc cấu hình ứng dụng.
-3. Bản phát hành mới cần bổ sung trường `normalized_email` cho dữ liệu khách hàng cũ và thiết lập ràng buộc duy nhất khi phù hợp.
+1. Local development needs some customers and courses so developers can test pagination, sorting, and queries.
+2. Deployment environments need default configuration records created when absent, with values depending on application settings.
+3. A new release needs to populate a `normalized_email` field for existing customer records and add a unique constraint when ready.
 
-Không nên mặc định chọn cùng một cơ chế cho cả ba nhu cầu. Bộ dữ liệu local, việc tính giá trị mặc định và việc nâng cấp dữ liệu đang vận hành có vòng đời khác nhau.
+Do not default to the same mechanism for all three needs. A local dataset, computing defaults, and upgrading live operational data have different lifecycles.
 
-## 2. Xác định loại công việc trước khi chọn công cụ
+## 2. Classify the work before picking a tool
 
-| Loại công việc | Ví dụ | Yêu cầu chính | Lựa chọn thường phù hợp |
+| Work category | Example | Primary requirements | Usually suitable option |
 | --- | --- | --- | --- |
-| Fixture hoặc dữ liệu demo | Một số khách hàng để thử màn hình tìm kiếm | Dễ đọc, dễ tạo lại, cách ly môi trường | Populator hoặc bộ nạp dữ liệu của test |
-| Khởi tạo có điều kiện | Tạo cấu hình mặc định theo tenant | Quy tắc nghiệp vụ, kiểm soát chạy lại và đồng thời | Tác vụ ứng dụng |
-| Dữ liệu tham chiếu theo phiên bản | Thêm mã trạng thái bắt buộc cho phiên bản mới | Thứ tự thay đổi, lịch sử triển khai | Migration hoặc tác vụ có sổ theo dõi tương đương |
-| Thay đổi cấu trúc | Thêm cột, index, ràng buộc | Khả năng riêng của datastore, tương thích khi triển khai | Công cụ migration phù hợp kho dữ liệu |
-| Backfill quy mô lớn | Tính lại trường cho hàng triệu bản ghi | Chia lô, checkpoint, giới hạn tải, tiếp tục sau lỗi | Tác vụ chuyên biệt, có thể phối hợp migration |
+| Fixtures or demo data | A few customers to exercise search screens | Readable, reproducible, environment-isolated | Populator or test data loader |
+| Conditional initialization | Creating per-tenant default configuration | Business rules, re-run and concurrency control | Application task |
+| Versioned reference data | Adding a mandatory status code for a new release | Change ordering, deployment history | Migration or task with an equivalent ledger |
+| Structural changes | Adding columns, indexes, constraints | Datastore-specific capabilities, deployment compatibility | Migration tool suited to the datastore |
+| Large-scale backfill | Recomputing a field across millions of records | Chunking, checkpoints, load throttling, resumability | Dedicated task, optionally coordinated with migration |
 
-Dữ liệu tham chiếu không tự động đồng nghĩa với dữ liệu demo. Nếu một bản ghi bắt buộc phải xuất hiện trong production để phiên bản ứng dụng mới hoạt động đúng, việc bổ sung nó cần có trách nhiệm triển khai và khả năng kiểm chứng rõ ràng.
+Reference data does not automatically mean demo data. If a record must exist in production for a new application version to function properly, adding it requires clear deployment ownership and verifiability.
 
-Cũng cần tách **khởi tạo dữ liệu** khỏi **tạo cấu trúc lưu trữ**. Repository populator không thay thế công cụ tạo bảng, collection, index hoặc ràng buộc. Cơ chế khởi tạo bằng script SQL của framework cũng là một lựa chọn khác; không nên gọi mọi cơ chế nạp dữ liệu lúc startup là repository populator.
+Also separate **data initialization** from **creating storage structures**. A repository populator does not replace tools creating tables, collections, indexes, or constraints. Framework SQL script initialization is yet another option; do not call every startup data-loading mechanism a repository populator.
 
-## 3. Repository populator: nạp đối tượng qua repository
+## 3. Repository populator: loading objects through repositories
 
-### 3.1. Luồng xử lý
+### 3.1. Processing flow
 
-Một repository populator đi theo luồng khái quát:
+A repository populator follows a high-level flow:
 
 ```text
-Tài nguyên dữ liệu
-    -> đọc và chuyển thành đối tượng miền
-    -> xác định repository quản lý kiểu miền đó
-    -> gọi thao tác lưu qua repository
-    -> datastore thực hiện ghi theo mapping và semantics của module
+Data resource
+    -> read and convert into domain objects
+    -> identify repository managing that domain type
+    -> invoke save operation via repository
+    -> datastore performs write per module mapping and semantics
 ```
 
-Điểm quan trọng là populator hoạt động ở mức đối tượng và repository. Nó không có cùng vai trò với trình chạy SQL hoặc hệ thống version hóa cơ sở dữ liệu.
+The key point is that populators operate at the object and repository level. They do not play the same role as a SQL runner or a database versioning system.
 
-Ví dụ dữ liệu JSON cho bộ đọc populator dựa trên Jackson có thể có dạng:
+Sample JSON data for a Jackson-based populator reader might look like:
 
 ```json
 [
@@ -71,35 +71,35 @@ Ví dụ dữ liệu JSON cho bộ đọc populator dựa trên Jackson có th�
 ]
 ```
 
-Trong cơ chế này, `_class` cung cấp thông tin kiểu để bộ đọc tạo đối tượng phù hợp. Đây là metadata của đầu vào populator; không được suy ra rằng mọi datastore sẽ lưu nguyên trường `_class` theo cùng một cách. Metadata được lưu trong kho còn phụ thuộc converter và mapping của module.
+In this mechanism, `_class` supplies type information so the reader instantiates the right object. That is metadata for the populator input; do not assume every datastore persists a `_class` field in the same way. Metadata stored in the backend depends on the module's converters and mappings.
 
-Kiểu `Customer` phải có repository được đăng ký, có cấu hình ánh xạ hợp lệ và có thể được bộ đọc tạo đối tượng. Đoạn JSON chỉ minh họa đầu vào; nó chưa phải cấu hình chạy đầy đủ. Cách đăng ký factory, bộ đọc và tài nguyên cần khớp với phiên bản Spring Data cùng thư viện JSON/XML đang sử dụng.
+The `Customer` type must have a registered repository, valid mapping configuration, and be instantiable by the reader. The JSON snippet illustrates input only; it is not a complete runnable setup. How factories, readers, and resources are registered must match the active Spring Data version and JSON/XML libraries.
 
-### 3.2. Khi nào nên dùng
+### 3.2. When to use it
 
-Populator có giá trị khi dữ liệu tương đối nhỏ, ít logic, được quản lý cùng mã nguồn và có thể nạp lại trong môi trường có vòng đời ngắn. Ví dụ, một bộ dữ liệu local giúp lập trình viên quan sát kết quả của derived queries, projection hoặc `Pageable` với dữ liệu biết trước.
+A populator is valuable when data is relatively small, low on business logic, managed alongside source code, and reloadable in short-lived environments. For instance, a local dataset helps developers observe derived queries, projections, or `Pageable` behavior against known records.
 
-Đối với test, cần xem fixture được nạp lúc nào và được dọn thế nào. Test chia sẻ cùng một Spring context hoặc datastore có thể ảnh hưởng lẫn nhau nếu cùng sửa fixture. Số bản ghi ban đầu đúng không bảo đảm từng test được cách ly.
+For tests, check when fixtures load and how they are cleaned up. Tests sharing the same Spring context or datastore can interfere with each other if both mutate fixtures. Having the right initial record count does not guarantee individual tests are isolated.
 
-### 3.3. Những điều populator không tự bảo đảm
+### 3.3. Guarantees a populator does not provide on its own
 
-- **Không tự có lịch sử migration:** việc nạp thành công không mặc nhiên tạo phiên bản thay đổi, checksum hoặc lịch sử vận hành.
-- **Không tự idempotent:** nạp lại có thể thêm bản ghi, cập nhật bản ghi hoặc thất bại, tùy ID, cách nhận diện entity mới, ràng buộc và implementation của repository.
-- **Không tự có một transaction cho toàn bộ tài nguyên:** phạm vi transaction phụ thuộc cách gọi và transaction manager thực tế. Một lỗi ở giữa có thể để lại dữ liệu đã ghi trước đó.
-- **Không bảo đảm thứ tự phụ thuộc nghiệp vụ chỉ từ danh sách JSON:** quan hệ giữa các đối tượng cần mapping, thứ tự nạp hoặc quy trình riêng phù hợp.
-- **Không tự đồng bộ nhiều instance:** nếu nhiều bản sao ứng dụng cùng nạp, cần xử lý xung đột và cạnh tranh ở tầng phù hợp.
+- **No built-in migration history:** a successful load does not implicitly record change versions, checksums, or operational logs.
+- **Not inherently idempotent:** reloading may insert records, update records, or fail depending on IDs, new-entity detection, constraints, and repository implementation.
+- **No automatic single transaction across all resources:** transaction scope depends on callers and the actual transaction manager. A mid-run failure may leave earlier writes behind.
+- **No business dependency ordering solely from a JSON list:** relationships across objects need matching mappings, load ordering, or dedicated workflows.
+- **No automatic multi-instance synchronization:** if multiple application replicas load concurrently, handle conflicts and races at the right layer.
 
-ID cố định giúp định danh fixture, nhưng chưa đủ để chứng minh an toàn khi chạy lại. Chẳng hạn, entity có ID gán trước có thể được repository nhận diện là mới hay đã tồn tại theo metadata khác nhau. Cần hiểu cơ chế phát hiện entity mới của module; không nên mặc định `save` là một lệnh upsert đồng nhất trên mọi kho dữ liệu.
+Fixed IDs identify fixture items, yet do not prove reload safety. For example, an entity with a pre-assigned ID may be classified by a repository as new or existing under different metadata rules. Understand your module's new-entity detection; do not assume `save` is a uniform upsert across all datastores.
 
-Nếu nạp lại một đối tượng chứa giá trị mặc định, thao tác lưu còn có thể thay thế các giá trị người dùng đã chỉnh. Do đó, populator cho demo nên được bật rõ ràng trong môi trường được phép dùng dữ liệu mẫu.
+If reloading an object carrying default values, saving can also overwrite user-modified fields. Consequently, demo populators should be enabled explicitly in environments permitted to use sample data.
 
-## 4. Tác vụ ứng dụng: linh hoạt nhưng phải tự quản lý vòng đời
+## 4. Application tasks: flexible yet must manage their own lifecycle
 
-### 4.1. Vai trò của tác vụ
+### 4.1. Role of an application task
 
-Tác vụ ứng dụng phù hợp khi việc tạo dữ liệu cần đọc cấu hình, tính giá trị, gọi dịch vụ nghiệp vụ hoặc xử lý theo từng tenant. Trong ứng dụng Spring Boot, `ApplicationRunner` là một điểm tích hợp có thể dùng để gọi logic khởi tạo sau khi context đã được tạo. `ApplicationRunner` thuộc Spring Boot, không phải abstraction do Spring Data Commons cung cấp.
+An application task fits when creating data requires reading configuration, computing values, calling business services, or handling per-tenant logic. In Spring Boot applications, `ApplicationRunner` is an integration point to invoke initialization logic after the context is built. `ApplicationRunner` belongs to Spring Boot, not Spring Data Commons.
 
-Ví dụ dưới đây minh họa một tác vụ local có thể gọi dịch vụ riêng:
+The example below illustrates a local task calling a dedicated service:
 
 ```java
 @Configuration
@@ -119,17 +119,17 @@ class LocalSeedConfiguration {
 ```
 
 ```yaml
-# Cấu hình minh họa cho môi trường local
+# Illustrative configuration for local environment
 app:
   seed:
     enabled: true
 ```
 
-Các đoạn mã cấu hình lược bỏ import và phần khai báo bean dịch vụ. `DefaultSettingsInitializer` nên là bean riêng để giữ logic nghiệp vụ và, nếu cần, áp dụng transaction qua proxy phù hợp. Không nên đặt toàn bộ quy trình khởi tạo vào constructor hoặc chỉ dựa vào một lời gọi nội bộ để kỳ vọng annotation transaction luôn có hiệu lực.
+Configuration snippets omit imports and service bean declarations. `DefaultSettingsInitializer` should be a separate bean to hold business logic and, when needed, apply transactions through an appropriate proxy. Do not place the entire initialization flow inside a constructor or rely on internal self-invocation expecting transaction annotations to take effect.
 
-### 4.2. Định nghĩa chính sách ghi trước khi cài đặt
+### 4.2. Define the write policy before implementing
 
-Giả sử repository quản lý cấu hình:
+Suppose a repository manages settings:
 
 ```java
 interface SettingRepository extends CrudRepository<Setting, String> {
@@ -137,219 +137,219 @@ interface SettingRepository extends CrudRepository<Setting, String> {
 }
 ```
 
-`Setting` là đối tượng miền được ánh xạ theo module thực tế; ví dụ không giả định annotation hay kiểu ID dùng chung cho mọi datastore. Phương thức derived query cũng cần được module đang dùng hỗ trợ.
+`Setting` is a domain object mapped per the active module; the example assumes no universal annotations or ID types across all datastores. Derived query methods must also be supported by the module in use.
 
-Logic ứng dụng có thể được mô tả bằng mã giả:
+Application logic can be described in pseudocode:
 
 ```text
 ensureDefaults():
-    đọc cấu hình mong muốn
-    tìm bản ghi theo khóa nghiệp vụ "course.page-size"
-    nếu chưa có:
-        tạo bản ghi với giá trị mặc định
-    nếu đã có:
-        giữ nguyên giá trị người vận hành đã chỉnh
-    ghi nhận kết quả và lý do bỏ qua
+    read desired configuration
+    look up record by business key "course.page-size"
+    if absent:
+        create record with default value
+    if present:
+        preserve operator-modified value
+    record outcome and skip reason
 ```
 
-Cần phân biệt ba chính sách:
+Distinguish three policies:
 
-| Chính sách | Khi chạy lại | Rủi ro cần xử lý |
+| Policy | On re-run | Risk to manage |
 | --- | --- | --- |
-| Chỉ tạo khi thiếu | Giữ nguyên dữ liệu đã tồn tại | Cạnh tranh giữa kiểm tra và tạo |
-| Đồng bộ về trạng thái mong muốn | Cập nhật dữ liệu khác cấu hình | Ghi đè chỉnh sửa hợp lệ |
-| Chuyển đổi một lần theo phiên bản | Bỏ qua khi bước đó đã hoàn tất | Cần lịch sử và cơ chế tiếp tục sau lỗi |
+| Create only when missing | Keeps existing data intact | Race between check and create |
+| Sync to desired state | Updates data differing from config | Overwrites valid manual edits |
+| Versioned one-time transition | Skips once that step completed | Needs history and post-failure resume logic |
 
-Chính sách thứ ba gần với migration. Nếu tự xây dựng bằng Java, ứng dụng phải tự cung cấp những khả năng cần thiết, như mã bước thay đổi, trạng thái, khóa điều phối và kiểm chứng hoàn tất.
+The third policy approaches a migration. If built yourself in Java, the application must supply required capabilities such as change step IDs, state tracking, coordination locks, and completion verification.
 
-### 4.3. Idempotency không đồng nghĩa với an toàn khi chạy đồng thời
+### 4.3. Idempotency does not mean concurrency safety
 
-Mẫu `findByCode` rồi `save` có thể cho kết quả đúng khi một tiến trình chạy hai lần liên tiếp. Nó vẫn có thể tạo trùng khi hai tiến trình cùng thấy rằng bản ghi chưa tồn tại.
+A `findByCode` then `save` pattern may work when a single process runs twice sequentially. It can still create duplicates when two processes both observe the record is absent.
 
 ```text
-Instance A: tìm -> chưa có
-Instance B: tìm -> chưa có
-Instance A: tạo bản ghi
-Instance B: cũng tạo bản ghi
+Instance A: look up -> not found
+Instance B: look up -> not found
+Instance A: create record
+Instance B: also creates record
 ```
 
-Tùy datastore, cần kết hợp một hoặc nhiều biện pháp:
+Depending on the datastore, combine one or more safeguards:
 
-- Ràng buộc hoặc unique index cho khóa nghiệp vụ.
-- Thao tác ghi có điều kiện hoặc upsert nguyên tử khi kho dữ liệu hỗ trợ đúng semantics cần thiết.
-- Khóa điều phối hoặc cơ chế chọn một tiến trình chạy tác vụ.
-- Xử lý lỗi trùng khóa và đọc lại bản ghi đã được tiến trình khác tạo.
+- Constraints or unique indexes on business keys.
+- Conditional writes or atomic upserts when the datastore supports the exact needed semantics.
+- Coordination locks or leader selection so only one process runs the task.
+- Catching duplicate-key errors and re-reading the record created by another process.
 
-Không nên bắt mọi exception rồi coi là thành công. Lỗi kết nối, lỗi mapping và vi phạm dữ liệu khác phải được xử lý riêng. Với kho có transaction, một lỗi ghi có thể khiến transaction không còn dùng được; việc đọc lại hoặc retry cần đặt ở ranh giới transaction thích hợp.
+Do not catch all exceptions and treat them as success. Connection errors, mapping errors, and other data violations must be handled separately. In transactional stores, a write error can render the current transaction unusable; re-reading or retrying must sit at an appropriate transaction boundary.
 
-### 4.4. Dữ liệu lớn cần tác vụ có thể tiếp tục
+### 4.4. Large datasets need resumable tasks
 
-Không nên nạp toàn bộ dữ liệu bằng `findAll()` rồi sửa trong bộ nhớ nếu số lượng bản ghi lớn. Có thể dùng phân trang, sắp xếp ổn định hoặc truy vấn theo mốc ID để chia lô, tùy API và module hỗ trợ.
+Do not load all data via `findAll()` and mutate in memory when record counts are large. Use pagination, stable sorting, or keyset/ID-cursor queries to process in chunks, depending on API and module support.
 
-Nếu tác vụ cập nhật chính trường dùng để lọc tập chưa xử lý, phân trang theo offset có thể bỏ sót bản ghi khi tập kết quả co lại. Một chiến lược theo khóa ổn định hoặc lấy lại lô đầu tiên của tập chưa xử lý có thể phù hợp hơn. Mỗi chiến lược vẫn cần xét dữ liệu được ghi thêm trong lúc chạy.
+If the task updates the very field used to filter unprocessed rows, offset pagination can skip records as the result set shrinks. A stable-key cursor or repeatedly taking the first batch of unprocessed items may fit better. Every strategy must still account for new writes arriving concurrently.
 
-Tác vụ dài nên có checkpoint, số bản ghi đã xử lý, cách retry và điều kiện hoàn tất. Những việc này thường nên tách khỏi startup để một lần backfill lớn không làm ứng dụng chậm sẵn sàng hoặc liên tục khởi động thất bại.
+Long-running tasks should maintain checkpoints, processed counts, retry rules, and completion conditions. These usually belong outside startup so a large backfill neither delays readiness nor repeatedly fails application boot.
 
-## 5. Công cụ migration: quản lý sự tiến hóa theo phiên bản
+## 5. Migration tools: managing versioned evolution
 
-### 5.1. Những khả năng cần tìm
+### 5.1. Capabilities to look for
 
-Một công cụ migration phù hợp thường cung cấp hoặc hỗ trợ xây dựng:
+A suitable migration tool usually provides or helps build:
 
-- Danh sách thay đổi có thứ tự hoặc quan hệ phụ thuộc rõ ràng.
-- Lịch sử thay đổi đã áp dụng cho từng môi trường.
-- Cơ chế phát hiện thay đổi nội dung đã được áp dụng, tùy loại migration và cấu hình.
-- Điều phối để tránh nhiều tiến trình cùng thực thi một bước thay đổi.
-- Kết quả và lỗi phục vụ vận hành, cùng khả năng chạy trong quy trình triển khai.
+- An ordered list of changes or explicit dependency relationships.
+- History of applied changes per environment.
+- Mechanisms to detect edits to already-applied content, depending on migration type and config.
+- Coordination to prevent multiple processes from executing the same change step simultaneously.
+- Operational output and error reporting, plus integration into deployment pipelines.
 
-Không phải mọi công cụ đều cung cấp cùng một cơ chế rollback, transaction hoặc checksum. Ví dụ, Flyway và Liquibase thường được dùng trong hệ sinh thái cơ sở dữ liệu quan hệ; khả năng hỗ trợ datastore cụ thể, edition, extension và kiểu thay đổi cần được xác nhận cho công cụ đã chọn. Không suy ra rằng công cụ chạy SQL sẽ quản lý được mọi repository của Spring Data.
+Not every tool offers identical rollback, transaction, or checksum mechanics. For instance, Flyway and Liquibase are common in relational database ecosystems; support for a specific datastore, edition, extension, and change type must be verified for the chosen tool. Do not assume a SQL runner manages every Spring Data repository.
 
-### 5.2. Ví dụ thay đổi dữ liệu có phiên bản
+### 5.2. Example of a versioned data change
 
-Trong một ứng dụng dùng cơ sở dữ liệu quan hệ, một bước migration có thể thêm mã trạng thái bắt buộc:
+In an application using a relational database, a migration step might add a mandatory status code:
 
 ```sql
--- Ví dụ minh họa cho một bước migration có phiên bản.
--- Giả định bảng course_status đã tồn tại.
+-- Illustrative example of a versioned migration step.
+-- Assumes table course_status already exists.
 INSERT INTO course_status (code, label)
-VALUES ('ARCHIVED', 'Đã lưu trữ');
+VALUES ('ARCHIVED', 'Archived');
 ```
 
-Nếu bước này được quản lý bằng loại migration có phiên bản chạy một lần, công cụ dựa vào lịch sử để biết đã áp dụng. Bản thân câu `INSERT` trên không idempotent nếu bị chạy trực tiếp lần thứ hai. Đó là hai lớp bảo vệ khác nhau: **quản lý lần thực thi** và **semantics của câu lệnh**.
+If managed as a run-once versioned migration, the tool relies on history to know it was applied. The `INSERT` statement itself is not idempotent if executed directly a second time. Those are two separate protection layers: **execution management** and **statement semantics**.
 
-Vẫn cần định nghĩa ràng buộc duy nhất cho `code` và cách xử lý trường hợp dữ liệu đã được tạo ngoài migration. Lịch sử migration không sửa được trạng thái dữ liệu đã bị thay đổi thủ công. Khi cần tương thích với dữ liệu có sẵn, dùng tiền điều kiện hoặc câu lệnh phù hợp với dialect và chính sách của hệ thống.
+You still need a unique constraint on `code` and handling for data created outside migrations. Migration history cannot fix data altered manually. When compatibility with pre-existing data is required, use preconditions or statements suited to your dialect and system policy.
 
-Với thay đổi đã được áp dụng trong môi trường dùng chung, thông thường nên tạo migration tiếp theo để sửa dữ liệu, thay vì âm thầm sửa nội dung migration cũ. Việc sửa lịch sử, repair hoặc đánh dấu bỏ qua phải tuân theo quy trình của công cụ và được kiểm chứng riêng.
+For changes already applied in shared environments, it is standard practice to create a subsequent migration to correct data rather than quietly editing an old migration. Editing history, repairing, or marking skipped must follow the tool's workflow and be verified separately.
 
-### 5.3. Transaction và rollback có giới hạn thực tế
+### 5.3. Transactions and rollbacks have practical limits
 
-Không thể mặc định tất cả DDL và DML đều được rollback chung. Khả năng transaction của thao tác thay đổi cấu trúc phụ thuộc cơ sở dữ liệu; một số công cụ còn chia phạm vi transaction theo cách riêng.
+You cannot assume all DDL and DML roll back together. Transactional support for structural changes depends on the database; some tools also scope transactions in their own way.
 
-Cũng không thể coi rollback ứng dụng là rollback dữ liệu. Khi người dùng đã tạo dữ liệu theo cấu trúc mới, quay về binary cũ có thể không đủ an toàn. Một kế hoạch nâng cấp cần xác định:
+Nor is rolling back the application equivalent to rolling back data. Once users have written data under a new schema, reverting to an old binary may not be safe. An upgrade plan should define:
 
-1. Phiên bản cũ và mới cùng chạy được trong khoảng chuyển tiếp hay không.
-2. Dữ liệu nào có thể phục hồi từ backup hoặc bản sao trước chuyển đổi.
-3. Khi nào dùng migration bổ sung để sửa tiến về phía trước.
-4. Thao tác nào là không thể đảo ngược mà không mất thông tin.
+1. Whether old and new versions can run side by side during the transition window.
+2. Which data can be restored from backups or pre-migration snapshots.
+3. When to use forward corrective migrations.
+4. Which operations are irreversible without data loss.
 
-Một hướng triển khai thường hữu ích là thêm cấu trúc tương thích trước, backfill có kiểm soát, chuyển ứng dụng sang sử dụng cấu trúc mới, rồi mới bỏ cấu trúc cũ khi đã hết phụ thuộc.
+A commonly useful rollout pattern is adding compatible structures first, running a controlled backfill, switching the application to use the new structure, and only dropping the old structure once dependencies are gone.
 
-## 6. Ma trận đánh giá ba lựa chọn
+## 6. Evaluation matrix for the three options
 
-| Tiêu chí | Repository populator | Tác vụ ứng dụng | Công cụ migration |
+| Criterion | Repository populator | Application task | Migration tool |
 | --- | --- | --- | --- |
-| Đầu vào chủ yếu | Tài nguyên mô tả đối tượng miền | Mã Java và cấu hình | Script hoặc changeset theo công cụ |
-| Qua repository | Có trong cơ chế populator repository | Có thể, do người viết chọn | Không bắt buộc; thường thao tác trực tiếp với datastore |
-| Logic nghiệp vụ phức tạp | Hạn chế, dễ vượt mục đích | Linh hoạt | Phụ thuộc công cụ; không nên làm changelog khó kiểm soát |
-| Lịch sử thay đổi | Phải bổ sung | Phải bổ sung | Là năng lực cốt lõi của công cụ phù hợp |
-| Khả năng chạy lại | Phụ thuộc dữ liệu và thao tác lưu | Phải thiết kế | Phụ thuộc loại migration và lịch sử |
-| Nhiều instance | Cần cơ chế riêng | Cần cơ chế riêng | Thường có điều phối, cần kiểm tra phạm vi bảo đảm |
-| Thay đổi schema/index | Không phải trách nhiệm chính | Có thể gọi API riêng của datastore | Phù hợp nếu công cụ hỗ trợ datastore đó |
-| Backfill lớn | Thường không phù hợp | Phù hợp khi có chia lô và checkpoint | Có thể điều phối; cần xét tải và transaction |
-| Tính độc lập với phiên bản entity | Bị ràng buộc vào kiểu miền và mapping | Bị ràng buộc nếu dùng entity hiện tại | Có thể tách khỏi entity nếu dùng script/API ổn định |
-| Trường hợp điển hình | Demo, fixture nhỏ | Khởi tạo có điều kiện, xử lý nghiệp vụ | Tiến hóa cấu trúc và dữ liệu theo bản phát hành |
+| Primary input | Resources describing domain objects | Java code and configuration | Tool-specific scripts or changesets |
+| Goes through repository | Yes, in the repository populator mechanism | Optional, chosen by author | Not required; often operates directly on the datastore |
+| Complex business logic | Limited, easily exceeds purpose | Flexible | Tool-dependent; avoid unwieldy changelogs |
+| Change history | Must be added separately | Must be added separately | Core capability of suitable tools |
+| Re-runnability | Depends on data and save semantics | Must be designed | Depends on migration type and history |
+| Multiple instances | Needs separate mechanism | Needs separate mechanism | Usually coordinated; verify guarantee scope |
+| Schema/index changes | Not its primary responsibility | Can call datastore-specific APIs | Suitable if tool supports that datastore |
+| Large backfills | Usually unsuitable | Suitable with chunking and checkpoints | Can coordinate; consider load and transactions |
+| Independence from entity versions | Coupled to domain types and mappings | Coupled if using current entities | Can decouple from entities using stable scripts/APIs |
+| Typical use cases | Demos, small fixtures | Conditional initialization, business processing | Release-driven schema and data evolution |
 
-Bảng này không thay thế việc kiểm tra module cụ thể. Ví dụ, `CrudRepository` cho API CRUD dùng chung nhưng không quy định một cơ chế khóa phân tán, không tự cung cấp unique index và không biến thao tác ghi lên hai datastore thành một transaction chung.
+This matrix does not replace checking the specific module. For example, `CrudRepository` offers a shared CRUD API yet specifies no distributed lock, provides no unique index itself, and does not turn writes across two datastores into a shared transaction.
 
-Một rủi ro của migration viết qua repository là mã của migration cũ có thể tiếp tục phụ thuộc entity đã thay đổi ở phiên bản mới. Khi dựng một môi trường mới và chạy lại toàn bộ lịch sử, migration cũ có thể không còn tương thích. Nếu chọn hướng này, cần thiết kế dữ liệu và lớp truy cập ổn định cho từng bước thay đổi, thay vì mặc định dùng entity mới nhất cho mọi phiên bản lịch sử.
+A risk of writing migrations through repositories is that old migration code may depend on entities modified in newer releases. When provisioning a fresh environment and replaying full history, old migrations may no longer remain compatible. If choosing that route, keep stable data models and access layers per change step instead of blindly reusing the latest entity for all historical versions.
 
-## 7. Quy trình ra quyết định
+## 7. Decision workflow
 
-Có thể lần lượt trả lời các câu hỏi sau:
+Answer these questions in order:
 
-1. **Dữ liệu có được phép xuất hiện trong production không?** Nếu chỉ là demo, giới hạn rõ môi trường và ưu tiên cơ chế đơn giản, có thể tạo lại.
-2. **Đây có phải một bước nâng cấp bắt buộc theo phiên bản không?** Nếu có, ưu tiên migration hoặc cơ chế tương đương có lịch sử và điều phối.
-3. **Có cần tính toán, truy cập dịch vụ hoặc quyết định theo tenant không?** Nếu có, tác vụ ứng dụng thường phù hợp hơn tệp dữ liệu tĩnh.
-4. **Có bao nhiêu bản ghi và có thể chạy trong cửa sổ triển khai không?** Dữ liệu lớn có thể cần backfill độc lập, thay vì giữ một transaction dài.
-5. **Chạy lại, chạy đồng thời và lỗi giữa chừng sẽ để lại trạng thái nào?** Nếu chưa trả lời được, thiết kế chưa đủ để đưa vào vận hành.
-6. **Datastore hỗ trợ điều gì?** Xác định cụ thể transaction, uniqueness, thao tác ghi có điều kiện, DDL và cơ chế khóa mà phương án cần dùng.
+1. **Is the data allowed to appear in production?** If demo-only, clearly scope environments and prefer simple, reproducible mechanisms.
+2. **Is this a mandatory versioned upgrade step?** If yes, prefer migrations or an equivalent mechanism with history and coordination.
+3. **Does it need computation, service calls, or per-tenant decisions?** If yes, an application task usually beats static data files.
+4. **How many records are involved, and can it run within a deployment window?** Large data may need an independent backfill rather than holding a long transaction.
+5. **What state do re-runs, concurrent runs, and mid-run failures leave behind?** Until answered, the design is not ready for operations.
+6. **What does the datastore support?** Specify transactions, uniqueness, conditional writes, DDL, and locking mechanisms required by your approach.
 
-Các cơ chế có thể phối hợp. Điều cần tránh là để hai cơ chế cùng sở hữu một tập dữ liệu mà không có ranh giới. Ví dụ, migration vừa thêm nhãn trạng thái mới trong khi runner luôn đồng bộ về danh sách cũ sẽ khiến trạng thái sau triển khai khó dự đoán.
+Mechanisms can be combined. What to avoid is letting two mechanisms own the same dataset without boundaries. For example, a migration adding a new status label while a runner always syncs back to an old list makes post-deploy state unpredictable.
 
-## 8. Áp dụng vào ba tình huống
+## 8. Applying to the three scenarios
 
-### 8.1. Bộ dữ liệu local phục vụ học Repository
+### 8.1. Local dataset for learning Repositories
 
-**Chọn:** populator với tài nguyên dữ liệu được quản lý cùng ứng dụng.
+**Choice:** populator with data resources managed alongside the application.
 
-**Lý do:** dữ liệu ít, giá trị cố định và môi trường có thể tạo lại. Lập trình viên cần dữ liệu ổn định để thử CRUD, derived query, phân trang, sắp xếp và projection.
+**Rationale:** small data, fixed values, and recreatable environments. Developers need stable records to exercise CRUD, derived queries, pagination, sorting, and projections.
 
-**Điều kiện triển khai:** bật bằng profile/cấu hình local; bảo đảm datastore đích đúng; tạo ID và quan hệ phù hợp module; xác định chạy lại sẽ cập nhật hay báo lỗi. Nếu mục tiêu là bắt đầu từ trạng thái sạch, quy trình tạo lại datastore phải được thiết kế riêng, không gắn thao tác xóa rộng vào khởi động thông thường.
+**Deployment conditions:** enable via local profile/config; ensure target datastore is right; structure IDs and relationships to match the module; decide whether reloads update or fail. If the goal is starting from a clean state, design datastore recreation separately rather than embedding broad wipes into normal startup.
 
-**Kiểm chứng:** dữ liệu mẫu xuất hiện đầy đủ; chạy lại không tạo kết quả ngoài chính sách; môi trường production không bật bộ nạp demo.
+**Verification:** sample data appears completely; re-runs produce no out-of-policy effects; production does not enable the demo loader.
 
-### 8.2. Cấu hình mặc định theo tenant
+### 8.2. Per-tenant default configuration
 
-**Chọn:** tác vụ ứng dụng hoặc quy trình khởi tạo tenant.
+**Choice:** application task or tenant-onboarding workflow.
 
-**Lý do:** giá trị phụ thuộc cấu hình và trạng thái hiện tại. Tenant có thể được tạo sau thời điểm startup, nên runner lúc khởi động chưa chắc là điểm kích hoạt đầy đủ.
+**Rationale:** values depend on configuration and current state. Tenants may be created long after startup, so a startup runner alone is not a complete trigger point.
 
-**Điều kiện triển khai:** có khóa nghiệp vụ như `(tenant_id, code)` với biện pháp chống trùng phù hợp; phân biệt giá trị mặc định với giá trị người dùng đã chỉnh; đặt transaction và retry theo module; quy định ai được chạy tác vụ.
+**Deployment conditions:** business key such as `(tenant_id, code)` with matching duplicate protection; distinguish defaults from user-edited values; configure transactions and retries per module; define who may trigger the task.
 
-**Kiểm chứng:** gọi lại không ghi đè cấu hình đã chỉnh; hai tiến trình khởi tạo cùng tenant không tạo trùng; lỗi giữa chừng có thể tiếp tục theo chính sách đã định.
+**Verification:** re-invoking does not overwrite edited settings; two processes initializing the same tenant do not create duplicates; mid-run failures can resume per policy.
 
-### 8.3. Bổ sung `normalized_email` cho dữ liệu đang vận hành
+### 8.3. Adding `normalized_email` to live operational data
 
-**Chọn:** migration để quản lý thay đổi cấu trúc và mốc triển khai, kết hợp tác vụ backfill nếu dữ liệu lớn.
+**Choice:** migration to manage structural changes and rollout milestones, paired with a backfill task if volume is large.
 
-**Lý do:** đây là sự tiến hóa dữ liệu production, cần thứ tự và khả năng theo dõi. Tính toán có thể gặp email trùng hoặc không hợp lệ, nên không thể chỉ thêm index duy nhất rồi kỳ vọng mọi dữ liệu cũ đều thỏa mãn.
+**Rationale:** this is production data evolution needing ordering and observability. Normalization may encounter duplicate or invalid emails, so you cannot simply add a unique index expecting all legacy data to comply.
 
-**Trình tự minh họa:**
+**Illustrative sequence:**
 
-1. Xác định quy tắc chuẩn hóa và cách xử lý xung đột.
-2. Thêm trường/cột tương thích với phiên bản ứng dụng đang chạy.
-3. Triển khai logic ghi giá trị chuẩn hóa cho bản ghi mới hoặc được cập nhật.
-4. Backfill dữ liệu cũ theo lô, với checkpoint và xử lý cạnh tranh để không ghi đè giá trị mới bằng dữ liệu đọc cũ.
-5. Kiểm tra bản ghi thiếu, không hợp lệ và trùng theo quy tắc nghiệp vụ.
-6. Thiết lập ràng buộc/index khi điều kiện đã thỏa mãn và datastore hỗ trợ.
-7. Chuyển truy vấn sang trường mới và dọn cấu trúc cũ ở bản phát hành thích hợp.
+1. Define normalization rules and conflict resolution.
+2. Add a field/column compatible with the currently running application version.
+3. Deploy logic writing normalized values on new or updated records.
+4. Backfill old data in batches, with checkpoints and concurrency handling so stale reads do not overwrite fresh writes.
+5. Audit missing, invalid, and duplicate records under business rules.
+6. Create the constraint/index once preconditions are satisfied and the datastore supports it.
+7. Switch queries to the new field and remove the old structure in an appropriate future release.
 
-Không đặt toàn bộ quy trình này vào populator chỉ vì cuối cùng nó cũng ghi các đối tượng khách hàng.
+Do not force this entire process into a populator just because it ultimately writes customer objects.
 
-## 9. Quan hệ với auditing, callback và truy vấn
+## 9. Relationship to auditing, callbacks, and queries
 
-Nếu dữ liệu được ghi qua repository, các callback, sự kiện hoặc auditing có thể tham gia tùy module, cấu hình và đường ghi cụ thể. Không nên suy ra rằng mọi dạng bulk operation, cập nhật trực tiếp hoặc migration script sẽ kích hoạt cùng cơ chế.
+If data is written through repositories, callbacks, events, or auditing may participate depending on module, configuration, and write path. Do not assume bulk operations, direct updates, or migration scripts trigger the exact same mechanisms.
 
-Ví dụ, `@CreatedDate`, `@LastModifiedDate` hoặc thông tin người thực hiện không tự có ý nghĩa chỉ vì dữ liệu được đưa vào lúc startup. Cần xác định auditing đã bật chưa, nguồn thời gian là gì và `AuditorAware` trả về ai khi không có người dùng đăng nhập. Với migration ghi trực tiếp, nếu nghiệp vụ cần các cột audit, script hoặc tác vụ phải quản lý chúng theo chính sách tương ứng.
+For example, `@CreatedDate`, `@LastModifiedDate`, or actor metadata do not carry meaning automatically just because data was inserted at startup. Verify whether auditing is enabled, what the time source is, and what `AuditorAware` returns when no user is logged in. For direct-write migrations, if business rules require audit columns, scripts or tasks must populate them per policy.
 
-Projection hữu ích để đọc một tập trường phục vụ kiểm tra hoặc đối soát; nó không tự trở thành đối tượng miền có thể lưu bằng populator. Tương tự, derived query hoặc query by example có thể hỗ trợ tìm bản ghi đã tồn tại, nhưng không tạo tính nguyên tử cho chuỗi kiểm tra rồi ghi và không thay thế unique constraint/index.
+Projections are useful for reading a subset of fields for verification or reconciliation; they do not automatically become domain objects saveable by a populator. Likewise, derived queries or Query by Example can help look up existing records, yet do not make check-then-write atomic and do not replace unique constraints/indexes.
 
-Khi đối soát theo trang, dùng thứ tự ổn định và tính đến thay đổi đồng thời. Nếu cần tổng số bản ghi, cần cân nhắc chi phí truy vấn đếm; không phải tác vụ nào cũng cần tải một `Page` có tổng số phần tử cho từng lô.
+When reconciling page by page, use stable ordering and account for concurrent changes. If total record counts are needed, weigh count-query costs; not every task needs to load a `Page` with total element counts for every batch.
 
-## 10. Kiểm chứng phương án trước khi đưa vào sử dụng
+## 10. Verifying the approach before adoption
 
-Một phương án khởi tạo nên có kết quả mong đợi cho các tình huống sau:
+An initialization approach should have defined outcomes for these scenarios:
 
-| Tình huống | Kết quả cần xác định |
+| Scenario | Outcome to establish |
 | --- | --- |
-| Datastore mới, chưa có dữ liệu | Đủ dữ liệu và cấu trúc cần thiết |
-| Chạy lại trên trạng thái đã hoàn tất | Bỏ qua hoặc cập nhật đúng chính sách, không tạo trùng ngoài ý muốn |
-| Đã có dữ liệu do người dùng chỉnh | Giữ nguyên hoặc chuyển đổi theo quy tắc được phê duyệt |
-| Lỗi ở giữa quá trình | Nhận biết phần đã thực hiện, có cách tiếp tục hoặc phục hồi |
-| Hai instance cùng chạy | Không tạo trạng thái sai do cạnh tranh |
-| Nâng cấp từ dữ liệu của phiên bản trước | Các bước chạy đúng thứ tự và tương thích |
-| Tạo mới môi trường từ toàn bộ lịch sử | Migration cũ vẫn thực thi được với mã và công cụ hiện tại |
+| Fresh datastore with no data | Required data and structures are present |
+| Re-run on completed state | Skips or updates per policy, with no unintended duplicates |
+| Existing user-modified data | Preserved or migrated under approved rules |
+| Mid-process failure | Completed work is identifiable; resume or recovery path exists |
+| Two instances running concurrently | No corrupt state from race conditions |
+| Upgrade from prior version's data | Steps run in right order and remain compatible |
+| Provisioning a fresh environment from full history | Old migrations still execute with current code and tools |
 
-Thông tin vận hành tối thiểu nên gồm định danh tác vụ hoặc migration, datastore/tenant đích, phiên bản dữ liệu, thời điểm bắt đầu/kết thúc, số bản ghi tạo/cập nhật/bỏ qua/lỗi và checkpoint nếu có. Tránh ghi dữ liệu cá nhân hoặc bí mật vào log chỉ để chứng minh việc khởi tạo đã chạy.
+Minimum operational telemetry should include task or migration identifier, target datastore/tenant, data version, start/end timestamps, counts created/updated/skipped/failed, and checkpoints if applicable. Avoid logging personal data or secrets merely to prove initialization ran.
 
-Với nhiều kho dữ liệu, cần theo dõi trạng thái của từng kho và xử lý trường hợp một kho thành công, kho khác thất bại. Transaction ở một repository không tự bao phủ repository thuộc datastore khác.
+With multiple datastores, track each store's state independently and handle cases where one succeeds and another fails. A transaction on one repository does not span a repository on a different datastore.
 
-## 11. Bài tập vận dụng
+## 11. Applied exercise
 
-Một ứng dụng có 30 bản ghi demo, 12 mã nghiệp vụ bắt buộc trong production và 2 triệu bản ghi cần bổ sung trường tìm kiếm mới.
+An application has 30 demo records, 12 business codes required in production, and 2 million records needing a new search field populated.
 
-Hãy thiết kế phương án cho từng nhóm dữ liệu, làm rõ:
+Design an approach for each data group, clarifying:
 
-1. Cơ chế nào chịu trách nhiệm tạo hoặc chuyển đổi dữ liệu.
-2. Điều kiện kích hoạt và người/tiến trình sở hữu việc thực thi.
-3. Chính sách khi chạy lại và khi dữ liệu đã bị chỉnh.
-4. Cách chống cạnh tranh giữa nhiều instance.
-5. Cách phát hiện hoàn tất, xử lý lỗi và tiếp tục sau gián đoạn.
+1. Which mechanism owns creating or transforming the data.
+2. Activation conditions and the person/process owning execution.
+3. Policy on re-runs and when data has already been modified.
+4. How concurrency races across multiple instances are prevented.
+5. How completion is detected, errors are handled, and interrupted runs resume.
 
-Một hướng giải hợp lý là dùng populator cho demo, migration cho danh mục bắt buộc theo phiên bản, và phối hợp migration với tác vụ backfill có checkpoint cho dữ liệu lớn. Nếu chọn phương án khác, cần chứng minh nó vẫn đáp ứng các yêu cầu về lịch sử, tính đúng đắn và vận hành.
+A sound design uses a populator for demo data, migrations for versioned mandatory catalogs, and a migration paired with a checkpointed backfill task for large data. If choosing another approach, demonstrate that it still satisfies history, correctness, and operational requirements.
 
-## 12. Kết luận
+## 12. Conclusion
 
-Chọn repository populator khi cần nạp bộ đối tượng nhỏ, tĩnh và có thể kiểm soát vòng đời môi trường. Chọn tác vụ ứng dụng khi cần logic nghiệp vụ, điều kiện hoặc quy trình có thể tiếp tục. Chọn công cụ migration khi cần quản lý sự tiến hóa của cấu trúc và dữ liệu theo phiên bản.
+Choose a repository populator when loading a small, static set of objects in an environment with controllable lifecycle. Choose an application task when needing business logic, runtime conditions, or resumable workflows. Choose a migration tool when managing versioned evolution of schemas and data.
 
-Spring Data Commons giúp thống nhất cách biểu đạt repository và nhiều thao tác truy cập dữ liệu. Trách nhiệm bảo đảm chạy lại, chống trùng, điều phối, transaction, auditing và khả năng nâng cấp vẫn cần được thiết kế theo module cùng kho dữ liệu thực tế.
+Spring Data Commons unifies how repositories and many data-access operations are expressed. Responsibility for re-runnability, deduplication, coordination, transactions, auditing, and upgradeability still must be engineered around your actual module and datastore.

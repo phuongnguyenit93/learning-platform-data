@@ -1,39 +1,39 @@
-# Đặc điểm của Couchbase Server tự quản lý và Couchbase Capella
+# Characteristics of Self-Managed Couchbase Server vs. Couchbase Capella
 
-> **Chương:** Nền tảng Couchbase  
-> **Học phần:** `SPRING_DATA_COUCHBASE` — xây dựng tầng truy cập Couchbase bằng Spring Data với document mapping, repository, `CouchbaseTemplate` và SQL++; thiết kế bucket/scope/collection, chỉ mục, TTL, CAS, transaction và API reactive để đáp ứng yêu cầu hiệu năng, tính nhất quán và vận hành.
+> **Chapter:** Couchbase Foundations  
+> **Module:** `SPRING_DATA_COUCHBASE` — building the Couchbase access layer in Spring Data with document mapping, repositories, `CouchbaseTemplate`, and SQL++; designing buckets/scopes/collections, indexes, TTL, CAS, transactions, and reactive APIs to meet performance, consistency, and operational goals.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **Couchbase Server tự quản lý** (*self-managed*) với **Couchbase Capella** (*managed database service*) theo quyền kiểm soát và trách nhiệm vận hành.
-2. Hiểu những thành phần **giống nhau ở tầng dữ liệu**: document, bucket/scope/collection, KV, SQL++, GSI, CAS, TTL và transaction.
-3. Lựa chọn mô hình triển khai dựa trên tiêu chí kiểm soát hạ tầng, bảo mật, dữ liệu, vùng địa lý, SLO, nhân lực và tổng chi phí sở hữu.
-4. Thiết kế kết nối **Spring Boot / Spring Data Couchbase** cho cả hai môi trường, đặc biệt là TLS, DNS, quyền database và quản lý secrets.
-5. Phân biệt trách nhiệm của nhà cung cấp và của nhóm ứng dụng trong backup/restore, scaling, failover, observability và tối ưu truy vấn.
-6. Lập kế hoạch chuyển từ môi trường tự quản lý lên Capella mà không nhầm việc **di chuyển dữ liệu** với việc **đổi connection string**.
-7. Nhận ra các phụ thuộc phiên bản, cloud/region và gói dịch vụ, tránh giả định mọi tính năng đều giống nhau trong mọi môi trường.
+1. Distinguish **self-managed Couchbase Server** from **Couchbase Capella** (*managed database service*) in terms of control and operational responsibilities.
+2. Understand what stays **identical at the data layer**: documents, buckets/scopes/collections, KV, SQL++, GSIs, CAS, TTL, and transactions.
+3. Select a deployment model based on infrastructure control, security, data residency, geographic region, SLOs, staffing, and total cost of ownership.
+4. Design **Spring Boot / Spring Data Couchbase** connectivity for both environments, especially TLS, DNS, database permissions, and secret management.
+5. Separate provider responsibilities from application-team responsibilities across backup/restore, scaling, failover, observability, and query tuning.
+6. Plan a migration from self-managed to Capella without mistaking **data migration** for **changing a connection string**.
+7. Recognize version, cloud/region, and service-tier dependencies rather than assuming every feature works identically in every environment.
 
-## 2. Hai mô hình triển khai giải quyết cùng một nhu cầu dữ liệu
+## 2. Two Deployment Models Serving the Same Data Needs
 
-Couchbase Server là hệ quản trị cơ sở dữ liệu document với đường truy cập **key-value (KV)** và khả năng truy vấn JSON bằng **SQL++**. Ứng dụng Java có thể dùng Couchbase Java SDK hoặc Spring Data Couchbase để lưu entity, truy vấn, cập nhật có CAS và làm việc với TTL.
+Couchbase Server is a document database featuring **key-value (KV)** access and JSON querying with **SQL++**. Java applications can use the Couchbase Java SDK or Spring Data Couchbase to persist entities, run queries, perform CAS updates, and manage TTLs.
 
-Hai lựa chọn vận hành thường gặp:
+Two common operational choices:
 
-- **Couchbase Server tự quản lý:** tổ chức tự triển khai và vận hành Couchbase Server trên hạ tầng của mình hoặc hạ tầng thuê, chẳng hạn máy vật lý, máy ảo hoặc Kubernetes. Tổ chức chịu trách nhiệm nhiều hơn về cấu hình node, bảo mật mạng, nâng cấp, giám sát, dung lượng và quy trình khôi phục.
-- **Couchbase Capella:** dịch vụ Couchbase được quản lý trên nền tảng cloud. Nhà cung cấp đảm nhiệm nhiều nhiệm vụ quản lý cơ sở hạ tầng và vận hành dịch vụ; người dùng cấu hình database deployment, truy cập, cấu trúc dữ liệu, workload và chính sách được dịch vụ hỗ trợ.
+- **Self-managed Couchbase Server:** the organization deploys and operates Couchbase Server on its own or rented infrastructure—such as bare-metal servers, VMs, or Kubernetes. The organization holds primary responsibility for node setup, network security, upgrades, monitoring, capacity, and recovery procedures.
+- **Couchbase Capella:** a managed Couchbase database service in the cloud. The provider handles much of the infrastructure management and service operations; users configure database deployments, access, data organization, workloads, and service-supported policies.
 
-Đây là **hai mô hình trách nhiệm và vận hành**, không phải “một bên là SQL, một bên là NoSQL”. Cả hai đều phục vụ document, KV và SQL++ theo những tính năng/phiên bản được hỗ trợ.
+These are **two responsibility and operational models**, not "one is SQL and the other is NoSQL." Both serve documents, KV, and SQL++ according to supported features and versions.
 
 ~~~mermaid
 flowchart TD
-    A["Ứng dụng Spring Boot / Spring Data Couchbase"]
+    A["Spring Boot / Spring Data Couchbase App"]
     SDK["Couchbase Java SDK"]
-    S["Couchbase Server tự quản lý"]
+    S["Self-managed Couchbase Server"]
     C["Couchbase Capella"]
-    OPS["Nhóm vận hành kiểm soát node, OS, mạng, nâng cấp"]
-    MNG["Dịch vụ quản lý hạ tầng và nhiều tác vụ nền"]
+    OPS["Operations team controls nodes, OS, network, upgrades"]
+    MNG["Managed service handles infrastructure and many background tasks"]
     A --> SDK
     SDK --> S
     SDK --> C
@@ -41,29 +41,29 @@ flowchart TD
     C --> MNG
 ~~~
 
-**Điểm cốt lõi:** ứng dụng nhìn thấy API dữ liệu gần tương tự, nhưng **quy trình cấp tài nguyên, kết nối, quyền truy cập và trách nhiệm xử lý sự cố** có thể rất khác.
+**Core takeaway:** the application sees a largely similar data API, while **provisioning, connectivity, access control, and incident-response responsibilities** can differ significantly.
 
-## 3. Bảng so sánh tổng quan
+## 3. High-Level Comparison Table
 
-| Khía cạnh | Couchbase Server tự quản lý | Couchbase Capella |
+| Aspect | Self-Managed Couchbase Server | Couchbase Capella |
 |---|---|---|
-| **Vị trí chạy** | Do tổ chức lựa chọn: on-premises hoặc cloud/VM/container theo hỗ trợ | Trên hạ tầng cloud theo khu vực, nhà cung cấp và tùy chọn dịch vụ khả dụng |
-| **Quản lý hệ điều hành/node** | Nhóm vận hành chủ động, phụ trách nhiều việc | Nhà cung cấp quản lý phần hạ tầng dịch vụ |
-| **Tạo và mở rộng cluster** | Tự thiết kế topology, cấp node, cấu hình service và rebalance | Qua console/API/quy trình dịch vụ; mức tự động phụ thuộc loại deployment/gói |
-| **Nâng cấp, vá lỗi DB** | Tổ chức lên kế hoạch, kiểm thử và triển khai | Nhà cung cấp điều phối nhiều tác vụ, vẫn cần đánh giá tương thích và lịch thay đổi |
-| **Mạng** | Tự cấu hình DNS, firewall, TLS, routing, private network | Cấu hình các phương thức truy cập được dịch vụ hỗ trợ như allowlist/private connectivity |
-| **Database RBAC** | Tổ chức tạo và quản lý quyền | Vẫn phải cấp quyền database phù hợp cho ứng dụng |
-| **Backup/restore** | Tự tổ chức công cụ, lịch, lưu trữ và diễn tập | Có khả năng quản lý backup theo cấu hình/tier; khách hàng vẫn chọn policy và kiểm chứng restore |
-| **Monitoring** | Tự kết hợp công cụ Couchbase và hệ thống giám sát hạ tầng | Có dashboard/metric tích hợp và khả năng xuất telemetry tùy dịch vụ |
-| **Kiểm soát OS/file system** | Cao, tùy quyền hạ tầng của tổ chức | Thường không có quyền truy cập trực tiếp vào host/OS của database managed |
-| **Chi phí** | Hạ tầng, bản quyền/hỗ trợ, vận hành, dự phòng, backup | Phí dịch vụ/cloud theo cấu hình/tiêu thụ và các khoản liên quan |
-| **Phù hợp** | Cần kiểm soát sâu hoặc yêu cầu hạ tầng riêng | Muốn giảm công việc vận hành cơ sở dữ liệu thường nhật |
+| **Where it runs** | Chosen by the organization: on-premises or supported cloud/VM/container platforms | On cloud infrastructure across supported regions, providers, and service options |
+| **OS / node management** | Active internal ops team handles most tasks | Provider manages underlying service infrastructure |
+| **Cluster creation & scaling** | Manually design topology, provision nodes, place services, and rebalance | Via service console/API/workflows; automation level varies by deployment/tier |
+| **DB upgrades & patching** | Organization plans, tests, and rolls out upgrades | Provider coordinates many tasks; team still checks compatibility and change windows |
+| **Networking** | Manually configure DNS, firewalls, TLS, routing, private networks | Configure service-supported access methods such as allowlists/private connectivity |
+| **Database RBAC** | Organization creates and manages roles/users | Team must still provision appropriate database privileges for apps |
+| **Backup/restore** | Team sets up tooling, schedules, storage, and restore drills | Service-managed backup options per config/tier; customer selects policies and verifies restores |
+| **Monitoring** | Combine Couchbase metrics with host/infra monitoring tools | Built-in dashboards/metrics and telemetry export depending on service |
+| **OS / file system control** | High, per organizational infrastructure access | Typically no direct host/OS access on managed database nodes |
+| **Cost structure** | Infrastructure, licenses/support, operations, headroom, backups | Service/cloud fees by configuration/consumption and related charges |
+| **Best fit** | Deep control needed or strict custom infrastructure requirements | Desire to reduce day-to-day database infrastructure operations |
 
-Bảng mang tính **định hướng**, không phải cam kết tính năng hoặc SLA. Những chi tiết như cloud nào, vùng nào, private endpoint, loại node, retention backup hay autoscaling phải kiểm tra theo phiên bản và dịch vụ đang sử dụng.
+This table provides **directional guidance**, not a feature commitment or SLA. Specifics such as clouds, regions, private endpoints, node types, backup retention, or autoscaling must be verified against the exact version and service tier in use.
 
-## 4. Tầng dữ liệu giữ nguyên những khái niệm nào?
+## 4. Which Data-Layer Concepts Stay the Same?
 
-Dù triển khai theo cách nào, ứng dụng vẫn phải hiểu **mô hình document Couchbase**:
+Regardless of deployment model, applications must still understand the **Couchbase document model**:
 
 ~~~text
 Bucket: commerce
@@ -75,7 +75,7 @@ Bucket: commerce
     └── Collection: products
 ~~~
 
-Ví dụ body JSON của một đơn:
+Example JSON body of an order:
 
 ~~~json
 {
@@ -88,39 +88,39 @@ Ví dụ body JSON của một đơn:
 }
 ~~~
 
-Các nguyên tắc chính vẫn áp dụng:
+Core principles continue to apply:
 
-1. **KV theo ID:** sử dụng đường Data Service, thường không cần Query/Index Service để đọc một document đã biết khóa.
-2. **SQL++ theo trường JSON:** cần đánh giá chỉ mục GSI, kế hoạch truy vấn và scan consistency.
-3. **CAS:** hỗ trợ optimistic concurrency control khi cập nhật một document.
-4. **TTL/expiry:** quản lý vòng đời document; không tự đồng nghĩa với trường `expiresAt` trong JSON.
-5. **Transaction:** xử lý nhiều document như đơn vị giao dịch theo điều kiện của server/SDK.
-6. **Reactive API:** thay đổi phong cách lập trình và quản lý I/O đồng thời, không thay đổi semantics lưu trữ.
-7. **Replica/durability:** phải thiết kế theo RPO/RTO và yêu cầu nghiệp vụ; không được xem là bảo đảm tuyệt đối trong mọi sự cố.
+1. **KV by ID:** uses the Data Service path, typically requiring neither Query nor Index Service to read a document with a known key.
+2. **SQL++ by JSON fields:** requires evaluating GSI indexes, query plans, and scan consistency.
+3. **CAS:** provides optimistic concurrency control when updating a single document.
+4. **TTL/expiry:** manages document lifetime; not automatically linked to a JSON `expiresAt` field.
+5. **Transactions:** handle multiple documents as a single transactional unit under server/SDK preconditions.
+6. **Reactive APIs:** change programming style and concurrent I/O handling, not storage semantics.
+7. **Replicas/durability:** must be designed around RPO/RTO and business rules; never treated as absolute immunity to all failures.
 
-**Không có chuyện chuyển sang Capella thì SQL++ tự có index hoàn hảo hoặc CAS không còn cần thiết.** Công việc thiết kế mô hình dữ liệu và logic ứng dụng vẫn là trách nhiệm của đội phát triển.
+**Moving to Capella does not magically give SQL++ perfect indexes or eliminate the need for CAS.** Data modeling and application logic remain the development team's responsibility.
 
-## 5. Ranh giới trách nhiệm: managed không có nghĩa là “không phải vận hành”
+## 5. Responsibility Boundaries: Managed Does Not Mean "Zero Ops"
 
-Khác biệt quan trọng nhất là **ai chịu trách nhiệm** đối với từng lớp.
+The primary difference is **who owns** each layer.
 
-| Công việc | Self-managed: nhóm vận hành | Capella: nhà cung cấp/dịch vụ | Capella: nhóm ứng dụng vẫn phải làm |
+| Task | Self-Managed: Ops Team | Capella: Provider / Service | Capella: App Team Still Owns |
 |---|---|---|---|
-| Cấp máy/node và thay phần cứng | Chủ động chịu trách nhiệm | Phần lớn do dịch vụ quản lý | Lựa chọn cấu hình/capacity phù hợp |
-| Cài Couchbase, vá hệ thống, thay node | Chủ động lập kế hoạch/thực hiện | Nhiều bước do dịch vụ quản lý | Theo dõi lịch thay đổi và kiểm thử compatibility |
-| Cấu trúc bucket/scope/collection | Tạo và phân quyền | Cung cấp công cụ/API | Thiết kế schema, đặt tên, RBAC |
-| Index SQL++ và query plan | Tạo và tối ưu | Cung cấp Query/Index Service | Tạo GSI, đo query, tối ưu EXPLAIN |
-| Users và secrets của app | Cấp và quản lý | Cung cấp cơ chế cấp quyền database | Least privilege, rotation, không lộ secrets |
-| Security networking | Tự thiết lập firewall/TLS | Có phương thức network tích hợp | Cấu hình allowed access, private routing, client TLS |
-| Backup policy và kiểm thử restore | Tự xây quy trình | Có tiện ích/automation theo gói | Chọn lịch, retention, thử restore, đo RPO/RTO |
-| Logging/incident | Giám sát cả host và database | Hỗ trợ và hiển thị trạng thái dịch vụ | Quan sát từ client, retry, business metrics, escalation |
-| Đúng dữ liệu nghiệp vụ | Thuộc ứng dụng | Không thể tự hiểu mọi business invariant | Validation, CAS, transaction, idempotency |
+| Provision hosts/nodes and replace hardware | Actively responsible | Largely managed by the service | Choosing appropriate sizing/capacity |
+| Install Couchbase, patch OS, replace nodes | Actively plans/executes | Many steps handled by service | Tracking change schedules and testing compatibility |
+| Bucket/scope/collection layout | Creates and assigns permissions | Provides tools/APIs | Designing schema, naming, and RBAC |
+| SQL++ indexes and query plans | Creates and optimizes | Provides Query/Index Services | Creating GSIs, profiling queries, tuning `EXPLAIN` |
+| App users and secrets | Provisions and rotates | Provides database user management | Least privilege, rotation, keeping secrets safe |
+| Network security | Configures firewalls/TLS directly | Provides integrated network controls | Configuring allowed access, private routing, client TLS |
+| Backup policies and restore tests | Builds full process | Provides built-in automation per tier | Choosing schedules/retention, testing restores, measuring RPO/RTO |
+| Logging/incident response | Monitors both host and database | Maintains and surfaces service health | Client-side observability, retries, business metrics, escalation |
+| Business data correctness | Belongs to application | Cannot infer domain invariants | Validation, CAS, transactions, idempotency |
 
-Cách đọc bảng: trên Capella, **nhiều tác vụ hạ tầng được chuyển sang nhà cung cấp**, nhưng trách nhiệm về dữ liệu, bảo mật truy cập, hiệu năng câu truy vấn và logic nghiệp vụ **không biến mất**.
+How to read this table: on Capella, **many infrastructure tasks shift to the provider**, but ownership of data design, access security, query performance, and business logic **never disappears**.
 
-### 5.1. Ví dụ “managed nhưng query vẫn chậm”
+### 5.1. Example: "Managed Yet Queries Are Still Slow"
 
-Ứng dụng dùng:
+An application executes:
 
 ~~~sql
 SELECT META(o).id AS id, o.status, o.createdAt
@@ -131,7 +131,7 @@ ORDER BY o.createdAt DESC
 LIMIT 20;
 ~~~
 
-Nếu không có index phục vụ điều kiện và thứ tự, truy vấn có thể chậm hoặc không có execution plan phù hợp. Capella có thể quản lý máy Index Service, nhưng **người thiết kế ứng dụng vẫn phải tạo index** theo workload:
+Without an index covering the filters and ordering, the query will be slow or lack an efficient execution plan. Capella manages the Index Service hosts, yet **the application designer must still create indexes** aligned with the workload:
 
 ~~~sql
 CREATE INDEX ix_orders_tenant_status_created
@@ -140,16 +140,16 @@ ON `commerce`.`sales`.`orders`(
 );
 ~~~
 
-Sau đó kiểm tra `EXPLAIN` và đo hiệu năng trên dữ liệu thực. Với self-managed, quy trình cũng tương tự; điểm khác là nhóm vận hành còn phải quản lý tài nguyên Index node trực tiếp hơn.
+Then inspect `EXPLAIN` and benchmark on realistic data. In self-managed clusters, the exact same process applies, except the ops team also manages Index node resources directly.
 
-## 6. Kiến trúc triển khai tự quản lý
+## 6. Self-Managed Deployment Architecture
 
-Một môi trường self-managed có thể gồm nhiều node Couchbase với các service được bố trí theo nhu cầu:
+A self-managed environment can span multiple Couchbase nodes with services placed according to workload needs:
 
 ~~~mermaid
 flowchart LR
-    APP["Ứng dụng Spring Boot"]
-    LB["DNS / mạng ứng dụng"]
+    APP["Spring Boot Application"]
+    LB["DNS / application network"]
     N1["Node A<br/>Data Service"]
     N2["Node B<br/>Data + Index"]
     N3["Node C<br/>Query + Index"]
@@ -163,39 +163,39 @@ flowchart LR
     OBS --> N3
 ~~~
 
-Sơ đồ chỉ minh họa việc các service có thể được bố trí trên những node khác nhau, **không phải khuyến nghị topology production cố định**. Độ sẵn sàng của từng service cần xét tài nguyên, replica và failure domain.
+This diagram merely illustrates that services can be distributed across different nodes; **it is not a fixed production topology recommendation**. Availability of every service depends on resources, replicas, and failure domains.
 
-### 6.1. Những quyết định nhóm vận hành phải đưa ra
+### 6.1. Decisions the Operations Team Must Make
 
-- **Hạ tầng:** bare metal, VM hay container/Kubernetes, theo nền tảng được hỗ trợ.
-- **OS, lưu trữ và I/O:** đủ RAM, dung lượng đĩa, IOPS, network, file system phù hợp.
-- **Dịch vụ trên node:** Data, Query, Index và các service khác theo workload.
-- **Replica/failover:** số Data replica, index replica, quy trình graceful/hard failover.
-- **Network/TLS:** DNS, certificates, firewall, routing giữa SDK và các node.
-- **Vận hành:** backup, restore, nâng cấp, rolling maintenance, rebalance, alerting.
-- **Bảo mật:** database RBAC, service accounts, access audit, secrets rotation.
-- **SLO:** theo dõi KV p95/p99, Query/Index Service và hiệu năng khi mất một node.
+- **Infrastructure:** bare metal, VMs, or containers/Kubernetes on supported platforms.
+- **OS, storage, and I/O:** adequate RAM, disk capacity, IOPS, networking, and supported filesystems.
+- **Services per node:** Data, Query, Index, and any additional services matched to workload.
+- **Replicas/failover:** data replica count, index replicas, graceful/hard failover runbooks.
+- **Network/TLS:** DNS, certificates, firewalls, routing between SDK and all nodes.
+- **Operations:** backups, restores, upgrades, rolling maintenance, rebalance, alerting.
+- **Security:** database RBAC, service accounts, access auditing, secrets rotation.
+- **SLOs:** monitoring KV p95/p99, Query/Index Services, and single-node-down performance.
 
-### 6.2. Tự quản lý không bắt buộc “on-premises”
+### 6.2. Self-Managed Does Not Strictly Mean "On-Premises"
 
-Có thể chạy Couchbase Server tự quản lý trên cloud VM hoặc một nền tảng Kubernetes được hỗ trợ. Khi đó tổ chức vẫn chịu nhiều trách nhiệm về DB node/cluster và cấu hình Couchbase, ngay cả khi cloud provider quản lý hạ tầng cơ bản.
+You can run self-managed Couchbase Server on cloud VMs or a supported Kubernetes platform. Even when a cloud provider manages underlying VMs, the organization still carries major responsibility for DB nodes/clusters and Couchbase configuration.
 
-Nếu sử dụng **Couchbase Autonomous Operator** trên Kubernetes, có thể tự động hóa một số công việc quản trị, nhưng nó **không đồng nghĩa Capella**. Cần vận hành Kubernetes, Operator, storage, certificate, topology và kiểm soát version.
+Running the **Couchbase Autonomous Operator** on Kubernetes automates many administrative tasks, yet it **is not the same as Capella**. You still operate Kubernetes, the Operator, storage, certificates, topology, and version upgrades.
 
-### 6.3. Tính linh hoạt đi kèm chi phí vận hành
+### 6.3. Flexibility Comes with Operational Cost
 
-Self-managed cho phép kiểm soát chi tiết hơn ở cấp host, topology và tích hợp mạng riêng, hữu ích khi có yêu cầu đặc thù. Đổi lại, nhóm cần kỹ năng chuyên môn để xử lý rebalance, disk pressure, node failure, index build, backup validation và upgrade.
+Self-managed setups allow deeper control over hosts, topology, and private network integration, which is valuable for specialized constraints. In return, the team needs expertise to handle rebalances, disk pressure, node failures, index builds, backup validation, and upgrades.
 
-**Đừng chỉ so sánh chi phí máy chủ với giá dịch vụ Capella.** Thời gian nhân sự, rủi ro downtime, năng lực trực sự cố và chi phí duy trì môi trường DR cũng là một phần của TCO.
+**Never compare bare server bills directly against Capella pricing.** Engineering hours, downtime risk, on-call coverage, and maintaining DR environments are all part of TCO.
 
-## 7. Kiến trúc dịch vụ Couchbase Capella
+## 7. Couchbase Capella Service Architecture
 
-Capella là một cách dùng Couchbase dưới dạng dịch vụ quản lý. Ứng dụng chọn điểm kết nối của **database deployment**, dùng người dùng database và network policy phù hợp, rồi làm việc với bucket/scope/collection như trong mô hình Couchbase.
+Capella delivers Couchbase as a managed service. Applications connect to the **database deployment** endpoint using appropriate database users and network policies, then interact with buckets/scopes/collections via the standard Couchbase model.
 
 ~~~mermaid
 flowchart TD
-    APP["Ứng dụng Spring Boot<br/>Cloud VPC / hệ thống ứng dụng"]
-    DNS["DNS + TLS + chính sách network"]
+    APP["Spring Boot Application<br/>Cloud VPC / app platform"]
+    DNS["DNS + TLS + network policy"]
     CP["Capella management plane<br/>Console / API"]
     DB["Capella database deployment"]
     DATA["Data Service / KV"]
@@ -209,107 +209,107 @@ flowchart TD
     DB --> INDEX
 ~~~
 
-Ở Capella, nhà cung cấp quản lý nhiều thành phần của nền tảng database. Nhưng vẫn cần:
+In Capella, the provider manages many components of the database platform. You still need to:
 
-- Chọn cloud/region và kích thước/cấu hình database theo dịch vụ hỗ trợ.
-- Thiết lập allowed network access hoặc private connectivity khi khả dụng.
-- Tạo database credentials với quyền cụ thể.
-- Tạo bucket, scope, collection và index.
-- Cấu hình backup policy, retention và kiểm thử restore.
-- Theo dõi hiệu năng, cảnh báo, năng lực và chi phí.
-- Quản lý tương thích khi nâng phiên bản hoặc đổi topology/service tier.
+- Select the cloud/region and database sizing/configuration per supported options.
+- Configure allowed network access or private connectivity where available.
+- Create database credentials with scoped privileges.
+- Create buckets, scopes, collections, and indexes.
+- Configure backup policies, retention, and restore tests.
+- Monitor performance, alerts, capacity, and costs.
+- Manage compatibility when upgrading versions or changing topology/service tiers.
 
-### 7.1. Control plane khác data plane
+### 7.1. Control Plane vs. Data Plane
 
-**Control plane** là giao diện/API quản lý tài nguyên, người dùng/quyền, cấu hình và hoạt động deployment. **Data plane** là nơi client SDK giao tiếp để chạy KV, SQL++ và các thao tác dữ liệu.
+The **control plane** is the console/API managing deployments, users/permissions, configurations, and lifecycle actions. The **data plane** is where client SDKs connect to run KV, SQL++, and data operations.
 
-Đừng nhầm **tài khoản đăng nhập console Capella** với **database user** được Spring Boot dùng để kết nối. Hai loại quyền được quản lý theo cơ chế khác nhau; ứng dụng production nên dùng credential database chuyên dụng với đặc quyền tối thiểu, không dùng tài khoản quản trị cá nhân.
+Never confuse a **Capella console login account** with the **database user** used by Spring Boot to connect. The two credential types are managed independently; production applications should use dedicated least-privilege database credentials rather than personal admin logins.
 
-### 7.2. Cấu hình dịch vụ phụ thuộc môi trường
+### 7.2. Environment-Dependent Service Configuration
 
-Các nhãn trong console, loại tier, cách định cỡ/tính phí, khả năng chọn private endpoint, backup options và phạm vi tự động hóa có thể thay đổi theo thời điểm, phiên bản, cloud và gói dịch vụ. Khi thiết kế kiến trúc, hãy xác minh bằng **khả năng thực tế của deployment** chứ không mặc định mọi tính năng được bật sẵn.
+Console labels, tier names, sizing/billing models, private endpoint options, backup capabilities, and automation scope vary over time across versions, clouds, and service tiers. When designing architecture, verify against **actual deployment capabilities** rather than assuming every feature is enabled by default.
 
-## 8. Kết nối mạng: khác biệt dễ gây lỗi nhất
+## 8. Networking: The Most Common Source of Connection Bugs
 
-### 8.1. Connection string không phải URL HTTP
+### 8.1. A Connection String Is Not an HTTP URL
 
-Couchbase Java SDK dùng connection string riêng cho giao thức Couchbase. Thường gặp:
+The Couchbase Java SDK uses its own Couchbase protocol connection strings. Common forms:
 
 ~~~text
 couchbase://db.internal.example
 couchbases://cb.example-managed.cloud.couchbase.com
 ~~~
 
-Hai hostname trên là **ví dụ không phải endpoint dùng được**. `couchbase://` minh họa kết nối không bật TLS theo scheme; `couchbases://` dùng kết nối bảo mật TLS. Cả hai dạng có thể áp dụng theo khả năng/cấu hình môi trường; trong production nên ưu tiên đường kết nối có TLS và authentication được quản trị phù hợp.
+These two hostnames are **examples, not live endpoints**. `couchbase://` indicates non-TLS by scheme; `couchbases://` enables TLS-secured connections. Both forms depend on environment capabilities/setup; in production, prefer TLS-encrypted connections with managed authentication.
 
-Không chuyển `couchbases://` thành `https://` rồi dùng `RestTemplate` để truy cập KV: đó không phải giao thức của Couchbase Java SDK.
+Never change `couchbases://` to `https://` and try calling KV via `RestTemplate`—that is not the Couchbase Java SDK protocol.
 
-### 8.2. Self-managed: toàn bộ node/port phải truy cập được
+### 8.2. Self-Managed: Every Node and Port Must Be Reachable
 
-Ứng dụng có thể bắt đầu bằng một **seed hostname**, sau đó SDK khám phá thông tin cluster và giao tiếp với những Data/Query node tương ứng. Nếu có thể tới seed nhưng không tới các node được cluster quảng bá, ứng dụng vẫn có thể timeout.
+Applications can bootstrap from a **seed hostname**, after which the SDK discovers cluster topology and communicates with the relevant Data/Query nodes. If the app reaches the seed node but cannot reach other advertised nodes, requests will still time out.
 
-Danh sách kiểm tra self-managed:
+Self-managed checklist:
 
-1. DNS của seed và các node khác phân giải đúng từ mạng ứng dụng.
-2. Firewall/security group cho phép các cổng/dịch vụ Couchbase cần dùng theo phương thức TLS và topology thực tế.
-3. Node cung cấp địa chỉ mà client có thể kết nối, kể cả qua NAT hoặc network khác nhau.
-4. Chứng chỉ server khớp hostname và CA tin cậy của JVM/client.
-5. Không chỉ mở đường management UI rồi cho rằng SDK KV/SQL++ sẽ kết nối được.
+1. DNS for the seed and all cluster nodes resolves properly from the app network.
+2. Firewalls/security groups permit required Couchbase ports/services per TLS mode and topology.
+3. Nodes advertise addresses reachable by clients, including across NAT or segmented networks.
+4. Server certificates match hostnames and a CA trusted by the JVM/client.
+5. Never open only the management UI port and assume SDK KV/SQL++ traffic will connect.
 
-### 8.3. Capella: kiểm soát nguồn truy cập và TLS
+### 8.3. Capella: Controlling Access Sources and TLS
 
-Với Capella, client cần truy cập vào endpoint database theo **network access policy** mà deployment hỗ trợ. Tùy cấu hình, phương thức có thể gồm allowed public IP hoặc private connectivity trên cloud/tier phù hợp.
+With Capella, clients connect to the database endpoint under the deployment's **network access policy**. Depending on configuration, this may involve allowed public IPs or private connectivity on supported clouds/tiers.
 
-Thường cần xác minh:
+Verify:
 
-- Egress IP thực tế của ứng dụng có được cho phép không nếu dùng public network access.
-- DNS trả về địa chỉ đúng với mô hình kết nối đang triển khai.
-- Security group/firewall outbound và routing cho phép client tới endpoint cần thiết.
-- TLS trust chain và hostname verification được cấu hình đúng.
-- Trong cloud/Kubernetes, pod/node có thể ra Internet bằng NAT IP khác IP máy lập trình viên.
-- Nếu sử dụng private networking, route/DNS private và endpoint phải phù hợp cloud/region/project.
+- Whether the app's real egress IP is allowlisted when using public network access.
+- Whether DNS resolves to addresses matching the active connectivity model.
+- Whether outbound security groups/firewalls and routes allow traffic to required endpoints.
+- Whether TLS trust chains and hostname verification are configured accurately.
+- In cloud/Kubernetes setups, pods/nodes may exit via a NAT IP different from a developer's laptop.
+- When using private networking, private routes/DNS and endpoints must align with cloud/region/project.
 
-**Không tắt certificate verification để “kết nối cho xong”.** Nếu gặp lỗi TLS, cần kiểm tra CA chain, hostname, JDK truststore, SDK version và hướng dẫn kết nối của chính deployment.
+**Never disable certificate verification just to "make it connect."** On TLS errors, inspect the CA chain, hostname, JDK truststore, SDK version, and your specific deployment's connection instructions.
 
-### 8.4. Vấn đề IP động trong môi trường phát triển
+### 8.4. Dynamic IPs in Development
 
-Nếu laptop có IP thay đổi và Capella dùng allowlist IP, kết nối có thể hôm nay được, ngày mai timeout. Với production, nên chọn chính sách networking ổn định và giới hạn phạm vi truy cập, không mở truy cập từ mọi địa chỉ để tránh cấu hình đúng mạng.
+If a developer laptop changes IP addresses and Capella relies on IP allowlists, connections may work today and time out tomorrow. For production, use stable networking policies with tightly scoped access rather than opening access to `0.0.0.0/0` to avoid configuring networking properly.
 
-## 9. Xác thực và phân quyền: hai lớp phải tách riêng
+## 9. Authentication and Authorization: Two Separate Layers
 
-### 9.1. Quyền quản trị nền tảng
+### 9.1. Platform Administration Rights
 
-Ở self-managed, người quản trị có thể kiểm soát cluster/server theo cơ chế Couchbase và hạ tầng. Ở Capella, console/API có mô hình quản lý tổ chức, dự án hoặc database deployment tùy phiên bản.
+In self-managed clusters, administrators control clusters/servers via Couchbase and infrastructure tooling. In Capella, the console/API governs organizations, projects, or database deployments depending on the version.
 
-**Quyền quản trị Capella** không tự đồng nghĩa quyền dữ liệu của SDK trong một bucket. Ngược lại, database user đủ quyền KV không nhất thiết có quyền thay đổi billing hoặc network policy trên control plane.
+**Capella administrative access** does not automatically grant SDK data access inside a bucket. Conversely, a database user with KV permissions cannot alter billing or control-plane network policies.
 
-### 9.2. Database RBAC cho ứng dụng
+### 9.2. Database RBAC for Applications
 
-Ứng dụng chỉ cần những đặc quyền cần thiết:
+Grant applications only the privileges they genuinely need:
 
-| Nhóm chức năng | Quyền cần xem xét | Không nên cấp mặc định |
+| Functional Group | Privileges to Consider | Avoid Granting by Default |
 |---|---|---|
-| Đọc order bằng ID | Quyền đọc dữ liệu trong collection đích | Quyền admin toàn cluster |
-| Tạo/cập nhật order | Quyền ghi KV vào collection đích | Quyền quản lý người dùng/backup |
-| Truy vấn SQL++ | Quyền truy vấn/đọc và truy cập keyspace/index theo mô hình RBAC | Quyền tạo/xóa index nếu chỉ chạy query |
-| Migration/index setup | Quyền quản trị schema/index cần thiết | Dùng cùng tài khoản production API |
-| Monitoring | Quyền xem metric/trạng thái phù hợp | Mật khẩu database có quyền ghi toàn hệ thống |
+| Read orders by ID | Read data access on the target collection | Cluster-wide admin role |
+| Create/update orders | KV write access on the target collection | User/backup management rights |
+| Run SQL++ queries | Query/read access on keyspaces/indexes per RBAC model | Index creation/deletion rights if only querying |
+| Migrations / index setup | Required schema/index management privileges | Sharing the same account with runtime production APIs |
+| Monitoring | Appropriate metrics/status read privileges | Database password with global write access |
 
-Tên role/privilege cụ thể phụ thuộc phiên bản Couchbase và phạm vi RBAC. Nên có **tài khoản runtime**, **tài khoản migration** và **tài khoản vận hành** tách biệt.
+Exact role/privilege names vary by Couchbase version and RBAC scope. Keep **runtime accounts**, **migration accounts**, and **operational accounts** separate.
 
-### 9.3. Nguyên tắc quản lý secrets
+### 9.3. Secrets Management Principles
 
-- Lưu credential trong secret manager, vault hoặc biến môi trường được bảo vệ; không commit vào Git.
-- Không ghi password, connection secret hoặc token trong application log.
-- Lên kế hoạch rotation và thử nghiệm ứng dụng reconnect sau rotation.
-- Dùng TLS và chính sách CA/hostname verification thay vì bỏ qua lỗi xác thực.
-- Kiểm tra quyền ở **tầng ứng dụng** đối với document của tenant, dù đã có prefix tenant trong ID.
+- Store credentials in a secrets manager, vault, or protected environment variables; never commit them to Git.
+- Never log passwords, connection secrets, or tokens in application logs.
+- Plan credential rotation and test application reconnection during/after rotation.
+- Enforce TLS and CA/hostname verification rather than bypassing authentication errors.
+- Enforce **application-layer authorization** on tenant documents even when IDs include tenant prefixes.
 
-## 10. Cấu hình Spring Boot cho hai môi trường
+## 10. Configuring Spring Boot for Both Environments
 
-Điểm thuận lợi là **entity/repository có thể giữ nguyên** khi chuyển deployment, nếu version và tính năng tương thích. Thường chỉ thay cấu hình connection, secrets, bucket và network setup.
+A major benefit is that **entities and repositories can remain unchanged** when switching deployments, provided versions and features are compatible. Typically only connection strings, secrets, bucket names, and network settings change.
 
-Ví dụ `application.yml` dùng biến môi trường:
+Example `application.yml` using environment variables:
 
 ~~~yaml
 spring:
@@ -322,31 +322,31 @@ spring:
       bucket-name: "${CB_BUCKET}"
 ~~~
 
-Ví dụ này minh họa các property phổ biến trong Spring Boot hiện đại; vị trí property và khả năng hỗ trợ có thể khác theo phiên bản. Không ghi giá trị secret thật vào file cấu hình.
+This illustrates common properties in modern Spring Boot; exact property keys and support vary by version. Never store real secrets in configuration files.
 
-### 10.1. Environment tự quản lý
+### 10.1. Self-Managed Environment
 
 ~~~text
 CB_CONNECTION_STRING=couchbases://db.internal.example
 CB_USERNAME=order-service
-CB_PASSWORD=<được secret manager cung cấp>
+CB_PASSWORD=<provided by secret manager>
 CB_BUCKET=commerce
 ~~~
 
-Nếu môi trường dev chạy Couchbase không TLS trên máy cục bộ, đôi khi có thể dùng `couchbase://localhost`. Không sao chép cấu hình không TLS của lab sang production khi chính sách yêu cầu TLS.
+When running local non-TLS Couchbase during development, `couchbase://localhost` is sometimes used. Never copy non-TLS lab settings into production when policy requires TLS.
 
-### 10.2. Environment Capella
+### 10.2. Capella Environment
 
 ~~~text
-CB_CONNECTION_STRING=couchbases://<hostname-từ-Capella>
+CB_CONNECTION_STRING=couchbases://<hostname-from-Capella>
 CB_USERNAME=order-service
-CB_PASSWORD=<được secret manager cung cấp>
+CB_PASSWORD=<provided by secret manager>
 CB_BUCKET=commerce
 ~~~
 
-Hostname cần lấy từ **thông tin kết nối database thật**, không tự dựng bằng tên organization/project. Trước khi ứng dụng kết nối, hãy cấu hình network access và database user đúng phạm vi, sau đó kiểm tra TLS/DNS.
+Always take the hostname from the **actual database connection details** rather than constructing it from organization/project names. Before connecting the app, configure network access and scoped database users, then verify TLS and DNS.
 
-### 10.3. Java entity mapping không chọn hạ tầng
+### 10.3. Java Entity Mapping Is Infrastructure-Agnostic
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -370,20 +370,20 @@ public class OrderDocument {
     private String status;
     private Long total;
 
-    // Constructor, getter/setter hoặc builder được lược bớt.
+    // Constructors, getters/setters, or builders omitted.
 }
 ~~~
 
-Các annotation mô tả cách mapping dữ liệu:
+Annotations define data mapping:
 
-- `@Document` đánh dấu entity document.
-- `@Scope` và `@Collection` xác định keyspace.
-- `@Id` ánh xạ document ID.
-- `@Version` gắn với cơ chế CAS optimistic locking theo Spring Data version.
+- `@Document` marks the document entity.
+- `@Scope` and `@Collection` specify the keyspace.
+- `@Id` maps the document ID.
+- `@Version` connects to CAS optimistic locking per Spring Data version.
 
-Không annotation nào “biết” Couchbase Server đang trên VM hay Capella. Việc chọn môi trường được thực hiện qua kết nối/configuration chứ không phải thay domain model.
+No annotation "knows" whether Couchbase Server runs on a VM or Capella. Selecting the environment happens through connection configuration rather than modifying the domain model.
 
-### 10.4. Repository dùng lại giữa hai deployment
+### 10.4. Reusing Repositories Across Both Deployments
 
 ~~~java
 import java.util.List;
@@ -398,35 +398,35 @@ public interface OrderRepository
 ~~~
 
 ~~~java
-// Truy cập KV theo ID.
+// KV access by ID.
 OrderDocument order = orderRepository
         .findById("tenant::42::order::1001")
         .orElseThrow();
 
-// Truy vấn theo field thường sử dụng SQL++ và GSI.
+// Field query typically uses SQL++ and GSI.
 List<OrderDocument> paidOrders =
         orderRepository.findByTenantIdAndStatus("42", "PAID");
 ~~~
 
-Cả hai môi trường đều cần collection `commerce.sales.orders` và index SQL++ tương ứng. Nếu Capella tạo database mới rỗng, đổi connection string **không tự tạo document, index, user và permission**.
+Both environments require the `commerce.sales.orders` collection and matching SQL++ indexes. If Capella starts with a fresh empty database, swapping the connection string **does not automatically create documents, indexes, users, or permissions**.
 
-### 10.5. CouchbaseTemplate và reactive
+### 10.5. `CouchbaseTemplate` and Reactive APIs
 
-`CouchbaseTemplate` hoặc `ReactiveCouchbaseRepository` dựa trên cùng cluster connection và nguyên tắc keyspace/data service. API reactive có thể tăng khả năng tổ chức pipeline bất đồng bộ, nhưng không tự cải thiện network latency khi endpoint ở xa vùng triển khai.
+`CouchbaseTemplate` and `ReactiveCouchbaseRepository` rely on the exact same cluster connection and keyspace/service rules. Reactive APIs improve asynchronous pipeline composition, yet cannot reduce network latency if the database endpoint sits in a distant region.
 
-Khi di chuyển từ local/self-managed sang Capella, hãy đo:
+When moving from local/self-managed to Capella, measure:
 
-- RTT mạng giữa ứng dụng và database.
-- Số lần round-trip của workflow có nhiều KV/SQL++ calls.
-- Concurrency và connection reuse của SDK.
-- Cấu hình timeout/độ bền ghi, scan consistency và retry.
-- Tác động của cluster sizing và Query/Index Service.
+- Network RTT between application and database.
+- Total round trips in workflows issuing multiple KV/SQL++ calls.
+- SDK concurrency and connection reuse.
+- Timeouts, write durability, scan consistency, and retry settings.
+- Impact of cluster sizing and Query/Index Services.
 
-**Không tạo cluster connection mới cho mỗi HTTP request.** Dùng lifecycle do Spring Boot/SDK quản lý và tái sử dụng connection.
+**Never create a new cluster connection per HTTP request.** Rely on the Spring Boot/SDK lifecycle and reuse connections.
 
-## 11. SQL++, chỉ mục và query plan giữa hai môi trường
+## 11. SQL++, Indexes, and Query Plans Across Both Environments
 
-Một query SQL++ hoạt động giống về mục đích:
+A SQL++ query serves the same purpose in both setups:
 
 ~~~sql
 SELECT META(o).id AS id, o.status, o.total
@@ -435,7 +435,7 @@ WHERE o.tenantId = $tenantId
   AND o.status = $status;
 ~~~
 
-Nó thường cần GSI phù hợp:
+It still requires an appropriate GSI:
 
 ~~~sql
 CREATE INDEX ix_orders_tenant_status
@@ -444,13 +444,13 @@ ON `commerce`.`sales`.`orders`(
 );
 ~~~
 
-Cần phân biệt ba lớp khi thấy truy vấn chậm:
+When a query is slow, separate three layers:
 
-1. **Thiết kế query/index:** field, predicate, covering index, Fetch/Sort.
-2. **Sức mạnh tài nguyên:** Query/Index Service, CPU, RAM, disk I/O, network.
-3. **Độ mới và consistency:** GSI cập nhật bất đồng bộ; `request_plus` có thể chờ index.
+1. **Query/index design:** fields, predicates, covering indexes, Fetch/Sort.
+2. **Resource capacity:** Query/Index Service CPU, RAM, disk I/O, network.
+3. **Freshness and consistency:** asynchronous GSI updates; `request_plus` waiting on indexes.
 
-### 11.1. Dùng EXPLAIN cho cả hai môi trường
+### 11.1. Use `EXPLAIN` in Both Environments
 
 ~~~sql
 EXPLAIN
@@ -460,404 +460,404 @@ WHERE o.tenantId = "42"
   AND o.status = "PAID";
 ~~~
 
-Hãy đọc index được chọn, IndexScan, Fetch, Filter và độ rộng scan. Một câu SQL++ chạy nhanh ở local với vài chục document không chứng minh sẽ nhanh trên deployment có hàng triệu document.
+Inspect the chosen index, `IndexScan`, `Fetch`, `Filter`, and scan width. A SQL++ query running fast locally on dozens of documents does not prove it will perform well on millions of documents in production.
 
-### 11.2. Tự quản lý có quyền tinh chỉnh hệ thống sâu hơn
+### 11.2. Self-Managed Offers Deeper System-Level Tuning
 
-Khi self-managed, nhóm có thể điều chỉnh topology, service placement và tài nguyên node trực tiếp hơn trong giới hạn sản phẩm. Với Capella, các điều chỉnh thường đi qua các lựa chọn sizing/topology và chức năng dịch vụ, không truy cập trực tiếp OS hoặc tự thay file cấu hình hệ thống tùy ý.
+In self-managed clusters, teams can directly adjust topology, service placement, and node resources within product boundaries. On Capella, tuning typically happens through sizing/topology selections and service controls rather than direct OS access or arbitrary system config edits.
 
-Điểm chung: **index design và query plan vẫn phải được tối ưu dựa trên workload**. Dịch vụ managed không tự bỏ qua chi phí Query/Index.
+Common truth: **index design and query plans must still be tuned for the workload**. Managed hosting does not eliminate Query/Index execution costs.
 
-### 11.3. Tính nhất quán chỉ mục không đổi về bản chất
+### 11.3. Index Consistency Semantics Stay Unchanged
 
-Ghi KV đã hoàn tất chưa chắc GSI ngay lập tức bắt kịp. Ba chiến lược phổ biến vẫn áp dụng:
+Completed KV writes do not mean GSIs immediately catch up. The three core strategies remain identical:
 
-| Chiến lược | Tác dụng | Lưu ý |
+| Strategy | Effect | Notes |
 |---|---|---|
-| `not_bounded` | Query không chờ index đạt một mốc mutation mới | Có thể chưa thấy thay đổi ngay |
-| `request_plus` | Query chờ index theo kịp mutation trước mốc request | Có thể tăng độ trễ khi backlog |
-| `consistentWith(MutationState)` | Chờ mutation cụ thể từ SDK | Cần mutation result/token hợp lệ |
+| `not_bounded` | Query does not wait for indexes to reach a new mutation point | May miss very recent changes |
+| `request_plus` | Query waits for indexes to catch up to mutations preceding request start | Can increase latency during backlogs |
+| `consistentWith(MutationState)` | Waits for specific SDK mutations | Requires valid `MutationResult`/tokens |
 
-Dù là Capella hay self-managed, chọn consistency dựa trên SLA nghiệp vụ. Nếu đã biết ID thì **KV get** thường là đường đơn giản hơn việc query qua index.
+Whether on Capella or self-managed, choose consistency from business SLAs. When you already know the ID, **KV `get`** is usually simpler than querying through an index.
 
-## 12. CAS, TTL, transaction và durability vẫn là trách nhiệm thiết kế
+## 12. CAS, TTL, Transactions, and Durability Remain Design Responsibilities
 
-### 12.1. CAS: phát hiện lost update
+### 12.1. CAS: Detecting Lost Updates
 
-Ví dụ hai request đọc cùng đơn và cùng sửa trạng thái. Với `@Version`/CAS, framework có thể từ chối ghi dùng bản đã đọc cũ. Không có bảo đảm managed service nào tự hiểu rằng `PAID → CANCELLED` là một chuyển trạng thái bị cấm.
+Two requests read the same order and update its status concurrently. With `@Version`/CAS, the framework rejects writes built from stale reads. No managed service automatically knows that `PAID → CANCELLED` is a forbidden state transition.
 
-Để cập nhật đúng:
+To update safely:
 
-- Kiểm tra quy tắc chuyển trạng thái.
-- Sử dụng optimistic locking/CAS nếu phù hợp.
-- Xử lý conflict, không retry vô hạn.
-- Dùng ID ổn định và idempotency cho các yêu cầu có thể lặp.
+- Validate allowed state transitions.
+- Use optimistic locking/CAS where appropriate.
+- Handle conflicts cleanly instead of retrying infinitely.
+- Use deterministic IDs and idempotency for repeatable requests.
 
-### 12.2. TTL: vòng đời dữ liệu
+### 12.2. TTL: Data Lifecycles
 
-Session có thể được ghi với TTL ngắn; đơn hàng cần retention riêng. `expiresAt` là trường JSON nếu ứng dụng lưu, còn expiry metadata được Couchbase quản lý.
+Sessions can use short TTLs; orders require separate retention. `expiresAt` is an application JSON field if stored, whereas expiry metadata is managed by Couchbase.
 
-Dù ở Capella hay self-managed:
+Whether on Capella or self-managed:
 
-- Cấu hình expiry/maxTTL theo bucket/collection khi hỗ trợ.
-- Kiểm tra thao tác update có giữ hay reset TTL.
-- Không dùng TTL làm scheduler bảo đảm callback đúng giờ.
-- Có retention policy, backup và quy trình xóa dữ liệu phù hợp.
+- Configure expiry/`maxTTL` per bucket/collection where supported.
+- Check whether updates preserve or reset TTL.
+- Never treat TTL as a precision scheduler guaranteeing exact-time callbacks.
+- Maintain explicit retention policies, backups, and data deletion workflows.
 
-### 12.3. Transaction: nguyên tử nhiều document
+### 12.3. Transactions: Multi-Document Atomicity
 
-Couchbase hỗ trợ transaction nhiều document theo phiên bản/điều kiện phù hợp. Transaction có thể giúp đồng bộ các thay đổi Couchbase, nhưng **không tự bao gồm** API thanh toán bên ngoài hoặc message broker.
+Couchbase supports multi-document transactions under compatible versions and conditions. Transactions synchronize changes across Couchbase documents, yet **never automatically encompass** external payment APIs or message brokers.
 
-Không mặc định chỉ vì chuyển database sang Capella thì `@Transactional` trong Spring có thể điều phối mọi side effect trong hệ thống. Cần xác minh transaction manager/SDK/version và idempotency.
+Do not assume moving the database to Capella enables Spring `@Transactional` to coordinate every external side effect automatically. Verify transaction manager/SDK/version support and idempotency.
 
-### 12.4. Durability: xác nhận ghi theo mức cần thiết
+### 12.4. Durability: Confirming Writes at the Required Level
 
-Các mức synchronous durability có thể gồm `MAJORITY`, `MAJORITY_AND_PERSIST_TO_ACTIVE` và `PERSIST_TO_MAJORITY` khi loại bucket/phiên bản hỗ trợ. Mức phù hợp phụ thuộc RPO, replica và khả năng chịu lỗi.
+Synchronous durability options can include `MAJORITY`, `MAJORITY_AND_PERSIST_TO_ACTIVE`, and `PERSIST_TO_MAJORITY` where supported by bucket type and version. The right level depends on RPO, replicas, and fault tolerance.
 
-Một managed deployment thường giúp giảm công việc duy trì bản sao và node, **nhưng không tự biến một thao tác KV không yêu cầu durability thành bảo đảm persistence mạnh nhất**. Chọn option theo tác động nghiệp vụ.
+A managed deployment reduces the work of maintaining replicas and nodes, **but never turns a KV write without durability into the strongest persistence guarantee**. Choose options based on business impact.
 
-## 13. Scaling và high availability
+## 13. Scaling and High Availability
 
-### 13.1. Self-managed
+### 13.1. Self-Managed
 
-Nhóm vận hành chủ động lên kế hoạch:
+The ops team actively plans:
 
-- Thêm/bớt node, phân bố Data/Query/Index Service.
-- Rebalance vBucket và index khi topology thay đổi.
-- Data replica, index replica, server groups/failure domains.
-- Rolling upgrades và bảo trì.
-- Đo latency/SLO khi cluster mất một node (**N-1 capacity**).
+- Adding/removing nodes and placing Data/Query/Index Services.
+- Rebalancing vBuckets and indexes on topology changes.
+- Data replicas, index replicas, and server groups/failure domains.
+- Rolling upgrades and maintenance windows.
+- Measuring latency/SLOs with one node down (**N-1 capacity**).
 
-Vì có nhiều quyền kiểm soát, nhóm cũng phải chịu trách nhiệm xử lý khi một node thiếu đĩa, network bị ngắt hoặc cluster không rebalance được.
+With full control comes full accountability when a node runs out of disk, loses network connectivity, or fails to rebalance.
 
 ### 13.2. Capella
 
-Capella cung cấp thao tác cấu hình sizing và một số quá trình scaling/HA được dịch vụ điều phối. **Phạm vi tự động scaling, lựa chọn service separation và chính sách failover thay đổi theo loại database/gói/region**, nên cần xem khả năng deployment.
+Capella provides sizing controls and service-managed scaling/HA operations. **Autoscaling capabilities, service separation options, and failover policies vary by database type, tier, and region**, so inspect actual deployment capabilities.
 
-Khi thay size hoặc topology, vẫn nên:
+When resizing or changing topology, still:
 
-- Dự trù chi phí và thời gian thay đổi.
-- Kiểm tra capacity của Data/Query/Index Service.
-- Theo dõi latency p95/p99 trong và sau scaling.
-- Đảm bảo replica, index availability và network connectivity.
-- Thử tải nghiệp vụ, đặc biệt các hot key, query scan rộng và transaction.
+- Budget for cost and transition duration.
+- Verify capacity across Data, Query, and Index Services.
+- Monitor p95/p99 latency during and after scaling.
+- Confirm replicas, index availability, and network connectivity.
+- Load test critical workflows, especially hot keys, broad scans, and transactions.
 
-Không coi “managed” là lời hứa **không bao giờ downtime**. Ứng dụng cần timeout/retry, idempotency, circuit breaker hoặc graceful degradation phù hợp.
+Never equate "managed" with **zero downtime ever**. Applications still need proper timeouts/retries, idempotency, circuit breakers, or graceful degradation.
 
-### 13.3. RPO/RTO và failure domain
+### 13.3. RPO/RTO and Failure Domains
 
-Bất kể mô hình, cần định nghĩa:
+Regardless of model, define:
 
-| Thuật ngữ | Ý nghĩa | Ví dụ yêu cầu cần kiểm thử |
+| Term | Meaning | Example Requirement to Test |
 |---|---|---|
-| **RPO** | Mức mất dữ liệu tối đa có thể chấp nhận | Không mất đơn đã được xác nhận durable trong kịch bản lỗi đã định nghĩa |
-| **RTO** | Thời gian chấp nhận để khôi phục dịch vụ | API đọc theo ID phục hồi trong mục tiêu sau một node lỗi |
-| **Availability SLO** | Tỷ lệ yêu cầu thành công theo kỳ đo | KV/read và SQL++ được đo riêng |
-| **Latency SLO** | Độ trễ mục tiêu cho các thao tác | p95/p99 của `findById`, `save` và query |
-| **Failure domain** | Phạm vi lỗi độc lập | Host, rack, zone hoặc region theo kiến trúc |
+| **RPO** | Maximum acceptable data loss | Zero loss of durably acknowledged orders in defined failure scenarios |
+| **RTO** | Acceptable time to restore service | ID lookup API recovers within target after a single-node outage |
+| **Availability SLO** | Success rate over a measurement window | KV reads and SQL++ measured separately |
+| **Latency SLO** | Target latency for operations | p95/p99 for `findById`, `save`, and queries |
+| **Failure domain** | Independent fault boundary | Host, rack, zone, or region per architecture |
 
-Nhà cung cấp có thể công bố SLA riêng cho dịch vụ/tier. SLA dịch vụ **không thay thế SLO của ứng dụng** và cần đọc điều kiện áp dụng trước khi hứa với người dùng cuối.
+Providers may publish service/tier SLAs. A vendor SLA **does not replace your application SLO**, and its terms must be read carefully before promising uptime to end users.
 
-## 14. Backup, restore và disaster recovery
+## 14. Backup, Restore, and Disaster Recovery
 
-### 14.1. Self-managed: phải tự tổ chức đầy đủ
+### 14.1. Self-Managed: Full Ownership Required
 
-Một chiến lược backup gồm:
+A complete backup strategy includes:
 
-1. Chọn công cụ/phương thức backup được Couchbase hỗ trợ.
-2. Lên lịch và retention theo yêu cầu dữ liệu.
-3. Bảo vệ backup khỏi mất mát hoặc truy cập trái phép.
-4. Ghi nhận schema, collections, GSI, RBAC, secrets và cấu hình cần tái tạo.
-5. Thử restore trong môi trường tách biệt.
-6. Đo RPO/RTO thực tế, không chỉ tin trạng thái “backup completed”.
+1. Selecting Couchbase-supported backup tools/methods.
+2. Defining schedules and retention per data policy.
+3. Securing backups against loss or unauthorized access.
+4. Documenting schemas, collections, GSIs, RBAC, secrets, and configs needed for rebuild.
+5. Testing restores in an isolated environment.
+6. Measuring real RPO/RTO instead of merely trusting "backup completed" logs.
 
-Để phục hồi sau lỗi nghiêm trọng, phải biết cách chuyển application traffic, tạo lại kết nối và kiểm tra dữ liệu.
+To recover from major outages, know how to redirect application traffic, re-establish connections, and validate data integrity.
 
-### 14.2. Capella: dùng khả năng backup được dịch vụ hỗ trợ
+### 14.2. Capella: Leveraging Service-Supported Backups
 
-Capella có những tùy chọn backup/khôi phục theo loại dịch vụ và cấu hình. Dù dịch vụ có thể tự động hóa phần lớn quy trình, nhóm ứng dụng vẫn cần xác định:
+Capella offers backup/restore features depending on service type and configuration. Even when the service automates execution, the application team must verify:
 
-- Dữ liệu nào được backup và tần suất bao nhiêu.
-- Thời gian lưu giữ (retention), vùng lưu trữ và chi phí liên quan.
-- Khả năng point-in-time restore và giới hạn theo gói nếu được cung cấp.
-- Thời gian restore thực tế với dung lượng ứng dụng.
-- Những gì phải cấu hình lại ở ứng dụng sau restore: connection string, người dùng/quyền, index, secrets, DNS và network.
+- Which data is backed up and at what frequency.
+- Retention windows, storage regions, and associated costs.
+- Point-in-time restore availability and tier limits if offered.
+- Realistic restore duration for your dataset size.
+- What must be reconfigured in apps after a restore: connection strings, users/permissions, indexes, secrets, DNS, and networking.
 
-**Không giả định mặc định có backup với retention đúng chính sách**; phải kiểm tra cấu hình deployment và diễn tập restore.
+**Never assume backups with your exact retention policy are enabled by default**; verify deployment settings and run restore drills.
 
-### 14.3. XDCR và DR
+### 14.3. XDCR and DR
 
-Nếu cần replication giữa cluster/region, Couchbase có cơ chế **XDCR (Cross Datacenter Replication)** trong những cấu hình hỗ trợ. XDCR thường có tính bất đồng bộ; nó không tự tạo transaction xuyên vùng và không thay thế backup để khôi phục xóa nhầm.
+For cross-cluster or cross-region replication, Couchbase provides **XDCR (Cross Datacenter Replication)** in supported setups. XDCR is typically asynchronous; it does not provide cross-region transactions and does not replace backups for recovering from accidental deletions.
 
-Mô hình triển khai và khả năng cấu hình XDCR/DR trên Capella hay self-managed khác nhau theo dịch vụ. Kế hoạch DR cần cả phần dữ liệu lẫn **ứng dụng, secrets, DNS, truy cập mạng, kiểm chứng consistency và điều phối failover liên vùng**.
+XDCR/DR capabilities and workflows differ between Capella and self-managed setups. A complete DR plan covers data plus **applications, secrets, DNS, network access, consistency verification, and cross-region failover coordination**.
 
-## 15. Quan sát vận hành và xử lý sự cố
+## 15. Operational Observability and Troubleshooting
 
-Một hệ thống managed có thể cung cấp dashboard nhưng không đọc được toàn bộ vấn đề nghiệp vụ từ số liệu server. Một hệ thống self-managed có thể cung cấp metric host sâu hơn nhưng cần tự tích hợp nhiều nguồn.
+A managed system may provide built-in dashboards yet cannot infer business bugs from server metrics alone. A self-managed setup can expose deeper host metrics yet requires integrating multiple monitoring tools.
 
-### 15.1. Các chỉ số cần theo dõi ở cả hai
+### 15.1. Metrics to Monitor in Both Models
 
-| Nhóm | Chỉ số điển hình | Mục tiêu |
+| Group | Typical Metrics | Goal |
 |---|---|---|
-| **KV** | Latency p50/p95/p99, timeout, retry, ambiguous outcomes | Đảm bảo API theo ID ổn định |
-| **SQL++** | Query latency, concurrency, timeout, Query Service CPU | Phát hiện query tốn tài nguyên |
-| **GSI** | Index availability, index lag/backlog, scan/Fetch | Phân biệt stale index và query plan kém |
-| **Data** | Memory, disk, network, replica/active health | Dự đoán thiếu capacity |
-| **Change events** | Scaling, rebalance, failover, version change | Liên hệ sự kiện với latency/error |
-| **Security** | Authentication failures, permission errors, secret rotation | Phát hiện quyền sai và rủi ro truy cập |
-| **Business** | Duplicate order, CAS conflict, payment anomalies | Đánh giá tính đúng đắn cuối cùng |
+| **KV** | p50/p95/p99 latency, timeouts, retries, ambiguous outcomes | Ensure stable ID-based APIs |
+| **SQL++** | Query latency, concurrency, timeouts, Query Service CPU | Spot resource-heavy queries |
+| **GSI** | Index availability, index lag/backlog, scan/Fetch counts | Separate stale indexes from bad query plans |
+| **Data** | Memory, disk, network, active/replica health | Anticipate capacity exhaustion |
+| **Change events** | Scaling, rebalance, failover, version changes | Correlate infra events with latency/errors |
+| **Security** | Auth failures, permission errors, secret rotations | Catch misconfigured roles and access risks |
+| **Business** | Duplicate orders, CAS conflicts, payment anomalies | Measure true end-to-end correctness |
 
-Metric cụ thể và kênh xuất phụ thuộc Server/Capella/SDK/version. Tên/nguồn metric phải được xác nhận trước khi dựng alert.
+Exact metric names and export channels depend on Server/Capella/SDK/versions. Verify metric definitions and sources before wiring alerts.
 
-### 15.2. Bảng chẩn đoán kết nối
+### 15.2. Connection Diagnostic Matrix
 
-| Triệu chứng | Self-managed cần kiểm tra | Capella cần kiểm tra |
+| Symptom | Self-Managed Checks | Capella Checks |
 |---|---|---|
-| Không bootstrap được | Seed node, DNS, port, cluster health | Endpoint thực, network access, TLS, database status |
-| TLS handshake lỗi | CA/truststore, hostname, cert rotation | Trust chain, JDK, hostname, TLS SDK config |
-| SDK ping thành công nhưng KV timeout | Published node addresses, Data Service, vBucket/rebalance | Network route đến data plane, allowed endpoint, cluster health |
-| Query không chạy | Query node/index/role, keyspace, plan | Database privilege, GSI status, Query/Index availability |
-| Query chậm | CPU/IO/Query Index node, `EXPLAIN` | Sizing/tài nguyên được phép, `EXPLAIN`, index lag |
-| Sau đổi credentials, app báo auth error | RBAC, secret cache/restart, username | Database user/role, secret rotation và deployment |
+| Cannot bootstrap | Seed nodes, DNS, ports, cluster health | Exact endpoint, network access, TLS, database status |
+| TLS handshake error | CA/truststore, hostname, cert rotation | Trust chain, JDK, hostname, SDK TLS config |
+| SDK ping succeeds, KV times out | Published node addresses, Data Service, vBuckets/rebalance | Network route to data plane, allowed endpoints, cluster health |
+| Queries fail to run | Query nodes/indexes/roles, keyspace, plan | Database privileges, GSI status, Query/Index availability |
+| Queries are slow | Node CPU/I/O for Query/Index, `EXPLAIN` | Tier sizing/resources, `EXPLAIN`, index lag |
+| Auth errors after credential change | RBAC, secret cache/restart, username | Database user/role, secret rotation, deployment state |
 
-**Đừng tăng timeout vô hạn để che vấn đề TLS, quyền hoặc routing.** Timeout là triệu chứng; nguyên nhân ở mạng, topology, index, resource hoặc logic phải được phân loại.
+**Never raise timeouts indefinitely to mask TLS, permission, or routing problems.** Timeouts are symptoms; classify whether the root cause lies in networking, topology, indexes, resources, or logic.
 
-## 16. Hiệu năng và độ trễ khi ứng dụng ở xa database
+## 16. Performance and Latency When the App Is Far from the Database
 
-Một lý do thường bị bỏ qua là **vị trí địa lý và mạng**.
+An often-overlooked factor is **geographic placement and network latency**.
 
-Ví dụ:
+Example:
 
 ~~~text
-Ứng dụng: vùng A
-Database: vùng B
-Mỗi HTTP request thực hiện:
+Application: Region A
+Database: Region B
+Each HTTP request performs:
   1. get(order)
   2. get(customer)
   3. query(items)
   4. replace(order)
 ~~~
 
-Nếu mỗi bước phải round-trip qua mạng xa, tổng latency tăng, dù database mạnh. Vấn đề này xảy ra ở cả Server tự quản lý và Capella.
+If each step makes a cross-region round trip, total latency climbs regardless of database power. This affects both self-managed Server and Capella equally.
 
-Cách xử lý:
+Mitigations:
 
-1. Đặt ứng dụng gần khu vực database khi được phép bởi chính sách dữ liệu.
-2. Giảm thao tác tuần tự không cần thiết; kết hợp dữ liệu hợp lý trong document.
-3. Dùng connection pooling và lifecycle SDK chuẩn.
-4. Tạo index tốt, tránh Fetch/Sort lớn.
-5. Chọn scan consistency theo SLA, không dùng `request_plus` mọi nơi.
-6. Sử dụng reactive/async khi có lợi cho I/O, nhưng không nhầm với giảm độ trễ của từng round trip.
-7. Cân nhắc cross-region read/DR chỉ khi có thiết kế consistency phù hợp.
+1. Co-locate applications in the same region as the database when data policies permit.
+2. Eliminate unnecessary sequential calls; co-locate naturally coupled data within documents.
+3. Use standard SDK connection pooling and singleton lifecycle.
+4. Build effective indexes and avoid large Fetches/Sorts.
+5. Pick scan consistency per SLA instead of applying `request_plus` everywhere.
+6. Use reactive/async when I/O concurrency helps, without expecting it to shrink single-round-trip latency.
+7. Consider cross-region reads/DR only with an explicit consistency design.
 
-**Một deployment managed mạnh hơn không tự sửa việc ứng dụng gọi hàng chục truy vấn tuần tự không cần thiết.**
+**A bigger managed deployment will not fix an app issuing dozens of unnecessary sequential round trips.**
 
-## 17. Chi phí: so sánh TCO thay vì chỉ giá máy
+## 17. Cost: Comparing TCO Instead of Just Machine Prices
 
-### 17.1. Thành phần chi phí self-managed
+### 17.1. Self-Managed Cost Components
 
-- Máy chủ/VM, disk, storage I/O, networking và chỗ đặt máy.
-- Bản quyền hoặc hỗ trợ thương mại theo edition/hợp đồng.
-- Nhân sự quản trị Couchbase, monitoring, bảo mật, nâng cấp.
-- Backup storage, test restore, môi trường staging và DR.
-- Chi phí downtime, incident response và công việc ngoài giờ.
-- Tài nguyên dự phòng để đạt SLO khi một node lỗi.
+- Servers/VMs, disks, storage I/O, networking, and hosting/rack space.
+- Licenses or commercial support per edition/contract.
+- Engineering time for Couchbase admin, monitoring, security, and upgrades.
+- Backup storage, restore testing, staging, and DR environments.
+- Downtime cost, incident response, and on-call overhead.
+- Standby capacity to keep meeting SLOs during single-node failures.
 
-### 17.2. Thành phần chi phí Capella
+### 17.2. Capella Cost Components
 
-- Database service tier/configuration, năng lực và thời gian hoạt động.
-- Backup/retention, data transfer/egress và network/private connectivity nếu có tính phí.
-- Các dịch vụ/khả năng bổ sung được bật theo hợp đồng.
-- Nhân sự ứng dụng và DBA để tối ưu schema, index, query, security.
-- Kiểm thử, migration, monitoring và DR ở cấp ứng dụng.
+- Database service tier/configuration, capacity, and uptime hours.
+- Backups/retention, data transfer/egress, and private networking if billed separately.
+- Additional enabled services or contractual features.
+- Application/DBA engineering for schema, index, query, and security optimization.
+- Application-level testing, migration, monitoring, and DR coordination.
 
-Giá/đơn vị tính khác nhau theo thời điểm, cloud, region và gói dịch vụ; bài học **không đưa bảng giá cố định** vì có thể sai khi triển khai.
+Pricing and billing units vary by time, cloud, region, and tier; this lesson **does not include fixed price tables** as they quickly become inaccurate in practice.
 
-### 17.3. Cách ước lượng thực tế
+### 17.3. Practical Estimation Approach
 
-Thay vì hỏi “Capella hay tự quản lý rẻ hơn?”, hãy lập baseline:
+Instead of asking "Is Capella or self-managed cheaper?", build a baseline:
 
-| Biến | Cần thu thập |
+| Variable | Data to Gather |
 |---|---|
-| Workload | KV ops/s, query/s, peak traffic, số tenant |
-| Dữ liệu | Dung lượng hiện tại, tốc độ tăng, số index, TTL/retention |
-| Latency | SLO p95/p99 cho KV và SQL++ |
-| HA/DR | Replica, RPO/RTO, backup frequency, region |
-| Con người | Thời gian DBA/SRE, lịch trực, yêu cầu hỗ trợ |
-| Mạng | Chi phí traffic, cloud egress, private access |
-| Migration | Thời gian song song hai môi trường, chi phí kiểm thử/cutover |
+| Workload | KV ops/s, queries/s, peak traffic, tenant count |
+| Data | Current footprint, growth rate, index count, TTL/retention |
+| Latency | p95/p99 SLOs for KV and SQL++ |
+| HA/DR | Replicas, RPO/RTO, backup frequency, regions |
+| People | DBA/SRE hours, on-call rotation, support expectations |
+| Network | Traffic volume, cloud egress, private access |
+| Migration | Parallel-run duration, testing/cutover effort |
 
-Sau đó chạy **load test đại diện** trên phương án triển khai thay vì suy đoán chỉ từ thông số CPU/RAM.
+Then run **representative load tests** on the target deployment rather than guessing solely from CPU/RAM specs.
 
-## 18. Chọn mô hình nào cho một dự án Spring Data Couchbase?
+## 18. Which Model Fits a Spring Data Couchbase Project?
 
-Một số tiêu chí có thể giúp quyết định.
+These criteria help guide the decision:
 
-| Câu hỏi | Nghiêng về self-managed khi... | Nghiêng về Capella khi... |
+| Question | Favors Self-Managed When... | Favors Capella When... |
 |---|---|---|
-| Có yêu cầu host/network đặc thù? | Cần kiểm soát sâu OS, thiết bị, topology | Có thể sử dụng mô hình truy cập do managed service cung cấp |
-| Đội vận hành có chuyên môn DB? | Có SRE/DBA và quy trình HA/DR tốt | Muốn giảm công việc DB infrastructure |
-| Dữ liệu phải ở môi trường riêng? | Có yêu cầu bắt buộc on-prem/không dùng managed cloud | Cloud và region được pháp lý/chính sách chấp nhận |
-| Cần tốc độ triển khai? | Đã có automation/cluster chuẩn | Muốn provision nhanh qua dịch vụ managed |
-| Tải và sizing thay đổi? | Muốn tùy chỉnh topology trực tiếp | Ưu tiên khả năng scaling/cấu hình do dịch vụ hỗ trợ |
-| Chi phí tổng thể? | TCO sau nhân lực/HA/backup thấp hơn theo số đo | TCO/giảm rủi ro vận hành tốt hơn theo số đo |
-| Trách nhiệm tuân thủ? | Muốn tự kiểm soát nhiều lớp chi tiết | Mô hình shared responsibility phù hợp đánh giá nội bộ |
+| Specialized host/network requirements? | Deep OS, hardware, or topology control is needed | Managed-service access patterns satisfy requirements |
+| In-house DB expertise? | Dedicated SRE/DBA team with strong HA/DR practices | Want to minimize database infrastructure toil |
+| Strict data-residency environment? | Mandatory on-prem or managed cloud disallowed | Supported cloud and region meet compliance/policy |
+| Speed to launch? | Mature internal automation/clusters already exist | Want rapid provisioning via a managed service |
+| Changing load and sizing? | Prefer direct hands-on topology tuning | Prefer service-assisted scaling and configuration |
+| Overall cost? | Measured TCO including labor/HA/backups is lower | Measured TCO and reduced operational risk win |
+| Compliance ownership? | Must control low-level infrastructure layers directly | Shared responsibility model passes internal review |
 
-Không có phương án **luôn tốt hơn**. Hai phương án còn có thể tồn tại trong một tổ chức, ví dụ môi trường thử nghiệm self-managed và production Capella, nhưng phải quản lý version, cấu hình và parity để tránh “dev chạy được, production khác”.
+Neither option is **universally better**. Both can even coexist within one organization—such as self-managed test clusters and Capella in production—provided version, configuration, and parity are tracked to prevent "works in dev, breaks in prod."
 
-### 18.1. Một số tình huống
+### 18.1. Example Scenarios
 
-**Tình huống A — nhóm sản phẩm nhỏ:** Một đội Java cần API đơn hàng, hạn chế nhân lực trực database, cloud hợp lệ và có ngân sách dịch vụ. Capella có thể hợp lý, miễn đánh giá cấu hình backup, network, region và pricing.
+**Scenario A — small product team:** A Java team needs an order API with limited DB on-call capacity, approved cloud usage, and service budget. Capella can be a strong fit, after checking backup setup, networking, regions, and pricing.
 
-**Tình huống B — doanh nghiệp có data center riêng:** Dữ liệu phải ở mạng/hạ tầng kiểm soát chặt, có đội vận hành cơ sở dữ liệu và tiêu chuẩn bảo trì. Couchbase Server tự quản lý có thể phù hợp hơn.
+**Scenario B — enterprise with private data centers:** Data must remain in tightly controlled on-prem networks with an established DBA team and maintenance standards. Self-managed Couchbase Server likely fits better.
 
-**Tình huống C — tổ chức có Kubernetes:** Đã có nền tảng Kubernetes chuẩn và team SRE, muốn kiểm soát service placement. Couchbase Server với Operator có thể là phương án, nhưng phải tính chi phí vận hành Kubernetes và chính database.
+**Scenario C — Kubernetes-centric organization:** A standard Kubernetes platform and SRE team already exist and want service-placement control. Self-managed Couchbase Server with the Operator is viable, accounting for Kubernetes and database ops costs.
 
-**Tình huống D — đa khu vực và DR:** Cả hai lựa chọn đều cần kiểm chứng hỗ trợ replication/DR theo topology thật; không kết luận chỉ từ việc có “multi-cloud” hay “replica” trong mô tả marketing.
+**Scenario D — multi-region and DR:** Both options require verifying real replication/DR behavior against topology; never rely on marketing claims like "multi-cloud" or "replicas" alone.
 
-## 19. Kế hoạch di chuyển từ self-managed sang Capella
+## 19. Migration Plan from Self-Managed to Capella
 
-Di chuyển deployment không phải thao tác thay một dòng cấu hình. Đây là một dự án thay đổi môi trường với dữ liệu, bảo mật, network và hệ quả về consistency.
+Switching deployments is not a one-line config swap. It is an environment migration project spanning data, security, networking, and consistency.
 
-### 19.1. Giai đoạn 1 — đánh giá tương thích
+### 19.1. Phase 1 — Compatibility Assessment
 
-Lập danh sách có kiểm chứng:
+Build a verified inventory:
 
-- Phiên bản Couchbase Server nguồn, version và tính năng mà deployment đích hỗ trợ.
-- Java SDK, Spring Data Couchbase, Spring Boot và JDK.
-- Bucket/scope/collection, naming, JSON schema, loại document, TTL/maxTTL.
-- Index SQL++, query plan, dùng `META()`, query parameterization, transaction.
-- RBAC, users, network policies, TLS, certificate/truststore.
-- Data size, số document, tốc độ mutation, peak traffic.
-- Backup/restore, DR, RPO/RTO và yêu cầu downtime.
+- Source Couchbase Server version and exact features supported by the target deployment.
+- Java SDK, Spring Data Couchbase, Spring Boot, and JDK versions.
+- Buckets/scopes/collections, naming, JSON schemas, document types, TTL/`maxTTL`.
+- SQL++ indexes, query plans, `META()` usage, query parameterization, transactions.
+- RBAC, users, network policies, TLS, certificates/truststores.
+- Data footprint, document count, mutation rate, peak traffic.
+- Backup/restore, DR, RPO/RTO, and downtime constraints.
 
-Không mặc định mọi edition/version có cùng tính năng. Nếu ứng dụng dùng cấu hình server đặc thù, kiểm tra xem Capella có cung cấp tùy chọn tương ứng hay không.
+Never assume every edition/version has identical capabilities. If the app depends on custom server settings, verify whether Capella exposes equivalent options.
 
-### 19.2. Giai đoạn 2 — chuẩn bị deployment đích
+### 19.2. Phase 2 — Preparing the Target Deployment
 
-1. Chọn cloud/region đáp ứng yêu cầu dữ liệu và mạng.
-2. Provision database deployment, thiết lập network access và TLS.
-3. Tạo database users/roles theo least privilege.
-4. Tạo bucket/scope/collection và chính sách expiry phù hợp.
-5. Tạo GSI cần thiết và đợi index ở trạng thái hoạt động.
-6. Bật/chọn backup/retention nếu dịch vụ hỗ trợ; có kế hoạch restore.
-7. Chạy smoke test SDK `get`/`insert`/SQL++ trên dữ liệu thử.
+1. Select cloud/region meeting data residency and network requirements.
+2. Provision the database deployment; configure network access and TLS.
+3. Create least-privilege database users/roles.
+4. Create buckets, scopes, collections, and appropriate expiry policies.
+5. Create required GSIs and wait until indexes are active.
+6. Enable/configure backups and retention if supported; prepare a restore plan.
+7. Run SDK smoke tests (`get`/`insert`/SQL++) against test data.
 
-### 19.3. Giai đoạn 3 — chuyển dữ liệu
+### 19.3. Phase 3 — Migrating Data
 
-Phương án di chuyển cần được chọn theo đặc tính nguồn/đích, công cụ được hỗ trợ, trạng thái downtime và SLA. Có thể có cách dùng backup/restore, import/export, replication hoặc ứng dụng dual-write theo thiết kế; **không chọn một cơ chế chỉ vì tên gọi tương tự**.
+Choose the migration method based on source/target characteristics, supported tools, downtime window, and SLAs. Options may include backup/restore, import/export, replication, or designed application dual-writes; **never pick a mechanism solely because its name sounds familiar**.
 
-Những nội dung phải kiểm tra:
+Items to verify:
 
-- Mapping document ID và keyspace.
-- Trường JSON và schema version.
-- Expiry/TTL sau di chuyển.
-- Phạm vi và trạng thái index, độ trễ build.
-- Quy tắc duplicate/conflict nếu dữ liệu vẫn thay đổi ở nguồn.
-- Khả năng rollback khi cutover thất bại.
+- Document ID and keyspace mapping.
+- JSON fields and schema versions.
+- Expiry/TTL preservation after migration.
+- Index scope, status, and build lag.
+- Duplicate/conflict rules if writes continue at the source.
+- Rollback capability if cutover fails.
 
-**Cảnh báo:** Nếu dữ liệu tiếp tục ghi ở nguồn trong lúc copy, cần một cách đồng bộ phần chênh lệch và cutover nhất quán. Chỉ chạy copy một lần rồi đổi kết nối có thể làm mất những mutation cuối cùng.
+**Warning:** If writes continue at the source while copying data, you need a delta-sync strategy and a clean cutover plan. Running a one-off copy and flipping the connection string risks losing the latest mutations.
 
-### 19.4. Giai đoạn 4 — kiểm thử và cutover
+### 19.4. Phase 4 — Testing and Cutover
 
 ~~~mermaid
 flowchart TD
-    A["Đánh giá tương thích"]
-    B["Tạo Capella + mạng/RBAC"]
-    C["Chuyển dữ liệu và dựng index"]
-    D["Đối soát ID, số lượng, dữ liệu, TTL"]
-    E["Chạy test nghiệp vụ và benchmark"]
-    F["Đồng bộ chênh lệch / khóa ghi theo kế hoạch"]
+    A["Assess compatibility"]
+    B["Provision Capella + network/RBAC"]
+    C["Migrate data and build indexes"]
+    D["Reconcile IDs, counts, payloads, TTL"]
+    E["Run business tests and benchmarks"]
+    F["Sync deltas / planned write freeze"]
     G["Cutover connection + traffic"]
-    H["Quan sát, xác minh và rollback nếu cần"]
+    H["Observe, verify, and roll back if needed"]
     A --> B --> C --> D --> E --> F --> G --> H
 ~~~
 
-Trước cutover:
+Before cutover:
 
-- Kiểm tra số lượng document theo scope/collection với phương pháp đối soát phù hợp, không chỉ dựa vào một query GSI có thể chưa mới.
-- Đối soát dữ liệu mẫu/kiểm tra hash, schema version, TTL và quyền.
-- Chạy use case quan trọng: login/session, tạo đơn, thanh toán, retry, index query và transaction.
-- Xác định rollback window, điều kiện abort, ai quyết định và cách đồng bộ dữ liệu nếu quay về nguồn.
-- Đo p95/p99 KV, SQL++, CAS conflict và timeout từ **đúng mạng ứng dụng production**.
+- Reconcile document counts per scope/collection using reliable verification rather than a single GSI query that might lag.
+- Spot-check sample documents/hashes, schema versions, TTLs, and permissions.
+- Exercise critical flows: login/sessions, order creation, payments, retries, index queries, and transactions.
+- Define the rollback window, abort criteria, decision owners, and how to sync back if reverting to source.
+- Measure KV p95/p99, SQL++, CAS conflicts, and timeouts from **the real production app network**.
 
-Sau cutover cần giám sát đủ lâu theo phương án vận hành, nhưng không có một khoảng thời gian cố định áp dụng cho mọi hệ thống.
+Monitor closely after cutover according to your operational plan; no single fixed observation window fits every system.
 
-## 20. Lỗi thường gặp khi chuyển hoặc chọn môi trường
+## 20. Common Errors When Switching or Choosing Environments
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng xử lý |
+| Symptom | Likely Cause | Resolution |
 |---|---|---|
-| Local self-managed kết nối được, Capella timeout | Chưa cho phép IP/route, sai hostname hoặc TLS | Kiểm tra network access, private endpoint, DNS và connection string |
-| SSL handshake failure | JVM không tin CA, hostname verification lỗi, SDK cũ | Cập nhật truststore/SDK, kiểm tra chứng chỉ; không tắt TLS verification |
-| Authentication failure | Nhầm console user với database user hoặc sai secret | Tạo database credential, phân quyền và secret rotation |
-| `findById` được, `findByStatus` không chạy | Query/Index Service, thiếu GSI, RBAC, khác keyspace | Kiểm tra query plan, index online và quyền |
-| Dữ liệu thiếu sau migration | Copy chưa đủ, dữ liệu tiếp tục ghi, sai collection/ID | Đối soát dữ liệu và đồng bộ chênh lệch |
-| Document session hết hạn sai | TTL/maxTTL không tương thích hoặc migration reset expiry | Kiểm tra expiry metadata và thử end-to-end |
-| CAS conflict tăng sau cutover | Hai writer chạy song song hoặc logic retry thay đổi | Kiểm tra quyền ghi, chiến lược cutover, idempotency |
-| Query p99 tăng dù sizing lớn | Khác RTT, thiếu index, request_plus hoặc scan rộng | Benchmark từ mạng thật, EXPLAIN, giảm round trip |
-| Không có quyền tạo index | Runtime user được cấp tối thiểu | Dùng tài khoản migration riêng có role cần thiết |
-| Backup policy chưa đáp ứng RPO | Chưa cấu hình/kiểm thử restore hoặc hiểu nhầm retention | Xác định RPO/RTO và kiểm tra backup option thực tế |
-| Chuyển sang reactive vẫn timeout | Network/index/capacity chưa được tối ưu | Xác định lớp nghẽn, giới hạn concurrency/retry |
+| Local self-managed works; Capella times out | Missing IP allowlist/route, wrong hostname, or TLS issue | Check network access, private endpoints, DNS, and connection string |
+| SSL handshake failure | JVM untrusted CA, hostname mismatch, outdated SDK | Update truststore/SDK, verify certs; never disable TLS verification |
+| Authentication failure | Confusing console user with database user, or wrong secret | Create scoped database credentials and verify secret rotation |
+| `findById` works; `findByStatus` fails | Query/Index Service, missing GSI, RBAC, or keyspace mismatch | Inspect query plan, online index status, and permissions |
+| Missing data after migration | Incomplete copy, ongoing source writes, wrong collection/ID | Reconcile records and sync deltas |
+| Session documents expire unexpectedly | Incompatible TTL/`maxTTL` or migration reset expiry | Check expiry metadata and test end-to-end |
+| CAS conflicts spike after cutover | Dual writers or altered retry logic | Check write ownership, cutover plan, and idempotency |
+| Query p99 rises despite larger sizing | Higher RTT, missing index, `request_plus`, or broad scan | Benchmark from real network, run `EXPLAIN`, cut round trips |
+| Permission denied creating indexes | Runtime user has least-privilege access | Use a separate migration account with required roles |
+| Backup policy fails RPO | Unconfigured/untested restores or misunderstood retention | Define RPO/RTO and verify actual backup options |
+| Still timing out after switching to reactive | Underlying network/index/capacity bottlenecks | Isolate the bottleneck and bound concurrency/retries |
 
-## 21. Bài tập thực hành
+## 21. Practice Exercises
 
-### Bài tập A — phân loại trách nhiệm
+### Exercise A — Classifying Responsibilities
 
-Một nhóm chuyển từ self-managed sang Capella. Hãy phân loại những việc sau thành **dịch vụ quản lý nhiều hơn** và **nhóm ứng dụng vẫn chịu trách nhiệm**:
+A team migrates from self-managed to Capella. Classify these tasks into **primarily managed by service** vs. **still owned by the app team**:
 
-1. Provision database host.
-2. Thiết kế GSI cho `orders`.
-3. Quản lý database credentials của `order-service`.
-4. Chọn retention backup và kiểm thử restore.
-5. Kiểm tra điều kiện chuyển `NEW → PAID`.
-6. Điều chỉnh query dùng `request_plus` phù hợp SLA.
+1. Provisioning database hosts.
+2. Designing GSIs for `orders`.
+3. Managing database credentials for `order-service`.
+4. Selecting backup retention and testing restores.
+5. Validating the `NEW → PAID` state transition.
+6. Tuning `request_plus` usage to match SLAs.
 
-**Gợi ý:** managed không thay thế schema/index design, RBAC ứng dụng, business rule hoặc RPO/RTO.
+**Hint:** managed hosting does not replace schema/index design, application RBAC, business rules, or RPO/RTO planning.
 
-### Bài tập B — sửa cấu hình kết nối
+### Exercise B — Updating Connection Config
 
-Một ứng dụng Spring Boot dùng `couchbase://localhost` trên laptop và cần chạy trên Capella. Liệt kê các thay đổi tối thiểu ngoài connection string: TLS, DNS, network access, database user/role, bucket và kiểm thử từ môi trường triển khai.
+A Spring Boot app uses `couchbase://localhost` on a laptop and needs to run on Capella. List the minimum changes beyond the connection string: TLS, DNS, network access, database user/role, bucket, and testing from the target deployment environment.
 
-### Bài tập C — runtime user không có quyền index
+### Exercise C — Runtime User Lacks Index Permissions
 
-Repository `findById` thành công, một pipeline migration `CREATE INDEX` lỗi permission. Có nên cấp quyền quản trị toàn cluster cho runtime API không? Thiết kế tài khoản migration tách biệt.
+Repository `findById` succeeds, while a migration pipeline running `CREATE INDEX` fails with a permission error. Should you grant cluster-wide admin rights to the runtime API? Design a separated migration account.
 
-### Bài tập D — TCO
+### Exercise D — TCO
 
-Hai giải pháp có cùng throughput mục tiêu. Self-managed rẻ hơn tiền hạ tầng trực tiếp, nhưng yêu cầu một đội DBA/SRE trực và hệ thống backup riêng. Capella có phí dịch vụ cao hơn. Hãy lập bảng gồm ít nhất tám biến số để so sánh **TCO 12 tháng** và tác động rủi ro.
+Two solutions deliver the same target throughput. Self-managed has lower direct infrastructure cost, yet requires an on-call DBA/SRE team and separate backup infra. Capella carries a higher service fee. Build a table with at least eight variables to compare **12-month TCO** and risk trade-offs.
 
-### Bài tập E — chuyển dữ liệu đang được ghi
+### Exercise E — Migrating Live-Written Data
 
-Trong lúc copy đơn hàng sang Capella, API vẫn nhận request mới ở cluster nguồn. Nêu rủi ro mất mutation tại cutover và đề xuất chiến lược đối soát/đồng bộ chênh lệch.
+While copying orders to Capella, the API continues receiving new writes on the source cluster. Describe the risk of losing mutations at cutover and propose a reconciliation/delta-sync strategy.
 
-### Bài tập F — SQL++ và index lag
+### Exercise F — SQL++ and Index Lag
 
-Sau chuyển sang Capella, `findById` thấy order vừa lưu nhưng `findByTenantIdAndStatus` chưa thấy. Có thể kết luận managed service bị lỗi không? Phân tích index lag, scan consistency, query/filter, index availability và cách thử bằng `request_plus`.
+After migrating to Capella, `findById` finds a newly saved order, whereas `findByTenantIdAndStatus` misses it. Can you conclude the managed service is broken? Analyze index lag, scan consistency, query filters, index availability, and how to test with `request_plus`.
 
-### Bài tập G — HA và backup
+### Exercise G — HA and Backups
 
-Một deployment có data replica và đáp ứng KV khi mất một node. Một quản trị viên cho rằng không cần backup. Hãy phản biện dựa trên tình huống xóa nhầm hàng loạt, lỗi logic và DR liên vùng.
+A deployment has data replicas and survives single-node loss for KV reads. An admin claims backups are unnecessary. Rebut this using mass accidental deletes, logic bugs, and cross-region DR scenarios.
 
-## 22. Checklist quyết định triển khai
+## 22. Deployment Decision Checklist
 
-- [ ] Xác định môi trường được phép lưu dữ liệu theo chính sách/pháp lý và region.
-- [ ] Đánh giá TCO đầy đủ: compute, storage, networking, nhân lực, backup, DR.
-- [ ] Chọn mô hình dựa trên yêu cầu kiểm soát host/topology và năng lực vận hành.
-- [ ] Kiểm tra service/feature/region/tier thực tế thay vì giả định mọi option đều có.
-- [ ] Dùng Couchbase Java SDK và Spring Data/Couchbase Server version tương thích.
-- [ ] Thiết lập TLS, DNS, firewall/allowlist hoặc private connectivity và thử từ đúng runtime.
-- [ ] Tách quyền quản trị control plane và tài khoản database của ứng dụng.
-- [ ] Thiết kế bucket/scope/collection, RBAC và index theo workload.
-- [ ] Kiểm tra CAS, TTL, transaction, durability và scan consistency theo use case.
-- [ ] Có SLO cho KV và SQL++ riêng; theo dõi p95/p99 và index lag.
-- [ ] Lập kế hoạch failover, replica, backup/restore và DR theo RPO/RTO.
-- [ ] Không nhầm managed service với trách nhiệm dữ liệu được chuyển toàn bộ.
-- [ ] Khi migration, đối soát dữ liệu, expiry, index, quyền và cutover gap.
-- [ ] Thử rollback trước khi chuyển traffic production.
-- [ ] Với reactive, giới hạn concurrency/retry và giữ idempotency cho mutation.
+- [ ] Identify approved data storage environments per policy/compliance and region.
+- [ ] Evaluate full TCO: compute, storage, networking, staffing, backups, and DR.
+- [ ] Choose a model aligned with host/topology control needs and operational capability.
+- [ ] Verify actual service/feature/region/tier support rather than assuming all options exist.
+- [ ] Use compatible Couchbase Java SDK, Spring Data, and Couchbase Server versions.
+- [ ] Configure TLS, DNS, firewall/allowlists or private connectivity, and test from the real runtime.
+- [ ] Separate control-plane admin rights from application database credentials.
+- [ ] Design buckets/scopes/collections, RBAC, and indexes around real workloads.
+- [ ] Verify CAS, TTL, transactions, durability, and scan consistency per use case.
+- [ ] Define separate SLOs for KV and SQL++; monitor p95/p99 and index lag.
+- [ ] Plan failover, replicas, backup/restore, and DR aligned with RPO/RTO.
+- [ ] Never mistake a managed service for full transfer of data ownership.
+- [ ] During migrations, reconcile data, expiry, indexes, permissions, and cutover gaps.
+- [ ] Test rollback before cutting over production traffic.
+- [ ] For reactive flows, bound concurrency/retries and keep mutations idempotent.
 
-## 23. Tổng kết
+## 23. Conclusion
 
-**Couchbase Server tự quản lý** cho phép tổ chức kiểm soát nhiều lớp triển khai và topology, đổi lại phải chủ động vận hành node, security, nâng cấp, backup và xử lý sự cố. **Couchbase Capella** chuyển nhiều nhiệm vụ quản lý cơ sở hạ tầng sang dịch vụ cloud, giúp nhóm tập trung hơn vào ứng dụng, nhưng vẫn cần cấu hình network, quyền, backup policy, sizing và quan sát hiệu năng.
+**Self-managed Couchbase Server** gives organizations deep control over deployment layers and topology, in exchange for actively managing nodes, security, upgrades, backups, and incident response. **Couchbase Capella** shifts much of the infrastructure management to a cloud service so teams can focus more on applications, while still owning networking, access control, backup policies, sizing, and performance observability.
 
-Ở tầng lập trình, **document ID, bucket/scope/collection, KV, SQL++, CAS, TTL, transaction, durability và reactive API** có ý nghĩa tương tự theo khả năng tương thích của version. Với **Spring Data Couchbase**, entity và repository có thể được tái sử dụng; thứ thay đổi chủ yếu là kết nối, quyền, network và quy trình vận hành. Sự thành công của lựa chọn triển khai không đo chỉ bằng thời gian provision database, mà còn bằng **tính đúng đắn nghiệp vụ, mức độ an toàn dữ liệu, chi phí tổng thể và khả năng khôi phục khi xảy ra sự cố**.
+At the programming layer, **document IDs, buckets/scopes/collections, KV, SQL++, CAS, TTL, transactions, durability, and reactive APIs** share the same core semantics subject to version compatibility. With **Spring Data Couchbase**, entities and repositories remain reusable; what changes most are connection settings, permissions, networking, and operational workflows. A deployment choice succeeds not merely by how fast a database provisions, but by **business correctness, data safety, total cost, and real recoverability when incidents strike**.

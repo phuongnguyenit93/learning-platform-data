@@ -1,75 +1,75 @@
-# Khi nào kết quả cần giữ document ID và CAS
+# When Results Need to Preserve Document ID and CAS
 
-Trong **Spring Data Couchbase**, một danh sách thường chỉ cần vài trường để hiển thị. Nhưng nếu người dùng chọn một hàng để xem chi tiết, chỉnh sửa hoặc xác nhận thay đổi, ứng dụng phải biết **đang làm việc với document nào** và, trong những trường hợp cần tránh ghi đè thay đổi của người khác, **đang dựa trên phiên bản nào của document**.
+In **Spring Data Couchbase**, a list typically needs only a few fields for display. However, if a user selects a row to view details, edit, or confirm changes, the application must know **which document it is working with** and, in cases where overwriting someone else's changes must be avoided, **which version of the document the edit is based on**.
 
-Hai thông tin này có vai trò khác nhau:
+These two pieces of information serve different roles:
 
-- **Document ID** là khóa của document trong Couchbase, dùng để định danh chính xác bản ghi và thực hiện thao tác theo key.
-- **CAS** (*Compare-And-Swap*) là token phiên bản do Couchbase cấp cho một trạng thái của document. Khi mutation kèm CAS, Couchbase chỉ chấp nhận thao tác nếu CAS hiện tại còn khớp với token đã đọc.
+- **Document ID** is the document's key in Couchbase, used to identify the record accurately and perform key-based operations.
+- **CAS** (*Compare-And-Swap*) is a version token issued by Couchbase for a specific state of a document. On a mutation with CAS, Couchbase accepts the operation only if the current CAS still matches the token that was read.
 
-Bài thuộc chương **Chiếu và phân trang** của module **SPRING_DATA_COUCHBASE**. Nội dung liên hệ trực tiếp với document mapping, repository, `CouchbaseTemplate`, truy vấn SQL++, bucket/scope/collection, TTL, giao dịch và reactive API. Trọng tâm không chỉ là đưa `id`/`cas` vào projection, mà là **xác định lúc nào cần giữ, giữ ở đâu, và sử dụng thế nào để đúng về nhất quán và an toàn cập nhật**.
+This lesson belongs to the **Projections and Pagination** chapter of the **SPRING_DATA_COUCHBASE** module. Its content connects directly to document mapping, repositories, `CouchbaseTemplate`, SQL++ queries, buckets/scopes/collections, TTL, transactions, and reactive APIs. The focus is not merely adding `id`/`cas` to a projection, but **determining when to keep them, where to keep them, and how to use them for consistency and safe updates**.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Chọn luồng chỉ cần dữ liệu hiển thị, luồng cần ID và luồng cần cả ID lẫn CAS.
-2. Phân biệt `@Id`, `@Version` của Spring Data với `META().id`, `META().cas` của SQL++.
-3. Dùng CAS cho cập nhật có điều kiện bằng KV API, xử lý xung đột mà không vô tình ghi đè dữ liệu.
-4. Trả ID và token phiên bản qua API mà không làm mất độ chính xác của CAS.
-5. Chọn giữa query projection, KV get, sub-document operation, transaction và reactive API theo yêu cầu nhất quán.
-6. Viết checklist kiểm thử cho cạnh tranh ghi, phân trang và document hết hạn TTL.
+1. Distinguish flows that need only display data, flows that need ID, and flows that need both ID and CAS.
+2. Differentiate Spring Data's `@Id` and `@Version` from SQL++'s `META().id` and `META().cas`.
+3. Use CAS for conditional updates via the KV API, handling conflicts without accidentally overwriting data.
+4. Return IDs and version tokens over an API without losing CAS precision.
+5. Choose among query projections, KV get, sub-document operations, transactions, and reactive APIs based on consistency requirements.
+6. Write a testing checklist for write contention, pagination, and TTL-expired documents.
 
-## 1. Ví dụ xuyên suốt: hai người chỉnh sửa cùng khách hàng
+## 1. Running example: two people editing the same customer
 
-Ứng dụng quản lý khách hàng dùng bucket `shop`, scope `crm`, collection `customers`. Một document có key `customer::42` và body:
+A customer management application uses bucket `shop`, scope `crm`, collection `customers`. A document has key `customer::42` and body:
 
 ~~~json
 {
-  "fullName": "Trần Minh",
+  "fullName": "Tran Minh",
   "email": "minh@example.test",
   "active": true,
   "address": {
-    "city": "Đà Nẵng"
+    "city": "Da Nang"
   }
 }
 ~~~
 
-Màn hình danh sách chỉ hiển thị tên và email. Khi người dùng nhấn **Chỉnh sửa**, ứng dụng mở màn hình chi tiết. Giả sử:
+The list screen displays only name and email. When a user clicks **Edit**, the application opens the detail screen. Suppose:
 
-- 09:00: A đọc hồ sơ khách hàng với CAS giả định `0xA1`.
-- 09:01: B cũng đọc cùng hồ sơ với CAS `0xA1`.
-- 09:02: B thay đổi email; Couchbase chấp nhận ghi và sinh CAS mới, giả định `0xB7`.
-- 09:03: A gửi bản chỉnh sửa cũ, vẫn kèm CAS `0xA1`.
+- 09:00: A reads the customer profile with hypothetical CAS `0xA1`.
+- 09:01: B also reads the same profile with CAS `0xA1`.
+- 09:02: B changes the email; Couchbase accepts the write and issues a new CAS, say `0xB7`.
+- 09:03: A submits the old edit, still carrying CAS `0xA1`.
 
-Nếu A ghi không có điều kiện, nội dung cũ của A có thể ghi đè thay đổi mới của B (**lost update**). Nếu A ghi kèm CAS `0xA1`, server so sánh với CAS hiện tại `0xB7` và **từ chối mutation**. A có thể đọc lại, hiển thị xung đột và cho người dùng quyết định cách hợp nhất.
+If A writes unconditionally, A's stale content can overwrite B's newer change (**lost update**). If A writes with CAS `0xA1`, the server compares it with the current CAS `0xB7` and **rejects the mutation**. A can reload, display the conflict, and let the user decide how to merge.
 
-Các giá trị `0xA1` và `0xB7` chỉ để minh họa; CAS thực tế là token do Couchbase sinh, không phải bộ đếm có ý nghĩa nghiệp vụ.
+The values `0xA1` and `0xB7` are purely illustrative; actual CAS values are opaque tokens generated by Couchbase, not counters with business meaning.
 
-Điều kiện để luồng này hoạt động là ứng dụng giữ đồng thời:
+For this flow to work, the application must retain both:
 
-- **ID:** `customer::42` để biết cập nhật document nào.
-- **CAS từ đúng lần đọc:** để so sánh với trạng thái hiện tại khi ghi.
+- **ID:** `customer::42` to know which document to update.
+- **CAS from the exact read:** to compare against the current state on write.
 
-CAS không thay thế ID; ID không thay thế CAS.
+CAS does not replace ID; ID does not replace CAS.
 
-## 2. Bảng quyết định: khi nào cần ID, khi nào cần CAS?
+## 2. Decision table: when do you need ID, when do you need CAS?
 
-| Tình huống sử dụng | Document ID | CAS | Vì sao |
+| Use case | Document ID | CAS | Why |
 | --- | --- | --- | --- |
-| Danh sách chỉ hiển thị thông tin, không liên kết đến bản ghi | Không bắt buộc | Không | Chỉ cần field phục vụ hiển thị |
-| Danh sách có nút xem chi tiết, chọn/xóa/sửa từng hàng | Cần | Tùy luồng ghi | ID xác định mục tiêu cho thao tác sau |
-| Phân trang dùng document key làm khóa phân xử thứ tự | Cần trong logic cursor | Không | Key giúp tạo thứ tự ổn định khi tên trùng |
-| Đọc chi tiết rồi gửi bản chỉnh sửa với optimistic locking | Cần | Cần | So CAS khi ghi để phát hiện thay đổi đồng thời |
-| Tác vụ ghi đè có chủ ý, không yêu cầu so phiên bản | Cần | Không bắt buộc | Nghiệp vụ chấp nhận chính sách ghi mới nhất thắng |
-| Cập nhật có điều kiện với `@Version` trong Spring Data | Cần | Được quản lý qua version của entity | Framework dùng token CAS trong cơ chế optimistic locking |
-| Một query báo cáo `COUNT`, `SUM` theo nhóm | Thường không | Không | Báo cáo trả số liệu tổng hợp, không sửa từng document |
-| Cập nhật nhiều document cần tính nguyên tử theo nghiệp vụ | Cần định danh các document | CAS riêng lẻ chưa đủ | Cần đánh giá transaction và điều kiện liên document |
-| Hiển thị lịch sử chỉnh sửa/audit | Tùy thiết kế | CAS không đủ | CAS không thay audit log hay business version |
+| Read-only list with no link to the record | Not required | No | Only display fields are needed |
+| List with view-details, select/delete/edit per row | Needed | Depends on write flow | ID identifies the target for follow-up actions |
+| Pagination using document key as sort tiebreaker | Needed in cursor logic | No | Key gives stable ordering when names collide |
+| Read details then submit edits with optimistic locking | Needed | Needed | Compare CAS on write to detect concurrent changes |
+| Intentional overwrite without version checking | Needed | Not required | Business accepts last-write-wins policy |
+| Conditional update with `@Version` in Spring Data | Needed | Managed via entity version | Framework uses CAS token for optimistic locking |
+| Grouping report query (`COUNT`, `SUM`) | Usually no | No | Report returns aggregated figures, not per-document edits |
+| Multi-document update requiring business atomicity | Needed to identify docs | Individual CAS is not enough | Must evaluate transactions and cross-document invariants |
+| Displaying edit/audit history | Depends on design | CAS is insufficient | CAS does not replace an audit log or business version |
 
-**Nguyên tắc:** thêm ID khi ứng dụng phải xác định lại document; thêm CAS khi kết quả đọc sẽ là **điểm xuất phát của một thao tác ghi cần phát hiện xung đột**. Không đưa CAS vào mọi danh sách chỉ vì “có thể sẽ hữu ích”.
+**Principle:** include ID when the application must re-identify the document; include CAS when the read result will be the **starting point of a write operation that must detect conflicts**. Do not put CAS into every list "just in case it might be useful."
 
-## 3. Document ID là gì trong Couchbase?
+## 3. What is a Document ID in Couchbase?
 
-Document được nhận diện bằng tổ hợp keyspace (bucket/scope/collection) và document key. Trong ví dụ này:
+A document is identified by the combination of keyspace (bucket/scope/collection) and document key. In this example:
 
 ~~~text
 Bucket:     shop
@@ -78,20 +78,20 @@ Collection: customers
 Document key: customer::42
 ~~~
 
-`customer::42` là **document ID trong collection đã chọn**. Khi ứng dụng có thể truy cập nhiều collection, chỉ giữ chuỗi key mà không biết collection là chưa đủ để định tuyến thao tác. Đường truy cập cần có ngữ cảnh collection do service/repository xác định.
+`customer::42` is the **document ID within the chosen collection**. When an application can access multiple collections, keeping only the key string without knowing the collection is not enough to route operations. The access path needs the collection context established by the service/repository.
 
-### 3.1. ID có nhất thiết nằm trong JSON body không?
+### 3.1. Must the ID be inside the JSON body?
 
-Không. Couchbase lưu document key độc lập với body JSON. Ví dụ body:
+No. Couchbase stores the document key independently from the JSON body. Example body:
 
 ~~~json
 {
-  "fullName": "Trần Minh",
+  "fullName": "Tran Minh",
   "email": "minh@example.test"
 }
 ~~~
 
-Nếu body không có field `id` thì câu SQL++ `c.id` không thể tự lấy document key. Muốn lấy key trong truy vấn SQL++, sử dụng:
+If the body lacks an `id` field, SQL++ `c.id` cannot retrieve the document key automatically. To fetch the key in a SQL++ query, use:
 
 ~~~sql
 SELECT META(c).id AS id,
@@ -101,19 +101,19 @@ FROM `shop`.`crm`.`customers` AS c
 WHERE c.active = TRUE;
 ~~~
 
-Một row có dạng:
+A row looks like:
 
 ~~~json
 {
   "id": "customer::42",
-  "fullName": "Trần Minh",
+  "fullName": "Tran Minh",
   "email": "minh@example.test"
 }
 ~~~
 
-`META(c).id` là metadata key; `AS id` đặt tên trường trong **kết quả truy vấn** để khớp DTO hoặc interface projection. Nếu body cũng chứa field `id`, nó có thể **khác** document key. Không nhầm hai loại ID.
+`META(c).id` is the metadata key; `AS id` names the field in the **query result** to match a DTO or interface projection. If the body also contains an `id` field, it may **differ** from the document key. Do not confuse the two IDs.
 
-### 3.2. ID trong Spring Data entity
+### 3.2. ID in a Spring Data entity
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -127,11 +127,11 @@ public class Customer {
     private String fullName;
     private String email;
 
-    // Getter/setter hoặc constructor phù hợp với mapping.
+    // Getters/setters or constructor suitable for mapping.
 }
 ~~~
 
-`@Id` đánh dấu thuộc tính đại diện cho document key. Với repository:
+`@Id` marks the property representing the document key. With a repository:
 
 ~~~java
 import org.springframework.data.couchbase.repository.CouchbaseRepository;
@@ -141,28 +141,28 @@ public interface CustomerRepository
 }
 ~~~
 
-Lời gọi `repository.findById("customer::42")` định danh chính xác một document qua key trong collection repository quản lý. Nếu code phải tạo đường dẫn REST `/customers/{id}` hoặc link chi tiết từ một hàng danh sách, cần bảo toàn ID để dùng lại.
+Calling `repository.findById("customer::42")` targets one exact document by key within the collection managed by the repository. If code must build REST paths `/customers/{id}` or detail links from a list row, the ID must be preserved for reuse.
 
-## 4. CAS là gì và không phải là gì?
+## 4. What CAS is and what it is not
 
-CAS là token của **trạng thái document tại thời điểm đọc**. Mỗi mutation thành công làm Couchbase cấp CAS mới. Giá trị CAS được so sánh theo **bằng/khác**, không nên được suy diễn thành ngày giờ, số lần chỉnh sửa hay thứ tự toàn cục giữa những document.
+CAS is a token of **a document's state at the moment of reading**. Every successful mutation causes Couchbase to issue a new CAS. CAS values are compared for **equality/inequality** and should not be interpreted as timestamps, edit counts, or a global ordering across documents.
 
-CAS giúp giải quyết một câu hỏi rất cụ thể:
+CAS answers one very specific question:
 
-> “Document này có còn đúng trạng thái mà tôi đã đọc trước khi bắt đầu thay đổi hay không?”
+> "Is this document still in the exact state I read before starting my change?"
 
-CAS **không** phải:
+CAS is **not**:
 
-- Tên định danh document (đó là ID).
-- Trường nghiệp vụ như `updatedAt` hay `revisionNumber` tự quản lý.
-- Thời điểm cập nhật hoặc bằng chứng lịch sử thay đổi.
-- Cơ chế phân quyền người dùng.
-- Thay thế cho transaction khi bất biến nghiệp vụ liên quan nhiều document.
-- Giá trị có thể so sánh `>`/`<` để kết luận bản nào mới hơn trong ứng dụng.
+- The document identifier (that is the ID).
+- A business field such as `updatedAt` or a self-managed `revisionNumber`.
+- An update timestamp or proof of change history.
+- A user authorization mechanism.
+- A replacement for transactions when business invariants span multiple documents.
+- A value to compare with `>`/`<` to decide which version is newer in the application.
 
-### 4.1. CAS tồn tại ở metadata
+### 4.1. CAS lives in metadata
 
-Với Couchbase Java SDK, KV get cung cấp CAS qua `GetResult.cas()`:
+With the Couchbase Java SDK, KV get provides CAS via `GetResult.cas()`:
 
 ~~~java
 import com.couchbase.client.java.Collection;
@@ -175,9 +175,9 @@ long cas = result.cas();
 CustomerBody body = result.contentAs(CustomerBody.class);
 ~~~
 
-`CustomerBody` là kiểu chứa các field JSON tương ứng với body, không cần chứa CAS. Giá trị `cas` thuộc về result metadata của lần đọc. Ở Java, SDK biểu diễn CAS bằng `long`; hãy xem nó như **token bit**, không áp dụng phép tính số học.
+`CustomerBody` is a type holding the JSON fields corresponding to the body and does not need to store CAS. The `cas` value belongs to the read result's metadata. In Java, the SDK represents CAS as a `long`; treat it as an **opaque bit token** and never apply arithmetic to it.
 
-Cũng có thể đọc metadata CAS trong SQL++:
+CAS metadata can also be read in SQL++:
 
 ~~~sql
 SELECT META(c).id AS id,
@@ -188,19 +188,19 @@ FROM `shop`.`crm`.`customers` AS c
 WHERE c.active = TRUE;
 ~~~
 
-Tuy nhiên, **kiểu và độ chính xác khi CAS đi qua SQL++, JSON serializer và client** cần được kiểm chứng trên phiên bản Couchbase Server/SDK thực tế. Tránh đọc CAS qua JavaScript `Number` hoặc kiểu số có thể mất độ chính xác rồi dùng làm điều kiện ghi. Với quy trình chỉnh sửa một document, thường dễ kiểm soát hơn khi lấy CAS bằng KV get trực tiếp.
+However, **the type and precision of CAS as it passes through SQL++, JSON serializers, and clients** must be verified on the actual Couchbase Server/SDK version. Avoid reading CAS via a JavaScript `Number` or numeric types that can lose precision and then using it as a write guard. For single-document edit flows, it is usually easier to control when obtaining CAS directly via KV get.
 
-### 4.2. CAS là token riêng cho document
+### 4.2. CAS is specific to a document
 
-Giá trị CAS phải đi cùng **đúng key và collection** của document mà nó mô tả. Một token của `customer::42` không thể dùng như phiên bản hợp lệ cho `customer::43`. Nếu chuyển sang document khác, hoặc truy vấn lần khác và nhận CAS mới, cần cập nhật cặp (document identity, CAS) trong luồng nghiệp vụ.
+A CAS value must stay paired with the **exact key and collection** of the document it describes. A token from `customer::42` cannot be used as a valid version for `customer::43`. When switching to another document, or querying again and receiving a new CAS, update the (document identity, CAS) pair in the business flow.
 
-## 5. Optimistic locking bằng Couchbase Java SDK
+## 5. Optimistic locking with the Couchbase Java SDK
 
-### 5.1. Luồng đọc rồi ghi có điều kiện
+### 5.1. Read-then-conditional-write flow
 
-Giả sử service trả một form chỉnh sửa gồm `id`, `fullName`, `email`, cùng token phiên bản. Khi người dùng lưu, backend thực hiện thao tác mutation kèm CAS đã đọc.
+Suppose a service returns an edit form with `id`, `fullName`, `email`, and a version token. When the user saves, the backend performs a mutation carrying the previously read CAS.
 
-Ví dụ trực tiếp bằng KV API:
+Direct example using the KV API:
 
 ~~~java
 import com.couchbase.client.java.Collection;
@@ -209,7 +209,7 @@ import com.couchbase.client.java.kv.MutationResult;
 
 import static com.couchbase.client.java.kv.ReplaceOptions.replaceOptions;
 
-// Collection đã được lấy từ bucket/scope và quản lý bởi ứng dụng.
+// Collection obtained from bucket/scope and managed by the application.
 public void updateEmail(
         Collection customers,
         String id,
@@ -227,17 +227,17 @@ public void updateEmail(
             replaceOptions().cas(current.cas()));
 
     long nextCas = saved.cas();
-    // Trả version token mới nếu client cần tiếp tục chỉnh sửa.
+    // Return the new version token if the client needs to continue editing.
 }
 ~~~
 
-Đây là **ví dụ read-modify-write trong cùng một lời gọi service**. Điểm quan trọng là tham số `replaceOptions().cas(current.cas())`. Nếu một thao tác khác thay document **giữa `get` và `replace`**, Couchbase từ chối `replace` do CAS không khớp.
+This is a **read-modify-write example within a single service call**. The critical argument is `replaceOptions().cas(current.cas())`. If another operation alters the document **between `get` and `replace`**, Couchbase rejects `replace` due to CAS mismatch.
 
-Đoạn mẫu trên không giải quyết toàn bộ trường hợp “người dùng giữ form trong nhiều phút”, bởi nó vừa **đọc lại CAS mới nhất** ngay khi nhận request. Nếu payload từ form cũ ghi đè toàn bộ body theo CAS vừa đọc, ứng dụng vẫn có thể vô tình ghi giá trị cũ của form. Với biểu mẫu chỉnh sửa kéo dài, CAS cần đến từ **lần đọc ban đầu tạo form**, không phải được thay bằng CAS mới khi submit.
+The snippet above does not solve the full "user holds the form open for several minutes" case, because it **re-reads the latest CAS** as soon as the request arrives. If a payload from an old form overwrites the whole body using that freshly read CAS, the application can still accidentally write stale form values. For long-lived edit forms, CAS must come from the **initial read that rendered the form**, not be swapped for a fresh CAS on submit.
 
-### 5.2. Đúng cách đối với form nhiều request
+### 5.2. Proper pattern for multi-request forms
 
-Lượt đọc ban đầu:
+Initial read:
 
 ~~~java
 public record CustomerEditView(
@@ -261,9 +261,9 @@ public CustomerEditView loadForEdit(
 }
 ~~~
 
-Token được biểu diễn thành **chuỗi thập phân không dấu**. Cách này tránh mất độ chính xác khi đi qua JSON/JavaScript và giữ CAS dưới dạng chuỗi opaque cho client.
+The token is represented as an **unsigned decimal string**. This prevents precision loss when passing through JSON/JavaScript and keeps CAS as an opaque string for the client.
 
-Khi gửi form đã chỉnh sửa trở lại:
+When submitting the edited form back:
 
 ~~~java
 public long saveEditedCustomer(
@@ -283,36 +283,36 @@ public long saveEditedCustomer(
 }
 ~~~
 
-Lưu ý:
+Notes:
 
-- `Long.parseUnsignedLong(...)` giải mã token kiểu thập phân không dấu được tạo bằng `Long.toUnsignedString(...)`. Đầu vào cần được xác thực và bắt lỗi `NumberFormatException`.
-- `editedBody` phải được tạo bằng validation nghiệp vụ; không tin tưởng mọi field client gửi, nhất là trường được server quản lý.
-- `replace` thay body document. Nếu client chỉ biết một phần field, **không gửi projection thiếu trường như toàn bộ document** vì có thể làm mất dữ liệu khi replace thành công.
-- Mọi thao tác có lỗi CAS mismatch cần được xử lý riêng với lỗi không tồn tại document, lỗi quyền và lỗi kết nối.
-- `MutationResult.cas()` là token mới sau mutation thành công; nếu client tiếp tục chỉnh sửa, cần cập nhật token mới.
+- `Long.parseUnsignedLong(...)` decodes the unsigned decimal string produced by `Long.toUnsignedString(...)`. Input must be validated and catch `NumberFormatException`.
+- `editedBody` must be built with business validation; do not trust every field sent by the client, especially server-managed fields.
+- `replace` replaces the document body. If the client knows only a subset of fields, **do not submit a partial projection as if it were the whole document**, as a successful replace will lose data.
+- Errors caused by CAS mismatch must be handled separately from document-not-found, authorization, and connectivity errors.
+- `MutationResult.cas()` is the new token after a successful mutation; if the client keeps editing, update to the new token.
 
-### 5.3. Xử lý khi CAS mismatch
+### 5.3. Handling CAS mismatch
 
-Trong Java SDK, xung đột CAS có thể được báo bằng một lỗi như `CasMismatchException` trên đường mutation phù hợp với SDK. Ứng dụng cần phân biệt lỗi này với:
+In the Java SDK, a CAS conflict can be reported via an error such as `CasMismatchException` on the corresponding SDK mutation path. The application must distinguish this error from:
 
-- `DocumentNotFoundException`: document đã bị xóa hoặc hết hạn.
-- Lỗi dữ liệu đầu vào/validation.
-- Timeout, kết nối hoặc thiếu quyền.
+- `DocumentNotFoundException`: the document was deleted or expired.
+- Input/validation errors.
+- Timeouts, connection issues, or missing permissions.
 
-Khi gặp CAS mismatch, không nên **tự động đọc CAS mới rồi ghi lại cùng payload cũ**. Làm vậy vô hiệu hóa ý nghĩa optimistic locking.
+Upon CAS mismatch, do not **automatically read the new CAS and replay the same stale payload**. Doing so defeats optimistic locking.
 
-Phản hồi hợp lý cho giao diện:
+A sensible UI response:
 
-1. Thông báo document đã được thay đổi trong lúc người dùng chỉnh sửa.
-2. Đọc phiên bản hiện tại và hiển thị điểm khác nhau nếu có.
-3. Cho người dùng tải lại, hủy hoặc chọn cách hợp nhất.
-4. Nếu lưu lại sau khi người dùng xác nhận, dùng CAS **mới gắn với trạng thái đã được xem lại**.
+1. Inform the user that the document was modified while they were editing.
+2. Read the current version and highlight differences if applicable.
+3. Let the user reload, cancel, or choose how to merge.
+4. If saving after user confirmation, use the **new CAS tied to the reviewed state**.
 
-Trong API HTTP, xung đột phiên bản thường có thể biểu diễn bằng `412 Precondition Failed` khi dùng `If-Match` hoặc `409 Conflict` nếu hợp đồng API dùng version field trong body. Quy tắc phải nhất quán và có kiểm thử.
+In HTTP APIs, version conflicts are often represented as `412 Precondition Failed` when using `If-Match`, or `409 Conflict` if the API contract carries a version field in the body. Rules must be consistent and tested.
 
-## 6. Optimistic locking bằng Spring Data `@Version`
+## 6. Optimistic locking with Spring Data `@Version`
 
-Khi làm việc qua entity/repository, Spring Data Couchbase hỗ trợ optimistic locking theo cơ chế của Spring Data: một thuộc tính được đánh dấu `@Version` có thể đóng vai trò lưu CAS cho entity.
+When working through entities/repositories, Spring Data Couchbase supports optimistic locking using Spring Data's mechanism: a property annotated with `@Version` can store CAS for the entity.
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -330,11 +330,11 @@ public class Customer {
     private String fullName;
     private String email;
 
-    // Constructor/accessor.
+    // Constructor/accessors.
 }
 ~~~
 
-Với cấu hình và phiên bản Spring Data Couchbase hỗ trợ đúng đường lưu này, luồng điển hình là:
+With a configuration and Spring Data Couchbase version that support this persistence path, the typical flow is:
 
 ~~~java
 Customer current = repository.findById("customer::42")
@@ -343,30 +343,30 @@ Customer current = repository.findById("customer::42")
 current.setEmail("new@example.test");
 
 Customer saved = repository.save(current);
-// Framework sử dụng version/CAS của entity để kiểm tra cập nhật.
+// Framework uses the entity's version/CAS to guard the update.
 ~~~
 
-Giải thích:
+Explanation:
 
-- `@Id` định danh document.
-- `@Version` cho framework biết property nào dùng để quản lý phiên bản theo CAS.
-- Khi đọc entity, framework cần materialize cả ID và metadata CAS phù hợp.
-- Khi lưu entity đã đọc, mutation được thực hiện với điều kiện version tương ứng; nếu document đã bị sửa, việc lưu có thể bị từ chối và được biểu diễn thành lỗi optimistic locking của tầng Spring Data.
-- Sau khi lưu thành công, giá trị version trên đối tượng/result theo API của framework cần được lấy lại nếu ứng dụng định dùng cho một lần ghi tiếp theo.
+- `@Id` identifies the document.
+- `@Version` tells the framework which property manages CAS-based versioning.
+- When reading the entity, the framework must materialize both the ID and the corresponding CAS metadata.
+- When saving a read entity, the mutation executes with the corresponding version condition; if the document was modified, the save can be rejected and surfaced as a Spring Data optimistic locking exception.
+- After a successful save, retrieve the updated version on the returned object/result per the framework API if the application plans another write.
 
-**Điều kiện quan trọng:** cách framework gán giá trị version, hành vi `save` đối với entity mới và kiểu exception cụ thể có thể phụ thuộc phiên bản Spring Data Couchbase. Hãy kiểm thử tích hợp trên dependency và Couchbase Server đang sử dụng, thay vì giả định mọi kiểu số hoặc mọi cách materialize đều hợp lệ.
+**Important condition:** how the framework populates the version value, `save` behavior for new entities, and exact exception types can depend on the Spring Data Couchbase version. Run integration tests on your exact dependencies and Couchbase Server instead of assuming every numeric type or materialization path works identically.
 
-### Không dùng partial entity như một thực thể hoàn chỉnh
+### Do not treat a partial entity as a complete entity
 
-Nếu `SELECT` thủ công chỉ lấy `id`, `fullName` và `version` rồi ánh xạ vào `Customer`, các field body khác có thể không được materialize. `repository.save(partialCustomer)` có nguy cơ ghi đè hoặc loại bỏ dữ liệu khác dù CAS hợp lệ.
+If a manual `SELECT` fetches only `id`, `fullName`, and `version` and maps them into `Customer`, other body fields may remain unpopulated. `repository.save(partialCustomer)` risks overwriting or wiping out other data even when CAS is valid.
 
-**Quy tắc thực tế:** với repository `save`, ưu tiên entity đầy đủ được đọc theo đường mapping chính thức; với lệnh cập nhật một số path, cân nhắc custom repository hoặc KV sub-document mutation. Projection danh sách có thể chỉ dùng để định danh hoặc mở form, không nên tự trở thành đối tượng để save.
+**Practical rule:** for repository `save`, prefer full entities loaded through the official mapping path; for updating only a few paths, consider a custom repository or KV sub-document mutation. A list projection may be used only to identify records or open a form, and should not become an object passed to `save`.
 
-## 7. SQL++ projection có cần giữ CAS không?
+## 7. Does a SQL++ projection need to keep CAS?
 
-Phân biệt hai loại truy vấn:
+Distinguish two query categories:
 
-### Danh sách chỉ để xem hoặc điều hướng
+### Lists purely for viewing or navigation
 
 ~~~sql
 SELECT META(c).id AS id,
@@ -378,9 +378,9 @@ ORDER BY c.fullName, META(c).id
 LIMIT 20;
 ~~~
 
-Chỉ lấy ID nếu cần nút xem chi tiết/chỉnh sửa. **Không cần CAS** nếu mỗi lần bấm chỉnh sửa sẽ đọc lại document bằng KV get và lấy version token mới.
+Keep only the ID if you need a view-details/edit button. **CAS is not needed** if clicking edit will re-read the document via KV get and obtain a fresh version token.
 
-### Danh sách cho phép cập nhật ngay trên từng hàng
+### Lists allowing inline updates directly on each row
 
 ~~~sql
 SELECT META(c).id AS id,
@@ -393,72 +393,72 @@ ORDER BY c.fullName, META(c).id
 LIMIT 20;
 ~~~
 
-Nếu tính năng hỗ trợ đổi trạng thái `active` ngay từ danh sách và muốn từ chối thay đổi khi hàng đã bị sửa, ứng dụng có thể cần CAS tương ứng với hàng được hiển thị. Nhưng phải kiểm tra kỹ **representation của `META(c).cas` qua SQL++ và JSON** trước khi sử dụng để ghi có điều kiện.
+If a feature lets users toggle `active` directly from the list and needs to reject changes when the row has been modified, the application may need the CAS matching the displayed row. However, carefully verify the **representation of `META(c).cas` through SQL++ and JSON** before using it for conditional writes.
 
-Trong nhiều hệ thống, lựa chọn đơn giản và chặt chẽ hơn là:
+In many systems, a simpler and stricter option is:
 
-1. Query danh sách trả ID và các trường hiển thị.
-2. Khi người dùng định sửa, gọi KV get theo ID để lấy CAS chuẩn từ `GetResult.cas()`.
-3. Xây payload từ dữ liệu được phép sửa và mutation kèm CAS đó.
+1. List query returns ID and display fields.
+2. When the user initiates an edit, call KV get by ID to fetch the authoritative CAS from `GetResult.cas()`.
+3. Build the payload from editable fields and mutate with that CAS.
 
-Nếu UI chỉnh sửa dựa trên **dữ liệu hiển thị từ trước** và muốn đảm bảo chính trạng thái cũ đó vẫn còn nguyên, bước KV get lúc submit không được tự thay thế token phiên bản của bản đọc ban đầu. Hãy thiết kế rõ hành vi làm mới hoặc từ chối xung đột, thay vì vô tình nới lỏng điều kiện.
+If the edit UI relies on **previously displayed data** and wants to guarantee that exact old state is still intact, a KV get at submit time must not silently replace the version token from the initial read. Design explicit refresh or conflict-rejection behavior rather than quietly relaxing the check.
 
-## 8. Một mô hình REST API giữ ID và CAS
+## 8. A REST API pattern preserving ID and CAS
 
-Giả sử API đọc chi tiết:
+Suppose the detail read API is:
 
 ~~~http
 GET /customers/customer::42 HTTP/1.1
 Accept: application/json
 ~~~
 
-Response có thể có body:
+The response can have a body:
 
 ~~~json
 {
   "id": "customer::42",
-  "fullName": "Trần Minh",
+  "fullName": "Tran Minh",
   "email": "minh@example.test"
 }
 ~~~
 
-Và một token phiên bản opaque, chẳng hạn qua header `ETag`:
+And an opaque version token, for instance via the `ETag` header:
 
 ~~~http
 ETag: "18446744073709551600"
 ~~~
 
-Chuỗi trên chỉ minh họa cách biểu diễn token; không phải CAS thực tế của ví dụ. Nếu dùng CAS để tạo ETag, backend cần thiết kế cách encode/decode đồng nhất và đảm bảo ETag đại diện phù hợp với representation của resource theo hợp đồng HTTP.
+The string above only illustrates token formatting; it is not an actual CAS from the example. If using CAS to construct an `ETag`, the backend must design consistent encoding/decoding and ensure the `ETag` properly represents the resource representation under the HTTP contract.
 
-Client gửi bản chỉnh sửa cùng precondition:
+The client submits edits with a precondition:
 
 ~~~http
 PUT /customers/customer::42 HTTP/1.1
 If-Match: "18446744073709551600"
 Content-Type: application/json
 
-{"fullName": "Trần Minh", "email": "new@example.test"}
+{"fullName": "Tran Minh", "email": "new@example.test"}
 ~~~
 
-Backend kiểm tra precondition và gọi mutation với CAS tương ứng, không chỉ so sánh ở Java rồi thực hiện write vô điều kiện. Việc kiểm tra CAS phải diễn ra **ngay trong thao tác ghi** để tránh race condition giữa bước kiểm tra và bước cập nhật.
+The backend validates the precondition and issues the mutation with the corresponding CAS, rather than merely comparing in Java and then writing unconditionally. The CAS check must happen **atomically inside the write operation** to avoid a race condition between check and update.
 
-Nếu CAS thay đổi, trả `412 Precondition Failed` và hướng dẫn client tải bản mới. Không nên tự động chuyển mọi mismatch thành `200 OK` bằng cách ghi đè.
+If CAS changed, return `412 Precondition Failed` and instruct the client to reload the latest version. Do not silently turn every mismatch into `200 OK` by overwriting.
 
-### Vì sao không nên trả CAS dưới dạng số JSON?
+### Why should CAS not be returned as a JSON number?
 
-CAS là token có độ rộng lớn. Ở Java, SDK thường biểu diễn dưới dạng `long`; trong JavaScript, kiểu `Number` chỉ biểu diễn chính xác mọi số nguyên tới `2^53 - 1`. Nếu biến CAS thành number trong body rồi chuyển qua trình duyệt, token có nguy cơ bị làm tròn và điều kiện ghi bị sai.
+CAS is a wide token. In Java, the SDK typically represents it as a `long`; in JavaScript, the `Number` type represents integers accurately only up to `2^53 - 1`. Turning CAS into a JSON number sent through a browser risks rounding the token and breaking write preconditions.
 
-Dùng **string opaque** ở ranh giới API, ví dụ `versionToken` hoặc `ETag` đã chuẩn hóa, và giải mã phía backend. Không áp dụng phép toán `versionToken + 1`, không dùng CAS để sắp xếp các revision.
+Use an **opaque string** at the API boundary, such as `versionToken` or a normalized `ETag`, and decode it on the backend. Never perform arithmetic like `versionToken + 1`, and never use CAS to order revisions.
 
-### CAS không phải cơ chế phân quyền
+### CAS is not an authorization mechanism
 
-Kẻ không được phép sửa vẫn không được quyền ghi dù biết ID và CAS. Backend phải kiểm tra authorization, xác thực dữ liệu và phạm vi collection/tenant trước khi mutation. Không xem CAS như mật khẩu bí mật hay token bảo mật thay quyền truy cập.
+An unauthorized actor still has no right to write even if they know the ID and CAS. The backend must check authorization, validate input, and enforce collection/tenant boundaries before mutating. Do not treat CAS as a secret password or security token substituting for access control.
 
-## 9. CAS và KV sub-document: cập nhật một vài field
+## 9. CAS and KV sub-document: updating a few fields
 
-Một lựa chọn hiệu quả là dùng KV **sub-document mutation** khi chỉ cần sửa một field.
+An efficient option when only one field needs updating is KV **sub-document mutation**.
 
-Ví dụ:
+Example:
 
 ~~~java
 import com.couchbase.client.java.Collection;
@@ -481,18 +481,18 @@ public MutateInResult updateEmailField(
 }
 ~~~
 
-Trong luồng này:
+In this flow:
 
-- ID cho biết document cần cập nhật.
-- CAS ràng buộc toàn bộ trạng thái document mà client đã đọc.
-- `MutateInSpec.upsert("email", email)` sửa một path, không cần gửi lại cả body.
-- Tác vụ vẫn thất bại nếu CAS cũ không khớp, dù một luồng khác chỉ sửa field không liên quan. Đây là hành vi đúng nếu nghiệp vụ yêu cầu kiểm tra **mọi thay đổi trên document**.
+- ID identifies the document to update.
+- CAS binds the entire document state the client read.
+- `MutateInSpec.upsert("email", email)` updates one path without resending the whole body.
+- The operation still fails if the old CAS no longer matches, even if another flow modified an unrelated field. This is the right behavior when business rules require checking **any change to the document**.
 
-Nếu nghiệp vụ cho phép hai thay đổi độc lập ở các field khác nhau, có thể cân nhắc atomic sub-document operation **không kèm CAS**, nhưng phải có quy tắc xử lý xung đột theo field. Không bỏ CAS chỉ vì muốn giảm lỗi nếu thật ra mọi thay đổi đều phải được người dùng xác nhận.
+If business rules allow two independent changes to different fields, you can consider atomic sub-document operations **without CAS**, provided there are clear per-field conflict rules. Do not drop CAS merely to reduce errors if users genuinely must confirm against any concurrent change.
 
-### Đọc vài trường kèm CAS
+### Reading a few fields with CAS
 
-Với SDK, `lookupIn` trả cả các path được chọn và metadata CAS:
+With the SDK, `lookupIn` returns both the selected paths and the CAS metadata:
 
 ~~~java
 import com.couchbase.client.java.kv.LookupInResult;
@@ -510,13 +510,13 @@ String email = result.contentAs(1, String.class);
 long cas = result.cas();
 ~~~
 
-Đây là lựa chọn hữu ích khi **đã có ID**, chỉ cần một số field và muốn nhận CAS mà không phải chạy SQL++ theo predicate. Cần xử lý trường thiếu, sai kiểu và exception của từng path theo SDK.
+This is a useful option when **you already have the ID**, need only a few fields, and want CAS without running a conditional SQL++ query. Handle missing fields, type mismatches, and per-path exceptions according to the SDK.
 
-## 10. Reactive API có thay đổi yêu cầu giữ CAS không?
+## 10. Does the reactive API change CAS requirements?
 
-Không. Reactive chỉ thay đổi cách sắp xếp và tiêu thụ các lời gọi bất đồng bộ; nguyên tắc **đọc trạng thái + giữ CAS + mutation có điều kiện** vẫn như cũ.
+No. Reactive programming changes only how asynchronous calls are composed and consumed; the rule **read state + keep CAS + conditional mutation** remains identical.
 
-Ví dụ minh họa bằng reactive KV API của Couchbase Java SDK:
+Illustrative example using the Couchbase Java SDK reactive KV API:
 
 ~~~java
 import com.couchbase.client.java.ReactiveCollection;
@@ -544,57 +544,57 @@ public Mono<Long> changeEmail(
 }
 ~~~
 
-Mẫu chỉ mô tả **thao tác đọc và cập nhật liền nhau**; không đại diện cho form người dùng giữ lâu. Trong hệ thống thực tế cần thêm lỗi/xung đột và kiểm soát timeout.
+This pattern shows only an **immediate read-and-update sequence**; it does not represent a long-lived user form. Production systems also need error/conflict handling and timeout control.
 
-Không nên dùng `block()` trên event-loop WebFlux. Khi người dùng gửi version token từ một request cũ, reactive mutation vẫn phải dùng **CAS do client giữ hợp lệ từ bản đọc đó**, không lén thay bằng CAS vừa fetch nếu mục tiêu là phát hiện stale form.
+Do not call `block()` on a WebFlux event-loop thread. When a user submits a version token from an earlier request, the reactive mutation must still use the **valid CAS held by the client from that read**, rather than secretly substituting a freshly fetched CAS if the goal is detecting stale forms.
 
-## 11. CAS, index và tính mới của dữ liệu
+## 11. CAS, indexes, and data freshness
 
-SQL++ qua Query Service có thể dùng secondary index, trong khi KV get theo key đi vào đường truy cập khác. Một truy vấn danh sách có thể:
+SQL++ through the Query Service can use secondary indexes, whereas KV get by key uses a different access path. A list query may:
 
-- Trả một trạng thái đã được index quan sát với chính sách scan consistency hiện tại.
-- Kết thúc trước khi một thay đổi mới được index nhìn thấy.
-- Cho kết quả không còn mới ngay tại thời điểm người dùng chọn sửa.
+- Return a state observed by the index under the current scan consistency policy.
+- Finish before a recent change becomes visible to the index.
+- Return results that are already stale by the time the user clicks edit.
 
-Giữ CAS trong kết quả SQL++ **không biến cả danh sách thành snapshot bất biến**. Khi dùng CAS để mutation, server vẫn kiểm tra trên trạng thái document hiện tại: nếu đã thay đổi, CAS mismatch giúp từ chối thao tác stale.
+Keeping CAS in SQL++ results **does not turn the entire list into an immutable snapshot**. When using CAS to mutate, the server still checks the current document state: if it changed, a CAS mismatch rejects the stale operation.
 
-Nếu nghiệp vụ yêu cầu **read-your-own-write** sau khi cập nhật rồi lập tức truy vấn danh sách, cần xem chính sách query consistency của Spring Data/SDK. Đây là vấn đề độc lập với việc projection có ID/CAS hay không.
+If business rules require **read-your-own-write** immediately after updating and querying a list, review the query consistency policy of Spring Data/SDK. This is orthogonal to whether the projection includes ID/CAS.
 
-### Covering index không quyết định tính đúng CAS
+### Covering indexes do not guarantee CAS correctness
 
-Một query chỉ trả `id`, `cas` và vài field có thể cần đọc document hoặc có thể được tối ưu bởi index tùy kế hoạch. Không tự kết luận rằng thêm `META(c).cas` sẽ giúp query rẻ hoặc một secondary index tự cấp version token thích hợp cho mọi mutation.
+A query returning only `id`, `cas`, and a few fields may still read documents or be served by an index depending on the plan. Do not assume that adding `META(c).cas` keeps a query cheap or that a secondary index automatically supplies an appropriate version token for every mutation.
 
-Dùng `EXPLAIN` để xem index, `Fetch`, `covers`; đo latency, số hàng quét và kích thước response. Với thao tác cần lấy CAS của một document đã biết key, KV get/lookupIn thường là đường truy cập trực tiếp hơn.
+Use `EXPLAIN` to inspect the index, `Fetch`, and `covers`; measure latency, scanned rows, and response size. When you need the CAS of a document with a known key, KV `get`/`lookupIn` is usually the more direct path.
 
-## 12. CAS và TTL: document có thể biến mất
+## 12. CAS and TTL: documents can vanish
 
-Couchbase hỗ trợ **TTL/expiration**. Nếu document hết hạn giữa lúc đọc và lúc ghi:
+Couchbase supports **TTL/expiration**. If a document expires between reading and writing:
 
-- ID vẫn là key mà ứng dụng biết, nhưng document có thể đã bị xóa khỏi trạng thái khả dụng.
-- CAS đọc trước đó không thể bảo đảm document còn tồn tại.
-- Mutation kiểu replace thường phải xử lý trường hợp **not found** ngoài CAS mismatch.
+- The ID is still the key the application knows, but the document may have been removed from active availability.
+- The previously read CAS cannot keep the document alive.
+- Replace-style mutations typically must handle **not found** in addition to CAS mismatch.
 
-Không coi `DocumentNotFoundException` như một lỗi “CAS sai” đơn thuần. Với form chỉnh sửa tài liệu đã hết hạn, ứng dụng có thể hướng dẫn người dùng tạo bản mới hoặc liên hệ quản trị, tùy nghiệp vụ.
+Do not treat `DocumentNotFoundException` as a simple "wrong CAS" error. For an edit form whose target document expired, the application can guide the user to create a new record or contact an administrator, depending on business rules.
 
-Nếu có cơ chế xóa rồi tạo document mới với cùng key, **cặp ID + CAS cũ** vẫn không được phép mặc nhiên cập nhật bản mới. Điều kiện CAS phục vụ đúng mục đích ngăn ghi dựa trên trạng thái đã lỗi thời.
+If a mechanism deletes and recreates a document with the same key, the **old ID + CAS pair** is still rightly disallowed from updating the new document. The CAS condition serves its exact purpose of preventing writes based on stale state.
 
-## 13. CAS không thay thế Couchbase transaction
+## 13. CAS does not replace Couchbase transactions
 
-CAS hữu ích cho **một document mutation** hoặc cho những thao tác mà ứng dụng kiểm soát rõ từng điều kiện.
+CAS is useful for a **single-document mutation** or operations where the application explicitly controls each condition.
 
-Ví dụ nghiệp vụ “chuyển 100 điểm từ ví A sang ví B” liên quan hai document. Dù có CAS trên cả A và B, tự thực hiện hai lệnh replace riêng vẫn có thể có tình huống:
+For example, "transfer 100 points from wallet A to wallet B" involves two documents. Even with CAS on both A and B, issuing two separate replace commands can still hit scenarios where:
 
-1. Trừ điểm ở A thành công.
-2. Ghi cộng điểm ở B thất bại do xung đột hoặc mất kết nối.
-3. Tổng điểm không còn như yêu cầu nghiệp vụ nếu không có cơ chế điều phối khôi phục.
+1. Deducting points from A succeeds.
+2. Adding points to B fails due to conflict or network loss.
+3. Total points no longer satisfy business invariants unless there is a recovery mechanism.
 
-Với bất biến cần tính nguyên tử trên nhiều document, phải đánh giá **Couchbase Transactions** và API transaction của SDK/Spring Data tương ứng. Transaction có cơ chế quản lý xung đột/rollback/retry riêng; không lấy CAS riêng lẻ làm lời hứa về tính nguyên tử liên document.
+For invariants requiring atomicity across multiple documents, evaluate **Couchbase Transactions** and the transaction APIs in the corresponding SDK/Spring Data. Transactions have their own conflict/rollback/retry management; do not treat individual CAS tokens as a promise of cross-document atomicity.
 
-CAS cũng không thay thế log sự kiện hay audit trail. Nếu cần biết **ai thay đổi, thay đổi gì, lúc nào**, hãy thiết kế audit/event model riêng.
+CAS also does not replace event logs or audit trails. If you need to know **who changed what, and when**, design a dedicated audit/event model.
 
-## 14. ID và CAS trong phân trang
+## 14. ID and CAS in pagination
 
-Danh sách thường cần thứ tự ổn định khi nhiều document trùng tên:
+Lists often need stable ordering when multiple documents share the same name:
 
 ~~~sql
 SELECT META(c).id AS id,
@@ -606,18 +606,18 @@ ORDER BY c.fullName, META(c).id
 LIMIT 20 OFFSET 0;
 ~~~
 
-Tại đây:
+Here:
 
-- `id` phục vụ điều hướng và là khóa phụ khi sắp xếp.
-- `cas` không tham gia thứ tự trang vì CAS không phải khóa sắp xếp nghiệp vụ ổn định.
-- Với **keyset pagination**, token trang sau có thể chứa cặp (`lastFullName`, `lastDocumentId`) được encode phù hợp; không dùng CAS như cursor thứ tự.
-- Những lần ghi đồng thời vẫn có thể thay đổi vị trí của document giữa các trang; thứ tự theo ID không tự đảm bảo snapshot trên nhiều request.
+- `id` supports navigation and acts as the tiebreaker sort key.
+- `cas` does not participate in page ordering because CAS is not a stable business sort key.
+- With **keyset pagination**, the next-page token can encode the pair (`lastFullName`, `lastDocumentId`); do not use CAS as an ordering cursor.
+- Concurrent writes can still shift a document's position between pages; sorting by ID does not create a multi-request snapshot.
 
-Nếu danh sách có chức năng **chỉnh sửa trực tiếp từng dòng**, có thể cần thêm version token cho mỗi hàng; đây là nhu cầu của **tính năng chỉnh sửa**, không phải của phân trang.
+If a list supports **direct inline editing per row**, each row may need a version token; that is a requirement of the **editing feature**, not of pagination.
 
-## 15. Thiết kế projection cho ba loại màn hình
+## 15. Designing projections for three screen types
 
-### 15.1. Danh sách đọc đơn thuần
+### 15.1. Read-only list
 
 ~~~java
 public interface CustomerListView {
@@ -627,9 +627,9 @@ public interface CustomerListView {
 }
 ~~~
 
-ID có thể được trả để tạo đường dẫn chi tiết; không cần `getVersion()`. Nếu danh sách là thống kê hoàn toàn không tương tác theo document, ngay cả ID cũng có thể bỏ.
+ID can be returned to build detail links; `getVersion()` is unnecessary. If the list is purely statistical with no per-document interaction, even the ID can be omitted.
 
-### 15.2. Màn hình chỉnh sửa
+### 15.2. Edit screen
 
 ~~~java
 public record CustomerEditDto(
@@ -640,9 +640,9 @@ public record CustomerEditDto(
 ) {}
 ~~~
 
-Trong mô hình an toàn, backend có thể lấy document và CAS bằng KV get rồi ánh xạ sang DTO. `versionToken` là **chuỗi opaque** để đưa qua HTTP, không nhất thiết trùng với field tên `cas` trong Couchbase.
+In a safe model, the backend can fetch the document and CAS via KV get and map them into the DTO. `versionToken` is an **opaque string** passed over HTTP and does not need to match a Couchbase field named `cas`.
 
-### 15.3. Endpoint mutation
+### 15.3. Mutation endpoint
 
 ~~~java
 public record CustomerUpdateRequest(
@@ -652,95 +652,95 @@ public record CustomerUpdateRequest(
 ) {}
 ~~~
 
-ID có thể lấy từ path `/customers/{id}`; không cần lặp trong body. Backend kiểm tra quyền, validation, version token rồi thực hiện mutation có điều kiện.
+The ID can be taken from the path `/customers/{id}` rather than repeated in the body. The backend checks permissions, validation, and the version token, then runs a conditional mutation.
 
-Không dùng `CustomerListView` hoặc `CustomerEditDto` như entity đầy đủ cho `save`. Projection là hợp đồng đọc/ghi dữ liệu ở ranh giới ứng dụng; thao tác persistence cần một đường riêng có kiểm soát field và CAS.
+Do not use `CustomerListView` or `CustomerEditDto` as a full entity for `save`. Projections are read/write contracts at the application boundary; persistence operations need a dedicated path controlling fields and CAS.
 
-## 16. Lỗi thường gặp và cách khắc phục
+## 16. Common errors and how to fix them
 
-| Tình huống | Nguyên nhân phổ biến | Cách xử lý |
+| Situation | Common cause | Fix |
 | --- | --- | --- |
-| Query trả `id = null` | Chỉ chọn `c.id` nhưng ID là document key | Dùng `META(c).id AS id` |
-| Không biết record nào cần cập nhật | Projection danh sách bỏ ID dù có nút sửa | Bổ sung document ID hoặc đường định danh ổn định |
-| CAS bị sai sau khi đi qua frontend | CAS được serialize thành JSON number và mất chính xác | Trả token dạng string, parse an toàn ở backend |
-| CAS mismatch bị tự động retry bằng CAS mới | Logic đọc lại rồi ghi payload cũ vô điều kiện | Hiển thị xung đột/merge theo quy tắc nghiệp vụ |
-| Thay đổi không liên quan cũng gây mismatch | CAS bảo vệ **toàn document** | Chấp nhận conflict hoặc thiết kế atomic field update phù hợp |
-| Partial DTO làm mất dữ liệu | Dùng `replace` với body chỉ chứa vài field | Đọc entity đầy đủ hoặc dùng sub-document mutation |
-| Document biến mất giữa hai request | TTL/xóa document | Xử lý riêng `DocumentNotFoundException` |
-| Sau ghi vẫn query ra giá trị cũ | Query scan consistency/index chưa phản ánh thay đổi | Cấu hình consistency hoặc KV read theo key |
-| Dùng CAS cho lịch sử sửa đổi | CAS không chứa ai/khi nào/lý do | Lưu audit log/version nghiệp vụ riêng |
-| Cập nhật hai document bị lệch | Hai mutation CAS riêng không nguyên tử | Transaction hoặc thiết kế nhất quán liên document |
+| Query returns `id = null` | Selected only `c.id`, but ID is the document key | Use `META(c).id AS id` |
+| Unsure which record to update | List projection omitted ID despite having an edit button | Add document ID or a stable identifier |
+| CAS corrupted after passing through frontend | CAS serialized as JSON number and lost precision | Return token as a string; parse safely on backend |
+| CAS mismatch auto-retried with new CAS | Logic re-reads and writes stale payload unconditionally | Surface conflict/merge per business rules |
+| Unrelated change also causes mismatch | CAS protects the **entire document** | Accept conflict or design atomic field updates |
+| Partial DTO causes data loss | Used `replace` with a body containing only a few fields | Read full entity or use sub-document mutation |
+| Document vanishes between two requests | TTL or deletion | Handle `DocumentNotFoundException` separately |
+| Query still returns old value after write | Query scan consistency/index has not caught up | Configure consistency or use KV read by key |
+| Using CAS for edit history | CAS contains no who/when/why | Store separate audit log/business version |
+| Two-document update goes out of sync | Two separate CAS mutations are not atomic | Use transactions or cross-document consistency design |
 
-### Hai câu hỏi phải trả lời trước khi đưa CAS vào response
+### Two questions to answer before adding CAS to a response
 
-**Ai sẽ dùng CAS?** Nếu không có đường mutation nào dùng token, gửi CAS trong mọi API chỉ làm tăng coupling và công sức bảo trì.
+**Who will use CAS?** If no mutation path consumes the token, sending CAS in every API only increases coupling and maintenance burden.
 
-**CAS đến từ lần đọc nào?** Token cần gắn với chính dữ liệu người dùng nhìn thấy/ra quyết định. Nếu mỗi lần submit lại đọc CAS mới rồi ghi payload cũ, ứng dụng có thể không phát hiện được form đã lỗi thời.
+**Which read did CAS come from?** The token must correspond to the exact data the user viewed and acted upon. If every submit re-reads a new CAS and overwrites with the old payload, the application fails to catch stale forms.
 
-## 17. Quy trình thiết kế và kiểm thử tích hợp
+## 17. Design and integration testing workflow
 
-1. **Phân loại endpoint:** hiển thị, điều hướng, chỉnh sửa, xóa, tổng hợp hoặc cập nhật nhiều document.
-2. **Chọn định danh:** lấy ID từ `@Id` hoặc `META().id`; xác định đúng bucket/scope/collection.
-3. **Quyết định chính sách xung đột:** có cần từ chối ghi khi document thay đổi từ lúc đọc không? Nếu có, dùng CAS.
-4. **Chọn đường đọc:** repository entity với `@Version` hoặc KV `get`/`lookupIn` cho form chỉnh sửa; SQL++ projection cho list/report khi phù hợp.
-5. **Chuyển token qua API:** dùng string/ETag; bảo đảm encode/decode không làm tròn, không suy diễn CAS là số thứ tự.
-6. **Chọn đường mutation:** repository save có optimistic locking hoặc SDK replace/mutateIn với CAS; không dùng partial entity để replace toàn bộ.
-7. **Xử lý lỗi:** phân biệt CAS mismatch, document not found, validation, quyền truy cập và lỗi mạng.
-8. **Thử cạnh tranh thực sự:** hai phiên đọc cùng CAS, B ghi thành công, A phải thất bại theo chính sách; xác minh dữ liệu B không bị ghi đè.
-9. **Thử trạng thái biên:** document xóa/TTL, CAS sau mutation, field thiếu/null, cùng ID trong collection khác.
-10. **Thử consistency và hiệu năng:** query sau ghi, `EXPLAIN` khi dùng SQL++, độ trễ và khối lượng dữ liệu trả.
-11. **Thử frontend:** round-trip token CAS có giá trị lớn qua JSON/browser, xác minh token còn nguyên.
+1. **Classify the endpoint:** display, navigation, edit, delete, aggregation, or multi-document update.
+2. **Choose the identifier:** get ID from `@Id` or `META().id`; verify the exact bucket/scope/collection.
+3. **Decide the conflict policy:** must writes be rejected if the document changed since being read? If yes, use CAS.
+4. **Choose the read path:** repository entity with `@Version` or KV `get`/`lookupIn` for edit forms; SQL++ projection for lists/reports when appropriate.
+5. **Pass tokens over APIs:** use strings/`ETag`; ensure encoding/decoding never rounds and never treat CAS as sequential numbers.
+6. **Choose the mutation path:** repository save with optimistic locking or SDK `replace`/`mutateIn` with CAS; never use a partial entity to replace the whole document.
+7. **Handle errors:** distinguish CAS mismatch, document not found, validation, authorization, and network errors.
+8. **Test real concurrency:** two sessions read the same CAS, B writes successfully, A must fail per policy; verify B's data is not overwritten.
+9. **Test edge states:** deleted/TTL-expired document, CAS after mutation, missing/`null` fields, same ID in another collection.
+10. **Test consistency and performance:** post-write queries, `EXPLAIN` for SQL++, latency, and response payload size.
+11. **Test frontend round-trip:** round-trip large CAS tokens through JSON/browser and verify the token remains intact.
 
-### Kịch bản kiểm thử cạnh tranh tối thiểu
+### Minimal concurrency test scenario
 
 ~~~text
-Given  document customer::42 tồn tại
-When   session A get -> CAS_A
-And    session B get -> CAS_B (cùng giá trị CAS_A)
-And    B replace với CAS_B -> thành công, tạo CAS_B2
-And    A replace với CAS_A -> bị từ chối do mismatch
-Then   document cuối giữ thay đổi của B
-And    response gửi A thể hiện xung đột phiên bản
+Given  document customer::42 exists
+When   session A gets -> CAS_A
+And    session B gets -> CAS_B (same value as CAS_A)
+And    B replaces with CAS_B -> succeeds, produces CAS_B2
+And    A replaces with CAS_A -> rejected due to mismatch
+Then   the final document retains B's change
+And    the response to A reflects a version conflict
 ~~~
 
-Kiểm thử này phải chạy bằng Couchbase thật trong môi trường tích hợp tương thích; mock repository thường không chứng minh server đã thực hiện so CAS đúng cách.
+This test must run against real Couchbase in a compatible integration environment; mocked repositories generally do not prove the server executed the CAS check properly.
 
-## 18. Bài tập áp dụng
+## 18. Practice exercise
 
-Thiết kế chức năng **“Đổi email khách hàng”** theo hai hướng:
+Design the **"Update Customer Email"** feature using two approaches:
 
-**Hướng A — Spring Data repository:** entity có `@Id` và `@Version`, đọc entity, thay email, gọi `save`; tạo bài test hai phiên đọc để xác nhận optimistic locking.
+**Approach A — Spring Data repository:** entity with `@Id` and `@Version`, load entity, change email, call `save`; write a two-session test confirming optimistic locking.
 
-**Hướng B — Couchbase Java SDK:** `get(id)` trả `GetResult.cas()`; API trả `versionToken` dạng string; request cập nhật gửi lại token; backend `replace` hoặc `mutateIn` kèm CAS và bắt conflict.
+**Approach B — Couchbase Java SDK:** `get(id)` returns `GetResult.cas()`; API returns string `versionToken`; update request sends the token back; backend calls `replace` or `mutateIn` with CAS and catches conflicts.
 
-Sau đó thử mở rộng:
+Then try extending it:
 
-- Một bảng danh sách chỉ có nút **Xem chi tiết**: nên trả ID, có cần CAS không?
-- Một bảng có nút **Bật/Tắt trạng thái** ngay mỗi dòng: CAS nên lấy từ lúc tải bảng hay đọc lại khi bấm? Hãy chọn một chính sách rõ ràng về phát hiện thay đổi xảy ra từ khi người dùng nhìn thấy trạng thái.
-- Hai người cùng chỉnh sửa hai field khác nhau: chính sách CAS toàn document có phù hợp không?
-- Document hết hạn TTL trước khi submit: API trả lỗi gì và UI hiển thị thế nào?
-- Hai collection có key `customer::42`: ứng dụng định tuyến thế nào để không sửa nhầm document?
+- A list table with only a **View Details** button: should it return ID, and does it need CAS?
+- A table with an inline **Toggle Status** button per row: should CAS come from loading the table or be re-read on click? Pick a clear policy regarding detecting changes that occurred after the user viewed the state.
+- Two people simultaneously edit two different fields: is a whole-document CAS policy appropriate?
+- Document expires via TTL before submit: what error does the API return and what does the UI display?
+- Two collections both have key `customer::42`: how does the application route requests to avoid editing the wrong document?
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Vì sao projection cho danh sách có link chi tiết thường cần ID dù không cần CAS?
-2. CAS dùng phép so sánh nào trong mutation, và vì sao không nên coi CAS là timestamp?
-3. Trong SQL++, `META(c).id` khác `c.id` thế nào?
-4. Vì sao đọc lại CAS mới ở lúc submit có thể vô hiệu hóa việc phát hiện form stale?
-5. Khi nào `@Version` phù hợp hơn tự truyền CAS qua KV SDK?
-6. Vì sao không nên dùng DTO chỉ có ba field để `replace` toàn bộ document?
-7. CAS từ SQL++ đi qua JavaScript có nguy cơ gì nếu serialize thành JSON number?
-8. Vì sao hai mutation CAS thành công từng phần chưa đảm bảo tính nguyên tử cho giao dịch nhiều document?
+1. Why does a list projection with detail links typically need ID even when it does not need CAS?
+2. What comparison does CAS perform during a mutation, and why should CAS not be treated as a timestamp?
+3. In SQL++, how does `META(c).id` differ from `c.id`?
+4. Why can re-reading a fresh CAS at submit time defeat stale-form detection?
+5. When is `@Version` a better fit than manually passing CAS through the KV SDK?
+6. Why should you not use a three-field DTO to `replace` an entire document?
+7. What risk arises if CAS from SQL++ passes through JavaScript serialized as a JSON number?
+8. Why do two individually successful CAS mutations not guarantee atomicity for a multi-document transaction?
 
-## 19. Tài liệu chính thức để đối chiếu phiên bản
+## 19. Official references for version cross-checking
 
-- [Spring Data Couchbase — Entity Modeling](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): ánh xạ `@Id`, version/CAS và entity metadata.
-- [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): cách repository xử lý truy vấn và entity.
-- [Couchbase Java SDK — Concurrent Document Mutations](https://docs.couchbase.com/java-sdk/current/howtos/concurrent-document-mutations.html): CAS, optimistic concurrency và retry.
-- [Couchbase Java SDK — Sub-Document Operations](https://docs.couchbase.com/java-sdk/current/howtos/subdocument-operations.html): `lookupIn` và `mutateIn`, thao tác theo path.
-- [Couchbase Server SQL++ — Metadata Functions](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/metafun.html): ý nghĩa của `META()`.
-- [Couchbase Java SDK — SQL++ Queries](https://docs.couchbase.com/java-sdk/current/howtos/sqlpp-queries-with-sdk.html): query parameters, kiểu kết quả và scan consistency.
+- [Spring Data Couchbase — Entity Modeling](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): mapping `@Id`, version/CAS, and entity metadata.
+- [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): how repositories handle queries and entities.
+- [Couchbase Java SDK — Concurrent Document Mutations](https://docs.couchbase.com/java-sdk/current/howtos/concurrent-document-mutations.html): CAS, optimistic concurrency, and retries.
+- [Couchbase Java SDK — Sub-Document Operations](https://docs.couchbase.com/java-sdk/current/howtos/subdocument-operations.html): `lookupIn` and `mutateIn`, path-based operations.
+- [Couchbase Server SQL++ — Metadata Functions](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/metafun.html): meaning of `META()`.
+- [Couchbase Java SDK — SQL++ Queries](https://docs.couchbase.com/java-sdk/current/howtos/sqlpp-queries-with-sdk.html): query parameters, result types, and scan consistency.
 
-Tên API, hành vi converter và kiểu exception cần đối chiếu theo **Couchbase Server, Java SDK và Spring Data Couchbase được khóa trong dự án**; bước Content QA chuyên môn của tài liệu có thể kiểm chứng thêm các trường hợp theo phiên bản.
+API names, converter behavior, and exact exception types should be cross-checked against the **Couchbase Server, Java SDK, and Spring Data Couchbase versions locked in your project**; technical Content QA can further verify version-specific cases.
 
-> **Ghi nhớ:** **ID trả lời “document nào?”; CAS trả lời “có còn đúng trạng thái đã đọc không?”**. Với danh sách chỉ để xem, CAS thường không cần. Với luồng chỉnh sửa đòi hỏi tránh lost update, hãy giữ cả ID và version token từ đúng lần đọc, rồi thực hiện mutation kèm CAS để server kiểm tra xung đột tại thời điểm ghi.
+> **Remember:** **ID answers "which document?"; CAS answers "is it still in the exact state I read?"**. For read-only lists, CAS is usually unnecessary. For edit flows that must prevent lost updates, preserve both the ID and the version token from the exact read, then execute the mutation with CAS so the server checks for conflicts at write time.

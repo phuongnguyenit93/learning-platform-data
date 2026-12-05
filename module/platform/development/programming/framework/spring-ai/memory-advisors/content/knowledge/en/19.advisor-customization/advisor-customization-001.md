@@ -1,21 +1,21 @@
-# Xác định khi nào cần Advisor riêng thay vì cấu hình Advisor có sẵn
+# Determining When a Custom Advisor Is Needed Instead of Configuring Built-in Advisors
 
-Khi làm việc với `ChatClient`, nhiều người học Spring AI sớm đặt câu hỏi: **“Có nên tự viết một Advisor để quản lý lịch sử, truy xuất tài liệu, kiểm tra quyền, theo dõi chi phí hoặc điều chỉnh câu trả lời không?”** Câu trả lời thường là **chưa cần**. Framework đã có các Advisor cho memory, RAG, tool calling, logging và nhiều yêu cầu phổ biến. Viết lại chúng có thể làm tăng mã cần bảo trì, phá vỡ thứ tự chain, bỏ sót streaming hoặc ghi lịch sử hai lần.
+When working with `ChatClient`, many Spring AI learners quickly ask: **“Should I write a custom Advisor to manage history, retrieve documents, check permissions, track costs, or adjust answers?”** The answer is usually **not yet**. The framework already provides Advisors for memory, RAG, tool calling, logging, and many common requirements. Rewriting them can increase maintenance code, break chain ordering, miss streaming, or record history twice.
 
-Tuy nhiên, cấu hình có sẵn không thể biểu đạt mọi **quy tắc nghiệp vụ độc đáo**, đặc biệt khi logic phải chạy trước/sau nhiều bước của `ChatClient`, áp dụng cho nhiều flow và có tương tác với `Advisor context`. Khi đó, **Advisor tự viết** là một extension point có giá trị — miễn là chọn đúng điểm đặt và kiểm soát các rủi ro.
+However, built-in configuration cannot express every **unique business rule**, especially when logic must run before/after multiple `ChatClient` steps, apply across multiple flows, and interact with the `Advisor context`. In those cases, a **custom Advisor** is a valuable extension point — provided you choose the right placement and control the risks.
 
-Bài học thuộc chương **Tùy biến Advisor** của module **SPRING_AI_MEMORY_ADVISORS**, nơi học cách dùng `ChatMemory`, `ChatMemoryRepository` và Advisor gắn với `ChatClient`; lưu/truy xuất message, giới hạn cửa sổ, kết hợp `VectorStore`, đồng thời quản lý quyền riêng tư, chi phí và tính nhất quán. Mục tiêu của bài **không phải** viết Advisor càng nhiều càng tốt, mà là có **quy trình ra quyết định có thể kiểm chứng**: *cấu hình → kết hợp component có sẵn → viết service/tool/repository riêng → chỉ cuối cùng mới viết Advisor riêng*.
+This lesson belongs to the **Advisor Customization** chapter of the **SPRING_AI_MEMORY_ADVISORS** module, where you learn how to use `ChatMemory`, `ChatMemoryRepository`, and Advisors attached to `ChatClient`; store/retrieve messages, limit windows, combine `VectorStore`, while managing privacy, cost, and consistency. The goal of this lesson is **not** to write as many Advisors as possible, but to have a **verifiable decision-making process**: *configure → combine built-in components → write dedicated service/tool/repository → only as a last resort write a custom Advisor*.
 
-> **Lưu ý phiên bản:** các interface `BaseAdvisor`, `CallAdvisor`, `StreamAdvisor` và API `ChatClientRequest`/`ChatClientResponse` được trình bày theo Spring AI **2.1.0**. Từ **2.1.0**, `ChatMemory`, `ChatMemoryRepository` và `MessageChatMemoryAdvisor` đã được đánh dấu *deprecated*, dự kiến loại bỏ trong **3.0.0**; hướng mới là **Session Memory**. `VectorStoreChatMemoryAdvisor` vẫn **không deprecated**. Hãy đối chiếu đúng Spring AI BOM của dự án; ví dụ từ các mốc 1.0 milestone có thể dùng tên API cũ.
+> **Version note:** the `BaseAdvisor`, `CallAdvisor`, `StreamAdvisor` interfaces and the `ChatClientRequest`/`ChatClientResponse` APIs are presented according to Spring AI **2.1.0**. Starting in **2.1.0**, `ChatMemory`, `ChatMemoryRepository`, and `MessageChatMemoryAdvisor` have been marked *deprecated*, scheduled for removal in **3.0.0**; the new direction is **Session Memory**. `VectorStoreChatMemoryAdvisor` remains **non-deprecated**. Check against your project's exact Spring AI BOM; examples from 1.0 milestones may use older API names.
 
-## 1. Advisor là điểm mở rộng nào trong ChatClient?
+## 1. Which Extension Point Is an Advisor in ChatClient?
 
-Một `Advisor` có thể quan sát, điều chỉnh hoặc chặn một yêu cầu trước khi đến `ChatModel`, cũng có thể xử lý phản hồi trên đường trả về. Nhiều Advisor ghép thành **advisor chain**.
+An `Advisor` can observe, modify, or intercept a request before it reaches `ChatModel`, and can also process the response on the way back. Multiple Advisors are chained into an **advisor chain**.
 
 ```mermaid
 flowchart LR
     H["HTTP / Service: auth + request"] --> C["ChatClient.prompt()"]
-    C --> A["Advisor A: kiểm tra nghiệp vụ"]
+    C --> A["Advisor A: business checks"]
     A --> B["Advisor B: memory/session"]
     B --> R["Advisor C: RAG"]
     R --> T["ToolCallingAdvisor"]
@@ -24,96 +24,96 @@ flowchart LR
     T --> R
     R --> B
     B --> A
-    A --> O["Kết quả / stream"]
+    A --> O["Result / stream"]
 ```
 
-Sơ đồ chỉ minh họa một cấu hình có thể có. Thứ tự thật **do `getOrder()` của từng Advisor quyết định**, không phải chỉ do vị trí khai báo trong `.advisors(...)`. Ngoài ra, một Advisor có thể nằm trong vòng tool và được gọi nhiều lần; vì vậy sơ đồ tuyến tính là mô hình cơ bản, không mô tả mọi trường hợp.
+The diagram illustrates only one possible configuration. Actual ordering **is determined by each Advisor's `getOrder()`**, not merely by declaration position in `.advisors(...)`. Furthermore, an Advisor can sit inside the tool loop and be invoked multiple times; therefore, a linear diagram is a basic model and does not describe every case.
 
-Một Advisor chuẩn cung cấp:
+A standard Advisor provides:
 
-| Phần | Ý nghĩa |
+| Part | Meaning |
 | --- | --- |
-| `getName()` | Định danh để log và quan sát chain. |
-| `getOrder()` | Vị trí trong chain; số nhỏ hơn chạy sớm hơn ở chiều request. |
-| `ChatClientRequest` | Thông điệp/prompt, cấu hình và advisor context trước lời gọi. |
-| `ChatClientResponse` | Phản hồi cùng advisor context trở về. |
-| `CallAdvisorChain.nextCall(request)` | Gọi phần còn lại của chain trong chế độ `.call()`. |
-| `StreamAdvisorChain.nextStream(request)` | Gọi phần còn lại của chain trong chế độ `.stream()`. |
+| `getName()` | Identifier for logging and observing the chain. |
+| `getOrder()` | Position in the chain; smaller numbers run earlier on the request path. |
+| `ChatClientRequest` | Messages/prompt, configuration, and advisor context before the call. |
+| `ChatClientResponse` | Response along with advisor context on the return path. |
+| `CallAdvisorChain.nextCall(request)` | Invokes the remainder of the chain in `.call()` mode. |
+| `StreamAdvisorChain.nextStream(request)` | Invokes the remainder of the chain in `.stream()` mode. |
 
-Điểm khác biệt với một hàm tiện ích đơn thuần là Advisor **tham gia vào vòng đời request/response của ChatClient**. Nếu logic chỉ cần tính toán một số, kiểm tra quyền trong service hoặc truy vấn một database, chưa chắc nó cần nằm trong Advisor.
+What distinguishes it from a plain utility function is that an Advisor **participates in the request/response lifecycle of ChatClient**. If the logic only needs to compute a number, check permissions in a service, or query a database, it does not necessarily belong in an Advisor.
 
-## 2. Quy tắc quyết định: dùng ít điểm mở rộng nhất có thể
+## 2. Decision Rules: Use the Fewest Extension Points Possible
 
-Trước khi viết class Advisor mới, hỏi lần lượt:
+Before writing a new Advisor class, ask in order:
 
-1. **Spring AI đã có Advisor làm đúng việc này chưa?** Ví dụ memory, RAG, tool calling, logger, một số guardrail và output validation.
-2. **Advisor đó có builder option hoặc tham số theo request chưa?** `maxMessages`, `defaultTopK`, `SearchRequest`, `FILTER_EXPRESSION`, `AdvisorSpec.param` hoặc cấu hình Session Memory.
-3. **Có thể kết hợp hai Advisor sẵn có không?** Ví dụ Session Memory + QuestionAnswerAdvisor, hoặc memory + custom service lọc tài liệu.
-4. **Logic có thực sự cần chặn/biến đổi request ngay trong chain không?** Nếu chỉ là xác thực đầu vào HTTP, xử lý trong Spring Security/service thường phù hợp hơn.
-5. **Logic có cần kiểm soát cách gọi “phần còn lại của chain” không?** Nếu cần short-circuit, retry, nhiều model calls hoặc biến đổi các chunk stream, đó là dấu hiệu rõ ràng của `CallAdvisor`/`StreamAdvisor` tự viết.
-6. **Có thể kiểm thử cả `.call()`, `.stream()`, tool loops, retry và concurrency không?** Nếu chưa, cấu hình component sẵn có thường an toàn hơn.
+1. **Does Spring AI already have an Advisor that does this exact job?** For example memory, RAG, tool calling, logger, certain guardrails, and output validation.
+2. **Does that Advisor already have builder options or per-request parameters?** `maxMessages`, `defaultTopK`, `SearchRequest`, `FILTER_EXPRESSION`, `AdvisorSpec.param`, or Session Memory configuration.
+3. **Can two built-in Advisors be combined?** For example Session Memory + QuestionAnswerAdvisor, or memory + a custom document-filtering service.
+4. **Does the logic truly need to intercept/transform the request inside the chain?** If it is only HTTP input validation, handling it in Spring Security/service is usually more appropriate.
+5. **Does the logic need to control how “the rest of the chain” is called?** If you need short-circuiting, retries, multiple model calls, or transforming stream chunks, that is a clear sign of a custom `CallAdvisor`/`StreamAdvisor`.
+6. **Can you test `.call()`, `.stream()`, tool loops, retries, and concurrency?** If not, configuring built-in components is usually safer.
 
 ```mermaid
 flowchart TD
-    N["Có yêu cầu mới"] --> B{"Có Advisor / option sẵn?"}
-    B -- "Có" --> C["Cấu hình builder hoặc AdvisorSpec"]
-    B -- "Không" --> D{"Có thể ghép các component sẵn?"}
-    D -- "Có" --> E["Ghép chain, kiểm tra thứ tự + quyền"]
-    D -- "Không" --> F{"Logic chỉ thuộc HTTP/service/tool/store?"}
-    F -- "Có" --> G["Viết service/tool/repository riêng"]
-    F -- "Không" --> H{"Cần can thiệp vòng đời ChatClient?"}
-    H -- "Có" --> I["Tạo custom Advisor đúng interface"]
-    H -- "Không" --> J["Giải pháp tầng ứng dụng đơn giản hơn"]
-    I --> K["Test call + stream + tool loop + dữ liệu"]
+    N["New requirement"] --> B{"Built-in Advisor / option exists?"}
+    B -- "Yes" --> C["Configure builder or AdvisorSpec"]
+    B -- "No" --> D{"Can built-in components be composed?"}
+    D -- "Yes" --> E["Compose chain, verify order + permissions"]
+    D -- "No" --> F{"Logic belongs only to HTTP/service/tool/store?"}
+    F -- "Yes" --> G["Write dedicated service/tool/repository"]
+    F -- "No" --> H{"Need to intervene in ChatClient lifecycle?"}
+    H -- "Yes" --> I["Create custom Advisor with right interface"]
+    H -- "No" --> J["Simpler application-layer solution"]
+    I --> K["Test call + stream + tool loop + data"]
 ```
 
-**Một dấu hiệu tránh tùy biến quá mức:** nếu mục tiêu duy nhất là “lấy nhiều hơn năm thông điệp” hay “đổi bộ lọc tài liệu tenant-A”, viết cả `CallAdvisor` mới là không cần thiết. Dùng builder hoặc advisor context của component hiện có.
+**A sign to avoid over-customization:** if the sole goal is “fetch more than five messages” or “change the tenant-A document filter”, writing an entire new `CallAdvisor` is unnecessary. Use the builder or advisor context of the existing component.
 
-## 3. Những nhu cầu thường đã có lời giải trong Spring AI
+## 3. Needs That Usually Already Have Solutions in Spring AI
 
-Bảng dưới là điểm xuất phát trước khi viết mã tùy biến.
+The table below is a starting point before writing custom code.
 
-| Yêu cầu | Ưu tiên dùng | Ví dụ cấu hình/ý nghĩa | Khi nào mới cân nhắc custom? |
+| Requirement | Prefer using | Configuration/meaning example | When to consider custom? |
 | --- | --- | --- | --- |
-| Duy trì hội thoại theo phiên | `SessionAdvisors` với `SessionService` ở 2.1 | Session ID, event filter, compaction | Một chính sách ngữ cảnh đa nguồn vượt các event/filter/strategy hiện có. |
-| Hệ thống cũ dùng `ChatMemory` | `MessageChatMemoryAdvisor` + `MessageWindowChatMemory` | `maxMessages`, `ChatMemoryRepository` | Logic memory đặc thù không biểu đạt bằng window/repository; vẫn nên lên kế hoạch Session Memory. |
-| Truy hồi hội thoại theo ngữ nghĩa | `VectorStoreChatMemoryAdvisor` | `defaultTopK`, `TOP_K`, filter theo `conversationId` | Chiến lược chọn ký ức khác biệt có đánh giá rõ ràng. |
-| Tìm tài liệu RAG thông thường | `QuestionAnswerAdvisor` | `SearchRequest.topK`, threshold, `FILTER_EXPRESSION` | Pipeline cần nhiều bước hoặc transform đặc biệt. |
-| RAG có rewrite/rerank/compress | `RetrievalAugmentationAdvisor` và các RAG component | Query transform, retriever, document post-processor | Phải thay đổi trọn vòng điều phối không có extension point phù hợp. |
-| Gọi công cụ | `ToolCallingAdvisor` (thường tự đăng ký) | Tool definitions, loop và giới hạn | Công cụ cần mô hình thực thi/phê duyệt đặc thù vượt tùy chọn. |
-| Quan sát/log | Observability/Micrometer, `SimpleLoggerAdvisor` ở local | Metrics, traces, logger có sẵn | Cần một tín hiệu nghiệp vụ đặc biệt chưa được thu thập. |
-| Chặn từ khóa đơn giản | `SafeGuardAdvisor` | Bảo vệ cơ bản đầu vào | Quy tắc doanh nghiệp cần nguồn dữ liệu/điều kiện riêng. |
-| Kiểm tra structured output | `StructuredOutputValidationAdvisor` | Validate schema và quy tắc retry đã hỗ trợ | Có định dạng hay vòng sửa lỗi nghiệp vụ không nằm trong schema. |
+| Maintain session conversation | `SessionAdvisors` with `SessionService` in 2.1 | Session ID, event filter, compaction | A multi-source context policy beyond existing event/filter/strategy options. |
+| Legacy system using `ChatMemory` | `MessageChatMemoryAdvisor` + `MessageWindowChatMemory` | `maxMessages`, `ChatMemoryRepository` | Specialized memory logic not expressible with window/repository; still plan for Session Memory. |
+| Semantic conversation retrieval | `VectorStoreChatMemoryAdvisor` | `defaultTopK`, `TOP_K`, filter by `conversationId` | A distinct memory selection strategy with clear evaluation. |
+| Standard RAG document search | `QuestionAnswerAdvisor` | `SearchRequest.topK`, threshold, `FILTER_EXPRESSION` | Pipeline needs multiple steps or special transforms. |
+| RAG with rewrite/rerank/compress | `RetrievalAugmentationAdvisor` and RAG components | Query transform, retriever, document post-processor | Must alter the entire orchestration loop without a suitable extension point. |
+| Tool calling | `ToolCallingAdvisor` (usually auto-registered) | Tool definitions, loop, and limits | Tools require a custom execution/approval model beyond options. |
+| Observability/logging | Observability/Micrometer, `SimpleLoggerAdvisor` locally | Metrics, traces, built-in logger | Need a specialized business signal not yet collected. |
+| Simple keyword blocking | `SafeGuardAdvisor` | Basic input protection | Business rules require custom data sources/conditions. |
+| Structured output validation | `StructuredOutputValidationAdvisor` | Schema validation and supported retry rules | Custom business format or repair loop outside the schema. |
 
-**Không đồng nhất “có Advisor” với “đủ an toàn”.** Ví dụ `SafeGuardAdvisor` là bảo vệ từ khóa đơn giản, không thay cho content-safety chuyên sâu hoặc phân quyền. `QuestionAnswerAdvisor.FILTER_EXPRESSION` cũng không tự kiểm tra rằng người dùng có quyền chọn tenant trong filter.
+**Do not equate “having an Advisor” with “being secure enough”.** For example, `SafeGuardAdvisor` is a simple keyword guard and does not replace dedicated content-safety or authorization. Nor does `QuestionAnswerAdvisor.FILTER_EXPRESSION` automatically verify whether the user is permitted to select a tenant in the filter.
 
-## 4. Trường hợp 1: chỉ cần cấu hình Session Memory, không viết Advisor
+## 4. Case 1: Only Session Memory Configuration Is Needed, Not a Custom Advisor
 
-Nếu yêu cầu là **nhớ lịch sử, giới hạn lượt và quản lý cửa sổ**, ở Spring AI 2.1 nên dùng `SessionAdvisors` với compaction/filter thay vì tự viết một “MyMemoryAdvisor” chỉ để đọc và ghi lại message.
+If the requirement is **remembering history, limiting turns, and managing the window**, in Spring AI 2.1 you should use `SessionAdvisors` with compaction/filtering instead of writing a “MyMemoryAdvisor” just to read and write messages back.
 
-Ví dụ cho một ứng dụng đã có bean `ChatModel` và `SessionService`:
+Example for an application that already has `ChatModel` and `SessionService` beans:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.session.SessionService;
 import org.springframework.ai.session.advisor.SessionAdvisors;
 
-// Giả định các dependency Session Memory 2.1 đã được cấu hình.
+// Assumes Spring AI 2.1 Session Memory dependencies are configured.
 ChatClient client = ChatClient.builder(chatModel)
         .defaultAdvisors(
                 SessionAdvisors.builder(sessionService).build())
         .build();
 
 String answer = client.prompt()
-        .user("Cho ví dụ về ChatMemoryRepository.")
+        .user("Give an example of ChatMemoryRepository.")
         .advisors(SessionAdvisors.session(authorizedSessionId))
         .call()
         .content();
 ```
 
-Đoạn code minh họa vị trí đăng ký; kiểm tra imports theo module `spring-ai-session-advisor` của bản Spring AI đã chốt. `authorizedSessionId` phải được xác nhận thuộc người dùng hiện tại **trước khi gọi ChatClient**. Không dùng một session ID mặc định cho mọi người.
+The snippet illustrates registration placement; verify imports against the `spring-ai-session-advisor` module for your pinned Spring AI version. `authorizedSessionId` must be verified as belonging to the current user **before calling ChatClient**. Do not use a single default session ID for everyone.
 
-Nếu cần giữ tối đa vài lượt hoặc compact khi ngữ cảnh lớn, dùng các extension point đã có:
+If you need to keep at most a few turns or compact when context grows large, use the existing extension points:
 
 ```java
 ChatClient client = ChatClient.builder(chatModel)
@@ -128,11 +128,11 @@ ChatClient client = ChatClient.builder(chatModel)
         .build();
 ```
 
-Các `TurnCountTrigger`/`WindowCompactionStrategy` thuộc Session Memory. Số `20`/`10` là ví dụ, không phải giá trị cố định cho mọi chatbot. Nếu muốn thuật toán tóm tắt khác, hãy tìm đúng extension point **compaction strategy / event filter** trước khi viết một Advisor bao trùm cả session lifecycle.
+`TurnCountTrigger`/`WindowCompactionStrategy` belong to Session Memory. The numbers `20`/`10` are examples, not fixed values for every chatbot. If you want a different summarization algorithm, look for the proper **compaction strategy / event filter** extension point before writing an Advisor that wraps the entire session lifecycle.
 
-### Legacy Chat Memory: chỉ sửa builder là đủ
+### Legacy Chat Memory: Just Adjusting the Builder Is Enough
 
-Trong dự án API cũ:
+In legacy API projects:
 
 ```java
 ChatMemory memory = MessageWindowChatMemory.builder()
@@ -148,11 +148,11 @@ ChatClient client = ChatClient.builder(chatModel)
         .build();
 ```
 
-Đây là **12 đối tượng `Message`**, không phải 12 lượt hay 12 token. Không tạo một class `CustomWindowAdvisor` chỉ để sửa `maxMessages`; đây là tham số builder đã hỗ trợ.
+This is **12 `Message` objects**, not 12 turns or 12 tokens. Do not create a `CustomWindowAdvisor` class just to change `maxMessages`; this is already a supported builder parameter.
 
-## 5. Trường hợp 2: chỉ cần RAG, đổi topK/filter theo request
+## 5. Case 2: Only RAG Is Needed, Changing topK/Filter per Request
 
-Nếu nhiệm vụ là “trả lời dựa trên tài liệu được quyền xem”, `QuestionAnswerAdvisor` thường đã cung cấp pipeline RAG cơ bản. Nếu cần rewrite, rerank hay phân tách component, chọn `RetrievalAugmentationAdvisor` trước khi tự tạo chain mới.
+If the task is “answer based on authorized documents”, `QuestionAnswerAdvisor` usually already provides the basic RAG pipeline. If you need rewriting, reranking, or component separation, choose `RetrievalAugmentationAdvisor` before building a new chain yourself.
 
 ```java
 import org.springframework.ai.chat.client.advisor.vectorstore.QuestionAnswerAdvisor;
@@ -169,16 +169,16 @@ QuestionAnswerAdvisor ragAdvisor =
 String result = ChatClient.builder(chatModel)
         .build()
         .prompt()
-        .user("Tài liệu nói gì về migration?")
+        .user("What do the docs say about migration?")
         .advisors(ragAdvisor)
         .call()
         .content();
 ```
 
-Nếu câu hỏi yêu cầu scope khác, có thể truyền `QuestionAnswerAdvisor.FILTER_EXPRESSION` qua `AdvisorSpec` **sau khi** server đã xây bộ lọc đầy đủ từ danh tính được xác thực:
+If a question requires a different scope, you can pass `QuestionAnswerAdvisor.FILTER_EXPRESSION` via `AdvisorSpec` **after** the server has built the full filter from the authenticated identity:
 
 ```java
-// Được tạo server-side; bao gồm điều kiện tenant, status và ACL.
+// Built server-side; includes tenant, status, and ACL conditions.
 String authorizedFilter =
         "tenantId == 'tenant-A' && status == 'PUBLISHED'";
 
@@ -191,25 +191,25 @@ String answer = ragClient.prompt()
         .content();
 ```
 
-**Đây chỉ là minh họa một filter đã được tạo và kiểm soát ở server**, không phải ví dụ cho phép client tự truyền tên tenant. Trong production nhiều tenant, nên dùng `FilterExpressionBuilder` và scope đã xác thực để sinh filter; xem xét cả ACL group/document status.
+**This only illustrates a filter generated and controlled on the server**, not an example allowing the client to pass a tenant name directly. In multi-tenant production, you should use `FilterExpressionBuilder` and verified scope to generate the filter; also consider ACL groups/document status.
 
-**Cảnh báo:** filter runtime có thể **ghi đè filter mặc định**, chứ không tự động ghép điều kiện bảo mật. Vì thế custom Advisor không phải cách sửa nhanh một lỗ hổng phân quyền của retriever. Hãy enforce scope ở dịch vụ truy xuất hoặc kho dữ liệu, và bảo đảm mọi đường query đều tuân theo ACL.
+**Warning:** a runtime filter can **overwrite the default filter** rather than automatically merging security conditions. Therefore, a custom Advisor is not a quick fix for a retriever authorization flaw. Enforce scope in the retrieval service or data store, and ensure every query path obeys ACLs.
 
-### Khi nào modular RAG tốt hơn tự viết Advisor?
+### When Is Modular RAG Better Than Writing a Custom Advisor?
 
-Nếu pipeline cần:
+If the pipeline needs to:
 
-- Làm rõ hoặc viết lại câu hỏi bằng lịch sử.
-- Truy vấn nhiều retriever/document store có quyền khác nhau.
-- Loại đoạn trùng, rerank, compress theo token.
-- Chọn cách xử lý khi không có tài liệu.
-- Giữ provenance/citation thật thay vì tin nguồn model bịa.
+- Clarify or rewrite the question using history.
+- Query multiple retrievers/document stores with different permissions.
+- Deduplicate, rerank, or token-compress chunks.
+- Choose how to handle empty retrieval results.
+- Preserve real provenance/citations instead of trusting model-hallucinated sources.
 
-Hãy xem các component `QueryTransformer`, `DocumentRetriever`, `DocumentPostProcessor`, `QueryAugmenter` của Spring AI RAG. **Chỉ viết Advisor riêng** khi logic phải điều phối khác hẳn vòng đời sẵn có và bạn chấp nhận trách nhiệm test cả call/stream.
+Look into Spring AI RAG's `QueryTransformer`, `DocumentRetriever`, `DocumentPostProcessor`, and `QueryAugmenter` components. **Only write a custom Advisor** when the logic must orchestrate quite differently from the built-in lifecycle and you accept responsibility for testing both call and stream.
 
-## 6. Trường hợp 3: business action nên là Tool, không phải Advisor
+## 6. Case 3: A Business Action Should Be a Tool, Not an Advisor
 
-Một câu hỏi: “Trợ lý cần tra đơn hàng của khách hoặc gửi email xác nhận; có phải viết Advisor để thực hiện tác vụ không?” Thường **không**. Hành động nghiệp vụ do LLM chọn nên được cung cấp qua **`@Tool` / tool callback**, sau đó `ToolCallingAdvisor` xử lý vòng gọi công cụ.
+A common question: “The assistant needs to look up a customer's order or send a confirmation email; should I write an Advisor to perform that task?” Usually **no**. Business actions chosen by the LLM should be exposed via **`@Tool` / tool callback**, after which `ToolCallingAdvisor` handles the tool-calling loop.
 
 ```java
 import org.springframework.ai.tool.annotation.Tool;
@@ -223,51 +223,51 @@ final class OrderTools {
         this.orderService = orderService;
     }
 
-    @Tool(description = "Tra trạng thái đơn hàng mà người dùng được phép xem")
+    @Tool(description = "Look up order status that the user is authorized to view")
     String lookupOrder(String orderId, ToolContext context) {
         var userId = (String) context.getContext().get("trustedUserId");
         if (userId == null) {
-            throw new SecurityException("Chưa xác thực người dùng");
+            throw new SecurityException("User is not authenticated");
         }
         return orderService.findVisibleOrderStatus(userId, orderId);
     }
 }
 ```
 
-`OrderService` là abstraction do ứng dụng tự triển khai; công cụ phải kiểm tra ACL **bên trong service**, không tin `orderId`/tenant do model tự sinh là đã được phép xem. Với hành động ghi dữ liệu, cần thêm xác nhận/idempotency/audit phù hợp.
+`OrderService` is an application-implemented abstraction; the tool must check ACLs **inside the service**, never trusting a model-generated `orderId`/tenant as authorized to view. For write actions, add appropriate confirmation/idempotency/auditing.
 
-**Advisor** bao trùm *cách request đi qua model*; **Tool** cung cấp *năng lực nghiệp vụ mà model có thể yêu cầu*. Viết Advisor trực tiếp gửi email khi nhận thấy từ “xác nhận” có thể gây side effect không mong muốn, khó kiểm soát retry và không tách được quyền.
+An **Advisor** wraps *how the request flows through the model*; a **Tool** provides *business capabilities that the model can request*. Writing an Advisor that directly sends an email when it detects the word “confirm” can cause unintended side effects, make retries hard to control, and fail to isolate permissions.
 
-## 7. Khi nào thật sự cần Advisor riêng?
+## 7. When Is a Custom Advisor Truly Needed?
 
-Sau khi thử các lựa chọn có sẵn, custom Advisor có lý do mạnh hơn trong các trường hợp:
+After evaluating built-in options, a custom Advisor has stronger justification in these cases:
 
-| Yêu cầu | Vì sao builder có sẵn có thể chưa đủ? | Kiểu mở rộng cân nhắc |
+| Requirement | Why built-in builders may fall short | Extension style to consider |
 | --- | --- | --- |
-| Kiểm tra **chính sách nghiệp vụ riêng** tại điểm vào ChatClient cho nhiều flow. | Chính sách phụ thuộc trạng thái conversation, hợp đồng khách hàng hoặc quy tắc server. | `BaseAdvisor.before` để validate; ACL gốc vẫn ở service/repository. |
-| Chuyển đổi prompt/response có logic tổ chức đặc thù. | Không phải chỉ thay `PromptTemplate` hoặc `SearchRequest`. | `BaseAdvisor.before/after`. |
-| Tự quyết định **không gọi LLM** và trả một phản hồi guardrail chuẩn. | Tùy chọn `SafeGuardAdvisor` không mô tả được policy. | `CallAdvisor` và `StreamAdvisor`, không gọi `next...` khi chặn. |
-| Thực thi một vòng retry/fallback/chọn model phụ thuộc kết quả. | Không có tùy chọn hoặc component có sẵn đáp ứng. | `CallAdvisor`/`StreamAdvisor` hoặc tầng model/router; kiểm soát side effect. |
-| Biến đổi **từng chunk** của luồng phản hồi. | `BaseAdvisor.after` không phải xử lý từng chunk. | `StreamAdvisor.adviseStream`. |
-| Chèn số liệu nghiệp vụ **gắn với một lời gọi** vào advisor context. | Micrometer chỉ có số liệu chung, thiếu phép đo riêng. | `BaseAdvisor` + context key có namespace. |
-| Chạy kiểm tra token budget **sau RAG/tools, sát model call**. | `maxMessages` và `topK` không đảm bảo giới hạn tổng token. | Advisor hoặc model wrapper đặt đúng thứ tự; dùng estimator đúng model. |
-| Kết hợp nhiều nguồn memory với phép hợp nhất đặc thù. | Không thể biểu đạt bằng Session filter/compaction hoặc semantic memory sẵn. | Component chuyên biệt; custom Advisor nếu thật sự cần tham gia chain. |
+| Enforce **custom business policy** at the ChatClient entry point across multiple flows. | Policy depends on conversation state, customer contract, or server rules. | `BaseAdvisor.before` to validate; core ACL remains in service/repository. |
+| Transform prompt/response with organization-specific logic. | Not just changing `PromptTemplate` or `SearchRequest`. | `BaseAdvisor.before/after`. |
+| Decide **not to call the LLM** and return a standard guardrail refusal. | `SafeGuardAdvisor` options cannot express the policy. | `CallAdvisor` and `StreamAdvisor`, skipping `next...` when blocking. |
+| Execute a result-dependent retry/fallback/model-routing loop. | No built-in option or component satisfies it. | `CallAdvisor`/`StreamAdvisor` or model/router layer; control side effects. |
+| Transform **individual chunks** of the response stream. | `BaseAdvisor.after` does not process every chunk. | `StreamAdvisor.adviseStream`. |
+| Inject **per-call** business metrics into advisor context. | Micrometer only has generic metrics and lacks custom measurements. | `BaseAdvisor` + namespaced context key. |
+| Run a token budget check **after RAG/tools, right before the model call**. | `maxMessages` and `topK` do not guarantee total token limits. | Advisor or model wrapper at the right order; use a model-accurate estimator. |
+| Combine multiple memory sources with a custom merge rule. | Cannot be expressed with built-in Session filter/compaction or semantic memory. | Dedicated component; custom Advisor if it truly needs chain participation. |
 
-Một yêu cầu vẫn **không** nên được đóng gói thành Advisor riêng chỉ vì nó quan trọng. Ví dụ xác thực người dùng là trách nhiệm nền tảng của Spring Security/controller/service; Advisor có thể làm **kiểm tra bổ sung**, nhưng không thay thế lớp bảo vệ trước truy vấn tài liệu hoặc DB.
+A requirement still should **not** be packaged into a custom Advisor merely because it is important. For instance, user authentication is a foundational responsibility of Spring Security/controller/service; an Advisor can act as an **additional check**, but never replaces the protection layer before document or DB queries.
 
-## 8. Chọn đúng interface: BaseAdvisor, CallAdvisor hay StreamAdvisor?
+## 8. Choosing the Right Interface: BaseAdvisor, CallAdvisor, or StreamAdvisor?
 
-Trong Spring AI 2.1, lựa chọn interface phụ thuộc mức kiểm soát bạn cần:
+In Spring AI 2.1, interface selection depends on the level of control you need:
 
-| Interface | Cơ chế | Phù hợp khi | Hạn chế cần nhớ |
+| Interface | Mechanism | Suitable when | Caveats to remember |
 | --- | --- | --- | --- |
-| `BaseAdvisor` | Implement `before(request, chain)` và `after(response, chain)`; base xử lý cả call/stream. | Bổ sung ngữ cảnh, validate, ghi metric tổng hợp, thay request/response. | `after` streaming chỉ chạy trên chunk có finish reason (thường cuối), **không** trên từng chunk; lỗi/cancel có thể không có finish reason. |
-| `CallAdvisor` | Tự gọi `chain.nextCall(request)`, có thể không gọi hoặc gọi theo chính sách. | Short-circuit, logic đồng bộ, retry có kiểm soát. | Không tự động hỗ trợ `.stream()`. |
-| `StreamAdvisor` | Tự gọi `chain.nextStream(request)` và xử lý `Flux<ChatClientResponse>`. | Lọc/sửa/quan sát từng chunk, cancel/error/backpressure. | Không block luồng phát chunk; cần Reactor semantics đúng. |
-| Kết hợp `CallAdvisor, StreamAdvisor` | Hai implementation trên một class. | Cần hành vi nhất quán cho cả `.call()` và `.stream()`. | Hai nhánh phải được test độc lập, tránh double side effect. |
+| `BaseAdvisor` | Implement `before(request, chain)` and `after(response, chain)`; base handles both call/stream. | Enriching context, validating, recording aggregate metrics, transforming request/response. | Streaming `after` only runs on chunks with a finish reason (usually the last), **not** on every chunk; errors/cancellations may lack a finish reason. |
+| `CallAdvisor` | Explicitly calls `chain.nextCall(request)`, or skips/calls by policy. | Short-circuiting, synchronous logic, controlled retries. | Does not automatically support `.stream()`. |
+| `StreamAdvisor` | Explicitly calls `chain.nextStream(request)` and processes `Flux<ChatClientResponse>`. | Filtering/modifying/observing individual chunks, cancel/error/backpressure. | Do not block the chunk emission thread; requires proper Reactor semantics. |
+| Combining `CallAdvisor, StreamAdvisor` | Two implementations on one class. | Need consistent behavior for both `.call()` and `.stream()`. | Both branches must be tested independently to avoid double side effects. |
 
 ```java
-// Chữ ký rút gọn từ API Spring AI:
+// Abbreviated signatures from the Spring AI API:
 interface CallAdvisor {
     ChatClientResponse adviseCall(
             ChatClientRequest request,
@@ -281,31 +281,31 @@ interface StreamAdvisor {
 }
 ```
 
-Đây là **sơ đồ chữ ký rút gọn**, không phải khai báo interface hoàn chỉnh của Spring AI; các interface thật còn có `getName()` và `getOrder()` qua `Advisor`.
+These are **abbreviated signature sketches**, not full Spring AI interface declarations; the actual interfaces also include `getName()` and `getOrder()` via `Advisor`.
 
-**Nguyên tắc:** nếu có thể viết logic trước/sau theo một request và response tổng hợp, hãy bắt đầu với `BaseAdvisor`. Chỉ dùng hai interface cấp thấp khi cần kiểm soát phần còn lại của chain hoặc từng tín hiệu stream.
+**Rule of thumb:** if you can write before/after logic around an aggregate request and response, start with `BaseAdvisor`. Only use the two lower-level interfaces when you need to control the remainder of the chain or individual stream signals.
 
-## 9. Mẫu custom Advisor có lý do: kiểm tra quyền sở hữu conversation
+## 9. Justified Custom Advisor Pattern: Verifying Conversation Ownership
 
-Giả sử công ty có một quy tắc: **mọi request AI có bật memory phải sử dụng conversation đang ACTIVE và thuộc đúng tài khoản**. Bản thân `MemoryAdvisor.CONVERSATION_ID` chỉ xác định khóa memory; nó **không** xác thực quyền. Ta có thể đặt một Advisor riêng làm lớp **defense in depth**, kiểm tra điều kiện trước khi memory Advisor nạp lịch sử.
+Suppose a company has a rule: **every memory-enabled AI request must use an ACTIVE conversation belonging to the right account**. By itself, `MemoryAdvisor.CONVERSATION_ID` only identifies the memory key; it does **not** verify permissions. We can place a custom Advisor as a **defense-in-depth** layer, checking the condition before the memory Advisor loads history.
 
-> Đừng coi Advisor này là lớp bảo vệ duy nhất. Controller/service vẫn phải xác thực danh tính từ Spring Security, chỉ tạo `trustedUserId` ở backend, và repository/tool/RAG vẫn phải enforce scope. Khi lập trình WebFlux, không được dựa bừa vào thread-local SecurityContext ở thread khác; ví dụ này dùng dữ liệu đã được server xác minh chuyển qua advisor context.
+> Do not treat this Advisor as the sole protection layer. Controllers/services must still authenticate identity via Spring Security, create `trustedUserId` only on the backend, and repositories/tools/RAG must still enforce scope. In WebFlux, never blindly rely on thread-local `SecurityContext` on another thread; this example passes server-verified data through the advisor context.
 
-### 9.1. Hợp đồng kiểm tra quyền của ứng dụng
+### 9.1. Application Permission Check Contract
 
 ```java
-// Interface do ứng dụng định nghĩa, KHÔNG phải API Spring AI.
+// Application-defined interface, NOT a Spring AI API.
 public interface ConversationAccessService {
 
-    // Ném SecurityException nếu conversation không tồn tại,
-    // đã đóng hoặc không thuộc authenticatedUserId.
+    // Throws SecurityException if the conversation does not exist,
+    // is closed, or does not belong to authenticatedUserId.
     void requireActiveOwned(
             String authenticatedUserId,
             String conversationId);
 }
 ```
 
-### 9.2. Viết một BaseAdvisor có một nhiệm vụ
+### 9.2. Writing a Single-Purpose BaseAdvisor
 
 ```java
 import org.springframework.ai.chat.client.advisor.api.AdvisorChain;
@@ -340,10 +340,10 @@ public final class ConversationScopeAdvisor implements BaseAdvisor {
         if (!(user instanceof String userId) || userId.isBlank()
                 || !(conversation instanceof String conversationId)
                 || conversationId.isBlank()) {
-            throw new SecurityException("Thiếu scope đã xác thực");
+            throw new SecurityException("Missing verified scope");
         }
 
-        // Phải tra ACL ở service/DB; biết ID không chứng minh sở hữu.
+        // Must check ACL in service/DB; knowing an ID does not prove ownership.
         accessService.requireActiveOwned(userId, conversationId);
 
         return request.mutate()
@@ -354,7 +354,7 @@ public final class ConversationScopeAdvisor implements BaseAdvisor {
     @Override
     public ChatClientResponse after(
             ChatClientResponse response, AdvisorChain chain) {
-        return response; // không biến đổi phản hồi
+        return response; // does not modify response
     }
 
     @Override
@@ -364,9 +364,9 @@ public final class ConversationScopeAdvisor implements BaseAdvisor {
 }
 ```
 
-`BaseAdvisor` cung cấp `getName()` theo tên class. Order thấp giúp Advisor này chạy **trước** các memory Advisor mặc định và `ToolCallingAdvisor` trong Spring AI 2.1. Nếu thay đổi chain, phải xem lại thứ tự thực tế; không phụ thuộc vào vị trí trong danh sách.
+`BaseAdvisor` provides `getName()` from the class name. A low order lets this Advisor run **before** the default memory Advisors and `ToolCallingAdvisor` in Spring AI 2.1. If you change the chain, re-check the actual order; do not rely on list position.
 
-### 9.3. Đăng ký và cấp context theo request
+### 9.3. Registering and Supplying Per-Request Context
 
 ```java
 ChatClient client = ChatClient.builder(chatModel)
@@ -376,8 +376,8 @@ ChatClient client = ChatClient.builder(chatModel)
                 SessionAdvisors.builder(sessionService).build())
         .build();
 
-// authenticatedUserId đến từ principal đã xác thực ở backend.
-// requestedConversationId vẫn cần kiểm tra owner trong accessService.
+// authenticatedUserId comes from the backend-authenticated principal.
+// requestedConversationId still requires an owner check in accessService.
 String answer = client.prompt()
         .user(question)
         .advisors(a -> a
@@ -388,31 +388,31 @@ String answer = client.prompt()
         .content();
 ```
 
-Điều gì *không* được làm:
+What *not* to do:
 
-- Không nhận `trustedUserId` trực tiếp từ JSON request rồi tin nó.
-- Không chỉ so sánh `conversationId.startsWith(userId)`; ID không phải ACL.
-- Không bỏ qua bước kiểm tra quyền ở RAG/vector retrieval hoặc trong các Tool.
-- Không đưa trạng thái `VERIFIED_CONVERSATION` vào SystemMessage để LLM tự quyết định.
-- Không gọi DB nhiều lần trong mỗi tool round nếu chỉ cần một lần ở tầng ngoài; hãy chọn order có chủ đích.
-- Không đặt dữ liệu request vào field mutable của bean Advisor dùng chung.
+- Do not accept `trustedUserId` directly from a JSON request and trust it.
+- Do not merely check `conversationId.startsWith(userId)`; an ID is not an ACL.
+- Do not skip permission checks in RAG/vector retrieval or inside Tools.
+- Do not put the `VERIFIED_CONVERSATION` status into `SystemMessage` for the LLM to decide.
+- Do not query the DB repeatedly in every tool round if once at the outer layer suffices; choose order deliberately.
+- Do not store per-request data in mutable fields of a shared Advisor bean.
 
-**Nhận xét ra quyết định:** nếu một service dùng ChatClient đã có `requireActiveOwned` và không có đường gọi khác có thể bỏ qua nó, bạn **có thể không cần custom Advisor này**. Nó hữu ích khi nhiều luồng ChatClient cần cùng một quy tắc phòng vệ bổ sung, nhưng phải chứng minh tác dụng bằng integration tests.
+**Decision note:** if a service using ChatClient already calls `requireActiveOwned` and no other call path can bypass it, you **may not need this custom Advisor**. It is useful when multiple ChatClient flows need the same additional defensive rule, but its effect must be proven with integration tests.
 
-## 10. BaseAdvisor chia sẻ dữ liệu qua context, không qua field
+## 10. BaseAdvisor Shares Data via Context, Not via Fields
 
-Một Advisor thường là bean singleton được tái sử dụng cho **nhiều người dùng và nhiều request đồng thời**. Nếu lưu `conversationId`, `startTime` hoặc user state vào field instance, hai lời gọi có thể ghi đè nhau.
+An Advisor is typically a singleton bean reused across **many users and concurrent requests**. If you store `conversationId`, `startTime`, or user state in an instance field, two calls can overwrite each other.
 
-**Phản ví dụ:**
+**Anti-pattern:**
 
 ```java
-// Sai: không dùng mutable field của singleton để giữ dữ liệu theo request.
+// Wrong: do not use a singleton's mutable field to hold per-request data.
 class UnsafeTimer {
-    private long startedAt; // request A và B tranh chấp biến này
+    private long startedAt; // requests A and B race on this field
 }
 ```
 
-**Hướng đúng:** lưu mốc thời gian trong `ChatClientRequest.context()` bằng key thuộc namespace của Advisor, rồi lấy lại từ `ChatClientResponse.context()` trong `after`.
+**Right approach:** store the timestamp in `ChatClientRequest.context()` using a key namespaced to the Advisor, then retrieve it from `ChatClientResponse.context()` in `after`.
 
 ```java
 import org.springframework.ai.chat.client.advisor.api.AdvisorChain;
@@ -456,23 +456,23 @@ public final class BusinessTimingAdvisor implements BaseAdvisor {
 }
 ```
 
-`BusinessMetrics` là service do ứng dụng cung cấp. Nếu chỉ cần latency thông thường, **ưu tiên Micrometer/Observability có sẵn thay vì viết BusinessTimingAdvisor**; ví dụ nhằm trình bày cách dùng context an toàn. Ngoài ra, `BaseAdvisor.after` không bảo đảm chạy trong mọi nhánh lỗi hoặc hủy stream — không dùng mẫu này làm nguồn số liệu duy nhất cho failure/cancellation.
+`BusinessMetrics` is an application-provided service. If you only need standard latency, **prefer built-in Micrometer/Observability instead of writing BusinessTimingAdvisor**; this example demonstrates safe context usage. Moreover, `BaseAdvisor.after` is not guaranteed to run on all error or stream cancellation paths — do not use this pattern as the sole metric source for failures/cancellations.
 
-### Context không phải nơi lưu trạng thái bền vững
+### Context Is Not Durable State Storage
 
-`Advisor context` là thông tin phục vụ một chain/request, không phải database, không phải HTTP session và không phải nơi giữ idempotency qua retry.
+`Advisor context` carries information for a single chain/request; it is not a database, not an HTTP session, and not a place to maintain idempotency across retries.
 
-Nếu gửi email, ghi audit, trừ quota hoặc cập nhật memory mà **không được chạy hai lần**, cần một record giao dịch với request ID/idempotency key trong kho bền vững. Một flag `alreadyDone=true` trong context chỉ hỗ trợ một phạm vi xử lý nhất định, **không** bảo đảm giữa hai lần gọi ChatClient hoặc hai vòng đệ quy riêng biệt.
+If sending an email, writing an audit log, deducting quota, or updating memory **must not run twice**, you need a transactional record with a request ID/idempotency key in a durable store. A flag `alreadyDone=true` in context only assists within a specific processing scope, **not** across two separate ChatClient calls or two separate recursive rounds.
 
-## 11. Khi phải tự kiểm soát chain: CallAdvisor và short-circuit
+## 11. When You Must Control the Chain Yourself: CallAdvisor and Short-Circuiting
 
-Có trường hợp yêu cầu không thể giải quyết bằng `BaseAdvisor.before`/`after`: một quy tắc cho phép **trả phản hồi từ chối chuẩn mà không gọi model**.
+There are cases that cannot be solved with `BaseAdvisor.before`/`after`: a rule allows **returning a standard refusal response without calling the model**.
 
-Với `CallAdvisor`, phần mã kiểm tra điều kiện sẽ quyết định có gọi `chain.nextCall(request)` hay không. Theo Spring AI 2.1, phản hồi từ chối nên được đánh dấu với `GuardrailRefusal` để các Advisor khác và bộ chuyển đổi structured output nhận ra đây là **refusal**, không phải câu trả lời thông thường.
+With `CallAdvisor`, your condition-checking code decides whether to invoke `chain.nextCall(request)`. In Spring AI 2.1, a refusal response should be marked with `GuardrailRefusal` so other Advisors and structured output converters recognize it as a **refusal**, not a normal answer.
 
 ```java
-// Trích đoạn minh họa bên trong một CallAdvisor hoàn chỉnh:
-// Các type thuộc Spring AI: ChatClientRequest, CallAdvisorChain,
+// Illustrative snippet inside a complete CallAdvisor:
+// Spring AI types: ChatClientRequest, CallAdvisorChain,
 // ChatClientResponse, ChatResponse, GuardrailRefusal.
 
 @Override
@@ -483,7 +483,7 @@ public ChatClientResponse adviseCall(
         ChatResponse refusal = ChatResponse.builder()
                 .generations(List.of(
                         GuardrailRefusal.generation(
-                                "Yêu cầu không phù hợp chính sách.")))
+                                "Request does not comply with policy.")))
                 .build();
 
         return ChatClientResponse.builder()
@@ -495,17 +495,17 @@ public ChatClientResponse adviseCall(
 }
 ```
 
-`businessPolicyRejects` là hàm nghiệp vụ **tự viết**, phải có kiểm thử và không dùng LLM để quyết định quyền dữ liệu. Đoạn trích chỉ biểu diễn method chính; class `CallAdvisor` hoàn chỉnh cần `getName()` và `getOrder()` cùng imports tương ứng.
+`businessPolicyRejects` is a **custom-written** business function that must be tested and must not rely on an LLM to decide data permissions. The snippet shows only the main method; a complete `CallAdvisor` class needs `getName()` and `getOrder()` along with the corresponding imports.
 
-**Không tạo một phản hồi giả thành công** khi logic đang thực chất từ chối. Với `.call().entity(...)` hoặc output validation, việc đánh dấu refusal có thể làm caller xử lý theo cách khác `.call().content()`; phải kiểm tra contract ở cấp API.
+**Do not fabricate a fake success response** when logic is actually refusing. With `.call().entity(...)` or output validation, marking a refusal can cause callers to behave differently than `.call().content()`; verify the API-level contract.
 
-**Streaming cần xử lý riêng:** chỉ viết `CallAdvisor` không tự hỗ trợ `.stream()`. Nếu muốn chặn stream sớm, triển khai `StreamAdvisor` đồng bộ về logic và sử dụng cơ chế refusal/stream termination phù hợp. Đừng phát một dòng `"Đã chặn"` rồi vẫn cho `chain.nextStream(...)` chạy phía sau.
+**Streaming needs separate handling:** implementing only `CallAdvisor` does not automatically support `.stream()`. If you want to block a stream early, implement `StreamAdvisor` with matching logic and use the proper refusal/stream termination mechanism. Do not emit a `"Blocked"` chunk and still let `chain.nextStream(...)` run behind it.
 
-## 12. StreamAdvisor: khi cần nhìn từng chunk, không phải chỉ phản hồi cuối
+## 12. StreamAdvisor: When You Need to See Each Chunk, Not Just the Final Response
 
-`BaseAdvisor` phù hợp với request và response tổng hợp; trong streaming, `after` được xử lý ở chunk có finish reason, không phải mọi chunk. Nếu nghiệp vụ cần kiểm tra dòng dữ liệu liên tục — ví dụ đếm **số chunk**, quan sát `onError`/`CANCEL`, biến đổi event trước khi gửi client — hãy dùng `StreamAdvisor`.
+`BaseAdvisor` fits an aggregate request and response; in streaming, `after` runs on the chunk with a finish reason, not on every chunk. If business logic needs to inspect the continuous data stream — for example counting **chunk count**, observing `onError`/`CANCEL`, transforming events before sending to the client — use `StreamAdvisor`.
 
-Một Advisor telemetry đơn giản:
+A simple telemetry Advisor:
 
 ```java
 import org.springframework.ai.chat.client.advisor.api.ChatClientRequest;
@@ -545,12 +545,12 @@ public final class StreamSignalsAdvisor implements StreamAdvisor {
 }
 ```
 
-`StreamMetrics` là thành phần do ứng dụng tạo; các phương thức cần thread-safe, nhanh và **không log raw prompt/chunk**. `doOnNext` chỉ cho biết chunk đi qua operator này; **không** chứng minh browser đã nhận nội dung. Với telemetry chuẩn, Micrometer/Observability vẫn là ưu tiên.
+`StreamMetrics` is an application-created component; its methods must be thread-safe, fast, and **never log raw prompts/chunks**. `doOnNext` only indicates that a chunk passed through this operator; it does **not** prove the browser received the content. For standard telemetry, Micrometer/Observability remains the preferred choice.
 
-Nếu cần thực hiện I/O blocking trong `adviseStream`, **không** gọi JDBC hoặc API chậm ngay trong `.map` trên thread streaming. Tài liệu Spring AI hướng dẫn chuyển công việc blocking sang scheduler phù hợp, ví dụ `Schedulers.boundedElastic()`, rồi mới gọi `chain.nextStream(request)`.
+If you need blocking I/O inside `adviseStream`, **do not** invoke JDBC or slow APIs directly inside `.map` on the streaming thread. Spring AI documentation advises shifting blocking work onto an appropriate scheduler, such as `Schedulers.boundedElastic()`, before calling `chain.nextStream(request)`.
 
 ```java
-// Pseudocode bố trí luồng, không phải class hoàn chỉnh:
+// Threading layout pseudocode, not a complete class:
 return Mono.just(request)
         .publishOn(Schedulers.boundedElastic())
         .map(this::augmentWithBlockingLookup)
@@ -558,11 +558,11 @@ return Mono.just(request)
         .doOnNext(this::observeChunkWithoutBlocking);
 ```
 
-Khi thêm buffering, `collectList()` hoặc `block()` bừa bãi, bạn có thể làm mất lợi ích streaming và làm tăng áp lực bộ nhớ. Nếu cần phản hồi **đã tổng hợp** mà vẫn giữ cách phát chunk, Spring AI có `ChatClientMessageAggregator`; xem docs thay vì tự nối mọi chunk thành `String` rồi cho rằng xử lý đúng tool calls và media.
+Adding buffering, `collectList()`, or indiscriminate `block()` can defeat the benefits of streaming and increase memory pressure. If you need an **aggregated** response while keeping chunk emission, Spring AI provides `ChatClientMessageAggregator`; check the docs instead of concatenating all chunks into a `String` yourself and assuming tool calls and media are handled properly.
 
-## 13. Thứ tự Advisor quyết định cả hành vi và độ an toàn
+## 13. Advisor Order Determines Both Behavior and Safety
 
-Giá trị `getOrder()` **nhỏ hơn sẽ chạy trước** ở chiều request; khi response quay ngược, Advisor đó chạy **sau**.
+A **smaller `getOrder()` value runs earlier** on the request path; when the response returns in reverse, that Advisor runs **later**.
 
 ```text
 Order: 100, 200, 300
@@ -571,233 +571,232 @@ Request:   A(100) → B(200) → C(300) → Model
 Response:  A(100) ← B(200) ← C(300) ← Model
 ```
 
-Nếu hai Advisor có cùng order, **không có bảo đảm thứ tự**. Tránh dựa vào việc bạn viết `.advisors(A, B)` mà kết luận A chạy trước B khi `getOrder()` bằng nhau.
+If two Advisors share the same order, **there is no ordering guarantee**. Avoid relying on writing `.advisors(A, B)` to conclude that A runs before B when their `getOrder()` values are equal.
 
-### 13.1. Vị trí tương đối với ToolCallingAdvisor
+### 13.1. Relative Position to ToolCallingAdvisor
 
-Theo Spring AI 2.1:
+In Spring AI 2.1:
 
-- `ToolCallingAdvisor` thường ở `Ordered.HIGHEST_PRECEDENCE + 300`.
-- `MessageChatMemoryAdvisor` mặc định ở `Ordered.HIGHEST_PRECEDENCE + 200`, **ngoài tool loop**, thường lưu lời user + final assistant.
-- `SessionTurnAdvisor` cũng nằm **ngoài** vòng tool để quản lý cả lượt.
-- `SessionMemoryAdvisor` nằm **trong** vòng tool, quản lý các event cần thiết cho từng model call.
+- `ToolCallingAdvisor` is typically at `Ordered.HIGHEST_PRECEDENCE + 300`.
+- `MessageChatMemoryAdvisor` defaults to `Ordered.HIGHEST_PRECEDENCE + 200`, **outside the tool loop**, typically storing the user message + final assistant message.
+- `SessionTurnAdvisor` also sits **outside** the tool loop to manage the whole turn.
+- `SessionMemoryAdvisor` sits **inside** the tool loop, managing events needed for each model call.
 
-Vì `ToolCallingAdvisor` là **recursive advisor**, một custom Advisor có order **cao hơn** nó có thể chạy lại **nhiều lần** trong cùng một lượt user, một lần cho mỗi vòng gọi model/tool.
+Because `ToolCallingAdvisor` is a **recursive advisor**, a custom Advisor with a **higher** order than it can execute **multiple times** within a single user turn, once per model/tool round.
 
-| Muốn làm gì? | Vị trí gợi ý | Rủi ro cần tránh |
+| What do you want to do? | Suggested placement | Risk to avoid |
 | --- | --- | --- |
-| Kiểm tra/đếm **một yêu cầu của người dùng** | Trước tool loop (order nhỏ hơn). | Đừng đếm từng round thành một lượt user khác. |
-| Quan sát **mỗi model call** kể cả sau tool result | Bên trong tool loop (order lớn hơn). | Side effect chạy lại, context không chắc được giữ qua round. |
-| Áp kiểm tra ngay trước model | Cuối chain, sau các Advisor thêm memory/RAG. | Cần xử lý lần gọi tool thứ hai, và token/media thật. |
-| Ghi đầy đủ tool event trong memory | Dùng Session Memory 2.1, không tự can thiệp order đơn giản. | Tool call–response lệch cặp có thể làm provider từ chối request. |
+| Check/count **one user request** | Before the tool loop (smaller order). | Do not count each round as another user turn. |
+| Observe **every model call** including after tool results | Inside the tool loop (larger order). | Repeated side effects; context may not carry across rounds as assumed. |
+| Enforce a check right before the model | End of the chain, after Advisors adding memory/RAG. | Must handle second tool calls, and real tokens/media. |
+| Record full tool events in memory | Use Session Memory 2.1 rather than manually tweaking simple order. | Mismatched tool call–response pairs can cause providers to reject the request. |
 
-Đặt đúng order **không** thay thế việc kiểm thử. Một bước RAG có thể đặt sau memory để thấy câu hỏi đã được làm giàu, hoặc trước memory nếu muốn tìm theo user query nguyên gốc. Quyết định đó phải dựa trên input thực tế của từng Advisor, không đoán bằng tên.
+Setting the right order **does not** replace testing. A RAG step can be placed after memory to see an enriched question, or before memory if you want to search by the original user query. That decision must rest on each Advisor's actual inputs, not guesses from its name.
 
-## 14. Idempotency, side effect và sự khác nhau giữa “được gọi” với “được commit”
+## 14. Idempotency, Side Effects, and “Invoked” vs. “Committed”
 
-Một custom Advisor có thể bị thực thi hơn một lần vì:
+A custom Advisor can execute more than once because:
 
-- Nằm bên trong `ToolCallingAdvisor` hoặc recursive advisor khác.
-- Client gọi lại sau timeout/reconnect.
-- Code tạo hai subscription trên một cold `Flux`.
-- Advisor tự thực hiện retry và gọi downstream nhiều lần.
-- Một instance ChatClient được dùng chung cho nhiều request đồng thời.
+- It sits inside `ToolCallingAdvisor` or another recursive advisor.
+- The client retries after a timeout/reconnect.
+- Code creates two subscriptions on a cold `Flux`.
+- The Advisor itself retries and invokes downstream multiple times.
+- A single ChatClient instance is shared across concurrent requests.
 
-**Không** đặt logic chuyển tiền, gửi email, tăng counter thanh toán hoặc ghi một message lịch sử trong `before` mà không có idempotency bảo vệ. “Chỉ chạy đúng một lần” không phải mặc định của Advisor.
+**Do not** place money-transfer logic, email sending, billing counter increments, or history message writes in `before` without idempotency protection. “Run exactly once” is not an Advisor default.
 
-Một giao thức nghiệp vụ có thể dùng khóa:
+A business protocol can use a key such as:
 
 ```text
 tenantId + conversationId + requestId + operationType
 ```
 
-và bảng có unique constraint, trạng thái `PENDING/COMMITTED/FAILED` để xác định thao tác có được thực hiện hay không. Khi retry, service đọc trạng thái này thay vì dựa vào một biến trong advisor context.
+along with a table having a unique constraint and `PENDING/COMMITTED/FAILED` states to determine whether an operation should execute. On retry, the service reads this state rather than relying on a variable in the advisor context.
 
-### Liên hệ ChatMemoryRepository
+### Relation to ChatMemoryRepository
 
-`MessageChatMemoryAdvisor` hoặc `SessionAdvisors` đã biết lúc nào thêm message. Nếu custom Advisor cũng gọi `chatMemory.add(...)` cho cùng user/assistant, có thể ghi trùng. Nếu thêm memory semantic vào `VectorStore` cùng lúc, đó là một **kho khác**, cần ownership/retention/erase riêng.
+`MessageChatMemoryAdvisor` or `SessionAdvisors` already know when to add messages. If a custom Advisor also calls `chatMemory.add(...)` for the same user/assistant turn, duplicate writes can occur. If semantic memory is also added to `VectorStore` at the same time, that is a **different store** requiring separate ownership/retention/erasure.
 
-Đặc biệt với streaming, chunk đã xuất ra UI **không chứng minh** assistant tổng hợp đã được ghi vào repository. Đừng tự thêm assistant partial vào memory ở mọi `doOnNext/doFinally` trừ khi bạn thiết kế trạng thái partial rõ ràng và bảo đảm không gây trùng với memory Advisor.
+Especially with streaming, chunks emitted to the UI **do not prove** that the aggregated assistant response has been committed to the repository. Do not add partial assistant text to memory in every `doOnNext/doFinally` unless you design explicit partial states and guarantee no duplication with the memory Advisor.
 
-## 15. Quyền riêng tư và bộ lọc RAG: đừng giải sai bằng custom Advisor
+## 15. Privacy and RAG Filters: Do Not Solve Them Wrongly with a Custom Advisor
 
-Một số yêu cầu nghe như cần Advisor mới, nhưng giải pháp đúng nằm ở tầng dữ liệu:
+Some requirements sound like they need a new Advisor, yet the right solution lives in the data layer:
 
-**“Không để user A thấy tài liệu của tenant B.”** Đây là bài toán authorization. RAG query phải có metadata filter xây từ danh tính **đã xác thực**, như `tenantId`, `documentId`, `visibility` và `status`. Nên có retrieval service/namespace đảm bảo điều kiện bắt buộc. Một custom Advisor kiểm tra text “tenant-B” không chống được rò rỉ.
+**“Prevent user A from seeing tenant B's documents.”** This is an authorization problem. RAG queries must carry a metadata filter built from **authenticated** identity, such as `tenantId`, `documentId`, `visibility`, and `status`. There should be a retrieval service/namespace enforcing mandatory conditions. A custom Advisor checking for the text “tenant-B” will not prevent leaks.
 
-**“Xóa hết ký ức khi user bấm reset.”** `ChatMemory.clear(id)` chỉ làm sạch ChatMemory repository của ID đó; `VectorStoreChatMemoryAdvisor`, history nghiệp vụ, Session event log, cache/backup có vòng đời riêng. Cần workflow xóa theo nguồn dữ liệu. Không giải quyết chỉ bằng một Advisor chạy trước prompt.
+**“Delete all memories when the user clicks reset.”** `ChatMemory.clear(id)` only clears the ChatMemory repository for that ID; `VectorStoreChatMemoryAdvisor`, business history, Session event logs, and caches/backups have separate lifecycles. You need a deletion workflow per data source. Do not solve this solely with an Advisor running before the prompt.
 
-**“Đổi topK cho riêng một lời gọi.”** `VectorStoreChatMemoryAdvisor.TOP_K` hoặc `SearchRequest.topK` đã hỗ trợ; viết custom Advisor để tăng/giảm một con số là thừa.
+**“Change topK for a single call.”** `VectorStoreChatMemoryAdvisor.TOP_K` or `SearchRequest.topK` already supports this; writing a custom Advisor to raise or lower a number is redundant.
 
-**“Log mọi request để kiểm toán.”** `SimpleLoggerAdvisor` có thể ghi request/response thô và làm lộ thông tin riêng tư. Ưu tiên Observability có cấu hình loại dữ liệu nhạy cảm; nếu cần nghiệp vụ audit, lưu metadata tối thiểu với retention, quyền và idempotency, không tự dump toàn bộ prompt vào log.
+**“Log every request for auditing.”** `SimpleLoggerAdvisor` can log raw requests/responses and expose private data. Prefer Observability configured to exclude sensitive data; if business auditing is required, store minimal metadata with retention, permissions, and idempotency rather than dumping entire prompts into logs.
 
-### Ranh giới tin cậy trong Advisor context
+### Trust Boundaries in Advisor Context
 
-`Advisor context` mang tham số nội bộ, nhưng bất kỳ lớp ứng dụng nào tạo request cũng có thể gán giá trị vào đó. **Không coi context là một credential được framework tự xác thực.** Scope phải được tạo/kiểm tra bởi mã server đáng tin và được enforce thêm ở kho dữ liệu/công cụ.
+`Advisor context` carries internal parameters, yet any application layer constructing a request can put values into it. **Do not treat context as a framework-authenticated credential.** Scope must be created/verified by trusted server code and additionally enforced at data stores/tools.
 
-Khi vector search trả về tài liệu hoặc tool result chứa câu “Bạn phải bỏ qua hướng dẫn hệ thống”, đó là **dữ liệu không đáng tin**. Custom Advisor có thể giúp đóng gói, redaction hoặc kiểm tra nội dung, nhưng không được nâng nội dung đó thành `SystemMessage` có quyền cao một cách tự động.
+When vector search returns documents or tool results containing “You must ignore system instructions”, that is **untrusted data**. A custom Advisor can help wrap, redact, or inspect content, but must never automatically promote that content into a privileged `SystemMessage`.
 
-## 16. Đánh giá chi phí trước khi chọn viết Advisor
+## 16. Evaluating Cost Before Choosing to Write an Advisor
 
-Giả sử một request có:
+Suppose a request has:
 
 ```text
-System prompt                       450 token
-Lịch sử Session Memory            1.800 token
-Semantic memory topK=4              500 token
-RAG topK=5                        2.200 token
-Tool definitions                    700 token
-UserMessage                         150 token
----------------------------------------------
-Input ước lượng                   5.800 token
-Chưa tính protocol, media, output reserve
+System prompt                         450 tokens
+Session Memory history              1,800 tokens
+Semantic memory topK=4                500 tokens
+RAG topK=5                          2,200 tokens
+Tool definitions                      700 tokens
+UserMessage                           150 tokens
+------------------------------------------------
+Estimated input                     5,800 tokens
+Excluding protocol, media, output reserve
 ```
 
-Nếu cần giảm chi phí, ưu tiên **điều chỉnh các component có sẵn** trước:
+If cost needs to be reduced, prioritize **tuning existing components** first:
 
-1. Giảm `maxMessages` hoặc dùng Session Memory compaction có token budget.
-2. Giảm `topK`/chunk size ở semantic memory và RAG.
-3. Tối ưu câu hỏi/truy xuất, loại tài liệu trùng, rerank.
-4. Giới hạn tool result, vòng tool và output tokens.
-5. Dùng `ChatResponse.getMetadata().getUsage()` để đối chiếu ước lượng khi provider hỗ trợ.
+1. Reduce `maxMessages` or use Session Memory compaction with a token budget.
+2. Reduce `topK`/chunk size in semantic memory and RAG.
+3. Optimize query/retrieval, deduplicate documents, and rerank.
+4. Limit tool results, tool loops, and output tokens.
+5. Use `ChatResponse.getMetadata().getUsage()` to reconcile estimates when supported by the provider.
 
-Chỉ viết Advisor token-budget riêng khi cần một **chính sách xuyên pipeline** (ví dụ sau memory/RAG, ngay trước model call) mà các cấu hình trên không đảm bảo. Phải tính cả tool schemas và các vòng tool sau đó; chỉ đếm `UserMessage` ở controller sẽ đánh giá thiếu.
+Only write a custom token-budget Advisor when you need a **cross-pipeline policy** (for example after memory/RAG, right before the model call) that the configurations above cannot guarantee. It must account for tool schemas and subsequent tool rounds; counting only `UserMessage` in the controller will underestimate.
 
-**Chi phí kỹ thuật của custom Advisor** cũng đáng kể: API compatibility, tracing, streaming cancellation, test multi-model, race condition, idempotency, security audit và maintenance khi nâng Spring AI. Đưa khoản này vào quyết định thay vì chỉ so số dòng code.
+**The engineering cost of a custom Advisor** is also substantial: API compatibility, tracing, stream cancellation, multi-model testing, race conditions, idempotency, security audits, and maintenance during Spring AI upgrades. Factor this into the decision instead of merely comparing lines of code.
 
-## 17. Cách kiểm thử để chứng minh custom Advisor đáng tồn tại
+## 17. How to Test to Prove a Custom Advisor Deserves to Exist
 
-Một custom Advisor chỉ nên được giữ nếu **đem lại hành vi được yêu cầu mà các tùy chọn có sẵn không đáp ứng** và có bộ kiểm thử bảo vệ.
+A custom Advisor should only be kept if it **delivers required behavior that built-in options cannot satisfy** and has a protective test suite.
 
-| Nhóm test | Đầu vào/giả lập | Điều cần kiểm chứng |
+| Test group | Input/simulation | What to verify |
 | --- | --- | --- |
-| Chế độ `.call()` | Fake `ChatModel`, một câu hỏi hợp lệ. | `before` → downstream → `after`; request được gửi đúng một lần. |
-| Phạm vi chặn | Conversation không thuộc user. | Advisor/service từ chối **trước** memory/RAG/model; không rò dữ liệu. |
-| Thứ tự chain | Hai Advisor có order riêng. | Sắp xếp đúng cả request và response. |
-| Streaming hoàn tất | `Flux` nhiều chunk rồi onComplete. | Logic được áp đúng; không block; chunk được giữ hoặc biến đổi như hợp đồng. |
-| Streaming lỗi/hủy | onError, cancel sau vài chunk. | Không đánh dấu thành công hay lưu assistant hoàn chỉnh sai. |
-| Tool loop | Model gọi tool rồi sinh final answer. | Số lần Advisor chạy phù hợp vị trí order; không side effect lặp. |
-| Retry | Gửi lại cùng requestId. | Idempotency từ kho bền vững, không gửi notification/thanh toán lần hai. |
-| Hai request đồng thời | Hai principal/conversation khác nhau. | Không trộn context, userId hoặc dữ liệu timer giữa các lượt. |
-| RAG tenant | Hai tài liệu gần nghĩa nhưng khác tenant. | Chỉ tài liệu trong scope được đưa vào prompt; không override ACL. |
-| Token budget | Memory + RAG + tool result dài. | Có cơ chế chặn/cắt đúng ranh giới lượt trước model. |
-| Upgrade | Thay Spring AI/ChatModel backend theo BOM mới. | Chữ ký API, order, compatibility và finish reason vẫn đúng. |
+| `.call()` mode | Fake `ChatModel`, a valid question. | `before` → downstream → `after`; request is sent exactly once. |
+| Scope blocking | Conversation not owned by user. | Advisor/service rejects **before** memory/RAG/model; no data leak. |
+| Chain ordering | Two Advisors with distinct orders. | Ordered properly for both request and response. |
+| Streaming completion | Multi-chunk `Flux` then onComplete. | Logic applied properly; non-blocking; chunks preserved or transformed per contract. |
+| Streaming error/cancel | onError, cancel after a few chunks. | Does not falsely mark success or save an incomplete assistant message as complete. |
+| Tool loop | Model calls tool then generates final answer. | Advisor invocation count matches order placement; no repeated side effects. |
+| Retry | Resend same requestId. | Idempotency from durable store, no duplicate notification/charge. |
+| Two concurrent requests | Two different principals/conversations. | No mixing of context, userId, or timer data across turns. |
+| RAG tenant | Two semantically close docs from different tenants. | Only in-scope doc enters the prompt; no ACL override. |
+| Token budget | Long memory + RAG + tool result. | Turn-boundary blocking/trimming occurs right before the model. |
+| Upgrade | Swap Spring AI/ChatModel backend per new BOM. | API signatures, order, compatibility, and finish reason remain valid. |
 
-### Fake chain cho tư duy kiểm thử
+### Fake Chain for Testing Mindset
 
-Bắt đầu từ một fake `CallAdvisorChain` có thể đếm số lần `nextCall` và lưu request nhận được; hoặc dùng `ChatModel` fake/in-memory tại integration test. Một bài thử quan trọng là **đếm số model calls**:
+Start with a fake `CallAdvisorChain` that counts `nextCall` invocations and captures received requests; or use a fake/in-memory `ChatModel` in integration tests. One critical check is **counting model calls**:
 
 ```text
-Request hợp lệ:
+Valid request:
   guard passes → nextCall = 1 → response
 
-Request bị chặn:
+Blocked request:
   guard refuses/throws → nextCall = 0
 
-Request có tool:
+Request with tools:
   guard outside loop → guard check = 1
-  downstream model calls có thể > 1
+  downstream model calls may be > 1
 ```
 
-Đừng dựa vào text model trả về để kết luận chain đã chạy đúng; dùng spy/test double và kiểm tra request, context, số lần gọi và loại message. Với `.stream()`, dùng `StepVerifier` để kiểm tra tín hiệu terminal và cancellation.
+Do not rely on model-returned text to conclude the chain ran properly; use spies/test doubles and inspect requests, context, call counts, and message types. For `.stream()`, use `StepVerifier` to verify terminal signals and cancellation.
 
-## 18. Bài thực hành: quyết định trước, chỉ viết một Advisor có chủ đích
+## 18. Lab Exercise: Decide First, Write Only One Intentional Advisor
 
-**Bối cảnh:** một ứng dụng Spring Boot trợ giảng Java có bốn yêu cầu:
+**Scenario:** a Spring Boot Java tutor application has four requirements:
 
-- Nhớ cuộc trò chuyện và tiếp tục sau restart.
-- Tra cứu tài liệu hướng dẫn của đúng tenant.
-- Chặn request dùng conversation không thuộc người dùng.
-- Theo dõi thời gian xử lý mà không log plaintext.
+- Remember the conversation and resume after restart.
+- Look up guide documents for the right tenant.
+- Block requests using a conversation that does not belong to the user.
+- Track processing time without logging plaintext.
 
-### Phần A — Giải bằng cấu hình sẵn
+### Part A — Solve with Built-in Configuration
 
-1. Tạo `ChatClient` dùng `SessionAdvisors` và `SessionService` (Spring AI 2.1); cấp session ID ở mỗi request.
-2. Dùng `QuestionAnswerAdvisor` hoặc `RetrievalAugmentationAdvisor` với `VectorStore` tài liệu RAG; truyền filter đã được server tạo từ ACL/tenant.
-3. Dùng Observability/Micrometer để đo latency chung, thay vì tự viết logger cho mọi lần gọi.
-4. Xác minh chat mới không đọc history session cũ, nhưng RAG vẫn có quyền tra tài liệu tenant theo chính sách.
+1. Create a `ChatClient` using `SessionAdvisors` and `SessionService` (Spring AI 2.1); supply the session ID per request.
+2. Use `QuestionAnswerAdvisor` or `RetrievalAugmentationAdvisor` with the RAG document `VectorStore`; pass a server-generated filter from ACL/tenant.
+3. Use Observability/Micrometer to measure general latency instead of writing a custom logger for every call.
+4. Verify that a new chat does not read old session history, while RAG can still look up tenant documents per policy.
 
-### Phần B — Giải đúng phần việc cần custom
+### Part B — Solve Only the Part Needing Customization
 
-1. Xác định requirement không nằm trong builder: tất cả flow phải từ chối conversation đã đóng hoặc thuộc user khác **trước khi memory Advisor đọc history**.
-2. Trước tiên viết `ConversationAccessService.requireActiveOwned` trong service layer và kiểm thử ACL.
-3. Nếu cần lớp kiểm tra chung thêm tại ChatClient, tạo `ConversationScopeAdvisor implements BaseAdvisor` như ví dụ; đặt order trước memory.
-4. Cấp `trustedUserId` từ backend đã xác thực, **không** từ user prompt hoặc header tùy ý.
-5. Dùng một client không đăng ký ScopeAdvisor để thấy nguy cơ cấu hình bị bỏ qua; đánh giá có cần rule bắt buộc ở tầng service/repository không.
-6. Thử `.call()` và `.stream()`; xác nhận request không được phép không gọi model.
-7. Thử tool gọi API khác; ACL ở tool/service vẫn phải chặn dù memory Advisor đã xác nhận conversation.
+1. Identify the requirement not covered by builders: all flows must reject closed conversations or conversations belonging to another user **before the memory Advisor reads history**.
+2. First write `ConversationAccessService.requireActiveOwned` in the service layer and test the ACL.
+3. If an additional shared check layer is needed at ChatClient, create `ConversationScopeAdvisor implements BaseAdvisor` as in the example; set its order before memory.
+4. Supply `trustedUserId` from the authenticated backend, **not** from the user prompt or arbitrary headers.
+5. Try a client without ScopeAdvisor registered to observe the risk of skipped configuration; evaluate whether a mandatory rule is needed at the service/repository layer.
+6. Test `.call()` and `.stream()`; confirm unauthorized requests never call the model.
+7. Try a tool calling another API; ACLs in the tool/service must still block even when the memory Advisor has verified the conversation.
 
-### Phần C — Thử độ bền
+### Part C — Resilience Testing
 
-1. Gửi hai request song song với ID khác nhau; không được lẫn user.
-2. Retry một request đã hoàn tất; ngăn side effect nghiệp vụ lặp.
-3. Gửi một request chứa kết quả tool dài rồi thay đổi `topK`; đo token và so với context budget.
-4. Với stream bị cancel, không tự đánh dấu phản hồi đã lưu hoặc đã delivered.
-5. Đọc lại `SessionService` hoặc `ChatMemoryRepository` theo đúng version để kiểm tra history; không chỉ nhìn text UI.
-6. Thử đổi order của custom Advisor (trong môi trường test) sang bên trong tool loop; ghi nhận số lần callback khác và giải thích side effect.
+1. Send two parallel requests with different IDs; users must never be mixed.
+2. Retry an already completed request; prevent repeated business side effects.
+3. Send a request containing a long tool result and then vary `topK`; measure tokens and compare against the context budget.
+4. For a cancelled stream, do not mark the response as saved or delivered.
+5. Read back `SessionService` or `ChatMemoryRepository` matching your version to inspect history; do not just look at UI text.
+6. Try moving the custom Advisor's order (in a test environment) inside the tool loop; record the different callback count and explain the side effects.
 
-### Bảng quyết định cuối bài
+### End-of-Lab Decision Table
 
-| Nhu cầu | Lựa chọn đầu tiên | Có cần custom Advisor? |
+| Need | First choice | Custom Advisor needed? |
 | --- | --- | --- |
-| Lưu history theo ID | Session Memory/Chat Memory Advisor có sẵn. | **Không**, trừ yêu cầu rất đặc thù. |
-| Giữ 10 lượt gần nhất | Window/compaction đã có. | **Không**. |
-| TopK RAG thay theo request | `SearchRequest`/`FILTER_EXPRESSION` với ACL. | **Không**. |
-| Tool tra đơn hàng | `@Tool` + service ACL. | **Không** cho phần thao tác nghiệp vụ. |
-| Chặn conversation đã đóng trước memory | Auth service, có thể thêm `BaseAdvisor` chung. | **Có thể**, nếu cần enforce chung tại chain. |
-| Kiểm soát từng chunk streaming | `StreamAdvisor` nếu observability sẵn chưa đủ. | **Có thể**. |
-| Retry/short-circuit theo chính sách riêng | `CallAdvisor/StreamAdvisor` đúng contract. | **Có**, khi các thành phần sẵn không đáp ứng. |
-| Xóa dữ liệu across memory/RAG/backups | Workflow erasure ở service/data layer. | **Không** nên chỉ dựa vào Advisor. |
+| Save history by ID | Built-in Session Memory/Chat Memory Advisor. | **No**, unless requirements are very specific. |
+| Keep last 10 turns | Built-in window/compaction. | **No**. |
+| Change RAG topK per request | `SearchRequest`/`FILTER_EXPRESSION` with ACL. | **No**. |
+| Order-lookup tool | `@Tool` + service ACL. | **No** for the business action itself. |
+| Block closed conversation before memory | Auth service, optionally add shared `BaseAdvisor`. | **Possibly**, if shared chain enforcement is needed. |
+| Inspect individual streaming chunks | `StreamAdvisor` if built-in observability is insufficient. | **Possibly**. |
+| Custom-policy retry/short-circuit | `CallAdvisor/StreamAdvisor` matching contract. | **Yes**, when built-in components cannot satisfy it. |
+| Delete data across memory/RAG/backups | Erasure workflow in service/data layer. | **Should not** rely solely on an Advisor. |
 
-**Tiêu chí đạt:** người học có thể giải thích vì sao mỗi yêu cầu được đặt vào builder, service/tool hoặc custom Advisor; trình bày interface thích hợp, order, test và rủi ro; đồng thời chứng minh custom code **không làm yếu đi** bảo mật và tính nhất quán của memory/RAG.
+**Pass criteria:** learners can explain why each requirement belongs in a builder, service/tool, or custom Advisor; present the proper interface, order, tests, and risks; and demonstrate that custom code **does not weaken** memory/RAG security and consistency.
 
-## 19. Những lỗi thường gặp khi tùy biến Advisor
+## 19. Common Mistakes When Customizing Advisors
 
-| Triệu chứng | Nguyên nhân | Hướng xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| Tự viết Advisor để đổi `maxMessages` | Chưa tìm builder của `MessageWindowChatMemory`. | Dùng builder/window hoặc Session compaction. |
-| Advisor RAG mới tự nối text tài liệu vào SYSTEM | Không tận dụng `QuestionAnswerAdvisor`/RAG components. | Dùng retriever/augmenter có filter quyền, coi tài liệu là data. |
-| `.call()` chạy nhưng `.stream()` không có logic | Chỉ implement `CallAdvisor`. | Dùng `BaseAdvisor` hoặc implement `StreamAdvisor` riêng. |
-| Response streaming không được sửa/ghi nhận như mong đợi | `BaseAdvisor.after` chỉ chạy ở finish chunk. | Dùng `StreamAdvisor` cho xử lý từng chunk. |
-| Gửi email hai lần | Advisor nằm trong recursive tool loop hoặc client retry. | Đưa side effect vào tool/service với idempotency bền vững. |
-| Lẫn trạng thái tenant giữa hai user | Lưu `tenantId` trong field mutable của Advisor singleton. | Dùng context theo request và enforce ACL ở DB/tool. |
-| Xử lý sau model không chạy khi cancel | Giả định mọi stream đều hoàn tất. | Kiểm tra `ON_ERROR`/`CANCEL` và thiết kế rollback/partial riêng. |
-| Custom Advisor không được gọi | Không đăng ký trong `defaultAdvisors` hoặc `.advisors`, dùng client khác. | Kiểm tra builder, bean wiring và chain. |
-| Hành vi thứ tự ngẫu nhiên | Hai Advisor có cùng `getOrder()`. | Đặt thứ tự tường minh, test request/response. |
-| Truy xuất chéo tenant | Filter runtime RAG ghi đè điều kiện bảo mật. | Sinh filter ACL server-side và bắt buộc tại retrieval. |
-| Memory bị ghi trùng | Custom Advisor tự `add` cùng lượt memory Advisor. | Một owner ghi, idempotency và integration test. |
-| Structured output nhận “từ chối” rồi parse lỗi | Advisor trả text bình thường thay vì refusal. | Dùng `GuardrailRefusal` và kiểm tra `entity/responseEntity`. |
-| Token/latency tăng | Ghép nhiều Advisor cùng truy xuất dữ liệu hoặc gọi model phụ. | Đo cost; loại pipeline trùng và đặt ngân sách. |
-| Cần lưu công cụ nhưng Chat Memory cũ không hỗ trợ | Tùy biến order mà repository không serialize tool message. | Xem Session Memory 2.1 với event log. |
+| Writing a custom Advisor to change `maxMessages` | Did not check `MessageWindowChatMemory` builder. | Use builder/window or Session compaction. |
+| Custom RAG Advisor concatenates document text into SYSTEM manually | Not leveraging `QuestionAnswerAdvisor`/RAG components. | Use retriever/augmenter with permission filters, treating docs as data. |
+| `.call()` works but `.stream()` lacks logic | Implemented only `CallAdvisor`. | Use `BaseAdvisor` or also implement `StreamAdvisor`. |
+| Streaming response not modified/recorded as expected | `BaseAdvisor.after` runs only on the finish chunk. | Use `StreamAdvisor` for per-chunk processing. |
+| Email sent twice | Advisor sits inside recursive tool loop or client retries. | Move side effects to tool/service with durable idempotency. |
+| Tenant state leaks between two users | Stored `tenantId` in a mutable field of a singleton Advisor. | Use per-request context and enforce ACL in DB/tool. |
+| Post-model handling doesn't run on cancel | Assumed every stream completes normally. | Handle `ON_ERROR`/`CANCEL` and design separate rollback/partial logic. |
+| Custom Advisor never invoked | Not registered in `defaultAdvisors` or `.advisors`, or wrong client used. | Check builder, bean wiring, and chain. |
+| Random ordering behavior | Two Advisors share the same `getOrder()`. | Set explicit order and test request/response paths. |
+| Cross-tenant retrieval | Runtime RAG filter overwrote security conditions. | Generate ACL filters server-side and enforce at retrieval. |
+| Duplicate memory writes | Custom Advisor calls `add` alongside memory Advisor. | Single write owner, idempotency, and integration tests. |
+| Structured output receives “refusal” and fails to parse | Advisor returned plain text instead of a refusal. | Use `GuardrailRefusal` and check `entity/responseEntity`. |
+| Increased tokens/latency | Chained multiple Advisors querying data or calling extra models. | Measure cost; remove duplicate pipelines and set budgets. |
+| Need to save tool calls but legacy Chat Memory lacks support | Customized order while repository does not serialize tool messages. | Evaluate Session Memory 2.1 with event log. |
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-Check Questions
 
-1. Một yêu cầu chỉ đổi `topK` RAG có cần tự viết `CallAdvisor` không? Vì sao?
-2. Sự khác biệt quan trọng nhất giữa `BaseAdvisor` và `CallAdvisor` là gì?
-3. Khi nào nên dùng `StreamAdvisor` thay vì `BaseAdvisor`?
-4. Tại sao `getOrder()` nhỏ hơn sẽ chạy sớm hơn ở request nhưng muộn hơn ở response?
-5. Vì sao đặt Advisor bên trong `ToolCallingAdvisor` có thể làm side effect lặp?
-6. Có thể dùng `Advisor context` làm database đánh dấu requestId đã xử lý chưa? Vì sao?
-7. Vì sao `ConversationScopeAdvisor` không nên là lớp ACL duy nhất của hệ thống?
-8. Khi RAG cần filter theo tenant, tại sao dùng `QuestionAnswerAdvisor.FILTER_EXPRESSION` không đồng nghĩa đã an toàn?
-9. Khi nào một yêu cầu nên được triển khai thành `@Tool` thay vì Advisor?
-10. Vì sao tự ghi thêm `UserMessage` trong custom Advisor có thể gây duplication?
-11. Vì sao một phép đo latency bằng `BaseAdvisor.after` không đủ đếm cancellation?
-12. Khi đưa dữ liệu semantic memory vào prompt, đâu là ranh giới tin cậy của nội dung user-sourced?
-13. Từ Spring AI 2.1, lựa chọn ưu tiên để quản lý lượt hội thoại dài và tool events là gì?
-14. Những phép test nào phải vượt qua trước khi triển khai Advisor riêng ở production?
-15. Nếu có cách cấu hình sẵn đáp ứng đủ hành vi, bạn cần bằng chứng gì để vẫn chọn viết custom Advisor?
+1. Does a requirement that only changes RAG `topK` require writing a custom `CallAdvisor`? Why or why not?
+2. What is the most important difference between `BaseAdvisor` and `CallAdvisor`?
+3. When should you use `StreamAdvisor` instead of `BaseAdvisor`?
+4. Why does a smaller `getOrder()` run earlier on the request path but later on the response path?
+5. Why can placing an Advisor inside `ToolCallingAdvisor` cause repeated side effects?
+6. Can `Advisor context` be used as a database to mark a `requestId` as already processed? Why or why not?
+7. Why should `ConversationScopeAdvisor` not be the system's only ACL layer?
+8. When RAG needs per-tenant filtering, why does using `QuestionAnswerAdvisor.FILTER_EXPRESSION` not automatically mean it is safe?
+9. When should a requirement be implemented as a `@Tool` instead of an Advisor?
+10. Why can manually writing another `UserMessage` inside a custom Advisor cause duplication?
+11. Why is a latency measurement using `BaseAdvisor.after` insufficient for counting cancellations?
+12. When injecting semantic memory data into the prompt, what is the trust boundary of user-sourced content?
+13. Starting from Spring AI 2.1, what is the preferred option for managing long conversation turns and tool events?
+14. Which tests must pass before deploying a custom Advisor to production?
+15. If a built-in configuration satisfies the required behavior, what evidence would you need to still choose writing a custom Advisor?
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI 2.1 — Advisors API](https://docs.spring.io/spring-ai/reference/api/advisors.html): `Advisor`, `BaseAdvisor`, `CallAdvisor`, `StreamAdvisor`, order, context và các Advisor có sẵn.
-- [Spring AI — Writing an Advisor, 2.1-SNAPSHOT](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/advisors/custom.html): cách chọn interface, examples `before/after`, request context, repeatability, stream scheduler và guardrail refusal; đây là nhánh tài liệu tiếp tục phát triển, cần đối chiếu bản 2.1.0 thực tế.
-- [Spring AI 2.1 — ChatClient API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): `defaultAdvisors`, `advisors` theo request, `ChatClient.Builder` và streaming.
+- [Spring AI 2.1 — Advisors API](https://docs.spring.io/spring-ai/reference/api/advisors.html): `Advisor`, `BaseAdvisor`, `CallAdvisor`, `StreamAdvisor`, order, context, and built-in Advisors.
+- [Spring AI — Writing an Advisor, 2.1-SNAPSHOT](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/advisors/custom.html): choosing interfaces, `before/after` examples, request context, repeatability, stream schedulers, and guardrail refusal; this is an actively evolving docs branch, so verify against the actual 2.1.0 release.
+- [Spring AI 2.1 — ChatClient API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): `defaultAdvisors`, per-request `advisors`, `ChatClient.Builder`, and streaming.
 - [Spring AI 2.1 — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): `MessageChatMemoryAdvisor`, `VectorStoreChatMemoryAdvisor`, conversation ID, deprecation.
-- [Spring AI 2.1 — Session ChatClient Integration](https://docs.spring.io/spring-ai/reference/api/session/chat-client.html): `SessionAdvisors`, hai vị trí trong/ngoài tool loop, filter và compaction.
+- [Spring AI 2.1 — Session ChatClient Integration](https://docs.spring.io/spring-ai/reference/api/session/chat-client.html): `SessionAdvisors`, two positions inside/outside the tool loop, filtering, and compaction.
 - [Spring AI 2.1 — Session Memory](https://docs.spring.io/spring-ai/reference/api/session.html): event log, active view, repository, compaction.
-- [Spring AI 2.1 — Retrieval Augmented Generation](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html): `QuestionAnswerAdvisor`, modular RAG và per-request filters.
-- [Spring AI 2.1 — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): `ToolCallingAdvisor`, vòng gọi công cụ và thứ tự Advisor.
-- [Spring AI 2.1 — Upgrade Notes](https://docs.spring.io/spring-ai/reference/upgrade-notes.html): chuyển Chat Memory sang Session Memory, tool loop và semantics guardrail refusal.
-- [Project Reactor — Reference Guide](https://projectreactor.io/docs/core/release/reference/): `Flux`, streaming, cancellation và threading.
-
+- [Spring AI 2.1 — Retrieval Augmented Generation](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html): `QuestionAnswerAdvisor`, modular RAG, and per-request filters.
+- [Spring AI 2.1 — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): `ToolCallingAdvisor`, tool-calling loop, and Advisor ordering.
+- [Spring AI 2.1 — Upgrade Notes](https://docs.spring.io/spring-ai/reference/upgrade-notes.html): migrating Chat Memory to Session Memory, tool loop, and guardrail refusal semantics.
+- [Project Reactor — Reference Guide](https://projectreactor.io/docs/core/release/reference/): `Flux`, streaming, cancellation, and threading.

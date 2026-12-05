@@ -1,48 +1,48 @@
-# Event externalization và hợp đồng message
+# Event Externalization and Message Contracts
 
-## 1. Từ application event nội bộ đến message cho hệ thống bên ngoài
+## 1. From Internal Application Events to Messages for External Systems
 
-Spring Modulith khuyến khích các application module trao đổi qua event để module phát không phải biết mọi module nhận. Ví dụ `orders` phát `OrderPlaced`; module `inventory` nhận qua `@ApplicationModuleListener` để giữ hàng. Nhưng một hệ thống ngoài ứng dụng — chẳng hạn dịch vụ vận chuyển độc lập — không thể đăng ký trực tiếp một Spring application listener trong cùng `ApplicationContext`.
+Spring Modulith encourages application modules to communicate via events so the publishing module does not have to know every receiving module. For example, `orders` publishes `OrderPlaced`, and `inventory` receives it via `@ApplicationModuleListener` to reserve stock. However, an external system—such as an independent shipping service—cannot directly register a Spring application listener inside the same `ApplicationContext`.
 
-**Event externalization** là cơ chế chọn một số Spring application event và gửi chúng qua hạ tầng messaging như Kafka, AMQP, JMS hoặc Spring Messaging. Nó đóng vai trò **cầu nối giữa sự kiện nội bộ và hệ thống ngoài tiến trình**.
+**Event externalization** is the mechanism of selecting certain Spring application events and sending them over messaging infrastructure such as Kafka, AMQP, JMS, or Spring Messaging. It acts as a **bridge between internal events and out-of-process systems**.
 
-**Hợp đồng message (message contract)** là thỏa thuận có thể kiểm chứng giữa producer và consumer về *message nào sẽ được gửi, định tuyến đến đâu và payload/headers có cấu trúc, ngữ nghĩa ra sao*. Nếu producer đổi field, tên topic, định dạng ngày giờ hoặc key mà consumer không được chuẩn bị, ứng dụng nguồn vẫn có thể chạy bình thường nhưng tích hợp ngoài sẽ bị hỏng.
+A **message contract** is a verifiable agreement between producer and consumer regarding *which messages are sent, where they are routed, and what structure and semantics the payload and headers have*. If a producer changes a field, topic name, timestamp format, or key without preparing consumers, the source application may keep running fine while external integrations break.
 
-Ba lớp cần phân biệt:
+Distinguish three layers:
 
-| Lớp | Phạm vi | Ví dụ |
+| Layer | Scope | Example |
 | --- | --- | --- |
-| **Domain/application event** | Giao tiếp trong ứng dụng Spring Modulith. | `OrderPlaced` được phát từ `orders`. |
-| **Externalized message** | Dữ liệu, headers, target và key gửi ra broker. | JSON `OrderPlacedMessageV1` đến topic `orders.placed.v1`. |
-| **Consumer side effect** | Hệ thống ngoài tiếp nhận và xử lý message. | Dịch vụ shipping lập kế hoạch giao hàng. |
+| **Domain/application event** | Communication inside the Spring Modulith application. | `OrderPlaced` published from `orders`. |
+| **Externalized message** | Data, headers, target, and key sent to a broker. | JSON `OrderPlacedMessageV1` to topic `orders.placed.v1`. |
+| **Consumer side effect** | External system receives and processes the message. | Shipping service schedules delivery. |
 
-**Gửi được message không đồng nghĩa consumer đã xử lý xong.** Broker có thể xác nhận một lần publish thành công trước khi dịch vụ ngoài đọc, commit offset hoặc cập nhật database của nó.
+**Sending a message does not mean the consumer has finished processing it.** A broker can acknowledge a publish before the external service reads it, commits its offset, or updates its database.
 
-Bài thuộc chương **Event publication** trong học phần **SPRING_MODULITH_VERIFICATION_TESTING**. Mục tiêu là kiểm chứng ranh giới module bằng `ApplicationModules`, dùng `@ApplicationModuleTest` để kiểm tra event nguồn, rồi mở rộng thành integration/contract tests cho broker, database và quality gate CI.
+This lesson belongs to the **Event publication** chapter in the **SPRING_MODULITH_VERIFICATION_TESTING** module. The goal is to verify module boundaries with `ApplicationModules`, test source events with `@ApplicationModuleTest`, and extend into integration/contract tests for brokers, databases, and CI quality gates.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích sự khác nhau giữa publish application event, externalize ra broker và consumer xử lý.
-2. Chọn event externalize bằng `@Externalized` hoặc `EventExternalizationConfiguration`.
-3. Thiết kế **target**, **routing key**, **headers**, **public payload** và phiên bản schema.
-4. Tách hợp đồng message ngoài hệ thống khỏi model JPA và cấu trúc module nội bộ.
-5. Dự đoán hành vi commit/rollback, lỗi gửi broker, resubmission và xử lý trùng.
-6. Viết unit/contract test cho selection-mapping-routing và integration test với broker thật.
-7. Kết hợp kiểm thử ranh giới kiến trúc, publication và hợp đồng message trong CI.
+1. Explain the difference between publishing an application event, externalizing to a broker, and consumer processing.
+2. Select events for externalization with `@Externalized` or `EventExternalizationConfiguration`.
+3. Design **targets**, **routing keys**, **headers**, **public payloads**, and schema versions.
+4. Decouple external message contracts from JPA models and internal module structures.
+5. Predict commit/rollback behavior, broker send failures, resubmission, and duplicate handling.
+6. Write unit/contract tests for selection-mapping-routing and integration tests with real brokers.
+7. Combine architectural boundary tests, publication tests, and message contract tests in CI.
 
-## 2. Luồng externalization trong Spring Modulith
+## 2. The Externalization Flow in Spring Modulith
 
-Spring Modulith-native event externalization hoạt động dựa trên **transactional event listener** phối hợp với bộ gửi riêng của từng broker. Theo luồng điển hình:
+Spring Modulith-native event externalization operates on top of **transactional event listeners** paired with broker-specific senders. In a typical flow:
 
-1. `OrderService` mở transaction, cập nhật dữ liệu rồi gọi `publishEvent(new OrderPlaced(...))`.
-2. Hạ tầng xác định event nào phải externalize.
-3. Event Publication Registry — nếu đã cấu hình persistence phù hợp — ghi nhận publication đến target externalization trong transaction nghiệp vụ.
-4. Khi transaction nguồn **commit**, externalization listener thực hiện thao tác gửi tới broker.
-5. Hạ tầng có thể biến đổi payload thành DTO bên ngoài, thêm headers và tính routing target/key.
-6. Khi giao tới broker được xác nhận thành công theo cơ chế client, publication có thể được đánh dấu hoàn tất.
-7. Consumer bên ngoài nhận message theo giao thức broker và tự quản lý lỗi, retry, idempotency của nó.
+1. `OrderService` opens a transaction, updates data, and calls `publishEvent(new OrderPlaced(...))`.
+2. Infrastructure determines which events should be externalized.
+3. The Event Publication Registry—if configured with appropriate persistence—records a publication for the externalization target within the business transaction.
+4. Once the source transaction **commits**, the externalization listener dispatches the message to the broker.
+5. Infrastructure can map the payload to an external DTO, attach headers, and compute the routing target/key.
+6. Once delivery to the broker is acknowledged according to the client mechanism, the publication can be marked completed.
+7. External consumers receive the message per broker protocol and manage their own errors, retries, and idempotency.
 
 ~~~mermaid
 sequenceDiagram
@@ -56,51 +56,51 @@ sequenceDiagram
     participant Consumer as External Consumer
 
     Client->>Orders: place(orderId)
-    Orders->>DB: Lưu order trong transaction
+    Orders->>DB: Persist order in transaction
     Orders->>App: publishEvent(OrderPlaced)
-    App->>Registry: Ghi publication cho target externalizer
-    Orders->>DB: COMMIT nguồn
-    App-->>Ext: Giao sau commit
+    App->>Registry: Record publication for externalizer target
+    Orders->>DB: Source COMMIT
+    App-->>Ext: Deliver after commit
     Ext->>Ext: Select / map / headers / route
     Ext->>Broker: Publish OrderPlacedMessageV1
-    Broker-->>Ext: Xác nhận theo broker client
-    Ext-->>Registry: Đánh dấu publication completed
+    Broker-->>Ext: Acknowledge per broker client
+    Ext-->>Registry: Mark publication completed
     Broker-->>Consumer: Deliver message
-    Consumer->>Consumer: Xử lý và xác nhận riêng
+    Consumer->>Consumer: Process and acknowledge independently
 ~~~
 
-Sơ đồ trình bày logic, không mô tả chi tiết mọi thread, callback và mức xác nhận của từng broker. Consumer có thể xử lý **sau** thời điểm Registry ghi nhận publication hoàn tất. Spring Modulith không tự đưa transaction database nguồn, broker và database của consumer vào một distributed transaction duy nhất.
+The diagram presents the logical flow and does not detail every thread, callback, or broker acknowledgment level. Consumers may process messages **after** the Registry marks the publication completed. Spring Modulith does not combine the source database transaction, the broker, and the consumer's database into a single distributed transaction.
 
-### 2.1. Ba bước kỹ thuật của externalization
+### 2.1. Three Technical Steps of Externalization
 
-| Bước | Câu hỏi | Giá trị kiểm thử |
+| Step | Question | Testing value |
 | --- | --- | --- |
-| **Selection** | Event này có được externalize không? | `OrderPlaced` được chọn, `InternalPriceRecalculated` không được chọn. |
-| **Mapping** | Đối tượng nào được gửi ra ngoài? | `OrderPlaced` được chuyển thành `OrderPlacedMessageV1`, không serialize JPA entity. |
-| **Routing** | Message đi tới topic/target nào, key nào? | Topic `orders.placed.v1`, key theo `orderId`. |
+| **Selection** | Should this event be externalized? | `OrderPlaced` is selected; `InternalPriceRecalculated` is excluded. |
+| **Mapping** | What object is sent externally? | `OrderPlaced` maps to `OrderPlacedMessageV1`, without serializing JPA entities. |
+| **Routing** | Which topic/target and key are used? | Topic `orders.placed.v1`, keyed by `orderId`. |
 
-Không kiểm thử riêng từng bước dễ dẫn đến lỗi tích hợp: producer có phát event nhưng event bị bỏ qua ở selection; message được gửi nhưng lộ field nội bộ; hoặc payload đúng nhưng topic/key sai.
+Failing to test each step individually invites integration bugs: the producer emits an event yet selection skips it; a message is sent yet leaks internal fields; or the payload is right while topic/key is wrong.
 
-### 2.2. Điều gì xảy ra khi rollback?
+### 2.2. What Happens on Rollback?
 
-Nếu nguồn gọi `publishEvent` trong transaction rồi transaction **rollback**, một `PublishedEvents` test vẫn có thể quan sát lời gọi phát event. Nhưng transactional externalization listener ở pha `AFTER_COMMIT` **không được kích hoạt**, và bản ghi publication được ghi cùng transaction nguồn cũng rollback.
+If the source calls `publishEvent` inside a transaction that **rolls back**, a `PublishedEvents` test can still observe the publish call. However, the `AFTER_COMMIT` transactional externalization listener is **never triggered**, and the publication record written in the source transaction rolls back too.
 
-Vì vậy, phải kiểm tra **không có message được gửi do transaction bị rollback**, thay vì khẳng định lệnh `publishEvent` chưa từng chạy. Các side effect do `@EventListener` thông thường thực hiện đồng bộ trước commit không mặc nhiên được rollback cùng database.
+Therefore, verify that **no message is sent when the transaction rolls back**, rather than asserting that `publishEvent` never ran. Side effects executed synchronously before commit by regular `@EventListener` methods do not automatically roll back with the database.
 
-## 3. Hạ tầng broker được Spring Modulith hỗ trợ
+## 3. Broker Infrastructure Supported by Spring Modulith
 
-Spring Modulith có các integration module riêng:
+Spring Modulith provides dedicated integration modules:
 
-| Hạ tầng | Artifact | Đặc điểm định tuyến |
+| Infrastructure | Artifact | Routing behavior |
 | --- | --- | --- |
-| **Apache Kafka** | `spring-modulith-events-kafka` | Logical target trở thành topic; routing key được sử dụng như message key. |
-| **AMQP** | `spring-modulith-events-amqp` | Logical routing key được dùng làm AMQP routing key; cần thư viện/config broker phù hợp, ví dụ Spring Rabbit. |
-| **JMS** | `spring-modulith-events-jms` | Dùng Spring JMS; không hỗ trợ routing key theo cách của Kafka/AMQP. |
-| **Spring Messaging** | `spring-modulith-events-messaging` | Target là tên bean `MessageChannel`; thông tin routing được chuyển tiếp qua header `springModulith_routingTarget`. |
+| **Apache Kafka** | `spring-modulith-events-kafka` | Logical target becomes the topic; routing key is used as the message key. |
+| **AMQP** | `spring-modulith-events-amqp` | Logical routing key becomes the AMQP routing key; requires matching broker library/config such as Spring Rabbit. |
+| **JMS** | `spring-modulith-events-jms` | Uses Spring JMS; does not support routing keys in the Kafka/AMQP style. |
+| **Spring Messaging** | `spring-modulith-events-messaging` | Target is a `MessageChannel` bean name; routing info is forwarded via the `springModulith_routingTarget` header. |
 
-Các adapter đều liên quan đến **selection**, **payload** và **routing**, nhưng không có nghĩa cùng một tên target/key sẽ mang ý nghĩa hạ tầng giống hệt nhau. Broker có thể yêu cầu topic/exchange/queue, serializer, ACL, xác nhận gửi và topology riêng.
+All adapters involve **selection**, **payload**, and **routing**, yet the same target/key names do not carry identical infrastructure semantics everywhere. Brokers may require topics/exchanges/queues, serializers, ACLs, delivery acknowledgments, and specific topologies.
 
-Ví dụ dependency Gradle cho Kafka, với ứng dụng đã có Spring Boot và cơ chế quản lý phiên bản dependency:
+Example Gradle dependencies for Kafka, in an application already configured with Spring Boot and dependency version management:
 
 ~~~groovy
 dependencies {
@@ -113,9 +113,9 @@ dependencies {
 }
 ~~~
 
-**Vai trò các dependency khác nhau:** `spring-modulith-events-kafka` cung cấp externalization adapter; `spring-modulith-starter-jdbc` là ví dụ về persistence cho Event Publication Registry. Ứng dụng còn cần JDBC driver/datasource, transaction manager, schema publication, cấu hình Kafka producer và serializers. Dự án có thể sử dụng JPA/MongoDB hoặc loại registry persistence khác; không nhất thiết phải dùng JDBC trong mọi ứng dụng.
+**Distinct dependency roles:** `spring-modulith-events-kafka` supplies the externalization adapter; `spring-modulith-starter-jdbc` is an example persistence starter for the Event Publication Registry. The application also needs a JDBC driver/datasource, transaction manager, publication schema, and Kafka producer/serializer settings. Projects may use JPA/MongoDB or other registry persistence; JDBC is not mandatory everywhere.
 
-Ví dụ cấu hình broker — **giá trị minh họa**, không phải endpoint production:
+Example broker configuration—**illustrative values**, not production endpoints:
 
 ~~~properties
 spring.kafka.bootstrap-servers=localhost:9092
@@ -123,26 +123,26 @@ spring.kafka.producer.key-serializer=org.apache.kafka.common.serialization.Strin
 spring.kafka.producer.value-serializer=org.springframework.kafka.support.serializer.JsonSerializer
 ~~~
 
-Config serializer phải tương thích với **payload sau bước mapping**, không chỉ với domain event ban đầu. Về vận hành, topic và quyền producer/consumer cần được provision qua quy trình hạ tầng; không giả định mọi broker đều tự tạo topic.
+Serializer configuration must match the **mapped payload**, not just the original domain event. Operationally, topics and producer/consumer permissions should be provisioned via infrastructure workflows; do not assume every broker auto-creates topics.
 
-## 4. Hợp đồng message: không sao chép tùy tiện model nội bộ
+## 4. Message Contracts: Never Arbitrarily Mirror Internal Models
 
-Một Spring application event là đối tượng Java do ứng dụng sở hữu. Nếu serialize nguyên object đó ra ngoài, thay đổi tên package, kiểu trường hoặc logic nội bộ có thể vô tình trở thành breaking change đối với consumer.
+A Spring application event is a Java object owned by the application. Serializing that raw object externally means refactoring a package name, field type, or internal detail can silently become a breaking change for consumers.
 
-Đề xuất thiết kế **contract riêng**:
+Design an **explicit external contract**:
 
-| Thành phần hợp đồng | Ví dụ | Lý do cần ổn định |
+| Contract element | Example | Reason stability matters |
 | --- | --- | --- |
-| **Event name** | `orders.placed` | Ý nghĩa nghiệp vụ thống nhất. |
-| **Schema version** | `1` | Consumer biết cách diễn giải payload. |
-| **Event ID** | UUID | Chống xử lý trùng khi broker/registry retry. |
-| **Aggregate ID** | `orderId` | Liên hệ với đối tượng nghiệp vụ; có thể làm Kafka key. |
-| **Occurred at** | ISO-8601 UTC | Thời điểm nghiệp vụ, không nhầm với thời điểm gửi/nhận. |
-| **Payload** | `total`, `currency` | Dữ liệu consumer thật sự cần. |
-| **Routing** | `orders.placed.v1` | Tên topic/target được quản trị. |
-| **Headers** | `eventType`, `schemaVersion`, `eventId` | Phục vụ quan sát/định tuyến theo broker hỗ trợ. |
+| **Event name** | `orders.placed` | Consistent business meaning. |
+| **Schema version** | `1` | Consumers know how to interpret the payload. |
+| **Event ID** | UUID | Deduplication when brokers or the registry retry. |
+| **Aggregate ID** | `orderId` | Correlates with the business entity; serves as Kafka key. |
+| **Occurred at** | ISO-8601 UTC | Business timestamp, distinct from send/receive timestamps. |
+| **Payload** | `total`, `currency` | Data consumers actually require. |
+| **Routing** | `orders.placed.v1` | Governed topic/target name. |
+| **Headers** | `eventType`, `schemaVersion`, `eventId` | Supports observability/routing where supported by the broker. |
 
-### 4.1. Ví dụ hợp đồng JSON
+### 4.1. Example JSON Contract
 
 ~~~json
 {
@@ -155,32 +155,32 @@ Một Spring application event là đối tượng Java do ứng dụng sở h�
 }
 ~~~
 
-JSON trên chỉ minh họa, không phải bản ghi hệ thống thật. Một hợp đồng tốt cần quy định rõ thêm:
+The JSON above is purely illustrative, not a live system record. A solid contract must also specify:
 
-- `total` dùng **decimal** hay đơn vị tiền nhỏ nhất (integer), quy tắc rounding và precision.
-- `currency` theo mã nào và có phân biệt chữ hoa/chữ thường không.
-- `occurredAt` có luôn UTC không, độ chính xác đến mili/vi giây thế nào.
-- Field nào **bắt buộc**, field nào tùy chọn, có chấp nhận `null` hay không.
-- Consumer xử lý field không biết hoặc message có version cao hơn ra sao.
-- Có thông tin nhạy cảm nào không được đưa vào message/log/headers.
+- Whether `total` uses **decimal** or minor currency units (integer), plus rounding and precision rules.
+- Which currency code standard `currency` follows and whether case matters.
+- Whether `occurredAt` is always UTC and what sub-second precision applies.
+- Which fields are **required**, optional, or nullable.
+- How consumers handle unknown fields or higher message versions.
+- Which sensitive fields are prohibited in messages, logs, and headers.
 
-Ví dụ, đổi `total` từ `129900.00` thành chuỗi `"129900 VND"` sẽ phá vỡ consumer đọc số, ngay cả khi bên producer Java vẫn biên dịch.
+For example, changing `total` from `129900.00` to the string `"129900 VND"` breaks numeric consumers even though the producer's Java code still compiles.
 
-### 4.2. Một message không phải bản sao toàn bộ aggregate
+### 4.2. A Message Is Not a Dump of the Entire Aggregate
 
-Không gửi `OrderEntity` kèm quan hệ JPA, Hibernate lazy proxy, thông tin thanh toán nhạy cảm hoặc toàn bộ profile khách hàng chỉ vì những dữ liệu ấy có sẵn. Hợp đồng nên:
+Never emit `OrderEntity` along with JPA associations, Hibernate lazy proxies, sensitive payment data, or the entire customer profile merely because they are in scope. A contract should:
 
-1. Chứa dữ liệu vừa đủ cho consumer thực hiện công việc đã cam kết.
-2. Có danh tính event/aggregate ổn định.
-3. Không yêu cầu consumer hiểu class nội bộ hoặc tên package triển khai.
-4. Có cách mở rộng schema với chiến lược backward/forward compatibility.
-5. Được lưu và kiểm tra qua các phiên bản triển khai.
+1. Contain just enough data for consumers to fulfill their committed responsibilities.
+2. Provide stable event/aggregate identities.
+3. Require no knowledge of internal classes or implementation packages.
+4. Support schema evolution with backward/forward compatibility strategies.
+5. Be stored and tested across deployment versions.
 
-Nếu consumer cần bổ sung dữ liệu ngoài contract, cân nhắc mở rộng có version hoặc thiết kế query API riêng; không mở thẳng database của module nguồn để “tiện”.
+If consumers need extra data outside the contract, consider versioned extensions or a dedicated query API; never open the source module's database directly for "convenience."
 
-## 5. Ví dụ cấu trúc module: orders phát, outbound externalize
+## 5. Module Structure Example: orders Publishes, outbound Externalizes
 
-Giả sử `ShopApplication` nằm ở `com.example.shop`. Dưới cách phát hiện module theo package con trực tiếp:
+Assume `ShopApplication` is in `com.example.shop`. Under direct sub-package module detection:
 
 ~~~text
 com.example.shop
@@ -200,9 +200,9 @@ com.example.shop
         └── OrderPlacedMessageV1.java
 ~~~
 
-**Module `orders` là nguồn phát.** Module `outbound` sở hữu chính sách chuyển domain event thành public message contract. `orders` không cần import Kafka template, Rabbit template hay DTO được công khai ra bên ngoài. Spring Modulith externalization adapter thực hiện phần giao tiếp broker.
+**The `orders` module is the publishing source.** The `outbound` module owns the policy translating domain events into public message contracts. `orders` does not import Kafka templates, Rabbit templates, or externally published DTOs. The Spring Modulith externalization adapter handles broker communication.
 
-### 5.1. Event nội bộ được công bố qua named interface
+### 5.1. Internal Event Exposed via a Named Interface
 
 File `orders/events/OrderPlaced.java`:
 
@@ -233,7 +233,7 @@ public record OrderPlaced(
 }
 ~~~
 
-`@Externalized` là cách **opt-in** chọn loại event để gửi ra broker. Giá trị `orders.placed.v1` ở đây chỉ định **logical target** (ví dụ tên Kafka topic), không thay thế event name hoặc version field trong payload.
+`@Externalized` is an **opt-in** marker selecting an event type for broker delivery. The value `orders.placed.v1` specifies the **logical target** (such as a Kafka topic name); it does not replace an event name or version field inside the payload.
 
 File `orders/events/package-info.java`:
 
@@ -242,9 +242,9 @@ File `orders/events/package-info.java`:
 package com.example.shop.orders.events;
 ~~~
 
-Named interface cho phép module `outbound` phụ thuộc vào public event API của `orders`. `@Externalized` lựa chọn externalization, còn `@NamedInterface` quản lý **module boundary** — hai annotation giải quyết hai vấn đề khác nhau.
+The named interface permits the `outbound` module to depend on `orders`'s public event API. `@Externalized` selects externalization, while `@NamedInterface` governs **module boundaries**—two annotations solving two distinct concerns.
 
-### 5.2. Source service lưu dữ liệu và publish trong transaction
+### 5.2. Source Service Saves Data and Publishes Inside a Transaction
 
 File `orders/OrderService.java`:
 
@@ -283,11 +283,11 @@ public class OrderService {
 }
 ~~~
 
-`OrderEntity`/`OrderRepository` là thành phần JPA nội bộ được lược bỏ định nghĩa để tập trung vào externalization. Ứng dụng cần validation, unique constraint, quản lý trạng thái và idempotency của use case theo yêu cầu nghiệp vụ.
+`OrderEntity`/`OrderRepository` are internal JPA components whose definitions are omitted to focus on externalization. Real applications require validation, unique constraints, state management, and use-case idempotency per business rules.
 
-Event được **phát trong transaction** nhưng adapter externalization dựa trên transactional listener sẽ gửi sau commit. Nếu transaction bị rollback, không được tạo message ngoài chỉ dựa vào event này.
+The event is **published inside the transaction**, yet the transactional-listener-based externalization adapter dispatches it after commit. If the transaction rolls back, no external message may be emitted from this event.
 
-### 5.3. Public DTO thuộc integration contract
+### 5.3. Public DTO for the Integration Contract
 
 File `outbound/contract/OrderPlacedMessageV1.java`:
 
@@ -308,7 +308,7 @@ public record OrderPlacedMessageV1(
 ) {}
 ~~~
 
-`OrderPlacedMessageV1` là payload dự kiến đưa lên broker; nó **không phải JPA entity** và không chứa phương thức phụ thuộc vào service/repository. Chọn `V1` trong tên Java có thể giúp quản lý code, nhưng **hợp đồng trên dây** là tên event/topic, trường `schemaVersion` và schema serializer thực sự — không phải tên class Java trong producer.
+`OrderPlacedMessageV1` is the payload intended for the broker; it is **not a JPA entity** and contains no methods tied to services or repositories. Including `V1` in the Java name helps organize code, yet the **wire contract** consists of the event/topic name, `schemaVersion` field, and actual serializer schema—not the producer's Java class name.
 
 File `outbound/package-info.java`:
 
@@ -319,14 +319,14 @@ File `outbound/package-info.java`:
 package com.example.shop.outbound;
 ~~~
 
-## 6. Selection, mapping, headers và routing bằng Java configuration
+## 6. Selection, Mapping, Headers, and Routing via Java Configuration
 
-Spring Modulith cung cấp `EventExternalizationConfiguration` để lựa chọn event và tùy chỉnh thông điệp. Ví dụ dưới đây dùng đồng thời:
+Spring Modulith provides `EventExternalizationConfiguration` to select events and customize messages. The example below combines:
 
-- `@Externalized` để đánh dấu event.
-- `mapping(...)` để tạo DTO `OrderPlacedMessageV1`.
-- `headers(...)` để thêm thông tin định danh/phiên bản.
-- `routeKey(...)` để dùng `orderId` làm Kafka key.
+- `@Externalized` to mark events.
+- `mapping(...)` to construct the `OrderPlacedMessageV1` DTO.
+- `headers(...)` to attach identity/version metadata.
+- `routeKey(...)` to use `orderId` as the Kafka key.
 
 File `outbound/OrderExternalizationConfiguration.java`:
 
@@ -368,47 +368,47 @@ class OrderExternalizationConfiguration {
 }
 ~~~
 
-Trong ví dụ, `@Externalized("orders.placed.v1")` cung cấp target, còn `routeKey` tính key từ event. Với Kafka, target được dùng như **topic**, còn key giúp định tuyến các record cùng order tới partition theo cấu hình producer/broker.
+In this example, `@Externalized("orders.placed.v1")` supplies the target while `routeKey` computes the key from the event. With Kafka, the target serves as the **topic**, and the key routes records for the same order to partitions according to producer/broker configuration.
 
-**Lưu ý quan trọng về API:** bước `select(annotatedAsExternalized())` là selection programmatic. Theo tài liệu Spring Modulith, khi tùy chỉnh selection theo cách này, cần hiểu nó thay thế bộ lọc mặc định dựa trên base package; mọi event được annotate tương ứng và có mặt trong classpath có thể được xem xét. Nếu cần giới hạn theo module/package, hãy dùng selector phù hợp và kiểm thử cả sự kiện **không được phép externalize**.
+**Important API note:** `select(annotatedAsExternalized())` performs programmatic selection. Per Spring Modulith documentation, customizing selection this way replaces the default base-package filter; any matching annotated event on the classpath may be considered. If you need to restrict by module/package, use an appropriate selector and test that **disallowed events are not externalized**.
 
-### 6.1. Routing mặc định hay tùy chỉnh?
+### 6.1. Default vs. Explicit Routing
 
-Nếu chỉ dùng:
+If you only declare:
 
 ~~~java
 @Externalized("orders.placed.v1")
 public record OrderPlaced(/* ... */) {}
 ~~~
 
-thì logical target đã được khai báo trực tiếp. Nếu bỏ value, Spring Modulith có thể chọn tên type tương đối với application base package làm target; ví dụ `orders.events.OrderPlaced`. Đây có thể không phải tên topic ổn định cho consumer ngoài, vì đổi package/refactor Java có nguy cơ đổi topic. Nên dùng **target tường minh** khi broker topic là một hợp đồng dài hạn.
+then the logical target is explicitly declared. If the value is omitted, Spring Modulith may default to the type name relative to the application base package as the target, such as `orders.events.OrderPlaced`. That may not be a stable topic name for external consumers because refactoring Java packages could accidentally alter the topic. Always use an **explicit target** when broker topics are long-lived contracts.
 
-Với annotation, có thể khai báo cả key:
+With the annotation, you can also specify a key:
 
 ~~~java
 @Externalized("orders.placed.v1::#{#this.orderId()}")
 public record OrderPlaced(/* ... */) {}
 ~~~
 
-Mẫu `target::key` cho phép phần key là SpEL expression lấy từ event, nhưng cần kiểm tra SpEL accessor/record method thực tế. Đây là **phương án thay thế** cho cách `routeKey(...)` ở trên; không cần cấu hình trùng hai lần nếu một cách đã giải quyết đủ.
+The `target::key` pattern lets the key portion evaluate a SpEL expression against the event, though you must test actual SpEL accessor/record method evaluation. This is an **alternative** to `routeKey(...)` above; do not configure both redundantly if one suffices.
 
-### 6.2. Mapping khác routing
+### 6.2. Mapping Is Distinct from Routing
 
-Mặc định routing được quyết định dựa trên **event gốc**, không dựa trên DTO sau mapping. Vì vậy:
+By default, routing is evaluated against the **original event**, not the mapped DTO. Thus:
 
 ~~~text
-OrderPlaced (event gốc)
+OrderPlaced (original event)
   |-- selection: @Externalized
   |-- mapping  : OrderPlacedMessageV1
-  |-- routing  : orders.placed.v1 + key(orderId từ event gốc)
+  |-- routing  : orders.placed.v1 + key(orderId from original event)
   +-- headers  : eventType/schemaVersion/eventId
 ~~~
 
-Không giả định vì payload chuyển thành `OrderPlacedMessageV1` mà target tự đổi thành `OrderPlacedMessageV1`. Spring Modulith có API `routeMapped()` khi muốn router tính theo payload **đã mapping**, nhưng đó là lựa chọn chủ động và cần test riêng để tránh silent routing change.
+Do not assume mapping the payload to `OrderPlacedMessageV1` automatically changes the target to `OrderPlacedMessageV1`. Spring Modulith provides `routeMapped()` when you want routing evaluated on the **mapped payload**, which is an explicit choice requiring dedicated tests to avoid silent routing changes.
 
-### 6.3. Chọn event bằng predicate thay vì annotation
+### 6.3. Selecting Events via Predicates Instead of Annotations
 
-Một ứng dụng muốn giữ domain event hoàn toàn độc lập với annotation externalization có thể lựa chọn bằng code:
+An application wishing to keep domain events completely free of externalization annotations can select programmatically:
 
 ~~~java
 @Bean
@@ -422,51 +422,51 @@ EventExternalizationConfiguration externalization() {
 }
 ~~~
 
-Đây là **một cấu hình thay thế**, không nên đồng thời đăng ký thêm bean `EventExternalizationConfiguration` khác cạnh tranh với cấu hình ở mục trước. Cần import `RoutingTarget` và `OrderPlaced`. Khi dùng selector programmatic, hãy có test âm tính để chứng minh event nội bộ khác không bị externalize vô tình.
+This is an **alternative configuration**; do not simultaneously register another competing `EventExternalizationConfiguration` bean alongside the previous section's bean. Import `RoutingTarget` and `OrderPlaced`. When using programmatic selectors, include negative tests proving other internal events are not accidentally externalized.
 
-## 7. Hợp đồng tương thích: thay đổi thế nào mà không phá consumer?
+## 7. Contract Compatibility: How to Evolve Without Breaking Consumers
 
-Hợp đồng message tồn tại độc lập với tốc độ deploy của producer. Một module có thể được refactor hàng tuần, nhưng consumer ngoài có thể chỉ nâng cấp mỗi quý.
+Message contracts live independently of the producer's deployment cadence. A module may be refactored weekly while external consumers upgrade only quarterly.
 
-### 7.1. Tương thích schema không tự đến từ Java compilation
+### 7.1. Schema Compatibility Does Not Come Automatically from Java Compilation
 
-| Thay đổi | Thường an toàn? | Điều kiện |
+| Change | Usually safe? | Condition |
 | --- | --- | --- |
-| Thêm field optional `promotionCode` | Có thể | Consumer bỏ qua unknown field và field mới có default/nullable rõ ràng. |
-| Thêm field required không có default | Nguy hiểm | Consumer cũ/new cần chiến lược tương thích. |
-| Đổi `orderId` từ UUID string thành integer | Breaking change | Cần version schema hoặc giai đoạn chuyển đổi. |
-| Đổi `total` từ decimal sang string | Breaking change | Consumer parse sai kiểu. |
-| Đổi timestamp từ UTC sang timezone local tùy server | Nguy hiểm | Ngữ nghĩa thời gian bị thay đổi. |
-| Đổi Kafka key từ `orderId` sang `eventId` | Có thể breaking ở hành vi | Partition/order theo aggregate có thể thay đổi. |
-| Đổi topic `orders.placed.v1` thành `orders.placed` | Breaking về routing | Consumer phải đổi subscription/ACL. |
-| Đổi tên class nội bộ nhưng giữ public DTO/serializer/topic | Có thể an toàn | Không dựa vào Java type header hoặc package-name contract. |
+| Add optional field `promotionCode` | Possibly | Consumer ignores unknown fields and the new field has a clear default/nullable semantics. |
+| Add required field with no default | Risky | Old/new consumers require a compatibility strategy. |
+| Change `orderId` from UUID string to integer | Breaking change | Requires a schema version bump or migration phase. |
+| Change `total` from decimal to string | Breaking change | Consumers fail parsing the type. |
+| Change timestamp from UTC to server-local timezone | Risky | Alters time semantics. |
+| Change Kafka key from `orderId` to `eventId` | Potentially behavior-breaking | Per-aggregate partitioning/ordering can break. |
+| Rename topic `orders.placed.v1` to `orders.placed` | Routing-breaking | Consumers must update subscriptions/ACLs. |
+| Rename internal class while keeping public DTO/serializer/topic | Potentially safe | Provided nothing relies on Java type headers or package-name contracts. |
 
-Tính tương thích phụ thuộc format (JSON, Avro, Protobuf…), serializer và chính sách của consumer. “Thêm field là luôn an toàn” không đúng khi consumer cấu hình strict deserialization hoặc validate schema cứng.
+Compatibility depends on format (JSON, Avro, Protobuf, etc.), serializers, and consumer policies. "Adding a field is always safe" is false when consumers enforce strict deserialization or rigid schema validation.
 
-### 7.2. Version payload và topic
+### 7.2. Versioning Payloads and Topics
 
-Có hai lựa chọn phổ biến:
+Two common strategies exist:
 
-- **Một topic, nhiều version**: event giữ logical target ổn định, mỗi message mang `schemaVersion`; consumer hiểu nhiều phiên bản hoặc dùng schema registry phù hợp.
-- **Topic theo major version**: ví dụ `orders.placed.v1`, `orders.placed.v2`; producer có thể dual-publish trong giai đoạn chuyển đổi có quản lý.
+- **One topic, multiple versions**: keep a stable logical target while each message carries `schemaVersion`; consumers understand multiple versions or use a schema registry.
+- **Topic per major version**: e.g., `orders.placed.v1` and `orders.placed.v2`; producers may dual-publish during a governed migration window.
 
-Không có một cách phù hợp cho mọi hệ thống. Với schema thay đổi không tương thích, nên có **lộ trình migration**: tài liệu hợp đồng, release note, consumer test, shadow/dual-read hoặc dual-publish khi cần, thời hạn ngừng hỗ trợ version cũ.
+No single approach fits every system. For incompatible schema changes, define a **migration plan**: contract documentation, release notes, consumer tests, shadow/dual-read or dual-publish when needed, and deprecation timelines for older versions.
 
-**Cảnh báo:** dual-publish có thể khiến hệ thống ngoài xử lý cùng nghiệp vụ hai lần nếu nó subscribe cả hai topic/version. Cần định danh event và chính sách deduplication rõ ràng.
+**Warning:** dual-publishing can cause an external system subscribed to both topics/versions to process the same business event twice. Clear event identity and deduplication policies are mandatory.
 
-### 7.3. Semantics trước syntax
+### 7.3. Semantics Before Syntax
 
-Ngay cả khi JSON hợp lệ và schema không đổi, việc thay đổi **ý nghĩa** event cũng có thể breaking:
+Even when JSON remains valid and schemas are unchanged, shifting an event's **meaning** is a breaking change:
 
-- Trước đây `OrderPlaced` nghĩa là đơn hàng đã được **commit**, sau đó đổi thành “request nhận được nhưng chưa lưu”.
-- `total` trước đây đã gồm thuế, sau đó đổi thành chưa gồm thuế.
-- `occurredAt` từ thời điểm đặt hàng đổi thành thời điểm message được gửi lên Kafka.
+- Previously `OrderPlaced` meant the order was **committed**, then changes to "request received but not yet saved."
+- `total` previously included tax, then changes to tax-excluded.
+- `occurredAt` shifts from order placement time to Kafka dispatch time.
 
-Các thay đổi này có thể không làm consumer deserialize lỗi nhưng gây sai nghiệp vụ. Message contract phải mô tả **điều kiện phát, ý nghĩa field và bảo đảm giao hàng**, không chỉ liệt kê tên trường.
+Such changes may not fail consumer deserialization yet still corrupt business logic. Message contracts must document **emission conditions, field semantics, and delivery guarantees**, not just list field names.
 
-## 8. Testing selection, mapping và routing mà chưa cần Kafka
+## 8. Testing Selection, Mapping, and Routing Without Kafka
 
-Với ví dụ configuration ở mục 6, có thể unit test `EventExternalizationConfiguration` ngay trong package `com.example.shop.outbound`. Cách này nhanh, ổn định và bắt lỗi cấu hình trước khi chạy integration test broker.
+Using the configuration from Section 6, you can unit test `EventExternalizationConfiguration` directly in `com.example.shop.outbound`. This is fast, deterministic, and catches configuration mistakes before broker integration tests run.
 
 ~~~java
 package com.example.shop.outbound;
@@ -517,11 +517,11 @@ class OrderExternalizationConfigurationTests {
 }
 ~~~
 
-Test này khẳng định **config-level contract**: event được chọn, payload mapping đúng, target/key và headers đúng. Nó **chưa chứng minh** Spring Kafka serializer có gửi ra một message thật, broker đã xác nhận hay consumer đọc được.
+This test verifies the **config-level contract**: the event is selected, payload mapping works, and target/key/headers match expectations. It **does not prove** that the Spring Kafka serializer sends a real message, that the broker acknowledged it, or that consumers can parse it.
 
-### 8.1. Kiểm tra JSON serialized đúng cấu trúc
+### 8.1. Verifying Serialized JSON Structure
 
-Nếu ứng dụng chọn JSON với Jackson, hãy test DTO bằng **cùng ObjectMapper/serializer configuration** mà producer dùng:
+If using JSON with Jackson, test the DTO with the **exact ObjectMapper/serializer configuration** used by the producer:
 
 ~~~java
 @Test
@@ -547,22 +547,22 @@ void serializesExternalPayloadWithStableShape() throws Exception {
 }
 ~~~
 
-Đây là **đoạn test bổ sung**, cần đặt trong lớp test đã có `config`, `objectMapper` và import cần thiết. Để dùng `Instant`, ObjectMapper phải có cấu hình ngày giờ thích hợp (ví dụ Java Time module). Hãy lưu một số **golden JSON fixtures** hoặc schema do team quản lý để CI phát hiện các thay đổi không tương thích theo thời gian; không chỉ so DTO với chính code mapping vừa sửa.
+This is a **supplemental test snippet**; place it in a test class with `config`, `objectMapper`, and required imports. To serialize `Instant`, `ObjectMapper` needs proper date/time support (such as the Java Time module). Maintain team-governed **golden JSON fixtures** or schemas so CI catches breaking changes over time, rather than only comparing a DTO against recently modified mapping code.
 
-### 8.2. Vì sao phải có test âm tính?
+### 8.2. Why Negative Tests Are Essential
 
-Nếu vô tình cấu hình selector “externalize mọi event”, có thể gửi cả `InternalPriceRecalculated`, `PasswordResetRequested` hoặc sự kiện chứa dữ liệu nhạy cảm ra broker. Một test:
+If a selector is accidentally configured to "externalize all events," it might ship `InternalPriceRecalculated`, `PasswordResetRequested`, or events containing sensitive data to the broker. A test like:
 
 ~~~java
 assertThat(config.supports(new InternalPriceRecalculated(...)))
         .isFalse();
 ~~~
 
-sẽ phát hiện sai phạm **event selection**. `InternalPriceRecalculated` là kiểu minh họa; dự án phải thay bằng một event nội bộ thực có dữ liệu fixture phù hợp.
+catches **event selection** mistakes. `InternalPriceRecalculated` is an illustrative type; replace it with an actual internal event and valid fixture data from your project.
 
-## 9. @ApplicationModuleTest kiểm chứng việc phát event nguồn
+## 9. @ApplicationModuleTest Verifies Source Event Publication
 
-Đặt test trong package `com.example.shop.orders`:
+Place the test in package `com.example.shop.orders`:
 
 ~~~java
 package com.example.shop.orders;
@@ -601,30 +601,30 @@ class OrderPublicationTests {
 }
 ~~~
 
-`PublishedEvents` quan sát application events của test; đây là **producer module test**, không phải test gửi broker. Module test `STANDALONE` có thể không bootstrap outbound/broker integration ở module khác. Nếu test này pass nhưng Kafka topic sai hoặc mapper làm rơi trường `eventId`, consumer ngoài vẫn có thể thất bại.
+`PublishedEvents` observes the test's application events; this is a **producer module test**, not a broker delivery test. A `STANDALONE` module test may not bootstrap outbound/broker integrations in other modules. Even if this test passes, if the Kafka topic is misconfigured or the mapper drops `eventId`, external consumers will still fail.
 
-**Phân chia trách nhiệm kiểm thử:**
+**Testing responsibility split:**
 
-- `orders` test: event nào được phát và payload domain nào đúng.
-- `outbound` test: event nào được chọn, mapping/route/headers/schema ra sao.
-- Broker integration test: message thực sự được gửi sau commit và đọc được với serializer phù hợp.
-- Consumer contract test: consumer thực sự hiểu message và xử lý lặp/field version.
+- `orders` tests: which events are emitted and whether domain payloads are accurate.
+- `outbound` tests: selection, mapping, routing, headers, and schema shape.
+- Broker integration tests: messages actually dispatch after commit and deserialize with real serializers.
+- Consumer contract tests: consumers understand the message and handle duplicates/versioning.
 
-## 10. Integration test với broker thật
+## 10. Integration Testing with a Real Broker
 
-Sau unit contract tests, cần một bài kiểm thử tích hợp Kafka/AMQP/JMS tùy hạ tầng đang dùng. Có thể dùng Testcontainers hoặc embedded broker phù hợp bản dependency. Mục tiêu **không chỉ test method `KafkaTemplate.send(...)` được gọi**, mà còn quan sát message trên broker.
+After unit contract tests, write integration tests for Kafka/AMQP/JMS depending on your stack. Use Testcontainers or an embedded broker compatible with your dependencies. The goal is **not merely verifying `KafkaTemplate.send(...)` was called**, but observing the actual message on the broker.
 
-### 10.1. Kịch bản Kafka end-to-end tối thiểu
+### 10.1. Minimal End-to-End Kafka Scenario
 
-1. Khởi động test application với `spring-modulith-events-kafka`, Registry persistence, datasource và Kafka broker dành cho test.
-2. Provision topic `orders.placed.v1`; cấu hình producer serializer tương ứng DTO.
-3. Tạo order trong transaction và để `OrderService.place(...)` **commit thật**.
-4. Consumer test đăng ký vào `orders.placed.v1`, đọc record theo timeout.
-5. Assert topic, key, headers, payload JSON, `eventId`, `orderId`, `schemaVersion` và giá trị tiền.
-6. Kiểm tra chỉ sự kiện được chọn mới ra broker; event không chọn không làm xuất hiện message ngoài dự kiến.
-7. Trong test riêng, gây rollback sau `publishEvent` rồi kiểm tra không có externalized message tương ứng.
+1. Start the test application with `spring-modulith-events-kafka`, Registry persistence, datasource, and a test Kafka broker.
+2. Provision topic `orders.placed.v1`; configure producer serializers matching the DTO.
+3. Create an order in a transaction and let `OrderService.place(...)` **genuinely commit**.
+4. Have a test consumer subscribe to `orders.placed.v1` and poll for the record with a timeout.
+5. Assert topic, key, headers, JSON payload, `eventId`, `orderId`, `schemaVersion`, and monetary values.
+6. Verify only selected events reach the broker; unselected events produce no unexpected messages.
+7. In a separate test, trigger a rollback after `publishEvent` and verify no corresponding externalized message appears.
 
-Ví dụ **phần assertion** khi test harness đã nhận được `ConsumerRecord<String, String> record` và có `ObjectMapper`:
+Example **assertion block** once the test harness receives `ConsumerRecord<String, String> record` and has an `ObjectMapper`:
 
 ~~~java
 assertThat(record.topic()).isEqualTo("orders.placed.v1");
@@ -638,11 +638,11 @@ assertThat(body.path("eventId").asText()).isNotBlank();
 assertThat(body.path("currency").asText()).isEqualTo("VND");
 ~~~
 
-Đây không phải test class tự chạy: việc tạo consumer, bootstrap broker, cấu hình serializer, chờ record và dọn offsets cần triển khai với bộ công cụ test tương ứng. Nếu producer dùng `JsonSerializer`, giá trị Kafka có thể được deserialize thành object hoặc byte array tùy cấu hình consumer; hãy **đối chiếu on-wire bytes thực** trước khi chọn kiểu `ConsumerRecord`.
+This is not a self-contained runnable test class: creating consumers, bootstrapping the broker, configuring serializers, polling records, and isolating offsets must be implemented with your test toolkit. If the producer uses `JsonSerializer`, Kafka values may deserialize into objects or byte arrays depending on consumer settings; **inspect the actual on-wire bytes** before choosing `ConsumerRecord` types.
 
-### 10.2. Test rollback không externalize
+### 10.2. Testing That Rollback Does Not Externalize
 
-Trong một `@SpringBootTest` **không** có `@Transactional` bao ngoài:
+In an `@SpringBootTest` **without** an outer `@Transactional`:
 
 ~~~java
 var tx = new TransactionTemplate(transactionManager);
@@ -659,72 +659,72 @@ tx.executeWithoutResult(status -> {
 });
 ~~~
 
-Tại đây `publishEvent` **đã được gọi**; test `PublishedEvents` có thể vẫn thấy event. Nhưng externalization theo `AFTER_COMMIT` không được kích hoạt. Bài kiểm thử nên có **nhánh commit đối chứng** để chứng minh adapter đang hoạt động, đồng thời kiểm tra Registry không để lại publication bền vững của event bị rollback.
+Here `publishEvent` **was called**; `PublishedEvents` tests may still see the event. Yet `AFTER_COMMIT` externalization is never triggered. Pair this with a **commit control branch** proving the adapter works, and assert that the Registry retains no durable publication for the rolled-back event.
 
-**Một lưu ý về negative assertion async:** “không thấy record trong 100 ms” chưa chứng minh tuyệt đối không bao giờ có record. Thiết kế test dùng ID riêng, consumer offset được cô lập, deadline đủ hợp lý, kiểm tra cấu hình transaction/registry và đối chứng commit thay vì chỉ dựa vào `Thread.sleep`.
+**Note on async negative assertions:** "no record seen within 100 ms" does not prove a record can never arrive. Design tests with unique IDs, isolated consumer offsets, sensible deadlines, transaction/registry verification, and commit control branches instead of relying solely on `Thread.sleep`.
 
-### 10.3. Khi broker không sẵn sàng
+### 10.3. When the Broker Is Unavailable
 
-Test tích hợp lỗi broker cần kiểm tra:
+Broker-failure integration tests should verify:
 
-- Transaction nguồn có commit và dữ liệu nghiệp vụ còn tồn không?
-- Publication externalization có được lưu để phục hồi không?
-- Adapter có báo lỗi hoặc publication còn incomplete theo cấu hình không?
-- Khi broker phục hồi, resubmission có gửi được message **đúng topic/key/payload** không?
-- Nếu broker đã nhận message nhưng producer không nhận được ack, retry có thể tạo message lặp không?
+- Did the source transaction commit and does business data persist?
+- Is the externalization publication persisted for recovery?
+- Does the adapter report an error or leave the publication incomplete per configuration?
+- Once the broker recovers, does resubmission send the message with the **right topic/key/payload**?
+- If the broker received the message yet the producer missed the ack, can retries produce duplicate messages?
 
-Đây là phép kiểm tra về **tính bền vững và retry**, khác test JSON contract đơn thuần. Với nhiều listener nội bộ và externalizer, cần quan sát đúng publication **theo target**, không đếm mọi bản ghi Registry rồi coi là số lần gửi broker.
+This tests **durability and retry behavior**, distinct from simple JSON contract tests. With multiple internal listeners plus an externalizer, inspect publications **per target**, rather than counting all Registry rows as broker sends.
 
-## 11. Registry, ack và giới hạn bảo đảm giao hàng
+## 11. Registry, Acknowledgments, and Delivery Guarantee Limits
 
-Spring Modulith-native externalization dựa trên transactional listener. Khi kết hợp Event Publication Registry persistence, lỗi trong **tương tác gửi tới broker** có thể để lại publication chưa hoàn tất để xử lý lại.
+Spring Modulith-native externalization relies on transactional listeners. Combined with Event Publication Registry persistence, failures during **broker dispatch** can leave incomplete publications for reprocessing.
 
-Tuy nhiên cần tách các mốc:
+However, separate these milestones:
 
-| Mốc | Có thể khẳng định | Không thể khẳng định |
+| Milestone | What can be asserted | What cannot be asserted |
 | --- | --- | --- |
-| `PublishedEvents` thấy event | Producer application event đã được phát. | Database đã commit; broker đã nhận. |
-| Registry lưu publication sau commit | Có bản ghi giao event tới externalizer target. | Broker đã nhận message. |
-| Externalizer hoàn tất publication | Thao tác gửi qua broker adapter được xem là thành công theo cơ chế ack/config. | Consumer đã đọc và commit side effect. |
-| Consumer đọc được record | Message đã tới consumer. | Consumer đã cập nhật database thành công hoặc không bị đọc lại. |
-| Consumer ghi transaction xử lý + marker idempotency | Side effect DB đã được xác nhận trong phạm vi transaction đó. | Mọi hệ thống ngoài khác đều đạt exactly once. |
+| `PublishedEvents` sees the event | Producer application event was emitted. | Database committed; broker received it. |
+| Registry persists publication after commit | Delivery record exists for externalizer target. | Broker received the message. |
+| Externalizer completes publication | Send via broker adapter succeeded per ack/config. | Consumer read and committed side effects. |
+| Consumer reads record | Message arrived at consumer. | Consumer updated its database or will not re-read it. |
+| Consumer commits business tx + idempotency marker | DB side effect confirmed within that transaction. | Every other external system achieved exactly-once. |
 
-### 11.1. Trường hợp gửi thành công nhưng Registry chưa kịp hoàn tất
+### 11.1. Sent Successfully Yet Registry Did Not Mark Completed
 
-1. Producer gọi broker và broker nhận được message.
-2. Connection lỗi hoặc tiến trình dừng trước khi Registry đánh dấu publication completed.
-3. Recovery resubmit publication còn incomplete.
-4. Broker có thể nhận **message thứ hai** của cùng `eventId`.
+1. Producer calls broker and broker accepts the message.
+2. Connection drops or process crashes before Registry marks publication completed.
+3. Recovery resubmits the incomplete publication.
+4. Broker may receive a **second message** with the same `eventId`.
 
-Vì vậy **externalization không mặc nhiên mang bảo đảm exactly-once delivery hoặc exactly-once business effect**. Consumer cần nhận diện trùng bằng `eventId`/khóa nghiệp vụ và xử lý theo transaction/unique constraint phù hợp. Nếu dịch vụ ngoài gửi email hoặc gọi API thanh toán, dùng idempotency key ở nơi thực hiện side effect nếu được hỗ trợ.
+Therefore, **externalization does not automatically guarantee exactly-once delivery or exactly-once business effects**. Consumers must deduplicate by `eventId`/business key using proper transactions and unique constraints. If an external service sends emails or calls payment APIs, pass idempotency keys where supported.
 
-### 11.2. Native externalization và transactional outbox chuyên dụng
+### 11.2. Native Externalization vs. Dedicated Transactional Outbox
 
-Spring Modulith-native externalization dựa trên listener bất đồng bộ là cách tích hợp gọn, nhưng không thay thế mọi khả năng của một outbox triển khai đầy đủ. **Từ Spring Modulith 2.1**, tài liệu chính thức mô tả khả năng ủy quyền externalization qua các tích hợp như Namastack Outbox và JobRunr cho những yêu cầu outbox nâng cao.
+Spring Modulith-native externalization using async listeners provides clean integration, yet does not replace every capability of a full outbox implementation. **Starting in Spring Modulith 2.1**, official documentation describes delegating externalization through integrations such as Namastack Outbox and JobRunr for advanced outbox requirements.
 
-Ví dụ ở phiên bản hỗ trợ, khi đã thêm starter tích hợp thích hợp:
+Example in supported versions once the appropriate integration starter is added:
 
 ~~~properties
 spring.modulith.events.externalization.mode=outbox
 ~~~
 
-Đây là **chọn chế độ khi đã cấu hình đúng implementation**, không phải property khiến bất kỳ project nào tự có outbox hoàn chỉnh. Khi chọn kiến trúc, phải đánh giá transactional coupling, ordering, retry scheduling, failure recovery, backpressure, consumer idempotency và cách vận hành của implementation cụ thể.
+This **selects a mode once the implementation is properly configured**; the property alone does not give any project a complete outbox. When choosing an architecture, evaluate transactional coupling, ordering, retry scheduling, failure recovery, backpressure, consumer idempotency, and operational behavior of the chosen implementation.
 
-### 11.3. Ordering của message
+### 11.3. Message Ordering
 
-Kafka key `orderId` có ích cho phân vùng các sự kiện cùng order; tuy nhiên ordering còn phụ thuộc partition, cấu hình producer, số instance và cơ chế retry. Khi nhiều thread externalize đồng thời, sự kiện mới có thể được gửi **trước** sự kiện cũ.
+A Kafka key of `orderId` helps partition events for the same order together; however, ordering also depends on partition counts, producer settings, instance counts, and retries. When multiple threads externalize concurrently, a newer event can be dispatched **before** an older event.
 
-Spring Modulith có tùy chọn tuần tự hóa tương tác broker:
+Spring Modulith offers an option to serialize broker interactions:
 
 ~~~properties
 spring.modulith.events.externalization.serialize-externalization=true
 ~~~
 
-Tùy chọn này giúp tuần tự hóa hoạt động externalization trong phạm vi cơ chế được cung cấp, nhưng **không phải cam kết thứ tự toàn cục xuyên mọi instance và consumer**. Nếu consumer cần xử lý `OrderPlaced` trước `OrderShipped`, message nên có aggregate version/sequence và chính sách xử lý out-of-order.
+This serializes externalization within the scope of the provided mechanism, yet **does not promise global ordering across all instances and consumers**. If consumers require processing `OrderPlaced` before `OrderShipped`, include an aggregate version/sequence in messages and handle out-of-order arrivals.
 
-## 12. Consumer contract, idempotency và schema migration
+## 12. Consumer Contracts, Idempotency, and Schema Migration
 
-Consumer ngoài không nên coi `eventId` chỉ là metadata trang trí:
+External consumers must not treat `eventId` as decorative metadata:
 
 ~~~java
 @Transactional
@@ -740,11 +740,11 @@ public void on(OrderPlacedMessageV1 message) {
 }
 ~~~
 
-Đoạn này là minh họa: cần triển khai repositories, validation và khóa duy nhất theo `eventId`. Chỉ gọi `existsById` không giải quyết race hoàn toàn: hai consumer đồng thời có thể đều thấy chưa xử lý. Cần unique constraint, transaction đúng và cách xử lý xung đột khi commit.
+This is illustrative: implement repositories, validation, and a unique key on `eventId`. Calling `existsById` alone does not fully eliminate races: two concurrent consumers could both see it unprocessed. Require a unique constraint, proper transactions, and commit conflict handling.
 
-### 12.1. Consumer có thể nhận version mới
+### 12.1. Consumers Receiving New Versions
 
-Một chiến lược rõ ràng:
+An explicit version-handling strategy:
 
 ~~~java
 switch (message.schemaVersion()) {
@@ -754,56 +754,56 @@ switch (message.schemaVersion()) {
 }
 ~~~
 
-Đây là đoạn mô tả chính sách, không phải code chạy độc lập: `handleV1` và exception cần triển khai. Nếu consumer chưa hỗ trợ version mới, phải quyết định **từ chối + dead-letter/retry có kiểm soát**, hay giữ backward-compatible reader. Không retry vô hạn một schema vĩnh viễn không hỗ trợ.
+This describes policy rather than standalone runnable code: implement `handleV1` and the exception. If a consumer does not yet support a new version, decide whether to **reject + dead-letter/bounded retry**, or maintain a backward-compatible reader. Never infinitely retry a permanently unsupported schema.
 
-### 12.2. Contract tests nên đi theo cả hai phía
+### 12.2. Contract Tests Should Cover Both Sides
 
-Một hợp đồng có thể được kiểm tra bằng:
+A contract can be tested through:
 
-- **Producer contract test:** payload JSON, headers, target, key và ngữ nghĩa publish được giữ ổn định.
-- **Consumer contract test:** consumer deserialize được các fixture hỗ trợ và hiểu đúng giá trị field.
-- **Compatibility test:** schema mới có phá vỡ consumer version cũ không, hoặc consumer mới còn đọc message tồn đọng cũ không.
-- **Broker integration test:** actual headers/type/serialization và topic/key từ adapter có đúng contract không.
+- **Producer contract tests:** JSON payloads, headers, target, key, and emission semantics stay stable.
+- **Consumer contract tests:** consumers deserialize supported fixtures and interpret field values accurately.
+- **Compatibility tests:** new schemas do not break older consumers, and new consumers can still read older queued messages.
+- **Broker integration tests:** actual headers/types/serialization and topics/keys emitted by the adapter match the contract.
 
-Nếu hai team triển khai độc lập, có thể dùng schema registry, consumer-driven contract testing hoặc fixture dùng chung tùy công nghệ; nhưng **không để consumer buộc phụ thuộc trực tiếp vào JPA entity** của producer.
+When two teams deploy independently, use a schema registry, consumer-driven contract testing, or shared fixtures depending on your stack—but **never force consumers to depend directly on the producer's JPA entities**.
 
-## 13. Quan sát và bảo mật externalization
+## 13. Observability and Security for Externalization
 
-### 13.1. Những chỉ số cần theo dõi
+### 13.1. Metrics Worth Monitoring
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Số publication externalizer chưa hoàn tất theo target | Backlog gửi broker. |
-| Tuổi publication externalizer cũ nhất | Khả năng event bị kẹt vượt SLA. |
-| Số lần resubmit và tỷ lệ hoàn tất | Khả năng phục hồi khi broker có lỗi. |
-| Producer send error/timeout rate | Độ ổn định kết nối và cấu hình broker. |
-| Message serialization failure | Schema/serializer không tương thích. |
-| Consumer lag và dead-letter count | Tình trạng xử lý sau khi message đã tới broker. |
-| Duplicate detected theo event ID | Hiệu quả idempotency và mức retry thực tế. |
-| Out-of-order detected theo aggregate ID | Nhu cầu version/sequence trong contract. |
+| Incomplete externalizer publications per target | Broker dispatch backlog. |
+| Age of oldest externalizer publication | Risk of events stuck beyond SLA. |
+| Resubmission count and completion rate | Recovery effectiveness during broker outages. |
+| Producer send error/timeout rate | Broker connection and configuration stability. |
+| Message serialization failures | Schema/serializer incompatibility. |
+| Consumer lag and dead-letter count | Processing health after messages reach the broker. |
+| Duplicates detected by event ID | Effectiveness of idempotency and actual retry levels. |
+| Out-of-order arrivals per aggregate ID | Need for version/sequence numbers in contracts. |
 
-Backlog trong Registry và consumer lag là **hai loại tồn đọng khác nhau**: cái trước biểu thị công việc gửi broker chưa hoàn tất, cái sau biểu thị message đã tồn tại trên broker nhưng consumer chưa xử lý hết.
+Registry backlog and consumer lag are **two different queues**: the former reflects incomplete producer dispatches to the broker, while the latter reflects messages sitting on the broker not yet processed by consumers.
 
-### 13.2. Log/tracing có đủ để điều tra?
+### 13.2. Do Logs and Traces Suffice for Investigation?
 
-Một record log theo chuẩn ứng dụng nên có: `eventId`, `orderId` khi được phép, `eventType`, `schemaVersion`, `target`, `routingKey`, `publicationId` (nếu có), `attempt`, `correlationId`, `result` và `errorCategory`.
+An application-standard log record should include: `eventId`, `orderId` where permitted, `eventType`, `schemaVersion`, `target`, `routingKey`, `publicationId` (if present), `attempt`, `correlationId`, `result`, and `errorCategory`.
 
-Không log toàn bộ payload chứa PII hoặc thông tin thanh toán. Không đặt `eventId`/`orderId` làm label metric cardinality cao; dùng trong log/trace có thời gian lưu giữ và quyền truy cập phù hợp.
+Do not log full payloads containing PII or payment details. Never use `eventId`/`orderId` as high-cardinality metric labels; keep them in access-controlled logs/traces with appropriate retention.
 
-Đối với listener async hoặc resubmit sau restart, MDC/thread-local tracing context không mặc nhiên được kế thừa. Nên đưa correlation ID không nhạy cảm vào contract/headers và mở span xử lý riêng phía consumer.
+For async listeners or post-restart resubmissions, MDC/thread-local tracing contexts are not automatically inherited. Include a non-sensitive correlation ID in contract headers and start dedicated processing spans on the consumer side.
 
-### 13.3. Bảo vệ hợp đồng message
+### 13.3. Securing Message Contracts
 
-- Chỉ xuất những field đã được kiểm tra theo phân loại dữ liệu.
-- Mã hóa đường truyền và cấu hình ACL cho topic/queue.
-- Không dùng broker message như nơi chứa access token, mật khẩu hoặc toàn bộ entity khách hàng.
-- Định nghĩa retention, quyền đọc, dead-letter policy và quy trình xóa dữ liệu theo yêu cầu tổ chức.
-- Nếu message có giá trị tiền, ID thanh toán hoặc quyết định nghiệp vụ quan trọng, cần validation và audit phù hợp.
-- Nếu có nhiều tenant, ranh giới tenant/authorization phải được thực thi tại producer, broker và consumer; routing key không tự là cơ chế phân quyền.
+- Export only fields reviewed under data-classification rules.
+- Encrypt transport channels and configure topic/queue ACLs.
+- Never store access tokens, passwords, or entire customer entities in broker messages.
+- Define retention, read permissions, dead-letter policies, and data deletion workflows per organizational rules.
+- If messages carry monetary values, payment IDs, or critical business decisions, enforce appropriate validation and auditing.
+- In multi-tenant systems, enforce tenant/authorization boundaries at producer, broker, and consumer; routing keys alone are not authorization.
 
-## 14. Quality gate CI: kiểm chứng cả module boundary lẫn message contract
+## 14. CI Quality Gates: Verifying Both Module Boundaries and Message Contracts
 
-### 14.1. Test kiến trúc
+### 14.1. Architecture Tests
 
 ~~~java
 package com.example.shop;
@@ -820,48 +820,48 @@ class ModuleArchitectureTests {
 }
 ~~~
 
-`verify()` giúp phát hiện phụ thuộc vòng, truy cập API không công khai hoặc vi phạm `allowedDependencies`. Trong ví dụ, `outbound` được phép dùng `orders.events.OrderPlaced`, nhưng không được import repository nội bộ của module `orders`.
+`verify()` catches cyclic dependencies, access to unexposed APIs, and `allowedDependencies` violations. In this example, `outbound` is permitted to use `orders.events.OrderPlaced`, yet must not import internal repositories of `orders`.
 
-**Giới hạn:** `ApplicationModules.verify()` không khởi động Kafka, không kiểm tra JSON và không biết consumer ngoài có đọc được `OrderPlacedMessageV1` không. Do đó phải kết hợp với test hợp đồng và tích hợp.
+**Limitation:** `ApplicationModules.verify()` does not start Kafka, inspect JSON, or know whether external consumers can read `OrderPlacedMessageV1`. Therefore, pair it with contract and integration tests.
 
-### 14.2. Ma trận quality gate
+### 14.2. Quality Gate Matrix
 
-| Gate | Phát hiện hồi quy nào? | Kiểm tra |
+| Gate | What regressions does it catch? | Check |
 | --- | --- | --- |
-| **Architecture** | Outbound phụ thuộc code nội bộ của orders hoặc tạo vòng phụ thuộc. | `ApplicationModules.of(...).verify()`. |
-| **Source publication** | Use case quên phát hoặc payload `OrderPlaced` sai. | `@ApplicationModuleTest` + `PublishedEvents`. |
-| **Selection** | Event cần externalize bị bỏ qua, event bí mật vô tình bị xuất. | `config.supports(...)` dương tính và âm tính. |
-| **Mapping/schema** | Field rơi, sai kiểu, sai đơn vị, lộ dữ liệu nhạy cảm. | Mapping unit test + JSON fixture/schema compatibility. |
-| **Routing** | Topic/key/headers thay đổi ngoài hợp đồng. | `determineTarget`, `getHeadersFor`, broker record assertions. |
-| **Commit/rollback** | Gửi message cho transaction nguồn rollback. | Integration test với transaction manager và broker/Registry. |
-| **Broker integration** | Adapter, serializer hoặc ACL/broker config sai. | Testcontainers/embedded broker và consumer test. |
-| **Failure recovery** | Gửi broker lỗi làm mất publication hoặc retry sai. | Fault injection + Registry incomplete/resubmit. |
-| **Consumer idempotency** | Duplicate do retry tạo hai side effect. | DB unique marker, replay cùng event ID. |
-| **Compatibility** | Schema thay đổi phá consumer cũ. | Golden fixtures/schema registry/consumer contract test. |
-| **Observability** | Không phân biệt backlog gửi broker và consumer lag. | Metric/log contract và kiểm tra cảnh báo. |
+| **Architecture** | `outbound` depends on internal `orders` code or creates cycles. | `ApplicationModules.of(...).verify()`. |
+| **Source publication** | Use case forgets to emit or emits wrong `OrderPlaced` payload. | `@ApplicationModuleTest` + `PublishedEvents`. |
+| **Selection** | Externalizable events skipped, secret events accidentally emitted. | Positive and negative `config.supports(...)` tests. |
+| **Mapping/schema** | Dropped fields, wrong types/units, leaked sensitive data. | Mapping unit tests + JSON fixture/schema compatibility. |
+| **Routing** | Topic/key/headers drift from contract. | `determineTarget`, `getHeadersFor`, broker record assertions. |
+| **Commit/rollback** | Messages sent for rolled-back source transactions. | Integration tests with transaction manager and broker/Registry. |
+| **Broker integration** | Adapter, serializer, or ACL/broker config errors. | Testcontainers/embedded broker and consumer tests. |
+| **Failure recovery** | Broker errors lose publications or retry incorrectly. | Fault injection + Registry incomplete/resubmit. |
+| **Consumer idempotency** | Retries cause duplicate side effects. | DB unique marker, replaying same event ID. |
+| **Compatibility** | Schema changes break legacy consumers. | Golden fixtures / schema registry / consumer contract tests. |
+| **Observability** | Failure to distinguish dispatch backlog from consumer lag. | Metric/log contracts and alert checks. |
 
-Các gate chạy trong pipeline CI với thứ tự phù hợp chi phí: test kiến trúc và mapping nhanh trước, broker/database integration ở job riêng nhưng là điều kiện bắt buộc cho thay đổi externalization.
+Run these gates in CI ordered by cost: fast architecture and mapping tests first, with broker/database integration tests in dedicated jobs that remain mandatory gates for externalization changes.
 
-**Không đánh đồng “test `PublishedEvents` pass” với “message đã xuất đúng broker”.** Test publication ở nguồn là cần thiết nhưng không đủ để bảo vệ hợp đồng ngoài hệ thống.
+**Do not equate "passing `PublishedEvents` test" with "message delivered to the right broker."** Source publication tests are necessary yet insufficient to protect external contracts.
 
-## 15. Những lỗi thiết kế thường gặp
+## 15. Common Design Mistakes
 
-1. **Externalize mọi event nội bộ.** Có thể làm lộ payload nhạy cảm và tạo coupling không cần thiết.
-2. **Serialize JPA entity ra Kafka.** Kéo theo lazy proxy, liên kết database, field nội bộ và sự phụ thuộc vào tên class Java.
-3. **Không version schema.** Consumer khó phân biệt thay đổi tương thích hay breaking.
-4. **Để tên topic phụ thuộc tên package.** Refactor code gây breaking change về routing.
-5. **Giả định Kafka key không quan trọng.** Consumer dùng thứ tự theo aggregate có thể phụ thuộc key/partition.
-6. **Nhầm registry completed với consumer completed.** Registry theo dõi thao tác gửi từ application, không kiểm soát end-to-end tất cả consumer.
-7. **Không xử lý duplicate.** Broker ack có thể mất và publication được resubmit.
-8. **Tự gọi lại use case để retry externalization.** Có thể sinh event nghiệp vụ mới; phải xử lý lại publication thích hợp.
-9. **Dùng `Thread.sleep` cố định trong test async.** Dễ flaky, khó bảo vệ CI.
-10. **Bỏ qua rollback test.** Có thể vô tình gửi message cho dữ liệu nguồn chưa commit.
-11. **Không có consumer contract test.** Producer tự test serializer chưa chứng minh consumer cũ vẫn đọc được.
-12. **Bật outbox mode mà không cấu hình implementation.** Property không thay thế persistence, job scheduling, migration và vận hành.
+1. **Externalizing every internal event.** Leaks sensitive payloads and creates unnecessary coupling.
+2. **Serializing JPA entities to Kafka.** Pulls in lazy proxies, DB relations, internal fields, and Java class-name coupling.
+3. **Omitting schema versions.** Makes it hard for consumers to distinguish compatible vs. breaking changes.
+4. **Coupling topic names to Java package names.** Code refactors cause breaking routing changes.
+5. **Assuming Kafka keys do not matter.** Consumers relying on per-aggregate ordering depend on keys/partitioning.
+6. **Confusing Registry completed with consumer completed.** The Registry tracks application dispatch, not end-to-end processing across every consumer.
+7. **Ignoring duplicates.** Broker acks can be lost and publications resubmitted.
+8. **Re-invoking the source use case to retry externalization.** Can emit new business events; reprocess the publication instead.
+9. **Using fixed `Thread.sleep` in async tests.** Causes flakiness and weak CI protection.
+10. **Skipping rollback tests.** Risks emitting messages for uncommitted source data.
+11. **Missing consumer contract tests.** Producer serializer tests alone do not prove legacy consumers can still parse messages.
+12. **Enabling outbox mode without configuring an implementation.** A property does not replace persistence, scheduling, migrations, and operations.
 
-## 16. Bài tập tình huống
+## 16. Scenario Exercise
 
-Một hệ thống bán hàng cần gửi `OrderPaid` từ module `payments` đến dịch vụ `shipping` qua Kafka. Payload hiện tại là:
+An e-commerce system needs to send `OrderPaid` from the `payments` module to the `shipping` service via Kafka. The current payload is:
 
 ~~~json
 {
@@ -874,56 +874,56 @@ Một hệ thống bán hàng cần gửi `OrderPaid` từ module `payments` đ�
 }
 ~~~
 
-Topic: `payments.order-paid.v1`; key: `orderId`. Producer phát event trong transaction và dùng Spring Modulith Kafka externalization cùng Registry persistence.
+Topic: `payments.order-paid.v1`; key: `orderId`. The producer publishes the event inside a transaction and uses Spring Modulith Kafka externalization with Registry persistence.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Vì sao module `payments` không nên gửi thẳng `PaymentEntity` ra Kafka?
-2. Test `PublishedEvents` ở `payments` có chứng minh Kafka nhận được message không?
-3. Nếu transaction thanh toán rollback sau `publishEvent`, message có nên xuất hiện trên topic không?
-4. Nếu broker nhận message nhưng Registry không ghi completed trước khi ứng dụng crash, điều gì có thể xảy ra sau resubmit?
-5. Việc đổi key sang `eventId` có thể ảnh hưởng gì tới consumer?
-6. Nếu thêm field bắt buộc `taxAmount` mà consumer v1 không biết, phải đánh giá điều gì?
-7. Vì sao Registry backlog và Kafka consumer lag là hai metric khác nhau?
-8. Bộ test tối thiểu nào cần đi qua CI trước khi phát hành thay đổi này?
+1. Why shouldn't `payments` send `PaymentEntity` directly to Kafka?
+2. Does a `PublishedEvents` test in `payments` prove Kafka received the message?
+3. If the payment transaction rolls back after `publishEvent`, should the message appear on the topic?
+4. If the broker receives the message yet the Registry fails to mark completed before an app crash, what can happen after resubmission?
+5. How could changing the key to `eventId` affect the consumer?
+6. If adding a required `taxAmount` field that v1 consumers do not know about, what must be evaluated?
+7. Why are Registry backlog and Kafka consumer lag two separate metrics?
+8. What minimum test suite should pass in CI before releasing this change?
 
-**Đáp án tham khảo:**
+**Suggested Answers:**
 
-1. Vì entity thuộc mô hình nội bộ, có thể chứa proxy, field nhạy cảm và phụ thuộc database không ổn định; dùng message DTO có hợp đồng rõ ràng.
-2. Không. `PublishedEvents` chứng minh event nội bộ được phát; cần test adapter, serializer và broker thực tế.
-3. Không; externalization sau commit phải bỏ qua transaction nguồn rollback.
-4. Message cùng `eventId` có thể được gửi lại; consumer cần idempotency.
-5. Kafka key ảnh hưởng partitioning và khả năng bảo toàn thứ tự theo đơn hàng; thay đổi có thể phá giả định consumer.
-6. Đánh giá backward/forward compatibility, default và chiến lược version/migration, không chỉ sửa record Java.
-7. Registry backlog là công việc producer gửi chưa hoàn tất; consumer lag là record broker chưa được nhóm consumer xử lý hết.
-8. Có `ApplicationModules.verify()`, `PublishedEvents`, selection/mapping/routing contract tests, test broker commit/rollback, consumer compatibility và idempotency/recovery.
+1. Because the entity is an internal model that may carry proxies, sensitive fields, and unstable database coupling; use a message DTO with an explicit contract.
+2. No. `PublishedEvents` proves internal event emission; real adapter, serializer, and broker tests are required.
+3. No; post-commit externalization must skip rolled-back source transactions.
+4. A duplicate message with the same `eventId` may be sent; the consumer needs idempotency.
+5. Kafka keys control partitioning and per-order ordering; changing it can break consumer ordering assumptions.
+6. Evaluate backward/forward compatibility, defaults, and versioning/migration strategy—not just editing the Java record.
+7. Registry backlog is incomplete producer dispatches; consumer lag is broker records not yet processed by the consumer group.
+8. Include `ApplicationModules.verify()`, `PublishedEvents`, selection/mapping/routing contract tests, broker commit/rollback tests, consumer compatibility, and idempotency/recovery tests.
 
-## 17. Checklist thiết kế và kiểm chứng
+## 17. Design and Verification Checklist
 
-- [ ] Có định nghĩa rõ business event nào là **nội bộ**, event nào được **externalize**.
-- [ ] Hợp đồng ngoài gồm event name, schemaVersion, eventId, aggregateId, timestamp, payload semantics, target/key/headers.
-- [ ] Chỉ đưa dữ liệu cần thiết ra broker; không serialize nguyên JPA entity hoặc đưa PII không cần thiết.
-- [ ] Có target/topic tường minh, không phụ thuộc tên package có thể refactor.
-- [ ] Producer dùng serializer có cấu hình tương thích với public DTO, không dựa vào mặc định chưa kiểm chứng.
-- [ ] Routing key phục vụ đúng nhu cầu partition/order; có test khóa đúng theo aggregate.
-- [ ] Selection có test âm tính với event không được phép gửi ra ngoài.
-- [ ] Mapping và contract JSON/schema có golden fixtures hoặc consumer contract tests.
-- [ ] Externalization listener chỉ gửi sau commit; có test rollback đối chứng commit.
-- [ ] Có Registry persistence và cơ chế phục hồi phù hợp nếu yêu cầu delivery bền vững.
-- [ ] Biết rõ Registry completed không có nghĩa consumer đã xử lý.
-- [ ] Consumer idempotent và có chiến lược xử lý message lặp, out-of-order, version không hỗ trợ.
-- [ ] Nếu cần outbox nâng cao, đã đánh giá mode/implementation tương thích phiên bản.
-- [ ] Có metric/log/trace cho publication backlog, broker send error và consumer lag.
-- [ ] Module phát không phụ thuộc trực tiếp vào implementation Kafka/Rabbit hoặc module ngoài.
-- [ ] `ApplicationModules.verify()`, `@ApplicationModuleTest`, mapping/contract tests và integration tests chạy trong CI.
+- [ ] Clearly define which business events are **internal** and which are **externalized**.
+- [ ] External contract covers event name, `schemaVersion`, `eventId`, `aggregateId`, timestamp, payload semantics, target/key/headers.
+- [ ] Send only required fields to the broker; never serialize raw JPA entities or unnecessary PII.
+- [ ] Use explicit targets/topics independent of refactorable package names.
+- [ ] Producer serializer configuration matches the public DTO rather than unverified defaults.
+- [ ] Routing keys match partitioning/ordering needs; test keys per aggregate.
+- [ ] Selection includes negative tests for events prohibited from leaving the app.
+- [ ] Mapping and JSON/schema contracts have golden fixtures or consumer contract tests.
+- [ ] Externalization listeners dispatch only after commit; pair rollback tests with commit control tests.
+- [ ] Registry persistence and recovery policies exist when durable delivery is required.
+- [ ] Understand that Registry completed does not mean consumers finished processing.
+- [ ] Consumers are idempotent and handle duplicates, out-of-order messages, and unsupported versions.
+- [ ] If advanced outbox guarantees are needed, evaluate version-compatible modes/implementations.
+- [ ] Metrics/logs/traces cover publication backlog, broker send errors, and consumer lag.
+- [ ] The publishing module has no direct dependency on Kafka/Rabbit implementations or external modules.
+- [ ] `ApplicationModules.verify()`, `@ApplicationModuleTest`, mapping/contract tests, and integration tests run in CI.
 
-**Kết luận:** Event externalization đưa một phần application events từ Spring Modulith ra hạ tầng messaging, còn **message contract** quyết định producer và consumer có hiểu nhau qua nhiều phiên bản hay không. Hãy kiểm thử riêng selection, mapping, routing, schema, transaction commit/rollback, gửi broker, recovery và idempotency. Khi kết hợp các kiểm chứng đó với `ApplicationModules.verify()` và `@ApplicationModuleTest`, hệ thống giữ được ranh giới module rõ ràng mà vẫn tích hợp đáng tin cậy với dịch vụ ngoài.
+**Conclusion:** Event externalization carries selected Spring Modulith application events out to messaging infrastructure, while the **message contract** determines whether producers and consumers stay compatible across versions. Test selection, mapping, routing, schemas, transaction commit/rollback, broker dispatch, recovery, and idempotency separately. Combining those checks with `ApplicationModules.verify()` and `@ApplicationModuleTest` keeps module boundaries clean while integrating reliably with external services.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): externalization, broker adapters, annotation, programmatic config, registry và outbox.
-- [EventExternalizationConfiguration API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/events/EventExternalizationConfiguration.html): `supports`, `map`, `determineTarget` và `getHeadersFor`.
-- [RoutingTarget API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/events/RoutingTarget.html): target, key và builder.
-- [Spring Framework — Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html): listener sau commit.
+- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): externalization, broker adapters, annotations, programmatic configuration, registry, and outbox.
+- [EventExternalizationConfiguration API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/events/EventExternalizationConfiguration.html): `supports`, `map`, `determineTarget`, and `getHeadersFor`.
+- [RoutingTarget API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/events/RoutingTarget.html): target, key, and builder.
+- [Spring Framework — Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html): after-commit listeners.
 
-> Lưu ý tương thích: hành vi native externalization, API cấu hình và các outbox integration có thể khác nhau giữa các phiên bản. Các ví dụ ở bài cần được điều chỉnh theo dependency/serializer/transaction manager cụ thể của dự án; bài mới hoàn thành bước biên soạn, chưa thay thế vòng Content QA hoặc chạy integration test thực.
+> Compatibility note: Native externalization behavior, configuration APIs, and outbox integrations can vary across versions. Examples in this lesson must be adapted to your project's specific dependencies, serializers, and transaction managers; this lesson has completed the drafting step and does not replace a Content QA pass or running real integration tests.

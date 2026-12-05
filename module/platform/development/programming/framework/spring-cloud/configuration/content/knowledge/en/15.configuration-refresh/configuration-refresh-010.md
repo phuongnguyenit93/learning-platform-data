@@ -1,27 +1,27 @@
-# Phân biệt cập nhật tạm qua Actuator env với thay đổi nguồn bền vững
+# Distinguishing Temporary Updates via Actuator env from Persistent Source Changes
 
-Spring Boot Actuator có endpoint `env` cho phép người vận hành xem các property source của ứng dụng. Trong Spring Cloud Context, endpoint này còn có thể nhận lệnh POST để thêm một giá trị vào Environment đang chạy. Cách cập nhật này hữu ích khi cần thử nhanh một giá trị hoặc xử lý tình huống khẩn cấp trên một instance.
+Spring Boot Actuator provides the `env` endpoint allowing operators to inspect an application's property sources. In Spring Cloud Context, this endpoint can also accept POST requests to add a value to the running Environment. This update method is useful when you need to quickly test a value or handle an emergency on a single instance.
 
-Tuy nhiên, cập nhật qua `/actuator/env` chỉ thay đổi Environment trong tiến trình đang chạy. Nó không sửa file trong Git, không cập nhật Config Server và không tự phân phối thay đổi tới các replica khác. Muốn thay đổi cấu hình trở thành trạng thái có thể review, tái lập và triển khai lâu dài, cần cập nhật nguồn có thẩm quyền như repository Git hoặc backend cấu hình tương ứng.
+However, updating via `/actuator/env` only modifies the Environment inside the running process. It does not edit files in Git, does not update the Config Server, and does not automatically distribute the change to other replicas. To make a configuration change reviewable, reproducible, and durable over the long term, you must update the authoritative source such as the Git repository or corresponding configuration backend.
 
-## 1. Hai loại thay đổi có vòng đời khác nhau
+## 1. Two Types of Changes with Different Lifecycles
 
-Hãy phân biệt hai cách thay đổi một thuộc tính `checkout.timeout`:
+Distinguish two ways of changing a property `checkout.timeout`:
 
-| Cách thay đổi | Nơi ghi nhận | Phạm vi | Vòng đời |
+| Change method | Where recorded | Scope | Lifecycle |
 |---|---|---|---|
-| POST `/actuator/env` | Environment của một tiến trình đang chạy | Instance nhận request | Tạm thời; không được lưu vào Git hay Config Server và mất khi tiến trình khởi động lại |
-| Sửa Git rồi phân phối qua Config Server | Repository cấu hình có lịch sử | Các client yêu cầu application/profile/label tương ứng | Bền vững theo phiên bản nguồn; có review, audit và rollback |
+| POST `/actuator/env` | Environment of a single running process | The instance receiving the request | Temporary; not saved to Git or Config Server and lost when the process restarts |
+| Edit Git then distribute via Config Server | Versioned configuration repository with history | Clients requesting the matching application/profile/label | Persistent per source version; has review, audit, and rollback |
 
-Actuator env phù hợp với thử nghiệm có kiểm soát hoặc thao tác khẩn cấp trên một instance. Git/Config Server phù hợp với thay đổi chính thức cần đồng bộ giữa các instance và môi trường.
+Actuator `env` suits controlled experiments or emergency actions on a single instance. Git/Config Server suits formal changes that must stay synchronized across instances and environments.
 
-Không nên coi một lần POST thành công là hoàn tất thay đổi cấu hình của hệ thống. Nếu giá trị đó cần tồn tại sau lần restart tiếp theo hoặc cần áp dụng cho toàn bộ dịch vụ, phải cập nhật nguồn có thẩm quyền và triển khai theo quy trình.
+Do not treat a successful POST as completing a system-wide configuration change. If the value must survive the next restart or apply to the entire service, update the authoritative source and deploy according to process.
 
-## 2. `/actuator/env` POST làm gì?
+## 2. What Does POST `/actuator/env` Do?
 
-Trong Spring Cloud Context, thao tác POST trên Environment endpoint có thể đặt một property override vào Environment của ứng dụng đang chạy. Endpoint nhận tên thuộc tính và giá trị mới, sau đó phát `EnvironmentChangeEvent` để các thành phần hỗ trợ có thể phản ứng.
+In Spring Cloud Context, a POST operation on the Environment endpoint can place a property override into the running application's Environment. The endpoint accepts the property name and new value, then publishes an `EnvironmentChangeEvent` so supported components can react.
 
-Ví dụ, cần thay đổi timeout từ `2s` sang `5s` trên một instance:
+For example, to change timeout from `2s` to `5s` on an instance:
 
 ```bash
 curl --fail --silent --show-error \
@@ -31,13 +31,13 @@ curl --fail --silent --show-error \
   http://localhost:8080/actuator/env
 ```
 
-Đây là ví dụ gọi cục bộ trong môi trường được kiểm soát. Khi triển khai thực tế, endpoint cần xác thực, phân quyền và giới hạn mạng. Không gửi request này từ máy cá nhân tới một instance production nếu chưa có quy trình vận hành được phê duyệt.
+This example illustrates a local call in a controlled environment. In real deployments, the endpoint requires authentication, authorization, and network restrictions. Do not send this request from a personal machine to a production instance without an approved operational procedure.
 
-Tên endpoint có thể thay đổi nếu ứng dụng tùy chỉnh `management.endpoints.web.base-path` hoặc endpoint path. Hãy xác minh đường dẫn thực tế theo cấu hình Actuator của ứng dụng.
+The endpoint path may vary if the application customizes `management.endpoints.web.base-path` or the endpoint path. Verify the actual path against the application's Actuator configuration.
 
-### Bật thao tác POST
+### Enabling the POST Operation
 
-Với các phiên bản Spring Boot/Spring Cloud hỗ trợ thao tác ghi này, cần bật rõ ràng thuộc tính POST của endpoint `env` và expose endpoint qua web:
+For Spring Boot/Spring Cloud versions supporting this write operation, explicitly enable POST on the `env` endpoint and expose the endpoint over the web:
 
 ```yaml
 management:
@@ -51,51 +51,51 @@ management:
         include: health,info,env
 ```
 
-Chỉ expose endpoint `env` khi thực sự cần. Cú pháp và khả năng ghi phụ thuộc phiên bản Spring Boot, Spring Cloud Context và cấu hình Actuator đang dùng; kiểm tra tài liệu đúng release train trước khi triển khai. Việc expose endpoint không tự cấp quyền truy cập: vẫn cần Spring Security hoặc lớp bảo vệ tương đương.
+Expose the `env` endpoint only when genuinely needed. Syntax and write capability depend on the Spring Boot, Spring Cloud Context, and Actuator configuration in use; consult the documentation for your exact release train before deploying. Exposing the endpoint does not grant access control automatically: Spring Security or an equivalent protection layer is still required.
 
-## 3. Điều gì xảy ra sau khi POST?
+## 3. What Happens After the POST?
 
-Ở mức khái niệm, chu trình của một lệnh cập nhật tạm như sau:
+Conceptually, the lifecycle of a temporary update is as follows:
 
 ```mermaid
 flowchart TD
-    A[Operator gửi POST /actuator/env] --> B[EnvironmentManager đặt property override]
+    A[Operator sends POST /actuator/env] --> B[EnvironmentManager sets property override]
     B --> C[EnvironmentChangeEvent]
-    C --> D[ConfigurationProperties được hỗ trợ có thể rebind]
-    C --> E[Logging system có thể cập nhật mức log]
-    F[Environment của tiến trình] --> G[Ứng dụng tiếp tục chạy]
+    C --> D[Supported ConfigurationProperties may rebind]
+    C --> E[Logging system may update log levels]
+    F[Process Environment] --> G[Application continues running]
 ```
 
-Giá trị được đặt vào Environment đang chạy và có thể được các thành phần tra cứu thuộc tính nhìn thấy. Các bean `@ConfigurationProperties` được Spring Cloud Context hỗ trợ có thể được rebind khi nhận sự kiện. Một số thành phần tích hợp, chẳng hạn logging system, cũng có thể phản ứng với thay đổi tương ứng.
+The value is placed into the running Environment and becomes visible to components looking up the property. `@ConfigurationProperties` beans supported by Spring Cloud Context can be rebound upon receiving the event. Certain built-in components, such as the logging system, may also react to corresponding changes.
 
-Tuy vậy, không phải mọi cách inject thuộc tính đều tự thay đổi:
+However, not every property injection approach updates automatically:
 
-- Một singleton bình thường đã inject `@Value` vào field khi khởi tạo thường tiếp tục giữ giá trị cũ.
-- Bean `@ConfigurationProperties` chỉ cập nhật khi được đăng ký và hỗ trợ rebinding trong phiên bản đang dùng.
-- Bean `@RefreshScope` có cơ chế làm mới target thông qua refresh scope; không nên mặc định rằng POST `/env` tương đương toàn bộ thao tác `/refresh`.
-- Những thành phần giữ connection, pool hoặc trạng thái nội bộ có thể cần tái tạo riêng hoặc restart.
+- A regular singleton that injected `@Value` into a field at initialization usually keeps its old value.
+- `@ConfigurationProperties` beans update only when registered and supported for rebinding in the version in use.
+- `@RefreshScope` beans have a mechanism to refresh targets via refresh scope; do not assume POST `/env` is equivalent to the entire `/refresh` operation.
+- Components holding connections, pools, or internal state may require separate recreation or a restart.
 
-Vì vậy, sau POST phải kiểm tra giá trị trong Environment và hành vi của bean thật sự sử dụng nó. HTTP 200 chỉ cho biết endpoint xử lý request thành công, không chứng minh mọi thành phần trong ứng dụng đã đổi hành vi.
+Therefore, after a POST, verify both the value in the Environment and the behavior of the bean actually consuming it. HTTP 200 only indicates the endpoint processed the request; it does not prove every component in the application changed its behavior.
 
-## 4. Property override và thứ tự ưu tiên
+## 4. Property Overrides and Precedence Order
 
-Thao tác POST tạo một giá trị override do tiến trình quản lý. Trong các phiên bản Spring Cloud Context triển khai cơ chế này, override được thêm vào Environment với ưu tiên cao để có thể ghi đè giá trị cùng tên từ nguồn cấu hình thông thường.
+The POST operation creates a process-managed override value. In Spring Cloud Context versions implementing this mechanism, the override is added to the Environment with high precedence so it can override properties of the same name from regular configuration sources.
 
-Ví dụ, ứng dụng có các giá trị:
+For example, suppose an application has these values:
 
-| Nguồn | `checkout.timeout` |
+| Source | `checkout.timeout` |
 |---|---:|
 | Git `application.yml` | `2s` |
 | Git `order-service-production.yml` | `3s` |
-| POST `/actuator/env` trên instance A | `5s` |
+| POST `/actuator/env` on instance A | `5s` |
 
-Trên instance A, giá trị override runtime có thể thắng các giá trị từ Git. Instance B chưa nhận POST vẫn dùng giá trị do các nguồn cấu hình thông thường cung cấp.
+On instance A, the runtime override value can win over values from Git. Instance B, which never received the POST, continues using the value provided by standard configuration sources.
 
-Thứ tự cuối cùng còn phụ thuộc phiên bản, property source khác và cơ chế cấu hình của ứng dụng. Khi cần xác nhận, kiểm tra Environment của chính instance đó bằng endpoint được bảo vệ hoặc một diagnostic an toàn. Không suy luận rằng mọi nguồn khác đều bị ghi đè trong mọi cấu hình.
+Final precedence also depends on the version, other property sources, and the application's configuration setup. When confirmation is needed, inspect that specific instance's Environment using a secured endpoint or a safe diagnostic check. Do not assume all other sources are overridden in every configuration.
 
-## 5. Cập nhật tạm chỉ tác động tới instance nhận request
+## 5. Temporary Updates Affect Only the Receiving Instance
 
-Giả sử `order-service` có ba replica:
+Suppose `order-service` has three replicas:
 
 ```mermaid
 flowchart TD
@@ -105,70 +105,70 @@ flowchart TD
     C[order-service replica C] --> C1[Environment C]
 ```
 
-Sau request, replica A có thể dùng `5s`; B và C vẫn dùng cấu hình hiện tại của chúng. Load balancer có thể gửi request nghiệp vụ tới bất kỳ replica nào, khiến hành vi quan sát được không nhất quán.
+After the request, replica A may use `5s`; B and C still use their current configurations. A load balancer may route business requests to any replica, causing inconsistent observed behavior.
 
-Muốn thử trên nhiều replica, phải gọi đúng endpoint của từng instance qua kênh quản trị an toàn và ghi nhận kết quả từng node. Không nên giả định một request qua load balancer sẽ được phát tới toàn bộ replica. Cũng không nên dùng hàng loạt POST runtime làm quy trình phát hành chính thức, vì các giá trị sẽ không được lưu chung trong nguồn có thẩm quyền.
+To test across multiple replicas, call each instance's exact endpoint through a secure management channel and record the result for every node. Do not assume a request sent through a load balancer will broadcast to all replicas. Nor should you use bulk runtime POSTs as an official release workflow, since values are not stored centrally in an authoritative source.
 
-## 6. Khác biệt với Config Server và Git
+## 6. Differences from Config Server and Git
 
-Với cấu hình tập trung, thay đổi bền vững thường đi theo luồng:
+With centralized configuration, persistent changes typically follow this flow:
 
-1. Nhóm sở hữu sửa file cấu hình trong Git.
-2. Pull request được review và các kiểm tra tự động chạy.
-3. Thay đổi được merge hoặc gắn tag/commit phát hành.
-4. Config Server đọc cấu hình theo application, profile và label.
-5. Config Client refresh Environment hoặc nhận sự kiện refresh qua Spring Cloud Bus.
-6. Bean được rebind hoặc refresh scope được làm mới nếu có hỗ trợ.
+1. The owning team edits configuration files in Git.
+2. A pull request is reviewed and automated checks run.
+3. The change is merged or tagged with a release tag/commit.
+4. The Config Server reads configuration by application, profile, and label.
+5. Config Clients refresh their Environments or receive refresh events via Spring Cloud Bus.
+6. Beans are rebound or refresh scopes are refreshed if supported.
 
-Luồng này tạo ra lịch sử thay đổi, khả năng review, promotion và rollback. POST `/actuator/env` bỏ qua các bước quản trị nguồn; nó chỉ tạo một thay đổi tại runtime trên instance được gọi.
+This flow produces change history, reviewability, promotion, and rollback. POST `/actuator/env` bypasses source governance steps; it only creates a runtime change on the targeted instance.
 
-| Tiêu chí | POST `/actuator/env` | Git + Config Server |
+| Criterion | POST `/actuator/env` | Git + Config Server |
 |---|---|---|
-| Mục đích | Điều chỉnh runtime nhanh trên instance | Phân phối cấu hình chính thức |
-| Có commit/lịch sử | Không | Có |
-| Review/approval | Không tự có | Có thể áp dụng qua Git workflow |
-| Phạm vi | Một tiến trình nhận request | Các client dùng cùng nguồn/version theo application/profile/label |
-| Tái lập sau restart | Không | Có, nếu giữ phiên bản nguồn và triển khai lại |
-| Rollback | POST lại giá trị trước hoặc restart theo quy trình | Revert commit hoặc chọn label đã biết là tốt rồi refresh/restart |
-| Phù hợp | Thử nghiệm ngắn hạn, chẩn đoán, ứng phó khẩn cấp | Thay đổi cần quản trị và duy trì lâu dài |
+| Purpose | Quick runtime adjustment on an instance | Formal configuration distribution |
+| Commit/history | No | Yes |
+| Review/approval | Not built-in | Enforced via Git workflow |
+| Scope | One process receiving the request | Clients using the same source/version per application/profile/label |
+| Reproducible after restart | No | Yes, if preserving source version and redeploying |
+| Rollback | POST the previous value again or restart per process | Revert commit or select a known-good label then refresh/restart |
+| Best suited for | Short-term testing, diagnostics, emergency response | Changes requiring governance and long-term persistence |
 
-## 7. POST `/env` không phải POST `/refresh`
+## 7. POST `/env` Is Not POST `/refresh`
 
-Hai endpoint thường được nhắc cùng nhau nhưng mục đích khác nhau:
+These two endpoints are often mentioned together, yet they serve different purposes:
 
-| Endpoint | Tác dụng chính |
+| Endpoint | Primary effect |
 |---|---|
-| `POST /actuator/env` | Đặt một giá trị runtime override vào Environment của instance hiện tại và phát sự kiện thay đổi môi trường |
-| `POST /actuator/refresh` | Nạp lại cấu hình từ các nguồn được hỗ trợ, cập nhật Environment và làm mới các bean thuộc refresh scope theo cơ chế Spring Cloud Context |
+| `POST /actuator/env` | Places a runtime override value into the current instance's Environment and publishes an environment change event |
+| `POST /actuator/refresh` | Reloads configuration from supported sources, updates the Environment, and refreshes refresh-scoped beans per Spring Cloud Context's mechanism |
 
-POST `/env` không yêu cầu Config Server đọc lại Git. Nó cũng không có nghĩa client đã tải lại toàn bộ remote property sources. POST `/refresh` mới là thao tác refresh các nguồn cấu hình được hỗ trợ; nhưng refresh cũng không biến thay đổi runtime override thành commit Git.
+POST `/env` does not instruct the Config Server to re-read Git. Nor does it mean the client has reloaded all remote property sources. POST `/refresh` is the operation that refreshes supported configuration sources; however, refresh also does not turn a runtime override into a Git commit.
 
-Nếu đã dùng `/env` để thử `checkout.timeout=5s`, sau đó gọi `/refresh`, kết quả cuối có thể phụ thuộc cách phiên bản đang dùng giữ và ưu tiên property source override. Không nên giả định giá trị sẽ luôn được giữ hoặc luôn bị xóa. Hãy kiểm tra Environment sau refresh và thử hành vi trong môi trường kiểm thử trước khi áp dụng quy trình này.
+If you used `/env` to test `checkout.timeout=5s` and then called `/refresh`, the final outcome can depend on how the version in use retains and prioritizes override property sources. Do not assume the value will always be kept or always be removed. Inspect the Environment after refresh and test behavior in a test environment before relying on that workflow.
 
-## 8. Khi nào nên dùng cập nhật tạm qua Actuator env?
+## 8. When Should Temporary Updates via Actuator env Be Used?
 
-Một số tình huống phù hợp:
+Suitable scenarios include:
 
-- Thử một giá trị không nhạy cảm trên một instance kiểm thử để xác nhận giả thuyết.
-- Điều chỉnh tạm mức log để thu thập thông tin chẩn đoán trong thời gian ngắn.
-- Kiểm tra phản ứng của một bean có hỗ trợ rebinding trước khi sửa cấu hình chính thức.
-- Ứng phó sự cố có quy trình được phê duyệt, khi cần thay đổi runtime nhanh trong lúc chuẩn bị bản sửa bền vững.
+- Testing a non-sensitive value on a test instance to validate a hypothesis.
+- Temporarily adjusting a log level to gather short-term diagnostic data.
+- Checking how a bean supporting rebinding reacts before editing formal configuration.
+- Approved incident response workflows when a rapid runtime change is needed while preparing a permanent fix.
 
-Không nên dùng cho:
+Do not use it for:
 
-- Thay đổi cần áp dụng nhất quán lên toàn bộ replica hoặc nhiều môi trường.
-- Cấu hình phải tồn tại sau restart hoặc cần truy vết, phê duyệt.
-- Thay đổi profile, `spring.config.import`, cấu trúc Config Data hoặc wiring ứng dụng.
-- Credential, password, token hoặc private key.
-- Thay đổi có thể gây tác động lớn mà không có kế hoạch rollback và quan sát.
+- Changes that must apply consistently across all replicas or multiple environments.
+- Configuration that must survive restarts or requires traceability and approval.
+- Changes to profiles, `spring.config.import`, Config Data structure, or application wiring.
+- Credentials, passwords, tokens, or private keys.
+- High-impact changes without a rollback and observability plan.
 
-Đặc biệt, không dùng `/actuator/env` để phát tán bí mật. Endpoint có thể đưa giá trị vào Environment và làm nó xuất hiện trong các đường truy cập cấu hình của tiến trình. Bí mật cần được cấp từ Vault hoặc secret manager theo danh tính workload, có policy, audit và rotation.
+Specifically, never use `/actuator/env` to distribute secrets. The endpoint puts values into the Environment and exposes them through the process's configuration access paths. Secrets must be issued from Vault or a secret manager based on workload identity, with policies, auditing, and rotation.
 
-## 9. Cách quay lại sau một cập nhật tạm
+## 9. How to Revert After a Temporary Update
 
-Vì giá trị POST không được ghi vào nguồn bền vững, rollback cần dựa vào giá trị trước đó đã được xác minh hoặc khôi phục tiến trình về trạng thái sạch.
+Because POSTed values are not written to a persistent source, rollback relies on previously verified values or restoring the process to a clean state.
 
-Ví dụ, nếu giá trị ban đầu là `2s` và đã POST thành `5s`, có thể gửi POST lại giá trị cũ:
+For example, if the original value was `2s` and you POSTed `5s`, you can POST the old value back:
 
 ```bash
 curl --fail --silent --show-error \
@@ -178,103 +178,103 @@ curl --fail --silent --show-error \
   http://localhost:8080/actuator/env
 ```
 
-Đây là một lần cập nhật runtime khác, không xóa lịch sử vì không có lịch sử Git để sửa. Nếu cần loại bỏ hoàn toàn override, cách xử lý phụ thuộc khả năng của phiên bản và endpoint được cung cấp; trong nhiều quy trình vận hành, restart/redeploy instance từ cấu hình chuẩn là cách đưa tiến trình về trạng thái có thể tái lập. Không giả định một thao tác DELETE tồn tại nếu tài liệu phiên bản đang dùng không xác nhận.
+This is another runtime update, not a history deletion, since there is no Git history to rewrite. If you need to remove the override completely, handling depends on the capabilities of your version and exposed endpoints; in many operational workflows, restarting/redeploying the instance from standard configuration is how you return the process to a reproducible state. Do not assume a DELETE operation exists unless confirmed by the documentation for your version.
 
-Sau khi rollback, xác minh Environment, bean và hành vi nghiệp vụ. Nếu thay đổi tạm đã che giấu một vấn đề cấu hình chính thức, hãy sửa nguồn Git/Config Server để các lần khởi động tiếp theo không tái tạo sự cố.
+After rolling back, verify the Environment, beans, and business behavior. If the temporary change masked a formal configuration issue, fix the Git/Config Server source so subsequent startups do not reintroduce the incident.
 
-## 10. Bảo mật endpoint Environment
+## 10. Securing the Environment Endpoint
 
-Endpoint `env` nhạy cảm theo cả hai hướng: GET có thể tiết lộ tên property source và thông tin cấu hình; POST có thể thay đổi hành vi runtime. Vì vậy:
+The `env` endpoint is sensitive in both directions: GET can reveal property source names and configuration details; POST can alter runtime behavior. Therefore:
 
-- Chỉ expose endpoint khi có nhu cầu vận hành cụ thể.
-- Bật POST write operation tường minh theo phiên bản hỗ trợ.
-- Bắt buộc authentication và authorization; chỉ cấp quyền ghi cho nhóm vận hành được chỉ định.
-- Giới hạn endpoint trong mạng quản trị hoặc qua gateway/service mesh có kiểm soát.
-- Dùng HTTPS và xác minh certificate.
-- Bảo vệ CSRF theo mô hình xác thực của ứng dụng; không tắt bảo vệ toàn cục chỉ để làm cho POST hoạt động.
-- Ghi audit actor, thời điểm, instance, key được thay đổi, lý do và mã ticket; tránh ghi giá trị nhạy cảm.
-- Hạn chế hiển thị giá trị qua GET `/env` và các endpoint Actuator liên quan.
-- Không đặt token hoặc password trong URL, shell history hay log.
+- Expose the endpoint only when there is a specific operational need.
+- Explicitly enable the POST write operation only as supported by your version.
+- Enforce authentication and authorization; grant write permissions only to designated operational groups.
+- Restrict the endpoint to a management network or through a controlled gateway/service mesh.
+- Use HTTPS and verify certificates.
+- Apply CSRF protection matching the application's authentication model; do not disable protection globally just to make POST work.
+- Audit actor, timestamp, instance, modified key, reason, and ticket ID; avoid logging sensitive values.
+- Restrict value visibility through GET `/env` and related Actuator endpoints.
+- Never place tokens or passwords in URLs, shell history, or logs.
 
-Nếu một ứng dụng không cần runtime override, giữ POST operation bị tắt và không expose endpoint `env`. Đây là lựa chọn an toàn hơn cho phần lớn dịch vụ production.
+If an application does not need runtime overrides, keep the POST operation disabled and leave the `env` endpoint unexposed. That is the safer default for most production services.
 
-## 11. Quy trình vận hành khuyến nghị
+## 11. Recommended Operational Workflow
 
-Nếu phải dùng runtime override trong sự cố, nên có quy trình rõ:
+If a runtime override must be used during an incident, follow a clear procedure:
 
-1. Ghi lại instance, key, giá trị hiện tại đã xác minh và lý do cần thay đổi.
-2. Xác định key không nhạy cảm và bean có thể nhận cập nhật an toàn.
-3. Phê duyệt thay đổi theo quy trình sự cố; dùng danh tính có quyền tối thiểu.
-4. Gửi POST tới đúng instance qua kênh quản trị.
-5. Kiểm tra Environment và hành vi ứng dụng; theo dõi metric/log.
-6. Đặt thời hạn cho override và người chịu trách nhiệm khôi phục.
-7. Tạo thay đổi Git chính thức nếu giá trị mới cần duy trì.
-8. Triển khai label đã review, refresh/restart theo kế hoạch và xác minh mọi replica.
-9. Khôi phục hoặc restart instance đã thử nghiệm để loại bỏ sai khác runtime còn sót.
-10. Đóng sự cố với bằng chứng thay đổi, kết quả và trạng thái nguồn bền vững.
+1. Record the instance, key, verified current value, and reason for the change.
+2. Confirm the key is non-sensitive and the bean can safely accept updates.
+3. Approve the change per incident procedures; use a least-privilege identity.
+4. Send the POST to the target instance over a management channel.
+5. Verify the Environment and application behavior; monitor metrics and logs.
+6. Set an expiration window for the override and assign an owner responsible for reverting it.
+7. Create a formal Git change if the new value must persist.
+8. Deploy the reviewed label, refresh/restart per plan, and verify all replicas.
+9. Revert or restart the tested instance to eliminate any lingering runtime drift.
+10. Close the incident with evidence of the change, results, and persistent source state.
 
-Không để một runtime override trở thành “cấu hình bí mật” chỉ tồn tại trên một replica mà không ai biết. Sai khác này rất khó điều tra khi traffic được cân bằng giữa các instance.
+Never allow a runtime override to become "shadow configuration" living on a single replica unknown to anyone. Such drift is very hard to diagnose when traffic is load-balanced across instances.
 
-## 12. Lỗi thường gặp
+## 12. Common Issues
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 |---|---|---|
-| POST `/actuator/env` trả 404 | Endpoint chưa có, sai base path hoặc chưa expose | Kiểm tra Actuator mapping và web exposure |
-| POST trả 405 hoặc operation không được hỗ trợ | POST write operation chưa bật hoặc phiên bản không hỗ trợ | Kiểm tra `management.endpoint.env.post.enabled` và tài liệu phiên bản |
-| POST trả 401/403 | Thiếu xác thực hoặc không có quyền ghi | Kiểm tra security policy và danh tính vận hành |
-| Environment có giá trị mới nhưng bean vẫn cũ | Singleton `@Value` không tự được inject lại hoặc bean không hỗ trợ rebinding | Kiểm tra loại bean, `@ConfigurationProperties`, refresh scope hoặc restart |
-| Một replica có giá trị khác các replica còn lại | POST chỉ được gửi tới một tiến trình | Kiểm tra từng instance và cập nhật nguồn bền vững nếu cần đồng bộ |
-| Giá trị tạm biến mất sau restart | Runtime override không được lưu vào nguồn cấu hình | Commit thay đổi vào Git hoặc backend có thẩm quyền |
-| Giá trị thay đổi sau khi gọi `/refresh` | Tương tác giữa runtime override và property sources được nạp lại | Kiểm tra precedence thực tế trên đúng phiên bản và không dựa vào hành vi chưa xác minh |
-| Không thể quay về giá trị mặc định | Chưa ghi nhận giá trị cũ hoặc không có thao tác xóa override được hỗ trợ | POST giá trị cũ đã xác minh hoặc restart/redeploy từ cấu hình chuẩn |
+| POST `/actuator/env` returns 404 | Endpoint absent, wrong base path, or not exposed | Check Actuator mapping and web exposure |
+| POST returns 405 or unsupported operation | POST write operation not enabled or unsupported version | Check `management.endpoint.env.post.enabled` and version docs |
+| POST returns 401/403 | Missing authentication or lacking write permission | Check security policy and operational identity |
+| Environment has new value, yet bean stays old | Singleton `@Value` is not re-injected or bean does not support rebinding | Check bean type, `@ConfigurationProperties`, refresh scope, or restart |
+| One replica has a different value from other replicas | POST was sent to only one process | Inspect each instance and update the persistent source if synchronization is needed |
+| Temporary value disappears after restart | Runtime override was not saved to configuration source | Commit change to Git or the authoritative backend |
+| Value changes after calling `/refresh` | Interaction between runtime override and reloaded property sources | Check actual precedence on your exact version rather than relying on unverified behavior |
+| Cannot revert to default value | Old value not recorded or override deletion not supported | POST the verified old value or restart/redeploy from standard configuration |
 
-## 13. Ví dụ so sánh hai quy trình
+## 13. Comparing Both Workflows by Example
 
-**Thử nghiệm tạm trên một instance:**
+**Temporary test on a single instance:**
 
 ```text
 POST /actuator/env
 {"name":"checkout.timeout","value":"5s"}
 ```
 
-Sau đó kiểm tra Environment và hành vi của bean trên chính instance nhận request. Các replica khác không được giả định đã thay đổi.
+Then inspect the Environment and bean behavior on the exact instance that received the request. Other replicas must not be assumed to have changed.
 
-**Thay đổi bền vững cho toàn dịch vụ:**
+**Persistent change for the entire service:**
 
 ```yaml
-# order-service-production.yml trong Git
+# order-service-production.yml in Git
 checkout:
   timeout: 5s
 ```
 
-Tạo pull request, review, merge và phát hành label. Config Server phục vụ phiên bản đó; các client dùng đúng application/profile/label sẽ lấy cấu hình mới khi khởi động hoặc refresh. Dùng Spring Cloud Bus hoặc workflow quản trị để thông báo refresh tới nhiều instance nếu thay đổi có thể áp dụng nóng.
+Create a pull request, review, merge, and release a label. The Config Server serves that version; clients using the matching application/profile/label pick up the new configuration on startup or refresh. Use Spring Cloud Bus or a management workflow to notify multiple instances to refresh if the change can be hot-applied.
 
-Hai cách có thể xuất hiện trong cùng một quy trình sự cố: runtime override để thử giả thuyết trước, sau đó commit giá trị đã xác nhận vào Git và loại bỏ sai khác tạm bằng refresh/restart có kiểm soát.
+Both approaches can appear within the same incident workflow: a runtime override to test a hypothesis first, followed by committing the verified value to Git and eliminating temporary drift via a controlled refresh/restart.
 
-## 14. Checklist trước khi dùng POST `/actuator/env`
+## 14. Checklist Before Using POST `/actuator/env`
 
-- [ ] Phiên bản Spring Boot/Spring Cloud hỗ trợ write operation của Environment endpoint.
-- [ ] POST operation được bật có chủ đích và endpoint chỉ được expose trong phạm vi cần thiết.
-- [ ] Danh tính gọi có quyền ghi phù hợp; request đi qua HTTPS/kênh quản trị.
-- [ ] Key không phải password, token, private key hoặc dữ liệu nhạy cảm.
-- [ ] Đã ghi nhận giá trị hiện tại, instance đích, lý do và thời hạn override.
-- [ ] Bean sử dụng thuộc tính có cơ chế cập nhật phù hợp.
-- [ ] Đã kiểm tra hành vi thực tế, không chỉ dựa vào HTTP status.
-- [ ] Có cách khôi phục giá trị cũ hoặc restart/redeploy instance.
-- [ ] Nếu thay đổi cần duy trì, đã tạo thay đổi trong Git/nguồn bền vững.
-- [ ] Các replica đã được kiểm tra để tránh sai khác runtime kéo dài.
+- [ ] Spring Boot/Spring Cloud version supports the Environment endpoint write operation.
+- [ ] POST operation is intentionally enabled and the endpoint is exposed only within the necessary scope.
+- [ ] Calling identity has appropriate write permissions; request travels over HTTPS/management channel.
+- [ ] Key is not a password, token, private key, or sensitive data.
+- [ ] Current value, target instance, reason, and override expiration have been recorded.
+- [ ] Bean consuming the property has a compatible update mechanism.
+- [ ] Actual behavior has been verified, not just the HTTP status.
+- [ ] A way to restore the old value or restart/redeploy the instance is ready.
+- [ ] If the change must persist, a change has been created in Git/persistent source.
+- [ ] Replicas have been checked to prevent prolonged runtime drift.
 
-## 15. Mục tiêu cần đạt sau bài học
+## 15. Learning Objectives
 
-Sau bài này, người học cần có khả năng:
+After this lesson, learners should be able to:
 
-- Giải thích được POST `/actuator/env` thay đổi Environment runtime của tiến trình nhận request.
-- Phân biệt runtime override với thay đổi Git/Config Server có lịch sử và khả năng tái lập.
-- Mô tả được `EnvironmentChangeEvent` và các thành phần có thể phản ứng với sự kiện.
-- Giải thích vì sao POST trên một replica không tự cập nhật các replica khác.
-- Phân biệt `/actuator/env` với `/actuator/refresh`.
-- Nhận diện bean có thể rebind và trường hợp singleton `@Value` vẫn giữ giá trị cũ.
-- Bảo vệ endpoint ghi cấu hình và tránh dùng nó để phân phối bí mật.
-- Lập kế hoạch rollback và chuyển một thay đổi tạm thành thay đổi bền vững.
+- Explain how POST `/actuator/env` modifies the runtime Environment of the receiving process.
+- Distinguish runtime overrides from Git/Config Server changes that have history and reproducibility.
+- Describe `EnvironmentChangeEvent` and which components can react to the event.
+- Explain why a POST on one replica does not automatically update other replicas.
+- Distinguish `/actuator/env` from `/actuator/refresh`.
+- Identify rebindable beans versus cases where singleton `@Value` keeps its old value.
+- Secure configuration write endpoints and avoid using them to distribute secrets.
+- Plan a rollback and promote a temporary change into a persistent change.
 
-**Tự kiểm tra:** Một operator POST `checkout.timeout=5s` lên replica A của `order-service`, sau đó restart replica A và thấy timeout quay lại `2s`; replica B chưa từng thay đổi. Hãy giải thích vì sao hành vi này đúng với runtime override, cách xác minh bean đã nhận giá trị tạm và các bước cần làm để đưa `5s` thành cấu hình chính thức cho toàn bộ dịch vụ.
+**Self-check:** An operator POSTs `checkout.timeout=5s` to replica A of `order-service`, then restarts replica A and sees timeout revert to `2s`; replica B never changed. Explain why this behavior is expected for a runtime override, how to verify the bean picked up the temporary value, and the steps needed to make `5s` the official configuration for the entire service.

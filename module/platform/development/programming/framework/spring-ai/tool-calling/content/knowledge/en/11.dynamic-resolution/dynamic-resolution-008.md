@@ -1,27 +1,27 @@
-# Quản lý thay đổi danh mục mà không làm sai hợp đồng đang sử dụng
+# Managing Catalog Changes Without Breaking Active Contracts
 
-Danh mục công cụ (tool catalog) thường thay đổi theo phiên bản sản phẩm, quyền của người dùng, tenant hoặc dịch vụ tích hợp. Một công cụ mới có thể được thêm vào, mô tả có thể được cải thiện, schema có thể mở rộng và một callback cũ có thể cần thay thế. Nếu cập nhật danh mục ngay trong lúc hội thoại đang chạy, mô hình có thể đã nhìn thấy schema cũ nhưng ứng dụng lại phân giải tên sang callback mới. Kết quả là cùng một tool call có thể được diễn giải theo hai hợp đồng khác nhau.
+A tool catalog frequently changes across product releases, user permissions, tenants, or external integrations. A new tool may be added, a description improved, a schema extended, and an old callback replaced. If the catalog is mutated in place while a conversation is active, the model might have seen the old schema while the application resolves the name to the new callback. As a result, a single tool call can end up interpreted under two incompatible contracts.
 
-Để tránh lỗi này, cần quản lý danh mục như một hợp đồng có phiên bản. Mỗi yêu cầu hội thoại nên sử dụng một snapshot bất biến gồm tool definition và callback tương ứng. Khi phát hành thay đổi, tạo snapshot mới rồi chuyển các yêu cầu mới sang phiên bản đó; những yêu cầu đang chạy tiếp tục dùng snapshot đã chụp. Với thay đổi không tương thích, giữ phiên bản cũ trong giai đoạn chuyển tiếp hoặc công bố một tên công cụ mới.
+To prevent this bug, manage the catalog as a versioned contract. Each conversation request should use an immutable snapshot containing matching tool definitions and callbacks. When releasing changes, create a new snapshot and route new requests to that version while in-flight requests continue using the snapshot they captured. For breaking changes, keep the old version during a transition period or publish a new tool name.
 
-Trong module `SPRING_AI_TOOL_CALLING`, mô hình chỉ nhìn thấy tên, mô tả và schema của các công cụ được ứng dụng cung cấp. `ToolCallbackResolver` giúp phân giải tên thành callback, nhưng bản thân resolver không quản lý tương thích schema, quyền truy cập hay vòng đời phiên bản. Những trách nhiệm đó thuộc về lớp quản lý danh mục và ứng dụng.
+In the `SPRING_AI_TOOL_CALLING` module, the model sees only the names, descriptions, and schemas of tools supplied by the application. `ToolCallbackResolver` helps map a name to a callback, yet the resolver itself does not manage schema compatibility, access permissions, or version lifecycles. Those responsibilities belong to the catalog management layer and the application.
 
-## 1. Tool catalog là một hợp đồng, không chỉ là danh sách callback
+## 1. A Tool Catalog Is a Contract, Not Just a List of Callbacks
 
-Một mục trong danh mục nên được quản lý với các thông tin sau:
+Each catalog entry should be managed with the following attributes:
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Component | Meaning | Example |
 |---|---|---|
-| Tool name | Định danh mô hình gửi trong tool call | `getOrderStatus` |
-| Description | Mục đích và điều kiện sử dụng | Tra cứu trạng thái đơn hàng theo mã |
-| Input schema | Các trường, kiểu dữ liệu và ràng buộc đầu vào | `orderId: string` |
-| Result contract | Cấu trúc hoặc ngữ nghĩa của kết quả callback | `status`, `carrier`, `estimatedDelivery` |
-| Callback implementation | Mã Java thực thi hợp đồng | `OrderStatusToolV1` |
-| Catalog version | Phiên bản snapshot chứa công cụ | `catalog-2026-11-27.3` |
-| Contract version | Phiên bản hợp đồng riêng của công cụ | `getOrderStatus:v1` |
-| Availability policy | Điều kiện công cụ được đưa vào request | Vai trò, tenant, feature flag |
+| Tool name | Identifier sent by the model in a tool call | `getOrderStatus` |
+| Description | Purpose and usage conditions | Look up order status by order ID |
+| Input schema | Input fields, types, and constraints | `orderId: string` |
+| Result contract | Structure or semantics of callback output | `status`, `carrier`, `estimatedDelivery` |
+| Callback implementation | Java code implementing the contract | `OrderStatusToolV1` |
+| Catalog version | Version of the snapshot containing the tool | `catalog-2026-11-27.3` |
+| Contract version | Tool-specific contract version | `getOrderStatus:v1` |
+| Availability policy | Conditions for including the tool in a request | Role, tenant, feature flag |
 
-`ToolDefinition` của Spring AI chứa ba phần mô hình nhìn thấy: `name`, `description` và `inputSchema`. `ToolCallback` còn chứa metadata thực thi và hai phương thức `call(...)`. Kết quả callback cũng là một phần của hợp đồng ở mức ứng dụng, dù không được mô tả trong input schema.
+Spring AI's `ToolDefinition` holds the three pieces visible to the model: `name`, `description`, and `inputSchema`. `ToolCallback` additionally holds execution metadata and the two `call(...)` methods. Callback output is also part of the application-level contract, even though it is not described in the input schema.
 
 ```mermaid
 flowchart TD
@@ -38,11 +38,11 @@ flowchart TD
     L --> D
 ```
 
-Điểm quan trọng là snapshot chứa cả định nghĩa và implementation tương ứng. Không nên lấy tool definition từ phiên bản A rồi tra callback theo một danh mục toàn cục đã chuyển sang phiên bản B.
+The key point is that a snapshot contains both the definitions and their corresponding implementations. Never read tool definitions from version A and then resolve callbacks from a global catalog that has already moved to version B.
 
-## 2. Vì sao cập nhật danh mục tại chỗ có thể phá hợp đồng?
+## 2. Why Can In-Place Catalog Updates Break Contracts?
 
-Giả sử mô hình nhận công cụ `getOrderStatus` với schema:
+Suppose the model receives the `getOrderStatus` tool with this schema:
 
 ```json
 {
@@ -55,7 +55,7 @@ Giả sử mô hình nhận công cụ `getOrderStatus` với schema:
 }
 ```
 
-Mô hình trả về tool call:
+The model returns a tool call:
 
 ```json
 {
@@ -64,66 +64,66 @@ Mô hình trả về tool call:
 }
 ```
 
-Trong lúc đó, ứng dụng cập nhật callback sang phiên bản mới yêu cầu thêm `regionCode`, đổi cách hiểu `orderId` hoặc trả về cấu trúc kết quả khác. Nếu resolver chỉ tra theo tên `getOrderStatus`, callback mới có thể nhận đối số được tạo theo schema cũ.
+Meanwhile, the application updates the callback to a new version that requires `regionCode`, reinterprets `orderId`, or returns a different result structure. If the resolver looks up solely by the name `getOrderStatus`, the new callback could receive arguments generated against the old schema.
 
-Các rủi ro thường gặp:
+Common risks include:
 
-- **Schema và callback lệch phiên bản:** mô hình gửi field theo schema cũ, callback mới đòi field mới.
-- **Ý nghĩa tham số thay đổi:** cùng `customerId` nhưng một phiên bản hiểu là ID nội bộ, phiên bản khác hiểu là mã công khai.
-- **Kết quả đổi cấu trúc:** mô hình đang chờ `status` nhưng callback mới chỉ trả `state`.
-- **Quyền thay đổi giữa request:** một công cụ mới được mở toàn cục khiến request cũ hoặc tenant khác có thể phân giải được nó.
-- **Cache không đồng bộ:** node A đã cập nhật callback nhưng node B vẫn giữ schema hoặc resolver cũ.
-- **Hội thoại đang chạy:** lịch sử hội thoại hoặc tool call được tạo theo catalog cũ nhưng lượt tiếp theo dùng catalog mới.
+- **Schema and callback version drift:** the model sends fields from the old schema, while the new callback expects new fields.
+- **Parameter semantics change:** the same `customerId` meant an internal ID in one version and a public code in another.
+- **Result structure change:** the model expects `status`, while the new callback returns only `state`.
+- **Mid-request permission shifts:** a new tool becomes globally visible, allowing old requests or other tenants to resolve it.
+- **Unsynchronized caches:** node A updated the callback while node B still serves the old schema or resolver.
+- **Active conversations:** conversation history or tool calls were generated under the old catalog, while the next turn uses the new catalog.
 
-Tên công cụ duy nhất chỉ giúp phân biệt callback trong một tập công cụ. Nó không đảm bảo hai implementation cùng tên có hợp đồng tương thích.
+A unique tool name only distinguishes callbacks within a single tool set. It does not guarantee that two implementations sharing a name share a compatible contract.
 
-## 3. Phân biệt catalog version và tool contract version
+## 3. Distinguishing Catalog Version from Tool Contract Version
 
-Hai loại phiên bản phục vụ hai mục đích khác nhau:
+The two version types serve different purposes:
 
-- **Catalog version** xác định một snapshot của toàn bộ tập công cụ được công bố tại một thời điểm.
-- **Tool contract version** xác định hợp đồng riêng của một công cụ, gồm tên, schema đầu vào, ngữ nghĩa và kết quả.
+- **Catalog version** identifies a snapshot of the entire set of tools published at a point in time.
+- **Tool contract version** identifies a single tool's contract, covering its name, input schema, semantics, and output.
 
-Ví dụ:
+Example:
 
-| Catalog | Công cụ | Contract |
+| Catalog | Tool | Contract |
 |---|---|---|
 | `catalog-17` | `getOrderStatus` | `v1` |
 | `catalog-18` | `getOrderStatus` | `v1` |
 | `catalog-18` | `searchOrders` | `v2` |
 | `catalog-19` | `getOrderStatus` | `v2` |
 
-Catalog `catalog-18` có thể chỉ thêm công cụ mới mà không đổi hợp đồng `getOrderStatus:v1`. Khi đó request cũ và mới có thể cùng dùng implementation `v1` nếu chính sách cho phép. Khi `getOrderStatus` đổi schema không tương thích, nên phát hành contract `v2` và giữ `v1` trong thời gian chuyển đổi.
+`catalog-18` can simply add a new tool without changing the `getOrderStatus:v1` contract. In that case, old and new requests can safely share the `v1` implementation if policy permits. When `getOrderStatus` undergoes an incompatible schema change, publish contract `v2` and retain `v1` during the transition period.
 
-Không nhất thiết phải đưa phiên bản vào mọi tên công cụ. Nếu thay đổi tương thích ngược, có thể giữ tên ổn định. Nếu thay đổi phá vỡ hợp đồng, dùng tên mới như `getOrderStatusV2` là cách rõ ràng để mô hình phân biệt hai khả năng. Tên phiên bản cũng phải tuân theo quy tắc duy nhất trong tập được cung cấp.
+You do not need to put a version suffix in every tool name. For backward-compatible changes, keep the name stable. For breaking changes, introducing a new name like `getOrderStatusV2` clearly lets the model distinguish between the two capabilities. Versioned names must also obey uniqueness within the supplied tool set.
 
-## 4. Phân loại thay đổi tương thích và không tương thích
+## 4. Classifying Compatible vs. Breaking Changes
 
-Trước khi phát hành catalog mới, hãy đánh giá cả schema đầu vào lẫn kết quả và ngữ nghĩa.
+Before publishing a new catalog, evaluate both the input schema and the output and semantics.
 
-| Thay đổi | Đánh giá thường gặp | Điều kiện cần kiểm tra |
+| Change | Typical Assessment | Conditions to Verify |
 |---|---|---|
-| Thêm một tool mới với tên duy nhất | Tương thích với tool cũ | Không trùng tên; chỉ expose cho đúng nhóm request |
-| Cải thiện description mà không đổi hành vi | Thường tương thích | Kiểm tra mô hình có chọn tool khác đi không |
-| Thêm trường đầu vào optional | Thường tương thích ngược | Callback cũ/new có xử lý khi trường bị bỏ qua; provider có hỗ trợ schema không |
-| Thêm trường đầu vào required | Phá vỡ hợp đồng | Model hoặc client cũ không biết giá trị mới để gửi |
-| Xóa hoặc đổi tên trường đầu vào | Phá vỡ hợp đồng | Tool call cũ có thể còn gửi trường cũ; strict schema có thể từ chối |
-| Đổi kiểu dữ liệu hoặc đơn vị | Phá vỡ hợp đồng | Ví dụ `weight` từ kilogram sang gram làm đổi ý nghĩa dù tên không đổi |
-| Thu hẹp enum hoặc miền giá trị | Có thể phá vỡ | Model cũ có thể gửi giá trị trước đây hợp lệ |
-| Mở rộng enum | Có điều kiện | Callback/service downstream phải chấp nhận giá trị mới |
-| Thêm trường vào JSON result | Thường tương thích nếu consumer bỏ qua field lạ | Kiểm tra prompt, parser và strict consumer |
-| Xóa/đổi kiểu trường result | Phá vỡ hợp đồng | Mô hình hoặc ứng dụng có thể phụ thuộc field cũ |
-| Thay đổi ngữ nghĩa hoặc tác động phụ | Phá vỡ dù schema không đổi | Kiểm tra authorization, xác nhận và hành vi nghiệp vụ |
+| Adding a new tool with a unique name | Compatible with existing tools | No name collisions; expose only to eligible requests |
+| Improving description without changing behavior | Usually compatible | Verify whether model tool selection shifts |
+| Adding an optional input field | Usually backward compatible | Old/new callback handles omitted field; provider supports the schema |
+| Adding a required input field | Breaking change | Old models or clients will not know to send the new value |
+| Removing or renaming an input field | Breaking change | Old tool calls may still send the old field; strict schemas may reject |
+| Changing data type or unit | Breaking change | For example, changing `weight` from kilograms to grams alters meaning without changing the name |
+| Narrowing an enum or value domain | Potentially breaking | Old models may send values that used to be valid |
+| Expanding an enum | Conditional | Downstream callbacks/services must accept the new values |
+| Adding a field to JSON result | Usually compatible if consumers ignore unknown fields | Check prompts, parsers, and strict consumers |
+| Removing or changing type of a result field | Breaking change | Models or application code may depend on the old field |
+| Changing semantics or side effects | Breaking even when schema is unchanged | Review authorization, confirmations, and business behavior |
 
-“Thêm trường optional” chỉ tương thích nếu callback có default an toàn và provider/model chấp nhận cách biểu diễn optional. Một số chế độ strict có quy tắc riêng về `required`, nullable và `additionalProperties`; hãy kiểm tra schema cuối cùng với từng model provider.
+"Adding an optional field" is compatible only if the callback provides a safe default and the provider/model accepts the optional representation. Some strict modes impose specific rules around `required`, nullable types, and `additionalProperties`; test the final schema against each model provider.
 
-Đổi description cũng có thể thay đổi lựa chọn công cụ của mô hình. Dù không phá cấu trúc JSON, đây vẫn là thay đổi hành vi cần kiểm thử với các câu hỏi đại diện.
+Changing a description can also alter which tool the model picks. Even though it does not break JSON structure, it remains a behavioral change that should be tested against representative prompts.
 
-## 5. Dùng snapshot bất biến cho mỗi request
+## 5. Using an Immutable Snapshot Per Request
 
-Mỗi request nên chụp một snapshot trước khi gọi mô hình. Snapshot giữ callback list và version cố định trong suốt vòng tool calling.
+Each request should capture a snapshot before calling the model. The snapshot keeps the callback list and version fixed throughout the entire tool calling loop.
 
-Ví dụ lớp snapshot đơn giản:
+Example of a simple snapshot class:
 
 ```java
 public final class ToolCatalogSnapshot {
@@ -160,9 +160,9 @@ public final class ToolCatalogSnapshot {
 }
 ```
 
-Snapshot dùng `List.copyOf` và map không thể sửa sau khi khởi tạo. Việc kiểm tra tên trùng diễn ra trước khi snapshot được đưa vào sử dụng. Callback bên trong cũng nên bất biến về `ToolDefinition`, schema và contract version; không thay đổi definition sau khi đã công bố.
+The snapshot uses `List.copyOf` and an unmodifiable map after construction. Duplicate-name validation happens before the snapshot enters service. Callbacks inside should also be immutable with respect to `ToolDefinition`, schema, and contract version; never mutate a definition after publishing it.
 
-Application service chọn snapshot, áp dụng quyền và đăng ký đúng callback list cho request:
+An application service selects the snapshot, enforces permissions, and registers the exact callback list for the request:
 
 ```java
 public String ask(String question, AuthenticatedUser user) {
@@ -182,13 +182,13 @@ public String ask(String question, AuthenticatedUser user) {
 }
 ```
 
-Trong ví dụ, `catalogService.snapshotFor(user)` trả về snapshot đã được lọc theo chính sách phía server. Mô hình chỉ nhận các tool definition trong `snapshot.callbacks()`. Các callback thuộc snapshot đó được dùng trong quá trình thực thi cùng request. `catalogVersion` trong `ToolContext` hữu ích cho log và kiểm tra nhất quán; không dùng nó thay cho authorization.
+In this example, `catalogService.snapshotFor(user)` returns a snapshot already filtered by server-side policy. The model sees only the tool definitions in `snapshot.callbacks()`. The callbacks from that snapshot execute throughout the same request. `catalogVersion` in `ToolContext` is helpful for logging and consistency checks; never use it as a substitute for authorization.
 
-Lưu ý: trong Spring AI 2.1, `.tools(...)` theo request được cộng thêm vào `defaultTools(...)` của client, không thay thế danh sách mặc định. Nếu cần kiểm soát catalog chính xác theo request, hãy giữ client đó không có các default tool không thuộc snapshot. Có thể dành default tools cho một tập nhỏ, ổn định và được phép trong mọi request.
+Note: in Spring AI 2.1, per-request `.tools(...)` appends to the client's `defaultTools(...)` rather than replacing the default list. If strict per-request catalog control is needed, keep that client free of default tools outside the snapshot. Reserve default tools for a small, stable set permitted across all requests.
 
-## 6. Công bố catalog mới theo cách nguyên tử
+## 6. Publishing a New Catalog Atomically
 
-Không cập nhật từng phần tử trong một map đang được request khác đọc. Hãy tạo snapshot hoàn chỉnh, kiểm tra nó, sau đó thay con trỏ active bằng một thao tác nguyên tử.
+Never mutate individual entries inside a map being read concurrently by active requests. Build a complete snapshot, validate it, and swap the active pointer atomically.
 
 ```java
 @Component
@@ -214,26 +214,26 @@ public class ActiveToolCatalog {
         if (snapshot.callbacks().isEmpty()) {
             throw new IllegalArgumentException("Tool catalog must not be empty");
         }
-        // Thực hiện contract checks, policy checks và compatibility checks tại đây.
+        // Perform contract checks, policy checks, and compatibility checks here.
     }
 }
 ```
 
-Một request gọi `current()` đúng một lần và giữ biến snapshot đó cho toàn bộ vòng lặp. Khi `publish(next)` xảy ra, các request mới nhận snapshot mới; request cũ vẫn giữ tham chiếu đến snapshot cũ. Không sửa callback hoặc map bên trong snapshot cũ.
+A request calls `current()` once and holds that snapshot reference for the entire loop. When `publish(next)` occurs, new requests receive the new snapshot while in-flight requests retain their reference to the old snapshot. Never mutate callbacks or maps inside an older snapshot.
 
-Trong hệ thống nhiều instance, `AtomicReference` chỉ bảo đảm tính nguyên tử trong một JVM. Cần thêm cơ chế phát hành phiên bản chung:
+In multi-instance deployments, `AtomicReference` guarantees atomicity only within a single JVM. A shared release mechanism is also needed:
 
-1. Lưu catalog version và nội dung snapshot trong nguồn dữ liệu trung tâm.
-2. Validate và đánh dấu version mới là `READY`.
-3. Phát sự kiện catalog version mới qua message bus hoặc cơ chế invalidation.
-4. Mỗi instance tải và kiểm tra snapshot mới, sau đó atomically swap local reference.
-5. Ghi nhận instance nào đang phục vụ version nào và cảnh báo nếu một instance tụt phiên bản quá lâu.
+1. Store the catalog version and snapshot contents in a central data store.
+2. Validate and mark the new version as `READY`.
+3. Broadcast the new catalog version event over a message bus or invalidation mechanism.
+4. Each instance loads and validates the new snapshot, then atomically swaps its local reference.
+5. Track which version each instance is serving and alert if any instance lags behind for too long.
 
-Không để instance nhận event trước khi dữ liệu snapshot đã được commit. Sự kiện nên chứa version hoặc ID bất biến để consumer tải đúng bản đã hoàn tất.
+Do not let instances receive the event before snapshot data has been committed. Events should carry an immutable version or ID so consumers fetch the exact finalized snapshot.
 
-## 7. Vai trò và giới hạn của ToolCallbackResolver
+## 7. Role and Limitations of ToolCallbackResolver
 
-`ToolCallbackResolver` là interface phân giải một tên công cụ thành callback:
+`ToolCallbackResolver` is the interface for resolving a tool name into a callback:
 
 ```java
 public interface ToolCallbackResolver {
@@ -242,9 +242,9 @@ public interface ToolCallbackResolver {
 }
 ```
 
-Spring AI có `StaticToolCallbackResolver` để phân giải từ danh sách callback tĩnh. Trong Spring Boot auto-configuration hiện hành, resolver mặc định được tạo từ các bean `ToolCallback` và công cụ do `ToolCallbackProvider` cung cấp (một số MCP provider được loại khỏi eager listing để tránh gọi mạng lúc khởi động).
+Spring AI provides `StaticToolCallbackResolver` to resolve from a static callback list. In current Spring Boot auto-configuration, the default resolver is built from `ToolCallback` beans and tools provided by `ToolCallbackProvider` (certain MCP providers are excluded from eager listing to avoid network calls at startup).
 
-Với catalog thay đổi theo phiên bản, có thể xây dựng resolver dựa trên snapshot:
+For versioned catalogs, you can build a resolver backed by a snapshot:
 
 ```java
 public final class SnapshotToolCallbackResolver implements ToolCallbackResolver {
@@ -262,20 +262,20 @@ public final class SnapshotToolCallbackResolver implements ToolCallbackResolver 
 }
 ```
 
-Resolver này gắn với một snapshot cụ thể. Nếu dùng một resolver như vậy trong custom tool-calling loop, hãy bảo đảm cùng snapshot đã được dùng để tạo tool definitions gửi mô hình.
+This resolver is bound to a specific snapshot. If you use such a resolver in a custom tool-calling loop, ensure the exact same snapshot generated the tool definitions sent to the model.
 
-Không nên mặc định rằng một resolver singleton toàn cục có thể giữ đúng hợp đồng của mọi request. Chữ ký `resolve(String toolName)` chỉ nhận tên, không nhận catalog version, session ID, tenant hay request context. Nếu cùng một tên tồn tại ở `v1` và `v2`, resolver toàn cục không thể biết mô hình đang trả tool call theo schema nào chỉ từ tên đó.
+Never assume a global singleton resolver can preserve every request's contract. The `resolve(String toolName)` signature receives only the name—no catalog version, session ID, tenant, or request context. If the same name exists in `v1` and `v2`, a global resolver cannot tell from the name alone which schema the model used to generate the tool call.
 
-Vì vậy:
+Therefore:
 
-- Với request cần catalog hoặc quyền riêng, ưu tiên chọn snapshot ở application service rồi truyền callback list tường minh bằng `.tools(...)`.
-- Với custom loop, có thể tạo resolver gắn với snapshot của request/phiên và dùng resolver đó trong `ToolCallingManager` của loop.
-- Chỉ dùng resolver toàn cục cho tên có ngữ nghĩa ổn định hoặc khi tên đã chứa version và chính sách truy cập được kiểm soát.
-- Không dùng cache chỉ theo tên nếu callback có thể thay đổi theo version, tenant hoặc quyền.
+- For requests needing per-request catalogs or permissions, select the snapshot in the application service and pass the explicit callback list via `.tools(...)`.
+- For custom loops, construct a resolver bound to the request/session snapshot and pass that resolver into the loop's `ToolCallingManager`.
+- Use a global resolver only for names with stable semantics, or when names include explicit versions and access policies are strictly controlled.
+- Never cache solely by name if callbacks can vary by version, tenant, or permission.
 
-## 8. Hiểu đúng resolution fallback ở Spring AI 2.x
+## 8. Understanding Resolution Fallback Correctly in Spring AI 2.x
 
-Trong Spring AI 2.1, `ToolCallingManager` thực thi các callback được gắn với request. Nếu model yêu cầu một tên không có trong callback list của request, cơ chế fallback có thể tra tên đó qua `ToolCallbackResolver`, nhưng fallback hiện tắt mặc định.
+In Spring AI 2.1, `ToolCallingManager` executes callbacks attached to the request. If the model requests a name absent from the request's callback list, the fallback mechanism can look up that name through `ToolCallbackResolver`, though fallback is disabled by default.
 
 ```yaml
 spring:
@@ -286,7 +286,7 @@ spring:
           enabled: false
 ```
 
-Chỉ bật fallback khi ứng dụng thực sự cần hành vi đó và đã kiểm soát toàn bộ tập callback resolver có thể trả về:
+Enable fallback only when the application genuinely needs that behavior and strictly controls the entire set of callbacks the resolver can return:
 
 ```yaml
 spring:
@@ -297,7 +297,7 @@ spring:
           enabled: true
 ```
 
-Hoặc khi tự tạo `ToolCallingManager`:
+Or when constructing `ToolCallingManager` manually:
 
 ```java
 ToolCallingManager manager = ToolCallingManager.builder()
@@ -306,27 +306,27 @@ ToolCallingManager manager = ToolCallingManager.builder()
         .build();
 ```
 
-Fallback làm tăng phạm vi công cụ có thể thực thi: mô hình có thể gọi một callback mà request hiện tại không đính kèm nếu resolver tìm thấy tên. Nếu resolver toàn cục chứa công cụ xóa dữ liệu, hoàn tiền hoặc thay đổi tài khoản, việc bật fallback có thể vượt qua ý định giới hạn tool list của request. Không dùng fallback như cơ chế tự động cập nhật catalog cho mọi tenant.
+Fallback expands the scope of executable tools: the model can invoke a callback the current request did not attach if the resolver finds the name. If the global resolver contains data-deletion, refund, or account-mutation tools, enabling fallback can bypass the request's intended tool-list restriction. Never use fallback as an automatic catalog-update mechanism across tenants.
 
-## 9. Khác biệt quan trọng giữa Spring AI 1.x và 2.x
+## 9. Important Differences Between Spring AI 1.x and 2.x
 
-Các ví dụ động cần được đọc theo đúng phiên bản:
+Dynamic examples must be interpreted according to the exact version:
 
-| Khía cạnh | Spring AI 1.x | Spring AI 2.x |
+| Aspect | Spring AI 1.x | Spring AI 2.x |
 |---|---|---|
-| Phân giải theo tên | Có `toolNames(...)` và `SpringBeanToolCallbackResolver` cho các bean function | Pattern resolver bean function theo tên đã bị loại bỏ |
-| Công cụ dạng function bean | Có thể đăng ký `Function`, `Supplier`, `Consumer`, `BiFunction` và phân giải theo tên bean | Đăng ký callback tường minh bằng `FunctionToolCallback` hoặc `ToolCallback` bean |
-| Công cụ theo request | Truyền callback hoặc tên theo API phiên bản | `.tools(...)` / `.defaultTools(...)` với POJO, `ToolCallback`, `ToolCallbackProvider` |
-| Resolver | `DelegatingToolCallbackResolver` kết hợp resolver con là pattern phổ biến | `ToolCallbackResolver` vẫn tồn tại cho phân giải động và resolution fallback; callback của request là phạm vi thực thi mặc định |
-| Fallback | Hành vi phân giải bean theo tên gắn với resolver cũ | Fallback resolver cho callback ngoài request tắt mặc định từ 2.0.1 |
+| Name-based resolution | Included `toolNames(...)` and `SpringBeanToolCallbackResolver` for function beans | The name-resolved function bean resolver pattern was removed |
+| Function-bean tools | Could register `Function`, `Supplier`, `Consumer`, `BiFunction` and resolve by bean name | Register explicit callbacks via `FunctionToolCallback` or `ToolCallback` beans |
+| Per-request tools | Passed callbacks or names using the version's API | `.tools(...)` / `.defaultTools(...)` with POJOs, `ToolCallback`, `ToolCallbackProvider` |
+| Resolver | `DelegatingToolCallbackResolver` composing child resolvers was common | `ToolCallbackResolver` still exists for dynamic resolution and resolution fallback; request callbacks form the default execution scope |
+| Fallback | Name-based bean resolution tied to the legacy resolver | Resolver fallback for callbacks outside the request is disabled by default since 2.0.1 |
 
-Spring AI 2.0 loại bỏ `SpringBeanToolCallbackResolver` và API `toolNames(...)` dùng để phân giải bare function bean theo tên. Khi nâng cấp, chuyển các function bean thành bean `ToolCallback` tường minh hoặc truyền callback/đối tượng `@Tool` trực tiếp. Không sao chép ví dụ 1.x vào ứng dụng 2.x mà không kiểm tra API.
+Spring AI 2.0 removed `SpringBeanToolCallbackResolver` and the `toolNames(...)` API for resolving bare function beans by name. When upgrading, convert function beans into explicit `ToolCallback` beans or pass callbacks/`@Tool` objects directly. Never copy 1.x examples into a 2.x application without checking the API.
 
-## 10. Giữ tương thích bằng adapter và alias
+## 10. Preserving Compatibility with Adapters and Aliases
 
-Khi thay đổi hợp đồng không thể thực hiện theo kiểu additive, giữ một adapter cho phiên bản cũ trong giai đoạn chuyển tiếp.
+When a contract change cannot be made additively, maintain an adapter for the old version during the transition period.
 
-Ví dụ, hợp đồng cũ nhận `orderId`; hợp đồng mới nhận thêm `includeShipment` và trả thêm dữ liệu vận chuyển:
+For example, the old contract accepts `orderId`; the new contract adds `includeShipment` and returns shipping data:
 
 ```java
 public record OrderStatusRequestV1(String orderId) {}
@@ -345,151 +345,151 @@ public record OrderStatusResponseV2(
         ShipmentSummary shipment) {}
 ```
 
-Có thể giữ hai tool definition song song:
+You can keep both tool definitions in parallel:
 
 ```java
 ToolCallback orderStatusV1 = FunctionToolCallback
         .builder("getOrderStatus", (OrderStatusRequestV1 request) ->
                 orderService.findStatusV1(request.orderId()))
-        .description("Tra cứu trạng thái đơn hàng theo mã đơn hàng.")
+        .description("Look up order status by order ID.")
         .inputType(OrderStatusRequestV1.class)
         .build();
 
 ToolCallback orderStatusV2 = FunctionToolCallback
         .builder("getOrderStatusV2", (OrderStatusRequestV2 request) ->
                 orderService.findStatusV2(request.orderId(), request.includeShipment()))
-        .description("Tra cứu trạng thái đơn hàng và tùy chọn thông tin vận chuyển.")
+        .description("Look up order status and optional shipping details.")
         .inputType(OrderStatusRequestV2.class)
         .build();
 ```
 
-Ứng dụng có thể đưa cả hai callback vào catalog trong giai đoạn migration, hoặc chỉ đưa `v1`/`v2` theo cohort người dùng. Adapter `v1` có thể gọi service mới rồi chuyển kết quả về `OrderStatusResponseV1`, giữ nguyên hợp đồng cũ trong khi nội bộ đã nâng cấp.
+The application can include both callbacks in the catalog during migration, or serve `v1`/`v2` by user cohort. The `v1` adapter can call the new service internally and map the result back to `OrderStatusResponseV1`, preserving the legacy contract while internal logic upgrades.
 
-Không giữ alias cũ vô thời hạn nếu nó làm mơ hồ lựa chọn của mô hình. Description phải giải thích rõ phạm vi và khi nào dùng từng phiên bản. Khi đã hết thời gian chuyển đổi và không còn request/session nào dùng `v1`, mới gỡ alias và callback cũ.
+Do not retain old aliases indefinitely if they make model selection ambiguous. Descriptions must clearly explain scope and when to use each version. Remove old aliases and callbacks only after the transition window ends and no active requests/sessions still depend on `v1`.
 
-## 11. Quy trình rollout thay đổi catalog
+## 11. Rollout Workflow for Catalog Changes
 
-Một quy trình phát hành có thể chia thành các giai đoạn:
+A release workflow can be broken into stages:
 
-1. **Thiết kế:** ghi lại tool name, schema, result contract, side effects, quyền và phiên bản hiện hành.
-2. **Phân loại thay đổi:** xác định thay đổi additive hay breaking; nếu breaking, tạo contract version mới hoặc tên tool mới.
-3. **Xây dựng song song:** tạo callback mới và giữ callback cũ. Không sửa object callback đang phục vụ request.
-4. **Kiểm tra trước publish:** kiểm tra tên duy nhất, JSON schema, compatibility fixtures, authorization và hành vi kết quả.
-5. **Canary:** expose catalog mới cho một nhóm request/tenant nhỏ qua policy phía server hoặc feature flag.
-6. **Quan sát:** đo tỷ lệ gọi, lỗi deserialize, lỗi nghiệp vụ, callback latency và tỷ lệ model chọn sai tool theo catalog version.
-7. **Mở rộng:** tăng cohort khi metrics ổn định; giữ khả năng quay lại snapshot trước.
-8. **Deprecate:** đánh dấu công cụ cũ là deprecated trong metadata quản trị và ngừng expose cho request mới sau khi traffic giảm về mức chấp nhận được.
-9. **Retire:** gỡ callback cũ sau khi hết thời gian sống của request/session, dữ liệu hội thoại và các consumer còn phụ thuộc.
+1. **Design:** document tool name, schema, result contract, side effects, permissions, and current version.
+2. **Classify the change:** determine whether it is additive or breaking; if breaking, create a new contract version or tool name.
+3. **Build in parallel:** create the new callback while keeping the old callback intact. Never mutate a callback object serving live requests.
+4. **Pre-publish checks:** validate unique names, JSON schemas, compatibility fixtures, authorization, and output behavior.
+5. **Canary:** expose the new catalog to a small cohort of requests/tenants via server-side policy or feature flags.
+6. **Observe:** measure call volume, deserialization errors, business errors, callback latency, and model mis-selection rates by catalog version.
+7. **Expand:** grow the cohort once metrics stabilize; keep the ability to roll back to the previous snapshot.
+8. **Deprecate:** mark the old tool deprecated in administrative metadata and stop exposing it to new requests once traffic drops to an acceptable threshold.
+9. **Retire:** remove the old callback after active requests/sessions, conversation data, and remaining dependent consumers have expired.
 
-Không xóa callback cũ ngay sau khi publish schema mới. Các request đang chạy có thể vẫn giữ snapshot cũ; các hội thoại nhiều lượt hoặc client tích hợp cũng có thể còn phát ra tên cũ.
+Never delete the old callback immediately after publishing a new schema. In-flight requests may still hold the old snapshot; multi-turn conversations or integrated clients can also continue emitting the old name.
 
-## 12. Rollback và quản lý cache
+## 12. Rollback and Cache Management
 
-Rollback nên là thao tác chuyển active pointer về một snapshot đã được kiểm tra, không phải sửa ngược từng callback tại chỗ.
+Rollback should mean switching the active pointer back to an already-verified snapshot, not patching individual callbacks in place.
 
-Một snapshot nên có:
+A snapshot should record:
 
-- Version bất biến và thời điểm tạo.
-- Hash của danh sách tên, description và schema.
-- Danh sách contract version của từng tool.
-- Nguồn phát hành và trạng thái rollout.
-- Kết quả kiểm tra compatibility.
+- Immutable version and creation timestamp.
+- Hash of the list of names, descriptions, and schemas.
+- Contract version of each tool.
+- Release source and rollout status.
+- Compatibility verification results.
 
-Cache callback nên được khóa theo ít nhất `catalogVersion + toolName` hoặc theo contract version/schema hash. Cache chỉ theo tên có thể trả callback cũ hoặc mới không đúng với schema mà request đã nhìn thấy.
+Callback caches should be keyed by at least `catalogVersion + toolName`, or by contract version/schema hash. Caching solely by name can serve a stale or newer callback that mismatches the schema the request actually saw.
 
-Với hệ thống nhiều instance:
+In multi-instance deployments:
 
-- Dùng event invalidation có version để mọi node biết snapshot mới.
-- Giữ snapshot trước đó trong khoảng thời gian rollback.
-- Không dùng TTL làm cơ chế duy nhất nếu việc cập nhật cần đồng bộ nhanh.
-- Ghi metrics cho version active của từng instance.
-- Khi node không tải được snapshot mới, giữ snapshot hợp lệ cũ và báo trạng thái stale; không công bố một danh mục nửa cũ nửa mới.
+- Use versioned invalidation events so every node learns about new snapshots.
+- Retain the prior snapshot for the rollback window.
+- Do not rely solely on TTL when updates require rapid synchronization.
+- Emit metrics for each instance's active version.
+- If a node fails to load a new snapshot, keep the last valid snapshot and report a stale status; never serve a half-old, half-new catalog.
 
-Nếu một phiên hội thoại cần duy trì hợp đồng xuyên nhiều request, lưu catalog version vào session state và chọn lại snapshot tương ứng ở request kế tiếp. Nếu version cũ đã bị retire, ứng dụng cần một chính sách migration rõ ràng như ánh xạ qua adapter hoặc khởi tạo hội thoại mới. Không âm thầm chuyển một tool call cũ sang callback có ngữ nghĩa khác.
+If a conversation session must preserve its contract across multiple requests, store the catalog version in session state and select the matching snapshot on subsequent requests. If the old version has already been retired, the application needs an explicit migration policy such as adapter mapping or starting a new conversation. Never silently route an old tool call to a callback with different semantics.
 
-## 13. Phân quyền vẫn phải kiểm tra ở thời điểm thực thi
+## 13. Authorization Must Still Be Checked at Execution Time
 
-Catalog có thể được lọc theo vai trò hoặc tenant để giảm số công cụ mô hình nhìn thấy. Tuy nhiên, việc một tool có mặt trong snapshot không phải bằng chứng người dùng còn quyền tại thời điểm callback chạy.
+Catalogs can be filtered by role or tenant to reduce the tools visible to the model. However, a tool appearing in a snapshot does not prove the user still holds permission when the callback executes.
 
-Hãy duy trì hai lớp:
+Maintain two layers:
 
-- **Exposure policy:** quyết định tool nào xuất hiện trong tool definitions của request dựa trên principal, tenant, feature flag và mục đích use case.
-- **Execution authorization:** callback/service kiểm tra lại user, tenant, resource và action trước khi thực hiện.
+- **Exposure policy:** determines which tools appear in the request's tool definitions based on principal, tenant, feature flags, and use case.
+- **Execution authorization:** the callback/service re-verifies user, tenant, resource, and action right before execution.
 
-Quyền có thể bị thu hồi sau khi request bắt đầu. Với thao tác nhạy cảm, service cần kiểm tra chính sách mới nhất tại thời điểm thực thi. `ToolContext` nên mang danh tính được xác thực và catalog version để trace; không nhận `userId`, `tenantId`, role hoặc quyền từ arguments do mô hình tạo.
+Permissions can be revoked after a request starts. For sensitive operations, the service must evaluate the latest policy at execution time. `ToolContext` should carry authenticated identity and catalog version for tracing; never accept `userId`, `tenantId`, roles, or permissions from model-generated arguments.
 
-Đặc biệt, không bật resolver fallback toàn cục để “dễ tìm công cụ”. Nếu cần fallback, resolver phải chỉ trả callback trong allowlist phù hợp với phạm vi bảo mật. Vì `resolve(String)` không nhận request context, việc lọc theo tenant/user phải được thực hiện trước khi tạo resolver theo request hoặc bên trong callback bằng context đáng tin cậy.
+In particular, never enable global resolver fallback simply to "make tools easier to find." When fallback is required, the resolver must return only callbacks within an allowlist matching the security boundary. Because `resolve(String)` receives no request context, per-tenant/per-user filtering must happen before constructing a per-request resolver or inside the callback using trusted context.
 
-## 14. Kiểm thử hợp đồng trước và sau khi cập nhật
+## 14. Contract Testing Before and After Updates
 
-Kiểm thử catalog cần xác minh không chỉ callback chạy mà còn schema mà mô hình đã nhìn thấy vẫn khớp với implementation.
+Catalog testing must verify not only that callbacks run, but also that schemas seen by the model still match their implementations.
 
-| Nhóm kiểm thử | Nội dung | Kỳ vọng |
+| Test Category | Content | Expectation |
 |---|---|---|
-| Snapshot | Tạo snapshot từ danh sách callback | Tên duy nhất; list/map bất biến |
-| Schema contract | So sánh `ToolDefinition.inputSchema()` với fixture | Không có thay đổi breaking ngoài dự kiến |
-| Result contract | Kiểm tra JSON/text result | Field và ngữ nghĩa cũ vẫn được giữ trong phiên bản cũ |
-| Request binding | Chụp snapshot v1 rồi publish v2 | Request v1 vẫn gọi callback v1 |
-| New request | Tạo request sau publish | Nhận đúng callback và schema v2 |
-| Resolver | Tìm tên có/không có trong snapshot | Trả đúng callback hoặc `null` |
-| Fallback | Callback không nằm trong request | Không thực thi khi fallback tắt; chỉ thực thi nếu chính sách cho phép khi bật |
-| Rollback | Chuyển active snapshot về version trước | Request mới dùng version cũ đã kiểm tra |
-| Cache | Cùng tên ở hai contract version | Không trả callback từ cache sai version |
-| Tenant | Hai tenant có catalog khác nhau | Không lộ tool hoặc dữ liệu chéo tenant |
-| Concurrency | Nhiều request đồng thời khi publish | Mỗi request dùng một snapshot nhất quán |
-| Session migration | Hội thoại còn giữ version cũ | Có adapter hoặc chính sách hết hạn rõ ràng |
+| Snapshot | Build snapshot from callback list | Unique names; immutable list and map |
+| Schema contract | Compare `ToolDefinition.inputSchema()` with fixture | No unintended breaking changes |
+| Result contract | Inspect JSON/text results | Legacy fields and semantics remain intact in old versions |
+| Request binding | Capture v1 snapshot then publish v2 | v1 requests still invoke v1 callbacks |
+| New request | Create request after publish | Receives v2 callbacks and schemas |
+| Resolver | Look up names present/absent in snapshot | Returns exact callback or `null` |
+| Fallback | Callback absent from request | Does not execute when fallback is off; executes only if policy allows when on |
+| Rollback | Switch active snapshot to prior version | New requests use verified prior version |
+| Cache | Same name across two contract versions | Never returns a callback from the wrong cached version |
+| Tenant | Two tenants with distinct catalogs | No cross-tenant tool or data leakage |
+| Concurrency | Concurrent requests during publish | Each request uses one consistent snapshot |
+| Session migration | Conversation still holds old version | Explicit adapter or expiration policy applies |
 
-Nên giữ fixture cho tool call cũ để bảo đảm callback mới không vô tình nhận payload cũ theo cách sai. Với thay đổi description, chạy bộ câu hỏi đại diện để quan sát mô hình có chọn đúng công cụ hay không. Kiểm thử provider thật có thể chạy ở stage riêng; unit test snapshot và schema không cần gọi model.
+Keep fixtures for legacy tool calls to confirm new callbacks do not accidentally misinterpret old payloads. For description edits, run representative prompt suites to observe whether tool selection remains accurate. Live provider tests can run in a separate stage; snapshot and schema unit tests require no model calls.
 
-## 15. Quan sát catalog trong môi trường chạy
+## 15. Observing the Catalog in Production
 
-Metrics và log nên gắn với catalog version và contract version, không chỉ tên công cụ. Những thông tin hữu ích gồm:
+Metrics and logs should include catalog version and contract version, not just tool names. Useful fields include:
 
 - `catalogVersion`, `toolName`, `contractVersion`.
-- Request/session correlation ID và tenant đã được chuẩn hóa hoặc ẩn danh phù hợp.
-- Số lần callback được gọi, thành công, thất bại và bị từ chối quyền.
-- Lỗi schema/deserialization và mã lỗi nghiệp vụ.
-- Độ trễ callback và tỷ lệ timeout.
-- Tỷ lệ gọi công cụ cũ sau khi công bố phiên bản mới.
-- Version active trên từng instance và trạng thái đồng bộ.
+- Request/session correlation ID and properly normalized or anonymized tenant ID.
+- Callback invocation counts, successes, failures, and authorization denials.
+- Schema/deserialization errors and business error codes.
+- Callback latency and timeout rates.
+- Invocation rate of deprecated tools after publishing a new version.
+- Active version per instance and synchronization status.
 
-Không ghi raw arguments hoặc kết quả đầy đủ nếu chứa dữ liệu cá nhân, thông tin thanh toán hay bí mật. Có thể ghi hash schema và mã lỗi để so sánh giữa các lần phát hành mà không lưu payload nhạy cảm.
+Do not log raw arguments or full results if they contain personal data, payment details, or secrets. You can log schema hashes and error codes to compare across releases without storing sensitive payloads.
 
-Spring AI cung cấp Micrometer observation cho tool call, bao gồm tên công cụ, metadata và thời gian thực thi. Có thể bổ sung catalog version bằng observation convention hoặc instrumentation ở application layer. Việc export arguments/result vào span cần cân nhắc dữ liệu nhạy cảm; mặc định Spring AI không bật xuất các nội dung đó.
+Spring AI provides Micrometer observations for tool calls, capturing tool name, metadata, and execution duration. You can attach catalog version via observation conventions or application-layer instrumentation. Exporting arguments/results onto spans requires careful sensitive-data review; Spring AI keeps those contents disabled by default.
 
-## 16. Những cách cập nhật dễ phá hợp đồng
+## 16. Update Patterns That Easily Break Contracts
 
-| Cách làm | Vấn đề | Cách quản lý tốt hơn |
+| Practice | Problem | Better Management Approach |
 |---|---|---|
-| Thay callback trong map toàn cục ngay khi request đang chạy | Schema cũ có thể gọi implementation mới | Chụp snapshot bất biến theo request |
-| Chỉ version schema nhưng không version result | Model nhận kết quả khác cấu trúc so với dự kiến | Version cả input và result contract |
-| Cache callback chỉ theo tên | Có thể dùng nhầm implementation giữa catalog version | Cache theo catalog/contract version và schema hash |
-| Bật resolution fallback để tự tìm mọi tool | Model có thể gọi công cụ không nằm trong request | Giữ fallback tắt hoặc dùng resolver allowlist theo request |
-| Đổi ý nghĩa tham số nhưng giữ tên | Tool call vẫn parse được nhưng thực hiện sai nghiệp vụ | Tạo contract/name mới và giữ adapter cũ |
-| Xóa tool cũ ngay sau rollout | Hội thoại hoặc consumer cũ vẫn gọi tên cũ | Deprecate, quan sát traffic rồi retire |
-| Chỉ cập nhật một instance | Các node có danh mục khác nhau | Phát hành snapshot có version và đồng bộ qua event |
-| Chỉ kiểm tra schema JSON | Không phát hiện thay đổi description, result hoặc quyền | Contract test toàn bộ hành vi công cụ |
+| Mutating callbacks in a global map during active requests | Old schemas can invoke new implementations | Capture an immutable snapshot per request |
+| Versioning schemas without versioning results | Model receives unexpected output structures | Version both input and result contracts |
+| Caching callbacks solely by name | Can invoke the wrong implementation across catalog versions | Cache by catalog/contract version and schema hash |
+| Enabling resolution fallback to discover all tools | Model can call tools omitted from the request | Keep fallback off or use a per-request allowlisted resolver |
+| Changing parameter meaning while keeping the name | Tool call parses but executes wrong business logic | Create a new contract/name and keep an old adapter |
+| Deleting old tools immediately after rollout | Active conversations or legacy consumers still call old names | Deprecate, monitor traffic, then retire |
+| Updating only a single instance | Nodes serve inconsistent catalogs | Publish versioned snapshots and sync via events |
+| Testing only JSON schemas | Misses description, result, or permission regressions | Contract-test full tool behavior |
 
-## 17. Checklist quản lý catalog an toàn
+## 17. Checklist for Safe Catalog Management
 
-- Mỗi snapshot có version bất biến và danh sách callback đã kiểm tra tên duy nhất.
-- Tool definition và callback implementation thuộc cùng một contract version.
-- Mỗi request chụp một snapshot và dùng nó trong toàn bộ vòng tool calling.
-- Default tools chỉ chứa khả năng ổn định; tool theo catalog được đăng ký theo request.
-- Đã phân loại thay đổi additive hay breaking cho input, result và ngữ nghĩa.
-- Thay đổi breaking có tên/contract version mới và adapter tương thích trong giai đoạn chuyển tiếp.
-- Snapshot mới được validate trước khi publish và được chuyển active atomically.
-- Cache key bao gồm version; rollback có thể quay về snapshot đã kiểm tra.
-- Resolution fallback được giữ tắt trừ khi có lý do rõ ràng và allowlist phù hợp.
-- Exposure policy và authorization tại service được kiểm tra độc lập.
-- Có test cho request đang chạy, request mới, rollback, cache, tenant và session migration.
-- Metrics/log ghi nhận catalog version nhưng không làm lộ arguments hoặc kết quả nhạy cảm.
+- Each snapshot has an immutable version and a callback list verified for unique names.
+- Tool definitions and callback implementations belong to the same contract version.
+- Each request captures one snapshot and uses it for the entire tool calling loop.
+- Default tools contain only stable capabilities; catalog-driven tools are attached per request.
+- Additive vs. breaking changes are classified for inputs, outputs, and semantics.
+- Breaking changes use new names/contract versions and compatible adapters during transition.
+- New snapshots are validated before publish and swapped active atomically.
+- Cache keys include version; rollbacks revert to verified snapshots.
+- Resolution fallback stays disabled unless clearly justified with a tight allowlist.
+- Exposure policy and service-level authorization are tested independently.
+- Tests cover in-flight requests, new requests, rollback, caching, tenants, and session migration.
+- Metrics/logs record catalog version without leaking sensitive arguments or outputs.
 
-## 18. Tài liệu tham khảo
+## 18. References
 
-- [Spring AI 2.1 — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): `ToolCallback`, `ToolDefinition`, `.tools(...)`, `.defaultTools(...)`, `ToolCallbackResolver` và resolution fallback.
-- [Spring AI 2.0 — Tool Calling](https://docs.spring.io/spring-ai/reference/2.0/api/tools.html): thay đổi kiến trúc tool calling và phân giải công cụ ở dòng 2.x.
-- [Spring AI 1.0 — Tool Calling](https://docs.spring.io/spring-ai/reference/1.0/api/tools.html): dynamic resolution bằng `toolNames(...)`, `SpringBeanToolCallbackResolver` và `DelegatingToolCallbackResolver` trong dòng 1.x.
-- [Spring AI Upgrade Notes](https://docs.spring.io/spring-ai/reference/upgrade-notes.html): loại bỏ `SpringBeanToolCallbackResolver`/`toolNames(...)` và thay đổi resolution fallback trong 2.0/2.0.1.
+- [Spring AI 2.1 — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): `ToolCallback`, `ToolDefinition`, `.tools(...)`, `.defaultTools(...)`, `ToolCallbackResolver`, and resolution fallback.
+- [Spring AI 2.0 — Tool Calling](https://docs.spring.io/spring-ai/reference/2.0/api/tools.html): tool calling and tool resolution architecture changes in the 2.x line.
+- [Spring AI 1.0 — Tool Calling](https://docs.spring.io/spring-ai/reference/1.0/api/tools.html): dynamic resolution via `toolNames(...)`, `SpringBeanToolCallbackResolver`, and `DelegatingToolCallbackResolver` in the 1.x line.
+- [Spring AI Upgrade Notes](https://docs.spring.io/spring-ai/reference/upgrade-notes.html): removal of `SpringBeanToolCallbackResolver`/`toolNames(...)` and resolution fallback changes in 2.0/2.0.1.
 
-Quản lý catalog an toàn nghĩa là mỗi request nhìn thấy và thực thi cùng một hợp đồng. Snapshot bất biến, phiên bản công cụ, rollout song song, resolver có phạm vi rõ ràng và kiểm thử tương thích giúp ứng dụng thêm hoặc thay thế công cụ mà không làm sai các hội thoại đang sử dụng hợp đồng cũ.
+Safe catalog management ensures every request sees and executes against the same contract. Immutable snapshots, tool versioning, parallel rollouts, tightly scoped resolvers, and compatibility tests allow an application to add or replace tools without breaking active conversations relying on earlier contracts.

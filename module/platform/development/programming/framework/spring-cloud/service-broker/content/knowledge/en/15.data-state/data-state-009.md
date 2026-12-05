@@ -1,232 +1,232 @@
-# Sao lưu, phục hồi và thay đổi schema kho dữ liệu
+# Backup, Restore, and Schema Evolution of the Data Store
 
-Kho dữ liệu là nơi service broker lưu những thông tin cần thiết để quản lý vòng đời tài nguyên: service instance, binding, tham số đã chuẩn hóa, định danh tài nguyên ở nhà cung cấp, operation đang chạy, kết quả đã trả cho nền tảng và mapping đến secret. Nếu kho dữ liệu bị mất hoặc không thể đọc sau sự cố, broker có thể không biết tài nguyên nào thuộc về instance nào, credential nào cần thu hồi hoặc operation nào phải tiếp tục.
+The data store is where a service broker keeps the information required to manage resource lifecycles: service instances, bindings, normalized parameters, provider resource identifiers, running operations, responses already returned to the platform, and mappings to secrets. If the data store is lost or unreadable after an incident, the broker may not know which resource belongs to which instance, which credentials must be revoked, or which operations must continue.
 
-Vì vậy, backup và restore là một phần của thiết kế vận hành broker. Thay đổi schema cũng phải được triển khai có kiểm soát để phiên bản ứng dụng mới vẫn đọc được dữ liệu cũ, worker đang chạy không bị lỗi và thao tác deprovision vẫn tìm được provider resource đã tạo trước đó. Với `SPRING_CLOUD_SERVICE_BROKER`, cần bảo vệ tính nhất quán giữa dữ liệu broker, secret store, queue/outbox và tài nguyên thật ở provider.
+Therefore, backup and restore are part of broker operational design. Schema changes must also be rolled out in a controlled manner so newer application versions can still read older data, running workers do not fail, and deprovision actions can still locate previously created provider resources. In `SPRING_CLOUD_SERVICE_BROKER`, you must protect consistency across broker data, the secret store, the queue/outbox, and actual provider resources.
 
-## 1. Vì sao broker cần chiến lược backup và restore?
+## 1. Why does a broker need a backup and restore strategy?
 
-Broker thường giữ trạng thái mà nền tảng không lưu đầy đủ thay cho broker. Ví dụ, nền tảng biết `service_instance_id=inst-42`, nhưng chỉ broker biết instance đó ánh xạ đến database `db-7c91` ở account nào, region nào và plan nào. Broker cũng có thể lưu operation ID, provider job ID, binding principal và secret reference. Nếu mất các mapping này, tài nguyên vẫn tồn tại ở provider nhưng broker không còn đủ thông tin để quản lý.
+A broker typically holds state that the platform does not fully store on its behalf. For example, the platform knows `service_instance_id=inst-42`, but only the broker knows that this instance maps to database `db-7c91` in a specific account, region, and plan. The broker may also store operation IDs, provider job IDs, binding principals, and secret references. If these mappings are lost, the resources still exist at the provider, yet the broker no longer has enough information to manage them.
 
-Những hậu quả thường gặp khi mất dữ liệu:
+Common consequences of data loss:
 
-- **Không thể update hoặc deprovision đúng tài nguyên:** broker mất provider resource ID, account hoặc region.
-- **Credential còn hiệu lực nhưng mất mapping:** broker không biết principal nào phải thu hồi khi unbind.
-- **Operation bị treo:** operation record và outbox không còn đồng bộ, worker không biết công việc cần tiếp tục.
-- **Trạng thái sai lệch:** broker báo instance không tồn tại dù provider vẫn còn tài nguyên, hoặc báo `AVAILABLE` dù tài nguyên đã mất.
-- **Mất lịch sử và khả năng audit:** không thể giải thích ai yêu cầu thay đổi, cấu hình nào được áp dụng hoặc lần retry trước kết thúc ra sao.
-- **Không thể phục hồi secret:** database giữ secret reference nhưng secret store đã mất phiên bản tương ứng, hoặc ngược lại.
+- **Unable to update or deprovision the right resource:** the broker loses the provider resource ID, account, or region.
+- **Credentials remain valid without mapping:** the broker does not know which principal to revoke during unbind.
+- **Stuck operations:** operation records and outbox are out of sync, so workers do not know which work to resume.
+- **Inconsistent state:** the broker reports an instance does not exist even though the provider still holds the resource, or reports `AVAILABLE` even though the resource is gone.
+- **Loss of history and auditability:** impossible to explain who requested a change, which configuration was applied, or how a previous retry ended.
+- **Unable to recover secrets:** the database holds a secret reference while the secret store lost the corresponding version, or vice versa.
 
-Backup không chỉ nhằm khôi phục dữ liệu ứng dụng sau lỗi ổ đĩa. Nó phải giúp broker khôi phục khả năng điều khiển tài nguyên bên ngoài một cách an toàn và có thể đối soát.
+Backups are not only meant to restore application data after a disk failure. They must enable the broker to safely and reconcilably regain control over external resources.
 
-## 2. Xác định phạm vi dữ liệu cần bảo vệ
+## 2. Defining the scope of data to protect
 
-Trước khi chọn công cụ backup, cần lập danh mục những nguồn dữ liệu cấu thành trạng thái broker.
+Before selecting backup tools, catalog the data sources that make up broker state.
 
-| Thành phần | Dữ liệu quan trọng | Mục đích khi phục hồi |
+| Component | Critical data | Purpose during recovery |
 |---|---|---|
-| Database broker | Instance, binding, operation, provider mapping, configuration snapshot | Tiếp tục quản lý vòng đời service |
-| Outbox/inbox | Event chờ phát, message đã nhận, deduplication key | Không bỏ sót hoặc xử lý trùng công việc |
-| Secret manager | Credential, token, key reference, secret version | Khôi phục khả năng bind/unbind và gọi provider |
-| Cấu hình triển khai | Provider account mapping, endpoint, feature flags, encryption key reference | Khởi động ứng dụng đúng môi trường |
-| Queue/event system | Message chưa xử lý, retention và consumer offset nếu cần | Tiếp tục xử lý tác vụ nền |
-| Artifact/schema migration | Phiên bản ứng dụng, migration scripts, schema version | Chạy đúng code với dữ liệu được khôi phục |
-| Audit và log cần lưu | Sự kiện quản trị, thay đổi plan/configuration | Điều tra và đáp ứng yêu cầu lưu trữ |
+| Broker database | Instance, binding, operation, provider mapping, configuration snapshot | Continue managing service lifecycles |
+| Outbox/inbox | Pending events, received messages, deduplication keys | Avoid dropping or duplicating work |
+| Secret manager | Credentials, tokens, key references, secret versions | Restore bind/unbind and provider call capabilities |
+| Deployment config | Provider account mappings, endpoints, feature flags, encryption key references | Start the application in the right environment |
+| Queue/event system | Unprocessed messages, retention, and consumer offsets if needed | Resume background task processing |
+| Artifacts/schema migrations | Application version, migration scripts, schema version | Run matching code against restored data |
+| Required audit and logs | Administrative events, plan/configuration changes | Investigate and satisfy retention requirements |
 
-Không phải mọi thành phần đều cần backup theo cùng một cách. Queue có thể được cấu hình để giữ message bền vững; outbox trong database có thể là nguồn sự thật để phát lại event; log có thể được lưu ở hệ thống riêng. Cần xác định rõ thành phần nào là source of truth và thành phần nào có thể tái tạo.
+Not every component needs to be backed up the same way. Queues can be configured for durable message retention; the database outbox can serve as the source of truth for replaying events; logs can live in a separate system. Clearly identify which components are sources of truth and which can be regenerated.
 
-### Phân biệt dữ liệu broker với tài nguyên provider
+### Distinguishing broker data from provider resources
 
-Backup database broker không tự backup database mà broker đã cấp cho khách hàng. Hai phạm vi có chủ sở hữu, retention và mục tiêu phục hồi khác nhau:
+Backing up the broker database does not automatically back up the databases the broker provisioned for customers. The two scopes have different owners, retention, and recovery goals:
 
-- **Broker control data:** mapping, cấu hình, operation và binding record do broker quản lý.
-- **Customer service data:** dữ liệu thật trong PostgreSQL, Redis, object storage hoặc tài nguyên mà broker đã cấp.
+- **Broker control data:** mappings, configurations, operations, and binding records managed by the broker.
+- **Customer service data:** actual data inside PostgreSQL, Redis, object storage, or resources provisioned by the broker.
 
-Broker có thể gọi provider để bật backup cho tài nguyên khách hàng, nhưng đó là nghiệp vụ dịch vụ riêng. Backup kho dữ liệu broker không thay thế backup tài nguyên khách hàng; ngược lại, khôi phục database khách hàng cũng không khôi phục mapping quản lý của broker.
+The broker may call the provider to enable backups for customer resources, but that is a separate service capability. Backing up the broker's data store does not replace backing up customer resources; conversely, restoring a customer database does not restore the broker's management mappings.
 
-## 3. Đặt mục tiêu RPO và RTO
+## 3. Setting RPO and RTO targets
 
-Hai chỉ số giúp chuyển yêu cầu phục hồi thành chính sách kỹ thuật:
+Two metrics turn recovery requirements into technical policy:
 
-- **RPO (Recovery Point Objective):** lượng dữ liệu tối đa có thể chấp nhận mất, thường được biểu diễn bằng thời gian. RPO 15 phút nghĩa là khi có sự cố, dữ liệu mới nhất được khôi phục có thể lùi tối đa khoảng 15 phút.
-- **RTO (Recovery Time Objective):** thời gian mục tiêu để khôi phục dịch vụ về trạng thái có thể vận hành. RTO 2 giờ nghĩa là quy trình khôi phục cần đưa broker trở lại hoạt động trong vòng 2 giờ.
+- **RPO (Recovery Point Objective):** the maximum acceptable amount of data loss, typically expressed in time. A 15-minute RPO means that during an incident, the latest recoverable data can lag by at most around 15 minutes.
+- **RTO (Recovery Time Objective):** the target duration to restore the service to an operational state. A 2-hour RTO means the recovery procedure must bring the broker back online within 2 hours.
 
-Ví dụ minh họa:
+Illustrative example:
 
-| Dữ liệu | RPO mục tiêu | RTO mục tiêu | Lý do |
+| Data | Target RPO | Target RTO | Rationale |
 |---|---:|---:|---|
-| Instance/binding/provider mapping | 5–15 phút | 1–2 giờ | Mất mapping có thể khiến broker mất quyền quản lý tài nguyên |
-| Operation và outbox | 1–5 phút hoặc phục hồi theo log | 1 giờ | Cần tiếp tục operation và tránh bỏ sót job |
-| Secret và key material | Theo chính sách gần như không mất phiên bản đang hoạt động | 1–2 giờ | Mất secret có thể khiến binding hoặc provider access không phục hồi được |
-| Audit history | Theo yêu cầu lưu trữ | Theo yêu cầu nghiệp vụ | Phục vụ điều tra và đối soát |
+| Instance/binding/provider mapping | 5–15 minutes | 1–2 hours | Losing mappings can cost the broker control over resources |
+| Operations and outbox | 1–5 minutes or log-based recovery | 1 hour | Must resume operations and avoid dropping jobs |
+| Secrets and key material | Per policy, near-zero loss of active versions | 1–2 hours | Losing secrets can make bindings or provider access unrecoverable |
+| Audit history | Per retention requirements | Per business requirements | Supports investigation and reconciliation |
 
-Các con số trên chỉ là ví dụ. Đội vận hành cần xác định mục tiêu dựa trên số lượng instance, tốc độ phát sinh operation, mức độ ảnh hưởng đến khách hàng, khả năng của database và chi phí hạ tầng. RPO/RTO phải được kiểm chứng bằng diễn tập restore; một lịch backup dày không tự chứng minh đã đạt được mục tiêu.
+These numbers are examples only. Operations teams must set targets based on instance count, operation throughput, customer impact, database capabilities, and infrastructure cost. RPO/RTO must be verified via restore drills; a frequent backup schedule alone does not prove targets are met.
 
-## 4. Các phương pháp backup kho dữ liệu
+## 4. Data store backup methods
 
 ### Logical backup
 
-Logical backup xuất dữ liệu ở mức schema/table/record, ví dụ `pg_dump` với PostgreSQL. Nó hữu ích khi cần chuyển dữ liệu giữa phiên bản database, chọn một phần schema hoặc kiểm tra dữ liệu. Restore có thể chậm với database lớn và cần bảo đảm thứ tự khôi phục constraint, index, sequence và extension.
+Logical backups export data at the schema/table/record level, such as `pg_dump` for PostgreSQL. It is useful when migrating data across database versions, selecting partial schemas, or inspecting data. Restores can be slow for large databases and must preserve restoration order for constraints, indexes, sequences, and extensions.
 
 ### Physical backup
 
-Physical backup sao lưu data files hoặc snapshot volume theo cách database hỗ trợ. Với PostgreSQL, công cụ như pgBackRest hoặc WAL-G có thể phối hợp base backup và WAL archive để phục hồi nhất quán. Phương pháp này thường phù hợp database lớn và cần PITR, nhưng phải tuân theo tương thích phiên bản database, cấu trúc storage và quy trình recovery của công cụ.
+Physical backups copy data files or volume snapshots in a database-supported manner. For PostgreSQL, tools like pgBackRest or WAL-G coordinate base backups and WAL archives for consistent recovery. This approach usually suits large databases requiring PITR, but must follow database version compatibility, storage layout, and the tool's recovery procedures.
 
-### Snapshot từ dịch vụ database được quản lý
+### Snapshots from managed database services
 
-Nếu broker dùng managed database, nhà cung cấp có thể cung cấp snapshot tự động, backup retention và point-in-time recovery. Cần kiểm tra snapshot có bao gồm database, role, extension, encryption key và cấu hình cần thiết hay không. Một snapshot của data volume không nhất thiết chứa mọi cấu hình ngoài database.
+If the broker uses a managed database, the vendor may provide automated snapshots, backup retention, and point-in-time recovery. Verify whether snapshots include databases, roles, extensions, encryption keys, and required settings. A data volume snapshot does not necessarily include every external database configuration.
 
-### Replication không thay thế backup
+### Replication does not replace backups
 
-Replication giúp duy trì bản sao gần thời gian thực và giảm thời gian chuyển đổi khi node hỏng. Nhưng lỗi logic, thao tác xóa nhầm hoặc dữ liệu bị mã hóa bởi ransomware có thể được sao chép sang replica. Vì vậy, vẫn cần backup độc lập, retention và khả năng restore về một thời điểm trước sự cố.
+Replication maintains a near-real-time copy and shortens failover time when a node fails. However, logic bugs, accidental deletions, or ransomware encryption are replicated to replicas too. Therefore, independent backups, retention, and the ability to restore to a point in time before an incident are still mandatory.
 
-| Phương pháp | Điểm mạnh | Giới hạn cần lưu ý |
+| Method | Strengths | Limitations to note |
 |---|---|---|
-| Logical dump | Linh hoạt, dễ di chuyển/chọn bảng | Restore có thể lâu; cần xử lý schema/sequence/extension |
-| Physical/base backup | Phục hồi database lớn hiệu quả | Phụ thuộc phiên bản và quy trình recovery |
-| WAL/PITR | Phục hồi đến thời điểm cụ thể | Cần base backup hợp lệ và lưu WAL liên tục |
-| Managed snapshot | Dễ tích hợp với dịch vụ cloud | Phụ thuộc khả năng và retention của provider |
-| Replica | Giảm downtime khi node lỗi | Không bảo vệ khỏi mọi lỗi logic hoặc xóa nhầm |
+| Logical dump | Flexible, easy to move/select tables | Restores can be slow; must handle schemas/sequences/extensions |
+| Physical/base backup | Efficient recovery for large databases | Dependent on version and recovery workflow |
+| WAL/PITR | Recovers to a specific point in time | Requires valid base backups and continuous WAL archiving |
+| Managed snapshot | Easy integration with cloud services | Dependent on provider capabilities and retention |
+| Replica | Reduces downtime on node failure | Does not protect against logic errors or accidental deletes |
 
-## 5. Backup nhất quán với operation đang chạy
+## 5. Backups consistent with running operations
 
-Broker có thể đang xử lý provision hoặc update trong lúc backup diễn ra. Nếu snapshot database lấy operation record ở một thời điểm nhưng outbox/queue ở thời điểm khác, dữ liệu phục hồi có thể không nhất quán.
+The broker may be processing provisions or updates while a backup runs. If a database snapshot captures an operation record at one instant while the outbox/queue reflects another instant, restored data can be inconsistent.
 
-Ví dụ:
+Example:
 
-1. Transaction tạo instance `PROVISIONING` và outbox event được commit.
-2. Publisher gửi message đến queue.
-3. Worker gọi provider, provider tạo resource.
-4. Backup chụp database trước khi provider resource ID được lưu.
-5. Khi restore, broker thấy operation cần xử lý nhưng không biết provider đã tạo tài nguyên.
+1. Transaction creating `PROVISIONING` instance and outbox event commits.
+2. Publisher sends the message to the queue.
+3. Worker calls provider, and provider creates the resource.
+4. Backup captures the database before the provider resource ID is saved.
+5. On restore, the broker sees an operation needing processing without knowing the provider already created the resource.
 
-Tình huống này không nhất thiết làm mất dữ liệu nếu worker có idempotency key hoặc provider resource tag để đối soát. Tuy nhiên, thiết kế cần chủ động xử lý khoảng trống giữa database và provider.
+This situation does not necessarily cause data loss if the worker has an idempotency key or provider resource tag for reconciliation. However, the design must proactively bridge the gap between database and provider.
 
-Các nguyên tắc:
+Principles:
 
-- Backup database bằng cơ chế đảm bảo transaction consistency của database.
-- Giữ operation ID, request fingerprint, outbox event và provider references trong cùng phạm vi backup nhất quán.
-- Dùng transaction/outbox để trạng thái operation và ý định phát job được ghi nguyên tử trong database.
-- Worker phải idempotent và có thể truy vấn provider trước khi tạo lại tài nguyên sau phục hồi.
-- Không coi queue là nguồn dữ liệu duy nhất nếu message có thể được tái tạo từ outbox.
-- Ghi rõ thời điểm snapshot, WAL position/LSN hoặc checkpoint theo công cụ database để hỗ trợ kiểm tra.
+- Back up the database using mechanisms that guarantee database transaction consistency.
+- Keep operation IDs, request fingerprints, outbox events, and provider references within the same consistent backup scope.
+- Use transactions/outbox so operation state and job emission intent are recorded atomically in the database.
+- Workers must be idempotent and able to query the provider before recreating resources after recovery.
+- Do not treat the queue as the sole data source if messages can be regenerated from the outbox.
+- Record the exact snapshot timestamp, WAL position/LSN, or checkpoint per the database tool to aid verification.
 
-Không nên dừng toàn bộ broker mỗi lần backup nếu database hỗ trợ backup online nhất quán. Nếu cần snapshot nhiều hệ thống không có transaction chung, phải định nghĩa điểm đồng bộ, checkpoint hoặc quy trình tạm ngừng nhận operation trong khoảng ngắn.
+Do not halt the entire broker for every backup if the database supports consistent online backups. If snapshotting multiple systems without a shared transaction, define synchronization points, checkpoints, or a brief pause on accepting new operations.
 
 ## 6. Point-in-time recovery (PITR)
 
-PITR cho phép khôi phục database đến một thời điểm trước khi xảy ra lỗi, ví dụ ngay trước khi một migration xóa nhầm cột hoặc một thao tác quản trị xóa nhầm bản ghi mapping.
+PITR allows restoring a database to a point in time right before an error occurred, such as immediately before a migration accidentally dropped a column or an admin action deleted a mapping record.
 
-Với PostgreSQL, PITR thường dựa trên một base backup và chuỗi WAL liên tục. Quy trình tổng quát:
+With PostgreSQL, PITR typically relies on a base backup and a continuous WAL stream. General workflow:
 
-1. Chọn base backup gần nhất nhưng hợp lệ.
-2. Xác nhận WAL archive bao phủ khoảng thời gian cần phục hồi.
-3. Khôi phục base backup vào một môi trường tách biệt.
-4. Cấu hình recovery target time hoặc target LSN.
-5. Phát lại WAL đến đúng điểm dừng.
-6. Khởi động database ở trạng thái phục hồi và kiểm tra dữ liệu.
-7. Đối soát các operation phát sinh sau điểm khôi phục trước khi cho broker nhận request.
+1. Select the most recent valid base backup.
+2. Confirm that WAL archives cover the desired recovery window.
+3. Restore the base backup into an isolated environment.
+4. Configure recovery target time or target LSN.
+5. Replay WAL up to the exact stop point.
+6. Start the database in recovered state and verify data.
+7. Reconcile operations that occurred after the recovery point before letting the broker accept requests.
 
-Ví dụ cấu hình minh họa cho PostgreSQL hiện đại có thể dùng `recovery_target_time` trong `postgresql.conf`/`postgresql.auto.conf` cùng `restore_command` phù hợp. Cú pháp và vị trí file thay đổi theo phiên bản; hãy dùng tài liệu đúng phiên bản PostgreSQL và công cụ backup đã chọn.
+An illustrative configuration for modern PostgreSQL can use `recovery_target_time` in `postgresql.conf`/`postgresql.auto.conf` alongside an appropriate `restore_command`. Syntax and file locations vary by version; consult documentation for your exact PostgreSQL version and chosen backup tool.
 
-PITR không thể tự phục hồi những secret đã bị xóa ở secret manager, message đã mất ở queue hoặc tài nguyên provider đã bị xóa sau thời điểm khôi phục. Các hệ thống liên quan cần có retention và điểm phục hồi tương thích.
+PITR cannot automatically recover secrets deleted in the secret manager, messages lost in queues, or provider resources deleted after the recovery point. Related systems must have compatible retention and recovery points.
 
-## 7. Bảo vệ backup và secret
+## 7. Protecting backups and secrets
 
-Backup thường chứa tenant ID, provider resource ID, endpoint, cấu hình và lịch sử operation. Nếu chứa secret hoặc credential, mức độ nhạy cảm còn cao hơn dữ liệu vận hành thông thường.
+Backups typically contain tenant IDs, provider resource IDs, endpoints, configurations, and operation history. If they contain secrets or credentials, sensitivity is even higher than ordinary operational data.
 
-Các yêu cầu cơ bản:
+Basic requirements:
 
-- Mã hóa backup khi truyền và khi lưu; quản lý encryption key tách khỏi kho backup.
-- Phân quyền backup/restore theo vai trò riêng; không để mọi tài khoản vận hành đều đọc được bản backup.
-- Dùng immutable backup hoặc object lock khi phù hợp để giảm nguy cơ xóa/sửa bản sao do tài khoản bị chiếm quyền.
-- Lưu bản sao ở failure domain hoặc account riêng, cân nhắc bản sao vùng khác nếu yêu cầu DR cần.
-- Kiểm tra checksum/integrity và cảnh báo khi job backup thất bại.
-- Không đưa secret vào tên file, log hoặc manifest backup.
-- Ghi audit cho việc tạo, tải xuống, giải mã và restore backup.
-- Kiểm tra quyền truy cập và khả năng xoay vòng key; backup mã hóa bằng key đã mất có thể không phục hồi được.
+- Encrypt backups in transit and at rest; manage encryption keys separately from the backup store.
+- Restrict backup/restore permissions by dedicated roles; do not allow every operations account to read backups.
+- Use immutable backups or object locks where appropriate to reduce deletion/tampering risks from compromised accounts.
+- Store copies in a separate failure domain or account; consider cross-region copies if DR requires it.
+- Verify checksums/integrity and alert when backup jobs fail.
+- Never include secrets in backup filenames, logs, or manifests.
+- Audit backup creation, downloads, decryption, and restores.
+- Verify access permissions and key rotation capabilities; backups encrypted with a lost key may be unrecoverable.
 
-### Phục hồi secret store
+### Restoring the secret store
 
-Nếu database broker lưu `secret_ref` nhưng secret manager được vận hành riêng, backup hai hệ thống phải phối hợp. Cần lưu secret version/reference để sau restore broker có thể truy xuất đúng credential. Nếu secret store không thể phục hồi đúng phiên bản, có thể phải rotate credential ở provider và cập nhật binding record theo một quy trình kiểm soát.
+If the broker database stores `secret_ref` while the secret manager operates separately, backups of both systems must coordinate. Store secret versions/references so after restore the broker can fetch the exact credentials. If the secret store cannot recover the exact version, you may need to rotate credentials at the provider and update binding records under a controlled workflow.
 
-Không nên backup secret bằng cách xuất plaintext vào cùng thư mục với dump database. Dùng chức năng backup được hỗ trợ của secret manager hoặc export mã hóa với key riêng, quyền truy cập giới hạn và quy trình restore đã diễn tập.
+Do not back up secrets by exporting plaintext into the same directory as the database dump. Use the secret manager's supported backup feature or encrypted exports with separate keys, restricted access, and rehearsed restore procedures.
 
-## 8. Quy trình restore an toàn
+## 8. Safe restore workflow
 
-Restore không chỉ là chạy lệnh nạp dump. Broker phải được đưa về trạng thái có thể quản lý tài nguyên mà không tạo trùng hoặc thu hồi nhầm.
+Restoring is more than running a dump import command. The broker must be brought back to a state where it can manage resources without creating duplicates or revoking the wrong resources.
 
-Một quy trình tổng quát:
+A general workflow:
 
-1. **Tuyên bố sự cố và chọn điểm phục hồi:** xác định phạm vi lỗi, RPO cần đạt và thời điểm dữ liệu đáng tin cậy cuối cùng.
-2. **Cô lập ghi:** ngăn các replica hoặc worker cũ tiếp tục ghi vào database/queue đang được phục hồi.
-3. **Khôi phục hạ tầng dữ liệu:** tạo database/cluster đích, restore backup và phát lại WAL nếu dùng PITR.
-4. **Khôi phục secret/configuration:** đảm bảo key, secret reference, provider account mapping và endpoint phù hợp.
-5. **Kiểm tra schema:** xác minh migration version và tính tương thích với artifact broker sẽ chạy.
-6. **Khởi động ở chế độ hạn chế:** chưa mở traffic provision/update/deprovision; chạy kiểm tra read-only và health check.
-7. **Đối soát:** so sánh instance, binding, operation và provider resources; xác định công việc cần tiếp tục hoặc sửa chữa.
-8. **Khôi phục queue/outbox:** phát lại event còn thiếu theo idempotency key; tránh xử lý cùng operation từ worker cũ và mới đồng thời.
-9. **Mở traffic có kiểm soát:** bật worker và endpoint theo thứ tự; theo dõi lỗi và độ trễ.
-10. **Ghi nhận hậu kiểm:** lưu thời điểm restore, backup ID, WAL target, dữ liệu mất trong RPO và các thao tác reconciliation.
+1. **Declare incident and choose recovery point:** determine failure scope, target RPO, and the last trustworthy point in time.
+2. **Isolate writes:** stop old replicas or workers from continuing to write to the database/queue being recovered.
+3. **Restore data infrastructure:** create target database/cluster, restore backup, and replay WAL if using PITR.
+4. **Restore secrets/configuration:** ensure keys, secret references, provider account mappings, and endpoints match.
+5. **Verify schema:** verify migration version and compatibility with the broker artifact to run.
+6. **Start in restricted mode:** keep provision/update/deprovision traffic closed; run read-only inspections and health checks.
+7. **Reconcile:** compare instances, bindings, operations, and provider resources; identify work requiring continuation or repair.
+8. **Recover queue/outbox:** replay missing events using idempotency keys; avoid concurrent processing of the same operation by old and new workers.
+9. **Open traffic in a controlled manner:** enable workers and endpoints in order; monitor errors and latency.
+10. **Record post-mortem:** log restore timestamp, backup ID, WAL target, data lost within RPO, and reconciliation actions.
 
-Không cho worker chạy trước khi database, secret và provider credentials đã sẵn sàng. Nếu worker nhận job nhưng không thể đọc mapping, nó có thể tạo tài nguyên trùng hoặc đánh dấu sai trạng thái.
+Do not let workers run before the database, secrets, and provider credentials are ready. If a worker picks up a job while unable to read mappings, it can create duplicate resources or record incorrect states.
 
-## 9. Đối soát provider sau restore
+## 9. Reconciling with the provider after restore
 
-Database được khôi phục đến một thời điểm trong quá khứ, trong khi provider có thể tiếp tục thay đổi sau thời điểm đó. Ví dụ, một database được tạo sau điểm PITR vẫn còn tồn tại ở provider nhưng không có record trong broker. Ngược lại, broker có record `AVAILABLE` nhưng resource đã bị xóa sau thời điểm backup.
+The database is restored to a past point in time, while the provider may have continued changing after that point. For example, a database created after the PITR point still exists at the provider without a record in the broker. Conversely, the broker holds an `AVAILABLE` record while the resource was deleted after the backup timestamp.
 
-Do đó, sau restore cần reconciliation:
+Therefore, post-restore reconciliation is required:
 
-- Liệt kê instance và provider resource mapping trong database broker.
-- Truy vấn provider theo resource ID, account, region hoặc tag do broker quản lý.
-- Tìm tài nguyên provider có tag `broker-instance-id` nhưng không có mapping tương ứng.
-- So sánh binding principal với binding record để phát hiện credential mồ côi.
-- Kiểm tra operation đang `IN_PROGRESS` và provider operation ID tương ứng.
-- Không tự động xóa tài nguyên không nhận diện được; đưa vào trạng thái cần kiểm tra hoặc quy trình orphan cleanup có phê duyệt.
-- Ghi nhận kết quả đối soát và thực hiện repair theo từng loại sai lệch.
+- List instances and provider resource mappings in the broker database.
+- Query the provider by resource ID, account, region, or broker-managed tags.
+- Find provider resources carrying tag `broker-instance-id` without a corresponding mapping.
+- Compare binding principals with binding records to uncover orphaned credentials.
+- Inspect `IN_PROGRESS` operations and corresponding provider operation IDs.
+- Do not auto-delete unrecognized resources; place them into an inspection state or an approved orphan cleanup process.
+- Record reconciliation findings and execute repairs per discrepancy type.
 
-Khi database broker bị restore lùi thời gian, không thể giả định mọi thao tác sau thời điểm đó chưa xảy ra ở provider. Idempotency key, resource tag và provider operation reference giúp xác định thực tế. Nếu provider không hỗ trợ tìm kiếm theo tag hoặc truy vấn trạng thái, cần lưu thêm nhật ký/audit ngoài database chính để hỗ trợ phục hồi.
+When the broker database is restored backward in time, you cannot assume actions after that timestamp never occurred at the provider. Idempotency keys, resource tags, and provider operation references help establish reality. If the provider supports neither tag search nor status queries, maintain auxiliary logs/audits outside the main database to support recovery.
 
-## 10. Thiết kế thay đổi schema an toàn
+## 10. Designing safe schema changes
 
-Schema kho dữ liệu thay đổi khi sản phẩm bổ sung trường, đổi quan hệ, tạo bảng operation mới hoặc điều chỉnh cách lưu cấu hình. Một migration nguy hiểm có thể khiến phiên bản broker cũ không khởi động được, worker đang chạy không ghi được dữ liệu hoặc rollback ứng dụng không còn tương thích với database.
+Data store schemas evolve when products add fields, change relationships, introduce new operation tables, or adjust how configurations are stored. A hazardous migration can prevent older broker versions from starting, break running workers' writes, or make application rollbacks incompatible with the database.
 
-Một thay đổi schema nên được đánh giá theo các hướng:
+Every schema change should be evaluated across these dimensions:
 
-- Phiên bản ứng dụng mới đọc được dữ liệu cũ không?
-- Phiên bản ứng dụng cũ còn chạy được trong rolling deployment không?
-- Worker và API replica có thể cùng tồn tại trong thời gian deploy không?
-- Rollback code có hoạt động sau khi migration đã chạy không?
-- Backup/PITR có thể phục hồi về schema mà artifact khôi phục hiểu được không?
-- Migration có khóa bảng lớn hoặc gây downtime vượt RTO không?
+- Can the new application version read legacy data?
+- Can the old application version still run during a rolling deployment?
+- Can workers and API replicas coexist during deployment?
+- Will code rollback still work after the migration has run?
+- Can backups/PITR restore to a schema understood by the recovery artifact?
+- Does the migration lock large tables or cause downtime exceeding RTO?
 
 ### Expand–migrate–contract
 
-Với thay đổi không tương thích, nên chia thành nhiều giai đoạn:
+For incompatible changes, split them into multiple phases:
 
-1. **Expand:** thêm cột/bảng mới theo cách không phá code cũ; chưa xóa cấu trúc cũ.
-2. **Deploy compatible code:** code mới đọc được cả cấu trúc cũ và mới; có thể ghi kép nếu cần.
-3. **Migrate data:** chuyển dữ liệu theo batch, có checkpoint và khả năng retry.
-4. **Switch reads/writes:** chuyển ứng dụng sang cấu trúc mới, theo dõi dữ liệu và lỗi.
-5. **Contract:** sau khi toàn bộ code cũ không còn chạy và dữ liệu đã xác minh, mới xóa cột/bảng cũ trong một release sau.
+1. **Expand:** add new columns/tables in a way that does not break old code; do not remove old structures yet.
+2. **Deploy compatible code:** new code reads both old and new structures; dual-write if necessary.
+3. **Migrate data:** backfill data in batches with checkpoints and retry support.
+4. **Switch reads/writes:** switch the application to the new structure, monitoring data and errors.
+5. **Contract:** only after all old code has stopped running and data is verified, drop old columns/tables in a later release.
 
 ```mermaid
 flowchart LR
-    A[Schema cũ] --> B[Expand: thêm cấu trúc mới]
-    B --> C[Code tương thích cũ và mới]
-    C --> D[Backfill dữ liệu]
-    D --> E[Chuyển đọc/ghi sang schema mới]
-    E --> F[Theo dõi và xác minh]
-    F --> G[Contract: xóa cấu trúc cũ]
+    A[Old schema] --> B[Expand: add new structure]
+    B --> C[Code compatible with old and new]
+    C --> D[Backfill data]
+    D --> E[Switch reads/writes to new schema]
+    E --> F[Monitor and verify]
+    F --> G[Contract: drop old structure]
 ```
 
-Không gộp expand và contract vào một migration duy nhất nếu cần rolling deployment hoặc khả năng rollback. Một release trung gian giúp code cũ và mới cùng hoạt động trong khoảng chuyển tiếp.
+Do not merge expand and contract into a single migration if rolling deployments or rollbacks are required. An intermediate release lets old and new code coexist during the transition window.
 
-## 11. Quản lý migration bằng Flyway hoặc Liquibase
+## 11. Managing migrations with Flyway or Liquibase
 
-Spring Boot có thể tích hợp Flyway hoặc Liquibase để quản lý phiên bản schema. Chọn một công cụ làm nguồn quản lý migration chính cho một database; tránh để hai công cụ cùng thay đổi schema mà không có quy ước rõ.
+Spring Boot can integrate Flyway or Liquibase to version schemas. Pick one tool as the primary migration manager for a database; avoid having two tools mutate the schema without strict coordination.
 
-Ví dụ Flyway migration:
+Flyway migration example:
 
 ```sql
 -- V12__add_provider_resource_version.sql
@@ -234,9 +234,9 @@ ALTER TABLE provider_resource
     ADD COLUMN provider_version VARCHAR(128);
 ```
 
-Đây là migration expand tương đối an toàn vì thêm cột nullable. Code mới có thể đọc `null` với dữ liệu cũ và ghi giá trị cho resource mới. Chỉ sau khi dữ liệu được backfill và code đã chuyển hoàn toàn, mới cân nhắc thêm constraint bắt buộc hoặc loại bỏ trường cũ.
+This is a relatively safe expand migration because it adds a nullable column. New code can read `null` for old records and write values for new resources. Only after data is backfilled and code has fully transitioned should you consider adding required constraints or dropping old fields.
 
-Ví dụ cấu hình Spring Boot:
+Spring Boot configuration example:
 
 ```yaml
 spring:
@@ -246,93 +246,93 @@ spring:
     validate-on-migrate: true
 ```
 
-Không nên chạy migration phá hủy dữ liệu tùy tiện trong `ApplicationRunner` hoặc constructor của service. Dùng công cụ migration có version, checksum, lịch sử thực thi và quyền database riêng. Với production, cần đánh giá migration trước deploy, đặc biệt các thao tác rewrite bảng, tạo index lớn hoặc đổi kiểu cột.
+Do not run destructive migrations arbitrarily in an `ApplicationRunner` or service constructor. Use a migration tool with versioning, checksums, execution history, and dedicated database privileges. For production, evaluate migrations prior to deployment, especially operations that rewrite tables, build large indexes, or change column types.
 
-## 12. Backfill dữ liệu với batch và checkpoint
+## 12. Backfilling data with batches and checkpoints
 
-Khi thêm trường mới như `provider_account_id`, dữ liệu cũ có thể cần lấy từ cấu hình hiện có hoặc provider mapping. Backfill nên chạy theo batch thay vì cập nhật toàn bộ bảng lớn trong một transaction kéo dài.
+When adding a new field such as `provider_account_id`, legacy records may need values derived from existing configuration or provider mappings. Backfills should run in batches rather than updating an entire large table inside one long transaction.
 
-Một quy trình batch:
+A batch process:
 
-1. Chọn tập bản ghi theo khóa tăng dần hoặc phân vùng.
-2. Đọc số lượng giới hạn, ví dụ 500–2.000 bản ghi mỗi batch tùy tải.
-3. Tính giá trị mới từ dữ liệu đã xác minh.
-4. Cập nhật có điều kiện để không ghi đè thay đổi mới hơn.
-5. Commit batch và lưu checkpoint.
-6. Ghi số bản ghi thành công, bỏ qua và lỗi.
-7. Retry batch lỗi theo checkpoint mà không cập nhật trùng.
-8. Đối chiếu số lượng và tính đầy đủ trước khi chuyển ứng dụng sang đọc field mới.
+1. Select a slice of records ordered by an increasing key or partition.
+2. Read a bounded count, e.g., 500–2,000 records per batch depending on load.
+3. Compute the new value from verified data.
+4. Update conditionally so newer changes are not overwritten.
+5. Commit the batch and persist a checkpoint.
+6. Record counts of succeeded, skipped, and errored records.
+7. Retry failed batches from the checkpoint without duplicate updates.
+8. Reconcile counts and completeness before switching the application to read the new field.
 
-Không tự điền giá trị giả chỉ để vượt qua `NOT NULL`. Nếu không thể suy ra provider account hoặc region từ dữ liệu cũ, hãy giữ trạng thái `UNKNOWN`/`NEEDS_RECONCILIATION` và xử lý riêng thay vì gán một account mặc định có thể dẫn đến xóa nhầm tài nguyên.
+Do not fill in fake defaults merely to satisfy `NOT NULL`. If provider account or region cannot be inferred from legacy data, keep an `UNKNOWN`/`NEEDS_RECONCILIATION` status and resolve it separately instead of assigning a default account that could cause deleting the wrong resource.
 
-## 13. Tương thích ứng dụng khi rolling deployment
+## 13. Application compatibility during rolling deployments
 
-Trong Kubernetes hoặc Cloud Foundry, có thể tồn tại nhiều replica ở phiên bản khác nhau trong thời gian deploy. Schema phải hỗ trợ cả phiên bản cũ và mới cho đến khi rollout hoàn tất.
+In Kubernetes or Cloud Foundry, replicas running different versions can coexist during deployment. The schema must support both old and new versions until the rollout completes.
 
-Ví dụ thêm cột `provider_resource_ref` thay cho `provider_resource_id`:
+Example of adding `provider_resource_ref` to replace `provider_resource_id`:
 
-- Release A: thêm cột mới, code cũ tiếp tục dùng cột cũ.
-- Release B: code ghi cả hai cột, đọc cột mới nếu có và fallback cột cũ.
-- Backfill: copy dữ liệu cũ sang cột mới và xác minh.
-- Release C: code chỉ đọc/ghi cột mới; vẫn có thể giữ cột cũ một thời gian.
-- Release D: xóa cột cũ sau khi rollback window kết thúc.
+- Release A: add the new column; old code keeps using the old column.
+- Release B: code writes both columns, reads the new column if present, and falls back to the old column.
+- Backfill: copy old data to the new column and verify.
+- Release C: code reads/writes only the new column; the old column can still remain for a while.
+- Release D: drop the old column after the rollback window closes.
 
-Khi chạy nhiều worker, cần bảo đảm worker cũ không ghi đè dữ liệu mới theo format cũ. Có thể dùng optimistic locking/version field, feature flag hoặc deploy worker tương thích trước khi bật producer gửi message format mới.
+When running multiple workers, ensure older workers do not overwrite new data in the old format. Use optimistic locking/version fields, feature flags, or deploy compatible workers before enabling producers to emit new message formats.
 
-Message trong queue cũng là một dạng schema. Nếu đổi payload job, consumer cũ có thể không parse được message mới. Nên version hóa event, giữ backward-compatible fields và triển khai consumer hiểu format mới trước khi producer phát message mới.
+Messages in queues are also a form of schema. If a job payload changes, older consumers may fail to parse new messages. Version events, keep backward-compatible fields, and deploy consumers that understand the new format before producers emit new messages.
 
-## 14. Rollback ứng dụng và rollback schema
+## 14. Application rollback and schema rollback
 
-Rollback code không đồng nghĩa rollback database. Sau khi migration đã thêm dữ liệu hoặc code mới ghi vào cột mới, chạy migration ngược có thể làm mất dữ liệu hoặc khiến code cũ không đọc được.
+Rolling back code does not mean rolling back the database. After a migration has added data or new code has written to new columns, running a reverse migration can lose data or prevent older code from reading it.
 
-Nên ưu tiên migration tiến có tính tương thích:
+Prefer forward-compatible migrations:
 
-- Migration expand không xóa dữ liệu cũ.
-- Code mới có thể chạy với schema trước và sau migration trong khoảng chuyển tiếp nếu có thể.
-- Khi rollback code, schema vẫn giữ cấu trúc mở rộng để phiên bản cũ hoạt động.
-- Chỉ contract schema khi chắc chắn không cần rollback về phiên bản dùng cấu trúc cũ.
-- Với thay đổi dữ liệu không thể đảo ngược, chuẩn bị backup/PITR và quy trình forward-fix thay vì giả định có thể chạy `down` an toàn.
+- Expand migrations do not delete legacy data.
+- New code can operate against both pre- and post-migration schemas during transitions where feasible.
+- On code rollback, the schema retains expanded structures so the older version keeps working.
+- Contract the schema only when certain no rollback to a version using old structures is needed.
+- For irreversible data changes, prepare backups/PITR and forward-fix procedures instead of assuming `down` migrations can run safely.
 
-Nếu cần khôi phục database từ backup, phải chạy đúng artifact ứng dụng tương thích với schema được restore, sau đó mới tiếp tục migration. Không khởi động phiên bản mới nhất trên schema cũ nếu nó yêu cầu cột hoặc constraint chưa tồn tại.
+If restoring the database from backup, run the exact application artifact compatible with the restored schema before resuming migrations. Never boot the latest version against an older schema if it expects columns or constraints that do not yet exist.
 
-## 15. Kiểm tra backup và restore tự động
+## 15. Automated backup and restore testing
 
-Một job backup thành công chỉ cho biết công cụ đã tạo bản sao; nó chưa chứng minh bản sao có thể restore. Cần kiểm tra định kỳ:
+A successful backup job only shows the tool created a copy; it does not prove the copy can be restored. Periodically verify:
 
-- Backup hoàn tất và có checksum/integrity hợp lệ.
-- WAL/archive hoặc log cần cho PITR không bị đứt quãng.
-- Backup có thể giải mã bằng key còn khả dụng.
-- Restore vào môi trường cô lập thành công.
-- Schema version sau restore được xác định chính xác.
-- Số lượng và quan hệ instance/binding/operation/provider mapping hợp lý.
-- Secret reference có thể truy xuất hoặc có kế hoạch rotate.
-- Ứng dụng tương thích có thể khởi động và thực hiện truy vấn read-only.
-- Reconciliation có thể đối chiếu provider mà không tạo hoặc xóa tài nguyên ngoài ý muốn.
+- Backups complete with valid checksums/integrity.
+- WAL/archives or logs required for PITR have no gaps.
+- Backups decrypt with available keys.
+- Restoring into an isolated environment succeeds.
+- Post-restore schema version is identified accurately.
+- Counts and relationships of instance/binding/operation/provider mappings are reasonable.
+- Secret references can be fetched or have a rotation plan.
+- Compatible application instances can start and run read-only queries.
+- Reconciliation inspects the provider without creating or deleting unintended resources.
 
-Nên chạy restore drill theo lịch, ví dụ hàng tháng hoặc hàng quý tùy mức độ quan trọng và RPO/RTO. Diễn tập cần ghi thời gian thực tế, điểm dữ liệu phục hồi, lỗi phát hiện và thời gian khôi phục. Sau mỗi lần thay đổi schema lớn hoặc đổi công cụ backup, cần kiểm tra lại quy trình.
+Run restore drills on a schedule, such as monthly or quarterly depending on criticality and RPO/RTO. Drills should log actual elapsed time, recovered data point, discovered issues, and recovery duration. Re-test the procedure after every major schema change or backup tool change.
 
-## 16. Ví dụ runbook phục hồi broker
+## 16. Example broker recovery runbook
 
-Một runbook ngắn có thể được tổ chức như sau:
+A concise runbook can be structured as follows:
 
-| Giai đoạn | Hành động | Điều kiện hoàn tất |
+| Phase | Action | Exit criteria |
 |---|---|---|
-| 1. Contain | Tạm dừng nhận thao tác thay đổi và dừng worker cũ | Không còn ghi ngoài kiểm soát |
-| 2. Assess | Chọn backup/PITR target, xác định RPO dự kiến | Điểm phục hồi được phê duyệt |
-| 3. Restore | Khôi phục database, WAL, secret/config và queue/outbox | Các nguồn dữ liệu thiết yếu sẵn sàng |
-| 4. Validate | Kiểm tra schema, constraint, counts, references và decrypt | Dữ liệu có thể đọc và liên kết hợp lệ |
-| 5. Reconcile | Đối chiếu provider resources, bindings và operations | Sai lệch được phân loại, có kế hoạch sửa |
-| 6. Resume | Khởi động worker, mở endpoint theo từng bước | Broker xử lý request mới an toàn |
-| 7. Observe | Theo dõi lỗi, backlog, operation stuck và orphan resources | Hệ thống ổn định trong thời gian giám sát |
-| 8. Record | Lưu backup ID, target time, RPO/RTO thực tế và quyết định | Có biên bản phục hồi và hành động tiếp theo |
+| 1. Contain | Pause mutating traffic and stop old workers | No more uncontrolled writes |
+| 2. Assess | Select backup/PITR target, determine expected RPO | Recovery point approved |
+| 3. Restore | Restore database, WAL, secrets/config, and queue/outbox | Essential data sources ready |
+| 4. Validate | Check schema, constraints, counts, references, and decryption | Data is readable and links are valid |
+| 5. Reconcile | Reconcile provider resources, bindings, and operations | Discrepancies classified with repair plan |
+| 6. Resume | Start workers, open endpoints step by step | Broker handles new requests safely |
+| 7. Observe | Monitor errors, backlogs, stuck operations, and orphan resources | System stable over observation window |
+| 8. Record | Log backup ID, target time, actual RPO/RTO, and decisions | Recovery report and follow-up actions recorded |
 
-Trong thời gian phục hồi, có thể bật chế độ maintenance hoặc read-only cho endpoint catalog/diagnostic nếu kiến trúc hỗ trợ. Không nhận provision/update/deprovision khi mapping chưa được xác minh vì thao tác mới có thể làm sai lệch trạng thái cần phục hồi.
+During recovery, enable maintenance or read-only mode for catalog/diagnostic endpoints if the architecture supports it. Do not accept provision/update/deprovision before mappings are verified, as new mutations can corrupt state being recovered.
 
-## 17. Tổ chức cấu hình backup và migration trong Spring
+## 17. Organizing backup and migration config in Spring
 
-Spring Boot quản lý kết nối datasource và có thể tích hợp Flyway/Liquibase, nhưng backup database thường do database engine, managed database service hoặc hệ thống vận hành đảm nhiệm. Không nên viết một bean Java tự copy data files của database đang chạy.
+Spring Boot manages datasource connections and can integrate Flyway/Liquibase, while database backups are normally handled by the database engine, managed database service, or operations tooling. Do not write a Java bean that copies data files of a running database itself.
 
-Một cấu hình datasource cơ bản:
+A basic datasource configuration:
 
 ```yaml
 spring:
@@ -345,96 +345,96 @@ spring:
     locations: classpath:db/migration
 ```
 
-Thông tin kết nối lấy từ secret manager hoặc biến môi trường được nền tảng bảo vệ. Backup job nên được quản lý ngoài vòng đời request của broker, có quyền tối thiểu và credential riêng. Nếu dùng managed database, cấu hình retention/PITR trong control plane của provider và đưa trạng thái backup vào monitoring.
+Connection details come from a secret manager or platform-protected environment variables. Backup jobs should be managed outside the broker's request lifecycle, with least privilege and dedicated credentials. If using a managed database, configure retention/PITR in the provider's control plane and feed backup status into monitoring.
 
-Ứng dụng có thể cung cấp readiness check cho database và secret dependencies. Tuy nhiên, readiness không nên tự động chạy restore hoặc migration phá hủy dữ liệu. Startup migration phải được kiểm soát để tránh nhiều replica cùng thực hiện thay đổi schema không tương thích.
+The application can expose readiness checks for database and secret dependencies. However, readiness checks must never automatically run restores or destructive migrations. Startup migrations must be controlled to prevent multiple replicas from applying incompatible schema changes concurrently.
 
-## 18. Phối hợp backup với outbox, queue và worker
+## 18. Coordinating backups with outbox, queue, and workers
 
-Broker có thể dùng transactional outbox trong database và message queue riêng. Khi restore database về thời điểm T, queue có thể chứa message được phát sau T. Nếu worker xử lý message đó trong khi database chưa có operation record tương ứng, nó có thể không tìm thấy job hoặc thực hiện sai.
+A broker may use a transactional outbox in the database alongside a separate message queue. When restoring the database to time T, the queue may hold messages published after T. If a worker processes such a message while the database lacks the corresponding operation record, it may fail to find the job or act erroneously.
 
-Một số cách quản lý:
+Management techniques:
 
-- Xem outbox trong database là nguồn phát job có thể tái tạo; publisher chỉ phát những record chưa được đánh dấu.
-- Dùng event ID và operation ID để deduplicate message ở consumer.
-- Sau restore, tạm dừng consumer, kiểm tra queue offset/retention và đối chiếu message với operation record.
-- Với message không có operation record do restore lùi thời gian, đưa vào dead-letter hoặc reconciliation thay vì xử lý mù.
-- Với operation record có outbox chưa phát, publisher phát lại theo idempotency key.
-- Không xóa outbox row trước khi xác nhận chính sách retention và khả năng phục hồi đã đáp ứng.
+- Treat the database outbox as a regenerable job source; publishers emit only unmarked records.
+- Use event IDs and operation IDs to deduplicate messages at consumers.
+- After restore, pause consumers, inspect queue offsets/retention, and reconcile messages with operation records.
+- For messages lacking operation records due to backward restore, route them to dead-letter or reconciliation instead of processing blindly.
+- For operation records with unpublished outbox entries, the publisher replays them with idempotency keys.
+- Never delete outbox rows before verifying retention policies and recoverability requirements are satisfied.
 
-Nếu queue hỗ trợ snapshot/restore, cần đồng bộ với database checkpoint. Nếu không, thiết kế consumer phải chịu được duplicate, stale và orphan message.
+If the queue supports snapshot/restore, synchronize it with the database checkpoint. Otherwise, design consumers to tolerate duplicate, stale, and orphaned messages.
 
-## 19. Những lỗi thường gặp khi backup, restore và migration
+## 19. Common mistakes in backup, restore, and migration
 
-**Chỉ backup database mà quên secret store:** record có secret reference nhưng không thể truy xuất credential. Hãy phối hợp backup và key/version của secret.
+**Backing up only the database while forgetting the secret store:** records hold secret references, yet credentials cannot be retrieved. Coordinate backups and secret keys/versions.
 
-**Coi replica là backup:** lỗi xóa nhầm hoặc corruption được replicate. Duy trì backup độc lập và PITR.
+**Treating a replica as a backup:** accidental deletes or corruption get replicated. Maintain independent backups and PITR.
 
-**Không kiểm tra restore:** file backup tồn tại nhưng không giải mã hoặc thiếu WAL. Thực hiện restore drill định kỳ.
+**Not testing restores:** backup files exist, yet fail to decrypt or lack WAL segments. Run periodic restore drills.
 
-**Khôi phục DB nhưng chạy worker ngay:** worker xử lý message không khớp dữ liệu được restore. Tạm dừng consumer, validate và reconciliation trước.
+**Restoring the DB and immediately starting workers:** workers process messages mismatched with restored data. Pause consumers, validate, and reconcile first.
 
-**Xóa cột cũ ngay khi deploy code mới:** replica cũ hoặc rollback không thể hoạt động. Dùng expand–migrate–contract.
+**Dropping old columns immediately upon deploying new code:** older replicas or rollbacks cannot function. Use expand–migrate–contract.
 
-**Backfill một transaction khổng lồ:** khóa bảng lâu, tăng WAL và gây downtime. Chạy batch có checkpoint và quan sát tải.
+**Backfilling in one massive transaction:** locks tables for a long time, bloats WAL, and causes downtime. Run checkpointed batches and monitor load.
 
-**Đặt default giả cho provider ID thiếu:** có thể khiến broker thao tác nhầm account hoặc resource. Giữ trạng thái cần đối soát.
+**Setting fake defaults for missing provider IDs:** can make the broker operate on the wrong account or resource. Keep a reconciliation-required state.
 
-**Không kiểm tra tương thích message:** worker phiên bản cũ không đọc được event mới. Version hóa payload và triển khai consumer trước producer.
+**Not checking message compatibility:** older worker versions fail to parse new events. Version payloads and deploy consumers before producers.
 
-**Restore dữ liệu cũ nhưng quên provider đã tiến lên:** broker tin trạng thái trong backup mà không kiểm tra tài nguyên thật. Chạy reconciliation trước khi mở thao tác thay đổi.
+**Restoring old data while forgetting the provider moved ahead:** the broker trusts state in the backup without checking actual resources. Run reconciliation before opening mutating operations.
 
-## 20. Kiểm thử chiến lược backup, restore và schema
+## 20. Testing backup, restore, and schema strategies
 
-Nên duy trì các bài kiểm thử sau:
+Maintain the following tests:
 
-| Kiểm thử | Kết quả cần xác minh |
+| Test | What to verify |
 |---|---|
-| Backup định kỳ | Có artifact, checksum, timestamp và retention đúng |
-| Restore đầy đủ | Database được khôi phục và ứng dụng tương thích khởi động được |
-| PITR | Khôi phục đúng target time/LSN và dữ liệu sau target không xuất hiện |
-| Secret recovery | Secret reference và key version có thể truy xuất hoặc rotate có kiểm soát |
-| Operation recovery | Operation/outbox được tiếp tục hoặc reconciliation đúng, không tạo tài nguyên trùng |
-| Provider reconciliation | Mapping khớp resource thật; orphan được phân loại an toàn |
-| Expand migration | Code cũ và mới cùng hoạt động trong giai đoạn rollout |
-| Backfill retry | Chạy lại batch không làm sai hoặc nhân đôi dữ liệu |
-| Contract migration | Chỉ xóa cấu trúc cũ sau khi không còn consumer sử dụng |
-| Rollback ứng dụng | Code cũ vẫn chạy với schema đã expand |
-| Queue recovery | Duplicate/stale/orphan message được xử lý theo policy |
-| RPO/RTO drill | Thời gian và điểm dữ liệu phục hồi đạt mục tiêu đã đặt |
+| Periodic backup | Artifact, checksum, timestamp, and retention are valid |
+| Full restore | Database is restored and a compatible application starts cleanly |
+| PITR | Restores to exact target time/LSN and post-target data does not appear |
+| Secret recovery | Secret references and key versions can be retrieved or rotated safely |
+| Operation recovery | Operations/outbox resume or reconcile cleanly without duplicate resources |
+| Provider reconciliation | Mappings match real resources; orphans are safely classified |
+| Expand migration | Old and new code coexist during rollout |
+| Backfill retry | Re-running batches neither corrupts nor duplicates data |
+| Contract migration | Old structures dropped only after no consumers rely on them |
+| Application rollback | Older code still runs against the expanded schema |
+| Queue recovery | Duplicate/stale/orphan messages are handled per policy |
+| RPO/RTO drill | Recovery time and data recovery point meet set targets |
 
-Các kiểm thử restore nên chạy trong môi trường cô lập, không trỏ provider adapter đến production nếu không có kiểm soát. Khi diễn tập reconciliation, ưu tiên chế độ report-only trước khi cho phép repair hoặc cleanup tự động.
+Run restore tests in isolated environments, never pointing provider adapters at production without strict controls. When rehearsing reconciliation, prefer report-only mode before permitting automated repairs or cleanups.
 
-## 21. Checklist vận hành
+## 21. Operational checklist
 
-Trước khi đưa broker vào production, đội vận hành cần xác nhận:
+Before taking a broker to production, operations teams must confirm:
 
-- [ ] Đã lập danh mục database, outbox, queue, secret, configuration và audit data.
-- [ ] RPO/RTO được thống nhất và có số liệu từ restore drill.
-- [ ] Backup được mã hóa, kiểm tra integrity và lưu ngoài failure domain chính.
-- [ ] WAL/PITR hoặc snapshot policy đáp ứng mục tiêu phục hồi.
-- [ ] Secret và encryption key có backup/rotation/recovery plan riêng.
-- [ ] Có runbook restore và phân quyền người thực hiện.
-- [ ] Worker/consumer có thể tạm dừng và khởi động lại có kiểm soát.
-- [ ] Có reconciliation sau restore để đối chiếu provider resources và bindings.
-- [ ] Migration được version hóa, review và triển khai theo expand–migrate–contract khi cần.
-- [ ] Backfill có batch, checkpoint, retry và metric.
-- [ ] Queue event có version và idempotency/deduplication.
-- [ ] Có cảnh báo backup lỗi, WAL gap, restore failure, schema drift và operation bị kẹt.
+- [ ] Cataloged database, outbox, queue, secrets, configuration, and audit data.
+- [ ] Agreed on RPO/RTO with numbers backed by restore drills.
+- [ ] Backups are encrypted, integrity-checked, and stored outside the primary failure domain.
+- [ ] WAL/PITR or snapshot policies meet recovery targets.
+- [ ] Secrets and encryption keys have dedicated backup/rotation/recovery plans.
+- [ ] Restore runbook exists with assigned operator permissions.
+- [ ] Workers/consumers can be paused and restarted in a controlled manner.
+- [ ] Post-restore reconciliation verifies provider resources and bindings.
+- [ ] Migrations are versioned, reviewed, and rolled out via expand–migrate–contract when needed.
+- [ ] Backfills have batching, checkpoints, retries, and metrics.
+- [ ] Queue events have versioning and idempotency/deduplication.
+- [ ] Alerts exist for failed backups, WAL gaps, restore failures, schema drift, and stuck operations.
 
-## 22. Trình tự triển khai cho service broker
+## 22. Implementation sequence for a service broker
 
-Khi xây dựng chiến lược dữ liệu cho `SPRING_CLOUD_SERVICE_BROKER`, có thể đi theo trình tự:
+When building a data strategy for `SPRING_CLOUD_SERVICE_BROKER`, follow this sequence:
 
-1. Xác định dữ liệu nào là source of truth và hệ thống nào sở hữu từng loại dữ liệu.
-2. Đặt RPO/RTO cho instance/binding mapping, operation, secret và audit.
-3. Chọn logical/physical backup, snapshot và PITR phù hợp với database engine.
-4. Thiết lập mã hóa, retention, immutable copy và quyền restore.
-5. Xây dựng runbook restore có bước cô lập worker, phục hồi secret, kiểm tra schema và reconciliation provider.
-6. Quản lý schema bằng Flyway hoặc Liquibase và review migration trước release.
-7. Dùng expand–migrate–contract cho thay đổi có thể ảnh hưởng code cũ hoặc worker đang chạy.
-8. Chạy backfill theo batch có checkpoint và xác minh dữ liệu.
-9. Kiểm thử restore, PITR, queue recovery, provider reconciliation và rollback ứng dụng.
-10. Ghi lại kết quả diễn tập, cập nhật RPO/RTO và cải thiện runbook sau mỗi sự cố hoặc thay đổi lớn.
+1. Identify which data is the source of truth and which system owns each data type.
+2. Set RPO/RTO for instance/binding mappings, operations, secrets, and audits.
+3. Choose logical/physical backups, snapshots, and PITR suited to the database engine.
+4. Set up encryption, retention, immutable copies, and restore permissions.
+5. Write a restore runbook covering worker isolation, secret recovery, schema checks, and provider reconciliation.
+6. Manage schemas with Flyway or Liquibase and review migrations prior to release.
+7. Use expand–migrate–contract for changes that could impact old code or running workers.
+8. Run backfills in checkpointed batches and verify data.
+9. Test restore, PITR, queue recovery, provider reconciliation, and application rollback.
+10. Document drill results, update RPO/RTO, and refine the runbook after every incident or major change.
 
-Một broker chỉ có thể tiếp tục quản lý tài nguyên sau sự cố khi dữ liệu mapping, operation, cấu hình và secret được phục hồi đồng bộ đủ để đối chiếu với provider. Backup có thể khôi phục kho dữ liệu về một thời điểm; reconciliation xác nhận thực tế bên ngoài; migration có kiểm soát giúp ứng dụng tiếp tục đọc và ghi dữ liệu qua các phiên bản. Ba phần này cần được thiết kế cùng nhau để service broker vận hành bền vững.
+A broker can only resume managing resources after an incident when mappings, operations, configuration, and secrets are recovered together consistently enough to reconcile with the provider. Backups restore the data store to a point in time; reconciliation confirms external reality; controlled migrations keep the application reading and writing across versions. These three pieces must be designed together for a service broker to operate sustainably.

@@ -1,31 +1,31 @@
-# Đặt quy ước package trước khi bật verification
+# Establishing Package Conventions Before Enabling Verification
 
-Bài này thuộc chương **Module detection** của module **SPRING_MODULITH_MODULE_MODEL**. Spring Modulith giúp mô hình hóa các application module trong một ứng dụng Spring Boot, từ đó làm rõ ranh giới nghiệp vụ, API công khai và phụ thuộc giữa các package. Trước khi bật kiểm tra kiến trúc, nhóm cần thống nhất cách đặt package để mô hình mà công cụ phát hiện phản ánh đúng cấu trúc mong muốn.
+This lesson belongs to the **Module detection** chapter of the **SPRING_MODULITH_MODULE_MODEL** module. Spring Modulith helps model application modules within a Spring Boot application, thereby clarifying business boundaries, public APIs, and inter-package dependencies. Before enabling architectural verification, the team needs to agree on package conventions so that the model discovered by the tool reflects the intended structure.
 
-Nếu quy ước package chưa rõ, kết quả verification có thể chỉ ra rất nhiều vấn đề cùng lúc: package technical layer bị nhận diện thành module, module khác truy cập vào package nội bộ, hoặc các phụ thuộc không theo hướng nghiệp vụ. Thống nhất quy ước trước giúp nhóm hiểu mình đang bảo vệ ranh giới nào và sửa lỗi có thứ tự.
+If package conventions are unclear, verification results may point out many issues at once: technical layer packages recognized as modules, other modules accessing internal packages, or dependencies running counter to business direction. Agreeing on conventions upfront helps the team understand which boundaries they are protecting and resolve errors systematically.
 
-## 1. Vì sao cần quy ước trước khi verification?
+## 1. Why Establish Conventions Before Verification?
 
-Spring Modulith khám phá application module dựa trên package gốc của ứng dụng và cấu trúc package bên dưới. Theo chiến lược mặc định, các package con trực tiếp của application base package là các module cấp cao.
+Spring Modulith discovers application modules based on the application's root package and the package structure beneath it. Under the default strategy, direct sub-packages of the application base package are top-level modules.
 
-Điều đó có nghĩa cấu trúc package đã chứa thông tin kiến trúc. Ví dụ, nếu package gốc là `com.acme.shop`, các package con trực tiếp `order`, `inventory` và `payment` có thể trở thành module. Nếu nhóm đặt `controller`, `service` và `repository` ở cấp đó, mô hình phát hiện sẽ phản ánh các technical layer thay vì capability nghiệp vụ.
+This means the package structure already encodes architectural information. For example, if the root package is `com.acme.shop`, direct sub-packages `order`, `inventory`, and `payment` can become modules. If the team places `controller`, `service`, and `repository` at that level, the discovered model will reflect technical layers rather than business capabilities.
 
-Verification có thể phát hiện vi phạm quy tắc, nhưng không tự quyết định cách chia capability đúng. Nhóm cần thống nhất trước:
+Verification can detect rule violations, yet it cannot decide the right capability split on its own. The team should agree upfront on:
 
-- Package nào là application base package.
-- Package con trực tiếp nào đại diện cho module.
-- Mỗi module sở hữu trách nhiệm nghiệp vụ nào.
-- Phần nào là API công khai và phần nào là nội bộ.
-- Module nào được phép phụ thuộc vào module hoặc named interface nào.
-- Những quy tắc nào sẽ được kiểm tra tự động.
+- Which package is the application base package.
+- Which direct sub-packages represent modules.
+- Which business responsibility each module owns.
+- Which part is the public API and which part is internal.
+- Which modules or named interfaces a module is allowed to depend on.
+- Which rules will be checked automatically.
 
-Khi những quyết định này rõ ràng, verification trở thành công cụ thực thi quy ước của nhóm thay vì một danh sách lỗi khó giải thích.
+When these decisions are clear, verification becomes an enforcement tool for the team's conventions rather than a hard-to-interpret list of errors.
 
-## 2. Chọn application base package
+## 2. Choosing the Application Base Package
 
-Đặt lớp có `@SpringBootApplication` trong package gốc bao trùm các capability của ứng dụng.
+Place the class with `@SpringBootApplication` in the root package encompassing the application's capabilities.
 
-Ví dụ:
+For example:
 
 ~~~java
 package com.acme.shop;
@@ -42,7 +42,7 @@ public class ShopApplication {
 }
 ~~~
 
-Trong ví dụ này, `com.acme.shop` là application base package. Khi tạo mô hình:
+In this example, `com.acme.shop` is the application base package. When building the model:
 
 ~~~java
 import org.springframework.modulith.core.ApplicationModules;
@@ -50,15 +50,15 @@ import org.springframework.modulith.core.ApplicationModules;
 ApplicationModules modules = ApplicationModules.of(ShopApplication.class);
 ~~~
 
-Spring Modulith sử dụng lớp ứng dụng làm điểm bắt đầu để khám phá module. Vì vậy, hãy thống nhất vị trí lớp ứng dụng và tránh di chuyển nó tùy tiện sau khi đã tổ chức package.
+Spring Modulith uses the application class as the starting point to discover modules. Therefore, agree on the application class's location and avoid moving it arbitrarily once packages are organized.
 
-Thay đổi package của lớp `@SpringBootApplication` có thể ảnh hưởng đến phạm vi component scanning mặc định của Spring Boot cũng như phạm vi khám phá module. Khi thay đổi package gốc, cần kiểm tra cả việc tìm bean và mô hình kiến trúc.
+Changing the package of the `@SpringBootApplication` class can affect Spring Boot's default component scanning scope as well as the module discovery scope. When changing the root package, verify both bean discovery and the architectural model.
 
-## 3. Đặt package con trực tiếp theo capability
+## 3. Placing Direct Sub-packages by Capability
 
-Dưới application base package, dùng package con trực tiếp cho các năng lực nghiệp vụ hoặc capability chính.
+Beneath the application base package, use direct sub-packages for primary business capabilities.
 
-Ví dụ:
+For example:
 
 ~~~text
 com.acme.shop
@@ -70,25 +70,25 @@ com.acme.shop
 └── shipping
 ~~~
 
-Theo chiến lược mặc định, các package `order`, `inventory`, `customer`, `payment` và `shipping` là các ứng viên application module.
+Under the default strategy, the packages `order`, `inventory`, `customer`, `payment`, and `shipping` are application module candidates.
 
-Nên chọn tên dựa trên trách nhiệm mà module sở hữu:
+Choose names based on the responsibility each module owns:
 
-| Tên package | Trách nhiệm ví dụ |
+| Package Name | Example Responsibility |
 |---|---|
-| `order` | Vòng đời đơn hàng, xác nhận và hủy đơn. |
-| `inventory` | Tồn kho, khả năng cung ứng và giữ hàng. |
-| `customer` | Hồ sơ khách hàng và thông tin liên hệ. |
-| `payment` | Yêu cầu thanh toán, xác nhận và hoàn tiền. |
-| `shipping` | Lập kế hoạch và theo dõi giao hàng. |
+| `order` | Order lifecycle, confirmation, and cancellation. |
+| `inventory` | Stock levels, availability, and reservations. |
+| `customer` | Customer profiles and contact details. |
+| `payment` | Payment requests, confirmation, and refunds. |
+| `shipping` | Delivery scheduling and shipment tracking. |
 
-Tên package là quy ước của nhóm, không phải từ khóa bắt buộc của Spring Modulith. Tuy nhiên, tên nên nhất quán, ngắn gọn và thể hiện capability để người đọc có thể đoán trách nhiệm mà không phải mở từng lớp.
+Package names are a team convention, not reserved keywords of Spring Modulith. However, names should be consistent, concise, and express capability so readers can infer responsibility without opening every class.
 
-## 4. Không đặt technical layer ở cấp module
+## 4. Do Not Place Technical Layers at the Module Level
 
-Tránh tổ chức các package cấp cao theo framework hoặc vai trò kỹ thuật nếu mục tiêu là phát hiện module theo capability.
+Avoid organizing top-level packages by framework or technical role if the goal is capability-based module detection.
 
-Cấu trúc dễ gây nhầm lẫn:
+Confusing structure:
 
 ~~~text
 com.acme.shop
@@ -100,9 +100,9 @@ com.acme.shop
 └── config
 ~~~
 
-Với chiến lược mặc định, các package con trực tiếp `controller`, `service`, `repository`, `entity` và `config` có thể được nhận diện như module. Cấu trúc này khiến ranh giới module đi theo kỹ thuật thay vì nghiệp vụ.
+With the default strategy, the direct sub-packages `controller`, `service`, `repository`, `entity`, and `config` can be recognized as modules. This structure causes module boundaries to follow technical layers instead of business domains.
 
-Cấu trúc theo capability:
+Capability-based structure:
 
 ~~~text
 com.acme.shop
@@ -128,21 +128,21 @@ com.acme.shop
         └── integration
 ~~~
 
-Technical layer vẫn có thể tồn tại, nhưng nằm bên trong module sở hữu capability đó. Một thay đổi về quy trình đặt hàng khi ấy chủ yếu diễn ra trong nhánh `order`, và các chi tiết triển khai không bị gom chung với module khác chỉ vì chúng cùng dùng JPA hoặc HTTP.
+Technical layers can still exist, yet they sit inside the module owning that capability. A change to the ordering flow then happens primarily inside the `order` branch, and implementation details are not lumped together with other modules merely because they both use JPA or HTTP.
 
-Không cần tạo mọi package con ngay từ đầu. Chỉ thêm `web`, `application`, `domain` hoặc `persistence` khi quy mô và trách nhiệm của module cần chúng.
+There is no need to create every sub-package up front. Only add `web`, `application`, `domain`, or `persistence` when a module's size and responsibilities call for them.
 
-## 5. Thống nhất quy ước API công khai và package nội bộ
+## 5. Agreeing on Public API and Internal Package Conventions
 
-Sau khi xác định module base package, hãy thống nhất cách công khai hợp đồng.
+Once module base packages are identified, agree on how contracts are exposed.
 
-Theo quy ước mặc định:
+By default convention:
 
-- Package gốc của module là API mặc định (unnamed interface).
-- Package con của module thuộc phần nội bộ.
-- Package con chỉ trở thành API công khai khi được đánh dấu rõ ràng bằng `@NamedInterface`.
+- A module's root package is its default API (unnamed interface).
+- Sub-packages of a module belong to its internal part.
+- A sub-package only becomes part of the public API when explicitly annotated with `@NamedInterface`.
 
-Ví dụ:
+For example:
 
 ~~~text
 com.acme.shop.inventory
@@ -155,7 +155,7 @@ com.acme.shop.inventory
     └── policy
 ~~~
 
-Hợp đồng ở package gốc có thể được module khác sử dụng qua API mặc định:
+Contracts in the root package can be used by other modules via the default API:
 
 ~~~java
 package com.acme.shop.inventory;
@@ -166,41 +166,41 @@ public interface StockAvailability {
 }
 ~~~
 
-Nếu muốn công khai capability reservation trong package con, khai báo trong `package-info.java`:
+If you want to expose the reservation capability in a sub-package, declare it in `package-info.java`:
 
 ~~~java
 @org.springframework.modulith.NamedInterface("reservation")
 package com.acme.shop.inventory.reservation;
 ~~~
 
-Nhóm nên thống nhất rằng repository, entity, mapper và adapter thuộc package nội bộ trừ khi có lý do kiến trúc rõ ràng để công khai. Không nên để một lớp có modifier `public` đồng nghĩa với việc mọi module khác được phép phụ thuộc vào nó.
+The team should agree that repositories, entities, mappers, and adapters belong in internal packages unless there is a clear architectural reason to expose them. Do not let a class having the `public` modifier imply that every other module is allowed to depend on it.
 
-## 6. Đặt quy ước tên package và cấu trúc nội bộ
+## 6. Setting Package Naming and Internal Structure Conventions
 
-Một bộ quy ước ngắn gọn giúp codebase nhất quán:
+A concise set of conventions keeps the codebase consistent:
 
-| Phạm vi | Quy ước đề xuất | Ví dụ |
+| Scope | Recommended Convention | Example |
 |---|---|---|
-| Application base package | Tên miền gốc của ứng dụng | `com.acme.shop` |
-| Module base package | Tên capability, viết thường | `com.acme.shop.order` |
-| Package nội bộ | Tên vai trò bên trong capability | `order.internal.persistence` |
-| Named interface | Tên capability được công khai | `inventory::availability` |
-| Package metadata | Dùng `package-info.java` ở package cần khai báo | `order/package-info.java` |
+| Application base package | Root domain name of the application | `com.acme.shop` |
+| Module base package | Lowercase capability name | `com.acme.shop.order` |
+| Internal package | Role name within the capability | `order.internal.persistence` |
+| Named interface | Exposed capability name | `inventory::availability` |
+| Package metadata | Use `package-info.java` in packages needing declarations | `order/package-info.java` |
 
-Đây là quy ước đặt tên để nhóm áp dụng, không phải tất cả đều là giới hạn cú pháp của framework.
+These are naming conventions for the team to adopt; not all of them are framework syntax constraints.
 
-Một số nguyên tắc bổ sung:
+Several additional principles:
 
-- Dùng chữ thường cho tên package theo quy ước Java.
-- Tránh tên mơ hồ như `misc`, `stuff`, `common2` hoặc `utils` nếu không có trách nhiệm rõ.
-- Tránh tạo module chỉ vì một technical layer cần được gom lại.
-- Không chia một capability thành nhiều package con trực tiếp nếu chúng vẫn cùng một quyền sở hữu nghiệp vụ và không có lý do để thành module riêng.
-- Đặt package theo một quy tắc nhất quán giữa các capability.
-- Giữ package Java và cấu trúc thư mục tương ứng nhất quán để việc điều hướng và review dễ dàng.
+- Use lowercase for package names following Java conventions.
+- Avoid vague names such as `misc`, `stuff`, `common2`, or `utils` lacking a clear responsibility.
+- Avoid creating a module merely because a technical layer needs grouping.
+- Do not split one capability into multiple direct sub-packages if they share the same business ownership and have no reason to become separate modules.
+- Organize packages according to a consistent rule across capabilities.
+- Keep Java packages and corresponding directory structures aligned for easy navigation and review.
 
-## 7. Thống nhất quy tắc phụ thuộc giữa các module
+## 7. Agreeing on Dependency Rules Between Modules
 
-Khi module đã được nhận diện, nhóm cần quyết định hướng phụ thuộc hợp lệ. Ví dụ, order có thể sử dụng API availability của inventory và API customer:
+Once modules are recognized, the team needs to decide valid dependency directions. For example, order may use inventory's availability API and customer's API:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -209,24 +209,24 @@ Khi module đã được nhận diện, nhóm cần quyết định hướng ph�
 package com.acme.shop.order;
 ~~~
 
-Trong ví dụ này, `inventory::availability` là named interface được inventory công khai; `customer` là API mặc định của module customer.
+In this example, `inventory::availability` is a named interface exposed by inventory; `customer` is the default API of the customer module.
 
-Hãy khai báo dependency ở package gốc của module sử dụng. Tên module và named interface phải khớp với cấu trúc và metadata đã thống nhất.
+Declare dependencies on the root package of the consuming module. Module and named interface names must match the agreed structure and metadata.
 
-Trước khi bật verification, nên thống nhất các câu hỏi:
+Before enabling verification, align on these questions:
 
-- Module nào sở hữu dữ liệu và quy tắc nghiệp vụ?
-- Module nào được gọi API của module nào?
-- Có dependency nào đang đi ngược chiều trách nhiệm không?
-- Có vòng phụ thuộc giữa các module không?
-- Consumer có đang import package nội bộ của provider không?
-- Có hợp đồng nào nên trở thành named interface để giới hạn bề mặt API không?
+- Which module owns which data and business rules?
+- Which module may call which module's API?
+- Are any dependencies flowing against the direction of responsibility?
+- Are there dependency cycles between modules?
+- Are consumers importing a provider's internal packages?
+- Should any contract become a named interface to narrow the API surface?
 
-Không nên thêm mọi module vào danh sách allowed dependencies chỉ để làm kiểm tra qua. Mỗi dependency cần có lý do nghiệp vụ hoặc kiến trúc có thể giải thích.
+Do not add every module to the allowed dependencies list just to make checks pass. Every dependency should have an explainable business or architectural reason.
 
-## 8. Ghi lại quy ước bằng package metadata khi cần
+## 8. Documenting Conventions with Package Metadata When Needed
 
-Spring Modulith cho phép khai báo metadata của module trong `package-info.java`. Ví dụ, module order có thể khai báo các phụ thuộc được phép:
+Spring Modulith lets you declare module metadata in `package-info.java`. For example, the order module can declare its allowed dependencies:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -238,37 +238,37 @@ Spring Modulith cho phép khai báo metadata của module trong `package-info.ja
 package com.acme.shop.order;
 ~~~
 
-Package cung cấp named interface có thể khai báo:
+A package providing a named interface can declare:
 
 ~~~java
 @org.springframework.modulith.NamedInterface("availability")
 package com.acme.shop.inventory.availability;
 ~~~
 
-Các khai báo này giúp ý định kiến trúc nằm gần package mà chúng mô tả. Khi review, nhóm có thể xem ngay module công khai gì và module được phép phụ thuộc vào đâu.
+These declarations keep architectural intent close to the packages they describe. During reviews, the team can immediately see what a module exposes and what it is permitted to depend on.
 
-Không cần thêm annotation cho mọi package. Hãy dùng metadata ở nơi cần thể hiện ranh giới, named interface hoặc quy tắc phụ thuộc rõ ràng.
+There is no need to annotate every package. Use metadata where clear boundaries, named interfaces, or dependency rules need to be expressed.
 
-## 9. Lộ trình chuẩn bị trước khi bật verification
+## 9. Preparation Roadmap Before Enabling Verification
 
-Một trình tự thực tế giúp tránh bật kiểm tra khi cả nhóm còn chưa thống nhất mô hình:
+A practical sequence helps avoid enabling checks before the team agrees on the model:
 
-1. **Chốt package gốc ứng dụng.** Xác định lớp `@SpringBootApplication` và application base package.
-2. **Liệt kê capability.** Viết ra các module cấp cao dự kiến như order, inventory, customer và payment.
-3. **Đối chiếu cây package hiện tại.** Tìm package technical layer đang nằm trực tiếp dưới package gốc và xác định cách tái cấu trúc.
-4. **Chốt quyền sở hữu.** Xác định module nào sở hữu quy tắc và dữ liệu của từng capability.
-5. **Chốt bề mặt API.** Xác định kiểu ở package gốc và package con nào cần công khai bằng named interface.
-6. **Chốt hướng phụ thuộc.** Ghi lại các quan hệ hợp lệ và lý do của chúng.
-7. **Chuyển đổi các import xuyên package.** Ưu tiên các phụ thuộc vào entity, repository hoặc service nội bộ.
-8. **Thêm metadata cần thiết.** Dùng `@ApplicationModule` và `@NamedInterface` ở đúng package.
-9. **Bật kiểm tra trong test.** Thêm bài kiểm tra `ApplicationModules.verify()` và xử lý các vi phạm có ý nghĩa.
-10. **Đưa vào CI.** Chạy kiểm tra cùng bộ test để các thay đổi mới tiếp tục tuân thủ quy ước.
+1. **Lock the application root package.** Identify the `@SpringBootApplication` class and application base package.
+2. **List capabilities.** Write down expected top-level modules such as order, inventory, customer, and payment.
+3. **Audit the current package tree.** Locate technical layer packages sitting directly beneath the root package and plan how to refactor them.
+4. **Confirm ownership.** Determine which module owns the rules and data for each capability.
+5. **Define API surfaces.** Identify root package types and which sub-packages should be exposed via named interfaces.
+6. **Confirm dependency directions.** Document valid relationships and their rationale.
+7. **Migrate cross-package imports.** Prioritize dependencies on internal entities, repositories, or services.
+8. **Add required metadata.** Place `@ApplicationModule` and `@NamedInterface` on the appropriate packages.
+9. **Enable checks in tests.** Add an `ApplicationModules.verify()` test and resolve meaningful violations.
+10. **Integrate into CI.** Run verification with the test suite so future changes continue adhering to conventions.
 
-Nếu codebase legacy còn nhiều phụ thuộc nội bộ, có thể thực hiện theo từng module. Điều quan trọng là có kế hoạch xử lý các phụ thuộc đang tồn tại và tránh để trạng thái chuyển tiếp trở thành quy ước lâu dài.
+If a legacy codebase still has many internal dependencies, you can proceed module by module. The key is having a plan to resolve existing dependencies and avoiding letting a transitional state become a permanent convention.
 
-## 10. Bật verification sau khi quy ước đã rõ
+## 10. Enabling Verification Once Conventions Are Clear
 
-Khi cấu trúc và quy tắc đã được thống nhất, thêm bài kiểm tra kiến trúc:
+Once the structure and rules are agreed upon, add an architectural test:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -283,36 +283,36 @@ class ModularityTests {
 }
 ~~~
 
-Bài kiểm tra này yêu cầu Spring Modulith xây dựng mô hình và xác minh các quy tắc kiến trúc mà mô hình hỗ trợ, chẳng hạn phụ thuộc vào package nội bộ, dependency không được phép và vòng phụ thuộc.
+This test asks Spring Modulith to construct the model and verify the architectural rules it supports, such as internal package dependencies, disallowed dependencies, and cyclic dependencies.
 
-Khi test thất bại, hãy phân loại vấn đề trước khi sửa:
+When the test fails, classify the issue before fixing:
 
-- **Sai cách phát hiện:** package cấp cao không đại diện cho module mong muốn.
-- **Sai bề mặt API:** consumer truy cập package con nội bộ.
-- **Sai dependency:** module sử dụng một module hoặc named interface chưa được cho phép.
-- **Sai hướng kiến trúc:** các module phụ thuộc vòng hoặc quyền sở hữu chưa rõ.
+- **Wrong detection:** top-level packages do not represent the intended modules.
+- **Wrong API surface:** a consumer accesses an internal sub-package.
+- **Wrong dependency:** a module uses a module or named interface that is not allowed.
+- **Wrong architectural direction:** modules have cyclic dependencies or unclear ownership.
 
-Không nên xử lý mọi lỗi bằng cách mở module hoặc nới lỏng dependency. Hãy sửa quy ước hoặc hợp đồng khi mô hình hiện tại chưa phản ánh đúng ý định thiết kế.
+Do not handle every error by opening up modules or relaxing dependencies. Fix conventions or contracts when the current model does not yet reflect design intent.
 
-## 11. Checklist quy ước package của nhóm
+## 11. Team Package Convention Checklist
 
-Trước khi đưa verification vào CI, hãy có câu trả lời cho từng mục:
+Before putting verification into CI, have answers for each item:
 
-- [ ] Lớp `@SpringBootApplication` nằm ở package gốc đã thống nhất.
-- [ ] Package con trực tiếp được đặt theo capability, không theo technical layer.
-- [ ] Mỗi application module có trách nhiệm và chủ sở hữu rõ.
-- [ ] Package gốc module là nơi đặt API mặc định.
-- [ ] Package con được giữ nội bộ trừ khi có named interface rõ ràng.
-- [ ] Tên named interface mô tả capability được công khai.
-- [ ] Các dependency được phép có lý do và hướng rõ ràng.
-- [ ] Không có vòng phụ thuộc chưa được giải quyết.
-- [ ] Các phụ thuộc vào entity, repository hoặc service nội bộ đã được xem xét.
-- [ ] Bài kiểm tra kiến trúc chạy được trong môi trường test và CI.
+- [ ] The `@SpringBootApplication` class resides in the agreed root package.
+- [ ] Direct sub-packages are organized by capability, not by technical layer.
+- [ ] Each application module has a clear responsibility and owner.
+- [ ] The module root package holds the default API.
+- [ ] Sub-packages are kept internal unless explicitly marked as a named interface.
+- [ ] Named interface names describe the exposed capability.
+- [ ] Allowed dependencies have clear reasons and directions.
+- [ ] No unresolved dependency cycles remain.
+- [ ] Dependencies on internal entities, repositories, or services have been reviewed.
+- [ ] Architectural tests run cleanly in test environments and CI.
 
-Checklist này là công cụ trao đổi trong nhóm. Nó không thay thế kết quả của Spring Modulith hoặc việc review nghiệp vụ, nhưng giúp bảo đảm những người cùng phát triển đang áp dụng một bộ quy ước nhất quán.
+This checklist is a team discussion tool. It does not replace Spring Modulith output or domain reviews, yet it helps ensure developers apply a consistent set of conventions.
 
-## Ghi nhớ
+## Key Takeaways
 
-Trước khi bật verification, hãy thống nhất application base package, package capability cấp cao, API công khai, phần nội bộ và hướng phụ thuộc giữa các module. Với chiến lược mặc định, package con trực tiếp của package gốc ứng dụng trở thành application module; vì vậy, tên và vị trí package quyết định mô hình mà Spring Modulith khám phá.
+Before enabling verification, align on the application base package, top-level capability packages, public APIs, internal parts, and dependency directions between modules. With the default strategy, direct sub-packages of the application root package become application modules; therefore, package names and locations determine the model Spring Modulith discovers.
 
-Khi quy ước đã rõ, dùng `@NamedInterface` và `@ApplicationModule` để ghi lại hợp đồng cần thiết, sau đó chạy `ApplicationModules.verify()` trong test và CI. Verification khi ấy trở thành cơ chế bảo vệ kiến trúc mà nhóm đã chủ động thiết kế.
+Once conventions are clear, use `@NamedInterface` and `@ApplicationModule` to record necessary contracts, then run `ApplicationModules.verify()` in tests and CI. Verification then becomes a safeguard for an architecture the team has intentionally designed.

@@ -1,35 +1,35 @@
-# Phân biệt tên Micrometer với tên xuất ra Prometheus
+# Distinguishing Micrometer Names from Prometheus Exported Names
 
-Khi dùng Micrometer trong ứng dụng Spring AI, lập trình viên thường đăng ký một metric mang tên **app.ai.tool.execution.duration**, nhưng trên trang **/actuator/prometheus** lại nhìn thấy những chuỗi như **app_ai_tool_execution_duration_seconds_count**, **app_ai_tool_execution_duration_seconds_sum** hoặc **app_ai_tool_execution_duration_seconds_bucket**. Tìm nguyên tên Java trong PromQL rồi không thấy dữ liệu là một lỗi rất thường gặp. Nguy hiểm hơn, người viết dashboard có thể lấy nhầm **_count** làm thời gian, hiểu **_sum** là độ trễ trung bình hoặc so sánh số mili giây ở code với số giây trong Prometheus.
+When using Micrometer in a Spring AI application, developers often register a metric named **app.ai.tool.execution.duration**, yet on **/actuator/prometheus** they see series such as **app_ai_tool_execution_duration_seconds_count**, **app_ai_tool_execution_duration_seconds_sum**, or **app_ai_tool_execution_duration_seconds_bucket**. Searching for the raw Java name in PromQL and finding no data is a very common mistake. Even worse, a dashboard author might mistakenly pick **_count** as duration, treat **_sum** as average latency, or compare milliseconds in code with seconds in Prometheus.
 
-Vấn đề không đơn thuần là thay dấu chấm bằng dấu gạch dưới. Micrometer sử dụng một **meter ID logic**; Prometheus dùng một hoặc nhiều **time series** để biểu diễn Counter, Timer, DistributionSummary hoặc Gauge. Registry/exporter còn áp dụng quy tắc đặt tên, đơn vị và hậu tố theo loại metric. Vì vậy, **tên Micrometer**, **tên metric family** và **tên series xuất ra** phải được phân biệt rõ.
+The issue is not simply replacing dots with underscores. Micrometer uses a **logical meter ID**; Prometheus uses one or more **time series** to represent a Counter, Timer, DistributionSummary, or Gauge. The registry/exporter also applies naming, unit, and suffix rules by metric type. Therefore, the **Micrometer name**, **metric family name**, and **exported series names** must be clearly distinguished.
 
-Bài học này thuộc chương **Thiết kế metric** của module **SPRING_AI_EVALUATION_OBSERVABILITY**. Trong module, chúng ta đánh giá chất lượng ứng dụng Spring AI bằng dataset, relevance, fact checking, luồng RAG và gọi công cụ; đồng thời đo metrics, traces, chi phí và độ trễ để tìm nguyên nhân suy giảm giữa các phiên bản prompt, model và pipeline. Đặt tên đúng và truy vấn đúng là điều kiện để những kết quả đánh giá không bị diễn giải sai.
+This lesson belongs to the **Metric Design** chapter of the **SPRING_AI_EVALUATION_OBSERVABILITY** module. In this module, we evaluate Spring AI application quality using datasets, relevance, fact checking, RAG flows, and tool calling; while measuring metrics, traces, cost, and latency to pinpoint the root cause of regressions across prompt, model, and pipeline versions. Proper naming and proper querying are essential so evaluation results are not misinterpreted.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **Micrometer Meter.Id**, tên theo **NamingConvention**, **Prometheus metric family** và những **sample series** thực sự có thể truy vấn.
-2. Giải thích vì sao dấu chấm trong tên logic thường được chuyển thành dấu gạch dưới, vì sao đơn vị hoặc loại meter tạo thêm hậu tố, và vì sao một Timer có thể xuất nhiều series.
-3. Dự đoán có điều kiện những dạng tên thường gặp của Counter, Timer, DistributionSummary và Gauge, đồng thời **không coi dự đoán là sự thật thay cho kết quả scrape**.
-4. Dùng **MeterRegistry** để kiểm tra tên logic và **Prometheus scrape endpoint** để kiểm tra tên xuất ra.
-5. Viết PromQL cho tốc độ sự kiện, tỷ lệ PASS, độ trễ trung bình, p95 histogram, token usage và số request đang chạy với đơn vị và mẫu số đúng.
-6. Tránh xung đột tên sau chuẩn hóa, lỗi hậu tố, cardinality cao, chọn nhầm series và sai lệch khi thay phiên bản exporter.
-7. Thiết kế kiểm thử hợp đồng metric cho ứng dụng Spring AI để bảo vệ dashboard, alert và báo cáo đánh giá hồi quy.
+1. Distinguish **Micrometer Meter.Id**, names produced by **NamingConvention**, **Prometheus metric families**, and actual queryable **sample series**.
+2. Explain why dots in logical names are usually converted to underscores, why units or meter types add suffixes, and why one Timer can export multiple series.
+3. Conditionally predict common naming forms for Counter, Timer, DistributionSummary, and Gauge, while **never treating predictions as ground truth in place of actual scrape output**.
+4. Use **MeterRegistry** to inspect logical names and the **Prometheus scrape endpoint** to verify exported names.
+5. Write PromQL for event rate, PASS ratio, mean latency, p95 histogram, token usage, and in-flight requests with accurate units and denominators.
+6. Avoid post-normalization name collisions, suffix errors, high cardinality, wrong series selection, and breakage across exporter upgrades.
+7. Design metric contract tests for a Spring AI application to protect dashboards, alerts, and regression evaluation reports.
 
-## 2. Bốn khái niệm tên phải tách biệt
+## 2. Four Naming Concepts That Must Be Kept Separate
 
-| Khái niệm | Nơi xuất hiện | Ví dụ minh họa | Trách nhiệm |
+| Concept | Where it appears | Illustrative example | Responsibility |
 | --- | --- | --- | --- |
-| **Tên logic của meter** | Code Java, Micrometer registry | app.ai.tool.execution.duration | Mô tả phép đo trong ứng dụng |
-| **Meter.Id** | Micrometer: name + tags + type + baseUnit + description | Timer với tool_family=retrieval | Định danh và metadata của meter |
-| **Tên metric family đã chuẩn hóa** | Prometheus exposition | app_ai_tool_execution_duration_seconds | Họ metric với type/metadata chung |
-| **Tên sample/time series** | Scrape output, truy vấn PromQL | ..._seconds_count, ..._seconds_sum, ..._seconds_bucket | Biểu diễn các đại lượng cụ thể |
+| **Logical meter name** | Java code, Micrometer registry | app.ai.tool.execution.duration | Describes the measurement in the application |
+| **Meter.Id** | Micrometer: name + tags + type + baseUnit + description | Timer with tool_family=retrieval | Meter identity and metadata |
+| **Normalized metric family name** | Prometheus exposition | app_ai_tool_execution_duration_seconds | Metric family with shared type/metadata |
+| **Sample/time series name** | Scrape output, PromQL queries | ..._seconds_count, ..._seconds_sum, ..._seconds_bucket | Represents specific quantities |
 
-**Meter.Id không chỉ là tên.** Hai meter cùng tên và loại nhưng khác tags có thể tạo các chuỗi phân biệt nhau. Ngược lại, hai tên logic khác nhau có thể **bị trùng tên xuất ra sau khi chuẩn hóa**.
+**Meter.Id is not just a name.** Two meters with the same name and type but different tags create distinct series. Conversely, two different logical names can **collide after normalization**.
 
-Ví dụ:
+Example:
 
 ~~~text
 Micrometer name:
@@ -42,33 +42,33 @@ Tags:
   tool_family = retrieval
   outcome     = success
 
-Một dạng các series Prometheus có thể xuất:
+A typical set of Prometheus series that may be exported:
   app_ai_tool_execution_duration_seconds_count
   app_ai_tool_execution_duration_seconds_sum
   app_ai_tool_execution_duration_seconds_max
 
-Nếu bật histogram phù hợp:
+If an appropriate histogram is enabled:
   app_ai_tool_execution_duration_seconds_bucket
 ~~~
 
-Các chuỗi trên là **ví dụ thường gặp**, không phải lời cam kết rằng một phiên bản registry nhất định luôn xuất đúng mọi series. **_max**, percentile, histogram và các hậu tố cụ thể phụ thuộc cấu hình, registry/client và phiên bản.
+These strings are **common examples**, not a guarantee that a given registry version always exports every single series. **_max**, percentiles, histograms, and exact suffixes depend on configuration, registry/client, and version.
 
-### Không đánh đồng ba bước quan sát
+### Do Not Conflate the Three Observation Stages
 
 ~~~mermaid
 flowchart LR
     A["Java: MeterRegistry + Meter.Id<br/>app.ai.tool.execution.duration"] --> B["PrometheusMeterRegistry<br/>naming, type, baseUnit"]
     B --> C["Exposition /actuator/prometheus<br/>family + samples"]
-    C --> D["Prometheus scrape và lưu time series"]
+    C --> D["Prometheus scrapes and stores time series"]
     D --> E["PromQL / Dashboard / Alert"]
-    A --> F["/actuator/metrics<br/>tên logic và thống kê Micrometer"]
+    A --> F["/actuator/metrics<br/>logical names and Micrometer stats"]
 ~~~
 
-Chỉ nhìn vào mã đăng ký meter mới biết **ý định đặt tên**. Muốn biết tên Prometheus thật để truy vấn, phải quan sát **đầu ra sau exporter**.
+Reading meter registration code only tells you the **naming intent**. To know the actual Prometheus name to query, you must inspect the **post-exporter output**.
 
-## 3. Quy tắc chuẩn hóa tên thường gặp
+## 3. Common Name Normalization Rules
 
-Trong Micrometer, tên logic thường được viết bằng chữ thường và dấu chấm:
+In Micrometer, logical names are usually written in lowercase with dots:
 
 ~~~text
 app.ai.eval.case.completed
@@ -79,7 +79,7 @@ app.ai.eval.relevance.score
 app.ai.tool.inflight
 ~~~
 
-Prometheus dùng quy ước tên tương thích với hệ sinh thái của nó. Một quy tắc rất phổ biến của Micrometer Prometheus registry là chuyển các dấu phân cấp **dấu chấm** thành **dấu gạch dưới**:
+Prometheus uses naming conventions compatible with its ecosystem. A very common rule of the Micrometer Prometheus registry is converting hierarchy **dots** into **underscores**:
 
 ~~~text
 app.ai.model.request.duration
@@ -88,43 +88,43 @@ app.ai.model.request.duration
 app_ai_model_request_duration
 ~~~
 
-Đây mới là bước **chuẩn hóa cơ sở**. Sau đó còn có hậu tố **đơn vị** (chẳng hạn seconds) và hậu tố **cấu trúc mẫu** (như total, sum, count, bucket).
+This is only the **base normalization** step. Next come **unit** suffixes (such as `seconds`) and **sample structure** suffixes (such as `total`, `sum`, `count`, `bucket`).
 
-### 3.1. Không sửa tên code để giống hoàn toàn tên series
+### 3.1. Do Not Edit Code Names to Match Exported Series Names Literally
 
-Nếu Prometheus xuất **app_ai_model_request_duration_seconds_count**, không nên sửa tên Timer trong Java thành **app_ai_model_request_duration_seconds_count**. Khi đó registry vẫn có thể thêm hậu tố hoặc một lớp chuyển đổi nữa, gây ra tên khó hiểu và trùng chức năng.
+If Prometheus exports **app_ai_model_request_duration_seconds_count**, you should not rename the Timer in Java to **app_ai_model_request_duration_seconds_count**. The registry may still append suffixes or apply another transformation layer, yielding confusing names and duplicated semantics.
 
-Tên trong code phải diễn đạt phép đo: **model request duration**. Cấu trúc **count/sum/bucket** là cách exporter biểu diễn một Timer, không phải một Timer mới được ứng dụng đặt tên.
+The name in code should express the measurement: **model request duration**. The **count/sum/bucket** structure is how the exporter represents one Timer, not a new Timer named by the application.
 
-### 3.2. Đơn vị được đưa vào tên theo quy ước của exporter
+### 3.2. Units Are Included in Names by Exporter Convention
 
-Một Timer ghi duration trong ứng dụng có thể được xuất theo **seconds**, dù Java dùng **Duration.ofMillis(250)** hoặc đo thời gian bằng nano time. Đơn vị ở scrape và PromQL phải được kiểm tra trước khi đặt trục biểu đồ.
+A Timer recording duration in the application may be exported in **seconds**, even though Java calls **Duration.ofMillis(250)** or measures elapsed time in nanoseconds. Check the unit at scrape and PromQL time before labeling chart axes.
 
-Một DistributionSummary có **baseUnit=bytes** có thể xuất series chứa hậu tố **_bytes**. Một Counter có **baseUnit=calls** có thể có dạng **_calls_total**. Nếu đơn vị đã được lặp trong tên logic, tên xuất ra có thể khó hiểu hoặc thay đổi theo quy tắc registry.
+A DistributionSummary with **baseUnit=bytes** may export series containing the **_bytes** suffix. A Counter with **baseUnit=calls** may take a **_calls_total** form. If the unit is already repeated in the logical name, the exported name can become awkward or vary across registry rules.
 
-**Khuyến nghị:** đặt tên logic cho đại lượng; quản lý đơn vị bằng baseUnit và loại meter; kiểm tra series sau export, không đoán quy tắc ghép tên bằng tay.
+**Recommendation:** give the logical name to the quantity; manage units via `baseUnit` and meter type; verify exported series rather than guessing concatenation rules manually.
 
-### 3.3. Metric family khác tên sample
+### 3.3. Metric Family Differs from Sample Name
 
-Một metric family như **app_ai_tool_execution_duration_seconds** có thể chứa nhiều sample thể hiện count, sum và bucket. Trong PromQL, thường truy vấn tên **sample cụ thể**; ví dụ dùng **_bucket** cho histogram_quantile và **_sum/_count** cho trung bình.
+A metric family such as **app_ai_tool_execution_duration_seconds** can contain multiple samples representing count, sum, and buckets. In PromQL, you usually query the **specific sample name**; for example, **_bucket** for `histogram_quantile` and **_sum/_count** for the average.
 
-Không kết luận rằng family không tồn tại chỉ vì không thấy một sample có tên y hệt family trong dữ liệu Prometheus.
+Do not conclude a family does not exist just because no sample in Prometheus has the exact family name.
 
-## 4. Phân biệt Counter, Timer, Summary và Gauge khi xuất Prometheus
+## 4. Distinguishing Counter, Timer, Summary, and Gauge in Prometheus Export
 
-| Micrometer meter | Dữ liệu muốn đo | Một dạng series Prometheus | Cách đọc đúng |
+| Micrometer meter | Data to measure | A typical Prometheus series form | How to read properly |
 | --- | --- | --- | --- |
-| **Counter** | Số sự kiện tích lũy | ..._total | Tích lũy; dùng rate/increase theo cửa sổ |
-| **Timer** | Thời lượng mỗi lần thực thi | ..._seconds_count, ..._seconds_sum | Count là số mẫu; sum là tổng giây |
-| **Timer + histogram** | Phân bố thời gian | ..._seconds_bucket cùng le | Dùng histogram_quantile để ước lượng p95 |
-| **DistributionSummary** | Phân bố giá trị số | ..._count, ..._sum và bucket nếu bật | Trung bình = sum/count cùng nhóm |
-| **Gauge** | Giá trị hiện tại | Tên normalized, có thể kèm unit | Ảnh chụp tại thời điểm scrape |
+| **Counter** | Cumulative event count | ..._total | Cumulative; use rate/increase over a window |
+| **Timer** | Execution duration per call | ..._seconds_count, ..._seconds_sum | Count is sample count; sum is total seconds |
+| **Timer + histogram** | Duration distribution | ..._seconds_bucket with `le` | Use `histogram_quantile` to estimate p95 |
+| **DistributionSummary** | Numeric value distribution | ..._count, ..._sum and bucket if enabled | Mean = sum/count for the same group |
+| **Gauge** | Current value | Normalized name, optionally with unit | Snapshot at scrape time |
 
-**Các dạng tên trong bảng là định hướng**, không phải schema xuất ra cố định cho tất cả backend hoặc phiên bản Prometheus client. Một số thống kê (max, percentile, created, bucket) là tùy chọn hoặc phụ thuộc runtime.
+**The naming patterns in the table are indicative**, not a fixed export schema for all backends or Prometheus client versions. Some statistics (max, percentiles, created, buckets) are optional or runtime-dependent.
 
-### 4.1. Counter: sự kiện tích lũy và hậu tố total
+### 4.1. Counter: Cumulative Events and the `total` Suffix
 
-Đăng ký một Counter:
+Register a Counter:
 
 ~~~java
 Counter.builder("app.ai.eval.case.completed")
@@ -136,7 +136,7 @@ Counter.builder("app.ai.eval.case.completed")
         .increment();
 ~~~
 
-Một tên series minh họa có thể là:
+An illustrative series name might be:
 
 ~~~text
 app_ai_eval_case_completed_cases_total{
@@ -144,13 +144,13 @@ app_ai_eval_case_completed_cases_total{
 } 1
 ~~~
 
-Ở đây **cases** là đơn vị được khai báo và **total** cho biết tính tích lũy của Counter trong lối đặt tên Prometheus thường gặp. Counter có thể reset khi process khởi động lại; với số ca PASS trong 5 phút, thường dùng **rate()** hoặc **increase()** thay vì trừ hai mẫu một cách ngây thơ.
+Here **cases** is the declared unit and **total** indicates the cumulative nature of a Counter under common Prometheus naming conventions. A Counter may reset when the process restarts; for PASS cases over 5 minutes, typically use **rate()** or **increase()** rather than naively subtracting two samples.
 
-**Không nên nối _total vào tên Java chỉ để cố điều khiển exporter.** Hậu tố và base unit phải tuân theo naming convention thực tế của registry.
+**Do not append `_total` to the Java name just to try to control the exporter.** Suffixes and base units should follow the registry's actual naming convention.
 
-### 4.2. Timer: count không phải milliseconds
+### 4.2. Timer: `count` Is Not Milliseconds
 
-Đăng ký Timer:
+Register a Timer:
 
 ~~~java
 Timer timer = Timer.builder(
@@ -162,7 +162,7 @@ Timer timer = Timer.builder(
 timer.record(java.time.Duration.ofMillis(250));
 ~~~
 
-Ví dụ dạng scrape:
+Example scrape output:
 
 ~~~text
 app_ai_tool_execution_duration_seconds_count{
@@ -174,13 +174,13 @@ app_ai_tool_execution_duration_seconds_sum{
 } 0.25
 ~~~
 
-Diễn giải:
+Interpretation:
 
-- **_count = 1:** một mẫu Timer được ghi, không phải một giây.
-- **_sum = 0.25:** tổng thời lượng là **0,25 giây**, không phải 0,25 mili giây.
-- **_sum/_count = 0,25 giây mỗi lời gọi** trong ví dụ một mẫu.
+- **_count = 1:** one Timer sample was recorded, not one second.
+- **_sum = 0.25:** total duration is **0.25 seconds**, not 0.25 milliseconds.
+- **_sum/_count = 0.25 seconds per call** in this one-sample example.
 
-Nếu ghi thêm một lời gọi 750 ms:
+If another 750 ms call is recorded:
 
 ~~~text
 _count = 2
@@ -188,11 +188,11 @@ _sum   = 1.00 seconds
 mean   = 1.00 / 2 = 0.50 seconds
 ~~~
 
-Không đọc **_sum** như thời gian của một request riêng lẻ; nó là tổng từ khi meter bắt đầu trong vùng dữ liệu đo, tùy cách registry xuất. Cũng không dùng **_count** để biểu diễn độ trễ.
+Do not read **_sum** as the duration of an individual request; it is the cumulative total since the meter started in the measurement window, depending on registry export behavior. Also never use **_count** to represent latency.
 
-### 4.3. DistributionSummary: count và sum có đơn vị khác Timer
+### 4.3. DistributionSummary: `count` and `sum` Have Different Units from Timer
 
-Giả sử muốn đo số tài liệu trong mỗi lượt retrieval. Tên logic là **app.ai.rag.retrieval.size** và base unit là **documents**:
+Suppose we want to measure the number of documents in each retrieval. The logical name is **app.ai.rag.retrieval.size** and the base unit is **documents**:
 
 ~~~java
 DistributionSummary summary = DistributionSummary.builder(
@@ -205,7 +205,7 @@ summary.record(3);
 summary.record(7);
 ~~~
 
-Một dạng series có thể là:
+A possible series form is:
 
 ~~~text
 app_ai_rag_retrieval_size_documents_count{
@@ -217,9 +217,9 @@ app_ai_rag_retrieval_size_documents_sum{
 } 10
 ~~~
 
-**_count = 2 retrieval samples; _sum = 10 documents**. Trung bình là 5 tài liệu/lượt truy xuất. Không hiểu **sum=10** là mười lượt truy xuất. Khi đọc Prometheus, kiểm tra tên series thực tế vì cách áp baseUnit có thể thay đổi theo kiểu meter/registry.
+**_count = 2 retrieval samples; _sum = 10 documents**. The mean is 5 documents/retrieval. Do not read **sum=10** as ten retrievals. When reading Prometheus, verify the actual series names because how `baseUnit` is applied can vary by meter type and registry.
 
-### 4.4. Gauge: giá trị hiện tại, không có count/sum tự nhiên
+### 4.4. Gauge: Current Value, No Natural `count`/`sum`
 
 ~~~java
 AtomicInteger inFlight = new AtomicInteger(0);
@@ -232,41 +232,41 @@ Gauge.builder("app.ai.tool.inflight",
 inFlight.incrementAndGet();
 ~~~
 
-Một dạng tên xuất có thể là **app_ai_tool_inflight_calls** với giá trị **1** ở thời điểm scrape. Khi công việc kết thúc và bộ đếm giảm về 0, Gauge trở về 0. Nó không biểu diễn tổng số lời gọi từng xảy ra.
+One possible exported name is **app_ai_tool_inflight_calls** with value **1** at scrape time. When the work finishes and the counter decrements to 0, the Gauge returns to 0. It does not represent the total number of calls that ever occurred.
 
-Cần giữ **AtomicInteger** được tham chiếu sống đủ lâu; Gauge không tạo một counter lịch sử. Nếu muốn tổng số lời gọi, dùng Counter hoặc số mẫu từ Timer.
+Keep the **AtomicInteger** referenced alive long enough; a Gauge does not create a historical counter. If you want total call counts, use a Counter or the sample count from a Timer.
 
-## 5. Một Timer có thể tạo nhiều series hơn bạn nghĩ
+## 5. A Timer Can Generate More Series Than You Think
 
-Một Timer được cấu hình histogram có thể tạo ra các dạng mẫu:
+A Timer configured with histograms can produce sample forms such as:
 
 ~~~text
-..._seconds_count  -> số lượt được ghi nhận
-..._seconds_sum    -> tổng số giây
-..._seconds_max    -> max trong cửa sổ thống kê, khi được xuất
-..._seconds_bucket{le="0.1"} -> số mẫu <= 0,1 giây
-..._seconds_bucket{le="0.5"} -> số mẫu <= 0,5 giây
-..._seconds_bucket{le="+Inf"} -> toàn bộ số mẫu
+..._seconds_count  -> number of recorded calls
+..._seconds_sum    -> total seconds
+..._seconds_max    -> max in the statistical window, when exported
+..._seconds_bucket{le="0.1"} -> samples <= 0.1 seconds
+..._seconds_bucket{le="0.5"} -> samples <= 0.5 seconds
+..._seconds_bucket{le="+Inf"} -> total samples
 ~~~
 
-Không phải Timer nào cũng có **_bucket**. Histograms cần được bật theo cấu hình phù hợp và sẽ tăng số lượng time series. Client-side percentiles, histogram và max có tính chất khác nhau; không nên giả định tất cả đều xuất ở cùng registry.
+Not every Timer has **_bucket**. Histograms must be enabled via appropriate configuration and will increase time-series count. Client-side percentiles, histograms, and max behave differently; do not assume all of them are exported by the same registry.
 
-### 5.1. Histogram buckets có tính tích lũy theo ngưỡng
+### 5.1. Histogram Buckets Are Cumulative Across Thresholds
 
-Giả sử 5 mẫu thời lượng là 0,1 s; 0,2 s; 0,3 s; 0,9 s; 1,2 s. Bucket minh họa:
+Suppose 5 duration samples are 0.1 s, 0.2 s, 0.3 s, 0.9 s, 1.2 s. Illustrative buckets:
 
-| le (giây) | Số mẫu có thời lượng không vượt ngưỡng |
+| `le` (seconds) | Samples with duration not exceeding threshold |
 | ---: | ---: |
-| 0,1 | 1 |
-| 0,5 | 3 |
-| 1,0 | 4 |
+| 0.1 | 1 |
+| 0.5 | 3 |
+| 1.0 | 4 |
 | +Inf | 5 |
 
-Đây là **buckets tích lũy**, không phải bốn nhóm rời nhau. Không cộng trực tiếp các bucket để lấy tổng số request. Dùng **_count** hoặc bucket +Inf theo hợp đồng của histogram đang dùng.
+These are **cumulative buckets**, not four disjoint bins. Do not sum the buckets directly to get total requests. Use **_count** or the `+Inf` bucket per the contract of the histogram in use.
 
-### 5.2. p95 cần histogram thích hợp
+### 5.2. p95 Requires an Appropriate Histogram
 
-Trên Prometheus classic histogram, ví dụ:
+On a Prometheus classic histogram, for example:
 
 ~~~promql
 histogram_quantile(
@@ -277,23 +277,23 @@ histogram_quantile(
 )
 ~~~
 
-Truy vấn này ước lượng **p95 thời lượng theo tool_family** từ buckets trong cửa sổ 5 phút. Kết quả là **giây** nếu metric xuất theo seconds.
+This query estimates **p95 duration by `tool_family`** from buckets in a 5-minute window. The result is in **seconds** if the metric exports in seconds.
 
-Không thể thay thế bằng:
+This cannot be replaced by:
 
 ~~~text
 average(p95_instance_A, p95_instance_B)
 ~~~
 
-Trung bình hai percentile riêng lẻ không cho p95 của toàn bộ dữ liệu. Nếu cần gộp nhiều instance, histogram buckets cho phép tổng hợp hợp lệ theo cùng schema bucket; cần kiểm tra cấu hình tương thích trước khi cộng.
+Averaging two separate percentiles does not yield the p95 of the combined dataset. When aggregating across multiple instances, histogram buckets allow valid summation across compatible bucket schemas; verify configuration compatibility before summing.
 
-### 5.3. Native histogram và format mới
+### 5.3. Native Histograms and Newer Formats
 
-Prometheus có cả các cơ chế histogram khác nhau tùy phiên bản và cấu hình. Cú pháp dùng **_bucket** ở trên phù hợp với cách xuất **classic histogram** thường gặp. Nếu backend triển khai native histogram hoặc OpenMetrics theo định dạng khác, phải đọc các series/kiểu mẫu thực và điều chỉnh truy vấn; không coi ví dụ này là quy tắc chung tuyệt đối.
+Prometheus also supports different histogram mechanisms depending on version and configuration. The **_bucket** syntax above fits the common **classic histogram** export. If your backend deploys native histograms or OpenMetrics in a different format, inspect the actual series/sample types and adjust queries accordingly; do not treat this example as an absolute universal rule.
 
-## 6. Tags Micrometer và labels Prometheus
+## 6. Micrometer Tags and Prometheus Labels
 
-Trong Micrometer, thuộc tính phân nhóm được gọi là **tags**; ở Prometheus, chúng xuất hiện dưới dạng **labels**.
+In Micrometer, grouping attributes are called **tags**; in Prometheus, they appear as **labels**.
 
 ~~~java
 Timer.builder("app.ai.tool.execution.duration")
@@ -302,7 +302,7 @@ Timer.builder("app.ai.tool.execution.duration")
         .register(registry);
 ~~~
 
-Trong scrape, các chiều có thể xuất thành:
+In the scrape output, these dimensions may be exported as:
 
 ~~~text
 ..._seconds_count{
@@ -311,13 +311,13 @@ Trong scrape, các chiều có thể xuất thành:
 } 12
 ~~~
 
-Các tên label cũng có quy tắc chuẩn hóa và giới hạn hợp lệ. Đừng mặc định mọi dấu chấm, ký tự đặc biệt trong tên tag sẽ được giữ nguyên khi xuất ra Prometheus.
+Label names also have normalization rules and validity constraints. Do not assume every dot or special character in a tag key is preserved verbatim when exported to Prometheus.
 
-### 6.1. Không dùng dữ liệu riêng lẻ làm labels
+### 6.1. Do Not Use Individual Data as Labels
 
-Các labels phù hợp có thể là:
+Suitable labels might be:
 
-| Label | Giá trị hữu hạn |
+| Label | Bounded values |
 | --- | --- |
 | case_type | rag, tool, multi_turn, no_tool |
 | verdict | pass, fail, inconclusive |
@@ -326,95 +326,95 @@ Các labels phù hợp có thể là:
 | model_group | group_a, group_b, other |
 | error_class | auth, validation, transient, business |
 
-Tránh **user_id, order_id, conversation_id, tool_call_id, case_id, run_id, trace_id, raw prompt, document_id** làm metric labels. Chúng gây cardinality cao và có thể lộ thông tin. Các định danh cụ thể thuộc kết quả đánh giá và trace/log được phân quyền.
+Avoid **user_id, order_id, conversation_id, tool_call_id, case_id, run_id, trace_id, raw prompts, document_id** as metric labels. They cause high cardinality and can leak information. Specific identifiers belong in evaluation results and access-controlled traces/logs.
 
-### 6.2. Series là tổ hợp tên và labels
+### 6.2. A Series Is a Combination of Name and Labels
 
-Với cùng tên Timer, hai giá trị:
+For the same Timer name, two label sets:
 
 ~~~text
 tool_family=retrieval, outcome=success
 tool_family=retrieval, outcome=error
 ~~~
 
-là **hai chuỗi riêng**. Nếu thêm 100.000 user IDs, số series tăng rất lớn, nhất là khi bật histogram. Khi thiết kế metric cho ứng dụng Spring AI, phải tính cả **số label combinations × số series do mỗi meter sinh ra**.
+are **two separate series**. If you add 100,000 user IDs, the series count explodes dramatically, especially when histograms are enabled. When designing metrics for a Spring AI application, calculate **number of label combinations × number of series generated per meter**.
 
-### 6.3. Thay tags có thể làm dữ liệu không nối tiếp
+### 6.3. Changing Tags Can Break Data Continuity
 
-Nếu bản cũ dùng **tool_family=retrieval**, bản mới dùng **tool_family=search**, Prometheus có thể coi đây là hai chuỗi khác nhau. Dashboard cố định bộ lọc cũ có thể đột ngột không thấy dữ liệu. Hãy quản lý **tag dictionary** và version của metric contract khi thay tên/giá trị.
+If an older version uses **tool_family=retrieval** and a newer version uses **tool_family=search**, Prometheus treats them as two distinct series. Dashboards with hardcoded old filters may suddenly show missing data. Manage a **tag dictionary** and metric contract versions whenever changing names or values.
 
-## 7. Những tên dễ xung đột sau chuẩn hóa
+## 7. Names Prone to Post-Normalization Collision
 
-Hai tên logic:
+Two logical names:
 
 ~~~text
 app.ai.tool.calls
 app_ai_tool_calls
 ~~~
 
-có thể đều bị chuẩn hóa thành một dạng gần như **app_ai_tool_calls**. Tên khác nhau trong Java không bảo đảm khác nhau ở exporter.
+may both normalize to a form like **app_ai_tool_calls**. Distinct names in Java do not guarantee distinct names at the exporter.
 
-Tương tự, một Counter và một Gauge cùng tên logic hoặc những tên tạo hậu tố giống nhau có thể gây xung đột về loại metric hoặc family trong Prometheus. Kết quả tùy registry: có thể báo lỗi đăng ký/thu thập, không xuất như mong đợi, hoặc chỉ một bộ series được giữ.
+Similarly, a Counter and a Gauge with the same logical name, or names producing identical suffixes, can cause metric type or family collisions in Prometheus. Behavior varies by registry: it may throw registration/collection errors, fail to export as expected, or keep only one set of series.
 
-Các quy tắc phòng tránh:
+Prevention rules:
 
-1. Đặt **tên logic khác nhau theo ngữ nghĩa**, không chỉ đổi dấu chấm thành dấu gạch dưới.
-2. Không tạo Counter, Timer và Gauge cùng tên nhưng khác loại.
-3. Tránh tự thêm hậu tố cấu trúc như **_total**, **_count**, **_sum** vào tên logic nếu exporter quản lý.
-4. Đặt baseUnit có chủ đích; không vô tình tạo hậu tố đơn vị lặp.
-5. Kiểm tra toàn bộ danh sách tên **sau export**, không chỉ danh sách name của MeterRegistry.
-6. Nếu đổi tên metric đã dùng bởi dashboard hoặc alert, có kế hoạch migration và giai đoạn chuyển tiếp được quản lý.
+1. Give **semantically distinct logical names**, not just dots swapped for underscores.
+2. Never create a Counter, Timer, and Gauge with the same name but different types.
+3. Avoid manually adding structural suffixes like **_total**, **_count**, **_sum** to logical names if the exporter manages them.
+4. Set `baseUnit` intentionally; avoid accidentally creating duplicate unit suffixes.
+5. Inspect the full **post-export** name list, not only `MeterRegistry` names.
+6. When renaming a metric already used by dashboards or alerts, establish a migration plan and managed transition period.
 
-## 8. Actuator metrics và Prometheus endpoint là hai góc nhìn
+## 8. Actuator Metrics and the Prometheus Endpoint Are Two Perspectives
 
-Trong ứng dụng Spring Boot có Micrometer và các endpoint phù hợp được bật, ta thường có hai nơi xem số liệu:
+In a Spring Boot application with Micrometer and the appropriate endpoints enabled, you usually have two places to inspect numbers:
 
-| Nơi truy cập | Thường hiển thị | Dùng để làm gì? |
+| Endpoint/Location | Typically displays | What is it used for? |
 | --- | --- | --- |
-| **/actuator/metrics** | Danh sách tên meter logic; chi tiết measurement và available tags | Kiểm tra meter được đăng ký trong ứng dụng |
-| **/actuator/metrics/{name}** | Thống kê Micrometer cho một tên logic | Xác minh dữ liệu ghi vào registry |
-| **/actuator/prometheus** | Prometheus exposition text, tên series chuẩn hóa, HELP/TYPE và samples | Xác định tên chính xác cho PromQL |
-| **Prometheus query API/UI** | Các series Prometheus đã scrape và lưu thành công | Kiểm tra truy vấn, label, rate/histogram |
+| **/actuator/metrics** | List of logical meter names; measurement details and available tags | Verify meters registered inside the application |
+| **/actuator/metrics/{name}** | Micrometer statistics for one logical name | Verify data recorded into the registry |
+| **/actuator/prometheus** | Prometheus exposition text, normalized series names, HELP/TYPE, and samples | Identify exact names for PromQL |
+| **Prometheus query API/UI** | Prometheus series scraped and stored successfully | Verify queries, labels, rates/histograms |
 
-Các đường dẫn và khả năng truy cập phụ thuộc cấu hình Spring Boot Actuator, dependency registry, security và base path. Endpoint có thể **không được expose mặc định**; việc không truy cập được endpoint không tự chứng minh metric không được ghi.
+Paths and accessibility depend on Spring Boot Actuator configuration, registry dependencies, security, and base path. Endpoints may **not be exposed by default**; being unable to access an endpoint does not by itself prove metrics are not being recorded.
 
-### 8.1. Luồng điều tra khi “không thấy metric”
+### 8.1. Investigation Flow When "Metrics Are Missing"
 
 ~~~mermaid
 flowchart TD
-    A["Đã record metric trong code?"] --> B{"MeterRegistry có meter logic?"}
-    B -->|Không| C["Kiểm tra điểm record, bean/registry, điều kiện thực thi"]
-    B -->|Có| D{"Scrape endpoint có family tương ứng?"}
-    D -->|Không| E["Kiểm tra registry Prometheus, filters, naming, collision và endpoint"]
-    D -->|Có| F{"Prometheus có scrape target và series?"}
-    F -->|Không| G["Kiểm tra target, auth, path, network, scrape lỗi và retention"]
-    F -->|Có| H["Sửa tên PromQL, labels, range, đơn vị và query"]
+    A["Was metric recorded in code?"] --> B{"Does MeterRegistry have the logical meter?"}
+    B -->|No| C["Check recording point, bean/registry, execution conditions"]
+    B -->|Yes| D{"Does the scrape endpoint have the corresponding family?"}
+    D -->|No| E["Check Prometheus registry, filters, naming, collision, and endpoint"]
+    D -->|Yes| F{"Does Prometheus scrape the target and series?"}
+    F -->|No| G["Check target, auth, path, network, scrape errors, and retention"]
+    F -->|Yes| H["Fix PromQL name, labels, range, units, and query"]
 ~~~
 
-Đây là **quy trình kiểm tra dữ liệu quan sát**, không phải một danh sách lỗi nhất thiết xảy ra cùng nhau.
+This is an **observability verification workflow**, not a list of failures that necessarily occur together.
 
-### 8.2. Lời giải cho lỗi tìm nhầm tên
+### 8.2. Fixing the Wrong-Name Lookup Mistake
 
-Nếu trong **/actuator/metrics** thấy **app.ai.tool.execution.duration** nhưng truy vấn Prometheus:
+If **/actuator/metrics** shows **app.ai.tool.execution.duration** yet querying Prometheus with:
 
 ~~~promql
 app.ai.tool.execution.duration
 ~~~
 
-không trả dữ liệu, không vội kết luận Micrometer chưa ghi. Trước tiên kiểm tra scrape; nếu thấy:
+returns no data, do not rush to conclude Micrometer failed to record. Check the scrape output first; if you see:
 
 ~~~text
 app_ai_tool_execution_duration_seconds_count
 app_ai_tool_execution_duration_seconds_sum
 ~~~
 
-thì dùng chính các series đó hoặc histogram bucket nếu có để xây truy vấn. **Tên logic không phải câu truy vấn Prometheus tự động hợp lệ**.
+then use those exact series or histogram buckets (if present) to build your query. **A logical name is not automatically a valid Prometheus query.**
 
-## 9. Ví dụ Java: so sánh Meter.Id với kết quả scrape
+## 9. Java Example: Comparing `Meter.Id` with Scrape Output
 
-Ví dụ dưới đây đăng ký bốn loại meter bằng Micrometer, ghi vài mẫu thử và in cả **tên logic** lẫn **toàn bộ text scrape**. Đây là cách học sự khác nhau giữa tên trong Java và tên xuất ra rõ ràng nhất.
+The example below registers all four meter types using Micrometer, records a few test samples, and prints both **logical names** and the **full scrape text**. This is the clearest way to see the difference between names in Java and exported names.
 
-Ví dụ sử dụng package **io.micrometer.prometheusmetrics** của nhánh triển khai Prometheus registry mới. Một số dự án dùng các phiên bản cũ có thể có package **io.micrometer.prometheus**; cần chọn import và dependency đúng với phiên bản của dự án.
+The example uses the **io.micrometer.prometheusmetrics** package from the newer Prometheus registry implementation branch. Some projects on older versions may use **io.micrometer.prometheus**; pick imports and dependencies matching your project version.
 
 ~~~java
 import java.time.Duration;
@@ -435,7 +435,7 @@ public final class PrometheusNameProbe {
                 new PrometheusMeterRegistry(
                         PrometheusConfig.DEFAULT);
 
-        // 1. Counter: số ca đánh giá có verdict cuối.
+        // 1. Counter: evaluation cases with a final verdict.
         Counter cases = Counter.builder(
                         "app.ai.eval.case.completed")
                 .description("Finished evaluation case runs")
@@ -446,7 +446,7 @@ public final class PrometheusNameProbe {
         cases.increment();
         cases.increment();
 
-        // 2. Timer: thời gian thực thi tool, có histogram.
+        // 2. Timer: tool execution duration, with histogram.
         Timer execution = Timer.builder(
                         "app.ai.tool.execution.duration")
                 .description("Tool handler execution duration")
@@ -461,7 +461,7 @@ public final class PrometheusNameProbe {
         execution.record(Duration.ofMillis(125));
         execution.record(Duration.ofMillis(750));
 
-        // 3. Summary: số tài liệu trong mỗi lượt retrieval.
+        // 3. Summary: documents returned per retrieval.
         DistributionSummary retrieved = DistributionSummary
                 .builder("app.ai.rag.retrieval.size")
                 .description("Documents returned by retrieval")
@@ -471,7 +471,7 @@ public final class PrometheusNameProbe {
         retrieved.record(3);
         retrieved.record(7);
 
-        // 4. Gauge: số tool đang chạy tại thời điểm scrape.
+        // 4. Gauge: currently running tools at scrape time.
         AtomicInteger inFlight = new AtomicInteger(2);
         Gauge.builder("app.ai.tool.inflight",
                         inFlight, AtomicInteger::get)
@@ -499,9 +499,9 @@ public final class PrometheusNameProbe {
 }
 ~~~
 
-### 9.1. Những điểm cần quan sát
+### 9.1. What to Observe
 
-Trong khối **LOGICAL METER IDs**, những tên cần tìm là:
+In the **LOGICAL METER IDs** block, look for these names:
 
 ~~~text
 app.ai.eval.case.completed
@@ -510,7 +510,7 @@ app.ai.rag.retrieval.size
 app.ai.tool.inflight
 ~~~
 
-Trong khối **PROMETHEUS SCRAPE**, hãy tìm các series tương ứng với từng tên. Với quy ước phổ biến, bạn có thể gặp những dạng như:
+In the **PROMETHEUS SCRAPE** block, find the series corresponding to each name. Under common conventions, you might encounter forms such as:
 
 ~~~text
 app_ai_eval_case_completed_cases_total
@@ -522,30 +522,30 @@ app_ai_rag_retrieval_size_documents_sum
 app_ai_tool_inflight_calls
 ~~~
 
-Danh sách chỉ nhằm giúp tìm kiếm. **Tên và các dòng thực sự phải lấy từ kết quả registry.scrape() của phiên bản chạy**, không được coi danh sách ví dụ là hợp đồng tự động của mọi Micrometer registry.
+This list is only a search aid. **Actual names and lines must be taken from `registry.scrape()` of the running version**; never treat an example list as an automatic contract across all Micrometer registries.
 
-### 9.2. Mối quan hệ giữa mẫu và giá trị
+### 9.2. Relationship Between Samples and Values
 
-Với fixture trong mã:
+With the fixture in the code:
 
-| Meter | Dữ liệu ghi | Ý nghĩa thống kê |
+| Meter | Recorded data | Statistical meaning |
 | --- | --- | --- |
-| Counter completed | Tăng 2 lần | 2 ca PASS đã được ghi nhận |
-| Timer duration | 125 ms và 750 ms | Count=2, tổng 0,875 giây |
-| Summary retrieval.size | 3 và 7 documents | Count=2, tổng 10 documents |
-| Gauge inFlight | 2, sau đó 0 | Giá trị tức thời có thể giảm |
+| Counter completed | Incremented twice | 2 PASS cases recorded |
+| Timer duration | 125 ms and 750 ms | Count=2, total 0.875 seconds |
+| Summary retrieval.size | 3 and 7 documents | Count=2, total 10 documents |
+| Gauge inFlight | 2, then 0 | Instantaneous value that can decrease |
 
-Bạn có thể thấy các series khác như max hoặc nhiều bucket, nhưng không nên lấy chúng để thay đổi các kết luận số học trên. Histogram sẽ chứa nhiều ngưỡng, không làm tăng số lời gọi Timer.
+You may see additional series such as `max` or many buckets, but do not let them alter the arithmetic conclusions above. Histograms contain multiple thresholds and do not inflate the Timer call count.
 
-### 9.3. Khi áp dụng trong Spring Boot
+### 9.3. Applying This in Spring Boot
 
-Một ứng dụng Spring Boot thường khai báo dependency **spring-boot-starter-actuator** và **micrometer-registry-prometheus** phù hợp. Việc expose endpoint phụ thuộc cấu hình và chính sách bảo mật. Ví dụ cấu hình môi trường phát triển:
+A Spring Boot application typically declares appropriate **spring-boot-starter-actuator** and **micrometer-registry-prometheus** dependencies. Exposing endpoints depends on configuration and security policies. Example development environment configuration:
 
 ~~~properties
 management.endpoints.web.exposure.include=health,info,metrics,prometheus
 ~~~
 
-Sau khi được cấu hình và có quyền truy cập thích hợp, dùng:
+Once configured and with proper access permissions, query:
 
 ~~~text
 GET /actuator/metrics
@@ -553,19 +553,19 @@ GET /actuator/metrics/app.ai.tool.execution.duration
 GET /actuator/prometheus
 ~~~
 
-Trong môi trường production, endpoint metrics có thể cần xác thực, mạng nội bộ hoặc chính sách hạn chế truy cập. Không mở công khai chỉ để dễ quan sát. Nếu ứng dụng có **management.endpoints.web.base-path** khác mặc định, đường dẫn cũng thay đổi.
+In production environments, metrics endpoints may require authentication, internal network access, or restricted access policies. Never expose them publicly just for observability convenience. If the application uses a non-default **management.endpoints.web.base-path**, paths change accordingly.
 
-### 9.4. Vì sao không hard-code tên xuất ra trong lớp ghi metric?
+### 9.4. Why Not Hard-Code Exported Names in the Metric Recording Class?
 
-Một lớp nghiệp vụ Spring AI nên làm việc với **MeterRegistry và Meter.Id**, không tự xây tên output dạng **..._seconds_sum**. Nếu công cụ xuất từ Prometheus sang một backend khác, tên hậu tố và cách lưu time series có thể khác.
+A Spring AI business layer should work with **MeterRegistry and Meter.Id**, rather than constructing output names like **..._seconds_sum** itself. If tooling switches from Prometheus to another backend, suffix rules and time-series storage layouts can differ.
 
-Ngược lại, các **dashboard Prometheus và alert rules** phải dùng đúng tên series thực mà exporter cung cấp. Ranh giới này cho phép giữ code tương đối độc lập nhưng vẫn truy vấn chính xác tại backend.
+Conversely, **Prometheus dashboards and alert rules** must use the exact actual series names provided by the exporter. This boundary keeps code relatively independent while keeping backend queries accurate.
 
-## 10. Viết PromQL theo series, không theo tên Java
+## 10. Write PromQL Using Series Names, Not Java Names
 
-Các biểu thức sau sử dụng **tên series giả định từ ví dụ** ở trên. Trước khi sao chép, phải kiểm tra exporter của hệ thống thực.
+The expressions below use **hypothetical series names from the example** above. Before copying them, verify against your real system's exporter.
 
-### 10.1. Tốc độ case-run PASS
+### 10.1. PASS Case-Run Rate
 
 ~~~promql
 sum(
@@ -575,9 +575,9 @@ sum(
 )
 ~~~
 
-Đơn vị là **cases/second**. Không gọi biểu thức này là tỷ lệ thành công: nó là **tốc độ sự kiện PASS**.
+The unit is **cases/second**. Do not call this expression a success rate: it is the **PASS event rate**.
 
-### 10.2. Pass rate trên các ca có verdict xác định
+### 10.2. Pass Rate Over Cases with a Decisive Verdict
 
 ~~~promql
 sum(rate(
@@ -589,11 +589,11 @@ sum(rate(
 ))
 ~~~
 
-Giá trị thuộc miền **[0,1]** khi dữ liệu và nhãn nhất quán. Dashboard có thể nhân 100 để hiển thị %. Nếu mẫu số bằng 0, báo thiếu dữ liệu thay vì tự gán 100%.
+The value lies in **[0,1]** when data and labels are consistent. Dashboards can multiply by 100 to display %. If the denominator is 0, report missing data instead of defaulting to 100%.
 
-Nếu cần so sánh giữa hai cohort, phải lọc cùng **case_type**, dataset và cửa sổ đánh giá; rate trên tất cả loại ca có thể che giấu việc phân bố độ khó của tập thử thay đổi.
+When comparing two cohorts, filter by the same **case_type**, dataset, and evaluation window; a rate across all case types can mask shifts in test-set difficulty distribution.
 
-### 10.3. Coverage của kết quả đánh giá
+### 10.3. Coverage of Evaluation Results
 
 ~~~promql
 sum(rate(
@@ -603,9 +603,9 @@ sum(rate(
 sum(rate(app_ai_eval_case_completed_cases_total[5m]))
 ~~~
 
-Coverage đo tỷ lệ ca có kết luận PASS hoặc FAIL trong số tất cả ca được chấm PASS/FAIL/INCONCLUSIVE. Nếu INCONCLUSIVE tăng mạnh, pass rate trên phần còn lại có thể trông tốt hơn thực tế.
+Coverage measures the ratio of cases with a PASS or FAIL conclusion out of all cases graded PASS/FAIL/INCONCLUSIVE. If INCONCLUSIVE spikes, the pass rate on the remaining cases can look artificially better than reality.
 
-### 10.4. Thời lượng tool trung bình
+### 10.4. Mean Tool Duration
 
 ~~~promql
 sum(rate(
@@ -617,9 +617,9 @@ sum(rate(
 ))
 ~~~
 
-Tử số là **seconds/second** theo tốc độ tăng của tổng thời gian; mẫu số là **calls/second**. Thương số có đơn vị **seconds/call**. Không dùng _sum riêng mà gọi đó là latency trung bình.
+The numerator is **seconds/second** from the rate of growth of total duration; the denominator is **calls/second**. The quotient has unit **seconds/call**. Never use `_sum` alone and call it mean latency.
 
-Nếu dashboard phân nhóm theo tool_family:
+If a dashboard groups by `tool_family`:
 
 ~~~promql
 sum by (tool_family) (
@@ -631,9 +631,9 @@ sum by (tool_family) (
 )
 ~~~
 
-Cả tử và mẫu phải gộp **cùng bộ label**. Trộn những nhóm khác nhau có thể tạo tỷ lệ sai hoặc không trả dữ liệu như mong muốn.
+Both numerator and denominator must aggregate over the **exact same label set**. Mixing different grouping sets can produce wrong ratios or fail to return expected data.
 
-### 10.5. p95 tool latency
+### 10.5. p95 Tool Latency
 
 ~~~promql
 histogram_quantile(
@@ -644,9 +644,9 @@ histogram_quantile(
 )
 ~~~
 
-Chỉ sử dụng khi có **classic histogram buckets** thực sự xuất ra. Nếu chưa bật histogram hoặc dùng native histogram với cách truy vấn khác, công thức này không thể áp dụng nguyên trạng.
+Use this only when **classic histogram buckets** are actually exported. If histograms are not enabled or native histograms with a different query syntax are used, this formula cannot be applied as-is.
 
-### 10.6. Trung bình số tài liệu trên một lần retrieval
+### 10.6. Average Documents per Retrieval
 
 ~~~promql
 sum(rate(
@@ -658,62 +658,62 @@ sum(rate(
 ))
 ~~~
 
-Kết quả là **documents/retrieval** trên những retrieval có mẫu. Đây không phải số documents mỗi giây; muốn throughput documents/s thì chỉ xem tốc độ tăng _sum, kèm ngữ nghĩa thích hợp.
+The result is **documents/retrieval** across retrievals that emitted samples. This is not documents per second; for documents/s throughput, look only at the growth rate of `_sum` with appropriate semantics.
 
-### 10.7. Tổng tool calls đang chạy
+### 10.7. Total Currently Running Tool Calls
 
 ~~~promql
 sum(app_ai_tool_inflight_calls)
 ~~~
 
-Đây là giá trị Gauge **tại thời điểm quan sát**. Không áp dụng rate như với Counter để giả lập số tool executions đã hoàn tất. Nếu một burst xảy ra giữa hai lần scrape, Gauge có thể không ghi nhận đỉnh đó.
+This is a Gauge value **at observation time**. Do not apply `rate` as you would with a Counter to simulate completed tool executions. If a burst occurs between two scrapes, the Gauge may miss that peak.
 
-### 10.8. Khi query trả rỗng
+### 10.8. When a Query Returns Empty
 
-Một truy vấn rỗng có thể do:
+An empty query result can be caused by:
 
-- Tên series chưa đúng với exporter.
-- Chưa có mẫu được ghi vào meter, hoặc meter tạo theo nhu cầu và chưa từng chạy.
-- Chưa scrape, target DOWN, sai đường dẫn hoặc thiếu quyền.
-- Điều kiện lọc labels sai, ví dụ **outcome=ok** trong khi exporter đang dùng **outcome=success**.
-- Khoảng thời gian [5m] chưa có đủ mẫu để tính rate.
-- Histogram buckets chưa bật nhưng truy vấn lại dùng _bucket.
-- Registry bị filter, meter được tạo ở registry khác hoặc bị xung đột tên.
+- Series name does not match the exporter.
+- No sample has been recorded yet, or the meter is created lazily and has never run.
+- Not scraped yet, target is DOWN, wrong path, or missing permissions.
+- Wrong label filter, e.g. **outcome=ok** while the exporter emits **outcome=success**.
+- The `[5m]` range does not have enough samples to compute `rate`.
+- Histogram buckets are not enabled yet the query uses `_bucket`.
+- Registry is filtered, meter was registered in a different registry, or a name collision occurred.
 
-Thứ tự xử lý hợp lý là **kiểm tra MeterRegistry → scrape → target → series → truy vấn**, không sửa đại tên code cho đến khi tìm ra tầng thiếu dữ liệu.
+The sensible troubleshooting order is **check MeterRegistry → scrape → target → series → query**, rather than randomly renaming code metrics until you locate which layer is missing data.
 
-## 11. Tên metric cho Spring AI và evaluator: đâu là metric tự bổ sung?
+## 11. Metric Names for Spring AI and Evaluators: Which Ones Are Custom Additions?
 
-Spring AI có cơ chế observability tích hợp với Micrometer Observation, nhưng **tên instrumentation, tags và phạm vi dữ liệu cụ thể phụ thuộc phiên bản**. Không nên coi những tên tùy chỉnh bắt đầu bằng **app.ai** trong bài là các meter Spring AI tự động cung cấp.
+Spring AI provides observability integrated with Micrometer Observation, but **exact instrumentation names, tags, and data scope depend on the version**. Do not treat custom names starting with **app.ai** in this lesson as meters automatically emitted by Spring AI.
 
-Ví dụ các metric **tự thiết kế** cho bộ đánh giá:
+Examples of **custom-designed** metrics for an evaluation suite:
 
-| Mục tiêu | Tên Micrometer logic | Dạng dữ liệu cần thiết |
+| Goal | Logical Micrometer name | Required data form |
 | --- | --- | --- |
-| Số ca evaluation PASS/FAIL | app.ai.eval.case.completed | Counter theo verdict |
-| Thời gian chạy một ca evaluation | app.ai.eval.case.duration | Timer |
-| Điểm relevance mỗi ca RAG | app.ai.eval.relevance.score | DistributionSummary miền [0,1] |
-| Kết quả fact checking | app.ai.eval.fact_check.completed | Counter theo verdict |
-| Thời gian handler tool | app.ai.tool.execution.duration | Timer |
-| Số tool đề nghị bị từ chối | app.ai.tool.call.denied | Counter theo reason |
-| Số documents trả mỗi retrieval | app.ai.rag.retrieval.size | Summary baseUnit documents |
-| Số token mỗi model request | app.ai.model.token.usage | Summary baseUnit tokens |
-| Tác vụ đang chờ | app.ai.operation.pending | Gauge |
-| Thời gian đến verified outcome | app.ai.operation.completion.duration | Timer |
+| PASS/FAIL evaluation case count | app.ai.eval.case.completed | Counter by verdict |
+| Duration to run an evaluation case | app.ai.eval.case.duration | Timer |
+| Relevance score per RAG case | app.ai.eval.relevance.score | DistributionSummary range [0,1] |
+| Fact-checking results | app.ai.eval.fact_check.completed | Counter by verdict |
+| Tool handler duration | app.ai.tool.execution.duration | Timer |
+| Proposed tool calls denied | app.ai.tool.call.denied | Counter by reason |
+| Documents returned per retrieval | app.ai.rag.retrieval.size | Summary baseUnit documents |
+| Tokens per model request | app.ai.model.token.usage | Summary baseUnit tokens |
+| Pending operations | app.ai.operation.pending | Gauge |
+| Time to verified outcome | app.ai.operation.completion.duration | Timer |
 
-**Không tự tạo một meter trùng tên hoặc trùng ngữ nghĩa với meter Spring AI đã cung cấp** nếu không có lý do rõ. Có thể giữ meter framework cho latency/model usage, còn lớp evaluation chỉ phát verdict, điểm chất lượng và business outcome — những thứ framework không nhất thiết biết.
+**Do not create a meter duplicating the name or semantics of a meter Spring AI already provides** without a clear reason. You can keep framework meters for latency/model usage, while the evaluation layer emits only verdicts, quality scores, and business outcomes—things the framework does not necessarily know.
 
-### 11.1. Một câu trả lời đúng không được suy từ latency thấp
+### 11.1. A Correct Answer Cannot Be Inferred from Low Latency
 
-Một tool có thể kết thúc nhanh nhưng chọn sai mã đơn. Một câu trả lời RAG có thể nhanh và liên quan nhưng dẫn nguồn hết hạn. Metric tốc độ không thay thế kết quả đánh giá relevance, groundedness, fact checking và quyền truy cập.
+A tool can finish fast yet pick the wrong order ID. A RAG response can be fast and relevant yet cite an expired source. Speed metrics do not replace relevance, groundedness, fact-checking, and access-control evaluations.
 
-### 11.2. Một HTTP 200 không đồng nghĩa business completed
+### 11.2. HTTP 200 Does Not Equal Business Completed
 
-Một tool gửi lệnh hủy đơn có thể trả HTTP 200 hoặc ACCEPTED, trong khi nghiệp vụ còn PENDING. Nếu model nói “đã hủy hoàn tất”, oracle phải kiểm tra source of truth và có thể đánh FAIL. **Timer tool execution** chỉ đo thời gian tool, không đo thời gian nghiệp vụ chuyển trạng thái.
+A tool sending an order-cancellation command might return HTTP 200 or ACCEPTED while the business operation remains PENDING. If the model says "cancelled completely", the oracle must check the source of truth and may grade FAIL. The **tool execution Timer** only measures tool duration, not the time for the business state to transition.
 
-### 11.3. Tránh dùng tên quá rộng
+### 11.3. Avoid Overly Broad Names
 
-Tên **app.ai.success** không nói thành công ở tầng nào. Nên phân biệt:
+The name **app.ai.success** does not state success at which layer. Distinguish:
 
 ~~~text
 app.ai.model.request.completed       (model call)
@@ -722,26 +722,26 @@ app.ai.eval.case.completed           (oracle verdict)
 app.ai.operation.verified.completed   (business outcome)
 ~~~
 
-Tập tên này là ví dụ định hướng, không bắt buộc phải tạo tất cả các Counter. Timer đã có count, nên một Counter khác cùng event có thể là ghi trùng không cần thiết.
+This set of names is an illustrative guide, not a mandate to create all of these Counters. A Timer already provides a count, so adding another Counter on the exact same event may be unnecessary duplication.
 
-## 12. Bảo toàn đơn vị khi phân tích chất lượng, chi phí và độ trễ
+## 12. Preserving Units When Analyzing Quality, Cost, and Latency
 
-Một ứng dụng Spring AI thường có nhiều đơn vị cùng lúc:
+A Spring AI application typically involves multiple units simultaneously:
 
-| Đại lượng | Ví dụ đơn vị | Loại meter gợi ý | Cần lưu ý |
+| Quantity | Example unit | Suggested meter type | Notes |
 | --- | --- | --- | --- |
-| Model/tool/retrieval latency | duration; seconds trên exporter thường gặp | Timer | p50/p95 và error latency |
-| Token input/output mỗi model request | tokens | DistributionSummary | Chỉ dùng usage có thật |
-| Tài liệu/đoạn RAG | documents hoặc chunks | DistributionSummary | Không gộp hai loại |
-| Relevance/groundedness score | [0,1], không đơn vị | DistributionSummary | Cùng rubric/phiên bản |
-| Ca PASS/FAIL/INCONCLUSIVE | cases | Counter | Một verdict cuối/case-run |
-| Cost/request | USD hoặc tiền tệ đã xác định | Summary | Estimated khác billed |
-| In-flight tasks | tasks hoặc calls | Gauge | Giá trị tức thời |
-| Verified outcomes | operations | Counter | Xác minh tại backend |
+| Model/tool/retrieval latency | duration; seconds on common exporters | Timer | p50/p95 and error latency |
+| Input/output tokens per model request | tokens | DistributionSummary | Use only real usage |
+| RAG documents/chunks | documents or chunks | DistributionSummary | Do not merge the two |
+| Relevance/groundedness score | [0,1], dimensionless | DistributionSummary | Same rubric/version |
+| PASS/FAIL/INCONCLUSIVE cases | cases | Counter | One final verdict/case-run |
+| Cost/request | USD or defined currency | Summary | Estimated differs from billed |
+| In-flight tasks | tasks or calls | Gauge | Instantaneous value |
+| Verified outcomes | operations | Counter | Verified at backend |
 
-### 12.1. Đổi giây sang mili giây ở đúng chỗ
+### 12.1. Convert Seconds to Milliseconds in the Right Place
 
-Nếu exporter phát **seconds**, PromQL trả kết quả theo giây. Dashboard muốn hiển thị mili giây có thể chuyển:
+If the exporter emits **seconds**, PromQL returns results in seconds. Dashboards wishing to display milliseconds can convert:
 
 ~~~promql
 1000 * (
@@ -751,33 +751,33 @@ Nếu exporter phát **seconds**, PromQL trả kết quả theo giây. Dashboard
 )
 ~~~
 
-Khi hiển thị, phải ghi nhãn **ms/call**. Đừng nhân 1.000 rồi vẫn để nhãn s, hoặc chuyển đổi hai lần ở cả query và dashboard.
+When displaying, label the axis **ms/call**. Never multiply by 1,000 while keeping the `s` label, or convert twice in both the query and the dashboard.
 
-### 12.2. Điểm relevance không phải tỷ lệ PASS
+### 12.2. Relevance Score Is Not PASS Rate
 
-Một evaluator có thể trả **relevance score = 0,87** cho một câu trả lời. Nó không chứng minh 87% các câu hỏi của hệ thống đúng. **Pass rate** phải được tính bằng các Counter verdict và mẫu số phù hợp, còn relevance score là phân bố kết quả theo rubric.
+An evaluator may return **relevance score = 0.87** for an answer. That does not prove 87% of system questions are correct. **Pass rate** must be computed from verdict Counters and a proper denominator, whereas relevance score is a rubric-based score distribution.
 
-### 12.3. Token cost và đơn vị tiền tệ
+### 12.3. Token Cost and Currency Units
 
-Nếu sử dụng token để ước tính chi phí, cần ghi **input/output tokens**, bảng giá theo model và thời điểm, phạm vi phí, đơn vị tiền tệ, và phân biệt estimated/billed. Nếu không có usage hoặc giá có thẩm quyền, dùng UNKNOWN; không tạo một sample cost=0 rồi suy ra ứng dụng miễn phí.
+If using tokens to estimate cost, record **input/output tokens**, pricing table by model and timestamp, cost scope, currency unit, and distinguish estimated vs. billed. If usage or authoritative pricing is missing, report UNKNOWN; never record a `cost=0` sample and conclude the application is free.
 
-Không cộng các metric USD và VND vào cùng một đơn vị tổng nếu không có phép quy đổi được kiểm chứng. Metric tổng hợp không phải ledger kế toán.
+Never add USD and VND metrics into a single total unit without a verified conversion. Aggregated metrics are not an accounting ledger.
 
-## 13. Cẩn trọng với Prometheus text format, OpenMetrics và phiên bản thư viện
+## 13. Beware of Prometheus Text Format, OpenMetrics, and Library Versions
 
-Không có một công thức thay tên Java thành tên Prometheus hoàn toàn ổn định cho mọi cấu hình và thời gian:
+There is no single static formula converting Java names to Prometheus names across all configurations and versions:
 
-1. **Micrometer core** giữ meter ID và định nghĩa loại meter.
-2. **Prometheus registry** áp quy tắc chuyển tên và base units.
-3. **Prometheus client** cùng định dạng exposition quyết định các chi tiết như hậu tố và metadata.
-4. **Micrometer/Prometheus client versions** có thể thay cách diễn giải Counter naming hoặc histogram.
-5. **Backend/Prometheus scrape** có thể thêm external labels hay áp các chính sách relabel khác.
+1. **Micrometer core** holds the meter ID and defines the meter type.
+2. **Prometheus registry** applies name conversion rules and base units.
+3. **Prometheus client** together with exposition format determines details such as suffixes and metadata.
+4. **Micrometer/Prometheus client versions** can change how Counter naming or histograms are interpreted.
+5. **Backend/Prometheus scrape** may add external labels or apply relabeling policies.
 
-Với các phiên bản Micrometer dùng Prometheus client mới, Java package của registry thường là **io.micrometer.prometheusmetrics**. Một số bản cũ dùng **io.micrometer.prometheus**. Không thay import theo cảm tính; xem dependency thực tế và tài liệu tương ứng.
+In Micrometer versions using the newer Prometheus client, the registry Java package is typically **io.micrometer.prometheusmetrics**. Some older versions use **io.micrometer.prometheus**. Do not swap imports by guesswork; check your actual dependencies and matching documentation.
 
-### 13.1. HELP/TYPE và sample lines
+### 13.1. HELP/TYPE and Sample Lines
 
-Một scrape endpoint có thể gồm:
+A scrape endpoint may include:
 
 ~~~text
 # HELP app_ai_eval_case_completed_cases_total ...
@@ -785,35 +785,35 @@ Một scrape endpoint có thể gồm:
 app_ai_eval_case_completed_cases_total{case_type="rag",verdict="pass"} 2.0
 ~~~
 
-Đây là **minh họa cấu trúc**, không phải bản dump cố định từ mọi phiên bản. Trong một số định dạng, tên ở dòng TYPE/HELP là tên family, còn tên sample có thể có hậu tố được định nghĩa theo loại metric. Hãy đọc toàn bộ context khi điều tra; không chỉ cắt một dòng bằng regex rồi suy ra loại meter.
+This is a **structural illustration**, not a fixed dump from every version. In some formats, the name on the TYPE/HELP line is the family name, while sample names may carry suffixes defined by the metric type. Read the full context when investigating; do not regex-match a single line and infer the meter type.
 
-### 13.2. Histograms và percentiles
+### 13.2. Histograms and Percentiles
 
-Một Timer không bật histogram có thể vẫn xuất **count/sum** nhưng không có **bucket**. Bật histogram có thể tạo nhiều buckets và tăng cardinality. Client-side percentiles có thể xuất thông tin khác nhưng không phù hợp cho việc gộp p95 toàn hệ thống bằng phép trung bình.
+A Timer without histograms enabled may still export **count/sum** without **bucket**. Enabling histograms can create many buckets and raise cardinality. Client-side percentiles emit different information and are unsuitable for computing system-wide p95 by averaging.
 
-Với native histogram hoặc cấu hình OpenMetrics khác, các tên và kiểu series có thể không giống ví dụ classic histogram. **Quyết định dựa trên dữ liệu scrape và khả năng backend thực tế**, không chỉ trên phần mở rộng tên.
+With native histograms or other OpenMetrics configurations, series names and types may differ from classic histogram examples. **Make decisions based on actual scrape output and backend capabilities**, not solely on name suffixes.
 
-### 13.3. Không coi khác biệt version là suy giảm chất lượng
+### 13.3. Do Not Mistake Version Differences for Quality Regressions
 
-Sau khi nâng cấp registry, tên Counter có thể thay đổi và dashboard cũ không còn dữ liệu. Đây là **lỗi hợp đồng telemetry/migration**, không chứng minh model, prompt hoặc RAG đột nhiên kém đi.
+After upgrading a registry, Counter names can change and old dashboards can go blank. That is a **telemetry/migration contract error**, not proof that the model, prompt, or RAG suddenly degraded.
 
-Trước khi nâng cấp, nên so sánh danh sách metric family, sample series, HELP/TYPE, tags, đơn vị và cảnh báo quan trọng giữa bản cũ với bản mới trong môi trường thử nghiệm.
+Before upgrading, diff the list of metric families, sample series, HELP/TYPE lines, tags, units, and critical alerts between the old and new versions in a test environment.
 
-## 14. Metric dictionary: giữ hai tên trong cùng một hợp đồng
+## 14. Metric Dictionary: Keeping Both Names in One Contract
 
-Thay vì lưu trong tài liệu vận hành một tên duy nhất rồi đoán cách exporter đổi tên, nhóm phát triển nên có **metric dictionary** với:
+Instead of storing a single name in runbooks and guessing how the exporter transforms it, the team should maintain a **metric dictionary** with:
 
-- **Logical name:** tên Micrometer được ứng dụng đăng ký.
+- **Logical name:** the Micrometer name registered by the application.
 - **Meter type:** Counter, Timer, DistributionSummary, Gauge.
-- **Observation unit:** một model request, một tool execution, một retrieval, một case-run...
+- **Observation unit:** one model request, one tool execution, one retrieval, one case-run...
 - **Base unit:** duration, cases, documents, tokens, calls...
-- **Tags:** tên và tập giá trị được phép.
-- **Record event:** thời điểm chính xác meter được ghi.
-- **Exporter family/samples:** tên Prometheus thực tế được xác minh ở một phiên bản.
-- **Aggregation/query:** mẫu số, đơn vị đầu ra và cửa sổ thời gian.
-- **Contract version:** được quản lý khi thay ngữ nghĩa hoặc exporter.
+- **Tags:** allowed keys and value sets.
+- **Record event:** the exact moment the meter is recorded.
+- **Exporter family/samples:** actual Prometheus names verified for a given version.
+- **Aggregation/query:** denominator, output unit, and time window.
+- **Contract version:** managed whenever semantics or exporters change.
 
-Một ví dụ YAML mang tính **đặc tả**, không phải tệp cấu hình Micrometer tự đọc:
+A YAML **specification** example (not a config file automatically read by Micrometer):
 
 ~~~yaml
 metric_contract_version: v1
@@ -845,49 +845,49 @@ invariants:
   - Do not include time waiting for business completion
 ~~~
 
-Chữ **verify_in_environment** nhắc người triển khai phải xác minh bằng scrape thực tế. Không nên dùng một file dictionary làm bằng chứng rằng exporter đã sinh đúng tên nếu chưa chạy registry tương ứng.
+The **verify_in_environment** placeholder reminds implementers to confirm via an actual scrape. Do not use a dictionary file as proof that the exporter emitted the expected names without running the corresponding registry.
 
-### 14.1. Một ví dụ dictionary tổng quát
+### 14.1. General Dictionary Example
 
-| Tên logic Micrometer | Loại và đơn vị | Dạng series cần kiểm tra | Phép phân tích |
+| Logical Micrometer name | Type and unit | Series form to verify | Analysis |
 | --- | --- | --- | --- |
-| app.ai.eval.case.completed | Counter, cases | ..._cases_total | Rate PASS, pass rate, coverage |
+| app.ai.eval.case.completed | Counter, cases | ..._cases_total | PASS rate, pass rate, coverage |
 | app.ai.model.request.duration | Timer, duration | ..._seconds_count/sum | Mean model latency |
-| app.ai.tool.execution.duration | Timer, duration | ..._seconds_bucket nếu bật | Tool p95 |
+| app.ai.tool.execution.duration | Timer, duration | ..._seconds_bucket if enabled | Tool p95 |
 | app.ai.rag.retrieval.size | Summary, documents | ..._documents_count/sum | Mean documents/retrieval |
-| app.ai.eval.relevance.score | Summary, score [0,1] | ..._count/sum | Mean relevance theo rubric |
+| app.ai.eval.relevance.score | Summary, score [0,1] | ..._count/sum | Mean relevance per rubric |
 | app.ai.tool.inflight | Gauge, calls | ..._calls | Current in-flight calls |
 
-Tên series trong bảng chỉ là **dạng dự kiến** và phải được thay bằng tên xuất ra đã được kiểm chứng khi triển khai. Cùng một hợp đồng có thể có nhiều dashboard backend khác nhau, nên không đặt toàn bộ ngữ nghĩa vào riêng trường Prometheus.
+Series names in the table are **expected patterns only** and must be replaced with verified exported names during deployment. The same contract may serve multiple backend dashboards, so do not put all semantics exclusively into the Prometheus field.
 
-### 14.2. Đặt owner và vòng đời
+### 14.2. Assigning Owners and Lifecycle
 
-Một metric cần có người chịu trách nhiệm về:
+Every metric needs an owner responsible for:
 
-1. Điểm record đúng, không mất hoặc ghi trùng mẫu.
-2. Kiểu dữ liệu và giá trị đúng miền.
-3. Tập labels hữu hạn.
-4. Quy tắc thay đổi tên hoặc đơn vị.
-5. Xác nhận dashboard và alert tiếp tục hoạt động sau nâng cấp.
+1. Correct recording points without dropped or duplicated samples.
+2. Proper data types and in-range values.
+3. Bounded label sets.
+4. Rules for renaming or changing units.
+5. Verifying dashboards and alerts keep working after upgrades.
 
-Trong nhóm phát triển Spring AI, metric model có thể do nền tảng quan sát sở hữu, còn verdict và quality score do evaluation runner sở hữu. Không nên để hai nhóm cùng xuất một metric với tên giống nhau nhưng định nghĩa khác.
+In a Spring AI team, model metrics might be owned by the observability platform, while verdicts and quality scores are owned by the evaluation runner. Never let two teams emit a metric with the same name but different definitions.
 
-## 15. Kiểm thử tên và đơn vị như một hợp đồng API
+## 15. Testing Names and Units Like an API Contract
 
-Metrics là một giao diện dữ liệu. PromQL, dashboards, SLO và cảnh báo phụ thuộc vào tên series, labels và đơn vị; thay đổi âm thầm có thể làm hệ thống giám sát mất khả năng phát hiện lỗi.
+Metrics are a data interface. PromQL, dashboards, SLOs, and alerts depend on series names, labels, and units; silent changes can blind monitoring systems from detecting failures.
 
-### 15.1. Unit test với MeterRegistry
+### 15.1. Unit Tests with `MeterRegistry`
 
-Với **SimpleMeterRegistry** hoặc registry phù hợp, kiểm tra:
+With **SimpleMeterRegistry** or an appropriate registry, verify:
 
-- Meter logic đã đăng ký bằng đúng tên.
-- Loại meter là Timer/Counter/Summary/Gauge như hợp đồng.
-- Base unit và tags đúng.
-- Số mẫu, tổng lượng, thời gian đã record đúng từ fixture.
-- Không có tags chứa user ID, prompt hoặc run ID.
-- Một ca đánh giá chỉ ghi một verdict cuối, ngay cả khi có retry nội bộ.
+- The logical meter is registered under the exact expected name.
+- The meter type is Timer/Counter/Summary/Gauge as contracted.
+- Base unit and tags match.
+- Sample counts, totals, and durations match fixture inputs.
+- No tags contain user IDs, prompts, or run IDs.
+- An evaluation case records only one final verdict, even with internal retries.
 
-Ví dụ kiểm tra ở mức ý tưởng:
+Conceptual verification example:
 
 ~~~java
 Timer timer = registry.find(
@@ -910,17 +910,17 @@ if (Math.abs(seconds - 0.875) > 1e-9) {
 }
 ~~~
 
-Fixture trên giả định đã ghi hai thời lượng **125 ms và 750 ms** vào đúng Timer. Kiểm tra này cho biết **dữ liệu Micrometer bên trong** đúng; nó **chưa chứng minh tên series ở Prometheus**.
+The fixture above assumes two durations **125 ms and 750 ms** were recorded into the same Timer. This check verifies **internal Micrometer data** is right; it **does not yet prove the Prometheus series names**.
 
-### 15.2. Integration test với PrometheusMeterRegistry
+### 15.2. Integration Tests with `PrometheusMeterRegistry`
 
-Một bước kiểm tra bổ sung:
+An additional verification step:
 
 ~~~java
 String scrape = prometheusRegistry.scrape();
 
-// Kiểm tra đặc tính có ý nghĩa thay vì so toàn bộ
-// nội dung scrape theo thứ tự và timestamp.
+// Check meaningful invariants rather than comparing the entire
+// scrape text verbatim by order and timestamp.
 if (!scrape.contains(
         "app_ai_tool_execution_duration_seconds_count")) {
     throw new AssertionError("Expected count series absent");
@@ -932,191 +932,191 @@ if (!scrape.contains(
 }
 ~~~
 
-Đây là ví dụ minh họa một bộ tên **đã xác nhận từ phiên bản exporter dùng trong test**. Với phiên bản khác, test contract phải được cập nhật có chủ đích. Khi test thực tế, nên parse các dòng và metadata thay vì chỉ **contains** nếu cần phát hiện chính xác collisions, labels và types.
+This illustrates a set of names **confirmed for the exporter version used in tests**. For another version, update contract tests intentionally. In real tests, parse lines and metadata rather than using **contains** alone if you need to accurately catch collisions, labels, and types.
 
-Đừng snapshot và so sánh toàn bộ scrape text nguyên văn nếu thứ tự series, giá trị thay đổi hay dữ liệu runtime không ổn định. Tốt hơn là kiểm tra **các invariants quan trọng**: tên, loại, đơn vị, labels được phép, count/sum, bucket và không có xung đột.
+Do not snapshot and compare full scrape text verbatim when series order, changing values, or runtime data are unstable. It is better to assert **key invariants**: names, types, units, allowed labels, count/sum, buckets, and absence of collisions.
 
-### 15.3. Bảng ca kiểm thử hữu ích
+### 15.3. Useful Test Case Matrix
 
-| Ca thử | Hành động | Điều kiện đạt |
+| Test case | Action | Pass condition |
 | --- | --- | --- |
-| Logical name | Đăng ký Timer app.ai.tool.execution.duration | MeterRegistry tìm đúng Timer |
-| Name conversion | Gọi scrape | Có family và series đúng convention |
-| Unit conversion | Ghi 250 ms | Sum phản ánh 0,250 giây nếu exporter xuất seconds |
-| Counter suffix | Ghi 2 ca PASS | Series Counter thể hiện đúng 2 sự kiện |
-| Histogram | Bật publishPercentileHistogram | Có buckets phù hợp với cấu hình |
-| Histogram disabled | Tắt histogram | Dashboard không được phụ thuộc vào bucket không tồn tại |
-| Gauge lifecycle | Thay đổi AtomicInteger 2 → 0 | Hai scrape có giá trị phản ánh trạng thái |
-| Label normalization | Đăng ký tags hữu hạn | Scrape có labels đúng và không chứa ID |
-| Collision | Thử hai tên logic có thể chuẩn hóa trùng | Test phát hiện hoặc ngăn va chạm |
-| Exporter upgrade | Đổi phiên bản registry | Contract diff cho biết tên/đơn vị/tags thay đổi |
-| Missing samples | Chưa gọi tool | Không kết luận metric lỗi nếu meter lazy chưa tạo |
-| Reset | Restart tiến trình | Rate/alert xử lý counter reset phù hợp |
+| Logical name | Register Timer `app.ai.tool.execution.duration` | `MeterRegistry` finds the right Timer |
+| Name conversion | Call `scrape` | Family and series follow convention |
+| Unit conversion | Record 250 ms | Sum reflects 0.250 seconds if exporter emits seconds |
+| Counter suffix | Record 2 PASS cases | Counter series shows exactly 2 events |
+| Histogram | Enable `publishPercentileHistogram` | Buckets match configuration |
+| Histogram disabled | Disable histogram | Dashboards must not depend on non-existent buckets |
+| Gauge lifecycle | Change `AtomicInteger` 2 → 0 | Two scrapes reflect the changing state |
+| Label normalization | Register bounded tags | Scrape has proper labels and no IDs |
+| Collision | Test two logical names that normalize identically | Test detects or prevents collision |
+| Exporter upgrade | Change registry version | Contract diff reveals name/unit/tag changes |
+| Missing samples | Tool not called yet | Do not treat lazy uncreated meter as broken |
+| Reset | Restart process | Rate/alerts handle counter reset properly |
 
-### 15.4. Kiểm tra với Actuator
+### 15.4. Checking with Actuator
 
-Một bài kiểm tra tích hợp có thể:
+An integration test can:
 
-1. Tạo một fixture kích hoạt tool và evaluation result.
-2. Xác minh tên logic qua **/actuator/metrics** nếu endpoint được phép truy cập.
-3. Lấy **/actuator/prometheus**, ghi nhận family và sample names.
-4. Kiểm tra target Prometheus đang scrape đúng endpoint.
-5. Chạy PromQL tối thiểu và so giá trị kỳ vọng trên cửa sổ đủ mẫu.
-6. Xác nhận dashboard và alert dùng đúng đơn vị.
+1. Trigger a fixture that activates a tool and produces an evaluation result.
+2. Verify logical names via **/actuator/metrics** if the endpoint is accessible.
+3. Fetch **/actuator/prometheus** and record family and sample names.
+4. Check that the Prometheus target is scraping the right endpoint.
+5. Run minimal PromQL and compare against expected values over a window with sufficient samples.
+6. Confirm dashboards and alerts use the right units.
 
-Không mở hoặc giảm bảo vệ endpoint production chỉ để thực hiện bài kiểm tra. Nên chạy trên môi trường test/staging với quyền và cấu hình tương đương.
+Do not expose or weaken security on production endpoints just to run tests. Run against test/staging environments with equivalent permissions and configuration.
 
-## 16. Troubleshooting: từ lỗi hiển thị tới nguyên nhân thực
+## 16. Troubleshooting: From Display Bugs to Root Causes
 
-| Dấu hiệu | Điều tra đầu tiên | Hướng giải quyết |
+| Symptom | Check first | Resolution |
 | --- | --- | --- |
-| Tìm tên dấu chấm không thấy | Scrape endpoint | Dùng tên normalized series |
-| _count có dữ liệu nhưng _bucket rỗng | Timer histogram settings | Bật histogram nếu thật sự cần p95 |
-| _sum tăng nhưng dashboard hiển thị độ trễ lớn bất thường | Đơn vị seconds/ms | Đổi đơn vị đúng một lần |
-| Counter có giá trị, rate rỗng | Range window, số scrape samples | Mở rộng cửa sổ hoặc kiểm tra target |
-| Gauge về 0 | Công việc kết thúc hoặc object bị GC | Kiểm tra vòng đời, source state |
-| Metric trong registry nhưng không có ở Prometheus | Registry/exporter/target/filters | Kiểm tra scrape và cấu hình |
-| Có hai family tên giống nhau | Tên logic và naming collisions | Đổi tên có ngữ nghĩa riêng |
-| Một metric biến mất sau nâng cấp | Version/naming/client changes | Diff scrape, migration dashboard |
-| Label outcome=success không còn thấy | Tag dictionary thay đổi | Đồng bộ bộ giá trị và query |
-| Histogram phát sinh quá nhiều series | Buckets × labels | Giảm cardinality/cấu hình histogram |
-| p95 tăng mà mean không tăng | Phần đuôi phân bố chậm | Xem bucket, trace ca chậm, timeout |
-| Pass rate tăng dù nhiều ca không được chấm | INCONCLUSIVE bị bỏ khỏi mẫu số | Báo coverage riêng |
-| Model metric có hai nguồn trùng nhau | Instrumentation chồng lấp | Chọn một chủ sở hữu, tránh double count |
+| Dot-separated name query returns nothing | Scrape endpoint | Use the normalized series name |
+| `_count` has data but `_bucket` is empty | Timer histogram settings | Enable histograms if p95 is truly needed |
+| `_sum` rises while dashboard shows abnormally huge latency | Seconds/ms units | Convert units exactly once |
+| Counter has value, `rate` is empty | Range window, scrape sample count | Widen window or check target |
+| Gauge drops to 0 | Work finished or target GC'd | Check lifecycle and state source |
+| Metric in registry but absent in Prometheus | Registry/exporter/target/filters | Inspect scrape output and config |
+| Two families with similar names | Logical names and naming collisions | Rename with distinct semantics |
+| Metric disappears after upgrade | Version/naming/client changes | Diff scrape output, migrate dashboard |
+| Label `outcome=success` no longer appears | Tag dictionary changed | Align value set and queries |
+| Histogram generates too many series | Buckets × labels | Reduce cardinality/tune histograms |
+| p95 increases while mean stays flat | Slow tail of distribution | Inspect buckets, slow traces, timeouts |
+| Pass rate rises while many cases go ungraded | INCONCLUSIVE dropped from denominator | Report coverage separately |
+| Model metric has two duplicate sources | Overlapping instrumentation | Choose one owner, avoid double counting |
 
-### Quy trình chẩn đoán một truy vấn rỗng
+### Diagnostic Procedure for an Empty Query
 
-**Bước 1 — Kiểm tra sự kiện:** ca thử đã thực sự chạy qua điểm record chưa? Nếu chưa có tool invocation, Timer tạo theo nhu cầu có thể chưa tồn tại.
+**Step 1 — Check the event:** did the test case actually pass through the recording point? If no tool invocation occurred, a lazily created Timer might not exist yet.
 
-**Bước 2 — Kiểm tra registry:** MeterRegistry đã nhận meter với tên logic, loại và tags dự kiến chưa?
+**Step 2 — Check the registry:** did `MeterRegistry` receive the meter with the expected logical name, type, and tags?
 
-**Bước 3 — Kiểm tra scrape:** có family và sample nào tương ứng, đơn vị/hậu tố là gì? Có vấn đề tên va chạm không?
+**Step 3 — Check the scrape:** what families and samples appear, and what are their units/suffixes? Are there name collisions?
 
-**Bước 4 — Kiểm tra Prometheus target:** scrape có thành công, có đúng thời điểm và retention không?
+**Step 4 — Check the Prometheus target:** is scraping succeeding, timely, and retained?
 
-**Bước 5 — Kiểm tra PromQL:** có sai tên sample, label filter, khoảng thời gian, histogram mode hoặc phép tính không?
+**Step 5 — Check PromQL:** is there an error in sample name, label filter, time range, histogram mode, or arithmetic?
 
-**Bước 6 — Kiểm tra nội dung nghiệp vụ:** nếu truy vấn có dữ liệu nhưng ý nghĩa sai, quay lại metric dictionary, event source và oracle.
+**Step 6 — Check business semantics:** if the query returns data yet the meaning looks wrong, revisit the metric dictionary, event source, and oracle.
 
-Một dashboard trả rỗng có thể là **lỗi trình bày/thu thập**, không đồng nghĩa ứng dụng Spring AI ngừng gọi model. Tương tự, một Timer giảm không chứng minh chất lượng fact checking được cải thiện.
+An empty dashboard panel can be a **presentation/collection bug**, not proof that the Spring AI application stopped calling the model. Likewise, a lower Timer value does not prove fact-checking quality improved.
 
-## 17. Đọc kết quả đánh giá Spring AI qua hai lớp tên
+## 17. Reading Spring AI Evaluation Results Across Both Naming Layers
 
-Giả sử hai phiên bản prompt A và B được chạy trên **cùng tập 200 case-run**, cùng snapshot tài liệu RAG và cùng rubric evaluator. Các số liệu minh họa:
+Suppose two prompt versions A and B are run on the **same 200 case-runs**, same RAG document snapshot, and same evaluator rubric. Illustrative figures:
 
-| Chỉ số và đơn vị | Prompt A | Prompt B |
+| Metric and unit | Prompt A | Prompt B |
 | --- | ---: | ---: |
 | Verified task success (%) | 84% | 88% |
-| Fact checking PASS trên ca chấm được (%) | 91% | 86% |
-| Model latency p95 (s) | 1,4 | 2,1 |
-| Tool latency trung bình (ms) | 120 | 135 |
-| Input tokens/model request | 800 | 1.150 |
-| Tool executions/user task | 1,7 | 2,3 |
-| Estimated cost/verified success (USD) | 0,010 | 0,016 |
+| Fact checking PASS on gradable cases (%) | 91% | 86% |
+| Model latency p95 (s) | 1.4 | 2.1 |
+| Mean tool latency (ms) | 120 | 135 |
+| Input tokens/model request | 800 | 1,150 |
+| Tool executions/user task | 1.7 | 2.3 |
+| Estimated cost/verified success (USD) | 0.010 | 0.016 |
 
-Nếu metric dictionary quy định model Timer xuất seconds, nhưng dashboard mới gắn đơn vị milliseconds, người xem có thể tưởng thời gian model giảm 1.000 lần. Trước khi kết luận Prompt B nhanh/chậm hơn, cần kiểm tra **tên series, phép đổi đơn vị, bộ lọc model và cửa sổ đo**.
+If the metric dictionary specifies that the model Timer exports seconds, yet a new dashboard labels it milliseconds, viewers might think model latency dropped 1,000x. Before concluding Prompt B is faster or slower, check **series names, unit conversions, model filters, and measurement windows**.
 
-Sau khi xác nhận phép đo đúng, ta thấy Prompt B có verified task success cao hơn nhưng **fact-check giảm**, độ trễ, token, số tool calls và chi phí tăng. Đây không phải tình huống có thể kết luận bằng một metric duy nhất.
+Once measurements are verified, Prompt B shows higher verified task success but **worse fact checking**, higher latency, more tokens, more tool calls, and higher cost. This cannot be decided from a single metric alone.
 
-### 17.1. Gắn một error class có ý nghĩa
+### 17.1. Assigning a Meaningful Error Class
 
-Một ca RAG có thể FAIL vì:
+A RAG case might FAIL due to:
 
-- **wrong_source_version**: truy xuất bản chính sách cũ.
-- **unsupported_claim**: câu trả lời có mệnh đề không được nguồn hỗ trợ.
-- **wrong_tool_arguments**: dùng sai orderId hoặc ngày.
-- **false_completion_claim**: nói COMPLETED khi backend mới ACCEPTED.
+- **wrong_source_version**: retrieved an outdated policy version.
+- **unsupported_claim**: answer contains a statement unsupported by sources.
+- **wrong_tool_arguments**: used wrong `orderId` or date.
+- **false_completion_claim**: claimed COMPLETED when backend was only ACCEPTED.
 
-Error class là một tag hữu hạn có thể giúp dashboard tổng hợp, trong khi chi tiết case_id, document_id hoặc tool call ID vẫn nằm ở evaluation trace/audit. Đó là cách kết hợp **metric tổng quan** với **bằng chứng điều tra** mà không tăng cardinality.
+Error class is a bounded tag useful for dashboard aggregation, while detailed `case_id`, `document_id`, or tool call IDs stay in evaluation traces/audits. That balances **high-level metrics** with **investigative evidence** without exploding cardinality.
 
-### 17.2. So sánh nguồn lỗi
+### 17.2. Comparing Error Sources
 
-Khi Prompt B có nhiều lời gọi tool hơn:
+When Prompt B makes more tool calls:
 
-1. Kiểm tra model có đề nghị tool thừa không.
-2. Kiểm tra dispatcher có retry do timeout không.
-3. Kiểm tra kết quả RAG có đủ nguồn hay phải truy xuất thêm.
-4. Kiểm tra memory có làm mất dữ liệu đã có ở lượt trước không.
-5. Kiểm tra actual backend events để biết có tác động trùng không.
+1. Check if the model proposes redundant tools.
+2. Check if the dispatcher retries due to timeouts.
+3. Check if RAG returns insufficient sources, forcing extra retrievals.
+4. Check if memory drops facts already obtained in prior turns.
+5. Check actual backend events to see if duplicate side effects occurred.
 
-Counter tool calls và Timer tool duration chỉ cho biết một phần. Việc chọn đúng công cụ, giữ đúng ngữ cảnh và kết quả nghiệp vụ phải được **oracle riêng** xác minh.
+Tool call Counters and tool duration Timers tell only part of the story. Correct tool selection, context retention, and business outcome must be verified by an **independent oracle**.
 
-## 18. Bài thực hành
+## 18. Hands-On Exercise
 
-**Bối cảnh:** một ứng dụng Spring AI dùng Micrometer để theo dõi hai công cụ đọc đơn hàng và truy xuất chính sách, đồng thời có evaluator relevance/fact checking. Cần cấu hình dashboard Prometheus cho nhóm phát triển.
+**Context:** A Spring AI application uses Micrometer to monitor two tools—reading orders and retrieving policies—alongside a relevance/fact-checking evaluator. You need to configure a Prometheus dashboard for the development team.
 
-### Phần A — Dự đoán tên nhưng không dừng ở dự đoán
+### Part A — Predict Names, Then Verify Beyond Predictions
 
-1. Đăng ký một Counter logic **app.ai.eval.case.completed** với baseUnit=cases.
-2. Đăng ký một Timer logic **app.ai.tool.execution.duration**.
-3. Đăng ký Summary logic **app.ai.rag.retrieval.size** với baseUnit=documents.
-4. Đăng ký Gauge logic **app.ai.tool.inflight** với baseUnit=calls.
-5. Viết danh sách tên series **dự kiến**, rồi chạy registry để lấy **scrape thật**; so sánh hai danh sách.
-6. Ghi lại sự khác biệt nếu thư viện Prometheus client của dự án có quy tắc hậu tố khác ví dụ.
+1. Register a logical Counter **app.ai.eval.case.completed** with `baseUnit=cases`.
+2. Register a logical Timer **app.ai.tool.execution.duration**.
+3. Register a logical Summary **app.ai.rag.retrieval.size** with `baseUnit=documents`.
+4. Register a logical Gauge **app.ai.tool.inflight** with `baseUnit=calls`.
+5. Write down your **expected** series names, then run the registry to obtain the **actual scrape**; compare the two lists.
+6. Document any differences if your project's Prometheus client library uses different suffix rules than the examples.
 
-### Phần B — Chọn đúng sample và đơn vị
+### Part B — Pick the Right Sample and Unit
 
-1. Ghi hai tool durations: 125 ms và 750 ms. Kiểm tra Timer count=2 và sum=0,875 giây.
-2. Giải thích vì sao không được lấy _count làm latency.
-3. Ghi Summary 3 và 7 documents; tính trung bình 5 documents/retrieval từ _sum/_count.
-4. Thay Gauge in-flight từ 2 thành 0; giải thích vì sao Gauge không phải Counter.
-5. Bật histogram và viết truy vấn p95 theo tool_family; kiểm tra có bucket thực tế.
+1. Record two tool durations: 125 ms and 750 ms. Verify Timer `count=2` and `sum=0.875` seconds.
+2. Explain why `_count` must never be used as latency.
+3. Record Summary values 3 and 7 documents; compute the mean 5 documents/retrieval from `_sum/_count`.
+4. Change the in-flight Gauge from 2 to 0; explain why a Gauge is not a Counter.
+5. Enable histograms and write a p95 query by `tool_family`; verify buckets actually exist.
 
-### Phần C — Actuator và PromQL
+### Part C — Actuator and PromQL
 
-1. So sánh danh sách ở **/actuator/metrics** với tên ở **/actuator/prometheus** trong môi trường được phép.
-2. Viết PromQL cho PASS rate, coverage, mean tool latency, p95 tool latency và in-flight calls.
-3. Nếu Prometheus trả rỗng, dùng quy trình **registry → scrape → target → query** để tìm lỗi.
-4. Kiểm tra tất cả trục biểu đồ hiển thị đúng giây/mili giây, cases/second hoặc tỷ số phần trăm.
+1. Compare the list at **/actuator/metrics** with the names at **/actuator/prometheus** in an authorized environment.
+2. Write PromQL for PASS rate, coverage, mean tool latency, p95 tool latency, and in-flight calls.
+3. If Prometheus returns empty, use the **registry → scrape → target → query** procedure to locate the issue.
+4. Check that all chart axes display the correct seconds/milliseconds, cases/second, or percentage ratios.
 
-### Phần D — Kiểm tra contract và nâng cấp
+### Part D — Contract Testing and Upgrades
 
-1. Viết metric dictionary cho bốn meter đã đăng ký.
-2. Thử tạo hai tên logic khác nhau nhưng có thể chuẩn hóa trùng; xác minh bộ kiểm tra phát hiện xung đột.
-3. Thêm một tag user_id giả lập có hàng nghìn giá trị và giải thích vì sao phải loại bỏ trước production.
-4. Mô phỏng nâng cấp exporter: chụp danh sách series của bản A và B rồi lập bảng những thay đổi tên, tags, units, type.
-5. Đề xuất kế hoạch migration cho dashboard và alert mà không làm mất khả năng phát hiện lỗi chất lượng Spring AI.
+1. Write a metric dictionary for all four registered meters.
+2. Try creating two different logical names that could normalize to the same name; verify your test suite catches the collision.
+3. Add a simulated `user_id` tag with thousands of values and explain why it must be removed before production.
+4. Simulate an exporter upgrade: capture series lists from version A and B and tabulate changes in names, tags, units, and types.
+5. Propose a migration plan for dashboards and alerts without losing the ability to detect Spring AI quality regressions.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-- Tên trong **Meter.Id** khác với tên time series Prometheus ở những điểm nào?
-- Vì sao Timer trong Java chỉ có một tên nhưng Prometheus có thể xuất cả _count, _sum, _bucket?
-- _seconds_count có đơn vị giây không?
-- Để tính thời gian trung bình của tool, cần những series nào?
-- Vì sao _bucket không phải lúc nào cũng tồn tại?
-- Có thể lấy trung bình các giá trị p95 của nhiều instance không?
-- Nếu dùng Counter với baseUnit=cases, vì sao cần kiểm tra tên thực tế của series thay vì tự nối hậu tố?
-- Vì sao không dùng case_id hoặc prompt làm labels?
-- Khi nâng cấp Micrometer, dashboard biến mất dữ liệu có nghĩa model đã ngừng hoạt động không?
-- Vì sao việc sửa tên metric trong code không phải cách đầu tiên để khắc phục một truy vấn PromQL rỗng?
-- Tool HTTP 200 có chứng minh tác vụ nghiệp vụ đã hoàn tất chưa?
-- Tại sao đánh giá Spring AI cần cả metrics, traces và oracle?
+- How does the name in **Meter.Id** differ from a Prometheus time-series name?
+- Why does a Timer in Java have only one name while Prometheus can export `_count`, `_sum`, and `_bucket`?
+- Does `_seconds_count` have units of seconds?
+- To compute mean tool execution time, which series are required?
+- Why does `_bucket` not always exist?
+- Can you average per-instance p95 values to obtain overall p95?
+- When using a Counter with `baseUnit=cases`, why check actual series names instead of manually appending suffixes?
+- Why should `case_id` or prompts not be used as labels?
+- When upgrading Micrometer, if a dashboard loses data, does that mean the model stopped working?
+- Why is editing the metric name in code not the first step to fix an empty PromQL query?
+- Does a tool returning HTTP 200 prove the business task completed?
+- Why does Spring AI evaluation need metrics, traces, and an oracle together?
 
-## 19. Những điều cần ghi nhớ
+## 19. Key Takeaways
 
-1. **Tên Micrometer và tên Prometheus là hai lớp khác nhau.** Meter.Id chứa tên logic, tags, loại và đơn vị; exporter có thể chuyển tên và tạo nhiều series.
-2. **Dấu chấm thường chuyển thành dấu gạch dưới**, nhưng còn quy tắc đơn vị và hậu tố loại metric. Không chỉ thay dấu chấm là đủ.
-3. **Counter thường có series tích lũy, Timer có count/sum, Histogram có bucket, Summary có count/sum và Gauge có một giá trị tức thời.** Những thông tin tùy chọn phụ thuộc cấu hình.
-4. **Count của Timer là số mẫu, sum là tổng thời lượng**, thường được xuất bằng giây ở Prometheus; trung bình cần sum/count trên cùng tập.
-5. **Đừng đoán tên series cho dashboard.** Xem MeterRegistry để biết tên logic, rồi xem scrape để biết tên Prometheus thực tế và labels.
-6. **Tên xuất có thể va chạm sau chuẩn hóa.** Không tự gắn _total/_count/_sum vào tên code để ép exporter; quản lý names/units/tags như một hợp đồng.
-7. **Cardinality và quyền riêng tư quan trọng.** Dùng labels hữu hạn cho metric, lưu ID riêng trong trace/audit có phân quyền.
-8. **Kiểm thử hợp đồng trước khi nâng cấp.** Diff metric families, sample names, units, types và alerts; một thay đổi telemetry không tự là sự suy giảm chất lượng model.
-9. **Metrics chỉ cho biết mô hình vận hành ra sao.** Tính đúng của RAG, tool calls và kết quả nghiệp vụ cần dataset/oracle và bằng chứng source of truth; traces giúp tìm nguyên nhân cụ thể.
+1. **Micrometer names and Prometheus names are two separate layers.** `Meter.Id` holds logical name, tags, type, and unit; exporters can transform names and emit multiple series.
+2. **Dots usually become underscores**, alongside unit rules and meter-type suffix rules. Simply replacing dots is not enough.
+3. **Counters typically export cumulative series, Timers have count/sum, Histograms have buckets, Summaries have count/sum, and Gauges have an instantaneous value.** Optional statistics depend on configuration.
+4. **A Timer's `count` is sample count, and `sum` is total duration**, commonly exported in seconds in Prometheus; mean requires `sum/count` over the same set.
+5. **Never guess series names for dashboards.** Check `MeterRegistry` for logical names, then inspect the scrape output for actual Prometheus names and labels.
+6. **Exported names can collide after normalization.** Do not manually append `_total`/`_count`/`_sum` to code names to force the exporter; govern names/units/tags as a contract.
+7. **Cardinality and privacy matter.** Use bounded labels for metrics, and store individual IDs in access-controlled traces/audits.
+8. **Test contracts before upgrading.** Diff metric families, sample names, units, types, and alerts; a telemetry change is not by itself a model quality regression.
+9. **Metrics only describe operational behavior.** Correctness of RAG, tool calls, and business outcomes requires datasets/oracles and source-of-truth evidence; traces help pinpoint root causes.
 
-## Tài liệu tham khảo
+## References
 
-- [Micrometer Reference — Naming Meters](https://docs.micrometer.io/micrometer/reference/concepts/naming.html): tên logic và naming conventions theo registry.
-- [Micrometer Reference — Prometheus](https://docs.micrometer.io/micrometer/reference/implementations/prometheus.html): Prometheus registry, các phiên bản client và cách scrape.
-- [Micrometer Reference — Counters](https://docs.micrometer.io/micrometer/reference/concepts/counters.html): đặc tính đếm sự kiện.
-- [Micrometer Reference — Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html): thời lượng, count và tổng thời gian.
-- [Micrometer Reference — Distribution Summaries](https://docs.micrometer.io/micrometer/reference/concepts/distribution-summaries.html): các mẫu giá trị số và đơn vị.
-- [Micrometer Reference — Gauges](https://docs.micrometer.io/micrometer/reference/concepts/gauges.html): giá trị tức thời.
-- [Micrometer Reference — Histograms and Percentiles](https://docs.micrometer.io/micrometer/reference/concepts/histogram-quantiles.html): histogram, percentile và phép tổng hợp.
-- [Spring AI Reference — Observability](https://docs.spring.io/spring-ai/reference/observability/): quan sát hoạt động ChatClient, model, công cụ và các thành phần Spring AI.
-- [Spring Boot Reference — Actuator Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): registry, endpoint và quản lý metric.
-- [Prometheus — Metric and Label Naming](https://prometheus.io/docs/practices/naming/): quy ước đặt tên và đơn vị.
-- [Prometheus — Histograms and Summaries](https://prometheus.io/docs/practices/histograms/): các series histogram/summary và quantile.
-- [Prometheus — Query Functions](https://prometheus.io/docs/prometheus/latest/querying/functions/): rate và histogram_quantile.
+- [Micrometer Reference — Naming Meters](https://docs.micrometer.io/micrometer/reference/concepts/naming.html): logical names and registry naming conventions.
+- [Micrometer Reference — Prometheus](https://docs.micrometer.io/micrometer/reference/implementations/prometheus.html): Prometheus registry, client versions, and scraping.
+- [Micrometer Reference — Counters](https://docs.micrometer.io/micrometer/reference/concepts/counters.html): event counting properties.
+- [Micrometer Reference — Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html): duration, count, and total time.
+- [Micrometer Reference — Distribution Summaries](https://docs.micrometer.io/micrometer/reference/concepts/distribution-summaries.html): numeric value samples and units.
+- [Micrometer Reference — Gauges](https://docs.micrometer.io/micrometer/reference/concepts/gauges.html): instantaneous values.
+- [Micrometer Reference — Histograms and Percentiles](https://docs.micrometer.io/micrometer/reference/concepts/histogram-quantiles.html): histograms, percentiles, and aggregation.
+- [Spring AI Reference — Observability](https://docs.spring.io/spring-ai/reference/observability/): observing ChatClient, models, tools, and Spring AI components.
+- [Spring Boot Reference — Actuator Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): registries, endpoints, and metric management.
+- [Prometheus — Metric and Label Naming](https://prometheus.io/docs/practices/naming/): naming and unit conventions.
+- [Prometheus — Histograms and Summaries](https://prometheus.io/docs/practices/histograms/): histogram/summary series and quantiles.
+- [Prometheus — Query Functions](https://prometheus.io/docs/prometheus/latest/querying/functions/): `rate` and `histogram_quantile`.
 
-**Lưu ý phiên bản:** các tên series ở bài là **ví dụ cho những dạng phổ biến**, không phải hợp đồng cứng của mọi bản Micrometer, Prometheus client, Spring Boot hay exporter. Khi xây hệ thống thật, kiểm tra **Meter.Id**, scrape endpoint, metadata HELP/TYPE, đơn vị và labels của chính phiên bản ứng dụng đang sử dụng trước khi cố định PromQL, dashboard hoặc alert.
+**Version note:** the series names in this lesson are **examples of common patterns**, not a rigid contract for every Micrometer, Prometheus client, Spring Boot, or exporter version. When building real systems, inspect **Meter.Id**, the scrape endpoint, HELP/TYPE metadata, units, and labels of your exact running version before locking in PromQL, dashboards, or alerts.

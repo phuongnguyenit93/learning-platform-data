@@ -1,67 +1,67 @@
-# Mock external identity provider theo contract
+# Mocking an External Identity Provider by Contract
 
-## 1. Mock đúng ranh giới: identity provider trả gì và ứng dụng phải tin điều gì?
+## 1. Mock the right boundary: what the identity provider returns and what the app must trust
 
-Trong một hệ thống Spring Modulith, public API của module `orders` có thể chỉ được gọi khi bearer JWT hợp lệ và có scope `orders.approve`. JWT do một **external identity provider (IdP)** cấp, nhưng module test không nên phụ thuộc IdP thật, network ngoài hoặc client secret có hiệu lực.
+In a Spring Modulith system, the `orders` module's public API may only be invoked with a valid bearer JWT carrying the `orders.approve` scope. The JWT is issued by an **external identity provider (IdP)**, yet module tests should not depend on a live IdP, external network, or active client secrets.
 
-Điểm khác biệt quan trọng giữa hai cách test:
+An important distinction between two testing approaches:
 
-- **Mock `JwtDecoder` trả sẵn một `Jwt`:** phù hợp khi chỉ cần kiểm tra authorization nội bộ. Nó **bỏ qua** việc tải public key, xác minh chữ ký, issuer, audience và thời hạn.
-- **Mock IdP ở giao thức HTTP:** dùng WireMock phát **OIDC metadata**, **JWKS public keys** và khi cần **OAuth2 token endpoint**. Ứng dụng vẫn sử dụng **JwtDecoder thật** để xác minh một JWT được ký bằng **private key thử nghiệm**. Cách này bảo vệ contract ở ranh giới ứng dụng ↔ IdP.
+- **Mocking `JwtDecoder` to return a pre-built `Jwt`:** suitable when only internal authorization needs testing. It **skips** fetching public keys, verifying signatures, issuer, audience, and lifetime.
+- **Mocking the IdP at the HTTP protocol level:** using WireMock to serve **OIDC metadata**, **JWKS public keys**, and when needed an **OAuth2 token endpoint**. The application still runs the **real `JwtDecoder`** to verify a JWT signed with a **test private key**. This protects the contract at the application ↔ IdP boundary.
 
-Bài thuộc chương **Security testing** trong học phần `SPRING_MODULITH_VERIFICATION_TESTING`. Mục tiêu học phần là kiểm chứng ranh giới kiến trúc bằng `ApplicationModules.verify()`, các luật phụ thuộc, `@ApplicationModuleTest`, test sự kiện/database/tích hợp và quality gate CI. Bài này tập trung **duy nhất** vào **mock external identity provider theo contract**, tức kiểm chứng những kỳ vọng mà ứng dụng dựa vào khi làm việc với IdP.
+This lesson belongs to the **Security testing** chapter of the `SPRING_MODULITH_VERIFICATION_TESTING` module. The module's goal is to verify architectural boundaries with `ApplicationModules.verify()`, dependency rules, `@ApplicationModuleTest`, event/database/integration tests, and CI quality gates. This lesson focuses **exclusively** on **mocking an external identity provider by contract**, verifying the expectations the application relies on when talking to the IdP.
 
-Một test được coi là có ích phải trả lời được:
+A useful test must answer:
 
-1. **Issuer:** token có `iss` đúng với IdP được cấu hình không?
-2. **Key:** decoder có tìm đúng public key dựa vào `kid` và xác minh chữ ký `RS256` không?
-3. **Audience:** token có được cấp cho đúng resource/API của ứng dụng không?
-4. **Lifetime:** token hết hạn hoặc chưa có hiệu lực có bị từ chối không?
-5. **Authority mapping:** claim `scope` được đổi thành `SCOPE_orders.approve` đúng cách không?
-6. **Business effect:** token bị từ chối **không thể gọi** thao tác của public module API và không tạo side effect?
+1. **Issuer:** does the token's `iss` match the configured IdP?
+2. **Key:** does the decoder locate the right public key by `kid` and verify the `RS256` signature?
+3. **Audience:** was the token issued for the application's exact resource/API?
+4. **Lifetime:** are expired or not-yet-valid tokens rejected?
+5. **Authority mapping:** is the `scope` claim mapped to `SCOPE_orders.approve` properly?
+6. **Business effect:** does a rejected token **fail to invoke** the public module API operation and cause zero side effects?
 
 ```mermaid
 flowchart LR
     Client["HTTP bearer token"] --> Security["Spring Security filter chain"]
-    Security --> Decoder["NimbusJwtDecoder thật"]
+    Security --> Decoder["Real NimbusJwtDecoder"]
     Decoder --> IdP["WireMock IdP: JWKS public key"]
     Decoder --> Validators["issuer / audience / exp / nbf"]
     Validators --> Converter["scope → SCOPE_*"]
     Converter --> Module["orders.OrderCommands.approve"]
     Module --> Audit["ApprovalAuditPort"]
-    Test["Contract integration test"] -.->|"JWT ký bằng khóa test"| Client
+    Test["Contract integration test"] -.->|"JWT signed with test key"| Client
     Test -.->|"Spy / verify requests"| IdP
-    Test -.->|"Assert allow và deny"| Audit
+    Test -.->|"Assert allow and deny"| Audit
 ```
 
-**Giới hạn:** đây không phải phép chứng minh IdP ngoài đời đang hoạt động hay contract không bao giờ thay đổi. Test xác minh ứng dụng tuân thủ **một contract giả lập có version rõ**; cần có cách đối chiếu contract đó với cấu hình/tài liệu được IdP công bố và giám sát drift riêng.
+**Limitation:** this does not prove the real-world IdP is up or that its contract will never change. The test verifies the application conforms to **a versioned mock contract**; you still need a process to reconcile that contract with the IdP's published configuration/docs and monitor drift separately.
 
-## 2. Chốt contract trước khi tạo WireMock fixture
+## 2. Lock down the contract before creating WireMock fixtures
 
-Để tránh test chỉ “mô phỏng chính code của mình”, hãy ghi rõ contract của resource server trong một bảng có thể review:
+To avoid tests that merely "mirror your own code," document the resource server's contract in a reviewable table:
 
-| Thành phần IdP / JWT | Contract của ví dụ | Failure expectation |
+| IdP / JWT component | Example contract | Failure expectation |
 | --- | --- | --- |
-| `issuer` | URL issuer khớp cấu hình đáng tin | Khác `iss` → HTTP 401 |
-| Discovery | `/.well-known/openid-configuration` công bố đúng `issuer`, `jwks_uri`, `token_endpoint` | Metadata thiếu/sai → không dùng cấu hình sai |
-| JWKS | `GET /jwks` trả public RSA key trong JWK Set, có `kid` | Không tìm được key / sai chữ ký → 401 |
-| Signature algorithm | Chỉ chấp nhận `RS256` theo decoder policy | `none` hoặc thuật toán không hỗ trợ → 401 |
-| Audience | `aud` chứa `orders-api` | Token của service khác → 401 |
-| Expiry / not-before | `exp` còn hiệu lực, `nbf` chưa chặn | Token hết hạn hoặc quá sớm → 401 |
-| Scope | `scope` là chuỗi phân cách bằng dấu cách | Không có `orders.approve` → 403 khi authenticated |
-| Subject | `sub` định danh principal, không rỗng theo chính sách ứng dụng | Claim bắt buộc thiếu → reject theo validator |
-| Public API | `orders.OrderCommands.approve(UUID)` | Bị từ chối thì `ApprovalAuditPort` không được gọi |
-| Token endpoint (nếu ứng dụng là OAuth2 client) | `POST /oauth/token`, form `grant_type=client_credentials`, Basic client authentication, JSON token response | 400/401/5xx được xử lý theo policy; không để lộ secret |
+| `issuer` | Issuer URL matches trusted configuration | Different `iss` → HTTP 401 |
+| Discovery | `/.well-known/openid-configuration` publishes exact `issuer`, `jwks_uri`, `token_endpoint` | Missing/bad metadata → refuse misconfiguration |
+| JWKS | `GET /jwks` returns RSA public key in JWK Set, with `kid` | Key not found / bad signature → 401 |
+| Signature algorithm | Accepts only `RS256` per decoder policy | `none` or unsupported algorithm → 401 |
+| Audience | `aud` contains `orders-api` | Token for another service → 401 |
+| Expiry / not-before | `exp` still valid, `nbf` not blocking | Expired or premature token → 401 |
+| Scope | `scope` is a space-delimited string | Missing `orders.approve` → 403 when authenticated |
+| Subject | `sub` identifies principal, non-blank per app policy | Missing required claim → rejected by validator |
+| Public API | `orders.OrderCommands.approve(UUID)` | When denied, `ApprovalAuditPort` is not called |
+| Token endpoint (if app is an OAuth2 client) | `POST /oauth/token`, form `grant_type=client_credentials`, Basic client auth, JSON token response | 400/401/5xx handled per policy; never leak secret |
 
-**401 khác 403:** HTTP 401 thường thể hiện authentication không hợp lệ/thiếu; HTTP 403 thể hiện caller đã authenticated nhưng không được authorize. Giá trị cụ thể có thể chịu ảnh hưởng của custom `AuthenticationEntryPoint`/`AccessDeniedHandler`, nên test phải dùng đúng filter chain thực.
+**401 vs. 403:** HTTP 401 generally represents missing or invalid authentication; HTTP 403 represents an authenticated caller lacking authorization. Exact statuses can be affected by custom `AuthenticationEntryPoint`/`AccessDeniedHandler` implementations, so tests must run through the real filter chain.
 
-**Không nên dùng contract mơ hồ** kiểu “JWT có role ADMIN”. Nếu hệ thống chấp nhận claim `scope = "orders.approve"`, Spring Security có thể chuyển thành `SCOPE_orders.approve`. Đừng mặc định `roles`, `groups` hoặc `realm_access` sẽ tự map như vậy khi chưa có converter tương ứng.
+**Avoid vague contracts** like "JWT has role ADMIN." If the system expects `scope = "orders.approve"`, Spring Security may map it to `SCOPE_orders.approve`. Never assume `roles`, `groups`, or `realm_access` map automatically without a matching converter.
 
-Trong production, nếu IdP cấp nhiều tenant, contract cần bổ sung `tenant_id`, membership, audience per tenant và lựa chọn active tenant; riêng bài này chỉ bảo vệ IdP contract cho **scope phê duyệt đơn**, không lặp toàn bộ kiểm thử tenant isolation.
+In production, if the IdP issues multi-tenant tokens, the contract must also cover `tenant_id`, membership, per-tenant audience, and active tenant selection; this lesson protects only the IdP contract for **order approval scope**, without repeating all tenant isolation tests.
 
-## 3. Public module API và HTTP entrypoint của ví dụ
+## 3. Example public module API and HTTP entrypoint
 
-Cấu trúc ứng dụng được dùng trong toàn bài:
+Application structure used throughout this lesson:
 
 ```text
 com.example.shop
@@ -76,7 +76,7 @@ com.example.shop
         └── LoggingApprovalAudit.java
 ```
 
-API ở package gốc module:
+API in the module root package:
 
 ```java
 // src/main/java/com/example/shop/orders/OrderCommands.java
@@ -89,7 +89,7 @@ public interface OrderCommands {
 }
 ```
 
-Port ghi nhận tác động được giữ trong implementation package:
+Side-effect port kept in the implementation package:
 
 ```java
 // src/main/java/com/example/shop/orders/internal/
@@ -174,7 +174,7 @@ class OrderHttpController {
 }
 ```
 
-Một adapter tối giản để ứng dụng có implementation thật của port:
+A minimal adapter so the application has a real port implementation:
 
 ```java
 // src/main/java/com/example/shop/orders/internal/
@@ -194,15 +194,15 @@ class LoggingApprovalAudit implements ApprovalAuditPort {
 
     @Override
     public void approved(UUID orderId, String actorId) {
-        // Minh họa; production cần durable audit và quyền truy cập phù hợp.
+        // Illustrative; production needs durable auditing and proper access control.
         LOG.info("Order approval action: orderId={}", orderId);
     }
 }
 ```
 
-Trong integration test, `ApprovalAuditPort` sẽ được thay bằng Mockito để quan sát việc **business method có thật sự chạy**. Một kết quả HTTP 204 đơn thuần không chứng minh principal được chuyển đúng hoặc side effect không xảy ra ở nhánh lỗi.
+In integration tests, `ApprovalAuditPort` will be replaced with Mockito to observe whether **the business method actually ran**. A bare HTTP 204 status does not prove the principal was forwarded properly or that side effects did not occur on error branches.
 
-### Spring Security configuration dùng trong ứng dụng
+### Spring Security configuration used in the application
 
 ```java
 // src/main/java/com/example/shop/orders/internal/
@@ -239,13 +239,13 @@ class OrderSecurityConfiguration {
 }
 ```
 
-Ví dụ dùng **stateless bearer-token API**; việc disable CSRF không nên sao chép sang ứng dụng browser dùng session/cookie mà chưa phân tích CSRF. Để token được kiểm tra thật, filter chain phải có `JwtDecoder` tương thích với IdP; test ở phần sau cung cấp decoder được cấu hình tới WireMock.
+The example uses a **stateless bearer-token API**; disabling CSRF must not be copied to session/cookie-based browser apps without CSRF analysis. For tokens to actually be checked, the filter chain needs a `JwtDecoder` compatible with the IdP; the tests below supply a decoder configured against WireMock.
 
-Đối với scope chuẩn, `JwtAuthenticationConverter` mặc định của Spring Security thường đọc `scope` hoặc `scp` và tạo authorities có prefix `SCOPE_`. Nếu IdP thật trả nested roles/groups, phải định nghĩa converter riêng và test chính xác mapping đó — không sửa fixture thành thứ code thích để che contract drift.
+For standard scopes, Spring Security's default `JwtAuthenticationConverter` reads `scope` or `scp` and produces authorities prefixed with `SCOPE_`. If the real IdP returns nested roles/groups, define a custom converter and test that exact mapping—never alter fixtures to match what code likes just to mask contract drift.
 
-## 4. Test IdP cục bộ: JWKS RSA public key, metadata OIDC và không có secret thật
+## 4. Local test IdP: JWKS RSA public key, OIDC metadata, and zero real secrets
 
-Sử dụng `WireMockServer` trên loopback với port động. Chỉ công bố **RSA public key** qua JWKS; private key tồn tại trong bộ nhớ test để ký token.
+Use `WireMockServer` on loopback with a dynamic port. Publish only the **RSA public key** via JWKS; the private key exists only in test memory to sign tokens.
 
 JWKS contract:
 
@@ -264,11 +264,11 @@ JWKS contract:
 }
 ```
 
-`n`/`e` là thành phần **public key**, không phải secret. Đừng đưa private exponent `d` hay full private JWK vào endpoint, file fixture, test logs hoặc report.
+`n`/`e` are **public key** components, not secrets. Never put the private exponent `d` or a full private JWK into endpoints, fixture files, test logs, or reports.
 
-Bộ test dưới đây dùng Spring Boot Test, WireMock và Nimbus JOSE + JWT (thường có sẵn khi dùng Spring Security OAuth2 JOSE). Toàn bộ ví dụ từ mục 4–6 nằm trong **cùng class `IdpContractIT`** ở package `orders.internal`.
+The test suite below uses Spring Boot Test, WireMock, and Nimbus JOSE + JWT (typically available via Spring Security OAuth2 JOSE). All examples in sections 4–6 live in **the same `IdpContractIT` class** inside package `orders.internal`.
 
-### Phần đầu của class và local WireMock setup
+### Top of class and local WireMock setup
 
 ```java
 // src/test/java/com/example/shop/orders/internal/IdpContractIT.java
@@ -344,7 +344,7 @@ class IdpContractIT {
     static {
         IDP.start();
 
-        // Chỉ đưa PUBLIC KEY vào JWKS; tuyệt đối không lộ private key.
+        // Put only the PUBLIC KEY into JWKS; never expose the private key.
         var publicJwk = new RSAKey.Builder(
                 (RSAPublicKey) TEST_KEYS.getPublic()
         )
@@ -360,7 +360,7 @@ class IdpContractIT {
                         ))
         );
 
-        // Fixture cho metadata contract và discovery-path test.
+        // Fixture for metadata contract and discovery-path tests.
         String base = IDP.baseUrl();
         String discovery = """
             {
@@ -399,19 +399,19 @@ class IdpContractIT {
     @MockitoBean
     ApprovalAuditPort audit;
 
-    // Decoder bean, JWT builder và các @Test nằm trong class này.
+    // Decoder bean, JWT builder, and @Test methods live in this class.
 }
 ```
 
-**Điều kiện chạy:** Java 17+, Spring Boot 3.x/Spring Framework 6.2+ tương thích, Spring Security Resource Server + OAuth2 JOSE, Spring Web/MockMvc, WireMock 3.x, Nimbus JOSE JWT, JUnit Jupiter và Spring Boot Test. `@MockitoBean` thuộc Spring Framework 6.2+; trên framework cũ dùng cơ chế thay bean phù hợp.
+**Execution prerequisites:** Java 17+, compatible Spring Boot 3.x/Spring Framework 6.2+, Spring Security Resource Server + OAuth2 JOSE, Spring Web/MockMvc, WireMock 3.x, Nimbus JOSE JWT, JUnit Jupiter, and Spring Boot Test. `@MockitoBean` requires Spring Framework 6.2+; on older frameworks use the corresponding bean replacement mechanism.
 
-Bộ test không truy cập IdP production. `WireMock` cấp URL loopback mới theo class, `@DirtiesContext` giúp không tái sử dụng nhầm context gắn với local server đã dừng. Không dùng `@Testcontainers` vì WireMock là HTTP server chạy trực tiếp trong JVM test.
+The suite never touches a production IdP. `WireMock` provides a fresh loopback URL per class, and `@DirtiesContext` prevents accidentally reusing a context bound to a stopped local server. `@Testcontainers` is unnecessary because WireMock is an HTTP server running directly inside the test JVM.
 
-**Lưu ý về metadata:** fixture trên cung cấp các trường discovery chính cho ví dụ resource server, nhưng không cố mô phỏng toàn bộ chức năng của một OpenID Provider (authorization flow, login, consent, userinfo). Test decoder `NimbusJwtDecoder.withJwkSetUri(...)` ở mục sau **không tự thực hiện OIDC discovery**. Muốn xác minh đường discovery thực, hãy thêm test dùng `JwtDecoders.fromIssuerLocation(localIssuer)` hoặc cho ứng dụng dựng decoder từ issuer như production; đừng chỉ stub metadata rồi tuyên bố rằng app đã dùng discovery. Phần token verification bên dưới tập trung vào JWKS/claims contract; mục 7 nói cách bổ sung discovery test.
+**Note on metadata:** the fixture above provides the main discovery fields for this resource server example, without attempting to emulate every OpenID Provider capability (authorization flow, login, consent, userinfo). The `NimbusJwtDecoder.withJwkSetUri(...)` decoder test in the next section **does not perform OIDC discovery itself**. To verify the real discovery path, add a test using `JwtDecoders.fromIssuerLocation(localIssuer)` or have the application build its decoder from the issuer just as in production; do not merely stub metadata and claim the app uses discovery. Token verification below focuses on the JWKS/claims contract; section 7 shows how to add a discovery test.
 
-## 5. Dùng JwtDecoder thật thay vì mock decoder
+## 5. Use a real JwtDecoder instead of mocking the decoder
 
-Bổ sung **nested test configuration** này vào `IdpContractIT` (không tạo file khác). Nó dùng JWKS URI trên WireMock và kiểm issuer, audience, expiry:
+Add this **nested test configuration** inside `IdpContractIT` (do not create a separate file). It points to the WireMock JWKS URI and validates issuer, audience, and expiry:
 
 ```java
 @TestConfiguration(proxyBeanMethods = false)
@@ -453,7 +453,7 @@ static class LocalDecoderConfiguration {
 }
 ```
 
-Imports bổ sung của test class:
+Additional imports for the test class:
 
 ```java
 import org.springframework.beans.factory.annotation.Value;
@@ -467,15 +467,15 @@ import org.springframework.security.oauth2.jwt.JwtValidators;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 ```
 
-**Mốc kiểm chứng:**
+**Verification milestones:**
 
-- `NimbusJwtDecoder` nhận JWKS HTTP response để xác minh **chữ ký thật** của JWT thử nghiệm.
-- `JwtValidators.createDefaultWithIssuer(issuer)` kiểm `iss` và các validator mặc định liên quan đến thời gian.
-- Audience validator riêng kiểm `aud` có `orders-api`; đừng tưởng issuer validator tự kiểm audience.
-- `@PreAuthorize("hasAuthority('SCOPE_orders.approve')")` ở service tiếp tục kiểm **quyền nghiệp vụ** sau khi token được authenticated.
-- Khi thiếu `JwtDecoder`, resource-server configuration có thể không bootstrap được; **không thay decoder bằng mock trả token hợp lệ** trong bài contract này.
+- `NimbusJwtDecoder` fetches the JWKS HTTP response to verify the **real signature** of test JWTs.
+- `JwtValidators.createDefaultWithIssuer(issuer)` checks `iss` and default timestamp validators.
+- The dedicated audience validator checks that `aud` includes `orders-api`; do not assume the issuer validator automatically checks audience.
+- `@PreAuthorize("hasAuthority('SCOPE_orders.approve')")` on the service continues checking **business authority** after the token is authenticated.
+- Without a `JwtDecoder`, the resource-server configuration may fail to bootstrap; **never replace the decoder with a mock returning a valid token** in this contract test.
 
-**Production khác test thế nào?** Production có thể dùng:
+**How does production differ from tests?** Production might configure:
 
 ```yaml
 spring:
@@ -487,11 +487,11 @@ spring:
           jwk-set-uri: https://idp.example.invalid/issuer/jwks
 ```
 
-Các URI trên chỉ là **tên miền minh họa không có dịch vụ thật**. Cần dùng issuer/JWKS thực tế do vận hành quản lý và cấu hình **audience validator** theo IdP contract. Nếu dự án đã có `JwtDecoder` tự định nghĩa, phải test **cấu hình thực tế đó**, không tạo một decoder test khác mà không liên hệ đến production semantics.
+The URIs above are **illustrative non-existent domains**. Use the real operations-managed issuer/JWKS URIs and configure an **audience validator** per the IdP contract. If your project defines a custom `JwtDecoder` bean, test **that actual configuration**, rather than inventing an unrelated test decoder with different production semantics.
 
-## 6. Ký JWT bằng private key chỉ tồn tại trong test và chạy HTTP end-to-end
+## 6. Sign JWTs with a test-only private key and run HTTP end-to-end
 
-Bổ sung helper trong `IdpContractIT`:
+Add helpers inside `IdpContractIT`:
 
 ```java
 private static String signedJwt(
@@ -539,9 +539,9 @@ private static String tokenFor(
 }
 ```
 
-**Đây không phải production credential.** Test tạo RSA key pair mới trong memory, công bố đúng public key qua WireMock và dùng private key tương ứng để ký JWT. Không đưa private key vào source/fixture, không log raw JWT, không gọi token endpoint thật.
+**These are not production credentials.** The test generates a fresh RSA key pair in memory, publishes only the public key via WireMock, and uses the matching private key to sign JWTs. Never store private keys in source/fixtures, never log raw JWTs, and never call real token endpoints.
 
-### Happy path: JWT hợp lệ tới public module API
+### Happy path: valid JWT reaches the public module API
 
 ```java
 @Test
@@ -564,18 +564,18 @@ void acceptsValidIssuerAudienceSignatureAndScope()
 }
 ```
 
-**Test đã kiểm:**
+**What this test verifies:**
 
-1. MockMvc đi qua **Spring Security filter chain thật**, không dùng `jwt()` post-processor để bypass decode.
-2. Decoder lấy public key từ local JWKS và xác minh `RS256` signature của bearer token.
-3. `iss` và `aud` hợp lệ, token chưa hết hạn.
-4. Claim `scope="orders.approve"` được ánh xạ thành `SCOPE_orders.approve` theo converter đang dùng.
-5. Method-security interceptor cho phép gọi public module API.
-6. Audit port nhận đúng `orderId` và principal `synthetic-user`.
+1. MockMvc passes through the **real Spring Security filter chain**, without using the `jwt()` post-processor to bypass decoding.
+2. The decoder fetches the public key from local JWKS and verifies the bearer token's `RS256` signature.
+3. `iss` and `aud` are valid, and the token is unexpired.
+4. Claim `scope="orders.approve"` maps to `SCOPE_orders.approve` via the active converter.
+5. The method-security interceptor permits invoking the public module API.
+6. The audit port receives the exact `orderId` and principal `synthetic-user`.
 
-**Giới hạn:** đây là end-to-end **in-process** từ bearer HTTP tới module API + mock audit port; không có database, broker hay IdP mạng thật. Một live IdP smoke test, nếu tổ chức cần, là lớp kiểm thử vận hành khác với quyền truy cập được kiểm soát riêng.
+**Limitation:** this is **in-process** end-to-end from HTTP bearer token to module API + mocked audit port; there is no database, broker, or live network IdP. A live IdP smoke test, if required by your organization, is a separate operational test layer with strictly controlled access.
 
-### Negative tests: chữ ký hoặc audience sai phải 401, scope sai phải 403
+### Negative tests: invalid signature or audience must return 401; insufficient scope must return 403
 
 ```java
 @Test
@@ -585,7 +585,7 @@ void wrongAudienceIsRejectedBeforeBusinessEffect()
     UUID orderId = UUID.randomUUID();
     String bearer = tokenFor(
             IDP.baseUrl(),
-            "another-api",       // Không phải orders-api.
+            "another-api",       // Not orders-api.
             "orders.approve"
     );
 
@@ -605,7 +605,7 @@ void insufficientScopeIsForbidden()
     String bearer = tokenFor(
             IDP.baseUrl(),
             "orders-api",
-            "orders.read"        // Thiếu orders.approve.
+            "orders.read"        // Missing orders.approve.
     );
 
     mvc.perform(post("/api/orders/{orderId}/approve", orderId)
@@ -623,7 +623,7 @@ void wrongSignatureIsRejected()
     UUID orderId = UUID.randomUUID();
     KeyPair attackerKeys = createRsaKeys();
 
-    // Cùng kid như JWKS nhưng ký bằng private key KHÁC.
+    // Same kid as JWKS, but signed with a DIFFERENT private key.
     String forged = signedJwt(
             attackerKeys, KID,
             IDP.baseUrl(), "orders-api",
@@ -640,7 +640,7 @@ void wrongSignatureIsRejected()
 }
 ```
 
-Thêm một trường hợp khác: token được ký bằng **đúng private key** của fixture nhưng chỉ ra `kid` chưa được công bố trong JWKS. Decoder cũng phải từ chối, thay vì tùy tiện chọn một key khác.
+Add one more case: a token signed with the fixture's **valid private key** but referencing a `kid` not published in JWKS. The decoder must also reject it rather than arbitrarily picking another key.
 
 ```java
 @Test
@@ -661,11 +661,11 @@ void unknownKeyIdIsRejected() throws Exception {
 }
 ```
 
-Một token sai chữ ký vẫn có thể chứa `iss`/`aud`/`scope` trông hợp lệ khi giải mã base64. Test bắt buộc phải dùng **decoder thật** để chứng minh chữ ký không khớp public key. Nếu thay `JwtDecoder` bằng Mockito trả `Jwt` thành công bất kể input, negative test sẽ **xanh giả**.
+A token with a forged signature can still have Base64-decodable `iss`/`aud`/`scope` claims that look valid. Tests must use the **real decoder** to prove the signature does not match the public key. Replacing `JwtDecoder` with a Mockito stub that always returns a valid `Jwt` causes negative tests to **pass falsely**.
 
-### Các ca từ chối còn lại
+### Remaining rejection cases
 
-Bổ sung cùng helper `signedJwt(...)`:
+Add using the same `signedJwt(...)` helper:
 
 ```java
 @Test
@@ -713,13 +713,13 @@ void missingBearerTokenCannotReachModule() throws Exception {
 }
 ```
 
-**Về đồng hồ:** validator JWT có thể có clock skew (leeway) mặc định. Test hết hạn ở quá khứ **15 phút**, tránh một ca chỉ vừa quá `exp` vài mili giây bị phụ thuộc leeway và scheduling. Nếu cần kiểm `nbf`, tạo token với `notBeforeTime` ở tương lai xa hơn skew cho phép, rồi assert 401. Không cần `Thread.sleep` để chờ token hết hạn.
+**About clocks:** JWT validators may apply default clock skew (leeway). Test expiry **15 minutes** in the past to avoid cases just milliseconds past `exp` becoming sensitive to leeway or thread scheduling. When testing `nbf`, set `notBeforeTime` further in the future than allowed skew and assert 401. Never use `Thread.sleep` to wait for a token to expire.
 
-## 7. OIDC discovery, JWKS rotation và fail-closed khi IdP lỗi
+## 7. OIDC discovery, JWKS rotation, and fail-closed when the IdP errors
 
-### Kiểm tra OIDC metadata độc lập
+### Independent OIDC metadata check
 
-Ở mục 4 ta đã dựng endpoint discovery. Một bài **contract sanity test** có thể parse response của mock IdP và so các trường đã cam kết:
+In section 4 we stubbed the discovery endpoint. A **contract sanity test** can parse the mock IdP's response and assert the committed fields:
 
 ```java
 @Test
@@ -746,7 +746,7 @@ void discoveryMetadataMatchesPublishedContract()
 }
 ```
 
-**Cẩn thận phạm vi:** bài trên mới kiểm **fixture đúng contract đã định**, chưa chứng minh ứng dụng thực sự khám phá metadata. Nếu production dùng OIDC issuer discovery, cần test đường ứng dụng khởi tạo decoder từ issuer, chẳng hạn tạo một decoder mới:
+**Watch scope:** the snippet above only verifies **the fixture matches the agreed contract**, not that the application actually discovers metadata. If production uses OIDC issuer discovery, test the path where the application initializes its decoder from the issuer—for example constructing a fresh decoder:
 
 ```java
 JwtDecoder discoveryDecoder =
@@ -761,37 +761,37 @@ assertThat(decoded.getIssuer().toString())
         .isEqualTo(IDP.baseUrl());
 ```
 
-Đây là **đoạn thêm vào method JUnit có thể ném exception**, sử dụng JWKS/discovery stub ở mục 4. `JwtDecoders.fromIssuerLocation` xác minh issuer theo cơ chế của decoder; để bảo vệ **audience**, vẫn cần đặt audience validator như mục 5. **Không coi test discovery riêng là bằng chứng toàn bộ resource server kiểm audience.**
+This is an **addition inside a JUnit method that may throw exceptions**, using the JWKS/discovery stub from section 4. `JwtDecoders.fromIssuerLocation` validates the issuer per decoder mechanics; to protect **audience**, you still must attach an audience validator as in section 5. **Do not treat an isolated discovery test as proof that the whole resource server validates audience.**
 
 ### Key rotation
 
-IdP thường xoay khóa và đổi `kid`. Một kế hoạch test có kiểm soát:
+IdPs regularly rotate keys and change `kid`. A controlled test plan:
 
-1. Ban đầu JWKS chỉ công bố `kid=key-1`; JWT ký bởi private key 1 phải được chấp nhận.
-2. JWKS công bố **cả** key 1 và key 2; JWT ký bởi key 2 và `kid=key-2` phải được chấp nhận.
-3. Sau giai đoạn chuyển tiếp, JWKS bỏ key 1; xác nhận token key 1 bị từ chối **theo chính sách cache và thời gian hiệu lực** của decoder.
-4. Token tuyên bố `kid=key-2` nhưng ký bằng private key 1 phải bị từ chối.
-5. Không bao giờ đưa private key 1/2 vào JWKS response hoặc log.
+1. Initially JWKS publishes only `kid=key-1`; JWTs signed by private key 1 must be accepted.
+2. JWKS publishes **both** key 1 and key 2; JWTs signed by key 2 with `kid=key-2` must be accepted.
+3. After the transition window, JWKS drops key 1; confirm key-1 tokens are rejected **according to the decoder's cache policy and token validity**.
+4. A token claiming `kid=key-2` yet signed with private key 1 must be rejected.
+5. Never expose private key 1 or 2 in JWKS responses or logs.
 
-**Điểm tinh tế:** Nimbus/Spring Security có **JWKS caching**. Cập nhật WireMock stub rồi ngay lập tức assert decoder không nhận key cũ có thể flaky hoặc sai về mặt semantics. Nếu test yêu cầu ranh giới cache chính xác, hãy dùng **fresh decoder/context** hoặc cơ chế cache/clock được kiểm soát; test có deadline theo điều kiện, không đoán bằng `Thread.sleep`. Không khẳng định một `kid` mới luôn buộc fetch HTTP ở thời điểm cố định trong mọi version.
+**Subtlety:** Nimbus/Spring Security performs **JWKS caching**. Updating a WireMock stub and immediately asserting the decoder rejects the old key can be flaky or semantically wrong. When tests require exact cache boundaries, use a **fresh decoder/context** or controlled cache/clock mechanisms; test with bounded conditional checks rather than guessing with `Thread.sleep`. Do not claim an unknown `kid` forces an HTTP fetch at a fixed moment across all versions.
 
-### Khi IdP/JWKS không sẵn sàng
+### When IdP/JWKS is unavailable
 
-Đừng thiết kế fallback “nếu không tải JWKS được thì trust token header”. Cần bảo vệ **fail closed**:
+Never design a fallback like "if JWKS fails to load, trust the token header." Enforce **fail-closed**:
 
-- Decoder mới chưa có public key và JWKS trả 503 → không cho request thực hiện business effect.
-- `kid` không tìm thấy → từ chối; không tự lấy public key từ token header như nguồn tin cậy.
-- Metadata issuer mismatch → reject configuration/token, không bỏ issuer validator.
-- Timeout JWKS phải hữu hạn; không để HTTP request treo vô hạn hoặc retry quá mức.
-- Khi JWKS đã được cache hợp lệ, việc IdP tạm ngừng có thể **không đồng nghĩa mọi token đều bị từ chối ngay**. Test phải nêu rõ trạng thái cache trước khi mô phỏng outage.
+- Fresh decoder with no cached public key and JWKS returning 503 → block requests from causing business effects.
+- `kid` not found → reject; never treat a public key embedded in the token header as trusted.
+- Metadata issuer mismatch → reject configuration/token, never bypass the issuer validator.
+- JWKS timeouts must be bounded; never let HTTP requests hang indefinitely or retry excessively.
+- Once valid JWKS are cached, a temporary IdP outage may **not immediately reject all valid tokens**. Tests must state cache state explicitly before simulating an outage.
 
-Một bài fault test tốt tạo **decoder mới** để test cold-start failure, hoặc chủ động dùng `kid` không có trong cache, rồi xác nhận **không có side effect**. Không thử outage trên decoder đang có cache ấm rồi kết luận fail-open nếu token hợp lệ vẫn được xác nhận bằng cached key.
+A good fault test constructs a **fresh decoder** to test cold-start failure, or intentionally uses a `kid` absent from cache, then asserts **zero side effects**. Do not simulate an outage against a warm-cached decoder and mistakenly conclude it is fail-open if valid tokens still pass via the cached key.
 
-## 8. Nếu ứng dụng là OAuth2 client: mock token endpoint theo contract
+## 8. If the app is an OAuth2 client: mock the token endpoint by contract
 
-Không phải ứng dụng nào cũng chỉ **nhận** JWT. Một adapter có thể đóng vai **OAuth2 client** lấy access token bằng `client_credentials` để gọi dịch vụ khác. Trong trường hợp đó, contract cần bảo vệ **outbound request đến token endpoint** và **cách parse response**.
+Not every application only **receives** JWTs. An adapter may act as an **OAuth2 client** acquiring access tokens via `client_credentials` to call downstream services. In that case, the contract must protect **outbound requests to the token endpoint** and **response parsing**.
 
-Ví dụ IdP nhận:
+Example request received by the IdP:
 
 ```http
 POST /oauth/token
@@ -801,16 +801,16 @@ Authorization: Basic <base64(client-id:client-secret)>
 grant_type=client_credentials&scope=orders.read
 ```
 
-Đây là **hợp đồng HTTP**, không phải giá trị thực của Authorization. Không lưu secret thật vào fixture. Local test có thể dùng client ID/secret giả và xác nhận cách adapter tạo request.
+This is an **HTTP contract**, not real Authorization header values. Never store real secrets in fixtures. Local tests can use synthetic client IDs/secrets and verify how the adapter builds requests.
 
-Bổ sung một test độc lập trong `IdpContractIT`:
+Add an independent test in `IdpContractIT`:
 
 ```java
 @Test
 void clientCredentialsTokenEndpointContractIsStable()
         throws Exception {
 
-    // Stub với client credentials hoàn toàn tổng hợp.
+    // Stub using completely synthetic client credentials.
     IDP.stubFor(post(urlEqualTo("/oauth/token"))
             .withBasicAuth(
                     "synthetic-client", "synthetic-client-secret")
@@ -865,29 +865,29 @@ void clientCredentialsTokenEndpointContractIsStable()
 }
 ```
 
-**Giới hạn đặc biệt:** method trên kiểm **hợp đồng HTTP theo fixture** bằng một `RestClient` test tối giản. Nó chưa kiểm application `OAuth2AuthorizedClientManager` hoặc adapter thật, vì ví dụ `orders` ở mục 3 chỉ là **resource server**. Nếu ứng dụng thực là OAuth2 client, hãy cấu hình **OAuth2 client registration/authorized client manager thật** trỏ tới local `token-uri` rồi test chính nó. Không dùng đoạn kiểm fixture để khẳng định adapter chưa được gọi cũng tuân thủ contract.
+**Specific limitation:** the method above tests the **fixture's HTTP contract** using a minimal test `RestClient`. It does not yet test an application `OAuth2AuthorizedClientManager` or real adapter, because the `orders` example in section 3 is only a **resource server**. If your real application is an OAuth2 client, configure the **real OAuth2 client registration/authorized client manager** pointing at the local `token-uri` and test that directly. Never use a fixture check to claim an untested adapter also satisfies the contract.
 
-Các nhánh lỗi cần có với outbound OAuth client:
+Error branches needed for outbound OAuth clients:
 
-| Token endpoint response | Điều cần chứng minh |
+| Token endpoint response | What to prove |
 | --- | --- |
-| 200 + JSON đầy đủ | Client parse `access_token`, `token_type`, `expires_in`, `scope` đúng |
-| 400 + `{"error":"invalid_scope"}` | Không đổi thành “token hợp lệ”; lỗi được phân loại |
-| 401 + `invalid_client` | Không log client secret hoặc Basic header |
-| 429 + retry hint | Có giới hạn retry/backoff theo policy |
-| 503/timeout | Fail closed, không dùng token rỗng hoặc cache đã hết hạn |
-| Malformed JSON/thiếu `access_token` | Không tiếp tục gọi downstream bằng credential vô hiệu |
+| 200 + complete JSON | Client parses `access_token`, `token_type`, `expires_in`, `scope` accurately |
+| 400 + `{"error":"invalid_scope"}` | Never treated as "valid token"; error is properly classified |
+| 401 + `invalid_client` | Never logs client secret or Basic header |
+| 429 + retry hint | Bounded retries/backoff enforced per policy |
+| 503/timeout | Fails closed; never uses empty tokens or expired cache |
+| Malformed JSON / missing `access_token` | Never proceeds to call downstream with invalid credentials |
 
-Không bao giờ mock một token endpoint bằng “mọi request đều trả 200”. Contract mock phải có **request matching** cho grant type, content type, client authentication và scope, kèm negative cases. **Bearer token giả ở endpoint này chỉ dùng kiểm parse**, không phải JWT sẽ qua decoder ở mục 6.
+Never mock a token endpoint so that "every request returns 200." Contract mocks must include **request matching** on grant type, content type, client authentication, and scope, alongside negative cases. **The synthetic bearer token from this endpoint only tests parsing**, not the JWT verified by the decoder in section 6.
 
-## 9. Đặt đúng tầng test: `@ApplicationModuleTest` không thay được IdP contract integration
+## 9. Choose the right test layer: `@ApplicationModuleTest` cannot replace IdP contract integration
 
-Tách bạch hai mục tiêu:
+Keep the two goals separate:
 
-**A. Kiểm tra logic module sau authentication:**
+**A. Testing module logic post-authentication:**
 
 ```java
-// Ví dụ tách biệt, không thuộc IdpContractIT.
+// Separate example, not part of IdpContractIT.
 @ApplicationModuleTest
 class OrdersAuthorizationModuleTests {
 
@@ -910,15 +910,15 @@ class OrdersAuthorizationModuleTests {
 }
 ```
 
-Đây là **snippet định hướng**: cần imports `OrderCommands`, `UUID`, `@Test`, `@WithMockUser` và Mockito, đồng thời `@EnableMethodSecurity` phải được bootstrap trong module context. `@WithMockUser` **không gọi WireMock**, không kiểm chữ ký/JWKS/issuer. Nó hữu ích để test quyền nghiệp vụ qua Spring proxy mà không cần HTTP network.
+This is a **directional snippet**: it requires imports for `OrderCommands`, `UUID`, `@Test`, `@WithMockUser`, and Mockito, and `@EnableMethodSecurity` must be bootstrapped in the module context. `@WithMockUser` **does not call WireMock**, nor does it check signatures, JWKS, or issuers. It is useful for testing business authorization through the Spring proxy without HTTP networking.
 
-**B. Kiểm tra IdP contract / bearer authentication:**
+**B. Testing the IdP contract / bearer authentication:**
 
-- Dùng `@SpringBootTest + @AutoConfigureMockMvc`, **không dùng** `jwt()` post-processor để bypass decode.
-- Gửi **raw Authorization: Bearer** chứa token ký bằng private key test.
-- Giữ `JwtDecoder` thật, trỏ tới WireMock JWKS.
-- Kiểm **issuer, audience, signature, lifetime, scope** và side effect bị chặn.
-- Khi production dùng dynamic discovery, test đường discovery; khi dùng OAuth2 client, test token endpoint adapter riêng.
+- Use `@SpringBootTest + @AutoConfigureMockMvc`, **never** the `jwt()` post-processor to bypass decoding.
+- Send a **raw `Authorization: Bearer` header** containing a token signed with the test private key.
+- Keep the **real `JwtDecoder`**, pointing to WireMock JWKS.
+- Verify **issuer, audience, signature, lifetime, scope**, and blocked side effects.
+- When production uses dynamic discovery, test discovery; when acting as an OAuth2 client, test the token endpoint adapter separately.
 
 ```mermaid
 flowchart TD
@@ -933,63 +933,63 @@ flowchart TD
     ARCH["ApplicationModules.verify()"] --> GATE
 ```
 
-**Spring Modulith lưu ý:** một module khác gọi `orders.OrderCommands` qua Java không đi qua HTTP filter; nếu method security nằm ở controller thay vì public API service, internal caller có thể bypass. Đặt policy ở đúng public API boundary rồi test bằng `@ApplicationModuleTest`. IdP integration test chỉ bảo vệ **entrypoint authentication** và chuyển identity vào API, không tự chứng minh mọi internal call path an toàn.
+**Spring Modulith note:** another module calling `orders.OrderCommands` in Java bypasses HTTP filters; if method security lives only on the controller rather than the public API service, internal callers can bypass it. Enforce policies at the public API boundary and test with `@ApplicationModuleTest`. IdP integration tests only protect **entrypoint authentication** and identity handoff into the API; they do not automatically prove every internal call path is safe.
 
-## 10. Lỗi thường gặp, negative-test matrix và checklist CI
+## 10. Common mistakes, negative-test matrix, and CI checklist
 
-### Những lỗi tạo xanh giả
+### Mistakes that produce false greens
 
-| Anti-pattern | Vì sao sai | Test cần bắt |
+| Anti-pattern | Why it is wrong | Test needed to catch it |
 | --- | --- | --- |
-| `@MockitoBean JwtDecoder` luôn trả token hợp lệ | Không kiểm JWK, signature, issuer, audience | Raw Bearer + real decoder |
-| Dùng `jwt()` của Spring Security Test và nói đã test IdP | Nó thiết lập authentication trực tiếp | Test raw HTTP Authorization |
-| Chỉ assert JWT payload decode được bằng Base64 | Bất kỳ attacker nào cũng tự viết claims | Test JWT ký sai key → 401 |
-| Chỉ test `scope`, không test `aud` | Token cho API khác có thể được nhận | Wrong-audience → 401 |
-| Chỉ test valid token | Có thể toàn bộ validator bị bỏ | Sai issuer/exp/signature phải 401 |
-| JWKS fixture chứa **private JWK** | Secret có thể bị lộ qua HTTP/log | Chỉ xuất public `n/e`, không có `d` |
-| Dùng sandbox client secret thật | Credential có hiệu lực vào source/CI | Synthetic credential + local endpoint |
-| Stub token endpoint mọi request đều 200 | Client sai grant/scope vẫn xanh | WireMock request matching + error responses |
-| Thay đổi `scope` thành `roles` nhưng không đổi converter | Runtime 403 dù module test xanh | JWT claim mapping integration |
-| Cập nhật JWKS rồi assert rotation ngay tức thì | Cache decoder làm test flaky/sai | Fresh decoder/controlled cache |
-| Lấy `kid`/`jku` trong JWT làm URL tin cậy để tải key | Token tự chọn key nguồn | Decoder chỉ tin JWKS URI cố định từ config |
-| IdP 503 mà code tự trust token | Fail-open authentication | Cold decoder/outage → deny, no side effect |
-| Chạy WireMock trên URL production | Có thể gọi dịch vụ thật, tốn quota | Bind loopback/port động, chặn egress |
-| Chỉ kiểm status HTTP | Có thể đã xảy ra side effect rồi mới lỗi | `verifyNoInteractions(audit)` |
-| `ApplicationModules.verify()` xanh nên bỏ JWT tests | Kiến trúc không kiểm cryptography | Chạy cả architecture và security gates |
+| `@MockitoBean JwtDecoder` always returning a valid token | Skips JWK, signature, issuer, audience | Raw Bearer + real decoder |
+| Using Spring Security Test's `jwt()` and claiming IdP was tested | Directly injects authentication | Raw HTTP Authorization tests |
+| Asserting only that JWT payload Base64-decodes | Any attacker can write claims | Token signed with wrong key → 401 |
+| Testing `scope` without testing `aud` | Tokens for other APIs can be accepted | Wrong-audience → 401 |
+| Testing only valid tokens | Entire validator could be disabled | Wrong issuer/exp/signature must return 401 |
+| JWKS fixture containing a **private JWK** | Secrets can leak via HTTP or logs | Export only public `n/e`, never `d` |
+| Using a real sandbox client secret | Active credentials enter source/CI | Synthetic credentials + local endpoint |
+| Stubbing token endpoint to return 200 for all requests | Client with wrong grant/scope still passes | WireMock request matching + error responses |
+| Changing `scope` to `roles` without updating converter | Runtime 403 even while module tests pass | JWT claim mapping integration |
+| Updating JWKS and asserting rotation instantaneously | Decoder caching makes tests flaky or wrong | Fresh decoder / controlled cache |
+| Trusting `kid`/`jku` in JWT as a URL to fetch keys | Token dictates its own key source | Decoder trusts only fixed configured JWKS URI |
+| Code trusts tokens when IdP returns 503 | Fail-open authentication | Cold decoder/outage → deny, no side effects |
+| Running WireMock against production URLs | Risks hitting live services, burning quota | Bind loopback/dynamic port, block egress |
+| Checking only HTTP status | Side effects might run before failing | `verifyNoInteractions(audit)` |
+| Skipping JWT tests because `ApplicationModules.verify()` is green | Architecture checks do not verify cryptography | Run both architecture and security gates |
 
-### Ma trận kiểm chứng tối thiểu
+### Minimum verification matrix
 
-| Case | JWT / IdP | HTTP kỳ vọng | Audit effect |
+| Case | JWT / IdP | Expected HTTP | Audit effect |
 | --- | --- | --- | --- |
-| V1 | Ký đúng, issuer/audience/scope hợp lệ | **204** | Một lần với `synthetic-user` |
-| V2 | Ký đúng, sai audience | **401** | Không |
-| V3 | Ký đúng, sai issuer | **401** | Không |
-| V4 | Ký sai private key, cùng `kid` | **401** | Không |
-| V5 | Token hết hạn | **401** | Không |
-| V6 | Ký đúng, thiếu `orders.approve` | **403** | Không |
-| V7 | Không có bearer | **401** | Không |
-| V8 | Token `kid` không tìm thấy | **401** | Không |
-| V9 | JWKS 503 lúc decoder cold-start | Từ chối/fail đóng theo cấu hình | Không |
-| V10 | Token endpoint 400/401/503 | Client phân loại lỗi, không dùng token vô hiệu | Không có downstream call |
-| V11 | JWT `nbf` tương lai | **401** khi vượt skew được phép | Không |
-| V12 | JWKS rotate `kid` | Chấp nhận/từ chối đúng policy và cache | Chỉ token hợp lệ được gọi |
+| V1 | Valid signature, issuer/audience/scope match | **204** | Once with `synthetic-user` |
+| V2 | Valid signature, wrong audience | **401** | None |
+| V3 | Valid signature, wrong issuer | **401** | None |
+| V4 | Signed with wrong private key, same `kid` | **401** | None |
+| V5 | Expired token | **401** | None |
+| V6 | Valid signature, missing `orders.approve` | **403** | None |
+| V7 | Missing bearer token | **401** | None |
+| V8 | Token `kid` not found | **401** | None |
+| V9 | JWKS 503 during decoder cold-start | Reject/fail closed per configuration | None |
+| V10 | Token endpoint 400/401/503 | Client classifies error, never uses invalid token | No downstream calls |
+| V11 | Future `nbf` claim | **401** when beyond allowed skew | None |
+| V12 | JWKS rotates `kid` | Accepted/rejected per policy and cache | Only valid tokens succeed |
 
-### Checklist trước khi merge
+### Pre-merge checklist
 
-- **Contract cố định:** issuer, discovery URL, JWKS URL, signing algorithm, audience và scope mapping được document/review.
-- **Local IdP:** WireMock trên loopback, port động, endpoints phản hồi đúng status/content-type/schema.
-- **Test keys:** RSA private key chỉ trong memory test; JWKS chỉ public key; không sử dụng real signing key/client secret.
-- **Raw bearer:** ít nhất một integration test qua Spring Security filter chain với **real JwtDecoder**, không mock hay `jwt()` bypass.
-- **Negative tests:** wrong issuer/audience/signature, expired/missing token, insufficient scope và **no business side effect**.
-- **OIDC discovery:** nếu ứng dụng dùng discovery, phải test **đường decoder khởi tạo từ issuer**, không chỉ test JSON fixture.
-- **Token endpoint:** nếu app là OAuth2 client, verify grant, client auth, scope, response fields và lỗi qua **adapter thật**.
-- **Cache & rotation:** xác định JWKS TTL/refresh, xử lý `kid` mới và outage theo policy, test có kiểm soát.
-- **Module API:** `@EnableMethodSecurity` và `@PreAuthorize` bảo vệ public service, module tests gọi Spring proxy.
-- **Architecture:** `ApplicationModules.verify()` và luật dependency chạy độc lập, không bị nhầm với JWT test.
-- **CI:** unit/module tests và IdP integration tests được runner khám phá; class `*IT` có Maven Failsafe/Gradle integrationTest task nếu cần.
-- **Fail gates:** failure/timeout làm required checks đỏ; không `@Disabled` hoặc `continue-on-error: true` cho test bắt buộc; không log bearer token.
+- **Pinned contract:** issuer, discovery URL, JWKS URL, signing algorithm, audience, and scope mapping are documented and reviewed.
+- **Local IdP:** WireMock on loopback with dynamic port; endpoints return proper status, content-type, and schema.
+- **Test keys:** RSA private keys exist only in test memory; JWKS contains only public keys; no real signing keys or client secrets used.
+- **Raw bearer:** at least one integration test goes through the Spring Security filter chain with a **real `JwtDecoder`**, no mocks or `jwt()` bypasses.
+- **Negative tests:** wrong issuer/audience/signature, expired/missing tokens, insufficient scope, and **zero business side effects**.
+- **OIDC discovery:** if the app uses discovery, test **initializing the decoder from the issuer**, not just JSON fixture shape.
+- **Token endpoint:** if the app is an OAuth2 client, verify grant, client auth, scope, response fields, and errors through the **real adapter**.
+- **Cache & rotation:** define JWKS TTL/refresh, handling of new `kid`s and outages per policy, with controlled tests.
+- **Module API:** `@EnableMethodSecurity` and `@PreAuthorize` protect the public service; module tests invoke the Spring proxy.
+- **Architecture:** `ApplicationModules.verify()` and dependency rules run independently and are not confused with JWT tests.
+- **CI:** unit/module tests and IdP integration tests are discovered by the runner; `*IT` classes have Maven Failsafe or a Gradle integrationTest task as needed.
+- **Fail gates:** failures or timeouts turn required checks red; no `@Disabled` or `continue-on-error: true` on mandatory tests; bearer tokens are never logged.
 
-Lệnh build tham khảo, **chỉ hiệu lực khi test task đã được cấu hình**:
+Reference build commands, **effective only when the corresponding test tasks are configured**:
 
 ```bash
 ./mvnw test
@@ -999,4 +999,4 @@ Lệnh build tham khảo, **chỉ hiệu lực khi test task đã được cấu
 ./gradlew check
 ```
 
-**Kết luận:** Mock external identity provider **theo contract** không có nghĩa trả sẵn một principal “đủ quyền”. Hãy mock **giao thức và public key** của IdP, tạo JWT bằng **khóa test**, để `JwtDecoder` thực xác minh signature/issuer/audience/lifetime và để Spring Security map scope đến public module API. Kiểm cả đường **204 được phép** và **401/403 không có side effect**, tách riêng OAuth2 client token endpoint khi ứng dụng cần. Kết hợp với `@ApplicationModuleTest`, `ApplicationModules.verify()` và CI required checks để phát hiện cả hợp đồng IdP lệch lẫn lỗi quyền bên trong Spring Modulith.
+**Conclusion:** Mocking an external identity provider **by contract** does not mean returning a pre-authorized principal. Mock the IdP's **protocol and public keys**, mint JWTs with **test keys**, let the real `JwtDecoder` verify signature, issuer, audience, and lifetime, and let Spring Security map scopes to the public module API. Test both **authorized 204** and **401/403 with zero side effects**, and isolate OAuth2 client token endpoint tests when needed. Combine with `@ApplicationModuleTest`, `ApplicationModules.verify()`, and CI required checks to catch both IdP contract drift and internal authorization flaws in Spring Modulith.

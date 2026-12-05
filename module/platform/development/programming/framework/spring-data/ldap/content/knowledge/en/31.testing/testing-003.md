@@ -1,47 +1,47 @@
-# Chuẩn bị máy chủ LDAP nhúng hoặc container kiểm thử
+# Preparing an Embedded LDAP Server or Test Container
 
-## 1. Vì sao Spring Data LDAP cần directory thật khi kiểm thử?
+## 1. Why Does Spring Data LDAP Need a Real Directory for Testing?
 
-**Spring Data LDAP** cho phép truy cập LDAP bằng repository và `LdapTemplate`, ánh xạ entry phân cấp sang đối tượng Java thông qua DN, `objectClass` và các thuộc tính được schema cho phép. Nhưng việc kiểm thử một repository LDAP không chỉ là kiểm tra phương thức Java: ứng dụng còn phụ thuộc vào cách **LDAP server** xử lý DN, filter, scope, bind, CRUD, schema và quyền truy cập.
+**Spring Data LDAP** accesses LDAP through repositories and `LdapTemplate`, mapping hierarchical entries to Java objects via DNs, `objectClass`, and schema-permitted attributes. However, testing an LDAP repository is not just checking Java methods: the application also depends on how the **LDAP server** processes DNs, filters, scopes, binds, CRUD, schema, and access permissions.
 
-Ví dụ, một mock `LdapTemplate` có thể được cấu hình để trả về entry Alice khi gọi `findByUid("alice")`, nhưng mock đó không tự chứng minh rằng:
+For example, a mock `LdapTemplate` can be configured to return Alice's entry when calling `findByUid("alice")`, but that mock does not prove on its own that:
 
-- Filter đã được escape đúng khi `uid` có ký tự đặc biệt.
-- Entry `inetOrgPerson` được tạo đủ `cn`, `sn` và các `objectClass` bắt buộc.
-- DN `uid=alice,ou=people,dc=example,dc=org` được hiểu đúng với base DN của `ContextSource`.
-- Server trả lỗi gì khi tạo trùng DN, xóa entry không tồn tại hoặc tài khoản bind thiếu quyền.
-- Repository và `LdapTemplate` xử lý đúng dữ liệu đa trị như `uniqueMember`.
+- The filter was escaped properly when `uid` contains special characters.
+- The `inetOrgPerson` entry was created with `cn`, `sn`, and all required `objectClass` values.
+- The DN `uid=alice,ou=people,dc=example,dc=org` is resolved properly relative to the `ContextSource` base DN.
+- What error the server returns when creating a duplicate DN, deleting a non-existent entry, or binding with insufficient permissions.
+- The repository and `LdapTemplate` handle multi-valued attributes such as `uniqueMember` accurately.
 
-Vì vậy, ngoài unit test cho logic thuần Java, nên có **integration test kết nối đến một directory độc lập**. Có hai cách phổ biến:
+Therefore, alongside unit tests for pure Java logic, you should have **integration tests connected to an independent directory**. There are two common approaches:
 
-1. **Máy chủ LDAP nhúng (embedded/in-memory)**, thường dùng UnboundID trong Spring Boot: khởi động nhanh, không cần Docker, thích hợp kiểm thử mapping, filter và CRUD cơ bản.
-2. **Máy chủ LDAP chạy trong container**, thường do Testcontainers quản lý: chạy một triển khai directory gần với môi trường thực hơn, thích hợp kiểm thử schema, ACL, TLS và các khác biệt của server.
+1. **Embedded/in-memory LDAP server**, commonly UnboundID in Spring Boot: fast startup, no Docker required, suitable for testing mapping, filters, and basic CRUD.
+2. **Containerized LDAP server**, commonly managed by Testcontainers: runs a directory implementation closer to the real environment, suitable for testing schema, ACLs, TLS, and server-specific differences.
 
-Bài học hướng dẫn cả hai cách, từ chuẩn bị dữ liệu LDIF đến thực thi kiểm thử với Spring Data LDAP, xác định điều gì được và chưa được chứng minh bởi mỗi môi trường.
+This lesson walks through both approaches, from preparing LDIF data to running tests with Spring Data LDAP, clarifying what each environment does and does not prove.
 
-## 2. Chọn embedded LDAP hay container?
+## 2. Choosing Embedded LDAP or Container?
 
-| Tiêu chí | Embedded UnboundID | Container LDAP qua Testcontainers |
+| Criterion | Embedded UnboundID | Container LDAP via Testcontainers |
 | --- | --- | --- |
-| Chạy cùng JVM kiểm thử | Có, server in-memory | Không, chạy một tiến trình server trong container |
-| Phụ thuộc Docker/container runtime | Không | Có |
-| Thời gian khởi tạo | Thường ngắn | Thường cao hơn vì khởi tạo image và server |
-| Cấu hình từ Spring Boot | Có auto-configuration cho embedded LDAP | Có thể tích hợp bằng `@DynamicPropertySource` |
-| Dữ liệu mẫu | LDIF, lập trình trực tiếp | LDIF bootstrap, lệnh import hoặc `LdapTemplate` |
-| Tương thích schema/ACL với production | Giới hạn theo khả năng mô phỏng của UnboundID | Tốt hơn nếu container dùng đúng loại server và cấu hình gần production |
-| TLS, StartTLS, referral, paging, controls | Cần kiểm tra hỗ trợ cụ thể; không giả định giống production | Có thể kiểm thử theo khả năng của image/server đã chọn |
-| Tính độc lập giữa test | Dễ tạo context/instance mới | Cần chiến lược vòng đời container và reset fixture |
-| Phù hợp nhất | Kiểm thử repository, DN, search/filter, CRUD thường xuyên | Kiểm thử tích hợp gần production và hành vi đặc thù LDAP server |
+| Runs inside the test JVM | Yes, in-memory server | No, runs a server process inside a container |
+| Docker/container runtime dependency | No | Yes |
+| Startup time | Usually short | Usually longer due to image and server startup |
+| Spring Boot configuration | Auto-configuration available for embedded LDAP | Can integrate via `@DynamicPropertySource` |
+| Sample data | LDIF, programmatic setup | Bootstrap LDIF, import commands, or `LdapTemplate` |
+| Schema/ACL compatibility with production | Limited to UnboundID's emulation capabilities | Better when the container uses the same server product and near-production config |
+| TLS, StartTLS, referrals, paging, controls | Verify specific support; do not assume production parity | Can be tested per selected image/server capabilities |
+| Isolation between tests | Easy to spin up a fresh context/instance | Needs container lifecycle and fixture reset strategy |
+| Best suited for | Frequent repository, DN, search/filter, and CRUD tests | Near-production integration tests and LDAP-server-specific behavior |
 
-Không có lựa chọn nào tự thay thế mọi môi trường còn lại. Một hướng triển khai thực tế là dùng **embedded** cho nhiều integration test chạy nhanh, thêm **container** cho những hành vi phụ thuộc loại LDAP server đang vận hành, và giữ một số kiểm thử trên môi trường staging có schema/TLS/ACL tương đương production.
+Neither option replaces all other environments by itself. A practical setup uses **embedded** for fast, frequent integration tests, adds **containers** for behaviors dependent on your target LDAP server product, and keeps select checks on a staging environment with production-equivalent schema, TLS, and ACLs.
 
-**Không kết nối test vào LDAP production.** Tác vụ CRUD hoặc dọn dữ liệu thử có thể tác động trực tiếp đến tài khoản, nhóm và quyền truy cập thật.
+**Never point tests at production LDAP.** CRUD operations or test-data cleanup can directly impact real accounts, groups, and access permissions.
 
-## 3. Chuẩn bị cấu trúc dữ liệu thử nghiệm và file LDIF
+## 3. Preparing Test Data Structure and LDIF Files
 
-### 3.1. Cây thư mục mẫu
+### 3.1. Sample Directory Tree
 
-Để thống nhất ví dụ, dùng base DN:
+For consistency across examples, use the base DN:
 
 ```text
 dc=example,dc=org
@@ -52,16 +52,16 @@ dc=example,dc=org
     └── cn=reviewers
 ```
 
-Trong đó:
+Where:
 
-- `uid=alice` và `uid=bob` dùng `objectClass=inetOrgPerson`.
-- `cn=reviewers` dùng `objectClass=groupOfUniqueNames`.
-- Thuộc tính `uniqueMember` của nhóm chứa **DN đầy đủ** của Alice.
-- `ContextSource` phía ứng dụng được cấu hình base là `dc=example,dc=org`, nên `LdapTemplate` thường nhận DN tương đối như `uid=alice,ou=people`.
+- `uid=alice` and `uid=bob` use `objectClass=inetOrgPerson`.
+- `cn=reviewers` uses `objectClass=groupOfUniqueNames`.
+- The group's `uniqueMember` attribute stores Alice's **full DN**.
+- The application-side `ContextSource` is configured with base `dc=example,dc=org`, so `LdapTemplate` typically receives relative DNs like `uid=alice,ou=people`.
 
 ### 3.2. File `src/test/resources/ldap/fixtures.ldif`
 
-LDIF (*LDAP Data Interchange Format*) mô tả từng entry bằng `dn:`, thuộc tính và các dòng trống phân cách entry. Ví dụ dưới đây dùng các `objectClass` phổ biến:
+LDIF (*LDAP Data Interchange Format*) describes each entry with `dn:`, attributes, and blank lines separating entries. The example below uses standard `objectClass` definitions:
 
 ```ldif
 dn: dc=example,dc=org
@@ -106,23 +106,23 @@ cn: reviewers
 uniqueMember: uid=alice,ou=people,dc=example,dc=org
 ```
 
-Điều cần kiểm tra trước khi import:
+Things to check before importing:
 
-- **DN cha trước DN con**: thêm `dc=example,...`, rồi `ou=people`, sau đó `uid=alice`. Nếu công cụ đã khởi tạo entry gốc, tránh import trùng entry gốc.
-- **Schema đúng**: `person` cần `cn`, `sn`; `inetOrgPerson` kế thừa các lớp phù hợp; `groupOfUniqueNames` cần ít nhất một `uniqueMember` trong schema thông thường.
-- **Không chứa dữ liệu thật**: không chép LDIF của nhân viên, mật khẩu hoặc DN production vào source kiểm thử. Dữ liệu phải là dữ liệu giả.
-- **UTF-8**: khi có ký tự tiếng Việt hoặc giá trị đặc biệt, tuân thủ cách mã hóa LDIF (RFC 2849); công cụ import phải đọc đúng encoding.
-- **Cấu trúc bất biến**: lưu fixture trong `src/test/resources`, có version control và review. Nếu cần nhiều kịch bản, chia fixture theo tên mô tả thay vì liên tục sửa một file dùng chung.
+- **Parent DNs before child DNs**: add `dc=example,...`, then `ou=people`, then `uid=alice`. If the tool already initializes the root entry, avoid importing a duplicate root entry.
+- **Valid schema**: `person` requires `cn` and `sn`; `inetOrgPerson` inherits the appropriate classes; `groupOfUniqueNames` requires at least one `uniqueMember` in standard schemas.
+- **No real data**: never copy employee LDIFs, passwords, or production DNs into test sources. Data must be synthetic.
+- **UTF-8**: when Vietnamese characters or special values appear, follow LDIF encoding rules (RFC 2849); the import tool must read the right encoding.
+- **Immutable structure**: store fixtures under `src/test/resources` under version control and code review. If you need multiple scenarios, split fixtures with descriptive names rather than continually mutating one shared file.
 
-> LDIF trên là mẫu cho thử nghiệm; một directory vendor khác có thể có schema hoặc cơ chế bootstrap riêng. Phải xác minh import hoàn tất và đọc lại entry đã tạo trước khi coi fixture hợp lệ.
+> The LDIF above is a test sample; a different directory vendor may have its own schema or bootstrap mechanism. Verify that import succeeds and read back created entries before treating a fixture as valid.
 
-## 4. Phương án A: embedded LDAP bằng UnboundID và Spring Boot
+## 4. Approach A: Embedded LDAP with UnboundID and Spring Boot
 
-Spring Boot hỗ trợ auto-configuration một **UnboundID in-memory LDAP server** phục vụ kiểm thử. Tính năng này được bật khi dependency UnboundID có mặt và cấu hình embedded LDAP phù hợp. Spring LDAP cũng cung cấp thư viện `spring-ldap-test` để khởi tạo embedded server trực tiếp khi không dùng cách tự cấu hình của Spring Boot.
+Spring Boot supports auto-configuring an **UnboundID in-memory LDAP server** for testing. This is enabled when the UnboundID dependency is present and embedded LDAP properties are configured. Spring LDAP also provides `spring-ldap-test` to launch an embedded server directly when not using Spring Boot auto-configuration.
 
-### 4.1. Dependency chỉ dành cho test
+### 4.1. Test-Only Dependencies
 
-Ví dụ Gradle Kotlin DSL; phiên bản thực tế do Spring Boot BOM hoặc dependency management của dự án quản lý:
+Gradle Kotlin DSL example; actual versions are managed by the Spring Boot BOM or project dependency management:
 
 ```kotlin
 dependencies {
@@ -133,13 +133,13 @@ dependencies {
 }
 ```
 
-Thêm thư viện `unboundid-ldapsdk` ở **test scope** để không đóng gói directory thử vào runtime production. Nếu ứng dụng đã có starter LDAP và JUnit, chỉ cần bổ sung dependency còn thiếu.
+Add `unboundid-ldapsdk` in **test scope** so the test directory is never packaged into production runtime. If the app already includes the LDAP starter and JUnit, only add the missing dependency.
 
-Với Maven, ý tưởng tương ứng là dependency UnboundID mang `<scope>test</scope>`. Không tự lấy phiên bản ngẫu nhiên khi dự án đang dùng dependency management.
+With Maven, the equivalent is adding the UnboundID dependency with `<scope>test</scope>`. Avoid picking arbitrary versions manually when the project already uses dependency management.
 
-### 4.2. Cấu hình profile `ldap-embedded`
+### 4.2. Configuring the `ldap-embedded` Profile
 
-Tạo file mẫu `src/test/resources/application-ldap-embedded.yml`:
+Create sample file `src/test/resources/application-ldap-embedded.yml`:
 
 ```yaml
 spring:
@@ -152,22 +152,22 @@ spring:
         enabled: true
 ```
 
-Hai thuộc tính `base` dễ bị nhầm:
+Two `base` properties are easy to confuse:
 
-| Thuộc tính | Ý nghĩa |
+| Property | Meaning |
 | --- | --- |
-| `spring.ldap.base` | Base DN trên **client** (`LdapContextSource`): các DN Java thường được hiểu tương đối với nó |
-| `spring.ldap.embedded.base-dn` | Naming context/base của **server in-memory** |
-| `spring.ldap.embedded.ldif` | File fixture được server tải khi khởi động |
-| `spring.ldap.embedded.validation.enabled` | Bật kiểm tra schema cho dữ liệu LDIF trong embedded server |
+| `spring.ldap.base` | Base DN on the **client** (`LdapContextSource`): Java DNs are normally interpreted relative to it |
+| `spring.ldap.embedded.base-dn` | Naming context/base of the **in-memory server** |
+| `spring.ldap.embedded.ldif` | Fixture file loaded by the server at startup |
+| `spring.ldap.embedded.validation.enabled` | Enables schema validation for LDIF data in the embedded server |
 
-Khi không đặt `spring.ldap.embedded.port`, Spring Boot có thể chọn **cổng ngẫu nhiên**, giảm xung đột nếu nhiều bộ test chạy trên cùng máy. Với cấu hình embedded, Boot thiết lập thông tin kết nối tới server nội bộ; không cần cố định `spring.ldap.urls` của production.
+When `spring.ldap.embedded.port` is omitted, Spring Boot can pick a **random port**, reducing collisions when multiple test suites run on the same host. With embedded configuration, Boot sets connection details to the internal server; you do not need to hardcode production `spring.ldap.urls`.
 
-Theo Spring Boot hiện hành, các thuộc tính `spring.ldap.embedded.*` quyết định endpoint và credential của server nhúng. Những thông tin kết nối ứng dụng nhận qua auto-configuration sẽ lấy từ server embedded; **đừng giả định** `spring.ldap.urls`, `spring.ldap.username` hoặc `spring.ldap.password` của môi trường production vẫn được áp dụng trong profile embedded. Nếu đã tự khai báo `LdapContextSource`/`ContextSource`, cần xem lại auto-configuration trước khi dùng mẫu này.
+Under current Spring Boot versions, `spring.ldap.embedded.*` properties control the embedded server's endpoint and credentials. Connection info received by the application via auto-configuration comes from the embedded server; **do not assume** production `spring.ldap.urls`, `spring.ldap.username`, or `spring.ldap.password` still apply in the embedded profile. If you explicitly declared your own `LdapContextSource`/`ContextSource`, review auto-configuration behavior before applying this pattern.
 
-### 4.3. Kiểm thử tìm kiếm thật bằng `LdapTemplate`
+### 4.3. Testing Real Searches with `LdapTemplate`
 
-Giả sử code ứng dụng đã có cấu hình Spring Boot và `LdapTemplate` được tạo bởi auto-configuration. Đây là một integration test gọi **LDAP server thật trong JVM**, không mock phương thức search:
+Assume application code already has Spring Boot configuration and `LdapTemplate` is provided by auto-configuration. This is an integration test calling a **real in-JVM LDAP server**, without mocking search methods:
 
 ```java
 import java.util.List;
@@ -211,13 +211,13 @@ class EmbeddedLdapSearchIT {
 }
 ```
 
-Trong đoạn mã trên, base `ou=people` là DN tương đối với `spring.ldap.base=dc=example,dc=org`; kết quả được ánh xạ từ thuộc tính `uid`. Nếu điều kiện filter không khớp, Search trả danh sách rỗng trong điều kiện base tồn tại và server cho phép truy cập.
+In the snippet above, base `ou=people` is a DN relative to `spring.ldap.base=dc=example,dc=org`; results are mapped from the `uid` attribute. When the filter does not match, search returns an empty list assuming the base exists and the server permits access.
 
-Các assertion không kiểm chứng được ACL/TLS của production, vì fixture embedded có thể dùng mặc định đơn giản hơn. Nhưng chúng **thực sự chạy JNDI/LDAP search và schema** thay vì chỉ xác nhận một giá trị đã được stub.
+These assertions do not verify production ACLs/TLS, because the embedded fixture may use simpler defaults. Still, they **actually execute JNDI/LDAP search and schema** rather than asserting a stubbed value.
 
-### 4.4. Kiểm thử repository và ánh xạ entry
+### 4.4. Testing Repositories and Entry Mapping
 
-Với entity Spring LDAP ODM:
+With a Spring LDAP ODM entity:
 
 ```java
 import javax.naming.Name;
@@ -265,7 +265,7 @@ public class PersonEntry {
 }
 ```
 
-Repository tương ứng:
+Corresponding repository:
 
 ```java
 import org.springframework.data.ldap.repository.LdapRepository;
@@ -274,7 +274,7 @@ public interface PersonRepository extends LdapRepository<PersonEntry> {
 }
 ```
 
-Kiểm tra lookup theo DN:
+Testing lookup by DN:
 
 ```java
 import javax.naming.Name;
@@ -307,19 +307,19 @@ class PersonRepositoryIT {
 }
 ```
 
-`PersonEntry` và `PersonRepository` phải nằm trong phạm vi scan của ứng dụng, hoặc được đăng ký bằng cấu hình `@EntityScan` / `@EnableLdapRepositories`. Ở đây `@Id` là `org.springframework.ldap.odm.annotations.Id`, **không phải `jakarta.persistence.Id`**. Kiểm thử này chứng minh mapping DN/thuộc tính khớp directory mẫu.
+`PersonEntry` and `PersonRepository` must be within the application's scan scope, or registered via `@EntityScan` / `@EnableLdapRepositories`. Here `@Id` is `org.springframework.ldap.odm.annotations.Id`, **not `jakarta.persistence.Id`**. This test proves DN and attribute mapping match the sample directory.
 
-Để kiểm thử **Create/Update/Delete**, dùng một DN dành riêng cho test như `uid=test-create-123,ou=people` và xác minh kết quả bằng lookup độc lập. Không sửa/xóa Alice nếu các test khác còn cần fixture đó.
+To test **Create/Update/Delete**, use a dedicated test DN such as `uid=test-create-123,ou=people` and verify results with an independent lookup. Never modify/delete Alice if other tests rely on that fixture.
 
-## 5. Phương án B: LDAP server trong container với Testcontainers
+## 5. Approach B: Containerized LDAP Server with Testcontainers
 
-Container hữu ích khi muốn thử với cùng loại directory như production, ví dụ **OpenLDAP**, cùng schema và ACL tương tự. Testcontainers quản lý việc khởi động, ánh xạ cổng động và dọn tài nguyên kiểm thử; cần máy có Docker hoặc container runtime tương thích.
+Containers are valuable when you want to test against the same directory product as production, such as **OpenLDAP**, with similar schema and ACLs. Testcontainers manages startup, dynamic port mapping, and test resource cleanup; it requires a machine with Docker or a compatible container runtime.
 
-Có các module container chuyên dụng (ví dụ module LLDAP trong hệ sinh thái Testcontainers), nhưng **LLDAP không đồng nghĩa OpenLDAP/Active Directory**. Muốn xác minh hành vi riêng của OpenLDAP, hãy dùng image OpenLDAP phù hợp, ví dụ qua `GenericContainer`.
+Dedicated container modules exist (e.g., the LLDAP module in the Testcontainers ecosystem), but **LLDAP is not synonymous with OpenLDAP/Active Directory**. To verify OpenLDAP-specific behavior, use a suitable OpenLDAP image, such as via `GenericContainer`.
 
-### 5.1. Dependency Testcontainers
+### 5.1. Testcontainers Dependencies
 
-Ví dụ Gradle:
+Gradle example:
 
 ```kotlin
 dependencies {
@@ -330,11 +330,11 @@ dependencies {
 }
 ```
 
-Đặt phiên bản Testcontainers tương thích với BOM của dự án. Không cần `unboundid-ldapsdk` cho phương án container nếu không chạy embedded LDAP trong cùng tập kiểm thử.
+Set Testcontainers versions compatible with your project's BOM. `unboundid-ldapsdk` is not needed for the container approach if embedded LDAP is not used in the same test suite.
 
-### 5.2. Một `GenericContainer` OpenLDAP và cấu hình động
+### 5.2. An OpenLDAP `GenericContainer` and Dynamic Configuration
 
-Ví dụ dùng **image OpenLDAP đã ghim tag**. `osixia/openldap:1.5.0` ở đây minh họa cấu hình của nhánh image 1.x (cổng LDAP nội bộ 389, biến `LDAP_DOMAIN`, `LDAP_ADMIN_PASSWORD`); trước khi dùng trong CI, hãy kiểm tra image còn được duy trì/phân phối và ghim digest đã phê duyệt. Khi chọn image/version khác, các biến môi trường và cổng có thể **khác hoàn toàn**.
+Example using a **pinned-tag OpenLDAP image**. `osixia/openldap:1.5.0` illustrates the 1.x image line's configuration (internal LDAP port 389, `LDAP_DOMAIN`, `LDAP_ADMIN_PASSWORD` variables); before using in CI, verify the image is still maintained/distributed and pin an approved digest. When choosing another image/version, environment variables and ports may **differ completely**.
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -402,28 +402,28 @@ class OpenLdapContainerIT {
 }
 ```
 
-Điểm cần hiểu:
+Key points to understand:
 
-- `@Container` và `@Testcontainers` để JUnit extension khởi động/dừng container theo vòng đời test.
-- `withExposedPorts(389)` yêu cầu cổng container **389**, nhưng cổng trên host được cấp động; luôn đọc `LDAP.getMappedPort(389)`, không gắn cứng `localhost:389`.
-- `@DynamicPropertySource` cấp URL, bind DN, mật khẩu **chỉ dùng cho test** vào Spring context trước khi ứng dụng khởi tạo `LdapTemplate`.
-- `spring.ldap.base` là base trên client; ở đây root được image tạo qua `LDAP_DOMAIN=example.org`.
-- Test smoke đọc thuộc tính `dc` tại root tương đối `""`, qua cùng `LdapTemplate` mà ứng dụng sẽ dùng.
-- Image này được minh họa với **LDAP không mã hóa trong một container thử nghiệm riêng**. Để kiểm thử TLS, cần cấu hình image với chứng chỉ và truststore hợp lệ. Không chuyển cấu hình `LDAP_TLS=false` sang môi trường thật.
+- `@Container` and `@Testcontainers` let the JUnit extension start/stop the container according to the test lifecycle.
+- `withExposedPorts(389)` exposes container port **389**, while the host port is dynamically assigned; always read `LDAP.getMappedPort(389)` and never hardcode `localhost:389`.
+- `@DynamicPropertySource` supplies URL, bind DN, and **test-only** password to the Spring context before `LdapTemplate` is initialized.
+- `spring.ldap.base` is the client-side base; here the root is created by the image via `LDAP_DOMAIN=example.org`.
+- The smoke test reads the `dc` attribute at relative root `""`, through the same `LdapTemplate` the application uses.
+- This image is shown with **unencrypted LDAP inside an isolated test container**. To test TLS, configure the image with valid certificates and truststore. Never carry `LDAP_TLS=false` into real environments.
 
-Cần giữ profile container **không bật** `spring.ldap.embedded.base-dn`, nếu không auto-configuration embedded có thể tranh quyền thiết lập `ContextSource`. Nếu bộ test dùng nhiều profile, tách rõ `ldap-embedded` và `ldap-container`.
+Keep `spring.ldap.embedded.base-dn` **disabled** in the container profile, otherwise embedded auto-configuration can compete to configure `ContextSource`. If the suite uses multiple profiles, separate `ldap-embedded` and `ldap-container` cleanly.
 
-`Wait.forListeningPort()` chỉ cho biết cổng đã có listener, có thể **sớm hơn** thời điểm bootstrap LDIF/schema hoàn tất. Với image cần khởi tạo lâu, thêm wait strategy phù hợp với image và một phép LDAP bind/lookup smoke có retry giới hạn để đánh giá readiness thực tế.
+`Wait.forListeningPort()` only reports that a port is listening, which can be **earlier** than LDIF/schema bootstrap completion. For slow-initializing images, add an image-appropriate wait strategy plus a bounded-retry LDAP bind/lookup smoke check to verify true readiness.
 
-### 5.3. Đưa fixture vào container
+### 5.3. Loading Fixtures into the Container
 
-Có ba hướng:
+There are three approaches:
 
-1. **Bootstrap LDIF từ image**: copy `fixtures.ldif` tới thư mục bootstrap do image công bố; chú ý root entry thường đã được image tạo tự động, nên tách các entry con ra khỏi root.
-2. **Import qua `ldapadd`** sau khi container sẵn sàng: thao tác dưới tài khoản thử, dùng `-f` trỏ tới file LDIF, kiểm tra mã thoát và đọc lại.
-3. **Seed qua `LdapTemplate`/JNDI** ở bước setup: tạo OU, người dùng và nhóm bằng `bind`/`create`; phù hợp khi cần biến thể dữ liệu theo từng test.
+1. **Image LDIF bootstrap**: copy `fixtures.ldif` into the bootstrap directory documented by the image; note that the root entry is often auto-created by the image, so keep child entries separate from the root.
+2. **Import via `ldapadd`** once the container is ready: run under a test account, pass `-f` pointing to the LDIF file, check the exit code, and read back entries.
+3. **Seed via `LdapTemplate`/JNDI** during setup: create OUs, users, and groups with `bind`/`create`; ideal when tests need per-test data variations.
 
-Ví dụ lệnh import cho một OpenLDAP container đã có `ldapadd`, với file **chỉ chứa các entry chưa tồn tại**:
+Example import command for an OpenLDAP container with `ldapadd` installed, using a file containing **only non-existing entries**:
 
 ```bash
 ldapadd -x \
@@ -432,78 +432,78 @@ ldapadd -x \
   -f test-entries-only.ldif
 ```
 
-Lệnh trên giả định chạy **trong môi trường nhìn thấy cổng 389 của server** (ví dụ bên trong container). Nếu chạy từ host, cần dùng **cổng host đã được ánh xạ** thay vì mặc định 389. Không gắn bind password thật vào tham số `-w`; `-W` yêu cầu nhập mật khẩu tương tác.
+This command assumes execution **in an environment that can reach server port 389** (such as inside the container). If executed from the host, use the **mapped host port** instead of assuming 389. Never pass a real bind password to `-w`; `-W` prompts interactively.
 
-Với Testcontainers, có thể gọi `container.execInContainer(...)` để import sau bootstrap, hoặc copy fixture bằng `MountableFile.forClasspathResource(...)` tới đúng đường dẫn mà image hỗ trợ. Đường dẫn bootstrap và thứ tự xử lý LDIF phụ thuộc image/version; không có một đường dẫn chung cho mọi server LDAP.
+With Testcontainers, you can run `container.execInContainer(...)` to import after bootstrap, or copy fixtures with `MountableFile.forClasspathResource(...)` to the exact path supported by the image. Bootstrap paths and LDIF processing order depend on image/version; there is no universal path across all LDAP servers.
 
-**Quan trọng:** Fixture nhập vào embedded server và fixture nhập vào container có thể cần khác nhau ở **entry gốc** hoặc thuộc tính đặc thù. Mục tiêu là tạo ra **cùng cấu trúc logic** để chạy các assertion tương đương, không phải ép hai server dùng cùng một file khi cơ chế bootstrap của chúng khác nhau.
+**Important:** Fixtures loaded into an embedded server and into a container may need to differ in the **root entry** or vendor-specific attributes. The goal is to produce the **same logical structure** for running equivalent assertions, not forcing two servers to use an identical file when their bootstrap mechanics differ.
 
-## 6. Phân biệt kiểm thử cấu hình, schema và quyền
+## 6. Distinguishing Configuration, Schema, and Permission Tests
 
-Dù chọn embedded hay container, dữ liệu fixture phải đủ để test các đặc tính riêng của LDAP:
+Whether using embedded or containers, fixture data must be rich enough to test LDAP-specific characteristics:
 
-| Đặc tính | Ví dụ cần kiểm tra | Lưu ý |
+| Characteristic | Example to verify | Note |
 | --- | --- | --- |
-| **Base DN** | `dc=example,dc=org` | `spring.ldap.base` và DN tương đối không được ghép đôi/sai |
-| **DN và RDN** | `uid=alice,ou=people` | Dùng `LdapName`/`LdapNameBuilder`, kiểm tra ký tự đặc biệt |
-| **`objectClass`** | `inetOrgPerson` cần `cn`, `sn` | Kiểm tra schema thực thay vì tắt validation |
-| **Search scope** | `ONELEVEL` vs `SUBTREE` | Tạo thêm OU lồng nhau để phân biệt |
-| **Filter escaping** | Giá trị `uid` có `*`, `(`, `)` | Dùng `LdapQueryBuilder`, tránh nối chuỗi |
-| **Thuộc tính đa trị** | `uniqueMember` có nhiều DN | Kiểm tra thêm/xóa một giá trị không ghi đè cả danh sách |
-| **CRUD** | Tạo mới, cập nhật, tạo trùng DN, xóa | Đọc lại trạng thái sau thao tác; trường hợp lỗi phải xác minh |
-| **ACL** | Tài khoản chỉ có quyền đọc | Admin bind trong fixture không chứng minh ACL của production |
-| **TLS** | LDAPS/StartTLS và hostname verification | Embedded đơn giản có thể không tái hiện đúng chain/cert config |
-| **Controls** | Paging, server-side sort, assertion | Hỏi `supportedControl` và kiểm thử trên server thật |
-| **Referral/replication** | Entry nằm ở partition khác | Một container đơn lẻ không tự tạo topology nhiều node |
+| **Base DN** | `dc=example,dc=org` | `spring.ldap.base` and relative DNs must not double up or mismatch |
+| **DN and RDN** | `uid=alice,ou=people` | Use `LdapName`/`LdapNameBuilder`, test special characters |
+| **`objectClass`** | `inetOrgPerson` requires `cn`, `sn` | Test real schema instead of disabling validation |
+| **Search scope** | `ONELEVEL` vs `SUBTREE` | Add nested OUs to distinguish them |
+| **Filter escaping** | `uid` values with `*`, `(`, `)` | Use `LdapQueryBuilder`, avoid string concatenation |
+| **Multi-valued attributes** | `uniqueMember` with multiple DNs | Verify adding/removing one value does not overwrite the whole list |
+| **CRUD** | Create, update, duplicate DN, delete | Read back state after operations; verify error cases |
+| **ACLs** | Read-only account | Admin bind in fixtures does not prove production ACLs |
+| **TLS** | LDAPS/StartTLS and hostname verification | Simple embedded servers may not reproduce real chain/cert configs |
+| **Controls** | Paging, server-side sort, assertions | Query `supportedControl` and test on a real server |
+| **Referrals/replication** | Entry lives on another partition | A single container does not recreate multi-node topologies |
 
-Nếu production dùng **Active Directory**, test với OpenLDAP có ích để kiểm tra các phần LDAP chuẩn, nhưng không tự chứng minh các hành vi AD-specific như chính sách account, thuộc tính vendor, referral hoặc security descriptor. Nếu các đặc tính đó quan trọng, cần môi trường kiểm thử tương thích với AD.
+If production uses **Active Directory**, testing with OpenLDAP helps verify standard LDAP behaviors, but does not automatically prove AD-specific behaviors like account policies, vendor attributes, referrals, or security descriptors. If those matter, use an AD-compatible test environment.
 
-## 7. Cô lập dữ liệu và đảm bảo test chạy lặp lại
+## 7. Data Isolation and Repeatable Test Runs
 
-### 7.1. Một test không được làm hỏng test khác
+### 7.1. One Test Must Not Break Another
 
-Các lỗi ngẫu nhiên thường xuất hiện khi nhiều test dùng cùng một entry và thứ tự thực thi thay đổi:
+Flaky failures often occur when multiple tests share an entry and execution order varies:
 
-- Test A xóa `uid=alice`, làm test B tìm Alice thất bại.
-- Test C đổi `cn=reviewers` hoặc `uniqueMember` nhưng không hoàn nguyên.
-- Hai test chạy song song cố tạo cùng DN dẫn đến `entryAlreadyExists`.
-- Một test thất bại giữa chừng khiến fixture còn dữ liệu dở dang.
+- Test A deletes `uid=alice`, causing Test B looking up Alice to fail.
+- Test C modifies `cn=reviewers` or `uniqueMember` without reverting it.
+- Two parallel tests attempt to create the same DN, triggering `entryAlreadyExists`.
+- A test fails midway, leaving partial data in the fixture.
 
-Nên dùng một trong các chiến lược:
+Use one of these strategies:
 
-- **Khởi tạo server/container mới cho mỗi lớp** khi chi phí chấp nhận được; test class khác có trạng thái riêng.
-- **Reset dữ liệu về fixture gốc trước mỗi test**; thứ tự xóa entry từ lá lên cha và kiểm tra entry thuộc nhánh test.
-- **Tạo DN riêng theo test**, ví dụ `uid=case-01,ou=people`, rồi chỉ xóa các entry do chính test tạo.
-- Với thao tác phá hủy, tách suite hoặc vô hiệu hóa chạy song song trên một directory chia sẻ.
-- Không dựa vào `@Transactional` để ngầm rollback toàn bộ thay đổi LDAP. Cơ chế bù trừ của Spring LDAP không tương đương transaction nhiều entry phía server.
+- **Start a fresh server/container per class** when cost is acceptable; each test class gets isolated state.
+- **Reset data to the base fixture before each test**; delete entries from leaves up to parents and verify entries belong to the test branch.
+- **Create per-test unique DNs**, e.g., `uid=case-01,ou=people`, and delete only entries created by that test.
+- For destructive operations, separate suites or disable parallel execution against a shared directory.
+- Do not rely on `@Transactional` to implicitly roll back all LDAP changes. Spring LDAP's compensating mechanisms are not equivalent to server-side multi-entry transactions.
 
-Chỉ chạy cleanup dưới **nhánh test được phép**. Không dùng script xóa `dc=example,dc=org` tùy tiện nếu server đó có thể được chia sẻ bởi nhiều suite.
+Only run cleanup under the **designated test branch**. Never run scripts that wipe `dc=example,dc=org` arbitrarily if the server might be shared across suites.
 
-### 7.2. Khởi tạo lại context khác với xóa dữ liệu directory
+### 7.2. Recreating Context Differs from Resetting Directory Data
 
-`@DirtiesContext` khiến Spring Test tải lại `ApplicationContext` khi thích hợp, nhưng **không bảo đảm dữ liệu LDAP container bên ngoài được reset**. Với embedded server do chính context sở hữu, đóng/mở context có thể tái tạo server và nạp lại LDIF; cần kiểm chứng vòng đời bean của phiên bản đang dùng.
+`@DirtiesContext` causes Spring Test to reload the `ApplicationContext` when appropriate, yet **does not guarantee an external LDAP container's data is reset**. With an embedded server owned by the context itself, closing/reopening the context may recreate the server and reload LDIF; verify the bean lifecycle of your version.
 
-Với Testcontainers, vòng đời container do JUnit/thiết kế suite quản lý; Spring context được tạo lại không nhất thiết khởi động container mới. Vì vậy muốn đảm bảo dữ liệu sạch, phải dùng **reset fixture hoặc container mới** một cách tường minh.
+With Testcontainers, container lifecycle is managed by JUnit/suite design; recreating a Spring context does not necessarily start a new container. To guarantee clean data, perform an explicit **fixture reset or fresh container**.
 
-### 7.3. Một nguồn fixture, nhiều kịch bản
+### 7.3. One Fixture Source, Multiple Scenarios
 
-Có thể chuẩn hóa fixture theo tầng:
+You can organize fixtures by tier:
 
 ```text
 src/test/resources/ldap/
-├── fixtures.ldif              # Người dùng và nhóm hợp lệ
-├── nested-ou.ldif             # OU lồng nhau cho ONELEVEL/SUBTREE
-├── invalid-schema.ldif        # Dữ liệu dùng để kiểm thử lỗi import
-└── tls/                       # Chứng chỉ self-signed chỉ dùng cho test
+├── fixtures.ldif              # Valid users and groups
+├── nested-ou.ldif             # Nested OUs for ONELEVEL/SUBTREE
+├── invalid-schema.ldif        # Data for testing import failures
+└── tls/                       # Self-signed certificates for testing only
 ```
 
-Các đường dẫn là ví dụ minh họa, không phải yêu cầu phải tạo tất cả. Mỗi test biết rõ dữ liệu đầu vào, trạng thái ban đầu và trạng thái đích. Đối với lỗi schema, không nhất thiết import `invalid-schema.ldif` lúc khởi tạo toàn bộ suite; có thể gửi thao tác tạo sai trong một test riêng để kiểm tra server từ chối.
+These paths are illustrative, not mandatory to create all at once. Each test knows its exact input, initial state, and target state. For schema failures, you do not have to import `invalid-schema.ldif` at suite startup; an individual test can submit an invalid create request to verify the server rejects it.
 
-## 8. Kiểm thử tích hợp thực tế: nên assert điều gì?
+## 8. Practical Integration Testing: What Should You Assert?
 
-Một bài kiểm thử LDAP có giá trị phải quan sát **trạng thái server sau thao tác**, không chỉ kiểm tra phương thức Java đã được gọi.
+A valuable LDAP test observes **server state after the operation**, not just that a Java method was called.
 
-### 8.1. Search và filter
+### 8.1. Search and Filters
 
 ```java
 import static org.springframework.ldap.query.LdapQueryBuilder.query;
@@ -523,41 +523,41 @@ List<String> found = ldapTemplate.search(
 );
 ```
 
-Khẳng định Alice xuất hiện và Bob không xuất hiện trong kết quả của filter. Khi kiểm tra **LDAP injection**, truyền giá trị chứa ký tự `*`, `(` và `)` qua query builder rồi chứng minh filter không bị mở rộng bất ngờ. Thư viện sẽ escape giá trị; không ghép filter bằng nối chuỗi với input chưa tin cậy.
+Assert that Alice appears and Bob does not appear in the filter results. When testing **LDAP injection**, pass values containing `*`, `(`, and `)` through the query builder and prove the filter does not unexpectedly broaden. The library escapes values; never build filters via string concatenation on untrusted input.
 
-### 8.2. CRUD, schema và trạng thái thật
+### 8.2. CRUD, Schema, and Real State
 
-Các test nên bao gồm:
+Tests should cover:
 
-1. Tạo entry hợp lệ với `uid`, `cn`, `sn` và `objectClass` đúng; đọc lại bằng DN.
-2. Gửi yêu cầu tạo **trùng DN**; kiểm tra server từ chối và entry gốc không bị ghi đè.
-3. Gửi dữ liệu **thiếu thuộc tính bắt buộc**; kiểm tra schema từ chối khi validation bật.
-4. Sửa `mail` trên entry vừa tạo, đọc lại để xác minh giá trị mới.
-5. Thêm một `uniqueMember` vào nhóm; xác minh thành viên cũ vẫn còn.
-6. Xóa entry của test; xác minh entry không còn tồn tại và các tham chiếu được xử lý theo yêu cầu nghiệp vụ.
-7. Thử thao tác bằng tài khoản **chỉ đọc** khi container có ACL tương ứng; kiểm tra lỗi quyền.
+1. Create a valid entry with the right `uid`, `cn`, `sn`, and `objectClass`; read it back by DN.
+2. Submit a **duplicate DN** create request; verify the server rejects it and the original entry is not overwritten.
+3. Submit data **missing a required attribute**; verify schema validation rejects it when enabled.
+4. Modify `mail` on the newly created entry and read back to confirm the updated value.
+5. Add a `uniqueMember` to a group; verify existing members remain intact.
+6. Delete the test entry; verify it no longer exists and references are handled per business rules.
+7. Attempt operations with a **read-only** account when the container has matching ACLs; verify permission errors.
 
-Không giả định `saveAll` hay chuỗi `LdapTemplate.modifyAttributes(...)` trên hai DN khác nhau có tính nguyên tử chung. Nếu test kiểm tra phục hồi sau lỗi, cần mô phỏng thất bại ở thao tác thứ hai và xác minh trạng thái dở dang/đối soát.
+Do not assume `saveAll` or a sequence of `LdapTemplate.modifyAttributes(...)` calls across two distinct DNs is atomic. If a test checks failure recovery, simulate a failure on the second operation and verify partial state/reconciliation.
 
-### 8.3. Với `@SpringBootTest`, chỉ dùng logic mã cần thiết
+### 8.3. With `@SpringBootTest`, Only Test Code That Needs Real LDAP
 
-Unit test tính chuỗi giao diện, kiểm tra tham số hoặc chuyển đổi DTO không nhất thiết cần LDAP thật. Integration test với directory nên dành cho các ranh giới thực tế: schema, DN, filter, mapping, CRUD, ACL và TLS. Điều này giúp suite chạy nhanh nhưng vẫn phát hiện lỗi mà mock không thể tái hiện.
+Unit tests for UI string formatting, parameter checks, or DTO conversions do not need real LDAP. Integration tests against a directory should target real boundaries: schema, DNs, filters, mapping, CRUD, ACLs, and TLS. This keeps the suite fast while still catching bugs mocks cannot reproduce.
 
-## 9. Chạy trên CI/CD
+## 9. Running in CI/CD
 
-Trước khi đưa test vào pipeline:
+Before adding tests to a pipeline:
 
-- **Kiểm tra runtime:** embedded cần JDK tương thích; Testcontainers cần quyền truy cập container runtime và khả năng kéo image đã phê duyệt.
-- **Ghim phiên bản/digest:** nếu dùng image LDAP, quản lý digest/tag để tránh pipeline cho kết quả khác nhau theo ngày.
-- **Không dùng tài khoản production:** bind DN/password và CA của suite là dữ liệu test. Đừng ghi thông tin xác thực vào log.
-- **Dùng port động:** embedded và Testcontainers tránh cổng cố định nếu có thể, đặc biệt khi build chạy song song.
-- **Đợi readiness thực sự:** port mở chưa chắc import LDIF đã xong; thực hiện LDAP bind và lookup smoke trước khi vào test.
-- **Giới hạn tài nguyên:** đặt timeout cho setup, Search và toàn test; thu thập log server khi thất bại, nhưng lọc thông tin nhạy cảm.
-- **Dọn tài nguyên:** để Testcontainers/JUnit dừng container đúng vòng đời; đừng cố giữ container dùng chung mà không có chiến lược reset dữ liệu.
-- **Tách test nhanh và chậm:** có thể dùng tag JUnit (`@Tag("ldap-integration")`) để chạy embedded thường xuyên và container ở bước integration phù hợp.
-- **Báo lỗi rõ nguyên nhân:** phân biệt không có Docker, không kéo được image, không bind được, lỗi LDIF/schema và assertion nghiệp vụ sai.
+- **Check runtime:** embedded needs a compatible JDK; Testcontainers needs container runtime access and permission to pull approved images.
+- **Pin versions/digests:** if using LDAP images, manage digests/tags so pipelines do not produce different results from day to day.
+- **Never use production accounts:** bind DN/password and CA certificates for the suite are test data. Do not print credentials to logs.
+- **Use dynamic ports:** both embedded and Testcontainers should avoid fixed ports whenever possible, especially when builds run in parallel.
+- **Wait for true readiness:** an open port does not guarantee LDIF import has finished; run an LDAP bind and lookup smoke check before tests execute.
+- **Bound resources:** set timeouts for setup, search, and overall tests; collect server logs on failure while filtering sensitive information.
+- **Clean up resources:** let Testcontainers/JUnit stop containers cleanly with the lifecycle; avoid sharing a long-lived container without a data reset strategy.
+- **Separate fast and slow tests:** use JUnit tags (`@Tag("ldap-integration")`) to run embedded frequently and containers in an appropriate integration stage.
+- **Report clear failure causes:** distinguish missing Docker, image pull errors, bind failures, LDIF/schema errors, and business assertion failures.
 
-Ví dụ JUnit tag:
+Example JUnit tag:
 
 ```java
 import org.junit.jupiter.api.Tag;
@@ -568,59 +568,59 @@ class DirectoryIntegrationSuite {
 
     @Test
     void sample() {
-        // Thay bằng phép kiểm thử LDAP thực tế.
+        // Replace with real LDAP checks.
     }
 }
 ```
 
-Không nên để test mặc định bỏ qua khi thiếu Docker rồi báo pipeline xanh mà không biết suite container chưa hề chạy. Nếu tổ chức cho phép tách stage tùy chọn, cần hiển thị trạng thái **skipped** và lý do rõ ràng.
+Do not silently skip tests by default when Docker is missing and report a green pipeline without realizing the container suite never ran. If your organization allows optional stages, display **skipped** status and a clear reason.
 
-## 10. Lỗi thường gặp và cách xử lý
+## 10. Common Errors and Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | What to check |
 | --- | --- | --- |
-| `NameNotFoundException`/`noSuchObject` | Base DN, OU cha hoặc DN tương đối sai | Đối chiếu cây fixture, `spring.ldap.base`, DN đầy đủ |
-| `objectClassViolation` | Thiếu `cn`/`sn`, sai tổ hợp `objectClass` | Kiểm tra schema; bật validation và sửa LDIF |
-| `entryAlreadyExists` | Fixture root đã được bootstrap hoặc test dùng lại DN | Không import trùng; reset dataset hoặc dùng DN test riêng |
-| `InvalidCredentialsException`/result code `49` | Sai bind DN/password | Kiểm tra cấu hình credential của embedded/container |
-| `CommunicationException` | Server chưa sẵn sàng, host/port mapping sai, network lỗi | Dùng readiness check và `getMappedPort(...)` |
-| Spring Test kết nối nhầm production | Profile sai, embedded không bật hoặc config động chưa áp dụng | Xác minh profile, bean `ContextSource` và URL thực tế |
-| Test tìm đúng nhưng CRUD lỗi | Quyền ghi, schema hoặc mapping thiếu | Kiểm tra quyền bind identity và trường `@Id`/`@Entry` |
-| Dữ liệu test lúc đúng lúc sai | Chia sẻ entry giữa test, teardown thiếu, chạy song song | Reset fixture, tạo DN riêng, cô lập vòng đời container |
-| Kết quả container khác embedded | Khác schema, ACL, matching rules, server controls | Điều chỉnh fixture và test theo đúng mục tiêu tương thích |
-| Lỗi TLS ở môi trường gần production | Truststore, certificate SAN, thời hạn hoặc CA chain | Test handshake với đúng hostname và truststore |
-| Test dựa vào `@DirtiesContext` nhưng dữ liệu còn | Container có vòng đời ngoài ApplicationContext | Reset data hoặc khởi động container mới |
+| `NameNotFoundException`/`noSuchObject` | Wrong base DN, parent OU, or relative DN | Compare fixture tree, `spring.ldap.base`, and full DN |
+| `objectClassViolation` | Missing `cn`/`sn`, invalid `objectClass` combination | Check schema; enable validation and fix LDIF |
+| `entryAlreadyExists` | Root fixture already bootstrapped or test reused DN | Avoid duplicate import; reset dataset or use unique test DN |
+| `InvalidCredentialsException`/result code `49` | Wrong bind DN/password | Verify embedded/container credential settings |
+| `CommunicationException` | Server not ready, wrong host/port mapping, network error | Add readiness check and use `getMappedPort(...)` |
+| Spring Test connects to production by mistake | Wrong profile, embedded disabled, or dynamic config not applied | Inspect active profile, `ContextSource` bean, and resolved URL |
+| Searches work but CRUD fails | Write permissions, schema, or missing mapping | Check bind identity permissions and `@Id`/`@Entry` fields |
+| Flaky test data | Shared entries across tests, missing teardown, parallel runs | Reset fixtures, use unique DNs, isolate container lifecycle |
+| Container results differ from embedded | Different schema, ACLs, matching rules, server controls | Align fixtures and tests with your compatibility target |
+| TLS failure in near-production environment | Truststore, certificate SAN, expiration, or CA chain | Test handshake with matching hostname and truststore |
+| Test relies on `@DirtiesContext` yet data persists | Container lifecycle lives outside `ApplicationContext` | Reset data explicitly or start a new container |
 
-Tránh giải quyết lỗi schema bằng cách **tắt validation vĩnh viễn**. Có thể tạm vô hiệu hóa trong một phép thử đặc biệt để cô lập nguyên nhân, nhưng suite chính cần giữ validation gần với directory sẽ triển khai.
+Avoid "fixing" schema errors by **disabling validation permanently**. You may disable it temporarily in an isolated experiment to narrow down a cause, but the main suite should keep validation close to the target directory.
 
-## 11. Bài tập thực hành và câu hỏi tự kiểm tra
+## 11. Practice Exercises and Self-Check Questions
 
-1. Tạo profile `ldap-embedded`, nạp `fixtures.ldif` và viết test tìm `uid=alice` bằng `LdapTemplate`. Kết quả nào xác nhận fixture đã được load?
-2. Vì sao `spring.ldap.base` và `spring.ldap.embedded.base-dn` cùng là DN nhưng phục vụ hai tầng khác nhau?
-3. Vì sao nên dùng cổng ngẫu nhiên thay vì cố định `8389` khi CI chạy nhiều job?
-4. Hãy thử import một `inetOrgPerson` thiếu `sn`. Server phải phản hồi thế nào nếu schema validation đang bật?
-5. Viết test repository `findById(new LdapName("uid=bob,ou=people"))` và giải thích tại sao truyền `"bob"` là không đủ.
-6. Một test xóa Alice khiến test tìm nhóm `reviewers` không ổn định. Bạn sẽ cô lập dữ liệu theo cách nào?
-7. Khi dùng `GenericContainer`, tại sao không viết cố định `ldap://localhost:389` trong cấu hình ứng dụng?
-8. Vì sao container OpenLDAP thường kiểm tra ACL, schema và behavior production tốt hơn embedded UnboundID, nhưng chưa đủ để chứng minh tính tương thích Active Directory?
-9. Nếu Testcontainers báo port đã mở nhưng LDAP bind vẫn lỗi, cơ chế readiness nào nên bổ sung?
-10. Nếu pipeline không có Docker, cần phản ánh tình trạng chạy suite container ra sao để không tạo cảm giác kiểm thử đầy đủ?
-11. Để kiểm thử LDAPS, bạn phải bổ sung gì ngoài việc đổi URL từ `ldap://` thành `ldaps://`?
-12. Đề xuất test chứng minh một LDAP filter được escape đúng khi input chứa dấu ngoặc và dấu `*`.
+1. Create an `ldap-embedded` profile, load `fixtures.ldif`, and write a test finding `uid=alice` with `LdapTemplate`. What result confirms the fixture was loaded?
+2. Why do `spring.ldap.base` and `spring.ldap.embedded.base-dn` both hold a DN yet serve two different layers?
+3. Why should you use a random port instead of hardcoding `8389` when CI runs multiple jobs?
+4. Try importing an `inetOrgPerson` missing `sn`. How should the server respond when schema validation is enabled?
+5. Write a repository test `findById(new LdapName("uid=bob,ou=people"))` and explain why passing `"bob"` is insufficient.
+6. A test deleting Alice makes a test searching for group `reviewers` flaky. How would you isolate the data?
+7. When using `GenericContainer`, why shouldn't you hardcode `ldap://localhost:389` in application configuration?
+8. Why does an OpenLDAP container generally test ACLs, schema, and production behavior better than embedded UnboundID, yet still not prove Active Directory compatibility?
+9. If Testcontainers reports the port is open but LDAP bind still fails, what readiness mechanism should you add?
+10. If a pipeline has no Docker, how should container suite status be reported so it does not create false confidence in full coverage?
+11. To test LDAPS, what must you add beyond changing the URL from `ldap://` to `ldaps://`?
+12. Propose a test proving an LDAP filter is escaped properly when input contains parentheses and `*`.
 
-## 12. Kết luận
+## 12. Conclusion
 
-Chuẩn bị LDAP server thử nghiệm là bước thiết yếu để kiểm tra **Spring Data LDAP repository, `LdapTemplate`, DN, schema, filter và CRUD** trong điều kiện gần thực tế. **Embedded UnboundID** phù hợp với bộ kiểm thử nhanh, không cần Docker; **LDAP container** phù hợp khi cần server triển khai cụ thể, ACL/TLS hoặc hành vi vendor. Cả hai cần dữ liệu LDIF có thể tái lập, base DN thống nhất, credential riêng cho test và một cơ chế cô lập/cleanup rõ ràng.
+Preparing a test LDAP server is essential to verifying **Spring Data LDAP repositories, `LdapTemplate`, DNs, schema, filters, and CRUD** under realistic conditions. **Embedded UnboundID** fits fast suites without Docker; **LDAP containers** fit when you need a specific directory server, ACLs/TLS, or vendor behavior. Both require reproducible LDIF data, consistent base DNs, dedicated test credentials, and clear isolation/cleanup mechanisms.
 
-Khi đánh giá kết quả, hãy chỉ kết luận trong phạm vi môi trường đã chạy: một test xanh trên embedded không chứng minh LDAP production có cùng schema, ACL hoặc TLS. Giá trị của kiểm thử tích hợp nằm ở khả năng **phát hiện sai khác về hành vi directory trước khi deploy**.
+When interpreting results, draw conclusions only within the scope of the environment tested: passing tests on embedded do not prove production LDAP shares the same schema, ACLs, or TLS. The value of integration testing lies in **catching directory behavior mismatches before deployment**.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Boot Reference — Working with NoSQL Technologies: LDAP và Embedded In-memory LDAP Server](https://docs.spring.io/spring-boot/reference/data/nosql.html).
-- [Spring LDAP Reference — Testing: Embedded Server, ApacheDS và UnboundID](https://docs.spring.io/spring-ldap/reference/testing.html).
-- [Spring Boot Guide — Authenticating a User with LDAP (embedded LDAP và LDIF)](https://spring.io/guides/gs/authenticating-ldap).
-- [Testcontainers for Java — Getting Started và GenericContainer](https://java.testcontainers.org/).
+- [Spring Boot Reference — Working with NoSQL Technologies: LDAP and Embedded In-memory LDAP Server](https://docs.spring.io/spring-boot/reference/data/nosql.html).
+- [Spring LDAP Reference — Testing: Embedded Server, ApacheDS, and UnboundID](https://docs.spring.io/spring-ldap/reference/testing.html).
+- [Spring Boot Guide — Authenticating a User with LDAP (embedded LDAP and LDIF)](https://spring.io/guides/gs/authenticating-ldap).
+- [Testcontainers for Java — Getting Started and GenericContainer](https://java.testcontainers.org/).
 - [Testcontainers for Java — LDAP module (LLDAP)](https://java.testcontainers.org/modules/ldap/).
-- [Testcontainers — Container lifecycle và wait strategies](https://testcontainers.com/getting-started/).
+- [Testcontainers — Container lifecycle and wait strategies](https://testcontainers.com/getting-started/).
 - [RFC 2849 — The LDAP Data Interchange Format (LDIF)](https://www.rfc-editor.org/rfc/rfc2849).
 - [RFC 4511 — Lightweight Directory Access Protocol (LDAP): The Protocol](https://www.rfc-editor.org/rfc/rfc4511).

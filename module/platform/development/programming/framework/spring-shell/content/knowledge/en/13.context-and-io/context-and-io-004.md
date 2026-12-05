@@ -1,58 +1,58 @@
-# InputReader và đọc mật khẩu qua ngữ cảnh trong Spring Shell 4.x
+# InputReader and Reading Passwords via Context in Spring Shell 4.x
 
-Một command đôi khi cần hỏi thêm thông tin sau khi người dùng đã gọi lệnh. Ví dụ, command tạo tài khoản cần hỏi tên đăng nhập rồi đọc mật khẩu; command kết nối máy chủ cần hỏi mã xác thực; command thay đổi cấu hình có thể cần yêu cầu người dùng nhập lại tên môi trường để xác nhận. Trong Spring Shell 4.x, command có thể lấy InputReader từ CommandContext để đọc những dữ liệu này.
+A command sometimes needs to prompt for additional information after the user has invoked it. For example, an account creation command needs to ask for a username and then read a password; a server connection command needs to ask for an authentication code; a configuration-change command may need to ask the user to re-enter the environment name for confirmation. In Spring Shell 4.x, commands can obtain an InputReader from CommandContext to read this data.
 
-InputReader cung cấp hai nhóm thao tác: đọc một dòng văn bản và đọc mật khẩu. readInput(...) trả về String, còn readPassword(...) trả về char[]. Sự khác biệt này quan trọng khi xử lý thông tin bí mật: mật khẩu nên được đọc bằng API chuyên dụng, giữ trong mảng ký tự trong thời gian ngắn và xóa nội dung sau khi dùng.
+InputReader provides two groups of operations: reading a line of text and reading a password. readInput(...) returns String, whereas readPassword(...) returns char[]. This distinction matters when handling secret information: passwords should be read via the dedicated API, kept in a character array for a short period, and cleared after use.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của CommandContext trong một lần thực thi command.
-- Lấy InputReader từ CommandContext.inputReader().
-- Phân biệt readInput() với readPassword().
-- Đọc dữ liệu bổ sung bằng prompt trong command Spring Shell 4.x.
-- Xử lý mật khẩu dưới dạng char[] và giới hạn thời gian tồn tại của dữ liệu nhạy cảm.
-- Dùng CommandContext.outputWriter() để ghi thông báo vào shell.
-- Phân biệt InputReader với InputProvider.
-- Hiểu sự khác nhau giữa ConsoleInputReader và JLineInputReader.
-- Chọn cách nhập phù hợp cho interactive mode và non-interactive mode.
-- Kiểm thử input thường và password bằng ShellInputProvider.
-- Nhận biết thay đổi package và annotation khi chuyển từ Spring Shell 3.x sang 4.x.
+- Explain the role of CommandContext in a single command execution.
+- Obtain InputReader from CommandContext.inputReader().
+- Distinguish readInput() from readPassword().
+- Read additional data with prompts in Spring Shell 4.x commands.
+- Handle passwords as char[] and limit the lifetime of sensitive data.
+- Use CommandContext.outputWriter() to write messages to the shell.
+- Distinguish InputReader from InputProvider.
+- Understand the differences between ConsoleInputReader and JLineInputReader.
+- Choose appropriate input handling for interactive mode and non-interactive mode.
+- Test regular input and passwords using ShellInputProvider.
+- Recognize package and annotation changes when migrating from Spring Shell 3.x to 4.x.
 
-## 1. CommandContext là gì?
+## 1. What Is CommandContext?
 
-Trong Spring Shell 4.x, CommandContext là record chứa thông tin runtime của lần gọi command hiện tại. Command có thể nhận context làm tham số để truy cập dữ liệu đã parse, command registry, output writer và input reader.
+In Spring Shell 4.x, CommandContext is a record containing runtime information for the current command invocation. A command can accept the context as a parameter to access parsed data, the command registry, the output writer, and the input reader.
 
-Các thành phần chính:
+Core components:
 
-| Thành phần | Kiểu | Vai trò |
+| Component | Type | Role |
 |---|---|---|
-| parsedInput() | ParsedInput | Dữ liệu command, option và argument đã được phân tích |
-| commandRegistry() | CommandRegistry | Registry chứa các command đã đăng ký |
-| outputWriter() | PrintWriter | Ghi nội dung vào output của shell |
-| inputReader() | InputReader | Đọc thêm dữ liệu từ người dùng trong lúc command chạy |
+| parsedInput() | ParsedInput | Parsed command, option, and argument data |
+| commandRegistry() | CommandRegistry | Registry containing registered commands |
+| outputWriter() | PrintWriter | Writes content to the shell output |
+| inputReader() | InputReader | Reads additional data from the user while the command runs |
 
-Sơ đồ luồng cơ bản:
+Basic flow diagram:
 
 ~~~mermaid
 flowchart TD
-    A[Người dùng gọi command] --> B[Spring Shell phân tích command và option]
-    B --> C[Tạo CommandContext cho lần gọi]
-    C --> D[Command nhận CommandContext]
-    D --> E[inputReader đọc dữ liệu bổ sung]
-    D --> F[outputWriter ghi thông báo]
-    E --> G[Command gọi service nghiệp vụ]
-    G --> H[Trả kết quả về shell]
+    A[User invokes command] --> B[Spring Shell parses command and options]
+    B --> C[Create CommandContext for invocation]
+    C --> D[Command receives CommandContext]
+    D --> E[inputReader reads additional data]
+    D --> F[outputWriter writes messages]
+    E --> G[Command calls business service]
+    G --> H[Return result to shell]
 ~~~
 
-CommandContext thuộc về một lần thực thi. Không lưu context hoặc input reader vào biến static, singleton state hay một tác vụ chạy nền để dùng sau khi command kết thúc. Hãy đọc dữ liệu cần thiết trong thời gian command đang chạy và chuyển dữ liệu đã được kiểm tra sang service.
+CommandContext belongs to a single execution. Do not store the context or input reader in static variables, singleton state, or background tasks for use after the command finishes. Read the needed data while the command is running and pass validated data to services.
 
-## 2. Lấy InputReader từ CommandContext
+## 2. Obtaining InputReader from CommandContext
 
-API 4.x đặt CommandContext trong package org.springframework.shell.core.command, còn InputReader nằm trong org.springframework.shell.core.
+The 4.x API places CommandContext in the org.springframework.shell.core.command package, while InputReader resides in org.springframework.shell.core.
 
-Ví dụ một command đọc tên người dùng:
+Example command reading a username:
 
 ~~~java
 import org.springframework.shell.core.command.CommandContext;
@@ -64,84 +64,84 @@ public class GreetingCommands {
 
     @Command(name = "greeting personalize")
     public String personalize(CommandContext context) throws Exception {
-        String name = context.inputReader().readInput("Tên của bạn: ");
-        return "Xin chào, " + name + "!";
+        String name = context.inputReader().readInput("Your name: ");
+        return "Hello, " + name + "!";
     }
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-1. CommandContext được Spring Shell truyền vào command.
-2. context.inputReader() lấy reader dành cho lần gọi hiện tại.
-3. readInput("Tên của bạn: ") hiển thị prompt và chờ một dòng input.
-4. Command sử dụng kết quả để tạo thông báo trả về shell.
+1. CommandContext is passed into the command by Spring Shell.
+2. context.inputReader() retrieves the reader for the current invocation.
+3. readInput("Your name: ") displays the prompt and waits for an input line.
+4. The command uses the result to build the message returned to the shell.
 
-Các method đọc input có thể ném Exception khi xảy ra lỗi trong quá trình đọc. Method command có thể khai báo throws Exception hoặc xử lý lỗi theo chính sách của ứng dụng.
+Input-reading methods can throw Exception if an error occurs while reading. The command method can declare throws Exception or handle errors according to application policy.
 
-Nếu cần ghi output trực tiếp trong lúc command đang chạy, dùng context.outputWriter():
+If you need to write output directly while the command is running, use context.outputWriter():
 
 ~~~java
 @Command(name = "greeting personalize")
 public void personalize(CommandContext context) throws Exception {
-    String name = context.inputReader().readInput("Tên của bạn: ");
-    context.outputWriter().println("Xin chào, " + name + "!");
+    String name = context.inputReader().readInput("Your name: ");
+    context.outputWriter().println("Hello, " + name + "!");
     context.outputWriter().flush();
 }
 ~~~
 
-PrintWriter trong context là output của shell. Dùng writer này khi command cần ghi nhiều thông báo hoặc cập nhật output trong quá trình thực hiện; với kết quả đơn giản, có thể trả về một giá trị để Spring Shell xử lý.
+PrintWriter in the context is the shell's output. Use this writer when a command needs to print multiple messages or update output during execution; for simple results, you can return a value for Spring Shell to handle.
 
-## 3. Các method của InputReader
+## 3. InputReader Methods
 
-Spring Shell 4.x cung cấp bốn method chính:
+Spring Shell 4.x provides four primary methods:
 
-| Method | Giá trị trả về | Mục đích |
+| Method | Return Value | Purpose |
 |---|---|---|
-| readInput() | String | Đọc một dòng input |
-| readInput(String prompt) | String | Hiển thị prompt rồi đọc một dòng |
-| readPassword() | char[] | Đọc mật khẩu |
-| readPassword(String prompt) | char[] | Hiển thị prompt rồi đọc mật khẩu |
+| readInput() | String | Reads a single line of input |
+| readInput(String prompt) | String | Displays a prompt and then reads one line |
+| readPassword() | char[] | Reads a password |
+| readPassword(String prompt) | char[] | Displays a prompt and then reads a password |
 
-Ví dụ:
+Example:
 
 ~~~java
 String projectName = context.inputReader().readInput();
-String environment = context.inputReader().readInput("Môi trường triển khai: ");
+String environment = context.inputReader().readInput("Deployment environment: ");
 
 char[] password = context.inputReader().readPassword();
-char[] confirmation = context.inputReader().readPassword("Nhập lại mật khẩu: ");
+char[] confirmation = context.inputReader().readPassword("Re-enter password: ");
 ~~~
 
-Không dùng readInput() để đọc password. readInput() được thiết kế cho văn bản thông thường và trả về String. Với thông tin xác thực, hãy dùng readPassword() để reader xử lý input theo cơ chế dành cho mật khẩu và trả về char[].
+Do not use readInput() to read passwords. readInput() is designed for regular text and returns a String. For credentials, use readPassword() so the reader handles input with password-appropriate behavior and returns char[].
 
-## 4. Khi nào nên dùng prompt thay vì command option?
+## 4. When to Use Prompts Instead of Command Options?
 
-Spring Shell có thể nhận dữ liệu theo hai cách:
+Spring Shell can receive data in two ways:
 
-- Khai báo option hoặc argument để người dùng truyền ngay trên command line.
-- Dùng InputReader để hỏi thêm dữ liệu khi command đang chạy.
+- Declare options or arguments so the user passes them directly on the command line.
+- Use InputReader to ask for additional data while the command is running.
 
-Nên dùng option/argument cho dữ liệu không bí mật, có thể biết trước và cần hỗ trợ script, ví dụ định dạng báo cáo, ID tài nguyên hoặc giới hạn số bản ghi.
+Use options/arguments for non-secret data that is known in advance and needs script support, such as report formats, resource IDs, or record limits.
 
-Nên dùng prompt cho thông tin chỉ có thể hỏi trong phiên tương tác, thông tin cần người dùng xác nhận tại thời điểm chạy hoặc dữ liệu nhạy cảm như password.
+Use prompts for information that can only be requested in an interactive session, information requiring runtime user confirmation, or sensitive data such as passwords.
 
-| Dữ liệu | Cách nhận phù hợp |
+| Data | Appropriate Input Mechanism |
 |---|---|
-| Tên báo cáo | @Option hoặc @Argument |
-| Mã khách hàng | @Option hoặc @Argument |
-| Tên người dùng cần hỏi trong phiên | readInput(prompt) |
-| Password đăng nhập | readPassword(prompt) |
-| Mã xác nhận một lần | readPassword(prompt) hoặc input chuyên biệt theo chính sách |
-| Secret cho job automation | Secret provider, secret store hoặc file secret được bảo vệ |
+| Report name | @Option or @Argument |
+| Customer ID | @Option or @Argument |
+| Username prompted in session | readInput(prompt) |
+| Login password | readPassword(prompt) |
+| One-time verification code | readPassword(prompt) or specialized input per policy |
+| Secrets for automation jobs | Secret provider, secret store, or protected secret file |
 
-Không truyền password qua command option như --password my-secret. Giá trị command line có thể xuất hiện trong shell history, process listing, log của scheduler hoặc công cụ giám sát. Với phiên tương tác, dùng readPassword(). Với automation, dùng kênh cấp secret được kiểm soát.
+Do not pass passwords through command options such as --password my-secret. Command-line values can appear in shell history, process listings, scheduler logs, or monitoring tools. In interactive sessions, use readPassword(). For automation, use a controlled secret-provisioning channel.
 
-## 5. Đọc password qua InputReader
+## 5. Reading Passwords via InputReader
 
-Điểm khác biệt quan trọng nhất của readPassword() là kiểu dữ liệu trả về. API trả char[], không trả String.
+The most important difference of readPassword() is its return type. The API returns char[], not String.
 
-Ví dụ command tạo tài khoản:
+Example account creation command:
 
 ~~~java
 import java.util.Arrays;
@@ -159,22 +159,22 @@ public class AccountCommands {
         this.accountService = accountService;
     }
 
-    @Command(name = "account create", description = "Tạo tài khoản mới")
+    @Command(name = "account create", description = "Create a new account")
     public String create(CommandContext context) throws Exception {
-        String username = context.inputReader().readInput("Tên đăng nhập: ");
-        char[] password = context.inputReader().readPassword("Mật khẩu: ");
+        String username = context.inputReader().readInput("Username: ");
+        char[] password = context.inputReader().readPassword("Password: ");
 
         try {
             String normalizedUsername = username.strip();
             if (normalizedUsername.isBlank()) {
-                throw new IllegalArgumentException("Tên đăng nhập không được để trống");
+                throw new IllegalArgumentException("Username cannot be empty");
             }
             if (password.length < 12) {
-                throw new IllegalArgumentException("Mật khẩu phải có ít nhất 12 ký tự");
+                throw new IllegalArgumentException("Password must be at least 12 characters");
             }
 
             accountService.create(normalizedUsername, password);
-            return "Đã tạo tài khoản " + normalizedUsername + ".";
+            return "Created account " + normalizedUsername + ".";
         }
         finally {
             Arrays.fill(password, '\0');
@@ -183,62 +183,62 @@ public class AccountCommands {
 }
 ~~~
 
-AccountService trong ví dụ nhận char[] và xử lý mật khẩu ngay trong lời gọi. Service nên tạo hash mật khẩu theo chính sách bảo mật của ứng dụng, không lưu mật khẩu gốc và không giữ tham chiếu đến mảng ký tự sau khi hoàn tất.
+AccountService in the example accepts char[] and processes the password immediately during the call. The service should hash the password according to the application's security policy, never store the raw password, and not retain a reference to the character array after finishing.
 
-Khối finally chạy cả khi validation hoặc service ném exception. Nhờ vậy, command có thể xóa nội dung mảng sau khi sử dụng:
+The finally block runs even when validation or the service throws an exception. Thus, the command can clear the array contents after use:
 
 ~~~java
 Arrays.fill(password, '\0');
 ~~~
 
-Việc ghi đè mảng giúp giảm thời gian dữ liệu nhạy cảm còn trong vùng nhớ mà ứng dụng kiểm soát. Nó không bảo đảm xóa mọi bản sao mà JVM, terminal library hoặc thư viện khác có thể đã tạo; vì vậy vẫn cần tránh tạo thêm bản sao không cần thiết.
+Overwriting the array reduces how long sensitive data stays in memory controlled by the application. It does not guarantee wiping every copy that the JVM, terminal library, or other libraries may have created; therefore, still avoid making unnecessary copies.
 
-### 5.1. Không chuyển password thành String
+### 5.1. Do Not Convert Passwords to String
 
-Không làm như sau:
+Do not do this:
 
 ~~~java
-char[] password = context.inputReader().readPassword("Mật khẩu: ");
+char[] password = context.inputReader().readPassword("Password: ");
 String passwordText = new String(password);
 accountService.create(username, passwordText);
 ~~~
 
-String là immutable, nên ứng dụng không thể ghi đè nội dung của object đó sau khi tạo. Dữ liệu có thể còn tồn tại trong heap cho đến khi garbage collector thu hồi vùng nhớ.
+String is immutable, so the application cannot overwrite that object's contents after creation. The data may remain on the heap until the garbage collector reclaims the memory.
 
-Giữ password dưới dạng char[] trong suốt luồng xử lý nếu API nghiệp vụ cho phép. Nếu một thư viện bắt buộc nhận String hoặc CharSequence, giới hạn việc chuyển đổi ở một adapter nhỏ, không log giá trị và không lưu giữ chuỗi đó.
+Keep passwords as char[] throughout the processing flow if the business API allows it. If a library strictly requires String or CharSequence, confine the conversion to a small adapter, never log the value, and never retain that string.
 
-### 5.2. Không in hoặc ghi log password
+### 5.2. Do Not Print or Log Passwords
 
-Không nối password vào output:
+Do not concatenate passwords into output:
 
 ~~~java
-// Không làm như vậy.
+// Do not do this.
 context.outputWriter().println("Password: " + password);
 ~~~
 
-Không ghi password vào:
+Never write passwords to:
 
-- Log ứng dụng hoặc stack trace.
-- Exception message.
+- Application logs or stack traces.
+- Exception messages.
 - Shell history.
-- Audit event.
-- File tạm hoặc file cấu hình.
-- Tên biến, metric label hoặc tracing attribute.
+- Audit events.
+- Temporary files or configuration files.
+- Variable names, metric labels, or tracing attributes.
 
-Thông báo chỉ nên cho biết thao tác thành công hay thất bại, ví dụ Đã xác thực thành công hoặc Thông tin đăng nhập không hợp lệ.
+Messages should only indicate whether the operation succeeded or failed, such as Authenticated successfully or Invalid credentials.
 
-## 6. Đọc và xác nhận mật khẩu hai lần
+## 6. Reading and Confirming a Password Twice
 
-Một số command tạo credential cần yêu cầu người dùng nhập lại password để giảm lỗi gõ nhầm. Có thể gọi readPassword() hai lần:
+Some credential-creation commands need to ask the user to re-enter the password to reduce typing mistakes. You can call readPassword() twice:
 
 ~~~java
-char[] password = context.inputReader().readPassword("Mật khẩu mới: ");
+char[] password = context.inputReader().readPassword("New password: ");
 try {
     char[] confirmation =
-            context.inputReader().readPassword("Nhập lại mật khẩu: ");
+            context.inputReader().readPassword("Re-enter password: ");
     try {
         if (!Arrays.equals(password, confirmation)) {
-            throw new IllegalArgumentException("Hai lần nhập mật khẩu không khớp");
+            throw new IllegalArgumentException("Passwords do not match");
         }
 
         accountService.changePassword(username, password);
@@ -252,78 +252,78 @@ finally {
 }
 ~~~
 
-Mỗi mảng được xóa trong finally riêng. Nếu lần đọc thứ hai hoặc việc xác nhận thất bại, mảng đầu tiên vẫn được xóa.
+Each array is cleared in its own finally block. If the second read or confirmation fails, the first array is still wiped.
 
-So sánh hai lần nhập do cùng người dùng vừa nhập nhằm phát hiện lỗi gõ nhầm. Đây không phải phép so sánh password với hash lưu trữ và không thay thế cơ chế xác thực của service.
+Comparing two entries just typed by the same user catches typos. This is not comparing a password against a stored hash and does not replace the service's verification mechanism.
 
-Không hỏi lại password nhiều lần mà không có giới hạn. Nếu cần cho phép thử lại, đặt số lần tối đa, thông báo rõ ràng và kết thúc command an toàn khi vượt giới hạn.
+Do not re-prompt for a password indefinitely without a limit. If retries are allowed, set a maximum attempt count, report clearly, and exit the command safely when the limit is exceeded.
 
-## 7. InputReader và InputProvider khác nhau
+## 7. InputReader vs. InputProvider
 
-Hai tên này dễ gây nhầm lẫn nhưng phục vụ hai hướng input khác nhau:
+These two names are easily confused, yet they serve two different input directions:
 
-| Thành phần | Hướng dữ liệu | Vai trò |
+| Component | Data Direction | Role |
 |---|---|---|
-| InputProvider | Từ nguồn input vào shell runner | Cung cấp dòng command để shell phân tích và thực thi |
-| InputReader | Từ người dùng vào command đang chạy | Đọc thêm câu trả lời hoặc password sau khi command đã được gọi |
+| InputProvider | From input source into the shell runner | Supplies command lines for the shell to parse and execute |
+| InputReader | From the user into a running command | Reads additional answers or passwords after the command has been invoked |
 
-Ví dụ:
+Example:
 
 ~~~text
 account create
-Tên đăng nhập: alice
-Mật khẩu: ********
+Username: alice
+Password: ********
 ~~~
 
-Trong ví dụ, InputProvider cung cấp dòng account create cho shell. Sau khi command bắt đầu, InputReader đọc tên đăng nhập và password.
+In the example, InputProvider supplies the account create line to the shell. After the command starts, InputReader reads the username and password.
 
-Không dùng InputReader để thay thế command parser hoặc đọc lại các option đã được Spring Shell phân tích. Nếu một giá trị là option bắt buộc và có thể truyền trước khi command chạy, khai báo nó bằng @Option hoặc @Argument.
+Do not use InputReader to replace the command parser or re-read options already parsed by Spring Shell. If a value is a required option and can be supplied before the command runs, declare it with @Option or @Argument.
 
-## 8. Các implementation của InputReader trong 4.x
+## 8. InputReader Implementations in 4.x
 
-API InputReader tách command khỏi cách terminal thực sự nhận input. Spring Shell 4.0.3 có hai implementation chính:
+The InputReader API decouples commands from how the terminal actually receives input. Spring Shell 4.0.3 has two primary implementations:
 
-| Implementation | Cách đọc | Runner liên quan |
+| Implementation | Reading Mechanism | Associated Runner |
 |---|---|---|
-| ConsoleInputReader | Dùng java.io.Console của JDK | SystemShellRunner |
-| JLineInputReader | Dùng JLine LineReader | JLineShellRunner |
+| ConsoleInputReader | Uses the JDK's java.io.Console | SystemShellRunner |
+| JLineInputReader | Uses JLine LineReader | JLineShellRunner |
 
 ### 8.1. ConsoleInputReader
 
-ConsoleInputReader đọc input từ system console. Đây là implementation phù hợp với shell tương tác cơ bản dựa trên Java Console.
+ConsoleInputReader reads input from the system console. This implementation suits basic interactive shells based on Java Console.
 
-Ưu điểm:
+Advantages:
 
-- Không cần dependency JLine.
-- Dùng API console chuẩn của JDK.
-- Có method đọc dòng thường và password.
+- No JLine dependency required.
+- Uses the standard JDK console API.
+- Provides methods for reading normal lines and passwords.
 
-Khi chạy trong IDE, service process, container hoặc môi trường chuyển hướng stdin/stdout, System.console() có thể không khả dụng. Hãy kiểm thử trong đúng môi trường triển khai; đừng giả định mọi cách chạy JAR đều có terminal tương tác.
+When running inside an IDE, service process, container, or environment with redirected stdin/stdout, System.console() may be unavailable. Test in the actual target deployment environment; do not assume every way of running a JAR has an interactive terminal.
 
 ### 8.2. JLineInputReader
 
-JLineInputReader dùng JLine LineReader để nhận input. Nó được sử dụng trong cấu hình shell dựa trên JLine.
+JLineInputReader uses JLine LineReader to receive input. It is used in JLine-based shell configurations.
 
-JLine phù hợp khi ứng dụng cần trải nghiệm terminal phong phú như lịch sử lệnh, completion và các tính năng tương tác khác. Spring Shell 4.x tách JLine khỏi module core. Nếu muốn sử dụng JLine, thêm dependency spring-shell-jline phù hợp với phiên bản Spring Shell đang dùng.
+JLine is appropriate when the application needs a rich terminal experience such as command history, completion, and other interactive features. Spring Shell 4.x separated JLine out of the core module. If you want to use JLine, add the spring-shell-jline dependency matching your Spring Shell version.
 
-Code command chỉ phụ thuộc InputReader qua CommandContext, nên không cần tự tạo ConsoleInputReader hoặc JLineInputReader trong từng command.
+Command code only depends on InputReader through CommandContext, so there is no need to instantiate ConsoleInputReader or JLineInputReader inside individual commands.
 
-### 8.3. Cùng một command, nhiều terminal reader
+### 8.3. Same Command, Multiple Terminal Readers
 
-Command gọi:
+The command calls:
 
 ~~~java
-String name = context.inputReader().readInput("Tên: ");
-char[] password = context.inputReader().readPassword("Mật khẩu: ");
+String name = context.inputReader().readInput("Name: ");
+char[] password = context.inputReader().readPassword("Password: ");
 ~~~
 
-Command không cần biết input đến từ Java Console hay JLine. Spring Shell cung cấp implementation phù hợp với cấu hình runner của ứng dụng.
+The command does not need to know whether input comes from Java Console or JLine. Spring Shell supplies the implementation matching the application's runner configuration.
 
-Không tự khởi tạo một reader mới trong command chỉ để đọc từ System.in. Làm như vậy có thể khiến hai thành phần cùng đọc một luồng input, làm mất dòng hoặc khiến prompt hoạt động không nhất quán.
+Do not instantiate a new reader inside a command just to read from System.in. Doing so can cause two components to read from the same input stream, losing lines or causing inconsistent prompt behavior.
 
-## 9. Interactive mode và non-interactive mode
+## 9. Interactive Mode and Non-Interactive Mode
 
-Spring Shell 4.x yêu cầu ứng dụng chọn cách vận hành khi khởi động. Interactive mode được bật mặc định. Có thể tắt bằng:
+Spring Shell 4.x requires the application to choose an operating mode at startup. Interactive mode is enabled by default. It can be disabled with:
 
 ~~~yaml
 spring:
@@ -332,56 +332,56 @@ spring:
       enabled: false
 ~~~
 
-Trong interactive mode, command có thể hỏi người dùng bằng readInput() hoặc readPassword().
+In interactive mode, commands can prompt the user using readInput() or readPassword().
 
-Trong non-interactive mode, NonInteractiveShellRunner chạy command được truyền qua process arguments hoặc script rồi kết thúc. Môi trường này thường không có người dùng trả lời prompt. Vì vậy, không thiết kế một command automation phụ thuộc vào việc người dùng nhập thêm dữ liệu tương tác.
+In non-interactive mode, NonInteractiveShellRunner executes commands passed via process arguments or scripts and then exits. These environments usually have no user available to answer prompts. Therefore, do not design an automation command that relies on interactive user input.
 
-Ví dụ command tương tác:
+Example interactive command:
 
 ~~~text
 account create
-Tên đăng nhập: alice
-Mật khẩu: [nhập tại terminal]
+Username: alice
+Password: [entered at terminal]
 ~~~
 
-Ví dụ command chạy trong batch:
+Example command run in batch:
 
 ~~~bash
 java -Dspring.shell.interactive.enabled=false -jar support-cli.jar report export --format csv
 ~~~
 
-Command report export nên nhận đủ dữ liệu không nhạy cảm qua option/argument và cấu hình. Nếu một tác vụ tự động cần secret, hãy lấy secret từ secret manager, secret file được mount với quyền phù hợp hoặc một provider bảo mật do ứng dụng quản lý. Không truyền password trực tiếp trên command line.
+The report export command should receive all non-sensitive data through options/arguments and configuration. If an automated task needs a secret, obtain it from a secret manager, a secret file mounted with proper permissions, or a secure provider managed by the application. Never pass passwords directly on the command line.
 
-Nếu command gọi readPassword() trong non-interactive mode, không dựa vào việc nó sẽ hoạt động như một prompt terminal. Tùy runner và môi trường, việc đọc có thể không khả dụng hoặc không có người cung cấp input. Hãy tách đường chạy tương tác và đường chạy automation theo hợp đồng input rõ ràng.
+If a command calls readPassword() in non-interactive mode, do not rely on it behaving like a terminal prompt. Depending on the runner and environment, reading may be unavailable or have no one providing input. Separate interactive and automation execution paths according to an explicit input contract.
 
-## 10. Xử lý input rỗng, lỗi đọc và hủy thao tác
+## 10. Handling Empty Input, Read Errors, and Cancellation
 
-Input từ terminal vẫn là dữ liệu không đáng tin cậy. Cần validate trước khi gọi service:
+Terminal input is still untrusted data. Validate it before calling services:
 
-- Chuỗi bắt buộc không được rỗng hoặc chỉ chứa khoảng trắng.
-- Mã môi trường phải thuộc danh sách cho phép.
-- Số lần thử phải có giới hạn.
-- Password cần được kiểm tra theo chính sách credential của ứng dụng.
-- Lỗi đọc input phải được xử lý như một lần nhập thất bại, không coi là xác nhận thành công.
+- Required strings must not be empty or whitespace-only.
+- Environment codes must belong to the allowed list.
+- Retry counts must have an upper bound.
+- Passwords must be checked against the application's credential policy.
+- Input read errors must be treated as a failed entry, never as successful confirmation.
 
-Ví dụ kiểm tra tên:
+Example name check:
 
 ~~~java
-String username = context.inputReader().readInput("Tên đăng nhập: ").strip();
+String username = context.inputReader().readInput("Username: ").strip();
 if (username.isBlank()) {
-    throw new IllegalArgumentException("Tên đăng nhập không được để trống");
+    throw new IllegalArgumentException("Username cannot be empty");
 }
 ~~~
 
-Nếu command hỗ trợ hủy, hãy thống nhất một cách biểu diễn rõ ràng, ví dụ nhập cancel ở câu hỏi văn bản hoặc dùng thao tác thoát của terminal. Không diễn giải input rỗng, EOF hoặc lỗi đọc thành giá trị mặc định có thể gây thay đổi dữ liệu.
+If a command supports cancellation, agree on a clear representation, such as typing cancel at a text prompt or using the terminal's exit gesture. Do not interpret empty input, EOF, or read errors as a default value that might trigger data modifications.
 
-Với password, tránh cho phép input rỗng nếu nghiệp vụ không hỗ trợ credential rỗng. Nếu đọc password thành công nhưng validation thất bại, vẫn phải xóa mảng trong finally.
+For passwords, avoid allowing empty input if the business rules do not support blank credentials. If reading the password succeeds but validation fails, still clear the array in finally.
 
-## 11. Không lưu CommandContext hoặc InputReader để dùng về sau
+## 11. Do Not Store CommandContext or InputReader for Later Use
 
-CommandContext đại diện cho một lần gọi command. InputReader được cung cấp trong context đó để đọc input trong quá trình thực thi.
+CommandContext represents a single command invocation. InputReader is provided within that context to read input during execution.
 
-Không làm:
+Do not do this:
 
 ~~~java
 @Component
@@ -395,15 +395,15 @@ public class BadCommandState {
 }
 ~~~
 
-Không giữ reader trong singleton, không truyền reader vào background executor và không gọi reader sau khi command đã kết thúc. Nếu cần dữ liệu cho tác vụ nền, hãy đọc xong, validate, chuyển phần dữ liệu cần thiết sang một object nghiệp vụ và kết thúc tương tác terminal.
+Do not hold the reader in a singleton, do not pass it into a background executor, and do not invoke it after the command has ended. If data is needed for a background task, finish reading, validate, transfer the needed data into a business object, and conclude terminal interaction.
 
-Đặc biệt, không truyền password vào event, queue hoặc tác vụ nền nếu quy trình không thực sự cần. Nếu phải thực hiện xác thực bất đồng bộ, thiết kế cơ chế cấp credential và vòng đời secret riêng thay vì lưu char[] vô thời hạn.
+In particular, do not pass passwords into events, queues, or background tasks unless the workflow truly requires it. If asynchronous authentication must occur, design a dedicated credential-provisioning mechanism and secret lifecycle instead of keeping char[] indefinitely.
 
-## 12. Kiểm thử input và password với Spring Shell 4.0.3
+## 12. Testing Input and Passwords with Spring Shell 4.0.3
 
-Spring Shell 4.0.3 cung cấp ShellInputProvider để mô phỏng command cùng các dòng input và password. ShellTestClient.sendCommand(ShellInputProvider) gửi command, cấp input theo thứ tự và trả về ShellScreen.
+Spring Shell 4.0.3 provides ShellInputProvider to simulate commands along with input lines and passwords. ShellTestClient.sendCommand(ShellInputProvider) sends the command, feeds input in order, and returns ShellScreen.
 
-Ví dụ command:
+Example command:
 
 ~~~java
 @Component
@@ -417,8 +417,8 @@ public class AccountCommands {
 
     @Command(name = "account create")
     public String create(CommandContext context) throws Exception {
-        String username = context.inputReader().readInput("Tên đăng nhập: ").strip();
-        char[] password = context.inputReader().readPassword("Mật khẩu: ");
+        String username = context.inputReader().readInput("Username: ").strip();
+        char[] password = context.inputReader().readPassword("Password: ");
 
         try {
             accountService.create(username, password);
@@ -431,7 +431,7 @@ public class AccountCommands {
 }
 ~~~
 
-Test cung cấp input:
+Test providing input:
 
 ~~~java
 @ShellTest
@@ -457,51 +457,51 @@ class AccountCommandsTests {
 }
 ~~~
 
-withInput(...) cung cấp các câu trả lời văn bản; withPassword(...) cung cấp các giá trị dành cho lời gọi readPassword(). Hai nhóm input được quản lý riêng, vì vậy hãy khai báo đúng số lượng và thứ tự mà command yêu cầu.
+withInput(...) supplies text responses; withPassword(...) supplies values for readPassword() calls. The two input groups are managed separately, so declare the exact count and order requested by the command.
 
-Password trong test phải là giá trị giả. ShellInputProvider giữ dữ liệu password dưới dạng chuỗi để phục vụ test; không đưa password thật, token thật hoặc dữ liệu production vào fixture, snapshot hay log CI.
+Passwords in tests must be dummy values. ShellInputProvider holds password data as strings for testing; never put real passwords, real tokens, or production data into fixtures, snapshots, or CI logs.
 
-### 12.1. Những trường hợp cần kiểm thử
+### 12.1. Cases to Test
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 |---|---|
-| Input tên hợp lệ và password hợp lệ | Service được gọi với dữ liệu đã validate |
-| Tên rỗng | Command từ chối trước khi gọi service |
-| Password rỗng | Command từ chối nếu chính sách yêu cầu password |
-| Password không đạt chính sách | Command báo lỗi và không tạo credential |
-| Password được nhập hai lần không khớp | Command từ chối và xóa cả hai mảng |
-| Reader ném exception | Command không coi thao tác là thành công |
-| Service ném exception | Mảng password vẫn được xóa trong finally |
-| Non-interactive command | Không phụ thuộc vào prompt terminal |
-| Password được cấp trong test | Không xuất hiện trong output hoặc log |
+| Valid name input and valid password | Service is called with validated data |
+| Empty name | Command rejects before calling the service |
+| Empty password | Command rejects if policy requires a password |
+| Password fails policy | Command reports error and does not create credential |
+| Two password entries do not match | Command rejects and clears both arrays |
+| Reader throws exception | Command does not treat operation as successful |
+| Service throws exception | Password array is still cleared in finally |
+| Non-interactive command | Does not depend on terminal prompts |
+| Password supplied in test | Does not appear in output or logs |
 
-### 12.2. Kiểm tra việc không làm lộ password
+### 12.2. Verifying No Password Leakage
 
-Ngoài kiểm tra command thành công, cần kiểm tra:
+In addition to checking command success, verify:
 
-- Output không chứa password.
-- Log không chứa password.
-- Exception message không chứa password.
-- Service không lưu mật khẩu gốc.
-- Mảng ký tự được xóa sau khi xử lý.
-- Test fixture chỉ dùng dữ liệu giả.
+- Output does not contain the password.
+- Logs do not contain the password.
+- Exception messages do not contain the password.
+- The service does not store the raw password.
+- The character array is cleared after processing.
+- Test fixtures use only dummy data.
 
-Không chỉ kiểm tra màn hình cuối cùng. Password có thể bị ghi vào log ở một tầng khác hoặc xuất hiện trong exception trước khi shell hiển thị kết quả.
+Do not inspect only the final screen. Passwords can be logged in another layer or appear in an exception before the shell renders the result.
 
-## 13. Thay đổi API từ Spring Shell 3.x sang 4.x
+## 13. API Changes from Spring Shell 3.x to 4.x
 
-Spring Shell 4.x tổ chức lại package và loại bỏ các annotation legacy. Khi chuyển code đọc input từ 3.x, cần cập nhật cách khai báo command và cách lấy context.
+Spring Shell 4.x reorganized packages and removed legacy annotations. When migrating input-reading code from 3.x, update command declarations and how the context is obtained.
 
-| Nội dung | Spring Shell 3.x | Spring Shell 4.x |
+| Aspect | Spring Shell 3.x | Spring Shell 4.x |
 |---|---|---|
-| Context | API context của mô hình 3.x | org.springframework.shell.core.command.CommandContext |
-| Input reader | Không dùng đúng package/API mới này | org.springframework.shell.core.InputReader |
-| Password input | Phụ thuộc API và mô hình component của 3.x | readPassword() trả char[] |
-| Annotation command | Có legacy @ShellComponent, @ShellMethod | Dùng @Component cùng @Command |
-| Tên command | Thuộc tính command ở một số API cũ | Thuộc tính name |
-| JLine | Thường được đưa vào dependency mặc định của ứng dụng | Tách thành module spring-shell-jline |
+| Context | Context API of the 3.x model | org.springframework.shell.core.command.CommandContext |
+| Input reader | Does not use this new package/API | org.springframework.shell.core.InputReader |
+| Password input | Depends on 3.x API and component model | readPassword() returns char[] |
+| Command annotations | Legacy @ShellComponent, @ShellMethod | Use @Component together with @Command |
+| Command name | command attribute in some older APIs | name attribute |
+| JLine | Typically included in default app dependencies | Extracted into module spring-shell-jline |
 
-Ví dụ khai báo command 4.x:
+Example 4.x command declaration:
 
 ~~~java
 @Component
@@ -522,111 +522,111 @@ class LoginCommands {
 }
 ~~~
 
-Không sao chép import của 3.x sang 4.x rồi chỉ đổi tên method. Hãy dùng package org.springframework.shell.core... và annotation mới trong org.springframework.shell.core.command.annotation.
+Do not copy 3.x imports into 4.x and merely rename methods. Use the org.springframework.shell.core... packages and the new annotations in org.springframework.shell.core.command.annotation.
 
-## 14. Những lỗi thường gặp
+## 14. Common Pitfalls
 
-### Dùng readInput() để đọc password
+### Using readInput() to Read a Password
 
-readInput() trả String và được thiết kế cho văn bản thông thường. Dùng readPassword() để nhận char[] và áp dụng xử lý password phù hợp.
+readInput() returns String and is intended for plain text. Use readPassword() to obtain char[] and apply proper password handling.
 
-### Chuyển password thành String
+### Converting Passwords to String
 
-String immutable nên không thể chủ động ghi đè nội dung. Giữ password dưới dạng char[] và xóa trong finally.
+String is immutable, so contents cannot be actively overwritten. Keep passwords as char[] and clear them in finally.
 
-### Không xóa mảng khi service thất bại
+### Not Clearing the Array When the Service Fails
 
-Nếu chỉ xóa sau lời gọi service, exception có thể khiến code bỏ qua bước xóa. Dùng try/finally.
+If you only wipe after the service call, an exception can skip the cleanup step. Use try/finally.
 
-### Truyền password qua command option
+### Passing Passwords via Command Options
 
-Giá trị có thể xuất hiện trong shell history, process list hoặc log. Dùng password prompt cho interactive mode và secret provider cho automation.
+Values can appear in shell history, process lists, or logs. Use password prompts for interactive mode and secret providers for automation.
 
-### Tự đọc System.in bên cạnh InputReader
+### Reading System.in Directly Alongside InputReader
 
-Hai reader có thể tranh chấp cùng input stream. Dùng context.inputReader() để đọc dữ liệu trong command.
+Two readers can compete for the same input stream. Use context.inputReader() to read data inside commands.
 
-### Nhầm InputProvider với InputReader
+### Confusing InputProvider with InputReader
 
-InputProvider cung cấp command line cho shell runner; InputReader đọc thêm dữ liệu trong command đang chạy.
+InputProvider supplies command lines to the shell runner; InputReader reads additional data inside a running command.
 
-### Giữ InputReader sau khi command kết thúc
+### Retaining InputReader After the Command Finishes
 
-Context chỉ thuộc một lần thực thi. Đọc input trong command, chuyển dữ liệu cần thiết sang service rồi kết thúc.
+Context belongs to a single execution. Read input during the command, pass needed data to services, and finish.
 
-### Dùng prompt trong batch job
+### Using Prompts in Batch Jobs
 
-Không có terminal tương tác có thể khiến command chờ hoặc thất bại. Tách đường chạy interactive và automation, hoặc dùng secret provider được bảo vệ.
+Lacking an interactive terminal can cause the command to hang or fail. Separate interactive and automation paths, or use a protected secret provider.
 
-### Nghĩ rằng core luôn có JLine
+### Assuming Core Always Includes JLine
 
-Spring Shell 4.x tách JLine khỏi core. Thêm spring-shell-jline nếu cần JLine runner và các tính năng terminal tương ứng.
+Spring Shell 4.x separated JLine out of core. Add spring-shell-jline if you need the JLine runner and corresponding terminal features.
 
-### Test chỉ kiểm tra output thành công
+### Testing Only Successful Output
 
-Kiểm thử cả input rỗng, password không hợp lệ, lỗi đọc, lỗi service, cleanup và việc không làm lộ secret.
+Also test empty input, invalid passwords, read errors, service errors, cleanup, and absence of secret leakage.
 
-## 15. Checklist triển khai
+## 15. Implementation Checklist
 
-- [ ] Command nhận CommandContext từ Spring Shell.
-- [ ] Đọc input bổ sung qua context.inputReader().
-- [ ] Dùng readInput() cho văn bản thông thường.
-- [ ] Dùng readPassword() cho password.
-- [ ] Xử lý password dưới dạng char[].
-- [ ] Xóa mảng password trong finally.
-- [ ] Không chuyển password sang String nếu không cần thiết.
-- [ ] Không in hoặc log password.
-- [ ] Không truyền secret qua command line hoặc shell history.
-- [ ] Không giữ CommandContext hoặc InputReader sau khi command kết thúc.
-- [ ] Phân biệt InputReader và InputProvider.
-- [ ] Chọn SystemShellRunner hoặc JLineShellRunner theo nhu cầu terminal.
-- [ ] Đã thêm module JLine nếu ứng dụng cần JLine.
-- [ ] Command automation không phụ thuộc prompt tương tác.
-- [ ] Đã kiểm thử bằng ShellInputProvider.withInput() và withPassword().
-- [ ] Test chỉ sử dụng password giả.
-- [ ] Đã kiểm tra output, log và exception không làm lộ secret.
+- [ ] Command receives CommandContext from Spring Shell.
+- [ ] Additional input is read via context.inputReader().
+- [ ] Use readInput() for plain text.
+- [ ] Use readPassword() for passwords.
+- [ ] Handle passwords as char[].
+- [ ] Clear the password array in finally.
+- [ ] Do not convert passwords to String unless necessary.
+- [ ] Do not print or log passwords.
+- [ ] Do not pass secrets on the command line or in shell history.
+- [ ] Do not retain CommandContext or InputReader after the command ends.
+- [ ] Distinguish InputReader and InputProvider.
+- [ ] Choose SystemShellRunner or JLineShellRunner based on terminal needs.
+- [ ] Added the JLine module if the application requires JLine.
+- [ ] Automation commands do not depend on interactive prompts.
+- [ ] Tested with ShellInputProvider.withInput() and withPassword().
+- [ ] Tests use dummy passwords only.
+- [ ] Verified output, logs, and exceptions do not leak secrets.
 
-## 16. Tự kiểm tra
+## 16. Self-Check
 
-**Câu 1.** CommandContext cung cấp những thành phần nào để command tương tác với shell?
+**Question 1.** Which components does CommandContext provide so a command can interact with the shell?
 
-**Gợi ý trả lời:** parsedInput, commandRegistry, outputWriter và inputReader.
+**Answer hint:** parsedInput, commandRegistry, outputWriter, and inputReader.
 
-**Câu 2.** Khác biệt chính giữa readInput() và readPassword() là gì?
+**Question 2.** What is the main difference between readInput() and readPassword()?
 
-**Gợi ý trả lời:** readInput() trả về String cho văn bản thường; readPassword() trả về char[] cho dữ liệu mật khẩu.
+**Answer hint:** readInput() returns String for plain text; readPassword() returns char[] for password data.
 
-**Câu 3.** Vì sao nên giữ password trong char[]?
+**Question 3.** Why should passwords be kept in char[]?
 
-**Gợi ý trả lời:** Mảng ký tự có thể được ghi đè sau khi dùng, giúp giảm thời gian secret tồn tại trong vùng nhớ do ứng dụng kiểm soát. String là immutable.
+**Answer hint:** Character arrays can be overwritten after use, reducing how long secrets remain in application-controlled memory. String is immutable.
 
-**Câu 4.** Vì sao cần xóa password trong finally?
+**Question 4.** Why should passwords be cleared inside finally?
 
-**Gợi ý trả lời:** finally vẫn chạy khi validation hoặc service ném exception, giúp cleanup không bị bỏ qua.
+**Answer hint:** finally still runs when validation or a service throws an exception, ensuring cleanup is not skipped.
 
-**Câu 5.** InputReader khác InputProvider như thế nào?
+**Question 5.** How does InputReader differ from InputProvider?
 
-**Gợi ý trả lời:** InputProvider đưa dòng command vào shell runner; InputReader đọc dữ liệu bổ sung trong lúc command đang chạy.
+**Answer hint:** InputProvider feeds command lines into the shell runner; InputReader reads additional data while a command is running.
 
-**Câu 6.** Spring Shell 4.x có thể dùng những implementation InputReader nào?
+**Question 6.** Which InputReader implementations can Spring Shell 4.x use?
 
-**Gợi ý trả lời:** ConsoleInputReader dùng Java Console và JLineInputReader dùng JLine LineReader.
+**Answer hint:** ConsoleInputReader using Java Console and JLineInputReader using JLine LineReader.
 
-**Câu 7.** Làm thế nào mô phỏng password input trong test Spring Shell 4.0.3?
+**Question 7.** How do you simulate password input in Spring Shell 4.0.3 tests?
 
-**Gợi ý trả lời:** Tạo ShellInputProvider bằng providerFor(command).withInput(...).withPassword(...).build() rồi gọi ShellTestClient.sendCommand(provider).
+**Answer hint:** Build a ShellInputProvider with providerFor(command).withInput(...).withPassword(...).build(), then call ShellTestClient.sendCommand(provider).
 
-**Câu 8.** Có nên dùng readPassword() trong command chạy bằng non-interactive runner không?
+**Question 8.** Should readPassword() be used in commands executed by a non-interactive runner?
 
-**Gợi ý trả lời:** Không nên phụ thuộc vào prompt tương tác trong batch. Hãy lấy secret từ secret provider hoặc nguồn được bảo vệ phù hợp với automation.
+**Answer hint:** Do not rely on interactive prompts in batch. Retrieve secrets from a secret provider or protected source suitable for automation.
 
-## Kết luận
+## Conclusion
 
-Trong Spring Shell 4.x, CommandContext cung cấp InputReader để command đọc thêm dữ liệu trong lúc thực thi. readInput() dành cho văn bản thông thường và trả về String; readPassword() dành cho mật khẩu và trả về char[]. Khi xử lý password, hãy giữ dữ liệu trong mảng ký tự, giới hạn thời gian sử dụng, xóa trong finally và tuyệt đối không in hoặc ghi log secret.
+In Spring Shell 4.x, CommandContext provides InputReader for commands to read additional data during execution. readInput() is for regular text and returns String; readPassword() is for passwords and returns char[]. When handling passwords, keep the data in a character array, limit its lifetime, clear it in finally, and never print or log secrets.
 
-InputReader khác InputProvider: một bên đọc dữ liệu bổ sung bên trong command, bên kia cung cấp dòng command cho shell runner. ConsoleInputReader và JLineInputReader cho phép cùng một command hoạt động với các kiểu terminal khác nhau mà không cần tự quản lý System.in. Với automation, không phụ thuộc prompt tương tác; hãy dùng nguồn secret được bảo vệ. Cuối cùng, kiểm thử cả input thường và password bằng ShellInputProvider để xác nhận luồng command, cleanup và việc bảo vệ thông tin nhạy cảm.
+InputReader differs from InputProvider: one reads additional data inside a command, while the other supplies command lines to the shell runner. ConsoleInputReader and JLineInputReader enable the same command to work across different terminal types without managing System.in manually. For automation, do not depend on interactive prompts; use a protected secret source. Finally, test both regular input and passwords with ShellInputProvider to verify command flow, cleanup, and sensitive-data protection.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell 4.0.3 — Reading Input](https://docs.spring.io/spring-shell/reference/commands/reading.html)
 - [Spring Shell 4.0.3 — Command Context](https://docs.spring.io/spring-shell/reference/commands/context.html)

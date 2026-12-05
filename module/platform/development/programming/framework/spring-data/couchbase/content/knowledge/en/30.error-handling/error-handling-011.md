@@ -1,61 +1,61 @@
-# Chuyển lỗi dữ liệu thành phản hồi API phù hợp trong Spring Data Couchbase
+# Translating Data Errors into Appropriate API Responses in Spring Data Couchbase
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **lỗi đầu vào**, **lỗi nghiệp vụ**, **lỗi dữ liệu không tồn tại**, **xung đột ghi**, **lỗi hạ tầng** và **kết quả ghi chưa xác định** khi ứng dụng sử dụng Spring Data Couchbase.
-2. Thiết kế ranh giới dịch lỗi từ **Couchbase Java SDK → Spring Data repository / CouchbaseTemplate → application service → REST API**, tránh để HTTP controller biết trực tiếp tên exception nội bộ.
-3. Ánh xạ chính xác các tình huống thường gặp sang HTTP `400`, `401`, `403`, `404`, `409`, `412`, `428`, `422` và các mã `5xx` khi thích hợp; biết khi nào **không** nên biến lỗi dữ liệu thành lỗi client.
-4. Sử dụng `ProblemDetail` (RFC 9457) và `@RestControllerAdvice` của Spring Boot để cung cấp contract nhất quán gồm `type`, `title`, `status`, `detail`, `instance`, `code` và `traceId`.
-5. Xử lý đúng `OptimisticLockingFailureException` / CAS conflict, duplicate key, TTL expiry, query index lag, document mapping lỗi, timeout, durability failure và các ngoại lệ transaction.
-6. Phân biệt mutation **chắc chắn chưa áp dụng** với mutation **có thể đã áp dụng nhưng mất phản hồi**; thiết kế idempotency và API tra cứu trạng thái khi outcome ambiguous.
-7. Biết cách áp dụng cùng policy cho synchronous và reactive repositories mà không làm mất error signal, tự động retry quá mức hoặc làm rò rỉ credentials.
-8. Viết unit tests, controller tests, SDK integration tests và contract tests để chứng minh API trả **đúng status, problem code và trạng thái dữ liệu cuối**.
-9. Tổ chức logging, tracing, metrics, rate limiting, SLO và runbook để xử lý lỗi đúng trong production.
+1. Distinguish **input errors**, **business errors**, **missing data errors**, **write conflicts**, **infrastructure failures**, and **ambiguous write outcomes** when applications use Spring Data Couchbase.
+2. Design the error-translation boundary across **Couchbase Java SDK → Spring Data repository / CouchbaseTemplate → application service → REST API**, preventing HTTP controllers from coupling directly to internal exception names.
+3. Map common scenarios accurately to HTTP `400`, `401`, `403`, `404`, `409`, `412`, `428`, `422`, and `5xx` codes when appropriate, while knowing when **not** to turn data errors into client errors.
+4. Use Spring Boot `ProblemDetail` (RFC 9457) and `@RestControllerAdvice` to expose a consistent contract containing `type`, `title`, `status`, `detail`, `instance`, `code`, and `traceId`.
+5. Properly handle `OptimisticLockingFailureException` / CAS conflicts, duplicate keys, TTL expiry, query index lag, broken document mapping, timeouts, durability failures, and transaction exceptions.
+6. Distinguish mutations **definitely not applied** from mutations **possibly applied with a lost response**, and design idempotency and status lookup APIs for ambiguous outcomes.
+7. Apply the same policy consistently across synchronous and reactive repositories without dropping error signals, over-retrying automatically, or leaking credentials.
+8. Write unit tests, controller tests, SDK integration tests, and contract tests verifying that the API returns **the right status, problem code, and final data state**.
+9. Organize logging, tracing, metrics, rate limiting, SLOs, and runbooks for production error handling.
 
-Bài thuộc chương **Xử lý lỗi** của module **SPRING_DATA_COUCHBASE**: xây dựng tầng truy cập Couchbase bằng Spring Data document mapping, repository, `CouchbaseTemplate` và truy vấn SQL++; thiết kế bucket/scope/collection, index, TTL, CAS, transaction và API reactive với hiệu năng, nhất quán và khả năng vận hành.
+This lesson belongs to the **Error Handling** chapter of the **SPRING_DATA_COUCHBASE** module: building a Couchbase data access layer with Spring Data document mapping, repositories, `CouchbaseTemplate`, and SQL++ queries; designing buckets/scopes/collections, indexes, TTL, CAS, transactions, and reactive APIs for performance, consistency, and operability.
 
-> **Hợp đồng quan trọng:** HTTP status mô tả điều **client được phép hiểu và hành động**, không phải bản sao tên exception Couchbase. Cùng một `DocumentNotFoundException` có thể là `404` trong API GET, nhưng lại là `409` khi một bước xác nhận đơn hàng đòi document phải còn tồn tại. Cần có **ngữ cảnh nghiệp vụ** trước khi trả lời.
+> **Key contract:** An HTTP status describes what **clients are allowed to understand and act upon**, not a raw copy of a Couchbase exception name. The exact same `DocumentNotFoundException` may map to `404` in a GET API, yet map to `409` when an order-confirmation step requires the document to still exist. You must evaluate **business context** before responding.
 
-## 1. Vì sao một lỗi Couchbase không tương đương một HTTP status?
+## 1. Why a Couchbase Error Is Not 1-to-1 with an HTTP Status
 
-Giả sử ứng dụng bán hàng có các API:
+Suppose a retail application exposes these APIs:
 
 ~~~text
-GET    /api/orders/{id}                 Đọc đơn hàng
-POST   /api/orders                      Tạo đơn hàng với Idempotency-Key
-PUT    /api/orders/{id}                 Cập nhật với If-Match
-DELETE /api/orders/{id}                 Hủy/xóa theo policy
-POST   /api/orders/{id}/confirm         Xác nhận và cập nhật tồn kho
-GET    /api/orders?customerId=...       Tìm kiếm qua SQL++
-GET    /api/operations/{requestId}      Tra cứu tiến độ hoặc kết quả thao tác
+GET    /api/orders/{id}                 Read an order
+POST   /api/orders                      Create an order with Idempotency-Key
+PUT    /api/orders/{id}                 Update with If-Match
+DELETE /api/orders/{id}                 Cancel/delete per policy
+POST   /api/orders/{id}/confirm         Confirm and reserve inventory
+GET    /api/orders?customerId=...       Search via SQL++
+GET    /api/operations/{requestId}      Look up operation progress or outcome
 ~~~
 
-Các operation dùng API Couchbase khác nhau:
+Different operations traverse different Couchbase paths:
 
-| API | Đường dữ liệu | Rủi ro |
+| API | Data path | Risks |
 | --- | --- | --- |
-| GET by id | KV `findById` | Không tồn tại/hết TTL, lỗi mapping |
-| POST | `insert` hoặc repository save | Trùng ID, dữ liệu sai, timeout ghi |
-| PUT | Read-modify-write với `@Version` | CAS stale, xóa song song |
-| DELETE | KV remove | Key không tồn tại, race |
-| Confirm | Transaction Order + Inventory | Rollback, commit ambiguous, hết hàng |
-| Search | SQL++/Index Service | Index lag, thiếu index, timeout, malformed query |
-| Async submit | Reactive repository/service | Publisher error, cancellation, không subscribe |
+| GET by id | KV `findById` | Missing / expired TTL, mapping error |
+| POST | `insert` or repository save | Duplicate ID, invalid data, write timeout |
+| PUT | Read-modify-write with `@Version` | Stale CAS, concurrent deletion |
+| DELETE | KV remove | Missing key, race condition |
+| Confirm | Transaction Order + Inventory | Rollback, commit ambiguous, out of stock |
+| Search | SQL++ / Index Service | Index lag, missing index, timeout, malformed query |
+| Async submit | Reactive repository/service | Publisher error, cancellation, unsubscribed pipeline |
 
-Một document không có trong KV có thể xảy ra vì:
+A document missing from KV can happen because:
 
-- Client truyền ID không tồn tại thật sự.
-- Document đã hết TTL và không còn được đọc qua KV.
-- Service đang chọn nhầm bucket/scope/collection.
-- Thao tác delete đã hoàn tất bởi một request khác.
-- Dữ liệu vừa được tạo ở cluster khác nhưng luồng replication chưa bắt kịp.
-- Adapter dùng repository có type filter/alias khác kỳ vọng.
+- The client passed a genuinely non-existent ID.
+- The document hit TTL expiry and is no longer readable via KV.
+- The service is targeting the wrong bucket/scope/collection.
+- Another request already completed a delete operation.
+- The record was just created in another cluster and replication has not caught up yet.
+- The adapter uses a repository with an unexpected type filter or alias.
 
-Trả cùng một `404` cho tất cả các tình huống này có thể **che một bug cấu hình nghiêm trọng**.
+Returning the same `404` for all of these cases can **mask a severe configuration bug**.
 
-### 1.1. Bốn lớp trách nhiệm
+### 1.1. Four Layers of Responsibility
 
 ~~~mermaid
 flowchart TD
@@ -64,16 +64,16 @@ flowchart TD
     PORT --> SDK["Spring Data Couchbase / Java SDK"]
     SDK --> SERVER["Couchbase Server"]
     SERVER --> SDK
-    SDK --> CLASS["Phân loại storage failure"]
+    SDK --> CLASS["Classify storage failure"]
     CLASS --> APP
-    APP --> DECISION["Quyết định business meaning"]
+    APP --> DECISION["Decide business meaning"]
     DECISION --> HTTP
     HTTP --> PROBLEM["HTTP Response / ProblemDetail"]
 ~~~
 
-**SDK adapter** biết các loại lỗi kỹ thuật: CAS mismatch, not found, query failed, durability impossible, timeout. **Application service** biết operation đang thực hiện: tra cứu optional, tạo mới, xác nhận đơn, hoàn tiền. **Controller/advice** chuyển kết quả thành contract công khai và không phát tán stack trace, SQL++ hoặc thông tin cluster.
+The **SDK adapter** understands technical failure classes: CAS mismatch, not found, query failed, durability impossible, timeout. The **application service** understands the operation underway: optional lookup, creation, order confirmation, refund. The **controller/advice** translates the outcome into a public contract without leaking stack traces, SQL++, or cluster metadata.
 
-### 1.2. Điều không nên làm
+### 1.2. What Not to Do
 
 ~~~java
 @RestController
@@ -84,7 +84,7 @@ class BadOrderController {
         try {
             return repository.findById(id).orElseThrow();
         } catch (Exception ex) {
-            // SAI: mọi lỗi đều là 404.
+            // WRONG: every error turns into 404.
             throw new ResponseStatusException(
                 HttpStatus.NOT_FOUND, ex.getMessage());
         }
@@ -92,19 +92,19 @@ class BadOrderController {
 }
 ~~~
 
-Lỗi connection reset, lỗi mapping từ JSON cũ hoặc thiếu Query Index không được coi là “không có đơn hàng”. Đồng thời `ex.getMessage()` từ SDK có thể chứa keyspace, IDs, statements và chi tiết nội bộ không phù hợp đưa cho client.
+A connection reset, a mapping failure on legacy JSON, or a missing Query Index must never be presented as “order not found.” Moreover, `ex.getMessage()` from the SDK can contain keyspaces, IDs, statements, and internal details unsuitable for clients.
 
-### 1.3. Domain errors khác hẳn storage errors
+### 1.3. Domain Errors Are Fundamentally Different from Storage Errors
 
-Ví dụ `StockNotEnoughException` không phải lỗi từ Couchbase; nó là quyết định nghiệp vụ sau khi đọc stock mới nhất. Một transaction có thể thất bại do nó, nhưng client nên nhận vấn đề liên quan đến hết hàng, **không** nhận một thông báo chung “Couchbase transaction failed”.
+For instance, `StockNotEnoughException` is not a Couchbase failure; it is a business decision reached after reading the latest inventory. A transaction might fail because of it, yet the client should receive an out-of-stock problem, **not** a generic “Couchbase transaction failed” message.
 
-Ngược lại, `AuthenticationFailureException` khi SDK đăng nhập Couchbase bằng secret sai là **sự cố cấu hình server-side**, không nên trả `401 Unauthorized` cho người mua hàng (họ không nhập credential Couchbase).
+Conversely, `AuthenticationFailureException` when the SDK connects to Couchbase with invalid credentials is a **server-side configuration incident**, and should never return `401 Unauthorized` to shoppers (who never supplied Couchbase credentials).
 
-## 2. Thiết kế contract Problem Details ổn định
+## 2. Designing a Stable Problem Details Contract
 
-Spring Framework 6+/Spring Boot 3+ hỗ trợ `org.springframework.http.ProblemDetail`, phù hợp mô hình **Problem Details for HTTP APIs (RFC 9457)**.
+Spring Framework 6+ / Spring Boot 3+ supports `org.springframework.http.ProblemDetail`, aligned with **Problem Details for HTTP APIs (RFC 9457)**.
 
-Ví dụ API trả:
+Example API response:
 
 ~~~http
 HTTP/1.1 409 Conflict
@@ -115,33 +115,33 @@ X-Request-Id: req-7e9b
   "type": "https://api.example.invalid/problems/order-version-conflict",
   "title": "Order version conflict",
   "status": 409,
-  "detail": "Đơn hàng đã thay đổi. Hãy tải lại trước khi cập nhật.",
+  "detail": "The order has changed. Please reload before updating.",
   "instance": "/api/orders/order-123",
   "code": "ORDER_VERSION_CONFLICT",
   "traceId": "01JTEST9H4V"
 }
 ~~~
 
-URL `example.invalid` là minh họa không truy cập được; production cần đăng ký namespace tài liệu lỗi ổn định của riêng mình. Trường `code` là extension field giúp client phân loại lỗi theo contract; `title/detail` cho người dùng, có thể được địa phương hóa.
+The URL `example.invalid` is an unreachable illustrative placeholder; production systems should register their own stable error documentation namespace. The `code` extension field lets clients switch on errors contractually, while `title`/`detail` target users and can be localized.
 
-### 2.1. Ý nghĩa các trường
+### 2.1. Field Semantics
 
-| Trường | Nguồn | Khuyến nghị |
+| Field | Source | Recommendation |
 | --- | --- | --- |
-| `type` | Định danh loại lỗi | URI cố định theo error code, không theo exception class |
-| `title` | Tên ngắn gọn, chung cho một loại | Không chứa PII |
-| `status` | Mã HTTP thực tế | Phải khớp response status |
-| `detail` | Mô tả tình huống cụ thể | Sanitized, hữu ích nhưng không lộ hạ tầng |
-| `instance` | Đường dẫn request | Không nhúng query token/secret nếu URL chứa thông tin nhạy cảm |
-| `code` | Public business error code | Bền vững để client xử lý |
-| `traceId` | Trace correlation | ID an toàn để support tra log |
-| `requestId` | Business idempotency/operation | Chỉ khi user được phép thấy |
-| `retryable` | Policy API, không từ một exception chung | Chỉ bật khi thật sự safe |
-| `violations` | Lỗi validation field-level | Không echo giá trị nhạy cảm |
+| `type` | Problem type identifier | Stable URI keyed by error code, never exception class |
+| `title` | Short generic name for the problem class | Free of PII |
+| `status` | Actual HTTP status code | Must match response status |
+| `detail` | Specific situation description | Sanitized, helpful, exposes no infrastructure |
+| `instance` | Request path | Omit query tokens/secrets if URL contains sensitive data |
+| `code` | Public business error code | Stable for client handling |
+| `traceId` | Trace correlation | Safe ID for support log lookup |
+| `requestId` | Business idempotency/operation ID | Include only if the caller is authorized to see it |
+| `retryable` | API policy, never raw exception inference | Enable only when genuinely safe |
+| `violations` | Field-level validation errors | Do not echo sensitive values |
 
-Không mặc định gửi `debugMessage`, `stackTrace`, `sqlpp`, `clusterHostname`, `bucketPassword` hoặc cause chain ra ngoài. Log nội bộ có thể giữ nguyên nhân đã redacted theo chính sách, response public chỉ cần contract chuẩn.
+Do not send `debugMessage`, `stackTrace`, `sqlpp`, `clusterHostname`, `bucketPassword`, or cause chains externally by default. Internal logs can retain redacted causes per policy, while public responses adhere to the clean contract.
 
-### 2.2. Nên thống nhất mã lỗi công khai
+### 2.2. Standardizing Public Error Codes
 
 ~~~text
 VALIDATION_FAILED
@@ -162,60 +162,60 @@ INTERNAL_DATA_ERROR
 INTERNAL_ERROR
 ~~~
 
-Không nhất thiết tạo một `code` cho từng SDK exception: SDK versions khác nhau có thể đưa ra subtype khác nhau nhưng policy HTTP không đổi.
+You do not need a separate `code` per SDK exception: different SDK releases may throw different subtypes while the HTTP policy stays constant.
 
-## 3. Bảng ánh xạ HTTP theo ý nghĩa của operation
+## 3. HTTP Mapping Table by Operation Semantics
 
-| Ngữ cảnh | HTTP gợi ý | Public `code` | Vì sao |
+| Context | Suggested HTTP | Public `code` | Rationale |
 | --- | --- | --- | --- |
-| Body sai cú pháp JSON / sai type request | `400 Bad Request` | `INVALID_REQUEST` | Không parse được yêu cầu |
-| Bean Validation thiếu/sai field | `400` hoặc `422` theo contract | `VALIDATION_FAILED` | Client cần sửa dữ liệu |
-| Client chưa xác thực | `401 Unauthorized` | `AUTHENTICATION_REQUIRED` | Lỗi xác thực **API client** |
-| Client không được phép thao tác Order | `403 Forbidden` | `ACCESS_DENIED` | Authorization của ứng dụng |
-| GET Order ID hợp lệ nhưng không có | `404 Not Found` | `ORDER_NOT_FOUND` | Resource không tồn tại theo contract |
-| POST create ID đã tồn tại | `409 Conflict` | `ORDER_ALREADY_EXISTS` | Xung đột với state |
-| PUT cập nhật entity dựa CAS cũ | `409` | `ORDER_VERSION_CONFLICT` | Không dùng HTTP conditional header |
-| PUT với `If-Match` không khớp ETag | `412 Precondition Failed` | `ORDER_PRECONDITION_FAILED` | HTTP conditional request failed |
-| PUT bắt buộc `If-Match` nhưng thiếu | `428 Precondition Required` | `ORDER_PRECONDITION_REQUIRED` | Yêu cầu tiền điều kiện |
-| Confirm Order bị hủy/đã hoàn tất | `409` | `ORDER_INVALID_TRANSITION` | Xung đột business state |
-| Tồn kho không đủ | `409` hoặc `422` theo API | `INVENTORY_INSUFFICIENT` | Nghiệp vụ từ chối, không retry mù |
-| Cùng idempotency key, payload khác | `409` | `REQUEST_PAYLOAD_MISMATCH` | Chống request replay sai |
-| Service chủ động giới hạn request rate | `429 Too Many Requests` | `RATE_LIMITED` | Chính sách throttling của API |
-| Couchbase tạm không khả dụng | `503 Service Unavailable` | `DEPENDENCY_UNAVAILABLE` | Server-side dependency lỗi |
-| Backend dependency timeout | `503` hoặc `504` theo architecture | `DEPENDENCY_TIMEOUT` | Không được nói resource thiếu |
-| Kết quả mutation không rõ | Theo status-lookup protocol | `WRITE_OUTCOME_UNKNOWN` | Có thể đã được áp dụng |
-| JSON lưu trong DB không map được | `500 Internal Server Error` | `INTERNAL_DATA_ERROR` | Dữ liệu tồn tại nhưng schema/code sai |
-| SQL++ thiếu index do triển khai | `500`/`503` theo root cause | `QUERY_UNAVAILABLE` | Không phải client không tìm thấy |
-| Lỗi lập trình không biết trước | `500` | `INTERNAL_ERROR` | Lỗi nội bộ |
+| Malformed JSON body / wrong request type | `400 Bad Request` | `INVALID_REQUEST` | Request cannot be parsed |
+| Bean Validation missing/invalid field | `400` or `422` per contract | `VALIDATION_FAILED` | Client must fix input |
+| Unauthenticated caller | `401 Unauthorized` | `AUTHENTICATION_REQUIRED` | **API client** authentication failure |
+| Caller lacks permission on Order | `403 Forbidden` | `ACCESS_DENIED` | Application authorization failure |
+| GET valid Order ID that does not exist | `404 Not Found` | `ORDER_NOT_FOUND` | Resource missing per contract |
+| POST create with already-existing ID | `409 Conflict` | `ORDER_ALREADY_EXISTS` | Conflicts with existing state |
+| PUT updating entity with stale CAS | `409` | `ORDER_VERSION_CONFLICT` | Without HTTP conditional headers |
+| PUT with `If-Match` failing ETag match | `412 Precondition Failed` | `ORDER_PRECONDITION_FAILED` | HTTP conditional request failed |
+| PUT requiring `If-Match` when omitted | `428 Precondition Required` | `ORDER_PRECONDITION_REQUIRED` | Precondition header required |
+| Confirming a cancelled/completed Order | `409` | `ORDER_INVALID_TRANSITION` | Business state conflict |
+| Insufficient inventory | `409` or `422` per API | `INVENTORY_INSUFFICIENT` | Business rejection; no blind retry |
+| Same idempotency key, different payload | `409` | `REQUEST_PAYLOAD_MISMATCH` | Guards against invalid replay |
+| Service actively rate-limiting requests | `429 Too Many Requests` | `RATE_LIMITED` | API throttling policy |
+| Couchbase temporarily unavailable | `503 Service Unavailable` | `DEPENDENCY_UNAVAILABLE` | Server-side dependency outage |
+| Backend dependency timeout | `503` or `504` per architecture | `DEPENDENCY_TIMEOUT` | Never claim resource is missing |
+| Write mutation outcome uncertain | Per status-lookup protocol | `WRITE_OUTCOME_UNKNOWN` | Mutation may have applied |
+| Persisted JSON in DB fails mapping | `500 Internal Server Error` | `INTERNAL_DATA_ERROR` | Data exists, schema/code mismatch |
+| SQL++ missing index due to deployment | `500`/`503` per root cause | `QUERY_UNAVAILABLE` | Not a client “not found” |
+| Unexpected programming bug | `500` | `INTERNAL_ERROR` | Internal defect |
 
-**HTTP status là một quyết định API contract.** Bảng trên là lựa chọn thiết kế phù hợp phổ biến, không phải Spring Data tự áp cho mọi ứng dụng. Chọn và tài liệu hóa một policy nhất quán; ví dụ dùng `422` cho validation domain có thể hợp lý, nhưng đừng để cùng lỗi lúc trả `400` lúc trả `422` tùy đường code.
+**HTTP status is an API contract decision.** This table reflects common best-practice choices, not behavior Spring Data imposes automatically. Pick and document one consistent policy; e.g., using `422` for domain validation is fine, as long as the same error does not randomly return `400` on one path and `422` on another.
 
-### 3.1. Sự khác nhau giữa 409 và 412
+### 3.1. Difference Between 409 and 412
 
-- `409 Conflict`: application phát hiện trạng thái business/version đã thay đổi, không nhất thiết vì một HTTP conditional header.
-- `412 Precondition Failed`: client gửi `If-Match` hoặc điều kiện HTTP khác và điều kiện đó không đúng tại thời điểm xử lý.
-- `428 Precondition Required`: API yêu cầu conditional request, nhưng client bỏ qua `If-Match`.
+- `409 Conflict`: the application detects business state or version changed, not necessarily driven by an HTTP conditional header.
+- `412 Precondition Failed`: the client sent `If-Match` or another HTTP precondition and that precondition evaluated false at execution time.
+- `428 Precondition Required`: the API requires conditional requests, and the client omitted `If-Match`.
 
-Nếu API không hỗ trợ ETag/`If-Match`, đừng dùng `412` chỉ vì SDK có CAS. Ngược lại, nếu API công bố optimistic concurrency bằng HTTP ETag thì trả `409` cho mọi failed `If-Match` sẽ làm mất semantics chuẩn HTTP.
+If your API does not support ETag/`If-Match`, do not return `412` just because the SDK uses CAS. Conversely, if your API advertises optimistic concurrency via HTTP ETags, returning `409` for every failed `If-Match` breaks standard HTTP semantics.
 
-### 3.2. 404 so với 410 cho TTL và delete
+### 3.2. 404 vs. 410 for TTL and Delete
 
-`404` nói resource không khả dụng/không tìm thấy theo contract. `410 Gone` chỉ phù hợp nếu application **biết chắc resource đã từng tồn tại và đã bị loại bỏ vĩnh viễn** theo policy.
+`404` indicates the resource is unavailable or cannot be found per contract. `410 Gone` is appropriate only if the application **knows for certain the resource once existed and was permanently removed** by policy.
 
-Một Couchbase `findById` trả empty sau expiry **không chứng minh** resource từng tồn tại; nếu không có audit/tombstone lịch sử tin cậy, trả `404`. Không dùng `410` cho mọi document expired chỉ vì TTL được đặt.
+A Couchbase `findById` returning empty after expiry **does not prove** the resource ever existed; without reliable audit/tombstone history, return `404`. Never return `410` for every expired document simply because TTL was set.
 
-### 3.3. DELETE không tìm thấy: 204 hay 404?
+### 3.3. DELETE Not Found: 204 or 404?
 
-Cả hai có thể hợp lý tùy contract:
+Either can be valid depending on contract:
 
-- `DELETE` idempotent: trả `204 No Content` ngay cả khi key đã không còn, vì state mong muốn “không tồn tại” đã đạt.
-- `DELETE` yêu cầu resource phải tồn tại: trả `404` khi missing.
+- Idempotent `DELETE`: returns `204 No Content` even when the key is already absent, because the desired state (“does not exist”) is achieved.
+- Strict `DELETE` requiring existence: returns `404` when missing.
 
-Idempotent nghĩa là **thực hiện lại không tạo tác dụng phụ mới**, không bắt buộc tất cả lần gọi phải trả cùng HTTP status. Việc chọn `204`/`404` nên thống nhất trong OpenAPI/contract tests.
+Idempotency means **repeating the operation produces no new side effects**, not that every call must return the same HTTP status. Document the choice (`204` vs. `404`) consistently in OpenAPI and contract tests.
 
-## 4. Ranh giới lỗi trong Spring Data và Couchbase SDK
+## 4. Error Boundaries in Spring Data and Couchbase SDK
 
-Một operation có thể đi qua:
+An operation typically passes through:
 
 ~~~text
 HTTP request
@@ -228,42 +228,42 @@ HTTP request
   -> Couchbase Server
 ~~~
 
-Couchbase Java SDK ném các lỗi cụ thể từ `com.couchbase.client.core.error` hoặc các module transactions; Spring Data có thể dịch một số lỗi sang hệ `org.springframework.dao.DataAccessException` như `OptimisticLockingFailureException`.
+The Couchbase Java SDK throws specific exceptions from `com.couchbase.client.core.error` or transaction modules; Spring Data translates some into `org.springframework.dao.DataAccessException` subclasses like `OptimisticLockingFailureException`.
 
-### 4.1. Bảng nguồn lỗi tiêu biểu
+### 4.1. Typical Error Sources
 
-| Nguồn | Tên lỗi/mẫu lỗi | Mức nên phân loại |
+| Source | Error name / pattern | Appropriate classification layer |
 | --- | --- | --- |
-| Spring Data repository `findById` | `Optional.empty()` | Application decide missing |
+| Spring Data repository `findById` | `Optional.empty()` | Application decides missing semantics |
 | SDK `get`/`remove` | `DocumentNotFoundException` | Storage adapter |
 | SDK `insert` | `DocumentExistsException` | Storage adapter |
-| Repository `save` entity `@Version` stale | `OptimisticLockingFailureException` | Storage adapter/domain |
-| SDK conditional replace CAS stale | `CasMismatchException` | Storage adapter/domain |
-| SDK durability timeout/ambiguous | `AmbiguousTimeoutException` hoặc subtype theo SDK | Adapter → unknown outcome |
-| SDK connection/operation timeout | `UnambiguousTimeoutException` hoặc subtype | Adapter → transient failure, theo semantics |
-| SDK query | `CouchbaseException`, `QueryException` hoặc subtype/version | Adapter → query unavailable/syntax/index |
-| SDK resource routing | Bucket/scope/collection not found | Deployment/adapter, thường 5xx |
-| Converter/entity mapping | `MappingException` hoặc exception mapping cụ thể | Internal data quality |
-| SDK authentication/RBAC | `AuthenticationFailureException`/authorization subtype | Dependency configuration/security |
-| Couchbase Transactions | `TransactionFailedException`, `TransactionExpiredException` | Service phân loại cause |
+| Repository `save` with stale `@Version` | `OptimisticLockingFailureException` | Storage adapter/domain |
+| SDK conditional replace with stale CAS | `CasMismatchException` | Storage adapter/domain |
+| SDK durability timeout/ambiguous | `AmbiguousTimeoutException` or SDK subtype | Adapter → unknown outcome |
+| SDK connection/operation timeout | `UnambiguousTimeoutException` or subtype | Adapter → transient failure per semantics |
+| SDK query | `CouchbaseException`, `QueryException`, or subtype/version | Adapter → query unavailable/syntax/index |
+| SDK resource routing | Bucket/scope/collection not found | Deployment/adapter, typically 5xx |
+| Converter/entity mapping | `MappingException` or concrete mapping error | Internal data quality |
+| SDK authentication/RBAC | `AuthenticationFailureException`/authz subtype | Dependency configuration/security |
+| Couchbase Transactions | `TransactionFailedException`, `TransactionExpiredException` | Service classifies `cause` |
 | Couchbase Transactions | `TransactionCommitAmbiguousException` | Unknown outcome protocol |
 
-Tên và inheritance của một số SDK exceptions thay đổi theo release. **Không dựa vào string match của exception message** như `contains("CAS")`/`contains("index")`; dùng type, cause chain, error context SDK và version đã được pin.
+Some SDK exception names and hierarchies change across releases. **Never rely on string matching exception messages** like `contains("CAS")` or `contains("index")`; rely on exception types, cause chains, SDK error context, and pinned dependency versions.
 
-### 4.2. Một số lỗi không bao giờ nên trở thành 4xx của client
+### 4.2. Failures That Must Never Become Client 4xx Errors
 
-- Ứng dụng cấu hình nhầm scope/collection không tồn tại.
-- Username/password Couchbase bị rotation làm SDK không thể login.
-- Thiếu Query Index hoặc index chưa ONLINE khi API cần query.
-- Lỗi mapping document cũ sau khi deploy schema mới.
-- SDK connection timeout vì cluster quá tải.
-- Transaction durability impossible do bucket replica count/topology.
+- Application misconfigured a non-existent scope or collection.
+- Rotated Couchbase username/password preventing SDK login.
+- Missing Query Index or index not yet ONLINE when an API executes queries.
+- Legacy document mapping failure after deploying a new schema.
+- SDK connection timeouts due to cluster overload.
+- Transaction durability impossible caused by bucket replica count or topology.
 
-Đó thường là lỗi **server/dependency/configuration**. Trả `404`/`401`/`400` cho client trong các trường hợp này vừa sai ý nghĩa vừa làm bộ phận vận hành bỏ lỡ sự cố.
+These are **server/dependency/configuration faults**. Returning `404`/`401`/`400` to clients both misleads callers and causes operations teams to miss real incidents.
 
-## 5. Thiết kế storage port không rò rỉ exception SDK
+## 5. Designing a Storage Port Without Leaking SDK Exceptions
 
-Giữ ranh giới domain bằng interface:
+Protect the domain boundary with a clean interface:
 
 ~~~java
 package com.example.shop.order;
@@ -278,9 +278,9 @@ public interface OrderStore {
 }
 ~~~
 
-Application service chỉ biết `OrderStore`, không phụ thuộc trực tiếp vào `DocumentNotFoundException` hoặc `CasMismatchException`. SDK adapter đảm nhiệm chuyển lỗi kỹ thuật thành nhóm lỗi ổn định.
+The application service knows only `OrderStore` and never imports `DocumentNotFoundException` or `CasMismatchException`. The SDK adapter translates technical exceptions into stable application failure categories.
 
-### 5.1. Kiểu lỗi application
+### 5.1. Application Failure Types
 
 ~~~java
 package com.example.shop.order;
@@ -317,9 +317,9 @@ public final class OrderInvalidState extends OrderFailure {
 }
 ~~~
 
-Đây là ví dụ type hierarchy có chủ đích, không bắt buộc mọi dự án phải dùng sealed classes. Cần thêm các lỗi chung `DependencyUnavailable`, `UnknownWriteOutcome` và validation/domain failures khác mà không làm các service business import trực tiếp SDK types.
+This is an intentional illustrative type hierarchy—projects are not forced to use sealed classes. Add shared failures such as `DependencyUnavailable`, `UnknownWriteOutcome`, and domain validation errors so business services never import SDK types directly.
 
-### 5.2. Lỗi không tồn tại là một kết quả hợp lệ khi đọc
+### 5.2. Missing Data as a Valid Read Result
 
 ~~~java
 public Order getRequired(OrderId id) {
@@ -328,11 +328,11 @@ public Order getRequired(OrderId id) {
 }
 ~~~
 
-`OrderStore.findById` trả `Optional.empty` khi key không có; **service** quyết định API GET required nên ném `OrderMissing`. Ở workflow “nếu chưa có thì tạo”, empty có thể là nhánh bình thường, không phải 404 ngay lập tức.
+`OrderStore.findById` returns `Optional.empty` when a key is absent; the **service** decides that a required GET throws `OrderMissing`. In a “create if absent” workflow, empty is a normal branch rather than an immediate 404.
 
-### 5.3. Đừng trộn lỗi domain với HTTP framework quá sớm
+### 5.3. Do Not Mix Domain Errors with HTTP Frameworks Prematurely
 
-Sai:
+Wrong:
 
 ~~~java
 public Order confirm(OrderId id) {
@@ -344,11 +344,11 @@ public Order confirm(OrderId id) {
 ~~~
 
 
-## 6. Adapter dịch lỗi cụ thể từ Couchbase SDK
+## 6. Adapters Translating Specific Couchbase SDK Errors
 
-Một adapter SDK cho `create` cần **insert-only** để phát hiện duplicate key. `upsert` mặc định có thể ghi đè document cũ nên không phù hợp nếu API POST hứa “tạo mới hoặc conflict”.
+An SDK adapter for `create` needs **insert-only** semantics to detect duplicate keys. `upsert` overwrites existing documents by default and violates a POST contract promising “create new or conflict.”
 
-### 6.1. Ghi create với Collection.insert
+### 6.1. Create-Only Writes with `Collection.insert`
 
 ~~~java
 package com.example.shop.order.persistence;
@@ -379,11 +379,11 @@ public final class CouchbaseOrderWriter {
 }
 ~~~
 
-`UnknownWriteOutcome` là lỗi application riêng của dự án (ví dụ class extends `RuntimeException`, giữ operation ID cho reconciliation nội bộ). Mẫu này cố ý **không catch tất cả CouchbaseException rồi trả duplicate**. Nếu SDK không chắc server đã commit sau timeout, adapter không được nói “tạo đơn thất bại, cứ thử lại với ID mới”.
+`UnknownWriteOutcome` is a project-defined application exception (e.g., extending `RuntimeException` and carrying an operation ID for internal reconciliation). Notice this intentionally **does not catch every `CouchbaseException` and report duplicate**. If the SDK cannot confirm whether the server committed after a timeout, the adapter must never say “order creation failed, retry with a new ID.”
 
-### 6.2. Không dựa vào exists trước insert để bảo đảm unique
+### 6.2. Do Not Rely on `exists` Before `insert` for Uniqueness
 
-Sai:
+Wrong:
 
 ~~~java
 if (!orders.exists(key).exists()) {
@@ -391,11 +391,11 @@ if (!orders.exists(key).exists()) {
 }
 ~~~
 
-Hai requests có thể cùng thấy key vắng rồi cả hai `upsert`. Không có conditional insert, client có thể nhận hai lần “đã tạo” nhưng record cuối đã bị ghi đè.
+Two concurrent requests can both observe the key absent and both call `upsert`. Without a conditional insert, both callers may receive “created” while the second silently overwrites the first.
 
-Đúng là dùng `insert` duy nhất theo key xác định, nhận `DocumentExistsException` cho collision thực. Khi create dùng Spring Data repository, cần kiểm tra đường `save`/newness detection; không **giả định** repository `save` luôn là insert-only.
+Instead, perform a single `insert` on the deterministic key and catch `DocumentExistsException` for real collisions. When creating via a Spring Data repository, inspect its `save` path and newness detection; never **assume** repository `save` always behaves as insert-only.
 
-### 6.3. SDK get not-found và repository findById khác nhau
+### 6.3. SDK `get` Not-Found vs. Repository `findById`
 
 SDK:
 
@@ -403,7 +403,7 @@ SDK:
 try {
     return orders.get(key).contentAsObject();
 } catch (DocumentNotFoundException notFound) {
-    return null; // Adapter có thể đổi thành Optional.empty().
+    return null; // Adapter can convert to Optional.empty().
 }
 ~~~
 
@@ -414,9 +414,9 @@ Optional<OrderDocument> found =
     repository.findById(key);
 ~~~
 
-Nhiều Spring Data repository APIs thể hiện missing qua `Optional.empty()`, còn SDK `Collection.get` thông thường ném `DocumentNotFoundException`. Adapter nên thống nhất **một** contract `Optional<Order>` cho use case đọc tùy chọn; đừng để controller bắt hai cơ chế riêng.
+Many Spring Data repository APIs represent missing documents with `Optional.empty()`, whereas regular SDK `Collection.get` throws `DocumentNotFoundException`. Adapters should standardize on **one** `Optional<Order>` contract for optional reads rather than making controllers handle two different mechanisms.
 
-### 6.4. SDK `replace` với CAS guard
+### 6.4. SDK `replace` with a CAS Guard
 
 ~~~java
 import static com.couchbase.client.java.kv.ReplaceOptions.replaceOptions;
@@ -436,11 +436,11 @@ public void replaceWhenUnchanged(
 }
 ~~~
 
-`CasMismatchException` chứng minh expected CAS **không còn khớp**. Không tạo CAS bằng `currentCas + 1`, vì CAS là token opaque của Server. Một `DocumentNotFoundException` khi replace có thể do document bị xóa/TTL hết hạn, và business service có thể chọn `404` hay `409` tùy operation.
+`CasMismatchException` proves the expected CAS **no longer matches**. Never fabricate a CAS via `currentCas + 1`, as CAS is an opaque server token. A `DocumentNotFoundException` during `replace` can indicate deletion or TTL expiration, and the business service chooses `404` or `409` depending on the operation.
 
-### 6.5. Spring Data optimistic locking
+### 6.5. Spring Data Optimistic Locking
 
-Với entity:
+With entity:
 
 ~~~java
 @Document
@@ -468,7 +468,7 @@ interface OrderRepository
         extends CouchbaseRepository<OrderDocument, String> {}
 ~~~
 
-Test CAS đúng:
+Proper CAS test:
 
 ~~~java
 repository.save(new OrderDocument(key, "DRAFT"));
@@ -484,25 +484,25 @@ assertThrows(OptimisticLockingFailureException.class,
     () -> repository.save(writerB));
 ~~~
 
-Mỗi writer dùng **hai snapshots độc lập, cùng CAS cũ**. Nếu writer B đọc lại sau khi A save, nó có CAS mới và có thể ghi thành công. Service dịch optimistic conflict thành `OrderVersionConflict` hoặc `ConditionalWriteFailed`, còn HTTP advice quyết định `409`/`412` theo contract.
+Each writer holds **two independent snapshots with the same initial CAS**. If writer B reloads after writer A saves, it receives the updated CAS and can write successfully. The service translates the optimistic conflict into `OrderVersionConflict` or `ConditionalWriteFailed`, and HTTP advice maps that to `409`/`412` per contract.
 
-### 6.6. Không nuốt lỗi ở repository/template
+### 6.6. Never Swallow Exceptions in Repository or Template Calls
 
-Sai:
+Wrong:
 
 ~~~java
 try {
     repository.save(order);
 } catch (DataAccessException ex) {
-    return order; // SAI: trả entity như thể đã persist.
+    return order; // WRONG: returns entity as though it persisted.
 }
 ~~~
 
-Sau lỗi I/O, transaction, CAS hoặc converter, **không thể nói thành công** chỉ vì object Java vẫn có giá trị. Với reactive `onErrorResume(ex -> Mono.just(order))` còn nguy hiểm hơn: API có thể báo success dù mutation không hoàn tất.
+After an I/O, transaction, CAS, or converter failure, you **cannot report success** merely because the Java object holds valid fields. In reactive code, `.onErrorResume(ex -> Mono.just(order))` is even worse: the API may report success even though the mutation never persisted.
 
-## 7. Mapping lỗi service: context business quyết định kết quả
+## 7. Service-Layer Error Mapping: Business Context Decides the Outcome
 
-Mô hình use case:
+Use-case structure:
 
 ~~~java
 @Service
@@ -515,7 +515,7 @@ public class OrderApplicationService {
     }
 
     public Order getRequired(String rawId) {
-        OrderId id = OrderId.parse(rawId); // Có validation.
+        OrderId id = OrderId.parse(rawId); // Includes validation.
         return store.findById(id).orElseThrow(OrderMissing::new);
     }
 
@@ -539,27 +539,27 @@ public class OrderApplicationService {
 }
 ~~~
 
-`OrderId.parse`, `CreateOrderCommand` và `Order.newDraft` là domain APIs minh họa, không phải lớp có sẵn trong Spring Data. Cấu trúc có lợi ở chỗ **validation và state machine không gắn HTTP**, còn persistence adapter chỉ dịch lỗi kỹ thuật.
+`OrderId.parse`, `CreateOrderCommand`, and `Order.newDraft` are illustrative domain APIs, not built-in Spring Data types. Keeping **validation and state machines decoupled from HTTP** lets persistence adapters focus purely on translating technical errors.
 
-### 7.1. Chọn policy cho delete và confirm
+### 7.1. Choosing Policies for Delete and Confirm
 
 | Operation | Storage condition | Business interpretation |
 | --- | --- | --- |
 | `GET /orders/{id}` | `findById` empty | `OrderMissing` → 404 |
-| `DELETE /orders/{id}` idempotent | key absent | Có thể 204, không cần ném lỗi |
-| `DELETE /orders/{id}` strict | key absent | 404 theo contract |
+| Idempotent `DELETE /orders/{id}` | key absent | May return 204 without throwing |
+| Strict `DELETE /orders/{id}` | key absent | 404 per contract |
 | `POST /orders/{id}/confirm` | Order absent | 404 |
-| Confirm | Order exists, state CANCELLED | `OrderInvalidState` → 409 |
-| Confirm | Stock missing | Inventory inconsistency/conflict, không tự gọi Order missing |
-| Confirm | CAS conflict | Reload/409 theo policy |
-| Confirm | Transaction failed do business exception | Trả business code theo cause |
-| Confirm | Commit ambiguous | Tra cứu operation ID, không báo “rolled back” |
+| Confirm | Order exists, state `CANCELLED` | `OrderInvalidState` → 409 |
+| Confirm | Stock missing | Inventory inconsistency/conflict; do not call it Order missing |
+| Confirm | CAS conflict | Reload / 409 per policy |
+| Confirm | Transaction failed due to business exception | Return business code matching `cause` |
+| Confirm | Commit ambiguous | Look up operation ID; never claim “rolled back” |
 
-Một exception không mang đủ ngữ cảnh để chọn HTTP status nếu service chưa phân biệt request semantic.
+A raw storage exception alone does not carry enough context to choose an HTTP status until the service establishes the request semantics.
 
-### 7.2. Mapping lỗi vào miền không làm mất nguyên nhân nội bộ
+### 7.2. Domain Error Mapping Preserves Internal Causes
 
-Một lớp exception application nên giữ `cause` để log/tracing:
+Application exception classes should retain `cause` for logging and tracing:
 
 ~~~java
 public final class UnknownWriteOutcome extends RuntimeException {
@@ -579,11 +579,11 @@ public final class UnknownWriteOutcome extends RuntimeException {
 }
 ~~~
 
-`resourceKey` dùng cho nội bộ, **không tự đưa vào ProblemDetail** nếu key chứa tenant/user IDs. Với log, ưu tiên trace/operation ID và có thể hash resource key nếu cần.
+`resourceKey` is strictly internal—**never copy it directly into `ProblemDetail`** if it embeds tenant or user IDs. In logs, prefer trace/operation IDs and hash resource keys if needed.
 
-## 8. @RestControllerAdvice trả ProblemDetail không lộ hạ tầng
+## 8. `@RestControllerAdvice` Returning `ProblemDetail` Without Leaking Infrastructure
 
-Ví dụ Spring Boot 3.x / Spring Framework 6.x, Java 17+:
+Spring Boot 3.x / Spring Framework 6.x, Java 17+ example:
 
 ~~~java
 package com.example.shop.api;
@@ -607,7 +607,7 @@ public class OrderProblemAdvice {
             OrderMissing ex, HttpServletRequest request) {
         return problem(HttpStatus.NOT_FOUND,
             "ORDER_NOT_FOUND", "Order not found",
-            "Không tìm thấy đơn hàng.", request);
+            "Order could not be found.", request);
     }
 
     @ExceptionHandler(OrderAlreadyExists.class)
@@ -615,7 +615,7 @@ public class OrderProblemAdvice {
             OrderAlreadyExists ex, HttpServletRequest request) {
         return problem(HttpStatus.CONFLICT,
             "ORDER_ALREADY_EXISTS", "Order already exists",
-            "Mã đơn hàng đã tồn tại.", request);
+            "An order with this identifier already exists.", request);
     }
 
     @ExceptionHandler(OrderVersionConflict.class)
@@ -623,7 +623,7 @@ public class OrderProblemAdvice {
             OrderVersionConflict ex, HttpServletRequest request) {
         return problem(HttpStatus.CONFLICT,
             "ORDER_VERSION_CONFLICT", "Order was changed",
-            "Đơn hàng đã được cập nhật. Hãy tải lại.", request);
+            "The order was updated concurrently. Please reload.", request);
     }
 
     @ExceptionHandler(OrderInvalidState.class)
@@ -631,7 +631,7 @@ public class OrderProblemAdvice {
             OrderInvalidState ex, HttpServletRequest request) {
         return problem(HttpStatus.CONFLICT,
             "ORDER_INVALID_STATE", "Invalid order transition",
-            "Đơn hàng không ở trạng thái cho phép thao tác.",
+            "The order is not in a valid state for this action.",
             request);
     }
 
@@ -647,11 +647,11 @@ public class OrderProblemAdvice {
                 + code.toLowerCase(java.util.Locale.ROOT)
                       .replace('_', '-')));
 
-        // Chỉ dùng requestURI nếu API không đặt secrets/token trong path.
+        // Only use requestURI if the API keeps secrets/tokens out of URL paths.
         p.setInstance(URI.create(request.getRequestURI()));
         p.setProperty("code", code);
 
-        // API hiện tại lấy trace ID từ tracing context khi có.
+        // Fetch trace ID from the tracing context when present.
         String traceId = org.slf4j.MDC.get("traceId");
         if (traceId != null && !traceId.isBlank()) {
             p.setProperty("traceId", traceId);
@@ -664,21 +664,21 @@ public class OrderProblemAdvice {
 }
 ~~~
 
-Đây là skeleton minh họa; nếu dùng `@ControllerAdvice` có thứ tự ưu tiên khác hoặc mở rộng `ResponseEntityExceptionHandler`, cần kiểm tra handlers mặc định (validation, JSON parse, no-handler, security) **không bị một catch-all ghi đè**. Với WebFlux, thay `HttpServletRequest` bằng `ServerWebExchange`/API tương ứng.
+This is an illustrative skeleton; if you use multiple `@ControllerAdvice` beans with precedence rules or extend `ResponseEntityExceptionHandler`, verify that default handlers (validation, JSON parsing, no-handler, security) **are not overridden by a catch-all**. In WebFlux, replace `HttpServletRequest` with `ServerWebExchange` or the reactive API equivalent.
 
-### 8.1. Dùng properties trong ProblemDetail có chủ đích
+### 8.1. Using `ProblemDetail` Properties Intentionally
 
-Spring `ProblemDetail.setProperty("code", ...)` thêm extension field. Lúc JSON serialization qua Spring MVC, các properties có thể được phát ra ở root đúng hợp đồng Problem Details. Không tự bọc:
+`ProblemDetail.setProperty("code", ...)` adds an extension field. During JSON serialization in Spring MVC, those properties serialize cleanly at the top level per the Problem Details spec. Do not wrap them manually as:
 
 ~~~json
 {"error":{"problem":{"code":"..."}}}
 ~~~
 
-nếu OpenAPI đã công bố `application/problem+json` chuẩn; hai response schema khác nhau sẽ làm client parser khó tái sử dụng.
+if OpenAPI specifies standard `application/problem+json`; mixing two incompatible response schemas breaks reusable client parsers.
 
-### 8.2. Validation request và error handling của Spring MVC
+### 8.2. Request Validation and Spring MVC Error Handling
 
-Các lỗi request body invalid có thể gồm:
+Request-body validation handlers can include:
 
 ~~~java
 import org.springframework.web.bind.MethodArgumentNotValidException;
@@ -690,7 +690,7 @@ ResponseEntity<ProblemDetail> validation(
         HttpServletRequest request) {
     return problem(HttpStatus.BAD_REQUEST,
         "VALIDATION_FAILED", "Invalid request",
-        "Dữ liệu yêu cầu không hợp lệ.", request);
+        "Request payload failed validation.", request);
 }
 
 @ExceptionHandler(HttpMessageNotReadableException.class)
@@ -699,19 +699,19 @@ ResponseEntity<ProblemDetail> invalidJson(
         HttpServletRequest request) {
     return problem(HttpStatus.BAD_REQUEST,
         "INVALID_REQUEST", "Unreadable JSON",
-        "Không thể đọc JSON theo schema của API.", request);
+        "Request JSON does not conform to the API schema.", request);
 }
 ~~~
 
-Có thể thêm `violations` dạng whitelist tên field/code, nhưng không phản chiếu raw value/mật khẩu/token từ request body. Tách **request JSON parse error (4xx)** khỏi **JSON đã lưu trong Couchbase không map được (5xx)**.
+You can attach a `violations` list containing whitelisted field names/codes, while never echoing raw secret/password/token values from the request body. Keep **incoming request JSON parse errors (4xx)** strictly separate from **stored Couchbase JSON mapping errors (5xx)**.
 
-### 8.3. API authentication không giống Couchbase authentication
+### 8.3. API Authentication Is Distinct from Couchbase Authentication
 
-Spring Security có filter chain cho 401/403 API client. Một `CouchbaseException` do credentials kết nối cluster sai **không** được dịch sang `401` dành cho người gọi. Với Spring Security, các lỗi `AuthenticationException`/`AccessDeniedException` thường được xử lý tại security filter/entrypoint; không tạo catch-all ControllerAdvice khiến chúng biến thành 500 hoặc rò thông tin.
+Spring Security manages a filter chain for API client 401/403 responses. A `CouchbaseException` caused by wrong cluster credentials **must never** be translated into a `401` sent to the API caller. In Spring Security, `AuthenticationException`/`AccessDeniedException` are typically handled by security filters/entry points; never add a catch-all `ControllerAdvice` that turns them into 500s or leaks details.
 
-### 8.4. Không lộ exception message
+### 8.4. Never Expose Raw Exception Messages
 
-Sai:
+Wrong:
 
 ~~~java
 p.setDetail(ex.getMessage());
@@ -720,11 +720,11 @@ p.setProperty("sql", statement);
 p.setProperty("bucket", bucketName);
 ~~~
 
-Một message có thể chứa tên cluster/collection, query statements, document keys, token hoặc nguyên nhân hạ tầng. Trả thông điệp được soạn theo `code`; log chi tiết sanitized riêng với correlation ID.
+Exception messages can contain cluster/collection names, query statements, document keys, tokens, or infrastructure internals. Return curated messages keyed by `code`, and write sanitized details internally alongside the correlation ID.
 
-## 9. ETag và CAS: từ optimistic locking đến HTTP preconditions
+## 9. ETag and CAS: From Optimistic Locking to HTTP Preconditions
 
-Ứng dụng muốn client tránh lost update khi chỉnh Order:
+To prevent lost updates when clients edit an Order:
 
 ~~~text
 GET /api/orders/order-123
@@ -733,38 +733,38 @@ GET /api/orders/order-123
 
 PUT /api/orders/order-123
 If-Match: "v1encodedtoken"
-→ 200 OK + ETag mới
-hoặc → 412 Precondition Failed
+→ 200 OK + new ETag
+or → 412 Precondition Failed
 ~~~
 
-### 9.1. CAS là token nội bộ, ETag là hợp đồng HTTP
+### 9.1. CAS Is an Internal Token; ETag Is the HTTP Contract
 
-`@Version Long` trong Spring Data Couchbase giữ CAS metadata, còn `ETag` là HTTP entity validator. Có thể xây strong ETag từ CAS qua encoding an toàn/ổn định, nhưng **không trả CAS như business version tăng một đơn vị** và không cho client tự đoán version.
+`@Version Long` in Spring Data Couchbase holds CAS metadata, whereas `ETag` is the HTTP entity validator. You can derive a strong ETag from CAS using a safe, deterministic encoding, while **never exposing CAS as an incrementing +1 business version** or letting clients guess versions.
 
-Khuyến nghị: adapter/hàm ETag codec chịu trách nhiệm chuyển CAS opaque thành ETag; service so request ETag với snapshot server đọc rồi ghi bằng CAS guard. Nếu application dùng projection/snapshot không phản ánh toàn entity thì cần thiết kế validator tương ứng, không mặc định CAS của một document đã bao phủ mọi tài nguyên phụ thuộc.
+Recommendation: let an adapter/ETag codec convert opaque CAS values into ETags; have the service verify the incoming ETag against the loaded server snapshot and perform a CAS-guarded write. If an API uses projections or aggregates spanning multiple documents, design a validator covering all relevant dependencies rather than assuming a single document’s CAS protects everything.
 
-### 9.2. Ba kết quả của PUT có If-Match
+### 9.2. Three Outcomes of `PUT` with `If-Match`
 
 ~~~mermaid
 flowchart TD
-    A["PUT /orders/123"] --> B{"If-Match có?"}
-    B -->|Không| C["428 Precondition Required"]
-    B -->|Có| D["Đọc Order từ KV"]
-    D --> E{"Order có?"}
-    E -->|Không| F["404 Not Found"]
-    E -->|Có| G{"ETag hiện tại khớp?"}
-    G -->|Không| H["412 Precondition Failed"]
-    G -->|Có| I["Validate domain + save CAS"]
-    I --> J{"CAS stale khi ghi?"}
-    J -->|Có| H
-    J -->|Không| K["200 OK với ETag mới"]
+    A["PUT /orders/123"] --> B{"If-Match present?"}
+    B -->|No| C["428 Precondition Required"]
+    B -->|Yes| D["Read Order from KV"]
+    D --> E{"Order exists?"}
+    E -->|No| F["404 Not Found"]
+    E -->|Yes| G{"Current ETag matches?"}
+    G -->|No| H["412 Precondition Failed"]
+    G -->|Yes| I["Validate domain + CAS save"]
+    I --> J{"CAS stale on write?"}
+    J -->|Yes| H
+    J -->|No| K["200 OK with new ETag"]
 ~~~
 
-Nếu API yêu cầu `If-Match` và thiếu header, `428` diễn đạt đúng precondition policy. Khi precondition khác, `412`. Nếu operation không sử dụng HTTP conditional request nhưng service phát hiện optimistic conflict bằng `@Version`, `409` là hợp lý.
+When the API mandates `If-Match` and the header is missing, `428` expresses the precondition policy accurately. When the precondition fails, return `412`. For non-conditional operations detecting `@Version` optimistic conflicts, `409` is appropriate.
 
-### 9.3. Check-then-save không loại bỏ race
+### 9.3. Check-Then-Save Does Not Eliminate Races
 
-Sai:
+Wrong:
 
 ~~~java
 if (current.getCas().equals(expectedCas)) {
@@ -772,92 +772,92 @@ if (current.getCas().equals(expectedCas)) {
 }
 ~~~
 
-Hai threads có thể đều kiểm tra CAS đúng trước khi một thread save. Phải **ghi có CAS condition**, thông qua `repository.save` với `@Version` hoặc SDK `replaceOptions().cas(expectedCas)`.
+Two threads can both pass the CAS check before either writes. You must **perform a CAS-conditioned write** via `repository.save` with `@Version` or SDK `replaceOptions().cas(expectedCas)`.
 
-### 9.4. Delete với If-Match
+### 9.4. Conditional Delete with `If-Match`
 
-Tương tự, nếu API hỗ trợ conditional DELETE, stale ETag là `412`, nhưng client cần biết contract “delete absent” là `404` hay `204`. Một CAS conflict trong DB cùng lúc delete không tự động chuyển thành 500; controller/service phải biểu thị precondition failed khi xác nhận từ state.
+Similarly, if an API supports conditional DELETE, a stale ETag returns `412`, while callers also need clear documentation on whether deleting an already-absent key returns `404` or `204`. A concurrent DB CAS conflict during deletion must not become an accidental 500; translate it to precondition failed once confirmed against current state.
 
-## 10. TTL, document missing và lỗi do sai keyspace
+## 10. TTL, Missing Documents, and Keyspace Misconfiguration Errors
 
-TTL của Couchbase làm **cả document** hết hạn; `@Document(expiry=...)`, bucket/collection maxTTL và SDK expiry options ảnh hưởng đến thời điểm KV không còn thấy document.
+Couchbase TTL expires **entire documents**; `@Document(expiry=...)`, bucket/collection maxTTL, and SDK expiry options govern when KV stops returning a document.
 
-### 10.1. TTL hết hạn không phải connection error
+### 10.1. TTL Expiration Is Not a Connection Error
 
 ~~~java
 Optional<OrderDocument> order = repository.findById(key);
 
 if (order.isEmpty()) {
-    throw new OrderMissing(); // API GET required → thường 404.
+    throw new OrderMissing(); // Required GET API → typically 404.
 }
 ~~~
 
-`isEmpty()` **không chứng minh** document từng tồn tại rồi mới hết hạn. Khi không có audit/tombstone đáng tin, nên trả 404 thay vì 410. Chỉ dùng `410 Gone` nếu application biết chắc tài nguyên đã bị loại bỏ vĩnh viễn và hợp đồng công khai 410.
+`isEmpty()` **does not prove** the document once existed and expired. Without reliable audit/tombstone records, return `404` instead of `410`. Reserve `410 Gone` for cases where the application knows for certain the resource was permanently retired and documents 410 in its contract.
 
-### 10.2. Không biến sai route thành 404 hợp lệ
+### 10.2. Never Turn Routing Bugs into Valid 404s
 
-Nếu repository cấu hình nhầm `shop_live.commerce.orders` sang `shop_stage.commerce.orders` và ở bucket kia không có key, một `findById` có thể trả empty, tạo false 404. Vì thế cần:
+If a repository mistakenly points to `shop_stage.commerce.orders` instead of `shop_live.commerce.orders` and the key is absent there, `findById` returns empty, producing a false 404. Mitigate this with:
 
-- Startup checks cho cluster/bucket/scope/collection và RBAC.
-- Sentinel/canary data và integration contract tests cho routing.
-- Không fallback về default bucket khi config đích thiếu.
-- Tách test “đúng keyspace” khỏi “document missing”.
-- Không lấy bucket/cluster từ request input chưa xác thực.
+- Startup checks for cluster/bucket/scope/collection and RBAC.
+- Sentinel/canary documents and routing integration contract tests.
+- Never falling back to a default bucket when target config is missing.
+- Keeping “correct keyspace” tests separate from “document missing” tests.
+- Never deriving bucket or cluster names from untrusted request input.
 
-### 10.3. Missing vì delete race khi đang update
+### 10.3. Missing Due to a Delete Race During Update
 
 ~~~text
-T0: PUT đọc Order + CAS C0
-T1: Request khác DELETE Order
-T2: PUT replace với CAS C0
-T3: Server trả DocumentNotFound
+T0: PUT reads Order + CAS C0
+T1: Another request DELETEs Order
+T2: PUT replace with CAS C0
+T3: Server returns DocumentNotFound
 ~~~
 
-PUT yêu cầu resource đang tồn tại có thể trả `404`; PUT sử dụng `If-Match` và xử lý theo HTTP precondition contract có thể trả `412`; confirm order theo business rule có thể trả `409`. **Context service** mới xác định được ý nghĩa.
+A `PUT` requiring an existing resource can return `404`; a conditional `PUT` using `If-Match` per HTTP precondition rules can return `412`; an order confirmation subject to business rules can return `409`. **Service context** determines the intended meaning.
 
-## 11. SQL++: thiếu index, query lỗi và visibility lag
+## 11. SQL++: Missing Indexes, Query Errors, and Visibility Lag
 
-Couchbase KV `findById` không cần secondary index, nhưng derived query/`@Query` thường dùng SQL++ qua Query/Index Services. Một API tìm kiếm có thể thất bại trong khi GET by key vẫn thành công.
+Couchbase KV `findById` needs no secondary index, whereas derived queries/`@Query` typically execute SQL++ via Query/Index Services. Search endpoints can therefore fail while key-based GET continues succeeding.
 
-### 11.1. SQL++ failure không phải “không tìm thấy dữ liệu”
+### 11.1. SQL++ Failure Is Not “No Data Found”
 
-| Tình huống | HTTP policy phù hợp |
+| Scenario | Appropriate HTTP policy |
 | --- | --- |
-| Query hợp lệ, zero rows | `200 OK` với mảng rỗng đối với search endpoint |
-| Client gửi filter không hợp lệ | `400`/`422` tùy validation contract |
-| SQL++ syntax lỗi do developer | `500`, sửa code/deployment |
-| Thiếu index cần thiết | `500` hoặc `503` nếu tạm thời đang build/recover |
+| Valid query, zero rows | `200 OK` with empty array for search endpoints |
+| Client supplies invalid filter | `400`/`422` per validation contract |
+| Developer SQL++ syntax bug | `500`; fix code/deployment |
+| Missing required index | `500` or `503` if temporarily building/recovering |
 | Query/Index Service unavailable | `503 DEPENDENCY_UNAVAILABLE` |
-| Query timeout do overload/scan wait | `503 DEPENDENCY_TIMEOUT` hoặc gateway-specific `504` |
-| Query rỗng vì index lag | Không nên giả định resource không tồn tại |
-| Permission denied bởi Couchbase RBAC | Server-side security/config issue, không phải 403 client tự động |
+| Query timeout from overload/scan wait | `503 DEPENDENCY_TIMEOUT` or gateway-specific `504` |
+| Empty query result due to index lag | Never assume the resource does not exist |
+| Denied by Couchbase RBAC | Server-side security/config fault, never automatic client 403 |
 
-Một lỗi “No index available” không được che bằng `Collections.emptyList()` hay 404. Tên/cú pháp index là chi tiết nội bộ, không xuất vào public ProblemDetail.
+A “No index available” error must never be masked with `Collections.emptyList()` or 404. Index names and syntax are internal details and must stay out of public `ProblemDetail` payloads.
 
-### 11.2. Eventual index consistency gây “không thấy vừa tạo”
+### 11.2. Eventual Index Consistency Causes “Just-Created Not Visible”
 
 ~~~text
-T0: KV insert Order thành công
-T1: KV get(OrderID) → có Order
-T2: SQL++ NOT_BOUNDED → có thể chưa thấy Order
-T3: Index Service bắt kịp → SQL++ trả Order
+T0: KV insert Order succeeds
+T1: KV get(OrderID) → Order found
+T2: SQL++ NOT_BOUNDED → may not see Order yet
+T3: Index Service catches up → SQL++ returns Order
 ~~~
 
-Nếu API hứa read-your-own-writes sau create:
+If an API promises read-your-own-writes right after create:
 
-- Dùng `REQUEST_PLUS` trong query cần đảm bảo scan consistency.
-- Hoặc `consistentWith(MutationState)` nếu SDK có mutation token phù hợp.
-- Hoặc dùng KV by key khi workflow cho phép.
+- Use `REQUEST_PLUS` on queries needing guaranteed scan consistency.
+- Or `consistentWith(MutationState)` when SDK mutation tokens are available.
+- Or use KV lookup by key where workflow permits.
 
-Không đổi lỗi dữ liệu chưa được index thành 404 vĩnh viễn. `REQUEST_PLUS` **không tự tạo index** và **không thay durability**.
+Do not turn unindexed lag into permanent 404s. Note that `REQUEST_PLUS` **does not create indexes** and **does not substitute for durability**.
 
-### 11.3. Không đưa SQL++/index details vào response
+### 11.3. Keep SQL++ and Index Details Out of Responses
 
-Một Query error có thể kèm bucket/scope/collection names, statement, query parameters và error context. Log sanitized, gắn trace ID, trả `QUERY_UNAVAILABLE`/`DEPENDENCY_TIMEOUT`. Không trả `ex.getMessage()` nguyên văn.
+A Query failure can carry bucket/scope/collection names, statements, query parameters, and error contexts. Log sanitized details with a trace ID and return `QUERY_UNAVAILABLE`/`DEPENDENCY_TIMEOUT`. Never echo `ex.getMessage()` verbatim.
 
-## 12. Durability, timeout và kết quả ghi chưa xác định
+## 12. Durability, Timeouts, and Uncertain Write Outcomes
 
-Couchbase Java SDK có các loại timeout khác nhau. Một lần timeout **không phải bằng chứng** Server chưa thực hiện mutation.
+The Couchbase Java SDK defines distinct timeout classes. A timeout **is not proof** that the server failed to apply the mutation.
 
 ~~~mermaid
 sequenceDiagram
@@ -866,28 +866,28 @@ sequenceDiagram
     participant DB as Couchbase
     Client->>App: POST Order, Idempotency-Key=req-123
     App->>DB: INSERT durable Order
-    DB->>DB: Mutation có thể đã commit
-    DB--xApp: Ack mất / timeout
+    DB->>DB: Mutation may have committed
+    DB--xApp: Ack lost / timeout
     App-->>Client: Outcome unknown + operation ID
     Client->>App: GET /operations/req-123
     App->>DB: Reconcile marker/state
-    DB-->>App: Applied, pending hoặc not applied
+    DB-->>App: Applied, pending, or not applied
 ~~~
 
-### 12.1. Bốn outcome khác nhau
+### 12.1. Four Distinct Outcomes
 
-| Kết quả | Điều đã biết | Ứng dụng nên làm |
+| Outcome | What is known | What the application should do |
 | --- | --- | --- |
-| Success acknowledged | Mutation được chấp nhận theo acknowledgement requirements | Trả success/body/ETag |
-| `UnambiguousTimeoutException` hoặc loại lỗi SDK xác định chưa apply | Không có confirmed mutation cho operation đó | Retry theo budget + business policy khi an toàn |
-| `AmbiguousTimeoutException`/durability ambiguous | **Chưa biết đã apply hay chưa** | Reconcile bằng stable request ID |
-| `DurabilityImpossibleException` | Không đạt quorum/topology cần thiết | 5xx, sửa resource/replica config, không retry mù |
+| Success acknowledged | Mutation met acknowledgement requirements | Return success/body/ETag |
+| `UnambiguousTimeoutException` or SDK error confirming non-application | No confirmed mutation for that operation | Retry per budget + safe business policy |
+| `AmbiguousTimeoutException` / ambiguous durability | **Unknown whether applied or not** | Reconcile via stable request ID |
+| `DurabilityImpossibleException` | Required quorum/topology impossible | `5xx`; fix replica/resource config, no blind retry |
 
-`503` hợp lý cho dependency tạm không khả dụng; `504` có nghĩa riêng ở gateway/proxy. Quan trọng hơn status là public code phân biệt **unavailable** với **write outcome unknown** và không nói sai rằng mutation đã rollback.
+`503` suits a temporarily unavailable dependency; `504` carries specific gateway/proxy semantics. More important than the status code alone is a public error code separating **unavailable** from **write outcome unknown**, never falsely claiming rollback.
 
-### 12.2. Khi nào có thể trả 202 Accepted?
+### 12.2. When Can `202 Accepted` Be Returned?
 
-`202 Accepted` phù hợp khi API **đã nhận việc để xử lý không đồng bộ** và có status endpoint dựa trên operation record đáng tin cậy.
+`202 Accepted` fits when the API **has accepted asynchronous work** backed by a reliable operation record and status endpoint.
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -898,17 +898,17 @@ Content-Type: application/json
 {"requestId":"req-123","state":"PENDING"}
 ~~~
 
-Nếu SDK trả ambiguous mà hệ thống **không có durable operation record/status lookup**, không nên tự trả 202 như thể đã nhận và sẽ xử lý. Có thể trả `503 WRITE_OUTCOME_UNKNOWN` và yêu cầu tra cứu/retry theo **cùng idempotency key** sau reconciliation policy; không mời client tạo ID mới. Thiết kế API phải mô tả rõ khi nào 202/503 được trả.
+If the SDK returns an ambiguous failure and the system **has no durable operation record or status lookup**, do not fake `202` as if async processing were queued. You can return `503 WRITE_OUTCOME_UNKNOWN` instructing the client to check or retry with the **same idempotency key** per reconciliation policy—never inviting a new ID. API specs must state clearly when 202 vs. 503 applies.
 
-### 12.3. Retry-After phải đúng policy
+### 12.3. `Retry-After` Must Match Policy
 
-`Retry-After` hữu ích khi service biết thời gian rate-limit/recovery, nhưng không có nghĩa “POST lại với ID mới”. Với unknown outcome, hướng dẫn client giữ `Idempotency-Key`, tra cứu trạng thái operation, hoặc retry bằng stable command ID nếu protocol cho phép.
+`Retry-After` helps when the service knows a rate-limit or recovery window, but it never means “POST again with a new ID.” For unknown outcomes, instruct callers to keep the same `Idempotency-Key`, check operation status, or retry via the stable command ID where protocol allows.
 
-### 12.4. Durable write và topology
+### 12.4. Durable Writes and Topology
 
-`DurabilityLevel.MAJORITY` phụ thuộc replicas; bucket một Data node với một replica thường không đạt quorum và có thể báo `DurabilityImpossibleException`. Đây là hạ tầng, không phải validation của người mua. Bucket zero replicas trên một node có thể đạt majority nhưng **không chứng minh failover nhiều node**.
+`DurabilityLevel.MAJORITY` depends on replicas; a single-Data-node bucket configured with one replica cannot achieve quorum and can throw `DurabilityImpossibleException`. That is an infrastructure issue, not customer input error. A zero-replica bucket on one node may satisfy majority locally, yet **does not prove multi-node failover**.
 
-### 12.5. Stable operation identity là điều kiện tiên quyết
+### 12.5. Stable Operation Identity Is a Prerequisite
 
 ~~~text
 POST /orders
@@ -916,11 +916,11 @@ Idempotency-Key: req-123
 Body: {customerId, items, ...}
 ~~~
 
-Cùng key + payload canonical tương đương phải trả cùng business outcome, không tạo Order mới. Cùng key + payload khác phải trả `409 REQUEST_PAYLOAD_MISMATCH`. Key random mới cho mỗi HTTP retry **không phải idempotency**.
+Repeating the same key with a canonically equivalent payload must return the same business outcome without creating a second Order. Reusing the same key with a different payload must return `409 REQUEST_PAYLOAD_MISMATCH`. Generating a random key on every HTTP retry **is not idempotency**.
 
-## 13. TransactionFailed khác CommitAmbiguous
+## 13. `TransactionFailed` vs. `CommitAmbiguous`
 
-Couchbase Transactions có thể retry các attempts khi gặp conflict transient; ứng dụng phải phân biệt exception đã biết **chưa commit** với exception **chưa rõ đã commit hay chưa**.
+Couchbase Transactions can retry attempts on transient conflicts; applications must separate exceptions guaranteed **not to have committed** from exceptions where **commit status is unknown**.
 
 ~~~java
 import com.couchbase.client.java.transactions.error.TransactionFailedException;
@@ -928,21 +928,21 @@ import com.couchbase.client.java.transactions.error.TransactionExpiredException;
 import com.couchbase.client.java.transactions.error.TransactionCommitAmbiguousException;
 ~~~
 
-| Nhóm lỗi | Điều biết được | Hành động |
+| Error group | What is known | Action |
 | --- | --- | --- |
-| `TransactionFailedException` không phải ambiguous | Không đạt commit point | Xem cause và phân loại domain/infrastructure |
-| `TransactionExpiredException` | Hết transaction timeout trước commit | Phân loại trước khi retry operation |
-| `TransactionCommitAmbiguousException` | Có thể đã đạt commit point | Reconcile marker, không tự chạy lại command |
-| Business exception (insufficient stock) trong lambda | Domain reject | 409/422 theo API |
-| Conflict transient | SDK có thể retry attempt | Tránh double-retry ở HTTP |
-| Durability/config failure | Hạ tầng không đáp ứng | 5xx, sửa deployment |
+| `TransactionFailedException` (non-ambiguous) | Did not reach the commit point | Inspect `cause` and classify domain vs. infra |
+| `TransactionExpiredException` | Transaction timeout expired before commit | Classify before retrying the operation |
+| `TransactionCommitAmbiguousException` | May have reached the commit point | Reconcile marker; do not automatically re-run command |
+| Business exception (insufficient stock) in lambda | Domain rejection | `409`/`422` per API |
+| Transient conflict | SDK may retry attempt | Avoid double-retrying at HTTP layer |
+| Durability/config failure | Infrastructure unmet | `5xx`; fix deployment |
 
-### 13.1. Catch ambiguous trước failure
+### 13.1. Catch Ambiguous Before Failure
 
 ~~~java
 try {
     var result = cluster.transactions().run(ctx -> {
-        // Stage Order, Stock và operation marker bằng ctx.
+        // Stage Order, Stock, and operation marker using ctx.
     });
     return handleCommitted(result);
 } catch (TransactionCommitAmbiguousException ambiguous) {
@@ -953,24 +953,24 @@ try {
 }
 ~~~
 
-`translateFailedTransaction` là hàm application. Phân loại dựa trên exception type/cause chain, không dùng `failed.getMessage().contains("stock")`. Khi cause là business exception, trả public domain code; khi là auth/quorum/timeout, trả server-side dependency code.
+`translateFailedTransaction` is an application helper. Classify using exception types and cause chains rather than `failed.getMessage().contains("stock")`. Map business causes to public domain codes, and map auth/quorum/timeout causes to server-side dependency codes.
 
-### 13.2. Lambda có thể thực thi nhiều attempts
+### 13.2. Lambdas Can Execute Multiple Attempts
 
 ~~~java
 cluster.transactions().run(ctx -> {
-    paymentGateway.charge(...); // SAI: external side effect không rollback.
-    kafkaProducer.send(...);    // SAI: có thể duplicate khi retry.
+    paymentGateway.charge(...); // WRONG: external side effect never rolls back.
+    kafkaProducer.send(...);    // WRONG: may duplicate on retry.
 });
 ~~~
 
-Dùng transactional API của `ctx` cho DB operations; nếu cần phát event, stage outbox record cùng transaction rồi relay idempotent sau commit. `@Transactional` Spring Data cũng phải có đúng manager/proxy; một direct SDK call không tự tham gia transaction chỉ vì cùng Java method.
+Use `ctx` transactional APIs for DB operations; to publish events, stage an outbox record in the same transaction and relay it idempotently after commit. Spring Data `@Transactional` also requires the proper manager and proxy; a direct SDK call does not join the transaction merely by sitting in the same Java method.
 
-### 13.3. Commit thành công nhưng unstaging chưa xong
+### 13.3. Committed Successfully with Unstaging Incomplete
 
-`TransactionResult.unstagingComplete() == false` có thể xảy ra **sau khi commit point đã đạt**. Không coi đó là rollback/503. Nếu đọc committed state bằng non-transactional KV ngay lập tức, có thể cần polling đến khi unstaging hoàn tất theo deadline.
+`TransactionResult.unstagingComplete() == false` can occur **after the commit point has been reached**. Never treat this as a rollback or 503. If non-transactional KV reads must observe the committed state immediately, bounded polling until unstaging completes may be required.
 
-## 14. Retry: ai retry, retry cái gì và trong bao lâu?
+## 14. Retries: Who Retries, What, and for How Long?
 
 ~~~text
 HTTP client
@@ -980,23 +980,23 @@ HTTP client
         -> Couchbase Server
 ~~~
 
-Nếu mọi tầng tự retry nhiều lần mà không có end-to-end deadline, cluster có thể bị quá tải và business command bị áp dụng lặp.
+If every layer independently retries multiple times without an end-to-end deadline, clusters overload quickly and business commands risk duplicate execution.
 
-| Lỗi | Có thể retry? | Điều kiện |
+| Failure | Retryable? | Conditions |
 | --- | --- | --- |
-| GET transient timeout | Có | Backoff+jitter + deadline |
-| Duplicate key | Không | 409/idempotency policy |
-| CAS conflict | Có thể | **Reload** state, kiểm invariant, bounded |
-| Invalid request / domain reject | Không | Client phải thay request/state |
-| Missing resource | Thường không | Trừ workflow eventual/poll được thiết kế |
-| Query index missing | Không | Sửa schema/index/permissions |
-| Index lag | Query consistency đúng hơn | Không sửa bằng sleep cố định |
-| DurabilityImpossible | Không mù | Sửa replicas/topology |
-| Ambiguous mutation | Không tạo command mới | Reconcile bằng stable ID |
-| Transaction transient conflict | SDK có retry | Đừng tăng retry vòng ngoài vô hạn |
-| Rate limited API | Sau thời hạn | 429 và Retry-After theo policy |
+| GET transient timeout | Yes | Backoff + jitter + deadline |
+| Duplicate key | No | 409 / idempotency policy |
+| CAS conflict | Possibly | **Reload** state, check invariants, bounded attempts |
+| Invalid request / domain rejection | No | Client must change request/state |
+| Missing resource | Usually no | Except deliberately designed eventual-poll workflows |
+| Missing query index | No | Fix schema/index/permissions |
+| Index lag | Prefer proper scan consistency | Do not hack around with fixed sleeps |
+| `DurabilityImpossible` | Never blindly | Fix replicas/topology |
+| Ambiguous mutation | Never issue a new command | Reconcile via stable ID |
+| Transaction transient conflict | SDK already retries | Do not add unbounded outer retries |
+| Rate-limited API | After delay | `429` + `Retry-After` per policy |
 
-### 14.1. Retry CAS đúng bằng reload + recompute
+### 14.1. Proper CAS Retry via Reload + Recompute
 
 ~~~java
 public Order reserveWithCasRetry(OrderId id, String commandId) {
@@ -1006,30 +1006,30 @@ public Order reserveWithCasRetry(OrderId id, String commandId) {
         Order current = store.findById(id)
             .orElseThrow(OrderMissing::new);
 
-        current.reserve(commandId); // Kiểm invariant trên state mới.
+        current.reserve(commandId); // Check invariants against fresh state.
 
         try {
             return store.updateWithVersion(current);
         } catch (OrderVersionConflict conflict) {
             if (attempt == maxAttempts) throw conflict;
-            // Vòng sau đọc lại, không save entity stale.
+            // Next iteration reloads instead of saving a stale entity.
         }
     }
     throw new IllegalStateException("Unreachable");
 }
 ~~~
 
-Đây là skeleton cần bổ sung idempotency cho `commandId`, backoff/jitter/deadline trong production. **Không** retry cùng một object stale, không retry mọi `RuntimeException` và không làm `onErrorResume` trả success giả.
+In production, augment this skeleton with `commandId` idempotency, backoff/jitter, and a time deadline. **Never** retry the same stale object, catch-all-retry `RuntimeException`, or use `onErrorResume` to fabricate success.
 
-### 14.2. 429 của API khác overload SDK
+### 14.2. API `429` Differs from SDK Overload
 
-`429 Too Many Requests` báo API admission/rate limit với client. Một Couchbase SDK queue full/server overload **không tự có nghĩa** client vượt quota public; theo contract có thể là `503` và một code khác. Đừng “đổ lỗi” cho client khi nguyên nhân ở dependency.
+`429 Too Many Requests` communicates API admission or quota limits to clients. A full Couchbase SDK queue or overloaded server **does not automatically mean** the caller breached a public quota; per contract that may be `503` with a dependency code. Never blame the caller when the bottleneck is a backend dependency.
 
-## 15. Reactive error signals: không biến lỗi thành Mono.empty
+## 15. Reactive Error Signals: Never Turn Errors into `Mono.empty`
 
-Spring Data Couchbase reactive trả `Mono`/`Flux`; với truy vấn theo ID không tồn tại, một `Mono.empty()` có thể là kết quả hợp lệ. Nhưng một exception về timeout, converter hoặc CAS không được nuốt rồi thay bằng empty.
+Reactive Spring Data Couchbase returns `Mono`/`Flux`; for an ID lookup with no matching document, `Mono.empty()` is valid. However, timeouts, converter failures, and CAS conflicts must never be swallowed into empty completions.
 
-### 15.1. Ánh xạ missing và optimistic locking bằng Reactor
+### 15.1. Mapping Missing and Optimistic Locking in Reactor
 
 ~~~java
 import org.springframework.dao.OptimisticLockingFailureException;
@@ -1047,31 +1047,31 @@ public Mono<OrderDocument> saveReactive(OrderDocument entity) {
 }
 ~~~
 
-`switchIfEmpty` chỉ xử lý publisher hoàn thành **không phát phần tử**; nó không phải nơi catch lỗi hạ tầng. `onErrorMap` đổi một error signal sang type application, giữ cause. Nếu cả phương thức reactive return publisher nhưng controller không subscribe qua WebFlux framework/StepVerifier, không thể chứng minh I/O đã diễn ra.
+`switchIfEmpty` handles only publishers completing **without emitting items**; it does not catch infrastructure errors. `onErrorMap` translates an error signal into an application type while preserving the cause. Merely returning a publisher from a reactive method proves nothing about I/O unless subscribed by WebFlux or `StepVerifier`.
 
-### 15.2. Thận trọng với onErrorResume
+### 15.2. Be Careful with `onErrorResume`
 
-Sai:
+Wrong:
 
 ~~~java
 return reactiveRepository.findById(key)
     .onErrorResume(error -> Mono.empty());
-// Timeout hoặc mapping lỗi bị đổi thành “không tồn tại”.
+// Turns timeouts or mapping failures into “not found”.
 ~~~
 
-Đúng hơn:
+Better:
 
 ~~~java
 return reactiveRepository.findById(key)
     .onErrorResume(
         DocumentNotFoundException.class,
         error -> Mono.empty());
-// Chỉ khi adapter dùng raw SDK và xác định đây là not-found.
+// Only when an adapter calls the raw SDK and isolates not-found explicitly.
 ~~~
 
-Với `ReactiveCouchbaseRepository.findById`, missing thông thường đã thể hiện bằng `Mono.empty()`; không cần catch `DocumentNotFoundException` nếu API không ném. **Không xử lý mọi DataAccessException như missing**.
+With `ReactiveCouchbaseRepository.findById`, missing records already emit `Mono.empty()`, so catching `DocumentNotFoundException` is unnecessary if the API does not throw it. **Never treat all `DataAccessException` instances as missing.**
 
-### 15.3. Reactive timeout không chứng minh write chưa xảy ra
+### 15.3. Reactive Timeout Does Not Prove a Write Never Happened
 
 ~~~java
 Mono<OrderDocument> submitted =
@@ -1079,20 +1079,20 @@ Mono<OrderDocument> submitted =
         .timeout(Duration.ofSeconds(3));
 ~~~
 
-`timeout` trong Reactor có thể cancel subscription nhưng Server vẫn đã nhận mutation. Khi deadline ở client hết, kết quả write có thể cần reconcile, nhất là với SDK operation đã gửi. Không dùng:
+Reactor’s `timeout` cancels the subscription locally, yet the server may already have processed the mutation. Once the client deadline expires, the write outcome may require reconciliation—especially once the SDK has dispatched the request. Never write:
 
 ~~~java
 .onErrorResume(TimeoutException.class,
     timeout -> reactiveRepository.save(newOrderWithNewId()));
 ~~~
 
-Một API reactive có thể dùng cùng idempotency protocol và `WRITE_OUTCOME_UNKNOWN` như blocking API.
+Reactive APIs should enforce the exact same idempotency protocol and `WRITE_OUTCOME_UNKNOWN` semantics as blocking APIs.
 
-### 15.4. ControllerAdvice với WebFlux
+### 15.4. `ControllerAdvice` with WebFlux
 
-`@RestControllerAdvice` và `ProblemDetail` vẫn dùng được trong Spring WebFlux, nhưng các dependency như `jakarta.servlet.http.HttpServletRequest` không thuộc reactive stack. Dùng `ServerWebExchange` hoặc `ServerHttpRequest` theo handler signature. Không copy nguyên MVC skeleton mục 8 sang WebFlux mà giữ Servlet request object.
+`@RestControllerAdvice` and `ProblemDetail` work in Spring WebFlux, though servlet types such as `jakarta.servlet.http.HttpServletRequest` do not belong in the reactive stack. Use `ServerWebExchange` or `ServerHttpRequest` in handler signatures instead of copying MVC section 8 verbatim with servlet objects.
 
-### 15.5. Test reactive error signal
+### 15.5. Testing Reactive Error Signals
 
 ~~~java
 import reactor.test.StepVerifier;
@@ -1106,13 +1106,13 @@ StepVerifier.create(saveReactive(staleOrder))
     .verify();
 ~~~
 
-Với test optimistic conflict, `staleOrder` phải xuất phát từ hai snapshots độc lập đã đọc trước một write thành công; không chỉ tạo object với CAS giả rồi mong mapper tự ném conflict. Cần kiểm tra server state sau test và subscribe cleanup publisher.
+For optimistic conflict tests, `staleOrder` must come from two independent snapshots read before a successful write—not a fabricated object with a guessed CAS expecting the mapper to reject it. Also verify final server state and ensure publishers subscribe and clean up.
 
-## 16. Lớp phân loại lỗi hạ tầng và handler HTTP
+## 16. Infrastructure Error Categories and HTTP Handlers
 
-Tầng service nên có nhóm lỗi chung cho dependency, thay vì để controller xử lý `com.couchbase.client.core.error.*`.
+Services should expose domain-neutral infrastructure categories instead of letting controllers import `com.couchbase.client.core.error.*`.
 
-### 16.1. Các application failures tối thiểu
+### 16.1. Minimal Application Failures
 
 ~~~java
 public final class DependencyUnavailable
@@ -1137,19 +1137,19 @@ public final class InternalDataError
 }
 ~~~
 
-`UnknownWriteOutcome` đã được định nghĩa ở mục 7.2. Adapter phân loại dựa trên **error type, operation, acknowledged state và SDK error context**, không chỉ cause message.
+`UnknownWriteOutcome` was defined in section 7.2. Adapters classify failures using **error types, operation kinds, acknowledgement state, and SDK error contexts**, never solely exception messages.
 
-### 16.2. Mapping sang ProblemDetail cố định
+### 16.2. Mapping to Consistent `ProblemDetail` Responses
 
 ~~~java
-// Thêm vào OrderProblemAdvice của mục 8.
+// Add to OrderProblemAdvice from section 8.
 
 @ExceptionHandler(DependencyUnavailable.class)
 ResponseEntity<ProblemDetail> unavailable(
         DependencyUnavailable ex, HttpServletRequest request) {
     return problem(HttpStatus.SERVICE_UNAVAILABLE,
         "DEPENDENCY_UNAVAILABLE", "Data service unavailable",
-        "Hệ thống tạm thời chưa xử lý được yêu cầu.",
+        "The system is temporarily unable to process the request.",
         request);
 }
 
@@ -1158,7 +1158,7 @@ ResponseEntity<ProblemDetail> timeout(
         DependencyTimeout ex, HttpServletRequest request) {
     return problem(HttpStatus.SERVICE_UNAVAILABLE,
         "DEPENDENCY_TIMEOUT", "Data operation timed out",
-        "Yêu cầu không hoàn tất trong giới hạn thời gian.",
+        "The request did not complete within the time limit.",
         request);
 }
 
@@ -1167,8 +1167,8 @@ ResponseEntity<ProblemDetail> unknownOutcome(
         UnknownWriteOutcome ex, HttpServletRequest request) {
     return problem(HttpStatus.SERVICE_UNAVAILABLE,
         "WRITE_OUTCOME_UNKNOWN", "Write status is unknown",
-        "Chưa xác định được kết quả. Hãy tra cứu trạng thái " +
-        "bằng mã yêu cầu trước khi thử lại.",
+        "The outcome is not yet confirmed. Check operation status " +
+        "using the request identifier before retrying.",
         request);
 }
 
@@ -1177,39 +1177,39 @@ ResponseEntity<ProblemDetail> internalData(
         InternalDataError ex, HttpServletRequest request) {
     return problem(HttpStatus.INTERNAL_SERVER_ERROR,
         "INTERNAL_DATA_ERROR", "Stored data error",
-        "Hệ thống chưa thể đọc dữ liệu này.",
+        "The system could not read this data.",
         request);
 }
 ~~~
 
-`WRITE_OUTCOME_UNKNOWN` với 503 ở đây là **một lựa chọn hợp đồng**, không phải Couchbase SDK tự bắt buộc status 503. Nếu API có durable operation record và async status tracking thì thiết kế 202/Location riêng, thay vì map mọi ambiguous thành 202.
+Mapping `WRITE_OUTCOME_UNKNOWN` to `503` here is a **contract design choice**, not something the Couchbase SDK forces. If your API maintains a durable operation record and async status endpoint, return `202` with `Location` instead of blindly mapping every ambiguous error to `202`.
 
-### 16.3. Catch-all phải bảo vệ built-in HTTP errors
+### 16.3. Catch-All Handlers Must Preserve Built-In HTTP Errors
 
-Nếu có `@ExceptionHandler(Exception.class)`, nó không được vô tình chuyển mọi lỗi parse/validation/security thành 500. Prefer các typed handlers + Spring defaults, hoặc kế thừa `ResponseEntityExceptionHandler` với override đã kiểm chứng. Khi thật sự bắt unexpected exceptions, log sanitized (trace correlation), trả `500 INTERNAL_ERROR`, không xuất exception class/stack/cause chain.
+If you define `@ExceptionHandler(Exception.class)`, never let it accidentally convert parse, validation, or security failures into `500`. Prefer typed handlers alongside Spring defaults, or extend `ResponseEntityExceptionHandler` with verified overrides. When catching truly unexpected errors, log sanitized details with trace correlation and return `500 INTERNAL_ERROR` without exposing class names, stack traces, or causes.
 
-### 16.4. Một policy response status không thay thế monitoring
+### 16.4. Status Policy Does Not Replace Monitoring
 
-Ngay cả khi client nhận mã 503, service cần log lỗi nguồn thuộc `kv`, `query`, `index`, `transaction`, `auth` hoặc `converter`; phân loại theo logical store/cluster alias để vận hành biết phải xử lý ở đâu.
+Even when callers receive `503`, logs must capture whether the fault came from `kv`, `query`, `index`, `transaction`, `auth`, or `converter`, tagged by logical store/cluster alias so operators know where to intervene.
 
-## 17. Kiểm thử API mapping với MockMvc và Testcontainers
+## 17. Testing API Error Mapping with MockMvc and Testcontainers
 
-Một bộ test tốt có nhiều tầng:
+A thorough test suite spans multiple layers:
 
-| Lớp test | Dùng gì? | Chứng minh |
+| Test layer | Tooling | What it proves |
 | --- | --- | --- |
-| Unit service | JUnit/Mockito | Lỗi domain theo business rule |
+| Unit service | JUnit/Mockito | Domain errors per business rules |
 | Controller contract | `@WebMvcTest` + `MockMvc` | Status, content type, `code`/`detail` |
-| Storage integration | Couchbase Testcontainers | SDK/Repository thực sự ném lỗi đúng |
-| API integration | Application + Couchbase test | End-to-end status và database state |
-| Fault injection | Toxiproxy/network harness/adapter stub | Timeout, ambiguous, recovery/reconciliation |
-| Load/chaos | Multi-node topology | Durability, failover, retry storm, SLO |
+| Storage integration | Couchbase Testcontainers | Real SDK/Repository exceptions |
+| API integration | App + Couchbase test instance | End-to-end HTTP statuses and DB state |
+| Fault injection | Toxiproxy/network harness/adapter stub | Timeouts, ambiguity, recovery/reconciliation |
+| Load/chaos | Multi-node topology | Durability, failover, retry storms, SLOs |
 
-**Một Mockito test không chứng minh CAS, query index hay transaction behavior thật.** Nó chỉ chứng minh mapping của một exception được giả lập.
+**A Mockito test never proves real CAS, query index, or transaction behavior.** It proves only how a mocked exception is mapped.
 
-### 17.1. @WebMvcTest kiểm tra 404 và problem body
+### 17.1. `@WebMvcTest` Verifying `404` and Problem Body
 
-Giả sử có controller:
+Given a controller:
 
 ~~~java
 @RestController
@@ -1228,7 +1228,7 @@ class OrderController {
 }
 ~~~
 
-`OrderResponse.from` là converter API DTO minh họa. Test MVC:
+`OrderResponse.from` is an illustrative DTO converter. MVC test:
 
 ~~~java
 import static org.mockito.Mockito.when;
@@ -1268,24 +1268,24 @@ class OrderControllerErrorContractTest {
 }
 ~~~
 
-`@MockitoBean` được Spring Framework 6.2/Spring Boot 3.4+ hỗ trợ; nếu dự án dùng Boot 3.0–3.3, dùng `@MockBean` phù hợp phiên bản đó. Nếu Spring Security đang bật, test cần `@WithMockUser`/security test setup thích hợp; đừng disable auth hoàn toàn rồi gọi đó là security test.
+`@MockitoBean` requires Spring Framework 6.2 / Spring Boot 3.4+; on Boot 3.0–3.3, use `@MockBean` instead. If Spring Security is enabled, include `@WithMockUser` or proper security test configuration rather than disabling auth outright and calling it a security test.
 
-### 17.2. Test CAS cần hai snapshots từ DB thật
+### 17.2. Real CAS Tests Need Two Snapshots from a Real DB
 
 ~~~java
 @Test
 void staleSaveIsReportedAsConflict() throws Exception {
-    // 1. Seed Order(key) qua repository thật.
-    // 2. Read snapshotA và snapshotB trước bất kỳ save nào.
-    // 3. Save A thành công, read back state.
-    // 4. PUT từ B/If-Match stale → expected 412.
-    // 5. Verify DB giữ A, không bị B ghi đè.
+    // 1. Seed Order(key) through the real repository.
+    // 2. Read snapshotA and snapshotB before any save.
+    // 3. Save A successfully and verify persisted state.
+    // 4. Send PUT from B / stale If-Match -> expect 412.
+    // 5. Verify DB still holds A, uncorrupted by B.
 }
 ~~~
 
-Nếu API không yêu cầu `If-Match`, expected có thể là `409`. Đây là **end-to-end contract test**: kiểm tra cả HTTP status, public error code, và state cuối. Không dùng `assertThrows(Exception.class)` rồi suy ra API conflict.
+If the API does not require `If-Match`, expect `409`. This is an **end-to-end contract test** verifying HTTP status, public error code, and final database state. Never assert `assertThrows(Exception.class)` and infer API conflict handling.
 
-### 17.3. Test duplicate create thực
+### 17.3. Testing Real Duplicate Creates
 
 ~~~java
 @Test
@@ -1309,64 +1309,64 @@ void duplicateCreateCannotOverwriteExistingOrder() {
 }
 ~~~
 
-Sau khi đã chứng minh SDK duplicate behavior, test API POST hai lần với cùng unique ID để xác nhận **409 ORDER_ALREADY_EXISTS** hoặc idempotent replay outcome theo contract. Không dùng `upsert` cho test duplicate vì nó che collision.
+Once SDK duplicate detection is verified, test two HTTP POST calls with the same unique ID to assert **409 ORDER_ALREADY_EXISTS** or idempotent replay per contract. Never use `upsert` in duplicate tests, as it silently hides collisions.
 
-### 17.4. Test dữ liệu sai mapping không phải 400
+### 17.4. Testing Mapping Errors Are Not `400`
 
-Seed raw SDK JSON legacy có kiểu không tương thích hoặc type metadata sai, rồi đọc bằng Spring Data. Xác minh adapter ném `InternalDataError`/error code server-side, **không** trả 400 cho client chỉ vì JSON được lưu trong DB sai. Nếu converter đang có policy chấp nhận MISSING/NULL/legacy field, test phải phản ánh đúng policy, không mặc định dữ liệu cũ là lỗi.
+Seed raw legacy SDK JSON containing incompatible field types or invalid type metadata, then read it via Spring Data. Assert the adapter raises `InternalDataError` / a server-side code, **never** returning `400` to clients because stored JSON is malformed. If your converter explicitly tolerates missing/null/legacy fields, assert that configured policy rather than assuming legacy docs fail.
 
-### 17.5. Test SQL++ query index và consistency
+### 17.5. Testing SQL++ Indexes and Consistency
 
-- Với `findById`, KV không cần secondary index.
-- Với derived query/`@Query`, tạo đúng Query/Index Services và index rồi chờ ONLINE.
-- Test missing index trên môi trường riêng để thấy API trả `QUERY_UNAVAILABLE`, không trả danh sách rỗng giả.
-- Sau create, dùng `REQUEST_PLUS` hoặc strategy read-after-write phù hợp để không kết luận do index lag.
-- Với `NOT_BOUNDED`, không assert query đầu tiên **bắt buộc thiếu** dữ liệu; index có thể bắt kịp nhanh.
+- `findById` KV lookups require no secondary index.
+- For derived queries/`@Query`, provision Query/Index Services and indexes and await ONLINE status.
+- Test missing-index behavior in an isolated environment to confirm the API returns `QUERY_UNAVAILABLE` instead of an empty list.
+- After creates, use `REQUEST_PLUS` or an appropriate read-after-write strategy to avoid index-lag flakiness.
+- Under `NOT_BOUNDED`, never assert the first query **must miss** new records; the indexer might catch up quickly.
 
-### 17.6. Test unknown outcome phải có fault-injection policy
+### 17.6. Testing Unknown Outcomes Needs a Fault-Injection Policy
 
-Muốn gây `AmbiguousTimeoutException` đúng thời điểm mutation đã đi tới server không đơn giản trên CI bình thường. Có thể:
+Triggering `AmbiguousTimeoutException` precisely after the server receives a mutation is non-trivial in standard CI. Instead:
 
-1. Unit test adapter bằng stub ném đúng exception sau khi gọi mutation.
-2. Test API response `WRITE_OUTCOME_UNKNOWN` và hướng dẫn status/retry.
-3. Test idempotency end-to-end với replay cùng request ID.
-4. Dùng fault-injection suite riêng mô phỏng mất response, quan sát operation marker và reconciliation.
+1. Unit-test adapters using stubs that throw the exact exception after applying a mutation.
+2. Test API responses returning `WRITE_OUTCOME_UNKNOWN` and status/retry instructions.
+3. Test end-to-end idempotency by replaying requests with the same request ID.
+4. Run a dedicated fault-injection suite simulating lost responses while exercising operation markers and reconciliation.
 
-Không kill Couchbase container rồi assert “request chắc chắn không tạo Order”; ngắt mạng sau gửi mutation **có thể để lại outcome ambiguous**.
+Never kill a Couchbase container and assert “the request definitely did not create an Order”; severing the network after sending a mutation **can leave an ambiguous outcome**.
 
-### 17.7. Test ma trận lỗi đầy đủ
+### 17.7. Full Error Matrix Test Plan
 
-| Input/setup | DB behavior | HTTP expected | State cần verify |
+| Input / setup | DB behavior | Expected HTTP | State to verify |
 | --- | --- | --- | --- |
-| GET ID không có | `Optional.empty` | 404 | Không tạo document |
-| POST duplicate ID | `DocumentExists` | 409 | Body cũ còn |
-| PUT stale CAS không If-Match | `OptimisticLockingFailure` | 409 | Winner còn |
-| PUT If-Match sai | CAS/precondition | 412 | Không overwrite |
-| PUT bắt buộc If-Match nhưng thiếu | Không gửi write | 428 | DB không đổi |
-| POST body invalid | Controller validation | 400/422 | Không ghi |
-| Stock không đủ | Business error | 409/422 | Không âm |
-| SDK credential sai | Auth failure | 5xx | Không lộ secret |
-| Named collection thiếu | Resource failure | 5xx | Không giả 404 |
-| SQL++ index thiếu | Query error | 5xx | Không trả empty giả |
-| Query hợp lệ zero rows | Success | 200 [] | Không thay DB |
-| Query REQUEST_PLUS sau write | Success/index catches up | 200 đúng row | Index visibility |
-| Expired Order GET | Missing sau TTL | 404 hoặc contract riêng | KV không còn |
-| Durable write ambiguous | Unknown outcome | 503/lookup protocol | Reconcile |
-| Transaction business rollback | Failed before commit | Domain code | Không partial commit |
-| Transaction commit ambiguous | Unknown | Unknown code/protocol | Không báo rollback |
-| Rate limited client | API rejection | 429 | Không gọi DB |
-| Duplicate idempotency key/payload sai | Conflict | 409 | Không apply lần hai |
-| Reactive timeout | Publisher error | Theo taxonomy | Không trả success giả |
+| GET non-existent ID | `Optional.empty` | 404 | No document created |
+| POST duplicate ID | `DocumentExists` | 409 | Original body preserved |
+| PUT stale CAS without `If-Match` | `OptimisticLockingFailure` | 409 | Winner preserved |
+| PUT mismatched `If-Match` | CAS/precondition | 412 | Not overwritten |
+| PUT missing required `If-Match` | Write not sent | 428 | DB unchanged |
+| POST invalid body | Controller validation | 400/422 | Nothing written |
+| Insufficient stock | Business error | 409/422 | Stock non-negative |
+| Invalid SDK credentials | Auth failure | 5xx | Secrets not leaked |
+| Missing named collection | Resource failure | 5xx | Not disguised as 404 |
+| Missing SQL++ index | Query error | 5xx | No fake empty result |
+| Valid query, zero rows | Success | 200 [] | DB unchanged |
+| `REQUEST_PLUS` query after write | Success / index catches up | 200 matching row | Index visibility |
+| GET expired Order | Missing after TTL | 404 or explicit contract | KV key gone |
+| Durable write ambiguous | Unknown outcome | 503 / lookup protocol | Reconciled |
+| Transaction business rollback | Failed before commit | Domain code | No partial commit |
+| Transaction commit ambiguous | Unknown | Unknown code/protocol | Never claims rollback |
+| Rate-limited client | API rejection | 429 | DB not called |
+| Duplicate idempotency key / different payload | Conflict | 409 | Not applied twice |
+| Reactive timeout | Publisher error | Per taxonomy | Never returns fake success |
 
-### 17.8. Cleanup và isolation
+### 17.8. Cleanup and Isolation
 
-Dùng keys dạng `it::<runId>::order::<logicalId>`, không dọn toàn collection bằng `deleteAll` trong shared cluster. Dọn sau khi worker threads/publishers kết thúc; không xóa document đang phục vụ transaction unresolved. Không có Docker thì báo integration chưa chạy, **không** coi test bị skip là chứng minh CRUD/error mapping đúng.
+Scope test keys as `it::<runId>::order::<logicalId>` rather than wiping whole collections via `deleteAll` on shared clusters. Clean up only after worker threads and publishers complete, and avoid deleting documents tied to unresolved transactions. When Docker is unavailable, report integration tests as not run—**never** treat skipped tests as proof of CRUD or error-mapping correctness.
 
-## 18. Logging, tracing, an toàn dữ liệu và hoạt động production
+## 18. Logging, Tracing, Data Safety, and Production Operations
 
-Một API trả ProblemDetail chuẩn cho client nhưng không có logs/metrics đủ phân loại vẫn khó vận hành. Với Couchbase, log phải giữ **ngữ nghĩa operation** và **nguồn lỗi** mà không tiết lộ dữ liệu nhạy cảm.
+Returning clean `ProblemDetail` payloads to callers is not enough for operability without well-structured logs and metrics. Couchbase logs must retain **operation semantics** and **error origins** without exposing sensitive data.
 
-### 18.1. Cấu trúc log gợi ý
+### 18.1. Recommended Log Structure
 
 ~~~json
 {
@@ -1383,62 +1383,62 @@ Một API trả ProblemDetail chuẩn cho client nhưng không có logs/metrics 
 }
 ~~~
 
-Dùng `logical_store` alias như `primary-orders` thay raw connection string; tránh đưa full document IDs có PII, SQL++ query parameter values, tenant secrets hoặc password vào logs. `exception_type` ở **log nội bộ** có thể hữu ích, nhưng **không cần** xuất public ProblemDetail.
+Use a `logical_store` alias like `primary-orders` instead of raw connection strings, and omit full PII-bearing document IDs, SQL++ parameter values, tenant secrets, and passwords from logs. Recording `exception_type` in **internal logs** is valuable, while it **does not belong** in public `ProblemDetail` responses.
 
-### 18.2. Metrics theo failure taxonomy
+### 18.2. Failure-Taxonomy Metrics
 
-| Metric gợi ý | Labels nên có | Mục tiêu |
+| Suggested metric | Recommended labels | Purpose |
 | --- | --- | --- |
-| `api_problem_total` | `code`, `status`, endpoint template | Tần suất lỗi công khai |
-| `couchbase_request_errors_total` | logical store, op, error category | Lỗi theo adapter |
-| `couchbase_cas_conflicts_total` | operation | Contention/optimistic lock |
-| `couchbase_ambiguous_mutations_total` | operation | Số outcome cần reconcile |
-| `couchbase_transaction_ambiguous_total` | capability | Xác định nguy cơ retry trùng |
-| `couchbase_transaction_rollback_total` | business/infra category | Failed trước commit |
-| `couchbase_query_index_errors_total` | query type | Thiếu index, build lỗi |
-| `couchbase_query_timeouts_total` | query type | SLO/Index Service backlog |
-| `idempotency_replay_total` | endpoint, outcome | Replay bảo vệ duplicate effects |
-| `api_dependency_latency_seconds` | logical store, operation | p50/p95/p99 |
+| `api_problem_total` | `code`, `status`, endpoint template | Public error frequency |
+| `couchbase_request_errors_total` | logical store, op, error category | Errors by adapter |
+| `couchbase_cas_conflicts_total` | operation | Contention / optimistic lock rate |
+| `couchbase_ambiguous_mutations_total` | operation | Outcomes requiring reconciliation |
+| `couchbase_transaction_ambiguous_total` | capability | Duplicate-retry risk signal |
+| `couchbase_transaction_rollback_total` | business/infra category | Failures before commit |
+| `couchbase_query_index_errors_total` | query type | Missing indexes, build failures |
+| `couchbase_query_timeouts_total` | query type | SLO / Index Service backlog |
+| `idempotency_replay_total` | endpoint, outcome | Replays preventing duplicates |
+| `api_dependency_latency_seconds` | logical store, operation | p50/p95/p99 latency |
 | `api_retry_attempts_total` | layer, reason | Detect retry amplification |
 | `api_rate_limited_total` | endpoint | API admission behavior |
 
-Đây là **metrics do ứng dụng có thể định nghĩa**, không phải danh sách metric mặc định của Couchbase/Spring. Không gắn raw order ID, customer ID hoặc requestId làm metric labels vì cardinality và privacy.
+These are **application-defined metric suggestions**, not built-in Couchbase/Spring defaults. Never attach raw order IDs, customer IDs, or `requestId` as metric labels due to high cardinality and privacy risk.
 
-### 18.3. SLO và alert phân biệt lỗi client/server
+### 18.3. SLOs and Alerts Separating Client vs. Server Faults
 
-- 4xx validation thường không phải dependency outage; đo riêng và xem trải nghiệm người dùng.
-- 409 CAS conflict tăng cao có thể là hotspot/contended document; cần phân tích retry và business rejection.
-- 503 dependency timeout tăng → đo Index/KV latency, service health, connection pool.
-- `WRITE_OUTCOME_UNKNOWN` tăng → ưu tiên reconciliation queue và kiểm tra response loss/quorum.
-- Lỗi `INTERNAL_DATA_ERROR` tăng sau deploy → schema compatibility/migration hoặc converter regression.
-- 404 đột biến theo một bucket/scope → có thể là routing misconfiguration chứ không phải toàn bộ khách hàng xóa đơn hàng.
+- Client 4xx validation errors rarely indicate dependency outages; measure them separately to track UX.
+- Rising 409 CAS conflicts can signal a hot contended document; evaluate retry behavior and business rejection rates.
+- Rising 503 dependency timeouts → inspect Index/KV latency, node health, and connection pools.
+- Rising `WRITE_OUTCOME_UNKNOWN` → prioritize reconciliation queues and investigate response loss/quorum issues.
+- Spike in `INTERNAL_DATA_ERROR` right after deployment → schema compatibility, migration, or converter regression.
+- Sudden 404 spike against a single bucket/scope → likely a routing misconfiguration rather than mass customer deletions.
 
-### 18.4. Phân biệt operational rollback với business reject
+### 18.4. Distinguishing Operational Rollbacks from Business Rejections
 
-Một operation bị transaction rollback do `InsufficientInventory` là **business rejection đúng thiết kế**; không alert như cluster down. Một transaction thất bại do `DurabilityImpossibleException` là configuration/outage. Cả hai có thể đi qua `TransactionFailedException` nhưng phải mang category khác nhau sau classification.
+A transaction rolled back due to `InsufficientInventory` is an **intended business rejection**, not an outage alert. A transaction failing with `DurabilityImpossibleException` is a configuration/cluster fault. Both surface via `TransactionFailedException`, so classification must assign them distinct categories.
 
-### 18.5. Trả retry advice nhất quán
+### 18.5. Returning Consistent Retry Advice
 
-Nếu public ProblemDetail có `retryable`:
+If your public `ProblemDetail` exposes `retryable`:
 
-| Public code | retryable | Hướng dẫn |
+| Public code | `retryable` | Guidance |
 | --- | :---: | --- |
-| `VALIDATION_FAILED` | false | Sửa payload |
-| `ORDER_NOT_FOUND` | false | Kiểm tra ID hoặc resource state |
-| `ORDER_VERSION_CONFLICT` | Theo workflow | Reload và áp lại business intent |
-| `ORDER_PRECONDITION_FAILED` | false cho cùng ETag | GET ETag mới |
-| `DEPENDENCY_UNAVAILABLE` | Có thể | Retry with jitter/backoff nếu operation safe |
-| `WRITE_OUTCOME_UNKNOWN` | **Không retry mù** | Tra cứu operation theo stable ID |
-| `REQUEST_PAYLOAD_MISMATCH` | false | Không reuse idempotency key với payload khác |
-| `RATE_LIMITED` | true theo policy | Chờ Retry-After |
+| `VALIDATION_FAILED` | false | Fix request payload |
+| `ORDER_NOT_FOUND` | false | Check ID or resource state |
+| `ORDER_VERSION_CONFLICT` | Workflow-dependent | Reload and re-apply business intent |
+| `ORDER_PRECONDITION_FAILED` | false for same ETag | GET fresh ETag |
+| `DEPENDENCY_UNAVAILABLE` | Possibly | Retry with jitter/backoff if safe |
+| `WRITE_OUTCOME_UNKNOWN` | **No blind retry** | Look up operation via stable ID |
+| `REQUEST_PAYLOAD_MISMATCH` | false | Never reuse idempotency key with altered payload |
+| `RATE_LIMITED` | true per policy | Honor `Retry-After` |
 
-Đừng dùng một boolean `retryable=true` cho mọi 503 mà bỏ qua phân biệt idempotent GET với non-idempotent POST. Có thể dùng `action` như `RELOAD`, `CHECK_OPERATION`, `CONTACT_SUPPORT` thay boolean khi protocol cần diễn đạt rõ.
+Avoid slapping `retryable=true` onto every 503 without distinguishing safe GETs from non-idempotent POSTs. Consider an `action` field (`RELOAD`, `CHECK_OPERATION`, `CONTACT_SUPPORT`) instead of a boolean when richer protocol guidance helps.
 
-## 19. Case study: API xác nhận đơn hàng với tồn kho và outbox
+## 19. Case Study: Order Confirmation API with Inventory and Outbox
 
-### 19.1. Bối cảnh
+### 19.1. Context
 
-Hệ thống có ba collections trên cùng Couchbase cluster:
+A system uses three collections on the same Couchbase cluster:
 
 ~~~text
 shop_live.commerce.orders
@@ -1456,9 +1456,9 @@ Content-Type: application/json
 {"confirmedBy":"customer-100"}
 ~~~
 
-Yêu cầu: xác nhận Order, trừ tồn kho, tạo outbox event **cùng transaction**, không trừ hàng/emit event hai lần khi client retry.
+Requirement: confirm the Order, decrement stock, and write an outbox event **in one transaction**, without decrementing stock or emitting events twice when clients retry.
 
-### 19.2. Kết quả thành công
+### 19.2. Successful Response
 
 ~~~http
 HTTP/1.1 200 OK
@@ -1472,42 +1472,42 @@ ETag: "new-etag"
 }
 ~~~
 
-Khác endpoint, dự án có thể chọn 204 hoặc 202 theo synchronous/async workflow. Nhưng phải công bố rõ **confirmed commit** khác **accepted for processing**. Nếu SDK transaction return success nhưng unstaging chưa hoàn tất, không tự giả failed; response status theo commit contract.
+For other endpoints, a project might choose `204` or `202` depending on synchronous vs. asynchronous workflows, provided the spec separates **confirmed commit** from **accepted for processing**. When the SDK transaction returns success while unstaging is incomplete, never treat it as failed; return status per the commit contract.
 
-### 19.3. Bảy tình huống lỗi cần khác nhau
+### 19.3. Seven Error Scenarios That Must Differ
 
-| Case | Root cause | API response | Hành vi client |
+| Case | Root cause | API response | Client behavior |
 | --- | --- | --- | --- |
-| 1 | Body thiếu/invalid | 400 VALIDATION_FAILED | Sửa body |
-| 2 | Order key không tồn tại | 404 ORDER_NOT_FOUND | Kiểm tra Order ID |
-| 3 | Order CANCELLED | 409 ORDER_INVALID_STATE | Không retry cùng intent |
-| 4 | Không đủ stock | 409 INVENTORY_INSUFFICIENT | Điều chỉnh cart/số lượng |
-| 5 | Hai requests CAS conflict | 409 ORDER_VERSION_CONFLICT hoặc retry nội bộ bounded | Reload/resolve |
-| 6 | Transaction failed vì SDK infrastructure | 503 DEPENDENCY_UNAVAILABLE | Retry theo safe policy |
-| 7 | Transaction commit ambiguous | WRITE_OUTCOME_UNKNOWN/status endpoint | Reconcile, không tạo request mới |
+| 1 | Missing/invalid body | `400 VALIDATION_FAILED` | Fix request body |
+| 2 | Order key missing | `404 ORDER_NOT_FOUND` | Verify Order ID |
+| 3 | Order `CANCELLED` | `409 ORDER_INVALID_STATE` | Do not retry same intent |
+| 4 | Insufficient stock | `409 INVENTORY_INSUFFICIENT` | Adjust cart/quantity |
+| 5 | Concurrent CAS conflict | `409 ORDER_VERSION_CONFLICT` or bounded internal retry | Reload/resolve |
+| 6 | Transaction failed due to SDK infrastructure | `503 DEPENDENCY_UNAVAILABLE` | Retry per safe policy |
+| 7 | Transaction commit ambiguous | `WRITE_OUTCOME_UNKNOWN` / status endpoint | Reconcile; do not issue a new request |
 
-Một API có thể cho client gửi thêm conditional `If-Match`; khi đó stale ETag phải được phân biệt bằng `412`. Không ép cùng operation trả 409 và 412 ngẫu nhiên.
+If the endpoint accepts `If-Match`, distinguish stale ETags with `412`. Never allow the same operation path to emit `409` and `412` inconsistently.
 
-### 19.4. Transactional command và idempotency marker
+### 19.4. Transactional Command and Idempotency Marker
 
 ~~~java
-// Skeleton: chuẩn bị operation ID trước lambda.
+// Skeleton: prepare stable operation IDs before the lambda.
 String requestId = command.idempotencyKey();
 String outboxKey = "outbox::" + requestId;
 String operationKey = "operation::" + requestId;
 
 var result = cluster.transactions().run(ctx -> {
-    // 1. Thử tạo operation marker dùng requestId ổn định.
-    // 2. ctx.get Order/Stock, kiểm state và invariant.
+    // 1. Insert operation marker using stable requestId.
+    // 2. ctx.get Order/Stock, validate state and invariants.
     // 3. ctx.replace Order, ctx.replace Stock.
-    // 4. ctx.insert OutboxEvent có stable eventId.
-    // 5. Commit atomic trong cùng cluster.
+    // 4. ctx.insert OutboxEvent with stable eventId.
+    // 5. Commit atomically within the cluster.
 });
 ~~~
 
-Đây là một protocol skeleton, không phải implementation đầy đủ cho duplicate marker races. Cần phân biệt duplicate operation key **cùng payload** với **khác payload**, đọc lại committed operation state sau ambiguous, và xử lý request in-flight. Không gửi Kafka trong transaction lambda (lambda có thể retry).
+This is a protocol skeleton rather than a complete implementation handling duplicate-marker races. You still need to distinguish duplicate operation keys with **identical payloads** vs. **different payloads**, inspect committed operation state after ambiguous outcomes, and handle in-flight requests. Never send directly to Kafka inside the transaction lambda (it can retry).
 
-### 19.5. Sơ đồ API quyết định kết quả
+### 19.5. API Outcome Decision Flow
 
 ~~~mermaid
 flowchart TD
@@ -1525,142 +1525,136 @@ flowchart TD
     I -->|Commit ambiguous| M["Status lookup / reconcile"]
 ~~~
 
-### 19.6. Test assertions phải kiểm cả data state
+### 19.6. Test Assertions Must Verify Data State Too
 
-- **Success:** Order CONFIRMED, stock trừ đúng một lần, một outbox event có request ID.
-- **Business rollback:** cả ba documents vẫn ở state tương ứng trước operation.
-- **CAS conflict:** không lost update; client nhận conflict hoặc service retry an toàn rồi success.
-- **Replay cùng key:** không thêm stock decrement/outbox event mới.
-- **Replay khác payload:** 409 và không có mutation.
-- **Ambiguous:** public API không báo chắc chắn rollback; có operation lookup/repair path.
-- **Index lag:** query tìm Order theo status phải có consistency phù hợp; không biến pending index update thành 404.
-- **TTL:** không gắn expiry ngắn vô tình làm mất authoritative Order; operation marker retention đúng cửa sổ replay contract.
+- **Success:** Order `CONFIRMED`, stock decremented once, one outbox event carrying the request ID.
+- **Business rollback:** all three documents remain in their exact pre-operation state.
+- **CAS conflict:** zero lost updates; client gets a conflict or the service safely retries and succeeds.
+- **Same-key replay:** no additional stock deduction or duplicate outbox event.
+- **Altered-payload replay:** `409` with zero mutations.
+- **Ambiguous:** public API never falsely reports rollback; operation lookup/recovery path works.
+- **Index lag:** queries filtering Orders by status use appropriate scan consistency rather than turning lag into `404`.
+- **TTL:** authoritative Orders have no accidental short expiry; operation marker retention matches the replay contract window.
 
-### 19.7. Khi hạ tầng hoàn toàn down
+### 19.7. When Infrastructure Is Completely Down
 
-API có thể không đọc được marker lúc dependency unavailable. Không được đoán “request chưa xử lý” chỉ vì không đọc được; tùy thời điểm, một request trước đó có thể đã commit. Response sanitized 503, giữ original request ID và cho phép client tra sau khi khôi phục.
+The API may be unable to read the operation marker during a total dependency outage. Never guess “the request hasn’t run yet” simply because the marker could not be read; depending on timing, an earlier call may already have committed. Return a sanitized `503` preserving the original request ID so the client can verify once service recovers.
 
-## 20. Bài thực hành và câu hỏi tự kiểm tra
+## 20. Practice Exercises and Self-Check Questions
 
-### 20.1. Yêu cầu thực hành
+### 20.1. Practice Requirements
 
-Xây dựng API `POST /api/carts/{id}/checkout` dựa trên Spring Data Couchbase. Giỏ hàng có `@Version Long cas`, tồn kho nằm collection khác, và API nhận `Idempotency-Key`.
+Build a `POST /api/carts/{id}/checkout` API backed by Spring Data Couchbase. Carts carry `@Version Long cas`, inventory lives in a separate collection, and requests include `Idempotency-Key`.
 
-1. Định nghĩa error codes tối thiểu: `CART_NOT_FOUND`, `CART_VERSION_CONFLICT`, `INVENTORY_INSUFFICIENT`, `WRITE_OUTCOME_UNKNOWN`, `DEPENDENCY_UNAVAILABLE`.
-2. Chọn `409` hay `412` dựa trên có hay không `If-Match`.
-3. Tạo `CartStore` port không import SDK exceptions.
-4. Viết adapter repository/SDK bảo đảm create insert-only và update CAS-guarded.
-5. Viết `@RestControllerAdvice` dùng `ProblemDetail`.
-6. Định nghĩa transaction Order/Stock/Outbox cùng cluster và idempotency marker.
-7. Viết `MockMvc` tests cho 400/404/409/412/428/503 và structure ProblemDetail.
-8. Viết Testcontainers CAS/duplicate/rollback thật; kiểm state sau lỗi.
-9. Viết test SQL++ index failure/REQUEST_PLUS để không báo 404 sai.
-10. Thiết kế adapter test mô phỏng ambiguous outcome mà không tạo double checkout.
-11. Thêm `traceId`, metrics/logs phân loại lỗi nhưng không log PII/secrets.
-12. Viết runbook phân biệt Index Service down với duplicate request.
+1. Define at least these public error codes: `CART_NOT_FOUND`, `CART_VERSION_CONFLICT`, `INVENTORY_INSUFFICIENT`, `WRITE_OUTCOME_UNKNOWN`, `DEPENDENCY_UNAVAILABLE`.
+2. Choose `409` vs. `412` based on the presence or absence of `If-Match`.
+3. Create a `CartStore` port with zero SDK exception imports.
+4. Implement a repository/SDK adapter enforcing insert-only creates and CAS-guarded updates.
+5. Implement a `@RestControllerAdvice` returning `ProblemDetail`.
+6. Implement a co-clustered Order/Stock/Outbox transaction with an idempotency marker.
+7. Write `MockMvc` tests verifying `400/404/409/412/428/503` and `ProblemDetail` structure.
+8. Write Testcontainers tests for real CAS conflicts, duplicates, and rollbacks, verifying post-error DB state.
+9. Write tests for SQL++ index failures and `REQUEST_PLUS` so missing indexes never become false 404s.
+10. Write an adapter test simulating ambiguous outcomes without causing double checkouts.
+11. Add `traceId`, classified metrics, and logs free of PII/secrets.
+12. Write a runbook distinguishing an Index Service outage from duplicate requests.
 
-### 20.2. Câu hỏi tự kiểm tra
+### 20.2. Self-Check Questions
 
-1. **Vì sao không dùng `assertThrows(Exception.class)` cho CAS test?** Nó có thể PASS vì cluster down.
-2. **SDK `DocumentNotFoundException` có luôn là 404?** Không, service context quyết định.
-3. **Repository `findById` missing thường biểu diễn thế nào?** `Optional.empty()`.
-4. **`DocumentExistsException` sau `insert` thường map gì?** 409 duplicate, trừ idempotency replay contract.
-5. **`repository.save` có mặc định là insert-only không?** Không nên giả định.
-6. **CAS stale không có If-Match thường là?** 409.
-7. **If-Match không khớp theo HTTP semantics thường là?** 412.
-8. **API bắt buộc If-Match nhưng thiếu?** 428.
-9. **Couchbase SDK auth failed có trả 401 cho user?** Không; đó là cấu hình/identity backend.
-10. **Query rỗng có bắt buộc trả 404?** Không; search endpoint thường 200 [].
-11. **Index lag có nghĩa document không tồn tại?** Không.
-12. **`REQUEST_PLUS` có tạo index hoặc tăng durability không?** Không.
-13. **Expired document có luôn là 410?** Không; cần lịch sử xác nhận đã gone.
-14. **Ambiguous timeout có chứng minh write rollback không?** Không.
-15. **Khi nào dùng 202?** Khi đã accepted async work và có status tracking đáng tin.
-16. **Cùng Idempotency-Key payload khác trả gì?** 409.
-17. **TransactionCommitAmbiguous có được retry mù không?** Không.
-18. **TransactionFailed do không đủ stock nên trả 503?** Không; phân loại cause domain.
-19. **Reactive `onErrorResume(error -> Mono.empty())` có nguy hiểm không?** Có thể che lỗi IO thành missing.
-20. **HTTP 429 có phải mọi SDK overload?** Không, 429 là API admission/rate limit contract.
-21. **Cần assert gì ngoài status trong test rollback?** State cuối các documents.
-22. **ProblemDetail có nên chứa SDK stack trace?** Không.
-23. **Vì sao metrics cần logical store?** Định vị lỗi cluster/bucket/adapter.
-24. **Có thể đưa requestId vào metric label không?** Không nên, cardinality/PII.
-25. **Content QA học thuật có tương đương readback file?** Không; cần bước QA riêng.
+1. **Why avoid `assertThrows(Exception.class)` in CAS tests?** It can pass falsely when the cluster is down.
+2. **Is SDK `DocumentNotFoundException` always `404`?** No; service context determines the status.
+3. **How does repository `findById` usually represent missing keys?** `Optional.empty()`.
+4. **What does `DocumentExistsException` after `insert` usually map to?** `409` duplicate, unless idempotent replay applies.
+5. **Is `repository.save` insert-only by default?** Never assume so.
+6. **What is a stale CAS without `If-Match` usually mapped to?** `409`.
+7. **What is an `If-Match` mismatch in HTTP semantics?** `412`.
+8. **What if an API requires `If-Match` and the header is omitted?** `428`.
+9. **Should a Couchbase SDK auth failure return `401` to API callers?** No; it is a backend identity/configuration fault.
+10. **Must an empty query return `404`?** No; search endpoints normally return `200 []`.
+11. **Does index lag mean the document doesn’t exist?** No.
+12. **Does `REQUEST_PLUS` create indexes or strengthen durability?** No.
+13. **Is an expired document always `410`?** No; `410` requires confirmed historical deletion knowledge.
+14. **Does an ambiguous timeout prove the write rolled back?** No.
+15. **When is `202` appropriate?** When async work was accepted and reliable status tracking exists.
+16. **What should same `Idempotency-Key` with a different payload return?** `409`.
+17. **Can `TransactionCommitAmbiguous` be retried blindly?** No.
+18. **Should `TransactionFailed` caused by insufficient stock return `503`?** No; inspect and map the domain cause.
+19. **Why is reactive `onErrorResume(error -> Mono.empty())` dangerous?** It disguises I/O errors as missing data.
+20. **Does HTTP `429` represent every SDK overload error?** No; `429` is an API admission/rate-limit contract.
+21. **What must rollback tests verify besides HTTP status?** Final state of all involved documents.
+22. **Should `ProblemDetail` contain SDK stack traces?** No.
+23. **Why tag metrics with `logical_store`?** To pinpoint failing clusters, buckets, and adapters.
+24. **Should `requestId` be a metric label?** No, due to high cardinality and PII risks.
+25. **Is technical write/readback QA equivalent to academic Content QA?** No; a dedicated Content QA step is required.
 
-## 21. Checklist trước khi đưa API vào production
+## 21. Pre-Production API Checklist
 
-### Hợp đồng HTTP
+### HTTP Contract
 
-- [ ] Có bảng lỗi theo **business operation**, không map chỉ theo exception class.
-- [ ] 400/422 cho input invalid, 401/403 chỉ cho API client auth/authz.
-- [ ] 404 cho missing resource theo contract; không biến query/index errors thành 404.
-- [ ] 409 cho duplicate/business conflict, 412/428 khi dùng HTTP If-Match semantics.
-- [ ] 429 chỉ khi rate limiting công bố rõ; 5xx cho dependency/internal faults.
-- [ ] Có `application/problem+json` với type/title/status/detail/instance/code/traceId.
-- [ ] Public code ổn định, không chứa raw SDK exception/cause/SQL++/secrets.
-- [ ] Có OpenAPI error schemas và examples cho từng endpoint.
-- [ ] Có policy rõ khi DELETE absent, TTL missing và 410 Gone.
+- [ ] Error mapping table defined per **business operation**, not merely by exception class.
+- [ ] `400/422` used for invalid input; `401/403` reserved for API client authentication/authorization.
+- [ ] `404` returned for contractually missing resources; query/index failures never disguised as `404`.
+- [ ] `409` used for duplicates/business conflicts; `412/428` used when HTTP `If-Match` semantics apply.
+- [ ] `429` used strictly for published rate-limit contracts; `5xx` used for dependency/internal faults.
+- [ ] Responses use `application/problem+json` with `type`/`title`/`status`/`detail`/`instance`/`code`/`traceId`.
+- [ ] Public error codes remain stable and never expose raw SDK exceptions, causes, SQL++, or secrets.
 
-### Persistence và consistency
+### Persistence and Consistency
 
-- [ ] `insert` dùng để bảo đảm create-only, không check-then-upsert.
-- [ ] `@Version`/CAS được kiểm chứng bằng hai snapshots thực.
-- [ ] Lỗi CAS stale khác SDK timeout/ambiguous mutation.
-- [ ] Query/index build/routing failures không bị che thành result rỗng.
-- [ ] Query read-after-write có consistency phù hợp.
-- [ ] Converter failure từ stored JSON không bị coi là 400 input.
-- [ ] Missing cluster/bucket/collection/RBAC fail fast và log đúng.
-- [ ] Durability/quorum đúng với cluster topology thực tế.
-- [ ] TransactionFailed/Expired phân biệt với CommitAmbiguous.
-- [ ] Không đặt external side effects trong retryable transaction lambda.
-- [ ] TTL/expiry được hiểu là document lifetime, không phải transient connection issue.
+- [ ] `insert` enforces create-only semantics rather than check-then-upsert.
+- [ ] `@Version`/CAS verified with two real snapshots.
+- [ ] Stale CAS errors kept distinct from SDK timeouts and ambiguous mutations.
+- [ ] Query/index/routing failures never masked as empty result sets.
+- [ ] Read-after-write queries configure appropriate scan consistency.
+- [ ] Converter failures on persisted JSON never treated as client `400` input errors.
+- [ ] Missing cluster/bucket/collection/RBAC fails fast and logs accurately.
+- [ ] Durability/quorum matches actual cluster topology.
+- [ ] `TransactionFailed`/`Expired` separated cleanly from `CommitAmbiguous`.
+- [ ] No external side effects placed inside retryable transaction lambdas.
+- [ ] TTL/expiry handled as document lifetime, never confused with transient connectivity issues.
 
-### Retry, idempotency và bảo mật
+### Retries, Idempotency, and Security
 
-- [ ] Retry có owner, timeout budget, backoff/jitter và không amplification.
-- [ ] Retry CAS phải reload/recompute; không retry stale entity.
-- [ ] Retry write ambiguous không dùng business ID mới.
-- [ ] Có stable idempotency/operation marker và status lookup nếu API yêu cầu.
-- [ ] 202 chỉ khi có durable async acceptance và status tracking.
-- [ ] Retry-After không khuyến khích duplicate side effects.
-- [ ] Spring Security 401/403 được xử lý ở đúng filter/entrypoint.
-- [ ] Logs được redacted và correlation IDs an toàn.
-- [ ] Không phát ra stack trace, credentials, SQL++ hoặc raw PII trong ProblemDetail.
-- [ ] Rate limiting không được dùng để che backend overload.
+- [ ] Retries have clear ownership, timeout budgets, backoff/jitter, and no amplification.
+- [ ] CAS retries reload and recompute rather than retrying stale entities.
+- [ ] Retrying ambiguous writes never generates new business IDs.
+- [ ] Stable idempotency/operation markers and status lookups provided where required.
+- [ ] `202` returned only alongside durable async acceptance and status tracking.
+- [ ] `Retry-After` never encourages duplicate side effects.
+- [ ] Spring Security `401/403` handled at proper security filters/entry points.
+- [ ] Logs sanitized with safe correlation IDs.
+- [ ] Stack traces, credentials, SQL++, and raw PII omitted from `ProblemDetail`.
+- [ ] Rate limiting never used to paper over backend overload.
 
-### Test và vận hành
+### Testing and Operations
 
-- [ ] Unit tests kiểm tra domain error invariants.
-- [ ] MockMvc/WebFlux contract tests kiểm status, content type, code, fields.
-- [ ] Testcontainers chứng minh duplicate, CAS, query/index và rollback thật.
-- [ ] Test sau lỗi kiểm database state, không chỉ exception.
-- [ ] Fault injection ambiguity được tách khỏi regression suite bình thường.
-- [ ] Reactive tests subscribe publisher và cleanup.
-- [ ] CI có Docker/resources/timeouts; không coi skipped integration là PASS.
-- [ ] Metrics phân biệt business reject, dependency unavailable, unknown write outcome.
-- [ ] Alert theo logical cluster/bucket và SLO, có runbook reconciliation.
-- [ ] Không xem STEP 4 technical write/readback là Content QA STEP 6.
+- [ ] Unit tests assert domain error invariants.
+- [ ] MockMvc/WebFlux contract tests assert statuses, content types, codes, and fields.
+- [ ] Testcontainers prove real duplicate, CAS, query/index, and rollback behavior.
+- [ ] Failure tests inspect database state, not exceptions alone.
+- [ ] Ambiguity fault-injection tests kept isolated from regular regression suites.
+- [ ] Reactive tests subscribe to publishers and clean up properly.
+- [ ] CI provisions Docker/resources/timeouts; skipped integration tests never count as passing.
+- [ ] Metrics separate business rejections, dependency unavailability, and unknown write outcomes.
+- [ ] Alerts scoped by logical cluster/bucket and SLO with reconciliation runbooks.
+- [ ] STEP 4 technical write/readback is never conflated with Content QA STEP 6.
 
-## Tài liệu tham khảo chính thức
+## Official Reference Documentation
 
-- [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457): `type`, `title`, `status`, `detail`, `instance` và extensions.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): `400`, `404`, `409`, `410`, `412`, `429`, `503`, `504` và conditional requests.
-- [RFC 6585 — Additional HTTP Status Codes](https://www.rfc-editor.org/rfc/rfc6585): `428 Precondition Required` và `429 Too Many Requests`.
+- [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457): `type`, `title`, `status`, `detail`, `instance`, and extensions.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): `400`, `404`, `409`, `410`, `412`, `429`, `503`, `504`, and conditional requests.
+- [RFC 6585 — Additional HTTP Status Codes](https://www.rfc-editor.org/rfc/rfc6585): `428 Precondition Required` and `429 Too Many Requests`.
 - [Spring Framework — Error Responses / ProblemDetail](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-ann-rest-exceptions.html): `ProblemDetail`, `ErrorResponse`, `@ControllerAdvice`.
 - [Spring Framework — WebFlux Exceptions](https://docs.spring.io/spring-framework/reference/web/webflux/ann-rest-exceptions.html): reactive error responses.
-- [Spring Boot — Error Handling](https://docs.spring.io/spring-boot/reference/web/servlet.html): MVC error support và auto-configuration.
-- [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): CRUD, derived query và exceptions.
+- [Spring Boot — Error Handling](https://docs.spring.io/spring-boot/reference/web/servlet.html): MVC error support and auto-configuration.
+- [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): CRUD, derived queries, and exceptions.
 - [Spring Data Couchbase — Entity Mapping](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): `@Id`, `@Version`, `@Document(expiry)`.
-- [Spring Data Couchbase — Transactions](https://docs.spring.io/spring-data/couchbase/reference/couchbase/transactions.html): transaction manager và exception semantics.
-- [Couchbase Java SDK — Error Handling](https://docs.couchbase.com/java-sdk/current/howtos/error-handling.html): exceptions, timeouts, retry, context.
+- [Spring Data Couchbase — Transactions](https://docs.spring.io/spring-data/couchbase/reference/couchbase/transactions.html): transaction manager and exception semantics.
+- [Couchbase Java SDK — Error Handling](https://docs.couchbase.com/java-sdk/current/howtos/error-handling.html): exceptions, timeouts, retries, and context.
 - [Couchbase Java SDK — KV Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): `insert`, `replace`, CAS, expiry/durability.
-- [Couchbase Java SDK — SQL++ Queries](https://docs.couchbase.com/java-sdk/current/howtos/sqlpp-queries-with-sdk.html): Query/Index Services, scan consistency.
-- [Couchbase Java SDK — Distributed Transactions](https://docs.couchbase.com/java-sdk/current/howtos/distributed-acid-transactions-from-the-sdk.html): transaction lambda, retry, commit/error handling.
+- [Couchbase Java SDK — SQL++ Queries](https://docs.couchbase.com/java-sdk/current/howtos/sqlpp-queries-with-sdk.html): Query/Index Services and scan consistency.
+- [Couchbase Java SDK — Distributed Transactions](https://docs.couchbase.com/java-sdk/current/howtos/distributed-acid-transactions-from-the-sdk.html): transaction lambdas, retries, commit/error handling.
 - [Couchbase Java SDK — Transaction Error Handling](https://docs.couchbase.com/java-sdk/current/concept-docs/transactions-error-handling.html): `TransactionFailedException`, `TransactionCommitAmbiguousException`, unstaging.
-- [Couchbase Server — Durability](https://docs.couchbase.com/server/current/learn/data/durability.html): quorum, persistence và ambiguous outcomes.
-- [Project Reactor — Testing](https://projectreactor.io/docs/test/release/reference/): `StepVerifier`, error signals và subscription.
-- [Testcontainers Java — Couchbase Module](https://java.testcontainers.org/modules/databases/couchbase/): test server thực/cô lập.
-
-
-
-
+- [Couchbase Server — Durability](https://docs.couchbase.com/server/current/learn/data/durability.html): quorum, persistence, and ambiguous outcomes.
+- [Project Reactor — Testing](https://projectreactor.io/docs/test/release/reference/): `StepVerifier`, error signals, and subscription.
+- [Testcontainers Java — Couchbase Module](https://java.testcontainers.org/modules/databases/couchbase/): isolated real server testing.

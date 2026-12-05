@@ -1,19 +1,19 @@
-# Kết nối qua proxy và môi trường bị giới hạn mạng
+# Connecting Through Proxies and Network-Restricted Environments
 
-## 1. Vì sao Kubernetes client gặp khó trong mạng doanh nghiệp?
+## 1. Why Do Kubernetes Clients Struggle in Enterprise Networks?
 
-Ứng dụng Spring Cloud Kubernetes có thể cần gọi Kubernetes API để discovery, đọc ConfigMap hoặc Secret, theo dõi thay đổi và lấy metadata Pod. Trong mạng doanh nghiệp, đường đi có thể bị chi phối bởi:
+A Spring Cloud Kubernetes application may need to call the Kubernetes API for discovery, reading ConfigMaps or Secrets, watching for changes, and retrieving Pod metadata. In enterprise networks, the network path can be governed by:
 
-- Proxy HTTP/HTTPS bắt buộc cho egress.
-- API server nằm trong mạng private hoặc qua load balancer nội bộ.
-- DNS split-horizon và zone chỉ phân giải trong một số mạng.
-- NetworkPolicy giới hạn egress từ namespace.
-- Firewall hoặc security group chặn cổng.
-- Proxy TLS interception thay certificate máy chủ.
-- Service mesh hoặc sidecar thay đổi đường đi và chứng thư.
-- Kubeconfig local trỏ tới endpoint không thể truy cập từ Pod.
+- Mandatory HTTP/HTTPS proxies for egress traffic.
+- An API server located on a private network or behind an internal load balancer.
+- Split-horizon DNS and zones that only resolve inside specific networks.
+- NetworkPolicies restricting egress from a namespace.
+- Firewalls or security groups blocking ports.
+- TLS-intercepting proxies replacing the server certificate.
+- Service meshes or sidecars altering routing and certificates.
+- Local kubeconfigs pointing to endpoints unreachable from inside a Pod.
 
-Một request tới API server phải đi qua nhiều lớp:
+A request to the API server must pass through multiple layers:
 
 ~~~text
 Spring Cloud Kubernetes
@@ -22,8 +22,8 @@ Spring Cloud Kubernetes
 Kubernetes client configuration
     |
     +-- URL/port
-    +-- proxy và NO_PROXY
-    +-- DNS và route
+    +-- proxy and NO_PROXY
+    +-- DNS and routing
     +-- TLS/CA
     +-- token/authentication
     '-- timeout/retry
@@ -32,55 +32,55 @@ Kubernetes client configuration
 Kubernetes API server
 ~~~
 
-Lỗi ở mỗi lớp có biểu hiện khác nhau. Không chữa timeout bằng RBAC, không chữa 403 bằng proxy, và không tắt TLS verification để vượt qua certificate mismatch.
+Failures at each layer produce distinct symptoms. Never try to fix a timeout with RBAC, never fix a 403 with a proxy, and never disable TLS verification to bypass a certificate mismatch.
 
-Bài học thuộc phần **Kết nối Kubernetes API** của module **Spring Cloud Kubernetes**. Mục tiêu là thiết kế đường kết nối đáng tin cậy cho DiscoveryClient, ConfigMap, Secret và Configuration Watcher trong môi trường có proxy hoặc giới hạn mạng.
+This lesson belongs to the **Kubernetes API Connectivity** section of the **Spring Cloud Kubernetes** module. The goal is to design reliable connection paths for DiscoveryClient, ConfigMap, Secret, and Configuration Watcher in proxied or network-restricted environments.
 
-## 2. Proxy làm gì với request API?
+## 2. What Does a Proxy Do to API Requests?
 
-Proxy là điểm trung gian giữa client và đích. Client có thể gửi request theo các mô hình:
+A proxy sits as an intermediary between client and destination. A client can send requests under several models:
 
-1. Proxy HTTP nhận request tới một URL HTTP.
-2. Proxy HTTPS dùng CONNECT để tạo tunnel tới đích TLS.
-3. Proxy chấm dứt TLS, kiểm tra nội dung rồi tạo kết nối TLS khác tới API server.
-4. Proxy chuyển tiếp theo policy và yêu cầu authentication riêng.
+1. An HTTP proxy receives requests targeting an HTTP URL.
+2. An HTTPS proxy uses `CONNECT` to build a tunnel to a TLS destination.
+3. A proxy terminates TLS, inspects traffic, and opens another TLS connection to the API server.
+4. A proxy forwards traffic according to policy and enforces its own authentication.
 
-API server Kubernetes thường được truy cập bằng HTTPS. Với proxy tunnel, client vẫn xác minh certificate của API server sau khi tunnel được thiết lập. Với TLS interception, client có thể nhìn thấy certificate do proxy phát hành thay vì certificate gốc của API server. Khi đó truststore phải tin CA của proxy theo chính sách bảo mật doanh nghiệp.
+The Kubernetes API server is typically accessed over HTTPS. With a proxy tunnel, the client still verifies the API server's certificate after the tunnel is established. With TLS interception, the client may see a certificate issued by the proxy rather than the API server's original certificate. In that case, the truststore must trust the proxy's CA according to enterprise security policy.
 
-Sơ đồ hai kiểu:
+Diagram of the two styles:
 
 ~~~text
 HTTPS proxy tunnel:
-Client -- CONNECT --> Proxy ===== TLS tới API server =====> API server
+Client -- CONNECT --> Proxy ===== TLS to API server =====> API server
 
 TLS interception:
-Client ===== TLS tới Proxy =====> Proxy ===== TLS khác =====> API server
-       tin CA proxy                         proxy tin CA server
+Client ===== TLS to Proxy =====> Proxy ===== separate TLS =====> API server
+       trusts proxy CA                        proxy trusts server CA
 ~~~
 
-Không bật trust-all để xử lý interception. Phải xác định CA đúng, phạm vi truststore và trách nhiệm quản trị certificate. Nếu proxy không được phép intercept traffic tới control plane, dùng tunnel hoặc bypass đúng hostname qua policy thay vì làm suy yếu client.
+Never enable trust-all to handle interception. Identify the exact CA, truststore scope, and certificate governance ownership. If a proxy is not supposed to intercept control-plane traffic, use tunneling or bypass the exact hostname via policy instead of weakening the client.
 
-## 3. Cấu hình proxy trong Kubernetes client
+## 3. Proxy Configuration in the Kubernetes Client
 
-Tên property và cách client đọc proxy phụ thuộc họ client, phiên bản và HTTP transport. Có thể có các nguồn:
+Property names and how a client reads proxy settings depend on the client family, version, and HTTP transport. Sources may include:
 
-- Property riêng của Kubernetes client.
-- System property của JVM.
-- Biến môi trường chuẩn của proxy.
-- Cấu hình kubeconfig.
-- Cấu hình của HTTP transport.
-- Cấu hình do platform hoặc sidecar inject.
+- Kubernetes client-specific properties.
+- JVM system properties.
+- Standard proxy environment variables.
+- Kubeconfig configuration.
+- HTTP transport configuration.
+- Platform-injected or sidecar-injected settings.
 
-Vì vậy không nên viết một property minh họa thành quy tắc áp dụng cho mọi release. Trước khi triển khai, xác định:
+Therefore, never treat an illustrative property as a universal rule across every release. Before deploying, determine:
 
-- Client Java thực tế là Fabric8 hay Kubernetes Java Client.
-- HTTP transport nào đang được dùng.
-- Property nào được bind vào client.
-- Proxy áp dụng cho HTTP, HTTPS hay cả hai.
-- Proxy cần username/password, certificate hay token không.
-- Có hỗ trợ proxy bypass theo hostname hoặc CIDR không.
+- Whether the Java client in use is Fabric8 or the Kubernetes Java Client.
+- Which HTTP transport is used.
+- Which properties are bound into the client.
+- Whether the proxy applies to HTTP, HTTPS, or both.
+- Whether the proxy requires a username/password, certificate, or token.
+- Whether proxy bypass by hostname or CIDR is supported.
 
-Ví dụ biến môi trường thường được dùng trong nhiều công cụ:
+Example environment variables commonly used by many tools:
 
 ~~~text
 HTTPS_PROXY=http://proxy.example:8080
@@ -88,138 +88,138 @@ HTTP_PROXY=http://proxy.example:8080
 NO_PROXY=localhost,127.0.0.1,.svc,.cluster.local
 ~~~
 
-Tên chữ hoa/chữ thường và việc thư viện có đọc biến đó hay không có thể khác nhau. Đặc biệt, NO_PROXY không phải lúc nào được mọi Java HTTP client diễn giải giống nhau. Hãy kiểm thử bằng chính transport của ứng dụng.
+Case sensitivity and whether a library honors these variables can vary. In particular, `NO_PROXY` is not always interpreted identically by every Java HTTP client. Test using your application's actual transport.
 
-Credential proxy không phải credential Kubernetes. Proxy authentication trả lời “client được phép đi qua proxy không”; ServiceAccount token trả lời “client là ai với Kubernetes API”. Không dùng token Kubernetes cho proxy trừ khi hệ thống được thiết kế rõ ràng như vậy.
+Proxy credentials are not Kubernetes credentials. Proxy authentication answers "is the client allowed through the proxy?"; the ServiceAccount token answers "who is the client to the Kubernetes API?". Never send Kubernetes tokens to a proxy unless explicitly architected to do so.
 
-## 4. NO_PROXY cần được thiết kế cẩn thận
+## 4. NO_PROXY Must Be Designed Carefully
 
-NO_PROXY quyết định đích nào bỏ qua proxy. Cấu hình quá rộng có thể đưa traffic ra ngoài kiểm soát; quá hẹp có thể làm request nội bộ đi qua proxy không phù hợp.
+`NO_PROXY` controls which destinations bypass the proxy. Making it too broad can route traffic outside governance controls; making it too narrow can force internal requests through an inappropriate proxy.
 
-Các nhóm hostname cần xem xét:
+Hostname groups to evaluate:
 
-- API server hostname nội bộ.
-- Tên Service Kubernetes như kubernetes.default.svc.
-- Hậu tố .svc và .cluster.local nếu policy cho phép bypass.
-- localhost và 127.0.0.1 cho health hoặc sidecar.
-- Địa chỉ private của control plane hoặc endpoint nội bộ.
-- Hostname của service mesh hoặc metadata endpoint nếu thật sự cần.
+- Internal API server hostname.
+- Kubernetes Service names such as `kubernetes.default.svc`.
+- `.svc` and `.cluster.local` suffixes if policy permits bypassing.
+- `localhost` and `127.0.0.1` for health checks or sidecars.
+- Private control-plane addresses or internal endpoints.
+- Service mesh or metadata endpoint hostnames if genuinely needed.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~text
 NO_PROXY=localhost,127.0.0.1,kubernetes.default.svc,.svc,.cluster.local
 ~~~
 
-Đây không phải giá trị dùng chung cho mọi cluster. Có hệ thống yêu cầu API server đi qua proxy để kiểm soát egress; có hệ thống chỉ cho phép đường private trực tiếp. Quyết định phải dựa trên network policy và thiết kế doanh nghiệp.
+This is not a universal value for every cluster. Some systems require API server traffic to traverse a proxy for egress inspection; others only permit direct private routes. Decisions must follow network policy and enterprise architecture.
 
-Kiểm tra:
+Verify:
 
-- NO_PROXY có chứa hostname mà client thực sự dùng không?
-- Client dùng tên DNS hay IP sau khi resolve?
-- Parser có hỗ trợ wildcard, leading dot và port không?
-- Có cần thêm cả hostname và IP không?
-- Sidecar có đọc cùng biến môi trường không?
-- Proxy bypass có làm mất lớp giám sát bắt buộc không?
+- Does `NO_PROXY` include the exact hostname the client uses?
+- Does the client use the DNS name or the resolved IP?
+- Does the parser support wildcards, leading dots, and ports?
+- Do both hostname and IP need to be listed?
+- Do sidecars read the same environment variables?
+- Does bypassing the proxy remove mandatory monitoring controls?
 
-Không suy ra rằng thêm .cluster.local luôn an toàn. Một suffix rộng có thể bypass proxy cho nhiều dịch vụ hơn phạm vi dự kiến.
+Do not assume adding `.cluster.local` is always safe. A broad suffix can bypass the proxy for more services than intended.
 
-## 5. API server trong mạng private
+## 5. API Server on a Private Network
 
-Pod có thể không truy cập được API server public nhưng lại truy cập được endpoint private. Kubeconfig hoặc in-cluster detection phải trỏ tới URL reachable từ đúng network namespace.
+A Pod may be unable to reach a public API server yet still reach a private endpoint. Kubeconfig or in-cluster detection must point to a URL reachable from the proper network namespace.
 
-Cần phân biệt:
+Distinguish clearly:
 
-| Thành phần | Câu hỏi |
+| Component | Question |
 |---|---|
-| DNS | Hostname API server phân giải thành địa chỉ nào trong Pod? |
-| Route | Node/Pod có route tới địa chỉ đó không? |
-| Firewall | Cổng API server có được cho phép không? |
-| NetworkPolicy | Namespace có được egress tới control plane không? |
-| Proxy | Request cần proxy hay bypass? |
-| TLS | Certificate có hợp lệ với hostname được dùng không? |
+| DNS | Which address does the API server hostname resolve to inside the Pod? |
+| Route | Do the Node and Pod have a route to that address? |
+| Firewall | Is the API server port permitted? |
+| NetworkPolicy | Is the namespace allowed egress to the control plane? |
+| Proxy | Does the request require a proxy or bypass? |
+| TLS | Is the certificate valid for the hostname being used? |
 
-Nếu dùng IP thay hostname để sửa DNS, certificate có thể không còn khớp. Nếu dùng hostname public trong Pod nhưng policy chỉ cho private route, timeout có thể xảy ra. Nếu dùng hostname private mà CA được cấp cho tên khác, TLS có thể fail.
+If you swap the hostname for an IP to work around DNS, the certificate may no longer match. If you use a public hostname inside a Pod while policy only allows a private route, timeouts can occur. If you use a private hostname while the CA/certificate was issued for another name, TLS can fail.
 
-Một endpoint reachable cần thỏa cả mạng và TLS:
-
-~~~text
-DNS đúng
-    -> route đúng
-    -> cổng mở
-    -> proxy path đúng
-    -> TLS hostname/CA đúng
-    -> credential đúng
-    -> RBAC đúng
-~~~
-
-Không dừng ở ping. ICMP có thể bị chặn dù HTTPS hoạt động, hoặc ping thành công nhưng cổng API bị firewall chặn. Kiểm tra theo giao thức và cổng mà client thực sự dùng.
-
-## 6. NetworkPolicy và egress
-
-NetworkPolicy có thể chặn Pod gửi kết nối tới API server. Khi đó client có thể báo timeout hoặc connection refused tùy hạ tầng. Một Role đúng không thể mở đường mạng đã bị policy chặn.
-
-Thiết kế egress cần xác định:
-
-- Namespace nào được phép gọi API server?
-- Gọi qua Service DNS hay private IP?
-- Cổng đích là 443 hay cổng tùy cluster?
-- Có cần cho DNS resolver không?
-- Proxy nằm ở namespace/địa chỉ nào?
-- Sidecar có cần đường riêng tới proxy không?
-- Policy có cho phép reconnect watch dài không?
-
-Sơ đồ suy luận:
+A reachable endpoint must satisfy both network and TLS requirements:
 
 ~~~text
-Pod Spring
-  |
-  +-- DNS resolver được phép?
-  |
-  +-- API server trực tiếp được phép?
-  |       hoặc
-  +-- Proxy được phép?
-  |
-  '-- reconnect/timeout có đi cùng policy không?
+Valid DNS
+    -> valid route
+    -> open port
+    -> valid proxy path
+    -> valid TLS hostname/CA
+    -> valid credentials
+    -> valid RBAC
 ~~~
 
-Một policy có thể cho phép mở kết nối đầu tiên nhưng chặn reconnect tới địa chỉ khác sau khi DNS thay đổi. Watch dài cũng có thể bị idle timeout của firewall hoặc proxy.
+Do not stop at `ping`. ICMP may be blocked even when HTTPS works, or `ping` may succeed while a firewall blocks the API port. Test using the actual protocol and port the client uses.
 
-Khi thay đổi NetworkPolicy, chỉ mở host/port cần thiết. Không cho toàn bộ egress để che một lỗi cấu hình. Cần kiểm thử cả startup, discovery refresh và watch reconnect.
+## 6. NetworkPolicy and Egress
 
-## 7. TLS interception và truststore
+A NetworkPolicy can block a Pod from opening connections to the API server. When that happens, the client may report timeouts or connection refused depending on the infrastructure. A valid Role cannot open a network path blocked by policy.
 
-Trong môi trường có proxy kiểm tra TLS, client có thể cần trust CA của proxy. Trước khi thêm CA:
+Egress design must define:
 
-1. Xác định proxy có thực sự chấm dứt TLS không.
-2. Lấy CA từ kênh quản trị tin cậy.
-3. Xác định truststore nào mà JVM hoặc HTTP client sử dụng.
-4. Xác định phạm vi ảnh hưởng: chỉ process này hay toàn JVM.
-5. Ghi lại vòng đời certificate và quy trình thay mới.
-6. Kiểm thử hostname verification vẫn bật.
+- Which namespaces are allowed to call the API server?
+- Are calls made via Service DNS or private IP?
+- Is the target port 443 or a cluster-specific port?
+- Is DNS resolver traffic also permitted?
+- Which namespace/address hosts the proxy?
+- Does a sidecar need its own path to the proxy?
+- Does the policy allow long-lived watch reconnects?
 
-Không import CA tùy tiện từ một endpoint không xác minh được. Không dùng truststore “tin mọi CA” cho ứng dụng. Truststore quá rộng làm giảm khả năng phát hiện máy chủ giả.
-
-Cần phân biệt:
+Reasoning diagram:
 
 ~~~text
-CA của cluster/API server
-    -> tin certificate API server
-
-CA của proxy
-    -> tin certificate do proxy cấp khi interception
-
-CA của service nghiệp vụ
-    -> tin các service khác nếu ứng dụng gọi TLS tới chúng
+Spring Pod
+  |
+  +-- Is DNS resolver allowed?
+  |
+  +-- Is direct API server access allowed?
+  |       or
+  +-- Is the proxy allowed?
+  |
+  '-- Do reconnects/timeouts align with policy?
 ~~~
 
-Có thể cần nhiều CA, nhưng không nên gộp chúng vào một truststore chung mà không có lý do. Hãy xác định transport nào dùng truststore nào và log tên truststore hoặc alias theo cách không lộ private key.
+A policy might allow the initial connection yet block reconnects to a different IP after DNS changes. Long-lived watches can also hit firewall or proxy idle timeouts.
 
-## 8. Proxy authentication và Secret
+When updating NetworkPolicies, open only the required hosts and ports. Never allow unrestricted egress to mask a configuration mistake. Test startup, discovery refresh, and watch reconnects.
 
-Proxy có thể yêu cầu authentication. Credential proxy phải được quản lý như Secret, không viết plaintext trong image hoặc log.
+## 7. TLS Interception and Truststores
 
-Một mô hình triển khai:
+In environments with TLS-inspecting proxies, the client may need to trust the proxy's CA. Before adding a CA:
+
+1. Confirm whether the proxy actually terminates TLS.
+2. Obtain the CA through a trusted administrative channel.
+3. Identify which truststore the JVM or HTTP client uses.
+4. Determine the blast radius: this process only or the entire JVM.
+5. Document certificate lifecycle and rotation procedures.
+6. Verify hostname verification remains enabled.
+
+Never import an arbitrary CA from an unverified endpoint. Never use a "trust every CA" truststore for an application. An overly broad truststore degrades the ability to detect spoofed servers.
+
+Distinguish clearly:
+
+~~~text
+Cluster/API server CA
+    -> trusts the API server certificate
+
+Proxy CA
+    -> trusts certificates issued by the proxy during interception
+
+Business service CA
+    -> trusts other services if the application calls them over TLS
+~~~
+
+Multiple CAs may be needed, but do not merge them into a shared truststore without reason. Identify which transport uses which truststore, and log truststore names or aliases without exposing private keys.
+
+## 8. Proxy Authentication and Secrets
+
+A proxy may require authentication. Proxy credentials must be managed as Secrets, never hardcoded in plaintext inside images or logs.
+
+A deployment pattern:
 
 ~~~yaml
 env:
@@ -237,89 +237,89 @@ env:
         key: password
 ~~~
 
-Cách truyền credential phụ thuộc client. Một URL proxy chứa username/password có thể bị lộ trong process arguments, exception, dump hoặc log. Hãy dùng cơ chế credential được thư viện hỗ trợ mà không in URL hoàn chỉnh.
+How credentials are passed depends on the client. A proxy URL embedding `username:password` can leak in process arguments, exceptions, dumps, or logs. Use the credential mechanism supported by the library without printing the full URL.
 
-Không trộn proxy credential, Kubernetes ServiceAccount token, TLS private key và Secret của ứng dụng nghiệp vụ. Mỗi loại có mục đích, vòng đời và quyền truy cập khác nhau. Nếu Configuration Watcher đọc Secret qua API, watcher cần RBAC; nếu proxy credential được inject trực tiếp, ứng dụng có thể không cần quyền đọc Secret đó qua Kubernetes API.
+Do not mix proxy credentials, Kubernetes ServiceAccount tokens, TLS private keys, and business application Secrets. Each has a different purpose, lifecycle, and access control boundary. If Configuration Watcher reads Secrets via the API, the watcher needs RBAC; if proxy credentials are injected directly, the application may not need Kubernetes API permission to read that Secret.
 
-## 9. Timeout, idle connection và watch
+## 9. Timeouts, Idle Connections, and Watches
 
-Proxy và firewall thường có idle timeout. Kubernetes client dùng watch có thể giữ kết nối lâu, nên cần xử lý:
+Proxies and firewalls commonly enforce idle timeouts. Kubernetes clients using watches hold long-lived connections, so you must handle:
 
-- Kết nối watch bị đóng bình thường hoặc do proxy.
-- Client reconnect với backoff.
-- Resource version cũ không còn phù hợp và cần list lại.
-- Nhiều Pod reconnect cùng lúc sau sự cố proxy.
-- Connection pool giữ kết nối tới endpoint cũ.
-- Request startup không chờ vô hạn.
+- Normal watch closure or closure initiated by a proxy.
+- Client reconnection with backoff.
+- Stale `resourceVersion` requiring a fresh re-list.
+- Many Pods reconnecting simultaneously after a proxy hiccup.
+- Connection pools retaining connections to stale endpoints.
+- Startup requests avoiding indefinite blocking.
 
-Bảng tách timeout:
+Timeout breakdown table:
 
-| Loại | Vai trò |
+| Type | Role |
 |---|---|
-| Connect timeout | Giới hạn thời gian mở socket/proxy tunnel |
-| TLS handshake timeout | Giới hạn thương lượng TLS |
-| Read timeout | Giới hạn chờ phản hồi |
-| Idle timeout | Xử lý kết nối không có dữ liệu quá lâu |
-| Watch reconnect backoff | Tránh reconnect dồn dập |
-| Overall startup timeout | Giới hạn thời gian ứng dụng chờ dependency từ xa |
+| Connect timeout | Bounds socket/proxy tunnel setup time |
+| TLS handshake timeout | Bounds TLS negotiation |
+| Read timeout | Bounds waiting for a response |
+| Idle timeout | Handles connections silent for too long |
+| Watch reconnect backoff | Prevents reconnect storms |
+| Overall startup timeout | Bounds how long startup waits on remote dependencies |
 
-Watch không phải đường truyền vĩnh viễn. Integration phải có khả năng nối lại và đồng bộ cache. Khi proxy đóng connection, client không nên làm liveness fail ngay nếu ứng dụng vẫn có thể chạy với cache và chính sách stale data được chấp nhận.
+A watch is not a permanent pipe. The integration must be able to reconnect and resynchronize its cache. When a proxy closes a connection, the client should not immediately fail liveness if the application can keep running using cached data and an acceptable stale-data policy.
 
-Không đặt retry vô hạn. Với mỗi retry, xác định request là read-only hay write, tác động của lặp request và tải tạo ra trên API server hoặc proxy.
+Never configure infinite retries. For every retry, identify whether the request is read-only or write, the impact of repeating it, and the load imposed on the API server or proxy.
 
-## 10. Chẩn đoán theo lớp
+## 10. Layered Diagnostics
 
-Khi API server không truy cập được, dùng bảng sau:
+When the API server is unreachable, use this table:
 
-| Hiện tượng | Lớp kiểm tra trước | Hướng xử lý |
+| Symptom | First Layer to Check | Remediation Direction |
 |---|---|---|
-| DNS failure | Resolver, search domain, private zone | Xác nhận hostname client đang dùng |
-| Connection refused | Route, port, firewall | Kiểm tra endpoint và egress |
-| Timeout | NetworkPolicy, proxy, idle timeout | Kiểm tra đường trực tiếp và đường proxy |
-| Proxy 407 | Proxy authentication | Kiểm tra credential proxy và cách client bind |
-| TLS handshake fail | CA, hostname, interception | Kiểm tra truststore và certificate chain |
-| 401 Unauthorized | Kubernetes credential | Kiểm tra token/kubeconfig, không đổi RBAC trước |
-| 403 Forbidden | RBAC | Kiểm tra ServiceAccount, Role, namespace, verb |
-| 404 Not Found | URL/path/resource version | Kiểm tra client version và API path |
-| Watch đóng liên tục | Proxy/firewall/timeout/resource version | Kiểm tra reconnect và resync |
-| Discovery rỗng | Namespace, Service, endpoint, filter | Tách mạng khỏi dữ liệu discovery |
+| DNS failure | Resolver, search domain, private zone | Verify the exact hostname the client uses |
+| Connection refused | Route, port, firewall | Check endpoint and egress |
+| Timeout | NetworkPolicy, proxy, idle timeout | Compare direct path and proxy path |
+| Proxy 407 | Proxy authentication | Check proxy credentials and client binding |
+| TLS handshake fail | CA, hostname, interception | Inspect truststore and certificate chain |
+| 401 Unauthorized | Kubernetes credentials | Check token/kubeconfig; do not touch RBAC yet |
+| 403 Forbidden | RBAC | Check ServiceAccount, Role, namespace, verbs |
+| 404 Not Found | URL/path/resource version | Check client version and API path |
+| Watch closes repeatedly | Proxy/firewall/timeout/resource version | Check reconnect and resync behavior |
+| Empty discovery | Namespace, Service, endpoints, filters | Separate networking from discovery data |
 
-Điều tra nên bắt đầu bằng request read-only và hostname thật, không dùng URL khác rồi suy luận. Ghi timestamp, endpoint đã che credential, mã lỗi và thời gian phản hồi.
+Investigate using read-only requests and the real hostname rather than testing a different URL and extrapolating. Record timestamps, credential-redacted endpoints, error codes, and response latencies.
 
-Một lệnh kết nối tới API server thành công chỉ chứng minh đường mạng, TLS và authentication có thể hoạt động cho request đó. Nó không chứng minh quyền list EndpointSlice hay đọc ConfigMap.
+A single successful connection to the API server only proves that networking, TLS, and authentication work for that request. It does not prove permission to list EndpointSlices or read ConfigMaps.
 
-## 11. Local, CI và Pod có đường đi khác nhau
+## 11. Local, CI, and Pod Have Different Paths
 
-Cùng một ứng dụng có thể có ba topology:
+The same application may operate across three topologies:
 
 ~~~text
 Local
-  -> kubeconfig -> proxy công ty hoặc VPN -> API server
+  -> kubeconfig -> corporate proxy or VPN -> API server
 
 CI
   -> runner network -> egress proxy/private route -> API server
 
 Pod
   -> ServiceAccount + in-cluster endpoint
-  -> NetworkPolicy/service mesh -> API server hoặc proxy
+  -> NetworkPolicy/service mesh -> API server or proxy
 ~~~
 
-Không dùng kết quả local để kết luận Pod production. Local có thể dùng VPN, DNS khác, kubeconfig user rộng và proxy đã cài CA. Pod có thể nằm trong namespace bị chặn egress và chỉ có ServiceAccount giới hạn.
+Do not use local results to conclude a production Pod will work. Local setups may have a VPN, different DNS, a broad kubeconfig user, and pre-installed proxy CAs. Pods may sit in an egress-restricted namespace with a narrowly scoped ServiceAccount.
 
-Nên có kiểm thử theo môi trường:
+Test per environment:
 
-- Local: xác nhận property và kubeconfig path.
-- CI: xác nhận proxy, truststore và credential job.
-- Pod: xác nhận in-cluster endpoint, ServiceAccount, egress và RBAC.
-- Sau deploy: xác nhận discovery/config/watch reconnect.
+- Local: confirm properties and kubeconfig path.
+- CI: confirm proxy, truststore, and job credentials.
+- Pod: confirm in-cluster endpoint, ServiceAccount, egress, and RBAC.
+- Post-deploy: confirm discovery/config/watch reconnects.
 
-Khi cùng một property được đặt trong file, environment và command-line, cần ghi lại nguồn chính và precedence. Tránh để CI vô tình inject endpoint production vào image dùng cho cluster dev.
+When the same property is set in files, environment variables, and command-line arguments, document the primary source and precedence. Prevent CI from accidentally injecting a production endpoint into an image built for a dev cluster.
 
-## 12. Cấu hình Spring Cloud Kubernetes
+## 12. Spring Cloud Kubernetes Configuration
 
-Các integration Spring Cloud Kubernetes có thể dùng property cho client, discovery, config hoặc watcher. Tên property phụ thuộc release train, nên hãy đối chiếu metadata dependency và log startup.
+Spring Cloud Kubernetes integrations may use properties for client, discovery, config, or watcher features. Exact property names depend on the release train, so cross-check dependency metadata and startup logs.
 
-Một cấu trúc minh họa:
+An illustrative structure:
 
 ~~~yaml
 spring:
@@ -330,66 +330,66 @@ spring:
       config:
         enabled: true
       client:
-        # endpoint/proxy/TLS tùy integration và client
+        # endpoint/proxy/TLS depending on integration and client
 ~~~
 
-Khi bật proxy, kiểm tra client thực tế có đọc property đó hay phải dùng system property hoặc biến môi trường. Một property bị nhận nhưng không được áp dụng vẫn có thể khiến ứng dụng khởi động mà client đi sai đường.
+When enabling a proxy, verify whether the actual client reads that property or requires JVM system properties or environment variables. A property that is accepted without error yet ignored by the transport can still let the application start while routing requests down the wrong path.
 
-Tách capability:
+Separate capabilities:
 
-- Discovery cần đường tới API server và quyền đọc resource discovery.
-- Config cần đường tới API server nếu đọc ConfigMap/Secret bằng API.
-- Watcher cần giữ/reconnect watch và có quyền tương ứng.
-- Lời gọi Service bằng DNS có thể không cần API server.
-- Actuator probe không cần API server chỉ để kubelet gọi endpoint.
+- Discovery needs a path to the API server and permission to read discovery resources.
+- Config needs a path to the API server if reading ConfigMaps/Secrets via the API.
+- Watchers need persistent/reconnecting watches and corresponding permissions.
+- Service calls over DNS may not need the API server at all.
+- Actuator probes do not need the API server simply for kubelet to invoke endpoints.
 
-Không thêm proxy vào toàn bộ HTTP client của ứng dụng nếu chỉ Kubernetes API cần proxy. Proxy nghiệp vụ và proxy control plane có thể có policy khác nhau.
+Do not apply a proxy globally to every HTTP client in the application if only the Kubernetes API requires it. Business traffic proxies and control-plane proxies often follow different policies.
 
-## 13. Các nhầm lẫn thường gặp
+## 13. Common Misconceptions
 
-### “Có proxy là mọi request phải đi qua proxy”
+### "If a proxy exists, every request must go through the proxy"
 
-API server private có thể cần bypass proxy; service nội bộ có thể cần bypass khác. Quyết định bằng route và policy, không bằng một biến môi trường copy từ máy developer.
+A private API server may require bypassing the proxy; internal services may require a different bypass rule. Decide based on routes and policy, not an environment variable copied from a developer's laptop.
 
-### “NO_PROXY càng dài càng tốt”
+### "The longer `NO_PROXY` is, the better"
 
-Danh sách quá rộng có thể bypass kiểm soát egress cho nhiều hostname. Chỉ thêm phạm vi cần thiết và hiểu parser của transport.
+An overly broad list can bypass egress controls for too many hostnames. Include only the necessary scope and understand how your transport parses entries.
 
-### “Tắt verify TLS để sửa lỗi interception”
+### "Disable TLS verification to fix interception errors"
 
-TLS interception cần CA của proxy hoặc tunnel đúng policy. Trust-all che certificate mismatch và làm yếu bảo mật.
+TLS interception requires the proxy's CA or a policy-compliant tunnel. Trust-all hides certificate mismatches and weakens security.
 
-### “Timeout là do thiếu RBAC”
+### "Timeouts mean missing RBAC"
 
-RBAC tạo 403 sau khi request tới được API server. Timeout cần kiểm tra DNS, route, proxy, firewall và idle timeout trước.
+RBAC produces `403` after a request reaches the API server. For timeouts, inspect DNS, routing, proxies, firewalls, and idle timeouts first.
 
-### “Proxy credential và Kubernetes token là một”
+### "Proxy credentials and the Kubernetes token are the same thing"
 
-Proxy xác thực quyền đi qua proxy; token Kubernetes xác định ServiceAccount với API server. Hai credential không thay thế nhau.
+Proxy credentials authenticate passage through the proxy; the Kubernetes token identifies the ServiceAccount to the API server. Neither substitutes for the other.
 
-### “Watch phải giữ kết nối mãi”
+### "Watches must keep a single connection open forever"
 
-Proxy hoặc firewall có thể đóng connection. Client phải reconnect, resync và dùng backoff.
+Proxies or firewalls can terminate long connections. Clients must reconnect, resync, and apply backoff.
 
-### “Local gọi được thì Pod cũng gọi được”
+### "If it works locally, it will work in a Pod"
 
-Local có VPN, context và quyền khác. Pod có topology, NetworkPolicy, proxy và ServiceAccount riêng.
+Local machines have different VPNs, contexts, and permissions. Pods have their own network topology, NetworkPolicies, proxies, and ServiceAccounts.
 
-## 14. Checklist triển khai trong mạng hạn chế
+## 14. Checklist for Deployment in Restricted Networks
 
-- API server hostname và port được xác định theo đúng network của Pod chưa?
-- Pod đi trực tiếp hay qua proxy?
-- Proxy có yêu cầu authentication không?
-- NO_PROXY có đúng hostname, suffix và parser của client không?
-- DNS private zone được resolve trong Pod chưa?
-- NetworkPolicy cho egress tới API server, proxy và DNS chưa?
-- TLS dùng CA cluster hay CA proxy interception?
-- Hostname verification vẫn bật chưa?
-- Proxy credential và Kubernetes token được tách riêng chưa?
-- Connect/read/idle timeout và watch reconnect đã cấu hình chưa?
-- Local, CI và Pod có được kiểm thử theo topology riêng chưa?
-- Lỗi DNS, timeout, 407, TLS, 401 và 403 có được phân loại riêng chưa?
-- Discovery/config/watcher có thực sự cần đường tới API server không?
-- Log và metric có tránh lộ URL credential, token, Secret và kubeconfig không?
+- Have the API server hostname and port been verified for the Pod's exact network?
+- Does the Pod connect directly or through a proxy?
+- Does the proxy require authentication?
+- Does `NO_PROXY` have the right hostnames, suffixes, and format for the client's parser?
+- Do private DNS zones resolve inside the Pod?
+- Do NetworkPolicies permit egress to the API server, proxy, and DNS?
+- Does TLS use the cluster CA or the intercepting proxy CA?
+- Is hostname verification still enabled?
+- Are proxy credentials and Kubernetes tokens kept separate?
+- Are connect/read/idle timeouts and watch reconnects configured?
+- Have Local, CI, and Pod been tested against their own topologies?
+- Are DNS, timeout, 407, TLS, 401, and 403 errors classified distinctly?
+- Do discovery, config, and watchers genuinely require a path to the API server?
+- Do logs and metrics avoid exposing credentialed URLs, tokens, Secrets, and kubeconfigs?
 
-Kết nối Kubernetes API trong môi trường giới hạn mạng là bài toán phối hợp giữa client, proxy, DNS, TLS, egress và RBAC. Khi kiểm tra theo từng lớp và giữ rõ đường đi của từng capability Spring Cloud Kubernetes, ứng dụng có thể dùng DiscoveryClient, ConfigMap, Secret hoặc Configuration Watcher mà không biến lỗi mạng thành thay đổi quyền quá rộng hay suy giảm bảo mật.
+Kubernetes API connectivity in network-restricted environments is a coordination problem across the client, proxy, DNS, TLS, egress, and RBAC. By verifying layer by layer and keeping each Spring Cloud Kubernetes capability's path clear, an application can use DiscoveryClient, ConfigMap, Secret, or Configuration Watcher without turning network issues into overly broad permissions or weakened security.

@@ -1,18 +1,18 @@
-# Kiểm tra type có được module expose hay không
+# Checking Whether a Type Is Exposed by a Module
 
-Khi đọc mã nguồn của một ứng dụng Spring Boot, ta có thể thấy một class được khai báo **public** và nghĩ rằng module khác được phép sử dụng nó. Trong Spring Modulith, khả năng truy cập của Java và API mà một Application Module công bố là hai khái niệm khác nhau. Một type có thể thuộc module nhưng vẫn là chi tiết nội bộ.
+When reading the source code of a Spring Boot application, you might see a class declared **public** and assume that other modules are allowed to use it. In Spring Modulith, Java visibility and the API exposed by an Application Module are two separate concepts. A type can belong to a module yet remain an internal detail.
 
-Spring Modulith cung cấp API mô hình để kiểm tra điều này trực tiếp: tìm module sở hữu type bằng **ApplicationModules.getModuleByType(…)**, sau đó gọi **ApplicationModule.isExposed(…)**. Bài học này hướng dẫn cách dùng hai API đó, cách phân biệt **contains()** với **isExposed()** và cách kiểm tra kết quả bằng một bài test kiến trúc.
+Spring Modulith provides a model API to check this directly: find the module owning the type with **ApplicationModules.getModuleByType(…)**, then call **ApplicationModule.isExposed(…)**. This lesson explains how to use both APIs, how to distinguish **contains()** from **isExposed()**, and how to verify the result with an architecture test.
 
-## 1. Hiểu đúng câu hỏi “type có được expose không?”
+## 1. Understanding the Question "Is a Type Exposed?"
 
-Một Application Module có các type phục vụ API và các type chỉ dành cho phần triển khai bên trong. Với module đóng (closed module), quy tắc mặc định là:
+An Application Module contains types that serve as its API and types intended only for internal implementation. For a closed module, the default rules are:
 
-- Các type public nằm trực tiếp trong base package của module thuộc API package mặc định.
-- Các type trong subpackage là nội bộ, trừ khi subpackage được công bố bằng Named Interface.
-- Một type nội bộ vẫn có thể được khai báo public để các package khác bên trong cùng module sử dụng.
+- Public types located directly in the module's base package belong to the default API package.
+- Types in subpackages are internal, unless the subpackage is exposed via a Named Interface.
+- An internal type can still be declared public so that other packages within the same module can use it.
 
-Ví dụ:
+For example:
 
 ~~~text
 example
@@ -28,19 +28,19 @@ example
     └── InventoryService.java
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-| Type | Vị trí | Trạng thái |
+| Type | Location | Status |
 |---|---|---|
-| **OrderManagement** | **example.order** | API package mặc định |
-| **PaymentGateway** | **example.order.spi** | API thuộc Named Interface **spi** |
-| **OrderRepository** | **example.order.internal** | Nội bộ của module **order** |
+| **OrderManagement** | **example.order** | Default API package |
+| **PaymentGateway** | **example.order.spi** | API belonging to Named Interface **spi** |
+| **OrderRepository** | **example.order.internal** | Internal to the **order** module |
 
-**OrderRepository** có thể là một class public, nhưng module **inventory** vẫn không được phụ thuộc vào nó. Vì vậy, khi hỏi một type có được expose hay không, cần kiểm tra mô hình module của Spring Modulith thay vì chỉ nhìn modifier **public**.
+**OrderRepository** may be a public class, yet the **inventory** module is still not permitted to depend on it. Therefore, when asking whether a type is exposed, you must inspect Spring Modulith's module model rather than only looking at the **public** modifier.
 
-## 2. Dùng ApplicationModules để tìm module sở hữu type
+## 2. Using ApplicationModules to Find the Type's Owning Module
 
-**ApplicationModules** phân tích cấu trúc package của ứng dụng và tạo ra mô hình các Application Module trong bộ nhớ. Ta khởi tạo mô hình từ class ứng dụng Spring Boot:
+**ApplicationModules** analyzes the application's package structure and builds an in-memory model of the Application Modules. You initialize the model from the Spring Boot application class:
 
 ~~~java
 import org.springframework.modulith.core.ApplicationModules;
@@ -48,29 +48,29 @@ import org.springframework.modulith.core.ApplicationModules;
 ApplicationModules modules = ApplicationModules.of(Application.class);
 ~~~
 
-Sau đó, dùng **getModuleByType(Class<?>)** để tìm module chứa type:
+Then, use **getModuleByType(Class<?>)** to find the module containing the type:
 
 ~~~java
 var owner = modules.getModuleByType(OrderManagement.class);
 ~~~
 
-Kết quả là **Optional<ApplicationModule>**:
+The result is an **Optional<ApplicationModule>**:
 
-- Có giá trị: type được nhận diện trong một Application Module của mô hình.
-- Rỗng: type không thuộc module nào được phát hiện trong mô hình hiện tại. Hãy kiểm tra package gốc, cấu hình phát hiện module, classpath và việc type có nằm trong phạm vi quét hay không.
+- Present: the type is recognized within an Application Module of the model.
+- Empty: the type does not belong to any module discovered in the current model. Check the root package, module detection configuration, classpath, and whether the type falls within the scanned scope.
 
-Có thể lấy module theo logical name nếu đã biết tên:
+You can retrieve a module by its logical name if you already know the name:
 
 ~~~java
 var orderModule = modules.getModuleByName("order")
-    .orElseThrow(() -> new IllegalStateException("Không tìm thấy module order"));
+    .orElseThrow(() -> new IllegalStateException("Module order not found"));
 ~~~
 
-Tên **order** trong ví dụ là logical name của module có base package **example.order**. Trong dự án thật, hãy dùng đúng tên module được Spring Modulith phát hiện.
+The name **order** in the example is the logical name of the module with the base package **example.order**. In a real project, use the exact module name discovered by Spring Modulith.
 
-## 3. Gọi isExposed() để kiểm tra API
+## 3. Calling isExposed() to Check the API
 
-Sau khi tìm được module sở hữu type, gọi **ApplicationModule.isExposed(Class<?>)**:
+After finding the module that owns the type, call **ApplicationModule.isExposed(Class<?>)**:
 
 ~~~java
 ApplicationModules modules = ApplicationModules.of(Application.class);
@@ -80,9 +80,9 @@ boolean exposed = modules.getModuleByType(OrderManagement.class)
     .orElse(false);
 ~~~
 
-Phương thức **isExposed()** trả về **true** nếu type thuộc một trong các interface mà module công bố. Những interface này gồm API package mặc định (unnamed interface) và các Named Interface được khai báo tường minh.
+The **isExposed()** method returns **true** if the type belongs to one of the interfaces exposed by the module. These interfaces include the default API package (unnamed interface) and any explicitly declared Named Interfaces.
 
-Nếu muốn kiểm tra một type cụ thể trong module đã biết, có thể gọi trực tiếp:
+If you want to check a specific type in an already known module, you can call it directly:
 
 ~~~java
 var orderModule = modules.getModuleByName("order").orElseThrow();
@@ -92,24 +92,24 @@ boolean spiType = orderModule.isExposed(PaymentGateway.class);
 boolean internalType = orderModule.isExposed(OrderRepository.class);
 ~~~
 
-Với cấu trúc ở phần trước, kết quả mong đợi là:
+With the structure from the previous section, the expected results are:
 
-| Biểu thức | Kết quả | Lý do |
+| Expression | Result | Reason |
 |---|---:|---|
-| **isExposed(OrderManagement.class)** | **true** | Type nằm trong base package **example.order** |
-| **isExposed(PaymentGateway.class)** | **true** | Package **example.order.spi** được công bố |
-| **isExposed(OrderRepository.class)** | **false** | Type nằm trong subpackage nội bộ |
+| **isExposed(OrderManagement.class)** | **true** | The type resides in the base package **example.order** |
+| **isExposed(PaymentGateway.class)** | **true** | The package **example.order.spi** is exposed |
+| **isExposed(OrderRepository.class)** | **false** | The type resides in an internal subpackage |
 
-**isExposed(Class<?>)** có từ Spring Modulith 1.2.8 và 1.3.2 tương ứng với các nhánh phát hành. Nếu dự án dùng phiên bản cũ hơn, hãy kiểm tra Javadoc của đúng phiên bản trước khi sử dụng overload này.
+**isExposed(Class<?>)** has been available since Spring Modulith 1.2.8 and 1.3.2 on their respective release branches. If your project uses an older version, check the Javadoc for that exact version before using this overload.
 
-## 4. Phân biệt contains() và isExposed()
+## 4. Distinguishing contains() and isExposed()
 
-Hai phương thức trả lời hai câu hỏi khác nhau:
+These two methods answer two different questions:
 
-- **contains(Class<?>)**: type có thuộc module này hay không?
-- **isExposed(Class<?>)**: type đó có nằm trong API được module công bố hay không?
+- **contains(Class<?>)**: does the type belong to this module?
+- **isExposed(Class<?>)**: is that type part of the API exposed by the module?
 
-Ví dụ:
+For example:
 
 ~~~java
 var orderModule = modules.getModuleByName("order").orElseThrow();
@@ -118,25 +118,25 @@ assertTrue(orderModule.contains(OrderRepository.class));
 assertFalse(orderModule.isExposed(OrderRepository.class));
 ~~~
 
-Cả hai kết quả đều đúng: **OrderRepository** thuộc module **order**, nhưng module không công bố type này. Dùng **contains()** một mình để kết luận một type được expose sẽ dẫn đến kết quả sai.
+Both assertions are true: **OrderRepository** belongs to the **order** module, but the module does not expose this type. Using **contains()** alone to conclude that a type is exposed leads to incorrect results.
 
-Khi cần kiểm tra cả hai điều kiện, hãy thể hiện rõ ý nghĩa trong tên biến hoặc assertion:
+When you need to check both conditions, make the meaning explicit in variable names or assertions:
 
 ~~~java
 boolean belongsToOrder = orderModule.contains(OrderRepository.class);
 boolean isPublicApi = orderModule.isExposed(OrderRepository.class);
 ~~~
 
-## 5. Kiểm tra Named Interface
+## 5. Checking Named Interfaces
 
-Một subpackage chỉ trở thành API khi được khai báo là Named Interface. Với Java, có thể đặt annotation trong **package-info.java**:
+A subpackage only becomes an API when declared as a Named Interface. In Java, you can place the annotation in **package-info.java**:
 
 ~~~java
 @org.springframework.modulith.NamedInterface("spi")
 package example.order.spi;
 ~~~
 
-Type trong package đó được expose dưới tên interface **spi**:
+Types in that package are exposed under the interface name **spi**:
 
 ~~~java
 package example.order.spi;
@@ -146,27 +146,27 @@ public interface PaymentGateway {
 }
 ~~~
 
-**isExposed(PaymentGateway.class)** kiểm tra type có thuộc một interface đã công bố hay không. Nếu cần xem các interface mà module đang công bố, dùng **getNamedInterfaces()**:
+**isExposed(PaymentGateway.class)** checks whether the type belongs to an exposed interface. If you need to see which interfaces the module exposes, use **getNamedInterfaces()**:
 
 ~~~java
 orderModule.getNamedInterfaces().forEach(namedInterface -> {
     String name = namedInterface.isUnnamed()
-        ? "(API package mặc định)"
+        ? "(default API package)"
         : namedInterface.getName();
 
     System.out.println(name);
 });
 ~~~
 
-**isUnnamed()** giúp nhận diện API package mặc định; **getName()** trả về tên của Named Interface tường minh. Cách liệt kê này hữu ích khi cần kiểm tra module đã nhận diện đúng package **spi** hay chưa.
+**isUnnamed()** identifies the default API package; **getName()** returns the name of an explicit Named Interface. This listing is useful when you need to verify whether the module has properly recognized the **spi** package.
 
-Với Kotlin, khai báo metadata package bằng một class có **@PackageInfo** và **@NamedInterface("spi")**, theo cú pháp trong tài liệu Spring Modulith. Cơ chế expose sau đó được mô hình hóa giống như với Java.
+In Kotlin, declare package metadata using a class annotated with **@PackageInfo** and **@NamedInterface("spi")**, following the syntax in the Spring Modulith documentation. The exposure mechanism is then modeled the same way as in Java.
 
-## 6. Viết test để bảo vệ hợp đồng công khai
+## 6. Writing Tests to Guard Public Contracts
 
-Nên kiểm tra trạng thái expose trong test để thay đổi package hoặc annotation không vô tình làm hỏng API của module.
+You should verify exposure status in tests so that package or annotation changes do not accidentally break a module's API.
 
-Ví dụ dưới đây dùng JUnit Jupiter:
+The example below uses JUnit Jupiter:
 
 ~~~java
 package example;
@@ -206,36 +206,36 @@ class ApplicationModuleApiTests {
 }
 ~~~
 
-Test này kiểm tra ba hợp đồng cụ thể: API mặc định được công bố, Named Interface được công bố và repository nội bộ không được công bố. Các class trong ví dụ cần tồn tại trong source set mà **ApplicationModules.of(Application.class)** phân tích.
+This test verifies three specific contracts: the default API is exposed, the Named Interface is exposed, and the internal repository is not exposed. The classes in the example must exist in the source set analyzed by **ApplicationModules.of(Application.class)**.
 
-Khi test thất bại, hãy kiểm tra lần lượt: type đang nằm trong package nào, package đó có được khai báo **@NamedInterface** hay chưa, module có được phát hiện theo cấu hình hiện tại hay không và module có đang dùng chế độ mở hay không.
+When the test fails, check in order: which package the type is in, whether that package is annotated with **@NamedInterface**, whether the module is discovered under the current configuration, and whether the module is using open mode.
 
-## 7. Hiểu kết quả trong các trường hợp đặc biệt
+## 7. Understanding Results in Special Cases
 
-**Module mở (Open Application Module).** Khi module được cấu hình **@ApplicationModule(type = Type.OPEN)**, Spring Modulith cho phép truy cập rộng hơn: các type trong subpackage cũng được đưa vào unnamed interface, trừ các type được gán rõ vào Named Interface. Vì thế, một type ở package **internal** có thể trả về **true** trong module mở. Nếu muốn giữ ranh giới chặt, hãy dùng module đóng và công bố rõ từng Named Interface.
+**Open Application Module.** When a module is configured with **@ApplicationModule(type = Type.OPEN)**, Spring Modulith allows broader access: types in subpackages are also included in the unnamed interface, except for types explicitly assigned to a Named Interface. Therefore, a type in the **internal** package may return **true** in an open module. If you want strict boundaries, use a closed module and explicitly expose each Named Interface.
 
-**Type không được tìm thấy.** Nếu **getModuleByType()** trả về **Optional.empty()**, chưa thể kết luận type là nội bộ. Có thể type không nằm trong vùng package mà mô hình quét, nằm ngoài source set đang phân tích hoặc module được cấu hình theo chiến lược phát hiện khác. Trước hết cần xác định type có thuộc mô hình hay không.
+**Type not found.** If **getModuleByType()** returns **Optional.empty()**, you cannot conclude the type is internal. The type might lie outside the package region scanned by the model, outside the analyzed source set, or the module might be configured with a different detection strategy. First determine whether the type belongs to the model at all.
 
-**Type được expose nhưng consumer không được phép phụ thuộc.** **isExposed()** kiểm tra API phía module cung cấp. Nó không kiểm tra module tiêu thụ có được cấp quyền phụ thuộc vào API đó hay không. Nếu consumer khai báo **allowedDependencies**, quyền này còn phải cho phép đúng module hoặc Named Interface. Dùng **ApplicationModules.verify()** để kiểm tra các tham chiếu thực tế và quy tắc phụ thuộc của toàn ứng dụng.
+**Type is exposed, but the consumer is not allowed to depend on it.** **isExposed()** checks the API on the provider module's side. It does not check whether the consuming module has permission to depend on that API. If the consumer declares **allowedDependencies**, that permission must also allow the specific module or Named Interface. Use **ApplicationModules.verify()** to check actual references and dependency rules across the entire application.
 
-**Type public nhưng không được expose.** Đây là tình huống bình thường với implementation nằm trong subpackage. Không cần đổi class thành package-private chỉ để làm cho **isExposed()** trả về **false**; giữ type public nếu các package nội bộ cần gọi nó, đồng thời duy trì quy tắc kiến trúc bằng kiểm chứng Spring Modulith.
+**Type is public but not exposed.** This is normal for implementations residing in subpackages. Do not change a class to package-private just to make **isExposed()** return **false**; keep the type public if internal packages need to call it, while enforcing architectural rules through Spring Modulith verification.
 
-## 8. Quy trình kiểm tra trong dự án
+## 8. Verification Workflow in a Project
 
-Khi review một import hoặc thiết kế API liên module, thực hiện theo trình tự:
+When reviewing an import or designing an inter-module API, follow this sequence:
 
-1. Xác định class ứng dụng Spring Boot dùng làm đầu vào cho **ApplicationModules.of(…)**.
-2. Gọi **getModuleByType(TypeCanKiemTra.class)** để tìm module sở hữu type.
-3. Nếu không tìm thấy module, kiểm tra phạm vi quét và cấu hình phát hiện module.
-4. Nếu tìm thấy module, gọi **isExposed(TypeCanKiemTra.class)** để xác nhận type thuộc API công khai.
-5. Nếu type không được expose, chuyển hợp đồng về API package hoặc công bố package bằng **@NamedInterface** khi có lý do nghiệp vụ.
-6. Kiểm tra quyền của module tiêu thụ qua **allowedDependencies** và chạy **ApplicationModules.verify()** trong test kiến trúc.
+1. Identify the Spring Boot application class used as input for **ApplicationModules.of(…)**.
+2. Call **getModuleByType(TypeToCheck.class)** to find the module owning the type.
+3. If no module is found, check the scan scope and module detection configuration.
+4. If a module is found, call **isExposed(TypeToCheck.class)** to confirm the type belongs to the public API.
+5. If the type is not exposed, move the contract to the API package or expose the package with **@NamedInterface** when there is a business reason.
+6. Check the consuming module's permissions via **allowedDependencies** and run **ApplicationModules.verify()** in an architecture test.
 
-Quy trình này giúp trả lời riêng rẽ ba câu hỏi: type thuộc module nào, module đó có công bố type không và module tiêu thụ có được phép phụ thuộc vào hợp đồng đó không. Nhờ vậy, review kiến trúc có thể dựa trên mô hình mà Spring Modulith phân tích thay vì suy đoán từ tên package hoặc modifier Java.
+This workflow separates three distinct questions: which module owns the type, whether that module exposes the type, and whether the consuming module is allowed to depend on that contract. As a result, architecture reviews can rely on the model analyzed by Spring Modulith rather than guessing from package names or Java modifiers.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Modulith Reference — Fundamentals](https://docs.spring.io/spring-modulith/reference/fundamentals.html): cách tạo ApplicationModules, API package mặc định, Named Interface và Open Application Module.
-- [Javadoc — ApplicationModule](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModule.html): contains(), isExposed(), getNamedInterfaces() và getBasePackage().
-- [Javadoc — ApplicationModules](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModules.html): of(), getModuleByType() và getModuleByName().
-- [Javadoc — NamedInterface](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/NamedInterface.html): cách nhận diện Named Interface và interface mặc định.
+- [Spring Modulith Reference — Fundamentals](https://docs.spring.io/spring-modulith/reference/fundamentals.html): how to create ApplicationModules, default API packages, Named Interfaces, and Open Application Modules.
+- [Javadoc — ApplicationModule](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModule.html): contains(), isExposed(), getNamedInterfaces(), and getBasePackage().
+- [Javadoc — ApplicationModules](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModules.html): of(), getModuleByType(), and getModuleByName().
+- [Javadoc — NamedInterface](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/NamedInterface.html): how to identify Named Interfaces and the default interface.

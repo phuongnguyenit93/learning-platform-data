@@ -1,79 +1,79 @@
-# Quan hệ giữa Commons, Spring Framework, Spring Boot và các store module
+# Relationship Between Commons, Spring Framework, Spring Boot, and Store Modules
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài này, bạn có thể giải thích vai trò của Spring Data Commons trong hệ sinh thái Spring, phân biệt phần hạ tầng với phần triển khai dành cho từng kho dữ liệu, và lần theo một lời gọi repository từ ứng dụng đến cơ sở dữ liệu.
+After this lesson, you will be able to explain the role of Spring Data Commons in the Spring ecosystem, distinguish shared infrastructure from store-specific implementations, and trace a repository call from the application down to the database.
 
-Phạm vi của module **SPRING_DATA_COMMONS** là các abstraction dùng chung của Spring Data: repository, CRUD, truy vấn suy ra từ tên phương thức, phân trang, sắp xếp, projection và auditing. Những abstraction này giúp thống nhất cách biểu đạt nhu cầu truy cập dữ liệu. Tuy nhiên, việc thực thi vẫn phụ thuộc vào store module và khả năng của kho dữ liệu cụ thể.
+The scope of the **SPRING_DATA_COMMONS** module covers Spring Data's shared abstractions: repositories, CRUD, queries derived from method names, pagination, sorting, projections, and auditing. These abstractions unify how data-access needs are expressed. However, actual execution still depends on the store module and the capabilities of the specific data store.
 
-Một câu hỏi xuyên suốt bài học là: khi viết một interface repository và ứng dụng có thể truy vấn dữ liệu, chính xác thành phần nào đã làm từng việc?
+One guiding question runs throughout this lesson: when you write a repository interface and your application can query data, which component actually performs each piece of work?
 
-## 1. Bốn thành phần, bốn trách nhiệm
+## 1. Four components, four responsibilities
 
-Spring Framework, Spring Boot, Spring Data Commons và các store module có quan hệ phối hợp. Chúng không phải bốn tên gọi cho cùng một thư viện.
+Spring Framework, Spring Boot, Spring Data Commons, and store modules work together. They are not four names for the same library.
 
-| Thành phần | Trách nhiệm chính | Ví dụ |
+| Component | Primary Responsibility | Example |
 | --- | --- | --- |
-| Spring Framework | Cung cấp nền tảng cho ứng dụng: IoC container, dependency injection, tài nguyên, sự kiện, hạ tầng transaction và các cơ chế mở rộng | Quản lý service bean, áp dụng transaction interceptor |
-| Spring Boot | Hỗ trợ khởi động và cấu hình ứng dụng qua starter, dependency management và auto-configuration | Cấu hình hạ tầng JPA khi dependency, thuộc tính và các điều kiện liên quan phù hợp |
-| Spring Data Commons | Cung cấp hợp đồng và hạ tầng dùng chung cho các dự án Spring Data | `Repository`, `CrudRepository`, `Pageable`, metadata repository, hạ tầng tạo repository proxy |
-| Store module | Hiện thực hoặc tích hợp các abstraction với công nghệ lưu trữ cụ thể | Spring Data JPA, Spring Data MongoDB, Spring Data JDBC, Spring Data Redis |
+| Spring Framework | Provides the application foundation: IoC container, dependency injection, resources, events, transaction infrastructure, and extension mechanisms | Managing service beans, applying transaction interceptors |
+| Spring Boot | Supports application startup and configuration via starters, dependency management, and auto-configuration | Configuring JPA infrastructure when dependencies, properties, and related conditions match |
+| Spring Data Commons | Provides shared contracts and infrastructure for Spring Data projects | `Repository`, `CrudRepository`, `Pageable`, repository metadata, repository proxy creation infrastructure |
+| Store module | Implements or integrates the abstractions with a specific storage technology | Spring Data JPA, Spring Data MongoDB, Spring Data JDBC, Spring Data Redis |
 
-Trong ngữ cảnh này, **store** là loại kho dữ liệu hoặc công nghệ truy cập mà một Spring Data module hỗ trợ. Với Spring Data JPA, module tích hợp thông qua JPA; nó còn cần một JPA provider để thực hiện công việc bên dưới.
+In this context, **store** means the type of data store or access technology supported by a Spring Data module. With Spring Data JPA, the module integrates through JPA; it still requires a JPA provider to perform the underlying work.
 
-Ba phân biệt cần nhớ:
+Three distinctions to keep in mind:
 
-- Spring Framework cung cấp nền tảng chạy ứng dụng; Spring Data bổ sung mô hình truy cập dữ liệu.
-- Spring Data Commons cung cấp các khái niệm chung; store module biết cách áp dụng chúng cho một công nghệ cụ thể.
-- Spring Boot giúp lắp ghép và cấu hình các thành phần; logic truy cập dữ liệu vẫn do các thư viện được cấu hình thực hiện.
+- Spring Framework provides the runtime foundation for the application; Spring Data adds the data-access programming model.
+- Spring Data Commons provides shared concepts; store modules know how to apply them to a specific technology.
+- Spring Boot helps assemble and configure the components; actual data-access logic is still executed by the configured libraries.
 
-Một ứng dụng có thể dùng Spring Data mà không dùng Spring Boot. Ngược lại, ứng dụng dùng Spring Boot không nhất thiết cần Spring Data.
+An application can use Spring Data without Spring Boot. Conversely, an application using Spring Boot does not necessarily need Spring Data.
 
-## 2. Nhìn quan hệ qua hai sơ đồ
+## 2. Viewing the relationships through two diagrams
 
-### 2.1. Quan hệ trách nhiệm
+### 2.1. Responsibility relationships
 
 ```text
 Spring Boot
-  └─ Hỗ trợ chọn dependency và tự động cấu hình khi đủ điều kiện
-       ├─ Các bean và hạ tầng của Spring Framework
-       └─ Store module, ví dụ Spring Data JPA hoặc MongoDB
-            ├─ Tái sử dụng abstraction và hạ tầng của Commons
-            └─ Tích hợp công nghệ truy cập dữ liệu cụ thể
+  └─ Helps select dependencies and auto-configure when conditions are met
+       ├─ Spring Framework beans and infrastructure
+       └─ Store module, e.g. Spring Data JPA or MongoDB
+            ├─ Reuses Commons abstractions and infrastructure
+            └─ Integrates a specific data-access technology
 ```
 
-Sơ đồ này mô tả trách nhiệm, không phải một chuỗi dependency duy nhất. Spring Framework cũng được Commons và store module sử dụng trực tiếp. Trong một ứng dụng thực tế, các quan hệ là một đồ thị.
+This diagram depicts responsibilities, not a single linear dependency chain. Spring Framework is also used directly by both Commons and store modules. In a real application, the relationships form a graph.
 
-Boot không phải lớp bắt buộc mà mọi lời gọi repository phải đi qua lúc thực thi. Sau khi context đã khởi tạo, service sử dụng repository bean được tạo trong context.
+Boot is not a mandatory layer that every repository call must pass through at runtime. Once the context has initialized, services invoke the repository beans created in the context.
 
-### 2.2. Đường đi của một lời gọi truy cập dữ liệu
+### 2.2. Path of a data-access call
 
 ```text
-Service của ứng dụng
+Application service
         |
         v
 Repository proxy
         |
-        +--> Phương thức CRUD --> Triển khai repository của store
+        +--> CRUD method --> Store repository implementation
         |
-        +--> Phương thức truy vấn --> Hạ tầng truy vấn của store
+        +--> Query method --> Store query infrastructure
         |
-        +--> Phương thức mở rộng --> Fragment do ứng dụng cung cấp
+        +--> Extension method --> Application-supplied fragment
                                            |
                                            v
-                        API truy cập dữ liệu tương ứng
+                        Corresponding data-access API
                                            |
                                            v
-                                  Kho dữ liệu
+                                   Data store
 ```
 
-Với JPA, nhánh truy cập có thể đi qua `EntityManager`, JPA provider và JDBC driver. Với MongoDB, nhánh tương ứng đi qua hạ tầng MongoDB và MongoDB driver. Cùng sử dụng repository proxy không làm hai đường thực thi trở thành giống nhau.
+With JPA, the access branch can pass through `EntityManager`, the JPA provider, and the JDBC driver. With MongoDB, the corresponding branch goes through MongoDB infrastructure and the MongoDB driver. Using the same repository proxy pattern does not make the two execution paths identical.
 
-## 3. Spring Framework đóng góp điều gì?
+## 3. What does Spring Framework contribute?
 
-### 3.1. Container và dependency injection
+### 3.1. Container and dependency injection
 
-Repository muốn được inject vào service phải trở thành một bean trong Spring application context. Spring Framework cung cấp container để quản lý các bean và quan hệ phụ thuộc giữa chúng.
+For a repository to be injected into a service, it must become a bean in the Spring application context. Spring Framework provides the container that manages beans and dependencies among them.
 
 ```java
 import org.springframework.stereotype.Service;
@@ -89,77 +89,77 @@ public class CustomerService {
 }
 ```
 
-Đoạn code giả định `CustomerRepository` đã được đăng ký bởi cấu hình repository phù hợp. Constructor injection thuộc cơ chế của Spring Framework; việc tạo implementation cho repository interface cần thêm hạ tầng Spring Data.
+This snippet assumes `CustomerRepository` has been registered by appropriate repository configuration. Constructor injection belongs to Spring Framework's mechanism; generating an implementation for the repository interface additionally requires Spring Data infrastructure.
 
-Chỉ đánh dấu một interface là thành phần của ứng dụng không đủ để tạo ra một implementation repository hoạt động. Cần có store module, cấu hình repository và hạ tầng truy cập dữ liệu tương ứng.
+Merely marking an interface as an application component is not enough to produce a working repository implementation. A store module, repository configuration, and the corresponding data-access infrastructure are required.
 
-### 3.2. Transaction và cơ chế áp dụng hành vi
+### 3.2. Transactions and behavior-application mechanisms
 
-Spring Framework cung cấp abstraction quản lý transaction và các interceptor liên quan. Store module tích hợp với cơ chế đó và có thể thiết lập hành vi mặc định cho các phương thức repository.
+Spring Framework provides transaction management abstractions and related interceptors. Store modules integrate with that mechanism and may establish default behavior for repository methods.
 
-Một transaction có hoạt động như mong đợi hay không còn phụ thuộc vào:
+Whether a transaction behaves as expected also depends on:
 
-- Transaction manager thực tế được cấu hình.
-- Công nghệ lưu trữ và driver đang sử dụng.
-- Cách gọi phương thức và ranh giới transaction.
-- Các điều kiện triển khai, chẳng hạn khả năng transaction của hệ thống lưu trữ.
+- The actual transaction manager configured.
+- The storage technology and driver in use.
+- How methods are invoked and transaction boundaries.
+- Deployment conditions, such as the storage system's transactional capabilities.
 
-Không thể nhìn thấy `@Transactional` rồi kết luận mọi store đều có cùng mức cô lập, rollback hay transaction nhiều đối tượng. Annotation biểu đạt yêu cầu; phần hạ tầng và kho dữ liệu quyết định cách đáp ứng.
+Seeing `@Transactional` is not enough to conclude that every store shares the same isolation level, rollback semantics, or multi-object transactions. The annotation expresses a requirement; infrastructure and the data store determine how it is fulfilled.
 
-### 3.3. Spring Framework có thể truy cập dữ liệu mà không cần Spring Data
+### 3.3. Spring Framework can access data without Spring Data
 
-Spring Framework có những công cụ như `JdbcTemplate` để ứng dụng tự thực hiện truy cập dữ liệu. Spring Data bổ sung một mô hình khác, nổi bật là repository abstraction và các tích hợp theo store.
+Spring Framework includes tools such as `JdbcTemplate` for applications to perform data access directly. Spring Data adds a different programming model, notably the repository abstraction and store-specific integrations.
 
-Vì vậy, “đang dùng Spring để truy cập cơ sở dữ liệu” chưa đủ để kết luận ứng dụng đang dùng Spring Data Commons hoặc repository interface.
+Therefore, "using Spring to access a database" is not enough to conclude that an application uses Spring Data Commons or repository interfaces.
 
-## 4. Spring Data Commons nằm ở đâu?
+## 4. Where does Spring Data Commons fit?
 
-### 4.1. Commons cung cấp ngôn ngữ chung
+### 4.1. Commons provides a shared language
 
-Các kiểu dữ liệu sau xuất hiện trong nhiều store module:
+The following types appear across many store modules:
 
-| Nhóm | Ví dụ | Ý nghĩa chung |
+| Group | Examples | Shared Meaning |
 | --- | --- | --- |
-| Repository và CRUD | `Repository<T, ID>`, `CrudRepository<T, ID>` | Biểu đạt kiểu thực thể, kiểu định danh và hợp đồng thao tác dữ liệu |
-| Phân trang, sắp xếp | `Pageable`, `PageRequest`, `Page<T>`, `Slice<T>`, `Sort` | Mô tả yêu cầu hoặc kết quả phân đoạn và thứ tự |
-| Query by Example | `Example<T>`, `ExampleMatcher` | Mô tả đối tượng mẫu và cách so khớp |
-| Auditing | `@CreatedDate`, `@LastModifiedDate`, `AuditorAware<T>` | Biểu đạt metadata thời gian và chủ thể thay đổi |
-| Metadata và mở rộng repository | `RepositoryMetadata`, `@NoRepositoryBean` | Hỗ trợ nhận diện kiểu, hợp đồng và cấu trúc repository |
+| Repository and CRUD | `Repository<T, ID>`, `CrudRepository<T, ID>` | Expresses entity type, identifier type, and data-operation contracts |
+| Pagination, sorting | `Pageable`, `PageRequest`, `Page<T>`, `Slice<T>`, `Sort` | Describes pagination or slice requests, results, and ordering |
+| Query by Example | `Example<T>`, `ExampleMatcher` | Describes a probe object and matching rules |
+| Auditing | `@CreatedDate`, `@LastModifiedDate`, `AuditorAware<T>` | Expresses timestamp and modifying-principal metadata |
+| Metadata and repository extension | `RepositoryMetadata`, `@NoRepositoryBean` | Supports identifying types, contracts, and repository structure |
 
-Đây là các hợp đồng và thành phần nền tảng. Một kiểu nằm trong Commons không có nghĩa mọi store đều hỗ trợ đầy đủ mọi cách sử dụng kiểu đó.
+These are foundational contracts and components. A type residing in Commons does not mean every store fully supports every way of using that type.
 
-Chẳng hạn, `ExampleMatcher` có thể mô tả ý định so khớp, nhưng khả năng dịch ý định đó thành truy vấn, những kiểu thuộc tính được hỗ trợ và giới hạn truy vấn thuộc về store module.
+For instance, `ExampleMatcher` can express matching intent, yet translating that intent into a query, which property types are supported, and query limitations belong to the store module.
 
-### 4.2. Commons còn cung cấp hạ tầng
+### 4.2. Commons also provides infrastructure
 
-Commons không chỉ là tập interface. Nó còn cung cấp các thành phần dùng chung để:
+Commons is not just a set of interfaces. It also provides shared components to:
 
-- Phân tích thông tin domain type và identifier type của repository.
-- Hỗ trợ tạo repository proxy.
-- Ghép các phần triển khai repository.
-- Phân tích cấu trúc tên phương thức truy vấn và đường dẫn thuộc tính.
-- Hỗ trợ projection, mapping metadata và auditing.
+- Analyze domain type and identifier type information of a repository.
+- Support creating repository proxies.
+- Compose repository implementation fragments.
+- Parse query method-name structures and property paths.
+- Support projections, mapping metadata, and auditing.
 
-Ví dụ, tên phương thức `findByStatusOrderByCreatedAtDesc` có thể được phân tích thành điều kiện trên thuộc tính `status` và yêu cầu sắp xếp theo `createdAt`. Các thành phần phân tích dùng chung giúp store module không phải tự xây lại toàn bộ bước này.
+For example, a method name `findByStatusOrderByCreatedAtDesc` can be parsed into a condition on the `status` property and an ordering request on `createdAt`. Shared parsing components save each store module from rebuilding those steps from scratch.
 
-Tuy nhiên, Commons không tự quyết định câu SQL, truy vấn tài liệu hay lệnh truy cập kho dữ liệu cuối cùng. Store module kết hợp kết quả phân tích với mapping và cơ chế truy vấn của nó.
+However, Commons does not itself decide the final SQL statement, document query, or data-store command. The store module combines the parsed structure with its mapping and querying mechanisms.
 
-### 4.3. Commons riêng lẻ chưa đủ cho một repository thực tế
+### 4.3. Commons alone is not enough for a real repository
 
-Chỉ thêm dependency `spring-data-commons` có thể giúp code biên dịch với các kiểu như `Pageable` hoặc `Repository`. Điều đó chưa tạo ra:
+Adding only the `spring-data-commons` dependency may allow code to compile with types like `Pageable` or `Repository`. By itself, that does not provide:
 
-- Kết nối tới cơ sở dữ liệu.
-- Mapping dành riêng cho JPA hoặc MongoDB.
-- Repository implementation dành cho một store.
-- Cấu hình kích hoạt và quét repository tương ứng.
+- A connection to a database.
+- Mapping specific to JPA or MongoDB.
+- A repository implementation for a store.
+- Configuration to enable and scan corresponding repositories.
 
-Muốn gọi repository để đọc hoặc ghi dữ liệu, ứng dụng phải có các phần tích hợp phù hợp ở những lớp còn lại.
+To invoke a repository to read or write data, the application must have appropriate integration components in the remaining layers.
 
-## 5. Store module biến hợp đồng thành thao tác cụ thể
+## 5. Store modules turn contracts into concrete operations
 
-### 5.1. Ví dụ với Spring Data JPA
+### 5.1. Example with Spring Data JPA
 
-Giả sử ứng dụng quản lý khách hàng trong cơ sở dữ liệu quan hệ:
+Suppose an application manages customers in a relational database:
 
 ```java
 import jakarta.persistence.Entity;
@@ -185,7 +185,7 @@ public class Customer {
 }
 ```
 
-Repository thuộc nhánh JPA:
+The repository on the JPA branch:
 
 ```java
 import java.util.Optional;
@@ -199,24 +199,24 @@ public interface CustomerRepository
 }
 ```
 
-Ở đây có sự phối hợp của nhiều phần:
+Here multiple parts collaborate:
 
-| Chi tiết trong ví dụ | Thành phần liên quan |
+| Detail in example | Participating component |
 | --- | --- |
-| `@Entity`, `jakarta.persistence.Id` | API JPA, không phải annotation của Commons |
-| `JpaRepository` | Spring Data JPA, mở rộng mô hình repository dùng chung |
-| Domain type `Customer`, ID type `Long` | Metadata được hạ tầng repository sử dụng |
-| Phân tích ý nghĩa của `findByEmail` | Hạ tầng truy vấn dùng chung phối hợp với Spring Data JPA |
-| Truy vấn dựa trên mapping của JPA | Spring Data JPA và JPA provider |
-| Chuyển thao tác tới cơ sở dữ liệu quan hệ | JPA provider và JDBC driver |
+| `@Entity`, `jakarta.persistence.Id` | JPA API, not Commons annotations |
+| `JpaRepository` | Spring Data JPA, extending the shared repository model |
+| Domain type `Customer`, ID type `Long` | Metadata used by repository infrastructure |
+| Analyzing the meaning of `findByEmail` | Shared query infrastructure collaborating with Spring Data JPA |
+| Querying based on JPA mapping | Spring Data JPA and JPA provider |
+| Sending operations to the relational database | JPA provider and JDBC driver |
 
-Với các phương thức CRUD cơ sở, Spring Data JPA thường dùng implementation `SimpleJpaRepository`. Những phương thức truy vấn do ứng dụng khai báo được xử lý qua cơ chế truy vấn của repository; không nên hình dung rằng mỗi phương thức tự động trở thành một phương thức Java mới trong `SimpleJpaRepository`.
+For base CRUD methods, Spring Data JPA typically uses the `SimpleJpaRepository` implementation. Query methods declared by the application are handled through the repository's query execution mechanism; do not picture each query method automatically becoming a new Java method inside `SimpleJpaRepository`.
 
-JPA provider, chẳng hạn Hibernate khi được chọn trong ứng dụng, thực hiện các trách nhiệm ORM như quản lý trạng thái entity và sinh SQL theo cách cấu hình. Commons không đảm nhiệm các trách nhiệm đó.
+The JPA provider—such as Hibernate when chosen in the application—handles ORM responsibilities like entity state management and SQL generation according to configuration. Commons does not handle those responsibilities.
 
-### 5.2. Ví dụ tương ứng với Spring Data MongoDB
+### 5.2. Corresponding example with Spring Data MongoDB
 
-Một mô hình lưu trong MongoDB có thể dùng:
+A model stored in MongoDB might use:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -240,7 +240,7 @@ public class CustomerDocument {
 }
 ```
 
-Repository tương ứng:
+The corresponding repository:
 
 ```java
 import java.util.Optional;
@@ -254,31 +254,31 @@ public interface CustomerDocumentRepository
 }
 ```
 
-Tên phương thức truy vấn giống ví dụ JPA. Tuy nhiên, Spring Data MongoDB sử dụng mapping tài liệu và cơ chế truy vấn MongoDB. Nó không sử dụng `EntityManager` hoặc tự chuyển mô hình tài liệu thành entity JPA.
+The query method name matches the JPA example. However, Spring Data MongoDB uses document mapping and MongoDB's querying mechanism. It does not use `EntityManager` or turn document models into JPA entities.
 
-Các ví dụ JPA và MongoDB minh họa hai cấu hình riêng. Nếu dùng cả hai trong một ứng dụng, cần cấu hình riêng phạm vi repository và hạ tầng của từng store.
+The JPA and MongoDB examples illustrate two separate configurations. If both are used in one application, each store's repository scope and infrastructure must be configured distinctly.
 
-### 5.3. Một API chung không bảo đảm cùng ngữ nghĩa
+### 5.3. One shared API does not guarantee identical semantics
 
-`save` là ví dụ điển hình. Hợp đồng chung giúp ứng dụng biểu đạt thao tác lưu một đối tượng, nhưng cơ chế thực hiện phụ thuộc store.
+`save` is a classic example. The shared contract lets the application express saving an object, yet the execution mechanism depends on the store.
 
-Với JPA, thao tác có liên quan đến trạng thái entity, quyết định đối tượng mới hay đã tồn tại và persistence context. Với MongoDB, cơ chế lưu dựa vào mapping tài liệu, định danh và chiến lược phát hiện đối tượng mới của module tương ứng.
+With JPA, the operation involves entity state, determining whether the object is new or existing, and the persistence context. With MongoDB, saving relies on document mapping, identifiers, and the module's new-object detection strategy.
 
-Do đó, không suy ra từ tên `save` rằng mọi store đều:
+Therefore, do not infer from the name `save` that every store:
 
-- Thực hiện đúng một lệnh ghi giống nhau.
-- Gửi thay đổi xuống kho dữ liệu ngay tại cùng một thời điểm.
-- Có chung cơ chế dirty checking.
-- Có cùng quy tắc cập nhật từng trường hoặc toàn bộ đối tượng.
-- Cung cấp cùng bảo đảm về transaction.
+- Executes the exact same write command.
+- Sends changes to the data store at the exact same moment.
+- Shares the same dirty-checking mechanism.
+- Has the same rules for updating individual fields versus the entire object.
+- Provides identical transactional guarantees.
 
-Khi hợp đồng chỉ yêu cầu trả về đối tượng đã lưu, nên sử dụng giá trị trả về thay vì giả định instance đầu vào luôn là instance kết quả.
+When the contract specifies returning the saved object, use the returned value rather than assuming the input instance is always the resulting instance.
 
-## 6. Spring Boot tham gia như thế nào?
+## 6. How does Spring Boot participate?
 
-### 6.1. Starter tập hợp dependency
+### 6.1. Starters aggregate dependencies
 
-Một ứng dụng JPA dùng Boot thường khai báo starter:
+A JPA application using Boot typically declares the starter:
 
 ```xml
 <dependencies>
@@ -295,83 +295,83 @@ Một ứng dụng JPA dùng Boot thường khai báo starter:
 </dependencies>
 ```
 
-Đoạn cấu hình này giả định dự án đã dùng Spring Boot parent hoặc nhập dependency management tương ứng, và có cấu hình build ứng dụng Java thông thường. H2 là lựa chọn cơ sở dữ liệu nhúng cho ví dụ; ứng dụng sử dụng hệ quản trị khác cần driver và cấu hình tương ứng.
+This configuration assumes the project already uses the Spring Boot parent or imports the corresponding dependency management, with standard Java build setup. H2 is an embedded database choice for the example; applications using another DBMS need the corresponding driver and configuration.
 
-Starter đưa các dependency liên quan vào classpath theo tập hợp được Boot lựa chọn. Trong một cấu hình JPA thông thường, ứng dụng nhận được Spring Data JPA, Commons và các thành phần hỗ trợ ORM/JDBC thông qua cây dependency.
+The starter brings related dependencies onto the classpath according to the set curated by Boot. In a typical JPA setup, the application receives Spring Data JPA, Commons, and ORM/JDBC support components transitively.
 
-Starter không phải một implementation repository và không thay thế store module. Artifact `spring-boot-starter-data-jpa` thuộc Spring Boot; artifact `spring-data-jpa` thuộc Spring Data JPA.
+The starter is not a repository implementation and does not replace the store module. The `spring-boot-starter-data-jpa` artifact belongs to Spring Boot; the `spring-data-jpa` artifact belongs to Spring Data JPA.
 
-### 6.2. Auto-configuration lắp ghép bean theo điều kiện
+### 6.2. Auto-configuration wires beans conditionally
 
-Boot kiểm tra classpath, các thuộc tính cấu hình và những bean đã tồn tại để quyết định áp dụng auto-configuration nào.
+Boot inspects the classpath, configuration properties, and existing beans to decide which auto-configurations to apply.
 
-Với một ứng dụng JPA phù hợp, các phần cấu hình có thể phối hợp để chuẩn bị:
+For a matching JPA application, configuration components collaborate to prepare:
 
-1. `DataSource` hoặc sử dụng nguồn dữ liệu đã có.
-2. Hạ tầng `EntityManagerFactory`.
-3. Transaction manager phù hợp.
-4. Cấu hình phát hiện và đăng ký JPA repository.
+1. A `DataSource` or use an existing data source.
+2. `EntityManagerFactory` infrastructure.
+3. An appropriate transaction manager.
+4. Configuration to detect and register JPA repositories.
 
-Auto-configuration không có nghĩa “mọi thứ luôn tự xuất hiện”. Thiếu driver, sai thuộc tính kết nối, repository nằm ngoài phạm vi quét hoặc điều kiện cấu hình không thỏa mãn đều có thể khiến ứng dụng không khởi tạo được phần mong muốn.
+Auto-configuration does not mean "everything always appears magically." A missing driver, wrong connection properties, repositories outside the scan scope, or unmet configuration conditions can all prevent the application from initializing what you expect.
 
-Nhiều auto-configuration nhường chỗ khi người dùng khai báo bean phù hợp, nhưng cần xem đúng điều kiện của từng cấu hình. Không nên coi đó là quy tắc chung rằng cứ khai báo một bean bất kỳ thì Boot ngừng toàn bộ cấu hình dữ liệu.
+Many auto-configurations back off when the user declares a matching bean, though you must check each configuration's exact conditions. Do not treat it as a blanket rule that declaring any bean causes Boot to disable all data configuration.
 
-### 6.3. Dependency management giữ các phiên bản tương thích
+### 6.3. Dependency management keeps versions compatible
 
-Spring Data Commons và store module phải tương thích với nhau và với nền tảng Spring đang dùng. Boot dependency management giúp quản lý một tập phiên bản đã được phối hợp.
+Spring Data Commons and store modules must be compatible with one another and with the Spring platform in use. Boot dependency management manages a coordinated set of versions.
 
-Nguyên tắc thực hành:
+Practical guidelines:
 
-- Khi dùng Boot, ưu tiên các phiên bản được dependency management của Boot chọn.
-- Không tự nâng riêng Commons chỉ vì muốn dùng một interface hoặc API mới.
-- Nếu phải thay phiên bản, đánh giá cả Spring Data release train, store module, Spring Framework và nền tảng Java liên quan.
-- Khi không dùng Boot, có thể dùng Spring Data BOM để quản lý các module Spring Data; vẫn phải bảo đảm tương thích với Spring Framework và các dependency còn lại.
+- When using Boot, prefer the versions selected by Boot's dependency management.
+- Do not independently bump Commons alone just to gain a new interface or API.
+- If a version change is necessary, evaluate the entire Spring Data release train, store module, Spring Framework, and related Java platform.
+- When not using Boot, you can use the Spring Data BOM to manage Spring Data modules; compatibility with Spring Framework and remaining dependencies must still be verified.
 
-Commons có version mới hơn không đồng nghĩa store module hiện tại có thể sử dụng an toàn với version đó. Mã nguồn có thể biên dịch trong một số tình huống nhưng ứng dụng vẫn gặp lỗi liên kết API lúc chạy.
+A newer version of Commons does not mean the current store module can safely run with that version. Source code may compile in some situations while the application still fails with API linkage errors at runtime.
 
-### 6.4. Không dùng Boot vẫn dùng được Spring Data
+### 6.4. Spring Data works without Boot
 
-Trong cấu hình thủ công, ứng dụng có thể khai báo `@EnableJpaRepositories` hoặc `@EnableMongoRepositories`, đồng thời cung cấp hạ tầng truy cập dữ liệu tương ứng.
+In manual configuration, an application can declare `@EnableJpaRepositories` or `@EnableMongoRepositories` while supplying the corresponding data-access infrastructure.
 
-Với JPA, việc chỉ thêm `@EnableJpaRepositories` chưa đủ: cần chuẩn bị `EntityManagerFactory`, transaction manager và các dependency/cấu hình liên quan. Boot giảm phần công việc lắp ghép này khi điều kiện phù hợp.
+With JPA, adding `@EnableJpaRepositories` alone is not enough: you must prepare `EntityManagerFactory`, a transaction manager, and related dependencies/configuration. Boot reduces this wiring work when conditions match.
 
-Khả năng hoạt động độc lập với Boot cho thấy repository abstraction thuộc Spring Data. Boot là lớp hỗ trợ cấu hình và trải nghiệm phát triển.
+Working independently of Boot demonstrates that the repository abstraction belongs to Spring Data. Boot is a configuration and developer-experience layer on top.
 
-## 7. Lần theo một truy vấn từ đầu đến cuối
+## 7. Tracing a query end to end
 
-Xét lời gọi sau trong ứng dụng JPA đã cấu hình:
+Consider the following call in a configured JPA application:
 
 ```java
 customers.findByEmail("mai@example.com");
 ```
 
-### Giai đoạn khởi tạo
+### Initialization phase
 
-1. Spring application context bắt đầu tạo các bean.
-2. Boot, nếu được sử dụng và đủ điều kiện, hỗ trợ cấu hình hạ tầng JPA và đăng ký repository.
-3. Hạ tầng Spring Data phát hiện `CustomerRepository`, xác định domain type và kiểu ID.
-4. Factory của Spring Data JPA phối hợp hạ tầng Commons để tạo repository proxy và thiết lập cách xử lý các phương thức.
-5. Repository bean được inject vào `CustomerService`.
+1. The Spring application context begins creating beans.
+2. Boot, if used and conditions match, helps configure JPA infrastructure and repository registration.
+3. Spring Data infrastructure discovers `CustomerRepository` and determines the domain type and ID type.
+4. Spring Data JPA's factory collaborates with Commons infrastructure to create the repository proxy and configure method handling.
+5. The repository bean is injected into `CustomerService`.
 
-Đây là luồng khái niệm. Thời điểm khởi tạo chi tiết còn tùy cấu hình, bao gồm cách khởi tạo repository và bean trong ứng dụng.
+This is a conceptual flow. Exact initialization timing depends on configuration, including repository bootstrap mode and application bean initialization.
 
-### Giai đoạn thực thi
+### Execution phase
 
-1. Service gọi `findByEmail` trên repository bean.
-2. Proxy điều phối lời gọi đến cơ chế thực thi truy vấn thích hợp.
-3. Với một derived query thông thường, hạ tầng phân tích nhận diện thuộc tính `email`; Spring Data JPA gắn yêu cầu đó với mapping và cơ chế truy vấn JPA.
-4. JPA provider và JDBC driver thực hiện truy cập cơ sở dữ liệu.
-5. Kết quả được chuyển thành kiểu trả về `Optional<Customer>`.
+1. The service calls `findByEmail` on the repository bean.
+2. The proxy dispatches the call to the appropriate query execution mechanism.
+3. For a standard derived query, parsing infrastructure identifies the `email` property; Spring Data JPA connects that request with JPA mapping and querying mechanisms.
+4. The JPA provider and JDBC driver execute the database access.
+5. The result is adapted to the `Optional<Customer>` return type.
 
-Nếu phương thức sử dụng một truy vấn khai báo hoặc fragment tùy chỉnh, đường điều phối có thể khác. Tên giống derived query không có nghĩa mọi phương thức luôn đi qua cùng một chiến lược.
+If the method uses a declared query or a custom fragment, the dispatch path may differ. Looking like a derived query name does not mean every method always takes the same strategy.
 
-Kiểu trả về `Optional<Customer>` biểu đạt tối đa một kết quả mong đợi. Nó không tạo ràng buộc duy nhất cho cột email. Nếu nghiệp vụ yêu cầu email duy nhất, cần thiết kế ràng buộc dữ liệu phù hợp; kết quả nhiều bản ghi cho truy vấn đơn có thể gây lỗi.
+The `Optional<Customer>` return type expresses an expectation of at most one result. It does not create a unique constraint on the email column. If business rules require unique emails, design appropriate data constraints; multiple records returned for a single-result query can cause an error.
 
-Ở thời điểm service gọi repository, Boot không phân tích lại tên phương thức để tự sinh truy vấn. Công việc cấu hình và đăng ký do Boot hỗ trợ đã tạo điều kiện cho các thành phần Spring Data vận hành.
+At the moment the service calls the repository, Boot does not re-parse method names to generate queries. The setup and registration assisted by Boot prepared the conditions for Spring Data components to operate.
 
-## 8. Phần dùng chung và giới hạn theo store
+## 8. Shared parts and per-store limits
 
-### 8.1. Phân trang và sắp xếp
+### 8.1. Pagination and sorting
 
 ```java
 import org.springframework.data.domain.PageRequest;
@@ -385,41 +385,41 @@ Pageable request = PageRequest.of(
 );
 ```
 
-`request` biểu đạt trang đầu tiên, kích thước 20 và thứ tự tăng dần theo thuộc tính `email`. Nó không chứa câu SQL hoặc một truy vấn MongoDB hoàn chỉnh.
+`request` expresses the first page, size 20, and ascending order by the `email` property. It does not contain SQL or a complete MongoDB query.
 
-Store module quyết định cách áp dụng yêu cầu đó. Chi phí lấy tổng số phần tử khi dùng `Page`, khả năng hỗ trợ một kiểu sắp xếp và cách ánh xạ tên thuộc tính phụ thuộc module và truy vấn cụ thể.
+The store module decides how to apply that request. The cost of obtaining total element counts when using `Page`, support for a sort style, and property-name mapping depend on the specific module and query.
 
-Một `Pageable` hợp lệ về mặt Java cũng không bảo đảm truy vấn có chỉ mục phù hợp hoặc hiệu năng tốt.
+A `Pageable` that is valid Java also does not guarantee the query has a suitable index or good performance.
 
-### 8.2. Projection và truy vấn theo ví dụ
+### 8.2. Projections and Query by Example
 
-Commons cung cấp các thành phần nền cho projection và Query by Example. Mỗi store quyết định mức hỗ trợ, cách đọc thuộc tính và cách thực thi.
+Commons provides foundational components for projections and Query by Example. Each store decides the level of support, how properties are read, and how execution occurs.
 
-Cùng một projection interface không bảo đảm hai store chỉ đọc đúng cùng một tập trường ở mức giao thức. Cùng một `ExampleMatcher` cũng không bảo đảm hỗ trợ mọi phép so khớp trong mọi kho dữ liệu.
+The same projection interface does not guarantee two stores read only the exact same set of fields at the wire level. The same `ExampleMatcher` also does not guarantee support for every matching operator across every data store.
 
-Khi chuyển store, cần xem lại truy vấn thực tế và dữ liệu được trả về, ngoài việc kiểm tra code có biên dịch hay không.
+When switching stores, inspect the actual queries and returned data in addition to checking whether the code compiles.
 
-### 8.3. Auditing và metadata
+### 8.3. Auditing and metadata
 
-Các annotation như `@CreatedDate` biểu đạt metadata auditing dùng chung. Để các giá trị được điền khi lưu, ứng dụng còn cần kích hoạt auditing và tích hợp theo store, chẳng hạn cơ chế callback hoặc listener phù hợp.
+Annotations such as `@CreatedDate` express shared auditing metadata. For values to be populated on save, the application must also enable auditing and integrate per store, such as through appropriate callback or listener mechanisms.
 
-Trong JPA, cấu hình auditing có những yêu cầu gắn với entity listener; MongoDB sử dụng tích hợp riêng. Chỉ khai báo annotation hoặc chỉ thêm starter không đủ để kết luận auditing đã hoạt động.
+In JPA, auditing configuration has requirements tied to entity listeners; MongoDB uses its own integration. Merely declaring annotations or adding a starter is not enough to conclude auditing is active.
 
-Metadata cũng có nhiều tầng: Commons cung cấp abstraction để mô tả repository và đối tượng; store module bổ sung thông tin như collection, mapping JPA hoặc cách chuyển đổi kiểu dữ liệu. Một abstraction chung không thay thế toàn bộ metadata riêng của công nghệ lưu trữ.
+Metadata also has multiple layers: Commons provides abstractions to describe repositories and objects; store modules add details such as collections, JPA mappings, or type converters. A shared abstraction does not replace all storage-technology-specific metadata.
 
-### 8.4. Blocking và reactive
+### 8.4. Blocking and reactive
 
-Cách trả về `Mono` hoặc `Flux` thuộc mô hình reactive; một số abstraction reactive được dùng chung trong hệ sinh thái Spring Data. Store module vẫn phải có đường truy cập reactive phù hợp.
+Returning `Mono` or `Flux` belongs to the reactive model; certain reactive abstractions are shared across the Spring Data ecosystem. The store module must still provide a genuine reactive access path.
 
-Bọc một lời gọi JPA đồng bộ vào `Mono` không tự biến JPA hoặc JDBC driver đang dùng thành cơ chế I/O không chặn. Khả năng reactive phải được xét theo cả repository, store module và driver.
+Wrapping a synchronous JPA call in `Mono` does not automatically turn JPA or the JDBC driver into non-blocking I/O. Reactive capability must be evaluated across the repository, store module, and driver together.
 
-## 9. Khi một ứng dụng có nhiều store module
+## 9. When an application has multiple store modules
 
-Giả sử một ứng dụng vừa dùng Spring Data JPA vừa dùng Spring Data MongoDB. Hạ tầng cần xác định repository nào thuộc store nào.
+Suppose an application uses both Spring Data JPA and Spring Data MongoDB. Infrastructure must determine which repository belongs to which store.
 
-Nếu một interface chỉ mở rộng `CrudRepository`, thông tin đó có thể chưa đủ rõ trong cấu hình nhiều store. Spring Data có cơ chế nhận diện dựa vào các dấu hiệu như repository interface đặc thù và annotation trên domain type; cách tổ chức gói và phạm vi quét vẫn rất quan trọng.
+If an interface only extends `CrudRepository`, that information alone may be ambiguous in a multi-store setup. Spring Data uses identification mechanisms based on signals such as store-specific repository interfaces and annotations on domain types; package organization and scan boundaries remain crucial.
 
-Cách tổ chức dễ kiểm soát:
+A controllable organization pattern:
 
 ```text
 com.example.customer.jpa
@@ -431,19 +431,19 @@ com.example.customer.mongo
   CustomerMongoRepository
 ```
 
-Sau đó cấu hình rõ:
+Then configure explicitly:
 
-- Repository JPA thuộc phạm vi quét JPA và gắn với hạ tầng JPA thích hợp.
-- Repository MongoDB thuộc phạm vi quét MongoDB và gắn với hạ tầng MongoDB thích hợp.
-- Domain type có mapping nhất quán với store mà repository sử dụng.
+- JPA repositories fall within the JPA scan scope and bind to appropriate JPA infrastructure.
+- MongoDB repositories fall within the MongoDB scan scope and bind to appropriate MongoDB infrastructure.
+- Domain types have mappings consistent with the store used by their repository.
 
-Tránh gắn đồng thời nhiều annotation định danh store lên cùng một domain type chỉ để tái sử dụng lớp mà chưa thiết kế rõ cách binding repository. Khi có nhiều module, sự nhập nhằng có thể khiến repository không được gán đúng store hoặc không được tạo.
+Avoid placing store-identifying annotations from multiple stores simultaneously on the same domain type solely to reuse a class without explicitly designing repository binding. When multiple modules exist, ambiguity can prevent a repository from being assigned to the right store or created at all.
 
-Commons giúp chia sẻ hợp đồng giữa các module, nhưng không tự chọn một cơ sở dữ liệu mặc định cho mọi repository.
+Commons allows sharing contracts across modules, but it does not automatically choose a default database for every repository.
 
-## 10. Mở rộng repository đúng tầng trách nhiệm
+## 10. Extending repositories at the right layer of responsibility
 
-Ứng dụng có thể đặt hợp đồng dùng chung lên nền Commons:
+Applications can place shared contracts on top of Commons:
 
 ```java
 import org.springframework.data.repository.CrudRepository;
@@ -455,53 +455,52 @@ public interface ApplicationRepository<T, ID>
 }
 ```
 
-`@NoRepositoryBean` cho biết interface trung gian này không phải ứng viên để tạo repository bean độc lập. Các repository cụ thể kế thừa nó vẫn cần được gắn với store phù hợp.
+`@NoRepositoryBean` indicates that this intermediate interface is not a candidate to instantiate as a standalone repository bean. Concrete repositories extending it still need to be bound to an appropriate store.
 
-Interface chung giúp thống nhất hợp đồng của ứng dụng. Nó không tự cung cấp một implementation xuyên store cho các thao tác mới.
+A shared interface unifies the application's contract. It does not automatically supply a cross-store implementation for new operations.
 
-Ví dụ, nếu bổ sung phương thức tùy chỉnh `archiveById`, cần thiết kế cách thực hiện: fragment, base implementation theo store hoặc phương pháp truy vấn được hỗ trợ. Chỉ khai báo một phương thức có tên nghiệp vụ không bảo đảm nó được thực thi đúng.
+For example, if you add a custom method `archiveById`, you must design how it executes: a fragment, a store-specific base implementation, or a supported query approach. Merely declaring a business-named method does not guarantee it will execute properly.
 
-Nếu implementation dùng `EntityManager`, implementation đó thuộc nhánh JPA của thiết kế. Một implementation sử dụng `MongoTemplate` thuộc nhánh MongoDB. Không đưa giả định của một store vào hợp đồng chung rồi mặc nhiên áp dụng cho tất cả store khác.
+If an implementation uses `EntityManager`, that implementation belongs to the JPA branch of the design. An implementation using `MongoTemplate` belongs to the MongoDB branch. Do not embed one store's assumptions into a shared contract and assume they apply across all other stores.
 
-## 11. Nhận diện lỗi theo thành phần chịu trách nhiệm
+## 11. Identifying errors by responsible component
 
-| Hiện tượng | Thành phần nên kiểm tra trước | Lý do |
+| Symptom | Component to inspect first | Reason |
 | --- | --- | --- |
-| Inject repository thất bại vì thiếu bean | Đăng ký repository, phạm vi quét, điều kiện cấu hình Boot | Interface có thể chưa được hạ tầng repository xử lý |
-| Không kết nối được cơ sở dữ liệu | Cấu hình kết nối, driver, hạ tầng của store | Commons không tạo khả năng kết nối độc lập |
-| Tên derived query tham chiếu thuộc tính không tồn tại | Chữ ký repository và domain metadata | Phân tích truy vấn cần đường dẫn thuộc tính hợp lệ |
-| Mapping entity hoặc document sai | Annotation, converter và mapping của store | Hợp đồng repository không tự sửa mapping |
-| Có `@CreatedDate` nhưng không có giá trị khi lưu | Cấu hình auditing và tích hợp theo store | Annotation cần được hạ tầng phù hợp xử lý |
-| Lỗi như `NoSuchMethodError` sau khi nâng dependency riêng lẻ | Tính tương thích của tập phiên bản | Commons và store module có thể lệch API |
-| Code dùng chung nhưng hành vi transaction khác nhau | Transaction manager và khả năng của kho dữ liệu | Abstraction chung không đồng nhất bảo đảm của các store |
+| Repository injection fails due to missing bean | Repository registration, scan scope, Boot configuration conditions | The interface may not have been processed by repository infrastructure |
+| Cannot connect to the database | Connection configuration, driver, store infrastructure | Commons does not provide standalone connectivity |
+| Derived query name references non-existent property | Repository signature and domain metadata | Query parsing requires valid property paths |
+| Incorrect entity or document mapping | Store annotations, converters, and mapping | Repository contracts do not fix mapping automatically |
+| `@CreatedDate` present but value stays null on save | Auditing configuration and per-store integration | Annotations need supporting infrastructure to populate values |
+| Errors such as `NoSuchMethodError` after bumping a single dependency | Version-set compatibility | Commons and the store module may have mismatched APIs |
+| Shared code shows different transaction behavior | Transaction manager and data-store capabilities | Shared abstractions do not standardize store guarantees |
 
-Bảng này giúp chọn điểm bắt đầu điều tra. Nó không thay thế stack trace, thông báo lỗi và kiểm tra cấu hình cụ thể của ứng dụng.
+This table helps pick a starting point for investigation. It does not replace stack traces, error messages, and inspecting the specific application's configuration.
 
-## 12. Tự kiểm tra mức hiểu
+## 12. Self-check on understanding
 
-**Câu 1: Có thể chỉ thêm Commons rồi khai báo một `CrudRepository` để lưu vào bất kỳ cơ sở dữ liệu nào không?**
+**Question 1: Can you just add Commons and declare a `CrudRepository` to persist to any database?**
 
-Không. Cần store module, dependency truy cập dữ liệu và cấu hình repository tương ứng. Commons cung cấp hợp đồng và hạ tầng dùng chung, không cung cấp mọi bộ máy lưu trữ.
+No. You need a store module, data-access dependencies, and corresponding repository configuration. Commons provides shared contracts and infrastructure, not every storage engine.
 
-**Câu 2: Nếu không dùng Boot thì repository có còn hoạt động không?**
+**Question 2: If you do not use Boot, do repositories still work?**
 
-Có, nếu ứng dụng tự cấu hình đầy đủ Spring context, store module và hạ tầng liên quan. Boot giúp giảm công việc cấu hình.
+Yes, provided the application manually configures the Spring context, store module, and supporting infrastructure. Boot reduces the configuration effort.
 
-**Câu 3: Hai repository JPA và MongoDB cùng có `findByEmail` thì có chạy cùng một loại truy vấn không?**
+**Question 3: If both a JPA repository and a MongoDB repository have `findByEmail`, do they run the same kind of query?**
 
-Không. Chúng có thể chia sẻ cách diễn đạt và một phần hạ tầng phân tích, nhưng việc tạo và thực thi truy vấn theo store là khác nhau.
+No. They may share the expression syntax and part of the parsing infrastructure, but store-specific query generation and execution differ.
 
-**Câu 4: Khi ứng dụng cần `Pageable`, có nên tự chọn phiên bản Commons mới nhất độc lập với Boot không?**
+**Question 4: When an application needs `Pageable`, should you manually pick the newest Commons version independently of Boot?**
 
-Không nên mặc định làm vậy. Cần dùng tập dependency tương thích; dependency management của Boot là điểm xuất phát khi ứng dụng dùng Boot.
+You should not do so by default. Use a compatible dependency set; Boot's dependency management is the starting point when using Boot.
 
-**Câu 5: Annotation auditing của Commons có đủ để tự ghi thời gian tạo trong mọi store không?**
+**Question 5: Is a Commons auditing annotation sufficient to automatically record creation timestamps in every store?**
 
-Không. Cần kích hoạt và cấu hình tích hợp auditing theo store. Đồng thời phải xác minh thao tác ghi thực tế đi qua cơ chế có xử lý auditing.
+No. Auditing must be enabled and configured per store. You must also verify that actual write operations pass through a mechanism that triggers auditing.
 
-## 13. Những điểm cần nhớ
+## 13. Key takeaways
 
-Spring Framework là nền tảng quản lý ứng dụng và các cơ chế hạ tầng. Spring Data Commons cung cấp hợp đồng cùng thành phần dùng chung cho truy cập dữ liệu. Store module đưa các hợp đồng đó đến một công nghệ lưu trữ cụ thể. Spring Boot hỗ trợ chọn dependency và lắp ghép cấu hình theo điều kiện.
+Spring Framework provides the foundation managing the application and infrastructure mechanisms. Spring Data Commons supplies shared contracts and components for data access. Store modules bring those contracts to a specific storage technology. Spring Boot helps select dependencies and wire configuration conditionally.
 
-Khi đọc một API Spring Data, hãy xác định ba điều: API biểu đạt yêu cầu gì, module nào hiện thực yêu cầu đó, và kho dữ liệu cung cấp bảo đảm gì. Cách phân tích này giúp dùng repository, CRUD, derived query, phân trang, projection và auditing đúng phạm vi hỗ trợ, đồng thời mở rộng repository mà không trộn lẫn các giả định giữa những store.
-
+Whenever you read a Spring Data API, determine three things: what requirement the API expresses, which module implements that requirement, and what guarantees the data store provides. This analytical habit helps you use repositories, CRUD, derived queries, pagination, projections, and auditing within their supported bounds while extending repositories without mixing assumptions across stores.

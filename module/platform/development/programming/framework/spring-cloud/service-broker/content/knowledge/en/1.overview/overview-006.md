@@ -1,162 +1,162 @@
-# Phạm vi trách nhiệm của framework và phần nghiệp vụ do người viết broker đảm nhiệm
+# Scope of Framework Responsibilities vs. Business Logic Owned by the Broker Author
 
-Khi xây dựng service broker theo Open Service Broker API (OSB API), cần phân biệt rõ phần việc của framework Spring Cloud Open Service Broker với phần việc của ứng dụng broker. Framework cung cấp lớp tích hợp Spring và hỗ trợ thực hiện hợp đồng HTTP của OSB API. Nhà phát triển broker định nghĩa dịch vụ được cung cấp, quy tắc nghiệp vụ và cách tạo, quản lý, liên kết hoặc thu hồi tài nguyên thật.
+When building a service broker conforming to the Open Service Broker API (OSB API), it is important to clearly distinguish what the Spring Cloud Open Service Broker framework handles from what the broker application handles. The framework provides the Spring integration layer and helps fulfill the HTTP contract of the OSB API. The broker developer defines the services offered, the business rules, and how real resources are created, managed, bound, or released.
 
-Ranh giới này quyết định cách tổ chức mã nguồn. Nếu đưa logic cấp phát tài nguyên vào lớp xử lý HTTP, ứng dụng sẽ khó kiểm thử và khó thay đổi. Nếu kỳ vọng framework tự quản lý tài nguyên, trạng thái hoặc thông tin xác thực, broker sẽ thiếu những phần cốt lõi mà chỉ nhà cung cấp dịch vụ mới hiểu.
+This boundary determines how the source code is organized. If resource provisioning logic is placed into the HTTP handling layer, the application becomes difficult to test and change. If the framework is expected to manage resources, state, or credentials on its own, the broker will lack the core parts that only the service provider understands.
 
-## 1. Vị trí của framework trong kiến trúc broker
+## 1. The Framework's Position in Broker Architecture
 
-Một broker thường nằm giữa nền tảng cung cấp dịch vụ và hệ thống hạ tầng thực thi. Cloud Foundry, Kubernetes hoặc một nền tảng tương thích OSB API gửi yêu cầu đến broker. Broker kiểm tra yêu cầu, áp dụng chính sách của dịch vụ rồi gọi API của cơ sở dữ liệu, hệ thống lưu trữ, dịch vụ mạng hoặc nhà cung cấp hạ tầng khác.
+A broker typically sits between the service-consuming platform and the executing infrastructure system. Cloud Foundry, Kubernetes, or an OSB API–compatible platform sends requests to the broker. The broker validates the request, applies the service's policies, and then calls the API of a database, storage system, network service, or other infrastructure provider.
 
 ```mermaid
 flowchart LR
-    P[Cloud Foundry / Kubernetes / nền tảng OSB] -->|HTTP theo OSB API| F[Spring Cloud Open Service Broker]
-    F -->|Lời gọi extension point| A[Ứng dụng broker]
-    A --> D[Logic miền dịch vụ]
-    D <--> R[(Cơ sở dữ liệu trạng thái broker)]
-    D --> W[Worker / hàng đợi tác vụ]
-    W --> X[Adapter nhà cung cấp]
-    X --> I[(Tài nguyên hạ tầng)]
-    A --> C[Catalog và cấu hình dịch vụ]
+    P[Cloud Foundry / Kubernetes / OSB platform] -->|HTTP per OSB API| F[Spring Cloud Open Service Broker]
+    F -->|Extension point calls| A[Broker application]
+    A --> D[Service domain logic]
+    D <--> R[(Broker state database)]
+    D --> W[Worker / task queue]
+    W --> X[Provider adapter]
+    X --> I[(Infrastructure resources)]
+    A --> C[Catalog and service configuration]
 ```
 
-Có thể chia kiến trúc thành ba vùng:
+The architecture can be divided into three zones:
 
-- **Nền tảng** là bên tiêu thụ dịch vụ. Nền tảng hiển thị catalog cho người dùng, lưu thông tin về service instance và binding theo cách triển khai của nó, đồng thời gọi broker khi người dùng yêu cầu tạo, cập nhật, liên kết hoặc xóa dịch vụ.
-- **Framework** là lớp giao tiếp OSB API trong ứng dụng Spring. Nó tiếp nhận yêu cầu giao thức, chuyển yêu cầu đến các điểm mở rộng của broker và định dạng phản hồi theo hợp đồng API.
-- **Ứng dụng broker** là phần triển khai dịch vụ cụ thể. Nó quyết định một plan có ý nghĩa gì, tài nguyên được tạo ở đâu, trạng thái được lưu thế nào, credential được cấp ra sao và lỗi từ hệ thống hạ tầng được xử lý như thế nào.
+- **Platform** is the service consumer side. The platform displays the catalog to users, stores information about service instances and bindings in its own implementation, and calls the broker when users request to create, update, bind, or delete services.
+- **Framework** is the OSB API communication layer inside the Spring application. It receives protocol requests, dispatches them to the broker's extension points, and formats responses according to the API contract.
+- **Broker application** is the concrete service implementation. It decides what a plan means, where resources are created, how state is persisted, how credentials are issued, and how errors from infrastructure systems are handled.
 
-Framework không thay thế nền tảng và cũng không thay thế logic nghiệp vụ của broker. Nó giúp broker tuân thủ giao thức nhất quán để đội ngũ có thể tập trung vào dịch vụ mà mình cung cấp.
+The framework does not replace the platform, nor does it replace the broker's business logic. It helps the broker adhere consistently to the protocol so the team can focus on the service it provides.
 
-## 2. Những phần framework Spring Cloud Open Service Broker hỗ trợ
+## 2. What the Spring Cloud Open Service Broker Framework Supports
 
-Phạm vi chính của framework là lớp giao thức và các điểm tích hợp với Spring. Chi tiết API và tên extension point có thể thay đổi theo phiên bản thư viện, nhưng trách nhiệm thường được chia thành các nhóm sau.
+The framework's main scope is the protocol layer and Spring integration points. Exact API details and extension point names may vary across library versions, but responsibilities generally fall into the following groups.
 
-### 2.1 Tiếp nhận và thực hiện hợp đồng HTTP của OSB API
+### 2.1 Receiving and Executing the OSB API HTTP Contract
 
-Framework cung cấp cơ chế tiếp nhận các endpoint của OSB API, chẳng hạn endpoint đọc catalog, quản lý service instance, quản lý service binding và truy vấn trạng thái thao tác bất đồng bộ. Nó xử lý phần HTTP chung như ánh xạ đường dẫn, đọc header, chuyển JSON thành các đối tượng request và chuyển kết quả thành response.
+The framework provides the mechanism to expose OSB API endpoints, such as reading the catalog, managing service instances, managing service bindings, and querying asynchronous operation status. It handles common HTTP concerns like path mapping, reading headers, deserializing JSON into request objects, and serializing results into responses.
 
-Ví dụ, khi nền tảng gửi yêu cầu tạo service instance, framework xử lý phần giao thức và chuyển dữ liệu yêu cầu đến thành phần xử lý tạo instance mà broker đã đăng ký. Nhà phát triển không cần tự viết lại toàn bộ bộ điều khiển REST và bộ chuyển đổi JSON cho từng thao tác.
+For example, when the platform sends a request to create a service instance, the framework handles the protocol layer and passes the request data to the instance-creation handler registered by the broker. Developers do not need to rewrite the full set of REST controllers and JSON converters for each operation.
 
-### 2.2 Cung cấp mô hình dữ liệu và điểm mở rộng
+### 2.2 Providing Data Models and Extension Points
 
-Framework định nghĩa các kiểu dữ liệu đại diện cho catalog, service, plan, request, response và kết quả thao tác. Các điểm mở rộng thường được tổ chức theo trách nhiệm như cung cấp catalog, xử lý vòng đời service instance, xử lý binding và cung cấp trạng thái `last_operation`. Trong các phiên bản Spring Cloud Open Service Broker, có thể gặp các abstraction với tên như `CatalogService`, `ServiceInstanceService` và `ServiceInstanceBindingService`; cần đối chiếu đúng phiên bản thư viện đang dùng trước khi triển khai chữ ký phương thức.
+The framework defines data types representing the catalog, services, plans, requests, responses, and operation results. Extension points are typically organized by responsibility, such as providing the catalog, handling the service instance lifecycle, handling bindings, and providing `last_operation` status. In Spring Cloud Open Service Broker versions, you may encounter abstractions named `CatalogService`, `ServiceInstanceService`, and `ServiceInstanceBindingService`; always verify against the exact library version in use before implementing method signatures.
 
-Những abstraction này là ranh giới giữa giao thức và nghiệp vụ. Framework gọi điểm mở rộng tương ứng; mã ứng dụng của broker trả về kết quả dựa trên chính sách và trạng thái thực tế của dịch vụ.
+These abstractions form the boundary between protocol and business logic. The framework calls the corresponding extension point; the broker application code returns a result based on the service's policies and actual state.
 
-### 2.3 Hỗ trợ các quy ước phản hồi và lỗi của giao thức
+### 2.3 Supporting Protocol Response and Error Conventions
 
-OSB API quy định cấu trúc phản hồi cho các thao tác, bao gồm thông tin về service instance, binding, thao tác đang chạy và lỗi. Framework hỗ trợ chuyển kết quả từ điểm mở rộng thành phản hồi giao thức, đồng thời cung cấp cơ chế biểu diễn các lỗi theo dạng mà nền tảng có thể hiểu.
+The OSB API specifies response structures for operations, including information about service instances, bindings, in-progress operations, and errors. The framework assists in converting extension point results into protocol responses, while providing mechanisms to express errors in a form the platform can understand.
 
-Framework có thể giúp chuẩn hóa cách phản hồi, nhưng không thể tự xác định ý nghĩa nghiệp vụ của mọi lỗi. Broker vẫn phải phân biệt, chẳng hạn, plan không được hỗ trợ, instance không tồn tại, yêu cầu không hợp lệ, thao tác đang ở trạng thái không cho phép hoặc nhà cung cấp hạ tầng tạm thời không truy cập được. Ứng dụng cần chuyển những tình huống này thành loại lỗi phù hợp để framework ánh xạ ra phản hồi OSB API.
+The framework can help standardize how responses are formatted, but it cannot determine the business meaning of every error on its own. The broker still must distinguish, for example, an unsupported plan, a nonexistent instance, an invalid request, an operation in a disallowed state, or a temporarily unreachable infrastructure provider. The application must translate these situations into appropriate error types so the framework can map them to OSB API responses.
 
-### 2.4 Tích hợp với môi trường Spring
+### 2.4 Integrating with the Spring Environment
 
-Framework tận dụng cơ chế cấu hình và dependency injection của Spring để đăng ký các thành phần xử lý, nạp cấu hình và kết nối với ứng dụng Spring Boot. Nhờ vậy, broker có thể chia logic thành các service, repository, adapter và worker độc lập.
+The framework leverages Spring's configuration and dependency injection mechanisms to register handlers, load configuration, and integrate with a Spring Boot application. As a result, the broker can separate logic into independent services, repositories, adapters, and workers.
 
-Ứng dụng vẫn phải cấu hình những thành phần phù hợp với môi trường triển khai, ví dụ kết nối cơ sở dữ liệu, hàng đợi, HTTP client, quản lý secret và cơ chế bảo mật. Việc sử dụng Spring không có nghĩa các thành phần này tự xuất hiện hoặc đã được cấu hình an toàn.
+The application still must configure components suited to its deployment environment, such as database connections, queues, HTTP clients, secret management, and security mechanisms. Using Spring does not mean these components appear automatically or come securely configured.
 
-### 2.5 Hỗ trợ mô hình đồng bộ và bất đồng bộ
+### 2.5 Supporting Synchronous and Asynchronous Models
 
-Một số thao tác có thể hoàn tất ngay trong thời gian xử lý HTTP; những thao tác khác cần nhiều thời gian để tạo cụm cơ sở dữ liệu, cấp phát volume hoặc cấu hình mạng. Framework hỗ trợ cách biểu diễn kết quả đồng bộ hoặc bất đồng bộ theo OSB API, cùng cơ chế để nền tảng truy vấn trạng thái thao tác.
+Some operations can complete immediately within HTTP request handling time; others require considerable time to create database clusters, provision volumes, or configure networking. The framework supports representing synchronous or asynchronous results per the OSB API, along with the mechanism for the platform to poll operation status.
 
-Framework cung cấp hợp đồng trao đổi trạng thái. Broker phải thực hiện công việc nền, lưu trạng thái bền vững và trả lời trạng thái dựa trên tiến độ thật. Chỉ bật chế độ bất đồng bộ trong phản hồi mà không có worker và nơi lưu trạng thái sẽ khiến nền tảng không thể biết thao tác đã hoàn tất hay chưa.
+The framework provides the status exchange contract. The broker must execute the background work, persist state durably, and report status based on actual progress. Merely returning an asynchronous flag in the response without a worker and persistent state store will leave the platform unable to know whether the operation has finished.
 
-## 3. Những phần người viết broker phải tự triển khai
+## 3. What the Broker Author Must Implement
 
-Framework không biết dịch vụ của tổ chức là PostgreSQL, Redis, object storage hay một dịch vụ nội bộ. Vì vậy, mọi quyết định gắn với tài nguyên và chính sách của dịch vụ thuộc về ứng dụng broker.
+The framework does not know whether an organization's service is PostgreSQL, Redis, object storage, or an internal service. Therefore, every decision tied to resources and service policies belongs to the broker application.
 
-### 3.1 Định nghĩa catalog, service và plan
+### 3.1 Defining the Catalog, Services, and Plans
 
-Broker phải công bố catalog phản ánh chính xác dịch vụ có thể cung cấp. Mỗi service và plan cần có định danh ổn định để nền tảng tham chiếu trong các yêu cầu vòng đời. Broker cũng phải xác định các thuộc tính như tên hiển thị, mô tả, khả năng binding, các tính năng được hỗ trợ và những tham số mà người dùng được phép truyền.
+The broker must publish a catalog that accurately reflects the services it can provide. Each service and plan needs a stable identifier for the platform to reference in lifecycle requests. The broker must also define attributes such as display name, description, bindability, supported features, and parameters users are allowed to pass.
 
-Plan cần ánh xạ đến cấu hình tài nguyên cụ thể. Ví dụ, plan `small` có thể tương ứng với một cấu hình cơ sở dữ liệu giới hạn CPU và dung lượng lưu trữ; plan `large` có thể có hạn mức cao hơn. Framework có thể cung cấp mô hình dữ liệu catalog, nhưng broker chịu trách nhiệm bảo đảm plan được công bố thực sự có thể cấp phát và có chính sách rõ ràng.
+Plans must map to concrete resource configurations. For example, a `small` plan might correspond to a database configuration with CPU and storage limits; a `large` plan might have higher limits. The framework may supply the catalog data model, but the broker is responsible for ensuring advertised plans can actually be provisioned and have clear policies.
 
-Khi thay đổi catalog, broker cần duy trì tính tương thích với những service instance đã được tạo. Xóa hoặc đổi ID của plan đang được sử dụng có thể khiến nền tảng không thể quản lý các instance cũ. Các thay đổi về giá trị mặc định, tham số và khả năng cập nhật plan cũng cần được cân nhắc như thay đổi hợp đồng dịch vụ.
+When updating the catalog, the broker must preserve compatibility with already-created service instances. Removing or changing the ID of a plan currently in use can prevent the platform from managing existing instances. Changes to defaults, parameters, and plan updateability should also be treated as service contract changes.
 
-### 3.2 Thực hiện cấp phát và quản lý service instance
+### 3.2 Executing Provisioning and Managing Service Instances
 
-Khi nhận yêu cầu tạo instance, broker phải thực hiện các bước nghiệp vụ cần thiết:
+Upon receiving an instance creation request, the broker must perform the necessary business steps:
 
-1. Xác định service và plan được yêu cầu có tồn tại, còn được phép cấp phát và phù hợp với tenant hay không.
-2. Kiểm tra tham số, context và chính sách như quota, vùng triển khai, giới hạn tài nguyên hoặc quyền của người gọi.
-3. Tạo bản ghi quản lý instance và xác định định danh nội bộ để liên kết trạng thái broker với tài nguyên bên ngoài.
-4. Gọi nhà cung cấp hạ tầng hoặc điều phối tác vụ nền để tạo tài nguyên.
-5. Ghi nhận kết quả, endpoint, thông tin vận hành và trạng thái cuối cùng.
+1. Verify that the requested service and plan exist, are still allowed to be provisioned, and are valid for the tenant.
+2. Validate parameters, context, and policies such as quotas, deployment regions, resource limits, or caller permissions.
+3. Create an instance management record and determine an internal identifier linking broker state with the external resource.
+4. Call the infrastructure provider or dispatch a background job to create the resource.
+5. Record the result, endpoint, operational details, and final state.
 
-Với thao tác cập nhật, broker quyết định trường nào được thay đổi, plan nào có thể chuyển đổi và cần điều chỉnh tài nguyên ra sao. Với thao tác thu hồi, broker phải xóa hoặc giải phóng tài nguyên theo chính sách, cập nhật trạng thái và xử lý trường hợp tài nguyên đã bị xóa thủ công ở bên ngoài.
+For update operations, the broker decides which fields may change, which plans can be transitioned between, and how resources should be adjusted. For deprovision operations, the broker must delete or release resources according to policy, update state, and handle cases where the resource was already deleted manually outside the broker.
 
-Framework chuyển yêu cầu đến đúng điểm mở rộng. Nó không biết cách tạo database, cấp volume, tạo user hay xóa tài nguyên trên nhà cung cấp cụ thể.
+The framework routes the request to the right extension point. It does not know how to create databases, allocate volumes, create users, or delete resources on a specific provider.
 
-### 3.3 Tạo và thu hồi service binding
+### 3.3 Creating and Revoking Service Bindings
 
-Binding thường cung cấp thông tin để một ứng dụng hoặc workload kết nối đến service instance. Với dịch vụ cơ sở dữ liệu, broker có thể phải tạo database user, đặt quyền truy cập, sinh mật khẩu, xác định host và port rồi trả credential cho nền tảng.
+A binding typically supplies information for an application or workload to connect to a service instance. For a database service, the broker may need to create a database user, set access permissions, generate a password, determine the host and port, and return credentials to the platform.
 
-Broker chịu trách nhiệm bảo đảm credential chỉ có quyền cần thiết, được gắn với đúng instance và binding, được lưu trữ an toàn nếu cần truy xuất lại, và được thu hồi khi binding bị xóa. Thao tác unbind phải thu hồi quyền truy cập thực tế ở hệ thống đích; chỉ xóa bản ghi binding trong cơ sở dữ liệu broker là chưa đủ.
+The broker is responsible for ensuring credentials have only the necessary permissions, are tied to the proper instance and binding, are stored securely if retrieval is needed, and are revoked when the binding is deleted. The unbind operation must revoke actual access permissions on the target system; merely deleting the binding record in the broker's database is not enough.
 
-Không phải service nào cũng hỗ trợ binding. Catalog cần khai báo khả năng này đúng với hành vi thực tế. Nếu service có binding, broker phải xác định rõ binding có thể tạo nhiều lần hay không, credential có được dùng chung hay không và quy trình xoay vòng thông tin xác thực được thực hiện thế nào.
+Not every service supports binding. The catalog must declare this capability accurately to match real behavior. If a service supports binding, the broker must clearly define whether multiple bindings can be created, whether credentials are shared, and how credential rotation is performed.
 
-### 3.4 Quản lý trạng thái và thao tác bất đồng bộ
+### 3.4 Managing State and Asynchronous Operations
 
-Broker cần một mô hình trạng thái có thể khôi phục sau khi tiến trình ứng dụng khởi động lại. Với service instance, các trạng thái thường gặp có thể là `provisioning`, `available`, `updating`, `deleting` và `failed`. Binding cũng có vòng đời riêng nếu việc tạo hoặc thu hồi binding cần xử lý nền.
+The broker needs a state model that can recover after an application process restarts. For service instances, common states might be `provisioning`, `available`, `updating`, `deleting`, and `failed`. Bindings also have their own lifecycle if creating or revoking a binding requires background processing.
 
-Khi một thao tác kéo dài, broker cần lưu ít nhất định danh instance, loại thao tác, định danh operation, trạng thái hiện tại, thời điểm cập nhật gần nhất và thông tin lỗi có thể dùng để chẩn đoán. Worker thực hiện công việc nền rồi cập nhật trạng thái. Khi nền tảng gọi `last_operation`, broker trả về trạng thái đã lưu thay vì suy đoán từ việc HTTP request trước đó đã kết thúc.
+When an operation is long-running, the broker must store at least the instance identifier, operation type, operation identifier, current state, last updated timestamp, and diagnostic error information. A worker executes the background task and updates the state. When the platform calls `last_operation`, the broker returns the persisted state rather than guessing from whether the prior HTTP request ended.
 
-Trạng thái phải phản ánh kết quả của tài nguyên bên ngoài. Ví dụ, nếu worker đã gửi yêu cầu tạo database nhưng chưa xác nhận database sẵn sàng, broker không nên báo thao tác thành công. Nếu tiến trình worker bị dừng giữa chừng, broker cần có khả năng tiếp tục, đối soát hoặc đánh dấu lỗi có thể xử lý lại.
+State must reflect the outcome of the external resource. For example, if a worker sent a database creation request but has not yet confirmed the database is ready, the broker should not report the operation as succeeded. If a worker process terminates midway, the broker needs a way to resume, reconcile, or mark a retryable failure.
 
-### 3.5 Bảo đảm idempotency và xử lý cạnh tranh
+### 3.5 Ensuring Idempotency and Handling Concurrency
 
-Nền tảng có thể gửi lại yêu cầu khi mất kết nối hoặc không nhận được phản hồi. Broker phải thiết kế để một yêu cầu lặp lại không vô tình tạo nhiều tài nguyên hoặc cấp phát nhiều bộ credential ngoài dự kiến.
+Platforms may resend requests when connections drop or no response is received. The broker must be designed so that a repeated request does not accidentally create multiple resources or issue unintended sets of credentials.
 
-Với mỗi thao tác, broker nên xác định khóa định danh phù hợp, kiểm tra bản ghi hiện có và lưu kết quả đủ bền vững để lần gọi lại có thể trả về trạng thái nhất quán. Nếu cùng một định danh instance được yêu cầu với dữ liệu khác biệt, broker cần phát hiện xung đột thay vì âm thầm ghi đè cấu hình.
+For each operation, the broker should choose an appropriate identifier key, inspect existing records, and persist results durably enough so repeated calls return consistent status. If the same instance identifier is requested with differing payload details, the broker must detect the conflict rather than silently overwriting configuration.
 
-Idempotency cũng liên quan đến cập nhật và thu hồi. Việc xóa một instance đã được thu hồi trước đó nên có kết quả ổn định; việc cập nhật không được áp dụng hai lần theo cách làm tăng quota hoặc tạo thêm tài nguyên. Khi có nhiều request đồng thời, broker cần dùng transaction, unique constraint, khóa hoặc cơ chế điều phối thích hợp để tránh hai worker cùng xử lý một chuyển đổi trạng thái.
+Idempotency also applies to updates and deprovisioning. Deleting an instance that has already been deprovisioned should produce a stable outcome; updates must not apply twice in a way that doubles quotas or creates extra resources. Under concurrent requests, the broker must use transactions, unique constraints, locks, or suitable coordination mechanisms to prevent two workers from processing the same state transition simultaneously.
 
-### 3.6 Bảo mật và cách ly tenant
+### 3.6 Security and Tenant Isolation
 
-Broker chịu trách nhiệm xác thực nền tảng gọi API và xác định danh tính, tenant hoặc context được phép thao tác trên tài nguyên nào. Việc đọc một trường tenant từ request không tự chứng minh người gọi có quyền với tenant đó; broker phải dựa vào nguồn tin cậy và chính sách xác thực đã cấu hình.
+The broker is responsible for authenticating the platform calling the API and determining which identity, tenant, or context is authorized to operate on which resources. Reading a tenant field from the request does not by itself prove the caller has authority over that tenant; the broker must rely on trusted sources and configured authentication policies.
 
-Thông tin xác thực do binding trả về phải được bảo vệ khi tạo, lưu, truyền và thu hồi. Không ghi password, token hoặc secret vào log. Quyền của credential nên được giới hạn theo instance và mục đích sử dụng. Các thao tác quản trị, thay đổi plan hoặc xóa tài nguyên cần có kiểm soát quyền tương ứng.
+Credentials returned by bindings must be protected during generation, storage, transmission, and revocation. Do not write passwords, tokens, or secrets to logs. Credential privileges should be scoped to the instance and intended use. Administrative operations, plan changes, or resource deletions require corresponding authorization checks.
 
-Framework có thể tích hợp với cơ chế bảo mật của Spring, nhưng ứng dụng phải cấu hình authentication, authorization, TLS, quản lý secret, chính sách truy cập và kiểm soát tenant theo môi trường thực tế.
+The framework can integrate with Spring Security mechanisms, but the application must configure authentication, authorization, TLS, secret management, access policies, and tenant controls tailored to the actual environment.
 
-### 3.7 Độ tin cậy, quan sát và vận hành
+### 3.7 Reliability, Observability, and Operations
 
-Broker cần xử lý lỗi mạng, timeout, giới hạn tốc độ và sự cố từ nhà cung cấp hạ tầng. Retry phải có giới hạn và có chiến lược backoff; không nên lặp vô hạn một thao tác có thể tạo tài nguyên trùng lặp. Với thao tác không thể xác định kết quả do timeout, broker có thể cần truy vấn trạng thái nhà cung cấp trước khi thử lại.
+The broker must handle network errors, timeouts, rate limits, and outages from infrastructure providers. Retries must be bounded with a backoff strategy; never infinitely retry an operation that could create duplicate resources. For operations with indeterminate outcomes due to timeouts, the broker may need to query provider state before retrying.
 
-Ứng dụng cũng phải cung cấp log có ngữ cảnh, metric về số lượng instance và thao tác thất bại, trace qua các lời gọi tới nhà cung cấp, cảnh báo cho worker bị kẹt và quy trình đối soát tài nguyên mồ côi. Đây là trách nhiệm vận hành của sản phẩm broker, không phải điều được bảo đảm chỉ bằng việc thêm dependency framework.
+The application must also provide contextual logs, metrics on instance counts and failed operations, traces across provider calls, alerts for stuck workers, and reconciliation workflows for orphaned resources. These are operational responsibilities of the broker product, not guarantees obtained simply by adding a framework dependency.
 
-## 4. Bảng phân chia trách nhiệm
+## 4. Responsibility Matrix
 
-| Công việc | Framework Spring Cloud Open Service Broker | Nhà phát triển broker |
+| Task | Spring Cloud Open Service Broker Framework | Broker Developer |
 |---|---|---|
-| Endpoint và cấu trúc HTTP của OSB API | Cung cấp lớp giao thức và cơ chế định tuyến | Đăng ký điểm xử lý phù hợp và cấu hình ứng dụng |
-| Request/response | Cung cấp mô hình dữ liệu và chuyển đổi giao thức | Đọc dữ liệu nghiệp vụ, tạo kết quả đúng với dịch vụ |
-| Catalog | Cung cấp abstraction và mô hình catalog | Định nghĩa service, plan, metadata, tham số và chính sách |
-| Provision/update/deprovision | Chuyển yêu cầu đến điểm mở rộng và biểu diễn phản hồi | Cấp phát, thay đổi, thu hồi tài nguyên và lưu trạng thái |
-| Bind/unbind | Cung cấp hợp đồng thao tác binding | Tạo credential, cấp quyền và thu hồi quyền thực tế |
-| Bất đồng bộ và `last_operation` | Hỗ trợ hợp đồng phản hồi, truy vấn trạng thái | Xây dựng worker, operation ID và kho trạng thái bền vững |
-| Idempotency và cạnh tranh | Không tự quyết định tính duy nhất của tài nguyên | Thiết kế khóa, transaction, constraint và xử lý request lặp |
-| Bảo mật | Tích hợp được với hệ sinh thái Spring Security | Cấu hình xác thực, phân quyền, tenant isolation và secret |
-| Nhà cung cấp hạ tầng | Không biết API riêng của nhà cung cấp | Viết adapter và xử lý lỗi, retry, đối soát |
-| Vận hành dịch vụ | Cung cấp nền tảng tích hợp trong ứng dụng Spring | Thiết lập quan sát, cảnh báo, backup, phục hồi và quy trình vận hành |
+| OSB API endpoints and HTTP structure | Provides protocol layer and routing mechanism | Registers appropriate handlers and configures application |
+| Request/response | Provides data models and protocol conversion | Reads business data, constructs service-specific results |
+| Catalog | Provides catalog abstractions and models | Defines services, plans, metadata, parameters, and policies |
+| Provision/update/deprovision | Routes requests to extension points and serializes responses | Provisions, modifies, releases resources, and persists state |
+| Bind/unbind | Provides binding operation contract | Creates credentials, grants permissions, and revokes real access |
+| Async and `last_operation` | Supports response contract and status polling | Builds workers, operation IDs, and durable state store |
+| Idempotency and concurrency | Does not enforce resource uniqueness on its own | Designs keys, transactions, constraints, and retry handling |
+| Security | Integrates with the Spring Security ecosystem | Configures authentication, authorization, tenant isolation, and secrets |
+| Infrastructure provider | Unaware of provider-specific APIs | Writes adapters and handles errors, retries, reconciliation |
+| Service operations | Provides integration foundation in a Spring app | Sets up observability, alerting, backup, recovery, and ops runbooks |
 
-Bảng này mô tả ranh giới trách nhiệm phổ biến. Một dự án có thể bổ sung lớp dùng chung hoặc thư viện nội bộ, nhưng cần giữ rõ nơi sở hữu quyết định nghiệp vụ và trạng thái tài nguyên.
+This table describes typical responsibility boundaries. A project may introduce shared layers or internal libraries, yet it should keep clear ownership of business decisions and resource state.
 
-## 5. Ví dụ: yêu cầu tạo một database instance
+## 5. Example: Request to Create a Database Instance
 
-Giả sử nền tảng gửi yêu cầu tạo instance với service ID, plan ID, instance ID, tham số cấu hình và context của nền tảng.
+Suppose the platform sends an instance creation request with a service ID, plan ID, instance ID, configuration parameters, and platform context.
 
-1. **Framework tiếp nhận yêu cầu.** Lớp giao thức đọc HTTP request, kiểm tra cấu trúc theo OSB API và chuyển request đến điểm mở rộng xử lý service instance.
-2. **Broker kiểm tra chính sách.** Logic nghiệp vụ xác minh service ID và plan ID, kiểm tra tham số, quota và tenant. Nếu plan không hợp lệ hoặc tenant vượt hạn mức, broker trả về lỗi nghiệp vụ phù hợp.
-3. **Broker ghi nhận thao tác.** Ứng dụng tạo bản ghi instance ở trạng thái đang cấp phát và tạo operation ID. Việc ghi nhận cần được bảo vệ trước request lặp hoặc hai request đồng thời.
-4. **Broker gọi nhà cung cấp.** Worker hoặc adapter gửi yêu cầu tạo database, cấu hình dung lượng, mạng và tài khoản quản trị theo plan.
-5. **Broker cập nhật kết quả.** Khi database sẵn sàng, broker lưu endpoint và trạng thái khả dụng. Nếu tác vụ vẫn đang chạy, broker giữ trạng thái đang xử lý để nền tảng tiếp tục truy vấn.
-6. **Framework trả phản hồi giao thức.** Kết quả mà broker cung cấp được framework chuyển thành response OSB API. Với thao tác bất đồng bộ, nền tảng dùng endpoint `last_operation` để hỏi tiến độ.
+1. **The framework receives the request.** The protocol layer reads the HTTP request, validates structure against the OSB API, and dispatches the request to the service instance extension point.
+2. **The broker checks policies.** Business logic verifies the service ID and plan ID, and checks parameters, quotas, and tenant. If the plan is invalid or the tenant exceeds its quota, the broker returns an appropriate business error.
+3. **The broker records the operation.** The application creates an instance record in the provisioning state and generates an operation ID. Recording must be protected against repeated requests or two concurrent requests.
+4. **The broker calls the provider.** A worker or adapter sends a request to create the database, configuring storage, networking, and administrative accounts according to the plan.
+5. **The broker updates the result.** Once the database is ready, the broker stores the endpoint and available status. If the task is still running, the broker keeps the in-progress status so the platform continues polling.
+6. **The framework returns the protocol response.** The result supplied by the broker is converted by the framework into an OSB API response. For asynchronous operations, the platform uses the `last_operation` endpoint to poll progress.
 
-Phần framework chịu trách nhiệm cho các bước giao tiếp HTTP và chuyển đổi dữ liệu. Phần broker chịu trách nhiệm từ việc xác minh plan đến khi tài nguyên database thực sự tồn tại và có thể sử dụng.
+The framework handles the HTTP communication and data conversion steps. The broker handles everything from validating the plan until the database resource physically exists and is usable.
 
-Một service nghiệp vụ minh họa có thể được tổ chức như sau. Đây là mã giả thể hiện ranh giới giữa nghiệp vụ và hạ tầng, không phải chữ ký API cố định của một phiên bản Spring Cloud Open Service Broker:
+An illustrative business service might be organized as follows. This is pseudocode showing the boundary between business logic and infrastructure, not fixed API signatures of a specific Spring Cloud Open Service Broker version:
 
 ```java
 @Service
@@ -187,11 +187,11 @@ public class DatabaseProvisioningService {
 }
 ```
 
-Trong ví dụ này, `PlanRegistry`, `TenantResolver`, `InstanceRepository` và `ProvisioningJobPublisher` là thành phần do ứng dụng định nghĩa. Framework không cung cấp sẵn chính sách plan, cách xác định tenant, schema lưu instance hoặc adapter tạo database. Trong triển khai thực tế, việc lưu instance và phát job cần được thiết kế để tránh tình trạng transaction đã commit nhưng job bị mất; transactional outbox là một lựa chọn khi hệ thống cần bảo đảm điều đó.
+In this example, `PlanRegistry`, `TenantResolver`, `InstanceRepository`, and `ProvisioningJobPublisher` are application-defined components. The framework does not ship built-in plan policies, tenant resolution logic, instance storage schemas, or database creation adapters. In a production implementation, saving the instance and publishing the job must be designed to avoid committing a transaction while losing the job; the transactional outbox pattern is one option when the system needs that guarantee.
 
-## 6. Cách tổ chức mã nguồn để giữ ranh giới rõ ràng
+## 6. Organizing Source Code to Keep Boundaries Clear
 
-Một cấu trúc dễ bảo trì thường tách các trách nhiệm sau:
+A maintainable structure typically separates the following responsibilities:
 
 ```text
 broker
@@ -219,20 +219,20 @@ broker
     └── BrokerSecurityConfiguration
 ```
 
-Các extension point của framework nên đóng vai trò adapter giao thức: nhận request, chuyển thành command của ứng dụng và chuyển kết quả use case thành response tương ứng. Logic miền không nên phụ thuộc trực tiếp vào controller HTTP hoặc định dạng JSON của OSB API. Adapter nhà cung cấp cũng nên nằm riêng để có thể thay đổi nhà cung cấp mà không viết lại quy tắc plan, quota hay vòng đời instance.
+The framework's extension points should act as protocol adapters: receiving requests, translating them into application commands, and converting use case results into corresponding responses. Domain logic should not depend directly on HTTP controllers or OSB API JSON formats. Provider adapters should also be isolated so providers can be swapped without rewriting plan, quota, or instance lifecycle rules.
 
-Cách tổ chức này giúp kiểm thử độc lập: kiểm thử domain để xác minh chuyển trạng thái; kiểm thử application service với repository và provider giả lập; kiểm thử tích hợp để xác minh endpoint, header, response và hành vi OSB API của framework.
+This organization enables independent testing: domain tests to verify state transitions; application service tests with mocked repositories and providers; and integration tests to verify endpoints, headers, responses, and the framework's OSB API behavior.
 
-## 7. Những câu hỏi cần trả lời trước khi đưa broker vào sử dụng
+## 7. Questions to Answer Before Putting a Broker into Production
 
-- Catalog có công bố đúng các plan mà broker thực sự cấp phát được không? ID của service và plan có ổn định qua các lần phát hành không?
-- Với mỗi thao tác, broker có xác định rõ điều kiện đầu vào, trạng thái bắt đầu, trạng thái kết thúc và cách xử lý lỗi không?
-- Nếu request được gửi lại hoặc hai request đến đồng thời, broker có tránh tạo tài nguyên trùng lặp không?
-- Nếu tiến trình broker dừng giữa lúc cấp phát, worker có thể tiếp tục hoặc đối soát trạng thái với nhà cung cấp không?
-- Nếu unbind hoặc deprovision được gọi nhiều lần, tài nguyên và quyền truy cập có được thu hồi an toàn không?
-- Credential có được giới hạn quyền, bảo vệ trong lưu trữ và không xuất hiện trong log không?
-- Context từ nền tảng có được xác thực trước khi dùng để xác định tenant hoặc quyền sở hữu tài nguyên không?
-- Các lỗi tạm thời của nhà cung cấp có được phân biệt với lỗi nghiệp vụ không thể thử lại không?
-- Có metric, log, cảnh báo và quy trình xử lý tài nguyên mồ côi hoặc operation bị kẹt không?
+- Does the catalog accurately advertise the plans the broker can genuinely provision? Are service and plan IDs stable across releases?
+- For each operation, has the broker clearly defined input preconditions, starting state, terminal states, and error handling?
+- If a request is retried or two requests arrive concurrently, does the broker prevent creating duplicate resources?
+- If the broker process stops mid-provisioning, can workers resume or reconcile state with the provider?
+- If unbind or deprovision is called multiple times, are resources and access permissions safely revoked?
+- Are credentials least-privileged, protected at rest, and absent from logs?
+- Is context from the platform authenticated before being used to determine tenant or resource ownership?
+- Are transient provider errors distinguished from non-retryable business errors?
+- Are there metrics, logs, alerts, and procedures for handling orphaned resources or stuck operations?
 
-Khi trả lời được những câu hỏi này, đội ngũ có thể xác định phần nào được framework hỗ trợ và phần nào phải được thiết kế trong chính sản phẩm broker. Framework giúp thực hiện OSB API trong ứng dụng Spring; chất lượng của broker vẫn phụ thuộc vào catalog, logic vòng đời, trạng thái, bảo mật và cách tích hợp với hạ tầng mà nhà phát triển triển khai.
+By answering these questions, the team can identify which parts are supported by the framework and which parts must be engineered inside the broker product itself. The framework helps implement the OSB API in a Spring application; the quality of the broker still depends on the catalog, lifecycle logic, state management, security, and infrastructure integration implemented by the developers.

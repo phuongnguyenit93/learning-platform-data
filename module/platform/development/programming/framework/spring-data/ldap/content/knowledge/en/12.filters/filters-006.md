@@ -1,28 +1,28 @@
-# Phân biệt thuộc tính vắng mặt với giá trị rỗng trong bộ lọc LDAP
+# Distinguishing Absent Attributes from Empty Values in LDAP Filters
 
-Một màn hình quản trị cần liệt kê nhân viên **chưa có email** trong LDAP. Lập trình viên viết bộ lọc `(mail=)` vì quen với cách so sánh chuỗi rỗng trong Java hoặc SQL. Truy vấn không trả kết quả như mong đợi, dù directory thực sự có nhiều entry chưa khai báo `mail`.
+An admin screen needs to list employees **who do not yet have an email** in LDAP. A developer writes the filter `(mail=)` out of habit from empty-string comparisons in Java or SQL. The query fails to return the expected results, even though the directory clearly has many entries without `mail` declared.
 
-Vấn đề nằm ở một khác biệt cơ bản: **thuộc tính LDAP vắng mặt** và **thuộc tính có giá trị chuỗi rỗng** không phải cùng một trạng thái. Trong ngôn ngữ LDAP filter, `(mail=*)` hỏi “entry có thuộc tính `mail` hay không”, `(!(mail=*))` hỏi điều ngược lại, còn `(mail=)` là một *equality assertion* với giá trị dài **0 ký tự**. Khả năng lưu và so khớp một giá trị như vậy còn phụ thuộc syntax, matching rule và LDAP server.
+The issue lies in a fundamental distinction: an **absent LDAP attribute** and an **attribute with an empty-string value** are not the same state. In LDAP filter syntax, `(mail=*)` asks "does the entry have the `mail` attribute?", `(!(mail=*))` asks the opposite, while `(mail=)` is an *equality assertion* with a **0-character** value. Whether such a value can even be stored or matched depends on the syntax, matching rule, and LDAP server.
 
-Bài thuộc chương **Bộ lọc** của module `SPRING_DATA_LDAP`: Java truy cập directory qua Spring Data LDAP repository và `LdapTemplate`, ánh xạ entry theo DN, `objectClass` và schema, thực hiện CRUD, filter an toàn, kết nối bảo mật và kiểm thử với directory. Mục tiêu là hiểu đúng sự khác biệt ở ba tầng: **dữ liệu thực trên LDAP**, **biểu thức filter được server đánh giá** và **giá trị `null`/`""`/chuỗi trắng trong ứng dụng Java**.
+This lesson belongs to the **Filters** chapter of the `SPRING_DATA_LDAP` module: Java accesses the directory via Spring Data LDAP repositories and `LdapTemplate`, maps entries by DN, `objectClass`, and schema, performs CRUD, builds safe filters, establishes secure connections, and tests against a directory. The goal is to understand the distinction across three layers: **actual data in LDAP**, **the filter expression evaluated by the server**, and **`null`/`""`/whitespace strings in the Java application**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, you will be able to:
 
-- Giải thích nghĩa của `(mail=*)`, `(!(mail=*))`, `(mail=)` và `(mail= )` mà không đánh đồng chúng.
-- Hiểu sự khác nhau giữa **LDAP attribute không tồn tại trong entry**, **giá trị dài 0** và **giá trị chỉ gồm khoảng trắng**.
-- Biết vì sao schema `Directory String` không cho phép chuỗi độ dài 0, trong khi các cú pháp khác có thể có quy tắc khác.
-- Dùng `LdapQueryBuilder.where("mail").isPresent()` và filter phủ định trong `LdapTemplate.search(...)` để truy vấn chính xác.
-- Phân biệt thuộc tính **không được trả về trong SearchResult** với thuộc tính **không tồn tại trên server**.
-- Kiểm tra `javax.naming.directory.Attributes` và `Attribute` an toàn, tránh gọi `get()` trên giá trị `null` hoặc collection rỗng.
-- Thiết kế thao tác xóa thuộc tính tùy chọn bằng LDAP Modify, không xem việc ghi `""` là cách xóa mặc định.
-- Tạo unit test và integration test kiểm tra presence, absence, attribute projection, ACL và filter encoding.
-- Tránh LDAP injection khi dữ liệu tìm kiếm đến từ request của người dùng.
+- Explain the meaning of `(mail=*)`, `(!(mail=*))`, `(mail=)`, and `(mail= )` without conflating them.
+- Understand the difference between an **LDAP attribute not present on an entry**, a **zero-length value**, and a **whitespace-only value**.
+- Know why the `Directory String` schema forbids zero-length strings, whereas other syntaxes may follow different rules.
+- Use `LdapQueryBuilder.where("mail").isPresent()` and negated filters in `LdapTemplate.search(...)` to query accurately.
+- Distinguish an attribute **not returned in SearchResult** from an attribute **not present on the server**.
+- Inspect `javax.naming.directory.Attributes` and `Attribute` safely, avoiding `.get()` calls on `null` or empty collections.
+- Design optional attribute deletion using LDAP Modify instead of treating writing `""` as a default deletion mechanism.
+- Write unit and integration tests covering presence, absence, attribute projection, ACLs, and filter encoding.
+- Prevent LDAP injection when search values originate from user requests.
 
-## 2. Phân biệt ba trạng thái trước khi viết filter
+## 2. Distinguish Three States Before Writing a Filter
 
-Hãy xét ba hồ sơ nhân viên giả định:
+Consider three hypothetical employee profiles:
 
 ```text
 Entry Lan:
@@ -31,176 +31,176 @@ Entry Lan:
 
 Entry Minh:
   uid: minh
-  (không có thuộc tính mail)
+  (no mail attribute)
 
 Entry Hoa:
   uid: hoa
   mail: hoa@example.org
 ```
 
-Từ góc nhìn directory:
+From the directory's perspective:
 
-| Trạng thái | Diễn giải | Ví dụ |
+| State | Interpretation | Example |
 |---|---|---|
-| **Present** | Entry có attribute `mail` với ít nhất một giá trị được lưu | `mail: lan@example.org` |
-| **Absent** | Entry **không có** attribute `mail` | Hồ sơ Minh |
-| **Empty value** | Attribute được lưu với giá trị chuỗi độ dài 0, nếu schema/server cho phép | `mail:` trong ý nghĩa giá trị LDIF dài 0, **không giả định server chấp nhận** |
+| **Present** | The entry has the `mail` attribute with at least one stored value | `mail: lan@example.org` |
+| **Absent** | The entry **does not have** the `mail` attribute | Minh's profile |
+| **Empty value** | The attribute is stored with a zero-length string value, if permitted by schema/server | `mail:` in the LDIF sense of a 0-length value; **do not assume the server accepts it** |
 
-Còn “chỉ có khoảng trắng” là một trường hợp **giá trị không rỗng** về mặt ký tự:
+Meanwhile, "whitespace-only" is a **non-empty value** at the character level:
 
 ```text
 ""
-→ Độ dài Java: 0
+→ Java length: 0
 
 "   "
-→ Độ dài Java: 3
+→ Java length: 3
 
 "lan@example.org"
-→ Độ dài Java: 15
+→ Java length: 15
 ```
 
-Một thuộc tính có giá trị `"   "` không giống thuộc tính vắng mặt, cũng không giống giá trị `""`. Nhưng LDAP matching rule có thể áp dụng chuẩn hóa khoảng trắng; **không nên kết luận cách so khớp chỉ từ độ dài Java** mà chưa xem schema.
+An attribute holding `"   "` is neither an absent attribute nor an empty value `""`. However, LDAP matching rules may normalize whitespace; **do not infer matching behavior solely from Java string length** without inspecting the schema.
 
-### 2.1. Thuộc tính LDAP không phải cột SQL
+### 2.1. LDAP Attributes Are Not SQL Columns
 
-Với SQL, người học có thể quen:
+With SQL, learners may be accustomed to:
 
 ```sql
 mail IS NULL
 mail = ''
 ```
 
-LDAP không có toán tử filter `IS NULL` tương đương trực tiếp. Một attribute tùy chọn có thể **không tồn tại** trên entry, và phép **presence** là cấu trúc riêng trong LDAP filter. Vì vậy:
+LDAP has no direct equivalent filter operator for `IS NULL`. An optional attribute can simply **not exist** on an entry, and **presence** is a dedicated construct in LDAP filters. Therefore:
 
-- SQL `IS NULL` không được dịch máy móc thành `(mail=)`.
-- Một chuỗi rỗng trong biểu mẫu HTML/JSON không tự chứng minh server có thuộc tính với giá trị rỗng.
-- Trong LDAP, truy vấn “không có attribute `mail`” thường cần `(!(mail=*))`.
+- SQL `IS NULL` must not be mechanically translated into `(mail=)`.
+- An empty string in an HTML/JSON form does not prove the server stores an attribute with an empty value.
+- In LDAP, querying for "missing the `mail` attribute" generally requires `(!(mail=*))`.
 
-## 3. LDAP filter: presence khác equality
+## 3. LDAP Filters: Presence Differs from Equality
 
-RFC 4515 mô tả cú pháp chuỗi LDAP search filter, còn RFC 4511 định nghĩa các dạng filter và cách directory đánh giá.
+RFC 4515 specifies the string representation of LDAP search filters, while RFC 4511 defines filter types and how directories evaluate them.
 
-| Filter | Loại filter | Ý nghĩa |
+| Filter | Filter Type | Meaning |
 |---|---|---|
-| `(mail=*)` | **Presence** | Thuộc tính `mail` có mặt trong entry. |
-| `(!(mail=*))` | **NOT presence** | Thuộc tính `mail` không có mặt, theo kết quả đánh giá của directory. |
-| `(mail=)` | **Equality** | Giá trị `mail` so khớp với assertion value **rỗng**, nếu hợp lệ và so khớp được. |
-| `(mail= )` | **Equality** | Assertion value chứa **một ký tự khoảng trắng**. |
-| `(mail=lan@example.org)` | **Equality** | So khớp `mail` với email cụ thể. |
-| `(mail=lan*)` | **Substring** | `mail` bắt đầu bằng `lan` theo matching rule tương ứng. |
-| `(mail=\2a)` | **Equality** | Tìm giá trị chứa dấu `*` theo biểu diễn escaped, không phải presence. |
+| `(mail=*)` | **Presence** | The `mail` attribute is present on the entry. |
+| `(!(mail=*))` | **NOT presence** | The `mail` attribute is not present, per the directory's evaluation. |
+| `(mail=)` | **Equality** | Matches `mail` against an **empty** assertion value, if valid and evaluable. |
+| `(mail= )` | **Equality** | Assertion value contains **a single space character**. |
+| `(mail=lan@example.org)` | **Equality** | Matches `mail` against a specific email. |
+| `(mail=lan*)` | **Substring** | `mail` starts with `lan` per the corresponding matching rule. |
+| `(mail=\2a)` | **Equality** | Searches for a value containing an escaped `*`, not presence. |
 
-Đặc biệt:
+Specifically:
 
 ```text
 (mail=*)    ≠   (mail=)    ≠   (!(mail=*))
 ```
 
-**Vì sao có thể dễ nhầm?** Cả `*` và chuỗi rỗng đều được viết gần dấu `=`, nhưng `*` trong `(mail=*)` là **ký hiệu filter presence**, không phải một chuỗi Java và không phải yêu cầu “email có nội dung bất kỳ nhưng phải khác rỗng”.
+**Why is this easily confused?** Both `*` and an empty string appear right next to `=`, but the `*` in `(mail=*)` is the **presence filter token**, not a Java string and not a requirement meaning "email with any non-empty content".
 
-### 3.1. Khi mail vắng mặt
+### 3.1. When `mail` Is Absent
 
-Nếu một entry không có `mail`:
+If an entry lacks `mail`:
 
-- `(mail=*)` thường đánh giá **FALSE**.
-- `(!(mail=*))` thường đánh giá **TRUE**.
-- `(mail=)` không tự trở thành phép “is missing”; nó vẫn là phép so khớp equality với assertion value độ dài 0.
+- `(mail=*)` normally evaluates to **FALSE**.
+- `(!(mail=*))` normally evaluates to **TRUE**.
+- `(mail=)` does not turn into "is missing"; it remains an equality match against a 0-length assertion value.
 
-LDAP không dùng cách `null == ""`. Muốn lọc theo absence, dùng filter hiện diện được phủ định.
+LDAP does not treat `null == ""`. To filter by absence, use a negated presence filter.
 
-### 3.2. Khi mail có giá trị rỗng thật
+### 3.2. When `mail` Actually Holds an Empty Value
 
-Nếu server thực sự lưu được một `mail` với giá trị độ dài 0 theo schema/matching rule của nó:
+If a server genuinely allows storing `mail` with a 0-length value under its schema/matching rules:
 
-- Attribute **vẫn có mặt**, nên `(mail=*)` là dạng filter dùng để kiểm tra sự hiện diện.
-- `(!(mail=*))` không có nghĩa “giá trị rỗng”; nó kiểm tra **không có attribute**.
-- `(mail=)` chỉ có thể khớp nếu server chấp nhận phép so sánh assertion value rỗng và matching rule của attribute xác định kết quả phù hợp.
+- The attribute **is still present**, so `(mail=*)` is the filter form used to check existence.
+- `(!(mail=*))` does not mean "empty value"; it checks for **absence of the attribute**.
+- `(mail=)` can match only if the server accepts comparing an empty assertion value and the attribute's matching rule determines a match.
 
-**Không nên hứa rằng `(mail=)` chắc chắn tìm ra một entry có giá trị rỗng trên mọi directory.** Khả năng chứa giá trị rỗng, cách đánh giá filter và kết quả lỗi phụ thuộc kiểu dữ liệu LDAP và triển khai server.
+**Never promise that `(mail=)` will reliably find entries with empty values across every directory.** Support for empty values, filter evaluation, and error responses depend on the LDAP data type and server implementation.
 
-### 3.3. Phủ định filter không phải phép suy luận “người dùng đã xác nhận không có email”
+### 3.3. A Negated Filter Does Not Prove "User Confirmed No Email"
 
-Filter `(!(mail=*))` đánh giá trạng thái thuộc tính trên những entry mà server xét trong search base/scope, với ACL và cơ chế ba giá trị logic LDAP. Nó **không** chứng minh một nhân viên ngoài đời không có địa chỉ email.
+The filter `(!(mail=*))` evaluates attribute state on entries the server inspects within the search base/scope, subject to ACLs and LDAP three-valued logic. It does **not** prove an employee in real life lacks an email address.
 
-Có thể entry chưa được đồng bộ, server đang đọc replica cũ, account không có quyền xem, hoặc ứng dụng chọn nhầm nhánh LDAP. Kết quả filter là sự thật **trong phạm vi đánh giá của directory**, không phải kết luận nghiệp vụ toàn cục.
+The entry might not have synced yet, the server might be reading a stale replica, the account might lack read permissions, or the application might be querying the wrong LDAP branch. A filter result is a fact **within the directory's evaluation scope**, not a global business truth.
 
-## 4. Tại sao (mail=) có thể hợp cú pháp nhưng không khớp?
+## 4. Why Can `(mail=)` Be Syntactically Valid Yet Match Nothing?
 
-RFC 4515 cho phép *assertion value* có độ dài 0 trong **biểu diễn chuỗi** của filter. Vì vậy `(mail=)` không phải tự động là một filter sai cú pháp.
+RFC 4515 allows an *assertion value* of length 0 in the **string representation** of a filter. Therefore, `(mail=)` is not automatically a syntax error.
 
-Nhưng có hai bước khác nhau:
+However, there are two distinct steps:
 
-1. **Parse filter:** cú pháp của `(mail=)` biểu diễn một equality assertion rỗng.
-2. **Evaluate filter:** server sử dụng attribute type, syntax và equality matching rule để đánh giá assertion đó.
+1. **Parse filter:** the syntax of `(mail=)` represents an empty equality assertion.
+2. **Evaluate filter:** the server uses the attribute type, syntax, and equality matching rule to evaluate that assertion.
 
-Việc cú pháp filter cho phép một assertion rỗng **không có nghĩa mọi LDAP attribute đều được lưu hoặc so khớp với giá trị rỗng**.
+Just because filter syntax permits an empty assertion **does not mean every LDAP attribute can store or match empty values**.
 
-### 4.1. Schema quyết định giá trị nào hợp lệ
+### 4.1. Schema Dictates Which Values Are Valid
 
-RFC 4517 phân biệt các kiểu dữ liệu string. Ví dụ:
+RFC 4517 distinguishes string data types. For example:
 
-| LDAP syntax | Quy tắc về độ dài 0 trong RFC 4517 | Ghi chú |
+| LDAP Syntax | Zero-Length Rule in RFC 4517 | Notes |
 |---|---|---|
-| **Directory String** | **Không cho phép** chuỗi 0 ký tự | Giá trị phải có từ một ký tự trở lên. |
-| **IA5 String** | Có thể có 0, 1 hoặc nhiều ký tự IA5 | Việc server chấp nhận và matching rule vẫn phụ thuộc attribute/schema/policy. |
-| Các syntax khác | Có quy định riêng | Không áp quy tắc của Java `String` cho mọi attribute. |
+| **Directory String** | **Forbids** 0-character strings | Values must contain one or more characters. |
+| **IA5 String** | May have 0, 1, or more IA5 characters | Server acceptance and matching rules still depend on attribute/schema/policy. |
+| Other syntaxes | Have their own rules | Do not apply Java `String` rules to all attributes. |
 
-Trong schema RFC 4519, thuộc tính `mail` sử dụng **IA5 String** cùng các quy tắc so khớp thích hợp. Điều đó giải thích vì sao không nên tuyên bố “LDAP tuyệt đối cấm mọi giá trị rỗng” hay “mọi LDAP server chắc chắn cho lưu mail rỗng”. Quy tắc hiệu lực phải được kiểm tra trên **schema và server cụ thể**.
+In the RFC 4519 schema, the `mail` attribute uses **IA5 String** with corresponding matching rules. That explains why you should neither declare "LDAP strictly forbids all empty values" nor "every LDAP server definitely stores empty mail". Active rules must be verified against the **specific schema and server**.
 
-Với `cn`, `sn` hoặc một attribute dùng Directory String, giá trị rỗng không hợp lệ theo syntax chuẩn. Một entry có `objectClass=person` còn có các required attributes như `cn` và `sn`, vì vậy không thể xóa chúng tùy tiện.
+For `cn`, `sn`, or attributes using Directory String, empty values are invalid under standard syntax. An entry with `objectClass=person` also has mandatory attributes like `cn` and `sn`, which cannot be deleted arbitrarily.
 
-### 4.2. Matching rule cũng quan trọng
+### 4.2. Matching Rules Matter Too
 
-Các rule như `caseIgnoreMatch`, `caseIgnoreIA5Match` hoặc rule riêng của server quyết định cách chuẩn hóa và so sánh giá trị. Chúng có thể xử lý hoa/thường và khoảng trắng khác với `String.equals(...)` của Java.
+Rules such as `caseIgnoreMatch`, `caseIgnoreIA5Match`, or server-specific rules govern how values are normalized and compared. They may handle case and whitespace differently from Java's `String.equals(...)`.
 
-Vì vậy, bốn câu hỏi phải tách biệt:
+Therefore, four questions must be kept separate:
 
-- Filter `(mail=)` có parse được không?
-- Attribute `mail` có thể lưu chuỗi dài 0 không?
-- Equality matching rule có chấp nhận assertion value rỗng không?
-- Dữ liệu trên server có thực sự chứa giá trị tương ứng không?
+- Can the filter `(mail=)` be parsed?
+- Can the `mail` attribute store a 0-length string?
+- Does the equality matching rule accept an empty assertion value?
+- Does the server's data actually contain a matching value?
 
-Một kết quả search rỗng **không tự trả lời cả bốn câu hỏi**.
+An empty search result **does not answer all four questions by itself**.
 
-## 5. LDAP dùng logic TRUE, FALSE và Undefined
+## 5. LDAP Uses TRUE, FALSE, and Undefined Logic
 
-RFC 4511 yêu cầu LDAP filter được đánh giá theo **logic ba giá trị**:
+RFC 4511 requires LDAP filters to be evaluated using **three-valued logic**:
 
 ```text
-TRUE       → Entry có thể được trả về, tùy ACL và các điều kiện khác.
-FALSE      → Entry không khớp.
-Undefined  → Entry không được coi là khớp.
+TRUE       → Entry may be returned, subject to ACLs and other conditions.
+FALSE      → Entry does not match.
+Undefined  → Entry is not considered a match.
 ```
 
-Ví dụ với phép phủ định:
+Example with negation:
 
-| Kết quả của `(mail=*)` | Kết quả `(!(mail=*))` |
+| Result of `(mail=*)` | Result of `(!(mail=*))` |
 |---|---|
 | TRUE | FALSE |
 | FALSE | TRUE |
 | Undefined | Undefined |
 
-`Undefined` có thể xuất hiện khi server không xác định được kết quả theo một số điều kiện về schema, matching rule hoặc quyền. Vì vậy, đừng diễn giải `NOT` theo cách Boolean hai giá trị của Java rồi khẳng định mọi entry không khớp presence sẽ đều xuất hiện trong kết quả phủ định.
+`Undefined` can occur when the server cannot determine an outcome due to schema, matching rule, or permission issues. Consequently, do not interpret `NOT` like two-valued Java Booleans and assume every entry failing presence will appear in the negated result.
 
-### 5.1. Kết quả filter là kết quả trên server
+### 5.1. Filter Results Are Evaluated on the Server
 
-Với filter:
+Given the filter:
 
 ```text
 (&(objectClass=inetOrgPerson)(!(mail=*)))
 ```
 
-LDAP server tìm trong vùng cây được yêu cầu các entry:
+the LDAP server searches the requested tree region for entries that:
 
-1. Có object class phù hợp.
-2. Thỏa điều kiện phủ định presence `mail`.
-3. Được phép xuất hiện trong kết quả theo quy định server/ACL.
+1. Have the matching object class.
+2. Satisfy the negated `mail` presence condition.
+3. Are permitted to appear in results per server policies and ACLs.
 
-Không có cơ chế ngầm để client lấy toàn bộ nhân viên rồi chạy `person.getMail() == null`. Bộ lọc được **directory đánh giá** trước khi `LdapTemplate` nhận danh sách kết quả.
+There is no hidden mechanism where the client downloads all employees and runs `person.getMail() == null`. The filter is **evaluated by the directory** before `LdapTemplate` receives the result list.
 
-## 6. Fixture LDAP để kiểm chứng presence và absence
+## 6. LDAP Fixture to Verify Presence and Absence
 
-Tạo một directory kiểm thử riêng với ba người:
+Create an isolated test directory with three people:
 
 ```ldif
 dn: dc=example,dc=org
@@ -243,29 +243,29 @@ sn: Le
 mail: hoa@example.org
 ```
 
-Lưu ý **entry Minh không có dòng `mail`**. Không thay nó bằng dòng:
+Notice **Minh's entry has no `mail` line**. Do not replace it with:
 
 ```ldif
 mail:
 ```
 
-và tự giả định tương đương. Trong LDIF, dòng có dấu `:` nhưng không có giá trị có thể biểu diễn dữ liệu độ dài 0; server có thể chấp nhận hoặc từ chối theo schema. Mục tiêu test presence/absence là tạo **thuộc tính thật sự vắng mặt**, nên cách chắc chắn nhất là **không đưa attribute đó vào entry**.
+and assume it is equivalent. In LDIF, a line with `:` and no value can represent 0-length data; the server may accept or reject it depending on schema. The goal of testing presence/absence is to create a **genuinely absent attribute**, so the surest way is to **omit the attribute from the entry completely**.
 
-Dữ liệu dự kiến:
+Expected results:
 
-| UID | Mail trong entry | `(mail=*)` | `(!(mail=*))` |
+| UID | Mail on entry | `(mail=*)` | `(!(mail=*))` |
 |---|---|---|---|
-| `lan` | `lan@example.org` | Khớp | Không khớp |
-| `minh` | Không có attribute | Không khớp | Khớp |
-| `hoa` | `hoa@example.org` | Khớp | Không khớp |
+| `lan` | `lan@example.org` | Matches | Does not match |
+| `minh` | No attribute | Does not match | Matches |
+| `hoa` | `hoa@example.org` | Matches | Does not match |
 
-Bảng này giả định search thực hiện trên server thử nghiệm có schema/ACL phù hợp và tất cả entry nằm trong phạm vi query. Kết quả **`(mail=)` không được đưa vào bảng như một phép kiểm tra absence**.
+This table assumes searches run on a test server with proper schema/ACLs and all entries inside the query scope. **`(mail=)` is intentionally excluded from this table as an absence check**.
 
-## 7. Base DN và search scope vẫn ảnh hưởng đến kết quả
+## 7. Base DN and Search Scope Still Affect Results
 
-Ngay cả filter đúng, search cũng có thể trả thiếu nếu phạm vi cây không bao gồm entry.
+Even with a valid filter, a search can miss entries if the tree scope excludes them.
 
-Giả sử Spring Boot cấu hình:
+Suppose Spring Boot is configured with:
 
 ```yaml
 spring:
@@ -276,28 +276,28 @@ spring:
     password: ${LDAP_BIND_PASSWORD}
 ```
 
-Với `ContextSource` base `dc=example,dc=org`, search base `ou=people` trỏ tới:
+With `ContextSource` base `dc=example,dc=org`, search base `ou=people` points to:
 
 ```text
 ou=people,dc=example,dc=org
 ```
 
-Nếu ứng dụng vô tình search dưới `ou=groups`, nó không thấy Lan/Minh/Hoa dù filter có chính xác. Nếu chỉ dùng scope `ONELEVEL`, search sẽ không đi vào các nhánh con sâu hơn của `ou=people`. `SUBTREE` bao gồm base và các cấp con.
+If the application accidentally searches under `ou=groups`, it will not see Lan/Minh/Hoa even if the filter is exact. If it uses `ONELEVEL` scope only, the search will not descend into deeper child branches under `ou=people`. `SUBTREE` includes the base and all descendants.
 
-Công thức khái niệm:
+Conceptual formula:
 
 ```text
-Kết quả =
-  entry nằm trong base + scope
-  AND filter đánh giá TRUE
-  AND server/ACL cho phép trả entry
+Results =
+  entry within base + scope
+  AND filter evaluates to TRUE
+  AND server/ACLs permit returning the entry
 ```
 
-**Phân biệt “không có thuộc tính” với “entry không nằm trong vùng tìm kiếm”.** Một truy vấn rỗng chưa chứng minh absence hay existence của email trên toàn directory.
+**Distinguish "lacks attribute" from "entry is outside the search scope".** An empty query does not prove the absence or existence of email across the whole directory.
 
-## 8. Dùng LdapQueryBuilder để tìm thuộc tính hiện diện
+## 8. Using `LdapQueryBuilder` to Find Present Attributes
 
-Spring LDAP cung cấp `LdapQueryBuilder` với method `isPresent()`. Ví dụ tìm người **có thuộc tính `mail`**:
+Spring LDAP provides `LdapQueryBuilder` with the `isPresent()` method. Example finding people **who have the `mail` attribute**:
 
 ```java
 import java.util.List;
@@ -334,27 +334,27 @@ public class PersonFilterService {
 }
 ```
 
-Trong đoạn code:
+In this code:
 
-1. `base("ou=people")` chọn nhánh dữ liệu; với `spring.ldap.base` ở trên, đây là DN tương đối.
-2. `SUBTREE` tìm trong toàn bộ cây con.
-3. `where("objectClass").is("inetOrgPerson")` chỉ lấy entry người đúng schema.
-4. `and("mail").isPresent()` yêu cầu attribute `mail` **có mặt**.
-5. `attributes("uid")` chỉ yêu cầu trả `uid` vì mapper không cần đọc mail.
+1. `base("ou=people")` selects the branch; with `spring.ldap.base` above, this is a relative DN.
+2. `SUBTREE` searches the entire subtree.
+3. `where("objectClass").is("inetOrgPerson")` selects only person entries matching the schema.
+4. `and("mail").isPresent()` requires the `mail` attribute to be **present**.
+5. `attributes("uid")` requests only `uid` since the mapper does not need to read `mail`.
 
-Kết quả dự kiến từ fixture là `["lan", "hoa"]`, không phụ thuộc thứ tự trả về. Hai người này được chọn **do filter ở server**, không phải do Java kiểm tra `mail` sau khi nhận dữ liệu.
+The expected result from the fixture is `["lan", "hoa"]`, regardless of return order. These two entries are selected **by the server-side filter**, not by Java inspecting `mail` after fetching entries.
 
-**Điểm cực kỳ quan trọng:** mapper ở trên có thể không thấy `attrs.get("mail")`, vì chính query đã yêu cầu **chỉ trả `uid`**. Dù server lọc bằng `mail`, thuộc tính `mail` không nhất thiết có mặt trong dữ liệu kết quả của client.
+**Crucial point:** the mapper above will not see `attrs.get("mail")`, because the query itself requested **only `uid`**. Even though the server filtered by `mail`, the `mail` attribute does not have to be present in the returned client data.
 
-## 9. Tìm entry không có attribute với NOT presence
+## 9. Finding Entries Without an Attribute Using NOT Presence
 
-Muốn tìm nhân viên **chưa có thuộc tính mail**:
+To find employees **without a `mail` attribute**:
 
 ```text
 (&(objectClass=inetOrgPerson)(!(mail=*)))
 ```
 
-Trong `LdapQueryBuilder` có thể dùng một filter **cố định**, không chứa dữ liệu người dùng:
+In `LdapQueryBuilder`, you can use a **static** filter containing no user input:
 
 ```java
 import java.util.List;
@@ -390,22 +390,22 @@ public class MissingMailService {
 }
 ```
 
-Trên fixture, kết quả là `["minh"]`.
+On the fixture, the result is `["minh"]`.
 
-### 9.1. Không trộn hai kiểu xây filter trên cùng builder
+### 9.1. Do Not Mix Both Filter-Building Styles on the Same Builder
 
-`LdapQueryBuilder` hỗ trợ hai cách chọn điều kiện:
+`LdapQueryBuilder` supports two ways to specify criteria:
 
-- Điều kiện cấu trúc: `where(...).is(...)`, `and(...).isPresent()`.
-- Filter tường minh: `filter(String)` hoặc `filter(String, Object...)`.
+- Structured conditions: `where(...).is(...)`, `and(...).isPresent()`.
+- Explicit filter: `filter(String)` or `filter(String, Object...)`.
 
-Không trộn `filter(...)` với `where(...)` trên cùng query builder sau khi đã đặt một trong hai dạng; API sẽ từ chối cấu hình không hợp lệ. Với biểu thức cố định trên, `filter("(&(objectClass=inetOrgPerson)(!(mail=*)))")` là phù hợp.
+Do not mix `filter(...)` with `where(...)` on the same query builder after selecting one style; the API will reject the invalid configuration. For the static expression above, `filter("(&(objectClass=inetOrgPerson)(!(mail=*)))")` is appropriate.
 
-Cũng có thể biểu diễn phủ định bằng API condition của Spring LDAP, chẳng hạn `where("mail").not().isPresent()` tùy phiên bản; hãy kiểm tra API phù hợp và **test filter cuối cùng** thay vì ghép chuỗi tùy tiện.
+You can also express negation using Spring LDAP's condition API, such as `where("mail").not().isPresent()` depending on version; verify the matching API and **test the resulting filter** rather than concatenating strings arbitrarily.
 
-### 9.2. Nếu muốn kiểm tra một attribute khác
+### 9.2. Checking a Different Attribute
 
-Chỉ cần thay tên attribute **cố định** trong filter:
+Simply replace the **static** attribute name in the filter:
 
 ```text
 (!(telephoneNumber=*))
@@ -413,11 +413,11 @@ Chỉ cần thay tên attribute **cố định** trong filter:
 (!(employeeNumber=*))
 ```
 
-Nhưng attribute đó phải được schema hỗ trợ, và query phải tìm đúng vùng entry. Với các thuộc tính bắt buộc như `cn`/`sn` của `person`, việc tìm entry thiếu thuộc tính có thể là bài kiểm tra chất lượng dữ liệu hoặc schema không đúng, không phải một tình huống bình thường như `mail` tùy chọn.
+However, that attribute must be supported by the schema and the query must target the right entry scope. For mandatory attributes such as `cn`/`sn` on `person`, querying for missing attributes would be a data-quality or schema-integrity audit rather than a normal business case like optional `mail`.
 
-## 10. Vì sao (mail=) không thay thế isPresent() hay NOT presence?
+## 10. Why Doesn't `(mail=)` Replace `isPresent()` or NOT Presence?
 
-Giả sử người dùng nhập ô email trống và ứng dụng tạo query:
+Suppose a user leaves the email input blank and the application builds a query:
 
 ```java
 String input = "";
@@ -426,25 +426,25 @@ LdapQuery q = query()
     .where("mail").is(input);
 ```
 
-`where("mail").is(input)` diễn đạt **equality**. Khi `input=""`, nó không biến thành `where("mail").not().isPresent()`.
+`where("mail").is(input)` expresses **equality**. When `input=""`, it does not turn into `where("mail").not().isPresent()`.
 
-Nếu ứng dụng thực sự muốn “lọc hồ sơ chưa khai báo email”, phải **chọn filter presence/absence theo ý định nghiệp vụ**, không lấy tình trạng input rỗng làm một điều kiện equality.
+If the application genuinely wants to "filter profiles with no declared email", it must **choose the presence/absence filter per business intent**, not treat an empty input string as an equality condition.
 
-Một controller tìm kiếm có thể phân biệt:
+A search controller can distinguish:
 
-| Trạng thái request | Ý định có thể thiết kế | Filter |
+| Request state | Possible intended design | Filter |
 |---|---|---|
-| Không truyền tiêu chí email | Không áp dụng điều kiện theo email | Chỉ dùng các điều kiện khác. |
-| `mailStatus=PRESENT` | Tìm entry có thuộc tính email | `(mail=*)` |
-| `mailStatus=ABSENT` | Tìm entry thiếu thuộc tính email | `(!(mail=*))` |
-| `mail=lan@example.org` | Tìm email cụ thể | Equality với giá trị đã encode. |
-| `mail=""` | Input rỗng chưa rõ ý định | Validate/định nghĩa API rõ ràng; không tự dịch thành absence. |
+| No email criterion provided | Apply no email filter | Use only other conditions. |
+| `mailStatus=PRESENT` | Find entries with an email attribute | `(mail=*)` |
+| `mailStatus=ABSENT` | Find entries missing the email attribute | `(!(mail=*))` |
+| `mail=lan@example.org` | Find a specific email | Equality with encoded value. |
+| `mail=""` | Empty input with unclear intent | Validate/define the API explicitly; never auto-translate to absence. |
 
-Không dùng `(mail=)` làm cách “tìm email null” chỉ vì thấy giống `mail = ''` trong SQL. Một biểu thức equality rỗng còn có thể không khớp gì hoặc gặp vấn đề so khớp tùy directory.
+Never use `(mail=)` to mean "find null email" just because it resembles `mail = ''` in SQL. An empty equality expression may match nothing or hit matching issues depending on the directory.
 
-## 11. Java null, empty và blank không tự phản ánh trạng thái LDAP
+## 11. Java `null`, Empty, and Blank Do Not Reflect LDAP State Directly
 
-Ở tầng Java:
+At the Java layer:
 
 ```java
 String absentInObject = null;
@@ -456,30 +456,30 @@ System.out.println(spaces.isEmpty());    // false
 System.out.println(spaces.isBlank());    // true
 ```
 
-Các phép kiểm tra này nói về **giá trị Java**, không phải trực tiếp về entry đang lưu trên LDAP.
+These checks describe **Java values**, not directly the entry stored in LDAP.
 
-| Kiểm tra Java | Nó cho biết điều gì? | Điều nó không chứng minh |
+| Java check | What it tells you | What it does NOT prove |
 |---|---|---|
-| `value == null` | Field Java chưa có giá trị. | LDAP server thật sự không có attribute. |
-| `value.isEmpty()` | Chuỗi có 0 ký tự. | Attribute LDAP vắng mặt. |
-| `value.isBlank()` | Chuỗi không có ký tự ngoài whitespace. | Matching rule LDAP coi giá trị là rỗng. |
-| `attrs.get("mail") == null` | Thuộc tính không được cung cấp trong `Attributes` nhận về. | Directory không lưu `mail`. |
-| `attribute.size() == 0` | JNDI `Attribute` object hiện có 0 value. | Server đã lưu một attribute rỗng hợp lệ. |
-| `list.isEmpty()` sau search | Không có entry nào được trả về cho query. | Không có người hoặc không có email trong toàn directory. |
+| `value == null` | The Java field has no value. | The LDAP server actually lacks the attribute. |
+| `value.isEmpty()` | String has 0 characters. | The LDAP attribute is absent. |
+| `value.isBlank()` | String contains only whitespace characters. | LDAP matching rules treat the value as empty. |
+| `attrs.get("mail") == null` | Attribute was not provided in returned `Attributes`. | The directory does not store `mail`. |
+| `attribute.size() == 0` | The JNDI `Attribute` object currently has 0 values. | The server stored a valid empty attribute. |
+| `list.isEmpty()` after search | No entries were returned for the query. | No people or no emails exist in the directory. |
 
-### 11.1. Vì sao attrs.get("mail") có thể null dù mail tồn tại?
+### 11.1. Why Can `attrs.get("mail")` Be `null` Even When `mail` Exists?
 
-Có ít nhất ba lý do:
+There are at least three reasons:
 
-1. **Projection:** query chỉ yêu cầu `uid` và `cn`, không yêu cầu `mail`.
-2. **ACL:** service account có thể không được đọc thuộc tính `mail`.
-3. **Thực sự vắng mặt:** entry không có `mail` trên server.
+1. **Projection:** the query only requested `uid` and `cn`, omitting `mail`.
+2. **ACL:** the service account may not have read permission for the `mail` attribute.
+3. **Genuine absence:** the entry does not have `mail` on the server.
 
-Một trường hợp nữa là kết quả từ cache/mapping đã qua xử lý hoặc replica có dữ liệu khác. Vì vậy, `attrs.get("mail")==null` không đủ để suy ra **absence thực tế**.
+Another case is stale data from a cache/mapper or a lagging replica. Therefore, `attrs.get("mail") == null` is insufficient to infer **actual absence**.
 
-### 11.2. Không nhầm SearchResult với kết quả lọc
+### 11.2. Do Not Confuse `SearchResult` with Filter Evaluation
 
-LDAP server có thể dùng `mail` để **đánh giá filter** nhưng vẫn không trả giá trị `mail` cho client vì client không yêu cầu attribute đó.
+An LDAP server can use `mail` to **evaluate the filter** and still omit the `mail` value from the response because the client did not request that attribute.
 
 ```text
 Filter:             (mail=*)
@@ -493,13 +493,13 @@ Mapper:
   attrs.get("mail") == null
 ```
 
-Đây không phải mâu thuẫn. **Điều kiện lọc** và **danh sách thuộc tính được trả về** là hai phần khác nhau của LDAP SearchRequest.
+This is not a contradiction. **Filter criteria** and **returned attribute list** are two separate parts of an LDAP SearchRequest.
 
-## 12. Đọc JNDI Attributes an toàn
+## 12. Reading JNDI `Attributes` Safely
 
-Thay vì gọi `attrs.get("mail").get().toString()` ngay lập tức, hãy kiểm tra object và số giá trị. Với attribute có nhiều giá trị, không nên mặc định chỉ tồn tại một value.
+Instead of calling `attrs.get("mail").get().toString()` immediately, check the object and value count. For multi-valued attributes, never assume only a single value exists.
 
-Ví dụ một mapper giữ lại thông tin quan sát được từ kết quả:
+Example of a mapper that preserves what was actually observed in the result:
 
 ```java
 import java.util.ArrayList;
@@ -555,15 +555,15 @@ public class MailObservationMapper
 }
 ```
 
-Điểm quan trọng:
+Key points:
 
-- `attributeReturned=false` chỉ có nghĩa `mail` **không xuất hiện trong kết quả JNDI**, không kết luận nguyên nhân.
-- `values.isEmpty()` có thể xảy ra với một `BasicAttribute` trống trong memory hoặc dữ liệu đặc biệt; **đừng giả định LDAP server lưu giá trị 0 ký tự** từ đó.
-- `List<String>` trong ví dụ phù hợp với attribute email có dạng string. Với attribute nhị phân, phải xử lý `byte[]` đúng cách, không dùng `String.valueOf(...)` như một decoder.
-- Giá trị chuỗi `""` khác với `List.of()`: danh sách có thể chứa **một phần tử rỗng** nếu nguồn dữ liệu cho phép.
-- Mapper cần kiểm soát lỗi khi `uid` cũng không được trả về, ví dụ thiếu projection/ACL.
+- `attributeReturned=false` only means `mail` **did not appear in the JNDI result**, without concluding why.
+- `values.isEmpty()` can occur for an in-memory empty `BasicAttribute` or edge-case data; **do not infer that the LDAP server stored a 0-character value** from it.
+- `List<String>` in the example fits string email attributes. For binary attributes, handle `byte[]` properly rather than using `String.valueOf(...)` as a decoder.
+- An empty string `""` differs from `List.of()`: a list can contain **one empty element** if the data source allows it.
+- The mapper must also guard against cases where `uid` itself is missing, such as missing projection or ACLs.
 
-### 12.1. Gọi LdapTemplate với attributes rõ ràng
+### 12.1. Calling `LdapTemplate` with Explicit Attributes
 
 ```java
 import java.util.List;
@@ -593,11 +593,11 @@ public class MailInspectionService {
 }
 ```
 
-Ngay cả khi request có `attributes("uid","mail")`, ACL có thể không cho phép xem một hoặc cả hai attribute. Nên coi dữ liệu **không được trả về** là “chưa biết lý do” nếu yêu cầu nghiệp vụ cần chứng minh trạng thái trên server.
+Even when the request specifies `attributes("uid", "mail")`, ACLs may hide one or both attributes. Treat **unreturned data** as "reason unknown" whenever business rules require proving server state.
 
-## 13. ODM entity: @Attribute mail có null nghĩa là gì?
+## 13. ODM Entities: What Does `@Attribute mail` Being `null` Mean?
 
-Spring Data LDAP repository có thể ánh xạ entry thành entity Java:
+Spring Data LDAP repositories can map entries to Java entities:
 
 ```java
 import javax.naming.Name;
@@ -628,7 +628,7 @@ public class PersonEntry {
     @Attribute(name = "mail")
     private String mail;
 
-    // Constructor không tham số và getter/setter được lược bớt.
+    // No-arg constructor and getters/setters omitted.
 }
 ```
 
@@ -643,24 +643,24 @@ public interface PersonRepository extends LdapRepository<PersonEntry> {
 }
 ```
 
-Nếu entity trả về có `person.getMail()==null`, chưa thể chứng minh chắc chắn attribute không tồn tại trên directory. Query repository, chính sách attribute loading, ACL hoặc mapper có thể tác động giá trị Java.
+If a returned entity has `person.getMail() == null`, that does not conclusively prove the attribute is absent in the directory. Repository queries, attribute loading policies, ACLs, or mappers can affect the Java value.
 
-**Hệ quả khi cập nhật:**
+**Implications for updates:**
 
-- Không nên đọc một entity thiếu `mail` do ACL/projection rồi lưu lại, mặc định tin rằng nó đúng là “không có mail”.
-- Không dùng `getMail().isEmpty()` khi `getMail()` có thể `null`.
-- Không dùng Java `null` và `""` làm hai “chế độ LDAP” nếu service chưa quy định ý nghĩa của chúng.
-- Nếu muốn kiểm tra **trạng thái vắng mặt trên server**, hãy dùng filter presence/absence có base/ACL phù hợp và/hoặc lookup theo DN với account có quyền kiểm tra.
+- Never read an entity missing `mail` due to ACL/projection and save it back while assuming it genuinely "has no mail".
+- Never call `getMail().isEmpty()` when `getMail()` can be `null`.
+- Never treat Java `null` and `""` as two "LDAP modes" unless the service explicitly defines their contract.
+- To verify **server-side absence**, use a presence/absence filter with appropriate base/ACLs and/or a DN lookup using an account authorized to inspect it.
 
-### 13.1. Tại sao repository derived query cần được kiểm chứng?
+### 13.1. Why Derived Repository Queries Need Verification
 
-Có thể Spring Data LDAP hỗ trợ các phương thức query dựa trên tên property, nhưng không nên suy từ cú pháp của JPA/SQL như `findByMailIsNull` rằng LDAP chắc chắn thực hiện cùng ngữ nghĩa. Nếu nghiệp vụ đòi phân biệt presence và absence chuẩn xác, ưu tiên **`LdapQueryBuilder` / `LdapTemplate`** hoặc annotation query LDAP được kiểm chứng rõ, kèm integration test thực.
+Spring Data LDAP supports property-based query methods, but do not infer from JPA/SQL conventions like `findByMailIsNull` that LDAP enforces identical semantics. When business logic requires accurate distinction between presence and absence, prefer **`LdapQueryBuilder` / `LdapTemplate`** or verified LDAP query annotations backed by real integration tests.
 
-## 14. Xóa thuộc tính khác với ghi chuỗi rỗng
+## 14. Deleting an Attribute Differs from Writing an Empty String
 
-Giả sử nghiệp vụ yêu cầu **xóa email khỏi hồ sơ Minh hoặc Lan**. Nếu `mail` là attribute **tùy chọn** và server cho phép xóa theo ACL/schema, hãy gửi một LDAP Modify phù hợp thay vì lưu chuỗi rỗng rồi hy vọng server tự diễn giải thành “không có”.
+Suppose business logic requires **removing the email from Minh's or Lan's profile**. If `mail` is an **optional** attribute and the server permits deletion per ACLs/schema, send an appropriate LDAP Modify rather than saving an empty string and hoping the server interprets it as "absent".
 
-Ví dụ xóa **toàn bộ attribute `mail`** của một entry:
+Example removing the **entire `mail` attribute** from an entry:
 
 ```java
 import javax.naming.Name;
@@ -692,17 +692,17 @@ public class PersonMailWriter {
 }
 ```
 
-**Chú ý semantics của LDAP Modify:**
+**Note LDAP Modify semantics:**
 
-- `REMOVE_ATTRIBUTE` với `BasicAttribute("mail")` **không có value cụ thể** yêu cầu xóa **toàn bộ attribute**.
-- `REMOVE_ATTRIBUTE` với `BasicAttribute("member", someDn)` xóa **một giá trị** cụ thể của thuộc tính đa trị `member` (khi tồn tại), không xóa các giá trị khác.
-- `REPLACE_ATTRIBUTE` với giá trị `""` là một hành động khác: nó yêu cầu đặt một giá trị rỗng; server có thể từ chối vì syntax/schema.
-- Nếu `mail` đã vắng mặt, yêu cầu delete có thể trả LDAP result code `16 – noSuchAttribute`. Một API “ensure absent” có thể có chính sách riêng, nhưng không được nuốt mọi lỗi và coi thành công.
-- Nếu attribute bắt buộc theo schema, xóa attribute có thể bị từ chối với `65 – objectClassViolation`.
+- `REMOVE_ATTRIBUTE` with `BasicAttribute("mail")` **and no specific value** deletes the **entire attribute**.
+- `REMOVE_ATTRIBUTE` with `BasicAttribute("member", someDn)` removes **one specific value** from a multi-valued `member` attribute (when present), leaving other values intact.
+- `REPLACE_ATTRIBUTE` with value `""` is a different operation: it requests setting an empty value, which the server may reject due to syntax/schema.
+- If `mail` is already absent, a delete request may return LDAP result code `16 – noSuchAttribute`. An "ensure absent" API may handle that per policy, but never swallow all errors and treat them as success.
+- If the attribute is mandatory per schema, deleting it will be rejected with `65 – objectClassViolation`.
 
-### 14.1. Không dùng null trong DTO làm quyết định xóa tự động
+### 14.1. Never Use `null` in a DTO as an Automatic Delete Trigger
 
-API PATCH có ba trường hợp cần phân biệt:
+A PATCH API has three cases to distinguish:
 
 ```json
 {}
@@ -716,20 +716,20 @@ API PATCH có ba trường hợp cần phân biệt:
 {"mail": ""}
 ```
 
-Đây là **ba payload khác nhau**:
+These are **three distinct payloads**:
 
-| Request | Một hợp đồng API có thể chọn | Thao tác LDAP nếu lựa chọn được xác nhận |
+| Request | Possible API contract choice | LDAP operation if choice is confirmed |
 |---|---|---|
-| Không có key `mail` | Không thay đổi email | Không gửi LDAP Modify cho `mail`. |
-| Key `mail` có `null` | Yêu cầu xóa thuộc tính mail | `REMOVE_ATTRIBUTE` không kèm value, khi hợp lệ. |
-| Key `mail` có `""` | Từ chối vì email không hợp lệ, hoặc quy ước xóa **nếu API nói rõ** | Không tự suy đoán. |
-| Key `mail` có giá trị hợp lệ | Đặt email mới | `REPLACE_ATTRIBUTE` với giá trị đã validate. |
+| `mail` key omitted | Do not change email | Send no LDAP Modify for `mail`. |
+| `mail` key is `null` | Request deleting the mail attribute | `REMOVE_ATTRIBUTE` with no value, when valid. |
+| `mail` key is `""` | Reject as invalid email, or treat as delete **only if the API explicitly specifies it** | Never guess implicitly. |
+| `mail` key has valid value | Set new email | `REPLACE_ATTRIBUTE` with validated value. |
 
-Việc chọn ý nghĩa của `null` là **thiết kế API**, không phải quy tắc phổ quát của JSON/PATCH. Nếu dùng Java DTO chỉ có `String mail`, bạn có thể đánh mất thông tin “key không có” so với “key có null”. Cần kiểu trạng thái/kiểm tra field hiện diện để giữ được ba tình huống.
+Choosing what `null` means is an **API design decision**, not a universal JSON/PATCH rule. If you use a Java DTO containing only `String mail`, you lose the distinction between "key omitted" and "key set to null". Use an explicit state wrapper or field-presence check to preserve all three cases.
 
-### 14.2. Một ví dụ xử lý request với Jackson JsonNode
+### 14.2. Example Request Handling with Jackson `JsonNode`
 
-Trong ứng dụng Spring Boot có Jackson, handler có thể tách semantics trước khi gọi repository/`LdapTemplate`:
+In a Spring Boot application using Jackson, a handler can separate semantics before calling repositories/`LdapTemplate`:
 
 ```java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -763,17 +763,17 @@ public class MailPatchInterpreter {
             );
         }
 
-        // Validation email thực tế nên chặt hơn ví dụ này.
+        // Production email validation should be stricter than this example.
         return new Decision(Action.SET, value);
     }
 }
 ```
 
-Đây là ví dụ **phân loại ý định**, không phải controller hoàn chỉnh và không thay thế validation email hoặc kiểm soát quyền. Tầng ghi sẽ chọn REMOVE/REPLACE tùy `Decision` và chỉ cho phép sửa DN đã được xác minh.
+This is an **intent-classification** example, not a complete controller, and it does not replace email validation or authorization checks. The write layer chooses REMOVE/REPLACE based on `Decision` and only modifies verified DNs.
 
-## 15. So sánh quan sát client và điều kiện server
+## 15. Comparing Client Observation with Server Conditions
 
-Đôi lúc người học muốn tìm “entry không có mail” bằng cách load mọi `PersonEntry` rồi lọc Java:
+Sometimes learners try to find "entries without mail" by loading all `PersonEntry` objects and filtering in Java:
 
 ```java
 people.stream()
@@ -781,34 +781,34 @@ people.stream()
     .toList();
 ```
 
-Cách này có thể phục vụ xử lý **dữ liệu Java đã load**, nhưng không tương đương filter LDAP `(!(mail=*))` vì:
+This can process **already-loaded Java data**, but is not equivalent to the LDAP filter `(!(mail=*))` because:
 
-1. `getMail()==null` có thể xuất phát từ projection/ACL/mapping, không nhất thiết là absence trên server.
-2. `people` có thể đã bị giới hạn số entry hoặc không bao gồm toàn bộ search base.
-3. Query LDAP có thể đánh giá filter bằng matching rule và chính sách quyền, khác xử lý Java.
-4. Load toàn bộ rồi lọc client gây tốn băng thông/bộ nhớ nếu directory lớn.
-5. Replica và cache có thể khiến Java quan sát dữ liệu khác thời điểm với server ghi.
+1. `getMail() == null` may stem from projection, ACLs, or mapping rather than server-side absence.
+2. `people` may have been truncated by limits or may not cover the full search base.
+3. LDAP queries evaluate filters using matching rules and access policies that differ from Java logic.
+4. Loading everything and filtering client-side wastes bandwidth and memory on large directories.
+5. Replicas and caches can cause Java to observe data from a different point in time than the write server.
 
-Khi muốn tìm thuộc tính absent theo LDAP, dùng **server-side filter** và xác định phạm vi, quyền cũng như thông tin trả về rõ ràng.
+When you want to find absent attributes in LDAP, use a **server-side filter** with explicit scope, permissions, and returned attributes.
 
-## 16. Tìm kiếm an toàn: không ghép filter bằng chuỗi từ input
+## 16. Safe Searching: Never Build Filters by String Concatenation
 
-Một lỗi bảo mật đi kèm bài toán null/empty là nối trực tiếp giá trị tìm kiếm:
+A security bug often accompanying null/empty handling is concatenating search values directly:
 
 ```java
-// KHÔNG AN TOÀN nếu userInput đến từ request:
+// UNSAFE if userInput comes from a request:
 String unsafe = "(mail=" + userInput + ")";
 ```
 
-Khi input chứa `*`, `(`, `)`, backslash hoặc byte null, chuỗi filter có thể thay đổi ý nghĩa hoặc sai cú pháp.
+When input contains `*`, `(`, `)`, backslashes, or NUL bytes, the filter string can change meaning or break syntax.
 
-Ví dụ:
+For example:
 
-- Input `"*"` thành `(mail=*)`: **presence**, không phải equality với ký tự `*`.
-- Input `"lan*"` thành `(mail=lan*)`: **substring**, không phải giá trị literal chứa dấu `*`.
-- Input trống `""` thành `(mail=)`: **equality rỗng**, không phải absence.
+- Input `"*"` becomes `(mail=*)`: **presence**, not equality with the `*` character.
+- Input `"lan*"` becomes `(mail=lan*)`: **substring**, not a literal value containing `*`.
+- Empty input `""` becomes `(mail=)`: **empty equality**, not absence.
 
-### 16.1. Dùng query builder để truyền giá trị
+### 16.1. Using Query Builder to Pass Values
 
 ```java
 import static org.springframework.ldap.query.LdapQueryBuilder.query;
@@ -818,9 +818,9 @@ LdapQuery exactMail = query()
     .where("mail").is(userInput);
 ```
 
-Builder encode giá trị cho equality filter, bảo vệ những ký tự đặc biệt theo API. Nó **không** tự biến input trống thành điều kiện tìm attribute vắng mặt. Ứng dụng vẫn phải xác định trước input trống có được cho phép hay không.
+The builder encodes the value for an equality filter, protecting special characters per the API. It does **not** automatically turn empty input into an absent-attribute query. The application must still decide upfront whether empty input is permitted.
 
-### 16.2. Filter format với parameter binding
+### 16.2. Filter Format with Parameter Binding
 
 ```java
 LdapQuery q = query()
@@ -831,9 +831,9 @@ LdapQuery q = query()
     );
 ```
 
-Các parameter được Spring LDAP encode đúng cho LDAP filter. Không thay `{0}` bằng phép nối chuỗi thủ công.
+Parameters are encoded properly by Spring LDAP for LDAP filters. Never replace `{0}` with manual string concatenation.
 
-Còn filter absence:
+Meanwhile, the absence filter:
 
 ```java
 LdapQuery missing = query()
@@ -841,42 +841,42 @@ LdapQuery missing = query()
     .filter("(&(objectClass=inetOrgPerson)(!(mail=*)))");
 ```
 
-là **filter tĩnh**, không nhận dữ liệu từ người dùng, nên có thể viết tường minh. Nên dùng enum/trạng thái server-side được allowlist khi client cần chọn `PRESENT` hoặc `ABSENT`, thay vì để client gửi raw LDAP filter.
+is a **static filter** taking no user input, so it can be written explicitly. Use an allowlisted server-side enum/state when clients need to pick `PRESENT` or `ABSENT`, instead of letting clients send raw LDAP filters.
 
-### 16.3. Phân biệt filter escaping và DN escaping
+### 16.3. Distinguish Filter Escaping from DN Escaping
 
-Cú pháp LDAP filter theo RFC 4515 khác cú pháp DN theo RFC 4514. Nếu API nhận mã nhân viên để lookup, hãy dùng `LdapNameBuilder` tạo DN và query builder encode assertion value tương ứng; không thể dùng một hàm escape chung thay thế cả hai.
+LDAP filter syntax (RFC 4515) differs from DN syntax (RFC 4514). If an API receives an employee ID for lookup, use `LdapNameBuilder` to construct DNs and the query builder to encode assertion values; a single escape function cannot substitute for both.
 
-## 17. Bảng chẩn đoán khi tìm thuộc tính vắng mặt sai kết quả
+## 17. Diagnostic Table for Wrong Absent-Attribute Results
 
-| Triệu chứng | Khả năng nguyên nhân | Hướng điều tra |
+| Symptom | Likely Cause | Where to Investigate |
 |---|---|---|
-| `(mail=)` không tìm ra Minh | Minh **không có** `mail`; filter đang là equality rỗng | Dùng `(!(mail=*))` cho absence. |
-| `(mail=*)` trả Lan/Hoa nhưng mapper `attrs.get("mail")==null` | Chỉ yêu cầu trả `uid`/`cn` | Thêm `mail` vào attributes to return; xem ACL. |
-| Query `(!(mail=*))` không trả người dự kiến | Sai base, scope hoặc điều kiện khác/ACL | Kiểm tra search base, objectClass, bộ lọc và quyền. |
-| Ghi `mail:` vào LDIF bị từ chối | Schema hoặc server không chấp nhận giá trị rỗng | Dùng **absence thật** để test; không ép server nhận empty. |
-| Java `mail.isEmpty()` báo NullPointerException | Field Java `mail=null` | Kiểm tra `null` trước; phân biệt chưa trả attr và vắng mặt. |
-| Java `mail.isBlank()` trả true cho whitespace | Chuỗi có ký tự trắng, không phải 0 ký tự | Validate dữ liệu nghiệp vụ, kiểm tra matching rule LDAP. |
-| PATCH trống làm mất email | DTO mất phân biệt key omitted và key null | Dùng explicit patch state trước khi gửi LDAP Modify. |
-| Delete email trả `noSuchAttribute` | Attribute đã vắng hoặc yêu cầu xóa value không tồn tại | Chỉ coi “đã vắng” là đạt mục tiêu khi đúng hợp đồng. |
-| Delete email trả `objectClassViolation` | Attribute bắt buộc theo schema | Không xóa; điều chỉnh nghiệp vụ/schema đúng quyền. |
-| Không đọc được email dù tồn tại | ACL ẩn attribute hoặc client kết nối sai node | Đối chiếu danh tính bind, endpoint và attribute selection. |
-| Search quá chậm | Base rộng, scope sâu, thiếu index, lọc client | Thu hẹp base/scope, dùng server-side filter và xem index. |
+| `(mail=)` fails to find Minh | Minh **has no** `mail`; filter is empty equality | Use `(!(mail=*))` for absence. |
+| `(mail=*)` returns Lan/Hoa but mapper sees `attrs.get("mail")==null` | Query only requested `uid`/`cn` | Add `mail` to attributes to return; check ACLs. |
+| Query `(!(mail=*))` misses expected people | Wrong base, scope, extra conditions, or ACLs | Check search base, objectClass, filter, and permissions. |
+| Writing `mail:` in LDIF is rejected | Schema or server forbids empty values | Use **genuine absence** for testing; do not force empty values. |
+| Java `mail.isEmpty()` throws NullPointerException | Java field `mail=null` | Check `null` first; distinguish unreturned attribute from absence. |
+| Java `mail.isBlank()` returns true for whitespace | String contains whitespace, not 0 characters | Validate business input and check LDAP matching rules. |
+| Empty PATCH wipes email | DTO loses distinction between omitted key and null key | Use explicit patch state before sending LDAP Modify. |
+| Deleting email returns `noSuchAttribute` | Attribute already absent or attempting to remove nonexistent value | Treat "already absent" as success only if the contract allows it. |
+| Deleting email returns `objectClassViolation` | Attribute is mandatory per schema | Do not delete; align business rules/schema with permissions. |
+| Cannot read email even though it exists | ACL hides attribute or client hits wrong node | Check bind identity, endpoint, and attribute selection. |
+| Search is too slow | Broad base, deep scope, missing index, client-side filtering | Narrow base/scope, use server-side filters, inspect indexes. |
 
-### 17.1. Những tín hiệu lỗi không nên đánh đồng
+### 17.1. Error Signals That Must Not Be Conflated
 
-- `NameNotFoundException` / LDAP `32`: **DN/base không tồn tại**, không phải mail absent.
-- `NoSuchAttributeException` / LDAP `16`: thao tác Modify/attribute không tìm thấy theo ngữ cảnh.
-- `SchemaViolationException` / LDAP `65`: thao tác vi phạm schema.
-- `NoPermissionException` / LDAP `50`: thiếu quyền.
-- `CommunicationException` hoặc nguyên nhân TLS: request chưa chắc đã được server thực hiện.
-- `AuthenticationException` / LDAP `49`: tài khoản bind bị từ chối.
+- `NameNotFoundException` / LDAP `32`: **DN/base does not exist**, not absent mail.
+- `NoSuchAttributeException` / LDAP `16`: Modify/attribute operation could not find the attribute/value in context.
+- `SchemaViolationException` / LDAP `65`: operation violates schema.
+- `NoPermissionException` / LDAP `50`: insufficient permissions.
+- `CommunicationException` or TLS errors: request may never have been executed by the server.
+- `AuthenticationException` / LDAP `49`: bind account credentials rejected.
 
-Một search không có kết quả và một search ném exception là hai tình huống khác nhau; đừng trả “chưa có email” nếu hệ thống không kết nối LDAP được.
+A search returning zero results and a search throwing an exception are two different situations; never report "no email" when the system cannot reach LDAP.
 
-## 18. Kiểm thử unit: null và zero-length trong JNDI
+## 18. Unit Testing: `null` and Zero-Length in JNDI
 
-Unit test của mapper nên bao phủ **thuộc tính không có trong `Attributes`** và **attribute object có zero value**. Test dưới dùng JUnit 5 và `BasicAttributes`; nó không chứng minh server sẽ lưu được giá trị rỗng.
+Mapper unit tests should cover **an attribute missing from `Attributes`** and **an attribute object with zero values**. The tests below use JUnit 5 and `BasicAttributes`; they do not prove the server can store empty values.
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -910,7 +910,7 @@ class MailObservationMapperTest {
 
         BasicAttributes attrs = new BasicAttributes(true);
         attrs.put("uid", "test");
-        attrs.put(new BasicAttribute("mail")); // Không có value.
+        attrs.put(new BasicAttribute("mail")); // No value.
 
         MailObservation result =
             mapper.mapFromAttributes(attrs);
@@ -936,19 +936,19 @@ class MailObservationMapperTest {
 }
 ```
 
-**Ý nghĩa của ba test:**
+**Meaning of the three tests:**
 
-1. `attrs.get("mail") == null`: không có attribute object trong dữ liệu nhận về.
-2. `new BasicAttribute("mail")`: attribute object tồn tại trong Java nhưng có **0 giá trị**.
-3. `attrs.put("mail", "")`: attribute object có **1 giá trị dài 0**.
+1. `attrs.get("mail") == null`: no attribute object exists in the returned data.
+2. `new BasicAttribute("mail")`: the attribute object exists in Java, but holds **0 values**.
+3. `attrs.put("mail", "")`: the attribute object holds **1 value of length 0**.
 
-Đây là ba cấu trúc dữ liệu **JNDI trong bộ nhớ**, không phải ba trạng thái chắc chắn tồn tại được trên directory LDAP. Muốn biết server chấp nhận gì, cần integration test với schema và LDAP server thật.
+These are three **in-memory JNDI** data structures, not three states guaranteed to exist on an LDAP directory. To know what the server accepts, run integration tests against a real LDAP server and schema.
 
-## 19. Kiểm thử tích hợp: search presence/absence trên directory
+## 19. Integration Testing: Presence/Absence Searches on a Directory
 
-### 19.1. Chuẩn bị
+### 19.1. Setup
 
-Chạy LDAP server riêng (embedded/container), nạp fixture ở mục 6, kết nối bằng tài khoản test có quyền đọc các entry và `mail` dưới `ou=people`. Trong Spring Boot:
+Start an isolated LDAP server (embedded/container), load the fixture from section 6, and connect with a test account granted read access to entries and `mail` under `ou=people`. In Spring Boot:
 
 ```xml
 <dependency>
@@ -957,9 +957,9 @@ Chạy LDAP server riêng (embedded/container), nạp fixture ở mục 6, kết
 </dependency>
 ```
 
-Profile `ldap-test` phải trỏ tới đúng directory thử nghiệm. Không dùng directory production để tự ý tạo/sửa giá trị rỗng hoặc thử ACL.
+The `ldap-test` profile must point to the test directory. Never use a production directory to experiment with empty values or ACLs.
 
-### 19.2. Integration test lọc hai tập khác nhau
+### 19.2. Integration Tests Separating Both Sets
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -1018,11 +1018,11 @@ class MailPresenceIntegrationTest {
 }
 ```
 
-Dùng `containsExactlyInAnyOrder` khi không có thứ tự được bảo đảm. Với test chỉ có một kết quả, `containsExactly` phù hợp. Các kết quả này chỉ đúng nếu fixture, schema, ACL, base DN và dữ liệu thực đã được kiểm soát.
+Use `containsExactlyInAnyOrder` when order is not guaranteed. When a test expects a single result, `containsExactly` is appropriate. These results hold only when fixtures, schema, ACLs, base DN, and actual data are controlled.
 
-### 19.3. Test projection: mail tồn tại nhưng không được trả về
+### 19.3. Projection Test: `mail` Exists Yet Is Not Returned
 
-Một test cần thiết khác xác minh **attribute projection**:
+Another essential test verifies **attribute projection**:
 
 ```java
 @Test
@@ -1030,7 +1030,7 @@ void notRequestedAttributeDoesNotAppearInReturnedAttributes() {
     LdapQuery q = query()
         .base("ou=people")
         .searchScope(SearchScope.SUBTREE)
-        .attributes("uid") // Không yêu cầu mail.
+        .attributes("uid") // Do not request mail.
         .where("uid").is("lan");
 
     List<Boolean> returnedMail = ldap.search(
@@ -1043,37 +1043,37 @@ void notRequestedAttributeDoesNotAppearInReturnedAttributes() {
 }
 ```
 
-Ở đây filter chọn đúng Lan, directory lưu `mail`, nhưng mapper **không nhìn thấy `mail`** do projection. Đó là minh chứng trực tiếp rằng `attrs.get("mail")==null` không tương đương “attribute không tồn tại”.
+Here the filter selects Lan, the directory stores `mail`, yet the mapper **does not see `mail`** due to projection. This directly demonstrates that `attrs.get("mail") == null` is not equivalent to "attribute does not exist".
 
-Đặt test này vào cùng class integration, dùng bean `ldap` và import `AttributesMapper` đã có.
+Place this test in the same integration class, reusing the `ldap` bean and `AttributesMapper` import.
 
-### 19.4. Test zero-length value phải tách riêng
+### 19.4. Zero-Length Value Tests Must Be Isolated
 
-Nếu bạn muốn thử nhập một giá trị rỗng thực sự:
+If you want to test storing a real empty value:
 
-1. Chọn attribute và syntax mà server mục tiêu **cho phép** giá trị 0 ký tự.
-2. Tạo một entry test riêng và thử LDAP Add/Modify với value độ dài 0.
-3. Nếu server từ chối, ghi nhận result code/schema, **không sửa fixture presence/absence để ép đạt**.
-4. Nếu server chấp nhận, tìm `(attr=*)`, `(attr=)` và đọc lại giá trị để quan sát hành vi matching.
-5. Kiểm tra cả ACL và cách client/JNDI biểu diễn kết quả; không giả định mọi server tương đương.
+1. Pick an attribute and syntax for which the target server **permits** 0-character values.
+2. Create a separate test entry and try LDAP Add/Modify with a 0-length value.
+3. If the server rejects it, record the result code/schema—**do not alter your presence/absence fixture to force it**.
+4. If the server accepts it, search with `(attr=*)`, `(attr=)`, and read the value back to observe matching behavior.
+5. Check ACLs and how the client/JNDI represents the result; do not assume all servers behave identically.
 
-**Không gộp test zero-length với test absence cơ bản**, vì nó phụ thuộc đặc tính server và schema. Unit test Java ở mục 18 không thay thế bước này.
+**Do not combine zero-length tests with basic absence tests**, since zero-length support depends on server and schema specifics. The Java unit tests in section 18 do not replace this step.
 
-### 19.5. Test với ACL hạn chế
+### 19.5. Testing with Restricted ACLs
 
-Dùng một service account chỉ đọc `uid` mà không được đọc `mail`, sau đó chạy:
+Use a service account allowed to read `uid` but forbidden from reading `mail`, then run:
 
-- Search không yêu cầu mail và chỉ đọc `uid`.
-- Search yêu cầu cả `uid` lẫn `mail`.
-- Filter presence và NOT presence.
+- A search not requesting `mail` and reading only `uid`.
+- A search requesting both `uid` and `mail`.
+- Presence and NOT presence filters.
 
-Ghi lại kết quả cụ thể trên server; phân biệt giữa **được match bởi filter**, **entry được trả**, **attribute được trả** và **lỗi quyền**. Không suy ra mọi directory áp dụng ACL giống nhau với filter presence.
+Record the exact server outcomes; distinguish between **matched by filter**, **entry returned**, **attribute returned**, and **permission error**. Never assume every directory applies ACLs identically to presence filters.
 
-## 20. Dùng ldapsearch để đối chiếu độc lập
+## 20. Using `ldapsearch` for Independent Verification
 
-Khi có công cụ `ldapsearch` trong môi trường kiểm thử, bạn có thể đối chiếu filter ngoài ứng dụng Java.
+When `ldapsearch` is available in your test environment, you can cross-check filters outside the Java application.
 
-Ví dụ kết nối LDAPS tới server giả định:
+Example connecting over LDAPS to a hypothetical server:
 
 ```bash
 ldapsearch -LLL -x \
@@ -1086,7 +1086,7 @@ ldapsearch -LLL -x \
   dn uid mail
 ```
 
-Để tìm entry **không có mail**:
+To find entries **without mail**:
 
 ```bash
 ldapsearch -LLL -x \
@@ -1099,53 +1099,53 @@ ldapsearch -LLL -x \
   dn uid
 ```
 
-Tham số `-W` yêu cầu nhập mật khẩu tương tác, tránh đặt mật khẩu vào command history. Tên host/port/DN là **ví dụ**, không phải hệ thống thật.
+The `-W` flag prompts for the password interactively so it does not end up in shell history. Hostnames, ports, and DNs are **illustrative**, not real systems.
 
-Lưu ý:
+Notes:
 
-- Client phải được cấu hình **trust CA và xác minh TLS server** đúng; không tắt certificate validation để chạy lệnh nhanh.
-- Nếu CLI và Spring trả kết quả khác, đối chiếu **cùng endpoint, cùng bind identity, cùng base/scope/filter, cùng attribute selection và cùng thời điểm dữ liệu**.
-- Nếu LDAP có replica, việc kết nối hai node khác nhau có thể cho kết quả khác do replication lag.
-- Không dùng CLI để thay thế kiểm soát truy cập; người chạy test chỉ dùng account được cấp phép.
+- The client must be configured to **trust the CA and verify the TLS server** properly; never disable certificate validation for convenience.
+- If CLI and Spring return different results, compare **the exact same endpoint, bind identity, base/scope/filter, attribute selection, and data snapshot**.
+- If LDAP uses replicas, querying two different nodes can return different results due to replication lag.
+- Never use the CLI to bypass access controls; testers should only use authorized accounts.
 
-## 21. Những lỗi tư duy thường gặp
+## 21. Common Misconceptions
 
-**“`(mail=)` nghĩa là mail không tồn tại.”** Sai. Đây là equality assertion có giá trị độ dài 0; muốn absence dùng `(!(mail=*))`.
+**"`(mail=)` means mail does not exist."** False. That is an equality assertion with a 0-length value; for absence, use `(!(mail=*))`.
 
-**“`(mail=*)` chỉ tìm mail không rỗng.”** Chưa chính xác. Nó kiểm tra **presence**, không áp đặt một điều kiện `String.isEmpty()` ở Java. Có giá trị rỗng thực sự hợp lệ hay không còn phụ thuộc schema.
+**"`(mail=*)` only finds non-empty mail."** Inaccurate. It checks **presence**, not a Java `String.isEmpty()` rule. Whether an empty value can exist depends on the schema.
 
-**“LDAP cấm mọi chuỗi rỗng.”** Sai khi nói cho mọi syntax. RFC 4517 cấm giá trị zero-length của Directory String nhưng mô tả IA5 String với quy tắc khác.
+**"LDAP forbids all empty strings."** False as a blanket statement across all syntaxes. RFC 4517 forbids zero-length Directory Strings, but defines IA5 String differently.
 
-**“`attrs.get("mail")==null` chứng minh mail absent.”** Sai. Có thể query không yêu cầu mail hoặc ACL không cho trả.
+**"`attrs.get("mail")==null` proves mail is absent."** False. The query might not have requested `mail`, or ACLs might hide it.
 
-**“Đọc entity có `mail=null` nghĩa là user chắc chắn chưa có email.”** Chưa đủ. Cần xác nhận nguồn, projection, ACL và trạng thái directory.
+**"Reading an entity with `mail=null` means the user definitely has no email."** Insufficient. You must check the source, projection, ACLs, and directory state.
 
-**“Một BasicAttribute không có value chứng minh LDAP lưu attribute rỗng.”** Sai. JNDI object trong bộ nhớ không đồng nghĩa trạng thái lưu trữ hợp lệ trên server.
+**"A `BasicAttribute` with no value proves LDAP stores empty attributes."** False. An in-memory JNDI object does not guarantee valid server storage state.
 
-**“Muốn xóa email thì set `""` rồi save.”** Không nên giả định. Với attribute tùy chọn, dùng Modify xóa attribute theo hợp đồng nghiệp vụ và schema.
+**"To delete email, set `""` and save."** Do not assume this. For optional attributes, use Modify to remove the attribute per business contract and schema.
 
-**“Một PATCH body không có mail và mail=null giống nhau.”** Không nhất thiết; nếu DTO làm mất phân biệt, nguy cơ xóa sai dữ liệu.
+**"A PATCH body omitting `mail` and one with `mail=null` are identical."** Not necessarily; if a DTO collapses the distinction, you risk unintended deletions.
 
-**“Bộ lọc phủ định luôn trả mọi entry còn lại.”** Không tuyệt đối, vì LDAP có logic `Undefined`, ACL, base/scope và giới hạn kết quả.
+**"A negated filter always returns all remaining entries."** Not unconditionally, due to LDAP `Undefined` logic, ACLs, base/scope, and result limits.
 
-**“Có dấu `*` là filter vẫn an toàn.”** Không đúng với user input nối chuỗi; cần query builder hoặc parameter encoding để chống LDAP injection.
+**"Having `*` in a filter is still safe."** Not with string-concatenated user input; use query builders or parameter encoding to prevent LDAP injection.
 
-## 22. Bài tập thực hành
+## 22. Practice Exercises
 
-### Bài 1 – Phân loại filter
+### Exercise 1 – Classify Filters
 
-Với ba entry Lan, Minh, Hoa trong fixture, dự đoán kết quả của:
+Using the three fixture entries Lan, Minh, and Hoa, predict the results of:
 
 1. `(mail=*)`
 2. `(!(mail=*))`
 3. `(mail=)`
 4. `(&(objectClass=inetOrgPerson)(!(mail=*)))`
 
-Giải thích vì sao câu 3 không có kết quả cố định nếu không biết schema/matching rule và dữ liệu zero-length trên server.
+Explain why item 3 has no fixed result without knowing the server's schema/matching rules and zero-length data.
 
-### Bài 2 – Phân biệt null, empty, blank
+### Exercise 2 – Distinguish `null`, Empty, and Blank
 
-Cho:
+Given:
 
 ```java
 String a = null;
@@ -1153,67 +1153,67 @@ String b = "";
 String c = "  ";
 ```
 
-Hãy liệt kê kết quả hợp lệ của `isEmpty()` và `isBlank()` khi có guard `null`. Sau đó giải thích vì sao không thể ánh xạ trực tiếp ba trạng thái này thành “LDAP attribute absent/present” mà không biết cách mapper và query hoạt động.
+List the valid results of `isEmpty()` and `isBlank()` with `null` guards. Then explain why these three states cannot be mapped directly to "LDAP attribute absent/present" without knowing how the mapper and query work.
 
-### Bài 3 – Viết LdapQueryBuilder
+### Exercise 3 – Write `LdapQueryBuilder` Queries
 
-Viết hai query dưới base `ou=people`, scope `SUBTREE`, đối tượng `inetOrgPerson`:
+Write two queries under base `ou=people`, scope `SUBTREE`, for `inetOrgPerson`:
 
-- Người có `telephoneNumber`.
-- Người không có `telephoneNumber`.
+- People who have `telephoneNumber`.
+- People who do not have `telephoneNumber`.
 
-Tránh trộn `where(...)` với `filter(...)` trên cùng builder. Kiểm tra kết quả trên fixture có một người có điện thoại và một người thiếu điện thoại.
+Avoid mixing `where(...)` with `filter(...)` on the same builder. Verify results on a fixture containing one person with a phone number and one without.
 
-### Bài 4 – Projection và ACL
+### Exercise 4 – Projection and ACLs
 
-Một query có filter `(mail=*)` nhưng `attributes("uid")`. Sau khi search, mapper nhận `attrs.get("mail")==null`. Vì sao không nên báo cáo “hồ sơ không có mail”? Làm thế nào để kiểm tra ACL và attribute selection có đúng?
+A query uses filter `(mail=*)` but `attributes("uid")`. After searching, the mapper sees `attrs.get("mail") == null`. Why should you not report "profile has no mail"? How can you verify whether ACLs and attribute selection are configured properly?
 
-### Bài 5 – Xóa attribute tùy chọn
+### Exercise 5 – Delete an Optional Attribute
 
-Viết `ModificationItem` xóa **toàn bộ** thuộc tính `mail`. So sánh với `REPLACE_ATTRIBUTE("mail", "")` và `REMOVE_ATTRIBUTE("member", someDn)`. Nêu lỗi có thể gặp nếu attribute đã vắng mặt hoặc schema yêu cầu attribute bắt buộc.
+Write a `ModificationItem` that deletes the **entire** `mail` attribute. Compare it with `REPLACE_ATTRIBUTE("mail", "")` and `REMOVE_ATTRIBUTE("member", someDn)`. Note the errors that can occur if the attribute is already absent or required by the schema.
 
-### Bài 6 – Đảm bảo an toàn filter
+### Exercise 6 – Secure the Filter
 
-Một API nhận `email` từ người dùng. Nếu input là `"*"`, `"a*"` hoặc chuỗi rỗng, phép nối filter `"(mail=" + email + ")"` dẫn đến điều gì? Viết lại bằng `where("mail").is(email)` và thêm validation đầu vào; thiết kế test xác nhận literal wildcard được encode.
+An API receives `email` from a user. If the input is `"*"`, `"a*"`, or an empty string, what happens with string concatenation `"(mail=" + email + ")"`? Rewrite it using `where("mail").is(email)` with input validation, and design a test confirming literal wildcards are encoded.
 
-### Bài 7 – Thiết kế PATCH tri-state
+### Exercise 7 – Design Tri-State PATCH
 
-API PATCH hồ sơ người dùng có thể nhận key `mail` bị bỏ qua, bằng `null` hoặc bằng chuỗi hợp lệ. Định nghĩa enum ý định `NO_CHANGE`, `REMOVE`, `SET`. Hãy viết mapper request → thao tác LDAP để tránh biến field bị bỏ qua thành lệnh xóa.
+A user profile PATCH API can receive the `mail` key omitted, set to `null`, or set to a valid string. Define an intent enum `NO_CHANGE`, `REMOVE`, `SET`. Write a request-to-LDAP mapper to prevent an omitted field from turning into a deletion.
 
-### Bài 8 – Đánh giá zero-length trên server thật
+### Exercise 8 – Evaluate Zero-Length on a Real Server
 
-Chọn directory và attribute có quy tắc syntax rõ ràng. Kiểm tra server có chấp nhận một value 0 ký tự không, có trả nó trong `SearchResult` không, và `(attr=*)`/`(attr=)` hoạt động thế nào. Ghi rõ phiên bản directory, schema, bind identity, ACL và kết quả thay vì suy luận từ unit test JNDI.
+Pick a directory and an attribute with clear syntax rules. Test whether the server accepts a 0-character value, whether it returns it in `SearchResult`, and how `(attr=*)`/`(attr=)` behave. Document the directory version, schema, bind identity, ACLs, and results instead of extrapolating from JNDI unit tests.
 
-## 23. Checklist trước khi dùng filter vào nghiệp vụ
+## 23. Checklist Before Using Filters in Production
 
-| Câu hỏi kiểm tra | Tiêu chí đúng |
+| Checklist Question | Correct Standard |
 |---|---|
-| Muốn “có thuộc tính” hay “giá trị bằng X”? | Dùng đúng presence hoặc equality. |
-| Muốn “không có thuộc tính”? | Dùng `(!(attr=*))`, không dùng `(attr=)`. |
-| Có cần hỗ trợ giá trị zero-length? | Xác minh syntax, matching rule và server. |
-| Có nhầm chuỗi trắng với chuỗi rỗng? | Xác định quy tắc validation và chuẩn hóa. |
-| Search base/scope đã đủ? | Không bỏ sót OU hoặc naming context liên quan. |
-| Filter kết hợp objectClass đúng? | Chỉ xét loại entry nghiệp vụ cần tìm. |
-| User input có được encode? | Dùng builder/parameter binding; không nối raw filter. |
-| Attribute có được request trả về? | Kiểm tra `attributes(...)`/SearchControls. |
-| Bind account có đủ quyền? | ACL cho phép tìm/đọc attribute phù hợp. |
-| Java mapper có xử lý null và zero value? | Không dereference `Attribute` khi thiếu. |
-| API PATCH có phân biệt omitted/null/empty? | Không vô tình xóa hoặc ghi giá trị rỗng. |
-| Test đã chạy trên directory thật? | Fixture và account test kiểm chứng presence/absence. |
-| Có kiểm tra replica/cache? | Không kết luận từ dữ liệu stale. |
-| Có xử lý exception riêng với empty result? | Không biến lỗi LDAP thành “thiếu email”. |
+| Do you want "has attribute" or "value equals X"? | Use presence or equality accordingly. |
+| Do you want "lacks attribute"? | Use `(!(attr=*))`, never `(attr=)`. |
+| Do you need zero-length value support? | Verify syntax, matching rule, and server behavior. |
+| Are whitespace strings confused with empty strings? | Define validation and normalization rules. |
+| Are search base and scope sufficient? | Do not miss relevant OUs or naming contexts. |
+| Does the filter combine the right objectClass? | Target only the intended business entry type. |
+| Is user input properly encoded? | Use builders/parameter binding; never concatenate raw filters. |
+| Is the attribute requested in return attributes? | Check `attributes(...)`/`SearchControls`. |
+| Does the bind account have sufficient permissions? | ACLs allow searching/reading the necessary attributes. |
+| Does the Java mapper handle `null` and zero values? | Never dereference a missing `Attribute`. |
+| Does the PATCH API distinguish omitted/null/empty? | Never delete or write empty values accidentally. |
+| Have tests run against a real directory? | Fixtures and test accounts verify presence/absence. |
+| Have replicas/caches been accounted for? | Do not draw conclusions from stale data. |
+| Are exceptions handled separately from empty results? | Never turn LDAP errors into "missing email". |
 
-## 24. Kết luận và tài liệu tham khảo
+## 24. Conclusion and References
 
-**Thuộc tính vắng mặt** và **giá trị rỗng** khác nhau ở cả LDAP, Java và API nghiệp vụ. `(mail=*)` là **presence filter**, `(!(mail=*))` là **phủ định presence**, còn `(mail=)` là **equality assertion với giá trị dài 0**, không phải cách viết của `IS NULL`. Việc giá trị zero-length có hợp lệ hay so khớp được hay không phụ thuộc schema/matching rule/server.
+**Absent attributes** and **empty values** differ across LDAP, Java, and business APIs. `(mail=*)` is a **presence filter**, `(!(mail=*))` is a **negated presence filter**, and `(mail=)` is an **equality assertion with a 0-length value**, not an equivalent of `IS NULL`. Whether a zero-length value is valid or matchable depends on the schema, matching rule, and server.
 
-Trong Spring Data LDAP, dùng `LdapQueryBuilder` và `LdapTemplate` để filter trên server, đồng thời xử lý `Attributes` và ODM mapping cẩn thận: một field `null` ở client có thể do projection/ACL, không nhất thiết vì attribute thực sự vắng mặt. Với thao tác xóa attribute tùy chọn, thiết kế LDAP Modify rõ ràng thay vì đặt `""` theo thói quen. Kiểm thử integration với directory riêng là cách bảo đảm kết luận đúng trong môi trường mục tiêu.
+In Spring Data LDAP, use `LdapQueryBuilder` and `LdapTemplate` to filter on the server while handling `Attributes` and ODM mappings carefully: a `null` field on the client can result from projection or ACLs rather than genuine absence. For deleting optional attributes, design explicit LDAP Modify operations instead of writing `""` out of habit. Running integration tests against an isolated directory is the surest way to validate behavior in your target environment.
 
-Các tài liệu chính thức để đối chiếu:
+Official references for cross-checking:
 
 - [RFC 4515 – LDAP Search Filter String Representation](https://www.rfc-editor.org/rfc/rfc4515)
 - [RFC 4511 – LDAP Protocol, filter three-valued logic](https://www.rfc-editor.org/rfc/rfc4511)
-- [RFC 4517 – LDAP Syntaxes: Directory String và IA5 String](https://www.rfc-editor.org/rfc/rfc4517)
+- [RFC 4517 – LDAP Syntaxes: Directory String and IA5 String](https://www.rfc-editor.org/rfc/rfc4517)
 - [RFC 4519 – LDAP Schema for User Applications, mail attribute](https://www.rfc-editor.org/rfc/rfc4519)
 - [Spring LDAP – Advanced LDAP Queries](https://docs.spring.io/spring-ldap/reference/query-builder-advanced.html)
 - [Spring LDAP – LdapQueryBuilder API](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/query/LdapQueryBuilder.html)

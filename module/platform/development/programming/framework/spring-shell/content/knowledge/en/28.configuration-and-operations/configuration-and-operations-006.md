@@ -1,52 +1,52 @@
-# Quy ước mức chi tiết thông báo và chế độ debug
+# Log Verbosity Conventions and Debug Mode
 
-Một CLI Spring Shell thường chạy trực tiếp trong terminal, trong script hoặc trong pipeline. Người dùng cần nhìn thấy kết quả command rõ ràng, còn đội vận hành cần đủ thông tin để tìm nguyên nhân khi có lỗi. Nếu mọi thông báo đều ở mức `INFO`, terminal nhanh chóng bị nhiễu; nếu bật `DEBUG` hoặc `TRACE` cho toàn bộ ứng dụng, log có thể quá lớn và vô tình chứa dữ liệu nhạy cảm.
+A Spring Shell CLI typically runs directly in a terminal, inside scripts, or in pipelines. Users need to see clear command results, while operations teams need enough information to investigate failures. If every message is logged at `INFO`, the terminal quickly becomes noisy; if `DEBUG` or `TRACE` is enabled across the whole application, logs can grow huge and accidentally include sensitive data.
 
-Hãy đặt quy ước mức log ngay từ đầu, cấu hình theo profile và chỉ tăng chi tiết cho package cần điều tra. Spring Boot 3.x cung cấp `logging.level`, logging groups, profile-specific configuration, file rotation và structured logging. Cờ `--debug` của Spring Boot là chế độ chẩn đoán cho một tập logger lõi; nó không đồng nghĩa với việc đặt mọi logger của ứng dụng ở `DEBUG`.
+Establish log level conventions early, configure per profile, and raise verbosity only for the package under investigation. Spring Boot 3.x provides `logging.level`, logging groups, profile-specific configuration, file rotation, and structured logging. Spring Boot's `--debug` flag is a diagnostic mode for a core set of loggers; it does not mean every application logger is set to `DEBUG`.
 
-## Phân biệt output của command và log chẩn đoán
+## Distinguishing Command Output from Diagnostic Logs
 
-Trong ứng dụng Spring Shell, hai loại output phục vụ mục đích khác nhau:
+In a Spring Shell application, two kinds of output serve different purposes:
 
-| Loại | Người nhận | Nội dung |
+| Type | Audience | Contents |
 |---|---|---|
-| Command output | Người dùng đang chạy command hoặc chương trình gọi CLI | Kết quả nghiệp vụ, bảng dữ liệu, thông báo thành công/thất bại và hướng dẫn tiếp theo |
-| Application log | Người vận hành, đội hỗ trợ và hệ thống thu thập log | Mốc thực thi, thời lượng, logger, trạng thái kỹ thuật, exception và correlation ID |
+| Command output | User running the command or program calling the CLI | Business results, data tables, success/failure messages, and next steps |
+| Application log | Operators, support teams, and log collection systems | Execution milestones, durations, loggers, technical status, exceptions, and correlation IDs |
 
-Không dùng `System.out.println()` hoặc `System.err.println()` thay cho logging framework. Trong command, trả kết quả qua return value hoặc output writer của Spring Shell. Trong service và component, dùng SLF4J logger. Điều này cho phép cấu hình level, appender, file rotation, định dạng và đích nhận log độc lập với nội dung command.
+Do not use `System.out.println()` or `System.err.println()` instead of a logging framework. In commands, return results via return values or Spring Shell's output writer. In services and components, use an SLF4J logger. This lets levels, appenders, file rotation, format, and log destinations be configured independently of command content.
 
-Nếu người dùng pipe kết quả command sang file hoặc công cụ khác, log chẩn đoán không nên làm hỏng định dạng dữ liệu. Với CLI có output JSON/CSV, cấu hình appender phù hợp để log đi sang `stderr` hoặc file riêng, rồi kiểm thử cả hai luồng trên môi trường thực tế. Spring Boot mặc định ghi log ra console; cấu hình file bằng `logging.file.name` sẽ bổ sung file output, không tự động có nghĩa là console output đã bị tắt.
+If users pipe command results to a file or another tool, diagnostic logs must not corrupt the data format. For CLIs outputting JSON/CSV, configure an appropriate appender so logs go to `stderr` or a separate file, then test both streams in a real environment. Spring Boot logs to the console by default; configuring a file via `logging.file.name` adds file output and does not automatically turn off console output.
 
-## Ý nghĩa của từng log level
+## Meaning of Each Log Level
 
-Các level được sắp xếp từ ít nghiêm trọng/chi tiết tới nghiêm trọng hơn. Một logger đặt ở `INFO` chỉ phát ra request `INFO`, `WARN` và `ERROR`; các request `DEBUG` và `TRACE` bị bỏ qua.
+Levels are ordered from least severe/most verbose to most severe. A logger set to `INFO` emits only `INFO`, `WARN`, and `ERROR` requests; `DEBUG` and `TRACE` requests are ignored.
 
-| Level | Dùng khi | Ví dụ trong CLI |
+| Level | Use When | Example in a CLI |
 |---|---|---|
-| `TRACE` | Theo dõi rất chi tiết từng bước nội bộ, thường chỉ bật trong thời gian ngắn | Dấu vết parser, vòng lặp xử lý, giao tiếp protocol đã được lọc dữ liệu |
-| `DEBUG` | Thông tin chẩn đoán giúp lập trình viên hiểu luồng xử lý | Đã nạp 24 bản ghi, chọn profile `staging`, retry lần 2 |
-| `INFO` | Sự kiện vận hành bình thường, có ý nghĩa khi theo dõi | Bắt đầu import, hoàn tất export, kết nối dịch vụ thành công |
-| `WARN` | Điều bất thường nhưng ứng dụng vẫn tiếp tục hoặc đã phục hồi | Dùng giá trị mặc định, retry do timeout, bỏ qua một dòng dữ liệu lỗi |
-| `ERROR` | Một thao tác hoặc bước nghiệp vụ thất bại và cần chú ý | Không thể kết nối dịch vụ, import thất bại, transaction bị rollback |
-| `OFF` | Tắt log của logger được cấu hình | Chỉ dùng có chủ đích cho logger cụ thể, không che mất audit/security event bắt buộc |
+| `TRACE` | Tracing internal steps in fine detail, usually enabled only briefly | Parser traces, processing loops, filtered protocol exchanges |
+| `DEBUG` | Diagnostic details helping developers follow execution flow | Loaded 24 records, selected `staging` profile, retry attempt 2 |
+| `INFO` | Normal operational events worth tracking | Import started, export completed, service connection succeeded |
+| `WARN` | Unusual conditions where the app continues or recovers | Using default value, retry after timeout, skipping a malformed row |
+| `ERROR` | An operation or business step failed and needs attention | Unable to connect to service, import failed, transaction rolled back |
+| `OFF` | Disables logging for the configured logger | Use intentionally for specific loggers only; never hide required audit/security events |
 
-Logback và SLF4J dùng thứ tự `TRACE < DEBUG < INFO < WARN < ERROR`. Spring Boot cũng chấp nhận `FATAL` trong cấu hình level; Logback không có level `FATAL` riêng và ánh xạ nó thành `ERROR`.
+Logback and SLF4J use the order `TRACE < DEBUG < INFO < WARN < ERROR`. Spring Boot also accepts `FATAL` in level configuration; Logback does not have a distinct `FATAL` level and maps it to `ERROR`.
 
-Một quy ước thực tế cho Spring Shell:
+A practical convention for Spring Shell:
 
-- `INFO`: ghi các mốc bắt đầu/kết thúc operation, version, profile đang dùng và kết quả tổng quát.
-- `WARN`: ghi dữ liệu bị bỏ qua, fallback, retry hoặc cấu hình không tối ưu nhưng vẫn xử lý được.
-- `ERROR`: ghi operation thất bại cùng exception và operation ID để truy vết.
-- `DEBUG`: ghi quyết định kỹ thuật, số lượng, thời lượng và trạng thái trung gian không nhạy cảm.
-- `TRACE`: chỉ dùng khi cần khoanh vùng một luồng cụ thể; tắt sau khi điều tra.
+- `INFO`: log operation start/end milestones, version, active profile, and overall outcome.
+- `WARN`: log skipped records, fallbacks, retries, or suboptimal configuration that can still proceed.
+- `ERROR`: log failed operations with the exception and operation ID for tracing.
+- `DEBUG`: log technical decisions, counts, durations, and non-sensitive intermediate states.
+- `TRACE`: use only when isolating a specific flow; turn off after investigation.
 
-Không ghi một dòng `INFO` cho mọi bản ghi trong vòng lặp lớn. Hãy ghi tổng số lượng, thời gian và số lỗi ở cuối operation; chỉ dùng `DEBUG`/`TRACE` khi thật sự cần chi tiết từng phần tử.
+Do not log an `INFO` line for every record inside a large loop. Log total counts, duration, and error count at the end of the operation; use `DEBUG`/`TRACE` only when per-item detail is truly necessary.
 
-## Logger, root level và kế thừa level
+## Loggers, Root Level, and Level Inheritance
 
-SLF4J tạo logger theo tên, thường là tên class. Các tên logger tạo thành cây phân cấp theo package. Logger không có level riêng sẽ kế thừa level từ ancestor gần nhất có cấu hình; cuối cùng là root logger.
+SLF4J creates loggers by name, typically class names. Logger names form a package hierarchy. A logger without an explicit level inherits the level from its nearest configured ancestor, ultimately falling back to the root logger.
 
-Ví dụ:
+Example:
 
 ```text
 root = INFO
@@ -56,9 +56,9 @@ root = INFO
     └── repository = INFO
 ```
 
-Trong cấu hình này, package `com.example.customercli.command` kế thừa `DEBUG`, còn `com.example.customercli.repository` có level riêng là `INFO`. Logger con không khai báo level sẽ lấy level hiệu lực từ cha gần nhất. Đây là lý do nên đặt root level tương đối ổn định và chỉ tăng chi tiết ở package cần điều tra.
+In this configuration, `com.example.customercli.command` inherits `DEBUG`, while `com.example.customercli.repository` has an explicit level of `INFO`. Child loggers without a declared level take the effective level from their nearest parent. That is why the root level should stay relatively stable and verbosity should be raised only on the package under investigation.
 
-Ví dụ dùng SLF4J trong service:
+Example using SLF4J in a service:
 
 ```java
 import org.slf4j.Logger;
@@ -78,7 +78,7 @@ class CustomerImportService {
         log.debug("Validating import options operationId={}", operationId);
 
         try {
-            // Thực hiện import.
+            // Perform import.
             log.info("Customer import completed operationId={}", operationId);
         } catch (RuntimeException ex) {
             log.error("Customer import failed operationId={}", operationId, ex);
@@ -88,11 +88,11 @@ class CustomerImportService {
 }
 ```
 
-Dùng message template cố định và placeholder `{}` thay vì nối chuỗi. Điều này giúp logging framework trì hoãn việc format khi level đang bị tắt và giảm nguy cơ dữ liệu đầu vào làm thay đổi cấu trúc thông điệp. Placeholder không tự ngăn log injection; dữ liệu không tin cậy vẫn phải được sanitize/encode phù hợp với encoder và định dạng log.
+Use fixed message templates and `{}` placeholders instead of string concatenation. This lets the logging framework defer formatting when the level is disabled and reduces the risk of input data altering message structure. Placeholders do not prevent log injection by themselves; untrusted data still must be sanitized/encoded appropriately for the encoder and log format.
 
-## Đặt level trong application.yaml
+## Setting Levels in application.yaml
 
-Spring Boot cấu hình level qua `logging.level.root` và `logging.level.<logger-name>`. Ví dụ `application.yaml`:
+Spring Boot configures levels via `logging.level.root` and `logging.level.<logger-name>`. Example `application.yaml`:
 
 ```yaml
 logging:
@@ -103,34 +103,34 @@ logging:
     org.springframework.boot: WARN
 ```
 
-Tên package ở trên là ví dụ; thay bằng package thật của ứng dụng. Giữ `root` ở `INFO` giúp có các mốc vận hành và lỗi quan trọng mà không bật quá nhiều log từ dependency.
+The package names above are examples; replace them with your application's actual packages. Keeping `root` at `INFO` preserves important operational milestones and errors without turning on excessive logs from dependencies.
 
-Khi cần điều tra package riêng, có thể ghi đè bằng command-line property lúc khởi động:
+When investigating a specific package, you can override via a command-line property at startup:
 
 ```bash
 java -jar customer-cli.jar \
   --logging.level.com.example.customercli.service=DEBUG
 ```
 
-Hoặc dùng environment variable cho package:
+Or use an environment variable for a package:
 
 ```bash
 LOGGING_LEVEL_COM_EXAMPLE_CUSTOMERCLI_SERVICE=DEBUG \
   java -jar customer-cli.jar
 ```
 
-Quy tắc environment variable của Spring Boot thay dấu chấm bằng dấu gạch dưới, bỏ dấu gạch ngang và chuyển thành chữ hoa. Cách này phù hợp với logger package. Do relaxed binding chuyển tên biến thành chữ thường, không thể cấu hình chính xác logger theo tên class có chữ hoa bằng cách này; với logger class cụ thể, dùng config file hoặc `SPRING_APPLICATION_JSON`.
+Spring Boot's environment variable rules replace dots with underscores, remove hyphens, and convert to uppercase. This works well for package loggers. Because relaxed binding lowercases variable names, you cannot target a class logger with uppercase letters this way; for a specific class logger, use a config file or `SPRING_APPLICATION_JSON`.
 
-## Dùng logging groups để điều chỉnh nhiều logger
+## Using Logging Groups to Adjust Multiple Loggers
 
-Khi cần điều chỉnh một nhóm logger liên quan, Spring Boot hỗ trợ `logging.group.<group-name>`. Boot có sẵn hai group phổ biến:
+When adjusting a group of related loggers together, Spring Boot supports `logging.group.<group-name>`. Boot includes two common built-in groups:
 
-| Group | Logger thành viên chính |
+| Group | Main Member Loggers |
 |---|---|
-| `web` | `org.springframework.core.codec`, `org.springframework.http`, `org.springframework.web` và một số web infrastructure logger |
-| `sql` | `org.springframework.jdbc.core`, `org.hibernate.SQL` và logger SQL liên quan |
+| `web` | `org.springframework.core.codec`, `org.springframework.http`, `org.springframework.web`, and several web infrastructure loggers |
+| `sql` | `org.springframework.jdbc.core`, `org.hibernate.SQL`, and related SQL loggers |
 
-Có thể bật group `sql` ở `DEBUG` trong môi trường phát triển:
+You can enable the `sql` group at `DEBUG` in development:
 
 ```yaml
 logging:
@@ -139,7 +139,7 @@ logging:
     sql: DEBUG
 ```
 
-Có thể tạo group riêng cho các module của ứng dụng:
+You can define custom groups for your application's modules:
 
 ```yaml
 logging:
@@ -152,11 +152,11 @@ logging:
     remote-api: INFO
 ```
 
-Khi điều tra lỗi import, chỉ cần tăng `customer-import` thay vì bật `DEBUG` cho toàn bộ ứng dụng. Nếu group chứa logger SQL hoặc HTTP, kiểm tra trước xem log có thể in dữ liệu đầu vào, query parameter, header hoặc payload nhạy cảm hay không.
+When troubleshooting an import failure, raise only `customer-import` instead of turning on `DEBUG` across the entire application. If a group includes SQL or HTTP loggers, verify beforehand whether logs could print sensitive input data, query parameters, headers, or payloads.
 
-## Tách cấu hình theo profile
+## Separating Configuration by Profile
 
-Một CLI thường chạy ở môi trường local, test, staging và production. Đặt cấu hình chung ở `application.yaml`, sau đó tạo file `application-{profile}.yaml` cho khác biệt về log level.
+A CLI commonly runs in local, test, staging, and production environments. Put shared configuration in `application.yaml`, then create `application-{profile}.yaml` files for log level differences.
 
 `application.yaml`:
 
@@ -187,7 +187,7 @@ logging:
     org.springframework: WARN
 ```
 
-Kích hoạt profile khi chạy:
+Activate a profile at launch:
 
 ```bash
 SPRING_PROFILES_ACTIVE=dev java -jar customer-cli.jar
@@ -200,71 +200,71 @@ $env:SPRING_PROFILES_ACTIVE = "dev"
 java -jar .\customer-cli.jar
 ```
 
-Profile `dev` có thể tăng log cho package ứng dụng để chẩn đoán. Không đặt `TRACE` cho toàn bộ Spring hoặc SQL trong production. Cấu hình bên ngoài JAR, environment variables và command-line arguments có thể ghi đè file profile; command-line properties có độ ưu tiên cao hơn config data. Khi log level khác mong đợi, kiểm tra profile đang active và nguồn property override trước khi thay đổi logger.
+The `dev` profile can increase logging for application packages for diagnostics. Do not set `TRACE` for all of Spring or SQL in production. External config outside the JAR, environment variables, and command-line arguments can override profile files; command-line properties have higher precedence than config data. When log levels differ from expectations, check active profiles and overriding property sources before changing logger settings.
 
-## Phân biệt --debug, --trace và logging.level
+## Distinguishing --debug, --trace, and logging.level
 
-Spring Boot có cờ chẩn đoán khi khởi động:
+Spring Boot provides diagnostic flags at startup:
 
 ```bash
 java -jar customer-cli.jar --debug
 ```
 
-`--debug` yêu cầu một số logger lõi của Spring Boot, embedded container và Hibernate ghi nhiều thông tin hơn. Nó không đặt tất cả logger của ứng dụng ở `DEBUG`.
+`--debug` instructs a core set of Spring Boot, embedded container, and Hibernate loggers to log more detail. It does not set all application loggers to `DEBUG`.
 
-`--trace` tương tự nhưng tăng trace cho một tập logger lõi khác, bao gồm các phần của Spring và Hibernate schema generation:
+`--trace` is similar, raising trace logging for another core set of loggers, including parts of Spring and Hibernate schema generation:
 
 ```bash
 java -jar customer-cli.jar --trace
 ```
 
-Để bật logger của ứng dụng, cấu hình `logging.level` rõ ràng:
+To enable application loggers, configure `logging.level` explicitly:
 
 ```bash
 java -jar customer-cli.jar \
   --logging.level.com.example.customercli=DEBUG
 ```
 
-Phân biệt các cách dùng:
+Distinguish these usages:
 
-| Cách | Tác dụng |
+| Approach | Effect |
 |---|---|
-| `--debug` | Chế độ debug chọn lọc cho logger lõi của Spring Boot và một số thư viện |
-| `--trace` | Chế độ trace chọn lọc cho logger lõi được Spring Boot chỉ định |
-| `--logging.level.com.example.customercli=DEBUG` | Đặt level cụ thể cho logger/package ứng dụng |
-| `logging.level.root: DEBUG` | Bật DEBUG cho root và các logger con kế thừa; có thể tạo lượng log rất lớn |
+| `--debug` | Selective debug mode for Spring Boot core loggers and select libraries |
+| `--trace` | Selective trace mode for core loggers designated by Spring Boot |
+| `--logging.level.com.example.customercli=DEBUG` | Sets an explicit level for the application logger/package |
+| `logging.level.root: DEBUG` | Enables DEBUG for root and inheriting child loggers; can produce huge log volume |
 
-`--debug` và `--trace` là tham số lúc khởi động process, không phải command Spring Shell chạy sau khi REPL đã mở. Trong script/CI, hãy đặt đúng vị trí trước khi ứng dụng khởi động và chỉ bật trong khoảng thời gian điều tra.
+`--debug` and `--trace` are process startup flags, not Spring Shell commands run after the REPL opens. In scripts/CI, place them appropriately before application startup and enable them only for the duration of investigation.
 
-## Quy ước bật debug có kiểm soát
+## Controlled Debugging Policy
 
-Không bật debug toàn cục trong cấu hình production chỉ để điều tra một lỗi. Dùng thứ tự sau:
+Never enable global debug in production configuration just to investigate a single bug. Follow this sequence:
 
-1. Xác định package/logger liên quan từ stack trace hoặc log hiện có.
-2. Bật `DEBUG` cho package hoặc logging group nhỏ nhất có thể.
-3. Tái hiện một lần với dữ liệu giả hoặc dữ liệu đã được che.
-4. Thu thập log trong khoảng thời gian ngắn và gắn operation/correlation ID.
-5. Đặt logger về level trước đó hoặc xóa override runtime.
-6. Kiểm tra log đã thu thập trước khi chia sẻ ra ngoài nhóm vận hành.
+1. Identify the relevant package/logger from the stack trace or existing logs.
+2. Enable `DEBUG` for the narrowest possible package or logging group.
+3. Reproduce once using dummy data or masked data.
+4. Collect logs over a short time window and attach an operation/correlation ID.
+5. Restore the logger to its previous level or remove the runtime override.
+6. Review collected logs before sharing them outside the operations team.
 
-Nếu cần dùng `TRACE`, ghi rõ người yêu cầu, thời điểm bắt đầu, thời điểm tắt và nơi lưu log. Đặt deadline để không quên tắt. Không để một profile debug trở thành profile mặc định của release production.
+If `TRACE` is required, record who requested it, start time, end time, and log storage location. Set a deadline so it is not left enabled. Never let a debug profile become the default profile for production releases.
 
-## Thay đổi log level khi ứng dụng đang chạy
+## Changing Log Levels at Runtime
 
-Nếu ứng dụng có Spring Boot Actuator và đã bật endpoint `loggers`, người vận hành có thể xem level hiệu lực và thay đổi logger mà không cần restart. Endpoint web thường có dạng:
+If the application includes Spring Boot Actuator and the `loggers` endpoint is enabled, operators can inspect effective levels and update loggers without restarting. The web endpoints typically look like:
 
 ```text
 GET  /actuator/loggers/com.example.customercli
 POST /actuator/loggers/com.example.customercli
 ```
 
-Đọc cấu hình hiện tại:
+Read current configuration:
 
 ```bash
 curl http://localhost:8080/actuator/loggers/com.example.customercli
 ```
 
-Đặt logger thành `DEBUG`:
+Set a logger to `DEBUG`:
 
 ```bash
 curl -X POST \
@@ -273,7 +273,7 @@ curl -X POST \
   http://localhost:8080/actuator/loggers/com.example.customercli
 ```
 
-Xóa level riêng để logger kế thừa từ parent:
+Clear the explicit level so the logger inherits from its parent:
 
 ```bash
 curl -X POST \
@@ -282,13 +282,13 @@ curl -X POST \
   http://localhost:8080/actuator/loggers/com.example.customercli
 ```
 
-Ví dụ trên chỉ hoạt động khi ứng dụng có Actuator, endpoint được expose và có web management endpoint đang chạy. Trong CLI không chạy web server, không giả định URL này tồn tại; có thể dùng cơ chế management/JMX hoặc một công cụ nội bộ đã được bảo vệ.
+The examples above work only when Actuator is present, the endpoint is exposed, and a web management endpoint is running. In a CLI without a web server, do not assume these URLs exist; use management/JMX mechanisms or a protected internal tool instead.
 
-Nếu expose endpoint, chỉ cho phép truy cập từ mạng quản trị hoặc qua xác thực/authorization phù hợp. Không expose `loggers` công khai. Người có quyền thay đổi level có thể bật `TRACE`, làm tăng dung lượng log hoặc khiến dữ liệu nhạy cảm xuất hiện. Ghi audit người thay đổi, logger, level cũ/mới và thời gian thay đổi.
+If the endpoint is exposed, allow access only from management networks or via proper authentication/authorization. Never expose `loggers` publicly. Anyone permitted to change levels could turn on `TRACE`, ballooning log volume or exposing sensitive data. Audit who made the change, which logger, old/new levels, and the timestamp.
 
-## Ghi log vào file và giới hạn dung lượng
+## Writing Logs to Files and Limiting Disk Usage
 
-Spring Boot mặc định ghi log ra console. Để ghi thêm vào file, cấu hình `logging.file.name` hoặc `logging.file.path`:
+Spring Boot logs to the console by default. To also write to a file, configure `logging.file.name` or `logging.file.path`:
 
 ```yaml
 logging:
@@ -296,9 +296,9 @@ logging:
     name: logs/customer-cli.log
 ```
 
-Nếu chỉ đặt `logging.file.path`, Boot tạo `spring.log` trong thư mục đó. Nếu đặt cả `name` và `path`, `name` được dùng và `path` bị bỏ qua. File path tương đối được tính từ working directory.
+If only `logging.file.path` is set, Boot creates `spring.log` inside that directory. If both `name` and `path` are set, `name` is used and `path` is ignored. Relative file paths are resolved from the working directory.
 
-Với Logback, có thể cấu hình rolling policy bằng các property Spring Boot:
+With Logback, rolling policies can be configured via Spring Boot properties:
 
 ```yaml
 logging:
@@ -312,25 +312,25 @@ logging:
       max-history: 14
 ```
 
-Các property quan trọng:
+Key properties:
 
-| Property | Ý nghĩa |
+| Property | Meaning |
 |---|---|
-| `logging.logback.rollingpolicy.file-name-pattern` | Mẫu tên file archive |
-| `logging.logback.rollingpolicy.max-file-size` | Dung lượng tối đa trước khi rotate |
-| `logging.logback.rollingpolicy.total-size-cap` | Tổng dung lượng tối đa của các archive |
-| `logging.logback.rollingpolicy.max-history` | Số archive tối đa được giữ |
-| `logging.logback.rollingpolicy.clean-history-on-start` | Có dọn archive khi ứng dụng khởi động hay không |
+| `logging.logback.rollingpolicy.file-name-pattern` | Archive filename pattern |
+| `logging.logback.rollingpolicy.max-file-size` | Maximum size before rotation |
+| `logging.logback.rollingpolicy.total-size-cap` | Maximum combined size of archives |
+| `logging.logback.rollingpolicy.max-history` | Maximum number of archive files retained |
+| `logging.logback.rollingpolicy.clean-history-on-start` | Whether to clean archives on application startup |
 
-Spring Boot mặc định rotate file khi đạt 10 MB và mặc định giữ tối đa 7 archive với cấu hình Logback tiêu chuẩn. Giá trị ở ví dụ trên thay đổi chính sách đó. Chọn dung lượng và thời gian giữ theo dung lượng ổ đĩa, tần suất chạy CLI, yêu cầu audit và chính sách lưu trữ của tổ chức.
+Spring Boot rotates files by default at 10 MB and retains up to 7 archives under standard Logback configuration. The example values above customize that policy. Choose sizes and retention windows based on disk capacity, CLI invocation frequency, audit requirements, and organizational retention policies.
 
-Với CLI chạy một lần trong pipeline/container, thường phù hợp hơn khi ghi log ra console để runtime thu thập. Với CLI chạy lâu dài trên máy chủ, file log cần có rotation, quyền truy cập, backup và retention rõ ràng. Không để file log tăng vô hạn hoặc ghi vào thư mục có thể bị người dùng không tin cậy đọc.
+For one-shot CLIs running in pipelines/containers, logging to the console for runtime collection is usually preferable. For long-lived CLIs on servers, log files require clear rotation, access permissions, backups, and retention. Never let log files grow unbounded or write into directories readable by untrusted users.
 
-## Structured logging và correlation ID
+## Structured Logging and Correlation IDs
 
-Log dạng text dễ đọc trong terminal. Khi gửi log tới hệ thống tập trung, JSON có cấu trúc giúp lọc theo level, operation ID, service, logger và timestamp.
+Plain-text logs are easy to read in a terminal. When shipping logs to centralized systems, structured JSON enables filtering by level, operation ID, service, logger, and timestamp.
 
-Spring Boot 3.4 hỗ trợ các format JSON có sẵn như ECS, GELF và Logstash. Ví dụ bật ECS cho console và file:
+Spring Boot 3.4 supports built-in JSON formats such as ECS, GELF, and Logstash. Example enabling ECS for console and file:
 
 ```yaml
 logging:
@@ -345,9 +345,9 @@ logging:
         environment: production
 ```
 
-Nếu dùng custom Logback/Log4j2 configuration, cấu hình encoder/layout theo các system property mà Spring Boot cung cấp để structured logging hoạt động. Không giả định việc đổi format JSON tự động lọc secret; ứng dụng vẫn phải quyết định field nào được ghi.
+If using a custom Logback/Log4j2 configuration, configure encoders/layouts using the system properties provided by Spring Boot so structured logging works properly. Never assume switching to JSON automatically filters secrets; the application still decides which fields are logged.
 
-Với một command xử lý nhiều bước, thêm operation ID vào MDC để các log liên quan có thể tìm cùng nhau:
+For multi-step commands, put an operation ID in MDC so related log lines can be queried together:
 
 ```java
 import org.slf4j.Logger;
@@ -362,7 +362,7 @@ class ExportService {
         MDC.put("operationId", operationId);
         try {
             log.info("Export started");
-            // Thực hiện export.
+            // Perform export.
             log.info("Export completed");
         } finally {
             MDC.remove("operationId");
@@ -371,135 +371,135 @@ class ExportService {
 }
 ```
 
-Xóa MDC trong `finally` để tránh dữ liệu của command trước xuất hiện trong log của tác vụ tiếp theo khi thread được tái sử dụng. Không đưa access token, email, số tài khoản hoặc PII vào correlation ID. Dùng ID ngẫu nhiên/opaque và chỉ ghi metadata tối thiểu.
+Clear MDC in `finally` so data from a previous command does not appear in logs of a subsequent task when threads are reused. Never put access tokens, emails, account numbers, or PII into correlation IDs. Use random/opaque IDs and log only minimal metadata.
 
-## Bảo vệ log khi bật DEBUG/TRACE
+## Protecting Logs When DEBUG/TRACE Is Enabled
 
-Debug log có thể chứa nhiều thông tin hơn dự kiến: SQL, query parameter, header, file path, nội dung request, cấu hình hoặc dữ liệu người dùng. Trước khi bật level cao, xác định logger nào có thể in dữ liệu nhạy cảm.
+Debug logs can capture more data than expected: SQL, query parameters, headers, file paths, request contents, configuration, or user data. Before enabling high verbosity, identify which loggers might print sensitive data.
 
-Không ghi trực tiếp:
+Never log directly:
 
-- Password, API token, refresh token, cookie, session ID hoặc Authorization header.
-- Private key, encryption key, database connection string có credential.
-- Dữ liệu cá nhân nhạy cảm hoặc payload đầy đủ khi không cần thiết.
-- Nội dung file import/export chứa thông tin khách hàng.
-- Toàn bộ object có `toString()` chứa trường bí mật.
+- Passwords, API tokens, refresh tokens, cookies, session IDs, or Authorization headers.
+- Private keys, encryption keys, or database connection strings containing credentials.
+- Sensitive personal data or full payloads when unnecessary.
+- Import/export file contents containing customer information.
+- Entire objects whose `toString()` exposes secret fields.
 
-Nên ghi metadata đã chọn lọc:
+Log allowlisted metadata instead:
 
 ```java
-// Không an toàn: request.toString() có thể chứa token và dữ liệu cá nhân.
+// Unsafe: request.toString() may contain tokens and personal data.
 log.debug("Remote request: {}", request);
 
-// Tốt hơn: chỉ ghi thông tin vận hành đã được allowlist.
+// Better: log only allowlisted operational metadata.
 log.debug("Calling remote API operationId={} method={} target={}",
         operationId, "POST", "/customers/import");
 ```
 
-Dữ liệu do người dùng nhập có thể chứa ký tự xuống dòng hoặc delimiter. Sanitize/encode dữ liệu không tin cậy trước khi ghi log để tránh log injection. Parameterized logging giữ message template ổn định nhưng tự nó không ngăn CR/LF injection; structured encoder cần escape giá trị đúng định dạng.
+User-supplied data can contain newline characters or delimiters. Sanitize/encode untrusted data before logging to prevent log injection. Parameterized logging keeps message templates stable but does not by itself prevent CR/LF injection; structured encoders must escape values according to the format.
 
-Một số logger SQL hoặc HTTP có thể ghi query và bind value. Chỉ bật chúng khi đã hiểu nội dung sẽ được ghi và có dữ liệu thử không nhạy cảm. Đặc biệt, không bật trace bind parameter trong production chỉ để xem một câu query.
+Some SQL or HTTP loggers can record queries and bind values. Enable them only once you understand what will be logged and are testing with non-sensitive data. In particular, never enable bind parameter tracing in production just to inspect a query.
 
-## Quy ước log cho command Spring Shell
+## Logging Conventions for Spring Shell Commands
 
-Đối với mỗi command, nên thống nhất các mốc sau:
+For each command, standardize the following milestones:
 
-| Thời điểm | Level | Field nên ghi |
+| Moment | Level | Fields to Log |
 |---|---|---|
-| Bắt đầu command | `INFO` | command name, operation ID, actor ID đã được phép ghi, profile |
-| Đã validate input | `DEBUG` | loại operation, số lượng input, lựa chọn xử lý đã được lọc |
-| Gọi dependency | `DEBUG` | service name, attempt, duration hoặc endpoint alias không nhạy cảm |
-| Có retry/fallback | `WARN` | nguyên nhân an toàn, attempt, quyết định tiếp theo |
-| Thành công | `INFO` | operation ID, số lượng xử lý, duration |
-| Thất bại | `ERROR` | operation ID, error code, exception |
+| Command start | `INFO` | command name, operation ID, loggable actor ID, profile |
+| Input validated | `DEBUG` | operation type, input counts, filtered processing options |
+| Calling dependency | `DEBUG` | service name, attempt, duration, or non-sensitive endpoint alias |
+| Retry/fallback | `WARN` | safe reason, attempt, next decision |
+| Success | `INFO` | operation ID, processed count, duration |
+| Failure | `ERROR` | operation ID, error code, exception |
 
-Không log cùng một exception ở mọi tầng. Nếu service đã ghi stack trace rồi command cũng ghi lại, log sẽ bị trùng. Chọn một tầng chịu trách nhiệm ghi exception đầy đủ; tầng khác có thể trả thông báo ngắn cho người dùng kèm operation ID.
+Do not log the same exception at every layer. If the service logs the stack trace and the command logs it again, logs are duplicated. Pick one layer responsible for logging the full exception; other layers can return a concise user message with the operation ID.
 
-Thông báo người dùng nên hữu ích nhưng không tiết lộ chi tiết nội bộ:
+User messages should be helpful without exposing internal details:
 
 ```text
-Không thể kết nối dịch vụ khách hàng. Mã tham chiếu: op-7f3a.
-Kiểm tra kết nối mạng hoặc xem log vận hành để biết chi tiết.
+Unable to connect to customer service. Reference ID: op-7f3a.
+Check network connectivity or see operational logs for details.
 ```
 
-Log nội bộ có thể chứa exception và stack trace cần thiết, nhưng vẫn phải loại bỏ secret và payload không cần thiết.
+Internal logs can include the necessary exception and stack trace, while still omitting secrets and unnecessary payloads.
 
-## Kiểm tra cấu hình log đang có hiệu lực
+## Inspecting Effective Logging Configuration
 
-Khi log không xuất hiện hoặc có quá nhiều log, kiểm tra theo thứ tự:
+When logs are missing or too noisy, check in order:
 
-1. Profile nào đang active?
-2. `logging.level.root` đang là gì?
-3. Logger cụ thể có level riêng hay đang kế thừa từ parent?
-4. Có command-line argument, environment variable hoặc external config ghi đè không?
-5. Ứng dụng dùng Logback, Log4j2 hay JUL?
-6. Log đang đi tới console, file hay appender khác?
-7. Nếu có Actuator, xem `configuredLevel` và `effectiveLevel` của logger.
+1. Which profile is active?
+2. What is `logging.level.root` set to?
+3. Does the specific logger have its own level or inherit from a parent?
+4. Is a command-line argument, environment variable, or external config overriding it?
+5. Is the application using Logback, Log4j2, or JUL?
+6. Are logs going to console, file, or another appender?
+7. If Actuator is present, inspect `configuredLevel` and `effectiveLevel` of the logger.
 
-Actuator `GET /actuator/loggers/{logger-name}` trả level đã cấu hình và level hiệu lực. Nếu `configuredLevel` rỗng, logger thường kế thừa từ ancestor; `effectiveLevel` cho biết level thực tế được dùng.
+Actuator's `GET /actuator/loggers/{logger-name}` returns both the configured level and effective level. If `configuredLevel` is null, the logger typically inherits from an ancestor; `effectiveLevel` shows the level actually in effect.
 
-Với cấu hình file, kiểm tra `logging.file.name`, `logging.file.path`, quyền ghi thư mục và working directory. Với cấu hình Logback tùy chỉnh, kiểm tra logger có appender đúng và `additivity` có làm log bị ghi trùng hay không.
+For file configuration, check `logging.file.name`, `logging.file.path`, directory write permissions, and the working directory. For custom Logback configs, verify that loggers have the right appenders and whether `additivity` causes duplicate log entries.
 
-## Ma trận kiểm thử logging
+## Logging Verification Matrix
 
-| Kịch bản | Điều cần xác nhận |
+| Scenario | What to Verify |
 |---|---|
-| Root `INFO` | `INFO`, `WARN`, `ERROR` xuất hiện; `DEBUG`/`TRACE` không xuất hiện |
-| Package ứng dụng `DEBUG` | Chỉ package được chọn tăng chi tiết |
-| Logger con có level riêng | Level con ghi đè level kế thừa |
-| `--debug` lúc startup | Logger lõi tăng thông tin; logger app không tự động thành DEBUG |
-| `--trace` lúc startup | Chỉ tập logger Boot chọn được trace |
-| Profile `dev` | Package được chỉ định ở DEBUG/TRACE |
-| Profile `prod` | Root và app giữ level vận hành đã định |
-| Environment override | Package-level logger nhận đúng env var |
-| File output | Log được ghi đúng đường dẫn và có rotation |
-| Structured JSON | Mỗi event parse được và có field cần thiết |
-| MDC | Operation ID xuất hiện đúng các dòng liên quan và được xóa sau operation |
-| Secret sentinel | Password/token giả không xuất hiện trong console, file, exception hoặc JSON |
-| CR/LF input | Dữ liệu không thể giả mạo thêm log record |
-| Actuator logger endpoint | Chỉ principal được phép mới xem/đổi level |
-| CLI output redirect | Log không làm hỏng JSON/CSV hoặc script output |
+| Root `INFO` | `INFO`, `WARN`, `ERROR` appear; `DEBUG`/`TRACE` do not appear |
+| Application package `DEBUG` | Only the selected package increases verbosity |
+| Child logger with explicit level | Child level overrides inherited level |
+| `--debug` at startup | Core loggers increase detail; app loggers do not automatically become DEBUG |
+| `--trace` at startup | Only Boot's selected core loggers emit trace |
+| `dev` profile | Designated packages run at DEBUG/TRACE |
+| `prod` profile | Root and app keep defined operational levels |
+| Environment override | Package-level logger picks up the env var |
+| File output | Logs write to the expected path with rotation |
+| Structured JSON | Each event parses cleanly and includes required fields |
+| MDC | Operation ID appears on related lines and is cleared after the operation |
+| Secret sentinel | Dummy password/token never appears in console, file, exceptions, or JSON |
+| CR/LF input | Input cannot forge extra log records |
+| Actuator logger endpoint | Only authorized principals can view/change levels |
+| CLI output redirection | Logs do not corrupt JSON/CSV or script output |
 
-Nên dùng một chuỗi sentinel giả trong test, ví dụ `fake-token-do-not-log`, rồi tìm chuỗi đó trong log capture và output. Không dùng credential thật trong test hoặc khi chụp màn hình hỗ trợ.
+Use a dummy sentinel string in tests, such as `fake-token-do-not-log`, and search for it in captured logs and output. Never use real credentials in tests or support screenshots.
 
-## Lỗi thường gặp
+## Common Mistakes
 
-| Biểu hiện | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Thêm `--debug` nhưng log app vẫn ở INFO | `--debug` chỉ cấu hình một tập logger lõi | Đặt `logging.level.<package>=DEBUG` |
-| Bật DEBUG root làm log quá nhiều | Tất cả logger con kế thừa DEBUG | Giữ root INFO, tăng level package/group cụ thể |
-| Environment variable không đổi logger theo class | Relaxed binding chuyển tên biến thành chữ thường | Dùng file config hoặc `SPRING_APPLICATION_JSON` cho class logger |
-| Profile dev không có tác dụng | Profile chưa active hoặc bị nguồn ưu tiên cao hơn ghi đè | Kiểm tra active profiles và property source |
-| Không thấy file log | Chưa đặt `logging.file.name/path`, sai working directory hoặc thiếu quyền ghi | Kiểm tra property và quyền thư mục |
-| File log tăng vô hạn | Chưa cấu hình rotation hoặc dùng logging system khác Logback | Cấu hình rolling policy tương ứng với logging backend |
-| Log bị lặp | Appender gắn ở logger con và root, additivity không phù hợp | Kiểm tra logger hierarchy và appender references |
-| Bật SQL debug làm lộ dữ liệu | Logger query/bind ghi câu lệnh và parameter | Chỉ bật có kiểm soát, lọc dữ liệu và tắt sau điều tra |
-| Log làm hỏng output command | Log console trộn với JSON/CSV hoặc bảng | Tách stream/appender, ghi file hoặc stderr và kiểm thử redirect |
-| JSON log vẫn chứa secret | Structured format không tự redaction | Allowlist field và loại bỏ secret trước khi log |
-| Log bị giả mạo nhiều dòng | Input chứa CR/LF hoặc delimiter | Sanitize/encode input và giới hạn độ dài |
-| Actuator logger endpoint bị truy cập trái phép | Expose endpoint không có auth/network restriction | Giới hạn management endpoint và audit thay đổi level |
+| Added `--debug` but app logs stay at INFO | `--debug` configures only a core set of loggers | Set `logging.level.<package>=DEBUG` |
+| Enabling root DEBUG floods logs | All child loggers inherit DEBUG | Keep root INFO; raise levels for specific packages/groups |
+| Environment variable does not change class logger | Relaxed binding lowercases variable names | Use config files or `SPRING_APPLICATION_JSON` for class loggers |
+| `dev` profile has no effect | Profile not active or overridden by a higher-precedence source | Check active profiles and property sources |
+| Log file is missing | `logging.file.name/path` unset, wrong working directory, or missing write permissions | Check properties and directory permissions |
+| Log file grows unbounded | Rotation not configured or using a logging backend other than Logback | Configure rolling policy for your logging backend |
+| Duplicate log entries | Appender attached to both child and root loggers with inappropriate additivity | Inspect logger hierarchy and appender references |
+| Enabling SQL debug exposes data | Query/bind loggers print statements and parameters | Enable under strict control, filter data, and disable after investigation |
+| Logs corrupt command output | Console logs mix with JSON/CSV or tables | Separate streams/appenders, write to file or stderr, and test redirection |
+| JSON logs still contain secrets | Structured formats do not redact automatically | Allowlist fields and strip secrets before logging |
+| Forged multi-line log entries | Input contains CR/LF or delimiters | Sanitize/encode inputs and bound length |
+| Unauthorized access to Actuator logger endpoint | Endpoint exposed without auth/network restrictions | Restrict management endpoints and audit level changes |
 
-## Quy trình vận hành debug
+## Debugging Operational Workflow
 
-1. Dùng `INFO` làm mức mặc định cho root và package ứng dụng.
-2. Ghi `WARN` cho tình huống bất thường có thể phục hồi và `ERROR` cho thao tác thất bại.
-3. Định nghĩa logging groups cho các module thường được điều tra cùng nhau.
-4. Tách profile `dev` và `prod`; không đưa `DEBUG`/`TRACE` toàn cục vào cấu hình production.
-5. Khi cần debug, tăng level cho package/group nhỏ nhất và đặt thời hạn tắt.
-6. Chỉ dùng `--debug`/`--trace` khi cần chẩn đoán logger lõi của Spring Boot.
-7. Dùng file rotation hoặc structured logging phù hợp với môi trường triển khai.
-8. Gắn operation/correlation ID nhưng không đưa PII hoặc secret vào MDC.
-9. Kiểm tra redaction, log injection, quyền đọc và retention trước khi chia sẻ log.
-10. Khôi phục level ban đầu, ghi audit thay đổi và xác nhận log volume đã trở lại bình thường.
+1. Use `INFO` as the default level for root and application packages.
+2. Log `WARN` for recoverable anomalies and `ERROR` for failed operations.
+3. Define logging groups for modules frequently investigated together.
+4. Separate `dev` and `prod` profiles; never put global `DEBUG`/`TRACE` in production config.
+5. When debugging is needed, raise levels for the narrowest package/group and set a disable deadline.
+6. Use `--debug`/`--trace` only when diagnosing Spring Boot core loggers.
+7. Use file rotation or structured logging suitable for the deployment environment.
+8. Attach operation/correlation IDs, but never put PII or secrets into MDC.
+9. Verify redaction, log injection protection, read permissions, and retention before sharing logs.
+10. Restore original levels, audit the change, and verify log volume returns to normal.
 
-Quy ước level tốt giúp terminal giữ được thông tin hữu ích, còn log vận hành vẫn đủ chi tiết để điều tra. Đặt mặc định ổn định, tăng mức log đúng phạm vi và luôn kiểm tra nội dung nhạy cảm trước khi phát hành hoặc chia sẻ log.
+Good log level conventions keep the terminal focused on useful information while keeping operational logs detailed enough for investigation. Set stable defaults, scope verbosity increases tightly, and always check for sensitive content before releasing or sharing logs.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Boot 3.4 — Logging](https://docs.spring.io/spring-boot/3.4/reference/features/logging.html): default console logging, `--debug`/`--trace`, levels, logging groups, file output, rolling policy và structured logging.
-- [Spring Boot 3.4 — Externalized Configuration](https://docs.spring.io/spring-boot/3.4/reference/features/external-config.html): property source precedence, command-line properties, external config và profile-specific files.
-- [Spring Boot 3.4 — Profiles](https://docs.spring.io/spring-boot/3.4/reference/features/profiles.html): active profiles và profile-specific configuration.
-- [Spring Boot 3.4 — Actuator Loggers Endpoint](https://docs.spring.io/spring-boot/3.4/api/rest/actuator/loggers.html): xem, đặt và xóa logger level lúc runtime.
-- [Logback Manual — Architecture](https://logback.qos.ch/manual/architecture.html): logger hierarchy, level inheritance và quy tắc chọn log event.
-- [Logback Manual — Configuration](https://logback.qos.ch/manual/configuration.html): cấu hình logger, appender, level và additivity.
-- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): dữ liệu cần loại bỏ/che, log injection, bảo vệ, giám sát và retention của log.
+- [Spring Boot 3.4 — Logging](https://docs.spring.io/spring-boot/3.4/reference/features/logging.html): default console logging, `--debug`/`--trace`, levels, logging groups, file output, rolling policies, and structured logging.
+- [Spring Boot 3.4 — Externalized Configuration](https://docs.spring.io/spring-boot/3.4/reference/features/external-config.html): property source precedence, command-line properties, external config, and profile-specific files.
+- [Spring Boot 3.4 — Profiles](https://docs.spring.io/spring-boot/3.4/reference/features/profiles.html): active profiles and profile-specific configuration.
+- [Spring Boot 3.4 — Actuator Loggers Endpoint](https://docs.spring.io/spring-boot/3.4/api/rest/actuator/loggers.html): viewing, setting, and clearing logger levels at runtime.
+- [Logback Manual — Architecture](https://logback.qos.ch/manual/architecture.html): logger hierarchy, level inheritance, and log event selection rules.
+- [Logback Manual — Configuration](https://logback.qos.ch/manual/configuration.html): configuring loggers, appenders, levels, and additivity.
+- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): data to omit/mask, log injection, protection, monitoring, and log retention.

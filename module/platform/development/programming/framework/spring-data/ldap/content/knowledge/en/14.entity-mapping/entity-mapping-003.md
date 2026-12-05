@@ -1,21 +1,21 @@
-# Định nghĩa thực thể bằng @Entry và các objectClasses
+# Defining Entities with `@Entry` and `objectClasses`
 
-> **Chương:** Ánh xạ thực thể  
-> **Module:** SPRING_DATA_LDAP — truy cập directory bằng Spring Data LDAP repository và Spring LDAP, ánh xạ LDAP entry phân cấp thành đối tượng Java để truy vấn, CRUD và kiểm thử.
+> **Chapter:** Entity Mapping  
+> **Module:** SPRING_DATA_LDAP — accessing directories with Spring Data LDAP repositories and Spring LDAP, mapping hierarchical LDAP entries to Java objects for querying, CRUD, and testing.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích sự khác nhau giữa **LDAP entry**, **`objectClass` trong schema** và **Java entity được đánh dấu `@Entry`**.
-2. Khai báo đúng `@Entry(objectClasses = {...}, base = "...")`, `@Id`, `@Attribute`, `@DnAttribute` và `@Transient` cho một entity Spring Data LDAP.
-3. Đọc chuỗi lớp `top → person → organizationalPerson → inetOrgPerson`, xác định những thuộc tính `MUST` và `MAY`, từ đó tránh lỗi schema khi tạo entry.
-4. Hiểu cách các thành phần DN, RDN và base DN được kết hợp khi ánh xạ hoặc tạo mới entry.
-5. Sử dụng entity trong `LdapRepository` hoặc `LdapTemplate`, xác minh kết quả với directory test và chẩn đoán các lỗi mapping thường gặp.
+1. Explain the differences between an **LDAP entry**, an **`objectClass` in the schema**, and a **Java entity annotated with `@Entry`**.
+2. Correctly declare `@Entry(objectClasses = {...}, base = "...")`, `@Id`, `@Attribute`, `@DnAttribute`, and `@Transient` for a Spring Data LDAP entity.
+3. Read the class chain `top → person → organizationalPerson → inetOrgPerson`, identify `MUST` and `MAY` attributes, and avoid schema errors when creating entries.
+4. Understand how DN, RDN, and base DN components combine when mapping or creating new entries.
+5. Use the entity in `LdapRepository` or `LdapTemplate`, verify results with a test directory, and diagnose common mapping errors.
 
-## 1. Từ LDAP entry đến Java entity
+## 1. From LDAP Entry to Java Entity
 
-Giả sử LDAP server quản lý người dùng dưới nhánh `ou=people,dc=example,dc=org`. Một entry có thể được biểu diễn bằng LDIF:
+Suppose an LDAP server manages users under the `ou=people,dc=example,dc=org` branch. An entry can be represented in LDIF:
 
 ```ldif
 dn: uid=linh,ou=people,dc=example,dc=org
@@ -29,13 +29,13 @@ sn: Nguyen
 mail: linh@example.org
 ```
 
-Entry này gồm **DN** định vị entry trong cây (Directory Information Tree — DIT), các thuộc tính có tên/giá trị và danh sách `objectClass` xác định quy tắc schema áp dụng.
+This entry consists of a **DN** locating the entry in the tree (Directory Information Tree — DIT), named/valued attributes, and a list of `objectClass` values determining the applicable schema rules.
 
-Trong Java, ta muốn làm việc với một đối tượng như `DirectoryPerson`, có các field `uid`, `commonName`, `surname` và `email`. **Object-Directory Mapping (ODM)** của Spring LDAP giúp chuyển đổi giữa field Java và attribute LDAP.
+In Java, we want to work with an object like `DirectoryPerson`, having fields `uid`, `commonName`, `surname`, and `email`. Spring LDAP's **Object-Directory Mapping (ODM)** converts between Java fields and LDAP attributes.
 
 ```mermaid
 flowchart LR
-    A["LDAP directory: entry có DN và attributes"] --> B["Spring LDAP ODM mapper"]
+    A["LDAP directory: entry with DN and attributes"] --> B["Spring LDAP ODM mapper"]
     B --> C["Java entity @Entry"]
     C --> D["Spring Data LDAP: LdapRepository"]
     C --> E["Spring LDAP: LdapTemplate"]
@@ -43,26 +43,26 @@ flowchart LR
     E --> F
 ```
 
-**`@Entry` không tạo ra một LDAP schema mới.** Annotation chỉ mô tả loại entry mà Java class quản lý. **Directory server** vẫn là nơi kiểm tra schema, DN, thuộc tính hợp lệ và quyền khi ghi dữ liệu.
+**`@Entry` does not create a new LDAP schema.** The annotation only describes the type of entry managed by the Java class. **The directory server** remains responsible for validating the schema, DN, valid attributes, and permissions when writing data.
 
-## 2. `objectClass` là gì và vì sao entity phải khai báo đủ?
+## 2. What Is `objectClass` and Why Must the Entity Declare Enough of Them?
 
-`objectClass` là thuộc tính đa trị của LDAP entry. Các lớp trong đó thuộc ba loại:
+`objectClass` is a multi-valued attribute of an LDAP entry. Its classes fall into three categories:
 
-| Loại | Vai trò | Ví dụ |
+| Kind | Role | Examples |
 | --- | --- | --- |
-| `ABSTRACT` | Lớp trừu tượng cung cấp đặc tính cơ sở cho lớp khác | `top` |
-| `STRUCTURAL` | Mô tả loại đối tượng chính, tham gia quy tắc tổ chức DIT | `person`, `organizationalPerson`, `inetOrgPerson` |
-| `AUXILIARY` | Bổ sung thuộc tính cho structural entry nếu schema và DIT content rules cho phép | Lớp phụ trợ do directory hỗ trợ |
+| `ABSTRACT` | Abstract class providing base characteristics for other classes | `top` |
+| `STRUCTURAL` | Describes the primary object type, participates in DIT organization rules | `person`, `organizationalPerson`, `inetOrgPerson` |
+| `AUXILIARY` | Adds attributes to a structural entry if allowed by the schema and DIT content rules | Auxiliary classes supported by the directory |
 
-Mỗi định nghĩa object class có thể chỉ ra:
+Each object class definition can specify:
 
-- `SUP`: lớp cha, nơi các quy định được **kế thừa**.
-- `MUST`: những thuộc tính **bắt buộc phải hiện diện và hợp lệ**.
-- `MAY`: những thuộc tính được phép có nhưng không bắt buộc theo schema.
-- Cùng với đó là OID, tên lớp và các quy tắc liên quan.
+- `SUP`: superclass from which rules are **inherited**.
+- `MUST`: attributes that **must be present and valid**.
+- `MAY`: attributes that are permitted but not required by the schema.
+- Along with the OID, class name, and related rules.
 
-Theo RFC 4512, một object entry có **một chuỗi structural class** với một lớp cụ thể nhất. Ví dụ:
+According to RFC 4512, an object entry has **one structural class chain** with one most-specific class. For example:
 
 ```mermaid
 flowchart TD
@@ -71,22 +71,22 @@ flowchart TD
     C --> D["inetOrgPerson — STRUCTURAL; MAY uid, mail, givenName..."]
 ```
 
-Các lớp `person`, `organizationalPerson`, `inetOrgPerson` không xung đột vì chúng ở cùng một chuỗi kế thừa. Ngược lại, ghép `inetOrgPerson` và `organizationalUnit` thành hai structural class độc lập trong một entry là trái mô hình chuẩn.
+The classes `person`, `organizationalPerson`, and `inetOrgPerson` do not conflict because they lie in the same inheritance chain. Conversely, combining `inetOrgPerson` and `organizationalUnit` as two independent structural classes on one entry violates the standard model.
 
-### Thuộc tính bắt buộc của `inetOrgPerson`
+### Required attributes of `inetOrgPerson`
 
-| Thuộc tính | Vai trò | Theo schema chuẩn |
+| Attribute | Role | Per Standard Schema |
 | --- | --- | --- |
-| `objectClass` | Xác định các lớp mà entry thuộc về | Bắt buộc cho mọi entry qua `top` |
-| `cn` | Common name | `MUST`, kế thừa từ `person` |
-| `sn` | Surname | `MUST`, kế thừa từ `person` |
-| `uid` | User identifier | `MAY` theo `inetOrgPerson`; cần nếu đặt RDN `uid=...` |
-| `mail` | Email | `MAY` theo `inetOrgPerson` |
-| `givenName` | Given name | `MAY` theo `inetOrgPerson` |
+| `objectClass` | Identifies the classes the entry belongs to | Required for every entry via `top` |
+| `cn` | Common name | `MUST`, inherited from `person` |
+| `sn` | Surname | `MUST`, inherited from `person` |
+| `uid` | User identifier | `MAY` per `inetOrgPerson`; needed if using RDN `uid=...` |
+| `mail` | Email | `MAY` per `inetOrgPerson` |
+| `givenName` | Given name | `MAY` per `inetOrgPerson` |
 
-Đừng nhầm **bắt buộc theo schema** với **bắt buộc theo nghiệp vụ**. Chẳng hạn, công ty có thể yêu cầu email không được để trống dù `mail` chỉ là `MAY` trong RFC 2798. Với entry mang RDN `uid=linh`, thuộc tính `uid` còn chịu quy tắc đặt tên, dù không phải `MUST` do lớp `inetOrgPerson` quy định.
+Do not confuse **schema-required** with **business-required**. For instance, a company may require an email not to be blank even though `mail` is only `MAY` in RFC 2798. For an entry with RDN `uid=linh`, the `uid` attribute is also subject to naming rules, even though it is not a `MUST` specified by `inetOrgPerson`.
 
-RFC LDAP cho phép server tự bổ sung thông tin lớp cha trong một số trường hợp, nhưng tài liệu ODM của Spring LDAP hướng dẫn **khai báo các object classes liên quan đến những field mà entity muốn quản lý**. Khi tạo entry mới bằng ODM, **chỉ những object classes được liệt kê trong `@Entry`** được mapper sử dụng. Vì vậy, một entity dự định quản lý `uid` và `mail` của `inetOrgPerson` nên khai báo đầy đủ chuỗi:
+LDAP RFCs allow servers to automatically populate superclass information in some cases, but Spring LDAP ODM documentation recommends **declaring the object classes relevant to the fields the entity manages**. When creating a new entry with ODM, **only the object classes listed in `@Entry`** are used by the mapper. Therefore, an entity intended to manage `uid` and `mail` of `inetOrgPerson` should declare the full chain:
 
 ```java
 @Entry(objectClasses = {
@@ -94,13 +94,13 @@ RFC LDAP cho phép server tự bổ sung thông tin lớp cha trong một số t
 })
 ```
 
-Không thêm các class chỉ để “cho phép” một thuộc tính bất kỳ. Với attribute của một auxiliary class hoặc schema tùy chỉnh, phải kiểm tra lớp, các `MUST` đi kèm, luật kết hợp và ACL của directory.
+Do not add classes merely to "allow" an arbitrary attribute. For attributes from an auxiliary class or custom schema, you must verify the class, its accompanying `MUST` attributes, combination rules, and directory ACLs.
 
-Nguồn chuẩn: [RFC 4512 — Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512.html), [RFC 4519 — Schema for User Applications](https://www.rfc-editor.org/rfc/rfc4519.html), [RFC 2798 — inetOrgPerson](https://www.rfc-editor.org/rfc/rfc2798.html).
+Standard sources: [RFC 4512 — Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512.html), [RFC 4519 — Schema for User Applications](https://www.rfc-editor.org/rfc/rfc4519.html), [RFC 2798 — inetOrgPerson](https://www.rfc-editor.org/rfc/rfc2798.html).
 
-## 3. Cấu trúc và ý nghĩa của `@Entry`
+## 3. Structure and Meaning of `@Entry`
 
-`@Entry` thuộc package **`org.springframework.ldap.odm.annotations`**. Nó dùng ở **mức class**, với hai thành phần chính:
+`@Entry` belongs to package **`org.springframework.ldap.odm.annotations`**. It is used at the **class level**, with two main properties:
 
 ```java
 @Entry(
@@ -112,12 +112,12 @@ public class DirectoryPerson {
 }
 ```
 
-| Thành phần | Bắt buộc? | Ý nghĩa |
+| Property | Required? | Meaning |
 | --- | --- | --- |
-| `objectClasses` | **Có** | Danh sách tên object class mà entity quản lý, dùng khi ODM ánh xạ và tạo entry |
-| `base` | Không; mặc định chuỗi rỗng | DN gốc dành cho các entry của class; được thêm vào DN tính từ `@DnAttribute` khi ODM tạo/tìm entry |
+| `objectClasses` | **Yes** | List of object class names managed by the entity, used when ODM maps and creates entries |
+| `base` | No; defaults to empty string | Root DN for entries of this class; appended to the DN computed from `@DnAttribute` when ODM creates/finds entries |
 
-`@Entry.base` là một DN có thể viết **tương đối** so với base của `ContextSource`. Ví dụ:
+`@Entry.base` is a DN that can be written **relative** to the `ContextSource` base. For example:
 
 ```yaml
 spring:
@@ -128,30 +128,30 @@ spring:
     password: "${LDAP_BIND_PASSWORD}"
 ```
 
-Nếu entity có `@Entry(base="ou=people")` và RDN là `uid=linh`, DN đích trong directory là:
+If an entity has `@Entry(base="ou=people")` and the RDN is `uid=linh`, the target DN in the directory is:
 
 ```text
 uid=linh,ou=people,dc=example,dc=org
 |-- RDN --| | Entry base | | ContextSource base |
 ```
 
-Không đưa lại `dc=example,dc=org` vào `@Entry.base` khi `ContextSource` đã cấu hình hậu tố đó: nếu lặp base, thao tác có thể tìm hoặc tạo sai đường dẫn.
+Do not include `dc=example,dc=org` again in `@Entry.base` when `ContextSource` already configures that suffix: if the base is duplicated, operations may search or create the wrong path.
 
-`spring.ldap.urls` ở đây là ví dụ phát triển cục bộ; môi trường thật cần cấu hình endpoint, LDAPS/StartTLS và xác thực chứng chỉ theo directory. Các biến môi trường chứa mật khẩu không được commit hay in ra log.
+`spring.ldap.urls` here is a local development example; real environments need configured endpoints, LDAPS/StartTLS, and certificate validation matching the directory. Environment variables holding passwords must not be committed or printed to logs.
 
-### Chọn lớp và base theo loại entry
+### Choosing classes and base by entry type
 
-| Entity Java | `@Entry.objectClasses` | `@Entry.base` | Ví dụ DN |
+| Java Entity | `@Entry.objectClasses` | `@Entry.base` | DN Example |
 | --- | --- | --- | --- |
 | `DirectoryPerson` | `top`, `person`, `organizationalPerson`, `inetOrgPerson` | `ou=people` | `uid=linh,ou=people,dc=example,dc=org` |
 | `DirectoryGroup` | `top`, `groupOfNames` | `ou=groups` | `cn=developers,ou=groups,dc=example,dc=org` |
-| `DirectoryUnit` | `top`, `organizationalUnit` | Tùy cấu trúc | `ou=people,dc=example,dc=org` |
+| `DirectoryUnit` | `top`, `organizationalUnit` | Depends on structure | `ou=people,dc=example,dc=org` |
 
-`@Entry` không tạo entry cha `ou=people` hoặc `ou=groups`. **Parent DN phải tồn tại** nếu muốn tạo child entry.
+`@Entry` does not create parent entries `ou=people` or `ou=groups`. **The parent DN must exist** if you want to create child entries.
 
-## 4. Định nghĩa entity hoàn chỉnh: `DirectoryPerson`
+## 4. Complete Entity Definition: `DirectoryPerson`
 
-Dưới đây là một entity ODM có thể dùng để đọc và ghi entry `inetOrgPerson` theo ví dụ phía trên. Giả sử `ContextSource` được cấu hình base `dc=example,dc=org` và cây `ou=people` đã tồn tại.
+Below is an ODM entity that can read and write `inetOrgPerson` entries following the example above. Assume `ContextSource` is configured with base `dc=example,dc=org` and the `ou=people` subtree already exists.
 
 ```java
 package com.example.directory.ldap;
@@ -175,7 +175,7 @@ public class DirectoryPerson {
     @Id
     private Name dn;
 
-    // Dùng uid làm RDN; index=0 là thành phần sát Entry.base.
+    // Use uid as RDN; index=0 is the component closest to Entry.base.
     @Attribute(name = "uid")
     @DnAttribute(value = "uid", index = 0)
     private String uid;
@@ -189,7 +189,7 @@ public class DirectoryPerson {
     @Attribute(name = "mail")
     private String email;
 
-    // Không có attribute displayText trong LDAP schema.
+    // No displayText attribute in the LDAP schema.
     @Transient
     private String displayText;
 
@@ -231,36 +231,36 @@ public class DirectoryPerson {
 }
 ```
 
-### Giải thích từng annotation
+### Explanation of each annotation
 
-| Annotation | Áp dụng lên | Ý nghĩa trong ví dụ |
+| Annotation | Applied To | Meaning in This Example |
 | --- | --- | --- |
-| `@Entry` | Class | Khai báo các object classes và base DN tương đối |
-| `@Id` | Field `Name dn` | Ánh xạ **Distinguished Name**; bắt buộc với ODM entity |
-| `@DnAttribute(value="uid", index=0)` | Field `String uid` | Ánh xạ thành phần RDN `uid=...`; index giúp ODM tính DN |
-| `@Attribute(name="uid")` | Field `uid` | Lưu cùng giá trị vào attribute `uid` của entry |
-| `@Attribute(name="cn")` | Field `commonName` | Ánh xạ tên field Java sang LDAP attribute `cn` |
-| `@Attribute(name="sn")` | Field `surname` | Ánh xạ vào attribute `sn` bắt buộc |
-| `@Attribute(name="mail")` | Field `email` | Ánh xạ attribute tùy chọn `mail` |
-| `@Transient` | Field `displayText` | Không cố ghi field nội bộ sang LDAP |
+| `@Entry` | Class | Declares the object classes and relative base DN |
+| `@Id` | Field `Name dn` | Maps the **Distinguished Name**; required for ODM entities |
+| `@DnAttribute(value="uid", index=0)` | Field `String uid` | Maps the `uid=...` RDN component; index enables ODM to compute the DN |
+| `@Attribute(name="uid")` | Field `uid` | Stores the same value in the entry's `uid` attribute |
+| `@Attribute(name="cn")` | Field `commonName` | Maps the Java field name to LDAP attribute `cn` |
+| `@Attribute(name="sn")` | Field `surname` | Maps to the required `sn` attribute |
+| `@Attribute(name="mail")` | Field `email` | Maps the optional `mail` attribute |
+| `@Transient` | Field `displayText` | Prevents attempting to write an internal field to LDAP |
 
-**Import quan trọng:** `@Id` ở đây là `org.springframework.ldap.odm.annotations.Id`; không dùng `jakarta.persistence.Id` hoặc `org.springframework.data.annotation.Id`. LDAP ODM yêu cầu DN là một kiểu triển khai `javax.naming.Name`, khác khóa `Long` của JPA.
+**Important import:** `@Id` here is `org.springframework.ldap.odm.annotations.Id`; do not use `jakarta.persistence.Id` or `org.springframework.data.annotation.Id`. LDAP ODM requires the DN to be an implementation of `javax.naming.Name`, unlike JPA's `Long` key.
 
-**Tại sao `@Attribute` và `@DnAttribute` cùng có mặt trên `uid`?** `@DnAttribute` dùng giá trị để tạo/đọc phần tên trong DN; nó **không ngăn field được ánh xạ thành attribute**. `@Attribute` xác định rõ tên attribute mà entity ghi là `uid`. Nếu muốn field chỉ phục vụ tính DN và **không có attribute riêng trong entry**, có thể kết hợp `@DnAttribute` với `@Transient` khi schema/naming rule cho phép, theo tài liệu ODM.
+**Why are both `@Attribute` and `@DnAttribute` present on `uid`?** `@DnAttribute` uses the value to build/read the name component in the DN; it **does not prevent the field from being mapped as an attribute**. `@Attribute` explicitly specifies the attribute name written by the entity as `uid`. If you want the field solely for computing the DN and **without its own attribute in the entry**, you can combine `@DnAttribute` with `@Transient` when permitted by the schema/naming rules, per the ODM documentation.
 
-**Vì sao `@Transient` quan trọng?** Theo Spring LDAP ODM, các field của entity có thể được ánh xạ mặc định theo chính tên field ngay cả khi không có `@Attribute`. Nếu không gắn `@Transient` cho `displayText`, mapper có thể cố ghi một attribute `displayText` không được schema cho phép và bị LDAP server từ chối.
+**Why is `@Transient` important?** According to Spring LDAP ODM, entity fields can be mapped by default using the field name itself even without `@Attribute`. If `displayText` is not annotated with `@Transient`, the mapper may try to write a `displayText` attribute disallowed by the schema and be rejected by the LDAP server.
 
-### Cẩn thận với mặc định mapping
+### Watch out for mapping defaults
 
-Field Java `surname` có thể không cần `@Attribute` nếu trường LDAP thật cũng tên `surname`. Nhưng tên chuẩn trong ví dụ là `sn`, do đó phải viết `@Attribute(name="sn")`. Tương tự, `commonName` phải map sang `cn` và `email` sang `mail`.
+The Java field `surname` might not need `@Attribute` if the real LDAP field were also named `surname`. However, the standard name in this example is `sn`, so `@Attribute(name="sn")` is required. Similarly, `commonName` must map to `cn` and `email` to `mail`.
 
-Không xem `@Entry` là cơ chế tự kiểm tra kiểu dữ liệu đầy đủ như Bean Validation. Kiểm tra `MUST`, dạng chuỗi, giá trị đa trị, cú pháp attribute, ACL và các quy tắc tên vẫn thuộc trách nhiệm server và lớp nghiệp vụ.
+Do not treat `@Entry` as a complete data validation mechanism like Bean Validation. Checking `MUST`, string formatting, multi-valued values, attribute syntax, ACLs, and naming rules remains the responsibility of the server and business layer.
 
-## 5. DN, RDN và `@DnAttribute(index=...)`
+## 5. DN, RDN, and `@DnAttribute(index=...)`
 
-LDAP DN được viết từ tên entry đến tên cha. Khi Spring LDAP tính DN tự động, `@DnAttribute` có thể cung cấp các thành phần tên.
+An LDAP DN is written from the entry name up to parent names. When Spring LDAP computes DNs automatically, `@DnAttribute` can supply the name components.
 
-Với entity trên:
+With the entity above:
 
 ```java
 @Entry(base = "ou=people", objectClasses = { /* ... */ })
@@ -274,15 +274,15 @@ public class DirectoryPerson {
 }
 ```
 
-Và giá trị `uid="linh"`, DN được tính tương đối với `ContextSource.base` là:
+And the value `uid="linh"`, the DN computed relative to `ContextSource.base` is:
 
 ```text
 uid=linh,ou=people
 ```
 
-Khi nối với `dc=example,dc=org` của `ContextSource`, entry có DN đầy đủ `uid=linh,ou=people,dc=example,dc=org`.
+When combined with `dc=example,dc=org` from `ContextSource`, the entry has the full DN `uid=linh,ou=people,dc=example,dc=org`.
 
-**`index` bắt đầu từ 0 tại thành phần DN đứng gần `@Entry.base` nhất.** Ví dụ một entity có DN `uid=linh,ou=engineering,dc=example,dc=org` nhưng `@Entry.base` rỗng, ODM có thể định nghĩa:
+**`index` starts at 0 at the DN component closest to `@Entry.base`.** For example, if an entity has DN `uid=linh,ou=engineering,dc=example,dc=org` while `@Entry.base` is empty, ODM can define:
 
 ```java
 @DnAttribute(value = "ou", index = 0)
@@ -292,24 +292,24 @@ private String department;
 private String uid;
 ```
 
-Các index biểu diễn vị trí thành phần tên theo thứ tự mà Spring LDAP dùng để tính DN, **không phải index từ trái sang phải trong chuỗi DN hiển thị**. Khi có `index`, API tài liệu hóa rằng tên trong `value` có thể bị bỏ qua trong tính toán theo index; nên khai báo rõ `@Attribute(name=...)` hoặc `@Transient` để kiểm soát mapping thuộc tính song song.
+The indices represent the position of name components in the order Spring LDAP uses to compute the DN, **not the left-to-right index in the displayed DN string**. When `index` is specified, the API documents that the name in `value` may be ignored during index-based calculation; you should explicitly declare `@Attribute(name=...)` or `@Transient` to control attribute mapping alongside it.
 
-Chỉ dùng `@DnAttribute` trên field kiểu `String`; nó không thay thế field `Name dn` được đánh dấu `@Id`. Nếu không khai báo `index`, mapper vẫn có thể **đọc thành phần DN**, nhưng muốn **tự tính DN khi tạo/move entry**, hãy cấu hình index nhất quán cho tất cả field `@DnAttribute`.
+Only use `@DnAttribute` on `String` fields; it does not replace the `Name dn` field annotated with `@Id`. If `index` is omitted, the mapper can still **read DN components**, but if you want **automatic DN calculation when creating/moving entries**, configure indices consistently across all `@DnAttribute` fields.
 
-**Đừng tự ghép input người dùng vào chuỗi DN.** Khi cần tự xây một DN, dùng `LdapNameBuilder` hoặc API `Name`/`LdapName`, đặc biệt khi giá trị RDN chứa dấu phẩy, dấu cộng hoặc ký tự phải escape.
+**Do not manually concatenate user input into a DN string.** When you need to build a DN manually, use `LdapNameBuilder` or the `Name`/`LdapName` API, especially when RDN values contain commas, plus signs, or characters requiring escaping.
 
-## 6. Tạo, đọc và cập nhật entry qua ODM
+## 6. Creating, Reading, and Updating Entries via ODM
 
-Trước khi thử ví dụ, cần có:
+Before trying the examples, you need:
 
-- LDAP server test với base `dc=example,dc=org` và OU `ou=people,dc=example,dc=org`;
-- schema hỗ trợ `inetOrgPerson`;
-- một `ContextSource`/`LdapTemplate` tương thích, bind identity có quyền đọc/ghi;
-- dữ liệu hợp lệ: ít nhất `cn` và `sn` theo `person`, cùng `uid` cho RDN đã chọn.
+- A test LDAP server with base `dc=example,dc=org` and OU `ou=people,dc=example,dc=org`;
+- A schema supporting `inetOrgPerson`;
+- A compatible `ContextSource`/`LdapTemplate`, with a bind identity having read/write permissions;
+- Valid data: at least `cn` and `sn` per `person`, plus `uid` for the chosen RDN.
 
-### Tạo mới bằng `LdapTemplate.create(entity)`
+### Creating new entries with `LdapTemplate.create(entity)`
 
-`LdapTemplate` có phương thức ODM `create(Object entry)`, khác với các phương thức thao tác attribute cấp thấp. Ví dụ service:
+`LdapTemplate` has the ODM method `create(Object entry)`, distinct from low-level attribute manipulation methods. Service example:
 
 ```java
 package com.example.directory.ldap;
@@ -332,30 +332,30 @@ public class DirectoryPersonService {
                 commonName == null || commonName.isBlank() ||
                 surname == null || surname.isBlank()) {
             throw new IllegalArgumentException(
-                    "uid, cn và sn phải có giá trị");
+                    "uid, cn, and sn must have values");
         }
 
         DirectoryPerson person =
                 new DirectoryPerson(uid, commonName, surname, email);
 
-        // dn ban đầu null; @DnAttribute(index=0) + @Entry.base
-        // cung cấp thành phần DN để ODM tính entry mới.
+        // dn is initially null; @DnAttribute(index=0) + @Entry.base
+        // supply the DN components for ODM to compute the new entry.
         ldapTemplate.create(person);
     }
 }
 ```
 
-Điều cần hiểu:
+Key points to understand:
 
-1. Khi tạo entity mới, ví dụ giữ `dn` chưa gán; ODM có thể tính DN qua `@DnAttribute(index=0)` và `@Entry.base`.
-2. `@Entry.objectClasses` cung cấp danh sách lớp của entry sẽ được tạo.
-3. Các field `cn`, `sn` phải mang giá trị hợp lệ, nếu không LDAP server có thể trả `objectClassViolation`.
-4. `@Transient` bảo đảm field `displayText` không bị ghi vào LDAP.
-5. Nếu DN đã tồn tại, `create` không tự trở thành update; ứng dụng cần xử lý trùng DN và cạnh tranh giữa các request.
+1. When creating a new entity, the example leaves `dn` unassigned; ODM can compute the DN via `@DnAttribute(index=0)` and `@Entry.base`.
+2. `@Entry.objectClasses` supplies the list of classes for the entry to be created.
+3. The `cn` and `sn` fields must carry valid values; otherwise, the LDAP server may return `objectClassViolation`.
+4. `@Transient` ensures the `displayText` field is not written to LDAP.
+5. If the DN already exists, `create` does not automatically turn into an update; the application must handle duplicate DNs and concurrent requests.
 
-Khi muốn chủ động xây DN và các attribute ở mức thấp, có thể dùng `DirContextAdapter` cùng `LdapTemplate.bind(...)`, nhưng phải tự thiết lập `objectClass`, các thuộc tính bắt buộc và DN tương đối một cách rõ ràng.
+When you want to construct the DN and attributes manually at a lower level, you can use `DirContextAdapter` with `LdapTemplate.bind(...)`, though you must explicitly set `objectClass`, required attributes, and the relative DN yourself.
 
-### Đọc entry qua `LdapTemplate`
+### Reading entries via `LdapTemplate`
 
 ```java
 import static org.springframework.ldap.query.LdapQueryBuilder.query;
@@ -380,13 +380,13 @@ public class DirectoryPersonLookup {
 }
 ```
 
-`query().base("ou=people")` đang dùng base của `ContextSource`; đừng ghép toàn bộ `dc=example,dc=org` thêm lần nữa. `where("uid").is(uid)` tạo filter có escape an toàn cho **giá trị** người dùng, tránh nối thẳng chuỗi `"(uid=" + uid + ")"` gây LDAP filter injection.
+`query().base("ou=people")` uses the `ContextSource` base; do not append `dc=example,dc=org` again. `where("uid").is(uid)` generates a safely escaped filter for the user **value**, avoiding string concatenation like `"(uid=" + uid + ")"` that causes LDAP filter injection.
 
-Nếu một entity đã đọc ra từ directory, field `dn` có thể chứa tên tương ứng; khi cập nhật các thuộc tính của entry đó, có thể dùng `ldapTemplate.update(entity)` theo cơ chế ODM. Không tự sửa `dn` hoặc RDN mà không tính tác động lên đường dẫn và liên kết đến entry khác.
+If an entity has already been read from the directory, the `dn` field will hold the corresponding name; when updating that entry's attributes, you can use `ldapTemplate.update(entity)` via ODM. Do not modify `dn` or the RDN without accounting for impacts on the path and links from other entries.
 
-### Sử dụng Spring Data LDAP repository
+### Using a Spring Data LDAP repository
 
-Spring Data LDAP cung cấp `LdapRepository<T>`, với ID mặc định là `javax.naming.Name`:
+Spring Data LDAP provides `LdapRepository<T>`, with a default ID type of `javax.naming.Name`:
 
 ```java
 package com.example.directory.ldap;
@@ -401,20 +401,20 @@ public interface DirectoryPersonRepository
 }
 ```
 
-Ví dụ dùng tại service:
+Example usage in a service:
 
 ```java
 Optional<DirectoryPerson> person = repository.findByUid("linh");
 person.ifPresent(p -> System.out.println(p.getCommonName()));
 ```
 
-Spring Data LDAP xử lý repository proxy và CRUD phù hợp LDAP, nhưng **không phải JPA**: không mặc định hỗ trợ SQL joins, relational transactions, hoặc phân trang `Pageable`/`Sort` qua repository. Khi cần LDAP controls và filter phức tạp, dùng `LdapTemplate`.
+Spring Data LDAP handles repository proxies and LDAP-appropriate CRUD, but **it is not JPA**: it does not natively support SQL joins, relational transactions, or `Pageable`/`Sort` pagination through the repository. When you need LDAP controls and complex filters, use `LdapTemplate`.
 
-Với `repository.save(entity)`, cần lưu ý cơ chế nhận diện **new/existing entity** của phiên bản Spring Data. Một entity đã có `dn` khác null có thể được nhận diện là entry cần cập nhật; đừng tự gán DN rồi mặc định `save` sẽ luôn tạo mới. Nếu mục tiêu bài tập là **create rõ ràng**, `ldapTemplate.create(entity)` là API tường minh.
+With `repository.save(entity)`, pay attention to how your Spring Data version detects **new/existing entities**. An entity with a non-null `dn` may be treated as an existing entry to update; do not set a DN manually and assume `save` will always create a new entry. If the intent is an **explicit create**, `ldapTemplate.create(entity)` is the explicit API.
 
-## 7. Ví dụ thứ hai: định nghĩa entity nhóm LDAP
+## 7. Second Example: Defining an LDAP Group Entity
 
-`@Entry` có thể mô tả các loại entry khác nhau. Một nhóm theo `groupOfNames` có schema yêu cầu `cn` và **ít nhất một `member`**:
+`@Entry` can describe different types of entries. A `groupOfNames` group has a schema requiring `cn` and **at least one `member`**:
 
 ```ldif
 dn: cn=developers,ou=groups,dc=example,dc=org
@@ -424,7 +424,7 @@ cn: developers
 member: uid=linh,ou=people,dc=example,dc=org
 ```
 
-Entity mô tả nhóm:
+Entity describing the group:
 
 ```java
 import java.util.Set;
@@ -464,60 +464,60 @@ public class DirectoryGroup {
 }
 ```
 
-Spring LDAP ODM hỗ trợ giá trị attribute kiểu `javax.naming.Name`, hữu ích với `member` là DN của người dùng. Khác với `inetOrgPerson`:
+Spring LDAP ODM supports attribute values of type `javax.naming.Name`, which is useful when `member` holds user DNs. Unlike `inetOrgPerson`:
 
-- `groupOfNames` dùng structural class riêng; không thêm `person`, `organizationalPerson` hay `inetOrgPerson` vào entity nhóm.
-- `member` là `MUST` theo schema chuẩn; nhóm rỗng sẽ bị từ chối khi không có member, trừ khi directory dùng loại nhóm/schema khác cho phép.
-- `ou=groups` phải tồn tại. Mỗi thành viên có DN phải được xây và xác thực hợp lệ theo môi trường ứng dụng.
+- `groupOfNames` uses its own structural class; do not add `person`, `organizationalPerson`, or `inetOrgPerson` to the group entity.
+- `member` is `MUST` in the standard schema; an empty group without members will be rejected, unless the directory uses a different group type/schema that permits it.
+- `ou=groups` must exist. Each member DN must be constructed and validated appropriately for the application environment.
 
-Một ứng dụng có thể có nhiều entity khác nhau cho người, OU, nhóm và service account; **không dùng một `@Entry` tổng quát chứa mọi object class** để ánh xạ tất cả.
+An application can have multiple distinct entities for people, OUs, groups, and service accounts; **do not use a single catch-all `@Entry` containing every object class** to map everything.
 
-## 8. Kiểm tra schema thật trước khi chọn `objectClasses`
+## 8. Inspecting the Real Schema Before Choosing `objectClasses`
 
-Các ví dụ sử dụng schema chuẩn. LDAP server thực tế có thể thêm thuộc tính hoặc object class của hãng, DIT content rules, naming restrictions và ACL. Khi làm việc với một directory chưa biết, hãy thu thập:
+The examples use standard schemas. Real LDAP servers may add vendor-specific attributes or object classes, DIT content rules, naming restrictions, and ACLs. When working with an unfamiliar directory, gather:
 
-1. **DN và objectClasses thực tế** của một entry mẫu.
-2. **Các class cha** theo `SUP` và thuộc tính `MUST`/`MAY` áp dụng.
-3. **Attribute names, syntax, multiplicity** (đơn trị/đa trị) và matching rules.
-4. **Các lớp phụ trợ** được cho phép và những `MUST` phát sinh.
-5. **Base DN/OU**, danh tính bind có quyền đọc/ghi và cơ chế kết nối bảo mật.
+1. **Actual DNs and objectClasses** of a sample entry.
+2. **Superclasses** via `SUP` and applicable `MUST`/`MAY` attributes.
+3. **Attribute names, syntax, multiplicity** (single-valued/multi-valued), and matching rules.
+4. **Permitted auxiliary classes** and any resulting `MUST` attributes.
+5. **Base DN/OU**, bind identity with read/write permissions, and secure connection mechanisms.
 
-Nhiều directory công bố subschema thông qua attribute `subschemaSubentry`. Ví dụ OpenLDAP client trên directory test:
+Many directories publish subschema information via the `subschemaSubentry` attribute. OpenLDAP client example on a test directory:
 
 ```bash
 ldapsearch -x -H ldap://localhost:389 \
   -s base -b "" subschemaSubentry
 ```
 
-Nếu server trả DN subschema `cn=Subschema`, bạn có thể thử:
+If the server returns subschema DN `cn=Subschema`, you can try:
 
 ```bash
 ldapsearch -x -H ldap://localhost:389 \
   -s base -b "cn=Subschema" objectClasses attributeTypes
 ```
 
-DN `cn=Subschema` chỉ minh họa, phải thay bằng **DN thật** từ server; có thể cần bind và quyền đọc schema. Với production, ưu tiên LDAPS/StartTLS và xác thực chứng chỉ. Active Directory hoặc directory khác có cách công bố schema và extension riêng; không suy rằng mọi sản phẩm dùng đúng một DN subschema.
+The DN `cn=Subschema` is illustrative only and must be replaced with the **actual DN** from the server; binding and schema read permissions may be required. In production, prefer LDAPS/StartTLS with certificate verification. Active Directory or other directories have their own ways of publishing schemas and extensions; do not assume all products use the exact same subschema DN.
 
-## 9. Chẩn đoán các lỗi `@Entry` và schema
+## 9. Diagnosing `@Entry` and Schema Errors
 
-| Hiện tượng | Nguyên nhân có thể xảy ra | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| `IllegalStateException`/ODM mapping exception khi tạo entity | Thiếu `@Entry` hoặc `@Id`, kiểu ID không phải `Name`, `@DnAttribute` cấu hình chưa đúng | Xem import, các annotation bắt buộc và cách tính DN |
-| Repository không khởi tạo | Entity chưa có mapping phù hợp, repository ngoài phạm vi quét hoặc thiếu Spring Data LDAP starter | Kiểm tra dependency, package scan, `@EnableLdapRepositories` |
-| `objectClassViolation (65)` khi create | Thiếu `cn`/`sn`, lớp không tương thích hoặc attribute không được phép | Đọc schema `MUST`/`MAY` và objectClasses thực tế |
-| `undefinedAttributeType (17)` | Field mặc định bị map thành attribute chưa tồn tại trong schema | Dùng `@Transient` hoặc `@Attribute(name=...)` đúng |
-| `invalidAttributeSyntax (21)` | Giá trị không đúng cú pháp LDAP của attribute | Đối chiếu type/syntax từ subschema |
-| `noSuchObject (32)` | Base DN hoặc parent OU không tồn tại | Kiểm tra `spring.ldap.base`, `@Entry.base` và cây DN |
-| `entryAlreadyExists (68)` | Tạo entry trùng DN | Dùng workflow create/update rõ ràng; xử lý cạnh tranh |
-| `insufficientAccessRights (50)` | Bind identity không đủ quyền ghi DN/attribute | Kiểm tra ACL directory và danh tính bind |
-| DN bị nhân đôi hậu tố | Ghi cả `dc=example,dc=org` trong `@Entry.base` và `spring.ldap.base` | Giữ `@Entry.base` tương đối, tránh cộng base hai lần |
-| Mapping sai `uid` hoặc RDN | `@DnAttribute.index` nhầm vị trí, tên attribute Java không đúng | So sánh DN sau khi tạo/đọc và ghi chú index từ base ra ngoài |
+| `IllegalStateException`/ODM mapping exception when creating entity | Missing `@Entry` or `@Id`, ID type is not `Name`, `@DnAttribute` misconfigured | Check imports, required annotations, and DN calculation |
+| Repository fails to initialize | Entity lacks proper mapping, repository outside scan scope, or missing Spring Data LDAP starter | Check dependencies, package scan, `@EnableLdapRepositories` |
+| `objectClassViolation (65)` on create | Missing `cn`/`sn`, incompatible classes, or disallowed attribute | Inspect schema `MUST`/`MAY` and actual objectClasses |
+| `undefinedAttributeType (17)` | Default-mapped field resolved to an attribute that does not exist in schema | Use `@Transient` or the correct `@Attribute(name=...)` |
+| `invalidAttributeSyntax (21)` | Value does not match the attribute's LDAP syntax | Verify type/syntax from subschema |
+| `noSuchObject (32)` | Base DN or parent OU does not exist | Check `spring.ldap.base`, `@Entry.base`, and DN tree |
+| `entryAlreadyExists (68)` | Creating an entry with a duplicate DN | Use explicit create/update workflows; handle concurrency |
+| `insufficientAccessRights (50)` | Bind identity lacks permission to write DN/attributes | Check directory ACLs and bind identity |
+| Duplicated suffix in DN | Both `@Entry.base` and `spring.ldap.base` specify `dc=example,dc=org` | Keep `@Entry.base` relative, avoid adding base twice |
+| Incorrect mapping of `uid` or RDN | Wrong `@DnAttribute.index` position, wrong Java attribute name | Compare DN after create/read and verify index ordering from base outward |
 
-Không suy rằng tất cả lỗi xảy ra ở repository đều do repository. LDAP server sẽ từ chối dữ liệu vi phạm schema hoặc ACL dù các bean Spring được tạo đúng. Khi xử lý sự cố, đọc `Caused by` sâu nhất, LDAP result code và thông tin phản hồi của server.
+Do not assume every error raised at the repository layer is a repository bug. The LDAP server will reject data that violates schema or ACLs even when Spring beans are wired properly. When troubleshooting, inspect the deepest `Caused by`, LDAP result code, and server response details.
 
-### Hai ví dụ sai cụ thể
+### Two concrete bad examples
 
-**Thiếu `sn`:**
+**Missing `sn`:**
 
 ```ldif
 dn: uid=linh,ou=people,dc=example,dc=org
@@ -529,12 +529,12 @@ uid: linh
 cn: Linh Nguyen
 ```
 
-Entry này thiếu `sn` vốn là `MUST` do `person` quy định. Server có thể trả `objectClassViolation (65)`. Sửa bằng cách thêm `sn` hợp lệ, không xóa lớp cha `person`.
+This entry is missing `sn`, which is `MUST` as required by `person`. The server may return `objectClassViolation (65)`. Fix by adding a valid `sn`, not by removing the `person` superclass.
 
-**Khai báo class không phù hợp:**
+**Inappropriate class declaration:**
 
 ```java
-// Sai nếu muốn ghi mail hoặc các thuộc tính của inetOrgPerson:
+// Wrong if you want to write mail or inetOrgPerson attributes:
 @Entry(objectClasses = {"top", "person"}, base = "ou=people")
 public class DirectoryPerson {
     @Id private Name dn;
@@ -542,22 +542,22 @@ public class DirectoryPerson {
 }
 ```
 
-Lớp `person` chuẩn không cho phép `mail`. Khi muốn quản lý `mail` của `inetOrgPerson`, khai báo chuỗi object classes phù hợp và bổ sung đủ `cn`/`sn`. Không thêm `@Attribute` tùy tiện với kỳ vọng Java có thể thay đổi LDAP schema.
+The standard `person` class does not allow `mail`. To manage `mail` from `inetOrgPerson`, declare the appropriate object class chain and include `cn`/`sn`. Do not arbitrarily add `@Attribute` expecting Java to alter the LDAP schema.
 
-## 10. Kiểm thử đọc/ghi entity trong directory thực nghiệm
+## 10. Testing Entity Reads/Writes in an Experimental Directory
 
-Dùng LDAP nhúng hoặc một directory test đã biết schema, tạo sẵn parent OU và một bind identity có quyền ghi tối thiểu. Những kiểm thử có giá trị:
+Use an embedded LDAP server or a test directory with a known schema, pre-create the parent OU, and configure a bind identity with minimal write permissions. Valuable tests include:
 
-1. **Đọc đúng mapping:** một entry `inetOrgPerson` có `uid=linh` được ánh xạ thành `DirectoryPerson` với `dn`, `commonName`, `surname` và `email` đúng.
-2. **Tạo đúng DN:** gọi `ldapTemplate.create(new DirectoryPerson("mai", ...))` và xác nhận DN thực là `uid=mai,ou=people,dc=example,dc=org`.
-3. **Thiếu `cn`/`sn`:** dữ liệu bị validation của service hoặc schema server từ chối; không có entry tạo dở.
-4. **Không có `mail`:** entry vẫn hợp lệ theo schema chuẩn `inetOrgPerson`.
-5. **Field `@Transient`:** dữ liệu `displayText` không được ghi thành một LDAP attribute.
-6. **DN trùng hoặc parent thiếu:** xác định đúng code `68` hoặc `32` và thông báo rõ nguyên nhân.
-7. **Filter an toàn:** tìm người dùng với một giá trị `uid` chứa ký tự filter đặc biệt; truy vấn không bị mở rộng điều kiện ngoài ý muốn.
-8. **Lớp nhóm:** tạo `groupOfNames` có `member`, xác minh mapper đọc được các DN thành viên.
+1. **Read mapping accuracy:** an `inetOrgPerson` entry with `uid=linh` maps to `DirectoryPerson` with the expected `dn`, `commonName`, `surname`, and `email`.
+2. **DN creation accuracy:** call `ldapTemplate.create(new DirectoryPerson("mai", ...))` and confirm the actual DN is `uid=mai,ou=people,dc=example,dc=org`.
+3. **Missing `cn`/`sn`:** data is rejected by service validation or server schema; no partial entry is created.
+4. **Missing `mail`:** entry remains valid under the standard `inetOrgPerson` schema.
+5. **`@Transient` field:** `displayText` data is not written as an LDAP attribute.
+6. **Duplicate DN or missing parent:** accurately identify code `68` or `32` and report a clear reason.
+7. **Safe filter:** search for a user with a `uid` value containing special filter characters; the query does not expand conditions unexpectedly.
+8. **Group class:** create a `groupOfNames` with `member`, verify the mapper reads member DNs.
 
-Có thể dùng `ldapsearch` để xác minh sau thao tác:
+You can use `ldapsearch` to verify after the operation:
 
 ```bash
 ldapsearch -x \
@@ -568,39 +568,39 @@ ldapsearch -x \
   -s base "(objectClass=*)" dn objectClass uid cn sn mail
 ```
 
-Dùng hostname và tài khoản test thật phù hợp; `-W` nhập mật khẩu tương tác. Với directory sản xuất, không dùng dữ liệu giả hoặc thử các ca lỗi ghi; các thí nghiệm nên thực hiện trên test directory và kết nối mã hóa.
+Use an appropriate real hostname and test account; `-W` prompts for the password interactively. Against production directories, do not use dummy data or run write-failure experiments; perform experiments on a test directory over encrypted connections.
 
-## 11. Bài tập tự đánh giá
+## 11. Self-Assessment Exercises
 
-**Bài 1.** Giả sử `@Entry(objectClasses={"top","person"})` nhưng entity muốn quản lý `mail`. Cần thay đổi gì?  
-**Đáp án gợi ý:** Chọn object class cho phép `mail`, ví dụ chuỗi `top`, `person`, `organizationalPerson`, `inetOrgPerson`, và bảo đảm entry có `cn`, `sn` theo schema.
+**Exercise 1.** Suppose `@Entry(objectClasses={"top","person"})` is used, but the entity wants to manage `mail`. What needs to change?  
+**Suggested answer:** Choose an object class that permits `mail`, such as the chain `top`, `person`, `organizationalPerson`, `inetOrgPerson`, and ensure the entry has `cn` and `sn` per schema.
 
-**Bài 2.** Tại sao dùng `@Id private Long id` giống JPA lại sai với Spring LDAP ODM?  
-**Đáp án:** `@Id` phải là annotation của Spring LDAP ODM trên field kiểu `javax.naming.Name` chứa DN, không phải numeric primary key.
+**Exercise 2.** Why is `@Id private Long id` like in JPA wrong for Spring LDAP ODM?  
+**Answer:** `@Id` must be Spring LDAP ODM's annotation on a `javax.naming.Name` field holding the DN, not a numeric primary key.
 
-**Bài 3.** `spring.ldap.base` là `dc=example,dc=org`, `@Entry.base` là `ou=people`, `@DnAttribute(value="uid", index=0)` có giá trị `mai`. DN đầy đủ là gì?  
-**Đáp án:** `uid=mai,ou=people,dc=example,dc=org`.
+**Exercise 3.** `spring.ldap.base` is `dc=example,dc=org`, `@Entry.base` is `ou=people`, and `@DnAttribute(value="uid", index=0)` has value `mai`. What is the full DN?  
+**Answer:** `uid=mai,ou=people,dc=example,dc=org`.
 
-**Bài 4.** Tại sao `@Transient` quan trọng với field tính toán như `displayText`?  
-**Đáp án:** ODM có thể ánh xạ field theo tên mặc định; `@Transient` ngăn ghi một attribute không thuộc schema.
+**Exercise 4.** Why is `@Transient` important for computed fields like `displayText`?  
+**Answer:** ODM may map fields by default using their name; `@Transient` prevents writing an attribute that does not belong to the schema.
 
-**Bài 5.** Một `groupOfNames` không có `member` có hợp lệ theo schema chuẩn không?  
-**Đáp án:** Không. `groupOfNames` có `MUST cn` và `member`; muốn nhóm rỗng cần xem một object class khác hoặc chính sách server khác.
+**Exercise 5.** Is a `groupOfNames` without any `member` valid under the standard schema?  
+**Answer:** No. `groupOfNames` has `MUST cn` and `member`; empty groups require checking a different object class or server policy.
 
-## 12. Checklist khi định nghĩa một entity LDAP
+## 12. Checklist When Defining an LDAP Entity
 
-- [ ] Đã xác định **loại entry thực** và đọc các `objectClass`/schema mà server hỗ trợ.
-- [ ] `@Entry` import từ `org.springframework.ldap.odm.annotations`, liệt kê đủ lớp liên quan đến những attribute được quản lý.
-- [ ] Chuỗi structural class hợp lệ; không ghép hai structural class không có quan hệ kế thừa.
-- [ ] Đã có giá trị cho các attribute `MUST` của toàn bộ chuỗi kế thừa.
-- [ ] `@Entry.base`, `@DnAttribute.index` và `spring.ldap.base` kết hợp thành đúng DN, không lặp hậu tố.
-- [ ] `@Id` dùng kiểu `javax.naming.Name`, đúng import của Spring LDAP ODM.
-- [ ] Tên field Java được chuyển sang tên LDAP bằng `@Attribute` khi khác nhau; field nội bộ có `@Transient`.
-- [ ] Các field `@DnAttribute` dùng `String`; hiểu rằng chúng có thể vừa tạo RDN vừa được ghi như attribute.
-- [ ] Đã kiểm tra quyền bind, bảo vệ kết nối, tránh filter/DN injection.
-- [ ] Đã kiểm thử create/find/update trên directory test và đọc lại objectClasses, DN, các attribute sau ghi.
+- [ ] Identified the **actual entry type** and inspected the `objectClass`/schema supported by the server.
+- [ ] `@Entry` imported from `org.springframework.ldap.odm.annotations`, listing all classes relevant to the managed attributes.
+- [ ] Valid structural class chain; do not combine two unrelated structural classes.
+- [ ] Values provided for `MUST` attributes across the entire inheritance chain.
+- [ ] `@Entry.base`, `@DnAttribute.index`, and `spring.ldap.base` combine to form the right DN without duplicating suffixes.
+- [ ] `@Id` uses `javax.naming.Name` with the Spring LDAP ODM import.
+- [ ] Java field names mapped to LDAP names via `@Attribute` when they differ; internal fields marked `@Transient`.
+- [ ] `@DnAttribute` fields use `String`; understand they can both form the RDN and be written as attributes.
+- [ ] Verified bind permissions, connection security, and filter/DN injection prevention.
+- [ ] Tested create/find/update against a test directory and read back `objectClasses`, DN, and attributes after writing.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring LDAP — Object-Directory Mapping (ODM)](https://docs.spring.io/spring-ldap/reference/odm.html)
 - [Spring LDAP — API `@Entry`](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/odm/annotations/Entry.html)
@@ -611,4 +611,3 @@ Dùng hostname và tài khoản test thật phù hợp; `-W` nhập mật khẩu
 - [RFC 4512 — LDAP Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512.html)
 - [RFC 4519 — LDAP Schema for User Applications](https://www.rfc-editor.org/rfc/rfc4519.html)
 - [RFC 2798 — inetOrgPerson](https://www.rfc-editor.org/rfc/rfc2798.html)
-

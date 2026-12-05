@@ -1,33 +1,33 @@
-# Kiểu số, Boolean, enum và quy tắc biểu diễn
+# Numeric Types, Booleans, Enums, and Representation Rules
 
-Khi Spring Shell nhận một command, các token người dùng nhập ban đầu đều là văn bản. Trước khi gọi method Java, Spring Shell chuyển các giá trị đó sang kiểu của tham số đã khai báo, chẳng hạn `int`, `BigDecimal`, `boolean` hoặc một kiểu `enum`. Bước này được gọi là **type conversion** (chuyển đổi kiểu).
+When Spring Shell receives a command, the tokens entered by the user are initially plain text. Before invoking the Java method, Spring Shell converts those values to the declared parameter types, such as `int`, `BigDecimal`, `boolean`, or an `enum` type. This step is called **type conversion**.
 
-Chuyển đổi kiểu giúp command nhận dữ liệu có cấu trúc và hạn chế việc parse thủ công trong từng method. Tuy nhiên, người thiết kế CLI cần quy định rõ cách viết số, giá trị Boolean và tên enum để lời gọi dễ đoán, nhất quán giữa các môi trường. Bài viết tập trung vào annotation API của Spring Shell 4.x, cách biểu diễn dữ liệu, lỗi chuyển đổi và cách mở rộng khi định dạng mặc định không đáp ứng nghiệp vụ.
+Type conversion lets commands receive structured data and avoids manual parsing inside every method. However, CLI designers must clearly define how numbers, Boolean values, and enum names are written so that invocations remain predictable and consistent across environments. This article focuses on the Spring Shell 4.x annotation API, data representation, conversion errors, and how to extend conversion when default formats do not fit business requirements.
 
-## 1. Từ token văn bản đến tham số Java
+## 1. From Text Tokens to Java Parameters
 
-Quá trình xử lý một command có thể chia thành các bước:
+Processing a command can be broken down into these steps:
 
 ```text
-Người dùng nhập command
+User enters command
         |
         v
-Spring Shell parser tách command, option và argument
+Spring Shell parser splits command, options, and arguments
         |
         v
-Đọc chuỗi giá trị của từng tham số
+Read string value of each parameter
         |
         v
-ConversionService chuyển String sang kiểu Java đích
+ConversionService converts String to target Java type
         |
         v
-Kiểm tra ràng buộc (nếu command có validation)
+Check constraints (if command has validation)
         |
         v
-Gọi command method với các giá trị đã bind
+Invoke command method with bound values
 ```
 
-Ví dụ command khai báo tham số số nguyên:
+Example command declaring an integer parameter:
 
 ```java
 @Command(name = "user-show", description = "Show a user")
@@ -36,29 +36,29 @@ public String showUser(@Argument(index = 0) long userId) {
 }
 ```
 
-Khi người dùng nhập `user-show 42`, token `42` được chuyển thành giá trị `long` trước khi gọi `showUser`. Method nhận một số nguyên đã chuyển đổi, không phải chuỗi `"42"`.
+When the user enters `user-show 42`, the token `42` is converted to a `long` value before calling `showUser`. The method receives a converted integer, not the string `"42"`.
 
-Phân biệt ba khái niệm:
+Distinguish three concepts:
 
-- **Parsing command:** xác định token nào là command, positional argument hoặc option.
-- **Type conversion:** chuyển chuỗi giá trị thành kiểu Java tương ứng.
-- **Validation:** kiểm tra giá trị đã chuyển đổi có nằm trong quy tắc nghiệp vụ hay không.
+- **Command parsing:** determining which tokens are the command, positional arguments, or options.
+- **Type conversion:** converting a string value into its corresponding Java type.
+- **Validation:** checking whether the converted value complies with business rules.
 
-Ví dụ `500` có thể chuyển đổi thành `int` thành công, nhưng vẫn không hợp lệ nếu nghiệp vụ chỉ cho phép số lượng từ `1` đến `100`. Chuyển đổi kiểu không thay thế validation.
+For example, `500` may convert to `int` successfully, yet still be invalid if business rules only allow quantities from `1` to `100`. Type conversion does not replace validation.
 
-## 2. Chọn kiểu số phù hợp
+## 2. Choosing the Right Numeric Type
 
-Spring Shell có thể bind các giá trị số vào kiểu Java tương ứng thông qua cơ chế chuyển đổi của Spring. Nên chọn kiểu dựa trên miền giá trị và độ chính xác mà nghiệp vụ yêu cầu.
+Spring Shell can bind numeric values to their corresponding Java types through Spring's conversion mechanism. Choose types based on the value range and precision required by the domain.
 
-| Kiểu Java | Dùng khi | Lưu ý |
+| Java Type | When to Use | Notes |
 |---|---|---|
-| `int` / `Integer` | Số nguyên có phạm vi vừa phải, số lượng, số trang | Có giới hạn 32-bit; kiểm tra tràn số |
-| `long` / `Long` | Identifier số hoặc bộ đếm lớn hơn `int` | Có giới hạn 64-bit |
-| `BigInteger` | Số nguyên có độ lớn tùy ý | Không có giới hạn cố định như `long` |
-| `float` / `double` | Giá trị đo lường, tính toán gần đúng | Biểu diễn nhị phân có thể làm tròn |
-| `BigDecimal` | Tiền tệ, tỷ lệ hoặc số thập phân cần độ chính xác | Phù hợp cho phép tính thập phân chính xác hơn `double` |
+| `int` / `Integer` | Moderate-range integers, quantities, page numbers | 32-bit limit; check for overflow |
+| `long` / `Long` | Numeric identifiers or counters larger than `int` | 64-bit limit |
+| `BigInteger` | Arbitrarily large integers | No fixed limit like `long` |
+| `float` / `double` | Measurements, approximate calculations | Binary representation can introduce rounding |
+| `BigDecimal` | Currency, rates, or decimals requiring precision | Suitable for decimal calculations more exact than `double` |
 
-Ví dụ command nhận số lượng và giá:
+Example command accepting quantity and price:
 
 ```java
 import java.math.BigDecimal;
@@ -81,7 +81,7 @@ public class PriceCommands {
 }
 ```
 
-Lời gọi:
+Invocations:
 
 ```text
 shell:>price-calculate --unit-price=12.50
@@ -91,19 +91,19 @@ shell:>price-calculate --quantity=3 --unit-price=12.50
 Total: 37.50
 ```
 
-`quantity` được chuyển sang `int`; `unit-price` được chuyển sang `BigDecimal`. `required = true` yêu cầu người dùng cung cấp giá; `defaultValue` của `quantity` được dùng khi không có option.
+`quantity` is converted to `int`; `unit-price` is converted to `BigDecimal`. `required = true` requires the user to provide a price; `quantity`'s `defaultValue` is used when the option is omitted.
 
-### Quy tắc biểu diễn số
+### Numeric Representation Rules
 
-Đối với CLI được gọi từ terminal hoặc script, nên chọn một định dạng số ổn định, độc lập với ngôn ngữ hiển thị của máy:
+For CLIs invoked from terminals or scripts, choose a stable numeric format independent of the machine's display language:
 
-- Dùng dấu chấm `.` làm dấu phân cách phần thập phân, ví dụ `12.50`.
-- Không chèn dấu phân cách hàng nghìn vào giá trị số, ví dụ dùng `12000` thay cho `12,000` hoặc `12.000`.
-- Dùng dấu `-` cho số âm khi nghiệp vụ cho phép, ví dụ `--adjustment=-2.5`.
-- Ghi rõ đơn vị bằng tên option hoặc một option riêng, ví dụ `--timeout-seconds=30`.
-- Không dùng chuỗi hiển thị đã định dạng theo locale làm đầu vào máy nếu chưa có converter xử lý định dạng đó.
+- Use a dot `.` as the decimal separator, e.g., `12.50`.
+- Do not insert thousands separators into numeric values, e.g., use `12000` instead of `12,000` or `12.000`.
+- Use `-` for negative numbers when permitted by business logic, e.g., `--adjustment=-2.5`.
+- Make units explicit in the option name or a separate option, e.g., `--timeout-seconds=30`.
+- Do not use locale-formatted display strings as machine input unless a converter handles that format.
 
-Ví dụ:
+Examples:
 
 ```text
 price-calculate --unit-price=12500.75
@@ -111,13 +111,13 @@ report-query --min-score=8.5
 job-start --timeout-seconds=30
 ```
 
-Giá trị `12,50` thường không phải biểu diễn thập phân portable cho `BigDecimal` theo quy tắc số thông dụng của Java. Nếu người dùng cần nhập số theo locale, chẳng hạn dấu phẩy thập phân, hãy triển khai converter có locale xác định và ghi rõ quy tắc đó trong help. Tránh tự đoán locale từ máy đang chạy vì cùng một script có thể cho kết quả khác nhau giữa các môi trường.
+A value like `12,50` is generally not a portable decimal representation for `BigDecimal` under standard Java number rules. If users need locale-specific input such as a decimal comma, implement a converter with an explicit locale and document that rule in the help text. Avoid guessing the locale from the host machine, as the same script could yield different results across environments.
 
-### Tránh sai số khi xử lý tiền
+### Avoiding Precision Errors with Money
 
-`float` và `double` biểu diễn số thực theo dạng nhị phân. Nhiều phân số thập phân như `0.1` không có biểu diễn nhị phân hữu hạn chính xác, vì vậy kết quả phép tính có thể xuất hiện sai số làm tròn.
+`float` and `double` represent real numbers in binary form. Many decimal fractions such as `0.1` do not have an exact finite binary representation, so arithmetic results can suffer from rounding errors.
 
-Với tiền hoặc giá trị cần kiểm soát số chữ số thập phân, dùng `BigDecimal`:
+For money or values where decimal places must be controlled, use `BigDecimal`:
 
 ```java
 BigDecimal price = new BigDecimal("19.95");
@@ -125,13 +125,13 @@ BigDecimal quantity = new BigDecimal("3");
 BigDecimal total = price.multiply(quantity);
 ```
 
-Tạo `BigDecimal` từ chuỗi đầu vào giúp giữ chính xác giá trị thập phân đã nhập. Không nên dùng `new BigDecimal(19.95)` nếu mục tiêu là giữ chính xác biểu diễn thập phân `19.95`, vì literal `double` đã được biểu diễn nhị phân trước khi chuyển sang `BigDecimal`.
+Constructing `BigDecimal` from an input string preserves the exact decimal value entered. Avoid `new BigDecimal(19.95)` when the goal is to preserve the exact decimal representation `19.95`, because the `double` literal is already converted to binary before creating `BigDecimal`.
 
-## 3. Xử lý Boolean như cờ hoặc giá trị tường minh
+## 3. Handling Booleans as Flags or Explicit Values
 
-Boolean có hai trạng thái logic: `true` và `false`. Trong CLI, một Boolean option thường được dùng làm cờ bật tính năng, ví dụ `--verbose`, `--force` hoặc `--dry-run`.
+A Boolean has two logical states: `true` and `false`. In CLIs, a Boolean option is often used as a feature flag, such as `--verbose`, `--force`, or `--dry-run`.
 
-Ví dụ:
+Example:
 
 ```java
 @Command(name = "backup-create", description = "Create a backup")
@@ -143,7 +143,7 @@ public String createBackup(
 }
 ```
 
-Từ Spring Shell 4.0.1, parser mặc định hỗ trợ Boolean option ở dạng cờ không kèm giá trị. Một số lỗi liên quan đến cờ Boolean trong subcommand và khi kết hợp với positional arguments được sửa ở 4.0.2; vì vậy nên dùng ít nhất 4.0.2 nếu CLI có các trường hợp này. Ví dụ:
+Starting in Spring Shell 4.0.1, the default parser supports Boolean options as flags without an attached value. Several bugs involving Boolean flags in subcommands and in combination with positional arguments were fixed in 4.0.2; therefore, use at least 4.0.2 if your CLI includes those cases. Examples:
 
 ```text
 shell:>backup-create
@@ -156,26 +156,26 @@ shell:>backup-create --dry-run=false --verify=false
 dryRun=false, verify=false
 ```
 
-Khi option có mặt dưới dạng cờ `--dry-run`, parser đặt giá trị là `true`. Khi cần thể hiện rõ `false`, truyền giá trị tường minh như `--dry-run=false`. Cách viết này dễ đọc trong script và tránh phụ thuộc vào vị trí một token `true` hoặc `false` rời.
+When the option appears as the flag `--dry-run`, the parser sets its value to `true`. When you need to express `false` explicitly, pass an explicit value like `--dry-run=false`. This syntax is readable in scripts and avoids relying on the position of a standalone `true` or `false` token.
 
-### `boolean` và `Boolean`
+### `boolean` and `Boolean`
 
-Hai kiểu này khác nhau ở khả năng biểu diễn giá trị vắng mặt:
+These two types differ in their ability to represent an absent value:
 
-| Kiểu | Đặc điểm | Cách dùng thường gặp |
+| Type | Characteristics | Common Usage |
 |---|---|---|
-| `boolean` | Kiểu primitive, luôn có giá trị `true` hoặc `false` | Cờ bật/tắt có mặc định rõ ràng |
-| `Boolean` | Kiểu wrapper, có thể nhận `null` trong Java | Khi cần phân biệt trạng thái chưa được cung cấp với true/false |
+| `boolean` | Primitive type, always has value `true` or `false` | On/off flags with an explicit default |
+| `Boolean` | Wrapper type, can receive `null` in Java | When you need to distinguish not provided from true/false |
 
-Với command thông thường, `boolean` cùng `defaultValue` tường minh là lựa chọn đơn giản. Nếu nghiệp vụ cần ba trạng thái như “không chỉ định”, “bật” và “tắt”, có thể dùng `Boolean` và thiết kế rõ hành vi khi option bị bỏ qua. Hãy kiểm thử trường hợp vắng mặt trên đúng phiên bản Spring Shell thay vì mặc định coi `null` tương đương `false`.
+For typical commands, `boolean` with an explicit `defaultValue` is the simplest choice. If the domain requires three states such as "unspecified", "enabled", and "disabled", you can use `Boolean` and clearly define the behavior when the option is omitted. Test the omission case on your exact Spring Shell version rather than assuming `null` automatically equals `false`.
 
-Không nên dùng Boolean option để biểu diễn nhiều chế độ loại trừ lẫn nhau. Ví dụ thay vì kết hợp `--csv`, `--json` và `--xml`, hãy dùng một option enum `--format=CSV` để bảo đảm chỉ có một lựa chọn.
+Do not use Boolean options to represent mutually exclusive modes. For example, instead of combining `--csv`, `--json`, and `--xml`, use a single enum option `--format=CSV` to guarantee only one selection.
 
-## 4. Chuyển chuỗi thành enum
+## 4. Converting Strings to Enums
 
-Enum phù hợp khi tham số chỉ được nhận một tập giá trị hữu hạn, ví dụ định dạng xuất file, mức log hoặc môi trường triển khai. Dùng enum giúp command method nhận được một trong các giá trị đã định nghĩa thay vì một chuỗi tùy ý.
+Enums are suitable when a parameter only accepts a finite set of values, such as export formats, log levels, or deployment environments. Using an enum ensures the command method receives one of the defined values instead of an arbitrary string.
 
-Ví dụ:
+Example:
 
 ```java
 public enum OutputFormat {
@@ -185,7 +185,7 @@ public enum OutputFormat {
 }
 ```
 
-Khai báo command:
+Command declaration:
 
 ```java
 @Command(name = "report-export", description = "Export a report")
@@ -195,7 +195,7 @@ public String export(
 }
 ```
 
-Lời gọi:
+Invocations:
 
 ```text
 shell:>report-export
@@ -205,19 +205,19 @@ shell:>report-export --format=JSON
 Export format: JSON
 ```
 
-Khi chuyển đổi theo tên hằng enum, giá trị phải tương ứng với một hằng đã khai báo. Nên công bố tên canonical rõ ràng trong help, ví dụ `CSV`, `JSON`, `XML`; không dựa vào chuỗi mô tả thân thiện như `comma separated` trừ khi đã triển khai converter riêng.
+When converting by enum constant name, the value must match one of the declared constants. Publish canonical names clearly in help text, such as `CSV`, `JSON`, `XML`; do not rely on friendly descriptive strings like `comma separated` unless you have implemented a dedicated converter.
 
-### Enum và chữ hoa/chữ thường
+### Enums and Letter Casing
 
-Không nên để người dùng phải đoán quy tắc chữ hoa/chữ thường. Hãy chọn một biểu diễn canonical và kiểm tra cách converter của phiên bản Spring Shell đang dùng xử lý chữ hoa/chữ thường. Cách an toàn nhất cho ví dụ mặc định là dùng đúng tên hằng enum như `JSON` hoặc `CSV`.
+Do not force users to guess letter-casing rules. Choose a canonical representation and verify how the converter in your Spring Shell version handles casing. The safest default convention is to use the exact enum constant names like `JSON` or `CSV`.
 
-Nếu muốn CLI chấp nhận cả `json`, `JSON` và `Json`, hãy chuẩn hóa đầu vào bằng converter tùy chỉnh. Đừng tự viết nhiều nhánh `if` trong mọi command chỉ để xử lý chữ hoa/chữ thường.
+If you want the CLI to accept `json`, `JSON`, and `Json`, normalize input with a custom converter. Do not write repetitive `if` branches across every command just to handle letter casing.
 
-Spring Shell 4 cung cấp `EnumCompletionProvider` để gợi ý các giá trị enum khi người dùng tự hoàn thành option. Nhờ vậy, danh sách lựa chọn có thể được khám phá ngay trong prompt thay vì người dùng phải nhớ tên hằng.
+Spring Shell 4 provides `EnumCompletionProvider` to suggest enum values during option auto-completion. This allows the list of choices to be discovered right in the prompt instead of requiring users to memorize constant names.
 
-## 5. Một command kết hợp số, Boolean và enum
+## 5. A Command Combining Numbers, Booleans, and Enums
 
-Ví dụ sau kết hợp ba kiểu dữ liệu thường gặp trong một command xuất báo cáo:
+The following example combines three common data types in a report export command:
 
 ```java
 import java.math.BigDecimal;
@@ -249,7 +249,7 @@ public class ReportCommands {
 }
 ```
 
-Lời gọi:
+Invocations:
 
 ```text
 shell:>report-export
@@ -259,36 +259,36 @@ shell:>report-export --limit=25 --ratio=0.85 --format=JSON --verbose
 limit=25, ratio=0.85, format=JSON, verbose=true
 ```
 
-Ở đây, mỗi option có một kiểu và một default rõ ràng. Giá trị được chuyển đổi trước khi command method chạy, vì vậy code trong method làm việc với `int`, `BigDecimal`, `ReportFormat` và `boolean` thay vì tự parse chuỗi.
+Here, each option has an explicit type and default. Values are converted before the command method executes, so the method code works directly with `int`, `BigDecimal`, `ReportFormat`, and `boolean` instead of parsing strings manually.
 
-## 6. Xử lý giá trị không chuyển đổi được
+## 6. Handling Unconvertible Values
 
-Chuyển đổi thất bại khi văn bản đầu vào không thể biểu diễn bằng kiểu đích. Ví dụ:
+Conversion fails when the input text cannot be represented by the target type. Examples:
 
-| Kiểu đích | Giá trị nhập | Vấn đề |
+| Target Type | Input Value | Issue |
 |---|---|---|
-| `int` | `abc` | Không phải số nguyên |
-| `int` | `999999999999` | Vượt phạm vi của `int` |
-| `BigDecimal` | `12,50` | Dùng dấu phân cách không theo định dạng đã chọn |
-| `boolean` | `yes` | Không phải biểu diễn Boolean mà command công bố |
-| `OutputFormat` | `YAML` | Không có hằng `YAML` trong enum |
+| `int` | `abc` | Not an integer |
+| `int` | `999999999999` | Exceeds `int` range |
+| `BigDecimal` | `12,50` | Uses a separator outside the chosen format |
+| `boolean` | `yes` | Not a Boolean representation declared by the command |
+| `OutputFormat` | `YAML` | No `YAML` constant in the enum |
 
-Khi conversion thất bại, Spring Shell không thể gọi method với tham số kiểu đích như đã khai báo. Người dùng cần nhận được thông báo cho biết option/argument nào sai và giá trị nào cần sửa.
+When conversion fails, Spring Shell cannot invoke the method with parameters of the declared target types. Users should receive a message indicating which option/argument is invalid and what value needs to be fixed.
 
-Để giảm lỗi:
+To reduce errors:
 
-- Đặt `description` cho option và argument, nêu kiểu hoặc miền giá trị nếu cần.
-- Dùng `defaultValue` hợp lệ và cùng định dạng với kiểu đích.
-- Chọn tên option có đơn vị, ví dụ `--timeout-seconds` thay vì `--timeout` nếu đơn vị có thể gây nhầm lẫn.
-- Với số có giới hạn, kết hợp conversion với validation như `@Min`, `@Max` hoặc kiểm tra nghiệp vụ trong service.
-- Với enum, cung cấp danh sách lựa chọn hợp lệ trong help hoặc completion.
-- Không bắt lỗi parse rồi âm thầm thay bằng `0`, `false` hoặc một enum mặc định nếu việc đó có thể làm command thực hiện sai tác vụ.
+- Provide `description` for options and arguments, stating types or value ranges where needed.
+- Use valid `defaultValue` strings in the same format as the target type.
+- Choose option names that include units, such as `--timeout-seconds` instead of `--timeout`, when units could be ambiguous.
+- For bounded numbers, combine conversion with validation such as `@Min`, `@Max`, or business checks in the service.
+- For enums, expose valid choices in help or completion.
+- Never catch parse errors and silently substitute `0`, `false`, or a default enum if doing so could cause the command to perform the wrong action.
 
-## 7. Mở rộng bằng Spring `Converter`
+## 7. Extending with Spring `Converter`
 
-Khi kiểu dữ liệu nghiệp vụ không có converter mặc định, có thể tạo converter riêng. Spring Framework cung cấp `Converter<S, T>` để chuyển từ kiểu nguồn `S` sang kiểu đích `T`. Spring Shell 4 dùng cơ chế chuyển đổi kiểu của Spring cho tham số command; các bản Spring Shell 4.0.3 trở lên đã sửa lỗi đăng ký custom converter với annotation-based `@Command`.
+When a business data type has no default converter, you can create a custom converter. Spring Framework provides `Converter<S, T>` to convert from source type `S` to target type `T`. Spring Shell 4 uses Spring's type conversion mechanism for command parameters; Spring Shell 4.0.3 and later fixed custom converter registration for annotation-based `@Command` methods.
 
-Ví dụ ứng dụng có mã sản phẩm theo định dạng `PRD-1234`:
+For example, an application with product codes formatted as `PRD-1234`:
 
 ```java
 public record ProductCode(String value) {
@@ -321,7 +321,7 @@ public class ProductCodeConverter implements Converter<String, ProductCode> {
 }
 ```
 
-Command nhận trực tiếp kiểu `ProductCode`:
+The command accepts `ProductCode` directly:
 
 ```java
 import org.springframework.shell.core.command.annotation.Argument;
@@ -338,28 +338,28 @@ public class ProductCommands {
 }
 ```
 
-Người dùng nhập:
+User input:
 
 ```text
 shell:>product-show prd-1234
 Product code: PRD-1234
 ```
 
-Converter chuẩn hóa chữ hoa/chữ thường, kiểm tra định dạng và tạo đối tượng `ProductCode`. Command method không cần lặp lại logic parse này.
+The converter normalizes letter casing, validates the format, and builds the `ProductCode` object. The command method does not need to repeat this parsing logic.
 
-Một converter nên:
+A converter should:
 
-- Có một trách nhiệm chuyển đổi rõ ràng.
-- Kiểm tra cú pháp đầu vào và báo lỗi có ý nghĩa.
-- Tránh giữ state thay đổi theo từng lần gọi; converter có thể được dùng đồng thời bởi nhiều command.
-- Không truy cập cơ sở dữ liệu hoặc thực hiện tác vụ có side effect chỉ để chuyển đổi chuỗi.
-- Chuẩn hóa `toString()` hoặc biểu diễn dữ liệu của kiểu đích để log và thông báo lỗi dễ hiểu.
+- Have a single, clear conversion responsibility.
+- Validate input syntax and report meaningful errors.
+- Avoid mutable per-call state; a converter may be used concurrently by multiple commands.
+- Never access databases or perform side effects solely to convert a string.
+- Normalize `toString()` or the target type's data representation so logs and error messages remain clear.
 
-## 8. Dùng `ConversionService` khi cần chuyển đổi chủ động
+## 8. Using `ConversionService` for Programmatic Conversion
 
-`ConversionService` là API thống nhất của Spring để kiểm tra khả năng chuyển đổi và thực hiện conversion. Ngoài việc Spring Shell dùng conversion khi bind tham số, ứng dụng có thể inject `ConversionService` vào service để chuyển đổi dữ liệu ở một nơi khác.
+`ConversionService` is Spring's unified API for checking conversion capability and performing conversion. In addition to Spring Shell using conversion when binding parameters, the application can inject `ConversionService` into services to convert data elsewhere.
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.core.convert.ConversionService;
@@ -380,13 +380,13 @@ public class ImportService {
 }
 ```
 
-`Converter` phù hợp khi cần định nghĩa một phép chuyển đổi cụ thể. `ConversionService` phù hợp khi code cần hỏi `canConvert(...)` hoặc chuyển đổi giữa nhiều kiểu bằng một API chung. Với các trường hợp phức tạp hơn, Spring còn có `ConverterFactory` và `GenericConverter`; chỉ nên dùng chúng khi `Converter<S, T>` đơn giản không đủ đáp ứng.
+`Converter` is appropriate when defining one specific conversion. `ConversionService` is appropriate when code needs to query `canConvert(...)` or convert across multiple types through a unified API. For more complex cases, Spring also provides `ConverterFactory` and `GenericConverter`; use them only when a simple `Converter<S, T>` is insufficient.
 
-## 9. Phân biệt conversion với validation
+## 9. Distinguishing Conversion from Validation
 
-Conversion trả lời câu hỏi: “Chuỗi này có thể trở thành kiểu Java được khai báo không?”. Validation trả lời câu hỏi: “Giá trị sau khi chuyển đổi có hợp lệ theo quy tắc ứng dụng không?”.
+Conversion answers the question: "Can this string become the declared Java type?". Validation answers the question: "Is the converted value valid according to application rules?".
 
-Ví dụ `--quantity=500` chuyển đổi thành `int` hợp lệ, nhưng có thể vượt giới hạn nghiệp vụ. Dùng validation để kiểm tra miền giá trị:
+For example, `--quantity=500` converts validly to `int`, yet may exceed a business limit. Use validation to enforce value ranges:
 
 ```java
 import jakarta.validation.constraints.Max;
@@ -408,44 +408,44 @@ public class OrderCommands {
 }
 ```
 
-Spring Shell 4 hỗ trợ Bean Validation cho tham số command khi ứng dụng có dependency validation phù hợp. Nếu validation chưa được cấu hình, có thể thực hiện kiểm tra nghiệp vụ trong service. Không nhầm việc chuyển được `"500"` thành `500` với việc số lượng `500` được phép trong nghiệp vụ.
+Spring Shell 4 supports Bean Validation on command parameters when the application has the appropriate validation dependency. If validation is not configured, business checks can be performed in the service. Do not confuse successfully converting `"500"` into `500` with `500` being allowed by business rules.
 
-## 10. Những lỗi thường gặp khi biểu diễn kiểu dữ liệu
+## 10. Common Errors in Data Type Representation
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | How to Fix |
 |---|---|---|
-| Số thập phân không parse được | Dùng dấu phẩy hoặc dấu phân cách hàng nghìn không nằm trong định dạng CLI | Công bố định dạng locale-neutral, ví dụ `12.50` |
-| Kết quả tiền tệ có sai số | Dùng `double` cho phép tính thập phân cần chính xác | Dùng `BigDecimal` và khởi tạo từ chuỗi |
-| Số nguyên bị từ chối | Giá trị vượt phạm vi `int` hoặc `long` | Chọn kiểu lớn hơn hoặc `BigInteger` |
-| Boolean flag không hoạt động như mong đợi | Nhầm cờ có mặt với giá trị Boolean tường minh | Dùng `--verbose` để bật hoặc `--verbose=false` để tắt |
-| Không phân biệt “chưa cung cấp” với `false` | Dùng `boolean` primitive cho nghiệp vụ cần ba trạng thái | Dùng `Boolean` và xác định rõ hành vi khi vắng mặt |
-| Enum bị từ chối | Giá trị không khớp hằng enum đã khai báo | Dùng tên canonical hoặc converter chuẩn hóa |
-| Giá trị mặc định không hợp lệ | `defaultValue` là chuỗi nhưng không chuyển được sang kiểu đích | Kiểm tra default theo cùng quy tắc với input |
-| Command chứa logic parse lặp lại | Nhận mọi giá trị bằng `String` rồi parse trong từng method | Khai báo kiểu đích hoặc tạo converter dùng chung |
-| Converter làm thay đổi dữ liệu ngoài dự kiến | Converter vừa chuyển đổi vừa thực hiện nghiệp vụ/side effect | Giữ converter thuần chuyển đổi và kiểm tra cú pháp |
+| Decimal cannot be parsed | Using a comma or thousands separator outside the CLI format | Publish a locale-neutral format, e.g., `12.50` |
+| Currency results have precision errors | Using `double` for decimal arithmetic requiring accuracy | Use `BigDecimal` and initialize from string |
+| Integer is rejected | Value exceeds `int` or `long` range | Choose a larger type or `BigInteger` |
+| Boolean flag does not behave as expected | Confusing flag presence with explicit Boolean value | Use `--verbose` to enable or `--verbose=false` to disable |
+| Cannot distinguish "not provided" from `false` | Using primitive `boolean` for a domain needing three states | Use `Boolean` and define omission behavior explicitly |
+| Enum is rejected | Value does not match any declared enum constant | Use canonical names or a normalizing converter |
+| Default value is invalid | `defaultValue` is a string that cannot convert to the target type | Validate defaults against the same rules as input |
+| Commands contain duplicated parse logic | Accepting everything as `String` and parsing in each method | Declare target types or create shared converters |
+| Converter mutates data unexpectedly | Converter performs business logic/side effects during conversion | Keep converters purely focused on conversion and syntax checks |
 
-## 11. Checklist thiết kế kiểu dữ liệu cho command
+## 11. Checklist for Designing Command Data Types
 
-- [ ] Đã chọn kiểu Java theo miền giá trị và độ chính xác cần thiết.
-- [ ] Dùng `BigDecimal` cho tiền và số thập phân cần độ chính xác.
-- [ ] Đã thống nhất dấu thập phân, dấu âm, đơn vị và cách viết số.
-- [ ] Boolean flag có default rõ ràng và phân biệt được cách bật/tắt.
-- [ ] Đã quyết định có cần phân biệt trạng thái Boolean chưa được cung cấp hay không.
-- [ ] Enum có danh sách hằng và tên canonical rõ ràng.
-- [ ] Giá trị mặc định có thể chuyển đổi thành kiểu đích.
-- [ ] Thông báo lỗi chỉ ra giá trị hoặc option không hợp lệ.
-- [ ] Đã tách conversion khỏi validation nghiệp vụ.
-- [ ] Custom converter được đăng ký thành Spring bean và đã kiểm thử với annotation-based command.
-- [ ] Converter an toàn khi được dùng đồng thời và không tạo side effect.
-- [ ] Đã kiểm tra command với giá trị hợp lệ, sai định dạng, vượt giới hạn và giá trị vắng mặt.
+- [ ] Selected Java types according to value range and required precision.
+- [ ] Used `BigDecimal` for currency and decimals requiring accuracy.
+- [ ] Standardized decimal separators, negative signs, units, and number formatting.
+- [ ] Boolean flags have clear defaults and unambiguous on/off usage.
+- [ ] Decided whether to distinguish an unprovided Boolean state.
+- [ ] Enums have clear constant lists and canonical names.
+- [ ] Default values can convert cleanly to target types.
+- [ ] Error messages identify the invalid value or option.
+- [ ] Separated conversion from business validation.
+- [ ] Custom converters are registered as Spring beans and tested with annotation-based commands.
+- [ ] Converters are concurrency-safe and free of side effects.
+- [ ] Tested commands with valid values, malformed input, out-of-range values, and omitted values.
 
-## Tài liệu tham khảo
+## References
 
-1. [Spring Shell 4 – Command Syntax](https://docs.spring.io/spring-shell/reference/commands/syntax.html) – quy tắc parser, option, argument và biểu diễn giá trị.
-2. [Spring Shell 4 – `@Option` API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/annotation/Option.html) – `defaultValue`, `required`, `longName`, `shortName` và description.
-3. [Spring Shell 4 – `EnumCompletionProvider` API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/completion/EnumCompletionProvider.html) – gợi ý giá trị enum trong command completion.
-4. [Spring Framework – Spring Type Conversion](https://docs.spring.io/spring-framework/reference/core/validation/convert.html) – `Converter`, `ConverterFactory`, `GenericConverter` và `ConversionService`.
-5. [Spring Shell 4 – Option Validation](https://docs.spring.io/spring-shell/reference/commands/validation.html) – Bean Validation trên tham số command và kiểm tra trước khi thực thi.
-6. [Spring Shell releases](https://github.com/spring-projects/spring-shell/releases) – thay đổi theo phiên bản, bao gồm hỗ trợ Boolean option không có giá trị từ 4.0.1, sửa lỗi cờ Boolean trong subcommand ở 4.0.2 và sửa lỗi custom converter với `@Command` trong 4.0.3.
+1. [Spring Shell 4 – Command Syntax](https://docs.spring.io/spring-shell/reference/commands/syntax.html) – parser rules, options, arguments, and value representation.
+2. [Spring Shell 4 – `@Option` API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/annotation/Option.html) – `defaultValue`, `required`, `longName`, `shortName`, and description.
+3. [Spring Shell 4 – `EnumCompletionProvider` API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/completion/EnumCompletionProvider.html) – suggesting enum values in command completion.
+4. [Spring Framework – Spring Type Conversion](https://docs.spring.io/spring-framework/reference/core/validation/convert.html) – `Converter`, `ConverterFactory`, `GenericConverter`, and `ConversionService`.
+5. [Spring Shell 4 – Option Validation](https://docs.spring.io/spring-shell/reference/commands/validation.html) – Bean Validation on command parameters and pre-execution checks.
+6. [Spring Shell releases](https://github.com/spring-projects/spring-shell/releases) – version changes, including valueless Boolean option support from 4.0.1, Boolean flag fixes in subcommands in 4.0.2, and custom converter fixes with `@Command` in 4.0.3.
 
-Hãy công bố một quy tắc biểu diễn ổn định cho từng kiểu dữ liệu. Dùng kiểu số phù hợp, Boolean có default rõ ràng và enum với các lựa chọn hữu hạn; khi định dạng nghiệp vụ khác quy tắc mặc định, hãy gom logic vào converter để mọi command xử lý cùng một cách.
+Publish a stable representation rule for each data type. Use appropriate numeric types, Booleans with clear defaults, and enums for finite choices; when business formats differ from default rules, centralize the logic in converters so every command handles them uniformly.

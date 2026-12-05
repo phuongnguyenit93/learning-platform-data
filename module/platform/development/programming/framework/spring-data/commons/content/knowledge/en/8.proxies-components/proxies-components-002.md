@@ -1,22 +1,22 @@
-# Vai trò của RepositoryFactorySupport và factory đặc thù store
+# The Role of RepositoryFactorySupport and Store-Specific Factories
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Khi một service inject một interface repository, đối tượng được inject thường là proxy do hạ tầng Spring Data tạo ra. Proxy đó có thể chuyển một lời gọi CRUD đến implementation cơ sở, chuyển một query method đến cơ chế truy vấn hoặc gọi một fragment tùy biến đã được ghép vào repository.
+When a service injects a repository interface, the injected object is typically a proxy created by the Spring Data infrastructure. That proxy can route a CRUD call to the base implementation, route a query method to the query mechanism, or invoke a custom fragment composed into the repository.
 
-Spring Data Commons cung cấp `RepositoryFactorySupport` làm nền tảng chung cho quá trình này. Các factory đặc thù store, chẳng hạn `JpaRepositoryFactory` và `MongoRepositoryFactory`, bổ sung kiến thức về mapping, triển khai repository và thực thi query của từng công nghệ lưu trữ.
+Spring Data Commons provides `RepositoryFactorySupport` as the shared foundation for this process. Store-specific factories, such as `JpaRepositoryFactory` and `MongoRepositoryFactory`, add knowledge of mapping, repository implementations, and query execution for each storage technology.
 
-Bài học thuộc chương **Proxy và thành phần** của module SPRING_DATA_COMMONS. Sau bài học, bạn có thể:
+This lesson belongs to the **Proxies and Components** chapter of the SPRING_DATA_COMMONS module. After this lesson, you will be able to:
 
-- Đặt RepositoryFactorySupport đúng vị trí trong vòng đời tạo repository.
-- Phân biệt factory tạo repository với FactoryBean và factory tài nguyên lưu trữ.
-- Theo dõi các nhóm lời gọi từ interface qua proxy đến thành phần thực thi.
-- Giải thích phần dùng chung của Commons và phần đặc thù JPA hoặc MongoDB.
-- Chọn mức mở rộng phù hợp thay vì tự viết factory cho mọi nhu cầu tùy biến.
+- Place RepositoryFactorySupport accurately within the repository creation lifecycle.
+- Distinguish repository creation factories from FactoryBean and store resource factories.
+- Trace call groups from the interface through the proxy to the executing component.
+- Explain what is shared by Commons and what is specific to JPA or MongoDB.
+- Choose the right extension point instead of writing a custom factory for every customization need.
 
-## 1. Từ interface đến một đối tượng có thể gọi được
+## 1. From an Interface to a Callable Object
 
-Giả sử ứng dụng có:
+Suppose the application has:
 
 ~~~java
 public interface BookRepository
@@ -24,210 +24,210 @@ public interface BookRepository
 }
 ~~~
 
-Java chỉ biết đây là một interface có các hợp đồng kế thừa. Bản thân khai báo không chứa một implementation của save hay findById.
+Java only knows this as an interface with inherited contracts. The declaration itself contains no implementation of save or findById.
 
-Trong ứng dụng Spring Data được cấu hình đúng, hạ tầng repository sẽ:
+In a properly configured Spring Data application, the repository infrastructure will:
 
-1. Nhận metadata của interface.
-2. Kết hợp cấu hình repository với hạ tầng của module lưu trữ.
-3. Chuẩn bị implementation cơ sở, query methods và các phần mở rộng cần thiết.
-4. Tạo proxy triển khai interface mà bên gọi sử dụng.
-5. Cung cấp đối tượng đó qua bean repository trong container.
+1. Read the interface metadata.
+2. Combine the repository configuration with the storage module's infrastructure.
+3. Prepare the base implementation, query methods, and required extensions.
+4. Create a proxy implementing the interface used by callers.
+5. Provide that object via a repository bean in the container.
 
-Không cần sinh một file Java implementation riêng trong mã nguồn ứng dụng để hiện thực từng method CRUD.
+There is no need to generate a separate Java implementation file in the application source code to implement each CRUD method.
 
-Tuy nhiên, “không tự viết implementation” không có nghĩa không có implementation. Phía sau proxy có những đối tượng thực thi do module cung cấp và có thể có thêm phần triển khai do ứng dụng viết.
+However, "not writing an implementation yourself" does not mean there is no implementation. Behind the proxy are executable objects provided by the module, and possibly additional implementations written by the application.
 
-## 2. RepositoryFactorySupport nằm ở đâu?
+## 2. Where Does RepositoryFactorySupport Fit?
 
-Lớp `org.springframework.data.repository.core.support.RepositoryFactorySupport` thuộc Spring Data Commons. Đây là nền tảng trừu tượng cho các factory tạo repository.
+The class `org.springframework.data.repository.core.support.RepositoryFactorySupport` belongs to Spring Data Commons. It is the abstract foundation for repository creation factories.
 
-Có thể hình dung:
+You can picture it as:
 
 ~~~mermaid
 flowchart TD
-    A["Interface repository và cấu hình"] --> B["Factory đặc thù store"]
-    C["RepositoryFactorySupport của Commons"] -.-> B
-    B --> D["Metadata và thành phần repository"]
-    D --> E["Proxy triển khai interface"]
-    E --> F["Triển khai cơ sở"]
+    A["Repository interface and configuration"] --> B["Store-specific factory"]
+    C["Commons RepositoryFactorySupport"] -.-> B
+    B --> D["Metadata and repository components"]
+    D --> E["Proxy implementing the interface"]
+    E --> F["Base implementation"]
     E --> G["RepositoryQuery"]
-    E --> H["Fragment tùy biến"]
-    E --> I["Default method của interface"]
+    E --> H["Custom fragment"]
+    E --> I["Interface default method"]
 ~~~
 
-Factory đặc thù store sử dụng cơ chế chung của RepositoryFactorySupport và cung cấp những quyết định gắn với công nghệ lưu trữ.
+A store-specific factory uses the common machinery of RepositoryFactorySupport and supplies decisions tied to the storage technology.
 
-Ví dụ:
+Examples:
 
-| Factory | Module | Hạ tầng thực thi liên quan |
+| Factory | Module | Related execution infrastructure |
 | --- | --- | --- |
-| JpaRepositoryFactory | Spring Data JPA | EntityManager và mapping JPA. |
-| MongoRepositoryFactory | Spring Data MongoDB | MongoOperations/MongoTemplate và mapping MongoDB. |
+| JpaRepositoryFactory | Spring Data JPA | EntityManager and JPA mapping. |
+| MongoRepositoryFactory | Spring Data MongoDB | MongoOperations/MongoTemplate and MongoDB mapping. |
 
-RepositoryFactorySupport không phải một datasource, một driver hay một engine tự chuyển mọi query thành SQL. Nó tổ chức việc xây dựng repository và các thành phần xử lý lời gọi.
+RepositoryFactorySupport is not a datasource, a driver, or an engine that automatically translates every query into SQL. It orchestrates building the repository and its call-handling components.
 
-## 3. Phân biệt các thành phần có tên gần giống nhau
+## 3. Distinguishing Similarly Named Components
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| RepositoryFactorySupport | Nền tảng chung để factory xây dựng repository proxy và phối hợp thành phần repository. |
-| JpaRepositoryFactory | Factory cụ thể tạo repository theo cơ chế JPA. |
-| MongoRepositoryFactory | Factory cụ thể tạo repository theo cơ chế MongoDB. |
-| RepositoryFactoryBeanSupport | Hạ tầng tích hợp factory repository với vòng đời bean của Spring. |
-| JpaRepositoryFactoryBean hoặc MongoRepositoryFactoryBean | FactoryBean của module, nhận cấu hình và hạ tầng cần thiết để cung cấp repository bean. |
-| EntityManagerFactory | Factory tài nguyên JPA, cung cấp EntityManager cho một persistence unit. |
-| MongoDatabaseFactory | Hạ tầng cung cấp database và hỗ trợ tài nguyên/session MongoDB. |
+| RepositoryFactorySupport | Shared foundation for factories to build repository proxies and coordinate repository components. |
+| JpaRepositoryFactory | Concrete factory that creates repositories using the JPA mechanism. |
+| MongoRepositoryFactory | Concrete factory that creates repositories using the MongoDB mechanism. |
+| RepositoryFactoryBeanSupport | Infrastructure integrating a repository factory with Spring's bean lifecycle. |
+| JpaRepositoryFactoryBean or MongoRepositoryFactoryBean | Module FactoryBean that receives configuration and required infrastructure to provide a repository bean. |
+| EntityManagerFactory | JPA resource factory providing EntityManager instances for a persistence unit. |
+| MongoDatabaseFactory | Infrastructure providing the database and supporting MongoDB resources/sessions. |
 
-Những khác biệt này ảnh hưởng trực tiếp tới cách cấu hình:
+These differences directly affect configuration:
 
-- Chọn EntityManagerFactory khác là chọn hạ tầng persistence cho repository JPA.
-- Chọn repository factory bean khác là thay cách hạ tầng tạo repository.
-- Hai thay đổi không đồng nghĩa và không thay thế nhau.
+- Choosing a different EntityManagerFactory changes the persistence infrastructure for JPA repositories.
+- Choosing a different repository factory bean changes how the infrastructure creates repositories.
+- The two changes are neither equivalent nor interchangeable.
 
-Trong cấu hình thông thường, JpaRepositoryFactoryBean làm cầu nối để tạo và cấu hình JpaRepositoryFactory. Tương tự, MongoRepositoryFactoryBean tích hợp MongoRepositoryFactory với các dependency của module.
+In a typical configuration, JpaRepositoryFactoryBean acts as the bridge to create and configure JpaRepositoryFactory. Similarly, MongoRepositoryFactoryBean integrates MongoRepositoryFactory with the module's dependencies.
 
-Ứng dụng thường tương tác với repository interface. Factory và FactoryBean là những thành phần hạ tầng, không phải đối tượng mà service nghiệp vụ cần tự tạo mỗi lần truy vấn.
+Applications typically interact with the repository interface. Factories and FactoryBeans are infrastructure components, not objects that a business service should instantiate on every query.
 
-## 4. Những trách nhiệm chung của RepositoryFactorySupport
+## 4. Shared Responsibilities of RepositoryFactorySupport
 
-### 4.1. Đọc metadata của repository
+### 4.1. Reading Repository Metadata
 
-Factory cần biết interface đang quản lý domain nào, kiểu ID nào và có những method nào.
+The factory needs to know which domain type the interface manages, what ID type it uses, and what methods it declares.
 
-Metadata có thể đến từ hệ kế thừa Repository hoặc từ cách khai báo phù hợp như @RepositoryDefinition.
+Metadata can come from the Repository inheritance hierarchy or from appropriate declarations such as @RepositoryDefinition.
 
-Hai abstraction thường gặp:
+Two commonly encountered abstractions:
 
-| Metadata | Nội dung khái quát |
+| Metadata | General contents |
 | --- | --- |
-| RepositoryMetadata | Thông tin repository interface, domain type, ID type và các đặc trưng liên quan. |
-| RepositoryInformation | Mở rộng thông tin để phục vụ phân tích method, implementation cơ sở và cách xử lý repository. |
+| RepositoryMetadata | Repository interface information, domain type, ID type, and related characteristics. |
+| RepositoryInformation | Extended information used for method analysis, the base implementation, and repository handling. |
 
-Ví dụ, với BookRepository quản lý Book và Long, metadata giúp hạ tầng đặt các method vào đúng ngữ cảnh domain. Metadata không tự quyết định Book là bảng hay document; module và mapping cung cấp phần đó.
+For example, with BookRepository managing Book and Long, metadata helps the infrastructure place methods in the proper domain context. Metadata does not itself decide whether Book is a table or a document; the module and mapping supply that.
 
-### 4.2. Phối hợp implementation cơ sở và composition
+### 4.2. Coordinating Base Implementation and Composition
 
-Một repository có thể gồm:
+A repository can consist of:
 
-- Implementation cơ sở do module cung cấp.
-- Các fragment tùy biến.
-- Những query method cần cơ chế thực thi query.
-- Default methods đã có thân hàm Java.
+- A base implementation provided by the module.
+- Custom fragments.
+- Query methods requiring a query execution mechanism.
+- Default methods that already have Java bodies.
 
-RepositoryFactorySupport cung cấp hạ tầng để phối hợp những phần này, thay vì yêu cầu mọi module tự xây lại toàn bộ mô hình composition.
+RepositoryFactorySupport provides the infrastructure to coordinate these parts, rather than requiring every module to rebuild the entire composition model.
 
-Các abstraction như RepositoryComposition và repository fragments giúp biểu diễn những phần hành vi ghép vào repository. Việc tìm và đăng ký implementation tùy biến trong một ứng dụng còn liên quan đến cấu hình repository và quá trình tạo bean.
+Abstractions such as RepositoryComposition and repository fragments represent behavioral pieces composed into the repository. Finding and registering custom implementations in an application also involves repository configuration and bean creation.
 
-Không nên coi factory chung là một bộ quét toàn bộ package để tự đoán mọi lớp implementation.
+Do not treat the shared factory as a full-package scanner that guesses every implementation class on its own.
 
-### 4.3. Tạo proxy và hạ tầng chặn lời gọi
+### 4.3. Creating the Proxy and Interception Infrastructure
 
-Proxy là đối tượng mà bên gọi nhìn thấy qua repository interface. Nó có thể được bổ sung các interceptor hoặc advice phục vụ những nhóm hành vi liên quan.
+The proxy is the object callers see through the repository interface. It can be outfitted with interceptors or advice for related behavior groups.
 
-Chẳng hạn, hạ tầng có thể có thành phần xử lý query, thực thi method trong composition, gọi default method và các xử lý bổ sung được module hoặc cấu hình đăng ký.
+For instance, the infrastructure may include components for query handling, executing methods in the composition, invoking default methods, and additional processing registered by the module or configuration.
 
-Không cần ghi nhớ một thứ tự interceptor cố định để sử dụng repository. Thứ tự và chi tiết nội bộ có thể thay đổi theo phiên bản, module và những tùy biến đã áp dụng.
+You do not need to memorize a fixed interceptor order to use a repository. Internal order and details can vary across versions, modules, and applied customizations.
 
-Điều quan trọng là proxy phối hợp lời gọi, còn hành vi cuối cùng được cung cấp bởi thành phần phù hợp.
+What matters is that the proxy coordinates the call, while the final behavior is supplied by the appropriate component.
 
-### 4.4. Hỗ trợ những điểm mở rộng
+### 4.4. Supporting Extension Points
 
-Factory chung có các điểm mở rộng để module hoặc cấu hình tham gia quá trình xây dựng repository.
+The shared factory exposes extension points for modules or configurations to participate in building the repository.
 
-Những khái niệm cần nhận diện gồm:
+Key concepts to recognize include:
 
-- Chọn repository base class.
-- Tạo hoặc lấy đối tượng implementation cơ sở.
-- Cung cấp query lookup strategy.
-- Thêm xử lý sau cấu hình proxy hoặc quan sát quá trình tạo query.
-- Kết hợp các fragment đã được cung cấp.
+- Choosing the repository base class.
+- Creating or obtaining the base implementation instance.
+- Providing the query lookup strategy.
+- Adding post-processing after proxy configuration or observing query creation.
+- Combining provided fragments.
 
-Các API protected và hook cụ thể phải được đối chiếu với phiên bản Spring Data đang dùng khi thực sự viết phần mở rộng. Hiểu trách nhiệm của chúng hữu ích hơn việc sao chép nguyên một subclass dựa trên một chữ ký nội bộ của dòng phiên bản khác.
+Specific protected APIs and hooks must be checked against the exact Spring Data version in use when actually writing an extension. Understanding their responsibilities is more useful than copying a subclass verbatim based on an internal signature from another version line.
 
-## 5. Factory đặc thù store bổ sung điều gì?
+## 5. What Do Store-Specific Factories Add?
 
-### 5.1. Implementation cơ sở
+### 5.1. Base Implementation
 
-Với repository JPA thông thường, implementation cơ sở thường là `SimpleJpaRepository`. Với repository MongoDB imperative thông thường, implementation cơ sở thường là `SimpleMongoRepository`.
+For typical JPA repositories, the base implementation is usually `SimpleJpaRepository`. For typical imperative MongoDB repositories, the base implementation is usually `SimpleMongoRepository`.
 
-Chúng không phải cùng một implementation với hai tên khác nhau.
+They are not the same implementation under two different names.
 
-| Khía cạnh | JPA | MongoDB |
+| Aspect | JPA | MongoDB |
 | --- | --- | --- |
-| Đối tượng domain | Entity theo mapping JPA. | Document theo mapping MongoDB. |
-| API thực thi | EntityManager. | MongoOperations/MongoTemplate. |
-| Triển khai CRUD cơ sở thường gặp | SimpleJpaRepository. | SimpleMongoRepository. |
-| Cách biểu diễn và thực hiện query | Theo cơ chế JPA và provider. | Theo cơ chế query MongoDB và driver. |
+| Domain object | Entity according to JPA mapping. | Document according to MongoDB mapping. |
+| Execution API | EntityManager. | MongoOperations/MongoTemplate. |
+| Common base CRUD implementation | SimpleJpaRepository. | SimpleMongoRepository. |
+| Query representation and execution | Per JPA and provider mechanisms. | Per MongoDB query mechanisms and driver. |
 
-Factory của module chọn và xây dựng implementation phù hợp với metadata repository cùng hạ tầng đã được cung cấp.
+The module's factory selects and builds the implementation matching the repository metadata and provided infrastructure.
 
-### 5.2. Thông tin entity và định danh
+### 5.2. Entity and Identifier Information
 
-Một module cần biết cách đọc ID, nhận diện đối tượng mới và sử dụng thông tin mapping.
+A module needs to know how to read IDs, detect new objects, and use mapping metadata.
 
-Chẳng hạn, factory JPA sử dụng thông tin entity phù hợp với JPA. Factory MongoDB sử dụng thông tin domain theo mapping MongoDB.
+For example, the JPA factory uses entity information appropriate for JPA. The MongoDB factory uses domain information per MongoDB mapping.
 
-Commons có các abstraction hỗ trợ việc này, nhưng không tự áp một quy tắc nhận diện entity mới cho mọi module.
+Commons has abstractions that support this, but it does not enforce a single new-entity detection rule across every module.
 
-Vì thế, hai repository cùng công khai save không bảo đảm bên dưới có cùng cơ chế persist, merge hoặc cập nhật document.
+Therefore, two repositories both exposing save do not guarantee the same underlying persist, merge, or document update mechanism.
 
-### 5.3. Tạo query phù hợp store
+### 5.3. Creating Store-Appropriate Queries
 
-Module cung cấp chiến lược để biến query method thành một đối tượng query có thể thực thi.
+The module provides the strategy to turn a query method into an executable query object.
 
-Commons có thể phân tích cấu trúc tên method và mô hình hóa tham số, kiểu trả về hoặc metadata chung. Nhưng chuyển điều kiện thành query đúng công nghệ là trách nhiệm của module.
+Commons can parse the method-name structure and model parameters, return types, or shared metadata. However, translating criteria into a query for a specific technology is the module's responsibility.
 
-Một tên method có thể phân tích được không tự chứng minh store hỗ trợ mọi toán tử hoặc mọi cách kết hợp điều kiện đó.
+A parseable method name does not prove the store supports every operator or every combination of conditions.
 
-### 5.4. Liên kết với đúng hạ tầng
+### 5.4. Binding to the Right Infrastructure
 
-JpaRepositoryFactory cần EntityManager phù hợp. MongoRepositoryFactory cần MongoOperations phù hợp.
+JpaRepositoryFactory requires an appropriate EntityManager. MongoRepositoryFactory requires an appropriate MongoOperations.
 
-Một factory đúng module nhưng nhận hạ tầng sai nguồn vẫn có thể tạo ra repository truy cập dữ liệu ngoài ý định, hoặc thất bại khi mapping và nguồn dữ liệu không khớp.
+A factory of the right module receiving infrastructure from the wrong source can still produce a repository that accesses unintended data, or fail when mapping and data source do not match.
 
-Factory không tự chọn lại datasource hay database theo tên method mỗi lần gọi.
+The factory does not re-select a datasource or database per method name on each call.
 
-## 6. Vòng đời trong một ứng dụng Spring được cấu hình thông thường
+## 6. Lifecycle in a Typically Configured Spring Application
 
-Có thể phân tích quá trình tạo repository theo các giai đoạn:
+Repository creation can be broken down into stages:
 
 ~~~text
-Cấu hình Boot hoặc annotation Enable của module
-    -> phát hiện interface repository candidate
-    -> đăng ký bean definition/factory bean phù hợp
-    -> cấp hạ tầng và cấu hình cho factory của module
-    -> đọc metadata repository
-    -> chuẩn bị composition, implementation cơ sở và query
-    -> tạo proxy repository
-    -> inject bean vào thành phần sử dụng
+Module Boot configuration or Enable annotation
+    -> discover candidate repository interfaces
+    -> register appropriate bean definition / factory bean
+    -> supply infrastructure and configuration to the module factory
+    -> read repository metadata
+    -> prepare composition, base implementation, and queries
+    -> create repository proxy
+    -> inject bean into consumer components
 ~~~
 
-Đây là mô hình khái quát, không phải một trace đầy đủ cho mọi phiên bản.
+This is a conceptual model, not an exhaustive trace for every version.
 
-### 6.1. Scanning không phải công việc duy nhất của factory
+### 6.1. Scanning Is Not the Factory's Only Job
 
-Repository scanning xác định candidate và cấu hình đăng ký. Factory nhận thông tin để xây dựng repository tương ứng.
+Repository scanning identifies candidates and registration configuration. The factory receives that information to build the corresponding repository.
 
-Nếu interface nằm ngoài vùng quét, không nên chỉ tìm lỗi trong RepositoryFactorySupport. Quá trình có thể chưa đến bước tạo factory cho interface đó.
+If an interface lies outside the scan scope, do not look for the error solely inside RepositoryFactorySupport. The process may never have reached creating a factory for that interface.
 
-Tương tự, @NoRepositoryBean được dùng để loại interface nền khỏi việc tạo repository bean theo cơ chế phát hiện thông thường. Nó không lựa chọn implementation store thay cho factory.
+Likewise, @NoRepositoryBean is used to exclude base interfaces from repository bean creation during normal discovery. It does not choose a store implementation on behalf of the factory.
 
-### 6.2. Thời điểm tạo có thể bị hoãn
+### 6.2. Creation Time Can Be Deferred
 
-Lazy initialization hoặc bootstrap mode của module có thể làm một số bước tạo hoặc xác minh repository diễn ra muộn hơn.
+Lazy initialization or a module's bootstrap mode can defer parts of repository creation or verification until later.
 
-Do đó:
+As a result:
 
-- Không phải mọi lỗi query đều bắt buộc xuất hiện ở cùng một thời điểm startup.
-- Việc inject được một đối tượng proxy chưa chắc đã thực thi mọi đường query.
-- Khi repository được sử dụng lần đầu, những kiểm tra bị trì hoãn vẫn có thể phát hiện lỗi.
+- Not every query error is guaranteed to appear at the same startup moment.
+- Having a proxy object injected does not guarantee every query path has been exercised.
+- When the repository is used for the first time, deferred checks can still surface errors.
 
-Việc chuẩn bị một query và việc thực thi query để đọc hoặc ghi dữ liệu cũng là hai giai đoạn khác nhau.
+Preparing a query and executing the query to read or write data are also two distinct phases.
 
-## 7. Ví dụ một repository có bốn nhóm hành vi
+## 7. Example of a Repository with Four Behavior Groups
 
-Phần này dùng JPA để minh họa đường gọi. Giả định ứng dụng đã có module JPA, datasource, mapping và vùng quét repository phù hợp.
+This section uses JPA to illustrate the call paths. It assumes the application already has the JPA module, datasource, mapping, and an appropriate repository scan scope.
 
 ### 7.1. Domain Book
 
@@ -276,7 +276,7 @@ public class Book {
 }
 ~~~
 
-### 7.2. Fragment ứng dụng
+### 7.2. Application Fragment
 
 File `repository/BookTextOperations.java`:
 
@@ -301,7 +301,7 @@ public class BookTextOperationsImpl
     public String normalizeTitle(String value) {
         if (value == null) {
             throw new IllegalArgumentException(
-                "Tiêu đề không được null"
+                "Title must not be null"
             );
         }
 
@@ -310,11 +310,11 @@ public class BookTextOperationsImpl
 }
 ~~~
 
-Implementation cung cấp một hành vi Java cụ thể. Factory không tự suy ra thuật toán chuẩn hóa tiêu đề từ tên method.
+The implementation provides concrete Java behavior. The factory does not infer a title normalization algorithm from the method name.
 
-Tên lớp theo hậu tố Impl là quy ước mặc định thường dùng để phát hiện implementation của fragment. Cần đặt implementation trong phạm vi phát hiện phù hợp và dùng đúng quy ước mà cấu hình dự án lựa chọn.
+A class name with the Impl suffix is the default convention commonly used to discover fragment implementations. The implementation must be placed within the appropriate discovery scope and follow the convention selected by the project's configuration.
 
-### 7.3. Interface repository
+### 7.3. Repository Interface
 
 File `repository/BookRepository.java`:
 
@@ -338,22 +338,22 @@ public interface BookRepository
 }
 ~~~
 
-Bốn nhóm lời gọi có thể đọc như sau:
+The four call groups can be read as follows:
 
-| Method | Nguồn hành vi |
+| Method | Behavior source |
 | --- | --- |
-| save, findById và các CRUD kế thừa | Implementation cơ sở của JPA trong cấu hình thông thường. |
-| findByAvailableTrueOrderByTitleAsc | Query method được cơ chế JPA tạo và thực thi. |
-| normalizeTitle | Implementation fragment BookTextOperationsImpl. |
-| findAvailableById | Default method có thân hàm Java trên interface. |
+| save, findById, and inherited CRUD methods | JPA base implementation in a typical configuration. |
+| findByAvailableTrueOrderByTitleAsc | Query method created and executed by the JPA mechanism. |
+| normalizeTitle | BookTextOperationsImpl fragment implementation. |
+| findAvailableById | Default method with a Java body on the interface. |
 
-Bảng là cách phân loại trách nhiệm, không phải một chuỗi if/else cố định bên trong proxy.
+This table is a classification of responsibilities, not a hardcoded if/else chain inside the proxy.
 
-Default method tự viết logic Java và tiếp tục gọi findById. Hạ tầng không cần suy diễn một query từ tên default method đã có implementation đó.
+The default method contains Java logic and delegates to findById. The infrastructure does not need to derive a query from the name of that already-implemented default method.
 
-Fragment tùy biến được ghép đúng cũng có thể cung cấp hành vi cho những method trùng hợp đồng cơ sở theo cơ chế composition. Nếu có ý định ghi đè hành vi, phải giữ đúng chữ ký và hiểu ảnh hưởng lên hợp đồng repository, không chỉ thêm một method cùng tên gần giống.
+A properly composed custom fragment can also supply behavior for methods matching the base contract under composition rules. If you intend to override behavior, you must preserve the exact signature and understand the impact on the repository contract, rather than just adding a similarly named method.
 
-### 7.4. Quan sát ở phía bên gọi
+### 7.4. Observing from the Caller Side
 
 ~~~java
 Book saved = repository.save(
@@ -370,72 +370,72 @@ Optional<Book> availableBook =
     repository.findAvailableById(saved.getId());
 ~~~
 
-Bên gọi dùng một interface, nhưng bốn lời gọi không nhất thiết đi vào cùng một đối tượng implementation cuối cùng.
+The caller uses one interface, yet the four calls do not necessarily enter the same final implementation object.
 
-Đây là lý do repository nên được hiểu như một proxy phối hợp nhiều thành phần, thay vì một lớp CRUD đơn lẻ đã tự chứa mọi query và mọi hành vi ứng dụng.
+That is why a repository should be understood as a proxy coordinating multiple components, rather than a single CRUD class that already contains every query and every application behavior.
 
-## 8. QueryLookupStrategy và RepositoryQuery
+## 8. QueryLookupStrategy and RepositoryQuery
 
-### 8.1. Từ method đến một query có thể thực thi
+### 8.1. From Method to Executable Query
 
-Một query method cần được liên kết với một cơ chế thực thi cụ thể. Factory của module cung cấp query lookup strategy phù hợp để phân giải method đó.
+A query method must be linked to a concrete execution mechanism. The module's factory provides the appropriate query lookup strategy to resolve that method.
 
-Kết quả là một dạng `RepositoryQuery` hoặc thành phần query tương ứng theo hạ tầng module.
+The result is a form of `RepositoryQuery` or the corresponding query component in the module's infrastructure.
 
-Có thể hình dung:
+You can picture it as:
 
 ~~~text
-Method repository và metadata
-    -> chiến lược tìm hoặc tạo query
-    -> đối tượng query của module
-    -> nhận tham số khi method được gọi
-    -> thực thi qua API truy cập dữ liệu của store
+Repository method and metadata
+    -> query lookup or creation strategy
+    -> module query object
+    -> receives arguments when the method is called
+    -> executes via the store's data access API
 ~~~
 
-Trong JPA, việc thực thi còn đi qua EntityManager và provider. Trong MongoDB, nó đi qua cơ chế MongoOperations và driver tương ứng.
+In JPA, execution goes through EntityManager and the provider. In MongoDB, it goes through MongoOperations and the corresponding driver.
 
-### 8.2. Những ý định chiến lược thường gặp
+### 8.2. Common Strategy Intents
 
-| Chiến lược | Ý định |
+| Strategy | Intent |
 | --- | --- |
-| CREATE | Tạo query từ thông tin method theo khả năng module. |
-| USE_DECLARED_QUERY | Sử dụng query đã khai báo; thiếu query phù hợp có thể làm phân giải thất bại. |
-| CREATE_IF_NOT_FOUND | Tìm query khai báo trước, nếu không có thì thử tạo từ method. |
+| CREATE | Create a query from method information per the module's capabilities. |
+| USE_DECLARED_QUERY | Use a declared query; missing a matching query can cause resolution to fail. |
+| CREATE_IF_NOT_FOUND | Look for a declared query first; if none exists, try creating one from the method. |
 
-Những key này thuộc mô hình chung, còn mức hỗ trợ và cấu hình mặc định phải được xem theo module. Không giả định mọi module đều hiện thực mọi lựa chọn giống nhau.
+These keys belong to the shared model, while support levels and default settings must be checked per module. Do not assume every module implements every option identically.
 
-Đổi strategy không làm một thuộc tính domain không tồn tại trở thành hợp lệ và không biến một toán tử chưa được store hỗ trợ thành query thực thi được.
+Changing the strategy does not make a nonexistent domain property valid and does not turn an unsupported store operator into an executable query.
 
-### 8.3. Method tùy biến không có implementation có thể bị hiểu nhầm là query
+### 8.3. A Custom Method Without an Implementation May Be Mistaken for a Query
 
-Nếu BookTextOperationsImpl không được tìm thấy hoặc chưa được cung cấp vào composition, method normalizeTitle không tự có hành vi.
+If BookTextOperationsImpl is not found or not provided to the composition, normalizeTitle has no behavior of its own.
 
-Hạ tầng có thể cố phân giải một method chưa được triển khai theo đường query và phát sinh lỗi tên thuộc tính hoặc lỗi tạo query.
+The infrastructure may attempt to resolve the unimplemented method along the query path and raise a property-name or query-creation error.
 
-Trong trường hợp đó, nguyên nhân có thể nằm ở đăng ký fragment thay vì chính khả năng parse của query.
+In that case, the root cause may lie in fragment registration rather than query parsing itself.
 
-Cần lần theo câu hỏi: method này được thiết kế là query, default method, base method hay custom implementation? Sau đó kiểm tra thành phần cung cấp hành vi đã có trong cấu hình chưa.
+Trace the question: is this method designed as a query, a default method, a base method, or a custom implementation? Then check whether the component providing the behavior is present in the configuration.
 
-## 9. Proxy repository không đồng nhất với base implementation
+## 9. A Repository Proxy Is Not Identical to the Base Implementation
 
-Một bean BookRepository không được bảo đảm là một instance có thể ép kiểu trực tiếp thành SimpleJpaRepository.
+A BookRepository bean is not guaranteed to be an instance that can be cast directly to SimpleJpaRepository.
 
-Proxy thường được nhìn thấy qua interface repository. Bên trong có target hoặc composition và những thành phần xử lý khác.
+The proxy is typically seen through the repository interface. Internally it holds a target or composition along with other processing components.
 
-Vì vậy:
+Therefore:
 
-- Inject và sử dụng BookRepository trong service.
-- Không phụ thuộc vào tên lớp proxy được sinh ở runtime.
-- Không suy từ class name của proxy để kết luận query đang dùng store nào.
-- Không ép kiểu về base implementation để gọi một method chưa công khai trong API.
+- Inject and use BookRepository in services.
+- Do not depend on the proxy class name generated at runtime.
+- Do not infer which store a query uses from the proxy's class name.
+- Do not cast to the base implementation to invoke a method not exposed in the API.
 
-Nếu ứng dụng cần thêm hành vi, hãy đưa hành vi đó vào hợp đồng và cơ chế mở rộng phù hợp.
+If the application needs additional behavior, place that behavior into the contract and use the appropriate extension mechanism.
 
-Proxy cũng không tự làm mọi method có cùng transaction, cùng mức tải dữ liệu hay cùng bảo đảm hiệu năng. Những đặc tính đó còn phụ thuộc cấu hình, module và thành phần thực thi.
+The proxy also does not automatically give every method the same transaction, the same data-loading level, or the same performance guarantees. Those characteristics also depend on configuration, module, and executing components.
 
-## 10. Tạo factory trực tiếp khác với dùng repository bean được quản lý
+## 10. Creating a Factory Directly Differs from Using a Managed Repository Bean
 
-Để thấy API tạo repository, xét một interface đọc tối thiểu:
+To see the repository creation API, consider a minimal read interface:
 
 ~~~java
 import com.example.library.domain.Book;
@@ -449,7 +449,7 @@ public interface BookReadRepository
 }
 ~~~
 
-Giả sử đã có một EntityManager được cấu hình và quản lý vòng đời phù hợp, một đoạn API minh họa là:
+Assuming an appropriately configured and lifecycle-managed EntityManager is available, an illustrative API snippet is:
 
 ~~~java
 JpaRepositoryFactory factory =
@@ -459,116 +459,116 @@ BookReadRepository repository =
     factory.getRepository(BookReadRepository.class);
 ~~~
 
-JpaRepositoryFactory được import từ `org.springframework.data.jpa.repository.support`. Ví dụ chỉ minh họa việc factory có thể tạo proxy từ interface; nó không phải toàn bộ cấu hình một ứng dụng.
+JpaRepositoryFactory is imported from `org.springframework.data.jpa.repository.support`. The example only illustrates that a factory can create a proxy from an interface; it is not the full configuration of an application.
 
-Những khác biệt cần hiểu khi tạo trực tiếp:
+Differences to understand when creating directly:
 
-- Không tự có toàn bộ scanning và đăng ký bean như khi dùng cấu hình module.
-- Cần cung cấp hạ tầng và quản lý vòng đời đúng.
-- Nếu interface có fragment, cần cung cấp composition phù hợp; tên một lớp Impl trên classpath chưa tự bảo đảm factory trực tiếp sẽ đăng ký nó.
-- Các proxy post-processor, transaction advice hoặc exception translation được thiết lập qua FactoryBean và cấu hình tiêu chuẩn không được mặc định là đã giống hệt.
-- Cần hiểu rõ những cấu hình mà mình đã bỏ qua hoặc tự nhận trách nhiệm cung cấp.
+- You do not automatically get full scanning and bean registration as with module configuration.
+- You must supply infrastructure and manage lifecycles properly.
+- If the interface has fragments, you must provide an appropriate composition; having an Impl class on the classpath does not automatically guarantee a direct factory will register it.
+- Proxy post-processors, transaction advice, or exception translation set up through FactoryBean and standard configuration are not identical by default.
+- You must clearly understand which configurations you bypassed or took over supplying yourself.
 
-Đặc biệt, một proxy được tạo ra không tự chứng minh lời gọi ghi đã có transaction cần thiết. Trong cấu hình Spring Data JPA thông thường, hạ tầng FactoryBean và transaction liên quan tham gia tạo hành vi đó.
+In particular, a created proxy does not by itself guarantee that write calls have the required transaction. In a typical Spring Data JPA setup, FactoryBean infrastructure and transaction configuration participate in providing that behavior.
 
-Ứng dụng nghiệp vụ thường nên nhận repository bean được cấu hình thay vì tạo factory mới trong mỗi method service. Tạo trực tiếp phù hợp hơn với các tình huống hạ tầng hoặc tích hợp mà người viết chủ động kiểm soát đầy đủ ngữ cảnh.
+Business applications should generally receive configured repository beans rather than creating a new factory in each service method. Direct creation fits infrastructure or integration scenarios where the author explicitly controls the full context.
 
-## 11. Chọn điểm mở rộng theo yêu cầu
+## 11. Choosing an Extension Point Based on Requirements
 
-| Yêu cầu | Điểm mở rộng nên đánh giá |
+| Requirement | Extension point to evaluate |
 | --- | --- |
-| Ghép vài thao tác đọc đã có bằng logic Java đơn giản. | Default method hoặc service. |
-| Thêm một nhóm hành vi tùy biến cho một repository. | Repository fragment. |
-| Thay hành vi cơ sở cho một nhóm repository của cùng module. | Base implementation phù hợp với module. |
-| Thay cách tạo, cấu hình hoặc phối hợp proxy/query ở mức hạ tầng. | Factory/factory bean tùy biến tương thích. |
+| Combine a few existing read operations with simple Java logic. | Default method or service. |
+| Add a group of custom behaviors to a repository. | Repository fragment. |
+| Replace base behavior for a group of repositories of the same module. | Module-appropriate base implementation. |
+| Change how proxies/queries are created, configured, or coordinated at the infrastructure level. | Compatible custom factory / factory bean. |
 
-Một custom factory không phải bước bắt buộc để viết một query đặc biệt. Fragment có thể dùng EntityManager, template hoặc API phù hợp mà không thay toàn bộ cơ chế tạo repository.
+A custom factory is not a required step just to write a special query. A fragment can use EntityManager, a template, or an appropriate API without replacing the entire repository creation mechanism.
 
-Ngược lại, nếu thật sự thay factory, cần giữ các hợp đồng:
+Conversely, if you genuinely replace the factory, you must uphold the contracts:
 
-- Metadata domain và ID đúng.
-- Base implementation tương thích.
-- Query lookup strategy phù hợp với module.
-- Composition và custom implementation được cung cấp đúng.
-- Hạ tầng transaction và các xử lý proxy cần thiết vẫn được tích hợp.
-- Bộ dependency và API mở rộng tương thích với phiên bản dự án.
+- Correct domain and ID metadata.
+- Compatible base implementation.
+- Module-appropriate query lookup strategy.
+- Properly provided composition and custom implementations.
+- Transaction infrastructure and required proxy processing remain integrated.
+- Compatible dependencies and extension APIs for the project version.
 
-Commons cho phép tái sử dụng cấu trúc xây dựng repository, nhưng factory JPA không trở thành factory MongoDB chỉ vì cả hai cùng mở rộng nền tảng chung.
+Commons allows reusing the repository construction structure, yet a JPA factory does not become a MongoDB factory simply because both extend the shared foundation.
 
-## 12. Những điều RepositoryFactorySupport không tự bảo đảm
+## 12. Things RepositoryFactorySupport Does Not Guarantee on Its Own
 
-### 12.1. Không tự cấu hình mọi kết nối
+### 12.1. Does Not Auto-Configure All Connections
 
-Factory cần hạ tầng store phù hợp được cung cấp. Nó không tự đoán URL, credentials hoặc database từ tên repository.
+The factory needs the appropriate store infrastructure supplied to it. It does not guess URLs, credentials, or databases from the repository name.
 
-### 12.2. Không tự tạo schema và index cho mọi store
+### 12.2. Does Not Auto-Create Schemas and Indexes for Every Store
 
-Tạo proxy không đồng nghĩa đã tạo bảng, collection hoặc index phục vụ query. Những việc đó có cơ chế mapping, migration và cấu hình riêng.
+Creating a proxy does not mean tables, collections, or query indexes have been created. Those tasks have their own mapping, migration, and configuration mechanisms.
 
-### 12.3. Không làm mọi query portable
+### 12.3. Does Not Make Every Query Portable
 
-Một method có thể diễn đạt bằng mô hình chung nhưng vẫn dùng toán tử, kiểu trả về hoặc đặc tính mà module khác không hỗ trợ.
+A method may be expressible in the shared model yet still use operators, return types, or features that another module does not support.
 
-### 12.4. Không thay thế transaction manager
+### 12.4. Does Not Replace the Transaction Manager
 
-Transaction manager quản lý tài nguyên và ranh giới transaction. Repository factory xây dựng repository và phối hợp hành vi. Hai vai trò có liên quan nhưng không phải một.
+The transaction manager manages resources and transaction boundaries. The repository factory builds repositories and coordinates behavior. The two roles are related, not identical.
 
-### 12.5. Không tự kích hoạt toàn bộ auditing hoặc projection
+### 12.5. Does Not Automatically Enable All Auditing or Projections
 
-Factory sử dụng các cơ chế được cấu hình để xử lý repository. Tính năng cụ thể vẫn cần mức hỗ trợ và tích hợp của module, mapping và cấu hình ứng dụng.
+The factory uses configured mechanisms to handle repositories. Specific features still require support and integration from the module, mapping, and application configuration.
 
-Một repository CRUD hoạt động chưa tự chứng minh mọi dạng projection hoặc auditing đã được thiết lập đúng.
+A working CRUD repository does not by itself prove every form of projection or auditing is properly configured.
 
-## 13. Phân tích lỗi theo đúng giai đoạn
+## 13. Diagnosing Errors by the Right Stage
 
-| Hiện tượng | Giai đoạn hoặc thành phần cần kiểm tra |
+| Symptom | Stage or component to inspect |
 | --- | --- |
-| Không có bean repository để inject. | Scanning, cấu hình đăng ký, điều kiện module trước bước tạo repository. |
-| Không xác định được domain hoặc ID. | Metadata interface và cách khai báo repository. |
-| Domain không phải kiểu được store quản lý. | Mapping, phạm vi entity và hạ tầng cấp cho factory. |
-| Query tham chiếu thuộc tính không tồn tại. | Method query, query lookup strategy và metadata domain. |
-| Method custom bị báo như một query sai. | Fragment implementation và composition có được đăng ký không. |
-| Ép kiểu proxy sang implementation bị lỗi. | Mã ứng dụng phụ thuộc nhầm vào lớp target thay vì interface. |
-| Proxy tạo được nhưng thao tác ghi thiếu transaction. | Cách tạo repository, post-processor và transaction configuration. |
-| Tùy biến factory gây lỗi liên kết API. | Phiên bản dependency, chữ ký hook và hợp đồng của module. |
+| No repository bean available to inject. | Scanning, registration configuration, module conditions prior to repository creation. |
+| Unable to determine domain or ID. | Interface metadata and repository declaration. |
+| Domain is not a store-managed type. | Mapping, entity scope, and infrastructure passed to the factory. |
+| Query references a nonexistent property. | Query method, query lookup strategy, and domain metadata. |
+| Custom method is reported as an invalid query. | Whether fragment implementation and composition are registered. |
+| Casting proxy to implementation fails. | Application code mistakenly depending on target class instead of interface. |
+| Proxy is created but write operations lack a transaction. | Repository creation method, post-processors, and transaction configuration. |
+| Customizing factory causes API linkage errors. | Dependency versions, hook signatures, and module contracts. |
 
-Không nên bắt đầu bằng cách thay RepositoryFactorySupport hoặc viết một factory mới cho mọi lỗi.
+Do not start by replacing RepositoryFactorySupport or writing a new factory for every error.
 
-Hãy xác định lời gọi đã đi tới bước nào: đăng ký, metadata, tạo proxy, phân giải method hay thực thi truy cập dữ liệu. Mỗi bước cung cấp bằng chứng cho một nhóm nguyên nhân khác nhau.
+Determine which step the call reached: registration, metadata, proxy creation, method resolution, or data access execution. Each step provides evidence for a different category of root causes.
 
-## 14. Bài tập vận dụng
+## 14. Practice Exercises
 
-### Bài tập 1: Phân loại lời gọi
+### Exercise 1: Classify Calls
 
-Với BookRepository trong bài, phân loại:
+For BookRepository in this lesson, classify:
 
 1. findById.
 2. findByAvailableTrueOrderByTitleAsc.
 3. normalizeTitle.
 4. findAvailableById.
 
-Chỉ ra phần dùng chung của factory và phần cung cấp hành vi cuối cùng cho mỗi method.
+Point out the shared factory contribution and the component providing the final behavior for each method.
 
-### Bài tập 2: Phân biệt factory và tài nguyên
+### Exercise 2: Distinguish Factory from Resource
 
-Giải thích vì sao ba đối tượng sau không thay thế nhau:
+Explain why the following three objects do not replace one another:
 
 - JpaRepositoryFactoryBean.
 - JpaRepositoryFactory.
 - EntityManagerFactory.
 
-Xác định đối tượng nào tích hợp với vòng đời bean, đối tượng nào tạo repository và đối tượng nào cung cấp tài nguyên persistence.
+Identify which object integrates with the bean lifecycle, which creates the repository, and which provides persistence resources.
 
-### Bài tập 3: Điều tra fragment bị thiếu
+### Exercise 3: Investigate a Missing Fragment
 
-Repository có method normalizeTitle nhưng startup báo lỗi phân giải một query có tên liên quan.
+A repository declares normalizeTitle, yet startup fails while resolving a query with a related name.
 
-Hãy kiểm tra quy ước implementation, package phát hiện và composition trước khi sửa tên query hoặc thay factory. Giải thích vì sao có interface fragment chưa đủ để tự tạo hành vi.
+Check implementation conventions, discovery packages, and composition before changing the query name or replacing the factory. Explain why having the fragment interface alone is not enough to generate behavior.
 
-### Bài tập 4: Đánh giá cách tạo trực tiếp
+### Exercise 4: Evaluate Direct Creation
 
-Một service tự tạo JpaRepositoryFactory rồi gọi getRepository cho mỗi yêu cầu.
+A service creates a JpaRepositoryFactory itself and calls getRepository on every request.
 
-Hãy xác định những trách nhiệm mà service đang nhận về: EntityManager, vòng đời, fragment và các xử lý proxy. Đề xuất cách nhận một repository bean được quản lý nếu service không có nhu cầu hạ tầng đặc biệt.
+Identify the responsibilities the service is taking on: EntityManager, lifecycle, fragments, and proxy processing. Propose receiving a managed repository bean if the service has no special infrastructure needs.
 
-RepositoryFactorySupport giúp các module Spring Data chia sẻ cách xây dựng một repository có metadata, composition và proxy. Factory đặc thù store hoàn thiện mô hình đó bằng mapping, implementation cơ sở và query của công nghệ cụ thể. Hiểu cả hai phần giúp giải thích vì sao một interface có thể hoạt động mà vẫn giữ được ranh giới rõ giữa hợp đồng chung và khả năng của từng kho dữ liệu.
+RepositoryFactorySupport enables Spring Data modules to share how a repository with metadata, composition, and a proxy is built. Store-specific factories complete that model with mapping, base implementations, and queries for a concrete technology. Understanding both parts explains how an interface can work while maintaining a clear boundary between shared contracts and individual data-store capabilities.

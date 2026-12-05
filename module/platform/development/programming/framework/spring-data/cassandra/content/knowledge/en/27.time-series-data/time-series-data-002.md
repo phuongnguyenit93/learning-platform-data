@@ -1,92 +1,92 @@
-# Chọn timestamp và timeuuid theo thứ tự đọc cần bảo đảm
+# Choosing `timestamp` and `timeuuid` Based on Read Order Guarantees
 
-Một ứng dụng lưu dữ liệu theo thời gian thường phải trả lời câu hỏi **“dữ liệu nào xuất hiện trước, dữ liệu nào xuất hiện sau?”**. Ví dụ, dashboard thiết bị muốn hiển thị 100 phép đo gần nhất; lịch sử đơn hàng muốn sắp xếp theo **thời điểm sự kiện thực sự xảy ra**; hệ thống nhật ký muốn cho người dùng xem các bản ghi theo **thứ tự được tiếp nhận**. Ba yêu cầu này nghe tương tự, nhưng có thể dẫn đến **hai kiểu clustering key khác nhau** trong Apache Cassandra: `timestamp` và `timeuuid`.
+An application storing time-ordered data often has to answer the question **“which data came first, and which came later?”**. For example, a device dashboard wants to display the 100 most recent measurements; an order history wants to sort by **the time the event actually occurred**; a logging system wants to let users view records in **the order they were received**. These three requirements sound similar, yet they can lead to **two different clustering key types** in Apache Cassandra: `timestamp` and `timeuuid`.
 
-Với **Spring Data Cassandra**, cả hai kiểu có thể truy cập qua entity mapping, `CassandraRepository`, `CassandraTemplate`, hoặc CQL được gửi bằng `CqlTemplate`/Java driver. Chọn kiểu cột chỉ là một phần: thứ tự đọc phụ thuộc **partition key, clustering columns, CLUSTERING ORDER BY, nguồn thời gian, tie-breaker và cách phân trang**.
+With **Spring Data Cassandra**, both types can be accessed through entity mapping, `CassandraRepository`, `CassandraTemplate`, or CQL sent via `CqlTemplate`/Java driver. Choosing the column type is only part of the picture: read ordering depends on **the partition key, clustering columns, CLUSTERING ORDER BY, time source, tie-breaker, and pagination strategy**.
 
-**Điểm cốt lõi:** `timestamp` giúp sắp xếp theo **mốc thời gian do bạn cung cấp**; `timeuuid` giúp định danh và sắp xếp theo **thành phần thời gian bên trong UUID phiên bản 1**. **Cả hai đều không tự chứng minh thứ tự nghiệp vụ tuyệt đối giữa nhiều writer**. Nếu yêu cầu của hệ thống là “event số 102 chắc chắn sau event số 101 dù clock lệch”, bạn cần một **sequence/version có nguồn thứ tự đáng tin cậy**, không chỉ thay kiểu cột.
+**Core takeaway:** `timestamp` sorts by **a point in time you supply**; `timeuuid` identifies and sorts by **the time component inside a version 1 UUID**. **Neither proves absolute business order across multiple writers by itself**. If your system requires “event #102 must strictly follow event #101 regardless of clock skew”, you need a **sequence/version from an authoritative ordering source**, not just a different column type.
 
-Bài nằm trong chương **Dữ liệu thời gian** của module **SPRING_DATA_CASSANDRA**, tập trung vào truy cập Apache Cassandra bằng Spring Data với entity mapping, repository, CassandraTemplate và truy vấn CQL; đồng thời vận dụng thiết kế bảng theo truy vấn, partition key, consistency, paging và kiểm soát hiệu năng. Các ví dụ tham chiếu Apache Cassandra CQL, **Java driver 4.19**, **Spring Data Cassandra 4.5.x** và Java 17+; cần kiểm tra tương thích với stack thực tế trước khi triển khai.
+This lesson is in the **Time-Series Data** chapter of the **SPRING_DATA_CASSANDRA** module, focusing on accessing Apache Cassandra with Spring Data using entity mapping, repositories, `CassandraTemplate`, and CQL queries, while applying query-driven table design, partition keys, consistency, paging, and performance control. Examples reference Apache Cassandra CQL, **Java driver 4.19**, **Spring Data Cassandra 4.5.x**, and Java 17+; verify compatibility with your actual stack before deployment.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **event time**, **ingest/receive time**, **write timestamp Cassandra** và **thời điểm tạo timeuuid**.
-2. Giải thích kiểu CQL **`timestamp` (millisecond từ Unix epoch)** và **`timeuuid` (UUID v1, 128 bit chứa timestamp theo tick 100 ns)**.
-3. Lựa chọn clustering key phù hợp với câu hỏi: “đọc theo thời điểm event” hay “đọc theo lúc ghi nhận”.
-4. Nhận diện nguy cơ **ghi đè khi dùng `timestamp` làm clustering key duy nhất** và cách thêm tie-breaker `event_id`.
-5. Dùng `CLUSTERING ORDER BY (... DESC)` để lấy dữ liệu mới nhất **trong một partition** mà không phải sort tập dữ liệu rộng.
-6. Tạo `timeuuid` bằng CQL `now()` hoặc Java driver `Uuids.timeBased()`; không dùng UUID v4 trong cột `timeuuid`.
-7. Truy vấn timeuuid theo khoảng với `min_timeuuid`/`max_timeuuid` hoặc driver `Uuids.startOf`/`endOf`.
-8. Hiểu rằng **độ phân giải 100 ns trong UUID v1 không phải độ chính xác đồng hồ 100 ns**, không bảo đảm thứ tự tuyệt đối toàn hệ thống.
-9. Thiết kế **time bucket** cho partition, query nửa mở `[start, end)`, phân trang và đọc qua nhiều bucket.
-10. Ánh xạ hai kiểu dữ liệu trong Spring Data Cassandra bằng `Instant`, `UUID` và composite primary key.
-11. Biết khi nào bắt buộc cần **sequence tăng đơn điệu, single writer hoặc CAS/LWT** để bảo vệ thứ tự nghiệp vụ.
-12. Viết integration test kiểm chứng ordering, event trùng mili-giây, lọc khoảng và tính ổn định khi phân trang.
+1. Distinguish **event time**, **ingest/receive time**, **Cassandra write timestamp**, and **timeuuid creation time**.
+2. Explain the CQL types **`timestamp` (milliseconds since Unix epoch)** and **`timeuuid` (UUID v1, 128-bit containing 100 ns tick timestamps)**.
+3. Choose the right clustering key for the question: “read by event occurrence time” vs. “read by ingest time”.
+4. Identify the **overwrite risk when using `timestamp` as the sole clustering key** and how to add an `event_id` tie-breaker.
+5. Use `CLUSTERING ORDER BY (... DESC)` to fetch the latest data **within a partition** without sorting a wide dataset.
+6. Generate a `timeuuid` with CQL `now()` or Java driver `Uuids.timeBased()`; never put a UUID v4 in a `timeuuid` column.
+7. Query `timeuuid` ranges using `min_timeuuid`/`max_timeuuid` or driver `Uuids.startOf`/`endOf`.
+8. Understand that **100 ns representation resolution in UUID v1 does not mean 100 ns clock accuracy**, and does not guarantee global system-wide ordering.
+9. Design **time buckets** for partitions, half-open `[start, end)` queries, pagination, and multi-bucket reads.
+10. Map both data types in Spring Data Cassandra using `Instant`, `UUID`, and composite primary keys.
+11. Recognize when a **monotonically increasing sequence, single writer, or CAS/LWT** is mandatory to protect business ordering.
+12. Write integration tests verifying ordering, same-millisecond events, range filtering, and pagination stability.
 
-## 2. Trước khi chọn kiểu CQL: “thứ tự” có nghĩa gì?
+## 2. Before Choosing a CQL Type: What Does “Order” Mean?
 
-Hãy làm rõ ba thời điểm trong một sự kiện:
+Let us clarify three timestamps associated with an event:
 
-| Tên | Tình huống | Câu hỏi nó trả lời |
+| Name | Scenario | Question It Answers |
 |---|---|---|
-| **Event time** (`event_at`) | Sensor đo nhiệt độ lúc 09:00:01.123 UTC | Sự kiện **thực sự được ghi nhận ở nguồn** lúc nào? |
-| **Ingest time** (`received_at`) | Server nhận message lúc 09:00:07 UTC | Hệ thống **tiếp nhận** sự kiện khi nào? |
-| **Persistence/write time** | Cassandra xử lý mutation | Mutation được **ghi** theo đồng hồ và write timestamp nào? |
+| **Event time** (`event_at`) | Sensor measures temperature at 09:00:01.123 UTC | When was the event **actually recorded at the source**? |
+| **Ingest time** (`received_at`) | Server receives the message at 09:00:07 UTC | When did the system **receive** the event? |
+| **Persistence/write time** | Cassandra processes the mutation | With which clock and write timestamp was the mutation **written**? |
 
-Ví dụ đường truyền mất kết nối trong 10 phút:
+Consider a network outage lasting 10 minutes:
 
 ```text
-09:00:00  Sensor sinh event A
-09:00:01  Sensor sinh event B
-09:10:00  Gateway gửi lại event B
-09:10:02  Gateway gửi lại event A
-09:10:03  Cassandra nhận các mutation
+09:00:00  Sensor generates event A
+09:00:01  Sensor generates event B
+09:10:00  Gateway resends event B
+09:10:02  Gateway resends event A
+09:10:03  Cassandra receives the mutations
 ```
 
-Nếu sắp xếp theo **event time**, ta muốn `A, B`.
+If sorting by **event time**, we want `A, B`.
 
-Nếu sắp xếp theo **ingest time**, ta có thể thấy `B, A`.
+If sorting by **ingest time**, we may see `B, A`.
 
-Nếu sắp xếp theo **thứ tự request đến coordinator**, ngay cả ingest time/`timeuuid` không tự cho bạn một thứ tự toàn hệ thống khi request đi qua **nhiều JVM, coordinator và đồng hồ**.
+If sorting by **request arrival order at the coordinator**, even ingest time/`timeuuid` does not automatically give a system-wide order when requests flow through **multiple JVMs, coordinators, and clocks**.
 
-### 2.1. Thứ tự cần bảo đảm có nhiều cấp
+### 2.1. Ordering Guarantees Come in Multiple Levels
 
-| Yêu cầu đọc | Mức bảo đảm mong muốn | Lựa chọn khởi đầu |
+| Read Requirement | Desired Guarantee Level | Starting Choice |
 |---|---|---|
-| Dashboard: các sự kiện **theo thời điểm đo** | Sắp theo timestamp do nguồn cung cấp | `event_at timestamp` + `event_id` làm tie-break |
-| Feed: các sự kiện **theo thời điểm API ghi nhận** | Sắp theo thời điểm tạo khóa khi ingest | `ingest_id timeuuid` (UUID v1) |
-| Nhận nhiều event trong cùng 1 ms | Không được ghi đè/đánh mất event | `timestamp + event_id` hoặc `timeuuid` sinh độc lập |
-| Lấy dữ liệu theo khoảng thời gian | Phạm vi clustering theo thời gian trong partition | Cả hai, với cú pháp bound khác nhau |
-| Cùng một event retry nhiều lần | Một event logic chỉ xuất hiện một lần | **Event ID ổn định/idempotency key**, không sinh ID mới mỗi retry |
-| “102 phải sau 101” bất kể clock | **Strict business order** | `sequence bigint` do nguồn thứ tự duy nhất/CAS cấp phát |
-| Tổng hợp nhiều thiết bị theo time | Sắp xếp **toàn cục** sau khi đọc nhiều partition | Merge tại ứng dụng/read model; không chỉ `ORDER BY` Cassandra |
+| Dashboard: events **by measurement time** | Ordered by source-supplied timestamp | `event_at timestamp` + `event_id` tie-breaker |
+| Feed: events **by API ingest time** | Ordered by key generation time at ingest | `ingest_id timeuuid` (UUID v1) |
+| Receiving multiple events in the same 1 ms | Must not overwrite/lose events | `timestamp + event_id` or independently generated `timeuuid` |
+| Fetching data by time range | Time-based clustering range within a partition | Either, with different bound syntax |
+| Same event retried multiple times | One logical event appears only once | **Stable event ID/idempotency key**, do not generate a new ID on retry |
+| “102 must follow 101” regardless of clock | **Strict business order** | `sequence bigint` allocated by a single ordering source/CAS |
+| Aggregating multiple devices by time | **Global** ordering after reading multiple partitions | Application/read-model merge; not just Cassandra `ORDER BY` |
 
-Không nên chọn `timeuuid` chỉ vì chữ “time” hay chọn `timestamp` chỉ vì dễ hiển thị. Hãy viết **truy vấn quan trọng nhất** trước, rồi chọn primary key.
+Do not pick `timeuuid` just because it has “time” in its name, or `timestamp` just because it is easy to display. Write the **most important query** first, then pick the primary key.
 
-### 2.2. Ba loại timestamp khác nhau
+### 2.2. Three Different Kinds of Timestamps
 
-**Lưu ý đặc biệt:**
+**Special note:**
 
-- Cột CQL `timestamp`: giá trị thời điểm, lưu bằng **số mili-giây** từ Unix epoch.
-- Thành phần thời gian của `timeuuid`: UUID v1 dùng **số tick 100 nano-giây** tính từ mốc Gregorian **1582-10-15**, kết hợp clock sequence/node identifier.
-- **Write timestamp** của Cassandra (dùng khi giải quyết LWW): metadata mutation tính bằng **microsecond** từ Unix epoch, có thể lấy bằng `WRITETIME(column)` với regular column.
+- CQL `timestamp` column: a point-in-time value stored as **milliseconds** since the Unix epoch.
+- Time component of `timeuuid`: UUID v1 uses **100-nanosecond ticks** since the Gregorian epoch **1582-10-15**, combined with a clock sequence/node identifier.
+- Cassandra **write timestamp** (used for LWW resolution): mutation metadata measured in **microseconds** since the Unix epoch, retrievable via `WRITETIME(column)` for regular columns.
 
-Chúng không tự đồng bộ hay thay thế nhau. Một row có `event_at` năm 2025, `timeuuid` được tạo năm 2026 do backfill, và `WRITETIME(payload)` lúc nhập dữ liệu năm 2026 — tất cả đều có thể đúng.
+They do not automatically synchronize or replace one another. A row having `event_at` in 2025, a `timeuuid` generated in 2026 during backfill, and `WRITETIME(payload)` from the 2026 import—all three can be valid at once.
 
-## 3. Kiểu timestamp: mốc thời gian tường minh
+## 3. The `timestamp` Type: Explicit Points in Time
 
-### 3.1. Dữ liệu và độ phân giải
+### 3.1. Data Representation and Resolution
 
-Cassandra lưu `timestamp` dưới dạng signed 64-bit integer biểu diễn **mili-giây từ 1970-01-01T00:00:00Z**.
+Cassandra stores `timestamp` as a signed 64-bit integer representing **milliseconds since 1970-01-01T00:00:00Z**.
 
 ```sql
 SELECT *
 FROM system.local;
 ```
 
-Lệnh `SELECT` trên chỉ là ví dụ CQL cơ bản; khi tạo bảng có kiểu timestamp, bạn có thể truyền literal có timezone rõ:
+The `SELECT` above is just a basic CQL example; when creating a table with a `timestamp` column, you can pass literals with an explicit timezone:
 
 ```sql
 CREATE TABLE IF NOT EXISTS sdc_time_lab.timestamp_demo (
@@ -101,25 +101,25 @@ VALUES (
 );
 ```
 
-`09:00:00.123Z` được lưu như một **instant UTC**, không lưu nguyên chuỗi timezone đầu vào. Khi hiển thị, cqlsh/client có thể áp dụng timezone khác; hãy cấu hình/biểu diễn UTC rõ ràng để không nhầm.
+`09:00:00.123Z` is stored as a **UTC instant**, not the raw input timezone string. When displaying it, cqlsh/clients may apply a different timezone; format/represent UTC explicitly to avoid confusion.
 
-**Không nhầm** `timestamp` với CQL `time`: kiểu `time` biểu diễn giờ trong ngày với độ phân giải nanosecond nhưng **không có ngày**, không phù hợp làm thứ tự của log kéo dài qua nhiều ngày.
+**Do not confuse** `timestamp` with CQL `time`: the `time` type represents time-of-day at nanosecond resolution **without a date**, making it unsuitable for ordering logs spanning multiple days.
 
-### 3.2. Java Instant ánh xạ sang CQL timestamp
+### 3.2. Mapping Java `Instant` to CQL `timestamp`
 
-Java driver/Spring Data thường ánh xạ:
+The Java driver/Spring Data typically maps:
 
 ```java
 Instant eventAt = Instant.parse("2026-11-25T09:00:00.123Z");
 ```
 
-sang CQL `timestamp`.
+to CQL `timestamp`.
 
-Nếu upstream cung cấp `Instant` có phần nanosecond, cột `timestamp` Cassandra **không bảo toàn độ phân giải nanosecond**. Ví dụ `...123456789Z` khi round-trip qua cột CQL timestamp không còn đủ các chữ số phần lẻ ban đầu. Viết test tương đương theo **millisecond** thay vì assert toàn bộ nanosecond.
+If upstream supplies an `Instant` with nanoseconds, a Cassandra `timestamp` column **does not preserve nanosecond precision**. For example, `...123456789Z` loses its sub-millisecond digits after a round-trip through a CQL `timestamp` column. Write equality assertions at **millisecond** resolution rather than asserting full nanoseconds.
 
-### 3.3. Timestamp không tự là khóa duy nhất
+### 3.3. `timestamp` Is Not a Unique Key by Itself
 
-Nếu schema chỉ có:
+If a schema only has:
 
 ```sql
 CREATE TABLE sdc_time_lab.bad_samples (
@@ -131,45 +131,45 @@ CREATE TABLE sdc_time_lab.bad_samples (
 );
 ```
 
-thì hai event cùng `device_id`, cùng `day_bucket` và cùng `event_at` **có cùng primary key**. Mutation sau có thể **ghi đè hoặc hòa giải cùng row** thay vì tạo dòng mới.
+then two events with the same `device_id`, `day_bucket`, and `event_at` **have the same primary key**. The later mutation will **overwrite or reconcile the same row** rather than creating a new row.
 
 ```text
 Event A: event_at=09:00:00.123, value=20.0
 Event B: event_at=09:00:00.123, value=21.0
-Cùng partition + cùng clustering key -> cùng row logic
+Same partition + same clustering key -> same logical row
 ```
 
-**Đây là lỗi thiết kế thường gặp nhất khi chọn timestamp làm clustering key cho workload tần suất cao.** Đừng tin “sensor chỉ gửi 10 event mỗi giây, chắc chắn không trùng mili-giây” khi có retry, nhiều source, batch import hoặc clock bị làm tròn.
+**This is the most common design bug when picking `timestamp` as a clustering key for high-frequency workloads.** Never assume “sensors only send 10 events per second, so they will never collide within a millisecond” when retries, multiple sources, batch imports, or clock rounding exist.
 
-### 3.4. Cách sửa: timestamp + tie-breaker
+### 3.4. The Fix: `timestamp` + Tie-Breaker
 
-Thêm một clustering key `event_id uuid`:
+Add a clustering column `event_id uuid`:
 
 ```sql
 PRIMARY KEY ((device_id, day_bucket), event_at, event_id)
 ```
 
-Hai event có cùng mili-giây nhưng khác `event_id` trở thành **hai row riêng**. Sorting theo thời gian đến mili-giây, sau đó dùng giá trị UUID làm thứ tự **deterministic khi timestamp trùng**.
+Two events in the same millisecond with different `event_id` values become **two distinct rows**. Sorting orders by time down to the millisecond, then uses the UUID value for **deterministic ordering when timestamps collide**.
 
-**Không diễn giải tie-breaker UUID v4 thành “event nào đến trước”.** UUID v4 giúp phân biệt các event, nhưng thứ tự byte/UUID giữa hai event trùng timestamp không đại diện cho thời gian thực tế.
+**Do not interpret a UUID v4 tie-breaker as “which event happened first”.** UUID v4 distinguishes events, but byte/UUID ordering between two same-timestamp events does not represent actual physical order.
 
-## 4. Kiểu timeuuid: UUID v1 có thành phần thời gian
+## 4. The `timeuuid` Type: UUID v1 with an Embedded Time Component
 
-### 4.1. Timeuuid không phải một timestamp đơn thuần
+### 4.1. `timeuuid` Is Not Just a Simple Timestamp
 
-CQL `timeuuid` chỉ nhận **UUID phiên bản 1** (UUID time-based). UUID này có 128 bit, trong đó có trường thời gian với đơn vị tick **100 nano-giây** từ mốc 1582-10-15; các phần còn lại gồm clock sequence và node identifier.
+CQL `timeuuid` only accepts **UUID version 1** (time-based UUID). This UUID is 128 bits long, containing a timestamp field measured in **100-nanosecond ticks** since 1582-10-15; the remaining bits include a clock sequence and node identifier.
 
-So sánh:
+Comparison:
 
-| Kiểu CQL | Dung lượng logic | Chứa thời gian? | Chứa thành phần giúp phân biệt event? |
+| CQL Type | Logical Size | Contains Time? | Contains Disambiguating Component? |
 |---|---:|---|---|
-| `timestamp` | 8 byte | Có, millisecond Unix epoch | **Không** |
-| `uuid` | 16 byte | Không có cam kết timestamp; có thể là UUID v4 | Có identifier, nhưng không mang thứ tự thời gian đáng tin |
-| `timeuuid` | 16 byte | Có, UUID v1 timestamp | Có clock sequence/node identifier |
+| `timestamp` | 8 bytes | Yes, Unix epoch milliseconds | **No** |
+| `uuid` | 16 bytes | No timestamp guarantee; may be UUID v4 | Has identifier, but no reliable time order |
+| `timeuuid` | 16 bytes | Yes, UUID v1 timestamp | Has clock sequence/node identifier |
 
-Cassandra có comparator riêng cho `timeuuid` để sắp xếp theo phần thời gian trước khi xét phần còn lại. Đây là điểm khiến `timeuuid` hữu ích cho **clustering key của feed/event log**.
+Cassandra has a dedicated comparator for `timeuuid` that sorts by the time component first before comparing the remaining bits. This makes `timeuuid` useful as a **clustering key for feeds and event logs**.
 
-### 4.2. CQL now() tạo timeuuid
+### 4.2. CQL `now()` Generates a `timeuuid`
 
 ```sql
 CREATE TABLE IF NOT EXISTS sdc_time_lab.feed_by_source_day (
@@ -182,7 +182,7 @@ CREATE TABLE IF NOT EXISTS sdc_time_lab.feed_by_source_day (
 ) WITH CLUSTERING ORDER BY (ingest_id DESC);
 ```
 
-Khi ghi:
+When writing:
 
 ```sql
 INSERT INTO sdc_time_lab.feed_by_source_day
@@ -196,47 +196,47 @@ VALUES (
 );
 ```
 
-**Chú ý lab:** `now()` tạo timeuuid theo thời gian **coordinator đang thực thi**, trong khi `ingest_day = '2026-11-25'` là giá trị bạn điền bằng tay. Khi chạy vào ngày khác, hãy đổi `ingest_day` cho phù hợp ngày thực tế để tránh khóa thời gian và bucket không đồng nhất. Production nên sinh cả key và bucket bằng một chiến lược nguồn thời gian nhất quán.
+**Lab note:** `now()` generates a timeuuid based on **the executing coordinator's clock**, whereas `ingest_day = '2026-11-25'` is entered manually. When running on a different day, update `ingest_day` to match the actual date so the time key and bucket do not diverge. Production code should generate both the key and the bucket from a consistent time source strategy.
 
-`now()` có ích khi INSERT. **Không** dùng `WHERE ingest_id = now()` để tìm hàng vừa chèn: mỗi lần gọi `now()` tạo UUID mới, không trùng với giá trị trước đó.
+`now()` is useful during INSERT. **Never** use `WHERE ingest_id = now()` to look up a newly inserted row: every call to `now()` generates a brand-new UUID that will not match any previously inserted value.
 
-### 4.3. timeuuid cho thứ tự ingest, không tự cho thứ tự event
+### 4.3. `timeuuid` Gives Ingest Order, Not Event Order
 
-Giả sử một event được đo từ 08:00 nhưng nhận lúc 09:00. Nếu gọi `now()` lúc ingest:
+Suppose an event was measured at 08:00 but received at 09:00. If `now()` is called at ingest time:
 
 ```text
-event_at  = 08:00 (do sensor cung cấp)
-ingest_id = UUID v1 có thời gian 09:00
+event_at  = 08:00 (provided by sensor)
+ingest_id = UUID v1 with 09:00 timestamp
 ```
 
-Khi query theo `ingest_id DESC`, row được xếp như **event tiếp nhận lúc 09:00**, không như event thực sự xảy ra lúc 08:00.
+When querying by `ingest_id DESC`, the row is ordered as **an event received at 09:00**, not as an event that occurred at 08:00.
 
-Nếu muốn sắp theo **event time có nguồn riêng**, chọn `event_at timestamp` làm clustering key chính và thêm tie-breaker, hoặc dùng một thiết kế khác có thứ tự authoritative. Không đổi nhãn `ingest_id` thành `event_id` rồi ngầm coi đây là event time.
+If you want to sort by **source-provided event time**, choose `event_at timestamp` as the primary clustering key with a tie-breaker, or use another design with authoritative ordering. Never relabel `ingest_id` as `event_id` and implicitly treat it as event time.
 
-### 4.4. Timeuuid không bảo đảm thứ tự tuyệt đối toàn cluster
+### 4.4. `timeuuid` Does Not Guarantee Cluster-Wide Absolute Order
 
-Mặc dù UUID v1 có tick 100 ns:
+Even though UUID v1 uses 100 ns ticks:
 
-- **Độ phân giải biểu diễn** không đồng nghĩa đồng hồ máy chính xác tới 100 ns.
-- Mỗi JVM/coordinator có clock riêng, có thể bị skew hoặc chỉnh bởi NTP/VM.
-- Nhiều writer chạy đồng thời không chia sẻ global sequence.
-- Retry một event mà tạo **timeuuid mới** sẽ tạo **một row mới** nếu ID là clustering key.
-- Cùng một event có thể được xử lý ở coordinator khác vào thời điểm khác.
-- Khi thời gian được làm tròn/bằng nhau, phần clock sequence/node đem lại thứ tự deterministic, **không phải thứ tự nghiệp vụ**.
+- **Representation resolution** does not mean machine clocks are accurate to 100 ns.
+- Each JVM/coordinator has its own clock, which can skew or be adjusted by NTP/VM hypervisors.
+- Concurrent writers do not share a global sequence.
+- Retrying an event while generating a **new timeuuid** creates **a new row** if the ID is a clustering key.
+- The same event can be processed by a different coordinator at a different time.
+- When timestamps are rounded or equal, the clock sequence/node bits give deterministic order, **not business order**.
 
-Vì thế **timeuuid là một khóa sắp xếp thuận tiện theo thời điểm tạo**, không phải “globally monotonically increasing event sequence”.
+Therefore, **`timeuuid` is a convenient sorting key by creation time**, not a “globally monotonically increasing event sequence”.
 
-### 4.5. Không dùng UUID.randomUUID cho timeuuid
+### 4.5. Do Not Use `UUID.randomUUID` for `timeuuid`
 
-Trong Java:
+In Java:
 
 ```java
 UUID randomId = UUID.randomUUID(); // UUID v4
 ```
 
-UUID v4 phù hợp cột CQL `uuid`, **không phải** cột `timeuuid`. Một prepared INSERT gửi UUID v4 vào cột `timeuuid` có thể bị server từ chối vì type chỉ cho UUID v1.
+UUID v4 fits a CQL `uuid` column, **not** a `timeuuid` column. A prepared INSERT passing a UUID v4 into a `timeuuid` column will be rejected by the server because the type only allows UUID v1.
 
-Thay bằng:
+Instead, use:
 
 ```java
 import com.datastax.oss.driver.api.core.uuid.Uuids;
@@ -245,15 +245,15 @@ import java.util.UUID;
 UUID ingestId = Uuids.timeBased(); // UUID v1
 ```
 
-Driver `Uuids.timeBased()` tạo UUID v1 theo thời gian **lúc tạo trong JVM**. CQL `now()` tạo trên **coordinator**. Hai cách đều thích hợp cho thời gian ghi nhận theo hệ thống tương ứng nhưng **không nên trộn mà không đánh giá clock policy và order**.
+Driver `Uuids.timeBased()` generates a UUID v1 using the **JVM's time at creation**. CQL `now()` generates it on the **coordinator**. Both fit their respective system recording times, but **they should not be mixed without evaluating clock policies and ordering**.
 
-## 5. Sắp xếp clustering columns đúng với truy vấn
+## 5. Aligning Clustering Columns with Queries
 
-### 5.1. Cassandra không ORDER BY tùy ý như hệ SQL truyền thống
+### 5.1. Cassandra Does Not Support Arbitrary `ORDER BY` Like Traditional SQL
 
-Cassandra chỉ hỗ trợ `ORDER BY` trong phạm vi truy vấn phù hợp với **partition key** và **clustering order**. Kết quả mặc định được trả theo thứ tự clustering đã định nghĩa; có thể yêu cầu thứ tự đảo ngược **hợp lệ** của clustering order.
+Cassandra only supports `ORDER BY` within queries aligned with the **partition key** and **clustering order**. Results are returned by default in the defined clustering order; you may request a **valid** complete reversal of that clustering order.
 
-Một query:
+A query like:
 
 ```sql
 SELECT *
@@ -261,18 +261,18 @@ FROM sdc_time_lab.feed_by_source_day
 ORDER BY ingest_id DESC;
 ```
 
-không tự trở thành “top feed của toàn hệ thống”: không có điều kiện partition key nên có thể bị từ chối hoặc yêu cầu quét không phù hợp. **Phải hạn chế partition**.
+does not automatically become a “system-wide top feed”: without a partition key predicate, it will be rejected or require an inappropriate scan. **You must restrict the partition**.
 
-### 5.2. DESC giúp lấy mới nhất trước
+### 5.2. `DESC` Fetches Newest First
 
-Trong bảng `feed_by_source_day`:
+In `feed_by_source_day`:
 
 ```sql
 PRIMARY KEY ((source_id, ingest_day), ingest_id)
 WITH CLUSTERING ORDER BY (ingest_id DESC)
 ```
 
-Query theo đúng partition:
+Querying the exact partition:
 
 ```sql
 SELECT ingest_id, payload, event_at
@@ -282,40 +282,40 @@ WHERE source_id = 22222222-2222-4222-8222-222222222222
 LIMIT 20;
 ```
 
-Trả tối đa 20 row theo **timeuuid giảm dần** trong bucket đó. Không cần `ALLOW FILTERING`.
+Returns up to 20 rows in **descending timeuuid order** within that bucket. No `ALLOW FILTERING` needed.
 
-### 5.3. Mixed ordering của nhiều clustering columns
+### 5.3. Mixed Ordering Across Multiple Clustering Columns
 
-Với `timestamp` và `uuid`:
+With `timestamp` and `uuid`:
 
 ```sql
 WITH CLUSTERING ORDER BY (event_at DESC, event_id ASC)
 ```
 
-thì dữ liệu được sắp:
+rows are ordered:
 
-1. `event_at` **mới nhất trước**.
-2. Nếu hai giá trị `event_at` trùng đến mili-giây, `event_id` sắp theo comparator của kiểu `uuid` **tăng dần** để giữ kết quả xác định.
+1. **Newest `event_at` first**.
+2. If two `event_at` values match to the millisecond, `event_id` is ordered by the `uuid` comparator **ascending** to maintain deterministic results.
 
-Không thể tự yêu cầu một tổ hợp thứ tự khác hoàn toàn so với clustering order đã khai báo. Cassandra thường cho phép **thứ tự đã khai báo hoặc đảo ngược toàn bộ**, không phải đảo riêng một clustering column tùy ý.
+You cannot request an arbitrary ordering combination that differs from the declared clustering order. Cassandra generally permits **the declared order or its complete reverse**, not reversing a single arbitrary clustering column.
 
-### 5.4. Không phải sort toàn cục trên nhiều partition
+### 5.4. Not a Global Sort Across Multiple Partitions
 
-Nếu đọc bucket ngày 24/11 và 25/11 hoặc hai thiết bị khác nhau, `ORDER BY event_at DESC` bên trong mỗi query **không sắp xếp toàn cục** mọi row của hai partition.
+When reading buckets for Nov 24 and Nov 25, or two different devices, `ORDER BY event_at DESC` inside each query **does not globally sort** all rows across both partitions.
 
-Muốn hiển thị timeline tổng hợp, cần:
-- Truy vấn những partition/bucket liên quan.
-- **Merge** các chuỗi đã sắp thứ tự ở tầng ứng dụng, có tie-breaker thống nhất.
-- Hoặc xây bảng **read model theo timeline chung** nếu access pattern đòi hỏi.
-- Có giới hạn số partition, số row, concurrency và deadline.
+To display a unified timeline, you must:
+- Query the relevant partitions/buckets.
+- **Merge** the sorted streams at the application layer with a consistent tie-breaker.
+- Or build a **shared timeline read model** if the access pattern requires it.
+- Enforce bounds on partition count, row count, concurrency, and deadlines.
 
-Đừng dùng `ALLOW FILTERING` chỉ để “có ORDER BY toàn cluster”.
+Do not use `ALLOW FILTERING` just to “get a cluster-wide ORDER BY”.
 
-## 6. Thiết kế A: dữ liệu theo event time dùng timestamp + UUID
+## 6. Design A: Event-Time Data Using `timestamp` + `UUID`
 
-Đây là lựa chọn khởi đầu cho telemetry hoặc event có mốc thời gian do **nguồn dữ liệu cung cấp**.
+This is the starting choice for telemetry or events carrying timestamps supplied by **the data source**.
 
-### 6.1. Keyspace lab
+### 6.1. Lab Keyspace
 
 ```sql
 CREATE KEYSPACE IF NOT EXISTS sdc_time_lab
@@ -325,11 +325,11 @@ WITH replication = {
 };
 ```
 
-Lưu ý: các bảng ví dụ ở mục 3/4 giả định keyspace này đã có. Khi chạy tuần tự trong `cqlsh`, **chạy CREATE KEYSPACE trước** các `CREATE TABLE`.
+Note: example tables in Sections 3 and 4 assume this keyspace already exists. When running sequentially in `cqlsh`, **run `CREATE KEYSPACE` before** the `CREATE TABLE` statements.
 
-`SimpleStrategy` và replication factor 1 chỉ dùng cho lab một node; production nhiều datacenter cần `NetworkTopologyStrategy`/RF/consistency phù hợp.
+`SimpleStrategy` and replication factor 1 are only for a single-node lab; multi-datacenter production requires `NetworkTopologyStrategy` and appropriate RF/consistency.
 
-### 6.2. Schema timestamp chính, UUID phân biệt
+### 6.2. Schema with Primary `timestamp` and Disambiguating `UUID`
 
 ```sql
 CREATE TABLE IF NOT EXISTS sdc_time_lab.measurements_by_device_day (
@@ -350,16 +350,16 @@ CREATE TABLE IF NOT EXISTS sdc_time_lab.measurements_by_device_day (
 );
 ```
 
-Thiết kế:
+Design choices:
 
-- `device_id + bucket_day` tạo **composite partition key**, hạn chế kích thước partition theo ngày.
-- `event_at` là **clustering key chính**; biểu diễn thời gian event.
-- `event_id` phân biệt các event trùng millisecond, làm tie-breaker deterministic.
-- `received_at` giữ mốc ingest để phân tích độ trễ, **không quyết định thứ tự đọc**.
-- `temperature_c` là regular column.
-- Dùng `bucket_day` theo **ngày UTC của `event_at`**. Nếu event time là từ nguồn, late arrivals vẫn được đưa đúng bucket ngày đã xảy ra.
+- `device_id + bucket_day` forms the **composite partition key**, bounding partition size per day.
+- `event_at` is the **primary clustering key**, representing event time.
+- `event_id` distinguishes same-millisecond events as a deterministic tie-breaker.
+- `received_at` retains the ingest timestamp for latency analysis, **without dictating read order**.
+- `temperature_c` is a regular column.
+- `bucket_day` uses the **UTC date of `event_at`**. When event time comes from the source, late arrivals still land in the day bucket when they occurred.
 
-### 6.3. Seed dữ liệu có trùng mili-giây
+### 6.3. Seeding Same-Millisecond Data
 
 ```sql
 INSERT INTO sdc_time_lab.measurements_by_device_day
@@ -399,9 +399,9 @@ VALUES (
 );
 ```
 
-Kỳ vọng có **3 row**, trong đó hai row cùng timestamp `09:00:00.123Z` nhưng khác `event_id`. Nếu schema chỉ có `event_at` làm clustering key, hai event này sẽ cùng khóa và **không còn hai row riêng**.
+Expected result is **3 rows**, where two rows share timestamp `09:00:00.123Z` with distinct `event_id` values. If the schema only had `event_at` as a clustering key, those two events would share the same key and **would no longer stay two separate rows**.
 
-### 6.4. Query mới nhất trong một bucket
+### 6.4. Querying Latest Rows in One Bucket
 
 ```sql
 SELECT event_at, event_id, temperature_c, received_at
@@ -411,9 +411,9 @@ WHERE device_id = 33333333-3333-4333-8333-333333333333
 LIMIT 50;
 ```
 
-Do `CLUSTERING ORDER BY (event_at DESC, event_id ASC)`, row `09:00:01.100Z` xuất hiện trước hai row `09:00:00.123Z`. Trong nhóm trùng millisecond, `event_id` quyết định thứ tự deterministic, **không thể suy ra event nào xảy ra trước** nếu sensor không có sequence khác.
+Because of `CLUSTERING ORDER BY (event_at DESC, event_id ASC)`, row `09:00:01.100Z` appears before the two `09:00:00.123Z` rows. Within the same-millisecond group, `event_id` decides a deterministic order, though **it cannot tell which event occurred first** if the sensor provides no separate sequence.
 
-### 6.5. Truy vấn nửa mở [start, end)
+### 6.5. Half-Open Range Query `[start, end)`
 
 ```sql
 SELECT event_at, event_id, temperature_c
@@ -425,16 +425,16 @@ WHERE device_id = 33333333-3333-4333-8333-333333333333
 LIMIT 100;
 ```
 
-Khoảng **`[start, end)`** có hai lợi ích:
+The **`[start, end)`** interval has two benefits:
 
-- Không đếm trùng event đúng ở biên `end` khi ghép các cửa sổ liên tiếp.
-- Dễ chuyển ngày/bucket và giữ quy tắc rõ ràng.
+- Avoids double-counting events lying exactly on the `end` boundary when stitching consecutive windows.
+- Simplifies day/bucket transitions and keeps rules unambiguous.
 
-**Lưu ý:** với `event_at` kiểu timestamp, biên phải được đưa về **độ phân giải mili-giây** của CQL. Nếu nguồn dùng nanosecond, xác định quy tắc làm tròn/cắt trước khi ghi và query.
+**Note:** for `event_at` of type `timestamp`, bounds must be aligned to CQL's **millisecond resolution**. If the source uses nanoseconds, define truncation/rounding rules before writing and querying.
 
-### 6.6. Late event và backfill
+### 6.6. Late Events and Backfill
 
-Một event thực tế xảy ra ngày 24/11 nhưng gateway nhập ngày 25/11:
+An event that actually occurred on Nov 24 but is ingested by the gateway on Nov 25:
 
 ```text
 event_at     = 2026-11-24T23:59:55Z
@@ -442,13 +442,13 @@ received_at  = 2026-11-25T00:10:00Z
 bucket_day   = 2026-11-24
 ```
 
-Nếu yêu cầu là **timeline theo event time**, bucket được tính từ **`event_at`**, không phải thời điểm ghi. Phải chấp nhận rằng dữ liệu cũ có thể được chèn vào **vị trí trước** của timeline sau khi client đã lấy page đầu.
+If the requirement is an **event-time timeline**, the bucket is derived from **`event_at`**, not write time. You must accept that older data can be inserted into an **earlier position** of the timeline after a client has already fetched the first page.
 
-**Không có một snapshot cố định chỉ vì query đã ORDER BY**. Khi có late events, client phải định nghĩa watermark, độ trễ cho phép hoặc refresh/merge.
+**There is no frozen snapshot simply because a query uses `ORDER BY`.** When late events occur, clients must define watermarks, allowed lateness, or refresh/merge behavior.
 
-## 7. Thiết kế B: feed theo thời điểm tạo khóa dùng timeuuid
+## 7. Design B: Feed by Key Creation Time Using `timeuuid`
 
-### 7.1. Schema timeuuid
+### 7.1. `timeuuid` Schema
 
 ```sql
 CREATE TABLE IF NOT EXISTS sdc_time_lab.feed_by_source_day (
@@ -464,9 +464,9 @@ CREATE TABLE IF NOT EXISTS sdc_time_lab.feed_by_source_day (
 ) WITH CLUSTERING ORDER BY (ingest_id DESC);
 ```
 
-Trong kiểu thiết kế này, `ingest_id` **vừa là định danh row, vừa là trục thời gian đọc**. Mỗi event được cấp một timeuuid mới khi được ingest.
+In this design, `ingest_id` serves as **both the row identifier and the read time axis**. Each event receives a new timeuuid upon ingest.
 
-### 7.2. CQL ghi bằng now()
+### 7.2. CQL Write Using `now()`
 
 ```sql
 INSERT INTO sdc_time_lab.feed_by_source_day
@@ -480,9 +480,9 @@ VALUES (
 );
 ```
 
-Khi chạy vào một ngày UTC khác, hãy thay `ingest_day` theo thời điểm tạo `now()`. Thực tế tốt hơn là **tạo timeuuid tại ứng dụng trước rồi tính ingest day từ chính UUID đó**, nhằm tránh lệch bucket ở ranh giới ngày (xem mục 9).
+When running on a different UTC date, change `ingest_day` to match the time `now()` runs. In real applications, it is better to **generate the timeuuid in the application first and compute `ingest_day` from that exact UUID**, avoiding bucket mismatches at midnight boundaries (see Section 9).
 
-Để thử thêm row:
+To insert another row:
 
 ```sql
 INSERT INTO sdc_time_lab.feed_by_source_day
@@ -496,7 +496,7 @@ VALUES (
 );
 ```
 
-### 7.3. Đọc timeuuid mới nhất
+### 7.3. Reading the Latest `timeuuid` Rows
 
 ```sql
 SELECT ingest_id, event_at, payload
@@ -506,11 +506,11 @@ WHERE source_id = 22222222-2222-4222-8222-222222222222
 LIMIT 20;
 ```
 
-Các row được sắp theo **`ingest_id DESC`** trong partition. Nếu ví dụ chạy nhiều ngày sau 25/11/2026, timeuuid mang thời điểm chạy thực và nằm trong bucket bạn gán bằng tay; đó là **mismatch của bài lab**, không phải hành vi Cassandra tự sửa partition key.
+Rows are ordered by **`ingest_id DESC`** within the partition. If you run the example days after Nov 25, 2026, the timeuuid carries the actual execution timestamp while residing in the manually specified bucket; that is a **lab example mismatch**, not Cassandra automatically fixing partition keys.
 
-### 7.4. Đọc thời điểm chứa trong timeuuid
+### 7.4. Extracting the Embedded Time from `timeuuid`
 
-CQL có hàm chuyển đổi:
+CQL provides conversion functions:
 
 ```sql
 SELECT ingest_id,
@@ -524,11 +524,11 @@ WHERE source_id = 22222222-2222-4222-8222-222222222222
 LIMIT 20;
 ```
 
-`to_timestamp(ingest_id)` trả thời điểm **theo millisecond**, và `to_unix_timestamp(ingest_id)` trả epoch **millisecond**. **Phần tick dưới millisecond bên trong UUID v1 có thể bị mất khi chuyển đổi** sang CQL timestamp; đừng suy ra hai timeuuid cùng `to_timestamp` thì có cùng UUID.
+`to_timestamp(ingest_id)` returns the timestamp **at millisecond precision**, and `to_unix_timestamp(ingest_id)` returns Unix epoch **milliseconds**. **Sub-millisecond ticks inside UUID v1 are lost upon conversion** to CQL `timestamp`; never assume two timeuuids with the same `to_timestamp` are the same UUID.
 
-### 7.5. Tạo timeuuid trong JVM thay vì coordinator
+### 7.5. Generating `timeuuid` in the JVM Instead of the Coordinator
 
-Ở service Java:
+In a Java service:
 
 ```java
 import com.datastax.oss.driver.api.core.uuid.Uuids;
@@ -537,34 +537,34 @@ import java.util.UUID;
 UUID ingestId = Uuids.timeBased();
 ```
 
-Ưu điểm: có UUID **trước khi gửi INSERT**, dễ lưu làm idempotency key, log correlation ID và tính bucket. Điểm đánh đổi: thành phần thời gian dựa trên **đồng hồ phía client**, không phải clock coordinator. Khi nhiều JVM có clock skew, thứ tự trong feed có thể không phản ánh “request nào được Cassandra nhận trước”.
+Advantage: you have the UUID **before sending the INSERT**, making it easy to persist as an idempotency key, log correlation ID, and compute the bucket. Trade-off: the time component uses the **client-side clock**, not the coordinator clock. Across multiple JVMs with clock skew, feed order may not reflect “which request reached Cassandra first”.
 
-`Uuids.timeBased()` cũng không nhận event time tùy ý; nó tạo timeuuid **ở thời điểm gọi**. Với event lịch sử, hãy giữ `event_at timestamp` riêng nếu muốn kiểm tra độ trễ event–ingest.
+`Uuids.timeBased()` also does not accept arbitrary event times; it generates a timeuuid **at the moment it is called**. For historical events, keep a separate `event_at timestamp` column if you need to measure event–ingest lag.
 
-## 8. Range query cho timeuuid: min_timeuuid và max_timeuuid
+## 8. Range Queries for `timeuuid`: `min_timeuuid` and `max_timeuuid`
 
-### 8.1. Tại sao không WHERE timeuuid = chuỗi ngày?
+### 8.1. Why Not `WHERE timeuuid = dateString`?
 
-Một `timeuuid` là **UUID đầy đủ**, không phải string timestamp:
+A `timeuuid` is a **full UUID**, not a timestamp string:
 
 ```sql
--- Không dùng biểu thức tương đương thế này để tìm một khoảng:
+-- Do not use an equality expression like this to search a range:
 SELECT *
 FROM sdc_time_lab.feed_by_source_day
 WHERE ingest_id = '2026-11-25T09:00:00Z';
 ```
 
-Muốn lọc khoảng theo thời gian chứa trong UUID v1, Cassandra cung cấp các hàm tạo **UUID biên giả**:
+To filter ranges by the timestamp embedded in UUID v1, Cassandra provides functions that generate **synthetic boundary UUIDs**:
 
-- `min_timeuuid(t)`: timeuuid sentinel nhỏ nhất trong mốc millisecond `t` theo comparator Cassandra.
-- `max_timeuuid(t)`: timeuuid sentinel lớn nhất trong mốc millisecond `t`.
-- Tài liệu CQL cũ đôi khi viết `minTimeuuid`/`maxTimeuuid` theo camelCase; ví dụ ở đây dùng cú pháp **snake_case theo tài liệu CQL hiện tại**.
+- `min_timeuuid(t)`: the smallest sentinel timeuuid at millisecond `t` under Cassandra's comparator.
+- `max_timeuuid(t)`: the largest sentinel timeuuid at millisecond `t`.
+- Older CQL documentation sometimes writes `minTimeuuid`/`maxTimeuuid` in camelCase; examples here use **snake_case per current CQL documentation**.
 
-**Quan trọng:** các UUID này chỉ dùng **làm biên query**, không phải UUID v1 thông thường để INSERT. Chúng không tuân theo quá trình sinh unique timeuuid hợp lệ.
+**Important:** these UUIDs are **only for query bounds**, not real UUID v1 values to INSERT. They do not follow valid unique timeuuid generation.
 
-### 8.2. Khoảng nửa mở [start, end)
+### 8.2. Half-Open Interval `[start, end)`
 
-Giả sử muốn lấy sự kiện có thành phần thời gian **từ 08:00 đến trước 09:00 UTC**:
+Suppose you want events with time components **from 08:00 up to before 09:00 UTC**:
 
 ```sql
 SELECT ingest_id, payload
@@ -576,11 +576,11 @@ WHERE source_id = 22222222-2222-4222-8222-222222222222
 LIMIT 100;
 ```
 
-Với timeuuid v1 thông thường, dùng **`>= min_timeuuid(start)`** và **`< min_timeuuid(end)`** biểu diễn khoảng **`[start, end)`** ở độ phân giải millisecond của tham số. Những UUID sinh trong cùng millisecond ở start được bao gồm.
+For normal v1 timeuuids, using **`>= min_timeuuid(start)`** and **`< min_timeuuid(end)`** expresses the interval **`[start, end)`** at the millisecond resolution of the arguments. UUIDs generated within the `start` millisecond are included.
 
-### 8.3. Khoảng mở (start, end)
+### 8.3. Open Interval `(start, end)`
 
-Nếu muốn **loại toàn bộ UUID sinh đúng millisecond tại start và end**, dùng:
+If you want to **exclude all UUIDs generated right in the `start` and `end` milliseconds**, use:
 
 ```sql
 SELECT ingest_id, payload
@@ -591,33 +591,33 @@ WHERE source_id = 22222222-2222-4222-8222-222222222222
   AND ingest_id < min_timeuuid('2026-11-25 09:00:00+0000');
 ```
 
-So sánh:
+Comparison:
 
-| Yêu cầu | Biểu thức cho timeuuid |
+| Requirement | Expression for `timeuuid` |
 |---|---|
-| Bắt đầu **bao gồm** mọi UUID trong ms `start` | `ingest_id >= min_timeuuid(start)` |
-| Bắt đầu **sau hẳn** ms `start` | `ingest_id > max_timeuuid(start)` |
-| Kết thúc **trước hẳn** ms `end` | `ingest_id < min_timeuuid(end)` |
-| Kết thúc **bao gồm** mọi UUID trong ms `end` | `ingest_id <= max_timeuuid(end)` |
+| Start **including** all UUIDs in ms `start` | `ingest_id >= min_timeuuid(start)` |
+| Start **strictly after** ms `start` | `ingest_id > max_timeuuid(start)` |
+| End **strictly before** ms `end` | `ingest_id < min_timeuuid(end)` |
+| End **including** all UUIDs in ms `end` | `ingest_id <= max_timeuuid(end)` |
 
-**Không** dùng `>= max_timeuuid(start)` rồi nghĩ đã bao gồm các UUID đúng thời điểm `start`: sentinel `max` nằm **sau** các timeuuid thật trong millisecond đó.
+**Do not** use `>= max_timeuuid(start)` thinking it includes UUIDs at timestamp `start`: the `max` sentinel sorts **after** real timeuuids in that millisecond.
 
-### 8.4. Không dùng fake timeuuid làm khóa ghi
+### 8.4. Never Use Fake `timeuuid` Values as Write Keys
 
-Ví dụ sau **không nên làm**:
+Do **not** do the following:
 
 ```sql
--- Chỉ dùng để minh họa anti-pattern, KHÔNG INSERT:
+-- Anti-pattern illustration only, DO NOT INSERT:
 -- ingest_id = min_timeuuid('2026-11-25 09:00:00+0000')
 ```
 
-Hàm trả UUID giả cho mục đích so sánh, không bảo đảm uniqueness và có thể không phải UUID v1 sinh đúng chuẩn. Nếu gán nhiều event cùng boundary này, chúng có thể va chạm khóa và gây mất dữ liệu.
+These functions return synthetic UUIDs for comparisons, do not guarantee uniqueness, and may not be properly generated UUID v1 values. Assigning multiple events to the same boundary will cause key collisions and data loss.
 
-## 9. Java driver Uuids.timeBased(), startOf(), endOf()
+## 9. Java Driver `Uuids.timeBased()`, `startOf()`, `endOf()`
 
-Các tiện ích UUID v1 nằm trong `com.datastax.oss.driver.api.core.uuid.Uuids` của Java driver 4.19.
+UUID v1 utilities live in `com.datastax.oss.driver.api.core.uuid.Uuids` in Java driver 4.19.
 
-### 9.1. Sinh ID đúng kiểu
+### 9.1. Generating Properly Typed IDs
 
 ```java
 import com.datastax.oss.driver.api.core.uuid.Uuids;
@@ -638,7 +638,7 @@ public class IngestKeyFactory {
     public IngestKey newKey() {
         UUID id = Uuids.timeBased();
 
-        // unixTimestamp(UUID) -> epoch MILLISECOND, khác UUID.timestamp()
+        // unixTimestamp(UUID) -> epoch MILLISECONDS, unlike UUID.timestamp()
         long unixMillis = Uuids.unixTimestamp(id);
         Instant derived = Instant.ofEpochMilli(unixMillis);
 
@@ -651,11 +651,11 @@ public class IngestKeyFactory {
 }
 ```
 
-Cách này lấy `ingestDay` từ **chính timeuuid** thay vì gọi riêng `LocalDate.now()` rồi tạo UUID ở mốc ngày khác. Tính nhất quán **giữa bucket và khóa** tốt hơn, dù clock JVM vẫn có thể skew so với thực tế.
+This derives `ingestDay` from **the timeuuid itself** rather than calling `LocalDate.now()` separately and generating a UUID on a different date. Consistency **between bucket and key** is much better, even though the JVM clock can still skew against real wall time.
 
-**Lưu ý kỹ thuật:** `UUID.timestamp()` của Java trả số tick 100 ns từ mốc **1582**, không phải Unix milliseconds. Phải dùng `Uuids.unixTimestamp(uuid)` nếu cần epoch millisecond.
+**Technical note:** Java's `UUID.timestamp()` returns 100 ns ticks since **1582**, not Unix milliseconds. Always use `Uuids.unixTimestamp(uuid)` when you need epoch milliseconds.
 
-### 9.2. Uuids.startOf/endOf là sentinel để query
+### 9.2. `Uuids.startOf`/`endOf` Are Query Sentinels
 
 ```java
 import com.datastax.oss.driver.api.core.uuid.Uuids;
@@ -671,13 +671,13 @@ UUID exclusiveEnd = Uuids.startOf(end.toEpochMilli());
 UUID inclusiveEnd = Uuids.endOf(end.toEpochMilli());
 ```
 
-- `startOf(unixMillis)` tạo UUID biên nhỏ nhất tại millisecond.
-- `endOf(unixMillis)` tạo UUID biên lớn nhất tại millisecond.
-- **Không INSERT các UUID sentinel này.**
-- Không truyền trực tiếp `uuid.timestamp()` vào `startOf` vì sai epoch/đơn vị.
-- `startOf`/`endOf` dùng comparator **timeuuid của Cassandra**; Java `UUID.compareTo` **không có cùng thứ tự**. Đừng sort client bằng comparator Java mặc định rồi giả định kết quả khớp Cassandra timeuuid.
+- `startOf(unixMillis)` creates the smallest boundary UUID at that millisecond.
+- `endOf(unixMillis)` creates the largest boundary UUID at that millisecond.
+- **Never INSERT these sentinel UUIDs.**
+- Never pass `uuid.timestamp()` directly into `startOf` because the epoch and unit differ.
+- `startOf`/`endOf` use **Cassandra's timeuuid comparator**; Java's `UUID.compareTo` **does not share the same ordering**. Never sort on the client with Java's default comparator and expect it to match Cassandra timeuuid order.
 
-### 9.3. Prepared CQL đọc khoảng
+### 9.3. Prepared CQL for Range Reads
 
 ```java
 import java.time.Instant;
@@ -713,7 +713,7 @@ public class FeedRangeDao {
         Instant start, Instant end, int limit
     ) {
         if (!start.isBefore(end) || limit < 1 || limit > 500) {
-            throw new IllegalArgumentException("Range/limit khong hop le");
+            throw new IllegalArgumentException("Invalid range or limit");
         }
 
         UUID startBound = Uuids.startOf(start.toEpochMilli());
@@ -728,14 +728,14 @@ public class FeedRangeDao {
 }
 ```
 
-**Giới hạn đáng chú ý:**
+**Notable limitations:**
 
-- `Instant.toEpochMilli()` làm tròn về milliseconds; đoạn code dùng **boundary tại millisecond**. Nếu caller truyền `start = ...123456Z`, semantics không còn là chính xác tới micro/nanosecond. Nên validate `start/end` đã được chuẩn hóa về millisecond.
-- Range trên `ingest_id` chỉ hữu ích nếu **ngày bucket phù hợp với thời gian embedded**. Nếu data backfill dùng ID hiện tại cho event lịch sử, query event time phải dùng bảng timestamp riêng.
-- `setPageSize(50)` là kích thước page mục tiêu, không phải `LIMIT 50`; ở đây `LIMIT ?` được bind riêng.
-- `ResultSet` có thể fetch page bổ sung; production cần kiểm soát tổng row và thời gian xử lý.
+- `Instant.toEpochMilli()` truncates to milliseconds; this code uses **millisecond boundaries**. If a caller passes `start = ...123456Z`, semantics are no longer exact to micro/nanoseconds. Validate that `start/end` are normalized to milliseconds.
+- Ranges on `ingest_id` are only useful if **the bucket date matches the embedded timestamp**. If backfill data uses current IDs for historical events, event-time queries must use a separate timestamp table.
+- `setPageSize(50)` is the target page size, not `LIMIT 50`; here `LIMIT ?` is bound separately.
+- `ResultSet` may fetch additional pages; production code must control total rows and processing time.
 
-### 9.4. Chèn UUID v1 bằng PreparedStatement
+### 9.4. Inserting UUID v1 with `PreparedStatement`
 
 ```java
 PreparedStatement insert = session.prepare("""
@@ -755,11 +755,11 @@ session.execute(insert.bind(
 ));
 ```
 
-Đây là ví dụ ghép với `FeedRangeDao` và `IngestKeyFactory` trong một service thực. `sourceId`, `eventAt`, `payload` phải được xác thực/khởi tạo từ request. Khi retry **cùng event logic**, hãy giữ `ingestId` ổn định nếu contract là một event một row — không gọi `newKey()` lại vô điều kiện mỗi lần retry.
+This example combines with `FeedRangeDao` and `IngestKeyFactory` in an actual service. `sourceId`, `eventAt`, and `payload` must be validated/initialized from the request. When retrying **the same logical event**, preserve `ingestId` if the contract is one row per event—do not unconditionally call `newKey()` on every retry.
 
-## 10. Ánh xạ Spring Data Cassandra cho timestamp
+## 10. Spring Data Cassandra Mapping for `timestamp`
 
-### 10.1. Composite primary key theo event time
+### 10.1. Composite Primary Key by Event Time
 
 `MeasurementKey.java`:
 
@@ -845,9 +845,9 @@ public class MeasurementKey implements Serializable {
 }
 ```
 
-Annotation `ordering = Ordering.DESCENDING` và `Ordering.ASCENDING` thể hiện thứ tự clustering đã định nghĩa trong schema. **Không đặt ordering để đổi schema production đã tồn tại**: schema CQL và entity mapping phải khớp nhau, migration bảng Cassandra có giới hạn thay đổi primary key.
+The `ordering = Ordering.DESCENDING` and `Ordering.ASCENDING` annotations reflect the clustering order defined in the schema. **Do not set ordering expecting it to alter an existing production schema**: the CQL schema and entity mapping must match, as Cassandra table migrations cannot simply alter primary keys in place.
 
-### 10.2. Entity ánh xạ đúng bảng
+### 10.2. Entity Mapped to the Right Table
 
 ```java
 import java.time.Instant;
@@ -889,14 +889,14 @@ public class Measurement {
 }
 ```
 
-Với entity này:
+With this entity:
 
-- `key.eventAt` map thành CQL `event_at timestamp` → Java `Instant`.
-- `key.eventId` map thành CQL `event_id uuid` → Java `UUID` (có thể UUID v4).
-- `key.bucketDay` map thành CQL `date` → `LocalDate`.
-- `receivedAt` chỉ là regular column; **không quyết định clustering order**.
+- `key.eventAt` maps to CQL `event_at timestamp` → Java `Instant`.
+- `key.eventId` maps to CQL `event_id uuid` → Java `UUID` (may be UUID v4).
+- `key.bucketDay` maps to CQL `date` → `LocalDate`.
+- `receivedAt` is only a regular column; **it does not determine clustering order**.
 
-### 10.3. Cấp key đúng từ event time
+### 10.3. Assigning the Right Key from Event Time
 
 ```java
 import java.time.Instant;
@@ -908,7 +908,7 @@ public Measurement toEntity(
     UUID deviceId, UUID stableEventId,
     Instant eventAt, double temperatureC, Instant receivedAt
 ) {
-    // Thống nhất độ phân giải CQL timestamp là millisecond.
+    // Align with CQL timestamp millisecond resolution.
     Instant normalized = Instant.ofEpochMilli(
         eventAt.toEpochMilli()
     );
@@ -925,9 +925,9 @@ public Measurement toEntity(
 }
 ```
 
-Chọn `stableEventId` từ nguồn nếu event đã có ID. Nếu tạo UUID mới **mỗi retry**, một sự kiện logic có thể tạo nhiều row do primary key chứa `event_id`. Nếu không có event ID, cần thiết kế idempotency (ví dụ fingerprint theo nguồn, sequence, event time và payload) phù hợp collision/duplicate policy.
+Take `stableEventId` from the source if the event already carries an ID. If a new UUID is generated **on every retry**, one logical event can produce multiple rows because `event_id` is in the primary key. When there is no source event ID, design idempotency (e.g., fingerprinting by source, sequence, event time, and payload) consistent with your collision/duplicate policy.
 
-### 10.4. Repository đọc theo CQL có giới hạn
+### 10.4. Bounded CQL Repository Reads
 
 ```java
 import java.time.Instant;
@@ -960,13 +960,13 @@ public interface MeasurementRepository
 }
 ```
 
-`@Query` ở đây chỉ dùng CQL với bind markers theo thứ tự, không tự tạo query scan đa partition. `LIMIT` giới hạn row, nhưng **không thay thế partition key**. Với nhu cầu đọc hàng triệu row, không materialize tất cả trong `List`; sử dụng paging/streaming có quản lý và đo kích thước partition.
+`@Query` here uses plain CQL with positional bind markers, rather than generating multi-partition scan queries. `LIMIT` bounds rows, **without replacing the partition key**. For workloads reading millions of rows, do not materialize everything into a `List`; use managed paging/streaming and measure partition sizes.
 
-**Quan trọng:** trong Cassandra, `@Query`/entity mapping không khiến `LIMIT 100` có tính “top 100 event toàn bảng” — đây là **100 row trong một partition theo clustering order**.
+**Important:** in Cassandra, `@Query`/entity mapping does not make `LIMIT 100` mean “top 100 events across the entire table”—it means **100 rows within one partition in clustering order**.
 
-### 10.5. Khi cần CassandraTemplate
+### 10.5. When `CassandraTemplate` or Prepared CQL Is Needed
 
-`CassandraTemplate` cung cấp entity mapping và query DSL. Một đoạn minh họa CQL query theo composite partition key có thể dùng `CqlTemplate` thông qua hạ tầng Spring hoặc Java driver:
+`CassandraTemplate` provides entity mapping and a query DSL. A snippet illustrating a CQL query by composite partition key can use `CqlTemplate` via Spring infrastructure or the Java driver:
 
 ```java
 PreparedStatement p = session.prepare("""
@@ -982,15 +982,15 @@ ResultSet rows = session.execute(
 );
 ```
 
-Khi cần map đầy đủ entity với `@PrimaryKeyClass`, dùng `MeasurementRepository`/`CassandraTemplate`; khi chỉ cần vài cột, prepared CQL thấp tầng có thể đơn giản hơn. `session`, `deviceId`, `bucketDay`, `start`, `end` là biến trong scope service đã được xác thực/khởi tạo.
+When full entity mapping with `@PrimaryKeyClass` is needed, use `MeasurementRepository`/`CassandraTemplate`; when only a few columns are needed, lower-level prepared CQL can be simpler. `session`, `deviceId`, `bucketDay`, `start`, and `end` are validated/initialized variables in service scope.
 
-## 11. Ánh xạ Spring Data Cassandra cho timeuuid
+## 11. Spring Data Cassandra Mapping for `timeuuid`
 
-### 11.1. UUID Java cho cột timeuuid
+### 11.1. Java `UUID` for a `timeuuid` Column
 
-Spring Data/Java driver dùng Java **`UUID`** cho CQL `timeuuid`. Tuy nhiên **bản thân kiểu Java UUID không buộc nó là UUID v1**. Ứng dụng phải bảo đảm ID đưa vào cột `timeuuid` được tạo đúng phiên bản.
+Spring Data and the Java driver use Java **`UUID`** for CQL `timeuuid`. However, **the Java `UUID` type itself does not enforce UUID v1**. The application must ensure IDs written to a `timeuuid` column are generated with the right version.
 
-Ví dụ composite key:
+Example composite key:
 
 ```java
 import java.io.Serializable;
@@ -1058,9 +1058,9 @@ public class FeedKey implements Serializable {
 }
 ```
 
-Mapping `UUID` này tương ứng cột CQL **`ingest_id timeuuid`**, không tự chuyển thành UUID v1 nếu setter nhận UUID v4.
+This `UUID` mapping corresponds to the CQL column **`ingest_id timeuuid`**, and will not automatically convert a UUID v4 passed to the setter into a UUID v1.
 
-### 11.2. Entity timeuuid
+### 11.2. `timeuuid` Entity
 
 ```java
 import java.time.Instant;
@@ -1101,7 +1101,7 @@ public class FeedEntry {
 }
 ```
 
-### 11.3. Dịch vụ ghi feed bảo toàn khóa qua retry
+### 11.3. Feed Write Service Preserving Keys Across Retries
 
 ```java
 import com.datastax.oss.driver.api.core.uuid.Uuids;
@@ -1132,9 +1132,9 @@ public class FeedEntryFactory {
 }
 ```
 
-Sau khi tạo entity, **giữ nguyên `FeedKey`** trong retry/queue nếu mục tiêu là một event logic một row. Không tạo lại `ingestId` trong mỗi attempt.
+Once the entity is created, **preserve the same `FeedKey`** across retries/queues if the goal is one row per logical event. Never regenerate `ingestId` on each attempt.
 
-Có thể dùng repository:
+You can use a repository:
 
 ```java
 import org.springframework.data.cassandra.repository.CassandraRepository;
@@ -1144,28 +1144,28 @@ public interface FeedEntryRepository
 }
 ```
 
-Khi gọi `repository.save(entry)`, mapping gửi cùng UUID v1 trong composite key. `save` là write theo semantics Cassandra, **không phải “create exactly once”** nếu không có điều kiện/idempotency business.
+When calling `repository.save(entry)`, the mapping sends the same UUID v1 inside the composite key. `save` performs a write with Cassandra semantics, **not “create exactly once”** without business conditions/idempotency.
 
-## 12. Nếu cần bảo đảm thứ tự tuyệt đối: sequence, không phải clock
+## 12. When Absolute Ordering Guarantees Are Needed: Sequences, Not Clocks
 
-Đây là phần quan trọng nhất khi yêu cầu dùng từ “**bảo đảm**”.
+This is the most critical section whenever requirements use the word **“guarantee”**.
 
-### 12.1. Ba bảo đảm khác nhau
+### 12.1. Three Different Guarantees
 
-| Bảo đảm | `timestamp` + UUID | `timeuuid` | Sequence có nguồn đáng tin |
+| Guarantee | `timestamp` + UUID | `timeuuid` | Authoritative Sequence |
 |---|---|---|---|
-| Có thứ tự **deterministic** trong partition | Có, theo timestamp và UUID tie-break | Có, theo comparator timeuuid | Có, theo sequence |
-| Thứ tự phản ánh **event time do nguồn cung cấp** | Có theo **giá trị source** (nếu nguồn đúng) | Không nếu sinh lúc ingest | Chỉ nếu nguồn sequence được cấp theo event order |
-| Không ghi đè hai event trùng millisecond | Có, nếu ID khác | Thường có, với ID duy nhất hợp lệ | Có, nếu sequence duy nhất |
-| Thứ tự **đúng thực tế qua nhiều clock lệch** | Không tự bảo đảm | Không tự bảo đảm | Có thể, nếu hệ cấp thứ tự có contract phù hợp |
-| Có thứ tự **toàn cluster/mọi partition** | Không do CQL ORDER BY | Không do CQL ORDER BY | Có thể cần service/merge/transaction riêng |
-| Replay cùng event tạo đúng một row | Chỉ nếu giữ ID ổn định | Chỉ nếu giữ timeuuid ổn định | Chỉ nếu giữ sequence/ID ổn định |
+| **Deterministic** order within a partition | Yes, by timestamp and UUID tie-break | Yes, by timeuuid comparator | Yes, by sequence |
+| Order reflects **source-provided event time** | Yes by **source value** (if source is accurate) | No if generated at ingest | Only if sequence is assigned in event order |
+| Does not overwrite two same-millisecond events | Yes, if IDs differ | Usually yes, with valid unique IDs | Yes, if sequence is unique |
+| **Physically accurate** order across skewed clocks | Not guaranteed automatically | Not guaranteed automatically | Possible, if allocator provides proper contract |
+| **Cluster-wide / cross-partition** order | Not via CQL ORDER BY | Not via CQL ORDER BY | May need dedicated service/merge/transactions |
+| Replaying same event produces one row | Only if ID stays stable | Only if timeuuid stays stable | Only if sequence/ID stays stable |
 
-**Deterministic ordering** nghĩa là cùng tập row và cùng comparator thì thứ tự ổn định. Nó **không đồng nghĩa** causal ordering, happens-before, hay thứ tự commit của mọi service.
+**Deterministic ordering** means the order is reproducible given the same set of rows and comparator. It **does not mean** causal ordering, happens-before, or global commit order across services.
 
-### 12.2. Ví dụ sequence trong một stream
+### 12.2. Sequence Example Within a Stream
 
-Một stream có single writer hoặc dịch vụ cấp số thứ tự đáng tin:
+A stream with a single writer or an authoritative sequence allocator:
 
 ```text
 event A -> sequence = 101
@@ -1173,7 +1173,7 @@ event B -> sequence = 102
 event C -> sequence = 103
 ```
 
-Có thể lưu:
+Can be stored as:
 
 ```sql
 CREATE TABLE IF NOT EXISTS sdc_time_lab.events_by_stream_bucket (
@@ -1187,95 +1187,95 @@ CREATE TABLE IF NOT EXISTS sdc_time_lab.events_by_stream_bucket (
 ) WITH CLUSTERING ORDER BY (sequence ASC);
 ```
 
-**Điều kiện quan trọng:** CQL schema **không tự cấp phát hoặc khóa sequence**. Ứng dụng phải bảo đảm:
+**Critical requirement:** a CQL schema **does not allocate or lock sequences automatically**. The application must guarantee:
 
-- Một nguồn thực sự phát sequence tăng theo thứ tự mong muốn.
-- Không có hai writer cấp cùng sequence cho hai event khác nhau.
-- Xử lý crash/retry/replay và phát hiện sequence bị thiếu.
-- Khi chia bucket, định nghĩa thứ tự giữa các bucket.
-- Nếu dùng CAS/LWT để cấp số, chấp nhận chi phí và ràng buộc một aggregate/partition.
+- A single source actually issues increasing sequences in the desired order.
+- Two writers never assign the same sequence to two different events.
+- Crash/retry/replay handling and missing-sequence detection.
+- Ordering rules across buckets when bucketing is used.
+- If using CAS/LWT to issue numbers, accepting the cost and single-aggregate/partition constraints.
 
-Không dùng `System.currentTimeMillis()` như một sequence thay thế, và không cộng một biến `AtomicLong` ở từng JVM rồi coi là sequence toàn cluster.
+Never use `System.currentTimeMillis()` as a stand-in sequence, and never increment a per-JVM `AtomicLong` and treat it as a cluster-wide sequence.
 
-### 12.3. Khi có nhiều writer
+### 12.3. When Multiple Writers Exist
 
-Nếu hai JVM có thể ghi cùng stream, lựa chọn an toàn tùy yêu cầu:
+If two JVMs can write to the same stream, safe choices depend on requirements:
 
-1. **Single writer per stream/partition** theo một cơ chế ownership rõ ràng.
-2. **Sequencer service** cấp số tăng và durable.
-3. **Compare-and-set/LWT** trên trạng thái version nếu thực sự cần chặn stale writer.
-4. **Event log có thứ tự được định nghĩa** (ví dụ thứ tự trong một phân vùng Kafka), rồi ghi Cassandra giữ sequence từ nguồn.
-5. Khi không cần thứ tự tuyệt đối, chấp nhận **event-time order + tie-breaker** và xử lý late events.
+1. **Single writer per stream/partition** under an explicit ownership mechanism.
+2. **A durable, monotonic sequencer service**.
+3. **Compare-and-set/LWT** on version state when stale writers must genuinely be fenced.
+4. **An ordered event log** (such as ordering within one Kafka partition), then writing to Cassandra preserving the source sequence.
+5. When strict ordering is unnecessary, accept **event-time order + tie-breaker** and handle late events.
 
-Chỉ gắn `timeuuid` không thay thế được bất kỳ điều kiện cấp thứ tự nào ở trên.
+Simply attaching a `timeuuid` cannot replace any of the ordering guarantees above.
 
-### 12.4. “Cần bảo đảm” còn phải nói rõ phạm vi
+### 12.4. “Guarantee” Must Also Specify Scope
 
-Một hệ thống có thể bảo đảm **per-device** order nhưng không bảo đảm **global** order trên tất cả thiết bị; nhiều khi đó là lựa chọn hợp lý nhất. Nên viết contract rõ, ví dụ:
+A system might guarantee **per-device** ordering without guaranteeing **global** ordering across all devices; often that is the most sensible choice. Write an explicit contract, for example:
 
-> Các phép đo của từng thiết bị được sắp theo `event_at` mà thiết bị báo cáo; khi timestamp trùng, `event_id` xác định thứ tự ổn định nhưng không thể suy ra thứ tự vật lý. Event đến muộn có thể xuất hiện ở trang cũ.
+> Measurements for each device are ordered by the `event_at` reported by that device; when timestamps collide, `event_id` provides a deterministic order without implying physical order. Late-arriving events may appear on earlier pages.
 
-Hoặc:
+Or:
 
-> Các sự kiện của mỗi `stream_id` có `sequence` tăng đơn điệu do một sequencer cấp; API hiển thị theo sequence, không theo đồng hồ máy.
+> Events for each `stream_id` carry a monotonically increasing `sequence` issued by one sequencer; the API displays them by sequence, not machine clocks.
 
-Đây là contract có thể test, monitor và giải thích được cho người sử dụng.
+This is a contract you can test, monitor, and explain clearly to consumers.
 
-## 13. Time bucket: giữ partition có kích thước kiểm soát được
+## 13. Time Bucketing: Keeping Partition Sizes Manageable
 
-### 13.1. Vì sao cần bucket?
+### 13.1. Why Bucket?
 
-Bảng có partition chỉ theo `device_id` có thể tích lũy hàng trăm triệu row của một thiết bị. Partition quá rộng làm tăng chi phí đọc, compaction, repair và paging; một số thao tác timeout ngay cả khi query chỉ cần vài row.
+A table partitioned solely by `device_id` can accumulate hundreds of millions of rows for one device. Overly wide partitions increase read, compaction, repair, and paging costs; operations can time out even when a query only requests a few rows.
 
-Một mô hình thường dùng:
+A common pattern:
 
 ```text
 partition key = (device_id, bucket_day)
 clustering    = event_at DESC, event_id ASC
 ```
 
-hoặc:
+or:
 
 ```text
 partition key = (source_id, ingest_day)
 clustering    = ingest_id DESC
 ```
 
-Bucket theo ngày là **ví dụ**, không phải chuẩn bắt buộc; có workload cần bucket theo giờ, tuần hoặc ngày + shard.
+Daily bucketing is an **example**, not a mandatory rule; some workloads require hourly, weekly, or daily + sharded buckets.
 
-### 13.2. Chọn bucket từ đúng trục thời gian
+### 13.2. Derive the Bucket from the Right Time Axis
 
-- Bảng `measurements_by_device_day` sắp theo **event time**: lấy `bucket_day` từ `event_at`.
-- Bảng `feed_by_source_day` sắp theo **ingest time/timeuuid`: lấy `ingest_day` từ thành phần thời gian của timeuuid hoặc clock ingest nhất quán.
-- Nếu copy dữ liệu từ nguồn cũ, định nghĩa chính sách **backfill** trước; đừng gán bucket current day nhưng sắp theo event_at lịch sử rồi kỳ vọng query 24/11 truy ra nó.
+- `measurements_by_device_day` sorts by **event time**: derive `bucket_day` from `event_at`.
+- `feed_by_source_day` sorts by **ingest time/timeuuid**: derive `ingest_day` from the timeuuid's embedded timestamp or a consistent ingest clock.
+- When backfilling from legacy sources, define the **backfill** policy up front; never assign today's bucket while sorting by historical `event_at` and expect a Nov 24 query to find it.
 
-### 13.3. Bucket quá lớn và quá nhỏ
+### 13.3. Buckets That Are Too Large vs. Too Small
 
-| Bucket | Ưu điểm | Rủi ro |
+| Bucket | Pros | Risks |
 |---|---|---|
-| Theo **giờ** | Partition nhỏ, dọn TTL dễ hơn | Query 24 giờ cần nhiều partition hơn |
-| Theo **ngày** | Cân bằng cho nhiều use case | Thiết bị tần suất cao vẫn có partition lớn |
-| Theo **tháng** | Ít partition cho query dài ngày | Dễ thành wide partition |
-| Theo ngày + **shard** | Giảm hot partition khi ghi rất cao | Đọc phải fan-out nhiều shard và merge |
+| **Hourly** | Smaller partitions, easier TTL cleanup | 24-hour queries require more partitions |
+| **Daily** | Balanced for many use cases | High-frequency devices still build large partitions |
+| **Monthly** | Fewer partitions for multi-day queries | High risk of wide partitions |
+| **Daily + sharded** | Reduces hot partitions under very high write rates | Reads must fan out across shards and merge |
 
-Đánh giá bằng **số row/partition, kích thước bytes/partition, p95/p99 và pattern query**, không chọn “một ngày” vì nó dễ code.
+Evaluate using **rows/partition, bytes/partition, p95/p99, and query patterns**, rather than picking “one day” just because it is convenient to code.
 
-### 13.4. Query xuyên midnight
+### 13.4. Querying Across Midnight
 
-Nếu cần dữ liệu từ 23:55 ngày 24/11 đến 00:05 ngày 25/11, hai partition có thể được đọc:
+If data is needed from 23:55 on Nov 24 to 00:05 on Nov 25, two partitions may be read:
 
 ```text
 (device_id, 2026-11-24) -> event_at >= 23:55
 (device_id, 2026-11-25) -> event_at < 00:05
 ```
 
-Sau đó ghép hai kết quả theo comparator **(event_at DESC, event_id ASC)**. Không viết một CQL `ORDER BY event_at` rồi kỳ vọng Cassandra kết hợp đa partition thành thứ tự toàn cục.
+Then merge the two result sets using the comparator **(event_at DESC, event_id ASC)**. Do not write a single CQL `ORDER BY event_at` expecting Cassandra to combine multiple partitions into a global order.
 
-**Với nhiều thiết bị**, số partition cần đọc còn tăng; có thể cần read model khác cho dashboard toàn bộ fleet.
+**With multiple devices**, the number of partitions grows further; a different read model may be required for fleet-wide dashboards.
 
-## 14. Paging, cursor và thứ tự ổn định
+## 14. Paging, Cursors, and Deterministic Ordering
 
-### 14.1. LIMIT khác fetch size
+### 14.1. `LIMIT` Differs from Fetch Size
 
 ```sql
 SELECT event_at, event_id, temperature_c
@@ -1285,29 +1285,29 @@ WHERE device_id = 33333333-3333-4333-8333-333333333333
 LIMIT 50;
 ```
 
-`LIMIT 50` giới hạn tổng row của query này; page size/fetch size của Java driver chỉ điều chỉnh lượng row mục tiêu trên mỗi lượt fetch. `LIMIT` không bảo đảm một snapshot bất biến khi dữ liệu thay đổi giữa các lượt truy vấn/phân trang.
+`LIMIT 50` caps the total rows returned by this query; the Java driver's page/fetch size only tunes the target rows per fetch round-trip. `LIMIT` does not guarantee an immutable snapshot while data changes across queries or pages.
 
-### 14.2. Cursor phải chứa đủ khóa thứ tự
+### 14.2. Cursors Must Include Full Ordering Keys
 
-Với timestamp + UUID, chỉ lưu:
+With `timestamp` + `UUID`, storing only:
 
 ```text
 cursor = event_at
 ```
 
-là **không đủ** nếu có hai event trùng millisecond. Chuyển sang trang tiếp theo chỉ bằng `event_at < lastEventAt` có thể **bỏ sót** event cùng timestamp mà chưa xuất hiện trên trang trước.
+is **insufficient** when two events share the same millisecond. Advancing to the next page using only `event_at < lastEventAt` can **skip** same-timestamp events that did not fit on the previous page.
 
-Cursor logic cần gồm:
+A logical cursor needs:
 
 ```text
 (device_id, bucket_day, event_at, event_id)
 ```
 
-đồng thời phải hiểu đúng **mixed clustering order DESC/ASC** để chọn predicate tuple/cách tiếp trang. Nếu không kiểm chứng predicate keyset với schema/order của Cassandra version thực tế, hãy dùng **driver paging state** cùng query và bind values ổn định.
+and you must correctly handle **mixed DESC/ASC clustering order** when constructing tuple predicates or continuation logic. Unless you validate keyset predicates against your exact Cassandra version's schema/ordering, use the **driver paging state** with an unchanged query and bound values.
 
-### 14.3. Timeuuid có cursor tự nhiên hơn trong một bucket
+### 14.3. `timeuuid` Has a More Natural Cursor Within One Bucket
 
-Với `ingest_id timeuuid DESC`, một cursor đơn là **timeuuid cuối trang** có thể dùng để đọc các row “cũ hơn”:
+With `ingest_id timeuuid DESC`, a single cursor—the **last row's timeuuid on the page**—can fetch “older” rows:
 
 ```sql
 SELECT ingest_id, payload
@@ -1318,155 +1318,155 @@ WHERE source_id = 22222222-2222-4222-8222-222222222222
 LIMIT 20;
 ```
 
-UUID trong ví dụ là một literal định dạng v1 dùng để minh họa **cursor được trả từ trang trước**. Trong ứng dụng thật, cursor phải là **ID thực của row cuối cùng**; không tự đoán hay chế literal. Nếu timeuuid được tạo không đúng thời gian/thiết bị, thứ tự vẫn là comparator của UUID, không tự sửa clock skew.
+The UUID in the example is a v1-formatted literal illustrating **a cursor returned by the previous page**. In a real application, the cursor must be **the actual ID of the last row**; never guess or fabricate literals. If timeuuids are generated with skewed clocks/devices, ordering still follows the UUID comparator and will not automatically correct clock skew.
 
-Không coi `min_timeuuid(time)` là **cursor chính xác của một row**: nó chỉ là sentinel theo millisecond. Dùng ID đầy đủ để tiếp sau **chính row đó** và tránh skip/duplicate trong trường hợp nhiều event cùng millisecond.
+Do not treat `min_timeuuid(time)` as an **exact row cursor**: it is only a millisecond sentinel. Use the full ID to resume right after **that specific row** and avoid skips/duplicates when multiple events share a millisecond.
 
-### 14.4. Paging state không phải snapshot
+### 14.4. Paging State Is Not a Snapshot
 
-Driver Cassandra có paging state opaque để tiếp tục **cùng query, cùng tham số, cùng cấu hình phù hợp**. Nó không phải transaction snapshot dài hạn. Trong thời gian lấy các page:
+The Cassandra driver provides an opaque paging state to continue **the same query, parameters, and compatible configuration**. It is not a long-lived transactional snapshot. While fetching pages:
 
-- Event đến muộn có thể được chèn vào giữa các clustering keys.
-- Một số row bị xóa hoặc TTL hết hạn.
-- Retry/ingest có thể tạo row mới.
-- Khi đổi bucket hoặc filter, paging state cũ không còn hợp lệ.
+- Late-arriving events can be inserted between clustering keys.
+- Rows can be deleted or expire via TTL.
+- Retries/ingest can create new rows.
+- Switching buckets or filters invalidates the previous paging state.
 
-Nếu frontend cần “một báo cáo bất biến cho một phiên export”, hãy thiết kế **watermark/cutoff**, dataset snapshot/export riêng hoặc nguồn dữ liệu có semantics phù hợp; không ép Cassandra pagination thành snapshot ACID.
+If the frontend needs “an immutable report for an export session”, design a **watermark/cutoff**, dedicated snapshot/export dataset, or an appropriate data source; do not force Cassandra pagination to act like an ACID snapshot.
 
-### 14.5. Thứ tự ổn định khác dữ liệu không đổi
+### 14.5. Deterministic Order vs. Immutable Data
 
-Một cursor có đủ khóa giúp tránh lỗi tie-breaking của **tập row cố định**. Nó không ngăn concurrent insert/delete. Phải mô tả cho client:
+A full-key cursor prevents tie-breaking bugs over a **fixed set of rows**. It does not prevent concurrent inserts/deletes. Document clearly to clients:
 
-- “Trang được sắp theo thứ tự deterministic tại thời điểm query.”
-- “Dữ liệu mới có thể xuất hiện khi refresh.”
-- “Event đến muộn có thể được chèn vào trang cũ.”
-- “Trang không phải snapshot lịch sử cố định.”
+- “Pages are sorted deterministically as of query execution.”
+- “New data may appear upon refresh.”
+- “Late-arriving events may be inserted into earlier pages.”
+- “Pages are not a fixed historical snapshot.”
 
-## 15. Chất lượng thời gian: clock skew, out-of-order và retry
+## 15. Time Quality: Clock Skew, Out-of-Order Events, and Retries
 
-### 15.1. Đồng hồ lệch giữa sensor/service
+### 15.1. Clock Skew Across Sensors and Services
 
-Sensor A chạy nhanh 30 giây, sensor B chạy đúng giờ. Khi query theo `event_at`, dữ liệu sensor A có thể trông như “đến từ tương lai”.
+Sensor A runs 30 seconds fast, while Sensor B keeps accurate time. When querying by `event_at`, Sensor A's data can look like it “came from the future”.
 
-Tương tự, hai server sinh timeuuid có clock lệch; thứ tự `ingest_id DESC` có thể khác thứ tự Kafka/HTTP request thực tế. **Không có kiểu cột Cassandra nào tự sửa đồng hồ sai**.
+Similarly, two servers generating timeuuids can have clock skew; `ingest_id DESC` order may differ from the actual Kafka/HTTP request arrival order. **No Cassandra column type can fix a broken clock**.
 
-Biện pháp:
+Mitigations:
 
-1. Đồng bộ clock NTP/chrony cho các host kiểm soát được.
-2. Ghi và quan sát cả **`event_at` và `received_at`**.
-3. Theo dõi drift, late arrival và event time bất hợp lệ.
-4. Có **watermark** cho stream processing nếu cho phép late events.
-5. Với invariant thứ tự nghiêm ngặt, dùng sequence/CAS chứ không dựa vào clock.
+1. Sync clocks with NTP/chrony on all controllable hosts.
+2. Record and monitor both **`event_at` and `received_at`**.
+3. Track clock drift, late arrivals, and invalid event times.
+4. Establish a **watermark** for stream processing when late events are allowed.
+5. For strict ordering invariants, use sequences/CAS instead of clocks.
 
-### 15.2. Retry và duplicate IDs
+### 15.2. Retries and Duplicate IDs
 
-Với schema `timestamp + UUID`:
-
-```text
-retry event A với cùng event_id -> cùng primary key (nếu event_at/bucket giữ nguyên)
-retry event A với event_id mới -> thêm một row
-```
-
-Với schema `timeuuid`:
+With a `timestamp + UUID` schema:
 
 ```text
-retry cùng ingest_id -> cùng primary key
-retry bằng Uuids.timeBased() mới -> row mới
+retry event A with same event_id -> same primary key (if event_at/bucket unchanged)
+retry event A with new event_id  -> adds another row
 ```
 
-Không chỉ cần “UUID unique”: **nếu bài toán yêu cầu idempotent ingest, UUID phải ổn định theo event logic**. Thêm `IF NOT EXISTS` có thể ngăn trùng key khi tất cả attempts dùng **cùng key**, nhưng không loại bỏ duplicate có key khác.
+With a `timeuuid` schema:
 
-### 15.3. Khi nào một event bị ghi đè?
+```text
+retry with same ingest_id         -> same primary key
+retry with new Uuids.timeBased()  -> new row
+```
 
-Cassandra xét **tất cả thành phần primary key**. Nếu hai mutation cùng partition key và clustering columns, chúng là cùng row và chịu semantics last-write-wins/tombstone cho các cell.
+You need more than “unique UUIDs”: **if the problem requires idempotent ingest, the UUID must be stable per logical event**. Adding `IF NOT EXISTS` prevents key overwrite when all attempts use **the same key**, but cannot eliminate duplicates carrying different keys.
 
-- `timestamp` chỉ một clustering key: dễ collision trong cùng ms.
-- `timestamp + event_id`: collision chỉ nếu cả timestamp và ID trùng.
-- `timeuuid`: collision nếu cùng ID (cần generator đúng và key policy).
-- `sequence`: collision nếu hai event được cấp cùng sequence.
+### 15.3. When Is an Event Overwritten?
 
-Trong tất cả trường hợp, bảo vệ uniqueness ở mức business vẫn cần thiết khi nguồn không đáng tin hoặc nhiều writer.
+Cassandra evaluates **every component of the primary key**. If two mutations share the same partition key and clustering columns, they address the same row and undergo last-write-wins/tombstone semantics per cell.
 
-### 15.4. Write timestamp và TTL không quyết định clustering order
+- Single `timestamp` clustering key: easily collides within the same ms.
+- `timestamp + event_id`: collides only if both timestamp and ID match.
+- `timeuuid`: collides only on identical IDs (requires a proper generator and key policy).
+- `sequence`: collides if two events are issued the same sequence.
 
-`USING TIMESTAMP` của CQL dùng **write timestamp microsecond** để giải quyết phiên bản cell; **không làm đổi vị trí row** theo clustering `event_at` hoặc `ingest_id` đã nằm trong primary key.
+In all cases, business-level uniqueness protection remains necessary when sources are untrusted or multiple writers exist.
 
-`USING TTL 3600` quyết định **giá trị sống bao lâu**, không tạo thứ tự đọc mới. Khi row hết TTL, query có thể không còn trả row dù sorting key vẫn tồn tại trong SSTable/tombstone cho tới compaction.
+### 15.4. Write Timestamp and TTL Do Not Dictate Clustering Order
 
-**Không dùng `WRITETIME(payload)` như event sequence.** Nó là metadata write của regular column, không phải bằng chứng nghiệp vụ thứ tự gửi/nhận toàn cluster.
+CQL `USING TIMESTAMP` sets the **microsecond write timestamp** for cell version resolution; **it does not change row position** under `event_at` or `ingest_id` clustering in the primary key.
 
-## 16. Giới hạn hiệu năng khi dùng time-series
+`USING TTL 3600` controls **how long values live**, without creating a new read order. Once a row's TTL expires, queries stop returning it even though its sorting key remains in SSTables/tombstones until compaction.
 
-### 16.1. Partition quá rộng
+**Never use `WRITETIME(payload)` as an event sequence.** It is write metadata for a regular column, not business proof of cluster-wide send/receive order.
 
-Một thiết bị ghi 100.000 event/giờ vào bucket ngày có thể tạo hàng triệu row/ngày. Nếu query thường chỉ đọc 5 phút mới nhất, bucket theo giờ hoặc strategy khác có thể hợp lý hơn.
+## 16. Performance Limits in Time-Series Workloads
 
-Đo:
+### 16.1. Overly Wide Partitions
 
-- Row count/estimated row size theo partition.
-- Latency p95/p99 của query `LIMIT 50` và range.
-- Số partition/bucket bị fan-out trong một API request.
-- SSTable count, compaction và tombstone.
-- Query có phải đọc từ clustering mới nhất theo hướng mong muốn?
-- Có event ID collision/retry/backfill bất thường không?
+A device writing 100,000 events/hour into a daily bucket generates millions of rows/day. If queries usually read only the latest 5 minutes, an hourly bucket or alternative strategy may make more sense.
 
-### 16.2. Comparator không thay dữ liệu vật lý
+Measure:
 
-`CLUSTERING ORDER BY` giúp lưu/đọc trong partition theo thứ tự clustering hiệu quả. Nó không tạo **global secondary ordering index** và không giải quyết query theo non-key columns. Query “tất cả event có temperature > 50 trên mọi device” là **một access pattern khác**; cần read model/index phù hợp, không thêm `ALLOW FILTERING` mù quáng.
+- Row counts and estimated byte sizes per partition.
+- p95/p99 latency for `LIMIT 50` and range queries.
+- Number of partitions/buckets fanned out in a single API request.
+- SSTable counts, compaction behavior, and tombstones.
+- Whether queries read from the newest clustering end in the intended direction.
+- Whether unusual event ID collisions, retries, or backfills occur.
 
-### 16.3. TTL và compaction cho dữ liệu theo thời gian
+### 16.2. Comparators Do Not Replace Physical Data Modeling
 
-Với dữ liệu telemetry có retention, TTL/TWCS có thể hữu ích. Nhưng:
+`CLUSTERING ORDER BY` enables efficient storage and ordered reads within a partition. It does not build a **global secondary ordering index** and does not solve queries over non-key columns. Querying “all events with temperature > 50 across all devices” is **a different access pattern**; build an appropriate read model/index rather than blindly adding `ALLOW FILTERING`.
 
-- TTL tạo tombstone sau khi hết hạn.
-- Backfill/write vào partition cũ có thể ảnh hưởng compaction.
-- Trộn TTL dài/ngắn và dữ liệu không TTL làm khó thu hồi SSTable.
-- `gc_grace_seconds` liên quan an toàn repair, không kéo dài dữ liệu đọc được.
-- Không chọn TWCS chỉ vì bảng có cột `timestamp`; phải đánh giá **đường ghi, late writes và retention**.
+### 16.3. TTL and Compaction for Time-Ordered Data
 
-Lựa chọn kiểu clustering và chính sách TTL/compaction là **hai quyết định liên quan nhưng riêng biệt**.
+For telemetry with retention limits, TTL/TWCS can be beneficial. However:
 
-## 17. Tình huống thiết kế và bài tập phân tích
+- TTL generates tombstones upon expiration.
+- Backfills/writes into old partitions can disrupt compaction windows.
+- Mixing short/long TTLs and non-TTL data hinders SSTable reclamation.
+- `gc_grace_seconds` governs repair safety, not how long data stays readable.
+- Do not choose TWCS just because a table has a `timestamp` column; evaluate **write paths, late writes, and retention**.
 
-### 17.1. Sensor thu dữ liệu với thời gian từ thiết bị
+Choosing clustering types and choosing TTL/compaction policies are **two related but distinct decisions**.
 
-**Đề bài:** Sensor có timestamp từ thiết bị, có thể gửi trễ và có nhiều phép đo trong một mili-giây. API phải hiển thị đúng theo timestamp của sensor.
+## 17. Design Scenarios and Analysis Exercises
 
-**Đề xuất:** `PRIMARY KEY ((device_id, bucket_day), event_at, event_id)`, `event_at timestamp DESC`, `event_id uuid ASC`. Bucket theo UTC ngày event. Để giữ **thứ tự vật lý giữa các event có cùng timestamp**, nguồn còn phải cung cấp sequence; UUID chỉ giúp ổn định tie-break.
+### 17.1. Sensor Collecting Data with Device Timestamps
 
-### 17.2. Audit feed theo thời gian nhận tại API
+**Scenario:** Sensors supply device timestamps, may deliver late, and can produce multiple measurements in the same millisecond. The API must display events in sensor-timestamp order.
 
-**Đề bài:** Yêu cầu “hiển thị bản ghi mà hệ thống vừa nhận gần đây trước” và giữ ID để tiếp trang.
+**Proposal:** `PRIMARY KEY ((device_id, bucket_day), event_at, event_id)`, `event_at timestamp DESC`, `event_id uuid ASC`. Bucket by UTC event day. To preserve **physical order among same-timestamp events**, the source must also provide a sequence; UUID only ensures a deterministic tie-break.
 
-**Đề xuất:** `PRIMARY KEY ((source_id, ingest_day), ingest_id)`, `ingest_id timeuuid DESC`. Tạo `Uuids.timeBased()` tại ingestion service hoặc `now()` của Cassandra, chọn **một chính sách nhất quán** và giữ key qua retry.
+### 17.2. Audit Feed by API Receive Time
 
-**Giới hạn:** Clock skew giữa các service/coordinator, không có thứ tự global và không có đảm bảo event source order.
+**Scenario:** Requirement is “show the records most recently received by the system first” and retain an ID for pagination.
 
-### 17.3. Event stream cần strict per-stream order
+**Proposal:** `PRIMARY KEY ((source_id, ingest_day), ingest_id)`, `ingest_id timeuuid DESC`. Generate `Uuids.timeBased()` in the ingestion service or use Cassandra `now()`, pick **one consistent policy**, and keep the key stable across retries.
 
-**Đề bài:** Nếu Kafka stream đảm bảo mỗi partition phát event có offset tăng, consumer muốn Cassandra đọc theo đúng offset.
+**Limitation:** Clock skew across services/coordinators, no global order, and no guarantee of source event order.
 
-**Đề xuất:** Lưu **offset/sequence bigint** làm clustering key hoặc một phần khóa. Giữ mapping stream→partition phù hợp. Không chuyển offset sang timeuuid rồi mất tính chất thứ tự authoritative.
+### 17.3. Event Stream Requiring Strict Per-Stream Order
 
-### 17.4. Dashboard tổng hợp nhiều thiết bị
+**Scenario:** A Kafka stream guarantees monotonically increasing offsets per partition, and the consumer wants Cassandra reads in exact offset order.
 
-**Đề bài:** “Hiển thị 100 event mới nhất của toàn bộ 10.000 thiết bị”.
+**Proposal:** Store **`offset`/`sequence` `bigint`** as the clustering key or part of the key. Maintain an appropriate stream→partition mapping. Never convert the offset into a timeuuid and lose authoritative ordering.
 
-**Không phù hợp:** Truy vấn một bảng partition theo device rồi `ORDER BY event_at DESC LIMIT 100` mà thiếu partition key.
+### 17.4. Multi-Device Aggregation Dashboard
 
-**Đề xuất:** Read model theo group/time bucket, fan-out có giới hạn và merge, hoặc một pipeline tổng hợp riêng. Cần cân nhắc hot partition, shard và fan-out. Cột timeuuid không tự làm điều này thành global order.
+**Scenario:** “Display the 100 latest events across all 10,000 devices”.
 
-### 17.5. Hệ thống có dữ liệu từ tương lai
+**Not suitable:** Querying a device-partitioned table with `ORDER BY event_at DESC LIMIT 100` without a partition key.
 
-**Đề bài:** Một số sensor gửi timestamp năm 2099 do clock lỗi. Query `event_at DESC` luôn hiện chúng ở đầu dashboard.
+**Proposal:** A group/time-bucketed read model, bounded fan-out and merge, or a dedicated aggregation pipeline. Consider hot partitions, shards, and fan-out. A `timeuuid` column does not turn this into a global order on its own.
 
-**Đề xuất:** Validate event time so với nhận, quarantine event vượt ngưỡng, phân biệt event/ingest time và không rewrite lịch sử tùy tiện. Timeuuid tạo ở ingest có thể tránh lỗi display-order theo sensor clock, nhưng nếu nghiệp vụ cần event time vẫn phải lưu và xử lý separately.
+### 17.5. System Receiving Data from the Future
 
-## 18. Integration test: hai event cùng millisecond không được mất
+**Scenario:** Some sensors send timestamps in year 2099 due to faulty clocks. `event_at DESC` queries always pin them at the top of the dashboard.
 
-### 18.1. Spring Data repository test
+**Proposal:** Validate event time against receive time, quarantine out-of-bounds events, distinguish event vs. ingest time, and avoid arbitrarily rewriting history. A `timeuuid` generated at ingest avoids display-order breakage from sensor clocks, though if the business needs event time, it must still be stored and handled separately.
 
-Ví dụ với `MeasurementRepository` và entity ở mục 10:
+## 18. Integration Test: Two Same-Millisecond Events Must Not Be Lost
+
+### 18.1. Spring Data Repository Test
+
+Example using `MeasurementRepository` and entities from Section 10:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -1529,22 +1529,22 @@ class MeasurementOrderingIT {
 }
 ```
 
-Điều kiện: Cassandra test cluster đã tạo keyspace/bảng trước, Spring Boot trỏ đúng keyspace, và không có writer khác cùng UUID device. `@SpringBootTest` không tự khởi động Cassandra; dùng Testcontainers hoặc cluster test riêng nếu cần.
+Prerequisites: the Cassandra test cluster already has the keyspace/table created, Spring Boot points to the right keyspace, and no other writer uses the same device UUID. `@SpringBootTest` does not start Cassandra automatically; use Testcontainers or a dedicated test cluster as needed.
 
-### 18.2. Test DESC khi timestamp khác nhau
+### 18.2. Testing `DESC` When Timestamps Differ
 
 ```java
 Instant older = Instant.parse("2026-11-25T09:00:00Z");
 Instant newer = Instant.parse("2026-11-25T09:00:01Z");
 
-// Insert hai row (cùng device/day) với UUID khác nhau.
-// Đọc findEventWindow(...) -> assert eventAt[0] == newer,
-// eventAt[1] == older nếu không có row khác.
+// Insert two rows (same device/day) with distinct UUIDs.
+// Read findEventWindow(...) -> assert eventAt[0] == newer,
+// eventAt[1] == older when no other rows exist.
 ```
 
-Đây là khung test; phải tạo entity, save và dùng UUID mới như mục 18.1. Test nên khẳng định **thứ tự do Cassandra clustering trả về**, không tự sort list trong Java trước assert.
+This is a test outline; create entities, save them, and use fresh UUIDs as in Section 18.1. The test should assert **the order returned by Cassandra clustering**, without re-sorting the list in Java prior to asserting.
 
-### 18.3. Test timeuuid đúng kiểu và gần thời điểm tạo
+### 18.3. Testing Valid `timeuuid` Type and Creation Time Proximity
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -1571,226 +1571,226 @@ void shouldGenerateTimeBasedUuid() {
 }
 ```
 
-Test dùng **khoảng dung sai**, vì thời gian đo đồng hồ và scheduler có thể thay đổi. Nó chỉ kiểm tra UUID v1 vừa được tạo trong **một JVM**, **không chứng minh strict ordering giữa nhiều host**.
+The test uses a **tolerance window** because clock measurements and OS scheduling can vary. It only verifies a UUID v1 created in **one JVM**, **and does not prove strict ordering across multiple hosts**.
 
-### 18.4. Test range boundary
+### 18.4. Testing Range Boundaries
 
-Tạo các ID bằng `Uuids.timeBased()`, ghi vào bảng test và lưu lại `Uuids.unixTimestamp(id)`. Với mỗi cửa sổ millisecond `[start,end)`, xác minh mọi UUID có embedded millis trong khoảng được SELECT trả về, còn các ID ngoài khoảng không xuất hiện.
+Generate IDs with `Uuids.timeBased()`, write them to a test table, and record `Uuids.unixTimestamp(id)`. For each millisecond window `[start,end)`, verify every UUID whose embedded millis fall in the range is returned by SELECT, while IDs outside the range do not appear.
 
-**Không** dùng `Uuids.startOf(...)` làm ID của row test, vì đó là **fake UUID boundary**. Và nếu test tự tạo UUID bằng `timeBased()` vào các thời điểm quá gần, hãy kiểm soát đồng hồ/độ phân giải thay vì dựa vào `Thread.sleep(1)` để khẳng định thứ tự tuyệt đối.
+**Never** use `Uuids.startOf(...)` as a test row ID, since that is a **synthetic boundary UUID**. And if the test generates UUIDs via `timeBased()` very close together, control clocks/precision rather than relying on `Thread.sleep(1)` to assert absolute ordering.
 
-### 18.5. Test không thể chứng minh điều gì?
+### 18.5. What Can Tests Not Prove?
 
-Một test chỉ chạy trong một JVM/một node có thể chứng minh mapping, CQL, sorting và range filter. Nó **không chứng minh** clock skew không tồn tại giữa nhiều writer/coordinator, không chứng minh global sequence, và không chứng minh pagination có snapshot khi dữ liệu liên tục thay đổi.
+A test running on a single JVM/single node can verify mapping, CQL, sorting, and range filtering. It **does not prove** the absence of clock skew across multiple writers/coordinators, does not prove a global sequence, and does not prove snapshot pagination while data continuously mutates.
 
-Để đánh giá yêu cầu mạnh, cần fault injection, nhiều writer, time-skew simulation và hợp đồng hệ thống về thứ tự.
+To validate strict requirements, use fault injection, multiple writers, clock-skew simulation, and system-level ordering contracts.
 
-## 19. Troubleshooting: dữ liệu “không theo thứ tự”
+## 19. Troubleshooting: “Out-of-Order” Data
 
-| Dấu hiệu | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Event mới nhận bị xếp trước event xảy ra trước đó | Dùng `timeuuid` ingest order thay vì `event_at` | Chọn đúng trục thời gian và read model |
-| Hai event cùng millisecond chỉ còn một row | PK chỉ có `timestamp`, thiếu tie-breaker | Thêm `event_id` vào clustering key qua bảng mới/migration |
-| `UUID.randomUUID()` ghi vào `timeuuid` bị từ chối | UUID v4 không hợp lệ cho CQL timeuuid | Dùng `Uuids.timeBased()` hoặc CQL `now()` |
-| Sắp client khác thứ tự Cassandra | Dùng `UUID.compareTo` cho timeuuid | Dùng comparator tương thích với CQL timeuuid hoặc giữ thứ tự query server |
-| Query `WHERE ingest_id = now()` không thấy row | `now()` tạo UUID mới mỗi lần | Lưu ID đã tạo và bind ID thật |
-| Query range bỏ sót event đúng biên `start` | Dùng `max_timeuuid(start)` sai | Dùng `>= min_timeuuid(start)` cho inclusive start |
-| Query range trả quá nhiều/ít ở cuối | Nhầm inclusive/exclusive boundary | Chuẩn hóa `[start, end)`, test millisecond |
-| Backfill xuất hiện ở ngày không mong muốn | Bucket theo ingest day nhưng query event time | Tách event-time và ingest-time model |
-| `ORDER BY` bị từ chối | Không đủ partition key hoặc order không khớp clustering | Thiết kế PK/CLUSTERING ORDER đúng query |
-| Có dữ liệu “tương lai” | Clock sensor/server skew | Kiểm tra NTP, event validation, watermark |
-| Retry tạo nhiều row cho một event | Sinh UUID mới ở mỗi attempt | Giữ event ID/timeuuid ổn định |
-| Phân trang bỏ sót event trùng millisecond | Cursor chỉ có timestamp, thiếu UUID | Dùng full clustering key/paging state đúng query |
-| ORDER BY giữa nhiều ngày không đúng toàn cục | Mỗi bucket là partition riêng | Merge read results hoặc read model khác |
-| `Uuids.startOf(uuid.timestamp())` cho biên sai | `UUID.timestamp()` dùng 100 ns từ năm 1582 | Dùng `Uuids.unixTimestamp(uuid)` hoặc epoch millis |
-| `WRITETIME(payload)` không trùng `event_at` | Write metadata khác thời gian event | Không dùng WRITETIME làm business event time |
-| CQL timestamp mất phần nano | Kiểu timestamp có precision millisecond | Normalize precision, lưu dữ liệu khác nếu cần |
-| Partition quá lớn dù query LIMIT nhỏ | Bucket size chưa phù hợp | Chỉnh bucket/shard theo workload và benchmark |
-| `CLUSTERING ORDER BY` trong mapping khác schema | Annotations không tự migrate PK | Tạo bảng mới/migration và backfill |
+| Newly received event sorts ahead of earlier event | Using `timeuuid` ingest order instead of `event_at` | Pick the right time axis and read model |
+| Two same-millisecond events leave only one row | PK has only `timestamp`, missing tie-breaker | Add `event_id` to clustering key via new table/migration |
+| `UUID.randomUUID()` rejected when writing `timeuuid` | UUID v4 is invalid for CQL `timeuuid` | Use `Uuids.timeBased()` or CQL `now()` |
+| Client sort differs from Cassandra order | Using `UUID.compareTo` on `timeuuid` | Use a comparator matching CQL `timeuuid` or preserve server query order |
+| `WHERE ingest_id = now()` returns no row | `now()` generates a new UUID on each call | Store the generated ID and bind the real ID |
+| Range query misses events on the `start` boundary | Incorrectly used `max_timeuuid(start)` | Use `>= min_timeuuid(start)` for inclusive start |
+| Range query returns too many/few rows at end | Confused inclusive/exclusive bounds | Standardize `[start, end)`, test at millisecond boundaries |
+| Backfill appears on unexpected day | Bucketed by ingest day while querying event time | Separate event-time and ingest-time models |
+| `ORDER BY` rejected | Missing partition key or order mismatches clustering | Design PK/CLUSTERING ORDER to match the query |
+| “Future” data appears | Sensor/server clock skew | Check NTP, event validation, watermarks |
+| Retries create multiple rows per event | Generating a new UUID on every attempt | Keep event ID/timeuuid stable |
+| Pagination skips same-millisecond events | Cursor has only timestamp, missing UUID | Use full clustering key or paging state of the same query |
+| `ORDER BY` across multiple days not globally sorted | Each bucket is a separate partition | Merge read results or use a different read model |
+| `Uuids.startOf(uuid.timestamp())` gives wrong bound | `UUID.timestamp()` uses 100 ns ticks from 1582 | Use `Uuids.unixTimestamp(uuid)` or epoch millis |
+| `WRITETIME(payload)` differs from `event_at` | Write metadata differs from event time | Never use WRITETIME as business event time |
+| CQL `timestamp` loses nanoseconds | `timestamp` type has millisecond precision | Normalize precision or store extra precision separately |
+| Partition too large despite small `LIMIT` | Inappropriate bucket size | Tune bucket/shard for workload and benchmark |
+| Mapping `CLUSTERING ORDER BY` differs from schema | Annotations do not migrate PK automatically | Create new table/migration and backfill |
 
-### 19.1. Checklist điều tra
+### 19.1. Investigation Checklist
 
-1. Nêu rõ phải sắp theo **event time, ingest time hay sequence**.
-2. Đọc CQL `CREATE TABLE` và xác định **partition key + clustering order**.
-3. Xác nhận query `WHERE` có đủ partition key và range đúng clustering column.
-4. Kiểm tra **milli-/micro-/nano-second**; CQL `timestamp` không giữ nanosecond.
-5. Nếu `timeuuid`, kiểm tra `uuid.version() == 1`, nguồn tạo và clock.
-6. Đối chiếu event ID/tie-breaker khi hai event cùng millisecond.
-7. Xác minh bucket được tính từ **đúng nguồn thời gian**.
-8. Xem page size, `LIMIT`, cursor và query có đổi giữa các page không.
-9. Kiểm tra late events, replay/retry và key idempotency.
-10. Nếu cần strict order, kiểm tra **sequencer/single writer/CAS**, không chỉ timestamp.
-11. Đo partition size, p95/p99, compaction, TTL/tombstone và các query fan-out.
-12. Bổ sung integration test một partition và multi-writer tests nếu cần.
+1. State clearly whether ordering must follow **event time, ingest time, or sequence**.
+2. Read the CQL `CREATE TABLE` and identify the **partition key + clustering order**.
+3. Confirm the query `WHERE` supplies the full partition key and valid clustering range.
+4. Check **milli-/micro-/nanosecond** precision; CQL `timestamp` does not retain nanoseconds.
+5. For `timeuuid`, verify `uuid.version() == 1`, generation source, and clock.
+6. Check event ID/tie-breakers when two events share a millisecond.
+7. Verify buckets are computed from **the right time source**.
+8. Inspect page size, `LIMIT`, cursors, and whether the query changes between pages.
+9. Check late events, replays/retries, and key idempotency.
+10. If strict ordering is required, check **sequencer/single writer/CAS**, not just timestamps.
+11. Measure partition sizes, p95/p99, compaction, TTL/tombstones, and query fan-out.
+12. Add single-partition integration tests and multi-writer tests where needed.
 
-## 20. Bài tập thực hành
+## 20. Practice Exercises
 
-### Bài 1 — Nhận diện timestamp collision
+### Exercise 1 — Spot the Timestamp Collision
 
-Một bảng có:
+A table has:
 
 ```sql
 PRIMARY KEY ((device_id, bucket_day), event_at)
 ```
 
-Hai event khác nhau từ cùng thiết bị có `event_at='2026-11-25T09:00:00.123Z'`.
+Two distinct events from the same device both have `event_at='2026-11-25T09:00:00.123Z'`.
 
-**Câu hỏi:** Có hai row hay một row? Sửa schema như thế nào?
+**Question:** Are there two rows or one row? How do you fix the schema?
 
-**Đáp án:** Cùng primary key nên là **một row logic**, không an toàn cho hai event. Thêm clustering key `event_id uuid` để phân biệt.
+**Answer:** Same primary key, so it is **one logical row**—unsafe for two events. Add a clustering key `event_id uuid` to distinguish them.
 
-### Bài 2 — Chọn trục thời gian
+### Exercise 2 — Choose the Time Axis
 
-Một sự kiện được sensor đo lúc 09:00 nhưng service chỉ nhận lúc 09:10.
+An event is measured by a sensor at 09:00, but the service only receives it at 09:10.
 
-**Câu hỏi:** Nếu dashboard hiển thị timeline theo lúc đo, dùng `event_at timestamp` hay `ingest_id timeuuid` làm clustering chính?
+**Question:** If the dashboard shows the timeline by measurement time, use `event_at timestamp` or `ingest_id timeuuid` as the primary clustering key?
 
-**Đáp án:** `event_at timestamp`, thêm event ID làm tie-breaker. Giữ ingest time riêng để biết độ trễ.
+**Answer:** `event_at timestamp`, plus an event ID tie-breaker. Keep ingest time separately to measure latency.
 
-### Bài 3 — UUID v4 có phù hợp timeuuid không?
+### Exercise 3 — Does UUID v4 Fit `timeuuid`?
 
 ```java
 UUID id = UUID.randomUUID();
 ```
 
-**Đáp án:** Không. Java tạo UUID v4, trong khi CQL timeuuid yêu cầu UUID v1. Dùng `Uuids.timeBased()`.
+**Answer:** No. Java creates a UUID v4, whereas CQL `timeuuid` requires UUID v1. Use `Uuids.timeBased()`.
 
-### Bài 4 — timeuuid và strict order
+### Exercise 4 — `timeuuid` and Strict Order
 
-Hai service A và B có clock lệch nhau 30 giây; cả hai tạo `Uuids.timeBased()`.
+Two services A and B have 30 seconds of clock skew; both call `Uuids.timeBased()`.
 
-**Câu hỏi:** ID nào lớn hơn có nhất thiết được Cassandra ghi cuối cùng không?
+**Question:** Was the larger ID necessarily written to Cassandra last?
 
-**Đáp án:** Không. Comparator theo timestamp nhúng trong UUID, không có global sequence và clock có thể lệch.
+**Answer:** No. The comparator uses the timestamp embedded inside the UUID; there is no global sequence, and clocks can skew.
 
-### Bài 5 — Inclusive start
+### Exercise 5 — Inclusive Start
 
-Muốn lấy các timeuuid từ đúng 08:00:00.000 UTC và trước 09:00:00.000 UTC.
+Fetch timeuuids from exactly 08:00:00.000 UTC up to before 09:00:00.000 UTC.
 
-**Đáp án:** Dùng `ingest_id >= min_timeuuid(start) AND ingest_id < min_timeuuid(end)` với partition key đầy đủ.
+**Answer:** Use `ingest_id >= min_timeuuid(start) AND ingest_id < min_timeuuid(end)` with the full partition key.
 
-### Bài 6 — Loại toàn bộ ms đầu
+### Exercise 6 — Exclude the Entire First Millisecond
 
-Muốn lấy **sau hẳn** toàn bộ UUID trong millisecond `08:00:00.000`.
+Fetch events **strictly after** all UUIDs in millisecond `08:00:00.000`.
 
-**Đáp án:** Dùng `ingest_id > max_timeuuid('...08:00:00.000...')`.
+**Answer:** Use `ingest_id > max_timeuuid('...08:00:00.000...')`.
 
-### Bài 7 — Java epoch đúng
+### Exercise 7 — Right Java Epoch
 
-Vì sao `Uuids.startOf(uuid.timestamp())` sai?
+Why is `Uuids.startOf(uuid.timestamp())` wrong?
 
-**Đáp án:** `UUID.timestamp()` là tick 100 ns từ mốc 1582; `Uuids.startOf(long)` nhận Unix **millisecond**. Dùng `Uuids.unixTimestamp(uuid)`.
+**Answer:** `UUID.timestamp()` returns 100 ns ticks since 1582; `Uuids.startOf(long)` takes Unix **milliseconds**. Use `Uuids.unixTimestamp(uuid)`.
 
-### Bài 8 — Cùng bucket hay khác bucket?
+### Exercise 8 — Same Bucket or Different Bucket?
 
-Hai event cùng device nhưng ngày UTC lần lượt 24/11 và 25/11. Query một partition của 25/11 có trả cả hai không?
+Two events belong to the same device on UTC days Nov 24 and Nov 25 respectively. Does querying one partition for Nov 25 return both?
 
-**Đáp án:** Không. Chúng thuộc hai composite partition keys, cần truy vấn hai bucket và merge.
+**Answer:** No. They belong to two composite partition keys; query both buckets and merge.
 
-### Bài 9 — Cursor timestamp chỉ có ms
+### Exercise 9 — Millisecond-Only Timestamp Cursor
 
-Một trang kết thúc ở `event_at=09:00:00.123Z`, còn ba event khác cùng timestamp chưa đọc.
+A page ends at `event_at=09:00:00.123Z`, with three more events at that exact timestamp still unread.
 
-**Câu hỏi:** Có nên dùng `WHERE event_at < '09:00:00.123Z'` cho trang sau?
+**Question:** Should the next page use `WHERE event_at < '09:00:00.123Z'`?
 
-**Đáp án:** Không; có thể bỏ sót event cùng mili-giây. Cursor phải chứa đủ clustering key hoặc dùng driver paging state với cùng query.
+**Answer:** No; it will skip same-millisecond events. The cursor must include the full clustering key or use the driver's paging state with the same query.
 
-### Bài 10 — Idempotent retry
+### Exercise 10 — Idempotent Retry
 
-Một retry của cùng message tạo timeuuid mới nên có thêm row.
+A retry of the same message generates a new timeuuid, creating an extra row.
 
-**Cách sửa:** Gán ID một lần cho event logic, giữ ID và bucket khi retry; nếu source có event ID đáng tin, dùng nó làm idempotency key.
+**Fix:** Assign the ID once per logical event and preserve the ID and bucket across retries; if the source supplies a reliable event ID, use it as the idempotency key.
 
-### Bài 11 — Sequence authoritative
+### Exercise 11 — Authoritative Sequence
 
-Một stream Kafka có offset 100, 101, 102. Thiết kế bảng đọc theo đúng offset bất kể host clock.
+A Kafka stream has offsets 100, 101, 102. Design a table to read in exact offset order regardless of host clocks.
 
-**Gợi ý:** `PRIMARY KEY ((stream_id, bucket_id), offset)` với `offset bigint`; cần định nghĩa nguồn offset, bucket và xử lý replay, không thay offset bằng timeuuid.
+**Hint:** `PRIMARY KEY ((stream_id, bucket_id), offset)` with `offset bigint`; define the offset source, bucket strategy, and replay handling, rather than replacing offsets with timeuuid.
 
-### Bài 12 — Test sorting
+### Exercise 12 — Testing Sorting
 
-Tạo 3 event cùng device/day:
+Create 3 events for the same device/day:
 - Event A: 08:00:00.123
 - Event B: 08:00:00.123
 - Event C: 08:00:01.000
 
-**Yêu cầu:** Dùng Spring Data repo để assert C đứng trước; A/B đều tồn tại, nhưng không khẳng định thứ tự vật lý giữa A và B nếu chỉ có UUID v4 tie-break.
+**Requirement:** Use a Spring Data repository to assert C comes first; both A and B exist, without asserting physical order between A and B when using only a UUID v4 tie-breaker.
 
-### Bài 13 — Chọn bucketing
+### Exercise 13 — Choosing Bucketing
 
-Thiết bị ghi 10.000 event/giây và retention 30 ngày; query chủ yếu lấy 15 phút mới nhất.
+A device writes 10,000 events/second with 30-day retention; queries mainly fetch the latest 15 minutes.
 
-**Yêu cầu:** So sánh bucket theo ngày/giờ và option shard. Đo row/partition, hot partition và chi phí merge trước khi chọn.
+**Requirement:** Compare daily/hourly buckets and sharding options. Measure rows/partition, hot partitions, and merge costs before choosing.
 
-### Bài 14 — Kết quả đọc toàn cục
+### Exercise 14 — Global Read Results
 
-API cần “100 event mới nhất từ 500 thiết bị”. Vì sao `ORDER BY event_at DESC LIMIT 100` không đủ với partition key theo device/day?
+An API needs the “100 latest events across 500 devices”. Why is `ORDER BY event_at DESC LIMIT 100` insufficient with a device/day partition key?
 
-**Đáp án:** Cassandra sắp trong mỗi partition, không global across partitions. Cần read model phù hợp hoặc bounded fan-out và merge.
+**Answer:** Cassandra sorts within each partition, not globally across partitions. You need a suitable read model or bounded fan-out and merge.
 
-### Bài 15 — Timeuuid boundary và ngày
+### Exercise 15 — `timeuuid` Boundary and Date
 
-Nếu `Uuids.timeBased()` tạo ID lúc 00:00:00.001 UTC ngày 26/11 nhưng service dùng `LocalDate.now()` lấy ngày 25/11 do timezone khác, điều gì xảy ra?
+If `Uuids.timeBased()` generates an ID at 00:00:00.001 UTC on Nov 26, but the service uses `LocalDate.now()` and gets Nov 25 due to a different timezone, what happens?
 
-**Đáp án:** Bucket key và thời gian UUID không đồng nhất. Chọn quy tắc UTC và tính bucket từ timestamp embedded trong UUID để thống nhất.
+**Answer:** The bucket key and UUID timestamp diverge. Standardize on UTC and compute the bucket from the timestamp embedded inside the UUID.
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-Check Questions
 
-1. **CQL `timestamp` có độ phân giải nào?** Millisecond từ Unix epoch.
-2. **CQL `timeuuid` nhận UUID phiên bản nào?** UUID v1.
-3. **UUID v1 chứa thành phần thời gian theo đơn vị nào?** Tick 100 ns từ mốc 1582-10-15.
-4. **Độ phân giải 100 ns bảo đảm clock chính xác 100 ns không?** Không.
-5. **CQL write timestamp có phải cột `timestamp` không?** Không; write timestamp là metadata microsecond.
-6. **Nếu có nhiều event cùng ms, chỉ dùng timestamp làm clustering key có an toàn không?** Không.
-7. **Cách phổ biến để tránh collision trên timestamp?** Thêm stable `event_id` vào clustering key.
-8. **UUID v4 tie-break có thể biểu diễn thứ tự thực tế giữa hai event cùng ms không?** Không.
-9. **`now()` tạo kiểu nào?** Timeuuid UUID v1 trên coordinator.
-10. **`Uuids.timeBased()` tạo kiểu nào?** UUID v1 trong JVM.
-11. **Java `UUID.randomUUID()` có dùng được trong CQL timeuuid không?** Không, nó sinh UUID v4.
-12. **`WHERE timeuuid = now()` có tìm row vừa ghi không?** Không, now() tạo UUID mới.
-13. **`min_timeuuid` dùng cho INSERT không?** Không; chỉ dùng làm bound query.
-14. **Khoảng nửa mở timeuuid dùng điều kiện nào?** `>= min_timeuuid(start) AND < min_timeuuid(end)`.
-15. **`Uuids.startOf` nhận milliseconds hay UUID ticks?** Unix milliseconds.
-16. **`Uuids.unixTimestamp(uuid)` trả gì?** Thời gian embedded trong UUID v1 theo Unix milliseconds.
-17. **Có nên sort timeuuid bằng Java `UUID.compareTo` rồi coi như CQL order?** Không, comparator khác.
-18. **`ORDER BY` có sắp dữ liệu toàn cluster không?** Không; giới hạn theo partition/clustering.
-19. **`CLUSTERING ORDER BY (event_at DESC, event_id ASC)` nghĩa gì?** Mới nhất trước, trùng ms sắp deterministic theo UUID.
-20. **Bucket theo event time hay ingest time?** Theo trục thời gian mà bảng/query được thiết kế.
-21. **Paging state có đóng băng snapshot không?** Không.
-22. **Cursor chỉ có timestamp có thể bỏ sót row không?** Có nếu nhiều event trùng timestamp.
-23. **timeuuid có bảo đảm thứ tự Kafka offset không?** Không.
-24. **Muốn strict per-stream order bất kể clock dùng gì?** Sequence authoritative/single writer/CAS phù hợp.
-25. **Một event retry với ID mới có thể tạo duplicate không?** Có.
-26. **TTL có quyết định thứ tự clustering không?** Không.
-27. **`WRITETIME` có chứng minh event xảy ra khi nào không?** Không.
-28. **Một query theo nhiều day buckets có thứ tự tổng hợp tự động không?** Không.
-29. **Để đọc top N theo time, cần điều kiện khóa nào?** Đủ partition key và clustering order phù hợp.
-30. **Test trên một JVM chứng minh global order giữa nhiều service được không?** Không.
+1. **What resolution does CQL `timestamp` have?** Milliseconds since the Unix epoch.
+2. **Which UUID version does CQL `timeuuid` accept?** UUID v1.
+3. **In what units does UUID v1 store its time component?** 100 ns ticks since 1582-10-15.
+4. **Does 100 ns resolution guarantee 100 ns clock accuracy?** No.
+5. **Is the CQL write timestamp the same as a `timestamp` column?** No; write timestamp is microsecond metadata.
+6. **If multiple events occur in the same ms, is using only `timestamp` as the clustering key safe?** No.
+7. **What is the common way to avoid collisions on `timestamp`?** Add a stable `event_id` to the clustering key.
+8. **Can a UUID v4 tie-breaker represent physical order between two same-ms events?** No.
+9. **What does `now()` generate?** A UUID v1 `timeuuid` on the coordinator.
+10. **What does `Uuids.timeBased()` generate?** A UUID v1 in the JVM.
+11. **Can Java `UUID.randomUUID()` be used in a CQL `timeuuid` column?** No, it produces UUID v4.
+12. **Does `WHERE timeuuid = now()` find the row just written?** No, `now()` creates a new UUID.
+13. **Is `min_timeuuid` used for INSERT?** No; it is only for query bounds.
+14. **Which condition expresses a half-open `timeuuid` range?** `>= min_timeuuid(start) AND < min_timeuuid(end)`.
+15. **Does `Uuids.startOf` take milliseconds or UUID ticks?** Unix milliseconds.
+16. **What does `Uuids.unixTimestamp(uuid)` return?** The timestamp embedded in a UUID v1 in Unix milliseconds.
+17. **Should you sort `timeuuid` with Java `UUID.compareTo` and assume it matches CQL order?** No, the comparators differ.
+18. **Does `ORDER BY` sort data cluster-wide?** No; it is scoped by partition/clustering.
+19. **What does `CLUSTERING ORDER BY (event_at DESC, event_id ASC)` mean?** Newest first; same-ms rows sorted deterministically by UUID.
+20. **Should you bucket by event time or ingest time?** By the time axis the table/query was designed for.
+21. **Does paging state freeze a snapshot?** No.
+22. **Can a timestamp-only cursor skip rows?** Yes, if multiple events share a timestamp.
+23. **Does `timeuuid` guarantee Kafka offset order?** No.
+24. **What should you use for strict per-stream order regardless of clocks?** An authoritative sequencer / single writer / appropriate CAS.
+25. **Can retrying an event with a new ID create duplicates?** Yes.
+26. **Does TTL determine clustering order?** No.
+27. **Does `WRITETIME` prove when an event occurred?** No.
+28. **Does a query across multiple day buckets automatically produce a globally merged order?** No.
+29. **To read the top N by time, what key conditions are needed?** Full partition key and matching clustering order.
+30. **Can a single-JVM test prove global ordering across multiple services?** No.
 
-## 22. Tổng kết
+## 22. Summary
 
-- **Bắt đầu từ câu hỏi đọc:** cần thứ tự theo **event time**, theo **ingest time** hay theo **business sequence**? Đây là ba contract khác nhau.
-- **`timestamp`** biểu diễn millisecond Unix epoch; phù hợp khi **nguồn sự kiện cung cấp thời gian**. Thêm **`event_id`** vào clustering key để giữ các event trùng millisecond.
-- **`timeuuid`** là UUID v1 có timestamp tick 100 ns và thành phần định danh; phù hợp feed sắp theo **thời điểm tạo ID**. Tạo bằng CQL `now()` hoặc Java driver `Uuids.timeBased()`, không dùng UUID v4.
-- Timeuuid giúp có **thứ tự deterministic trong partition**, nhưng không bảo đảm clock chính xác 100 ns, không tạo global sequence, không bảo đảm event order giữa nhiều host bị skew.
-- Dùng `min_timeuuid`/`max_timeuuid` hoặc `Uuids.startOf`/`endOf` để tạo **range boundaries**; các UUID fake này **không được dùng làm khóa INSERT**.
-- `CLUSTERING ORDER BY` định nghĩa thứ tự **trong partition**, không phải `ORDER BY` trên toàn bộ cluster. Bucket theo ngày/giờ giới hạn kích thước partition nhưng đòi hỏi đọc/merge nhiều bucket khi query vượt biên.
-- Trong Spring Data Cassandra, dùng `Instant` cho CQL `timestamp`, `UUID` cho CQL `uuid`/`timeuuid`; annotation `@PrimaryKeyColumn(ordering=...)` phải khớp schema, và code phải bảo đảm UUID dành cho `timeuuid` thực sự là v1.
-- **Cursor/paging phải giữ đủ khóa thứ tự** và không được coi paging state là snapshot transaction; late events, retry, TTL và delete có thể đổi kết quả.
-- Nếu yêu cầu là **thứ tự nghiệp vụ nghiêm ngặt**, dùng sequence có nguồn cấp phát đáng tin, single writer hoặc CAS phù hợp; không thay bằng timestamp hay timeuuid rồi kỳ vọng mạnh hơn những gì chúng bảo đảm.
+- **Start from the read question:** do you need ordering by **event time**, **ingest time**, or **business sequence**? These are three different contracts.
+- **`timestamp`** represents Unix epoch milliseconds; suited when **the event source supplies the time**. Add **`event_id`** to the clustering key to preserve same-millisecond events.
+- **`timeuuid`** is a UUID v1 with a 100 ns tick timestamp and identifier bits; suited for feeds sorted by **ID creation time**. Generate via CQL `now()` or Java driver `Uuids.timeBased()`, never UUID v4.
+- `timeuuid` provides **deterministic ordering within a partition**, but does not guarantee 100 ns clock accuracy, a global sequence, or true event ordering across skewed hosts.
+- Use `min_timeuuid`/`max_timeuuid` or `Uuids.startOf`/`endOf` for **range boundaries**; these synthetic UUIDs **must never be used as INSERT keys**.
+- `CLUSTERING ORDER BY` defines order **within a partition**, not a cluster-wide `ORDER BY`. Daily/hourly buckets bound partition sizes but require reading and merging multiple buckets across boundaries.
+- In Spring Data Cassandra, use `Instant` for CQL `timestamp`, `UUID` for CQL `uuid`/`timeuuid`; `@PrimaryKeyColumn(ordering=...)` must match the schema, and code must ensure UUIDs targeting `timeuuid` columns are actually v1.
+- **Cursors/paging must preserve full ordering keys**, and paging state must never be treated as a transactional snapshot; late events, retries, TTL, and deletes can change results.
+- When **strict business ordering** is required, use an authoritative sequence allocator, single writer, or appropriate CAS; never substitute `timestamp` or `timeuuid` and expect stronger guarantees than they provide.
 
-## Tài liệu tham khảo
+## References
 
-1. [Apache Cassandra — CQL Data Types](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/types.html): `timestamp` theo Unix milliseconds, `timeuuid` UUID v1, `date`/`time` và định dạng timezone.
-2. [Apache Cassandra — Native Protocol: Data Types](https://cassandra.apache.org/doc/stable/cassandra/reference/native-protocol.html): mã hóa `timestamp` 8 byte và `timeuuid` 16 byte UUID v1.
+1. [Apache Cassandra — CQL Data Types](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/types.html): `timestamp` in Unix milliseconds, `timeuuid` UUID v1, `date`/`time`, and timezone formats.
+2. [Apache Cassandra — Native Protocol: Data Types](https://cassandra.apache.org/doc/stable/cassandra/reference/native-protocol.html): 8-byte `timestamp` and 16-byte UUID v1 `timeuuid` encoding.
 3. [Apache Cassandra — CQL Functions](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/functions.html): `now()`, `min_timeuuid`, `max_timeuuid`, `to_timestamp`, `to_unix_timestamp`.
-4. [Apache Cassandra — CQL Data Definition](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/ddl.html): `PRIMARY KEY`, `CLUSTERING ORDER BY` và giới hạn thay đổi schema.
-5. [Apache Cassandra — CQL Data Manipulation](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/dml.html): `WHERE`, range trên clustering columns, `ORDER BY`, `LIMIT` và `ALLOW FILTERING`.
-6. [Apache Cassandra Java Driver 4.19 — Uuids API](https://apache.github.io/cassandra-java-driver/4.19.0/api/com/datastax/oss/driver/api/core/uuid/Uuids.html): `timeBased()`, `startOf`, `endOf`, `unixTimestamp` và cảnh báo khác biệt với Java UUID.compareTo.
-7. [Apache Cassandra Java Driver 4.19 — Prepared Statements](https://apache.github.io/cassandra-java-driver/4.19.0/core/statements/prepared/): bind UUID/Instant/LocalDate và tái sử dụng prepared CQL.
-8. [Spring Data Cassandra 4.5 — PrimaryKeyColumn](https://docs.spring.io/spring-data/cassandra/docs/4.5.x/api/org/springframework/data/cassandra/core/mapping/PrimaryKeyColumn.html): `ordinal`, `PrimaryKeyType` và `ordering`.
-9. [Spring Data Cassandra 4.5 — Ordering](https://docs.spring.io/spring-data/cassandra/docs/4.5.x/api/org/springframework/data/cassandra/core/cql/Ordering.html): `Ordering.ASCENDING` và `Ordering.DESCENDING`.
-10. [Spring Data Cassandra — Object Mapping](https://docs.spring.io/spring-data/cassandra/reference/object-mapping.html): composite primary key, entity mapping, `@Table`, `@PrimaryKey`.
-11. [Spring Data Cassandra — Repositories](https://docs.spring.io/spring-data/cassandra/reference/cassandra/repositories/repositories.html): `CassandraRepository` và CQL `@Query`.
-12. [Apache Cassandra — Data Modeling](https://cassandra.apache.org/doc/stable/cassandra/developing/data-modeling/): query-first design, partition key, clustering và hạn chế wide partition.
-13. [Apache Cassandra — TimeWindowCompactionStrategy](https://cassandra.apache.org/doc/stable/cassandra/managing/operating/compaction/twcs.html): sử dụng TWCS cho workload time-series/TTL có điều kiện phù hợp.
+4. [Apache Cassandra — CQL Data Definition](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/ddl.html): `PRIMARY KEY`, `CLUSTERING ORDER BY`, and schema alteration limits.
+5. [Apache Cassandra — CQL Data Manipulation](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/dml.html): `WHERE`, ranges on clustering columns, `ORDER BY`, `LIMIT`, and `ALLOW FILTERING`.
+6. [Apache Cassandra Java Driver 4.19 — Uuids API](https://apache.github.io/cassandra-java-driver/4.19.0/api/com/datastax/oss/driver/api/core/uuid/Uuids.html): `timeBased()`, `startOf`, `endOf`, `unixTimestamp`, and warnings on differences from Java `UUID.compareTo`.
+7. [Apache Cassandra Java Driver 4.19 — Prepared Statements](https://apache.github.io/cassandra-java-driver/4.19.0/core/statements/prepared/): binding UUID/Instant/LocalDate and reusing prepared CQL.
+8. [Spring Data Cassandra 4.5 — PrimaryKeyColumn](https://docs.spring.io/spring-data/cassandra/docs/4.5.x/api/org/springframework/data/cassandra/core/mapping/PrimaryKeyColumn.html): `ordinal`, `PrimaryKeyType`, and `ordering`.
+9. [Spring Data Cassandra 4.5 — Ordering](https://docs.spring.io/spring-data/cassandra/docs/4.5.x/api/org/springframework/data/cassandra/core/cql/Ordering.html): `Ordering.ASCENDING` and `Ordering.DESCENDING`.
+10. [Spring Data Cassandra — Object Mapping](https://docs.spring.io/spring-data/cassandra/reference/object-mapping.html): composite primary keys, entity mapping, `@Table`, `@PrimaryKey`.
+11. [Spring Data Cassandra — Repositories](https://docs.spring.io/spring-data/cassandra/reference/cassandra/repositories/repositories.html): `CassandraRepository` and CQL `@Query`.
+12. [Apache Cassandra — Data Modeling](https://cassandra.apache.org/doc/stable/cassandra/developing/data-modeling/): query-first design, partition keys, clustering, and avoiding wide partitions.
+13. [Apache Cassandra — TimeWindowCompactionStrategy](https://cassandra.apache.org/doc/stable/cassandra/managing/operating/compaction/twcs.html): using TWCS for time-series/TTL workloads under suitable conditions.

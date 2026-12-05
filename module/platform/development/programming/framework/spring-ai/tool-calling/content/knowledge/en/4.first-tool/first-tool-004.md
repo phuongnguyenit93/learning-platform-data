@@ -1,58 +1,58 @@
-# Đặt câu hỏi cần dữ liệu từ công cụ và quan sát luồng thực thi
+# Asking Questions That Need Tool Data and Observing Execution Flow
 
-Một trợ lý AI chỉ có thể trả lời dựa trên thông tin trong prompt, lịch sử hội thoại và kiến thức mà mô hình đã học. Khi câu hỏi cần dữ liệu hiện tại của hệ thống, chẳng hạn số lượng hàng còn trong kho, ứng dụng phải cung cấp một công cụ để mô hình yêu cầu tra cứu. Mô hình quyết định công cụ nào phù hợp và tạo tham số; ứng dụng thực thi công cụ, lấy dữ liệu thật rồi gửi kết quả lại cho mô hình để tạo câu trả lời.
+An AI assistant can only answer based on information in the prompt, conversation history, and knowledge the model has learned. When a question needs live system data, such as current warehouse stock quantities, the application must provide a tool so the model can request a lookup. The model decides which tool is appropriate and generates arguments; the application executes the tool, retrieves real data, and sends the result back to the model to formulate the answer.
 
-Trong bài này, bạn sẽ tạo công cụ chỉ đọc `check_stock`, đặt câu hỏi cần dữ liệu tồn kho và quan sát phương thức Java được gọi. Ví dụ dùng Spring AI 2.x, `ChatClient` và một kho dữ liệu giả lập trong bộ nhớ để tập trung vào luồng tool calling. Khi kết nối cơ sở dữ liệu thật, phần service có thể được thay bằng repository hoặc API nghiệp vụ.
+In this lesson, you will build a read-only `check_stock` tool, ask questions requiring inventory data, and observe the Java method being invoked. The example uses Spring AI 2.x, `ChatClient`, and an in-memory mock data store to keep the focus on the tool-calling flow. When connecting to a real database, the service can be backed by a repository or business API.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận biết câu hỏi nào cần công cụ để lấy dữ liệu từ ứng dụng.
-- Khai báo một phương thức Java bằng `@Tool` và mô tả đầu vào bằng `@ToolParam`.
-- Đăng ký công cụ cho một request `ChatClient`.
-- Quan sát thời điểm công cụ được gọi, tham số mô hình gửi đến và kết quả công cụ trả về.
-- Xác định các nguyên nhân thường gặp khi mô hình không gọi công cụ.
+- Recognize which questions require a tool to fetch data from the application.
+- Declare a Java method using `@Tool` and describe inputs using `@ToolParam`.
+- Register a tool for a `ChatClient` request.
+- Observe when a tool is invoked, what arguments the model sends, and what result the tool returns.
+- Identify common reasons why the model does not call a tool.
 
-## 1. Hiểu điều gì xảy ra khi đặt câu hỏi
+## 1. Understanding What Happens When Asking a Question
 
-Giả sử hệ thống quản lý kho có SKU `KB-001` với 12 sản phẩm còn khả dụng tại kho `HN-01`. Nếu người dùng hỏi “KB-001 còn bao nhiêu sản phẩm?”, mô hình không thể tự biết số lượng này. Dữ liệu tồn kho nằm trong hệ thống nghiệp vụ, vì vậy ứng dụng cần cung cấp công cụ tra cứu.
+Suppose the inventory system has SKU `KB-001` with 12 available units at warehouse `HN-01`. If a user asks “How many units of KB-001 are left?”, the model cannot know this quantity on its own. Inventory data resides in the business system, so the application needs to provide a lookup tool.
 
-Luồng xử lý gồm các bước:
+The processing flow consists of these steps:
 
-1. Ứng dụng gửi câu hỏi cùng định nghĩa công cụ `check_stock` cho mô hình.
-2. Mô hình nhận ra câu hỏi cần dữ liệu tồn kho và trả về yêu cầu gọi `check_stock` với SKU `KB-001`.
-3. Spring AI phân giải yêu cầu theo tên công cụ và gọi phương thức Java tương ứng.
-4. Phương thức tra cứu dữ liệu, sau đó trả kết quả cho Spring AI.
-5. Spring AI đưa kết quả vào lịch sử hội thoại và gửi lại cho mô hình.
-6. Mô hình diễn đạt kết quả thành câu trả lời cho người dùng.
+1. The application sends the question along with the `check_stock` tool definition to the model.
+2. The model recognizes that the question requires inventory data and returns a call request for `check_stock` with SKU `KB-001`.
+3. Spring AI resolves the request by tool name and invokes the corresponding Java method.
+4. The method looks up the data and returns the result to Spring AI.
+5. Spring AI inserts the result into the conversation history and sends it back to the model.
+6. The model formats the result into an answer for the user.
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant A as Ứng dụng
-    participant M as Mô hình
+    participant U as User
+    participant A as Application
+    participant M as Model
     participant S as Spring AI
     participant T as check_stock
-    participant D as Dữ liệu kho
+    participant D as Inventory Data
 
-    U->>A: KB-001 còn bao nhiêu sản phẩm?
-    A->>M: Câu hỏi + định nghĩa check_stock
+    U->>A: How many units of KB-001 are left?
+    A->>M: Question + check_stock definition
     M-->>A: Tool call check_stock(sku="KB-001")
-    A->>S: Điều phối tool call
-    S->>T: Gọi phương thức Java
-    T->>D: Tra cứu KB-001
-    D-->>T: 12 sản phẩm, kho HN-01
+    A->>S: Orchestrate tool call
+    S->>T: Invoke Java method
+    T->>D: Look up KB-001
+    D-->>T: 12 units, warehouse HN-01
     T-->>S: StockLookupResult
-    S-->>A: Kết quả tool call
-    A->>M: Lịch sử hội thoại + kết quả
-    M-->>A: Câu trả lời cuối
-    A-->>U: KB-001 còn 12 sản phẩm tại HN-01
+    S-->>A: Tool call result
+    A->>M: Conversation history + result
+    M-->>A: Final answer
+    A-->>U: KB-001 has 12 units left at HN-01
 ```
 
-Điểm cần quan sát là mô hình không trực tiếp gọi `InventoryService`. Nó chỉ gửi một yêu cầu có tên công cụ và tham số. Spring AI cùng ứng dụng mới thực hiện phương thức Java.
+The key observation is that the model does not call `InventoryService` directly. It only sends a request containing a tool name and parameters. Spring AI and the application execute the Java method.
 
-## 2. Tạo dữ liệu tồn kho mẫu
+## 2. Creating Sample Inventory Data
 
-Bắt đầu với một service có dữ liệu giả lập. Service này đại diện cho tầng nghiệp vụ mà công cụ sẽ sử dụng:
+Start with a service containing mock data. This service represents the business layer that the tool will use:
 
 ```java
 @Service
@@ -66,7 +66,7 @@ public class InventoryService {
 
     public StockLookupResult findBySku(String sku) {
         if (sku == null || sku.isBlank()) {
-            throw new IllegalArgumentException("SKU không được để trống");
+            throw new IllegalArgumentException("SKU must not be blank");
         }
 
         String normalizedSku = sku.trim().toUpperCase(Locale.ROOT);
@@ -89,7 +89,7 @@ public class InventoryService {
 }
 ```
 
-Kết quả trả về là một DTO có cấu trúc rõ ràng:
+The return value is a clearly structured DTO:
 
 ```java
 public record StockLookupResult(
@@ -101,13 +101,13 @@ public record StockLookupResult(
 }
 ```
 
-Trường `found` phân biệt SKU không tồn tại với SKU có số lượng bằng 0. Nếu SKU không tồn tại, `availableQuantity` và `warehouseCode` để trống; công cụ trả mã `SKU_NOT_FOUND` để mô hình có thể giải thích đúng tình trạng.
+The `found` field distinguishes a non-existent SKU from an SKU with a quantity of 0. If the SKU does not exist, `availableQuantity` and `warehouseCode` are left null; the tool returns the `SKU_NOT_FOUND` code so the model can explain the status accurately.
 
-Trong dự án thật, service cần truy vấn theo phạm vi kho hoặc tenant mà người dùng được phép truy cập. Ví dụ trên dùng dữ liệu tĩnh để việc quan sát tool call được đơn giản và có kết quả ổn định.
+In a real project, the service needs to query within the warehouse or tenant scope that the user is permitted to access. The example above uses static data to keep observing tool calls simple and produce consistent results.
 
-## 3. Khai báo công cụ bằng @Tool
+## 3. Declaring the Tool with @Tool
 
-Tạo một Spring bean chứa phương thức được công bố cho mô hình:
+Create a Spring bean containing the method exposed to the model:
 
 ```java
 @Component
@@ -124,11 +124,11 @@ public class InventoryTools {
 
     @Tool(
         name = "check_stock",
-        description = "Tra cứu số lượng sản phẩm còn khả dụng theo mã SKU. "
-                + "Dùng công cụ này khi người dùng hỏi về tồn kho hoặc số lượng còn lại."
+        description = "Look up available product quantity by SKU code. "
+                + "Use this tool when the user asks about inventory or remaining quantity."
     )
     public StockLookupResult checkStock(
-            @ToolParam(description = "Mã SKU của sản phẩm, ví dụ KB-001") String sku) {
+            @ToolParam(description = "Product SKU code, for example KB-001") String sku) {
 
         log.info("Tool check_stock invoked: sku={}", sku);
 
@@ -142,18 +142,18 @@ public class InventoryTools {
 }
 ```
 
-Hai annotation đảm nhiệm hai việc khác nhau:
+The two annotations perform two distinct roles:
 
-- `@Tool` đánh dấu phương thức được phép công bố cho mô hình. `name` là tên công cụ trong yêu cầu gọi; `description` giúp mô hình hiểu khi nào nên dùng công cụ.
-- `@ToolParam` mô tả ý nghĩa của tham số. Spring AI dùng chữ ký phương thức và metadata để tạo schema đầu vào cho mô hình.
+- `@Tool` marks the method as eligible to be exposed to the model. `name` is the tool name in call requests; `description` helps the model understand when to use the tool.
+- `@ToolParam` describes the meaning of the parameter. Spring AI uses the method signature and metadata to generate the input schema for the model.
 
-Tham số `sku` là bắt buộc theo mặc định. Vì vậy schema yêu cầu mô hình cung cấp giá trị này. Nếu một tham số thực sự có thể bỏ qua, hãy khai báo rõ bằng `@ToolParam(required = false)` hoặc kiểu nullable phù hợp với cấu hình dự án.
+The `sku` parameter is required by default. Therefore, the schema requires the model to supply this value. If a parameter can genuinely be omitted, declare it explicitly with `@ToolParam(required = false)` or a nullable type matching your project configuration.
 
-Phương thức tool nên gọi service nghiệp vụ thay vì chứa toàn bộ truy vấn và quy tắc dữ liệu. Cách tổ chức này giúp service có thể được tái sử dụng, kiểm thử độc lập và áp dụng kiểm tra quyền ở cùng một nơi.
+Tool methods should call business services rather than embedding all queries and data rules directly. This organization lets the service be reused, tested independently, and enforce permission checks in one place.
 
-## 4. Đăng ký công cụ và gửi câu hỏi bằng ChatClient
+## 4. Registering the Tool and Sending Questions with ChatClient
 
-Ứng dụng cần có `ChatClient` được cấu hình với một chat model có hỗ trợ tool calling. Với Spring Boot và starter của nhà cung cấp mô hình, có thể tạo bean `ChatClient` từ builder do Spring AI cung cấp:
+The application needs a `ChatClient` configured with a chat model that supports tool calling. With Spring Boot and a model provider starter, you can create a `ChatClient` bean from the builder provided by Spring AI:
 
 ```java
 @Configuration
@@ -166,7 +166,7 @@ public class AiConfiguration {
 }
 ```
 
-Tiếp theo, truyền bean `InventoryTools` vào request cần sử dụng công cụ:
+Next, pass the `InventoryTools` bean into the request that needs the tool:
 
 ```java
 @Service
@@ -185,10 +185,10 @@ public class InventoryAssistant {
     public String askAboutStock(String question) {
         return chatClient.prompt()
                 .system("""
-                        Bạn là trợ lý tra cứu kho hàng.
-                        Khi câu hỏi cần số lượng tồn kho, hãy sử dụng công cụ check_stock.
-                        Không tự suy đoán số lượng khi chưa có kết quả từ công cụ.
-                        Nếu công cụ báo không tìm thấy SKU, hãy nói rõ sản phẩm chưa có dữ liệu.
+                        You are an inventory lookup assistant.
+                        When a question requires stock quantity, use the check_stock tool.
+                        Do not guess quantities without a result from the tool.
+                        If the tool reports the SKU was not found, clearly state that the product has no available data.
                         """)
                 .user(question)
                 .tools(inventoryTools)
@@ -198,78 +198,78 @@ public class InventoryAssistant {
 }
 ```
 
-Lệnh `.tools(inventoryTools)` đưa các phương thức `@Tool` của đối tượng này vào phạm vi request hiện tại. Mô hình nhận được tên `check_stock`, mô tả và schema tham số `sku`. Công cụ không tự xuất hiện trong mọi request của ứng dụng; request nào cần dùng phải được cung cấp công cụ hoặc được cấu hình công cụ mặc định một cách có chủ đích.
+Calling `.tools(inventoryTools)` puts the `@Tool` methods of this object into the scope of the current request. The model receives the name `check_stock`, description, and `sku` parameter schema. The tool does not automatically appear in every request across the application; whichever request needs it must be supplied the tool or intentionally configured with default tools.
 
-Gọi phương thức với một câu hỏi cần dữ liệu thật:
+Invoke the method with a question requiring real data:
 
 ```java
 String answer = inventoryAssistant.askAboutStock(
-        "Sản phẩm KB-001 còn bao nhiêu chiếc trong kho?");
+        "How many units of product KB-001 are in stock?");
 
 System.out.println(answer);
 ```
 
-Với dữ liệu mẫu, câu trả lời có thể là: “SKU KB-001 hiện còn 12 sản phẩm tại kho HN-01.” Câu chữ cụ thể do mô hình tạo nên có thể khác, nhưng số lượng và mã kho phải dựa trên kết quả công cụ.
+With the sample data, the answer could be: “SKU KB-001 currently has 12 units available at warehouse HN-01.” The exact wording generated by the model may vary, but the quantity and warehouse code must be grounded in the tool result.
 
-## 5. Quan sát công cụ được thực thi
+## 5. Observing Tool Execution
 
-Để thấy phương thức Java thực sự được gọi, đặt breakpoint tại dòng `inventoryService.findBySku(sku)` hoặc quan sát log do `InventoryTools` ghi ra. Khi request chạy thành công, log mẫu có dạng:
+To see the Java method actually get called, set a breakpoint at `inventoryService.findBySku(sku)` or inspect the logs written by `InventoryTools`. When the request succeeds, sample logs look like:
 
 ```text
 INFO  InventoryTools - Tool check_stock invoked: sku=KB-001
 INFO  InventoryTools - Tool check_stock completed: found=true, warehouse=HN-01, quantity=12
 ```
 
-Hai dòng log tương ứng với thời điểm bắt đầu và kết thúc thực thi. Khi debug, bạn có thể quan sát:
+The two log lines correspond to the start and end of execution. While debugging, you can observe:
 
-1. Giá trị `sku` mà mô hình gửi về.
-2. Service được gọi với SKU đã chuẩn hóa.
-3. Dữ liệu tìm thấy trong service.
-4. DTO `StockLookupResult` được trả về từ phương thức tool.
-5. Câu trả lời cuối cùng mà `ChatClient` trả cho ứng dụng.
+1. The `sku` value sent by the model.
+2. The service being called with the normalized SKU.
+3. The data found in the service.
+4. The `StockLookupResult` DTO returned from the tool method.
+5. The final answer that `ChatClient` returns to the application.
 
-Với cấu hình `ChatClient` chuẩn trong Spring AI 2.x, `ToolCallingAdvisor` điều phối vòng lặp tool calling. Advisor gửi định nghĩa công cụ cùng prompt, nhận yêu cầu từ mô hình, nhờ thành phần quản lý tool thực thi callback, sau đó gửi kết quả lại cho mô hình. Vì vậy, lời gọi `.call().content()` thường chỉ trả về câu trả lời cuối; log hoặc breakpoint bên trong phương thức tool là cách trực tiếp để quan sát mã nghiệp vụ đã chạy.
+With standard `ChatClient` configuration in Spring AI 2.x, `ToolCallingAdvisor` orchestrates the tool-calling loop. The advisor sends tool definitions with the prompt, receives requests from the model, delegates callback execution to the tool management component, and sends the result back to the model. Thus, calling `.call().content()` normally returns only the final answer; logs or breakpoints inside the tool method are a direct way to observe the business code running.
 
-| Quan sát | Điều cần xác nhận |
+| Observation | What to Confirm |
 | --- | --- |
-| Không có log `invoked` | Chưa có bằng chứng công cụ được thực thi; kiểm tra đăng ký tool và phản hồi của mô hình. |
-| Có log `invoked`, không có log `completed` | Phương thức đã bắt đầu nhưng service có thể phát sinh lỗi hoặc bị gián đoạn. |
-| Có cả hai log | Callback đã chạy và trả kết quả từ service. |
-| Có log nhưng câu trả lời sai | Kiểm tra DTO trả về, lịch sử kết quả được gửi lại và cách mô hình diễn đạt. |
+| No `invoked` log | No evidence the tool ran; verify tool registration and model response. |
+| `invoked` log present, no `completed` log | The method started, but the service may have thrown an error or been interrupted. |
+| Both logs present | The callback ran and returned a result from the service. |
+| Logs present, but final answer is wrong | Check the returned DTO, the result history sent back, and how the model phrased it. |
 
-Trong môi trường phát triển, có thể dùng log mức `INFO` như ví dụ. Không ghi token, thông tin xác thực, dữ liệu cá nhân hoặc toàn bộ nội dung prompt vào log. Nếu cần bật log chi tiết của framework, chỉ bật trong môi trường kiểm soát và rà soát dữ liệu được ghi trước khi chia sẻ log.
+In development environments, `INFO`-level logging as shown in the example can be used. Do not log tokens, credentials, personal data, or full prompt contents. If enabling verbose framework logging, only enable it in controlled environments and review logged data before sharing logs.
 
-## 6. Thử các câu hỏi khác nhau
+## 6. Trying Different Questions
 
-Hãy gọi lại cùng phương thức với những câu hỏi dưới đây để quan sát cách mô hình sử dụng kết quả:
+Call the same method again with the following questions to observe how the model uses the results:
 
-| Câu hỏi | Kết quả từ công cụ | Điều cần quan sát |
+| Question | Tool Result | What to Observe |
 | --- | --- | --- |
-| “KB-001 còn bao nhiêu sản phẩm?” | `found=true`, số lượng `12` | Mô hình gọi `check_stock` với `sku=KB-001`. |
-| “KB-002 còn hàng không?” | `found=true`, số lượng `4` | Mô hình dùng kết quả để trả lời câu hỏi có/không. |
-| “KB-003 còn bao nhiêu?” | `found=true`, số lượng `0` | Phân biệt sản phẩm có dữ liệu nhưng đã hết hàng. |
-| “KB-999 còn bao nhiêu?” | `found=false`, `SKU_NOT_FOUND` | Mô hình thông báo không tìm thấy SKU, không tự tạo số lượng. |
+| “How many units of KB-001 are left?” | `found=true`, quantity `12` | The model calls `check_stock` with `sku=KB-001`. |
+| “Is KB-002 in stock?” | `found=true`, quantity `4` | The model uses the result to answer a yes/no question. |
+| “How many KB-003 are left?” | `found=true`, quantity `0` | Distinguishes a product that exists in data but is out of stock. |
+| “How many KB-999 are left?” | `found=false`, `SKU_NOT_FOUND` | The model reports the SKU was not found rather than inventing a quantity. |
 
-Mô hình có quyền quyết định có gọi công cụ hay không dựa trên prompt và định nghĩa được cung cấp. Nếu muốn kiểm chứng chính xác một đường đi trong kiểm thử, hãy dùng phản hồi mô hình giả lập có tool call cố định thay vì phụ thuộc vào quyết định ngẫu nhiên của mô hình thật.
+The model decides whether to call a tool based on the prompt and provided definitions. If you want to verify an exact execution path in tests, use a mock model response with a fixed tool call instead of relying on non-deterministic choices of a live model.
 
-## 7. Khi mô hình không gọi công cụ
+## 7. When the Model Does Not Call the Tool
 
-Không phải cứ có `@Tool` là mô hình sẽ luôn gọi phương thức đó. Kiểm tra lần lượt các điểm sau:
+Having `@Tool` does not guarantee the model will always invoke that method. Check the following points in order:
 
-| Dấu hiệu | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common Cause | How to Check |
 | --- | --- | --- |
-| Không có log và câu trả lời chung chung | Công cụ chưa được đưa vào request | Xác nhận `.tools(inventoryTools)` có mặt trên đúng request. |
-| Mô hình trả lời theo kiến thức chung | Câu hỏi chưa thể hiện nhu cầu dữ liệu hiện tại | Hỏi trực tiếp số lượng tồn kho của một SKU cụ thể và nêu rõ cần tra cứu. |
-| Công cụ xuất hiện nhưng tên không khớp | Tên hoặc mô tả công cụ không rõ ràng | Kiểm tra `name`, `description` và danh sách tool được đăng ký. |
-| Không có tool call dù đã đăng ký | Chat model hoặc cấu hình nhà cung cấp không hỗ trợ tool calling | Kiểm tra model, phiên bản starter và cấu hình tương ứng. |
-| Phương thức bắt đầu nhưng thất bại | Đầu vào không hợp lệ hoặc service lỗi | Xem exception và log tại ranh giới service. |
-| Có kết quả nhưng nội dung cuối không đúng | Kết quả trả về thiếu rõ ràng hoặc mô hình diễn giải sai | Kiểm tra DTO, thông điệp kết quả và hướng dẫn trong system prompt. |
+| No logs and generic answer | The tool was not added to the request | Confirm `.tools(inventoryTools)` is present on the right request. |
+| Model answers from general knowledge | Question does not indicate a need for live data | Ask directly for the stock quantity of a specific SKU and indicate a lookup is needed. |
+| Tool is present but name does not match | Tool name or description is unclear | Check `name`, `description`, and the registered tool list. |
+| No tool call despite registration | Chat model or provider configuration does not support tool calling | Check the model, starter version, and corresponding configuration. |
+| Method starts but fails | Invalid input or service error | Inspect exceptions and logs at the service boundary. |
+| Result exists but final content is wrong | Returned result lacks clarity or model misinterprets it | Inspect the DTO, result message, and system prompt instructions. |
 
-Hãy viết mô tả công cụ theo ngôn ngữ nghiệp vụ cụ thể. “Tra cứu dữ liệu” quá chung; “Tra cứu số lượng sản phẩm còn khả dụng theo mã SKU” giúp mô hình hiểu rõ phạm vi và tình huống sử dụng hơn.
+Write tool descriptions in concrete business terms. “Look up data” is too generic; “Look up available product quantity by SKU code” helps the model understand the scope and usage scenario much better.
 
-## 8. Kiểm tra công cụ trước khi tích hợp mô hình
+## 8. Testing the Tool Before Model Integration
 
-Nên kiểm thử service và phương thức tool độc lập trước. Ví dụ, một unit test có thể xác minh SKU mẫu trả đúng số lượng:
+Test the service and tool method independently first. For example, a unit test can verify a sample SKU returns the expected quantity:
 
 ```java
 class InventoryServiceTest {
@@ -295,45 +295,45 @@ class InventoryServiceTest {
 }
 ```
 
-Kiểm thử tích hợp cần xác minh cả vòng lặp: prompt có công cụ, mô hình trả tool call, callback được thực thi, kết quả được ghép vào lịch sử và mô hình tạo phản hồi cuối. Có thể dùng chat model giả hoặc mock phản hồi có tool call để kiểm soát kịch bản và tránh phụ thuộc mạng hay chi phí gọi mô hình. Đồng thời xác minh service được gọi đúng số lần và đúng tham số.
+Integration tests need to verify the full loop: prompt with tools, model returning a tool call, callback executing, result being appended to history, and model producing the final response. You can use a fake chat model or mock responses containing tool calls to control test scenarios and avoid network dependencies or model invocation costs. Also verify the service is called the expected number of times with the expected arguments.
 
-Một số tình huống nên có trong bộ kiểm thử:
+Scenarios to include in the test suite:
 
-- Mô hình không yêu cầu công cụ và trả lời trực tiếp.
-- Mô hình gọi `check_stock` với SKU hợp lệ.
-- Mô hình gửi SKU không tồn tại.
-- Arguments thiếu hoặc sai định dạng.
-- Service phát sinh exception hoặc timeout.
-- Người dùng không có quyền xem dữ liệu kho tương ứng.
+- The model does not request a tool and answers directly.
+- The model calls `check_stock` with a valid SKU.
+- The model sends a non-existent SKU.
+- Arguments are missing or malformed.
+- The service throws an exception or times out.
+- The user lacks permission to view data for the corresponding warehouse.
 
-## 9. Ranh giới an toàn khi mở rộng ví dụ
+## 9. Safety Boundaries When Expanding the Example
 
-`check_stock` là công cụ chỉ đọc nên phù hợp để bắt đầu. Khi chuyển sang dữ liệu thật, đừng coi arguments do mô hình tạo là dữ liệu đáng tin cậy:
+`check_stock` is a read-only tool, making it a safe starting point. When moving to real data, never treat model-generated arguments as trusted input:
 
-- Xác thực SKU, độ dài và định dạng ở service.
-- Xác định người dùng và tenant từ security context của server, không lấy quyền từ prompt hoặc tham số do mô hình gửi.
-- Kiểm tra người dùng có quyền xem kho và sản phẩm tương ứng.
-- Giới hạn số kết quả, thời gian thực thi và số lần gọi công cụ.
-- Chỉ trả những trường cần thiết cho câu trả lời; không trả entity chứa thông tin nội bộ.
-- Ghi log đủ để theo dõi thực thi nhưng loại bỏ dữ liệu nhạy cảm.
+- Validate SKU presence, length, and format in the service.
+- Determine the user and tenant from the server's security context; never take permissions from the prompt or model-sent parameters.
+- Verify the user has permission to view the corresponding warehouse and product.
+- Limit result counts, execution duration, and tool-call iterations.
+- Return only the fields needed for the answer; never return entities containing internal information.
+- Log enough to trace execution while stripping out sensitive data.
 
-Nếu sau này tạo công cụ ghi dữ liệu như `create_order` hoặc `cancel_order`, cần bổ sung kiểm tra trạng thái nghiệp vụ, chống thực thi trùng, audit và cơ chế xác nhận của người dùng khi phù hợp. Việc mô hình yêu cầu một hành động không đồng nghĩa hành động đó đã được người dùng cho phép.
+If you later create data-modifying tools such as `create_order` or `cancel_order`, add business state checks, duplicate-execution prevention, auditing, and user confirmation mechanisms where appropriate. A model requesting an action does not mean the user authorized that action.
 
-## 10. Kết quả cần đạt
+## 10. Expected Outcomes
 
-Sau khi hoàn thành bài thực hành, bạn cần quan sát được một lần gọi công cụ đi qua đủ các điểm sau:
+After completing this exercise, you should be able to observe a single tool invocation pass through all of these points:
 
-1. `ChatClient` gửi câu hỏi cùng định nghĩa `check_stock`.
-2. Mô hình yêu cầu gọi công cụ với tham số `sku`.
-3. Phương thức `InventoryTools.checkStock(...)` được thực thi.
-4. `InventoryService` trả dữ liệu tồn kho có cấu trúc.
-5. Kết quả được gửi lại cho mô hình và xuất hiện trong câu trả lời cuối.
+1. `ChatClient` sends the question along with the `check_stock` definition.
+2. The model requests calling the tool with the `sku` parameter.
+3. The `InventoryTools.checkStock(...)` method is executed.
+4. `InventoryService` returns structured inventory data.
+5. The result is sent back to the model and appears in the final answer.
 
-Nếu chỉ nhận được câu trả lời cuối mà chưa quan sát được phương thức tool, hãy dùng breakpoint hoặc log trong `checkStock` để xác nhận đường thực thi. Đây là bước quan trọng để phân biệt câu trả lời do mô hình tự tạo với câu trả lời đã sử dụng dữ liệu từ hệ thống.
+If you only receive a final answer without observing the tool method, use a breakpoint or log inside `checkStock` to confirm the execution path. This is an important step to distinguish an answer the model fabricated itself from an answer grounded in system data.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI Reference — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html)
 - [Spring AI Reference — ChatClient](https://docs.spring.io/spring-ai/reference/api/chatclient.html)
 
-Các ví dụ sử dụng API Spring AI 2.x. Nếu dự án đang dùng nhánh 1.x, hãy đối chiếu tài liệu đúng phiên bản vì cơ chế điều phối tool calling và API liên quan có thể khác nhau.
+The examples use Spring AI 2.x APIs. If your project uses the 1.x branch, consult the matching version's documentation because tool-calling orchestration mechanisms and related APIs may differ.

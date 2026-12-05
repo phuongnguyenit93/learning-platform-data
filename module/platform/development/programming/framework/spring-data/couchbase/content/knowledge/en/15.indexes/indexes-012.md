@@ -1,30 +1,30 @@
-# Chi phí ghi, dung lượng và bảo trì khi thêm nhiều chỉ mục trong Spring Data Couchbase
+# Write Cost, Storage, and Maintenance Overhead When Adding Multiple Indexes in Spring Data Couchbase
 
-Trong Couchbase, một secondary index có thể làm truy vấn SQL++ nhanh hơn rất nhiều: thay vì quét toàn bộ collection, Query Service dùng index để chọn các document phù hợp. Tuy nhiên, **mỗi index là một cấu trúc dữ liệu cần lưu trữ và duy trì**. Khi ứng dụng ghi document, Couchbase phải xử lý các thay đổi liên quan để các chỉ mục tiếp tục phản ánh dữ liệu mới. Thêm nhiều index vì vậy không phải là tối ưu miễn phí.
+In Couchbase, a secondary index can make SQL++ queries dramatically faster: instead of scanning an entire collection, the Query Service uses the index to select matching documents. However, **each index is a data structure that must be stored and maintained**. When an application writes documents, Couchbase must process the related changes so indexes continue to reflect new data. Adding many indexes is therefore never a free optimization.
 
-Một hệ thống đặt hàng thường có hai nhu cầu đối lập:
+An ordering system typically has two competing demands:
 
-- **Đọc:** tìm 20 đơn mới nhất theo tenant, tra cứu theo khách hàng, lọc theo SKU và trạng thái, trả báo cáo nhanh.
-- **Ghi:** tạo đơn, thêm dòng hàng, cập nhật trạng thái thanh toán, thay đổi địa chỉ, xóa mềm hoặc cho document hết hạn theo TTL.
+- **Reads:** find the 20 newest orders per tenant, look up by customer, filter by SKU and status, return fast reports.
+- **Writes:** create orders, add line items, update payment status, change addresses, soft-delete, or let documents expire via TTL.
 
-Thiết kế index tốt phải cân bằng hai phía. Tối ưu chỉ dựa trên `EXPLAIN` của một câu `SELECT` có thể cải thiện API danh sách nhưng khiến Index Service quá tải, tăng dung lượng lưu trữ hoặc kéo dài thời gian bắt kịp các mutation.
+Good index design balances both sides. Optimizing solely around `EXPLAIN` for a `SELECT` statement may speed up a list API while overloading the Index Service, inflating storage, or lengthening the time needed to catch up with mutations.
 
-Bài thuộc chương **Chỉ mục** của module **SPRING_DATA_COUCHBASE**. Nội dung kết nối thiết kế bucket/scope/collection, document mapping, repository, `CouchbaseTemplate`, SQL++, TTL, CAS, giao dịch và reactive API, nhưng tập trung vào **chi phí ghi, dung lượng và công việc bảo trì của tập chỉ mục**.
+This lesson belongs to the **Indexes** chapter of the **SPRING_DATA_COUCHBASE** module. It connects bucket/scope/collection design, document mapping, repositories, `CouchbaseTemplate`, SQL++, TTL, CAS, transactions, and reactive APIs, focusing specifically on **the write cost, storage footprint, and maintenance work of your index set**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích các lớp chi phí của Global Secondary Index (GSI): tạo/build, lưu trữ, cập nhật theo mutation, truy vấn và vận hành.
-2. Phân biệt chi phí của index đơn, index ghép, partial index, covering index, expression index và array index.
-3. Ước lượng theo **mô hình tương đối** thay vì áp dụng một công thức byte cố định sai cho mọi engine/phiên bản Couchbase.
-4. Xác định index dư thừa, index có ít truy vấn sử dụng và đánh đổi khi gom hoặc tách composite index.
-5. Đo lợi ích đọc cùng tác động ghi bằng `EXPLAIN`, Query Profile, metrics của Index Service, KV và workload đại diện.
-6. Lập quy trình thêm, xây dựng, theo dõi, điều chỉnh và thu hồi index với kiểm soát rủi ro production.
+1. Explain the cost layers of a Global Secondary Index (GSI): creation/build, storage, mutation updates, querying, and operations.
+2. Distinguish the costs of single-field indexes, composite indexes, partial indexes, covering indexes, expression indexes, and array indexes.
+3. Estimate using a **relative model** instead of applying a fixed byte formula that is wrong across Couchbase engines/versions.
+4. Identify redundant indexes, rarely used indexes, and the trade-offs when merging or splitting composite indexes.
+5. Measure read gains alongside write impacts using `EXPLAIN`, Query Profile, Index Service metrics, KV metrics, and representative workloads.
+6. Establish a workflow for adding, building, monitoring, tuning, and retiring indexes with production risk controls.
 
-## 2. Mô hình nghiệp vụ: một collection, nhiều câu hỏi
+## 2. Business Model: One Collection, Many Questions
 
-Giả sử bucket `commerce`, scope `sales` và collection `orders` chứa các document:
+Suppose bucket `commerce`, scope `sales`, and collection `orders` contain documents like:
 
 ```json
 {
@@ -49,27 +49,27 @@ Giả sử bucket `commerce`, scope `sales` và collection `orders` chứa các 
 }
 ```
 
-Document ID có dạng `order::1001`. Field `_class` là discriminator của Spring Data Couchbase trong mô hình minh họa; giá trị thực phụ thuộc cấu hình mapping hoặc `@TypeAlias`. `createdAt` và `updatedAt` ở đây là chuỗi thời gian chuẩn hóa ISO-8601 UTC. Nếu ứng dụng dùng `Instant` với cách lưu khác, phải kiểm tra JSON thực tế khi thiết kế index thời gian.
+Document IDs take the form `order::1001`. Field `_class` is the Spring Data Couchbase discriminator in this illustrative model; actual values depend on mapping configuration or `@TypeAlias`. `createdAt` and `updatedAt` here are normalized UTC ISO-8601 timestamp strings. If the application stores `Instant` differently, verify the real JSON when designing timestamp indexes.
 
-Ứng dụng có những endpoint:
+The application has these endpoints:
 
-| Chức năng | Mẫu truy vấn hoặc thao tác | Đặc điểm workload |
+| Feature | Query or Operation Pattern | Workload Characteristics |
 | --- | --- | --- |
-| Trang danh sách | `tenantId = ? AND status = ? ORDER BY createdAt DESC LIMIT 20` | Đọc thường xuyên, cần độ trễ thấp |
-| Lịch sử khách hàng | `tenantId = ? AND customerId = ? ORDER BY createdAt DESC` | Đọc vừa phải |
-| Tìm theo SKU | `ANY i IN items SATISFIES i.sku = ? END` | Truy vấn phần tử mảng |
-| Báo cáo doanh thu | Lọc theo ngày, trạng thái; tổng hợp `total` | Ít truy vấn nhưng có thể quét nhiều |
-| Thanh toán | Đổi `status` và `updatedAt`, có thể cập nhật `total` | Ghi thường xuyên |
-| Chỉnh sửa giỏ/đơn | Thêm, sửa, xóa phần tử `items` | Phát sinh thay đổi array index |
-| Đọc chi tiết theo ID | `findById("order::1001")` | Thường dùng KV, không cần GSI |
+| List page | `tenantId = ? AND status = ? ORDER BY createdAt DESC LIMIT 20` | Frequently read, needs low latency |
+| Customer history | `tenantId = ? AND customerId = ? ORDER BY createdAt DESC` | Moderate read rate |
+| SKU search | `ANY i IN items SATISFIES i.sku = ? END` | Array element query |
+| Revenue report | Filter by date, status; aggregate `total` | Infrequent queries, may scan widely |
+| Payment | Update `status` and `updatedAt`, possibly `total` | Frequent writes |
+| Cart/order edit | Add, update, remove `items` elements | Triggers array index updates |
+| Detail view by ID | `findById("order::1001")` | Usually uses KV, needs no GSI |
 
-**Câu hỏi thiết kế:** Nếu tạo một index riêng cho từng màn hình và từng trường, tổng chi phí sẽ ra sao? Để trả lời, phải xem từng index **được đọc khi nào** và **phải duy trì khi nào**.
+**Design question:** If you create a separate index for every screen and every field, what happens to total cost? To answer, examine **when each index is read** and **when it must be maintained**.
 
-## 3. Một index tạo ra những lớp chi phí nào?
+## 3. What Cost Layers Does an Index Create?
 
-### 3.1. Chi phí tạo và build ban đầu
+### 3.1. Creation and Initial Build Cost
 
-Lệnh `CREATE INDEX` tạo cấu trúc chỉ mục trên collection đích. Với collection đã có nhiều document, Index Service cần xây dựng thông tin index từ dữ liệu hiện hữu. Quá trình này có thể tiêu thụ CPU, bộ nhớ, I/O và băng thông liên quan, đồng thời tiếp tục xử lý các mutation mới.
+`CREATE INDEX` defines the index structure on the target collection. On a collection that already holds many documents, the Index Service must build index data from existing documents. This process can consume CPU, memory, I/O, and network bandwidth while continuing to process incoming mutations.
 
 ```sql
 CREATE INDEX ix_orders_tenant_status_created
@@ -78,63 +78,63 @@ ON `commerce`.`sales`.`orders`(
 );
 ```
 
-Một lệnh DDL được chấp nhận **không bảo đảm index đã sẵn sàng**. Hãy kiểm tra `system:indexes` và chờ trạng thái phù hợp (thường là `online`) trước khi bật truy vấn phụ thuộc.
+An accepted DDL command **does not guarantee the index is ready**. Check `system:indexes` and wait for the appropriate state (typically `online`) before enabling dependent queries.
 
-### 3.2. Chi phí lưu trữ và bộ nhớ
+### 3.2. Storage and Memory Cost
 
-Index duy trì khóa index, thông tin định danh document và dữ liệu/phần phụ trợ cần thiết theo cơ chế của phiên bản/engine. Index có nhiều khóa, khóa chuỗi dài, nhiều entry trên một document, replica hoặc partition thường yêu cầu thêm tài nguyên so với index đơn nhỏ.
+An index stores index keys, document identification info, and auxiliary structures required by the version/engine. Indexes with many keys, long string keys, multiple entries per document, replicas, or partitions typically require more resources than small single-field indexes.
 
-Không nên lấy **kích thước JSON** trừ đi vài trường rồi xem phần còn lại là dung lượng index. Dung lượng thực phụ thuộc cách mã hóa khóa, engine, phân bố dữ liệu, nén, phân mảnh, replica, partition, cấu hình và độ lớn document ID.
+Never subtract a few fields from **JSON size** and treat the remainder as index size. Actual footprint depends on key encoding, storage engine, data distribution, compression, fragmentation, replicas, partitioning, configuration, and document ID length.
 
-### 3.3. Chi phí duy trì khi ghi
+### 3.3. Write Maintenance Cost
 
-Khi ứng dụng insert, update, delete hoặc document hết hạn, các chỉ mục có liên quan phải được đưa về trạng thái phù hợp với dữ liệu nguồn. GSI của Couchbase được duy trì **bất đồng bộ qua luồng mutation**; trong nhiều triển khai, Index Service nhận mutation qua DCP (*Database Change Protocol*) để cập nhật cấu trúc index.
+When the application inserts, updates, deletes, or a document expires, affected indexes must be brought into sync with source data. Couchbase GSIs are maintained **asynchronously via the mutation stream**; in many deployments, the Index Service receives mutations over DCP (*Database Change Protocol*) to update index structures.
 
-Về mặt vận hành:
+Operationally:
 
-- Thêm index tạo thêm việc phải **đánh giá hoặc cập nhật** khi document thay đổi.
-- Cập nhật field là khóa index có thể khiến entry của index đó thay đổi.
-- Thêm/xóa phần tử mảng có thể ảnh hưởng nhiều entry trong array index.
-- Partial index có thể cần thêm/bỏ entry khi document đi vào hoặc ra khỏi predicate.
-- Mức chi phí thực không phải luôn “mỗi mutation viết lại toàn bộ mọi index” — phụ thuộc dữ liệu thay đổi và cơ chế tối ưu của engine. Cần đo trên phiên bản triển khai.
+- Adding an index adds work that must be **evaluated or updated** whenever documents change.
+- Updating an indexed key field can modify that index's entry.
+- Adding/removing array elements can affect multiple entries in an array index.
+- A partial index may need to insert/remove entries as documents enter or leave its predicate.
+- Actual cost is not always "every mutation rewrites every index in full"—it depends on which data changed and engine optimizations. Measure on your deployed version.
 
-### 3.4. Chi phí khi đọc
+### 3.4. Read Cost
 
-Một index có thể tiết kiệm `Fetch`, `Filter` hoặc `Order` của Query Service và giảm số document phải quét. Đó là **lợi ích** để bù cho chi phí ghi/lưu trữ. Nhưng có index mà optimizer không bao giờ chọn, hoặc index chỉ quét rộng như index đã có, thì lợi ích nhỏ trong khi chi phí duy trì vẫn tồn tại.
+An index can save Query Service `Fetch`, `Filter`, or `Order` steps and reduce scanned documents. That is the **benefit** offsetting write/storage costs. Yet an index the optimizer never selects, or one scanning just as broadly as an existing index, delivers little value while still imposing maintenance cost.
 
-### 3.5. Chi phí vận hành và vòng đời
+### 3.5. Operational and Lifecycle Cost
 
-Index không chỉ “tạo một lần”:
+An index is not "create once and forget":
 
-- Phải theo dõi build, trạng thái sẵn sàng và các lỗi duy trì.
-- Có thể cần đánh giá replica, partition, cấu hình Index Service và dự phòng tài nguyên.
-- Phải quản lý quá trình thêm, đổi, kiểm thử, thu hồi index theo các phiên bản ứng dụng.
-- Cần kiểm tra index trên đúng bucket/scope/collection, tránh tạo dư cùng loại ở keyspace không dùng.
-- Đối với collection lớn hoặc hệ thống ghi nhiều, build/rebalance/index maintenance cần được lên kế hoạch cùng năng lực cụm.
+- You must monitor builds, readiness states, and maintenance errors.
+- You may need to evaluate replicas, partitioning, Index Service configuration, and capacity reserves.
+- You must coordinate adding, changing, testing, and retiring indexes across application releases.
+- You must verify indexes on the exact bucket/scope/collection to avoid duplicates on unused keyspaces.
+- On large collections or write-heavy systems, builds, rebalances, and index maintenance must be planned alongside cluster capacity.
 
-## 4. “Write amplification” khi số lượng index tăng
+## 4. "Write Amplification" as Index Count Grows
 
-### 4.1. Tư duy về số cấu trúc cần cập nhật
+### 4.1. Thinking About How Many Structures Need Updating
 
-Nếu một collection có **một** index theo `tenantId`, thay đổi document chỉ liên quan đến số cấu trúc index tương đối nhỏ. Nếu bổ sung index theo `status`, `createdAt`, `customerId`, `total`, nhiều index ghép, array index và covering index, hệ thống có thêm những cấu trúc phải duy trì.
+If a collection has **one** index on `tenantId`, document updates touch a relatively small index footprint. If you add indexes on `status`, `createdAt`, `customerId`, `total`, multiple composite indexes, array indexes, and covering indexes, the system gains many more structures to maintain.
 
-Có thể hình dung:
+You can visualize this as:
 
 ```mermaid
 flowchart LR
-    A["KV mutation: cập nhật đơn hàng"] --> B["Data Service / luồng mutation"]
+    A["KV mutation: update order"] --> B["Data Service / mutation stream"]
     B --> C["Index Service"]
-    C --> D["Index theo tenant/status"]
-    C --> E["Index theo customer"]
-    C --> F["Index theo item SKU"]
-    C --> G["Index bao phủ cho dashboard"]
+    C --> D["Index on tenant/status"]
+    C --> E["Index on customer"]
+    C --> F["Index on item SKU"]
+    C --> G["Covering index for dashboard"]
 ```
 
-Sơ đồ chỉ biểu thị **các loại việc có thể phát sinh**, không khẳng định mỗi mutation đều viết đầy đủ tất cả index. Chi phí thật phụ thuộc các khóa/predicate được lập chỉ mục và loại mutation.
+This diagram illustrates **potential work triggered**, not a claim that every mutation rewrites every index completely. Actual work depends on which keys/predicates are indexed and what mutated.
 
-### 4.2. Ví dụ hai thao tác ghi khác nhau
+### 4.2. Example of Two Different Write Operations
 
-**Thao tác A — cập nhật trạng thái thanh toán:**
+**Operation A — update payment status:**
 
 ```json
 {
@@ -143,9 +143,9 @@ Sơ đồ chỉ biểu thị **các loại việc có thể phát sinh**, không
 }
 ```
 
-Nếu có các index theo `status`, theo `(tenantId,status,createdAt)` hoặc partial index `WHERE status = "PAID"`, các cấu trúc này có thể phải phản ánh giá trị mới và việc document rời predicate.
+If there are indexes on `status`, `(tenantId,status,createdAt)`, or a partial index `WHERE status = "PAID"`, those structures may need to reflect the new value and the document leaving the predicate.
 
-**Thao tác B — thêm một dòng hàng:**
+**Operation B — add a line item:**
 
 ```json
 {
@@ -157,31 +157,31 @@ Nếu có các index theo `status`, theo `(tenantId,status,createdAt)` hoặc pa
 }
 ```
 
-Array index theo `items[*].sku` có thể phải bổ sung hoặc điều chỉnh entry tương ứng. Nếu còn nhiều index riêng theo `items[*].price`, `quantity`, tag, category hoặc kết hợp, việc duy trì cấu trúc tăng lên. Index chứa mảng lớn có thể gây chi phí cao hơn hẳn một index theo một field scalar nhỏ.
+An array index on `items[*].sku` may need to add or adjust corresponding entries. If there are also separate indexes on `items[*].price`, `quantity`, tags, categories, or combinations, maintenance work multiplies. Indexing large arrays can cost far more than indexing a small scalar field.
 
-### 4.3. Độ trễ KV và độ trễ nhìn thấy dữ liệu qua SQL++ là hai thứ khác nhau
+### 4.3. KV Latency and SQL++ Visibility Latency Are Two Different Things
 
-Khi `repository.save(order)` hoàn tất, thao tác KV có thể đã thành công, nhưng GSI chưa chắc đã phản ánh mutation mới tại thời điểm SQL++ chạy với scan consistency ưu tiên tốc độ.
+When `repository.save(order)` finishes, the KV operation has succeeded, yet GSI may not reflect the mutation when a SQL++ query runs under speed-prioritizing scan consistency.
 
-Do đó, thêm index có thể tác động đến **khả năng bắt kịp mutation của Index Service** và latency khi truy vấn yêu cầu đợi index mới hơn. Không nên quy mọi mức tăng latency trực tiếp cho đường ghi KV; phải đo riêng **write latency, độ trễ index và query latency**.
+Consequently, adding indexes can affect **how fast the Index Service catches up with mutations** and query latency when queries wait for fresher index state. Never attribute every latency jump directly to the KV write path; measure **write latency, index lag, and query latency** separately.
 
-## 5. So sánh chi phí của các kiểu index
+## 5. Comparing Costs Across Index Types
 
-| Kiểu index | Điểm mạnh khi đọc | Điều cần tính khi ghi/lưu trữ |
+| Index Type | Read Strength | Write / Storage Considerations |
 | --- | --- | --- |
-| Index đơn | Nhỏ và hữu ích nếu filter đúng field | Một cấu trúc phải duy trì; nhiều index đơn có thể chồng lấp |
-| Composite index | Lọc bằng tiền tố và có thể phục vụ sắp xếp | Entry chứa nhiều khóa hơn; thay đổi khóa liên quan có thể phát sinh update |
-| Covering index | Có thể loại `Fetch` cho projection cụ thể | Lưu thêm field; index rộng, field thường cập nhật sẽ tăng chi phí duy trì |
-| Partial index | Chỉ lưu document thỏa predicate, có thể nhỏ hơn | Khi predicate thay đổi phải thêm/bỏ entry; query phải hàm ý điều kiện index |
-| Array index | Tìm theo phần tử mảng nhanh hơn | Một document có thể đóng góp nhiều entry; chi phí phụ thuộc cardinality và lặp giá trị |
-| Expression index | Tăng tốc điều kiện trên biểu thức cụ thể | Phải tính/duy trì biểu thức; tính hữu ích phụ thuộc sự tương thích với query |
-| Replica/partition của index | Hỗ trợ khả năng phục vụ, phân phối tải theo cấu hình | Tăng nhu cầu dung lượng/tài nguyên; cách tính thực tế phụ thuộc phiên bản và topology |
+| Single-field index | Compact and helpful when filtering that field | One structure to maintain; many single indexes can overlap |
+| Composite index | Filters by prefix and can assist sorting | Entries hold more keys; updates to any key may trigger maintenance |
+| Covering index | Can skip `Fetch` for specific projections | Stores extra fields; wide indexes with frequently updated fields raise cost |
+| Partial index | Stores only predicate-matching documents; can be smaller | Predicate transitions add/remove entries; queries must imply predicate |
+| Array index | Speeds up array element lookups | One document can emit many entries; cost depends on cardinality and duplicates |
+| Expression index | Speeds up conditions on specific expressions | Must evaluate/maintain expression; usefulness depends on query match |
+| Index replicas/partitions | Improves availability and load distribution per config | Increases storage/resource demand; exact sizing depends on version and topology |
 
-Một index **covering** hoặc **partial** vẫn có thể là composite index; các khái niệm trên không nhất thiết tách biệt. Ví dụ partial composite index có thêm field projection vừa có khả năng bao phủ query, vừa bị giới hạn bởi predicate.
+A **covering** or **partial** index can still be a composite index; these concepts are not mutually exclusive. For instance, a partial composite index appending projection fields can both cover queries and remain bounded by a predicate.
 
-## 6. Index đơn so với composite index: có nên giữ tất cả?
+## 6. Single-Field vs. Composite Indexes: Should You Keep All of Them?
 
-Giả sử có ba ứng viên:
+Suppose you have three candidates:
 
 ```sql
 CREATE INDEX ix_orders_tenant
@@ -200,17 +200,17 @@ ON `commerce`.`sales`.`orders`(
 );
 ```
 
-Index ghép dài hơn có **tiền tố khóa** `tenantId`, rồi `(tenantId,status)`. Vì vậy nó có thể là ứng viên cho một số query mà index ngắn cũng phục vụ. Nhưng đừng tự động kết luận index ngắn là dư thừa:
+The longer composite index shares the **key prefixes** `tenantId` and `(tenantId,status)`. It can therefore be a candidate for some queries served by the shorter indexes. Yet never automatically assume shorter indexes are redundant:
 
-1. Index ngắn có thể chiếm ít tài nguyên hơn và hiệu quả cho query chỉ cần tiền tố.
-2. Composite index dài hơn có thể yêu cầu scan nhiều dữ liệu index hơn hoặc mang chi phí duy trì cao hơn.
-3. Query chỉ lọc tenant và `ORDER BY createdAt DESC` không được index `(tenantId,status,createdAt DESC)` hỗ trợ thứ tự toàn tenant như index `(tenantId,createdAt DESC)` do `status` nằm giữa.
-4. Các truy vấn có projection/partial predicate khác nhau có thể chọn index khác.
-5. Lợi ích phụ thuộc phân bố tenant và số trạng thái, không chỉ quan hệ tiền tố.
+1. A shorter index may take fewer resources and stay efficient for prefix-only queries.
+2. A longer composite index may scan larger index entries or carry higher maintenance overhead.
+3. Queries filtering only by tenant with `ORDER BY createdAt DESC` do not get whole-tenant ordering from `(tenantId,status,createdAt DESC)` the way `(tenantId,createdAt DESC)` provides, because `status` sits in the middle.
+4. Queries with different projections or partial predicates may select different indexes.
+5. Net benefit depends on tenant distribution and status cardinality, not prefix relationships alone.
 
-### 6.1. Bước kiểm tra trước khi gỡ index ngắn
+### 6.1. Checks Before Dropping a Shorter Index
 
-Trên môi trường kiểm thử:
+In a test environment:
 
 ```sql
 EXPLAIN
@@ -219,7 +219,7 @@ FROM `commerce`.`sales`.`orders` AS o
 WHERE o.tenantId = "TENANT-A";
 ```
 
-Sau đó kiểm tra truy vấn còn lọc trạng thái:
+Next, check the query that also filters by status:
 
 ```sql
 EXPLAIN
@@ -231,25 +231,25 @@ ORDER BY o.createdAt DESC
 LIMIT 20;
 ```
 
-So sánh index được chọn, `spans`, `Fetch`, `Order` và Query Profile. Để kết luận index ngắn có thể bỏ, phải xem **toàn bộ workload**, kể cả batch job/report và những query không đi qua Spring repository.
+Compare chosen indexes, `spans`, `Fetch`, `Order`, and Query Profile. Before concluding a shorter index can be removed, inspect **the entire workload**, including batch jobs, reports, and queries outside Spring repositories.
 
-### 6.2. Không tạo index cho mọi hoán vị khóa
+### 6.2. Do Not Create Indexes for Every Key Permutation
 
-Với ba field `tenantId`, `status` và `createdAt`, số hoán vị tăng rất nhanh nếu tạo một index cho mọi thứ tự. Mỗi hoán vị là một cấu trúc riêng, phải duy trì và giám sát.
+With three fields `tenantId`, `status`, and `createdAt`, permutations multiply rapidly if you create one index per order. Every permutation is a separate structure to maintain and monitor.
 
-Thay vào đó, chọn các **mẫu query thực sự quan trọng**:
+Instead, pick **genuinely important query patterns**:
 
 - `tenantId = ? AND status = ? ORDER BY createdAt DESC`.
 - `tenantId = ? ORDER BY createdAt DESC`.
 - `tenantId = ? AND customerId = ? ORDER BY createdAt DESC`.
 
-Có thể chỉ cần vài index chuyên biệt hoặc một số index dùng chung phù hợp; kết luận phụ thuộc số liệu thực tế. Nếu một mẫu query được gọi mỗi quý một lần, có thể chấp nhận scan/fetch cao hơn hoặc xử lý bằng hệ thống báo cáo riêng thay vì duy trì index nóng quanh năm.
+You may need only a few specialized indexes or well-chosen shared indexes; decide from real measurements. If a query pattern runs once a quarter, accepting higher scan/fetch cost or offloading to a reporting pipeline may beat maintaining a hot index year-round.
 
-## 7. Chi phí của covering index: giảm `Fetch` không có nghĩa tổng chi phí giảm
+## 7. Cost of Covering Indexes: Reducing `Fetch` Does Not Mean Lower Total Cost
 
-### 7.1. Từ index lọc đến index bao phủ
+### 7.1. From Filtering Index to Covering Index
 
-Index cơ bản:
+Baseline index:
 
 ```sql
 CREATE INDEX ix_orders_list_basic
@@ -258,7 +258,7 @@ ON `commerce`.`sales`.`orders`(
 );
 ```
 
-Truy vấn:
+Query:
 
 ```sql
 SELECT META(o).id AS orderId,
@@ -270,9 +270,9 @@ ORDER BY o.createdAt DESC
 LIMIT 20;
 ```
 
-Index cơ bản có thể lọc/sắp xếp tốt nhưng chưa chứa `total` và `currency`. Query Service có thể phải `Fetch` document gốc để đọc hai giá trị đó.
+The baseline index filters and sorts well, yet lacks `total` and `currency`. The Query Service may have to `Fetch` original documents to return those two values.
 
-Index bao phủ ứng viên:
+Candidate covering index:
 
 ```sql
 CREATE INDEX ix_orders_list_cover
@@ -282,33 +282,33 @@ ON `commerce`.`sales`.`orders`(
 );
 ```
 
-Với cùng SQL++, index mới **có thể** cung cấp đủ các field, giúp bỏ `Fetch`. Lợi ích đọc cần đối chiếu với:
+With the same SQL++, the new index **may** supply all needed fields, eliminating `Fetch`. Weigh read savings against:
 
-- Kích thước index tăng do hai khóa thêm vào.
-- Các lần cập nhật `total` hoặc `currency` và chi phí bảo trì liên quan.
-- Tốc độ build, bộ nhớ/disk sử dụng và tác động lên Index Service.
-- Nguy cơ query sau này thêm field ngoài index, khiến covering không còn tác dụng.
+- Larger index size from the two extra keys.
+- Updates to `total` or `currency` and associated maintenance overhead.
+- Build speed, memory/disk usage, and Index Service impact.
+- Risk that future query changes request a field outside the index, breaking covering.
 
-### 7.2. Khi nào không nên cố covering?
+### 7.2. When Not to Force Covering
 
-Một trang chi tiết cần `items`, `shipping` và `audit` có thể đọc theo document ID bằng KV. Nếu cố thêm cả object và array lớn vào index chỉ để loại `Fetch` cho một endpoint hiếm gặp, chi phí lưu trữ và cập nhật thường khó biện minh.
+A detail page needing `items`, `shipping`, and `audit` can read by document ID via KV. Stuffing large objects and arrays into an index just to skip `Fetch` on a rarely called endpoint rarely justifies the storage and update cost.
 
-Hãy phân biệt:
+Distinguish these cases:
 
-| Endpoint | Cách tiếp cận khởi đầu |
+| Endpoint | Starting Approach |
 | --- | --- |
-| Danh sách đơn được gọi hàng nghìn lần/phút, projection nhỏ | Đo covering index |
-| Trang chi tiết đã có ID | Cân nhắc KV `findById` |
-| Báo cáo chạy một lần/ngày | So sánh scan/fetch với chi phí duy trì index quanh năm |
-| Tìm kiếm phức tạp trên nhiều object/mảng | Cân nhắc index chuyên biệt hoặc điều chỉnh mô hình đọc |
+| Order list called thousands of times/minute, small projection | Benchmark a covering index |
+| Detail page where ID is already known | Consider KV `findById` |
+| Report run once per day | Compare scan/fetch cost against maintaining an index year-round |
+| Complex search across multiple objects/arrays | Consider specialized indexes or adjusting the read model |
 
-Covering là **một tối ưu cho query**, không phải mục tiêu phải đạt cho mọi repository method.
+Covering is **a query-level optimization**, not a mandatory goal for every repository method.
 
-## 8. Partial index: tiết kiệm dung lượng nhưng tăng yêu cầu về predicate
+## 8. Partial Indexes: Saving Space at the Cost of Stricter Predicates
 
-Giả sử 90% đơn đã hoàn thành, còn dashboard chỉ cần đơn `OPEN` chưa xóa mềm. Một index theo mọi trạng thái có thể lưu nhiều document không bao giờ xuất hiện trên dashboard.
+Suppose 90% of orders are completed, while a dashboard only needs non-soft-deleted `OPEN` orders. An index across all statuses stores many documents that never appear on that dashboard.
 
-Ứng viên partial index:
+Candidate partial index:
 
 ```sql
 CREATE INDEX ix_open_orders_tenant_created
@@ -320,7 +320,7 @@ WHERE `_class` = "salesOrder"
   AND `deleted` = FALSE;
 ```
 
-Query tương ứng:
+Matching query:
 
 ```sql
 SELECT META(o).id AS orderId, o.createdAt
@@ -333,21 +333,21 @@ ORDER BY o.createdAt DESC
 LIMIT 20;
 ```
 
-**Lợi ích có thể có:** ít document được đưa vào index hơn nên giảm dung lượng và số entry phải scan cho nhóm truy vấn phù hợp. **Đánh đổi:** cần xử lý khi document chuyển từ `OPEN` sang `PAID` hoặc chuyển `deleted` từ `FALSE` sang `TRUE`, vì document phải rời tập thỏa predicate.
+**Potential benefit:** fewer indexed documents, reducing storage and scanned entries for matching queries. **Trade-off:** extra work when documents transition from `OPEN` to `PAID` or `deleted` changes from `FALSE` to `TRUE`, since documents enter or leave the predicate set.
 
-### 8.1. Không biến điều kiện động thành index thiếu dữ liệu
+### 8.1. Do Not Turn Dynamic Conditions into Incomplete Indexes
 
-Nếu API nhận `status` bất kỳ, partial index chỉ chứa `OPEN` không phục vụ đầy đủ cho `PAID` và `SHIPPED`. Hơn nữa, trong prepared SQL++ với `status = $status`, optimizer không nhất thiết chứng minh tham số luôn bằng `OPEN` để dùng partial index.
+If an API accepts arbitrary `status` values, a partial index holding only `OPEN` cannot serve `PAID` or `SHIPPED`. Moreover, in prepared SQL++ with `status = $status`, the optimizer cannot necessarily prove the parameter is always `OPEN` to choose the partial index.
 
-Vì vậy, index partial có thể giảm chi phí khi **mẫu truy vấn thực sự ổn định**, nhưng không thay thế mọi secondary index tổng quát.
+Hence, partial indexes reduce cost when **query patterns are genuinely static**, but cannot replace general secondary indexes.
 
-### 8.2. Chú ý discriminator thực tế
+### 8.2. Watch the Real Discriminator
 
-Giá trị `_class` do Spring Data ghi có thể là tên lớp Java đầy đủ hoặc alias, tùy cấu hình. Nếu dùng `@TypeAlias("salesOrder")`, phải xác minh document JSON và SQL++ do repository tạo. Một partial index với predicate sai giá trị có thể không được optimizer chọn hoặc loại dữ liệu cần thiết.
+The `_class` value written by Spring Data may be a full Java class name or an alias depending on configuration. If using `@TypeAlias("salesOrder")`, verify persisted JSON documents and repository-generated SQL++. A partial index with a mismatched predicate value may be ignored by the optimizer or exclude needed data.
 
-## 9. Array index và cardinality: một document có thể có nhiều entry
+## 9. Array Indexes and Cardinality: One Document Can Emit Many Entries
 
-Một order chứa danh sách `items`. Nếu cần tìm đơn theo SKU, có thể tạo:
+An order holds an `items` list. To search orders by SKU, you can create:
 
 ```sql
 CREATE INDEX ix_orders_item_sku
@@ -366,125 +366,125 @@ WHERE ANY item IN o.items
       END;
 ```
 
-Không phải mỗi document chỉ tạo đúng **một** entry như mô hình index scalar đơn. Số entry phụ thuộc số giá trị được trích từ mảng, kiểu `DISTINCT ARRAY` hoặc `ALL ARRAY` và cấu trúc mảng.
+Unlike a single scalar index, each document does not produce just **one** entry. Entry count depends on the number of values extracted from the array, `DISTINCT ARRAY` vs. `ALL ARRAY`, and array structure.
 
-### 9.1. Số phần tử và số SKU khác nhau
+### 9.1. Element Count vs. Distinct SKUs
 
-Ví dụ ba document:
+Example of three documents:
 
-| Document | `items` | Số SKU phân biệt | Nhận xét |
+| Document | `items` | Distinct SKU Count | Notes |
 | --- | --- | ---: | --- |
-| A | 1 item | 1 | Nhỏ |
-| B | 20 item, 20 SKU khác nhau | 20 | Nhiều giá trị index |
-| C | 20 item, cùng 1 SKU lặp lại | 1 | `DISTINCT ARRAY` có thể tránh entry lặp theo giá trị trong document |
+| A | 1 item | 1 | Small |
+| B | 20 items, 20 distinct SKUs | 20 | Many index values |
+| C | 20 items, same 1 SKU repeated | 1 | `DISTINCT ARRAY` can avoid duplicate entries per value within the document |
 
-Với `ALL ARRAY`, các giá trị lặp có thể được giữ lại để phục vụ những kiểu query tương ứng; trong workload có nhiều item lặp, số entry sẽ khác cách dùng `DISTINCT ARRAY`. Không khẳng định con số entry vật lý chính xác chỉ từ bảng này, vì còn phụ thuộc phiên bản, biểu thức index và cơ chế lưu trữ.
+With `ALL ARRAY`, repeated values may be retained to support matching query forms; in workloads with many repeated items, entry counts differ from `DISTINCT ARRAY`. Do not claim exact physical entry counts from this table alone, as they also depend on version, index expression, and storage engine.
 
-### 9.2. Mutation trong mảng có thể đắt hơn một field scalar
+### 9.2. Array Mutations Can Cost More Than Scalar Fields
 
-Khi thêm, xóa hoặc sửa phần tử `items`, Index Service phải điều chỉnh thông tin được trích từ mảng. Nếu một document có hàng trăm item và một số index cùng trích nhiều thuộc tính `sku`, `quantity`, `price`, chi phí có thể tăng đáng kể.
+When adding, removing, or editing `items` elements, the Index Service must adjust values extracted from the array. If a document contains hundreds of items and multiple indexes extract `sku`, `quantity`, and `price`, update overhead can grow substantially.
 
-Do đó:
+Therefore:
 
-1. Chỉ lập array index cho truy vấn thật sự cần.
-2. Chọn đúng expression và `ANY`/`UNNEST` để optimizer có thể sử dụng.
-3. Cân nhắc `DISTINCT` hoặc `ALL` theo ngữ nghĩa, không chọn `ALL` chỉ vì “đủ dữ liệu hơn”.
-4. Đo phân bố độ dài mảng (p50/p95/max) và số giá trị phân biệt.
-5. Với dữ liệu mảng rất lớn hoặc truy vấn nhiều chiều nóng, cân nhắc thiết kế mô hình đọc riêng khi chi phí index trở nên không phù hợp.
+1. Create array indexes only for queries that truly need them.
+2. Choose matching expressions and `ANY`/`UNNEST` forms so the optimizer can use them.
+3. Choose `DISTINCT` or `ALL` by semantics, not `ALL` simply because it "keeps more data."
+4. Measure array length distributions (p50/p95/max) and distinct value counts.
+5. For massive arrays or multi-dimensional hot queries, consider a separate read model if index cost becomes unsuitable.
 
-## 10. Ước lượng dung lượng theo mô hình tương đối
+## 10. Estimating Storage Using a Relative Model
 
-### 10.1. Công thức tư duy, không phải thuật toán định cỡ chính xác
+### 10.1. Mental Formula, Not an Exact Sizing Algorithm
 
-Để lập kế hoạch ban đầu, có thể ước lượng tương đối:
+For initial planning, you can estimate relatively:
 
 \[
-\text{Dung lượng index} \approx
+\text{Index size} \approx
 \sum_{\text{index } j}
 \left(
-\text{số entry}_j
+\text{entry count}_j
 \times
-\text{dung lượng trung bình mỗi entry}_j
+\text{average size per entry}_j
 \right)
 \times
-\text{hệ số lưu trữ/replica}
+\text{storage/replica factor}
 \]
 
-Trong đó:
+Where:
 
-- **Số entry** phụ thuộc số document thỏa predicate và số giá trị mảng/biểu thức index tạo ra.
-- **Dung lượng mỗi entry** phụ thuộc khóa index, document ID, encoding, overhead và engine.
-- **Hệ số lưu trữ/replica** là cách tư duy về các bản sao và overhead; không được coi là một hệ số cố định đúng trong mọi phiên bản/topology.
+- **Entry count** depends on documents matching predicates and values generated by arrays/expressions.
+- **Size per entry** depends on index keys, document ID, encoding, metadata overhead, and storage engine.
+- **Storage/replica factor** is a mental placeholder for replicas and overhead; never treat it as a fixed constant valid across all versions and topologies.
 
-Đây **không phải công thức thay thế công cụ định cỡ của Couchbase**. Không thể chỉ lấy số document × số khóa × một hằng số byte rồi bảo đảm chính xác; phải quan sát dung lượng index thật sau khi build và dùng hướng dẫn sizing tương ứng với phiên bản/engine đang triển khai.
+This is **not a replacement for Couchbase sizing tools**. You cannot simply multiply document count × key count × a byte constant and expect accuracy; observe real post-build index sizes and follow sizing guidance for your deployed version and engine.
 
-### 10.2. Một kịch bản định lượng *giả định*
+### 10.2. A *Hypothetical* Quantitative Scenario
 
-Giả sử có **1 triệu document**, mỗi document có trung bình 6 item với 5 SKU phân biệt. Xét ba index:
+Suppose there are **1 million documents**, each averaging 6 items with 5 distinct SKUs. Consider three indexes:
 
-| Index giả định | Logic số entry trước overhead | Điều cần đo thực |
+| Hypothetical Index | Pre-Overhead Entry Scaling Logic | What to Measure in Practice |
 | --- | --- | --- |
-| `tenantId` đơn | Thường theo quy mô document đủ điều kiện | Độ dài khóa/ID và chính sách entry |
-| Partial `status = OPEN`, giả sử 10% document | Theo quy mô khoảng 100.000 document thỏa điều kiện | Tỷ lệ thỏa thực tế, thay đổi trạng thái |
-| `DISTINCT ARRAY item.sku` | Có thể theo quy mô khoảng 5 triệu giá trị SKU phân biệt trong từng document | Độ dài mảng, lặp giá trị, biểu thức/engine |
+| Single `tenantId` | Roughly scales with qualifying documents | Key/ID lengths and entry policy |
+| Partial `status = OPEN`, say 10% of documents | Scales with roughly 100,000 matching documents | Real match ratio and status churn |
+| `DISTINCT ARRAY item.sku` | Can scale with roughly 5 million distinct per-document SKU values | Array lengths, value repetition, expression/engine |
 
-Các số trong bảng là **dữ liệu tình huống giả định để suy luận**, không phải dự báo dung lượng thật hoặc cam kết đúng số entry nội bộ. Ngay trong một bộ dữ liệu 1 triệu đơn, nếu mảng có 1–2 item thay vì 50–100 item, hiệu ứng lên array index có thể rất khác.
+The numbers in this table are **hypothetical scenario figures for reasoning**, not real capacity forecasts or exact internal entry guarantees. Even within a 1-million-order dataset, arrays of 1–2 items versus 50–100 items have vastly different impacts on array indexes.
 
-### 10.3. Những thông số cần thu thập để sizing
+### 10.3. Inputs to Collect for Sizing
 
-- Số document hiện tại và dự kiến sau 6–12 tháng cho **từng collection**.
-- Tỷ lệ document thỏa partial predicate.
-- Độ dài, số giá trị phân biệt và phân bố của những mảng được index.
-- Độ dài trung bình của khóa chuỗi và document ID.
-- Số lượng index, số replica/partition và tùy chọn Index Service.
-- Tần suất mutation, tỷ lệ insert/update/delete/TTL expiration.
-- Mức tải đồng thời Query/Index Service, yêu cầu HA và khả năng tăng trưởng.
-- Chỉ số disk, memory, fragmentation/compaction và write throughput thực sau build.
+- Current and projected document counts in 6–12 months **per collection**.
+- Percentage of documents matching partial predicates.
+- Lengths, distinct value counts, and distributions of indexed arrays.
+- Average length of string keys and document IDs.
+- Index count, replica/partition count, and Index Service options.
+- Mutation rates and proportions of inserts, updates, deletes, and TTL expirations.
+- Concurrent Query/Index Service load, HA requirements, and growth headroom.
+- Real post-build disk, memory, fragmentation/compaction, and write throughput metrics.
 
-## 11. Index Service, replica, partition và bảo trì dài hạn
+## 11. Index Service, Replicas, Partitions, and Long-Term Maintenance
 
-### 11.1. Index không chỉ dùng disk
+### 11.1. Indexes Do Not Use Disk Alone
 
-Các index cần tài nguyên để phục vụ scan, cập nhật mutation và duy trì trạng thái. Tùy cấu hình và engine, Index Service có thể sử dụng memory và storage theo cách khác nhau. Nếu thêm nhiều index khiến nhu cầu vượt năng lực phân bổ, độ trễ index scan hoặc độ trễ bắt kịp mutation có thể tăng.
+Indexes need resources to serve scans, process mutations, and maintain state. Depending on configuration and engine, the Index Service uses memory and storage differently. If adding indexes pushes demand past allocated capacity, index scan latency or mutation catch-up lag can climb.
 
-Không nên dùng một ngưỡng memory/disk chung cho mọi version Couchbase. Hãy theo dõi các chỉ số do cụm thực tế công bố, nhận diện nghẽn CPU, memory, disk I/O hoặc network, và lập kế hoạch dự phòng.
+Do not rely on a single memory/disk threshold across every Couchbase version. Monitor metrics exposed by your live cluster, identify CPU, memory, disk I/O, or network bottlenecks, and plan capacity headroom.
 
-### 11.2. Replica tăng khả năng phục vụ nhưng tiêu thụ thêm tài nguyên
+### 11.2. Replicas Improve Availability at Additional Resource Cost
 
-Các cấu hình replica của secondary index có thể tăng khả năng phục vụ/failover theo tính năng và topology triển khai. Đổi lại, những bản sao phải được lưu trữ và duy trì. Không được tính dung lượng index chỉ từ **một** bản index rồi xem như tổng nhu cầu cụm nếu còn replica.
+Secondary index replicas can improve availability/failover according to deployment features and topology. In return, each copy must be stored and maintained. Never size total index storage from **one** copy when replicas are enabled.
 
-Phương án replica không thay thế backup/phục hồi dữ liệu và không tự giải quyết sai logic SQL++.
+Index replicas do not replace backups/recovery and do not fix broken SQL++ logic.
 
-### 11.3. Partition không làm chi phí biến mất
+### 11.3. Partitions Do Not Make Costs Vanish
 
-Partition có thể giúp phân phối cấu trúc hoặc tải index theo cơ chế Couchbase hỗ trợ, nhưng tổng dữ liệu index vẫn phải được lưu và xử lý. Phân phối tải chỉ có ích khi topology/cấu hình và workload phù hợp. Cần tính thêm chi phí quản lý, phân phối và khả năng phục hồi khi node gặp sự cố.
+Partitioning can distribute index structures or load as supported by Couchbase, yet total index data must still be stored and maintained. Distributing load only helps when topology/config and workload match. Account for operational complexity, distribution, and node-failure recovery.
 
-### 11.4. Fragmentation, compaction và thời gian bảo trì
+### 11.4. Fragmentation, Compaction, and Maintenance Time
 
-Khi document liên tục thay đổi, các engine lưu trữ index có thể phát sinh công việc quản lý không gian, compaction hoặc bảo trì cấu trúc theo cơ chế từng phiên bản. Những quá trình đó có thể tác động đến disk I/O hoặc latency nếu cụm đã ở sát giới hạn.
+As documents change continuously, index storage engines perform space management, compaction, or structural maintenance according to version mechanics. Those background operations can affect disk I/O or latency if a cluster runs near capacity.
 
-Đặc biệt, thêm một index lớn làm tăng thời gian build/rebalance và lượng dữ liệu phải di chuyển trong một số thao tác vận hành. Hãy đưa việc tạo index vào capacity plan, không chỉ vào lịch phát hành code.
+Specifically, adding a large index lengthens build/rebalance times and increases data moved during operational tasks. Include index creation in capacity planning, not just in code release schedules.
 
-## 12. Đo tác động: cần hai đường đo đọc và ghi
+## 12. Measuring Impact: You Need Both Read and Write Measurements
 
-Một index không được đánh giá bằng câu “truy vấn mới nhanh hơn 2 lần” nếu không biết write throughput và chi phí tài nguyên thay đổi thế nào.
+Never judge an index by saying "the new query is 2x faster" without knowing how write throughput and resource usage changed.
 
-### 12.1. Các metric cần quan sát
+### 12.1. Metrics to Watch
 
-| Nhóm | Điều cần đo | Câu hỏi cần trả lời |
+| Category | What to Measure | Question to Answer |
 | --- | --- | --- |
-| Đọc SQL++ | Latency p50/p95/p99, timeout, error rate | Index mới có cải thiện endpoint quan trọng? |
-| Kế hoạch | `IndexScan`, `spans`, `Fetch`, `Order`, `covers` | Query có thật sự dùng index và giảm công việc? |
-| Index scan | Entries scanned / rows returned, thời gian scan | Có đọc quá nhiều entry để trả ít hàng? |
-| Ghi KV | Mutations/s, write latency, error/conflict rate | Đường ghi có bị ảnh hưởng hoặc tăng xung đột? |
-| Index Service | CPU, memory, disk usage/I/O, backlog hoặc lag theo metrics được hỗ trợ | Index có bắt kịp mutation và đủ capacity? |
-| Dung lượng | Kích thước các index, replica, tăng trưởng theo thời gian | Dung lượng có phù hợp dự báo? |
-| Vận hành | Build duration, tình trạng `online`, lỗi DDL/rebalance | Có tăng rủi ro triển khai và phục hồi? |
-| Nhất quán | Thời gian chờ ở mức consistency yêu cầu | Truy vấn có cần chờ index catch-up quá lâu? |
+| SQL++ reads | Latency p50/p95/p99, timeouts, error rate | Did the new index improve the critical endpoint? |
+| Execution plan | `IndexScan`, `spans`, `Fetch`, `Order`, `covers` | Does the query actually use the index and reduce work? |
+| Index scans | Entries scanned / rows returned, scan time | Is it scanning excessive entries to return few rows? |
+| KV writes | Mutations/s, write latency, error/conflict rate | Was the write path degraded or did conflicts rise? |
+| Index Service | CPU, memory, disk usage/I/O, queue/lag via supported metrics | Is the index keeping up with mutations with sufficient capacity? |
+| Storage | Sizes of indexes, replicas, growth over time | Does footprint match projections? |
+| Operations | Build duration, `online` state, DDL/rebalance errors | Did deployment and recovery risk increase? |
+| Consistency | Wait time at required consistency level | Are queries waiting too long for index catch-up? |
 
-Tên metric cụ thể khác nhau giữa các phiên bản, công cụ quan sát và cách triển khai. Không tự bịa tên endpoint hoặc API metrics; dùng dashboard/telemetry sẵn có và xác minh chúng thực sự đo điều gì.
+Exact metric names differ across Couchbase versions, observability tools, and deployments. Do not invent endpoint names or metric APIs; use your available dashboards/telemetry and verify what each metric measures.
 
-### 12.2. Kiểm tra index đã tồn tại trên đúng keyspace
+### 12.2. Verify Indexes Exist on the Exact Keyspace
 
 ```sql
 SELECT name, state, is_primary, index_key, condition,
@@ -495,9 +495,9 @@ WHERE bucket_id = "commerce"
   AND keyspace_id = "orders";
 ```
 
-Catalog giúp lập **bản kê cấu trúc** chứ không tự cho biết index nào là dư thừa. Một index có mặt ở catalog vẫn có thể không được optimizer chọn; một index được chọn thường xuyên cũng có thể phục vụ truy vấn không quan trọng so với chi phí duy trì.
+The catalog provides a **structural inventory**, not an automatic list of redundant indexes. An index present in the catalog may go unselected by the optimizer; a frequently selected index may serve a low-value query relative to its maintenance cost.
 
-### 12.3. Dùng `EXPLAIN` đúng câu SQL++ thực
+### 12.3. Run `EXPLAIN` on the Real SQL++
 
 ```sql
 EXPLAIN
@@ -509,19 +509,19 @@ ORDER BY o.createdAt DESC
 LIMIT 20;
 ```
 
-Hãy ghi lại index được chọn, độ hẹp của `spans`, có `Fetch` và `Order` không, `LIMIT` được đẩy xuống đâu. Nếu index mới không xuất hiện trong kế hoạch, không thể ghi nhận thành công chỉ dựa vào việc index đã `online`.
+Record the selected index, tightness of `spans`, presence of `Fetch` and `Order`, and where `LIMIT` is applied. If the new index does not appear in the plan, never mark the effort successful just because the index is `online`.
 
-### 12.4. Query Profile mới cho số liệu chạy thực
+### 12.4. Query Profile Provides Real Execution Numbers
 
-`EXPLAIN` là kế hoạch dự kiến, không phải phép đo đầy đủ số entry đã đọc trong một lần query. Query Profile hoặc cơ chế profiling tương ứng giúp quan sát lượng công việc và thời gian operator.
+`EXPLAIN` is the expected plan, not a complete count of entries read in an execution. Query Profile or equivalent profiling tools reveal actual work and per-operator timings.
 
-Đặc biệt, khi so sánh hai index, không được thay đồng thời tất cả tham số, projection, consistency và dữ liệu rồi quy kết chênh lệch cho index. Cần một baseline và một thử nghiệm có kiểm soát.
+In particular, when comparing two indexes, never change parameters, projection, consistency, and dataset simultaneously and credit the difference to the index. Keep a clean baseline and run controlled comparisons.
 
-## 13. Spring Data Couchbase: index có ảnh hưởng đến repository ra sao?
+## 13. Spring Data Couchbase: How Do Indexes Affect Repositories?
 
-### 13.1. Mapping entity
+### 13.1. Entity Mapping
 
-Ví dụ:
+Example:
 
 ```java
 import java.time.Instant;
@@ -548,15 +548,15 @@ public class SalesOrder {
     private boolean deleted;
     private List<OrderItem> items;
 
-    // Constructor, getter, setter được lược bỏ.
+    // Constructors, getters, setters omitted.
 }
 ```
 
-`OrderItem` là một kiểu value object minh họa. Bucket `commerce` được xác định bởi cấu hình Couchbase của ứng dụng, không tự suy ra từ `@Scope`/`@Collection`.
+`OrderItem` is an illustrative value object type. Bucket `commerce` is determined by the application's Couchbase configuration, not inferred solely from `@Scope`/`@Collection`.
 
-Nếu một repository cập nhật `status` liên tục, các index có khóa hoặc predicate theo `status` cần được duy trì. Nếu có hàng chục index chồng lắp trường đó, chi phí cập nhật có thể tăng trong khi không phải index nào cũng mang lại lợi ích đọc tương ứng.
+If a repository updates `status` continuously, every index keyed or predicated on `status` must be maintained. Having a dozen overlapping indexes on that field can raise update cost while not every index delivers proportional read value.
 
-### 13.2. Derived repository query
+### 13.2. Derived Repository Queries
 
 ```java
 import java.util.List;
@@ -575,9 +575,9 @@ public interface SalesOrderRepository
 }
 ```
 
-Hai method có thể tạo SQL++ theo thuộc tính và tận dụng các index khác nhau. Index được tạo bằng annotation hay DDL thủ công đều được Query Service xem là cấu trúc trên collection đích. Framework không tự biến **mọi** derived query thành query rẻ chỉ vì model có `@QueryIndexed`.
+Both methods can generate property-based SQL++ and leverage different indexes. Indexes created by annotations or manual DDL are treated identically by the Query Service as structures on the target collection. The framework does not automatically make **every** derived query cheap merely because the model uses `@QueryIndexed`.
 
-### 13.3. `@Query` và bộ lọc entity
+### 13.3. `@Query` and Entity Filters
 
 ```java
 import java.util.List;
@@ -593,119 +593,119 @@ public interface SalesOrderRepository
 }
 ```
 
-`#{#n1ql.selectEntity}` giúp chọn dữ liệu phục vụ mapping, còn `#{#n1ql.filter}` có thể bổ sung điều kiện theo kiểu entity. Điều kiện `_class` trong query thực có thể ảnh hưởng partial index; việc chọn toàn entity có thể khiến một index không bao phủ được projection dù nó chứa đầy đủ các khóa lọc.
+`#{#n1ql.selectEntity}` selects fields for mapping, while `#{#n1ql.filter}` can inject an entity type condition. A `_class` filter in the real query can affect partial index eligibility; selecting full entities can prevent an index from covering the projection even if it holds all filter keys.
 
-Để quyết định index nên thêm hay bỏ, hãy thu thập **SQL++ thực**, không chỉ nhìn tên method hay field Java.
+To decide which indexes to add or drop, capture the **actual SQL++**, not just method names or Java fields.
 
-### 13.4. `CouchbaseTemplate` và API reactive
+### 13.4. `CouchbaseTemplate` and Reactive APIs
 
-`CouchbaseTemplate` thích hợp khi cần query linh hoạt hoặc projection. Nếu template gửi SQL++ qua Query Service, các index vẫn phải hỗ trợ đúng `WHERE`, `ORDER BY` và `SELECT`. Việc viết template không tránh được chi phí duy trì index.
+`CouchbaseTemplate` fits flexible queries or projections. When a template sends SQL++ through the Query Service, indexes still must properly support `WHERE`, `ORDER BY`, and `SELECT`. Using templates does not bypass index maintenance costs.
 
-`ReactiveCouchbaseRepository` hoặc API reactive giúp ứng dụng xử lý I/O không đồng bộ, nhưng không làm cho các index tự nhỏ lại hay cho Index Service có thêm tài nguyên. Khi độ đồng thời cao, workload query và mutation đồng thời có thể làm lộ rõ nút thắt của Index Service; phải đo ở phía Couchbase, không chỉ đo throughput luồng reactive phía Java.
+`ReactiveCouchbaseRepository` or reactive APIs help handle asynchronous I/O, yet do not shrink indexes or give the Index Service extra capacity. Under high concurrency, simultaneous query and mutation workloads can expose Index Service bottlenecks; measure on the Couchbase side, not only reactive stream throughput in Java.
 
-## 14. Ghi bằng KV, CAS, giao dịch và TTL: ảnh hưởng tới tập index
+## 14. KV Writes, CAS, Transactions, and TTL: Impact on the Index Set
 
-### 14.1. Đọc KV theo ID không cần GSI
+### 14.1. KV Reads by ID Do Not Need a GSI
 
-Nếu request chỉ cần:
+If a request only needs:
 
 ```java
 repository.findById("order::1001");
 ```
 
-đường truy cập thường là KV lookup theo document ID, không cần secondary index SQL++. Vì vậy đừng tạo thêm nhiều GSI chỉ để phục vụ một thao tác `findById` đã có khóa.
+the access path is normally a KV lookup by document ID, requiring no SQL++ secondary index. Therefore, avoid adding GSIs solely to serve `findById` operations where the key is already known.
 
-### 14.2. CAS: xử lý conflict chứ không giảm số index
+### 14.2. CAS: Handles Conflicts, Does Not Reduce Index Count
 
-Giả sử hai request cập nhật trạng thái và giỏ hàng trên cùng document. **CAS** giúp phát hiện phiên bản đã thay đổi và hỗ trợ ứng dụng retry hoặc báo conflict. CAS không làm biến mất yêu cầu duy trì index sau một mutation được ghi thành công.
+Suppose two requests update status and cart items on the same document. **CAS** detects version changes so the application can retry or report a conflict. CAS does not eliminate index maintenance after a mutation succeeds.
 
-Nếu thao tác cập nhật bị từ chối do CAS mismatch, nó không phải một cập nhật dữ liệu thành công cần được nhìn thấy qua GSI. Nếu retry thành công và document thay đổi, các index liên quan phải phản ánh giá trị mới theo cơ chế cập nhật của Couchbase.
+If an update is rejected due to a CAS mismatch, it is not a committed data change that GSIs must reflect. Once a retry succeeds and the document changes, affected indexes must update to reflect the new value via Couchbase's update mechanism.
 
-### 14.3. Giao dịch: tính nguyên tử không đồng nghĩa query index “miễn phí”
+### 14.3. Transactions: Atomicity Does Not Mean "Free" Index Queries
 
-Giao dịch được dùng khi cần một tập thao tác có tính nguyên tử theo phạm vi Couchbase hỗ trợ. Khi transaction thay đổi document, dữ liệu vẫn phải được lập chỉ mục phù hợp khi thay đổi được ghi nhận. Index không thay thế giao dịch; ngược lại, có giao dịch cũng không làm quá trình duy trì nhiều GSI mất chi phí.
+Transactions are used when a group of operations requires atomicity within Couchbase-supported scopes. When a transaction modifies documents, data must still be indexed accordingly once committed. Indexes do not replace transactions; conversely, using transactions does not remove the maintenance cost of having many GSIs.
 
-Khi dùng SQL++ trong hoặc sau transaction, cần xem đúng ngữ nghĩa consistency của API và phiên bản. Không suy luận mọi query SQL++ tự đạt read-your-writes chỉ vì GSI đã được tạo.
+When using SQL++ inside or after transactions, check exact API and version consistency semantics. Never assume every SQL++ query gets read-your-writes automatically just because GSIs exist.
 
-### 14.4. TTL và xóa
+### 14.4. TTL and Deletions
 
-Document hết hạn theo TTL hoặc bị xóa sẽ không còn là dữ liệu hợp lệ của collection. Các index phải phản ánh điều đó theo cơ chế duy trì. Trong collection có churn lớn do TTL, việc giữ nhiều index cho document tồn tại rất ngắn có thể tiêu tốn tài nguyên đáng kể.
+Documents expired by TTL or explicitly deleted cease to be valid collection records. Indexes must reflect that via maintenance. In collections with high TTL churn, keeping many indexes on very short-lived documents can consume substantial resources.
 
-Giải pháp không nhất thiết là bỏ TTL: cần cân nhắc nhu cầu truy vấn trong vòng đời ngắn của document, việc lưu dữ liệu lịch sử ở collection khác và số index thật sự cần cho từng collection.
+The fix is not necessarily dropping TTL: evaluate query needs during the document's short lifespan, storing historical data in another collection, and keeping only truly needed indexes per collection.
 
-### 14.5. Scan consistency và index lag
+### 14.5. Scan Consistency and Index Lag
 
-GSI được duy trì bất đồng bộ nên sau `save`, Query Service có thể tạm đọc dữ liệu cũ với mức ưu tiên tốc độ:
+Because GSIs update asynchronously, after `save`, the Query Service may temporarily read stale data under speed-prioritizing consistency:
 
-| Scan consistency | Tác động |
+| Scan Consistency | Impact |
 | --- | --- |
-| `NOT_BOUNDED` | Không đợi index bắt kịp mutation mới tại thời điểm query; có thể nhanh hơn nhưng kết quả tạm cũ |
-| `REQUEST_PLUS` | Đợi index bắt kịp các mutation liên quan trước khi chạy; mới hơn nhưng có thể tăng độ trễ |
+| `NOT_BOUNDED` | Does not wait for indexes to catch up with new mutations at query time; faster, though results may be temporarily stale |
+| `REQUEST_PLUS` | Waits for indexes to catch up with relevant mutations before running; fresher, though latency may increase |
 
-Khi tăng nhiều index hoặc tăng tải mutation, hãy quan sát khả năng bắt kịp và thời gian chờ của query yêu cầu consistency mạnh hơn. **Không** khẳng định chỉ thêm index sẽ luôn làm `REQUEST_PLUS` chậm; tác động phải đo theo tài nguyên và backlog thực tế.
+When adding many indexes or increasing mutation load, watch catch-up behavior and wait times for queries requiring stronger consistency. **Do not** claim adding indexes always makes `REQUEST_PLUS` slow; real impact depends on available resources and actual backlog.
 
-## 15. Quy trình rà soát index dư thừa và index ít giá trị
+## 15. Workflow for Auditing Redundant and Low-Value Indexes
 
-Một cuộc rà soát có thể thực hiện theo trình tự:
+An audit can follow these steps:
 
-### Bước 1 — Kiểm kê theo đúng keyspace
+### Step 1 — Inventory by Exact Keyspace
 
-Từ `system:indexes`, lập danh sách index cho từng bucket/scope/collection với tên, khóa, predicate, trạng thái. Nếu cùng bucket có `sales.orders` và `archive.orders`, không gộp chúng thành một vì hai collection có workload và index độc lập.
+From `system:indexes`, list indexes per bucket/scope/collection with name, keys, predicate, and state. If the same bucket holds `sales.orders` and `archive.orders`, never merge them—both collections have independent workloads and indexes.
 
-### Bước 2 — Lập bản đồ truy vấn ↔ index
+### Step 2 — Map Queries ↔ Indexes
 
-Với mỗi endpoint/job/report, ghi:
+For each endpoint/job/report, record:
 
-- SQL++ thực cùng tham số, kiểu entity filter và projection.
-- Tần suất, dữ liệu trả, latency và SLA.
-- Index thực được chọn theo `EXPLAIN`.
-- Số entry scan, `Fetch`, `Order`, số lần/tỷ lệ truy vấn.
-- Các index ứng viên mà query có thể dùng nếu thay đổi DDL.
+- Actual SQL++ with parameters, entity type filter, and projection.
+- Frequency, payload size, latency, and SLA.
+- Actual index selected per `EXPLAIN`.
+- Scanned entries, `Fetch`, `Order`, and query rate/share.
+- Candidate indexes a query could switch to if DDL changed.
 
-Nếu index không có query thường xuyên sử dụng, **chưa đủ căn cứ xóa ngay**: có thể là index phục vụ batch hiếm, dự phòng cho sự cố hoặc phụ thuộc của một phiên bản ứng dụng chưa được quan sát trong cửa sổ đo.
+If an index shows no frequent queries, **that alone is not enough to delete it immediately**: it may serve rare batch jobs, incident fallback, or an app version outside the observation window.
 
-### Bước 3 — Tìm quan hệ chồng lắp
+### Step 3 — Find Overlapping Relationships
 
-Ví dụ index `(tenantId)`, `(tenantId,status)`, `(tenantId,status,createdAt)`. Phân tích liệu index dài có thể thay index ngắn cho các mẫu query quan trọng hay không. Kiểm tra trường hợp `ORDER BY` thiếu khóa nằm giữa và ảnh hưởng `Fetch`/projection.
+For example, `(tenantId)`, `(tenantId,status)`, and `(tenantId,status,createdAt)`. Analyze whether a longer index can replace shorter ones for critical patterns. Check `ORDER BY` cases missing a middle key and `Fetch`/projection effects.
 
-### Bước 4 — Đánh giá lợi ích và chi phí
+### Step 4 — Evaluate Benefit vs. Cost
 
-Một bảng quyết định:
+A decision matrix:
 
-| Index | Mẫu query chính | Lợi ích đọc | Chi phí/cần quan sát | Quyết định giả định |
+| Index | Primary Query Pattern | Read Benefit | Cost / What to Watch | Tentative Decision |
 | --- | --- | --- | --- | --- |
-| `(tenantId,status,createdAt DESC)` | Danh sách đơn | Lọc/sort tốt | Thay đổi status và chi phí entry | Giữ nếu query nóng |
-| `(tenantId)` | Chỉ lọc tenant | Có thể quét nhẹ | Có thể chồng lắp | So sánh trước khi bỏ |
-| `(tenantId,status,createdAt DESC,total,currency)` | Danh sách có total | Giảm `Fetch` | Rộng, total có thể thay đổi | Benchmark |
-| `DISTINCT ARRAY item.sku` | Tìm đơn theo SKU | Lọc mảng | Nhiều entry khi item lớn | Giữ nếu tính năng quan trọng |
-| Partial `OPEN` | Dashboard đơn mở | Nhỏ hơn nếu OPEN ít | Ra/vào predicate khi trạng thái đổi | Giữ khi predicate ổn định |
+| `(tenantId,status,createdAt DESC)` | Order list | Good filter/sort | Status changes and entry cost | Keep if query is hot |
+| `(tenantId)` | Tenant-only filter | Light scan possible | May overlap | Compare before dropping |
+| `(tenantId,status,createdAt DESC,total,currency)` | List with total | Reduces `Fetch` | Wide, `total` can change | Benchmark |
+| `DISTINCT ARRAY item.sku` | Find orders by SKU | Array filtering | Many entries when items are large | Keep if feature is critical |
+| Partial `OPEN` | Open orders dashboard | Smaller if `OPEN` is rare | Enters/leaves predicate on status change | Keep when predicate is static |
 
-### Bước 5 — Thử thay đổi có kiểm soát
+### Step 5 — Test Changes Under Control
 
-Không xóa ngay index khi chưa biết các truy vấn phụ thuộc. Trước hết tạo thiết kế thay thế trên staging, kiểm chứng plan và workload; nếu cần đưa index mới vào production, dùng rollout có kiểm soát.
+Never delete an index before identifying dependent queries. First build the replacement design on staging, verify plans and workload; if introducing a new index in production, use a controlled rollout.
 
-### Bước 6 — Thu hồi và theo dõi
+### Step 6 — Retire and Monitor
 
-Khi đã xác nhận không còn phụ thuộc và có phương án khôi phục, gỡ index thông qua quy trình DDL được phê duyệt. Sau đó theo dõi query timeout, latency, scan, Index Service và đường ghi để phát hiện regression.
+Once confirmed zero dependencies remain and a recovery plan exists, drop the index via an approved DDL workflow. Afterward, monitor query timeouts, latency, scans, Index Service metrics, and the write path for regressions.
 
-## 16. Thêm index có kiểm soát trong production
+## 16. Adding Indexes Under Control in Production
 
-### 16.1. Thiết kế và dự toán trước khi tạo
+### 16.1. Design and Estimate Before Creating
 
-Một yêu cầu tạo index nên nêu:
+An index creation request should state:
 
-1. Keyspace chính xác và chủ sở hữu nghiệp vụ.
-2. Câu SQL++ thực cần tối ưu; đặc biệt `WHERE`, `ORDER BY`, `SELECT` và mức consistency.
-3. Index đề xuất: thứ tự khóa, partial predicate, array expression và projection.
-4. Dự kiến tác động đến dung lượng, mutation, write throughput và Index Service.
-5. Chỉ tiêu chấp nhận: query latency, số entry scan, write p95, tài nguyên.
-6. Cách triển khai, readiness gate, rollback và điều kiện bỏ index cũ.
+1. Exact keyspace and business owner.
+2. Actual SQL++ to optimize; specifically `WHERE`, `ORDER BY`, `SELECT`, and consistency level.
+3. Proposed index: key order, partial predicate, array expression, and projection.
+4. Expected impact on storage, mutations, write throughput, and Index Service.
+5. Acceptance criteria: query latency, scanned entries, write p95, resources.
+6. Deployment plan, readiness gate, rollback, and criteria for dropping old indexes.
 
-Không dùng lời hứa “thêm index chắc chắn nhanh hơn” thay cho tiêu chí đo được.
+Never substitute "adding an index is always faster" for measurable acceptance criteria.
 
-### 16.2. Chủ động điều phối build
+### 16.2. Proactively Orchestrate Builds
 
-Với cụm và phiên bản hỗ trợ, có thể tách khai báo khỏi build:
+On supporting clusters and versions, separate declaration from building:
 
 ```sql
 CREATE INDEX ix_orders_tenant_status_created_v2
@@ -715,7 +715,7 @@ ON `commerce`.`sales`.`orders`(
 WITH {"defer_build": true};
 ```
 
-Đến thời điểm được phê duyệt:
+At the approved window:
 
 ```sql
 BUILD INDEX ON `commerce`.`sales`.`orders`(
@@ -723,45 +723,45 @@ BUILD INDEX ON `commerce`.`sales`.`orders`(
 );
 ```
 
-Đợi index ở trạng thái khả dụng bằng `system:indexes`, với deadline và xử lý lỗi. Không chỉ `sleep` một khoảng cố định rồi bật endpoint.
+Wait for the index to become usable via `system:indexes` with a deadline and error handling. Never simply `sleep` a fixed interval and enable the endpoint.
 
-### 16.3. Expand → verify → switch → observe → contract
+### 16.3. Expand → Verify → Switch → Observe → Contract
 
 ```mermaid
 flowchart LR
-    A["Giữ index cũ"] --> B["Tạo/build index mới"]
-    B --> C["Online + EXPLAIN + đo tải"]
-    C --> D["Canary / bật query mới"]
-    D --> E["Theo dõi đọc và ghi"]
-    E --> F["Gỡ index cũ khi hết phụ thuộc"]
+    A["Keep old index"] --> B["Create/build new index"]
+    B --> C["Online + EXPLAIN + measure load"]
+    C --> D["Canary / enable new query"]
+    D --> E["Monitor reads and writes"]
+    E --> F["Drop old index when no dependencies remain"]
 ```
 
-**Expand:** giữ đường truy cập cũ trong lúc index mới build. **Verify:** so khớp `index_key`/`condition`, `online`, `EXPLAIN` và dữ liệu kiểm thử. **Switch:** bật query mới theo feature flag/canary nếu phù hợp. **Observe:** đo cả đọc và ghi, lag và tài nguyên. **Contract:** chỉ gỡ index cũ sau khi kiểm tra mọi phụ thuộc.
+**Expand:** keep the old access path while the new index builds. **Verify:** check `index_key`/`condition`, `online`, `EXPLAIN`, and test data. **Switch:** enable the new query via feature flag/canary if appropriate. **Observe:** measure both reads and writes, lag, and resources. **Contract:** drop the old index only after auditing all dependencies.
 
-### 16.4. Quyền DDL
+### 16.4. DDL Privileges
 
-Quản lý index là thao tác hạ tầng dữ liệu. Trong production, thường nên dùng tài khoản/pipeline triển khai có quyền DDL theo phạm vi, tách khỏi tài khoản runtime chỉ cần KV/Query. Spring Data Couchbase có cơ chế khai báo `@QueryIndexed`/`@CompositeQueryIndex` và `autoIndexCreation()` trong những phiên bản được hỗ trợ, nhưng không nên dựa vào khởi động của mọi replica ứng dụng để tự tạo index lớn không có kiểm soát.
+Index management is a data infrastructure operation. In production, use a scoped DDL deployment account/pipeline separate from runtime accounts needing only KV/Query. Spring Data Couchbase offers `@QueryIndexed`/`@CompositeQueryIndex` and `autoIndexCreation()` in supported versions, yet you should not rely on every application replica starting up to auto-create large indexes without control.
 
-Việc nhiều app instance cùng bootstrap có thể dẫn tới yêu cầu tạo trùng hoặc khó điều phối thời điểm build. Đừng dùng annotation như một hệ thống migration thay thế toàn bộ quy trình triển khai index.
+Multiple app instances bootstrapping simultaneously can trigger duplicate creation requests or make build timing hard to control. Never treat annotations as a migration system replacing your entire index deployment process.
 
-## 17. Bài thực hành: đọc nhanh hơn bao nhiêu, ghi đắt hơn bao nhiêu?
+## 17. Practice Exercise: How Much Faster Are Reads, How Much Costlier Are Writes?
 
-Mục tiêu: thực nghiệm với một collection và ít nhất ba loại index để xem **tổng chi phí** thay đổi ra sao. Không chạy DDL trên cụm production nếu chưa có quyền và quy trình phê duyệt.
+Goal: experiment on one collection with at least three index types to observe how **total cost** shifts. Never execute DDL on a production cluster without authorization and change approval.
 
-### 17.1. Chuẩn bị dataset
+### 17.1. Prepare Dataset
 
-Tạo data trong `commerce.sales.orders` với:
+Create data in `commerce.sales.orders` with:
 
-- Nhiều tenant có quy mô khác nhau.
-- `status` phân bố không đều giữa `OPEN`, `PAID` và `SHIPPED`.
-- Mỗi document có 1–50 phần tử `items`, một tỷ lệ SKU lặp.
-- Một tỷ lệ document được cập nhật `status`/`total` thường xuyên.
+- Multiple tenants of varying sizes.
+- Uneven `status` distribution across `OPEN`, `PAID`, and `SHIPPED`.
+- 1–50 `items` elements per document, with some repeated SKUs.
+- A steady rate of documents updating `status`/`total`.
 
-Nên có đủ dữ liệu để Query Profile và Index Service metrics phản ánh khác biệt, thay vì chỉ một vài chục document đều nằm trong cache.
+Ensure enough data so Query Profile and Index Service metrics reflect real differences rather than a few dozen cached documents.
 
-### 17.2. Baseline không có covering/array index mới
+### 17.2. Baseline Without New Covering/Array Indexes
 
-Giữ một index phù hợp với danh sách:
+Keep an index suited to the list query:
 
 ```sql
 CREATE INDEX ix_lab_orders_list_basic
@@ -770,7 +770,7 @@ ON `commerce`.`sales`.`orders`(
 );
 ```
 
-Chạy một query list:
+Run a list query:
 
 ```sql
 EXPLAIN
@@ -782,9 +782,9 @@ ORDER BY o.createdAt DESC
 LIMIT 20;
 ```
 
-Ghi plan, Query Profile và kết quả đo ghi dưới tải cố định: write p95, mutation throughput, CPU/IO Index Service, dung lượng index.
+Record the plan, Query Profile, and write measurements under constant load: write p95, mutation throughput, Index Service CPU/I/O, and index size.
 
-### 17.3. Thêm covering index
+### 17.3. Add a Covering Index
 
 ```sql
 CREATE INDEX ix_lab_orders_list_cover
@@ -793,9 +793,9 @@ ON `commerce`.`sales`.`orders`(
 );
 ```
 
-Sau khi build online, chạy lại query. Kiểm tra `Fetch`, `covers` và độ trễ. Đồng thời lặp workload ghi, nhất là update `status` hoặc `total`, để xem tác động đến Index Service/đường ghi. Không kết luận nếu workload trước/sau khác phân bố dữ liệu hoặc số request.
+Once built and online, rerun the query. Check `Fetch`, `covers`, and latency. Simultaneously repeat the write workload—especially updating `status` or `total`—to observe Index Service and write-path effects. Never draw conclusions if pre/post workloads differ in data distribution or request volume.
 
-### 17.4. Thêm array index
+### 17.4. Add an Array Index
 
 ```sql
 CREATE INDEX ix_lab_orders_items_sku
@@ -804,7 +804,7 @@ ON `commerce`.`sales`.`orders`(
 );
 ```
 
-Đo:
+Measure:
 
 ```sql
 EXPLAIN
@@ -815,9 +815,9 @@ WHERE ANY i IN o.items
       END;
 ```
 
-So sánh số entry/quy mô index khi nhóm document có 1, 10 và 50 phần tử; thử cập nhật mảng. Lưu ý `EXPLAIN` có thể chọn index khác nếu đã tồn tại; xác minh `IndexScan` thực và dùng Query Profile.
+Compare entry count and index size for documents with 1, 10, and 50 items; test array updates. Note that `EXPLAIN` may select another existing index; verify the actual `IndexScan` and use Query Profile.
 
-### 17.5. Thử partial index
+### 17.5. Test a Partial Index
 
 ```sql
 CREATE INDEX ix_lab_orders_open_tenant_created
@@ -828,44 +828,44 @@ WHERE `status` = "OPEN"
   AND `deleted` = FALSE;
 ```
 
-Chạy query phù hợp predicate và quan sát dung lượng index khi `OPEN` chỉ là một phần nhỏ tổng document. Cập nhật nhiều đơn `OPEN → PAID` để xem thay đổi entry và tài nguyên. Nhớ rằng query có trạng thái động không mặc nhiên dùng được partial index này.
+Run a query matching the predicate and inspect index size when `OPEN` is a small fraction of all documents. Update many orders `OPEN → PAID` to observe entry and resource changes. Remember that dynamic-status queries will not automatically use this partial index.
 
-### 17.6. Bảng kết quả cần điền sau khi chạy
+### 17.6. Results Table to Fill After Running
 
-| Cấu hình | Index được chọn | Query p95 | KV write p95 | Dung lượng index | Index Service CPU/I/O | Ghi chú |
+| Configuration | Chosen Index | Query p95 | KV Write p95 | Index Size | Index Service CPU/I/O | Notes |
 | --- | --- | --- | --- | --- | --- | --- |
-| Baseline | Chưa đo | Chưa đo | Chưa đo | Chưa đo | Chưa đo | Index đơn/ghép hiện có |
-| + Covering | Chưa đo | Chưa đo | Chưa đo | Chưa đo | Chưa đo | Thử giảm `Fetch` |
-| + Array | Chưa đo | Chưa đo | Chưa đo | Chưa đo | Chưa đo | Đánh giá nhiều item |
-| + Partial | Chưa đo | Chưa đo | Chưa đo | Chưa đo | Chưa đo | Thử trạng thái `OPEN` |
+| Baseline | Not measured | Not measured | Not measured | Not measured | Not measured | Existing single/composite index |
+| + Covering | Not measured | Not measured | Not measured | Not measured | Not measured | Test reducing `Fetch` |
+| + Array | Not measured | Not measured | Not measured | Not measured | Not measured | Evaluate many items |
+| + Partial | Not measured | Not measured | Not measured | Not measured | Not measured | Test `OPEN` status |
 
-**Không điền số giả là kết quả thực nghiệm.** Các ô “Chưa đo” giúp phân biệt dữ liệu cần thu thập với ví dụ lý thuyết.
+**Never enter fabricated numbers as experimental results.** "Not measured" cells distinguish data to be collected from theoretical examples.
 
-### 17.7. Thảo luận và quyết định
+### 17.7. Discussion and Decision
 
-Giả sử dữ liệu lab cho thấy covering index giúp list nhanh đáng kể, nhưng mức cải thiện nhỏ so với tài nguyên tăng và workload ghi vốn đang gần ngưỡng. Có nên giữ index? Câu trả lời phụ thuộc SLA, tải đọc/ghi thực và khả năng tăng capacity, không chỉ dựa vào kết quả một lần `EXPLAIN`.
+Suppose lab data shows the covering index noticeably speeds up the list query, yet the improvement is modest compared to the extra resource use while writes are already near capacity. Should you keep the index? The answer depends on SLAs, real read/write load, and capacity headroom—not on a single `EXPLAIN` result.
 
-Ngược lại, một partial index nhỏ phục vụ dashboard rất nóng có thể đạt tỷ lệ lợi ích/chi phí tốt dù cần duy trì entry khi trạng thái thay đổi. Cần đối chiếu **tần suất trạng thái chuyển**, tỷ lệ document thỏa predicate và độ trễ query.
+Conversely, a small partial index serving a very hot dashboard can yield an excellent cost/benefit ratio even with entry maintenance on status changes. Weigh **status transition frequency**, the fraction of matching documents, and query latency.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-1. Vì sao tạo thêm secondary index có thể cải thiện SQL++ nhưng tăng áp lực lên Index Service khi ghi?
-2. “GSI được cập nhật bất đồng bộ” khác gì việc `save(...)` thành công theo KV?
-3. Vì sao không thể khẳng định mọi mutation đều ghi lại toàn bộ mọi index?
-4. Index ghép dài hơn có luôn thay thế hiệu quả index chỉ chứa tiền tố của nó không? Hãy nêu một tình huống `ORDER BY`.
-5. Covering index giúp giảm `Fetch` nhưng có những chi phí bổ sung nào?
-6. Khi nào partial index giúp giảm kích thước index? Điều gì xảy ra khi document rời predicate?
-7. Vì sao array index trên một mảng 50 item có thể tốn hơn index scalar theo `tenantId`?
-8. Tại sao phải đo cả số lượng phần tử và giá trị phân biệt của mảng khi ước lượng array index?
-9. Index replica/partition ảnh hưởng thế nào đến sizing và khả năng vận hành?
-10. Khi một index không xuất hiện trong `EXPLAIN`, có đủ căn cứ xóa nó ngay không?
-11. Vì sao cần đo cả read p95, write p95, index disk/CPU và scan consistency wait?
-12. Khi nào `findById` qua KV có thể giúp tránh nhu cầu tạo một index chỉ để đọc trang chi tiết?
-13. Trong rolling deployment, tại sao phải giữ index cũ một thời gian sau khi đã tạo index mới?
-14. TTL, CAS và giao dịch có loại bỏ chi phí bảo trì index sau mutation thành công không?
+1. Why can adding more secondary indexes improve SQL++ queries while increasing write-time pressure on the Index Service?
+2. How does "GSIs are updated asynchronously" differ from `save(...)` succeeding at the KV layer?
+3. Why can't you claim every mutation rewrites every index in full?
+4. Does a longer composite index always effectively replace an index containing only its prefix? Give an `ORDER BY` counterexample.
+5. Covering indexes reduce `Fetch`, yet what additional costs do they introduce?
+6. When does a partial index reduce index size? What happens when a document leaves the predicate?
+7. Why can an array index on a 50-item array cost more than a scalar index on `tenantId`?
+8. Why must you measure both element counts and distinct values in arrays when sizing an array index?
+9. How do index replicas and partitions affect sizing and operations?
+10. When an index does not appear in `EXPLAIN`, is that enough evidence to drop it immediately?
+11. Why should you measure read p95, write p95, index disk/CPU, and scan consistency wait together?
+12. When can KV `findById` avoid the need to create an index just for reading a detail page?
+13. During a rolling deployment, why should you keep the old index for a period after creating the new index?
+14. Do TTL, CAS, and transactions eliminate index maintenance overhead after a committed mutation?
 
-## 19. Kết luận
+## 19. Conclusion
 
-**Thêm chỉ mục là một quyết định đánh đổi, không phải thao tác tối ưu không có chi phí.** Một secondary index phải được build, lưu trữ, cập nhật theo mutation, giám sát và quản lý vòng đời. Composite index có thể trùng chức năng, covering index có thể giảm `Fetch` nhưng tăng độ rộng, partial index giảm tập document được lập chỉ mục nhưng cần predicate phù hợp, còn array index có thể tạo nhiều entry cho một document.
+**Adding an index is a trade-off decision, not a cost-free optimization.** A secondary index must be built, stored, updated on mutations, monitored, and lifecycle-managed. Composite indexes can overlap in functionality, covering indexes reduce `Fetch` at the expense of width, partial indexes shrink the indexed set yet require matching predicates, and array indexes can produce multiple entries per document.
 
-Trong **Spring Data Couchbase**, hãy xuất phát từ SQL++ thực của repository, `@Query` và `CouchbaseTemplate`, xác định index được Query Service dùng bằng `EXPLAIN`, sau đó đo cả truy vấn đọc, đường ghi KV, tài nguyên Index Service và độ mới dữ liệu. Chỉ giữ những index có lợi ích đủ lớn đối với workload, quản lý mọi thay đổi bằng triển khai có kiểm soát và thu hồi index dư thừa sau khi đã xác minh các phụ thuộc. Đó là nền tảng để hệ thống vừa **đọc nhanh**, vừa **ghi ổn định**, có dung lượng và chi phí vận hành dự đoán được.
+In **Spring Data Couchbase**, start from the real SQL++ of repositories, `@Query`, and `CouchbaseTemplate`, identify which index the Query Service uses with `EXPLAIN`, and measure read queries, KV writes, Index Service resources, and data freshness together. Retain only indexes delivering clear value for your workload, manage every change via controlled rollouts, and retire redundant indexes only after auditing dependencies. That is the foundation for a system that achieves both **fast reads** and **stable writes** with predictable storage and operational costs.

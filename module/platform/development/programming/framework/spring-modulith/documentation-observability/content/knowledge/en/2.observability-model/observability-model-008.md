@@ -1,12 +1,12 @@
-# Định danh module trong dữ liệu quan sát
+# Module Identity in Observability Data
 
-## 1. Vì sao phải định danh module?
+## 1. Why Identify Modules?
 
-Trong ứng dụng Spring Boot được tổ chức theo **Spring Modulith**, nhiều *application module* cùng chạy trong một tiến trình. Các module vẫn có trách nhiệm nghiệp vụ và ranh giới phụ thuộc riêng: `orders` quản lý đơn hàng, `inventory` quản lý tồn kho và `notifications` gửi thông báo. Khi chỉ nhìn chỉ số toàn ứng dụng như thời gian đáp ứng HTTP hoặc CPU, chúng ta khó biết **module nào thực hiện công việc, module nào gọi module nào và lỗi xuất hiện tại ranh giới nào**.
+In a Spring Boot application organized with **Spring Modulith**, multiple *application modules* run inside the same process. Each module still has distinct business responsibilities and dependency boundaries: `orders` manages orders, `inventory` manages stock, and `notifications` sends notifications. Looking only at application-wide metrics such as HTTP response times or CPU makes it hard to tell **which module performed the work, which module called which, and at which boundary errors occurred**.
 
-**Định danh module trong dữ liệu quan sát** là gắn một định danh logic nhất quán với hoạt động thuộc một application module, để liên kết dữ liệu từ *module graph*, Spring Boot Actuator, metrics, traces, logs và việc xử lý domain event. Đây là một phần của mô hình quan sát trong chủ đề **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**: dùng tài liệu ranh giới module kết hợp với quan sát khi chạy để đối chiếu **kiến trúc dự kiến** và **tương tác thực tế**.
+**Module identity in observability data** attaches a consistent logical identifier to activity belonging to an application module so you can connect data across the *module graph*, Spring Boot Actuator, metrics, traces, logs, and domain event handling. This is part of the observability model in **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**: combining module-boundary documentation with runtime observability to compare **intended architecture** against **actual interactions**.
 
-Ví dụ, khi một yêu cầu đặt hàng chậm, thông tin `service.name=shop-app` chỉ cho biết ứng dụng đang chậm. Nếu các hoạt động liên quan còn được gắn `app.module=orders`, `app.module=inventory`, ta có thể khoanh vùng bước xử lý ở mỗi module. Trường `app.module` trong ví dụ là **quy ước minh họa do nhóm tự thiết kế**, không phải lời khẳng định Spring Modulith luôn sinh chính xác tên tag đó.
+For example, when an order request is slow, `service.name=shop-app` only tells you the application is slow. If related activities also carry `app.module=orders` and `app.module=inventory`, you can isolate each module's step. The `app.module` field in this example is an **illustrative convention designed by a team**, not a claim that Spring Modulith always emits that exact tag name.
 
 ```mermaid
 flowchart LR
@@ -19,29 +19,29 @@ flowchart LR
     Notify -.-> O3[Metrics / traces / logs]
 ```
 
-Nhìn từ góc độ vận hành, mục tiêu không chỉ là tìm thấy một chuỗi ký tự tên module. Mục tiêu là xác định chính xác **ai đang xử lý**, **ai khởi tạo tương tác**, **ai nhận tương tác** và **hoạt động nào thuộc cùng một lần xử lý nghiệp vụ**.
+From an operations standpoint, the goal is not merely to find a module-name string. The goal is to determine accurately **who is executing**, **who initiated the interaction**, **who received it**, and **which operations belong to the same business execution**.
 
-## 2. Định danh module là gì, khác gì các định danh khác?
+## 2. What Is a Module ID, and How Does It Differ from Other Identifiers?
 
-Một ứng dụng modular monolith có thể có các tầng định danh sau:
+A modular monolith application can have several layers of identifiers:
 
-| Định danh | Phạm vi | Ví dụ | Công dụng |
+| Identifier | Scope | Example | Purpose |
 | --- | --- | --- | --- |
-| **Service/application** | Ứng dụng hoặc workload được triển khai | `shop-app` | Xác định dịch vụ trong APM, metrics, tracing |
-| **Application module** | Ranh giới chức năng bên trong ứng dụng | `orders`, `inventory` | Nhóm hoạt động theo module logic |
-| **Operation** | Thao tác nghiệp vụ hoặc kỹ thuật | `place-order`, `reserve-stock` | Phân biệt các hoạt động bên trong module |
-| **Module source/target** | Hai đầu của một tương tác | `orders` → `inventory` | Phân tích các cạnh tương tác giữa module |
-| **Trace / span** | Một hành trình yêu cầu / một đoạn thực thi | `traceId`, `spanId` | Liên kết các bước cùng luồng xử lý |
-| **Event / correlation ID** | Một event hoặc yêu cầu nghiệp vụ cụ thể | `eventId`, `orderId` | Đối chiếu từng giao dịch, hỗ trợ retry |
-| **Instance** | Một bản chạy của ứng dụng | Pod/instance ID | Tìm vấn đề cục bộ ở một bản triển khai |
+| **Service/application** | Deployed application or workload | `shop-app` | Identifies the service in APM, metrics, and tracing |
+| **Application module** | Functional boundary inside the application | `orders`, `inventory` | Groups operations by logical module |
+| **Operation** | Business or technical operation | `place-order`, `reserve-stock` | Distinguishes operations within a module |
+| **Module source/target** | Both ends of an interaction | `orders` → `inventory` | Analyzes interaction edges between modules |
+| **Trace / span** | One request journey / one execution segment | `traceId`, `spanId` | Links steps belonging to the same execution flow |
+| **Event / correlation ID** | One specific event or business request | `eventId`, `orderId` | Reconciles individual transactions and supports retries |
+| **Instance** | One running replica of the application | Pod/instance ID | Pinpoints issues localized to a single deployment instance |
 
-**Module ID không đồng nghĩa với `service.name`.** Trong modular monolith, cả `orders` và `inventory` có thể cùng thuộc `service.name=shop-app`; chúng chưa chắc là hai dịch vụ triển khai độc lập. Cũng không nên dùng `traceId`, `orderId`, tên class hoặc số thứ tự bean làm định danh module: các giá trị đó phục vụ mục đích khác và thường biến động hoặc quá chi tiết.
+**A Module ID is not the same as `service.name`.** In a modular monolith, both `orders` and `inventory` can belong to `service.name=shop-app`; they do not have to be two independently deployed services. Nor should you use `traceId`, `orderId`, class names, or bean sequence numbers as module identifiers: those serve different purposes and are either dynamic or overly granular.
 
-Một module nên có **ID ổn định, duy nhất trong phạm vi ứng dụng và dễ ánh xạ về mô hình module**. Tên hiển thị có thể thân thiện hơn (`Quản lý đơn hàng`), nhưng dashboard và bộ lọc máy thường cần một ID nhất quán (`orders`). Việc đổi package, tên hiển thị hoặc cách cấu hình module cần đi kèm kiểm tra tác động đến dữ liệu quan sát lịch sử.
+A module should have an **ID that is stable, unique within the application, and easy to map back to the module model**. Display names can be friendlier (`Order Management`), whereas dashboards and machine filters usually need a consistent ID (`orders`). Changing packages, display names, or module configuration should include checking the impact on historical observability data.
 
-## 3. Lấy định danh từ mô hình Spring Modulith
+## 3. Deriving Identity from the Spring Modulith Model
 
-Spring Modulith xây dựng mô hình `ApplicationModules` từ cấu trúc code và quy ước hoặc khai báo application module của dự án. Đây là nguồn tham chiếu tự nhiên khi xác định danh sách module hợp lệ. Ví dụ:
+Spring Modulith constructs the `ApplicationModules` model from code structure and the project's application-module conventions or declarations. It is the natural source of truth when listing valid modules. For example:
 
 ```text
 com.example.shop
@@ -60,9 +60,9 @@ com.example.shop
         └── EmailGateway.java
 ```
 
-Với cách tổ chức module mặc định theo package con trực tiếp, mô hình thường nhận ra các module `orders`, `inventory`, `notifications`. Tuy nhiên, **ID thực tế phải được kiểm tra trong mô hình của dự án**, đặc biệt khi nhóm đã tùy biến phát hiện module hoặc cấu hình tên/ranh giới.
+With the default direct-subpackage module layout, the model typically detects `orders`, `inventory`, and `notifications`. However, **actual IDs must be verified against your project's model**, especially if your team customized module detection or configured names/boundaries.
 
-Có thể kiểm tra tính hợp lệ của cấu trúc và sinh tài liệu như sau:
+You can verify structural validity and generate documentation as follows:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -80,25 +80,25 @@ class ArchitectureTest {
 }
 ```
 
-`ShopApplication` là class ứng dụng tại package gốc. Ví dụ yêu cầu dependency test thích hợp cho Spring Modulith Core/Docs và phiên bản tương thích. `modules.verify()` kiểm tra những quy tắc kiến trúc mà framework hỗ trợ; `Documenter` sinh tài liệu cấu trúc từ cùng một mô hình. **Module graph là nguồn để kiểm tra danh tính và quan hệ tĩnh**, còn trace là bằng chứng một tương tác đã xảy ra khi chạy.
+`ShopApplication` is the root-package application class. This example requires appropriate test dependencies for Spring Modulith Core/Docs and compatible versions. `modules.verify()` checks architectural rules supported by the framework; `Documenter` generates structural documentation from the same model. **The module graph is the reference for verifying identity and static relationships**, while traces prove an interaction actually happened at runtime.
 
-Ở runtime, thành phần Actuator của Spring Modulith có thể công bố metadata module qua endpoint quản trị khi đã thêm dependency và bật exposure theo phiên bản đang sử dụng. Có thể đối chiếu danh sách module của ứng dụng đang chạy với tài liệu đã sinh. Tên endpoint, các trường JSON và khả năng truy vấn cụ thể cần kiểm tra theo phiên bản, tránh viết hệ thống giám sát phụ thuộc cứng vào một cấu trúc response chỉ thấy trong ví dụ.
+At runtime, Spring Modulith's Actuator component can expose module metadata through a management endpoint once dependencies are added and exposure is enabled for your version. You can compare the running application's module list with the generated docs. Verify exact endpoint names, JSON fields, and query capabilities against your version rather than hardcoding monitoring against an example response shape.
 
-### 3.1. Quy tắc ánh xạ nên được thống nhất
+### 3.1. Mapping Rules Should Be Standardized
 
-Ví dụ bảng quy ước nội bộ:
+Example internal convention table:
 
-| Mô hình module | ID trong dữ liệu quan sát | Tên hiển thị | Phạm vi trách nhiệm |
+| Module model | ID in observability data | Display name | Scope of responsibility |
 | --- | --- | --- | --- |
-| `orders` | `orders` | Đơn hàng | Tạo, cập nhật, hủy đơn |
-| `inventory` | `inventory` | Tồn kho | Kiểm tra và dự trữ hàng |
-| `notifications` | `notifications` | Thông báo | Email, thông báo nghiệp vụ |
+| `orders` | `orders` | Orders | Create, update, cancel orders |
+| `inventory` | `inventory` | Inventory | Check and reserve stock |
+| `notifications` | `notifications` | Notifications | Email, business notifications |
 
-Nếu dự án đổi tên module `notifications` thành `messaging`, cần quyết định rõ thời điểm và cách đổi nhãn quan sát, cập nhật truy vấn/dashboard và cân nhắc tính liên tục của số liệu lịch sử. Với ứng dụng có nhiều module, việc quản lý mapping tập trung giúp giảm lỗi đánh vần và tránh việc cùng một module bị gắn nhiều tên khác nhau.
+If a project renames `notifications` to `messaging`, decide clearly when and how to update observability labels, refresh queries/dashboards, and account for historical metric continuity. With many modules, centralized mapping management reduces typos and prevents the same module from appearing under multiple names.
 
-## 4. Mô hình dữ liệu quan sát có gắn module
+## 4. Observability Data Model with Module Identity
 
-Một cách thiết kế là tách **định danh cố định của thực thể được triển khai** và **ngữ cảnh của từng hoạt động**:
+One design approach separates **the fixed identity of the deployed workload** from **per-operation context**:
 
 ```text
 Resource / workload:
@@ -121,29 +121,29 @@ Correlation (trace/log/event record):
   eventId = <event ID>
 ```
 
-`service.name` là khóa quen thuộc trong hệ sinh thái OpenTelemetry để nhận diện service. Các khóa `app.module`, `app.operation`, `source.module`, `target.module` trong bảng là **schema đề xuất cho ứng dụng**, không phải semantic convention chính thức bắt buộc của OpenTelemetry hoặc tên tag được Spring Modulith bảo đảm tự phát ra. Nếu thư viện phiên bản dự án đã cung cấp module attribute khác, nên ưu tiên kiểm tra và tái sử dụng nó hoặc chuẩn hóa ở tầng thu thập dữ liệu, tránh cùng một ý nghĩa nhưng có nhiều nhãn.
+`service.name` is the standard key in the OpenTelemetry ecosystem for identifying a service. The keys `app.module`, `app.operation`, `source.module`, and `target.module` in the listing above are an **application-level proposed schema**, not mandatory official OpenTelemetry semantic conventions or tag names guaranteed to be emitted by Spring Modulith. If your library version already provides another module attribute, prefer inspecting and reusing it—or normalizing at the collection layer—to avoid multiple labels for the same concept.
 
-Một số nguyên tắc thiết kế schema:
+Several schema design principles:
 
-1. **Cùng một module, cùng một ID ở mọi nguồn**: bảng điều khiển metrics, trace, log và catalog kiến trúc phải tìm được nhau.
-2. **Phân biệt module hiện tại và hai đầu tương tác**: span đang chạy tại `inventory` có `app.module=inventory`, dù lời gọi được khởi tạo từ `orders`.
-3. **Không biến metadata động thành danh tính module**: `orderId`, mã người dùng, email, request ID và timestamp không phải module ID.
-4. **Định nghĩa rõ thế nào là một hoạt động**: ví dụ `place-order` là operation nghiệp vụ, không nhất thiết là một tên phương thức Java cụ thể.
-5. **Duy trì khả năng giải thích dữ liệu cũ**: nếu đổi ID hoặc tách/gộp module, ghi nhận thay đổi trong tài liệu kiến trúc.
+1. **Same module, same ID everywhere**: metrics dashboards, traces, logs, and architecture catalogs must align.
+2. **Distinguish the active module from interaction endpoints**: a span executing inside `inventory` carries `app.module=inventory`, even if the call originated from `orders`.
+3. **Never turn dynamic metadata into module identity**: `orderId`, user IDs, emails, request IDs, and timestamps are not module IDs.
+4. **Define clearly what an operation is**: e.g., `place-order` is a business operation, not necessarily a specific Java method name.
+5. **Preserve interpretability of historical data**: when renaming IDs or splitting/merging modules, record changes in architectural documentation.
 
-## 5. Đưa module ID vào metrics
+## 5. Adding Module IDs to Metrics
 
-Metric hỗ trợ phân tích xu hướng: tỷ lệ lỗi, throughput, độ trễ trung bình hoặc phân vị, số event xử lý. Nhãn module giúp phân tích các chỉ số đó theo ranh giới nghiệp vụ.
+Metrics support trend analysis: error rates, throughput, average or percentile latencies, and processed event counts. Module labels let you slice those indicators along business boundaries.
 
-Giả sử nhóm tự định nghĩa timer `shop.module.operation` với tag `app.module`:
+Suppose a team defines a `shop.module.operation` timer tagged with `app.module`:
 
-| Metric | `app.module` | `app.operation` | Ý nghĩa |
+| Metric | `app.module` | `app.operation` | Meaning |
 | --- | --- | --- | --- |
-| `shop.module.operation` | `orders` | `place-order` | Độ trễ tạo đơn |
-| `shop.module.operation` | `inventory` | `reserve-stock` | Độ trễ dự trữ hàng |
-| `shop.module.operation` | `notifications` | `send-email` | Độ trễ gửi thông báo |
+| `shop.module.operation` | `orders` | `place-order` | Order placement latency |
+| `shop.module.operation` | `inventory` | `reserve-stock` | Stock reservation latency |
+| `shop.module.operation` | `notifications` | `send-email` | Notification delivery latency |
 
-Thông qua Micrometer Observation, có thể bổ sung low-cardinality key values cho một hoạt động cần theo dõi riêng:
+Using Micrometer Observation, you can attach low-cardinality key values to a specifically tracked operation:
 
 ```java
 package com.example.shop.orders;
@@ -166,17 +166,17 @@ class OrderCommandService {
             .lowCardinalityKeyValue("app.module", "orders")
             .lowCardinalityKeyValue("app.operation", "place-order")
             .observe(() -> {
-                // Xử lý nghiệp vụ tạo đơn hàng.
+                // Business logic for placing an order.
             });
     }
 }
 ```
 
-Đây là ví dụ **instrumentation thủ công** bằng Micrometer; nó không có nghĩa Spring Modulith yêu cầu mọi service phải viết đoạn code này. Khi có `spring-modulith-observability`, framework có thể instrument các điểm vào module được hỗ trợ. Nên kiểm tra observation hiện có và các tag thực tế trước khi tự bọc thêm, nếu không có thể tạo span/metric trùng lặp hoặc làm sai thống kê.
+This is an example of **manual instrumentation** using Micrometer; it does not mean Spring Modulith requires every service to write this boilerplate. With `spring-modulith-observability`, the framework can instrument supported module entry points. Inspect existing observations and actual tags before adding manual wrappers to avoid duplicate spans/metrics or skewed statistics.
 
-**Low cardinality** nghĩa là số lượng giá trị có giới hạn tương đối nhỏ và ổn định. `orders`, `inventory`, `place-order`, `success`, `failure` thích hợp hơn ID từng đơn hàng. Gắn `orderId` vào metric label có thể tạo một chuỗi thời gian mới cho gần như mọi yêu cầu, tăng chi phí lưu trữ và làm truy vấn chậm. Với trace hoặc log, correlation ID có thể hữu ích, nhưng vẫn phải xem xét dữ liệu nhạy cảm và chính sách thu thập.
+**Low cardinality** means a relatively small, stable set of values. `orders`, `inventory`, `place-order`, `success`, and `failure` are far better choices than per-order IDs. Putting `orderId` into metric labels can generate a new time series for nearly every request, driving up storage costs and slowing queries. In traces or logs, correlation IDs can be helpful, subject to data sensitivity and collection policies.
 
-Ví dụ truy vấn PromQL *minh họa* cho một timer Micrometer tự định nghĩa sau khi được xuất sang Prometheus:
+*Illustrative* PromQL query for a custom Micrometer timer exported to Prometheus:
 
 ```promql
 sum by (app_module) (
@@ -184,11 +184,11 @@ sum by (app_module) (
 )
 ```
 
-Truy vấn này chỉ áp dụng nếu ứng dụng **thực sự xuất** metric theo tên `shop_module_operation_seconds_count` và nhãn đã được chuẩn hóa thành `app_module`. Bộ chuyển tên Micrometer/Prometheus, cấu hình timer và phiên bản có thể làm tên khác đi. Cần xem dữ liệu tại `/actuator/prometheus` hoặc backend thực tế trước khi tạo dashboard. Metric timer cũng không tự trở thành histogram phân vị nếu chưa bật cấu hình phân phối tương ứng.
+This query applies only if the application **actually exports** a metric named `shop_module_operation_seconds_count` with labels normalized to `app_module`. Micrometer/Prometheus naming converters, timer settings, and library versions can alter exact names. Check `/actuator/prometheus` or your actual backend before building dashboards. Nor does a timer automatically provide percentile histograms unless distribution statistics are enabled.
 
-## 6. Đưa module ID vào tracing
+## 6. Adding Module IDs to Tracing
 
-Distributed tracing mô tả hành trình của một yêu cầu bằng **trace** và **span**. Khi mọi span liên quan có module ID, ta có thể xác định phần nào của thời gian xử lý thuộc module nào, và thao tác nào đã vượt ranh giới module.
+Distributed tracing captures a request's journey through **traces** and **spans**. When relevant spans carry module IDs, you can tell how much processing time belongs to each module and which operations crossed module boundaries.
 
 ```text
 trace: HTTP POST /orders                     service=shop-app
@@ -199,22 +199,22 @@ trace: HTTP POST /orders                     service=shop-app
         └── span: consume OrderPlaced        module=notifications
 ```
 
-Đây là sơ đồ logic nhằm giải thích ý nghĩa của nhãn module. **Không mặc định** các span hoặc quan hệ cha–con trên đều được sinh ra tự động: còn phụ thuộc vào nơi instrument, sampling, cách thực thi sự kiện và context propagation.
+This is a logical diagram explaining the meaning of module labels. **Do not assume** all spans or parent–child edges above are auto-generated: actual output depends on instrumentation coverage, sampling, event execution style, and context propagation.
 
-Với stack Spring Boot, Spring Modulith Observability kết hợp Micrometer Observation và tracing bridge phù hợp để theo dõi tương tác ở những điểm mà thư viện hỗ trợ. Tùy phiên bản, tên span và các key tag do framework sinh ra có thể khác schema ví dụ ở đây. Cần kiểm tra trace thực tế trong collector để xác nhận module identity xuất hiện ở đâu, được đặt tại span nào, và có nhất quán qua các phiên bản không.
+In a Spring Boot stack, Spring Modulith Observability combines Micrometer Observation with an appropriate tracing bridge to track interactions at framework-supported points. Depending on version, framework-generated span names and tag keys may differ from the example schema here. Inspect real traces in your collector to confirm where module identity appears, which spans carry it, and whether it stays consistent across upgrades.
 
-Để một trace hữu ích cho việc kiểm chứng module, hãy đặt các câu hỏi:
+To make traces useful for module verification, ask:
 
-- **Span gắn đúng module thực thi chưa?** Listener trong `inventory` phải được nhận diện là hoạt động `inventory`, dù trace bắt đầu tại `orders`.
-- **Có thấy chuyển tiếp qua module không?** Nếu logic đi từ `orders` sang `inventory`, trace đủ chi tiết để biểu diễn điểm chuyển đó chưa?
-- **Có trường hợp một span đại diện cho nhiều module không?** Khi đó cần lựa chọn ranh giới span hợp lý thay vì dùng một module label đánh đồng toàn bộ request.
-- **Thiếu span vì logic không chạy hay vì instrumentation/sampling?** Không có dấu vết không đủ để kết luận không có tương tác.
+- **Are spans tagged with the actual executing module?** A listener in `inventory` should be identified as `inventory` work, even though the trace began in `orders`.
+- **Are cross-module transitions visible?** When logic flows from `orders` to `inventory`, is trace granularity sufficient to show that handoff?
+- **Does a single span represent multiple modules?** If so, pick sensible span boundaries rather than slapping one module label across the entire request.
+- **Is a span missing because logic didn't run or due to instrumentation/sampling?** Absence of a trace does not prove absence of interaction.
 
-Một lời gọi bị lộ trong trace có thể gợi ý phụ thuộc bất thường, nhưng **trace không tự chứng minh vi phạm quy tắc module**. Cần so sánh với `ApplicationModules`, module graph và kết quả `modules.verify()` để xác định quan hệ được phép hay không.
+A call surfaced in a trace may hint at an unexpected dependency, yet **traces alone do not prove module-rule violations**. Compare against `ApplicationModules`, the module graph, and `modules.verify()` results to determine whether a relationship is allowed.
 
-## 7. Đưa module ID vào logs
+## 7. Adding Module IDs to Logs
 
-Logs giúp điều tra một lỗi cụ thể bằng timestamp, exception, thông tin nghiệp vụ và correlation key. Các trường thường hữu ích gồm:
+Logs help investigate specific failures with timestamps, exceptions, business details, and correlation keys. Useful fields typically include:
 
 ```json
 {
@@ -228,27 +228,27 @@ Logs giúp điều tra một lỗi cụ thể bằng timestamp, exception, thôn
 }
 ```
 
-Cấu trúc trên là ví dụ log chuẩn hóa, không phải định dạng được Spring Boot hoặc Spring Modulith mặc định bảo đảm. Một ứng dụng có thể dùng MDC, JSON encoder, tracing integration hoặc bộ thu thập log để cung cấp các trường tương đương.
+The structure above is an example normalized log format, not a format guaranteed by default by Spring Boot or Spring Modulith. Applications can use MDC, JSON encoders, tracing integrations, or log collectors to supply equivalent fields.
 
-Nếu cần gắn module vào MDC trong một đoạn xử lý đồng bộ, có thể làm rõ phạm vi để tránh rò rỉ giá trị sang request khác:
+If you need to attach a module tag to MDC within a synchronous block, scope it cleanly so values never leak into subsequent requests:
 
 ```java
 import org.slf4j.MDC;
 
 void reserveStock() {
     try (var ignored = MDC.putCloseable("app.module", "inventory")) {
-        // Các log phát sinh trong phạm vi này mang nhãn module.
+        // Logs emitted in this scope carry the module label.
     }
 }
 ```
 
-Với thread pool, context MDC có thể được tái sử dụng sai nếu không đặt và xóa đúng phạm vi; `putCloseable` xóa khóa vừa đặt khi kết thúc block, tránh để sót nhãn trong thread. Nếu khóa đã có giá trị trước đó, cần lưu và khôi phục giá trị cũ một cách tường minh khi nghiệp vụ đòi hỏi lồng context. Khi thực thi bất đồng bộ, cấu hình truyền context tại executor/listener cần được kiểm tra riêng. Không giả định mọi logger/encoder đều tự đưa MDC ra log nếu chưa cấu hình pattern hoặc structured logging.
+With thread pools, MDC context can be reused improperly if not scoped and cleared accurately; `putCloseable` removes the added key when exiting the block, preventing stale labels on worker threads. If the key may already have an earlier value, explicitly save and restore the prior value when business logic nests contexts. For async execution, verify context propagation on executors/listeners separately. Never assume loggers/encoders print MDC fields unless your log pattern or structured logging encoder is configured to include them.
 
-Định danh module nên hỗ trợ tìm kiếm logs theo `app.module=inventory` và `traceId=<id>`, không cần nhúng thông tin định danh người dùng vào metric tag. Log còn cần phân biệt hoạt động nghiệp vụ với lỗi kỹ thuật, đặc biệt khi listener đang retry và cùng event được xử lý nhiều lần.
+Module identity should support log searches by `app.module=inventory` and `traceId=<id>` without stuffing user identifiers into metric tags. Logs should also distinguish normal business activity from technical errors, especially when listeners retry and process the same event multiple times.
 
-## 8. Domain event: một sự kiện có nhiều module liên quan
+## 8. Domain Events: One Event, Multiple Involved Modules
 
-Ví dụ `orders` phát `OrderPlaced`; `inventory` dự trữ hàng, `notifications` gửi thư. Cùng một event có thể được nhiều listener xử lý, do đó phải phân biệt **module phát (producer/source)** và **module tiêu thụ (consumer/target)**.
+For instance, `orders` publishes `OrderPlaced`; `inventory` reserves stock, and `notifications` sends email. One event can be processed by multiple listeners, so distinguish the **publishing module (producer/source)** from each **consuming module (consumer/target)**.
 
 ```mermaid
 sequenceDiagram
@@ -263,7 +263,7 @@ sequenceDiagram
     N-->>E: completion / outcome
 ```
 
-Nếu ở log xử lý event của `inventory` chỉ sao chép nguyên `app.module=orders` từ producer, dữ liệu sẽ **gán sai module thực thi**. Mô hình có thể là:
+If event-handling logs in `inventory` blindly copy `app.module=orders` from the producer, telemetry **misattributes the executing module**. A clearer model is:
 
 ```text
 Publish:
@@ -284,22 +284,22 @@ Consume at notifications:
   target.module = notifications
 ```
 
-Với metric, `source.module`, `target.module`, `event.type`, `outcome` có thể là các tag ít giá trị nếu danh sách module và event đã được quản lý chặt. `eventId` hay `orderId` nên dùng để đối chiếu record hoặc trace, không đưa vào nhãn metrics.
+For metrics, `source.module`, `target.module`, `event.type`, and `outcome` can serve as low-cardinality tags when modules and events are tightly controlled. `eventId` or `orderId` should correlate records or traces, never metric labels.
 
-**Đếm publication khác với đếm delivery/completion**: một `OrderPlaced` được phát một lần nhưng có thể dẫn đến hai lần tiêu thụ bởi hai listener độc lập. Không nên dùng số event publish trừ số xử lý listener làm “số event thất lạc” khi chưa định nghĩa mẫu số và kỳ vọng chính xác. Nếu dùng cơ chế Event Publication Registry của Spring Modulith, cần đối chiếu trạng thái publication với cấu hình persistence, transaction và chiến lược retry đang sử dụng. Sự tồn tại của registry không đảm bảo hiệu ứng ngoài tiến trình diễn ra chính xác một lần.
+**Counting publications differs from counting deliveries/completions**: a single `OrderPlaced` publication can lead to two consumptions by two independent listeners. Never subtract listener executions from published events and treat the difference as "lost events" without defining the exact denominator and expectations. When using Spring Modulith's Event Publication Registry, compare publication status against your persistence, transaction, and retry configuration. Having a registry does not guarantee out-of-process side effects happen exactly once.
 
-## 9. Context propagation qua ranh giới đồng bộ và bất đồng bộ
+## 9. Context Propagation Across Synchronous and Asynchronous Boundaries
 
-Trace context giúp nối các thao tác trong cùng hành trình xử lý. Đối với lời gọi đồng bộ trên cùng thread, context thường được duy trì thông qua cơ chế instrumentation. Khi chuyển sang `@Async`, `Executor`, thread pool hoặc thông điệp/event xử lý trễ, trace/log correlation có thể mất nếu không truyền ngữ cảnh thích hợp.
+Trace context connects operations within the same execution journey. For synchronous calls on a single thread, instrumentation usually maintains context automatically. When handing off to `@Async`, an `Executor`, a thread pool, or delayed messages/events, trace and log correlation can break unless context is propagated appropriately.
 
-Điểm quan trọng là **trace context và module context có ý nghĩa khác nhau**:
+Crucially, **trace context and module context have different meanings**:
 
-- `traceId` nhằm liên kết các bước; thường cần được truyền qua ranh giới async khi phù hợp.
-- `app.module` mô tả **module hiện đang thực thi**; nó phải được xác định lại tại entry point của module đích, không mặc định kế thừa giá trị của module nguồn.
-- `source.module` mô tả nơi khởi tạo tương tác; có thể cần truyền qua event payload hoặc metadata khi phục vụ phân tích luồng.
-- Với event được lưu và xử lý lại sau thời gian dài, correlation ID hoặc span link có thể phù hợp hơn việc cố duy trì quan hệ span cha–con trực tiếp.
+- `traceId` links steps together; it typically needs to propagate across async boundaries when appropriate.
+- `app.module` describes **the currently executing module**; it must be re-established at the target module's entry point rather than blindly inherited from the source module.
+- `source.module` describes where the interaction originated; it may be passed via event payload or metadata for flow analysis.
+- For persisted events reprocessed long after publication, a correlation ID or span link may fit better than forcing a direct parent–child span link.
 
-Một luồng đầy đủ:
+A complete flow:
 
 ```mermaid
 flowchart TD
@@ -310,64 +310,64 @@ flowchart TD
     D --> F[notifications / app.module=notifications]
 ```
 
-Micrometer Context Propagation, cấu hình executor phù hợp và các tích hợp tracing của Spring có thể giúp mang ngữ cảnh qua luồng bất đồng bộ. Tuy nhiên, cần xác nhận **executor thực sự được listener sử dụng**, cách dữ liệu được chuyển qua event broker nếu có và thời điểm xử lý lại. Dù trace context được truyền thành công, module ID vẫn cần đúng với nơi chạy ở mỗi bước.
+Micrometer Context Propagation, properly configured executors, and Spring tracing integrations help carry context across async flows. Even so, verify **which executor the listener actually uses**, how metadata crosses any event broker, and replay timing. Even when trace context propagates successfully, module identity must still match the module executing at each step.
 
-## 10. Dùng danh tính module để đối chiếu graph và hành vi thực tế
+## 10. Using Module Identity to Reconcile the Graph and Runtime Behavior
 
-Module graph diễn tả các quan hệ phụ thuộc từ mã nguồn. Dữ liệu runtime quan sát được các tương tác đã xảy ra trong một khoảng thời gian và trong phạm vi instrumentation/sampling. Khi dùng chung module ID, ta có thể lập bảng đối chiếu:
+The module graph depicts dependencies derived from source code. Runtime data observes interactions that actually occurred within a time window and within instrumentation/sampling coverage. Using a shared module ID, you can build a reconciliation table:
 
-| Câu hỏi kiểm chứng | Nguồn chính | Diễn giải |
+| Verification question | Primary source | Interpretation |
 | --- | --- | --- |
-| `orders` có được phép phụ thuộc `inventory` không? | Module model, `verify()`, tài liệu graph | Quy tắc và phụ thuộc tĩnh |
-| Một request đi qua `orders` rồi `inventory` thật không? | Trace có module identity | Đường đi của request đã được quan sát |
-| Có bao nhiêu lần dự trữ hàng và độ trễ thế nào? | Metric có module/operation | Xu hướng theo thời gian |
-| Listener nào thất bại khi xử lý `OrderPlaced`? | Log, trace, event status | Điều tra tình huống cụ thể |
-| Hệ thống chạy đúng phiên bản graph nào? | Build metadata, module docs, Actuator | Gắn dữ liệu runtime với đúng bản triển khai |
+| Is `orders` allowed to depend on `inventory`? | Module model, `verify()`, graph docs | Rules and static dependencies |
+| Did a request actually go through `orders` then `inventory`? | Traces with module identity | Observed request path |
+| How many stock reservations occurred and what is their latency? | Metrics by module/operation | Trends over time |
+| Which listener failed while handling `OrderPlaced`? | Logs, traces, event status | Root-cause investigation of an incident |
+| Which graph version is the running system executing? | Build metadata, module docs, Actuator | Ties runtime signals to the exact deployed version |
 
-Ví dụ graph cho biết `orders` chỉ phát event để module khác tiêu thụ, nhưng trace lại cho thấy nhiều hoạt động trực tiếp vào bean nội bộ của `inventory`. Đây là **dấu hiệu để kiểm tra code và thiết kế dependency**. Cần nhớ trace chỉ ghi được những phần đã instrument; một cạnh không thấy trong trace không đồng nghĩa cạnh đó không tồn tại.
+For example, the graph states `orders` only emits events for other modules to consume, yet traces show frequent direct calls into an internal bean of `inventory`. That is a **signal to inspect code and dependency design**. Keep in mind traces capture only instrumented paths; an edge absent from traces does not mean that edge does not exist.
 
-Không nên gọi số lần chuyển module là “số vi phạm kiến trúc”: tương tác giữa module có thể hoàn toàn hợp lệ. Chỉ khi quan hệ cụ thể trái với quy tắc module mới gọi là vi phạm; `modules.verify()` và review code vẫn là công cụ chủ yếu để đánh giá tính hợp lệ của dependency.
+Do not label cross-module transitions as "architecture violations": module interactions can be completely legitimate. Only relationships violating module rules count as violations; `modules.verify()` and code reviews remain the primary tools for validating dependency compliance.
 
-## 11. Thực hành: thiết lập và kiểm tra định danh nhất quán
+## 11. Practice: Establishing and Verifying Consistent Identity
 
-Giả sử ứng dụng có ba module `orders`, `inventory`, `notifications`. Có thể thực hiện quy trình sau:
+Suppose an application has three modules: `orders`, `inventory`, and `notifications`. Follow this workflow:
 
-| Bước | Hành động | Kết quả kỳ vọng |
+| Step | Action | Expected result |
 | --- | --- | --- |
-| 1. Xác nhận mô hình | Dùng `ApplicationModules` và tài liệu được sinh để chốt module ID | Danh sách module ổn định, không trùng |
-| 2. Xác nhận runtime | So sánh metadata Actuator (nếu đã bật) với graph của cùng bản chạy | Metadata thống nhất với phiên bản triển khai |
-| 3. Kiểm tra instrumentation có sẵn | Bật Spring Modulith Observability, Micrometer và tracing/exporter tương thích | Biết chính xác span và tag nào đã được sinh |
-| 4. Chuẩn hóa tên | Quy định module ID cho metrics, traces, logs và event | Một module xuất hiện dưới một ID |
-| 5. Chạy luồng đặt hàng | Gửi một yêu cầu tạo đơn, quan sát `OrderPlaced` | Thấy `orders` là producer và các listener thuộc module đích |
-| 6. Kiểm tra async | Đối chiếu trace ID, correlation và giá trị module tại listener | Trace có liên kết phù hợp; module đích không bị gắn nhầm module nguồn |
-| 7. Kiểm tra metric cardinality | Xem nhãn thực xuất ra backend | Không có `orderId`, `userId`, `eventId` dưới dạng nhãn metrics |
-| 8. Tạo lỗi có kiểm soát | Cho một listener ném exception ở môi trường test | Xác định được module, event type và outcome thất bại |
+| 1. Confirm the model | Use `ApplicationModules` and generated docs to lock down module IDs | Stable, duplicate-free module list |
+| 2. Confirm runtime | Compare Actuator metadata (if enabled) with the same build's graph | Metadata matches deployed version |
+| 3. Check available instrumentation | Enable Spring Modulith Observability, Micrometer, and compatible tracing/exporters | Know exactly which spans and tags are emitted |
+| 4. Standardize names | Define module IDs across metrics, traces, logs, and events | Each module appears under a single consistent ID |
+| 5. Run the order flow | Send a create-order request and observe `OrderPlaced` | `orders` appears as producer and listeners belong to target modules |
+| 6. Verify async | Check trace IDs, correlation, and module values inside listeners | Traces link appropriately; target modules are not mislabeled as the source module |
+| 7. Audit metric cardinality | Inspect labels exported to the backend | No `orderId`, `userId`, or `eventId` appears as metric labels |
+| 8. Inject controlled failures | Have a listener throw an exception in a test environment | Failed module, event type, and outcome are clearly identifiable |
 
-Kịch bản chẩn đoán cụ thể:
+Concrete diagnostic scenario:
 
-1. Dashboard cho thấy độ trễ `app.module=inventory` tăng trong khi tỷ lệ HTTP thành công vẫn cao.
-2. Truy trace của một yêu cầu đặt hàng cùng khoảng thời gian và tìm span `reserve-stock` để xem nguyên nhân.
-3. Lọc log theo `app.module=inventory` và correlation ID, kiểm tra timeout hoặc lỗi database.
-4. Nếu sự cố phát sinh ở listener event bất đồng bộ, kiểm tra trạng thái publication/retry; HTTP trả về trước không chứng minh listener đã xong.
-5. Đối chiếu module graph để xác nhận `inventory` đang xử lý qua hợp đồng công khai và không bị truy cập xuyên vào package nội bộ.
+1. Dashboards show latency for `app.module=inventory` rising while HTTP success rates remain high.
+2. Pull a trace from an order request in that same time window and inspect the `reserve-stock` span for clues.
+3. Filter logs by `app.module=inventory` and correlation ID to check for timeouts or database errors.
+4. If the issue happens inside an async event listener, inspect publication/retry status; an earlier HTTP response does not prove the listener succeeded.
+5. Cross-check the module graph to confirm `inventory` interacts through public contracts without unauthorized access into internal packages.
 
-Đây là cách **định danh module trở thành khóa nối dữ liệu**: từ kiến trúc tĩnh đến báo cáo vận hành và một lần điều tra lỗi cụ thể.
+This is how **module identity becomes the join key across data**: linking static architecture, operational dashboards, and individual incident investigations.
 
-## 12. Sai lầm thường gặp
+## 12. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dùng `service.name` như tên module | Không phân biệt được module trong cùng ứng dụng | Giữ tên service cho workload; thêm chiều module khi cần |
-| Gắn module ID theo tên class hoặc phương thức | Nhãn thay đổi khi refactor, dashboard phân mảnh | Dùng định danh logic của application module |
-| Sao chép module nguồn sang toàn bộ listener | Trace/log gán nhầm chi phí cho module phát event | Phân biệt `app.module`, `source.module`, `target.module` |
-| Tưởng tất cả module tự động có cùng tag | Thiếu dữ liệu hoặc truy vấn sai sau nâng phiên bản | Xem observation/span/metric thực tế và tài liệu phiên bản |
-| Đưa ID đơn hàng vào nhãn metrics | Cardinality lớn, tốn tài nguyên | Dùng ID để correlation trong log/trace theo chính sách |
-| Coi trace thiếu span là bằng chứng không có lời gọi | Kết luận kiến trúc sai do sampling/instrumentation | Kết hợp static graph, verification và kiểm tra instrument |
-| Cho rằng cùng trace nghĩa là cùng module | Mọi span bị gán `orders` dù đã vào `inventory` | Tính lại module context tại ranh giới module |
-| Đổi module ID mà không cập nhật truy vấn | Mất tính liên tục dashboard và cảnh báo | Quản lý thay đổi ID và mapping theo version |
+| Using `service.name` as module name | Cannot distinguish modules inside the same application | Keep service name for workload; add a module dimension where needed |
+| Deriving module ID from class or method names | Labels break during refactors, fragmenting dashboards | Use the logical identifier of the application module |
+| Copying source module onto all listeners | Traces/logs misattribute costs to the publishing module | Distinguish `app.module`, `source.module`, and `target.module` |
+| Assuming every module automatically shares identical tags | Missing data or broken queries after upgrades | Inspect actual observations/spans/metrics and version docs |
+| Putting order IDs into metric labels | High cardinality, wasted resources | Keep IDs for trace/log correlation per data policies |
+| Treating missing spans as proof of no call | Wrong architectural conclusions due to sampling/instrumentation | Combine static graph, verification, and instrumentation checks |
+| Assuming same trace means same module | All spans labeled `orders` even after entering `inventory` | Recompute/re-apply module context at module boundaries |
+| Renaming module IDs without updating queries | Breaks dashboard and alert continuity | Version and manage ID changes and mappings |
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-Định danh module là **khóa nối giữa cấu trúc Spring Modulith và dữ liệu observability**. Muốn dùng khóa đó hiệu quả, cần bắt đầu từ module model, đặt quy ước ID ổn định, phân biệt nó với service/trace/event ID và áp dụng thống nhất qua metrics, tracing, logs cùng event lifecycle.
+Module identity is the **join key between Spring Modulith structure and observability data**. To use it effectively, start from the module model, define stable ID conventions, keep module IDs distinct from service/trace/event IDs, and apply them consistently across metrics, tracing, logs, and event lifecycles.
 
-Khi có tương tác bất đồng bộ, điều quan trọng là truyền đúng **correlation context** và xác định lại **module đang thực thi** tại điểm nhận. Cuối cùng, bằng chứng runtime chỉ phản ánh phần đã được quan sát; để kiểm chứng ranh giới kiến trúc, luôn đối chiếu với module graph và các bài kiểm tra Spring Modulith thay vì chỉ dựa vào một dashboard hoặc một trace.
+When interactions are asynchronous, propagate **correlation context** accurately while re-establishing the **active executing module** on the receiving side. Finally, runtime evidence reflects only what was observed; to verify architectural boundaries, always cross-check against the module graph and Spring Modulith verification tests rather than relying on a single dashboard or trace.

@@ -1,31 +1,31 @@
-# Nhóm theo lớp hoặc package trong mô hình 3.x
+# Grouping by Class or Package in the 3.x Model
 
-Khi ứng dụng Spring Shell có nhiều command, danh sách `help` có thể trở nên dài và khó tìm. Legacy annotation model của Spring Shell 3.x cho phép gom các command liên quan thành nhóm hiển thị. Ta có thể đặt nhóm mặc định theo lớp Java, khai báo tường minh trên một lớp hoặc áp dụng chung cho cả package bằng `@ShellCommandGroup`.
+When a Spring Shell application has many commands, the `help` listing can become long and hard to scan. The legacy annotation model of Spring Shell 3.x lets you organize related commands into display groups. You can rely on default grouping by Java class, declare a group explicitly on a class, or apply a shared group to an entire package using `@ShellCommandGroup`.
 
-Điểm cần nhớ là nhóm chỉ tổ chức cách hiển thị command trong trợ giúp và những nơi framework sử dụng metadata nhóm. Nó không tạo tiền tố cho tên command, không thay đổi cách parser đọc lệnh và không tạo ra command con. Ví dụ trong bài dùng Spring Shell 3.1.3, với các annotation legacy trong package `org.springframework.shell.standard`.
+Remember that a group only organizes how commands are displayed in help and wherever the framework uses group metadata. It does not add a prefix to command names, does not alter how the parser reads commands, and does not create subcommands. Examples in this article use Spring Shell 3.1.3 with legacy annotations from the `org.springframework.shell.standard` package.
 
-## 1. Vì sao cần nhóm command?
+## 1. Why group commands?
 
-Một CLI nhỏ có thể chỉ có vài command như `help`, `version` và `user show`. Khi ứng dụng phát triển, số lượng command có thể tăng lên:
+A small CLI might only have a few commands like `help`, `version`, and `user show`. As the application grows, the command count can expand:
 
 - `product show`, `product search`, `product create`;
 - `stock show`, `stock adjust`, `stock import`;
 - `report daily`, `report export`;
 - `user show`, `user lock`, `user unlock`.
 
-Nếu tất cả command được trình bày thành một danh sách dài, người dùng phải đọc nhiều mục để tìm đúng chức năng. Nhóm giúp gom các lệnh theo lĩnh vực hoặc mục đích, chẳng hạn **Quản lý sản phẩm**, **Quản lý kho**, **Báo cáo** và **Quản trị người dùng**.
+If all commands are shown in one long flat list, users must scan many entries to find the right feature. Grouping gathers commands by domain or purpose, such as **Product Management**, **Inventory Management**, **Reports**, and **User Administration**.
 
-Trong Spring Shell legacy annotation model, mỗi phương thức `@ShellMethod` có thể nhận tên nhóm riêng. Ngoài ra, `@ShellCommandGroup` có thể đặt ở cấp lớp hoặc package để cung cấp giá trị mặc định cho nhiều command.
+In the Spring Shell legacy annotation model, each `@ShellMethod` method can specify its own group name. In addition, `@ShellCommandGroup` can be placed at the class or package level to provide a default value for multiple commands.
 
-## 2. Điều kiện để command được phát hiện
+## 2. Requirements for command discovery
 
-Trước khi tổ chức nhóm, cần bảo đảm command đã được đăng ký. Với legacy annotation model, Spring Shell chuyển các phương thức thành command khi:
+Before organizing groups, ensure commands are actually registered. With the legacy annotation model, Spring Shell turns methods into commands when:
 
-1. Lớp chứa command được đánh dấu `@ShellComponent`.
-2. Phương thức cần gọi được đánh dấu `@ShellMethod`.
-3. Lớp là Spring bean và nằm trong phạm vi component scan hoặc được đăng ký bằng cấu hình Spring phù hợp.
+1. The class containing commands is annotated with `@ShellComponent`.
+2. Each callable method is annotated with `@ShellMethod`.
+3. The class is a Spring bean within component scan scope or registered via appropriate Spring configuration.
 
-`@ShellComponent` là stereotype annotation có meta-annotation `@Component`. Nó vừa đánh dấu bean, vừa giúp Spring Shell giới hạn những bean được xem xét để tìm command. `@ShellCommandGroup` chỉ khai báo nhóm; đặt annotation nhóm trên package hoặc lớp không thay thế `@ShellComponent` và `@ShellMethod`.
+`@ShellComponent` is a stereotype annotation meta-annotated with `@Component`. It both marks the bean and helps Spring Shell narrow which beans to inspect for commands. `@ShellCommandGroup` only declares the group; placing the group annotation on a package or class does not replace `@ShellComponent` and `@ShellMethod`.
 
 ```java
 package com.example.inventory.shell;
@@ -36,51 +36,51 @@ import org.springframework.shell.standard.ShellMethod;
 @ShellComponent
 public class ProductCommands {
 
-    @ShellMethod(value = "Tra cứu thông tin sản phẩm.", key = "product show")
+    @ShellMethod(value = "Look up product details.", key = "product show")
     public String show() {
-        return "Thông tin sản phẩm";
+        return "Product details";
     }
 }
 ```
 
-Trong ví dụ này, `product show` là command được đăng ký. Nhóm hiển thị sẽ được xác định theo quy tắc mặc định hoặc theo cấu hình nhóm ở cấp phương thức, lớp hay package.
+In this example, `product show` is the registered command. Its display group will be determined by the default rule or by group configuration at the method, class, or package level.
 
-## 3. Nhóm mặc định theo tên lớp
+## 3. Default group derived from the class name
 
-Nếu không khai báo nhóm ở bất kỳ cấp nào, Spring Shell suy ra nhóm từ tên lớp chứa phương thức command. Tên camelCase được tách thành các từ để tạo nhãn dễ đọc.
+If no group is declared at any level, Spring Shell derives the group from the name of the class containing the command methods. CamelCase names are split into words to produce a readable label.
 
-| Tên lớp | Nhóm mặc định |
+| Class name | Default group |
 |---|---|
 | `UserCommands` | `User Commands` |
 | `InventoryCommands` | `Inventory Commands` |
 | `URLRelatedCommands` | `URL Related Commands` |
 | `ReportExportCommands` | `Report Export Commands` |
 
-Ví dụ:
+Example:
 
 ```java
 @ShellComponent
 public class UserCommands {
 
-    @ShellMethod(value = "Xem thông tin người dùng.", key = "user show")
+    @ShellMethod(value = "View user details.", key = "user show")
     public String show() {
-        return "Thông tin người dùng";
+        return "User details";
     }
 
-    @ShellMethod(value = "Khóa tài khoản người dùng.", key = "user lock")
+    @ShellMethod(value = "Lock user account.", key = "user lock")
     public String lock() {
-        return "Đã khóa tài khoản";
+        return "Account locked";
     }
 }
 ```
 
-Cả `user show` và `user lock` được xếp vào nhóm suy ra từ `UserCommands`. Đây là lựa chọn thuận tiện khi các command trong cùng lớp phục vụ một lĩnh vực và cần dùng chung service hoặc trạng thái.
+Both `user show` and `user lock` are placed in the group derived from `UserCommands`. This is a convenient default when commands in the same class serve one domain and need to share services or state.
 
-Nếu tên lớp hiện tại không tạo ra nhãn nhóm phù hợp, có thể đổi tên lớp theo quy ước dễ hiểu hoặc khai báo nhóm tường minh bằng `@ShellCommandGroup`.
+If the current class name does not yield a suitable group label, you can rename the class using a clearer convention or declare the group explicitly with `@ShellCommandGroup`.
 
-## 4. Đặt nhóm mặc định trên lớp bằng @ShellCommandGroup
+## 4. Setting a class-level default group with @ShellCommandGroup
 
-`@ShellCommandGroup` có thể đặt trực tiếp trên lớp chứa command. Giá trị của annotation trở thành nhóm mặc định cho tất cả phương thức `@ShellMethod` trong lớp đó, trừ phương thức có `group` riêng.
+`@ShellCommandGroup` can be placed directly on a command class. The annotation's value becomes the default group for all `@ShellMethod` methods in that class, except methods that declare their own `group`.
 
 ```java
 package com.example.inventory.shell;
@@ -90,60 +90,60 @@ import org.springframework.shell.standard.ShellComponent;
 import org.springframework.shell.standard.ShellMethod;
 
 @ShellComponent
-@ShellCommandGroup("Quản lý kho")
+@ShellCommandGroup("Inventory Management")
 public class InventoryCommands {
 
-    @ShellMethod(value = "Tra cứu tồn kho.", key = "stock show")
+    @ShellMethod(value = "Look up stock levels.", key = "stock show")
     public String showStock() {
-        return "Tồn kho hiện tại";
+        return "Current stock";
     }
 
-    @ShellMethod(value = "Điều chỉnh số lượng tồn kho.", key = "stock adjust")
+    @ShellMethod(value = "Adjust stock quantity.", key = "stock adjust")
     public String adjustStock() {
-        return "Đã điều chỉnh tồn kho";
+        return "Stock adjusted";
     }
 
-    @ShellMethod(value = "Nhập dữ liệu tồn kho.", key = "stock import")
+    @ShellMethod(value = "Import stock data.", key = "stock import")
     public String importStock() {
-        return "Đã tiếp nhận dữ liệu nhập";
+        return "Import data accepted";
     }
 }
 ```
 
-Ba command được xếp vào nhóm `Quản lý kho`. Cách này hữu ích khi một lớp đại diện cho một miền nghiệp vụ rõ ràng, nhưng tên lớp kỹ thuật không phù hợp làm nhãn hiển thị hoặc tên nhóm cần thống nhất với ngôn ngữ nghiệp vụ.
+All three commands are placed in the `Inventory Management` group. This is useful when a class represents a clear business domain, yet the technical class name is not ideal as a display label or the group name needs to align with domain terminology.
 
-### Ghi đè nhóm cho một command
+### Overriding the group for a single command
 
-Nếu một phương thức trong lớp có mục đích khác với các command còn lại, có thể dùng thuộc tính `group` của `@ShellMethod` để đặt nhóm riêng. Giá trị này có độ ưu tiên cao hơn `@ShellCommandGroup` trên lớp.
+If one method in the class serves a different purpose from the rest, you can use the `group` attribute on `@ShellMethod` to set a separate group. This value takes higher precedence than `@ShellCommandGroup` on the class.
 
 ```java
 @ShellComponent
-@ShellCommandGroup("Quản lý kho")
+@ShellCommandGroup("Inventory Management")
 public class InventoryCommands {
 
-    @ShellMethod(value = "Tra cứu tồn kho.", key = "stock show")
+    @ShellMethod(value = "Look up stock levels.", key = "stock show")
     public String showStock() {
-        return "Tồn kho hiện tại";
+        return "Current stock";
     }
 
     @ShellMethod(
-        value = "Tạo báo cáo tồn kho.",
+        value = "Generate inventory report.",
         key = "stock report",
-        group = "Báo cáo"
+        group = "Reports"
     )
     public String reportStock() {
-        return "Báo cáo tồn kho";
+        return "Inventory report";
     }
 }
 ```
 
-`stock show` vẫn thuộc nhóm `Quản lý kho`, còn `stock report` được đưa vào nhóm `Báo cáo`. Không cần tách lớp chỉ để thay đổi nhãn nhóm của một command.
+`stock show` remains in the `Inventory Management` group, while `stock report` is placed in the `Reports` group. There is no need to split the class just to change one command's group label.
 
-## 5. Đặt nhóm mặc định trên package bằng package-info.java
+## 5. Setting a package-level default group with package-info.java
 
-Khi nhiều lớp command trong cùng package thuộc một lĩnh vực, có thể khai báo `@ShellCommandGroup` ở cấp package. Java lưu annotation package trong file `package-info.java`. Mọi command trong package đó nhận nhóm mặc định từ annotation này, trừ khi nhóm bị ghi đè ở cấp lớp hoặc phương thức.
+When multiple command classes in the same package belong to one domain, you can declare `@ShellCommandGroup` at the package level. Java stores package annotations in `package-info.java`. Every command in that package receives its default group from this annotation unless overridden at the class or method level.
 
-Ví dụ cấu trúc mã nguồn:
+Example source layout:
 
 ```text
 src/main/java/
@@ -154,16 +154,16 @@ src/main/java/
     └── WarehouseCommands.java
 ```
 
-Nội dung `package-info.java`:
+Contents of `package-info.java`:
 
 ```java
-@org.springframework.shell.standard.ShellCommandGroup("Quản lý kho")
+@org.springframework.shell.standard.ShellCommandGroup("Inventory Management")
 package com.example.inventory.shell;
 ```
 
-Không cần tạo lớp Java thông thường trong file này. Annotation package phải đặt trước khai báo `package`; dùng tên đầy đủ của annotation giúp file không cần câu lệnh `import`.
+You do not define a regular Java class in this file. Package annotations must precede the `package` declaration; using the fully qualified annotation name avoids needing an `import` statement in the file.
 
-Lớp `ProductCommands.java`:
+`ProductCommands.java`:
 
 ```java
 package com.example.inventory.shell;
@@ -174,14 +174,14 @@ import org.springframework.shell.standard.ShellMethod;
 @ShellComponent
 public class ProductCommands {
 
-    @ShellMethod(value = "Tra cứu sản phẩm.", key = "product show")
+    @ShellMethod(value = "Look up product.", key = "product show")
     public String show() {
-        return "Thông tin sản phẩm";
+        return "Product details";
     }
 }
 ```
 
-Lớp `StockCommands.java`:
+`StockCommands.java`:
 
 ```java
 package com.example.inventory.shell;
@@ -192,18 +192,18 @@ import org.springframework.shell.standard.ShellMethod;
 @ShellComponent
 public class StockCommands {
 
-    @ShellMethod(value = "Tra cứu tồn kho.", key = "stock show")
+    @ShellMethod(value = "Look up stock.", key = "stock show")
     public String show() {
-        return "Thông tin tồn kho";
+        return "Stock details";
     }
 }
 ```
 
-Vì hai lớp cùng thuộc package `com.example.inventory.shell`, hai command được xếp vào nhóm `Quản lý kho`. Package-level grouping hữu ích khi package đã được tổ chức theo một miền chức năng và các lớp trong đó cần dùng chung một nhãn nhóm.
+Because both classes reside in package `com.example.inventory.shell`, both commands are placed in the `Inventory Management` group. Package-level grouping is useful when a package is already organized around a functional domain and the classes inside should share one group label.
 
-### Ghi đè nhóm package ở cấp lớp hoặc phương thức
+### Overriding the package group at the class or method level
 
-Có thể có một lớp nằm trong package `com.example.inventory.shell` nhưng chứa command cần nhóm riêng. Đặt `@ShellCommandGroup` trên lớp sẽ ghi đè nhóm package cho các command trong lớp đó. Nếu chỉ một command khác nhóm, đặt `group` trên `@ShellMethod`.
+A class may sit inside `com.example.inventory.shell` yet contain commands that need their own group. Placing `@ShellCommandGroup` on the class overrides the package group for commands in that class. If only one command belongs elsewhere, set `group` on `@ShellMethod`.
 
 ```java
 package com.example.inventory.shell;
@@ -213,95 +213,95 @@ import org.springframework.shell.standard.ShellComponent;
 import org.springframework.shell.standard.ShellMethod;
 
 @ShellComponent
-@ShellCommandGroup("Báo cáo kho")
+@ShellCommandGroup("Inventory Reports")
 public class InventoryReportCommands {
 
-    @ShellMethod(value = "Tạo báo cáo tổng hợp.", key = "stock report summary")
+    @ShellMethod(value = "Generate summary report.", key = "stock report summary")
     public String summary() {
-        return "Báo cáo tổng hợp";
+        return "Summary report";
     }
 
     @ShellMethod(
-        value = "Xuất báo cáo kiểm kê.",
+        value = "Export audit report.",
         key = "stock report export",
-        group = "Xuất dữ liệu"
+        group = "Data Export"
     )
     public String export() {
-        return "Đã xuất báo cáo";
+        return "Report exported";
     }
 }
 ```
 
-Trong trường hợp này, `stock report summary` thuộc nhóm `Báo cáo kho`, còn `stock report export` thuộc nhóm `Xuất dữ liệu`. Nhóm package `Quản lý kho` không còn áp dụng cho hai command của lớp này vì class-level group đã ghi đè nó.
+In this case, `stock report summary` belongs to the `Inventory Reports` group, while `stock report export` belongs to the `Data Export` group. The package group `Inventory Management` no longer applies to these two commands because the class-level group overrides it.
 
-## 6. Thứ tự ưu tiên khi xác định nhóm
+## 6. Precedence order when resolving groups
 
-Spring Shell 3.1.3 xác định nhóm theo thứ tự ưu tiên sau:
+Spring Shell 3.1.3 determines groups in the following precedence order:
 
-| Ưu tiên | Nơi khai báo | Phạm vi áp dụng |
+| Priority | Where declared | Scope |
 |---|---|---|
-| Cao nhất | `group` trong `@ShellMethod` | Chỉ phương thức command đó |
-| 2 | `@ShellCommandGroup` trên lớp | Các command trong lớp, trừ phương thức có `group` riêng |
-| 3 | `@ShellCommandGroup` trên package | Các command trong package, trừ lớp hoặc phương thức có nhóm riêng |
-| Mặc định | Tên lớp chứa command | Dùng khi không có nhóm tường minh phù hợp |
+| Highest | `group` in `@ShellMethod` | Only that command method |
+| 2 | `@ShellCommandGroup` on the class | Commands in the class, except methods with their own `group` |
+| 3 | `@ShellCommandGroup` on the package | Commands in the package, except classes or methods with their own group |
+| Default | Name of the class containing the command | Used when no explicit group applies |
 
-Có thể hình dung cách chọn nhóm như sau:
+You can visualize group selection as follows:
 
 ```mermaid
 flowchart TD
-    A[Phương thức @ShellMethod] --> B{Có group trên method?}
-    B -- Có --> M[Chọn group của method]
-    B -- Không --> C{Lớp có @ShellCommandGroup?}
-    C -- Có --> K[Chọn group của lớp]
-    C -- Không --> D{Package có @ShellCommandGroup?}
-    D -- Có --> P[Chọn group của package]
-    D -- Không --> I[Suy ra group từ tên lớp]
+    A[@ShellMethod method] --> B{Method has group?}
+    B -- Yes --> M[Select method group]
+    B -- No --> C{Class has @ShellCommandGroup?}
+    C -- Yes --> K[Select class group]
+    C -- No --> D{Package has @ShellCommandGroup?}
+    D -- Yes --> P[Select package group]
+    D -- No --> I[Derive group from class name]
 ```
 
-Điểm cần chú ý: khai báo nhóm ở cấp thấp hơn chỉ ghi đè phạm vi của nó. Một phương thức ghi đè không làm thay đổi nhóm của các phương thức khác trong lớp; một lớp ghi đè không ảnh hưởng đến các lớp còn lại trong package.
+Important point: declaring a group at a lower level overrides only its own scope. A method-level override does not change the group of other methods in the class; a class-level override does not affect the remaining classes in the package.
 
-## 7. Chọn nhóm theo lớp hay package?
+## 7. Group by class or by package?
 
-Hai cách đều hợp lệ, nhưng phù hợp với cấu trúc mã nguồn khác nhau.
+Both approaches are valid, but they fit different source code structures.
 
-| Tiêu chí | Nhóm theo lớp | Nhóm theo package |
+| Criterion | Group by class | Group by package |
 |---|---|---|
-| Phạm vi | Một lớp command | Nhiều lớp trong cùng package |
-| Khi nên dùng | Một lớp đại diện cho một nhóm nghiệp vụ cụ thể | Một package chứa nhiều lớp command của cùng một miền |
-| Ưu điểm | Rõ ràng, gần nơi khai báo command; dễ chia nhóm theo class | Giảm lặp annotation khi nhiều lớp cùng nhóm |
-| Rủi ro | Có thể lặp cùng một nhãn ở nhiều lớp | Package có thể trở nên quá rộng và gom cả command không liên quan |
-| Ví dụ | `InventoryCommands` → `Quản lý kho` | `com.example.inventory.shell` → `Quản lý kho` |
+| Scope | One command class | Multiple classes in the same package |
+| When to use | One class represents a specific business group | One package holds multiple command classes for the same domain |
+| Advantages | Explicit, close to command declarations; easy to group by class | Reduces repeated annotations when multiple classes share a group |
+| Risks | May repeat the same label across several classes | Package can grow too broad and sweep in unrelated commands |
+| Example | `InventoryCommands` → `Inventory Management` | `com.example.inventory.shell` → `Inventory Management` |
 
-Hãy ưu tiên nhóm theo lớp khi một package chứa nhiều loại command khác nhau. Dùng nhóm package khi package được đặt theo một miền nghiệp vụ nhất quán, chẳng hạn `user.shell`, `inventory.shell` hoặc `report.shell`.
+Prefer class-level grouping when a package contains different kinds of commands. Use package-level grouping when the package is structured around a cohesive business domain, such as `user.shell`, `inventory.shell`, or `report.shell`.
 
-Không nên tạo một package chung như `commands` rồi gắn tất cả command của ứng dụng vào một nhóm duy nhất nếu chúng phục vụ nhiều lĩnh vực. Trong trường hợp đó, hãy chia package theo feature hoặc dùng class-level group để giữ trợ giúp dễ tìm.
+Do not create one catch-all package such as `commands` and assign every command in the application to a single group if they serve multiple domains. In that situation, split packages by feature or use class-level groups to keep help easy to navigate.
 
-## 8. Nhóm hiển thị không phải tiền tố hay cấu trúc command
+## 8. Display groups are not prefixes or command structure
 
-Tên nhóm và tên command là hai metadata độc lập.
+Group names and command names are two independent pieces of metadata.
 
-- `group = "Quản lý kho"` quyết định command xuất hiện dưới nhóm nào trong trợ giúp.
-- `key = "stock show"` quyết định chuỗi người dùng nhập để gọi command.
-- Package Java và tên lớp quyết định nơi mã nguồn được tổ chức và cách Spring phát hiện bean.
+- `group = "Inventory Management"` determines which group the command appears under in help.
+- `key = "stock show"` determines the string users type to invoke the command.
+- Java packages and class names determine how source code is organized and how Spring discovers beans.
 
-Ví dụ, command sau vẫn được gọi bằng `stock show` dù được xếp vào nhóm `Vận hành`:
+For example, the following command is still invoked with `stock show` even though it is categorized under the `Operations` group:
 
 ```java
 @ShellMethod(
-    value = "Tra cứu tồn kho.",
+    value = "Look up stock levels.",
     key = "stock show",
-    group = "Vận hành"
+    group = "Operations"
 )
 public String showStock() {
-    return "Tồn kho hiện tại";
+    return "Current stock";
 }
 ```
 
-Nhóm không tự tạo command `stock`, không làm cho `show` trở thành subcommand và không thay đổi alias. Nếu cần cấu trúc lệnh nhiều từ, hãy thiết kế `key` của command riêng. Nếu cần gom mục trong trợ giúp, hãy dùng group.
+A group does not create a `stock` command, does not turn `show` into a subcommand, and does not change aliases. If you need a multi-word command structure, design the command's `key` separately. If you need to cluster entries in help, use groups.
 
-## 9. Kiểm tra nhóm trong shell
+## 9. Verifying groups in the shell
 
-Sau khi khởi động ứng dụng, chạy `help` để xem danh sách command theo nhóm. Kiểm tra một số trường hợp:
+After starting the application, run `help` to view the commands organized by group. Test several cases:
 
 ```text
 shell:>help
@@ -309,67 +309,67 @@ shell:>help stock show
 shell:>help stock report summary
 ```
 
-Với ví dụ package-level grouping, kết quả `help` dự kiến có các nhóm hiển thị như:
+With the package-level grouping example, the expected `help` output contains display groups such as:
 
 ```text
 AVAILABLE COMMANDS
 
-Quản lý kho
-  product show: Tra cứu sản phẩm.
-  stock show: Tra cứu tồn kho.
+Inventory Management
+  product show: Look up product.
+  stock show: Look up stock.
 
-Báo cáo kho
-  stock report summary: Tạo báo cáo tổng hợp.
+Inventory Reports
+  stock report summary: Generate summary report.
 
-Xuất dữ liệu
-  stock report export: Xuất báo cáo kiểm kê.
+Data Export
+  stock report export: Export audit report.
 ```
 
-Đây là ví dụ minh họa cách nhóm được trình bày; định dạng khoảng trắng và thứ tự cụ thể có thể phụ thuộc phiên bản và cấu hình trợ giúp. Việc thay đổi nhóm không làm thay đổi chuỗi lệnh người dùng cần nhập.
+This is an illustrative example of how groups are presented; exact whitespace formatting and ordering depend on the version and help configuration. Changing a group does not alter the command string users must enter.
 
-Nên kiểm tra cả command thuộc nhóm mặc định, command nhận nhóm từ lớp, command nhận nhóm từ package và command ghi đè nhóm bằng `@ShellMethod(group = ...)`.
+You should verify commands using the default group, commands inheriting a class group, commands inheriting a package group, and commands overriding the group with `@ShellMethod(group = ...)`.
 
-## 10. Lỗi thường gặp khi nhóm command
+## 10. Common grouping mistakes
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 |---|---|---|
-| Command không xuất hiện trong `help` | Lớp chưa là Spring bean, thiếu `@ShellComponent`, thiếu `@ShellMethod` hoặc package nằm ngoài component scan | Kiểm tra bean discovery và annotation command |
-| Package-level group không có tác dụng | `package-info.java` nằm sai thư mục hoặc khai báo sai tên package | Đối chiếu đường dẫn với package của các lớp command và kiểm tra annotation package |
-| Một command không ở nhóm mong muốn | `group` trên `@ShellMethod` hoặc `@ShellCommandGroup` trên lớp có độ ưu tiên cao hơn package | Kiểm tra lần lượt method, class, package |
-| Nhóm mặc định có tên khó hiểu | Tên lớp kỹ thuật không phù hợp làm nhãn trợ giúp | Đặt `@ShellCommandGroup` tường minh hoặc đổi tên lớp |
-| Người dùng tưởng group là prefix | Nhầm metadata trợ giúp với tên command | Kiểm tra `key` trong `@ShellMethod`; group không thay đổi cú pháp gọi |
-| Hai lớp cùng package bị gom vào nhóm quá rộng | Package-level annotation áp dụng cho tất cả command trong package | Chuyển nhóm xuống cấp lớp hoặc chia package theo feature |
+| Command does not appear in `help` | Class is not a Spring bean, missing `@ShellComponent`, missing `@ShellMethod`, or package is outside component scan | Verify bean discovery and command annotations |
+| Package-level group has no effect | `package-info.java` is in the wrong directory or declares the wrong package name | Match the path against command classes' package and check the package annotation |
+| One command is not in the expected group | `group` on `@ShellMethod` or `@ShellCommandGroup` on the class takes higher precedence than the package | Inspect method, class, and package in order |
+| Default group has a confusing name | Technical class name is unsuitable as a help label | Add an explicit `@ShellCommandGroup` or rename the class |
+| Users mistake the group for a prefix | Help metadata confused with command name | Check `key` in `@ShellMethod`; groups do not alter invocation syntax |
+| Two classes in the same package fall into an overly broad group | Package-level annotation applies to every command in the package | Move grouping down to classes or split packages by feature |
 
-Khi dùng package annotation, cần chắc chắn file `package-info.java` được đặt trong đúng thư mục source và package declaration khớp với các lớp command. Ví dụ `com.example.inventory.shell` tương ứng với `src/main/java/com/example/inventory/shell/package-info.java` trong cấu trúc Maven/Gradle thông thường.
+When using package annotations, make sure `package-info.java` sits in the correct source directory and its package declaration matches the command classes. For example, `com.example.inventory.shell` corresponds to `src/main/java/com/example/inventory/shell/package-info.java` in a standard Maven/Gradle layout.
 
-## 11. Ranh giới phiên bản: legacy 3.x và Spring Shell 4.x
+## 11. Version boundary: legacy 3.x vs. Spring Shell 4.x
 
-`@ShellCommandGroup`, `@ShellComponent` và `@ShellMethod` thuộc legacy annotation model của Spring Shell 3.x. Tài liệu 3.1.3 mô tả rõ cách nhóm theo lớp và package bằng `@ShellCommandGroup`.
+`@ShellCommandGroup`, `@ShellComponent`, and `@ShellMethod` belong to the legacy annotation model of Spring Shell 3.x. The 3.1.3 documentation clearly describes grouping by class and package with `@ShellCommandGroup`.
 
-Khi nâng lên Spring Shell 4.x, legacy annotations như `@ShellComponent`, `@ShellMethod`, `@ShellOption` và các annotation liên quan đã bị loại bỏ. Mô hình mới sử dụng `@Command`, `@Option`, `@Argument` và `@CommandGroup` trong module `spring-shell-core`. `@CommandGroup` là annotation mới với cách khai báo nhóm/prefix khác; không thể chỉ đổi import `@ShellCommandGroup` thành `@CommandGroup` rồi giữ nguyên mã 3.x.
+When upgrading to Spring Shell 4.x, legacy annotations such as `@ShellComponent`, `@ShellMethod`, `@ShellOption`, and related annotations were removed. The new model uses `@Command`, `@Option`, `@Argument`, and `@CommandGroup` in the `spring-shell-core` module. `@CommandGroup` is a new annotation with a different way of declaring groups and prefixes; you cannot simply swap the import from `@ShellCommandGroup` to `@CommandGroup` and keep 3.x code unchanged.
 
-Nếu đang duy trì ứng dụng 3.x, dùng đúng API legacy theo phiên bản đang chạy. Nếu chuẩn bị nâng lên 4.x, hãy thiết kế lại metadata command theo tài liệu migration và API 4.x.
+If maintaining a 3.x application, use the legacy API appropriate for the running version. If preparing to upgrade to 4.x, redesign command metadata according to the migration guide and 4.x API.
 
-## 12. Quy trình tổ chức command theo nhóm
+## 12. Workflow for organizing commands into groups
 
-1. Liệt kê các command theo lĩnh vực nghiệp vụ, ví dụ sản phẩm, kho, báo cáo và người dùng.
-2. Chọn lớp chứa các command có chung service, trạng thái hoặc trách nhiệm.
-3. Nếu các lớp trong cùng package cùng thuộc một miền, khai báo `@ShellCommandGroup` trong `package-info.java`.
-4. Nếu một lớp có nhãn nhóm riêng, đặt `@ShellCommandGroup` trên lớp.
-5. Nếu chỉ một command khác nhóm, đặt `group` trong `@ShellMethod`.
-6. Chạy `help` để xác nhận các nhóm và command được hiển thị đúng.
-7. Kiểm tra lại tên `key` để bảo đảm cách gọi command vẫn rõ ràng và nhất quán.
+1. List commands by business domain, such as products, inventory, reports, and users.
+2. Choose classes to hold commands that share services, state, or responsibilities.
+3. If classes in the same package belong to one domain, declare `@ShellCommandGroup` in `package-info.java`.
+4. If a class needs its own group label, place `@ShellCommandGroup` on the class.
+5. If only a single command belongs in another group, set `group` on `@ShellMethod`.
+6. Run `help` to confirm groups and commands display properly.
+7. Recheck `key` names to make sure command invocation stays clear and consistent.
 
-## 13. Tổng kết
+## 13. Summary
 
-Trong Spring Shell 3.x legacy annotation model, command được gom nhóm theo bốn mức: tên lớp mặc định, package, lớp và phương thức. `@ShellCommandGroup` có thể đặt ở cấp package qua `package-info.java` hoặc cấp lớp; thuộc tính `group` trong `@ShellMethod` có độ ưu tiên cao nhất.
+In the Spring Shell 3.x legacy annotation model, commands are grouped across four levels: default class name, package, class, and method. `@ShellCommandGroup` can be placed at the package level via `package-info.java` or at the class level; the `group` attribute on `@ShellMethod` has the highest precedence.
 
-Hãy nhóm theo package khi nhiều lớp command cùng thuộc một miền chức năng, nhóm theo lớp khi một lớp có trách nhiệm riêng, và chỉ ghi đè ở cấp phương thức khi thật sự cần. Luôn nhớ rằng group phục vụ trợ giúp và khả năng khám phá; `key` mới là tên lệnh mà người dùng nhập.
+Group by package when multiple command classes belong to the same functional domain, group by class when one class has a distinct responsibility, and override at the method level only when truly needed. Always remember that groups serve help and discoverability; `key` is the command name users actually type.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Shell 3.1.3 Reference Documentation](https://docs.spring.io/spring-shell/docs/3.1.3/docs/index.html) — mục 4.1.3 Legacy Annotation và 4.2 Organizing Commands.
-- [ShellCommandGroup API 3.1.x](https://docs.spring.io/spring-shell/docs/3.1.x/api/org/springframework/shell/standard/ShellCommandGroup.html) — phạm vi PACKAGE/TYPE và ý nghĩa của annotation nhóm.
-- [ShellComponent API 3.1.x](https://docs.spring.io/spring-shell/docs/3.1.x/api/org/springframework/shell/standard/ShellComponent.html) — vai trò phát hiện lớp chứa shell method.
-- [ShellMethod API 3.1.x](https://docs.spring.io/spring-shell/docs/3.1.x/api/org/springframework/shell/standard/ShellMethod.html) — metadata command và thuộc tính `group`.
-- [Spring Shell 4.x Migration Guide](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide) — việc loại bỏ legacy annotations và chuyển sang mô hình `@CommandGroup`.
+- [Spring Shell 3.1.3 Reference Documentation](https://docs.spring.io/spring-shell/docs/3.1.3/docs/index.html) — sections 4.1.3 Legacy Annotation and 4.2 Organizing Commands.
+- [ShellCommandGroup API 3.1.x](https://docs.spring.io/spring-shell/docs/3.1.x/api/org/springframework/shell/standard/ShellCommandGroup.html) — PACKAGE/TYPE target scope and role of the group annotation.
+- [ShellComponent API 3.1.x](https://docs.spring.io/spring-shell/docs/3.1.x/api/org/springframework/shell/standard/ShellComponent.html) — role in discovering classes containing shell methods.
+- [ShellMethod API 3.1.x](https://docs.spring.io/spring-shell/docs/3.1.x/api/org/springframework/shell/standard/ShellMethod.html) — command metadata and the `group` attribute.
+- [Spring Shell 4.x Migration Guide](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide) — removal of legacy annotations and transition to the `@CommandGroup` model.

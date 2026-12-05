@@ -1,87 +1,87 @@
-# Đánh dấu package công khai cho module khác
+# Exposing a package publicly to other modules
 
-Trong Spring Modulith, một application module có **ranh giới kiến trúc** riêng dù các module cùng nằm trong một ứng dụng Spring Boot và một tiến trình JVM. Khi module khác cần sử dụng một kiểu nằm trong package con của module sở hữu, cách công bố hợp đồng rõ ràng là **đánh dấu package đó bằng `@NamedInterface`**. Tên được công bố sẽ được dùng trong quy tắc phụ thuộc và có thể được kiểm chứng bằng `ApplicationModules.verify()`.
+In Spring Modulith, an application module has its own **architectural boundary** even though modules reside together in a single Spring Boot application and a single JVM process. When another module needs to use a type located in a subpackage of the owning module, the explicit way to publish the contract is to **annotate that package with `@NamedInterface`**. The exposed name is then used in dependency rules and can be verified with `ApplicationModules.verify()`.
 
-Bài học thuộc chương **Named interfaces** của **SPRING_MODULITH_VERIFICATION_TESTING**. Trọng tâm là làm đúng ba việc: chọn package làm API, khai báo quyền tiêu thụ API, rồi đưa phép kiểm chứng ranh giới vào bộ test và quality gate CI. Các phép thử `@ApplicationModuleTest`, kiểm thử sự kiện, database và tích hợp tiếp tục xác nhận hành vi của các hợp đồng này.
+This lesson belongs to the **Named interfaces** chapter of **SPRING_MODULITH_VERIFICATION_TESTING**. The focus is on doing three things right: selecting the package as an API, declaring API consumption permissions, and integrating boundary verification into the test suite and CI quality gate. `@ApplicationModuleTest`, event tests, database tests, and integration tests continue to verify the behavior of these contracts.
 
-> “Công khai” ở đây là **công khai trong mô hình kiến trúc module**, không có nghĩa tự tạo REST endpoint, Spring bean, thư viện xuất bản ra ngoài hoặc quyền truy cập bảo mật mới.
+> "Public" here means **public within the module architectural model**; it does not mean automatically creating REST endpoints, Spring beans, externally published libraries, or new security access permissions.
 
-## 1. Vì sao một package Java `public` vẫn chưa là API của module?
+## 1. Why is a Java `public` package not yet a module API?
 
-Ví dụ ứng dụng bán hàng có lớp khởi động ở `com.acme.shop.ShopApplication`, các package con trực tiếp `order` và `inventory` được nhận diện thành application module theo cấu hình mặc định:
+For example, an e-commerce application has its startup class at `com.acme.shop.ShopApplication`, and direct subpackages `order` and `inventory` are recognized as application modules under default configuration:
 
 ```text
 com.acme.shop
 ├── ShopApplication.java
-├── order/                      ← module order
-│   ├── OrderManagement.java    ← package gốc: API mặc định
+├── order/                      ← order module
+│   ├── OrderManagement.java    ← root package: default API
 │   ├── queries/
-│   │   ├── package-info.java  ← vị trí sẽ khai báo named interface
+│   │   ├── package-info.java  ← location to declare the named interface
 │   │   ├── OrderQueries.java
 │   │   └── OrderSnapshot.java
 │   └── internal/
 │       ├── OrderRepository.java
 │       └── JpaOrderQueries.java
-└── inventory/                  ← module inventory
+└── inventory/                  ← inventory module
     ├── package-info.java
     └── InventoryAllocationService.java
 ```
 
-Trong một **module đóng** (closed application module, quy tắc thường dùng), Spring Modulith phân biệt:
+In a **closed module** (closed application module, the standard rule), Spring Modulith distinguishes:
 
-| Vị trí kiểu | Mặc định có thuộc API module không? | Ý nghĩa |
+| Type location | Part of module API by default? | Meaning |
 | --- | --- | --- |
-| `com.acme.shop.order.OrderManagement` | **Có** | Kiểu public ở package gốc của module thuộc **unnamed interface** (API mặc định) |
-| `com.acme.shop.order.queries.OrderQueries` | **Chưa** | Đây là subpackage; cần công bố rõ ràng nếu muốn module khác phụ thuộc |
-| `com.acme.shop.order.internal.OrderRepository` | **Không** | Chi tiết hiện thực của `order`, không nên bị module khác import |
+| `com.acme.shop.order.OrderManagement` | **Yes** | Public types in the module's root package belong to the **unnamed interface** (default API) |
+| `com.acme.shop.order.queries.OrderQueries` | **Not yet** | This is a subpackage; it must be explicitly exposed if other modules need to depend on it |
+| `com.acme.shop.order.internal.OrderRepository` | **No** | Implementation detail of `order`, should not be imported by other modules |
 
-Từ khóa Java `public` quyết định khả năng truy cập của mã Java; **ranh giới Spring Modulith** bổ sung quy tắc thiết kế cho phụ thuộc giữa các module. Một class `public` trong `order.internal` có thể được Java cho phép import, nhưng test kiến trúc của Spring Modulith vẫn có thể báo vi phạm. Ngược lại, gắn `@NamedInterface` vào package không làm class package-private trở thành `public` trong Java.
+The Java `public` keyword governs code visibility in Java; **Spring Modulith boundaries** add design rules for dependencies between modules. A `public` class in `order.internal` may be importable in Java, yet Spring Modulith's architecture test will report a violation. Conversely, placing `@NamedInterface` on a package does not make package-private classes `public` in Java.
 
-Bài toán cần giải quyết: `inventory` muốn hỏi “đơn hàng đã xác nhận chưa?” thông qua `OrderQueries`, nhưng không được biết `OrderRepository` hay cách `order` lưu dữ liệu.
+The problem to solve: `inventory` wants to ask "has the order been confirmed?" via `OrderQueries`, without knowing about `OrderRepository` or how `order` persists data.
 
-## 2. Đánh dấu package bằng `package-info.java`
+## 2. Marking a package with `package-info.java`
 
-Cách khai báo tường minh ở cấp package là tạo file **`package-info.java` ngay trong package muốn công bố**, rồi đặt annotation `@NamedInterface` trước khai báo `package`.
+The explicit way to declare at the package level is to create a **`package-info.java` file inside the package you want to expose**, and place the `@NamedInterface` annotation before the `package` declaration.
 
-Ví dụ đường dẫn:
+Example path:
 
 ```text
 src/main/java/com/acme/shop/order/queries/package-info.java
 ```
 
-Nội dung:
+Contents:
 
 ```java
 /**
- * Hợp đồng truy vấn trạng thái đơn hàng dành cho các module khác.
+ * Query contract for order status intended for other modules.
  *
- * <p>Chỉ công bố dữ liệu đọc cần thiết. Các repository và entity lưu trữ
- * vẫn thuộc phần triển khai nội bộ của module order.
+ * <p>Exposes only the required read data. Repositories and persistence entities
+ * remain internal implementation details of the order module.
  */
 @org.springframework.modulith.NamedInterface("queries")
 package com.acme.shop.order.queries;
 ```
 
-Cách viết đầy đủ `@org.springframework.modulith.NamedInterface` tránh phải thêm câu `import` vào `package-info.java`. Có thể dùng cách import thông thường nếu dự án muốn giữ annotation ngắn gọn:
+Using the fully qualified `@org.springframework.modulith.NamedInterface` avoids adding an `import` statement in `package-info.java`. Regular imports can also be used if the project prefers keeping annotations concise:
 
 ```java
 @org.springframework.modulith.NamedInterface("queries")
 package com.acme.shop.order.queries;
 ```
 
-Các thành phần cần khớp nhau:
+The elements that must match:
 
-1. **Đường dẫn file** tương ứng với package Java: `order/queries/package-info.java`.
-2. **Khai báo package** phải là `com.acme.shop.order.queries`, tức package thật chứa những kiểu cần công bố.
-3. **Giá trị annotation** `"queries"` là *tên logic* của named interface.
-4. **Tên module cung cấp** là `order`, vì package này thuộc application module `order`.
-5. **Tên giao diện đầy đủ** khi module khác khai báo phụ thuộc là **`order::queries`**.
+1. **File path** corresponds to the Java package: `order/queries/package-info.java`.
+2. **Package declaration** must be `com.acme.shop.order.queries`, the actual package containing the types to expose.
+3. **Annotation value** `"queries"` is the *logical name* of the named interface.
+4. **Providing module name** is `order`, because this package belongs to the `order` application module.
+5. **Full interface name** when another module declares dependencies is **`order::queries`**.
 
-Dấu `::` là ký hiệu trong cấu hình quan hệ giữa **module** và **named interface**, không phải cách viết package Java hay biểu thức được import trong mã nguồn.
+The `::` delimiter is syntax used in configuring relationships between a **module** and a **named interface**, not Java package syntax or an expression imported in source code.
 
-### Những kiểu nào nằm trong giao diện được công bố?
+### Which types belong to the exposed interface?
 
-Tạo các kiểu public có chủ đích trong `com.acme.shop.order.queries`:
+Create intentional public types in `com.acme.shop.order.queries`:
 
 ```java
 // src/main/java/com/acme/shop/order/queries/OrderSnapshot.java
@@ -89,7 +89,7 @@ package com.acme.shop.order.queries;
 
 import java.util.UUID;
 
-/** Dữ liệu đọc tối thiểu dùng cho quyết định của module khác. */
+/** Minimal read data used for decisions by other modules. */
 public record OrderSnapshot(UUID orderId, boolean confirmed) {}
 ```
 
@@ -100,22 +100,22 @@ package com.acme.shop.order.queries;
 import java.util.Optional;
 import java.util.UUID;
 
-/** Giao diện tra cứu, không chỉnh sửa trạng thái đơn hàng. */
+/** Lookup interface that does not modify order state. */
 public interface OrderQueries {
     Optional<OrderSnapshot> findById(UUID orderId);
 }
 ```
 
-`OrderQueries` và `OrderSnapshot` đều nằm trong package được đánh dấu, nên chúng là phần hợp đồng mà module khác có thể sử dụng. `OrderSnapshot` quan trọng vì nó xuất hiện trong chữ ký của `OrderQueries`: **các kiểu đầu vào và đầu ra của API cũng cần có khả năng được tiêu thụ hợp lệ**, không kéo theo entity/repository nội bộ.
+Both `OrderQueries` and `OrderSnapshot` sit inside the marked package, so they are part of the contract other modules can use. `OrderSnapshot` matters because it appears in the signature of `OrderQueries`: **API input and output types must also be validly consumable**, without pulling in internal entities or repositories.
 
-`@NamedInterface` **không khởi tạo implementation**. Module `order` vẫn phải cung cấp một Spring bean hiện thực `OrderQueries`, chẳng hạn adapter trong `order.internal`; adapter này tự truy vấn repository và trả về `OrderSnapshot`. Phía tiêu thụ chỉ biết interface công khai.
+`@NamedInterface` **does not instantiate implementations**. The `order` module must still provide a Spring bean implementing `OrderQueries`, such as an adapter in `order.internal`; that adapter queries the repository and returns `OrderSnapshot`. The consumer only sees the public interface.
 
-## 3. Đánh dấu ở module cung cấp, khai báo phụ thuộc ở module tiêu thụ
+## 3. Mark on the providing module, declare dependencies on the consuming module
 
-Hai annotation đặt ở **hai phía của quan hệ**:
+The two annotations sit on **opposite sides of the relationship**:
 
-- **`@NamedInterface("queries")`** đặt trên package của module **`order`**: tuyên bố “đây là một phần API tôi công bố”.
-- **`@ApplicationModule(allowedDependencies = "order::queries")`** đặt trên module **`inventory`**: tuyên bố “tôi chỉ sử dụng phần API này của `order`”.
+- **`@NamedInterface("queries")`** placed on a package in the **`order`** module: declares "this is a part of the API I expose".
+- **`@ApplicationModule(allowedDependencies = "order::queries")`** placed on the **`inventory`** module: declares "I only use this part of `order`'s API".
 
 File `src/main/java/com/acme/shop/inventory/package-info.java`:
 
@@ -126,7 +126,7 @@ File `src/main/java/com/acme/shop/inventory/package-info.java`:
 package com.acme.shop.inventory;
 ```
 
-Bây giờ `InventoryAllocationService` phụ thuộc vào hợp đồng công khai:
+Now `InventoryAllocationService` depends on the public contract:
 
 ```java
 // src/main/java/com/acme/shop/inventory/InventoryAllocationService.java
@@ -153,41 +153,41 @@ public class InventoryAllocationService {
 }
 ```
 
-Để chạy ví dụ này trong Spring, `order` cần có bean hiện thực `OrderQueries` được Spring quản lý. Bản thân `package-info.java` không đăng ký bean; nó mô tả **ranh giới kiến trúc**. Logic trả về `false` khi không tìm thấy đơn hàng chỉ là một quy tắc minh họa, cần được thống nhất và kiểm thử theo nghiệp vụ thực tế.
+To run this example in Spring, `order` needs a Spring-managed bean implementing `OrderQueries`. `package-info.java` itself does not register beans; it describes the **architectural boundary**. Returning `false` when an order is not found is merely an illustrative rule that should be agreed upon and tested according to real business requirements.
 
 ```mermaid
 flowchart LR
-    subgraph I["Module inventory"]
+    subgraph I["inventory module"]
         C["InventoryAllocationService"]
     end
-    subgraph O["Module order"]
+    subgraph O["order module"]
         Q["queries: OrderQueries + OrderSnapshot"]
         R["internal: JpaOrderQueries + OrderRepository"]
-        A["package gốc: OrderManagement"]
-        R -->|"hiện thực hợp đồng"| Q
+        A["root package: OrderManagement"]
+        R -->|"implements contract"| Q
     end
-    C -->|"được phép: order::queries"| Q
-    C -.->|"không truy cập trực tiếp"| R
-    C -.->|"ngoài allowedDependencies"| A
+    C -->|"allowed: order::queries"| Q
+    C -.->|"no direct access"| R
+    C -.->|"outside allowedDependencies"| A
 ```
 
-Đối với `inventory`, cách viết `order::queries` chính là **quyền phụ thuộc vào giao diện được đặt tên**, không phải quyền truy cập tùy ý mọi class `public` của module `order`.
+For `inventory`, writing `order::queries` grants **permission to depend on the named interface**, not arbitrary access to every `public` class of the `order` module.
 
-### API mặc định và named interface khác nhau thế nào?
+### How do the default API and a named interface differ?
 
-| Mục tiêu phụ thuộc của `inventory` | Với `allowedDependencies = "order::queries"` | Giải thích |
+| Dependency target from `inventory` | With `allowedDependencies = "order::queries"` | Explanation |
 | --- | --- | --- |
-| `order.queries.OrderQueries` | **Hợp lệ** | Có mặt trong API được công bố `order::queries` |
-| `order.queries.OrderSnapshot` | **Hợp lệ** | Kiểu dữ liệu công khai thuộc cùng giao diện |
-| `order.OrderManagement` | **Không hợp lệ** | API mặc định của `order` chưa được cho phép trong cấu hình này |
-| `order.internal.OrderRepository` | **Không hợp lệ** | Phần nội bộ không thuộc API được công bố |
-| `order.internal.JpaOrderQueries` | **Không hợp lệ** | Implementation nằm phía sau hợp đồng `OrderQueries` |
+| `order.queries.OrderQueries` | **Valid** | Present in the exposed `order::queries` API |
+| `order.queries.OrderSnapshot` | **Valid** | Public data type belonging to the same interface |
+| `order.OrderManagement` | **Invalid** | `order`'s default API is not permitted in this configuration |
+| `order.internal.OrderRepository` | **Invalid** | Internal part not belonging to any exposed API |
+| `order.internal.JpaOrderQueries` | **Invalid** | Implementation sitting behind the `OrderQueries` contract |
 
-Nếu module tiêu thụ không khai báo `allowedDependencies`, các API **được công bố** thường có thể được dùng, nhưng phần nội bộ của module đóng vẫn bị bảo vệ bởi quy tắc kiến trúc. `allowedDependencies` có tác dụng **thu hẹp phần mà module tiêu thụ được phép phụ thuộc**, không thay đổi package bên cung cấp.
+If the consuming module does not declare `allowedDependencies`, **exposed** APIs can generally be used, while internals of closed modules remain protected by architectural rules. `allowedDependencies` serves to **narrow what the consuming module is allowed to depend on**; it does not alter packages on the provider side.
 
-## 4. Đánh dấu nhiều package công khai theo từng mục đích
+## 4. Marking multiple public packages by purpose
 
-Một module có thể công bố nhiều nhóm API khác nhau thay vì dồn mọi kiểu vào một package lớn. Ví dụ `order` công bố:
+A module can expose multiple distinct API groups instead of packing all types into one large package. For instance, `order` exposes:
 
 ```text
 order/
@@ -207,15 +207,15 @@ File `order/events/package-info.java`:
 
 ```java
 /**
- * Các sự kiện đơn hàng được công bố để module khác phản ứng.
+ * Order events exposed for other modules to react to.
  *
- * <p>Payload không lộ cấu trúc lưu trữ nội bộ của order.
+ * <p>Payloads do not expose internal storage structures of order.
  */
 @org.springframework.modulith.NamedInterface("events")
 package com.acme.shop.order.events;
 ```
 
-Kiểu sự kiện minh họa:
+Illustrative event type:
 
 ```java
 // src/main/java/com/acme/shop/order/events/OrderConfirmed.java
@@ -227,7 +227,7 @@ import java.util.UUID;
 public record OrderConfirmed(UUID orderId, Instant occurredAt) {}
 ```
 
-Nếu module `shipping` chỉ phản ứng với sự kiện, nó có thể khai báo:
+If the `shipping` module only reacts to events, it can declare:
 
 ```java
 // src/main/java/com/acme/shop/shipping/package-info.java
@@ -237,19 +237,19 @@ Nếu module `shipping` chỉ phản ứng với sự kiện, nó có thể khai
 package com.acme.shop.shipping;
 ```
 
-Khi đó, việc `shipping` phụ thuộc `OrderConfirmed` là hợp lệ, còn `shipping` không được tự động sử dụng `OrderQueries`. Việc sự kiện có được gửi và xử lý đúng là **vấn đề hành vi** cần kiểm thử riêng; công bố `events` chỉ xác định **kiểu sự kiện được phép tham chiếu về mặt kiến trúc**.
+Then `shipping` depending on `OrderConfirmed` is valid, while `shipping` is not automatically permitted to use `OrderQueries`. Whether events are actually published and handled properly is a **behavioral concern** that must be tested separately; exposing `events` only defines **which event types may be referenced architecturally**.
 
-| API công bố | Người tiêu thụ ví dụ | Mục đích | Điều cần giữ kín |
+| Exposed API | Example consumer | Purpose | What to keep hidden |
 | --- | --- | --- | --- |
-| `order::queries` | `inventory` | Tra cứu dữ liệu đơn hàng tối thiểu | Entity JPA, SQL, repository |
-| `order::events` | `shipping` | Nhận thông tin sự kiện nghiệp vụ | Adapter nội bộ và cơ chế phát sự kiện |
-| API mặc định của `order` | Module được cấp phép riêng | Các thao tác public ở package gốc | Implementation trong subpackage nội bộ |
+| `order::queries` | `inventory` | Look up minimal order data | JPA entities, SQL, repositories |
+| `order::events` | `shipping` | Receive business event notifications | Internal adapters and event publishing mechanisms |
+| `order` default API | Specifically authorized modules | Public operations in the root package | Implementations in internal subpackages |
 
-**Nguyên tắc:** tách named interface khi người tiêu thụ hoặc mục đích khác nhau. Không nên công bố thêm package chỉ vì bên trong chứa class `public`.
+**Rule of thumb:** split named interfaces when consumers or purposes differ. Do not expose additional packages merely because they contain `public` classes.
 
-## 5. Kiểm chứng package công khai bằng `ApplicationModules.verify()`
+## 5. Verifying exposed packages with `ApplicationModules.verify()`
 
-Sau khi đánh dấu package, cần biến tuyên bố “module khác chỉ được sử dụng phần này” thành một **bài kiểm tra kiến trúc tự động**.
+After marking packages, turn the claim "other modules may only use this part" into an **automated architecture test**.
 
 ```java
 // src/test/java/com/acme/shop/ModulithArchitectureTest.java
@@ -267,35 +267,35 @@ class ModulithArchitectureTest {
 }
 ```
 
-Đây là bài test JUnit cần có Spring Modulith core và các dependency kiểm thử thích hợp trên classpath; nó không cần khởi động toàn bộ Spring ApplicationContext để kiểm chứng cấu trúc module. Tùy cấu hình module và phiên bản thư viện, `verify()` kiểm tra các ràng buộc kiến trúc quan trọng như vòng phụ thuộc, truy cập API không được công bố và `allowedDependencies`.
+This JUnit test requires Spring Modulith core and appropriate test dependencies on the classpath; it does not need to boot the full Spring ApplicationContext to verify module structure. Depending on module configuration and library version, `verify()` checks key architectural constraints such as dependency cycles, access to unexposed APIs, and `allowedDependencies`.
 
-Hãy thử các thay đổi có chủ đích:
+Try these deliberate changes:
 
-1. **Trường hợp đúng:** `inventory` import `order.queries.OrderQueries`. Interface nằm trong package đã đánh dấu, và `inventory` cho phép `order::queries`.
-2. **Trường hợp sai do chưa công bố:** xóa tạm annotation `@NamedInterface("queries")`, giữ nguyên import trong `inventory`. Package con `queries` trở về phần bên trong module đóng, nên phụ thuộc không còn hợp lệ.
-3. **Trường hợp sai do quyền tiêu thụ:** giữ `@NamedInterface("queries")` nhưng đặt `allowedDependencies = "order::events"` trên `inventory`. `OrderQueries` vẫn được công bố, nhưng `inventory` không được phép sử dụng nhóm đó.
-4. **Trường hợp sai do chạm internal:** import `order.internal.OrderRepository` từ `inventory`, giả sử kiểu được khai báo `public` để Java có thể biên dịch. Test kiến trúc phải chặn phụ thuộc trực tiếp vào chi tiết triển khai.
-5. **Khôi phục trạng thái đúng:** đưa annotation và quyền phụ thuộc về đúng `queries`, bỏ import nội bộ, chạy lại test.
+1. **Valid case:** `inventory` imports `order.queries.OrderQueries`. The interface is in a marked package, and `inventory` permits `order::queries`.
+2. **Failure due to unexposed package:** temporarily remove `@NamedInterface("queries")` while keeping the import in `inventory`. The `queries` subpackage reverts to being internal to the closed module, so the dependency becomes invalid.
+3. **Failure due to consumption permissions:** keep `@NamedInterface("queries")` but set `allowedDependencies = "order::events"` on `inventory`. `OrderQueries` is still exposed, yet `inventory` is not permitted to use that group.
+4. **Failure due to touching internals:** import `order.internal.OrderRepository` from `inventory`, assuming the type is declared `public` so Java compiles. The architecture test must block direct dependencies on implementation details.
+5. **Restore valid state:** restore the annotation and dependency permission to `queries`, remove the internal import, and re-run the test.
 
-Các lỗi trên là **kỳ vọng của bài thực hành**, không phải kết quả đã chạy trên một repository cụ thể. Nếu Java từ chối import class package-private ở bước 4 thì đó mới là lỗi truy cập ngôn ngữ; hãy dùng một kiểu giả lập `public` để kiểm chứng đúng quy tắc module.
+The failures above are **expected practice outcomes**, not results executed against a specific repository. If Java rejects importing a package-private class in step 4, that is only a language-level access error; use a `public` mock type to verify the module rule properly.
 
-### Những lỗi mà test kiến trúc không thay thế được
+### Failures that architecture tests cannot replace
 
-`ApplicationModules.verify()` phát hiện vấn đề ở **cấu trúc phụ thuộc**, nhưng không khẳng định mọi chức năng của `OrderQueries` hoạt động đúng. Cần phối hợp:
+`ApplicationModules.verify()` detects issues in **dependency structure**, but cannot confirm that every feature of `OrderQueries` works properly. Combine it with:
 
-| Kiểm thử | Câu hỏi cần trả lời |
+| Test type | Question to answer |
 | --- | --- |
-| `ApplicationModules.verify()` | `inventory` có phụ thuộc đúng API đã công bố không? Có chu trình hoặc truy cập nội bộ sai không? |
-| `@ApplicationModuleTest` | Các Spring bean trong phạm vi module hoạt động và tương tác đúng không? |
-| Test sự kiện | `OrderConfirmed` được phát, nhận và xử lý theo kỳ vọng không? |
-| Test repository/database | Truy vấn và mapping sang `OrderSnapshot` có đúng dữ liệu, transaction và ràng buộc không? |
-| Test tích hợp | Luồng đặt hàng, phân bổ hàng và giao hàng phối hợp đúng trong môi trường gần thực tế không? |
+| `ApplicationModules.verify()` | Does `inventory` depend strictly on exposed APIs? Are there cycles or invalid internal accesses? |
+| `@ApplicationModuleTest` | Do Spring beans within the module scope wire and interact properly? |
+| Event tests | Is `OrderConfirmed` published, received, and processed as expected? |
+| Repository/database tests | Do queries and mapping to `OrderSnapshot` preserve data, transactions, and constraints? |
+| Integration tests | Do ordering, allocation, and shipping flows coordinate properly in a realistic environment? |
 
-Khi `ApplicationModules.verify()` chạy trong suite của CI (ví dụ `./gradlew test` với Gradle, `mvn test` với Maven), một thay đổi xóa nhầm `@NamedInterface` hoặc tạo import vào package nội bộ sẽ khiến test kiến trúc thất bại. Quality gate cần coi kết quả test thất bại là điều kiện chặn thay đổi, đồng thời chạy những test hành vi phù hợp để ngăn hồi quy.
+When `ApplicationModules.verify()` runs in CI suites (e.g., `./gradlew test` with Gradle, `mvn test` with Maven), an accidental deletion of `@NamedInterface` or an import into an internal package fails the architecture test. The quality gate should treat failed tests as a merge blocker while also running appropriate behavioral tests to prevent regressions.
 
-## 6. Sai lầm thường gặp khi đánh dấu package
+## 6. Common mistakes when marking packages
 
-### Nhầm `public` của Java với API được công bố
+### Confusing Java `public` with an exposed API
 
 ```java
 // order/internal/OrderRepository.java
@@ -304,36 +304,36 @@ package com.acme.shop.order.internal;
 public interface OrderRepository { /* ... */ }
 ```
 
-Từ khóa `public` chỉ cho phép truy cập theo luật Java. Nó **không** tự biến `order.internal` thành API module. Nếu `inventory` import kiểu trên, test kiến trúc sẽ phát hiện ranh giới sai đối với module đóng, dù lệnh biên dịch có thể vẫn hợp lệ.
+The `public` keyword only grants access under Java rules. It does **not** turn `order.internal` into a module API. If `inventory` imports this type, the architecture test will detect a boundary violation for the closed module even if compilation succeeds.
 
-### Đặt `package-info.java` sai chỗ
+### Placing `package-info.java` in the wrong location
 
-Giả sử file nằm tại `order/queries/package-info.java` nhưng lại khai báo:
+Suppose the file is located at `order/queries/package-info.java` yet declares:
 
 ```java
 @org.springframework.modulith.NamedInterface("queries")
 package com.acme.shop.order;
 ```
 
-Khi đó annotation đang nhắm vào **package gốc `order`**, không phải `order.queries`, và có thể gây sai cấu trúc khai báo/gây nhầm lẫn. Hãy đặt file và khai báo package khớp đúng package muốn công bố, rồi xác minh mô hình module bằng test. Không dùng tên folder thay cho câu `package ...;` thực tế.
+Then the annotation targets the **root package `order`**, not `order.queries`, which can cause incorrect declarations or confusion. Match both the file location and package declaration to the exact package you intend to expose, and verify the module model with tests. Never substitute a folder name for the actual `package ...;` statement.
 
-### Đánh dấu một package quá rộng
+### Marking an overly broad package
 
-Nếu đặt toàn bộ DTO, repository, service implementation và entity vào `order.api` rồi gắn `@NamedInterface("api")`, các module khác dễ phụ thuộc vào chi tiết không ổn định. Hãy giữ package công bố **nhỏ và có mục đích nghiệp vụ**; chỉ đặt hợp đồng, dữ liệu cần thiết vào đó. Phần hiện thực vẫn ở `internal`.
+If you put all DTOs, repositories, service implementations, and entities into `order.api` and annotate it with `@NamedInterface("api")`, other modules easily couple to unstable details. Keep exposed packages **small and business-focused**; place only necessary contracts and data types inside them. Keep implementations in `internal`.
 
-### Đánh dấu đúng nhưng gõ sai tên trong `allowedDependencies`
+### Marking correctly but mistyping the name in `allowedDependencies`
 
 ```java
-// Bên cung cấp: @NamedInterface("queries")
-// Bên tiêu thụ: allowedDependencies = "order::query" // SAI TÊN
+// Provider side: @NamedInterface("queries")
+// Consumer side: allowedDependencies = "order::query" // WRONG NAME
 ```
 
-`queries` và `query` là hai chuỗi khác nhau. Tên đầy đủ `order::queries` phải khớp giao diện mà `order` thực sự công bố. Khi đổi tên, rà soát tất cả module tiêu thụ và chạy lại phép kiểm chứng kiến trúc.
+`queries` and `query` are two different strings. The full name `order::queries` must match the interface actually exposed by `order`. When renaming, audit all consuming modules and re-run architectural verification.
 
-### Lộ kiểu nội bộ qua chữ ký API
+### Leaking internal types through API signatures
 
 ```java
-// Ví dụ thiết kế không nên áp dụng
+// Design example to avoid
 package com.acme.shop.order.queries;
 
 import com.acme.shop.order.internal.OrderEntity;
@@ -343,40 +343,40 @@ public interface OrderQueries {
 }
 ```
 
-Dù `OrderQueries` nằm trong package đã đánh dấu, việc trả về `OrderEntity` kéo người tiêu thụ tới kiểu lưu trữ nội bộ. Hãy trả về một `OrderSnapshot` hoặc DTO công khai chứa đúng dữ liệu họ cần. Nếu cần giao tiếp bất đồng bộ, hãy công bố kiểu sự kiện ổn định thay vì entity JPA.
+Even though `OrderQueries` sits in a marked package, returning `OrderEntity` pulls consumers toward internal persistence types. Return an `OrderSnapshot` or a public DTO containing just the data they need. For asynchronous communication, expose a stable event type instead of a JPA entity.
 
-### Coi annotation là cơ chế chặn ở runtime
+### Treating the annotation as a runtime blocker
 
-`@NamedInterface` không chặn reflection, không cài đặt rào chắn bảo mật và không thay Java Platform Module System. Nó khai báo kiến trúc để công cụ Spring Modulith **kiểm chứng từ mã**. Do đó, bảo vệ ranh giới bền vững đòi hỏi test kiến trúc chạy thường xuyên trong CI.
+`@NamedInterface` does not block reflection, install security barriers, or replace the Java Platform Module System. It declares architecture so Spring Modulith tools **verify it from code**. Therefore, sustainable boundary protection requires running architecture tests regularly in CI.
 
-## 7. Quy trình thực hành hoàn chỉnh
+## 7. Complete practice workflow
 
-Mục tiêu: module `inventory` được phép hỏi tình trạng đơn hàng; module `shipping` được phép xử lý sự kiện xác nhận; cả hai không được import trực tiếp `order.internal`.
+Goal: the `inventory` module is allowed to query order status; the `shipping` module is allowed to handle confirmation events; neither may directly import `order.internal`.
 
-1. **Tạo package hợp đồng:** `com.acme.shop.order.queries`, gồm `OrderQueries` và `OrderSnapshot`. Các kiểu dùng chung phải có mức truy cập Java phù hợp và không phụ thuộc vào implementation.
-2. **Đánh dấu package:** tạo `order/queries/package-info.java`, khai báo `@NamedInterface("queries")` cùng JavaDoc nêu mục đích, kiểu được công bố và giới hạn.
-3. **Giữ implementation nội bộ:** tạo hoặc sử dụng adapter trong `order.internal` để hiện thực `OrderQueries`; mọi truy cập repository nằm ở phía `order`.
-4. **Giới hạn module gọi:** trong `inventory/package-info.java`, đặt `@ApplicationModule(allowedDependencies = "order::queries")` và chỉ import `order.queries.*` khi cần.
-5. **Công bố API sự kiện riêng:** nếu `shipping` cần nhận `OrderConfirmed`, tạo `order/events/package-info.java` với `@NamedInterface("events")` và `allowedDependencies = "order::events"` ở `shipping`.
-6. **Viết bài test kiến trúc:** dùng `ApplicationModules.of(ShopApplication.class).verify()`; kiểm tra trạng thái đúng, rồi tạo các vi phạm ở mục 5 để thấy test bị chặn.
-7. **Kiểm thử hành vi:** thêm `@ApplicationModuleTest` hoặc test phù hợp để kiểm tra `OrderQueries`; test sự kiện và database để bảo đảm API có tác dụng như mô tả.
-8. **Đưa vào CI:** chạy toàn bộ test liên quan trong quality gate; trước khi chấp nhận thay đổi phải có kết quả xác minh ranh giới và hành vi.
+1. **Create the contract package:** `com.acme.shop.order.queries`, containing `OrderQueries` and `OrderSnapshot`. Shared types must have appropriate Java visibility and not depend on implementations.
+2. **Mark the package:** create `order/queries/package-info.java`, declare `@NamedInterface("queries")` with JavaDoc stating purpose, exposed types, and boundaries.
+3. **Keep implementations internal:** create or use an adapter in `order.internal` implementing `OrderQueries`; all repository access stays on `order`'s side.
+4. **Restrict the calling module:** in `inventory/package-info.java`, set `@ApplicationModule(allowedDependencies = "order::queries")` and only import `order.queries.*` when needed.
+5. **Expose a separate event API:** if `shipping` needs to receive `OrderConfirmed`, create `order/events/package-info.java` with `@NamedInterface("events")` and `allowedDependencies = "order::events"` on `shipping`.
+6. **Write the architecture test:** use `ApplicationModules.of(ShopApplication.class).verify()`; verify the valid state, then introduce the violations in section 5 to observe the test blocking them.
+7. **Test behavior:** add `@ApplicationModuleTest` or suitable tests to verify `OrderQueries`; test events and databases to ensure the API behaves as described.
+8. **Integrate into CI:** run all relevant tests in the quality gate; require both boundary verification and behavioral checks to pass before accepting changes.
 
-### Câu hỏi tự đánh giá
+### Self-assessment questions
 
-**1. Vì sao một class `public` trong `order.internal` không đủ để `inventory` dùng hợp lệ?** Vì luật truy cập Java khác với quy tắc API công bố của Spring Modulith; module đóng coi các subpackage chưa công bố là nội bộ.
+**1. Why is a `public` class in `order.internal` insufficient for `inventory` to use validly?** Because Java access rules differ from Spring Modulith's exposed API rules; closed modules treat unexposed subpackages as internal.
 
-**2. `@NamedInterface("queries")` nên đặt ở đâu để công bố `order.queries`?** Trong `package-info.java` của đúng package `com.acme.shop.order.queries`, đi kèm khai báo `package` trùng tên.
+**2. Where should `@NamedInterface("queries")` be placed to expose `order.queries`?** In the `package-info.java` of the exact `com.acme.shop.order.queries` package, paired with the matching `package` declaration.
 
-**3. Khai báo `allowedDependencies = "order::queries"` có tự mở `order.internal` không?** Không. Nó chỉ giới hạn quan hệ đến named interface `queries` đã được `order` công bố.
+**3. Does declaring `allowedDependencies = "order::queries"` automatically open `order.internal`?** No. It only scopes the relationship to the `queries` named interface exposed by `order`.
 
-**4. `verify()` thành công có chứng minh repository truy vấn đúng không?** Không. `verify()` kiểm chứng cấu trúc; repository và dữ liệu cần unit/integration test riêng.
+**4. Does a passing `verify()` prove the repository queries accurately?** No. `verify()` checks structure; repositories and data require dedicated unit/integration tests.
 
-## 8. Kết luận
+## 8. Conclusion
 
-Để **đánh dấu package công khai cho module khác**, hãy công bố có chủ đích một subpackage của module đóng bằng `@NamedInterface("tên")` trong `package-info.java`; đặt những kiểu hợp đồng thực sự cần chia sẻ vào package đó; giữ lớp triển khai và lưu trữ bên trong module. Module tiêu thụ tham chiếu đúng giao diện bằng `module::tên` trong `allowedDependencies`. Cuối cùng, chạy `ApplicationModules.verify()` và các phép thử hành vi trong CI để phát hiện phụ thuộc sai và hồi quy.
+To **expose a package publicly to other modules**, deliberately publish a subpackage of a closed module using `@NamedInterface("name")` in `package-info.java`; place only the contract types that genuinely need sharing inside that package; keep implementation and persistence classes internal to the module. Consuming modules reference the exact interface via `module::name` in `allowedDependencies`. Finally, run `ApplicationModules.verify()` and behavioral tests in CI to catch invalid dependencies and regressions.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Modulith Reference — Fundamentals: Named Interfaces](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith Reference — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)

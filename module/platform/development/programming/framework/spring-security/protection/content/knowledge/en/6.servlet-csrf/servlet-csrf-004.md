@@ -1,59 +1,59 @@
-# `CookieCsrfTokenRepository` và quy ước cookie–header
+# `CookieCsrfTokenRepository` and the Cookie–Header Convention
 
-Trong ứng dụng **Spring Security Servlet**, `CookieCsrfTokenRepository` lưu token chống Cross-Site Request Forgery (CSRF) trong **cookie HTTP**. Quy ước phổ biến là server phát cookie `XSRF-TOKEN`, còn JavaScript của ứng dụng đọc giá trị và chủ động gửi lại qua header `X-XSRF-TOKEN` ở các request thay đổi trạng thái. Tại phía server, `CsrfFilter` đối chiếu token client gửi với token kỳ vọng mà repository đọc từ cookie.
+In a **Spring Security Servlet** application, `CookieCsrfTokenRepository` stores the Cross-Site Request Forgery (CSRF) token in an **HTTP cookie**. The common convention is for the server to issue an `XSRF-TOKEN` cookie, while the application's JavaScript reads its value and explicitly sends it back in an `X-XSRF-TOKEN` header on state-changing requests. On the server side, `CsrfFilter` compares the client-submitted token against the expected token that the repository reads from the cookie.
 
-Đây là bài thuộc chương **CSRF trên Servlet** của module **SPRING_SECURITY_HTTP_PROTECTION**, nơi người học áp dụng các lớp phòng vệ HTTP và trình duyệt như CSRF, CORS, security headers, CSP, HSTS, HTTP firewall và bảo vệ session trên cả Servlet lẫn Reactive. Bài này tập trung vào **`CookieCsrfTokenRepository` dành cho Servlet**: quy ước cookie–header, vòng đời token, tác động của các thuộc tính cookie, cấu hình SPA/form, kiểm thử và xử lý lỗi khi triển khai. Spring Security WebFlux có các repository và filter Reactive riêng, không dùng trực tiếp lớp Servlet này.
+This lesson belongs to the **CSRF on Servlet** chapter of the **SPRING_SECURITY_HTTP_PROTECTION** module, where learners apply HTTP and browser defense layers—CSRF, CORS, security headers, CSP, HSTS, the HTTP firewall, and session protection—across both Servlet and Reactive stacks. This lesson focuses on **Servlet's `CookieCsrfTokenRepository`**: the cookie–header convention, token lifecycle, impact of cookie attributes, SPA/form configuration, testing, and troubleshooting in deployment. Spring Security WebFlux has its own Reactive repositories and filters and does not use this Servlet class directly.
 
-## 1. Tại sao có cả cookie lẫn header?
+## 1. Why Are Both a Cookie and a Header Involved?
 
-Giả sử ứng dụng quản lý tài khoản tại `https://account.example` dùng cookie đăng nhập để xác thực. Trình duyệt có thể tự đính kèm cookie này khi gửi request tới website. Kẻ tấn công có thể tìm cách dụ trình duyệt gửi một request không mong muốn, chẳng hạn `POST /profile/change-email`, trong khi người dùng vẫn đang có phiên đăng nhập.
+Suppose an account management app at `https://account.example` uses a login cookie for authentication. The browser can automatically attach this cookie when sending requests to the site. An attacker might try to trick the browser into sending an unwanted request, such as `POST /profile/change-email`, while the user still has an active login session.
 
-Nếu server chỉ kiểm tra cookie đăng nhập, việc trình duyệt **tự gửi credentials** có thể khiến request giả mạo được chấp nhận. CSRF token bổ sung một điều kiện: request cần bảo vệ phải chứa **một token do client chủ động cung cấp** bằng form parameter hoặc header, và giá trị đó phải khớp với token mà server kỳ vọng.
+If the server only checks the login cookie, the browser's **automatic credential sending** can allow the forged request to succeed. A CSRF token adds a condition: a protected request must include **a token explicitly provided by the client** via a form parameter or header, and that value must match the token expected by the server.
 
-Với `CookieCsrfTokenRepository`, server lưu token kỳ vọng bằng cookie; JavaScript hợp lệ của ứng dụng có thể đọc cookie khi được phép và gửi lại giá trị qua header. JavaScript ở origin khác thường không thể đọc cookie của origin ứng dụng theo chính sách cùng origin. Do đó việc trình duyệt tự đính kèm cookie **không tự đáp ứng** điều kiện có header/form token hợp lệ.
+With `CookieCsrfTokenRepository`, the server stores the expected token in a cookie; legitimate application JavaScript can read the cookie when permitted and send the value back in a header. JavaScript on another origin normally cannot read the application origin's cookies under the same-origin policy. Thus, the browser automatically attaching cookies **does not satisfy** the requirement of having a valid header/form token.
 
 ```text
-Phản hồi khi client lấy CSRF token:
+Response when client fetches CSRF token:
     Set-Cookie: XSRF-TOKEN=abc123; Path=/; ...
 
-Request thay đổi dữ liệu hợp lệ:
+Valid state-changing request:
     Cookie: XSRF-TOKEN=abc123; SESSION=...
     X-XSRF-TOKEN: abc123
 
-Request chỉ có cookie:
+Request with cookie only:
     Cookie: XSRF-TOKEN=abc123; SESSION=...
-    (thiếu X-XSRF-TOKEN / form parameter tương ứng)
-    => không đủ để vượt qua bước kiểm tra CSRF
+    (missing X-XSRF-TOKEN / matching form parameter)
+    => insufficient to pass the CSRF check
 ```
 
-`abc123` chỉ là giá trị minh họa; token thực phải được tạo ngẫu nhiên với độ khó đoán cao. Tên cookie và header có thể tùy chỉnh, nhưng **hai nơi phải cùng dùng đúng quy ước** mà Spring Security được cấu hình.
+`abc123` is purely illustrative; real tokens must be randomly generated with high unpredictability. Cookie and header names can be customized, but **both sides must follow the exact convention** configured in Spring Security.
 
-### Cookie–header là mẫu bảo vệ gì?
+### What Defense Pattern Is Cookie–Header?
 
-Mô hình này thường được gọi là **double-submit cookie**: token xuất hiện một lần ở cookie dùng làm giá trị kỳ vọng và một lần ở header/form do client cung cấp. Nó khác với mô hình synchronizer token lưu bản kỳ vọng trong `HttpSession`.
+This model is commonly called **double-submit cookie**: the token appears once in a cookie serving as the expected value and once in a client-supplied header/form. It differs from the synchronizer token pattern, which stores the expected copy in `HttpSession`.
 
-Không nên suy ra rằng vì cookie chứa token và client gửi header khớp nên server đã xác thực người dùng. `CookieCsrfTokenRepository` **không tự gắn token với danh tính hoặc một session đăng nhập**. Request vẫn phải qua xác thực, phân quyền và kiểm tra nghiệp vụ. Mẫu cookie kép còn cần đánh giá các nguy cơ như cookie injection qua subdomain không đáng tin và cấu hình CORS quá rộng; xem mục bảo mật bên dưới.
+Do not conclude that because the cookie holds a token and the client sends a matching header, the server has authenticated the user. `CookieCsrfTokenRepository` **does not bind the token to a user identity or login session on its own**. Requests must still pass authentication, authorization, and business validation. The double-submit cookie pattern also requires evaluating threats like cookie injection via untrusted subdomains and overly permissive CORS; see the security sections below.
 
-## 2. Quy ước mặc định: `XSRF-TOKEN` ↔ `X-XSRF-TOKEN`
+## 2. Default Convention: `XSRF-TOKEN` ↔ `X-XSRF-TOKEN`
 
-`CookieCsrfTokenRepository` nằm trong package:
+`CookieCsrfTokenRepository` resides in package:
 
 ```java
 org.springframework.security.web.csrf.CookieCsrfTokenRepository
 ```
 
-Các tên mặc định quen thuộc của lớp này:
+The familiar default names of this class:
 
-| Thành phần | Giá trị mặc định | Dùng trong request/response |
+| Component | Default Value | Usage in Request/Response |
 | --- | --- | --- |
-| Tên cookie | `XSRF-TOKEN` | Server phát bằng `Set-Cookie`; browser gửi bằng `Cookie` |
-| Tên HTTP header | `X-XSRF-TOKEN` | Client chủ động gửi lại token trong request cần CSRF |
-| Tên form parameter | `_csrf` | Dùng với form HTML khi không gửi custom header |
-| Giá trị token | Chuỗi sinh ngẫu nhiên | Repository lưu/đọc và filter dùng để đối chiếu |
+| Cookie name | `XSRF-TOKEN` | Server issues via `Set-Cookie`; browser sends via `Cookie` |
+| HTTP header name | `X-XSRF-TOKEN` | Client explicitly sends token back on CSRF-protected requests |
+| Form parameter name | `_csrf` | Used with HTML forms when not sending a custom header |
+| Token value | Randomly generated string | Stored/read by repository and compared by filter |
 
-Quy ước này phổ biến trong hệ sinh thái JavaScript frontend, đặc biệt ở các ứng dụng theo convention Angular. Dù framework có thể tự đọc và gắn header trong một số cấu hình, hãy **kiểm tra thực tế trên Network panel**: có cookie chưa bảo đảm request sẽ có header.
+This convention is widespread in the JavaScript frontend ecosystem, especially in applications following Angular conventions. Even though a framework may automatically read and attach the header in some setups, **verify it in the Network panel**: having the cookie does not guarantee the request carries the header.
 
-Ví dụ một HTTP request:
+Example HTTP request:
 
 ```http
 POST /api/profile HTTP/1.1
@@ -65,24 +65,24 @@ Content-Type: application/json
 {"displayName":"Learner"}
 ```
 
-Repository **đọc token kỳ vọng từ cookie `XSRF-TOKEN`**. `CsrfTokenRequestHandler` giải quyết giá trị được gửi bằng `X-XSRF-TOKEN` hoặc `_csrf`; `CsrfFilter` mới quyết định có chặn request hay không. Giá trị trong ví dụ mang tính trình bày, không phải token thật hoặc session thật.
+The repository **reads the expected token from the `XSRF-TOKEN` cookie**. `CsrfTokenRequestHandler` resolves the value sent via `X-XSRF-TOKEN` or `_csrf`; `CsrfFilter` decides whether to block the request. The values in the example are for illustration, not real tokens or sessions.
 
-### Ba vai trò cần phân biệt
+### Three Roles to Distinguish
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| `CookieCsrfTokenRepository` | Tạo token, ghi cookie, đọc cookie, phát cookie hết hạn khi xóa token |
-| `CsrfTokenRequestHandler` | Công bố token cho view/endpoint và đọc giá trị token client gửi; có thể xử lý token đã che |
-| `CsrfFilter` | Xác định request cần CSRF, so sánh token kỳ vọng với token do client gửi và từ chối nếu không hợp lệ |
+| `CookieCsrfTokenRepository` | Generates tokens, writes cookie, reads cookie, emits expired cookie on deletion |
+| `CsrfTokenRequestHandler` | Exposes token to views/endpoints and reads client-sent token; may handle masked tokens |
+| `CsrfFilter` | Determines requests needing CSRF, compares expected vs. client-submitted token, rejects if invalid |
 
-Các request `GET`, `HEAD`, `OPTIONS`, `TRACE` thường được matcher mặc định miễn kiểm tra CSRF. `POST`, `PUT`, `PATCH`, `DELETE` thông thường phải vượt qua kiểm tra token. Dù method `GET` được miễn, **không dùng GET để thay đổi trạng thái**.
+`GET`, `HEAD`, `OPTIONS`, and `TRACE` requests are generally exempted from CSRF checks by the default matcher. `POST`, `PUT`, `PATCH`, and `DELETE` normally must pass token verification. Even though `GET` is exempt, **never use GET to mutate state**.
 
-## 3. Vòng đời token từ response đến request kế tiếp
+## 3. Token Lifecycle from Response to Next Request
 
 ```mermaid
 sequenceDiagram
     participant JS as Frontend JS
-    participant Browser as Trình duyệt/cookie jar
+    participant Browser as Browser/cookie jar
     participant Filter as CsrfFilter
     participant Repo as CookieCsrfTokenRepository
     participant Handler as CsrfTokenRequestHandler
@@ -92,61 +92,61 @@ sequenceDiagram
     Filter->>Repo: loadDeferredToken(request, response)
     Repo-->>Filter: DeferredCsrfToken
     Filter->>Handler: handle(..., Supplier<CsrfToken>)
-    Handler->>Repo: Cần token nên đọc/tạo/lưu
-    Repo-->>Browser: Set-Cookie: XSRF-TOKEN=<token-goc>
-    Filter->>API: GET /csrf tiếp tục
-    API-->>JS: Phản hồi thành công
-    JS->>Browser: Đọc XSRF-TOKEN nếu không có HttpOnly
-    Browser-->>JS: Token gốc
+    Handler->>Repo: Token needed so load/generate/save
+    Repo-->>Browser: Set-Cookie: XSRF-TOKEN=<raw-token>
+    Filter->>API: GET /csrf continues
+    API-->>JS: Success response
+    JS->>Browser: Read XSRF-TOKEN if HttpOnly is false
+    Browser-->>JS: Raw token
     JS->>Filter: POST /api/profile + X-XSRF-TOKEN
-    Browser->>Filter: Gửi cookie XSRF-TOKEN theo chính sách cookie
-    Filter->>Repo: Đọc token kỳ vọng từ cookie request
+    Browser->>Filter: Send XSRF-TOKEN cookie per cookie policy
+    Filter->>Repo: Read expected token from request cookie
     Filter->>Handler: resolveCsrfTokenValue(...)
-    Handler-->>Filter: Token client gửi
-    Filter->>Filter: Xác minh token kỳ vọng và token gửi
-    alt Khớp và hợp lệ
-        Filter->>API: Cho request đi tiếp
-    else Thiếu hoặc sai
+    Handler-->>Filter: Client-sent token
+    Filter->>Filter: Verify expected and submitted tokens
+    alt Matching and valid
+        Filter->>API: Allow request through
+    else Missing or invalid
         Filter-->>JS: 403 Forbidden
     end
 ```
 
-Sơ đồ mô tả **một endpoint cấp token có chủ động làm token được nạp**. Ở Spring Security hiện đại, token có thể được tải theo nhu cầu (`DeferredCsrfToken`): chỉ gọi `GET` không bảo đảm response luôn chứa `Set-Cookie: XSRF-TOKEN=...`. Phần cấu hình SPA ở mục 6 sẽ xử lý rõ điểm này.
+The diagram shows **a token-issuing endpoint that actively triggers token loading**. In modern Spring Security, tokens can be loaded on demand (`DeferredCsrfToken`): merely calling `GET` does not guarantee the response includes `Set-Cookie: XSRF-TOKEN=...`. The SPA configuration in section 6 addresses this explicitly.
 
-Vòng đời theo thời gian:
+Timeline lifecycle:
 
-1. Client gọi một endpoint hợp lệ cần token hoặc render một trang sử dụng token.
-2. Repository đọc cookie `XSRF-TOKEN` trên request hiện tại; nếu thiếu và token được yêu cầu, Spring Security tạo token mới.
-3. Repository phát `Set-Cookie` chứa token cần lưu để browser giữ cho request sau.
-4. Browser gửi cookie theo domain, path, `Secure`, `SameSite` và quy tắc credentials.
-5. Client gửi token chủ động trong header `X-XSRF-TOKEN` hoặc parameter `_csrf`.
-6. `CsrfFilter` đối chiếu token từ cookie với token nhận qua header/form; nếu không hợp lệ, mặc định thường trả `403`.
-7. Khi token được xóa, repository phát cookie hết hạn; client cần lấy token mới trước request unsafe kế tiếp.
+1. The client calls a valid endpoint needing a token or renders a page using the token.
+2. The repository reads the `XSRF-TOKEN` cookie from the current request; if missing and a token is needed, Spring Security creates a new token.
+3. The repository emits `Set-Cookie` containing the token so the browser keeps it for subsequent requests.
+4. The browser sends cookies based on domain, path, `Secure`, `SameSite`, and credentials rules.
+5. The client explicitly sends the token in the `X-XSRF-TOKEN` header or `_csrf` parameter.
+6. `CsrfFilter` compares the cookie token against the header/form token; if invalid, it typically returns `403` by default.
+7. When the token is cleared, the repository emits an expired cookie; the client must fetch a new token before the next unsafe request.
 
-Điểm quan trọng là **cookie lưu token kỳ vọng** và **header mang giá trị client chủ động đưa vào**. Cookie tự động được browser đính kèm không thay cho header.
+The key point is that **the cookie holds the expected token** and **the header carries the value explicitly supplied by the client**. Cookies attached automatically by the browser do not substitute for the header.
 
-### Trường hợp chỉ có cookie
+### Cookie-Only Case
 
-Nếu một request `POST` tới server có:
+If a `POST` request arrives at the server with:
 
 ```http
 Cookie: XSRF-TOKEN=token-1; JSESSIONID=...
 ```
 
-nhưng không có header `X-XSRF-TOKEN` hoặc form parameter `_csrf`, `CsrfFilter` không có giá trị token do client chủ động gửi để so sánh. Request sẽ thất bại khi thuộc phạm vi kiểm tra CSRF, bất kể cookie đã có mặt.
+but without an `X-XSRF-TOKEN` header or `_csrf` form parameter, `CsrfFilter` has no client-supplied token value to compare against. The request fails whenever it falls within CSRF check scope, regardless of the cookie's presence.
 
-### Trường hợp header và cookie khác nhau
+### Mismatched Header and Cookie Case
 
 ```http
 Cookie: XSRF-TOKEN=token-1
 X-XSRF-TOKEN: token-2
 ```
 
-Nếu request handler dùng giá trị raw trong header, hai giá trị không khớp. Đừng khắc phục bằng cách tắt CSRF: hãy xác định client vừa login/logout, giữ cookie cũ, đọc sai cookie, hoặc request thuộc origin/path khác.
+If the request handler uses the raw header value, the two values do not match. Do not work around this by turning off CSRF: check whether the client recently logged in/out, kept an old cookie, read the wrong cookie, or hit a different origin/path.
 
-## 4. Repository sinh, lưu, đọc và xóa cookie như thế nào?
+## 4. How the Repository Generates, Saves, Reads, and Deletes Cookies
 
-`CookieCsrfTokenRepository` thực hiện hợp đồng của `CsrfTokenRepository` trên Servlet:
+`CookieCsrfTokenRepository` implements the Servlet `CsrfTokenRepository` contract:
 
 ```java
 CsrfToken generateToken(HttpServletRequest request);
@@ -159,98 +159,98 @@ void saveToken(
 CsrfToken loadToken(HttpServletRequest request);
 ```
 
-| Lời gọi | Hành vi thường gặp |
+| Call | Typical Behavior |
 | --- | --- |
-| `generateToken(request)` | Sinh đối tượng `CsrfToken` có giá trị mới; **chưa phát cookie** |
-| `saveToken(token, request, response)` | Gửi `Set-Cookie` để client lưu token |
-| `loadToken(request)` | Tìm cookie `XSRF-TOKEN` trong request và khôi phục giá trị kỳ vọng |
-| `saveToken(null, request, response)` | Gửi `Set-Cookie` hết hạn để browser xóa cookie |
-| `loadDeferredToken(request, response)` | Hoãn đọc/tạo/lưu đến lúc request thực sự cần token (ở cấu hình hiện đại) |
+| `generateToken(request)` | Generates a `CsrfToken` with a new value; **does not emit a cookie yet** |
+| `saveToken(token, request, response)` | Sends `Set-Cookie` so the client stores the token |
+| `loadToken(request)` | Looks up the `XSRF-TOKEN` cookie in the request and restores the expected value |
+| `saveToken(null, request, response)` | Sends an expired `Set-Cookie` so the browser deletes the cookie |
+| `loadDeferredToken(request, response)` | Defers load/generate/save until the request actually needs the token (in modern setups) |
 
-Không nhầm `loadToken(request)` với đọc header `X-XSRF-TOKEN`: repository đọc cookie; còn header được xử lý ở request handler.
+Do not confuse `loadToken(request)` with reading the `X-XSRF-TOKEN` header: the repository reads the cookie; the header is handled by the request handler.
 
-Hệ quả của mô hình cookie là **không phải tạo `HttpSession` chỉ để giữ bản token kỳ vọng**. Tuy nhiên ứng dụng vẫn có thể tạo và dùng session cho đăng nhập, giỏ hàng hoặc các nhu cầu khác. `CookieCsrfTokenRepository` không tự biến toàn bộ ứng dụng thành stateless.
+A consequence of the cookie model is **not having to create an `HttpSession` just to hold the expected token**. However, the application may still create and use sessions for login, shopping carts, or other needs. `CookieCsrfTokenRepository` does not automatically make the entire application stateless.
 
-### Xóa token không thể xóa cookie đã nằm trong request hiện tại
+### Deleting a Token Cannot Remove a Cookie Already on the Current Request
 
-Khi ứng dụng gọi:
+When the application calls:
 
 ```java
 repository.saveToken(null, request, response);
 ```
 
-repository phát một header kiểu:
+the repository emits a header such as:
 
 ```http
 Set-Cookie: XSRF-TOKEN=; Max-Age=0; Path=/; ...
 ```
 
-Trình duyệt nhận response và **xóa cookie cho các request tiếp theo**. Request đã được gửi tới server vẫn có thể mang cookie cũ, vì request là dữ liệu đã được chuyển đi. Khi viết test, nên kiểm tra header `Set-Cookie` xóa cookie, thay vì đòi hỏi `request.getCookies()` lập tức thay đổi.
+The browser receives the response and **deletes the cookie for subsequent requests**. The request already sent to the server still carries the old cookie because the incoming request data has already been transmitted. When writing tests, assert on the cookie-deleting `Set-Cookie` header rather than expecting `request.getCookies()` to change immediately.
 
-## 5. Các thuộc tính cookie quyết định khả năng hoạt động
+## 5. Cookie Attributes That Govern Behavior
 
-Ngoài tên cookie và giá trị token, cách thiết lập cookie có thể khiến client không đọc được token, không gửi lại token hoặc vô tình mở rộng phạm vi tin cậy.
+Beyond the cookie name and token value, how cookie attributes are set can prevent clients from reading or returning the token, or unintentionally broaden the trust boundary.
 
-| Thuộc tính | Ý nghĩa | Ảnh hưởng tới CSRF |
+| Attribute | Meaning | Impact on CSRF |
 | --- | --- | --- |
-| `HttpOnly` | Không cho JavaScript đọc cookie khi bật | SPA đọc cookie để gắn header cần tắt thuộc tính này cho **cookie CSRF** |
-| `Secure` | Chỉ gửi cookie qua kênh HTTPS (có ngoại lệ hành vi localhost tùy trình duyệt) | Production nên chạy HTTPS và bật `Secure` |
-| `SameSite` | Giới hạn khi nào browser gửi cookie trong bối cảnh cross-site | Bổ sung giảm CSRF nhưng không thay xác minh token |
-| `Path` | Chỉ gửi cookie tới các URL thuộc đường dẫn phù hợp | Cookie path không bao phủ API có thể khiến POST thiếu token kỳ vọng |
-| `Domain` | Xác định phạm vi hostname/subdomain nhận cookie | Cấu hình quá rộng làm tăng nguy cơ ảnh hưởng từ subdomain kém tin cậy |
-| `Max-Age` | Thời gian tồn tại của cookie | Cookie hết hạn có thể khiến token không còn ở request kế tiếp |
+| `HttpOnly` | Prevents JavaScript from reading the cookie when enabled | An SPA reading the cookie to set a header needs this disabled for the **CSRF cookie** |
+| `Secure` | Sends cookie only over HTTPS (with browser-specific localhost exceptions) | Production should run over HTTPS with `Secure` enabled |
+| `SameSite` | Restricts when browsers send cookies in cross-site contexts | Helps mitigate CSRF as defense-in-depth, but does not replace token verification |
+| `Path` | Sends cookie only to URLs matching the path | A cookie path not covering API routes can cause POSTs to lack the expected token |
+| `Domain` | Defines which hostnames/subdomains receive the cookie | Overly broad settings increase exposure to untrusted subdomains |
+| `Max-Age` | Lifetime of the cookie | An expired cookie can leave the next request without an expected token |
 
-### `HttpOnly`: vì sao có `withHttpOnlyFalse()`?
+### `HttpOnly`: Why Does `withHttpOnlyFalse()` Exist?
 
-Theo mặc định, cookie CSRF được tạo theo chính sách không cho JavaScript đọc (`HttpOnly=true`). Nếu frontend cần lấy token trực tiếp từ `document.cookie` để gắn header, Spring Security cung cấp:
+By default, the CSRF cookie is created with JavaScript access blocked (`HttpOnly=true`). If the frontend needs to read the token directly from `document.cookie` to attach it as a header, Spring Security provides:
 
 ```java
 CookieCsrfTokenRepository repository =
     CookieCsrfTokenRepository.withHttpOnlyFalse();
 ```
 
-Điều này **chỉ tắt `HttpOnly` trên cookie CSRF** do repository này phát; không có lý do tự động tắt `HttpOnly` cho cookie đăng nhập hoặc session. Cookie xác thực vẫn cần được bảo vệ theo chính sách riêng.
+This **only disables `HttpOnly` on the CSRF cookie** issued by this repository; there is no reason to automatically disable `HttpOnly` on login or session cookies. Authentication cookies must remain protected according to their own policy.
 
-Nếu frontend nhận token qua một endpoint JSON hoặc HTML do server render, có thể không cần cho JavaScript đọc cookie CSRF trực tiếp. Khi đó cần thiết kế cách client gửi token phù hợp và giữ `HttpOnly` theo nhu cầu. Dù chọn cách nào, **XSS có thể làm suy yếu bảo vệ CSRF** vì script độc hại chạy cùng origin có thể gửi request với quyền của trang.
+If the frontend receives the token via a JSON endpoint or server-rendered HTML, JavaScript may not need to read the CSRF cookie directly. In that case, design an appropriate client submission flow and keep `HttpOnly` as needed. Either way, **XSS can undermine CSRF protection** because malicious scripts running in the same origin can issue requests with the page's privileges.
 
-### `SameSite`: hỗ trợ, nhưng không thay thế token
+### `SameSite`: Helpful, Not a Replacement for Tokens
 
-Ba chế độ thường gặp:
+Three common modes:
 
-- `Strict`: hạn chế mạnh việc gửi cookie từ ngữ cảnh cross-site; có thể ảnh hưởng luồng điều hướng/sự tích hợp hợp lệ.
-- `Lax`: cho phép một số điều hướng top-level an toàn; chặn nhiều tình huống cross-site gửi request không an toàn.
-- `None`: cho phép cookie được gửi trong ngữ cảnh cross-site khi trình duyệt chấp nhận; thường yêu cầu `Secure`.
+- `Strict`: strongly restricts sending cookies in cross-site contexts; can affect legitimate navigation or integrations.
+- `Lax`: permits certain safe top-level navigations; blocks many cross-site unsafe request scenarios.
+- `None`: allows cookies to be sent in cross-site contexts when accepted by the browser; typically requires `Secure`.
 
-`SameSite` dựa trên khái niệm **site**, còn CORS và same-origin policy dựa trên **origin**. Hai subdomain có thể cùng site nhưng khác origin; vì thế không thể suy rằng chỉ cần `SameSite=Lax` thì mọi tình huống tấn công đều bị loại bỏ. `CookieCsrfTokenRepository` vẫn cần kiểm tra token và giới hạn nguồn tương tác phù hợp.
+`SameSite` is based on the concept of a **site**, whereas CORS and the same-origin policy are based on **origin**. Two subdomains can be same-site yet cross-origin; thus you cannot assume `SameSite=Lax` eliminates all attack scenarios. `CookieCsrfTokenRepository` still needs token verification and appropriate origin restrictions.
 
-### `Domain` và cookie injection
+### `Domain` and Cookie Injection
 
-Ưu tiên để cookie gắn với **hostname chính xác** (host-only cookie, không đặt `Domain`) khi kiến trúc cho phép. Nếu đặt `Domain=.example.com`, nhiều subdomain cùng gốc có thể có quyền ảnh hưởng cookie theo phạm vi cấu hình. Một subdomain bị chiếm quyền hoặc không đáng tin có thể tạo rủi ro **cookie tossing/injection**. Với mẫu double-submit không ràng buộc cryptographic với session, đây là mối đe dọa quan trọng.
+Prefer scoping the cookie to the **exact hostname** (host-only cookie, omitting `Domain`) whenever the architecture permits. If you set `Domain=.example.com`, multiple subdomains under the root domain may be able to affect cookies within that scope. A compromised or untrusted subdomain can pose a **cookie tossing/injection** risk. For double-submit patterns not cryptographically bound to a session, this is a significant threat.
 
-Không xem việc cookie và header trùng nhau là bằng chứng hoàn chỉnh cho tính nguyên vẹn của origin; hãy bảo vệ subdomain, HTTPS, CSP, CORS và cookie scope. Nếu hệ thống có subdomain không tin cậy hoặc yêu cầu bảo mật cao, cân nhắc thiết kế token có ràng buộc với phiên hoặc chiến lược chống CSRF phù hợp threat model.
+Do not treat matching cookie and header values as complete proof of origin integrity; also secure subdomains, HTTPS, CSP, CORS, and cookie scope. If the system includes untrusted subdomains or high security requirements, consider a session-bound token design or a CSRF strategy suited to the threat model.
 
-### `Path` và `Secure`
+### `Path` and `Secure`
 
-Giả sử SPA ở `/app/` gọi API ở `/api/`: cookie có `Path=/app/` có thể không được gửi tới `/api/profile`, nên repository không đọc được token kỳ vọng. Với hệ thống cùng host và API ở nhiều path, thường cần `Path=/`, đồng thời không mở rộng `Domain` hơn mức cần thiết.
+Suppose an SPA at `/app/` calls an API at `/api/`: a cookie with `Path=/app/` will not be sent to `/api/profile`, preventing the repository from reading the expected token. When the SPA and API share a host across multiple paths, `Path=/` is usually needed, while avoiding widening `Domain` unnecessarily.
 
-Trong production, `Secure` và HTTPS cần nhất quán với TLS termination và proxy. Nếu ứng dụng chạy sau reverse proxy, kiểm tra cấu hình forwarded headers để backend hiểu đúng scheme; cookie bị cấu hình `Secure` không phù hợp ở môi trường HTTP phát triển có thể không được client gửi lại.
+In production, `Secure` and HTTPS must align with TLS termination and proxy setup. If the application runs behind a reverse proxy, check forwarded headers configuration so the backend detects the scheme accurately; a cookie misconfigured with `Secure` in a plain HTTP development environment may not be sent back by the client.
 
-## 6. Cấu hình Servlet cho SPA: cookie, header và masked token
+## 6. Servlet Configuration for SPAs: Cookie, Header, and Masked Tokens
 
-Một vấn đề cần chú ý trong Spring Security 6.x: **token gốc** trong cookie `XSRF-TOKEN` và **biểu diễn token đã che (masked token)** được công bố cho view có thể không giống nhau. Mặc định, `XorCsrfTokenRequestAttributeHandler` bảo vệ token được phản chiếu trong response nhằm giảm rủi ro BREACH. Trong khi đó, một SPA đọc cookie thường gửi **token gốc** qua header `X-XSRF-TOKEN`.
+An important detail in Spring Security 6.x: the **raw token** in the `XSRF-TOKEN` cookie and the **masked token representation** exposed to views may differ. By default, `XorCsrfTokenRequestAttributeHandler` protects tokens reflected in responses to mitigate BREACH risk. Meanwhile, an SPA reading the cookie typically sends the **raw token** in the `X-XSRF-TOKEN` header.
 
-Nếu chỉ thêm:
+If you only add:
 
 ```java
 http.csrf(csrf -> csrf.csrfTokenRepository(
     CookieCsrfTokenRepository.withHttpOnlyFalse()));
 ```
 
-mà giữ request handler chỉ xử lý token masked, ứng dụng có thể gặp `403` dù header trùng cookie. Cần thống nhất **cách phát token** với **cách giải quyết token khi nhận request**.
+while leaving a request handler that only resolves masked tokens, the application can return `403` even when the header matches the cookie. You must align **how tokens are issued** with **how tokens are resolved on incoming requests**.
 
-### Ví dụ cấu hình hỗ trợ SPA và form
+### Sample Configuration Supporting Both SPAs and Forms
 
-Đoạn sau minh họa Spring Security Servlet 6.1+ với Java 17 và Spring Boot 3.x. `CookieCsrfTokenRepository` xuất token vào cookie; request handler dùng XOR cho form đã được che và đọc token gốc trong header của SPA. Thuộc tính `secure(true)` giả định ứng dụng đã triển khai **HTTPS**.
+The snippet below illustrates Spring Security Servlet 6.1+ on Java 17 and Spring Boot 3.x. `CookieCsrfTokenRepository` writes the token to a cookie; the request handler uses XOR for masked forms and reads the raw token from SPA headers. `secure(true)` assumes the application runs over **HTTPS**.
 
 ```java
 import jakarta.servlet.http.HttpServletRequest;
@@ -308,7 +308,7 @@ class SecurityConfiguration {
                 HttpServletResponse response,
                 Supplier<CsrfToken> csrfToken) {
             xor.handle(request, response, csrfToken);
-            csrfToken.get(); // Ép nạp token để có cookie khi cần.
+            csrfToken.get(); // Force loading token so cookie is issued when needed.
         }
 
         @Override
@@ -324,21 +324,21 @@ class SecurityConfiguration {
 }
 ```
 
-Trong handler trên:
+In the handler above:
 
-1. `xor.handle(...)` giữ cách công bố token đã che cho những form sử dụng request attribute `_csrf`.
-2. `csrfToken.get()` buộc token kỳ vọng được nạp. Nếu request thiếu cookie và cần token mới, repository có cơ hội tạo và phát cookie, thay vì trì hoãn mãi.
-3. Nếu client gửi header `X-XSRF-TOKEN`, `plain` giải quyết **token gốc** từ header.
-4. Nếu request không có header mà gửi `_csrf` từ form, `xor` giải quyết **biểu diễn masked** tương ứng.
-5. `CsrfFilter` thực hiện so sánh giá trị handler giải quyết với token kỳ vọng mà repository đã đọc.
+1. `xor.handle(...)` preserves masked token exposure for forms using the `_csrf` request attribute.
+2. `csrfToken.get()` forces the expected token to load. If the request lacks a cookie and needs a new token, the repository can generate and emit the cookie instead of deferring indefinitely.
+3. If the client sends the `X-XSRF-TOKEN` header, `plain` resolves the **raw token** from the header.
+4. If the request lacks the header and submits `_csrf` from a form, `xor` resolves the **masked representation**.
+5. `CsrfFilter` compares the value resolved by the handler against the expected token read by the repository.
 
-Không coi việc gọi `csrfToken.get()` là “đổi token mỗi request”. Nó chỉ **làm token đang được yêu cầu được materialize**; repository thường đọc lại cookie hiện hành nếu cookie hợp lệ. Việc vô hiệu hóa token và phát cookie mới là vấn đề vòng đời riêng.
+Do not treat calling `csrfToken.get()` as "rotating the token on every request." It only **materializes the requested token**; the repository normally reads back the existing valid cookie if present. Invalidating tokens and issuing fresh cookies is a separate lifecycle concern.
 
-Với Spring Security cũ không có `setCookieCustomizer(...)` hoặc API request handler tương ứng, cần điều chỉnh cấu hình theo phiên bản thực tế. Không trộn mã cấu hình 6.x vào hệ thống cũ mà không đối chiếu API.
+For older Spring Security versions lacking `setCookieCustomizer(...)` or the corresponding request handler API, adapt the configuration to your exact version. Never copy 6.x configuration code into older systems without checking API compatibility.
 
-### Endpoint bootstrap token
+### Token Bootstrap Endpoint
 
-Frontend nên có một điểm rõ ràng để lấy token trước khi gửi request thay đổi dữ liệu, chẳng hạn:
+The frontend should have an explicit endpoint to obtain a token before sending state-changing requests, for example:
 
 ```java
 import org.springframework.http.CacheControl;
@@ -361,13 +361,13 @@ class CsrfBootstrapController {
 }
 ```
 
-Ví dụ dùng **cùng chain và request handler ở trên**. Khi truy cập `GET /csrf`, token được nạp và cookie hiện hành có thể được phát nếu thiếu. Endpoint trả `204 No Content`, không cần gửi token trong body khi JavaScript đọc được cookie. Dù vậy, `Set-Cookie` **chỉ cần phát khi có token mới hoặc trạng thái cookie cần cập nhật**, không phải cứ mỗi lần gọi endpoint là chắc chắn có header này.
+This example uses **the same chain and request handler shown above**. When `GET /csrf` is hit, the token is loaded and the current cookie can be emitted if missing. The endpoint returns `204 No Content`, needing no token in the body when JavaScript reads the cookie. Still, `Set-Cookie` **only needs to be sent when a new token is created or cookie state needs updating**, not necessarily on every single endpoint call.
 
-Nếu cần dùng `http.cors(...)`, các origin được phép phải được cấu hình tường minh. CORS không tự bật hoặc thay đổi hành vi của `CookieCsrfTokenRepository`.
+If `http.cors(...)` is needed, allowed origins must be configured explicitly. CORS does not automatically enable or alter the behavior of `CookieCsrfTokenRepository`.
 
-## 7. JavaScript đọc cookie và gửi header đúng quy ước
+## 7. JavaScript Reading the Cookie and Sending the Expected Header
 
-Giả sử frontend chạy **cùng origin** với backend và cookie CSRF có `HttpOnly=false`, `Path=/`. Một đoạn JavaScript thuần có thể:
+Assume the frontend runs on the **same origin** as the backend and the CSRF cookie has `HttpOnly=false`, `Path=/`. Plain JavaScript can do:
 
 ```javascript
 function getCookie(name) {
@@ -391,12 +391,12 @@ async function getCsrfToken() {
   });
 
   if (!bootstrap.ok) {
-    throw new Error("Không thể lấy CSRF token");
+    throw new Error("Could not fetch CSRF token");
   }
 
   const token = getCookie("XSRF-TOKEN");
   if (!token) {
-    throw new Error("Thiếu cookie XSRF-TOKEN");
+    throw new Error("Missing XSRF-TOKEN cookie");
   }
 
   return token;
@@ -416,37 +416,37 @@ async function updateProfile(displayName) {
   });
 
   if (!response.ok) {
-    throw new Error(`Cập nhật thất bại: HTTP ${response.status}`);
+    throw new Error(`Update failed: HTTP ${response.status}`);
   }
 
   return response;
 }
 ```
 
-Đoạn mã này cần endpoint `POST /api/profile` và người dùng đã được phép gọi endpoint. Token từ cookie chỉ giúp qua bước CSRF; không tự tạo quyền truy cập. `credentials: "same-origin"` hỗ trợ gửi các cookie cùng origin theo chính sách trình duyệt, trong đó cookie đăng nhập có thể hoàn toàn khác cookie `XSRF-TOKEN`.
+This code requires a `POST /api/profile` endpoint and a user authorized to call it. The token from the cookie only passes the CSRF check; it does not grant access permissions. `credentials: "same-origin"` ensures same-origin cookies are sent per browser policy, where the login cookie may be completely distinct from `XSRF-TOKEN`.
 
-`document.cookie` chỉ nhìn thấy cookie phù hợp **origin, domain, path** và không có `HttpOnly`. Nếu giá trị null, đừng mặc định “Spring Security lỗi”: kiểm tra response bootstrap, `Set-Cookie`, HTTPS, đường dẫn, hostname và các chính sách của trình duyệt.
+`document.cookie` only sees cookies matching the **origin, domain, path**, and without `HttpOnly`. If the value is null, do not immediately assume "Spring Security is broken": check the bootstrap response, `Set-Cookie`, HTTPS, path, hostname, and browser policies.
 
-### Header không được tự tạo bằng một cookie khác
+### Never Populate the Header with a Different Cookie
 
-Không tráo nhầm:
+Never mix them up:
 
 ```http
 Cookie: JSESSIONID=...
 X-XSRF-TOKEN: <JSESSIONID>
 ```
 
-Header `X-XSRF-TOKEN` phải chứa **token CSRF** được ứng dụng cấp, không phải session ID, access token, JWT hoặc chuỗi ngẫu nhiên do frontend tự phát minh. Cookie đăng nhập nên được bảo vệ riêng, thường bằng `HttpOnly`, `Secure` và `SameSite` phù hợp.
+The `X-XSRF-TOKEN` header must contain the **CSRF token** issued by the application—not a session ID, access token, JWT, or random string invented by the frontend. Login cookies should be protected separately, typically with `HttpOnly`, `Secure`, and an appropriate `SameSite` policy.
 
-### Khi framework frontend tự gắn header
+### When a Frontend Framework Automatically Attaches the Header
 
-Một số thư viện frontend có interceptor đọc `XSRF-TOKEN` và gửi `X-XSRF-TOKEN` theo convention. Hành vi có thể phụ thuộc phiên bản, cấu hình và việc request cùng origin hay cross-origin. Không dựa vào tên framework để kết luận đã an toàn; trên Network panel hãy kiểm tra request unsafe có **cả cookie kỳ vọng và header/form token** hay không.
+Some frontend libraries provide interceptors that read `XSRF-TOKEN` and send `X-XSRF-TOKEN` by convention. Behavior can vary with library version, configuration, and whether requests are same-origin or cross-origin. Do not assume safety from the framework's name alone; verify in the Network panel that unsafe requests carry **both the expected cookie and the header/form token**.
 
-## 8. Form HTML và header SPA có thể cùng tồn tại
+## 8. HTML Forms and SPA Headers Can Coexist
 
-Không phải ứng dụng nào cũng dùng JavaScript hoàn toàn. Một hệ thống có thể vừa render form server-side, vừa có SPA gọi JSON API.
+Not every application is purely JavaScript-driven. A system may serve server-rendered forms alongside an SPA calling JSON APIs.
 
-Form HTML có thể gửi token bằng hidden field:
+An HTML form can submit the token via a hidden field:
 
 ```html
 <form action="/orders" method="post">
@@ -454,33 +454,33 @@ Form HTML có thể gửi token bằng hidden field:
   <input type="hidden"
          th:name="${_csrf.parameterName}"
          th:value="${_csrf.token}">
-  <button type="submit">Đặt hàng</button>
+  <button type="submit">Place order</button>
 </form>
 ```
 
-Với request handler SPA ở mục 6, view nhận token **masked** và client gửi biểu diễn đó qua `_csrf`. Handler dùng `XorCsrfTokenRequestAttributeHandler` để diễn giải giá trị. Với JavaScript, client gửi token **gốc** đã đọc từ cookie qua `X-XSRF-TOKEN`, và handler dùng resolver plain.
+With the SPA request handler from section 6, the view receives a **masked** token and submits that representation via `_csrf`. The handler uses `XorCsrfTokenRequestAttributeHandler` to decode the value. For JavaScript, the client sends the **raw** token read from the cookie via `X-XSRF-TOKEN`, and the handler uses the plain resolver.
 
-Không bắt buộc phải dùng cùng một request handler cho mọi kiến trúc. Ví dụ chỉ có form server-side có thể giữ request handler mặc định. Ví dụ **chỉ** SPA với raw header có thể dùng handler phù hợp đơn giản hơn. Điều quan trọng là **repository, handler và cách client gửi token phải nhất quán**.
+Not every architecture needs this exact request handler. For example, a purely server-rendered form app can keep the default handler. An SPA-only app using raw headers can use a simpler suitable handler. What matters is that **the repository, handler, and client submission mechanism stay consistent**.
 
-Trong một số tích hợp Thymeleaf/Spring MVC, form có `th:action` được tự chèn hidden CSRF field. Nếu dùng tính năng đó, không cần thêm hidden input thủ công lần nữa. Khi nghi ngờ lỗi CSRF, hãy kiểm tra **HTML thực tế trong trình duyệt** và request cuối cùng, thay vì suy từ template nguồn.
+In some Thymeleaf/Spring MVC integrations, forms with `th:action` automatically receive a hidden CSRF field. When using that feature, do not add a duplicate manual hidden input. When troubleshooting CSRF failures, inspect the **actual rendered HTML in the browser** and the final outgoing request rather than guessing from the source template.
 
-## 9. Frontend và backend khác origin: thêm một lớp bài toán
+## 9. Cross-Origin Frontend and Backend: An Extra Layer of Complexity
 
-Ví dụ frontend chạy tại `https://app.example.com`, API ở `https://api.example.com`. Chúng là hai **origin** khác nhau, dù có thể thuộc cùng **site**. Điều này ảnh hưởng cả CORS lẫn khả năng JavaScript đọc cookie.
+For example, suppose the frontend runs on `https://app.example.com` and the API runs on `https://api.example.com`. They are two different **origins**, even though they may belong to the same **site**. This affects both CORS and JavaScript's ability to read cookies.
 
-| Vấn đề | Điều cần xác định |
+| Question | What to Verify |
 | --- | --- |
-| Browser có gửi cookie tới API không? | `fetch` credentials, `SameSite`, `Secure`, `Path`, hostname, chính sách trình duyệt |
-| JavaScript có đọc được cookie API không? | Cookie host-only của `api.example.com` không xuất hiện trong `document.cookie` của `app.example.com` |
-| Browser có cho phép gửi custom header không? | CORS preflight, `Access-Control-Allow-Headers` bao gồm `X-XSRF-TOKEN` |
-| Frontend có được đọc response bootstrap token không? | CORS origin hợp lệ và credentials khi cần |
-| API có dùng xác thực bằng cookie tự gửi không? | Nếu có, cần tiếp tục bảo vệ CSRF kể cả API được gọi qua AJAX |
+| Does the browser send the cookie to the API? | `fetch` credentials, `SameSite`, `Secure`, `Path`, hostname, browser policies |
+| Can JavaScript read the API's cookie? | A host-only cookie for `api.example.com` will not appear in `document.cookie` on `app.example.com` |
+| Does the browser allow sending the custom header? | CORS preflight, `Access-Control-Allow-Headers` including `X-XSRF-TOKEN` |
+| Can the frontend read the bootstrap token response? | Valid CORS origin and credentials when required |
+| Does the API authenticate with auto-sent cookies? | If yes, keep CSRF protection active even when the API is called via AJAX |
 
-**Không nên khắc phục bằng cách mở rộng `Domain=.example.com` một cách máy móc** để JavaScript ở mọi subdomain đọc token. Điều đó có thể mở rộng vùng tin cậy và tăng nguy cơ cookie injection.
+**Do not blindly fix this by widening `Domain=.example.com`** so JavaScript on every subdomain can read the token. That expands the trust boundary and increases cookie injection risk.
 
-Một phương án thay thế là endpoint `GET /csrf` trả **biểu diễn token hợp lệ** trong JSON cho frontend đã được cho phép bởi CORS, trong khi browser vẫn giữ cookie CSRF của API và tự gửi nó theo chính sách credentials. Nếu client nhận token qua JSON, hãy cấu hình request handler nhất quán với biểu diễn token (raw hoặc masked) được trả về.
+An alternative is having the `GET /csrf` endpoint return **a valid token representation** in JSON to a CORS-allowed frontend, while the browser still stores the API's CSRF cookie and sends it automatically under credentials rules. If the client receives the token via JSON, configure the request handler consistently with the returned representation (raw or masked).
 
-Ví dụ về CORS Servlet giới hạn origin, dùng khi frontend khác origin:
+Example of origin-restricted Servlet CORS when the frontend is on another origin:
 
 ```java
 import java.util.List;
@@ -504,49 +504,49 @@ CorsConfigurationSource corsConfigurationSource() {
 }
 ```
 
-Sau đó cấu hình `http.cors(Customizer.withDefaults())` trong `SecurityFilterChain` nếu ứng dụng cần tích hợp CORS của Spring Security. Ví dụ giả định `CorsConfigurationSource` nằm trong lớp cấu hình thích hợp và được import vào ứng dụng. Chỉ origin được tin cậy mới nên có quyền gửi request kèm credentials và đọc response token.
+Then configure `http.cors(Customizer.withDefaults())` inside `SecurityFilterChain` if the application integrates Spring Security CORS. The snippet assumes `CorsConfigurationSource` is placed in an appropriate configuration class and imported. Only trusted origins should be permitted to send credentialed requests and read token responses.
 
-**CORS không thay thế CSRF.** CORS điều khiển một số tương tác cross-origin của JavaScript và preflight; các kiểu request như form HTML cross-origin vẫn có thể được trình duyệt gửi trong nhiều tình huống. `OPTIONS` preflight thường không yêu cầu token CSRF theo matcher mặc định, nhưng có thể thất bại vì chính sách CORS không phù hợp.
+**CORS does not replace CSRF.** CORS controls certain cross-origin JavaScript interactions and preflight requests; things like cross-origin HTML forms can still be submitted by browsers in many situations. `OPTIONS` preflight requests normally do not require a CSRF token under the default matcher, though they can fail due to mismatched CORS rules.
 
-## 10. Login, logout, token cũ và cookie bị xóa
+## 10. Login, Logout, Stale Tokens, and Cleared Cookies
 
-Một điều dễ gây bất ngờ: người dùng vừa đăng nhập thành công nhưng `POST` kế tiếp nhận `403` vì frontend đang giữ một giá trị CSRF token cũ.
+A common surprise: a user logs in successfully, yet the very next `POST` returns `403` because the frontend kept an old CSRF token value.
 
-Trong những cấu hình Spring Security thông thường, `CsrfAuthenticationStrategy` và `CsrfLogoutHandler` có thể gọi cơ chế xóa token khi xác thực thành công hoặc đăng xuất. Với `CookieCsrfTokenRepository`, xóa token tương ứng việc phát **cookie hết hạn** trên response, thay vì xóa một attribute trong session.
+In standard Spring Security setups, `CsrfAuthenticationStrategy` and `CsrfLogoutHandler` can trigger token deletion upon successful authentication or logout. With `CookieCsrfTokenRepository`, deleting the token corresponds to emitting an **expired cookie** on the response, rather than removing a session attribute.
 
 ```mermaid
 sequenceDiagram
     participant App as Frontend
     participant Security as Spring Security
-    participant Browser as Trình duyệt
+    participant Browser as Browser
     App->>Security: GET /csrf
     Security-->>Browser: Set-Cookie: XSRF-TOKEN=T1
     App->>Security: POST /login + token T1
-    Security->>Security: Login thành công; xóa token cũ
+    Security->>Security: Login succeeds; clear old token
     Security-->>Browser: Set-Cookie: XSRF-TOKEN=; Max-Age=0
-    App->>Security: GET /csrf sau login
+    App->>Security: GET /csrf after login
     Security-->>Browser: Set-Cookie: XSRF-TOKEN=T2
     App->>Security: POST /api/profile + header T2 + cookie T2
-    Security-->>App: Cho request đi tiếp nếu đủ quyền
+    Security-->>App: Allow request if authorized
 ```
 
-Sơ đồ mô tả luồng điển hình; hành vi thật phụ thuộc chiến lược authentication/logout và thời điểm token được nạp. Cần tránh giữ token trong một biến JavaScript cố định quá lâu, nhất là qua login/logout. Một SPA nên có **bước làm mới token rõ ràng** sau thay đổi trạng thái xác thực.
+The diagram shows a typical flow; exact behavior depends on the authentication/logout strategy and when the token is loaded. Avoid caching a token in a long-lived JavaScript variable across login/logout. An SPA should perform an **explicit token refresh step** after authentication state changes.
 
-### Phân biệt lỗi sau login với lỗi hết hạn session
+### Distinguishing Post-Login Errors from Session Expiration Errors
 
-`CookieCsrfTokenRepository` **không tự lưu token kỳ vọng trong `HttpSession`**, nhưng ứng dụng vẫn có thể dùng `HttpSession` cho xác thực. Do đó:
+`CookieCsrfTokenRepository` **does not store the expected token in `HttpSession` itself**, yet the application may still use `HttpSession` for authentication. Therefore:
 
-- Session đăng nhập hết hạn: request có thể thất bại ở lớp **authentication/authorization**, dù cookie CSRF và header còn khớp nhau.
-- CSRF token bị xóa/đổi: request unsafe có thể bị `CsrfFilter` trả `403`, kể cả khi session đăng nhập hiện hành hợp lệ.
-- Hai lỗi có thể xảy ra gần nhau, nhưng không nên kết luận nguyên nhân từ status code duy nhất.
+- Login session expired: requests may fail at the **authentication/authorization** layer, even if the CSRF cookie and header still match.
+- CSRF token cleared/rotated: unsafe requests may get `403` from `CsrfFilter`, even if the current login session is valid.
+- Both failures can occur close together, so never diagnose the root cause from the status code alone.
 
-Không đặt token CSRF trong localStorage như một “giá trị vĩnh viễn” để dùng qua nhiều lần login. Khi cần, hãy gọi endpoint bootstrap và sử dụng token mới của ứng dụng; tránh retry vô hạn thao tác thay đổi dữ liệu trong khi cookie hoặc session không ổn định.
+Do not store the CSRF token in `localStorage` as a "permanent value" reused across multiple logins. When needed, call the bootstrap endpoint and use the fresh token issued by the application; avoid infinite retries of state-changing operations while cookies or sessions are unstable.
 
-## 11. Kiểm thử trực tiếp `CookieCsrfTokenRepository`
+## 11. Testing `CookieCsrfTokenRepository` Directly
 
-`spring-test` có `MockHttpServletRequest` và `MockHttpServletResponse` để kiểm tra phương thức repository mà không cần khởi động server. Đặt biệt chú ý **hai thời điểm**: `Set-Cookie` nằm trong response hiện tại, còn giá trị cookie chỉ xuất hiện trong request kế tiếp khi client gửi lại.
+`spring-test` provides `MockHttpServletRequest` and `MockHttpServletResponse` to test repository methods without starting a server. Pay special attention to **two distinct moments**: `Set-Cookie` appears in the current response, while the cookie value appears only in the next request when the client sends it back.
 
-### Test: tạo, lưu và đọc cookie ở request tiếp theo
+### Test: Generating, Saving, and Reading the Cookie on the Next Request
 
 ```java
 import jakarta.servlet.http.Cookie;
@@ -572,7 +572,7 @@ class CookieCsrfTokenRepositoryTest {
 
         CsrfToken generated = repository.generateToken(firstRequest);
         assertNotNull(generated.getToken());
-        assertNull(repository.loadToken(firstRequest)); // Chưa lưu
+        assertNull(repository.loadToken(firstRequest)); // Not saved yet
 
         repository.saveToken(
             generated, firstRequest, firstResponse);
@@ -594,9 +594,9 @@ class CookieCsrfTokenRepositoryTest {
 }
 ```
 
-Ví dụ này kiểm tra giá trị mà repository lưu/đọc. Trong trình duyệt thật, cookie value có thể phải tuân theo quy tắc mã hóa và giải mã HTTP cookie; test cố tình dùng chính chuỗi token được repository tạo để tập trung vào hợp đồng lưu trữ.
+This example checks the value saved/loaded by the repository. In real browsers, cookie values may be subject to HTTP cookie encoding/decoding rules; the test intentionally uses the exact string generated by the repository to focus on the storage contract.
 
-### Test: xóa token phát cookie hết hạn
+### Test: Deleting the Token Emits an Expired Cookie
 
 ```java
 import jakarta.servlet.http.Cookie;
@@ -627,11 +627,11 @@ class CookieCsrfDeleteTest {
 }
 ```
 
-Repository phát chỉ dẫn xóa cookie **qua response**. Không kỳ vọng `request.getCookies()` trong cùng lượt tự đổi ngay; browser chỉ áp dụng chỉ dẫn khi nhận response. Khi thay đổi `Path` hoặc `Domain` qua cookie customizer, cookie dùng để xóa cần khớp phạm vi cookie đã phát.
+The repository issues the cookie deletion instruction **via the response**. Do not expect `request.getCookies()` in the same turn to change immediately; the browser applies the instruction once it receives the response. If you customize `Path` or `Domain` via a cookie customizer, the deletion cookie must match the scope of the issued cookie.
 
-### Test kiểm tra `HttpOnly` và thuộc tính cookie
+### Test Verifying `HttpOnly` and Cookie Attributes
 
-Có thể mở rộng unit test để xác minh giá trị của `Set-Cookie`:
+You can extend the unit test to verify the `Set-Cookie` header value:
 
 ```java
 repository.setCookieCustomizer(cookie -> cookie
@@ -649,13 +649,13 @@ assertTrue(cookie.contains("Secure"));
 assertTrue(cookie.contains("SameSite=Lax"));
 ```
 
-Đây là **phần bổ sung vào một test** đã khai báo biến `repository`, `request`, `response` tương ứng, không phải file Java độc lập. Với `withHttpOnlyFalse()`, cookie CSRF cần không mang cờ `HttpOnly` nếu frontend đọc bằng JavaScript; đồng thời cookie session đăng nhập phải được kiểm tra độc lập. Cần kiểm chứng cả trên trình duyệt thật, nơi các chính sách cookie có thể chặt hơn mô phỏng.
+This is an **addition to a test** that already declares the `repository`, `request`, and `response` variables, not a standalone Java file. With `withHttpOnlyFalse()`, the CSRF cookie must omit the `HttpOnly` flag if the frontend reads it via JavaScript; meanwhile, the login session cookie should be verified independently. Also verify in a real browser, where cookie rules can be stricter than simulated mocks.
 
-## 12. Kiểm thử cookie–header qua `MockMvc`
+## 12. Testing Cookie–Header Flow with `MockMvc`
 
-Test repository ở trên chưa chứng minh được `CsrfFilter` đọc header và so sánh token. Để kiểm chứng **luồng đầy đủ**, dùng `spring-security-test` với cấu hình request handler phù hợp phần 6.
+The repository unit tests above do not yet prove that `CsrfFilter` reads the header and compares tokens. To verify the **end-to-end flow**, use `spring-security-test` with the request handler configuration from section 6.
 
-Giả sử có endpoint mẫu:
+Suppose we have a sample endpoint:
 
 ```java
 import org.springframework.http.ResponseEntity;
@@ -672,7 +672,7 @@ class ProfileController {
 }
 ```
 
-Trong ứng dụng Spring Boot 3.x có `SecurityConfiguration`, `CsrfBootstrapController` và endpoint ở trên, có thể kiểm tra ba trường hợp: chỉ cookie, cookie cộng header sai, cookie cộng header đúng.
+In a Spring Boot 3.x application containing `SecurityConfiguration`, `CsrfBootstrapController`, and the endpoint above, you can test three cases: cookie only, cookie plus wrong header, and cookie plus valid header.
 
 ```java
 import jakarta.servlet.http.Cookie;
@@ -728,86 +728,86 @@ class CookieHeaderCsrfFlowTest {
 }
 ```
 
-Test này giả định repository sinh token có giá trị tương thích khi đưa lại vào cookie mô phỏng, giống cách sử dụng token ngẫu nhiên mặc định; nếu cookie customizer hoặc chiến lược encode thay đổi, cần trích xuất và giải mã theo giá trị cookie thực tế. Test cũng giả định `SecurityFilterChain` đã bật CSRF, request handler đọc **raw header**, người dùng thử có quyền truy cập và controller trả `204`.
+This test assumes the repository generates a token value compatible with placing it directly back into a simulated cookie, as with the default random token; if a cookie customizer or encoding strategy alters it, extract and decode according to the actual cookie format. The test also assumes `SecurityFilterChain` has CSRF enabled, the request handler reads the **raw header**, the test user is authorized, and the controller returns `204`.
 
-`MockMvc` là kiểm thử trên Servlet request/response mô phỏng. Để xác nhận trình duyệt thực sự giữ cookie, gửi credentials, áp dụng `SameSite` và `Secure`, bổ sung kiểm thử tích hợp chạy qua HTTP/HTTPS trong môi trường triển khai phù hợp. Không kết luận hành vi browser chỉ từ `MockMvc`.
+`MockMvc` tests against simulated Servlet requests and responses. To confirm a real browser retains the cookie, sends credentials, and enforces `SameSite` and `Secure`, add integration tests over HTTP/HTTPS in an appropriate runtime environment. Never infer browser behavior solely from `MockMvc`.
 
-### Vì sao `.with(csrf())` chưa đủ để chứng minh cookie–header?
+### Why Is `.with(csrf())` Not Enough to Prove Cookie–Header Behavior?
 
-Helper của `spring-security-test`:
+The `spring-security-test` helper:
 
 ```java
 mockMvc.perform(post("/api/profile").with(csrf()));
 ```
 
-có thể thiết lập token hợp lệ cho test của `CsrfFilter`. Nó tiện để kiểm tra endpoint cần token, nhưng **không tự chứng minh** cookie `XSRF-TOKEN` đã được phát qua response rồi client gửi lại dưới dạng `X-XSRF-TOKEN`. Khi mục tiêu là kiểm tra quy ước cookie–header, hãy dùng test round trip như trên.
+sets up a valid token for testing `CsrfFilter`. It is convenient for testing endpoints that require a token, but it **does not prove** that the `XSRF-TOKEN` cookie was emitted via a response and sent back by the client as `X-XSRF-TOKEN`. When your goal is to test the cookie–header convention, use a round-trip test like the one above.
 
-## 13. Chẩn đoán `403` và lỗi cookie trong triển khai thực tế
+## 13. Diagnosing `403` and Cookie Issues in Real Deployments
 
-| Triệu chứng | Nguyên nhân có thể | Điểm kiểm tra |
+| Symptom | Possible Cause | Where to Check |
 | --- | --- | --- |
-| `GET /csrf` thành công nhưng không có `XSRF-TOKEN` | Token vẫn deferred, endpoint/handler không truy cập token hoặc cookie bị chặn | Network → `Set-Cookie`, request handler, trình duyệt |
-| Có `XSRF-TOKEN` trong browser nhưng JavaScript đọc được `null` | Cookie có `HttpOnly`, khác hostname/path hoặc thuộc origin khác | Cookie attributes và origin của frontend |
-| Browser gửi cookie nhưng `POST` vẫn `403` | Thiếu header `X-XSRF-TOKEN` hoặc `_csrf` | Request headers/form data |
-| Cookie và header nhìn giống nhau nhưng `403` | Raw token bị giải quyết như masked token | `CsrfTokenRequestHandler`, phiên bản Security |
-| `POST` đầu tiên sau login/logout `403` | Cookie CSRF đã bị xóa, client giữ token cũ | Response login/logout và bước lấy token mới |
-| Chỉ lỗi trên HTTPS/proxy | `Secure`, scheme, forwarded headers hoặc cookie path | Reverse proxy, response `Set-Cookie` |
-| Frontend khác origin không gửi được header | CORS preflight hoặc allowed headers/origins | `OPTIONS`, `Access-Control-Allow-Headers`, credentials |
-| Cookie không gửi tới `/api` | `Path` không bao phủ `/api`, hostname khác | Cookie `Path`/`Domain` và request URL |
-| `POST` có token hợp lệ vẫn `403` | Lỗi authorization hoặc filter khác sau CSRF | Log exception và `SecurityFilterChain` thực tế |
-| Test pass nhưng browser không hoạt động | MockMvc không mô phỏng mọi chính sách cookie | DevTools và test HTTP trên browser thật |
+| `GET /csrf` succeeds but no `XSRF-TOKEN` is present | Token still deferred, endpoint/handler didn't access token, or cookie blocked | Network → `Set-Cookie`, request handler, browser |
+| `XSRF-TOKEN` exists in browser yet JavaScript reads `null` | Cookie has `HttpOnly`, wrong hostname/path, or different origin | Cookie attributes and frontend origin |
+| Browser sends cookie yet `POST` still returns `403` | Missing `X-XSRF-TOKEN` header or `_csrf` | Request headers/form data |
+| Cookie and header look identical yet `403` occurs | Raw token resolved as masked token | `CsrfTokenRequestHandler`, Security version |
+| First `POST` after login/logout returns `403` | CSRF cookie was cleared, client kept stale token | Login/logout response and token refresh step |
+| Fails only behind HTTPS/proxy | `Secure`, scheme, forwarded headers, or cookie path | Reverse proxy, `Set-Cookie` response header |
+| Cross-origin frontend cannot send header | CORS preflight or allowed headers/origins | `OPTIONS`, `Access-Control-Allow-Headers`, credentials |
+| Cookie is not sent to `/api` | `Path` does not cover `/api`, different hostname | Cookie `Path`/`Domain` and request URL |
+| `POST` with valid token still returns `403` | Authorization error or another filter after CSRF | Exception logs and active `SecurityFilterChain` |
+| Tests pass but browser fails | MockMvc does not simulate all browser cookie rules | DevTools and real browser HTTP testing |
 
-### Quy trình điều tra một request thực tế
+### Investigation Procedure for a Real Request
 
-1. **Xem URL và HTTP method.** Xác định request có thuộc matcher cần CSRF hay không.
-2. **Xác định `SecurityFilterChain` thật sự được chọn.** Với nhiều chain, route API có thể dùng cấu hình CSRF khác route web.
-3. **Xem response cấp token.** Kiểm tra `Set-Cookie: XSRF-TOKEN=...`, `Path`, `Domain`, `Secure`, `HttpOnly`, `SameSite` và trạng thái cookie trên browser.
-4. **Xem request tiếp theo.** Có `Cookie: XSRF-TOKEN=...` không? Có `X-XSRF-TOKEN` hoặc form parameter `_csrf` không?
-5. **Xem request handler.** Header SPA chứa raw token hay masked token? Handler có đọc đúng dạng và tên header không?
-6. **Kiểm tra login/logout và các proxy.** Token có vừa bị xóa, cookie mất hoặc request chuyển sang hostname khác không?
-7. **Xác định nơi phát sinh `403`.** Nếu token qua được CSRF, kiểm tra authentication, authorization hoặc bộ lọc khác.
+1. **Inspect URL and HTTP method.** Determine whether the request falls under the CSRF-requiring matcher.
+2. **Identify the actually selected `SecurityFilterChain`.** With multiple chains, API routes may have a different CSRF config from web routes.
+3. **Inspect the token-issuing response.** Check `Set-Cookie: XSRF-TOKEN=...`, `Path`, `Domain`, `Secure`, `HttpOnly`, `SameSite`, and browser cookie state.
+4. **Inspect the follow-up request.** Is `Cookie: XSRF-TOKEN=...` sent? Is `X-XSRF-TOKEN` or the `_csrf` form parameter present?
+5. **Inspect the request handler.** Does the SPA header carry a raw token or masked token? Does the handler read the expected format and header name?
+6. **Check login/logout and proxies.** Was the token just cleared, was the cookie lost, or did requests cross hostnames?
+7. **Pinpoint where `403` originates.** If the token passed CSRF, inspect authentication, authorization, or downstream filters.
 
-Có thể bật log tạm thời ở môi trường phát triển:
+Temporary logging can be enabled in development:
 
 ```properties
 logging.level.org.springframework.security.web.FilterChainProxy=DEBUG
 logging.level.org.springframework.security.web.csrf=TRACE
 ```
 
-Không sao chép token hoặc cookie phiên thật vào log chia sẻ, ticket công khai hay ảnh chụp minh họa. Khi điều tra, thường chỉ cần ghi nhận **cookie/header có hay thiếu, trạng thái phiên, filter nào từ chối**. Tránh để log chi tiết ngoài mục đích chẩn đoán trong production.
+Never copy real tokens or session cookies into shared logs, public tickets, or screenshots. When investigating, usually noting **whether cookies/headers are present or missing, session state, and which filter rejected** is sufficient. Avoid leaving verbose diagnostic logging enabled in production.
 
-## 14. Những sai lầm bảo mật cần tránh
+## 14. Security Mistakes to Avoid
 
-| Cách làm dễ sai | Vấn đề | Cách xử lý đúng hơn |
+| Pitfall | Issue | Better Approach |
 | --- | --- | --- |
-| Chỉ kiểm tra cookie `XSRF-TOKEN` có mặt | Browser tự gửi cookie, không chứng minh thao tác chủ động | Yêu cầu token trong header/form và để `CsrfFilter` xác minh |
-| Gửi `JSESSIONID` vào `X-XSRF-TOKEN` | Nhầm session ID với CSRF token | Lấy token đúng nguồn của repository |
-| Tắt CSRF khi thấy `403` | Mất hàng rào với các request dùng credentials tự gửi | Xem cookie, header, handler và chain trước |
-| Luôn đặt `Domain=.example.com` | Mở rộng khả năng ảnh hưởng cookie của subdomain | Ưu tiên cookie host-only, kiểm soát subdomain |
-| Mở CORS `*` và gửi credentials | Không thể dùng wildcard origin theo cấu hình credentialed CORS hợp lệ; tăng vùng tin cậy nếu mở bừa | Khai báo chính xác origin đáng tin |
-| Cho JavaScript đọc mọi cookie | Lộ thêm cookie xác thực khi XSS | Chỉ cân nhắc `HttpOnly=false` cho cookie CSRF cần thiết |
-| Giữ raw token cũ sau login/logout | Token có thể đã bị xóa hoặc đổi | Bootstrap/làm mới token theo vòng đời xác thực |
-| Xem `SameSite` là đủ để loại bỏ CSRF | Còn các tình huống same-site/cross-origin và cookie injection | Kết hợp token, cookie scope và các lớp phòng vệ khác |
-| Giả định `CookieCsrfTokenRepository` tự ràng buộc session | Double-submit cookie không tự chứng minh session identity | Đánh giá threat model; cân nhắc mô hình session-bound phù hợp |
-| Test `.with(csrf())` rồi kết luận cookie đúng | Helper không mô phỏng toàn bộ browser cookie cycle | Test `Set-Cookie` → request cookie → header và trình duyệt thật |
+| Checking only that the `XSRF-TOKEN` cookie is present | Browser sends cookies automatically; does not prove intentional action | Require the token in header/form and let `CsrfFilter` verify it |
+| Sending `JSESSIONID` in `X-XSRF-TOKEN` | Confuses session ID with CSRF token | Obtain the token from the repository's proper source |
+| Disabling CSRF on seeing `403` | Drops protection for requests using auto-sent credentials | Inspect cookie, header, handler, and chain first |
+| Always setting `Domain=.example.com` | Expands cookie manipulation surface across subdomains | Prefer host-only cookies and secure subdomains |
+| Setting CORS `*` with credentials | Invalid under credentialed CORS rules; widens trust if misconfigured | Explicitly list trusted origins |
+| Exposing all cookies to JavaScript | Leaks authentication cookies under XSS | Consider `HttpOnly=false` only for the needed CSRF cookie |
+| Reusing an old raw token after login/logout | Token may have been cleared or rotated | Bootstrap/refresh token along the authentication lifecycle |
+| Treating `SameSite` as sufficient to eliminate CSRF | Same-site/cross-origin scenarios and cookie injection remain | Combine tokens, cookie scoping, and other defense layers |
+| Assuming `CookieCsrfTokenRepository` binds to the session itself | Double-submit cookie does not prove session identity by itself | Evaluate threat model; consider session-bound patterns when needed |
+| Testing `.with(csrf())` and concluding cookies work | Helper does not simulate full browser cookie cycle | Test `Set-Cookie` → request cookie → header and real browsers |
 
-### Kết hợp với các lớp phòng vệ HTTP khác
+### Integration with Other HTTP Defense Layers
 
-`CookieCsrfTokenRepository` **không thay thế** quản lý session, xác thực hay phân quyền. CORS quyết định những nguồn JavaScript được phép tương tác cross-origin; CSP và chống XSS hạn chế mã độc có thể sử dụng token; HSTS, HTTPS và `Secure` bảo vệ kênh truyền; HTTP firewall từ chối một số request bất thường. Cookie `SameSite` giúp giảm một số tình huống gửi cookie chéo site. Các lớp này phối hợp để bảo vệ ứng dụng, nhưng mỗi lớp giải quyết một nguy cơ cụ thể.
+`CookieCsrfTokenRepository` **does not replace** session management, authentication, or authorization. CORS controls which JavaScript origins may interact cross-origin; CSP and XSS defenses restrict malicious scripts that could abuse tokens; HSTS, HTTPS, and `Secure` protect the transport channel; the HTTP firewall rejects certain malformed requests. Cookie `SameSite` helps curb some cross-site cookie transmissions. These layers work together to protect the application, each addressing a specific threat.
 
-Khi triển khai **Reactive/WebFlux**, không sử dụng `CookieCsrfTokenRepository` của Servlet; hãy dùng `ServerCsrfTokenRepository` và các API tương ứng với `ServerWebExchange`. Các ý tưởng về cookie–header và threat model vẫn hữu ích, nhưng chữ ký API và cách điều phối token khác.
+When implementing **Reactive/WebFlux**, do not use Servlet's `CookieCsrfTokenRepository`; use `ServerCsrfTokenRepository` and the APIs designed for `ServerWebExchange`. The cookie–header concepts and threat model still apply, but the API signatures and token coordination differ.
 
-## 15. Tự kiểm tra kiến thức
+## 15. Knowledge Self-Check
 
-1. Tại sao browser tự gửi cookie `XSRF-TOKEN` vẫn chưa đủ để một request `POST` vượt qua kiểm tra CSRF?
-2. Mặc định `CookieCsrfTokenRepository` dùng tên cookie, header và form parameter nào? Thành phần nào đọc header client gửi?
-3. `generateToken()`, `saveToken()` và `loadToken()` khác nhau thế nào? Khi gọi `saveToken(null, ...)`, server thật sự tác động tới request hay response?
-4. Trong Spring Security hiện đại, tại sao một SPA đọc token từ cookie và gửi header trùng giá trị vẫn có thể gặp `403`?
-5. Khi nào nên dùng `withHttpOnlyFalse()`? Có cần tắt `HttpOnly` của cookie đăng nhập theo không?
-6. Một SPA chạy tại `app.example.com` gọi API tại `api.example.com`. Vì sao JavaScript có thể không đọc được cookie mà API đã phát?
-7. Vì sao đặt `Domain` rộng cho token cookie có thể tăng nguy cơ cookie injection?
-8. Sau login/logout, cần kiểm tra và làm mới token thế nào để tránh request unsafe sử dụng token cũ?
-9. Unit test repository và test MockMvc cookie–header kiểm tra hai khía cạnh khác nhau ra sao?
-10. Nếu `POST` bị `403`, làm thế nào để phân biệt lỗi thiếu token, lỗi raw/masked, lỗi CORS và lỗi phân quyền?
+1. Why is the browser automatically sending the `XSRF-TOKEN` cookie insufficient for a `POST` request to pass the CSRF check?
+2. Which cookie, header, and form parameter names does `CookieCsrfTokenRepository` use by default? Which component reads the header sent by the client?
+3. How do `generateToken()`, `saveToken()`, and `loadToken()` differ? When calling `saveToken(null, ...)`, does the server affect the incoming request or the response?
+4. In modern Spring Security, why can an SPA that reads a token from a cookie and sends a matching header value still get `403`?
+5. When should you use `withHttpOnlyFalse()`? Should you also disable `HttpOnly` on the login cookie?
+6. An SPA running on `app.example.com` calls an API at `api.example.com`. Why might JavaScript be unable to read the cookie issued by the API?
+7. Why can setting a broad `Domain` on the token cookie increase cookie injection risk?
+8. After login/logout, how should tokens be checked and refreshed so unsafe requests do not use stale tokens?
+9. How do repository unit tests and MockMvc cookie–header tests verify two different aspects?
+10. If a `POST` returns `403`, how do you distinguish a missing token error, a raw/masked mismatch, a CORS error, and an authorization error?
 
-**Ghi nhớ:** Với Spring Security Servlet, **`CookieCsrfTokenRepository` phát và đọc token từ cookie `XSRF-TOKEN`, còn client chủ động gửi lại token qua `X-XSRF-TOKEN` hoặc `_csrf`**. Repository quản lý token kỳ vọng, request handler giải quyết biểu diễn token và `CsrfFilter` xác minh request. Cấu hình đúng phải xét đồng thời cookie attributes, raw/masked token, CORS, vòng đời login/logout và các nguy cơ của mẫu double-submit cookie.
+**Remember:** In Spring Security Servlet, **`CookieCsrfTokenRepository` issues and reads the token from the `XSRF-TOKEN` cookie, while the client explicitly returns the token via `X-XSRF-TOKEN` or `_csrf`**. The repository manages the expected token, the request handler resolves the token representation, and `CsrfFilter` verifies the request. Proper configuration must simultaneously account for cookie attributes, raw/masked tokens, CORS, login/logout lifecycle, and double-submit cookie risks.

@@ -1,138 +1,138 @@
-# Cửa sổ ngữ cảnh và ngân sách cho đầu vào, đầu ra
+# Context Window and Input/Output Budgets
 
-Trong một ứng dụng dùng Spring AI, mỗi lần gọi mô hình đều phải đóng gói đủ thông tin để mô hình hiểu yêu cầu và tạo câu trả lời. Phần thông tin gửi đi có thể gồm chỉ dẫn hệ thống, câu hỏi hiện tại, lịch sử hội thoại, tài liệu truy xuất, định nghĩa công cụ và dữ liệu đa phương thức. Tất cả cùng tiêu thụ tài nguyên của mô hình. Nếu không quản lý lượng dữ liệu này, ứng dụng có thể nhận lỗi vượt giới hạn ngữ cảnh, bị cắt câu trả lời, tăng chi phí hoặc tạo kết quả kém ổn định.
+In an application using Spring AI, every model call must package enough information for the model to understand the request and generate an answer. The outbound payload may include system instructions, the current question, conversation history, retrieved documents, tool definitions, and multimodal data. All of these consume the model's resources together. Without managing this data volume, the application can hit context-limit errors, truncated answers, higher costs, or less stable outputs.
 
-Bài học này giải thích cách đọc giới hạn ngữ cảnh, lập ngân sách token cho đầu vào và đầu ra, rồi áp dụng các nguyên tắc đó khi xây dựng ứng dụng bằng Spring AI Core. Các ví dụ dùng những API nền tảng như `ChatClient`, `ChatModel`, `Prompt`, `PromptTemplate` và `ChatResponse`; giới hạn cụ thể vẫn phụ thuộc provider và model đang được cấu hình.
+This lesson explains how to read context limits, build a token budget for inputs and outputs, and apply those principles when building applications with Spring AI Core. The examples use foundational APIs such as `ChatClient`, `ChatModel`, `Prompt`, `PromptTemplate`, and `ChatResponse`; specific limits still depend on the configured provider and model.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt token, cửa sổ ngữ cảnh, giới hạn đầu vào và giới hạn đầu ra.
-- Ước lượng ngân sách cho system prompt, câu hỏi, lịch sử, dữ liệu truy xuất và công cụ.
-- Thiết kế cách cắt gọn hoặc tóm tắt ngữ cảnh khi vượt ngân sách.
-- Đặt giới hạn đầu ra phù hợp với tác vụ và nhận biết nguy cơ câu trả lời bị cắt.
-- Theo dõi mức sử dụng token qua metadata của `ChatResponse` và kiểm thử chính sách ngân sách.
+- Distinguish between tokens, the context window, input limits, and output limits.
+- Estimate budgets for the system prompt, question, history, retrieved data, and tools.
+- Design truncation or summarization strategies when the budget is exceeded.
+- Set output limits appropriate for the task and recognize the risk of truncated answers.
+- Monitor token usage via `ChatResponse` metadata and test budget policies.
 
-## 1. Token và cửa sổ ngữ cảnh
+## 1. Tokens and the Context Window
 
-### Token là gì?
+### What Is a Token?
 
-Token là đơn vị mà mô hình dùng để biểu diễn văn bản đầu vào và đầu ra. Một token có thể là một từ ngắn, một phần của từ, dấu câu hoặc một đoạn ký tự. Vì vậy, số ký tự và số từ không chuyển đổi chính xác thành số token. Văn bản tiếng Việt, mã nguồn, JSON, tên riêng và nội dung có nhiều ký hiệu có thể được tách token khác với văn bản tiếng Anh thông thường.
+A token is the unit a model uses to represent input and output text. A token can be a short word, part of a word, punctuation, or a character sequence. Therefore, character counts and word counts do not convert accurately into token counts. Vietnamese text, source code, JSON, proper nouns, and symbol-heavy content can be tokenized differently from ordinary English prose.
 
-Ví dụ, hai đoạn văn có cùng số ký tự vẫn có thể tiêu thụ số token khác nhau. Một đoạn chứa mã Java, đường dẫn, UUID hoặc JSON thường có cách phân tách token khác đoạn văn xuôi. Do đó, quy tắc kiểu “mỗi bốn ký tự là một token” chỉ có thể dùng để ước lượng sơ bộ, không phù hợp để quyết định một request có chắc chắn nằm trong giới hạn hay không.
+For example, two passages with the same number of characters can still consume different numbers of tokens. A passage containing Java code, file paths, UUIDs, or JSON typically tokenizes differently from narrative prose. Thus, rules of thumb like "every four characters is one token" are only good for rough estimates and are unsuitable for deciding whether a request is guaranteed to fit within limits.
 
-### Cửa sổ ngữ cảnh
+### Context Window
 
-Cửa sổ ngữ cảnh (*context window*) là lượng token tối đa mà một lần làm việc của model có thể xử lý theo quy định của model và API. Trong nhiều API, ngân sách này bao gồm token đầu vào và phần token dành cho nội dung sinh ra. Một số provider còn áp dụng giới hạn riêng cho đầu vào hoặc đầu ra, vì vậy cần đọc đồng thời các giới hạn thay vì chỉ nhìn một con số context window được quảng bá.
+The *context window* is the maximum number of tokens a model can process in a single invocation as defined by the model and API. In many APIs, this budget covers both input tokens and the tokens allocated for generated content. Some providers also enforce separate limits for input or output, so you need to read all applicable limits together rather than looking only at a single advertised context-window number.
 
-Phần đầu vào không chỉ là câu hỏi người dùng. Nó có thể gồm:
+The input is not just the user's question. It can include:
 
-| Thành phần | Ví dụ | Vì sao tiêu thụ token |
+| Component | Example | Why it consumes tokens |
 |---|---|---|
-| System prompt | Vai trò, quy tắc, định dạng trả lời | Được gửi trong mỗi request nếu ứng dụng không tái sử dụng theo cơ chế riêng của provider |
-| Prompt của ứng dụng | Hướng dẫn nghiệp vụ, tiêu chí đánh giá | Là nội dung mô hình phải đọc trước khi trả lời |
-| Câu hỏi hiện tại | Nội dung người dùng vừa nhập | Thay đổi theo từng lượt gọi |
-| Lịch sử hội thoại | Các lượt user và assistant trước đó | Giúp duy trì mạch hội thoại nhưng tăng dần theo thời gian |
-| Dữ liệu truy xuất | Các đoạn tài liệu lấy từ RAG hoặc tìm kiếm | Có thể chiếm phần lớn ngân sách nếu lấy quá nhiều đoạn |
-| Định nghĩa công cụ | Tên, mô tả, schema tham số của tool | Mô hình cần đọc để quyết định có gọi công cụ và truyền tham số nào |
-| Kết quả công cụ | JSON, bản ghi, kết quả truy vấn | Được đưa lại vào ngữ cảnh ở vòng gọi tiếp theo |
-| Dữ liệu đa phương thức | Ảnh, âm thanh hoặc nội dung khác | Có thể được quy đổi thành token hoặc đơn vị tính riêng theo model/provider |
+| System prompt | Role, rules, response format | Sent on every request unless the application reuses it via a provider-specific mechanism |
+| Application prompt | Business instructions, evaluation criteria | Content the model must read before answering |
+| Current question | Content the user just entered | Varies with each turn |
+| Conversation history | Previous user and assistant turns | Maintains conversational flow but grows over time |
+| Retrieved data | Document chunks fetched via RAG or search | Can consume most of the budget if too many chunks are retrieved |
+| Tool definitions | Tool names, descriptions, parameter schemas | The model must read them to decide whether to call a tool and which arguments to pass |
+| Tool results | JSON, records, query results | Fed back into the context on the subsequent call round |
+| Multimodal data | Images, audio, or other content | May be converted into tokens or billed units specific to the model/provider |
 
-Đầu ra cũng tiêu thụ giới hạn. Nếu dành quá ít token cho đầu ra, mô hình có thể dừng giữa câu, giữa một đối tượng JSON hoặc trước khi hoàn tất danh sách. Nếu dành quá nhiều token, ứng dụng có thể giảm chỗ cho đầu vào và tăng chi phí dù tác vụ chỉ cần một câu trả lời ngắn.
+The output also consumes capacity. Allocating too few tokens for the output can cause the model to stop mid-sentence, mid-JSON object, or before completing a list. Allocating too many tokens can leave less room for input and increase costs even when the task only needs a brief answer.
 
-### Ba giới hạn cần phân biệt
+### Three Limits to Distinguish
 
-Khi cấu hình một model, hãy xác định ít nhất ba thông số:
+When configuring a model, identify at least three parameters:
 
-1. **Context window (`C`)**: tổng ngân sách ngữ cảnh mà model/API cho phép trong một lần gọi.
-2. **Giới hạn đầu vào (`Imax`)**: số token đầu vào tối đa mà endpoint hoặc model chấp nhận, nếu provider công bố giới hạn riêng.
-3. **Giới hạn đầu ra (`Omax`)**: số token tối đa có thể sinh trong một lần gọi.
+1. **Context window (`C`)**: the total context budget allowed by the model/API in a single call.
+2. **Input limit (`Imax`)**: the maximum number of input tokens accepted by the endpoint or model, if the provider publishes a separate limit.
+3. **Output limit (`Omax`)**: the maximum number of tokens that can be generated in a single call.
 
-Không phải provider nào cũng đặt tên hoặc công bố các giới hạn theo cùng một cách. Một số model có giới hạn đầu vào và đầu ra riêng; một số API áp dụng thêm giới hạn tổng. Tên option trong cấu hình Spring AI cũng có thể khác theo provider hoặc phiên bản. Hãy kiểm tra tài liệu của model và adapter đang dùng trước khi chọn giá trị.
+Not all providers name or publish these limits in the same way. Some models have separate input and output limits; some APIs enforce an additional combined limit. Option names in Spring AI configuration can also vary by provider or version. Check the documentation for the specific model and adapter you are using before choosing values.
 
-## 2. Lập ngân sách token cho một request
+## 2. Budgeting Tokens for a Request
 
-Một request nên có ngân sách rõ ràng trước khi gửi tới model. Có thể mô hình hóa đầu vào như sau:
+A request should have an explicit budget before it is sent to the model. You can model the input as follows:
 
 \[
 T_{in} = T_{system} + T_{prompt} + T_{user} + T_{history} + T_{retrieval} + T_{tools} + T_{media} + T_{overhead}
 \]
 
-Trong đó, `T_overhead` đại diện cho phần cấu trúc message, định dạng, metadata hoặc chi phí biểu diễn request mà bộ ước lượng của ứng dụng cần tính đến. Với dữ liệu đa phương thức, cách tính có thể khác hẳn văn bản thuần.
+Here, `T_overhead` represents message structure, formatting, metadata, or request-framing overhead that the application's estimator must account for. For multimodal data, accounting can differ significantly from plain text.
 
-Gọi `Rout` là số token dự kiến dành cho đầu ra và `S` là khoảng dự phòng. Ngân sách đầu vào nên thỏa mãn:
+Let `Rout` be the expected tokens reserved for output and `S` be a safety margin. The input budget should satisfy:
 
 \[
 T_{in} \leq \min(I_{max}, C - R_{out} - S)
 \]
 
-Đồng thời:
+At the same time:
 
 \[
 R_{out} \leq O_{max}
 \]
 
-Nếu provider không công bố một giới hạn đầu vào riêng, ứng dụng vẫn phải bảo đảm tổng đầu vào cộng phần dự phòng đầu ra không vượt giới hạn ngữ cảnh được hỗ trợ. Khoảng dự phòng giúp tránh trường hợp bộ ước lượng của ứng dụng thấp hơn cách provider tính token thực tế.
+If the provider does not publish a separate input limit, the application must still ensure that total input plus the reserved output allowance does not exceed the supported context limit. A safety margin helps prevent cases where the application's estimator undercounts compared to the provider's actual token calculation.
 
-### Ví dụ phân bổ ngân sách
+### Budget Allocation Example
 
-Giả sử model đang dùng có các giới hạn minh họa sau:
+Suppose the model in use has the following illustrative limits:
 
-| Thông số | Giá trị giả định |
+| Parameter | Hypothetical value |
 |---|---:|
-| Cửa sổ ngữ cảnh `C` | 16.384 token |
-| Giới hạn đầu vào `Imax` | 12.000 token |
-| Giới hạn đầu ra `Omax` | 2.000 token |
-| Phần dự phòng `S` | 500 token |
-| Đầu ra dự kiến `Rout` | 1.500 token |
+| Context window `C` | 16,384 tokens |
+| Input limit `Imax` | 12,000 tokens |
+| Output limit `Omax` | 2,000 tokens |
+| Safety margin `S` | 500 tokens |
+| Expected output `Rout` | 1,500 tokens |
 
-Ngân sách đầu vào là `min(12.000, 16.384 - 1.500 - 500) = 12.000` token. Ứng dụng có thể phân bổ số token đầu vào này như sau:
+The input budget is `min(12,000, 16,384 - 1,500 - 500) = 12,000` tokens. The application can allocate this input token budget as follows:
 
-| Thành phần | Ngân sách |
+| Component | Budget |
 |---|---:|
-| System prompt và quy tắc | 500 |
-| Câu hỏi hiện tại | 800 |
-| Lịch sử hội thoại | 2.800 |
-| Tài liệu truy xuất | 6.500 |
-| Schema công cụ | 1.200 |
-| Cấu trúc và phần phụ trợ ước lượng | 200 |
-| **Tổng đầu vào** | **12.000** |
+| System prompt and rules | 500 |
+| Current question | 800 |
+| Conversation history | 2,800 |
+| Retrieved documents | 6,500 |
+| Tool schemas | 1,200 |
+| Structure and estimated overhead | 200 |
+| **Total input** | **12,000** |
 
-Các con số trên chỉ minh họa cách lập kế hoạch, không phải giới hạn mặc định của Spring AI hay của một model cụ thể. Khi model, provider, công cụ hoặc nội dung thay đổi, ứng dụng cần tính lại ngân sách.
+The numbers above only illustrate planning; they are not default limits of Spring AI or any specific model. Whenever the model, provider, tools, or content change, the application needs to recalculate the budget.
 
-### Ưu tiên thành phần nào?
+### Which Components Should Be Prioritized?
 
-Không nên chia token đồng đều cho mọi phần. Hãy ưu tiên theo vai trò của dữ liệu:
+Do not divide tokens equally across every part. Prioritize by the role of the data:
 
-- Giữ nguyên các chỉ dẫn hệ thống và ràng buộc bảo mật quan trọng.
-- Dành đủ chỗ cho yêu cầu hiện tại và dữ liệu bắt buộc để trả lời.
-- Chỉ giữ các lượt hội thoại cũ còn liên quan đến mục tiêu hiện tại.
-- Chọn các đoạn truy xuất có liên quan cao, tránh gửi nhiều đoạn trùng lặp.
-- Chỉ đưa schema và kết quả công cụ cần thiết cho bước suy luận hiện tại.
-- Chọn ngân sách đầu ra theo độ dài và định dạng kết quả mà ứng dụng thực sự cần.
+- Preserve critical system instructions and security constraints intact.
+- Reserve enough space for the current request and mandatory data needed to answer.
+- Keep only past conversation turns that remain relevant to the current goal.
+- Select highly relevant retrieved chunks and avoid sending duplicate segments.
+- Include only the tool schemas and tool results needed for the current reasoning step.
+- Choose the output budget based on the response length and format the application actually requires.
 
-Nếu request vượt giới hạn, hãy cắt giảm phần ít giá trị trước. Không cắt ngẫu nhiên toàn bộ prompt vì thao tác đó có thể loại bỏ điều kiện quan trọng hoặc làm mất phần đầu của một chỉ dẫn.
+If a request exceeds the limit, trim lower-value content first. Do not arbitrarily truncate the entire prompt, as doing so can strip away critical conditions or cut off the beginning of an instruction.
 
-## 3. Áp dụng ngân sách trong Spring AI Core
+## 3. Applying Budgets in Spring AI Core
 
-Spring AI cung cấp các lớp trừu tượng để ứng dụng làm việc với nhiều provider. `ChatModel` là điểm gọi model ở mức thấp hơn; `ChatClient` cung cấp API xây dựng request thuận tiện; `Prompt` chứa các message và tùy chọn gọi; `PromptTemplate` giúp điền dữ liệu vào mẫu; `ChatResponse` chứa kết quả và metadata trả về.
+Spring AI provides abstractions for applications to work with multiple providers. `ChatModel` is the lower-level entry point for calling a model; `ChatClient` provides a fluent API for building requests; `Prompt` holds messages and call options; `PromptTemplate` helps populate data into templates; `ChatResponse` holds the returned result and metadata.
 
-Các lớp này giúp chuẩn hóa cách xây dựng request, nhưng không làm cho giới hạn token của mọi provider trở nên giống nhau. Ứng dụng vẫn phải biết model nào đang được chọn và cấu hình giới hạn tương ứng.
+These classes standardize how requests are constructed, but they do not make token limits identical across providers. The application must still know which model is selected and configure limits accordingly.
 
-### Dùng template để kiểm soát nội dung đầu vào
+### Using Templates to Control Input Content
 
-Template giúp tách phần hướng dẫn ổn định khỏi dữ liệu thay đổi theo từng request. Hãy giới hạn độ dài dữ liệu được chèn vào template và tránh đưa toàn bộ đối tượng nghiệp vụ vào prompt khi chỉ cần vài trường.
+Templates separate stable instructions from per-request data. Limit the length of data inserted into a template and avoid passing an entire business object into a prompt when only a few fields are needed.
 
-Ví dụ dùng `ChatClient` với tham số template:
+Example using `ChatClient` with a template parameter:
 
 ```java
 ChatResponse response = chatClient.prompt()
-    .system("Trả lời ngắn gọn, chỉ sử dụng dữ kiện được cung cấp.")
+    .system("Answer concisely, using only the provided facts.")
     .user(user -> user.text("""
-        Tóm tắt nội dung sau trong tối đa ba ý.
+        Summarize the following content in at most three bullet points.
 
-        Nội dung:
+        Content:
         {document}
         """)
         .param("document", selectedDocument))
@@ -140,26 +140,26 @@ ChatResponse response = chatClient.prompt()
     .chatResponse();
 ```
 
-Trong ví dụ này, `selectedDocument` cần được chọn và rút gọn trước khi đưa vào request. Template không tự giới hạn token. Nếu `selectedDocument` chứa hàng trăm trang, prompt vẫn có thể vượt ngân sách dù cấu trúc template rất gọn.
+In this example, `selectedDocument` must be selected and trimmed before being placed into the request. A template does not enforce token limits on its own. If `selectedDocument` spans hundreds of pages, the prompt can still blow past the budget even though the template structure looks compact.
 
-Với `PromptTemplate`, có thể tạo prompt từ một mẫu và một map tham số rồi gửi qua `ChatModel`. Dù dùng `PromptTemplate` hay `ChatClient`, nguyên tắc vẫn giống nhau: kiểm tra kích thước dữ liệu sau khi điền tham số, bao gồm cả message hệ thống và các message khác sẽ được gửi cùng request.
+With `PromptTemplate`, you can construct a prompt from a template and a parameter map and send it through `ChatModel`. Whether using `PromptTemplate` or `ChatClient`, the rule is the same: check the data size after parameter substitution, including the system message and any other messages sent in the same request.
 
-### Đặt giới hạn đầu ra theo tác vụ
+### Setting Output Limits per Task
 
-Giới hạn đầu ra thường được truyền qua `ChatOptions` hoặc cấu hình riêng của provider được Spring AI sử dụng. Chọn giá trị theo kết quả mong muốn:
+Output limits are typically passed through `ChatOptions` or provider-specific configuration used by Spring AI. Choose values based on the desired result:
 
-- Phân loại hoặc trích xuất một vài trường: ngân sách nhỏ.
-- Trả lời hỗ trợ khách hàng: ngân sách vừa đủ cho một câu trả lời rõ ràng.
-- Tạo báo cáo hoặc phân tích nhiều phần: ngân sách lớn hơn, nhưng cần cân nhắc chia thành nhiều bước.
-- Sinh JSON hoặc structured output: tính cả tên trường, dấu ngoặc, giá trị, schema và phần giải thích nếu có.
+- Classification or extracting a few fields: small budget.
+- Customer support replies: moderate budget sufficient for a clear answer.
+- Multi-section reports or analyses: larger budget, though splitting into multiple steps should be considered.
+- Generating JSON or structured output: account for field names, brackets, values, schemas, and any explanations if included.
 
-Không giả định một tên thuộc tính như `maxTokens` luôn áp dụng cho mọi provider. Một adapter có thể dùng tên hoặc cách diễn giải khác, nhất là khi API của provider phân biệt token hoàn tất và token sinh ra. Hãy cấu hình option của adapter đang dùng và kiểm tra request thực tế trong môi trường tích hợp.
+Do not assume a property name like `maxTokens` applies uniformly to every provider. An adapter may use a different name or interpretation, especially when a provider's API distinguishes completion tokens from generated tokens. Configure the options for the adapter you are using and verify real requests in an integration environment.
 
-Giới hạn đầu ra là trần sinh nội dung, không phải cam kết mô hình sẽ dùng hết số token đó. Đặt trần quá thấp có thể làm hỏng JSON hoặc cắt mất kết luận. Với đầu ra có cấu trúc, nên yêu cầu schema rõ ràng, giới hạn số phần tử hoặc độ dài trường, đồng thời kiểm tra kết quả sau khi nhận.
+An output limit is a generation ceiling, not a guarantee that the model will consume all of those tokens. Setting the ceiling too low can break JSON or cut off conclusions. For structured output, request a clear schema, cap list sizes or field lengths, and validate the result upon receipt.
 
-### Đọc mức sử dụng từ `ChatResponse`
+### Reading Usage from `ChatResponse`
 
-Khi provider trả metadata sử dụng token, Spring AI có thể cung cấp thông tin đó qua metadata của `ChatResponse`. Có thể ghi nhận số token đầu vào, đầu ra và tổng số token để so sánh với ước lượng của ứng dụng:
+When a provider returns token usage metadata, Spring AI can expose it via `ChatResponse` metadata. You can log input, output, and total tokens to compare against the application's estimates:
 
 ```java
 ChatResponse response = chatModel.call(prompt);
@@ -175,163 +175,163 @@ if (usage != null) {
 }
 ```
 
-Metadata usage có thể không có, tùy provider, model hoặc kiểu request. Vì vậy, hãy xử lý trường hợp `usage == null` và giữ bộ ước lượng đầu vào của ứng dụng như một nguồn tham khảo. Số token do provider báo sau request thường hữu ích hơn cho việc hiệu chỉnh ước lượng, nhưng không thể dùng để ngăn một request quá lớn trước khi gửi.
+Usage metadata may be absent depending on the provider, model, or request type. Therefore, handle the `usage == null` case and keep the application's input estimator as a reference baseline. Provider-reported token counts after a request are useful for calibrating estimates, but they cannot prevent an oversized request before it is sent.
 
-Khi dùng `ChatClient`, có thể lấy `ChatResponse` từ kết quả `call()` để đọc metadata thay vì chỉ lấy chuỗi nội dung. Nếu ứng dụng chỉ gọi `.content()`, phần thông tin usage có thể không còn nằm trong giá trị mà tầng nghiệp vụ nhận được.
+When using `ChatClient`, you can retrieve `ChatResponse` from the `call()` result to read metadata instead of fetching only the content string. If the application only calls `.content()`, usage information may no longer be available in the value passed to the business layer.
 
-## 4. Quản lý lịch sử, RAG và công cụ
+## 4. Managing History, RAG, and Tools
 
-### Giữ lịch sử hội thoại có giới hạn
+### Keeping Conversation History Bounded
 
-Nếu gửi toàn bộ lịch sử ở mỗi lượt, lượng token sẽ tăng theo thời gian. Một cuộc hội thoại dài có thể vượt giới hạn dù câu hỏi mới chỉ có vài từ.
+If the entire history is sent on every turn, token usage grows over time. A long conversation can exceed limits even when the new question is only a few words long.
 
-Các chiến lược thường dùng:
+Common strategies:
 
-1. **Cửa sổ trượt**: giữ một số lượt gần nhất và loại các lượt cũ hơn.
-2. **Tóm tắt lịch sử**: chuyển các lượt cũ thành bản tóm tắt ngắn, rồi giữ bản tóm tắt cùng các lượt gần nhất.
-3. **Lưu trạng thái có cấu trúc**: lưu các dữ kiện cần thiết như lựa chọn của người dùng, mã đối tượng hoặc tiến trình xử lý vào trạng thái ứng dụng; chỉ đưa các trường liên quan vào prompt.
-4. **Kết hợp các chiến lược**: giữ system prompt, trạng thái cần thiết, bản tóm tắt và một cửa sổ nhỏ các lượt gần nhất.
+1. **Sliding window**: keep the most recent turns and drop older ones.
+2. **History summarization**: condense older turns into a short summary, then retain the summary alongside recent turns.
+3. **Structured state storage**: persist essential facts such as user choices, entity IDs, or workflow progress in application state; inject only relevant fields into the prompt.
+4. **Hybrid approach**: keep the system prompt, required state, a summary, and a small window of recent turns.
 
-Spring AI có các abstraction về chat memory để quản lý message của hội thoại. Khi chọn cơ chế lưu trữ hoặc giới hạn số message, hãy xác định rõ phần nào được giữ, phần nào được tóm tắt và phần nào được tải lại từ dữ liệu nghiệp vụ. Chat memory không thay thế chính sách ngân sách token: một giới hạn theo số message không bảo đảm giới hạn token, vì mỗi message có thể dài rất khác nhau.
+Spring AI provides chat memory abstractions for managing conversation messages. When choosing a storage mechanism or capping message counts, define clearly what is kept, what is summarized, and what is reloaded from business data. Chat memory does not replace a token budget policy: a cap by message count does not guarantee a token limit, because individual messages can vary widely in length.
 
-### Giới hạn dữ liệu RAG
+### Bounding RAG Data
 
-Trong luồng retrieval-augmented generation (RAG), ứng dụng tìm các đoạn tài liệu liên quan rồi thêm chúng vào prompt. Tăng số đoạn lấy về không phải lúc nào cũng làm câu trả lời tốt hơn. Nhiều đoạn có thể trùng lặp, lỗi thời hoặc chỉ liên quan một phần, đồng thời chiếm ngân sách dành cho câu hỏi và câu trả lời.
+In a retrieval-augmented generation (RAG) flow, the application fetches relevant document chunks and adds them to the prompt. Increasing the number of retrieved chunks does not always improve answers. Many chunks may be duplicated, outdated, or only partially relevant, while consuming budget needed for the question and answer.
 
-Một quy trình thực tế gồm:
+A practical pipeline includes:
 
-- Chia tài liệu thành các chunk có kích thước phù hợp với cấu trúc nội dung.
-- Truy xuất một tập ứng viên, sau đó xếp hạng hoặc lọc theo mức liên quan.
-- Loại đoạn trùng lặp và bỏ metadata không cần cho việc trả lời.
-- Đặt ngân sách token tối đa cho toàn bộ context được chèn vào prompt.
-- Nếu vẫn quá dài, chọn các đoạn quan trọng nhất hoặc tạo bản tóm tắt có dẫn chiếu nguồn.
+- Splitting documents into chunks sized to match content structure.
+- Retrieving a candidate set, then ranking or filtering by relevance.
+- Deduplicating chunks and stripping metadata not needed to answer.
+- Setting a maximum token budget for all context injected into the prompt.
+- If still too long, selecting the highest-priority chunks or generating a source-attributed summary.
 
-Đừng chỉ cắt văn bản theo số ký tự ở cuối chuỗi. Cách đó có thể loại bỏ kết luận, tiêu đề hoặc nguồn của một đoạn. Nên cắt theo ranh giới chunk, câu hoặc trường dữ liệu, đồng thời giữ thông tin nguồn để có thể truy vết câu trả lời.
+Do not simply chop text by character count at the end of a string. That can cut off conclusions, headings, or source attributions of a chunk. Trim along chunk, sentence, or field boundaries while preserving source metadata so answers remain traceable.
 
-### Tính cả tool schema và kết quả tool
+### Accounting for Tool Schemas and Tool Results
 
-Khi mô hình có thể gọi công cụ, request có thể mang theo tên công cụ, mô tả, schema tham số và kết quả từ các lần gọi trước. Schema quá dài hoặc mô tả công cụ mơ hồ làm tăng chi phí và khiến mô hình khó chọn đúng công cụ.
+When the model can invoke tools, the request may carry tool names, descriptions, parameter schemas, and results from previous calls. Overly long schemas or vague tool descriptions raise costs and make it harder for the model to choose the right tool.
 
-Hãy mô tả công cụ ngắn gọn, chỉ cung cấp công cụ phù hợp với tác vụ hiện tại và giới hạn kích thước kết quả trả về. Ví dụ, nếu một công cụ truy vấn cơ sở dữ liệu trả về hàng nghìn bản ghi, tầng ứng dụng nên lọc, phân trang hoặc tổng hợp trước khi đưa kết quả cho model. Mỗi vòng gọi tool tiếp theo đều cần tính lại ngân sách vì request mới có thể chứa cả lịch sử và kết quả tool.
+Keep tool descriptions concise, expose only tools relevant to the current task, and cap the size of returned results. For example, if a database query tool returns thousands of rows, the application layer should filter, paginate, or aggregate before passing results back to the model. Each subsequent tool-call round must recalculate the budget because the new request may carry both history and tool outputs.
 
-## 5. Streaming, structured output và đa phương thức
+## 5. Streaming, Structured Output, and Multimodal
 
-### Streaming không loại bỏ giới hạn đầu ra
+### Streaming Does Not Remove Output Limits
 
-Với streaming, Spring AI có thể phát nội dung theo từng phần để giao diện hiển thị sớm. Streaming thay đổi cách nhận kết quả, không làm tăng giới hạn token của model. Tổng số token sinh ra vẫn chịu giới hạn đầu ra và ngân sách ngữ cảnh của request.
+With streaming, Spring AI can emit content incrementally so the UI renders early. Streaming changes how results are received, not the model's token limits. Total generated tokens are still governed by the output limit and the request's context budget.
 
-Ví dụ:
+Example:
 
 ```java
 Flux<String> answerStream = chatClient.prompt()
-    .user("Giải thích ngắn gọn cách hoạt động của cửa sổ ngữ cảnh.")
+    .user("Briefly explain how the context window works.")
     .stream()
     .content();
 ```
 
-Các phần được phát ra không nhất thiết trùng với ranh giới token hoặc câu hoàn chỉnh. Giao diện nên xử lý trường hợp stream kết thúc sớm, lỗi giữa chừng hoặc người dùng hủy request. Nếu cần lưu câu trả lời, hãy ghép các phần đã nhận và kiểm tra trạng thái hoàn tất trước khi coi đó là kết quả đầy đủ.
+Emitted chunks do not necessarily align with token boundaries or complete sentences. The UI should handle early stream termination, mid-stream errors, or user cancellation. If the answer needs to be persisted, concatenate received chunks and verify completion status before treating it as a complete result.
 
-### Structured output cần ngân sách cho cấu trúc
+### Structured Output Needs Budget for Structure
 
-Khi yêu cầu mô hình trả về JSON hoặc ánh xạ sang một lớp Java, ngân sách đầu ra phải tính cả tên trường, dấu phân cách, giá trị, mảng và các cấu trúc lồng nhau. Một object có nhiều trường hoặc danh sách dài có thể tiêu thụ nhiều token hơn câu trả lời văn xuôi ngắn.
+When asking the model to return JSON or map to a Java class, the output budget must cover field names, delimiters, values, arrays, and nested structures. An object with many fields or a long list can consume more tokens than a short prose answer.
 
-Để giữ kết quả trong giới hạn:
+To keep results within limits:
 
-- Chỉ yêu cầu các trường thực sự cần thiết.
-- Giới hạn số phần tử của danh sách và độ dài chuỗi.
-- Tránh lặp lại nguyên văn nội dung đầu vào trong từng trường.
-- Xác thực kết quả sau khi parse; không xem việc parse thành công là bằng chứng dữ liệu đúng nghiệp vụ.
-- Nếu kết quả lớn, chia thành các phần có khóa hoặc phân trang thay vì yêu cầu một object khổng lồ.
+- Request only fields that are truly needed.
+- Cap list lengths and string lengths.
+- Avoid repeating verbatim input content inside every field.
+- Validate the result after parsing; do not treat successful parsing as proof of business-logic correctness.
+- If the result is large, split it into keyed sections or paginate instead of requesting one giant object.
 
-### Đa phương thức có cách tính riêng
+### Multimodal Inputs Have Separate Accounting
 
-Một message có thể chứa văn bản cùng ảnh, âm thanh hoặc dữ liệu đa phương thức khác. Phần media có thể được chuyển thành patch, crop, frame hoặc biểu diễn nội bộ tùy model. Vì thế, không thể dự đoán chi phí của một ảnh chỉ từ kích thước file hoặc số ký tự mô tả ảnh.
+A message can contain text alongside images, audio, or other multimodal data. Media payloads may be converted into patches, crops, frames, or internal representations depending on the model. Thus, you cannot predict the cost of an image solely from file size or character count of a caption.
 
-Khi làm việc với đa phương thức:
+When working with multimodal inputs:
 
-- Xác nhận model và provider hỗ trợ đúng loại media, độ phân giải và định dạng đang gửi.
-- Giới hạn số ảnh, frame, đoạn âm thanh hoặc thời lượng theo nhu cầu tác vụ.
-- Giảm độ phân giải hoặc trích frame có chọn lọc khi chất lượng đầu vào cho phép.
-- Dành ngân sách cho cả văn bản đi kèm và phần media.
-- Theo dõi usage thực tế từ provider để điều chỉnh ước lượng.
+- Confirm that the model and provider support the exact media type, resolution, and format being sent.
+- Limit the number of images, frames, audio clips, or duration according to task requirements.
+- Downscale resolution or sample frames selectively when input quality permits.
+- Budget for both the accompanying text and the media payload.
+- Monitor actual usage from the provider to calibrate estimates.
 
-## 6. Xử lý khi vượt ngân sách
+## 6. Handling Budget Overruns
 
-Lỗi vượt giới hạn ngữ cảnh thường xuất hiện khi provider từ chối request vì đầu vào quá lớn hoặc tổng đầu vào và đầu ra không còn chỗ. Một tình huống khác là request được chấp nhận nhưng model dừng vì chạm giới hạn sinh đầu ra. Hai trường hợp cần cách xử lý khác nhau.
+Context-limit errors usually appear when a provider rejects a request because the input is too large or there is no room left for combined input and output. Another situation is when the request is accepted, but the model stops because it hits the output generation limit. These two cases require different handling.
 
-| Dấu hiệu | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Mitigation |
 |---|---|---|
-| Provider từ chối request vì context length | Đầu vào quá dài hoặc không còn chỗ cho đầu ra | Ước lượng lại request, giảm lịch sử hoặc context truy xuất, kiểm tra giới hạn của model |
-| Câu trả lời dừng giữa chừng | Chạm giới hạn đầu ra hoặc stream bị ngắt | Kiểm tra finish reason và trạng thái stream; tăng giới hạn nếu hợp lý hoặc chia tác vụ |
-| JSON không hoàn chỉnh | Ngân sách đầu ra quá nhỏ cho schema và dữ liệu | Giảm số trường/phần tử, tăng ngân sách hoặc chia kết quả thành nhiều phần |
-| Chi phí tăng dần theo hội thoại | Lịch sử, tool output hoặc RAG context tích lũy | Dùng cửa sổ trượt, tóm tắt và lọc kết quả tool |
-| Ước lượng thấp hơn usage thực tế | Tokenizer khác model, thiếu overhead hoặc media | Hiệu chỉnh theo usage của provider và tăng safety margin |
+| Provider rejects request due to context length | Input is too long or no room remains for output | Re-estimate the request, trim history or retrieved context, check model limits |
+| Answer stops mid-response | Hit output limit or stream was interrupted | Inspect finish reason and stream state; raise limit if appropriate or split the task |
+| Incomplete JSON | Output budget too small for schema and data | Reduce fields/items, increase budget, or split output into multiple parts |
+| Cost grows over the conversation | History, tool output, or RAG context accumulating | Use a sliding window, summarization, and tool-output filtering |
+| Estimate is lower than actual usage | Different model tokenizer, missing overhead, or media | Calibrate against provider usage and increase the safety margin |
 
-Một luồng phục hồi có kiểm soát nên thực hiện theo thứ tự:
+A controlled recovery flow should proceed in order:
 
-1. Ghi nhận provider, model, loại lỗi và kích thước ước lượng của từng thành phần.
-2. Xác định phần có thể giảm mà không làm mất yêu cầu chính.
-3. Tạo lại prompt sau khi cắt lịch sử cũ, lọc RAG hoặc rút gọn tool output.
-4. Ước lượng lại ngân sách rồi mới gửi lại request.
-5. Giới hạn số lần thử lại; nếu vẫn không đủ, chia tác vụ hoặc trả lỗi có thể xử lý ở tầng ứng dụng.
+1. Record the provider, model, error type, and estimated size of each component.
+2. Identify parts that can be reduced without losing the core request.
+3. Rebuild the prompt after trimming old history, filtering RAG chunks, or compacting tool outputs.
+4. Re-estimate the budget before resending the request.
+5. Limit the number of retries; if still insufficient, split the task or return an error the application layer can handle.
 
-Không nên lặp lại cùng một request nhiều lần khi lỗi cho biết kích thước vượt giới hạn. Cũng không nên tự động giảm system prompt hoặc bỏ ràng buộc bảo mật để làm request vừa context window. Nếu chuyển sang model dự phòng, cần áp dụng lại giới hạn và tokenizer của model mới vì cửa sổ ngữ cảnh, chất lượng và chi phí có thể khác nhau.
+Do not blindly retry the exact same request multiple times when the error indicates a size overrun. Nor should you automatically shrink the system prompt or drop security constraints just to make a request fit the context window. If failing over to a fallback model, reapply the new model's limits and tokenizer because context window, quality, and pricing may differ.
 
-## 7. Bảo mật và độ tin cậy khi cắt gọn prompt
+## 7. Security and Reliability When Trimming Prompts
 
-Ngân sách token là biện pháp quản lý tài nguyên, không phải biện pháp bảo mật. Không đưa API key, mật khẩu, token truy cập hoặc dữ liệu cá nhân không cần thiết vào prompt chỉ vì model có cửa sổ ngữ cảnh lớn.
+A token budget is a resource management control, not a security control. Do not place API keys, passwords, access tokens, or unnecessary personal data into prompts merely because a model has a large context window.
 
-Khi prompt chứa tài liệu do người dùng cung cấp hoặc dữ liệu truy xuất, hãy coi nội dung đó là dữ liệu không đáng tin cậy. Giữ chỉ dẫn hệ thống tách biệt, đánh dấu ranh giới giữa chỉ dẫn và dữ liệu, đồng thời không để văn bản trong tài liệu ghi đè chính sách của ứng dụng. Khi cắt gọn, phải bảo toàn các ranh giới và chỉ dẫn quan trọng; cắt giữa một đoạn có thể khiến ngữ cảnh trở nên mơ hồ.
+When a prompt contains user-supplied documents or retrieved data, treat that content as untrusted data. Keep system instructions separate, mark clear boundaries between instructions and data, and do not allow text inside documents to override application policies. When trimming, preserve critical boundaries and instructions; cutting mid-paragraph can make the context ambiguous.
 
-Đầu ra của model cũng cần được kiểm tra trước khi dùng. Với structured output, xác thực kiểu và ràng buộc nghiệp vụ. Với tool call, kiểm tra quyền và tham số ở phía ứng dụng. Với streaming, không thực thi hành động chỉ dựa trên một phần nội dung chưa hoàn tất.
+Model outputs must also be verified before use. For structured output, validate types and business rules. For tool calls, enforce permissions and validate arguments on the application side. For streaming, do not execute side effects based solely on a partial, incomplete response.
 
-## 8. Kiểm thử chính sách ngân sách
+## 8. Testing Budget Policies
 
-Không nên chỉ kiểm tra một câu trả lời mẫu. Kết quả LLM có tính không tất định: cùng một prompt có thể tạo câu trả lời khác nhau về cách diễn đạt và độ dài. Kiểm thử nên tập trung vào giới hạn, hành vi phục hồi và các điều kiện nghiệp vụ.
+Do not test against only a single sample response. LLM outputs are non-deterministic: the same prompt can yield answers that vary in phrasing and length. Testing should focus on bounds, recovery behavior, and business invariants.
 
-Các nhóm kiểm thử hữu ích:
+Useful test categories:
 
-- **Kiểm thử đơn vị bộ lập ngân sách**: xác nhận tổng thành phần, giới hạn đầu vào, phần dự phòng và giới hạn đầu ra được tính đúng.
-- **Kiểm thử ranh giới**: thử request ngay dưới, đúng bằng và vượt ngân sách cho phép.
-- **Kiểm thử cắt gọn**: bảo đảm lịch sử cũ và đoạn RAG ít liên quan được loại trước, còn chỉ dẫn hệ thống và câu hỏi hiện tại được giữ.
-- **Kiểm thử dữ liệu lớn**: dùng tài liệu dài, tool output lớn, hội thoại nhiều lượt và prompt có JSON.
-- **Kiểm thử tích hợp provider**: xác minh model thực tế chấp nhận giới hạn đã cấu hình và trả usage metadata khi được hỗ trợ.
-- **Kiểm thử streaming**: mô phỏng hoàn tất bình thường, lỗi giữa chừng và hủy từ phía client.
-- **Kiểm thử đầu ra có cấu trúc**: kiểm tra parse, schema và ràng buộc nghiệp vụ thay vì so sánh chuỗi JSON cố định.
+- **Budget planner unit tests**: verify component totals, input limits, safety margins, and output limits are computed accurately.
+- **Boundary tests**: test requests just below, exactly at, and above the allowed budget.
+- **Truncation tests**: ensure old history and less relevant RAG chunks are dropped first, while system instructions and the current question are preserved.
+- **Large-payload tests**: use long documents, large tool outputs, multi-turn conversations, and prompts with JSON.
+- **Provider integration tests**: verify the real model accepts configured limits and returns usage metadata when supported.
+- **Streaming tests**: simulate normal completion, mid-stream failure, and client-side cancellation.
+- **Structured output tests**: verify parsing, schema compliance, and business rules rather than comparing fixed JSON strings.
 
-Với unit test, có thể dùng một `ChatModel` giả hoặc mock để kiểm tra cách ứng dụng xây dựng `Prompt` và xử lý response. Chỉ cần gọi model thật trong integration test có kiểm soát để xác nhận hành vi của provider. Không nên khẳng định số token luôn cố định giữa các phiên bản model hoặc tokenizer; hãy kiểm tra giới hạn và khoảng dao động phù hợp.
+For unit tests, you can use a fake or mock `ChatModel` to test how the application constructs `Prompt` objects and handles responses. Call real models only in controlled integration tests to verify provider behavior. Do not assert that token counts stay constant across model versions or tokenizers; assert bounds and appropriate tolerance ranges instead.
 
-## 9. Quan sát mức sử dụng trong môi trường chạy thật
+## 9. Observing Usage in Production
 
-Để hiệu chỉnh ngân sách, nên ghi nhận các chỉ số sau cho mỗi request hoặc theo nhóm request:
+To calibrate budgets, log the following metrics per request or per request group:
 
-- Provider và model được chọn.
-- Token đầu vào, token đầu ra và tổng token do provider báo, nếu có.
-- Số token ước lượng trước khi gửi và độ lệch so với usage thực tế.
-- Độ trễ, trạng thái hoàn tất, finish reason hoặc loại lỗi.
-- Số đoạn RAG, số message lịch sử, số tool được đưa vào và số lần phục hồi do vượt ngân sách.
-- Loại tác vụ và phiên bản chính sách ngân sách.
+- Selected provider and model.
+- Input tokens, output tokens, and total tokens reported by the provider, when available.
+- Pre-send estimated token count and variance against actual usage.
+- Latency, completion status, finish reason, or error category.
+- Number of RAG chunks, history messages, included tools, and budget-overrun recoveries.
+- Task type and budget policy version.
 
-Không ghi toàn bộ prompt hoặc dữ liệu nhạy cảm vào log chỉ để theo dõi token. Có thể ghi kích thước, số lượng thành phần, mã request đã được làm mờ và metadata cần thiết. Tránh dùng ID người dùng hoặc giá trị thay đổi liên tục làm nhãn metric có cardinality cao.
+Do not log full prompts or sensitive data just to track tokens. Instead, log sizes, component counts, obfuscated request IDs, and required metadata. Avoid using user IDs or continuously changing values as high-cardinality metric labels.
 
-Khi so sánh các model, hãy xem đồng thời chất lượng kết quả, token đầu vào, token đầu ra, độ trễ và tỷ lệ lỗi. Model có context window lớn hơn không mặc nhiên là lựa chọn tốt hơn: request dài có thể tăng chi phí, làm loãng thông tin quan trọng và khiến câu trả lời khó kiểm soát.
+When comparing models, evaluate output quality, input tokens, output tokens, latency, and error rates together. A model with a larger context window is not automatically the better choice: long requests can increase cost, dilute critical information, and make responses harder to control.
 
-## 10. Quy trình áp dụng vào một tính năng Spring AI
+## 10. Workflow for Applying This to a Spring AI Feature
 
-Khi thêm một tính năng LLM mới, có thể dùng quy trình sau:
+When adding a new LLM feature, you can follow this workflow:
 
-1. Xác định đầu ra cần thiết: văn bản ngắn, JSON, danh sách, hay nội dung đa phương thức.
-2. Chọn provider/model và tra cứu giới hạn context, input, output cùng khả năng media/tool.
-3. Liệt kê các thành phần của prompt: system, template, user input, history, retrieval, tool schema và media.
-4. Đặt ngân sách đầu ra và safety margin; từ đó tính ngân sách đầu vào còn lại.
-5. Cài đặt bộ ước lượng phù hợp với model hoặc provider; đánh dấu rõ đây là ước lượng nếu không dùng tokenizer chính xác.
-6. Cắt gọn theo mức ưu tiên: dữ liệu cũ, dữ liệu trùng lặp, đoạn ít liên quan, rồi mới xem xét giảm nội dung tùy chọn khác.
-7. Gọi model qua `ChatClient` hoặc `ChatModel`, đọc `ChatResponse` và lưu usage metadata nếu có.
-8. Kiểm tra trạng thái hoàn tất, xác thực đầu ra và xử lý lỗi vượt giới hạn có số lần thử lại hữu hạn.
-9. Theo dõi usage thực tế để điều chỉnh ngân sách theo từng tác vụ và model.
+1. Define the required output: short text, JSON, a list, or multimodal content.
+2. Choose the provider/model and look up context, input, and output limits along with media/tool capabilities.
+3. List prompt components: system, template, user input, history, retrieval, tool schemas, and media.
+4. Set the output budget and safety margin; derive the remaining input budget from them.
+5. Implement an estimator aligned with the model or provider; clearly label it as an estimate if an exact tokenizer is not used.
+6. Trim by priority: stale data, duplicate data, less relevant chunks, and only then consider reducing other optional content.
+7. Invoke the model via `ChatClient` or `ChatModel`, read `ChatResponse`, and record usage metadata if available.
+8. Check completion status, validate outputs, and handle limit errors with a bounded retry count.
+9. Monitor actual usage to tune budgets by task and model.
 
-## Kết luận
+## Conclusion
 
-Cửa sổ ngữ cảnh là giới hạn tài nguyên của từng lần gọi model. Muốn ứng dụng Spring AI hoạt động ổn định, cần tính cả system prompt, câu hỏi, lịch sử, dữ liệu RAG, schema và kết quả tool, media cùng phần đầu ra dự kiến. `ChatClient`, `PromptTemplate`, `ChatModel` và `ChatResponse` cung cấp các điểm tích hợp để xây dựng, gửi và quan sát request; chính sách ngân sách vẫn phải được thiết kế ở tầng ứng dụng theo model và provider thực tế.
+The context window is the per-call resource boundary of a model. For a Spring AI application to operate reliably, you must account for the system prompt, question, history, RAG data, tool schemas and results, media, and expected output together. `ChatClient`, `PromptTemplate`, `ChatModel`, and `ChatResponse` provide the integration points to build, send, and observe requests; the budgeting policy itself still has to be designed at the application layer for the actual model and provider.
 
-Một request tốt giữ lại dữ liệu cần thiết, dành đủ chỗ cho câu trả lời, kiểm tra usage sau khi gọi và có cách phục hồi rõ ràng khi vượt giới hạn. Điều đó giúp kiểm soát chi phí, giảm lỗi và làm cho hành vi của tính năng LLM dễ dự đoán hơn.
+A well-budgeted request keeps essential data, leaves enough room for the answer, inspects usage after the call, and has a clear recovery path when limits are exceeded. That helps control cost, reduce errors, and make LLM feature behavior more predictable.

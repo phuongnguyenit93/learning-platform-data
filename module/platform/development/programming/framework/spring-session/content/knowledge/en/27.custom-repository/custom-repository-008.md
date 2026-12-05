@@ -1,18 +1,18 @@
-# TTL, dọn dữ liệu và công bố sự kiện theo khả năng được cam kết
+# TTL, Data Cleanup, and Publishing Events According to Committed Capabilities
 
-Một custom Spring Session repository không chỉ lưu session rồi trả lại theo ID. Nó còn phải thực hiện đúng hợp đồng về thời hạn hiệu lực, cập nhật thời điểm truy cập, xóa session và thông báo các thay đổi vòng đời mà implementation thực sự phát hiện được. Nếu repository tuyên bố hỗ trợ TTL nhưng chỉ xóa dữ liệu theo lịch, session đã hết hạn vẫn phải bị từ chối ngay khi đọc; việc dọn vật lý có thể diễn ra sau. Nếu repository tuyên bố phát sự kiện hết hạn, nó phải có một cơ chế phát hiện expiration và công bố event theo phạm vi được mô tả.
+A custom Spring Session repository does more than just save a session and return it by ID. It must also uphold contracts for validity lifetime, updating access timestamps, deleting sessions, and announcing lifecycle transitions that the implementation actually detects. If a repository claims to support TTL yet only purges data on a schedule, expired sessions must still be rejected immediately on read; physical cleanup can happen later. If a repository claims to emit expiration events, it must have a mechanism to detect expiration and publish events within the documented scope.
 
-Bài học này tập trung vào cách thiết kế ba khả năng liên quan nhưng không đồng nhất:
+This lesson focuses on designing three related yet distinct capabilities:
 
-- **TTL và expiration:** xác định lúc nào session không còn hợp lệ.
-- **Cleanup:** thu hồi dữ liệu vật lý đã hết hạn để giải phóng storage.
-- **Event publication:** thông báo session được tạo, xóa hoặc hết hạn cho listener và hệ thống liên quan.
+- **TTL and expiration:** determining when a session is no longer valid.
+- **Cleanup:** reclaiming expired physical data to free storage.
+- **Event publication:** notifying listeners and dependent systems when sessions are created, deleted, or expired.
 
-Một repository tốt phải công bố rõ mức đảm bảo của từng khả năng: expiration được kiểm tra lúc đọc hay nhờ TTL native; cleanup chạy chủ động hay thụ động; event chỉ phát trong JVM hay được phân phối tới các node khác; event có thể trễ, lặp hoặc mất trong tình huống nào.
+A solid repository must explicitly document its guarantee level for each capability: whether expiration is checked on read or via native TTL; whether cleanup is active or passive; whether events are published only within the JVM or distributed to other nodes; and under which conditions events may be delayed, duplicated, or lost.
 
-## 1. Hợp đồng SessionRepository và ranh giới trách nhiệm
+## 1. The SessionRepository Contract and Responsibility Boundaries
 
-Spring Session cung cấp abstraction `SessionRepository<S extends Session>`. Một implementation thông thường cung cấp các thao tác:
+Spring Session provides the `SessionRepository<S extends Session>` abstraction. A typical implementation provides these operations:
 
 ```java
 public interface SessionRepository<S extends Session> {
@@ -27,63 +27,63 @@ public interface SessionRepository<S extends Session> {
 }
 ```
 
-Đoạn trên minh họa các thao tác chính của repository; hãy dùng đúng interface từ phiên bản Spring Session trong dự án thay vì tự khai báo lại interface.
+The snippet above illustrates the repository's core operations; use the actual interface from your project's Spring Session version rather than redeclaring it.
 
-Ý nghĩa của các thao tác:
+Meaning of the operations:
 
-| Thao tác | Trách nhiệm |
+| Operation | Responsibility |
 | --- | --- |
-| `createSession()` | Tạo một session mới với ID và trạng thái ban đầu phù hợp |
-| `save(session)` | Lưu session và các thay đổi thuộc tính, thời gian truy cập, expiration |
-| `findById(id)` | Tải session nếu nó tồn tại và còn hiệu lực; session đã hết hạn phải được xem như không còn tồn tại |
-| `deleteById(id)` | Xóa session theo ID và thực hiện các side effect/event mà implementation cam kết |
+| `createSession()` | Creates a new session with an appropriate ID and initial state |
+| `save(session)` | Persists the session along with attribute changes, access timestamps, and expiration |
+| `findById(id)` | Loads the session if it exists and is valid; expired sessions must be treated as no longer existing |
+| `deleteById(id)` | Deletes the session by ID and performs any side effects/events committed to by the implementation |
 
-`SessionRepository` không tự áp đặt một chiến lược cleanup vật lý duy nhất. Repository có thể dùng TTL của Redis, một cột thời gian hết hạn trong JDBC, một scheduled cleanup task hoặc kết hợp các cách trên. Tuy nhiên, implementation phải giữ đúng semantics của session: request không được khôi phục một session đã hết hạn chỉ vì bản ghi vật lý chưa được dọn.
+`SessionRepository` does not mandate a single physical cleanup strategy. A repository may use Redis TTL, an expiration timestamp column in JDBC, a scheduled cleanup task, or a combination of these. However, the implementation must uphold session semantics: requests must not restore an expired session simply because its physical record has not been purged yet.
 
-Phân biệt rõ:
+Distinguish clearly:
 
-- **Expiration là quy tắc hiệu lực:** session đã hết hạn không được dùng để khôi phục SecurityContext.
-- **Cleanup là công việc storage:** xóa key hoặc row đã hết hạn.
-- **Event là thông báo:** cho listener biết một chuyển đổi vòng đời đã xảy ra hoặc đã được phát hiện.
+- **Expiration is a validity rule:** expired sessions must not be used to restore `SecurityContext`.
+- **Cleanup is a storage task:** deleting expired keys or rows.
+- **Events are notifications:** informing listeners that a lifecycle transition occurred or was detected.
 
-Không nên coi ba việc này là một thao tác duy nhất hoặc hứa rằng chúng xảy ra cùng một thời điểm.
+Do not treat these three as a single operation or promise they happen at the exact same instant.
 
-## 2. TTL của session được tính từ đâu?
+## 2. Where Is Session TTL Derived From?
 
-Trong Spring Session, thời hạn không hoạt động thường được mô tả bằng `maxInactiveInterval`. Thời điểm hết hạn được tính dựa trên `lastAccessedTime` và khoảng không hoạt động tối đa:
+In Spring Session, the inactivity lifetime is usually represented by `maxInactiveInterval`. The expiration timestamp is calculated from `lastAccessedTime` and the maximum inactive interval:
 
 ```text
 expiresAt = lastAccessedTime + maxInactiveInterval
 ```
 
-Ví dụ:
+Example:
 
 ```text
 lastAccessedTime      = 10:00:00
-maxInactiveInterval   = 30 phút
+maxInactiveInterval   = 30 minutes
 expiresAt             = 10:30:00
 ```
 
-Nếu một request hợp lệ truy cập session lúc 10:12 và repository cập nhật `lastAccessedTime`, thời điểm hết hạn mới trở thành 10:42. Đây là idle timeout: hoạt động hợp lệ làm mới thời hạn. Nó khác absolute lifetime, là thời điểm hết hạn cố định kể từ lúc tạo session bất kể người dùng hoạt động.
+If a valid request accesses the session at 10:12 and the repository updates `lastAccessedTime`, the new expiration becomes 10:42. This is an idle timeout: valid activity refreshes the deadline. It differs from an absolute lifetime, which is a fixed deadline from session creation regardless of user activity.
 
-Một ứng dụng có thể áp dụng cả hai:
+An application may enforce both:
 
-- Idle timeout giới hạn thời gian session không được sử dụng.
-- Absolute lifetime giới hạn tổng tuổi thọ của session, kể cả khi có hoạt động liên tục.
+- Idle timeout limits how long a session can sit unused.
+- Absolute lifetime limits the total lifespan of the session, even with continuous activity.
 
-Spring Session repository cần thực hiện semantics của `Session#getMaxInactiveInterval()` và `Session#getLastAccessedTime()` nhất quán. Nếu ứng dụng muốn absolute lifetime, nên lưu thêm thời điểm tạo hoặc một deadline riêng theo chính sách; không diễn giải nhầm idle timeout thành absolute timeout.
+A Spring Session repository must implement the semantics of `Session#getMaxInactiveInterval()` and `Session#getLastAccessedTime()` consistently. If an application wants an absolute lifetime, store an additional creation timestamp or separate policy deadline; do not misinterpret idle timeout as an absolute timeout.
 
-### 2.1. Giá trị timeout đặc biệt
+### 2.1. Special Timeout Values
 
-Đừng tự đặt ý nghĩa cho giá trị timeout âm, bằng không hoặc null. Hãy tuân theo contract của `Session` và phiên bản đang dùng. Trong nhiều API session, giá trị âm biểu thị không hết hạn theo inactivity timeout; giá trị bằng không có thể khiến session hết hạn ngay. Kiểm tra implementation và test rõ các trường hợp này.
+Do not invent meanings for negative, zero, or null timeout values. Follow the contract of `Session` and the version in use. In many session APIs, negative values denote no inactivity timeout expiration; zero may cause immediate expiration. Check your implementation and test these edge cases explicitly.
 
-Không để một node hiểu timeout âm là “không hết hạn” trong khi node khác hiểu là “hết hạn ngay”. Nếu custom repository lưu interval thành số giây, phải giữ được giá trị đặc biệt và độ chính xác cần thiết khi chuyển đổi.
+Never let one node interpret a negative timeout as "never expires" while another interprets it as "expires immediately". If the custom repository stores the interval in seconds, preserve special values and required precision during conversion.
 
-## 3. Expiration logic phải được áp dụng ngay khi đọc
+## 3. Expiration Logic Must Be Enforced on Read
 
-TTL native hoặc scheduled cleanup không đủ để bảo đảm session hết hạn bị từ chối ngay. Repository cần kiểm tra expiration khi đọc hoặc dùng storage primitive bảo đảm key hết hạn trước khi được trả về.
+Native TTL or scheduled cleanup is not sufficient to guarantee expired sessions are rejected immediately. The repository must check expiration on read or use a storage primitive that guarantees keys expire before being returned.
 
-Với custom repository tự quản lý, logic khái quát:
+For a self-managed custom repository, high-level logic looks like:
 
 ```java
 public Session findById(String id) {
@@ -102,32 +102,32 @@ public Session findById(String id) {
 }
 ```
 
-Đây là pseudocode; `StoredSession`, `store` và `expireAndRemove` thuộc implementation riêng. Điểm quan trọng là so sánh theo một nguồn thời gian nhất quán và không trả session đã hết hạn cho caller.
+This is pseudocode; `StoredSession`, `store`, and `expireAndRemove` belong to your implementation. The key point is comparing against a consistent time source and never returning an expired session to the caller.
 
-Nếu repository dùng `Session#isExpired()` trên object được khôi phục, phải bảo đảm object có đúng `lastAccessedTime`, `maxInactiveInterval` và clock semantics. Không chỉ kiểm tra TTL ở cleanup task rồi trả session cũ trong khoảng thời gian chờ dọn.
+If the repository calls `Session#isExpired()` on the restored object, ensure the object carries accurate `lastAccessedTime`, `maxInactiveInterval`, and clock semantics. Never check TTL only inside a cleanup task while returning stale sessions during the wait window before cleanup runs.
 
-## 4. TTL vật lý và expiration logic là hai lớp
+## 4. Physical TTL and Logical Expiration Are Two Layers
 
-Một repository có thể lưu deadline tuyệt đối trong record và đặt TTL native ở storage:
+A repository can store an absolute deadline in the record while setting a native TTL in storage:
 
-| Lớp | Mục tiêu | Ví dụ |
+| Layer | Goal | Example |
 | --- | --- | --- |
-| Logical expiration | Từ chối session ngay khi deadline đã qua | `findById` so sánh `expiresAt` với thời điểm hiện tại |
-| Physical TTL | Cho storage tự thu hồi key/record sau deadline | Redis `PEXPIRE` hoặc TTL tương đương |
-| Cleanup job | Dọn bản ghi hết hạn còn tồn tại | JDBC batch delete theo `EXPIRY_TIME` |
-| Event publication | Thông báo session đã kết thúc | `SessionExpiredEvent` |
+| Logical expiration | Reject the session immediately once deadline passes | `findById` compares `expiresAt` with current time |
+| Physical TTL | Let storage reclaim keys/records automatically after deadline | Redis `PEXPIRE` or equivalent TTL |
+| Cleanup job | Purge remaining expired records | JDBC batch delete by `EXPIRY_TIME` |
+| Event publication | Announce that the session ended | `SessionExpiredEvent` |
 
-Nếu TTL native có độ trễ hoặc cleanup job chạy mỗi vài phút, logical expiration vẫn phải bảo vệ request. Cleanup chỉ giúp thu hồi dung lượng, index và metadata.
+Even if native TTL has lag or a cleanup job runs every few minutes, logical expiration must still protect requests. Cleanup only reclaims disk space, indexes, and metadata.
 
-Đặt TTL storage dài hơn một chút so với logical deadline có thể giúp event/cleanup có thời gian xử lý, nhưng không được làm cho session tiếp tục hợp lệ sau logical deadline. Ngược lại, TTL vật lý ngắn hơn deadline có thể xóa session trước khi chính sách cho phép, gây logout sớm.
+Setting storage TTL slightly longer than the logical deadline can give events/cleanup time to process, provided it never makes the session valid past the logical deadline. Conversely, a physical TTL shorter than the deadline can delete sessions earlier than policy permits, causing premature logouts.
 
-Hãy xác định độ chính xác cần thiết: giây hay mili giây. Làm tròn timeout xuống có thể làm session hết hạn sớm; làm tròn lên chỉ có thể chấp nhận nếu logical check vẫn từ chối tại deadline chính xác.
+Determine required precision: seconds or milliseconds. Rounding timeouts down can expire sessions early; rounding up is only acceptable if logical checks still reject at the exact deadline.
 
-## 5. Cập nhật TTL khi session được truy cập
+## 5. Refreshing TTL When a Session Is Accessed
 
-Mỗi lần request hợp lệ sử dụng session, `lastAccessedTime` có thể được cập nhật theo lifecycle của Spring Session. Custom repository cần lưu thời gian truy cập mới và tính lại expiration theo đúng semantics.
+Each time a valid request uses a session, `lastAccessedTime` may be updated according to Spring Session's lifecycle. A custom repository must persist the new access time and recompute expiration with accurate semantics.
 
-Ví dụ:
+Example:
 
 ```java
 public void save(MySession session) {
@@ -142,38 +142,38 @@ public void save(MySession session) {
 }
 ```
 
-Đây là ví dụ khái quát. Implementation thực tế cần xử lý interval không giới hạn, giá trị bằng không, serialization và thao tác storage nguyên tử phù hợp.
+This is a conceptual example. Real implementations must handle unlimited intervals, zero values, serialization, and appropriate atomic storage operations.
 
-Các lỗi thường gặp:
+Common mistakes:
 
-- Chỉ cập nhật attributes nhưng quên cập nhật TTL.
-- Cập nhật `lastAccessedTime` trong object nhưng không persist.
-- Gia hạn TTL bằng một giá trị cố định không liên quan `maxInactiveInterval`.
-- Tính TTL từ thời điểm save thay vì `lastAccessedTime`, làm request lưu trễ gia hạn session ngoài ý muốn.
-- Đặt TTL cho key chính nhưng quên index phụ hoặc metadata.
+- Updating attributes while forgetting to update TTL.
+- Updating `lastAccessedTime` on the object without persisting it.
+- Extending TTL by a hardcoded value unrelated to `maxInactiveInterval`.
+- Computing TTL from save time instead of `lastAccessedTime`, causing delayed saves to unintentionally extend sessions.
+- Setting TTL on the primary key while forgetting secondary indexes or metadata.
 
-Nếu repository dùng Redis, `EXPIRE`/`PEXPIRE` phải được áp dụng đúng key và đồng bộ với nội dung session. Nếu dùng JDBC, `EXPIRY_TIME` cần được cập nhật cùng record trong transaction thích hợp.
+If the repository uses Redis, `EXPIRE`/`PEXPIRE` must be applied to the right keys synchronously with session content. If using JDBC, `EXPIRY_TIME` must be updated alongside the record in an appropriate transaction.
 
-## 6. Race condition giữa request gia hạn và cleanup
+## 6. Race Condition Between Refreshing Requests and Cleanup
 
-Một vấn đề quan trọng xuất hiện khi hai thao tác chạy đồng thời:
+A critical issue arises when two operations run concurrently:
 
-1. Request A tải session và chuẩn bị cập nhật `lastAccessedTime`.
-2. Cleanup worker B đọc thấy deadline cũ đã qua.
-3. Request A lưu deadline mới.
-4. Cleanup worker B xóa session theo kết quả cũ.
+1. Request A loads a session and prepares to update `lastAccessedTime`.
+2. Cleanup worker B reads and sees the old deadline has passed.
+3. Request A saves the new deadline.
+4. Cleanup worker B deletes the session based on its stale read.
 
-Kết quả là một session vừa được gia hạn vẫn bị xóa. Đây là race condition giữa refresh và expiration cleanup.
+The result is that a freshly renewed session gets deleted. This is the race condition between refresh and expiration cleanup.
 
-Các cách giảm rủi ro:
+Ways to reduce this risk:
 
-- Xóa có điều kiện theo deadline/version đã đọc, không xóa mù theo ID.
-- Dùng optimistic version hoặc compare-and-delete nguyên tử.
-- Với JDBC, dùng câu lệnh delete có điều kiện trên `EXPIRY_TIME` và chiến lược khóa/transaction phù hợp database.
-- Với Redis, dùng Lua script hoặc thao tác nguyên tử kiểm tra deadline/version rồi xóa.
-- Nếu session được gia hạn trước khi cleanup commit, cleanup phải nhận ra deadline đã thay đổi và bỏ qua.
+- Conditional delete matching the observed deadline/version, never blind delete by ID.
+- Use optimistic versioning or atomic compare-and-delete.
+- With JDBC, use a conditional delete on `EXPIRY_TIME` with appropriate database locking/transaction strategy.
+- With Redis, use a Lua script or atomic operation that checks deadline/version before deleting.
+- If the session was renewed before cleanup commits, cleanup must detect the changed deadline and skip it.
 
-Ví dụ SQL khái quát:
+Illustrative SQL example:
 
 ```sql
 DELETE FROM APP_SESSION
@@ -181,64 +181,64 @@ WHERE SESSION_ID = :sessionId
   AND EXPIRY_TIME <= :observedExpiryCutoff;
 ```
 
-Đây chỉ là minh họa. Một câu lệnh như trên cần dùng cutoff/version phù hợp và đảm bảo predicate phản ánh deadline mà cleanup đã quan sát; nếu chỉ dùng một cutoff quá rộng, vẫn có thể xóa session đã được gia hạn. Cách khóa row và isolation semantics phụ thuộc database.
+This is illustrative only. A statement like this must use an appropriate cutoff/version and ensure the predicate reflects the exact deadline observed by cleanup; using too broad a cutoff can still delete a refreshed session. Row locking and isolation semantics depend on the database.
 
-Với Redis, không làm theo hai bước client-side `GET` rồi `DEL` nếu có thể có refresh xen giữa. Dùng Lua script hoặc primitive nguyên tử để kiểm tra và xóa trong cùng thao tác.
+With Redis, never do a two-step client-side `GET` followed by `DEL` if refreshes can interleave. Use a Lua script or atomic primitive to check and delete in a single operation.
 
-## 7. Cleanup thụ động và cleanup chủ động
+## 7. Passive Cleanup vs. Active Cleanup
 
-Custom repository có thể kết hợp nhiều chiến lược:
+A custom repository can combine multiple strategies:
 
-### 7.1. Lazy cleanup khi đọc
+### 7.1. Lazy Cleanup on Read
 
-Khi `findById` phát hiện session đã hết hạn, repository xóa hoặc đánh dấu để xóa và trả về không có session.
+When `findById` detects an expired session, the repository deletes it or marks it for deletion and returns no session.
 
-Ưu điểm:
+Pros:
 
-- Không cần một job quét toàn bộ kho.
-- Session hết hạn được dọn khi có truy cập.
+- No need for a job scanning the entire store.
+- Expired sessions are cleaned up as they are accessed.
 
-Hạn chế:
+Cons:
 
-- Session không bao giờ được truy cập lại có thể tồn tại vật lý lâu.
-- Event expiration chỉ được phát nếu repository phát hiện được expiration.
-- Tải cleanup có thể dồn vào request path.
+- Sessions never accessed again can linger physically for a long time.
+- Expiration events are emitted only when the repository detects expiration.
+- Cleanup overhead can fall onto the request path.
 
-### 7.2. Scheduled cleanup
+### 7.2. Scheduled Cleanup
 
-Một worker định kỳ truy vấn các session có deadline đã qua rồi xóa theo batch.
+A worker periodically queries sessions whose deadline has passed and deletes them in batches.
 
-Ưu điểm:
+Pros:
 
-- Dọn được session không còn request truy cập.
-- Có thể kiểm soát batch size và tải storage.
+- Cleans up sessions that no longer receive requests.
+- Batch sizes and storage load can be controlled.
 
-Hạn chế:
+Cons:
 
-- Dữ liệu vật lý có thể tồn tại sau deadline cho tới lần chạy kế tiếp.
-- Nhiều instance cùng chạy job có thể đụng nhau.
-- Cần xử lý lock, lease hoặc xóa idempotent.
+- Physical data can remain past its deadline until the next run.
+- Multiple instances running the job concurrently can collide.
+- Requires locking, leases, or idempotent deletes.
 
-### 7.3. Native TTL của storage
+### 7.3. Storage Native TTL
 
-Redis hoặc storage khác có thể tự thu hồi key sau TTL. Đây là cách hiệu quả để giải phóng key, nhưng thời điểm vật lý bị xóa có thể không chính xác tuyệt đối. Nếu cần event, repository phải biết notification có được bật và nhận hay không.
+Redis or other stores can evict keys automatically after TTL. This efficiently reclaims keys, though physical deletion timing may not be exact. If events are needed, the repository must know whether notifications are enabled and reliably received.
 
-### 7.4. Kết hợp
+### 7.4. Combining Approaches
 
-Thiết kế thường dùng logical expiration khi đọc, native TTL để tự thu hồi key và cleanup job để sửa index/mapping phụ. Mỗi lớp có mục tiêu riêng; đừng dựa vào một cleanup job trễ để bảo vệ authorization.
+Typical designs use logical expiration on read, native TTL for automatic key reclamation, and a cleanup job to repair secondary indexes/mappings. Each layer serves a distinct goal; never rely on a delayed cleanup job to enforce authorization.
 
-## 8. Thiết kế scheduled cleanup cho custom repository
+## 8. Designing Scheduled Cleanup for a Custom Repository
 
-Một cleanup job an toàn nên:
+A safe cleanup job should:
 
-1. Chọn batch session có deadline nhỏ hơn hoặc bằng thời điểm hiện tại.
-2. Giới hạn số record mỗi batch.
-3. Xóa có điều kiện để không xóa session vừa được gia hạn.
-4. Commit thao tác xóa trước khi công bố event nếu event mô tả trạng thái đã xóa.
-5. Tiếp tục batch kế tiếp theo giới hạn thời gian/tải.
-6. Có metric cho số candidate, số xóa thành công, số bỏ qua do refresh và lỗi.
+1. Select a batch of sessions with deadlines less than or equal to current time.
+2. Cap the number of records per batch.
+3. Delete conditionally so freshly renewed sessions are never deleted.
+4. Commit deletion before publishing events if events describe a deleted state.
+5. Continue to the next batch within time/load budgets.
+6. Emit metrics for candidate count, successful deletes, skips due to refreshes, and errors.
 
-Ví dụ pseudocode:
+Pseudocode example:
 
 ```java
 public CleanupResult cleanExpired(Instant now, int batchSize) {
@@ -260,49 +260,49 @@ public CleanupResult cleanExpired(Instant now, int batchSize) {
 }
 ```
 
-Các kiểu `ExpiredCandidate`, `CleanupResult` và phương thức store ở đây là abstraction minh họa. Một implementation cần bảo đảm `deleteIfStillExpired` là atomic hoặc có transaction/locking phù hợp. Event không nên được phát chỉ vì record nằm trong danh sách candidate; nó chỉ nên được phát khi thao tác chuyển trạng thái đã được xác nhận.
+`ExpiredCandidate`, `CleanupResult`, and store methods here are illustrative abstractions. Implementations must ensure `deleteIfStillExpired` is atomic or properly transactional/locked. Events must not be emitted just because a record appeared in the candidate list; emit only once the state transition is confirmed.
 
-Không quét toàn bộ bảng/keyspace mỗi giây. Với JDBC, tạo index phù hợp cho cột expiration và dùng batch delete. Với Redis, tận dụng TTL native và chỉ quét metadata cần thiết. Chọn chu kỳ cleanup theo dung lượng, SLA và độ trễ chấp nhận được.
+Do not scan the entire table/keyspace every second. With JDBC, create an appropriate index on the expiration column and use batch deletes. With Redis, leverage native TTL and scan only necessary metadata. Choose cleanup intervals based on capacity, SLA, and acceptable lag.
 
-## 9. Cleanup nhiều instance
+## 9. Multi-Instance Cleanup
 
-Nếu mỗi application node chạy một scheduled cleanup job, nhiều node có thể cùng chọn một session hết hạn. Điều này không nhất thiết sai nếu delete idempotent và event consumer chịu được duplicate, nhưng có thể tăng tải và phát event lặp.
+If every application node runs a scheduled cleanup job, multiple nodes may pick up the same expired session. That is not necessarily wrong if deletes are idempotent and event consumers tolerate duplicates, though it can increase load and emit duplicate events.
 
-Các lựa chọn:
+Options:
 
-- **Single leader/lease:** chỉ một worker giữ lease chạy cleanup; cần xử lý lease expiry và leader failover.
-- **Partitioned work:** chia shard hoặc key range để các worker xử lý phần riêng.
-- **Concurrent batch với atomic delete:** nhiều worker cùng chạy nhưng thao tác delete có điều kiện và chỉ worker xóa thành công phát event.
-- **Database locking/skip locked:** dùng khả năng database hỗ trợ để claim batch mà không tranh cùng row.
+- **Single leader/lease:** only one worker holding a lease runs cleanup; handle lease expiry and leader failover.
+- **Partitioned work:** split by shard or key range so workers handle distinct slices.
+- **Concurrent batches with atomic delete:** multiple workers run together, but conditional deletes ensure only the worker that actually deletes emits the event.
+- **Database locking/skip locked:** leverage database support to claim batches without row contention.
 
-Không dùng một biến static hoặc synchronized lock trong JVM để bảo đảm chỉ có một cleanup worker trên toàn cluster. Lock local chỉ bảo vệ một process.
+Never use a `static` field or `synchronized` lock inside a JVM to ensure only one cleanup worker runs across a cluster. Local locks protect only a single process.
 
-Khi worker crash sau khi xóa session nhưng trước khi publish event, event có thể bị mất nếu hai thao tác không có transaction chung. Phần tiếp theo trình bày cách xác định guarantee event và xử lý khoảng trống này.
+When a worker crashes after deleting a session but before publishing the event, the event can be lost unless both actions share a transaction. The next section covers defining event guarantees and handling this gap.
 
-## 10. Session lifecycle events trong Spring Session
+## 10. Session Lifecycle Events in Spring Session
 
-Spring Session định nghĩa các event vòng đời thường gặp:
+Spring Session defines common lifecycle events:
 
-| Event | Ý nghĩa |
+| Event | Meaning |
 | --- | --- |
-| `SessionCreatedEvent` | Một session mới được tạo/lưu theo cơ chế repository |
-| `SessionDeletedEvent` | Một session bị xóa chủ động |
-| `SessionExpiredEvent` | Một session hết hạn được phát hiện và xử lý |
-| `SessionDestroyedEvent` | Nhóm event tổng quát cho session đã kết thúc; listener có thể dùng kiểu cha để xử lý delete và expire |
+| `SessionCreatedEvent` | A new session was created/saved per repository mechanics |
+| `SessionDeletedEvent` | A session was explicitly deleted |
+| `SessionExpiredEvent` | An expired session was detected and processed |
+| `SessionDestroyedEvent` | General parent event for ended sessions; listeners can handle both deletes and expirations via this base type |
 
-Event thường chứa session hoặc thông tin định danh session. Listener có thể dùng event để:
+Events typically contain the session or session identifier information. Listeners can use events to:
 
-- Đóng WebSocket gắn với session.
-- Thu hồi subscription hoặc resource phụ trợ.
-- Cập nhật số liệu phiên đang hoạt động.
-- Ghi audit lifecycle.
-- Xóa index hoặc mapping do ứng dụng quản lý.
+- Close WebSockets bound to the session.
+- Revoke subscriptions or auxiliary resources.
+- Update active session metrics.
+- Record lifecycle audit logs.
+- Clean up application-managed indexes or mappings.
 
-Không nên mặc định repository tự phát đủ mọi event. Hỗ trợ event phụ thuộc implementation và cách tích hợp. Một custom repository phải mô tả rõ event nào được hỗ trợ, event được phát ở thao tác nào, và điều kiện nào khiến event không thể được phát.
+Do not assume a repository automatically emits every event. Event support depends on the implementation and integration. A custom repository must explicitly state which events are supported, which operations emit them, and what conditions prevent delivery.
 
-## 11. Công bố event từ custom repository
+## 11. Publishing Events from a Custom Repository
 
-Trong Spring, một component có thể nhận `ApplicationEventPublisher` để công bố application event:
+In Spring, a component can accept `ApplicationEventPublisher` to publish application events:
 
 ```java
 public class CustomSessionRepository
@@ -326,225 +326,225 @@ public class CustomSessionRepository
 }
 ```
 
-Đây là đoạn minh họa phần publish; constructor, generic type và cách lấy session snapshot cần đối chiếu với API của Spring Session version đang dùng. Không copy class ví dụ vào dự án mà bỏ qua contract thực tế của repository.
+This snippet illustrates publishing; constructors, generic types, and how session snapshots are obtained must match your Spring Session version's API. Do not copy example classes into a project while ignoring actual repository contracts.
 
-Các nguyên tắc:
+Principles:
 
-- Chỉ phát `SessionCreatedEvent` sau khi tạo/lưu session thành công theo semantics đã chọn.
-- Chỉ phát `SessionDeletedEvent` khi delete đã được xác nhận.
-- Chỉ phát `SessionExpiredEvent` khi repository phát hiện session hết hạn và đã xử lý chuyển trạng thái tương ứng.
-- Không phát event expiration chỉ vì TTL được đặt; đặt deadline không có nghĩa session đã hết hạn.
-- Không phát `SessionDeletedEvent` cho một delete thất bại.
-- Event listener phải chịu được duplicate hoặc được guarantee khác một cách rõ ràng.
+- Emit `SessionCreatedEvent` only after creating/saving the session succeeds per chosen semantics.
+- Emit `SessionDeletedEvent` only once deletion is confirmed.
+- Emit `SessionExpiredEvent` only when the repository detects an expired session and completes the corresponding state transition.
+- Never emit expiration events merely because a TTL was set; setting a deadline does not mean the session has expired.
+- Never emit `SessionDeletedEvent` for a failed delete.
+- Event listeners must tolerate duplicates unless a stronger guarantee is explicitly provided.
 
-Với `save`, cần quyết định event created phát lúc `createSession()` hay lúc session được lưu lần đầu. Hãy theo semantics của Spring Session implementation tương thích và tránh phát hai lần cho cùng một session. Nếu session được tạo trong memory nhưng chưa được persist, không nên mô tả event như thể storage đã xác nhận tạo thành công.
+For `save`, decide whether the created event fires at `createSession()` or when the session is first persisted. Follow compatible Spring Session implementation semantics and avoid firing twice for the same session. If a session was created in memory and not yet persisted, do not describe the event as though storage confirmed creation.
 
-## 12. Local application event không phải distributed event
+## 12. Local Application Events Are Not Distributed Events
 
-`ApplicationEventPublisher` phát event trong Spring ApplicationContext hiện tại. Nó không tự broadcast event tới các JVM khác.
+`ApplicationEventPublisher` dispatches events within the current Spring `ApplicationContext`. It does not automatically broadcast events to other JVMs.
 
-Trong hệ thống nhiều instance:
+In a multi-instance system:
 
-1. Node A xóa session trong Redis hoặc JDBC.
-2. A phát `SessionDeletedEvent` trong ApplicationContext của A.
-3. Listener ở A nhận event.
-4. Listener ở B không tự động nhận event chỉ vì B dùng cùng repository.
+1. Node A deletes a session in Redis or JDBC.
+2. A publishes `SessionDeletedEvent` inside A's `ApplicationContext`.
+3. Listeners on A receive the event.
+4. Listeners on B do not automatically receive the event merely because B uses the same repository.
 
-Nếu event chỉ phục vụ cleanup local trên node thực hiện delete, local event có thể đủ. Nếu cần đóng WebSocket hoặc thu hồi resource đang nằm trên node khác, phải dùng kênh phân phối:
+If events only serve local cleanup on the node executing the delete, local events may suffice. If you need to close WebSockets or revoke resources held on other nodes, use a distribution channel:
 
-- Redis Pub/Sub hoặc message broker.
-- Database outbox và publisher worker.
-- Một event bus nội bộ được cấu hình cho cluster.
-- Cơ chế command routing tới node sở hữu resource.
+- Redis Pub/Sub or a message broker.
+- Database outbox and publisher worker.
+- An internal event bus configured for the cluster.
+- Command routing to the node owning the resource.
 
-Đừng nhầm việc session data được chia sẻ với việc application event được chia sẻ. Shared storage không tự biến event local thành cluster-wide event.
+Do not confuse shared session data with shared application events. Shared storage does not automatically turn local events into cluster-wide events.
 
-## 13. Event guarantee: best effort, at-least-once và outbox
+## 13. Event Guarantees: Best Effort, At-Least-Once, and Outbox
 
-Khi thiết kế custom repository, phải công bố rõ guarantee:
+When designing a custom repository, state guarantees clearly:
 
-| Mô hình | Đặc điểm | Hệ quả |
+| Model | Characteristics | Consequence |
 | --- | --- | --- |
-| Best effort local event | Publish trong JVM sau thao tác storage | Có thể mất khi process dừng; node khác không nhận |
-| Broker publish trực tiếp | Gửi message sau khi storage thay đổi | Có khoảng trống nếu process crash giữa commit và publish |
-| At-least-once delivery | Message có thể được retry | Consumer phải idempotent và chấp nhận duplicate |
-| Transactional outbox | Ghi trạng thái session và outbox record trong cùng transaction DB | Publisher có thể gửi lại sau crash; consumer vẫn nên idempotent |
-| Exactly-once end-to-end | Cần semantics mạnh xuyên storage, broker và consumer | Không nên hứa nếu không có thiết kế và bằng chứng cụ thể |
+| Best effort local event | Published inside JVM after storage operation | Can be lost on process stop; other nodes do not receive it |
+| Direct broker publish | Sends message after storage changes | Gap if process crashes between commit and publish |
+| At-least-once delivery | Messages may be retried | Consumers must be idempotent and tolerate duplicates |
+| Transactional outbox | Writes session state and outbox row in the same DB transaction | Publisher may resend after crash; consumers should still be idempotent |
+| Exactly-once end-to-end | Requires strong semantics across storage, broker, and consumers | Never promise without concrete design and proof |
 
-Nếu custom repository dùng cùng relational database cho session và outbox, có thể ghi một outbox row trong cùng transaction với delete. Worker riêng đọc outbox và publish tới broker; sau khi broker xác nhận, đánh dấu event đã gửi. Nếu worker crash sau publish nhưng trước khi đánh dấu, event có thể được gửi lại, vì vậy consumer cần idempotency key.
+If a custom repository uses the same relational database for sessions and outbox, an outbox row can be written in the same transaction as the delete. A separate worker reads the outbox and publishes to the broker; once the broker acknowledges, it marks the event sent. If the worker crashes after publishing but before marking, the event may be resent, so consumers need idempotency keys.
 
-Nếu session nằm ở Redis còn outbox nằm ở database khác, không có transaction nguyên tử mặc định giữa hai kho. Cần chọn một source of truth, chấp nhận consistency model rõ ràng hoặc dùng một workflow bền vững phù hợp; không gọi đó là transactional outbox nguyên tử khi hai thao tác không cùng transaction.
+If sessions live in Redis while the outbox lives in another database, there is no default atomic transaction across both stores. Choose a source of truth, accept an explicit consistency model, or use an appropriate durable workflow; never call it an atomic transactional outbox when the two operations do not share a transaction.
 
-## 14. Thứ tự publish và snapshot event
+## 14. Publishing Order and Event Snapshots
 
-Event cần mang đủ thông tin để listener thực hiện cleanup nhưng không nên mang toàn bộ session attributes nhạy cảm.
+Events must carry enough information for listeners to perform cleanup without carrying all sensitive session attributes.
 
-Thông tin thường cần:
+Information commonly needed:
 
-- Session ID hoặc định danh event cần thiết cho consumer.
-- Event type: created, deleted hoặc expired.
-- Thời điểm event được tạo.
-- Phiên bản/sequence nếu cần xử lý ordering.
-- Principal name nếu chính sách cho phép và listener thực sự cần.
-- Correlation ID hoặc source node.
+- Session ID or event identifier needed by consumers.
+- Event type: created, deleted, or expired.
+- Timestamp when the event was created.
+- Version/sequence if ordering must be handled.
+- Principal name if policy permits and listeners genuinely need it.
+- Correlation ID or source node.
 
-Session ID là định danh nhạy cảm; không ghi nó vào log thông thường và không gửi ra client. Tránh serialize toàn bộ SecurityContext, access token, refresh token hoặc attribute chứa dữ liệu cá nhân vào event message.
+Session IDs are sensitive identifiers; never write them to regular logs and never send them to clients. Avoid serializing the entire `SecurityContext`, access tokens, refresh tokens, or attributes containing personal data into event messages.
 
-Với event xóa/hết hạn, có thể cần một snapshot tối thiểu trước khi xóa để listener biết principal hoặc resource liên quan. Snapshot phải được lấy trước delete nhưng chỉ publish sau khi delete được xác nhận. Nếu cần audit, hãy lưu metadata tối thiểu riêng thay vì giữ toàn bộ session object.
+For delete/expiration events, a minimal snapshot may need to be captured prior to deletion so listeners know the associated principal or resources. Capture the snapshot before deleting, but publish only after deletion is confirmed. If auditing is needed, store minimal audit metadata separately rather than keeping the entire session object.
 
-Event có thể đến sai thứ tự nếu publish qua nhiều worker hoặc broker partition khác nhau. Nếu consumer cần thứ tự theo session, dùng key partition ổn định hoặc sequence/version và bỏ qua event cũ. Không giả định global ordering giữa tất cả session.
+Events can arrive out of order if published through multiple workers or distinct broker partitions. If consumers require per-session ordering, use a stable partition key or sequence/version and discard stale events. Never assume global ordering across all sessions.
 
-## 15. Expired event khác deleted event
+## 15. Expired Events Differ from Deleted Events
 
-Hai trường hợp có thể cùng kết thúc session nhưng nguyên nhân khác:
+Both cases end a session, yet their causes differ:
 
-- **Deleted:** logout, quản trị viên revoke, hoặc ứng dụng gọi delete.
-- **Expired:** idle timeout/absolute expiration được repository phát hiện.
+- **Deleted:** logout, administrator revocation, or application delete call.
+- **Expired:** idle timeout/absolute expiration detected by the repository.
 
-Listener có thể xử lý cả hai qua `SessionDestroyedEvent`, nhưng audit và nghiệp vụ đôi khi cần phân biệt nguyên nhân:
+Listeners can handle both via `SessionDestroyedEvent`, but auditing and business logic sometimes need to distinguish causes:
 
-| Nhu cầu | Cách xử lý |
+| Need | Handling |
 | --- | --- |
-| Đóng WebSocket sau mọi kiểu kết thúc | Lắng nghe event cha `SessionDestroyedEvent` |
-| Thống kê logout chủ động | Lắng nghe `SessionDeletedEvent` hoặc audit logout riêng |
-| Thống kê idle expiration | Lắng nghe `SessionExpiredEvent` |
-| Revoke resource theo account | Dùng principal/session metadata đã xác thực, không suy ra từ event thiếu dữ liệu |
+| Close WebSockets on any termination | Listen to parent `SessionDestroyedEvent` |
+| Track explicit user logouts | Listen to `SessionDeletedEvent` or audit logout separately |
+| Track idle expirations | Listen to `SessionExpiredEvent` |
+| Revoke resources per account | Use authenticated principal/session metadata; never infer from incomplete events |
 
-Không suy luận rằng mọi `SessionDeletedEvent` đều là người dùng bấm logout. Session có thể bị xóa bởi quản trị viên, cleanup hoặc code nghiệp vụ. Nếu cần biết actor và lý do, ghi audit command riêng khi thực hiện thao tác.
+Do not infer that every `SessionDeletedEvent` came from a user clicking logout. Sessions can be deleted by admins, cleanup, or business code. If you need to know the actor and reason, record a dedicated audit entry when performing the action.
 
-## 16. Cleanup index và dữ liệu phụ trợ
+## 16. Cleaning Up Indexes and Auxiliary Data
 
-Repository thường lưu thêm index hoặc metadata:
+Repositories often store extra indexes or metadata:
 
 - Principal name → session IDs.
-- Session ID → node/resource mapping.
+- Session ID → node/resource mappings.
 - WebSocket session registry.
-- Outbox event.
+- Outbox events.
 - Session activity metadata.
 
-Khi session hết hạn, cần dọn hoặc làm cho index phụ trở nên an toàn:
+When a session expires, clean up or keep secondary indexes safe:
 
-- Nếu xóa session nhưng không xóa principal index, truy vấn có thể trả ID mồ côi.
-- Nếu xóa index trước rồi delete session thất bại, session còn tồn tại nhưng không tìm được theo principal.
-- Nếu cleanup event được phát trước khi commit, consumer có thể xóa resource trong khi session vẫn hợp lệ.
-- Nếu event bị lặp, cleanup phụ trợ phải idempotent.
+- Deleting a session without clearing its principal index can cause queries to return orphaned IDs.
+- Deleting indexes first and then failing to delete the session leaves the session alive yet unfindable by principal.
+- Emitting cleanup events before commit can cause consumers to tear down resources while the session is still valid.
+- Duplicate events require auxiliary cleanup to be idempotent.
 
-Với Redis, nhiều key có thể liên kết với session; cần bảo đảm TTL và cleanup áp dụng đúng cho key chính lẫn index. Với JDBC, foreign key/cascade hoặc batch cleanup phải được thiết kế để không tạo row mồ côi và không xóa nhầm dữ liệu mới.
+With Redis, multiple keys may belong to a session; ensure TTL and cleanup apply properly to both primary keys and indexes. With JDBC, foreign keys/cascades or batch cleanup must avoid orphaned rows and avoid accidentally deleting newer data.
 
-## 17. Đồng hồ và độ chính xác thời gian
+## 17. Clocks and Time Precision
 
-Expiration phụ thuộc thời gian. Nếu node A và B lệch clock, chúng có thể đưa ra kết luận khác nhau về cùng một session:
+Expiration depends on time. If nodes A and B have skewed clocks, they can reach different conclusions about the same session:
 
-- A thấy session còn hạn và gia hạn.
-- B thấy session đã hết hạn và xóa.
+- A sees the session as valid and renews it.
+- B sees the session as expired and deletes it.
 
-Các nguyên tắc:
+Principles:
 
-- Đồng bộ clock của node bằng NTP hoặc dịch vụ thời gian hạ tầng.
-- Lưu thời gian dưới dạng UTC/Instant, tránh phụ thuộc timezone địa phương.
-- Chọn độ chính xác thống nhất khi lưu deadline.
-- Dùng một Clock có thể inject vào code để test.
-- Không trộn thời gian client với thời gian server để quyết định session expiration.
-- Với cleanup nhiều node, dùng cutoff nhất quán hoặc thời gian do storage/database cung cấp nếu thiết kế yêu cầu.
+- Synchronize node clocks with NTP or infrastructure time services.
+- Store timestamps in UTC/`Instant`, avoiding local timezone dependencies.
+- Choose consistent precision when persisting deadlines.
+- Inject a `Clock` into code for testing.
+- Never mix client time with server time when deciding session expiration.
+- For multi-node cleanup, use a consistent cutoff or storage/database-provided time if design requires.
 
-Không thêm một grace period tùy tiện để “chữa” clock drift. Nếu chính sách có grace period, định nghĩa rõ nó áp dụng cho logical expiration hay chỉ cho cleanup vật lý.
+Do not add an arbitrary grace period just to "patch" clock drift. If policy includes a grace period, explicitly define whether it applies to logical expiration or only physical cleanup.
 
-## 18. Quan sát TTL, cleanup và event pipeline
+## 18. Observability for TTL, Cleanup, and Event Pipelines
 
-Các metric cần thiết:
+Essential metrics:
 
-| Metric | Mục đích |
+| Metric | Purpose |
 | --- | --- |
-| Session count theo trạng thái | Theo dõi số session active/expired/pending cleanup |
-| Expired candidates | Số session được cleanup worker phát hiện |
-| Physical deletes | Số session thực sự được xóa |
-| Cleanup lag | Khoảng cách giữa deadline và thời điểm xóa vật lý |
-| Cleanup batch duration | Phát hiện batch quá chậm |
-| Cleanup errors/retries | Phát hiện lỗi storage hoặc contention |
-| Created/deleted/expired events | Theo dõi event publication |
-| Event publish failures | Phát hiện khoảng trống giữa storage và event |
-| Event delivery lag/backlog | Đo thời gian consumer nhận event |
-| Duplicate event count | Đánh giá retry và idempotency |
-| Orphan index count | Phát hiện metadata không còn session |
+| Session count by state | Track active/expired/pending-cleanup sessions |
+| Expired candidates | Sessions detected by cleanup workers |
+| Physical deletes | Sessions actually deleted |
+| Cleanup lag | Gap between deadline and physical deletion time |
+| Cleanup batch duration | Spot overly slow batches |
+| Cleanup errors/retries | Detect storage errors or contention |
+| Created/deleted/expired events | Monitor event publication |
+| Event publish failures | Spot gaps between storage and events |
+| Event delivery lag/backlog | Measure time until consumers receive events |
+| Duplicate event count | Evaluate retries and idempotency |
+| Orphan index count | Detect metadata lacking a backing session |
 
-Không gắn session ID hoặc principal name làm metric label vì cardinality cao và rủi ro lộ dữ liệu. Dùng node ID, repository type, operation và event type làm dimension có kiểm soát.
+Do not attach session IDs or principal names as metric labels due to high cardinality and data exposure risks. Use node ID, repository type, operation, and event type as controlled dimensions.
 
-Log nên có correlation ID, batch ID, node ID và số lượng record. Không log session attributes hoặc SecurityContext.
+Logs should include correlation ID, batch ID, node ID, and record counts. Never log session attributes or `SecurityContext`.
 
-## 19. Kiểm thử TTL, cleanup và event
+## 19. Testing TTL, Cleanup, and Events
 
-Không chỉ kiểm tra rằng `findById` trả null sau khi chờ timeout. Cần kiểm tra cả expiration logic, physical cleanup và event guarantee.
+Do not only test that `findById` returns `null` after waiting out a timeout. Test expiration logic, physical cleanup, and event guarantees as well.
 
-Các kịch bản:
+Scenarios:
 
-1. **Idle timeout:** tạo session, đặt lastAccessedTime và maxInactiveInterval, xác nhận session hợp lệ trước deadline và không hợp lệ sau deadline.
-2. **Access refresh:** truy cập session trước deadline, xác nhận lastAccessedTime/TTL được cập nhật và cleanup không xóa session đã gia hạn.
-3. **Expired read:** session đã hết hạn nhưng bản ghi vật lý còn; findById vẫn phải coi như không tồn tại.
-4. **Lazy cleanup:** đọc session hết hạn và xác nhận metadata được dọn hoặc đưa vào cleanup theo thiết kế.
-5. **Scheduled cleanup:** tạo nhiều session hết hạn, chạy batch và xác nhận chỉ các record hết hạn bị xóa.
-6. **Concurrent refresh/delete:** chạy request save đồng thời cleanup; session được gia hạn không bị xóa bởi candidate cũ.
-7. **Multiple cleanup workers:** nhiều worker chạy cùng lúc không xóa nhầm session mới và event không tạo tác động lặp nguy hiểm.
-8. **Created event:** chỉ phát event theo đúng thời điểm repository cam kết tạo/persist session.
-9. **Deleted event:** delete thành công phát event; delete thất bại không được báo như đã xóa.
-10. **Expired event:** event chỉ phát khi repository phát hiện và xử lý expiration theo implementation.
-11. **Crash window:** mô phỏng process dừng sau delete nhưng trước publish; xác nhận outbox/reconciliation đáp ứng guarantee đã công bố.
-12. **Duplicate delivery:** consumer xử lý event lặp an toàn.
-13. **Multi-instance:** event từ node A đến được node B nếu implementation tuyên bố distributed event.
-14. **Clock boundary:** kiểm tra deadline chính xác, rounding và clock skew có kiểm soát.
-15. **Index cleanup:** principal index và metadata phụ không còn trỏ tới session đã xóa.
+1. **Idle timeout:** create a session, set `lastAccessedTime` and `maxInactiveInterval`, verify validity before the deadline and invalidity after it.
+2. **Access refresh:** access the session before the deadline, confirm `lastAccessedTime`/TTL updates, and verify cleanup does not delete the renewed session.
+3. **Expired read:** session expired while physical record remains; `findById` must still treat it as nonexistent.
+4. **Lazy cleanup:** read an expired session and confirm metadata is cleaned or queued for cleanup per design.
+5. **Scheduled cleanup:** create multiple expired sessions, run a batch, and verify only expired records are deleted.
+6. **Concurrent refresh/delete:** run a saving request concurrently with cleanup; renewed sessions must not be deleted by stale candidates.
+7. **Multiple cleanup workers:** concurrent workers must not delete active sessions and events must not cause unsafe duplicate effects.
+8. **Created event:** emit only at the exact point the repository commits creation/persistence.
+9. **Deleted event:** successful delete emits the event; failed delete must not report deletion.
+10. **Expired event:** event fires only when the repository detects and processes expiration per implementation.
+11. **Crash window:** simulate process termination after delete but before publish; verify outbox/reconciliation fulfills documented guarantees.
+12. **Duplicate delivery:** consumers handle repeated events safely.
+13. **Multi-instance:** events from Node A reach Node B if the implementation claims distributed events.
+14. **Clock boundary:** test exact deadlines, rounding, and controlled clock skew.
+15. **Index cleanup:** principal indexes and auxiliary metadata no longer point to deleted sessions.
 
-Dùng fake/injectable Clock cho unit test expiration để không phải chờ thời gian thật. Integration test với Redis/JDBC thật để kiểm tra TTL, cleanup query, notification và transaction. Với event async, dùng latch hoặc polling có timeout thay vì sleep cố định dài.
+Use a fake/injectable `Clock` for expiration unit tests so you do not wait real wall-clock time. Run integration tests against real Redis/JDBC to check TTL, cleanup queries, notifications, and transactions. For async events, use latches or bounded polling instead of long fixed sleeps.
 
-## 20. Những lỗi thiết kế thường gặp
+## 20. Common Design Mistakes
 
-- **Chỉ dựa vào scheduled cleanup để xác định session hợp lệ:** session quá hạn vẫn có thể được đọc trong thời gian chờ job.
-- **Chỉ đặt TTL native mà không kiểm tra expiration:** repository tùy chỉnh có thể trả session không còn hợp lệ nếu storage chưa xóa key.
-- **Gia hạn key nhưng không cập nhật lastAccessedTime:** các node có thể tính expiration khác nhau.
-- **Tính TTL từ thời điểm save thay vì last access:** request lưu trễ làm thay đổi semantics idle timeout.
-- **Cleanup xóa theo candidate cũ:** request vừa refresh session vẫn bị xóa.
-- **Quét toàn bộ storage quá thường xuyên:** tăng tải và ảnh hưởng request path.
-- **Mọi node phát event local và tưởng là cluster-wide:** listener trên node khác không nhận được event.
-- **Publish event trước khi delete commit:** consumer phản ứng với thay đổi chưa thực sự hoàn tất.
-- **Không có outbox nhưng hứa event bền vững:** process crash có thể làm mất event sau khi session đã bị xóa.
-- **Giả định exactly-once:** retry và crash thường tạo duplicate; consumer cần idempotent.
-- **Đưa toàn bộ session vào event/log:** có thể làm lộ SecurityContext, token và dữ liệu cá nhân.
-- **Không dọn index phụ:** session đã xóa vẫn xuất hiện trong principal index hoặc registry.
-- **Không kiểm soát clock:** node khác nhau về kết luận expiration.
+- **Relying solely on scheduled cleanup to decide session validity:** overdue sessions remain readable while waiting for the job.
+- **Setting native TTL without checking expiration:** custom repositories can return invalid sessions if storage has not evicted the key yet.
+- **Renewing the key without updating `lastAccessedTime`:** nodes may compute expiration differently.
+- **Computing TTL from save time instead of last access:** delayed saves alter idle timeout semantics.
+- **Cleanup deleting based on stale candidates:** sessions freshly refreshed by requests still get deleted.
+- **Scanning the entire store too frequently:** adds load and hurts the request path.
+- **Nodes emitting local events assuming cluster-wide delivery:** listeners on other nodes never receive them.
+- **Publishing events before delete commits:** consumers react to changes that have not actually completed.
+- **Promising durable events without an outbox:** process crashes can lose events after the session is deleted.
+- **Assuming exactly-once:** retries and crashes normally create duplicates; consumers must be idempotent.
+- **Putting the entire session into events/logs:** leaks `SecurityContext`, tokens, and personal data.
+- **Failing to clean secondary indexes:** deleted sessions still appear in principal indexes or registries.
+- **Ignoring clock drift:** nodes disagree on expiration outcomes.
 
-## 21. Checklist công bố khả năng của custom repository
+## 21. Checklist for Publishing Custom Repository Capabilities
 
-Trước khi đưa repository vào dùng, tài liệu implementation cần nói rõ:
+Before adopting the repository, implementation documentation should state clearly:
 
-- [ ] Cách tính deadline từ lastAccessedTime và maxInactiveInterval.
-- [ ] Cách xử lý timeout đặc biệt như không hết hạn hoặc hết hạn ngay.
-- [ ] findById có từ chối session hết hạn ngay cả khi record chưa bị dọn hay không.
-- [ ] TTL native có được sử dụng không và độ chính xác của nó.
-- [ ] Cleanup là lazy, scheduled, native TTL hay kết hợp.
-- [ ] Chu kỳ, batch size, locking/lease và retry của cleanup.
-- [ ] Cách ngăn cleanup xóa session vừa được gia hạn.
-- [ ] Cách dọn principal index và metadata phụ.
-- [ ] Các event created/deleted/expired nào được hỗ trợ.
-- [ ] Event được phát sau khi thao tác storage được xác nhận như thế nào.
-- [ ] Event local hay distributed; node nào nhận được.
-- [ ] Guarantee delivery: best effort, at-least-once hoặc guarantee khác có bằng chứng.
-- [ ] Cách xử lý crash giữa commit và publish, ví dụ outbox/reconciliation.
-- [ ] Consumer phải xử lý duplicate và ordering ra sao.
-- [ ] Metric, log và cảnh báo không làm lộ session ID hoặc attributes.
-- [ ] Có test expiration boundary, concurrent refresh/cleanup và multi-instance event.
+- [ ] How deadlines are computed from `lastAccessedTime` and `maxInactiveInterval`.
+- [ ] How special timeouts such as never-expire or immediate-expire are handled.
+- [ ] Whether `findById` rejects expired sessions even before records are purged.
+- [ ] Whether native TTL is used and at what precision.
+- [ ] Whether cleanup is lazy, scheduled, native TTL, or hybrid.
+- [ ] Cleanup schedule, batch size, locking/lease, and retry behavior.
+- [ ] How cleanup is prevented from deleting freshly renewed sessions.
+- [ ] How principal indexes and auxiliary metadata are cleaned up.
+- [ ] Which created/deleted/expired events are supported.
+- [ ] How events are emitted after storage operations are confirmed.
+- [ ] Whether events are local or distributed, and which nodes receive them.
+- [ ] Delivery guarantees: best effort, at-least-once, or other evidenced guarantees.
+- [ ] How crashes between commit and publish are handled (e.g., outbox/reconciliation).
+- [ ] How consumers must handle duplicates and ordering.
+- [ ] Metrics, logs, and alerts expose no session IDs or attributes.
+- [ ] Tests exist for expiration boundaries, concurrent refresh/cleanup, and multi-instance events.
 
-## 22. Tự kiểm tra kiến thức
+## 22. Self-Check
 
-Bạn đã nắm được bài học nếu có thể trả lời:
+You have mastered this lesson if you can answer:
 
-- TTL của session idle được tính từ lastAccessedTime và maxInactiveInterval như thế nào?
-- Vì sao logical expiration phải được kiểm tra khi đọc dù storage có native TTL?
-- Cleanup vật lý khác expiration semantics ra sao?
-- Làm thế nào để cleanup không xóa session vừa được request khác gia hạn?
-- Vì sao scheduled cleanup trên nhiều node cần claim/lease, partition hoặc atomic delete?
-- SessionExpiredEvent khác SessionDeletedEvent ở nguyên nhân nào?
-- Vì sao ApplicationEventPublisher không tự gửi event sang JVM khác?
-- Transactional outbox giải quyết crash window nào và vì sao consumer vẫn cần idempotency?
-- Những thông tin nào nên và không nên có trong lifecycle event?
-- Repository cần công bố guarantee gì về TTL, cleanup và event để người dùng không hiểu quá mức khả năng thực tế?
+- How is idle session TTL calculated from `lastAccessedTime` and `maxInactiveInterval`?
+- Why must logical expiration be checked on read even when storage has native TTL?
+- How does physical cleanup differ from expiration semantics?
+- How do you prevent cleanup from deleting a session just renewed by another request?
+- Why does multi-node scheduled cleanup require claims/leases, partitioning, or atomic deletes?
+- How do `SessionExpiredEvent` and `SessionDeletedEvent` differ in cause?
+- Why does `ApplicationEventPublisher` not automatically deliver events to other JVMs?
+- Which crash window does a transactional outbox close, and why do consumers still need idempotency?
+- What information should and should not be included in lifecycle events?
+- What guarantees must a repository publish regarding TTL, cleanup, and events so users do not overestimate its actual capabilities?
 
-Một custom Spring Session repository phải từ chối session hết hạn ngay cả khi cleanup vật lý chưa chạy, cập nhật TTL theo đúng thời điểm truy cập và xóa dữ liệu theo cách không đụng với request vừa gia hạn. Event chỉ nên phản ánh chuyển đổi mà repository đã phát hiện và xử lý; local event không phải distributed event, còn bảo đảm giao nhận bền vững cần outbox hoặc cơ chế tương đương. Hãy công bố rõ phạm vi, độ trễ và failure mode của TTL, cleanup và event thay vì hứa một guarantee mà implementation không thực hiện được.
+A custom Spring Session repository must reject expired sessions even when physical cleanup has not run, update TTL from the true access timestamp, and delete data without colliding with concurrent refreshes. Events should reflect only transitions the repository actually detected and processed; local events are not distributed events, and durable delivery requires an outbox or equivalent mechanism. Clearly state the scope, latency, and failure modes of TTL, cleanup, and events rather than promising guarantees the implementation does not fulfill.

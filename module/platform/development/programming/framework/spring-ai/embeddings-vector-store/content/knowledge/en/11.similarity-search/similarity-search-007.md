@@ -1,112 +1,112 @@
-# Ảnh hưởng của dữ liệu trùng lặp đến danh sách kết quả
+# Impact of Duplicate Data on Result Lists
 
-Trong ứng dụng Spring AI, VectorStore tìm các Document có vector gần với vector truy vấn theo metric đã cấu hình. Khi kho dữ liệu chứa nhiều bản sao của cùng một nội dung, danh sách kết quả có thể bị chiếm bởi những bản ghi gần như giống hệt nhau. Người dùng nhận được ít thông tin mới hơn dù hệ thống đã lấy đủ top-k kết quả.
+In a Spring AI application, `VectorStore` finds `Document` records whose vectors are close to the query vector according to the configured metric. When the data store contains multiple copies of the same content, the result list can become dominated by nearly identical records. Users receive less new information even when the system returns the full top-k results.
 
-Dữ liệu trùng lặp còn làm tăng số vector, dung lượng chỉ mục, chi phí embedding và thời gian bảo trì. Trong hệ thống RAG, nhiều bản sao của cùng một đoạn có thể chiếm hết context, khiến mô hình sinh câu trả lời nhìn thấy một bằng chứng lặp lại nhiều lần nhưng thiếu các góc nhìn hoặc chi tiết bổ sung.
+Duplicate data also increases vector count, index storage, embedding cost, and maintenance time. In a RAG system, multiple copies of the same passage can fill up the context window, causing the answer-generation model to see one piece of evidence repeated multiple times while missing additional perspectives or details.
 
-Để xử lý đúng, cần phân biệt bản sao chính xác, nội dung gần trùng và những tài liệu chỉ nói về cùng một chủ đề. Không phải hai tài liệu tương tự về ngữ nghĩa đều là bản sao có thể xóa. Bài viết trình bày nguyên nhân, tác động đến ranking, cách phát hiện và loại bỏ trùng lặp ở ingestion hoặc retrieval, đồng thời bảo toàn nguồn gốc, phiên bản và quyền truy cập.
+To handle this properly, you must distinguish exact duplicates, near duplicates, and documents that merely discuss the same topic. Not every pair of semantically similar documents is a duplicate safe to delete. This article presents the causes, effects on ranking, and ways to detect and remove duplicates at ingestion or retrieval time while preserving provenance, revisions, and access controls.
 
-## 1. Dữ liệu trùng lặp trong VectorStore là gì?
+## 1. What Is Duplicate Data in VectorStore?
 
-Một bản ghi trong VectorStore thường chứa ID, nội dung Document, metadata và vector embedding. Trùng lặp có thể xuất hiện ở từng lớp dữ liệu khác nhau.
+A record in `VectorStore` typically contains an ID, `Document` content, metadata, and an embedding vector. Duplication can arise across different layers of data.
 
-### 1.1. Bản sao chính xác (exact duplicate)
+### 1.1. Exact Duplicate
 
-Hai bản ghi là bản sao chính xác khi nội dung có ý nghĩa giống hệt nhau sau một quy tắc chuẩn hóa được xác định trước.
+Two records are exact duplicates when their meaningful content is identical after a predefined normalization rule.
 
-Ví dụ:
+Example:
 
 ~~~text
 Document A:
-"Spring AI cung cấp EmbeddingModel để tạo vector."
+"Spring AI provides EmbeddingModel to generate vectors."
 
 Document B:
-"Spring AI cung cấp EmbeddingModel để tạo vector."
+"Spring AI provides EmbeddingModel to generate vectors."
 ~~~
 
-Hai bản ghi có thể đến từ hai file khác nhau hoặc từ hai lần ingest cùng một file. Nếu nội dung và cách tạo embedding giống nhau, chúng thường tạo ra vector giống nhau hoặc gần như giống nhau.
+Two records may come from two different files or from ingesting the same file twice. If the content and embedding generation method are identical, they typically produce identical or nearly identical vectors.
 
-### 1.2. Bản sao do ingest lặp lại
+### 1.2. Duplicates from Repeated Ingestion
 
-Một tài liệu có thể được ingest nhiều lần do:
+A document may be ingested multiple times due to:
 
-- Job chạy lại sau timeout.
-- Người vận hành kích hoạt lại ingestion mà không kiểm tra trạng thái cũ.
-- Hệ thống nguồn phát lại cùng một sự kiện.
-- Một batch được ghi thành công nhưng checkpoint chưa kịp cập nhật.
-- Quy trình đồng bộ không có ID ổn định hoặc cơ chế upsert.
+- A job re-running after a timeout.
+- An operator re-triggering ingestion without checking prior state.
+- A source system replaying the same event.
+- A batch being written successfully before the checkpoint was updated.
+- A sync process lacking stable IDs or an upsert mechanism.
 
-Nếu mỗi lần ingest tạo ID ngẫu nhiên mới, VectorStore có thể lưu nhiều bản ghi cùng nội dung. Đây là nguyên nhân thường gặp khiến số vector tăng dù số tài liệu nguồn không đổi.
+If each ingestion generates a new random ID, `VectorStore` can store multiple records with identical content. This is a common reason vector counts grow even when the number of source documents stays unchanged.
 
-### 1.3. Nội dung gần trùng (near duplicate)
+### 1.3. Near Duplicate
 
-Hai tài liệu gần trùng có nội dung phần lớn giống nhau nhưng có một số khác biệt:
+Two near-duplicate documents have largely similar content with minor differences:
 
-- Khác khoảng trắng, xuống dòng hoặc định dạng.
-- Một bản có thêm tiêu đề hoặc footer.
-- Có một vài câu được chỉnh sửa.
-- Khác ngày cập nhật hoặc số phiên bản.
-- Hai chunk chồng lấn một phần do cấu hình overlap.
-- Một tài liệu là bản rút gọn hoặc bản sao có thêm metadata.
+- Differences in whitespace, line breaks, or formatting.
+- One copy includes an extra header or footer.
+- A few sentences were edited.
+- Different update dates or version numbers.
+- Two chunks partially overlapping due to overlap configuration.
+- One document is an abridged version or a copy with extra metadata.
 
-Ví dụ:
+Example:
 
 ~~~text
-Bản A:
-"Để tạo embedding, inject EmbeddingModel rồi gọi embed(text)."
+Version A:
+"To generate embeddings, inject EmbeddingModel and call embed(text)."
 
-Bản B:
-"Trong Spring AI, có thể inject EmbeddingModel và gọi
-embed(text) để tạo embedding."
+Version B:
+"In Spring AI, you can inject EmbeddingModel and call
+embed(text) to generate embeddings."
 ~~~
 
-Câu chữ khác nhau nhưng ý nghĩa và phần lớn nội dung tương đương. Embedding model có thể đưa hai đoạn đến gần nhau trong không gian vector.
+The wording differs, yet the meaning and most of the content are equivalent. An embedding model can place both passages close together in vector space.
 
-### 1.4. Tài liệu tương tự nhưng không phải bản sao
+### 1.4. Similar Documents That Are Not Duplicates
 
-Hai tài liệu có thể nói về cùng một chủ đề nhưng chứa thông tin khác nhau:
+Two documents can cover the same topic while containing different information:
 
-- Hướng dẫn cấu hình Spring AI phiên bản 1.x và 2.x.
-- Hai quy trình triển khai có điều kiện môi trường khác nhau.
-- Hai bài giải thích cùng một API nhưng một bài nêu giới hạn và bài kia nêu ví dụ.
-- Hai tài liệu chính sách có hiệu lực ở các thời điểm khác nhau.
+- Configuration guides for Spring AI versions 1.x and 2.x.
+- Two deployment procedures with different environment conditions.
+- Two articles explaining the same API where one lists limits and the other gives examples.
+- Two policy documents effective at different times.
 
-Không nên xóa một tài liệu chỉ vì cosine similarity cao. Khác biệt về phiên bản, phạm vi áp dụng, quyền truy cập hoặc ngày hiệu lực có thể rất quan trọng.
+Do not delete a document solely because cosine similarity is high. Differences in version, applicability scope, access permissions, or effective dates can be critical.
 
-### 1.5. Phân biệt trùng nội dung và trùng định danh
+### 1.5. Distinguishing Content Duplication from Identifier Duplication
 
-Hai file có tên giống nhau không nhất thiết có cùng nội dung. Ngược lại, hai file tên khác nhau có thể chứa cùng một nội dung.
+Two files with the same name do not necessarily share the same content. Conversely, two files with different names can contain identical content.
 
-Vì vậy, không nên dùng riêng tên file, đường dẫn hoặc tiêu đề làm tiêu chí duy nhất để kết luận trùng lặp. Cần xác định rõ ứng dụng đang muốn phát hiện:
+Therefore, do not rely solely on filename, path, or title as the sole criterion to conclude duplication. Clearly define what the application aims to detect:
 
-- Cùng một nguồn được ingest nhiều lần.
-- Cùng nội dung xuất hiện ở nhiều nguồn.
-- Hai chunk có phần văn bản giống nhau.
-- Hai phiên bản tài liệu chỉ khác một số chi tiết.
-- Các kết quả retrieval lặp lại trong cùng một truy vấn.
+- The same source ingested multiple times.
+- The same content appearing across multiple sources.
+- Two chunks sharing overlapping text.
+- Two document revisions differing in only a few details.
+- Repeated retrieval results within the same query.
 
-## 2. Vì sao bản sao xuất hiện trong pipeline Spring AI?
+## 2. Why Do Duplicates Appear in a Spring AI Pipeline?
 
-Trùng lặp có thể phát sinh ở nhiều bước:
+Duplication can originate at multiple stages:
 
 ~~~text
-Nguồn dữ liệu
+Data source
     |
-    +--> Hai file chứa cùng nội dung
+    +--> Two files containing identical content
     |
-    +--> Một file được ingest lại
+    +--> One file ingested repeatedly
     |
     v
 DocumentReader
     |
-    +--> Parser lặp header/footer
-    +--> Nhiều nguồn tạo Document giống nhau
+    +--> Parser repeats headers/footers
+    +--> Multiple sources produce identical Documents
     |
     v
 Chunking
     |
     +--> Chunk overlap
-    +--> Ranh giới chunk thay đổi
+    +--> Shifted chunk boundaries
     |
     v
 EmbeddingModel
@@ -114,130 +114,130 @@ EmbeddingModel
     v
 VectorStore
     |
-    +--> ID mới cho mỗi lần ghi
-    +--> Retry sau khi ghi thành công
-    +--> Không xóa chunk của phiên bản cũ
+    +--> New ID generated per write
+    +--> Retry after a successful write
+    +--> Old revision chunks not deleted
     |
     v
-Danh sách kết quả có bản sao
+Result list contains duplicates
 ~~~
 
-Một số nguyên nhân cụ thể:
+Specific causes include:
 
-| Nguyên nhân | Biểu hiện | Hướng kiểm tra |
+| Cause | Symptom | What to Check |
 |---|---|---|
-| Ingest lặp | Cùng nội dung có nhiều ID | So sánh content hash và lịch sử job |
-| ID ngẫu nhiên | Mỗi lần ingest tạo bản ghi mới | Kiểm tra quy tắc tạo ID |
-| Checkpoint sai | Batch đã ghi bị chạy lại | Đối chiếu trạng thái batch và cursor |
-| Đồng bộ nguồn lặp | Một sự kiện được xử lý nhiều lần | Kiểm tra event ID hoặc source version |
-| Chunk overlap lớn | Nhiều đoạn liền kề chứa phần nội dung lặp | Kiểm tra chunk size và overlap |
-| Parser lặp nội dung | Header/footer xuất hiện trong nhiều Document | Kiểm tra kết quả extraction |
-| Không xóa revision cũ | Phiên bản cũ và mới cùng được truy xuất | Kiểm tra vòng đời tài liệu |
-| Nhiều nguồn sao chép | Cùng nội dung nằm ở nhiều file/URL | So sánh fingerprint trên phạm vi cho phép |
+| Repeated ingestion | Same content has multiple IDs | Compare content hashes and job history |
+| Random IDs | Every ingestion creates new records | Check ID generation rules |
+| Wrong checkpoint | Already-written batch re-runs | Reconcile batch state and cursor |
+| Repeated source sync | One event processed multiple times | Check event ID or source version |
+| Large chunk overlap | Multiple adjacent passages contain repeated text | Check chunk size and overlap |
+| Parser repeats content | Headers/footers appear in many Documents | Inspect extraction output |
+| Old revisions not deleted | Old and new versions are retrieved together | Check document lifecycle |
+| Multiple copied sources | Same content exists across multiple files/URLs | Compare fingerprints within authorized scope |
 
-Cần xác định trùng lặp xuất hiện từ nguồn, từ extraction, từ chunking hay từ thao tác ghi. Nếu chỉ lọc kết quả ở cuối truy vấn, số vector thừa vẫn tồn tại và tiếp tục gây chi phí.
+Identify whether duplication arises from the source, extraction, chunking, or write operations. If you only filter results at the end of a query, redundant vectors remain in storage and continue incurring costs.
 
-## 3. Bản sao làm thay đổi danh sách kết quả như thế nào?
+## 3. How Do Duplicates Alter the Result List?
 
-### 3.1. Top-k bị chiếm bởi cùng một nội dung
+### 3.1. Top-k Occupied by the Same Content
 
-Giả sử người dùng hỏi về cách cấu hình EmbeddingModel. VectorStore trả về top-5:
+Suppose a user asks how to configure `EmbeddingModel`. `VectorStore` returns top-5:
 
-| Thứ hạng | Kết quả | Nội dung |
+| Rank | Result | Content |
 |---:|---|---|
-| 1 | doc-A-01 | Hướng dẫn inject EmbeddingModel |
-| 2 | doc-B-07 | Bản sao của hướng dẫn inject EmbeddingModel |
-| 3 | doc-C-02 | Cùng nội dung từ file được ingest lần hai |
-| 4 | doc-D-03 | Cách cấu hình API key |
-| 5 | doc-E-01 | Ví dụ tạo embedding bằng Java |
+| 1 | doc-A-01 | Guide to injecting EmbeddingModel |
+| 2 | doc-B-07 | Duplicate copy of guide to injecting EmbeddingModel |
+| 3 | doc-C-02 | Same content from a file ingested a second time |
+| 4 | doc-D-03 | How to configure an API key |
+| 5 | doc-E-01 | Example of generating embeddings in Java |
 
-Ba vị trí đầu gần như chỉ cung cấp một thông tin. Người dùng nhận được hai tài liệu bổ sung ở vị trí 4 và 5, trong khi có thể còn nhiều đoạn liên quan khác bị đẩy xuống ngoài top-5.
+The top three positions provide virtually one piece of information. The user receives two supplementary documents at ranks 4 and 5, while many other relevant passages may be pushed outside the top-5.
 
-Nếu loại bản sao trước khi xếp hạng hoặc khử trùng lặp trong candidate set, danh sách có thể trở nên đa dạng hơn.
+Removing duplicates before ranking or deduplicating within the candidate set can make the list more diverse.
 
-### 3.2. Giảm độ đa dạng nguồn và chủ đề
+### 3.2. Reduced Source and Topic Diversity
 
-Bản sao có thể đến từ cùng một tài liệu, cùng một website hoặc cùng một lần phát hành. Khi nhiều bản sao nằm trong top-k:
+Duplicates can come from the same document, the same website, or the same release. When multiple duplicates occupy top-k:
 
-- Ít nguồn độc lập được hiển thị.
-- Các khía cạnh khác nhau của câu hỏi có thể bị bỏ sót.
-- Một tài liệu được sao chép nhiều nơi có thể chiếm ưu thế trong kết quả.
-- Người dùng phải tự nhận ra các kết quả lặp để bỏ qua.
+- Fewer independent sources are displayed.
+- Different aspects of the question may be missed.
+- A widely copied document can dominate the results.
+- Users must manually recognize and skip repeated results.
 
-Độ đa dạng không phải lúc nào cũng đồng nghĩa với việc lấy nhiều nguồn khác nhau. Với một câu hỏi hẹp, nhiều đoạn trong cùng tài liệu có thể cần thiết. Mục tiêu là tránh lặp thông tin mà vẫn giữ các đoạn bổ sung có giá trị.
+Diversity does not always mean pulling from many different sources. For a narrow question, multiple passages within the same document may be needed. The goal is to avoid repeating information while retaining valuable complementary passages.
 
-### 3.3. Bằng chứng trong context RAG bị lặp
+### 3.3. Repeated Evidence in RAG Context
 
-Nếu top-k được đưa thẳng vào prompt, các bản sao sẽ chiếm token context. Ví dụ, ba chunk gần như giống nhau có thể tiêu thụ ba lần dung lượng để nói cùng một điều.
+If top-k is fed straight into the prompt, duplicates consume context tokens. For example, three nearly identical chunks spend three times the capacity to say the same thing.
 
-Hệ quả:
+Consequences:
 
-- Context còn ít chỗ cho bằng chứng khác.
-- Mô hình sinh có thể nhấn mạnh quá mức một khẳng định chỉ vì nó xuất hiện nhiều lần.
-- Các chi tiết bổ sung hoặc ngoại lệ có thể bị đẩy ra ngoài context.
-- Chi phí token của bước generation tăng.
-- Câu trả lời có thể lặp ý hoặc trích dẫn nhiều nguồn sao chép cùng một nội dung.
+- Less context space remains for other evidence.
+- The generative model may overemphasize a claim simply because it appears multiple times.
+- Supplementary details or exceptions may be pushed out of context.
+- Token cost of the generation step increases.
+- The answer may repeat points or cite multiple sources copying the same content.
 
-Nhiều bản sao không phải là nhiều bằng chứng độc lập. Nếu ba trang web sao chép cùng một tài liệu gốc, việc chúng cùng xuất hiện không làm cho thông tin đó được xác nhận độc lập ba lần.
+Multiple copies do not equal multiple independent pieces of evidence. If three websites copy the same original document, their joint appearance does not make that information independently verified three times.
 
-### 3.4. Tạo thiên lệch trong ranking và đánh giá
+### 3.4. Bias in Ranking and Evaluation
 
-Bản sao không làm thay đổi công thức khoảng cách giữa hai vector đã tồn tại. Tuy nhiên, chúng làm thay đổi tập ứng viên và thứ hạng mà người dùng nhìn thấy: cùng một vùng nội dung có thể chiếm nhiều vị trí trong top-k.
+Duplicates do not alter the distance formula between two existing vectors. However, they change the candidate set and ranking seen by the user: the same content region can occupy multiple slots in top-k.
 
-Nếu tập đánh giá có cả bản gốc và các bản sao được gán nhãn liên quan riêng, chỉ số như Recall@k hoặc Hit Rate có thể bị thổi phồng. Ngược lại, nếu nhiều bản sao chiếm vị trí đầu, số tài liệu hoặc vùng nội dung độc lập được tìm thấy có thể giảm.
+If an evaluation set labels both the original and copies as separate relevant items, metrics such as Recall@k or Hit Rate can become inflated. Conversely, if multiple copies occupy top positions, the number of distinct documents or content regions found may drop.
 
-Khi đánh giá retrieval, nên xác định đơn vị liên quan là tài liệu gốc, vùng nội dung hoặc nhóm bản sao, thay vì luôn coi mỗi bản ghi vector là một bằng chứng độc lập.
+When evaluating retrieval, define the unit of relevance as the canonical document, content region, or duplicate group, rather than always treating each vector record as independent evidence.
 
-### 3.5. Tăng dung lượng và chi phí vận hành
+### 3.5. Increased Storage and Operational Cost
 
-Mỗi bản sao thường tạo thêm:
+Each duplicate typically adds:
 
-- Một vector embedding.
-- Một bản ghi nội dung và metadata.
-- Một mục trong chỉ mục vector.
-- Có thể thêm mục trong chỉ mục metadata hoặc full-text.
-- Chi phí backup, replication, vacuum và bảo trì.
+- An embedding vector.
+- A content and metadata record.
+- An entry in the vector index.
+- Potentially additional entries in metadata or full-text indexes.
+- Backup, replication, vacuum, and maintenance overhead.
 
-Nếu cùng một tài liệu được ingest lặp lại, hệ thống còn có thể tốn thêm chi phí embedding dù nội dung không thay đổi.
+If the same document is ingested repeatedly, the system may also incur extra embedding costs even though the content did not change.
 
-## 4. Exact duplicate và near duplicate cần cách xử lý khác nhau
+## 4. Exact Duplicates and Near Duplicates Require Different Handling
 
-| Tiêu chí | Exact duplicate | Near duplicate |
+| Criterion | Exact Duplicate | Near Duplicate |
 |---|---|---|
-| Mức khác biệt | Không khác sau chuẩn hóa đã chọn | Có một số khác biệt nội dung hoặc định dạng |
-| Phát hiện | Hash/fingerprint | Shingle, MinHash, SimHash hoặc similarity |
-| Chi phí phát hiện | Thấp | Cao hơn, cần so sánh ứng viên |
-| Rủi ro gộp nhầm | Thấp nếu canonicalization đúng | Cao hơn |
-| Cách xử lý | Thường có thể tránh ghi lặp trong cùng phạm vi | Cần ngưỡng, kiểm tra phiên bản và ngữ cảnh |
-| Metadata | Giữ các nguồn trỏ về nội dung chuẩn | Cần giữ riêng biến thể và nguồn |
+| Difference level | None after chosen normalization | Minor content or formatting differences |
+| Detection | Hash/fingerprint | Shingles, MinHash, SimHash, or similarity |
+| Detection cost | Low | Higher, requires comparing candidates |
+| Risk of false merge | Low if canonicalization is sound | Higher |
+| Handling | Usually avoidable from writing twice in the same scope | Needs thresholds, revision checks, and context |
+| Metadata | Keep sources pointing to canonical content | Must retain variants and sources separately |
 
-Không nên dùng một ngưỡng similarity duy nhất để xử lý cả hai loại. Exact duplicate có thể được phát hiện bằng fingerprint chính xác; near duplicate cần một quy trình đánh giá thận trọng hơn.
+Do not use a single similarity threshold to handle both types. Exact duplicates can be detected with exact fingerprints; near duplicates require a more cautious evaluation process.
 
-## 5. Phát hiện exact duplicate ở bước ingestion
+## 5. Detecting Exact Duplicates at Ingestion Time
 
-### 5.1. Chuẩn hóa nội dung trước khi tạo fingerprint
+### 5.1. Normalizing Content Before Fingerprinting
 
-Có thể chuẩn hóa một số khác biệt không mang ý nghĩa, ví dụ:
+You can normalize non-meaningful differences, for example:
 
-- Unicode về dạng chuẩn NFC.
-- Quy đổi CRLF và CR thành LF.
-- Bỏ khoảng trắng ở đầu/cuối nội dung.
-- Chuẩn hóa khoảng trắng liên tiếp với văn bản thuần nếu điều đó phù hợp.
-- Loại bỏ header/footer đã được xác định chắc chắn là nội dung lặp do parser.
+- Unicode to canonical NFC form.
+- Converting CRLF and CR line endings to LF.
+- Trimming leading/trailing whitespace.
+- Normalizing consecutive whitespace in plain text where appropriate.
+- Stripping headers/footers confirmed to be parser-repeated boilerplate.
 
-Không nên áp dụng chuẩn hóa quá mạnh:
+Do not apply overly aggressive normalization:
 
-- Không xóa dấu tiếng Việt.
-- Không xóa dấu câu nếu chúng ảnh hưởng đến ý nghĩa.
-- Không viết thường mọi nội dung code vì Java phân biệt hoa/thường.
-- Không xóa số phiên bản, ngày hiệu lực hoặc điều kiện áp dụng.
-- Không loại bỏ heading hoặc tên trường nếu chúng cần để hiểu ngữ cảnh.
+- Do not strip Vietnamese diacritics.
+- Do not remove punctuation if it affects meaning.
+- Do not lowercase all code content because Java is case-sensitive.
+- Do not remove version numbers, effective dates, or applicability conditions.
+- Do not strip headings or field names if needed to understand context.
 
-Văn bản thường và code có thể cần quy tắc canonicalization riêng.
+Plain text and source code may require separate canonicalization rules.
 
-### 5.2. Tạo content hash
+### 5.2. Generating Content Hashes
 
-Sau khi chuẩn hóa, có thể dùng SHA-256 để tạo fingerprint:
+After normalization, SHA-256 can be used to generate a fingerprint:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -280,182 +280,182 @@ public final class ContentFingerprint {
 }
 ~~~
 
-Ví dụ sử dụng:
+Usage example:
 
 ~~~java
 String canonical = ContentFingerprint.normalizePlainText(document.getText());
 String fingerprint = ContentFingerprint.sha256(canonical);
 ~~~
 
-Đoạn code chỉ minh họa quy tắc chuẩn hóa văn bản cơ bản. Với code, JSON, HTML hoặc tài liệu có cấu trúc, cần cân nhắc canonicalization theo định dạng. Chẳng hạn, không nên xóa mọi khoảng trắng trong code vì có thể làm thay đổi nội dung hoặc làm mất ranh giới token.
+The snippet only illustrates basic plain-text normalization rules. For code, JSON, HTML, or structured documents, consider format-aware canonicalization. For instance, never collapse all whitespace in code because it can alter semantics or lose token boundaries.
 
-SHA-256 phù hợp để nhận diện nội dung giống hệt sau chuẩn hóa. Nó không phát hiện được hai câu chỉ khác vài từ; hai nội dung thay đổi một ký tự thường tạo hash hoàn toàn khác.
+SHA-256 is suitable for identifying identical content after normalization. It will not detect two sentences differing by a few words; changing a single character typically produces a completely different hash.
 
-### 5.3. Lưu fingerprint với phạm vi phù hợp
+### 5.3. Storing Fingerprints with Appropriate Scope
 
-Có thể lưu fingerprint vào metadata hoặc bảng quản lý ingestion. Tuy nhiên, cần xác định phạm vi dedup:
+Fingerprints can be stored in metadata or an ingestion tracking table. However, define the deduplication scope:
 
-- Trong cùng một source.
-- Trong cùng một tenant.
-- Trong cùng một collection.
-- Trên toàn bộ corpus nếu chính sách cho phép.
-- Trong cùng một phiên bản pipeline.
+- Within the same source.
+- Within the same tenant.
+- Within the same collection.
+- Across the entire corpus if policy permits.
+- Within the same pipeline version.
 
-Không nên mặc định gộp nội dung giữa các tenant hoặc phạm vi quyền truy cập khác nhau. Việc chia sẻ một bản ghi chuẩn có thể vô tình làm lộ nội dung hoặc metadata của tenant khác nếu filter và authorization không được thiết kế chính xác.
+Do not merge content across different tenants or access scopes by default. Sharing one canonical record can accidentally leak another tenant's content or metadata if filters and authorization are not designed precisely.
 
-Một khóa dedup có thể kết hợp phạm vi và hash:
+A deduplication key can combine scope and hash:
 
 ~~~text
 dedupKey = tenantId + ":" + contentHash
 ~~~
 
-Đây là khóa phát hiện trùng nội dung trong phạm vi tenant. Hệ thống vẫn nên lưu quan hệ giữa fingerprint và các nguồn gốc khác nhau.
+This key detects duplicate content within a tenant's scope. The system should still store the relationship between the fingerprint and its various original sources.
 
-### 5.4. Kiểm tra trước khi gọi EmbeddingModel
+### 5.4. Checking Before Calling EmbeddingModel
 
-Nếu fingerprint đã tồn tại và nội dung thuộc đúng phạm vi dedup, ứng dụng có thể bỏ qua việc tạo embedding mới. Cần kiểm tra cả model ID, phiên bản và pipeline version vì cùng nội dung nhưng embedding được tạo bởi hai model khác nhau không thể dùng chung một cách tùy tiện.
+If the fingerprint already exists and the content belongs to the right deduplication scope, the application can skip generating a new embedding. Also verify the model ID, revision, and pipeline version, because embeddings for the same text generated by two different models cannot be shared arbitrarily.
 
-Có thể lưu fingerprint theo cấu trúc:
+Fingerprints can be stored with a structure such as:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| scope_id | Tenant, collection hoặc phạm vi dữ liệu |
-| content_hash | Fingerprint của nội dung chuẩn hóa |
-| embedding_model | Model ID và phiên bản |
-| pipeline_version | Quy tắc extraction/chunking |
-| canonical_document_id | ID bản ghi nội dung chuẩn |
-| source_count | Số nguồn tham chiếu |
-| created_at | Thời điểm tạo |
+| `scope_id` | Tenant, collection, or data scope |
+| `content_hash` | Fingerprint of normalized content |
+| `embedding_model` | Model ID and version |
+| `pipeline_version` | Extraction/chunking rules |
+| `canonical_document_id` | ID of the canonical content record |
+| `source_count` | Number of referencing sources |
+| `created_at` | Creation timestamp |
 
-Nếu hash đã tồn tại trong cùng model và pipeline version, ứng dụng có thể liên kết nguồn mới tới bản ghi chuẩn thay vì tạo vector lặp.
+If the hash already exists under the same model and pipeline version, the application can link the new source to the canonical record instead of generating duplicate vectors.
 
-## 6. Phát hiện near duplicate
+## 6. Detecting Near Duplicates
 
-Exact hash không đủ để phát hiện nội dung gần giống. Near duplicate cần một bước tìm ứng viên và một bước xác minh.
+An exact hash is not enough to detect nearly identical content. Near-duplicate detection requires a candidate-finding step and a verification step.
 
-### 6.1. So sánh theo shingle và Jaccard
+### 6.1. Comparing via Shingles and Jaccard
 
-Shingle là các nhóm token hoặc ký tự liên tiếp được tạo từ văn bản. Ví dụ, với 3-token shingle:
+Shingles are consecutive groups of tokens or characters constructed from text. For example, with 3-token shingles:
 
 ~~~text
-"Spring AI tạo embedding từ văn bản"
+"Spring AI generates embeddings from the text"
 
 Shingles:
-"Spring AI tạo"
-"AI tạo embedding"
-"tạo embedding từ"
-"embedding từ văn"
-"từ văn bản"
+"Spring AI generates"
+"AI generates embeddings"
+"generates embeddings from"
+"embeddings from the"
+"from the text"
 ~~~
 
-Với hai tập shingle A và B, Jaccard similarity được tính:
+Given two shingle sets A and B, Jaccard similarity is calculated as:
 
 \[
 J(A,B) = \frac{|A \cap B|}{|A \cup B|}
 \]
 
-Giá trị càng gần 1 thì hai tập càng giống nhau. Jaccard phù hợp để so sánh mức trùng token/chuỗi sau chuẩn hóa, nhưng cần chọn cách tokenize và kích thước shingle phù hợp với ngôn ngữ và định dạng.
+Values closer to 1 indicate higher similarity between the two sets. Jaccard works well for comparing token/string overlap after normalization, provided tokenization and shingle size suit the language and format.
 
-### 6.2. MinHash và SimHash
+### 6.2. MinHash and SimHash
 
-Khi corpus lớn, so sánh mọi cặp tài liệu có chi phí bậc hai theo số lượng tài liệu. Có thể dùng kỹ thuật fingerprint gần đúng để tìm ứng viên:
+When the corpus is large, comparing every document pair scales quadratically with document count. Approximate fingerprinting techniques can find candidates efficiently:
 
-- **MinHash:** ước lượng Jaccard similarity của các tập shingle với chữ ký có kích thước nhỏ.
-- **Locality-Sensitive Hashing (LSH):** đưa các đối tượng gần nhau vào bucket có khả năng được so sánh.
-- **SimHash:** tạo fingerprint bit để nhận diện văn bản gần nhau qua Hamming distance.
+- **MinHash:** estimates Jaccard similarity of shingle sets using compact signatures.
+- **Locality-Sensitive Hashing (LSH):** places similar items into buckets likely to be compared.
+- **SimHash:** generates bit fingerprints to identify near texts via Hamming distance.
 
-Các kỹ thuật này giúp giảm số cặp cần so sánh. Kết quả thường được dùng để tạo candidate set; không nên coi fingerprint gần đúng là bằng chứng duy nhất để xóa tài liệu.
+These techniques reduce the number of pairs to compare. Results are typically used to build a candidate set; do not treat approximate fingerprints as sole proof for deleting documents.
 
-### 6.3. Dùng embedding để tìm ứng viên gần trùng
+### 6.3. Using Embeddings to Find Near-Duplicate Candidates
 
-Có thể dùng vector similarity để tìm những chunk gần nhau, sau đó so sánh nội dung. Ví dụ, nếu hai chunk có cosine similarity rất cao, chúng có thể là bản sao hoặc gần trùng.
+Vector similarity can be used to find nearby chunks, followed by content comparison. For example, if two chunks have very high cosine similarity, they may be duplicates or near duplicates.
 
-Tuy nhiên, similarity ngữ nghĩa cao chỉ cho biết hai đoạn có biểu diễn gần nhau. Hai đoạn sau có thể rất gần về ngữ nghĩa nhưng khác nhau ở chi tiết quan trọng:
+However, high semantic similarity only indicates that two passages have close representations. The following two passages are semantically very close yet differ in a critical detail:
 
-- "Cấu hình timeout là 10 giây."
-- "Cấu hình timeout là 30 giây."
+- "Timeout configuration is 10 seconds."
+- "Timeout configuration is 30 seconds."
 
-Nếu chỉ dựa vào cosine similarity, hệ thống có thể gộp nhầm hai cấu hình khác nhau. Vì vậy, cần so sánh cả số, phiên bản, điều kiện, phủ định và các định danh quan trọng.
+Relying solely on cosine similarity could cause the system to mistakenly merge two different configurations. Therefore, compare numbers, versions, conditions, negations, and critical identifiers as well.
 
-### 6.4. Chọn ngưỡng theo dữ liệu thực tế
+### 6.4. Choosing Thresholds from Real Data
 
-Không có ngưỡng near-duplicate đúng cho mọi embedding model. Một ngưỡng quá thấp sẽ gộp nhầm tài liệu chỉ cùng chủ đề; ngưỡng quá cao có thể bỏ sót bản sao đã chỉnh sửa nhẹ.
+There is no universal near-duplicate threshold valid for every embedding model. A threshold that is too low mistakenly merges documents sharing only a topic; a threshold that is too high misses lightly edited copies.
 
-Nên chuẩn bị tập cặp gồm:
+Prepare an evaluation pair set containing:
 
-- Bản sao chính xác.
-- Bản sao chỉ khác định dạng.
-- Bản sửa đổi nhỏ.
-- Hai phiên bản có giá trị khác nhau.
-- Hai đoạn cùng chủ đề nhưng cung cấp thông tin riêng biệt.
-- Các cặp có khác biệt về ngày hiệu lực hoặc quyền áp dụng.
+- Exact duplicates.
+- Copies differing only in formatting.
+- Light edits.
+- Two versions with different values.
+- Two passages on the same topic providing distinct information.
+- Pairs differing in effective dates or applicability permissions.
 
-Đánh giá precision và recall của bộ phát hiện trước khi cho phép tự động gộp. Với trường hợp không chắc chắn, có thể đưa vào hàng đợi review hoặc chỉ áp dụng khử trùng lặp ở tầng kết quả.
+Evaluate precision and recall of the detector before allowing automatic merging. For uncertain cases, route to a review queue or apply deduplication only at the result layer.
 
-## 7. Xử lý trùng lặp ở các thời điểm khác nhau
+## 7. Handling Duplicates at Different Stages
 
-Có ba vị trí thường dùng để kiểm soát duplicate:
+There are three common points to control duplicates:
 
-| Vị trí | Cách làm | Lợi ích | Giới hạn |
+| Stage | Approach | Benefit | Limitation |
 |---|---|---|---|
-| Ingestion-time | Phát hiện trước embedding và ghi vector | Tiết kiệm embedding, storage và index | Cần quản lý fingerprint và nguồn gốc |
-| Index maintenance | Quét và hợp nhất bản ghi đã tồn tại | Dọn dữ liệu lịch sử | Tốn tài nguyên và có rủi ro xóa nhầm |
-| Query-time | Khử trùng lặp trong candidate results | Cải thiện top-k ngay lập tức | Không giảm số vector hoặc chi phí lưu trữ |
+| Ingestion-time | Detect before embedding and vector writes | Saves embedding, storage, and index | Requires managing fingerprints and provenance |
+| Index maintenance | Scan and consolidate existing records | Cleans historical data | Resource-intensive and risks accidental deletion |
+| Query-time | Deduplicate within candidate results | Immediately improves top-k | Does not reduce vector count or storage cost |
 
-Nên ưu tiên ngăn bản sao mới ở ingestion. Query-time dedup vẫn hữu ích để xử lý dữ liệu lịch sử hoặc near duplicate chưa thể hợp nhất an toàn.
+Prefer preventing new duplicates at ingestion. Query-time deduplication remains useful for handling historical data or near duplicates that cannot yet be safely merged.
 
-### 7.1. Ingestion-time dedup
+### 7.1. Ingestion-Time Deduplication
 
-Một luồng tham khảo:
+A reference flow:
 
 ~~~text
 DocumentReader
       |
       v
-Chuẩn hóa nội dung
+Normalize content
       |
       v
-Tạo content fingerprint
+Generate content fingerprint
       |
       v
-Tra cứu trong phạm vi dedup
+Lookup within dedup scope
       |
    +--+------------------+
    |                     |
-Đã tồn tại           Chưa tồn tại
+Already exists        Not found
    |                     |
    v                     v
-Liên kết nguồn       Tạo embedding
-với canonical ID         |
+Link source       Generate embedding
+to canonical ID          |
                          v
-                    Ghi VectorStore
+                  Write VectorStore
                          |
                          v
-                    Lưu fingerprint
+                  Save fingerprint
 ~~~
 
-Cần tránh race condition khi hai worker cùng kiểm tra một fingerprint chưa tồn tại rồi đồng thời tạo vector. Có thể dùng unique constraint trên khóa dedup hoặc thao tác insert-if-absent/upsert trong kho fingerprint.
+Avoid race conditions when two workers simultaneously check a missing fingerprint and then both generate vectors. Use a unique constraint on the dedup key or an insert-if-absent/upsert operation in the fingerprint store.
 
-Nếu việc ghi fingerprint và ghi vector nằm ở hai hệ thống khác nhau, vẫn có thể xảy ra trạng thái một bên thành công còn bên kia thất bại. Cần có trạng thái pending/committed, retry idempotent hoặc một quy trình đối soát.
+If writing the fingerprint and writing the vector happen across two separate systems, partial failure can still occur where one succeeds and the other fails. Maintain pending/committed states, idempotent retries, or a reconciliation job.
 
-### 7.2. Index maintenance
+### 7.2. Index Maintenance
 
-Với corpus đã có bản sao, có thể chạy một job dọn dữ liệu:
+For a corpus that already contains duplicates, a cleanup job can be executed:
 
-1. Tính fingerprint cho các nội dung hiện có.
-2. Nhóm bản ghi theo phạm vi dedup.
-3. Phân loại exact duplicate và near duplicate.
-4. Chọn bản ghi chuẩn theo quy tắc rõ ràng.
-5. Lưu mapping từ ID cũ sang ID chuẩn.
-6. Kiểm tra metadata, nguồn gốc, version và quyền truy cập.
-7. Xóa hoặc đánh dấu inactive các vector dư thừa.
-8. Đối soát số lượng trước và sau khi dọn.
+1. Compute fingerprints for existing content.
+2. Group records by dedup scope.
+3. Classify exact duplicates and near duplicates.
+4. Select a canonical record using explicit rules.
+5. Store mappings from old IDs to canonical IDs.
+6. Verify metadata, provenance, versions, and access permissions.
+7. Delete or mark redundant vectors inactive.
+8. Reconcile counts before and after cleanup.
 
-Không nên xóa hàng loạt chỉ dựa trên một báo cáo similarity. Với tài liệu có version hoặc phạm vi hiệu lực khác nhau, cần giữ các biến thể có ý nghĩa.
+Do not perform bulk deletions based solely on a similarity report. For documents with distinct versions or effective scopes, preserve meaningful variants.
 
-### 7.3. Query-time dedup
+### 7.3. Query-Time Deduplication
 
-Khi chưa thể thay đổi corpus, ứng dụng có thể lấy nhiều candidate hơn top-k cuối cùng rồi loại các kết quả lặp:
+When the corpus cannot yet be modified, the application can retrieve more candidates than the final top-k and then remove repeated results:
 
 ~~~text
 Query vector
@@ -464,13 +464,13 @@ Query vector
 VectorStore similarity search
     |
     v
-Candidate set (ví dụ 3k hoặc 5k)
+Candidate set (e.g. 3k or 5k)
     |
     v
 Exact/near duplicate grouping
     |
     v
-Giữ đại diện và các nguồn cần thiết
+Keep representative and allowed sources
     |
     v
 Rerank / diversity selection
@@ -479,21 +479,21 @@ Rerank / diversity selection
 Final top-k
 ~~~
 
-Ví dụ, nếu giao diện cần 5 kết quả, có thể lấy 20 candidate rồi khử trùng lặp trước khi chọn 5 kết quả cuối. Hệ số mở rộng candidate cần đo theo corpus và latency; lấy quá nhiều candidate có thể làm tăng chi phí tìm kiếm.
+For example, if the UI needs 5 results, fetch 20 candidates and deduplicate before selecting the final 5. Tune the candidate expansion factor against corpus size and latency; fetching too many candidates can raise search cost.
 
-## 8. Khử trùng lặp nhưng vẫn bảo toàn nguồn gốc
+## 8. Deduplicating While Preserving Provenance
 
-Gộp hai bản sao thành một vector không có nghĩa là được xóa toàn bộ thông tin về nguồn.
+Merging two copies into one vector does not mean deleting all source information.
 
-Giả sử cùng một hướng dẫn xuất hiện ở:
+Suppose the same guide appears in:
 
-- File spring-ai-guide.md trong kho nội bộ.
-- Trang tài liệu trên website.
-- Một bản export PDF.
+- File `spring-ai-guide.md` in an internal repository.
+- A documentation page on the website.
+- A PDF export.
 
-Nếu nội dung giống nhau, có thể chỉ cần một vector canonical trong một phạm vi phù hợp. Nhưng ứng dụng vẫn cần biết các nguồn gốc và đường dẫn trích dẫn tương ứng.
+If the content is identical, one canonical vector within an appropriate scope may suffice. Still, the application must know the original sources and corresponding citation links.
 
-Một mô hình dữ liệu có thể gồm:
+A data model may look like:
 
 ~~~text
 CanonicalContent
@@ -514,57 +514,57 @@ SourceReference
   active
 ~~~
 
-Khi retrieval tìm thấy canonical content, ứng dụng có thể lấy các SourceReference được phép truy cập để tạo citation. Nhờ vậy, việc giảm vector trùng không làm mất khả năng truy vết.
+When retrieval finds canonical content, the application can fetch the authorized `SourceReference` records to build citations. That way, reducing duplicate vectors does not lose traceability.
 
-### 8.1. Không gộp khác tenant hoặc quyền truy cập một cách tùy tiện
+### 8.1. Do Not Merge Arbitrarily Across Tenants or Access Scopes
 
-Hai tenant có thể chứa cùng một đoạn văn bản nhưng không được phép biết rằng bên kia sở hữu tài liệu đó. Nếu dùng một canonical record chung, metadata hoặc kết quả truy vấn có thể làm lộ thông tin ngoài phạm vi.
+Two tenants might hold the same text passage while neither is permitted to know the other owns that document. Using a shared canonical record could leak out-of-scope information via metadata or query behavior.
 
-Các lựa chọn an toàn hơn:
+Safer options:
 
-- Dedup trong phạm vi tenant hoặc collection có cùng chính sách truy cập.
-- Giữ SourceReference riêng và kiểm tra quyền trước khi trả nguồn.
-- Đặt filter theo tenant/ACL ở truy vấn.
-- Không dùng số lượng nguồn hoặc metadata tổng hợp để tiết lộ sự tồn tại của dữ liệu thuộc tenant khác.
+- Deduplicate strictly within a tenant or collection sharing the same access policy.
+- Keep `SourceReference` entries separate and check permissions before returning sources.
+- Apply tenant/ACL filters on queries.
+- Never expose source counts or aggregate metadata that could reveal the existence of another tenant's data.
 
-Quy tắc phân quyền cần được áp dụng nhất quán trước khi nội dung được đưa vào context RAG.
+Authorization rules must be applied consistently before content enters RAG context.
 
-### 8.2. Giữ lại phiên bản tài liệu có ý nghĩa
+### 8.2. Retain Meaningful Document Versions
 
-Hai tài liệu khác ngày hiệu lực hoặc version không nhất thiết là bản sao có thể gộp. Ví dụ, cấu hình trong Spring AI release cũ và release mới có thể chỉ khác một vài dòng nhưng câu trả lời cần đúng phiên bản.
+Two documents with different effective dates or versions are not necessarily mergeable duplicates. For instance, configuration in an older Spring AI release and a newer release may differ by only a few lines, yet the answer needs the right version.
 
-Metadata như version, effectiveFrom, effectiveTo, status hoặc environment có thể quyết định tài liệu nào phù hợp với truy vấn. Hãy đưa các thuộc tính này vào logic grouping hoặc filter.
+Metadata such as `version`, `effectiveFrom`, `effectiveTo`, `status`, or `environment` may determine which document fits the query. Include these attributes in grouping logic or filters.
 
-## 9. Khử trùng lặp trong danh sách kết quả
+## 9. Deduplicating Within the Result List
 
-### 9.1. Dedup bằng content hash
+### 9.1. Deduplication by Content Hash
 
-Nếu candidate results có fingerprint giống nhau, có thể giữ một kết quả đại diện và tổng hợp các nguồn tham chiếu hợp lệ.
+If candidate results share identical fingerprints, keep one representative result and aggregate valid source references.
 
-Cách này phù hợp với exact duplicate. Không nên chỉ so sánh ID vì hai ID khác nhau có thể chứa cùng nội dung.
+This suits exact duplicates. Do not compare IDs alone because two different IDs can hold identical content.
 
-### 9.2. Dedup theo parent document
+### 9.2. Deduplication by Parent Document
 
-Nếu nhiều chunk thuộc cùng một tài liệu, có thể giới hạn số chunk trên mỗi parent document. Ví dụ, final top-10 chỉ lấy tối đa hai chunk từ cùng tài liệu.
+If multiple chunks belong to the same document, cap the number of chunks per parent document. For example, final top-10 allows at most two chunks from the same document.
 
-Cách này cải thiện source diversity, nhưng không phải lúc nào cũng đúng: một câu hỏi có thể cần nhiều đoạn khác nhau trong cùng một tài liệu dài. Nên áp dụng giới hạn mềm hoặc điều chỉnh theo loại truy vấn.
+This improves source diversity, though it is not always desirable: a single question might require several distinct sections of one long document. Consider soft caps or adapting per query type.
 
-### 9.3. Dedup theo vùng nội dung
+### 9.3. Deduplication by Content Region
 
-Các chunk overlap có thể chứa nhiều token giống nhau dù không phải bản sao hoàn toàn. Có thể dùng parentId, chunkIndex hoặc offset để nhận diện các chunk liền kề. Sau đó, ứng dụng có thể:
+Overlapping chunks can share many identical tokens even when not complete duplicates. Use `parentId`, `chunkIndex`, or offsets to identify adjacent chunks. The application can then:
 
-- Giữ chunk có điểm phù hợp cao nhất.
-- Gộp nội dung từ các chunk liền kề nếu cần context rộng.
-- Mở rộng một chunk sang đoạn trước/sau sau khi chọn kết quả.
-- Tránh trả đồng thời nhiều chunk có phần lớn nội dung trùng nhau.
+- Keep the highest-scoring chunk.
+- Merge content from adjacent chunks if wider context is needed.
+- Expand a selected chunk to preceding/following passages after selection.
+- Avoid returning multiple heavily overlapping chunks simultaneously.
 
-Không nên xóa mọi chunk liền kề; chúng có thể chứa phần tiếp nối cần thiết.
+Do not discard all adjacent chunks indiscriminately; they may contain essential continuations.
 
-### 9.4. Rerank kết hợp đa dạng (MMR)
+### 9.4. Diversity-Aware Reranking (MMR)
 
-Maximal Marginal Relevance (MMR) cân bằng mức liên quan với truy vấn và mức khác biệt so với những kết quả đã chọn.
+Maximal Marginal Relevance (MMR) balances relevance to the query against novelty relative to already selected results.
 
-Một dạng công thức:
+One formulation:
 
 \[
 MMR(d) =
@@ -575,18 +575,18 @@ MMR(d) =
 \max_{s \in S} sim(d,s)
 \]
 
-Trong đó:
+Where:
 
-- q là vector truy vấn.
-- d là candidate đang xét.
-- S là tập kết quả đã chọn.
-- sim(q,d) là mức liên quan của candidate với query.
-- sim(d,s) là mức tương tự giữa candidate và kết quả đã chọn.
-- lambda điều chỉnh cân bằng giữa relevance và diversity.
+- q is the query vector.
+- d is the candidate under consideration.
+- S is the set of already selected results.
+- `sim(q,d)` is the candidate's relevance to the query.
+- `sim(d,s)` is the similarity between the candidate and an already selected result.
+- lambda tunes the balance between relevance and diversity.
 
-MMR có thể giảm việc chọn nhiều đoạn gần giống nhau. Nó không thay thế exact dedup và không bảo đảm các tài liệu khác nhau về ID sẽ thực sự cung cấp thông tin khác nhau. Cần đánh giá trên tập query của ứng dụng.
+MMR can reduce selecting nearly identical passages. It does not replace exact deduplication and does not guarantee that documents with different IDs actually provide different information. Evaluate it on your application's query set.
 
-### 9.5. Ví dụ mã giả khử trùng lặp top-k
+### 9.5. Pseudocode Example for Top-k Deduplication
 
 ~~~java
 List<Document> candidates = retrieve(query, candidateLimit);
@@ -608,66 +608,66 @@ List<Document> finalResults = uniqueByHash.values()
     .toList();
 ~~~
 
-Đây là ví dụ minh họa cho exact duplicate trong một tập candidate. Trong production, cần bổ sung:
+This illustrates exact-duplicate filtering within a candidate set. In production, add:
 
-- Phạm vi tenant/ACL vào khóa dedup.
-- Metadata nguồn và version.
-- Quy tắc chọn bản đại diện, chẳng hạn score cao nhất hoặc nguồn có thẩm quyền.
-- Xử lý nội dung rỗng.
-- Near duplicate detection nếu cần.
-- Reranking và giới hạn theo parent document.
-- Kiểm tra thứ tự ranking sau khi loại trùng.
+- Tenant/ACL scope into the dedup key.
+- Source and version metadata.
+- Representative selection rules, such as highest score or authoritative source.
+- Empty-content handling.
+- Near-duplicate detection if needed.
+- Reranking and per-parent-document limits.
+- Post-deduplication ranking order verification.
 
-Ví dụ giữ phần tử đầu tiên chỉ phù hợp khi candidate đã được sắp xếp theo score tốt nhất và metadata của bản ghi đầu tiên đủ tin cậy.
+Keeping the first element only works when candidates are already sorted by best score and the first record's metadata is reliable.
 
-## 10. Đo mức độ trùng lặp trong corpus
+## 10. Measuring Duplication in the Corpus
 
-Trước khi tối ưu, cần đo hiện trạng. Một số chỉ số hữu ích:
+Before optimizing, measure the baseline state. Useful metrics:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Exact duplicate rate | Tỷ lệ bản ghi có content hash trùng |
-| Near duplicate rate | Tỷ lệ bản ghi thuộc nhóm gần trùng theo tiêu chí đã chọn |
-| Unique content ratio | Số nội dung duy nhất chia cho tổng bản ghi |
-| Duplicate candidates@k | Số candidate trong top-k thuộc nhóm đã xuất hiện |
-| Unique parent documents@k | Số tài liệu gốc khác nhau trong top-k |
-| Context redundancy | Tỷ lệ token context lặp hoặc gần lặp |
-| Source diversity | Mức đa dạng nguồn trong danh sách cuối |
-| Vector storage overhead | Dung lượng dành cho bản sao và index liên quan |
+| Exact duplicate rate | Proportion of records with matching content hashes |
+| Near duplicate rate | Proportion of records belonging to near-duplicate groups under chosen criteria |
+| Unique content ratio | Unique content count divided by total records |
+| Duplicate candidates@k | Number of candidates in top-k belonging to an already-seen group |
+| Unique parent documents@k | Number of distinct source documents in top-k |
+| Context redundancy | Proportion of repeated or near-repeated context tokens |
+| Source diversity | Degree of source diversity in the final list |
+| Vector storage overhead | Storage consumed by duplicates and associated indexes |
 
-Ví dụ, nếu top-10 có 10 bản ghi nhưng chỉ đại diện cho 4 nội dung độc lập, unique content ratio của danh sách là 40%. Cần định nghĩa rõ “nội dung độc lập” trước khi dùng chỉ số này.
+For example, if top-10 contains 10 records representing only 4 independent pieces of content, the list's unique content ratio is 40%. Clearly define "independent content" before relying on this metric.
 
-### 10.1. So sánh trước và sau dedup
+### 10.1. Comparing Before and After Deduplication
 
-Nên chạy cùng một tập query trước và sau khi khử trùng lặp. Ghi nhận:
+Run the same query set before and after deduplication. Record:
 
-- Recall@k, Precision@k, MRR hoặc nDCG.
-- Số tài liệu/nhóm nội dung duy nhất trong top-k.
-- Tỷ lệ candidate trùng.
-- Context token và tỷ lệ context redundancy.
-- Latency retrieval và thời gian dedup/rerank.
-- Số vector, dung lượng index và chi phí ingest.
-- Số trường hợp gộp nhầm các phiên bản khác nhau.
+- Recall@k, Precision@k, MRR, or nDCG.
+- Number of unique documents/content groups in top-k.
+- Rate of duplicate candidates.
+- Context tokens and context redundancy rate.
+- Retrieval latency and dedup/rerank time.
+- Vector count, index size, and ingestion cost.
+- Number of mistaken merges across distinct versions.
 
-Không nên kết luận thành công chỉ vì số vector giảm. Nếu dedup làm mất một phiên bản tài liệu cần thiết hoặc làm Recall giảm, quy tắc grouping cần được điều chỉnh.
+Do not declare success solely because vector counts dropped. If deduplication drops a necessary document version or lowers Recall, refine the grouping rules.
 
-### 10.2. Kiểm tra hard negatives
+### 10.2. Testing Hard Negatives
 
-Tập đánh giá nên có các cặp rất giống nhau nhưng không được gộp:
+The evaluation set should include very similar pairs that must NOT be merged:
 
-- Hai phiên bản cấu hình khác giá trị.
-- Hai chính sách có ngày hiệu lực khác nhau.
-- Hai đoạn code chỉ khác điều kiện kiểm tra.
-- Hai tài liệu cùng tiêu đề nhưng khác nội dung.
-- Hai đoạn cùng thuật ngữ nhưng trả lời câu hỏi khác nhau.
+- Two configuration versions with different values.
+- Two policies with different effective dates.
+- Two code snippets differing only in a check condition.
+- Two documents sharing a title but having different content.
+- Two passages using identical terminology while answering different questions.
 
-Các trường hợp này giúp đo false positive của bộ phát hiện near duplicate.
+These cases help measure false positives of the near-duplicate detector.
 
-## 11. Tích hợp với Spring AI và VectorStore
+## 11. Integrating with Spring AI and VectorStore
 
-Spring AI cung cấp Document, EmbeddingModel và VectorStore để xây dựng pipeline. Việc quản lý fingerprint, mapping nguồn, trạng thái dedup và logic grouping thường là trách nhiệm của ứng dụng.
+Spring AI provides `Document`, `EmbeddingModel`, and `VectorStore` for building the pipeline. Managing fingerprints, source mappings, dedup state, and grouping logic is typically the application's responsibility.
 
-Một luồng ingest tham khảo:
+A reference ingestion flow:
 
 ~~~java
 for (Document document : extractedDocuments) {
@@ -701,29 +701,29 @@ for (Document document : extractedDocuments) {
 }
 ~~~
 
-Các repository và helper trong ví dụ là abstraction của ứng dụng, không phải API có sẵn của Spring AI. Khi triển khai, cần xử lý đồng thời và lỗi giữa hai thao tác ghi VectorStore/fingerprint. Nên dùng unique constraint hoặc insert-if-absent cho fingerprint, cùng cơ chế retry/đối soát để không tạo hai canonical record cho cùng một khóa.
+The repositories and helpers in the example are application abstractions, not built-in Spring AI APIs. When implementing, handle concurrency and failures between the `VectorStore` and fingerprint writes. Use a unique constraint or insert-if-absent for fingerprints, along with retry/reconciliation mechanisms so two canonical records are never created for the same key.
 
-### 11.1. Tạo ID ổn định
+### 11.1. Generating Stable IDs
 
-Có thể tạo ID xác định từ phạm vi, nguồn, phiên bản pipeline và vị trí chunk:
+Deterministic IDs can be generated from scope, source, pipeline version, and chunk position:
 
 ~~~text
 chunkId =
   hash(scopeId, sourceId, sourceVersion, pipelineVersion, chunkIndex)
 ~~~
 
-ID này giúp retry cùng một phiên bản chunk có thể tham chiếu cùng một bản ghi. Nếu backend hỗ trợ upsert theo ID, cần xác minh chính xác hành vi khi ID đã tồn tại. VectorStore.add() không có cùng semantics cho mọi adapter.
+This ID allows retries of the same chunk version to reference the same record. If the backend supports upsert by ID, verify exact behavior when the ID already exists. `VectorStore.add()` does not share identical semantics across all adapters.
 
-Content hash và chunk ID phục vụ hai mục tiêu khác nhau:
+Content hash and chunk ID serve two distinct goals:
 
-- Content hash nhận diện nội dung giống nhau.
-- Chunk ID nhận diện một chunk trong một nguồn và một phiên bản pipeline cụ thể.
+- Content hash identifies identical content.
+- Chunk ID identifies a specific chunk within a specific source and pipeline version.
 
-Không nên dùng content hash làm ID duy nhất nếu cùng nội dung có nhiều nguồn hoặc phạm vi truy cập khác nhau mà ứng dụng cần giữ riêng.
+Do not use the content hash as the sole ID if identical content has multiple sources or access scopes that the application must keep separate.
 
-### 11.2. Cấu hình metadata phục vụ dedup và retrieval
+### 11.2. Configuring Metadata for Dedup and Retrieval
 
-Metadata có thể gồm:
+Metadata may include:
 
 ~~~text
 contentHash
@@ -737,104 +737,103 @@ tenantId
 accessScope
 ~~~
 
-Các trường này hỗ trợ phát hiện bản sao, nhóm kết quả và truy vết nguồn. Chỉ đưa metadata cần thiết vào VectorStore; dữ liệu quản lý chi tiết có thể được lưu trong bảng quan hệ riêng.
+These fields support duplicate detection, result grouping, and source traceability. Put only necessary metadata into `VectorStore`; detailed management data can reside in a separate relational table.
 
-Với PGvector, có thể lưu metadata dạng JSONB và tạo chỉ mục phù hợp cho các trường filter thường dùng. Cần xem xét kiểu dữ liệu và cách query metadata theo cấu hình của Spring AI PGvector integration. Không nên giả định mọi trường metadata tự động được index hoặc filter hiệu quả.
+With PGvector, metadata can be stored as JSONB with appropriate indexes on frequently filtered fields. Review metadata data types and query mechanics per the Spring AI PGvector integration configuration. Do not assume every metadata field is automatically indexed or filtered efficiently.
 
-### 11.3. Tìm kiếm candidate rồi khử trùng lặp
+### 11.3. Candidate Retrieval Followed by Deduplication
 
-Một cách tổ chức tầng retrieval:
+One way to structure the retrieval layer:
 
-1. Tạo query embedding bằng EmbeddingModel tương thích với index.
-2. Gọi VectorStore.similaritySearch() với candidate limit lớn hơn final top-k.
-3. Áp dụng filter tenant, ACL, version và trạng thái tài liệu theo chính sách.
-4. Nhóm exact duplicate bằng content hash.
-5. Phân tích near duplicate nếu cần.
-6. Giữ đại diện phù hợp và các nguồn được phép truy cập.
-7. Rerank hoặc chọn kết quả đa dạng.
-8. Trả final top-k và metadata trích dẫn.
+1. Generate the query embedding using an `EmbeddingModel` compatible with the index.
+2. Call `VectorStore.similaritySearch()` with a candidate limit larger than final top-k.
+3. Apply tenant, ACL, version, and document-status filters per policy.
+4. Group exact duplicates by content hash.
+5. Analyze near duplicates if needed.
+6. Retain appropriate representatives and authorized sources.
+7. Rerank or select diverse results.
+8. Return final top-k and citation metadata.
 
-Cần tính đến giới hạn candidate retrieval của backend. Nếu lọc sau khi lấy quá ít candidate, kết quả cuối có thể không đủ số lượng. Tăng candidate limit có thể cải thiện khả năng lấp đầy sau dedup nhưng cũng tăng latency.
+Account for backend candidate retrieval limits. If filtering runs after fetching too few candidates, final results may fall short of the target count. Raising the candidate limit can improve post-dedup fill rate, though it also increases latency.
 
-## 12. Những sai lầm thường gặp
+## 12. Common Pitfalls
 
-### 12.1. Xóa bản ghi chỉ vì similarity cao
+### 12.1. Deleting Records Purely Because Similarity Is High
 
-Hai đoạn cùng chủ đề có thể chứa giá trị, version hoặc điều kiện khác nhau. Hãy dùng exact fingerprint để xử lý bản sao chính xác; near duplicate cần ngưỡng đã hiệu chỉnh và quy tắc giữ phiên bản.
+Two passages on the same topic can contain different values, versions, or conditions. Use exact fingerprints for exact duplicates; near duplicates require calibrated thresholds and version-preservation rules.
 
-### 12.2. Chỉ dedup ở query-time
+### 12.2. Deduplicating Only at Query Time
 
-Query-time dedup cải thiện danh sách kết quả nhưng không giảm số vector, chi phí storage hoặc chi phí embedding đã phát sinh. Nên ngăn bản sao mới ở ingestion và dùng query-time như lớp bảo vệ bổ sung.
+Query-time deduplication improves result lists but does not reduce existing vectors, storage costs, or embedding costs already incurred. Prevent new duplicates at ingestion and use query-time dedup as a complementary safeguard.
 
-### 12.3. Dùng title hoặc file name làm khóa duy nhất
+### 12.3. Using Title or Filename as a Unique Key
 
-Tên file có thể trùng nhưng nội dung khác nhau; nội dung giống nhau có thể mang tên khác nhau. Hãy dùng content fingerprint cùng source identity và metadata phù hợp.
+Filenames can collide across different content; identical content can carry different names. Use content fingerprints together with source identity and appropriate metadata.
 
-### 12.4. Gộp nội dung giữa tenant hoặc quyền truy cập
+### 12.4. Merging Content Across Tenants or Access Scopes
 
-Một canonical record dùng chung có thể làm lộ sự tồn tại hoặc metadata của tài liệu ngoài phạm vi. Dedup cần tuân thủ ranh giới tenant và authorization.
+A shared canonical record can reveal the existence or metadata of out-of-scope documents. Deduplication must respect tenant boundaries and authorization.
 
-### 12.5. Bỏ metadata của các nguồn trùng
+### 12.5. Dropping Metadata of Duplicate Sources
 
-Khi chỉ giữ một vector, không được làm mất các nguồn cần dùng cho citation, audit hoặc cập nhật. Hãy lưu mapping nhiều nguồn đến canonical content.
+When keeping a single vector, do not discard sources needed for citations, auditing, or updates. Store a many-sources-to-canonical-content mapping.
 
-### 12.6. Không xử lý bản cập nhật và xóa tài liệu
+### 12.6. Failing to Handle Document Updates and Deletions
 
-Nếu bản mới được thêm mà bản cũ vẫn active, retrieval có thể trả về thông tin lỗi thời. Cần quản lý revision, effective date, trạng thái active và quy trình xóa chunk cũ.
+If a new version is added while the old version stays active, retrieval may return stale information. Manage revisions, effective dates, active status, and cleanup of old chunks.
 
-### 12.7. Đánh giá trên dữ liệu đã bị trùng
+### 12.7. Evaluating on Duplicated Data
 
-Nếu corpus đánh giá có bản sao được tính là các mục liên quan độc lập, metric có thể không phản ánh số bằng chứng duy nhất mà người dùng nhận được. Nên gán nhãn theo tài liệu gốc hoặc nhóm nội dung.
+If an evaluation corpus counts duplicate records as independent relevant items, metrics may fail to reflect the number of unique pieces of evidence users receive. Label relevance at the canonical document or content-group level.
 
-## 13. Quy trình triển khai dedup
+## 13. Deduplication Implementation Workflow
 
-Có thể áp dụng quy trình sau:
+The following workflow can be applied:
 
-1. **Đo hiện trạng:** tính exact duplicate rate, near duplicate rate và tỷ lệ trùng trong top-k.
-2. **Xác định phạm vi:** chọn tenant, collection, source hoặc nhóm quyền được phép dedup.
-3. **Chuẩn hóa có kiểm soát:** quy định canonicalization riêng cho văn bản, code và dữ liệu có cấu trúc.
-4. **Phát hiện exact duplicate:** dùng SHA-256 hoặc fingerprint ổn định.
-5. **Phát hiện near duplicate:** tạo candidate bằng shingle, MinHash, SimHash hoặc vector similarity.
-6. **Xác minh khác biệt quan trọng:** kiểm tra version, số, ngày hiệu lực, phủ định, điều kiện và quyền truy cập.
-7. **Lưu mapping nguồn:** liên kết source reference đến canonical content.
-8. **Ngăn ghi trùng mới:** dùng unique constraint, ID ổn định và upsert/insert-if-absent đã kiểm chứng.
-9. **Làm sạch dữ liệu cũ:** chạy theo batch, có manifest và phương án rollback.
-10. **Khử trùng lặp kết quả:** lấy candidate đủ rộng, nhóm nội dung lặp và chọn final top-k.
-11. **Benchmark lại:** so sánh retrieval quality, diversity, context redundancy, storage và latency.
-12. **Theo dõi liên tục:** giám sát bản sao mới, retry, revision cũ và chất lượng danh sách kết quả.
+1. **Measure baseline:** calculate exact duplicate rate, near duplicate rate, and duplicate rate in top-k.
+2. **Define scope:** select tenant, collection, source, or permission groups eligible for deduplication.
+3. **Controlled normalization:** define canonicalization rules separately for plain text, code, and structured data.
+4. **Exact duplicate detection:** use SHA-256 or a stable fingerprint.
+5. **Near-duplicate detection:** generate candidates via shingles, MinHash, SimHash, or vector similarity.
+6. **Verify critical differences:** check versions, numbers, effective dates, negations, conditions, and access permissions.
+7. **Store source mappings:** link source references to canonical content.
+8. **Prevent new duplicate writes:** use unique constraints, stable IDs, and verified upsert/insert-if-absent behavior.
+9. **Clean legacy data:** run in batches with a manifest and rollback plan.
+10. **Deduplicate query results:** retrieve broad candidates, group duplicates, and select final top-k.
+11. **Re-benchmark:** compare retrieval quality, diversity, context redundancy, storage, and latency.
+12. **Continuous monitoring:** monitor new duplicates, retries, stale revisions, and result-list quality.
 
-Nên triển khai từng bước. Trước tiên có thể bật chế độ phát hiện và báo cáo mà chưa xóa dữ liệu. Sau khi kiểm tra false positive, mới bật ngăn ingest trùng hoặc dọn các bản sao đã xác định chắc chắn.
+Roll out incrementally. First enable detection and reporting mode without deleting data. After verifying false positives, enable duplicate ingestion prevention or clean confirmed duplicates.
 
-## 14. Checklist đánh giá dữ liệu trùng lặp
+## 14. Duplicate Data Evaluation Checklist
 
-- [ ] Đã phân biệt exact duplicate, near duplicate và tài liệu cùng chủ đề.
-- [ ] Đã xác định nguyên nhân trùng từ nguồn, extraction, chunking hay retry.
-- [ ] Có canonicalization phù hợp với văn bản, code và dữ liệu có cấu trúc.
-- [ ] Exact duplicate được nhận diện bằng fingerprint ổn định.
-- [ ] Near duplicate có candidate detection và ngưỡng được benchmark.
-- [ ] Có hard negative để kiểm tra nguy cơ gộp nhầm.
-- [ ] Dedup key tuân thủ tenant, collection và access scope.
-- [ ] Có mapping giữ lại tất cả nguồn tham chiếu cần thiết.
-- [ ] Có ID ổn định và semantics ghi/upsert đã xác minh.
-- [ ] Retry không tạo thêm vector cho cùng một chunk ngoài ý muốn.
-- [ ] Có quy trình xử lý revision và xóa tài liệu cũ.
-- [ ] Query-time dedup lấy đủ candidate trước khi chọn final top-k.
-- [ ] Có giới hạn theo parent document hoặc vùng nội dung khi phù hợp.
-- [ ] Đã đo duplicate candidates@k, unique source count và context redundancy.
-- [ ] Đã so sánh Recall@k, Precision@k, MRR/nDCG trước và sau dedup.
-- [ ] Đã đo dung lượng vector/index, chi phí ingest và search latency.
-- [ ] Có log, báo cáo và phương án rollback cho đợt làm sạch.
+- [ ] Distinguished exact duplicates, near duplicates, and same-topic documents.
+- [ ] Identified duplication sources: origin, extraction, chunking, or retries.
+- [ ] Applied appropriate canonicalization for text, code, and structured data.
+- [ ] Exact duplicates are identified using stable fingerprints.
+- [ ] Near duplicates have candidate detection and benchmarked thresholds.
+- [ ] Hard negatives exist to test risk of mistaken merging.
+- [ ] Dedup keys respect tenant, collection, and access scope.
+- [ ] Mappings preserve all necessary source references.
+- [ ] Stable IDs and write/upsert semantics are verified.
+- [ ] Retries do not unintentionally create extra vectors for the same chunk.
+- [ ] Processes exist for handling revisions and deleting outdated documents.
+- [ ] Query-time deduplication fetches enough candidates before selecting final top-k.
+- [ ] Per-parent-document or content-region limits are applied where appropriate.
+- [ ] Measured duplicate candidates@k, unique source count, and context redundancy.
+- [ ] Compared Recall@k, Precision@k, MRR/nDCG before and after deduplication.
+- [ ] Measured vector/index storage, ingestion cost, and search latency.
+- [ ] Cleanup jobs have logs, reports, and rollback plans.
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-- Dữ liệu trùng lặp có thể là bản sao chính xác, bản gần trùng hoặc tài liệu tương tự nhưng chứa khác biệt quan trọng.
-- Bản sao làm top-k bị chiếm bởi cùng nội dung, giảm độ đa dạng và khiến context RAG lặp bằng chứng.
-- Ingest lặp, ID ngẫu nhiên, retry, chunk overlap và không quản lý revision là những nguồn tạo duplicate thường gặp.
-- Exact duplicate phù hợp với fingerprint như SHA-256 sau chuẩn hóa có kiểm soát; near duplicate cần shingle, MinHash, SimHash hoặc similarity cùng bước xác minh.
-- Similarity cao không đồng nghĩa có thể xóa: cần giữ các khác biệt về version, giá trị, điều kiện, ngày hiệu lực và quyền truy cập.
-- Ingestion-time dedup giúp tiết kiệm embedding và storage; query-time dedup cải thiện danh sách kết quả; index maintenance xử lý dữ liệu lịch sử.
-- Khi gộp nội dung, phải giữ mapping đến các nguồn, citation và access scope.
-- ID ổn định và upsert đã xác minh giúp retry an toàn; content hash và chunk ID có mục đích khác nhau.
-- MMR và giới hạn theo parent document có thể tăng diversity, nhưng cần đánh giá để không loại bỏ các đoạn bổ sung hữu ích.
-- Đo duplicate rate, unique content, Recall@k, Precision@k, context redundancy, storage và latency trước/sau khi triển khai.
-
+- Duplicate data can be exact copies, near duplicates, or similar documents containing critical differences.
+- Duplicates cause top-k to be dominated by identical content, reduce diversity, and repeat evidence in RAG context.
+- Repeated ingestion, random IDs, retries, chunk overlap, and missing revision management are common sources of duplicates.
+- Exact duplicates suit fingerprints like SHA-256 after controlled normalization; near duplicates need shingles, MinHash, SimHash, or similarity plus verification.
+- High similarity does not mean safe to delete: preserve differences in versions, values, conditions, effective dates, and access permissions.
+- Ingestion-time deduplication saves embedding and storage costs; query-time deduplication improves result lists; index maintenance cleans historical data.
+- When consolidating content, preserve mappings to sources, citations, and access scope.
+- Stable IDs and verified upserts make retries safe; content hash and chunk ID serve different purposes.
+- MMR and per-parent-document limits can increase diversity, but evaluate carefully to avoid dropping useful complementary passages.
+- Measure duplicate rate, unique content, Recall@k, Precision@k, context redundancy, storage, and latency before and after deployment.

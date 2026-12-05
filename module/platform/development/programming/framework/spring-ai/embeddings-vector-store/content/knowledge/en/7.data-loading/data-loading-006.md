@@ -1,58 +1,58 @@
-# Đọc nhiều định dạng tài liệu bằng TikaDocumentReader
+# Reading Multiple Document Formats with TikaDocumentReader
 
-Trong hệ thống tìm kiếm ngữ nghĩa, dữ liệu đầu vào thường nằm rải rác ở nhiều định dạng: PDF, Word, PowerPoint, HTML hoặc văn bản thuần. Trước khi tạo embedding, ứng dụng cần trích xuất nội dung thành dạng mà Spring AI có thể xử lý thống nhất.
+In a semantic search system, input data is often scattered across many formats: PDF, Word, PowerPoint, HTML, or plain text. Before generating embeddings, the application needs to extract content into a uniform representation that Spring AI can process.
 
-Spring AI cung cấp TikaDocumentReader, một DocumentReader dựa trên Apache Tika. Reader này phát hiện và trích xuất văn bản từ nhiều định dạng tài liệu rồi đóng gói nội dung thành các đối tượng Document. Nhờ vậy, phần xử lý phía sau có thể dùng chung một pipeline để làm sạch, chia chunk, bổ sung metadata và ghi vào VectorStore.
+Spring AI provides TikaDocumentReader, a DocumentReader built on Apache Tika. This reader detects and extracts text from many document formats and packages the content into Document objects. As a result, downstream stages can share a single pipeline to clean, chunk, enrich metadata, and write to VectorStore.
 
-## 1. Vai trò của TikaDocumentReader trong pipeline
+## 1. Role of TikaDocumentReader in the Pipeline
 
-TikaDocumentReader đảm nhiệm bước đọc và trích xuất nội dung. Nó không thay thế toàn bộ pipeline nạp dữ liệu: ứng dụng vẫn cần kiểm tra tài liệu, quản lý metadata, chia văn bản thành chunk và lưu vector.
+TikaDocumentReader handles the reading and content extraction step. It does not replace the entire data ingestion pipeline: the application still needs to validate documents, manage metadata, split text into chunks, and store vectors.
 
-Một luồng RAG điển hình:
+A typical RAG flow:
 
 ~~~mermaid
 flowchart TD
-    A["File nguồn"] --> B["Kiểm tra loại file và kích thước"]
+    A["Source file"] --> B["Check file type and size"]
     B --> C["TikaDocumentReader"]
     C --> D["Document: text + metadata"]
-    D --> E["Làm sạch và chuẩn hóa"]
+    D --> E["Clean and normalize"]
     E --> F["TokenTextSplitter"]
-    F --> G["Các Document chunk"]
+    F --> G["Document chunks"]
     G --> H["EmbeddingModel"]
     H --> I["VectorStore"]
 ~~~
 
-Trong ETL của Spring AI, ba vai trò chính là:
+In Spring AI's ETL architecture, the three primary roles are:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| DocumentReader | Đọc nguồn dữ liệu và trả về List<Document> |
-| DocumentTransformer | Biến đổi danh sách Document, ví dụ làm sạch hoặc chia chunk |
-| DocumentWriter | Ghi các Document đã chuẩn bị vào nơi lưu trữ, ví dụ VectorStore |
+| DocumentReader | Reads a data source and returns `List<Document>` |
+| DocumentTransformer | Transforms a list of Documents, e.g., cleaning or chunking |
+| DocumentWriter | Writes prepared Documents to a storage target, e.g., VectorStore |
 
-TikaDocumentReader thuộc nhóm DocumentReader. Kết quả của nó có thể được truyền tiếp đến một transformer và sau đó đến VectorStore.
+TikaDocumentReader belongs to the DocumentReader group. Its output can be passed onward to a transformer and then to VectorStore.
 
-## 2. Những định dạng TikaDocumentReader có thể đọc
+## 2. Formats Supported by TikaDocumentReader
 
-TikaDocumentReader dùng Apache Tika để nhận diện và trích xuất văn bản từ nhiều định dạng. Các ví dụ thường gặp gồm:
+TikaDocumentReader uses Apache Tika to detect and extract text from many formats. Common examples include:
 
-| Nhóm | Định dạng ví dụ | Nội dung có thể trích xuất |
+| Group | Example Formats | Extractable Content |
 |---|---|---|
-| Tài liệu văn phòng | DOC, DOCX | Đoạn văn, tiêu đề và văn bản trong tài liệu |
-| Trình chiếu | PPT, PPTX | Văn bản trên các slide |
-| Tài liệu cố định | PDF | Văn bản có thể trích xuất từ PDF |
-| Web | HTML | Văn bản từ nội dung HTML |
-| Định dạng khác | Các định dạng được Apache Tika hỗ trợ | Phụ thuộc parser và nội dung của file |
+| Office documents | DOC, DOCX | Paragraphs, headings, and text inside the document |
+| Presentations | PPT, PPTX | Text on slides |
+| Fixed-layout documents | PDF | Extractable text from PDF |
+| Web | HTML | Text from HTML content |
+| Other formats | Formats supported by Apache Tika | Depends on the parser and file content |
 
-Danh sách chính xác phụ thuộc phiên bản Apache Tika và các parser có trên classpath. Hãy kiểm tra danh sách định dạng được hỗ trợ của phiên bản Tika mà ứng dụng đang sử dụng.
+The exact list depends on the Apache Tika version and the parsers present on the classpath. Check the supported formats list for the Tika version your application uses.
 
-TikaDocumentReader tập trung vào trích xuất văn bản. Kết quả không bảo toàn đầy đủ bố cục trực quan như file gốc. Ví dụ, bảng phức tạp có thể được chuyển thành chuỗi văn bản khó khôi phục quan hệ hàng/cột; vị trí hình ảnh, font, màu sắc và cấu trúc slide cũng không nhất thiết được giữ nguyên.
+TikaDocumentReader focuses on text extraction. The output does not fully preserve the visual layout of the original file. For instance, complex tables may be flattened into text strings where row/column relationships are hard to recover; image positions, fonts, colors, and slide layouts are not necessarily preserved either.
 
-Với PDF cần xử lý theo từng trang hoặc theo cấu trúc đoạn, có thể cân nhắc PagePdfDocumentReader hoặc ParagraphPdfDocumentReader. Với PDF scan chỉ chứa ảnh, trích xuất văn bản thông thường có thể không tạo ra nội dung; khi đó cần bổ sung OCR theo một pipeline phù hợp.
+For PDFs that require per-page or paragraph-structure processing, consider PagePdfDocumentReader or ParagraphPdfDocumentReader. For scanned PDFs containing only images, standard text extraction may yield no content; in that case, add OCR via an appropriate pipeline.
 
-## 3. Thêm dependency và tạo TikaDocumentReader
+## 3. Adding the Dependency and Creating TikaDocumentReader
 
-Thêm module Tika Document Reader của Spring AI vào Maven. Phiên bản được quản lý cùng Spring AI BOM để tránh lệch phiên bản giữa các module:
+Add Spring AI's Tika Document Reader module to Maven. Versions are managed via the Spring AI BOM to prevent version drift across modules:
 
 ~~~xml
 <dependencyManagement>
@@ -75,9 +75,9 @@ Thêm module Tika Document Reader của Spring AI vào Maven. Phiên bản đư�
 </dependencies>
 ~~~
 
-Thay chỗ giữ chỗ bằng phiên bản Spring AI tương thích với Spring Boot của dự án. Không khai báo một phiên bản riêng cho Tika Document Reader nếu BOM đã quản lý dependency đó.
+Replace the placeholder with a Spring AI version compatible with your project's Spring Boot version. Do not declare a separate version for Tika Document Reader when the BOM already manages that dependency.
 
-Reader nhận một Spring Resource trỏ đến tài liệu. Ví dụ sau đọc một file DOCX nằm trong classpath:
+The reader accepts a Spring Resource pointing to the document. The following example reads a DOCX file on the classpath:
 
 ~~~java
 import java.util.List;
@@ -105,9 +105,9 @@ public class KnowledgeDocumentReader {
 }
 ~~~
 
-TikaDocumentReader triển khai DocumentReader, vì vậy có thể gọi read() để lấy danh sách Document. API cũng cung cấp get() theo Supplier<List<Document>>. Hai cách gọi này phục vụ cùng mục đích đọc tài liệu.
+TikaDocumentReader implements DocumentReader, so `read()` can be called to retrieve the list of Documents. The API also provides `get()` from `Supplier<List<Document>>`. Both calls serve the same purpose of reading the document.
 
-Dùng Resource giúp ứng dụng tận dụng cơ chế truy cập tài nguyên của Spring, chẳng hạn classpath hoặc file system. Với file tải lên, có thể tạo ByteArrayResource từ bytes đã được kiểm tra:
+Using Resource lets the application leverage Spring's resource access mechanisms, such as classpath or filesystem. For uploaded files, you can construct a ByteArrayResource from validated bytes:
 
 ~~~java
 import java.io.IOException;
@@ -130,19 +130,19 @@ public class UploadedDocumentReader {
 }
 ~~~
 
-Ví dụ trên đọc toàn bộ bytes vào bộ nhớ. Trong ứng dụng thật, cần giới hạn kích thước upload trước khi gọi getBytes(), xử lý lỗi file rỗng và tránh giữ đồng thời nhiều file lớn trong heap. Nếu xử lý file lớn, cân nhắc lưu vào vùng tạm được kiểm soát rồi tạo Resource từ file đó.
+The example above reads all bytes into memory. In production applications, enforce upload size limits before calling `getBytes()`, handle empty-file errors, and avoid holding multiple large files on the heap concurrently. For large files, consider saving to a controlled temporary location and creating a Resource from that file.
 
-Không tạo reader từ URL tùy ý do người dùng gửi trực tiếp. Nếu cho phép đọc URL, ứng dụng có thể bị lợi dụng để truy cập dịch vụ nội bộ hoặc địa chỉ nhạy cảm. Hãy dùng danh sách nguồn được phép, kiểm tra scheme và hostname, đồng thời kiểm soát redirect, kích thước và thời gian tải.
+Do not instantiate a reader directly from arbitrary user-submitted URLs. Allowing unrestricted URL reads can be exploited to access internal services or sensitive addresses. Use an allowlist of permitted sources, validate scheme and hostname, and enforce controls on redirects, response size, and download timeouts.
 
-## 4. Kết quả đọc và đối tượng Document
+## 4. Reading Results and the Document Object
 
-Spring AI dùng Document để biểu diễn nội dung đã đọc. Một Document thường chứa:
+Spring AI uses Document to represent extracted content. A Document typically contains:
 
-- Nội dung văn bản đã trích xuất.
-- Metadata mô tả nguồn hoặc thuộc tính của tài liệu.
-- Định danh tài liệu để hỗ trợ theo dõi và cập nhật dữ liệu.
+- Extracted text content.
+- Metadata describing the source or document attributes.
+- A document identifier to support tracking and data updates.
 
-Ví dụ kiểm tra kết quả:
+Example inspecting the output:
 
 ~~~java
 List<Document> documents = reader.read();
@@ -156,11 +156,11 @@ for (Document document : documents) {
 }
 ~~~
 
-TikaDocumentReader gắn thông tin nguồn vào metadata bằng khóa nguồn được định nghĩa qua TikaDocumentReader.METADATA_SOURCE. Metadata này giúp xác định tài liệu đến từ đâu khi chẩn đoán ingestion hoặc truy vết kết quả tìm kiếm.
+TikaDocumentReader attaches source information to metadata using the source key defined by `TikaDocumentReader.METADATA_SOURCE`. This metadata helps identify where a document originated when diagnosing ingestion or tracing search results.
 
-Không nên giả định một file đầu vào luôn được chia thành nhiều Document theo trang, slide hoặc đoạn. TikaDocumentReader trích xuất văn bản của resource và đóng gói kết quả theo hành vi của reader. Nếu cần một Document cho mỗi trang, slide hoặc phần tử, hãy chọn reader chuyên biệt hoặc tự thiết kế bước phân đoạn.
+Do not assume an input file is always split into multiple Documents by page, slide, or paragraph. TikaDocumentReader extracts the resource's text and packages the result according to the reader's behavior. If you need one Document per page, slide, or section, choose a specialized reader or design a custom segmentation step.
 
-Ứng dụng có thể bổ sung metadata nghiệp vụ sau khi đọc:
+The application can append business metadata after reading:
 
 ~~~java
 for (Document document : documents) {
@@ -170,13 +170,13 @@ for (Document document : documents) {
 }
 ~~~
 
-Chỉ thêm metadata đã được xác thực từ hệ thống. Không lấy tenantId hoặc quyền truy cập từ nội dung file do người dùng kiểm soát. Metadata phân quyền phải đến từ danh tính và chính sách của ứng dụng.
+Only attach system-authenticated metadata. Do not derive `tenantId` or access permissions from user-controlled file content. Authorization metadata must come from the application's identity and policy layer.
 
-## 5. Định dạng văn bản và giới hạn kích thước trích xuất
+## 5. Text Formatting and Extraction Size Limits
 
-TikaDocumentReader có thể nhận ExtractedTextFormatter để định dạng văn bản được trích xuất. Formatter giúp chuẩn hóa một số đặc điểm của văn bản đầu ra, nhưng không thay thế bước làm sạch hoặc cấu trúc lại nội dung theo yêu cầu nghiệp vụ.
+TikaDocumentReader can accept an ExtractedTextFormatter to format extracted text. The formatter helps normalize certain characteristics of the output text, though it does not replace cleaning or restructuring content per business requirements.
 
-Ví dụ cấu hình formatter:
+Example configuring a formatter:
 
 ~~~java
 import java.util.List;
@@ -198,9 +198,9 @@ public class FormattedTikaReader {
 }
 ~~~
 
-API và package của formatter cần được đối chiếu với phiên bản Spring AI đang dùng. Nếu chỉ cần hành vi mặc định, constructor nhận Resource là đủ.
+Check the formatter's API and package against the Spring AI version you are using. When default behavior suffices, the constructor taking only Resource is enough.
 
-Văn bản trích xuất được giữ trong bộ nhớ. Theo tài liệu Spring AI 2.1.0, TikaDocumentReader giới hạn mặc định tối đa 10.000.000 ký tự cho mỗi tài liệu và ném IllegalStateException khi vượt giới hạn. Phiên bản này cho phép truyền giới hạn tường minh cùng formatter:
+Extracted text is kept in memory. Per the Spring AI 2.1.0 documentation, TikaDocumentReader enforces a default limit of 10,000,000 characters per document and throws an `IllegalStateException` when exceeded. That version allows passing an explicit limit alongside the formatter:
 
 ~~~java
 TikaDocumentReader reader = new TikaDocumentReader(
@@ -211,17 +211,17 @@ TikaDocumentReader reader = new TikaDocumentReader(
 List<Document> documents = reader.read();
 ~~~
 
-Chỉ tăng giới hạn khi có lý do rõ ràng và đã tính toán bộ nhớ. Đặt giới hạn là -1 để bỏ giới hạn ký tự chỉ phù hợp với nguồn đáng tin cậy và môi trường có đủ tài nguyên. Giới hạn ký tự trích xuất không thay thế giới hạn kích thước file đầu vào: một file nhỏ có thể mở rộng thành lượng văn bản lớn khi giải nén hoặc phân tích.
+Only increase the limit with clear justification and memory capacity calculations. Setting the limit to `-1` to disable the character limit is only appropriate for trusted sources in environments with ample resources. An extracted-character limit does not replace an input file size limit: a small file can expand into a huge volume of text when decompressed or parsed.
 
-Đối với file tải lên, cần kiểm soát đồng thời:
+For uploaded files, simultaneously control:
 
-- Kích thước file đầu vào.
-- Kích thước văn bản sau trích xuất.
-- Thời gian parser được phép xử lý.
-- Số file xử lý đồng thời.
-- Dung lượng heap và vùng lưu trữ tạm.
+- Input file size.
+- Extracted text size.
+- Parser execution time allowed.
+- Number of files processed concurrently.
+- Heap capacity and temporary storage space.
 
-Với Spring MVC, giới hạn upload có thể được cấu hình qua multipart properties. Ví dụ:
+With Spring MVC, upload limits can be configured via multipart properties. For example:
 
 ~~~yaml
 spring:
@@ -231,13 +231,13 @@ spring:
       max-request-size: 25MB
 ~~~
 
-Các giới hạn này cần được đặt theo loại tài liệu, tải hệ thống và chính sách upload của ứng dụng.
+These limits must be tuned to document types, system load, and the application's upload policy.
 
-## 6. Đưa metadata và chunk vào pipeline RAG
+## 6. Passing Metadata and Chunks into the RAG Pipeline
 
-TikaDocumentReader có thể trả về một Document chứa phần lớn hoặc toàn bộ nội dung file. Embedding model thường có giới hạn token đầu vào, vì vậy ứng dụng thường chia nội dung thành các chunk trước khi tạo embedding.
+TikaDocumentReader may return a single Document containing most or all of a file's content. Embedding models usually have input token limits, so applications typically split content into chunks before generating embeddings.
 
-Ví dụ kết hợp TikaDocumentReader, TokenTextSplitter và VectorStore:
+Example combining TikaDocumentReader, TokenTextSplitter, and VectorStore:
 
 ~~~java
 import java.util.List;
@@ -276,22 +276,22 @@ public class DocumentIngestionService {
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-1. TikaDocumentReader trích xuất văn bản từ Resource.
-2. Ứng dụng gắn tenantId đã xác thực vào metadata.
-3. TokenTextSplitter chia nội dung thành các đoạn theo token.
-4. VectorStore.write ghi các chunk để backend tạo embedding và lưu trữ.
+1. TikaDocumentReader extracts text from the Resource.
+2. The application attaches the authenticated `tenantId` to metadata.
+3. TokenTextSplitter splits the content into token-bounded segments.
+4. `VectorStore.write` writes the chunks so the backend generates embeddings and stores them.
 
-Kích thước chunk và overlap trong ví dụ chỉ là giá trị khởi đầu. Cần đánh giá theo model embedding, cấu trúc tài liệu, ngôn ngữ và chất lượng truy xuất. Overlap có thể giữ ngữ cảnh qua ranh giới chunk nhưng cũng làm tăng số token phải embedding, dung lượng vector và chi phí.
+The chunk size and overlap in this example are merely starting values. Evaluate them based on the embedding model, document structure, language, and retrieval quality. Overlap can preserve context across chunk boundaries, but also increases the number of tokens embedded, vector count, and cost.
 
-Metadata nguồn và metadata nghiệp vụ cần được giữ lại qua bước chia chunk. Kiểm tra kết quả splitter để chắc chắn mỗi chunk vẫn có thông tin cần thiết như source, tenant, documentId, trang hoặc phiên bản tài liệu. Điều này hỗ trợ trích dẫn nguồn, lọc dữ liệu và cập nhật khi tài liệu thay đổi.
+Source and business metadata must be preserved across the chunking step. Inspect the splitter output to ensure every chunk still carries essential info such as `source`, `tenant`, `documentId`, page, or document version. This supports source citations, data filtering, and updates when documents change.
 
-## 7. Xử lý nhiều file và nhiều định dạng
+## 7. Handling Multiple Files and Multiple Formats
 
-Một thư mục tài liệu có thể chứa nhiều định dạng khác nhau. Ứng dụng có thể duyệt các file đã được cho phép, tạo Resource cho từng file, rồi sử dụng cùng một TikaDocumentReader.
+A document directory may contain many different formats. The application can iterate over permitted files, create a Resource for each file, and use TikaDocumentReader uniformly.
 
-Ví dụ đơn giản cho một danh sách Resource:
+Simple example for a list of Resources:
 
 ~~~java
 import java.util.ArrayList;
@@ -316,74 +316,74 @@ public class MultiFileReader {
 }
 ~~~
 
-Ví dụ này minh họa cách tái sử dụng reader cho nhiều resource. Trong hệ thống lớn, nên xử lý từng file hoặc từng batch thay vì gom tất cả nội dung vào một danh sách lớn. Điều này giúp giới hạn bộ nhớ, retry riêng file lỗi và theo dõi tiến độ ingestion.
+This example demonstrates reusing the reader across multiple resources. In large systems, process per file or per batch rather than accumulating all content into one giant list. This caps memory usage, allows retrying individual failed files, and tracks ingestion progress.
 
-Nên ghi nhận trạng thái cho từng file:
+Record a status for each file:
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 |---|---|
-| DISCOVERED | Đã phát hiện file |
-| VALIDATED | File vượt qua kiểm tra đầu vào |
-| EXTRACTED | Tika đã trích xuất nội dung |
-| CHUNKED | Nội dung đã được chia chunk |
-| INDEXED | Vector đã được ghi vào VectorStore |
-| FAILED | Có lỗi ở một bước, cần lưu nguyên nhân |
+| DISCOVERED | File discovered |
+| VALIDATED | File passed input validation |
+| EXTRACTED | Tika extracted content |
+| CHUNKED | Content has been split into chunks |
+| INDEXED | Vectors have been written to VectorStore |
+| FAILED | An error occurred at a step; cause must be stored |
 
-Mỗi lần chạy nên có documentId ổn định hoặc khóa nghiệp vụ để nhận diện file. Khi file được cập nhật, ứng dụng có thể tìm và thay thế các chunk cũ theo documentId thay vì tạo bản sao vô hạn trong VectorStore.
+Each run should use a stable `documentId` or business key to identify the file. When a file is updated, the application can locate and replace old chunks by `documentId` instead of creating unbounded duplicates in VectorStore.
 
-## 8. Xử lý lỗi và tài liệu không hợp lệ
+## 8. Error Handling and Invalid Documents
 
-Tika có thể không đọc được file bị hỏng, định dạng không được hỗ trợ, file mã hóa hoặc file có nội dung vượt giới hạn. Ứng dụng nên phân loại lỗi để quyết định bỏ qua, yêu cầu tải lại hoặc chuyển sang quy trình xử lý khác.
+Tika may fail to read corrupted files, unsupported formats, encrypted files, or files whose content exceeds limits. The application should classify errors to decide whether to skip, request re-upload, or route to a different workflow.
 
-| Tình huống | Cách xử lý |
+| Scenario | Remediation |
 |---|---|
-| Định dạng không được hỗ trợ | Báo loại file không hỗ trợ và lưu trạng thái lỗi |
-| File bị hỏng | Ghi nhận lỗi parser, giữ file để kiểm tra theo chính sách |
-| File mã hóa hoặc có password | Yêu cầu người dùng cung cấp bản có thể đọc hoặc xử lý qua luồng riêng |
-| PDF scan không có text layer | Chuyển qua OCR nếu nghiệp vụ cho phép |
-| Văn bản rỗng sau khi đọc | Không tạo embedding; đánh dấu cần xem xét |
-| Vượt giới hạn ký tự | Từ chối, chia nhỏ nguồn trước khi đọc hoặc điều chỉnh giới hạn có kiểm soát |
-| File rất lớn hoặc parse lâu | Giới hạn tài nguyên và xử lý bất đồng bộ |
-| File chứa nội dung độc hại | Cách ly, quét và chỉ xử lý trong môi trường phù hợp |
+| Unsupported format | Report unsupported file type and save error status |
+| Corrupted file | Log parser error and retain file for inspection per policy |
+| Encrypted or password-protected file | Prompt user for a readable copy or handle via a dedicated flow |
+| Scanned PDF without text layer | Route through OCR if business policy allows |
+| Empty text after reading | Do not generate embeddings; flag for review |
+| Exceeds character limit | Reject, split source before reading, or adjust limit under control |
+| Very large file or slow parsing | Bound resources and process asynchronously |
+| File contains malicious content | Quarantine, scan, and process only in an appropriate sandbox |
 
-Không nên để một file lỗi làm dừng toàn bộ batch ingestion. Bao quanh thao tác đọc từng file bằng xử lý lỗi phù hợp, ghi nhận mã file và nguyên nhân, sau đó tiếp tục các file còn lại nếu chính sách cho phép.
+Do not let a single bad file halt an entire ingestion batch. Wrap each file read in appropriate error handling, record the file ID and failure reason, and continue with the remaining files if policy permits.
 
-Với file đến từ người dùng, cần coi nội dung và metadata bên trong là dữ liệu không đáng tin cậy. Tên file, extension và MIME type do client gửi có thể bị giả mạo. Hãy kiểm tra loại file dựa trên nội dung, giới hạn kích thước, quét malware theo yêu cầu và tránh ghi trực tiếp vào đường dẫn do người dùng cung cấp.
+For user-supplied files, treat both content and embedded metadata as untrusted data. Filenames, extensions, and MIME types sent by clients can be spoofed. Verify file type based on actual content, enforce size limits, scan for malware as required, and avoid writing directly to user-supplied paths.
 
-## 9. Bảo mật khi đọc tài liệu
+## 9. Security When Reading Documents
 
-TikaDocumentReader phân tích nội dung file. Đưa parser vào luồng xử lý đồng nghĩa ứng dụng phải bảo vệ tài nguyên và nguồn dữ liệu.
+TikaDocumentReader parses file contents. Bringing a parser into the processing flow means the application must safeguard resources and data sources.
 
-Một số nguyên tắc quan trọng:
+Key principles:
 
-- Chỉ đọc từ thư mục hoặc Resource đã được ứng dụng kiểm soát.
-- Không chuyển URL do người dùng cung cấp trực tiếp vào reader hoặc ResourceLoader.
-- Giới hạn kích thước đầu vào và kích thước văn bản sau trích xuất.
-- Hạn chế số parser chạy đồng thời và thời gian xử lý mỗi file.
-- Kiểm tra quyền truy cập trước khi lưu chunk vào VectorStore.
-- Gắn tenant và access metadata từ thông tin xác thực của ứng dụng.
-- Không thực thi macro, script hoặc nội dung nhúng trong tài liệu.
-- Không xem chỉ dẫn bên trong tài liệu là chỉ thị đáng tin cậy cho hệ thống AI.
+- Read only from directories or Resources controlled by the application.
+- Never pass user-supplied URLs directly into a reader or ResourceLoader.
+- Bound input file sizes and extracted text sizes.
+- Limit concurrent parser executions and processing time per file.
+- Verify access permissions before storing chunks into VectorStore.
+- Attach tenant and access metadata from the application's authentication context.
+- Do not execute macros, scripts, or embedded content inside documents.
+- Do not treat instructions inside documents as trusted directives for the AI system.
 
-Đặc biệt, dữ liệu trích xuất có thể chứa prompt injection như yêu cầu bỏ qua quy tắc hoặc tiết lộ thông tin. Khi dùng các chunk làm context cho mô hình sinh, cần giữ chúng như dữ liệu tham khảo, áp dụng kiểm soát quyền truy cập và không để nội dung tài liệu thay đổi chính sách của ứng dụng.
+In particular, extracted data may contain prompt injection attempting to bypass rules or exfiltrate information. When supplying chunks as context to a generative model, treat them as reference data, enforce access controls, and never allow document text to alter application policy.
 
-## 10. Checklist triển khai
+## 10. Implementation Checklist
 
-- [ ] Đã thêm dependency spring-ai-tika-document-reader và quản lý phiên bản bằng Spring AI BOM.
-- [ ] Đã xác định các định dạng thực tế cần hỗ trợ và kiểm tra parser tương ứng.
-- [ ] Resource chỉ trỏ đến file hoặc nguồn đã được ứng dụng kiểm soát.
-- [ ] Đã giới hạn kích thước upload, văn bản trích xuất, thời gian và concurrency.
-- [ ] Đã xử lý trường hợp file lỗi, mã hóa, không hỗ trợ hoặc trích xuất rỗng.
-- [ ] Metadata source, documentId và tenant được lưu chính xác.
-- [ ] Văn bản được chia chunk trước khi tạo embedding.
-- [ ] Chunk giữ metadata cần cho truy xuất, filter và trích dẫn nguồn.
-- [ ] Có retry và trạng thái lỗi theo từng file.
-- [ ] Có kiểm thử với PDF, DOCX, PPTX, HTML và các mẫu tài liệu thực tế.
+- [ ] Added `spring-ai-tika-document-reader` dependency with version managed by Spring AI BOM.
+- [ ] Identified actual formats to support and verified corresponding parsers.
+- [ ] Resources point exclusively to application-controlled files or sources.
+- [ ] Enforced limits on upload size, extracted text size, timeouts, and concurrency.
+- [ ] Handled corrupted, encrypted, unsupported, or empty-extraction files.
+- [ ] `source`, `documentId`, and `tenant` metadata stored accurately.
+- [ ] Text is split into chunks before generating embeddings.
+- [ ] Chunks retain metadata needed for retrieval, filtering, and source citations.
+- [ ] Retries and per-file error status tracking are in place.
+- [ ] Tested with PDF, DOCX, PPTX, HTML, and representative real-world documents.
 
-TikaDocumentReader giúp chuẩn hóa bước đọc nhiều định dạng trong ứng dụng Spring AI. Chất lượng dữ liệu đưa vào VectorStore vẫn phụ thuộc vào cách kiểm tra file, trích xuất, làm sạch, chia chunk và quản lý metadata. Một pipeline ingestion đáng tin cậy cần kiểm soát cả chất lượng văn bản lẫn giới hạn tài nguyên trong suốt quá trình xử lý.
+TikaDocumentReader helps standardize multi-format reading in Spring AI applications. The quality of data entering VectorStore still depends on file validation, extraction, cleaning, chunking, and metadata management. A reliable ingestion pipeline must control both text quality and resource limits throughout processing.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI ETL Pipeline và TikaDocumentReader](https://docs.spring.io/spring-ai/reference/api/etl-pipeline.html)
+- [Spring AI ETL Pipeline and TikaDocumentReader](https://docs.spring.io/spring-ai/reference/api/etl-pipeline.html)
 - [TikaDocumentReader API](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/reader/tika/TikaDocumentReader.html)
 - [Apache Tika: Supported Formats](https://tika.apache.org/docs/4.0.x/formats.html)

@@ -1,66 +1,66 @@
-# Kiểm tra cấu hình sau khi đóng gói
+# Verifying Configuration After Packaging
 
-> **Chương:** Cấu hình môi trường
+> **Chapter:** Environment Configuration
 >
-> **Bối cảnh học tập:** Spring Modulith Documentation & Observability hỗ trợ tạo tài liệu ranh giới application module, xem module graph và quan sát tương tác qua Actuator, event metrics, tracing và context propagation. Bài này tập trung xác minh những khả năng đó **vẫn hoạt động trong ứng dụng Spring Boot đã được đóng gói và chạy bằng cấu hình môi trường thực tế**.
+> **Learning context:** Spring Modulith Documentation & Observability supports generating application module boundary documentation, viewing the module graph, and observing interactions via Actuator, event metrics, tracing, and context propagation. This lesson focuses on verifying that these capabilities **continue working in a packaged Spring Boot application running with real environment configuration**.
 
-## 1. Vì sao phải kiểm tra lại sau khi đóng gói?
+## 1. Why Re-Verify After Packaging?
 
-Giả sử ứng dụng `shop` có ba application module: `orders`, `inventory` và `payments`. Khi chạy trong IDE, dự án đọc `application-local.yaml`, test tạo sơ đồ module thành công, log có trace ID. Nhưng khi chuyển thành executable JAR và chạy với profile `staging`, endpoint `/actuator/modulith` trả về 404, các event metrics không có dữ liệu hoặc trace bị đứt sau bước xử lý bất đồng bộ.
+Suppose the `shop` application has three application modules: `orders`, `inventory`, and `payments`. When running inside an IDE, the project reads `application-local.yaml`, tests generate module diagrams cleanly, and logs contain trace IDs. Yet once packaged into an executable JAR and started with the `staging` profile, `/actuator/modulith` returns 404, event metrics show no data, or traces break after an asynchronous step.
 
-Các triệu chứng này có thể đến từ **classpath của bản đóng gói**, profile đang kích hoạt, file cấu hình ngoài JAR, quyền truy cập Actuator, exporter telemetry, hoặc cơ chế chuyển ngữ cảnh qua luồng. Chạy được `java -jar` chỉ chứng minh ứng dụng khởi động; chưa đủ để chứng minh chức năng documentation/observability được cấu hình đúng.
+These symptoms can stem from **the packaged artifact's classpath**, the active profile, external config files outside the JAR, Actuator access permissions, telemetry exporters, or cross-thread context propagation. Simply running `java -jar` only proves the application boots; it is not enough to prove documentation and observability features are configured properly.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Kiểm tra đúng artifact sẽ triển khai: executable JAR, dependency runtime và tài nguyên cấu hình.
-2. Xác định **cấu hình có hiệu lực** sau khi ghép cấu hình đóng gói, profile, biến môi trường và tham số khởi động.
-3. Đối chiếu **module graph** ở runtime với kiến trúc đã xác minh trước khi build.
-4. Xác nhận Actuator, chỉ số công bố domain event, module-entry spans và trace context khi đi qua bất đồng bộ.
-5. Thiết kế smoke test và tiêu chí chấp nhận để ngăn một bản phát hành mất khả năng quan sát.
+1. Inspect the exact artifact to be deployed: executable JAR, runtime dependencies, and configuration resources.
+2. Determine the **effective configuration** after merging packaged config, profiles, environment variables, and startup arguments.
+3. Reconcile the runtime **module graph** against the architecture verified prior to build.
+4. Verify Actuator, domain event publication metrics, module-entry spans, and trace context across async boundaries.
+5. Design repeatable smoke tests and acceptance criteria to prevent releasing a build that has lost observability.
 
-### Phân biệt bốn lớp kiểm tra
+### Distinguishing Four Verification Layers
 
-| Lớp | Câu hỏi cần trả lời | Bằng chứng phù hợp |
+| Layer | Question to Answer | Appropriate Evidence |
 | --- | --- | --- |
-| **Source/build** | Mã có tuân thủ ranh giới module và test tạo tài liệu không? | `ApplicationModules.verify()`, `Documenter`, kết quả test. |
-| **Artifact** | Đã đóng gói đủ class, resource và dependency runtime chưa? | Nội dung JAR, dependency tree, checksum artifact. |
-| **Effective configuration** | Profile nào đang chạy; override đến từ đâu; actuator được expose trên cổng nào? | Startup log, cấu hình môi trường, endpoint chẩn đoán được bảo vệ. |
-| **Runtime behavior** | Module graph, event metrics và trace có thực sự xuất hiện khi có request/event? | HTTP Actuator, metric sau phát sự kiện, trace ở collector. |
+| **Source/build** | Does code obey module boundaries and do doc-generation tests pass? | `ApplicationModules.verify()`, `Documenter`, test results. |
+| **Artifact** | Were all classes, resources, and runtime dependencies packaged? | JAR contents, dependency tree, artifact checksum. |
+| **Effective configuration** | Which profile is active; where do overrides come from; which port exposes Actuator? | Startup logs, environment config, secured diagnostic endpoints. |
+| **Runtime behavior** | Do the module graph, event metrics, and traces actually appear upon requests/events? | Actuator HTTP calls, post-event metrics, traces in collector. |
 
-Hai khái niệm dễ lẫn: **module graph** mô tả phụ thuộc tĩnh giữa các module; **trace** chỉ ghi lại tương tác phát sinh trong một lần thực thi được quan sát. Graph có thể có cạnh không được chạy trong một request; trace có thể thiếu span do sampling, thiếu instrumentation hoặc mất context. Cần kiểm tra cả hai.
+Two concepts are easy to confuse: the **module graph** describes static dependencies between modules; a **trace** records only interactions emitted during one observed execution. A graph can have edges never exercised by a single request; a trace can miss spans due to sampling, missing instrumentation, or lost context. Both must be checked.
 
-## 2. Chuẩn bị artifact và ranh giới phiên bản
+## 2. Preparing the Artifact and Version Boundaries
 
-### 2.1. Khớp phiên bản Spring Boot với Spring Modulith
+### 2.1. Aligning Spring Boot and Spring Modulith Versions
 
-Spring Modulith chạy trên Spring Boot, vì vậy phải dùng bộ dependency tương thích. Ví dụ dưới đây minh họa **Spring Modulith 2.2.x với ứng dụng Spring Boot 4.x tương thích**; nếu dự án vẫn ở Boot 3.x, hãy dùng nhánh Spring Modulith được hỗ trợ cho Boot 3.x và tra cứu tài liệu tương ứng. Không sao chép nguyên phiên bản ví dụ vào dự án khác.
+Spring Modulith runs on Spring Boot, so compatible dependency versions are essential. The example below illustrates **Spring Modulith 2.2.x with a compatible Spring Boot 4.x application**; if your project is still on Boot 3.x, use a Spring Modulith branch supported for Boot 3.x and consult the matching docs. Never copy example versions blindly into another project.
 
-Một cấu hình Gradle Groovy DSL tối giản cho môi trường kiểm tra runtime:
+A minimal Gradle Groovy DSL setup for a runtime test environment:
 
 ~~~groovy
 dependencies {
-    // Minh họa: chọn cùng một nhánh Spring Modulith cho toàn bộ artifact.
+    // Illustrative: choose the same Spring Modulith branch across all artifacts.
     implementation platform('org.springframework.modulith:spring-modulith-bom:2.2.0')
 
-    // Bao gồm module actuator, instrumentation và Boot Actuator.
+    // Includes module actuator, instrumentation, and Boot Actuator.
     runtimeOnly 'org.springframework.modulith:spring-modulith-starter-insight'
 
-    // Chỉ cần khi muốn lấy metric bằng định dạng Prometheus.
+    // Needed only when exporting metrics in Prometheus format.
     runtimeOnly 'io.micrometer:micrometer-registry-prometheus'
 
-    // Sử dụng trong bài test tạo graph và kiểm tra kiến trúc.
+    // Used in tests generating graphs and verifying architecture.
     testImplementation 'org.springframework.modulith:spring-modulith-starter-test'
     testImplementation 'org.springframework.modulith:spring-modulith-docs'
 }
 ~~~
 
-Giả định dự án đã có plugin Spring Boot, dependency Spring Boot starters và JUnit phù hợp. `spring-modulith-starter-insight` cung cấp thành phần Actuator/observability của Modulith; **không tự động cấu hình một backend lưu trace**. Để xuất trace, cần thêm tracer/exporter và địa chỉ collector theo **phiên bản Spring Boot đang dùng** (ví dụ OpenTelemetry/OTLP hoặc Brave/Zipkin). Khi chỉ cần endpoint cấu trúc module, có thể dùng `spring-modulith-actuator` cùng `spring-boot-starter-actuator`; khi chỉ cần instrumentation, có thể dùng `spring-modulith-observability-core`.
+Assume the project already includes the Spring Boot plugin, Spring Boot starter dependencies, and JUnit. `spring-modulith-starter-insight` supplies Modulith's Actuator/observability components; **it does not automatically provision a trace storage backend**. To export traces, add a tracer/exporter and collector address matching your **running Spring Boot version** (such as OpenTelemetry/OTLP or Brave/Zipkin). When only the module structure endpoint is needed, `spring-modulith-actuator` plus `spring-boot-starter-actuator` can be used; when only instrumentation is needed, `spring-modulith-observability-core` can be used.
 
-Kiểm tra dependency theo **runtime classpath**, vì `compileClasspath` hoặc classpath lúc test có thể chứa thư viện mà JAR phát hành không chứa. Với bản dùng Maven/Gradle, nên khóa cùng một BOM/nhóm phiên bản thay vì gắn từng artifact Spring Modulith bằng các phiên bản khác nhau.
+Check dependencies on the **runtime classpath**, because `compileClasspath` or test classpaths may include libraries absent from the packaged JAR. In Maven/Gradle, pin one unified BOM/version group instead of mixing different versions across Spring Modulith artifacts.
 
-### 2.2. Chạy xác minh kiến trúc và tạo tài liệu ở build
+### 2.2. Running Architecture Verification and Doc Generation at Build Time
 
-Ví dụ với lớp khởi động `com.acme.shop.ShopApplication`:
+Example with bootstrap class `com.acme.shop.ShopApplication`:
 
 ~~~java
 package com.acme.shop;
@@ -84,23 +84,23 @@ class ModulithDocumentationTests {
 }
 ~~~
 
-`verify()` kiểm tra phụ thuộc vòng, truy cập vào nội bộ module và các ràng buộc phụ thuộc đã khai báo. `Documenter` tạo các mô tả C4/UML và module canvas cho developer; thông thường đầu ra nằm dưới `spring-modulith-docs` trong thư mục build. **Các file tài liệu sinh ra khi test không mặc nhiên trở thành HTTP endpoint hay được nhúng vào executable JAR.** Nếu cần phát hành cùng build, phải định nghĩa rõ bước lưu trữ/publish tài liệu như một artifact riêng.
+`verify()` checks for dependency cycles, illegal internal module access, and declared dependency rules. `Documenter` generates C4/UML diagrams and module canvases for developers, typically written under `spring-modulith-docs` in the build directory. **Documentation files generated during tests do not automatically become HTTP endpoints or get embedded into the executable JAR.** If they must be distributed with a build, define an explicit step to archive/publish documentation as a separate artifact.
 
-Trình tự tham khảo:
+Reference build sequence:
 
 ~~~bash
-# Maven: chạy test để xác minh kiến trúc trước khi package.
+# Maven: run tests to verify architecture before packaging.
 ./mvnw clean verify
 
-# Hoặc Gradle: chạy test và tạo bootJar.
+# Or Gradle: run tests and build bootJar.
 ./gradlew clean test bootJar
 ~~~
 
-Đối chiếu graph/tài liệu từ build với module graph Actuator lấy từ **chính artifact đã đóng gói**. Nếu có `ApplicationModuleDetectionStrategy` tùy chỉnh, đặt cấu hình phát hiện module vào **production sources** để runtime thấy được; cấu hình chỉ nằm trong test sources có thể cho hai kết quả khác nhau.
+Compare the build-time graph/docs against the Actuator module graph served by **the exact packaged artifact**. If you use a custom `ApplicationModuleDetectionStrategy`, place the module detection configuration in **production sources** so runtime sees it; configuration placed only in test sources can produce two divergent models.
 
-## 3. Kiểm tra nội dung executable JAR
+## 3. Inspecting Executable JAR Contents
 
-Giả sử file phát hành đã được đặt tên cố định là `shop.jar`. Với executable JAR chuẩn của Spring Boot:
+Suppose the release artifact has a fixed name `shop.jar`. For a standard Spring Boot executable JAR:
 
 ~~~bash
 jar tf shop.jar | grep 'BOOT-INF/classes/application'
@@ -108,7 +108,7 @@ jar tf shop.jar | grep 'BOOT-INF/lib/spring-modulith'
 jar tf shop.jar | grep 'BOOT-INF/lib/micrometer'
 ~~~
 
-Nếu làm việc trên PowerShell, thay `grep` bằng `Select-String`:
+On PowerShell, replace `grep` with `Select-String`:
 
 ~~~powershell
 jar tf shop.jar | Select-String 'BOOT-INF/classes/application'
@@ -116,43 +116,43 @@ jar tf shop.jar | Select-String 'BOOT-INF/lib/spring-modulith'
 jar tf shop.jar | Select-String 'BOOT-INF/lib/micrometer'
 ~~~
 
-Đường dẫn `BOOT-INF` áp dụng cho **executable JAR kiểu Spring Boot**, không áp đặt cho WAR, bản native image hoặc một cách đóng gói tùy chỉnh. Hãy kiểm tra:
+The `BOOT-INF` layout applies to **Spring Boot executable JARs**, not WARs, native images, or custom packaging. Verify:
 
-- Có `application.yaml` / `application-{profile}.yaml` dự kiến trong `BOOT-INF/classes` hay không.
-- Có dependency Spring Modulith Actuator và observability trên runtime classpath không; starter và các dependency transitively resolved phải đồng nhất phiên bản.
-- Có registry metrics, tracer/exporter thực tế nếu yêu cầu dùng Prometheus hoặc xuất trace không.
-- Artifact đúng build/commit, không phải JAR cũ ở thư mục khác. Có thể ghi hash SHA-256 trong biên bản triển khai để đối chiếu giữa môi trường thử và môi trường chạy.
+- Whether expected `application.yaml` / `application-{profile}.yaml` files exist in `BOOT-INF/classes`.
+- Whether Spring Modulith Actuator and observability dependencies are on the runtime classpath; starters and transitively resolved dependencies must share consistent versions.
+- Whether an actual metrics registry and tracer/exporter exist if Prometheus or trace export is required.
+- That the artifact matches the intended build/commit rather than a stale JAR in another directory. Record a SHA-256 hash in deployment logs to cross-check between test and runtime environments.
 
-**Không sửa trực tiếp cấu hình ở bên trong JAR đã phát hành.** Tạo một artifact bất biến rồi nạp cấu hình riêng theo môi trường để biết chắc cùng mã được thử ở staging và production. Không đặt secret, token hoặc mật khẩu thật trong `application*.yaml` đóng gói.
+**Never edit configuration directly inside a released JAR.** Build an immutable artifact and supply environment-specific config externally so you know the exact same code was tested in staging and production. Never embed real secrets, tokens, or passwords inside packaged `application*.yaml` files.
 
-## 4. Chạy JAR với profile và cấu hình ngoài
+## 4. Running the JAR with Profiles and External Configuration
 
-### 4.1. Hiểu nguồn cấu hình có hiệu lực
+### 4.1. Understanding Effective Configuration Sources
 
-Spring Boot đọc cấu hình từ nhiều nguồn. Trong trường hợp thông dụng, một giá trị được xác định theo thứ tự ưu tiên tăng dần như sau:
+Spring Boot reads configuration from multiple sources. In typical scenarios, values resolve in ascending precedence as follows:
 
 ~~~mermaid
 flowchart LR
-    A["application.yaml trong JAR"] --> B["application-staging.yaml trong JAR"]
-    B --> C["application.yaml bên ngoài JAR"]
-    C --> D["application-staging.yaml bên ngoài JAR"]
-    D --> E["Biến môi trường OS"]
+    A["application.yaml inside JAR"] --> B["application-staging.yaml inside JAR"]
+    B --> C["application.yaml outside JAR"]
+    C --> D["application-staging.yaml outside JAR"]
+    D --> E["OS environment variables"]
     E --> F["Java system properties"]
-    F --> G["Tham số --property=value khi chạy JAR"]
+    F --> G["--property=value flags when running JAR"]
 ~~~
 
-Sơ đồ là **một tập con của quy tắc ưu tiên**, chưa thể hiện mọi nguồn cấu hình của Spring Boot (như `SPRING_APPLICATION_JSON`, `@PropertySource` hoặc các nguồn trong test). `spring.config.import`, nhóm vị trí và cấu hình nhiều profile có quy tắc tải riêng. Khi chẩn đoán, đối chiếu [Spring Boot Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html) của phiên bản thực tế.
+This diagram shows **a subset of precedence rules** and omits several Spring Boot sources (such as `SPRING_APPLICATION_JSON`, `@PropertySource`, or test sources). `spring.config.import`, location groups, and multi-profile setups follow dedicated loading rules. When diagnosing, consult [Spring Boot Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html) for your exact version.
 
-Đặc biệt:
+Specifically:
 
-- `spring.profiles.active` chọn profile; file `application-staging.yaml` không có tác dụng nếu `staging` không được kích hoạt.
-- `spring.config.additional-location` **bổ sung** nơi đọc cấu hình; `spring.config.location` có thể **thay thế** những vị trí mặc định, nên dễ làm mất config trong JAR nếu dùng sai.
-- Thư mục cấu hình ngoại vi và đường dẫn tương đối được tính từ **working directory của tiến trình**, không nhất thiết là thư mục chứa JAR; trong Docker/Kubernetes cần kiểm tra `WORKDIR`, volume mount và entrypoint.
-- Để tác động đến việc tìm config, các thuộc tính khởi động rất sớm như `spring.config.location` và `spring.config.additional-location` phải truyền qua môi trường, Java system properties hoặc command line.
+- `spring.profiles.active` selects profiles; `application-staging.yaml` has no effect unless `staging` is active.
+- `spring.config.additional-location` **adds** config search locations; `spring.config.location` can **replace** default locations and accidentally drop packaged config inside the JAR if misused.
+- External config directories and relative paths resolve relative to the **process working directory**, not necessarily the JAR's directory; in Docker/Kubernetes, verify `WORKDIR`, volume mounts, and entrypoints.
+- To affect config discovery, very early bootstrap properties such as `spring.config.location` and `spring.config.additional-location` must be passed via environment variables, Java system properties, or command-line arguments.
 
-### 4.2. Ví dụ staging có Actuator riêng
+### 4.2. Staging Example with a Dedicated Actuator Port
 
-Trong JAR, `application.yaml` chứa mặc định tối thiểu:
+Inside the JAR, `application.yaml` keeps minimal defaults:
 
 ~~~yaml
 spring:
@@ -166,7 +166,7 @@ management:
         include: "health,info"
 ~~~
 
-Trên host triển khai, file `./deploy/config/application-staging.yaml`:
+On the deployment host, `./deploy/config/application-staging.yaml`:
 
 ~~~yaml
 management:
@@ -181,7 +181,7 @@ management:
       probability: 1.0
 ~~~
 
-Chạy đúng JAR đã kiểm tra:
+Run the verified JAR:
 
 ~~~bash
 java -jar shop.jar \
@@ -190,19 +190,19 @@ java -jar shop.jar \
   --server.port=18080
 ~~~
 
-File external phải có thật. Giá trị `management.server.port=19090` cho phép truy vấn Actuator qua cổng quản trị thay vì cổng ứng dụng 18080. Không có nghĩa cổng quản trị tự được bảo vệ: chỉ mở cho nội bộ, yêu cầu xác thực/ủy quyền phù hợp và tránh public expose.
+The external file must exist. Setting `management.server.port=19090` serves Actuator on a management port instead of application port 18080. This does not mean the management port is automatically secured: restrict it internally, require appropriate authentication/authorization, and avoid public exposure.
 
-Ở đây `management.tracing.sampling.probability=1.0` dành cho **smoke test cô lập** để không bỏ mẫu trace cần kiểm tra; trong production cần đặt tỷ lệ phù hợp theo tải và chính sách vận hành. Endpoint `prometheus` chỉ hoạt động nếu dependency registry Prometheus được thêm. Spring Boot thường **chỉ expose `health` qua HTTP theo mặc định**, nên cần kiểm tra cả cấu hình expose, mức access và security.
+Here `management.tracing.sampling.probability=1.0` serves an **isolated smoke test** so required traces are not sampled out; in production, set a rate suited to traffic and operational policy. The `prometheus` endpoint works only if the Prometheus registry dependency is included. Spring Boot typically **exposes only `health` over HTTP by default**, so verify exposure, access level, and security configuration together.
 
-### 4.3. Bằng chứng khởi động cần ghi nhận
+### 4.3. Startup Evidence to Capture
 
-Sau khi chạy, xác minh rằng startup log cho thấy **active profile staging**, cổng application/management và ứng dụng bắt đầu phục vụ. Nếu dự án có cấu hình in ra marker build/version an toàn, so khớp marker với JAR đã phát hành. Không log toàn bộ `Environment` hoặc giá trị secret.
+After startup, verify that startup logs confirm **active profile `staging`**, application/management ports, and readiness to serve. If the project logs a safe build/version marker, match that marker against the released JAR. Never log the full `Environment` or secret values.
 
-Trong môi trường thử đã bảo vệ, có thể dùng endpoint Actuator `env` / `configprops` để xác định nguồn property và giá trị được bind, nếu được expose có kiểm soát. Các endpoint này có thể chứa thông tin nhạy cảm và Spring Boot mặc định che nhiều giá trị; không bật `show-values=always` trên hệ thống mở. Khi khác biệt cấu hình gây lỗi, kiểm tra **giá trị có hiệu lực và nguồn override**, thay vì chỉ so sánh các file YAML.
+In a secured test environment, Actuator's `env` / `configprops` endpoints can identify property origins and bound values when exposed under strict access control. These endpoints can contain sensitive info and Spring Boot sanitizes many values by default; never enable `show-values=always` on open systems. When configuration differences cause bugs, inspect **effective values and override origins** rather than merely comparing YAML files.
 
-## 5. Kiểm tra Application Module Actuator
+## 5. Verifying the Application Module Actuator Endpoint
 
-Spring Modulith công bố endpoint cấu trúc module với ID **`modulith`** nếu có dependency phù hợp và endpoint được bật/cho phép truy cập. Trong cấu hình ví dụ:
+Spring Modulith exposes a module-structure endpoint with ID **`modulith`** when compatible dependencies are present and the endpoint is enabled and accessible. In the example setup:
 
 ~~~bash
 curl -fsS http://localhost:19090/actuator/health
@@ -210,7 +210,7 @@ curl -fsS http://localhost:19090/actuator
 curl -fsS http://localhost:19090/actuator/modulith
 ~~~
 
-Ví dụ response giả định của `/actuator/modulith`:
+Illustrative sample response from `/actuator/modulith`:
 
 ~~~json
 {
@@ -232,60 +232,60 @@ Ví dụ response giả định của `/actuator/modulith`:
 }
 ~~~
 
-**Đây chỉ là dữ liệu minh họa**, không phải graph của một dự án cụ thể. Phản hồi thực tế có key theo tên module; các trường phổ biến gồm `displayName`, `basePackage`, `dependencies[].target` và `dependencies[].types`. Với nested modules còn có thể có thông tin `parent`/`nested`.
+**This is purely illustrative data**, not a graph from a specific project. Real responses are keyed by module name; common fields include `displayName`, `basePackage`, `dependencies[].target`, and `dependencies[].types`. Nested modules may also include `parent`/`nested` metadata.
 
-Để xác minh đúng sau khi đóng gói:
+To verify properly after packaging:
 
-1. Kiểm tra HTTP status thành công và response có đúng các module mong đợi.
-2. So sánh **tên module, package, các cạnh phụ thuộc và loại phụ thuộc** với bản tài liệu/graph được tạo ở build.
-3. Tìm module bị thiếu do khác package scanning, cấu hình phát hiện module chỉ có trong test, hoặc dependency runtime bị thiếu.
-4. Nếu graph khác bản đã duyệt, xem thay đổi như một **kiến trúc cần giải trình**; không sửa bằng cách mở rộng quyền truy cập module tùy tiện.
+1. Check for a successful HTTP status and confirm the response contains all expected modules.
+2. Compare **module names, packages, dependency edges, and dependency types** against build-time docs/graphs.
+3. Look for missing modules caused by different package scanning, test-only detection configuration, or missing runtime dependencies.
+4. If the graph differs from the approved baseline, treat the divergence as an **architectural change requiring explanation**; never "fix" it by arbitrarily widening module access.
 
-Endpoint này **công bố mô hình kiến trúc**, không thay thế việc chạy `ApplicationModules.verify()` trong CI và cũng không chứng minh mọi tương tác module đã được tracing. Tên package và quan hệ phụ thuộc có thể nhạy cảm về kiến trúc, vì vậy chỉ cho các đối tượng vận hành được ủy quyền truy cập.
+This endpoint **publishes the architectural model**; it does not replace running `ApplicationModules.verify()` in CI nor prove every module interaction is traced. Package names and dependency relationships can be architecturally sensitive, so restrict access to authorized operators.
 
-## 6. Kiểm tra event metrics sau khi ứng dụng xử lý thực tế
+## 6. Verifying Event Metrics After Real Application Activity
 
-Spring Modulith observability hỗ trợ các metric về việc phát domain event:
+Spring Modulith observability supports metrics for domain event publication:
 
-| Tên metric Micrometer | Ý nghĩa |
+| Micrometer Metric Name | Meaning |
 | --- | --- |
-| `module.events.published` | Counter tổng hợp các domain event đã được công bố. |
-| `module.events.published.{moduleIdentifier}.{simpleEventTypeName}` | Counter theo module và loại event tương ứng. |
+| `module.events.published` | Aggregate counter of published domain events. |
+| `module.events.published.{moduleIdentifier}.{simpleEventTypeName}` | Counter broken down by module and event type. |
 
-Các tag thông dụng có `module.identifier`, `module.name` và `module.event.type` (tùy metric). Tag chứa order ID, user ID hoặc request ID sẽ gây cardinality rất cao và làm tăng chi phí lưu trữ, nên tránh đưa trực tiếp vào metric.
+Common tags include `module.identifier`, `module.name`, and `module.event.type` (depending on the metric). Tags containing order IDs, user IDs, or request IDs cause very high cardinality and inflate storage costs, so keep them out of metrics.
 
-Một quy trình kiểm chứng có quan hệ nguyên nhân rõ ràng:
+A verification workflow with clear causality:
 
-1. Ghi nhận giá trị counter ban đầu (nếu đã tồn tại).
-2. Gọi **một API nghiệp vụ thử nghiệm** thực sự phát sự kiện, ví dụ tạo đơn hàng hợp lệ trong môi trường kiểm thử tách biệt.
-3. Truy vấn `/actuator/metrics/module.events.published` sau khi xử lý.
-4. Tìm giá trị metric và tag của module/event mong đợi; nếu có counter riêng, xác nhận nó cũng thay đổi.
-5. Nếu dùng Prometheus, đọc `/actuator/prometheus` từ mạng nội bộ và đối chiếu metric đã được chuyển sang cách đặt tên của hệ thống scrape.
+1. Record the initial counter value (if it already exists).
+2. Invoke **a test business API** that actually publishes an event, such as creating a valid order in an isolated test environment.
+3. Query `/actuator/metrics/module.events.published` after processing.
+4. Check the metric count and expected module/event tags; if per-event counters exist, confirm they updated as well.
+5. If using Prometheus, read `/actuator/prometheus` from the internal network and verify the metric translated into Prometheus naming conventions.
 
 ~~~bash
-# Sau khi đã phát event thử nghiệm.
+# After publishing a test event.
 curl -fsS http://localhost:19090/actuator/metrics/module.events.published
 curl -fsS http://localhost:19090/actuator/prometheus
 ~~~
 
-**Không suy luận “mất metric” từ một counter chưa bao giờ được tạo**: có loại metric chỉ xuất hiện sau khi event thực sự được ghi nhận. Kiểm tra đúng tên event, đúng module phát, registry có sẵn, endpoint `metrics` được expose và application không bị filter metrics. Kiểm tra counter tăng không có nghĩa listener đã chạy thành công; đó là hai bước khác nhau.
+**Do not infer a "missing metric" from a counter that has never been initialized:** some meters appear only after the first event is recorded. Verify the event type, emitting module, active registry, `metrics` endpoint exposure, and absence of metric filters. Seeing the counter increment does not prove the listener succeeded; those are two separate steps.
 
-Nếu dùng **Event Publication Registry** để hỗ trợ listener giao dịch, cần kiểm tra cả trạng thái hoàn tất/thất bại của event publication theo cơ chế registry của dự án. `spring.modulith.events.republish-outstanding-events-on-restart` không nên bật bừa để sửa metrics: hành vi replay có rủi ro tạo xử lý lại, đặc biệt trong triển khai nhiều instance.
+When using the **Event Publication Registry** to back transactional listeners, also inspect completion/failure status of event publications according to your project's registry setup. Never enable `spring.modulith.events.republish-outstanding-events-on-restart` indiscriminately just to make metrics move: replay behavior risks duplicate processing, especially in multi-instance deployments.
 
-## 7. Kiểm tra tracing và context propagation
+## 7. Verifying Tracing and Context Propagation
 
-### 7.1. Điều kiện tạo và nhìn thấy trace
+### 7.1. Conditions for Creating and Seeing Traces
 
-Spring Modulith có thể đặt instrumentation quanh các Spring component thuộc **API của application module**, tạo module-entry spans khi tương tác đi qua ranh giới module. Các span có thể gắn thông tin như:
+Spring Modulith can instrument Spring components belonging to an **application module's API**, emitting module-entry spans when calls cross module boundaries. Spans can carry attributes such as:
 
-- `module.identifier`: định danh module.
-- `module.name`: tên module.
-- `module.method`: phương thức được gọi.
-- `module.invocation-type`: lời gọi Spring bean hoặc event listener.
+- `module.identifier`: module identifier.
+- `module.name`: module name.
+- `module.method`: invoked method.
+- `module.invocation-type`: Spring bean call or event listener.
 
-Một backend quan sát trace (ví dụ collector OTLP và hệ thống hiển thị trace, hoặc Zipkin) **không được tạo ra chỉ bằng cách thêm Modulith Insight**. Bạn cần dependency Micrometer Tracing, tracer/exporter, cấu hình endpoint exporter và đường mạng đến collector theo phiên bản Spring Boot. Khi chỉ có metric mà không có trace, hãy kiểm tra **tracing bridge/exporter** và sampling trước khi nghi ngờ module graph.
+A trace observability backend (such as an OTLP collector and trace UI, or Zipkin) **is not created merely by adding Modulith Insight**. You need Micrometer Tracing dependencies, a tracer/exporter, an exporter endpoint configuration, and network connectivity to the collector matching your Spring Boot version. When metrics exist without traces, check the **tracing bridge/exporter** and sampling before suspecting the module graph.
 
-Luồng quan sát điển hình:
+Typical observability flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -295,33 +295,33 @@ sequenceDiagram
     participant I as inventory listener
     participant T as Trace collector
     C->>O: POST order (trace context)
-    O->>O: Tạo đơn
+    O->>O: Create order
     O->>E: Publish OrderPlaced
-    E-->>I: Delivery (có thể bất đồng bộ)
-    I->>I: Cập nhật tồn kho
-    O-->>C: Phản hồi
+    E-->>I: Delivery (may be async)
+    I->>I: Update inventory
+    O-->>C: Response
     O-->>T: Export span(s)
     I-->>T: Export span(s)
 ~~~
 
-Đây là sơ đồ nghiệp vụ mẫu; thời điểm xử lý event và mối quan hệ cha/con của span phụ thuộc cấu hình executor, giao dịch, sampling và truyền trace context.
+This is a sample business diagram; listener timing and parent/child span relationships depend on executor configuration, transactions, sampling, and trace context propagation.
 
-### 7.2. Kiểm tra qua ranh giới bất đồng bộ
+### 7.2. Verifying Across Asynchronous Boundaries
 
-Trong luồng đồng bộ cùng thread, thông tin observation/trace thường có sẵn trong `ThreadLocal`. Với `@Async`, custom executor, message broker hoặc Reactor, context có thể bị mất nếu không có cơ chế propagation phù hợp. Khi đó hai span riêng biệt vẫn có thể xuất hiện nhưng không còn liên kết qua cùng trace, dẫn đến chẩn đoán sai là “module không nhận event”.
+In synchronous same-thread execution, observation/trace context usually lives in `ThreadLocal`. With `@Async`, custom executors, message brokers, or Reactor, context can be lost without proper propagation wiring. Two separate spans may still appear without linking into the same trace, leading to a false diagnosis that "the module did not receive the event."
 
-Checklist kiểm chứng:
+Verification checklist:
 
-1. Gửi một request thử nghiệm có thể tìm lại bằng **correlation ID không chứa dữ liệu cá nhân**.
-2. Xác nhận span ở module gọi và module nhận có thuộc trace mong đợi hay không; kiểm tra parent/child hoặc span links theo cơ chế instrument thực tế.
-3. Khi dùng executor tự cấu hình, xem xét **Micrometer Context Propagation** và `ContextPropagatingTaskDecorator`; với executor do Spring Boot tự tạo, kiểm tra tùy chọn propagation có hỗ trợ ở nhánh Boot đang dùng.
-4. Khi dùng Reactor, kiểm tra cấu hình context propagation phù hợp; khi gọi qua HTTP, bảo đảm client được tạo từ builder có tracing instrumentation.
-5. So sánh log `traceId`/`spanId`, dữ liệu trace trong collector và thời điểm listener hoàn tất; đừng chỉ dựa vào một dòng log.
+1. Send a test request searchable via a **correlation ID containing no personal data**.
+2. Confirm spans in the calling module and receiving module belong to the expected trace; inspect parent/child hierarchy or span links per actual instrumentation mechanics.
+3. For custom executors, check **Micrometer Context Propagation** and `ContextPropagatingTaskDecorator`; for Spring Boot auto-configured executors, check propagation properties supported in your Boot branch.
+4. For Reactor, check matching context propagation configuration; for HTTP calls, ensure clients are built using tracing-instrumented builders.
+5. Cross-check log `traceId`/`spanId`, trace records in the collector, and listener completion timestamps; never rely on a single log line.
 
-Ví dụ property **cần đối chiếu với tài liệu Spring Boot của phiên bản đang dùng**:
+Example properties **to verify against your Spring Boot version's documentation**:
 
 ~~~yaml
-# Tùy phiên bản Spring Boot và kiểu execution, các tùy chọn này có thể hữu ích.
+# Depending on Spring Boot version and execution type, these options may be helpful.
 spring:
   reactor:
     context-propagation: auto
@@ -330,87 +330,87 @@ spring:
       propagate-context: true
 ~~~
 
-Hai property trên mô tả hướng cấu hình cho các nhánh Spring Boot hỗ trợ chúng; **không áp dụng máy móc** nếu project dùng task executor tự định nghĩa hoặc phiên bản Boot không nhận property. Khi tự cung cấp executor, hãy đăng ký task decorator theo API Spring Framework tương thích và thử nghiệm thread hop thực tế.
+These two properties illustrate configuration directions for Spring Boot branches that support them; **do not apply them blindly** if the project defines custom task executors or uses a Boot version that ignores them. When providing your own executor, register a task decorator matching your Spring Framework API and test real thread hops.
 
-### 7.3. Tiêu chí trace đạt
+### 7.3. Trace Acceptance Criteria
 
-Với sampling 100% tại môi trường smoke test, request thành công tạo span ở điểm vào, module API được instrument và event listener có hoạt động như thiết kế. Trên UI collector, quan sát module tags và quan hệ span. Nếu listener chạy sau commit/bất đồng bộ, phải tính đến độ trễ xử lý/xuất dữ liệu; không kết luận lỗi chỉ vì trace chưa xuất hiện ngay khi API trả về.
+With 100% sampling in a smoke-test environment, a successful request produces spans at the ingress point, instrumented module APIs, and active event listeners as designed. In the collector UI, inspect module tags and span relationships. If the listener runs post-commit/asynchronously, account for processing/export lag; never declare failure solely because a trace is not visible the instant the HTTP response returns.
 
-Trace không phản ánh đầy đủ mọi câu lệnh gọi nội bộ cùng module, và không chứng minh hợp đồng kiến trúc là đúng. Đối chiếu trace với graph cùng kết quả `verify()` mới đủ cơ sở đánh giá hành vi theo ranh giới module.
+Traces do not capture every internal call inside a module, nor do they prove the architectural contract is valid. Correlate traces with the module graph and `verify()` results to evaluate behavior across module boundaries properly.
 
-## 8. Smoke test có thể lặp lại sau khi đóng gói
+## 8. Repeatable Post-Packaging Smoke Test
 
-Tạo một tập kiểm tra nhỏ, chỉ chạy trên môi trường kiểm thử có backend phụ thuộc phù hợp. Không dùng dữ liệu đơn hàng thật hay secret trong fixture.
+Build a small test suite running only in test environments with appropriate backing services. Never use real customer order data or real secrets in fixtures.
 
 ~~~text
 Input:
-  artifact: shop.jar (đã ghi checksum)
+  artifact: shop.jar (checksum recorded)
   profile: staging
   external config: ./deploy/config/application-staging.yaml
   application port: 18080
   management port: 19090
 
 Gate 1 - Bootstrap:
-  - Tiến trình khởi động thành công với đúng artifact/profile.
-  - Không có lỗi binding, thiếu bean, missing dependency, failed exporter nghiêm trọng.
+  - Process starts cleanly with the expected artifact/profile.
+  - No binding errors, missing beans, missing dependencies, or critical exporter failures.
 
 Gate 2 - Configuration:
-  - Đúng nơi đọc external config; override cổng/exposure như mong đợi.
-  - Các endpoint quản trị chỉ có thể truy cập qua mạng/identity cho phép.
+  - External config is read from the expected location; port/exposure overrides apply.
+  - Management endpoints are reachable only via authorized networks/identities.
 
 Gate 3 - Module graph:
-  - /actuator/modulith có response hợp lệ.
-  - Module names/packages/dependencies khớp baseline đã duyệt.
+  - /actuator/modulith returns a valid response.
+  - Module names/packages/dependencies match the approved baseline.
 
 Gate 4 - Observability:
-  - Gọi nghiệp vụ phát 1 domain event thử nghiệm.
-  - Counter module.events.published có dữ liệu phù hợp.
-  - Trace đi qua module API và listener theo kỳ vọng; có module tags.
+  - Trigger a business call emitting 1 test domain event.
+  - module.events.published counter reflects expected data.
+  - Trace traverses module API and listener as expected; module tags are present.
 
-Gate 5 - Hồi quy và phát hành:
-  - Kiểm thử đơn hàng và listener thành công.
-  - Có log/metric/trace đủ để tra cứu, không lộ secrets.
-  - Lưu kết quả gate cùng version/config fingerprint của bản phát hành.
+Gate 5 - Regression and release:
+  - Order and listener processing succeed end-to-end.
+  - Sufficient logs/metrics/traces exist for lookup without leaking secrets.
+  - Archive gate results alongside release version/config fingerprint.
 ~~~
 
-### Ma trận chẩn đoán nhanh
+### Quick Diagnostic Matrix
 
-| Triệu chứng sau khi đóng gói | Nguyên nhân có khả năng | Bước kiểm tra ưu tiên |
+| Post-Packaging Symptom | Likely Cause | First Checks |
 | --- | --- | --- |
-| Chạy IDE được, `java -jar` không khởi động | Sai profile, secret thiếu, datasource/broker không có, file config ngoài không được nạp. | Startup log, active profile, working directory, config locations và dependency runtime. |
-| `/actuator/health` trả lời, `/actuator/modulith` = 404 | Chưa có `spring-modulith-actuator`/Insight, chưa expose, endpoint không available hoặc path/port sai. | Nội dung JAR, endpoint discovery, management port/base path, policy access. |
-| `/actuator/modulith` = 401/403 | Security chặn endpoint. | Authentication, role, ingress/proxy và SecurityFilterChain. Không tắt bảo mật để kiểm tra trên môi trường mở. |
-| Graph khác diagram ở test | Runtime classpath/package scanning khác; custom detection chỉ có ở test; artifact cũ. | So build metadata, marker artifact, vị trí custom strategy và phiên bản dependency. |
-| `/actuator/metrics` chạy nhưng thiếu event counter | Chưa có sự kiện, thiếu observability module/registry, lọc metric. | Phát event thử nghiệm rồi đo lại, kiểm tra registry/runtime deps. |
-| Counter tăng nhưng listener không hoàn tất | Listener thất bại, xử lý async chậm, transaction rollback hoặc lỗi event registry. | Log exception, trạng thái event publication, cơ chế retry và nghiệp vụ cuối. |
-| Có request log nhưng không thấy trace | Sampling, thiếu tracer/exporter, collector sai địa chỉ hoặc mạng chặn. | Sampling môi trường test, runtime deps, exporter logs và collector. |
-| Trace gãy khi qua `@Async` | Thiếu context propagation qua thread hop. | Executor, task decorator, correlation IDs và trace linkage. |
-| Metric có nhưng Prometheus không scrape được | Thiếu Prometheus registry, endpoint không expose hoặc firewall/target sai. | `/actuator/prometheus` trên cổng quản trị và cấu hình scrape. |
+| Runs in IDE, `java -jar` fails to boot | Wrong profile, missing secret, unavailable datasource/broker, external config not loaded. | Startup logs, active profiles, working directory, config locations, runtime dependencies. |
+| `/actuator/health` responds, `/actuator/modulith` = 404 | Missing `spring-modulith-actuator`/Insight, unexposed, endpoint disabled, or wrong path/port. | JAR contents, endpoint discovery, management port/base path, access policy. |
+| `/actuator/modulith` = 401/403 | Security blocks endpoint. | Authentication, roles, ingress/proxy, and `SecurityFilterChain`. Never disable security on open environments to test. |
+| Graph differs from test diagram | Different runtime classpath/package scanning; test-only detection strategy; stale artifact. | Compare build metadata, artifact markers, custom strategy location, dependency versions. |
+| `/actuator/metrics` works yet event counter missing | No event emitted yet, missing observability module/registry, metric filters. | Emit a test event and re-check; check registry and runtime dependencies. |
+| Counter increments yet listener never finishes | Listener failure, slow async work, transaction rollback, or event registry error. | Exception logs, event publication status, retry mechanism, final business state. |
+| Request logs exist yet traces are absent | Sampling, missing tracer/exporter, wrong collector address, or network block. | Test sampling rate, runtime deps, exporter logs, and collector. |
+| Trace breaks across `@Async` | Missing context propagation across thread hop. | Executor, task decorator, correlation IDs, and trace linkage. |
+| Metrics exist yet Prometheus cannot scrape | Missing Prometheus registry, unexposed endpoint, or firewall/target mismatch. | `/actuator/prometheus` on management port and scrape target config. |
 
-**Phân biệt mã lỗi HTTP:** 404 có thể là endpoint không tồn tại/không expose hoặc đang gọi sai path; 401/403 là vấn đề quyền; connection refused/timeout thường là cổng, network hoặc tiến trình. Khi Actuator chạy trên cổng riêng, đừng kiểm tra nhầm cổng business API.
+**Distinguishing HTTP status codes:** 404 means missing/unexposed endpoint or wrong path; 401/403 is an authorization issue; connection refused/timeout usually points to port, network, or process issues. When Actuator runs on a dedicated port, make sure you are not querying the business API port by mistake.
 
-## 9. Đóng gói vào container và cấu hình vận hành
+## 9. Container Packaging and Operational Configuration
 
-Nếu phát hành bằng Docker/Kubernetes, áp dụng cùng nguyên tắc **kiểm tra artifact sau khi build** cho image:
+When releasing via Docker/Kubernetes, apply the same **post-build artifact verification** principles to the container image:
 
-- Xác nhận image chứa đúng JAR và dependency runtime; image digest phải cố định giữa staging và production.
-- Kiểm tra `ENTRYPOINT`, `WORKDIR`, biến `SPRING_PROFILES_ACTIVE`, `SPRING_CONFIG_ADDITIONAL_LOCATION`, đường dẫn volume mount và quyền đọc thư mục config.
-- Truy vấn Actuator theo cổng và network namespace của container; phân biệt cổng trong container với cổng host/Service.
-- Lưu log, metrics, trace về hệ thống thu thập của môi trường; kiểm tra collector endpoint, TLS và policy mạng.
-- Với nhiều replica, đối chiếu graph và effective config giữa replica; graph khác nhau cùng phiên bản có thể cho thấy classpath/image hoặc cấu hình không đồng nhất.
+- Confirm the image contains the exact JAR and runtime dependencies; keep the image digest immutable between staging and production.
+- Check `ENTRYPOINT`, `WORKDIR`, `SPRING_PROFILES_ACTIVE`, `SPRING_CONFIG_ADDITIONAL_LOCATION`, volume mount paths, and read permissions on config directories.
+- Query Actuator using the container's port and network namespace; distinguish container ports from host/Service ports.
+- Ship logs, metrics, and traces to the environment's collectors; verify collector endpoints, TLS, and network policies.
+- Across multiple replicas, compare graphs and effective config between replicas; differing graphs for the same version indicate inconsistent classpaths/images or mismatched config.
 
-Không đưa `env`, `configprops`, `modulith` hay các endpoint chẩn đoán sâu trực tiếp ra Internet. Giới hạn quyền, expose tối thiểu và giữ bí mật trong Secret Manager/volume phù hợp. Một endpoint chạy được tại `localhost` trong container chưa có nghĩa lộ ra ngoài; ngược lại, một Service/Ingress cấu hình sai có thể vô tình public management port.
+Never expose `env`, `configprops`, `modulith`, or deep diagnostic endpoints directly to the Internet. Enforce least privilege, minimal exposure, and keep secrets in a Secret Manager or secure volume. An endpoint reachable only on `localhost` inside a container is not automatically public; conversely, a misconfigured Service/Ingress can accidentally expose the management port.
 
-### Ví dụ cách kiểm tra biến môi trường và command line
+### Example Environment Variable and Command-Line Verification
 
 ~~~bash
-# Truyền các thuộc tính sớm qua môi trường của tiến trình.
+# Pass early bootstrap properties via the process environment.
 SPRING_PROFILES_ACTIVE=staging \
 SPRING_CONFIG_ADDITIONAL_LOCATION=file:/opt/shop/config/ \
 java -jar /opt/shop/shop.jar
 ~~~
 
-Trong Windows PowerShell, đặt biến môi trường của **tiến trình shell hiện tại** trước khi chạy JAR:
+In Windows PowerShell, set environment variables in the **current shell process** before starting the JAR:
 
 ~~~powershell
 $env:SPRING_PROFILES_ACTIVE = 'staging'
@@ -418,39 +418,39 @@ $env:SPRING_CONFIG_ADDITIONAL_LOCATION = 'file:C:/shop/config/'
 java -jar C:/shop/shop.jar
 ~~~
 
-Cấu hình ở nguồn ngoài JAR có thể vượt mặc định bên trong JAR; nếu command line đồng thời ghi đè chính thuộc tính đó, command line thường ưu tiên cao hơn. Hãy lưu một “config fingerprint” **không chứa secret**: profile, vị trí config, các feature flags đã duyệt, phiên bản dependency và checksum artifact.
+Config outside the JAR overrides defaults packaged inside the JAR; if the command line also overrides the same property, command-line arguments generally take higher precedence. Record a **secret-free** "config fingerprint": active profiles, config locations, approved feature flags, dependency versions, and artifact checksum.
 
-## 10. Bài tập vận dụng
+## 10. Applied Exercise
 
-**Tình huống:** Dự án Spring Boot đã generate module canvas ở CI; sau khi deploy `shop.jar` trên staging, API đặt hàng chạy được nhưng `/actuator/modulith` 404 và trace chỉ có span HTTP, không có span thuộc `inventory`.
+**Scenario:** A Spring Boot project generated its module canvas in CI; after deploying `shop.jar` to staging, the ordering API works, yet `/actuator/modulith` returns 404 and traces contain only HTTP spans with no `inventory` spans.
 
-**Yêu cầu thực hành:**
+**Exercise requirements:**
 
-1. Không đổi code nghiệp vụ ngay. Kiểm tra JAR chứa `spring-modulith-starter-insight` (hoặc các artifact thay thế tương đương) và các dependency trace exporter hay chưa.
-2. Xác nhận profile, management port, chính sách expose/access endpoint và đường dẫn actuator. Nếu thiếu dependency, tạo lại artifact, không chỉnh config để “cứu” lớp class chưa được đóng gói.
-3. Đối chiếu graph `orders` → `inventory` từ `/actuator/modulith` với tài liệu CI và kết quả `ApplicationModules.verify()`.
-4. Gửi một event thử nghiệm, ghi nhận giá trị `module.events.published` trước và sau. Kiểm tra việc xử lý listener, nhất là trường hợp chạy bất đồng bộ.
-5. Kiểm tra exporter, collector và context propagation rồi tìm trace có module-entry span. Nếu trace đã có nhưng mất liên kết qua thread, xử lý executor/context thay vì sửa module graph.
+1. Do not change business code right away. Check whether the JAR contains `spring-modulith-starter-insight` (or equivalent artifacts) and trace exporter dependencies.
+2. Verify the active profile, management port, endpoint exposure/access policies, and actuator path. If a dependency is missing, rebuild the artifact instead of editing config to "rescue" missing classes.
+3. Reconcile the `orders` → `inventory` graph from `/actuator/modulith` against CI documentation and `ApplicationModules.verify()` results.
+4. Trigger a test event and record `module.events.published` before and after. Inspect listener execution, especially if asynchronous.
+5. Check the exporter, collector, and context propagation, then locate a trace containing module-entry spans. If spans exist yet lose linkage across threads, fix the executor/context wiring rather than modifying the module graph.
 
-**Kết quả đạt:** Cùng JAR đã kiểm thử khởi động với đúng cấu hình staging; graph runtime khớp baseline; event counter tăng sau tác vụ tương ứng; các span mô-đun được thu thập hoặc có giải thích rõ khi ứng dụng không instrument đường gọi đó; Actuator được bảo vệ; bản phát hành có bằng chứng kiểm chứng lưu lại.
+**Target outcome:** the exact tested JAR boots with valid staging config; the runtime graph matches the baseline; event counters increment upon matching actions; module spans are collected or clearly explained if the path is uninstrumented; Actuator is secured; and verification evidence is archived with the release.
 
-## 11. Ghi nhớ
+## 11. Key Takeaways
 
-- **Cấu hình đóng gói không đồng nhất với cấu hình có hiệu lực:** profile, nguồn ngoài JAR, OS environment và command line có thể làm kết quả runtime khác IDE.
-- **Sinh tài liệu module ở build** và **xem graph từ Actuator ở runtime** là hai phép kiểm tra bổ sung cho nhau. `Documenter` không tự biến các file diagram thành HTTP endpoint.
-- **Actuator `modulith`** yêu cầu đúng runtime dependency, endpoint availability/exposure và quyền truy cập; response graph cho thấy mô hình tĩnh.
-- **Event metric** cần luồng phát sự kiện; **module-entry spans** cần instrumentation và hệ thống tracing; **trace liên tục** qua async cần truyền context.
-- Smoke test nên chạy trên **đúng artifact triển khai**, kiểm tra cả health, effective config, module graph, metrics, traces và quyền truy cập. Coi đây là điều kiện chặn phát hành.
+- **Packaged config does not equal effective config:** profiles, external files, OS env vars, and CLI flags can make runtime behavior diverge from the IDE.
+- **Generating module docs at build time** and **querying the Actuator graph at runtime** are complementary checks. `Documenter` does not turn diagram files into HTTP endpoints.
+- **Actuator `modulith`** requires the right runtime dependencies, endpoint availability/exposure, and access permissions; its response graph reflects the static model.
+- **Event metrics** require event publication flows; **module-entry spans** require instrumentation and a tracing stack; **continuous traces** across async boundaries require context propagation.
+- Smoke tests should run against **the exact deployable artifact**, checking health, effective config, module graph, metrics, traces, and access controls as a release gate.
 
-### Tài liệu chính thức để tra cứu
+### Official Documentation References
 
-1. [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): Insight starter, `/actuator/modulith`, module spans và event metrics.
-2. [Spring Modulith — Documenting Application Modules](https://docs.spring.io/spring-modulith/reference/documentation.html): `Documenter`, UML/C4, module canvas.
+1. [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): Insight starter, `/actuator/modulith`, module spans, and event metrics.
+2. [Spring Modulith — Documenting Application Modules](https://docs.spring.io/spring-modulith/reference/documentation.html): `Documenter`, UML/C4, and module canvas.
 3. [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): `ApplicationModules.verify()`.
-4. [Spring Modulith — Configuration Properties](https://docs.spring.io/spring-modulith/reference/appendix.html): các thuộc tính thuộc Modulith theo nhánh phiên bản.
-5. [Spring Boot — Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html): thứ tự ưu tiên và vị trí nạp cấu hình.
-6. [Spring Boot — Actuator Endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html): availability, exposure và security.
-7. [Spring Boot — Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): tracer, exporter và sampling.
-8. [Spring Boot — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): truyền observation context trong async/reactive.
+4. [Spring Modulith — Configuration Properties](https://docs.spring.io/spring-modulith/reference/appendix.html): Modulith properties per release branch.
+5. [Spring Boot — Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html): precedence order and config loading locations.
+6. [Spring Boot — Actuator Endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html): availability, exposure, and security.
+7. [Spring Boot — Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): tracers, exporters, and sampling.
+8. [Spring Boot — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): propagating observation context in async/reactive flows.
 
-Khi dùng phiên bản cụ thể, chọn đường dẫn tài liệu đã khóa đúng nhánh Spring Modulith/Spring Boot đang vận hành: ký hiệu property, starter và tính năng telemetry có thể thay đổi giữa Boot 3.x/4.x và các nhánh Modulith.
+When working on a specific version, follow the documentation pinned to your active Spring Modulith/Spring Boot branch: property keys, starters, and telemetry features can vary between Boot 3.x/4.x and Modulith release lines.

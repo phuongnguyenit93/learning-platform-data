@@ -1,23 +1,23 @@
-# jwt tạo Authentication cho kiểm thử phân quyền resource server
+# jwt Creating Authentication for Resource Server Authorization Testing
 
-> **Chương:** JWT với MockMvc  
-> **Module:** `SPRING_SECURITY_TESTING` — kiểm chứng xác thực, phân quyền và bảo vệ HTTP bằng `spring-security-test` trên ứng dụng Servlet và Reactive. Bài này tập trung vào helper `jwt()` của `MockMvc` để dựng một `JwtAuthenticationToken` cho request kiểm thử.
+> **Chapter:** JWT with MockMvc  
+> **Module:** `SPRING_SECURITY_TESTING` — verifying authentication, authorization, and HTTP protection with `spring-security-test` on Servlet and Reactive applications. This lesson focuses on `MockMvc`'s `jwt()` helper to construct a `JwtAuthenticationToken` for test requests.
 
-## 1. jwt() giải quyết bài toán gì?
+## 1. What Problem Does jwt() Solve?
 
-Một API resource server thường bảo vệ endpoint bằng Bearer JWT. Ví dụ:
+A resource server API typically protects endpoints with a Bearer JWT. For example:
 
-- `GET /api/reports` yêu cầu scope `reports.read`.
-- `GET /api/admin/reports` yêu cầu authority quản trị.
-- `GET /api/me` trả thông tin principal lấy từ JWT claims.
-- Request không có token hoặc token không hợp lệ bị từ chối.
-- Token hợp lệ nhưng thiếu scope bị từ chối theo authorization policy.
+- `GET /api/reports` requires the `reports.read` scope.
+- `GET /api/admin/reports` requires an admin authority.
+- `GET /api/me` returns principal information extracted from JWT claims.
+- Requests without a token or with an invalid token are rejected.
+- A valid token missing the required scope is rejected by the authorization policy.
 
-Nếu mọi bài test authorization đều phải tạo token thật, ký token, cấu hình key, issuer và decoder, bộ test sẽ phức tạp dù câu hỏi chỉ là: **principal đã được xác thực và có authority nào thì được gọi endpoint?**
+If every authorization test had to generate a real token, sign it, and configure keys, issuers, and decoders, the test suite would become overly complex when the only question is: **given an authenticated principal with specific authorities, can it call the endpoint?**
 
-`spring-security-test` cung cấp `SecurityMockMvcRequestPostProcessors.jwt()` để giải quyết phần đó. Helper tạo authentication JWT giả lập và gắn vào request của `MockMvc`. Nhờ vậy ta có thể kiểm tra request authorization, method security và cách controller sử dụng JWT principal với claims do test kiểm soát.
+`spring-security-test` provides `SecurityMockMvcRequestPostProcessors.jwt()` to solve that part. The helper creates a mock JWT authentication and attaches it to the `MockMvc` request. This allows us to test request authorization, method security, and how controllers use the JWT principal with test-controlled claims.
 
-Ví dụ ngắn:
+Short example:
 
 ```java
 mvc.perform(get("/api/reports")
@@ -25,18 +25,18 @@ mvc.perform(get("/api/reports")
     .andExpect(status().isOk());
 ```
 
-Ví dụ trên không cần gửi một Bearer token đã ký qua HTTP. Test post-processor dựng một `JwtAuthenticationToken` cho request. Request vẫn đi qua phần security chain xử lý authorization của ứng dụng, nhưng **khâu đọc Bearer header và xác minh token bằng `JwtDecoder` không phải mục tiêu của helper này**.
+The example above does not need to send a signed Bearer token over HTTP. The test post-processor constructs a `JwtAuthenticationToken` for the request. The request still passes through the application's security chain handling authorization, but **reading the Bearer header and verifying the token via `JwtDecoder` are not the goal of this helper**.
 
-Đây là ranh giới cần nhớ xuyên suốt bài:
+This is the boundary to remember throughout this lesson:
 
-- Dùng `jwt()` khi muốn kiểm tra quyền của một JWT principal đã được coi là hợp lệ.
-- Gửi `Authorization: Bearer ...` qua decoder thật khi muốn kiểm tra chữ ký, thời hạn, issuer, audience hoặc ánh xạ claims bằng converter của ứng dụng.
+- Use `jwt()` when you want to test permissions for a JWT principal already treated as valid.
+- Send `Authorization: Bearer ...` through a real decoder when you want to test signature, expiration, issuer, audience, or claim mapping by the application's converter.
 
-## 2. Thêm spring-security-test và cấu hình resource server
+## 2. Adding spring-security-test and Resource Server Configuration
 
-Bài dùng Spring MVC/Servlet, `MockMvc` và Spring Security OAuth2 Resource Server. Module test cần có dependency `spring-security-test` cùng các dependency Spring Security resource server phù hợp với ứng dụng.
+This lesson uses Spring MVC/Servlet, `MockMvc`, and Spring Security OAuth2 Resource Server. The test module needs the `spring-security-test` dependency along with the Spring Security resource server dependencies appropriate for the application.
 
-Với Maven, dependency test thường có dạng:
+With Maven, the test dependency typically looks like:
 
 ```xml
 <dependency>
@@ -46,9 +46,9 @@ Với Maven, dependency test thường có dạng:
 </dependency>
 ```
 
-Nếu dự án dùng Spring Boot dependency management, để Boot quản lý phiên bản thay vì tự chọn một phiên bản `spring-security-test` khác với các module Spring Security còn lại.
+If the project uses Spring Boot dependency management, let Boot manage the version instead of manually choosing a `spring-security-test` version that differs from the rest of the Spring Security modules.
 
-Một cấu hình resource server tối giản:
+A minimal resource server configuration:
 
 ```java
 @Configuration
@@ -75,12 +75,12 @@ class ApiSecurityConfiguration {
 }
 ```
 
-Cấu hình này minh họa hai cách đặt quyền:
+This configuration illustrates two ways of defining authorities:
 
-- Scope chuẩn được ánh xạ thành authority có prefix `SCOPE_`; scope `reports.read` trở thành `SCOPE_reports.read` theo converter mặc định.
-- `REPORT_ADMIN` là authority ứng dụng tự quy định. Nếu authority này đến từ custom claim, ứng dụng cần cấu hình converter tương ứng.
+- Standard scopes are mapped to authorities with the `SCOPE_` prefix; the `reports.read` scope becomes `SCOPE_reports.read` under the default converter.
+- `REPORT_ADMIN` is an application-defined authority. If this authority comes from a custom claim, the application needs to configure an appropriate converter.
 
-Một controller ví dụ:
+An example controller:
 
 ```java
 @RestController
@@ -105,11 +105,11 @@ class ReportController {
 }
 ```
 
-Controller `/api/me` minh họa cách nhận `Jwt` principal qua `@AuthenticationPrincipal`. Trong ứng dụng thực, chỉ trả claims được phép công bố; không serialize toàn bộ token hoặc mọi claim một cách tùy tiện.
+The `/api/me` controller illustrates receiving a `Jwt` principal via `@AuthenticationPrincipal`. In a real application, only return claims permitted to be exposed; do not indiscriminately serialize the entire token or all claims.
 
-## 3. Cấu trúc cơ bản của jwt() post-processor
+## 3. Basic Structure of the jwt() Post-Processor
 
-Import static thường dùng:
+Common static imports:
 
 ```java
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
@@ -117,34 +117,34 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 ```
 
-`jwt()` đến từ `SecurityMockMvcRequestPostProcessors`.
+`jwt()` comes from `SecurityMockMvcRequestPostProcessors`.
 
-Dùng helper trong một request:
+Using the helper in a request:
 
 ```java
 mvc.perform(get("/api/reports").with(jwt()))
     .andExpect(status().isOk());
 ```
 
-Có thể đọc request này như sau:
+You can read this request as follows:
 
-1. `MockMvc` tạo request GET.
-2. `jwt()` dựng một JWT principal/authentication giả lập và cung cấp nó cho request test.
-3. Security chain xử lý request với authentication đã được cung cấp.
-4. Authorization rule kiểm tra authority.
-5. Nếu đủ quyền, request đi tiếp đến controller; nếu thiếu quyền, response bị từ chối.
+1. `MockMvc` creates a GET request.
+2. `jwt()` constructs a mock JWT principal/authentication and supplies it to the test request.
+3. The security chain processes the request with the supplied authentication.
+4. The authorization rule checks the authorities.
+5. If authorized, the request proceeds to the controller; if lacking permissions, the response is rejected.
 
-`jwt()` không tạo một access token có chữ ký để gửi trong HTTP header. Nó cũng không gọi `JwtDecoder` để kiểm tra token. Do đó, không dùng test này để kết luận chữ ký hoặc expiration validation đang hoạt động.
+`jwt()` does not generate a signed access token to send in an HTTP header. Nor does it invoke `JwtDecoder` to verify the token. Therefore, do not use this test to conclude that signature or expiration validation is working.
 
-### jwt() mặc định
+### Default jwt()
 
-Helper cung cấp một JWT mặc định tiện cho smoke test. Tuy nhiên, đừng phụ thuộc vào các claim mặc định nếu test cần chứng minh một policy cụ thể. Hãy khai báo tường minh subject, scope, issuer, tenant và những claim mà code đọc để test dễ hiểu và ổn định.
+The helper provides a default JWT convenient for smoke tests. However, do not rely on default claims if the test needs to prove a specific policy. Explicitly declare the subject, scope, issuer, tenant, and any claims read by the code so tests remain readable and stable.
 
-## 4. Kiểm tra scope với authorities mặc định
+## 4. Testing Scopes with Default Authorities
 
-Với `JwtGrantedAuthoritiesConverter` mặc định, Spring Security đọc scope từ claim `scope` hoặc `scp` và tạo authority có prefix `SCOPE_`.
+With the default `JwtGrantedAuthoritiesConverter`, Spring Security reads scopes from the `scope` or `scp` claim and creates authorities prefixed with `SCOPE_`.
 
-Ví dụ token claims:
+Example token claims:
 
 ```json
 {
@@ -154,12 +154,12 @@ Ví dụ token claims:
 }
 ```
 
-Các authority tương ứng thường là:
+The corresponding authorities are typically:
 
 - `SCOPE_reports.read`
 - `SCOPE_reports.export`
 
-Nếu rule dùng `hasAuthority("SCOPE_reports.read")`, test có thể dựng claim scope:
+If a rule uses `hasAuthority("SCOPE_reports.read")`, the test can build the scope claim:
 
 ```java
 @Test
@@ -172,7 +172,7 @@ void readerScopeCanReadReports() throws Exception {
 }
 ```
 
-Để kiểm tra scope thiếu:
+To test a missing scope:
 
 ```java
 @Test
@@ -185,11 +185,11 @@ void writeOnlyScopeCannotReadReports() throws Exception {
 }
 ```
 
-Hai test này minh họa policy allow/deny. Với helper `jwt()`, request đã có authentication giả lập; vì vậy ca thiếu scope thường trả `403` chứ không phải `401`.
+These two tests illustrate the allow/deny policy. With the `jwt()` helper, the request already has a mock authentication; therefore, a missing scope case usually returns `403` rather than `401`.
 
-### Đặt authority trực tiếp
+### Setting Authorities Directly
 
-Có thể bỏ qua việc chuyển scope thành authority và đặt authority cụ thể:
+You can bypass mapping scopes to authorities and set specific authorities directly:
 
 ```java
 mvc.perform(get("/api/reports")
@@ -198,11 +198,11 @@ mvc.perform(get("/api/reports")
     .andExpect(status().isOk());
 ```
 
-Cách này hữu ích khi câu hỏi chỉ là “authorization rule có cho phép authority này không?”. Tuy nhiên, nó **không kiểm tra việc scope claim được ánh xạ thành authority**. Nếu muốn kiểm tra default scope mapping, hãy dựng claim và để helper dùng quy tắc mặc định; nếu muốn kiểm tra custom converter của ứng dụng, cần một test riêng cho converter và một integration test qua decoder thật.
+This approach is useful when the only question is "does the authorization rule allow this authority?". However, it **does not test how scope claims are mapped to authorities**. If you want to test default scope mapping, construct the claim and let the helper use the default rules; if you want to test the application's custom converter, write a separate unit test for the converter and an integration test through a real decoder.
 
-## 5. Tùy chỉnh claims và subject
+## 5. Customizing Claims and Subject
 
-`jwt().jwt(...)` cho phép sửa JWT dùng trong test. Ví dụ:
+`jwt().jwt(...)` lets you customize the JWT used in the test. For example:
 
 ```java
 mvc.perform(get("/api/me")
@@ -216,24 +216,24 @@ mvc.perform(get("/api/me")
     .andExpect(jsonPath("$.tenant").value("acme"));
 ```
 
-Có thể tùy chỉnh nhiều loại claim:
+Many types of claims can be customized:
 
-| Claim | Ví dụ | Mục đích kiểm thử |
+| Claim | Example | Testing Purpose |
 |---|---|---|
-| `sub` | `partner-42` | Định danh principal |
-| `scope` | `reports.read` | Scope đọc API |
-| `scp` | `["reports.read"]` | Biến thể claim scope dạng collection |
-| `tenant_id` | `acme` | Phạm vi tenant |
-| `iss` | `https://idp.example.test` | Issuer mà code có thể đọc |
-| `aud` | `["reports-api"]` | Audience mà code có thể đọc |
-| `email` | `an@example.test` | Claim định danh nếu policy sử dụng |
-| `groups` | `["report-readers"]` | Nhóm ứng dụng nếu converter/policy sử dụng |
+| `sub` | `partner-42` | Principal identifier |
+| `scope` | `reports.read` | API read scope |
+| `scp` | `["reports.read"]` | Collection-style scope claim variant |
+| `tenant_id` | `acme` | Tenant scope |
+| `iss` | `https://idp.example.test` | Issuer that code may read |
+| `aud` | `["reports-api"]` | Audience that code may read |
+| `email` | `an@example.test` | Identity claim if used by policy |
+| `groups` | `["report-readers"]` | Application groups if used by converter/policy |
 
-Các claim này được gán cho JWT giả lập. Chúng không được xác thực bởi decoder trong test post-processor. Đặt `iss` hoặc `aud` trong JWT giả lập **không chứng minh** ứng dụng thực sự từ chối issuer/audience sai.
+These claims are assigned to the mock JWT. They are not validated by a decoder in the test post-processor. Setting `iss` or `aud` on the mock JWT **does not prove** that the application actually rejects an invalid issuer or audience.
 
-### Kiểm tra principal trong controller
+### Testing the Principal in a Controller
 
-Nếu controller nhận `Jwt`:
+If the controller receives a `Jwt`:
 
 ```java
 @GetMapping("/api/profile")
@@ -244,7 +244,7 @@ Profile profile(@AuthenticationPrincipal Jwt jwt) {
 }
 ```
 
-Test có thể xác minh dữ liệu được đọc từ claim đúng:
+The test can verify that data is read from the correct claims:
 
 ```java
 mvc.perform(get("/api/profile")
@@ -256,11 +256,11 @@ mvc.perform(get("/api/profile")
     .andExpect(jsonPath("$.tenantId").value("acme"));
 ```
 
-Đây là test mapping principal-to-response. Nếu tenant được dùng để cấp quyền truy cập dữ liệu, cần thêm test object/tenant authorization với fixture khác tenant, không chỉ kiểm tra response profile.
+This is a principal-to-response mapping test. If the tenant is used to authorize data access, add object/tenant authorization tests using fixtures with different tenants, rather than only checking the profile response.
 
-## 6. Dựng JWT hoàn chỉnh để kiểm tra nhiều thuộc tính cùng lúc
+## 6. Building a Complete JWT to Test Multiple Attributes Together
 
-Có thể tạo một `Jwt` tùy chỉnh trước, sau đó đưa vào request:
+You can create a custom `Jwt` beforehand and pass it into the request:
 
 ```java
 Jwt token = Jwt.withTokenValue("test-token")
@@ -277,9 +277,9 @@ mvc.perform(get("/api/reports")
     .andExpect(status().isOk());
 ```
 
-Ví dụ tạo object JWT phục vụ test. `tokenValue` và header ở đây không tạo một token đã ký để gửi cho decoder; helper đưa object JWT vào authentication giả lập. Trường `expiresAt` trong object không khiến test tự kiểm tra expiration validator.
+This example builds a `Jwt` object for testing. `tokenValue` and headers here do not produce a signed token to send to a decoder; the helper places the `Jwt` object into the mock authentication. The `expiresAt` field on the object does not cause the test to automatically run an expiration validator.
 
-Khi test cần nhiều claims, tạo fixture helper có tên thể hiện mục đích:
+When a test needs multiple claims, create a fixture helper whose name reflects its intent:
 
 ```java
 private static Jwt reportReaderJwt() {
@@ -294,7 +294,7 @@ private static Jwt reportReaderJwt() {
 }
 ```
 
-Rồi sử dụng:
+Then use it:
 
 ```java
 mvc.perform(get("/api/reports")
@@ -302,11 +302,11 @@ mvc.perform(get("/api/reports")
     .andExpect(status().isOk());
 ```
 
-Không cần tạo token fixture toàn cục với mọi claim cho mọi test. Mỗi fixture chỉ nên chứa các thuộc tính liên quan đến policy để test không vô tình phụ thuộc claim không cần thiết.
+There is no need to create a global token fixture containing every claim for every test. Each fixture should only contain attributes relevant to the policy so tests do not accidentally depend on unnecessary claims.
 
-## 7. Kiểm tra authority tùy chỉnh và custom converter
+## 7. Testing Custom Authorities and Custom Converters
 
-Một ứng dụng có thể nhận role từ claim `roles` thay vì scope. Ví dụ token:
+An application might obtain roles from a `roles` claim instead of scopes. Example token:
 
 ```json
 {
@@ -316,12 +316,12 @@ Một ứng dụng có thể nhận role từ claim `roles` thay vì scope. Ví 
 }
 ```
 
-Ứng dụng cấu hình `JwtAuthenticationConverter` hoặc converter riêng để ánh xạ `roles` thành `GrantedAuthority`. Cần phân biệt hai câu hỏi:
+The application configures `JwtAuthenticationConverter` or a custom converter to map `roles` to `GrantedAuthority`. Two questions must be distinguished:
 
-1. **Policy có cho phép authority `REPORT_ADMIN` không?**
-2. **Converter của ứng dụng có biến claim `roles` thành authority `REPORT_ADMIN` đúng không?**
+1. **Does the policy allow the `REPORT_ADMIN` authority?**
+2. **Does the application's converter properly turn the `roles` claim into the `REPORT_ADMIN` authority?**
 
-Nếu dùng:
+If you use:
 
 ```java
 mvc.perform(get("/api/admin/reports")
@@ -330,9 +330,9 @@ mvc.perform(get("/api/admin/reports")
     .andExpect(status().isOk());
 ```
 
-test chỉ chứng minh câu hỏi 1. Authority đã được cấp trực tiếp; converter không được kiểm tra.
+the test only proves question 1. The authority was granted directly; the converter was not tested.
 
-Để test converter, gọi converter thật với JWT fixture:
+To test the converter, invoke the real converter with a JWT fixture:
 
 ```java
 Jwt jwt = Jwt.withTokenValue("test-token")
@@ -349,17 +349,17 @@ assertThat(authentication.getAuthorities())
     .contains("REPORT_ADMIN");
 ```
 
-Đoạn này là unit test cho converter. Nó chưa chứng minh converter đã được gắn vào resource server chain. Muốn kiểm tra wiring, gửi một Bearer token thật được ký bằng key test qua decoder thật và assert endpoint áp dụng authority từ claim.
+This snippet is a unit test for the converter. It does not prove the converter is wired into the resource server chain. To test the wiring, send a real Bearer token signed with a test key through a real decoder and assert that the endpoint enforces the authorities derived from the claims.
 
-### Khi nào dùng authorities(...)?
+### When to Use authorities(...)?
 
-Dùng `authorities(...)` khi muốn dựng kết quả cuối cùng của authentication cho test authorization. Không dùng nó để kết luận claim mapping hoặc converter production đúng.
+Use `authorities(...)` when you want to construct the final authentication outcome for an authorization test. Do not use it to conclude that claim mapping or the production converter is correct.
 
-## 8. Dùng jwt() trong @WebMvcTest
+## 8. Using jwt() in @WebMvcTest
 
-`@WebMvcTest` tạo MVC slice. Để kiểm tra request authorization, cần bảo đảm security configuration phù hợp được đưa vào context và filters vẫn được áp dụng.
+`@WebMvcTest` creates an MVC slice. To test request authorization, ensure the appropriate security configuration is included in the context and filters remain enabled.
 
-Ví dụ:
+Example:
 
 ```java
 @WebMvcTest(ReportController.class)
@@ -392,15 +392,15 @@ class ReportJwtMvcTest {
 }
 ```
 
-`@MockitoBean JwtDecoder` được dùng ở đây để cung cấp bean cần thiết cho resource server configuration trong slice nếu không có decoder thật trong test context. Request dùng `jwt()` không gọi decoder mock; test đang kiểm tra authorization sau authentication. Với Spring Framework cũ hơn, dự án có thể dùng annotation mock bean tương ứng của Spring Boot.
+`@MockitoBean JwtDecoder` is used here to supply the bean required by the resource server configuration in the slice if no real decoder exists in the test context. Requests using `jwt()` do not invoke the mock decoder; the test is verifying post-authentication authorization. With older Spring Framework versions, a project may use the corresponding Spring Boot mock bean annotation.
 
-Không đặt `@AutoConfigureMockMvc(addFilters = false)` trong test này. Nếu bỏ filters, assertion không chứng minh request authorization của resource server.
+Do not set `@AutoConfigureMockMvc(addFilters = false)` in this test. If filters are disabled, assertions do not prove resource server request authorization.
 
-Nếu dùng `@WebMvcTest` mà security configuration không được nạp, hãy import cấu hình thực cần kiểm tra hoặc chọn integration test phù hợp. Đừng tạo test-only chain `permitAll()` chỉ để controller test chạy qua.
+If using `@WebMvcTest` and the security configuration is not loaded, import the real configuration under test or choose an appropriate integration test. Do not create a test-only `permitAll()` chain just to make controller tests pass.
 
-## 9. Dùng jwt() trong @SpringBootTest và kiểm tra method security
+## 9. Using jwt() in @SpringBootTest and Testing Method Security
 
-Khi cần nhiều bean thực hoặc muốn kiểm tra service/method security, dùng application context đầy đủ:
+When you need more real beans or want to test service/method security, use the full application context:
 
 ```java
 @SpringBootTest
@@ -428,13 +428,13 @@ class ReportJwtIntegrationTest {
 }
 ```
 
-Đây là integration test của application context nhưng vẫn giả lập authentication JWT. Nó có thể kiểm tra chain, controller, service và method-security wiring nếu các thành phần đó thật sự được nạp và gọi. Nó **không** trở thành test decoder chỉ vì dùng `@SpringBootTest`.
+This is an integration test of the application context, though it still mocks JWT authentication. It can verify the security chain, controller, service, and method-security wiring if those components are actually loaded and invoked. It does **not** become a decoder test simply by using `@SpringBootTest`.
 
-Nếu service có `@PreAuthorize`, bảo đảm method security được bật và service được gọi qua Spring-managed proxy. Nếu policy nằm ở owner/tenant trong service, dùng fixture có nhiều owner/tenant và assert cả response lẫn dữ liệu.
+If the service has `@PreAuthorize`, ensure method security is enabled and the service is invoked through its Spring-managed proxy. If the policy resides at the owner/tenant level in the service, use fixtures with multiple owners/tenants and assert both the response and the data.
 
-## 10. JWT và method security
+## 10. JWT and Method Security
 
-Có thể dùng cùng JWT principal để kiểm tra `@PreAuthorize`:
+You can use the same JWT principal to test `@PreAuthorize`:
 
 ```java
 @Service
@@ -467,48 +467,48 @@ void reportReaderCannotCallAdminService() throws Exception {
 }
 ```
 
-Các test chỉ có ý nghĩa nếu controller thực sự gọi service bean được bảo vệ và method security được bật. Nếu service bị mock, method-security interceptor của service không chạy. Nếu muốn test trực tiếp service, inject bean thật và gọi qua proxy trong context có `@EnableMethodSecurity`.
+These tests are only meaningful if the controller actually calls the protected service bean and method security is enabled. If the service is mocked, the service's method-security interceptor does not run. If you want to test the service directly, inject the real bean and invoke it through its proxy in a context with `@EnableMethodSecurity`.
 
-`jwt()` giúp tạo `JwtAuthenticationToken`; `@PreAuthorize` vẫn kiểm tra authorities của authentication đó như các loại authentication khác.
+`jwt()` creates a `JwtAuthenticationToken`; `@PreAuthorize` still checks the authorities of that authentication just like any other authentication type.
 
-## 11. Phân biệt jwt() với @WithMockUser và user()
+## 11. Distinguishing jwt() from @WithMockUser and user()
 
-Ba cách này đều có thể dựng principal/authentication cho request test, nhưng loại principal khác nhau:
+All three approaches can construct a principal/authentication for a test request, but the principal types differ:
 
-| Helper | Authentication/principal | Phù hợp khi |
+| Helper | Authentication/principal | Best suited when |
 |---|---|---|
-| `@WithMockUser` | `UsernamePasswordAuthenticationToken` với user mặc định hoặc user fixture | Policy chỉ cần username và authorities |
-| `user("an")` | User authentication gắn vào request Servlet | Muốn đổi principal/authority theo từng request |
-| `jwt()` | `JwtAuthenticationToken` với principal là `Jwt` | Code đọc JWT claims, scope hoặc resource-server principal |
+| `@WithMockUser` | `UsernamePasswordAuthenticationToken` with a default or fixture user | Policy only needs username and authorities |
+| `user("an")` | User authentication attached to the Servlet request | You want to switch principal/authorities per request |
+| `jwt()` | `JwtAuthenticationToken` with a `Jwt` principal | Code reads JWT claims, scopes, or resource-server principal |
 
-Nếu controller dùng `@AuthenticationPrincipal Jwt`, `jwt()` phù hợp hơn `@WithMockUser` vì principal đúng kiểu. Nếu policy chỉ kiểm tra authority chung và không phụ thuộc kiểu principal, cả hai có thể dùng được; nên chọn helper gần với cách ứng dụng thực thi.
+If the controller uses `@AuthenticationPrincipal Jwt`, `jwt()` is more appropriate than `@WithMockUser` because the principal is the right type. If the policy only checks generic authorities and does not depend on principal type, either can work; choose the helper closest to how the application actually executes.
 
-Không kết luận rằng `@WithMockUser` là kiểm thử JWT chỉ vì authority trùng với scope. Nó không tạo `Jwt` principal và không kiểm tra resource server behavior.
+Do not conclude that `@WithMockUser` constitutes JWT testing simply because authority names match scopes. It does not create a `Jwt` principal and does not test resource server behavior.
 
-## 12. Những điều jwt() không kiểm tra
+## 12. What jwt() Does Not Test
 
-Đây là giới hạn quan trọng nhất của helper:
+This is the helper's most important limitation:
 
-| Mục tiêu | `jwt()` có kiểm tra không? | Test phù hợp |
+| Target | Does `jwt()` test it? | Appropriate test |
 |---|---|---|
-| Rule `hasAuthority("SCOPE_reports.read")` | Có | `jwt()` với authority/claim tương ứng |
-| Controller đọc `sub` hoặc `tenant_id` | Có | `jwt()` với claims được dựng |
-| `@PreAuthorize` dựa trên authority | Có, nếu gọi qua proxy thật | `jwt()` + application context/method security |
-| Custom converter ánh xạ claim | Không nếu đặt authorities trực tiếp; helper không nên được xem là bằng chứng converter production được gọi | Unit test converter và integration với Bearer token thật |
-| Token parse/format | Không | Bearer header qua decoder |
-| Chữ ký token | Không | Decoder thật và token ký bằng test key |
-| Expiration `exp` | Không | Decoder/validator thật với token hết hạn |
-| Issuer `iss` | Không | Decoder thật có issuer validator |
-| Audience `aud` | Không | Decoder thật có audience validator được cấu hình |
-| Bearer header/filter hoạt động | Không | Gửi `Authorization: Bearer ...` qua filter chain |
-| Token revocation/introspection | Không | Test introspection/revocation mechanism thật |
-| OAuth2 authorization code / OIDC login flow | Không | Integration/E2E với IdP test |
+| Rule `hasAuthority("SCOPE_reports.read")` | Yes | `jwt()` with corresponding authorities/claims |
+| Controller reading `sub` or `tenant_id` | Yes | `jwt()` with constructed claims |
+| `@PreAuthorize` based on authorities | Yes, if invoked through a real proxy | `jwt()` + application context/method security |
+| Custom converter mapping claims | No if authorities are set directly; the helper should not be treated as proof that the production converter ran | Converter unit test and integration test with a real Bearer token |
+| Token parsing/format | No | Bearer header through a decoder |
+| Token signature | No | Real decoder and token signed with a test key |
+| Expiration `exp` | No | Real decoder/validator with an expired token |
+| Issuer `iss` | No | Real decoder with an issuer validator |
+| Audience `aud` | No | Real decoder with a configured audience validator |
+| Bearer header/filter behavior | No | Send `Authorization: Bearer ...` through the filter chain |
+| Token revocation/introspection | No | Test real introspection/revocation mechanism |
+| OAuth2 authorization code / OIDC login flow | No | Integration/E2E with a test IdP |
 
-`jwt()` có thể tạo claim `iss`, `aud` và `exp` nhưng chỉ đặt giá trị vào object JWT test. Sự hiện diện của claim không có nghĩa validator đã chạy. Nếu muốn xác minh token hết hạn bị từ chối, cần token thực sự được decoder xác minh và có thời điểm hết hạn trong quá khứ.
+`jwt()` can set `iss`, `aud`, and `exp` claims, but it only places values onto the test `Jwt` object. The presence of a claim does not mean a validator ran. If you want to verify that expired tokens are rejected, you need a token actually verified by a decoder with an expiration timestamp in the past.
 
-## 13. Kiểm tra token thật qua decoder với MockMvc
+## 13. Testing Real Tokens Through a Decoder with MockMvc
 
-Khi muốn xác minh authentication, gửi Bearer header:
+When you want to verify authentication, send a Bearer header:
 
 ```java
 mvc.perform(get("/api/reports")
@@ -516,36 +516,36 @@ mvc.perform(get("/api/reports")
     .andExpect(status().isOk());
 ```
 
-Trong test này:
+In this test:
 
-1. Request đi qua Bearer token authentication filter.
-2. Filter trích token từ header.
-3. `JwtDecoder` xác minh token theo cấu hình.
-4. Validators kiểm tra claims như issuer và timestamp; audience cần validator nếu policy yêu cầu.
-5. Converter tạo authorities từ claims.
-6. Authorization rule quyết định request được phép hay bị từ chối.
+1. The request passes through the Bearer token authentication filter.
+2. The filter extracts the token from the header.
+3. `JwtDecoder` verifies the token according to its configuration.
+4. Validators check claims such as issuer and timestamps; audience requires a validator if the policy requires it.
+5. The converter produces authorities from claims.
+6. Authorization rules decide whether the request is allowed or rejected.
 
-### Tạo token kiểm thử an toàn
+### Creating Test Tokens Safely
 
-Một cách thông dụng là tạo cặp khóa RSA dành riêng cho test:
+A common practice is generating a dedicated RSA key pair for tests:
 
-- Private key chỉ dùng ký token trong fixture test.
-- Public key được cấu hình cho decoder test.
-- Issuer và audience dùng giá trị test đã thống nhất.
-- Không dùng private key production hoặc token production trong test.
+- The private key is used solely to sign tokens in test fixtures.
+- The public key is configured on the test decoder.
+- Issuer and audience use agreed-upon test values.
+- Never use production private keys or production tokens in tests.
 
-Có thể dùng `NimbusJwtEncoder` để ký token với claims được tạo bằng `JwtClaimsSet`. Tạo ít nhất:
+You can use `NimbusJwtEncoder` to sign tokens with claims built via `JwtClaimsSet`. Create at least:
 
-- Token hợp lệ có scope `reports.read`.
-- Token hợp lệ nhưng thiếu scope.
-- Token hết hạn nhưng chữ ký/issuer còn hợp lệ.
-- Token ký bằng key khác.
-- Token sai issuer.
-- Token sai audience nếu ứng dụng có audience validator.
+- A valid token with the `reports.read` scope.
+- A valid token missing the scope.
+- An expired token whose signature/issuer are otherwise valid.
+- A token signed with a different key.
+- A token with the wrong issuer.
+- A token with the wrong audience if the application has an audience validator.
 
-Mỗi test nên chỉ thay một thuộc tính so với token hợp lệ để biết validator nào đang được kiểm tra. Đặc biệt, `JwtValidators.createDefaultWithIssuer(...)` kiểm tra issuer và các validator mặc định; nếu yêu cầu audience, hãy cấu hình audience validator riêng, không giả định validator mặc định tự kiểm tra `aud`.
+Each test should change only one attribute compared to the valid token so you know which validator is being tested. In particular, `JwtValidators.createDefaultWithIssuer(...)` checks the issuer and default validators; if an audience is required, configure a dedicated audience validator rather than assuming the default validator checks `aud`.
 
-Ví dụ test token hết hạn:
+Example test for an expired token:
 
 ```java
 @Test
@@ -557,29 +557,29 @@ void expiredSignedTokenIsRejectedByDecoder() throws Exception {
 }
 ```
 
-`expiredSignedToken` phải được ký bằng key test mà decoder tin cậy, có issuer đúng và `exp` đã quá hạn. Nếu chỉ dùng chuỗi token ngẫu nhiên, test có thể chỉ chứng minh parse/signature failure chứ không chứng minh expiration validation.
+`expiredSignedToken` must be signed with the test key trusted by the decoder, have a valid issuer, and have `exp` in the past. If you only use a random token string, the test may only prove a parse/signature failure rather than expiration validation.
 
-### Có cả positive control
+### Include a Positive Control
 
-Nếu mọi token đều nhận `401`, test token hết hạn có thể xanh dù decoder bị cấu hình sai và từ chối tất cả. Cần có token hợp lệ được chấp nhận để xác nhận đường xác thực hoạt động.
+If every token receives `401`, the expired-token test could pass even when the decoder is misconfigured and rejects everything. Always include a valid token that is accepted to confirm the authentication path works.
 
-## 14. Kiểm tra scope mapping thực tế
+## 14. Testing Real Scope Mapping
 
-Với default converter, claim `scope` dạng chuỗi phân tách bằng khoảng trắng thường được chuyển thành authority có prefix `SCOPE_`. Nhưng ứng dụng có thể tùy biến:
+With the default converter, a whitespace-delimited `scope` claim is typically converted into authorities prefixed with `SCOPE_`. However, an application may customize this:
 
-- Dùng claim `roles`.
-- Dùng `scp` dạng mảng.
-- Thay prefix `SCOPE_`.
-- Kết hợp nhóm và scope.
-- Ánh xạ claim tenant/organization thành policy riêng.
+- Use a `roles` claim.
+- Use an array-style `scp` claim.
+- Change the `SCOPE_` prefix.
+- Combine groups and scopes.
+- Map tenant/organization claims into custom policies.
 
-Để kiểm tra mapping, có ba lớp bằng chứng:
+To test mapping, there are three layers of evidence:
 
-1. **Unit test converter:** cung cấp JWT fixture và kiểm tra danh sách authority đầu ra.
-2. **Authorization test bằng jwt():** đặt authority cuối cùng để kiểm tra rule có quyết định đúng không.
-3. **Integration test token thật:** Bearer header qua decoder và converter production, rồi kiểm tra endpoint.
+1. **Converter unit test:** supply a JWT fixture and verify the output list of authorities.
+2. **Authorization test with jwt():** set the final authorities to verify the rule makes the right decision.
+3. **Real-token integration test:** send a Bearer header through the production decoder and converter, then verify the endpoint.
 
-Ví dụ converter mặc định có thể được cấu hình thành bean:
+For example, the default converter can be configured as a bean:
 
 ```java
 @Bean
@@ -595,13 +595,13 @@ JwtAuthenticationConverter jwtAuthenticationConverter() {
 }
 ```
 
-Nếu custom converter dùng claim riêng, unit test cần tạo claim đó và xác minh authority. Integration test cần chắc chắn converter được gắn vào `oauth2ResourceServer().jwt()` của security chain.
+If a custom converter uses a custom claim, the unit test must supply that claim and verify the authorities. The integration test must verify the converter is wired into `oauth2ResourceServer().jwt()` on the security chain.
 
-## 15. CSRF và JWT trong MockMvc
+## 15. CSRF and JWT in MockMvc
 
-Một API resource server thuần Bearer token thường nhận credentials qua Authorization header do client chủ động gửi, nên mô hình CSRF khác ứng dụng session/cookie. Không tự động áp dụng hoặc tắt CSRF chỉ vì endpoint dùng JWT; quyết định dựa trên cách credentials được trình duyệt gửi và kiến trúc ứng dụng.
+A pure Bearer-token resource server API typically receives credentials via the `Authorization` header actively sent by the client, so its CSRF model differs from session/cookie applications. Do not automatically enable or disable CSRF just because an endpoint uses JWT; base the decision on how credentials are sent by browsers and the application architecture.
 
-Nếu endpoint có CSRF protection (ví dụ cùng ứng dụng có session-based web flow), `jwt()` không thay thế CSRF token. Với POST/PUT/PATCH/DELETE, test cần cung cấp token hợp lệ khi mục tiêu là authorization:
+If an endpoint has CSRF protection (for example, the same application also has a session-based web flow), `jwt()` does not replace a CSRF token. For POST/PUT/PATCH/DELETE requests, the test must supply a valid CSRF token when the goal is testing authorization:
 
 ```java
 mvc.perform(post("/api/reports/export")
@@ -613,7 +613,7 @@ mvc.perform(post("/api/reports/export")
     .andExpect(status().isAccepted());
 ```
 
-Và test CSRF riêng:
+And a separate CSRF test:
 
 ```java
 mvc.perform(post("/api/reports/export")
@@ -624,11 +624,11 @@ mvc.perform(post("/api/reports/export")
     .andExpect(status().isForbidden());
 ```
 
-Hai ca giả định CSRF được bật cho endpoint này. Nếu test thiếu CSRF nhưng mục tiêu là quyền scope, `403` có thể đến từ CSRF filter trước khi authorization rule được kiểm tra.
+Both cases assume CSRF is enabled for this endpoint. If a test omits CSRF when the goal is testing scope permissions, `403` may come from the CSRF filter before the authorization rule is even evaluated.
 
-## 16. Data-driven tests cho nhiều scope
+## 16. Data-Driven Tests for Multiple Scopes
 
-Khi nhiều endpoint có policy theo scope, dùng `@ParameterizedTest` để kiểm tra allow/deny:
+When multiple endpoints have scope-based policies, use `@ParameterizedTest` to verify allow/deny cases:
 
 ```java
 static Stream<Arguments> reportScopeCases() {
@@ -651,47 +651,47 @@ void reportEndpointRequiresReadScope(
 }
 ```
 
-Cần có positive control scope đúng và ít nhất một negative control đã xác thực nhưng thiếu scope. Nếu endpoint hỗ trợ nhiều scope, tạo từng ca theo contract rõ ràng thay vì gộp thành một chuỗi test khó đọc.
+Include a positive control with the valid scope and at least one authenticated negative control missing the scope. If an endpoint supports multiple scopes, create individual cases with a clear contract rather than combining them into a hard-to-read test string.
 
-Nếu app có custom converter, test data-driven dùng `jwt()` cần lưu ý helper có thể dựng authority theo cơ chế test của nó, không chạy converter production. Hãy dùng token thật qua decoder cho integration coverage của mapping.
+If the app has a custom converter, data-driven tests using `jwt()` should note that the helper constructs authorities using its test mechanism without running the production converter. Use real tokens through a decoder for integration coverage of claim mapping.
 
-## 17. Các lỗi thường gặp khi dùng jwt()
+## 17. Common Mistakes When Using jwt()
 
-| Lỗi | Vì sao sai | Cách sửa |
+| Mistake | Why it is wrong | How to fix |
 |---|---|---|
-| Dùng `jwt()` để kiểm tra chữ ký | Helper không gọi decoder xác minh token | Gửi Bearer token thật qua decoder |
-| Đặt `authorities(...)` rồi kết luận scope mapping đúng | Authority được gán trực tiếp | Test converter riêng và integration token thật |
-| Chỉ test scope đúng | Rule có thể bị mở thành authenticated-only | Thêm JWT đã xác thực nhưng thiếu scope |
-| Dùng `@WithMockUser` khi controller cần `Jwt` principal | Principal mặc định không phải `Jwt` | Dùng `jwt()` với claims cần thiết |
-| Tắt filters | Request không đi qua security chain | Giữ filter chain trong MockMvc |
-| Mock `JwtDecoder` rồi kết luận token hết hạn bị chặn | Decoder thật không chạy | Dùng decoder và validator thật |
-| Chỉ test `@SpringBootTest` rồi kết luận Bearer flow thật | Authentication vẫn có thể được helper dựng sẵn | Gửi Authorization header với token ký thật |
-| Gán `iss`/`aud` trong mock JWT rồi kết luận validator hoạt động | Claims chỉ là dữ liệu test | Token thật qua decoder có validators |
-| Không có positive control | Decoder có thể từ chối mọi token mà test vẫn xanh | Thêm token hợp lệ được chấp nhận |
-| Nhầm scope với role | `SCOPE_reports.read` khác `ROLE_REPORTS` | Dùng authority đúng theo converter/policy |
+| Using `jwt()` to test signatures | The helper does not invoke the decoder to verify tokens | Send a real Bearer token through a decoder |
+| Setting `authorities(...)` and concluding scope mapping works | Authorities are assigned directly | Test the converter separately and run a real-token integration test |
+| Testing only the valid scope | The rule might accidentally allow any authenticated user | Add an authenticated JWT missing the scope |
+| Using `@WithMockUser` when the controller expects a `Jwt` principal | The default principal is not a `Jwt` | Use `jwt()` with the required claims |
+| Disabling filters | Requests bypass the security chain | Keep the filter chain enabled in MockMvc |
+| Mocking `JwtDecoder` and concluding expired tokens are blocked | The real decoder does not run | Use a real decoder and validator |
+| Running only `@SpringBootTest` and concluding the real Bearer flow works | Authentication might still be supplied by the test helper | Send an `Authorization` header with a genuinely signed token |
+| Setting `iss`/`aud` on a mock JWT and concluding validators work | Claims are just test data | Send a real token through a decoder with validators |
+| Omitting a positive control | The decoder might reject all tokens while tests still pass | Add a valid token that is accepted |
+| Confusing scopes with roles | `SCOPE_reports.read` is different from `ROLE_REPORTS` | Use the exact authority produced by the converter/policy |
 
-## 18. Bài tập thực hành: resource server cho báo cáo đối tác
+## 18. Practice Exercise: Resource Server for Partner Reports
 
-Một API có các endpoint:
+An API has the following endpoints:
 
-- `GET /partner/reports` yêu cầu `SCOPE_reports.read`.
-- `POST /partner/reports/export` yêu cầu `SCOPE_reports.export`.
-- Claim `tenant_id` giới hạn dữ liệu theo tenant.
-- Claim `iss` phải thuộc issuer được tin cậy.
-- Claim `aud` phải chứa `reports-api`.
-- Token phải còn hạn và có chữ ký hợp lệ.
+- `GET /partner/reports` requires `SCOPE_reports.read`.
+- `POST /partner/reports/export` requires `SCOPE_reports.export`.
+- The `tenant_id` claim restricts data by tenant.
+- The `iss` claim must belong to a trusted issuer.
+- The `aud` claim must contain `reports-api`.
+- Tokens must be unexpired and have a valid signature.
 
-Hãy viết các nhóm test:
+Write the following test groups:
 
-1. **Authorization với jwt():** scope `reports.read` được phép; `reports.write` bị `403`.
-2. **Principal claims:** `/api/me` trả đúng `sub` và tenant được dựng trong JWT fixture.
-3. **Tenant policy:** cùng scope nhưng tenant khác bị từ chối khi truy cập report của tenant khác.
-4. **Custom converter:** nếu app dùng claim `roles` hoặc `groups`, unit test converter và kiểm tra authority đầu ra.
-5. **Authentication thật:** token hết hạn, sai chữ ký, sai issuer và sai audience đi qua decoder thật và bị từ chối.
-6. **Positive control:** token hợp lệ, đúng issuer/audience, còn hạn và có scope phù hợp được phép.
-7. **CSRF:** nếu export endpoint thuộc nhánh session/cookie có CSRF, kiểm tra token thiếu và hợp lệ riêng biệt; nếu API Bearer stateless, ghi rõ lý do policy khác.
-8. **Side effect:** token thiếu scope hoặc sai tenant không gọi export service, không tạo file và không phát event.
+1. **Authorization with jwt():** `reports.read` scope is allowed; `reports.write` gets `403`.
+2. **Principal claims:** `/api/me` returns the exact `sub` and tenant built into the JWT fixture.
+3. **Tenant policy:** the same scope with a different tenant is rejected when accessing another tenant's report.
+4. **Custom converter:** if the app uses `roles` or `groups` claims, unit-test the converter and assert the resulting authorities.
+5. **Real authentication:** expired token, invalid signature, wrong issuer, and wrong audience pass through the real decoder and are rejected.
+6. **Positive control:** a valid, unexpired token with the right issuer/audience and matching scope is allowed.
+7. **CSRF:** if the export endpoint belongs to a session/cookie branch with CSRF, test missing and valid CSRF tokens separately; if it is a stateless Bearer API, document why the policy differs.
+8. **Side effects:** a token missing a scope or with the wrong tenant does not invoke the export service, does not create files, and does not emit events.
 
-Với mỗi test, ghi rõ helper hoặc credential được dùng, lớp nào thực sự chạy và điều gì **không** được test đó chứng minh.
+For each test, clearly note which helper or credential is used, which layers actually execute, and what is **not** proven by that test.
 
-**Tiêu chí hoàn thành:** Bạn có thể dùng `jwt()` để dựng đúng principal, claims và authorities cho các ca authorization của MockMvc; đồng thời biết lúc nào phải gửi Bearer token thật qua `JwtDecoder` để kiểm tra authentication. Khi phân biệt được hai phạm vi này, test sẽ vừa nhanh, dễ kiểm soát vừa không phóng đại bằng chứng về bảo mật resource server.
+**Completion criteria:** You can use `jwt()` to construct the right principal, claims, and authorities for MockMvc authorization cases, while also knowing when to send a real Bearer token through `JwtDecoder` to verify authentication. Distinguishing these two scopes keeps tests fast and controllable without overstating evidence about resource server security.

@@ -1,43 +1,43 @@
-# Dispatch thông thường, lỗi hoặc bất đồng bộ khi ứng dụng có chính sách riêng
+# Normal, Error, and Async Dispatches When an Application Has Separate Policies
 
-## 1. Một request có thể đi qua nhiều lần dispatch
+## 1. One Request Can Pass Through Multiple Dispatches
 
-Trong ứng dụng Servlet, một HTTP request không phải lúc nào cũng chỉ được xử lý đúng một lần ở một servlet mapping. Container có thể dispatch request qua các giai đoạn khác nhau:
+In a Servlet application, an HTTP request is not always processed just once by a single servlet mapping. The container can dispatch a request across different stages:
 
-- Request ban đầu từ client.
-- Forward nội bộ sang servlet hoặc view khác.
-- Include nội dung từ một resource khác.
-- Dispatch đến error page sau khi có lỗi.
-- Dispatch lại khi xử lý bất đồng bộ hoàn tất.
+- The initial request from the client.
+- An internal forward to another servlet or view.
+- Including content from another resource.
+- Dispatching to an error page after a failure.
+- Re-dispatching once asynchronous processing completes.
 
-Mỗi lần dispatch có thể có **DispatcherType** khác nhau. Nếu ứng dụng có chính sách bảo mật riêng cho request thường, forward, error hoặc async, việc kiểm thử chỉ bằng một request GET thông thường là chưa đủ.
+Each dispatch can carry a different **DispatcherType**. When an application has separate security policies for normal requests, forwards, errors, or async execution, testing with only a plain GET request is not enough.
 
-Trong module **SPRING_SECURITY_TESTING**, người học sử dụng `spring-security-test` để kiểm chứng xác thực, phân quyền và bảo vệ HTTP trên Servlet và Reactive bằng `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext` và JWT/OAuth2/OIDC giả lập. Bài này tập trung vào dispatch trong Servlet, cách Spring Security áp dụng matcher theo dispatcher type, cách bảo vệ error/forward/async và cách kiểm thử những đường đi đó.
+In the **SPRING_SECURITY_TESTING** module, learners use `spring-security-test` to verify authentication, authorization, and HTTP protections on Servlet and Reactive using `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext`, and simulated JWT/OAuth2/OIDC principals. This lesson focuses on Servlet dispatches, how Spring Security applies dispatcher-type matchers, how to protect error/forward/async paths, and how to test those flows.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt `REQUEST`, `FORWARD`, `INCLUDE`, `ERROR` và `ASYNC`.
-- Chọn chính sách cho từng dispatcher type mà không vô tình mở rộng quyền của endpoint.
-- Hiểu vì sao error dispatch có thể bị chặn và che mất lỗi ban đầu.
-- Kiểm tra forward/include đến resource nội bộ theo quyền phù hợp.
-- Kiểm thử async request bằng `asyncDispatch` và hiểu việc truyền `SecurityContext`.
-- Phân biệt Servlet dispatch với xử lý exception/reactive pipeline trong WebFlux.
+- Distinguish `REQUEST`, `FORWARD`, `INCLUDE`, `ERROR`, and `ASYNC`.
+- Choose policies per dispatcher type without unintentionally widening endpoint access.
+- Understand why an error dispatch can be blocked and mask the original failure.
+- Verify forwards/includes to internal resources against the appropriate permissions.
+- Test async requests with `asyncDispatch` and understand `SecurityContext` propagation.
+- Contrast Servlet dispatches with exception handling and reactive pipelines in WebFlux.
 
-## 2. Các DispatcherType trong Servlet
+## 2. Servlet DispatcherTypes
 
-Servlet API định nghĩa các loại dispatch phổ biến:
+The Servlet API defines these standard dispatch types:
 
-| DispatcherType | Khi nào xảy ra? | Ví dụ |
+| DispatcherType | When does it occur? | Example |
 | --- | --- | --- |
-| `REQUEST` | Request ban đầu do client gửi đến ứng dụng | `GET /api/orders/42` |
-| `FORWARD` | Servlet hoặc controller forward nội bộ đến resource khác | Controller forward sang view hoặc servlet nội bộ |
-| `INCLUDE` | Một resource include nội dung từ resource khác vào response hiện tại | JSP include fragment/header |
-| `ERROR` | Container dispatch đến error page sau lỗi hoặc status error | Exception không được xử lý dẫn đến `/error` |
-| `ASYNC` | Container dispatch lại khi xử lý bất đồng bộ hoàn tất | Servlet async hoặc Spring MVC async result |
+| `REQUEST` | Initial request sent by the client to the application | `GET /api/orders/42` |
+| `FORWARD` | A servlet or controller forwards internally to another resource | Controller forwards to a view or internal servlet |
+| `INCLUDE` | A resource includes content from another resource into the current response | JSP includes a fragment/header |
+| `ERROR` | Container dispatches to an error page after an exception or error status | Unhandled exception routing to `/error` |
+| `ASYNC` | Container re-dispatches when asynchronous processing completes | Servlet async or Spring MVC async result |
 
-Dispatcher type không phải HTTP method. Một request `GET` có thể bắt đầu là `REQUEST`, sau đó được forward hoặc error dispatch. HTTP method, URI, servlet path và dispatcher type là những thuộc tính khác nhau của cùng luồng xử lý.
+A dispatcher type is not an HTTP method. A `GET` request can begin as `REQUEST`, and later undergo a forward or error dispatch. HTTP method, URI, servlet path, and dispatcher type are separate attributes of the same processing flow.
 
-### Hình dung một luồng có lỗi
+### Visualizing an Error Flow
 
 ```mermaid
 flowchart TD
@@ -51,11 +51,11 @@ flowchart TD
     H --> I[Error response]
 ```
 
-Một lỗi có thể phát sinh sau khi request ban đầu đã qua authorization. Khi container dispatch sang `/error`, Spring Security có thể đánh giá request dispatch đó một lần nữa tùy cách filter được đăng ký và cấu hình. Nếu error endpoint bị bảo vệ như một endpoint thông thường nhưng không có Authentication phù hợp, response lỗi ban đầu có thể bị thay bằng `401` hoặc `403`.
+An error can occur after the initial request has already passed authorization. When the container dispatches to `/error`, Spring Security may evaluate that dispatched request again depending on filter registration and configuration. If the error endpoint is protected like a regular endpoint without a matching Authentication, the original error response may be replaced by `401` or `403`.
 
-## 3. Phân quyền theo dispatcher type
+## 3. Authorizing by Dispatcher Type
 
-Spring Security Servlet hỗ trợ matcher theo dispatcher type trong `authorizeHttpRequests`:
+Servlet Spring Security supports dispatcher-type matchers inside `authorizeHttpRequests`:
 
 ```java
 import jakarta.servlet.DispatcherType;
@@ -68,17 +68,17 @@ http.authorizeHttpRequests(auth -> auth
 );
 ```
 
-`dispatcherTypeMatchers(DispatcherType.ERROR)` chỉ khớp request có dispatcher type `ERROR`. Nó khác với:
+`dispatcherTypeMatchers(DispatcherType.ERROR)` matches only requests whose dispatcher type is `ERROR`. It differs from:
 
 ```java
 .requestMatchers("/error").permitAll()
 ```
 
-Rule path `/error` có thể cho phép cả request `REQUEST` trực tiếp đến URL đó. Rule theo dispatcher type cho phép error dispatch mà không tự động biến URL error thành một endpoint public cho mọi request thông thường.
+The `/error` path rule would also permit direct `REQUEST` dispatches to that URL. The dispatcher-type rule permits error dispatches without automatically turning the error URL into a public endpoint for normal requests.
 
-### Thứ tự dispatcher matcher và path matcher
+### Ordering Dispatcher Matchers and Path Matchers
 
-Các rule authorization vẫn tuân theo nguyên tắc first-match-wins. Nếu `ERROR` được cho phép, hãy đặt rule dispatcher type trước các rule URL tổng quát:
+Authorization rules still follow first-match-wins. If `ERROR` is permitted, place the dispatcher-type rule before broad URL rules:
 
 ```java
 .authorizeHttpRequests(auth -> auth
@@ -87,30 +87,30 @@ Các rule authorization vẫn tuân theo nguyên tắc first-match-wins. Nếu `
     .anyRequest().authenticated())
 ```
 
-Điều này chỉ cho phép **error dispatch** ở tầng authorization. Nó không bỏ qua toàn bộ filter chain và không có nghĩa endpoint quản trị có thể được gọi trực tiếp bởi anonymous. Request trực tiếp có dispatcher type `REQUEST` vẫn phải đi qua rule path tương ứng.
+This permits only the **error dispatch** at the authorization layer. It does not bypass the entire filter chain and does not mean administrative endpoints can be called directly by anonymous users. Direct requests with dispatcher type `REQUEST` must still pass their corresponding path rules.
 
-### Không cho phép rộng FORWARD hoặc ASYNC một cách máy móc
+### Do Not Broadly Permit FORWARD or ASYNC Mechanically
 
-Ví dụ:
+Rules such as:
 
 ```java
 .dispatcherTypeMatchers(DispatcherType.FORWARD).permitAll()
 .dispatcherTypeMatchers(DispatcherType.ASYNC).permitAll()
 ```
 
-có thể bỏ qua các điều kiện quyền theo URL trong những lần dispatch đó. Một forward đến nội dung quản trị hoặc async redispatch của một endpoint nhạy cảm có thể vượt qua rule role/scope nếu chỉ xét dispatcher type.
+can bypass URL-based permission checks during those dispatches. A forward to administrative content or an async re-dispatch of a sensitive endpoint could bypass role/scope rules if only the dispatcher type is evaluated.
 
-Thông thường:
+Typically:
 
-- Cho phép `ERROR` theo một chính sách hẹp nếu error dispatch cần render trang lỗi chung.
-- Giữ `FORWARD`/`INCLUDE` qua authorization hoặc chỉ cho phép các target được xác định rõ.
-- Với `ASYNC`, bảo đảm danh tính và quyền của request ban đầu vẫn được giữ; không dùng `permitAll` để tránh lỗi context propagation.
+- Permit `ERROR` under a narrow policy when error dispatches need to render a generic error page.
+- Keep `FORWARD`/`INCLUDE` flowing through authorization or permit only well-defined targets.
+- For `ASYNC`, ensure the original request's identity and authorities are preserved; never use `permitAll` as a workaround for broken context propagation.
 
-## 4. Error dispatch: tránh lỗi 403 che mất lỗi gốc
+## 4. Error Dispatch: Preventing 403 from Masking the Original Error
 
-Một ứng dụng Spring Boot MVC thường có error endpoint như `/error`. Khi controller ném exception mà không được xử lý tại chỗ, container có thể dispatch đến error handling path. Nếu rule cuối yêu cầu authentication hoặc role, error dispatch có thể bị từ chối.
+A Spring Boot MVC application typically has an error endpoint such as `/error`. When a controller throws an unhandled exception, the container may dispatch to the error-handling path. If the fallback rule requires authentication or a role, the error dispatch itself can be denied.
 
-Ví dụ cấu hình dễ gây vấn đề:
+Example configuration prone to this problem:
 
 ```java
 .authorizeHttpRequests(auth -> auth
@@ -118,9 +118,9 @@ Ví dụ cấu hình dễ gây vấn đề:
     .anyRequest().denyAll())
 ```
 
-Request `GET /api/orders/42` của user đã xác thực có thể vào controller. Nếu controller phát sinh exception và container chuyển đến `/error`, error dispatch không còn khớp `/api/**`; nó rơi vào `denyAll`. Client có thể nhận `403` thay vì error response dự kiến.
+An authenticated user's `GET /api/orders/42` request can enter the controller. If the controller throws an exception and the container dispatches to `/error`, the error dispatch no longer matches `/api/**`; it hits `denyAll`. The client can receive `403` instead of the expected error response.
 
-Một cách cấu hình thường dùng:
+A common configuration:
 
 ```java
 @Bean
@@ -135,28 +135,28 @@ SecurityFilterChain applicationSecurity(HttpSecurity http) throws Exception {
 }
 ```
 
-Error dispatch được phép ở bước URL authorization, còn request trực tiếp đến endpoint API vẫn cần đăng nhập. Hãy giữ response lỗi chung, tránh trả stack trace, SQL, access token hoặc thông tin nhạy cảm cho client.
+The error dispatch is allowed at the URL authorization step, while direct requests to API endpoints still require login. Keep error responses generic—avoid returning stack traces, SQL, access tokens, or sensitive details to clients.
 
-### Error dispatch không phải quyền truy cập resource gốc
+### Error Dispatch Is Not Permission to Access Original Resources
 
-Khi `ERROR` được permit, điều đó không cấp quyền đọc order, user hay dữ liệu quản trị. Error handler nên trả thông tin lỗi tối thiểu; không nên tải resource nhạy cảm hoặc dựng response chứa dữ liệu mà caller không có quyền xem.
+Permitting `ERROR` does not grant permission to read orders, users, or administrative data. The error handler should return minimal error details; it should not load sensitive resources or build a response containing data the caller is unauthorized to see.
 
-Nếu error handler cần hiển thị thông tin gắn với tài nguyên, hãy kiểm tra quyền ở service trước khi đưa thông tin đó vào error response.
+If an error handler must display resource-related information, enforce permissions at the service layer before including that information in the error response.
 
-### Request trực tiếp đến /error
+### Direct Requests to /error
 
-Nên có hai test riêng:
+Write two separate tests:
 
-1. `REQUEST /error`: phải tuân theo chính sách URL bình thường.
-2. `ERROR /error`: được xử lý theo rule dispatcher type nếu ứng dụng chủ ý cho phép.
+1. `REQUEST /error`: must follow normal URL policy.
+2. `ERROR /error`: handled according to the dispatcher-type rule if the application intentionally permits it.
 
-Đây là lý do rule dispatcher type thường an toàn hơn việc mở rộng `/error` bằng `permitAll` mà không phân biệt loại dispatch.
+This is why a dispatcher-type rule is generally safer than opening `/error` with `permitAll` regardless of dispatch type.
 
-## 5. FORWARD và INCLUDE: resource đích vẫn có thể nhạy cảm
+## 5. FORWARD and INCLUDE: Target Resources May Still Be Sensitive
 
-`FORWARD` và `INCLUDE` thường xuất hiện trong ứng dụng dùng JSP, servlet hoặc view rendering. Request ban đầu có thể đến một controller công khai, sau đó forward đến resource nội bộ.
+`FORWARD` and `INCLUDE` commonly appear in applications using JSP, servlets, or view rendering. The initial request may arrive at a public controller and then forward to an internal resource.
 
-Ví dụ:
+Example:
 
 ```java
 @Controller
@@ -168,23 +168,23 @@ class ReportPageController {
 }
 ```
 
-Một forward nội bộ có thể cần được cho phép để render trang, nhưng không nên cấp quyền rộng cho mọi forward. Cần phân biệt:
+An internal forward may need to be allowed to render a page, yet you should not grant blanket permission to every forward. Distinguish:
 
-- Forward đến view/template nội bộ chỉ phục vụ request đã qua controller.
-- Forward đến servlet hoặc controller khác có dữ liệu nhạy cảm.
-- Forward từ một nguồn không đáng tin hoặc từ endpoint có quyền thấp.
+- Forwards to internal views/templates serving only requests already validated by a controller.
+- Forwards to another servlet or controller holding sensitive data.
+- Forwards originating from untrusted inputs or lower-privilege endpoints.
 
-Nếu cấu hình:
+If you configure:
 
 ```java
 .dispatcherTypeMatchers(DispatcherType.FORWARD).permitAll()
 ```
 
-thì rule path của target có thể không còn được áp dụng cho forward dispatch đó. Hãy chỉ dùng khi toàn bộ nguồn forward và target được kiểm soát chặt, hoặc giữ authorization theo path/dispatcher để không mở nội dung quản trị.
+then target path rules may no longer be applied to that forward dispatch. Use this only when all forward sources and targets are tightly controlled, or keep path/dispatcher authorization so admin content is not exposed.
 
-Với `INCLUDE`, tương tự: nội dung được include có thể chứa fragment nhạy cảm. Không cho phép mọi include chỉ vì ứng dụng có JSP; hãy xác minh include target và quyền của request ban đầu.
+For `INCLUDE`, the same applies: included content can contain sensitive fragments. Do not permit every include simply because the application uses JSP; verify include targets and the initial request's permissions.
 
-Ví dụ giữ authorization theo target path:
+Example preserving target-path authorization:
 
 ```java
 @Configuration
@@ -215,7 +215,7 @@ class ForwardTargetController {
 }
 ```
 
-Kiểm thử target:
+Testing targets:
 
 ```java
 @WebMvcTest(ForwardTargetController.class)
@@ -240,13 +240,13 @@ class ForwardAuthorizationTest {
 }
 ```
 
-Test INCLUDE ở đây đặt dispatcher type để kiểm tra matcher/authorization của target. Nó không mô phỏng đầy đủ một JSP thực sự gọi `RequestDispatcher.include`; nếu ứng dụng dùng include thật, bổ sung integration test với servlet/view container.
+The INCLUDE test here sets the dispatcher type to test target matchers/authorization. It does not fully simulate a real JSP calling `RequestDispatcher.include`; if the application uses real includes, add an integration test with a servlet/view container.
 
-## 6. ASYNC dispatch và SecurityContext
+## 6. ASYNC Dispatch and SecurityContext
 
-Spring MVC hỗ trợ xử lý bất đồng bộ thông qua `Callable`, `DeferredResult` và các kiểu return async khác. Servlet container có thể dispatch lại request khi kết quả sẵn sàng; lần dispatch đó có `DispatcherType.ASYNC`.
+Spring MVC supports asynchronous processing via `Callable`, `DeferredResult`, and other async return types. The Servlet container can re-dispatch the request when the result is ready; that re-dispatch has `DispatcherType.ASYNC`.
 
-Ví dụ controller:
+Controller example:
 
 ```java
 @RestController
@@ -259,21 +259,21 @@ class AsyncReportController {
 }
 ```
 
-Spring Security tích hợp với Spring MVC để truyền `SecurityContext` cho các `Callable` được quản lý qua cơ chế async của MVC. Tuy nhiên, nếu ứng dụng tự gửi công việc sang executor riêng, không được mặc định rằng `SecurityContextHolder` tự xuất hiện trên thread mới.
+Spring Security integrates with Spring MVC to propagate `SecurityContext` for `Callable` tasks managed by MVC's async mechanism. However, if the application submits work directly to its own executor, do not assume `SecurityContextHolder` automatically appears on the new thread.
 
-### Executor riêng cần truyền SecurityContext
+### Custom Executors Must Propagate SecurityContext
 
-Không nên viết:
+Avoid writing:
 
 ```java
 executor.submit(() -> {
     Authentication authentication =
         SecurityContextHolder.getContext().getAuthentication();
-    // Có thể null hoặc không phải principal của request hiện tại.
+    // May be null or not the principal of the current request.
 });
 ```
 
-Với Servlet security context dạng ThreadLocal, có thể bọc executor:
+With Servlet's ThreadLocal-backed security context, wrap the executor:
 
 ```java
 Executor delegate = Executors.newFixedThreadPool(4);
@@ -287,17 +287,17 @@ securityAwareExecutor.execute(() -> {
 });
 ```
 
-`DelegatingSecurityContextExecutor` truyền SecurityContext tại thời điểm submit sang tác vụ. Hãy quản lý vòng đời executor và bảo đảm tác vụ không giữ context lâu hơn cần thiết. Không tự copy Authentication vào một static field hoặc chia sẻ mutable SecurityContext giữa các request.
+`DelegatingSecurityContextExecutor` propagates the SecurityContext captured at submission time to the task. Manage the executor lifecycle and ensure tasks do not retain contexts longer than necessary. Never copy an Authentication into a static field or share a mutable SecurityContext across requests.
 
-### DeferredResult và callback tự quản lý
+### DeferredResult and Self-Managed Callbacks
 
-Với `DeferredResult`, ứng dụng có thể hoàn tất kết quả từ callback chạy ở thread khác. Nếu callback cần truy cập Authentication, hãy truyền context bằng executor/delegating wrapper hoặc truyền một định danh nghiệp vụ đã được xác minh theo thiết kế. Không đọc ThreadLocal từ thread tùy ý và giả định đó là người dùng đã khởi tạo request.
+With `DeferredResult`, the application can complete the result from a callback running on another thread. If the callback needs access to Authentication, propagate the context using an executor/delegating wrapper or pass a verified business identifier by design. Never read ThreadLocal from an arbitrary thread and assume it belongs to the user who initiated the request.
 
-Nếu async task chỉ tính toán dữ liệu không cần danh tính, không cần truyền toàn bộ SecurityContext; chỉ truyền dữ liệu tối thiểu cần thiết.
+If an async task only computes data without needing identity, there is no need to propagate the entire SecurityContext; pass only the minimal required data.
 
-## 7. Kiểm thử async bằng MockMvc
+## 7. Testing Async with MockMvc
 
-MockMvc cung cấp `asyncDispatch` để tiếp tục kiểm tra kết quả sau khi request async hoàn tất:
+MockMvc provides `asyncDispatch` to continue verifying the result after an async request completes:
 
 ```java
 @Configuration
@@ -335,16 +335,16 @@ class AsyncSecurityMvcTest {
 }
 ```
 
-Test có hai pha:
+The test has two phases:
 
-1. Gửi request ban đầu và xác nhận `asyncStarted()`.
-2. Dùng `asyncDispatch(result)` để dispatch lại khi kết quả sẵn sàng, rồi kiểm tra response.
+1. Send the initial request and assert `asyncStarted()`.
+2. Use `asyncDispatch(result)` to re-dispatch once the result is ready, then assert the response.
 
-Đây là test quan trọng để chứng minh async MVC giữ được danh tính theo cơ chế tích hợp Spring Security. Nó không thay thế test cho executor riêng hoặc callback tự quản lý của ứng dụng.
+This is an essential test to prove MVC async preserves identity through Spring Security integration. It does not replace tests for custom executors or self-managed application callbacks.
 
-### Kiểm tra thiếu authority trước khi async bắt đầu
+### Verifying Missing Authority Before Async Starts
 
-Nếu endpoint yêu cầu scope:
+If an endpoint requires a scope:
 
 ```java
 @Test
@@ -355,11 +355,11 @@ void missingReportScopeIsDeniedBeforeAsyncStarts() throws Exception {
 }
 ```
 
-Request thiếu quyền phải bị từ chối trước khi tác vụ async được khởi chạy. Có thể bổ sung verify rằng service/executor không được gọi để chứng minh request không tạo side effect.
+Requests lacking authority must be rejected before the async task is launched. You can also verify that the service/executor was never invoked to prove the request produced no side effects.
 
-## 8. Kiểm thử ERROR dispatch và request trực tiếp
+## 8. Testing ERROR Dispatches and Direct Requests
 
-MockMvc có thể dựng request với dispatcher type cụ thể bằng request postprocessor:
+MockMvc can build requests with a specific dispatcher type using a request post-processor:
 
 ```java
 private static RequestPostProcessor dispatchAs(DispatcherType type) {
@@ -370,7 +370,7 @@ private static RequestPostProcessor dispatchAs(DispatcherType type) {
 }
 ```
 
-Giả sử cấu hình:
+Suppose the configuration is:
 
 ```java
 http.authorizeHttpRequests(auth -> auth
@@ -379,7 +379,7 @@ http.authorizeHttpRequests(auth -> auth
     .anyRequest().denyAll());
 ```
 
-Test:
+Tests:
 
 ```java
 @RestController
@@ -410,39 +410,39 @@ class ErrorDispatchAuthorizationTest {
 }
 ```
 
-Fixture trên dùng handler tối giản để cô lập dispatcher matcher; nếu test context có `BasicErrorController` mặc định của Spring Boot, dùng cấu hình test không đăng ký controller mặc định trùng `/error` hoặc kiểm tra error endpoint thực tế của ứng dụng. Trong ứng dụng thực, response error có thể là `4xx`/`5xx` theo lỗi gốc; điều cần xác nhận là error dispatch không bị authorization từ chối và request trực tiếp vẫn theo chính sách bình thường.
+The fixture above uses a minimal handler to isolate the dispatcher matcher; if the test context includes Spring Boot's default `BasicErrorController`, use a test setup that does not register a conflicting `/error` controller or test against the application's actual error endpoint. In a real application, the error response may be `4xx`/`5xx` matching the original error; what must be confirmed is that the error dispatch is not rejected by authorization while direct requests still follow normal policy.
 
-**Giới hạn quan trọng:** MockMvc không tự tái tạo đầy đủ mọi hành vi error dispatch của Servlet container khi controller ném exception. Một test gọi `get("/error")` với dispatcher type ERROR là test matcher/authorization theo dispatcher type. Muốn xác minh container thật tự dispatch khi exception hoặc status error, hãy bổ sung integration test chạy server embedded hoặc container phù hợp.
+**Important limitation:** MockMvc does not automatically reproduce every Servlet container error-dispatch behavior when a controller throws an exception. Calling `get("/error")` with dispatcher type `ERROR` tests matcher/authorization behavior for that dispatcher type. To verify that a real container dispatches automatically on exceptions or error statuses, add an integration test running an embedded server or suitable container.
 
-### Kiểm thử FORWARD
+### Testing FORWARD
 
-MockMvc có request builder `forward` để mô phỏng forward đến target. Ví dụ `ForwardAuthorizationTest` ở mục 5 kiểm tra forward tới preview đã xác thực và kiểm tra INCLUDE tới fragment admin bị từ chối. Nếu target có quyền riêng, test cần xác minh rule của target/dispatcher thay vì permit mọi FORWARD. Với servlet/JSP include thực tế, cần thêm integration test chạy qua container.
+MockMvc provides the `forward` request builder to simulate forwarding to a target. The `ForwardAuthorizationTest` example in section 5 checks an authenticated forward to preview and an `INCLUDE` to an admin fragment being denied. If the target has its own permissions, tests should verify the target/dispatcher rules rather than permitting every `FORWARD`. For real servlet/JSP includes, add an integration test running in a container.
 
-## 9. Filter registration phải bao phủ dispatcher types cần bảo vệ
+## 9. Filter Registration Must Cover Dispatcher Types Needing Protection
 
-Authorization rule chỉ chạy nếu Spring Security filter proxy được gọi cho dispatcher type đó. Trong Servlet container, filter registration có dispatcher type mapping. Nếu filter chỉ đăng ký cho `REQUEST`, error/async/forward dispatch có thể không đi qua cùng filter chain như dự kiến.
+Authorization rules run only if the Spring Security filter proxy is invoked for that dispatcher type. In a Servlet container, filter registrations have dispatcher-type mappings. If a filter is registered only for `REQUEST`, error/async/forward dispatches may not pass through the expected filter chain.
 
-Vì vậy, khi kiểm thử các loại dispatch, xác minh:
+Therefore, when testing different dispatch types, verify:
 
-- `DelegatingFilterProxy`/Spring Security filter registration có dispatcher types cần thiết.
-- Cấu hình servlet container hoặc Spring Boot không loại trừ `ERROR`/`ASYNC` ngoài ý muốn.
-- Các filter tùy chỉnh có dispatcher type mapping tương thích.
-- MockMvc test không được coi là bằng chứng duy nhất cho filter registration ở embedded server.
+- `DelegatingFilterProxy`/Spring Security filter registration includes the required dispatcher types.
+- Servlet container or Spring Boot configuration does not unintentionally exclude `ERROR`/`ASYNC`.
+- Custom filters have compatible dispatcher-type mappings.
+- MockMvc tests are not treated as sole proof of filter registration on an embedded server.
 
-Spring Boot và container có thể cung cấp registration mặc định khác nhau theo phiên bản/cấu hình. Nếu thay đổi registration, hãy test bằng embedded server với request thật để xác minh các filter chạy trong từng dispatch.
+Spring Boot and containers can provide different default registrations depending on version and configuration. When modifying registrations, test with an embedded server and real requests to confirm filters run on each dispatch.
 
-## 10. WebFlux: không có Servlet DispatcherType
+## 10. WebFlux: No Servlet DispatcherType
 
-WebFlux không chạy trên `HttpServletRequest`/`DispatcherServlet`. Vì vậy, các khái niệm `REQUEST`, `FORWARD`, `INCLUDE`, `ERROR` và `ASYNC` của Servlet không áp dụng trực tiếp cho Reactive.
+WebFlux does not run on `HttpServletRequest`/`DispatcherServlet`. Consequently, Servlet concepts `REQUEST`, `FORWARD`, `INCLUDE`, `ERROR`, and `ASYNC` do not apply directly to Reactive.
 
-Trong WebFlux:
+In WebFlux:
 
-- Request đi qua `WebFilter` và `SecurityWebFilterChain`.
-- Exception được xử lý qua `@ExceptionHandler`, `@ControllerAdvice` hoặc `WebExceptionHandler`.
-- Xử lý bất đồng bộ dựa trên `Mono`/`Flux` và Reactor pipeline.
-- `SecurityContext` được truyền qua Reactor Context, truy xuất bằng `ReactiveSecurityContextHolder`.
+- Requests pass through `WebFilter` and `SecurityWebFilterChain`.
+- Exceptions are handled via `@ExceptionHandler`, `@ControllerAdvice`, or `WebExceptionHandler`.
+- Asynchronous execution relies on `Mono`/`Flux` and Reactor pipelines.
+- `SecurityContext` flows through the Reactor Context, accessed via `ReactiveSecurityContextHolder`.
 
-Ví dụ:
+Example:
 
 ```java
 @EnableWebFluxSecurity
@@ -472,11 +472,11 @@ class ReactiveReportController {
 }
 ```
 
-Không đọc `SecurityContextHolder` dạng ThreadLocal bên trong reactive pipeline. Việc chuyển thread trong Reactor không đảm bảo giữ ThreadLocal; dùng Reactor Context hoặc các cơ chế context propagation được hỗ trợ.
+Never read ThreadLocal `SecurityContextHolder` inside a reactive pipeline. Thread switching in Reactor does not guarantee ThreadLocal retention; use Reactor Context or supported context propagation mechanisms.
 
-### WebTestClient kiểm tra async và exception
+### WebTestClient Testing Async and Exceptions
 
-WebTestClient có thể kiểm tra response từ pipeline reactive:
+`WebTestClient` can test responses from a reactive pipeline:
 
 ```java
 @WebFluxTest(ReactiveReportController.class)
@@ -505,60 +505,60 @@ class ReactiveReportSecurityTest {
 }
 ```
 
-Với Reactive, không gọi `asyncDispatch` như MockMvc. `WebTestClient` chờ publisher hoàn tất và kiểm tra response. Nếu test dùng `mockJwt()` hoặc `mockUser()`, đó là kiểm thử authorization với principal giả lập; decoder JWT thật cần integration test riêng.
+In Reactive, you do not call `asyncDispatch` like MockMvc. `WebTestClient` awaits publisher completion and inspects the response. If a test uses `mockJwt()` or `mockUser()`, it tests authorization with a simulated principal; real JWT decoders require separate integration tests.
 
-## 11. Ma trận test theo dispatcher type
+## 11. Test Matrix by Dispatcher Type
 
-Với ứng dụng Servlet có chính sách riêng, lập ma trận:
+For a Servlet application with per-dispatch policies, build a matrix:
 
-| Dispatcher type | Principal | Target | Kỳ vọng | Điều cần chứng minh |
+| Dispatcher type | Principal | Target | Expectation | What to prove |
 | --- | --- | --- | --- | --- |
-| `REQUEST` | Anonymous | `/api/reports` | `401`/redirect | Request ban đầu cần xác thực |
-| `REQUEST` | Reader | `/api/reports` | `200` | Có scope đọc |
-| `REQUEST` | User thường | `/admin/audit` | `403` | Thiếu role admin |
-| `ERROR` | Anonymous/đang xử lý lỗi | `/error` | Error handler chạy | Error dispatch không bị chặn ngoài ý muốn |
-| `REQUEST` | Anonymous | `/error` | Theo rule URL thường | Không mở trực tiếp error path |
-| `FORWARD` | User đã xác thực | View nội bộ | Theo chính sách target | Không permit mọi forward |
-| `INCLUDE` | User có quyền phù hợp | Fragment | Theo chính sách include | Không lộ fragment nhạy cảm |
-| `ASYNC` | Reader | Async endpoint | Response thành công | SecurityContext được truyền đúng |
-| `ASYNC` | User thiếu scope | Async endpoint | Bị từ chối | Không chạy tác vụ khi thiếu quyền |
+| `REQUEST` | Anonymous | `/api/reports` | `401`/redirect | Initial request requires authentication |
+| `REQUEST` | Reader | `/api/reports` | `200` | Has read scope |
+| `REQUEST` | Regular user | `/admin/audit` | `403` | Missing admin role |
+| `ERROR` | Anonymous/in-error | `/error` | Error handler runs | Error dispatch is not unintentionally blocked |
+| `REQUEST` | Anonymous | `/error` | Per normal URL rules | Error path is not directly open |
+| `FORWARD` | Authenticated user | Internal view | Per target policy | Not all forwards are permitted |
+| `INCLUDE` | Authorized user | Fragment | Per include policy | Sensitive fragments are not exposed |
+| `ASYNC` | Reader | Async endpoint | Successful response | SecurityContext propagates properly |
+| `ASYNC` | User missing scope | Async endpoint | Denied | Task does not run when authority is missing |
 
-Ma trận này là mẫu; ứng dụng không sử dụng JSP/include hoặc không có async endpoint có thể bỏ những dòng tương ứng. Không cần cấu hình riêng mọi dispatcher type nếu chính sách path-based hiện tại đã đáp ứng yêu cầu. Điều quan trọng là hiểu dispatch nào được container sử dụng và test những luồng ứng dụng thực sự có.
+This matrix is a template; applications not using JSP/includes or async endpoints can omit those rows. You do not need custom rules for every dispatcher type if existing path-based policies already satisfy requirements. What matters is knowing which dispatches the container uses and testing the flows your application actually relies on.
 
-## 12. Những lỗi thường gặp và cách chẩn đoán
+## 12. Common Bugs and How to Diagnose Them
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 | --- | --- | --- |
-| Exception gốc nhưng client nhận `403` | `ERROR` dispatch rơi vào fallback authorization | Thử matcher `dispatcherTypeMatchers(ERROR)` và test error handler |
-| Anonymous gọi trực tiếp `/error` cũng được phép | Mở path `/error` bằng `permitAll` | Tách test REQUEST và ERROR dispatcher |
-| Forward đến trang admin không cần role | Permit mọi `FORWARD` | Kiểm tra target và bỏ rule permit rộng |
-| Async callable không thấy Authentication | Tác vụ chạy ngoài MVC async integration hoặc executor riêng | Dùng `DelegatingSecurityContextExecutor`/cơ chế context phù hợp |
-| Test async chỉ kiểm tra request đầu | Chưa gọi `asyncDispatch` | Kiểm tra response sau khi async hoàn tất |
-| MockMvc không tái hiện error dispatch container | MockMvc xử lý exception qua resolver thay vì container dispatch thật | Bổ sung embedded-server integration test |
-| WebFlux test dùng ThreadLocal context | Nhầm mô hình Servlet với Reactor | Dùng `ReactiveSecurityContextHolder` |
-| Rule dispatcher type không có tác dụng | Security filter proxy không được gọi cho dispatcher đó | Kiểm tra filter registration và dispatcher type mapping |
+| Original exception happens yet client receives `403` | `ERROR` dispatch hits authorization fallback | Check `dispatcherTypeMatchers(ERROR)` and test error handler |
+| Anonymous calling `/error` directly is also allowed | Opened `/error` path with `permitAll` | Separate tests for `REQUEST` and `ERROR` dispatchers |
+| Forward to admin page succeeds without role | Permitted all `FORWARD` dispatches | Inspect targets and remove blanket permit rule |
+| Async callable sees no Authentication | Task runs outside MVC async integration or on a custom executor | Use `DelegatingSecurityContextExecutor`/proper context propagation |
+| Async test checks only the initial request | Missing `asyncDispatch` call | Assert response after async completes |
+| MockMvc does not reproduce container error dispatch | MockMvc resolves exceptions via resolvers instead of real container dispatch | Add embedded-server integration test |
+| WebFlux test uses ThreadLocal context | Mixing Servlet model with Reactor | Use `ReactiveSecurityContextHolder` |
+| Dispatcher-type rule has no effect | Security filter proxy is not invoked for that dispatcher | Inspect filter registration and dispatcher-type mappings |
 
-Khi điều tra, ghi nhận cả dispatcher type, method, URI, context path, principal, chain đã chọn và rule authorization đã khớp. Đừng sửa bằng cách `permitAll` toàn bộ error/forward/async trước khi biết lớp nào tạo ra phản hồi.
+When investigating, record dispatcher type, method, URI, context path, principal, selected chain, and matching authorization rule. Never fix issues by applying `permitAll` to all error/forward/async dispatches before identifying which layer produced the response.
 
-## 13. Thực hành: bảo vệ request, error và async
+## 13. Practice: Protect Request, Error, and Async Flows
 
-Một ứng dụng báo cáo có:
+A reporting application has:
 
-- `GET /api/reports/{id}`: cần `SCOPE_reports.read`.
-- `GET /api/reports/async`: trả kết quả qua `Callable`.
-- Error page `/error`: chỉ được phép cho error dispatch.
-- Trang xem `/web/reports/preview`: forward đến view nội bộ.
-- `/web/admin/**`: cần `ROLE_ADMIN`.
+- `GET /api/reports/{id}`: requires `SCOPE_reports.read`.
+- `GET /api/reports/async`: returns a result via `Callable`.
+- Error page `/error`: permitted only for error dispatches.
+- Preview page `/web/reports/preview`: forwards to an internal view.
+- `/web/admin/**`: requires `ROLE_ADMIN`.
 
-Hãy thực hiện:
+Complete these tasks:
 
-1. Viết authorization rule cho request bình thường, đặt dispatcher matcher ERROR trước fallback và không permit rộng FORWARD/INCLUDE/ASYNC.
-2. Viết test anonymous và reader cho endpoint report.
-3. Tạo controller async trả `Callable`; kiểm tra `asyncStarted()` và `asyncDispatch(result)`, xác nhận principal đúng được giữ.
-4. Tạo test `ERROR` dispatch tới error handler và test `REQUEST` trực tiếp đến `/error` để chứng minh hai luồng khác nhau.
-5. Kiểm thử forward đến view; xác minh user không có quyền không thể forward để đọc nội dung admin.
-6. Nếu dùng executor riêng hoặc DeferredResult callback, viết test chứng minh context được truyền có chủ đích hoặc công việc không dựa vào ThreadLocal.
-7. Chạy thêm integration test trên embedded server để xác minh filter registration cho `ERROR` và `ASYNC`.
-8. Nếu có WebFlux, viết bài test tương đương cho `Mono`/`Flux`, exception handler và `ReactiveSecurityContextHolder`; không dùng Servlet DispatcherType trong cấu hình Reactive.
+1. Write authorization rules for normal requests, placing the `ERROR` dispatcher matcher before the fallback without broadly permitting `FORWARD`/`INCLUDE`/`ASYNC`.
+2. Write anonymous and reader tests for the report endpoint.
+3. Create an async controller returning `Callable`; verify `asyncStarted()` and `asyncDispatch(result)`, confirming the right principal is preserved.
+4. Write an `ERROR` dispatch test to the error handler and a direct `REQUEST` test to `/error` to prove the two flows differ.
+5. Test forwarding to the view; verify that an unprivileged user cannot use forward to read admin content.
+6. If using a custom executor or `DeferredResult` callback, write a test proving context is intentionally propagated or the work does not rely on ThreadLocal.
+7. Run an additional integration test on an embedded server to verify filter registration for `ERROR` and `ASYNC`.
+8. If using WebFlux, write equivalent tests for `Mono`/`Flux`, exception handlers, and `ReactiveSecurityContextHolder`; never use Servlet `DispatcherType` in Reactive configuration.
 
-**Tiêu chí hoàn thành:** request thường vẫn chịu chính sách method/path; error dispatch không bị chặn che lỗi gốc nhưng URL error không trở thành public; forward/include không mở nội dung ngoài quyền; async giữ đúng SecurityContext; filter registration được kiểm chứng trên server thật; Reactive được kiểm thử theo Reactor Context.
+**Completion criteria:** normal requests remain governed by method/path policies; error dispatches are not blocked to mask root errors, yet the error URL does not become public; forward/include never expose out-of-scope content; async preserves the right `SecurityContext`; filter registration is verified on a real server; and Reactive is tested via Reactor Context.

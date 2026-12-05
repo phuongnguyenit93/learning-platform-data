@@ -1,36 +1,36 @@
-# DirContext, InitialDirContext và giao diện JNDI
+# DirContext, InitialDirContext, and the JNDI Interface
 
-Khi ứng dụng Java cần đọc hoặc thay đổi một entry trong thư mục LDAP, nó phải gửi những thao tác như *lookup*, *search*, *create* hoặc *modify* đến máy chủ. **JNDI** (*Java Naming and Directory Interface*) là bộ API chuẩn của Java cho việc truy cập các dịch vụ đặt tên và thư mục. Trong những ứng dụng dùng **Spring LDAP**, JNDI vẫn là lớp nền quan trọng: Spring cung cấp `ContextSource`, `LdapTemplate`, `LdapClient` và các cơ chế ánh xạ để giảm phần mã lặp khi làm việc với LDAP.
+When a Java application needs to read or modify an entry in an LDAP directory, it must send operations such as *lookup*, *search*, *create*, or *modify* to the server. **JNDI** (*Java Naming and Directory Interface*) is Java's standard API for accessing naming and directory services. In applications using **Spring LDAP**, JNDI remains an important underlying layer: Spring provides `ContextSource`, `LdapTemplate`, `LdapClient`, and mapping mechanisms to reduce boilerplate code when working with LDAP.
 
-Bài này tập trung vào **`DirContext`, `InitialDirContext` và các giao diện liên quan của JNDI**: chúng nằm ở đâu trong kiến trúc, cách sử dụng chúng với LDAP, trách nhiệm quản lý tài nguyên và vì sao Spring LDAP xây dựng các abstraction ở phía trên. Ví dụ sử dụng Java và dịch vụ LDAP giả định tại `ldaps://ldap.example.org:636`; mọi DN, tài khoản và mật khẩu đều chỉ để minh họa.
+This lesson focuses on **`DirContext`, `InitialDirContext`, and related JNDI interfaces**: where they sit in the architecture, how to use them with LDAP, resource management responsibilities, and why Spring LDAP builds abstractions on top of them. The examples use Java and a hypothetical LDAP service at `ldaps://ldap.example.org:636`; all DNs, accounts, and passwords are for illustration only.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt JNDI, LDAP, `Context`, `DirContext`, `LdapContext` và các lớp khởi tạo tương ứng.
-- Thiết lập `InitialDirContext`, kết nối LDAP qua TLS và quản lý việc đóng context.
-- Đọc thuộc tính, tìm kiếm entry bằng filter có tham số, tạo và sửa entry thông qua JNDI.
-- Hiểu vai trò của `Attributes`, `Attribute`, `SearchControls`, `NamingEnumeration` và các ngoại lệ `NamingException`.
-- Giải thích cách `ContextSource` và `LdapTemplate` của Spring LDAP sử dụng những khái niệm này.
+- Distinguish between JNDI, LDAP, `Context`, `DirContext`, `LdapContext`, and their corresponding initialization classes.
+- Configure `InitialDirContext`, connect to LDAP over TLS, and manage closing the context.
+- Read attributes, search entries using parameterized filters, and create or modify entries through JNDI.
+- Understand the roles of `Attributes`, `Attribute`, `SearchControls`, `NamingEnumeration`, and `NamingException` exceptions.
+- Explain how Spring LDAP's `ContextSource` and `LdapTemplate` build upon these concepts.
 
-## 1. JNDI là gì và liên quan thế nào đến LDAP?
+## 1. What Is JNDI and How Does It Relate to LDAP?
 
-**JNDI** là API của Java để tìm và thao tác trên các đối tượng trong *naming service* hoặc *directory service*. **LDAP** (*Lightweight Directory Access Protocol*) là giao thức mạng cho việc truy cập thư mục. Hai khái niệm này ở hai tầng khác nhau:
+**JNDI** is a Java API for finding and operating on objects in a *naming service* or *directory service*. **LDAP** (*Lightweight Directory Access Protocol*) is the network protocol for accessing a directory. These two concepts operate at different layers:
 
-| Khía cạnh | JNDI | LDAP |
+| Aspect | JNDI | LDAP |
 | --- | --- | --- |
-| Bản chất | Giao diện lập trình Java và cơ chế tìm nhà cung cấp dịch vụ | Giao thức trao đổi với directory server |
-| Phạm vi | Naming, binding, lookup; mở rộng cho directory attributes và search | Entry, DN, schema, filter, bind, search, modify, add/delete |
-| Cách dùng | Các interface như `Context` và `DirContext` | LDAP server hỗ trợ các operation của giao thức |
-| Quan hệ | LDAP provider triển khai JNDI và ánh xạ lời gọi Java sang giao thức LDAP | Không phụ thuộc riêng vào Java hoặc JNDI |
+| Nature | Java programming interface and service provider lookup mechanism | Protocol for communicating with a directory server |
+| Scope | Naming, binding, lookup; extended for directory attributes and search | Entries, DNs, schemas, filters, bind, search, modify, add/delete |
+| Usage | Interfaces such as `Context` and `DirContext` | An LDAP server supporting the protocol's operations |
+| Relationship | The LDAP provider implements JNDI and maps Java calls to the LDAP protocol | Not tied specifically to Java or JNDI |
 
-Luồng xử lý khái quát:
+High-level processing flow:
 
 ```text
-Ứng dụng Java
+Java Application
     │
     ├── JNDI: DirContext / InitialDirContext
     │             │
-    │             └── LDAP service provider của Java
+    │             └── Java's LDAP service provider
     │                            │
     │                            └── LDAP server
     │
@@ -43,13 +43,13 @@ Luồng xử lý khái quát:
                                         └── LDAP server
 ```
 
-Điều quan trọng là **`DirContext` là interface**, không phải tên một kết nối cụ thể. `InitialDirContext` là lớp khởi tạo một context ban đầu và tìm nhà cung cấp dịch vụ theo cấu hình môi trường. LDAP provider chịu trách nhiệm xử lý lời gọi bằng giao thức LDAP.
+Importantly, **`DirContext` is an interface**, not the name of a specific connection. `InitialDirContext` is the class that initializes an initial context and locates the service provider based on the environment configuration. The LDAP provider is responsible for handling calls via the LDAP protocol.
 
-Từ Java 9 trở đi, các API JNDI nằm trong module chuẩn `java.naming`; tên package vẫn là `javax.naming.*` và `javax.naming.directory.*`. Việc project dùng Jakarta EE không có nghĩa các import JNDI này tự động đổi thành `jakarta.naming.*`.
+Since Java 9, the JNDI APIs reside in the standard `java.naming` module; the package names remain `javax.naming.*` and `javax.naming.directory.*`. Using Jakarta EE in a project does not automatically change these JNDI imports to `jakarta.naming.*`.
 
-## 2. Các interface và lớp quan trọng
+## 2. Key Interfaces and Classes
 
-### Quan hệ giữa các API
+### Relationships Between the APIs
 
 ```text
 javax.naming.Context                       (interface)
@@ -61,62 +61,62 @@ javax.naming.InitialContext                (class)
             └── javax.naming.ldap.InitialLdapContext (class)
 ```
 
-| Thành phần | Vai trò chính | Ví dụ thao tác |
+| Component | Primary Role | Example Operations |
 | --- | --- | --- |
-| `Context` | Đặt tên, tìm và quản lý binding | `lookup`, `bind`, `rebind`, `unbind`, `rename`, `list` |
-| `DirContext` | Mở rộng `Context` để thao tác thuộc tính thư mục và tìm kiếm | `getAttributes`, `search`, `modifyAttributes`, `createSubcontext` |
-| `LdapContext` | Mở rộng `DirContext` cho các tính năng LDAP cụ thể | `extendedOperation`, `setRequestControls`, `getResponseControls` |
-| `InitialContext` | Tạo naming context ban đầu từ môi trường cấu hình | `new InitialContext(env)` |
-| `InitialDirContext` | Tạo directory context ban đầu, phục vụ các operation của `DirContext` | `new InitialDirContext(env)` |
-| `InitialLdapContext` | Cung cấp context ban đầu có khả năng xử lý LDAP controls/extended operations | `new InitialLdapContext(env, null)` |
+| `Context` | Naming, lookup, and binding management | `lookup`, `bind`, `rebind`, `unbind`, `rename`, `list` |
+| `DirContext` | Extends `Context` for directory attribute operations and searching | `getAttributes`, `search`, `modifyAttributes`, `createSubcontext` |
+| `LdapContext` | Extends `DirContext` for LDAP-specific capabilities | `extendedOperation`, `setRequestControls`, `getResponseControls` |
+| `InitialContext` | Creates an initial naming context from environment configuration | `new InitialContext(env)` |
+| `InitialDirContext` | Creates an initial directory context for `DirContext` operations | `new InitialDirContext(env)` |
+| `InitialLdapContext` | Provides an initial context capable of handling LDAP controls/extended operations | `new InitialLdapContext(env, null)` |
 
-Có thể nhớ ngắn gọn: **`Context` xử lý tên**, **`DirContext` thêm thuộc tính và truy vấn thư mục**, còn **`LdapContext` thêm các khả năng LDAP chuyên biệt**.
+A concise way to remember this: **`Context` handles naming**, **`DirContext` adds attributes and directory queries**, and **`LdapContext` adds specialized LDAP capabilities**.
 
-### Vì sao dùng `DirContext` thay vì chỉ `Context`?
+### Why Use `DirContext` Instead of Only `Context`?
 
-`Context.lookup(name)` trả đối tượng gắn với một tên theo ngữ nghĩa provider. Với LDAP, ứng dụng thường muốn đọc các thuộc tính cụ thể của một entry và tìm entry theo điều kiện. Những operation này nằm trên `DirContext`:
+`Context.lookup(name)` returns the object bound to a name according to provider semantics. With LDAP, applications typically want to read specific attributes of an entry and search for entries matching a condition. These operations live on `DirContext`:
 
 ```java
-// Cách làm việc với directory:
+// Working with a directory:
 Attributes attributes = dirContext.getAttributes("uid=an,ou=people");
 NamingEnumeration<SearchResult> matches = dirContext.search(
         "ou=people", "(uid=an)", searchControls);
 ```
 
-Đoạn này chỉ minh họa chữ ký API; các biến được khởi tạo đầy đủ ở các ví dụ sau. `getAttributes` đọc thuộc tính của entry; `search` trả một tập kết quả cần duyệt và đóng. Không có ý nghĩa xem `lookup` và `getAttributes` là cùng một thao tác.
+This snippet only illustrates the API signatures; variables are fully initialized in later examples. `getAttributes` reads an entry's attributes; `search` returns a result collection that must be iterated and closed. `lookup` and `getAttributes` should not be treated as the same operation.
 
-### Các kiểu dữ liệu đi kèm
+### Supporting Data Types
 
-| Kiểu | Package | Công dụng |
+| Type | Package | Purpose |
 | --- | --- | --- |
-| `Name`, `LdapName`, `Rdn` | `javax.naming`, `javax.naming.ldap` | Biểu diễn DN/RDN, giảm sai sót do ghép chuỗi |
-| `Attributes`, `Attribute` | `javax.naming.directory` | Bộ thuộc tính của entry và từng thuộc tính |
-| `BasicAttributes`, `BasicAttribute` | `javax.naming.directory` | Các triển khai thuận tiện để tạo giá trị thuộc tính |
-| `SearchControls` | `javax.naming.directory` | Phạm vi, giới hạn kết quả, giới hạn thời gian và thuộc tính trả về |
-| `SearchResult` | `javax.naming.directory` | Một kết quả tìm kiếm, gồm tên và thuộc tính |
-| `NamingEnumeration<T>` | `javax.naming` | Duyệt kết quả JNDI; cần đóng sau khi dùng |
-| `ModificationItem` | `javax.naming.directory` | Mô tả thay đổi thuộc tính dạng ADD, REPLACE hoặc REMOVE |
-| `NamingException` và các lớp con | `javax.naming` | Lỗi tên, kết nối, xác thực, quyền truy cập và các lỗi directory khác |
+| `Name`, `LdapName`, `Rdn` | `javax.naming`, `javax.naming.ldap` | Represent DNs/RDNs, reducing errors from string concatenation |
+| `Attributes`, `Attribute` | `javax.naming.directory` | Collection of entry attributes and individual attributes |
+| `BasicAttributes`, `BasicAttribute` | `javax.naming.directory` | Convenient implementations for building attribute values |
+| `SearchControls` | `javax.naming.directory` | Search scope, count limit, time limit, and returning attributes |
+| `SearchResult` | `javax.naming.directory` | A single search result, containing name and attributes |
+| `NamingEnumeration<T>` | `javax.naming` | Iterates over JNDI results; must be closed after use |
+| `ModificationItem` | `javax.naming.directory` | Describes an attribute change as ADD, REPLACE, or REMOVE |
+| `NamingException` and subclasses | `javax.naming` | Naming, connection, authentication, permission, and other directory errors |
 
-## 3. Khởi tạo `InitialDirContext` để kết nối LDAP
+## 3. Initializing `InitialDirContext` to Connect to LDAP
 
-Constructor `new InitialDirContext(env)` nhận một tập thuộc tính môi trường kiểu `Hashtable`. Với LDAP provider thường có trên JDK, các mục quan trọng gồm:
+The `new InitialDirContext(env)` constructor accepts a set of environment properties as a `Hashtable`. With the LDAP provider commonly included in the JDK, the key entries include:
 
-| Khóa môi trường | Ví dụ giá trị | Ý nghĩa |
+| Environment Key | Example Value | Meaning |
 | --- | --- | --- |
-| `Context.INITIAL_CONTEXT_FACTORY` | `com.sun.jndi.ldap.LdapCtxFactory` | Chọn JNDI LDAP provider; chuỗi này gắn với provider trong JDK thông dụng |
-| `Context.PROVIDER_URL` | `ldaps://ldap.example.org:636/dc=example,dc=org` | Địa chỉ máy chủ và DN gốc của naming context |
-| `Context.SECURITY_AUTHENTICATION` | `simple` | Phương thức xác thực; `simple` dùng bind DN và mật khẩu |
-| `Context.SECURITY_PRINCIPAL` | `uid=app-reader,ou=service,dc=example,dc=org` | Định danh dùng để bind |
-| `Context.SECURITY_CREDENTIALS` | Giá trị bí mật cung cấp lúc chạy | Mật khẩu hoặc credential tương ứng |
-| `com.sun.jndi.ldap.connect.timeout` | `5000` | Thời gian chờ kết nối tính bằng mili giây, tùy provider |
-| `com.sun.jndi.ldap.read.timeout` | `5000` | Thời gian chờ phản hồi tính bằng mili giây, tùy provider |
+| `Context.INITIAL_CONTEXT_FACTORY` | `com.sun.jndi.ldap.LdapCtxFactory` | Selects the JNDI LDAP provider; this string is tied to the standard JDK provider |
+| `Context.PROVIDER_URL` | `ldaps://ldap.example.org:636/dc=example,dc=org` | Server address and root DN of the naming context |
+| `Context.SECURITY_AUTHENTICATION` | `simple` | Authentication mechanism; `simple` uses a bind DN and password |
+| `Context.SECURITY_PRINCIPAL` | `uid=app-reader,ou=service,dc=example,dc=org` | Identity used to bind |
+| `Context.SECURITY_CREDENTIALS` | Secret value provided at runtime | Corresponding password or credential |
+| `com.sun.jndi.ldap.connect.timeout` | `5000` | Connection timeout in milliseconds, provider-specific |
+| `com.sun.jndi.ldap.read.timeout` | `5000` | Response read timeout in milliseconds, provider-specific |
 
-Các khóa bắt đầu bằng `com.sun.jndi.ldap.` là **tùy chọn riêng của LDAP provider trong JDK**, không phải hằng số JNDI chuẩn áp dụng cho mọi provider.
+Keys starting with `com.sun.jndi.ldap.` are **options specific to the JDK's LDAP provider**, not standard JNDI constants guaranteed across all providers.
 
-### Ví dụ kết nối và đọc thuộc tính
+### Example: Connecting and Reading Attributes
 
-Ví dụ hoàn chỉnh sau dùng LDAPS; tài khoản bind lấy từ biến môi trường, không đặt mật khẩu trực tiếp trong source code:
+The following complete example uses LDAPS; bind credentials are read from environment variables rather than hardcoded in source code:
 
 ```java
 import java.util.Hashtable;
@@ -135,7 +135,7 @@ public class JndiReadExample {
         if (bindDn == null || bindDn.isBlank()
                 || password == null || password.isBlank()) {
             throw new IllegalStateException(
-                    "Cần cấu hình LDAP_BIND_DN và LDAP_BIND_PASSWORD");
+                    "LDAP_BIND_DN and LDAP_BIND_PASSWORD must be configured");
         }
 
         Hashtable<String, Object> env = new Hashtable<>();
@@ -147,7 +147,7 @@ public class JndiReadExample {
         env.put(Context.SECURITY_PRINCIPAL, bindDn);
         env.put(Context.SECURITY_CREDENTIALS, password);
 
-        // Hai tùy chọn sau thuộc LDAP provider phổ biến của JDK.
+        // The following two options belong to the common JDK LDAP provider.
         env.put("com.sun.jndi.ldap.connect.timeout", "5000");
         env.put("com.sun.jndi.ldap.read.timeout", "5000");
 
@@ -155,7 +155,7 @@ public class JndiReadExample {
         try {
             ctx = new InitialDirContext(env);
 
-            // Tên tương đối với base dc=example,dc=org trong PROVIDER_URL.
+            // Name relative to base dc=example,dc=org in PROVIDER_URL.
             String relativeDn = "uid=an,ou=people";
             Attributes attrs = ctx.getAttributes(
                     relativeDn, new String[] { "cn", "mail" });
@@ -164,9 +164,9 @@ public class JndiReadExample {
             Attribute mail = attrs.get("mail");
 
             System.out.println("cn: "
-                    + (cn == null ? "(không được trả về)" : cn.get()));
+                    + (cn == null ? "(not returned)" : cn.get()));
             System.out.println("mail: "
-                    + (mail == null ? "(không được trả về)" : mail.get()));
+                    + (mail == null ? "(not returned)" : mail.get()));
         } finally {
             if (ctx != null) {
                 ctx.close();
@@ -176,42 +176,42 @@ public class JndiReadExample {
 }
 ```
 
-**Giải thích các bước:**
+**Step-by-step explanation:**
 
-1. `INITIAL_CONTEXT_FACTORY` giúp JNDI tìm provider phù hợp.
-2. `PROVIDER_URL` dùng `ldaps://` để truy cập LDAP qua TLS ngay khi kết nối. Giá trị cuối URL ở ví dụ đặt *base DN* là `dc=example,dc=org`.
-3. `SECURITY_PRINCIPAL` và `SECURITY_CREDENTIALS` được gửi khi thực hiện bind theo phương thức xác thực đã chọn.
-4. `new InitialDirContext(env)` tạo context mà ứng dụng sử dụng để thao tác trên thư mục.
-5. `getAttributes(name, ids)` đọc những thuộc tính được yêu cầu; thuộc tính vắng mặt hoặc không được quyền đọc có thể không xuất hiện trong kết quả.
-6. `ctx.close()` giải phóng tài nguyên khi kết thúc.
+1. `INITIAL_CONTEXT_FACTORY` helps JNDI locate the appropriate provider.
+2. `PROVIDER_URL` uses `ldaps://` to access LDAP over TLS immediately upon connecting. The trailing part of the URL in this example sets the *base DN* to `dc=example,dc=org`.
+3. `SECURITY_PRINCIPAL` and `SECURITY_CREDENTIALS` are sent when performing the bind under the selected authentication mechanism.
+4. `new InitialDirContext(env)` creates the context that the application uses to operate on the directory.
+5. `getAttributes(name, ids)` reads the requested attributes; attributes that are absent or unreadable due to permissions may not appear in the result.
+6. `ctx.close()` releases resources upon completion.
 
-**Không dùng `try (DirContext ctx = ...)`:** giao diện JNDI `DirContext` **không triển khai `AutoCloseable`**, nên cần đóng bằng `finally` hoặc tiện ích quản lý tài nguyên của framework.
+**Do not use `try (DirContext ctx = ...)`:** the JNDI `DirContext` interface **does not implement `AutoCloseable`**, so it must be closed in a `finally` block or via a framework resource-management utility.
 
-Việc dùng `ldaps://` chưa tự chứng minh kết nối an toàn. Ứng dụng vẫn phải cấu hình trust store tin cậy, kiểm tra chứng chỉ và hostname của máy chủ; tuyệt đối tránh thiết lập trust manager chấp nhận mọi chứng chỉ. Không gửi mật khẩu bind qua kết nối LDAP không được bảo vệ.
+Using `ldaps://` alone does not guarantee a secure connection. The application must still configure a trusted trust store and verify the server's certificate and hostname; never install a trust manager that accepts all certificates. Do not send bind passwords over an unprotected LDAP connection.
 
-### Phân biệt base DN với DN của entry
+### Distinguishing Base DN from Entry DN
 
-Trong ví dụ trên:
+In the example above:
 
 ```text
 PROVIDER_URL = ldaps://ldap.example.org:636/dc=example,dc=org
 Base DN      = dc=example,dc=org
-Tên tương đối= uid=an,ou=people
-DN đầy đủ    = uid=an,ou=people,dc=example,dc=org
+Relative name= uid=an,ou=people
+Full DN      = uid=an,ou=people,dc=example,dc=org
 ```
 
-Nếu cấu hình provider URL chỉ gồm host và port, ví dụ `ldaps://ldap.example.org:636`, cách truyền tên và ngữ cảnh gốc cần được điều chỉnh. **Không tự động thêm base DN hai lần**. Đối với giá trị DN chứa dấu phẩy hay ký tự đặc biệt, nên dùng `LdapName` hoặc `Rdn` thay vì nối chuỗi từ dữ liệu bên ngoài.
+If the provider URL only contains the host and port, such as `ldaps://ldap.example.org:636`, the passed names and root context must be adjusted accordingly. **Do not prepend or append the base DN twice**. For DN values containing commas or special characters, use `LdapName` or `Rdn` rather than concatenating strings from external input.
 
-## 4. Đọc và biểu diễn thuộc tính với `Attributes`
+## 4. Reading and Representing Attributes with `Attributes`
 
-`DirContext.getAttributes(...)` trả về `Attributes`: một tập các `Attribute`. Mỗi `Attribute` có ID (chẳng hạn `cn`) và có thể có nhiều giá trị nếu schema cho phép.
+`DirContext.getAttributes(...)` returns `Attributes`: a collection of `Attribute` objects. Each `Attribute` has an ID (such as `cn`) and can hold multiple values if the schema allows it.
 
 ```java
 import javax.naming.NamingEnumeration;
 import javax.naming.directory.Attribute;
 import javax.naming.directory.Attributes;
 
-// Giả sử ctx là DirContext đã kết nối và chưa đóng.
+// Assume ctx is a connected and unclosed DirContext.
 Attributes attrs = ctx.getAttributes(
         "uid=an,ou=people", new String[] { "cn", "mail" });
 
@@ -219,13 +219,13 @@ NamingEnumeration<? extends Attribute> all = attrs.getAll();
 try {
     while (all.hasMore()) {
         Attribute attribute = all.next();
-        System.out.println("Thuộc tính: " + attribute.getID());
+        System.out.println("Attribute: " + attribute.getID());
 
         NamingEnumeration<?> values = attribute.getAll();
         try {
             while (values.hasMore()) {
                 Object value = values.next();
-                System.out.println("  Giá trị: " + value);
+                System.out.println("  Value: " + value);
             }
         } finally {
             values.close();
@@ -236,27 +236,27 @@ try {
 }
 ```
 
-Khi làm việc với dữ liệu thực tế, cần lưu ý:
+When working with real data, keep the following in mind:
 
-- `Attribute.get()` chỉ trả về một giá trị. Với thuộc tính nhiều giá trị, hãy duyệt `getAll()`.
-- Kiểu giá trị trả về có thể là `String`, `byte[]` hoặc kiểu khác tùy provider và attribute type. Không ép tất cả thành chuỗi một cách mù quáng.
-- LDAP schema quyết định thuộc tính bắt buộc, thuộc tính tùy chọn, cú pháp và số lượng giá trị. `BasicAttributes` không kiểm tra schema thay cho server.
-- ACL và yêu cầu trả về thuộc tính có thể ảnh hưởng đến dữ liệu người đọc thấy; không suy diễn một thuộc tính chắc chắn không tồn tại chỉ vì kết quả không chứa nó.
-- Không ghi dữ liệu mật như `userPassword` hoặc mã thông báo vào log chỉ để kiểm tra `Attributes`.
+- `Attribute.get()` returns only a single value. For multi-valued attributes, iterate over `getAll()`.
+- The returned value type may be `String`, `byte[]`, or another type depending on the provider and attribute type. Do not blindly cast every value to a string.
+- The LDAP schema governs required attributes, optional attributes, syntax, and multiplicity. `BasicAttributes` does not validate the schema on behalf of the server.
+- ACLs and requested returning attributes can affect what data a caller sees; do not conclude that an attribute definitely does not exist simply because the result omits it.
+- Never log sensitive data such as `userPassword` or tokens just to inspect `Attributes`.
 
-## 5. Tìm kiếm với `DirContext.search(...)`
+## 5. Searching with `DirContext.search(...)`
 
-LDAP search gồm **base DN**, **scope**, **filter** và danh sách thuộc tính muốn lấy. `DirContext.search(...)` phản ánh trực tiếp mô hình này.
+An LDAP search consists of a **base DN**, **scope**, **filter**, and list of attributes to retrieve. `DirContext.search(...)` directly reflects this model.
 
-### Phạm vi tìm kiếm trong `SearchControls`
+### Search Scopes in `SearchControls`
 
-| Hằng số | Phạm vi | Ví dụ với base `ou=people` |
+| Constant | Scope | Example with Base `ou=people` |
 | --- | --- | --- |
-| `SearchControls.OBJECT_SCOPE` | Chỉ entry base | Chính entry `ou=people` |
-| `SearchControls.ONELEVEL_SCOPE` | Các entry con trực tiếp | Người dùng ngay dưới `ou=people` |
-| `SearchControls.SUBTREE_SCOPE` | Entry base và mọi entry hậu duệ | `ou=people` cùng toàn bộ nhánh bên dưới |
+| `SearchControls.OBJECT_SCOPE` | Only the base entry | Only the `ou=people` entry itself |
+| `SearchControls.ONELEVEL_SCOPE` | Direct child entries | Users directly under `ou=people` |
+| `SearchControls.SUBTREE_SCOPE` | The base entry and all descendant entries | `ou=people` and the entire subtree beneath it |
 
-### Ví dụ tìm người dùng theo `uid`
+### Example: Searching for a User by `uid`
 
 ```java
 import javax.naming.NamingEnumeration;
@@ -276,9 +276,9 @@ public class PersonSearch {
                 "uid", "cn", "mail"
         });
         controls.setCountLimit(100);
-        controls.setTimeLimit(5000); // mili giây; giới hạn phía client
+        controls.setTimeLimit(5000); // milliseconds; client-side limit
 
-        // {0} là chỗ giữ chỗ cho giá trị uid, do JNDI xử lý trong filter.
+        // {0} is a placeholder for the uid value, handled by JNDI in the filter.
         String filter = "(&(objectClass=inetOrgPerson)(uid={0}))";
 
         NamingEnumeration<SearchResult> results = ctx.search(
@@ -290,9 +290,9 @@ public class PersonSearch {
                 Attributes attrs = result.getAttributes();
                 Attribute cn = attrs.get("cn");
 
-                System.out.println("Tên tương đối: " + result.getName());
+                System.out.println("Relative name: " + result.getName());
                 System.out.println("CN: " +
-                        (cn == null ? "(không có)" : cn.get()));
+                        (cn == null ? "(missing)" : cn.get()));
             }
         } finally {
             results.close();
@@ -301,21 +301,21 @@ public class PersonSearch {
 }
 ```
 
-Đoạn ví dụ dùng context có base `dc=example,dc=org`, nên `"ou=people"` là tên tương đối. Các ví dụ `printMatches` giả định `ctx` đã được mở bằng code kết nối ở mục 3.
+This example uses a context whose base is `dc=example,dc=org`, so `"ou=people"` is a relative name. The `printMatches` examples assume `ctx` has already been opened using the connection code from Section 3.
 
-**Vì sao dùng `{0}`?** `DirContext.search(name, filterExpr, filterArgs, controls)` thay tham số vào filter với escaping phù hợp. Không nên ghép `inputUid` trực tiếp vào chuỗi như `"(uid=" + inputUid + ")"`, bởi các ký tự `*`, `(`, `)`, `\` và ký tự NUL có ý nghĩa riêng trong cú pháp LDAP filter.
+**Why use `{0}`?** `DirContext.search(name, filterExpr, filterArgs, controls)` substitutes parameters into the filter with proper escaping. Never concatenate `inputUid` directly into a string such as `"(uid=" + inputUid + ")"`, because characters like `*`, `(`, `)`, `\`, and NUL carry special meaning in LDAP filter syntax.
 
-`NamingEnumeration` có thể nhận dữ liệu theo từng đợt và phát sinh `NamingException` khi duyệt. Do đó, hãy **đóng enumeration trong `finally`**, ngay cả khi không tìm thấy entry hoặc gặp lỗi giữa chừng.
+`NamingEnumeration` may fetch data in batches and throw `NamingException` during iteration. Therefore, always **close the enumeration in a `finally` block**, even when no entries are found or an error occurs mid-iteration.
 
-**Phân biệt kết quả tìm kiếm:** `SearchResult.getName()` thường là tên tương đối so với search base, không nhất thiết là DN đầy đủ. Một số provider hỗ trợ `getNameInNamespace()` để trả tên đầy đủ; khi xây logic xử lý tên, cần hiểu rõ ngữ nghĩa của kết quả và base hiện tại.
+**Interpreting search results:** `SearchResult.getName()` is usually a name relative to the search base, not necessarily the full DN. Some providers support `getNameInNamespace()` to return the full DN; when building name-handling logic, make sure you understand the semantics of the result and the current base.
 
-## 6. Tạo, sửa và xóa entry qua `DirContext`
+## 6. Creating, Modifying, and Deleting Entries via `DirContext`
 
-JNDI cung cấp operation cho entry và thuộc tính, nhưng **schema, quyền truy cập và thứ tự thao tác** vẫn do LDAP server quyết định.
+JNDI provides operations for entries and attributes, but **the schema, access permissions, and operation rules** are still enforced by the LDAP server.
 
-### Tạo entry với `createSubcontext`
+### Creating an Entry with `createSubcontext`
 
-`DirContext.createSubcontext(name, attrs)` tạo entry mới với tập thuộc tính ban đầu. Ví dụ sau giả định `ou=people,dc=example,dc=org` đã tồn tại và tài khoản bind có quyền ghi.
+`DirContext.createSubcontext(name, attrs)` creates a new entry with an initial set of attributes. The following example assumes `ou=people,dc=example,dc=org` already exists and the bind account has write permission.
 
 ```java
 import javax.naming.directory.Attribute;
@@ -324,7 +324,7 @@ import javax.naming.directory.BasicAttribute;
 import javax.naming.directory.BasicAttributes;
 import javax.naming.directory.DirContext;
 
-// Giả sử ctx là DirContext đã mở và base là dc=example,dc=org.
+// Assume ctx is an open DirContext with base dc=example,dc=org.
 Attributes attrs = new BasicAttributes(true);
 
 Attribute classes = new BasicAttribute("objectClass");
@@ -348,20 +348,20 @@ try {
 }
 ```
 
-`new BasicAttributes(true)` cấu hình tìm kiếm ID thuộc tính không phân biệt chữ hoa/chữ thường ở phía đối tượng Java. Nó **không thay đổi schema**, quyền LDAP hoặc cách server so khớp giá trị. Các `objectClass` trong ví dụ thuộc một chuỗi kế thừa hợp lệ; `person` yêu cầu `cn` và `sn`. DN của entry mới cũng phải phù hợp với thuộc tính đặt tên, ở đây là `uid`.
+`new BasicAttributes(true)` configures case-insensitive attribute ID lookup on the Java object side. It **does not alter the schema**, LDAP permissions, or how the server matches values. The `objectClass` values in the example form a valid inheritance chain; `person` requires `cn` and `sn`. The DN of the new entry must also match its naming attribute, which here is `uid`.
 
-Có thể thao tác bằng `Name` hoặc `LdapName` thay cho chuỗi DN khi giá trị RDN có ký tự đặc biệt. Không nối trực tiếp những giá trị người dùng cung cấp vào DN.
+You can pass `Name` or `LdapName` instead of a DN string when RDN values contain special characters. Do not concatenate user-supplied values directly into a DN.
 
-### Sửa thuộc tính bằng `modifyAttributes`
+### Modifying Attributes with `modifyAttributes`
 
-`ModificationItem` thể hiện loại thao tác thay đổi thuộc tính:
+`ModificationItem` represents the type of attribute modification:
 
 ```java
 import javax.naming.directory.BasicAttribute;
 import javax.naming.directory.DirContext;
 import javax.naming.directory.ModificationItem;
 
-// Giả sử ctx là DirContext có quyền ghi.
+// Assume ctx is a DirContext with write permission.
 ModificationItem[] changes = {
         new ModificationItem(
                 DirContext.REPLACE_ATTRIBUTE,
@@ -371,25 +371,25 @@ ModificationItem[] changes = {
 ctx.modifyAttributes("uid=mai.nguyen,ou=people", changes);
 ```
 
-Ba hằng số thường gặp:
+Three common constants:
 
-| Hằng số | Ý nghĩa | Ghi chú |
+| Constant | Meaning | Notes |
 | --- | --- | --- |
-| `DirContext.ADD_ATTRIBUTE` | Thêm giá trị cho thuộc tính | Có thể thất bại nếu thuộc tính `SINGLE-VALUE` hoặc trùng giá trị |
-| `DirContext.REPLACE_ATTRIBUTE` | Thay tập giá trị của thuộc tính | Cần chú ý khi có nhiều giá trị và ràng buộc schema |
-| `DirContext.REMOVE_ATTRIBUTE` | Xóa giá trị hoặc xóa cả thuộc tính theo yêu cầu | Không được làm mất thuộc tính `MUST` của entry |
+| `DirContext.ADD_ATTRIBUTE` | Adds value(s) to an attribute | Can fail if the attribute is `SINGLE-VALUE` or the value already exists |
+| `DirContext.REPLACE_ATTRIBUTE` | Replaces the attribute's value set | Be careful with multi-valued attributes and schema constraints |
+| `DirContext.REMOVE_ATTRIBUTE` | Removes specific values or the entire attribute as requested | Must not remove a `MUST` attribute from the entry |
 
-Với thao tác trên tên và entry:
+For operations on names and entries:
 
-- `ctx.rename(oldName, newName)` đổi tên hoặc di chuyển entry, tùy khả năng và quy tắc server.
-- `ctx.destroySubcontext(name)` xóa subcontext/entry tương ứng; hành vi với entry có con phụ thuộc provider và server, thường phải xử lý ràng buộc không được xóa parent còn con.
-- `ctx.bind(...)` và `ctx.rebind(...)` xuất phát từ giao diện `Context` và có ý nghĩa liên kết đối tượng với tên. Khi muốn tạo **LDAP entry kèm thuộc tính**, `createSubcontext(name, attrs)` diễn đạt rõ ý định hơn và tránh nhầm về cách provider chuyển một Java object thành binding.
+- `ctx.rename(oldName, newName)` renames or moves an entry, depending on server capabilities and rules.
+- `ctx.destroySubcontext(name)` deletes the corresponding subcontext/entry; behavior for entries with children depends on the provider and server, which typically forbid deleting a parent that still has children.
+- `ctx.bind(...)` and `ctx.rebind(...)` come from the `Context` interface and are meant for binding objects to names. When creating an **LDAP entry with attributes**, `createSubcontext(name, attrs)` expresses the intent more clearly and avoids ambiguity about how the provider converts a Java object into a binding.
 
-Các thao tác thay đổi dữ liệu cần quyền truy cập thích hợp. Một DN có cú pháp đúng không đồng nghĩa máy chủ cho phép ghi.
+Data-modifying operations require appropriate permissions. A syntactically valid DN does not guarantee that the server allows writing.
 
-## 7. `LdapContext` và các tính năng riêng của LDAP
+## 7. `LdapContext` and LDAP-Specific Features
 
-`DirContext` đủ cho phần lớn thao tác đọc, tìm kiếm và cập nhật entry cơ bản. Một số cơ chế LDAP chuyên sâu hơn cần **`LdapContext`**, ví dụ server/client controls hoặc extended operations.
+`DirContext` is sufficient for most basic entry reads, searches, and updates. More specialized LDAP mechanisms require **`LdapContext`**, such as server/client controls or extended operations.
 
 ```java
 import javax.naming.Context;
@@ -401,13 +401,13 @@ Hashtable<String, Object> env = new Hashtable<>();
 env.put(Context.INITIAL_CONTEXT_FACTORY,
         "com.sun.jndi.ldap.LdapCtxFactory");
 env.put(Context.PROVIDER_URL, "ldaps://ldap.example.org:636");
-// Bổ sung cấu hình xác thực phù hợp với môi trường thực tế.
+// Add authentication configuration appropriate for the target environment.
 
 LdapContext ldapCtx = null;
 try {
     ldapCtx = new InitialLdapContext(env, null);
-    // Tại đây có thể gọi getRequestControls(), setRequestControls(...)
-    // hoặc extendedOperation(...) khi server hỗ trợ.
+    // Here you can call getRequestControls(), setRequestControls(...),
+    // or extendedOperation(...) when supported by the server.
 } finally {
     if (ldapCtx != null) {
         ldapCtx.close();
@@ -415,60 +415,60 @@ try {
 }
 ```
 
-**Ví dụ về khả năng cần `LdapContext`:**
+**Examples of capabilities requiring `LdapContext`:**
 
-- **Paged Results Control**: truy vấn một tập lớn kết quả theo trang, khi server hỗ trợ và yêu cầu được cấu hình đúng.
-- **LDAP request/response controls**: đưa yêu cầu điều khiển vào operation và đọc control trả về.
-- **StartTLS**: dùng extended operation để nâng cấp một kết nối `ldap://` sang TLS **trước khi gửi thông tin xác thực hoặc dữ liệu nhạy cảm**. Quy trình cần xử lý TLS session, trust store, xác thực và vòng đời kết nối đúng thứ tự.
+- **Paged Results Control**: retrieves large result sets page by page when supported by the server and properly configured.
+- **LDAP request/response controls**: attaches request controls to operations and reads returned controls.
+- **StartTLS**: uses an extended operation to upgrade an `ldap://` connection to TLS **before sending credentials or sensitive data**. This workflow must handle the TLS session, trust store, authentication, and connection lifecycle in the right order.
 
-**LDAPS và StartTLS khác nhau:** `ldaps://` thiết lập TLS từ đầu kết nối; StartTLS bắt đầu trên kết nối LDAP thông thường rồi yêu cầu nâng cấp lên TLS. Cả hai đều cần kiểm tra chứng chỉ đúng cách. Không nên bật pooling một cách máy móc trên kết nối có trạng thái bảo mật thay đổi (như StartTLS) nếu chưa hiểu chính sách lifecycle và hạn chế của provider.
+**LDAPS and StartTLS differ:** `ldaps://` establishes TLS from the start of the connection; StartTLS begins on a plain LDAP connection and then requests an upgrade to TLS. Both require proper certificate verification. Do not enable connection pooling blindly on connections whose security state changes (such as StartTLS) without understanding the provider's lifecycle policies and limitations.
 
-## 8. `NamingException` và vòng đời tài nguyên
+## 8. `NamingException` and Resource Lifecycle
 
-### Các lỗi thường gặp
+### Common Errors
 
-Các thao tác JNDI có thể ném `javax.naming.NamingException` hoặc các lớp con. Đây là các tình huống nên phân biệt:
+JNDI operations can throw `javax.naming.NamingException` or its subclasses. These are the key cases to distinguish:
 
-| Ngoại lệ JNDI | Tình huống minh họa | Hướng chẩn đoán |
+| JNDI Exception | Illustrative Scenario | Diagnostic Direction |
 | --- | --- | --- |
-| `AuthenticationException` | Bind DN hoặc credential không hợp lệ | Xác minh cơ chế bind, tài khoản và mật khẩu |
-| `CommunicationException` | Không kết nối được hoặc mất kết nối với server | Kiểm tra DNS, port, TLS, timeout và mạng |
-| `NameNotFoundException` | DN được tra cứu không tồn tại | Kiểm tra DN tương đối/base và vị trí entry |
-| `InvalidNameException` | Tên đưa vào không đúng cú pháp DN | Tạo DN bằng `LdapName`/`Rdn` hoặc builder |
-| `NoPermissionException` | Không có quyền thực hiện thao tác | Đối chiếu ACL và quyền tài khoản bind |
-| `SchemaViolationException` | Entry hoặc phép sửa vi phạm schema | Kiểm tra `objectClass`, `MUST`/`MAY` và attribute type |
-| `SizeLimitExceededException` | Vượt giới hạn kích thước kết quả | Thu hẹp search base/filter, dùng paging khi phù hợp |
-| `TimeLimitExceededException` | Truy vấn vượt giới hạn thời gian | Kiểm tra filter, index server và timeout |
+| `AuthenticationException` | Invalid bind DN or credentials | Verify the bind mechanism, account, and password |
+| `CommunicationException` | Unable to connect or connection lost to the server | Check DNS, port, TLS, timeouts, and network |
+| `NameNotFoundException` | Looked-up DN does not exist | Check the relative/base DN and entry location |
+| `InvalidNameException` | Supplied name has invalid DN syntax | Build DNs using `LdapName`/`Rdn` or a builder |
+| `NoPermissionException` | Insufficient permissions for the operation | Check ACLs and bind account privileges |
+| `SchemaViolationException` | Entry or modification violates the schema | Check `objectClass`, `MUST`/`MAY`, and attribute types |
+| `SizeLimitExceededException` | Result size limit exceeded | Narrow the search base/filter, use paging when appropriate |
+| `TimeLimitExceededException` | Query exceeded the time limit | Check filters, server indexes, and timeouts |
 
-Cách dịch LDAP result code sang exception có thể khác nhau theo provider và loại lỗi. Khi chẩn đoán, cần xem **exception thực tế, nguyên nhân gốc và thông tin lỗi từ LDAP server**; đừng giả định mọi thao tác không thành công đều là `NameNotFoundException`.
+How LDAP result codes map to exceptions can vary by provider and error type. When diagnosing issues, inspect the **actual exception, root cause, and error details from the LDAP server**; do not assume every failed operation is a `NameNotFoundException`.
 
-### Nguyên tắc quản lý tài nguyên
+### Resource Management Principles
 
-1. **Đóng `DirContext`/`LdapContext`** khi không còn dùng để giải phóng tài nguyên mạng.
-2. **Đóng `NamingEnumeration`** từ search, liệt kê context hoặc đọc tập giá trị sau khi duyệt.
-3. Đặt các thao tác đóng vào `finally`; nếu có nhiều tài nguyên, cấu trúc `finally` để không bỏ qua tài nguyên cần đóng.
-4. Dùng timeout và giới hạn kết quả phù hợp; filter và scope quá rộng có thể tăng chi phí server.
-5. Tránh chia sẻ bừa bãi một đối tượng context có trạng thái thay đổi giữa nhiều luồng. Việc tạo/quản lý context và pooling nên được giao cho cơ chế phù hợp thay vì tự tái sử dụng tùy tiện.
+1. **Close `DirContext`/`LdapContext`** when no longer needed to release network resources.
+2. **Close `NamingEnumeration`** returned from searches, context listings, or attribute value enumerations after iterating.
+3. Place close calls in `finally`; if multiple resources are open, structure `finally` blocks so that no resource is skipped.
+4. Use appropriate timeouts and result limits; overly broad filters and scopes can increase server load.
+5. Avoid sharing a mutable context object carelessly across multiple threads. Context creation/management and pooling should be delegated to an appropriate mechanism rather than ad-hoc reuse.
 
-Trong Spring LDAP, `LdapTemplate` thường phụ trách tạo/lấy context từ `ContextSource` và đóng/trả context theo vòng đời thao tác. Đây là một trong những lý do dùng template thay cho việc tự viết mã `try/finally` trong mọi service.
+In Spring LDAP, `LdapTemplate` generally handles acquiring/creating contexts from `ContextSource` and closing/returning them per operation lifecycle. This is one reason to use the template instead of writing `try/finally` boilerplate in every service.
 
-## 9. Từ JNDI sang Spring LDAP
+## 9. From JNDI to Spring LDAP
 
-Để hiểu rõ vai trò từng lớp, hãy so sánh hai cách triển khai cùng một nhu cầu: tìm người dùng có `uid` cụ thể.
+To clarify the role of each layer, compare two implementations of the same requirement: finding a user with a specific `uid`.
 
-| Vấn đề | JNDI trực tiếp | Spring LDAP |
+| Concern | Direct JNDI | Spring LDAP |
 | --- | --- | --- |
-| Tạo context | Tự tạo `InitialDirContext` với môi trường | `ContextSource` cung cấp context theo cấu hình |
-| Chạy tìm kiếm | `DirContext.search(...)` | `LdapTemplate.search(...)` hoặc API client thích hợp |
-| Xây filter | Filter có tham số trong `search` | `LdapQueryBuilder` hoặc filter builder |
-| Duyệt kết quả | Tự quản lý `NamingEnumeration<SearchResult>` | Mapper chuyển kết quả thành đối tượng Java |
-| Đóng tài nguyên | Tự đóng context và enumeration | Template quản lý tài nguyên cho lời gọi thông thường |
-| Xử lý ngoại lệ | `javax.naming.NamingException` | Spring LDAP chuyển ngoại lệ JNDI sang hệ ngoại lệ của thư viện |
-| Mức kiểm soát provider | Thấp tầng, gần với JNDI/LDAP | Cấu trúc nhất quán, dễ tích hợp service và kiểm thử |
+| Context creation | Manually construct `InitialDirContext` with environment | `ContextSource` provides contexts according to configuration |
+| Running searches | `DirContext.search(...)` | `LdapTemplate.search(...)` or appropriate client API |
+| Building filters | Parameterized filter strings in `search` | `LdapQueryBuilder` or filter builders |
+| Iterating results | Manually manage `NamingEnumeration<SearchResult>` | Mappers convert results into Java objects |
+| Resource cleanup | Manually close context and enumeration | Template manages resources for standard calls |
+| Exception handling | `javax.naming.NamingException` | Spring LDAP translates JNDI exceptions into its exception hierarchy |
+| Provider control level | Low-level, close to JNDI/LDAP | Consistent structure, easier service integration and testing |
 
-### Cấu hình `ContextSource` và `LdapTemplate`
+### Configuring `ContextSource` and `LdapTemplate`
 
-Trong ứng dụng Spring, có thể định nghĩa hai bean sau (giá trị môi trường minh họa lấy từ cấu hình ứng dụng):
+In a Spring application, you can define the following two beans (illustrative environment values drawn from application configuration):
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -500,9 +500,9 @@ public class LdapConfiguration {
 }
 ```
 
-Trong Spring Boot, bạn có thể dựa vào cơ chế cấu hình tự động của Spring Boot khi có dependency LDAP phù hợp; khi đó không nhất thiết phải tự khai báo cả hai bean. Bất kể cách cấu hình nào, các giá trị bí mật phải đi qua cơ chế quản lý cấu hình an toàn, hạn chế log và kiểm tra TLS đầy đủ.
+In Spring Boot, you can rely on Spring Boot's auto-configuration when the appropriate LDAP dependency is present; in that case, you do not necessarily have to declare both beans manually. Regardless of how configuration is set up, secrets must go through secure configuration management, minimal logging, and full TLS verification.
 
-### Tìm kiếm bằng `LdapTemplate`
+### Searching with `LdapTemplate`
 
 ```java
 import java.util.List;
@@ -531,70 +531,70 @@ public class PersonDirectoryService {
 }
 ```
 
-Với base DN trong `LdapContextSource` là `dc=example,dc=org`, `.base("ou=people")` xác định nhánh tương đối. `LdapQueryBuilder` dựng filter từ giá trị `uid`, còn `AttributesMapper` chuyển thuộc tính thành giá trị ứng dụng cần. `LdapTemplate` quản lý vòng đời context và chuyển đổi ngoại lệ thông thường, giúp service tập trung vào nghiệp vụ.
+With the base DN in `LdapContextSource` set to `dc=example,dc=org`, `.base("ou=people")` specifies a relative branch. `LdapQueryBuilder` constructs the filter from the `uid` value, and `AttributesMapper` transforms attributes into the value the application needs. `LdapTemplate` manages context lifecycles and standard exception translation, allowing the service to focus on business logic.
 
-Tuy nhiên, Spring LDAP **không loại bỏ** khái niệm từ JNDI: dữ liệu vẫn là entry, DN, `Attributes` và search results; server vẫn có schema, quyền truy cập, TLS và giới hạn truy vấn. `DirContextAdapter` trong Spring LDAP là adapter hỗ trợ xử lý entry/thuộc tính, **khác với interface `DirContext` của JNDI**, dù tên gọi tương tự nhau.
+However, Spring LDAP **does not eliminate** JNDI concepts: the data still consists of entries, DNs, `Attributes`, and search results; the server still enforces schemas, access permissions, TLS, and query limits. `DirContextAdapter` in Spring LDAP is an adapter that assists with handling entries/attributes, and is **distinct from JNDI's `DirContext` interface**, despite the similar name.
 
-Đối với những operation chuyên sâu cần LDAP controls hoặc extended operations, có thể dùng API thích hợp của Spring LDAP hoặc làm việc với `LdapContext` theo cơ chế framework hỗ trợ. Không nên giả định `LdapTemplate` tự động xử lý mọi tính năng đặc thù của server.
+For advanced operations requiring LDAP controls or extended operations, you can use the appropriate Spring LDAP APIs or work with `LdapContext` through the framework's supported mechanisms. Do not assume `LdapTemplate` automatically handles every server-specific feature.
 
-## 10. Những sai lầm dễ gặp
+## 10. Common Mistakes
 
-**Nhầm `DirContext` với `InitialDirContext`.** Đầu tiên là interface mô tả thao tác thư mục; thứ hai là lớp tạo một context ban đầu dựa trên môi trường và provider. Trong khai báo biến, ưu tiên kiểu interface `DirContext` nếu không cần tính năng cụ thể của implementation.
+**Confusing `DirContext` with `InitialDirContext`.** The former is an interface describing directory operations; the latter is a class that creates an initial context based on an environment and provider. In variable declarations, prefer the `DirContext` interface type unless implementation-specific features are required.
 
-**Coi JNDI là LDAP.** JNDI là API chung; LDAP là giao thức. Với LDAP provider, không phải mọi hành vi của `Context` đều tương ứng trực tiếp với một LDAP operation độc lập trên mọi server.
+**Treating JNDI as LDAP.** JNDI is a generic API; LDAP is a protocol. With the LDAP provider, not every `Context` behavior maps one-to-one to a single standalone LDAP operation across all servers.
 
-**Ghép chuỗi DN và filter từ input.** DN escaping và LDAP filter escaping khác nhau. Dùng `LdapName`/`Rdn` để xử lý DN; dùng filter có tham số hoặc `LdapQueryBuilder` để xử lý điều kiện tìm kiếm.
+**Concatenating DNs and filters from input.** DN escaping and LDAP filter escaping differ. Use `LdapName`/`Rdn` for DNs; use parameterized filters or `LdapQueryBuilder` for search conditions.
 
-**Giả định kết quả search trả DN tuyệt đối.** `SearchResult.getName()` thường tương đối với search base; phải hiểu nguồn gốc và ngữ nghĩa tên khi dùng để truy vấn tiếp.
+**Assuming search results return absolute DNs.** `SearchResult.getName()` is typically relative to the search base; you must understand the origin and semantics of the name before using it in subsequent queries.
 
-**Quên đóng tài nguyên.** `DirContext` không phải `AutoCloseable`; `NamingEnumeration` của JNDI cũng cần đóng sau khi dùng. Bỏ qua việc đóng khiến ứng dụng dễ tiêu tốn kết nối khi hoạt động lâu.
+**Forgetting to close resources.** `DirContext` is not `AutoCloseable`; JNDI's `NamingEnumeration` also needs to be closed after use. Neglecting to close them can exhaust connections in long-running applications.
 
-**Gửi bind credentials qua LDAP không có TLS.** Với simple bind, mật khẩu cần được bảo vệ trong quá trình truyền. Dùng LDAPS/StartTLS kèm xác minh chứng chỉ và chính sách bảo mật của môi trường.
+**Sending bind credentials over LDAP without TLS.** With simple bind, passwords must be protected in transit. Use LDAPS/StartTLS together with certificate verification and your environment's security policies.
 
-**Mặc định parse tên thành công nghĩa là có quyền truy cập.** `LdapName` chỉ phân tích cú pháp; quyền, schema và sự tồn tại của entry do LDAP server quyết định.
+**Assuming successful name parsing implies access permission.** `LdapName` only parses syntax; permissions, schemas, and entry existence are determined by the LDAP server.
 
-## 11. Bài thực hành có định hướng
+## 11. Guided Practice
 
-Giả sử dịch vụ thư mục có:
+Suppose a directory service has:
 
 ```text
 Base DN: dc=example,dc=org
-Nhánh người dùng: ou=people,dc=example,dc=org
+People branch: ou=people,dc=example,dc=org
 Entry: uid=an,ou=people,dc=example,dc=org
-Thuộc tính: uid=an, cn=An Nguyen, sn=Nguyen, mail=an@example.org
+Attributes: uid=an, cn=An Nguyen, sn=Nguyen, mail=an@example.org
 ```
 
-Hãy thực hiện lần lượt trong môi trường LDAP thử nghiệm được cấp quyền:
+Perform the following steps in an authorized test LDAP environment:
 
-1. Khởi tạo `InitialDirContext` với `ldaps://`, bind DN và credential lấy từ cấu hình ngoài source. Xác nhận trust store và hostname trước khi kiểm thử.
-2. Dùng `getAttributes("uid=an,ou=people", new String[]{"cn","mail"})` để đọc hai thuộc tính. Ghi nhận trường hợp một thuộc tính không xuất hiện trong kết quả.
-3. Chạy `search("ou=people", "(uid={0})", new Object[]{"an"}, controls)` ở scope `ONELEVEL_SCOPE`. So sánh kết quả với scope `SUBTREE_SCOPE` khi thư mục có nhánh con.
-4. Thử giá trị input `a*)(uid=*)` với overload `search` có tham số; quan sát rằng giá trị được xử lý như dữ liệu tìm kiếm, thay vì trở thành cấu trúc filter do nối chuỗi.
-5. Chỉ khi có quyền trên thư mục thử nghiệm, tạo entry `uid=demo,ou=people` bằng `createSubcontext`, sửa thuộc tính `mail` bằng `modifyAttributes` và đọc lại để xác minh.
-6. Đóng mọi `NamingEnumeration` và `DirContext` sau thao tác; quan sát ngoại lệ JNDI khi tra một entry không tồn tại.
+1. Initialize an `InitialDirContext` with `ldaps://`, taking the bind DN and credentials from configuration outside the source code. Verify the trust store and hostname before testing.
+2. Call `getAttributes("uid=an,ou=people", new String[]{"cn","mail"})` to read both attributes. Observe the case where one attribute does not appear in the result.
+3. Run `search("ou=people", "(uid={0})", new Object[]{"an"}, controls)` with `ONELEVEL_SCOPE`. Compare the result with `SUBTREE_SCOPE` when the directory contains child branches.
+4. Test the input value `a*)(uid=*)` with the parameterized `search` overload; observe that the value is treated as search data rather than altering the filter structure as string concatenation would.
+5. Only if you have write permissions in the test directory, create the entry `uid=demo,ou=people` using `createSubcontext`, update its `mail` attribute with `modifyAttributes`, and read it back to verify.
+6. Close all `NamingEnumeration` and `DirContext` instances after the operations; observe the JNDI exception thrown when looking up a nonexistent entry.
 
-### Tự kiểm tra
+### Self-Check
 
-**Câu 1.** `DirContext` và `InitialDirContext` khác nhau ở điểm nào?
+**Question 1.** How do `DirContext` and `InitialDirContext` differ?
 
-**Đáp án:** `DirContext` là interface khai báo các thao tác trên dịch vụ thư mục; `InitialDirContext` là lớp khởi tạo directory context ban đầu thông qua JNDI environment và provider.
+**Answer:** `DirContext` is an interface declaring operations on a directory service; `InitialDirContext` is a class that initializes an initial directory context using a JNDI environment and provider.
 
-**Câu 2.** Vì sao `Context.lookup(...)` không phải lựa chọn trực tiếp nhất nếu mục tiêu là đọc `cn`, `mail` của một LDAP entry?
+**Question 2.** Why is `Context.lookup(...)` not the most direct choice if the goal is to read `cn` and `mail` of an LDAP entry?
 
-**Đáp án:** `lookup` có ngữ nghĩa tìm đối tượng được bind theo tên. `DirContext.getAttributes(...)` được thiết kế để đọc thuộc tính của entry và cho phép yêu cầu đúng các attribute ID cần thiết.
+**Answer:** `lookup` has semantics for finding an object bound to a name. `DirContext.getAttributes(...)` is specifically designed to read an entry's attributes and lets you request the exact attribute IDs needed.
 
-**Câu 3.** Tại sao phải đóng `NamingEnumeration` dù đã có `ctx.close()`?
+**Question 3.** Why must `NamingEnumeration` be closed even if `ctx.close()` is called?
 
-**Đáp án:** Enumeration có thể giữ tài nguyên hoặc trạng thái tìm kiếm riêng trong thời gian duyệt. Đóng enumeration trong `finally` giải phóng tài nguyên đúng vòng đời, kể cả khi việc duyệt bị ngắt giữa chừng.
+**Answer:** An enumeration may hold its own resources or search state while iterating. Closing the enumeration in `finally` releases resources according to its lifecycle, even if iteration is interrupted partway through.
 
-**Câu 4.** Khi xử lý một giá trị `uid` do người dùng nhập, có nên tự ghép `"(uid=" + uid + ")"` không?
+**Question 4.** When handling a user-supplied `uid` value, should you build `"(uid=" + uid + ")"` via string concatenation?
 
-**Đáp án:** Không. Giá trị chứa ký tự có ý nghĩa trong LDAP filter có thể làm sai điều kiện truy vấn. Dùng overload `search` có `filterArgs` hoặc filter builder của Spring LDAP.
+**Answer:** No. Values containing characters meaningful in LDAP filters can corrupt the query condition. Use the `search` overload with `filterArgs` or Spring LDAP's filter builder.
 
-**Câu 5.** Có cần sử dụng `InitialLdapContext` cho mọi truy vấn LDAP không?
+**Question 5.** Is `InitialLdapContext` required for every LDAP query?
 
-**Đáp án:** Không. `InitialDirContext` và `DirContext` đã đáp ứng nhiều thao tác cơ bản. `InitialLdapContext` / `LdapContext` hữu ích khi cần LDAP controls hoặc extended operations.
+**Answer:** No. `InitialDirContext` and `DirContext` already cover many basic operations. `InitialLdapContext` / `LdapContext` are useful when LDAP controls or extended operations are needed.
 
-## Ghi nhớ
+## Key Takeaways
 
-**JNDI cung cấp ngôn ngữ lập trình Java để làm việc với dịch vụ thư mục; LDAP provider chuyển các thao tác ấy thành giao tiếp với máy chủ LDAP.** `Context` quản lý naming, `DirContext` thêm thuộc tính và tìm kiếm, `LdapContext` thêm khả năng LDAP đặc thù; `InitialDirContext` là một điểm khởi tạo cụ thể. Trong Spring LDAP, `ContextSource` quản lý cách lấy context và `LdapTemplate` giúp giảm mã lặp khi truy vấn hay thao tác entry, nhưng việc hiểu DN, schema, filter, bảo mật TLS và tài nguyên JNDI vẫn là nền tảng để triển khai đúng.
+**JNDI provides the Java programming interface for working with directory services; the LDAP provider translates those operations into communication with an LDAP server.** `Context` manages naming, `DirContext` adds attributes and searching, and `LdapContext` adds LDAP-specific capabilities; `InitialDirContext` is a concrete initialization entry point. In Spring LDAP, `ContextSource` manages acquiring contexts and `LdapTemplate` reduces boilerplate when querying or modifying entries, though understanding DNs, schemas, filters, TLS security, and JNDI resources remains foundational for correct implementation.

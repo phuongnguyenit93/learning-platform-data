@@ -1,95 +1,95 @@
-# Chi phí mapping, converter và callback
+# Mapping, Converter, and Callback Overhead
 
-## 1. Query nhanh vẫn có thể tạo một API chậm
+## 1. A Fast Query Can Still Produce a Slow API
 
-Datastore trả kết quả nhanh chưa có nghĩa ứng dụng đã hoàn tất việc đọc dữ liệu. Sau khi nhận dữ liệu thô, driver và tầng mapping còn phải giải mã, tạo đối tượng, gán thuộc tính, chuyển đổi kiểu và thực hiện các callback được cấu hình. Khi trả nhiều bản ghi hoặc nhiều field, các bước nhỏ này có thể cộng thành lượng CPU và bộ nhớ đáng kể.
+A datastore returning results quickly does not mean the application has finished reading data. After receiving raw data, the driver and mapping layer still have to decode it, instantiate objects, assign properties, convert types, and run configured callbacks. When returning many records or many fields, these small steps can add up to significant CPU and memory usage.
 
-Ở chiều ghi, entity cũng có thể đi qua callback, auditing, chuyển đổi và tạo biểu diễn lưu trữ trước khi driver gửi yêu cầu. Nếu một converter hoặc callback gọi thêm repository hay dịch vụ ngoài, đường ghi còn phát sinh I/O mà số lần gọi `save()` không thể hiện được.
+On the write path, an entity can also pass through callbacks, auditing, conversion, and storage representation building before the driver sends a request. If a converter or callback invokes another repository or external service, the write path incurs extra I/O that the number of `save()` calls fails to show.
 
-Trong Spring Data Commons, cần hiểu ba trách nhiệm:
+In Spring Data Commons, three responsibilities should be understood:
 
-- **Mapping** nối mô hình đối tượng với cấu trúc mà module lưu trữ sử dụng, bao gồm metadata, khởi tạo đối tượng và truy cập thuộc tính.
-- **Converter** chuyển một giá trị hoặc đối tượng từ kiểu nguồn sang kiểu đích theo cấu hình chuyển đổi.
-- **Callback** tham gia một giai đoạn được module hỗ trợ trong vòng đời đọc/ghi, có thể kiểm tra hoặc thay đổi đối tượng.
+- **Mapping** connects the object model to the structure used by the storage module, including metadata, object instantiation, and property access.
+- **Converters** transform a value or object from a source type to a target type according to conversion configuration.
+- **Callbacks** participate in a module-supported stage of the read/write lifecycle, potentially inspecting or modifying the object.
 
-Các cơ chế dùng chung không làm đường thực thi của JPA, MongoDB, JDBC và R2DBC giống nhau. Khi phân tích hiệu năng, phải xác định module, API và đường thao tác thực tế.
+Shared mechanisms do not make the execution paths of JPA, MongoDB, JDBC, and R2DBC identical. During performance analysis, identify the actual module, API, and operation path.
 
-## 2. Xác định mapping và callback nằm ở đâu
+## 2. Locate Where Mapping and Callbacks Sit
 
-### 2.1. Đường đọc khái quát
-
-```text
-Datastore thực thi
-    -> driver nhận và giải mã dữ liệu
-    -> module chuyển dữ liệu lưu trữ sang giá trị/đối tượng
-    -> tạo entity, DTO hoặc projection theo cơ chế tương ứng
-    -> callback sau chuyển đổi nếu đường đọc có hỗ trợ
-    -> ứng dụng tiếp tục xử lý
-    -> serialize response nếu có
-```
-
-Một callback hay event trên dữ liệu thô có thể xuất hiện ở giai đoạn khác tùy module. Sơ đồ không phải hợp đồng thứ tự chung cho mọi repository.
-
-Mapping cũng không luôn đồng nghĩa với tạo một đối tượng mới cho mọi lần đọc. Chẳng hạn, JPA provider có thể tương tác với persistence context và entity đã được quản lý. Các module khác có converter và cách materialize riêng.
-
-### 2.2. Đường ghi khái quát
+### 2.1. Generalized Read Path
 
 ```text
-Đối tượng miền
-    -> callback trước chuyển đổi nếu được hỗ trợ
-    -> chuyển sang cấu trúc lưu trữ
-    -> callback trước ghi nếu được hỗ trợ
-    -> driver thực hiện ghi
-    -> callback sau ghi nếu được hỗ trợ
-    -> transaction hoàn tất tại ranh giới quản lý nó
+Datastore executes
+    -> driver receives and decodes data
+    -> module converts stored data into values/objects
+    -> instantiates entity, DTO, or projection via the corresponding mechanism
+    -> post-conversion callback if supported on the read path
+    -> application continues processing
+    -> serializes response if applicable
 ```
 
-Trong MongoDB, có thể gặp các interface như `BeforeConvertCallback`, `BeforeSaveCallback` hoặc `AfterSaveCallback` theo API của module. Với JPA, entity lifecycle và auditing listener đi qua cơ chế của JPA/provider; không gắn nguyên một callback MongoDB vào entity JPA rồi kỳ vọng cùng hành vi.
+A callback or event on raw data may appear at a different stage depending on the module. This diagram is not a universal ordering contract for all repositories.
 
-Một callback sau ghi không tự chứng minh giao dịch ngoài đã commit. Đo tới callback đó cũng chưa chắc đã bao gồm thời gian hoàn tất transaction.
+Mapping also does not always mean creating a new object for every read. For instance, a JPA provider may interact with the persistence context and already-managed entities. Other modules have their own converters and materialization strategies.
 
-## 3. Mapping tốn chi phí gì?
+### 2.2. Generalized Write Path
 
-### 3.1. Metadata và truy cập thuộc tính
+```text
+Domain object
+    -> pre-conversion callback if supported
+    -> conversion to storage structure
+    -> pre-write callback if supported
+    -> driver performs write
+    -> post-write callback if supported
+    -> transaction completes at its managing boundary
+```
 
-Tầng mapping cần biết kiểu miền, tên thuộc tính, kiểu ID, version, constructor hoặc factory được sử dụng và cách các field liên hệ với dữ liệu lưu trữ. Nhiều metadata có thể được xây dựng rồi tái sử dụng, thay vì phân tích toàn bộ class cho mỗi bản ghi.
+In MongoDB, you may encounter interfaces such as `BeforeConvertCallback`, `BeforeSaveCallback`, or `AfterSaveCallback` per the module's API. With JPA, entity lifecycle and auditing listeners go through the JPA/provider mechanisms; do not attach a MongoDB callback directly to a JPA entity and expect the same behavior.
 
-Không nên mặc định mọi lần gán field đều dùng reflection thuần. Một số cơ chế có thể dùng instantiator hoặc property accessor được tạo tối ưu khi mô hình và môi trường đáp ứng điều kiện. Cách hoạt động cụ thể phụ thuộc module, phiên bản và hình dạng class.
+A post-write callback does not prove that the outer transaction has committed. Measuring up to that callback does not necessarily include transaction completion time either.
 
-Tuy vậy, metadata đã cache không xóa chi phí tạo đối tượng, chuyển giá trị và gán thuộc tính cho kết quả thực tế.
+## 3. What Does Mapping Cost?
 
-### 3.2. Số lượng đối tượng và cấu trúc lồng nhau
+### 3.1. Metadata and Property Access
 
-Một bản ghi có thể tạo nhiều đối tượng Java:
+The mapping layer needs to know the domain type, property names, ID type, version, constructor or factory used, and how fields map to stored data. Much metadata can be built and reused rather than re-analyzing the entire class for every record.
 
-- Entity hoặc DTO gốc.
-- Value object như mã khách hàng, tiền tệ hoặc khoảng thời gian.
-- Collection cùng các phần tử bên trong.
-- Đối tượng trung gian do converter tạo ra.
-- Wrapper hoặc projection proxy tùy dạng kết quả.
+You should not assume every field assignment uses plain reflection. Some mechanisms can use optimized generated instantiators or property accessors when the model and environment meet the conditions. Exact behavior depends on the module, version, and class shape.
 
-Nếu một document chứa nhiều danh sách lồng nhau, số đối tượng được tạo có thể lớn hơn nhiều số document trả về. Tương tự, một mô hình quan hệ có các dữ liệu liên quan được materialize có thể kéo theo nhiều đối tượng ngoài entity gốc.
+Even so, cached metadata does not eliminate the cost of instantiating objects, converting values, and assigning properties for actual results.
 
-Chi phí không chỉ là thời gian constructor. Allocation còn tạo áp lực lên heap và garbage collector. Một biến đổi chuỗi tưởng nhỏ nhưng lặp lại trên hàng trăm nghìn giá trị có thể tạo nhiều đối tượng tạm.
+### 3.2. Object Counts and Nested Structures
 
-### 3.3. Mapping khác serialization
+A single record can instantiate many Java objects:
 
-Chuyển dữ liệu từ store sang entity và chuyển entity sang JSON response là hai công việc khác nhau. Nếu đã đo toàn bộ response nhưng chỉ profile repository, có thể bỏ sót chi phí serializer hoặc truy cập thuộc tính sau khi repository trả về.
+- The root entity or DTO.
+- Value objects such as customer codes, monetary amounts, or time intervals.
+- Collections along with their inner elements.
+- Intermediate objects created by converters.
+- Wrappers or projection proxies depending on the result form.
 
-Ngược lại, timer kết thúc ngay sau khi tạo `Stream` hoặc publisher reactive có thể chưa đo hết mapping. Việc chuyển đổi có thể diễn ra khi tiêu thụ từng phần tử.
+If a document contains many nested lists, the number of objects created can far exceed the number of returned documents. Similarly, a relational model with materialized associated data can pull in many objects beyond the root entity.
 
-## 4. Converter: chi phí nhỏ có thể bị nhân rất nhiều lần
+The cost is not only constructor time. Allocation also creates pressure on the heap and garbage collector. A seemingly minor string transformation repeated across hundreds of thousands of values can create many temporary objects.
 
-### 4.1. Minh họa một cặp converter đơn giản
+### 3.3. Mapping Differs from Serialization
 
-Giả sử ứng dụng dùng value object:
+Converting data from the store into an entity and converting an entity into a JSON response are two separate pieces of work. If you measure the entire response while profiling only the repository, you may miss serializer cost or property access happening after the repository returned.
+
+Conversely, a timer ending right after creating a `Stream` or reactive publisher may miss most mapping work. Conversion may occur as each element is consumed.
+
+## 4. Converters: Small Costs Can Multiply Rapidly
+
+### 4.1. Illustrating a Simple Converter Pair
+
+Suppose the application uses a value object:
 
 ```java
 record CustomerCode(String value) {
 }
 ```
 
-Ở một module hỗ trợ cơ chế custom conversions tương ứng, có thể biểu diễn mã này bằng chuỗi trong store:
+In a module supporting the corresponding custom conversions mechanism, this code can be represented as a string in the store:
 
 ```java
 @ReadingConverter
@@ -115,71 +115,71 @@ class CustomerCodeWriteConverter
 }
 ```
 
-Ví dụ dùng `org.springframework.core.convert.converter.Converter` cùng các annotation `org.springframework.data.convert.ReadingConverter` và `WritingConverter`. Cần đăng ký converters bằng cơ chế custom conversions của module đang dùng; không mặc định chỉ khai báo class hoặc bean là mọi store sẽ tự sử dụng nó.
+The example uses `org.springframework.core.convert.converter.Converter` together with the `org.springframework.data.convert.ReadingConverter` and `WritingConverter` annotations. Converters must be registered through the custom conversions mechanism of the module in use; do not assume merely declaring a class or bean causes every store to use it automatically.
 
-`ReadingConverter` và `WritingConverter` xác định ý định chiều chuyển đổi, không tạo bảo đảm hiệu năng hay transaction. Với JPA, `AttributeConverter` của persistence provider là cơ chế khác; không coi cấu hình converter dùng cho document mapping tự động áp dụng vào entity JPA.
+`ReadingConverter` and `WritingConverter` declare conversion direction intent; they do not create performance or transaction guarantees. With JPA, a persistence provider's `AttributeConverter` is a different mechanism; do not assume converter configuration used for document mapping applies automatically to JPA entities.
 
-### 4.2. Đếm số lần gọi, không chỉ đếm số entity
+### 4.2. Count Invocations, Not Just Entities
 
-Một converter có thể được gọi trên một field, nhiều field hoặc các phần tử của collection. Một số converter nhận cả đối tượng thay vì từng giá trị. Vì vậy, số lần converter chạy không nhất thiết bằng số entity.
+A converter can be invoked on one field, multiple fields, or collection elements. Some converters receive an entire object rather than individual values. Therefore, the number of times a converter runs does not necessarily equal the entity count.
 
-Một mô hình ước lượng hữu ích là:
+A useful estimation model is:
 
 ```text
-Chi phí phía ứng dụng
-    ≈ materialization cơ bản
-    + tổng số lần gọi từng converter × chi phí trung bình của nó
-    + công việc callback thực sự chạy
-    + chi phí allocation/GC và xử lý liên quan
+Application-side cost
+    ≈ baseline materialization
+    + sum of (each converter's invocation count × its average cost)
+    + actual callback work executed
+    + allocation/GC and related overhead
 ```
 
-Đây là cách suy nghĩ về tỷ trọng, không phải công thức thời gian chính xác. Các phạm vi đo có thể chồng lấp; GC và mô hình bất đồng bộ cũng khiến việc cộng đơn giản không phản ánh mọi tình huống.
+This is a way to reason about cost shares, not an exact timing formula. Measurement scopes can overlap; GC and asynchronous execution models also mean simple addition will not reflect every scenario.
 
-Ví dụ, 10.000 entity có một field cần chuyển đổi và 10.000 entity có 50 phần tử lồng nhau cần chuyển đổi là hai workload khác nhau. Đánh giá chỉ bằng số dòng trả về sẽ bỏ qua mức khuếch đại này.
+For example, 10,000 entities with one converted field and 10,000 entities with 50 nested converted elements are two different workloads. Evaluating solely by returned row count misses this amplification.
 
-### 4.3. Những việc dễ làm converter đắt lên
+### 4.3. Things That Easily Make Converters Expensive
 
-| Công việc trong converter | Chi phí hoặc hệ quả |
+| Work Inside a Converter | Cost or Consequence |
 | --- | --- |
-| Parse nhiều lần cùng một chuỗi | CPU và đối tượng tạm |
-| Biên dịch regex cho từng giá trị | Lặp lại công việc có thể chuẩn bị trước |
-| Serialize sang JSON rồi parse lại để đổi kiểu | Tạo nhiều lớp trung gian và allocation |
-| Đọc file, gọi HTTP hoặc repository | Thêm I/O vào đường mapping |
-| Tạo formatter hoặc cấu hình lớn mỗi lần | Chi phí khởi tạo lặp |
-| Log đầy đủ từng giá trị | Format chuỗi, I/O và lượng log lớn |
-| Dùng cache không giới hạn theo giá trị đầu vào | Tăng bộ nhớ và khó quản lý vòng đời |
+| Re-parsing the same string multiple times | CPU and temporary objects |
+| Compiling a regex for every value | Repeating work that can be prepared ahead of time |
+| Serializing to JSON and re-parsing to change types | Creates multiple intermediate layers and allocations |
+| Reading files, making HTTP calls, or calling repositories | Injects I/O into the mapping path |
+| Creating heavy formatters or configurations every time | Repeated initialization overhead |
+| Full logging for every value | String formatting, I/O, and large log volume |
+| Unbounded caching keyed by input value | Growing memory and hard lifecycle management |
 
-Không phải mọi biến đổi đều cần loại bỏ. Một converter có trách nhiệm bảo vệ ý nghĩa kiểu dữ liệu có thể hoàn toàn hợp lý. Mục tiêu là bỏ công việc lặp không cần thiết và đặt I/O ở nơi có ranh giới rõ hơn.
+Not every transformation needs to be removed. A converter responsible for protecting type semantics can be entirely reasonable. The goal is removing unnecessary repeated work and placing I/O where boundaries are clearer.
 
-## 5. Giữ converter đơn giản và an toàn khi dùng đồng thời
+## 5. Keep Converters Simple and Safe Under Concurrency
 
-Converter thường được tái sử dụng qua hạ tầng Spring. Không nên giữ request hiện tại, tenant hiện tại hoặc entity đang xử lý trong một field mutable của converter để dùng lại ở lần gọi sau.
+Converters are typically reused across Spring infrastructure. You should not store the current request, current tenant, or entity being processed in a mutable converter field to reuse on subsequent calls.
 
-Các hướng thực hành phù hợp gồm:
+Appropriate practices include:
 
-- Dùng chuyển đổi xác định từ đầu vào sang đầu ra khi có thể.
-- Tách việc chuẩn bị cấu hình bất biến khỏi xử lý từng giá trị.
-- Dùng thành phần chia sẻ an toàn giữa thread; không mặc định mọi formatter hoặc bộ tính toán đều thread-safe.
-- Hạn chế chuỗi biến đổi qua nhiều định dạng trung gian.
-- Giữ chính sách null, giá trị không hợp lệ, đơn vị và múi giờ rõ ràng.
+- Use deterministic input-to-output conversions when possible.
+- Separate preparing immutable configuration from per-value processing.
+- Use thread-safe shared components; do not assume every formatter or evaluator is thread-safe.
+- Limit multi-step conversion chains through intermediate formats.
+- Keep null policies, invalid value handling, units, and time zones explicit.
 
-Ví dụ, `Pattern` đã biên dịch có thể được chia sẻ phù hợp, nhưng `Matcher` cho một lần xử lý không nên được dùng chung tùy tiện. Tương tự, chọn formatter bất biến an toàn giữa thread dễ kiểm soát hơn việc tái sử dụng một formatter mutable mà không đồng bộ.
+For example, a compiled `Pattern` can be shared appropriately, whereas a per-invocation `Matcher` should not be shared arbitrarily. Likewise, choosing a thread-safe immutable formatter is easier to manage than reusing a mutable formatter without synchronization.
 
-Nếu cân nhắc cache kết quả chuyển đổi, phải đánh giá số giá trị phân biệt, kích thước cache, khả năng thay đổi cấu hình và phạm vi tenant. Không dùng cache toàn cục cho dữ liệu phụ thuộc người dùng hoặc tenant mà key không bao phủ ngữ cảnh đó.
+If considering caching conversion results, evaluate distinct value count, cache size, configuration mutability, and tenant scope. Do not use a global cache for user- or tenant-dependent data whose key omits that context.
 
-### Không đánh đổi ý nghĩa dữ liệu để giảm CPU
+### Do Not Trade Data Semantics for Lower CPU
 
-Bỏ parse chính xác để dùng chuỗi thô, làm tròn tiền sớm hoặc đổi múi giờ ngầm có thể tạo sai lệch nghiệp vụ. Test chuyển đổi cần xác nhận các giá trị đại diện và trường hợp biên, không chỉ xác nhận tốc độ.
+Skipping accurate parsing in favor of raw strings, rounding money early, or implicitly changing time zones can introduce business bugs. Conversion tests must verify representative values and edge cases, not just speed.
 
-Cũng không mặc định `write(read(value))` phải luôn trả đúng từng byte ban đầu. Một hệ thống có thể chủ đích chuẩn hóa biểu diễn, nhưng sự chuẩn hóa đó phải được định nghĩa. Điều cần giữ là ý nghĩa dữ liệu theo hợp đồng đã chọn.
+Nor should you assume `write(read(value))` must always return the exact original bytes. A system may intentionally canonicalize representations, provided that canonicalization is defined. What must be preserved is data meaning under the chosen contract.
 
-## 6. Callback: mức khuếch đại phụ thuộc công việc bên trong
+## 6. Callbacks: Amplification Depends on What Runs Inside
 
-### 6.1. Callback thuần CPU vẫn có thể đáng kể
+### 6.1. Pure-CPU Callbacks Can Still Be Significant
 
-Một callback chuẩn hóa một field ngắn thường khác hoàn toàn callback sắp xếp hàng nghìn phần tử, tính hash lớn hoặc xây lại toàn bộ metadata tìm kiếm mỗi lần lưu.
+A callback normalizing one short field differs vastly from a callback sorting thousands of elements, computing large hashes, or rebuilding full search metadata on every save.
 
-Ví dụ riêng cho Spring Data MongoDB:
+Example specific to Spring Data MongoDB:
 
 ```java
 @Component
@@ -196,61 +196,61 @@ class CustomerCodeNormalizer implements BeforeConvertCallback<Customer> {
 }
 ```
 
-Ví dụ dùng `BeforeConvertCallback` trong gói `org.springframework.data.mongodb.core.mapping.event`, giả định `Customer` mutable có getter/setter và quy tắc mã nghiệp vụ yêu cầu dạng chữ hoa đó. Đây không phải quy tắc chuẩn hóa áp dụng cho mọi loại dữ liệu.
+The example uses `BeforeConvertCallback` in `org.springframework.data.mongodb.core.mapping.event`, assuming a mutable `Customer` with getter/setter and a business code rule requiring uppercase. This is not a universal normalization rule for all data types.
 
-Chi phí của callback được trả khi đường ghi tương ứng kích hoạt nó. Nếu cùng phép chuẩn hóa còn được lặp trong constructor, service, converter và serializer, cần xem mỗi tầng có thực sự cần làm lại hay không.
+The callback's cost is paid whenever the corresponding write path triggers it. If the same normalization is also repeated in constructors, services, converters, and serializers, examine whether every layer actually needs to redo it.
 
-Với đối tượng immutable, callback có thể phải trả một đối tượng thay thế theo hợp đồng API. Khi đó cần tính cả allocation và tránh tạo bản sao nhiều tầng mà không có giá trị nghiệp vụ.
+For immutable objects, a callback may have to return a replacement object per the API contract. In that case, account for allocations and avoid creating multi-layered copies with no business value.
 
-### 6.2. Callback có I/O có thể tạo N+1
+### 6.2. Callbacks with I/O Can Create N+1
 
-Giả sử callback trước lưu gọi repository để tìm thông tin người dùng cho mỗi entity. Một lệnh lưu nhiều entity có thể trở thành:
+Suppose a pre-save callback invokes a repository to look up user details for each entity. A multi-entity save can turn into:
 
 ```text
-entity 1 -> lookup người dùng -> ghi
-entity 2 -> lookup người dùng -> ghi
-entity 3 -> lookup người dùng -> ghi
+entity 1 -> user lookup -> write
+entity 2 -> user lookup -> write
+entity 3 -> user lookup -> write
 ...
 ```
 
-Số round trip phụ có thể tăng theo số entity, tùy đường thực thi và khả năng cache thực tế. Chi phí này không phải một phần bắt buộc của callback abstraction; nó đến từ implementation đã thêm công việc vào lifecycle.
+The number of extra round trips can grow with entity count, depending on the execution path and actual caching. This cost is not an inherent requirement of the callback abstraction; it comes from an implementation adding work into the lifecycle.
 
-Nếu dữ liệu bổ sung dùng chung cho một đơn vị công việc, có thể đọc hoặc xác định một lần ở service, rồi truyền ngữ cảnh phù hợp vào quy trình. Nếu cần dữ liệu khác nhau cho từng entity, có thể xem xét đọc theo lô và tra cứu trong một cấu trúc có giới hạn, nhưng phải giữ đúng độ nhất quán và quyền truy cập.
+If supplementary data is shared across a unit of work, it can be read or resolved once in the service, then passed via appropriate context into the flow. If distinct data is needed per entity, batched reads and lookups into a bounded structure can be considered, while preserving consistency and access permissions.
 
-Không inject chính repository cuối cùng vào callback rồi lưu lại cùng loại entity một cách không kiểm soát. Điều này có thể gây vòng lặp callback, phụ thuộc vòng hoặc thêm nhiều lần ghi.
+Do not inject the target repository itself into a callback and re-save the same entity type uncontrollably. This can cause callback loops, circular dependencies, or extra writes.
 
-### 6.3. Đổi callback sang bất đồng bộ không tự giữ nguyên hành vi
+### 6.3. Making Callbacks Asynchronous Does Not Preserve Behavior Automatically
 
-Nếu callback quyết định dữ liệu cần ghi, đưa công việc đó ra một executor rồi để thao tác lưu tiếp tục có thể khiến dữ liệu được ghi trước khi biến đổi hoàn tất. Transaction context và tài nguyên cũng không tự đi theo thread mới trong mô hình imperative.
+If a callback determines data that must be written, offloading that work to an executor and letting the save proceed can cause data to be written before transformations complete. Transaction contexts and resources also do not automatically follow a new thread in an imperative model.
 
-Cần phân biệt công việc thuộc đường ghi bắt buộc với thông báo có thể xử lý sau. Công việc sau commit hoặc outbox có vòng đời và bảo đảm riêng; không thay callback đồng bộ bằng một tác vụ chạy nền chỉ để giảm timer của `save()`.
+Distinguish mandatory write-path work from notifications that can be processed later. Post-commit or outbox work has its own lifecycle and guarantees; do not replace a synchronous callback with a background task just to shrink the `save()` timer.
 
-## 7. Auditing cũng nằm trên đường cần đo
+## 7. Auditing Also Sits on the Path to Measure
 
-Auditing có thể lấy thời gian từ nguồn thời gian được cấu hình và lấy chủ thể qua `AuditorAware` hoặc cơ chế reactive tương ứng. Chi phí phụ thuộc implementation, không chỉ số field annotation trên entity.
+Auditing may obtain timestamps from a configured time source and obtain the principal via `AuditorAware` or the corresponding reactive mechanism. Cost depends on the implementation, not merely the number of annotation fields on the entity.
 
-Các trường hợp thường gặp:
+Common cases:
 
-| Cách cung cấp metadata | Điều cần đánh giá |
+| How Metadata Is Provided | What to Evaluate |
 | --- | --- |
-| Lấy ID chủ thể đã có trong ngữ cảnh | Chi phí truy cập ngữ cảnh và tính đúng của scope |
-| Tải entity người dùng cho mỗi lần auditing | Số query phụ, vòng phụ thuộc và mapping bổ sung |
-| Lấy thời gian từ nguồn bên ngoài mỗi entity | Độ trễ và khả năng lỗi của I/O |
-| Cập nhật nhiều field audit với converter riêng | Số lần chuyển đổi và allocation |
+| Reading an actor ID already present in context | Context access cost and scope correctness |
+| Loading a user entity on every auditing call | Auxiliary query count, circular dependencies, and extra mapping |
+| Fetching time from an external source per entity | I/O latency and failure risk |
+| Updating multiple audit fields with custom converters | Conversion count and allocation |
 
-Nếu chỉ cần định danh người thực hiện, một ID ổn định đã có sẵn có thể đơn giản hơn tải toàn bộ entity người dùng trong mỗi callback. Tuy nhiên, thay đổi kiểu audit field cần được thiết kế theo mapping và yêu cầu nghiệp vụ, không chỉ theo hiệu năng.
+If only the actor's identifier is needed, an already-available stable ID can be simpler than loading the entire user entity in every callback. However, changing audit field types must be designed around mapping and business requirements, not performance alone.
 
-Ngữ cảnh actor dùng lại trong một request hoặc batch phải có phạm vi rõ. Không cache một auditor toàn cục rồi dùng cho nhiều người dùng. Với reactive, việc lấy actor cần theo cơ chế ngữ cảnh phù hợp, không mặc định thread-local imperative luôn đúng.
+Actor context reused across a request or batch must have a clear scope. Do not cache an auditor globally and share it across multiple users. With reactive flows, obtaining the actor must use an appropriate context mechanism rather than assuming imperative thread-locals always work.
 
-Một timestamp đã được điền không chứng minh commit thành công. Khi so sánh trước/sau tối ưu, phải giữ đúng thời điểm lifecycle, chính sách tạo/sửa và kết quả auditing mà hệ thống yêu cầu.
+A populated timestamp does not prove the commit succeeded. When comparing before and after optimization, preserve lifecycle timing, creation/modification policies, and auditing outcomes required by the system.
 
-## 8. Giảm khối lượng mapping trước khi tối ưu từng phép gán
+## 8. Reduce Mapping Volume Before Optimizing Individual Assignments
 
-### 8.1. Chỉ lấy dữ liệu cần thiết khi API cho phép
+### 8.1. Fetch Only Needed Data When the API Permits
 
-Nếu màn hình chỉ cần ID và tên, nạp entity có nhiều field lớn rồi chuyển thành DTO có thể tạo công việc thừa. Projection hoặc query chọn field phù hợp có thể giảm dữ liệu truyền và số giá trị phải materialize.
+If a screen only needs ID and name, loading an entity with many large fields and then converting to a DTO can create wasted work. Projections or queries selecting appropriate fields can reduce transferred data and values materialized.
 
-Ví dụ hợp đồng danh sách:
+Illustrative list contract:
 
 ```java
 interface CustomerListView {
@@ -267,137 +267,137 @@ interface CustomerRepository extends Repository<Customer, Long> {
 }
 ```
 
-Ví dụ chỉ có ý nghĩa trên module hỗ trợ query/projection tương ứng và với model đã mapping đúng. Projection không tự bảo đảm store chỉ đọc đúng hai field trong mọi trường hợp. Projection mở, thuộc tính lồng nhau và query creator có thể giới hạn khả năng tối ưu.
+This example is meaningful only on a module supporting the corresponding query/projection and with a properly mapped model. Projections do not automatically guarantee the store reads strictly two fields in every case. Open projections, nested properties, and query creators can limit optimization opportunities.
 
-Chuyển entity thành DTO sau khi đã nạp đầy đủ không nhất thiết giảm được chi phí đọc và mapping ban đầu. Nó vẫn có giá trị ở biên API, nhưng cần quan sát query thực tế để biết đã bỏ được công việc nào.
+Converting an entity to a DTO after loading it in full does not necessarily reduce the initial read and mapping cost. It still has value at the API boundary, yet you must inspect actual queries to see what work was eliminated.
 
-### 8.2. Giới hạn số phần tử và kích thước collection
+### 8.2. Bound Element Counts and Collection Sizes
 
-Phân trang, đọc theo lô hoặc truy vấn theo mốc khóa có thể giới hạn số đối tượng đang xử lý. Thứ tự ổn định và điều kiện tiếp tục phải phù hợp với dữ liệu cùng khả năng module.
+Pagination, batched reads, or key-based queries can limit the number of objects processed at once. Deterministic ordering and continuation predicates must match the data and module capabilities.
 
-Streaming giảm nhu cầu giữ toàn bộ kết quả ở ứng dụng nếu được sử dụng đúng, nhưng vẫn trả chi phí chuyển đổi cho từng phần tử thực sự đọc. Một converter đắt không trở nên rẻ chỉ vì nó chạy trong stream.
+Streaming reduces the need to hold all results in the application when used properly, yet it still pays conversion cost for every element actually read. An expensive converter does not become cheap just because it runs inside a stream.
 
-Với JPA, persistence context có thể giữ entity đã đọc. Nếu thiết kế dựa vào bộ nhớ có giới hạn, cần xem cả cơ chế quản lý đối tượng của provider, không chỉ tránh `collect()` ở mã ứng dụng.
+With JPA, the persistence context can retain read entities. If a design relies on bounded memory, inspect the provider's object-management mechanism too, rather than only avoiding `collect()` in application code.
 
-## 9. Bulk operation và truy cập thấp hơn có semantics riêng
+## 9. Bulk Operations and Lower-Level Access Have Their Own Semantics
 
-Một bulk update trực tiếp có thể nhanh hơn việc đọc và lưu từng entity vì không tạo cùng số đối tượng và round trip. Tuy nhiên, đường đó có thể không kích hoạt cùng callback, auditing hoặc kiểm tra version theo từng entity.
+A direct bulk update can be faster than reading and saving each entity because it avoids creating the same number of objects and round trips. However, that path may not trigger the same callbacks, auditing, or per-entity version checks.
 
-Trước khi đổi đường ghi, cần trả lời:
+Before changing the write path, answer:
 
-1. Field nào trước đây được converter hoặc callback tạo ra?
-2. Callback nào bảo vệ bất biến bắt buộc?
-3. Audit field và version sẽ được cập nhật bằng cách nào?
-4. Lỗi một phần và kết quả cập nhật được biểu diễn ra sao?
-5. Đối tượng đã được quản lý trong bộ nhớ có trở nên cũ không?
+1. Which fields were previously populated by converters or callbacks?
+2. Which callbacks enforce mandatory invariants?
+3. How will audit fields and versions be updated?
+4. How are partial failures and update counts represented?
+5. Will objects already managed in memory become stale?
 
-Cũng không mặc định bulk API hoàn toàn bỏ mọi mapping. Một số API vẫn dùng metadata hoặc converter để ánh xạ field và giá trị, nhưng không thực hiện đầy đủ lifecycle của từng đối tượng. Phải xét chính API đang dùng.
+Nor should you assume bulk APIs skip all mapping completely. Some APIs still use metadata or converters to map fields and values without executing full per-object lifecycles. Examine the exact API in use.
 
-`saveAll()` không phải cam kết một bulk operation hoặc một lần callback duy nhất cho toàn bộ tập. Cách triển khai phụ thuộc module và trạng thái entity. Chỉ số số lần gọi method Java không đủ để kết luận có bao nhiêu lần chuyển đổi hoặc ghi thực tế.
+`saveAll()` is not a promise of a single bulk operation or a single callback invocation for the entire set. Implementation depends on the module and entity state. Java method call counts alone are not enough to conclude how many actual conversions or writes occur.
 
-## 10. Đo đúng CPU, allocation và I/O phát sinh
+## 10. Measure CPU, Allocation, and Induced I/O Properly
 
-### 10.1. Đặt câu hỏi trước khi chọn công cụ
+### 10.1. Ask Questions Before Choosing Tools
 
-| Câu hỏi | Bằng chứng cần thu |
+| Question | Evidence to Collect |
 | --- | --- |
-| Có bao nhiêu đối tượng được tạo? | Allocation profile và số phần tử/field thực tế |
-| Converter nào chiếm CPU? | CPU profile với call stack của converter |
-| Callback có gọi thêm store không? | Trace hoặc query log gắn với cùng đơn vị công việc |
-| Có chi phí ngoài repository không? | Timer đến sau mapping/serialization cần quan sát |
-| Thay đổi có giảm bộ nhớ thật không? | Allocation, GC và heap dưới workload tương đương |
-| Đường ghi đã hoàn tất chưa? | Thời gian và lỗi tại transaction/commit hoặc mức xác nhận tương ứng |
+| How many objects are created? | Allocation profile and actual element/field counts |
+| Which converter consumes CPU? | CPU profile with converter call stacks |
+| Do callbacks call the store again? | Traces or query logs correlated to the same unit of work |
+| Is there cost outside the repository? | Timers extending past mapping/serialization as needed |
+| Did the change truly reduce memory? | Allocation, GC, and heap under an equivalent workload |
+| Has the write path completed? | Timing and errors at transaction/commit or matching acknowledgment level |
 
-CPU thấp nhưng latency cao có thể là chờ I/O, pool hoặc khóa. Ngược lại, CPU và allocation cao sau khi store đã trả dữ liệu là tín hiệu cần xem mapping và xử lý ứng dụng. Không dùng duy nhất thời gian query phía server để kết luận phần còn lại đều là converter.
+Low CPU alongside high latency may indicate I/O, pool, or lock waits. Conversely, high CPU and allocation after the store returns data signal a need to inspect mapping and application processing. Do not use server-side query time alone to conclude the entire remainder is converters.
 
-### 10.2. Quan sát số lần gọi mà không làm lệch phép đo
+### 10.2. Observe Invocation Counts Without Distorting Measurements
 
-Counter hoặc timer cho từng converter/callback có thể giúp xác định tần suất, nhưng instrumentation cũng có chi phí. Log từng field trên workload lớn có thể tự trở thành nút thắt.
+Counters or timers per converter/callback can help identify frequency, though instrumentation also carries overhead. Logging every field on a heavy workload can itself become the bottleneck.
 
-Có thể dùng profiler, sampling hoặc metric tổng hợp phù hợp để giảm nhiễu. Nếu một converter được bọc để đo, cần giữ đúng generic type, chiều đọc/ghi và đăng ký của nó; wrapper cấu hình sai có thể khiến framework không còn chọn converter như trước.
+Use profilers, sampling, or appropriate aggregated metrics to reduce noise. If a converter is wrapped for measurement, preserve its exact generic types, read/write direction, and registration; a misconfigured wrapper can prevent the framework from selecting the converter as before.
 
-Không cộng các timer lồng nhau rồi coi là tổng thời gian độc lập. Timer callback có thể đã bao gồm query phụ hoặc converter khác mà nó gọi.
+Do not sum nested timers as independent totals. A callback timer may already include auxiliary queries or other converters it calls.
 
-### 10.3. Tách microbenchmark khỏi phép đo tích hợp
+### 10.3. Separate Microbenchmarks from Integration Measurements
 
-Microbenchmark, chẳng hạn dùng JMH, có thể giúp so hai cách parse hoặc chuyển đổi trên cùng tập giá trị. Cần tính đến warm-up, JIT và việc kết quả phải được sử dụng để không bị tối ưu bỏ.
+Microbenchmarks, such as with JMH, can help compare two parsing or conversion approaches on the same value set. Account for warm-up, JIT, and consuming results so they are not optimized away.
 
-Integration benchmark mới cho thấy converter được gọi bao nhiêu lần trong mapping thật, callback nào tham gia và có query phụ hay không. Một tối ưu nhanh hơn trong microbenchmark chưa chắc cải thiện API nếu phần đó chỉ chiếm tỷ lệ nhỏ.
+Integration benchmarks are what show how many times a converter runs during real mapping, which callbacks participate, and whether auxiliary queries occur. An optimization that is faster in a microbenchmark may fail to improve the API if that portion is only a small fraction.
 
-Với reactive, đo pipeline được subscribe và tiêu thụ theo mục tiêu thực tế. Với stream, đo cả quá trình duyệt và đóng tài nguyên. Đo thời gian tạo một đối tượng đại diện cho công việc chưa thực hiện là không đủ.
+With reactive flows, measure a pipeline subscribed and consumed according to real usage. With streams, measure both iteration and resource closing. Measuring only the creation of an object representing deferred work is insufficient.
 
-## 11. Thiết kế phép so sánh trước và sau
+## 11. Designing Before-and-After Comparisons
 
-Một phép so sánh cần giữ tương đương:
+A comparison must hold equivalent:
 
-- Dữ liệu đầu vào, số phần tử và độ sâu cấu trúc lồng nhau.
-- Field đầu ra và kết quả nghiệp vụ.
-- Các callback, audit field và kiểm tra version bắt buộc.
-- Transaction, mức xác nhận ghi và điều kiện kết nối.
-- Cache, warm-up và mức đồng thời.
+- Input data, element counts, and nested structure depth.
+- Output fields and business results.
+- Required callbacks, audit fields, and version checks.
+- Transactions, write acknowledgment levels, and connection conditions.
+- Caches, warm-up, and concurrency levels.
 
-Nên báo cả latency, throughput, CPU, allocation và tỷ lệ lỗi theo mục tiêu. Nếu chỉ tăng throughput bằng cách bỏ validation hoặc bỏ audit, phải nhận diện đó là thay đổi semantics.
+Report latency, throughput, CPU, allocation, and error rates against targets. If throughput increases solely by dropping validation or auditing, recognize that as a semantics change.
 
-Các tập dữ liệu nên có giá trị thông thường, null khi hợp lệ, giá trị dài và cấu trúc lớn phù hợp thực tế. Một converter nhanh với chuỗi ngắn có thể có hành vi khác khi gặp chuỗi dài hoặc dữ liệu không hợp lệ.
+Datasets should include typical values, nulls where valid, long values, and large realistic structures. A converter that is fast on short strings may behave differently on long strings or invalid inputs.
 
-Khi đo callback có truy cập store, tách thời gian xử lý tại ứng dụng khỏi I/O bổ sung nếu có thể. Không quy toàn bộ thời gian callback cho chi phí dispatch của cơ chế callback.
+When measuring a callback that accesses the store, separate application processing time from extra I/O if possible. Do not attribute the entire callback duration to callback-dispatch overhead.
 
-## 12. Phân tích một tác vụ đồng bộ khách hàng
+## 12. Analyzing a Customer Synchronization Task
 
-### Hiện trạng minh họa
+### Illustrative Current State
 
-Một tác vụ đọc nhiều khách hàng rồi lưu sang mô hình khác. Mỗi khách hàng có nhiều mã phân loại và metadata. Triệu chứng gồm CPU cao, nhiều GC và số query lớn hơn dự kiến.
+A job reads many customers and writes them to another model. Each customer has many classification codes and metadata. Symptoms include high CPU, heavy GC, and more queries than expected.
 
-Quan sát cần thực hiện:
+Observations to make:
 
-1. Đếm số khách hàng và tổng số mã phân loại thực sự được chuyển đổi.
-2. Kiểm tra converter có parse hoặc serialize lại cùng dữ liệu không.
-3. Kiểm tra callback có tải thông tin actor hoặc cấu hình cho từng entity không.
-4. Xác định đối tượng nào bị giữ lại qua nhiều lô.
-5. Đo riêng thời gian store, mapping và hoàn tất ghi.
+1. Count customers and the total number of classification codes actually converted.
+2. Check whether converters re-parse or re-serialize the same data.
+3. Check whether callbacks reload actor or configuration data for every entity.
+4. Identify which objects remain retained across multiple batches.
+5. Measure store, mapping, and write-completion times separately.
 
-### Các thay đổi có thể xem xét theo bằng chứng
+### Changes to Consider Based on Evidence
 
-Nếu converter biên dịch lại cùng regex, chuẩn bị phần cấu hình bất biến một lần bằng cách an toàn giữa thread. Nếu callback truy vấn cùng actor cho mọi entity, xác định ngữ cảnh actor một lần trong phạm vi tác vụ phù hợp. Nếu chỉ cần một số field để đồng bộ, xem query/projection giảm dữ liệu materialize.
+If a converter recompiles the same regex, prepare the immutable configuration once in a thread-safe way. If a callback queries the same actor for every entity, resolve the actor context once within the appropriate task scope. If only certain fields are needed for synchronization, evaluate queries/projections to reduce materialized data.
 
-Nếu lượng dữ liệu lớn, đọc và ghi theo lô có giới hạn. Không tạo một collection kết quả cuối chứa toàn bộ entity nếu mục tiêu là xử lý và giải phóng từng lô.
+If data volume is large, read and write in bounded batches. Do not build a final result collection holding all entities if the goal is processing and releasing batch by batch.
 
-Mỗi thay đổi cần giữ đúng quy tắc mã phân loại, tenant, metadata audit và cách xử lý lỗi. Nếu chuyển sang bulk API, phải thiết kế tường minh các field mà trước đây callback chịu trách nhiệm.
+Each change must preserve classification code rules, tenant isolation, audit metadata, and error handling. If moving to a bulk API, explicitly populate the fields previously handled by callbacks.
 
-### Điều không nên kết luận sớm
+### What Not to Conclude Prematurely
 
-Không thể kết luận “reflection là nguyên nhân” chỉ vì tác vụ dùng mapping framework. CPU có thể đang nằm trong parse JSON tùy chỉnh, chuẩn hóa chuỗi hoặc serialize log. Tương tự, nhiều query có thể do callback của ứng dụng, không phải do converter bắt buộc phải truy cập database.
+You cannot conclude "reflection is the cause" simply because the task uses a mapping framework. CPU may sit in custom JSON parsing, string normalization, or log serialization. Similarly, extra queries may come from an application callback rather than a converter being forced to access the database.
 
-## 13. Những lỗi tối ưu thường gặp
+## 13. Common Optimization Mistakes
 
-| Cách làm | Vấn đề |
+| Practice | Issue |
 | --- | --- |
-| Cache mọi kết quả converter trong map toàn cục | Bộ nhớ không giới hạn, sai scope hoặc dữ liệu cũ |
-| Dùng formatter mutable dùng chung để giảm allocation | Có thể gây lỗi khi nhiều thread cùng truy cập |
-| Bỏ validation hoặc giảm độ chính xác khi parse | Tăng tốc bằng cách đổi ý nghĩa dữ liệu |
-| Chạy callback ghi dữ liệu trên executor rồi không chờ | Thay đổi thứ tự, ranh giới transaction và kết quả lưu |
-| Chỉ đo query server | Bỏ sót mapping, callback, truyền dữ liệu và serialization |
-| Chỉ đo thời gian tạo stream/publisher | Chưa đo phần công việc chạy khi tiêu thụ |
-| Dùng bulk rồi kỳ vọng đầy đủ callback từng entity | Không xác định lại lifecycle của đường ghi mới |
-| Gọi repository từ converter để làm giàu dữ liệu | Đưa I/O khó quan sát vào đường chuyển đổi có thể lặp nhiều lần |
-| Tối ưu từng phép gán trước khi giảm field không dùng | Bỏ qua nguồn công việc thừa lớn hơn |
+| Caching all converter results in a global map | Unbounded memory, wrong scope, or stale data |
+| Using a shared mutable formatter to cut allocations | Can cause bugs under concurrent thread access |
+| Dropping validation or lowering parsing precision | Speeds up by altering data semantics |
+| Running write callbacks on an executor without waiting | Changes ordering, transaction boundaries, and saved results |
+| Measuring only the server query | Misses mapping, callbacks, data transfer, and serialization |
+| Measuring only stream/publisher creation time | Fails to measure work run during consumption |
+| Using bulk APIs while expecting full per-entity callbacks | Fails to redefine the lifecycle of the new write path |
+| Calling a repository from a converter to enrich data | Injects hard-to-observe I/O into a potentially high-frequency conversion path |
+| Optimizing individual assignments before dropping unused fields | Misses the larger source of unnecessary work |
 
-## 14. Bài tập vận dụng
+## 14. Applied Exercise
 
-Một repository trả 5.000 khách hàng. Mỗi khách hàng có 20 value object cần converter. Converter thực hiện parse JSON trung gian và log từng giá trị. Callback trước lưu tải lại cùng cấu hình tenant cho từng khách hàng. Tác vụ hiện tại đo thời gian quanh query server rồi cho rằng database đã đủ nhanh nên framework mapping là nguyên nhân duy nhất.
+A repository returns 5,000 customers. Each customer has 20 value objects requiring a converter. The converter performs intermediate JSON parsing and logs every value. A pre-save callback reloads the same tenant configuration for each customer. The task currently times only the server query and concludes that because the database is fast enough, the mapping framework is the sole bottleneck.
 
-Hãy xây dựng phương án phân tích và tối ưu:
+Design an analysis and optimization plan:
 
-1. Ước lượng các nguồn khuếch đại số lần converter và callback, đồng thời chỉ ra điều gì cần đo để xác nhận.
-2. Tách CPU, allocation và I/O phụ khỏi thời gian query chính.
-3. Đề xuất cách loại bỏ công việc lặp mà vẫn giữ đúng chuyển đổi dữ liệu.
-4. Xác định phạm vi an toàn để dùng lại cấu hình tenant.
-5. Làm rõ cách kiểm chứng audit field, version và kết quả khi đổi sang đọc/ghi theo lô hoặc bulk API.
+1. Estimate the sources amplifying converter and callback invocations, and specify what to measure to confirm.
+2. Separate CPU, allocation, and auxiliary I/O from the main query time.
+3. Propose how to eliminate repeated work while preserving exact data conversion.
+4. Identify a safe scope for reusing tenant configuration.
+5. Clarify how to verify audit fields, versions, and outcomes when switching to batched reads/writes or a bulk API.
 
-Một lời giải tốt cần chứng minh công việc nào đã được loại bỏ, công việc nào chỉ bị chuyển sang thời điểm khác và bảo đảm nào vẫn được giữ.
+A strong solution must demonstrate which work was eliminated, which work was merely shifted in time, and which guarantees remain preserved.
 
-## 15. Điểm cần nhớ
+## 15. Key Takeaways
 
-Mapping, converter và callback có chi phí thực, nhưng mức ảnh hưởng phụ thuộc số đối tượng, số lần chuyển đổi và công việc được đặt vào lifecycle. Những lookup hoặc tác dụng phụ bên trong callback có thể tạo nhiều I/O hơn chi phí dispatch của chính cơ chế đó.
+Mapping, converters, and callbacks carry real cost, yet their impact depends on object counts, conversion frequency, and work placed into the lifecycle. Lookups or side effects inside callbacks can generate more I/O than the dispatch overhead of the callback mechanism itself.
 
-Ưu tiên quan sát dữ liệu thực sự materialize, giữ converter đơn giản, làm rõ scope của ngữ cảnh và giảm công việc lặp. Mọi tối ưu phải giữ đúng mapping, auditing, version và ranh giới transaction theo khả năng của module cùng datastore đang sử dụng.
+Prioritize observing what data is actually materialized, keep converters simple, clarify context scopes, and reduce repeated work. Every optimization must preserve mapping, auditing, versioning, and transaction boundaries according to the capabilities of the module and datastore in use.

@@ -1,27 +1,27 @@
-# Expose một type qua named interface
+# Exposing a Type via a Named Interface
 
-Một application module thường có nhiều kiểu Java phục vụ triển khai nội bộ, nhưng chỉ một số kiểu cần được module khác sử dụng. Spring Modulith cho phép công khai một hợp đồng cụ thể bằng `@NamedInterface`. Với Java, annotation này có thể đặt trực tiếp trên type; nhờ đó ta có thể expose đúng một interface hoặc class mà không cần công khai mọi type trong package chứa nó.
+An application module often contains many Java types for internal implementation, while only a few types need to be used by other modules. Spring Modulith allows exposing a specific contract with `@NamedInterface`. In Java, this annotation can be placed directly on a type; as a result, you can expose a single interface or class without exposing every type in its package.
 
-Đây là cách hữu ích khi muốn module khác phụ thuộc vào một hợp đồng ổn định, trong khi implementation, mapper và các kiểu hỗ trợ vẫn thuộc phần nội bộ. Nội dung dưới đây dùng module `catalog` cung cấp một type `ProductLookup` cho module `orders`.
+This is useful when you want other modules to depend on a stable contract while implementations, mappers, and supporting types remain internal. The example below uses the `catalog` module providing a `ProductLookup` type to the `orders` module.
 
-## 1. Named interface xác định phần API được công khai
+## 1. Named Interfaces Define the Exposed API Surface
 
-Theo quy ước mặc định, package gốc của một application module là API không tên (unnamed interface). Các package con thường được xem là nội bộ. Nếu muốn cho module khác tham chiếu thêm một package hoặc một tập hợp type, ta có thể khai báo named interface.
+Under the default convention, the root package of an application module is its unnamed interface (default API). Subpackages are normally treated as internal. If you want to allow other modules to reference an additional package or set of types, you can declare a named interface.
 
-`@NamedInterface` có thể được dùng theo hai cách:
+`@NamedInterface` can be used in two ways:
 
-| Cách khai báo | Phạm vi được expose |
+| Declaration approach | Exposed scope |
 |---|---|
-| Đặt trên `package-info.java` | Các type thuộc package được đánh dấu trở thành thành viên của named interface đó |
-| Đặt trực tiếp trên type | Type được đánh dấu trở thành thành viên của named interface; các type khác trong package không tự động được expose theo cách này |
+| Placed on `package-info.java` | Types belonging to the annotated package become members of that named interface |
+| Placed directly on a type | The annotated type becomes a member of the named interface; other types in the package are not automatically exposed this way |
 
-Một named interface có thể gồm nhiều type cùng được đánh dấu với một tên. Khi chỉ cần công khai một hợp đồng, đặt annotation trực tiếp trên type giúp phạm vi API rõ ràng và nhỏ hơn.
+A named interface can consist of multiple types annotated with the same name. When only a single contract needs to be exposed, placing the annotation directly on the type keeps the API scope clearer and smaller.
 
-Từ Spring Modulith 2.0, `@NamedInterface` có thuộc tính `propagate`, mặc định là `true`. Khi bật, các type xuất hiện trong tham số hoặc kiểu trả về của public method và nằm trong cùng package space cũng có thể được đưa vào named interface. Nếu cần giữ ranh giới đúng ở type được đánh dấu, có thể đặt `propagate = false`; hãy kiểm tra thuộc tính này có trong phiên bản Spring Modulith của dự án trước khi dùng.
+Starting with Spring Modulith 2.0, `@NamedInterface` has a `propagate` attribute, which defaults to `true`. When enabled, types appearing in parameters or return types of public methods within the same package space can also be included in the named interface. If you need to keep the boundary strictly on the annotated type, you can set `propagate = false`; check whether this attribute is available in your project's Spring Modulith version before using it.
 
-## 2. Bố trí package cho ví dụ
+## 2. Package Layout for the Example
 
-Ứng dụng bán hàng có cấu trúc rút gọn như sau:
+The e-commerce application has the following simplified structure:
 
 ```text
 com.acme.shop
@@ -38,18 +38,18 @@ com.acme.shop
     └── OrderApplicationService.java
 ```
 
-Trong ví dụ:
+In this example:
 
-- `catalog` là module cung cấp thông tin sản phẩm.
-- `catalog.api.ProductLookup` là hợp đồng duy nhất được expose qua named interface `product-lookup`.
-- `ProductLookupMapper` và `ProductLookupImpl` là chi tiết nội bộ.
-- `orders` chỉ cần tra cứu thông tin sản phẩm thông qua `ProductLookup`.
+- `catalog` is the module providing product information.
+- `catalog.api.ProductLookup` is the only contract exposed via the `product-lookup` named interface.
+- `ProductLookupMapper` and `ProductLookupImpl` are internal details.
+- `orders` only needs to look up product information through `ProductLookup`.
 
-Việc đặt type công khai trong package con `api` giúp tách hợp đồng khỏi package gốc và các package triển khai. Package `api` không cần `package-info.java` nếu ta đánh dấu trực tiếp type muốn expose.
+Placing the exposed type in the `api` subpackage separates the contract from both the root package and the implementation packages. The `api` package does not need a `package-info.java` if you annotate the specific type you want to expose directly.
 
-## 3. Đánh dấu trực tiếp type cần expose
+## 3. Annotating the Type to Expose Directly
 
-Tạo interface trong `catalog.api` và đặt `@NamedInterface` trên chính interface:
+Create the interface in `catalog.api` and place `@NamedInterface` on the interface itself:
 
 ```java
 package com.acme.shop.catalog.api;
@@ -65,9 +65,9 @@ public interface ProductLookup {
 }
 ```
 
-`product-lookup` là tên logic của named interface. Tên này được dùng trong cấu hình phụ thuộc của module tiêu thụ. Nó không bắt buộc phải trùng tên package `api` hoặc tên type `ProductLookup`.
+`product-lookup` is the logical name of the named interface. This name is used in the dependency configuration of the consuming module. It does not have to match the `api` package name or the `ProductLookup` type name.
 
-Implementation nằm trong package nội bộ và không cần được expose:
+The implementation resides in the internal package and does not need to be exposed:
 
 ```java
 package com.acme.shop.catalog.internal;
@@ -82,30 +82,30 @@ class ProductLookupImpl implements ProductLookup {
 
     @Override
     public Optional<String> findDisplayName(String sku) {
-        // Tìm sản phẩm bằng repository nội bộ và trả về tên hiển thị.
+        // Look up the product via the internal repository and return its display name.
         return Optional.empty();
     }
 }
 ```
 
-`ProductLookupImpl` có thể là package-private vì Spring component scan và cơ chế dependency injection có thể quản lý implementation trong cùng ứng dụng. Module `orders` chỉ cần biết interface công khai. Ví dụ trả về `Optional<String>` để hợp đồng không vô tình kéo thêm một DTO nội bộ vào API.
+`ProductLookupImpl` can be package-private because Spring component scan and dependency injection can manage the implementation within the same application. The `orders` module only needs to know the public interface. The example returns `Optional<String>` so the contract does not inadvertently pull an internal DTO into the API.
 
-Nếu hợp đồng cần trả về DTO, DTO đó cũng phải là type được công khai phù hợp. Có thể đánh dấu nhiều type bằng cùng tên `@NamedInterface("product-lookup")` để gom chúng vào một named interface, hoặc đặt chúng trong một package được đánh dấu ở cấp package.
+If the contract needs to return a DTO, that DTO must also be an appropriately exposed type. You can annotate multiple types with the same `@NamedInterface("product-lookup")` name to group them into one named interface, or place them in a package annotated at the package level.
 
-Với Spring Modulith 2.0 trở lên, có thể tắt việc tự động mở rộng named interface cho các type liên quan bằng cách viết rõ:
+With Spring Modulith 2.0 or later, you can disable automatic expansion of the named interface to related types by writing explicitly:
 
 ```java
 @NamedInterface(value = "product-lookup", propagate = false)
 public interface ProductLookup {
-    // Chỉ type này được gán vào named interface theo annotation.
+    // Only this type is assigned to the named interface by this annotation.
 }
 ```
 
-Nếu giữ `propagate = true`, hãy xem lại chữ ký public của hợp đồng để biết các DTO hoặc type liên quan nào được đưa vào named interface cùng với nó.
+If you keep `propagate = true`, review the public signatures of the contract to see which related DTOs or types are included in the named interface along with it.
 
-## 4. Giới hạn module tiêu thụ vào named interface
+## 4. Restricting the Consuming Module to the Named Interface
 
-Để module `orders` chỉ được phụ thuộc vào named interface `product-lookup` của `catalog`, khai báo `allowedDependencies` trên package gốc của `orders`:
+To allow the `orders` module to depend only on the `product-lookup` named interface of `catalog`, declare `allowedDependencies` on the root package of `orders`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -114,9 +114,9 @@ Nếu giữ `propagate = true`, hãy xem lại chữ ký public của hợp đ�
 package com.acme.shop.orders;
 ```
 
-Toán tử `::` nối tên module với tên named interface. Với cấu hình này, `orders` được phép tham chiếu các type thuộc named interface `product-lookup` của `catalog`. Các type ở package nội bộ như `catalog.internal` hoặc type khác trong `catalog.api` không nằm trong named interface sẽ không được phép truy cập.
+The `::` operator joins the module name with the named interface name. With this configuration, `orders` is allowed to reference types belonging to the `product-lookup` named interface of `catalog`. Types in internal packages such as `catalog.internal` or other types in `catalog.api` that are not part of the named interface are not permitted to be accessed.
 
-Module tiêu thụ sử dụng hợp đồng như một dependency thông thường:
+The consuming module uses the contract like a normal dependency:
 
 ```java
 package com.acme.shop.orders;
@@ -141,11 +141,11 @@ class OrderApplicationService {
 }
 ```
 
-Module `orders` biết hợp đồng `ProductLookup` và cách gọi nó. Nó không cần biết `ProductLookupImpl` được tạo như thế nào, repository nào được dùng hoặc dữ liệu được lấy từ cache hay database.
+The `orders` module knows the `ProductLookup` contract and how to call it. It does not need to know how `ProductLookupImpl` is created, which repository is used, or whether data is fetched from a cache or a database.
 
-## 5. Kiểm chứng ranh giới bằng ApplicationModules
+## 5. Verifying Boundaries with ApplicationModules
 
-Đưa kiểm tra kiến trúc vào test để bảo vệ named interface khỏi những thay đổi vô tình:
+Include architectural verification in tests to protect the named interface from accidental changes:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -160,51 +160,51 @@ class ModuleArchitectureTests {
 }
 ```
 
-Khi `orders` sử dụng `ProductLookup`, quan hệ phù hợp với `allowedDependencies` và kiểm tra có thể thành công. Nếu một type trong `orders` bắt đầu tham chiếu `catalog.internal.ProductLookupImpl` hoặc một type khác không thuộc named interface được cho phép, `verify()` sẽ báo vi phạm kiến trúc.
+When `orders` uses `ProductLookup`, the relationship matches `allowedDependencies` and the check succeeds. If a type in `orders` starts referencing `catalog.internal.ProductLookupImpl` or another type outside the permitted named interface, `verify()` reports an architectural violation.
 
-Để thấy rõ tác dụng của quy tắc, có thể thử thay import trong `OrderApplicationService` bằng một type triển khai nội bộ được khai báo `public`. Code có thể biên dịch, nhưng kiểm tra Spring Modulith vẫn phát hiện module `orders` đang truy cập phần không được công khai. Sau khi thử, khôi phục dependency về `ProductLookup`.
+To see the rule in action, you can temporarily replace the import in `OrderApplicationService` with an internal implementation type declared `public`. The code compiles, yet Spring Modulith verification still detects that the `orders` module is accessing an unexposed part. After testing, restore the dependency to `ProductLookup`.
 
-`verify()` kiểm tra cấu trúc và quyền truy cập giữa các module. Nó không thay thế integration test để xác nhận Spring tạo đúng bean `ProductLookup`, cũng không xác nhận truy vấn sản phẩm trả về dữ liệu nghiệp vụ chính xác.
+`verify()` checks structure and access permissions between modules. It does not replace integration tests that verify Spring creates the `ProductLookup` bean properly, nor does it verify that product lookups return accurate business data.
 
-## 6. Khi nào dùng type-level và package-level NamedInterface?
+## 6. When to Use Type-Level vs. Package-Level NamedInterface?
 
-| Nhu cầu | Cách khai báo phù hợp |
+| Need | Appropriate declaration |
 |---|---|
-| Chỉ công khai một interface hoặc class | Đặt `@NamedInterface("...")` trực tiếp trên type |
-| Công khai một nhóm type có cùng vai trò | Đặt cùng tên `@NamedInterface("...")` trên từng type |
-| Công khai toàn bộ API trong package | Đặt `@NamedInterface("...")` trong `package-info.java` |
-| Cho phép module khác phụ thuộc đúng một named interface | Dùng `allowedDependencies = "module :: interface"` |
-| Cho phép module khác phụ thuộc tất cả named interface đã khai báo | Dùng `allowedDependencies = "module :: *"` |
-| Cho phép cả package gốc và mọi named interface của module | Dùng `allowedDependencies = "module :: **"` |
+| Expose only a single interface or class | Place `@NamedInterface("...")` directly on the type |
+| Expose a group of types sharing a role | Place the same `@NamedInterface("...")` name on each type |
+| Expose the entire API in a package | Place `@NamedInterface("...")` in `package-info.java` |
+| Allow another module to depend on one specific named interface | Use `allowedDependencies = "module :: interface"` |
+| Allow another module to depend on all declared named interfaces | Use `allowedDependencies = "module :: *"` |
+| Allow both the root package and all named interfaces of a module | Use `allowedDependencies = "module :: **"` |
 
-Khi đánh dấu package bằng `package-info.java`, toàn bộ type được expose trong package đó trở thành thành viên của named interface. Cách này phù hợp khi package được thiết kế như một hợp đồng có nhiều type liên quan. Nếu package còn chứa mapper, helper hoặc implementation không nên được module khác sử dụng, hãy cân nhắc đánh dấu trực tiếp từng type cần công khai hoặc tách package hợp đồng riêng.
+When annotating a package via `package-info.java`, every exposed type in that package becomes a member of the named interface. This works well when the package is designed as a contract containing multiple related types. If the package also contains mappers, helpers, or implementations that other modules should not use, consider annotating only the specific types to expose or splitting out a separate contract package.
 
-Nếu không khai báo `allowedDependencies` tường minh cho module tiêu thụ, Spring Modulith áp dụng quy tắc mặc định cho phép phụ thuộc vào package gốc và các named interface được công khai của module đích. Khi cần kiểm soát chặt module nào được dùng hợp đồng nào, hãy khai báo `allowedDependencies` để thể hiện ý định rõ ràng.
+If `allowedDependencies` is not explicitly declared on the consuming module, Spring Modulith applies the default rule permitting dependencies on the root package and exposed named interfaces of the target module. When you need strict control over which module may use which contract, declare `allowedDependencies` to make the intent explicit.
 
-## 7. Những lỗi thường gặp
+## 7. Common Mistakes
 
-- **Đánh dấu cả package khi chỉ cần một type:** mọi type trong package được expose, làm bề mặt API rộng hơn dự kiến.
-- **Đặt annotation ở nhầm package:** named interface phải thuộc package nằm bên trong đúng application module cần cung cấp API.
-- **Nhầm tên package với tên named interface:** tên dùng trong `allowedDependencies` phải khớp tên được khai báo trong `@NamedInterface`.
-- **Chỉ khai báo named interface mà quên giới hạn dependency:** nếu module tiêu thụ cần tuân theo một hợp đồng cụ thể, hãy khai báo `allowedDependencies` tương ứng.
-- **Đưa implementation vào API:** module tiêu thụ nên phụ thuộc vào abstraction ổn định, không phụ thuộc vào class triển khai hoặc repository nội bộ.
-- **Cho rằng type public tự động là API module:** khả năng truy cập của Java và quyền truy cập giữa application module là hai lớp khác nhau; `verify()` kiểm tra quy tắc module.
-- **Cho rằng `verify()` chứng minh bean chạy được:** cần integration test để xác nhận context, wiring và hành vi thực tế.
+- **Annotating an entire package when only one type is needed:** all types in the package get exposed, making the API surface wider than intended.
+- **Placing the annotation in the wrong package:** the named interface must belong to a package inside the exact application module providing the API.
+- **Confusing the package name with the named interface name:** the name used in `allowedDependencies` must match the name declared in `@NamedInterface`.
+- **Declaring a named interface while forgetting to restrict dependencies:** if the consuming module must adhere to a specific contract, declare `allowedDependencies` accordingly.
+- **Putting implementations into the API:** consuming modules should depend on a stable abstraction, not on an implementation class or internal repository.
+- **Assuming `public` types are automatically module APIs:** Java accessibility and access permissions between application modules are two separate layers; `verify()` checks module rules.
+- **Assuming `verify()` proves beans work at runtime:** integration tests are needed to confirm context setup, wiring, and actual behavior.
 
-## 8. Checklist expose một type
+## 8. Checklist for Exposing a Type
 
-- [ ] Type cần công khai đã được xác định là hợp đồng ổn định, không phải implementation.
-- [ ] `@NamedInterface("...")` được đặt trực tiếp trên đúng type.
-- [ ] Tên named interface được ghi lại để dùng nhất quán trong dependency declaration.
-- [ ] Các kiểu xuất hiện trong chữ ký public của hợp đồng cũng thuộc API được phép sử dụng.
-- [ ] Module tiêu thụ khai báo `allowedDependencies = "module :: interface"` khi cần giới hạn quyền phụ thuộc.
-- [ ] Module tiêu thụ chỉ import type công khai và không tham chiếu implementation nội bộ.
-- [ ] `ApplicationModules.of(...).verify()` được chạy trong kiểm thử kiến trúc.
-- [ ] Integration test xác nhận bean implementation được cấu hình và hoạt động đúng khi cần.
+- [ ] The type to expose has been confirmed as a stable contract, not an implementation.
+- [ ] `@NamedInterface("...")` is placed directly on the intended type.
+- [ ] The named interface name is documented for consistent use in dependency declarations.
+- [ ] Types appearing in the contract's public signatures also belong to the permitted API.
+- [ ] The consuming module declares `allowedDependencies = "module :: interface"` when dependency restriction is needed.
+- [ ] The consuming module imports only exposed types and does not reference internal implementations.
+- [ ] `ApplicationModules.of(...).verify()` is run in architecture tests.
+- [ ] Integration tests confirm the implementation bean is configured and works as expected when needed.
 
-Expose một type qua named interface giúp module cung cấp kiểm soát chính xác hợp đồng mà module khác được phép sử dụng. Khi kết hợp type-level `@NamedInterface` với `allowedDependencies`, ranh giới API được thể hiện ngay trong code và có thể kiểm chứng tự động.
+Exposing a type via a named interface lets the providing module precisely control the contract other modules are permitted to use. When combining type-level `@NamedInterface` with `allowedDependencies`, API boundaries are expressed directly in code and can be verified automatically.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith – Fundamentals: Named Interfaces](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [NamedInterface annotation API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/NamedInterface.html)

@@ -1,99 +1,99 @@
-# Audit quyền operator trong Spring Batch
+# Auditing Operator Permissions in Spring Batch
 
-## 1. Mục tiêu và bối cảnh
+## 1. Goals and Context
 
-Khi Spring Batch xử lý dữ liệu lớn bằng multi-threaded step, parallel steps, partitioning hoặc remote workers, việc điều khiển job không còn nằm ở một tiến trình duy nhất. Một người vận hành có thể khởi chạy, dừng, khởi động lại job hoặc thay đổi phân quyền từ giao diện quản trị; đồng thời một service account có thể thực hiện các thao tác tự động. Mỗi thao tác đều có khả năng tác động đến nhiều worker, dữ liệu của nhiều tenant và trạng thái restart của job.
+When Spring Batch processes high data volumes using multi-threaded steps, parallel steps, partitioning, or remote workers, job control no longer resides in a single process. A human operator may start, stop, restart jobs, or adjust permissions from an admin console; simultaneously, a service account may trigger automated operations. Every operation can affect multiple workers, data across multiple tenants, and job restart state.
 
-**Audit quyền operator** cần trả lời được hai nhóm câu hỏi:
+**Auditing operator permissions** must answer two groups of questions:
 
-1. **Quyền đã được cấp như thế nào?** Ai được cấp, thay đổi, thu hồi quyền nào; trên job, tenant và môi trường nào; ai phê duyệt; quyền có còn hiệu lực không?
-2. **Quyền đã được sử dụng như thế nào?** Ai đã yêu cầu thao tác gì, hệ thống cho phép hay từ chối theo chính sách nào, lệnh đã được tiếp nhận chưa, và trạng thái job sau đó ra sao?
+1. **How were permissions granted?** Who was granted, updated, or revoked which privileges; on which jobs, tenants, and environments; who approved; and are the permissions still active?
+2. **How were permissions used?** Who requested what operation, whether the system allowed or denied it under which policy, whether the command was accepted, and what happened to the job afterward?
 
-Mục tiêu không chỉ là giữ lịch sử thao tác. Audit còn là bằng chứng để điều tra sự cố, phát hiện vượt quyền, đối soát với `JobRepository` và kiểm tra nguyên tắc đặc quyền tối thiểu. Một bản ghi trong `BATCH_JOB_EXECUTION` hoặc log của worker **không tự động thay thế được audit bảo mật**: chúng chủ yếu mô tả thực thi job, thường không chứa quyết định cấp quyền, định danh operator hay lịch sử cấp/thu hồi quyền.
+The goal is not merely keeping an action history. Audits also serve as evidence for incident investigations, detecting privilege overreach, reconciling against `JobRepository`, and verifying the least-privilege principle. A row in `BATCH_JOB_EXECUTION` or worker logs **cannot automatically substitute for a security audit**: they primarily describe job execution and typically omit authorization decisions, operator identities, or permission grant/revocation history.
 
-Sau bài này, người học có thể thiết kế ma trận quyền theo phạm vi, triển khai điểm kiểm soát trước `JobOperator`, ghi nhận sự kiện audit đủ để truy vết, xử lý tính nhất quán khi chạy phân tán và lập quy trình rà soát quyền định kỳ.
+After this lesson, you will be able to design scoped permission matrices, place enforcement points in front of `JobOperator`, emit traceable audit events, maintain consistency across distributed runs, and establish periodic access-review workflows.
 
-## 2. Phân biệt authentication, authorization và audit
+## 2. Distinguishing Authentication, Authorization, and Auditing
 
-| Thành phần | Câu hỏi cần trả lời | Ví dụ trong batch operations |
+| Component | Question to Answer | Example in Batch Operations |
 |---|---|---|
-| Authentication (xác thực) | Người hoặc tiến trình gọi là ai? | OIDC/OAuth2 principal `ops-042`; service account `batch-scheduler`; workload identity của worker |
-| Authorization (ủy quyền) | Chủ thể đó có quyền thực hiện hành động này trên tài nguyên này không? | `ops-042` được `RESTART` job `invoiceJob` của tenant `vn-retail` trên production |
-| Audit quyết định | Hệ thống đã quyết định gì, theo chính sách nào? | `DENY` vì tenant không thuộc phạm vi quyền |
-| Audit thao tác | Việc gọi cơ chế điều khiển job diễn ra thế nào? | `JobOperator.restart(7812)` trả về execution mới `7820` |
-| Audit kết quả cuối | Job thực sự kết thúc ra sao? | Execution `7820` chuyển sang `COMPLETED` sau khi các partition hoàn tất |
-| Audit thay đổi quyền | Ai cấp hoặc thu hồi đặc quyền nào? | Quản trị viên thu hồi `BATCH_ABANDON` của một tài khoản sau ca trực |
+| Authentication | Who is the calling person or process? | OIDC/OAuth2 principal `ops-042`; service account `batch-scheduler`; worker workload identity |
+| Authorization | Is that principal allowed to run this action on this resource? | `ops-042` is permitted to `RESTART` job `invoiceJob` for tenant `vn-retail` in production |
+| Decision audit | What did the system decide, and under which policy? | `DENY` because tenant lies outside permitted scope |
+| Operation audit | How did invoking the job-control mechanism turn out? | `JobOperator.restart(7812)` returned new execution `7820` |
+| Final outcome audit | How did the job actually finish? | Execution `7820` transitioned to `COMPLETED` after all partitions finished |
+| Permission change audit | Who granted or revoked which privileges? | Administrator revoked `BATCH_ABANDON` from an account after shift end |
 
-Điểm quan trọng: **được phép thực hiện** khác với **đã thực hiện thành công**, và một lệnh `stop` đã được tiếp nhận khác với job **đã dừng hoàn toàn**. Với môi trường mở rộng theo nhiều worker, khoảng cách giữa các mốc này có thể kéo dài và phải được phản ánh trong audit.
+Key distinction: **being allowed to execute** differs from **succeeding**, and an accepted `stop` command differs from the job **having fully stopped**. In horizontally scaled multi-worker environments, the gap between these milestones can stretch out and must be reflected in audits.
 
-Phạm vi audit tối thiểu gồm ba lớp:
+Minimum audit scope spans three planes:
 
-- **Control plane:** API/UI/CLI quản trị, scheduler, cơ chế phân quyền và façade gọi `JobOperator`.
-- **Execution plane:** `JobExecution`, `StepExecution`, partition, worker, retry và restart; ghi nhận tương quan với yêu cầu của operator.
-- **Identity/permission plane:** hệ thống định danh, role/group, policy, phê duyệt nâng quyền và vòng đời tài khoản.
+- **Control plane:** admin API/UI/CLI, schedulers, authorization engine, and facades calling `JobOperator`.
+- **Execution plane:** `JobExecution`, `StepExecution`, partitions, workers, retries, and restarts; recording correlation back to operator requests.
+- **Identity/permission plane:** identity provider, roles/groups, policies, privilege elevation approvals, and account lifecycles.
 
-## 3. Thiết kế quyền theo hành động và phạm vi tài nguyên
+## 3. Designing Permissions by Action and Resource Scope
 
-Spring Batch cung cấp các thao tác quản trị job qua `JobOperator` và metadata qua `JobExplorer`/`JobRepository`. Ứng dụng phải đặt lớp authorization của mình trước mọi đường gọi có quyền điều khiển; không nên mặc định một endpoint hay service nội bộ là an toàn chỉ vì nó nằm trong mạng riêng.
+Spring Batch exposes job administration operations via `JobOperator` and metadata via `JobExplorer`/`JobRepository`. The application must place its authorization layer ahead of every control call path; never assume an internal endpoint or service is safe just because it runs on a private network.
 
-### 3.1. Ma trận RBAC mẫu
+### 3.1. Sample RBAC Matrix
 
-| Hành động | `BATCH_VIEWER` | `BATCH_RUNNER` | `BATCH_OPERATOR` | `BATCH_ADMIN` |
+| Action | `BATCH_VIEWER` | `BATCH_RUNNER` | `BATCH_OPERATOR` | `BATCH_ADMIN` |
 |---|:---:|:---:|:---:|:---:|
-| Xem danh sách, trạng thái, chỉ số job đã được cấp phạm vi | Có | Có | Có | Có |
-| `START` job được cho phép | Không | Có | Có | Có |
-| `STOP` job đang chạy | Không | Không | Có | Có |
-| `RESTART` job thất bại/đã dừng, đủ điều kiện restart | Không | Không | Có | Có |
-| `ABANDON` execution | Không | Không | Không | Có, cần lý do/phê duyệt |
-| Thay đổi cấu hình vận hành nhạy cảm | Không | Không | Theo danh mục được duyệt | Có, theo phạm vi |
-| `GRANT_PERMISSION` / `REVOKE_PERMISSION` | Không | Không | Không | Qua quy trình IAM riêng |
+| View scoped job lists, statuses, and metrics | Yes | Yes | Yes | Yes |
+| `START` permitted jobs | No | Yes | Yes | Yes |
+| `STOP` running jobs | No | No | Yes | Yes |
+| `RESTART` eligible failed/stopped jobs | No | No | Yes | Yes |
+| `ABANDON` executions | No | No | No | Yes, requires reason/approval |
+| Modify sensitive operational settings | No | No | Per approved catalog | Yes, within scope |
+| `GRANT_PERMISSION` / `REVOKE_PERMISSION` | No | No | No | Via separate IAM workflow |
 
-Ma trận minh họa, không phải quy tắc mặc định của Spring Batch. **`BATCH_ADMIN` cũng phải chịu ràng buộc tenant, môi trường và nhóm job**. Tách người cấp quyền và người phê duyệt quyền đối với thao tác nhạy cảm; quyền quản trị IAM không mặc nhiên cho phép sửa dữ liệu batch.
+Illustrative matrix, not default Spring Batch rules. **Even `BATCH_ADMIN` must be bounded by tenant, environment, and job group.** Separate grantors from approvers for sensitive operations; IAM admin rights do not automatically permit modifying batch data.
 
-Một chính sách đủ chặt nên kiểm tra đồng thời:
+A sufficiently strict policy should evaluate simultaneously:
 
 ~~~text
 Decision = f(
-  actor identity + trạng thái tài khoản,
+  actor identity + account status,
   action,
   environment,
   tenant,
   job name / job group,
   resource state,
-  permission scope + thời hạn hiệu lực,
+  permission scope + validity window,
   policy version,
-  điều kiện phê duyệt
+  approval conditions
 )
 ~~~
 
-Ví dụ, operator có quyền `RESTART` trên `billingJob` tại staging vẫn phải bị từ chối khi yêu cầu restart execution thuộc production. Tương tự, hai tenant cùng dùng một tên job vẫn là hai phạm vi khác nhau.
+For example, an operator holding `RESTART` on `billingJob` in staging must still be denied when requesting to restart a production execution. Likewise, two tenants sharing the same job name remain two separate scopes.
 
-### 3.2. Các thao tác cần kiểm soát chặt
+### 3.2. Operations Requiring Tight Control
 
-- **`START`:** kiểm tra job nằm trong allowlist, tenant hợp lệ, JobParameters được xác thực; không chấp nhận tham số có thể chuyển job sang dữ liệu của tenant khác.
-- **`STOP`:** chỉ định execution cụ thể, kiểm tra trạng thái hiện hành; lệnh dừng có thể cần thời gian để worker đạt điểm dừng an toàn.
-- **`RESTART`:** xác định job và tenant từ metadata **đã lưu và đáng tin cậy** của execution cũ; kiểm tra điều kiện restart, tránh chạy lặp dữ liệu.
-- **`ABANDON`:** thao tác tác động đến khả năng tiếp tục xử lý/restart; yêu cầu đặc quyền cao, lý do và quy trình phê duyệt riêng.
-- **Đổi concurrency, worker pool, queue, retry policy:** có thể làm quá tải tài nguyên hoặc khiến nhiều bản xử lý cùng tác động dữ liệu; audit như một thay đổi vận hành nhạy cảm.
-- **Đổi role/scope:** ghi cả giá trị trước và sau, thời hạn, đơn vị phê duyệt và kết quả áp dụng.
+- **`START`:** check job is allowlisted, tenant is valid, and `JobParameters` are validated; reject parameters that could redirect a job onto another tenant's data.
+- **`STOP`:** target a specific execution and check current status; stop signals may take time for workers to reach a safe stopping point.
+- **`RESTART`:** resolve job and tenant from **persisted, trusted metadata** of the prior execution; check restart preconditions to avoid reprocessing data redundantly.
+- **`ABANDON`:** alters continuation/restart eligibility; requires elevated privilege, justification, and a separate approval workflow.
+- **Changing concurrency, worker pools, queues, or retry policies:** can overload resources or let multiple instances mutate data concurrently; audit as a sensitive operational change.
+- **Changing roles/scopes:** record before and after values, expiration, approving authority, and application result.
 
-Không dùng `tenantId`, `jobName` hay `executionId` do client gửi làm bằng chứng duy nhất để quyết định quyền. Với thao tác trên execution đã tồn tại, tra `JobExplorer` để xác định job và phạm vi gắn với execution đó. Nguồn tenant trong metadata phải được hệ thống xác thực hoặc gán từ lúc tạo job; tham số ban đầu do người dùng tự khai mà không được kiểm tra cũng không đáng tin cậy.
+Never rely on client-supplied `tenantId`, `jobName`, or `executionId` as sole proof for authorization. For actions on an existing execution, query `JobExplorer` to determine the job and scope bound to that execution. The tenant stored in metadata must be server-verified or assigned at job creation; unchecked initial user parameters are equally untrustworthy.
 
-## 4. Mô hình sự kiện audit có thể đối soát
+## 4. Reconcilable Audit Event Model
 
-Nên tạo **nhiều sự kiện bất biến** cho các mốc khác nhau, liên kết bằng `requestId`/`correlationId`, thay vì cập nhật một dòng log duy nhất đến khi job hoàn tất.
+Emit **multiple immutable events** at distinct milestones, linked via `requestId`/`correlationId`, rather than mutating a single log row until the job finishes.
 
-| Loại sự kiện | Mốc phát sinh | Thông tin cần có |
+| Event Type | Trigger Point | Required Information |
 |---|---|---|
-| `OPERATOR_AUTHZ_DECISION` | Sau khi đánh giá policy, trước thao tác đặc quyền | `ALLOW`/`DENY`, actor, action, resource, reasonCode, policyVersion |
-| `OPERATOR_COMMAND_RESULT` | Sau lời gọi `JobOperator` | Accepted/failed, execution ID mới nếu có, mã lỗi chuẩn hóa |
-| `BATCH_EXECUTION_OUTCOME` | Khi có trạng thái execution đáng tin cậy | Execution ID, trạng thái cuối, thời điểm, correlation ID |
-| `OPERATOR_PERMISSION_CHANGED` | Khi cấp, thu hồi, giới hạn hoặc gia hạn quyền | Người thay đổi, chủ thể nhận quyền, before/after, scope, approval reference |
-| `OPERATOR_PERMISSION_REVIEWED` | Khi kết thúc đợt rà soát quyền | Người xác nhận, tập quyền đã xem, phát hiện, quyết định giữ/thu hồi |
+| `OPERATOR_AUTHZ_DECISION` | After policy evaluation, before privileged action | `ALLOW`/`DENY`, actor, action, resource, reasonCode, policyVersion |
+| `OPERATOR_COMMAND_RESULT` | After `JobOperator` invocation | Accepted/failed, new execution ID if any, normalized error code |
+| `BATCH_EXECUTION_OUTCOME` | When reliable execution outcome arrives | Execution ID, final status, timestamp, correlation ID |
+| `OPERATOR_PERMISSION_CHANGED` | On grant, revocation, scoping, or renewal | Grantor/actor, target subject, before/after, scope, approval reference |
+| `OPERATOR_PERMISSION_REVIEWED` | On completing an access review cycle | Reviewer, reviewed permission set, findings, keep/revoke decisions |
 
-Mỗi event nên có `eventId` độc lập, `occurredAt` UTC, phiên bản schema và danh tính thành phần phát sinh; `requestId` có thể lặp giữa nhiều event thuộc cùng một lệnh. Không sử dụng một khóa duy nhất trên `requestId` cho bảng audit vì sẽ làm mất các pha của cùng giao dịch.
+Each event should carry an independent `eventId`, UTC `occurredAt`, schema version, and emitting component identity; `requestId` may repeat across events belonging to one command. Never place a unique constraint on `requestId` in the audit table, as that would drop phases of the same transaction.
 
-Ví dụ **bị từ chối khi restart khác tenant**:
+Example **denial on cross-tenant restart**:
 
 ~~~json
 {
@@ -117,9 +117,9 @@ Ví dụ **bị từ chối khi restart khác tenant**:
 }
 ~~~
 
-Audit cần đủ dữ kiện để tái dựng **đánh giá quyền tại thời điểm xảy ra sự kiện**, vì role và policy sau đó có thể thay đổi. Nếu quyền được kế thừa từ group trong IAM, nên ghi nguồn cấp quyền hoặc tham chiếu đến snapshot quyền hiệu lực có phiên bản.
+Audits must capture enough facts to reconstruct **the permission evaluation at the moment of the event**, since roles and policies can change later. When permissions inherit from IAM groups, record the grant source or reference a versioned effective-permissions snapshot.
 
-Một bảng lưu sự kiện append-only có thể thiết kế như sau (minh họa PostgreSQL, lược bớt trường theo tổ chức):
+An append-only event table can be designed as follows (PostgreSQL illustration, trimmed for brevity):
 
 ~~~sql
 CREATE TABLE batch_operator_audit (
@@ -150,48 +150,48 @@ CREATE INDEX ix_operator_audit_scope_time
     ON batch_operator_audit (tenant_id, job_name, occurred_at DESC);
 ~~~
 
-Chỉ tài khoản dịch vụ audit được `INSERT`; tài khoản đọc báo cáo chỉ được `SELECT`; không cho đường quản trị batch thông thường `UPDATE`/`DELETE` lịch sử. Với yêu cầu tuân thủ cao, xuất bản sao sang kho immutable/WORM, áp dụng retention, phân vùng bảng theo thời gian và kiểm tra tính toàn vẹn. Quyền đọc audit cũng cần giới hạn, vì log có thể bộc lộ thông tin về job và người vận hành.
+Only the audit service account receives `INSERT`; reporting accounts receive `SELECT` only; routine batch admin paths get zero `UPDATE`/`DELETE` on audit history. For strict compliance, replicate to immutable/WORM storage, enforce retention, time-partition the table, and verify integrity. Limit read access to audit logs as well, since logs reveal sensitive details about jobs and operators.
 
-**Không ghi** access token, refresh token, mật khẩu, connection string, secret trong JobParameters, dữ liệu cá nhân của item, payload chưa lọc hoặc stack trace có bí mật. Chỉ lưu tham số đã được allowlist hoặc fingerprint/hash phù hợp; mã lỗi chuẩn hóa thay cho thông điệp exception thô. IP nguồn chỉ có giá trị khi lấy từ proxy/gateway đáng tin cậy, không dùng IP như căn cứ định danh duy nhất.
+**Never log** access tokens, refresh tokens, passwords, connection strings, secrets in `JobParameters`, item personal data, unfiltered payloads, or stack traces holding secrets. Store only allowlisted parameters or suitable fingerprints/hashes; log normalized error codes instead of raw exception messages. Source IPs are meaningful only when extracted from trusted proxies/gateways and must never serve as sole identity proof.
 
-## 5. Luồng từ yêu cầu operator đến kết quả job
+## 5. Flow from Operator Request to Job Outcome
 
 ~~~mermaid
 sequenceDiagram
     actor Operator
-    participant API as API quản trị
+    participant API as Admin API
     participant Policy as Authorization policy
     participant Audit as Audit store
     participant JO as JobOperator
     participant Repo as JobRepository
     Operator->>API: RESTART execution #7812 + identity
-    API->>Repo: Tra metadata execution / scope
-    API->>Policy: Kiểm tra actor, action, tenant, job, môi trường
-    Policy-->>API: ALLOW hoặc DENY + reason
-    API->>Audit: Ghi OPERATOR_AUTHZ_DECISION
+    API->>Repo: Look up execution metadata / scope
+    API->>Policy: Check actor, action, tenant, job, environment
+    Policy-->>API: ALLOW or DENY + reason
+    API->>Audit: Record OPERATOR_AUTHZ_DECISION
     alt DENY
-        API-->>Operator: 403 với lỗi an toàn
+        API-->>Operator: 403 with safe error
     else ALLOW
         API->>JO: restart(7812)
-        JO->>Repo: Tạo/cập nhật execution
-        JO-->>API: execution mới hoặc lỗi
-        API->>Audit: Ghi OPERATOR_COMMAND_RESULT
-        API-->>Operator: Kết quả lời gọi điều khiển
-        Repo-->>Audit: Sự kiện trạng thái qua listener/reconciler
+        JO->>Repo: Create/update execution
+        JO-->>API: new execution or error
+        API->>Audit: Record OPERATOR_COMMAND_RESULT
+        API-->>Operator: Control call result
+        Repo-->>Audit: Status event via listener/reconciler
     end
 ~~~
 
-Các điểm thiết kế cần được áp dụng nhất quán:
+Design practices to enforce consistently:
 
-1. Đặt mọi thao tác điều khiển phía sau một **audited service/facade**. Endpoint, CLI, scheduler và dịch vụ nội bộ phải đi qua cùng một policy.
-2. **Ghi quyết định quyền bền vững trước khi gọi lệnh đặc quyền.** Với lệnh nhạy cảm, nếu không thể ghi audit, từ chối thao tác và báo động vận hành (fail closed).
-3. Ghi kết quả gọi `JobOperator` với execution ID mới hoặc mã lỗi. **Kết quả lời gọi không mặc nhiên có nghĩa job đã `COMPLETED`**.
-4. Ghi trạng thái cuối qua `JobExecutionListener`/event hoặc đối soát từ `JobExplorer`/`JobRepository`. Chấp nhận các sự kiện có thể đến trễ khi worker phân tán.
-5. Ghi sự kiện `DENY` cả khi request bị chặn sớm ở gateway, security filter, `@PreAuthorize` hay API authorization handler. Nếu chỉ audit bên trong service, một số request 401/403 sẽ không đến được service.
+1. Place every control action behind an **audited service/facade**. Endpoints, CLIs, schedulers, and internal services must pass through the exact same policy.
+2. **Persist authorization decisions durably before calling privileged commands.** For sensitive actions, if audit logging fails, reject the action and alert operations (fail closed).
+3. Record `JobOperator` invocation outcomes with the new execution ID or error code. **Call acceptance does not imply the job reached `COMPLETED`.**
+4. Capture final execution outcomes via `JobExecutionListener`/events or reconciliation from `JobExplorer`/`JobRepository`. Account for delayed events across distributed workers.
+5. Log `DENY` events even when requests are rejected early at gateways, security filters, `@PreAuthorize`, or API authorization handlers. Auditing only inside the service misses 401/403 rejections before the service layer.
 
-### 5.1. Ví dụ Java: bảo vệ lệnh restart
+### 5.1. Java Example: Guarding the Restart Command
 
-Đoạn sau minh họa cấu trúc cho ứng dụng dùng Spring Batch và Spring Security. `OperatorPermissionPolicy`, `TenantScopeResolver` và `OperatorAuditSink` là các interface do ứng dụng cài đặt; `OperatorAuditSink` phải ghi vào kho bền vững. Ví dụ tập trung vào luồng bảo vệ, nên chưa bao gồm HTTP controller và cách lưu database.
+The snippet below illustrates the structure for an application using Spring Batch and Spring Security. `OperatorPermissionPolicy`, `TenantScopeResolver`, and `OperatorAuditSink` are application-implemented interfaces; `OperatorAuditSink` must write durably. The example focuses on the protection flow and omits the HTTP controller and database persistence code.
 
 ~~~java
 import org.springframework.batch.core.JobExecution;
@@ -208,12 +208,12 @@ interface OperatorPermissionPolicy {
 }
 
 interface TenantScopeResolver {
-    // Chỉ đọc scope đã được server kiểm chứng/gán khi tạo execution.
+    // Read only server-verified/assigned scope recorded when the execution was created.
     String fromPersistedExecution(JobExecution execution);
 }
 
 interface OperatorAuditSink {
-    // Các phương thức phải ghi bền vững, có eventId riêng và idempotent theo eventId.
+    // Methods must persist durably, assign distinct eventIds, and be idempotent by eventId.
     void decision(String requestId, String actor, String action,
                   BatchTarget target, boolean allowed, String reasonCode);
     void commandResult(String requestId, String actor, String action,
@@ -244,12 +244,12 @@ public class AuditedRestartService {
 
     public long restart(long executionId, Authentication actor, String requestId)
             throws Exception {
-        // Authenticated actor và requestId chuẩn hóa ở gateway/controller.
+        // Authenticated actor and normalized requestId supplied by gateway/controller.
         JobExecution previous = jobExplorer.getJobExecution(executionId);
         if (previous == null) {
             audit.decision(requestId, actor.getName(), "RESTART",
                     null, false, "TARGET_NOT_FOUND");
-            throw new AccessDeniedException("Không tìm thấy hoặc không có quyền");
+            throw new AccessDeniedException("Not found or unauthorized");
         }
 
         BatchTarget target = new BatchTarget(
@@ -262,7 +262,7 @@ public class AuditedRestartService {
                 allowed, allowed ? "POLICY_ALLOW" : "POLICY_DENY");
 
         if (!allowed) {
-            throw new AccessDeniedException("Không tìm thấy hoặc không có quyền");
+            throw new AccessDeniedException("Not found or unauthorized");
         }
 
         try {
@@ -271,7 +271,7 @@ public class AuditedRestartService {
                     "ACCEPTED", newExecutionId, null);
             return newExecutionId;
         } catch (Exception ex) {
-            // Lưu mã lỗi được chuẩn hóa, không lưu ex.getMessage() tùy ý.
+            // Store normalized error code, never raw ex.getMessage().
             audit.commandResult(requestId, actor.getName(), "RESTART", target,
                     "FAILED", null, "BATCH_RESTART_FAILED");
             throw ex;
@@ -280,128 +280,128 @@ public class AuditedRestartService {
 }
 ~~~
 
-Với production, cần bổ sung kiểm soát ở lớp API cho xác thực, validation và rate limiting; tra cứu metadata với phạm vi an toàn; kiểm tra trạng thái restart; xử lý ngoại lệ theo mã lỗi ổn định. Bảo vệ các lối gọi khác (`start`, `stop`, `abandon`, launcher của scheduler) theo cùng nguyên tắc. Chỉ đặt annotation `@PreAuthorize("hasAuthority('BATCH_RESTART')")` ở controller là chưa đủ: annotation đó kiểm tra quyền tổng quát, còn phạm vi job/tenant cần chính sách trên tài nguyên cụ thể; các sự kiện bị chặn bởi annotation cũng phải được audit ở tầng tương ứng.
+For production, add API-layer checks for authentication, validation, and rate limiting; scope-safe metadata lookups; restart precondition checks; and stable error-code mapping. Protect every other entry point (`start`, `stop`, `abandon`, scheduler launchers) under the same principles. Relying solely on `@PreAuthorize("hasAuthority('BATCH_RESTART')")` on a controller is insufficient: that annotation checks only a coarse role, whereas job/tenant scoping requires resource-specific policies; rejections caught by the annotation must also be audited at that layer.
 
-Đặc biệt, nếu `audit.commandResult(...)` lỗi **sau khi `jobOperator.restart(...)` đã tạo execution**, việc ném exception ra HTTP không hoàn tác job. Phải đánh dấu command ở trạng thái cần đối soát, cảnh báo và truy vấn `JobRepository` bằng thông tin tương quan; **không tự động gửi lại `RESTART` chỉ vì client nhận lỗi**.
+Crucially, if `audit.commandResult(...)` fails **after `jobOperator.restart(...)` already created an execution**, throwing an HTTP exception does not roll back the job. Mark the command as needing reconciliation, raise an alert, and query `JobRepository` by correlation IDs; **never blindly resend `RESTART` just because the client saw an error**.
 
-### 5.2. Liên kết với kết quả thực thi
+### 5.2. Linking to Execution Outcomes
 
-Khi job kết thúc, `JobExecutionListener.afterJob` có thể phát sinh một event chứa `jobExecutionId`, `BatchStatus`, `ExitStatus` và correlation ID đã được thiết lập từ nguồn đáng tin cậy. Event này cần có khóa chống trùng lặp và cơ chế retry riêng. Tránh đặt toàn bộ khả năng ghi audit vào luồng listener mà lỗi ghi log có thể phá vỡ kết quả nghiệp vụ hoặc làm mất sự kiện; có thể dùng outbox bền vững và một consumer đẩy sang audit sink.
+When a job finishes, `JobExecutionListener.afterJob` can emit an event carrying `jobExecutionId`, `BatchStatus`, `ExitStatus`, and the trusted correlation ID. This event requires deduplication keys and its own retry mechanism. Avoid placing all audit persistence synchronously on the listener path where a logging failure could break business results or lose events; consider a durable outbox with a consumer forwarding to the audit sink.
 
-Các câu hỏi truy vấn quan trọng:
+Key investigative queries:
 
-- `requestId = req-c3dd97`: ai yêu cầu gì, policy chấp nhận hay từ chối?
-- `sourceExecutionId = 7812`: thao tác nào đã tạo execution mới và ai khởi tạo?
-- `newExecutionId = 7820`: execution cuối cùng `FAILED`, `STOPPED` hay `COMPLETED`?
-- Job chưa có outcome quá thời hạn: đang chạy hợp lệ, mất event hay worker gặp sự cố?
+- `requestId = req-c3dd97`: who requested what, and did policy allow or deny it?
+- `sourceExecutionId = 7812`: which operation spawned the new execution and who initiated it?
+- `newExecutionId = 7820`: did the final execution end `FAILED`, `STOPPED`, or `COMPLETED`?
+- Job overdue without an outcome: still legitimately running, lost event, or worker crash?
 
-## 6. Audit việc cấp, đổi và thu hồi quyền operator
+## 6. Auditing Grants, Changes, and Revocations of Operator Permissions
 
-Chỉ ghi hành động `START`/`STOP`/`RESTART` vẫn chưa chứng minh được tại sao một operator có quyền ở thời điểm đó. Phải có luồng audit riêng cho **vòng đời đặc quyền**.
+Logging `START`/`STOP`/`RESTART` alone does not prove why an operator held permission at that moment. Maintain a dedicated audit stream for the **privilege lifecycle**.
 
-Một event `OPERATOR_PERMISSION_CHANGED` cần nêu:
+An `OPERATOR_PERMISSION_CHANGED` event must capture:
 
-- **Actor thực hiện thay đổi** và **subject nhận/mất quyền** (hai trường tách biệt).
-- Permission, scope (environment, tenant, job group), giá trị **before/after** và thời điểm hiệu lực.
-- Nguồn thay đổi: IAM group, role binding, policy-as-code hay quyền tạm thời theo ca trực.
-- Lý do, ticket/phê duyệt, người duyệt, thời hạn hết hiệu lực; event áp dụng thành công hay thất bại.
-- Phiên bản chính sách và correlation ID để truy vết thay đổi tới hệ thống IAM.
+- **Acting administrator** and **subject gaining/losing access** (two distinct fields).
+- Permission, scope (environment, tenant, job group), **before/after** values, and effective timestamp.
+- Change source: IAM group, role binding, policy-as-code, or on-call temporary elevation.
+- Reason, ticket/approval reference, approver, expiration time, and whether application succeeded or failed.
+- Policy version and correlation ID linking back to the IAM system.
 
-Ví dụ: một nhân viên được cấp quyền `BATCH_ABANDON` cho `invoiceReconcileJob` trong production từ 09:00 đến 10:00 để xử lý một execution mắc kẹt. Bản ghi phải thể hiện rõ người yêu cầu, người phê duyệt, phạm vi hẹp, ngày hết hạn và việc quyền đã thực sự bị thu hồi; tránh ghi chung chung “admin granted access”.
+Example: an engineer is granted `BATCH_ABANDON` for `invoiceReconcileJob` in production from 09:00 to 10:00 to clear a stuck execution. The audit record must clearly show requester, approver, narrow scope, expiration, and actual revocation—never vague entries like "admin granted access."
 
-Cơ chế cần có để quyền không âm thầm mở rộng:
+Controls to keep privileges from silently sprawling:
 
-1. **Inventory quyền hiệu lực:** định kỳ xuất danh sách subject, group kế thừa, role, scope, expiration và trạng thái tài khoản. Snapshot cần phiên bản vì group membership/policy có thể đổi mà không tạo event ở ứng dụng batch.
-2. **Rà soát định kỳ:** chủ job hoặc chủ dữ liệu xác nhận danh sách người được start/restart/stop/abandon trên tenant của mình; ghi `OPERATOR_PERMISSION_REVIEWED` và các ngoại lệ.
-3. **Joiner/mover/leaver:** thu hồi khi đổi nhiệm vụ, rời tổ chức hoặc service account không còn sử dụng; kiểm tra quyền tồn dư và credential còn hoạt động.
-4. **Tách nhiệm vụ:** người đề nghị nâng quyền không tự duyệt cho mình; quyền `GRANT_PERMISSION` tách khỏi quyền vận hành job nhạy cảm khi quy trình yêu cầu.
-5. **Quyền tạm thời:** đặt TTL, giới hạn job/tenant, tự động hết hạn theo IAM, cảnh báo khi quyền tiếp tục tồn tại sau thời điểm dự kiến.
+1. **Effective-permissions inventory:** periodically export subjects, inherited groups, roles, scopes, expirations, and account statuses. Snapshot versions matter because group memberships/policies can change without emitting batch app events.
+2. **Periodic access reviews:** job or data owners certify who may start/restart/stop/abandon jobs in their tenant; record `OPERATOR_PERMISSION_REVIEWED` and exceptions.
+3. **Joiner/mover/leaver:** revoke access on role changes, departures, or retired service accounts; check residual grants and active credentials.
+4. **Separation of duties:** requesters of privilege elevation cannot approve their own requests; keep `GRANT_PERMISSION` separate from sensitive job-execution roles when required by policy.
+5. **Temporary access:** enforce TTLs, job/tenant scoping, automatic IAM expiry, and alerts if privileges persist past expected expiration.
 
-Nếu thay đổi quyền thực hiện trong chính cơ sở dữ liệu ứng dụng, có thể ghi bản ghi thay đổi và outbox audit trong cùng transaction. Nếu IAM nằm ngoài hệ thống, không thể giả định hai hệ thống có transaction chung: cần correlation ID, nhận audit event từ IAM và tiến trình đối soát trạng thái quyền thực tế.
+If permission changes live inside the application database, write the change and audit outbox entry in the same transaction. When IAM lives externally, you cannot assume a shared transaction across systems: use correlation IDs, ingest IAM audit events, and run periodic state reconciliation.
 
-## 7. Bài toán consistency khi mở rộng và chạy phân tán
+## 7. Consistency Challenges Under Scaling and Distributed Execution
 
-### 7.1. Multi-instance API và request trùng lặp
+### 7.1. Multi-Instance APIs and Duplicate Requests
 
-Hai API replica có thể đồng thời nhận cùng `requestId` do client retry hoặc timeout. Không dùng audit event để ngăn lệnh chạy lặp; tạo **command ledger/idempotency store** có khóa duy nhất phù hợp (ví dụ subject + action + resource + idempotency key) và lưu tiến độ yêu cầu. Trùng key với cùng payload trả về kết quả trước đó hoặc trạng thái đang xử lý; trùng key nhưng payload khác phải bị từ chối.
+Two API replicas may receive the same `requestId` simultaneously due to client retries or timeouts. Never use audit logs to block duplicate commands; build a **command ledger / idempotency store** with a proper unique key (e.g., subject + action + resource + idempotency key) tracking request progress. Same key with same payload returns the prior result or in-progress status; same key with different payload must be rejected.
 
-Luồng command ledger và lời gọi `JobOperator` có cửa sổ lỗi giữa hai hệ thống. Khi không thể transaction hóa cùng nhau, xử lý trạng thái chưa xác định bằng truy vấn `JobRepository` và reconcile, không phát lại lệnh nguy hiểm một cách mù quáng.
+A failure window exists between the command ledger and `JobOperator` calls. When they cannot share an atomic transaction, resolve ambiguous states by querying `JobRepository` and reconciling rather than blindly replaying dangerous commands.
 
-### 7.2. Partitioning, remote chunking và worker identity
+### 7.2. Partitioning, Remote Chunking, and Worker Identity
 
-Một yêu cầu operator có thể sinh ra nhiều `StepExecution` trên nhiều thread/process/worker. Phân biệt:
+One operator request can spawn dozens of `StepExecution`s across multiple threads, processes, and workers. Distinguish:
 
-- **Initiating actor:** người/service đã yêu cầu `START` hoặc `RESTART` qua control plane.
-- **Executing principal:** service account/workload identity của manager và từng worker.
+- **Initiating actor:** the person/service who requested `START` or `RESTART` via the control plane.
+- **Executing principal:** the service account/workload identity of the manager and each worker.
 - **Execution correlation:** job execution ID, partition ID, request ID, trace ID, retry attempt, worker instance ID.
 
-Worker có thể retry trên máy khác; identity của worker mới không thay thế initiating actor. Không tin header `X-Operator-Id` do client tự nhập. Khi cần chuyển thông tin qua broker, sử dụng metadata đã được server xác nhận, mTLS/workload identity cho worker, chữ ký hoặc bảo vệ integrity phù hợp; chỉ cho phép dữ liệu truy vết không nhạy cảm đi qua queue.
+A worker may retry on a different machine; the new worker's identity does not replace the initiating actor. Never trust a client-supplied `X-Operator-Id` header. When passing correlation over a broker, use server-verified metadata, mTLS/workload identity for workers, and appropriate signing or integrity protection; permit only non-sensitive trace metadata on queues.
 
-`SecurityContextHolder` thường gắn với thread; multi-threaded step và xử lý từ xa **không tự bảo đảm principal của request được truyền đúng**. Đưa identity khởi tạo vào execution metadata theo thiết kế, để worker xử lý với **quyền của chính worker**, đồng thời audit vẫn truy ngược được operator đã yêu cầu job.
+`SecurityContextHolder` is typically thread-bound; multi-threaded steps and remote processing **do not automatically propagate the request principal**. Record the initiating identity inside execution metadata by design so workers execute under **worker-scoped privileges** while audits still trace back to the requesting operator.
 
-### 7.3. Giao dịch, outbox và eventual consistency
+### 7.3. Transactions, Outboxes, and Eventual Consistency
 
-Audit là hệ thống chứng cứ nên ưu tiên dữ liệu bền vững. Một số lựa chọn:
+Auditing is an evidence system, so durability comes first. Design options:
 
-| Thiết kế | Điểm mạnh | Giới hạn cần xử lý |
+| Design | Strength | Limitations to Handle |
 |---|---|---|
-| Ghi audit đồng bộ trước lệnh | Có bằng chứng `ALLOW`/`DENY` trước khi tác động | Sink lỗi có thể chặn thao tác; phải giám sát độ sẵn sàng |
-| Outbox cùng DB với thay đổi ứng dụng | Giảm rủi ro “DB commit nhưng mất event” | Chỉ bao phủ dữ liệu trong transaction đó; không tự bảo đảm atomically với job/broker bên ngoài |
-| Event bus với retry và consumer idempotent | Phù hợp nhiều replica/worker | Có thể giao nhận ít nhất một lần, trùng/lệch thứ tự |
-| Reconcile audit với `JobRepository` và IAM | Phát hiện event thất lạc/trạng thái chưa rõ | Cần lưu khóa tương quan và quy tắc đối soát rõ ràng |
+| Synchronous audit write before command | Guarantees `ALLOW`/`DENY` evidence before action | Sink outages can block operations; monitor availability |
+| Outbox in same DB as app changes | Reduces "DB commit but lost event" risk | Covers only that DB transaction; not atomic with external jobs/brokers |
+| Event bus with retries and idempotent consumers | Scales across replicas/workers | At-least-once delivery yields duplicates or out-of-order events |
+| Reconcile audits with `JobRepository` and IAM | Detects missing events and ambiguous states | Requires correlation keys and explicit reconciliation rules |
 
-Dùng `eventId` làm khóa chống xử lý trùng tại consumer. Không tuyên bố “exactly once” xuyên DB, message broker và worker khi chưa có cơ chế giao dịch thực sự bao phủ toàn bộ. Định nghĩa trạng thái chưa kết luận rõ ràng như `PENDING_RECONCILIATION`, không ghi `FAILED` hoặc `COMPLETED` theo phỏng đoán.
+Use `eventId` as the deduplication key on audit consumers. Never claim "exactly once" across DB, message broker, and workers without an end-to-end atomic mechanism covering all of them. Define explicit unresolved states such as `PENDING_RECONCILIATION` instead of guessing `FAILED` or `COMPLETED`.
 
-## 8. Khả năng quan sát và bảo vệ kho audit
+## 8. Observability and Protecting the Audit Store
 
-Audit bảo mật nên có đường lưu trữ, quyền truy cập và retention được xác định riêng với log ứng dụng. Bộ chỉ số hữu ích gồm:
+Security audits require storage, access controls, and retention separated from ordinary application logs. Useful metrics include:
 
-- Số quyết định `DENY` theo action, environment, reasonCode; phát hiện tăng đột biến theo thời gian.
-- Số lần `ABANDON`, thay đổi concurrency hoặc cấp quyền cao; cảnh báo khi không có approval reference.
-- Tỷ lệ lệnh có decision nhưng thiếu command result; lệnh có execution mới nhưng thiếu outcome quá ngưỡng.
-- Độ trễ ghi audit, số event trong outbox chưa gửi, số sự kiện lỗi schema, số lần audit sink unavailable.
-- Chênh lệch giữa snapshot quyền IAM và quyền đã được phê duyệt; tài khoản hết hạn nhưng vẫn còn quyền.
+- Count of `DENY` decisions by action, environment, and reasonCode; detect spikes over time.
+- Count of `ABANDON` calls, concurrency edits, and high-privilege grants; alert when approval references are missing.
+- Rate of commands having a decision yet missing a command result, or new executions lacking outcomes past SLA thresholds.
+- Audit write latency, unpublished outbox backlog, schema validation failures, and audit sink unavailability.
+- Drift between IAM permission snapshots and approved grants; expired accounts still retaining privileges.
 
-Không đưa `userId`, `requestId`, `jobExecutionId` vào label Prometheus có cardinality cao. Các giá trị đó nên nằm trong log/tracing hoặc bản ghi audit có thể tra cứu, còn metric dùng nhãn ít biến thiên như `action`, `environment`, `decision` và `reasonCode`.
+Never place `userId`, `requestId`, or `jobExecutionId` into high-cardinality Prometheus labels. Keep those values in searchable logs/traces or audit records, while using low-cardinality metric labels such as `action`, `environment`, `decision`, and `reasonCode`.
 
-Định kỳ kiểm tra ai đã truy vấn hoặc xuất dữ liệu audit; đảm bảo đồng bộ thời gian giữa các node, phân tách quyền quản trị log với quyền vận hành batch, mã hóa dữ liệu phù hợp, có chính sách retention và xóa theo quy định nội bộ. Với sự kiện bắt buộc phải giữ lâu dài, kiểm tra cả khả năng khôi phục và tính toàn vẹn của bản lưu trữ.
+Periodically audit who queried or exported audit records; enforce clock synchronization across nodes, separate log-admin privileges from batch-ops privileges, encrypt data appropriately, and enforce retention and deletion policies. For long-term retention records, test both recoverability and archive integrity.
 
-## 9. Kịch bản thực tế và tiêu chí kiểm thử
+## 9. Real-World Scenario and Test Criteria
 
-**Tình huống:** tại production, `invoiceReconcileJob` xử lý dữ liệu theo tenant bằng partitioning trên tám worker. Execution `7812` của tenant B bị `FAILED`. Operator thuộc tenant A có role `BATCH_OPERATOR` cố yêu cầu restart execution này.
+**Scenario:** In production, `invoiceReconcileJob` processes tenant-scoped data using partitioning across eight workers. Execution `7812` for tenant B entered `FAILED`. An operator from tenant A holding `BATCH_OPERATOR` attempts to restart that execution.
 
-1. API xác thực operator, truy metadata của execution `7812` và tìm tenant B từ nguồn đã kiểm chứng.
-2. Policy xác nhận role cho phép hành động `RESTART` nói chung nhưng scope chỉ bao phủ tenant A; quyết định `DENY`.
-3. Audit lưu `OPERATOR_AUTHZ_DECISION` với `TENANT_SCOPE_MISMATCH`, không gọi `JobOperator.restart`, trả lỗi không tiết lộ dữ liệu tenant B.
-4. Operator được cấp đúng scope tenant B theo quy trình phê duyệt. Sự kiện `OPERATOR_PERMISSION_CHANGED` ghi thời hạn hiệu lực và người duyệt.
-5. Khi operator retry với quyền hợp lệ, audit ghi `ALLOW`, sự kiện lời gọi tạo execution mới, và cuối cùng ghi outcome thực từ `JobRepository`. Mỗi partition liên kết execution mới để điều tra khi cần.
+1. API authenticates the operator, inspects metadata for execution `7812`, and resolves tenant B from the verified source.
+2. Policy confirms the role allows `RESTART` in general, yet its scope covers only tenant A; decision is `DENY`.
+3. Audit persists `OPERATOR_AUTHZ_DECISION` with `TENANT_SCOPE_MISMATCH`, skips `JobOperator.restart`, and returns an error revealing zero tenant B details.
+4. The operator receives temporary tenant B scope via the approval workflow. `OPERATOR_PERMISSION_CHANGED` records the validity window and approver.
+5. When the operator retries under valid permissions, audit logs `ALLOW`, logs the command result creating a new execution, and eventually captures the real outcome from `JobRepository`. Each partition links to the new execution for traceability.
 
-Bộ ca kiểm thử tối thiểu:
+Minimum test suite:
 
-| Ca kiểm thử | Kỳ vọng |
+| Test Case | Expected Outcome |
 |---|---|
-| Operator không xác thực | Gateway trả `401`, có audit security phù hợp; không có lời gọi điều khiển job |
-| Role đúng nhưng tenant/job sai scope | `DENY` có reasonCode, không rò rỉ chi tiết execution |
-| `RESTART` hợp lệ nhưng batch đã hoàn tất/không restart được | `ALLOW` và command `FAILED` có mã lỗi nghiệp vụ; không ghi nhầm `COMPLETED` |
-| `STOP` được tiếp nhận nhưng worker chưa dừng | Ghi lệnh đã tiếp nhận; outcome theo trạng thái execution thực |
-| Hai API replica nhận lại cùng idempotency key | Không tạo hai thao tác điều khiển độc lập; audit và command ledger đối soát được |
-| Audit store lỗi trước thao tác đặc quyền | Fail closed; không gọi `JobOperator` |
-| Audit store lỗi sau khi lệnh đã tác động | Cảnh báo và reconcile bằng `JobRepository`; không blind retry |
-| Worker retry/chuyển máy | Ghi được worker identity mới, vẫn truy về initiating actor |
-| Quyền tạm thời hết hạn hoặc bị thu hồi | Request tiếp theo bị từ chối; có event thay đổi quyền |
-| Thay đổi policy hoặc group trong IAM | Snapshot quyền và lịch sử policy giải thích được quyết định cũ |
+| Unauthenticated operator | Gateway returns `401`, logs security audit; zero job-control calls |
+| Right role, wrong tenant/job scope | `DENY` with reasonCode, leaks zero execution details |
+| Valid `RESTART` on already completed/unrestartable batch | `ALLOW` and command `FAILED` with business error code; never mislogged as `COMPLETED` |
+| `STOP` accepted while workers still draining | Logs accepted command; final outcome tracks actual execution status |
+| Two API replicas receive same idempotency key | Never triggers two independent control actions; audit and command ledger reconcile |
+| Audit store fails before privileged action | Fail closed; `JobOperator` is not invoked |
+| Audit store fails after command took effect | Alerts and reconciles against `JobRepository`; no blind retry |
+| Worker retries / moves to another node | Records new worker identity while tracing back to initiating actor |
+| Temporary permission expires or is revoked | Next request denied; permission-change event recorded |
+| IAM policy or group changes | Permission snapshot and policy history explain past decisions |
 
-Một bài kiểm tra hoàn chỉnh phải xác minh cả **security outcome** (cho phép/từ chối chính xác) lẫn **evidence outcome** (có đủ event, liên kết được request → command → execution → kết quả). Test môi trường phân tán cần cố ý gây timeout, mất kết nối, message trùng và worker restart để đo khả năng đối soát.
+A complete test verifies both the **security outcome** (accurate allow/deny) and the **evidence outcome** (all expected events exist, linking request → command → execution → result). Distributed environment tests should deliberately inject timeouts, disconnects, duplicate messages, and worker restarts to verify reconciliation.
 
-## 10. Checklist triển khai
+## 10. Implementation Checklist
 
-- [ ] Có danh mục action, role, tenant, job group, environment và các điều kiện cấp quyền cụ thể.
-- [ ] Tất cả API, scheduler và đường gọi trực tiếp `JobOperator` đi qua cùng điểm kiểm soát authorization/audit.
-- [ ] Ghi bền vững cả `ALLOW` và `DENY`; các trường hợp bị chặn ở lớp security cũng được ghi nhận.
-- [ ] Sự kiện decision, command result, final outcome và permission change có identity, timestamp UTC, correlation ID và policy version.
-- [ ] Audit không chứa secret, dữ liệu item hoặc payload nhạy cảm; người vận hành không có quyền sửa lịch sử.
-- [ ] Retry, multi-instance, partitioning và remote worker có idempotency, identity tương quan và đối soát.
-- [ ] Có chính sách fail closed cho thao tác đặc quyền, cảnh báo mất audit và runbook xử lý lệnh ở trạng thái chưa xác định.
-- [ ] Có inventory quyền hiệu lực, rà soát định kỳ, thu hồi quyền hết hạn và bằng chứng phê duyệt cho thao tác nhạy cảm.
+- [ ] Defined catalog of actions, roles, tenants, job groups, environments, and explicit grant conditions.
+- [ ] All APIs, schedulers, and direct `JobOperator` call paths pass through the same authorization/audit enforcement point.
+- [ ] Durably log both `ALLOW` and `DENY`, including early rejections at security filters/gateways.
+- [ ] Decision, command result, final outcome, and permission-change events include identity, UTC timestamp, correlation ID, and policy version.
+- [ ] Audits exclude secrets, item data, and sensitive payloads; operators have no permission to alter audit history.
+- [ ] Retries, multi-instance APIs, partitioning, and remote workers enforce idempotency, identity correlation, and reconciliation.
+- [ ] Fail-closed policy for privileged actions, alerts on audit loss, and runbooks for ambiguous command states.
+- [ ] Effective-permissions inventory, periodic reviews, expired-access revocation, and approval evidence for sensitive operations.
 
-**Nguyên tắc cốt lõi:** Quyền operator phải gắn với hành động *và* phạm vi tài nguyên cụ thể; audit phải chứng minh được ai có quyền, quyền được dùng thế nào, lệnh có thực sự tác động và job đã kết thúc ra sao. Trong Spring Batch mở rộng, kết luận đáng tin cậy đến từ việc liên kết chính sách IAM, quyết định ở control plane, sự kiện tác động của `JobOperator` và trạng thái thực từ `JobRepository`.
+**Core principle:** Operator permissions must bind to both the action *and* the exact resource scope; audits must prove who held permission, how it was exercised, whether the command took effect, and how the job ended. In scaled Spring Batch, reliable conclusions come from linking IAM policies, control-plane decisions, `JobOperator` invocation events, and ground-truth state from `JobRepository`.

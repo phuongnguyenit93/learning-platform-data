@@ -1,77 +1,77 @@
-# bindToApplicationContext và cấu hình WebFlux kiểm thử
+# bindToApplicationContext and WebFlux Test Configuration
 
-## 1. Dựng WebTestClient từ application context
+## 1. Building WebTestClient from the Application Context
 
-Trong chương **Thiết lập WebTestClient** của module **SPRING_SECURITY_TESTING**, WebTestClient có thể được dựng trực tiếp từ **Reactive ApplicationContext** để kiểm tra controller, router và WebFilter trong cùng pipeline của ứng dụng. Cách này hữu ích khi cần kiểm tra Spring Security WebFlux mà không khởi động HTTP server hoặc mở cổng TCP.
+In the **WebTestClient Setup** chapter of the **SPRING_SECURITY_TESTING** module, WebTestClient can be built directly from a **Reactive ApplicationContext** to test controllers, routers, and WebFilters within the same application pipeline. This approach is useful when you need to test Spring Security WebFlux without starting an HTTP server or opening a TCP port.
 
-Với **WebTestClient.bindToApplicationContext(context)**, Spring Test tìm WebHandler trong application context và dựng một mock web server trong bộ nhớ. Để các quy tắc bảo mật được áp dụng, cần tích hợp **SecurityWebFilterChain** vào mock client bằng **apply(springSecurity())** từ spring-security-test.
+With **WebTestClient.bindToApplicationContext(context)**, Spring Test looks up the WebHandler in the application context and builds an in-memory mock web server. For security rules to be enforced, you need to integrate **SecurityWebFilterChain** into the mock client using **apply(springSecurity())** from spring-security-test.
 
-Bài này tập trung vào cấu hình WebFlux test theo application context và cách xác minh filter chain thực sự chạy. Sau bài học, bạn có thể:
+This lesson focuses on configuring WebFlux tests with an application context and verifying that the filter chain actually runs. After this lesson, you will be able to:
 
-- Dựng WebTestClient từ Reactive ApplicationContext.
-- Tích hợp Spring Security WebFlux bằng springSecurity().
-- Phân biệt bindToApplicationContext với bindToController và bindToServer.
-- Kiểm tra endpoint công khai, endpoint yêu cầu xác thực và endpoint yêu cầu role.
-- Dùng HTTP Basic credentials trong mock exchange và dùng mockUser() cho test authorization.
-- Kiểm tra CSRF cho request thay đổi trạng thái.
-- Nhận biết những gì mock application context test không chứng minh về HTTP connector và mạng.
+- Build a WebTestClient from a Reactive ApplicationContext.
+- Integrate Spring Security WebFlux using springSecurity().
+- Distinguish bindToApplicationContext from bindToController and bindToServer.
+- Test public endpoints, authenticated endpoints, and role-protected endpoints.
+- Use HTTP Basic credentials in a mock exchange and use mockUser() for authorization tests.
+- Test CSRF for state-changing requests.
+- Recognize what mock application context tests do not prove about HTTP connectors and networking.
 
-## 2. ApplicationContext cần có những thành phần nào?
+## 2. What Components Does ApplicationContext Need?
 
-Một ứng dụng WebFlux có thể gồm các thành phần chính sau:
+A WebFlux application can include the following main components:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| **Reactive ApplicationContext** | Chứa bean, cấu hình WebFlux, controller/router và các thành phần bảo mật |
-| **WebHandler** | Điểm vào xử lý request của WebFlux |
-| **WebFilter** | Xử lý request/response trong pipeline Reactive |
-| **SecurityWebFilterChain** | Chứa các WebFilter và quy tắc xác thực, phân quyền của Spring Security |
-| **WebTestClient** | Gửi request kiểm thử và kiểm tra response |
-| **springSecurity()** | Gắn cấu hình Spring Security vào WebTestClient mock được dựng từ context |
+| **Reactive ApplicationContext** | Holds beans, WebFlux configuration, controllers/routers, and security components |
+| **WebHandler** | Entry point for handling WebFlux requests |
+| **WebFilter** | Processes requests/responses in the Reactive pipeline |
+| **SecurityWebFilterChain** | Contains Spring Security WebFilters and authentication/authorization rules |
+| **WebTestClient** | Sends test requests and asserts responses |
+| **springSecurity()** | Attaches Spring Security configuration to a mock WebTestClient built from the context |
 
-Với Spring Security WebFlux, cấu hình bảo mật thường được khai báo bằng **@EnableWebFluxSecurity** và một bean **SecurityWebFilterChain**. Khi dựng mock client từ application context, cần bảo đảm context test thực sự chứa bean này.
+With Spring Security WebFlux, security configuration is typically declared using **@EnableWebFluxSecurity** and a **SecurityWebFilterChain** bean. When building a mock client from the application context, make sure the test context actually contains this bean.
 
 ~~~mermaid
 flowchart TD
     A["Reactive ApplicationContext"] --> B["WebHandler"]
     A --> C["SecurityWebFilterChain"]
     A --> D["Controller / RouterFunction"]
-    E["WebTestClient.bindToApplicationContext(context)"] --> F["Mock Web server trong bộ nhớ"]
+    E["WebTestClient.bindToApplicationContext(context)"] --> F["In-memory mock web server"]
     F --> G["WebHandler"]
     G --> H["WebFilter pipeline"]
     H --> I["Spring Security WebFilter chain"]
     I --> J["Controller / RouterFunction"]
-    J --> K["Response trả về test"]
+    J --> K["Response returned to test"]
     C -. "apply(springSecurity())" .-> I
 ~~~
 
-**bindToApplicationContext không tự động có nghĩa mọi bean bảo mật đã được áp dụng đúng.** Hãy dùng springSecurity() khi dựng mock client và xác minh một request anonymous bị chặn. Nếu test vẫn trả 200 cho endpoint cần xác thực, kiểm tra xem SecurityWebFilterChain có trong context và đã được gắn vào client hay chưa.
+**bindToApplicationContext does not automatically mean every security bean has been applied properly.** Use springSecurity() when building the mock client and verify that an anonymous request is blocked. If the test still returns 200 for an endpoint requiring authentication, check whether SecurityWebFilterChain exists in the context and has been attached to the client.
 
-## 3. Phân biệt ba cách bind thường dùng
+## 3. Distinguishing the Three Common Bind Modes
 
-| Cách dựng | Phạm vi | Có dùng toàn bộ ApplicationContext? | Có HTTP server/socket thật? |
+| Setup Method | Scope | Uses Full ApplicationContext? | Real HTTP Server/Socket? |
 | --- | --- | --- | --- |
-| **bindToController(...)** | Controller được chỉ định | Không | Không |
-| **bindToApplicationContext(...)** | WebHandler, WebFilter và handler từ context | Có | Không |
-| **bindToServer()** | Kết nối tới server đang chạy | Server có context riêng | Có |
+| **bindToController(...)** | Specified controller | No | No |
+| **bindToApplicationContext(...)** | WebHandler, WebFilters, and handlers from the context | Yes | No |
+| **bindToServer()** | Connects to a running server | Server has its own context | Yes |
 
 ### bindToController
 
-Cách này thích hợp cho kiểm thử controller hẹp. Nó không tự nạp toàn bộ cấu hình ứng dụng, nên không được mặc định rằng các WebFilter hoặc SecurityWebFilterChain production đã tham gia request. Nếu muốn kiểm tra security, cần tự cấu hình pipeline hoặc dùng application context.
+This approach is suitable for narrow controller testing. It does not automatically load the full application configuration, so you should not assume that production WebFilters or SecurityWebFilterChain participate in the request. If you want to test security, you need to configure the pipeline manually or use the application context.
 
 ### bindToApplicationContext
 
-Cách này dựng mock WebFlux server từ context hiện có. Đây là lựa chọn phù hợp khi cần kiểm tra sự phối hợp giữa controller, WebFilter và Spring Security trong cấu hình ứng dụng. **apply(springSecurity())** kết nối SecurityWebFilterChain vào mock client.
+This approach builds a mock WebFlux server from the existing context. It is the right choice when you need to test the interaction between controllers, WebFilters, and Spring Security in the application configuration. **apply(springSecurity())** connects SecurityWebFilterChain to the mock client.
 
 ### bindToServer
 
-Cách này gửi request qua HTTP connector tới server đang chạy. Nó phù hợp để kiểm tra port, connector, serialization qua HTTP, TLS và hành vi cookie/header ở cấp vận chuyển. Nó không dùng apply(springSecurity()) vì filter chain đã chạy bên trong server.
+This approach sends requests through an HTTP connector to a running server. It is suitable for testing ports, connectors, HTTP serialization, TLS, and transport-level cookie/header behavior. It does not use apply(springSecurity()) because the filter chain already runs inside the server.
 
-Bài này dùng **bindToApplicationContext** để tập trung vào cấu hình WebFlux test. Mock server vẫn chạy pipeline ứng dụng trong bộ nhớ, nhưng không mở socket và không kiểm tra TLS hay reverse proxy.
+This lesson uses **bindToApplicationContext** to focus on WebFlux test configuration. The mock server still executes the application pipeline in memory, but does not open sockets and does not test TLS or a reverse proxy.
 
-## 4. Cấu hình WebFlux mẫu
+## 4. Sample WebFlux Configuration
 
-Ví dụ dùng **Spring Boot 3.x**, **Spring Security 6.x**, Spring WebFlux, JUnit 5 và spring-security-test. Các dependency chính:
+The example uses **Spring Boot 3.x**, **Spring Security 6.x**, Spring WebFlux, JUnit 5, and spring-security-test. Key dependencies:
 
 ~~~kotlin
 dependencies {
@@ -83,11 +83,11 @@ dependencies {
 }
 ~~~
 
-Nếu mục tiêu là ứng dụng WebFlux thuần, không thêm spring-boot-starter-web cùng lúc. Khi cả MVC và WebFlux starter cùng có mặt, Spring Boot có thể chọn MVC làm application type tùy cấu hình.
+If the goal is a pure WebFlux application, do not add spring-boot-starter-web at the same time. When both MVC and WebFlux starters are present, Spring Boot may choose MVC as the application type depending on configuration.
 
 ### 4.1. SecurityWebFilterChain
 
-Cấu hình dưới đây cho phép truy cập /public, yêu cầu role USER cho /api/profile, role ADMIN cho /api/admin, và từ chối các route còn lại.
+The configuration below permits access to /public, requires role USER for /api/profile, role ADMIN for /api/admin, and denies all remaining routes.
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -136,11 +136,11 @@ class SecurityConfig {
 }
 ~~~
 
-Mật khẩu {noop} chỉ dùng cho ví dụ kiểm thử. Ứng dụng thực tế cần PasswordEncoder phù hợp và nguồn người dùng an toàn.
+The {noop} password prefix is only for test examples. Real-world applications require a proper PasswordEncoder and a secure user store.
 
-CSRF protection của WebFlux được bật theo mặc định. Các GET trong ví dụ không cần CSRF token; request POST /api/action cần token hợp lệ. Không tắt CSRF chỉ để làm test đơn giản hơn nếu ứng dụng sử dụng credentials mà trình duyệt tự động gửi.
+WebFlux CSRF protection is enabled by default. The GET requests in the example do not need a CSRF token; POST /api/action requires a valid token. Do not disable CSRF just to simplify tests if the application uses credentials automatically sent by browsers.
 
-### 4.2. Controller Reactive
+### 4.2. Reactive Controller
 
 ~~~java
 import java.security.Principal;
@@ -175,11 +175,11 @@ class ApiController {
 }
 ~~~
 
-Các handler trả về **Mono** để phù hợp với mô hình Reactive. Principal được cung cấp theo SecurityContext của request. Nếu request chưa được xác thực, Spring Security chặn request trước khi controller được gọi.
+The handlers return **Mono** to fit the Reactive model. Principal is provided from the request's SecurityContext. If the request is unauthenticated, Spring Security blocks the request before the controller is invoked.
 
-## 5. Dựng WebTestClient bằng bindToApplicationContext
+## 5. Building WebTestClient with bindToApplicationContext
 
-Đây là cấu hình trung tâm của bài học:
+This is the central configuration of the lesson:
 
 ~~~java
 import static org.springframework.security.test.web.reactive.server.SecurityMockServerConfigurers.springSecurity;
@@ -210,19 +210,19 @@ class WebTestClientContextTest {
 }
 ~~~
 
-Giải thích từng bước:
+Step-by-step explanation:
 
-1. **@SpringBootTest(webEnvironment = MOCK)** nạp application context nhưng không khởi động HTTP server thật.
-2. **@Autowired ApplicationContext** lấy context đã chứa controller, WebFlux infrastructure và SecurityWebFilterChain.
-3. **bindToApplicationContext(applicationContext)** dựng mock WebTestClient dựa trên context.
-4. **apply(springSecurity())** gắn WebFlux security chain vào mock exchange.
-5. **configureClient().build()** hoàn tất client để các test dùng chung.
+1. **@SpringBootTest(webEnvironment = MOCK)** loads the application context without starting a real HTTP server.
+2. **@Autowired ApplicationContext** retrieves the context containing controllers, WebFlux infrastructure, and SecurityWebFilterChain.
+3. **bindToApplicationContext(applicationContext)** builds a mock WebTestClient based on the context.
+4. **apply(springSecurity())** attaches the WebFlux security chain to the mock exchange.
+5. **configureClient().build()** finalizes the client for tests to share.
 
-Với cách dựng thủ công này, không cần **@AutoConfigureWebTestClient** để Spring Boot tự inject một client. Test tự tạo client trong **@BeforeEach**. Nếu dùng **@WebFluxTest** thay vì **@SpringBootTest**, cần bảo đảm cấu hình bảo mật và các bean phụ thuộc được đưa vào slice bằng **@Import** hoặc cơ chế cấu hình phù hợp.
+With this manual setup, **@AutoConfigureWebTestClient** is not needed for Spring Boot to auto-inject a client. The test creates the client itself in **@BeforeEach**. If you use **@WebFluxTest** instead of **@SpringBootTest**, make sure the security configuration and dependent beans are brought into the slice via **@Import** or an appropriate configuration mechanism.
 
-## 6. Kiểm thử anonymous và HTTP Basic
+## 6. Testing Anonymous and HTTP Basic Requests
 
-HTTP Basic trong ví dụ cho phép kiểm tra credentials được gửi qua request. Dù là mock server, request vẫn chạy qua AuthenticationWebFilter và ReactiveUserDetailsService đã cấu hình.
+HTTP Basic in the example allows testing credentials sent in the request. Even though it is a mock server, the request still runs through AuthenticationWebFilter and the configured ReactiveUserDetailsService.
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -265,13 +265,13 @@ void invalidBasicCredentialsAreRejected() {
 }
 ~~~
 
-Các phương thức test này nằm trong **WebTestClientContextTest** ở mục trước, nơi client được dựng trong setUp(). Có thể bỏ import không dùng; việc dựng client đã gọi bindToApplicationContext qua WebTestClient.
+These test methods belong inside **WebTestClientContextTest** from the previous section, where client is built in setUp(). Unused imports can be removed; building the client already invokes bindToApplicationContext via WebTestClient.
 
-**Điểm quan trọng:** **setBasicAuth(...)** gửi credentials vào request. Spring Security vẫn phải xác minh username/password qua AuthenticationManager và ReactiveUserDetailsService. Đây là test xác thực bằng credentials trong mock pipeline, khác với việc gắn một Authentication giả lập bằng mockUser().
+**Key point:** **setBasicAuth(...)** sends credentials on the request. Spring Security still has to verify the username/password through AuthenticationManager and ReactiveUserDetailsService. This tests credential authentication in the mock pipeline, which differs from attaching a simulated Authentication with mockUser().
 
-## 7. Dùng mockUser() cho kiểm thử authorization
+## 7. Using mockUser() for Authorization Testing
 
-Khi câu hỏi chỉ là “người dùng có role USER có truy cập được endpoint này không?”, có thể dùng **mockUser()**. Configurer này chuẩn bị SecurityContext cho mock exchange để test quy tắc authorization mà không cần lặp lại quá trình xác thực HTTP Basic.
+When the question is simply "can a user with role USER access this endpoint?", you can use **mockUser()**. This configurer prepares the SecurityContext for the mock exchange to test authorization rules without repeating the HTTP Basic authentication flow.
 
 ~~~java
 import static org.springframework.security.test.web.reactive.server.SecurityMockServerConfigurers.mockUser;
@@ -306,11 +306,11 @@ void mockAdminCanReadAdminEndpoint() {
 }
 ~~~
 
-**mockUser() không kiểm tra password, Basic header hoặc UserDetailsService.** Nó phù hợp với authorization test. Khi cần chứng minh credentials thực được xác minh, hãy dùng request HTTP Basic ở mục 6. Không dùng mockUser() để kết luận rằng login filter hoặc xác thực production đang hoạt động.
+**mockUser() does not check passwords, the Basic header, or UserDetailsService.** It is suitable for authorization tests. When you need to prove that real credentials are verified, use the HTTP Basic requests in section 6. Do not use mockUser() to conclude that login filters or production authentication are working.
 
-## 8. Kiểm thử CSRF cho request thay đổi trạng thái
+## 8. Testing CSRF for State-Changing Requests
 
-WebFlux security bật CSRF protection mặc định. Request POST /api/action thiếu token hợp lệ bị từ chối trước khi handler thực thi. Có thể dùng configurer **csrf()** của spring-security-test để thêm token cho mock request.
+WebFlux security enables CSRF protection by default. A POST /api/action request missing a valid token is rejected before the handler executes. You can use spring-security-test's **csrf()** configurer to add a token for the mock request.
 
 ~~~java
 import static org.springframework.security.test.web.reactive.server.SecurityMockServerConfigurers.csrf;
@@ -336,13 +336,13 @@ void postWithCsrfAndAuthenticatedUserIsAccepted() {
 }
 ~~~
 
-CSRF configurer tạo token test hợp lệ theo cơ chế Reactive. Trong ứng dụng thực tế, client cần gửi token theo cách mà ứng dụng cấu hình, thường là cookie/header hoặc form parameter. Nếu API dùng bearer token trong Authorization header do client chủ động đặt, chính sách CSRF có thể được cấu hình khác; hãy đánh giá dựa trên cách credentials được trình duyệt gửi.
+The CSRF configurer generates a valid test token using the Reactive mechanism. In a real application, the client must send the token as configured by the application, typically via a cookie/header or form parameter. If the API uses a bearer token in the Authorization header explicitly set by the client, the CSRF policy may be configured differently; evaluate based on how credentials are sent by the browser.
 
-## 9. Khi dùng bindToController hoặc WebFlux slice test
+## 9. When Using bindToController or WebFlux Slice Tests
 
-### bindToController không tự mang cấu hình security của context
+### bindToController does not automatically carry the context's security configuration
 
-Ví dụ:
+Example:
 
 ~~~java
 WebTestClient client = WebTestClient
@@ -350,51 +350,51 @@ WebTestClient client = WebTestClient
         .build();
 ~~~
 
-Client này kiểm thử controller được chỉ định. Nó không tự động nạp bean SecurityWebFilterChain từ application context. Nếu mục tiêu là kiểm tra bảo mật của ứng dụng, dùng bindToApplicationContext(...).apply(springSecurity()) hoặc tự dựng đầy đủ filter chain cần thiết.
+This client tests the specified controller. It does not automatically load the SecurityWebFilterChain bean from the application context. If the goal is to test the application's security, use bindToApplicationContext(...).apply(springSecurity()) or manually build the required filter chain.
 
-### @WebFluxTest cần import security configuration
+### @WebFluxTest requires importing security configuration
 
-**@WebFluxTest** chỉ nạp một phần cấu hình ứng dụng. Nếu cấu hình bảo mật không nằm trong slice, test có thể không thấy SecurityWebFilterChain hoặc UserDetailsService. Có thể đưa cấu hình cần thiết vào bằng **@Import(SecurityConfig.class)** và cung cấp mock/stub cho các bean ngoài phạm vi slice.
+**@WebFluxTest** loads only part of the application configuration. If the security configuration is not part of the slice, the test may not see SecurityWebFilterChain or UserDetailsService. You can bring in the required configuration with **@Import(SecurityConfig.class)** and provide mocks/stubs for beans outside the slice scope.
 
-Không nên thêm một cấu hình test mở toàn bộ endpoint chỉ để test controller, rồi dùng kết quả đó làm bằng chứng endpoint production được bảo vệ. Hãy kiểm tra đúng security configuration mà ứng dụng dự định triển khai.
+You should not add a test configuration that opens all endpoints just to test a controller and then use that result as evidence that production endpoints are protected. Test the actual security configuration the application intends to deploy.
 
-## 10. Những gì bindToApplicationContext không kiểm chứng
+## 10. What bindToApplicationContext Does Not Verify
 
-| Hạng mục | Có thể kiểm tra bằng mock context? | Cần HTTP server thật? |
+| Item | Testable with Mock Context? | Requires Real HTTP Server? |
 | --- | --- | --- |
-| Controller, RouterFunction | Có | Không bắt buộc |
-| WebFilter và SecurityWebFilterChain | Có, khi cấu hình đầy đủ | Không bắt buộc |
-| Authentication và authorization trong pipeline | Có | Không bắt buộc |
-| HTTP Basic header trong mock exchange | Có thể kiểm tra cách ứng dụng xử lý header | Cần server thật nếu kiểm tra connector/wire |
-| TCP socket và port binding | Không | Có |
-| TLS handshake và certificate | Không | Có |
-| Connector, compression và server-specific behavior | Không đầy đủ | Có |
-| Cookie qua HTTP connector và client cookie jar | Kiểm tra response logic được | Có nếu cần xác minh vận chuyển thực |
-| Reverse proxy/load balancer | Không | Có trong môi trường tích hợp tương ứng |
+| Controllers, RouterFunction | Yes | Not required |
+| WebFilters and SecurityWebFilterChain | Yes, when fully configured | Not required |
+| Authentication and authorization in the pipeline | Yes | Not required |
+| HTTP Basic header in mock exchange | Can test how the application handles the header | Real server needed to verify connector/wire |
+| TCP socket and port binding | No | Yes |
+| TLS handshake and certificate | No | Yes |
+| Connector, compression, and server-specific behavior | Not completely | Yes |
+| Cookies through HTTP connector and client cookie jar | Can test response logic | Yes if real transport needs verification |
+| Reverse proxy/load balancer | No | Yes in the corresponding integration environment |
 
-Mock context test là bằng chứng tốt cho WebFlux pipeline và security rules trong application context. Nó không chứng minh server thật đã khởi động, TLS đúng, cookie được browser xử lý đúng hay reverse proxy chuyển tiếp header chính xác. Khi cần những bằng chứng đó, bổ sung test bằng **@SpringBootTest(webEnvironment = RANDOM_PORT)** hoặc **bindToServer()**.
+Mock context tests provide strong evidence for the WebFlux pipeline and security rules in the application context. They do not prove that the real server starts, TLS is configured properly, cookies are handled properly by browsers, or reverse proxies forward headers accurately. When you need that evidence, add tests using **@SpringBootTest(webEnvironment = RANDOM_PORT)** or **bindToServer()**.
 
-## 11. Các lỗi thường gặp
+## 11. Common Pitfalls
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Anonymous vẫn truy cập endpoint cần xác thực | Chưa gọi apply(springSecurity()), context không có SecurityWebFilterChain hoặc matcher sai | Kiểm tra bean chain và mock client setup |
-| springSecurity() không tìm thấy chain | Test slice không import cấu hình WebFlux security | Dùng @Import hoặc @SpringBootTest phù hợp |
-| HTTP Basic luôn 401 | Sai username/password, UserDetailsService không được nạp hoặc password format không hợp lệ | Kiểm tra user bean và PasswordEncoder |
-| mockUser test 200 nhưng Basic credentials sai | mockUser bỏ qua xác minh credentials | Dùng test HTTP Basic riêng |
-| Role USER vẫn truy cập admin | Dùng nhầm authorities()/roles() hoặc matcher sai | Nhớ roles("ADMIN") tạo authority ROLE_ADMIN |
-| POST trả 403 dù user có role | Thiếu CSRF token | Dùng mutateWith(csrf()) trong test |
-| Controller không được tìm thấy | bindToController hoặc test slice không nạp handler mong muốn | Dùng đúng application context và mapping |
-| Mock test qua nhưng HTTP thật lỗi | Connector, port, TLS, cookie hoặc serialization | Thêm test RANDOM_PORT/bindToServer |
+| Anonymous user can still access authenticated endpoint | apply(springSecurity()) not called, context lacks SecurityWebFilterChain, or wrong matcher | Check the chain bean and mock client setup |
+| springSecurity() cannot find chain | Test slice does not import WebFlux security config | Use @Import or @SpringBootTest appropriately |
+| HTTP Basic always returns 401 | Wrong username/password, UserDetailsService not loaded, or invalid password format | Check the user bean and PasswordEncoder |
+| mockUser test returns 200 but Basic credentials fail | mockUser bypasses credential verification | Use a dedicated HTTP Basic test |
+| Role USER can access admin | Misused authorities()/roles() or wrong matcher | Remember roles("ADMIN") creates authority ROLE_ADMIN |
+| POST returns 403 even though user has role | Missing CSRF token | Use mutateWith(csrf()) in the test |
+| Controller not found | bindToController or test slice does not load the desired handler | Use the right application context and mappings |
+| Mock test passes but real HTTP fails | Connector, port, TLS, cookie, or serialization | Add RANDOM_PORT/bindToServer tests |
 
-## 12. Bài tập thực hành
+## 12. Hands-On Exercises
 
-1. Dựng client bằng bindToApplicationContext và springSecurity(). Gửi request anonymous tới /api/profile và xác minh 401.
-2. Gửi HTTP Basic credentials hợp lệ và không hợp lệ. So sánh kết quả authentication.
-3. Dùng mockUser().roles("USER") để đọc profile và gọi admin endpoint; xác minh lần lượt 200 và 403.
-4. Gửi POST /api/action không có CSRF token rồi thêm csrf(). So sánh response.
-5. Tạm bỏ apply(springSecurity()) trong một test riêng và quan sát vì sao kết quả không còn chứng minh SecurityWebFilterChain.
-6. Chuyển test sang @WebFluxTest, import SecurityConfig và UserDetailsService cần thiết; kiểm tra filter chain vẫn được áp dụng.
-7. Viết một test RANDOM_PORT riêng để so sánh cùng request qua HTTP connector thật.
+1. Build a client with bindToApplicationContext and springSecurity(). Send an anonymous request to /api/profile and verify 401.
+2. Send valid and invalid HTTP Basic credentials. Compare the authentication results.
+3. Use mockUser().roles("USER") to read the profile and call the admin endpoint; verify 200 and 403 respectively.
+4. Send POST /api/action without a CSRF token and then with csrf(). Compare the responses.
+5. Temporarily remove apply(springSecurity()) in a separate test and observe why the result no longer proves SecurityWebFilterChain.
+6. Switch the test to @WebFluxTest, import SecurityConfig and the required UserDetailsService; verify that the filter chain is still applied.
+7. Write a separate RANDOM_PORT test to compare the same requests through a real HTTP connector.
 
-Một WebTestClient được dựng từ application context có thể kiểm tra sâu controller, WebFilter và Spring Security WebFlux trong một pipeline thống nhất. Bằng chứng đáng tin cậy cần xác nhận **đúng context, đúng SecurityWebFilterChain, đúng cách gắn security vào client và đúng loại Authentication mà test muốn kiểm tra**. Khi phân biệt rõ mock principal với credentials thực, test sẽ cho biết chính xác ứng dụng đang bảo vệ endpoint ra sao.
+A WebTestClient built from the application context can deeply test controllers, WebFilters, and Spring Security WebFlux in a unified pipeline. Reliable evidence requires confirming **the right context, the right SecurityWebFilterChain, the right way of attaching security to the client, and the right type of Authentication the test intends to verify**. When you clearly separate mock principals from real credentials, tests tell you accurately how the application is protecting its endpoints.

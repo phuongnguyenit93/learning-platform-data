@@ -1,14 +1,14 @@
-# `ApplicationModules.verify()` kiểm tra những gì?
+# What Does `ApplicationModules.verify()` Check?
 
-Spring Modulith cung cấp `ApplicationModules.verify()` để kiểm tra các quy tắc kiến trúc của application module trong một ứng dụng Spring Boot. Phương thức này phân tích mô hình module đã được phát hiện từ package và các tham chiếu kiểu Java, sau đó kiểm tra những dependency có vi phạm ranh giới module hay không.
+Spring Modulith provides `ApplicationModules.verify()` to check the architectural rules of application modules in a Spring Boot application. This method analyzes the module model detected from packages and Java type references, then checks whether any dependencies violate module boundaries.
 
-Các kiểm tra cốt lõi tập trung vào ba nhóm: dependency cycle giữa các module, truy cập package nội bộ của module khác và dependency không nằm trong whitelist `allowedDependencies` khi module khai báo whitelist. Nhờ đó, nhóm phát triển có thể biến các quyết định về ranh giới nghiệp vụ, API công khai và hướng phụ thuộc thành kiểm tra tự động trong test suite.
+The core checks focus on three groups: dependency cycles between modules, access to another module's internal packages, and dependencies not listed in the `allowedDependencies` whitelist when a module declares one. As a result, the development team can turn decisions about business boundaries, public APIs, and dependency directions into automated checks in the test suite.
 
-Trong `SPRING_MODULITH_MODULE_MODEL`, `ApplicationModules.verify()` là bước xác minh cấu trúc modular monolith. Nó kiểm tra mô hình kiến trúc tĩnh của ứng dụng; các kiểm thử Spring context và kiểm thử nghiệp vụ vẫn cần thiết để xác nhận hành vi lúc chạy.
+In `SPRING_MODULITH_MODULE_MODEL`, `ApplicationModules.verify()` is the step that verifies the structure of a modular monolith. It checks the static architectural model of the application; Spring context tests and business tests are still required to confirm runtime behavior.
 
-## 1. `ApplicationModules` tạo mô hình trước khi verify
+## 1. `ApplicationModules` Builds the Model Before Verifying
 
-`ApplicationModules` đại diện cho mô hình các application module được phát hiện trong một ứng dụng. Bạn thường tạo mô hình từ lớp khởi chạy Spring Boot:
+`ApplicationModules` represents the model of application modules detected in an application. You typically create the model from the Spring Boot main application class:
 
 ```java
 import org.springframework.modulith.core.ApplicationModules;
@@ -16,39 +16,39 @@ import org.springframework.modulith.core.ApplicationModules;
 ApplicationModules modules = ApplicationModules.of(ShopApplication.class);
 ```
 
-Lớp `ShopApplication` cung cấp điểm bắt đầu để Spring Modulith xác định root package và phân tích các package thuộc ứng dụng. Detection strategy đang cấu hình quyết định package nào được nhận diện thành application module, ví dụ `direct-sub-packages` hoặc `explicitly-annotated`.
+The `ShopApplication` class provides the starting point for Spring Modulith to determine the root package and analyze the packages belonging to the application. The configured detection strategy determines which packages are recognized as application modules, for example `direct-sub-packages` or `explicitly-annotated`.
 
-Sau khi tạo mô hình, có thể xem danh sách module:
+After creating the model, you can inspect the list of modules:
 
 ```java
 modules.forEach(System.out::println);
 ```
 
-Sau đó gọi:
+Then invoke:
 
 ```java
 modules.verify();
 ```
 
-`verify()` kiểm tra các quy tắc trên mô hình đã tạo. Vì vậy, kết quả phụ thuộc vào root package, classpath được phân tích, detection strategy, package metadata và các tùy chọn loại trừ đã sử dụng khi tạo `ApplicationModules`.
+`verify()` checks the rules against the constructed model. Therefore, the result depends on the root package, the analyzed classpath, the detection strategy, package metadata, and any exclusion options used when creating `ApplicationModules`.
 
-## 2. Ba nhóm quy tắc chính
+## 2. Three Main Rule Groups
 
-Với cấu hình module thông thường, `ApplicationModules.verify()` kiểm tra những vấn đề kiến trúc quan trọng sau:
+With a standard module configuration, `ApplicationModules.verify()` checks the following key architectural concerns:
 
-| Nhóm kiểm tra | Câu hỏi được kiểm tra | Ví dụ vi phạm |
+| Check group | Question verified | Violation example |
 |---|---|---|
-| Acyclic dependencies | Các module có tạo thành chu kỳ phụ thuộc không? | `order → inventory → catalog → order` |
-| Module encapsulation | Module có truy cập package nội bộ chưa được expose của module khác không? | `order` import `inventory.internal.InventoryRepository` trong khi `inventory` đóng |
-| Allowed dependencies | Dependency trực tiếp có nằm trong `allowedDependencies` đã khai báo không? | `order` chỉ cho phép `inventory` nhưng tham chiếu trực tiếp `payment` |
+| Acyclic dependencies | Do the modules form a dependency cycle? | `order → inventory → catalog → order` |
+| Module encapsulation | Does a module access an unexposed internal package of another module? | `order` imports `inventory.internal.InventoryRepository` while `inventory` is closed |
+| Allowed dependencies | Is a direct dependency in the declared `allowedDependencies`? | `order` only allows `inventory` but directly references `payment` |
 
-Các nhóm này bổ sung cho nhau. Một dependency có thể không tạo chu kỳ nhưng vẫn truy cập internal package. Một dependency có thể đi qua API công khai nhưng vẫn không nằm trong whitelist của consumer. `verify()` giúp phát hiện từng loại vi phạm trên cùng một mô hình.
+These groups complement one another. A dependency might not form a cycle yet still access an internal package. A dependency might go through a public API yet still be outside the consumer's whitelist. `verify()` helps detect each kind of violation on the same model.
 
-## 3. Kiểm tra dependency cycle giữa các module
+## 3. Checking Dependency Cycles Between Modules
 
-Đồ thị dependency giữa các application module là đồ thị có hướng. Nếu mã thuộc module `A` tham chiếu kiểu của module `B`, ta biểu diễn cạnh `A → B`.
+The dependency graph between application modules is a directed graph. If code in module `A` references a type in module `B`, we represent the edge `A → B`.
 
-Một đồ thị không có chu kỳ cho phép lần theo dependency mà không quay lại module bắt đầu. Ví dụ:
+An acyclic graph allows following dependencies without returning to the starting module. For example:
 
 ```mermaid
 flowchart LR
@@ -57,9 +57,9 @@ flowchart LR
     Order --> Payment["payment"]
 ```
 
-Đồ thị này không có đường đi quay lại module xuất phát, nên không tạo dependency cycle.
+This graph has no path returning to the starting module, so it does not form a dependency cycle.
 
-Ngược lại:
+Conversely:
 
 ```mermaid
 flowchart LR
@@ -68,15 +68,15 @@ flowchart LR
     Catalog --> Order
 ```
 
-Chuỗi `order → inventory → catalog → order` là một chu kỳ. Chu kỳ có thể gồm hai module hoặc kéo dài qua nhiều module. `verify()` kiểm tra đồ thị module và báo lỗi nếu phát hiện dependency cycle.
+The chain `order → inventory → catalog → order` is a cycle. A cycle can involve two modules or span multiple modules. `verify()` inspects the module graph and fails if it detects a dependency cycle.
 
-Chu kỳ ở đây là quan hệ giữa application module, không nhất thiết là circular dependency giữa hai Spring bean. Ví dụ, một kiểu DTO trong `catalog` tham chiếu kiểu thuộc `order` cũng có thể tạo cạnh kiến trúc, dù không có service nào inject ngược nhau.
+A cycle here is a relationship between application modules, not necessarily a circular dependency between two Spring beans. For example, a DTO type in `catalog` referencing a type in `order` can also create an architectural edge, even if no services inject each other.
 
-## 4. Kiểm tra truy cập package nội bộ
+## 4. Checking Access to Internal Packages
 
-Một application module mặc định là closed. Package gốc của module là API package mặc định; package con chưa được công bố thuộc phần nội bộ.
+An application module is closed by default. The module's root package is the default API package; unexposed sub-packages belong to the internal part.
 
-Ví dụ module `inventory`:
+For example, the `inventory` module:
 
 ```text
 com.example.shop.inventory
@@ -86,7 +86,7 @@ com.example.shop.inventory
     └── InventoryRepository.java
 ```
 
-Module `order` nên tham chiếu `InventoryAvailability` ở package gốc. Nếu nó import trực tiếp `InventoryRepository` từ `inventory.internal`, `verify()` sẽ phát hiện truy cập package nội bộ khi `inventory` là closed và package đó chưa được expose.
+The `order` module should reference `InventoryAvailability` in the root package. If it directly imports `InventoryRepository` from `inventory.internal`, `verify()` will detect internal package access when `inventory` is closed and that package has not been exposed.
 
 ```java
 package com.example.shop.order.internal;
@@ -103,22 +103,22 @@ class PlaceOrderService {
 }
 ```
 
-Lớp `InventoryRepository` có thể được khai báo `public` và Java compiler vẫn cho phép import. Tuy nhiên, Java visibility không thay thế encapsulation của Spring Modulith. Một kiểu `public` trong package nội bộ vẫn không tự động trở thành public API của module.
+The `InventoryRepository` class may be declared `public`, and the Java compiler will still allow the import. However, Java visibility does not replace Spring Modulith encapsulation. A `public` type in an internal package still does not automatically become part of the module's public API.
 
-Quy tắc này áp dụng cho mọi package con chưa được expose, không chỉ package có tên `internal`. Các package như `persistence`, `repository`, `application` hoặc `adapter` cũng là nội bộ nếu nằm dưới module closed và không có metadata công bố.
+This rule applies to every unexposed sub-package, not only packages named `internal`. Packages such as `persistence`, `repository`, `application`, or `adapter` are also internal if they sit under a closed module without exposure metadata.
 
-## 5. Named Interface được tính là API được expose
+## 5. Named Interfaces Count as Exposed APIs
 
-Nếu module cần chia sẻ một package con, có thể công bố package đó bằng `@NamedInterface`.
+If a module needs to share a sub-package, it can expose that package using `@NamedInterface`.
 
-Provider `inventory` đánh dấu package `spi`:
+The provider `inventory` annotates the `spi` package:
 
 ```java
 @org.springframework.modulith.NamedInterface("spi")
 package com.example.shop.inventory.spi;
 ```
 
-Kiểu được chia sẻ nằm trong package này:
+The shared type resides in this package:
 
 ```java
 package com.example.shop.inventory.spi;
@@ -129,7 +129,7 @@ public interface StockReservation {
 }
 ```
 
-Module consumer có thể tham chiếu named interface đó. Nếu dùng whitelist, khai báo:
+A consumer module can reference that named interface. If using a whitelist, declare:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -138,15 +138,15 @@ Module consumer có thể tham chiếu named interface đó. Nếu dùng whiteli
 package com.example.shop.order;
 ```
 
-Khi provider đã công bố `spi`, dependency tới các kiểu thuộc named interface này không bị xem là truy cập package nội bộ. Các package con khác chưa được công bố vẫn được bảo vệ.
+Once the provider has exposed `spi`, dependencies on types belonging to this named interface are not treated as internal package access. Other unexposed sub-packages remain protected.
 
-`@NamedInterface` không tạo application module mới. Nó mở một bề mặt API có tên bên trong module provider.
+`@NamedInterface` does not create a new application module. It opens a named API surface inside the provider module.
 
-## 6. Kiểm tra `allowedDependencies`
+## 6. Checking `allowedDependencies`
 
-Module có thể khai báo whitelist để giới hạn những module hoặc named interface mà nó được phép phụ thuộc trực tiếp. Whitelist được đặt ở phía consumer trong `@ApplicationModule`.
+A module can declare a whitelist to restrict which modules or named interfaces it is allowed to depend on directly. The whitelist is placed on the consumer side in `@ApplicationModule`.
 
-Ví dụ `order` chỉ được phép sử dụng API package gốc của `inventory` và named interface `processing` của `payment`:
+For example, `order` is only allowed to use the root package API of `inventory` and the `processing` named interface of `payment`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -158,22 +158,22 @@ Ví dụ `order` chỉ được phép sử dụng API package gốc của `inven
 package com.example.shop.order;
 ```
 
-Nếu mã của `order` tạo dependency trực tiếp tới `catalog`, dependency đó không nằm trong whitelist và sẽ bị kiểm tra báo vi phạm.
+If code in `order` creates a direct dependency on `catalog`, that dependency is not in the whitelist and will be reported as a violation by the check.
 
-Một số cú pháp thường dùng:
+Some commonly used syntaxes:
 
-| Giá trị | Phạm vi được cho phép |
+| Value | Allowed scope |
 |---|---|
-| `"inventory"` | API package gốc của module `inventory` |
-| `"inventory::spi"` | Named interface `spi` của `inventory` |
-| `"inventory::*"` | Tất cả named interface của `inventory`, không gồm API package gốc |
-| `"inventory::**"` | API package gốc và tất cả named interface của `inventory` |
+| `"inventory"` | Root package API of module `inventory` |
+| `"inventory::spi"` | Named interface `spi` of `inventory` |
+| `"inventory::*"` | All named interfaces of `inventory`, excluding the root package API |
+| `"inventory::**"` | Root package API and all named interfaces of `inventory` |
 
-Nếu module không khai báo `allowedDependencies`, thuộc tính này không tạo whitelist tường minh để giới hạn dependency. Các quy tắc khác như encapsulation và dependency cycle vẫn được kiểm tra.
+If a module does not declare `allowedDependencies`, this attribute does not create an explicit whitelist to restrict dependencies. Other rules such as encapsulation and dependency cycles are still checked.
 
-## 7. Dependency bắc cầu không phải dependency trực tiếp
+## 7. Transitive Dependencies Are Not Direct Dependencies
 
-Giả sử đồ thị:
+Consider the graph:
 
 ```mermaid
 flowchart LR
@@ -182,15 +182,15 @@ flowchart LR
     Catalog --> Pricing["pricing"]
 ```
 
-Nếu `order` chỉ tham chiếu trực tiếp `inventory`, thì `catalog` và `pricing` là dependency bắc cầu qua các module trung gian. Whitelist của `order` không cần liệt kê `catalog` và `pricing` chỉ vì chúng xuất hiện trong đường đi gián tiếp.
+If `order` only directly references `inventory`, then `catalog` and `pricing` are transitive dependencies through intermediate modules. The whitelist of `order` does not need to list `catalog` and `pricing` merely because they appear in an indirect path.
 
-Nếu mã `order` bắt đầu tham chiếu trực tiếp kiểu thuộc `catalog`, đồ thị có thêm cạnh `order → catalog`. Dependency mới phải được đánh giá theo whitelist và ý định kiến trúc của `order`.
+If `order` code starts directly referencing types in `catalog`, the graph gains a new edge `order → catalog`. The new dependency must be evaluated against `order`'s whitelist and architectural intent.
 
-Điều này giúp `allowedDependencies` phản ánh các quan hệ trực tiếp mà module thực sự sử dụng. Nó không phải danh sách mọi module có thể đi tới từ module hiện tại.
+This ensures `allowedDependencies` reflects the direct relationships a module actually uses. It is not a list of every module reachable from the current module.
 
-## 8. Viết kiểm thử kiến trúc với `ApplicationModules.verify()`
+## 8. Writing Architectural Tests with `ApplicationModules.verify()`
 
-Thông thường, gọi `verify()` trong một JUnit test để mỗi lần chạy test suite đều kiểm tra ranh giới module:
+Typically, `verify()` is called in a JUnit test so that every run of the test suite checks module boundaries:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -205,13 +205,13 @@ class ModularityTests {
 }
 ```
 
-Nếu mô hình vi phạm một hoặc nhiều quy tắc, lời gọi `verify()` làm test thất bại và báo các vi phạm kiến trúc được phát hiện. Hãy xem thông báo lỗi để xác định module nguồn, module đích và kiểu hoặc package gây ra dependency.
+If the model violates one or more rules, the `verify()` call fails the test and reports the detected architectural violations. Inspect the error message to identify the source module, target module, and the type or package causing the dependency.
 
-Có thể đặt test này trong test source set của ứng dụng. Vì đây là kiểm tra mô hình code, nó thường không cần khởi động toàn bộ Spring `ApplicationContext`.
+You can place this test in the application's test source set. Because this is a code model check, it normally does not need to start the full Spring `ApplicationContext`.
 
-### Tổ chức test dùng chung
+### Organizing Shared Test Helpers
 
-Nếu có nhiều test cần cùng mô hình, có thể tạo một helper:
+If multiple tests need the same model, you can create a helper:
 
 ```java
 final class ModuleArchitecture {
@@ -225,7 +225,7 @@ final class ModuleArchitecture {
 }
 ```
 
-Test vẫn gọi:
+The test still calls:
 
 ```java
 @Test
@@ -234,68 +234,68 @@ void verifiesModuleStructure() {
 }
 ```
 
-Hãy dùng cùng một root application class và cùng cấu hình detection/exclusion có chủ đích. Nếu các test vô tình phân tích những root package hoặc phạm vi classpath khác nhau, chúng có thể kiểm tra các mô hình khác nhau.
+Use the same root application class and the same intentional detection/exclusion configuration. If tests accidentally analyze different root packages or classpath scopes, they may verify different models.
 
-## 9. Đọc và xử lý lỗi verification
+## 9. Reading and Handling Verification Failures
 
-Khi `verify()` thất bại, không nên vội thêm `OPEN`, mở rộng whitelist hoặc loại trừ package. Trước hết, xác định loại vi phạm.
+When `verify()` fails, do not rush to add `OPEN`, widen the whitelist, or exclude packages. First, identify the type of violation.
 
-| Dấu hiệu | Câu hỏi cần kiểm tra | Hướng xử lý thường gặp |
+| Symptom | Question to check | Common resolution |
 |---|---|---|
-| Dependency cycle | Đường đi nào quay lại module ban đầu? | Loại bỏ cạnh ngược, chuyển hợp đồng về đúng module sở hữu hoặc dùng event phù hợp |
-| Access to internal package | Consumer đang tham chiếu package con nào của provider? | Chuyển sang API package gốc hoặc expose đúng package bằng `@NamedInterface` |
-| Dependency not allowed | Consumer tạo dependency trực tiếp tới module nào ngoài whitelist? | Xem dependency có chủ đích không; nếu có, khai báo đúng module/interface được phép |
-| Named interface không khớp | Provider đã đánh dấu đúng package và tên interface chưa? | Kiểm tra `package-info.java`, tên `@NamedInterface` và identifier module |
+| Dependency cycle | Which path loops back to the starting module? | Remove the back edge, move the contract to the proper owning module, or use an appropriate event |
+| Access to internal package | Which sub-package of the provider is the consumer referencing? | Switch to the root API package or expose the right package with `@NamedInterface` |
+| Dependency not allowed | Which module outside the whitelist does the consumer directly depend on? | Check whether the dependency is intentional; if so, declare the permitted module/interface |
+| Named interface mismatch | Has the provider annotated the right package and interface name? | Check `package-info.java`, the `@NamedInterface` name, and the module identifier |
 
-Khi có nhiều lỗi, hãy sửa theo nguyên nhân kiến trúc. Một thay đổi có thể làm mất nhiều vi phạm cùng lúc, nhưng cũng có thể làm lộ ra dependency khác trước đó bị che bởi lỗi đầu tiên.
+When multiple errors appear, fix them according to the architectural root cause. A single change can eliminate multiple violations at once, but it can also reveal another dependency previously masked by the first error.
 
-## 10. Những gì `verify()` không kiểm tra
+## 10. What `verify()` Does Not Check
 
-`ApplicationModules.verify()` là kiểm tra kiến trúc tĩnh ở cấp application module. Nó không thay thế toàn bộ các loại test khác.
+`ApplicationModules.verify()` is a static architectural check at the application module level. It does not replace all other types of tests.
 
-| Nội dung | `ApplicationModules.verify()` có xác nhận không? | Kiểm tra phù hợp |
+| Aspect | Does `ApplicationModules.verify()` confirm it? | Appropriate check |
 |---|---:|---|
-| Dependency cycle giữa application module | Có | `ApplicationModules.verify()` |
-| Truy cập package nội bộ trái quy tắc | Có | `ApplicationModules.verify()` |
-| Dependency không nằm trong whitelist đã khai báo | Có | `ApplicationModules.verify()` |
-| Spring bean được component scan và đăng ký thành công | Không | Spring context test |
-| Constructor injection tìm được bean phù hợp lúc chạy | Không | `@SpringBootTest` hoặc context test |
-| Business rule cho kết quả đúng | Không | Unit test hoặc integration test nghiệp vụ |
-| Repository truy cập database đúng | Không | Persistence/integration test |
-| HTTP endpoint hoạt động đúng | Không | Web integration test |
-| Dependency thư viện Maven/Gradle được phân giải đúng | Không | Build tool và dependency checks |
+| Dependency cycles between application modules | Yes | `ApplicationModules.verify()` |
+| Unauthorized access to internal packages | Yes | `ApplicationModules.verify()` |
+| Dependencies outside the declared whitelist | Yes | `ApplicationModules.verify()` |
+| Spring beans are component-scanned and registered successfully | No | Spring context test |
+| Constructor injection finds a matching bean at runtime | No | `@SpringBootTest` or context test |
+| Business rules produce the correct result | No | Unit test or business integration test |
+| Repositories access the database properly | No | Persistence/integration test |
+| HTTP endpoints work properly | No | Web integration test |
+| Maven/Gradle library dependencies resolve properly | No | Build tool and dependency checks |
 
-Ví dụ, `verify()` có thể chấp nhận một dependency kiến trúc hợp lệ tới interface `InventoryAvailability`, nhưng Spring context vẫn có thể khởi động thất bại nếu không có bean nào implement interface đó. Ngược lại, Spring có thể inject bean thành công dù module consumer đang import một internal package trái quy tắc; context test không thay thế module verification.
+For example, `verify()` may accept a valid architectural dependency on the `InventoryAvailability` interface, yet the Spring context can still fail to start if no bean implements that interface. Conversely, Spring can inject a bean successfully even when a consumer module imports a disallowed internal package; a context test does not replace module verification.
 
-## 11. Phạm vi mô hình ảnh hưởng tới kết quả
+## 11. Model Scope Affects the Results
 
-`verify()` chỉ kiểm tra các module và kiểu Java có mặt trong mô hình `ApplicationModules` đã tạo. Do đó, cần thiết lập đúng phạm vi phân tích:
+`verify()` only checks the modules and Java types present in the constructed `ApplicationModules` model. Therefore, you need to configure the analysis scope accurately:
 
-- **Root application class:** chọn lớp ứng dụng đúng để xác định root package.
-- **Detection strategy:** dùng chiến lược phù hợp với cách tổ chức package, ví dụ `direct-sub-packages` hoặc `explicitly-annotated`.
-- **Package metadata:** bảo đảm `@ApplicationModule` và `@NamedInterface` được khai báo đúng package và được biên dịch.
-- **Classpath:** các lớp cần kiểm tra phải hiện diện trong phạm vi classpath được phân tích.
-- **Ignored predicate:** nếu truyền predicate loại trừ class/package vào `ApplicationModules.of(...)`, các kiểu khớp predicate không tham gia inspection.
+- **Root application class:** choose the right application class to determine the root package.
+- **Detection strategy:** use a strategy matching how packages are organized, such as `direct-sub-packages` or `explicitly-annotated`.
+- **Package metadata:** ensure `@ApplicationModule` and `@NamedInterface` are declared on the proper packages and compiled.
+- **Classpath:** the classes to verify must be present in the analyzed classpath scope.
+- **Ignored predicate:** if a predicate excluding classes/packages is passed to `ApplicationModules.of(...)`, matching types do not participate in inspection.
 
-Nếu một package không được phát hiện thành module hoặc một kiểu bị loại trừ khỏi inspection, `verify()` không thể bảo đảm các quan hệ bên trong phạm vi đó. Vì vậy, đừng xem test xanh là bằng chứng rằng mọi source file trong repository đã được kiểm tra; hãy xác nhận mô hình bao phủ đúng phần ứng dụng cần bảo vệ.
+If a package is not detected as a module or a type is excluded from inspection, `verify()` cannot guarantee relationships within that scope. Therefore, do not treat a passing test as proof that every source file in the repository has been verified; confirm that the model covers the exact part of the application you intend to protect.
 
-## 12. Phân biệt verification với các cơ chế khác
+## 12. Distinguishing Verification from Other Mechanisms
 
-Một số annotation và công cụ có tên hoặc mục đích gần nhau nhưng giải quyết vấn đề khác:
+Several annotations and tools have similar names or purposes but solve different problems:
 
-| Cơ chế | Vai trò |
+| Mechanism | Role |
 |---|---|
-| `ApplicationModules.of(...).verify()` | Kiểm tra cấu trúc và dependency giữa application module |
-| `@ApplicationModule` | Khai báo metadata, kiểu module và dependency được phép |
-| `@NamedInterface` | Công bố package con như một nhóm API có tên |
-| `@SpringBootTest` | Khởi tạo Spring context để kiểm tra bean wiring và cấu hình runtime |
-| ArchUnit rules | Tự định nghĩa các quy tắc kiến trúc bổ sung ngoài các quy tắc module có sẵn |
+| `ApplicationModules.of(...).verify()` | Verifies structure and dependencies between application modules |
+| `@ApplicationModule` | Declares module metadata, module type, and allowed dependencies |
+| `@NamedInterface` | Exposes a sub-package as a named API group |
+| `@SpringBootTest` | Initializes a Spring context to test bean wiring and runtime configuration |
+| ArchUnit rules | Defines custom architectural rules beyond the built-in module rules |
 
-`ApplicationModules.verify()` được xây dựng trên phân tích kiến trúc của Spring Modulith và ArchUnit. Nếu dự án cần quy tắc riêng, có thể bổ sung ArchUnit test riêng; không nên giả định `verify()` tự động hiểu mọi quy ước nội bộ mà nhóm chưa mô hình hóa.
+`ApplicationModules.verify()` is built on Spring Modulith's architectural analysis and ArchUnit. If a project needs custom rules, you can add dedicated ArchUnit tests; do not assume `verify()` automatically understands internal team conventions that have not been modeled.
 
-## 13. Ví dụ test kiến trúc kết hợp
+## 13. Combined Architecture Test Example
 
-Một test suite có thể đặt module verification cạnh các test khác:
+A test suite can place module verification alongside other tests:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -310,7 +310,7 @@ class ArchitectureTests {
 }
 ```
 
-Sau test kiến trúc, nhóm có thể bổ sung context test cho luồng tích hợp giữa các module:
+After the architectural test, the team can add a context test for integration flows across modules:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -321,49 +321,49 @@ class ApplicationContextTests {
 
     @Test
     void applicationContextStarts() {
-        // Context phải được tạo thành công trước khi test chạy.
+        // The context must be created successfully before the test runs.
     }
 }
 ```
 
-Hai test này có mục tiêu khác nhau: test đầu kiểm tra quan hệ module; test sau kiểm tra ứng dụng có thể khởi động với bean configuration hiện tại. Các test nghiệp vụ vẫn cần kiểm tra kết quả xử lý thực tế.
+These two tests have different goals: the first verifies module relationships; the second verifies that the application can start with the current bean configuration. Business tests are still needed to verify actual processing outcomes.
 
-## 14. Những nhầm lẫn thường gặp
+## 14. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 |---|---|
-| `verify()` chỉ kiểm tra dependency cycle | Nó còn kiểm tra truy cập internal package và dependency không được cho phép khi có whitelist. |
-| Chỉ cần code biên dịch là module boundary hợp lệ | Java compiler không kiểm tra đầy đủ quy tắc encapsulation của Spring Modulith. |
-| Lớp `public` trong package con luôn là public API | Package con chưa expose vẫn là internal của closed module. |
-| Có `allowedDependencies` nghĩa là được import mọi package của provider | Whitelist và API exposure là hai điều kiện riêng. |
-| Dependency bắc cầu phải được liệt kê trong whitelist | Whitelist tập trung vào dependency trực tiếp của module consumer. |
-| `verify()` khởi động Spring context | Đây là kiểm tra mô hình kiến trúc; dùng context test để kiểm tra bean wiring. |
-| Test verify xanh chứng minh nghiệp vụ đúng | Cần unit test và integration test cho business behavior. |
-| `verify()` kiểm tra mọi source file trong repository | Nó chỉ kiểm tra mô hình và phạm vi classpath được tạo; detection/exclusion ảnh hưởng phạm vi đó. |
-| Chuyển module thành `OPEN` là cách sửa mọi lỗi | Open thay đổi encapsulation; nó không sửa dependency cycle hoặc mọi vi phạm whitelist. |
+| `verify()` only checks dependency cycles | It also checks internal package access and disallowed dependencies when a whitelist is declared. |
+| Compiling code means module boundaries are valid | The Java compiler does not enforce Spring Modulith encapsulation rules. |
+| A `public` class in a sub-package is always public API | An unexposed sub-package remains internal to a closed module. |
+| Having `allowedDependencies` allows importing any package of the provider | Whitelisting and API exposure are two separate conditions. |
+| Transitive dependencies must be listed in the whitelist | The whitelist focuses on direct dependencies of the consumer module. |
+| `verify()` starts the Spring context | It is an architectural model check; use a context test to verify bean wiring. |
+| A passing verify test proves business logic is correct | Unit tests and integration tests are needed for business behavior. |
+| `verify()` checks every source file in the repository | It only checks the constructed model and classpath scope; detection/exclusions affect that scope. |
+| Changing a module to `OPEN` fixes every error | Open changes encapsulation; it does not fix dependency cycles or all whitelist violations. |
 
-## 15. Checklist đưa `ApplicationModules.verify()` vào dự án
+## 15. Checklist for Introducing `ApplicationModules.verify()` into a Project
 
-- [ ] Chọn đúng lớp ứng dụng làm root cho mô hình.
-- [ ] Xác nhận detection strategy nhận diện đúng các application module.
-- [ ] Kiểm tra package metadata của module và named interface.
-- [ ] Xem lại các ignored predicate nếu có loại trừ class/package.
-- [ ] Tạo một JUnit test gọi `ApplicationModules.of(...).verify()`.
-- [ ] Xác nhận không có dependency cycle giữa các module.
-- [ ] Xác nhận module không truy cập package nội bộ chưa expose của provider.
-- [ ] Xác nhận dependency trực tiếp tuân thủ `allowedDependencies` khi đã khai báo.
-- [ ] Sửa nguyên nhân kiến trúc thay vì nới quy tắc chỉ để test qua.
-- [ ] Bổ sung Spring context test để kiểm tra bean registration và injection.
-- [ ] Bổ sung unit/integration test cho business behavior và persistence khi cần.
-- [ ] Chạy kiểm tra trên phạm vi module đầy đủ trong CI.
+- [ ] Choose the right application class as the root for the model.
+- [ ] Confirm the detection strategy recognizes the application modules properly.
+- [ ] Check package metadata of modules and named interfaces.
+- [ ] Review ignored predicates if any classes/packages are excluded.
+- [ ] Create a JUnit test calling `ApplicationModules.of(...).verify()`.
+- [ ] Confirm there are no dependency cycles between modules.
+- [ ] Confirm modules do not access unexposed internal packages of providers.
+- [ ] Confirm direct dependencies comply with `allowedDependencies` when declared.
+- [ ] Fix architectural root causes instead of relaxing rules just to make tests pass.
+- [ ] Add Spring context tests to verify bean registration and injection.
+- [ ] Add unit/integration tests for business behavior and persistence as needed.
+- [ ] Run verification over the full module scope in CI.
 
-## 16. Kết luận
+## 16. Conclusion
 
-`ApplicationModules.verify()` kiểm tra các quy tắc kiến trúc cốt lõi của mô hình application module: dependency giữa các module không tạo chu kỳ, module không truy cập package nội bộ chưa được expose của module khác và dependency trực tiếp tuân thủ `allowedDependencies` khi whitelist được khai báo.
+`ApplicationModules.verify()` enforces the core architectural rules of the application module model: dependencies between modules do not form cycles, modules do not access unexposed internal packages of other modules, and direct dependencies comply with `allowedDependencies` when a whitelist is declared.
 
-Để kết quả đáng tin cậy, cần tạo mô hình từ đúng root application class, dùng detection strategy phù hợp và bảo đảm package metadata cùng classpath bao phủ phần code cần kiểm tra. Hãy đưa `verify()` vào test suite để bảo vệ ranh giới module qua các lần thay đổi. Đồng thời, dùng Spring context test và kiểm thử nghiệp vụ để xác nhận bean wiring, cấu hình runtime và hành vi ứng dụng — những điều mà kiểm tra kiến trúc tĩnh không thay thế được.
+For reliable results, build the model from the right root application class, use an appropriate detection strategy, and ensure package metadata and classpath cover the code that needs checking. Include `verify()` in your test suite to safeguard module boundaries across changes. At the same time, use Spring context tests and business tests to verify bean wiring, runtime configuration, and application behavior—things static architectural verification cannot replace.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)
 - [Spring Modulith — Fundamentals: Application Modules](https://docs.spring.io/spring-modulith/reference/fundamentals.html)

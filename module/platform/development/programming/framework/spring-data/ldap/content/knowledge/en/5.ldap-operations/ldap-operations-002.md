@@ -1,20 +1,20 @@
-# Search, Compare và đọc thông tin entry trong Spring Data LDAP
+# Search, Compare, and Reading Entry Data in Spring Data LDAP
 
-## 1. Ba nhu cầu đọc dữ liệu LDAP
+## 1. Three LDAP Data Reading Needs
 
-Trong **Spring Data LDAP**, ứng dụng Java giao tiếp với dịch vụ thư mục thông qua repository và `LdapTemplate` (thuộc Spring LDAP). Dữ liệu directory được tổ chức thành các **entry** có Distinguished Name (**DN**), các thuộc tính (`uid`, `cn`, `mail`, ...) và một hoặc nhiều `objectClass` xác định quy tắc schema.
+In **Spring Data LDAP**, a Java application communicates with a directory service through repositories and `LdapTemplate` (from Spring LDAP). Directory data is organized into **entries** with a Distinguished Name (**DN**), attributes (`uid`, `cn`, `mail`, ...), and one or more `objectClass` values that define schema rules.
 
-Khi xây dựng chức năng tìm nhân viên hoặc kiểm tra thành viên nhóm, ta thường gặp ba nhu cầu:
+When building features to look up employees or check group membership, you typically encounter three needs:
 
-1. **Search:** chưa biết DN chính xác; tìm các entry thỏa một filter trong phạm vi một nhánh.
-2. **Compare:** đã biết DN, thuộc tính và giá trị cần kiểm tra; muốn biết server đánh giá giá trị đó có khớp thuộc tính của entry hay không.
-3. **Đọc entry theo DN:** đã biết chính xác DN và muốn lấy các thuộc tính cần thiết của entry đó.
+1. **Search:** the exact DN is not yet known; find entries matching a filter within a branch scope.
+2. **Compare:** the DN, attribute, and value to check are known; find out whether the server evaluates that value as matching the entry's attribute.
+3. **Reading an entry by DN:** the exact DN is known and you want to fetch the required attributes of that entry.
 
-Ba nhu cầu có điểm chung là đọc dữ liệu nhưng **đầu vào, đầu ra và quyền truy cập** khác nhau. Đặc biệt, trong giao thức LDAPv3 không có một thông điệp riêng mang tên `Read`; việc đọc entry cụ thể có thể được thực hiện qua **Search với scope `baseObject`**, hoặc được thư viện Java cung cấp dưới dạng API `lookup`.
+All three share the goal of reading data, but their **inputs, outputs, and access permissions** differ. Notably, in the LDAPv3 protocol there is no separate message named `Read`; reading a specific entry can be performed via a **Search with `baseObject` scope**, or is provided by Java libraries as a `lookup` API.
 
-### Cây directory minh họa
+### Illustrative Directory Tree
 
-Giả sử `ContextSource` của ứng dụng đã cấu hình base DN `dc=example,dc=org`:
+Suppose the application's `ContextSource` is configured with base DN `dc=example,dc=org`:
 
 ~~~text
 dc=example,dc=org
@@ -35,36 +35,36 @@ dc=example,dc=org
         └── uniqueMember: uid=alice,ou=people,dc=example,dc=org
 ~~~
 
-DN đầy đủ của Alice là `uid=alice,ou=people,dc=example,dc=org`. Khi dùng `LdapTemplate` với base được cấu hình ở trên, ta thường truyền DN **tương đối với base**, ví dụ `uid=alice,ou=people`. Trong lệnh `ldapsearch`/`ldapcompare`, truyền DN đầy đủ.
+Alice's full DN is `uid=alice,ou=people,dc=example,dc=org`. When using `LdapTemplate` with the base configured above, you usually pass the DN **relative to the base**, for example `uid=alice,ou=people`. In `ldapsearch`/`ldapcompare` commands, pass the full DN.
 
-## 2. Phân biệt Search, Compare và đọc theo DN
+## 2. Distinguishing Search, Compare, and Reading by DN
 
-| Tiêu chí | Search | Compare | Đọc theo DN (`lookup`) |
+| Criterion | Search | Compare | Read by DN (`lookup`) |
 | --- | --- | --- | --- |
-| Đầu vào | Base DN, scope, filter, thuộc tính trả về | Một DN, một tên thuộc tính, một giá trị cần so sánh | Một DN đã biết, danh sách thuộc tính muốn lấy |
-| Mục đích | Tìm một hoặc nhiều entry | Kiểm tra một assertion tại đúng một entry | Lấy dữ liệu của một entry |
-| Kết quả | Danh sách entry/thuộc tính khớp filter | `compareTrue`, `compareFalse` hoặc lỗi LDAP | Thuộc tính của entry hoặc lỗi khi entry không tồn tại |
-| Phạm vi | `OBJECT`, `ONELEVEL`, `SUBTREE` | Một DN cụ thể | Một DN cụ thể |
-| Khả năng đọc giá trị | Có, nhưng bị giới hạn bởi thuộc tính được yêu cầu và ACL | Không trả về giá trị thuộc tính | Có, theo thuộc tính được yêu cầu và ACL |
-| Công cụ | `LdapTemplate.search(...)`, repository | Lệnh `ldapcompare`, client triển khai Compare; tùy chọn Spring Security LDAP | `LdapTemplate.lookup(...)`, `lookupContext(...)` |
+| Input | Base DN, scope, filter, attributes to return | A DN, an attribute name, a value to compare | A known DN, list of attributes to retrieve |
+| Purpose | Find one or more entries | Verify an assertion on a single entry | Retrieve data of a single entry |
+| Result | List of entries/attributes matching the filter | `compareTrue`, `compareFalse`, or LDAP error | Entry attributes, or error if the entry does not exist |
+| Scope | `OBJECT`, `ONELEVEL`, `SUBTREE` | One specific DN | One specific DN |
+| Value readability | Yes, subject to requested attributes and ACLs | Does not return attribute values | Yes, per requested attributes and ACLs |
+| Tools | `LdapTemplate.search(...)`, repository | `ldapcompare` command, clients implementing Compare; optionally Spring Security LDAP | `LdapTemplate.lookup(...)`, `lookupContext(...)` |
 
-Không nên hiểu Compare là hàm `String.equals(...)` sau khi đọc thuộc tính. **LDAP Compare** do server đánh giá theo **equality matching rule của schema** cho loại thuộc tính tương ứng; ví dụ một số thuộc tính dùng phép so khớp không phân biệt chữ hoa/thường, nhưng điều này phụ thuộc schema.
+Do not think of Compare as calling `String.equals(...)` after reading an attribute. **LDAP Compare** is evaluated by the server according to the **schema's equality matching rule** for the corresponding attribute type; for instance, some attributes use case-insensitive matching, though this depends on the schema.
 
-## 3. Search: tìm entry bằng base DN, scope và filter
+## 3. Search: Finding Entries with Base DN, Scope, and Filter
 
-Một LDAP Search có các thành phần chính:
+An LDAP Search has these core components:
 
-- **Base DN:** điểm bắt đầu tìm, ví dụ `ou=people,dc=example,dc=org`.
-- **Scope:** `OBJECT` chỉ xét base; `ONELEVEL` xét con trực tiếp; `SUBTREE` xét cả base và mọi hậu duệ.
-- **Filter:** điều kiện lọc, ví dụ `(objectClass=inetOrgPerson)`, `(uid=alice)` hoặc `(&(objectClass=inetOrgPerson)(uid=alice))`.
-- **Attribute selection:** tên thuộc tính muốn lấy, ví dụ `uid`, `cn`, `mail`.
-- **Giới hạn:** giới hạn số kết quả, thời gian và các quy tắc được server cho phép.
+- **Base DN:** starting point for the search, e.g., `ou=people,dc=example,dc=org`.
+- **Scope:** `OBJECT` examines only the base; `ONELEVEL` examines direct children; `SUBTREE` examines both the base and all descendants.
+- **Filter:** filtering condition, e.g., `(objectClass=inetOrgPerson)`, `(uid=alice)`, or `(&(objectClass=inetOrgPerson)(uid=alice))`.
+- **Attribute selection:** attribute names to retrieve, e.g., `uid`, `cn`, `mail`.
+- **Limits:** limits on result count, time, and rules allowed by the server.
 
-Filter `(uid=alice)` mang ý nghĩa **tìm entry có thuộc tính `uid` khớp `alice`** trong phạm vi đã chọn. Filter này không tự xác định DN của Alice. Nếu dùng scope `ONELEVEL` tại `ou=people`, Carol ở sâu dưới `ou=interns` sẽ không được xét, cho dù filter của Carol khớp.
+The filter `(uid=alice)` means **find entries whose `uid` attribute matches `alice`** within the chosen scope. This filter does not itself determine Alice's DN. If `ONELEVEL` scope is used at `ou=people`, Carol located deeper under `ou=interns` will not be evaluated, even though Carol matches the filter.
 
-### 3.1. Tìm entry qua `LdapQueryBuilder`
+### 3.1. Finding Entries via `LdapQueryBuilder`
 
-Đoạn mã minh họa dùng `LdapTemplate` đã được Spring Boot hoặc ứng dụng cấu hình với LDAP `ContextSource`. Giả sử ứng dụng chạy Java 17 trở lên để sử dụng `record`.
+The illustrative snippet uses `LdapTemplate` already configured by Spring Boot or the application with an LDAP `ContextSource`. Assume the application runs on Java 17 or later to use `record`.
 
 ~~~java
 import java.util.List;
@@ -121,22 +121,22 @@ public class PeopleReader {
 }
 ~~~
 
-Với dữ liệu minh họa, `searchByUid("alice")` trả về danh sách chứa một `PersonView("alice", "Alice Nguyen", "alice@example.org")`, nếu tài khoản kết nối có quyền tìm và đọc các thuộc tính đó.
+With the sample data, `searchByUid("alice")` returns a list containing one `PersonView("alice", "Alice Nguyen", "alice@example.org")`, assuming the bound account has permission to search and read those attributes.
 
-Cần hiểu rõ:
+Keep in mind:
 
-- `LdapQueryBuilder` xây dựng filter từ các giá trị đầu vào và **escape giá trị** cho đúng cú pháp LDAP filter. Không tự viết `"(&(uid=" + suppliedUid + ")...)"` vì dễ gây LDAP injection.
-- Tên thuộc tính truyền vào `where(...)` phải do mã nguồn đáng tin cậy lựa chọn. Không cho người dùng tùy ý nhập tên thuộc tính để ghép vào query.
-- `attributes("uid", "cn", "mail")` chỉ yêu cầu các thuộc tính cần thiết. Không cần tải mọi thuộc tính của entry.
-- `.countLimit(100)` và `.timeLimit(3000)` là các giới hạn tìm kiếm tại client/API; server vẫn có thể áp dụng giới hạn thấp hơn, và search có thể phát sinh lỗi khi vượt hạn mức.
-- Vì kết quả Search là danh sách, **không được ngầm giả định chỉ có một entry**. Nếu nghiệp vụ đòi duy nhất, phải kiểm tra rõ số kết quả và xử lý cả trường hợp `0` hoặc nhiều hơn `1`.
-- Thứ tự kết quả do directory trả về không được mặc định là thứ tự mong muốn; dùng cơ chế sắp xếp được server hỗ trợ hoặc sắp xếp sau khi nhận dữ liệu nếu cần.
+- `LdapQueryBuilder` builds the filter from input values and **escapes values** for valid LDAP filter syntax. Never write `"(&(uid=" + suppliedUid + ")...)"` manually, as it invites LDAP injection.
+- Attribute names passed to `where(...)` must be chosen from trusted source code. Do not allow users to freely supply attribute names to splice into queries.
+- `attributes("uid", "cn", "mail")` requests only the needed attributes. There is no need to load every attribute of an entry.
+- `.countLimit(100)` and `.timeLimit(3000)` are client/API-side search limits; the server may still enforce lower limits, and a search can throw an error when limits are exceeded.
+- Because Search returns a list, **never implicitly assume there is only one entry**. If business logic requires uniqueness, explicitly check the result count and handle both `0` and greater than `1` cases.
+- The order of results returned by the directory is not guaranteed to be a desired order; use server-supported sorting or sort after receiving the data if needed.
 
-`AttributesMapper<T>` nhận các thuộc tính được server trả về và chuyển thành đối tượng Java. Bản thân nó **không cung cấp DN của entry** trong tham số `Attributes`; nếu cần DN trong kết quả, hãy dùng `ContextMapper<T>`/`DirContextOperations` hoặc API mapping entry phù hợp.
+`AttributesMapper<T>` receives the attributes returned by the server and converts them into a Java object. It **does not provide the entry's DN** in the `Attributes` parameter itself; if you need the DN in the result, use `ContextMapper<T>`/`DirContextOperations` or an appropriate entry-mapping API.
 
-### 3.2. Search với `SearchControls` thay vì query builder
+### 3.2. Searching with `SearchControls` Instead of the Query Builder
 
-Khi cần cấu hình trực tiếp JNDI SearchControls, có thể đặt đoạn mã sau trong một phương thức của lớp `PeopleReader` để dùng lại mapper `toPerson`:
+When you need to configure JNDI `SearchControls` directly, you can place the following snippet inside a method of `PeopleReader` to reuse the `toPerson` mapper:
 
 ~~~java
 import javax.naming.directory.SearchControls;
@@ -155,18 +155,18 @@ List<PeopleReader.PersonView> directPeople = ldapTemplate.search(
 );
 ~~~
 
-Nếu dùng cây ví dụ, ONELEVEL chỉ xét Alice và Bob; Carol nằm sâu thêm một cấp dưới `ou=interns`. `PeopleReader::toPerson` vẫn có thể trả `mail == null` nếu server không gửi `mail` vì yêu cầu chỉ lấy `uid` và `cn`.
+On the example tree, `ONELEVEL` evaluates only Alice and Bob; Carol is one level deeper under `ou=interns`. `PeopleReader::toPerson` can still return `mail == null` if the server does not send `mail` because the request asked only for `uid` and `cn`.
 
-Lưu ý: trong JNDI, `SearchControls.OBJECT_SCOPE` tương ứng `baseObject`, `ONELEVEL_SCOPE` tương ứng `singleLevel`, và `SUBTREE_SCOPE` tương ứng `wholeSubtree` của LDAPv3.
+Note: in JNDI, `SearchControls.OBJECT_SCOPE` corresponds to `baseObject`, `ONELEVEL_SCOPE` corresponds to `singleLevel`, and `SUBTREE_SCOPE` corresponds to `wholeSubtree` in LDAPv3.
 
-## 4. Đọc đúng một entry đã biết DN
+## 4. Reading a Single Entry with a Known DN
 
-Nếu ứng dụng đã lưu DN của Alice, không cần tìm cả nhánh bằng UID. API `lookup(...)` của `LdapTemplate` cho phép truy xuất trực tiếp entry và ánh xạ các thuộc tính.
+If the application already stores Alice's DN, there is no need to search the entire branch by UID. `LdapTemplate`'s `lookup(...)` API lets you fetch the entry directly and map its attributes.
 
 ~~~java
 import javax.naming.ldap.LdapName;
 
-// Giả sử đoạn mã nằm trong PeopleReader:
+// Assume this code resides in PeopleReader:
 public PersonView readByDn() throws Exception {
     return ldapTemplate.lookup(
         new LdapName("uid=alice,ou=people"),
@@ -176,9 +176,9 @@ public PersonView readByDn() throws Exception {
 }
 ~~~
 
-Kết quả ví dụ: `PersonView("alice", "Alice Nguyen", "alice@example.org")`.
+Example result: `PersonView("alice", "Alice Nguyen", "alice@example.org")`.
 
-Để lấy đối tượng chứa cả thông tin ngữ cảnh entry, dùng:
+To retrieve an object containing the entry's context information as well, use:
 
 ~~~java
 import org.springframework.ldap.core.DirContextOperations;
@@ -190,13 +190,13 @@ String displayName = alice.getStringAttribute("cn");
 String[] classes = alice.getStringAttributes("objectClass");
 ~~~
 
-Ở ví dụ trên, `objectClass` là thuộc tính **đa trị**, nên sử dụng `getStringAttributes(...)` khi cần đọc toàn bộ giá trị thay vì giả định chỉ có một giá trị.
+In the example above, `objectClass` is a **multi-valued** attribute, so use `getStringAttributes(...)` when you need to read all values instead of assuming a single value.
 
-**Không tìm thấy entry** cần được xử lý riêng. `lookup` theo DN không tồn tại thường dẫn đến exception (được Spring LDAP chuyển đổi từ lỗi LDAP/JNDI, ví dụ `NameNotFoundException`), trong khi `search` với filter không khớp trên nhánh hợp lệ có thể trả một danh sách rỗng. Không nên bắt toàn bộ exception rồi biến thành “entry không tồn tại”: lỗi mạng, TLS, bind và ACL cần được báo khác.
+**Entry not found** must be handled distinctly. A `lookup` on a non-existent DN typically raises an exception (translated by Spring LDAP from LDAP/JNDI errors, such as `NameNotFoundException`), whereas a `search` with a non-matching filter on a valid branch returns an empty list. Do not catch all exceptions and turn them into "entry not found": network, TLS, bind, and ACL errors must be reported differently.
 
-### Đọc một entry theo đúng giao thức LDAP
+### Reading an Entry According to the LDAP Protocol
 
-Ở tầng giao thức, có thể xem thao tác đọc entry cụ thể là Search với:
+At the protocol layer, reading a specific entry can be viewed as a Search with:
 
 ~~~text
 base DN = uid=alice,ou=people,dc=example,dc=org
@@ -205,16 +205,16 @@ filter  = (objectClass=*)
 attrs   = uid, cn, mail
 ~~~
 
-Scope OBJECT **bao gồm chính entry base**, không bao gồm con của nó. Tuy nhiên, filter `(objectClass=*)` vẫn phải khớp entry; quyền truy cập và trạng thái tồn tại của entry cũng ảnh hưởng kết quả.
+`OBJECT` scope **includes the base entry itself**, excluding its children. However, the filter `(objectClass=*)` must still match the entry; access permissions and the entry's existence also affect the result.
 
-## 5. Compare: kiểm tra một giá trị mà không lấy thuộc tính
+## 5. Compare: Checking a Value Without Retrieving Attributes
 
-Trong LDAPv3, **CompareRequest** bao gồm:
+In LDAPv3, **CompareRequest** consists of:
 
-- `entry`: DN của entry muốn kiểm tra.
-- `ava`: cặp *attribute-value assertion*, gồm tên thuộc tính và giá trị cần so khớp.
+- `entry`: DN of the entry to check.
+- `ava`: an *attribute-value assertion* pair, consisting of the attribute name and the value to match.
 
-Ví dụ: DN `cn=reviewers,ou=groups,dc=example,dc=org`, thuộc tính `uniqueMember`, giá trị `uid=alice,ou=people,dc=example,dc=org`.
+Example: DN `cn=reviewers,ou=groups,dc=example,dc=org`, attribute `uniqueMember`, value `uid=alice,ou=people,dc=example,dc=org`.
 
 ~~~text
 CompareRequest:
@@ -223,16 +223,16 @@ CompareRequest:
   Value:     uid=alice,ou=people,dc=example,dc=org
 
 CompareResponse:
-  compareTrue     nếu giá trị assertion khớp theo equality matching rule
-  compareFalse    nếu assertion không khớp
-  LDAP error      nếu entry không tồn tại, không đủ quyền, lỗi schema...
+  compareTrue     if the assertion value matches according to the equality matching rule
+  compareFalse    if the assertion does not match
+  LDAP error      if the entry does not exist, insufficient permissions, schema error...
 ~~~
 
-`compareFalse` **không có nghĩa tương đương** với “DN không tồn tại”. Với DN sai, server có thể trả `noSuchObject`. Bên cạnh đó, quyền **compare** và quyền **read/search** có thể khác nhau theo ACL; phải thử với chính tài khoản bind của ứng dụng.
+`compareFalse` **does not mean the same thing** as "DN does not exist". For an invalid DN, the server may return `noSuchObject`. Furthermore, **compare** permissions and **read/search** permissions may differ under ACLs; always test with the application's actual bind account.
 
-### 5.1. Thử Compare trực tiếp bằng `ldapcompare`
+### 5.1. Testing Compare Directly with `ldapcompare`
 
-Công cụ `ldapcompare` của OpenLDAP cho phép gửi một LDAP Compare request:
+OpenLDAP's `ldapcompare` tool lets you send an LDAP Compare request:
 
 ~~~bash
 ldapcompare -x -H ldaps://ldap.example.org:636 \
@@ -241,21 +241,21 @@ ldapcompare -x -H ldaps://ldap.example.org:636 \
   "uniqueMember:uid=alice,ou=people,dc=example,dc=org"
 ~~~
 
-Trong ví dụ, `-W` yêu cầu nhập mật khẩu qua prompt; URL `ldaps://` giả định máy chủ hỗ trợ TLS và chứng chỉ đã được xác minh. Với dữ liệu ban đầu, kết quả so sánh kỳ vọng là `TRUE`; nếu thay Alice bằng Bob (không thuộc nhóm) thì kỳ vọng là `FALSE` trong điều kiện ACL cho phép.
+In this example, `-W` prompts for the password; the `ldaps://` URL assumes the server supports TLS and its certificate is verified. With the initial data, the expected comparison result is `TRUE`; replacing Alice with Bob (not a member of the group) is expected to return `FALSE`, provided ACLs allow it.
 
-Giá trị assertion có thể chứa ký tự đặc biệt; ở chương trình Java, hãy để thư viện LDAP tạo request và encode đúng kiểu dữ liệu. Đừng tự ghép các giá trị nhạy cảm vào câu lệnh shell.
+Assertion values may contain special characters; in Java programs, let the LDAP library construct the request and encode data types properly. Never interpolate sensitive values directly into shell commands.
 
-### 5.2. Java API: phân biệt Compare native với Search kiểm tra điều kiện
+### 5.2. Java API: Distinguishing Native Compare from Condition-Checking Search
 
-Trong **Spring LDAP `LdapTemplate`**, các API đọc phổ biến là `search(...)`, `lookup(...)` và `lookupContext(...)`; `LdapTemplate` không cung cấp lời gọi `compare(dn, attribute, value)` như một phương thức chuẩn của chính nó.
+In **Spring LDAP `LdapTemplate`**, the common read APIs are `search(...)`, `lookup(...)`, and `lookupContext(...)`; `LdapTemplate` does not provide a `compare(dn, attribute, value)` call as a standard method of its own.
 
-Nếu ứng dụng có tích hợp **Spring Security LDAP**, lớp `SpringSecurityLdapTemplate` có phương thức `compare(String dn, String attributeName, Object value)` để thực hiện LDAP Compare:
+If the application integrates **Spring Security LDAP**, the `SpringSecurityLdapTemplate` class provides `compare(String dn, String attributeName, Object value)` to perform an LDAP Compare:
 
 ~~~java
 import org.springframework.ldap.core.ContextSource;
 import org.springframework.security.ldap.SpringSecurityLdapTemplate;
 
-// Yêu cầu dependency spring-security-ldap.
+// Requires the spring-security-ldap dependency.
 SpringSecurityLdapTemplate securityLdap =
     new SpringSecurityLdapTemplate(contextSource);
 
@@ -266,9 +266,9 @@ boolean matches = securityLdap.compare(
 );
 ~~~
 
-Trong ví dụ, `contextSource` là bean `ContextSource` đã cấu hình cùng base DN `dc=example,dc=org`. Mã minh họa này dùng **API của Spring Security LDAP**, không tự có trong dự án chỉ thêm Spring Data LDAP. Cần chọn phiên bản Spring Security tương thích với Spring LDAP đang sử dụng.
+In this example, `contextSource` is a `ContextSource` bean already configured with base DN `dc=example,dc=org`. This snippet uses the **Spring Security LDAP API**, which is not present automatically in a project that only adds Spring Data LDAP. Choose a Spring Security version compatible with the Spring LDAP version in use.
 
-Nếu chỉ có `LdapTemplate`, có thể kiểm tra điều kiện **bằng một Search với scope OBJECT**, nhưng đó vẫn là **SearchRequest**, không phải CompareRequest:
+If only `LdapTemplate` is available, you can test the condition **with an OBJECT-scoped Search**, though that is still a **SearchRequest**, not a CompareRequest:
 
 ~~~java
 import org.springframework.ldap.query.LdapQuery;
@@ -280,27 +280,27 @@ public boolean containsMember(String memberFullDn) {
     LdapQuery q = query()
         .base("cn=reviewers,ou=groups")
         .searchScope(SearchScope.OBJECT)
-        .attributes("1.1") // Chỉ kiểm tra khớp, không yêu cầu thuộc tính.
+        .attributes("1.1") // Only checks for a match, requests no attributes.
         .where("uniqueMember").is(memberFullDn);
 
     return !ldapTemplate.search(q, attrs -> Boolean.TRUE).isEmpty();
 }
 ~~~
 
-Selector đặc biệt `"1.1"` theo LDAPv3 nghĩa là không yêu cầu bất kỳ thuộc tính nào. Đoạn mã chỉ dựa trên việc Search trả entry khớp, không sử dụng thuộc tính của nó. Hai cách có thể cùng trả `true` trong ví dụ thuận lợi nhưng **không tương đương về giao thức, lỗi và phân quyền**:
+The special selector `"1.1"` in LDAPv3 means requesting no attributes at all. The snippet relies solely on Search returning a matching entry, without using its attributes. Both approaches may return `true` in a favorable example, yet **they are not equivalent in protocol, error handling, or authorization**:
 
-- Compare trả `compareTrue`/`compareFalse` hoặc lỗi; Search trả danh sách entry khớp hoặc lỗi.
-- ACL cho Compare và Search có thể khác nhau.
-- Search vẫn dùng filter/scope và có các giới hạn tìm kiếm; Compare nhắm đúng DN.
-- Nếu `search` bị từ chối do không có quyền tìm kiếm, không được suy diễn người dùng không thuộc nhóm.
+- Compare returns `compareTrue`/`compareFalse` or an error; Search returns a list of matching entries or an error.
+- ACLs for Compare and Search may differ.
+- Search still uses filters/scope and is subject to search limits; Compare targets the exact DN.
+- If `search` is denied due to lacking search permission, you must not infer that the user does not belong to the group.
 
-**Không dùng Compare để tự kiểm tra mật khẩu người dùng** chỉ vì không phải tải giá trị mật khẩu. Hành vi LDAP Compare với thuộc tính password phụ thuộc directory, cách băm và chính sách server; với ứng dụng đăng nhập, nên dùng cơ chế **bind authentication** hoặc Spring Security LDAP được cấu hình phù hợp.
+**Do not use Compare to verify user passwords yourself** merely to avoid fetching the password value. LDAP Compare behavior on password attributes depends on the directory, hashing scheme, and server policy; for application login, use **bind authentication** or properly configured Spring Security LDAP.
 
-## 6. Đọc entry và ánh xạ đối tượng trong Spring Data LDAP
+## 6. Reading Entries and Mapping Objects in Spring Data LDAP
 
-`LdapTemplate` thích hợp khi cần kiểm soát chi tiết các thành phần của query hoặc đọc thuộc tính động. Khi đã ánh xạ entry sang POJO, **Spring Data LDAP repository** có thể biểu diễn những trường hợp đọc quen thuộc dưới dạng truy vấn repository.
+`LdapTemplate` is suitable when you need fine-grained control over query components or need to read dynamic attributes. Once entries are mapped to POJOs, **Spring Data LDAP repositories** can express familiar read cases as repository queries.
 
-Ví dụ cấu trúc ánh xạ cơ bản:
+Basic mapping structure example:
 
 ~~~java
 import javax.naming.Name;
@@ -325,26 +325,26 @@ public class PersonEntry {
     @Attribute(name = "mail")
     private String email;
 
-    // Constructor không tham số, getter/setter theo cơ chế mapping đang dùng.
+    // No-arg constructor, getters/setters per the mapping mechanism in use.
 }
 ~~~
 
-Repository có thể đọc theo DN qua API repository phù hợp và tìm entry theo thuộc tính qua phương thức truy vấn dẫn xuất, ví dụ `findByUid(String uid)`, khi entity và repository được cấu hình đúng. Việc repository thực hiện tìm kiếm vẫn chịu **schema, base DN, scope, filter và ACL** của directory; tên method không chứng minh rằng ứng dụng đã gửi một LDAP CompareRequest.
+A repository can read by DN via the appropriate repository API and find entries by attribute via derived query methods, such as `findByUid(String uid)`, when the entity and repository are configured properly. Searches executed by the repository are still governed by the directory's **schema, base DN, scope, filter, and ACLs**; a method name does not prove that the application sent an LDAP CompareRequest.
 
-Lưu ý khi đọc nhiều thuộc tính:
+Notes when reading multiple attributes:
 
-- Một entry có thể có nhiều `objectClass`; objectClass là thông tin kiểu dữ liệu và các quy tắc thuộc tính bắt buộc/tùy chọn.
-- Một thuộc tính như `member` hoặc `uniqueMember` có thể chứa **nhiều giá trị**. Dùng tập hợp/array để ánh xạ nếu cần đọc đầy đủ.
-- Thuộc tính tùy chọn như `mail` có thể không xuất hiện. Mapper cần kiểm tra `null` và kiểu dữ liệu thay vì luôn gọi `attrs.get("mail").get()`.
-- Một số thuộc tính mang dữ liệu nhị phân (`jpegPhoto`, chứng chỉ) cần ánh xạ `byte[]`, không ép sang `String`.
-- Thuộc tính vận hành như `modifyTimestamp`, `createTimestamp` có thể không được trả về nếu không yêu cầu rõ ràng, hoặc ACL không cho phép.
-- Nếu cần DN của entry khi tìm kiếm, sử dụng mapping có ngữ cảnh (`ContextMapper`, `DirContextOperations`) hoặc ODM phù hợp. `AttributesMapper` chỉ nhận các thuộc tính.
+- An entry may have multiple `objectClass` values; `objectClass` defines type metadata and mandatory/optional attribute rules.
+- An attribute like `member` or `uniqueMember` may contain **multiple values**. Use a collection/array for mapping when you need to read all values.
+- Optional attributes like `mail` may be absent. Mappers should check for `null` and data types rather than unconditionally calling `attrs.get("mail").get()`.
+- Certain attributes hold binary data (`jpegPhoto`, certificates) and must be mapped to `byte[]`, not coerced to `String`.
+- Operational attributes like `modifyTimestamp` and `createTimestamp` may not be returned unless explicitly requested, or if ACLs disallow them.
+- If the entry's DN is needed during a search, use context-aware mapping (`ContextMapper`, `DirContextOperations`) or appropriate ODM. `AttributesMapper` only receives attributes.
 
-## 7. Thực hành đối chiếu với `ldapsearch`
+## 7. Cross-Checking in Practice with `ldapsearch`
 
-Công cụ `ldapsearch` giúp đối chiếu hành vi của query Java với server thật.
+The `ldapsearch` tool helps compare Java query behavior against a live server.
 
-**Tìm mọi người dưới `ou=people`, kể cả OU con:**
+**Find everyone under `ou=people`, including child OUs:**
 
 ~~~bash
 ldapsearch -LLL -x -H ldaps://ldap.example.org:636 \
@@ -353,7 +353,7 @@ ldapsearch -LLL -x -H ldaps://ldap.example.org:636 \
   "(objectClass=inetOrgPerson)" dn uid cn mail
 ~~~
 
-**Chỉ tìm người ở một cấp ngay dưới `ou=people`:**
+**Find people only one level directly beneath `ou=people`:**
 
 ~~~bash
 ldapsearch -LLL -x -H ldaps://ldap.example.org:636 \
@@ -362,7 +362,7 @@ ldapsearch -LLL -x -H ldaps://ldap.example.org:636 \
   "(objectClass=inetOrgPerson)" dn uid
 ~~~
 
-**Đọc đúng entry Alice theo DN:**
+**Read Alice's exact entry by DN:**
 
 ~~~bash
 ldapsearch -LLL -x -H ldaps://ldap.example.org:636 \
@@ -371,46 +371,46 @@ ldapsearch -LLL -x -H ldaps://ldap.example.org:636 \
   "(objectClass=*)" dn uid cn mail
 ~~~
 
-Khi lệnh trả về thiếu thuộc tính, hãy kiểm tra danh sách thuộc tính yêu cầu, quyền truy cập và schema. Nếu lệnh không trả entry, kiểm tra **base DN, scope, filter** và lỗi LDAP được server báo thay vì kết luận dữ liệu không có.
+When a command returns missing attributes, check the requested attribute list, access permissions, and schema. If the command returns no entries, inspect the **base DN, scope, filter**, and the LDAP error reported by the server instead of concluding the data does not exist.
 
-## 8. Lỗi phổ biến, quyền truy cập và hiệu năng
+## 8. Common Errors, Access Permissions, and Performance
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| Search trả danh sách rỗng | Sai filter, sai base DN, scope quá hẹp, ACL | Đối chiếu DN, filter, thử truy vấn tối thiểu với tài khoản thử nghiệm phù hợp |
-| Lookup theo DN thất bại | DN không tồn tại, DN truyền sai tương đối/tuyệt đối, ACL hoặc kết nối lỗi | Kiểm tra DN đầy đủ, `ContextSource` base và lỗi cụ thể |
-| Compare trả `compareFalse` | Assertion không khớp giá trị theo equality rule | Kiểm tra attribute/value và schema; không suy ra DN không tồn tại |
-| Compare lỗi `noSuchObject` | DN đích không tồn tại hoặc không truy cập được | Kiểm tra DN và thông tin lỗi/ACL |
-| Có entry nhưng thiếu `mail` | Không yêu cầu thuộc tính, không có giá trị, hoặc ACL hạn chế | Kiểm tra attribute selection và mapper |
-| Query tìm rất chậm | SUBTREE rộng, filter không tối ưu, giới hạn server, referral | Thu hẹp base/scope, dùng index thích hợp và phân trang khi được hỗ trợ |
-| Một người xuất hiện nhiều lần | Các entry trùng thuộc tính được tìm hoặc dữ liệu thư mục không duy nhất | Xác định DN và quy tắc nghiệp vụ; không mặc định UID duy nhất trên toàn cây |
-| Lỗi LDAP filter | Tự nối chuỗi từ input người dùng | Sử dụng `LdapQueryBuilder`, `EqualsFilter` hoặc cơ chế encode tham số |
+| Search returns an empty list | Wrong filter, wrong base DN, scope too narrow, ACL | Verify DN, filter, try a minimal query with an appropriate test account |
+| Lookup by DN fails | DN does not exist, wrong relative/absolute DN passed, ACL, or connection error | Check full DN, `ContextSource` base, and specific error |
+| Compare returns `compareFalse` | Assertion does not match value under equality rule | Check attribute/value and schema; do not assume DN does not exist |
+| Compare fails with `noSuchObject` | Target DN does not exist or is inaccessible | Check DN and error/ACL details |
+| Entry exists but `mail` is missing | Attribute not requested, no value set, or ACL restriction | Check attribute selection and mapper |
+| Search query is very slow | Broad SUBTREE, unoptimized filter, server limits, referrals | Narrow base/scope, use appropriate indexes, and use paging when supported |
+| Same person appears multiple times | Multiple entries share the queried attribute or directory data is not unique | Inspect DNs and business rules; do not assume UID is globally unique across the tree |
+| LDAP filter error | Manual string concatenation from user input | Use `LdapQueryBuilder`, `EqualsFilter`, or parameter escaping mechanisms |
 
-### Các nguyên tắc an toàn
+### Safety Principles
 
-1. Sử dụng **LDAPS hoặc StartTLS** và xác thực chứng chỉ server khi trao đổi dữ liệu LDAP trên mạng.
-2. Chỉ cấp cho tài khoản bind các quyền **search, read, compare** thực sự cần thiết; quyền giữa các thao tác không nhất thiết giống nhau.
-3. Giới hạn base DN, scope, các thuộc tính trả về và giới hạn kết quả để giảm tải và hạn chế lộ dữ liệu.
-4. Không ghép trực tiếp input vào LDAP filter hoặc DN; filter phải escape đúng cú pháp, còn DN phải được tạo/parse theo quy tắc DN (`LdapName`, `LdapNameBuilder`).
-5. Không log mật khẩu bind, dữ liệu nhạy cảm của entry hoặc filter có thông tin cá nhân ở mức không cần thiết.
-6. Nếu ứng dụng cần đọc ngay sau thao tác ghi, lưu ý directory có replication có thể khiến kết quả đọc từ replica khác chưa cập nhật tức thì.
+1. Use **LDAPS or StartTLS** and verify the server certificate when exchanging LDAP data over the network.
+2. Grant the bind account only the **search, read, and compare** permissions actually needed; permissions across operations are not necessarily identical.
+3. Restrict base DN, scope, returned attributes, and result limits to reduce load and limit data exposure.
+4. Never concatenate input directly into LDAP filters or DNs; filters must be properly syntax-escaped, and DNs must be built/parsed according to DN rules (`LdapName`, `LdapNameBuilder`).
+5. Do not log bind passwords, sensitive entry data, or filters containing personal information unnecessarily.
+6. If the application needs to read immediately after a write, note that directory replication may cause reads from another replica to not reflect updates instantaneously.
 
-## 9. Bài tập tự kiểm tra
+## 9. Self-Check Exercises
 
-1. Cần lấy toàn bộ nhân viên dưới nhiều OU con của `ou=people`. Chọn scope Search nào? Nếu chỉ muốn con trực tiếp thì thay đổi gì?
-2. Bạn đã biết `uid=alice,ou=people,dc=example,dc=org` và chỉ cần lấy `cn`, `mail`. Khi nào `lookup(...)` thích hợp hơn `search(...)`?
-3. CompareRequest trả `compareFalse`: điều gì có thể kết luận, và điều gì **không** thể kết luận về DN?
-4. Vì sao LDAP Compare một thuộc tính không giống Java `String.equals()`?
-5. Trong Java chỉ có `LdapTemplate`, tại sao Search `OBJECT` với filter `(uid=alice)` không được gọi là một LDAP CompareRequest?
-6. Một mapper gọi `attrs.get("mail").get()` và gây lỗi ở một người dùng. Hãy chỉ ra hai nguyên nhân hợp lý và cách sửa.
-7. Tại sao `searchByUid("alice")` có thể trả nhiều entry ở các OU khác nhau, dù phần mềm chỉ mong một tài khoản?
-8. Bạn muốn kiểm tra đăng nhập bằng mật khẩu. Vì sao nên xem xét bind authentication thay vì gọi Compare trên `userPassword`?
+1. You need to retrieve all employees under multiple child OUs of `ou=people`. Which Search scope should you choose? What would you change if you only wanted direct children?
+2. You already know `uid=alice,ou=people,dc=example,dc=org` and only need `cn` and `mail`. When is `lookup(...)` more appropriate than `search(...)`?
+3. `CompareRequest` returns `compareFalse`: what can you conclude, and what can you **not** conclude about the DN?
+4. Why is an LDAP Compare on an attribute not the same as Java's `String.equals()`?
+5. In Java when only `LdapTemplate` is available, why is an `OBJECT`-scoped Search with filter `(uid=alice)` not called an LDAP `CompareRequest`?
+6. A mapper calls `attrs.get("mail").get()` and throws an error for one user. Identify two plausible causes and how to fix them.
+7. Why might `searchByUid("alice")` return multiple entries across different OUs, even though the software expects only one account?
+8. You want to verify a password-based login. Why should you consider bind authentication instead of calling Compare on `userPassword`?
 
-## 10. Kết luận
+## 10. Conclusion
 
-Hãy dùng **Search** khi cần tìm một hay nhiều entry theo base DN, scope và filter; dùng **Compare** khi cần server so khớp một assertion trên entry đã biết DN mà không lấy giá trị thuộc tính; dùng **`lookup`** khi cần đọc thuộc tính của một DN cụ thể. Trong Spring Data LDAP, repository giúp ánh xạ và tìm kiếm entity, còn `LdapTemplate` cho phép kiểm soát trực tiếp tìm kiếm và đọc dữ liệu. Việc chọn đúng thao tác, đúng thuộc tính và đúng quyền giúp code rõ ràng, hạn chế truy vấn không cần thiết và tránh xử lý sai các trường hợp không có kết quả.
+Use **Search** when you need to find one or more entries by base DN, scope, and filter; use **Compare** when you need the server to match an assertion on an entry with a known DN without retrieving attribute values; and use **`lookup`** when you need to read attributes of a specific DN. In Spring Data LDAP, repositories help map and query entities, while `LdapTemplate` provides direct control over searching and reading data. Choosing the right operation, right attributes, and right permissions keeps code clear, avoids unnecessary queries, and prevents mishandling empty-result cases.
 
-### Tài liệu tham khảo
+### References
 
 - [RFC 4511 — LDAPv3, Search Operation (4.5), Compare Operation (4.10)](https://www.rfc-editor.org/rfc/rfc4511).
 - [Spring LDAP — `LdapTemplate` API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html).

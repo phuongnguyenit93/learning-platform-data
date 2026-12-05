@@ -1,28 +1,28 @@
 # Polymorphic event
 
-*Tuần tự hóa nhiều biến thể event qua một hợp đồng chung*
+*Serializing multiple event variants through a shared contract*
 
-Trong một hệ thống Spring Modulith, nhiều event có thể thuộc cùng một nhóm nghiệp vụ nhưng biểu diễn những việc khác nhau. Module đơn hàng có thể phát `OrderPlaced`, `OrderCancelled` hoặc `OrderShipped`. Ở thời điểm chạy, các event này là những kiểu Java riêng biệt; khi lưu publication hoặc chuyển event qua broker, chúng thường được tuần tự hóa thành JSON hay một định dạng thông điệp khác.
+In a Spring Modulith system, multiple events can belong to the same business group while representing different occurrences. The orders module might emit `OrderPlaced`, `OrderCancelled`, or `OrderShipped`. At runtime, these events are distinct Java types; when persisting publications or sending events through a broker, they are typically serialized into JSON or another message format.
 
-**Polymorphic event** là cách biểu diễn nhiều kiểu event cụ thể thông qua một kiểu hợp đồng chung. Consumer đọc hợp đồng đó, xác định biến thể thực tế bằng một trường phân biệt (type discriminator), rồi giải mã thành kiểu tương ứng. Cách làm này giữ cho producer và consumer trao đổi bằng hợp đồng rõ ràng mà không phải phụ thuộc vào tên class hoặc package nội bộ của nhau.
+**Polymorphic event** is a way of representing multiple concrete event types through a shared contract type. Consumers read that contract, identify the actual variant using a type discriminator field, and decode it into the corresponding type. This keeps producer and consumer communicating via an explicit contract without depending on each other's internal class or package names.
 
-## 1. Vì sao cần polymorphic serialization?
+## 1. Why is polymorphic serialization needed?
 
-Giả sử module `orders` phát nhiều sự kiện liên quan đến vòng đời đơn hàng. Nếu mọi sự kiện đều bị ép thành một class lớn với nhiều trường tùy chọn, consumer phải suy luận loại sự kiện từ tổ hợp field và kiểm tra nhiều giá trị null. Nếu mỗi event được gửi như một JSON không có thông tin loại, consumer cũng không biết nên giải mã payload thành class nào.
+Suppose the `orders` module emits multiple events related to the order lifecycle. If all events are forced into a single large class with many optional fields, consumers have to infer the event kind from field combinations and check numerous null values. If each event is sent as JSON without type information, consumers will not know which class to decode the payload into either.
 
-Một hợp đồng đa hình giải quyết vấn đề bằng cách định nghĩa kiểu cơ sở `OrderEvent` và các biến thể cụ thể. Mỗi biến thể có trường dữ liệu riêng, còn discriminator cho biết payload thuộc loại nào.
+A polymorphic contract solves this by defining a base type `OrderEvent` and concrete variants. Each variant has its own data fields, while a discriminator indicates which variant the payload represents.
 
-| Cách biểu diễn | Đặc điểm | Hệ quả |
+| Representation approach | Characteristics | Consequence |
 |---|---|---|
-| Một class lớn với nhiều field tùy chọn | Mọi loại event dùng chung một cấu trúc | Dễ xuất hiện tổ hợp field không hợp lệ và nhiều nhánh kiểm tra |
-| Nhiều class nhưng không có discriminator | Mỗi event có cấu trúc riêng | Consumer khó xác định kiểu đích khi chỉ nhận một payload chung |
-| Kiểu cơ sở và discriminator tường minh | Mỗi biến thể có cấu trúc riêng, payload nêu rõ loại | Có thể giải mã có kiểm soát và kiểm tra hợp đồng rõ ràng |
+| One large class with many optional fields | All event kinds share one structure | Prone to invalid field combinations and many conditional checks |
+| Multiple classes without a discriminator | Each event has its own structure | Consumers struggle to identify the target type when receiving a shared payload |
+| Base type and explicit discriminator | Each variant has its own structure; payload states the type clearly | Enables controlled decoding and clear contract validation |
 
-Không phải mọi hệ thống đều cần một hierarchy đa hình. Nếu chỉ có một event type hoặc consumer đã biết trước chính xác kiểu payload theo từng destination, một kiểu cụ thể có thể đơn giản hơn. Dùng polymorphism khi nhiều biến thể thực sự thuộc cùng một hợp đồng và cần được xử lý theo một điểm vào chung.
+Not every system needs a polymorphic hierarchy. If there is only a single event type or consumers already know the exact payload type per destination, a concrete type can be simpler. Use polymorphism when multiple variants genuinely belong to one contract and must be handled through a single entry point.
 
-## 2. Thiết kế kiểu event cơ sở
+## 2. Designing the base event type
 
-Với Java hiện đại, có thể dùng `sealed interface` để giới hạn những biến thể hợp lệ. Ví dụ sau định nghĩa nhóm event của đơn hàng:
+In modern Java, you can use a `sealed interface` to restrict valid variants. The following example defines the order event group:
 
 ```java
 import java.time.Instant;
@@ -50,13 +50,13 @@ public record OrderCancelled(
 ) implements OrderEvent {}
 ```
 
-`OrderEvent` định nghĩa các thuộc tính chung cần cho truy vết và định danh. `OrderPlaced` và `OrderCancelled` giữ dữ liệu riêng của từng sự kiện. `sealed` giúp compiler biết tập kiểu được phép triển khai trong phạm vi module và hỗ trợ kiểm tra khi xử lý các biến thể.
+`OrderEvent` defines the common attributes needed for tracing and identification. `OrderPlaced` and `OrderCancelled` hold each event's specific data. `sealed` lets the compiler know the allowed implementations within the module scope and assists with exhaustiveness checks when handling variants.
 
-Kiểu cơ sở nên thể hiện một nhóm nghiệp vụ có ý nghĩa. Không gom các event không liên quan chỉ vì chúng có vài field giống nhau. Một hierarchy quá rộng sẽ tạo hợp đồng khó hiểu và khiến consumer phải xử lý những biến thể không thuộc trách nhiệm của nó.
+The base type should represent a meaningful business group. Do not lump unrelated events together just because they happen to share a few fields. An overly broad hierarchy produces a confusing contract and forces consumers to handle variants outside their responsibility.
 
-## 3. Dùng discriminator ổn định với Jackson
+## 3. Using a stable discriminator with Jackson
 
-Khi dùng Jackson, `@JsonTypeInfo` khai báo cách lưu thông tin loại vào payload. `@JsonSubTypes` ánh xạ tên logic sang các class được phép giải mã:
+When using Jackson, `@JsonTypeInfo` declares how type information is stored in the payload. `@JsonSubTypes` maps logical names to classes permitted for decoding:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonSubTypes;
@@ -86,9 +86,9 @@ public sealed interface OrderEvent
 }
 ```
 
-Trong ví dụ, `eventType` là tên trường discriminator; `order-placed.v1` và `order-cancelled.v1` là tên loại được thống nhất trong hợp đồng. Tên này là định danh dữ liệu ổn định, không phải tên class Java. Có thể đổi tên class hoặc package nội bộ mà không làm thay đổi payload miễn là ánh xạ discriminator vẫn được giữ.
+In this example, `eventType` is the discriminator field name; `order-placed.v1` and `order-cancelled.v1` are logical type names agreed upon in the contract. These names are stable data identifiers, not Java class names. Internal classes or packages can be renamed without changing the payload as long as the discriminator mapping is preserved.
 
-Một payload sau khi serialize có dạng:
+A serialized payload looks like:
 
 ```json
 {
@@ -99,13 +99,13 @@ Một payload sau khi serialize có dạng:
 }
 ```
 
-Consumer đọc trường `eventType`, tìm subtype đã đăng ký và tạo đối tượng tương ứng. Với `OrderPlaced`, JSON có `placedAt`; với `OrderCancelled`, JSON có `cancelledAt` và `reason`. Các trường chung vẫn có mặt ở cả hai loại.
+The consumer reads the `eventType` field, looks up the registered subtype, and instantiates the corresponding object. For `OrderPlaced`, JSON contains `placedAt`; for `OrderCancelled`, JSON contains `cancelledAt` and `reason`. Common fields appear in both types.
 
-Ưu tiên `JsonTypeInfo.Id.NAME` với danh sách subtype cho phép. Tránh dùng class name làm discriminator hoặc bật default typing rộng cho message đến từ mạng. Class name gắn payload với cấu trúc code nội bộ và có thể mở rộng phạm vi kiểu được khởi tạo ngoài dự kiến nếu cấu hình không giới hạn chặt chẽ.
+Prefer `JsonTypeInfo.Id.NAME` with an explicit list of permitted subtypes. Avoid using class names as discriminators or enabling broad default typing for messages arriving over the network. Class names couple payloads to internal code structure and can expand the set of instantiable types unexpectedly if configuration is not tightly restricted.
 
-## 4. Serialize và deserialize qua kiểu cơ sở
+## 4. Serializing and deserializing via the base type
 
-Khi ghi hoặc đọc payload đa hình, điểm giải mã cần biết kiểu cơ sở. Với Jackson `ObjectMapper` đã được cấu hình các module cần thiết, có thể kiểm tra vòng đời như sau:
+When writing or reading polymorphic payloads, the decoding site needs to know the base type. With a Jackson `ObjectMapper` configured with the required modules, you can test the lifecycle as follows:
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -122,29 +122,29 @@ String payload = mapper.writeValueAsString(original);
 OrderEvent restored = mapper.readValue(payload, OrderEvent.class);
 ```
 
-Kết quả `restored` là một `OrderPlaced` với các trường được khôi phục từ payload. Nếu đầu vào mang `eventType` không nằm trong danh sách subtype đã đăng ký, Jackson thường từ chối giải mã bằng lỗi type id không hợp lệ. Ứng dụng cần xử lý lỗi đó theo chính sách message không hợp lệ thay vì âm thầm coi payload là một biến thể khác.
+The `restored` result is an `OrderPlaced` with its fields restored from the payload. If the input carries an `eventType` not in the registered subtype list, Jackson normally rejects decoding with an invalid type id error. The application should handle that error per its invalid-message policy rather than silently treating the payload as another variant.
 
-Sử dụng cùng quy ước mapper và module Java time ở producer lẫn consumer. `Instant`, UUID, enum và kiểu số cần có biểu diễn thống nhất. Trong ứng dụng Spring, nên dùng `ObjectMapper` đã cấu hình cho ứng dụng thay vì tự tạo mapper mặc định riêng ở từng adapter, để tránh khác biệt serializer giữa các đường đi.
+Use the same mapper conventions and Java time module on both producer and consumer. `Instant`, UUID, enums, and numeric types need consistent representations. In a Spring application, use the application-configured `ObjectMapper` instead of creating separate default mappers in individual adapters, to avoid serializer discrepancies across paths.
 
-## 5. Phân biệt event nội bộ, publication lưu trữ và message bên ngoài
+## 5. Distinguishing internal events, stored publications, and external messages
 
-Application event trong cùng tiến trình được truyền dưới dạng object Java; không nhất thiết phải serialize khi một listener nội bộ nhận event. Serialization trở nên quan trọng khi event được lưu bền vững, khi publication registry cần khôi phục dữ liệu sau restart, hoặc khi event được externalize sang broker và tiến trình khác.
+Application events within the same process are passed as Java objects; serialization is not necessarily required when an internal listener receives an event. Serialization becomes critical when events are stored durably, when the publication registry must recover data after a restart, or when events are externalized to a broker and other processes.
 
-Trong Spring Modulith, event publication registry theo dõi publication cần được hoàn tất cho listener hoặc externalization target. Nếu cấu hình lưu publication có serialize payload, serializer phải giữ đủ thông tin để khôi phục đúng biến thể event sau khi ứng dụng khởi động lại. Với externalization, message contract phải cho consumer biết event type và schema mà nó cần giải mã.
+In Spring Modulith, the event publication registry tracks publications that need completion for listeners or externalization targets. If the publication persistence setup serializes payloads, the serializer must retain enough information to restore the exact event variant after the application restarts. For externalization, the message contract must inform consumers of the event type and schema they need to decode.
 
-Các đường đi này có thể dùng cấu hình serializer khác nhau. Hãy xác định rõ:
+These paths may use different serializer configurations. Clarify:
 
-- Serializer nào được dùng cho publication store?
-- Serializer nào tạo payload gửi ra broker?
-- Consumer đọc kiểu cơ sở nào và subtype nào được phép?
-- Discriminator và phiên bản schema được giữ ở đâu trong envelope hoặc payload?
-- Khi subtype cũ không còn được hỗ trợ, publication tồn đọng hoặc message lưu trên broker được xử lý ra sao?
+- Which serializer is used for the publication store?
+- Which serializer produces payloads sent to the broker?
+- Which base type does the consumer read, and which subtypes are allowed?
+- Where are the discriminator and schema version kept in the envelope or payload?
+- When an old subtype is no longer supported, how are backlogged publications or retained broker messages handled?
 
-Không giả định rằng cấu hình `ObjectMapper` cho HTTP API tự động được dùng cho publication registry hoặc broker adapter. Cần xác minh integration thực tế được cấu hình để sử dụng mapper và serializer nào.
+Do not assume that the `ObjectMapper` configured for HTTP APIs is automatically used by the publication registry or broker adapter. Verify which mapper and serializer the actual integration is configured to use.
 
-## 6. Xử lý event đa hình trong consumer
+## 6. Handling polymorphic events in consumers
 
-Consumer có thể nhận kiểu cơ sở và phân nhánh theo subtype:
+A consumer can receive the base type and branch by subtype:
 
 ```java
 public void handle(OrderEvent event) {
@@ -155,56 +155,56 @@ public void handle(OrderEvent event) {
 }
 ```
 
-Đây là pattern matching cho `switch` trong các phiên bản Java hỗ trợ tính năng này. Nếu dự án dùng phiên bản Java cũ hơn, dùng `instanceof` hoặc visitor tương ứng. Với hierarchy `sealed`, compiler có thể hỗ trợ kiểm tra tính đầy đủ của các nhánh khi xử lý toàn bộ subtype đã biết.
+This uses pattern matching for `switch` in Java versions supporting the feature. If the project uses an older Java version, use `instanceof` or a corresponding visitor. With a `sealed` hierarchy, the compiler can help verify branch exhaustiveness when handling all known subtypes.
 
-Trong Spring, listener có thể nhận kiểu cơ sở nếu hợp đồng của listener là xử lý tất cả biến thể thuộc nhóm đó. Nếu mỗi biến thể có quy trình nghiệp vụ riêng, tách handler theo subtype hoặc chuyển dispatch vào một thành phần chuyên trách để tránh một listener lớn chứa nhiều nhánh không liên quan.
+In Spring, a listener can accept the base type if the listener's contract is to handle all variants in that group. If each variant has its own business workflow, separate handlers by subtype or delegate dispatch to a dedicated component to avoid a large listener filled with unrelated branches.
 
-Không dùng discriminator để bỏ qua xác thực nghiệp vụ. Dù payload giải mã thành subtype hợp lệ, consumer vẫn phải kiểm tra quyền, trạng thái aggregate, giới hạn dữ liệu và điều kiện chuyển trạng thái trước khi tạo side effect.
+Do not use the discriminator to skip business validation. Even if the payload decodes into a valid subtype, the consumer must still verify authorization, aggregate state, data limits, and state transition preconditions before producing side effects.
 
-## 7. Tiến hóa subtype và schema
+## 7. Evolving subtypes and schemas
 
-Hợp đồng đa hình cần tồn tại qua nhiều lần triển khai producer và consumer. Một consumer có thể chạy phiên bản cũ trong khi producer đã phát một subtype mới. Vì vậy, thay đổi hierarchy cần có kế hoạch tương thích.
+A polymorphic contract must survive multiple producer and consumer deployments. A consumer may be running an older version while the producer has already emitted a new subtype. Therefore, hierarchy changes require a compatibility plan.
 
-**Thêm subtype mới.** Việc thêm `OrderReturned` không làm payload cũ thay đổi, nhưng consumer cũ chưa biết discriminator mới có thể không giải mã được. Hãy triển khai consumer có khả năng nhận subtype mới trước khi producer bắt đầu phát nó, hoặc định tuyến subtype mới đến destination mà consumer tương thích đã sẵn sàng.
+**Adding a new subtype.** Adding `OrderReturned` does not alter existing payloads, but old consumers unaware of the new discriminator may fail to decode it. Deploy consumers capable of receiving the new subtype before the producer starts emitting it, or route the new subtype to a destination where compatible consumers are ready.
 
-**Thêm field tùy chọn.** Có thể bổ sung trường mới nếu consumer cũ có thể bỏ qua trường không biết và consumer mới xử lý được payload cũ khi trường vắng mặt. Quy định rõ giá trị mặc định và nullability.
+**Adding optional fields.** New fields can be added if old consumers ignore unknown fields and new consumers handle old payloads where the field is absent. Clearly define default values and nullability.
 
-**Thay đổi không tương thích.** Nếu đổi ý nghĩa hoặc kiểu dữ liệu, phát hành loại/version mới như `order-placed.v2` và duy trì khả năng đọc phiên bản cũ trong giai đoạn chuyển tiếp. Không tái sử dụng discriminator cũ cho một cấu trúc có ý nghĩa khác.
+**Incompatible changes.** If changing semantics or data types, release a new type/version such as `order-placed.v2` and preserve the ability to read the old version during a transition window. Never reuse an old discriminator for a structure with a different meaning.
 
-**Loại bỏ subtype.** Trước khi bỏ một subtype khỏi danh sách giải mã, cần chắc chắn không còn publication chưa hoàn tất, message còn retention hoặc dữ liệu replay nào chứa discriminator đó. Nếu vẫn còn, giữ compatibility reader hoặc chuyển dữ liệu theo quy trình có kiểm soát.
+**Removing a subtype.** Before removing a subtype from the decoding list, ensure no incomplete publications, messages still within retention, or replay data contain that discriminator. If any remain, keep a compatibility reader or migrate data through a controlled process.
 
-Một bảng mapping giúp nhóm phát và nhóm nhận thống nhất hợp đồng:
+A mapping table helps publishing and receiving teams align on the contract:
 
-| Discriminator | Kiểu Java minh họa | Trạng thái hợp đồng |
+| Discriminator | Illustrative Java type | Contract status |
 |---|---|---|
-| `order-placed.v1` | `OrderPlaced` | Phiên bản hiện tại |
-| `order-cancelled.v1` | `OrderCancelled` | Phiên bản hiện tại |
-| `order-placed.v2` | `OrderPlacedV2` | Phiên bản mới khi có thay đổi không tương thích |
+| `order-placed.v1` | `OrderPlaced` | Current version |
+| `order-cancelled.v1` | `OrderCancelled` | Current version |
+| `order-placed.v2` | `OrderPlacedV2` | New version when incompatible changes occur |
 
-## 8. Unknown subtype và dữ liệu không hợp lệ
+## 8. Unknown subtypes and invalid data
 
-Unknown subtype có thể xuất hiện khi producer được nâng cấp trước consumer, message bị lỗi hoặc discriminator không đúng hợp đồng. Cần phân biệt ít nhất ba tình huống:
+Unknown subtypes can occur when a producer is upgraded ahead of consumers, a message is corrupted, or the discriminator violates the contract. Distinguish at least three situations:
 
-- **Discriminator chưa được biết:** consumer chưa hỗ trợ loại event đó. Ghi nhận event ID, discriminator, producer và schema metadata; chuyển message sang luồng chờ tương thích hoặc dead-letter theo chính sách.
-- **Payload sai cấu trúc:** trường bắt buộc thiếu, kiểu dữ liệu sai hoặc JSON hỏng. Đây thường là lỗi hợp đồng hoặc dữ liệu, không nên retry liên tục như lỗi mạng tạm thời.
-- **Subtype hợp lệ nhưng dữ liệu nghiệp vụ không hợp lệ:** deserialize thành công nhưng event vi phạm quy tắc nghiệp vụ. Đưa vào quy trình xử lý nghiệp vụ hoặc đối soát phù hợp.
+- **Unknown discriminator:** the consumer does not yet support that event kind. Record event ID, discriminator, producer, and schema metadata; route the message to a compatibility-wait flow or dead-letter queue per policy.
+- **Malformed payload structure:** required fields missing, wrong data types, or corrupted JSON. This is usually a contract or data error and should not be retried continuously like a transient network failure.
+- **Valid subtype with invalid business data:** deserialization succeeds, yet the event violates business rules. Route to the appropriate business error-handling or reconciliation flow.
 
-Không tự động chuyển unknown subtype thành một subtype mặc định, vì như vậy có thể làm thay đổi ý nghĩa sự kiện và gây side effect sai. Cũng không xóa message trước khi lưu đủ thông tin phục vụ điều tra và replay.
+Do not automatically fall back an unknown subtype to a default subtype, as that can alter event semantics and trigger wrong side effects. Nor should you delete messages before capturing enough information for investigation and replay.
 
-## 9. Kiểm thử polymorphic serialization
+## 9. Testing polymorphic serialization
 
-Kiểm thử cần chứng minh mỗi subtype được serialize và khôi phục đúng, đồng thời payload không hợp lệ bị từ chối có kiểm soát. Các ca nên có:
+Tests must prove every subtype serializes and restores accurately, and invalid payloads are rejected cleanly. Recommended test cases:
 
-1. **Round-trip từng subtype:** serialize `OrderPlaced` và `OrderCancelled`, deserialize về `OrderEvent`, xác nhận đúng class và giá trị từng field.
-2. **Discriminator ổn định:** xác nhận JSON chứa tên logic như `order-placed.v1`, không phụ thuộc tên class hoặc package Java.
-3. **Subtype không được phép:** gửi discriminator lạ và xác nhận giải mã thất bại theo chính sách.
-4. **Payload cũ:** đọc fixture của schema cũ để bảo đảm consumer mới còn tương thích trong thời gian hỗ trợ.
-5. **Field tùy chọn:** kiểm tra hành vi khi field mới vắng mặt hoặc null theo hợp đồng.
-6. **Publication persistence:** nếu event được lưu trong registry, kiểm tra có thể khôi phục publication sau khi tạo lại context hoặc restart ứng dụng bằng cùng cấu hình serializer.
-7. **Externalization:** xác nhận message broker giữ discriminator, event ID và metadata cần thiết sau serialize.
-8. **Idempotency:** giao cùng một event nhiều lần không tạo side effect lặp lại ở consumer.
+1. **Round-trip each subtype:** serialize `OrderPlaced` and `OrderCancelled`, deserialize back to `OrderEvent`, and verify exact class and every field value.
+2. **Stable discriminator:** confirm JSON contains logical names like `order-placed.v1`, independent of Java class or package names.
+3. **Disallowed subtype:** supply an unknown discriminator and verify decoding fails according to policy.
+4. **Old payloads:** read fixtures of old schemas to ensure new consumers stay compatible during the support window.
+5. **Optional fields:** verify behavior when new fields are absent or null per contract.
+6. **Publication persistence:** if events are persisted in the registry, verify publications can be recovered after recreating the context or restarting the application using the same serializer configuration.
+7. **Externalization:** verify the broker message retains the discriminator, event ID, and necessary metadata after serialization.
+8. **Idempotency:** delivering the same event multiple times does not produce duplicate side effects in the consumer.
 
-Ví dụ kiểm thử round-trip có thể dùng `ObjectMapper` đang được ứng dụng cấu hình:
+A round-trip test example can use the application-configured `ObjectMapper`:
 
 ```java
 @Test
@@ -223,23 +223,23 @@ void restoresConcreteSubtypeFromBaseType() throws Exception {
 }
 ```
 
-Ngoài round-trip, nên giữ các JSON fixture đại diện cho từng phiên bản hợp đồng. Fixture giúp phát hiện thay đổi vô tình về tên discriminator, kiểu dữ liệu, timestamp hoặc cấu trúc lồng nhau khi nâng cấp thư viện serialization.
+Beyond round-trips, keep representative JSON fixtures for each contract version. Fixtures help catch unintended changes to discriminator names, data types, timestamps, or nested structures when upgrading serialization libraries.
 
-## 10. Quan sát và bảo mật
+## 10. Observability and security
 
-Khi event được serialize, discriminator trở thành metadata có ích cho giám sát. Có thể đếm số event theo `eventType`, tỷ lệ deserialize lỗi theo subtype, tuổi publication chưa hoàn tất và tỷ lệ dead-letter. Kết hợp event ID, correlation ID và trace ID để lần theo cùng một sự kiện qua producer, registry, broker và consumer.
+Once serialized, the discriminator becomes useful metadata for monitoring. You can count events by `eventType`, deserialization failure rates by subtype, age of incomplete publications, and dead-letter rates. Combine event ID, correlation ID, and trace ID to trace a single event across producer, registry, broker, and consumer.
 
-Không ghi toàn bộ payload vào log nếu payload có dữ liệu cá nhân hoặc bí mật. Log discriminator, event ID, schema version, destination và mã lỗi thường đủ để phân loại sự cố. Giới hạn kích thước payload và kiểm tra dữ liệu đầu vào trước khi deserialize để giảm rủi ro từ message quá lớn hoặc dữ liệu độc hại.
+Do not write entire payloads to logs if payloads contain personal data or secrets. Logging the discriminator, event ID, schema version, destination, and error code is usually sufficient for incident triage. Enforce payload size limits and validate input before deserialization to reduce risks from oversized messages or malicious data.
 
-Danh sách subtype được phép là một phần của ranh giới bảo mật. Chỉ đăng ký những kiểu event consumer thực sự hỗ trợ. Tránh bật cơ chế polymorphic typing toàn cục cho dữ liệu không đáng tin cậy; dùng discriminator tường minh và allow-list giúp giới hạn loại đối tượng có thể được tạo.
+The list of permitted subtypes is part of the security boundary. Register only the event types consumers genuinely support. Avoid enabling global polymorphic typing for untrusted data; using explicit discriminators and allowlists restricts which object types can be instantiated.
 
-## 11. Những điểm cần nhớ
+## 11. Key takeaways
 
-- Polymorphic event biểu diễn nhiều biến thể event qua một kiểu hợp đồng cơ sở.
-- Discriminator tường minh giúp consumer xác định subtype; dùng tên logic ổn định thay cho tên class Java.
-- Với Jackson, `@JsonTypeInfo` và `@JsonSubTypes` có thể khai báo type metadata cùng danh sách subtype được phép.
-- Event nội bộ không nhất thiết phải serialize; publication store và externalization cần serializer tương thích khi event đi qua ranh giới lưu trữ hoặc tiến trình.
-- Thêm, đổi hoặc bỏ subtype cần kế hoạch schema compatibility và xử lý message cũ.
-- Kiểm thử round-trip, unknown subtype, publication persistence và consumer idempotency để bảo vệ hợp đồng.
+- Polymorphic events represent multiple event variants through a shared base contract type.
+- Explicit discriminators help consumers identify subtypes; use stable logical names rather than Java class names.
+- With Jackson, `@JsonTypeInfo` and `@JsonSubTypes` can declare type metadata alongside permitted subtypes.
+- Internal events do not necessarily require serialization; publication stores and externalization need compatible serializers whenever events cross storage or process boundaries.
+- Adding, changing, or removing subtypes requires a schema compatibility plan and handling for historical messages.
+- Test round-trips, unknown subtypes, publication persistence, and consumer idempotency to protect the contract.
 
-Khi hierarchy event phản ánh đúng nhóm nghiệp vụ, discriminator được quản lý như một phần của hợp đồng và serializer chỉ khôi phục các subtype được phép, Spring Modulith có thể lưu trữ và chuyển các biến thể application event một cách rõ ràng qua các module và hệ thống độc lập.
+When the event hierarchy accurately reflects a business group, discriminators are managed as part of the contract, and serializers restore only permitted subtypes, Spring Modulith can store and transmit application event variants cleanly across independent modules and systems.

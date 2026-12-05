@@ -1,82 +1,82 @@
-# Đánh đổi latency với throughput
+# Trading Off Latency vs. Throughput
 
-Trong Spring Batch, tăng số worker, tăng kích thước chunk hoặc gom nhiều bản ghi trước khi ghi xuống database thường giúp **thông lượng (throughput)** cao hơn. Nhưng những thay đổi ấy cũng có thể làm một bản ghi phải **chờ lâu hơn** mới được commit, khiến request nằm trong hàng đợi lâu hơn, kéo dài thời gian rollback/retry và làm p95/p99 latency tăng mạnh khi tài nguyên đạt ngưỡng bão hòa. Ngược lại, giảm chunk size và xử lý ít request đồng thời có thể giảm thời gian chờ của từng công việc nhưng không khai thác hết năng lực I/O và CPU.
+In Spring Batch, adding workers, enlarging chunk sizes, or batching more records before hitting the database generally increases **throughput**. Yet those same changes can force a record to **wait longer** before committing, keep requests queued longer, stretch rollback/retry recovery, and drive steep spikes in p95/p99 latency as resources approach saturation. Conversely, shrinking chunk sizes and running fewer concurrent requests can cut per-item wait time while leaving I/O and CPU underutilized.
 
-Bài học **“Đánh đổi latency với throughput”**, thuộc chương **Thông lượng** của module **SPRING_BATCH_SCALING_OPERATIONS**, trình bày cách chọn điểm cân bằng cho workload lớn. Phạm vi module là mở rộng Spring Batch qua multi-threaded step, parallel steps, partitioning và mô hình xử lý phân tán, đồng thời đo bottleneck, bảo đảm thread safety, retry/restart và vận hành trên tài nguyên thực. Vì vậy, mục tiêu ở đây **không phải tối đa hóa một con số records/second bằng mọi giá**, mà là đạt throughput yêu cầu **trong giới hạn latency, độ đúng dữ liệu, khả năng phục hồi và ngân sách tài nguyên**.
+This **"Trading Off Latency vs. Throughput"** lesson, in the **Throughput** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module, explains how to strike the right balance for large workloads. The module covers scaling Spring Batch via multi-threaded steps, parallel steps, partitioning, and distributed execution while diagnosing bottlenecks and preserving thread safety, retry/restart semantics, and operational discipline on real resources. Thus, the goal **is not maximizing a raw `records/second` number at any cost**, but hitting required throughput **within latency, data correctness, recovery, and resource budgets**.
 
-> **Nguyên tắc:** tốc độ *nhận việc*, tốc độ *xử lý*, tốc độ *commit thành công* và tốc độ *công bố kết quả* là bốn mốc khác nhau. Đánh đổi latency–throughput chỉ có ý nghĩa khi mọi phép đo dùng cùng ranh giới, cùng workload và cùng tiêu chí correctness.
+> **Principle:** *intake* rate, *processing* rate, *committed* rate, and *publication* rate are four different milestones. Latency–throughput trade-offs are meaningful only when every measurement shares the exact same boundary, workload, and correctness criteria.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt latency theo **record, chunk, partition, JobExecution và end-to-end publication** với throughput theo items/chunks/jobs trên giây.
-2. Đọc các số p50, p95, p99, queue wait, service time và thời gian commit mà không nhầm trung bình với tail latency.
-3. Áp dụng **Little's Law** đúng điều kiện để liên hệ lượng công việc in-flight, arrival/completion rate và thời gian trong hệ thống.
-4. Giải thích tại sao khi mức sử dụng tài nguyên tiến sát 100%, **queueing latency** có thể tăng vọt trước khi throughput tăng đáng kể.
-5. Phân tích đánh đổi của **chunk size, JDBC batch size, commit interval, reader buffering và prefetch**.
-6. Chọn concurrency budget cho `TaskExecutor`, partitioning và connection pool dựa trên bottleneck thực thay vì chỉ số CPU.
-7. Phân biệt tính chất latency của **local partitioning**, **remote partitioning**, **remote chunking** và **parallel steps**.
-8. Xác định vai trò của retry, rollback, idempotency, restart, broker ACK và backlog trong p99 latency.
-9. Thiết kế benchmark lặp lại được với baseline, load profile, metrics, tracing, correctness checks và failure injection.
-10. Ra quyết định tuning theo SLO và khả năng vận hành, không chỉ theo records/second cao nhất trong một lần chạy.
+1. Distinguish latency across **records, chunks, partitions, `JobExecution`s, and end-to-end publication** from throughput in items/chunks/jobs per second.
+2. Interpret p50, p95, p99, queue wait, service time, and commit time without confusing averages with tail latency.
+3. Apply **Little's Law** properly to relate in-flight work, arrival/completion rates, and system residence time.
+4. Explain why as resource utilization nears 100%, **queueing latency** can skyrocket before throughput rises noticeably.
+5. Analyze trade-offs across **chunk size, JDBC batch size, commit interval, reader buffering, and prefetch**.
+6. Size concurrency budgets for `TaskExecutor`, partitioning, and connection pools from real bottlenecks rather than CPU metrics alone.
+7. Contrast latency characteristics of **local partitioning**, **remote partitioning**, **remote chunking**, and **parallel steps**.
+8. Identify how retries, rollbacks, idempotency, restarts, broker ACKs, and backlogs shape p99 latency.
+9. Design repeatable benchmarks with baselines, load profiles, metrics, tracing, correctness checks, and fault injection.
+10. Make tuning decisions driven by SLOs and operability rather than chasing the highest single-run `records/second`.
 
-**Tình huống xuyên suốt:** mỗi giờ, hệ thống nhận khoảng 3 triệu giao dịch cần đối soát. Job `settlementImport` dùng Spring Batch 5.x/Java 17+, đọc staging PostgreSQL, chuyển đổi và ghi một database downstream. SLA yêu cầu hoàn tất batch trong 15 phút; đồng thời một số sự kiện rủi ro cao cần được hiển thị trong vòng 10 giây. Nếu chỉ tối ưu throughput của toàn job, hệ thống có thể hoàn tất đủ 3 triệu records nhưng các sự kiện rủi ro vẫn chờ đến cuối chunk hoặc đến cuối batch mới visible. Ta cần phân loại workload, định nghĩa SLO rồi chọn kiến trúc.
+**Running scenario:** every hour, a system receives roughly 3 million transactions requiring reconciliation. The `settlementImport` job uses Spring Batch 5.x / Java 17+, reads PostgreSQL staging, transforms records, and writes to a downstream database. The SLA requires completing the batch within 15 minutes—while also making certain high-risk events visible within 10 seconds. Optimizing solely for whole-job throughput may finish all 3 million records on time while leaving high-risk events stuck waiting until the end of a chunk or the end of the entire batch. We must classify workloads, define SLOs, and design the architecture accordingly.
 
-## 2. Throughput là gì và nên tính ở mốc nào?
+## 2. What Is Throughput and Where Should You Measure It?
 
-**Throughput** là số lượng đơn vị công việc **hoàn tất theo định nghĩa đã chọn** trong một đơn vị thời gian. Với batch import:
+**Throughput** is the number of work units **completed per a chosen definition** per unit of time. For batch imports:
 
 \[
 \text{Committed throughput} =
-\frac{\text{Số records nghiệp vụ commit hợp lệ}}
-     {\text{Khoảng thời gian đo (giây)}}
+\frac{\text{Valid business records committed}}
+     {\text{Measurement interval (seconds)}}
 \]
 
-Những con số sau không tương đương:
+The following metrics are not interchangeable:
 
-| Chỉ số | Ý nghĩa | Vì sao dễ đánh lừa |
+| Metric | Meaning | Why It Can Mislead |
 | --- | --- | --- |
-| `read/s` | Reader đọc bao nhiêu input records? | Có thể đọc trước nhưng chưa commit |
-| `processed/s` | Processor thực thi bao nhiêu items? | Retry có thể gọi processor nhiều lần |
-| `writer calls/s` | Writer được gọi bao nhiêu lần? | Writer call chưa chắc commit |
-| `committed records/s` | Bao nhiêu logical results đã commit? | Cần biết filter/skip và duplicate key |
-| `published results/s` | Bao nhiêu kết quả đã sẵn sàng cho consumer? | Publication gate có thể chậm hơn DB commit |
-| `completed jobs/hour` | Bao nhiêu JobExecutions hoàn tất? | Kích thước mỗi job khác nhau |
-| `messages/s` | Broker deliver/ACK bao nhiêu messages? | Một message có nhiều items, có redelivery |
+| `read/s` | How many input records did the reader pull? | May read ahead without committing |
+| `processed/s` | How many items ran through the processor? | Retries invoke the processor multiple times |
+| `writer calls/s` | How often was the writer called? | A writer call does not guarantee commit |
+| `committed records/s` | How many logical results committed? | Must account for filters, skips, and duplicate keys |
+| `published results/s` | How many results are visible to consumers? | Publication gates can lag behind DB commits |
+| `completed jobs/hour` | How many `JobExecution`s finished? | Each job may carry vastly different sizes |
+| `messages/s` | How many messages did the broker deliver/ACK? | One message holds multiple items and may redeliver |
 
-**Mẫu số cũng phải cố định.** Throughput `3.000.000 / 900 = 3.333,3 records/s` là mức trung bình yêu cầu cho 15 phút **nếu tất cả 3 triệu records đều cần ghi và 900 giây dành trọn cho pipeline**. Nếu cần thêm 2 phút validation, archive và publication, thời gian dành cho import chỉ còn 780 giây: yêu cầu tương ứng khoảng `3.846,2 records/s`. Nếu 10% được filter hợp lệ, phải ghi rõ KPI tính **input covered** hay **business output committed**, không gộp hai định nghĩa.
+**The denominator must also stay fixed.** `3,000,000 / 900 = 3,333.3 records/s` is the average required over 15 minutes **only if all 3 million records require writing and the pipeline owns all 900 seconds**. If validation, archiving, and publishing consume 2 minutes, import gets only 780 seconds—requiring ~`3,846.2 records/s`. If 10% are validly filtered out, clarify whether the KPI tracks **input covered** or **committed business output**, never blending the two.
 
-## 3. Latency là gì? Chọn ranh giới trước khi đo
+## 3. What Is Latency? Pick Boundaries Before Measuring
 
-**Latency** là khoảng thời gian một đơn vị công việc trải qua từ **mốc bắt đầu** tới **mốc kết thúc** cụ thể.
+**Latency** is the elapsed duration a work unit experiences from a defined **start point** to a defined **end point**.
 
 ~~~text
-Input xuất hiện
-    -> chờ được nhận (ingress wait)
-    -> reader lấy record
-    -> chờ gom chunk/buffer
-    -> processor chạy
-    -> chờ connection/lock
+Input arrives
+    -> waits for admission (ingress wait)
+    -> reader fetches record
+    -> waits to form chunk/buffer
+    -> processor executes
+    -> waits for connection/lock
     -> writer SQL
     -> database COMMIT
-    -> chờ reply/validation/publication
-    -> downstream thấy kết quả
+    -> waits for reply/validation/publication
+    -> downstream sees result
 ~~~
 
-Các loại latency cần phân biệt:
+Latencies to separate:
 
-- **Record end-to-end latency**: từ lúc input đủ điều kiện xử lý đến khi kết quả record được công bố. Với batch hàng giờ, một record có thể chờ lịch chạy lâu hơn thời gian process thực.
-- **Chunk latency**: từ lúc chunk được hình thành/submit đến khi transaction chunk có outcome commit/rollback; có thể bao gồm queue wait.
-- **Worker service time**: thời gian worker đang làm việc trên request/chunk/partition, không tính mọi khoảng chờ trước khi worker nhận.
-- **Partition makespan**: từ lúc partition bắt đầu đến lúc worker StepExecution hoàn tất.
-- **Job wall time**: JobExecution start → end, gồm điều phối/validation theo flow đã định nghĩa.
-- **Time-to-first-result**: bao lâu có kết quả đầu tiên an toàn cho downstream; có thể khác hoàn toàn time-to-last-result.
-- **Recovery latency**: từ khi lỗi xảy ra tới khi workload đạt trạng thái cuối đúng sau retry/restart.
+- **Record end-to-end latency:** from when input becomes eligible until the record's outcome is published. In hourly batches, scheduled wait time can dwarf actual processing time.
+- **Chunk latency:** from when a chunk is formed/submitted until its transaction reaches commit/rollback; may include queue wait.
+- **Worker service time:** time a worker actively spends on a request/chunk/partition, excluding pre-pickup waits.
+- **Partition makespan:** from partition start until worker `StepExecution` finishes.
+- **Job wall time:** `JobExecution` start → end, including orchestration/validation per flow definition.
+- **Time-to-first-result:** how soon the first safe output reaches downstream; can differ completely from time-to-last-result.
+- **Recovery latency:** from fault occurrence until the workload reaches its valid final state after retry/restart.
 
-**Không so p99 của từng-record latency với job makespan như thể chúng có cùng phân phối**. Một job có 3 triệu records có một makespan nhưng hàng triệu giá trị record latency.
+**Never compare per-record p99 latency against job makespan as if they share one distribution.** A 3-million-record job has one makespan and millions of record latency observations.
 
-## 4. Throughput, latency và concurrency không phải một núm điều chỉnh
+## 4. Throughput, Latency, and Concurrency Are Not One Knob
 
 ~~~mermaid
 flowchart LR
@@ -85,48 +85,48 @@ flowchart LR
     W --> D["CPU / DB / disk / broker"]
     D --> C["Committed outcome rate X"]
     C --> P["Publication / downstream visibility"]
-    Q -. "Queue wait tăng" .-> L["End-to-end latency"]
+    Q -. "Queue wait grows" .-> L["End-to-end latency"]
     D -. "Service/lock wait" .-> L
     P -. "Publication wait" .-> L
 ~~~
 
-**Concurrency** là số công việc có thể hoạt động/in-flight cùng lúc. Tăng từ 2 lên 8 workers có thể tăng throughput nếu tài nguyên còn dư; nhưng khi DB pool hoặc disk đã đạt giới hạn, thêm workers chủ yếu tạo **nhiều công việc chờ hơn**.
+**Concurrency** is the number of work units active/in-flight simultaneously. Raising workers from 2 to 8 boosts throughput when spare resources exist; once the DB pool or disk saturates, adding workers mostly creates **more waiting work**.
 
-**Quy tắc:** tốc độ gửi job/message vào hệ thống (`arrival rate`) không phải throughput đã commit (`completion rate`). Nếu arrival rate duy trì cao hơn năng lực hoàn tất, hàng đợi tăng; latency end-to-end có thể không còn giới hạn dù CPU của manager chưa cao.
+**Rule:** the rate at which jobs/messages enter the system (`arrival rate`) is not committed throughput (`completion rate`). If arrival rate stays above completion capacity, queues grow and end-to-end latency can climb without bound even while manager CPU looks low.
 
-## 5. Little's Law: quan hệ giữa WIP và thời gian chờ
+## 5. Little's Law: Relating WIP to Wait Time
 
-Ở hệ thống ổn định, có ranh giới đo thống nhất và trung bình dài hạn đủ đại diện, **Little's Law**:
+In a stable system with consistent measurement boundaries and representative long-run averages, **Little's Law** states:
 
 \[
 L = \lambda W
 \]
 
-Trong đó:
+Where:
 
-- `L`: số lượng công việc trung bình **đang ở trong ranh giới hệ thống** (*work in progress*, gồm queue và service).
-- `λ`: tốc độ đi qua hệ thống trung bình trong trạng thái ổn định, tính theo cùng đơn vị items/s hoặc chunks/s.
-- `W`: thời gian trung bình một đơn vị ở trong hệ thống, tính bằng giây.
+- `L`: average number of work units **inside the system boundary** (*work in progress*, including queue and service).
+- `λ`: average steady-state flow rate through the system, in matching units (`items/s` or `chunks/s`).
+- `W`: average time one unit spends inside the system, in seconds.
 
-Ví dụ: hoàn tất ổn định **400 chunks/s** và có trung bình **80 chunks** từ lúc vào queue tới khi nhận outcome, ta ước lượng:
+For example, steadily completing **400 chunks/s** with an average of **80 chunks** between queue entry and outcome gives:
 
 \[
-W = \frac{80}{400} = 0{,}2\ \text{giây/chunk}
+W = \frac{80}{400} = 0.2\ \text{seconds/chunk}
 \]
 
-Nếu tăng số work in-flight lên 400 chunks trong khi completion rate vẫn 400 chunks/s, thời gian trong hệ thống có thể tiến gần **1 giây/chunk**, không có ích gì cho throughput.
+If in-flight work swells to 400 chunks while completion stays at 400 chunks/s, system residence time approaches **1 second/chunk** with zero throughput benefit.
 
-**Các bẫy khi dùng công thức:**
+**Pitfalls when applying the formula:**
 
-1. `L` phải bao gồm đúng những công việc trong **cùng ranh giới** đã dùng để đo `W`; không lấy chỉ active CPU threads rồi dùng latency bao gồm broker queue.
-2. `λ` phải biểu diễn **flow trung bình ổn định**; khi backlog tăng liên tục, không tùy tiện áp dụng số đo ổn định.
-3. Đơn vị phải nhất quán: chunk/s và chunk latency; không lấy items/s chia số partitions.
-4. Công thức áp dụng cho **giá trị trung bình**, không trực tiếp suy ra p95/p99.
-5. Không dùng Little's Law để kết luận nguyên nhân bottleneck; nó giúp thấy hệ quả **tăng WIP khi capacity không tăng**.
+1. `L` must cover the exact work inside **the same boundary** used to measure `W`; never take active CPU threads while `W` includes broker queue time.
+2. `λ` must represent **steady-state average flow**; never apply steady-state formulas blindly when backlogs grow continuously.
+3. Units must match: `chunks/s` with chunk latency; never divide `items/s` by partition count.
+4. The law governs **averages**, not p95/p99 tails directly.
+5. Never use Little's Law to diagnose bottleneck root causes; use it to see the consequence of **growing WIP without growing capacity**.
 
-## 6. Queueing: vì sao p99 tăng mạnh gần saturation?
+## 6. Queueing: Why Does p99 Explode Near Saturation?
 
-Xét mô hình lý tưởng M/M/1 (arrival Poisson, thời gian phục vụ exponential, một server, hàng đợi ổn định). Đây **chỉ là mô hình trực giác**, không mặc định đúng với Spring Batch/DB:
+Consider an idealized M/M/1 queue (Poisson arrivals, exponential service times, single server, stable queue). This is **only an intuitive model**, not a literal model of Spring Batch/DBs:
 
 \[
 \rho=\frac{\lambda}{\mu},\qquad
@@ -134,181 +134,181 @@ W_{\text{system}}=\frac{1}{\mu-\lambda},\qquad
 W_{\text{service}}=\frac{1}{\mu}
 \]
 
-Với năng lực phục vụ `μ=100 chunks/s`, service time trung bình khoảng **10 ms/chunk**:
+With service capacity `μ = 100 chunks/s`, mean service time is **10 ms/chunk**:
 
-| Arrival rate | Utilization `ρ` | Mean time in system `W` | Nghĩa thực dụng |
+| Arrival Rate | Utilization `ρ` | Mean Time in System `W` | Practical Meaning |
 | ---: | ---: | ---: | --- |
-| 50 chunks/s | 50% | 20 ms | Còn dư năng lực |
-| 80 chunks/s | 80% | 50 ms | Queue wait đã đáng kể |
-| 90 chunks/s | 90% | 100 ms | Latency gấp 10 service time |
-| 95 chunks/s | 95% | 200 ms | Rất nhạy với burst |
-| 99 chunks/s | 99% | 1.000 ms | Queueing áp đảo |
+| 50 chunks/s | 50% | 20 ms | Ample headroom |
+| 80 chunks/s | 80% | 50 ms | Noticeable queue wait |
+| 90 chunks/s | 90% | 100 ms | Latency 10x service time |
+| 95 chunks/s | 95% | 200 ms | Highly burst-sensitive |
+| 99 chunks/s | 99% | 1,000 ms | Queueing dominates |
 
-Tất cả số trên là **minh họa toán học**, không phải benchmark đo từ Spring Batch. Hệ thực có nhiều workers, batch arrivals, retry, thời gian phục vụ biến thiên, pool và network delays; p99 có thể xấu hơn hoặc khác hẳn. Nhưng bài học vẫn hữu ích: **chạy ở 99% năng lực xử lý không đồng nghĩa đạt latency tốt**.
+All values above are **mathematical illustrations**, not Spring Batch measurements. Real systems feature multiple workers, batched arrivals, retries, variable service times, pools, and network delays; p99 can behave worse or quite differently. Still, the lesson holds: **running at 99% utilization does not yield good latency**.
 
-**Nếu arrival rate ≥ service capacity** lâu dài, mô hình không còn trạng thái ổn định với hàng đợi không giới hạn. Khi đó tăng timeout chỉ che triệu chứng; cần giảm ingress, tăng capacity thực hoặc thay đổi workload.
+**If arrival rate ≥ service capacity** long-term, an unbounded queue has no steady state. Raising timeouts only masks symptoms; reduce ingress, add real capacity, or reshape the workload.
 
-## 7. Đặt SLO cho cả throughput và latency
+## 7. Setting SLOs for Both Throughput and Latency
 
-Một SLO tốt có **đơn vị, ranh giới, percentile và kỳ đo** rõ ràng.
+A strong SLO states **units, boundaries, percentiles, and measurement windows** explicitly.
 
-Ví dụ (giả định cho tình huống học):
+Illustrative examples (hypothetical for our scenario):
 
-| Nhóm workload | Throughput/mốc hoàn tất | Latency SLO | Ghi chú |
+| Workload Class | Throughput / Completion Target | Latency SLO | Notes |
 | --- | --- | --- | --- |
-| Import giao dịch đêm | ≥3 triệu input covered/15 phút | Job p95 ≤15 phút theo kỳ đo | Không phải từng record đều visible ngay |
-| Kiểm tra giao dịch rủi ro | ≥500 events/s ổn định | Event p99 ≤10 giây, từ READY tới visible | Có thể cần luồng ưu tiên/tách job |
-| Archive báo cáo | ≥200 files/phút | File p95 ≤2 phút từ processed tới archived | Filesystem/network khác business DB |
-| Recovery sau worker crash | Không có data loss/duplicate effect | Hoàn tất reconciliation ≤30 phút | Không tính retry attempts là output mới |
+| Nightly transaction import | ≥ 3M inputs covered / 15 min | Job p95 ≤ 15 min per window | Individual records need not be visible immediately |
+| Risk transaction screening | ≥ 500 events/s sustained | Event p99 ≤ 10 s, READY to visible | May require priority lanes / separate job |
+| Report archiving | ≥ 200 files/min | File p95 ≤ 2 min, processed to archived | Filesystem/network distinct from business DB |
+| Post-crash recovery | Zero data loss / duplicate effects | Reconciliation complete ≤ 30 min | Do not count retry attempts as new outputs |
 
-**Không lấy p99 của records trong một batch rồi tuyên bố job p99 latency**. Job p95 cần đo trên nhiều JobExecutions; record p99 đo trên nhiều records với event-time/visibility semantics riêng.
+**Never take per-record p99 inside one batch and call it job p99 latency.** Job p95 spans multiple `JobExecution`s; record p99 spans records with their own event-time/visibility semantics.
 
-Khi hai SLO xung đột, có thể **tách workload/priority queue** hoặc giữ capacity riêng cho record cần latency thấp. Cố dùng một queue FIFO khổng lồ cho cả nightly backfill và cảnh báo giao dịch có thể gây **head-of-line blocking**.
+When two SLOs conflict, **separate workloads/priority queues** or reserve dedicated capacity for low-latency records. Funneling nightly backfills and real-time risk alerts through one giant FIFO queue causes **head-of-line blocking**.
 
-## 8. Cần tìm bottleneck trước khi tăng worker
+## 8. Find the Bottleneck Before Adding Workers
 
 ~~~mermaid
 flowchart TD
-    A["Đo throughput, queue age và p95/p99"] --> B{"Bottleneck nằm ở đâu?"}
-    B -->|Reader| C["Index/paging/source I/O/parallel read"]
-    B -->|CPU processor| D["Profile, thuật toán, concurrency CPU"]
-    B -->|DB writer| E["Batch SQL, index, locks, pool"]
+    A["Measure throughput, queue age, and p95/p99"] --> B{"Where is the bottleneck?"}
+    B -->|Reader| C["Indexes / paging / source I/O / parallel reads"]
+    B -->|CPU processor| D["Profile, algorithms, CPU concurrency"]
+    B -->|DB writer| E["Batch SQL, indexes, locks, pool"]
     B -->|Broker| F["Consumers, prefetch, serialization, routing"]
-    B -->|Publication| G["Validation/outbox/manifest/receiver"]
-    C --> H["Benchmark lại + reconciliation"]
+    B -->|Publication| G["Validation / outbox / manifest / receiver"]
+    C --> H["Re-benchmark + reconciliation"]
     D --> H
     E --> H
     F --> H
     G --> H
 ~~~
 
-**Dấu hiệu thường gặp:**
+**Typical signals:**
 
-- Reader chậm và workers rảnh: tăng worker writer không giúp, vì dữ liệu không được cấp đủ nhanh.
-- Processor CPU-bound: tăng worker tới giới hạn core hiệu quả; vượt quá có thể tăng context switching/GC.
-- Writer DB-bound: tăng worker có thể khiến pool/row locks bão hòa; phải tối ưu SQL/index/transaction và rate.
-- Broker backlog cao nhưng worker service ngắn: xem consumer concurrency/prefetch, broker routing và network.
-- Business DB commit nhanh nhưng downstream thấy kết quả muộn: bottleneck ở publication barrier, outbox hoặc validation.
+- Slow reader with idle workers: adding writer workers fails because data is not supplied fast enough.
+- CPU-bound processor: scale workers up to effective core limits; going past cores adds context switching and GC.
+- DB-bound writer: adding workers can saturate pools and row locks; optimize SQL/indexes/transactions and throttle rates.
+- High broker backlog with short worker service times: check consumer concurrency/prefetch, broker routing, and network.
+- Fast business DB commits with delayed downstream visibility: bottleneck sits at the publication barrier, outbox, or validation.
 
-Đánh đổi latency–throughput chỉ tối ưu được khi **đúng tầng** đang bị giới hạn. Một global `chunk(1000)` không tự giải quyết index scan chậm của reader hay broker reply queue bị nghẽn.
+Latency–throughput trade-offs can only be tuned at **the constrained layer**. A global `chunk(1000)` will not cure a slow reader index scan or a clogged broker reply queue.
 
-## 9. Chunk size tạo đánh đổi cố định–biến đổi
+## 9. Chunk Size Creates a Fixed-vs.-Variable Cost Trade-Off
 
-Trong chunk-oriented processing, giả sử thời gian lý tưởng của một chunk gồm:
+In chunk-oriented processing, assume ideal chunk duration consists of:
 
 \[
 T_{\text{chunk}}(B) \approx T_{\text{fixed}} + B \cdot T_{\text{per-item}}
 \]
 
-Với `B` là số items/chunk, `T_fixed` gồm commit/round-trip/setup, `T_per-item` gồm phần CPU/SQL biến đổi trên mỗi item. Throughput một worker **khi không chờ việc, không lỗi, không contention**:
+Here `B` is items/chunk, `T_fixed` covers commit/round-trip/setup, and `T_per-item` covers variable CPU/SQL per item. Single-worker throughput **without starvation, errors, or contention** is:
 
 \[
 X(B) \approx \frac{B}{T_{\text{fixed}} + B T_{\text{per-item}}}
 \]
 
-Nếu `T_fixed` đáng kể, tăng chunk size giúp giảm overhead per item. Nhưng `T_chunk` dài hơn cũng kéo dài **thời gian giữ transaction**, lock, memory và thời gian chờ kết quả durable của item đầu trong chunk.
+When `T_fixed` is significant, raising chunk size cuts per-item overhead. Yet longer `T_chunk` also stretches **transaction hold times**, locks, memory footprint, and wait time until the first item in the chunk commits durably.
 
-**Công thức này chỉ là mô hình sơ bộ**, không phản ánh JDBC driver batching, query plan, transaction log, bulk APIs, worker overlap, network, skip/retry và database constraints. Luôn benchmark trên hệ tương đương production.
+**This formula is only a rough model**, omitting JDBC driver batching, query plans, transaction logs, bulk APIs, worker overlap, networks, skips/retries, and DB constraints. Always benchmark on production-equivalent environments.
 
-## 10. Ví dụ định lượng: chunk 100, 500 hay 1.000?
+## 10. Quantitative Example: Chunk 100, 500, or 1,000?
 
-Giả sử một worker xử lý tuần tự; chi phí cố định per chunk **8 ms**, chi phí biến đổi mỗi item **0,12 ms**, và tất cả items đều hợp lệ:
+Suppose one sequential worker has **8 ms** fixed cost per chunk, **0.12 ms** variable cost per item, and all items are valid:
 
-| Chunk `B` | `T_chunk` theo mô hình | Throughput một worker lý tưởng | Chi phí fixed mỗi item |
+| Chunk `B` | Modeled `T_chunk` | Ideal Single-Worker Throughput | Fixed Cost per Item |
 | ---: | ---: | ---: | ---: |
-| 1 | 8,12 ms | ~123 items/s | 8 ms |
-| 50 | 14 ms | ~3.571 items/s | 0,16 ms |
-| 100 | 20 ms | 5.000 items/s | 0,08 ms |
-| 500 | 68 ms | ~7.353 items/s | 0,016 ms |
-| 1.000 | 128 ms | ~7.813 items/s | 0,008 ms |
-| 2.000 | 248 ms | ~8.065 items/s | 0,004 ms |
+| 1 | 8.12 ms | ~123 items/s | 8 ms |
+| 50 | 14 ms | ~3,571 items/s | 0.16 ms |
+| 100 | 20 ms | 5,000 items/s | 0.08 ms |
+| 500 | 68 ms | ~7,353 items/s | 0.016 ms |
+| 1,000 | 128 ms | ~7,813 items/s | 0.008 ms |
+| 2,000 | 248 ms | ~8,065 items/s | 0.004 ms |
 
-Lợi ích tăng chunk size **giảm dần**. Từ 100 → 500, thông lượng lý tưởng tăng ~47%; từ 1.000 → 2.000 chỉ tăng ~3%. Trong khi đó một transaction 2.000 items có thể có **gấp đôi dữ liệu cần rollback/replay**, memory và thời gian giữ lock so với 1.000.
+Gains from enlarging chunks exhibit **diminishing returns**. From 100 → 500, ideal throughput jumps ~47%; from 1,000 → 2,000, it gains only ~3%. Meanwhile, a 2,000-item transaction carries **twice the rollback/replay scope**, memory, and lock duration of 1,000.
 
-**Không suy ra cấu hình tốt nhất là 2.000** từ bảng. Nếu DB lock wait tăng theo kích thước transaction hoặc một item lỗi khiến cả chunk retry, throughput hữu ích thực tế có thể giảm dù mô hình đơn giản dự báo tăng.
+**Never conclude 2,000 is best** from this table. If DB lock waits scale with transaction size or one failing item forces chunk retries, real useful throughput can fall even as the simple model predicts gains.
 
-## 11. Chunk batching gây thời gian chờ ngay cả khi worker nhanh
+## 11. Chunk Batching Adds Wait Time Even When Workers Are Fast
 
-Một tác động thường bị bỏ sót là **batch fill wait**: item đến trước phải chờ đủ item trong batch/chunk, hoặc chờ timeout flush. Nếu records đến liên tục với tốc độ gần như cố định `λ` items/s và hệ thống **chỉ gửi khi đủ B items**, thời gian chờ để lấp đầy batch của item đầu gần `(B-1)/λ`, còn chờ trung bình của mỗi item xấp xỉ:
+An often-overlooked effect is **batch fill wait**: earlier items wait until the batch/chunk fills or a flush timeout triggers. If records arrive continuously at steady rate `λ` items/s and the system **dispatches only when B items accumulate**, the first item waits nearly `(B-1)/λ`, and average item fill wait is roughly:
 
 \[
 W_{\text{fill, avg}} \approx \frac{B-1}{2\lambda}
 \]
 
-**Ví dụ chỉ có ý nghĩa cho arrival liên tục và chế độ gom batch chờ đủ B items:**
+**This example applies only to continuous streaming arrivals waiting to fill B items:**
 
 ~~~text
 Arrival rate = 100 items/s
 Chunk fill target B = 500
 
-Item đầu có thể chờ ~4,99 giây mới gom đủ chunk.
-Thời gian chờ trung bình do fill ~2,495 giây.
-Worker xử lý+commit chunk có thể chỉ mất 68 ms.
+The first item may wait ~4.99 seconds just to fill the chunk.
+Average fill wait per item is ~2.495 seconds.
+Worker processing + chunk commit may take only 68 ms.
 ~~~
 
-Nếu một người chỉ xem `worker.chunk.duration=68ms` sẽ không thấy **2,5 giây fill wait**. Trường hợp Spring Batch đọc nhanh từ file/staging có sẵn, reader có thể lấp chunk gần như tức thì nên công thức trên **không phù hợp**; ngược lại với nguồn records đến lẻ tẻ/streaming-like thì rất quan trọng.
+Looking only at `worker.chunk.duration=68ms` completely hides that **2.5-second fill wait**. When Spring Batch reads rapidly from an already-materialized file or staging table, the reader fills chunks nearly instantaneously, so this formula **does not apply**; for sparse or streaming-like sources, however, it is critical.
 
-**Giải pháp tùy mục tiêu:** giảm B, dùng **flush-by-time/partial batch** khi abstraction hỗ trợ, hoặc tách luồng latency thấp ra khỏi batch lớn. Đừng tự gắn `chunk(500)` với một “timeout 100ms” không có trong cấu hình rồi mong framework tự flush khi reader đang chặn; Spring Batch chunk boundary/reader semantics phải được hiểu đúng.
+**Solutions depend on goals:** lower `B`, use **time-bounded / partial-batch flushing** where supported by the abstraction, or separate low-latency streams from bulk batches. Never assume pairing `chunk(500)` with an imaginary "100ms timeout" automatically flushes while a reader blocks; understand Spring Batch chunk boundary and reader semantics accurately.
 
-## 12. Latency phân phối không chỉ có mean
+## 12. Latency Distributions Are More Than Just the Mean
 
-Khi người dùng nói “job chậm”, cần tách:
+When users report "the job is slow," break it down:
 
-| Percentile/metric | Ý nghĩa | Dễ bị che bởi |
+| Percentile / Metric | Meaning | Easily Masked By |
 | --- | --- | --- |
-| Mean chunk latency | Trung bình chung | Vài chunk rất chậm có thể nhỏ so với tổng |
-| p50 | Nửa requests xử lý nhanh hơn mức này | Không cho biết tail |
-| p95/p99 | 5%/1% chậm nhất vượt ngưỡng này | Timeout, DB waits, long queues |
-| Max | Request/chunk chậm nhất trong tập đo | Outlier có thể do test setup |
-| Job makespan | Thời gian hoàn tất toàn bộ workload | Một partition skewed duy nhất |
-| Queue oldest age | Công việc còn chờ lâu nhất | Backlog không được đo bằng processing timer |
-| Time-to-first/last output | Tốc độ thấy dữ liệu đầu/cuối | Publication gate, slowest worker |
+| Mean chunk latency | Overall average | A few ultra-slow chunks drowned out by totals |
+| p50 | Half of requests finish faster | Hides tail behavior |
+| p95 / p99 | Slowest 5% / 1% exceed this | Timeouts, DB waits, long queues |
+| Max | Slowest single request/chunk observed | Outliers from test setup artifacts |
+| Job makespan | Total time to finish the whole workload | One skewed partition |
+| Oldest queue age | Longest-waiting item | Backlogs invisible to processing timers |
+| Time-to-first / last output | Speed of first/final visibility | Publication gates, slowest worker |
 
-**p99 không bằng max**, và không được lấy trung bình cộng các giá trị p99 ở manager, broker và worker để ra end-to-end p99. Các request chậm nhất ở từng tầng **có thể không phải cùng request**; cần trace/request identity end-to-end và histogram đủ mẫu.
+**p99 is not max**, and you cannot sum p99 values from manager, broker, and worker to get end-to-end p99. The slowest requests at each tier **may not be the same requests**; use end-to-end traces/request IDs and well-sampled histograms.
 
-Lưu ý cách tổng hợp: p95 của từng worker không thể lấy trung bình rồi gọi là p95 toàn job; nên **merge histogram/distribution dữ liệu gốc** bằng công cụ có semantics phù hợp.
+Aggregation note: never average per-worker p95s and call it job p95; **merge underlying histograms/distributions** using tools with proper statistical semantics.
 
-## 13. Transaction dài hơn: lock, redo log và rollback
+## 13. Longer Transactions: Locks, Redo Logs, and Rollbacks
 
-Một chunk lớn thường giữ một database transaction lâu hơn. Điều này ảnh hưởng đến:
+Larger chunks typically hold database transactions open longer, affecting:
 
-- **Lock lifetime:** các rows/index pages giữ lock lâu, worker khác chờ nhiều hơn.
-- **Rollback cost:** item lỗi muộn có thể khiến một chunk lớn phải rollback và thử lại/cô lập item.
-- **Transaction log/WAL:** nhiều thay đổi phải được ghi durable; spikes có thể làm commit chậm.
-- **Connection occupancy:** connection được giữ qua nhiều item, giảm capacity cho các workers khác.
-- **Memory buffer:** framework/driver giữ items, JDBC batch values hoặc result objects lâu hơn.
-- **Failure blast radius:** một worker crash giữa chunk có thể khiến nhiều item phải replay, dù chunks trước đã commit.
+- **Lock lifetime:** rows and index pages stay locked longer, forcing other workers to wait.
+- **Rollback cost:** late errors can force rolling back and retrying/isolating a large chunk.
+- **Transaction logs / WAL:** larger change sets flush together; write spikes can slow commits.
+- **Connection occupancy:** connections stay pinned across more items, reducing capacity for peers.
+- **Memory buffers:** frameworks/drivers retain items, JDBC batch arrays, and result objects longer.
+- **Failure blast radius:** a mid-chunk worker crash forces replaying more items even though earlier chunks committed.
 
-**Nhưng không có quy tắc “chunk nhỏ luôn tốt”**: chunk nhỏ tạo nhiều commits và round-trips, tăng overhead, khiến throughput thấp dù lock time ngắn. Cần đo **chunk commit duration, row lock wait, rollback count, WAL pressure, connection pending và bytes/items per chunk**.
+**Yet there is no "small chunks are always best" rule**: tiny chunks multiply commits and round trips, inflating overhead and crushing throughput despite short lock holds. Measure **chunk commit duration, row lock waits, rollback counts, WAL pressure, pending connections, and bytes/items per chunk**.
 
-### Trường hợp có lỗi dữ liệu
+### When Data Errors Occur
 
 ~~~text
-Chunk 1000 items; item cuối vi phạm business rule.
-Nếu step rollback/retry để cô lập lỗi,
-framework có thể phải thực hiện lại một phần work.
+1,000-item chunk; the last item violates a business rule.
+If the step rolls back and retries to isolate the fault,
+the framework may redo part of the chunk's work.
 
-Chunk 100 items tạo blast radius nhỏ hơn,
-nhưng tăng số transactions/round-trips khi tất cả đều hợp lệ.
+A 100-item chunk narrows the blast radius,
+but raises transaction/round-trip count when all items are valid.
 ~~~
 
-Đây là mô tả xu hướng, **không khẳng định Spring Batch luôn replay toàn bộ 1.000 items ở mọi loại skip/write failure**. Hành vi thực phụ thuộc reader, processor, writer, skip/retry policy, buffering và transaction rollback classifier. Phải đo test có fault injection cho cấu hình đang chạy.
+This describes general trade-offs—**not a claim that Spring Batch always replays all 1,000 items on every skip/write failure**. Actual behavior depends on reader, processor, writer, skip/retry policies, buffering, and rollback classifiers. Verify with fault-injection tests on your active configuration.
 
-## 14. Chunk size khác với JDBC driver batch size
+## 14. Chunk Size Differs from JDBC Driver Batch Size
 
-Trong Spring Batch, `.chunk(B, transactionManager)` xác định khoảng commit logic của một worker step. JDBC driver có thể gom nhiều statements hoặc parameter sets trong **một lần network round-trip** tùy writer và cấu hình.
+In Spring Batch, `.chunk(B, transactionManager)` sets the logical commit interval of a worker step. Depending on writer and driver configuration, the JDBC driver may group multiple statements or parameter sets into **one network round trip**.
 
-| Cấp độ | Ví dụ | Mục đích |
+| Layer | Example | Purpose |
 | --- | --- | --- |
-| Spring Batch chunk | `chunk(200)` | Boundary transaction, checkpoint, listener/retry semantics |
-| JDBC batch | `JdbcBatchItemWriter` gọi batch update | Giảm round-trips/overhead SQL |
-| Database multi-row insert/bulk API | SQL/COPY/provider-specific | Tăng tốc ingest khi hợp đồng cho phép |
-| Broker message batch/chunk | 200 items/`ChunkRequest` | Giảm serialization/message overhead |
-| Partition | 10.000 rows/range | Chia work cho worker StepExecution |
+| Spring Batch chunk | `chunk(200)` | Transaction boundary, checkpoints, listener/retry semantics |
+| JDBC batch | `JdbcBatchItemWriter` batch update | Cut SQL round trips and overhead |
+| Database multi-row insert / bulk API | SQL / `COPY` / provider-specific | Accelerate ingestion where contracts permit |
+| Broker message batch/chunk | 200 items / `ChunkRequest` | Cut serialization and messaging overhead |
+| Partition | 10,000 rows/range | Divide work across worker `StepExecution`s |
 
-**Đừng đồng nhất các cấp:** một chunk 200 không bảo đảm driver gửi đúng một network packet; một bulk load API có thể có transaction/restart semantics khác `JdbcBatchItemWriter`. Chọn chúng theo **bottleneck thật** và kiểm cả data correctness.
+**Never conflate these layers:** chunk 200 does not guarantee the driver sends one network packet; bulk load APIs carry different transaction/restart semantics than `JdbcBatchItemWriter`. Choose based on **verified bottlenecks** and verify data correctness.
 
-### Mẫu worker step Spring Batch 5.x
+### Spring Batch 5.x Worker Step Skeleton
 
 ~~~java
 @Bean
@@ -327,11 +327,11 @@ Step importWorkerStep(
 }
 ~~~
 
-Đây là **bộ khung Spring Batch 5.x/Java 17+**, chưa bao gồm model types, reader/writer beans, imports, JobRepository, datasource và fault-tolerance. Thử `chunk(50), chunk(200), chunk(1000)` trên **cùng workload/snapshot**; đừng hardcode một giá trị từ benchmark sang production mà không nhìn p99, rollback và resource contention.
+This is a **Spring Batch 5.x / Java 17+ skeleton**, omitting model types, reader/writer beans, imports, `JobRepository`, datasource, and fault tolerance. Test `chunk(50)`, `chunk(200)`, and `chunk(1000)` on **identical workloads/snapshots**; never copy a benchmark number straight to production without checking p99, rollbacks, and contention.
 
-## 15. JDBC writer: tối ưu theo batch nhưng vẫn cần idempotency
+## 15. JDBC Writers: Batch for Speed, Enforce Idempotency
 
-Một writer SQL cho phép retry/restart theo business key:
+A SQL writer supporting business-key retries and restarts:
 
 ~~~java
 @Bean
@@ -354,53 +354,53 @@ JdbcBatchItemWriter<OutputRecord> outputWriter(DataSource ds) {
 }
 ~~~
 
-**Giới hạn:** `ON CONFLICT DO NOTHING` chỉ chặn duplicate row theo khóa unique. Nếu bản ghi cùng key nhưng `netAmount` khác do source/rule version thay đổi, SQL này có thể **che giấu lỗi dữ liệu**. Production phải verify existing payload/value hoặc dùng ledger/hash với chính sách conflict rõ. Với nghiệp vụ cộng dồn số dư, phải dùng idempotency key cho **logical operation**, không dùng một SQL increment rồi mặc định an toàn khi replay.
+**Limitation:** `ON CONFLICT DO NOTHING` prevents duplicate rows only on the unique key. If a record arrives with the same key yet a different `netAmount` due to source or rule-version changes, this SQL **silently hides data mismatches**. Production systems must verify existing payloads/values or use ledgers/hashes with explicit conflict policies. For balance increments, attach idempotency keys to **logical operations** rather than assuming raw SQL increments are replay-safe.
 
-### Thử nghiệm writer
+### Writer Verification Steps
 
-1. Chạy batch bình thường, ghi latency per commit và total committed logical records.
-2. Chạy cùng snapshot khi restart hợp lệ; không có business effects trùng.
-3. Tiêm lỗi sau business commit nhưng trước StepExecution metadata checkpoint.
-4. Đo `duplicate_conflict` và phát hiện **conflict khác nội dung**, không chỉ `COUNT(*)`.
-5. So với non-batched JDBC writer và database bulk loader **chỉ nếu transaction/recovery semantics được giải trình**.
+1. Run a normal batch, recording per-commit latency and total committed logical records.
+2. Run a valid restart over the same snapshot; confirm zero duplicate business effects.
+3. Inject failures after business commit yet before `StepExecution` metadata checkpointing.
+4. Measure `duplicate_conflict` and detect **content-mismatched conflicts**, not just `COUNT(*)`.
+5. Compare against non-batched JDBC writers and DB bulk loaders **only after accounting for transaction/recovery semantics**.
 
-**Throughput cao mà sai giao dịch không đạt mục tiêu tối ưu.** Khi tăng commit interval, hãy chắc chắn rollback/replay vẫn giữ đúng outcome sau crash.
+**High throughput with corrupted transactions fails the optimization goal.** Whenever you increase commit intervals, prove rollbacks and replays preserve exact outcomes after crashes.
 
-## 16. Reader, prefetch và paging cũng tác động latency
+## 16. Readers, Prefetching, and Paging Also Shape Latency
 
-Nguồn input là file, database hay API có đặc tính khác nhau:
+File, database, and API sources behave differently:
 
-- **FlatFileItemReader:** đọc tuần tự file; lớn chunk có thể làm DB commit hiệu quả hơn nhưng không thể bắt một file đọc tuần tự tự động chia cho nhiều threads.
-- **JdbcCursorItemReader:** giữ cursor/connection trong lifecycle; nhiều workers có thể giữ nhiều connections lâu, khiến pool căng.
-- **JdbcPagingItemReader:** truy vấn nhiều pages, cần unique sort key và stable source snapshot để không skip/duplicate khi dữ liệu thay đổi.
-- **MultiResourceItemReader:** xử lý nhiều files; cần thống nhất resource ordering và checkpoint qua restart.
-- **Reader qua API:** prefetch giúp che network latency nhưng có thể vượt rate limit/tạo queue lớn; phải có bounded buffer/timeout.
+- **`FlatFileItemReader`:** reads files sequentially; larger chunks can make DB commits more efficient, yet a single sequential file cannot automatically parallelize across threads.
+- **`JdbcCursorItemReader`:** holds a cursor/connection across its lifecycle; many workers holding long-lived connections can strain pools.
+- **`JdbcPagingItemReader`:** executes paged queries requiring unique sort keys and stable snapshots to prevent skips/duplicates on mutating data.
+- **`MultiResourceItemReader`:** iterates multiple files; requires consistent resource ordering and restart checkpoints.
+- **API-backed readers:** prefetching hides network latency yet risks hitting rate limits or building large buffers; enforce bounded buffers and timeouts.
 
-**Tối ưu throughput reader** không luôn làm giảm record end-to-end latency. Prefetch quá xa tạo thêm WIP/heap; reader có thể đã lấy dữ liệu vào memory nhưng phải chờ worker/DB, kéo dài time-to-commit và recovery complexity.
+**Optimizing reader throughput** does not always reduce end-to-end record latency. Deep prefetching inflates WIP and heap; readers buffer records in memory waiting for workers/DB, lengthening time-to-commit and complicating recovery.
 
-### Stable source snapshot
+### Stable Source Snapshots
 
-Nếu JobExecution restart với `ExecutionContext` checkpoint cũ nhưng input database bị append/modify hoặc file bị thay bytes, cùng offset/page có thể chỉ sang record khác. Đừng “cải thiện latency” bằng cache/prefetch làm mất **source identity/version**. Snapshot bất biến và idempotent sink là điều kiện trước khi benchmark restart.
+If a `JobExecution` restarts with an old `ExecutionContext` checkpoint after rows were appended/mutated or file bytes changed, the same offset/page points to different records. Never "improve latency" with caches or prefetching that sacrifice **source identity/versioning**. Immutable snapshots and idempotent sinks are prerequisites before benchmarking restarts.
 
-## 17. Tăng số worker: từ hữu ích đến bão hòa
+## 17. Scaling Workers: From Useful Gains to Saturation
 
-Giả sử worker service time trung bình một request là 100 ms (không tính queue), mỗi worker xử lý **tuần tự** và workload có đủ requests. Năng lực lý tưởng:
+Suppose average worker service time per request is 100 ms (excluding queues), each worker runs **sequentially**, and plenty of requests exist. Ideal capacity:
 
-| Số workers | Năng lực lý tưởng nếu độc lập | Điều kiện |
+| Workers | Ideal Independent Capacity | Conditions |
 | ---: | ---: | --- |
-| 1 | 10 requests/s | Không shared bottleneck |
-| 2 | 20 requests/s | Source/DB đủ capacity |
-| 4 | 40 requests/s | CPU/network/pool không nghẽn |
-| 8 | 80 requests/s | Có đủ 8 effective workers |
-| 16 | 160 requests/s | Vẫn chưa gặp giới hạn nguồn/tài nguyên |
+| 1 | 10 requests/s | No shared bottleneck |
+| 2 | 20 requests/s | Ample source/DB capacity |
+| 4 | 40 requests/s | Uncongested CPU/network/pool |
+| 8 | 80 requests/s | 8 genuinely effective workers |
+| 16 | 160 requests/s | Still below source/resource limits |
 
-Trong hệ thật, tăng từ 8 lên 16 workers có thể chỉ đạt 82 requests/s nếu DB đã giới hạn ở ~80 requests/s. Lượng request in-flight và queueing có thể tăng gấp đôi, khiến latency cao hơn mà throughput gần như đứng yên.
+In real systems, moving from 8 to 16 workers might yield only 82 requests/s if the DB already caps around ~80 requests/s. In-flight requests and queueing can double—raising latency while throughput barely budges.
 
-**Vì thế cần tìm “knee point”**: vùng mà tăng concurrency cho thêm throughput ít nhưng tail latency/resource cost tăng nhiều. Điểm ấy phải đo theo **cùng dataset, cùng DB state và cùng rate input**, không suy từ số cores.
+**That is why you locate the "knee point"**: where extra concurrency adds minimal throughput while tail latency and resource costs jump steeply. Measure that knee on **identical datasets, DB states, and input rates** rather than guessing from CPU core counts.
 
-## 18. Executor gridSize, queue capacity và database pool
+## 18. Executor `gridSize`, Queue Capacity, and Database Pools
 
-Spring Batch local partitioning dùng nhiều worker `StepExecution` qua `TaskExecutorPartitionHandler`. Số partitions, executor active threads và số DB connections khả dụng không nhất thiết bằng nhau.
+Spring Batch local partitioning runs multiple worker `StepExecution`s via `TaskExecutorPartitionHandler`. Partition count, active executor threads, and available DB connections do not have to match.
 
 ~~~java
 @Bean
@@ -427,48 +427,48 @@ TaskExecutorPartitionHandler partitionHandler(
 }
 ~~~
 
-`gridSize=8` là mức chia/điều phối, **không có nghĩa 8 workers chạy đồng thời**: pool ở ví dụ chỉ có tối đa 4 active threads. Nếu partitioner trả 8 partitions, một số work chờ trong executor queue. Nếu task submissions vượt pool+queue, chúng có thể bị **rejected** theo policy.
+`gridSize=8` controls splitting/dispatching, **not 8 concurrent workers**: this pool caps active threads at 4. If the partitioner returns 8 partitions, excess tasks wait in the executor queue. Submitting more tasks than pool + queue capacity triggers **rejection** per policy.
 
-### Đừng đặt Hikari pool bằng gridSize theo công thức máy móc
+### Never Size Hikari Pools Mechanically Equal to `gridSize`
 
-Một worker có thể dùng connection cho JDBC cursor, writer transaction và metadata. JobRepository/manager, các tác vụ validator và thread pool khác cũng có thể dùng DB. Nếu `maxPoolSize=4` trong khi 4 JDBC cursor readers giữ connection suốt step và writers cần connection khác, rất dễ tạo waiting/timeouts tùy datasource và transaction configuration.
+One worker may consume connections for a JDBC cursor, writer transactions, and metadata. `JobRepository`/manager, validators, and other thread pools also touch the DB. Setting `maxPoolSize=4` while 4 JDBC cursor readers pin connections all step and writers need separate connections easily triggers waits and timeouts depending on datasource and transaction setup.
 
-Hãy đo `active/pending/idle connection`, thời gian giữ connection, SQL locks và DB max connections. Giảm concurrency hoặc chọn reader/paging để giảm resource occupancy khi cần. **Vấn đề không tự hết bằng cách tăng timeout connection**.
+Measure `active/pending/idle` connections, connection hold durations, SQL locks, and DB `max_connections`. Cut concurrency or switch reader/paging strategies to reduce occupancy when needed. **Raising connection timeouts never fixes pool exhaustion.**
 
-## 19. CPU-bound, I/O-bound và workload hỗn hợp
+## 19. CPU-Bound, I/O-Bound, and Mixed Workloads
 
-**CPU-bound:** parser/crypto/validation tính toán nặng. Nếu hiệu năng chủ yếu do CPU, concurrency hiệu quả thường liên quan đến số cores khả dụng, GC, memory bandwidth và thread overhead; nhiều hơn core có thể chỉ gây scheduling overhead.
+**CPU-bound:** heavy parsing, cryptography, or complex validation. Effective concurrency tracks available CPU cores, GC, memory bandwidth, and thread overhead; exceeding core count mostly adds scheduling overhead.
 
-**I/O-bound:** phần lớn thời gian chờ DB/network/remote API. Vài workers có thể che I/O wait và nâng throughput, nhưng cuối cùng nghẽn ở DB pool, rate limit, broker hoặc remote service.
+**I/O-bound:** mostly waiting on DB, network, or remote APIs. Adding some workers overlaps I/O waits and raises throughput, until hitting DB pools, rate limits, brokers, or remote service ceilings.
 
-**Mixed pipeline:** reader I/O-bound, processor CPU-bound, writer DB-bound. Một worker end-to-end có thể chờ lẫn lộn; tăng workers giúp chồng lấp công đoạn nhưng cũng có thể tạo **pipeline bottleneck migration** từ processor sang writer.
+**Mixed pipelines:** I/O-bound reader, CPU-bound processor, DB-bound writer. A worker waits across all three; adding workers overlaps stages yet can cause **bottleneck migration** from processor to writer.
 
-### Ước lượng ban đầu, không phải đáp án cố định
+### Initial Estimates Are Starting Points, Not Final Answers
 
-Ví dụ mỗi worker chỉ dùng CPU khoảng 25% thời gian, còn 75% chờ I/O: bốn workers có thể sử dụng một core nhiều hơn một worker. Nhưng phép tính `workers = cores/(1-blocking ratio)` chỉ nên xem là **ước lượng mở đầu**; DB contention, đồng bộ lock, network variance và JVM GC khiến mức tối ưu khác. **Load test và latency SLO** mới quyết định concurrency cuối.
+Suppose each worker uses CPU 25% of the time and spends 75% waiting on I/O: four workers utilize a core better than one. Yet `workers = cores / (1 - blockingRatio)` is only a **rough starting estimate**; DB contention, lock synchronization, network jitter, and JVM GC shift the true optimum. **Load tests and latency SLOs** decide final concurrency.
 
-## 20. Amdahl's Law và giới hạn tốc độ hoàn tất job
+## 20. Amdahl's Law and Job Completion Speed Limits
 
-Một job có phần tuần tự như khởi tạo, snapshot scan, validation hoặc publication barrier. **Amdahl's Law** mô tả speedup lý tưởng khi tỷ lệ `s` không song song:
+Jobs contain serial portions such as startup, snapshot scanning, validation, or publication barriers. **Amdahl's Law** gives ideal speedup when fraction `s` cannot parallelize:
 
 \[
 S(N)=\frac{1}{s+\frac{1-s}{N}}
 \]
 
-Ví dụ phần tuần tự chiếm `s=0,2` của baseline, dùng 8 workers:
+If the serial portion takes `s=0.2` of baseline time and we use 8 workers:
 
 \[
-S(8)=\frac{1}{0,2+\frac{0,8}{8}}
-=\frac{1}{0,3}\approx3,33
+S(8)=\frac{1}{0.2+\frac{0.8}{8}}
+=\frac{1}{0.3}\approx3.33
 \]
 
-Ngay cả 8 workers cũng chỉ cho ~3,33× speedup lý tưởng, chưa tính broker/DB contention. Khi `N→∞`, giới hạn lý tưởng là `1/s=5×`.
+Even 8 workers yield at most ~3.33× ideal speedup before counting broker/DB contention. As `N→∞`, the ideal ceiling is `1/s = 5×`.
 
-**Điều quan trọng:** giảm thời gian worker per chunk không nhất thiết giảm job wall time nếu 20% thời gian vẫn nằm ở phần tuần tự; cần **đo manager reader, setup, join/aggregate, validation và publish**, không chỉ processor time.
+**Key takeaway:** cutting per-chunk worker time barely speeds up job wall time if 20% stays serial; **measure manager readers, setup, join/aggregation, validation, and publishing**, not just processor time.
 
-## 21. Local partitioning: speedup và tail của slowest partition
+## 21. Local Partitioning: Speedup and the Slowest-Partition Tail
 
-Trong local partitioning, manager chia work theo range/file rồi dùng executor chạy nhiều worker StepExecutions. Nếu có bốn partitions với thời gian:
+In local partitioning, the manager splits work by range/file and dispatches worker `StepExecution`s via an executor. Suppose four partitions finish in:
 
 ~~~text
 partition0: 10 s
@@ -477,39 +477,39 @@ partition2: 12 s
 partition3: 80 s
 ~~~
 
-Job không thể hoàn tất trước partition chậm nhất (còn overhead manager/validation), dù ba partitions đã idle sớm. **Average partition latency** 28,25 s che mất **job makespan ~80 s+**.
+The job cannot finish before the slowest partition (plus manager/validation overhead), even though three partitions sit idle early. The **average partition latency** of 28.25 s hides an **~80s+ job makespan**.
 
-**Cách xử lý:**
+**Remedies:**
 
-1. Tạo partition theo **số lượng record/ước lượng cost**, không chỉ numeric ID range width.
-2. Với file có kích thước rất lệch, chia logical shards nếu record boundaries an toàn.
-3. Đừng tạo quá nhiều partitions nhỏ nếu JobRepository metadata/executor overhead tăng mạnh.
-4. Tách những partitions cực nặng sang pool/queue riêng nếu có SLO/priority khác.
-5. Theo dõi `max partition duration`, idle worker time và work skew, không chỉ tổng records/s.
+1. Partition by **record count or estimated cost**, not raw numeric ID range width.
+2. For wildly skewed file sizes, split into logical shards along safe record boundaries.
+3. Avoid creating thousands of tiny partitions if `JobRepository` metadata/executor overhead balloons.
+4. Isolate ultra-heavy partitions into dedicated pools/queues when SLAs/priorities differ.
+5. Monitor `max partition duration`, idle worker time, and work skew—not just aggregate `records/s`.
 
-**Local partitioning không tự scale ngang qua nhiều nodes.** Khi một JVM/host đã chạm memory/CPU hoặc nguồn chung, remote partitioning có thể phân tải sang nhiều machines nhưng phải tính thêm network, consistency và failover cost.
+**Local partitioning does not scale out across machines.** Once a single JVM/host saturates CPU, memory, or local I/O, remote partitioning spreads work across nodes at the added cost of networking, consistency, and failover.
 
-## 22. Remote partitioning: thêm node không loại bỏ bottleneck chung
+## 22. Remote Partitioning: Adding Nodes Does Not Eliminate Shared Bottlenecks
 
-Trong remote partitioning, manager gửi `StepExecutionRequest` qua middleware, worker trên các JVM/nodes khác nhau đọc phạm vi input và cập nhật `StepExecution`/JobRepository theo topology đã triển khai.
+In remote partitioning, the manager sends `StepExecutionRequest`s over middleware; workers across separate JVMs/nodes read their assigned slices and update `StepExecution`/`JobRepository` per topology.
 
-**Lợi ích:** scale CPU/memory/connection xử lý ra nhiều nodes, có thể chạy partitions độc lập và tận dụng tài nguyên riêng.
+**Benefits:** scales CPU, memory, and local connections horizontally across nodes with independent partition execution.
 
-**Chi phí bổ sung:**
+**Added costs:**
 
-- Serialization/dispatch, queue wait và reply/status propagation.
-- Shared JobRepository/database contention khi quá nhiều worker steps cùng update metadata.
-- Worker warm-up, network latency, broker availability và request timeout.
-- Crash/restart semantics, duplicate delivery, late reply và stale worker.
-- Source access locality: worker ở xa file system có thể tăng I/O latency.
+- Serialization/dispatch, queue waits, and reply/status propagation.
+- Shared `JobRepository`/DB contention when too many workers update metadata concurrently.
+- Worker warm-up, network latency, broker availability, and request timeouts.
+- Crash/restart semantics, duplicate deliveries, late replies, and stale workers.
+- Source locality: remote workers accessing distant filesystems suffer higher I/O latency.
 
-Đối với partitions lớn chạy vài phút, chi phí dispatch vài milliseconds có thể nhỏ. Với partitions chỉ có vài chục items, overhead mạng/metadata có thể **lấn át thời gian tính toán**, khiến nhiều nodes đạt **throughput kém hơn** và tail latency cao hơn.
+For partitions running several minutes, a few milliseconds of dispatch overhead is negligible. For tiny partitions holding dozens of items, network/metadata overhead **swamps compute**, leaving multi-node clusters with **worse throughput** and higher tail latency.
 
-**Tuning:** chọn **partition granularity** đủ lớn để amortize dispatch overhead, nhưng không quá lớn gây stragglers/retry blast radius; benchmark các giá trị bằng JobExecution makespan và p95/p99 per-partition cùng số request pending.
+**Tuning:** choose **partition granularity** large enough to amortize dispatch overhead without creating massive stragglers or huge retry blast radii; benchmark using `JobExecution` makespan, per-partition p95/p99, and pending request counts.
 
-## 23. Remote chunking: manager đọc nhanh chưa phải worker commit nhanh
+## 23. Remote Chunking: Fast Manager Reads Do Not Equal Fast Worker Commits
 
-Trong remote chunking, manager thường giữ `ItemReader`, đóng các items vào `ChunkRequest` gửi qua middleware; worker process/write rồi gửi `ChunkResponse` về manager.
+In remote chunking, the manager typically owns the `ItemReader`, packs items into `ChunkRequest`s over middleware, and workers process/write before returning `ChunkResponse`s.
 
 ~~~mermaid
 flowchart LR
@@ -521,113 +521,113 @@ flowchart LR
     RQ --> M["Manager correlation"]
 ~~~
 
-**Đo ít nhất bốn tốc độ:**
+**Measure at least four rates:**
 
-1. `manager.items.read/s`: tốc độ reader tạo items.
-2. `manager.chunks.dispatched/s`: tốc độ broker nhận request theo semantics publisher confirm.
-3. `worker.items.committed/s`: logical effects commit thành công; phân biệt filter/skip và duplicate.
-4. `manager.chunks.correlated/s`: response được match tới pending request có hiệu lực.
+1. `manager.items.read/s`: rate at which the reader yields items.
+2. `manager.chunks.dispatched/s`: rate at which the broker accepts requests per publisher-confirm semantics.
+3. `worker.items.committed/s`: valid logical effects committed, separating filters, skips, and duplicates.
+4. `manager.chunks.correlated/s`: responses matched back to valid pending requests.
 
-Nếu manager gửi 10.000 items/s nhưng worker chỉ commit 5.000 items/s, **backlog tăng trung bình khoảng 5.000 items/s** trong điều kiện không có cancellation/drop và cùng units. Manager throughput báo đẹp nhưng **end-to-end latency** sẽ tăng vì queue wait.
+If the manager sends 10,000 items/s while workers commit only 5,000 items/s, **backlog grows by ~5,000 items/s** assuming no cancellations/drops and matching units. Manager throughput looks great while **end-to-end latency** balloons in queues.
 
-**Cần tính message sizes:** một ChunkRequest 1.000 records có thể nặng vài kilobytes hoặc hàng chục megabytes tùy payload; serialization, broker frame/message limit, network, memory và worker deserialization ảnh hưởng throughput/latency. Không chọn B chỉ dựa SQL commit optimization.
+**Watch message sizes:** a 1,000-record `ChunkRequest` can weigh kilobytes or tens of megabytes depending on payloads; serialization, broker frame limits, network, RAM, and worker deserialization all shape throughput and latency. Never pick `B` based solely on SQL commit optimization.
 
-## 24. Broker prefetch, queue depth và head-of-line blocking
+## 24. Broker Prefetch, Queue Depth, and Head-of-Line Blocking
 
-Consumer prefetch giới hạn số messages broker cho một consumer nhận nhưng chưa ACK, tùy transport/container semantics. Prefetch lớn có thể giảm round-trip và tăng throughput, nhưng cũng:
+Consumer prefetch caps unacknowledged messages delivered by the broker to a consumer, per transport/container semantics. Large prefetch cuts round trips and boosts throughput, yet also:
 
-- Giữ nhiều work ở một worker đang chậm, làm những worker khác rảnh.
-- Tăng memory và thời gian chờ của message đã deliver nhưng chưa process.
-- Tăng số message phải redeliver khi một worker JVM bị kill.
-- Làm fairness kém giữa workers có processing time khác nhau.
-- Dễ gây burst database transactions khi consumer concurrency được tăng đột ngột.
+- Traps lots of work on one slow worker while peers sit idle.
+- Increases memory usage and dwell time for delivered-but-unprocessed messages.
+- Increases redeliveries when a worker JVM dies.
+- Hurts fairness across workers with uneven processing times.
+- Triggers bursts of database transactions when consumer concurrency jumps suddenly.
 
-**Ví dụ:** một worker có 10 messages prefetch, mỗi message cần 2 giây xử lý. Message cuối có thể chờ nhiều giây **trong worker buffer** trước khi bắt đầu; broker queue có thể nhìn thấp hơn nhưng record latency không giảm.
+**Example:** a worker prefetches 10 messages, each taking 2 seconds. The last message waits many seconds **inside the worker buffer** before even starting; broker queue depth looks lower while record latency stays unchanged.
 
-**Không có “prefetch=10 luôn đúng”**. Phải đo transport-specific unacked/in-flight count, consumer utilization, redelivery, queue age và business commit latency. Với Kafka, khái niệm consumer fetch/poll/partition assignment khác AMQP prefetch; không dùng cùng thuật ngữ/config như thể tương đương một-một.
+**There is no universal "`prefetch=10` is always right."** Measure transport-specific unacked/in-flight counts, consumer utilization, redeliveries, queue age, and committed business latency. In Kafka, consumer fetch/poll and partition assignment differ from AMQP prefetch—never treat their config knobs as 1-to-1 equivalents.
 
-## 25. Backpressure: kiểm soát WIP thay vì cho backlog vô hạn
+## 25. Backpressure: Control WIP Instead of Allowing Unbounded Backlogs
 
-**Backpressure** làm upstream giảm hoặc tạm dừng phát work khi downstream chưa có capacity. Trong Spring Batch/distributed messaging, một số cơ chế có thể là:
+**Backpressure** throttles or pauses upstream dispatch when downstream lacks capacity. In Spring Batch and distributed messaging, controls include:
 
-- Giới hạn số `ChunkRequest` in-flight chưa có valid response.
-- Dùng bounded executor queue với rejection/timeout policy được xử lý rõ.
-- Dùng broker capacity/prefetch và consumer concurrency được sizing theo DB throughput.
-- Tạm dừng dispatch khi queue age hoặc oldest pending request vượt ngưỡng.
-- Chia rate limit theo tenant/priority để một nguồn lớn không chiếm toàn bộ capacity.
-- Giảm kích thước batch hoặc chuyển sang flush sớm cho luồng cần p99 thấp.
+- Capping in-flight `ChunkRequest`s awaiting valid responses.
+- Using bounded executor queues with explicit rejection/timeout handling.
+- Sizing broker capacity/prefetch and consumer concurrency to match DB throughput.
+- Pausing dispatch when queue age or oldest pending request crosses a threshold.
+- Applying per-tenant/priority rate limits so one noisy source cannot starve everyone else.
+- Shrinking batches or flushing early for low-p99 lanes.
 
 ~~~mermaid
 flowchart TD
-    A["Manager muốn dispatch"] --> B{"Pending requests < budget?"}
-    B -- "Có" --> C["Dispatch và tăng in-flight"]
+    A["Manager wants to dispatch"] --> B{"Pending requests < budget?"}
+    B -- "Yes" --> C["Dispatch and increment in-flight"]
     C --> D["Worker outcome / correlated reply"]
-    D --> E["Giảm in-flight theo protocol"]
+    D --> E["Decrement in-flight per protocol"]
     E --> A
-    B -- "Không" --> F["Chờ / throttle / chuyển lịch"]
+    B -- "No" --> F["Wait / throttle / reschedule"]
     F --> A
 ~~~
 
-**Lưu ý:** bộ đếm pending phải bền vững hoặc có recovery/correlation policy đúng khi manager restart; một biến `AtomicInteger` trong JVM không đủ để giải thích messages vẫn đang bay khi process chết. Giảm in-flight lúc `send()` trả về là sai; thường phải đợi **outcome hợp lệ** hoặc trạng thái timeout/recovery riêng.
+**Note:** pending counters must be durable or backed by recovery/correlation policies on manager restart; an in-JVM `AtomicInteger` cannot track in-flight messages if the manager dies. Decrementing in-flight right when `send()` returns is wrong; wait for **valid outcomes** or dedicated timeout/recovery transitions.
 
-**Backpressure là công cụ kiểm soát latency, không tự tạo thêm service capacity.** Khi arrival rate dài hạn > capacity, phải xử lý nguyên nhân, giảm ingress hoặc thay SLA. Hàng đợi hữu hạn giúp **tránh quá tải không kiểm soát**, nhưng nếu reject work, phải có durable retry/feedback để không mất dữ liệu.
+**Backpressure controls latency—it does not create service capacity.** When long-term arrival exceeds capacity, fix the bottleneck, cut ingress, or renegotiate SLAs. Finite queues **prevent runaway overload**, provided rejections trigger durable retries/feedback so zero data is lost.
 
-## 26. Batch size trong remote chunking còn ảnh hưởng reply latency
+## 26. Batch Size in Remote Chunking Also Impacts Reply Latency
 
-Gửi chunks lớn:
+Sending large chunks:
 
-**Lợi ích:**
+**Benefits:**
 
-- Giảm số broker messages/serializer invocations/response correlations trên cùng số items.
-- Amortize network overhead và transaction setup.
-- Có thể tăng throughput nếu worker/DB đang bị giới hạn bởi overhead cố định.
+- Fewer broker messages, serializer calls, and response correlations per item.
+- Amortizes network overhead and transaction setup.
+- Can raise throughput when workers/DB are bound by fixed per-chunk overhead.
 
-**Chi phí:**
+**Costs:**
 
-- Manager phải gom nhiều items trước khi phát request.
-- Worker giữ nhiều items trong RAM và transaction lâu hơn.
-- Chunk lớn là đơn vị retry/redelivery lớn hơn khi worker crash hoặc reply mất.
-- Một item chậm có thể giữ kết quả **cả chunk** lại (*head-of-line blocking*).
-- P99 response latency tăng dù `records/s` được nâng.
+- Manager buffers more items before dispatching requests.
+- Workers retain more items in RAM and hold transactions longer.
+- Larger chunks mean larger retry/redelivery units on crashes or lost replies.
+- One slow item delays results for **the entire chunk** (*head-of-line blocking*).
+- P99 response latency climbs even as `records/s` rises.
 
-**Mô hình ví dụ:** 100.000 items, mỗi request có network/serialization overhead 3 ms. B=100 → 1.000 requests, overhead lý tưởng khoảng 3 giây; B=1.000 → 100 requests, khoảng 0,3 giây. Nhưng nếu mỗi request 1.000 items kéo dài transaction/serialization và gặp broker message limits, tổng latency có thể lại xấu.
+**Illustrative model:** 100,000 items with 3 ms network/serialization overhead per request. `B=100` → 1,000 requests (~3 s total overhead); `B=1,000` → 100 requests (~0.3 s). Yet if 1,000-item requests bloat transactions/serialization and hit broker message limits, total latency degrades.
 
-Thực tế còn có overlap giữa gửi/nhận, nhiều workers và broker queues; **không cộng thẳng 3 giây overhead như thể mọi request chạy tuần tự** khi hệ thống đang pipeline concurrency.
+In real pipelines, sends/receives overlap across workers and queues—**never sum 3 seconds of overhead as if every request ran serially** when the pipeline runs concurrently.
 
-## 27. Retry và restart tạo throughput thô khác throughput hữu ích
+## 27. Retries and Restarts Create Raw Throughput Different from Useful Throughput
 
-Giả sử worker xử lý 12.000 item invocations/s, trong đó 2.000 là retry cùng logical items do DB deadlock hoặc duplicate request. Nếu sau cùng chỉ có 10.000 unique logical effects được commit, throughput nghiệp vụ là **10.000 effects/s**, không phải 12.000.
+Suppose workers process 12,000 item invocations/s, of which 2,000 are retries of the same logical items due to DB deadlocks or duplicate requests. If only 10,000 unique logical effects commit, business throughput is **10,000 effects/s**—not 12,000.
 
-Các chỉ số phải phân biệt:
+Separate these counters:
 
-| Chỉ số | Dùng cho | Không nên suy ra |
+| Metric | Use For | Do Not Infer |
 | --- | --- | --- |
-| `processor.calls_total` | CPU work thực tế | Committed logical records |
-| `writer.batch.attempts_total` | Số lần thử ghi | Successes |
-| `db.transactions.committed_total` | Commit events | Mỗi transaction đều chứa records mới |
-| `logical.effects.applied_total` | Business outputs mới | Tất cả expected inputs đã covered |
-| `dedup.noop_total` | Replay được idempotency chặn | Lỗi nghiệp vụ luôn luôn |
-| `retry.total` | Overhead/failure pressure | Retry làm dữ liệu đúng hay sai |
-| `job.restart.total` | Khả năng phục hồi | Không bị data loss |
+| `processor.calls_total` | Actual CPU work | Committed logical records |
+| `writer.batch.attempts_total` | Write attempt count | Successes |
+| `db.transactions.committed_total` | Commit events | Every transaction inserted new records |
+| `logical.effects.applied_total` | New business outputs | All expected inputs covered |
+| `dedup.noop_total` | Replays caught by idempotency | Always a business error |
+| `retry.total` | Failure/overhead pressure | Whether retries kept data right or wrong |
+| `job.restart.total` | Recoverability | Zero data loss |
 
-**Latency cũng phải theo logical operation**, không chỉ attempt: một record mất 80 ms trong attempt cuối nhưng đã chờ retry/backoff 30 giây sẽ có **end-to-end latency >30 giây**. Nếu dashboard chỉ đo `worker.process.duration` ở attempt thành công, p99 latency thực bị che.
+**Track latency by logical operation**, not just attempt: a record taking 80 ms on its final attempt after waiting 30 seconds through retries/backoff has an **end-to-end latency > 30 seconds**. Measuring only `worker.process.duration` on successful attempts hides true p99 latency.
 
-### Rollback blast radius
+### Rollback Blast Radius
 
-Một chunk đã process 900 items thì DB deadlock, transaction rollback; khi retry, không được đếm 900 processor calls trước đó thành **committed throughput**. Tăng chunk size có thể làm overhead cố định giảm, nhưng khi lỗi tăng sẽ tạo **retry amplification**; vì vậy benchmark có lỗi hữu hạn quan trọng như benchmark happy-path.
+A chunk processes 900 items, hits a DB deadlock, and rolls back; on retry, never count those 900 prior processor calls toward **committed throughput**. Larger chunks cut fixed overhead yet amplify **retry amplification** when errors occur—making finite-fault benchmarks just as vital as happy-path benchmarks.
 
-## 28. Chọn retry/backoff theo SLO, không retry vô hạn
+## 28. Choose Retry/Backoff by SLO—Never Retry Infinitely
 
-Một retry policy nên định nghĩa:
+A retry policy should define:
 
-1. **Lỗi nào transient** (deadlock, timeout cụ thể) và đủ điều kiện retry.
-2. **Giới hạn số lần thử/elapsed budget** theo operation.
-3. **Backoff/jitter** để tránh mọi worker retry cùng lúc lên DB đang quá tải.
-4. **Side-effect idempotency** khi outcome commit không rõ.
-5. **Điều kiện fail/quarantine** và recovery khi hết budget.
+1. **Which errors are transient** (deadlocks, specific timeouts) and eligible for retry.
+2. **Caps on attempts and elapsed budgets** per operation.
+3. **Backoff and jitter** so workers do not hammer an overloaded DB in lockstep.
+4. **Side-effect idempotency** when commit outcomes are uncertain.
+5. **Failure/quarantine rules** and recovery once budgets exhaust.
 
 ~~~java
-// Bộ khung minh họa Spring Batch 5.x.
+// Illustrative Spring Batch 5.x skeleton.
 return new StepBuilder("workerStep", jobRepository)
         .<InputRecord, OutputRecord>chunk(200, transactionManager)
         .reader(reader)
@@ -639,49 +639,49 @@ return new StepBuilder("workerStep", jobRepository)
         .build();
 ~~~
 
-**Không coi `retryLimit(3)` là toàn bộ SLO latency.** Thời gian mỗi attempt, backoff, broker redelivery và queue wait có thể cộng thành nhiều giây/phút. Với distributed middleware, worker retry và broker redelivery là **hai cơ chế khác nhau**, có thể nhân số lần work nếu không kiểm soát.
+**Do not mistake `retryLimit(3)` for your total latency SLO.** Per-attempt duration, backoff, broker redelivery, and queue waits add up to many seconds or minutes. In distributed messaging, worker retries and broker redeliveries are **two distinct layers** that multiply work unless coordinated.
 
-**Cảnh báo:** không `skip(Exception.class)` chỉ để throughput báo cao hơn. Skip records không có quarantine/quality gate có thể khiến job `COMPLETED` nhưng thiếu giao dịch.
+**Warning:** never use `skip(Exception.class)` just to make throughput numbers look higher. Skipping records without quarantine and quality gates lets a job finish `COMPLETED` while silently dropping transactions.
 
-## 29. Priority, fairness và hai SLA khác nhau
+## 29. Priority, Fairness, and Two Conflicting SLAs
 
-Giả sử 99% records là nightly reconciliation không cần kết quả tức thời; 1% là giao dịch rủi ro cần hiện trong 10 giây. Nếu cùng vào một FIFO queue với throughput cao nhưng backlog 30 phút, nhóm rủi ro không thể đạt SLA dù worker code chỉ tốn 5 ms/item.
+Suppose 99% of records are nightly reconciliations without urgency, while 1% are high-risk transactions needing 10-second visibility. Funneling both into a single high-throughput FIFO queue with a 30-minute backlog makes the risk lane miss its SLA even if worker code takes 5 ms/item.
 
-Các lựa chọn:
+Options:
 
-- **Tách luồng/queue/pool** cho critical events và batch backfill.
-- Dành một phần capacity riêng (reservation), tránh backfill chiếm hết DB connections.
-- Dùng weighted fair scheduling hoặc giới hạn concurrent work theo tenant.
-- Thiết kế chunk nhỏ hơn cho latency-sensitive workload, chunk lớn cho bulk ingestion.
-- Chỉ publish kết quả được xác minh; không hạ chuẩn correctness để đổi latency thấp.
+- **Separate lanes, queues, and pools** for critical events vs. batch backfills.
+- **Reserve dedicated capacity** so backfills cannot starve critical DB connections.
+- Use weighted fair scheduling or per-tenant concurrency caps.
+- Use smaller chunks for latency-sensitive lanes and larger chunks for bulk ingestion.
+- Publish only verified results; never relax correctness for lower latency.
 
-**Tradeoff rõ ràng:** dành resources cho event critical có thể làm bulk-job throughput thấp hơn một chút, nhưng đạt **mục tiêu hệ thống tổng thể** tốt hơn. Một benchmark chỉ đo toàn bộ records/s sẽ không phản ánh giá trị này.
+**Explicit trade-off:** reserving capacity for critical events may trim bulk-job throughput slightly while delivering far better **overall system outcomes**. A benchmark tracking only total `records/s` misses that value completely.
 
-## 30. Memory, GC và data size distribution
+## 30. Memory, GC, and Data Size Distributions
 
-Nhiều chunks in-flight, nhiều partitions và prefetch lớn làm số item objects đang giữ trong heap tăng. Gần memory limit, JVM có thể có long GC pauses, allocation stalls hoặc OOM; p99 latency tăng mạnh.
+Many in-flight chunks, partitions, and large prefetches accumulate item objects on the heap. Near memory limits, the JVM suffers long GC pauses, allocation stalls, or OOMs—sending p99 latency soaring.
 
-**Cần đo:**
+**Measure:**
 
-- Heap used/max, allocation rate, GC pause p95/p99 và full GC.
-- Số items/chunks buffered và bytes/request; không chỉ record count.
-- Object size distribution, các record ngoại lệ có payload lớn.
-- Số `ExecutionContext`/reader state và cached metadata.
-- Broker in-memory bytes/unacked payload.
-- Tốc độ spill-to-disk/temp file và áp lực OS page cache nếu có.
+- Heap used/max, allocation rate, p95/p99 GC pauses, and full GCs.
+- Buffered items/chunks and bytes/request—not record count alone.
+- Object size distributions and oversized outlier payloads.
+- `ExecutionContext` / reader state and cached metadata footprints.
+- Broker in-memory bytes / unacked payloads.
+- Disk spill / temp-file rates and OS page-cache pressure if applicable.
 
-Ví dụ: 1.000 records/chunk × 8 chunks in-flight × trung bình 20 KiB/object = **~156,25 MiB** payload thô trong JVM, **chưa tính** Java object overhead, copies khi serialization, driver buffers và output objects. Nếu 1% items nặng 2 MiB, tail memory có thể lớn hơn dự đoán từ kích thước trung bình.
+Example: 1,000 records/chunk × 8 in-flight chunks × 20 KiB average object = **~156.25 MiB** raw payload in the JVM, **excluding** Java object overhead, serialization copies, driver buffers, and output objects. If 1% of items weigh 2 MiB each, tail memory far exceeds average-size estimates.
 
-Không dùng một `chunkSize` chung cho CSV records vài trăm bytes và JSON documents vài megabytes. **Memory budget phải tính theo bytes và concurrency**, không chỉ items.
+Never use one `chunkSize` for both 200-byte CSV rows and multi-megabyte JSON documents. **Size memory budgets in bytes and concurrency**, not items alone.
 
-## 31. Thêm metrics có mốc commit rõ ràng
+## 31. Adding Metrics with Clear Commit Boundaries
 
-Micrometer có thể đo time/counters cho các đoạn khác nhau. Ví dụ dưới đây chỉ đo **thời gian xử lý worker step**, **không phải thời gian DB commit của từng chunk**:
+Micrometer can time and count distinct execution segments. The example below measures **worker step execution duration**, **not per-chunk DB commit duration**:
 
 ~~~java
 @Bean
 StepExecutionListener workerStepTimingListener(MeterRegistry registry) {
-    // Test/telemetry state chỉ sống trong JVM này; không phải checkpoint.
+    // Test/telemetry state lives in this JVM only; not a checkpoint.
     ConcurrentMap<Long, Long> startedAt = new ConcurrentHashMap<>();
     return new StepExecutionListener() {
         @Override
@@ -710,20 +710,20 @@ StepExecutionListener workerStepTimingListener(MeterRegistry registry) {
 }
 ~~~
 
-**Đây là ví dụ đo minh họa với các giới hạn:**
+**Limitations of this illustrative example:**
 
-- `System.nanoTime()` được dùng để đo elapsed **trong cùng JVM**, không đem giá trị này làm timestamp liên process hay dùng làm checkpoint có ý nghĩa sau crash.
-- `startedAt` là map tạm theo StepExecution ID trong một JVM; hoàn toàn **không lưu monotonic timestamp vào ExecutionContext/JobRepository**. Production có thể dùng Observation lifecycle phù hợp thay vì duy trì map thủ công.
-- `afterStep` phản ánh execution lifecycle, không nhất thiết đã persist xong mọi metadata hoặc business publication.
-- Nếu worker JVM bị kill trước `afterStep`, timer này có thể **không ghi nhận** duration; cần heartbeat/JobRepository và monitor timeouts.
-- Không gắn `jobExecutionId`, `recordId` hoặc `chunkSequence` làm metric tags high-cardinality. Đưa chúng vào logs/traces có retention/permission.
-- Để đo **chunk commit outcome**, instrument transaction manager/`TransactionSynchronization.afterCommit` đúng chỗ thay vì lấy `ItemWriteListener.afterWrite` làm bằng chứng.
+- `System.nanoTime()` measures elapsed time **within this JVM only**; never pass it across processes or use it as a crash-recoverable checkpoint.
+- `startedAt` is a transient in-JVM map keyed by `StepExecution` ID; it **never persists monotonic timestamps to `ExecutionContext`/`JobRepository`**. Production can use Observation lifecycle hooks instead of a manual map.
+- `afterStep` reflects execution lifecycle, not necessarily completion of all metadata persistence or business publication.
+- If the worker JVM is killed before `afterStep`, this timer **never records**; rely on heartbeats, `JobRepository`, and timeout monitors.
+- Never put `jobExecutionId`, `recordId`, or `chunkSequence` into high-cardinality metric tags; keep them in access-controlled logs and traces.
+- To time **chunk commit outcomes**, instrument the transaction manager / `TransactionSynchronization.afterCommit` rather than treating `ItemWriteListener.afterWrite` as commit proof.
 
-**Nếu application có sẵn Spring Batch Micrometer/Observation metrics**, ưu tiên tận dụng instrumentation hiện có, không đếm trùng metric cùng ý nghĩa chỉ vì viết listener mới.
+**If your application already exposes Spring Batch Micrometer/Observation metrics**, leverage existing instrumentation rather than double-counting identical metrics with custom listeners.
 
-## 32. Tracing end-to-end: tìm chỗ chậm thật
+## 32. End-to-End Tracing: Finding Where Time Actually Goes
 
-Ở remote chunking:
+In remote chunking:
 
 ~~~text
 manager: source read → chunk formed
@@ -737,114 +737,114 @@ manager: reply receive/correlation
 downstream: visibility/publication
 ~~~
 
-**Correlation ID của protocol** khác `traceId`; một trace có thể gồm nhiều chunk messages, còn một logical chunk có thể redeliver thành nhiều attempts/spans. Dùng cả hai khi điều tra.
+**Protocol correlation IDs** differ from `traceId`: one trace can span many chunk messages, while one logical chunk can redeliver across multiple attempt spans. Use both during investigations.
 
-Phân tích:
+Analysis:
 
-- Broker queue wait 15 s, worker process 30 ms: tăng timeout không giải quyết; cần capacity/backpressure/consumer diagnosis.
-- Worker process 5 s, CPU cao: profile processor, cân nhắc parallelism và data skew.
-- DB commit 3 s, connection pending cao: tối ưu DB/pool, giảm concurrency hoặc chunk size.
-- Worker publish reply xong nhưng manager chờ 60 s: xem reply routing, wrong correlation, stale/duplicate responses.
-- Tất cả chunks committed nhưng batch report chỉ xuất hiện sau 20 phút: publication/validation barrier mới là bottleneck của end-to-end SLA.
+- 15 s broker queue wait, 30 ms worker process: raising timeouts solves nothing; fix capacity, backpressure, and consumer count.
+- 5 s worker process, high CPU: profile processor, evaluate parallelism and data skew.
+- 3 s DB commit, high pending connections: optimize DB/pool, lower concurrency or chunk size.
+- Worker published reply yet manager waited 60 s: check reply routing, correlation bugs, and stale/duplicate replies.
+- All chunks committed yet batch report appears 20 minutes later: publication/validation barrier is the end-to-end SLA bottleneck.
 
-**Không cộng các p99 từng tầng thành p99 tổng**. Để xác định critical path, dùng spans của **cùng logical request**, metrics hỗ trợ và chú ý clock skew giữa manager/worker hosts.
+**Never add per-tier p99s into a total p99.** Identify the critical path using spans from **the same logical request**, supporting metrics, and awareness of clock skew between manager and worker hosts.
 
-## 33. Benchmark phải tái hiện workload thật, không chỉ chạy “happy path”
+## 33. Benchmarks Must Mirror Real Workloads, Not Just the Happy Path
 
-Một benchmark có giá trị cần mô tả **ít nhất sáu biến**:
+A valid benchmark must specify **at least six variables**:
 
-1. **Input snapshot:** số records, size distribution, tenant mix, sparse IDs/files và tỷ lệ valid/invalid.
-2. **Arrival profile:** dữ liệu có sẵn một lần, theo từng burst hay đến đều? Có yêu cầu time-to-first-result không?
-3. **Environment:** Java/Spring Batch/DB version, CPU/memory, worker nodes, mạng, storage, broker, pool sizes.
-4. **Configuration:** chunk size, partition count, executor threads/queue, prefetch, consumer concurrency, DB connection pool.
-5. **Failure profile:** xác suất transient DB errors, broker retries, worker crash, slow partitions và recovery path.
-6. **Outcome definition:** input covered, logical records committed, skipped/quarantined, job completion, publication, p95/p99.
+1. **Input snapshot:** record count, size distribution, tenant mix, sparse IDs/files, and valid/invalid ratios.
+2. **Arrival profile:** pre-loaded all at once, bursty, or steady? Is time-to-first-result required?
+3. **Environment:** Java/Spring Batch/DB versions, CPU/memory, worker nodes, network, storage, broker, pool sizes.
+4. **Configuration:** chunk size, partition count, executor threads/queues, prefetch, consumer concurrency, DB connection pools.
+5. **Failure profile:** probability of transient DB errors, broker retries, worker crashes, slow partitions, and recovery paths.
+6. **Outcome definition:** inputs covered, logical records committed, skipped/quarantined, job completion, publication, and p95/p99.
 
-**Chạy từng cấu hình nhiều lần** và giữ cách tạo dữ liệu giống nhau; ghi median cùng variability/CI nếu đủ mẫu. Dùng warm-up hoặc loại trừ ảnh hưởng khởi động classloader/connection/cache theo thiết kế benchmark, nhưng **đừng xóa chi phí warm-up** nếu chính startup latency là phần SLA của job ngắn.
+**Repeat every configuration multiple times** with identical data generation; report medians alongside variability/confidence intervals when sample sizes allow. Warm up or isolate classloader/connection/cache effects intentionally, **never erasing warm-up cost** when startup latency directly affects short-job SLAs.
 
-### Không so database có trạng thái khác nhau
+### Never Compare Databases in Different States
 
-Nếu test A chèn 3 triệu records vào bảng trống còn test B thử `ON CONFLICT DO NOTHING` trên 3 triệu key **đã tồn tại**, throughput không cùng ý nghĩa. Reset snapshot/target chính xác trước mỗi run hoặc dùng một set key/version mới nhưng giữ workload/DB statistics tương đương. Cũng cần đo index bloat, WAL/checkpoint và cache warmth.
+If test A inserts 3 million rows into an empty table while test B executes `ON CONFLICT DO NOTHING` against 3 million **pre-existing** keys, throughputs are incomparable. Reset snapshots/targets identically before every run or use fresh keys/versions with equivalent table/index statistics. Also track index bloat, WAL/checkpoints, and cache warmth.
 
-## 34. Ma trận benchmark có kiểm soát
+## 34. Controlled Benchmark Matrix
 
-Một thử nghiệm ba pha, mỗi pha chỉ thay đổi nhóm tham số liên quan:
+A multi-phase experiment varying only one parameter group per phase:
 
-| Pha | Tham số thử | Giữ cố định | Đọc kết quả |
+| Phase | Parameter Swept | Held Constant | What to Read |
 | --- | --- | --- | --- |
-| A. Chunk | `B=50,200,500,1000` | Worker=1, input/DB như nhau | Commit overhead, rollback, p99 |
-| B. Concurrency | `workers=1,2,4,8` | Chọn 1–2 chunk sizes tốt từ A | Speedup, pool wait, queue age |
-| C. Transport | Prefetch/in-flight budget & worker count | Source snapshot, business logic | Broker wait, throughput, redelivery |
-| D. Failure | Inject retry/crash/slow partition | Cấu hình ứng viên | Recovery latency, duplicate effects |
-| E. Burst | Arrival 0,5×/0,8×/1,0×/1,2× capacity | Các candidate configs | Backlog growth, p99 SLO |
+| A. Chunk | `B=50, 200, 500, 1000` | Workers=1, identical input/DB | Commit overhead, rollbacks, p99 |
+| B. Concurrency | `workers=1, 2, 4, 8` | Pick 1–2 good chunk sizes from A | Speedup, pool waits, queue age |
+| C. Transport | Prefetch / in-flight budget & worker count | Source snapshot, business logic | Broker waits, throughput, redeliveries |
+| D. Failure | Inject retries / crashes / slow partitions | Candidate configs | Recovery latency, duplicate effects |
+| E. Burst | Arrivals at 0.5× / 0.8× / 1.0× / 1.2× capacity | Candidate configs | Backlog growth, p99 SLO |
 
-**Không đổi `chunkSize`, `gridSize`, pool size và DB index cùng một lúc**, vì sẽ khó biết thay đổi nào cải thiện hoặc làm xấu latency. Sau khi tìm được từng hiệu ứng, có thể test tương tác giữa các tham số bằng thiết kế thí nghiệm có kiểm soát.
+**Never change `chunkSize`, `gridSize`, pool sizes, and DB indexes together**, or you will not know which change helped or hurt latency. Once individual effects are clear, test interactions via controlled experimental designs.
 
-### Bảng kết quả minh họa, không phải số liệu sản phẩm
+### Illustrative Results Table (Not Production Benchmarks)
 
-| Config | Committed throughput | Record p99 latency | DB pool pending | Rollback/retry | Đạt SLO? |
+| Config | Committed Throughput | Record p99 Latency | DB Pool Pending | Rollbacks/Retries | Meets SLO? |
 | --- | ---: | ---: | ---: | ---: | --- |
-| B=100, W=2 | 3.200 items/s | 0,35 s | Thấp | Thấp | Chưa đủ throughput |
-| B=500, W=4 | 4.600 items/s | 0,80 s | Thấp | Thấp | Có thể đạt |
-| B=1000, W=8 | 4.800 items/s | 4,5 s | Cao | Tăng | Không nếu p99 ≤2s |
-| B=2000, W=16 | 4.650 items/s | 12 s | Rất cao | Tăng mạnh | Không |
+| B=100, W=2 | 3,200 items/s | 0.35 s | Low | Low | Not enough throughput |
+| B=500, W=4 | 4,600 items/s | 0.80 s | Low | Low | Likely meets SLO |
+| B=1000, W=8 | 4,800 items/s | 4.5 s | High | Rising | Fails if p99 ≤ 2 s |
+| B=2000, W=16 | 4,650 items/s | 12 s | Very high | Spiking | Fails |
 
-Các giá trị **chỉ giả lập một hình dạng kết quả thường gặp**. Thực tế có thể khác hẳn theo DB, I/O, workload và measurement boundary. Mẫu này cho thấy ứng viên **B=500, W=4** có thể tốt hơn việc đẩy tối đa worker/chunk khi đặt ràng buộc p99.
+These values **simulate a typical curve**. Real numbers vary sharply by DB, I/O, workload, and measurement boundary. This pattern shows **B=500, W=4** beating maxing out workers/chunks once a p99 constraint applies.
 
-## 35. Chọn điểm trên Pareto frontier
+## 35. Picking a Point on the Pareto Frontier
 
-Hai cấu hình có thể:
+Consider two configurations:
 
-- A: throughput 5.000 items/s, p99 5 giây.
-- B: throughput 4.800 items/s, p99 0,8 giây.
+- A: throughput 5,000 items/s, p99 5 seconds.
+- B: throughput 4,800 items/s, p99 0.8 seconds.
 
-Không thể gọi A “tốt hơn tuyệt đối”: A chỉ cao hơn ~4,2% throughput nhưng p99 tệ hơn hơn 6 lần. Nếu SLO throughput ≥4.000 items/s và p99 ≤2 giây, B hợp lệ còn A không.
+A is not "strictly better": A delivers ~4.2% higher throughput at more than 6× worse p99. If the SLO requires throughput ≥ 4,000 items/s and p99 ≤ 2 seconds, B passes while A fails.
 
-**Pareto frontier** là tập cấu hình không có cấu hình khác vừa throughput cao hơn hoặc bằng, vừa latency thấp hơn hoặc bằng (và ít nhất một chiều tốt hơn), với các điều kiện correctness/chi phí được giữ. Khi thêm tiêu chí **memory, DB cost, rollback risk, carbon/compute budget**, frontier là đa chiều.
+The **Pareto frontier** is the set of configurations where no alternative achieves higher-or-equal throughput *and* lower-or-equal latency (strictly better on at least one axis) while preserving correctness and cost constraints. Adding **memory, DB cost, rollback risk, and compute budgets** makes the frontier multi-dimensional.
 
-### Một quy tắc ra quyết định thực dụng
+### A Pragmatic Decision Rule
 
-1. Loại mọi cấu hình không đạt **correctness, data coverage, crash recovery**.
-2. Loại cấu hình vi phạm hard SLO về **p99 latency, batch deadline, memory, pool, backlog**.
-3. Trong phần còn lại, chọn throughput/cost phù hợp và có **headroom** cho bursts/worker loss.
-4. Benchmark lại khi thay schema, data distribution, DB version, broker topology hoặc business rules.
+1. Eliminate every candidate failing **correctness, data coverage, or crash recovery**.
+2. Eliminate candidates violating hard SLOs on **p99 latency, batch deadlines, memory, pools, or backlogs**.
+3. Among survivors, pick balanced throughput/cost with **headroom** for bursts and worker loss.
+4. Re-benchmark whenever schemas, data distributions, DB versions, broker topologies, or business rules change.
 
-**Không chọn cấu hình nằm sát saturation chỉ vì benchmark ngày hôm đó vừa đủ SLA.** Một burst nhỏ, GC pause hoặc slow query có thể đẩy p99 vượt ngưỡng.
+**Never pick a point right on the saturation cliff just because one calm benchmark barely passed the SLA.** A tiny burst, GC pause, or slow query will push p99 past the limit.
 
-## 36. Failure injection: thông lượng có còn hữu ích khi lỗi xảy ra?
+## 36. Failure Injection: Does Useful Throughput Survive Errors?
 
-| Trường hợp | Injection | Điều phải đo và chứng minh |
+| Case | Fault Injected | What Must Be Measured and Proven |
 | --- | --- | --- |
-| F01. DB deadlock | Hai workers lock rows ngược thứ tự | Bounded retry/fail; committed throughput, p99, không lost updates |
-| F02. Connection pool cạn | Giảm pool/giữ connections có chủ đích | Pending tăng được thấy; không treo vô hạn, không loss |
-| F03. Processor chậm bất thường | Sleep/CPU load ở một partition kiểm soát | Straggler/makespan, fairness, không timeout giả |
-| F04. Worker crash giữa chunk | Kill JVM trước commit | Chunks rollback/replay đúng, latency recovery |
-| F05. Crash sau commit trước reply | Kill worker giữa DB commit và broker ACK/reply | Idempotency, multiple attempts vs unique effects |
-| F06. Broker backlog | Giảm consumers hoặc inject network latency | Queue age, backpressure, manager in-flight bound |
-| F07. Reply routing sai | Cho reply vào wrong consumer/queue | Manager timeout rõ, protocol correlation, không fake success |
-| F08. Source snapshot đổi | Sửa file/staging sau checkpoint | Fail/reconcile, không chạy nhanh nhưng sai dữ liệu |
-| F09. Large payload outlier | Trộn 1% records kích thước lớn | Memory p99/GC, broker limits |
-| F10. Skip nhiều | Dữ liệu malformed có policy | Quarantine durable; quality gate chặn publish nếu vượt |
-| F11. Partition skew | Một partition có 80–90% work | Tail makespan và idle workers |
-| F12. Downstream chậm | Tăng DB commit latency 10× | Backpressure hoạt động, retry không storm |
-| F13. Queue full/rejection | Giảm capacity của executor | Bộc lộ failure, không rơi mất StepExecution |
-| F14. Whole-job restart | FAILED JobInstance với partial commits | Same snapshot, đúng kết quả, đo recovery SLA |
+| F01. DB deadlock | Two workers lock rows in opposite order | Bounded retry/fail; committed throughput, p99, zero lost updates |
+| F02. Exhausted connection pool | Shrink pool / hold connections deliberately | Visible pending climb; no infinite hangs, zero data loss |
+| F03. Unusually slow processor | Sleep / CPU load on one partition | Straggler/makespan, fairness, no false timeouts |
+| F04. Mid-chunk worker crash | Kill JVM before commit | Clean rollback/replay, recovery latency |
+| F05. Crash post-commit pre-reply | Kill worker between DB commit and broker ACK/reply | Idempotency; multiple attempts vs. unique effects |
+| F06. Broker backlog | Cut consumers or inject network latency | Queue age, backpressure, bounded manager in-flight |
+| F07. Misrouted replies | Route replies to wrong consumer/queue | Clear manager timeout, protocol correlation, no fake success |
+| F08. Source snapshot mutated | Modify file/staging mid-checkpoint | Fail/reconcile rather than running fast on corrupted inputs |
+| F09. Large payload outliers | Mix in 1% oversized records | Memory p99/GC, broker limits |
+| F10. High skip rate | Malformed records per policy | Durable quarantine; quality gate blocks publish if breached |
+| F11. Partition skew | Put 80–90% of work in one partition | Tail makespan and idle workers |
+| F12. Slow downstream | Increase DB commit latency 10× | Backpressure engages without retry storms |
+| F13. Queue full / rejection | Shrink executor capacity | Surfacing failure cleanly; zero dropped `StepExecution`s |
+| F14. Whole-job restart | `FAILED` `JobInstance` with partial commits | Same snapshot, exact output, measured recovery SLA |
 
-**Không coi test worker throw exception là thay thế cho kill JVM**: trong local partitioning, kill JVM làm cả manager và workers trong process chết; trong distributed messaging còn có ACK/reply/multiple attempts. Test với broker/DB thật khi hành vi transport và transaction là trọng tâm.
+**Never treat throwing an exception inside a worker as equivalent to killing the JVM**: in local partitioning, killing the JVM kills manager and workers together; in distributed messaging, ACK/reply/redelivery behavior enters. Test against real brokers and DBs whenever transport and transactions are central.
 
-## 37. Correctness luôn đi cùng chỉ số hiệu năng
+## 37. Correctness Always Travels with Performance Metrics
 
-Một benchmark Spring Batch cần kiểm **sau mỗi run**:
+Every Spring Batch benchmark run must verify afterward:
 
-1. `JobExecution/StepExecution` trạng thái theo chính sách; không còn work pending/UNKNOWN bị coi thành công.
-2. Expected source keys thuộc đúng **output, filtered hoặc quarantined** theo contract.
-3. Không có source key vừa bị xử lý tốt vừa bị tính skip sai.
-4. Business values, tenant scope, rule version và reconciliation totals khớp expected.
-5. Không có duplicate logical effects khi retry, broker redelivery hoặc restart.
-6. Chunks đã commit có metadata/outcome phù hợp; nếu chưa chắc chắn, đo `unknown` riêng.
-7. Nếu whole-batch publication cần atomic logical view, chỉ `PUBLISHED` sau khi tất cả worker outcomes đã được verify.
+1. `JobExecution`/`StepExecution` statuses align with policy; zero pending/`UNKNOWN` work marked successful.
+2. Expected source keys land strictly in **output, filtered, or quarantined** per contract.
+3. No source key is both processed successfully and falsely counted as skipped.
+4. Business amounts, tenant scopes, rule versions, and reconciliation totals match expectations.
+5. Zero duplicate logical effects across retries, broker redeliveries, or restarts.
+6. Committed chunks have matching metadata/outcomes; track `unknown` separately whenever uncertain.
+7. Where whole-batch publication requires an atomic logical view, transition to `PUBLISHED` only after verifying all worker outcomes.
 
-Ví dụ SQL PostgreSQL cho một bài toán **mỗi input hợp lệ sinh đúng một output**:
+PostgreSQL SQL example where **each valid input produces exactly one output**:
 
 ~~~sql
 -- Missing business output:
@@ -866,140 +866,140 @@ WHERE o.batch_key = :batchKey
   AND i.record_id IS NULL;
 ~~~
 
-Hai truy vấn giả định fixture có `staged_record`, `normalized_record` và business key tương ứng; nếu filter/skip hợp lệ hoặc một record tạo nhiều output, phải mở rộng phép đối soát đúng cardinality. **COUNT(*) bằng nhau vẫn có thể che một record thiếu cộng với một record thừa**.
+These queries assume `staged_record`, `normalized_record`, and matching business keys; with valid filters/skips or 1-to-many outputs, adapt reconciliation cardinality accordingly. **Matching `COUNT(*)` totals can still hide one missing record plus one extra record.**
 
-**Chỉ đưa committed logical outputs vào throughput KPI** sau khi pass data correctness policy; `retry attempts/s`, `read/s` và `message ACK/s` là các metric riêng.
+**Count only committed logical outputs in throughput KPIs** after passing correctness checks; `retry attempts/s`, `read/s`, and `message ACK/s` belong in separate diagnostics.
 
-## 38. Runbook: throughput thấp, latency p99 cao
+## 38. Runbook: Low Throughput, High p99 Latency
 
-1. **Xác nhận SLO và ranh giới:** đang nói `records/s`, `chunks/s`, job makespan hay record-to-visible latency? Input có burst không?
-2. **Xác nhận correctness:** JobRepository, durable output, missing/duplicate keys, failed/unknown chunks và publication lag.
-3. **Đo arrival vs completion:** queue depth/oldest age và pending requests có tăng liên tục không?
-4. **Xác định bottleneck:** manager reader/serialization, CPU processor, JDBC writer/commit, broker send/receive, reply routing hay validation?
-5. **Kiểm resource:** CPU, heap/GC, DB active/pending connections, row locks/deadlocks, broker unacked/prefetch, disk/network IOPS.
-6. **Đo concurrency hiệu dụng:** active workers khác `gridSize`/number of pods; executor queue có tasks chờ hay bị rejected không?
-7. **So chunk size:** commit overhead/item, transaction duration, rollback cost và p99 theo B.
-8. **Xem skew:** một partition/file lớn có làm job tail kéo dài trong khi workers khác rảnh không?
-9. **Xem retry/backoff:** logical success rate khác invocation/message rate ra sao?
-10. **Kiểm backpressure:** manager có tiếp tục dispatch khi worker/DB đã bão hòa không? Có bị head-of-line blocking không?
-11. **Thử thay một tham số:** chunk, concurrency, prefetch, pool hoặc partition strategy; ghi baseline và kết quả.
-12. **Kiểm lại sau tuning:** output đúng, p95/p99 đạt, recovery giữ nguyên, có headroom và runbook rollback.
+1. **Confirm SLOs and boundaries:** `records/s`, `chunks/s`, job makespan, or record-to-visible latency? Are arrivals bursty?
+2. **Verify correctness:** `JobRepository`, durable outputs, missing/duplicate keys, failed/unknown chunks, and publication lag.
+3. **Measure arrivals vs. completions:** are queue depth, oldest age, and pending requests climbing steadily?
+4. **Locate the bottleneck:** manager reader/serialization, CPU processor, JDBC writer/commit, broker send/receive, reply routing, or validation?
+5. **Check resources:** CPU, heap/GC, DB active/pending connections, row locks/deadlocks, broker unacked/prefetch, disk/network IOPS.
+6. **Check effective concurrency:** active workers vs. `gridSize`/pod counts; are executor tasks queued or rejected?
+7. **Evaluate chunk size:** commit overhead/item, transaction duration, rollback cost, and p99 across `B`.
+8. **Check skew:** is one oversized partition/file dragging out the job tail while peers sit idle?
+9. **Inspect retries/backoff:** how does logical success rate compare to invocation/message rate?
+10. **Inspect backpressure:** does the manager keep dispatching into a saturated worker/DB? Is head-of-line blocking present?
+11. **Vary one parameter:** chunk size, concurrency, prefetch, pool, or partition strategy; record baseline vs. result.
+12. **Re-verify post-tuning:** exact outputs, p95/p99 passing, intact recovery, headroom, and rollback runbook.
 
-### Dấu hiệu A — tăng workers nhưng throughput đứng yên
+### Pattern A — Adding Workers Leaves Throughput Flat
 
 ~~~text
-W=4:   4.500 logical records/s, p99=0,8s
-W=8:   4.600 logical records/s, p99=3,5s
-DB CPU=95%, connection pending cao, locks tăng
+W=4:   4,500 logical records/s, p99=0.8s
+W=8:   4,600 logical records/s, p99=3.5s
+DB CPU=95%, high pending connections, rising locks
 
-=> DB đã bão hòa; giảm W hoặc tối ưu SQL/indices,
-   chunk transaction/locking, pool và workload mix.
-   Không tăng W lên 16 chỉ để thử vận may.
+=> DB is saturated; reduce W or optimize SQL/indexes,
+   chunk transactions/locking, pools, and workload mix.
+   Do not jump to W=16 hoping for luck.
 ~~~
 
-### Dấu hiệu B — manager báo gửi rất nhanh nhưng output đến chậm
+### Pattern B — Manager Dispatches Fast Yet Outputs Trickle In
 
 ~~~text
-Manager dispatch = 10.000 items/s
-Worker commit = 4.000 items/s
-Broker backlog tăng, oldest age liên tục cao
+Manager dispatch = 10,000 items/s
+Worker commit = 4,000 items/s
+Broker backlog rising, oldest age persistently high
 
-=> Đo capacity thật của worker/DB và bật backpressure
-   theo pending outcomes; không gọi dispatch rate là throughput.
+=> Measure true worker/DB capacity and enforce backpressure
+   on pending outcomes; never call dispatch rate throughput.
 ~~~
 
-### Dấu hiệu C — trung bình tốt nhưng p99 rất tệ
+### Pattern C — Good Mean Yet Terrible p99
 
 ~~~text
-Mean chunk service=40ms, p99 request end-to-end=20s.
+Mean chunk service=40ms, p99 end-to-end request=20s.
 Broker oldest age=18s.
 
-=> Tập trung queueing và fairness/prefetch,
-   không tối ưu CPU processor chỉ tiết kiệm vài ms.
+=> Focus on queueing, fairness, and prefetch—
+   not micro-optimizing processor CPU to save a few ms.
 ~~~
 
-**Không “chữa” latency bằng cách tăng timeout vô hạn, tắt dead-letter, bỏ checksum/validation hoặc sửa metadata JobRepository thành COMPLETED**. Những thao tác đó có thể làm dashboard đẹp nhưng không cải thiện hệ thống và có nguy cơ mất dữ liệu.
+**Never "fix" latency by setting infinite timeouts, disabling DLQs, stripping checksums/validation, or forcing `JobRepository` metadata to `COMPLETED`.** Those hacks make dashboards look clean while endangering data integrity.
 
-## 39. Những sai lầm thường gặp khi tối ưu throughput
+## 39. Common Pitfalls When Optimizing Throughput
 
-| Sai lầm | Vì sao sai | Thay bằng |
+| Pitfall | Why It Fails | Do This Instead |
 | --- | --- | --- |
-| Đo `readCount/duration` rồi gọi committed throughput | Có retry, filter, rollback | Logical commit/output coverage metrics |
-| Chỉ tối đa hóa records/s | Có thể vi phạm p99 latency/quality | Tối ưu có SLO constraints |
-| Tăng chunk size không giới hạn | Transaction/lock/memory/retry cost tăng | Sweep chunk sizes và đo tail |
-| Tăng `gridSize` dù pool chỉ 4 threads | Không tạo thêm concurrency thực | Đo active workers và executor queue |
-| Tăng pool threads khi DB 100% | Thêm contention và WIP | Tìm bottleneck, giảm overload |
-| Tin `prefetch` lớn luôn tốt | Uneven work, redelivery burst | Bounded prefetch theo workload |
-| Dispatch rate bằng processing rate | Queue có thể tăng vô hạn | Queue age + correlated completion |
-| Tin DB connection count = worker count | Cursor, writer, metadata có nhu cầu khác | Đo pool active/pending và lifecycle |
-| Đo p99 ở từng tầng rồi cộng | Percentiles không cộng tuyến tính | End-to-end trace cùng request |
-| Chỉ đo mean | Tail bị che | p95/p99 và oldest age |
-| Dùng buffer vô hạn | RAM/GC/latency tăng | Backpressure và bounded queues |
-| Không test restart khi thay chunk size | Checkpoint/transaction behavior thay đổi | Failure injection + idempotent writer |
-| Đếm redelivery thành work mới | Inflated throughput | Logical business operation IDs |
-| Dùng `skip(Exception.class)` để job xong nhanh | Thiếu business records | Classify retry/skip/fail + quarantine |
-| Benchmark source/DB ở trạng thái khác nhau | So sánh không công bằng | Immutable snapshot/controlled reset |
-| Chia partition đều theo ID width | Có thể rất lệch record volume | Skew-aware partitioning |
-| Không đo validation/publication | Chỉ thấy speedup worker | Record-to-visible, job makespan |
-| Chọn 99% utilization cho SLO p99 | Queueing cực nhạy với bursts | Duy trì capacity headroom |
+| Calling `readCount/duration` committed throughput | Ignores retries, filters, and rollbacks | Track logical commit / output coverage metrics |
+| Maximizing raw `records/s` alone | Breaks p99 latency and data quality | Optimize under explicit SLO constraints |
+| Raising chunk size indefinitely | Inflates transaction/lock/memory/retry costs | Sweep chunk sizes and inspect tails |
+| Raising `gridSize` while pool has 4 threads | Adds zero real concurrency | Monitor active workers and executor queues |
+| Raising pool threads when DB is at 100% | Adds contention and WIP | Fix the bottleneck and relieve overload |
+| Assuming large `prefetch` is always better | Causes uneven work and redelivery bursts | Bound prefetch to workload behavior |
+| Equating dispatch rate with processing rate | Queues can grow unboundedly | Track queue age + correlated completions |
+| Sizing DB connections = worker count | Cursors, writers, and metadata have distinct needs | Measure pool active/pending and lifecycles |
+| Summing per-tier p99s into total p99 | Percentiles are not linearly additive | Trace end-to-end per logical request |
+| Watching only averages | Hides tail spikes | Track p95/p99 and oldest age |
+| Using unbounded buffers | Drives up RAM, GC, and latency | Enforce backpressure and bounded queues |
+| Skipping restart tests after changing chunk size | Alters checkpoint and transaction behavior | Run fault injection with idempotent writers |
+| Counting redeliveries as new work | Artificially inflates throughput | Key by logical business operation IDs |
+| Using `skip(Exception.class)` to finish faster | Drops business records silently | Classify retry/skip/fail + quarantine |
+| Benchmarking DBs in unequal states | Produces unfair comparisons | Use immutable snapshots / clean resets |
+| Splitting partitions solely by ID width | Can create severe record-volume skew | Use skew-aware partitioning |
+| Ignoring validation/publication barriers | Sees only worker speedups | Measure record-to-visible and job makespan |
+| Targeting 99% utilization for p99 SLOs | Queueing explodes on tiny bursts | Maintain capacity headroom |
 
-## 40. Bài thực hành: tìm điểm cân bằng tối ưu
+## 40. Hands-on Lab: Finding the Optimal Balance
 
-Xây một job Java 17+/Spring Batch 5.x nhập 1 triệu records từ snapshot PostgreSQL hoặc file CSV immutable, chia theo những khoảng source keys không giao nhau. Output database có unique business key và idempotent writer; mỗi lần benchmark có `batchKey`/source version rõ.
+Build a Java 17+ / Spring Batch 5.x job importing 1 million records from a PostgreSQL snapshot or immutable CSV files, split across non-overlapping source key ranges. The output database enforces a unique business key and an idempotent writer; every benchmark run carries an explicit `batchKey`/source version.
 
-**Phần A — xác lập baseline**
+**Part A — Establish Baseline**
 
-1. Chạy một worker, chunk 100, đo **committed logical records/s**, job wall time, record p50/p95/p99 latency và DB connection wait.
-2. Đo thêm time-to-first-result và time-to-publication nếu downstream không đọc trực tiếp DB.
-3. Đối soát exact keys/values, không chỉ COUNT(*).
+1. Run 1 worker with chunk 100; measure **committed logical records/s**, job wall time, record p50/p95/p99 latency, and DB connection waits.
+2. Measure time-to-first-result and time-to-publication if downstream does not query the DB directly.
+3. Reconcile exact keys and values—never `COUNT(*)` alone.
 
-**Phần B — chunk và concurrency**
+**Part B — Chunk Size and Concurrency**
 
-4. Thử chunk 50/200/500/1.000, giữ worker=1; ghi commit latency, WAL/lock wait, memory.
-5. Giữ 1–2 chunk candidates, thử workers=1/2/4/8 qua local partitioning; đo active threads, pool pending, skew.
-6. Nếu input/DB đủ lớn, thử remote partitioning và so network/manager overhead; đừng so hai snapshot khác nhau.
-7. Với remote chunking, thử pending request budgets và broker prefetch; đo queue oldest age, redelivery và correlated completion.
+4. Sweep chunks 50 / 200 / 500 / 1,000 with `workers=1`; record commit latency, WAL/lock waits, and memory.
+5. Keep 1–2 chunk candidates and sweep `workers=1/2/4/8` via local partitioning; track active threads, pool pending waits, and skew.
+6. If input/DB scale warrants, test remote partitioning and compare network/manager overhead—always on comparable snapshots.
+7. For remote chunking, test pending-request budgets and broker prefetch; track oldest queue age, redeliveries, and correlated completions.
 
-**Phần C — failure và SLO**
+**Part C — Failures and SLOs**
 
-8. Kill worker trước DB commit; kiểm rollback và restart.
-9. Kill sau DB commit trước reply; kiểm idempotency và recovered outcome.
-10. Tiêm 1% transient failures với bounded retry và một slow partition.
-11. Tạo burst input trên mức capacity ngắn hạn; backpressure phải giới hạn WIP và không làm mất work.
-12. Chọn cấu hình đạt cả `throughput ≥ target`, `p99 latency ≤ SLO`, bounded memory và đúng business outcomes.
+8. Kill a worker before DB commit; verify rollback and restart.
+9. Kill after DB commit before reply; verify idempotency and recovered outcomes.
+10. Inject 1% transient errors with bounded retries plus one intentionally slow partition.
+11. Inject a short burst above capacity; confirm backpressure caps WIP without losing work.
+12. Pick a configuration meeting `throughput >= target`, `p99 latency <= SLO`, bounded memory, and exact business outcomes.
 
-**Phần D — báo cáo**
+**Part D — Report**
 
-13. Trình bày đồ thị `committed throughput vs p99 latency` cho từng cấu hình.
-14. Đánh dấu knee point/Pareto candidates và giải thích resource bottleneck thay đổi ra sao.
-15. Ghi đề xuất cấu hình, capacity headroom, ngưỡng alert và điều kiện rollback khi production drift.
+13. Plot `committed throughput vs. p99 latency` across tested configurations.
+14. Mark the knee point / Pareto candidates and explain how resource bottlenecks shifted.
+15. Document recommended settings, capacity headroom, alert thresholds, and rollback triggers for production drift.
 
-**Điều kiện đạt:** một cấu hình tối ưu được **xác nhận bằng dữ liệu**, không phải suy từ công thức cố định; không có missing/duplicate logical effects và restart/cancellation đều tuân theo protocol.
+**Completion criteria:** optimal settings are **proven by data** rather than hardcoded formulas; zero missing or duplicate logical effects occur, and restart/cancellation follow protocol cleanly.
 
-## 41. Checklist trước production
+## 41. Pre-Production Checklist
 
-- [ ] Định nghĩa throughput là **completed/committed logical outcome**, không phải dispatch/read/attempt rate.
-- [ ] Xác định latency boundaries: queue wait, worker time, chunk commit, record-to-visible và job wall time.
-- [ ] Có SLO p95/p99/oldest age và whole-batch deadline, không chỉ mean.
-- [ ] Phân loại workload bulk với latency-sensitive; bảo vệ fairness/capacity khi cần.
-- [ ] Input source bất biến, snapshot/version và partition mapping ổn định qua restart.
-- [ ] Có baseline và benchmark chunk size với lock/commit/memory/retry metrics.
-- [ ] JDBC batch/SQL optimization được kiểm cùng business idempotency.
-- [ ] Reader không chia mutable cursor sai giữa threads; dùng `@StepScope` khi partitioning cần.
-- [ ] Executor active workers, gridSize, queue capacity và DB connection pool được sizing bằng đo đạc.
-- [ ] Có test DB pool exhaustion, executor rejection và hot row contention.
-- [ ] Có đo skew/slowest partition, không chỉ average partition latency.
-- [ ] Remote chunking đo manager dispatch, broker queue age, worker commit và reply correlation riêng.
-- [ ] Pending requests/prefetch/backpressure có giới hạn rõ, không queue vô hạn.
-- [ ] Không nhầm broker ACK, writer call, DB commit và JobRepository COMPLETED.
-- [ ] Retry/skip/fail phân loại rõ, có bounded backoff và quality gate.
-- [ ] Writer idempotent, kiểm duplicate conflict khác content, chịu được crash sau commit trước reply.
-- [ ] Benchmark nhiều lần trên cùng snapshot, tương đương môi trường production và có run log.
-- [ ] Correctness reconciliation theo key/value/filter/quarantine được chạy sau mọi benchmark.
-- [ ] Có test slow partition, queue burst, long GC, source mutation và whole-JVM crash.
-- [ ] Metrics low-cardinality, trace/logs cho các request chậm và outcome chưa rõ.
-- [ ] Có capacity headroom cho traffic burst, worker loss và maintenance.
-- [ ] Có runbook xác định bottleneck trước khi tăng threads, chunk size hoặc timeout.
-- [ ] Chỉ publish batch khi worker outcomes và business reconciliation đúng.
+- [ ] Defined throughput as **completed/committed logical outcomes**, never dispatch, read, or attempt rates.
+- [ ] Defined latency boundaries: queue wait, worker time, chunk commit, record-to-visible, and job wall time.
+- [ ] Set p95/p99/oldest-age SLOs and whole-batch deadlines rather than relying on averages alone.
+- [ ] Separated bulk vs. latency-sensitive workloads, protecting fairness and capacity as needed.
+- [ ] Locked immutable input sources, snapshots/versions, and stable partition mappings across restarts.
+- [ ] Established baselines and chunk-size benchmarks with lock, commit, memory, and retry metrics.
+- [ ] Verified JDBC batch/SQL optimizations alongside business idempotency.
+- [ ] Prevented unsafe shared mutable cursors across threads; used `@StepScope` for partitioning where needed.
+- [ ] Sized active executor workers, `gridSize`, queue capacity, and DB connection pools from empirical measurements.
+- [ ] Tested DB pool exhaustion, executor rejection, and hot-row contention.
+- [ ] Measured skew and slowest partitions rather than average partition latency alone.
+- [ ] For remote chunking, tracked manager dispatch, broker queue age, worker commits, and reply correlation separately.
+- [ ] Enforced explicit bounds on pending requests, prefetch, and backpressure—no infinite queues.
+- [ ] Never conflated broker ACKs, writer calls, DB commits, and `JobRepository` `COMPLETED`.
+- [ ] Classified retry/skip/fail cleanly with bounded backoff and quality gates.
+- [ ] Built idempotent writers that detect content-mismatched conflicts and survive post-commit pre-reply crashes.
+- [ ] Repeated benchmarks on identical snapshots in production-like environments with full run logs.
+- [ ] Ran key/value/filter/quarantine correctness reconciliation after every benchmark.
+- [ ] Tested slow partitions, queue bursts, long GCs, source mutations, and whole-JVM crashes.
+- [ ] Kept metrics low-cardinality while capturing traces/logs for slow requests and uncertain outcomes.
+- [ ] Reserved capacity headroom for traffic bursts, worker loss, and maintenance.
+- [ ] Documented runbooks to isolate bottlenecks before raising threads, chunk sizes, or timeouts.
+- [ ] Published batches only after verifying all worker outcomes and business reconciliation.
 
-**Ghi nhớ:** trong Spring Batch scaling, **latency thấp** và **throughput cao** không đối lập tuyệt đối, nhưng có những điểm đánh đổi rõ tại **chunk boundaries, queueing, concurrency, transaction locks, prefetch, retry và publication**. Tăng batch size giúp giảm fixed overhead, tăng workers giúp tận dụng tài nguyên rảnh; cả hai có thể phản tác dụng khi vượt capacity hoặc làm tail latency tăng. Hãy đo **committed throughput, end-to-end p95/p99, backlog, resource saturation và recovery correctness** trên cùng snapshot, rồi chọn cấu hình đạt **SLO có headroom** — không chạy đua theo một con số records/s tối đa.
+**Takeaway:** in Spring Batch scaling, **low latency** and **high throughput** are not absolute opposites, yet concrete trade-offs emerge at **chunk boundaries, queueing, concurrency, transaction locks, prefetching, retries, and publication**. Larger batches trim fixed overhead and extra workers tap idle capacity—yet both backfire past saturation or drive up tail latency. Measure **committed throughput, end-to-end p95/p99, backlogs, resource saturation, and recovery correctness** on the exact same snapshot, then pick the configuration meeting **SLOs with headroom**—never racing blindly for a maximum `records/s` number.

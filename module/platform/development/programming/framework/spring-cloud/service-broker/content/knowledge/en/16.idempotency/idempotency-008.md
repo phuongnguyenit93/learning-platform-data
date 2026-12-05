@@ -1,85 +1,85 @@
-# Bù trừ thao tác khi chuỗi cấp phát chỉ thành công một phần
+# Compensating Operations When a Provisioning Chain Partially Succeeds
 
-Một yêu cầu provision của service broker có thể phải thực hiện nhiều bước ở các hệ thống khác nhau: giữ quota, tạo network, tạo database, cấu hình user, lưu credentials và kiểm tra khả năng kết nối. Những bước này không nằm trong cùng một transaction database. Vì vậy, một bước có thể thành công trong khi bước tiếp theo thất bại hoặc trả kết quả không xác định.
+A service broker provision request may have to execute multiple steps across different systems: reserving quota, creating networks, creating a database, configuring users, storing credentials, and verifying connectivity. These steps do not reside within a single database transaction. Consequently, one step can succeed while the next step fails or returns an unknown outcome.
 
-Trong module **SPRING_CLOUD_SERVICE_BROKER**, broker cần có cơ chế xử lý khi chuỗi cấp phát chỉ hoàn tất một phần. Nếu database đã được tạo nhưng việc cấp quyền thất bại, broker phải quyết định tiếp tục sửa lỗi, thử lại hay thu hồi database và các tài nguyên đã tạo. Cơ chế thường dùng là **compensating transaction** trong một quy trình Saga: mỗi bước có side effect được ghi nhận, và khi quy trình không thể tiếp tục, broker thực hiện hành động bù trừ tương ứng để đưa hệ thống về một trạng thái an toàn.
+In the **SPRING_CLOUD_SERVICE_BROKER** module, the broker needs a mechanism to handle cases where a provisioning chain completes only partially. If the database was created but granting permissions failed, the broker must decide whether to continue fixing and retrying or to tear down the database and already-created resources. The commonly used mechanism is a **compensating transaction** in a Saga workflow: each step with a side effect is recorded, and when the workflow cannot continue, the broker executes corresponding compensating actions to bring the system back to a safe state.
 
-Bù trừ không phải rollback ACID xuyên nhiều nhà cung cấp. Nó là một quy trình nghiệp vụ độc lập, có thể thất bại, cần retry, idempotency, lưu trạng thái bền vững và reconciliation. Bài học này trình bày cách thiết kế quy trình đó cho service broker xây dựng bằng Spring Cloud, từ mô hình bước cấp phát đến mã điều phối, phục hồi và kiểm thử.
+Compensation is not an ACID rollback across multiple providers. It is an independent business workflow that can itself fail, requiring retries, idempotency, durable state persistence, and reconciliation. This lesson explains how to design that workflow for a service broker built with Spring Cloud, from step modeling to orchestration code, recovery, and testing.
 
-## 1. Vì sao chuỗi provision có thể chỉ thành công một phần?
+## 1. Why Can a Provision Chain Partially Succeed?
 
-Một service instance thường được tạo từ nhiều tài nguyên và thao tác phụ thuộc nhau. Ví dụ, để cung cấp một PostgreSQL instance, broker có thể cần:
+A service instance is often assembled from multiple interdependent resources and actions. For example, to provide a PostgreSQL instance, a broker may need to:
 
-1. Kiểm tra plan và quyền sử dụng.
-2. Reserve quota của tenant.
-3. Tạo network endpoint hoặc firewall rule.
-4. Tạo database instance ở provider.
-5. Tạo database và role dành cho ứng dụng.
-6. Sinh credentials và lưu vào secret manager.
-7. Cấu hình backup policy và monitoring.
-8. Kiểm tra kết nối.
-9. Ghi nhận instance là sẵn sàng và trả response cho nền tảng.
+1. Validate the plan and usage permissions.
+2. Reserve tenant quota.
+3. Create a network endpoint or firewall rule.
+4. Create a database instance on the provider.
+5. Create a database and role for the application.
+6. Generate credentials and store them in a secret manager.
+7. Configure backup policy and monitoring.
+8. Verify connectivity.
+9. Record the instance as ready and return a response to the platform.
 
-Mỗi bước có thể gọi một API riêng, có thời gian hoàn tất và cơ chế lỗi khác nhau. Database provider có thể tạo instance thành công, nhưng secret manager tạm thời không khả dụng. Network rule có thể đã được tạo, nhưng API tạo database trả lỗi quota. Một request có thể timeout sau khi provider đã thực hiện side effect nhưng trước khi broker nhận được response.
+Each step may call a separate API with different completion times and failure modes. The database provider may create the instance successfully, while the secret manager is temporarily unavailable. A network rule may have been created, while the database creation API returns a quota error. A request may time out after the provider executed the side effect but before the broker received the response.
 
-Nếu broker chỉ ghi một trạng thái tổng quát như FAILED, nó sẽ không biết tài nguyên nào đã tồn tại và cần xử lý gì. Nếu chỉ retry toàn bộ chuỗi từ đầu, broker có thể tạo trùng network, database hoặc credentials.
+If the broker only records a generic `FAILED` state, it will not know which resources already exist and what needs handling. If it simply retries the entire chain from the beginning, the broker may create duplicate networks, databases, or credentials.
 
-### Ví dụ về trạng thái cấp phát một phần
+### Example of a Partially Provisioned State
 
-| Bước | Side effect | Kết quả |
+| Step | Side Effect | Outcome |
 |---|---|---|
-| Reserve quota | Giữ 100 GB quota | Thành công |
-| Create network rule | Tạo firewall rule | Thành công |
-| Create database | Tạo database instance | Thành công |
-| Create application role | Tạo database role | Thất bại do provider tạm lỗi |
-| Store credentials | Lưu secret | Chưa thực hiện |
-| Health check | Kiểm tra kết nối | Chưa thực hiện |
+| Reserve quota | Reserve 100 GB quota | Succeeded |
+| Create network rule | Create firewall rule | Succeeded |
+| Create database | Create database instance | Succeeded |
+| Create application role | Create database role | Failed due to transient provider error |
+| Store credentials | Persist secret | Not executed |
+| Health check | Verify connectivity | Not executed |
 
-Tại thời điểm này, broker chưa thể trả provision thành công. Nhưng ba tài nguyên hoặc reservation đầu tiên đã tồn tại. Broker cần quyết định có thể retry bước tạo role hay phải bù trừ những side effect đã xảy ra.
+At this point, the broker cannot yet report provision success. However, the first three resources or reservations already exist. The broker must decide whether to retry creating the role or compensate the side effects that have already occurred.
 
-Nếu lỗi chỉ là tạm thời và retry an toàn, tiếp tục forward recovery có thể tốt hơn xóa toàn bộ. Nếu lỗi cuối cùng khiến plan không thể được cấp phát, broker cần bù trừ theo dependency ngược: xóa database, xóa network rule và giải phóng quota sau khi xác nhận từng bước.
+If the error is transient and retrying is safe, continuing with forward recovery may be better than deleting everything. If a terminal failure makes the plan unprovisionable, the broker must compensate in reverse dependency order: delete the database, delete the network rule, and release the quota after confirming each step.
 
-## 2. Phân biệt rollback database và compensating transaction
+## 2. Distinguishing Database Rollback from Compensating Transactions
 
-Rollback ACID đưa các thay đổi trong một transaction database về trạng thái trước khi commit. Cơ sở dữ liệu quản lý tính nguyên tử, consistency, isolation và durability trong phạm vi transaction đó.
+An ACID rollback reverts changes within a single database transaction to the state before commit. The database manages atomicity, consistency, isolation, and durability within that transaction's boundary.
 
-Provision service broker thường trải qua nhiều hệ thống độc lập. Transaction database của broker không thể tự rollback một database đã tạo ở cloud provider, một firewall rule đã áp dụng hoặc một secret đã ghi vào hệ thống quản lý khóa.
+Service broker provisioning typically spans multiple independent systems. The broker's database transaction cannot automatically roll back a database already created on a cloud provider, a firewall rule already applied, or a secret written to a key management system.
 
-**Compensating transaction** là hành động nghiệp vụ nhằm đảo ngược hoặc giảm tác động của một bước đã hoàn tất. Ví dụ:
+A **compensating transaction** is a business action designed to undo or mitigate the impact of a completed step. Examples:
 
-| Bước thuận (forward action) | Hành động bù trừ (compensation) |
+| Forward Action | Compensating Action |
 |---|---|
 | Reserve quota | Release quota reservation |
 | Create firewall rule | Delete firewall rule |
 | Create database instance | Delete database instance |
 | Create database role | Revoke/drop role |
-| Create secret | Revoke hoặc destroy secret |
-| Register DNS record | Remove DNS record nếu record do operation tạo |
-| Create backup snapshot | Delete snapshot nếu policy cho phép |
-| Attach volume | Detach volume và xóa volume nếu thuộc quyền sở hữu operation |
+| Create secret | Revoke or destroy secret |
+| Register DNS record | Remove DNS record if created by the operation |
+| Create backup snapshot | Delete snapshot if policy allows |
+| Attach volume | Detach volume and delete volume if owned by the operation |
 
-Bù trừ không phải lúc nào cũng khôi phục chính xác trạng thái ban đầu. Ví dụ, một notification đã gửi không thể thu hồi khỏi hộp thư người nhận. Một lần sử dụng quota theo thời gian hoặc chi phí provider đã phát sinh có thể không được hoàn lại. Một migration dữ liệu có thể không đảo ngược an toàn.
+Compensation does not always restore the exact initial state. For instance, a notification already sent cannot be recalled from the recipient's inbox. Time-based quota consumption or provider charges already incurred may not be refundable. A data migration may not be safely reversible.
 
-Do đó, cần xác định rõ bước nào có thể bù trừ, bước nào phải forward-retry, bước nào cần thao tác thủ công và bước nào không thể hoàn tác.
+Therefore, clearly specify which steps can be compensated, which require forward-retry, which require manual intervention, and which cannot be undone.
 
-### Compensation là nghiệp vụ riêng
+### Compensation Is Its Own Business Operation
 
-Một lệnh delete có thể thất bại hoặc timeout. Provider có thể yêu cầu thời gian để xóa resource. Một số tài nguyên cần xử lý theo thứ tự. Vì vậy, compensation phải có:
+A delete command can fail or time out. The provider may require time to delete a resource. Some resources must be processed in order. Therefore, compensation must have:
 
-- Định danh riêng cho từng hành động bù trừ.
-- Trạng thái và số lần thử.
-- Idempotency key ổn định.
-- Thông tin tài nguyên đích và quyền sở hữu.
-- Chính sách retry và thời hạn xử lý.
-- Audit trail và cảnh báo khi không thể hoàn tất.
+- A dedicated identifier for each compensating action.
+- State and attempt count.
+- A stable idempotency key.
+- Target resource information and ownership proof.
+- A retry policy and processing deadline.
+- An audit trail and alerts when it cannot complete.
 
-Không được coi việc gọi API delete là đồng nghĩa với việc bù trừ đã thành công. Chỉ đánh dấu hoàn tất khi provider xác nhận trạng thái cuối cùng hoặc broker có bằng chứng đủ tin cậy theo hợp đồng provider.
+Never equate calling a delete API with successful compensation. Mark it complete only when the provider confirms the final state or the broker has sufficiently reliable evidence per the provider contract.
 
-## 3. Saga cho quy trình provision nhiều bước
+## 3. Saga for Multi-Step Provisioning Workflows
 
-Saga chia một quy trình phân tán thành nhiều bước cục bộ. Mỗi bước thực hiện một side effect và có thể có hành động bù trừ tương ứng. Nếu một bước thất bại, Saga quyết định retry, chuyển sang nhánh phục hồi hoặc chạy compensation theo thứ tự phụ thuộc.
+A Saga splits a distributed process into multiple local steps. Each step performs a side effect and may have a corresponding compensating action. If a step fails, the Saga decides whether to retry, switch to a recovery branch, or run compensation in dependency order.
 
-Một Saga provision đơn giản:
+A simple provision Saga:
 
 ~~~mermaid
 flowchart TD
@@ -100,101 +100,101 @@ flowchart TD
     ReleaseQuota --> Failed["Mark provision FAILED"]
 ~~~
 
-Trong thực tế, Saga cần lưu tiến độ sau từng bước. Nếu broker restart, worker phải biết bước nào đã hoàn tất và bước nào đang chạy. Không thể chỉ giữ danh sách kết quả trong bộ nhớ.
+In practice, the Saga must persist progress after every step. If the broker restarts, a worker must know which steps completed and which step is in progress. You cannot keep the list of results solely in memory.
 
-Có hai cách tổ chức Saga phổ biến:
+There are two common ways to organize a Saga:
 
-**Orchestration**: một coordinator lưu workflow state và quyết định bước tiếp theo. Cách này phù hợp với broker vì broker cần điều phối quota, provider resource, secret và operation.
+**Orchestration**: a coordinator stores workflow state and decides the next step. This suits a service broker well because the broker must coordinate quotas, provider resources, secrets, and operations.
 
-**Choreography**: các thành phần phát và nhận event để kích hoạt bước kế tiếp. Cách này hữu ích khi các dịch vụ độc lập phối hợp qua event, nhưng luồng bù trừ phức tạp hơn nếu không có một nơi theo dõi toàn bộ operation.
+**Choreography**: components emit and consume events to trigger the next step. This is useful when independent services coordinate via events, but compensation flows become more complex without a central place tracking the entire operation.
 
-Với một service broker quản lý vòng đời instance, orchestration thường giúp dễ quan sát và đối soát hơn. Có thể dùng message queue để thực thi từng bước nhưng vẫn giữ Saga coordinator làm nguồn trạng thái.
+For a service broker managing instance lifecycles, orchestration usually improves observability and reconciliation. A message queue can still be used to execute individual steps while keeping the Saga coordinator as the source of state.
 
-## 4. Thiết kế danh sách bước và hành động bù trừ
+## 4. Designing the Step List and Compensating Actions
 
-Trước khi viết code, cần mô tả mỗi bước với side effect, dữ liệu kết quả và hành động bù trừ.
+Before writing code, describe each step with its side effect, output data, and compensating action.
 
-| Step | Forward action | Kết quả cần lưu | Compensation |
+| Step | Forward Action | Result to Persist | Compensation |
 |---|---|---|---|
 | QUOTA | Reserve quota | reservation ID, amount | Release reservation |
 | NETWORK | Create network rule | provider rule ID | Delete rule |
 | DATABASE | Create database | provider resource ID | Delete database |
 | ROLE | Create application role | provider binding/user ID | Revoke role |
 | SECRET | Store credentials | secret reference | Destroy/revoke secret |
-| BACKUP_POLICY | Apply backup policy | policy reference | Restore prior policy hoặc detach |
-| HEALTH_CHECK | Verify connectivity | check result | Thường không cần compensation |
+| BACKUP_POLICY | Apply backup policy | policy reference | Restore prior policy or detach |
+| HEALTH_CHECK | Verify connectivity | check result | Usually no compensation needed |
 
-Không phải bước nào cũng có compensation. Health check chỉ quan sát nên không tạo side effect. Một số cấu hình có thể được giữ lại nếu chúng được chia sẻ bởi nhiều instance hoặc đã tồn tại trước operation.
+Not every step has compensation. A health check is read-only and produces no side effects. Some configurations may be retained if shared by multiple instances or pre-existing before the operation.
 
-### Mỗi bước cần lưu gì?
+### What Should Each Step Persist?
 
-Một bản ghi Saga step có thể gồm:
+A Saga step record can include:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| operationId | Provision operation sở hữu bước |
-| stepKey | Định danh ổn định của bước |
-| stepType | Loại thao tác |
-| sequence | Thứ tự trong workflow |
-| state | PENDING, RUNNING, SUCCEEDED, FAILED, UNKNOWN, COMPENSATING, COMPENSATED |
-| idempotencyKey | Khóa ổn định gửi tới provider |
-| externalResourceId | ID tài nguyên ở provider |
-| ownershipReference | External reference chứng minh tài nguyên thuộc operation |
-| attemptCount | Số lần thử |
-| startedAt, completedAt | Thời gian thực hiện |
-| errorCode | Mã lỗi đã làm sạch |
-| compensationState | Trạng thái bù trừ riêng |
+| `operationId` | Provision operation owning the step |
+| `stepKey` | Stable identifier of the step |
+| `stepType` | Action type |
+| `sequence` | Order in the workflow |
+| `state` | `PENDING`, `RUNNING`, `SUCCEEDED`, `FAILED`, `UNKNOWN`, `COMPENSATING`, `COMPENSATED` |
+| `idempotencyKey` | Stable key sent to the provider |
+| `externalResourceId` | Resource ID on the provider |
+| `ownershipReference` | External reference proving the resource belongs to the operation |
+| `attemptCount` | Number of attempts |
+| `startedAt`, `completedAt` | Execution timestamps |
+| `errorCode` | Sanitized error code |
+| `compensationState` | Separate compensation state |
 
-Lưu dữ liệu kết quả ngay khi đã xác định side effect thành công. Nếu broker dừng sau khi provider tạo resource nhưng trước khi ghi externalResourceId, broker phải có cách tìm lại tài nguyên bằng idempotency key hoặc external reference.
+Persist result data as soon as the side effect is confirmed successful. If the broker stops after the provider creates the resource but before writing `externalResourceId`, the broker must have a way to locate the resource again via idempotency key or external reference.
 
-### Không bù trừ tài nguyên không thuộc operation
+### Do Not Compensate Resources Not Owned by the Operation
 
-Một provider resource có thể đã tồn tại trước request hoặc được chia sẻ bởi nhiều instance. Broker chỉ được xóa tài nguyên mà operation có quyền sở hữu.
+A provider resource may have existed before the request or be shared across multiple instances. The broker may only delete resources owned by the operation.
 
-Hãy gắn metadata ổn định cho resource nếu provider hỗ trợ, ví dụ broker_instance_id, broker_operation_id và step_key. Trước khi xóa, adapter kiểm tra ownership reference và trạng thái hiện tại. Không xóa một network rule hoặc database chỉ vì tên của nó giống tên được suy ra từ instance ID.
+Attach stable metadata to the resource if supported by the provider, such as `broker_instance_id`, `broker_operation_id`, and `step_key`. Before deleting, the adapter verifies the ownership reference and current state. Never delete a network rule or database solely because its name resembles a name derived from the instance ID.
 
-## 5. Phân loại lỗi trước khi quyết định compensation
+## 5. Classifying Errors Before Deciding on Compensation
 
-Không phải mọi lỗi đều cần bù trừ ngay. Broker cần phân biệt lỗi tạm thời, lỗi cuối cùng và kết quả chưa xác định.
+Not every error requires immediate compensation. The broker must distinguish transient errors, permanent errors, and unknown outcomes.
 
-| Nhóm lỗi | Ví dụ | Hướng xử lý |
+| Error Category | Examples | Handling |
 |---|---|---|
-| Lỗi validation | Plan không hợp lệ, parameters sai schema | Không bắt đầu side effect; từ chối request |
-| Lỗi tạm thời | HTTP 429, provider 503, network transient | Retry bước hiện tại với backoff |
-| Lỗi cuối cùng | Region không hỗ trợ loại resource, policy từ chối | Dừng forward flow và compensation các bước đã thành công |
-| Xung đột | Resource ID đã được dùng bởi request khác | Reconcile ownership; không xóa tài nguyên không thuộc operation |
-| Timeout, kết quả chưa rõ | Provider có thể đã tạo resource nhưng response bị mất | Tra cứu provider trước khi retry hoặc bù trừ |
-| Lỗi nội bộ | Database không ghi được kết quả, secret store unavailable | Phục hồi trạng thái; không giả định side effect chưa xảy ra |
+| Validation error | Invalid plan, parameters fail schema | Do not start side effects; reject request |
+| Transient error | HTTP 429, provider 503, transient network | Retry current step with backoff |
+| Permanent error | Region does not support resource type, policy rejected | Stop forward flow and compensate completed steps |
+| Conflict | Resource ID already used by another request | Reconcile ownership; do not delete unowned resources |
+| Timeout, unknown outcome | Provider may have created resource but response was lost | Query provider before retrying or compensating |
+| Internal error | Database failed to write result, secret store unavailable | Recover state; do not assume side effect did not occur |
 
-### Timeout không đồng nghĩa với thất bại
+### Timeout Does Not Equal Failure
 
-Giả sử broker gọi provider tạo database. Provider tạo thành công nhưng response bị mất do network timeout. Broker không biết database đã tồn tại hay chưa.
+Suppose the broker calls the provider to create a database. The provider succeeds, but the response is lost due to a network timeout. The broker does not know whether the database exists.
 
-Nếu broker đánh dấu step FAILED rồi gọi create lần nữa, có thể tạo database thứ hai. Nếu broker chạy compensation mà chưa xác định resource ID, có thể bỏ sót tài nguyên hoặc xóa nhầm.
+If the broker marks the step `FAILED` and calls create again, it may create a second database. If the broker runs compensation without knowing the resource ID, it may miss the resource or delete the wrong one.
 
-Trạng thái đúng ở thời điểm đó là UNKNOWN hoặc RECONCILIATION_REQUIRED. Broker tra cứu theo external reference hoặc idempotency key:
+The proper state at that moment is `UNKNOWN` or `RECONCILIATION_REQUIRED`. The broker looks up by external reference or idempotency key:
 
-- Nếu resource đã tồn tại và thuộc operation, ghi nhận step SUCCEEDED rồi tiếp tục.
-- Nếu provider xác nhận resource chưa được tạo, retry forward action bằng cùng idempotency key.
-- Nếu không thể xác định, giữ operation trong trạng thái cần đối soát và cảnh báo vận hành.
+- If the resource already exists and belongs to the operation, mark the step `SUCCEEDED` and proceed.
+- If the provider confirms the resource has not been created, retry the forward action using the same idempotency key.
+- If it cannot be determined, keep the operation in a reconciliation-required state and alert operations.
 
-Không đưa một kết quả chưa xác định vào nhánh compensation cho đến khi biết side effect nào thực sự đã xảy ra.
+Never route an unknown outcome into the compensation branch until you know which side effects actually occurred.
 
-## 6. Thứ tự bù trừ theo dependency
+## 6. Dependency-Ordered Compensation
 
-Compensation thường chạy theo thứ tự ngược với các bước forward, nhưng phải dựa trên dependency thực tế chứ không chỉ đảo số thứ tự một cách máy móc.
+Compensation usually runs in reverse order of forward steps, but it must follow actual dependencies rather than mechanically reversing step numbers.
 
-Ví dụ, database role phụ thuộc database instance; database instance phụ thuộc network rule; network rule được giữ bằng quota reservation. Vì vậy, thứ tự thu hồi hợp lý là:
+For example, a database role depends on the database instance; the database instance depends on the network rule; the network rule is backed by the quota reservation. Thus, a sound teardown order is:
 
-1. Revoke role hoặc quyền truy cập đã tạo.
-2. Xóa secret gắn với role sau khi đã thu hồi quyền và không cần secret cho reconciliation.
-3. Xóa database instance.
-4. Xóa network rule nếu chỉ operation này sở hữu.
-5. Release quota reservation.
+1. Revoke the created role or access permissions.
+2. Delete the secret attached to the role after permissions are revoked and the secret is no longer needed for reconciliation.
+3. Delete the database instance.
+4. Delete the network rule if owned exclusively by this operation.
+5. Release the quota reservation.
 
-Nếu xóa database trước khi revoke role, provider có thể vẫn giữ user hoặc credential không cần thiết. Nếu release quota trước khi resource được xác nhận xóa, broker có thể cấp phần quota đó cho instance khác trong khi resource cũ vẫn tiêu thụ capacity.
+If you delete the database before revoking the role, the provider may leave behind orphaned users or unnecessary credentials. If you release quota before the resource is confirmed deleted, the broker might allocate that quota to another instance while the old resource still consumes capacity.
 
-### Dependency graph
+### Dependency Graph
 
 ~~~mermaid
 flowchart BT
@@ -209,25 +209,25 @@ flowchart BT
     Role --> Secret
 ~~~
 
-Sơ đồ thể hiện dependency theo hướng resource phụ thuộc resource nền. Khi bù trừ, bắt đầu từ các node phụ thuộc (secret/role), sau đó đi về tài nguyên nền (database, network, quota).
+The diagram depicts dependencies pointing from foundational resources to dependent resources. When compensating, start from the dependent nodes (secret/role), then move toward the foundational resources (database, network, quota).
 
-Nếu các bước độc lập, có thể chạy compensation song song. Ví dụ, hai secret độc lập thuộc cùng operation có thể được revoke đồng thời. Nhưng chỉ làm vậy khi không có dependency và provider rate limit cho phép. Với các tài nguyên có quan hệ phụ thuộc, giữ thứ tự để tránh để lại orphan hoặc làm mất thông tin cần thiết.
+If steps are independent, compensation can run in parallel. For instance, two independent secrets belonging to the same operation can be revoked concurrently. Do this only when there are no dependencies and provider rate limits allow. For dependent resources, preserve ordering to avoid leaving orphans or losing needed information.
 
-### Compensation không nhất thiết là reverse tuyệt đối
+### Compensation Is Not Necessarily a Literal Reverse
 
-Một số forward action có thể cần hành động bù trừ khác về ngữ nghĩa:
+Some forward actions require semantically different compensating actions:
 
-- Tạo backup có thể được giữ theo retention thay vì xóa ngay.
-- Gửi notification không thể thu hồi; có thể cần gửi thông báo sửa sai.
-- Ghi audit event không nên bị xóa; nó cần phản ánh cả hành động thuận và bù trừ.
-- Tăng quota usage có thể phải ghi nhận chi phí đã phát sinh dù reservation được giải phóng.
-- Chạy migration dữ liệu có thể cần restore từ snapshot hoặc forward-fix thay vì reverse migration.
+- Creating a backup may be retained per retention policy instead of deleted immediately.
+- Sending a notification cannot be recalled; a corrective notification may be needed.
+- Writing an audit event must not be deleted; it should reflect both the forward action and the compensation.
+- Increasing quota usage may need to record incurred cost even after releasing the reservation.
+- Running a data migration may require restoring from a snapshot or applying a forward-fix rather than a reverse migration.
 
-Hãy mô tả rõ compensation policy cho từng step. Không tự động suy ra hành động bù trừ chỉ bằng cách đổi tên API create thành delete.
+Document the compensation policy explicitly for every step. Never automatically derive compensation simply by changing a `create` API call to `delete`.
 
-## 7. State machine cho provision và compensation
+## 7. State Machine for Provisioning and Compensation
 
-Operation cần biểu diễn riêng tiến độ forward và compensation. Một state machine nội bộ có thể gồm:
+The operation must represent forward progress and compensation separately. An internal state machine may look like:
 
 ~~~mermaid
 stateDiagram-v2
@@ -247,49 +247,49 @@ stateDiagram-v2
     FAILED --> [*]
 ~~~
 
-Ý nghĩa các trạng thái:
+Meaning of states:
 
-- **ACCEPTED**: request đã được xác thực và ghi nhận.
-- **PROVISIONING**: các bước cấp phát đang chạy.
-- **RETRY_WAIT**: một bước gặp lỗi tạm thời và chờ retry.
-- **COMPENSATING**: broker đang thu hồi side effect đã tạo.
-- **COMPENSATION_RETRY**: một hành động bù trừ cần thử lại.
-- **COMPENSATION_BLOCKED**: cần điều kiện bên ngoài hoặc can thiệp vận hành.
-- **COMPENSATED**: các hành động bù trừ bắt buộc đã hoàn tất.
-- **FAILED**: provision không thành công; kết quả và cleanup đã được ghi nhận theo policy.
+- **ACCEPTED**: request has been validated and recorded.
+- **PROVISIONING**: provisioning steps are running.
+- **RETRY_WAIT**: a step encountered a transient failure and is waiting to retry.
+- **COMPENSATING**: broker is tearing down already-created side effects.
+- **COMPENSATION_RETRY**: a compensating action needs retrying.
+- **COMPENSATION_BLOCKED**: external condition or operator intervention is required.
+- **COMPENSATED**: mandatory compensating actions have completed.
+- **FAILED**: provision failed; outcome and cleanup have been recorded per policy.
 
-Tên trạng thái trên là mô hình nội bộ, không phải enum chuẩn OSB API.
+The state names above are an internal model, not standard OSB API enum values.
 
-Cần lưu riêng provisionOutcome và cleanupOutcome hoặc các trạng thái tương đương. Provision thất bại không có nghĩa cleanup đã xong. Một operation có thể có kết quả FAILED nhưng vẫn còn cleanup task đang chờ xử lý. Broker không được xóa record operation chỉ vì đã trả lỗi cho nền tảng.
+Persist `provisionOutcome` and `cleanupOutcome` (or equivalent states) separately. Provision failing does not mean cleanup is finished. An operation can have a `FAILED` outcome while still having pending cleanup tasks. The broker must not delete the operation record simply because it returned an error to the platform.
 
-## 8. Ánh xạ compensation với Open Service Broker API
+## 8. Mapping Compensation to the Open Service Broker API
 
-Với OSB API, provision có thể được xử lý đồng bộ hoặc bất đồng bộ tùy khả năng broker và query parameter accepts_incomplete của client.
+With the OSB API, provision can be handled synchronously or asynchronously depending on broker capabilities and the client's `accepts_incomplete` query parameter.
 
-Nếu client chấp nhận async, broker có thể trả response async và operation ID, sau đó nền tảng truy vấn last operation. Trong thời gian provision hoặc compensation đang chạy, broker cần phản ánh operation là đang xử lý theo hợp đồng. Khi provision không thể hoàn tất và compensation đã hoàn thành hoặc được chuyển sang trạng thái xử lý lỗi có kiểm soát, last operation có thể báo trạng thái failed cùng mô tả an toàn.
+If the client accepts async execution, the broker can return an async response with an operation ID, and the platform then polls `last_operation`. While provisioning or compensation is running, the broker must reflect the operation as in progress per the contract. When provision cannot complete and compensation has finished or transitioned to controlled error handling, `last_operation` can report `failed` with a safe description.
 
-Nếu client không chấp nhận async mà broker không thể hoàn tất đồng bộ, broker phải trả lỗi theo hợp đồng OSB API, chẳng hạn AsyncRequired khi phù hợp. Không trả provision thành công chỉ vì đã đưa công việc vào queue.
+If the client does not accept async and the broker cannot finish synchronously, the broker must return an error per the OSB API contract, such as `AsyncRequired` when applicable. Do not return provision success simply because work was placed onto a queue.
 
-Một điểm quan trọng: compensation là workflow nội bộ để làm sạch side effect của provision. Nó không phải một thao tác OSB riêng mà nền tảng phải gọi. Broker vẫn chịu trách nhiệm quản lý operation provision và trả trạng thái cuối cùng nhất quán.
+An important point: compensation is an internal workflow for cleaning up provision side effects. It is not a separate OSB operation that the platform must invoke. The broker remains responsible for managing the provision operation and returning a consistent final state.
 
-### Không báo failed quá sớm nếu cleanup còn đang được điều phối
+### Do Not Report Failed Too Early While Cleanup Is Still Orchestrated
 
-Nếu broker báo provision failed trong khi vẫn đang tự động thu hồi tài nguyên, nền tảng có thể coi request đã kết thúc và không tiếp tục polling. Tùy cách triển khai, broker có thể giữ operation ở trạng thái in progress trong thời gian compensation tự động có giới hạn.
+If the broker reports provision `failed` while still automatically tearing down resources, the platform may consider the request ended and stop polling. Depending on the implementation, the broker can keep the operation `in progress` during bounded automatic compensation.
 
-Nếu cleanup vượt deadline hoặc cần người vận hành, broker cần:
-- Ghi nhận provision outcome là failed.
-- Lưu cleanup task riêng ở trạng thái blocked/needs-attention.
-- Trả kết quả operation theo hợp đồng với error description phù hợp.
-- Phát cảnh báo và tiếp tục reconciliation/cleanup nội bộ.
-- Giữ metadata đủ để không tạo trùng hoặc bỏ quên tài nguyên.
+If cleanup exceeds its deadline or requires operator action, the broker needs to:
+- Record `provisionOutcome` as `failed`.
+- Persist a separate cleanup task in `blocked`/`needs-attention` state.
+- Return the operation result per contract with an appropriate error description.
+- Emit an alert and continue internal reconciliation/cleanup.
+- Retain sufficient metadata to prevent creating duplicates or forgetting resources.
 
-Không nên giữ last operation ở trạng thái in progress vô thời hạn. Cần có deadline, retry budget và quy trình chuyển sang hàng đợi xử lý lỗi.
+Do not keep `last_operation` in `in progress` indefinitely. Define a deadline, retry budget, and escalation path to an error-handling queue.
 
-## 9. Durable workflow: ghi trạng thái trước và sau side effect
+## 9. Durable Workflow: Persisting State Before and After Side Effects
 
-Broker có thể dừng ở bất kỳ thời điểm nào: trước khi gọi provider, sau khi provider thành công, trước khi lưu kết quả hoặc trong lúc compensation. Do đó, workflow phải có trạng thái bền vững.
+The broker can stop at any point: before calling the provider, after the provider succeeds, before saving the result, or during compensation. Therefore, the workflow must have durable state.
 
-Một bảng operation có thể lưu:
+An operation table may store:
 
 ~~~sql
 CREATE TABLE broker_operation (
@@ -305,7 +305,7 @@ CREATE TABLE broker_operation (
 );
 ~~~
 
-Bảng step:
+Step table:
 
 ~~~sql
 CREATE TABLE broker_operation_step (
@@ -325,7 +325,7 @@ CREATE TABLE broker_operation_step (
 );
 ~~~
 
-Bảng compensation:
+Compensation table:
 
 ~~~sql
 CREATE TABLE broker_compensation (
@@ -341,71 +341,71 @@ CREATE TABLE broker_compensation (
 );
 ~~~
 
-Đây là schema minh họa. Cần điều chỉnh kiểu dữ liệu, index, foreign key và constraint theo database. Nếu dùng bảng outbox riêng, event cần được ghi trong cùng transaction với operation hoặc step transition tương ứng.
+This is an illustrative schema. Adjust data types, indexes, foreign keys, and constraints to match your database. If using a separate outbox table, events should be written in the same transaction as the corresponding operation or step transition.
 
-### Ghi nhận trước và sau mỗi bước
+### Recording Before and After Every Step
 
-Một bước có side effect nên tuân theo quy trình:
+A step with side effects should follow this sequence:
 
-1. Trong transaction ngắn, đánh dấu step RUNNING và lưu idempotency key.
-2. Commit transaction.
-3. Gọi provider bên ngoài database transaction.
-4. Xác định kết quả bằng response hoặc reconciliation.
-5. Trong transaction mới, lưu external resource ID và đánh dấu SUCCEEDED.
-6. Chỉ sau đó cho phép bước phụ thuộc tiếp theo chạy.
+1. In a short transaction, mark the step `RUNNING` and persist the idempotency key.
+2. Commit the transaction.
+3. Call the provider outside any database transaction.
+4. Determine the outcome via the response or reconciliation.
+5. In a new transaction, save the external resource ID and mark `SUCCEEDED`.
+6. Only then allow the next dependent step to run.
 
-Nếu tiến trình dừng giữa bước 3 và 5, worker phục hồi thấy step RUNNING quá lâu. Nó không được mù quáng gọi lại. Trước tiên cần tra cứu provider theo idempotency key hoặc ownership reference.
+If the process halts between steps 3 and 5, a recovery worker sees the step stuck in `RUNNING`. It must not blindly re-invoke the call. First, look up the provider by idempotency key or ownership reference.
 
-## 10. Idempotency cho cả forward action và compensation
+## 10. Idempotency for Both Forward Actions and Compensation
 
-Idempotency không chỉ cần ở request provision. Hành động bù trừ cũng có thể được retry nhiều lần vì worker restart, message redelivery hoặc provider timeout.
+Idempotency is not needed only for provision requests. Compensating actions can also be retried multiple times due to worker restarts, message redeliveries, or provider timeouts.
 
-Ví dụ, broker gọi xóa database nhưng timeout. Worker không biết database đã bị xóa hay chưa. Lần sau, nó phải có thể gửi lại cùng lệnh xóa mà không tạo side effect nguy hiểm hoặc báo lỗi giả.
+For example, the broker calls delete database and times out. The worker does not know whether the database was deleted. Next time, it must be able to resend the same delete command without causing dangerous side effects or spurious errors.
 
-Một compensation key có thể được tạo ổn định từ operation ID và step key:
+A compensation key can be stably derived from the operation ID and step key:
 
 ~~~text
 compensation_key = operation_id + ":" + step_key + ":compensate"
 ~~~
 
-Không tạo key mới cho mỗi lần retry. Provider adapter nên gửi key này nếu provider hỗ trợ idempotency.
+Do not generate a new key on every retry. The provider adapter should send this key if the provider supports idempotency.
 
-Quy tắc xử lý:
+Handling rules:
 
-| Trạng thái compensation | Khi worker retry |
+| Compensation State | When Worker Retries |
 |---|---|
-| Chưa tạo | Reserve compensation record và bắt đầu |
-| RUNNING | Kiểm tra lease; không chạy song song cùng hành động |
-| SUCCEEDED | Bỏ qua, không lặp side effect |
-| FAILED_TRANSIENT | Retry theo backoff và cùng key |
-| UNKNOWN | Tra cứu provider trước khi gửi lại |
-| BLOCKED | Chờ điều kiện hoặc can thiệp đã định nghĩa |
-| PERMANENT_FAILURE | Chuyển cảnh báo/manual repair theo policy |
+| Not yet created | Reserve compensation record and start |
+| `RUNNING` | Check lease; do not execute the same action concurrently |
+| `SUCCEEDED` | Skip; do not repeat side effect |
+| `FAILED_TRANSIENT` | Retry with backoff and the same key |
+| `UNKNOWN` | Query provider before resending |
+| `BLOCKED` | Wait for defined condition or intervention |
+| `PERMANENT_FAILURE` | Escalate to alert/manual repair per policy |
 
-### Compensation phải kiểm tra ownership
+### Compensation Must Verify Ownership
 
-Trước khi xóa resource, adapter xác minh external resource ID và ownership reference thuộc đúng operation hoặc instance. Nếu resource không tồn tại, hành động delete có thể được xem là đã hoàn tất theo ngữ nghĩa idempotent. Nếu resource tồn tại nhưng thuộc operation khác, dừng và báo conflict; tuyệt đối không xóa.
+Before deleting a resource, the adapter verifies that the external resource ID and ownership reference belong to the right operation or instance. If the resource does not exist, the delete action can be considered completed under idempotent semantics. If the resource exists but belongs to a different operation, halt and report a conflict; never delete it.
 
-Với quota reservation, release phải gắn đúng reservation ID. Không giảm quota tổng bằng một phép trừ không có định danh, vì retry có thể giải phóng cùng quota hai lần.
+For quota reservations, releasing must reference the exact reservation ID. Do not decrement total quota with an unkeyed subtraction, because retries could release the same quota twice.
 
-Với secret, revoke/destroy cần kiểm tra secret reference và binding/instance ownership. Không xóa secret chỉ dựa trên tên có thể trùng.
+For secrets, revoking/destroying must verify the secret reference and binding/instance ownership. Do not delete secrets solely by potentially colliding names.
 
-## 11. Retry, backoff và giới hạn xử lý
+## 11. Retries, Backoff, and Processing Limits
 
-Retry giúp xử lý lỗi tạm thời, nhưng retry vô hạn có thể làm tăng tải provider và khiến operation không bao giờ kết thúc.
+Retries handle transient errors, but infinite retries increase provider load and leave operations never-ending.
 
-Một policy retry thường có:
+A retry policy typically defines:
 
-- Số lần thử tối đa.
+- Maximum attempt count.
 - Exponential backoff.
-- Jitter để tránh nhiều worker retry cùng lúc.
-- Phân loại lỗi retryable và non-retryable.
-- Timeout cho từng lần gọi.
-- Deadline tổng của operation.
-- Circuit breaker hoặc rate limit khi provider gặp sự cố.
-- Dead-letter hoặc hàng đợi manual repair khi vượt retry budget.
+- Jitter to prevent multiple workers retrying simultaneously.
+- Classification of retryable vs. non-retryable errors.
+- Per-call timeout.
+- Total operation deadline.
+- Circuit breaker or rate limit when the provider is degraded.
+- Dead-letter or manual repair queue when retry budgets are exhausted.
 
-Ví dụ khoảng chờ tăng dần:
+Example increasing wait intervals:
 
 ~~~text
 attempt 1: 1 second
@@ -415,17 +415,17 @@ attempt 4: 8 seconds
 ...
 ~~~
 
-Đây là ví dụ, cần thêm jitter và giới hạn tối đa trong hệ thống thật.
+This is an example; real systems need jitter and a maximum cap.
 
-Forward retry và compensation retry có thể có policy khác nhau. Provision có thể cần thời gian chờ provider capacity; compensation xóa tài nguyên có thể cần ưu tiên cao hơn để tránh chi phí tiếp tục phát sinh. Tuy nhiên, không retry liên tục một lỗi permanent như quyền bị thu hồi hoặc resource ID không hợp lệ.
+Forward retries and compensation retries can have different policies. Provisioning may wait longer for provider capacity; resource-deletion compensation may need higher priority to avoid accruing ongoing costs. However, never endlessly retry a permanent error such as revoked permissions or an invalid resource ID.
 
-Nếu compensation không hoàn tất sau retry budget, chuyển sang trạng thái NEEDS_MANUAL_REPAIR hoặc COMPENSATION_BLOCKED. Tạo alert chứa operation ID, step key, resource reference và mã lỗi đã làm sạch. Không đưa credentials hoặc dữ liệu nhạy cảm vào alert.
+If compensation does not finish within the retry budget, transition to `NEEDS_MANUAL_REPAIR` or `COMPENSATION_BLOCKED`. Emit an alert containing the operation ID, step key, resource reference, and sanitized error code. Never include credentials or sensitive data in alerts.
 
-## 12. Transactional Outbox và worker phục hồi
+## 12. Transactional Outbox and Recovery Workers
 
-Nếu broker dùng message queue để chạy provision hoặc compensation, cần bảo đảm operation state và event được ghi nhất quán.
+If the broker uses a message queue to run provisioning or compensation, ensure operation state and events are written consistently.
 
-Transactional outbox ghi event trong cùng transaction với thay đổi database:
+Transactional outbox writes events in the same transaction as database mutations:
 
 ~~~sql
 CREATE TABLE broker_outbox (
@@ -439,32 +439,32 @@ CREATE TABLE broker_outbox (
 );
 ~~~
 
-Ví dụ:
-- PROVISION_STEP_REQUESTED
-- COMPENSATION_REQUESTED
-- COMPENSATION_RETRY_SCHEDULED
-- OPERATION_RECONCILIATION_REQUESTED
+Examples:
+- `PROVISION_STEP_REQUESTED`
+- `COMPENSATION_REQUESTED`
+- `COMPENSATION_RETRY_SCHEDULED`
+- `OPERATION_RECONCILIATION_REQUESTED`
 
-Publisher có thể gửi event nhiều lần nếu mất xác nhận. Worker cần idempotent theo event ID, operation ID và step key.
+The publisher may send an event multiple times if acknowledgments are lost. Workers must be idempotent by event ID, operation ID, and step key.
 
-Một worker xử lý compensation:
+A worker handling compensation:
 
-1. Đọc event và claim compensation record bằng lease.
-2. Kiểm tra step forward đã thành công hoặc resource đã được xác nhận tồn tại.
-3. Kiểm tra dependency: các bước phụ thuộc đã được thu hồi trước chưa.
-4. Gọi provider adapter với compensation key ổn định.
-5. Tra cứu trạng thái nếu kết quả timeout.
-6. Cập nhật compensation record và step state.
-7. Tạo event cho compensation kế tiếp nếu dependency cho phép.
-8. Khi tất cả compensation bắt buộc hoàn tất, cập nhật cleanup outcome.
+1. Reads the event and claims the compensation record with a lease.
+2. Verifies that the forward step succeeded or the resource was confirmed to exist.
+3. Checks dependencies: whether dependent steps have already been torn down first.
+4. Calls the provider adapter with a stable compensation key.
+5. Queries status if the result times out.
+6. Updates the compensation record and step state.
+7. Emits an event for the next compensation if dependencies permit.
+8. When all mandatory compensations finish, updates the cleanup outcome.
 
-Không để worker phụ thuộc vào trạng thái trong bộ nhớ của node đã nhận request ban đầu. Mọi dữ liệu cần để tiếp tục phải được lưu trong database hoặc kho workflow bền vững.
+Do not let workers depend on in-memory state of the node that received the original request. All data needed to continue must be stored in the database or a durable workflow store.
 
-## 13. Ví dụ điều phối Saga trong Spring
+## 13. Saga Orchestration Example in Spring
 
-Các interface dưới đây là abstraction nội bộ của ứng dụng, không phải class được Spring Cloud Open Service Broker cung cấp sẵn.
+The interfaces below are internal application abstractions, not classes provided out of the box by Spring Cloud Open Service Broker.
 
-Một mô hình step:
+A step model:
 
 ~~~java
 public record ProvisionStep(
@@ -480,7 +480,7 @@ public record StepResult(
 ) {}
 ~~~
 
-Provider adapter có thể định nghĩa thao tác thuận và bù trừ:
+The provider adapter can define forward and compensating actions:
 
 ~~~java
 public interface ProvisioningResourceAdapter {
@@ -498,7 +498,7 @@ public interface ProvisioningResourceAdapter {
 }
 ~~~
 
-Một coordinator minh họa:
+An illustrative coordinator:
 
 ~~~java
 @Service
@@ -554,151 +554,150 @@ public class ProvisioningSagaCoordinator {
 }
 ~~~
 
-Đây là skeleton để minh họa ranh giới. Trong triển khai thật, executeNext phải đọc step chưa hoàn tất từ kho bền vững, claim bằng lease, gọi adapter, lưu kết quả và tiếp tục theo dependency. Không nên triển khai Saga bằng một danh sách Mono trong bộ nhớ rồi kỳ vọng chuỗi đó sống qua restart.
+This skeleton illustrates the boundaries. In a real implementation, `executeNext` must load the incomplete step from the durable store, claim it with a lease, call the adapter, save the result, and proceed in dependency order. Do not implement a Saga as an in-memory chain of `Mono`s and expect that chain to survive restarts.
 
-### Handler OSB chỉ điều phối hợp đồng
+### OSB Handlers Only Orchestrate the Contract
 
-ServiceInstanceService nhận CreateServiceInstanceRequest, kiểm tra request và gọi coordinator. Nếu thao tác hoàn tất đồng bộ, handler trả CreateServiceInstanceResponse thành công. Nếu client chấp nhận async, broker có thể trả operation ID để nền tảng poll last operation trong khi Saga chạy.
+`ServiceInstanceService` receives `CreateServiceInstanceRequest`, validates the request, and delegates to the coordinator. If the operation finishes synchronously, the handler returns a successful `CreateServiceInstanceResponse`. If the client accepts async, the broker can return an operation ID so the platform polls `last_operation` while the Saga runs.
 
-Không gọi subscribe() tùy tiện trong handler reactive. Trả Mono cho framework quản lý. Với async workflow, ghi operation và outbox bền vững rồi để worker tiếp tục.
+Do not call `subscribe()` arbitrarily inside reactive handlers. Return the `Mono` for the framework to manage. For async workflows, durably persist the operation and outbox event, then let workers continue.
 
-## 14. Khi nào nên retry forward thay vì bù trừ?
+## 14. When Should You Retry Forward Instead of Compensating?
 
-Một lỗi tạm thời không nhất thiết yêu cầu hủy mọi tài nguyên đã tạo.
+A transient error does not necessarily demand tearing down every already-created resource.
 
-Ví dụ database đã tạo, nhưng secret manager đang bảo trì trong vài phút. Nếu provider resource vẫn an toàn và quota được giữ hợp lệ, broker có thể giữ instance ở PROVISIONING và retry lưu secret. Điều này tránh xóa rồi tạo lại database không cần thiết.
+For example, the database has been created, but the secret manager is undergoing maintenance for a few minutes. If the provider resource remains safe and quota is validly held, the broker can keep the instance in `PROVISIONING` and retry storing the secret. This avoids unnecessarily deleting and recreating the database.
 
-Có thể quyết định theo ma trận:
+Decisions can follow a matrix:
 
-| Điều kiện | Hướng xử lý |
+| Condition | Handling |
 |---|---|
-| Lỗi tạm thời, bước có thể retry idempotent | Retry forward step |
-| Provider trả operation đang chạy | Tiếp tục poll hoặc chờ callback |
-| Kết quả provider chưa xác định | Reconcile trước khi quyết định |
-| Lỗi permanent, resource có thể thu hồi | Bắt đầu compensation |
-| Lỗi permanent, side effect không thể đảo ngược | Forward recovery hoặc manual repair |
-| Policy/permission thay đổi làm operation không còn được phép | Dừng forward flow, đánh giá compensation an toàn |
-| Compensation có nguy cơ gây mất dữ liệu lớn hơn | Chuyển manual review theo policy |
+| Transient error, step can be retried idempotently | Retry forward step |
+| Provider returns an in-progress operation | Continue polling or await callback |
+| Provider outcome is undetermined | Reconcile before deciding |
+| Permanent error, resource can be torn down | Begin compensation |
+| Permanent error, irreversible side effect | Forward recovery or manual repair |
+| Policy/permission changed making operation disallowed | Stop forward flow, evaluate safe compensation |
+| Compensation risks greater data loss | Route to manual review per policy |
 
-Một số lỗi nên dùng **forward recovery**: sửa cấu hình hoặc retry bước còn thiếu để đưa quy trình đến trạng thái hoàn tất. Ví dụ, provider đã tạo database nhưng tạo role thất bại do một policy tạm thời bị cấu hình sai. Nếu policy có thể sửa an toàn, tiếp tục tạo role có thể tốt hơn xóa database và bắt đầu lại.
+Some failures call for **forward recovery**: fixing configuration or retrying missing steps to bring the workflow to completion. For instance, the provider created the database, but role creation failed due to a temporarily misconfigured policy. If the policy can be fixed safely, continuing with role creation may be better than deleting the database and starting over.
 
-Quyết định cần dựa trên service contract, chi phí, dữ liệu đã tạo và khả năng bù trừ. Không mặc định mọi lỗi đều phải rollback.
+Base the decision on the service contract, cost, already-created data, and compensatability. Do not default every error to a rollback.
 
-## 15. Compensation thất bại và manual repair
+## 15. Failed Compensation and Manual Repair
 
-Compensation có thể thất bại vì provider không khả dụng, quyền xóa bị thu hồi, resource bị khóa hoặc API provider thay đổi. Broker phải có quy trình cho tình huống này.
+Compensation can fail because the provider is unavailable, delete permissions were revoked, a resource is locked, or the provider API changed. The broker must have a process for this situation.
 
-Một bản ghi manual repair nên chứa:
+A manual repair record should include:
 
-- operation ID và instance ID.
-- Step forward đã thành công.
-- Compensation action đang thất bại.
-- External resource ID và ownership reference.
-- Số lần retry, thời điểm thử gần nhất và lỗi đã làm sạch.
-- Bằng chứng reconciliation gần nhất.
-- Hành động được đề xuất và quyền cần thiết.
-- Người hoặc nhóm chịu trách nhiệm.
-- Trạng thái xử lý và audit trail.
+- Operation ID and instance ID.
+- Forward steps that succeeded.
+- Compensating action that is failing.
+- External resource ID and ownership reference.
+- Retry count, last attempt timestamp, and sanitized error.
+- Latest reconciliation evidence.
+- Recommended action and required permissions.
+- Assigned owner or team.
+- Resolution status and audit trail.
 
-Không đưa password, access token hoặc dữ liệu người dùng vào ticket. Cung cấp đủ định danh để người vận hành tra cứu trong hệ thống có quyền.
+Never put passwords, access tokens, or user data into tickets. Provide enough identifiers for operators to look them up in authorized systems.
 
-Khi manual repair hoàn tất, cập nhật compensation state và cleanup outcome trong broker. Không chỉ sửa trực tiếp provider rồi bỏ quên operation record; nếu không, worker reconciliation có thể tiếp tục xóa hoặc retry sai.
+When manual repair finishes, update the compensation state and cleanup outcome in the broker. Do not fix only the provider directly while neglecting the operation record; otherwise, reconciliation workers may keep deleting or retrying erroneously.
 
-### Tài nguyên mồ côi (orphan resource)
+### Orphan Resources
 
-Một orphan resource là tài nguyên provider còn tồn tại nhưng broker không có trạng thái tương ứng hoặc operation đã kết thúc mà chưa thu hồi được resource.
+An orphan resource is a provider resource that still exists without a corresponding broker state, or after an operation ended without tearing down the resource.
 
-Có thể phát hiện bằng:
-- Tag hoặc external reference gắn broker instance/operation ID.
-- Danh sách resource provider theo project/account.
-- Đối chiếu provider resource ID trong database broker.
-- Operation có step UNKNOWN hoặc compensation chưa hoàn tất.
-- Resource vượt quá thời gian tồn tại dự kiến mà không có instance ACTIVE.
+They can be detected via:
+- Tags or external references carrying broker instance/operation IDs.
+- Listing provider resources per project/account.
+- Cross-checking provider resource IDs in the broker database.
+- Operations with `UNKNOWN` steps or incomplete compensations.
+- Resources exceeding expected lifetime without an `ACTIVE` instance.
 
-Không tự động xóa mọi resource không tìm thấy trong database broker. Có thể resource thuộc hệ thống khác hoặc metadata broker bị restore từ backup cũ. Cần xác minh ownership và policy trước khi xóa.
+Do not automatically delete every resource missing from the broker database. The resource might belong to another system, or broker metadata might have been restored from an older backup. Verify ownership and policy before deleting.
 
-## 16. Quan sát, audit và cảnh báo
+## 16. Observability, Auditing, and Alerting
 
-Một Saga nhiều bước cần khả năng quan sát xuyên suốt. Mỗi log hoặc trace nên gắn các định danh:
+A multi-step Saga needs end-to-end observability. Each log or trace should attach identifiers:
 
-- broker instance ID.
-- operation ID.
-- step key.
-- compensation key.
-- provider request/operation ID.
-- correlation ID.
-- attempt number.
-- state transition.
+- Broker instance ID.
+- Operation ID.
+- Step key.
+- Compensation key.
+- Provider request/operation ID.
+- Correlation ID.
+- Attempt number.
+- State transition.
 
-Metric hữu ích:
+Useful metrics:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| provision_step_duration | Thời gian thực hiện từng bước |
-| provision_partial_failure_total | Số operation thất bại sau một phần side effect |
-| compensation_pending | Số compensation đang chờ |
-| compensation_failure_total | Số lần compensation thất bại |
-| compensation_age_seconds | Tuổi của compensation chưa hoàn tất |
-| orphan_resource_count | Số tài nguyên cần reconciliation |
-| operation_unknown_total | Số operation có kết quả provider chưa xác định |
-| manual_repair_open | Số trường hợp cần người vận hành |
+| `provision_step_duration` | Execution duration of each step |
+| `provision_partial_failure_total` | Operations failing after partial side effects |
+| `compensation_pending` | Number of pending compensations |
+| `compensation_failure_total` | Number of compensation failures |
+| `compensation_age_seconds` | Age of incomplete compensations |
+| `orphan_resource_count` | Number of resources needing reconciliation |
+| `operation_unknown_total` | Operations with undetermined provider outcomes |
+| `manual_repair_open` | Cases requiring operator action |
 
-Không đặt instance ID, binding ID hoặc tenant ID có cardinality rất cao vào metric label nếu hệ thống metrics không hỗ trợ tốt. Các định danh chi tiết nên nằm trong log hoặc trace có kiểm soát.
+Do not place high-cardinality instance IDs, binding IDs, or tenant IDs in metric labels if the metrics backend does not handle them well. Detailed identifiers belong in controlled logs or traces.
 
-Audit phải ghi cả forward action và compensation. Không xóa event cấp phát chỉ vì đã bù trừ; lịch sử cần cho biết tài nguyên từng được tạo và sau đó bị thu hồi như thế nào.
+Auditing must record both forward actions and compensations. Do not delete provisioning events merely because compensation ran; history must show that the resource was created and how it was subsequently torn down.
 
-## 17. Kiểm thử chuỗi cấp phát thành công một phần
+## 17. Testing Partially Successful Provision Chains
 
-Kiểm thử cần mô phỏng lỗi tại từng điểm sau khi một hoặc nhiều side effect đã thành công.
+Tests must simulate failures at every point after one or more side effects have succeeded.
 
-| Tình huống | Kết quả cần xác nhận |
+| Scenario | Outcome to Verify |
 |---|---|
-| Bước đầu thất bại trước side effect | Không chạy compensation không cần thiết |
-| Database tạo thành công, role thất bại permanent | Revoke/xóa các resource đã tạo theo thứ tự |
-| Secret store timeout | Reconcile secret trước khi retry hoặc compensation |
-| Provider create timeout nhưng resource đã tồn tại | Tìm resource theo ownership reference, không tạo trùng |
-| Delete compensation timeout | Giữ UNKNOWN và reconcile trước khi gọi lại |
-| Worker restart khi COMPENSATING | Tiếp tục từ compensation record bền vững |
-| Event outbox được gửi hai lần | Không chạy side effect bù trừ hai lần |
-| Release quota được retry | Reservation chỉ được giải phóng một lần |
-| Resource không thuộc operation | Không xóa, chuyển conflict/manual review |
-| Hai compensation độc lập | Có thể chạy song song nếu dependency cho phép |
-| Compensation phụ thuộc | Thực hiện đúng thứ tự dependency |
-| Một compensation permanent failure | Đánh dấu blocked, cảnh báo và giữ dữ liệu phục hồi |
-| Forward retry thành công | Không chạy compensation |
-| Operation vượt deadline | Chuyển cleanup sang workflow repair có thể theo dõi |
+| First step fails before side effect | No unnecessary compensation runs |
+| Database created successfully, role fails permanently | Created resources revoked/deleted in order |
+| Secret store times out | Secret reconciled before retry or compensation |
+| Provider create times out but resource already exists | Resource found via ownership reference; no duplicate created |
+| Delete compensation times out | Kept `UNKNOWN` and reconciled before re-invoking |
+| Worker restarts while `COMPENSATING` | Resumes from durable compensation record |
+| Outbox event delivered twice | Compensating side effect not executed twice |
+| Quota release retried | Reservation released only once |
+| Resource not owned by operation | Not deleted; routed to conflict/manual review |
+| Two independent compensations | May run in parallel if dependencies allow |
+| Dependent compensations | Executed in exact dependency order |
+| One compensation fails permanently | Marked blocked, alerted, and recovery data preserved |
+| Forward retry succeeds | Compensation does not run |
+| Operation exceeds deadline | Cleanup moved to trackable repair workflow |
 
-Nên dùng provider test double có khả năng cấu hình lỗi ở từng bước, timeout trước/sau side effect và trả kết quả không xác định. Với integration test, kiểm tra trạng thái database, số resource provider còn tồn tại, reservation quota, secret store và operation history.
+Use a provider test double capable of injecting failures at each step, timing out before/after side effects, and returning unknown outcomes. For integration tests, verify database state, remaining provider resource counts, quota reservations, the secret store, and operation history.
 
-Đừng chỉ kiểm tra cuối cùng instance có state FAILED. Cần xác nhận mọi side effect đã được xử lý đúng hoặc được ghi rõ là cleanup còn tồn đọng.
+Do not check only that the instance ends in `FAILED` state. Verify that every side effect was handled properly or explicitly recorded as outstanding cleanup.
 
-## 18. Những lỗi thường gặp
+## 18. Common Mistakes
 
-**Coi compensation là rollback ACID.** Provider API nằm ngoài transaction database. Hành động bù trừ là workflow riêng, có thể thất bại và cần retry.
+**Treating compensation as an ACID rollback.** Provider APIs live outside database transactions. Compensating actions are separate workflows that can fail and require retries.
 
-**Retry toàn bộ chuỗi từ đầu.** Những bước đã thành công có thể tạo tài nguyên trùng lặp. Lưu trạng thái từng step và tiếp tục từ bước chưa hoàn tất.
+**Retrying the entire chain from the start.** Already-succeeded steps may create duplicate resources. Persist per-step state and resume from incomplete steps.
 
-**Bù trừ ngay sau timeout.** Provider có thể đã thực hiện side effect. Đánh dấu UNKNOWN và reconcile trước khi xóa hoặc tạo lại.
+**Compensating immediately after a timeout.** The provider may have executed the side effect. Mark `UNKNOWN` and reconcile before deleting or re-creating.
 
-**Xóa theo tên suy đoán.** Có thể xóa tài nguyên không thuộc operation. Lưu external resource ID và ownership reference.
+**Deleting by guessed names.** You could delete resources not owned by the operation. Persist external resource IDs and ownership references.
 
-**Chạy compensation theo thứ tự tùy ý.** Xóa tài nguyên nền trước khi thu hồi tài nguyên phụ có thể để lại orphan. Dựa vào dependency graph.
+**Running compensation in arbitrary order.** Deleting foundational resources before revoking dependent resources can leave orphans. Follow the dependency graph.
 
-**Không làm compensation idempotent.** Worker retry có thể release quota hai lần hoặc xóa nhầm tài nguyên mới. Dùng compensation key ổn định và lưu kết quả từng bước.
+**Failing to make compensation idempotent.** Worker retries can release quota twice or accidentally delete newer resources. Use stable compensation keys and persist per-step outcomes.
 
-**Đánh dấu FAILED rồi xóa operation record.** Cleanup có thể chưa xong. Giữ operation, compensation record và tombstone theo retention.
+**Marking `FAILED` and deleting the operation record.** Cleanup may not be finished yet. Retain operations, compensation records, and tombstones per retention policy.
 
-**Giữ workflow trong bộ nhớ.** Restart sẽ làm mất bước tiếp theo. Lưu step state và outbox bền vững.
+**Keeping workflows in memory.** Restarts lose the next steps. Durably persist step state and outbox events.
 
-**Báo success khi mới đưa vào queue.** Provision chỉ thành công khi mọi điều kiện hoàn tất theo hợp đồng; response async phải được thể hiện đúng OSB API.
+**Reporting success as soon as work is queued.** Provisioning succeeds only when all conditions complete per contract; async responses must follow the OSB API accurately.
 
-**Không có manual repair path.** Một số provider error không thể tự khắc phục. Cần cảnh báo, quyền xử lý và audit thay vì retry vô hạn.
+**Having no manual repair path.** Some provider errors cannot self-heal. Alerts, operator permissions, and audit trails are needed instead of infinite retries.
 
-## 19. Nguyên tắc triển khai trong Spring Cloud Service Broker
+## 19. Implementation Principles in Spring Cloud Service Broker
 
-Với Spring Cloud Open Service Broker, hãy để ServiceInstanceService tiếp nhận request OSB và giao phần điều phối nhiều bước cho một Saga coordinator. Mỗi bước cấp phát phải có step key ổn định, idempotency key, kết quả provider và hành động bù trừ được định nghĩa trước. Lưu operation, step và compensation record trong kho dữ liệu bền vững; dùng transaction ngắn và outbox để chuyển việc cho worker.
+With Spring Cloud Open Service Broker, let `ServiceInstanceService` accept OSB requests and delegate multi-step orchestration to a Saga coordinator. Every provisioning step must have a predefined stable step key, idempotency key, provider result schema, and compensating action. Persist operation, step, and compensation records in a durable data store; use short transactions and an outbox to hand work to workers.
 
-Khi một bước thất bại, phân loại lỗi trước: retry forward nếu lỗi tạm thời, reconcile nếu kết quả chưa rõ, hoặc bắt đầu compensation khi không thể tiếp tục. Compensation chạy theo dependency ngược, kiểm tra ownership và dùng key ổn định để retry an toàn. Nếu bù trừ không hoàn tất trong retry budget, chuyển sang manual repair nhưng vẫn giữ cleanup task và bằng chứng cần thiết.
+When a step fails, classify the error first: retry forward if transient, reconcile if the outcome is unknown, or start compensation when unable to continue. Compensation executes in reverse dependency order, verifies ownership, and uses stable keys for safe retries. If compensation does not complete within the retry budget, transition to manual repair while retaining the cleanup task and necessary evidence.
 
-Broker chỉ báo provision thành công sau khi chuỗi cấp phát đạt trạng thái sẵn sàng theo hợp đồng. Nếu provision thất bại, operation cần phản ánh đúng kết quả và cleanup phải tiếp tục được theo dõi cho đến khi hoàn tất hoặc được bàn giao có kiểm soát. Cách thiết kế này giúp service broker tránh tài nguyên mồ côi, hạn chế tạo trùng và phục hồi được khi provider hoặc broker gặp sự cố giữa một quy trình cấp phát nhiều bước.
-
+The broker reports provision success only after the provisioning chain reaches ready state per contract. If provision fails, the operation must accurately reflect the outcome and cleanup must remain tracked until completed or handed off in a controlled manner. This design helps the service broker avoid orphaned resources, prevent duplicates, and recover when a provider or broker fails mid-way through a multi-step provisioning workflow.

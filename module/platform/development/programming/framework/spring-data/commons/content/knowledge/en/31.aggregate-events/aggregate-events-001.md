@@ -1,79 +1,79 @@
-# Vai trò của sự kiện miền trong mô hình aggregate
+# The Role of Domain Events in the Aggregate Model
 
-Một aggregate không chỉ lưu giữ trạng thái. Nó còn thực hiện các chuyển đổi có ý nghĩa nghiệp vụ: đơn hàng được xác nhận, hợp đồng được gia hạn, hạn mức được điều chỉnh. **Sự kiện miền** mô tả những điều đã xảy ra sau khi mô hình chấp nhận một chuyển đổi như vậy.
+An aggregate does not just hold state. It also performs transitions with business meaning: an order is confirmed, a contract is renewed, a credit limit is adjusted. **Domain events** describe what happened after the model accepted such a transition.
 
-Trong Spring Data Commons, aggregate root có thể ghi nhận các sự kiện chờ công bố. Khi một lời gọi repository được hỗ trợ đi qua cơ chế tích hợp của Spring Data, các sự kiện này có thể được công bố qua hạ tầng sự kiện ứng dụng của Spring.
+In Spring Data Commons, an aggregate root can record events awaiting publication. When a supported repository call goes through Spring Data's integration mechanism, these events can be published through Spring's application event infrastructure.
 
-Cơ chế đó giúp mô hình miền diễn đạt sự thật nghiệp vụ và cho các thành phần khác phản ứng với chúng. Tuy nhiên, **công bố sự kiện không đồng nghĩa giao dịch đã commit, thông điệp đã được lưu bền vững hoặc hệ thống bên ngoài đã xử lý thành công**.
+That mechanism helps the domain model express business facts and allows other components to react to them. However, **publishing an event does not mean the transaction has committed, the message has been durably stored, or an external system has processed it successfully**.
 
-Bài học thuộc chương **Sự kiện aggregate** của module **SPRING_DATA_COMMONS**. Nội dung liên hệ sự kiện miền với abstraction Repository và CRUD, cách mở rộng repository, metadata sự kiện và giới hạn tích hợp của từng loại kho dữ liệu.
+This lesson belongs to the **Aggregate Events** chapter of the **SPRING_DATA_COMMONS** module. The content connects domain events with the Repository and CRUD abstractions, how repositories are extended, event metadata, and the integration limits of each data store type.
 
-## 1. Bắt đầu từ ranh giới aggregate
+## 1. Starting from the aggregate boundary
 
-### 1.1. Aggregate là ranh giới bảo vệ quy tắc
+### 1.1. The aggregate is a rule-protecting boundary
 
-Một aggregate gồm các đối tượng liên quan được thao tác thông qua một aggregate root. Root chịu trách nhiệm giữ các quy tắc nhất quán bên trong ranh giới đó.
+An aggregate consists of related objects manipulated through an aggregate root. The root is responsible for upholding consistency rules inside that boundary.
 
-Ví dụ, aggregate `PurchaseOrder` có thể chịu trách nhiệm cho các quy tắc:
+For example, a `PurchaseOrder` aggregate may be responsible for these rules:
 
-- Đơn hàng chỉ được xác nhận khi đang ở trạng thái nháp.
-- Đơn hàng phải có ít nhất một mặt hàng.
-- Tổng tiền phải đáp ứng điều kiện nghiệp vụ để được xác nhận.
-- Khi xác nhận thành công, trạng thái chuyển sang `CONFIRMED`.
+- An order can only be confirmed when it is in the draft state.
+- An order must have at least one line item.
+- The total amount must satisfy business conditions to be confirmed.
+- Upon successful confirmation, the status transitions to `CONFIRMED`.
 
-Một lời gọi nghiệp vụ nên đi qua root:
+A business call should go through the root:
 
 ```java
 order.confirm(now);
 ```
 
-thay vì để mã bên ngoài tự gán trạng thái:
+instead of letting external code assign the status directly:
 
 ```java
 order.setStatus(CONFIRMED);
 ```
 
-Ở cách đầu tiên, mô hình có một điểm rõ ràng để kiểm tra quy tắc, thay đổi trạng thái và ghi nhận sự kiện. Ở cách thứ hai, việc cập nhật dữ liệu có thể bỏ qua ý nghĩa nghiệp vụ.
+In the first approach, the model has a clear place to check rules, change state, and record events. In the second approach, updating data can bypass business meaning.
 
-Aggregate là ranh giới thiết kế miền. Việc lưu toàn bộ trạng thái của nó có thực sự nguyên tử hay không còn phụ thuộc mapping, transaction manager và khả năng của kho dữ liệu. Một class được gọi là aggregate không tự tạo ra bảo đảm giao dịch.
+An aggregate is a domain design boundary. Whether persisting its entire state is actually atomic still depends on the mapping, transaction manager, and capabilities of the data store. Calling a class an aggregate does not by itself create transactional guarantees.
 
-### 1.2. Sự kiện xuất hiện sau khi mô hình chấp nhận hành động
+### 1.2. Events arise after the model accepts an action
 
-Với lệnh xác nhận đơn hàng, trình tự trong miền là:
+For an order confirmation command, the sequence in the domain is:
 
 ```text
-Nhận yêu cầu xác nhận
+Receive confirmation request
         |
         v
-Kiểm tra trạng thái và điều kiện nghiệp vụ
+Check status and business conditions
         |
-        +-- Không hợp lệ --> Từ chối, không ghi nhận OrderConfirmed
-        |
-        v
-Đổi trạng thái thành CONFIRMED
+        +-- Invalid --> Reject, do not record OrderConfirmed
         |
         v
-Ghi nhận sự kiện OrderConfirmed đang chờ công bố
+Change status to CONFIRMED
+        |
+        v
+Record OrderConfirmed event awaiting publication
 ```
 
-Sự kiện `OrderConfirmed` nói rằng aggregate đã chấp nhận chuyển đổi xác nhận trong bộ nhớ. Khi chuyển đổi này nằm trong một giao dịch chưa commit, khả năng nó trở thành trạng thái bền vững vẫn còn phụ thuộc kết quả giao dịch.
+The `OrderConfirmed` event states that the aggregate accepted the confirmation transition in memory. When this transition happens inside an uncommitted transaction, whether it becomes durable state still depends on the transaction outcome.
 
-Vì vậy, nơi tiêu thụ sự kiện phải hiểu nó được gọi ở giai đoạn nào. Không dùng một sự kiện được phát trước commit để khẳng định rằng đơn hàng đã tồn tại bền vững trong cơ sở dữ liệu.
+Therefore, event consumers must understand which phase they are invoked in. Do not use an event emitted before commit to assert that the order already exists durably in the database.
 
-## 2. Phân biệt command, domain event và persistence event
+## 2. Distinguishing commands, domain events, and persistence events
 
-| Khái niệm | Ví dụ | Ý nghĩa |
+| Concept | Example | Meaning |
 | --- | --- | --- |
-| Command | `ConfirmOrder` | Yêu cầu hệ thống thử thực hiện một hành động |
-| Domain event | `OrderConfirmed` | Ghi nhận một chuyển đổi nghiệp vụ đã được mô hình chấp nhận |
-| Persistence event/callback | Callback trước hoặc sau khi lưu | Phản ánh một giai đoạn của cơ chế lưu trữ |
-| Integration event | `OrderConfirmedV1` gửi sang hệ thống khác | Hợp đồng thông điệp dành cho ranh giới tích hợp |
+| Command | `ConfirmOrder` | Request the system to attempt an action |
+| Domain event | `OrderConfirmed` | Record a business transition that the model has accepted |
+| Persistence event/callback | Callback before or after saving | Reflect a stage of the persistence mechanism |
+| Integration event | `OrderConfirmedV1` sent to another system | Message contract for an integration boundary |
 
-### 2.1. Một lệnh có thể thất bại
+### 2.1. A command can fail
 
-`ConfirmOrder` không bảo đảm rằng đơn hàng sẽ được xác nhận. Nó có thể bị từ chối vì đơn hàng đã hủy hoặc không có mặt hàng.
+`ConfirmOrder` does not guarantee that the order will be confirmed. It may be rejected because the order is already cancelled or has no items.
 
-Tên sự kiện nên dùng dạng diễn tả việc đã xảy ra:
+Event names should use a form that describes what happened:
 
 ```text
 OrderConfirmed
@@ -81,87 +81,87 @@ OrderCancelled
 CreditLimitChanged
 ```
 
-Tránh đặt tên sự kiện như một yêu cầu chưa được thực hiện:
+Avoid naming an event like an unfulfilled request:
 
 ```text
 PleaseConfirmOrder
 SendConfirmationEmail
 ```
 
-`SendConfirmationEmail` phù hợp hơn với một command gửi cho thành phần gửi thư. `OrderConfirmed` cho phép nhiều thành phần tự quyết định phản ứng tương ứng với sự thật nghiệp vụ đó.
+`SendConfirmationEmail` is better suited as a command sent to a mail component. `OrderConfirmed` allows multiple components to independently decide how to react to that business fact.
 
-### 2.2. Lưu thành công không mô tả đầy đủ nghiệp vụ
+### 2.2. Saving successfully does not fully describe the business action
 
-Một entity được lưu có thể là kết quả của nhiều tình huống:
+A saved entity can be the result of many situations:
 
-- Tạo đơn nháp.
-- Sửa địa chỉ giao hàng.
-- Xác nhận đơn.
-- Sửa dữ liệu trong quá trình vận hành.
+- Creating a draft order.
+- Updating the shipping address.
+- Confirming the order.
+- Correcting data during operations.
 
-Nếu mọi lần `save` đều bị diễn giải là `OrderConfirmed`, mô hình sự kiện sẽ sai. **Phương thức nghiệp vụ quyết định sự kiện nào đã xảy ra; repository cung cấp một điểm tích hợp để công bố các sự kiện đã được ghi nhận.**
+If every `save` were interpreted as `OrderConfirmed`, the event model would be wrong. **Business methods decide which event occurred; the repository provides an integration point to publish the recorded events.**
 
-### 2.3. Domain event không mặc nhiên là integration event
+### 2.3. A domain event is not automatically an integration event
 
-Sự kiện nội bộ có thể dùng tên kiểu và dữ liệu phù hợp với mô hình hiện tại. Thông điệp gửi ra ngoài thường cần thêm hợp đồng ổn định: phiên bản schema, định danh message, thời điểm, quy tắc tương thích và chính sách loại bỏ dữ liệu nhạy cảm.
+Internal events can use type names and data shapes suited to the current model. Outbound messages usually need a more stable contract: schema version, message identifier, timestamp, compatibility rules, and a policy for excluding sensitive data.
 
-Có thể chuyển đổi từ domain event sang integration event. Không cần buộc mọi sự kiện nội bộ trở thành API công khai cho các hệ thống khác.
+You can transform a domain event into an integration event. There is no need to force every internal event to become a public API for other systems.
 
-## 3. Sự kiện giúp aggregate phối hợp với phần còn lại như thế nào?
+## 3. How events help an aggregate coordinate with the rest of the system
 
-### 3.1. Giữ aggregate tập trung vào quy tắc của nó
+### 3.1. Keeping the aggregate focused on its own rules
 
-Sau khi xác nhận đơn hàng, ứng dụng có thể cần:
+After confirming an order, the application might need to:
 
-- Ghi nhận thay đổi vào một mô hình đọc phục vụ báo cáo.
-- Lên lịch gửi thông báo.
-- Khởi động một bước tiếp theo trong quy trình xử lý.
-- Tạo thông điệp tích hợp cho hệ thống khác.
+- Record the change in a read model for reporting.
+- Schedule sending a notification.
+- Trigger a subsequent step in a workflow.
+- Produce an integration message for another system.
 
-Aggregate không cần giữ dependency tới email client, message broker hoặc hệ thống báo cáo chỉ để thực hiện các phản ứng này. Nó có thể ghi nhận một sự kiện, còn các thành phần ngoài aggregate xử lý phần việc tương ứng.
+The aggregate does not need to hold dependencies on an email client, message broker, or reporting system just to perform these reactions. It can record an event, while components outside the aggregate handle their respective parts.
 
-Điều này làm rõ sự phân công:
+This clarifies the division of responsibilities:
 
 ```text
-Aggregate: kiểm tra quy tắc, thay đổi trạng thái, ghi nhận sự thật
-Application service: điều phối use case và ranh giới giao dịch
-Repository: lưu aggregate và tham gia cơ chế công bố được hỗ trợ
-Listener/handler: phản ứng với sự kiện theo hợp đồng của ứng dụng
+Aggregate: check rules, change state, record facts
+Application service: orchestrate the use case and transaction boundary
+Repository: save the aggregate and participate in the supported publication mechanism
+Listener/handler: react to the event according to the application contract
 ```
 
-### 3.2. Không đưa invariant quan trọng ra khỏi root
+### 3.2. Do not move critical invariants out of the root
 
-Giả sử quy tắc là đơn hàng không được xác nhận nếu tổng tiền không hợp lệ. Kiểm tra đó phải nằm trong đường thực hiện xác nhận, trước khi ghi nhận `OrderConfirmed`.
+Suppose the rule is that an order must not be confirmed if the total amount is invalid. That check must live on the confirmation execution path, before recording `OrderConfirmed`.
 
-Không nên đổi trạng thái trước rồi hy vọng một listener sẽ phát hiện tổng tiền sai và sửa lại. Listener có thể được cấu hình chạy sau commit, chạy bất đồng bộ hoặc thất bại độc lập.
+You should not change the state first and hope a listener detects the invalid total and fixes it. A listener may be configured to run after commit, run asynchronously, or fail independently.
 
-Đối với quy tắc liên quan nhiều aggregate, cần quyết định rõ:
+For rules spanning multiple aggregates, you must explicitly decide:
 
-- Có yêu cầu nhất quán tức thời không?
-- Có thể biểu diễn trạng thái chờ xử lý không?
-- Có cần một quy trình nhiều bước và hành động bù không?
+- Is immediate consistency required?
+- Can a pending state be represented?
+- Is a multi-step process with compensating actions needed?
 
-Ví dụ, nếu cần xác nhận tồn kho trước khi chấp nhận đơn hàng, một trạng thái như `PENDING_STOCK` có thể phù hợp hơn việc công bố `OrderConfirmed` rồi mới phát hiện không còn hàng. Tên sự kiện phải phản ánh đúng cam kết nghiệp vụ tại thời điểm phát sinh.
+For example, if inventory needs to be verified before accepting an order, a state like `PENDING_STOCK` may be more appropriate than publishing `OrderConfirmed` and only later discovering there is no stock. Event names must accurately reflect the business commitment at the time they are raised.
 
-### 3.3. Không phải thao tác nào cũng cần sự kiện
+### 3.3. Not every operation needs an event
 
-Sự kiện hữu ích khi một thay đổi có ý nghĩa mà thành phần khác cần biết. Không cần phát một domain event cho mọi setter, mọi lần đọc repository hay mọi thao tác sửa định dạng hiển thị.
+Events are useful when a meaningful change occurs that other components need to know about. There is no need to emit a domain event for every setter, every repository read, or every display-formatting adjustment.
 
-Nếu một cộng tác viên bắt buộc phải trả kết quả ngay để use case tiếp tục, một lời gọi Java tường minh có thể dễ hiểu hơn. Dùng sự kiện nên làm rõ quan hệ nghiệp vụ, không tạo ra chuỗi điều khiển khó quan sát.
+If a collaborator must return a result immediately for the use case to proceed, an explicit Java method call can be easier to understand. Using events should clarify business relationships, not create a hard-to-trace control flow.
 
-## 4. Ghi nhận sự kiện bằng Spring Data Commons
+## 4. Recording events with Spring Data Commons
 
-### 4.1. Hai annotation cốt lõi
+### 4.1. Two core annotations
 
-Spring Data Commons cung cấp:
+Spring Data Commons provides:
 
-| API | Vai trò |
+| API | Role |
 | --- | --- |
-| `@DomainEvents` | Đánh dấu phương thức trên aggregate root cung cấp sự kiện cần công bố |
-| `@AfterDomainEventPublication` | Đánh dấu phương thức dọn dẹp sau khi cơ chế công bố đã thực hiện |
-| `AbstractAggregateRoot` | Lớp hỗ trợ lưu danh sách sự kiện chờ công bố và triển khai các điểm móc tương ứng |
+| `@DomainEvents` | Marks a method on the aggregate root that provides events to publish |
+| `@AfterDomainEventPublication` | Marks a cleanup method invoked after the publication mechanism runs |
+| `AbstractAggregateRoot` | Support class that holds the list of pending events and implements the corresponding hooks |
 
-Một triển khai thủ công có thể chứa các phương thức như sau:
+A manual implementation might contain methods like this:
 
 ```java
 private final List<Object> pendingEvents = new ArrayList<>();
@@ -177,48 +177,48 @@ void clearDomainEvents() {
 }
 ```
 
-Các annotation thuộc package `org.springframework.data.domain`. Ví dụ này chỉ thể hiện phần thu thập và dọn sự kiện; khi đưa vào entity thực tế, phải loại danh sách sự kiện tạm khỏi mapping theo cơ chế của store.
+These annotations belong to the `org.springframework.data.domain` package. This example only shows collecting and clearing events; when used in a real entity, the transient event list must be excluded from persistence mapping according to the store's mechanism.
 
-Phương thức `@DomainEvents` là phương thức không nhận đối số, trả một sự kiện hoặc tập hợp sự kiện. Annotation được đặt trên phương thức cung cấp sự kiện của aggregate, không phải trên class sự kiện.
+The `@DomainEvents` method takes no arguments and returns a single event or a collection of events. The annotation is placed on the aggregate's event-providing method, not on the event class.
 
-Phương thức `@AfterDomainEventPublication` cũng không nhận đối số. Nó thường xóa các sự kiện đã công bố để tránh phát lại trong một lần lưu kế tiếp của cùng đối tượng.
+The `@AfterDomainEventPublication` method also takes no arguments. It typically clears the published events to prevent re-emitting them on a subsequent save of the same object.
 
-### 4.2. Dọn sự kiện không phải xác nhận commit
+### 4.2. Clearing events is not a commit confirmation
 
-Tên `@AfterDomainEventPublication` nói về **publication**, không nói về transaction commit.
+The name `@AfterDomainEventPublication` refers to **publication**, not transaction commit.
 
-Sau khi callback dọn danh sách đã chạy, giao dịch vẫn có thể thất bại ở giai đoạn sau. Việc danh sách sự kiện trong bộ nhớ đã rỗng không chứng minh rằng:
+After the cleanup callback has run, the transaction can still fail at a later stage. An empty in-memory event list does not prove that:
 
-- Dữ liệu đã commit.
-- Listener sau commit đã chạy xong.
-- Thông điệp đã tới message broker.
-- Tất cả consumer đã xử lý thành công.
+- The data has committed.
+- Post-commit listeners have finished running.
+- The message has reached the message broker.
+- All consumers have processed it successfully.
 
-Không dùng danh sách này như một hàng đợi giao nhận bền vững.
+Do not treat this list as a durable delivery queue.
 
-### 4.3. `AbstractAggregateRoot` giảm mã lặp
+### 4.3. `AbstractAggregateRoot` reduces boilerplate
 
-Thay vì tự quản lý danh sách và annotation, aggregate có thể kế thừa:
+Instead of managing the list and annotations manually, an aggregate can extend:
 
 ```java
 AbstractAggregateRoot<PurchaseOrder>
 ```
 
-Trong phương thức nghiệp vụ, gọi:
+Inside a business method, call:
 
 ```java
 registerEvent(event);
 ```
 
-để ghi nhận một sự kiện đang chờ công bố. `registerEvent` không tự gọi repository và cũng không tự gửi thông điệp ra bên ngoài.
+to record an event awaiting publication. `registerEvent` does not call the repository itself and does not send messages externally.
 
-Đây là một lớp hỗ trợ, không phải yêu cầu bắt buộc của thiết kế aggregate. Nếu cần kế thừa một lớp khác hoặc muốn tự kiểm soát cơ chế thu thập sự kiện, có thể sử dụng hai annotation trực tiếp.
+This is a convenience base class, not a mandatory requirement of aggregate design. If you need to extend another class or want full control over event collection, you can use the two annotations directly.
 
-## 5. Ví dụ: xác nhận đơn hàng
+## 5. Example: confirming an order
 
-Các đoạn mã dưới đây dùng cú pháp `record` của Java hiện đại và tập trung vào mô hình miền cùng điểm tích hợp repository. Khi thực hành, cần bổ sung mapping entity theo store, cấu hình repository và transaction manager tương ứng.
+The code snippets below use modern Java `record` syntax and focus on the domain model and the repository integration point. In practice, you must add entity mapping for your store, repository configuration, and the appropriate transaction manager.
 
-### 5.1. Thiết kế một sự kiện bất biến
+### 5.1. Designing an immutable event
 
 ```java
 import java.math.BigDecimal;
@@ -236,21 +236,21 @@ public record OrderConfirmed(
 }
 ```
 
-Ý nghĩa các trường:
+Field meanings:
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| `eventId` | Phân biệt lần phát sinh sự kiện, hỗ trợ nhận diện bản trùng |
-| `orderId` | Xác định aggregate đã thay đổi |
-| `customerId` | Cung cấp định danh liên quan mà handler cần |
-| `total`, `currency` | Snapshot dữ liệu nghiệp vụ tại lúc xác nhận |
-| `occurredAt` | Thời điểm hành động nghiệp vụ được ghi nhận |
+| `eventId` | Distinguishes this event occurrence, supporting duplicate detection |
+| `orderId` | Identifies the aggregate that changed |
+| `customerId` | Provides a related identifier needed by handlers |
+| `total`, `currency` | Snapshot of business data at confirmation time |
+| `occurredAt` | Timestamp when the business action was recorded |
 
-`occurredAt` không phải thời điểm commit. UUID ngẫu nhiên cũng không cung cấp thứ tự nghiệp vụ giữa nhiều sự kiện.
+`occurredAt` is not the commit timestamp. A random UUID also does not establish business ordering across multiple events.
 
-Ví dụ dùng các kiểu giá trị bất biến như `UUID`, `BigDecimal`, `String` và `Instant`. Nếu sự kiện chứa danh sách hoặc object mutable, cần tạo snapshot phù hợp; một `record` có field kiểu `List` chưa tự bảo đảm bất biến sâu.
+The example uses immutable value types such as `UUID`, `BigDecimal`, `String`, and `Instant`. If an event contains a list or mutable object, create an appropriate snapshot; a `record` with a `List` field does not automatically guarantee deep immutability.
 
-### 5.2. Root thay đổi trạng thái và ghi nhận sự kiện
+### 5.2. The root changes state and records the event
 
 ```java
 import java.math.BigDecimal;
@@ -327,23 +327,23 @@ public class PurchaseOrder extends AbstractAggregateRoot<PurchaseOrder> {
 }
 ```
 
-Quy tắc tổng tiền dương là giả định của ví dụ; hệ thống cho phép đơn miễn phí có thể cần một quy tắc khác.
+The positive total rule is an assumption of this example; a system that allows free orders might need a different rule.
 
-Các điểm cần quan sát:
+Points to observe:
 
-1. `confirm` giữ invariant và thực hiện chuyển trạng thái.
-2. Sự kiện chỉ được đăng ký sau khi các điều kiện trong ví dụ đã được chấp nhận.
-3. Aggregate không gọi email service, broker hoặc repository.
-4. Thời gian được truyền vào, giúp mã miền dễ kiểm tra với một thời điểm cố định.
-5. Định danh đơn hàng đã có trước khi sự kiện được tạo.
+1. `confirm` enforces invariants and performs the state transition.
+2. The event is registered only after all example preconditions are accepted.
+3. The aggregate does not call an email service, broker, or repository.
+4. Time is passed in as an argument, making the domain code easy to test with a fixed instant.
+5. The order ID already exists before the event is created.
 
-Nếu store cấp ID khi lưu, không mặc định ID đã tồn tại lúc gọi `registerEvent`. Phải thiết kế thời điểm tạo sự kiện hoặc chiến lược cấp định danh cho phù hợp. Tương tự, version do persistence cập nhật có thể chưa sẵn có khi mô hình tạo sự kiện.
+If the store assigns IDs on save, do not assume the ID already exists when calling `registerEvent`. You must design the timing of event creation or the ID assignment strategy accordingly. Similarly, a version updated by persistence may not yet be available when the model creates the event.
 
-Mô hình trên lưu `itemCount` và `total` để giữ ví dụ gọn. Trong một aggregate thực tế có các dòng hàng, root cần quản lý chúng và duy trì các giá trị tổng hợp theo quy tắc của miền.
+The model above stores `itemCount` and `total` to keep the example concise. In a real aggregate with line items, the root needs to manage them and maintain the aggregated values according to domain rules.
 
-### 5.3. Application service điều phối use case
+### 5.3. Application service orchestrating the use case
 
-Repository minh họa:
+Illustrative repository:
 
 ```java
 import java.util.UUID;
@@ -388,82 +388,82 @@ public class ConfirmOrderService {
 }
 ```
 
-Ví dụ giả định `Clock` được khai báo thành bean, domain object được ánh xạ đúng cho store, và phương thức service được gọi qua proxy giao dịch của Spring. `@Transactional` chỉ có tác dụng theo cấu hình hạ tầng thực tế; annotation này không tự cung cấp transaction cho mọi loại kho dữ liệu.
+This example assumes `Clock` is declared as a bean, the domain object is properly mapped for the store, and the service method is invoked through Spring's transactional proxy. `@Transactional` only takes effect according to the actual infrastructure configuration; this annotation does not automatically provide transactions for every kind of data store.
 
-Với repository proxy và cơ chế domain events được module hỗ trợ, `save(order)` là điểm để Spring Data thu thập các sự kiện từ aggregate được truyền vào và công bố chúng.
+With a repository proxy and a module that supports domain events, `save(order)` is the point where Spring Data collects events from the passed aggregate and publishes them.
 
-Đối với JPA, thay đổi entity đang managed có thể được lưu nhờ dirty checking. Tuy nhiên, **dirty checking và việc kích hoạt cơ chế domain events của repository là hai chuyện khác nhau**. Không suy ra rằng mọi lần flush hoặc mọi thay đổi được JPA phát hiện đều làm Spring Data gọi phương thức `@DomainEvents`.
+For JPA, modifying a managed entity can be persisted via dirty checking. However, **dirty checking and triggering the repository's domain event mechanism are two different things**. Do not assume that every flush or every change detected by JPA causes Spring Data to invoke `@DomainEvents` methods.
 
-## 6. Vòng đời: ghi nhận, lưu, công bố, commit
+## 6. Lifecycle: record, save, publish, commit
 
-Một luồng thường gặp với service giao dịch có thể được đọc như sau:
+A common flow with a transactional service can be read as follows:
 
 ```text
-Bắt đầu transaction
+Begin transaction
         |
         v
 Load aggregate
         |
         v
-order.confirm(...) -> đổi trạng thái + lưu sự kiện tạm
+order.confirm(...) -> change state + hold pending event
         |
         v
 repository.save(order)
         |
         v
-Cơ chế repository công bố sự kiện qua Spring
+Repository mechanism publishes events via Spring
         |
-        +--> Listener thông thường có thể chạy ngay
+        +--> Regular listener may run immediately
         |
-        +--> Listener giao dịch đăng ký xử lý ở phase đã chọn
-        |
-        v
-Dọn danh sách sự kiện sau publication
+        +--> Transactional listener registers for the selected phase
         |
         v
-Transaction tiếp tục và thử commit
+Clear event list after publication
         |
-        +-- Rollback --> không có xử lý AFTER_COMMIT
+        v
+Transaction continues and attempts commit
         |
-        +-- Commit thành công --> xử lý AFTER_COMMIT
+        +-- Rollback --> no AFTER_COMMIT execution
+        |
+        +-- Commit succeeds --> AFTER_COMMIT execution
 ```
 
-Sơ đồ mô tả trường hợp đồng bộ thông dụng để phân biệt các mốc. Không dùng nó để suy ra rằng mọi store đã gửi lệnh ghi xuống cơ sở dữ liệu hoặc flush xong trước khi listener thông thường chạy.
+This diagram describes the typical synchronous case to distinguish the milestones. Do not use it to infer that every store has already issued the write command to the database or finished flushing before regular listeners run.
 
-### 6.1. Không có transaction thì không có bảo đảm commit theo sơ đồ
+### 6.1. Without a transaction, there is no commit guarantee per the diagram
 
-Một lời gọi repository có thể có transaction riêng, tham gia transaction ngoài hoặc chạy theo khả năng khác của store. Thời điểm và phạm vi transaction phải được xác định trong ứng dụng cụ thể.
+A repository call might have its own transaction, join an outer transaction, or run under another store-specific capability. Transaction timing and scope must be determined in the concrete application.
 
-Nếu use case cần nhiều thao tác thuộc cùng một transaction, đặt ranh giới điều phối ở service và cấu hình transaction manager phù hợp. Không suy ra một transaction chung chỉ vì mọi thao tác đều dùng interface Repository.
+If a use case requires multiple operations within the same transaction, place the orchestration boundary on the service and configure an appropriate transaction manager. Do not assume a shared transaction merely because all operations use Repository interfaces.
 
-### 6.2. Rollback không phục hồi object trong bộ nhớ
+### 6.2. Rollback does not restore in-memory objects
 
-Khi transaction rollback, trạng thái cơ sở dữ liệu có thể được hoàn tác theo khả năng transaction. Tuy nhiên, đối tượng `PurchaseOrder` đang giữ trong bộ nhớ vẫn có thể mang trạng thái `CONFIRMED` và danh sách sự kiện đã được dọn.
+When a transaction rolls back, database state may be reverted according to transaction capabilities. However, the `PurchaseOrder` object held in memory may still have `CONFIRMED` status and an already cleared event list.
 
-Không coi rollback là cơ chế tự động khôi phục mọi field Java. Khi retry một giao dịch, nên tải lại trạng thái bền vững và thực hiện lại use case theo chính sách retry, concurrency và idempotency đã thiết kế.
+Do not treat rollback as an automatic mechanism that restores every Java field. When retrying a transaction, reload durable state and re-execute the use case according to the designed retry, concurrency, and idempotency policies.
 
-## 7. Listener chạy khi nào?
+## 7. When do listeners run?
 
-### 7.1. `@EventListener`: phản ứng với publication
+### 7.1. `@EventListener`: reacting to publication
 
-Listener thông thường có thể nhận sự kiện bằng:
+A regular listener can receive events using:
 
 ```java
 @EventListener
 public void on(OrderConfirmed event) {
-    // Xử lý nội bộ theo hợp đồng của ứng dụng.
+    // Internal processing per the application contract.
 }
 ```
 
-Trong cấu hình Spring application events mặc định, listener thông thường được gọi đồng bộ trên luồng công bố. Nếu ứng dụng cấu hình executor hoặc cơ chế bất đồng bộ, đặc tính thực thi có thể thay đổi.
+In Spring's default application event configuration, regular listeners are invoked synchronously on the publishing thread. If the application configures an executor or asynchronous mechanism, execution characteristics may change.
 
-Với luồng đồng bộ, listener có thể chạy trước khi transaction của service commit. Một lỗi không được xử lý từ listener có thể truyền ngược ra lời gọi repository và ảnh hưởng kết quả transaction, tùy loại exception và quy tắc rollback.
+On a synchronous flow, the listener may run before the service transaction commits. An unhandled error thrown by the listener can propagate back out of the repository call and affect the transaction outcome, depending on the exception type and rollback rules.
 
-Không dùng vị trí này để gửi một email không thể thu hồi rồi mặc định rằng transaction sau đó chắc chắn thành công.
+Do not use this hook to send an irreversible email while assuming the subsequent transaction is guaranteed to succeed.
 
-### 7.2. `@TransactionalEventListener`: gắn với phase giao dịch
+### 7.2. `@TransactionalEventListener`: binding to a transaction phase
 
-Khi có transaction phù hợp, listener có thể đăng ký xử lý sau commit:
+When an appropriate transaction exists, a listener can register to run after commit:
 
 ```java
 import org.slf4j.Logger;
@@ -486,247 +486,247 @@ public class OrderConfirmationObserver {
 }
 ```
 
-Ví dụ chỉ minh họa thời điểm quan sát; log không phải một cơ chế giao nhận sự kiện bền vững.
+This example only illustrates observation timing; logging is not a durable event delivery mechanism.
 
-Các phase thường gặp:
+Common phases:
 
-| Phase | Mục đích |
+| Phase | Purpose |
 | --- | --- |
-| `BEFORE_COMMIT` | Xử lý trước khi giao dịch commit |
-| `AFTER_COMMIT` | Xử lý sau khi commit thành công |
-| `AFTER_ROLLBACK` | Phản ứng khi rollback |
-| `AFTER_COMPLETION` | Phản ứng khi giao dịch kết thúc, gồm cả commit và rollback |
+| `BEFORE_COMMIT` | Process before the transaction commits |
+| `AFTER_COMMIT` | Process after commit succeeds |
+| `AFTER_ROLLBACK` | React on rollback |
+| `AFTER_COMPLETION` | React when the transaction finishes, covering both commit and rollback |
 
-Với cấu hình mặc định của `@TransactionalEventListener`, nếu không có transaction phù hợp thì listener không được gọi như một listener thông thường. Việc bật `fallbackExecution` thay đổi hành vi này và cần có chủ đích.
+With `@TransactionalEventListener`'s default configuration, if no suitable transaction is active, the listener is not invoked like a regular listener. Enabling `fallbackExecution` changes this behavior and should be done deliberately.
 
-### 7.3. Sau commit vẫn có thể thất bại
+### 7.3. Failures can still happen after commit
 
-`AFTER_COMMIT` giải quyết câu hỏi về **thời điểm**, không giải quyết toàn bộ câu hỏi về **độ tin cậy**.
+`AFTER_COMMIT` solves the **timing** question, not the entire **reliability** question.
 
-Nếu tiến trình dừng sau commit nhưng trước khi gửi thông báo, thông báo có thể bị mất. Nếu gửi thành công rồi tiến trình dừng trước khi ghi nhận kết quả, thao tác retry có thể gửi trùng.
+If the process stops after commit but before sending a notification, the notification can be lost. If it sends successfully and the process crashes before recording the result, a retry may send a duplicate.
 
-Nếu listener sau commit cần ghi thêm dữ liệu, không mặc định nó vẫn có một transaction ghi có thể commit cùng transaction vừa kết thúc. Cần thiết kế một transaction mới hoặc một cơ chế xử lý riêng phù hợp. Khi dùng `REQUIRES_NEW`, cũng phải bảo đảm lời gọi đi qua proxy giao dịch đúng cách.
+If a post-commit listener needs to write additional data, do not assume it still has a writable transaction that can commit alongside the one that just ended. You need to design a new transaction or a suitable separate processing mechanism. When using `REQUIRES_NEW`, you must also ensure the call goes through the transactional proxy properly.
 
-`@Async` có thể giúp tách thời gian chạy khỏi luồng gọi, nhưng không tự thêm lưu trữ bền vững, retry hoặc transaction chung.
+`@Async` can decouple execution time from the calling thread, but it does not automatically add durable persistence, retries, or a shared transaction.
 
-## 8. Khi cần giao nhận bền vững: outbox
+## 8. When durable delivery is needed: the outbox pattern
 
-Nếu thông báo là bắt buộc phải được chuyển đến một hệ thống khác, chỉ dựa vào danh sách sự kiện trong aggregate và một listener trong bộ nhớ thường chưa đủ.
+If a notification must reliably be delivered to another system, relying solely on the aggregate's in-memory event list and an in-memory listener is usually insufficient.
 
-Một hướng thiết kế là transactional outbox:
+One design approach is the transactional outbox:
 
 ```text
-Trong cùng một transaction có hiệu lực:
-    Lưu trạng thái aggregate
-    Lưu bản ghi outbox cho thông điệp cần chuyển
+Within the same effective transaction:
+    Save aggregate state
+    Save outbox record for the message to be sent
                   |
                   v
                 Commit
                   |
                   v
-Relay đọc outbox và gửi tới broker
+Relay reads outbox and sends to broker
                   |
                   v
-Consumer xử lý có khả năng nhận lại cùng thông điệp
+Consumer handles potential redelivery of the same message
 ```
 
-Ý nghĩa của thiết kế này là trạng thái nghiệp vụ và ý định gửi thông điệp được lưu bền vững cùng nhau. Bảo đảm đó chỉ tồn tại nếu hai thao tác ghi thực sự tham gia cùng một transaction được kho dữ liệu hỗ trợ.
+The point of this design is that business state and the intent to send a message are persisted durably together. That guarantee only holds if both write operations genuinely participate in the same transaction supported by the data store.
 
-Một triển khai có thể dùng listener đồng bộ trong transaction để chuyển domain event thành bản ghi outbox. Khi làm vậy, phải kiểm tra rằng listener và repository outbox tham gia transaction hiện tại; tên annotation không đủ để chứng minh tính nguyên tử.
+An implementation may use a synchronous in-transaction listener to convert a domain event into an outbox record. When doing so, verify that the listener and outbox repository join the current transaction; the annotation name alone does not prove atomicity.
 
-Không ghi outbox ở `AFTER_COMMIT` rồi tuyên bố nó nguyên tử với cập nhật aggregate: transaction của aggregate đã kết thúc trước bước đó.
+Do not write to the outbox inside `AFTER_COMMIT` and claim it is atomic with the aggregate update: the aggregate's transaction has already ended before that step.
 
-Outbox còn cần:
+An outbox also requires:
 
-- Chính sách lấy và xử lý các bản ghi chưa gửi.
-- Retry khi broker hoặc mạng lỗi.
-- Nhận diện thông điệp bằng một ID ổn định khi gửi lại.
-- Theo dõi lỗi và tồn đọng.
-- Consumer idempotent theo hợp đồng xử lý.
+- A policy for polling and processing unsent records.
+- Retries when the broker or network fails.
+- Message identification via a stable ID on redelivery.
+- Monitoring for failures and backlog.
+- Idempotent consumers according to the processing contract.
 
-Outbox không tự biến toàn bộ hệ thống thành cơ chế xử lý đúng một lần. Trong nhiều thiết kế, consumer vẫn phải chấp nhận khả năng nhận lặp.
+An outbox does not automatically turn the entire system into exactly-once processing. In many designs, consumers must still tolerate duplicate deliveries.
 
-Đây là phần mở rộng kiến trúc khi yêu cầu cần đến; không phải khả năng được tự động cung cấp chỉ bằng `AbstractAggregateRoot`.
+This is an architectural extension when requirements demand it; it is not a capability provided automatically by `AbstractAggregateRoot` alone.
 
-## 9. Thiết kế payload và metadata sự kiện
+## 9. Designing event payloads and metadata
 
-### 9.1. Dùng snapshot có chủ đích
+### 9.1. Use deliberate snapshots
 
-Tránh tạo sự kiện chỉ giữ tham chiếu tới entity đang thay đổi:
+Avoid creating events that merely hold a reference to a mutable entity:
 
 ```java
 record OrderConfirmed(PurchaseOrder order) {
 }
 ```
 
-Những vấn đề có thể xuất hiện:
+Problems that can arise:
 
-- Listener đọc trạng thái mới hơn thời điểm sự kiện phát sinh.
-- Lazy association không còn truy cập được ngoài persistence context.
-- Serialization kéo theo một object graph lớn.
-- Payload vô tình lộ dữ liệu không cần thiết.
-- Consumer bị phụ thuộc vào cấu trúc entity nội bộ.
+- Listeners read newer state than at the moment the event occurred.
+- Lazy associations are no longer accessible outside the persistence context.
+- Serialization drags along a large object graph.
+- The payload inadvertently exposes unnecessary data.
+- Consumers become coupled to internal entity structure.
 
-Thay vào đó, chọn các định danh và giá trị bất biến mà handler thực sự cần.
+Instead, select the immutable identifiers and values that handlers actually need.
 
-Không phải mọi event đều phải chứa toàn bộ snapshot. Có thể chỉ chứa ID rồi đọc lại trạng thái nếu consumer chấp nhận nhìn thấy trạng thái hiện tại. Điều quan trọng là biết mình cần **trạng thái tại thời điểm sự kiện** hay **trạng thái mới nhất**.
+Not every event must carry a full snapshot. It can carry only an ID and re-read state if the consumer accepts seeing the latest state. What matters is knowing whether you need **state at the time of the event** or **latest state**.
 
-### 9.2. Chọn metadata theo nhu cầu thực tế
+### 9.2. Choose metadata based on actual needs
 
-| Metadata | Khi hữu ích |
+| Metadata | When useful |
 | --- | --- |
-| `eventId` | Nhận diện bản trùng, theo dõi một lần phát sinh |
-| `aggregateId` | Liên hệ với aggregate nguồn |
-| `occurredAt` | Diễn đạt thời điểm nghiệp vụ |
-| `aggregateVersion` hoặc sequence | Kiểm tra thứ tự khi đã có một chiến lược cấp version rõ ràng |
-| `correlationId` | Theo dõi các bước trong cùng một luồng xử lý |
-| `causationId` | Liên hệ sự kiện với command hoặc sự kiện gây ra nó |
-| `tenantId` | Cách ly và định tuyến trong hệ thống nhiều tenant |
-| `schemaVersion` | Quản lý hợp đồng thông điệp tích hợp |
+| `eventId` | Detecting duplicates, tracking a specific emission |
+| `aggregateId` | Correlating with the source aggregate |
+| `occurredAt` | Expressing the business timestamp |
+| `aggregateVersion` or sequence | Checking order when an explicit versioning strategy exists |
+| `correlationId` | Tracing steps within the same processing flow |
+| `causationId` | Linking an event to the command or event that caused it |
+| `tenantId` | Isolation and routing in multi-tenant systems |
+| `schemaVersion` | Managing integration message contracts |
 
-Không thêm metadata chỉ để đủ danh sách. Mỗi trường cần có nguồn cấp, ý nghĩa và nơi sử dụng rõ ràng.
+Do not add metadata just to check off a list. Every field should have a clear source, meaning, and consumer.
 
-Đặc biệt, không lấy timestamp làm bằng chứng thứ tự tuyệt đối giữa các máy. Nếu consumer cần thứ tự theo aggregate, phải thiết kế sequence, optimistic locking và cách vận chuyển tương ứng; `occurredAt` chưa đủ.
+In particular, do not rely on timestamps as proof of absolute ordering across machines. If consumers need per-aggregate ordering, design sequences, optimistic locking, and corresponding transport mechanisms; `occurredAt` is not enough.
 
-### 9.3. Tránh giả định dữ liệu thread luôn có sẵn
+### 9.3. Avoid assuming thread-bound data is always available
 
-Metadata như người thao tác hoặc tenant thường đến từ application context đã được xác thực. Aggregate không nhất thiết phải tự truy cập security context hay `ThreadLocal` để lấy chúng.
+Metadata such as the acting user or tenant often comes from an authenticated application context. The aggregate does not necessarily need to access the security context or `ThreadLocal` itself to fetch them.
 
-Nếu cần đưa metadata vào sự kiện, truyền giá trị hoặc context miền có chủ đích từ lớp điều phối. Khi xử lý bất đồng bộ hoặc reactive, không mặc định mọi dữ liệu gắn với luồng đồng bộ vẫn tồn tại.
+If metadata needs to be included in an event, pass the values or domain context deliberately from the orchestration layer. In asynchronous or reactive processing, do not assume data bound to the synchronous thread still exists.
 
-## 10. Repository, CRUD và giới hạn của từng store
+## 10. Repositories, CRUD, and store-specific limits
 
-### 10.1. Phải đi qua cơ chế được hỗ trợ
+### 10.1. Calls must go through supported mechanisms
 
-Các lời gọi như `save` và `saveAll` là những điểm tích hợp điển hình của cơ chế aggregate domain events trên repository Spring Data được hỗ trợ.
+Calls like `save` and `saveAll` are typical integration points for aggregate domain events on supported Spring Data repositories.
 
-Không suy ra cơ chế này sẽ chạy với:
+Do not assume this mechanism runs with:
 
-- Một đối tượng repository được tự `new`, không đi qua hạ tầng proxy tương ứng.
-- Câu lệnh SQL chạy trực tiếp.
-- Một bulk update không nạp aggregate.
-- Một thao tác dùng template/client riêng để ghi dữ liệu.
-- Một repository fragment mà đường thực thi không đi qua điểm móc cần thiết.
+- A repository object instantiated manually via `new`, bypassing the proxy infrastructure.
+- Directly executed SQL statements.
+- A bulk update that does not load the aggregate.
+- An operation using a separate template/client to write data.
+- A repository fragment whose execution path bypasses the required hook.
 
-Nếu mở rộng repository hoặc dùng phương thức ghi tùy biến, cần xác định rõ nó có tiếp tục thu thập và công bố sự kiện từ aggregate hay không.
+If you extend a repository or use custom write methods, explicitly verify whether it still collects and publishes aggregate events.
 
-### 10.2. `deleteById` không cung cấp aggregate cho cơ chế này
+### 10.2. `deleteById` does not supply an aggregate to this mechanism
 
-Cơ chế sự kiện gắn với aggregate cần có đối tượng để đọc các sự kiện đã ghi nhận. Một lời gọi chỉ truyền ID như `deleteById` không nên được xem là điểm tự động công bố các sự kiện của aggregate.
+The event mechanism attached to an aggregate needs the object instance to read its recorded events. A call that only passes an ID, such as `deleteById`, should not be treated as an automatic publication point for aggregate events.
 
-Nếu nghiệp vụ là hủy đơn, mô hình thường cần một phương thức như:
+If the business action is cancelling an order, the model typically needs a method like:
 
 ```java
 order.cancel(reason, now);
 ```
 
-để kiểm tra quy tắc, đổi trạng thái và ghi nhận `OrderCancelled`. Sau đó lưu thay đổi theo use case.
+to check rules, transition state, and record `OrderCancelled`. Then persist the change according to the use case.
 
-Việc hủy nghiệp vụ không mặc nhiên tương đương xóa vật lý một bản ghi. Nếu thực sự cần xóa vật lý và phát sự kiện, phải xem phương thức delete nào được module hỗ trợ, đối tượng nào được truyền vào và transaction bao quanh nó.
+Business cancellation is not automatically equivalent to physically deleting a record. If physical deletion and event publication are truly required, check which delete methods the module supports, which objects are passed in, and what transaction surrounds them.
 
-### 10.3. Cùng abstraction không có nghĩa cùng khả năng lưu trữ
+### 10.3. Same abstraction does not mean same storage capabilities
 
-| Khía cạnh | Câu hỏi cần xác định |
+| Aspect | Question to determine |
 | --- | --- |
-| Mapping aggregate | Root và các thành phần được ghi vào bao nhiêu bản ghi/tài liệu? |
-| Transaction | Phạm vi nguyên tử nào được store và cấu hình hiện tại hỗ trợ? |
-| Repository method | Phương thức nào thực sự kích hoạt cơ chế domain events? |
-| Optimistic locking | Hai command đồng thời được phát hiện xung đột như thế nào? |
-| Reactive | Context giao dịch và sự kiện được truyền theo mô hình nào? |
-| Bulk operation | Có nạp aggregate và chạy hành vi miền không? |
+| Aggregate mapping | How many records/documents are the root and its components written to? |
+| Transaction | What atomic scope is supported by the store and current configuration? |
+| Repository method | Which methods actually trigger the domain event mechanism? |
+| Optimistic locking | How are conflicts between two concurrent commands detected? |
+| Reactive | Under which model are transactional context and events propagated? |
+| Bulk operation | Does it load aggregates and execute domain behavior? |
 
-Spring Data Commons cung cấp abstraction dùng chung, còn store module quyết định cách tích hợp với cơ chế lưu trữ cụ thể. Không suy ra hành vi giống nhau giữa JPA, JDBC, MongoDB và các module khác chỉ vì cùng có tên `save`.
+Spring Data Commons provides the shared abstraction, while store modules decide how to integrate with concrete persistence mechanisms. Do not assume identical behavior across JPA, JDBC, MongoDB, and other modules solely because they share the method name `save`.
 
-## 11. Idempotency, concurrency và khả năng phát lại
+## 11. Idempotency, concurrency, and replayability
 
-### 11.1. Không lặp sự kiện do lặp `save`
+### 11.1. Preventing duplicate events from repeated `save` calls
 
-Nếu aggregate vẫn giữ một sự kiện sau khi đã công bố, lần `save` kế tiếp của cùng đối tượng có thể phát lại nó. Đây là lý do cần dọn sự kiện qua callback hoặc lớp hỗ trợ.
+If an aggregate retains an event after publication, a subsequent `save` of the same object can re-publish it. This is why events must be cleared via the callback or support class.
 
-Tuy nhiên, dọn danh sách chỉ xử lý một nguồn gây lặp trong bộ nhớ. Nó không xử lý bản trùng do mạng, retry gửi broker hoặc consumer nhận lại message.
+However, clearing the list only addresses one in-memory source of duplicates. It does not handle duplicates from network issues, broker send retries, or consumers redelivering messages.
 
-### 11.2. Lặp command khác với lặp delivery
+### 11.2. Duplicate commands differ from duplicate deliveries
 
-Hai tình huống cần xử lý riêng:
+Two situations require separate handling:
 
-| Tình huống | Chính sách cần có |
+| Situation | Required policy |
 | --- | --- |
-| Client gửi lại `ConfirmOrder` | Quyết định trả kết quả cũ, từ chối hay dùng command id để chống lặp |
-| Consumer nhận lại cùng `OrderConfirmed` | Nhận diện event/message ID và tránh lặp hiệu ứng nghiệp vụ |
+| Client resends `ConfirmOrder` | Decide whether to return the prior result, reject, or use a command ID for deduplication |
+| Consumer receives the same `OrderConfirmed` again | Identify the event/message ID and avoid repeating business side effects |
 
-Trong ví dụ, gọi `confirm` lần thứ hai bị từ chối vì trạng thái không còn là `DRAFT`. Đây là một chính sách từ chối thao tác lặp; nó chưa phải giao thức idempotency hoàn chỉnh để client nhận lại cùng một kết quả thành công.
+In the example, calling `confirm` a second time is rejected because the status is no longer `DRAFT`. That is a policy for rejecting repeated operations; it is not yet a complete idempotency protocol allowing a client to receive the same success result back.
 
-Nếu consumer cần chống trùng, có thể lưu khóa đã xử lý gồm định danh consumer và event ID. Việc ghi khóa và thay đổi trạng thái của consumer phải có ranh giới nguyên tử phù hợp, nếu không vẫn có cửa sổ lỗi.
+If a consumer needs deduplication, it can persist a processed key consisting of the consumer identifier and event ID. Recording that key and updating the consumer's state must share an appropriate atomic boundary, otherwise a failure window remains.
 
-### 11.3. Hai command đồng thời cần kiểm soát xung đột
+### 11.3. Concurrent commands require conflict control
 
-Hai transaction có thể cùng đọc một đơn nháp rồi cùng thử xác nhận. Kiểm tra `status == DRAFT` trong bộ nhớ của mỗi transaction chưa đủ để ngăn cả hai cùng tiến hành.
+Two transactions can read the same draft order concurrently and both attempt to confirm it. Checking `status == DRAFT` in each transaction's memory is insufficient to stop both from proceeding.
 
-Có thể cần optimistic locking hoặc cơ chế concurrency khác của store. Nếu một transaction thua vì version conflict, những side effect không thể thu hồi đã thực hiện trước đó vẫn là vấn đề. Đây là thêm một lý do để phân biệt publication trước commit với thông điệp được gửi sau khi trạng thái đã được lưu bền vững.
+You may need optimistic locking or another store-level concurrency mechanism. If one transaction loses due to a version conflict, irreversible side effects performed earlier remain a problem. This is another reason to distinguish pre-commit publication from messages sent after state is durably persisted.
 
-Không dùng sự tồn tại của domain event như một thay thế cho khóa, version hoặc ràng buộc nhất quán trong kho dữ liệu.
+Do not use the presence of a domain event as a substitute for locks, versions, or consistency constraints in the data store.
 
-## 12. Những điều sự kiện aggregate không tự cung cấp
+## 12. What aggregate events do not provide out of the box
 
-- Không tự biến mô hình CRUD thành event sourcing. Event sourcing yêu cầu lưu chuỗi sự kiện làm nguồn sự thật và tái dựng trạng thái theo thiết kế riêng.
-- Không bắt buộc sử dụng CQRS. Một ứng dụng vẫn có thể dùng chung mô hình đọc và ghi.
-- Không tự gửi sự kiện tới Kafka, RabbitMQ hoặc một broker khác.
-- Không tự cung cấp retry, dead-letter queue hoặc lưu trữ sự kiện.
-- Không tự tạo transaction phân tán giữa nhiều kho dữ liệu.
-- Không thay thế auditing. Các trường `createdBy`, `lastModifiedDate` và một sự kiện như `OrderConfirmed` phục vụ những câu hỏi khác nhau.
-- Không bảo đảm projection hoặc mô hình đọc được cập nhật tức thời nếu handler chạy sau commit hoặc bất đồng bộ.
+- They do not automatically turn a CRUD model into event sourcing. Event sourcing requires storing an event stream as the source of truth and rebuilding state according to a dedicated design.
+- They do not mandate CQRS. An application can still share a single read and write model.
+- They do not automatically send events to Kafka, RabbitMQ, or another broker.
+- They do not automatically provide retries, dead-letter queues, or event storage.
+- They do not automatically create distributed transactions across multiple data stores.
+- They do not replace auditing. Fields like `createdBy` and `lastModifiedDate` versus an event like `OrderConfirmed` answer different questions.
+- They do not guarantee projections or read models are updated immediately if handlers run post-commit or asynchronously.
 
-Các khả năng này có thể được bổ sung, nhưng cần những thành phần và hợp đồng cụ thể ngoài cơ chế aggregate events cơ bản.
+These capabilities can be added, but they require specific components and contracts beyond the basic aggregate events mechanism.
 
-## 13. Tình huống thực hành và tiêu chí kiểm chứng
+## 13. Practice scenario and verification criteria
 
-### 13.1. Bài thực hành
+### 13.1. Hands-on exercise
 
-Xây dựng use case xác nhận đơn theo ví dụ và thực hiện theo thứ tự:
+Build the order confirmation use case following the example and execute in order:
 
-1. Hoàn thiện mapping `PurchaseOrder` cho một store cụ thể.
-2. Cấu hình repository và transaction manager thích hợp.
-3. Ghi nhận `OrderConfirmed` từ phương thức `confirm`.
-4. Thêm một observer thông thường để quan sát publication.
-5. Thêm một observer `AFTER_COMMIT` để quan sát giao dịch thành công.
-6. Tạo một tình huống khiến transaction rollback sau khi repository đã công bố sự kiện.
-7. So sánh trạng thái bền vững, trạng thái object trong bộ nhớ và các observer đã chạy.
+1. Complete the `PurchaseOrder` mapping for a specific store.
+2. Configure the appropriate repository and transaction manager.
+3. Record `OrderConfirmed` from the `confirm` method.
+4. Add a regular observer to observe publication.
+5. Add an `AFTER_COMMIT` observer to observe successful transactions.
+6. Create a scenario that causes the transaction to roll back after the repository publishes the event.
+7. Compare persisted state, in-memory object state, and which observers ran.
 
-Mục tiêu là nhìn thấy các mốc khác nhau, không chỉ đếm số lần gọi listener.
+The goal is to see the distinct milestones, not merely count listener invocations.
 
-### 13.2. Ma trận cần kiểm chứng trong dự án thực hành
+### 13.2. Verification matrix in the practice project
 
-| Tình huống | Điều cần kiểm chứng |
+| Scenario | What to verify |
 | --- | --- |
-| Đơn nháp hợp lệ được xác nhận | Trạng thái đổi và một sự kiện được ghi nhận |
-| Đơn không có mặt hàng | Không chuyển sang xác nhận và không ghi nhận sự kiện thành công |
-| Lưu một đơn không có thay đổi nghiệp vụ mới | Không tự tạo thêm `OrderConfirmed` |
-| Lưu lại cùng object sau publication | Danh sách đã công bố được dọn theo cơ chế đang dùng |
-| Transaction rollback | Không có cập nhật đã commit và observer `AFTER_COMMIT` không xử lý thành công đó |
-| Listener đồng bộ ném lỗi | Quan sát exception và quy tắc rollback thực tế |
-| Hai transaction xác nhận đồng thời | Xung đột được xử lý theo cơ chế concurrency đã chọn |
-| Consumer nhận lại một event | Không lặp hiệu ứng ngoài chính sách cho phép |
-| Ghi bằng bulk update hoặc client trực tiếp | Không giả định cơ chế aggregate events đã chạy |
+| Valid draft order is confirmed | Status changes and one event is recorded |
+| Order with no items | Does not transition to confirmed and does not record a success event |
+| Saving an order with no new business change | Does not spontaneously create another `OrderConfirmed` |
+| Saving the same object again after publication | Published list was cleared according to the active mechanism |
+| Transaction rollback | No committed updates and the `AFTER_COMMIT` observer does not process that success |
+| Synchronous listener throws an error | Observe the exception and actual rollback behavior |
+| Two concurrent confirmation transactions | Conflict is handled according to the chosen concurrency mechanism |
+| Consumer receives an event again | Side effects are not repeated outside allowed policy |
+| Writing via bulk update or direct client | Do not assume the aggregate events mechanism ran |
 
-Trong bài kiểm tra có transaction tự rollback ở cuối, listener `AFTER_COMMIT` thường không chạy như một luồng commit thành công. Cần điều khiển ranh giới transaction của bài kiểm tra phù hợp với hành vi muốn quan sát.
+In tests where the transaction automatically rolls back at the end, `AFTER_COMMIT` listeners typically do not run as they would in a successful commit flow. Control the test's transaction boundaries to match the behavior you want to observe.
 
-### 13.3. Câu hỏi tự đánh giá
+### 13.3. Self-assessment questions
 
-1. Vì sao `OrderConfirmed` nên được tạo trong hành vi miền thay vì tạo cho mọi lần repository `save`?
-2. Vì sao callback dọn sự kiện không chứng minh dữ liệu đã commit?
-3. Khi nào một listener phải chạy trong transaction hiện tại, khi nào cần sau commit?
-4. Vì sao `AFTER_COMMIT` vẫn chưa đủ để bảo đảm email hoặc message luôn được gửi?
-5. Vì sao giữ nguyên entity trong payload có thể làm ý nghĩa sự kiện thay đổi theo thời gian?
-6. Nếu use case ghi trực tiếp bằng SQL, ai chịu trách nhiệm giữ hợp đồng sự kiện?
-7. Khi consumer nhận lại thông điệp, event ID giúp gì và chưa giải quyết được điều gì?
+1. Why should `OrderConfirmed` be created inside domain behavior rather than on every repository `save`?
+2. Why does the event-clearing callback not prove data has committed?
+3. When must a listener run inside the current transaction, and when should it run after commit?
+4. Why is `AFTER_COMMIT` still not enough to guarantee an email or message is always sent?
+5. Why can keeping the raw entity in the payload change the event's meaning over time?
+6. If a use case writes directly using SQL, who is responsible for upholding the event contract?
+7. When a consumer receives a redelivered message, what does the event ID help with and what does it still not solve?
 
-## 14. Điểm cần ghi nhớ
+## 14. Key takeaways
 
-- Aggregate bảo vệ invariant; domain event mô tả một chuyển đổi có ý nghĩa mà mô hình đã chấp nhận.
-- Root ghi nhận sự kiện, application service điều phối và repository tham gia công bố theo khả năng tích hợp.
-- `@DomainEvents`, `@AfterDomainEventPublication` và `AbstractAggregateRoot` hỗ trợ thu thập, công bố và dọn sự kiện tạm.
-- Publication, transaction commit và giao nhận bền vững là các mốc riêng biệt.
-- Listener phải được chọn theo thời điểm, yêu cầu transaction và chính sách thất bại của use case.
-- Payload nên biểu đạt đúng sự thật nghiệp vụ bằng dữ liệu ổn định; metadata cần có ý nghĩa rõ ràng.
-- Khi cần tích hợp tin cậy, bổ sung lưu trữ bền vững, retry và idempotency theo thiết kế phù hợp, chẳng hạn outbox.
-- Luôn xét khả năng của store, repository method và ranh giới giao dịch thực tế trước khi dựa vào hành vi sự kiện.
+- Aggregates protect invariants; domain events describe a meaningful transition the model has accepted.
+- The root records events, the application service orchestrates, and the repository participates in publication per its integration capabilities.
+- `@DomainEvents`, `@AfterDomainEventPublication`, and `AbstractAggregateRoot` support collecting, publishing, and clearing transient events.
+- Publication, transaction commit, and durable delivery are distinct milestones.
+- Listeners must be chosen according to timing, transactional requirements, and the use case's failure policy.
+- Payloads should express the business fact using stable data; metadata should carry clear meaning.
+- When reliable integration is needed, add durable storage, retries, and idempotency using an appropriate design such as an outbox.
+- Always evaluate store capabilities, repository methods, and actual transaction boundaries before relying on event behavior.

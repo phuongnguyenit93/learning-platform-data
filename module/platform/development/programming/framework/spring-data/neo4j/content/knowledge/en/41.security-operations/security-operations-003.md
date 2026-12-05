@@ -1,36 +1,36 @@
-# Bind tham số để phòng Cypher injection
+# Parameter Binding to Prevent Cypher Injection
 
-Cypher injection xảy ra khi dữ liệu do người dùng kiểm soát bị ghép trực tiếp vào câu truy vấn, khiến Neo4j phân tích dữ liệu đó như một phần cú pháp Cypher. Kẻ tấn công có thể thay đổi điều kiện lọc, mở rộng phạm vi đọc hoặc chèn thêm thao tác ghi/xóa nếu tài khoản database có quyền tương ứng.
+Cypher injection occurs when user-controlled data is concatenated directly into a query string, causing Neo4j to parse that data as part of the Cypher syntax. An attacker can alter filter conditions, broaden read scope, or inject write/delete operations if the database account has the corresponding privileges.
 
-Cách phòng vệ cơ bản là **giữ câu truy vấn cố định và truyền dữ liệu qua query parameters**. Spring Data Neo4j (SDN) hỗ trợ tham số trong `@Query`; `Neo4jClient` hỗ trợ `.bind()` và `.bindAll()`; Neo4j Java Driver nhận một `Map` tham số khi thực thi query. Neo4j xử lý các giá trị được bind như dữ liệu, không phân tích nội dung chuỗi đó thành cú pháp Cypher.
+The fundamental defense is to **keep the query fixed and pass data via query parameters**. Spring Data Neo4j (SDN) supports parameters in `@Query`; `Neo4jClient` supports `.bind()` and `.bindAll()`; and the Neo4j Java Driver accepts a parameter `Map` when executing a query. Neo4j treats bound values strictly as data and does not parse their string contents as Cypher syntax.
 
-## 1. Cypher injection hình thành như thế nào?
+## 1. How Does Cypher Injection Form?
 
-Giả sử service tìm người theo email. Cách ghép chuỗi không an toàn:
+Suppose a service looks up a person by email. An unsafe string concatenation approach:
 
 ```java
 String cypher = "MATCH (p:Person) WHERE p.email = '" + email + "' RETURN p";
 ```
 
-Nếu đầu vào là một email bình thường, query có thể hoạt động. Nhưng nếu đầu vào chứa dấu nháy và phần cú pháp Cypher như:
+If the input is a normal email, the query works as expected. But if the input contains quotes and Cypher syntax such as:
 
 ```text
 ' OR true //
 ```
 
-Chuỗi ghép có thể trở thành:
+The concatenated string becomes:
 
 ```cypher
 MATCH (p:Person) WHERE p.email = '' OR true //' RETURN p
 ```
 
-Điều kiện `OR true` làm bộ lọc khớp với mọi `Person`; `//` chú thích phần còn lại của dòng. Một input lẽ ra chỉ là email đã làm thay đổi cấu trúc query.
+The `OR true` condition causes the filter to match every `Person`; `//` comments out the rest of the line. An input meant to be just an email has altered the query's structure.
 
-Hậu quả phụ thuộc câu query và quyền của tài khoản kết nối Neo4j. Injection có thể làm lộ dữ liệu, bỏ qua bộ lọc tenant, sửa node/relationship hoặc xóa graph. Vì vậy, không ghép bất kỳ dữ liệu không đáng tin cậy nào vào query string.
+The impact depends on the query and the privileges of the Neo4j connection account. Injection can expose data, bypass tenant filters, modify nodes/relationships, or delete the graph. Therefore, never concatenate any untrusted data into a query string.
 
-## 2. Query parameter tách cú pháp khỏi dữ liệu
+## 2. Query Parameters Separate Syntax from Data
 
-Viết lại query bằng placeholder:
+Rewrite the query using a placeholder:
 
 ```cypher
 MATCH (p:Person)
@@ -38,32 +38,32 @@ WHERE p.email = $email
 RETURN p;
 ```
 
-Giá trị `email` được gửi riêng khi thực thi. Nếu giá trị là `' OR true //`, Neo4j so sánh thuộc tính email với đúng chuỗi ký tự đó. Dấu nháy, từ khóa và comment marker trong giá trị không trở thành cú pháp của query.
+The `email` value is sent separately at execution time. If the value is `' OR true //`, Neo4j compares the email property against that exact literal string. Quotes, keywords, and comment markers inside the value never become query syntax.
 
-Giữ query template ổn định còn giúp Neo4j tái sử dụng execution plan cho những lần gọi chỉ khác parameter value. Vì vậy parameterization đồng thời hỗ trợ bảo mật và khả năng tái sử dụng query plan; không nên dựa vào cơ chế auto-parameterization để thay thế việc bind rõ ràng trong mã ứng dụng.
+Keeping the query template stable also allows Neo4j to reuse the execution plan across calls that differ only in parameter values. Thus, parameterization simultaneously supports security and query plan reuse; you should not rely on auto-parameterization as a substitute for explicit binding in application code.
 
-Hai phần được giữ riêng:
+The two parts are kept separate:
 
-| Thành phần | Ví dụ | Nguồn |
+| Component | Example | Source |
 |---|---|---|
-| Query template | `MATCH (p:Person) WHERE p.email = $email RETURN p` | Mã ứng dụng, được review và quản lý phiên bản |
-| Parameter | `email = "alice@example.com"` | Request, message hoặc dữ liệu nghiệp vụ sau khi validate |
+| Query template | `MATCH (p:Person) WHERE p.email = $email RETURN p` | Application code, reviewed and version-controlled |
+| Parameter | `email = "alice@example.com"` | Request, message, or validated business data |
 
-Tham số phải được viết trực tiếp bằng cú pháp `$name`. Không đặt placeholder trong dấu nháy:
+Parameters must be written directly using the `$name` syntax. Do not put placeholders inside quotes:
 
 ```cypher
-// Đúng: email là parameter
+// Correct: email is a parameter
 MATCH (p:Person {email: $email}) RETURN p;
 
-// Sai: đây là chuỗi literal "$email", không phải parameter
+// Wrong: this is the literal string "$email", not a parameter
 MATCH (p:Person {email: '$email'}) RETURN p;
 ```
 
-Tên tham số phân biệt với giá trị. Ví dụ `$email` là tên placeholder; chuỗi được bind vào `email` có thể chứa ký tự bất kỳ hợp lệ với kiểu dữ liệu của Neo4j.
+The parameter name is separate from its value. For example, `$email` is the placeholder name; the string bound to `email` can contain any characters valid for Neo4j's data types.
 
-## 3. Dùng tham số trong Spring Data Neo4j @Query
+## 3. Using Parameters in Spring Data Neo4j `@Query`
 
-Với repository, khai báo Cypher tĩnh và bind giá trị bằng `@Param`:
+In repositories, declare static Cypher and bind values with `@Param`:
 
 ```java
 import java.util.Collection;
@@ -84,7 +84,7 @@ public interface PersonRepository extends Neo4jRepository<Person, Long> {
 }
 ```
 
-Entity tối thiểu dùng trong các ví dụ:
+Minimal entity used in the examples:
 
 ```java
 import org.springframework.data.neo4j.core.schema.GeneratedValue;
@@ -115,13 +115,13 @@ public class Person {
 }
 ```
 
-Vì `Person.id` dùng `@GeneratedValue`, repository khai báo kiểu ID là `Long`. Các method `@Query` ở trên có thể nằm trong cùng interface.
+Because `Person.id` uses `@GeneratedValue`, the repository declares its ID type as `Long`. The `@Query` methods above can reside in the same interface.
 
-`@Param("email")` liên kết tham số Java với placeholder `$email`. Cách khai báo tường minh giúp tránh phụ thuộc vào tên tham số được giữ trong bytecode. Nếu không dùng `@Param`, Spring Data có thể lấy tên tham số khi dự án được biên dịch với tùy chọn `-parameters`; Spring Boot Maven/Gradle plugin thường cấu hình tùy chọn này.
+`@Param("email")` links the Java parameter to the `$email` placeholder. Declaring it explicitly avoids depending on parameter names being preserved in bytecode. Without `@Param`, Spring Data can still resolve parameter names if the project is compiled with the `-parameters` flag; the Spring Boot Maven/Gradle plugins typically configure this option.
 
-Không dùng cú pháp tham số cũ `${email}` hoặc `{email}` cho query mới. Từ Neo4j 4.0, cú pháp tham số Cypher là `$email`.
+Do not use legacy parameter syntax `${email}` or `{email}` for new queries. Since Neo4j 4.0, Cypher parameter syntax is `$email`.
 
-Có thể bind nhiều tham số trong cùng query:
+Multiple parameters can be bound in the same query:
 
 ```java
 @Query("""
@@ -137,11 +137,11 @@ List<Person> findByStatusAndEmails(
 );
 ```
 
-Danh sách email được truyền như một giá trị list. Không nối các phần tử thành chuỗi `'a@example.com','b@example.com'` để đưa vào `IN`.
+The email collection is passed as a list value. Do not join elements into a string like `'a@example.com','b@example.com'` to place inside `IN`.
 
-## 4. Dùng Neo4jClient.bind() và bindAll()
+## 4. Using `Neo4jClient.bind()` and `bindAll()`
 
-`Neo4jClient` cung cấp fluent API để gắn giá trị vào query:
+`Neo4jClient` provides a fluent API to bind values to a query:
 
 ```java
 import java.util.List;
@@ -170,9 +170,9 @@ public class PersonLookup {
 }
 ```
 
-Query string không thay đổi theo email. `.bind(email).to("email")` gắn giá trị vào `$email`; `.fetch().all()` trả về các dòng kết quả dưới dạng map.
+The query string never changes with `email`. `.bind(email).to("email")` binds the value to `$email`; `.fetch().all()` returns result rows as maps.
 
-Khi có nhiều tham số, có thể dùng `.bindAll()`:
+When there are multiple parameters, you can use `.bindAll()`:
 
 ```java
 Map<String, Object> parameters = Map.of(
@@ -192,11 +192,11 @@ List<Map<String, Object>> rows = neo4jClient.query("""
     .all();
 ```
 
-Tên key trong map phải khớp placeholder trong query. Neo4jClient không tự xác nhận mọi placeholder đều đã được bind hoặc không có giá trị thừa; driver sẽ báo lỗi khi thực thi nếu thiếu tham số cần thiết.
+Key names in the map must match placeholders in the query. `Neo4jClient` does not automatically validate that every placeholder has been bound or that there are no unused keys; the driver will raise an error at execution time if a required parameter is missing.
 
-## 5. Bind tham số với Neo4j Java Driver
+## 5. Binding Parameters with the Neo4j Java Driver
 
-Nếu ứng dụng dùng Driver trực tiếp, truyền query và parameter map thành hai đối số riêng:
+If the application uses the Driver directly, pass the query and parameter map as two separate arguments:
 
 ```java
 import java.util.List;
@@ -216,7 +216,7 @@ public List<String> findNamesByEmail(Driver driver, String email) {
 }
 ```
 
-Với Driver hiện đại, có thể dùng `driver.executableQuery(...).withParameters(Map.of(...)).execute()`. Cả hai cách đều giữ parameter bên ngoài query string. Dùng `try-with-resources` để đóng session sau khi hoàn tất.
+With the modern Driver, you can use `driver.executableQuery(...).withParameters(Map.of(...)).execute()`. Both approaches keep parameters outside the query string. Use `try-with-resources` to close the session when finished.
 
 ```java
 var result = driver.executableQuery("""
@@ -227,23 +227,23 @@ var result = driver.executableQuery("""
     .execute();
 ```
 
-Không truyền câu Cypher do client gửi vào như một parameter để mong Neo4j chạy câu query đó. Parameter là dữ liệu của query hiện tại; nó không được parse đệ quy thành query mới.
+Do not pass a client-submitted Cypher statement as a parameter expecting Neo4j to execute it. A parameter is data for the current query; it is not recursively parsed into a new query.
 
-## 6. Những kiểu dữ liệu có thể bind
+## 6. Supported Parameter Types
 
-Cypher parameter hỗ trợ nhiều kiểu giá trị:
+Cypher parameters support many value types:
 
-| Kiểu | Ví dụ |
+| Type | Example |
 |---|---|
-| Chuỗi | `String email` |
-| Số nguyên/số thực | `Long age`, `Double score` |
+| String | `String email` |
+| Integer / Float | `Long age`, `Double score` |
 | Boolean | `Boolean active` |
 | List | `List<String> codes` |
 | Map | `Map<String, Object> properties` |
-| Temporal | `LocalDate`, `LocalDateTime`, `ZonedDateTime` khi driver hỗ trợ chuyển đổi |
-| Node/relationship ID | Giá trị ID phù hợp với API và phiên bản Neo4j |
+| Temporal | `LocalDate`, `LocalDateTime`, `ZonedDateTime` when driver conversion is supported |
+| Node/relationship ID | ID value appropriate for the Neo4j API and version |
 
-Ví dụ truyền list để lọc nhiều mã:
+Example passing a list to filter multiple codes:
 
 ```cypher
 MATCH (p:Person)
@@ -251,18 +251,18 @@ WHERE p.code IN $codes
 RETURN p;
 ```
 
-Ví dụ truyền map để tạo node:
+Example passing a map to create a node:
 
 ```cypher
 CREATE (p:Person $properties)
 RETURN p;
 ```
 
-Map `$properties` được gửi như một giá trị dữ liệu. Tuy nhiên, cần kiểm soát những key nào được phép ghi; parameterization ngăn injection cú pháp nhưng không tự giới hạn quyền sửa property.
+The `$properties` map is sent as a data value. However, you must still control which keys are permitted to be written; parameterization prevents syntax injection but does not restrict property modification permissions on its own.
 
-## 7. Parameterize tất cả giá trị, kể cả LIMIT và SKIP
+## 7. Parameterize All Values, Including LIMIT and SKIP
 
-Các giá trị dùng trong filter, pagination, range và aggregation nên được bind:
+Values used in filters, pagination, ranges, and aggregations should all be bound:
 
 ```cypher
 MATCH (p:Person)
@@ -274,7 +274,7 @@ SKIP $offset
 LIMIT $limit;
 ```
 
-Trong Java, kiểm tra giới hạn nghiệp vụ trước khi bind:
+In Java, validate business bounds before binding:
 
 ```java
 if (offset < 0 || limit < 1 || limit > 100) {
@@ -282,28 +282,28 @@ if (offset < 0 || limit < 1 || limit > 100) {
 }
 ```
 
-Binding giúp giá trị không thể thay đổi cấu trúc query. Validation vẫn cần thiết để ngăn người dùng yêu cầu quá nhiều dòng, độ sâu traversal quá lớn hoặc một range không hợp lệ làm tăng tải database.
+Binding ensures values cannot alter query structure. Validation is still necessary to prevent users from requesting excessive rows, excessive traversal depth, or invalid ranges that overload the database.
 
-## 8. Vì sao không thể viết `$label`, `$relationshipType` hoặc `$property` trực tiếp?
+## 8. Why Can't You Write `$label`, `$relationshipType`, or `$property` Directly?
 
-Query parameter thông thường thay thế literal/expression value. Label, relationship type và property key là thành phần cú pháp trong query plan, do đó các dạng sau không hợp lệ:
+Standard query parameters substitute literal/expression values. Labels, relationship types, and property keys are syntactic elements in the query plan, so the following forms are invalid:
 
 ```cypher
-// Không hợp lệ: parameter không thể đứng trực tiếp ở vị trí label
+// Invalid: a parameter cannot sit directly in the label position
 MATCH (n:$label) RETURN n;
 
-// Không hợp lệ: parameter không thể đứng trực tiếp ở vị trí relationship type
+// Invalid: a parameter cannot sit directly in the relationship type position
 MATCH (a)-[r:$relationshipType]->(b) RETURN r;
 
-// Không hợp lệ: không thể truy cập property bằng cú pháp dot với parameter
+// Invalid: cannot access a property via dot syntax with a parameter
 MATCH (n:Person) WHERE n.$property = $value RETURN n;
 ```
 
-Không giải quyết giới hạn này bằng cách nối raw input vào query. Với các phần cấu trúc thay đổi, dùng dynamic expressions được Neo4j hỗ trợ hoặc chọn một query template cố định từ allowlist do server quản lý.
+Do not work around this limitation by concatenating raw input into the query. For variable structural elements, use Neo4j-supported dynamic expressions or select a fixed query template from a server-managed allowlist.
 
-## 9. Dynamic property access bằng dấu ngoặc vuông
+## 9. Dynamic Property Access Using Square Brackets
 
-Cypher hỗ trợ truy cập property bằng tên động qua toán tử `[]`:
+Cypher supports accessing a property by dynamic name via the `[]` operator:
 
 ```cypher
 MATCH (p:Person)
@@ -311,7 +311,7 @@ WHERE p[$propertyName] = $value
 RETURN p;
 ```
 
-Trong đó `$propertyName` và `$value` đều là parameter. Ví dụ Java:
+Here both `$propertyName` and `$value` are parameters. Java example:
 
 ```java
 @Query("""
@@ -325,11 +325,11 @@ List<Person> findByDynamicProperty(
 );
 ```
 
-Dynamic property access giúp tránh ghép tên property vào chuỗi Cypher. Dù vậy, `propertyName` vẫn phải được allowlist theo use case. Ví dụ một API tìm kiếm chỉ được phép lọc theo `name`, `email` hoặc `status`; không nên cho client tùy ý chọn `passwordHash`, `tenantId` hoặc field nội bộ khác. Cú pháp an toàn khỏi injection không đồng nghĩa caller được quyền truy cập mọi property.
+Dynamic property access avoids concatenating property names into the Cypher string. Even so, `propertyName` must still be allowlisted per use case. For instance, a search API might only allow filtering by `name`, `email`, or `status`; clients must not be allowed to arbitrarily pick `passwordHash`, `tenantId`, or other internal fields. Injection-safe syntax does not mean the caller should be authorized to access every property.
 
-## 10. Dynamic label và relationship type từ Neo4j 5.26
+## 10. Dynamic Labels and Relationship Types Since Neo4j 5.26
 
-Từ Neo4j 5.26, Cypher hỗ trợ dynamic label và relationship type trong pattern bằng biểu thức `$()`:
+Starting in Neo4j 5.26, Cypher supports dynamic labels and relationship types in patterns using the `$()` expression:
 
 ```cypher
 MATCH (n:$($label))
@@ -341,9 +341,9 @@ MATCH (source)-[r:$($relationshipType)]->(target)
 RETURN source, r, target;
 ```
 
-`label` và `relationshipType` là parameter được bind bình thường. Giá trị phải là chuỗi hoặc list chuỗi không null theo yêu cầu của cú pháp. Một relationship chỉ có đúng một type, vì vậy một list nhiều type không tạo ra relationship có nhiều type.
+`label` and `relationshipType` are bound as normal parameters. Values must be a non-null string or list of non-null strings as required by the syntax. A relationship has exactly one type, so a multi-element list will not create a relationship with multiple types.
 
-Ví dụ dùng Neo4jClient:
+Example using `Neo4jClient`:
 
 ```java
 import java.util.List;
@@ -370,13 +370,13 @@ public List<Map<String, Object>> findByLabelAndProperty(
 }
 ```
 
-Đối với Neo4j trước 5.26, không dùng cú pháp dynamic label/type này. Hãy chọn giữa một số query template tĩnh bằng enum/allowlist hoặc nâng cấp server. Dynamic matching có thể có khác biệt về query plan và hiệu năng theo phiên bản Neo4j; kiểm tra `EXPLAIN`/`PROFILE` trên phiên bản thực tế, đặc biệt khi cần tận dụng index.
+For Neo4j versions prior to 5.26, do not use this dynamic label/type syntax. Choose among fixed query templates via an enum/allowlist or upgrade the server. Dynamic matching can have query plan and performance differences depending on the Neo4j version; check `EXPLAIN`/`PROFILE` on your target version, especially when index utilization is needed.
 
-Ngay cả khi dynamic label/type được bind an toàn, vẫn phải allowlist các label/type được phép. Ví dụ endpoint tìm kiếm công khai có thể chỉ cho phép `Person` và `Company`, không được phép truy vấn các label nội bộ hoặc dữ liệu quản trị.
+Even when dynamic labels/types are safely bound, you must still allowlist permitted labels/types. For example, a public search endpoint might only permit `Person` and `Company`, disallowing queries against internal labels or administrative data.
 
-## 11. Chọn query template bằng allowlist khi cần tương thích phiên bản cũ
+## 11. Selecting Query Templates via Allowlist for Older Version Compatibility
 
-Với server cũ không hỗ trợ dynamic label/type, có thể chọn một trong các query cố định:
+On older servers that do not support dynamic labels/types, you can select one of several fixed queries:
 
 ```java
 enum SearchKind {
@@ -392,7 +392,7 @@ String queryFor(SearchKind kind) {
 }
 ```
 
-`SearchKind` phải được tạo từ lựa chọn đã kiểm tra ở tầng API/service. Dữ liệu người dùng chỉ được dùng để chọn một nhánh enum hợp lệ; nó không được nối vào query string. Parameter `$value` vẫn bind riêng:
+`SearchKind` must be resolved from a validated choice at the API/service layer. User input is only used to pick a valid enum branch; it is never concatenated into the query string. The `$value` parameter is still bound separately:
 
 ```java
 neo4jClient.query(queryFor(kind))
@@ -401,11 +401,11 @@ neo4jClient.query(queryFor(kind))
     .all();
 ```
 
-Allowlist ở đây gồm những chuỗi query literal do lập trình viên định nghĩa. Không tạo allowlist bằng cách nhận một chuỗi tùy ý rồi kiểm tra sơ sài bằng regex; hãy chuyển request sang enum hoặc giá trị miền đã định nghĩa.
+Here, the allowlist consists of developer-defined literal query strings. Do not build an allowlist by accepting an arbitrary string and loosely checking it with a regex; map the request to an enum or predefined domain value.
 
-## 12. Sort field và sort direction
+## 12. Sort Fields and Sort Direction
 
-Giá trị sort field và direction thường được dùng để dựng `ORDER BY`. Không thể viết `ORDER BY $field $direction` rồi kỳ vọng parameter trở thành identifier hoặc từ khóa. Với các lựa chọn hữu hạn, chọn query template cố định:
+Sort field and direction values are often used to build `ORDER BY`. You cannot write `ORDER BY $field $direction` and expect parameters to act as identifiers or keywords. For a finite set of choices, pick a fixed query template:
 
 ```java
 enum PersonSort {
@@ -425,35 +425,35 @@ String sortQuery(PersonSort sort) {
 }
 ```
 
-Sau đó chỉ bind `limit`. Không ghép trực tiếp giá trị `sort` hoặc `direction` từ request vào query. Nếu dùng dynamic property access như `p[$sortProperty]` trên phiên bản phù hợp, vẫn cần allowlist property được phép sắp xếp; direction phải được chọn từ các nhánh query cố định.
+Then bind only `limit`. Never concatenate `sort` or `direction` values from the request directly into the query. If you use dynamic property access like `p[$sortProperty]` on a supported version, you still need to allowlist sortable properties; the direction must be selected from fixed query branches.
 
-## 13. Parameterization không thay thế authorization
+## 13. Parameterization Does Not Replace Authorization
 
-Một query bind an toàn vẫn có thể trả dữ liệu mà user không được phép xem nếu điều kiện authorization bị thiếu.
+A safely bound query can still return data a user is not permitted to see if authorization conditions are missing.
 
-Ví dụ không đủ an toàn về nghiệp vụ:
+Example that is insufficiently secure for business rules:
 
 ```cypher
 MATCH (p:Person {code: $personCode})
 RETURN p;
 ```
 
-Query không bị injection, nhưng nếu API nhận `personCode` của bất kỳ tenant nào và không kiểm tra quyền, người dùng vẫn có thể đọc dữ liệu người khác.
+The query is safe from injection, but if the API accepts a `personCode` from any tenant without checking permissions, a user can still read another tenant's data.
 
-Với multi-tenant, tenant ID nên lấy từ security principal đã xác thực và luôn nằm trong predicate:
+In multi-tenant systems, the tenant ID should come from the authenticated security principal and always appear in the predicate:
 
 ```cypher
 MATCH (p:Person {tenantId: $tenantId, code: $personCode})
 RETURN p;
 ```
 
-Service lấy `$tenantId` từ context đáng tin cậy ở server, không tin giá trị tenant do client tự gửi. Kiểm tra quyền trên resource trước khi đọc/ghi, và kiểm thử rằng một tenant không thể truy cập node thuộc tenant khác.
+The service retrieves `$tenantId` from a trusted server-side context rather than trusting a client-supplied tenant value. Verify resource permissions before reading/writing, and write tests confirming one tenant cannot access nodes belonging to another tenant.
 
-Ngoài parameterization, áp dụng quyền Neo4j tối thiểu cho user ứng dụng. Nếu một service chỉ đọc, cấp quyền đọc phù hợp; không dùng tài khoản quản trị database cho mọi endpoint. Phân quyền ở database là lớp bảo vệ bổ sung nếu có lỗi trong logic ứng dụng.
+In addition to parameterization, apply least-privilege Neo4j permissions to the application user. If a service is read-only, grant appropriate read privileges; do not use a database admin account for every endpoint. Database-level authorization acts as an extra defense-in-depth layer if an application logic bug occurs.
 
-## 14. Parameter map và thao tác SET property
+## 14. Parameter Maps and `SET` Property Operations
 
-Cypher có thể nhận map parameter để tạo node hoặc cập nhật nhiều property. Nhưng cần hiểu semantics của từng toán tử:
+Cypher can accept a map parameter to create nodes or update multiple properties. However, you must understand the semantics of each operator:
 
 ```cypher
 MATCH (p:Person {code: $code})
@@ -461,7 +461,7 @@ SET p += $properties
 RETURN p;
 ```
 
-`SET p += $properties` hợp nhất các property trong map vào node; những property không có trong map vẫn được giữ. Ngược lại:
+`SET p += $properties` merges the properties in the map onto the node; properties absent from the map are preserved. Conversely:
 
 ```cypher
 MATCH (p:Person {code: $code})
@@ -469,13 +469,13 @@ SET p = $properties
 RETURN p;
 ```
 
-`SET p = $properties` thay thế toàn bộ property hiện có bằng map được truyền vào. Những property không có trong map sẽ bị loại bỏ. Đây không phải Cypher injection, nhưng một map do client kiểm soát có thể gây cập nhật quá quyền hoặc xóa dữ liệu ngoài ý muốn.
+`SET p = $properties` replaces all existing properties with the passed-in map. Properties absent from the map are removed. This is not Cypher injection, but a client-controlled map can cause over-privileged updates or unintended data deletion.
 
-Hãy tạo map từ các field được phép trong command object, không chuyển nguyên request body thành map ghi graph. Với các field nhạy cảm như `tenantId`, `roles`, `status`, `createdAt` hoặc version, chỉ server mới được quyết định giá trị.
+Construct the map from explicitly allowed fields in a command object instead of forwarding the raw request body as a graph write map. For sensitive fields such as `tenantId`, `roles`, `status`, `createdAt`, or version fields, only the server should determine their values.
 
-## 15. Regex và biểu thức do người dùng cung cấp
+## 15. User-Supplied Regex and Expressions
 
-Bind regex cũng ngăn chuỗi regex trở thành cú pháp Cypher, nhưng giá trị vẫn được diễn giải như regular expression:
+Binding a regex also prevents the regex string from becoming Cypher syntax, yet the value is still interpreted as a regular expression:
 
 ```cypher
 MATCH (p:Person)
@@ -483,9 +483,9 @@ WHERE p.name =~ $regex
 RETURN p;
 ```
 
-Nếu người dùng nhập `.*`, họ có thể yêu cầu khớp gần như mọi tên. Đây không phải injection vì cấu trúc query không đổi, nhưng có thể làm truy vấn rộng hơn dự kiến. Regex phức tạp cũng có thể gây tốn tài nguyên.
+If a user enters `.*`, they can match nearly every name. This is not injection because the query structure does not change, but it can make the query much broader than intended. Complex regexes can also consume significant resources.
 
-Nếu nghiệp vụ chỉ cần tìm chuỗi literal, ưu tiên `CONTAINS`, `STARTS WITH` hoặc `=` với parameter:
+If the business requirement only needs literal substring matching, prefer `CONTAINS`, `STARTS WITH`, or `=` with parameters:
 
 ```cypher
 MATCH (p:Person)
@@ -493,25 +493,25 @@ WHERE p.name CONTAINS $searchText
 RETURN p;
 ```
 
-Nếu thực sự cần regex, giới hạn độ dài, cú pháp và phạm vi kết quả; cân nhắc escape các ký tự regex theo semantics mà ứng dụng yêu cầu. Parameterization bảo vệ cấu trúc Cypher, không tự chuyển regex thành tìm kiếm literal.
+If regex is genuinely needed, restrict length, syntax, and result scope; consider escaping regex metacharacters according to the semantics required by the application. Parameterization protects Cypher structure; it does not automatically turn a regex into a literal search.
 
-## 16. Cẩn trọng với APOC và query được thực thi động
+## 16. Caution with APOC and Dynamically Executed Queries
 
-Một số APOC procedure nhận chuỗi Cypher rồi thực thi query thứ hai bên trong procedure. Khi dùng những API như vậy, parameter của query ngoài và parameter của query bên trong là hai lớp khác nhau.
+Some APOC procedures accept a Cypher string and execute a second query inside the procedure. When using such APIs, the outer query's parameters and the inner query's parameters are two separate layers.
 
-Nguyên tắc:
+Guidelines:
 
-- Giữ query string bên trong procedure là template do ứng dụng quản lý.
-- Truyền dữ liệu qua parameter map của procedure nếu procedure hỗ trợ.
-- Không nối dữ liệu request vào chuỗi Cypher thứ hai.
-- Kiểm tra tài liệu và security guideline của procedure cụ thể; không phải mọi procedure đều có cùng semantics hoặc cùng mức an toàn.
-- Không cấp quyền gọi các procedure nguy hiểm cho database user không cần sử dụng chúng.
+- Keep the query string inside the procedure as an application-managed template.
+- Pass data through the procedure's parameter map if the procedure supports it.
+- Never concatenate request data into the second Cypher string.
+- Check the documentation and security guidelines for the specific procedure; not all procedures share the same semantics or safety guarantees.
+- Do not grant permission to call dangerous procedures to database users that do not need them.
 
-Parameterization của câu gọi APOC bên ngoài không tự bảo vệ một câu Cypher mới mà procedure tự dựng bằng string concatenation. Cần xem xét toàn bộ chuỗi thực thi từ query ngoài tới query bên trong.
+Parameterizing the outer APOC call does not automatically protect a new Cypher statement that the procedure builds via string concatenation. Review the entire execution chain from outer query to inner query.
 
-## 17. Kiểm thử để chứng minh input được xem là dữ liệu
+## 17. Testing to Prove Inputs Are Treated as Data
 
-Tạo test với các giá trị có ký tự dễ phá cú pháp:
+Write tests using values containing characters likely to break syntax:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -539,9 +539,9 @@ class PersonCypherParameterTests {
 }
 ```
 
-Test giả định `Person` có constructor và getter phù hợp, repository dùng query parameter `$email` ở phần trước, và database test đã được cấu hình. Input có dấu nháy, từ khóa `OR` và comment marker được lưu/tìm như một chuỗi email literal.
+This test assumes `Person` has the appropriate constructor and getters, the repository uses the `$email` query parameter shown earlier, and a test database is configured. Inputs containing quotes, the `OR` keyword, and comment markers are stored and queried as a literal email string.
 
-Có thể mở rộng test với các giá trị:
+You can expand tests with values such as:
 
 ```text
 O'Reilly@example.com
@@ -553,80 +553,80 @@ line-one
 line-two
 ```
 
-Kiểm tra thêm rằng:
+Also verify that:
 
-1. Query chỉ trả đúng node khớp giá trị literal.
-2. Một input có cú pháp giống Cypher không tạo thêm node hoặc relationship.
-3. Query có tenant predicate không trả dữ liệu của tenant khác.
-4. Các list parameter rỗng/lớn được xử lý theo chính sách ứng dụng.
-5. Giá trị `limit`, `offset` và traversal depth nằm trong giới hạn cho phép.
+1. The query returns only the node matching the literal value.
+2. Input resembling Cypher syntax does not create extra nodes or relationships.
+3. Queries with a tenant predicate never return data from another tenant.
+4. Empty or large list parameters are handled per application policy.
+5. Values for `limit`, `offset`, and traversal depth remain within permitted bounds.
 
-## 18. Checklist review code để phòng Cypher injection
+## 18. Code Review Checklist to Prevent Cypher Injection
 
-Khi review repository/service có truy vấn động, kiểm tra:
+When reviewing repositories/services with dynamic queries, check:
 
-- [ ] Query string không chứa dữ liệu request được nối bằng `+`, `String.format`, template interpolation hoặc `formatted()`.
-- [ ] Mọi scalar value dùng `$parameter`.
-- [ ] `@Query` dùng `@Param` tường minh hoặc dự án có cấu hình `-parameters`.
-- [ ] `Neo4jClient` dùng `.bind()`/`.bindAll()`; Driver dùng parameter map.
-- [ ] Không đặt placeholder trong dấu nháy.
-- [ ] List filter dùng list parameter thay vì tạo danh sách literal bằng nối chuỗi.
-- [ ] Label/type/property key động dùng cú pháp dynamic được Neo4j hỗ trợ hoặc query template cố định từ allowlist.
-- [ ] Sort field/direction được chọn từ enum hoặc query template cố định.
-- [ ] Tenant ID và access scope đến từ context đã xác thực.
-- [ ] Map ghi graph chỉ chứa field mà caller được phép thay đổi.
-- [ ] Regex và pagination được validate để kiểm soát phạm vi/chi phí query.
-- [ ] APOC hoặc procedure thực thi Cypher động được review cả query lồng bên trong.
-- [ ] Database user tuân theo least privilege.
-- [ ] Có integration test với input chứa dấu nháy, comment marker, backtick và chuỗi giống cú pháp Cypher.
+- [ ] Query strings do not contain request data concatenated via `+`, `String.format`, template interpolation, or `formatted()`.
+- [ ] Every scalar value uses a `$parameter`.
+- [ ] `@Query` uses explicit `@Param` or the project is configured with `-parameters`.
+- [ ] `Neo4jClient` uses `.bind()`/`.bindAll()`; the Driver uses a parameter map.
+- [ ] Placeholders are never placed inside quotes.
+- [ ] List filters use list parameters rather than building a literal list via string concatenation.
+- [ ] Dynamic labels/types/property keys use Neo4j-supported dynamic syntax or fixed query templates from an allowlist.
+- [ ] Sort fields/directions are chosen from an enum or fixed query templates.
+- [ ] Tenant ID and access scope come from an authenticated context.
+- [ ] Graph write maps contain only fields the caller is permitted to modify.
+- [ ] Regex and pagination inputs are validated to control query scope and cost.
+- [ ] APOC or procedures executing dynamic Cypher are reviewed including their nested inner queries.
+- [ ] The database user follows least privilege.
+- [ ] Integration tests include inputs with quotes, comment markers, backticks, and Cypher-like strings.
 
-## 19. Lỗi thường gặp
+## 19. Common Mistakes
 
-| Lỗi | Vì sao không an toàn hoặc không đúng | Cách sửa |
+| Mistake | Why It Is Unsafe or Incorrect | How to Fix |
 |---|---|---|
-| Nối email vào query string | Input có thể thay đổi cú pháp Cypher | Dùng `$email` và bind giá trị |
-| Dùng `'$email'` trong Cypher | Neo4j nhận chuỗi literal `$email` | Dùng `email: $email` không có dấu nháy |
-| Dùng `$label` trực tiếp sau dấu `:` | Parameter không đứng trực tiếp ở vị trí label | Neo4j 5.26+: `:$($label)`; phiên bản cũ: query allowlist |
-| Dùng `$type` trực tiếp trong `[:$type]` | Parameter không đứng trực tiếp ở vị trí relationship type | Neo4j 5.26+: `[:$($type)]`; phiên bản cũ: query allowlist |
-| Dùng `n.$property` | Property key không thể parameterize theo cú pháp dot | Dùng `n[$property]` hoặc query cố định |
-| Nối `ORDER BY` từ request | Field/direction trở thành cú pháp query | Enum và query template cố định |
-| Nhận nguyên map request để `SET n = $map` | Có thể thay thế/xóa toàn bộ property node | Tạo map từ field allowlist; hiểu rõ `SET n +=` và `SET n =` |
-| Chỉ bind tham số nhưng bỏ tenant predicate | Không phải injection nhưng vẫn có thể đọc chéo tenant | Lấy tenant từ principal và kiểm tra quyền |
-| Cho phép regex tùy ý | Query có thể quá rộng hoặc tốn tài nguyên | Chọn semantics tìm kiếm phù hợp và validate regex |
-| Nghĩ rằng query ngoài bind thì APOC query trong an toàn | Procedure có thể dựng query thứ hai từ chuỗi | Bind parameter cho query lồng và review procedure |
-| Tin auto-parameterization của Neo4j | Không bảo đảm input không bị ghép vào cấu trúc query | Chủ động parameterize mọi giá trị |
+| Concatenating email into the query string | Input can alter Cypher syntax | Use `$email` and bind the value |
+| Using `'$email'` in Cypher | Neo4j sees the literal string `$email` | Use `email: $email` without quotes |
+| Using `$label` directly after `:` | Parameters cannot sit directly in the label position | Neo4j 5.26+: `:$($label)`; older versions: query allowlist |
+| Using `$type` directly in `[:$type]` | Parameters cannot sit directly in the relationship type position | Neo4j 5.26+: `[:$($type)]`; older versions: query allowlist |
+| Using `n.$property` | Property keys cannot be parameterized with dot syntax | Use `n[$property]` or a fixed query |
+| Concatenating `ORDER BY` from the request | Field/direction becomes query syntax | Use an enum and fixed query templates |
+| Accepting a raw request map for `SET n = $map` | Can replace/delete all properties on the node | Build the map from allowlisted fields; understand `SET n +=` vs `SET n =` |
+| Binding parameters while omitting the tenant predicate | Not injection, yet still allows cross-tenant reads | Obtain tenant from principal and enforce authorization |
+| Allowing arbitrary regex | Query can be overly broad or resource-intensive | Choose appropriate search semantics and validate regex |
+| Assuming binding the outer query makes inner APOC queries safe | The procedure may build a second query from strings | Bind parameters for the nested query and review the procedure |
+| Relying on Neo4j auto-parameterization | Does not guarantee input was not concatenated into query structure | Explicitly parameterize every value |
 
-## 20. Quy trình triển khai
+## 20. Implementation Workflow
 
-1. Viết Cypher template cố định cho use case.
-2. Thay mọi literal lấy từ request bằng placeholder `$name`.
-3. Dùng `@Param`, `Neo4jClient.bind()`/`bindAll()` hoặc Driver parameter map để truyền dữ liệu.
-4. Với list, map, date và số, truyền kiểu dữ liệu thực thay vì serialize thành đoạn Cypher.
-5. Với label/type/property động, dùng dynamic expressions đúng phiên bản hoặc chọn template từ allowlist.
-6. Validate giới hạn số dòng, độ sâu traversal, regex và field sort.
-7. Lấy tenant/access scope từ security context và áp dụng trong query.
-8. Giới hạn quyền database user theo chức năng service.
-9. Viết integration test với payload có ký tự đặc biệt và xác minh graph không bị thay đổi ngoài ý muốn.
-10. Review mọi procedure/APOC có khả năng thực thi Cypher lồng nhau.
+1. Write a fixed Cypher template for the use case.
+2. Replace every literal originating from the request with a `$name` placeholder.
+3. Use `@Param`, `Neo4jClient.bind()`/`bindAll()`, or a Driver parameter map to pass data.
+4. For lists, maps, dates, and numbers, pass native data types instead of serializing into Cypher fragments.
+5. For dynamic labels/types/properties, use version-appropriate dynamic expressions or pick a template from an allowlist.
+6. Validate bounds for row counts, traversal depth, regexes, and sort fields.
+7. Obtain tenant/access scope from the security context and enforce it in the query.
+8. Restrict database user privileges to match the service's function.
+9. Write integration tests with payloads containing special characters and verify the graph is not unexpectedly modified.
+10. Review every procedure/APOC call capable of executing nested Cypher.
 
-## 21. Tự kiểm tra
+## 21. Self-Check
 
-1. Cypher injection khác dữ liệu đầu vào thông thường như thế nào?
-2. Vì sao bind `$email` ngăn chuỗi `' OR true //` thay đổi cấu trúc query?
-3. Cách khai báo `@Query` với `@Param` trong Spring Data Neo4j là gì?
-4. `Neo4jClient.bind()` và `bindAll()` có nhiệm vụ gì?
-5. Vì sao không đặt placeholder trong dấu nháy?
-6. Có thể bind list cho điều kiện `IN` và `LIMIT` không?
-7. Vì sao `$label` và `$relationshipType` không dùng trực tiếp ở mọi vị trí cú pháp?
-8. Dynamic label/type bằng `:$(expr)` được hỗ trợ từ Neo4j phiên bản nào?
-9. Dynamic property access `n[$propertyName]` khác `n.$propertyName` như thế nào?
-10. Vì sao allowlist vẫn cần thiết dù đã dùng dynamic expressions?
-11. Parameterization có tự bảo vệ dữ liệu giữa các tenant không?
-12. `SET n = $properties` khác `SET n += $properties` ở điểm nào?
-13. Vì sao regex parameter có thể an toàn về cú pháp nhưng vẫn tạo query tốn tài nguyên?
-14. Khi dùng APOC thực thi Cypher động, cần kiểm tra những lớp query nào?
+1. How does Cypher injection differ from normal data input?
+2. Why does binding `$email` prevent `' OR true //` from altering the query structure?
+3. How do you declare `@Query` with `@Param` in Spring Data Neo4j?
+4. What are the roles of `Neo4jClient.bind()` and `bindAll()`?
+5. Why must placeholders not be placed inside quotes?
+6. Can lists be bound for `IN` conditions and values for `LIMIT`?
+7. Why cannot `$label` and `$relationshipType` be used directly in every syntactic position?
+8. Starting from which Neo4j version are dynamic labels/types with `:$(expr)` supported?
+9. How does dynamic property access `n[$propertyName]` differ from `n.$propertyName`?
+10. Why is an allowlist still required even when using dynamic expressions?
+11. Does parameterization automatically isolate data across tenants?
+12. How does `SET n = $properties` differ from `SET n += $properties`?
+13. Why can a regex parameter be syntactically safe yet produce a resource-expensive query?
+14. When using APOC to execute dynamic Cypher, which query layers must be inspected?
 
-## Tài liệu tham khảo
+## References
 
 - [Neo4j Cypher Manual — Parameters](https://neo4j.com/docs/cypher-manual/current/syntax/parameters/)
 - [Neo4j Cypher Manual — Dynamic labels, types and properties](https://neo4j.com/docs/cypher-manual/current/clauses/where/)

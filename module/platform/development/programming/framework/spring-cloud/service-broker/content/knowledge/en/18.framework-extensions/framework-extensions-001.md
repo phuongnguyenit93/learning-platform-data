@@ -1,16 +1,16 @@
-# Thay thế Spring bean mặc định và điều kiện tự cấu hình
+# Replacing Default Spring Beans and Auto-configuration Conditions
 
-Spring Cloud Open Service Broker cung cấp controller, model request/response và các bean cấu hình để ứng dụng nhanh chóng triển khai Open Service Broker API (OSB API). Framework cũng tạo một số bean mặc định khi ứng dụng chưa cung cấp implementation riêng. Khi service broker cần đọc catalog từ database, kết nối provider khác nhau theo môi trường hoặc quản lý binding theo nghiệp vụ riêng, ứng dụng có thể thay thế các bean mặc định bằng Spring bean của mình.
+Spring Cloud Open Service Broker provides controllers, request/response models, and configuration beans so applications can quickly implement the Open Service Broker API (OSB API). The framework also creates several default beans when the application does not provide its own implementations. When a service broker needs to read the catalog from a database, connect to different providers per environment, or manage bindings according to custom business logic, the application can replace the default beans with its own Spring beans.
 
-Việc thay thế dựa trên cơ chế auto-configuration của Spring Boot. Auto-configuration kiểm tra classpath, bean hiện có và property để quyết định cấu hình nào được kích hoạt. Một bean tùy chỉnh đúng kiểu thường khiến cấu hình mặc định tương ứng lùi lại nhờ `@ConditionalOnMissingBean`.
+This replacement relies on Spring Boot's auto-configuration mechanism. Auto-configuration inspects the classpath, existing beans, and properties to decide which configurations are activated. A custom bean of the right type usually causes the corresponding default configuration to back off thanks to `@ConditionalOnMissingBean`.
 
-Điều quan trọng là hiểu framework đang cung cấp bean nào, bean nào ứng dụng bắt buộc phải tự triển khai và extension point nào có thể bổ sung mà không cần thay toàn bộ registry hoặc controller.
+It is important to understand which beans the framework provides, which beans the application must implement itself, and which extension points can be added without replacing an entire registry or controller.
 
-## 1. Auto-configuration của Spring Cloud Open Service Broker
+## 1. Spring Cloud Open Service Broker Auto-configuration
 
-Spring Cloud Open Service Broker được kích hoạt trong ứng dụng Spring Boot khi có starter và một web starter phù hợp. Thư viện hỗ trợ cả Spring MVC và Spring WebFlux; dependency `spring-cloud-starter-open-service-broker` không tự kéo theo `spring-boot-starter-web` hoặc `spring-boot-starter-webflux`.
+Spring Cloud Open Service Broker is activated in a Spring Boot application when the starter and a suitable web starter are present. The library supports both Spring MVC and Spring WebFlux; the `spring-cloud-starter-open-service-broker` dependency does not transitively pull in `spring-boot-starter-web` or `spring-boot-starter-webflux`.
 
-Ví dụ dependency Gradle:
+Example Gradle dependencies:
 
 ```groovy
 dependencies {
@@ -19,9 +19,9 @@ dependencies {
 }
 ```
 
-Nếu ứng dụng dùng Spring MVC, thay `spring-boot-starter-webflux` bằng `spring-boot-starter-web`. Không cần đồng thời thêm cả hai web stack trừ khi ứng dụng có yêu cầu tích hợp cụ thể và đã kiểm soát được cấu hình tương ứng.
+If the application uses Spring MVC, replace `spring-boot-starter-webflux` with `spring-boot-starter-web`. There is no need to add both web stacks at the same time unless the application has a specific integration requirement and you have verified the corresponding configuration.
 
-Ứng dụng khởi động thông qua cấu hình Spring Boot thông thường:
+The application starts through standard Spring Boot configuration:
 
 ```java
 @SpringBootApplication
@@ -33,49 +33,49 @@ public class ServiceBrokerApplication {
 }
 ```
 
-Auto-configuration của framework đăng ký các thành phần cần thiết cho API broker. Với web stack đã chọn, framework cấu hình controller cho catalog, service instance và service binding. Ứng dụng cung cấp các service bean để controller chuyển request OSB vào nghiệp vụ tương ứng.
+The framework's auto-configuration registers the required components for the broker API. Depending on the selected web stack, the framework configures controllers for the catalog, service instances, and service bindings. The application provides service beans so the controllers can delegate OSB requests to the corresponding business logic.
 
-## 2. Bean mặc định nào được cung cấp?
+## 2. Which Default Beans Are Provided?
 
-Trong Spring Cloud Open Service Broker 4.4.1, `ServiceBrokerAutoConfiguration` có hai bean triển khai nghiệp vụ đáng chú ý:
+In Spring Cloud Open Service Broker 4.4.1, `ServiceBrokerAutoConfiguration` includes two notable business implementation beans:
 
-| Bean mặc định | Điều kiện tạo | Mục đích |
+| Default bean | Creation condition | Purpose |
 |---|---|---|
-| `CatalogService` thông qua `BeanCatalogService` | Có bean `Catalog` và chưa có bean `CatalogService` | Phục vụ catalog tĩnh từ một `Catalog` bean |
-| `NonBindableServiceInstanceBindingService` | Chưa có bean `ServiceInstanceBindingService` | Cung cấp implementation mặc định cho broker không hỗ trợ bindable service |
+| `CatalogService` via `BeanCatalogService` | A `Catalog` bean exists and no `CatalogService` bean exists | Serves a static catalog from a `Catalog` bean |
+| `NonBindableServiceInstanceBindingService` | No `ServiceInstanceBindingService` bean exists | Provides a default implementation for brokers that do not support bindable services |
 
-Các phương thức tương ứng được đánh dấu `@ConditionalOnMissingBean`. Điều này cho phép ứng dụng thay thế chúng bằng bean có cùng contract.
+The corresponding methods are annotated with `@ConditionalOnMissingBean`. This allows the application to replace them with beans sharing the same contract.
 
-Ngoài ra, framework có auto-configuration riêng cho:
+In addition, the framework has dedicated auto-configurations for:
 
-- Controller Spring MVC hoặc Spring WebFlux.
-- Kiểm tra phiên bản OSB API.
-- Các event flow registry cho create, update, delete và polling operation.
-- Chuyển exception của broker thành HTTP response theo OSB.
+- Spring MVC or Spring WebFlux controllers.
+- OSB API version verification.
+- Event flow registries for create, update, delete, and polling operations.
+- Translating broker exceptions into OSB-compliant HTTP responses.
 
-Không phải mọi bean trong application context đều là điểm cần thay thế. Controller và model của framework thường nên được giữ lại; phần nghiệp vụ cần tùy chỉnh được triển khai qua các interface service và event flow.
+Not every bean in the application context is meant to be replaced. Framework controllers and models should generally be kept; customizable business logic is implemented through service interfaces and event flows.
 
-## 3. Phân biệt bean framework cung cấp và bean ứng dụng phải triển khai
+## 3. Distinguishing Framework-Provided Beans from Application-Required Beans
 
-Không nên nhầm `ServiceInstanceService` với `CatalogService` hoặc service binding mặc định.
+Do not confuse `ServiceInstanceService` with `CatalogService` or the default binding service.
 
-| Contract | Framework xử lý thế nào? | Khi nào ứng dụng cần tự cung cấp? |
+| Contract | How does the framework handle it? | When must the application provide its own? |
 |---|---|---|
-| `CatalogService` | Có thể tạo `BeanCatalogService` nếu có `Catalog` bean | Khi catalog cần lấy động từ database, tenant hoặc nguồn bên ngoài; hoặc khi muốn kiểm soát ETag/HTTP response |
-| `ServiceInstanceService` | Không có bean nghiệp vụ mặc định thay cho ứng dụng; thiếu bean sẽ gây lỗi khởi động | Broker phải cung cấp implementation cho vòng đời instance |
-| `ServiceInstanceBindingService` | Có `NonBindableServiceInstanceBindingService` nếu ứng dụng chưa cung cấp | Khi catalog có service/plan hỗ trợ binding |
-| Event flow registry | Auto-configuration tạo registry mặc định | Thường chỉ cần cung cấp các flow bean hoặc đăng ký flow vào registry hiện có |
-| Web controller | Auto-configuration MVC/WebFlux tạo controller | Thường không cần tự viết controller OSB |
+| `CatalogService` | Can create `BeanCatalogService` if a `Catalog` bean is present | When the catalog must be loaded dynamically from a database, tenant, or external source; or when ETag/HTTP response control is needed |
+| `ServiceInstanceService` | No default business bean on behalf of the application; a missing bean causes a startup failure | The broker must provide an implementation for the instance lifecycle |
+| `ServiceInstanceBindingService` | Provides `NonBindableServiceInstanceBindingService` if the application has not supplied one | When the catalog has services/plans that support binding |
+| Event flow registry | Auto-configuration creates default registries | Usually you only need to provide flow beans or register flows into an existing registry |
+| Web controllers | MVC/WebFlux auto-configuration creates the controllers | Usually there is no need to write custom OSB controllers |
 
-`ServiceInstanceService` là thành phần bắt buộc của một broker có service instance. Các thao tác create và delete phải được triển khai. Những phương thức như update, fetch instance hoặc get last operation chỉ cần implementation nghiệp vụ tương ứng khi catalog và hành vi broker công bố khả năng đó. Ví dụ, nếu plan cho phép update (`plan_updateable=true`), broker phải xử lý update; nếu broker trả async response, broker phải hỗ trợ polling last operation; nếu công bố `instances_retrievable=true`, phải hỗ trợ fetch instance.
+`ServiceInstanceService` is a required component of a broker that manages service instances. Create and delete operations must be implemented. Methods such as update, fetch instance, or get last operation only require corresponding business implementations when the catalog and broker behavior advertise those capabilities. For example, if a plan allows updates (`plan_updateable=true`), the broker must handle updates; if the broker returns async responses, it must support polling last operation; if it advertises `instances_retrievable=true`, it must support fetching instances.
 
-Với binding, nếu bất kỳ plan nào cho phép bind (`bindable=true`), broker cần implementation `ServiceInstanceBindingService` phù hợp. Bean mặc định `NonBindableServiceInstanceBindingService` dành cho trường hợp broker không công bố bindable service.
+For bindings, if any plan allows binding (`bindable=true`), the broker needs an appropriate `ServiceInstanceBindingService` implementation. The default `NonBindableServiceInstanceBindingService` bean is intended for brokers that do not advertise bindable services.
 
-## 4. Cách `@ConditionalOnMissingBean` cho phép thay thế bean
+## 4. How `@ConditionalOnMissingBean` Enables Bean Replacement
 
-Spring Boot thường đặt `@ConditionalOnMissingBean` trên phương thức `@Bean` trong auto-configuration. Cấu hình mặc định chỉ được áp dụng khi application context chưa có bean thuộc kiểu được kiểm tra.
+Spring Boot commonly places `@ConditionalOnMissingBean` on `@Bean` methods inside auto-configuration classes. The default configuration is applied only when the application context does not yet contain a bean of the checked type.
 
-Ví dụ rút gọn:
+Simplified example:
 
 ```java
 @Configuration(proxyBeanMethods = false)
@@ -89,9 +89,9 @@ class ExampleAutoConfiguration {
 }
 ```
 
-Nếu ứng dụng đã cung cấp một bean `CatalogService`, phương thức `defaultCatalogService()` không tạo thêm bean mặc định. Nếu chưa có, Spring tạo bean mặc định từ `Catalog`.
+If the application already provides a `CatalogService` bean, `defaultCatalogService()` does not create an additional default bean. If none exists, Spring creates the default bean from `Catalog`.
 
-Trong thư viện thực tế, `ServiceBrokerAutoConfiguration` có phương thức tương ứng:
+In the actual library, `ServiceBrokerAutoConfiguration` contains the corresponding methods:
 
 ```java
 @Bean
@@ -108,13 +108,13 @@ public ServiceInstanceBindingService nonBindableServiceInstanceBindingService() 
 }
 ```
 
-Đoạn code trên mô tả điều kiện và kiểu bean của API 4.4.1. Ứng dụng thường không cần sao chép cấu hình này; chỉ cần đăng ký bean tùy chỉnh đúng interface.
+The snippet above illustrates the conditions and bean types of the 4.4.1 API. Applications typically do not need to copy this configuration; simply register a custom bean implementing the matching interface.
 
-### 4.1. Vì sao kiểu trả về của @Bean quan trọng?
+### 4.1. Why Does the Return Type of `@Bean` Matter?
 
-Điều kiện `@ConditionalOnMissingBean` cần biết kiểu bean để quyết định có tạo bean mặc định hay không. Khi viết auto-configuration của riêng mình, nên khai báo kiểu trả về cụ thể và đúng contract mà các thành phần khác sẽ inject.
+The `@ConditionalOnMissingBean` condition needs to know the bean type to decide whether to create the default bean. When writing your own auto-configuration, declare a concrete return type matching the contract that other components will inject.
 
-Ví dụ:
+Example:
 
 ```java
 @Bean
@@ -124,19 +124,19 @@ ProviderResourceClient providerResourceClient() {
 }
 ```
 
-Khai báo return type là `ProviderResourceClient` giúp điều kiện và các bean khác nhận diện đúng abstraction. Nếu chỉ trả về `Object`, Spring khó đánh giá điều kiện theo kiểu mong muốn ở giai đoạn xử lý bean definition.
+Declaring the return type as `ProviderResourceClient` helps both the condition and other beans recognize the right abstraction. If it only returned `Object`, Spring would struggle to evaluate the condition against the intended type during bean definition processing.
 
-### 4.2. Thứ tự xử lý cấu hình
+### 4.2. Configuration Processing Order
 
-`@ConditionalOnMissingBean` đánh giá những bean definition đã được xử lý tại thời điểm condition chạy. Spring Boot khuyến nghị dùng bean conditions trong auto-configuration vì auto-configuration được xử lý sau các bean definition do ứng dụng khai báo.
+`@ConditionalOnMissingBean` evaluates the bean definitions that have already been processed at the time the condition runs. Spring Boot recommends using bean conditions inside auto-configuration classes because auto-configurations are processed after user-declared bean definitions.
 
-Không nên đặt các điều kiện phụ thuộc thứ tự bean một cách tùy tiện trong component configuration thông thường rồi kỳ vọng kết quả giống auto-configuration. Khi viết starter riêng, hãy dùng `@AutoConfiguration` và cơ chế đăng ký auto-configuration của Spring Boot.
+Do not place order-dependent bean conditions arbitrarily in regular component configuration classes and expect the same behavior as auto-configuration. When writing your own starter, use `@AutoConfiguration` and Spring Boot's auto-configuration import mechanism.
 
-## 5. Cung cấp Catalog bean để dùng implementation mặc định
+## 5. Providing a `Catalog` Bean to Use the Default Implementation
 
-Nếu catalog ổn định và có thể xây dựng bằng Java hoặc externalized configuration, ứng dụng chỉ cần cung cấp bean `Catalog`. Framework tự tạo `CatalogService` mặc định để phục vụ endpoint `/v2/catalog`.
+If the catalog is stable and can be built in Java or via externalized configuration, the application only needs to provide a `Catalog` bean. The framework automatically creates the default `CatalogService` to serve the `/v2/catalog` endpoint.
 
-Ví dụ:
+Example:
 
 ```java
 @Configuration(proxyBeanMethods = false)
@@ -166,30 +166,30 @@ public class BrokerCatalogConfiguration {
 }
 ```
 
-Luồng khởi tạo:
+Initialization flow:
 
 ```mermaid
 flowchart TD
     APP[Application context]
     CAT[Catalog bean]
-    COND{Đã có CatalogService?}
+    COND{CatalogService already exists?}
     DEFAULT[BeanCatalogService]
-    CUSTOM[CatalogService tùy chỉnh]
+    CUSTOM[Custom CatalogService]
     CTRL[Catalog controller]
     API[GET /v2/catalog]
 
     APP --> CAT
     APP --> COND
-    COND -->|Chưa có| DEFAULT
-    COND -->|Đã có| CUSTOM
+    COND -->|No| DEFAULT
+    COND -->|Yes| CUSTOM
     DEFAULT --> CTRL
     CUSTOM --> CTRL
     CTRL --> API
 ```
 
-Catalog bean phù hợp khi catalog được tạo một lần từ cấu hình. Nếu catalog thay đổi theo tenant, region, account hoặc dữ liệu bên ngoài, nên xem xét triển khai `CatalogService` tùy chỉnh.
+A `Catalog` bean is suitable when the catalog is built once from configuration. If the catalog varies by tenant, region, account, or external data, consider implementing a custom `CatalogService`.
 
-Thay vì tạo `Catalog` bằng Java, có thể khai báo catalog qua externalized configuration:
+Instead of building `Catalog` in Java, you can declare the catalog through externalized configuration:
 
 ```yaml
 spring:
@@ -208,13 +208,13 @@ spring:
                 free: false
 ```
 
-`CatalogPropertiesMinimalConfiguration` chuyển catalog properties thành `Catalog` bean. Sau đó `ServiceBrokerAutoConfiguration` có thể tạo `BeanCatalogService` nếu ứng dụng chưa cung cấp `CatalogService` riêng.
+`CatalogPropertiesMinimalConfiguration` converts catalog properties into a `Catalog` bean. Afterwards, `ServiceBrokerAutoConfiguration` can create `BeanCatalogService` if the application has not provided its own `CatalogService`.
 
-## 6. Thay thế CatalogService mặc định
+## 6. Replacing the Default `CatalogService`
 
-`CatalogService` là interface mà controller sử dụng để lấy catalog. Nếu ứng dụng cung cấp một bean của interface này, `BeanCatalogService` mặc định sẽ không được tạo do điều kiện `@ConditionalOnMissingBean(CatalogService.class)`.
+`CatalogService` is the interface that the controller uses to retrieve the catalog. If the application supplies a bean of this interface, the default `BeanCatalogService` will not be created due to the `@ConditionalOnMissingBean(CatalogService.class)` condition.
 
-Ví dụ đăng ký implementation đọc catalog từ repository:
+Example of registering an implementation that reads the catalog from a repository:
 
 ```java
 @Configuration(proxyBeanMethods = false)
@@ -227,13 +227,13 @@ public class DynamicCatalogConfiguration {
 }
 ```
 
-`RepositoryCatalogService` là class do ứng dụng triển khai, implement `CatalogService`. Implementation thường cần cung cấp:
+`RepositoryCatalogService` is an application-defined class implementing `CatalogService`. An implementation typically needs to provide:
 
-- `getCatalog()` để trả catalog hiện tại.
-- `getServiceDefinition(serviceId)` để tra service definition.
-- `getResponseEntityCatalog(httpHeaders)` khi cần kiểm soát ETag, cache hoặc HTTP response của catalog.
+- `getCatalog()` to return the current catalog.
+- `getServiceDefinition(serviceId)` to look up a service definition.
+- `getResponseEntityCatalog(httpHeaders)` when ETag, caching, or HTTP response control for the catalog is needed.
 
-Ví dụ skeleton:
+Skeleton example:
 
 ```java
 @Service
@@ -264,15 +264,15 @@ public class RepositoryCatalogService implements CatalogService {
 }
 ```
 
-`CatalogRepository` là abstraction ví dụ. Để hỗ trợ caching hiệu quả, implementation thực tế có thể tính ETag từ catalog version hoặc checksum và trả `304 Not Modified` khi `If-None-Match` phù hợp. Không nên bỏ qua semantics HTTP nếu catalog lớn hoặc platform thường xuyên refresh.
+`CatalogRepository` is an example abstraction. To support effective caching, a real implementation can compute an ETag from the catalog version or checksum and return `304 Not Modified` when `If-None-Match` matches. Do not ignore HTTP semantics if the catalog is large or the platform refreshes it frequently.
 
-Không cần đồng thời khai báo `Catalog` bean nếu custom `CatalogService` đã tự chịu trách nhiệm cung cấp catalog. Có thể vẫn tồn tại `Catalog` bean vì mục đích khác, nhưng nó không phải nguồn dữ liệu của controller nếu `CatalogService` tùy chỉnh đã được chọn.
+There is no need to also declare a `Catalog` bean if a custom `CatalogService` is already responsible for supplying the catalog. A `Catalog` bean may still exist for another purpose, but it is not the controller's data source once a custom `CatalogService` has been selected.
 
-## 7. Thay thế ServiceInstanceBindingService mặc định
+## 7. Replacing the Default `ServiceInstanceBindingService`
 
-Khi catalog không có bindable plan, framework cung cấp `NonBindableServiceInstanceBindingService`. Bean này biểu thị rằng broker không hỗ trợ tạo hoặc xóa binding. Nếu ứng dụng công bố plan bindable, cần cung cấp implementation riêng.
+When the catalog has no bindable plans, the framework provides `NonBindableServiceInstanceBindingService`. This bean indicates that the broker does not support creating or deleting bindings. If the application advertises bindable plans, it must provide its own implementation.
 
-Ví dụ:
+Example:
 
 ```java
 @Configuration(proxyBeanMethods = false)
@@ -286,15 +286,15 @@ public class BindingConfiguration {
 }
 ```
 
-`PostgreSqlBindingService` là implementation do ứng dụng xây dựng. Nó cần xử lý các operation tương ứng với capability đã công bố, ví dụ tạo binding và xóa binding. Nếu broker hỗ trợ asynchronous binding, cần cung cấp `getLastOperation()` để platform polling; nếu catalog khai báo `bindings_retrievable=true`, cần hỗ trợ `getServiceInstanceBinding()`.
+`PostgreSqlBindingService` is an application-built implementation. It must handle the operations matching the advertised capabilities, such as creating bindings and deleting bindings. If the broker supports asynchronous binding, it must provide `getLastOperation()` for platform polling; if the catalog declares `bindings_retrievable=true`, it must support `getServiceInstanceBinding()`.
 
-Khi có bean custom, `NonBindableServiceInstanceBindingService` mặc định tự động lùi lại. Không cần bật bean overriding theo tên để ghi đè implementation mặc định.
+When a custom bean is present, the default `NonBindableServiceInstanceBindingService` automatically backs off. There is no need to enable bean overriding by name to replace the default implementation.
 
-### 7.1. Không thay nhầm ServiceInstanceService
+### 7.1. Do Not Mistakenly Replace `ServiceInstanceService`
 
-`ServiceInstanceService` là service interface cho provision, update, deprovision, fetch và polling operation. Framework yêu cầu ứng dụng cung cấp bean này; thiếu bean sẽ phát sinh `ServiceInstanceServiceBeanDoesNotExistException` trong quá trình khởi động.
+`ServiceInstanceService` is the service interface for provision, update, deprovision, fetch, and polling operations. The framework requires the application to provide this bean; a missing bean triggers `ServiceInstanceServiceBeanDoesNotExistException` during startup.
 
-Ví dụ:
+Example:
 
 ```java
 @Service
@@ -320,13 +320,13 @@ public class PostgreSqlInstanceService implements ServiceInstanceService {
 }
 ```
 
-Đây là skeleton rút gọn; `InstanceLifecycleUseCase` và response mapping là thành phần ứng dụng. Các phương thức còn lại phải được override khi catalog hoặc chế độ operation yêu cầu. Không thể chỉ khai báo một bean `ServiceInstanceBindingService` rồi kỳ vọng nó thay thế service quản lý instance.
+This is a simplified skeleton; `InstanceLifecycleUseCase` and response mapping belong to the application. The remaining methods must be overridden when required by the catalog or operation mode. You cannot simply declare a `ServiceInstanceBindingService` bean and expect it to replace the service that manages instances.
 
-## 8. Mở rộng bằng event flow thay vì thay toàn bộ service
+## 8. Extending with Event Flows Instead of Replacing the Entire Service
 
-Không phải mọi tùy chỉnh đều cần thay thế một service bean. Spring Cloud Open Service Broker có event flow registry cho các giai đoạn initialization, completion và error của operation.
+Not every customization requires replacing a service bean. Spring Cloud Open Service Broker has event flow registries for the initialization, completion, and error phases of an operation.
 
-Ví dụ, ứng dụng muốn ghi audit trước và sau provision nhưng vẫn giữ `ServiceInstanceService` hiện tại. Có thể khai báo flow bean:
+For example, suppose an application wants to record audit logs before and after provisioning while keeping the existing `ServiceInstanceService`. You can declare flow beans:
 
 ```java
 @Configuration(proxyBeanMethods = false)
@@ -352,11 +352,11 @@ public class ProvisionAuditConfiguration {
 }
 ```
 
-Các lambda minh họa interface functional; `AuditService` là service do ứng dụng cung cấp. Các flow bean được framework nhận diện và thêm vào registry tương ứng.
+The lambdas illustrate the functional interfaces; `AuditService` is an application-provided service. Flow beans are detected by the framework and added to their corresponding registries.
 
-### 8.1. Đăng ký flow qua registry có sẵn
+### 8.1. Registering Flows via an Existing Registry
 
-Ứng dụng cũng có thể inject registry mặc định và thêm flow trong quá trình khởi tạo. Các phương thức `addInitializationFlow()`, `addCompletionFlow()` và `addErrorFlow()` trả về `Mono<Void>`, vì vậy phải subscribe hoặc compose kết quả để việc đăng ký được thực thi. Ví dụ dùng `ApplicationRunner` để đăng ký một lần khi ứng dụng khởi động:
+The application can also inject the default registry and add flows during initialization. The `addInitializationFlow()`, `addCompletionFlow()`, and `addErrorFlow()` methods return `Mono<Void>`, so the result must be subscribed to or composed for registration to take effect. Example using `ApplicationRunner` to register once on application startup:
 
 ```java
 @Configuration(proxyBeanMethods = false)
@@ -375,35 +375,35 @@ public class ProvisionFlowRegistrar {
 }
 ```
 
-`ApplicationRunner` chạy trong giai đoạn startup, nên ví dụ chờ `Mono` hoàn tất tại thời điểm đăng ký. Không gọi `.block()` trong luồng xử lý HTTP hoặc trong reactive request pipeline. Registry đã được auto-configuration cung cấp. Thêm flow vào registry là mở rộng hành vi; nó không thay service bean xử lý nghiệp vụ. Nếu chỉ cần đăng ký flow, khai báo flow interface dưới dạng `@Bean` như phần trước thường đơn giản hơn.
+`ApplicationRunner` executes during startup, so the example waits for the `Mono` to complete at registration time. Do not call `.block()` inside an HTTP request thread or a reactive request pipeline. The registry is already supplied by auto-configuration. Adding a flow to the registry extends behavior; it does not replace the service bean that handles business logic. If you only need to register flows, declaring flow interfaces as `@Bean` definitions as shown in the previous section is usually simpler.
 
-### 8.2. Cẩn trọng khi tự khai báo EventFlowRegistry
+### 8.2. Be Careful When Declaring a Custom `EventFlowRegistry`
 
-Nếu ứng dụng khai báo một bean mới của kiểu registry, bean đó có thể khiến auto-configuration registry mặc định lùi lại. Khi đó, ứng dụng chịu trách nhiệm tạo registry hoàn chỉnh với các initialization, completion và error flow mong muốn.
+If the application declares a new bean of a registry type, that bean can cause the default auto-configured registry to back off. In that case, the application becomes responsible for creating a complete registry with all desired initialization, completion, and error flows.
 
-Vì vậy:
+Therefore:
 
-- Nếu chỉ cần thêm một bước audit hoặc metrics, ưu tiên khai báo flow bean hoặc inject registry hiện có.
-- Chỉ tạo registry bean mới khi thực sự muốn kiểm soát toàn bộ danh sách flow.
-- Khi tự thay registry, kiểm tra tất cả operation create/update/delete và async polling, cả cho instance lẫn binding.
-- Không giả định các flow bean khác vẫn tự động được kết nối nếu registry mặc định đã bị thay thế.
+- If you only need to add an audit or metrics step, prefer declaring flow beans or injecting the existing registry.
+- Only create a new registry bean when you genuinely need control over the entire list of flows.
+- When replacing a registry yourself, verify all create/update/delete and async polling operations, for both instances and bindings.
+- Do not assume other flow beans will still be wired automatically if the default registry has been replaced.
 
-## 9. Các điều kiện tự cấu hình thường gặp
+## 9. Common Auto-configuration Conditions
 
-Spring Boot cung cấp nhiều condition annotation để auto-configuration chỉ tạo bean khi môi trường đáp ứng điều kiện.
+Spring Boot provides several condition annotations so auto-configuration only creates beans when the environment satisfies specific requirements.
 
-| Annotation | Điều kiện | Ví dụ sử dụng |
+| Annotation | Condition | Example usage |
 |---|---|---|
-| `@ConditionalOnMissingBean` | Chưa có bean của type/name được chỉ định | Tạo implementation mặc định có thể thay thế |
-| `@ConditionalOnBean` | Đã có bean được chỉ định | Tạo adapter chỉ khi có `CatalogRepository` |
-| `@ConditionalOnClass` | Class có mặt trên classpath | Bật adapter Kubernetes khi SDK có trong ứng dụng |
-| `@ConditionalOnProperty` | Property thỏa điều kiện | Bật provider adapter theo `broker.provider.type` |
-| `@ConditionalOnResource` | Resource được chỉ định tồn tại | Nạp cấu hình bổ sung khi file schema có mặt |
-| `@ConditionalOnWebApplication` | Ứng dụng là web application phù hợp | Cấu hình endpoint chỉ trong web context |
+| `@ConditionalOnMissingBean` | No bean of the specified type/name exists yet | Create a replaceable default implementation |
+| `@ConditionalOnBean` | The specified bean already exists | Create an adapter only when `CatalogRepository` is present |
+| `@ConditionalOnClass` | The class is present on the classpath | Enable the Kubernetes adapter when the SDK is on the classpath |
+| `@ConditionalOnProperty` | A property matches the condition | Enable a provider adapter based on `broker.provider.type` |
+| `@ConditionalOnResource` | The specified resource exists | Load extra configuration when a schema file is present |
+| `@ConditionalOnWebApplication` | The application is a matching web application | Configure endpoints only in a web context |
 
-### 9.1. Ví dụ chọn provider adapter theo property
+### 9.1. Example: Selecting a Provider Adapter by Property
 
-Một broker có thể hỗ trợ provider Kubernetes và provider database riêng. Không nên tạo cả hai implementation rồi để Spring tự chọn ngẫu nhiên. Dùng property condition để chỉ tạo adapter được cấu hình:
+A broker may support both a Kubernetes provider and a dedicated database provider. You should not create both implementations and leave Spring to pick unpredictably. Use a property condition so only the configured adapter is created:
 
 ```java
 @Configuration(proxyBeanMethods = false)
@@ -429,7 +429,7 @@ public class ProviderAdapterConfiguration {
 }
 ```
 
-`KubernetesClient`, `DataSource` và các adapter là dependency do ứng dụng cung cấp. Cấu hình tương ứng:
+`KubernetesClient`, `DataSource`, and the adapters are application-provided dependencies. Corresponding configuration:
 
 ```yaml
 broker:
@@ -437,11 +437,11 @@ broker:
     type: kubernetes
 ```
 
-Nếu property không khớp bất kỳ điều kiện nào, không bean provider nào được tạo. Khi service bắt buộc cần `ProviderResourceClient`, ứng dụng nên fail fast với lỗi rõ ràng thay vì âm thầm dùng một provider không đúng.
+If the property does not match any condition, no provider bean is created. When a service strictly requires `ProviderResourceClient`, the application should fail fast with a clear error instead of silently falling back to an incorrect provider.
 
-### 9.2. Kết hợp nhiều điều kiện
+### 9.2. Combining Multiple Conditions
 
-Một custom auto-configuration có thể kết hợp classpath, property và missing-bean condition:
+A custom auto-configuration can combine classpath, property, and missing-bean conditions:
 
 ```java
 @AutoConfiguration
@@ -460,19 +460,19 @@ public class KubernetesBrokerAutoConfiguration {
 }
 ```
 
-Ví dụ này dành cho trường hợp đóng gói auto-configuration thành starter. Nếu ứng dụng tự khai báo class configuration, không nhất thiết phải dùng `@AutoConfiguration`; có thể dùng `@Configuration` cùng các condition phù hợp.
+This example applies when packaging auto-configuration as a starter. If the application declares configuration classes itself, it does not necessarily need `@AutoConfiguration`; `@Configuration` with appropriate conditions can be used instead.
 
-Khi phát hành starter riêng, đăng ký class auto-configuration trong file:
+When publishing a custom starter, register the auto-configuration class in:
 
 ```text
 META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports
 ```
 
-Mỗi dòng chứa tên đầy đủ của một auto-configuration class. Không đặt class auto-configuration trong package bị component scan như cấu hình ứng dụng thông thường; Spring Boot nạp nó qua cơ chế import auto-configuration.
+Each line contains the fully qualified name of an auto-configuration class. Do not place auto-configuration classes in packages picked up by component scanning like regular application configuration; Spring Boot loads them via the auto-configuration imports mechanism.
 
-## 10. Tùy chỉnh API version và base path
+## 10. Customizing the API Version and Base Path
 
-Một số phần cấu hình có thể thay đổi bằng property mà không cần thay bean:
+Some settings can be changed via properties without replacing beans:
 
 ```yaml
 spring:
@@ -482,9 +482,9 @@ spring:
       api-version: 2.17
 ```
 
-`base-path` đổi prefix của các endpoint OSB, ví dụ `/broker/v2/catalog`. `api-version` cấu hình phiên bản OSB mà broker yêu cầu platform gửi trong `X-Broker-API-Version`.
+`base-path` changes the prefix of OSB endpoints, for example `/broker/v2/catalog`. `api-version` configures the OSB version that the broker requires the platform to send in `X-Broker-API-Version`.
 
-Nếu ứng dụng cung cấp bean `BrokerApiVersion`, bean đó được ưu tiên hơn property `api-version`:
+If the application provides a `BrokerApiVersion` bean, that bean takes precedence over the `api-version` property:
 
 ```java
 @Configuration(proxyBeanMethods = false)
@@ -497,25 +497,25 @@ public class BrokerApiVersionConfiguration {
 }
 ```
 
-Mặc định, việc kiểm tra API version cho phép mọi phiên bản. Khi cấu hình một phiên bản cụ thể, framework trả `412 Precondition Failed` nếu header platform không khớp. Nếu cần tắt kiểm tra, có property riêng; chỉ nên thay đổi khi đã hiểu rõ khả năng tương thích của platform.
+By default, API version checking allows any version. When a specific version is configured, the framework returns `412 Precondition Failed` if the platform header does not match. A dedicated property is available if you need to disable checking; only change it when you thoroughly understand platform compatibility.
 
-## 11. Bảo mật không tự được bật chỉ vì dùng starter
+## 11. Security Is Not Enabled Automatically Just by Using the Starter
 
-Spring Cloud Open Service Broker cung cấp API controller và xử lý protocol, nhưng không tự cấu hình authentication/authorization cho các endpoint. Ứng dụng cần tích hợp Spring Security hoặc cơ chế bảo vệ tương đương cho `/v2/**`.
+Spring Cloud Open Service Broker provides API controllers and protocol handling, but it does not automatically configure authentication/authorization for the endpoints. The application must integrate Spring Security or an equivalent protection mechanism for `/v2/**`.
 
-Nếu ứng dụng khai báo `SecurityFilterChain` riêng, đây là bean cấu hình của ứng dụng và cần được thiết kế phù hợp với web stack đang dùng. Với Spring MVC dùng servlet security; với WebFlux dùng reactive security. Không copy một `SecurityFilterChain` servlet sang WebFlux.
+If the application declares its own `SecurityFilterChain`, this is an application configuration bean and must be designed for the web stack in use. Use servlet security with Spring MVC; use reactive security with WebFlux. Do not copy a servlet `SecurityFilterChain` into a WebFlux application.
 
-Ngoài xác thực platform, cần bảo đảm các endpoint broker không bị vô tình công khai qua reverse proxy, API gateway hoặc ingress. Các endpoint dashboard và API quản trị nội bộ cũng cần rule riêng; không nên mở toàn bộ ứng dụng chỉ để cho phép `/v2/**`.
+In addition to platform authentication, ensure broker endpoints are not accidentally exposed publicly through a reverse proxy, API gateway, or ingress. Dashboard endpoints and internal management APIs also need separate rules; do not open up the entire application just to permit `/v2/**`.
 
-## 12. Kiểm thử kết quả auto-configuration
+## 12. Testing Auto-configuration Results
 
-Khi thay thế bean mặc định, cần kiểm tra application context có đúng bean và controller vẫn hoạt động. Không chỉ kiểm tra class configuration đã được scan.
+When replacing default beans, verify that the application context contains the right beans and that controllers still function properly. Do not merely verify that a configuration class was scanned.
 
-### 12.1. Kiểm thử bean back-off bằng ApplicationContextRunner
+### 12.1. Testing Bean Back-Off with `ApplicationContextRunner`
 
-`ApplicationContextRunner` giúp tạo context nhỏ và kiểm tra điều kiện auto-configuration mà không cần khởi chạy toàn bộ web server.
+`ApplicationContextRunner` lets you build a minimal context and test auto-configuration conditions without starting a full web server.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```java
 class BrokerAutoConfigurationTests {
@@ -539,104 +539,104 @@ class BrokerAutoConfigurationTests {
 }
 ```
 
-Đây là skeleton kiểm thử; `sampleCatalog()` và constructor của `CustomCatalogService` cần được triển khai trong test. Tùy phiên bản dependency, có thể cần thêm cấu hình tối thiểu để thỏa dependency của auto-configuration.
+This is a test skeleton; `sampleCatalog()` and the `CustomCatalogService` constructor must be implemented in the test. Depending on your dependency version, minimal extra configuration may be needed to satisfy the auto-configuration's dependencies.
 
-### 12.2. Ma trận kiểm thử nên có
+### 12.2. Recommended Test Matrix
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected outcome |
 |---|---|
-| Có `Catalog`, không có `CatalogService` | Framework tạo `BeanCatalogService` |
-| Có `Catalog` và custom `CatalogService` | Chỉ custom service được sử dụng |
-| Không có `Catalog` và không có `CatalogService` | Catalog endpoint không có implementation hợp lệ; context/endpoint báo lỗi cấu hình |
-| Không có `ServiceInstanceBindingService` | Framework tạo `NonBindableServiceInstanceBindingService` |
-| Có custom `ServiceInstanceBindingService` | Bean non-bindable mặc định lùi lại |
-| Không có `ServiceInstanceService` | Broker không khởi động được do thiếu bean bắt buộc |
-| Có flow bean | Flow được thêm vào registry tương ứng |
-| Có custom registry bean | Registry auto-config mặc định lùi lại; custom registry phải đủ flow cần thiết |
-| Chỉ có WebFlux starter | WebFlux controller auto-configuration được kích hoạt |
-| Chỉ có MVC starter | MVC controller auto-configuration được kích hoạt |
-| Có `BrokerApiVersion` bean và property | Bean được ưu tiên |
+| `Catalog` present, no `CatalogService` | Framework creates `BeanCatalogService` |
+| `Catalog` and custom `CatalogService` present | Only the custom service is used |
+| Neither `Catalog` nor `CatalogService` present | Catalog endpoint lacks a valid implementation; context/endpoint reports a configuration error |
+| No `ServiceInstanceBindingService` | Framework creates `NonBindableServiceInstanceBindingService` |
+| Custom `ServiceInstanceBindingService` present | Default non-bindable bean backs off |
+| No `ServiceInstanceService` | Broker fails to start due to missing required bean |
+| Flow bean present | Flow is added to the corresponding registry |
+| Custom registry bean present | Default auto-configured registry backs off; custom registry must include all required flows |
+| Only WebFlux starter present | WebFlux controller auto-configuration is activated |
+| Only MVC starter present | MVC controller auto-configuration is activated |
+| Both `BrokerApiVersion` bean and property present | Bean takes precedence |
 
-Ngoài context test, nên có integration test gọi `/v2/catalog`, provision, binding và last operation để xác nhận controller đang inject đúng service implementation.
+Beyond context tests, include integration tests calling `/v2/catalog`, provision, binding, and last operation to confirm controllers inject the intended service implementations.
 
-## 13. Lỗi cấu hình thường gặp
+## 13. Common Configuration Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 |---|---|---|
-| Tưởng starter tự kéo web stack | Auto-configuration endpoint không được kích hoạt | Thêm `spring-boot-starter-web` hoặc `spring-boot-starter-webflux` |
-| Tạo `Catalog` bean nhưng mong có dynamic catalog | Framework dùng `BeanCatalogService` từ catalog tĩnh | Cung cấp `CatalogService` nếu cần đọc nguồn động |
-| Tạo custom service sai interface | Auto-configuration vẫn tạo bean mặc định hoặc context thiếu bean | Kiểm tra đúng return type và interface |
-| Dùng `@Primary` để thay bean mặc định | Bean mặc định vẫn có thể được tạo; có thể gây hai candidate | Dùng bean đúng type để `@ConditionalOnMissingBean` back off |
-| Bật `bindable=true` nhưng không triển khai binding service | Request bind không được xử lý đúng | Cung cấp `ServiceInstanceBindingService` |
-| Nghĩ `ServiceInstanceService` có bean mặc định | Ứng dụng lỗi khởi động | Đăng ký implementation của ứng dụng |
-| Khai báo registry mới chỉ để thêm một flow | Làm mất registry và các flow auto-config khác | Dùng flow bean hoặc inject registry hiện có |
-| Định nghĩa hai web stack mà không chủ đích | Có thể phát sinh cấu hình controller/filter khó kiểm soát | Chọn web stack phù hợp và kiểm tra condition |
-| Tưởng starter tự bật security | Endpoint broker có thể không được bảo vệ như mong muốn | Cấu hình Spring Security riêng cho MVC/WebFlux |
-| Custom catalog bỏ qua ETag/cache | Platform phải tải catalog đầy đủ thường xuyên | Xử lý `If-None-Match`, ETag và cache policy |
+| Assuming the starter pulls in a web stack automatically | Endpoint auto-configuration is not activated | Add `spring-boot-starter-web` or `spring-boot-starter-webflux` |
+| Creating a `Catalog` bean while expecting a dynamic catalog | Framework uses `BeanCatalogService` from the static catalog | Provide a `CatalogService` if dynamic sources must be queried |
+| Implementing a custom service against the wrong interface | Auto-configuration still creates the default bean or context lacks the bean | Check the exact return type and interface |
+| Using `@Primary` to replace a default bean | The default bean may still be created; can cause two candidates | Register a bean with the right type so `@ConditionalOnMissingBean` backs off |
+| Setting `bindable=true` without implementing a binding service | Bind requests are not handled properly | Provide `ServiceInstanceBindingService` |
+| Assuming `ServiceInstanceService` has a default bean | Application fails at startup | Register the application's implementation |
+| Declaring a new registry just to add one flow | Loses the default registry and other auto-configured flows | Use a flow bean or inject the existing registry |
+| Including two web stacks unintentionally | Can produce hard-to-control controller/filter configurations | Pick the appropriate web stack and verify conditions |
+| Assuming the starter enables security automatically | Broker endpoints may not be protected as intended | Configure Spring Security separately for MVC/WebFlux |
+| Custom catalog ignores ETag/caching | Platform must download the full catalog repeatedly | Handle `If-None-Match`, ETag, and cache policy |
 
-### 13.1. Vì sao không dùng bean name để ghi đè?
+### 13.1. Why Not Override by Bean Name?
 
-Spring Boot mặc định không khuyến khích bean definition overriding theo tên. Cách mở rộng của auto-configuration dựa trên type condition, không phải việc khai báo bean trùng tên với bean thư viện. Vì vậy, tạo bean custom đúng interface là cách thay thế rõ ràng và ổn định hơn.
+Spring Boot discourages bean definition overriding by name by default. Auto-configuration extensibility is based on type conditions, not on declaring a bean with the same name as a library bean. Therefore, creating a custom bean implementing the target interface is a clearer and more reliable replacement approach.
 
-`@Primary` chỉ giúp Spring chọn một candidate khi có nhiều bean cùng type trong injection point. Nó không phải cơ chế ngăn auto-configuration tạo bean mặc định. Nếu muốn framework back off, phải thỏa condition của nó, thường là cung cấp bean đúng type trước khi auto-configuration chạy.
+`@Primary` only tells Spring which candidate to choose when multiple beans of the same type exist at an injection point. It is not a mechanism to prevent auto-configuration from creating a default bean. To make the framework back off, you must satisfy its condition, typically by supplying a bean of the right type before auto-configuration runs.
 
-## 14. Quy trình chọn extension point
+## 14. Process for Selecting an Extension Point
 
-Khi cần thay đổi hành vi broker, có thể chọn theo thứ tự:
+When broker behavior needs to be changed, select in the following order:
 
-1. Nếu chỉ cần đổi giá trị cấu hình như base path hoặc API version, ưu tiên property.
-2. Nếu cần catalog tĩnh, cung cấp `Catalog` bean hoặc externalized catalog properties.
-3. Nếu cần catalog động hoặc ETag tùy chỉnh, cung cấp `CatalogService`.
-4. Nếu service hỗ trợ binding, cung cấp `ServiceInstanceBindingService`.
-5. Luôn cung cấp `ServiceInstanceService` cho vòng đời instance.
-6. Nếu chỉ cần audit, metrics hoặc hook trước/sau operation, thêm event flow bean hoặc dùng registry có sẵn.
-7. Chỉ tạo registry hoặc auto-configuration riêng khi thực sự cần thay đổi cách framework đăng ký các extension point.
-8. Kiểm thử condition và application context để xác nhận bean mặc định đã lùi lại đúng chỗ.
+1. If you only need to change configuration values such as base path or API version, prefer properties.
+2. If you need a static catalog, provide a `Catalog` bean or externalized catalog properties.
+3. If you need a dynamic catalog or custom ETags, provide `CatalogService`.
+4. If the service supports binding, provide `ServiceInstanceBindingService`.
+5. Always provide `ServiceInstanceService` for instance lifecycle operations.
+6. If you only need auditing, metrics, or pre/post-operation hooks, add event flow beans or use the existing registry.
+7. Only create a custom registry or custom auto-configuration when you truly need to change how the framework registers extension points.
+8. Test conditions and the application context to confirm default beans backed off in the right places.
 
 ```mermaid
 flowchart TD
-    NEED[Muốn tùy chỉnh broker]
-    PROP{Chỉ thay đổi property?}
-    CFG[Đặt application.yml / properties]
-    CATALOG{Catalog tĩnh hay động?}
-    CBEAN[Cung cấp Catalog bean]
-    CSVC[Cung cấp CatalogService]
-    BIND{Có bindable plan?}
-    BSVC[Cung cấp ServiceInstanceBindingService]
-    INST[Cung cấp ServiceInstanceService]
-    FLOW{Chỉ cần hook operation?}
-    FLOWBEAN[Thêm event flow bean / dùng registry có sẵn]
-    AUTO[Viết custom auto-configuration khi cần]
-    TEST[Kiểm tra context và endpoint]
+    NEED[Want to customize the broker]
+    PROP{Only change properties?}
+    CFG[Set application.yml / properties]
+    CATALOG{Static or dynamic catalog?}
+    CBEAN[Provide Catalog bean]
+    CSVC[Provide CatalogService]
+    BIND{Any bindable plans?}
+    BSVC[Provide ServiceInstanceBindingService]
+    INST[Provide ServiceInstanceService]
+    FLOW{Only need operation hooks?}
+    FLOWBEAN[Add event flow bean / use existing registry]
+    AUTO[Write custom auto-configuration when needed]
+    TEST[Verify context and endpoints]
 
     NEED --> PROP
-    PROP -->|Có| CFG --> TEST
-    PROP -->|Không| CATALOG
-    CATALOG -->|Tĩnh| CBEAN --> BIND
-    CATALOG -->|Động| CSVC --> BIND
-    BIND -->|Có| BSVC --> INST
-    BIND -->|Không| INST
+    PROP -->|Yes| CFG --> TEST
+    PROP -->|No| CATALOG
+    CATALOG -->|Static| CBEAN --> BIND
+    CATALOG -->|Dynamic| CSVC --> BIND
+    BIND -->|Yes| BSVC --> INST
+    BIND -->|No| INST
     INST --> FLOW
-    FLOW -->|Có| FLOWBEAN --> TEST
-    FLOW -->|Không / cần mở rộng sâu| AUTO --> TEST
+    FLOW -->|Yes| FLOWBEAN --> TEST
+    FLOW -->|No / deeper extension needed| AUTO --> TEST
 ```
 
-## 15. Checklist trước khi triển khai
+## 15. Pre-Deployment Checklist
 
-- [ ] Ứng dụng có đúng một web stack phù hợp để kích hoạt broker endpoint auto-configuration.
-- [ ] Hiểu rõ `CatalogService` mặc định chỉ được tạo khi có `Catalog` và chưa có custom service.
-- [ ] Dùng `CatalogService` tùy chỉnh nếu catalog cần lấy động hoặc cần ETag riêng.
-- [ ] Cung cấp `ServiceInstanceService` và các operation bắt buộc.
-- [ ] Nếu có bindable plan, cung cấp `ServiceInstanceBindingService` riêng.
-- [ ] Chỉ dựa vào `NonBindableServiceInstanceBindingService` khi catalog không hỗ trợ binding.
-- [ ] Thêm event flow bằng flow bean hoặc registry có sẵn nếu chỉ cần hook.
-- [ ] Nếu tự khai báo registry, kiểm tra đã tái tạo mọi flow cần thiết.
-- [ ] Dùng đúng condition annotation và return type cho custom auto-configuration.
-- [ ] Không dựa vào `@Primary` hoặc trùng bean name để thay thế auto-configuration.
-- [ ] Kiểm thử bean back-off bằng ApplicationContextRunner hoặc context test.
-- [ ] Kiểm thử endpoint `/v2/**` và cấu hình bảo mật của web stack.
+- [ ] The application has exactly one suitable web stack to activate broker endpoint auto-configuration.
+- [ ] It is clear that the default `CatalogService` is only created when `Catalog` exists and no custom service is present.
+- [ ] A custom `CatalogService` is used if the catalog must be loaded dynamically or needs custom ETags.
+- [ ] `ServiceInstanceService` and its required operations are provided.
+- [ ] If there are bindable plans, a custom `ServiceInstanceBindingService` is provided.
+- [ ] `NonBindableServiceInstanceBindingService` is relied upon only when the catalog does not support binding.
+- [ ] Event flows are added via flow beans or an existing registry when only hooks are needed.
+- [ ] If a custom registry is declared, all required flows have been recreated and verified.
+- [ ] Appropriate condition annotations and return types are used for custom auto-configurations.
+- [ ] `@Primary` or duplicate bean names are not relied upon to override auto-configuration.
+- [ ] Bean back-off is tested using `ApplicationContextRunner` or context tests.
+- [ ] `/v2/**` endpoints and web-stack security configurations are tested.
 
-## 16. Tài liệu tham khảo
+## 16. References
 
 - [Spring Cloud Open Service Broker 4.4.1 — Configuring the Service Broker](https://docs.spring.io/spring-cloud-open-service-broker/docs/4.4.1/reference/#configuring-the-service-broker)
 - [Spring Cloud Open Service Broker 4.4.1 — ServiceBrokerAutoConfiguration API](https://docs.spring.io/spring-cloud-open-service-broker/docs/4.4.1/apidocs/org/springframework/cloud/servicebroker/autoconfigure/web/ServiceBrokerAutoConfiguration.html)
@@ -644,4 +644,4 @@ flowchart TD
 - [Spring Boot — Creating Your Own Auto-configuration](https://docs.spring.io/spring-boot/reference/features/developing-auto-configuration.html)
 - [Spring Boot — Condition Annotations](https://docs.spring.io/spring-boot/reference/features/developing-auto-configuration.html#features.developing-auto-configuration.condition-annotations)
 
-Các bean mặc định và ví dụ API trong bài dựa trên Spring Cloud Open Service Broker 4.4.1. Condition annotation và cách đăng ký auto-configuration dựa trên Spring Boot; khi nâng cấp Spring Boot hoặc Spring Cloud Open Service Broker, cần đối chiếu lại phiên bản dependency và API docs tương ứng.
+The default beans and API examples in this article are based on Spring Cloud Open Service Broker 4.4.1. Condition annotations and auto-configuration registration are based on Spring Boot; when upgrading Spring Boot or Spring Cloud Open Service Broker, cross-check the corresponding dependency versions and API docs.

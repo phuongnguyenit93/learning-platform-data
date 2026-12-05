@@ -1,18 +1,18 @@
-# Model không có nội dung
+# Model without content
 
-## Mục tiêu
+## Objectives
 
-Sau bài này, bạn có thể giải thích vai trò của `RepresentationModel` khi response không cần mang dữ liệu nghiệp vụ, tạo một representation chỉ chứa các liên kết, phân biệt kiểu model này với `EntityModel`, `CollectionModel` và HTTP 204, đồng thời kiểm thử cấu trúc hypermedia được trả về.
+After this lesson, you can explain the role of `RepresentationModel` when a response does not need to carry business data, create a representation containing only links, distinguish this model type from `EntityModel`, `CollectionModel`, and HTTP 204, and test the returned hypermedia structure.
 
-## 1. Khi nào cần model không có nội dung?
+## 1. When is a model without content needed?
 
-Một API thường trả về dữ liệu của tài nguyên cùng các liên kết điều hướng. Ví dụ, khi đọc đơn hàng, client nhận được mã đơn, trạng thái và link đến các tài nguyên liên quan.
+An API typically returns resource data along with navigation links. For example, when reading an order, the client receives the order ID, status, and links to related resources.
 
-Tuy nhiên, có những endpoint chủ yếu giúp client khám phá đường đi tiếp theo. Endpoint có thể trả về một tập liên kết đến tài nguyên chính, danh sách hoặc các phần liên quan mà không cần lặp lại dữ liệu nghiệp vụ. Trong trường hợp đó, một representation chỉ có hypermedia là đủ.
+However, some endpoints exist primarily to help clients discover where to go next. An endpoint might return a set of links to the primary resource, a list, or related sections without repeating business data. In that case, a hypermedia-only representation is sufficient.
 
-Spring HATEOAS cung cấp lớp cơ sở `RepresentationModel` để biểu diễn một model có thể mang các link. Khi không cần payload domain, ta có thể dùng trực tiếp kiểu model này hoặc tạo một lớp con chuyên biệt. Response khi được tuần tự hóa theo HAL có thể chỉ chứa phần `_links`.
+Spring HATEOAS provides the `RepresentationModel` base class to represent a model that can carry links. When no domain payload is needed, you can use this model type directly or create a dedicated subclass. When serialized as HAL, the response may contain only the `_links` section.
 
-Ví dụ:
+For example:
 
 ```json
 {
@@ -30,20 +30,20 @@ Ví dụ:
 }
 ```
 
-Representation vẫn có nội dung ở cấp HTTP: nó là một tài liệu hypermedia có các liên kết. Cụm từ “model không có nội dung” ở đây có nghĩa là model không bao một đối tượng nghiệp vụ hoặc các trường dữ liệu domain; không có nghĩa response hoàn toàn rỗng.
+The representation still has content at the HTTP level: it is a hypermedia document with links. The phrase "model without content" here means the model does not wrap a business object or domain data fields; it does not mean the response is completely empty.
 
-## 2. Phân biệt RepresentationModel với các kiểu model khác
+## 2. Distinguishing RepresentationModel from other model types
 
-Spring HATEOAS có một số kiểu model phục vụ những nhu cầu khác nhau:
+Spring HATEOAS has several model types serving different needs:
 
-| Kiểu model | Dữ liệu chính | Mục đích |
+| Model type | Primary data | Purpose |
 |---|---|---|
-| `RepresentationModel<T>` | Không bắt buộc có payload domain; tập trung vào links | Tạo model hypermedia cơ sở hoặc model tùy chỉnh |
-| `EntityModel<T>` | Một đối tượng `T` cùng links | Biểu diễn một tài nguyên |
-| `CollectionModel<T>` | Một tập hợp phần tử cùng links | Biểu diễn collection |
-| `PagedModel<T>` | Các phần tử và metadata trang | Biểu diễn collection có phân trang |
+| `RepresentationModel<T>` | Does not require a domain payload; focuses on links | Create a base hypermedia model or custom model |
+| `EntityModel<T>` | A single object `T` with links | Represent a single resource |
+| `CollectionModel<T>` | A collection of elements with links | Represent a collection |
+| `PagedModel<T>` | Elements and page metadata | Represent a paginated collection |
 
-Ví dụ về một tài nguyên có dữ liệu:
+Example of a resource with data:
 
 ```java
 EntityModel<Order> orderModel = EntityModel.of(
@@ -53,7 +53,7 @@ EntityModel<Order> orderModel = EntityModel.of(
 );
 ```
 
-Ví dụ về collection không có phần tử:
+Example of a collection with no elements:
 
 ```java
 CollectionModel<EntityModel<Order>> emptyOrders =
@@ -62,13 +62,13 @@ emptyOrders.add(linkTo(methodOn(OrderController.class)
         .getOrders()).withSelfRel());
 ```
 
-`CollectionModel.empty(...)` biểu diễn một collection hiện không có phần tử. Nó vẫn có ngữ nghĩa collection. Một `RepresentationModel` chỉ có links phù hợp hơn khi mục tiêu response là công bố các quan hệ điều hướng mà không biểu diễn một tập hợp.
+`CollectionModel.empty(...)` represents a collection that currently has no elements. It still carries collection semantics. A link-only `RepresentationModel` is more appropriate when the response's goal is to advertise navigation relations without representing a collection.
 
-Không nên chọn kiểu model chỉ vì response hiện tại có ít trường. Nếu client cần nhận một tài nguyên với thuộc tính như mã, trạng thái hoặc thời điểm tạo, hãy dùng `EntityModel<T>` hoặc một representation tùy chỉnh có trường dữ liệu. Dùng model chỉ có links khi chính các quan hệ hypermedia là thông tin cần trả về.
+Do not choose a model type just because the current response has few fields. If the client needs to receive a resource with attributes such as an ID, status, or creation timestamp, use `EntityModel<T>` or a custom representation with data fields. Use a link-only model when the hypermedia relations themselves are the information to be returned.
 
-## 3. Tạo model chỉ chứa links
+## 3. Creating a link-only model
 
-Có thể tạo một lớp con của `RepresentationModel` để đặt tên rõ ràng cho loại response. Lớp này không khai báo trường dữ liệu domain:
+You can create a subclass of `RepresentationModel` to give a clear name to the response type. This class declares no domain data fields:
 
 ```java
 import org.springframework.hateoas.RepresentationModel;
@@ -78,9 +78,9 @@ public class OrderNavigationModel
 }
 ```
 
-Tham số generic là kiểu của chính lớp con. Cách khai báo này cho phép các phương thức fluent của `RepresentationModel`, chẳng hạn `add(...)`, trả về đúng kiểu model cụ thể.
+The generic parameter is the type of the subclass itself. This declaration allows fluent methods of `RepresentationModel`, such as `add(...)`, to return the exact concrete model type.
 
-Assembler chịu trách nhiệm tạo các liên kết cho model:
+An assembler is responsible for creating the links for the model:
 
 ```java
 import java.util.UUID;
@@ -110,19 +110,19 @@ public class OrderNavigationAssembler {
 }
 ```
 
-Trong ví dụ, model có ba liên kết:
+In the example, the model has three links:
 
-- `self` trỏ đến endpoint đang trả về navigation model.
-- `order` trỏ đến tài nguyên đơn hàng cụ thể.
-- `orders` trỏ đến collection đơn hàng.
+- `self` points to the endpoint returning the navigation model.
+- `order` points to the specific order resource.
+- `orders` points to the order collection.
 
-Các phương thức `getNavigation`, `getOrder` và `getOrders` là mapping của controller. `methodOn` cho Spring HATEOAS thông tin về phương thức đích để xây URL theo mapping, thay vì phải tự ghép chuỗi đường dẫn.
+The `getNavigation`, `getOrder`, and `getOrders` methods are controller mappings. `methodOn` provides Spring HATEOAS with metadata about the target method to build URLs from mappings rather than manually concatenating path strings.
 
-Import `WebMvcLinkBuilder` trong ví dụ chỉ cần thiết khi dùng Spring MVC. Với ứng dụng WebFlux, hãy sử dụng API link builder phù hợp với stack WebFlux.
+Importing `WebMvcLinkBuilder` in the example is only needed when using Spring MVC. For WebFlux applications, use the link builder API appropriate for the WebFlux stack.
 
-## 4. Trả model từ controller
+## 4. Returning the model from a controller
 
-Controller có thể trả model điều hướng như một response bình thường:
+A controller can return the navigation model as a normal response:
 
 ```java
 @RestController
@@ -164,9 +164,9 @@ public class OrderController {
 }
 ```
 
-Đoạn controller minh họa cách tách endpoint navigation khỏi endpoint trả dữ liệu đơn hàng. Lời gọi `getRequired(id)` xác nhận đơn hàng tồn tại trước khi công bố các liên kết. Trong ứng dụng thực tế, việc kiểm tra quyền truy cập cũng cần được thực hiện theo chính sách của endpoint.
+The controller snippet illustrates separating the navigation endpoint from the endpoint that returns order data. The `getRequired(id)` call confirms the order exists before advertising links. In a real application, access permission checks must also be performed according to the endpoint's policy.
 
-Các import chính cho controller gồm:
+The main imports for the controller include:
 
 ```java
 import java.util.UUID;
@@ -180,20 +180,20 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 ```
 
-Ví dụ rút gọn giả định ứng dụng đã có `OrderService`, `OrderModelAssembler` và phương thức tạo collection model. Trong dự án thực tế, giữ mỗi endpoint tập trung vào việc gọi service và assembler tương ứng; không đưa logic truy vấn phức tạp vào model.
+The abbreviated example assumes the application already has `OrderService`, `OrderModelAssembler`, and a method to create the collection model. In a real project, keep each endpoint focused on calling the corresponding service and assembler; do not put complex query logic into the model.
 
-## 5. Biểu diễn bằng HAL
+## 5. Representing with HAL
 
-Khi endpoint trả về `OrderNavigationModel` và client yêu cầu HAL, Spring HATEOAS tuần tự hóa các liên kết vào thuộc tính `_links`.
+When an endpoint returns `OrderNavigationModel` and the client requests HAL, Spring HATEOAS serializes the links into the `_links` property.
 
-Client có thể gửi:
+A client can send:
 
 ```http
 GET /orders/42/navigation HTTP/1.1
 Accept: application/hal+json
 ```
 
-Response minh họa:
+Sample response:
 
 ```http
 HTTP/1.1 200 OK
@@ -216,9 +216,9 @@ Content-Type: application/hal+json
 }
 ```
 
-Response không có trường `id`, `status` hoặc các thuộc tính khác của đơn hàng. Client sử dụng relation để xác định liên kết nào cần đi theo. Relation chuẩn như `self` giúp mô tả quan hệ phổ biến; relation nghiệp vụ như `order` cần có ý nghĩa ổn định và được client hiểu.
+The response has no `id`, `status`, or other order properties. The client uses relations to determine which link to follow. Standard relations like `self` describe common relationships; domain relations like `order` need stable semantics understood by clients.
 
-Để response được tuần tự hóa đúng định dạng, ứng dụng Spring Boot thường thêm dependency:
+For the response to be serialized in the proper format, a Spring Boot application typically adds the dependency:
 
 ```groovy
 dependencies {
@@ -226,18 +226,18 @@ dependencies {
 }
 ```
 
-Client nên gửi `Accept` phù hợp và server cần có cấu hình message converter cho media type đó. Nếu endpoint trả model nhưng client yêu cầu một định dạng không được hỗ trợ, việc thương lượng nội dung có thể thất bại với lỗi HTTP 406.
+Clients should send an appropriate `Accept` header, and the server needs message converter configuration for that media type. If an endpoint returns a model but the client requests an unsupported format, content negotiation can fail with HTTP 406.
 
-## 6. Model chỉ có links khác gì HTTP 204?
+## 6. How does a link-only model differ from HTTP 204?
 
-Đây là hai lựa chọn khác nhau về hợp đồng HTTP.
+These are two different HTTP contract choices.
 
-| Trường hợp | Response | Ý nghĩa |
+| Case | Response | Meaning |
 |---|---|---|
-| Trả model chỉ có links | `200 OK` cùng representation HAL | Server trả về một tài liệu hypermedia để client điều hướng |
-| Không trả representation | `204 No Content` | Request thành công và response không có body |
+| Returning a link-only model | `200 OK` with a HAL representation | The server returns a hypermedia document for client navigation |
+| Returning no representation | `204 No Content` | The request succeeded and the response has no body |
 
-Ví dụ endpoint chỉ xác nhận thao tác đã hoàn tất và không cần cung cấp thông tin điều hướng:
+Example of an endpoint that only confirms an operation has completed and does not need to provide navigation info:
 
 ```java
 @DeleteMapping("/{id}")
@@ -247,15 +247,15 @@ public ResponseEntity<Void> deleteOrder(@PathVariable UUID id) {
 }
 ```
 
-Nếu client cần khám phá tài nguyên tiếp theo sau thao tác, có thể trả về một representation chứa links. Nếu không có dữ liệu hay liên kết nào cần trả, `204 No Content` diễn đạt ý định rõ hơn.
+If the client needs to discover the next resources after an operation, you can return a representation containing links. If there is no data or links to return, `204 No Content` expresses the intent more clearly.
 
-Không nên trả `204` rồi kỳ vọng client đọc được `_links` trong body. Theo ngữ nghĩa HTTP, response 204 không mang nội dung response.
+Do not return `204` and expect the client to read `_links` in the body. By HTTP semantics, a 204 response carries no response body.
 
-## 7. Kiểm thử model không có nội dung
+## 7. Testing a model without content
 
-Kiểm thử cần xác nhận response có đúng media type, có các relation dự kiến và không vô tình đưa dữ liệu domain vào payload.
+Tests should verify that the response has the right media type, includes the expected relations, and does not accidentally include domain data in the payload.
 
-Ví dụ với MockMvc:
+Example with MockMvc:
 
 ```java
 mockMvc.perform(get("/orders/{id}/navigation", orderId)
@@ -270,29 +270,28 @@ mockMvc.perform(get("/orders/{id}/navigation", orderId)
     .andExpect(jsonPath("$.status").doesNotExist());
 ```
 
-Nên bổ sung kiểm thử cho các tình huống sau:
+Additional tests should cover these scenarios:
 
-1. Đơn hàng không tồn tại thì endpoint trả về mã lỗi phù hợp, không tạo navigation model cho tài nguyên không hợp lệ.
-2. Người dùng không có quyền truy cập thì server từ chối theo chính sách bảo mật.
-3. Link được tạo theo mapping thực tế và chứa đúng định danh tài nguyên.
-4. Các relation mà client phụ thuộc được giữ ổn định khi controller hoặc cấu trúc nội bộ thay đổi.
-5. Endpoint trả `204` không có body nếu hợp đồng của thao tác quy định không có representation.
+1. If the order does not exist, the endpoint returns an appropriate error code and does not create a navigation model for an invalid resource.
+2. If the user lacks access permission, the server denies the request according to the security policy.
+3. Links are generated from actual mappings and contain the correct resource identifier.
+4. Relations that clients depend on remain stable when controllers or internal structures change.
+5. The endpoint returns `204` with no body if the operation contract specifies no representation.
 
-Kiểm thử các relation và trạng thái HTTP giúp xác nhận hợp đồng hypermedia. Không nên chỉ kiểm tra response là JSON hợp lệ, vì JSON hợp lệ vẫn có thể thiếu link mà client cần.
+Testing relations and HTTP status codes helps verify the hypermedia contract. Do not only check that the response is valid JSON, because valid JSON can still be missing links that clients need.
 
-## 8. Nguyên tắc thiết kế
+## 8. Design principles
 
-Khi dùng model không có nội dung, hãy giữ một số nguyên tắc:
+When using a model without content, keep several principles in mind:
 
-- **Chỉ công bố link có ý nghĩa:** mỗi relation nên dẫn đến một tài nguyên hoặc bước điều hướng mà client có thể sử dụng.
-- **Có link self khi phù hợp:** nếu model đại diện cho một endpoint có thể được truy cập lại, relation `self` giúp client nhận diện chính representation đó.
-- **Không lặp dữ liệu không cần thiết:** nếu client cần thông tin domain, trả model có payload phù hợp thay vì buộc client gọi thêm endpoint chỉ để lấy trường cơ bản.
-- **Giữ relation ổn định:** đổi tên relation có thể phá vỡ logic điều hướng của client.
-- **Bảo vệ endpoint ở server:** việc không công bố link không thay thế kiểm tra xác thực, phân quyền hoặc trạng thái nghiệp vụ ở endpoint đích.
+- **Advertise only meaningful links:** each relation should lead to a resource or navigation step that the client can actually use.
+- **Include a self link when appropriate:** if the model represents an endpoint that can be revisited, the `self` relation helps clients identify that representation itself.
+- **Avoid unnecessary data duplication:** if clients need domain info, return a model with an appropriate payload instead of forcing clients to call an extra endpoint just for basic fields.
+- **Keep relations stable:** renaming a relation can break client navigation logic.
+- **Protect endpoints on the server:** omitting a link does not replace authentication, authorization, or business state checks on the target endpoint.
 
-Model chỉ có links hữu ích cho các response điều hướng, entry point hoặc view siêu dữ liệu hypermedia. Dùng nó có chủ đích giúp API trả đúng thông tin mà client cần và giữ ranh giới rõ ràng giữa dữ liệu tài nguyên với khả năng điều hướng.
+A link-only model is useful for navigation responses, entry points, or hypermedia metadata views. Using it intentionally helps the API return the exact information clients need and preserves a clear boundary between resource data and navigation capabilities.
 
-## Kết luận
+## Conclusion
 
-`RepresentationModel` là nền tảng để tạo representation có hypermedia mà không cần bao một đối tượng domain. Một lớp con không khai báo trường dữ liệu có thể tập trung vào các relation như `self`, `order` và `orders`, sau đó được Spring HATEOAS tuần tự hóa thành response HAL chỉ chứa `_links`. Hãy phân biệt response điều hướng này với `EntityModel`, collection rỗng và HTTP 204, rồi kiểm thử relation, media type và trạng thái HTTP như một phần của hợp đồng API.
-
+`RepresentationModel` is the foundation for creating hypermedia-enabled representations without wrapping a domain object. A subclass that declares no data fields can focus on relations such as `self`, `order`, and `orders`, which Spring HATEOAS then serializes into a HAL response containing only `_links`. Distinguish this navigation response from `EntityModel`, empty collections, and HTTP 204, and test relations, media types, and HTTP statuses as part of the API contract.

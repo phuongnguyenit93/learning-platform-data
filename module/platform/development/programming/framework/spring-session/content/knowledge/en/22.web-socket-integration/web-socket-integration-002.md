@@ -1,55 +1,55 @@
-# Phạm vi tích hợp Spring WebSocket, STOMP và giới hạn với API WebSocket khác
+# Scope of Spring WebSocket, STOMP Integration and Limitations with Other WebSocket APIs
 
-Spring Session có thể phối hợp với kết nối WebSocket để duy trì vòng đời của phiên HTTP và đóng các kết nối còn mở khi phiên kết thúc. Tích hợp có sẵn tập trung vào Spring WebSocket cùng Spring Messaging/STOMP. Trong mô hình này, các thông điệp STOMP đi vào từ client có thể cập nhật thời điểm truy cập cuối của Spring Session; khi session bị hủy hoặc hết hạn, các WebSocket connection gắn với session có thể được đóng.
+Spring Session can coordinate with WebSocket connections to maintain the HTTP session lifecycle and close open connections when the session ends. Built-in integration focuses on Spring WebSocket with Spring Messaging/STOMP. In this model, inbound STOMP messages from the client can update the Spring Session's last-accessed time; when the session is destroyed or expires, the WebSocket connections associated with that session can be closed.
 
-Phạm vi này cần được phân biệt với giao thức WebSocket thuần, JSR-356, RSocket hoặc các API socket do ứng dụng tự quản lý. Một kết nối WebSocket đã nâng cấp từ HTTP không tự động tạo ra request HTTP mới cho mỗi message. Nếu không có cơ chế cập nhật session theo inbound message, một kết nối vẫn đang mở có thể đi cùng một `HttpSession` đã hết hạn. Bài học này giải thích mô hình Spring WebSocket/STOMP, cách bật tích hợp, các thành phần tự động được đăng ký và giới hạn khi dùng API khác.
+This scope should be distinguished from raw WebSocket protocol, JSR-356, RSocket, or custom socket APIs managed directly by the application. A WebSocket connection upgraded from HTTP does not automatically create a new HTTP request for each message. Without a mechanism to update the session based on inbound messages, an open connection can end up paired with an expired `HttpSession`. This lesson explains the Spring WebSocket/STOMP model, how to enable the integration, the automatically registered components, and the limitations when using other APIs.
 
-## 1. WebSocket, STOMP và Spring Session giải quyết các lớp khác nhau
+## 1. WebSocket, STOMP, and Spring Session Address Different Layers
 
-Ba thành phần có vai trò riêng:
+The components have distinct roles:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| WebSocket | Cung cấp kênh giao tiếp hai chiều lâu dài giữa client và server sau HTTP handshake |
-| STOMP | Định nghĩa frame và semantics messaging như `CONNECT`, `SUBSCRIBE`, `SEND` và `DISCONNECT` |
-| Spring WebSocket/Spring Messaging | Tích hợp WebSocket với handler, message channel, message broker và các abstraction của Spring |
-| Spring Session | Lưu và quản lý vòng đời `HttpSession` trong kho như Redis hoặc JDBC |
+| WebSocket | Provides a long-lived bidirectional communication channel between client and server after the HTTP handshake |
+| STOMP | Defines frames and messaging semantics such as `CONNECT`, `SUBSCRIBE`, `SEND`, and `DISCONNECT` |
+| Spring WebSocket/Spring Messaging | Integrates WebSocket with handlers, message channels, message brokers, and Spring abstractions |
+| Spring Session | Stores and manages the `HttpSession` lifecycle in a repository such as Redis or JDBC |
 
-WebSocket không bắt buộc phải dùng STOMP. Một ứng dụng có thể gửi text hoặc binary frame theo giao thức riêng. STOMP là một giao thức ứng dụng có thể chạy trên WebSocket; Spring cung cấp message broker support để route các frame đến `@MessageMapping` handler hoặc broker.
+WebSocket does not require STOMP. An application can send text or binary frames using a custom protocol. STOMP is an application protocol that can run over WebSocket; Spring provides message broker support to route frames to `@MessageMapping` handlers or a broker.
 
-Spring Session không thay thế WebSocket transport và cũng không phải message broker. Nó kết nối vòng đời session HTTP với hạ tầng Spring WebSocket để session timeout, hoạt động người dùng và đóng kết nối được phối hợp tốt hơn.
+Spring Session does not replace the WebSocket transport and is not a message broker. It bridges the HTTP session lifecycle with the Spring WebSocket infrastructure so that session timeouts, user activity, and connection closing are better coordinated.
 
-## 2. Vì sao kết nối WebSocket cần tích hợp session riêng?
+## 2. Why Do WebSocket Connections Need Separate Session Integration?
 
-Trong HTTP thông thường, mỗi request có thể mang session cookie. Spring Session đọc session từ repository, xử lý request rồi cập nhật `lastAccessedTime` khi request sử dụng session.
+In standard HTTP, each request can carry a session cookie. Spring Session reads the session from the repository, processes the request, and updates `lastAccessedTime` when the request uses the session.
 
-Sau WebSocket handshake, kết nối được nâng cấp. Các message tiếp theo được truyền trên cùng socket; chúng không phải các HTTP request mới mang cookie session như trước. Vì vậy, chỉ dựa vào hoạt động WebSocket không tự động làm mới thời điểm truy cập cuối của `HttpSession`.
+After the WebSocket handshake, the connection is upgraded. Subsequent messages are transmitted over the same socket; they are not new HTTP requests carrying the session cookie as before. Therefore, relying solely on WebSocket activity does not automatically refresh the `HttpSession` last-accessed time.
 
-Nếu ứng dụng không cập nhật session theo hoạt động inbound:
-- Người dùng vẫn gửi message qua socket nhưng session có thể hết hạn do idle timeout.
-- Session hết hạn nhưng socket vẫn còn mở trong một khoảng thời gian chờ sự kiện cleanup.
-- Một kết nối cũ có thể tiếp tục nhận dữ liệu nếu ứng dụng không kiểm tra trạng thái và không đóng socket.
-- Trạng thái đăng nhập giữa HTTP endpoint và WebSocket endpoint có thể không nhất quán.
+If the application does not update the session on inbound activity:
+- The user keeps sending messages over the socket, yet the session can expire due to idle timeout.
+- The session expires while the socket remains open for some time waiting for cleanup events.
+- An old connection might continue receiving data if the application does not check state and close the socket.
+- Login state between HTTP endpoints and WebSocket endpoints can become inconsistent.
 
-Tích hợp Spring Session WebSocket xử lý hai việc chính: cập nhật session khi có message từ client đi vào và đóng WebSocket connection khi Spring Session tương ứng bị kết thúc.
+Spring Session WebSocket integration handles two main tasks: updating the session when inbound messages arrive from the client and closing the WebSocket connection when the corresponding Spring Session terminates.
 
-## 3. Phạm vi hỗ trợ chính thức: Spring WebSocket và STOMP
+## 3. Official Support Scope: Spring WebSocket and STOMP
 
-Tích hợp WebSocket của Spring Session hoạt động với Spring WebSocket support. Cấu hình tự động được cung cấp qua `AbstractSessionWebSocketMessageBrokerConfigurer`, một lớp cơ sở triển khai `WebSocketMessageBrokerConfigurer` dành cho message broker/STOMP.
+Spring Session's WebSocket integration works with Spring WebSocket support. Automatic configuration is provided through `AbstractSessionWebSocketMessageBrokerConfigurer`, a base class implementing `WebSocketMessageBrokerConfigurer` for message broker/STOMP setups.
 
-Cấu hình này bổ sung các hook vào:
-- STOMP endpoint handshake.
-- Inbound message channel.
-- WebSocket transport handler.
-- Listener theo dõi quan hệ giữa Spring Session ID và WebSocket connection.
+This configuration adds hooks into:
+- The STOMP endpoint handshake.
+- The inbound message channel.
+- The WebSocket transport handler.
+- A listener tracking the relationship between the Spring Session ID and WebSocket connections.
 
-Vì vậy, đường tích hợp có sẵn phù hợp với ứng dụng dùng `@EnableWebSocketMessageBroker`, `StompEndpointRegistry` và `MessageBrokerRegistry`.
+Therefore, the built-in integration path fits applications using `@EnableWebSocketMessageBroker`, `StompEndpointRegistry`, and `MessageBrokerRegistry`.
 
-Spring Session không cung cấp cùng cơ chế tự động cho mọi API có tên WebSocket. Đặc biệt, tài liệu Spring Session nêu rõ tích hợp này không áp dụng trực tiếp cho JSR-356 vì API đó không có hook tương ứng để chặn các inbound WebSocket message theo cách mà tích hợp cần.
+Spring Session does not provide the same automatic mechanism for every API named WebSocket. In particular, the Spring Session documentation explicitly states that this integration does not apply directly to JSR-356 because that API lacks the corresponding hook to intercept inbound WebSocket messages in the way the integration requires.
 
-## 4. Cấu hình Spring WebSocket với STOMP
+## 4. Configuring Spring WebSocket with STOMP
 
-Một cấu hình Spring WebSocket/STOMP thông thường triển khai `WebSocketMessageBrokerConfigurer`:
+A typical Spring WebSocket/STOMP configuration implements `WebSocketMessageBrokerConfigurer`:
 
 ```java
 @Configuration
@@ -69,7 +69,7 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
 }
 ```
 
-Để bổ sung Spring Session WebSocket support, thay việc triển khai trực tiếp interface bằng lớp cơ sở chuyên dụng:
+To add Spring Session WebSocket support, replace directly implementing the interface with extending the specialized base class:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -99,32 +99,32 @@ public class WebSocketConfig
 }
 ```
 
-Hai thay đổi quan trọng:
-1. Kế thừa `AbstractSessionWebSocketMessageBrokerConfigurer<Session>` thay vì tự triển khai `WebSocketMessageBrokerConfigurer`.
-2. Đổi method đăng ký endpoint từ `registerStompEndpoints` thành `configureStompEndpoints`.
+Two important changes:
+1. Extend `AbstractSessionWebSocketMessageBrokerConfigurer<Session>` instead of implementing `WebSocketMessageBrokerConfigurer` directly.
+2. Change the endpoint registration method from `registerStompEndpoints` to `configureStompEndpoints`.
 
-Lớp cơ sở gọi và bổ sung các hook cần thiết cho Spring Session. Cấu hình lưu session bằng Redis/JDBC vẫn phải được thiết lập riêng; lớp này không tự tạo kho session.
+The base class invokes and adds the necessary hooks for Spring Session. Session storage configuration with Redis/JDBC still must be configured separately; this class does not create a session repository on its own.
 
-## 5. Các thành phần Spring Session tự đăng ký
+## 5. Components Automatically Registered by Spring Session
 
-`AbstractSessionWebSocketMessageBrokerConfigurer` thực hiện một số cấu hình phía sau:
+`AbstractSessionWebSocketMessageBrokerConfigurer` performs several configurations behind the scenes:
 
-| Thành phần | Nơi được tích hợp | Mục đích |
+| Component | Where it is integrated | Purpose |
 |---|---|---|
-| `SessionRepositoryMessageInterceptor` | Handshake interceptor của STOMP endpoint | Đưa Spring Session vào thuộc tính của WebSocket session để có thể cập nhật last access |
-| `SessionRepositoryMessageInterceptor` | Inbound `ChannelInterceptor` | Cập nhật thời điểm truy cập cuối khi client gửi message |
-| `WebSocketConnectHandlerDecoratorFactory` | WebSocket transport handler | Tạo sự kiện kết nối chứa WebSocket session |
-| `WebSocketRegistryListener` | Spring application context | Theo dõi quan hệ giữa Spring Session ID và WebSocket connections để đóng socket khi session kết thúc |
+| `SessionRepositoryMessageInterceptor` | STOMP endpoint handshake interceptor | Places the Spring Session into the WebSocket session attributes so last access can be updated |
+| `SessionRepositoryMessageInterceptor` | Inbound `ChannelInterceptor` | Updates the last-accessed time when the client sends messages |
+| `WebSocketConnectHandlerDecoratorFactory` | WebSocket transport handler | Generates connection events containing the WebSocket session |
+| `WebSocketRegistryListener` | Spring application context | Tracks the relationship between Spring Session IDs and WebSocket connections to close sockets when a session ends |
 
-Nhờ các thành phần này, ứng dụng không cần tự viết interceptor chỉ để lưu session vào handshake properties hoặc tự duy trì map session ID đến socket trong trường hợp STOMP được cấu hình qua lớp cơ sở.
+Thanks to these components, the application does not need to write custom interceptors just to store the session in handshake properties or manually maintain a session-ID-to-socket map when STOMP is configured via the base class.
 
-Không đăng ký thủ công một bộ interceptor hoặc listener thứ hai làm cùng việc nếu chưa kiểm tra cấu hình tự động. Việc đăng ký trùng có thể gây cập nhật session nhiều lần, listener xử lý lặp hoặc khó chẩn đoán vòng đời kết nối.
+Do not manually register a second set of interceptors or listeners doing the same job without checking the automatic configuration first. Duplicate registration can cause multiple session updates, repeated listener execution, or hard-to-diagnose connection lifecycle issues.
 
-## 6. Inbound message cập nhật thời điểm truy cập cuối
+## 6. Inbound Messages Update the Last-Accessed Time
 
-`SessionRepositoryMessageInterceptor` được gắn vào inbound channel. Khi một message từ client đi vào hệ thống, interceptor có thể cập nhật `lastAccessedTime` của Spring Session liên quan.
+`SessionRepositoryMessageInterceptor` is attached to the inbound channel. When a message from the client enters the system, the interceptor can update the `lastAccessedTime` of the associated Spring Session.
 
-Luồng khái quát:
+Overview flow:
 
 ```mermaid
 sequenceDiagram
@@ -144,54 +144,54 @@ sequenceDiagram
     W-->>C: Message processing/response
 ```
 
-Chỉ hoạt động từ client đi vào được xem là tín hiệu activity để gia hạn idle session. Message server gửi xuống client hoặc dữ liệu client nhận được không chứng minh người dùng đang hoạt động, nên không làm mới session theo cùng cơ chế.
+Only inbound activity from the client is treated as an activity signal to extend an idle session. Messages pushed by the server to the client or data received by the client do not prove the user is active, so they do not refresh the session under the same mechanism.
 
-Điểm này quan trọng với chat, dashboard và notification. Một người dùng có thể mở trang nhận thông báo liên tục nhưng không gửi bất kỳ message nào. Nếu không có hoạt động inbound, session vẫn có thể hết hạn theo idle timeout dù socket còn mở.
+This point matters for chat, dashboards, and notifications. A user may keep a page open receiving continuous notifications without sending any messages. Without inbound activity, the session can still expire according to the idle timeout even though the socket remains open.
 
-## 7. STOMP heartbeat không đồng nghĩa với hoạt động nghiệp vụ
+## 7. STOMP Heartbeats Do Not Equal Business Activity
 
-STOMP có thể hỗ trợ heartbeat giữa client và server để phát hiện kết nối chết hoặc duy trì trạng thái transport. Heartbeat và message nghiệp vụ có mục tiêu khác nhau:
+STOMP can support heartbeats between client and server to detect dead connections or maintain transport state. Heartbeats and business messages serve different goals:
 
-- Heartbeat kiểm tra tính sống của kết nối.
-- Inbound message từ người dùng thể hiện hoạt động ứng dụng.
-- HTTP session timeout xác định thời gian không có hoạt động được repository ghi nhận.
+- Heartbeats check connection liveness.
+- Inbound messages from the user represent application activity.
+- HTTP session timeout determines the period of inactivity recorded by the repository.
 
-Không nên giả định mọi heartbeat đều được tính là hoạt động người dùng và tự động gia hạn `HttpSession`. Hãy kiểm tra loại frame được đưa qua inbound channel trong phiên bản và cấu hình cụ thể. Nếu sản phẩm cần duy trì session trong lúc người dùng không tương tác, phải định nghĩa chính sách rõ ràng, ví dụ client gửi một application-level activity message có xác thực và giới hạn tần suất.
+Do not assume every heartbeat counts as user activity and automatically extends `HttpSession`. Check which frame types pass through the inbound channel in your specific version and configuration. If the product needs to keep the session alive while the user is not interacting, define an explicit policy, such as the client sending an authenticated, rate-limited application-level activity message.
 
-Không dùng heartbeat để gia hạn session vô hạn. Điều đó có thể khiến phiên đăng nhập tồn tại mãi chỉ vì tab trình duyệt vẫn mở, trái với yêu cầu idle timeout. Nếu cần absolute lifetime, hãy triển khai giới hạn tuyệt đối riêng bên cạnh idle timeout.
+Do not use heartbeats to extend a session indefinitely. That can keep a login session alive forever just because a browser tab stays open, violating idle timeout requirements. If an absolute lifetime is needed, implement a separate absolute limit alongside the idle timeout.
 
-## 8. Khi Spring Session kết thúc, WebSocket connection được đóng
+## 8. When a Spring Session Ends, WebSocket Connections Are Closed
 
-Spring Session WebSocket integration theo dõi những socket được mở trong một HTTP session. `WebSocketRegistryListener` duy trì quan hệ giữa session ID và WebSocket connections tương ứng.
+Spring Session WebSocket integration tracks sockets opened within an HTTP session. `WebSocketRegistryListener` maintains the relationship between the session ID and the corresponding WebSocket connections.
 
-Khi Spring Session bị kết thúc, ví dụ:
-- Người dùng logout và session bị invalidate.
-- Session hết hạn.
-- Quản trị viên xóa session.
-- Session bị thu hồi bởi chính sách bảo mật.
+When a Spring Session terminates, for example:
+- The user logs out and the session is invalidated.
+- The session expires.
+- An administrator deletes the session.
+- The session is revoked by a security policy.
 
-listener có thể tìm các WebSocket connection liên quan và đóng chúng. Điều này ngăn socket tồn tại vô thời hạn sau khi danh tính HTTP session không còn hợp lệ.
+the listener can look up the associated WebSocket connections and close them. This prevents sockets from lingering indefinitely after the HTTP session identity is no longer valid.
 
-Việc đóng socket không thay thế authorization ở tầng message. Handler vẫn phải kiểm tra quyền trên destination và dữ liệu mỗi khi xử lý thao tác nhạy cảm. Một message đã được xếp hàng hoặc đang xử lý đúng lúc session bị thu hồi cần có chính sách xử lý rõ ràng.
+Closing the socket does not replace authorization at the message layer. Handlers must still check permissions on destinations and data whenever processing sensitive operations. A message already queued or in progress at the exact moment the session is revoked needs a clear handling policy.
 
-## 9. Thời điểm đóng socket phụ thuộc vào việc phát hiện session hết hạn
+## 9. Socket Close Timing Depends on Detecting Session Expiration
 
-Session hết hạn về mặt logic và dữ liệu vật lý bị dọn khỏi Redis/JDBC không nhất thiết xảy ra đúng cùng một thời điểm. Các repository có thể dùng TTL, keyspace notifications hoặc cleanup task để phát hiện expiration.
+Logical session expiration and physical data cleanup from Redis/JDBC do not necessarily occur at the exact same instant. Repositories may use TTL, keyspace notifications, or cleanup tasks to detect expiration.
 
-Vì vậy, WebSocket connection có thể được đóng sau khi sự kiện session destruction được phát và listener xử lý, thay vì đúng mili giây session timeout đạt ngưỡng. Tài liệu Spring Session minh họa trường hợp Redis notification có thể đến trễ và cleanup task định kỳ giúp đóng socket trong khoảng thời gian hợp lý.
+Therefore, a WebSocket connection may be closed after the session destruction event is emitted and processed by the listener, rather than at the exact millisecond the session timeout threshold is reached. The Spring Session documentation notes that Redis notifications may arrive with a delay and periodic cleanup tasks help close sockets within a reasonable window.
 
-Không xem độ trễ event là bằng chứng session còn hợp lệ. Mọi thao tác nhạy cảm vẫn phải xác thực trạng thái và quyền; đóng socket là biện pháp đồng bộ vòng đời transport sau khi session kết thúc.
+Do not treat event delay as proof that the session is still valid. All sensitive operations must still verify state and permissions; closing the socket is a transport lifecycle synchronization measure after the session ends.
 
-Với repository và môi trường khác nhau, cần kiểm tra:
-- Cơ chế phát session expiration/deletion event.
-- Cấu hình notification của datastore.
-- Lịch cleanup và scheduler có hoạt động không.
-- Listener có nhận sự kiện ở node đang giữ WebSocket connection không.
-- Ứng dụng có ghi nhận lỗi khi đóng socket hay không.
+Across different repositories and environments, check:
+- The mechanism for publishing session expiration/deletion events.
+- Datastore notification configuration.
+- Cleanup schedule and whether the scheduler is running.
+- Whether the listener receives events on the node holding the WebSocket connection.
+- Whether the application logs errors when closing sockets.
 
-## 10. SockJS là fallback của Spring WebSocket/STOMP
+## 10. SockJS Is a Fallback for Spring WebSocket/STOMP
 
-SockJS cung cấp các transport dự phòng khi môi trường client hoặc proxy không hỗ trợ WebSocket trực tiếp. Trong Spring, endpoint STOMP có thể đăng ký như sau:
+SockJS provides fallback transports when the client environment or proxy does not support WebSocket directly. In Spring, a STOMP endpoint can be registered as follows:
 
 ```java
 @Override
@@ -202,205 +202,205 @@ protected void configureStompEndpoints(StompEndpointRegistry registry) {
 }
 ```
 
-Khi dùng lớp cơ sở Spring Session, `SessionRepositoryMessageInterceptor` được thêm tự động vào các STOMP endpoint đã đăng ký, bao gồm cấu hình SockJS tương ứng.
+When using the Spring Session base class, `SessionRepositoryMessageInterceptor` is automatically added to the registered STOMP endpoints, including the corresponding SockJS configuration.
 
-SockJS không phải một repository session khác và cũng không phải giao thức thay thế STOMP ở tầng message. Nó cung cấp phương án transport/fallback cho kết nối đến cùng endpoint messaging. Các giới hạn về session activity và lifecycle vẫn cần được hiểu theo luồng inbound/outbound của Spring Messaging.
+SockJS is neither a different session repository nor a replacement for STOMP at the message layer. It provides transport/fallback options for connecting to the same messaging endpoint. The limitations regarding session activity and lifecycle still need to be understood in terms of Spring Messaging's inbound/outbound flow.
 
-Cần cấu hình allowed origins theo domain thực tế. Không dùng wildcard rộng cho endpoint có cookie authentication nếu không có lý do và chính sách bảo vệ phù hợp.
+Configure allowed origins according to actual domains. Do not use a broad wildcard for endpoints with cookie authentication without a valid reason and appropriate protection policies.
 
-## 11. HTTP handshake và danh tính người dùng
+## 11. HTTP Handshake and User Identity
 
-WebSocket handshake bắt đầu bằng HTTP request. Với ứng dụng dùng cookie session, trình duyệt gửi session cookie trong handshake request theo chính sách cookie và same-site phù hợp.
+A WebSocket handshake begins with an HTTP request. For applications using session cookies, the browser sends the session cookie in the handshake request according to the appropriate cookie and SameSite policies.
 
-Nếu HTTP request đã được Spring Security xác thực, Spring WebSocket có thể gắn `Principal` của request vào `WebSocketSession`. Khi dùng STOMP, danh tính này được sử dụng làm user của message session. Điều đó giúp `@MessageMapping` handler biết người gửi là ai mà không cần tin một username do client tự khai báo trong payload.
+If the HTTP request has been authenticated by Spring Security, Spring WebSocket can attach the request's `Principal` to the `WebSocketSession`. When using STOMP, this identity is used as the user of the message session. This lets `@MessageMapping` handlers know who the sender is without trusting a client-declared username in the payload.
 
-Các nguyên tắc:
-- Xác thực HTTP handshake như các endpoint được bảo vệ khác.
-- Chỉ cho phép origin phù hợp với ứng dụng.
-- Không tin trường `userId` hoặc `role` do client gửi trong message.
-- Dùng `Principal` đã được server xác thực để xác định chủ thể.
-- Kiểm tra quyền cho từng destination và từng thao tác dữ liệu.
-- Không coi việc WebSocket handshake thành công là quyền truy cập mọi topic/queue.
+Guidelines:
+- Authenticate the HTTP handshake just like other protected endpoints.
+- Only allow origins appropriate for the application.
+- Do not trust `userId` or `role` fields sent by the client in messages.
+- Use the server-authenticated `Principal` to identify the subject.
+- Check permissions for each destination and each data operation.
+- Do not treat a successful WebSocket handshake as permission to access every topic/queue.
 
-Nếu dùng token thay cookie, cần thiết kế cách truyền và xác minh token ở handshake hoặc STOMP CONNECT theo API hỗ trợ; không giả định browser WebSocket constructor cho phép tùy ý thêm HTTP Authorization header như một HTTP client thông thường.
+If using tokens instead of cookies, design how the token is passed and verified at the handshake or STOMP `CONNECT` according to supported APIs; do not assume the browser `WebSocket` constructor allows arbitrarily adding an HTTP `Authorization` header like a standard HTTP client.
 
-## 12. Spring Security và bảo vệ STOMP message
+## 12. Spring Security and Protecting STOMP Messages
 
-Spring Security có thể bảo vệ message inbound của STOMP thông qua cấu hình message security. Các quy tắc nên giới hạn:
-- Ai được phép gửi đến application destination như `/app/**`.
-- Ai được phép subscribe topic công khai.
-- Ai chỉ được nhận queue riêng của mình.
-- Những message nào yêu cầu role hoặc authority cụ thể.
-- Những thao tác nào cần kiểm tra quyền sở hữu dữ liệu.
+Spring Security can protect inbound STOMP messages through message security configuration. Rules should restrict:
+- Who is allowed to send to application destinations such as `/app/**`.
+- Who is allowed to subscribe to public topics.
+- Who may only receive their own private queues.
+- Which messages require specific roles or authorities.
+- Which operations require data ownership checks.
 
-Ví dụ khái quát với message security:
+Conceptual example with message security:
 
 ```java
 @Configuration
 @EnableWebSocketSecurity
 public class WebSocketSecurityConfiguration {
 
-    // Khai báo AuthorizationManager<Message<?>> theo
-    // destination và loại message của ứng dụng.
+    // Declare AuthorizationManager<Message<?>> according to
+    // the application's destinations and message types.
 }
 ```
 
-Đây là ví dụ khung; các matcher và authorization rule cần được định nghĩa theo phiên bản Spring Security cùng cấu trúc destination của ứng dụng. Với STOMP over WebSocket dùng cookie session, Spring Security thường yêu cầu CSRF token trong frame `CONNECT` theo cấu hình bảo mật mặc định. Client cần lấy token và gửi đúng header native theo quy tắc đã cấu hình.
+This is a skeleton example; matchers and authorization rules must be defined according to your Spring Security version and the application's destination structure. For STOMP over WebSocket using session cookies, Spring Security typically requires a CSRF token in the `CONNECT` frame under the default security configuration. The client needs to obtain the token and send the proper native header according to the configured rules.
 
-Không tắt CSRF cho toàn bộ WebSocket chỉ để làm cho kết nối hoạt động. Nếu cần thay đổi chính sách, phải giới hạn chính xác endpoint, origin và loại message được miễn trừ, đồng thời kiểm thử tấn công cross-site WebSocket hijacking.
+Do not disable CSRF for all of WebSocket just to make the connection work. If the policy needs adjustment, strictly scope the exempted endpoints, origins, and message types, and test against cross-site WebSocket hijacking attacks.
 
-## 13. Phân biệt WebSocket transport timeout và HttpSession timeout
+## 13. Distinguishing WebSocket Transport Timeout and HttpSession Timeout
 
-Hai thời hạn này độc lập:
+These two timeouts are independent:
 
-| Thời hạn | Điều khiển | Hết hạn dẫn đến |
+| Timeout | Controlled by | Expiration leads to |
 |---|---|---|
-| HTTP session idle timeout | `maxInactiveInterval` và activity được repository ghi nhận | Session không còn hợp lệ; Spring Session phát sự kiện khi phát hiện kết thúc |
-| WebSocket transport idle/connection timeout | Cấu hình transport, proxy hoặc server | Kết nối socket bị đóng |
-| STOMP heartbeat | Cấu hình heartbeat client/server | Phát hiện peer không phản hồi hoặc giữ kết nối transport |
-| Absolute login lifetime | Chính sách bảo mật do ứng dụng triển khai | Buộc xác thực lại dù session vẫn có activity |
+| HTTP session idle timeout | `maxInactiveInterval` and activity recorded by the repository | Session is no longer valid; Spring Session publishes an event when termination is detected |
+| WebSocket transport idle/connection timeout | Transport, proxy, or server configuration | Socket connection is closed |
+| STOMP heartbeat | Client/server heartbeat configuration | Detecting an unresponsive peer or keeping the transport connection alive |
+| Absolute login lifetime | Security policy implemented by the application | Forcing re-authentication even if the session still has activity |
 
-Một WebSocket connection còn sống không có nghĩa session còn hợp lệ. Ngược lại, session còn hợp lệ không đảm bảo socket không bị proxy hoặc network đóng.
+A live WebSocket connection does not mean the session is still valid. Conversely, a valid session does not guarantee the socket has not been closed by a proxy or the network.
 
-Hãy chọn các giá trị phù hợp và kiểm thử tương tác giữa chúng. Ví dụ, nếu WebSocket transport timeout ngắn hơn HTTP session timeout, người dùng có thể cần reconnect nhưng vẫn được xác thực qua session cookie. Nếu session timeout ngắn hơn thời gian người dùng giữ tab mở mà không gửi inbound message, socket sẽ bị đóng khi session kết thúc.
+Choose appropriate values and test the interaction between them. For example, if the WebSocket transport timeout is shorter than the HTTP session timeout, the user may need to reconnect while still authenticated via the session cookie. If the session timeout is shorter than the duration the user keeps a tab open without sending inbound messages, the socket will be closed when the session ends.
 
-## 14. Spring Session WebSocket không tự phân phối socket giữa các node
+## 14. Spring Session WebSocket Does Not Automatically Distribute Sockets Across Nodes
 
-Spring Session có thể chia sẻ `HttpSession` qua Redis hoặc JDBC, nhưng WebSocket connection là kết nối TCP đang kết thúc tại instance đã nhận handshake. Chia sẻ session không tự chuyển socket sang node khác và không tự làm message broker trở thành cluster.
+Spring Session can share `HttpSession` via Redis or JDBC, but a WebSocket connection is a TCP connection terminating on the instance that received the handshake. Sharing sessions does not automatically move sockets to another node and does not turn a message broker into a cluster.
 
-Trong hệ thống nhiều instance:
-- Load balancer định tuyến handshake đến một node.
-- Socket tiếp tục gắn với node đó cho đến khi đóng hoặc mất kết nối.
-- Node cần quản lý local WebSocket connection và session ID tương ứng.
-- Spring Session repository cung cấp session state dùng chung.
-- Broker có thể là simple broker cục bộ hoặc external broker relay; cách phân phối message cần được thiết kế riêng.
+In a multi-instance system:
+- The load balancer routes the handshake to one node.
+- The socket stays attached to that node until closed or disconnected.
+- The node must manage local WebSocket connections and their corresponding session IDs.
+- The Spring Session repository provides shared session state.
+- The broker may be a local simple broker or an external broker relay; message distribution must be designed separately.
 
-Khi session bị destroy, node đang giữ socket cần nhận được sự kiện phù hợp để đóng kết nối. Nếu repository phát event qua Redis pub/sub hoặc cơ chế khác, cần xác minh event được chuyển đến tất cả instance cần xử lý. Chỉ cấu hình cùng Redis session namespace không tự chứng minh socket trên mọi node sẽ đóng đúng lúc.
+When a session is destroyed, the node holding the socket needs to receive the appropriate event to close the connection. If the repository emits events via Redis pub/sub or another mechanism, verify that events are delivered to every instance that needs to handle them. Merely configuring the same Redis session namespace does not prove that sockets on all nodes will close on time.
 
-Sticky session có thể giảm số lần reconnect hoặc giúp vận hành một số broker cục bộ, nhưng không thay thế kho session dùng chung và không bảo đảm failover socket. Khi node chết, client thường phải reconnect và handshake lại.
+Sticky sessions can reduce reconnects or help operate some local brokers, but they do not replace a shared session store and do not guarantee socket failover. When a node dies, clients usually must reconnect and perform the handshake again.
 
-## 15. Giới hạn với raw Spring WebSocketHandler
+## 15. Limitations with Raw Spring WebSocketHandler
 
-Spring Framework cung cấp API thấp hơn như `WebSocketHandler` để xử lý frame trực tiếp mà không dùng STOMP message broker. Handshake vẫn có thể dùng HTTP session và `Principal` theo cơ chế Spring WebSocket chuẩn.
+Spring Framework provides lower-level APIs such as `WebSocketHandler` to handle frames directly without using a STOMP message broker. The handshake can still use the HTTP session and `Principal` via standard Spring WebSocket mechanisms.
 
-Tuy nhiên, `AbstractSessionWebSocketMessageBrokerConfigurer` là lớp tích hợp cho message broker/STOMP. Nếu chỉ đăng ký raw `WebSocketHandler`, không nên giả định các interceptor inbound và registry listener được cấu hình tự động như với STOMP configurer.
+However, `AbstractSessionWebSocketMessageBrokerConfigurer` is the integration class for message broker/STOMP setups. If you only register a raw `WebSocketHandler`, do not assume inbound interceptors and the registry listener are configured automatically as with the STOMP configurer.
 
-Nếu cần raw handler, ứng dụng phải thiết kế các hook tương ứng:
-- Lấy session HTTP trong handshake bằng interceptor phù hợp.
-- Lưu liên kết giữa session ID và WebSocket connection.
-- Cập nhật `lastAccessedTime` khi nhận frame inbound theo chính sách.
-- Nghe session destruction event và đóng socket liên quan.
-- Dọn map connection khi socket đóng hoặc session bị hủy.
-- Kiểm thử reconnect, timeout, logout và race khi session hết hạn.
+If a raw handler is required, the application must design the corresponding hooks:
+- Retrieve the HTTP session during the handshake using an appropriate interceptor.
+- Store the link between the session ID and the WebSocket connection.
+- Update `lastAccessedTime` when receiving inbound frames per policy.
+- Listen for session destruction events and close associated sockets.
+- Clean up the connection map when the socket closes or the session is destroyed.
+- Test reconnects, timeouts, logout, and races when the session expires.
 
-Không sao chép trực tiếp implementation nội bộ của Spring Session nếu chưa hiểu version contract. Có thể dùng các extension point public của Spring WebSocket và Spring Session để xây dựng adapter phù hợp.
+Do not directly copy Spring Session's internal implementations without understanding version contracts. You can use the public extension points of Spring WebSocket and Spring Session to build a suitable adapter.
 
-## 16. JSR-356 và API WebSocket khác không được tích hợp tự động
+## 16. JSR-356 and Other WebSocket APIs Are Not Automatically Integrated
 
-JSR-356 là API Java WebSocket chuẩn, thường được dùng qua `@ServerEndpoint` hoặc container endpoint. Spring Session WebSocket integration không hỗ trợ trực tiếp API này vì không có cơ chế intercept inbound message theo cách tích hợp của Spring WebSocket yêu cầu.
+JSR-356 is the standard Java WebSocket API, commonly used via `@ServerEndpoint` or container endpoints. Spring Session WebSocket integration does not support this API directly because it lacks a mechanism to intercept inbound messages in the way Spring WebSocket integration requires.
 
-Các trường hợp cần xem là ngoài phạm vi tích hợp tự động:
-- JSR-356 endpoint trực tiếp.
-- Raw socket handler không dùng STOMP broker configurer.
+Cases that should be considered outside the scope of automatic integration:
+- Direct JSR-356 endpoints.
+- Raw socket handlers not using the STOMP broker configurer.
 - RSocket.
 - SSE (Server-Sent Events).
-- WebSocket client/server library độc lập như Netty hoặc API riêng của container.
-- Message transport tùy chỉnh không đi qua Spring Messaging inbound channel.
+- Standalone WebSocket client/server libraries such as Netty or container-specific APIs.
+- Custom message transports that do not pass through the Spring Messaging inbound channel.
 
-Điều đó không có nghĩa các công nghệ này không thể dùng chung với Spring Session ở cấp ứng dụng. Chúng có thể dùng cùng hệ thống đăng nhập hoặc đọc session trong HTTP handshake nếu có adapter phù hợp. Nhưng việc tự cập nhật idle time, đóng connection khi session destroy và ánh xạ session ID đến connection cần được triển khai riêng.
+That does not mean these technologies cannot be used alongside Spring Session at the application level. They can share the same login system or read the session during the HTTP handshake with a proper adapter. However, updating idle time, closing connections on session destruction, and mapping session IDs to connections must be implemented separately.
 
-Đối với SSE, mỗi kết nối là HTTP response streaming chứ không phải WebSocket. Việc cập nhật session phụ thuộc request lifecycle và cách server giữ response; không áp dụng máy móc `SessionRepositoryMessageInterceptor` cho SSE.
+For SSE, each connection is a streaming HTTP response rather than a WebSocket. Updating the session depends on the request lifecycle and how the server holds the response; do not mechanically apply `SessionRepositoryMessageInterceptor` to SSE.
 
-## 17. Khi nào nên dùng STOMP và khi nào dùng API khác?
+## 17. When to Use STOMP vs. Other APIs?
 
-| Nhu cầu | Hướng phù hợp |
+| Need | Suitable approach |
 |---|---|
-| Chat, topic, queue, subscribe và publish theo destination | Spring WebSocket + STOMP |
-| Cần SockJS fallback cùng messaging abstraction | Spring WebSocket + STOMP + SockJS |
-| Giao thức frame tùy chỉnh, ít cần broker semantics | Raw Spring `WebSocketHandler` và tự tích hợp session lifecycle |
-| Endpoint theo chuẩn JSR-356 hiện có | Giữ JSR-356 và xây adapter session/connection riêng nếu cần |
-| Giao tiếp reactive theo mô hình message stream | Đánh giá RSocket; session integration phải được thiết kế riêng |
-| Server push một chiều qua HTTP | SSE, với chính sách session theo HTTP lifecycle |
+| Chat, topics, queues, destination-based subscribe and publish | Spring WebSocket + STOMP |
+| Need SockJS fallback with messaging abstraction | Spring WebSocket + STOMP + SockJS |
+| Custom frame protocol, little need for broker semantics | Raw Spring `WebSocketHandler` with custom session lifecycle integration |
+| Existing JSR-356 standard endpoints | Keep JSR-356 and build a separate session/connection adapter if needed |
+| Reactive communication following a message stream model | Evaluate RSocket; session integration must be designed separately |
+| One-way server push over HTTP | SSE, with session policy following the HTTP lifecycle |
 
-Chọn STOMP khi cần destination routing, subscribe, user destination, broker và Spring Security message authorization. Chọn raw handler khi giao thức ứng dụng rất riêng hoặc cần kiểm soát frame trực tiếp. Lựa chọn transport không làm thay đổi trách nhiệm bảo vệ session và authorization.
+Choose STOMP when you need destination routing, subscriptions, user destinations, a broker, and Spring Security message authorization. Choose a raw handler when the application protocol is highly specialized or requires direct frame control. Transport choice does not change your responsibility for session protection and authorization.
 
-## 18. Quản lý reconnect và session hết hạn
+## 18. Managing Reconnects and Session Expiration
 
-Khi socket bị đóng do session kết thúc hoặc network lỗi, client có thể tự reconnect. Reconnect phải đi qua handshake mới và được xác thực lại.
+When a socket closes due to session termination or a network error, the client may reconnect automatically. Reconnecting must go through a new handshake and be re-authenticated.
 
-Một flow an toàn:
-1. Client nhận close frame hoặc lỗi kết nối.
-2. Client thử refresh trạng thái đăng nhập qua HTTP nếu chính sách cho phép.
-3. Nếu session còn hợp lệ, client mở kết nối mới.
-4. Nếu session đã hết hạn hoặc bị logout, server yêu cầu đăng nhập lại.
-5. Client không tự gửi lại một principal hoặc role để khôi phục danh tính.
-6. Sau reconnect, client subscribe lại destination được phép.
+A safe flow:
+1. The client receives a close frame or connection error.
+2. The client attempts to refresh login state via HTTP if policy permits.
+3. If the session is still valid, the client opens a new connection.
+4. If the session has expired or logged out, the server requires re-login.
+5. The client must not resend a principal or role on its own to restore identity.
+6. After reconnecting, the client re-subscribes to permitted destinations.
 
-Không coi reconnect thành cơ chế gia hạn session. Nếu session đã bị invalidate, việc mở socket mới phải thất bại ở handshake hoặc bị từ chối trong quy trình xác thực. Nếu dùng retry, hãy áp dụng exponential backoff và jitter để tránh hàng nghìn client reconnect cùng lúc khi một node hoặc broker khởi động lại.
+Do not treat reconnects as a session-extension mechanism. If the session has been invalidated, opening a new socket must fail at the handshake or be rejected during authentication. If using retries, apply exponential backoff and jitter to avoid thousands of clients reconnecting simultaneously when a node or broker restarts.
 
-## 19. Kiểm thử vòng đời Spring Session và WebSocket
+## 19. Testing the Spring Session and WebSocket Lifecycle
 
-Một integration test cần kiểm tra cả HTTP session và socket:
+An integration test should cover both the HTTP session and the socket:
 
-**Kịch bản session được gia hạn bởi inbound message**
-1. Đăng nhập qua HTTP và lấy session cookie.
-2. Mở STOMP WebSocket endpoint bằng cookie đó.
-3. Gửi message từ client đến application destination.
-4. Xác nhận message được xử lý.
-5. Chờ lâu hơn khoảng thời gian idle ban đầu nhưng gửi inbound message trước khi timeout.
-6. Gọi HTTP endpoint cần xác thực và xác nhận session còn hợp lệ.
+**Session extended by inbound messages scenario**
+1. Log in via HTTP and obtain the session cookie.
+2. Open the STOMP WebSocket endpoint using that cookie.
+3. Send a message from the client to an application destination.
+4. Verify the message is processed.
+5. Wait longer than the initial idle period while sending an inbound message before the timeout.
+6. Call an authenticated HTTP endpoint and verify the session is still valid.
 
-**Kịch bản session hết hạn**
-1. Cấu hình timeout ngắn trong profile test.
-2. Mở WebSocket/STOMP connection bằng session đã xác thực.
-3. Không gửi inbound application message trong thời gian timeout.
-4. Chờ repository phát hiện expiration và listener xử lý.
-5. Xác nhận WebSocket connection bị đóng.
-6. Gửi HTTP request với cookie cũ và xác nhận session không còn được khôi phục.
+**Session expiration scenario**
+1. Configure a short timeout in a test profile.
+2. Open a WebSocket/STOMP connection with an authenticated session.
+3. Send no inbound application messages during the timeout window.
+4. Wait for the repository to detect expiration and the listener to process it.
+5. Verify the WebSocket connection is closed.
+6. Send an HTTP request with the old cookie and verify the session can no longer be restored.
 
-**Kịch bản phân biệt inbound và outbound**
-- Chỉ gửi message từ server xuống client và xác nhận điều đó không được coi là activity gia hạn session.
-- Gửi message từ client vào và xác nhận last access được cập nhật.
-- Kiểm tra heartbeat riêng với application message.
+**Distinguishing inbound and outbound scenario**
+- Send messages only from the server to the client and verify this does not count as session-extending activity.
+- Send a message from the client to the server and verify last access is updated.
+- Test heartbeats separately from application messages.
 
-**Kịch bản logout và nhiều node**
-- Đăng nhập và mở socket ở node A.
-- Invalidate session qua HTTP logout hoặc thao tác quản trị.
-- Xác nhận node giữ socket nhận được session destruction event và đóng connection.
-- Lặp lại với node B để kiểm tra event propagation.
-- Xác nhận session khác của người dùng khác không bị đóng.
+**Logout and multi-node scenario**
+- Log in and open a socket on node A.
+- Invalidate the session via HTTP logout or an administrative action.
+- Verify the node holding the socket receives the session destruction event and closes the connection.
+- Repeat with node B to test event propagation.
+- Verify other sessions belonging to other users are not closed.
 
-Dùng STOMP client test hoặc Spring WebSocket test support và repository thật trong integration test. Mock `SessionRepository` không đủ để kiểm tra TTL, event publication và việc đóng socket qua listener.
+Use a STOMP test client or Spring WebSocket test support and a real repository in integration tests. Mocking `SessionRepository` is not sufficient to verify TTL, event publication, and socket closing via listeners.
 
-## 20. Chẩn đoán sự cố thường gặp
+## 20. Troubleshooting Common Issues
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 |---|---|---|
-| Socket mở nhưng HTTP session hết hạn | Inbound message không cập nhật last access hoặc endpoint không dùng session configurer | Xác nhận đang kế thừa `AbstractSessionWebSocketMessageBrokerConfigurer` |
-| Message đến nhưng session không được gia hạn | Interceptor không chạy trên inbound channel hoặc message không đi qua Spring Messaging | Kiểm tra endpoint, channel và interceptor registration |
-| Server gửi notification liên tục nhưng session vẫn hết hạn | Outbound message không được tính là user activity | Kiểm thử riêng inbound và outbound |
-| Logout HTTP nhưng socket còn mở | Session destruction event chưa đến node giữ socket hoặc listener không được đăng ký | Kiểm tra `WebSocketRegistryListener` và event propagation |
-| STOMP hoạt động nhưng JSR-356 không gia hạn session | JSR-356 không nằm trong tích hợp tự động | Tạo adapter riêng hoặc dùng Spring WebSocket |
-| Một node đóng socket, node khác không đóng | Event/session repository hoặc registry không nhất quán giữa instance | Kiểm tra event delivery, namespace và node ownership |
-| Reconnect tạo nhiều subscription trùng | Client không cleanup subscription cũ hoặc không xử lý disconnect | Kiểm tra lifecycle và reconnect logic |
-| Session sống quá lâu dù người dùng không tương tác | Client gửi application keepalive quá thường xuyên | Rà soát chính sách idle và absolute lifetime |
+| Socket stays open while HTTP session expires | Inbound messages do not update last access or endpoint does not use session configurer | Confirm extending `AbstractSessionWebSocketMessageBrokerConfigurer` |
+| Messages arrive yet session is not extended | Interceptor does not run on inbound channel or messages bypass Spring Messaging | Check endpoints, channels, and interceptor registration |
+| Server sends continuous notifications yet session expires | Outbound messages do not count as user activity | Test inbound and outbound separately |
+| HTTP logout occurs yet socket remains open | Session destruction event has not reached node holding socket or listener is not registered | Check `WebSocketRegistryListener` and event propagation |
+| One node closes socket, another node does not | Event/session repository or registry is inconsistent across instances | Check event delivery, namespace, and node ownership |
+| Reconnect creates duplicate subscriptions | Client does not clean up old subscriptions or handle disconnect | Check lifecycle and reconnect logic |
+| Session lives too long despite no user interaction | Client sends application keepalives too frequently | Review idle and absolute lifetime policies |
 
-Khi điều tra, ghi lại session identifier đã che, WebSocket session ID, node ID, STOMP destination và thời điểm event. Không log cookie hoặc session ID nguyên vẹn, credentials hay nội dung message nhạy cảm.
+When investigating, record a masked session identifier, WebSocket session ID, node ID, STOMP destination, and event timestamps. Do not log full cookies or session IDs, credentials, or sensitive message payloads.
 
-## 21. Quy trình triển khai an toàn
+## 21. Safe Implementation Workflow
 
-Trước khi triển khai Spring Session với WebSocket:
+Before deploying Spring Session with WebSocket:
 
-1. Xác định ứng dụng dùng Servlet `HttpSession` và Spring WebSocket message broker.
-2. Cấu hình Spring Session repository trước, sau đó bật `@EnableWebSocketMessageBroker`.
-3. Kế thừa `AbstractSessionWebSocketMessageBrokerConfigurer<Session>` và triển khai `configureStompEndpoints`.
-4. Cấu hình message broker, endpoint, allowed origins và SockJS fallback nếu cần.
-5. Bảo đảm inbound message được xác thực, phân quyền và cập nhật session.
-6. Kiểm tra session destruction event có thể đóng socket trên node giữ kết nối.
-7. Phân biệt idle timeout, absolute lifetime, transport timeout và heartbeat.
-8. Không giả định raw JSR-356 hoặc API socket khác được tích hợp tự động.
-9. Kiểm thử logout, expiration, reconnect, nhiều instance và event propagation.
-10. Theo dõi số socket đang mở, session timeout, event delay và lỗi đóng kết nối.
+1. Confirm the application uses Servlet `HttpSession` and a Spring WebSocket message broker.
+2. Configure the Spring Session repository first, then enable `@EnableWebSocketMessageBroker`.
+3. Extend `AbstractSessionWebSocketMessageBrokerConfigurer<Session>` and implement `configureStompEndpoints`.
+4. Configure the message broker, endpoints, allowed origins, and SockJS fallback if needed.
+5. Ensure inbound messages are authenticated, authorized, and update the session.
+6. Verify that session destruction events can close sockets on the node holding the connection.
+7. Distinguish idle timeout, absolute lifetime, transport timeout, and heartbeats.
+8. Do not assume raw JSR-356 or other socket APIs are automatically integrated.
+9. Test logout, expiration, reconnects, multiple instances, and event propagation.
+10. Monitor open socket counts, session timeouts, event delays, and connection-closing errors.
 
-Spring Session WebSocket support được thiết kế cho Spring WebSocket cùng STOMP message broker. `AbstractSessionWebSocketMessageBrokerConfigurer` kết nối session với handshake, inbound channel và WebSocket lifecycle: message từ client cập nhật last access, còn session destruction có thể đóng các socket liên quan. Tích hợp này không áp dụng trực tiếp cho JSR-356 hoặc mọi API WebSocket khác. Với raw handler, RSocket, SSE hay transport tùy chỉnh, ứng dụng cần tự thiết kế cơ chế cập nhật session, authorization và đóng kết nối theo vòng đời phiên.
+Spring Session WebSocket support is designed for Spring WebSocket with a STOMP message broker. `AbstractSessionWebSocketMessageBrokerConfigurer` connects the session with the handshake, inbound channel, and WebSocket lifecycle: messages from the client update last access, while session destruction can close associated sockets. This integration does not apply directly to JSR-356 or all other WebSocket APIs. With raw handlers, RSocket, SSE, or custom transports, the application must design its own mechanisms for updating sessions, authorization, and closing connections according to the session lifecycle.
+
 

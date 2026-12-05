@@ -1,86 +1,86 @@
-# Định tuyến bằng quy tắc ứng dụng có thể kiểm soát
+# Routing with Controllable Application Rules
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao ứng dụng Spring AI cần định tuyến request đến nhiều model.
-- Xây dựng quy tắc chọn model dựa trên loại tác vụ, độ nhạy dữ liệu và capability.
-- Đăng ký nhiều `ChatModel` và chọn model bằng policy do ứng dụng quản lý.
-- Phân biệt định tuyến request với load balancing và fallback khi lỗi.
-- Thiết kế fallback không vi phạm giới hạn dữ liệu, chi phí hoặc tính năng.
-- Kiểm thử, quan sát và version hóa quyết định định tuyến.
+- Explain why a Spring AI application needs to route requests across multiple models.
+- Build model selection rules based on task type, data sensitivity, and capabilities.
+- Register multiple `ChatModel` beans and select models via an application-managed policy.
+- Distinguish request routing from load balancing and error fallback.
+- Design fallback without violating data, cost, or feature constraints.
+- Test, observe, and version routing decisions.
 
-## 1. Vì sao cần định tuyến nhiều model?
+## 1. Why Multi-Model Routing Is Needed
 
-Một ứng dụng Spring AI có thể sử dụng nhiều model cho các nhu cầu khác nhau. Model nhỏ thường phù hợp với phân loại hoặc câu hỏi ngắn có chi phí thấp; model mạnh hơn có thể phù hợp với phân tích nhiều bước; model triển khai riêng có thể cần thiết khi dữ liệu không được phép rời khỏi môi trường nội bộ.
+A Spring AI application can use multiple models for different needs. Small models often fit classification or short, low-cost queries; stronger models fit multi-step analysis; privately hosted models may be required when data must not leave an internal environment.
 
-Nếu mọi request đều gọi cùng một model, ứng dụng có thể trả chi phí cao cho tác vụ đơn giản, không đáp ứng yêu cầu độ trễ hoặc gửi dữ liệu đến một môi trường không được phép. Định tuyến cho phép ứng dụng chọn model dựa trên quy tắc nghiệp vụ rõ ràng.
+If every request calls the same model, the application may overpay for simple tasks, miss latency targets, or send data to an unapproved environment. Routing allows the application to choose a model using explicit business rules.
 
-Các tín hiệu định tuyến thường gặp:
+Common routing signals include:
 
-- **Loại tác vụ:** trả lời ngắn, tóm tắt, phân loại, phân tích phức tạp hoặc trích xuất dữ liệu.
-- **Độ nhạy dữ liệu:** công khai, nội bộ hoặc mật theo phân loại của hệ thống.
-- **Capability:** streaming, structured output, tool calling, vision hoặc ngôn ngữ cần hỗ trợ.
-- **Yêu cầu vận hành:** độ trễ tối đa, ngân sách, vùng triển khai và trạng thái sẵn sàng.
-- **Chính sách người dùng/tenant:** model được phép sử dụng theo hợp đồng và cấu hình tổ chức.
+- **Task type:** short answer, summarization, classification, complex analysis, or data extraction.
+- **Data sensitivity:** public, internal, or confidential according to the system's classification.
+- **Capabilities:** streaming, structured output, tool calling, vision, or required language support.
+- **Operational requirements:** maximum latency, budget, deployment region, and availability status.
+- **User/tenant policy:** models permitted by contract and organization configuration.
 
-Quyết định chọn model nên được thực hiện ở tầng ứng dụng dựa trên thông tin đáng tin cậy. Không giao quyền tự chọn model, endpoint hoặc provider cho nội dung prompt do người dùng gửi.
+Model selection decisions should happen at the application layer using trustworthy inputs. Never delegate model, endpoint, or provider selection to user-submitted prompt content.
 
-## 2. Phân biệt routing, load balancing và fallback
+## 2. Distinguishing Routing, Load Balancing, and Fallback
 
-Ba khái niệm này liên quan nhưng giải quyết những vấn đề khác nhau:
+These three concepts are related but solve different problems:
 
-| Cơ chế | Câu hỏi được trả lời | Ví dụ |
+| Mechanism | Question Answered | Example |
 | --- | --- | --- |
-| Routing | Request này nên dùng model nào? | Tác vụ phân loại dùng model nhanh; dữ liệu mật dùng model nội bộ. |
-| Load balancing | Trong nhóm instance tương đương, request được phân phối đến instance nào? | Chia request giữa ba replica của cùng một dịch vụ model. |
-| Fallback | Model đã chọn gặp lỗi thì có thể chuyển sang lựa chọn nào? | Provider chính timeout, ứng dụng thử model dự phòng đã được policy cho phép. |
+| Routing | Which model should this request use? | Classification uses a fast model; confidential data uses an internal model. |
+| Load balancing | Among equivalent instances, which instance receives the request? | Distributing requests across three replicas of the same model service. |
+| Fallback | When the chosen model fails, which alternative is allowed? | Primary provider times out; the application tries a policy-approved backup model. |
 
-Routing dựa trên yêu cầu và policy. Load balancing phân phối tải giữa các đích tương đương. Fallback là chiến lược phục hồi sau lỗi. Một ứng dụng có thể kết hợp cả ba, nhưng cần giữ nguyên các ràng buộc về dữ liệu và capability khi chuyển đích.
+Routing is driven by requirements and policy. Load balancing distributes load across equivalent targets. Fallback is an error-recovery strategy. An application can combine all three, while preserving data and capability constraints whenever switching targets.
 
-Không nên gọi mọi lần đổi model là fallback. Nếu ứng dụng chọn model khác ngay từ đầu dựa trên loại tác vụ, đó là routing. Nếu chỉ chuyển model sau lỗi tạm thời, đó là fallback.
+Do not label every model switch as fallback. If the application picks a different model up front based on task type, that is routing. If it only switches models after a transient error, that is fallback.
 
-## 3. Kiến trúc định tuyến ở tầng ứng dụng
+## 3. Application-Layer Routing Architecture
 
-Một kiến trúc dễ kiểm soát có các thành phần:
+A controllable architecture consists of:
 
-1. **Request context:** thông tin tác vụ, tenant, độ nhạy dữ liệu và capability được server xác định.
-2. **Model registry:** danh sách các model đã được cấu hình và phê duyệt.
-3. **Routing policy:** quy tắc chọn model phù hợp với request context.
-4. **Model adapter:** gọi `ChatModel` hoặc `ChatClient` đã chọn.
-5. **Observability:** ghi nhận policy version, model thực tế, thời gian và kết quả.
+1. **Request context:** server-determined task, tenant, data sensitivity, and capabilities.
+2. **Model registry:** list of configured and approved models.
+3. **Routing policy:** rules selecting a model matching the request context.
+4. **Model adapter:** invokes the selected `ChatModel` or `ChatClient`.
+5. **Observability:** records policy version, actual model used, timing, and outcome.
 
 ```mermaid
 flowchart TD
-    A[Request từ API] --> B[Xác thực và phân loại dữ liệu]
-    B --> C[Tạo request context đáng tin cậy]
+    A[API Request] --> B[Authenticate and classify data]
+    B --> C[Create trusted request context]
     C --> D[Routing policy]
-    E[Model registry và capability] --> D
-    D --> F{Có model phù hợp?}
-    F -- Không --> G[Từ chối hoặc chuyển xử lý thủ công]
-    F -- Có --> H[Chọn ChatModel]
-    H --> I[Gọi model]
-    I --> J{Lỗi tạm thời?}
-    J -- Có --> K[Đánh giá fallback theo policy]
+    E[Model registry and capabilities] --> D
+    D --> F{Eligible model exists?}
+    F -- No --> G[Reject or route to manual handling]
+    F -- Yes --> H[Select ChatModel]
+    H --> I[Call model]
+    I --> J{Transient error?}
+    J -- Yes --> K[Evaluate fallback by policy]
     K --> I
-    J -- Không --> L[Chuẩn hóa ChatResponse]
-    L --> M[Ghi metrics và trả kết quả]
+    J -- No --> L[Normalize ChatResponse]
+    L --> M[Record metrics and return result]
 ```
 
-Registry mô tả những model ứng dụng có thể dùng. Policy quyết định model nào phù hợp. Việc tách hai phần giúp thay đổi thứ tự ưu tiên mà không phải sửa logic nghiệp vụ ở mọi service.
+The registry describes which models the application may use. The policy decides which model fits. Separating the two lets you adjust priorities without editing business logic across every service.
 
-## 4. Xác định request context từ nguồn đáng tin cậy
+## 4. Building Request Context from Trusted Sources
 
-Request context không nên chỉ là các field do client tự khai báo. Một số thông tin phải được suy ra hoặc xác minh từ server:
+Request context must not consist solely of client-declared fields. Key fields must be derived or verified on the server:
 
-- Người dùng đã xác thực và tenant hiện tại.
-- Phân loại dữ liệu từ schema, nguồn dữ liệu hoặc policy nghiệp vụ.
-- Tác vụ do endpoint hoặc workflow xác định.
-- Capability bắt buộc từ hợp đồng đầu ra của tác vụ.
-- Ngân sách và quota được cấp cho tenant.
+- Authenticated user and current tenant.
+- Data classification derived from schema, data source, or business policy.
+- Task determined by the endpoint or workflow.
+- Required capabilities derived from the task's output contract.
+- Budget and quota assigned to the tenant.
 
-Ví dụ các kiểu dữ liệu nội bộ:
+Example internal types:
 
 ```java
 public enum TaskKind {
@@ -105,11 +105,11 @@ public record RoutingContext(
 }
 ```
 
-Các kiểu trên do ứng dụng định nghĩa. `tenantId` phải đến từ security context hoặc thông tin server đã xác minh; không tin một giá trị tùy ý trong request body. Tương tự, `dataSensitivity` nên được xác định từ nguồn dữ liệu hoặc quy tắc nghiệp vụ, không để người dùng tự hạ mức phân loại để chọn model rẻ hơn.
+These types are application-defined. `tenantId` must come from the security context or server-verified metadata; never trust an arbitrary value in the request body. Similarly, `dataSensitivity` should be determined from the data source or business rules, preventing users from downgrading sensitivity to reach a cheaper model.
 
-## 5. Mô tả capability của từng model
+## 5. Describing Capabilities per Model
 
-Trước khi chọn model, ứng dụng cần biết model đó hỗ trợ tác vụ và dữ liệu nào. Có thể mô tả bằng một profile:
+Before selecting a model, the application needs to know which tasks and data classes it supports. You can model this with a profile:
 
 ```java
 import java.util.Set;
@@ -138,13 +138,13 @@ public record ModelProfile(
 }
 ```
 
-`priority` là thứ tự ưu tiên do ứng dụng định nghĩa trong nhóm model đã đủ điều kiện; giá trị nhỏ hơn được ưu tiên trong ví dụ dưới đây. Đây không phải điểm chất lượng do model tự sinh. Có thể mở rộng profile với vùng dữ liệu, giới hạn context, model ID, provider, ngân sách, thời gian phản hồi hoặc khả năng vision/audio.
+`priority` is an application-defined preference order among eligible models; smaller values have higher precedence in the example below. It is not a model-generated quality score. Profiles can be extended with data region, context limits, model ID, provider, budget, latency targets, or vision/audio support.
 
-Không khai báo capability chỉ dựa trên tên model. Cần xác minh theo endpoint, phiên bản API và adapter Spring AI đang dùng. Nếu capability chưa được kiểm chứng, hãy coi là chưa hỗ trợ đối với yêu cầu bắt buộc.
+Do not declare capabilities based solely on a model's name. Verify them against the endpoint, API version, and Spring AI adapter in use. If a capability is unverified, treat it as unsupported for mandatory requirements.
 
-## 6. Đăng ký nhiều ChatModel
+## 6. Registering Multiple ChatModels
 
-Ứng dụng có thể đăng ký nhiều bean `ChatModel`, mỗi bean gắn với cấu hình provider/model riêng. Tên bean trong ví dụ là tên do ứng dụng đặt; chúng không phải tên bean mặc định của Spring AI.
+An application can register multiple `ChatModel` beans, each bound to its own provider/model configuration. Bean names in these examples are application-chosen names; they are not default Spring AI bean names.
 
 ```java
 import org.springframework.ai.chat.model.ChatModel;
@@ -166,9 +166,9 @@ public class ModelRegistryConfiguration {
 }
 ```
 
-Trong cấu hình thực tế, `fastChatModel`, `reasoningChatModel` và `privateChatModel` phải được tạo từ provider starter hoặc factory tương ứng. Cách tạo bean phụ thuộc provider và phiên bản Spring AI. Một số auto-configuration chỉ tạo một bean mặc định khi điều kiện phù hợp; khi dùng nhiều provider, cần kiểm tra điều kiện auto-configuration, đặt tên bean rõ ràng và tránh để các bean cạnh tranh cùng một tên.
+In a real configuration, `fastChatModel`, `reasoningChatModel`, and `privateChatModel` must be produced by their respective provider starters or factories. Exact bean creation depends on the provider and Spring AI version. Some auto-configurations create only one default bean when conditions match; when using multiple providers, check auto-configuration conditions, give beans clear names, and avoid competing bean definitions with the same name.
 
-Ví dụ registry đơn giản:
+Simple registry example:
 
 ```java
 import java.util.Map;
@@ -186,18 +186,18 @@ public record ModelRegistry(Map<String, ChatModel> models) {
     public ChatModel getRequired(String modelId) {
         ChatModel model = models.get(modelId);
         if (model == null) {
-            throw new IllegalArgumentException("Model route không được đăng ký: " + modelId);
+            throw new IllegalArgumentException("Model route not registered: " + modelId);
         }
         return model;
     }
 }
 ```
 
-Registry giữ các model đã được cấu hình. Không nhận model ID trực tiếp từ người dùng rồi gọi `getRequired` mà không qua routing policy và allowlist.
+The registry holds configured models. Never accept a model ID directly from a user and pass it to `getRequired` without going through the routing policy and allowlist.
 
-## 7. Xây dựng routing policy có thể kiểm soát
+## 7. Building a Controllable Routing Policy
 
-Policy có thể dùng task, sensitivity và capability để lọc model đủ điều kiện, sau đó chọn model có priority nhỏ nhất (được ưu tiên cao nhất) theo cấu hình:
+A policy can use task, sensitivity, and capabilities to filter eligible models, then pick the configured model with the lowest priority value (highest precedence):
 
 ```java
 import java.util.Comparator;
@@ -220,7 +220,7 @@ public class ModelRouter {
                 .min(Comparator.comparingInt(ModelProfile::priority)
                         .thenComparing(ModelProfile::id))
                 .orElseThrow(() -> new IllegalStateException(
-                        "Không có model đáp ứng routing policy cho request"));
+                        "No model satisfies the routing policy for this request"));
     }
 
     public ChatResponse call(Prompt prompt, RoutingContext context) {
@@ -230,11 +230,11 @@ public class ModelRouter {
 }
 ```
 
-Đây là một policy xác định: cùng profile registry và cùng request context sẽ chọn cùng một model. Nếu không có model phù hợp, router từ chối rõ ràng thay vì âm thầm chọn một model không đáp ứng ràng buộc.
+This is a deterministic policy: the same profile registry and request context always pick the same model. If no model fits, the router rejects explicitly instead of silently falling back to a model that violates constraints.
 
-Trong hệ thống thật, cần validate registry lúc khởi động: ID không trùng, model không null, priority rõ ràng và capability profile có nguồn xác nhận. Nếu hai profile cùng priority và cùng đủ điều kiện, nên có quy tắc tie-break ổn định hoặc báo lỗi cấu hình để tránh kết quả phụ thuộc thứ tự danh sách.
+In production systems, validate the registry at startup: no duplicate IDs, non-null models, explicit priorities, and verified capability profiles. If two eligible profiles share the same priority, use a stable tie-breaker or fail configuration validation to avoid list-order dependence.
 
-Có thể tạo router từ các bean model đã đăng ký bằng một cấu hình riêng:
+You can assemble the router from registered model beans in a dedicated configuration:
 
 ```java
 import java.util.List;
@@ -273,33 +273,33 @@ public class ModelRouterConfiguration {
 }
 ```
 
-Đoạn cấu hình minh họa cho thấy profile gắn capability và giới hạn dữ liệu với từng bean. Các capability trong ví dụ phải được thay bằng kết quả xác minh thực tế của model. Nếu đã dùng `ModelRegistry`, có thể xây `ModelProfile` từ registry thay vì inject bean lần thứ hai.
+This configuration snippet illustrates attaching capabilities and data restrictions to each bean's profile. Capabilities in the example must be replaced with actual verified capabilities for your models. If `ModelRegistry` is already used, you can build `ModelProfile` instances from the registry instead of injecting the beans a second time.
 
-## 8. Ví dụ quy tắc chọn model
+## 8. Example Model Selection Rules
 
-Giả sử ứng dụng có ba profile:
+Suppose the application has three profiles:
 
-| Model route | Tác vụ | Dữ liệu được phép | Capability | Priority |
+| Model route | Tasks | Permitted Data | Capabilities | Priority |
 | --- | --- | --- | --- | ---: |
-| `fast` | Trả lời ngắn, tóm tắt, phân loại | Public, Internal | Text, streaming | 10 |
-| `reasoning` | Phân tích phức tạp, tóm tắt | Public, Internal | Structured output, streaming | 20 |
-| `private` | Các tác vụ đã phê duyệt với dữ liệu mật | Public, Internal, Confidential | Theo profile triển khai nội bộ | 30 |
+| `fast` | Short answer, summarization, classification | Public, Internal | Text, streaming | 10 |
+| `reasoning` | Complex analysis, summarization | Public, Internal | Structured output, streaming | 20 |
+| `private` | Approved tasks with confidential data | Public, Internal, Confidential | Per internal deployment profile | 30 |
 
-Bảng trên là ví dụ policy, không phải đánh giá capability của model cụ thể. Với dữ liệu `CONFIDENTIAL`, chỉ profile `private` được phép tham gia lựa chọn. Dù model `fast` có priority thấp hơn, nó vẫn bị loại vì không đủ quyền xử lý dữ liệu.
+This table illustrates an example policy, not a capability evaluation of any specific model. For `CONFIDENTIAL` data, only the `private` profile is eligible. Even though `fast` has a lower priority number, it is excluded because it lacks authorization to process confidential data.
 
-Một số quy tắc có thể diễn đạt như sau:
+Rules can be expressed as follows:
 
-- Nếu dữ liệu là `CONFIDENTIAL`, chỉ chọn model trong môi trường được phê duyệt cho dữ liệu mật.
-- Nếu tác vụ là `COMPLEX_ANALYSIS`, ưu tiên profile hỗ trợ phân tích và có context window phù hợp.
-- Nếu cần structured output, loại model không hỗ trợ schema hoặc chế độ output bắt buộc.
-- Nếu cần streaming, chỉ chọn model và endpoint đã kiểm tra khả năng stream.
-- Nếu request vượt ngân sách hoặc quota, từ chối hoặc xếp hàng theo policy thay vì tự chọn một model ngoài allowlist.
+- If data is `CONFIDENTIAL`, only select models in an environment approved for confidential data.
+- If the task is `COMPLEX_ANALYSIS`, prefer profiles supporting analysis with an adequate context window.
+- If structured output is required, exclude models that do not support the required schema or output mode.
+- If streaming is required, only select models and endpoints verified for streaming.
+- If a request exceeds budget or quota, reject or queue it according to policy instead of selecting a model outside the allowlist.
 
-Các ràng buộc về dữ liệu và capability phải được áp dụng trước khi xét giá hoặc priority. Giá rẻ không thể làm một model trở nên phù hợp nếu model không được phép nhận dữ liệu hoặc không thể đáp ứng hợp đồng đầu ra.
+Data and capability constraints must be applied before considering price or priority. Low price never makes a model eligible if it is not allowed to receive the data or cannot uphold the output contract.
 
-## 9. Cấu hình policy trong application.yml
+## 9. Configuring Policy in application.yml
 
-Có thể lưu route table trong cấu hình ứng dụng để điều chỉnh ưu tiên mà không thay đổi service. Ví dụ dưới đây là schema do ứng dụng tự định nghĩa:
+You can store the route table in application configuration to tune priorities without changing service code. The example below is an application-defined schema:
 
 ```yaml
 app:
@@ -320,94 +320,94 @@ app:
       max-attempts: 2
 ```
 
-`app.ai-routing` không phải property namespace chuẩn của Spring AI; đây là cấu hình riêng của ứng dụng. Có thể bind bằng `@ConfigurationProperties`, validate lúc khởi động và giữ policy version để truy vết.
+`app.ai-routing` is not a standard Spring AI property namespace; it is custom application configuration. You can bind it with `@ConfigurationProperties`, validate it at startup, and preserve the policy version for traceability.
 
-Không cho phép cấu hình production bị ghi đè tùy ý bởi request của client. Thay đổi route table nên đi qua quy trình review, kiểm thử và phát hành cấu hình.
+Never allow production routing configuration to be arbitrarily overridden by client requests. Route table updates should go through configuration review, testing, and release processes.
 
-## 10. Fallback khi model gặp lỗi
+## 10. Fallback When a Model Fails
 
-Fallback chỉ nên xảy ra khi lỗi có thể phục hồi và model dự phòng vẫn đáp ứng tất cả ràng buộc ban đầu.
+Fallback should only occur when the error is recoverable and the backup model still satisfies all original constraints.
 
-Lỗi có thể cân nhắc retry hoặc fallback:
+Errors where retry or fallback may be considered:
 
-- Một số lỗi rate limit, nếu provider cho phép thử lại sau khoảng thời gian.
-- Một số lỗi gateway hoặc máy chủ tạm thời.
-- Timeout hoặc lỗi kết nối có thể phục hồi, theo giới hạn tổng thời gian.
+- Certain rate-limit errors, when the provider permits retrying after a delay.
+- Certain transient gateway or server errors.
+- Recoverable timeouts or connection errors, within the overall time budget.
 
-Lỗi không nên retry mù quáng:
+Errors that should not be retried blindly:
 
-- Request không hợp lệ hoặc options không được hỗ trợ.
-- API key sai, thiếu quyền hoặc model không tồn tại.
-- Dữ liệu vượt giới hạn cố định.
-- Policy không cho phép gửi dữ liệu đến model dự phòng.
+- Invalid requests or unsupported options.
+- Invalid API keys, missing permissions, or non-existent models.
+- Payloads exceeding fixed limits.
+- Policies disallowing sending the data to the backup model.
 
-Trước khi chuyển sang model khác, phải giữ nguyên:
+Before switching to another model, preserve:
 
-- Phân loại dữ liệu và giới hạn vùng xử lý.
-- Quyền truy cập, tenant và chính sách lưu trữ.
-- Capability bắt buộc như JSON schema, tool calling hoặc streaming.
-- Hợp đồng đầu ra và giới hạn an toàn.
-- Ngân sách, quota và thời gian tối đa của request.
+- Data classification and processing region restrictions.
+- Access permissions, tenant boundaries, and retention policies.
+- Required capabilities such as JSON schema, tool calling, or streaming.
+- Output contracts and safety boundaries.
+- Request budget, quota, and overall deadline.
 
-Nếu không có model dự phòng đáp ứng các ràng buộc, trả lỗi hoặc chuyển sang xử lý thủ công. Không hạ mức bảo vệ dữ liệu để giữ cho request thành công.
+If no backup model satisfies the constraints, return an error or route to manual handling. Never relax data protection just to keep a request succeeding.
 
-## 11. Retry, circuit breaker và giới hạn đồng thời
+## 11. Retries, Circuit Breakers, and Concurrency Limits
 
-Trong hệ thống nhiều model, lỗi của một provider không nên làm toàn bộ ứng dụng bị treo hoặc retry không giới hạn.
+In a multi-model system, one provider's outage must not stall the entire application or trigger unbounded retries.
 
-- **Retry:** chỉ áp dụng cho lỗi tạm thời, có số lần tối đa, exponential backoff và jitter.
-- **Circuit breaker:** tạm ngừng gửi request đến đích đang lỗi liên tục để tránh làm tăng tải.
-- **Bulkhead/concurrency limit:** giới hạn số request đồng thời theo provider hoặc model để một đích không chiếm hết tài nguyên.
-- **Timeout:** đặt thời gian kết nối, đọc và tổng thời gian nghiệp vụ.
-- **Rate limit:** tôn trọng quota và `Retry-After` nếu provider trả.
+- **Retries:** apply only to transient errors, with a maximum attempt cap, exponential backoff, and jitter.
+- **Circuit breaker:** temporarily stop sending requests to a consistently failing target to avoid amplifying load.
+- **Bulkhead/concurrency limit:** cap concurrent requests per provider or model so one slow target does not exhaust shared resources.
+- **Timeout:** configure connect, read, and overall business deadlines.
+- **Rate limit:** respect quotas and `Retry-After` headers when returned by the provider.
 
-Không retry đồng thời ở nhiều tầng mà không tính tổng số lần thử. Ví dụ HTTP client retry hai lần, service retry hai lần và gateway retry hai lần có thể tạo nhiều request hơn dự kiến.
+Avoid stacking retries across multiple layers without calculating total attempts. For instance, two HTTP client retries, two service retries, and two gateway retries can generate far more requests than intended.
 
-Với request có side effect qua tool, phải thiết kế idempotency trước khi retry hoặc fallback. Model có thể đã trả tool call trước khi kết nối bị ngắt; ứng dụng cần xác định tool đã thực thi hay chưa trước khi gửi lại.
+For requests with side effects via tools, design idempotency before enabling retries or fallback. A model may have already emitted a tool call before the connection dropped; the application must determine whether the tool already executed before re-sending.
 
-## 12. Định tuyến bằng ChatModel hay ChatClient?
+## 12. Routing by ChatModel or ChatClient?
 
-Có thể chọn model ở mức `ChatModel` rồi gọi `call(Prompt)`, như ví dụ router ở trên. Cách này phù hợp khi muốn một lớp routing thấp, dùng chung `Prompt` và nhận `ChatResponse`.
+You can select models at the `ChatModel` level and call `call(Prompt)`, as in the router example above. This works well when you want a low-level routing layer sharing a `Prompt` and returning a `ChatResponse`.
 
-Nếu mỗi route cần cấu hình `ChatClient` riêng, có thể tạo một client cho từng `ChatModel` và lưu chúng trong registry. Mỗi client có thể có system instruction, advisor hoặc default options riêng. Cần bảo đảm những khác biệt này không làm thay đổi hợp đồng nghiệp vụ ngoài dự kiến.
+If each route requires its own `ChatClient` configuration, create one client per `ChatModel` and store them in the registry. Each client can have its own system instructions, advisors, or default options. Ensure these differences do not unexpectedly alter the business contract.
 
-Không nên tạo client mới cho từng request nếu việc tạo client có thể thực hiện một lần lúc khởi động. Hãy dùng registry bất biến và tái sử dụng các client đã cấu hình. Dữ liệu request như conversation ID hoặc context phải được truyền ở cấp request, không lưu trong field dùng chung.
+Do not construct a new client per request if clients can be built once at startup. Use an immutable registry and reuse configured clients. Per-request data such as conversation ID or context must be passed at request time, never stored in shared fields.
 
-## 13. Observability cho quyết định routing
+## 13. Observability for Routing Decisions
 
-Khi nhiều model cùng tham gia, chỉ ghi thời gian tổng thể là chưa đủ. Nên theo dõi:
+When multiple models participate, recording only overall duration is insufficient. Track:
 
-- Routing policy version và route rule đã khớp.
-- Model ID, provider và endpoint đã chọn.
-- Lý do loại các candidate không phù hợp ở dạng mã an toàn.
-- Thời gian đến chunk đầu tiên và tổng thời gian response nếu có streaming.
-- Token usage, chi phí ước tính và giới hạn quota nếu provider cung cấp.
-- Tỷ lệ lỗi, retry, fallback và circuit breaker state.
-- Chất lượng đầu ra theo task và model qua evaluation set.
+- Routing policy version and matched route rule.
+- Selected model ID, provider, and endpoint.
+- Safe reason codes explaining why ineligible candidates were excluded.
+- Time to first chunk and total response duration when streaming.
+- Token usage, estimated cost, and quota limits when provided by the provider.
+- Error, retry, fallback rates, and circuit breaker state.
+- Output quality per task and model via evaluation suites.
 
-Không ghi API key, authorization header hoặc nội dung prompt nhạy cảm vào log. Dùng correlation ID để liên kết các lần thử của cùng request. Nếu fallback xảy ra, ghi nhận cả model ban đầu, model thực tế đã xử lý và nguyên nhân chuyển đổi.
+Do not log API keys, authorization headers, or sensitive prompt content. Use correlation IDs to link attempts belonging to the same request. When fallback occurs, record the initial model, the model that actually processed the request, and the reason for switching.
 
-Metrics nên có cardinality được kiểm soát. Không dùng user ID hoặc prompt text làm label metric; những giá trị có độ đa dạng cao có thể làm hệ thống monitoring quá tải.
+Keep metric cardinality bounded. Do not use user IDs or prompt text as metric labels; high-cardinality values can overload monitoring systems.
 
-## 14. Kiểm thử routing policy
+## 14. Testing Routing Policies
 
-Routing policy là logic xác định, vì vậy có thể kiểm thử bằng unit test mà không gọi model thật.
+A routing policy is deterministic logic, so it can be unit tested without calling real models.
 
-Các trường hợp quan trọng:
+Key cases to test:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 | --- | --- |
-| Tác vụ đơn giản, dữ liệu public | Chọn route nhanh theo priority. |
-| Tác vụ phân tích phức tạp | Chọn model hỗ trợ task đó. |
-| Dữ liệu confidential | Chỉ chọn model được phép xử lý confidential. |
-| Yêu cầu structured output | Loại candidate không hỗ trợ structured output. |
-| Yêu cầu streaming | Loại candidate chưa xác minh hỗ trợ streaming. |
-| Không có candidate phù hợp | Từ chối rõ ràng, không tự chọn model bất kỳ. |
-| Hai candidate cùng priority | Tie-break ổn định hoặc báo lỗi cấu hình. |
-| Model chính lỗi tạm thời | Chỉ fallback sang candidate còn đáp ứng policy. |
-| Model trả lỗi validation | Không retry vô hạn hoặc chuyển sang model ngoài policy. |
+| Simple task, public data | Selects fast route by priority. |
+| Complex analysis task | Selects a model supporting that task. |
+| Confidential data | Only selects models permitted for confidential data. |
+| Structured output required | Excludes candidates lacking structured output support. |
+| Streaming required | Excludes candidates without verified streaming support. |
+| No eligible candidate | Rejects explicitly instead of picking an arbitrary model. |
+| Two candidates with equal priority | Deterministic tie-break or configuration error. |
+| Primary model transient error | Falls back only to candidates still satisfying the policy. |
+| Model returns validation error | Does not retry endlessly or switch outside policy. |
 
-Ví dụ unit test cho quy tắc chọn model:
+Example unit test for model selection rules:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -466,33 +466,33 @@ class ModelRouterTest {
 }
 ```
 
-Mockito mock được dùng để tránh phụ thuộc vào chi tiết phương thức của interface `ChatModel` ở từng phiên bản. Test này chỉ xác minh routing; không kiểm thử chất lượng model.
+Mockito mocks are used to avoid coupling to version-specific method details of the `ChatModel` interface. This test verifies routing only; it does not evaluate model output quality.
 
-Integration test nên xác minh bean provider được inject đúng, request được gửi đến route đã chọn và options phù hợp với model. Evaluation test riêng đánh giá chất lượng đầu ra của từng model trên cùng bộ dữ liệu đại diện.
+Integration tests should verify that provider beans are injected correctly, requests reach the selected route, and options match the model. Separate evaluation tests measure each model's output quality on the same representative dataset.
 
-## 15. Các lỗi thiết kế thường gặp
+## 15. Common Design Mistakes
 
-| Lỗi | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 | --- | --- | --- |
-| Chọn model theo chuỗi do client gửi | Client có thể truy cập model không được phép hoặc làm tăng chi phí. | Dùng task và context do server xác định, sau đó tra allowlist. |
-| Chỉ xét giá | Model rẻ có thể không đáp ứng dữ liệu, capability hoặc chất lượng. | Áp dụng ràng buộc trước, tối ưu chi phí trong tập candidate hợp lệ. |
-| Fallback sang bất kỳ provider nào | Có thể gửi dữ liệu mật ra ngoài hoặc mất structured output. | Dùng cùng bộ lọc policy cho cả route chính và fallback. |
-| Không ghi model thực tế | Khó điều tra chất lượng và chi phí sau fallback. | Ghi route, model, provider và policy version. |
-| Thay đổi registry theo request | Request đồng thời có thể ảnh hưởng lẫn nhau. | Dùng registry bất biến, cấu hình lúc khởi động hoặc reload nguyên tử. |
-| Không kiểm thử capability | Model được chọn có thể không hỗ trợ streaming/tools/schema. | Duy trì capability profile và test theo model/version. |
-| Retry mọi lỗi | Tăng tải và chi phí, không sửa được lỗi validation hoặc auth. | Phân loại lỗi và retry có giới hạn. |
+| Selecting models from client-sent strings | Clients may access unauthorized models or inflate cost. | Use server-determined task and context, then consult an allowlist. |
+| Considering price alone | Cheap models may fail data, capability, or quality requirements. | Enforce constraints first, then optimize cost among valid candidates. |
+| Falling back to any available provider | May leak confidential data or break structured output. | Apply the same policy filter to both primary and fallback routes. |
+| Not recording the actual model used | Hard to investigate quality or cost after fallback. | Log route, model, provider, and policy version. |
+| Mutating the registry per request | Concurrent requests can interfere with one another. | Use an immutable registry configured at startup or reloaded atomically. |
+| Not verifying capabilities | Selected model may lack streaming/tools/schema support. | Maintain capability profiles and test per model/version. |
+| Retrying every error | Increases load and cost without fixing validation or auth errors. | Classify errors and apply bounded retries. |
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-Định tuyến nhiều model là quyết định của ứng dụng dựa trên task, độ nhạy dữ liệu, capability và yêu cầu vận hành. Hãy xây dựng request context từ nguồn server đáng tin cậy, đăng ký các `ChatModel` đã được phê duyệt, mô tả capability theo profile và chọn model bằng policy xác định.
+Multi-model routing is an application decision driven by task, data sensitivity, capabilities, and operational requirements. Construct request context from trusted server sources, register approved `ChatModel` beans, describe capabilities via profiles, and select models with a deterministic policy.
 
-Fallback chỉ được phép khi model dự phòng vẫn đáp ứng mọi ràng buộc ban đầu. Kết hợp retry có giới hạn, circuit breaker, concurrency limit và observability để kiểm soát chi phí cũng như độ sẵn sàng. Khi không có model phù hợp, từ chối rõ ràng hoặc chuyển xử lý thủ công thay vì âm thầm nới lỏng chính sách.
+Fallback is only permitted when the backup model still satisfies all initial constraints. Combine bounded retries, circuit breakers, concurrency limits, and observability to control both cost and availability. When no eligible model exists, reject explicitly or route to manual handling rather than silently relaxing policy.
 
-## Câu hỏi tự kiểm tra
+## Self-Check Questions
 
-1. Routing khác load balancing và fallback ở mục tiêu nào?
-2. Vì sao request context phải được tạo từ thông tin server đáng tin cậy?
-3. Model profile nên mô tả những capability và giới hạn nào?
-4. Vì sao phải lọc theo độ nhạy dữ liệu và capability trước khi xét priority hoặc chi phí?
-5. Điều kiện nào cần giữ nguyên khi fallback sang model khác?
-6. Những thông tin nào nên được ghi nhận để quan sát quyết định routing mà không làm lộ dữ liệu nhạy cảm?
+1. How do the goals of routing differ from load balancing and fallback?
+2. Why must request context be constructed from trusted server information?
+3. Which capabilities and constraints should a model profile describe?
+4. Why must data sensitivity and capability filters run before priority or cost ranking?
+5. Which invariants must be preserved when falling back to another model?
+6. What information should be recorded to observe routing decisions without exposing sensitive data?

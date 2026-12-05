@@ -1,21 +1,21 @@
-# Fluent API và các giai đoạn xây dựng yêu cầu
+# Fluent API and Request Construction Phases
 
-Trong module **SPRING_AI_CORE**, `ChatClient` là API fluent của Spring AI giúp ứng dụng Spring Boot xây dựng yêu cầu chat, gọi mô hình và đọc kết quả theo một chuỗi thao tác dễ theo dõi. Thay vì tự tạo `Prompt`, gọi `ChatModel` rồi trích xuất `ChatResponse` cho mọi tác vụ, ứng dụng có thể bắt đầu từ `chatClient.prompt()`, thêm system/user message, truyền tùy chọn và kết thúc bằng `call()` hoặc `stream()`.
+In the **SPRING_AI_CORE** module, `ChatClient` is Spring AI's fluent API that helps Spring Boot applications build chat requests, invoke the model, and read results in an easy-to-follow chain of operations. Instead of manually creating a `Prompt`, calling `ChatModel`, and extracting `ChatResponse` for every task, the application can start from `chatClient.prompt()`, add system/user messages, pass options, and finish with `call()` or `stream()`.
 
-Fluent API được tổ chức thành các giai đoạn có trách nhiệm riêng: cấu hình và tạo client, khai báo nội dung yêu cầu, chọn cách thực thi, rồi đọc kết quả theo kiểu dữ liệu phù hợp. Hiểu các giai đoạn này giúp code dễ đọc, tránh gọi mô hình quá sớm, đồng thời biết điểm nào cần kiểm tra dữ liệu, xử lý lỗi và quan sát metadata.
+The fluent API is organized into phases with distinct responsibilities: configuring and creating the client, declaring the request content, choosing the execution mode, and then reading the result in the appropriate data type. Understanding these phases keeps the code readable, avoids calling the model prematurely, and makes it clear where to validate data, handle errors, and observe metadata.
 
-Sau bài học, người học có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của `ChatClient.Builder`, `ChatClient`, request spec và response spec.
-- Tạo `ChatClient` từ `ChatModel` và thiết lập cấu hình mặc định.
-- Xây dựng request bằng các lời gọi fluent như `system()`, `user()`, `messages()` và `options()`.
-- Phân biệt thời điểm thực thi `call()` với `stream()`.
-- Đọc kết quả dạng văn bản, `ChatResponse` hoặc structured output.
-- Tổ chức service Spring Boot sử dụng `ChatClient` và xử lý lỗi ở đúng ranh giới.
+- Explain the roles of `ChatClient.Builder`, `ChatClient`, the request spec, and the response spec.
+- Create a `ChatClient` from a `ChatModel` and set up default configuration.
+- Build a request using fluent calls such as `system()`, `user()`, `messages()`, and `options()`.
+- Distinguish between when `call()` and `stream()` execute.
+- Read results as plain text, `ChatResponse`, or structured output.
+- Organize a Spring Boot service that uses `ChatClient` and handle errors at the right boundary.
 
-## 1. ChatClient trong luồng xử lý chat
+## 1. ChatClient in the Chat Processing Flow
 
-`ChatClient` là façade cấp cao xây dựng trên một `ChatModel`. Nó cung cấp API để mô tả yêu cầu và lựa chọn cách nhận phản hồi. Provider/model thực tế vẫn do `ChatModel` và cấu hình Spring AI quyết định.
+`ChatClient` is a high-level façade built on top of a `ChatModel`. It provides an API to describe the request and choose how to receive the response. The actual provider/model is still determined by `ChatModel` and the Spring AI configuration.
 
 ```mermaid
 flowchart TD
@@ -31,19 +31,19 @@ flowchart TD
     I --> K[Flux content / Flux ChatResponse]
 ```
 
-| Thành phần | Trách nhiệm | Thời điểm sử dụng |
+| Component | Responsibility | When Used |
 |---|---|---|
-| `ChatClient.Builder` | Nhận model và thiết lập mặc định cho client. | Khi cấu hình bean hoặc tạo client. |
-| `ChatClient` | Giữ cấu hình và cung cấp điểm bắt đầu tạo request. | Trong service cần gọi mô hình. |
-| Request spec | Thu thập message, options, advisors hoặc thông tin liên quan cho một request. | Sau `prompt()` và trước khi thực thi. |
-| `CallResponseSpec` | Cung cấp cách đọc phản hồi của lời gọi đồng bộ. | Sau `call()`. |
-| `StreamResponseSpec` | Cung cấp luồng phản hồi theo thời gian. | Sau `stream()`. |
+| `ChatClient.Builder` | Receives the model and configures defaults for the client. | When configuring a bean or creating a client. |
+| `ChatClient` | Holds configuration and provides the entry point for creating a request. | In a service that needs to invoke the model. |
+| Request spec | Collects messages, options, advisors, or related information for a request. | After `prompt()` and before execution. |
+| `CallResponseSpec` | Provides ways to read the response of a synchronous call. | After `call()`. |
+| `StreamResponseSpec` | Provides a stream of responses over time. | After `stream()`. |
 
-Tên các kiểu spec cụ thể có thể thay đổi theo phiên bản Spring AI, nhưng cách sử dụng API vẫn theo chuỗi: cấu hình client → xây dựng request → chọn call/stream → đọc response.
+Exact spec type names may vary by Spring AI version, but the API usage pattern remains chained: configure client → build request → choose call/stream → read response.
 
-## 2. Tạo ChatClient từ ChatModel
+## 2. Creating a ChatClient from a ChatModel
 
-Nếu ứng dụng đã có bean `ChatModel`, có thể tạo `ChatClient` bằng builder:
+If the application already has a `ChatModel` bean, you can create a `ChatClient` using the builder:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -58,32 +58,32 @@ public class ChatClientConfiguration {
     ChatClient supportChatClient(ChatModel chatModel) {
         return ChatClient.builder(chatModel)
             .defaultSystem("""
-                Bạn là trợ lý hỗ trợ khách hàng.
-                Trả lời bằng tiếng Việt, rõ ràng và lịch sự.
-                Nếu dữ liệu được cung cấp không đủ, hãy nêu rõ giới hạn.
+                You are a customer support assistant.
+                Reply in English, clearly and politely.
+                If the provided data is insufficient, clearly state the limitation.
                 """)
             .build();
     }
 }
 ```
 
-`ChatClient.builder(chatModel)` tạo builder gắn với model đã cấu hình. `defaultSystem(...)` đặt chỉ dẫn hệ thống mặc định cho các request được tạo từ client này. `build()` hoàn tất việc tạo client để Spring inject vào service.
+`ChatClient.builder(chatModel)` creates a builder bound to the configured model. `defaultSystem(...)` sets the default system instruction for requests created from this client. `build()` completes creating the client so Spring can inject it into services.
 
-Với trường hợp đơn giản, có thể dùng `ChatClient.create(chatModel)` để tạo client nhanh từ model mà không cần tùy chỉnh builder. Builder hữu ích khi cần system prompt, options hoặc advisors mặc định.
+For simple cases, you can use `ChatClient.create(chatModel)` to quickly create a client from a model without customizing the builder. The builder is useful when you need default system prompts, options, or advisors.
 
-Nên tạo client ở cấu hình Spring và tái sử dụng qua dependency injection. Tránh tạo một client mới cho mỗi HTTP request nếu cấu hình của client không thay đổi. Nếu ứng dụng có nhiều model hoặc nhiều chính sách hội thoại, tạo client riêng theo chức năng và dùng `@Qualifier` để inject đúng bean.
+You should create the client in Spring configuration and reuse it via dependency injection. Avoid creating a new client for every HTTP request if the client's configuration does not change. If the application uses multiple models or multiple conversation policies, create separate clients by function and use `@Qualifier` to inject the right bean.
 
-## 3. Giai đoạn xây dựng request bằng prompt()
+## 3. Request Construction Phase with prompt()
 
-Sau khi có `ChatClient`, gọi `prompt()` để bắt đầu tạo một yêu cầu mới:
+Once you have a `ChatClient`, call `prompt()` to start creating a new request:
 
 ```java
 var request = supportChatClient.prompt();
 ```
 
-Lệnh này bắt đầu một request spec. Ở giai đoạn này, ứng dụng có thể thêm chỉ dẫn hệ thống, câu hỏi người dùng, danh sách message, options và các thành phần mở rộng được hỗ trợ. Chưa có lời gọi model nào được thực hiện chỉ vì gọi `prompt()`.
+This call begins a request spec. At this stage, the application can add system instructions, user questions, message lists, options, and supported extensions. No model call is made merely by calling `prompt()`.
 
-Có thể bắt đầu từ một `Prompt` đã tạo sẵn:
+You can also start from a pre-built `Prompt`:
 
 ```java
 import java.util.List;
@@ -93,8 +93,8 @@ import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.prompt.Prompt;
 
 Prompt prompt = new Prompt(List.of(
-    new SystemMessage("Bạn là trợ lý kỹ thuật Spring."),
-    new UserMessage("Giải thích Spring Bean.")
+    new SystemMessage("You are a Spring technical assistant."),
+    new UserMessage("Explain Spring Bean.")
 ));
 
 String answer = supportChatClient.prompt(prompt)
@@ -102,33 +102,33 @@ String answer = supportChatClient.prompt(prompt)
     .content();
 ```
 
-`prompt(Prompt)` phù hợp khi tầng khác đã chịu trách nhiệm xây dựng đối tượng `Prompt`. Nếu muốn tận dụng cách viết fluent của `ChatClient`, hãy dùng `prompt()` rồi thêm từng phần trực tiếp.
+`prompt(Prompt)` is suitable when another layer is already responsible for building the `Prompt` object. If you want to take advantage of `ChatClient`'s fluent style, use `prompt()` and add each part directly.
 
-## 4. Thêm system instruction và user message
+## 4. Adding System Instructions and User Messages
 
-Request spec cung cấp các phương thức để thêm nội dung theo vai trò. `system(...)` dùng cho chỉ dẫn do ứng dụng quản lý; `user(...)` dùng cho câu hỏi hoặc dữ liệu của người dùng.
+The request spec provides methods to add content by role. `system(...)` is used for instructions managed by the application; `user(...)` is used for the user's question or input data.
 
 ```java
 String answer = supportChatClient.prompt()
-    .system("Chỉ giải thích dựa trên tài liệu kỹ thuật được cung cấp.")
-    .user("Dependency injection trong Spring hoạt động như thế nào?")
+    .system("Explain only based on the provided technical documentation.")
+    .user("How does dependency injection work in Spring?")
     .call()
     .content();
 ```
 
-Trong ví dụ, lời gọi `.system(...)` và `.user(...)` chỉ xây dựng nội dung request. Model được gọi khi chuỗi thao tác đi đến `.call()`.
+In this example, calling `.system(...)` and `.user(...)` only builds the request content. The model is invoked when the chain reaches `.call()`.
 
-Client có thể đã có `defaultSystem(...)`. System instruction ở request nên bổ sung yêu cầu riêng cho tác vụ và cần được quản lý bởi backend. Không lấy nguyên văn nội dung do người dùng gửi rồi chuyển thành system instruction; điều đó có thể làm thay đổi ranh giới tin cậy của ứng dụng.
+The client may already have `defaultSystem(...)`. Request-level system instructions should add task-specific requirements and must be controlled by the backend. Never take raw user-submitted text and pass it directly as a system instruction; doing so can alter the application's trust boundary.
 
-### Truyền user message có tham số
+### Passing Parameterized User Messages
 
-Khi nội dung user có biến, dùng overload nhận lambda để khai báo template và tham số:
+When user content contains variables, use the lambda overload to declare the template and parameters:
 
 ```java
 String answer = supportChatClient.prompt()
     .user(user -> user.text("""
-        Hãy giải thích chủ đề {topic} cho người mới học.
-        Giới hạn câu trả lời trong {maxPoints} ý.
+        Explain the topic {topic} for beginners.
+        Limit the answer to {maxPoints} points.
         """)
         .param("topic", topic)
         .param("maxPoints", maxPoints))
@@ -136,11 +136,11 @@ String answer = supportChatClient.prompt()
     .content();
 ```
 
-Các khóa trong `.param(...)` phải trùng với placeholder trong nội dung mẫu. Hãy kiểm tra giá trị trước khi render, đặc biệt là độ dài, kiểu dữ liệu và giá trị `null`. Dữ liệu người dùng vẫn là dữ liệu không tin cậy; việc truyền biến không tự làm sạch nội dung hoặc ngăn prompt injection.
+The keys in `.param(...)` must match the placeholders in the template text. Validate values before rendering, especially length, data type, and `null` values. User data remains untrusted input; passing variables does not automatically sanitize content or prevent prompt injection.
 
-## 5. Dùng messages() khi đã có danh sách Message
+## 5. Using messages() with an Existing List of Messages
 
-Khi ứng dụng đã chuẩn bị các message, có thể truyền chúng vào request bằng `messages(...)`:
+When the application has already prepared the messages, you can pass them into the request using `messages(...)`:
 
 ```java
 import java.util.List;
@@ -152,10 +152,10 @@ import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.messages.UserMessage;
 
 List<Message> messages = List.of(
-    new SystemMessage("Bạn là trợ lý Java. Trả lời bằng tiếng Việt."),
-    new UserMessage("Bean trong Spring là gì?"),
-    new AssistantMessage("Bean là đối tượng do Spring IoC container quản lý."),
-    new UserMessage("Vậy singleton scope có nghĩa gì?")
+    new SystemMessage("You are a Java assistant. Reply in English."),
+    new UserMessage("What is a Bean in Spring?"),
+    new AssistantMessage("A Bean is an object managed by the Spring IoC container."),
+    new UserMessage("So what does singleton scope mean?")
 );
 
 String answer = supportChatClient.prompt()
@@ -164,21 +164,21 @@ String answer = supportChatClient.prompt()
     .content();
 ```
 
-`messages(...)` hữu ích khi cần gửi lịch sử hội thoại, hoặc khi một lớp riêng đã chuyển đổi dữ liệu lưu trữ thành `Message`. Hãy giữ đúng thứ tự trao đổi và chỉ nạp lịch sử của conversation mà người dùng hiện tại được phép truy cập.
+`messages(...)` is useful when sending conversation history, or when a separate layer has already converted stored data into `Message` objects. Preserve the exchange order and only load history from conversations that the current user is authorized to access.
 
-Không nên vừa truyền toàn bộ danh sách qua `messages(...)` vừa thêm lại cùng câu hỏi bằng `.user(...)` nếu không có chủ đích. Việc lặp message có thể khiến mô hình nhận cùng một câu hỏi nhiều lần hoặc hiểu sai cấu trúc hội thoại.
+Do not both pass the entire list via `messages(...)` and re-add the same question via `.user(...)` unless intentional. Duplicating the message can cause the model to receive the same question multiple times or misunderstand the conversation structure.
 
-## 6. Cấu hình options cho từng request
+## 6. Configuring Per-Request Options
 
-`options(...)` cho phép truyền các tùy chọn chat áp dụng cho request hiện tại. Tùy chọn có thể bao gồm model, temperature hoặc giới hạn token, tùy abstraction và provider.
+`options(...)` lets you pass chat options applied to the current request. Options may include model, temperature, or token limits, depending on the abstraction and provider.
 
-Ví dụ minh họa với OpenAI integration:
+Example illustrating OpenAI integration:
 
 ```java
 import org.springframework.ai.openai.OpenAiChatOptions;
 
 String answer = supportChatClient.prompt()
-    .user("Tóm tắt lợi ích của dependency injection trong ba ý.")
+    .user("Summarize the benefits of dependency injection in three points.")
     .options(OpenAiChatOptions.builder()
         .temperature(0.2)
         .build())
@@ -186,105 +186,105 @@ String answer = supportChatClient.prompt()
     .content();
 ```
 
-`OpenAiChatOptions` là kiểu options dành cho provider OpenAI. Nếu dùng provider khác, hãy sử dụng options tương ứng và kiểm tra tham số mà model hỗ trợ. Options theo request có thể ghi đè hoặc kết hợp với mặc định theo quy tắc của phiên bản và provider; không nên giả định mọi tham số đều được xử lý giống nhau.
+`OpenAiChatOptions` is the options type for the OpenAI provider. If you use another provider, use its corresponding options type and check which parameters the model supports. Per-request options may override or merge with defaults according to the version and provider's rules; do not assume all parameters are handled identically.
 
-Không để người dùng cuối tùy ý điều khiển model, token limit hoặc tham số chi phí nếu tính năng không cho phép. Hãy xác định allowlist ở backend và đặt giới hạn phù hợp cho từng loại tác vụ.
+Do not let end users arbitrarily control the model, token limit, or cost-related parameters unless the feature explicitly allows it. Define an allowlist on the backend and set appropriate limits for each task type.
 
-## 7. Các thành phần mở rộng của request
+## 7. Request Extensions
 
-Ngoài message và options, request spec có thể nhận các thành phần mở rộng tùy phiên bản Spring AI:
+In addition to messages and options, the request spec can accept extensions depending on the Spring AI version:
 
-- **Advisors:** bổ sung hành vi quanh quá trình gọi, ví dụ quản lý hội thoại hoặc kết hợp truy xuất dữ liệu.
-- **Tools/tool callbacks:** khai báo công cụ mà mô hình có thể đề xuất gọi trong quá trình xử lý.
-- **Tool context:** truyền ngữ cảnh phục vụ xử lý tool call.
+- **Advisors:** add behavior around the invocation process, such as managing conversation state or integrating data retrieval.
+- **Tools/tool callbacks:** declare tools that the model can propose calling during processing.
+- **Tool context:** pass context used when handling tool calls.
 
-Các thành phần này mở rộng cách request được xử lý nhưng không thay thế việc xác thực dữ liệu và quyền. Ví dụ, nếu dùng advisor truy xuất tài liệu, backend vẫn cần lọc kết quả theo tenant và quyền của người dùng. Nếu dùng tool, backend phải kiểm tra tham số và quyền thực thi trước khi gọi dịch vụ có tác động.
+These components extend how a request is processed, but they do not replace data validation and authorization. For example, if using a document-retrieval advisor, the backend still needs to filter results by tenant and user permissions. If using tools, the backend must validate arguments and execution permissions before calling services with side effects.
 
-API chi tiết của advisors và tools thay đổi theo phiên bản và cách tích hợp. Hãy dùng các overload được provider/starter đang cài đặt hỗ trợ và giữ logic phân quyền trong tầng ứng dụng.
+The exact APIs for advisors and tools vary across versions and integrations. Use the overloads supported by the installed provider/starter and keep authorization logic in the application layer.
 
-## 8. Giai đoạn thực thi: call() và stream()
+## 8. Execution Phase: call() and stream()
 
-Sau khi request đã có đầy đủ message và options, ứng dụng chọn một trong hai cách thực thi chính:
+Once the request has all messages and options, the application selects one of two primary execution modes:
 
-| Phương thức | Cách hoạt động | Trường hợp sử dụng |
+| Method | How It Works | Use Case |
 |---|---|---|
-| `call()` | Thực hiện lời gọi và cung cấp response spec để đọc kết quả hoàn chỉnh. | API hỏi đáp, phân loại, sinh nội dung cần xử lý sau khi có kết quả. |
-| `stream()` | Nhận kết quả tăng dần theo luồng reactive khi model sinh nội dung. | Giao diện cần hiển thị nội dung sớm hoặc xử lý từng chunk. |
+| `call()` | Executes the call and provides a response spec to read the complete result. | Q&A APIs, classification, content generation that requires post-processing after completion. |
+| `stream()` | Receives incremental results as a reactive stream while the model generates content. | Interfaces that need to display content early or process chunks individually. |
 
-### Gọi đồng bộ bằng call()
+### Synchronous Invocation with call()
 
 ```java
 String answer = supportChatClient.prompt()
-    .user("Giải thích sự khác nhau giữa @Component và @Service.")
+    .user("Explain the difference between @Component and @Service.")
     .call()
     .content();
 ```
 
-`call()` đánh dấu thời điểm request được thực thi theo cách gọi đồng bộ của API. Các phương thức trước đó chỉ cấu hình request; phần kết quả được đọc từ response spec sau `call()`.
+`call()` marks the point where the request is executed synchronously in the API. Earlier methods only configure the request; the result is read from the response spec after `call()`.
 
-### Streaming bằng stream()
+### Streaming with stream()
 
 ```java
 import reactor.core.publisher.Flux;
 
 Flux<String> answerChunks = supportChatClient.prompt()
-    .user("Giải thích dependency injection bằng ví dụ thực tế.")
+    .user("Explain dependency injection with a practical example.")
     .stream()
     .content();
 ```
 
-`stream().content()` trả về luồng các phần nội dung. Ứng dụng có thể chuyển từng chunk đến giao diện hoặc một subscriber. Chunk có thể là đoạn văn bản chưa hoàn chỉnh; chỉ khi luồng kết thúc bình thường mới có thể xem nội dung tích lũy là kết quả hoàn tất.
+`stream().content()` returns a stream of content parts. The application can forward each chunk to the UI or a subscriber. A chunk may be an incomplete text fragment; only when the stream completes normally can the accumulated content be treated as a finished result.
 
-Không thực hiện giao dịch, gửi email hoặc thay đổi dữ liệu nghiệp vụ chỉ dựa trên chunk đầu tiên. Nếu cần structured output, hãy thu thập luồng theo cơ chế phù hợp, xác định luồng hoàn tất, phân tích toàn bộ nội dung rồi mới xác thực schema và quy tắc nghiệp vụ.
+Do not execute transactions, send emails, or mutate business data based solely on the first chunk. If structured output is needed, collect the stream appropriately, verify that the stream completed, parse the full content, and then validate the schema and business rules.
 
-## 9. Giai đoạn đọc kết quả sau call()
+## 9. Result Reading Phase After call()
 
-Sau `call()`, response spec cung cấp các cách đọc kết quả khác nhau. Chọn cách đọc dựa trên điều service cần sử dụng.
+After `call()`, the response spec provides different ways to read the result. Choose the reading method based on what the service needs to use.
 
-### Lấy nội dung văn bản bằng content()
+### Getting Text Content with content()
 
 ```java
 String answer = supportChatClient.prompt()
-    .user("Spring IoC container có vai trò gì?")
+    .user("What is the role of the Spring IoC container?")
     .call()
     .content();
 ```
 
-`content()` phù hợp khi ứng dụng chỉ cần văn bản của kết quả chat mặc định. Nếu cần metadata, finish reason hoặc usage token, không nên chỉ giữ lại chuỗi.
+`content()` is suitable when the application only needs the text of the default chat result. If you need metadata, finish reason, or token usage, do not keep only the string.
 
-### Lấy ChatResponse bằng chatResponse()
+### Getting ChatResponse with chatResponse()
 
 ```java
 import org.springframework.ai.chat.model.ChatResponse;
 
 ChatResponse response = supportChatClient.prompt()
-    .user("Spring IoC container có vai trò gì?")
+    .user("What is the role of the Spring IoC container?")
     .call()
     .chatResponse();
 
 String answer = response.getResult().getOutput().getText();
 ```
 
-`chatResponse()` cho phép truy cập cấu trúc phản hồi của Spring AI. Ứng dụng có thể kiểm tra generation, output message và metadata nếu provider cung cấp. Cần xử lý trường hợp không có kết quả hoặc output không phải văn bản.
+`chatResponse()` grants access to Spring AI's response structure. The application can inspect the generation, output message, and metadata if provided by the provider. Handle cases where no result exists or the output is not text.
 
-### Chuyển kết quả sang kiểu dữ liệu bằng entity()
+### Converting the Result to a Data Type with entity()
 
-Với tác vụ cần dữ liệu có cấu trúc, có thể yêu cầu chuyển đầu ra sang một kiểu Java:
+For tasks requiring structured data, you can request converting the output to a Java type:
 
 ```java
 record ProductSummary(String name, String category, String summary) {}
 
 ProductSummary summary = supportChatClient.prompt()
-    .user("Tóm tắt sản phẩm sau đây thành các trường phù hợp: " + productText)
+    .user("Summarize the following product into the appropriate fields: " + productText)
     .call()
     .entity(ProductSummary.class);
 ```
 
-`entity(...)` giúp ánh xạ kết quả sang kiểu dữ liệu mong muốn thông qua cơ chế structured output/converter được cấu hình. Việc ánh xạ thành công không bảo đảm giá trị đúng. Ứng dụng vẫn phải kiểm tra trường bắt buộc, độ dài, miền giá trị và đối chiếu dữ liệu nguồn trước khi sử dụng.
+`entity(...)` maps the result to the desired data type via the configured structured output/converter mechanism. Successful mapping does not guarantee valid values. The application must still check required fields, lengths, value ranges, and cross-check against source data before use.
 
-## 10. Tổ chức ChatClient trong service Spring Boot
+## 10. Organizing ChatClient in a Spring Boot Service
 
-Một service nên nhận `ChatClient` qua constructor injection và tập trung logic tạo request ở phương thức nghiệp vụ:
+A service should receive `ChatClient` through constructor injection and centralize request creation logic in business methods:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -304,13 +304,13 @@ public class KnowledgeAssistantService {
     public String answer(String question, String context) {
         return chatClient.prompt()
             .user(user -> user.text("""
-                Chỉ sử dụng ngữ cảnh sau để trả lời câu hỏi.
-                Nếu không có căn cứ, hãy nêu rõ chưa đủ thông tin.
+                Use only the following context to answer the question.
+                If there is not enough evidence, clearly state that there is insufficient information.
 
-                Ngữ cảnh:
+                Context:
                 {context}
 
-                Câu hỏi:
+                Question:
                 {question}
                 """)
                 .param("context", context)
@@ -321,48 +321,48 @@ public class KnowledgeAssistantService {
 }
 ```
 
-Ví dụ tập trung vào cách sử dụng fluent API; trong ứng dụng nhiều client cùng kiểu, hãy gắn `@Qualifier` vào tham số constructor để xác định đúng bean. `context` phải được truy xuất và lọc quyền trước khi truyền vào phương thức. Không nên để controller tự ghép system prompt hoặc tự chọn provider tùy ý.
+This example focuses on using the fluent API; in an application with multiple clients of the same type, place `@Qualifier` on the constructor parameter to select the right bean. `context` must be retrieved and permission-filtered before being passed into the method. Do not let the controller assemble system prompts itself or arbitrarily choose providers.
 
-Nếu service cần trả metadata cho tầng trên, đổi kiểu trả về thành `ChatResponse` hoặc một DTO do ứng dụng định nghĩa. Giữ abstraction ở mức phù hợp để controller không phải hiểu chi tiết provider.
+If the service needs to return metadata to the upper layer, change the return type to `ChatResponse` or an application-defined DTO. Keep the abstraction at an appropriate level so the controller does not have to understand provider details.
 
-## 11. Xử lý lỗi tại ranh giới gọi mô hình
+## 11. Error Handling at the Model Invocation Boundary
 
-Lời gọi `call()` có thể phát sinh lỗi do timeout, mạng, rate limit, credential, quota, model không hợp lệ hoặc provider từ chối request. Với streaming, lỗi có thể xuất hiện sau khi luồng đã phát một số chunk.
+A `call()` invocation may throw errors due to timeouts, networking, rate limits, credentials, quota, invalid models, or provider request rejections. With streaming, errors can occur after the stream has already emitted several chunks.
 
-Một service cần xác định rõ cách xử lý:
+A service needs to clearly define how to handle them:
 
-- **Lỗi cấu hình/xác thực:** ghi nhận lỗi vận hành đã che secret và trả trạng thái phù hợp; không retry liên tục.
-- **Lỗi tạm thời:** cân nhắc retry có giới hạn với backoff và jitter nếu thao tác an toàn để thử lại.
-- **Rate limit/quota:** tôn trọng giới hạn của provider, kiểm soát tốc độ theo người dùng và hệ thống.
-- **Timeout hoặc hủy stream:** giải phóng tài nguyên và thông báo trạng thái chưa hoàn tất.
-- **Đầu ra không hợp lệ:** chuyển qua validator, yêu cầu tạo lại có giới hạn hoặc trả trạng thái không đủ thông tin.
+- **Configuration/authentication errors:** log operational errors with secrets masked and return an appropriate status; do not retry continuously.
+- **Transient errors:** consider bounded retries with backoff and jitter if the operation is safe to retry.
+- **Rate limit/quota:** respect provider limits, and enforce per-user and system-wide rate controls.
+- **Timeout or stream cancellation:** release resources and report an incomplete status.
+- **Invalid output:** pass through a validator, request a bounded regeneration, or return an insufficient-information status.
 
-Không retry vô hạn. Một lần gọi lại có thể tạo nội dung khác và phát sinh chi phí mới. Với stream, không xem phần nội dung đã nhận là một câu trả lời thành công nếu luồng kết thúc bằng lỗi.
+Do not retry indefinitely. A retry can generate different content and incur additional cost. With streams, do not treat already-received content as a successful answer if the stream terminates with an error.
 
-## 12. Những lỗi thường gặp khi dùng Fluent API
+## 12. Common Mistakes When Using the Fluent API
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Không thấy model được gọi | Request mới chỉ dừng ở `prompt()`, chưa gọi `call()` hoặc `stream()`. | Kết thúc chuỗi bằng phương thức thực thi phù hợp. |
-| Client dùng sai model | Bean `ChatClient` được tạo từ `ChatModel` khác hoặc inject nhầm bean. | Dùng tên bean và `@Qualifier` rõ ràng. |
-| Prompt chứa biến chưa thay thế | Tên placeholder không trùng `.param(...)` hoặc thiếu tham số. | Đối chiếu template và kiểm tra map tham số. |
-| Câu hỏi xuất hiện hai lần | Vừa truyền `.messages(...)` vừa thêm `.user(...)` trùng nội dung. | Xác định một nơi chịu trách nhiệm thêm câu hỏi hiện tại. |
-| Không đọc được metadata | Chỉ lấy `.content()` và bỏ response spec. | Dùng `.chatResponse()` khi cần metadata hoặc generation. |
-| Structured output sai dữ liệu | Chuyển đổi kiểu thành công nhưng giá trị không hợp lệ. | Thêm validator và kiểm tra nghiệp vụ. |
-| Stream bị cắt giữa chừng | Provider, mạng hoặc client hủy subscription. | Xử lý onError/cancel và chỉ lưu kết quả sau khi luồng hoàn tất. |
+| Model is never called | The request stopped at `prompt()` without calling `call()` or `stream()`. | End the chain with the appropriate execution method. |
+| Client uses the wrong model | The `ChatClient` bean was created from a different `ChatModel` or the wrong bean was injected. | Use explicit bean names and `@Qualifier`. |
+| Prompt contains unreplaced variables | Placeholder name does not match `.param(...)` or parameter is missing. | Cross-check the template and validate the parameter map. |
+| Question appears twice | Both `.messages(...)` and a duplicate `.user(...)` were added. | Designate a single place responsible for adding the current question. |
+| Unable to read metadata | Only `.content()` was called and the response spec was discarded. | Use `.chatResponse()` when metadata or generation details are needed. |
+| Structured output has invalid data | Type conversion succeeded, but field values are invalid. | Add validators and business rule checks. |
+| Stream is cut off mid-way | Provider, network, or client canceled the subscription. | Handle onError/cancel and persist results only after the stream completes. |
 
-## 13. Checklist xây dựng request bằng ChatClient
+## 13. Checklist for Building Requests with ChatClient
 
-- [ ] `ChatClient` được tạo từ đúng `ChatModel` và cấu hình mặc định.
-- [ ] `prompt()` bắt đầu một request mới cho đúng tác vụ.
-- [ ] System instruction do ứng dụng quản lý; user message chứa dữ liệu người dùng.
-- [ ] Placeholder và tham số được kiểm tra trước khi gọi.
-- [ ] Lịch sử message đúng thứ tự và đúng conversation.
-- [ ] Options tương thích với model/provider và nằm trong giới hạn vận hành.
-- [ ] Advisors/tools chỉ được cấp quyền cần thiết và backend xác thực mọi hành động.
-- [ ] Đã chọn `call()` hoặc `stream()` theo yêu cầu của giao diện và nghiệp vụ.
-- [ ] Dùng `content()`, `chatResponse()` hoặc `entity(...)` theo dữ liệu cần nhận.
-- [ ] Đầu ra được kiểm tra trước khi lưu, hiển thị hoặc thực hiện hành động.
-- [ ] Có xử lý timeout, rate limit, lỗi provider và stream bị hủy.
+- [ ] `ChatClient` is created from the right `ChatModel` and default configuration.
+- [ ] `prompt()` starts a new request for the right task.
+- [ ] System instructions are managed by the application; user messages contain user data.
+- [ ] Placeholders and parameters are validated before calling.
+- [ ] Message history is in the right order and belongs to the right conversation.
+- [ ] Options are compatible with the model/provider and within operational limits.
+- [ ] Advisors/tools are granted only necessary permissions and the backend validates every action.
+- [ ] `call()` or `stream()` is chosen according to UI and business requirements.
+- [ ] `content()`, `chatResponse()`, or `entity(...)` is used based on the required data.
+- [ ] Output is validated before storing, displaying, or performing actions.
+- [ ] Timeouts, rate limits, provider errors, and canceled streams are handled.
 
-Fluent API của `ChatClient` giúp diễn đạt một lần gọi AI theo trình tự dễ đọc: cấu hình client, xây dựng request, chọn cách thực thi và đọc response. Khi phân biệt rõ từng giai đoạn, ứng dụng Spring Boot có thể tổ chức code nhất quán, kiểm soát dữ liệu đầu vào và xử lý kết quả của mô hình một cách có chủ đích.
+The `ChatClient` fluent API expresses an AI invocation in a readable sequence: configuring the client, building the request, choosing execution, and reading the response. When each phase is clearly separated, a Spring Boot application can organize code consistently, control input data, and handle model outputs intentionally.

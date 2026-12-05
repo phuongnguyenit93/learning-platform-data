@@ -1,41 +1,41 @@
-# Kiểm soát yêu cầu lặp, nguồn gửi và phạm vi đường dẫn
+# Controlling duplicate requests, sender origin, and path scope
 
-Webhook giúp repository cấu hình thông báo cho hệ thống khi có thay đổi. Khi Git provider gửi sự kiện push tới Spring Cloud Config Monitor, Config Server có thể xác định ứng dụng bị ảnh hưởng và phát sự kiện refresh qua Spring Cloud Bus. Cơ chế này rút ngắn thời gian phân phối cấu hình, nhưng webhook là HTTP request đến từ bên ngoài nên cần được kiểm soát về tính xác thực, tính lặp và phạm vi tác động.
+Webhooks allow a configuration repository to notify the system when changes occur. When a Git provider sends a push event to Spring Cloud Config Monitor, Config Server can identify affected applications and publish a refresh event over Spring Cloud Bus. This mechanism shortens configuration distribution time, but because a webhook is an external HTTP request, it must be controlled for authenticity, duplication, and impact scope.
 
-Một webhook có thể được gửi lại nếu provider không nhận được phản hồi đúng hạn. Nhiều commit có thể đến gần nhau; payload có thể chứa file ngoài phạm vi cấu hình; một request giả mạo có thể cố kích hoạt refresh diện rộng. Vì vậy, endpoint webhook cần xử lý theo nguyên tắc **xác minh nguồn trước, kiểm tra phạm vi tiếp theo, xử lý idempotent và chỉ refresh ứng dụng được phép**.
+A webhook may be redelivered if the provider does not receive a timely response. Multiple commits may arrive close together; payloads may include files outside configuration scope; and a forged request may attempt to trigger a wide refresh. Therefore, the webhook endpoint should follow the principles of **verify sender first, check scope next, handle idempotently, and refresh only authorized applications**.
 
-## 1. Luồng webhook trong kiến trúc Config
+## 1. Webhook flow in Config architecture
 
-Với Spring Cloud Config Monitor, Config Server nhận payload từ Git provider tại endpoint thường dùng là `/monitor`. Monitor phân tích thông tin thay đổi trong payload, xác định các đường dẫn liên quan và tạo thông báo refresh cho ứng dụng phù hợp. Khi kết hợp Spring Cloud Bus, thông báo được phân phối qua broker tới các Config Client.
+With Spring Cloud Config Monitor, Config Server receives payloads from the Git provider at the commonly used `/monitor` endpoint. Monitor parses change details from the payload, identifies relevant paths, and creates refresh notifications for matching applications. When combined with Spring Cloud Bus, notifications are distributed through the broker to Config Clients.
 
 ```mermaid
 flowchart TD
     G[Git provider] -->|Webhook push| W[Gateway / Webhook verifier]
-    W -->|Đã xác thực và lọc phạm vi| M[Config Server Monitor]
+    W -->|Authenticated and scope-filtered| M[Config Server Monitor]
     M -->|Refresh event| B[Spring Cloud Bus]
-    B --> R[(RabbitMQ hoặc Kafka)]
+    B --> R[(RabbitMQ or Kafka)]
     R --> C1[Config Client A]
     R --> C2[Config Client B]
-    C1 -->|Tải Environment mới| S[Config Server]
-    C2 -->|Tải Environment mới| S
+    C1 -->|Fetch new Environment| S[Config Server]
+    C2 -->|Fetch new Environment| S
     S --> Repo[(Config repository)]
 ```
 
-Các thành phần có trách nhiệm khác nhau:
+Each component has distinct responsibilities:
 
-- **Git provider:** gửi thông báo về repository, branch/ref, commit và các file thay đổi.
-- **Webhook verifier/gateway:** xác thực chữ ký hoặc token, giới hạn nguồn gửi, lọc event và áp dụng chính sách idempotency.
-- **Config Server Monitor:** diễn giải payload theo provider/extractor được hỗ trợ và xác định thông báo refresh.
-- **Spring Cloud Bus:** phân phối sự kiện tới các node tham gia Bus.
-- **Config Client:** truy vấn Config Server theo application, profile và label của chính nó.
+- **Git provider:** sends notifications about the repository, branch/ref, commit, and changed files.
+- **Webhook verifier/gateway:** verifies signatures or tokens, restricts sender origins, filters events, and enforces idempotency policy.
+- **Config Server Monitor:** interprets the payload according to supported providers/extractors and determines refresh notifications.
+- **Spring Cloud Bus:** distributes events to nodes participating in the Bus.
+- **Config Client:** queries Config Server using its own application, profile, and label.
 
-Webhook không phải nơi lưu cấu hình và không thay thế Git. Payload chỉ báo rằng có thay đổi; client vẫn lấy dữ liệu từ nguồn cấu hình đã được cấu hình cho nó.
+Webhooks are not configuration storage and do not replace Git. The payload only signals that a change occurred; clients still fetch data from their configured configuration source.
 
-## 2. Cài đặt Config Monitor và Bus
+## 2. Installing Config Monitor and Bus
 
-Config Server cần thư viện monitor để nhận và phân tích webhook. Nếu muốn sự kiện refresh lan tới nhiều instance, Config Server và các client tham gia phải có Bus starter phù hợp với broker của tổ chức.
+Config Server requires the monitor library to receive and parse webhooks. If refresh events should propagate to multiple instances, Config Server and participating clients must include the Bus starter matching the organization's broker.
 
-Ví dụ Maven:
+Maven example:
 
 ```xml
 <dependencies>
@@ -54,81 +54,81 @@ Ví dụ Maven:
 </dependencies>
 ```
 
-Nếu dùng Kafka, thay `spring-cloud-starter-bus-amqp` bằng `spring-cloud-starter-bus-kafka`. Dùng Spring Cloud BOM tương thích với phiên bản Spring Boot để quản lý các phiên bản Config, Monitor, Bus và Stream binder.
+If using Kafka, replace `spring-cloud-starter-bus-amqp` with `spring-cloud-starter-bus-kafka`. Use a Spring Cloud BOM compatible with your Spring Boot version to manage Config, Monitor, Bus, and Stream binder versions.
 
-Các Config Client cần starter Bus tương ứng nếu chúng phải nhận sự kiện. Client vẫn cần `spring-cloud-starter-config` để tải cấu hình. Chỉ cài monitor ở server không khiến các client tự động tham gia broker.
+Config Clients need the corresponding Bus starter if they are expected to receive events. Clients still need `spring-cloud-starter-config` to fetch configuration. Installing monitor on the server alone does not automatically connect clients to the broker.
 
-Endpoint monitor thường được gọi bằng HTTP POST tại `/monitor`. Đây là endpoint của Config Monitor, không phải endpoint Actuator `env` hay `refresh`. Đường dẫn có thể thay đổi nếu ứng dụng đặt context path hoặc cấu hình routing khác; hãy kiểm tra mapping thực tế của phiên bản đang dùng.
+The monitor endpoint is typically invoked via HTTP POST at `/monitor`. This is a Config Monitor endpoint, not the Actuator `env` or `refresh` endpoint. The path may differ if the application configures a context path or different routing; verify the actual mapping in your running version.
 
-## 3. Vì sao webhook phải idempotent?
+## 3. Why must webhooks be idempotent?
 
-Git provider thường giao webhook theo mô hình ít nhất một lần (at-least-once). Nếu provider gửi request nhưng không nhận được phản hồi trước timeout, nó có thể gửi lại cùng một delivery. Request lặp cũng có thể xuất hiện do retry mạng, gateway retry hoặc thao tác gửi lại thủ công.
+Git providers typically deliver webhooks with at-least-once semantics. If a provider sends a request and does not receive a response before timing out, it may resend the same delivery. Duplicate requests can also arise from network retries, gateway retries, or manual redeliveries.
 
-Nếu mỗi lần nhận webhook đều phát refresh, một thay đổi có thể tạo nhiều đợt refresh gần như giống nhau. Hệ quả có thể gồm:
+If every received webhook triggers a refresh, a single change can produce multiple nearly identical refresh waves. Consequences may include:
 
-- Nhiều client cùng gọi Config Server trong thời gian ngắn.
-- Broker nhận nhiều sự kiện không cần thiết.
-- Log và metric bị nhiễu, khó phân biệt một thay đổi với nhiều lần retry.
-- Refresh hàng loạt lặp lại có thể tạo tải không cần thiết lên các ứng dụng.
+- Many clients calling Config Server simultaneously within a short window.
+- Unnecessary events flooding the broker.
+- Noisy logs and metrics, making it hard to distinguish a single change from multiple retries.
+- Repeated mass refreshes placing unnecessary load on applications.
 
-Idempotency nghĩa là xử lý lại cùng một delivery không tạo thêm tác động nghiệp vụ ngoài ý muốn. Với webhook, nên nhận diện delivery trước khi phát refresh và lưu dấu vết xử lý để request lặp có thể được trả lời an toàn.
+Idempotency means that reprocessing the same delivery produces no unintended side effects. For webhooks, identify each delivery before publishing a refresh and persist a processing record so duplicate requests can be answered safely.
 
-## 4. Dùng delivery ID để phát hiện request lặp
+## 4. Using delivery IDs to detect duplicate requests
 
-Ưu tiên sử dụng mã delivery duy nhất do provider gửi trong header. Ví dụ GitHub cung cấp `X-GitHub-Delivery`; header `X-GitHub-Event` cho biết loại event. Các provider khác có header và quy tắc riêng, vì vậy cần tra cứu đúng tài liệu provider đang tích hợp.
+Prefer using the unique delivery identifier sent by the provider in headers. For example, GitHub provides `X-GitHub-Delivery`; `X-GitHub-Event` indicates the event type. Other providers have their own headers and rules, so consult the documentation of the provider being integrated.
 
-Một khóa deduplication có thể gồm:
+A deduplication key can consist of:
 
 ```text
 provider + repository + delivery-id
 ```
 
-Nếu provider không có delivery ID ổn định, có thể tạo khóa dựa trên repository, event type, ref, commit SHA và tập đường dẫn đã chuẩn hóa. Khóa thay thế này cần được thiết kế cẩn thận vì hai event hợp lệ có thể cùng commit nhưng khác mục đích hoặc phạm vi.
+If a provider lacks a stable delivery ID, you can construct a key from repository, event type, ref, commit SHA, and normalized path set. This fallback key must be designed carefully because two valid events can share a commit while having different purposes or scopes.
 
-Lưu delivery ID trong kho dữ liệu dùng chung như database hoặc Redis với unique constraint/atomic insert và thời hạn lưu phù hợp. Không chỉ dùng `HashSet` trong bộ nhớ của một Config Server instance: khi có nhiều replica, mỗi instance có bộ nhớ riêng và cùng một delivery có thể được xử lý nhiều lần ở các node khác nhau.
+Store delivery IDs in a shared data store such as a database or Redis using a unique constraint/atomic insert and an appropriate retention period. Do not rely solely on an in-memory `HashSet` inside one Config Server instance: with multiple replicas, each instance has separate memory and the same delivery could be processed multiple times across different nodes.
 
-Quy trình xử lý khái quát:
+High-level processing flow:
 
-1. Xác minh request và đọc delivery ID.
-2. Tạo bản ghi delivery với trạng thái `RECEIVED` bằng thao tác atomic.
-3. Nếu ID đã ở trạng thái `COMPLETED`, trả phản hồi 2xx và không phát refresh lần nữa.
-4. Nếu ID đã `PROCESSING`, không tạo một tác vụ song song; trả phản hồi phù hợp với quy ước của gateway/provider.
-5. Nếu là delivery mới, kiểm tra payload, xác định ứng dụng bị ảnh hưởng và ghi tác vụ vào hàng đợi/outbox bền vững.
-6. Worker xử lý tác vụ, phát refresh, sau đó cập nhật trạng thái `COMPLETED` hoặc `FAILED`.
+1. Verify the request and read the delivery ID.
+2. Create a delivery record in `RECEIVED` state via an atomic operation.
+3. If the ID is already in `COMPLETED` state, return a 2xx response and do not emit another refresh.
+4. If the ID is already `PROCESSING`, do not spawn a parallel job; return a response matching gateway/provider conventions.
+5. If it is a new delivery, validate the payload, identify affected applications, and persist the job to a durable queue/outbox.
+6. A worker processes the job, emits the refresh, and then updates the state to `COMPLETED` or `FAILED`.
 
-Không đánh dấu delivery `COMPLETED` trước khi tác vụ được lưu bền vững. Nếu tiến trình crash sau khi ghi completed nhưng trước khi phát sự kiện, webhook retry sẽ bị loại bỏ và refresh có thể bị mất. Mẫu inbox/outbox hoặc hàng đợi bền vững giúp xử lý khoảng trống này.
+Never mark a delivery `COMPLETED` before the job is durably persisted. If the process crashes after recording completed but before emitting the event, webhook retries would be discarded and the refresh could be lost. The inbox/outbox pattern or a durable queue closes this gap.
 
-## 5. Phản hồi đúng để provider không retry vô hạn
+## 5. Responding properly so providers do not retry indefinitely
 
-Webhook handler nên xác nhận nhanh sau khi đã xác minh request và lưu tác vụ một cách bền vững. Không nên giữ HTTP request mở trong lúc chờ toàn bộ client refresh xong, vì quá trình đó có thể kéo dài và làm provider timeout.
+The webhook handler should acknowledge quickly once the request is verified and the job is durably persisted. Do not hold the HTTP request open waiting for all clients to finish refreshing, as that can take long enough to trigger provider timeouts.
 
-Quy ước phản hồi thường dùng:
+Common response conventions:
 
-| Tình huống | Phản hồi gợi ý | Lý do |
+| Scenario | Suggested response | Reason |
 |---|---|---|
-| Delivery hợp lệ, đã được ghi nhận vào queue/outbox | `2xx` | Provider biết request đã được tiếp nhận |
-| Delivery ID đã xử lý hoàn tất | `2xx` | Request lặp đã được xử lý trước đó |
-| Chữ ký/token không hợp lệ | `401` hoặc `403` | Từ chối request không xác thực |
-| Event hoặc repository không nằm trong allowlist | `403` hoặc phản hồi từ chối theo chính sách | Không cho phép tác động ngoài phạm vi |
-| Payload sai định dạng | `400` | Provider hoặc cấu hình webhook cần sửa |
-| Lỗi tạm thời trước khi lưu bền vững | `5xx` | Cho phép provider retry theo chính sách |
+| Valid delivery, persisted to queue/outbox | `2xx` | Provider knows the request was accepted |
+| Delivery ID already processed completely | `2xx` | Duplicate request was already handled previously |
+| Invalid signature/token | `401` or `403` | Reject unauthenticated request |
+| Event or repository not in allowlist | `403` or policy-defined rejection response | Disallow out-of-scope impact |
+| Malformed payload | `400` | Provider or webhook configuration needs fixing |
+| Transient error before durable persistence | `5xx` | Allows provider to retry per policy |
 
-Mã trạng thái cụ thể cần nhất quán với Git provider và gateway. Điều quan trọng là chỉ trả thành công khi delivery đã được tiếp nhận bền vững; nếu chưa lưu được và không thể xử lý sau, cần báo lỗi để provider có thể retry.
+Specific status codes should align with the Git provider and gateway. What matters is returning success only after the delivery is durably accepted; if persistence fails and cannot be processed later, return an error so the provider can retry.
 
-## 6. Xác minh nguồn gửi bằng chữ ký hoặc token
+## 6. Verifying sender origin with signatures or tokens
 
-Không được tin cậy một request chỉ vì nó gọi đúng URL `/monitor`. Endpoint có thể bị dò tìm hoặc gọi từ một nguồn không phải Git provider. Cần xác thực request trước khi cho phép nó tạo refresh event.
+Never trust a request merely because it calls `/monitor`. Endpoints can be discovered or called from sources other than your Git provider. Authenticate the request before allowing it to generate a refresh event.
 
-Các phương án thường dùng:
+Common approaches:
 
-- **HMAC signature:** provider ký raw request body bằng secret webhook; server tính lại chữ ký và so sánh.
-- **Shared secret token:** provider gửi token trong header chuyên dụng; server so sánh với secret được lưu an toàn.
-- **mTLS hoặc gateway authentication:** gateway xác thực client certificate hoặc credential trước khi chuyển tiếp request.
-- **IP allowlist:** chỉ nhận từ dải IP provider công bố, dùng như lớp phòng vệ bổ sung.
+- **HMAC signature:** provider signs the raw request body using a webhook secret; the server recomputes the signature and compares.
+- **Shared secret token:** provider sends a token in a dedicated header; the server compares it against a securely stored secret.
+- **mTLS or gateway authentication:** gateway validates client certificates or credentials before forwarding requests.
+- **IP allowlist:** accept only from published provider IP ranges as an additional defense layer.
 
-Với GitHub, có thể xác minh `X-Hub-Signature-256` bằng HMAC-SHA256 trên đúng raw body. Chữ ký phải được so sánh theo cách constant-time; không parse JSON rồi serialize lại trước khi tính HMAC vì byte sequence sẽ khác payload gốc.
+With GitHub, you can verify `X-Hub-Signature-256` using HMAC-SHA256 over the exact raw body. Signatures must be compared in constant time; do not parse JSON and re-serialize it before computing HMAC because the byte sequence will differ from the original payload.
 
-Ví dụ Java minh họa hàm kiểm tra chữ ký với JDK 17:
+Illustrative Java example of a signature verification function using JDK 17:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -167,51 +167,51 @@ public final class WebhookSignatureVerifier {
 }
 ```
 
-Đây chỉ là phần xác minh chữ ký, chưa phải một webhook controller hoàn chỉnh. Secret phải được lấy từ secret manager, không hard-code hoặc commit vào Git. Cần kiểm tra độ dài/chính sách secret, giới hạn kích thước body và xử lý exception an toàn. Với GitLab hoặc provider khác, dùng header và thuật toán theo tài liệu của provider; không dùng thuật toán GitHub cho mọi nền tảng.
+This is only the signature verification piece, not a complete webhook controller. Secrets must be retrieved from a secret manager, never hard-coded or committed to Git. Enforce secret length/policy, body size limits, and safe exception handling. For GitLab or other providers, use the headers and algorithms specified by that provider's documentation; do not apply GitHub's algorithm across all platforms.
 
-Không giả định Spring Cloud Config Monitor tự xác minh mọi loại chữ ký webhook. Nếu phiên bản hoặc extractor không thực hiện kiểm tra xác thực mà hệ thống yêu cầu, hãy đặt verifier ở API gateway/reverse proxy hoặc lớp bảo vệ ngay trước endpoint monitor.
+Do not assume Spring Cloud Config Monitor automatically verifies every webhook signature type. If your version or extractor does not perform the authentication checks your system requires, place a verifier at the API gateway/reverse proxy or in a protective layer directly in front of the monitor endpoint.
 
-## 7. Kết hợp IP allowlist và kiểm tra repository
+## 7. Combining IP allowlists and repository checks
 
-IP allowlist có thể giảm bề mặt truy cập, nhưng không nên là cơ chế xác thực duy nhất:
+An IP allowlist reduces exposure, but should never be the sole authentication mechanism:
 
-- Dải IP của provider có thể thay đổi; cần quy trình cập nhật từ nguồn chính thức.
-- Proxy hoặc load balancer có thể làm địa chỉ nguồn mà ứng dụng nhìn thấy khác địa chỉ client thực.
-- Header `X-Forwarded-For` chỉ đáng tin khi được proxy tin cậy ghi đè và cấu hình đúng; không nhận giá trị tùy ý từ Internet.
-- Một nguồn IP hợp lệ vẫn có thể gửi event sai repository nếu credential hoặc webhook secret bị cấu hình nhầm.
+- Provider IP ranges can change; an update process from official sources is required.
+- Proxies or load balancers can make the source address seen by the application differ from the true client address.
+- `X-Forwarded-For` is only trustworthy when overwritten and properly configured by trusted proxies; never accept arbitrary values from the Internet.
+- A valid source IP can still deliver events for the wrong repository if credentials or webhook secrets are misconfigured.
 
-Sau khi xác minh chữ ký/token, kiểm tra thêm metadata payload:
+After verifying the signature/token, validate additional payload metadata:
 
-- Repository phải khớp danh sách repository được phép.
-- Provider/event type phải nằm trong loại event đã đăng ký, ví dụ `push`.
-- Ref phải là branch hoặc tag được phép, ví dụ `refs/heads/main`.
-- Nếu payload có organization/project/installation ID, xác minh đúng tenant hoặc tổ chức.
-- Commit SHA và repository URL phải nhất quán với nguồn đã đăng ký nếu provider cung cấp các trường này.
+- Repository must match the allowlisted repositories.
+- Provider/event type must be in the registered event types, such as `push`.
+- Ref must be an allowed branch or tag, such as `refs/heads/main`.
+- If the payload includes an organization/project/installation ID, verify the expected tenant or organization.
+- Commit SHA and repository URL must be consistent with the registered source when provided.
 
-Không dùng tên repository do payload gửi tới để tự động tạo URL clone/fetch hoặc truy cập một backend tùy ý. Repository được phép phải nằm trong cấu hình allowlist của hệ thống.
+Never use a repository name supplied by the payload to dynamically construct clone/fetch URLs or access arbitrary backends. Allowed repositories must come from system allowlist configuration.
 
-## 8. Giới hạn phạm vi event và branch
+## 8. Restricting event and branch scope
 
-Không phải mọi event từ Git provider đều cần làm mới cấu hình. Nên đăng ký webhook chỉ cho event cần thiết và lọc thêm ở phía server.
+Not every event from a Git provider should refresh configuration. Subscribe webhooks only to necessary events and apply additional filtering server-side.
 
-Ví dụ chính sách:
+Example policy:
 
-| Điều kiện | Xử lý |
+| Condition | Handling |
 |---|---|
-| Event `push` vào `refs/heads/main` | Xem xét các file cấu hình được phép và phát refresh tương ứng |
-| Push vào branch feature | Bỏ qua ở Config Server production |
-| Tạo tag release | Chỉ xử lý nếu quy trình release có yêu cầu và label/tag được allowlist |
-| Pull request opened/closed | Thường không refresh production vì chưa phải thay đổi đã merge |
-| Repository khác allowlist | Từ chối |
-| Event không có file cấu hình liên quan | Ghi nhận đã bỏ qua, không phát refresh |
+| `push` event to `refs/heads/main` | Inspect allowed configuration files and publish corresponding refresh |
+| Push to a feature branch | Ignore on production Config Server |
+| Release tag created | Process only if release workflow requires it and label/tag is allowlisted |
+| Pull request opened/closed | Typically do not refresh production since changes are not merged yet |
+| Repository outside allowlist | Reject |
+| Event contains no relevant configuration files | Record as ignored, do not publish refresh |
 
-Tên event và cách biểu diễn ref phụ thuộc provider. Ví dụ GitHub dùng header `X-GitHub-Event` và payload `ref`; các provider khác có thể dùng trường hoặc header khác. Hãy chuẩn hóa về một mô hình nội bộ sau bước xác thực.
+Event names and ref representations depend on the provider. For example, GitHub uses the `X-GitHub-Event` header and `ref` payload field; other providers may use different fields or headers. Normalize to an internal model after authentication.
 
-## 9. Giới hạn đường dẫn file thay đổi
+## 9. Restricting changed file paths
 
-Payload push thường liệt kê các file được thêm, sửa hoặc xóa. Chỉ những đường dẫn thuộc phạm vi cấu hình mới nên kích hoạt refresh.
+Push payloads typically list added, modified, or removed files. Only paths within configuration scope should trigger refreshes.
 
-Ví dụ cấu trúc repository:
+Example repository structure:
 
 ```text
 config-repo/
@@ -225,77 +225,77 @@ config-repo/
     └── README.md
 ```
 
-Một chính sách đường dẫn có thể quy định:
+A path policy may specify:
 
-- `application.yml` và `application-*.yml`: cấu hình dùng chung, có thể ảnh hưởng nhiều ứng dụng.
-- `order-service.yml` và `order-service-*.yml`: cấu hình của `order-service`.
-- `inventory-service.yml` và `inventory-service-*.yml`: cấu hình của `inventory-service`.
-- `docs/**`, file test hoặc tài liệu: không kích hoạt refresh.
+- `application.yml` and `application-*.yml`: shared configuration, may affect multiple applications.
+- `order-service.yml` and `order-service-*.yml`: configuration for `order-service`.
+- `inventory-service.yml` and `inventory-service-*.yml`: configuration for `inventory-service`.
+- `docs/**`, test files, or documentation: do not trigger refreshes.
 
-Đây là quy ước ánh xạ của hệ thống. Cách Spring Cloud Config Monitor diễn giải payload và chuyển file path thành application name phụ thuộc extractor/provider và phiên bản. Hãy kiểm thử các trường hợp file chung, file theo ứng dụng, file profile-specific và file trong thư mục con trước khi bật production.
+This is the system's mapping convention. How Spring Cloud Config Monitor interprets payloads and turns file paths into application names depends on the extractor/provider and version. Test shared files, application-specific files, profile-specific files, and files in subdirectories before enabling production.
 
-### Chuẩn hóa và xác thực path
+### Normalizing and validating paths
 
-Trước khi so khớp allowlist, chuẩn hóa đường dẫn theo quy tắc repository:
+Before matching against an allowlist, normalize paths according to repository rules:
 
-1. Chỉ chấp nhận path tương đối bên trong repository.
-2. Chuẩn hóa dấu phân cách về `/`.
-3. Từ chối path rỗng, path tuyệt đối, segment `..`, ký tự null và các dạng traversal.
-4. Không ghép path từ payload vào filesystem path để đọc file tùy ý.
-5. So khớp với allowlist hoặc pattern đã cấu hình; không thực thi glob do payload gửi lên.
-6. Chuyển path hợp lệ thành application/profile bằng bảng ánh xạ đã kiểm soát.
+1. Accept only relative paths inside the repository.
+2. Normalize path separators to `/`.
+3. Reject empty paths, absolute paths, `..` segments, null bytes, and traversal patterns.
+4. Never concatenate payload paths into filesystem paths to read arbitrary files.
+5. Match against configured allowlists or patterns; never evaluate globs supplied by the payload.
+6. Translate valid paths into applications/profiles via a controlled mapping table.
 
-Ví dụ, `../secrets/prod.yml`, `/etc/passwd` hoặc `order-service/../../other.yml` phải bị từ chối trước khi dùng cho bất kỳ quyết định refresh nào.
+For example, `../secrets/prod.yml`, `/etc/passwd`, or `order-service/../../other.yml` must be rejected before being used in any refresh decision.
 
-## 10. Xác định ứng dụng bị ảnh hưởng
+## 10. Identifying affected applications
 
-Phạm vi refresh cần phản ánh phạm vi cấu hình thực tế:
+Refresh scope should reflect actual configuration scope:
 
-| File thay đổi | Phạm vi dự kiến | Lưu ý |
+| Changed file | Expected scope | Notes |
 |---|---|---|
-| `application.yml` | Nhiều hoặc tất cả ứng dụng dùng cấu hình chung | Cần kiểm tra phạm vi client thực tế của Config Server |
-| `application-production.yml` | Các ứng dụng sử dụng profile production và kế thừa cấu hình chung | Chỉ refresh các client bị ảnh hưởng theo chính sách |
-| `order-service.yml` | `order-service` | Không cần refresh `inventory-service` nếu không dùng nguồn này |
-| `order-service-production.yml` | `order-service` với profile production | Xác định đúng profile được phục vụ |
-| `docs/README.md` | Không có ứng dụng | Bỏ qua |
+| `application.yml` | Many or all applications using shared config | Verify Config Server's actual client scope |
+| `application-production.yml` | Applications using the production profile and inheriting shared config | Refresh only affected clients per policy |
+| `order-service.yml` | `order-service` | No need to refresh `inventory-service` if it does not use this source |
+| `order-service-production.yml` | `order-service` with production profile | Identify the exact served profile |
+| `docs/README.md` | No applications | Ignore |
 
-Không nên mặc định mọi thay đổi đều phải broadcast refresh toàn bộ fleet. Một file riêng của `order-service` nên giới hạn tới ứng dụng đó nếu extractor và chính sách định tuyến hỗ trợ. File dùng chung như `application.yml` có thể có phạm vi rộng hơn và cần quy trình rollout cẩn thận.
+Do not default every change to a fleet-wide broadcast refresh. A file specific to `order-service` should stay scoped to that application if your extractor and routing policy support it. Shared files like `application.yml` have broader scope and require a careful rollout workflow.
 
-Khi nhiều đường dẫn thay đổi trong một delivery, hợp nhất tập ứng dụng bị ảnh hưởng trước khi phát sự kiện. Một commit sửa ba file của cùng ứng dụng chỉ cần một yêu cầu refresh cho ứng dụng đó, không cần phát ba event riêng.
+When multiple paths change in a single delivery, merge the set of affected applications before emitting events. A commit editing three files for the same application only needs one refresh request for that application, not three separate events.
 
-## 11. Kết hợp deduplication, coalescing và chống event cũ
+## 11. Combining deduplication, coalescing, and stale-event protection
 
-Ba kỹ thuật này giải quyết ba vấn đề khác nhau:
+These three techniques solve three distinct problems:
 
-- **Deduplication:** loại bỏ cùng một delivery được gửi lại.
-- **Coalescing/debounce:** gom nhiều delivery hợp lệ gần nhau thành một đợt refresh để giảm tải.
-- **Ordering/stale-event guard:** tránh để event cũ hoặc đến trễ làm quy trình phát hành quay về trạng thái không mong muốn.
+- **Deduplication:** eliminates redeliveries of the exact same delivery.
+- **Coalescing/debounce:** merges multiple valid deliveries arriving close together into one refresh wave to reduce load.
+- **Ordering/stale-event guard:** prevents older or delayed events from regressing a release workflow into an unintended state.
 
-Ví dụ một push gồm ba commit liên tiếp vào `main` có thể tạo nhiều webhook gần nhau. Hệ thống có thể ghi nhận tất cả delivery ID, sau đó gom theo repository + ref + tập application trong một cửa sổ ngắn. Khi xử lý, client truy vấn label hiện hành mà nó được cấu hình sử dụng.
+For example, a push containing three consecutive commits to `main` may generate multiple webhooks in quick succession. The system can record every delivery ID, then coalesce by repository + ref + application set within a short window. During handling, clients query the current label they are configured to use.
 
-Lưu ý: webhook chỉ báo thay đổi; commit SHA trong payload không tự động trở thành label mà Config Client yêu cầu. Nếu client pin tag hoặc commit cũ, refresh sẽ tiếp tục lấy label cũ cho đến khi cấu hình triển khai thay đổi. Nếu dùng branch mutable, Config Server cần nhìn thấy head mới của branch trước khi client refresh.
+Note: a webhook only signals change; a commit SHA in the payload does not automatically become the label requested by Config Clients. If a client pins an older tag or commit, a refresh will keep fetching that older label until deployment config changes. When using a mutable branch, Config Server must see the branch's new head before clients refresh.
 
-Không dùng timestamp từ payload làm bằng chứng duy nhất về thứ tự commit. Có thể so sánh commit/ref với repository nguồn hoặc kiểm tra head hiện hành. Nếu event cũ đến trễ, thao tác refresh vẫn nên làm client đọc nguồn có thẩm quyền hiện tại, không thực hiện checkout tùy tiện về commit trong payload.
+Never use the payload timestamp as the sole proof of commit ordering. Compare commits/refs against the source repository or check the current head. If an older event arrives late, the refresh action should still cause clients to read the current authoritative source, rather than checking out an arbitrary commit from the payload.
 
-## 12. Cấu hình và bảo vệ endpoint `/monitor`
+## 12. Configuring and securing the `/monitor` endpoint
 
-Endpoint monitor cần được giới hạn ở đúng đường dẫn và phương thức. Ví dụ, có thể đặt reverse proxy/API gateway phía trước để:
+The monitor endpoint should be restricted to the exact path and HTTP method. For example, place a reverse proxy/API gateway in front to:
 
-- Chỉ nhận `POST` tới `/monitor`.
-- Xác minh chữ ký/token trước khi chuyển tiếp.
-- Áp dụng giới hạn kích thước request body và timeout.
-- Giới hạn IP theo dải chính thức của provider như lớp bổ sung.
-- Giới hạn tần suất theo repository hoặc credential.
-- Chuyển tiếp đúng raw body và các header đã xác thực cần thiết.
-- Không ghi body hoặc signature/secret vào access log.
+- Accept only `POST` to `/monitor`.
+- Verify signatures/tokens before forwarding.
+- Enforce request body size limits and timeouts.
+- Restrict IPs to the provider's official ranges as an additional layer.
+- Rate-limit by repository or credential.
+- Forward the exact raw body and required verified headers.
+- Avoid logging request bodies or signatures/secrets in access logs.
 
-Nếu dùng Spring Security trực tiếp, tạo quy tắc bảo vệ endpoint monitor riêng, tránh vô tình cho phép toàn bộ đường dẫn quản trị. CSRF policy cần được thiết kế theo mô hình xác thực webhook: request từ provider thường không có session cookie trình duyệt, nhưng không nên tắt CSRF trên toàn ứng dụng chỉ để webhook hoạt động.
+If using Spring Security directly, define dedicated rules protecting the monitor endpoint to avoid accidentally exposing administrative paths. CSRF policy must match webhook authentication: requests from providers do not carry browser session cookies, yet CSRF should not be disabled across the entire application just to let webhooks work.
 
-Đối với endpoint nhận webhook, xác minh chữ ký phải diễn ra trên raw body trước khi payload được tin cậy. Nếu gateway xác minh thay, đường kết nối gateway tới Config Server cũng phải được bảo vệ để client bên ngoài không thể giả mạo header đã xác thực.
+For webhook endpoints, signature verification must run over the raw body before the payload is trusted. If the gateway verifies on the server's behalf, the link between the gateway and Config Server must also be secured so external clients cannot spoof authenticated headers.
 
-## 13. Ví dụ chính sách xử lý nội bộ
+## 13. Example internal processing policy
 
-Pseudocode sau minh họa thứ tự xử lý. Đây là logic kiến trúc, không phải API cụ thể của Spring Cloud Config Monitor:
+The following pseudocode illustrates the processing order. This is architectural logic, not a specific Spring Cloud Config Monitor API:
 
 ```text
 handleWebhook(request):
@@ -321,87 +321,87 @@ handleWebhook(request):
     return 2xx
 ```
 
-Worker phía sau đọc outbox, gom các refresh gần nhau nếu cần, phát sự kiện qua Bus và cập nhật trạng thái xử lý. Nếu broker tạm lỗi, worker retry tác vụ bền vững; webhook provider không cần gửi lại một payload đã được tiếp nhận thành công.
+Downstream workers read the outbox, coalesce nearby refreshes if needed, publish events over the Bus, and update processing state. If the broker experiences a transient failure, workers retry the durable job; the webhook provider does not need to resend a payload that was already safely accepted.
 
-## 14. Quan sát và audit
+## 14. Observability and auditing
 
-Webhook là điểm vào quan trọng của quy trình phân phối cấu hình. Cần ghi đủ metadata để điều tra nhưng tránh lưu bí mật:
+Webhooks are a critical entry point in configuration distribution. Log enough metadata for investigation while avoiding secrets:
 
-- Provider và loại event.
-- Repository đã chuẩn hóa và ref được phép.
-- Delivery ID, commit SHA và thời điểm nhận.
-- Số lượng đường dẫn thay đổi và tập application được ánh xạ.
-- Kết quả xác thực chữ ký/token và quyết định allow/deny.
-- Trạng thái deduplication, queue/outbox và phát refresh.
-- Correlation ID liên kết webhook, Bus event và client refresh.
+- Provider and event type.
+- Normalized repository and allowed ref.
+- Delivery ID, commit SHA, and receipt timestamp.
+- Count of changed paths and mapped application set.
+- Signature/token validation outcome and allow/deny decision.
+- Deduplication, queue/outbox, and refresh emission status.
+- Correlation ID linking webhook, Bus event, and client refresh.
 
-Không ghi raw payload đầy đủ, secret webhook, Authorization header, HMAC signature hoặc giá trị cấu hình. Nếu cần lưu payload để audit, phải áp dụng phân quyền, mã hóa, giới hạn thời gian lưu và lọc trường nhạy cảm.
+Do not log full raw payloads, webhook secrets, Authorization headers, HMAC signatures, or configuration values. If payloads must be stored for auditing, enforce access controls, encryption, retention limits, and sensitive-field redaction.
 
-Các metric nên theo dõi gồm số delivery hợp lệ/bị từ chối, số duplicate, queue depth, thời gian từ webhook tới refresh, lỗi publish Bus và số client không xác nhận refresh. Cảnh báo khi có đợt webhook bất thường hoặc một repository tạo quá nhiều event.
+Metrics to track include accepted/rejected deliveries, duplicate count, queue depth, time from webhook to refresh, Bus publish errors, and clients failing to acknowledge refreshes. Alert on unusual webhook bursts or a single repository generating excessive events.
 
-## 15. Kiểm thử các trường hợp bảo mật và phạm vi
+## 15. Testing security and scope scenarios
 
-Trước khi đưa webhook vào production, kiểm thử ít nhất các trường hợp:
+Before putting webhooks into production, test at least these cases:
 
-| Trường hợp | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| Chữ ký đúng, repository/ref/path hợp lệ | Ghi nhận delivery và phát refresh trong phạm vi cho phép |
-| Chữ ký sai hoặc thiếu | Từ chối, không tạo Bus event |
-| Cùng delivery ID gửi hai lần | Chỉ xử lý nghiệp vụ một lần; lần lặp trả phản hồi idempotent |
-| Hai replica nhận cùng delivery đồng thời | Atomic deduplication chỉ cho một tác vụ được tạo |
-| Repository ngoài allowlist | Từ chối, không refresh |
-| Push vào branch không được phép | Bỏ qua hoặc từ chối theo chính sách |
-| Chỉ thay đổi file docs | Không phát refresh |
-| Thay đổi file `order-service-production.yml` | Chỉ refresh ứng dụng/profile nằm trong phạm vi đã ánh xạ |
-| Thay đổi `application.yml` | Áp dụng phạm vi chung đã định nghĩa và kiểm thử |
-| Path chứa `../` hoặc path tuyệt đối | Từ chối trước khi ánh xạ |
-| Broker tạm thời không sẵn sàng | Tác vụ đã lưu bền vững được retry; không mất delivery |
-| Event cũ đến sau event mới | Không làm client quay về label cũ ngoài ý muốn |
+| Valid signature, valid repository/ref/path | Record delivery and emit refresh within allowed scope |
+| Invalid or missing signature | Reject, do not create Bus event |
+| Same delivery ID sent twice | Process business logic only once; duplicate returns idempotent response |
+| Two replicas receive same delivery concurrently | Atomic deduplication allows only one job to be created |
+| Repository outside allowlist | Reject, no refresh |
+| Push to disallowed branch | Ignore or reject per policy |
+| Only docs files changed | No refresh emitted |
+| `order-service-production.yml` changed | Refresh only applications/profiles within mapped scope |
+| `application.yml` changed | Apply defined and tested global scope |
+| Path contains `../` or absolute path | Reject prior to mapping |
+| Broker temporarily unavailable | Durably persisted job is retried; no lost delivery |
+| Older event arrives after newer event | Does not revert clients to an unintended older label |
 
-Ngoài kiểm thử endpoint, cần xác nhận Config Server thực sự phục vụ đúng application/profile/label và các client mục tiêu đã xử lý refresh. Một webhook được chấp nhận không đồng nghĩa cấu hình đã được áp dụng thành công trên toàn bộ fleet.
+Beyond endpoint tests, confirm Config Server actually serves the right application/profile/label and that target clients completed the refresh. An accepted webhook does not guarantee configuration was successfully applied across the entire fleet.
 
-## 16. Lỗi thường gặp
+## 16. Common issues
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 |---|---|---|
-| Một push tạo nhiều lần refresh | Provider retry nhưng hệ thống không deduplicate | Dùng delivery ID, atomic store và inbox/outbox |
-| Request giả mạo kích hoạt refresh | Endpoint monitor không được xác thực hoặc gateway tin header tùy ý | Xác minh HMAC/token, giới hạn nguồn và kiểm tra repository |
-| Webhook hợp lệ nhưng refresh quá nhiều ứng dụng | Không lọc changed paths hoặc file chung có phạm vi rộng | Ánh xạ path sang application/profile và áp dụng allowlist |
-| Thay đổi docs cũng kích hoạt refresh | Pattern path quá rộng | Chỉ cho phép file cấu hình đã định nghĩa |
-| Một event bị xử lý trên nhiều replica | Deduplication chỉ lưu trong memory cục bộ | Dùng kho trạng thái dùng chung và thao tác atomic |
-| Provider retry liên tục | Handler timeout hoặc trả 5xx dù tác vụ đã được nhận | Lưu tác vụ nhanh, trả 2xx sau khi persist; xử lý bất đồng bộ |
-| Event đã nhận nhưng không có refresh | Crash giữa ghi trạng thái và publish hoặc broker lỗi | Dùng outbox bền vững, retry worker và trạng thái xử lý |
-| Client refresh nhưng nhận cấu hình cũ | Config Server chưa fetch commit mới hoặc client pin label cũ | Xác minh head/label và response Config Server trước khi phát event |
-| Header IP nguồn không đáng tin | Tin `X-Forwarded-For` từ request Internet | Chỉ tin forwarded headers từ proxy được cấu hình tin cậy |
+| One push triggers multiple refreshes | Provider retries while system does not deduplicate | Use delivery ID, atomic store, and inbox/outbox |
+| Forged requests trigger refreshes | Monitor endpoint unauthenticated or gateway trusts arbitrary headers | Verify HMAC/token, restrict sources, and validate repository |
+| Valid webhook refreshes too many applications | Changed paths not filtered or shared file has wide scope | Map paths to applications/profiles and apply allowlists |
+| Docs changes also trigger refreshes | Overly broad path patterns | Allow only defined configuration files |
+| One event processed on multiple replicas | Deduplication stored only in local memory | Use shared state store with atomic operations |
+| Provider retries continuously | Handler times out or returns 5xx despite accepting job | Persist job fast, return 2xx after persistence; process asynchronously |
+| Event accepted but no refresh occurs | Crash between state recording and publish, or broker failure | Use durable outbox, retry worker, and processing state |
+| Client refreshes but gets stale config | Config Server has not fetched new commit or client pins old label | Verify head/label and Config Server response before emitting event |
+| Untrusted source IP header | Trusting `X-Forwarded-For` from Internet requests | Trust forwarded headers only from properly configured trusted proxies |
 
-## 17. Checklist triển khai webhook
+## 17. Webhook deployment checklist
 
-- [ ] Chỉ đăng ký event cần thiết tại Git provider.
-- [ ] Endpoint `/monitor` chỉ nhận request qua gateway hoặc lớp xác thực được bảo vệ.
-- [ ] Chữ ký HMAC hoặc shared token được xác minh theo đúng provider.
-- [ ] Raw body được dùng để kiểm tra HMAC; so sánh chữ ký constant-time.
-- [ ] Repository, organization/project, event type và ref nằm trong allowlist.
-- [ ] Delivery ID được lưu bằng cơ chế atomic và dùng chung giữa các replica.
-- [ ] Tác vụ refresh được ghi bền vững trước khi trả thành công.
-- [ ] Changed paths được chuẩn hóa, chặn traversal và so khớp allowlist.
-- [ ] File chung và file theo application/profile có phạm vi refresh rõ ràng.
-- [ ] Nhiều đường dẫn của cùng delivery được gom theo application bị ảnh hưởng.
-- [ ] Có coalescing/rate limit phù hợp và xử lý event đến trễ.
-- [ ] Log không chứa raw payload, secret, signature hoặc cấu hình nhạy cảm.
-- [ ] Có metric cho duplicate, rejected event, queue, Bus publish và client refresh.
-- [ ] Đã kiểm thử chữ ký sai, replay, path ngoài phạm vi, broker failure và nhiều replica.
+- [ ] Subscribe only to necessary events on the Git provider.
+- [ ] The `/monitor` endpoint accepts requests only through a gateway or protected authentication layer.
+- [ ] HMAC signatures or shared tokens are verified according to the exact provider.
+- [ ] Raw body is used for HMAC verification; signature comparison is constant-time.
+- [ ] Repository, organization/project, event type, and ref are allowlisted.
+- [ ] Delivery IDs are stored atomically and shared across replicas.
+- [ ] Refresh jobs are durably persisted before returning success.
+- [ ] Changed paths are normalized, traversal-checked, and allowlist-matched.
+- [ ] Shared files and application/profile files have clear refresh scopes.
+- [ ] Multiple paths in the same delivery are grouped by affected application.
+- [ ] Appropriate coalescing/rate limiting and late-event handling are in place.
+- [ ] Logs exclude raw payloads, secrets, signatures, and sensitive config values.
+- [ ] Metrics cover duplicates, rejected events, queues, Bus publishes, and client refreshes.
+- [ ] Tested against invalid signatures, replays, out-of-scope paths, broker failures, and multiple replicas.
 
-## 18. Mục tiêu cần đạt sau bài học
+## 18. Learning outcomes
 
-Sau bài này, người học cần có khả năng:
+After this lesson, learners should be able to:
 
-- Giải thích luồng Git webhook → Config Monitor → Spring Cloud Bus → Config Client.
-- Thiết kế idempotency dựa trên delivery ID và kho trạng thái dùng chung.
-- Xác minh nguồn gửi bằng HMAC/shared token và kết hợp IP allowlist đúng cách.
-- Kiểm tra repository, event type, branch/ref trước khi chấp nhận refresh.
-- Chuẩn hóa và giới hạn changed paths, ngăn path traversal và ánh xạ file tới application/profile.
-- Phân biệt deduplication, coalescing và xử lý event đến trễ.
-- Thiết kế phản hồi HTTP, hàng đợi/outbox, audit và monitoring cho webhook.
-- Kiểm thử để bảo đảm một delivery chỉ tác động tới đúng ứng dụng trong phạm vi được phép.
+- Explain the Git webhook → Config Monitor → Spring Cloud Bus → Config Client flow.
+- Design idempotency using delivery IDs and a shared state store.
+- Verify sender origin with HMAC/shared tokens and properly combine IP allowlists.
+- Validate repository, event type, and branch/ref before accepting a refresh.
+- Normalize and constrain changed paths, prevent path traversal, and map files to applications/profiles.
+- Distinguish deduplication, coalescing, and late-event handling.
+- Design HTTP responses, queues/outboxes, auditing, and monitoring for webhooks.
+- Test to ensure a single delivery affects only the intended applications within allowed scope.
 
-**Tự kiểm tra:** Git provider gửi hai lần cùng một delivery cho `order-service-production.yml` trên branch `main`; đồng thời một request khác có chữ ký hợp lệ nhưng đến từ repository ngoài allowlist và chứa path `../secrets.yml`. Hãy mô tả thứ tự xác minh, cách deduplicate delivery đầu tiên, quyết định với repository/path không hợp lệ và cách bảo đảm chỉ `order-service` được refresh.
+**Self-check:** The Git provider sends the same delivery twice for `order-service-production.yml` on branch `main`; meanwhile, another request arrives with a valid signature but from a repository outside the allowlist and containing the path `../secrets.yml`. Describe the verification order, how to deduplicate the first delivery, the decision for the invalid repository/path, and how to ensure only `order-service` is refreshed.

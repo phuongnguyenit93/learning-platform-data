@@ -1,30 +1,30 @@
-# Phân vùng theo khóa nghiệp vụ qua nhiều queue
+# Partitioning by Business Key Across Multiple Queues
 
-## 1. Bài toán: cần giữ thứ tự theo từng đối tượng nhưng vẫn xử lý song song
+## 1. The Problem: Preserving Per-Entity Order While Processing in Parallel
 
-Trong chương **Thứ tự và đồng thời** của **Spring AMQP**, một tình huống thường gặp là hệ thống có hàng nghìn đối tượng nghiệp vụ độc lập nhưng **các sự kiện của cùng một đối tượng phải được xử lý theo thứ tự**. Ví dụ:
+In the **Ordering and Concurrency** chapter of **Spring AMQP**, a common scenario is a system with thousands of independent business entities where **events for the same entity must be processed in order**. For example:
 
-- Tài khoản `A` phát sinh `Credit(100) → Debit(30) → Debit(20)`; kết quả của ba thay đổi phải tương ứng thứ tự phát sinh.
-- Đơn hàng `O-17` đi qua `CREATED → PAID → SHIPPED`; không được xử lý `SHIPPED` trước `PAID`.
-- Thiết bị `D-8` gửi `Connected → Disconnected → Connected`; báo cáo trạng thái sẽ sai nếu cập nhật theo thứ tự bất kỳ.
+- Account `A` generates `Credit(100) → Debit(30) → Debit(20)`; the outcome of these three mutations must match their origination order.
+- Order `O-17` transitions through `CREATED → PAID → SHIPPED`; `SHIPPED` must not be processed before `PAID`.
+- Device `D-8` emits `Connected → Disconnected → Connected`; status reporting breaks if updated in arbitrary order.
 
-Đưa mọi sự kiện vào **một queue với một consumer** giúp việc thực thi tuần tự tương đối đơn giản nhưng giới hạn công suất. Ngược lại, mở nhiều consumer cạnh tranh trên cùng queue có thể khiến các message liên quan cùng đối tượng được xử lý đồng thời và **hoàn thành đảo thứ tự**.
+Routing every event into **one queue with one consumer** keeps sequential execution fairly simple, yet caps throughput. Conversely, scaling competing consumers on the same queue can cause messages for the same entity to run concurrently and **finish out of order**.
 
-Giải pháp thường dùng là **phân vùng theo khóa nghiệp vụ** (*key-based partitioning*): tính một shard từ `accountId`, `orderId` hoặc `deviceId`, rồi định tuyến mọi message có cùng khóa vào **cùng một queue**. Các queue khác nhau được xử lý song song; bên trong từng queue sử dụng một consumer đang hoạt động và xử lý tuần tự.
+The standard solution is **key-based partitioning**: compute a shard from `accountId`, `orderId`, or `deviceId`, then route all messages sharing that key to **the same queue**. Different queues process in parallel; inside each queue, a single active consumer processes sequentially.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **thứ tự trong một queue**, **thứ tự theo khóa nghiệp vụ** và **thứ tự toàn hệ thống**.
-2. Dùng `RabbitTemplate`, direct exchange, queue và binding để định tuyến một khóa vào đúng shard với thuật toán nhất quán.
-3. Cấu hình `@RabbitListener` và listener container để mỗi queue có một consumer hoạt động tại một thời điểm, kể cả khi ứng dụng chạy nhiều replica.
-4. Nhận diện các ngoại lệ về thứ tự do nhiều producer, prefetch, retry, requeue, DLQ và chuyển shard.
-5. Thiết kế `sequence`, idempotency, giám sát và phương án thay đổi số shard mà không làm sai trạng thái nghiệp vụ.
+1. Distinguish **order within one queue**, **order per business key**, and **system-wide total order**.
+2. Use `RabbitTemplate`, a direct exchange, queues, and bindings to route a key to the right shard deterministically.
+3. Configure `@RabbitListener` and listener containers so each queue has one active consumer at a time, even across multiple application replicas.
+4. Identify ordering exceptions caused by multiple producers, prefetch, retries, requeues, DLQs, and resharding.
+5. Design `sequence`, idempotency, observability, and a shard-resizing strategy without corrupting business state.
 
-## 2. Ý tưởng: nhiều khóa chia sẻ một tập queue cố định
+## 2. Core Idea: Many Keys Share a Fixed Set of Queues
 
-Giả sử có **8 queue**, mỗi tài khoản được ánh xạ vào một shard:
+Suppose there are **8 queues**, and each account maps to one shard:
 
 ```text
 shard(accountId) = floorMod(stableHash(accountId), 8)
@@ -34,29 +34,29 @@ account-205 -> shard 6 -> account.events.6
 account-308 -> shard 3 -> account.events.3
 ```
 
-Những số shard ở trên chỉ minh họa; kết quả thực phụ thuộc thuật toán hash. `account-101` và `account-308` có thể chia sẻ queue do hash collision/modulo, nhưng cả hai vẫn giữ **các chuỗi sự kiện riêng**. Chúng không cần có queue riêng cho từng tài khoản.
+These shard numbers are illustrative; actual placement depends on the hash algorithm. `account-101` and `account-308` may share a queue due to hash collision/modulo, yet both keep **separate event streams**. They do not need a dedicated queue per account.
 
 ```mermaid
 flowchart LR
-    P["Producer / RabbitTemplate"] --> H["Tính shard từ accountId"]
+    P["Producer / RabbitTemplate"] --> H["Compute shard from accountId"]
     H --> E["Direct exchange"]
     E -->|"account.shard.0"| Q0["account.events.0"]
     E -->|"account.shard.1"| Q1["account.events.1"]
     E -->|"account.shard.2"| Q2["account.events.2"]
     E -->|"account.shard.3 ... 7"| QN["account.events.3 ... 7"]
-    Q0 --> C0["Một active consumer"]
-    Q1 --> C1["Một active consumer"]
-    Q2 --> C2["Một active consumer"]
-    QN --> CN["Một active consumer / queue"]
+    Q0 --> C0["One active consumer"]
+    Q1 --> C1["One active consumer"]
+    Q2 --> C2["One active consumer"]
+    QN --> CN["One active consumer / queue"]
     C0 --> DB[("Database")]
     C1 --> DB
     C2 --> DB
     CN --> DB
 ```
 
-### 2.1. Quy tắc định tuyến
+### 2.1. Routing Rules
 
-Một mapping đơn giản trong Java:
+A simple mapping in Java:
 
 ```java
 public final class AccountShardRouter {
@@ -68,7 +68,7 @@ public final class AccountShardRouter {
         if (accountId == null || accountId.isBlank()) {
             throw new IllegalArgumentException("accountId is required");
         }
-        // Không dùng Math.abs(hashCode): Integer.MIN_VALUE vẫn âm.
+        // Do not use Math.abs(hashCode): Integer.MIN_VALUE stays negative.
         return Math.floorMod(accountId.hashCode(), SHARD_COUNT);
     }
 
@@ -85,25 +85,25 @@ public final class AccountShardRouter {
 }
 ```
 
-`String.hashCode()` có kết quả ổn định cho cùng chuỗi Java và cùng nội dung Unicode, đủ cho ví dụ chỉ có producer Java. Với **nhiều ngôn ngữ** hoặc thư viện hash khác nhau, phải công bố một thuật toán hash chuẩn (cùng encoding, seed, kiểu số, modulo), kiểm thử bằng cùng bộ test vector và thống nhất cách chuẩn hóa khóa. Nếu một producer tính shard khác, cùng `accountId` có thể bị gửi tới hai queue và mất bảo đảm tuần tự.
+`String.hashCode()` is deterministic for the same Java string and Unicode content, sufficient for a Java-only producer example. Across **multiple languages** or hash libraries, publish a standard hash algorithm (matching encoding, seed, integer width, modulo), validate against a shared test vector suite, and standardize key normalization. If one producer computes a different shard, the same `accountId` can land in two queues and lose sequential guarantees.
 
-**Không lấy số queue từ giá trị mặc định trên từng instance** rồi hy vọng chúng giống nhau. Số shard và thuật toán định tuyến phải là một hợp đồng được version hóa cho toàn hệ thống. Đổi `SHARD_COUNT` từ 8 sang 12 sẽ làm thay đổi queue của nhiều khóa; đây là một hoạt động migration, không chỉ là sửa một hằng số.
+**Never derive queue count from per-instance defaults** and hope they match. Shard count and routing algorithm must be a system-wide versioned contract. Changing `SHARD_COUNT` from 8 to 12 moves many keys to different queues; that is a migration operation, not merely editing a constant.
 
-### 2.2. Thứ tự được bảo vệ tới đâu?
+### 2.2. How Far Is Order Protected?
 
-| Cấp độ | Kỳ vọng hợp lý | Giới hạn |
+| Level | Reasonable Expectation | Limitation |
 |---|---|---|
-| Trong một queue | Broker xếp các message đã enqueue theo cơ chế FIFO cơ bản của queue | Redelivery, requeue, priority, TTL, nhiều consumer và các tính năng broker có thể ảnh hưởng thứ tự quan sát |
-| Trong một shard | Với một active consumer xử lý đồng bộ, delivery có thể được xử lý tuần tự | Một message lỗi có thể chặn cả shard hoặc bị đưa DLQ, tạo khoảng trống |
-| Trong một `accountId` | Mọi message cùng account được định tuyến tới cùng shard | Chỉ đúng khi **publisher đã phát theo đúng thứ tự nghiệp vụ** và routing không đổi |
-| Giữa hai account ở hai shard | Có thể xử lý độc lập, song song | Không có tổng thứ tự toàn cục |
-| Giữa nhiều producer của cùng account | Broker ghi nhận thứ tự **message đến broker** | Không tự suy ra thứ tự phát sinh nghiệp vụ giữa những producer cạnh tranh |
+| Within one queue | Broker orders enqueued messages using standard queue FIFO mechanics | Redelivery, requeue, priority, TTL, multiple consumers, and broker features can affect observed order |
+| Within one shard | With one active synchronous consumer, deliveries can be processed sequentially | One failing message can block the whole shard or go to DLQ, creating a gap |
+| Within one `accountId` | All messages for the same account route to the same shard | Holds only when **publishers emitted in business order** and routing did not change |
+| Between two accounts on two shards | Processed independently in parallel | No global total order |
+| Across multiple producers for the same account | Broker records **broker arrival** order | Cannot infer business origination order across competing producers |
 
-Ví dụ: producer 1 tạo sự kiện `sequence=10` nhưng bị chậm mạng; producer 2 tạo `sequence=11` và publish thành công trước. Cùng một routing key **không tự sắp lại** thành 10 trước 11; RabbitMQ xếp chúng theo thứ tự broker nhận. Vì vậy, phải kết hợp phân vùng với **nguồn phát có thứ tự** và/hoặc **kiểm tra sequence trong database**.
+For example, producer 1 creates `sequence=10` but hits network delay; producer 2 creates `sequence=11` and publishes first. Using the same routing key **does not reorder** 10 ahead of 11; RabbitMQ enqueues them in broker arrival order. Thus, partitioning must be paired with **ordered emission** and/or **database sequence checks**.
 
-## 3. RabbitMQ topology: direct exchange + một queue cho mỗi shard
+## 3. RabbitMQ Topology: Direct Exchange + One Queue per Shard
 
-RabbitMQ không tự biết khái niệm `accountId`; chúng ta tạo một **direct exchange** và các **binding** tường minh:
+RabbitMQ has no built-in concept of `accountId`; we build a **direct exchange** and explicit **bindings**:
 
 ```text
 exchange: account.events.direct
@@ -116,11 +116,11 @@ account.shard.1  ->   account.events.1
 account.shard.7  ->   account.events.7
 ```
 
-Producer tự tính `routingKey(accountId)` rồi gọi `RabbitTemplate.send(...)`. Không tạo một exchange cho từng tài khoản và không tạo hàng triệu queue theo từng `accountId`, vì mỗi queue tiêu thụ metadata, bộ nhớ và tài nguyên vận hành trên broker.
+The producer computes `routingKey(accountId)` and calls `RabbitTemplate.send(...)`. Do not create one exchange per account or millions of per-`accountId` queues, since each queue consumes broker metadata, memory, and operational overhead.
 
-### 3.1. Khai báo exchange, queue, binding và DLQ theo shard
+### 3.1. Declaring Exchange, Queues, Bindings, and Per-Shard DLQs
 
-Ví dụ Spring Boot với `spring-boot-starter-amqp`:
+Spring Boot example with `spring-boot-starter-amqp`:
 
 ```xml
 <dependency>
@@ -133,7 +133,7 @@ Ví dụ Spring Boot với `spring-boot-starter-amqp`:
 </dependency>
 ```
 
-Topology mẫu dưới đây tạo **8 request queue** và **8 DLQ**, mỗi queue gắn một dead-letter routing key để lỗi của shard này không trộn lẫn với shard khác.
+The sample topology below creates **8 work queues** and **8 DLQs**, each with its own dead-letter routing key so one shard's errors do not mix with another's.
 
 ```java
 import java.util.ArrayList;
@@ -197,31 +197,31 @@ public class AccountShardTopology {
 }
 ```
 
-Thuộc tính RabbitMQ `x-single-active-consumer=true` (SAC) yêu cầu broker chỉ chọn **một consumer active** cho mỗi queue; các consumer khác có thể tồn tại ở trạng thái chờ để tiếp nhận khi active consumer mất kết nối. SAC phù hợp khi nhiều replica cùng subscribe vào mỗi shard. Nó không giới hạn toàn bộ hệ thống còn một consumer: **mỗi shard có thể có một active consumer riêng**.
+RabbitMQ's `x-single-active-consumer=true` (SAC) attribute tells the broker to elect only **one active consumer** per queue; other consumers remain on standby to take over if the active consumer disconnects. SAC fits deployments where multiple replicas subscribe to each shard. It does not restrict the entire system to one consumer: **each shard gets its own active consumer**.
 
-SAC phải được broker/queue type hỗ trợ; kiểm tra phiên bản RabbitMQ và cấu hình loại queue (classic hoặc quorum phù hợp). Queue argument này là một phần thuộc tính khai báo: nếu queue đã có với arguments khác, việc redeclare có thể bị broker từ chối. Khi đưa vào hệ thống đang chạy, cần quy trình migration topology.
+SAC must be supported by the broker and queue type; check your RabbitMQ version and queue type (classic or appropriate quorum). This queue argument is a declaration attribute: if the queue already exists with different arguments, redeclaring it may be rejected by the broker. Introducing it to a live system requires a topology migration plan.
 
-**DLQ ở ví dụ không tự bảo đảm thứ tự.** Nếu message `sequence=10` lỗi và bị dead-letter, consumer vẫn có thể nhận `sequence=11` trên queue chính. Giải pháp bảo vệ nghiệp vụ là không commit 11 trước 10, sau đó phục hồi và replay theo chính sách. Trường hợp cần *strict progression* nên dừng/pause shard khi phát hiện khoảng trống, thay vì cho các message sau tiếp tục fail hàng loạt.
+**The DLQ in this example does not enforce order on its own.** If message `sequence=10` fails and gets dead-lettered, the consumer can still receive `sequence=11` on the main queue. The business safeguard is refusing to commit 11 before 10, then recovering and replaying per policy. When *strict progression* is required, pause/halt the shard on gap detection instead of letting subsequent messages cascade-fail.
 
-### 3.2. Một vài lưu ý về độ bền
+### 3.2. Durability Notes
 
-`QueueBuilder.durable(...)` yêu cầu queue tồn tại qua restart broker; nó không tự bảo đảm mọi message được lưu bền trong mọi trường hợp lỗi. Producer nên dùng message persistent và publisher confirms; khi cần phát hiện routing key sai, có thể bật `mandatory` và theo dõi publisher returns. Nếu chưa có binding tương ứng, message gửi tới direct exchange có thể không vào queue nào.
+`QueueBuilder.durable(...)` preserves queues across broker restarts; it does not by itself guarantee every message survives all failure modes. Producers should use persistent messages and publisher confirms; to detect wrong routing keys, enable `mandatory` and handle publisher returns. Without a matching binding, messages sent to a direct exchange may be dropped unrouted.
 
-Trong production, cấu hình dead-letter qua **RabbitMQ policy** thường linh hoạt hơn hard-code queue arguments; ví dụ dùng arguments để minh họa quan hệ tuyến đường rõ ràng. Khi sử dụng quorum queue, hãy đánh giá thêm quorum replication, dead-letter strategy và chi phí tài nguyên theo yêu cầu độ tin cậy.
+In production, configuring dead-lettering via a **RabbitMQ policy** is often more flexible than hardcoding queue arguments; this example uses arguments to show explicit routing paths. When using quorum queues, also evaluate quorum replication, dead-letter strategies, and resource costs against reliability targets.
 
-## 4. Producer: gửi cùng khóa tới cùng queue, giữ nguyên id và sequence
+## 4. Producer: Send Same Key to Same Queue, Preserve ID and Sequence
 
-Một message nghiệp vụ nên có ít nhất:
+A business message should carry at least:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| `eventId` | Định danh duy nhất **một sự kiện**; dùng cho idempotency qua redelivery và publish retry |
-| `accountId` | Khóa phân vùng; tất cả sự kiện của cùng account phải về cùng shard |
-| `sequence` | Thứ tự tăng đơn điệu trong **mỗi account**, thường do nguồn dữ liệu có thẩm quyền cấp |
-| `delta` | Nội dung thay đổi số dư trong ví dụ |
-| `schemaVersion` (production) | Cho phép consumer đọc các phiên bản payload khác nhau |
+| `eventId` | Unique identifier for **one event**; used for idempotency across redeliveries and publish retries |
+| `accountId` | Partitioning key; all events for the same account must reach the same shard |
+| `sequence` | Monotonically increasing order within **each account**, typically issued by the authoritative data source |
+| `delta` | Balance change amount in this example |
+| `schemaVersion` (production) | Lets consumers parse multiple payload versions |
 
-Để ví dụ dễ đọc, chúng ta dùng payload `eventId|accountId|sequence|delta`. Ứng dụng thật nên dùng JSON/Avro/Protobuf với schema, validation và `MessageConverter` nhất quán. Ký tự phân cách trong ví dụ không được xuất hiện trong `eventId` hoặc `accountId`.
+For readability, this example uses payload `eventId|accountId|sequence|delta`. Real applications should use JSON/Avro/Protobuf with schemas, validation, and a consistent `MessageConverter`. The delimiter in this example must not appear in `eventId` or `accountId`.
 
 ```java
 public record AccountEvent(
@@ -285,27 +285,27 @@ public class AccountEventPublisher {
 }
 ```
 
-Ví dụ với `new AccountEvent("evt-101", "acc-42", 7, 100)`: message sẽ dùng routing key do `AccountShardRouter.routingKey("acc-42")` tính. Event tiếp theo của cùng tài khoản, chẳng hạn `("evt-102", "acc-42", 8, -30)`, phải dùng **cùng thuật toán, cùng số shard và cùng accountId chuẩn hóa**.
+For `new AccountEvent("evt-101", "acc-42", 7, 100)`: the message uses the routing key computed by `AccountShardRouter.routingKey("acc-42")`. The next event for the same account, say `("evt-102", "acc-42", 8, -30)`, must use **the same algorithm, same shard count, and same normalized `accountId`**.
 
-**Đừng tạo `eventId` mới khi retry publish cùng một sự kiện.** Giữ nguyên `eventId`, `accountId` và `sequence` qua các lần gửi lại; downstream mới nhận diện được bản sao. `RabbitTemplate.send(...)` thành công ở phía gọi không có nghĩa broker đã persist chắc chắn: cấu hình publisher confirms/correlated confirms và returns nếu cần bảo đảm delivery tới queue.
+**Never generate a new `eventId` when retrying a publish for the same event.** Keep `eventId`, `accountId`, and `sequence` identical across retries so downstream consumers recognize duplicates. `RabbitTemplate.send(...)` returning without exception does not prove the broker persisted the message: configure publisher confirms/correlated confirms and returns when queue delivery assurance is needed.
 
-### 4.1. Nguồn nào tạo sequence đúng?
+### 4.1. Where Should Sequences Originate?
 
-Không nên cấp `sequence` bằng `System.currentTimeMillis()` hay bộ đếm cục bộ trên từng instance, vì hai producer có thể trùng hoặc cấp ngược thứ tự.
+Do not assign `sequence` using `System.currentTimeMillis()` or per-instance local counters, because two producers can collide or issue numbers out of order.
 
-Một mẫu phổ biến với database quan hệ:
+A common pattern with relational databases:
 
-1. Transaction của hệ thống nguồn khóa aggregate `accountId`.
-2. Tăng version của account từ `n` thành `n+1` và ghi thay đổi nghiệp vụ.
-3. Ghi một hàng **outbox** với `eventId`, `accountId`, `sequence=n+1` và payload trong **cùng DB transaction**.
-4. Outbox relay phát các event theo đúng thứ tự `sequence` của từng account, dùng cùng hàm phân vùng.
-5. Chỉ đánh dấu hàng outbox đã publish khi có xác nhận phù hợp; nếu relay crash giữa publish và ghi dấu, event có thể phát lại, nên consumer phải idempotent.
+1. Source-of-truth transaction locks aggregate `accountId`.
+2. Increments the account's version from `n` to `n+1` and writes the business mutation.
+3. Inserts an **outbox** row with `eventId`, `accountId`, `sequence=n+1`, and payload inside **the same DB transaction**.
+4. Outbox relay publishes events in strict `sequence` order per account using the same partitioning function.
+5. Marks the outbox row published only after appropriate confirmation; if the relay crashes between publish and marking, the event may republish, so consumers must be idempotent.
 
-Chỉ có outbox và `ORDER BY sequence` chưa đủ nếu **nhiều relay tranh nhau lấy event của cùng account**: chúng cần cơ chế partition/lease/lock và giữ thứ tự publish per-key. Broker không tự sửa thứ tự phát khi relay publish lệch nhau.
+An outbox with `ORDER BY sequence` alone is not enough if **multiple relays race for events of the same account**: they need per-key partitioning/leases/locks and per-key ordered publishing. The broker will not fix misordered emissions from competing relays.
 
-## 5. Consumer: một active worker trên mỗi queue
+## 5. Consumer: One Active Worker per Queue
 
-Nếu bạn dùng một `SimpleRabbitListenerContainerFactory` với một listener subscribe **toàn bộ queue** và `concurrentConsumers=1`, một consumer có thể lắng nghe nhiều queue cùng lúc và khiến mọi shard chia sẻ một luồng xử lý. Để ví dụ thể hiện **mỗi queue có consumer riêng**, chọn `DirectRabbitListenerContainerFactory` với `consumersPerQueue=1`.
+If you use a single `SimpleRabbitListenerContainerFactory` with one listener subscribing to **all queues** and `concurrentConsumers=1`, one consumer may listen to multiple queues simultaneously and share a single execution thread across shards. To give **each queue its own consumer**, choose `DirectRabbitListenerContainerFactory` with `consumersPerQueue=1`.
 
 ```java
 import org.springframework.amqp.rabbit.config.DirectRabbitListenerContainerFactory;
@@ -325,19 +325,19 @@ public class AccountEventConsumerConfig {
         factory.setConnectionFactory(connectionFactory);
         factory.setConsumersPerQueue(1);
         factory.setPrefetchCount(1);
-        // Một message lỗi không được requeue nóng vô hạn.
-        // Message bị reject đi tới DLQ nếu topology có DLX tương ứng.
+        // Failing messages must not spin in an infinite hot requeue loop.
+        // Rejected messages route to DLQ if topology defines a matching DLX.
         factory.setDefaultRequeueRejected(false);
         return factory;
     }
 }
 ```
 
-`prefetchCount=1` hạn chế số message vật lý chưa ack đang được giao cho một consumer. Khi listener xử lý đồng bộ và không tách công việc sang thread pool rồi trả về sớm, cách này giúp dễ quan sát tiến trình tuần tự trong mỗi queue. Đổi lại, thông lượng mỗi shard có thể giảm vì broker chờ ack trước khi cấp thêm message.
+`prefetchCount=1` caps the number of unacked physical messages delivered to a consumer. When the listener processes synchronously without offloading to a thread pool and returning early, this makes sequential progress per queue easier to reason about. The trade-off is lower per-shard throughput while the broker waits for ACKs before sending more messages.
 
-Với nhiều replica, mỗi replica có thể tạo consumer cho các queue, nhưng RabbitMQ **Single Active Consumer** giúp chỉ một consumer thực sự nhận từ mỗi queue ở một thời điểm. Khi active consumer mất kết nối, broker có thể chọn consumer dự phòng và **giao lại các message chưa ack**; do đó phải xử lý trùng. SAC không tự đảm bảo mọi tác dụng phụ đã commit đúng một lần.
+With multiple replicas, every replica can register consumers on the queues, yet RabbitMQ **Single Active Consumer** ensures only one consumer actively receives from each queue at a time. When the active consumer disconnects, the broker promotes a standby consumer and **redelivers unacked messages**; therefore duplicates must be handled. SAC does not guarantee side effects committed exactly once.
 
-### 5.1. Listener thực thi nghiệp vụ
+### 5.1. Listener Executing Business Logic
 
 ```java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -357,22 +357,22 @@ public class AccountEventListener {
     public void handle(String raw) {
         AccountEvent event = AccountEvent.decode(raw);
         ledger.applyOnceInOrder(event);
-        // Chỉ trở về bình thường sau khi DB transaction đã commit.
-        // Container mới coi delivery được xử lý thành công để ack.
+        // Returns normally only after the DB transaction has committed.
+        // Container then treats delivery as succeeded and ACKs.
     }
 }
 ```
 
-Bean `accountShardQueueNames` ở mục 3 trả về danh sách tên queue; expression trong `@RabbitListener` cho phép đăng ký cùng một handler trên tất cả shard. `AccountLedgerService` là một Spring bean riêng để giao dịch `@Transactional` chạy qua proxy thay vì tự gọi phương thức trong cùng đối tượng.
+The `accountShardQueueNames` bean from Section 3 returns the array of queue names; the SpEL expression in `@RabbitListener` subscribes the same handler across all shards. `AccountLedgerService` is a separate Spring bean so `@Transactional` runs through the Spring proxy instead of self-invocation.
 
-**Về thứ tự:** cấu hình container này chỉ giữ được sự tuần tự **ở thời điểm gọi handler cho một queue trên đường đi bình thường**. Nếu callback tự mở `CompletableFuture` hoặc chuyển `AccountEvent` sang executor rồi return trước khi hoàn tất, broker có thể ack sự kiện trước và message sau được thực thi trước message trước. Hãy hoàn tất xử lý và commit trước khi listener trả về, hoặc thiết kế hàng đợi nội bộ có thứ tự và acknowledgement chính xác.
+**Regarding ordering:** this container setup only enforces sequential execution **at handler invocation time on the happy path for one queue**. If the callback opens a `CompletableFuture` or hands `AccountEvent` to an executor and returns before completion, the broker may ACK the event early and a later message can execute before an earlier one. Complete processing and commit before returning from the listener, or build an internal ordered queue with accurate completion-based acknowledgement.
 
-### 5.2. Database kiểm tra sequence và idempotency
+### 5.2. Database Sequence Validation and Idempotency
 
-Chỉ dựa vào routing và SAC chưa đủ. Hãy thiết kế trạng thái của mỗi account cùng `last_sequence` và bảng event đã áp dụng:
+Relying solely on routing and SAC is insufficient. Model each account's state alongside `last_sequence` and an applied-events table:
 
 ```sql
--- PostgreSQL minh họa: mỗi account đã được tạo trước khi nhận event.
+-- Illustrative PostgreSQL: each account is pre-created before receiving events.
 CREATE TABLE account_ledger (
     account_id      VARCHAR(100) PRIMARY KEY,
     balance         BIGINT NOT NULL DEFAULT 0,
@@ -388,16 +388,16 @@ CREATE TABLE applied_account_events (
 );
 ```
 
-Trong một transaction database, worker cần:
+Within a single database transaction, the worker must:
 
-1. Khóa dòng `account_ledger` của `accountId` (ví dụ `SELECT ... FOR UPDATE`). Account phải được khởi tạo atomically hoặc đã tồn tại trước khi xử lý; tránh hai consumer cùng tạo một account.
-2. Kiểm tra `eventId` trong `applied_account_events`. Nếu đã thấy **đúng accountId, sequence và payload**, trả thành công mà **không cộng/trừ tiền lần nữa**. Nếu `eventId` trùng nhưng payload khác, báo lỗi xung đột.
-3. Nếu chưa xử lý, kiểm tra `event.sequence == last_sequence + 1`. Nếu nhỏ hơn hay bằng `last_sequence` nhưng chưa ghi dấu, không được âm thầm bỏ qua; đây là dữ liệu sai hoặc thiếu lịch sử cần điều tra.
-4. Nếu lớn hơn `last_sequence + 1`, phát hiện **sequence gap**. Không cập nhật số dư; dừng/pause shard hoặc chuyển xử lý sang luồng đối soát để tìm sự kiện thiếu.
-5. Nếu đúng sequence kế tiếp, cập nhật balance và `last_sequence`, ghi `eventId` với unique constraint, rồi **commit tất cả trong một transaction**.
-6. Nếu commit thất bại, để lỗi đi ra ngoài để message có thể được xử lý lại theo chính sách; không ack khi dữ liệu còn ở trạng thái chưa xác định.
+1. Lock the `account_ledger` row for `accountId` (e.g., `SELECT ... FOR UPDATE`). Accounts must be initialized atomically or pre-exist before processing; avoid two consumers racing to create the same account.
+2. Check `eventId` in `applied_account_events`. If already seen with **matching `accountId`, `sequence`, and payload**, succeed without **crediting/debiting again**. If `eventId` matches with a different payload, raise a conflict error.
+3. If unseen, verify `event.sequence == last_sequence + 1`. If less than or equal to `last_sequence` without being recorded, never ignore silently; this signals corrupt data or missing history requiring investigation.
+4. If greater than `last_sequence + 1`, a **sequence gap** is detected. Do not update the balance; pause/halt the shard or route to a reconciliation workflow to find the missing event.
+5. If equal to the next expected sequence, update balance and `last_sequence`, insert `eventId` under the unique constraint, and **commit everything in one transaction**.
+6. If commit fails, let the exception propagate so the message is handled per error policy; never ACK while data state is uncertain.
 
-Ví dụ triển khai bằng `JdbcTemplate`, giả định account row đã được provision sẵn:
+Example implementation using `JdbcTemplate`, assuming the account row is already provisioned:
 
 ```java
 import java.util.List;
@@ -434,7 +434,7 @@ public class AccountLedgerService {
             if (!applied.get(0).equals(event)) {
                 throw new IllegalStateException("EVENT_ID_CONFLICT");
             }
-            return; // Đã commit trước đó, chỉ cần ack bản giao lại.
+            return; // Already committed previously; simply ACK the redelivery.
         }
 
         if (event.sequence() != lastSequence + 1) {
@@ -465,160 +465,160 @@ public class AccountLedgerService {
 }
 ```
 
-Ở đây `@Transactional` chỉ bảo vệ dữ liệu trong **database này**. Sau khi database commit nhưng trước khi broker ack, kết nối có thể lỗi và broker redeliver: nhờ bảng `applied_account_events`, lần xử lý sau sẽ nhận ra event đã áp dụng. Không được giả định Spring AMQP cung cấp giao dịch nguyên tử giữa DB và RabbitMQ; cấu hình `channelTransacted` hay transaction synchronization vẫn không tự biến hai tài nguyên thành XA.
+Here `@Transactional` protects data only within **this database**. After the database commits yet before the broker receives the ACK, the connection can drop and the broker will redeliver: thanks to `applied_account_events`, the retry recognizes the event was already applied. Never assume Spring AMQP provides an atomic transaction spanning DB and RabbitMQ; enabling `channelTransacted` or transaction synchronization still does not turn two resources into XA.
 
-Ví dụ dùng tiền để minh họa thứ tự, nhưng hệ thống thanh toán thực tế cần thêm quy tắc số dư, định danh giao dịch, kiểm soát gian lận, định dạng số tiền và đối soát. Không dùng một phép cộng số dư mẫu làm đủ mọi bảo vệ nghiệp vụ tài chính.
+This example uses money to illustrate ordering, whereas real payment systems also require balance rules, transaction IDs, fraud checks, currency precision, and reconciliation. Do not treat a sample balance-addition query as complete financial protection.
 
-## 6. Điều gì làm mất thứ tự dù đã phân vùng đúng?
+## 6. What Breaks Order Even With Proper Partitioning?
 
-### 6.1. Nhiều active consumer hoặc xử lý bất đồng bộ trong một shard
+### 6.1. Multiple Active Consumers or Async Work Inside One Shard
 
-Nếu `account.events.3` có hai consumer active, message `seq=8` có thể được consumer thứ hai xử lý nhanh hơn `seq=7` đang chạy ở consumer thứ nhất. Khi đó thứ tự nhận tại broker không còn là thứ tự **commit nghiệp vụ**.
+If `account.events.3` has two active consumers, `seq=8` on the second consumer can finish faster than `seq=7` on the first consumer. Broker arrival order is then no longer **business commit order**.
 
-Khuyến nghị cho nhu cầu thứ tự nghiêm ngặt:
+Recommendations for strict ordering:
 
-- Bật **Single Active Consumer** trên từng queue hoặc bảo đảm chỉ đúng một consumer cho queue đó bằng điều phối bên ngoài.
-- Với `DirectRabbitListenerContainerFactory`, đặt `consumersPerQueue=1`; khi scale nhiều replica vẫn cần cơ chế chọn một active consumer trên broker.
-- Dùng listener đồng bộ, kiểm soát `prefetch` và tránh chuyển các fragment của một khóa sang nhiều thread mà không có serialized executor.
-- Dùng `sequence`/version ở database làm hàng rào cuối cùng.
+- Enable **Single Active Consumer** on every queue or guarantee exactly one consumer per queue via external coordination.
+- With `DirectRabbitListenerContainerFactory`, set `consumersPerQueue=1`; across multiple replicas, you still need a broker-side mechanism electing one active consumer.
+- Use synchronous listeners, control `prefetch`, and avoid fanning out fragments of one key across threads without a serialized executor.
+- Use database `sequence`/version as the final guardrail.
 
-`prefetch=1` không tự tạo thứ tự nghiệp vụ nếu producer publish sai thứ tự; SAC cũng không thay đổi thực tế đó.
+`prefetch=1` cannot create business order if producers published out of order; SAC does not change that fact either.
 
-### 6.2. Retry, requeue và dead-letter
+### 6.2. Retries, Requeues, and Dead-Lettering
 
-Đây là tình huống dễ gây nhầm nhất:
+This is the easiest trap to overlook:
 
 ```text
-account-42: seq=7 [thành công]
-account-42: seq=8 [lỗi tạm thời]
-account-42: seq=9 [đang chờ]
+account-42: seq=7 [succeeded]
+account-42: seq=8 [transient error]
+account-42: seq=9 [waiting]
 ```
 
-Nếu để `seq=8` vào DLQ rồi tiếp tục xử lý `seq=9`, consumer có thể chạy qua lỗ hổng thứ tự. Với ví dụ `AccountLedgerService` ở trên, `seq=9` **không được commit** vì `last_sequence` đang là 7; điều này giữ nguyên tính đúng đắn của dữ liệu nhưng làm shard/đối tượng không tiến lên được.
+If `seq=8` moves to the DLQ and processing continues with `seq=9`, the consumer would cross an ordering hole. With `AccountLedgerService` above, `seq=9` **will not commit** because `last_sequence` is still 7; that protects data integrity, yet leaves the shard/entity stuck.
 
-| Chính sách khi seq=8 thất bại | Lợi ích | Rủi ro và giới hạn |
+| Policy When seq=8 Fails | Benefit | Risks and Limits |
 |---|---|---|
-| Requeue ngay | Có thể xử lý lại nhanh khi lỗi thật sự thoáng qua | Có thể lặp nóng, tốn CPU, gây nghẽn và làm thứ tự delivery khó dự đoán |
-| Retry trong listener với backoff ngắn và giới hạn | Giữ việc xử lý seq=8 tại vị trí hiện tại trong thời gian retry | Chiếm consumer của **toàn shard** trong lúc đợi |
-| Đưa seq=8 vào DLQ, tiếp tục đọc queue chính | Cách ly message hỏng, tránh vòng lặp | Seq=9 có thể đến sớm; cần sequence guard hoặc dừng shard để tránh cập nhật sai |
-| Pause/dừng consumer của shard khi có lỗi cần xử lý | Không tiến sang các message sau trước khi sửa seq=8 | Một khóa lỗi có thể chặn **những khóa khác** cùng shard |
-| Tách retry theo từng account ở tầng ứng dụng | Hạn chế head-of-line blocking khi có nhiều account độc lập | Phải tự quản lý state/ordering, buffer, deadline và acknowledgement; phức tạp hơn nhiều |
+| Immediate requeue | Can recover quickly for truly fleeting glitches | Hot loop, CPU burn, congestion, unpredictable delivery order |
+| In-listener retry with short backoff and cap | Keeps seq=8 in place during retries | Ties up the **entire shard's** consumer while waiting |
+| Route seq=8 to DLQ, keep reading main queue | Isolates poison message, avoids hot loop | Seq=9 can arrive early; needs sequence guards or shard pause to avoid bad updates |
+| Pause/stop shard consumer on actionable error | Refuses to advance past seq=8 until fixed | One failing key blocks **other keys** sharing the shard |
+| Per-account retry queues/buffers at application layer | Limits head-of-line blocking across independent accounts | Must manage state/ordering, buffering, deadlines, and acknowledgements manually; much higher complexity |
 
-Ví dụ topology đã cấu hình DLQ và `defaultRequeueRejected=false` để tránh vòng lặp nóng. **Đó là cách đơn giản để minh họa lỗi được cách ly**, chưa phải chính sách hoàn chỉnh cho strict ordering. Đối với nghiệp vụ buộc duy trì chuỗi không gián đoạn, khi phát hiện `sequence gap` nên **dừng shard hoặc kích hoạt quy trình giải quyết tuần tự**; không cứ thế reject hàng loạt các event tiếp theo. Sau sửa lỗi, replay `seq=8` trước `seq=9` và kiểm tra phiên bản trong database.
+The sample topology sets up a DLQ and `defaultRequeueRejected=false` to avoid hot loops. **That is a simple way to demonstrate error isolation**, not a complete policy for strict ordering. For domains requiring an unbroken sequence, upon detecting a `sequence gap`, **pause the shard or trigger sequential resolution** instead of blindly rejecting all subsequent events. After fixing the root cause, replay `seq=8` before `seq=9` and verify database versions.
 
-Không nên tự động replay DLQ mà bỏ qua `eventId`, `sequence` hoặc thay `accountId`. Replay có thể xuất hiện sau khi broker đã redeliver bản gốc: người tiêu thụ phải idempotent.
+Never blindly replay a DLQ while ignoring `eventId`, `sequence`, or altering `accountId`. A replay can arrive after the broker already redelivered the original: consumers must remain idempotent.
 
-### 6.3. Producer crash và publish lại
+### 6.3. Producer Crash and Republishing
 
-Khi producer không nhận được publisher confirm, nó có thể không biết message đã đến broker hay chưa. Gửi lại an toàn đòi hỏi **giữ nguyên eventId** và sử dụng cùng mapping shard. Nếu publisher retry tạo event mới hoặc đổi số shard giữa hai lần gửi, một nghiệp vụ có thể xuất hiện ở nhiều queue.
+When a producer does not receive a publisher confirm, it may not know whether the message reached the broker. Safe resending requires **keeping the same `eventId`** and using the same shard mapping. If a publish retry generates a new event or changes shard count between attempts, one operation can appear in multiple queues.
 
-Trong nguồn dữ liệu có transaction, **transactional outbox** giảm khả năng cập nhật DB thành công nhưng không publish event. Tuy nhiên relay vẫn có thể gửi trùng; bảo đảm tác dụng phụ không lặp phải đặt ở consumer.
+In transactional data sources, a **transactional outbox** reduces the chance of committing the DB without publishing the event. Even so, the relay can still send duplicates; preventing duplicate side effects remains the consumer's responsibility.
 
-### 6.4. TTL, priority và các cơ chế định tuyến khác
+### 6.4. TTL, Priority, and Other Routing Mechanisms
 
-Message priority có thể làm sự kiện đến sau được xử lý trước sự kiện đã enqueue trước đó. TTL, queue overflow, dead-letter/requeue và retry queue cũng có thể loại bỏ hoặc làm trễ event đứng giữa chuỗi. Với luồng yêu cầu thứ tự nghiêm ngặt, hãy tránh dùng priority tùy ý cho cùng một stream, đồng thời ghi rõ cách xử lý khi một event hết hạn hoặc bị chuyển sang DLQ.
+Message priority can let a later event overtake an earlier queued event. TTL, queue overflow, dead-lettering/requeue, and retry queues can also drop or delay mid-stream events. For streams requiring strict ordering, avoid arbitrary priorities within the same stream, and define explicitly how expired or dead-lettered events are handled.
 
-Nếu cần “sự kiện trạng thái mới nhất thắng” thay vì “áp dụng mọi sự kiện theo thứ tự”, có thể dùng optimistic version hoặc projection chỉ nhận `version` mới hơn. Nhưng cách đó **không tương đương** với xử lý tuần tự các giao dịch thay đổi số dư; phải chọn theo invariant của domain.
+If you need "latest-state-wins" rather than "apply every event in order," you can use optimistic versioning or projections accepting only newer `version` values. However, that **is not equivalent** to sequentially processing balance-mutating transactions; choose based on domain invariants.
 
-## 7. Quy mô: tăng số shard, chia tải và tránh điểm nóng
+## 7. Scale: Increasing Shard Count, Load Balancing, and Avoiding Hotspots
 
-Giả sử service nhận **12.000 event/giây**, có **12 shard**, mỗi shard xử lý tối đa 1.200 event/giây ở điều kiện lý tưởng. Nếu phân bố đều, tải trung bình là 1.000 event/giây/shard, còn ít dư địa cho đột biến. Nếu một tài khoản “nóng” tạo 2.000 event/giây thì riêng một shard có thể vượt công suất dù các shard khác rảnh.
+Suppose a service receives **12,000 events/second**, with **12 shards**, each handling up to 1,200 events/second under ideal conditions. With uniform distribution, average load is 1,000 events/second/shard, leaving little burst headroom. If one "hot" account generates 2,000 events/second, that single shard saturates even while other shards sit idle.
 
-Các con số này chỉ là bài tính giả định; cần đo benchmark theo số câu SQL, kích thước payload, broker, độ trễ ack, prefetch và phần cứng thực tế.
+These numbers are purely back-of-the-envelope math; benchmark against actual SQL statement counts, payload sizes, broker specs, ack latency, prefetch, and hardware.
 
-### 7.1. Chọn khóa phân vùng
+### 7.1. Choosing the Partition Key
 
-Khóa tốt phải phản ánh **ranh giới cần giữ thứ tự**:
+A good key reflects **the boundary requiring order**:
 
-| Trường hợp | Khóa phù hợp | Trường hợp không phù hợp |
+| Case | Good Key | Bad Key |
 |---|---|---|
-| Trạng thái đơn hàng | `orderId` | `eventId`: mỗi event khác nhau nên có thể đi nhiều shard |
-| Biến động số dư tài khoản | `accountId` | `transactionId` nếu nhiều giao dịch cùng account phải tuần tự |
-| Timeline của thiết bị | `deviceId` | `eventType`: Connected và Disconnected có thể bị phân sang hai queue |
-| Cập nhật giá theo sản phẩm | `productId` | `timestamp`: không bảo đảm cùng sản phẩm ở cùng shard |
+| Order lifecycle state | `orderId` | `eventId`: every event differs and scatters across shards |
+| Account balance movements | `accountId` | `transactionId` if multiple transactions on the same account must be sequential |
+| Device timeline | `deviceId` | `eventType`: Connected and Disconnected may route to two queues |
+| Product price updates | `productId` | `timestamp`: does not keep the same product on the same shard |
 
-Đặt shard count theo throughput và ngân sách vận hành, không bằng số key nghiệp vụ. Quá ít shard tạo điểm nghẽn; quá nhiều queue tăng kết nối/consumer/metadata và chi phí quan sát. Hash chỉ phân tán khi khóa có đủ độ đa dạng; nó không tự giải quyết **hot key** duy nhất.
+Size shard count by throughput and operational budget, not by number of business keys. Too few shards cause bottlenecks; too many queues multiply connections/consumers/metadata and monitoring overhead. Hashing distributes load only when keys have sufficient cardinality; it does not solve a single **hot key**.
 
-### 7.2. Một hot key không thể tăng tốc vô hạn bằng thêm consumer
+### 7.2. One Hot Key Cannot Be Accelerated Indefinitely by Adding Consumers
 
-Nếu một `accountId` phải xử lý tuần tự thì không thể chạy hai event của cùng account song song mà vẫn giữ invariant như trước. Các hướng xử lý khác gồm tối ưu transaction, batch các thao tác có thể gộp theo quy tắc nghiệp vụ, hoặc thay đổi mô hình dữ liệu để cho phép các nhánh cập nhật độc lập. Chỉ tăng `consumersPerQueue` lên 5 sẽ làm mất cơ chế thực thi tuần tự đang cần.
+If a single `accountId` must process sequentially, two events for that account cannot run in parallel while preserving the same invariants. Alternatives include optimizing transactions, batching compatible operations per business rules, or refactoring the data model to allow independent update branches. Simply raising `consumersPerQueue` to 5 destroys the required sequential execution.
 
-### 7.3. Khi số shard thay đổi
+### 7.3. When Shard Count Changes
 
-Công thức `hash(key) % N` làm phần lớn khóa đổi queue khi `N` thay đổi. Rủi ro lớn nhất là **message cũ của account đang nằm ở shard cũ trong khi message mới đã gửi sang shard mới**.
+`hash(key) % N` moves most keys to different queues whenever `N` changes. The biggest risk is **old messages for an account sitting in the old shard while new messages route to the new shard**.
 
-Một quy trình migration đơn giản với cửa sổ bảo trì:
+A simple migration workflow using a maintenance window:
 
-1. Chốt phiên bản routing mới, tạo sẵn exchange/binding/queue mới và xác định cách rollback.
-2. Dừng hoặc tạm khóa publish trong khoảng chuyển đổi; các nguồn phát quan trọng ghi sự kiện vào outbox để không mất dữ liệu.
-3. Đợi consumer xử lý và ack hết message ở topology cũ, kiểm tra cả retry/DLQ và các sequence gap chưa giải quyết. Không chỉ nhìn `ready=0`; còn phải kiểm tra `unacked` và trạng thái nghiệp vụ.
-4. Cập nhật **tất cả publisher và consumer** sang cùng phiên bản mapping và shard count; đừng để hai phiên bản gửi cùng account sang hai queue.
-5. Phát tiếp từ outbox sau mốc chuyển đổi; kiểm tra thứ tự `sequence` trên database trước khi loại bỏ topology cũ.
+1. Lock in the new routing version, pre-create new exchanges/bindings/queues, and prepare a rollback plan.
+2. Stop or pause publishing during the transition window; critical producers buffer events in their outbox so no data is lost.
+3. Wait for consumers to process and ack all messages in the old topology, checking retries/DLQs and unresolved sequence gaps. Do not check only `ready=0`; inspect `unacked` and business state as well.
+4. Upgrade **all producers and consumers** to the new mapping version and shard count; never let two versions route the same account to two queues.
+5. Resume publishing from the outbox after cutover; verify database `sequence` integrity before deleting the old topology.
 
-Hệ thống không thể dừng có thể dùng **rào chắn (barrier) theo key**, lưu routing-version trên event, đồng bộ offset và tiến độ theo `sequence`, chỉ chuyển khóa sau khi phiên bản cũ hoàn thành. Thiết kế đó phức tạp hơn và cần stateful migration, không thể thay bằng một phép đổi modulo trong cấu hình đang chạy.
+Zero-downtime systems can use **per-key barriers**, stamp routing versions onto events, synchronize offsets and progress by `sequence`, and migrate a key only after its old-version backlog drains. That design is significantly more complex and requires stateful migration—it cannot be replaced by swapping a modulo divisor in live config.
 
-Các thuật toán **consistent hashing** và virtual shard có thể giảm số khóa phải di chuyển khi scale nhưng **không giải quyết tự động** việc drain và thứ tự giữa queue cũ/mới. RabbitMQ có cơ chế/plugin consistent-hash exchange trong một số triển khai, song cần xác nhận plugin có sẵn và thuật toán định tuyến ổn định trước khi sử dụng; direct exchange với binding tường minh là lựa chọn minh bạch cho bài thực hành.
+**Consistent hashing** and virtual shards reduce how many keys move when scaling, yet **do not automatically solve** draining and ordering between old and new queues. RabbitMQ offers a consistent-hash exchange plugin in some deployments, though you must verify plugin availability and routing determinism before adopting it; a direct exchange with explicit bindings is transparent for learning and practice.
 
-## 8. Quan sát hệ thống và kiểm thử tính đúng đắn
+## 8. Observability and Correctness Testing
 
-### 8.1. Metric quan trọng
+### 8.1. Key Metrics
 
-| Nguồn | Chỉ số hoặc log | Dấu hiệu |
+| Source | Metric or Log | Signal |
 |---|---|---|
-| Publisher | Số event gửi theo shard, publisher confirm/return, routing version | Producer phân vùng lệch hoặc message không tới queue |
-| RabbitMQ theo queue | `messages_ready`, `messages_unacknowledged`, deliver/ack rate, consumer count, redelivery | Shard quá tải, consumer mất kết nối hoặc retry nhiều |
-| DLQ theo shard | Độ sâu, tuổi event lâu nhất, nguyên nhân reject | Một lỗi đang chặn tiến độ của shard |
-| Consumer | Latency p50/p95/p99, thời gian xử lý DB, lỗi theo type, lần retry | Điểm nghẽn trong xử lý tuần tự |
-| Nghiệp vụ | `last_sequence`/account, duplicate `eventId`, `SEQUENCE_GAP`, lag giữa event tạo và commit | Thứ tự nghiệp vụ bị đứt dù queue vẫn hoạt động |
-| Phân bố khóa | Top account theo event rate, tỷ lệ message/shard | Hot key hoặc hash quá lệch |
+| Publisher | Events sent per shard, publisher confirms/returns, routing version | Producer partitioning drift or unroutable messages |
+| RabbitMQ per queue | `messages_ready`, `messages_unacknowledged`, deliver/ack rate, consumer count, redeliveries | Overloaded shard, consumer disconnects, or heavy retries |
+| DLQ per shard | Depth, oldest message age, rejection reason | An error stalling a shard |
+| Consumer | Latency p50/p95/p99, DB execution time, errors by type, retry attempts | Bottlenecks inside sequential processing |
+| Business | `last_sequence`/account, duplicate `eventId`, `SEQUENCE_GAP`, lag from creation to commit | Broken business order even while queues look healthy |
+| Key distribution | Top accounts by event rate, message share per shard | Hot keys or skewed hashing |
 
-Log và trace nên mang `accountId` (được xử lý phù hợp quyền riêng tư), `eventId`, `sequence`, `shard` và `routingVersion`, nhưng không log toàn bộ payload nhạy cảm. Nếu dashboard chỉ tổng hợp tất cả queue, một shard nghẽn nghiêm trọng có thể bị che bởi throughput tốt ở những shard khác.
+Logs and traces should carry `accountId` (handled per privacy rules), `eventId`, `sequence`, `shard`, and `routingVersion`, without logging full sensitive payloads. If dashboards only aggregate across all queues, one severely backed-up shard can be masked by healthy throughput on other shards.
 
-### 8.2. Kịch bản kiểm thử
+### 8.2. Test Scenarios
 
-1. **Cùng một account:** phát `seq=1,2,3`, bảo đảm mỗi event đi cùng routing key và DB có `last_sequence=3`.
-2. **Hai account:** gửi xen kẽ sự kiện của account A và B trên hai shard khác nhau. Xác nhận có thể xử lý song song nhưng thứ tự **mỗi account** vẫn đúng.
-3. **Trùng message:** gửi lại `eventId` của `seq=2` sau khi DB đã commit. Đảm bảo không ghi delta thêm lần nữa và listener có thể ack.
-4. **Thiếu sequence:** phát `seq=5` khi `last_sequence=3`. Hệ thống phải báo gap, **không commit** và kích hoạt cách phục hồi.
-5. **Out-of-order producer:** cố tình publish `seq=8` trước `seq=7` cho cùng account. Kiểm tra sequence guard từ chối 8 đến khi 7 được áp dụng.
-6. **Failover active consumer:** chạy hai replica cùng subscribe các shard bật SAC, dừng replica đang active giữa xử lý. Kiểm tra broker có thể redeliver, và idempotency tránh tác dụng phụ trùng.
-7. **Poison message:** cho một event lỗi vĩnh viễn vào DLQ, kiểm tra `last_sequence` không bị tăng sai và quy trình replay giữ `eventId`/`sequence`.
-8. **Cấu hình sai mapping:** cho một producer dùng `SHARD_COUNT=8` và producer khác dùng 12. Quan sát cùng account có thể đi queue khác và khôi phục sau khi thống nhất routing.
-9. **Hot key:** phát nhiều event cho một account và đo queue lag; giải thích vì sao thêm consumer không giải quyết được nếu cùng key phải tuần tự.
+1. **Single account:** emit `seq=1,2,3`, verify all events share the same routing key and DB reaches `last_sequence=3`.
+2. **Two accounts:** interleave events for accounts A and B across two shards. Verify parallel execution while **each account's** order remains intact.
+3. **Duplicate message:** resend `eventId` for `seq=2` after DB commit. Verify delta is not applied twice and the listener ACKs cleanly.
+4. **Sequence gap:** send `seq=5` when `last_sequence=3`. System must report a gap, **refuse to commit**, and trigger recovery.
+5. **Out-of-order producer:** intentionally publish `seq=8` before `seq=7` for the same account. Verify the sequence guard rejects 8 until 7 is applied.
+6. **Active consumer failover:** run two replicas subscribing to SAC shards, stop the active replica mid-processing. Verify broker redelivery and that idempotency prevents duplicate side effects.
+7. **Poison message:** route a permanently failing event to the DLQ, verify `last_sequence` does not advance erroneously, and verify replay preserves `eventId`/`sequence`.
+8. **Mismatched mapping config:** run one producer with `SHARD_COUNT=8` and another with 12. Observe the same account landing in different queues, then recover after aligning routing.
+9. **Hot key:** burst events to one account and measure queue lag; explain why adding consumers fails when the key requires sequential handling.
 
-## 9. Sai lầm thường gặp
+## 9. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 |---|---|---|
-| Hash theo `eventId` thay vì aggregate ID | Sự kiện của cùng đối tượng đi các queue khác nhau | Chọn khóa theo invariant của domain |
-| Chỉ tăng concurrency mà vẫn cần thứ tự | Nhiều message của cùng đối tượng xử lý đồng thời | Một active consumer/queue và kiểm tra sequence |
-| Coi direct exchange tự hiểu `accountId` | Không định tuyến đúng nếu routing key sai | Hash tại producer, binding theo shard |
-| Hai publisher dùng khác số shard/thuật toán | Cùng key rơi vào nhiều queue | Hợp đồng mapping thống nhất, version hóa |
-| Dựa vào FIFO để suy thứ tự thời gian phát sinh | Concurrent producers có thể publish ngược | Gán sequence tại nguồn và phát theo thứ tự |
-| Retry/requeue không giới hạn | Hot loop, backlog, duplicate | Retry có giới hạn, idempotency, pause/recovery |
-| Đẩy message lỗi sang DLQ rồi vẫn commit message sau | Mất thứ tự nghiệp vụ | Sequence guard và giải quyết khoảng trống |
-| Đổi `N` khi queue cũ chưa drain | Cùng key tồn tại đồng thời trên hai shard | Rào chắn migration, drain, kiểm tra `unacked` |
-| Chỉ giám sát tổng lưu lượng | Không nhìn thấy một shard nóng hoặc bị lỗi | Metric theo shard và khóa |
+| Hashing by `eventId` instead of aggregate ID | Events for the same entity scatter across queues | Pick the key matching the domain invariant |
+| Raising concurrency when ordering is required | Multiple messages for the same entity run concurrently | One active consumer/queue plus sequence checks |
+| Assuming a direct exchange understands `accountId` | Misrouting when routing keys are wrong | Hash at producer, bind explicitly per shard |
+| Two producers using different shard counts/hashes | Same key splits across multiple queues | Unified, versioned mapping contract |
+| Relying on FIFO to infer origination timestamps | Concurrent producers can publish inverted | Assign sequences at source and emit in order |
+| Unbounded retry/requeue | Hot loops, backlog, duplicates | Bounded retries, idempotency, pause/recovery |
+| Sending failed message to DLQ and committing later ones | Broken business order | Sequence guards and gap resolution |
+| Changing `N` before old queues drain | Same key active across two shards simultaneously | Migration barriers, draining, `unacked` checks |
+| Monitoring only aggregate traffic | Hides a hot or stalled shard | Per-shard and per-key metrics |
 
-## 10. Câu hỏi ôn tập
+## 10. Review Questions
 
-1. Vì sao hash theo `accountId` giữ quan hệ cùng shard, còn hash theo `eventId` không phù hợp với yêu cầu tuần tự theo account?
-2. Với 8 queue và một active consumer mỗi queue, có bao nhiêu account có thể cùng chia sẻ một queue? Điều gì xảy ra nếu một account nóng liên tục?
-3. Nếu `seq=12` được publish trước `seq=11`, RabbitMQ có tự sắp về đúng thứ tự nghiệp vụ không? Giải thích cách sequence guard giải quyết.
-4. Khác biệt giữa `prefetch=1` và Single Active Consumer là gì? Tại sao có thể cần cả hai?
-5. Nếu `seq=5` bị dead-letter còn `seq=6` đã đến queue chính, nên làm gì để không cập nhật trạng thái sai?
-6. Vì sao database commit thành công trước broker ack vẫn có thể dẫn tới duplicate, và bảng `applied_account_events` giúp gì?
-7. Thay shard count từ 8 sang 16 khi message cũ còn chờ có thể gây lỗi thứ tự như thế nào? Phác thảo kế hoạch migration an toàn.
-8. Khi một khóa tạo ra 70% lưu lượng, tăng số shard có chắc giảm tải cho shard chứa khóa đó không? Đề xuất hai cách giải quyết theo domain.
+1. Why does hashing by `accountId` preserve shard affinity, whereas hashing by `eventId` fails per-account sequentiality?
+2. With 8 queues and one active consumer per queue, how many accounts can share one queue? What happens if one account stays hot continuously?
+3. If `seq=12` is published before `seq=11`, will RabbitMQ automatically reorder them into business order? Explain how a sequence guard resolves this.
+4. What is the difference between `prefetch=1` and Single Active Consumer? Why might both be needed?
+5. If `seq=5` is dead-lettered while `seq=6` reaches the main queue, what must be done to avoid corrupt state?
+6. Why can a DB commit succeeding before broker ACK still cause duplicates, and how does `applied_account_events` help?
+7. How can changing shard count from 8 to 16 while old messages are pending break ordering? Outline a safe migration plan.
+8. When one key generates 70% of traffic, will increasing shard count reduce load on the shard holding that key? Propose two domain-level solutions.
 
-## 11. Tài liệu tham khảo
+## 11. References
 
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): giới hạn của ack/confirm và rủi ro redelivery.
-- [RabbitMQ — Consumer Prefetch](https://www.rabbitmq.com/docs/consumer-prefetch): số delivery chưa được ack và tác động đến consumer.
-- [RabbitMQ — Single Active Consumer](https://www.rabbitmq.com/docs/consumers#single-active-consumer): lựa chọn một active consumer trên mỗi queue.
-- [RabbitMQ — Message Ordering](https://www.rabbitmq.com/docs/queues#message-ordering): điều kiện giữ thứ tự và các trường hợp requeue.
-- [Spring AMQP Reference — Listener Concurrency](https://docs.spring.io/spring-amqp/reference/amqp/listener-concurrency.html): điều khiển concurrency cho các listener container.
-- [Spring AMQP Reference — Receiving Messages](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages.html): `@RabbitListener` và listener container.
-- [Spring AMQP Reference — Sending Messages](https://docs.spring.io/spring-amqp/reference/amqp/sending-messages.html): `RabbitTemplate`, publish và message properties.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): ACK/confirm boundaries and redelivery risks.
+- [RabbitMQ — Consumer Prefetch](https://www.rabbitmq.com/docs/consumer-prefetch): unacked delivery limits and consumer impact.
+- [RabbitMQ — Single Active Consumer](https://www.rabbitmq.com/docs/consumers#single-active-consumer): electing one active consumer per queue.
+- [RabbitMQ — Message Ordering](https://www.rabbitmq.com/docs/queues#message-ordering): ordering guarantees and requeue cases.
+- [Spring AMQP Reference — Listener Concurrency](https://docs.spring.io/spring-amqp/reference/amqp/listener-concurrency.html): controlling concurrency for listener containers.
+- [Spring AMQP Reference — Receiving Messages](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages.html): `@RabbitListener` and listener containers.
+- [Spring AMQP Reference — Sending Messages](https://docs.spring.io/spring-amqp/reference/amqp/sending-messages.html): `RabbitTemplate`, publishing, and message properties.
 
-**Ghi nhớ:** Phân vùng theo **khóa nghiệp vụ** giúp cùng một account/order/device luôn đến **cùng shard**, trong khi nhiều shard có thể xử lý song song. Để thứ tự này trở thành **tính đúng đắn của nghiệp vụ**, còn phải có nguồn phát theo sequence, một active consumer trên mỗi queue, xử lý đồng bộ, idempotency và quy trình xử lý gap/retry/DLQ. Thêm queue hay đổi thuật toán hash chỉ an toàn khi hệ thống quản lý đúng routing contract và migration.
+**Key takeaway:** Partitioning by **business key** routes the same account/order/device consistently to **the same shard**, while allowing multiple shards to run in parallel. To turn that routing into **business correctness**, you also need sequence-ordered emission, one active consumer per queue, synchronous handling, idempotency, and explicit gap/retry/DLQ handling. Adding queues or changing hash algorithms is safe only when routing contracts and migrations are strictly managed.

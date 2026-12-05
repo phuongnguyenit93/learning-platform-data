@@ -1,213 +1,213 @@
-# Bài tập đánh giá kiến trúc với yêu cầu và giới hạn cụ thể
+# Architecture Evaluation Exercise with Concrete Requirements and Constraints
 
-Trong chương **Lựa chọn kiến trúc** của **SPRING_CLOUD_KUBERNETES**, bài này yêu cầu chọn cách tích hợp Spring với Kubernetes dựa trên một hợp đồng cụ thể. Người học phải quyết định nơi cần DiscoveryClient, Spring Cloud LoadBalancer, nguồn ConfigMap/Secret, Configuration Watcher và RBAC; đồng thời chỉ ra tính năng có thể bỏ.
+In the **Architecture Decisions** chapter of **SPRING_CLOUD_KUBERNETES**, this lesson asks you to choose how to integrate Spring with Kubernetes based on a concrete contract. Learners must decide where DiscoveryClient, Spring Cloud LoadBalancer, ConfigMap/Secret sources, Configuration Watcher, and RBAC are needed, while identifying which features can be omitted.
 
-Đầu ra là một quyết định kiến trúc có bằng chứng và điều kiện chấp nhận. Một sơ đồ hợp lý chưa chứng minh đạt yêu cầu; một cấu hình triển khai được cũng chưa chứng minh có thể vận hành trong các giới hạn đã cho.
+The deliverable is an architecture decision with evidence and acceptance criteria. A plausible diagram does not prove requirements are met; a deployable configuration also does not prove it can operate within the given constraints.
 
-Các con số, tên ứng dụng và chính sách trong đề là dữ liệu giả định phục vụ bài tập. Lời giải tham khảo là một phương án đề xuất, không phải kết quả benchmark hoặc triển khai đã được xác nhận. Ví dụ cấu hình dựa trên Spring Cloud Kubernetes 3.3, Spring Cloud Commons 4.3 và ứng dụng JVM; khi triển khai phải dùng bộ version tương thích và kiểm tra hành vi của đúng release.
+Numbers, application names, and policies in the prompt are hypothetical data for the exercise. The reference solution is one proposed option, not a benchmark result or validated deployment. Configuration examples are based on Spring Cloud Kubernetes 3.3, Spring Cloud Commons 4.3, and JVM applications; when implementing, use a compatible version set and verify behavior for your exact release.
 
-## 1. Đề bài: hệ thống đặt hàng trong một cluster
+## 1. Prompt: An Ordering System in One Cluster
 
-Đội có hai kỹ sư phụ trách ba ứng dụng:
+The team has two engineers responsible for three applications:
 
-| Ứng dụng | Namespace | Số Pod ổn định | Trách nhiệm |
+| Application | Namespace | Steady Pod count | Responsibility |
 | --- | --- | --- | --- |
-| `checkout-api` | `commerce` | 12 | Nhận yêu cầu đặt hàng, gọi inventory và pricing |
-| `inventory-api` | `commerce` | 6 | Tra cứu tồn kho |
-| `pricing-api` | `pricing` | 4 | Trả giá theo nghiệp vụ hiện có |
+| `checkout-api` | `commerce` | 12 | Receives order requests, calls inventory and pricing |
+| `inventory-api` | `commerce` | 6 | Looks up inventory |
+| `pricing-api` | `pricing` | 4 | Returns prices per current business logic |
 
-Cluster có nhiều node, domain DNS `cluster.local`, ClusterIP Service cho từng ứng dụng, ingress/gateway sẵn có và CNI thực thi NetworkPolicy. Đội nền tảng quản lý namespace `platform`, DNS, network và telemetry control plane. Các luồng HTTP nghiệp vụ được phép đi qua namespace theo chính sách đã duyệt.
+The cluster has multiple nodes, DNS domain `cluster.local`, a ClusterIP Service for each application, an existing ingress/gateway, and a CNI enforcing NetworkPolicy. The platform team manages the `platform` namespace, DNS, networking, and the telemetry control plane. Business HTTP flows are permitted across namespaces under approved policy.
 
-Tên ba Service trên là duy nhất trong hai namespace ứng dụng được xét. Hệ thống chưa có yêu cầu ứng dụng tự chọn Pod theo nhãn, vùng hoặc trọng số. Không có yêu cầu chia đều từng request trên mọi Pod; kết nối HTTP dài hạn và cơ chế connection pool phải được tính trong phép đo.
+The three Service names above are unique across the two application namespaces under consideration. The system has no requirement yet for applications to pick Pods themselves by label, zone, or weight. There is no requirement to split every request evenly across all Pods; long-lived HTTP connections and connection pool behavior must be accounted for in measurements.
 
-### 1.1. Yêu cầu hành vi
+### 1.1. Behavioral requirements
 
-| Mã | Yêu cầu bắt buộc |
+| Code | Mandatory requirement |
 | --- | --- |
-| R1 | Ở tải PoC 600 request/giây vào checkout, chuỗi nghiệp vụ đạt p95 không quá 250 ms trong điều kiện backend và dữ liệu thử đã thống nhất. Phải đo; đề không cung cấp sẵn năng lực mỗi Pod. |
-| R2 | Mỗi ứng dụng có một ConfigMap không nhạy cảm, cùng tên Service. Cấu hình hiển thị/thông báo phải được dùng bởi mọi Pod đang phục vụ trong 90 giây sau khi bản hợp lệ được API server chấp nhận, khi API, mạng và thành phần cập nhật đều hoạt động bình thường. Không thay Pod chỉ để cập nhật nhóm cấu hình này. |
-| R3 | Cho phép hai revision hiển thị cùng tồn tại trong cửa sổ 90 giây. Mỗi thao tác nghiệp vụ cần dùng một snapshot hợp lệ; không yêu cầu đổi đồng thời toàn cluster. |
-| R4 | Khi API server gián đoạn tối đa năm phút, các Pod đã chạy tiếp tục phục vụ bằng cấu hình hợp lệ gần nhất nếu DNS, data plane, backend và credential hiện có vẫn hoạt động. Không yêu cầu tạo Pod mới hoặc phản ánh thay đổi endpoint trong khoảng gián đoạn này. |
-| R5 | Secret chứa credential DB của checkout được xoay bằng quy trình có kiểm soát trong tối đa 10 phút ở điều kiện bình thường. Cho phép rollout; hệ thống DB chấp nhận credential cũ và mới đồng thời trong 20 phút. |
-| R6 | Phải quan sát được Pod, revision, lỗi cập nhật và trạng thái phục hồi. Sau khi thành phần cập nhật phục hồi, có quy trình đối soát revision mới nhất; không mặc định một sự kiện bị bỏ lỡ tự được phát lại. |
+| R1 | At a PoC load of 600 requests/second into checkout, the business chain achieves p95 no higher than 250 ms under agreed backend and test data conditions. Must be measured; the prompt does not pre-specify per-Pod capacity. |
+| R2 | Each application has one non-sensitive ConfigMap sharing the Service name. Display/notification config must take effect across all serving Pods within 90 seconds after a valid version is accepted by the API server, when the API, network, and update components are all healthy. Do not replace Pods solely to update this config group. |
+| R3 | Two display revisions are permitted to coexist during the 90-second window. Each business operation must use one valid snapshot; cluster-wide simultaneous cutover is not required. |
+| R4 | During an API server outage of up to five minutes, already-running Pods continue serving with the latest valid config provided DNS, the data plane, backends, and existing credentials remain healthy. Creating new Pods or reflecting endpoint changes during this outage is not required. |
+| R5 | The Secret containing checkout DB credentials is rotated via a controlled process in at most 10 minutes under normal conditions. Rollouts are permitted; the DB system accepts old and new credentials concurrently for 20 minutes. |
+| R6 | Pods, revisions, update failures, and recovery status must be observable. After the update component recovers, a procedure exists to reconcile the latest revision; do not assume a missed event is automatically replayed. |
 
-R2 chỉ áp dụng cấu hình hiển thị không nhạy cảm. Nó không bao gồm URL database, credential, thay schema hay giá cần nhất quán giao dịch. Mỗi ConfigMap được cập nhật tối đa hai lần mỗi phút trong mô hình tải đề bài.
+R2 applies only to non-sensitive display configuration. It excludes database URLs, credentials, schema changes, or prices requiring transactional consistency. Each ConfigMap is updated at most twice per minute in the prompt's load model.
 
-R4 không phải cam kết toàn bộ Kubernetes vẫn điều khiển bình thường khi control plane gián đoạn. Phạm vi của nó là tiếp tục dùng trạng thái đã có ở những điều kiện được ghi rõ.
+R4 is not a promise that all of Kubernetes continues operating normally during a control-plane outage. Its scope is continuing to use existing state under the explicitly stated conditions.
 
-### 1.2. Giới hạn kiến trúc
+### 1.2. Architectural constraints
 
-| Mã | Giới hạn cứng |
+| Code | Hard constraint |
 | --- | --- |
-| G1 | Không thêm broker, service mesh hoặc một kho cấu hình ngoài mới. Có thể dùng tối đa hai Pod thành phần phụ trợ cho giải pháp cập nhật/discovery. |
-| G2 | ServiceAccount ứng dụng không được đọc Secret qua API và không được đọc Services, Pods, Endpoints hoặc EndpointSlices. Được xét quyền GET/LIST ConfigMap không nhạy cảm trong chính namespace ứng dụng. Không dùng wildcard, `cluster-admin` hoặc `all-namespaces`. |
-| G3 | Nếu có Watcher, nó dùng ServiceAccount riêng thuộc `platform`, chỉ đọc resource cần thiết trong `commerce` và `pricing`; không được đọc Secret. |
-| G4 | Management endpoint không được công bố qua ingress nghiệp vụ. Luồng cập nhật được phép vào management port phải được giới hạn bằng chính sách mạng đã kiểm chứng; endpoint nghiệp vụ vẫn đáp ứng các luồng hợp lệ. |
-| G5 | Tổng request API trực tiếp của ứng dụng và thành phần phụ trợ do giải pháp bổ sung không quá 8/giây trung bình trên cửa sổ 60 giây; burst không quá 60 request trong một giây; không quá 40 stream watch đồng thời. Phải kiểm tra startup, rollout và reconnect. |
-| G6 | Có ngân sách cho tối đa bốn Pod ứng dụng tăng thêm trong đợt cập nhật. Phải xét cả Pod đang termination còn chiếm tài nguyên và khả năng scheduling. |
+| G1 | Do not add a new broker, service mesh, or external configuration store. At most two auxiliary component Pods may be used for the update/discovery solution. |
+| G2 | Application ServiceAccounts must not read Secrets via the API and must not read Services, Pods, Endpoints, or EndpointSlices. GET/LIST on non-sensitive ConfigMaps within the application's own namespace may be considered. Do not use wildcards, `cluster-admin`, or `all-namespaces`. |
+| G3 | If Watcher is present, it uses a dedicated ServiceAccount in `platform`, reading only required resources in `commerce` and `pricing`; it must not read Secrets. |
+| G4 | Management endpoints must not be exposed through business ingress. Allowed update flows to the management port must be restricted by verified network policies; business endpoints still serve valid flows. |
+| G5 | Total direct API requests from applications and auxiliary components added by the solution must not exceed 8/second average over a 60-second window; burst no higher than 60 requests in one second; no more than 40 concurrent watch streams. Must verify startup, rollout, and reconnect. |
+| G6 | Budget allows at most four extra application Pods during an update wave. Terminating Pods still consuming resources and scheduling capacity must be counted. |
 
-G5 không tính các request của kubelet, DNS hoặc controller nền tảng đã có vào ngân sách danh tính ứng dụng; vẫn phải ghi tác động gián tiếp lên chúng. Cấm Secret API của workload không ngăn nền tảng phân phối Secret bằng volume/env theo quy trình được phép.
+G5 does not count requests from kubelet, DNS, or existing platform controllers against application identity budgets; indirect impacts on them must still be noted. Forbidding workload Secret API access does not prevent the platform from delivering Secrets via volumes/env through approved workflows.
 
-## 2. Nhiệm vụ và sản phẩm người học cần nộp
+## 2. Learner Tasks and Deliverables
 
-Hãy đưa ra một phương án chính và ít nhất một phương án thay thế, kèm:
+Propose one primary option and at least one alternative, accompanied by:
 
-1. Sơ đồ đường gọi nghiệp vụ, đường cấu hình, đường Secret và chủ thể được cấp quyền.
-2. Bảng đối chiếu R1–R6, G1–G6: đạt bằng cơ chế nào, chưa biết điểm nào, bằng chứng nào cần thu.
-3. Danh sách dependency/tính năng Spring giữ lại và bỏ đi, cùng lý do.
-4. Phân tích lỗi: API gián đoạn, Watcher dừng, refresh bị từ chối, một Pod giữ revision cũ và credential xoay chưa xong.
-5. Mô hình tải API, giới hạn retry, số watch và kế hoạch cập nhật trong giới hạn Pod.
-6. Một ADR ngắn ghi quyết định, điều kiện chấp nhận, hậu quả, phương án bị loại và tín hiệu cần xem lại.
-7. Kế hoạch PoC có ca thành công, ca bị từ chối theo chính sách và ca phục hồi.
+1. Diagrams of the business call path, configuration path, Secret path, and authorized principals.
+2. A reconciliation table for R1–R6 and G1–G6: which mechanism satisfies each, what remains unknown, and what evidence must be gathered.
+3. A list of Spring dependencies/features to keep and to drop, with rationale.
+4. Failure analysis: API disruption, Watcher stoppage, rejected refresh, one Pod stuck on an old revision, and incomplete credential rotation.
+5. An API load model, retry limits, watch count, and an update plan staying within the Pod budget.
+6. A short ADR recording the decision, acceptance criteria, consequences, rejected options, and revisit signals.
+7. A PoC plan including success cases, policy-rejected cases, and recovery cases.
 
-Trước khi xem lời giải, đánh dấu từng thông tin là **đã cho**, **giả định bổ sung** hoặc **cần đo**. Không tự thêm broker, nới RBAC hay bỏ yêu cầu không thay Pod để làm phương án yêu thích trở nên hợp lệ.
+Before viewing the solution, tag each piece of information as **given**, **added assumption**, or **needs measurement**. Do not invent a broker, relax RBAC, or drop the no-Pod-replacement requirement just to make a favorite option valid.
 
-## 3. Những cơ chế không được đánh đồng
+## 3. Mechanisms That Must Not Be Equated
 
-### 3.1. Kubernetes Service DNS và DiscoveryClient
+### 3.1. Kubernetes Service DNS vs. DiscoveryClient
 
-Service thông thường có tên DNS theo namespace. Với domain được cho trong đề, checkout có thể dùng:
+Standard Services have namespace-scoped DNS names. With the domain given in the prompt, checkout can use:
 
 ```text
 http://inventory-api.commerce.svc.cluster.local:8080
 http://pricing-api.pricing.svc.cluster.local:8080
 ```
 
-Ứng dụng gửi HTTP tới Service không tự cần quyền đọc Kubernetes API để phân giải DNS hoặc chọn endpoint trong data plane. Chất lượng phân phối request còn phụ thuộc kết nối, protocol và hạ tầng mạng; không hứa chia đều từng request. [Tài liệu DNS cho Service và Pod](https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/).
+An application sending HTTP to a Service does not itself need Kubernetes API read permissions to resolve DNS or select endpoints in the data plane. Request distribution quality still depends on connections, protocols, and network infrastructure; even per-request splitting is not guaranteed. [DNS for Services and Pods](https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/).
 
-DiscoveryClient cung cấp tập instance cho ứng dụng, hữu ích khi có yêu cầu lựa chọn hoặc metadata cụ thể. Nó đi kèm cách truy cập dữ liệu, cache và quyền tương ứng. Spring Cloud Kubernetes không phải điều kiện bắt buộc để chạy Spring Boot trên Kubernetes. [Giới thiệu Spring Cloud Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/index.html).
+DiscoveryClient supplies an instance set to the application, useful when specific selection logic or metadata is required. It brings corresponding data access, caching, and permissions. Spring Cloud Kubernetes is not a prerequisite for running Spring Boot on Kubernetes. [Spring Cloud Kubernetes Introduction](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/index.html).
 
-### 3.2. LoadBalancer mode SERVICE và việc không dùng Kubernetes SDK
+### 3.2. LoadBalancer SERVICE mode vs. omitting the Kubernetes SDK
 
-Spring Cloud Kubernetes hỗ trợ mode POD và SERVICE. Chọn SERVICE không tự chứng minh ứng dụng không còn gọi API: implementation vẫn có thể cần tìm Service, namespace và port. Nếu mục tiêu là không có quyền discovery API trong ứng dụng, đánh giá dependency và request thật, không chỉ đổi một thuộc tính. [Tài liệu LoadBalancer](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/load-balancer.html).
+Spring Cloud Kubernetes supports `POD` and `SERVICE` modes. Choosing `SERVICE` does not prove the application makes zero API calls: the implementation may still look up the Service, namespace, and port. If the goal is zero discovery API permissions in the app, inspect real dependencies and requests rather than flipping one property. [LoadBalancer Documentation](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/load-balancer.html).
 
-### 3.3. ConfigMap đã đổi, Environment đã đổi và nghiệp vụ đã đổi
+### 3.3. ConfigMap changed, Environment changed, and business logic changed
 
-Ba trạng thái này cần được quan sát riêng. File mount mới không tự làm mọi bean nhận giá trị mới. Endpoint refresh thành công cũng chưa chứng minh consumer không giữ bản sao cũ.
+These three states must be observed separately. A new mounted file does not automatically push new values into every bean. A successful refresh endpoint call also does not prove consumers are not holding stale copies.
 
-Refresh scope tạo lại target theo vòng đời của scope; `@ConfigurationProperties` phù hợp có thể được bind lại. Không áp dụng một cơ chế cho mọi loại pool/client. [Tài liệu Spring Cloud Context](https://docs.spring.io/spring-cloud-commons/reference/4.3/spring-cloud-commons/application-context-services.html#_refresh_scope).
+Refresh scope recreates targets according to scope lifecycle; eligible `@ConfigurationProperties` can be rebound. Do not apply one mechanism blindly to every pool/client type. [Spring Cloud Context Documentation](https://docs.spring.io/spring-cloud-commons/reference/4.3/spring-cloud-commons/application-context-services.html#_refresh_scope).
 
-### 3.4. RBAC, NetworkPolicy và xác thực HTTP
+### 3.4. RBAC, NetworkPolicy, and HTTP authentication
 
-RBAC điều khiển request Kubernetes API. NetworkPolicy điều khiển các luồng mạng được CNI hỗ trợ. Xác thực/phân quyền HTTP áp dụng ở lớp ứng dụng. Không dùng một lớp làm bằng chứng cho lớp còn lại.
+RBAC governs Kubernetes API requests. NetworkPolicy governs network flows supported by the CNI. HTTP authentication/authorization applies at the application layer. Never use one layer as proof for another.
 
-Trong G4, management port riêng giúp phân biệt luồng mạng cập nhật với luồng nghiệp vụ. Nếu hợp đồng còn đòi xác thực danh tính ở HTTP, phải kiểm chứng cơ chế đó ở cả Watcher và ứng dụng, không tự giả định cấu hình header đã được hỗ trợ. [Tài liệu NetworkPolicy](https://kubernetes.io/docs/concepts/services-networking/network-policies/).
+In G4, a separate management port helps distinguish update network flows from business flows. If the contract also requires HTTP identity verification, verify that mechanism on both Watcher and the application rather than assuming header configs are supported out of the box. [NetworkPolicy Documentation](https://kubernetes.io/docs/concepts/services-networking/network-policies/).
 
-## 4. Bốn phương án để đánh giá
+## 4. Four Options to Evaluate
 
-### A — DNS Service, cấu hình lúc khởi động, rollout khi đổi
+### A — Service DNS, startup config, rollout on change
 
-Ứng dụng gọi Service bằng DNS, đọc ConfigMap/Secret qua file hoặc env, không dùng Kubernetes SDK. Pipeline thay Pod sau khi thay cấu hình.
+Applications call Services via DNS, read ConfigMaps/Secrets via files or env, and use no Kubernetes SDK. Pipelines replace Pods after config edits.
 
-Ưu điểm: ít thành phần, không cấp API quyền cho ứng dụng, vòng đời tài nguyên rõ. Nhưng phương án gốc này **không đạt R2** vì cần thay Pod để cập nhật cấu hình hiển thị. Không thể dùng điểm đơn giản để bù vi phạm đó.
+Pros: minimal components, zero API permissions for apps, clear resource lifecycles. Yet this baseline option **fails R2** because it requires replacing Pods to update display config. Simplicity cannot offset violating a mandatory requirement.
 
-### B — DNS cho nghiệp vụ, ConfigMap API và HTTP Watcher cho refresh
+### B — DNS for business traffic, ConfigMap API and HTTP Watcher for refresh
 
-Ứng dụng chỉ dùng tích hợp ConfigMap, đọc nguồn ở chính namespace, có bean cập nhật được. Watcher riêng phát hiện thay đổi và gửi refresh tới từng instance; nghiệp vụ vẫn gọi bằng DNS. Secret được phân phối qua env/file và đổi bằng rollout.
+Applications use only ConfigMap integration, read sources in their own namespace, and have refreshable beans. A dedicated Watcher detects changes and sends refreshes to each instance; business calls stay on DNS. Secrets are delivered via env/files and rotated via rollout.
 
-Đây là ứng viên có điều kiện: phải chứng minh RBAC không vượt G2, management path đúng, các replica thật sự cập nhật trong 90 giây và ngân sách API/Pod không bị vượt.
+This is a conditional candidate: it must prove RBAC stays within G2, management paths are valid, replicas actually update within 90 seconds, and API/Pod budgets are not exceeded.
 
-### C — Mỗi ứng dụng dùng discovery API và cân bằng tải theo Pod
+### C — Each application uses discovery API and Pod-based load balancing
 
-Ứng dụng dùng DiscoveryClient, Spring Cloud LoadBalancer mode POD, đọc ConfigMap/Secret bằng API và tự theo dõi thay đổi.
+Applications use DiscoveryClient, Spring Cloud LoadBalancer in `POD` mode, read ConfigMaps/Secrets via API, and watch changes themselves.
 
-Như mô tả, C vi phạm G2 do quyền discovery và Secret API ở workload. Nó cũng thêm cơ chế lựa chọn Pod mà đề chưa yêu cầu. Có thể thiết kế lại C khi chính sách/yêu cầu thay đổi, nhưng không được ghi là phù hợp với đề gốc.
+As described, C violates G2 due to workload discovery and Secret API permissions. It also adds Pod-selection mechanics not requested by the prompt. C could be redesigned if policies/requirements change, yet cannot be marked compliant with the original prompt.
 
-### D — DNS, file ConfigMap mount và HTTP Watcher
+### D — DNS, mounted ConfigMap files, and HTTP Watcher
 
-Ứng dụng không đọc ConfigMap qua API; nó import file mount và có cơ chế refresh Spring. Watcher riêng gửi thông báo khi nguồn đổi. Secret vẫn theo vòng đời rollout.
+Applications do not read ConfigMaps via the API; they import mounted files and use Spring refresh mechanisms. A separate Watcher notifies when sources change. Secrets stay on the rollout lifecycle.
 
-D giảm quyền và SDK trong ứng dụng, nhưng có một chuỗi bất đồng bộ cần kiểm chứng: sự kiện API có thể đến trước khi kubelet cập nhật file. Một lần refresh quá sớm có thể đọc bản cũ. Khoảng đợi cố định chưa bảo đảm R2 trên mọi node. [Tài liệu ConfigMap](https://kubernetes.io/docs/concepts/configuration/configmap/).
+D reduces permissions and SDK usage inside apps, yet introduces an asynchronous chain needing verification: API events can arrive before kubelet updates files. An early refresh could read stale data. A fixed wait delay does not guarantee R2 on every node. [ConfigMap Documentation](https://kubernetes.io/docs/concepts/configuration/configmap/).
 
-### 4.1. Bảng sàng lọc trước khi chấm điểm
+### 4.1. Pre-scoring screening table
 
-| Phương án | R2 không thay Pod | G2 quyền ứng dụng | G1 thành phần phụ trợ | Điểm phải chứng minh |
+| Option | R2 without Pod replacement | G2 app permissions | G1 auxiliary components | What must be proved |
 | --- | --- | --- | --- | --- |
-| A | Không đạt | Có thể đạt | Có thể đạt | Chỉ hợp lệ nếu R2 được thay đổi chính thức |
-| B | Có cơ chế, chưa đo | Có thể đạt với tích hợp config đúng phạm vi | Một Watcher là một lựa chọn | Refresh, API budget, lỗi và recovery |
-| C như mô tả | Chưa đủ bằng chứng | Không đạt | Phụ thuộc thiết kế | Phải sửa thiết kế/chính sách trước |
-| D | Có cơ chế, chưa đo | Có thể không cần API quyền workload | Một Watcher là một lựa chọn | Độ trễ file, thời điểm refresh, đối soát revision |
+| A | Fails | Achievable | Achievable | Valid only if R2 is formally changed |
+| B | Has mechanism, unmeasured | Achievable with scoped config integration | One Watcher is one option | Refresh, API budget, failures, and recovery |
+| C as described | Insufficient evidence | Fails | Depends on design | Must fix design/policy first |
+| D | Has mechanism, unmeasured | Potentially zero workload API permissions | One Watcher is one option | File latency, refresh timing, revision reconciliation |
 
-“Có thể đạt” không đồng nghĩa đã đạt. B và D chỉ được chuyển sang chấp nhận sau PoC phù hợp; nếu không có bằng chứng, giữ trạng thái đề xuất.
+"Achievable" does not mean achieved. B and D move to accepted only after a suitable PoC; without evidence, keep their status as proposed.
 
-## 5. Tính toán sơ bộ thay vì đoán theo tên tính năng
+## 5. Preliminary Calculations Instead of Guessing by Feature Name
 
-### 5.1. Ngân sách cập nhật cấu hình
+### 5.1. Configuration update budget
 
-Tổng số Pod ổn định:
+Total steady Pods:
 
 ```text
 N = 12 + 6 + 4 = 22
 ```
 
-Giả sử phép đo cho thấy một lần refresh tạo trung bình `q=2` request API ở một Pod ứng dụng B. Với mỗi ứng dụng đổi ConfigMap hai lần/phút:
+Suppose measurements show one refresh generates on average `q=2` API requests per application Pod in option B. With each application's ConfigMap changing twice per minute:
 
 ```text
 R_refresh_mean = (12×2 + 6×2 + 4×2) × 2 / 60
-               ≈ 1,47 request/giây
+               ≈ 1.47 requests/second
 ```
 
-Đây mới là phần đọc lại nguồn theo giả định. Phải cộng startup, discovery của Watcher, reconnect, retry và mọi request khác của các chủ thể trong G5.
+This covers only source re-reads under the assumption. You must add startup, Watcher discovery, reconnects, retries, and all other requests from principals in G5.
 
-Nếu cả ba ConfigMap đổi gần nhau và mỗi Pod refresh một lần, phần ứng dụng có thể tạo khoảng `22×2=44` request trong một đợt. Con số 44 chưa chứng minh burst dưới 60 trong mọi giây: có thể có retry, request nền và phân trang. Cần đo và có cách giãn/coalesce/giới hạn đồng thời phù hợp nếu vượt ngân sách.
+If all three ConfigMaps change close together and every Pod refreshes once, the application tier alone can emit roughly `22×2=44` requests in one wave. The number 44 does not prove burst stays under 60 in every second: retries, background requests, and pagination may occur. Measure and add jitter/coalescing/concurrency limits if approaching the budget.
 
-Không coi `q=2` là mặc định của Spring. Số request phụ thuộc client, nguồn, cache, profile và release; lấy từ log/audit/telemetry của PoC.
+Do not treat `q=2` as a Spring default. Request counts depend on client, sources, caches, profiles, and releases; measure from PoC logs/audits/telemetry.
 
-### 5.2. Số watch theo cấu trúc thiết kế
+### 5.2. Watch count from design structure
 
-Nếu một thiết kế giả định mỗi trong 22 Pod mở watch cho bốn resource ở hai phạm vi độc lập:
+If a design assumes each of the 22 Pods opens watches for four resources across two independent scopes:
 
 ```text
 W = 22 × 4 × 2 = 176
 ```
 
-Nó vượt giới hạn 40 của đề theo giả định ấy. Đây không phải số watch mặc định của starter; cần đo stream thực tế và tránh đếm heartbeat định kỳ như một stream watch.
+Under that assumption, it exceeds the prompt's limit of 40. This is not a starter's default watch count; measure actual streams and avoid counting periodic heartbeats as watch streams.
 
-Tập trung phần theo dõi vào Watcher có thể giảm số client trực tiếp. Tuy nhiên, cần tính cả Pod phụ trợ, stream theo namespace/resource và cơ chế HA thực tế. Hai Watcher không tự bảo đảm một sự kiện chỉ được xử lý một lần.
+Centralizing watching in Watcher can reduce direct clients. However, include auxiliary Pods, per-namespace/resource streams, and real HA mechanics. Two Watchers do not automatically guarantee an event is processed only once.
 
-### 5.3. Ngân sách Secret rollout
+### 5.3. Secret rollout budget
 
-Credential DB của checkout được phép đổi bằng rollout. Nếu mỗi đợt thay hai Pod, có sáu đợt cho 12 replica. Với giả định đã đo rằng mỗi đợt cần tối đa 45 giây để Pod mới sẵn sàng và 20 giây để kết thúc Pod cũ:
+Checkout DB credentials may rotate via rollout. If each wave replaces two Pods, there are six waves for 12 replicas. Assuming measurements show each wave needs up to 45 seconds for new Pods to become Ready and 20 seconds to terminate old Pods:
 
 ```text
-T_planned ≈ 6 × (45 + 20) = 390 giây
+T_planned ≈ 6 × (45 + 20) = 390 seconds
 ```
 
-Đây là ước lượng lập kế hoạch, chưa phải bảo đảm dưới 10 phút. Phải cộng bước phát hành credential, scheduling, validation, pipeline và xử lý lỗi. Cửa sổ cùng chấp nhận credential 20 phút phải bao phủ toàn bộ chuyển đổi và việc kết thúc kết nối cũ cần thiết.
+This is a planning estimate, not a guarantee of finishing under 10 minutes. Add credential issuance steps, scheduling, validation, pipeline overhead, and error handling. The 20-minute dual-credential window must cover the entire transition plus closing necessary old connections.
 
-`maxSurge` không tự là trần tổng số Pod còn chiếm tài nguyên khi có Pod đang termination. Kiểm tra G6 ở thời điểm cao nhất, không chỉ đọc `replicas + maxSurge` trên giấy. [Tài liệu Deployment và rolling update](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/).
+`maxSurge` is not automatically a hard ceiling on total Pods still holding resources while Pods are terminating. Verify G6 at peak concurrency, rather than merely reading `replicas + maxSurge` on paper. [Deployment and Rolling Update Documentation](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/).
 
-Không dùng tổng hoặc tổng p95 của các thành phần để khẳng định p95 toàn chuỗi đạt R1. Tải, tương quan latency, connection pool và retry cần được kiểm chứng bằng phép đo end-to-end.
+Never sum averages or sum p95s of individual components to assert end-to-end p95 meets R1. Load, latency correlation, connection pooling, and retries must be verified through end-to-end measurement.
 
-## 6. Lời giải tham khảo: đề xuất B với điều kiện chấp nhận
+## 6. Reference Solution: Propose B with Acceptance Criteria
 
-Lựa chọn ban đầu là **B**, vì đề cần refresh không thay Pod nhưng chưa cần workload tự chọn backend theo metadata. Giữ DNS cho nghiệp vụ, chỉ dùng tích hợp cấu hình trong ứng dụng và dùng một Watcher riêng cho thông báo.
+The initial choice is **B**, because the prompt requires refresh without Pod replacement yet does not require workloads to select backends by metadata. Keep DNS for business traffic, use only config integration inside apps, and run a dedicated Watcher for notifications.
 
 ```mermaid
 flowchart LR
     subgraph C[Namespace commerce]
         CO[checkout-api x12] --> IS[Service inventory-api]
         IS --> IN[inventory-api x6]
-        CCM[ConfigMap checkout-api] -. đọc cấu hình .-> CO
-        ICM[ConfigMap inventory-api] -. đọc cấu hình .-> IN
-        SEC[Secret do nền tảng phân phối] -. env hoặc file .-> CO
+        CCM[ConfigMap checkout-api] -. read config .-> CO
+        ICM[ConfigMap inventory-api] -. read config .-> IN
+        SEC[Secret distributed by platform] -. env or file .-> CO
     end
     subgraph P[Namespace pricing]
         PS[Service pricing-api] --> PR[pricing-api x4]
-        PCM[ConfigMap pricing-api] -. đọc cấu hình .-> PR
+        PCM[ConfigMap pricing-api] -. read config .-> PR
     end
     CO --> PS
     subgraph M[Namespace platform]
         W[Configuration Watcher]
     end
-    CCM -. sự kiện .-> W
-    ICM -. sự kiện .-> W
-    PCM -. sự kiện .-> W
-    W -. refresh từng instance qua management port .-> CO
-    W -. refresh từng instance qua management port .-> IN
-    W -. refresh từng instance qua management port .-> PR
+    CCM -. events .-> W
+    ICM -. events .-> W
+    PCM -. events .-> W
+    W -. refresh each instance via management port .-> CO
+    W -. refresh each instance via management port .-> IN
+    W -. refresh each instance via management port .-> PR
 ```
 
-Một Watcher giữ giải pháp trong G1 nhưng tạo điểm phụ thuộc của **đường cập nhật**. Theo R2/R4, khi thành phần cập nhật lỗi thì các Pod hiện có vẫn dùng cấu hình hợp lệ gần nhất, có cảnh báo và quy trình đối soát sau phục hồi. Nếu doanh nghiệp muốn luôn giữ deadline 90 giây ngay cả khi Watcher dừng, đó là yêu cầu khác cần bổ sung HA và bằng chứng.
+One Watcher keeps the solution within G1 while creating a dependency point on the **update path**. Per R2/R4, when the update component fails, existing Pods retain the latest valid configuration, with alerts and post-recovery reconciliation. If the business demands always keeping the 90-second deadline even while Watcher is down, that is a different requirement needing HA and supporting evidence.
 
-B chưa được đánh dấu chấp nhận chỉ từ sơ đồ này. Nếu PoC không đạt quyền hoặc thời gian/tải, xem lại thiết kế, trong đó D là một phương án thay thế đáng kiểm tra.
+B is not marked accepted from this diagram alone. If the PoC fails permissions or timing/load targets, revisit the design, with D being an alternative worth testing.

@@ -1,53 +1,53 @@
-# Tách dữ liệu đọc khỏi đầu vào ghi để tránh lưu entity thiếu dữ liệu
+# Separating Read Data from Write Inputs to Avoid Saving Incomplete Entities
 
-Một DTO danh sách sản phẩm chỉ có `id`, `name` và `price` là một kết quả đọc hợp lý. Nhưng nếu dùng ba giá trị đó để dựng lại entity rồi gọi `save`, ứng dụng có thể gửi một trạng thái thiếu `sku`, `tenantId`, mô tả, tồn kho hoặc metadata xuống kho dữ liệu.
+A product list DTO holding only `id`, `name`, and `price` is a reasonable read result. However, if you use those three values to reconstruct an entity and call `save`, the application may send a state missing `sku`, `tenantId`, description, stock, or metadata down to the data store.
 
-Lỗi nằm ở việc coi dữ liệu đã được rút gọn để đọc là một trạng thái đầy đủ để ghi. Projection động làm việc chọn hình dạng kết quả linh hoạt hơn, nhưng không cung cấp ngữ nghĩa cập nhật từng phần và không khôi phục các thuộc tính chưa được đọc.
+The mistake lies in treating data trimmed for reading as a complete state for writing. Dynamic projections make choosing result shapes more flexible, yet they do not provide partial-update semantics and do not restore unread properties.
 
-Trong Spring Data Commons, cần tách hợp đồng projection, hợp đồng lệnh ghi và hợp đồng repository. Cách lưu cuối cùng phụ thuộc module và store: JPA có persistence context, merge và dirty checking; các kho khác có cơ chế update, replacement hoặc thao tác từng trường riêng.
+In Spring Data Commons, projection contracts, write-command contracts, and repository contracts must be separated. How saving ultimately works depends on the module and store: JPA has a persistence context, merge, and dirty checking; other stores have their own update, replacement, or per-field operation mechanisms.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao projection và DTO đọc không nên được dùng như entity đầy đủ để lưu.
-- Thiết kế kiểu đầu vào ghi chỉ biểu diễn ý định được phép thực hiện.
-- Cập nhật entity trong transaction mà vẫn giữ các thuộc tính ngoài phạm vi lệnh.
-- Phân biệt trường không được gửi, trường được gửi với null và giá trị mặc định của Java.
-- Kết hợp kiểm tra version, quy tắc nghiệp vụ và auditing theo đúng cơ chế store.
-- Kiểm chứng dữ liệu đã lưu lại thay vì chỉ kiểm tra DTO trả về.
+- Explain why read projections and DTOs should not be used as full entities for saving.
+- Design write-input types that express only the permitted action intent.
+- Update an entity within a transaction while preserving properties outside the command's scope.
+- Distinguish an unsupplied field, a field sent as null, and Java default values.
+- Combine version checks, business rules, and auditing according to the store's mechanism.
+- Verify the persisted state rather than checking only the returned DTO.
 
-## 1. Ba loại dữ liệu có trách nhiệm khác nhau
+## 1. Three data types with distinct responsibilities
 
-Giả sử domain sản phẩm có các thuộc tính:
+Suppose the product domain has the following properties:
 
-| Thuộc tính | Vai trò |
+| Property | Role |
 |---|---|
-| `id` | Định danh |
-| `tenantId` | Phạm vi sở hữu dữ liệu |
-| `sku` | Mã sản phẩm có quy tắc riêng |
-| `name`, `price` | Thông tin danh mục có thể được sửa qua một use case |
-| `description` | Nội dung tùy chọn, có thể lớn |
-| `stock` | Tồn kho, được thay đổi bởi use case kho hàng |
-| `active` | Trạng thái theo quy trình nghiệp vụ |
-| `version` | Kiểm soát cập nhật đồng thời nếu store/mapping hỗ trợ |
-| Metadata auditing | Thông tin tạo và sửa theo cấu hình |
+| `id` | Identifier |
+| `tenantId` | Data ownership scope |
+| `sku` | Product code with its own rules |
+| `name`, `price` | Catalog info editable by a use case |
+| `description` | Optional content, potentially large |
+| `stock` | Inventory count, modified by warehouse use cases |
+| `active` | Lifecycle status per business workflow |
+| `version` | Concurrency control if supported by store/mapping |
+| Auditing metadata | Creation and modification info per configuration |
 
-Từ cùng một domain có thể có ba kiểu dữ liệu:
+From the same domain, three data types can exist:
 
-| Loại | Mục đích | Có nên chứa mọi thuộc tính không? |
+| Kind | Purpose | Should it hold every property? |
 |---|---|---|
-| DTO/projection đọc | Trả đúng dữ liệu cần hiển thị hoặc xử lý | Thường chỉ chứa một phần |
-| Command/DTO ghi | Mô tả một hành động hợp lệ của người dùng hoặc hệ thống | Chỉ chứa đầu vào của hành động đó |
-| Entity/document lưu trữ | Biểu diễn trạng thái theo mapping của module | Tuân theo mô hình lưu trữ và vòng đời của store |
+| Read DTO/projection | Return exactly the data needed for display or processing | Usually holds only a subset |
+| Write command/DTO | Describe a valid user or system action | Holds only the inputs of that action |
+| Persistent entity/document | Represent state per module mapping | Follows the store's persistence model and lifecycle |
 
-Ví dụ, lệnh sửa tên và giá không cần nhận tồn kho, tenant hay ngày tạo từ client. Những thuộc tính đó có thể vẫn tồn tại trong entity và phải được giữ theo quy tắc tương ứng.
+For example, a command to edit name and price does not need to accept stock, tenant, or creation timestamp from the client. Those properties can remain on the entity and must be preserved per their respective rules.
 
-Tách kiểu dữ liệu giúp người đọc code nhận ra ranh giới này. Tuy nhiên, đặt tên khác nhau chưa đủ: service và mapper vẫn phải thực hiện đúng ngữ nghĩa cập nhật.
+Separating data types helps code readers see this boundary. However, different names alone are not enough: the service and mapper must still implement accurate update semantics.
 
-## 2. Projection động chỉ lựa chọn hình dạng đọc
+## 2. Dynamic projections only select the read shape
 
-### 2.1. DTO đọc bằng record
+### 2.1. Read DTOs using records
 
-Ví dụ dùng Java record:
+Examples using Java records:
 
 ```java
 import java.math.BigDecimal;
@@ -59,7 +59,7 @@ public record ProductSummary(
 ) {}
 ```
 
-Một DTO chi tiết hơn:
+A more detailed DTO:
 
 ```java
 import java.math.BigDecimal;
@@ -75,11 +75,11 @@ public record ProductDetails(
 ) {}
 ```
 
-Các record là ví dụ class-based projection. Việc khởi tạo chúng từ query phụ thuộc module, constructor và mapping được hỗ trợ. Không chỉ thay một kiểu trả về là mọi query tùy ý sẽ tự ánh xạ được.
+Records are examples of class-based projections. Instantiating them from queries depends on the module, constructor, and supported mapping. Simply changing a return type will not make arbitrary queries map automatically.
 
-### 2.2. Repository minh họa trong Spring Data JPA
+### 2.2. Illustrative repository in Spring Data JPA
 
-Giả sử `Product` là entity JPA có các thuộc tính như bảng ở phần trước, đã được ánh xạ và repository scanning đã được cấu hình:
+Suppose `Product` is a mapped JPA entity with the properties from the table above, and repository scanning is configured:
 
 ```java
 import java.util.List;
@@ -106,7 +106,7 @@ public interface ProductRepository extends JpaRepository<Product, Long> {
 }
 ```
 
-Sử dụng các hình dạng đọc:
+Using the read shapes:
 
 ```java
 List<ProductSummary> rows = repository
@@ -124,23 +124,23 @@ ProductDetails details = repository
     .orElseThrow();
 ```
 
-Tham số `Class<T>` cho phép lựa chọn kiểu projection theo hợp đồng phương thức. Nó không mang ý nghĩa “đối tượng được trả về có thể dùng làm đầu vào save”.
+The `Class<T>` parameter lets callers select the projection type per the method contract. It does not mean "the returned object can be used as an input to save".
 
-Ứng dụng nên chọn các kiểu đọc mà use case cho phép. Không coi tên class do client gửi lên là cơ chế phân quyền hoặc một hợp đồng cập nhật.
+The application should allow only the read types permitted by the use case. Do not treat a class name sent by a client as an authorization mechanism or an update contract.
 
-### 2.3. Dữ liệu không xuất hiện trong DTO không có nghĩa là null ở store
+### 2.3. Data absent from a DTO does not mean null in the store
 
-`ProductSummary` không có `description`. Vì vậy, từ một instance của record này, ứng dụng không biết mô tả hiện tại là null, chuỗi rỗng hay nội dung dài.
+`ProductSummary` has no `description`. Therefore, from an instance of this record, the application cannot tell whether the current description is null, an empty string, or long text.
 
-Tương tự, DTO không có `stock` không có nghĩa tồn kho bằng 0. Không có `active` không có nghĩa sản phẩm phải bị vô hiệu hóa.
+Likewise, a DTO lacking `stock` does not mean inventory is 0. Lacking `active` does not mean the product should be deactivated.
 
-Đó là thiếu thông tin trong hình dạng đọc, không phải một chỉ thị thay đổi dữ liệu.
+It is missing information in a read shape, not an instruction to mutate data.
 
-## 3. Vì sao dựng entity từ DTO đọc rồi save có thể nguy hiểm?
+## 3. Why reconstructing an entity from a read DTO and saving can be dangerous
 
-### 3.1. Một anti-pattern điển hình
+### 3.1. A classic anti-pattern
 
-Đoạn mã sau minh họa trên một entity có setter:
+The following code illustrates this on an entity with setters:
 
 ```java
 Product partial = new Product();
@@ -151,40 +151,40 @@ partial.setPrice(summary.price());
 repository.save(partial);
 ```
 
-Các thuộc tính còn lại nhận giá trị mặc định của đối tượng mới hoặc giá trị do constructor thiết lập. Chúng không tự được lấy từ bản ghi đã tồn tại.
+The remaining properties receive the new object's default values or constructor-initialized values. They are not automatically loaded from the existing record.
 
-Nếu hạ tầng coi đối tượng là trạng thái của một entity hiện có, những giá trị thiếu đó có thể tham gia quá trình cập nhật. Nếu hạ tầng coi nó là entity mới, thao tác có thể trở thành insert hoặc thất bại vì trùng định danh/ràng buộc. Cả hai đều khác ý định “chỉ sửa tên và giá”.
+If the infrastructure treats the object as the state of an existing entity, those missing values can participate in the update. If it treats it as a new entity, the operation may turn into an insert or fail on duplicate ID/constraints. Both diverge from the intent "update only name and price".
 
-### 3.2. `save` không phải hợp đồng patch chung
+### 3.2. `save` is not a general patch contract
 
-`CrudRepository.save` không định nghĩa một quy tắc chung rằng thuộc tính null sẽ được bỏ qua hoặc thuộc tính không gán sẽ giữ nguyên trong store.
+`CrudRepository.save` does not define a universal rule that null properties are ignored or unassigned properties stay untouched in the store.
 
-| Cơ chế | Điều cần hiểu |
+| Mechanism | What to understand |
 |---|---|
-| JPA `persist` | Áp dụng cho entity được nhận diện là mới theo cơ chế repository/provider |
-| JPA `merge` | Có thể sao chép trạng thái của đối tượng detached sang instance được quản lý |
-| Lưu document | Có thể ghi trạng thái document theo mapping, thay vì chỉ những trường người dùng có ý sửa |
-| Update theo từng field | Có tập trường, điều kiện và ngữ nghĩa riêng của thao tác update |
+| JPA `persist` | Applies to entities recognized as new per repository/provider rules |
+| JPA `merge` | Can copy state from a detached object onto a managed instance |
+| Document save | Can write the document state per mapping, rather than only the fields the user meant to edit |
+| Field-level update | Has its own field set, conditions, and update semantics |
 
-Không suy rằng “có id thì chắc chắn chỉ update vài field”. Cơ chế nhận diện mới/cũ còn có thể liên quan version, `Persistable` hoặc cấu hình của module.
+Do not assume "having an id definitely updates only a few fields". New/existing detection can also involve version, `Persistable`, or module configuration.
 
-Trong JPA, cần phân biệt một thuộc tính lazy mà provider biết là chưa được fetch với một thuộc tính null trên entity tự dựng. Chúng không phải cùng một dạng trạng thái. Không thể tái tạo dấu vết quản lý của ORM chỉ bằng cách bỏ gán một setter.
+In JPA, distinguish a lazy attribute that the provider knows is unfetched from a null attribute on a manually constructed entity. They are not the same state. You cannot recreate the ORM's management tracking merely by skipping a setter call.
 
-### 3.3. Giá trị mặc định có thể trông hợp lệ
+### 3.3. Default values can look valid
 
-Một DTO hoặc entity có trường primitive có thể mang `0` hoặc `false` dù đầu vào không gửi gì. Các giá trị này đôi khi vẫn hợp lệ về kiểu và vượt qua kiểm tra null.
+A DTO or entity with primitive fields can hold `0` or `false` even when nothing was supplied. Such values are sometimes type-valid and pass null checks.
 
-Ví dụ, vô tình gán `stock = 0` nguy hiểm hơn một lỗi dễ nhận ra khi thiếu giá. Vì vậy, cần xác định thuộc tính nào lệnh ghi thực sự sở hữu và không sao chép giá trị ngoài phạm vi đó.
+For instance, accidentally setting `stock = 0` is more dangerous than an obvious error from a missing price. Therefore, determine which properties the write command genuinely owns and do not copy values outside that scope.
 
-### 3.4. Chỉ thêm annotation tối ưu SQL không khôi phục thông tin đã mất
+### 3.4. Adding SQL optimization annotations alone does not restore lost information
 
-Một cơ chế như dynamic update của ORM có thể thay đổi cột được đưa vào SQL theo trạng thái dirty mà provider theo dõi. Nó không biết rằng null từ một đối tượng tự dựng có nghĩa “không được đọc” hay “không có ý sửa”.
+A mechanism such as an ORM's dynamic update can alter which columns appear in SQL based on dirty state tracked by the provider. It does not know whether null on a manually constructed object meant "not read" or "not intended to edit".
 
-Nếu quá trình merge hoặc mapper đã biến giá trị thiếu thành một thay đổi thực sự, tối ưu SQL không tự sửa lại ý định nghiệp vụ. Cần giải quyết tại hợp đồng đầu vào và cách cập nhật.
+If merging or a mapper has already turned a missing value into an actual change, SQL optimization will not fix the business intent. You must solve it at the input contract and update mechanism.
 
-## 4. Thiết kế command cho một hành động ghi cụ thể
+## 4. Designing a command for a specific write action
 
-Giả sử use case chỉ sửa tên và giá. Có thể định nghĩa:
+Suppose the use case only updates name and price. You can define:
 
 ```java
 import java.math.BigDecimal;
@@ -196,27 +196,27 @@ public record ChangeProductInfo(
 ) {
     public ChangeProductInfo {
         if (name == null || name.isBlank()) {
-            throw new IllegalArgumentException("Tên sản phẩm bắt buộc");
+            throw new IllegalArgumentException("Product name is required");
         }
         if (price == null || price.signum() < 0) {
-            throw new IllegalArgumentException("Giá phải không âm");
+            throw new IllegalArgumentException("Price must be non-negative");
         }
         if (expectedVersion == null) {
-            throw new IllegalArgumentException("Version bắt buộc");
+            throw new IllegalArgumentException("Version is required");
         }
     }
 }
 ```
 
-Đây là command của một hành động, không phải trạng thái thay thế toàn bộ sản phẩm. Trong hệ thống thực tế, có thể dùng Bean Validation hoặc cơ chế kiểm tra đầu vào tương ứng, đồng thời giữ quy tắc domain ở nơi phù hợp.
+This is a command for a single action, not a replacement state for the entire product. In a real system, you can use Bean Validation or a corresponding input validation mechanism while keeping domain rules in the appropriate place.
 
-Command không nhận `tenantId`, `stock`, `active` hoặc metadata auditing chỉ vì các thuộc tính đó có trong entity. Định danh và phạm vi thao tác có thể được truyền riêng từ đường request và ngữ cảnh đã kiểm tra quyền.
+The command does not accept `tenantId`, `stock`, `active`, or auditing metadata merely because those properties exist on the entity. Identifiers and operation scope can be passed separately from the request path and an authorized context.
 
-`expectedVersion` biểu diễn phiên bản mà bên gửi dựa vào khi sửa. Nó không phải yêu cầu gán trực tiếp version của entity sang giá trị client cung cấp.
+`expectedVersion` represents the version the sender based the edit on. It is not a directive to directly overwrite the entity's version with a client-supplied value.
 
-### 4.1. Tách create, thay đổi và chuyển trạng thái
+### 4.1. Separating creation, updates, and state transitions
 
-Các lệnh có thể khác nhau:
+Commands can be distinct:
 
 ```text
 CreateProduct
@@ -226,23 +226,23 @@ AdjustStock
 ActivateProduct
 ```
 
-Mỗi lệnh có dữ liệu bắt buộc, quyền và quy tắc riêng. Không cần tạo một command khổng lồ chứa mọi trường để rồi đoán trường nào đang có ý nghĩa trong từng endpoint.
+Each command has its own required data, permissions, and rules. There is no need to create one giant command holding every field and then guess which fields matter per endpoint.
 
-Một API có thể dùng PUT hoặc PATCH theo hợp đồng tài nguyên đã định nghĩa, nhưng không được đồng nhất phương thức HTTP với hành vi mặc định của `save`. Service vẫn phải chuyển đầu vào thành các thay đổi domain rõ ràng.
+An API can use PUT or PATCH per its defined resource contract, yet you must not equate HTTP methods with `save`'s default behavior. The service still needs to translate inputs into explicit domain changes.
 
-## 5. Ví dụ JPA: tải entity trong transaction và sửa đúng thuộc tính
+## 5. JPA example: loading the entity in a transaction and editing exact properties
 
-### 5.1. Đặt quy tắc cập nhật ở domain
+### 5.1. Placing update rules in the domain
 
-Phần hành vi sau thuộc entity `Product` trong ví dụ:
+The following behavior belongs to the `Product` entity in the example:
 
 ```java
 public void changeCatalogInfo(String newName, BigDecimal newPrice) {
     if (newName == null || newName.isBlank()) {
-        throw new IllegalArgumentException("Tên sản phẩm bắt buộc");
+        throw new IllegalArgumentException("Product name is required");
     }
     if (newPrice == null || newPrice.signum() < 0) {
-        throw new IllegalArgumentException("Giá phải không âm");
+        throw new IllegalArgumentException("Price must be non-negative");
     }
 
     this.name = newName.strip();
@@ -250,16 +250,16 @@ public void changeCatalogInfo(String newName, BigDecimal newPrice) {
 }
 ```
 
-Entity có một thuộc tính version được JPA quản lý, ví dụ:
+The entity has a version property managed by JPA, for example:
 
 ```java
 @jakarta.persistence.Version
 private Long version;
 ```
 
-Đây là annotation của JPA. Với store khác, cần dùng cơ chế và annotation version tương ứng, không sao chép mapping JPA một cách máy móc.
+This is a JPA annotation. For other stores, use their corresponding versioning mechanism and annotation rather than mechanically copying JPA mappings.
 
-### 5.2. Service quản lý ranh giới ghi
+### 5.2. Service managing the write boundary
 
 ```java
 import java.util.Objects;
@@ -289,7 +289,7 @@ public class ProductCommandService {
                 product.getVersion(),
                 command.expectedVersion())) {
             throw new OptimisticLockingFailureException(
-                "Sản phẩm đã thay đổi"
+                "Product has changed"
             );
         }
 
@@ -310,47 +310,47 @@ public class ProductCommandService {
 }
 ```
 
-Ví dụ giả định service được gọi qua Spring proxy, transaction manager JPA phù hợp đã được cấu hình và entity có các getter nêu trên. Việc chuyển lỗi không tìm thấy hoặc xung đột sang response thuộc tầng API.
+The example assumes the service is called through a Spring proxy, a suitable JPA transaction manager is configured, and the entity provides the getters shown above. Mapping not-found or conflict errors to responses belongs to the API layer.
 
-Các thuộc tính ngoài lệnh không bị dựng lại từ một DTO thiếu trường. Entity được tải trong transaction, sau đó chỉ hành vi sửa tên và giá được gọi.
+Properties outside the command are not reconstructed from a partial DTO. The entity is loaded inside the transaction, and only the name-and-price edit behavior is invoked.
 
-### 5.3. Vì sao ví dụ không gọi save?
+### 5.3. Why doesn't the example call save?
 
-Trong trường hợp JPA này, entity được quản lý bởi persistence context trong transaction hiện tại. Thay đổi được provider theo dõi và đồng bộ khi flush/commit; không cần dựng một entity khác để lưu lại.
+In this JPA case, the entity is managed by the persistence context within the active transaction. Changes are tracked by the provider and synchronized on flush/commit; there is no need to construct another entity to save.
 
-`flush()` trong ví dụ chủ động đồng bộ thay đổi trước khi tạo DTO kết quả, để quan sát lỗi và version sau bước đồng bộ theo cơ chế provider. Flush không phải commit: transaction vẫn có thể rollback hoặc thất bại ở bước kết thúc.
+`flush()` in the example proactively synchronizes changes before building the result DTO, so errors and the updated version can be observed after provider synchronization. Flushing is not committing: the transaction can still roll back or fail at completion.
 
-Việc không cần save ở đây là hệ quả của vòng đời entity JPA được quản lý. Với repository của store khác, có thể cần save hoặc một thao tác update tường minh; phải dùng đúng hợp đồng của module.
+Not needing `save` here is a consequence of the managed JPA entity lifecycle. With repositories for other stores, `save` or an explicit update operation may be required; always follow the module's contract.
 
-Cách này cũng không yêu cầu eager-load mọi quan hệ trong toàn bộ object graph. Điều quan trọng là entity và phần trạng thái cần thiết được quản lý đúng, thay vì tự tạo một bản thay thế từ dữ liệu đọc đã rút gọn.
+This approach also does not require eager-loading every relationship in the entire object graph. What matters is that the entity and needed state are properly managed rather than rebuilt from trimmed read data.
 
-### 5.4. Hai lớp kiểm soát version
+### 5.4. Two layers of version control
 
-So sánh `expectedVersion` với version hiện tại phát hiện bên gửi đang sửa từ một bản đọc cũ. Sau đó, cơ chế `@Version` của JPA tiếp tục bảo vệ tình huống một transaction khác cập nhật sau lúc service đã đọc.
+Comparing `expectedVersion` with the current version detects when the sender is editing from a stale read. Then JPA's `@Version` mechanism continues to guard against another transaction updating after the service's read.
 
-Chỉ so sánh version trong Java rồi update không có điều kiện tương ứng tại store vẫn có thể gặp race condition. Ngược lại, nếu bỏ thông tin version mà client đã đọc, việc tải bản mới rồi ghi đè có thể không nhận ra ý định của client đã dựa trên dữ liệu cũ.
+Comparing version only in Java and then running an unconditional update in the store still leaves a race condition. Conversely, discarding the version the client originally read and overwriting after a fresh load can fail to notice that the client's intent rested on stale data.
 
-Không gán version do client gửi vào entity để “làm khớp”. Version là dữ liệu dùng để kiểm tra điều kiện, còn tiến trình cập nhật version phải theo cơ chế đã chọn.
+Do not assign a client-sent version onto the entity to "make it match". Version is data used for condition checking, and version progression must follow the chosen mechanism.
 
-## 6. Cập nhật từng phần phải giữ được ý nghĩa của “không gửi”
+## 6. Partial updates must preserve the meaning of "not supplied"
 
-### 6.1. Ba trạng thái khác nhau
+### 6.1. Three distinct states
 
-Với một trường tùy chọn như `description`, hợp đồng patch có thể quy định:
+For an optional field such as `description`, a patch contract may specify:
 
-| Đầu vào | Ý nghĩa |
+| Input | Meaning |
 |---|---|
-| Không có trường `description` | Giữ nguyên mô tả hiện có |
-| Có trường với giá trị null | Xóa mô tả nếu nghiệp vụ cho phép |
-| Có trường với giá trị chuỗi | Thay mô tả bằng chuỗi đã kiểm tra |
+| `description` field absent | Keep the existing description |
+| Field present with null value | Clear the description if business rules allow |
+| Field present with string value | Replace the description with the validated string |
 
-Với trường bắt buộc như tên sản phẩm, trường được gửi với null có thể phải bị từ chối. Không dùng một quy tắc “null luôn là giữ nguyên” cho mọi thuộc tính và mọi hành động.
+For a required field such as product name, a field supplied as null may have to be rejected. Do not apply a single "null always means keep existing" rule across every property and every action.
 
-DTO đọc bị thiếu getter không thuộc ba trạng thái của một lệnh patch. Nó chỉ biểu diễn hình dạng đọc đã được chọn; không được dùng việc thiếu dữ liệu đó để suy ý định ghi.
+A read DTO missing a getter does not belong to any of the three states of a patch command. It merely represents a chosen read shape; that missing data must never be used to infer write intent.
 
-### 6.2. Một kiểu nội bộ để giữ thông tin hiện diện
+### 6.2. An internal type to preserve presence information
 
-Có thể dùng một kiểu như sau để biểu diễn trạng thái sau khi đã parse request:
+You can use a type like the following to represent state after parsing the request:
 
 ```java
 public record FieldChange<T>(boolean supplied, T value) {
@@ -358,7 +358,7 @@ public record FieldChange<T>(boolean supplied, T value) {
     public FieldChange {
         if (!supplied && value != null) {
             throw new IllegalArgumentException(
-                "Trường không được gửi không mang giá trị"
+                "An unsupplied field cannot carry a value"
             );
         }
     }
@@ -373,17 +373,17 @@ public record FieldChange<T>(boolean supplied, T value) {
 }
 ```
 
-Ba giá trị nội bộ tương ứng là:
+The three corresponding internal values are:
 
 ```java
 FieldChange<String> keep = FieldChange.absent();
 FieldChange<String> clear = FieldChange.supplied(null);
-FieldChange<String> replace = FieldChange.supplied("Mô tả mới");
+FieldChange<String> replace = FieldChange.supplied("New description");
 ```
 
-Kiểu này không tự khiến JSON binding phân biệt được absent và null. Tầng parse/adapter cần đọc sự hiện diện của field, kiểm tra kiểu dữ liệu và tạo đúng trạng thái. Command cũng cần bảo đảm đối tượng `FieldChange` không bị null ngoài hợp đồng.
+This type does not automatically make JSON binding distinguish absent from null. The parsing/adapter layer needs to detect field presence, check data types, and construct the right state. The command also needs to ensure `FieldChange` objects themselves are never unexpectedly null.
 
-Ở service, sau khi đã tải entity và kiểm tra version, có thể áp dụng:
+In the service, after loading the entity and verifying version, you can apply:
 
 ```java
 FieldChange<String> change = command.description();
@@ -393,111 +393,111 @@ if (change.supplied()) {
 }
 ```
 
-Đây là đoạn trích áp dụng patch; `command` là command riêng cho mô tả, và `changeDescription` là hành vi domain có quy tắc cho null, độ dài và nội dung.
+This is a snippet applying a patch; `command` is a dedicated command for description, and `changeDescription` is domain behavior enforcing rules on null, length, and content.
 
-Nếu trường absent, không gọi hành vi thay đổi mô tả. Nếu được gửi với null, domain quyết định có được xóa hay không.
+If the field is absent, do not invoke the description-changing behavior. If supplied as null, the domain decides whether clearing is permitted.
 
-### 6.3. Vì sao một số cách làm đơn giản chưa đủ?
+### 6.3. Why are simpler approaches often insufficient?
 
-- Một thuộc tính `String description` thông thường có thể thành null cả khi không gửi lẫn khi gửi null, tùy binding.
-- `Optional<String>` theo cách dùng phổ biến không tự cung cấp đầy đủ ba trạng thái hiện diện, xóa và thay thế.
-- Bỏ qua mọi giá trị null trong mapper làm khó việc xóa hợp lệ một trường tùy chọn.
-- Gán mọi giá trị null vào entity có thể xóa nhầm dữ liệu không được gửi.
-- Primitive như `boolean` và `int` còn có giá trị mặc định dễ bị nhầm với đầu vào thật.
+- A plain `String description` field can end up null both when omitted and when sent as null, depending on binding.
+- `Optional<String>` in common usage does not directly provide all three states: present, clear, and replace.
+- Ignoring all nulls in a mapper makes validly clearing an optional field difficult.
+- Assigning all nulls onto the entity can accidentally wipe unsupplied data.
+- Primitives such as `boolean` and `int` also have default values easily mistaken for real input.
 
-Do đó, chọn một hợp đồng patch cụ thể rồi bảo toàn thông tin qua các tầng. Không dùng mapper để đoán lại điều mà tầng parse đã làm mất.
+Therefore, define a concrete patch contract and preserve that information across layers. Do not use a mapper to guess what the parsing layer already threw away.
 
-## 7. Mapper chỉ chuyển dữ liệu, không quyết định quyền sửa
+## 7. Mappers only move data; they do not decide edit permissions
 
-### 7.1. Mapper từ read DTO sang entity không biết trạng thái còn thiếu
+### 7.1. A mapper from a read DTO to an entity does not know missing state
 
-Một mapper có thể sinh code hợp lệ về kiểu nhưng vẫn sai về ngữ nghĩa:
+A mapper can produce type-valid code that is still semantically wrong:
 
 ```text
 ProductSummary
-    → tạo Product mới
-    → gán id, name, price
-    → các trường khác nhận mặc định
+    → create new Product
+    → assign id, name, price
+    → other fields receive defaults
     → save
 ```
 
-Đây vẫn là anti-pattern ở phần đầu, dù mapping được viết tay hay được thư viện sinh ra.
+This remains the opening anti-pattern, whether the mapping is handwritten or generated by a library.
 
-Mapper không biết `stock` cần giữ nguyên, `active` phải đổi theo quy trình hay `description` bị thiếu vì màn hình không hiển thị. Những quyết định đó thuộc hợp đồng ghi và domain.
+The mapper does not know that `stock` must stay untouched, `active` changes only via workflow, or `description` is missing because the screen did not display it. Those decisions belong to the write contract and domain.
 
-### 7.2. Cập nhật trên đối tượng hiện có cũng cần whitelist
+### 7.2. Updating an existing object also requires an allowlist
 
-Mapping vào một entity đã tải có thể là một phần giải pháp, nhưng cần xác định đúng các thuộc tính mà command được phép sửa.
+Mapping onto an already-loaded entity can be part of a solution, yet you must specify the exact properties the command is permitted to modify.
 
-Ví dụ, một tiện ích copy property thường chỉ tác động lên các property tương ứng. Nó không tự xóa những property hoàn toàn không có trong nguồn, nhưng có thể gán null vào property trùng tên hoặc sao chép một giá trị ngoài phạm vi nếu DTO quá rộng.
+For instance, a property-copying utility typically touches matching properties only. It does not delete properties wholly absent from the source, yet it can assign null to same-named properties or copy out-of-scope values if the DTO is overly broad.
 
-Với use case nhỏ, gọi các phương thức domain tường minh thường dễ xem xét:
+For small use cases, calling explicit domain methods is usually easier to review:
 
 ```java
 product.changeCatalogInfo(command.name(), command.price());
 ```
 
-Nếu dùng mapper để cập nhật đối tượng hiện có, cấu hình rõ danh sách field, chính sách null và các field bỏ qua. Không để `id`, `tenantId`, metadata tạo hoặc version do client điều khiển lọt vào một phép copy chung.
+If using a mapper to update an existing object, explicitly configure the allowed field list, null policy, and ignored fields. Never let `id`, `tenantId`, creation metadata, or client-supplied version slip into a generic copy.
 
-### 7.3. Collection và quan hệ cần lệnh riêng
+### 7.3. Collections and relationships need dedicated commands
 
-Một DTO chi tiết có thể chỉ chứa vài phần tử của quan hệ để phục vụ hiển thị. Gán danh sách đó trở lại entity có thể bị hiểu là thay toàn bộ collection.
+A detail DTO might hold only a few elements of a relationship for display. Assigning that list back onto the entity can be interpreted as replacing the entire collection.
 
-Với mapping có cascade hoặc orphan removal, việc thay collection có thể gây thay đổi hoặc xóa phần tử không có trong DTO. Cần phân biệt rõ:
-
-```text
-Thêm một phần tử
-Xóa một phần tử theo định danh
-Sửa một phần tử
-Thay thế toàn bộ tập phần tử
-Không tác động đến tập phần tử
-```
-
-Không dùng một danh sách đọc bị rút gọn làm lệnh thay thế toàn bộ quan hệ. Ngay cả DTO đầy đủ cho màn hình cũng có thể không chứa dữ liệu mà thao tác ghi cần kiểm tra.
-
-## 8. Áp dụng theo đúng khả năng của từng store
-
-### 8.1. JPA: ưu tiên entity được quản lý cho thay đổi domain
-
-Ví dụ service ở phần trước dựa trên transaction, entity được quản lý và optimistic locking. Query tải entity phải có hợp đồng phù hợp với use case; không dựng lại entity từ projection.
-
-Không cần biến mọi thuộc tính lazy thành eager chỉ để sửa tên và giá. Cần đọc những dữ liệu mà quy tắc nghiệp vụ yêu cầu và để provider quản lý trạng thái còn lại theo mapping.
-
-Nếu dùng một query update trực tiếp hoặc bulk update, đường đi có thể bỏ qua việc gọi phương thức domain và callback entity. Persistence context cũng có thể giữ trạng thái cũ sau một update thực hiện ngoài vòng đời entity đang quản lý.
-
-Vì vậy, query update trực tiếp cần có cách giữ ràng buộc, version, auditing và tính nhất quán của context phù hợp; nó không phải thay thế tự động cho service domain.
-
-### 8.2. Document store: entity đúng kiểu chưa chắc có dữ liệu đầy đủ
-
-Một query MongoDB có thể chọn chỉ một số field rồi ánh xạ vào kiểu domain. Đối tượng trả về có đúng class nhưng không có đủ trạng thái của document gốc.
-
-Gọi save trên đối tượng này không nên được hiểu ngầm là chỉ patch những field đã đọc. Cơ chế lưu có thể ghi document theo trạng thái mapping của đối tượng, dẫn tới mất hoặc thay đổi các field không được tải như mong muốn.
-
-Hai hướng thiết kế cần cân nhắc là:
-
-- Đọc trạng thái theo hợp đồng ghi phù hợp, áp dụng thay đổi rồi lưu với cơ chế kiểm soát đồng thời được hỗ trợ.
-- Dùng thao tác update từng field của store, có điều kiện định danh, phạm vi và version.
-
-Với cách thứ hai, ý nghĩa logic có thể là:
+With mappings configured with cascade or orphan removal, replacing the collection can modify or delete elements absent from the DTO. Distinguish clearly:
 
 ```text
-Điều kiện:
-  id đúng
-  tenantId đúng
-  version bằng expectedVersion
-
-Thay đổi:
-  đặt name mới
-  đặt price mới
-  tăng version theo chính sách
-  cập nhật metadata sửa theo chính sách
+Add one element
+Remove one element by identifier
+Modify one element
+Replace the entire set of elements
+Leave the set of elements untouched
 ```
 
-Trong MongoDB, đặt field thành null và xóa field khỏi document là hai thao tác khác nhau. Hợp đồng “xóa mô tả” cần quyết định dùng giá trị null hay bỏ field, rồi query đọc phải xử lý tương ứng.
+Do not use a trimmed read list as a command to replace an entire relationship. Even a full screen DTO may omit data that a write operation needs to check.
 
-### 8.3. Kho quan hệ với update có điều kiện
+## 8. Applying patterns according to each store's capabilities
 
-Một SQL minh họa cho cập nhật có điều kiện:
+### 8.1. JPA: prefer managed entities for domain changes
+
+The service example earlier relies on transactions, managed entities, and optimistic locking. The entity-loading query must have a contract matching the use case; do not reconstruct entities from projections.
+
+There is no need to turn every lazy attribute into eager just to update name and price. Read the data required by business rules and let the provider manage the rest according to the mapping.
+
+If using a direct update query or bulk update, that path may bypass domain method calls and entity callbacks. The persistence context can also retain stale state after an update executed outside the managed entity lifecycle.
+
+Thus, direct update queries need their own way to preserve constraints, version, auditing, and context consistency; they are not automatic drop-in replacements for domain services.
+
+### 8.2. Document stores: a correctly typed entity may still lack full data
+
+A MongoDB query can select only a subset of fields and still map into the domain type. The returned object has the right class yet lacks the full state of the original document.
+
+Calling `save` on such an object must not be implicitly assumed to patch only the read fields. The save mechanism can write the document according to the object's mapped state, losing or altering unfetched fields unexpectedly.
+
+Two design options to consider are:
+
+- Read state per an appropriate write contract, apply changes, and save with supported concurrency control.
+- Use the store's per-field update operation, conditioned on identifier, scope, and version.
+
+With the second approach, the logical intent might be:
+
+```text
+Condition:
+  matching id
+  matching tenantId
+  version equals expectedVersion
+
+Changes:
+  set new name
+  set new price
+  increment version per policy
+  update modification metadata per policy
+```
+
+In MongoDB, setting a field to null and removing a field from a document are two distinct operations. A "clear description" contract must decide whether to store null or unset the field, and read queries must handle it accordingly.
+
+### 8.3. Relational stores with conditional updates
+
+An illustrative SQL statement for a conditional update:
 
 ```sql
 UPDATE product
@@ -509,166 +509,166 @@ WHERE id = :id
   AND version = :expectedVersion;
 ```
 
-Các cột khác không nằm trong tập gán của thao tác này. Tuy nhiên, service vẫn phải kiểm tra dữ liệu đầu vào và quy tắc nghiệp vụ, còn database cần các ràng buộc tương ứng khi cần.
+Other columns are outside this operation's assignment list. However, the service must still validate input data and business rules, and the database needs corresponding constraints where appropriate.
 
-Số bản ghi tác động phải được kiểm tra. Không có bản ghi khớp có thể do định danh, phạm vi hoặc version không còn hợp lệ; cách báo lỗi phụ thuộc hợp đồng ứng dụng.
+The affected row count must be checked. Zero matching rows can happen because the identifier, scope, or version is no longer valid; how errors are reported depends on the application contract.
 
-Đây là ví dụ logic SQL, không phải API patch chung của Spring Data Commons. Với R2DBC hoặc module khác, cần dùng query/template/repository fragment được hỗ trợ. Không áp dụng giả định JPA dirty checking cho một đối tượng thông thường được tải bởi mọi store.
+This is a logical SQL example, not a general patch API in Spring Data Commons. With R2DBC or other modules, use supported queries, templates, or repository fragments. Do not assume JPA dirty checking applies to a plain object loaded by every store.
 
-### 8.4. Cập nhật từng field không tự bảo đảm mọi invariant
+### 8.4. Per-field updates do not automatically enforce all invariants
 
-Nếu quy tắc giá phụ thuộc trạng thái sản phẩm, một update chỉ có điều kiện version chưa thay thế việc kiểm tra quy tắc đó. Có thể cần thêm điều kiện, transaction hoặc thao tác nguyên tử phù hợp của store.
+If pricing rules depend on product status, an update conditioned solely on version does not replace checking that rule. Additional predicates, transactions, or store-supported atomic operations may be needed.
 
-Tương tự, đổi tồn kho cần cơ chế riêng để tránh lost update hoặc số âm. Đó là lý do `AdjustStock` nên là hành động có quy tắc, thay vì một field tình cờ xuất hiện trong command sửa tên.
+Similarly, changing stock needs dedicated mechanisms to prevent lost updates or negative inventory. That is why `AdjustStock` should be a rule-governed action rather than a field incidentally included in a name-editing command.
 
-Khi chọn update tường minh để tránh đọc nhiều dữ liệu, phải mang các điều kiện nghiệp vụ cần thiết sang thiết kế đó. Đừng loại bỏ bước kiểm tra chỉ vì SQL hoặc command ngắn hơn.
+When choosing explicit updates to avoid loading lots of data, carry the necessary business conditions into that design. Do not drop validation checks just because the SQL or command is shorter.
 
-## 9. Metadata, auditing và cập nhật đồng thời
+## 9. Metadata, auditing, and concurrent updates
 
-### 9.1. Tách metadata do hệ thống quản lý khỏi dữ liệu người dùng nhập
+### 9.1. Separating system-managed metadata from user-supplied data
 
-Thông tin tạo, người tạo, tenant hoặc định danh có thể không được phép sửa trong use case này. Metadata sửa và version lại có thể phải thay đổi khi cập nhật thành công.
+Creation info, creator, tenant, or identifier may not be editable in this use case. Modification metadata and version, however, may need to update when the change succeeds.
 
-Do đó, kỳ vọng sau một lệnh sửa tên và giá không phải “mọi field khác đều giữ nguyên tuyệt đối”:
+Therefore, the expectation after a name-and-price edit command is not "every other field stays strictly untouched":
 
-| Nhóm thuộc tính | Kỳ vọng ví dụ |
+| Property group | Example expectation |
 |---|---|
-| `name`, `price` | Nhận giá trị mới hợp lệ |
-| `sku`, `tenantId`, `stock`, `active`, `description` | Giữ theo hợp đồng use case |
-| Metadata tạo | Giữ nguyên |
-| Metadata sửa | Cập nhật theo cấu hình/chính sách |
-| `version` | Do cơ chế kiểm soát đồng thời quản lý |
+| `name`, `price` | Receive valid new values |
+| `sku`, `tenantId`, `stock`, `active`, `description` | Preserved per use-case contract |
+| Creation metadata | Unchanged |
+| Modification metadata | Updated per configuration/policy |
+| `version` | Managed by the concurrency control mechanism |
 
-Auditing không khôi phục các field nghiệp vụ bị ghi mất. Nó chỉ quản lý những metadata được cấu hình và được lifecycle tương ứng kích hoạt.
+Auditing does not restore business fields wiped by an incomplete write. It manages only configured metadata triggered by the corresponding lifecycle.
 
-### 9.2. Query update riêng có thể cần quản lý metadata riêng
+### 9.2. Dedicated update queries may require dedicated metadata handling
 
-Nếu thao tác không đi qua callback hoặc lifecycle auditing đã cấu hình, phải xác định cách ghi thời điểm sửa, người sửa và version trong chính đường update đó.
+If an operation bypasses configured auditing callbacks or lifecycles, you must define how modification timestamp, modifier, and version are recorded inside that update path itself.
 
-Không giả định mọi lệnh SQL, template update hoặc driver command tự kích hoạt cùng callback như save entity. Cần xác minh khả năng thực tế của module và phương thức đang dùng.
+Do not assume every SQL statement, template update, or driver command triggers the same callbacks as saving an entity. Verify the actual behavior of the module and method in use.
 
-### 9.3. Tách kiểu đọc/ghi không tự giải quyết lost update
+### 9.3. Separating read/write types does not solve lost updates on its own
 
-Hai người có thể cùng đọc version `v`. Người thứ nhất cập nhật thành công. Người thứ hai vẫn gửi một command hợp lệ về mặt shape, nhưng dựa trên dữ liệu cũ.
+Two users can both read version `v`. The first updates successfully. The second still sends a shape-valid command, yet based on stale data.
 
-Nếu không kiểm tra version hoặc điều kiện đồng thời thích hợp, người thứ hai vẫn có thể ghi đè thay đổi của người thứ nhất ở các field thuộc lệnh.
+Without proper version checking or concurrency predicates, the second user can still overwrite the first user's changes on the fields included in the command.
 
-Không thử lại một xung đột bằng cách âm thầm thay `expectedVersion` bằng version mới rồi gửi lại cùng ý định. Có thể cần cho người dùng tải lại hoặc thực hiện quy trình hòa giải theo nghiệp vụ.
+Do not retry a conflict by silently replacing `expectedVersion` with the new version and re-submitting the same intent. The user may need to reload or follow a domain-specific reconciliation flow.
 
-## 10. Luồng giao diện dùng DTO đọc nhưng gửi command ghi
+## 10. UI flow using read DTOs while sending write commands
 
-Một luồng chỉnh sửa có thể là:
+An edit flow might look like:
 
 ```text
-Đọc ProductSummary cho danh sách
-    ↓ chọn sản phẩm
-Đọc ProductDetails hoặc dữ liệu edit cần thiết, có version
-    ↓ người dùng sửa tên và giá
-Tạo ChangeProductInfo(name, price, expectedVersion)
-    ↓ service tải entity theo phạm vi và kiểm tra
-Áp dụng hành vi domain trong cơ chế ghi phù hợp
+Read ProductSummary for the list
+    ↓ select product
+Read ProductDetails or required edit data, including version
+    ↓ user edits name and price
+Create ChangeProductInfo(name, price, expectedVersion)
+    ↓ service loads scoped entity and validates
+Apply domain behavior inside the appropriate write mechanism
     ↓
-Trả ProductDetails hoặc DTO kết quả mới
+Return ProductDetails or a new result DTO
 ```
 
-Không cần gửi lại toàn bộ dữ liệu đã đọc. Client chỉ gửi đầu vào của lệnh cùng thông tin kiểm tra đồng thời theo hợp đồng.
+There is no need to resend all previously read data. The client sends only the command's inputs along with concurrency-check info per the contract.
 
-Nếu cho phép sửa ngay từ danh sách, có thể đưa version cần thiết vào DTO danh sách hoặc có một bước lấy thông tin chỉnh sửa. Việc thêm version để kiểm soát đồng thời vẫn không làm DTO danh sách trở thành entity dùng để save.
+If editing directly from the list is allowed, include the needed version in the list DTO or add a step to fetch edit info. Adding version for concurrency control still does not turn the list DTO into an entity for saving.
 
-Nếu UI không hiển thị mô tả, nó không nên gửi null để thay mô tả trừ khi người dùng đã thực hiện hành động xóa theo hợp đồng. Sự khác biệt giữa “không có trên form” và “muốn xóa” phải được giữ từ UI đến service.
+If the UI does not show the description, it should not send null to overwrite description unless the user explicitly took a clear action per the contract. The distinction between "not on the form" and "wants to clear" must be preserved from UI to service.
 
-Ứng dụng cũng có thể biểu diễn điều kiện version qua cơ chế HTTP phù hợp rồi chuyển sang command nội bộ. Cách truyền điều kiện không thay đổi nhu cầu kiểm tra nó tại ranh giới ghi.
+An application can also express the version condition via an appropriate HTTP mechanism and translate it into the internal command. How the condition is transported does not eliminate the need to verify it at the write boundary.
 
-## 11. Kiểm chứng bằng trạng thái đã lưu lại
+## 11. Verifying against persisted state
 
-### 11.1. Chuẩn bị dữ liệu làm lộ việc mất field
+### 11.1. Preparing test data that exposes dropped fields
 
-Một fixture nên có giá trị nhận biết rõ cho các field ngoài phạm vi lệnh:
+A fixture should have clearly recognizable values for fields outside the command's scope:
 
 ```text
 sku          = SKU-ALPHA
-name         = Tên cũ
-price        = một giá cũ hợp lệ
-description  = mô tả có nội dung
+name         = Old name
+price        = a valid old price
+description  = non-empty description
 stock        = 37
 active       = true
 tenantId     = tenant-a
-version      = phiên bản đã đọc
+version      = read version
 ```
 
-Sau khi sửa tên và giá, kiểm tra bản ghi lưu trữ được đọc lại qua một context/lần truy xuất phù hợp:
+After updating name and price, inspect the stored record re-read via an appropriate context/lookup:
 
-- Tên và giá mới đã được lưu.
-- SKU, mô tả, tồn kho, trạng thái và tenant giữ đúng hợp đồng.
-- Không phát sinh một bản ghi mới ngoài ý định.
-- Metadata tạo vẫn đúng, metadata sửa và version theo cơ chế đã chọn.
+- The new name and price were persisted.
+- SKU, description, stock, status, and tenant match the contract.
+- No unintended new record was created.
+- Creation metadata remains intact; modification metadata and version follow the chosen mechanism.
 
-Chỉ kiểm tra DTO trả về là chưa đủ. DTO có thể chứa đúng tên và giá trong bộ nhớ trong khi field khác ở store đã mất hoặc transaction chưa thành công.
+Checking only the returned DTO is insufficient. The DTO can hold the expected name and price in memory while other fields in the store were wiped or the transaction has not succeeded.
 
-### 11.2. Những tình huống cần bảo vệ
+### 11.2. Scenarios to guard against
 
-| Tình huống | Kết quả cần xác định |
+| Scenario | Expected outcome to verify |
 |---|---|
-| Sửa tên và giá hợp lệ | Chỉ thay đổi phạm vi lệnh cùng metadata được quản lý |
-| Không gửi mô tả trong patch | Giữ nguyên mô tả |
-| Gửi null để xóa mô tả | Xóa theo đúng quy ước null/absent của store và nghiệp vụ |
-| Gửi null cho tên bắt buộc | Từ chối, không ghi trạng thái lỗi |
-| Version cũ | Báo xung đột theo hợp đồng |
-| Tenant hoặc phạm vi không hợp lệ | Không cập nhật ngoài phạm vi được phép |
-| DTO đọc không có tồn kho | Không tự suy tồn kho bằng 0 |
-| Projection quan hệ chỉ có một phần | Không tự thay toàn bộ collection |
-| Update tường minh không qua auditing callback | Metadata vẫn được quản lý theo thiết kế riêng |
-| Đọc lại sau khi transaction hoàn tất | Trạng thái lưu trữ phù hợp với kết quả công bố |
+| Valid name and price update | Only command scope and managed metadata change |
+| Description omitted in patch | Description stays intact |
+| Null sent to clear description | Cleared per store and domain null/absent conventions |
+| Null sent for required name | Rejected without writing invalid state |
+| Stale version | Conflict reported per contract |
+| Invalid tenant or scope | No update outside permitted scope |
+| Read DTO lacks stock | Stock is not inferred as 0 |
+| Partial relationship projection | Does not replace the entire collection |
+| Explicit update bypassing auditing callbacks | Metadata still managed by dedicated design |
+| Re-reading after transaction completes | Persisted state matches advertised result |
 
-Với thử nghiệm đồng thời, cần tạo hai lượt đọc cùng version, cho một lượt cập nhật trước rồi xác nhận lượt còn lại bị xử lý như thiết kế. Nếu mọi writer không cùng giữ chính sách version, phải nhận diện giới hạn đó trong hệ thống.
+For concurrency testing, create two reads with the same version, let one update first, and confirm the second is handled as designed. If not all writers honor the version policy, identify that limitation in the system.
 
-### 11.3. Quan sát câu lệnh ghi là bằng chứng bổ trợ
+### 11.3. Inspecting write statements as supporting evidence
 
-SQL hoặc command thực tế giúp xác định thao tác là insert, replacement hay update từng field, và có điều kiện version/phạm vi hay không.
+Actual SQL or commands help identify whether an operation is an insert, replacement, or per-field update, and whether version/scope predicates are included.
 
-Tuy nhiên, đừng chỉ suy từ một SQL có vài cột rằng dữ liệu chắc chắn đúng. Cần kiểm tra giá trị, số bản ghi bị tác động và đọc lại trạng thái sau khi lưu.
+However, do not conclude from SQL with just a few columns that data is definitely correct. Verify values, affected row counts, and re-read persisted state afterward.
 
-Tương tự, một provider có thể tạo SQL cập nhật nhiều cột nhưng vẫn giữ đúng giá trị của entity được quản lý. Số cột trong SQL và sự đúng đắn của ngữ nghĩa ghi là hai khía cạnh phải đánh giá riêng.
+Likewise, a provider might emit SQL updating many columns while preserving every value of the managed entity. The number of columns in SQL and the correctness of write semantics are two aspects that must be evaluated separately.
 
-## 12. Bài tập vận dụng
+## 12. Practice exercises
 
-### Bài tập 1: Mất tồn kho từ một màn hình danh sách
+### Exercise 1: Stock wiped from a list screen
 
-DTO chỉ có id, tên và giá. Mapper tạo entity mới có `stock = 0`, rồi repository lưu nó. Vì sao thêm `stock` vào DTO đọc không phải cách sửa triệt để?
+A DTO contains only id, name, and price. A mapper creates a new entity with `stock = 0`, and the repository saves it. Why is adding `stock` to the read DTO not a thorough fix?
 
-**Gợi ý lời giải:** Hợp đồng đọc vẫn có thể bỏ các field khác và dữ liệu có thể đã cũ. Cần command riêng cho hành động sửa, tải trạng thái phù hợp hoặc update từng field với điều kiện đúng, không dựng lại entity từ một view đọc.
+**Solution hint:** The read contract may still omit other fields and data may already be stale. You need a dedicated command for the edit action, loading appropriate state or doing a properly conditioned per-field update, rather than reconstructing an entity from a read view.
 
-### Bài tập 2: Bỏ qua mọi null
+### Exercise 2: Ignoring all nulls
 
-Một mapper được cấu hình không copy null để tránh mất dữ liệu. Người dùng muốn xóa mô tả bằng null nhưng thao tác không có tác dụng. Thiếu gì trong thiết kế?
+A mapper is configured not to copy nulls to prevent data loss. A user wants to clear the description with null, yet the operation has no effect. What is missing from the design?
 
-**Gợi ý lời giải:** Cần phân biệt absent với null được gửi có chủ đích. Chính sách bỏ null chỉ bảo vệ được một số tình huống, không biểu diễn được đầy đủ ngữ nghĩa patch.
+**Solution hint:** You need to distinguish absent from intentionally supplied null. An ignore-null policy only protects certain cases and cannot express full patch semantics.
 
-### Bài tập 3: Chỉ kiểm tra version trong Java
+### Exercise 3: Checking version only in Java
 
-Service so sánh version rồi chạy update không có điều kiện version, trong lúc một transaction khác cũng ghi. Lỗ hổng còn lại là gì?
+A service compares version and then runs an update without a version predicate while another transaction also writes. What gap remains?
 
-**Gợi ý lời giải:** Có khoảng thời gian giữa đọc/so sánh và ghi. Cần cơ chế kiểm soát đồng thời tại store như optimistic locking hoặc update có điều kiện, phù hợp với module.
+**Solution hint:** There is a time window between read/compare and write. You need store-level concurrency control such as optimistic locking or a conditional update suited to the module.
 
-### Bài tập 4: Entity được ánh xạ từ document giới hạn field
+### Exercise 4: Entity mapped from a field-projected document
 
-Một query chỉ chọn id và tên nhưng trả về kiểu `ProductDocument`. Có thể coi đó là trạng thái đầy đủ vì đúng class không?
+A query selects only id and name yet returns the `ProductDocument` type. Can it be treated as full state because the class matches?
 
-**Gợi ý lời giải:** Không. Kiểu Java không chứng minh mọi field đã được tải. Lưu lại một document bị rút gọn có thể ghi thiếu trạng thái. Cần hợp đồng tải cho ghi hoặc thao tác update từng field rõ ràng.
+**Solution hint:** No. The Java type does not prove every field was loaded. Saving a partial document can write incomplete state. You need a write-appropriate load contract or an explicit per-field update operation.
 
-### Bài tập 5: Update trực tiếp và auditing
+### Exercise 5: Direct update and auditing
 
-Nhóm chuyển từ thay đổi entity sang một query update trực tiếp để chỉ ghi hai cột. Sau đó thời điểm sửa không còn được cập nhật. Cần kiểm tra điều gì?
+A team switches from mutating an entity to a direct update query to write only two columns. Afterward, the modification timestamp stops updating. What must be checked?
 
-**Gợi ý lời giải:** Đường update có thể không đi qua callback auditing cũ. Phải xác định cơ chế metadata, version và quy tắc nghiệp vụ trên đường ghi mới, đồng thời kiểm tra trạng thái sau khi lưu.
+**Solution hint:** The update path may bypass previous auditing callbacks. You must establish metadata, version, and business-rule handling on the new write path, and verify state after saving.
 
-## 13. Những điều cần ghi nhớ
+## 13. Key takeaways
 
-- DTO/projection đọc là dữ liệu đã được chọn để nhìn, không phải trạng thái đầy đủ dùng để save.
-- Projection động thay đổi hình dạng đọc, không tự tạo ngữ nghĩa patch hoặc quyền sửa dữ liệu.
-- Command ghi cần mô tả hành động và các field được phép thay đổi.
-- Với JPA, cập nhật entity được quản lý trong transaction giúp giữ trạng thái ngoài phạm vi lệnh mà không dựng lại entity thiếu dữ liệu.
-- Với store khác, dùng đúng cơ chế save hoặc update có điều kiện; không dựa vào một quy tắc null chung của Commons.
-- Absent, null và giá trị mặc định phải được phân biệt theo hợp đồng đầu vào.
-- Version, auditing, quan hệ và invariant cần được quản lý trên mọi đường ghi tương ứng.
-- Kiểm chứng bằng dữ liệu đã lưu lại và hành vi đồng thời, không chỉ bằng DTO trả về.
+- Read DTOs and projections are data selected for viewing, not complete state for calling `save`.
+- Dynamic projections alter the read shape without creating patch semantics or edit permissions.
+- Write commands should describe the action and the fields allowed to change.
+- In JPA, updating a managed entity inside a transaction preserves fields outside the command's scope without reconstructing incomplete entities.
+- For other stores, use their proper save or conditional-update mechanisms; do not rely on a universal Commons null rule.
+- Absent, null, and default values must be distinguished according to the input contract.
+- Version, auditing, relationships, and invariants must be handled on every corresponding write path.
+- Verify using persisted state and concurrency behavior, not only the returned DTO.

@@ -1,53 +1,53 @@
-# Executor cho listener trong Spring Modulith
+# Executor for Listeners in Spring Modulith
 
-## 1. Executor quyết định cách listener bất đồng bộ được thực thi
+## 1. The executor determines how an asynchronous listener is executed
 
-Trong kiến trúc module, event giúp module phát không cần gọi trực tiếp mọi module nhận. Ví dụ, Orders xác nhận thanh toán rồi phát sự kiện `OrderPaid`. Notifications nghe event để tạo yêu cầu gửi email; Loyalty nghe cùng event để tính điểm. Cả hai công việc có thể thực hiện **sau khi transaction thanh toán đã commit**, và không nhất thiết phải chặn request thanh toán.
+In a modular architecture, events let a publishing module avoid directly calling every receiving module. For example, Orders confirms a payment and publishes an `OrderPaid` event. Notifications listens to the event to create an email-sending request; Loyalty listens to the same event to calculate points. Both tasks can run **after the payment transaction commits**, without having to block the payment request.
 
-Spring Modulith cung cấp `@ApplicationModuleListener` để biểu diễn cách giao tiếp đó. Annotation này kết hợp **`@Async`**, **`@TransactionalEventListener`** và **`@Transactional(propagation = REQUIRES_NEW)`**. Nhưng để thực sự xử lý bất đồng bộ an toàn, ứng dụng vẫn cần quan tâm đến **executor**: thành phần nhận tác vụ, xếp hàng, cấp thread và xử lý khi tải vượt khả năng.
+Spring Modulith provides `@ApplicationModuleListener` to express this interaction. That annotation combines **`@Async`**, **`@TransactionalEventListener`**, and **`@Transactional(propagation = REQUIRES_NEW)`**. Yet to truly process asynchronously and safely, the application still must care about the **executor**: the component that accepts tasks, queues them, allocates threads, and handles load beyond capacity.
 
-Executor không quyết định ý nghĩa event. `OrderPaid` vẫn là sự thật “đơn đã thanh toán” theo quy tắc của Orders. Executor chỉ quyết định **khi nào và trên tài nguyên nào** logic của listener được chạy. Vì vậy, lựa chọn executor tác động đến throughput, latency, tài nguyên database, lỗi khi quá tải và khả năng khôi phục sau sự cố.
+The executor does not define the meaning of an event. `OrderPaid` remains the fact "the order has been paid" according to Orders' rules. The executor only decides **when and on which resources** the listener's logic runs. Consequently, executor choices impact throughput, latency, database resources, overload failures, and failure recovery.
 
-Bài này thuộc phần **Đồng bộ và bất đồng bộ** của `SPRING_MODULITH_APPLICATION_EVENTS`, tập trung vào cấu hình executor dành cho event listener, lựa chọn giữa đồng bộ/bất đồng bộ, ranh giới transaction, xử lý lỗi và cách kiểm thử.
+This lesson belongs to the **Synchronous and Asynchronous** section of `SPRING_MODULITH_APPLICATION_EVENTS`, focusing on configuring executors for event listeners, choosing between synchronous and asynchronous execution, transaction boundaries, error handling, and testing strategies.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích sự khác nhau giữa synchronous listener, after-commit listener và asynchronous listener.
-- Xác định executor mà `@Async` sử dụng và bật asynchronous method execution bằng `@EnableAsync`.
-- Cấu hình `ThreadPoolTaskExecutor` riêng với số thread, hàng đợi và chính sách từ chối.
-- Dùng executor được đặt tên cho một listener mà vẫn bảo toàn semantics sau commit và transaction mới.
-- Chọn kích thước pool phù hợp đặc tính CPU, I/O, giới hạn DB và tải sự kiện.
-- Thiết kế backpressure, shutdown, retry, idempotency và theo dõi publication chưa hoàn thành.
-- Kiểm thử rằng listener chạy sau commit và hoàn tất độc lập mà không dựa trên `Thread.sleep` cố định.
+- Explain the differences between a synchronous listener, an after-commit listener, and an asynchronous listener.
+- Determine which executor `@Async` uses and enable asynchronous method execution with `@EnableAsync`.
+- Configure a dedicated `ThreadPoolTaskExecutor` with thread counts, queue capacity, and a rejection policy.
+- Use a named executor for a listener while preserving post-commit and new-transaction semantics.
+- Size pools appropriately for CPU, I/O, DB limits, and event load.
+- Design backpressure, shutdown, retries, idempotency, and incomplete publication monitoring.
+- Test that listeners run after commit and complete independently without relying on fixed `Thread.sleep` calls.
 
-## 2. Tách ba quyết định: thời điểm, thread và transaction
+## 2. Separating three decisions: timing, thread, and transaction
 
-Ba câu hỏi phải trả lời **riêng** khi cấu hình listener:
+Three **separate** questions must be answered when configuring a listener:
 
-| Câu hỏi | Quyết định | Cơ chế thường gặp |
+| Question | Decision | Common mechanism |
 | --- | --- | --- |
-| **Khi nào xử lý?** | Ngay lúc publish hay sau khi transaction nguồn commit? | `@EventListener`, `@TransactionalEventListener` |
-| **Chạy ở đâu?** | Trên thread gọi publisher hay executor thread? | `@Async`, `@EnableAsync`, `TaskExecutor` |
-| **Ghi dữ liệu trong transaction nào?** | Có dùng transaction mới dành cho consumer không? | `@Transactional(propagation = REQUIRES_NEW)` |
+| **When to process?** | Immediately at publish time or after the source transaction commits? | `@EventListener`, `@TransactionalEventListener` |
+| **Where to run?** | On the publisher's calling thread or an executor thread? | `@Async`, `@EnableAsync`, `TaskExecutor` |
+| **In which transaction to write data?** | Should a new transaction dedicated to the consumer be used? | `@Transactional(propagation = REQUIRES_NEW)` |
 
-Không nên suy luận “`@TransactionalEventListener` chắc chắn async”: annotation này mặc định lắng nghe ở phase `AFTER_COMMIT` nhưng **không tự chuyển sang thread khác**. Ngược lại, `@Async` không tự chờ commit. Nếu đặt `@Async` lên một `@EventListener` thông thường, tác vụ có thể được gửi sang executor **trước khi transaction publisher commit**, dẫn tới đọc trạng thái chưa được xác nhận hoặc thậm chí thực hiện side effect cho một transaction sau đó rollback.
+Do not assume "`@TransactionalEventListener` is definitely async": this annotation defaults to listening in the `AFTER_COMMIT` phase, yet **does not switch threads on its own**. Conversely, `@Async` does not wait for commit on its own. If you put `@Async` on a plain `@EventListener`, the task may be submitted to the executor **before the publisher's transaction commits**, leading to reading unconfirmed state or even executing side effects for a transaction that later rolls back.
 
 ~~~mermaid
 flowchart LR
-    A["Publisher cập nhật Order"] --> B["publish OrderPaid"]
-    B --> C["TX Orders COMMIT"]
+    A["Publisher updates Order"] --> B["publish OrderPaid"]
+    B --> C["Orders TX COMMIT"]
     C --> D["AFTER_COMMIT callback"]
-    D --> E["Executor nhận task"]
-    E --> F["Listener xử lý trong TX mới"]
+    D --> E["Executor receives task"]
+    E --> F["Listener processes in new TX"]
 ~~~
 
-Sơ đồ trên thể hiện cấu hình được khuyến nghị cho các side effect liên module có thể xử lý độc lập. Với `@EventListener` đồng bộ, listener thường chạy ngay lúc publish; với `@TransactionalEventListener` không async, callback chạy sau commit nhưng vẫn trên thread xử lý transaction nguồn.
+The diagram above illustrates the recommended configuration for cross-module side effects that can execute independently. With a synchronous `@EventListener`, the listener typically runs right at publish time; with a non-async `@TransactionalEventListener`, the callback runs after commit but still on the thread processing the source transaction.
 
-## 3. So sánh ba mẫu listener
+## 3. Comparing three listener patterns
 
-### 3.1. Listener đồng bộ thông thường
+### 3.1. Standard synchronous listener
 
 ~~~java
 @Component
@@ -60,11 +60,11 @@ public class AuditListener {
 }
 ~~~
 
-Với Spring `SimpleApplicationEventMulticaster` mặc định không có executor riêng, listener thông thường chạy đồng bộ trong luồng phát event. Caller phải chờ nó kết thúc; exception có thể truyền ngược tới publisher. Nếu phương thức publisher đang trong transaction, listener có thể được gọi trước commit.
+With Spring's default `SimpleApplicationEventMulticaster` without a custom executor, a plain listener runs synchronously on the event-publishing thread. The caller must wait for it to finish; exceptions can propagate back to the publisher. If the publisher method is inside a transaction, the listener may be invoked before commit.
 
-Mẫu này có thể hợp lý cho logic ngắn, chủ động cần chạy trong ngữ cảnh hiện tại. Nó không nên là lựa chọn mặc định cho email, HTTP API hay công việc dài mà chỉ có ý nghĩa sau commit.
+This pattern can make sense for short logic that intentionally needs to run in the current context. It should not be the default for emails, HTTP APIs, or long-running tasks that only make sense after commit.
 
-### 3.2. Listener sau commit nhưng đồng bộ
+### 3.2. Post-commit yet synchronous listener
 
 ~~~java
 @Component
@@ -77,9 +77,9 @@ public class AccountingListener {
 }
 ~~~
 
-Phần xử lý được trì hoãn tới sau commit của transaction đã publish event. Nếu không dùng `@Async`, nó không có nghĩa tách sang executor thread. Ngoài ra, **AFTER_COMMIT không tự mở transaction ghi mới**: muốn consumer ghi state độc lập nên chủ động dùng transaction mới phù hợp.
+Processing is deferred until after the transaction that published the event commits. Without `@Async`, this does not switch to an executor thread. Furthermore, **`AFTER_COMMIT` does not automatically open a new write transaction**: if the consumer needs to persist state independently, explicitly open an appropriate new transaction.
 
-### 3.3. Listener sau commit, async và transaction riêng
+### 3.3. Post-commit, asynchronous, and separate-transaction listener
 
 ~~~java
 @Component
@@ -92,13 +92,13 @@ public class LoyaltyListener {
 }
 ~~~
 
-`@ApplicationModuleListener` trong Spring Modulith là shortcut cho kiểu listener nhận event sau commit, xử lý async trong transaction mới. Khi Spring async infrastructure được bật, task được giao cho executor theo cấu hình `@Async`.
+`@ApplicationModuleListener` in Spring Modulith is a shortcut for a listener that receives events after commit and executes asynchronously in a new transaction. When Spring's async infrastructure is enabled, the task is handed to an executor following `@Async` rules.
 
-**Chú ý:** bản thân event vẫn được phát từ ứng dụng Spring; annotation không tạo message broker, queue bền vững hay bảo đảm exactly-once end-to-end.
+**Note:** the event itself is still published inside the Spring application; the annotation does not create a message broker, a durable queue, or an end-to-end exactly-once guarantee.
 
-## 4. Bật xử lý @Async bằng @EnableAsync
+## 4. Enabling `@Async` execution with `@EnableAsync`
 
-Một cấu hình cơ bản có thể khai báo:
+A basic configuration can declare:
 
 ~~~java
 package com.acme.shop.config;
@@ -112,40 +112,40 @@ public class AsyncConfiguration {
 }
 ~~~
 
-`@EnableAsync` bật cơ chế Spring xử lý method được đánh dấu `@Async`. Trong ứng dụng dùng proxy-based AOP (mặc định thông thường), lời gọi qua Spring proxy mới được interceptor chuyển sang executor. Việc tự gọi phương thức async qua `this.on(...)` trong cùng bean hoặc tạo instance bằng `new` sẽ không đi qua proxy và có thể chạy đồng bộ.
+`@EnableAsync` enables Spring's mechanism for processing methods annotated with `@Async`. In applications using proxy-based AOP (the usual default), only calls passing through the Spring proxy are intercepted and handed off to the executor. Calling an async method via `this.on(...)` within the same bean or instantiating with `new` bypasses the proxy and may run synchronously.
 
-Đừng giả định chỉ vì class có `@Async` hoặc `@ApplicationModuleListener` mà executor đã chạy đúng như mong muốn. Cần kiểm tra:
+Do not assume that just because a class has `@Async` or `@ApplicationModuleListener`, the executor is running as intended. Verify that:
 
-1. Bean listener được Spring quản lý và được phát hiện trong `ApplicationContext`.
-2. Asynchronous method execution đã được bật trong cấu hình phù hợp.
-3. Method listener có thể được AOP proxy/interceptor áp dụng theo phiên bản Spring và cách dùng.
-4. Executor mục tiêu tồn tại và có tài nguyên xử lý.
-5. Transactional event được phát khi có transaction phù hợp và transaction thực sự commit.
+1. The listener bean is Spring-managed and discovered in the `ApplicationContext`.
+2. Asynchronous method execution is enabled in an appropriate configuration.
+3. The listener method can be intercepted by the AOP proxy/interceptor according to your Spring version and usage.
+4. The target executor exists and has capacity to process tasks.
+5. Transactional events are published when an appropriate transaction exists and that transaction actually commits.
 
-Nếu không có transaction lúc publish, `@TransactionalEventListener` mặc định không xử lý event, trừ khi bật `fallbackExecution` một cách chủ đích. Đó là vấn đề **transaction phase**, không phải vấn đề executor.
+If no transaction is active at publish time, `@TransactionalEventListener` does not process the event by default unless `fallbackExecution` is intentionally enabled. That is a **transaction phase** issue, not an executor issue.
 
-## 5. Spring chọn executor nào cho @Async?
+## 5. Which executor does Spring pick for `@Async`?
 
-Khi method `@Async` không chỉ rõ tên executor, Spring dùng cơ chế lựa chọn executor mặc định của asynchronous method execution. Một số nguồn cấu hình có thể ảnh hưởng:
+When an `@Async` method does not specify an executor name, Spring uses its default executor selection mechanism for asynchronous method execution. Several configuration sources can influence this:
 
-- `AsyncConfigurer#getAsyncExecutor()` khi ứng dụng định nghĩa AsyncConfigurer.
-- Bean `TaskExecutor` phù hợp hoặc bean executor theo tên/quy tắc mà Spring áp dụng.
-- Spring Boot có thể auto-configure `AsyncTaskExecutor` cho ứng dụng nếu điều kiện auto-configuration được thỏa.
-- Nếu không có executor phù hợp, cơ chế fallback tùy cấu hình và phiên bản Spring có thể dùng executor đơn giản, không phải pool bị giới hạn theo kỳ vọng.
+- `AsyncConfigurer#getAsyncExecutor()` if the application defines an `AsyncConfigurer`.
+- A matching `TaskExecutor` bean or an executor bean following Spring's naming/resolution rules.
+- Spring Boot may auto-configure an `AsyncTaskExecutor` for the application when auto-configuration conditions are met.
+- If no suitable executor is found, fallback behavior depending on configuration and Spring version may use a simple executor rather than the bounded pool you expected.
 
-**Không nên dựa vào tên bean mặc định bằng phỏng đoán.** Spring Boot có thể cung cấp bean `applicationTaskExecutor` và lựa chọn executor có thể thay đổi khi ứng dụng tự khai báo `Executor`, `TaskExecutor` hoặc `AsyncConfigurer`. Nếu có nhiều executor, nên xác định rõ executor nào chạy event listener để tránh tranh chấp với task web, scheduled jobs hoặc tác vụ async khác.
+**Do not rely on default bean names by guessing.** Spring Boot may provide an `applicationTaskExecutor` bean, and executor selection can change when the application declares its own `Executor`, `TaskExecutor`, or `AsyncConfigurer`. When multiple executors exist, explicitly determine which executor runs event listeners to avoid contention with web tasks, scheduled jobs, or other async workloads.
 
-Spring cho phép chỉ định executor theo tên qua `@Async("moduleEventsExecutor")`. Đây là cách dễ đọc và kiểm chứng nhất khi cần **pool riêng** cho một loại listener.
+Spring lets you specify an executor by name via `@Async("moduleEventsExecutor")`. This is the clearest and most verifiable way when you need a **dedicated pool** for a category of listeners.
 
-### Kiểm tra cấu hình hiện tại
+### Inspecting the current configuration
 
-Với Spring Boot, có thể xem các bean `Executor`/`TaskExecutor` đang tồn tại trong context và kiểm tra cấu hình `@EnableAsync`. Để khẳng định method chạy trên executor mong muốn, có thể đặt `threadNamePrefix` đặc trưng, sau đó quan sát thread name trong log/test và metric của executor.
+With Spring Boot, you can inspect existing `Executor`/`TaskExecutor` beans in the context and verify `@EnableAsync` configuration. To confirm a method runs on the intended executor, set a distinctive `threadNamePrefix` and observe thread names in logs/tests alongside executor metrics.
 
-Không nên thiết kế toàn bộ chương trình dựa vào `Thread.currentThread().getName()`; tên thread chỉ là tín hiệu quan sát, không phải hợp đồng bảo đảm thứ tự hay transaction.
+Do not design your entire program logic around `Thread.currentThread().getName()`; thread names are an observability signal, not a contract guaranteeing ordering or transactions.
 
-## 6. Cấu hình một ThreadPoolTaskExecutor chuyên cho listener
+## 6. Configuring a dedicated `ThreadPoolTaskExecutor` for listeners
 
-Một cấu hình mẫu:
+A sample configuration:
 
 ~~~java
 package com.acme.shop.config;
@@ -175,29 +175,29 @@ public class EventExecutorConfiguration {
         executor.setWaitForTasksToCompleteOnShutdown(true);
         executor.setAwaitTerminationSeconds(30);
 
-        return executor; // Spring quản lý khởi tạo và shutdown bean.
+        return executor; // Spring manages bean initialization and shutdown.
     }
 }
 ~~~
 
-Các giá trị `4`, `8`, `200` và `30` **chỉ là ví dụ để thảo luận**, không phải cấu hình chuẩn cho mọi ứng dụng.
+The values `4`, `8`, `200`, and `30` **are only discussion examples**, not a standard configuration for every application.
 
-| Thuộc tính | Ý nghĩa | Đánh đổi |
+| Property | Meaning | Trade-offs |
 | --- | --- | --- |
-| `corePoolSize` | Số worker core được duy trì theo quy tắc của pool | Quá thấp làm tăng thời gian chờ; quá cao tốn thread và tài nguyên |
-| `maxPoolSize` | Giới hạn worker khi pool cần mở rộng | Quá cao có thể gây áp lực CPU/DB và hệ thống ngoài |
-| `queueCapacity` | Số task có thể chờ trong hàng đợi | Quá lớn làm che giấu backlog và giữ nhiều object trong RAM |
-| `keepAliveSeconds` | Thời gian giữ worker dư thừa | Ảnh hưởng khả năng thu hẹp pool sau đợt tải |
-| `threadNamePrefix` | Nhận diện thread trong log/trace | Chỉ hỗ trợ quan sát, không quyết định tính đúng nghiệp vụ |
-| `RejectedExecutionHandler` | Quy định khi pool/queue đầy | Có thể từ chối, chạy tại caller hoặc loại task; chọn sai dễ làm mất tin |
-| `waitForTasksToCompleteOnShutdown` | Quyết định cách xử lý task đã nhận khi bean shutdown | Chờ quá lâu làm kéo dài shutdown; dừng sớm cần cơ chế khôi phục |
-| `awaitTerminationSeconds` | Giới hạn thời gian shutdown chờ executor kết thúc | Phải cân bằng graceful shutdown với deadline của hạ tầng deploy |
+| `corePoolSize` | Number of core workers maintained per pool rules | Too low increases wait times; too high wastes threads and resources |
+| `maxPoolSize` | Upper bound on workers when the pool scales up | Too high can pressure CPU/DB and external systems |
+| `queueCapacity` | Number of tasks that can wait in the queue | Too large hides backlogs and retains many objects in RAM |
+| `keepAliveSeconds` | Time excess workers stay alive | Affects how quickly the pool shrinks after a burst |
+| `threadNamePrefix` | Identifies threads in logs/traces | Aids observability only; does not ensure business correctness |
+| `RejectedExecutionHandler` | Behavior when pool and queue are full | May reject, run on caller, or drop tasks; poor choice easily loses work |
+| `waitForTasksToCompleteOnShutdown` | Controls handling of accepted tasks on bean shutdown | Waiting too long delays shutdown; stopping early requires recovery |
+| `awaitTerminationSeconds` | Max time shutdown waits for executor termination | Must balance graceful shutdown against deployment platform deadlines |
 
-Ở `ThreadPoolTaskExecutor`, một chi tiết quan trọng là **pool thường ưu tiên xếp task vào queue sau khi đã dùng core threads; chỉ tăng số worker vượt core khi queue đạt ngưỡng**. Do đó, thiết lập `maxPoolSize=64` cùng queue rất lớn không có nghĩa lúc nhiều event pool sẽ ngay lập tức chạy 64 task. Muốn thiết kế đúng phải hiểu cả **core + queue + max**.
+In `ThreadPoolTaskExecutor`, an important detail is that **the pool typically prefers queuing tasks once core threads are busy; it only grows workers beyond core size when the queue reaches capacity**. Thus, setting `maxPoolSize=64` with a huge queue does not mean a burst of events will immediately run 64 tasks in parallel. Designing properly requires understanding **core + queue + max** together.
 
-## 7. Gắn listener với executor riêng mà vẫn giữ after-commit
+## 7. Binding a listener to a dedicated executor while keeping after-commit
 
-Khi cần sử dụng **executor được đặt tên**, có thể khai báo tường minh bộ ba annotation thay cho shortcut:
+When a **named executor** is needed, you can explicitly declare the trio of annotations instead of the shortcut:
 
 ~~~java
 package com.acme.shop.notifications.internal;
@@ -231,73 +231,73 @@ public class OrderPaidNotificationListener {
 }
 ~~~
 
-Đoạn code giả định `OrderPaid` là event contract công khai và `NotificationService.scheduleIfAbsent` được triển khai idempotent. Class/method public giúp cấu hình proxy/AOP minh bạch khi dùng `@Async` và `@Transactional`.
+This snippet assumes `OrderPaid` is a public event contract and `NotificationService.scheduleIfAbsent` is implemented idempotently. Making the class/method public keeps proxy/AOP behavior transparent when combining `@Async` and `@Transactional`.
 
-Để so sánh:
+For comparison:
 
 ~~~java
-// Sử dụng executor mặc định được chọn cho @Async:
+// Uses the default executor selected for @Async:
 @ApplicationModuleListener
 public void on(OrderPaid event) {
     notifications.scheduleIfAbsent(event.eventId(), event.orderId());
 }
 ~~~
 
-`@ApplicationModuleListener` là shortcut có `@Async` không khai báo qualifier executor trong API của annotation. Nếu cần executor khác riêng cho method, lựa chọn rõ ràng là **khai báo tường minh `@Async("moduleEventsExecutor")` cùng transactional listener/transaction mới** như ví dụ trước, thay vì giả định shortcut tự có tham số tên executor.
+`@ApplicationModuleListener` is a shortcut that includes `@Async` without exposing an executor-qualifier parameter in the annotation API. If a method needs a separate named executor, the clear option is to **explicitly declare `@Async("moduleEventsExecutor")` alongside the transactional listener and new transaction** as in the previous example, rather than assuming the shortcut accepts an executor name parameter.
 
-Một lựa chọn khác là cấu hình `AsyncConfigurer#getAsyncExecutor()` để thay executor mặc định cho những phương thức `@Async` không ghi rõ tên. Tuy nhiên, đó là quyết định **toàn ứng dụng**: các tác vụ `@Async` khác cũng có thể bị ảnh hưởng.
+Another option is configuring `AsyncConfigurer#getAsyncExecutor()` to change the default executor for unqualified `@Async` methods. However, that is an **application-wide** decision: other `@Async` tasks will be affected as well.
 
-### Không tùy tiện đặt @Async lên event publisher
+### Do not arbitrarily place `@Async` on the event publisher
 
 ~~~java
-// Tránh biến đổi ngữ nghĩa chỉ để "trông có vẻ async".
+// Avoid altering semantics just to "look async."
 @Async("moduleEventsExecutor")
 @Transactional
 public void confirmOrder(UUID orderId) {
-    // Giao dịch Orders chạy tại một luồng khác.
+    // Orders transaction now runs on a different thread.
 }
 ~~~
 
-Khi chuyển cả **publisher use case** sang executor, thời điểm trả kết quả và transaction của nghiệp vụ gốc thay đổi. Nếu mục tiêu chỉ là đưa công việc Notifications sang background sau khi đơn đã được commit, hãy áp dụng async ở **listener** đúng phase, không dời cả nghiệp vụ chính một cách vô thức.
+Moving the **publisher use case** onto an executor changes when the result returns and alters the core business transaction. If the goal is merely to move Notifications work to the background after the order commits, apply async on the **listener** in the right phase, rather than blindly moving the core business flow.
 
-## 8. Sizing executor theo workload, không theo số event tùy ý
+## 8. Sizing the executor by workload, not arbitrary event counts
 
-Không có một cỡ thread pool cố định phù hợp mọi event listener. Cần xác định loại công việc.
+No single fixed thread-pool size fits every event listener. You need to identify the workload profile.
 
-| Workload của listener | Đặc điểm | Hướng sizing |
+| Listener workload | Characteristics | Sizing guidance |
 | --- | --- | --- |
-| CPU-bound, ví dụ tính toán báo cáo nặng | Worker liên tục dùng CPU | Số thread gần năng lực CPU; đo CPU saturation |
-| DB-bound, ví dụ ghi notification job | Chờ database, tiêu thụ connection | Giới hạn cạnh tranh theo pool connection và khả năng DB |
-| HTTP/I/O-bound, ví dụ gọi API ngoài | Chờ network nhiều | Có thể cần đồng thời cao hơn, nhưng tôn trọng rate limit |
-| Nhiều việc ngắn | Tần suất cao, latency thấp | Đo chi phí scheduling và queue wait |
-| Công việc vài phút | Giữ worker lâu, tăng backlog | Cân nhắc durable job/queue hoặc chia việc thành bước nhỏ |
+| CPU-bound, e.g., heavy report calculation | Workers constantly consume CPU | Thread count near CPU capacity; measure CPU saturation |
+| DB-bound, e.g., persisting notification jobs | Waits on database, consumes connections | Cap concurrency by DB connection pool and DB capacity |
+| HTTP/I/O-bound, e.g., calling external APIs | Heavy network waiting | May need higher concurrency, while respecting rate limits |
+| Many short tasks | High frequency, low latency | Measure scheduling overhead and queue wait time |
+| Multi-minute tasks | Holds workers long, grows backlog | Consider durable jobs/queues or splitting into smaller steps |
 
-Có thể ước lượng sơ bộ số tác vụ đồng thời bằng công thức:
+You can roughly estimate average concurrent tasks using:
 
 \[
 \text{Concurrent tasks} \approx \text{arrival rate (events/s)} \times \text{average processing time (s)}
 \]
 
-Ví dụ, nếu 50 event/giây và mỗi event mất trung bình 0,2 giây, mức đồng thời trung bình cần khoảng 10 task, **trước khi tính peak, retry và độ biến thiên latency**. Đây là một ước lượng tải, không phải công thức trực tiếp để đặt `maxPoolSize`.
+For example, with 50 events/second and 0.2 seconds average per event, average concurrency is about 10 tasks, **before accounting for peaks, retries, and latency variance**. This is a load estimation aid, not a direct formula for setting `maxPoolSize`.
 
-Bên cạnh đó phải giới hạn theo tài nguyên phụ thuộc: executor 50 threads không giúp ích nếu database chỉ có 10 connections khả dụng và mỗi task cần giữ một connection. Quá nhiều concurrency có thể làm độ trễ và số timeout tăng, dẫn đến retry và tạo vòng lặp quá tải.
+You must also bound by downstream dependencies: a 50-thread executor does not help if the database only has 10 available connections and each task holds one connection. Excessive concurrency increases latency and timeouts, triggering retries and creating an overload spiral.
 
-### 8.1. Shared executor hay dedicated executor?
+### 8.1. Shared executor or dedicated executor?
 
-Một pool dùng chung rất tiện khi số tác vụ nhỏ và tải ổn định. Tuy nhiên, nếu Notifications có một loạt request chậm, chúng có thể chiếm hết pool khiến listener của Inventory hoặc Loyalty không được xử lý kịp.
+A single shared pool is convenient when task counts are small and load is steady. However, if Notifications hits a wave of slow requests, it can saturate the pool and starve Inventory or Loyalty listeners.
 
-Cân nhắc tách executor khi:
+Consider splitting executors when:
 
-- Các nhóm listener có SLA hoặc mức ưu tiên khác nhau.
-- Một consumer thường gọi API ngoài chậm, trong khi consumer khác chủ yếu ghi DB.
-- Muốn áp dụng giới hạn concurrency/backpressure theo từng nghiệp vụ.
-- Cần cô lập lỗi quá tải và quan sát metrics riêng.
+- Listener groups have different SLAs or priorities.
+- One consumer calls slow external APIs while another mainly writes to the DB.
+- You want per-domain concurrency limits and backpressure.
+- You need overload fault isolation and separate metrics.
 
-Đổi lại, nhiều pool làm tăng số thread tổng và chi phí vận hành. Nên tính **tổng concurrency trên tất cả pool**, không chỉ xem từng pool một cách độc lập.
+In exchange, multiple pools increase total thread count and operational overhead. Track **total concurrency across all pools**, not just each pool in isolation.
 
-## 9. Queue và backpressure khi sự kiện đến nhanh hơn khả năng xử lý
+## 9. Queues and backpressure when events arrive faster than processing
 
-Giả sử publisher tạo 1.000 `OrderPaid` trong vài giây, trong khi Notifications xử lý được 100 event/giây. Executor sẽ hình thành backlog.
+Suppose the publisher emits 1,000 `OrderPaid` events in a few seconds while Notifications processes 100 events/second. The executor will build up a backlog.
 
 ~~~mermaid
 flowchart LR
@@ -310,29 +310,29 @@ flowchart LR
     W3 --> DB
 ~~~
 
-Queue lớn giúp hấp thụ burst ngắn, nhưng có thể trì hoãn sự kiện rất lâu. Queue vô hạn giữ nhiều event object trong RAM và che giấu vấn đề đến lúc tràn bộ nhớ. Queue nhỏ buộc hệ thống xử lý tình huống **rejection** sớm hơn.
+A large queue absorbs short bursts, but can delay events for a long time. An unbounded queue retains many event objects in RAM and hides problems until out-of-memory errors hit. A smaller queue forces the system to handle **rejection** sooner.
 
-### 9.1. Chính sách khi pool đầy
+### 9.1. Policies when the pool is full
 
-| Chính sách | Hành vi | Rủi ro với event listener |
+| Policy | Behavior | Risk for event listeners |
 | --- | --- | --- |
-| `AbortPolicy` | Từ chối task bằng exception | Cần quan sát và cơ chế khôi phục publication; không được coi listener đã thành công |
-| `CallerRunsPolicy` | Nếu không shutdown, chạy task trên thread gọi submit | “Bất đồng bộ” có thể biến thành chạy tại thread publisher/after-commit và làm tăng latency |
-| `DiscardPolicy` | Bỏ task bị từ chối mà không ném exception | Rất nguy hiểm cho nghiệp vụ vì dễ gây mất tác vụ âm thầm |
-| `DiscardOldestPolicy` | Bỏ task cũ nhất rồi thử submit task mới | Có thể làm mất công việc đã được lên lịch mà thiếu tín hiệu rõ |
-| Handler tùy chỉnh | Có thể ghi metrics, throttle, từ chối có kiểm soát | Phải thiết kế kỹ cách retry/khôi phục và không block vô hạn |
+| `AbortPolicy` | Rejects the task with an exception | Requires observability and publication recovery; listener must not be treated as succeeded |
+| `CallerRunsPolicy` | If not shut down, runs the task on the submitting thread | "Async" can collapse onto the publisher/after-commit thread and spike latency |
+| `DiscardPolicy` | Drops the rejected task without throwing an exception | Very dangerous for business workflows because tasks vanish silently |
+| `DiscardOldestPolicy` | Drops the oldest queued task and retries submitting the new one | Can silently lose previously scheduled work without clear signals |
+| Custom handler | Can record metrics, throttle, or reject in a controlled way | Must carefully design retry/recovery without blocking indefinitely |
 
-Với luồng event có yêu cầu tin cậy, nên ưu tiên **phát hiện được quá tải**, có cơ chế ghi publication bền vững và khôi phục/retry rõ ràng, thay vì im lặng bỏ task. `AbortPolicy` là một lựa chọn để lỗi được nhìn thấy, nhưng **bản thân rejection exception không bảo đảm event tự được gửi lại**; cần kiểm tra cơ chế publication registry và resubmission được cấu hình.
+For event flows requiring reliability, prioritize **detectable overload**, durable publication storage, and explicit recovery/retries instead of silently dropping tasks. `AbortPolicy` makes failures visible, yet **a rejection exception by itself does not guarantee the event is automatically resent**; verify your configured publication registry and resubmission mechanisms.
 
-### 9.2. Backpressure cần một điểm lưu bền
+### 9.2. Backpressure needs durable storage
 
-Một executor queue trong RAM **không phải durable queue**: khi JVM dừng, các task còn chờ trong RAM có thể mất. Nếu hệ thống cần bảo đảm không bỏ sự kiện sau commit, phải cấu hình publication registry/outbox/queue bền vững phù hợp rồi xác định cách tái giao các publication chưa hoàn thành.
+An in-memory executor queue **is not a durable queue**: when the JVM stops, tasks waiting in RAM can be lost. If the system must guarantee no post-commit events are dropped, configure an appropriate publication registry/outbox/durable queue and define how incomplete publications are redelivered.
 
-Trong cấu hình Spring Modulith, **Event Publication Registry** có thể lưu publication cho transactional listeners và hỗ trợ theo dõi, khôi phục khi listener không hoàn thành. Việc registry được bật không tự thiết lập lịch retry vô hạn, retry backoff hay quyền xử lý đúng một lần ở consumer.
+In Spring Modulith, the **Event Publication Registry** can persist publications for transactional listeners and support tracking and recovery when listeners fail to complete. Enabling the registry does not automatically configure infinite retries, retry backoff, or exactly-once processing in the consumer.
 
-## 10. Transaction thực sự nằm ở đâu?
+## 10. Where does the transaction actually live?
 
-Một workflow được khuyến nghị:
+A recommended workflow:
 
 ~~~mermaid
 sequenceDiagram
@@ -344,39 +344,39 @@ sequenceDiagram
     participant E as Async Executor
     participant N as Notifications
     Client->>O: confirmPayment(orderId)
-    O->>DB: Update Order = PAID trong TX Orders
-    O->>R: publish OrderPaid / ghi publication nếu được cấu hình
+    O->>DB: Update Order = PAID in Orders TX
+    O->>R: publish OrderPaid / record publication if configured
     O->>DB: COMMIT
     R-->>E: AFTER_COMMIT - submit task
-    E-->>N: on(OrderPaid) trên worker thread
+    E-->>N: on(OrderPaid) on worker thread
     N->>N: Transaction REQUIRES_NEW
     N->>N: Commit notification job
-    N-->>R: Publication completed theo cơ chế registry
+    N-->>R: Publication completed per registry mechanism
 ~~~
 
-Các trường hợp cần phân biệt:
+Cases to distinguish:
 
-- **Publisher rollback:** listener `AFTER_COMMIT` không xử lý như một thay đổi đã commit.
-- **Publisher commit rồi listener lỗi:** transaction Orders vẫn thành công; transaction của listener có thể rollback riêng.
-- **Publisher commit, executor chưa chạy:** Orders đã có state mới nhưng Notifications có thể chưa tạo state, tức eventual consistency.
-- **Listener hoàn tất rồi hệ thống lỗi trước khi ghi completion:** cùng event có thể được giao lại; consumer phải idempotent.
-- **Executor từ chối ngay lúc submit:** xử lý lỗi và publication recovery là cần thiết; không được suy đoán rằng task đã được queue.
+- **Publisher rolls back:** the `AFTER_COMMIT` listener does not process a committed change.
+- **Publisher commits, then listener fails:** the Orders transaction remains committed; the listener's transaction can roll back independently.
+- **Publisher commits, executor has not run yet:** Orders already has the new state while Notifications has not yet created its state—eventual consistency.
+- **Listener finishes, then system fails before marking completion:** the same event may be redelivered; the consumer must be idempotent.
+- **Executor rejects immediately on submit:** error handling and publication recovery are required; never assume the task was queued.
 
-`REQUIRES_NEW` nghĩa là một transaction mới của consumer khi method được chặn qua transactional infrastructure; nó không có nghĩa listener được bảo đảm ghi vào một database khác hay có transaction phân tán với publisher.
+`REQUIRES_NEW` creates a new consumer transaction when the method is intercepted by the transactional infrastructure; it does not mean the listener automatically writes to a separate database or shares a distributed transaction with the publisher.
 
-### Không giữ transaction của publisher trên worker
+### Do not hold the publisher's transaction on a worker
 
-Thread-local transaction context của Spring không tự được truyền sang một worker `@Async`. Đó là lý do consumer phải có transaction của chính nó khi thực hiện thao tác ghi. Không nên truyền `EntityManager`, entity JPA lazy proxy hoặc JDBC connection của publisher vào event để dùng trên thread khác.
+Spring's thread-local transaction context does not automatically propagate to an `@Async` worker. That is why the consumer must open its own transaction when performing writes. Do not pass the publisher's `EntityManager`, lazy-proxied JPA entities, or JDBC connections into an event for use on another thread.
 
-Event nên mang các giá trị bất biến như `eventId`, `orderId`, `occurredAt` và snapshot nghiệp vụ cần thiết.
+Events should carry immutable values such as `eventId`, `orderId`, `occurredAt`, and any necessary business snapshot.
 
-## 11. Xử lý lỗi của listener và Event Publication Registry
+## 11. Listener error handling and the Event Publication Registry
 
-Khi một method `@Async` trả về `void` và ném exception, caller ban đầu thường không nhận exception đó như một kết quả đồng bộ. Spring có cơ chế `AsyncUncaughtExceptionHandler` để ghi nhận hoặc xử lý ngoại lệ từ các method async kiểu void. Nhưng **log exception không đủ** để bảo đảm publication được thử lại.
+When an `@Async` method returning `void` throws an exception, the original caller usually does not receive that exception as a synchronous result. Spring provides `AsyncUncaughtExceptionHandler` to log or handle uncaught exceptions from void async methods. Yet **logging an exception is not enough** to ensure a publication is retried.
 
-Trong Spring Modulith, kết hợp các transactional event listener với **Event Publication Registry** thích hợp giúp theo dõi publication chưa hoàn thành. Cần triển khai backend lưu publication, lựa chọn cơ chế resubmission/republication và chính sách vận hành theo **phiên bản thư viện thực tế**.
+In Spring Modulith, pairing transactional event listeners with an appropriate **Event Publication Registry** helps track incomplete publications. You must set up the publication storage backend, choose a resubmission/republication mechanism, and define operational policies matching your **actual library version**.
 
-Một ví dụ idempotent ở module Notifications:
+An idempotent example in the Notifications module:
 
 ~~~java
 @Service
@@ -389,7 +389,7 @@ public class NotificationService {
     }
 
     public void scheduleIfAbsent(UUID eventId, UUID orderId) {
-        // Pseudocode nghiệp vụ: dựa vào unique constraint ở DB.
+        // Business pseudocode: backed by a DB unique constraint.
         if (jobs.existsBySourceEventId(eventId)) {
             return;
         }
@@ -399,95 +399,95 @@ public class NotificationService {
 }
 ~~~
 
-Đây là ví dụ mô tả API; cần triển khai `NotificationJob` và `NotificationJobRepository`. **Chỉ kiểm tra exists-then-insert trong Java không đủ chống race**: hãy tạo unique constraint cho `source_event_id` hoặc business key thích hợp, và xử lý unique violation theo quy tắc. Ghi dấu event đã xử lý và thay đổi state phải thuộc transaction consumer.
+This snippet illustrates the API shape; `NotificationJob` and `NotificationJobRepository` must be implemented. **Checking exists-then-insert in Java alone is not race-safe**: define a unique constraint on `source_event_id` or the appropriate business key, and handle unique violations properly. Recording that the event was processed and updating state must occur inside the consumer's transaction.
 
-### Tại sao cần idempotency dù pool chỉ có một thread?
+### Why is idempotency needed even with a single-thread pool?
 
-Đặt `corePoolSize=1` không ngăn event bị giao lại sau khi ứng dụng restart, và cũng không ngăn hai JVM cùng xử lý một business key qua tuyến khác. Điều kiện “đã xử lý” phải bền vững ngoài RAM; giữ `Set<UUID>` trong singleton listener chỉ là bộ nhớ cục bộ và mất khi restart.
+Setting `corePoolSize=1` does not prevent an event from being redelivered after an application restart, nor does it stop two JVMs from processing the same business key via different paths. The "already processed" state must be durable outside RAM; keeping a `Set<UUID>` in a singleton listener lives only in local memory and vanishes on restart.
 
-Với side effect như gửi email hoặc gọi API giao hàng, database transaction cũng không thể hoàn tác tác vụ đã xảy ra ở bên ngoài. Cần durable job/outbox, idempotency key được phía đối tác hỗ trợ hoặc quy trình đối soát và bù trừ phù hợp.
+For external side effects such as sending emails or calling shipping APIs, a database transaction also cannot undo actions already taken externally. Use a durable job/outbox, partner-supported idempotency keys, or proper reconciliation and compensation processes.
 
-## 12. TaskDecorator, logging và truyền context
+## 12. `TaskDecorator`, logging, and context propagation
 
-Khi chuyển sang executor thread, một số giá trị thường nằm ở `ThreadLocal` của request thread **không tự được truyền**. Ví dụ:
+When switching to an executor thread, values stored in the request thread's `ThreadLocal` **do not propagate automatically**. For example:
 
-- Log MDC, correlation ID.
+- Logging MDC and correlation IDs.
 - Micrometer observation/tracing context.
-- Security context hoặc tenant context được giữ trong thread local.
-- Request attributes liên quan HTTP.
+- Security context or tenant context stored in thread locals.
+- HTTP-bound request attributes.
 
-Việc mất context thường làm log khó truy vết hoặc tạo lỗi khi listener dựa vào dữ liệu của request hiện tại.
+Losing context makes logs hard to trace or causes errors when a listener expects current-request data.
 
-Spring hỗ trợ `TaskDecorator` trên `ThreadPoolTaskExecutor` để bọc task và chuyển **một tập context được lựa chọn** sang thread xử lý. Nếu ứng dụng dùng Micrometer Context Propagation, có thể xem xét `ContextPropagatingTaskDecorator` theo dependency và phiên bản Spring phù hợp.
+Spring supports `TaskDecorator` on `ThreadPoolTaskExecutor` to wrap tasks and copy a **selected set of context values** onto the worker thread. If the application uses Micrometer Context Propagation, consider `ContextPropagatingTaskDecorator` depending on your dependencies and Spring version.
 
-**Phân biệt hai loại dữ liệu:**
+**Distinguish two kinds of data:**
 
-| Dữ liệu | Cách xử lý phù hợp |
+| Data | Appropriate handling |
 | --- | --- |
-| `eventId`, `orderId`, metadata nghiệp vụ cần bền vững | Đưa vào event contract hoặc lưu theo publication |
-| Trace/correlation cần quan sát | Context propagation/decorator phù hợp |
-| HTTP request object, JPA session, database transaction | Không chuyển để sử dụng trong listener async |
-| Access token/session secret | Không đưa vào event; xác định quyền và danh tính theo chính sách bảo mật |
-| Tenant/business identity cần cho xử lý lâu dài | Biểu diễn rõ bằng dữ liệu được phép lưu, không chỉ dựa vào ThreadLocal |
+| `eventId`, `orderId`, durable business metadata | Put in the event contract or persist alongside the publication |
+| Trace/correlation for observability | Appropriate context propagation/decorator |
+| HTTP request object, JPA session, database transaction | Do not pass for use in an async listener |
+| Access tokens/session secrets | Do not put in events; resolve permissions and identity via security policy |
+| Tenant/business identity needed for long-lived work | Represent explicitly as storable data, not solely in ThreadLocal |
 
-Lưu ý: một event có thể được xử lý lại **sau khi ứng dụng restart**. Khi đó thread context của request gốc không còn tồn tại, dù lúc đầu đã có TaskDecorator. Thông tin quan trọng để xử lý lại phải được lưu bền trong event/record tương ứng.
+Note: an event may be reprocessed **after an application restart**. At that point, the original request thread's context no longer exists, even if a `TaskDecorator` was initially used. Information essential for reprocessing must be durably stored in the event or corresponding record.
 
-## 13. Virtual threads có thay thế ThreadPoolTaskExecutor không?
+## 13. Do virtual threads replace `ThreadPoolTaskExecutor`?
 
-Với Java 21+ và cấu hình Spring Boot phù hợp, ứng dụng có thể dùng virtual threads cho một số tác vụ bất đồng bộ; Spring Boot có cấu hình `spring.threads.virtual.enabled=true` khi môi trường hỗ trợ.
+With Java 21+ and an appropriate Spring Boot configuration, an application can use virtual threads for certain asynchronous tasks; Spring Boot offers `spring.threads.virtual.enabled=true` where supported.
 
-Virtual threads giúp giảm chi phí của nhiều luồng chờ I/O trong những trường hợp phù hợp. Tuy nhiên:
+Virtual threads reduce the overhead of many I/O-waiting threads in suitable scenarios. However:
 
-- Chúng **không tăng số database connection** và không vượt qua rate limit của API ngoài.
-- Hàng nghìn tác vụ đồng thời vẫn có thể quá tải service phụ thuộc.
-- Không tự bảo đảm publication bền vững, ordering, transaction hay retry.
-- Các thư viện blocking, sử dụng `synchronized` hoặc tài nguyên native có thể ảnh hưởng hiệu năng; cần đo bằng workload thật.
-- Cần có cơ chế giới hạn concurrency và backpressure ở lớp hợp lý, kể cả khi task chạy trên virtual thread.
+- They **do not increase database connection counts** and do not bypass external API rate limits.
+- Thousands of concurrent tasks can still overload dependent services.
+- They do not automatically guarantee durable publications, ordering, transactions, or retries.
+- Blocking libraries, `synchronized` blocks, or native resources can affect performance; benchmark with realistic workloads.
+- Concurrency limiting and backpressure are still needed at an appropriate layer, even when tasks run on virtual threads.
 
-Vì vậy, chọn platform-thread pool hay virtual-thread executor là **quyết định thực thi**, tách khỏi contract event và tính đúng nghiệp vụ. Không dùng virtual threads làm lý do bỏ queue metrics, timeouts hoặc idempotency.
+Therefore, choosing a platform-thread pool or a virtual-thread executor is an **execution decision**, separate from event contracts and business correctness. Do not use virtual threads as an excuse to skip queue metrics, timeouts, or idempotency.
 
-## 14. Shutdown và restart: task đang chờ sẽ ra sao?
+## 14. Shutdown and restart: what happens to pending tasks?
 
-Khi rolling deploy hoặc server shutdown, executor có thể vẫn có task đang chờ hoặc đang chạy.
+During rolling deployments or server shutdowns, an executor may still hold queued or in-flight tasks.
 
 ### 14.1. Graceful shutdown
 
-`ThreadPoolTaskExecutor` có các tùy chọn để chờ task đang có hoàn tất khi đóng ứng dụng. Cần chọn thời gian chờ trong giới hạn shutdown của Kubernetes/systemd hoặc hạ tầng triển khai; nếu deadline của platform ngắn hơn thời gian listener cần, task vẫn có thể bị ngắt.
+`ThreadPoolTaskExecutor` provides options to wait for accepted tasks to finish when the application shuts down. Choose a wait duration within Kubernetes/systemd or deployment infrastructure shutdown limits; if the platform deadline is shorter than the listener needs, tasks can still be interrupted.
 
-Không nên kéo shutdown vô hạn vì một HTTP call không có timeout. Mỗi listener cần timeout rõ cho kết nối DB/API, có thể kết hợp circuit breaker/rate limit tùy nhu cầu.
+Do not extend shutdown indefinitely because of an HTTP call without a timeout. Every listener needs explicit DB/API timeouts, optionally paired with circuit breakers or rate limits.
 
-### 14.2. Khôi phục publication
+### 14.2. Publication recovery
 
-Nếu process dừng bất ngờ, queue trong RAM sẽ mất. Khi dùng Event Publication Registry có backend lưu trữ phù hợp, những publication chưa hoàn thành có thể được phục hồi bằng cơ chế resubmission được cấu hình.
+If the process terminates unexpectedly, the in-memory queue is lost. When using an Event Publication Registry with a suitable persistence backend, incomplete publications can be recovered via the configured resubmission mechanism.
 
-Để đánh giá đúng độ tin cậy, cần thử các điểm crash:
+To properly evaluate reliability, test crash points:
 
-1. Sau commit Orders nhưng trước khi executor chạy.
-2. Khi task còn nằm trong queue.
-3. Khi listener đã bắt đầu transaction nhưng chưa commit.
-4. Sau commit state của consumer nhưng trước khi publication được đánh dấu complete.
+1. After Orders commits, before the executor runs.
+2. While the task is sitting in the queue.
+3. After the listener starts its transaction, before it commits.
+4. After consumer state commits, before the publication is marked complete.
 
-Trong mọi trường hợp, mục tiêu là state cuối cùng đúng, publication còn quan sát được và không nhân đôi side effect.
+In every case, the goal is correct final state, observable publication status, and no duplicated side effects.
 
-## 15. Kiểm thử executor và listener
+## 15. Testing the executor and listeners
 
-Một bài test tốt cần chứng minh cả **wiring đúng** lẫn **semantics nghiệp vụ đúng**. Chỉ kiểm tra class có `@Async` là chưa đủ.
+A solid test suite must prove both **correct wiring** and **correct business semantics**. Checking that a class has `@Async` is not enough.
 
-### 15.1. Kiểm thử wiring
+### 15.1. Testing wiring
 
-Xác minh:
+Verify:
 
-- Bean `moduleEventsExecutor` tồn tại đúng tên và kiểu.
-- `@EnableAsync` được bật.
-- Listener được Spring đăng ký một lần theo ý định.
-- Phương thức listener dùng `@Async("moduleEventsExecutor")` nếu cần pool riêng.
-- Thread name trong log/tracing đúng `module-events-` (chỉ hỗ trợ kiểm chứng wiring).
+- The `moduleEventsExecutor` bean exists with the expected name and type.
+- `@EnableAsync` is active.
+- The listener is registered once by Spring as intended.
+- The listener method specifies `@Async("moduleEventsExecutor")` when a dedicated pool is required.
+- Thread names in logs/traces match `module-events-` (only as a wiring verification aid).
 
-Nếu có hai bean có cùng chức năng listener được đăng ký tình cờ, cùng event có thể tạo hai tác vụ. Executor đúng không ngăn duplicate listener definitions.
+If two beans with the same listener role are accidentally registered, a single event can spawn two tasks. A proper executor does not prevent duplicate listener definitions.
 
-### 15.2. Kiểm thử transaction sau commit
+### 15.2. Testing post-commit transactions
 
-Ví dụ dạng integration test với `TransactionTemplate`, `ApplicationEventPublisher` và repository kết quả:
+An integration-test sketch using `TransactionTemplate`, `ApplicationEventPublisher`, and the outcome repository:
 
 ~~~java
 @SpringBootTest
@@ -506,7 +506,7 @@ class OrderPaidListenerIntegrationTest {
             publisher.publishEvent(
                     new OrderPaid(eventId, orderId, Instant.now())
             );
-        }); // Transaction đã commit sau khi callback kết thúc.
+        }); // Transaction has committed after the callback finishes.
 
         await().atMost(Duration.ofSeconds(5)).untilAsserted(() ->
                 assertThat(jobs.existsBySourceEventId(eventId)).isTrue()
@@ -515,30 +515,30 @@ class OrderPaidListenerIntegrationTest {
 }
 ~~~
 
-Ví dụ giả định event `OrderPaid` đã được định nghĩa với constructor tương ứng, các import Spring/JUnit/Awaitility/AssertJ đã có và hạ tầng test tạo được transaction. Đây là **phác thảo test**; có thể cần điều chỉnh DTO, wiring và database theo project.
+This example assumes `OrderPaid` is defined with the matching constructor, Spring/JUnit/Awaitility/AssertJ imports are present, and the test setup provides transactions. It is a **test sketch**; DTOs, wiring, and database setup may need adjustment for your project.
 
-Dùng `await()` với timeout để chờ kết quả cuối. Đừng dùng `Thread.sleep(1000)` và mặc định listener luôn xử lý xong trong một giây. Tránh bọc toàn bộ test trong một transaction được rollback mặc định, vì listener `AFTER_COMMIT` có thể không chạy.
+Use `await()` with a timeout to wait for the final outcome. Do not use `Thread.sleep(1000)` and assume the listener always finishes within one second. Avoid wrapping the entire test in a default-rollback transaction, as `AFTER_COMMIT` listeners may not fire.
 
-### 15.3. Kiểm thử quá tải và xử lý lỗi
+### 15.3. Testing overload and error handling
 
-| Kịch bản | Điều cần kiểm chứng |
+| Scenario | What to verify |
 | --- | --- |
-| 10 event được phát trong transaction đã commit | Đủ công việc được xử lý, không mất job |
-| Queue lấp đầy | Rejection được phát hiện, đo đạc và publication có cách khôi phục |
-| Listener lỗi tạm thời | Transaction listener rollback, publication chưa hoàn thành có thể được xử lý lại |
-| Hai event cùng business key | Unique constraint/idempotency bảo vệ state |
-| Event bị giao lại sau restart | Không nhân đôi side effect |
-| Executor shutdown khi task còn chờ | Không mất việc không thể khôi phục; chính sách shutdown đúng |
-| Event đến sau một event có phiên bản mới hơn | Consumer không áp dụng trạng thái cũ sai thứ tự |
-| Mất MDC/trace trên executor thread | Có propagation và log/correlation theo thiết kế |
+| 10 events published in committed transactions | All work is processed; no jobs lost |
+| Queue fills up | Rejections are detected and measured, and publications have recovery |
+| Listener fails transiently | Listener transaction rolls back; incomplete publication can be reprocessed |
+| Two events share a business key | Unique constraint/idempotency protects state |
+| Event redelivered after restart | Side effects are not duplicated |
+| Executor shuts down with queued tasks | No unrecoverable work lost; shutdown policy works as designed |
+| Stale event arrives after a newer version | Consumer does not overwrite newer state out of order |
+| Missing MDC/trace on executor thread | Propagation and correlation logs match design |
 
-Không phải lúc nào cũng cần viết test mô phỏng hàng nghìn event trong unit test; những kiểm tra throughput/backpressure nên chạy ở mức integration/load test với pool và database gần thực tế.
+You do not always need unit tests simulating thousands of events; throughput and backpressure tests belong at the integration or load-test level with realistic pools and databases.
 
 ### 15.4. Spring Modulith test support
 
-Spring Modulith có `@ApplicationModuleTest` và hỗ trợ kịch bản `Scenario` để kiểm tra publication và điều kiện bất đồng bộ. Với test chỉ dùng module slice, phải bảo đảm listener và bean executor dự kiến được bootstrap; nếu test cắt bỏ cấu hình cần thiết thì kết quả không phản ánh production.
+Spring Modulith provides `@ApplicationModuleTest` and the `Scenario` API to verify publications and asynchronous conditions. In module-slice tests, ensure the expected listener and executor beans are bootstrapped; if a slice test strips out needed configuration, results will not reflect production.
 
-Có thể kết hợp architecture verification:
+Combine this with architectural verification:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -553,24 +553,24 @@ class ModuleArchitectureTest {
 }
 ~~~
 
-Architecture test kiểm tra dependency được Spring Modulith hỗ trợ; nó **không thay thế** kiểm thử thread pool, transaction và retry.
+Architecture tests verify Spring Modulith-supported dependencies; they **do not replace** tests for thread pools, transactions, and retries.
 
-## 16. Quan sát executor và publication
+## 16. Observing executors and publications
 
-Để hiểu liệu async listener có đang đáp ứng nhu cầu, cần đo từ lúc event được phát tới khi consumer hoàn thành.
+To know whether async listeners are keeping up, measure from event publication to consumer completion.
 
-| Nhóm chỉ số | Giá trị nên quan sát | Ý nghĩa |
+| Metric group | Signals to observe | Meaning |
 | --- | --- | --- |
-| Executor | `activeThreads`, `poolSize`, `queueDepth` | Đang quá tải hay còn headroom |
-| Thời gian | Queue wait, processing duration, end-to-end latency | Trễ xuất phát từ queue, DB hay API |
-| Kết quả | Completed, failed, rejected task count | Phát hiện lỗi và quá tải |
-| Publication registry | Pending/incomplete publications, oldest age, retries | Sự kiện nào chưa được consumer xử lý xong |
-| Database / API | Connection wait, timeout, rate-limit errors | Executor có vượt khả năng dependency không |
-| Truy vết | `eventId`, `eventType`, `orderId`, `listenerName` | Liên kết các lần xử lý và retry |
+| Executor | `activeThreads`, `poolSize`, `queueDepth` | Overloaded or still has headroom |
+| Timing | Queue wait, processing duration, end-to-end latency | Whether delay comes from queue, DB, or API |
+| Outcomes | Completed, failed, rejected task counts | Detecting failures and saturation |
+| Publication registry | Pending/incomplete publications, oldest age, retries | Which events have not finished processing |
+| Database / API | Connection wait, timeouts, rate-limit errors | Whether executor exceeds dependency capacity |
+| Tracing | `eventId`, `eventType`, `orderId`, `listenerName` | Correlating execution attempts and retries |
 
-Micrometer/Actuator có thể cung cấp metrics cho executor và công việc async tùy cách instrument và phiên bản Spring Boot. Không nên giả định mọi metric đều có sẵn ở mọi cấu hình; cần xác minh endpoint metrics thực tế.
+Micrometer/Actuator can expose metrics for executors and async tasks depending on instrumentation and Spring Boot version. Do not assume every metric exists out of the box in all setups; verify actual metrics endpoints.
 
-Ví dụ log có cấu trúc:
+Example structured log:
 
 ~~~text
 event=OrderPaid eventId=E1 listener=NotificationListener thread=module-events-3 phase=STARTED
@@ -578,41 +578,41 @@ event=OrderPaid eventId=E1 listener=NotificationListener thread=module-events-3 
 event=OrderPaid eventId=E2 listener=LoyaltyListener thread=module-events-5 phase=FAILED reason=DB_TIMEOUT
 ~~~
 
-Không log toàn bộ event chứa thông tin nhạy cảm. ID cần đủ để trace nhưng tránh lộ secret, token hoặc chi tiết thanh toán.
+Do not log entire events containing sensitive data. IDs should suffice for tracing without exposing secrets, tokens, or payment details.
 
-**Tín hiệu đáng báo động:** queueDepth liên tục tăng, oldest pending publication ngày càng già, tỷ lệ rejection tăng hoặc end-to-end latency vượt SLA. Tăng `maxPoolSize` chỉ là một biện pháp; nếu DB đã bão hòa, tăng số thread có thể làm lỗi nặng hơn.
+**Warning signs:** continuously growing `queueDepth`, rising age of oldest pending publications, increasing rejection rates, or end-to-end latency breaching SLAs. Increasing `maxPoolSize` is only one lever; if the DB is already saturated, adding threads can worsen errors.
 
-## 17. Sai lầm phổ biến
+## 17. Common mistakes
 
-| Sai lầm | Tác động | Cách sửa |
+| Mistake | Impact | Fix |
 | --- | --- | --- |
-| Nghĩ `@TransactionalEventListener` tự async | Callback vẫn có thể chiếm thread publisher sau commit | Bật async và chọn executor khi cần |
-| Thêm `@Async` cho `@EventListener` mà không xét commit | Consumer chạy trước khi state nguồn commit | Dùng transactional listener `AFTER_COMMIT` |
-| Không bật `@EnableAsync` | Async interceptor có thể không được kích hoạt | Kiểm tra configuration và proxy wiring |
-| Dùng executor mặc định mà không biết nguồn | Các workload tranh chấp pool | Chọn tên executor và quan sát thực tế |
-| Queue không giới hạn | Backlog lớn, tăng RAM, latency khó đo | Dùng bounded queue và backpressure |
-| `CallerRunsPolicy` cho rằng luôn async | Task có thể chạy trong thread submit | Chọn rejection policy có chủ đích |
-| `DiscardPolicy` với sự kiện nghiệp vụ | Có thể im lặng mất công việc | Dùng fail-visible + durable recovery |
-| Tăng threads không xét DB pool | Timeout, deadlock/lock contention, retry storm | Đo dependency capacity rồi sizing |
-| Giữ `EntityManager`/HTTP request trong event | Sai thread/lifecycle và context | Chuyển immutable business data |
-| Dựa vào in-memory queue để đảm bảo độ bền | Mất task khi JVM crash | Publication registry/outbox phù hợp |
-| Catch exception rồi không báo thất bại | Registry có thể đánh dấu complete sai | Để lỗi được ghi nhận hoặc cập nhật failure state đúng |
-| Dùng singleton Set ID đã xử lý | Mất dedup sau restart, khác nhau giữa replicas | DB unique constraint/idempotency |
-| Test kiểm tra state ngay sau publish | Flaky test do async chưa chạy | Chờ điều kiện cuối với timeout |
+| Assuming `@TransactionalEventListener` is automatically async | Callback can still tie up the publisher thread after commit | Enable async and choose an executor when needed |
+| Adding `@Async` to `@EventListener` without checking commit | Consumer runs before source state commits | Use `AFTER_COMMIT` transactional listener |
+| Forgetting `@EnableAsync` | Async interceptor may never activate | Check configuration and proxy wiring |
+| Using the default executor blindly | Workloads contend for the same pool | Name the executor explicitly and observe at runtime |
+| Unbounded queue | Huge backlogs, high RAM, unpredictable latency | Use bounded queues and backpressure |
+| Assuming `CallerRunsPolicy` is always async | Tasks can run on the submitting thread | Pick rejection policy deliberately |
+| `DiscardPolicy` for business events | Work silently lost | Use fail-visible handling + durable recovery |
+| Increasing threads without checking DB pool | Timeouts, lock contention, retry storms | Measure dependency capacity before sizing |
+| Passing `EntityManager`/HTTP request in events | Wrong thread/lifecycle and closed context | Pass immutable business data |
+| Relying on an in-memory queue for durability | Tasks lost on JVM crash | Use an appropriate publication registry/outbox |
+| Catching exceptions without reporting failure | Registry may mark completion falsely | Let errors be recorded or update failure state properly |
+| Using a singleton `Set` of processed IDs | Dedup lost on restart, diverges across replicas | DB unique constraints/idempotency |
+| Testing state immediately after publish | Flaky tests because async has not run yet | Await final condition with timeout |
 
-## 18. Bài tập thực hành
+## 18. Hands-on exercises
 
-### Bài 1 — Chọn executor cho từng nhóm listener
+### Exercise 1 — Choose executors for listener groups
 
-Một hệ thống có ba listener:
+A system has three listeners:
 
-- Notifications gọi API email, trung bình 150 ms, có rate limit.
-- Reporting tính toán CPU khoảng 20 ms/event.
-- Inventory ghi DB khoảng 50 ms/event, database có giới hạn connection.
+- Notifications calls an email API, averaging 150 ms, with a rate limit.
+- Reporting runs CPU calculations of ~20 ms/event.
+- Inventory writes to the DB taking ~50 ms/event, with a bounded DB connection pool.
 
-Hãy quyết định dùng chung hay tách pool, chọn giới hạn concurrency ban đầu và những metric phải quan sát trước khi điều chỉnh.
+Decide whether to share or split pools, choose initial concurrency limits, and list the metrics to observe before tuning.
 
-### Bài 2 — Phân tích code sai thời điểm
+### Exercise 2 — Analyze mistimed code
 
 ~~~java
 @Async("moduleEventsExecutor")
@@ -622,47 +622,47 @@ public void on(OrderPaid event) {
 }
 ~~~
 
-Giải thích vì sao listener có thể gửi email khi transaction publisher chưa commit và đề xuất tổ hợp annotation phù hợp để chạy **sau commit** trong transaction riêng.
+Explain why this listener could send an email before the publisher's transaction commits, and propose the right annotation combination to run **after commit** in a separate transaction.
 
-### Bài 3 — Mô phỏng rejection
+### Exercise 3 — Simulate rejection
 
-Cấu hình pool 1 core thread, tối đa 2 threads, queue 2 và `AbortPolicy`. Publish một loạt event mà listener chờ I/O. Quan sát thời điểm queue đầy, task bị reject và cách publication recovery hoạt động trong cấu hình thực tế. Thử thay `CallerRunsPolicy` và so sánh latency của request publisher.
+Configure a pool with 1 core thread, max 2 threads, queue capacity 2, and `AbortPolicy`. Publish a burst of events whose listener waits on I/O. Observe when the queue fills, tasks are rejected, and how publication recovery behaves in your setup. Try switching to `CallerRunsPolicy` and compare publisher request latency.
 
-### Bài 4 — Xử lý duplicate
+### Exercise 4 — Handle duplicates
 
-Tạo tình huống listener đã commit job nhưng ứng dụng crash trước khi publication hoàn thành. Sau restart, publication được giao lại. Thiết kế bảng chứa `source_event_id` duy nhất và kiểm thử chỉ có một job.
+Create a scenario where the listener commits a job but the application crashes before the publication completes. After restart, the publication is redelivered. Design a table with a unique `source_event_id` and test that only one job is created.
 
-### Bài 5 — Theo dõi thread và tracing
+### Exercise 5 — Track threads and tracing
 
-Gắn `threadNamePrefix="module-events-"` và correlation ID vào log. Dùng `TaskDecorator` hoặc cơ chế context propagation phù hợp để trace xuyên thread. Kiểm chứng rằng một publication retry sau restart vẫn có event ID cần thiết ngay cả khi request thread cũ không còn.
+Attach `threadNamePrefix="module-events-"` and a correlation ID to logs. Use `TaskDecorator` or an appropriate context-propagation mechanism to trace across threads. Verify that a publication retried after restart still carries the required event ID even though the original request thread is gone.
 
-## 19. Checklist đưa executor listener vào production
+## 19. Production readiness checklist for listener executors
 
-- [ ] Đã phân biệt rõ listener chạy đồng bộ, sau commit và trên executor thread.
-- [ ] `@EnableAsync` và Spring proxy/interceptor đang hoạt động đúng.
-- [ ] Đã xác định executor thực tế của từng listener, không phụ thuộc vào phỏng đoán về tên mặc định.
-- [ ] Pool và queue được sizing theo throughput, latency, DB connection và API rate limit.
-- [ ] Rejection policy được chọn có chủ đích, không im lặng bỏ business task.
-- [ ] Có giới hạn queue và backpressure phù hợp, tránh backlog vô hạn trong RAM.
-- [ ] Listener cần ghi state được chạy trong transaction riêng sau commit.
-- [ ] Có backend publication registry/outbox phù hợp và cơ chế retry/republication sau sự cố.
-- [ ] Listener idempotent khi nhận cùng event nhiều lần.
-- [ ] Không truyền entity JPA, transaction, request/session object sang async thread.
-- [ ] Có chính sách context propagation cho log/trace và metadata nghiệp vụ bền vững.
-- [ ] Đã kiểm thử rollback, overload, rejection, restart và duplicate delivery.
-- [ ] Có shutdown timeout, metric executor và cảnh báo publication backlog.
+- [ ] Clear distinction between synchronous, post-commit, and executor-thread listeners.
+- [ ] `@EnableAsync` and Spring proxies/interceptors verified working.
+- [ ] Actual executor for every listener identified rather than guessing default names.
+- [ ] Pool and queue sized for throughput, latency, DB connections, and API rate limits.
+- [ ] Rejection policy chosen intentionally, never silently dropping business tasks.
+- [ ] Bounded queues and backpressure configured to prevent unbounded RAM backlogs.
+- [ ] Listeners persisting state run in their own separate transaction after commit.
+- [ ] Suitable publication registry/outbox backend and failure retry/republication mechanism configured.
+- [ ] Listeners are idempotent when receiving the same event multiple times.
+- [ ] No JPA entities, transactions, or request/session objects passed to async threads.
+- [ ] Context propagation policy established for logs/traces alongside durable business metadata.
+- [ ] Tested for rollbacks, overload, rejections, restarts, and duplicate delivery.
+- [ ] Shutdown timeouts, executor metrics, and publication backlog alerts configured.
 
-## 20. Ghi nhớ
+## 20. Key Takeaways
 
-**Executor là tài nguyên thực thi listener, không phải nơi bảo đảm độ bền của event.** Trong Spring Modulith, `@ApplicationModuleListener` giúp module nhận làm việc sau commit, bất đồng bộ và trong transaction mới. Khi cần một executor dành riêng cho loại listener nào đó, có thể dùng `@Async("moduleEventsExecutor")` kết hợp `@TransactionalEventListener(AFTER_COMMIT)` và `@Transactional(REQUIRES_NEW)` để kiểm soát chính xác.
+**An executor is an execution resource for listeners, not a guarantee of event durability.** In Spring Modulith, `@ApplicationModuleListener` helps receiving modules run post-commit, asynchronously, and in a new transaction. When a dedicated named executor is needed for specific listeners, combine `@Async("moduleEventsExecutor")` with `@TransactionalEventListener(AFTER_COMMIT)` and `@Transactional(REQUIRES_NEW)` for exact control.
 
-Thread pool và queue ảnh hưởng lớn tới throughput, thời gian chờ và khả năng chịu quá tải. Cấu hình đúng cần xuất phát từ nhu cầu nghiệp vụ, loại workload và giới hạn DB/API, kèm policy từ chối rõ ràng. Khi ứng dụng dừng hoặc listener thất bại, cơ chế publication registry/outbox và retry được cấu hình phù hợp mới giúp theo dõi và khôi phục công việc. Consumer phải idempotent, bởi event có thể được giao lại.
+Thread pools and queues heavily influence throughput, wait times, and overload resilience. Proper configuration derives from business needs, workload characteristics, and DB/API limits, paired with explicit rejection policies. When the application stops or a listener fails, a properly configured publication registry/outbox and retry mechanism are what allow tracking and recovering unfinished work. Consumers must remain idempotent because events can be redelivered.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html) — `@ApplicationModuleListener`, transaction và Event Publication Registry.
+- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html) — `@ApplicationModuleListener`, transactions, and Event Publication Registry.
 - [Spring Modulith — ApplicationModuleListener API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/events/ApplicationModuleListener.html) — annotation composition.
-- [Spring Framework — Task Execution and Scheduling](https://docs.spring.io/spring-framework/reference/integration/scheduling.html) — `@EnableAsync`, `@Async`, executor qualification và exception handling.
-- [Spring Boot — Task Execution and Scheduling](https://docs.spring.io/spring-boot/reference/features/task-execution-and-scheduling.html) — auto-configuration, thread pool và virtual threads.
+- [Spring Framework — Task Execution and Scheduling](https://docs.spring.io/spring-framework/reference/integration/scheduling.html) — `@EnableAsync`, `@Async`, executor qualification, and exception handling.
+- [Spring Boot — Task Execution and Scheduling](https://docs.spring.io/spring-boot/reference/features/task-execution-and-scheduling.html) — auto-configuration, thread pools, and virtual threads.
 
-> Các con số thread/queue và đoạn mã là ví dụ học tập. Trước khi đưa vào production, đối chiếu API, bean selection và lifecycle với phiên bản Spring Framework, Spring Boot và Spring Modulith đang sử dụng.
+> Thread/queue numbers and code snippets are learning examples. Before deploying to production, verify APIs, bean selection, and lifecycle behavior against your exact Spring Framework, Spring Boot, and Spring Modulith versions.

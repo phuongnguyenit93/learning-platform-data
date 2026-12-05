@@ -1,26 +1,26 @@
-# Phần mở rộng Hazelcast, MongoDB và thay đổi đơn vị duy trì
+# Hazelcast, MongoDB Extensions, and Changing the Persistence Unit
 
-Spring Session tách API quản lý phiên khỏi nơi lưu dữ liệu. Ứng dụng Servlet tiếp tục dùng `HttpSession`; ứng dụng WebFlux dùng `WebSession`. Phần triển khai phía dưới có thể dùng Redis, JDBC hoặc một repository mở rộng như Hazelcast và MongoDB. Nhờ ranh giới này, ứng dụng có thể thay đổi kho lưu phiên mà không phải viết lại toàn bộ controller và nghiệp vụ.
+Spring Session separates the session management API from the data storage layer. Servlet applications continue using `HttpSession`; WebFlux applications use `WebSession`. The underlying implementation can use Redis, JDBC, or an extension repository such as Hazelcast or MongoDB. Thanks to this boundary, an application can change its session store without rewriting all controllers and business logic.
 
-Tuy nhiên, thay repository không chỉ là thay dependency. Mỗi kho có mô hình dữ liệu, serialization, TTL, chỉ mục, tính nhất quán, khả năng chịu lỗi và cách cấu hình khác nhau. Nếu nhiều node cùng phục vụ request, mọi node phải dùng cấu hình tương thích và cùng nhìn thấy dữ liệu phiên. Khi chuyển kho, cần có kế hoạch di chuyển dữ liệu, xử lý session ID cũ, theo dõi request đang chạy và phương án rollback.
+However, changing repositories is more than swapping a dependency. Each store differs in data model, serialization, TTL, indexing, consistency, fault tolerance, and configuration. When multiple nodes serve requests, every node must share compatible configuration and see the same session data. When switching stores, you need a plan for data migration, handling old session IDs, tracking in-flight requests, and rollback.
 
-Trong bài này, “đơn vị duy trì” được hiểu là tổ hợp repository, backend, schema/namespace, serializer và chính sách hết hạn dùng để lưu session. Đây là ranh giới persistence của Spring Session, không phải JPA persistence unit.
+In this lesson, "persistence unit" refers to the combination of repository, backend, schema/namespace, serializer, and expiration policy used to persist sessions. This is the Spring Session persistence boundary, not a JPA persistence unit.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt API Spring Session với implementation theo từng kho dữ liệu.
-- Chọn Hazelcast hoặc MongoDB theo đặc tính tải và yêu cầu vận hành.
-- Cấu hình extension, cluster, serialization, collection và TTL theo đúng phiên bản.
-- Nhận biết khác biệt giữa module Spring Session chính thức và community extension.
-- Tránh auto-configuration chọn nhầm repository khi có nhiều implementation trên classpath.
-- Lập kế hoạch chuyển Redis/JDBC sang Hazelcast hoặc MongoDB mà không làm mất phiên ngoài dự kiến.
-- Kiểm thử cookie, session ID, thuộc tính, timeout, logout và nhiều instance sau migration.
+- Distinguish the Spring Session API from per-datastore implementations.
+- Choose Hazelcast or MongoDB based on workload characteristics and operational requirements.
+- Configure extensions, clusters, serialization, collections, and TTL according to your exact version.
+- Recognize differences between official Spring Session modules and community extensions.
+- Prevent auto-configuration from selecting the wrong repository when multiple implementations are on the classpath.
+- Plan a migration from Redis/JDBC to Hazelcast or MongoDB without unexpected session loss.
+- Test cookies, session IDs, attributes, timeouts, logout, and multi-instance behavior after migration.
 
-## 1. Kiến trúc persistence của Spring Session
+## 1. Spring Session Persistence Architecture
 
-Ứng dụng thường thao tác với session qua Servlet API hoặc WebFlux API. Filter hoặc WebSession manager chuyển các thao tác đó sang repository được cấu hình:
+Applications typically interact with sessions through the Servlet API or WebFlux API. A filter or `WebSessionManager` delegates those operations to the configured repository:
 
 ~~~mermaid
 flowchart TD
@@ -37,57 +37,57 @@ flowchart TD
     G --> K[MongoDB]
 ~~~
 
-Các lớp có trách nhiệm khác nhau:
+Each layer has distinct responsibilities:
 
-| Lớp | Trách nhiệm |
+| Layer | Responsibility |
 |---|---|
-| `HttpSession` / `WebSession` | API mà ứng dụng sử dụng để đọc và cập nhật thuộc tính phiên |
-| `SessionRepository` / `ReactiveSessionRepository` | Hợp đồng tạo, tìm, lưu và xóa session |
-| Repository implementation | Ánh xạ session sang cấu trúc của Redis, JDBC, Hazelcast hoặc MongoDB |
-| Backend | Quản lý phân vùng, replication, durability, index và expiry |
-| Cookie resolver/serializer | Trao đổi session ID giữa client và server |
+| `HttpSession` / `WebSession` | API used by the application to read and update session attributes |
+| `SessionRepository` / `ReactiveSessionRepository` | Contract for creating, finding, saving, and deleting sessions |
+| Repository implementation | Maps sessions onto Redis, JDBC, Hazelcast, or MongoDB structures |
+| Backend | Manages partitioning, replication, durability, indexes, and expiry |
+| Cookie resolver/serializer | Exchanges session IDs between client and server |
 
-Spring Session giữ nguyên mô hình session ở tầng ứng dụng, nhưng không bảo đảm dữ liệu được tự động chuyển từ repository cũ sang repository mới. Cookie thường chỉ mang session ID; nếu backend mới chưa có bản ghi mang ID đó, request sẽ không khôi phục được session cũ.
+Spring Session keeps the session model intact at the application layer, yet does not guarantee data is automatically transferred from an old repository to a new repository. Cookies usually carry only the session ID; if the new backend does not yet contain a record for that ID, requests will not restore the old session.
 
-## 2. Module chính thức, community extension và tương thích phiên bản
+## 2. Official Modules, Community Extensions, and Version Compatibility
 
-Không nên coi mọi integration đều được phát hành và quản lý trong cùng repository. Tài liệu Spring Session hiện liệt kê Hazelcast và MongoDB trong nhóm community extensions. Spring Boot cũng thay đổi phạm vi auto-configuration giữa các dòng phiên bản.
+Do not assume every integration is released and maintained in the same repository. Spring Session documentation currently lists Hazelcast and MongoDB under community extensions. Spring Boot also changes auto-configuration coverage across release lines.
 
-Một ví dụ về khác biệt theo phiên bản:
+An example of differences across versions:
 
-| Nền tảng | Auto-configuration được tài liệu mô tả |
+| Platform | Documented Auto-Configuration |
 |---|---|
-| Spring Boot 4.2 | Servlet: Redis và JDBC; WebFlux: Redis |
-| Spring Boot 3.4 | Servlet: Redis, JDBC, Hazelcast và MongoDB; WebFlux: Redis và MongoDB |
-| Các dòng Boot cũ hơn | Phạm vi store và thứ tự lựa chọn phụ thuộc đúng phiên bản |
+| Spring Boot 4.2 | Servlet: Redis and JDBC; WebFlux: Redis |
+| Spring Boot 3.4 | Servlet: Redis, JDBC, Hazelcast, and MongoDB; WebFlux: Redis and MongoDB |
+| Older Boot lines | Store coverage and precedence depend on the exact version |
 
-Vì vậy, không sao chép cấu hình auto-configuration của Boot 3.x sang Boot 4.x. Trước khi nâng cấp hoặc thêm extension, kiểm tra:
+Therefore, do not copy Boot 3.x auto-configuration into Boot 4.x. Before upgrading or adding an extension, check:
 
-- Phiên bản Spring Boot, Spring Framework và Spring Session.
-- Java baseline của release đang dùng.
-- Phiên bản Hazelcast hoặc MongoDB Java driver.
-- Artifact coordinates và package namespace hiện hành của extension.
-- Extension cung cấp Servlet repository, reactive repository hay cả hai.
-- Extension có starter/auto-configuration riêng hay yêu cầu khai báo cấu hình thủ công.
+- Spring Boot, Spring Framework, and Spring Session versions.
+- Java baseline of the release in use.
+- Hazelcast or MongoDB Java driver version.
+- Current artifact coordinates and package namespaces of the extension.
+- Whether the extension provides a Servlet repository, reactive repository, or both.
+- Whether the extension has its own starter/auto-configuration or requires manual configuration.
 
-Với Spring Boot mới, Redis/JDBC có starter chính thức; Hazelcast và MongoDB cần kiểm tra extension tương ứng. Không đưa hai implementation vào classpath rồi phó mặc việc lựa chọn repository cho auto-configuration. Nếu nhiều implementation hiện diện, cấu hình tường minh hoặc chỉ giữ dependency cần dùng.
+In newer Spring Boot versions, Redis/JDBC have official starters; Hazelcast and MongoDB require checking their respective extensions. Do not place two implementations on the classpath and leave repository selection to auto-configuration. When multiple implementations are present, configure explicitly or keep only the needed dependency.
 
-## 3. Khi nào nên cân nhắc Hazelcast?
+## 3. When Should You Consider Hazelcast?
 
-Hazelcast là nền tảng dữ liệu phân tán trong bộ nhớ. Integration Spring Session Hazelcast dùng `IMap` để lưu session trong cluster. Các ứng dụng thành viên hoặc client kết nối vào cùng cluster có thể đọc phiên mà node khác đã tạo.
+Hazelcast is an in-memory distributed data platform. The Spring Session Hazelcast integration uses an `IMap` to store sessions in the cluster. Member applications or clients connecting to the same cluster can read sessions created by other nodes.
 
-Hazelcast phù hợp khi:
+Hazelcast is suitable when:
 
-- Cần truy cập session độ trễ thấp trong một cluster.
-- Hạ tầng đã vận hành Hazelcast cho dữ liệu phân tán hoặc cache.
-- Muốn phân vùng dữ liệu và cấu hình số bản sao trong cluster.
-- Đội vận hành hiểu rõ membership, split-brain, backup partition và serialization của Hazelcast.
+- Low-latency session access across a cluster is needed.
+- Infrastructure already operates Hazelcast for distributed data or caching.
+- You want data partitioning and configurable backup replica counts across the cluster.
+- Operations teams understand Hazelcast membership, split-brain, partition backups, and serialization.
 
-Hazelcast không tự động đồng nghĩa với lưu trữ bền vững. Một cấu hình IMap trong bộ nhớ có thể mất dữ liệu khi toàn cluster dừng hoặc khi không có persistence được cấu hình và hỗ trợ bởi phiên bản/edition đang dùng. Phải xác định rõ yêu cầu chịu lỗi: mất một member, mất nhiều member, mất toàn cluster hay restart toàn bộ hạ tầng.
+Hazelcast does not automatically imply durable storage. An in-memory `IMap` configuration can lose data if the entire cluster shuts down or if persistence is not configured and supported by the version/edition in use. Clearly define fault-tolerance requirements: losing one member, losing multiple members, losing the entire cluster, or restarting all infrastructure.
 
-### 3.1. Thêm Hazelcast Spring Session
+### 3.1. Adding Hazelcast Spring Session
 
-Với extension Hazelcast hiện hành, dependency có dạng:
+With the current Hazelcast extension, dependencies look like:
 
 ~~~kotlin
 dependencies {
@@ -96,9 +96,9 @@ dependencies {
 }
 ~~~
 
-Thay placeholder bằng phiên bản tương thích trong release matrix của Hazelcast Spring Session. Không tự chọn version mới nhất của từng artifact nếu chúng không được kiểm thử cùng nhau.
+Replace placeholders with compatible versions from the Hazelcast Spring Session release matrix. Do not pick the latest version of each artifact independently if they have not been tested together.
 
-Cấu hình Servlet cơ bản dùng annotation:
+Basic Servlet configuration using annotations:
 
 ~~~java
 @Configuration
@@ -107,7 +107,7 @@ class HazelcastSessionConfiguration {
 }
 ~~~
 
-Extension cần một Hazelcast instance hoặc client được cấu hình để kết nối tới cluster. Ví dụ cấu hình embedded instance:
+The extension needs a Hazelcast instance or client configured to connect to the cluster. Example embedded instance configuration:
 
 ~~~java
 @Bean
@@ -126,54 +126,54 @@ HazelcastInstance hazelcastInstance() {
 }
 ~~~
 
-Ví dụ minh họa API của extension Hazelcast 4.x. Import class và cấu hình cụ thể phải khớp đúng version đang dùng. Chỉ thêm index principal khi ứng dụng cần truy vấn session theo người dùng; index làm tăng chi phí ghi và dung lượng metadata.
+This example illustrates the Hazelcast 4.x extension API. Class imports and specific settings must match your exact version. Add the principal index only if the application needs to query sessions by user; indexes increase write overhead and metadata footprint.
 
-Với kiến trúc client/server, application node thường dùng Hazelcast client để kết nối cluster thay vì tự tạo thêm member. Điều này giúp tách vòng đời ứng dụng khỏi vòng đời data cluster. Nếu chạy embedded members, phải cấu hình discovery, network, cluster name, security và partition backup đồng nhất.
+In a client/server architecture, application nodes typically use a Hazelcast client to connect to the cluster instead of spawning embedded members. This decouples application lifecycles from the data cluster lifecycle. If running embedded members, configure discovery, networking, cluster name, security, and partition backups consistently.
 
-### 3.2. Serialization và classpath của Hazelcast
+### 3.2. Hazelcast Serialization and Classpath
 
-Session có thể chứa principal, SecurityContext, thuộc tính nghiệp vụ và object do ứng dụng tự định nghĩa. Các object phải được serialize và deserialize tương thích trên các member/client.
+Sessions may contain principals, `SecurityContext`, business attributes, and application-defined objects. Objects must be serialized and deserialized compatibly across members and clients.
 
-Lưu ý:
+Notes:
 
-- Ưu tiên lưu string, số, boolean, UUID và DTO nhỏ có schema ổn định.
-- Tránh lưu entity JPA lớn, lazy proxy, connection hoặc object không thể serialize.
-- Cấu hình serialization theo extension; ví dụ Hazelcast 4.x cung cấp `HazelcastSessionConfiguration.applySerializationConfig(config)`.
-- Trong client/server deployment, kiểm tra yêu cầu classpath/code deployment của extension trên các member.
-- Rolling deployment cần bảo đảm phiên được ghi bởi version cũ vẫn đọc được bởi version mới và ngược lại trong thời gian hai version cùng chạy.
+- Prefer storing strings, numbers, booleans, UUIDs, and small DTOs with stable schemas.
+- Avoid storing large JPA entities, lazy proxies, connections, or non-serializable objects.
+- Configure serialization per the extension; for example, Hazelcast 4.x provides `HazelcastSessionConfiguration.applySerializationConfig(config)`.
+- In client/server deployments, check the extension's classpath/code deployment requirements on cluster members.
+- Rolling deployments must ensure sessions written by the old version remain readable by the new version and vice versa while both coexist.
 
-Không chỉ kiểm tra ứng dụng ghi được session. Hãy kiểm tra một node khác có thể đọc cùng session và deserialize tất cả thuộc tính cần thiết.
+Do not only test that an application can write a session. Test that another node can read the same session and deserialize all required attributes.
 
-### 3.3. TTL, backup và phân vùng
+### 3.3. TTL, Backups, and Partitioning
 
-Session phải hết hạn theo inactivity timeout. Với Hazelcast, xác định rõ cách extension ánh xạ timeout Spring Session sang TTL/expiration của map. Không giả định cấu hình TTL mặc định của IMap tự động giống chính sách session.
+Sessions must expire according to the inactivity timeout. With Hazelcast, verify how the extension maps Spring Session's timeout to map TTL/expiration. Do not assume an `IMap`'s default TTL configuration automatically matches session policy.
 
-Kiểm tra:
+Check:
 
-- TTL của entry và max inactive interval trong session.
-- Số backup partition và khả năng phục hồi khi member rời cluster.
-- Eviction policy có thể xóa session còn hiệu lực khi memory pressure tăng.
-- Split-brain và merge policy có thể tạo xung đột khi hai phía cùng cập nhật một session.
-- Giới hạn memory, heap/off-heap, serialization cost và network latency.
+- Entry TTL and the session's max inactive interval.
+- Partition backup count and resilience when a member leaves the cluster.
+- Eviction policies that might drop active sessions under memory pressure.
+- Split-brain and merge policies that can cause conflicts when two sides update the same session.
+- Memory limits, heap/off-heap sizing, serialization cost, and network latency.
 
-Với session authentication, mất một phiên có thể khiến người dùng phải đăng nhập lại; phục hồi sai phiên hoặc xung đột dữ liệu có thể gây rủi ro bảo mật. Chọn consistency/backup policy theo hậu quả của mất dữ liệu, không chỉ theo throughput.
+For authentication sessions, losing a session forces users to log in again; restoring the wrong session or conflicting data can pose security risks. Choose consistency/backup policies based on the impact of data loss, not throughput alone.
 
-## 4. Khi nào nên cân nhắc MongoDB?
+## 4. When Should You Consider MongoDB?
 
-MongoDB là document database. Extension Spring Session MongoDB lưu session dưới dạng document bằng Spring Data MongoDB. Đây là lựa chọn phù hợp khi tổ chức đã vận hành MongoDB, muốn session dùng chung database service và cần lưu dữ liệu phiên theo cấu trúc document.
+MongoDB is a document database. The Spring Session MongoDB extension stores sessions as documents using Spring Data MongoDB. It fits well when an organization already operates MongoDB, wants sessions to share the database service, and needs document-structured session storage.
 
-MongoDB có thể phù hợp khi:
+MongoDB can be suitable when:
 
-- Cần persistence trên database có replica set và backup.
-- Hạ tầng đã có MongoDB vận hành, giám sát và quy trình backup.
-- Muốn dùng TTL index để dọn document hết hạn.
-- Muốn quản lý session cùng nền tảng dữ liệu document nhưng vẫn tách database/collection và quyền truy cập.
+- Persistence on a database with replica sets and backups is needed.
+- Infrastructure already has MongoDB operations, monitoring, and backup procedures.
+- You want to use TTL indexes to purge expired documents.
+- You want to manage sessions on the same document platform while isolating databases/collections and access privileges.
 
-Session là dữ liệu truy cập thường xuyên và có vòng đời ngắn. Không nên chọn MongoDB chỉ vì ứng dụng đã có MongoDB nếu workload session làm ảnh hưởng workload nghiệp vụ hoặc gây tranh chấp tài nguyên. Có thể dùng database/collection riêng, giới hạn quyền và capacity riêng.
+Sessions are frequently accessed and short-lived. Do not choose MongoDB solely because the application already uses MongoDB if session workloads would impact business workloads or cause resource contention. Use a separate database/collection, restricted permissions, and dedicated capacity.
 
-### 4.1. Dependency và API MongoDB hiện hành
+### 4.1. Current MongoDB Dependency and API
 
-Extension MongoDB hiện hành có tọa độ Maven dạng:
+The current MongoDB extension has Maven coordinates of the form:
 
 ~~~xml
 <dependency>
@@ -183,13 +183,13 @@ Extension MongoDB hiện hành có tọa độ Maven dạng:
 </dependency>
 ~~~
 
-Quản lý version bằng property hoặc dependency management đã được kiểm chứng với Spring Boot/Spring Session đang dùng. Extension mới đã đổi package namespace từ `org.springframework.session.data.mongo` sang `org.mongodb.spring.session`. Jackson 2 converter được đánh dấu deprecated trong extension mới và có converter dành cho Jackson 3.
+Manage the version with a property or dependency management verified against your Spring Boot/Spring Session versions. The newer extension changed its package namespace from `org.springframework.session.data.mongo` to `org.mongodb.spring.session`. The Jackson 2 converter is deprecated in the new extension, and a converter for Jackson 3 is available.
 
-Các dự án cũ có thể vẫn dùng artifact `org.springframework.session:spring-session-data-mongodb` và package cũ. Không trộn hai thế hệ artifact hoặc import class cũ với dependency mới. Khi nâng cấp, cập nhật package, converter và cấu hình theo migration guide của extension MongoDB.
+Older projects may still use the `org.springframework.session:spring-session-data-mongodb` artifact and old packages. Do not mix the two artifact generations or import old classes with the new dependency. When upgrading, update packages, converters, and configuration per the MongoDB extension migration guide.
 
-### 4.2. Cấu hình MongoDB
+### 4.2. MongoDB Configuration
 
-Một cấu hình Servlet minh họa dùng annotation của extension:
+An illustrative Servlet configuration using the extension's annotation:
 
 ~~~java
 @Configuration
@@ -198,9 +198,9 @@ class MongoSessionConfiguration {
 }
 ~~~
 
-Tên annotation và package import cần được xác minh trong release đang dùng. Cấu hình phải cung cấp MongoDB operations/template và database phù hợp; Spring Boot có thể tự cấu hình client/template nếu có Spring Data MongoDB starter và URI hợp lệ.
+Annotation names and package imports must be verified in the release in use. Configuration must provide MongoDB operations/templates and an appropriate database; Spring Boot can auto-configure the client/template when the Spring Data MongoDB starter and a valid URI are present.
 
-Ví dụ cấu hình kết nối:
+Example connection configuration:
 
 ~~~yaml
 spring:
@@ -209,275 +209,275 @@ spring:
       uri: ${MONGODB_URI}
 ~~~
 
-Không ghi username/password trực tiếp vào file cấu hình được commit. Dùng secret manager hoặc environment variable. Dùng database/collection session riêng khi cần phân quyền, retention và capacity độc lập.
+Never hardcode usernames/passwords directly into committed configuration files. Use a secret manager or environment variables. Use a dedicated session database/collection when independent permissions, retention, and capacity are needed.
 
-### 4.3. Document, index và hết hạn
+### 4.3. Documents, Indexes, and Expiration
 
-MongoDB extension lưu session trong document. Các trường và cấu trúc chính xác phụ thuộc version/converter, nhưng thường cần biểu diễn:
+The MongoDB extension stores sessions in documents. Exact fields and layouts depend on version/converter, yet generally represent:
 
 - Session ID.
-- Thời điểm tạo và truy cập gần nhất.
-- Inactivity interval hoặc thời điểm hết hạn.
-- Principal/index data nếu repository hỗ trợ.
-- Các session attributes.
+- Creation and last accessed timestamps.
+- Inactivity interval or expiration timestamp.
+- Principal/index data if supported by the repository.
+- Session attributes.
 
-TTL index có thể tự dọn document sau khi trường expiry đạt thời điểm hết hạn. TTL monitor chạy nền nên việc xóa không nhất thiết xảy ra đúng tại mili giây hết hạn. Repository vẫn phải áp dụng semantics hết hạn khi đọc; không dùng sự xuất hiện tạm thời của document đã hết hạn làm bằng chứng session còn hợp lệ.
+A TTL index can automatically remove documents once the expiry field passes the expiration timestamp. The TTL monitor runs in the background, so deletion does not necessarily occur at the exact millisecond of expiration. The repository must still enforce expiration semantics on read; never treat the temporary presence of an expired document as proof that a session is still valid.
 
-Kiểm tra:
+Verify:
 
-- TTL index được tạo trên đúng field và đúng collection.
-- Expiry được cập nhật khi request hợp lệ làm mới session.
-- TTL cleanup không xóa nhầm session đang hoạt động do sai timezone hoặc sai kiểu dữ liệu.
-- Index principal/lookup chỉ được tạo khi use case cần.
-- Kích thước document session không tiến gần giới hạn document của MongoDB.
+- The TTL index is created on the right field and collection.
+- Expiry updates when valid requests refresh the session.
+- TTL cleanup does not accidentally delete active sessions due to timezone or data-type mismatches.
+- Principal/lookup indexes are created only when required by use cases.
+- Session document sizes stay well below MongoDB's document size limit.
 
-Không lưu object lớn hoặc binary không cần thiết trong session. Session nên chứa thông tin định danh và trạng thái giao diện tối thiểu; dữ liệu nghiệp vụ dài hạn nên ở collection nghiệp vụ riêng.
+Avoid storing large objects or unnecessary binary blobs in the session. Sessions should hold minimal identifiers and UI state; long-lived business data belongs in business collections.
 
-### 4.4. Read/write consistency và replica set
+### 4.4. Read/Write Consistency and Replica Sets
 
-Với nhiều application node, tất cả phải kết nối cùng MongoDB deployment và database/collection. Chọn write concern, read preference và topology sao cho request tiếp theo không đọc một bản session cũ sau khi request trước đã ghi thành công.
+With multiple application nodes, all must connect to the same MongoDB deployment and database/collection. Choose write concern, read preference, and topology so a subsequent request does not read stale session data after the previous request succeeded in writing.
 
-Đối với dữ liệu xác thực, tránh cấu hình read preference có thể trả dữ liệu stale nếu yêu cầu của ứng dụng cần read-after-write. Kiểm tra hành vi khi primary failover, retryable write, timeout và network partition.
+For authentication data, avoid read preferences that can return stale data if the application requires read-after-write. Test behavior during primary failover, retryable writes, timeouts, and network partitions.
 
-TTL index chỉ đảm nhiệm dọn dữ liệu. Nó không thay thế backup, replica set, write concern hoặc kiểm thử failover.
+The TTL index only handles cleanup. It does not replace backups, replica sets, write concern, or failover testing.
 
-## 5. So sánh Hazelcast và MongoDB
+## 5. Comparing Hazelcast and MongoDB
 
-| Tiêu chí | Hazelcast | MongoDB |
+| Criterion | Hazelcast | MongoDB |
 |---|---|---|
-| Mô hình dữ liệu | IMap phân tán trong cluster | Document trong collection |
-| Đặc tính truy cập | Thường độ trễ thấp, dữ liệu trong bộ nhớ | Truy cập database, phụ thuộc index và topology |
-| Durability | Cần cấu hình backup/persistence; in-memory mặc định không tương đương database bền vững | Có persistence, replication và backup theo cấu hình MongoDB |
-| Expiry | TTL/expiration của map và semantics repository | Expiry field và TTL index |
-| Scale | Partition/backup giữa các Hazelcast members | Sharding/replica set tùy workload và deployment |
-| Vận hành | Cluster membership, split-brain, memory và serialization | Replica set, index, write concern, connection pool và storage |
-| Tích hợp | Hazelcast Spring Session extension | MongoDB Spring Session extension |
-| Rủi ro migration | Map name, serialization và package/version | Collection/schema, converter, index và BSON representation |
+| Data model | Distributed `IMap` in cluster | Documents in a collection |
+| Access characteristics | Typically low-latency, in-memory data | Database access, depends on indexes and topology |
+| Durability | Requires backup/persistence config; default in-memory is not durable database storage | Provides persistence, replication, and backups per MongoDB config |
+| Expiry | Map TTL/expiration and repository semantics | Expiry field and TTL index |
+| Scaling | Partitioning/backups across Hazelcast members | Sharding/replica sets depending on workload and deployment |
+| Operations | Cluster membership, split-brain, memory, and serialization | Replica sets, indexes, write concern, connection pools, and storage |
+| Integration | Hazelcast Spring Session extension | MongoDB Spring Session extension |
+| Migration risks | Map names, serialization, and packages/versions | Collections/schemas, converters, indexes, and BSON representation |
 
-Không có backend nào tốt nhất cho mọi ứng dụng. Chọn theo yêu cầu durability, latency, query/index, chi phí vận hành, kỹ năng đội ngũ và mức chấp nhận người dùng đăng nhập lại khi có sự cố.
+No single backend is best for every application. Choose based on durability, latency, query/index needs, operational cost, team expertise, and user tolerance for re-authentication during incidents.
 
-## 6. Chọn đúng repository khi có nhiều dependency
+## 6. Selecting the Right Repository When Multiple Dependencies Exist
 
-Một ứng dụng có thể vô tình đưa nhiều session store lên classpath vì starter được kéo gián tiếp. Hậu quả là Boot chọn repository khác với kỳ vọng hoặc có nhiều bean cạnh tranh.
+An application can inadvertently pull multiple session stores onto the classpath via transitive starters. As a result, Boot may select a different repository than expected or multiple beans may compete.
 
-Trước khi chạy production:
+Before running in production:
 
-1. Kiểm tra dependency tree để biết implementation nào hiện diện.
-2. Đọc tài liệu auto-configuration của đúng Spring Boot version.
-3. Nếu Boot hỗ trợ store type cho backend cần dùng, cấu hình tường minh.
-4. Nếu extension cần manual configuration, dùng đúng annotation/configuration của extension và tránh tạo repository thứ hai.
-5. Khởi động ứng dụng và xác minh đúng một repository được dùng cho filter/session manager.
-6. Kiểm tra request round-trip thực tế và backend nhận dữ liệu.
+1. Inspect the dependency tree to see which implementations are present.
+2. Read the auto-configuration docs for your exact Spring Boot version.
+3. If Boot supports a store type property for your backend, configure it explicitly.
+4. If the extension requires manual configuration, use the extension's exact annotations/configs and avoid creating a second repository.
+5. Start the application and confirm exactly one repository is used by the filter/session manager.
+6. Test an actual request round-trip and confirm which backend receives the data.
 
-Không chỉ kiểm tra context khởi động thành công. Một ứng dụng có thể khởi động với repository hợp lệ nhưng repository đó không phải backend mà đội vận hành đang theo dõi.
+Do not check only that the context starts up. An application can boot with a valid repository that is not the backend the operations team is monitoring.
 
-## 7. Đổi đơn vị duy trì có ảnh hưởng gì?
+## 7. What Does Changing the Persistence Unit Affect?
 
-Ở tầng ứng dụng, code có thể tiếp tục gọi:
+At the application layer, code can continue calling:
 
 ~~~java
 HttpSession session = request.getSession();
 session.setAttribute("cartReference", cartId);
 ~~~
 
-Nhưng khi đổi backend, các phần sau có thể thay đổi:
+Yet when switching backends, the following can change:
 
-- Artifact và repository implementation.
-- Annotation hoặc Boot auto-configuration.
-- Redis namespace, JDBC schema, Hazelcast map name hoặc Mongo collection.
-- Serializer và định dạng thuộc tính.
-- TTL, cleanup và index.
-- Event phát sinh khi tạo, hết hạn hoặc xóa session.
-- Cách tìm session theo principal.
-- Tính nhất quán và độ bền khi node/backend lỗi.
+- Artifacts and repository implementations.
+- Annotations or Boot auto-configuration.
+- Redis namespace, JDBC schema, Hazelcast map name, or Mongo collection.
+- Serializers and attribute formats.
+- TTLs, cleanup, and indexes.
+- Events emitted when sessions are created, expired, or deleted.
+- How sessions are queried by principal.
+- Consistency and durability when nodes/backends fail.
 
-Cookie không tự chuyển dữ liệu. Nếu giữ nguyên cookie name và session ID nhưng backend mới trống, request sẽ mang một ID mà repository mới không tìm thấy. Nếu thay cookie name, browser có thể tạo session mới ngay cả khi dữ liệu đã được copy.
+Cookies do not transfer data automatically. Keeping the cookie name and session ID while pointing to an empty new backend causes requests to carry an ID the new repository cannot find. Changing the cookie name causes browsers to create new sessions even if data was copied.
 
-Vì thế, thay backend là một migration dữ liệu và hành vi, không đơn thuần là thay connection string.
+Therefore, switching backends is a data and behavior migration, not merely swapping a connection string.
 
-## 8. Chiến lược migration
+## 8. Migration Strategies
 
-Có ba chiến lược thường gặp:
+There are three common strategies:
 
-| Chiến lược | Cách làm | Khi phù hợp |
+| Strategy | Approach | When Appropriate |
 |---|---|---|
-| Re-login có kiểm soát | Chuyển sang store mới, invalidate/expire cookie cũ và yêu cầu đăng nhập lại | Session có thể tái tạo, ưu tiên đơn giản và an toàn |
-| Backfill rồi cutover | Copy session còn hiệu lực sang store mới trước khi chuyển traffic | Cần giữ phiên và có thể dừng/giảm ghi trong migration |
-| Dual-read hoặc dual-write có kiểm soát | Đọc nguồn chính, fallback/migrate hoặc ghi đồng thời trong giai đoạn ngắn | Hệ thống lớn cần giảm downtime, có cơ chế nhất quán và rollback rõ |
+| Controlled re-login | Switch to new store, invalidate/expire old cookies, require re-login | Sessions are regenerable; simplicity and safety take priority |
+| Backfill then cutover | Copy active sessions to the new store before shifting traffic | Sessions must be preserved and writes can pause/throttle during migration |
+| Controlled dual-read or dual-write | Read primary, fall back/migrate or dual-write for a short window | Large systems needing minimal downtime, with clear consistency and rollback mechanisms |
 
-Không triển khai dual-write tùy tiện trong controller. Hai repository không có transaction phân tán chung; một ghi có thể thành công trong store A nhưng thất bại trong store B. Cần quyết định nguồn nào là authoritative và cách sửa lệch dữ liệu.
+Do not implement arbitrary dual-writes in controllers. Two repositories do not share a distributed transaction; a write can succeed in store A while failing in store B. Decide which source is authoritative and how data divergence is repaired.
 
-### 8.1. Re-login có kiểm soát
+### 8.1. Controlled Re-Login
 
-Đây thường là phương án ít rủi ro nhất khi session chỉ chứa trạng thái tạm:
+This is usually the lowest-risk approach when sessions hold only temporary state:
 
-1. Thông báo thời điểm chuyển đổi.
-2. Chọn thời điểm cutover và ngừng nhận request mới trong khoảng cần thiết.
-3. Chuyển ứng dụng sang repository mới.
-4. Thay đổi hoặc expire cookie theo kế hoạch để browser không gửi ID cũ.
-5. Xác minh login tạo session mới ở backend mới.
-6. Theo dõi lỗi xác thực và hỗ trợ người dùng đăng nhập lại.
+1. Announce the transition window.
+2. Pick the cutover point and pause incoming requests as needed.
+3. Switch applications to the new repository.
+4. Change or expire cookies per plan so browsers stop sending old IDs.
+5. Verify login creates new sessions in the new backend.
+6. Monitor authentication errors and support users logging back in.
 
-Không xóa store cũ ngay lập tức. Giữ snapshot/backup theo retention để điều tra hoặc rollback, nhưng không để ứng dụng mới vô tình đọc dữ liệu cũ.
+Do not delete the old store immediately. Keep snapshots/backups per retention policy for investigation or rollback, while preventing the new application from accidentally reading old data.
 
-### 8.2. Backfill session còn hiệu lực
+### 8.2. Backfilling Active Sessions
 
-Nếu cần giữ session:
+If sessions must be preserved:
 
-1. Tạo snapshot nguồn tại checkpoint đã xác định.
-2. Tạm giảm hoặc dừng các request cập nhật session, hoặc bật cơ chế ghi nhận thay đổi phát sinh trong lúc copy.
-3. Đọc session bằng repository API hoặc adapter có hiểu schema nguồn.
-4. Lọc session hết hạn theo thời gian hiện tại.
-5. Chuyển ID, creation time, last accessed time, max inactive interval và attributes.
-6. Chuyển principal index và metadata cần thiết.
-7. Chuyển đổi serialization sang định dạng mà repository đích đọc được.
-8. Ghi vào repository đích và kiểm tra số lượng/độ toàn vẹn.
-9. Bắt kịp các thay đổi phát sinh sau snapshot.
-10. Chuyển traffic và kiểm thử cookie round-trip.
+1. Create a source snapshot at a defined checkpoint.
+2. Temporarily throttle or pause session-updating requests, or enable change capture during copying.
+3. Read sessions via the repository API or an adapter that understands the source schema.
+4. Filter out sessions already expired relative to current time.
+5. Transfer ID, creation time, last accessed time, max inactive interval, and attributes.
+6. Transfer principal indexes and required metadata.
+7. Convert serialization into the format readable by the target repository.
+8. Write to the target repository and verify counts and integrity.
+9. Catch up on changes that occurred after the snapshot.
+10. Switch traffic and test cookie round-trips.
 
-Không copy raw Redis bytes sang MongoDB hoặc raw MongoDB BSON sang Hazelcast rồi kỳ vọng repository mới tự hiểu. Dữ liệu có thể dùng serializer, wrapper, field name và cấu trúc index riêng.
+Never copy raw Redis bytes into MongoDB or raw MongoDB BSON into Hazelcast expecting the new repository to understand them. Data uses store-specific serializers, wrappers, field names, and index structures.
 
-### 8.3. Dual-read/dual-write
+### 8.3. Dual-Read/Dual-Write
 
-Trong migration không downtime, có thể dùng adapter trung gian:
+In zero-downtime migrations, an intermediate adapter can be used:
 
-- Giai đoạn đầu: store cũ là nguồn chính; ghi thêm sang store mới.
-- Backfill: copy các session đang còn hiệu lực.
-- Catch-up: xử lý các lần cập nhật/xóa kể từ snapshot.
-- Giai đoạn đọc thử: đọc store mới ở chế độ shadow và so sánh kết quả, không dùng kết quả shadow để xác thực người dùng.
-- Cutover: chuyển nguồn đọc chính sang store mới; tiếp tục ghi theo policy đã chọn.
-- Stabilize: theo dõi miss rate, lỗi serialization, TTL và độ lệch dữ liệu.
-- Retire: chỉ dừng store cũ sau thời gian rollback đã định.
+- Initial phase: old store is primary; additionally write to the new store.
+- Backfill: copy currently active sessions.
+- Catch-up: process updates/deletes since the snapshot.
+- Shadow read phase: read the new store in shadow mode and compare results without using shadow results to authenticate users.
+- Cutover: switch primary reads to the new store; continue writing per the chosen policy.
+- Stabilize: monitor miss rates, serialization errors, TTLs, and data drift.
+- Retire: decommission the old store only after the defined rollback window.
 
-Nếu có logout/invalidate trong migration, sự kiện xóa phải được truyền sang cả hai store. Nếu chỉ dual-write khi save mà bỏ qua delete/expire, session đã thu hồi có thể xuất hiện lại khi fallback hoặc rollback.
+If logout/invalidation happens during migration, deletion events must propagate to both stores. Dual-writing only on save while skipping delete/expire can allow revoked sessions to reappear on fallback or rollback.
 
-## 9. Giữ cookie và session ID tương thích
+## 9. Keeping Cookies and Session IDs Compatible
 
-Nếu muốn browser tiếp tục gửi cookie hiện có:
+If browsers should continue sending existing cookies:
 
-- Giữ cookie name, Domain, Path, Secure, HttpOnly và SameSite tương thích.
-- Giữ định dạng session ID mà resolver đích có thể đọc.
-- Chuyển session ID cùng thuộc tính và expiry.
-- Bảo đảm mọi node đã cutover đọc cùng store mới.
-- Không chạy đồng thời node cũ đọc store cũ và node mới đọc store mới nếu cùng nhận một cookie mà không có migration bridge.
+- Keep cookie name, Domain, Path, Secure, HttpOnly, and SameSite compatible.
+- Keep a session ID format readable by the target resolver.
+- Transfer session IDs along with attributes and expiry.
+- Ensure all cutover nodes read the same new store.
+- Never run old nodes reading the old store alongside new nodes reading the new store for the same cookie without a migration bridge.
 
-Nếu không thể chuyển ID hoặc serializer an toàn, expire cookie cũ và yêu cầu login lại là lựa chọn rõ ràng hơn. Không đổi cookie name để che giấu lỗi migration; cần hiểu client nào còn gửi cookie cũ và thời điểm loại bỏ nó.
+If IDs or serializers cannot be transferred safely, expiring the old cookie and requiring re-login is cleaner. Do not rename cookies to hide migration bugs; know which clients still send old cookies and when they will be retired.
 
-## 10. Serialization và thay đổi schema
+## 10. Serialization and Schema Changes
 
-Session attributes có thể chứa object Java, principal, SecurityContext hoặc DTO. Đổi backend thường kéo theo đổi serializer:
+Session attributes may contain Java objects, principals, `SecurityContext`, or DTOs. Changing backends often entails changing serializers:
 
-- Java serialization có thể phụ thuộc class name, package, serialVersionUID.
-- JSON phụ thuộc type metadata, naming strategy và module Jackson.
-- BSON có mapping riêng cho kiểu dữ liệu MongoDB.
-- Hazelcast có serializer và yêu cầu class deployment trong cluster.
+- Java serialization can depend on class names, packages, and `serialVersionUID`.
+- JSON depends on type metadata, naming strategies, and Jackson modules.
+- BSON has its own mappings for MongoDB data types.
+- Hazelcast has its own serializers and cluster class-deployment requirements.
 
-Khuyến nghị:
+Recommendations:
 
-- Chỉ lưu các thuộc tính nhỏ, ổn định và cần thiết giữa request.
-- Ưu tiên DTO có version hoặc primitive/string/UUID.
-- Không lưu entity persistence có lazy association.
-- Có converter/migration version rõ ràng.
-- Kiểm thử đọc session do version cũ ghi bằng version mới.
-- Nếu không thể chuyển đổi một thuộc tính an toàn, loại bỏ thuộc tính đó hoặc yêu cầu re-authentication theo policy.
+- Store only small, stable attributes needed across requests.
+- Prefer versioned DTOs or primitives/strings/UUIDs.
+- Never store persistence entities with lazy associations.
+- Provide explicit converter/migration versions.
+- Test reading sessions written by the old version using the new version.
+- If an attribute cannot be converted safely, drop that attribute or require re-authentication per policy.
 
-Với MongoDB extension hiện hành, cần kiểm tra converter Jackson 2/Jackson 3 theo phiên bản. Với Hazelcast extension hiện hành, dùng serialization configuration của extension và bảo đảm các member có thể giải mã object tương ứng.
+With the current MongoDB extension, check Jackson 2/Jackson 3 converters per version. With the current Hazelcast extension, use the extension's serialization configuration and ensure cluster members can decode the corresponding objects.
 
-## 11. TTL, index và session event khi chuyển store
+## 11. TTLs, Indexes, and Session Events When Switching Stores
 
-Mỗi backend có cơ chế expiry riêng:
+Each backend has its own expiry mechanics:
 
-| Backend | Cần xác minh |
+| Backend | What to Verify |
 |---|---|
-| Hazelcast | Entry TTL/max-idle, eviction, backup map và cleanup |
-| MongoDB | Expiry field, TTL index, kiểu BSON date và TTL monitor |
-| Redis | Key TTL, metadata/index liên quan và expiration event |
-| JDBC | Expiry column, cleanup job và index của bảng session |
+| Hazelcast | Entry TTL/max-idle, eviction, backup maps, and cleanup |
+| MongoDB | Expiry field, TTL index, BSON date types, and TTL monitor |
+| Redis | Key TTL, related metadata/indexes, and expiration events |
+| JDBC | Expiry column, cleanup job, and session table indexes |
 
-Không chuyển một con số timeout mà bỏ qua semantics. Ví dụ, TTL index MongoDB dọn document theo chu kỳ nền; Hazelcast entry expiration có thể dựa trên TTL/max-idle; JDBC có thể dùng job cleanup. Repository phải từ chối session hết hạn ngay cả khi backend chưa xóa vật lý.
+Do not transfer a timeout number while ignoring semantics. For example, MongoDB TTL indexes purge documents in background sweeps; Hazelcast entry expiration can rely on TTL/max-idle; JDBC can rely on a cleanup job. Repositories must reject expired sessions even before the backend physically deletes them.
 
-Session event có thể khác giữa implementation. Nếu ứng dụng dựa vào event để cập nhật active-session list, concurrency control hoặc audit, phải kiểm tra extension có phát event nào và khi nào. Không giả định mọi repository phát cùng một tập event hoặc phát event theo cùng thời điểm.
+Session events can differ across implementations. If the application relies on events to update active-session lists, concurrency control, or auditing, verify which events the extension emits and when. Never assume every repository emits the exact same events at the exact same timing.
 
-Trong migration, cần xử lý cả create, update, delete, expire và ID rotation. Chỉ copy record hiện tại mà không tái tạo index/event phụ có thể làm mất chức năng “logout all sessions”, truy vấn theo principal hoặc dashboard phiên hoạt động.
+During migration, handle creates, updates, deletes, expirations, and ID rotation. Copying only current records without rebuilding auxiliary indexes/events can break "logout all sessions", principal queries, or active-session dashboards.
 
-## 12. Kiểm thử trước và sau cutover
+## 12. Testing Before and After Cutover
 
-Kiểm thử ở cấp HTTP thay vì chỉ kiểm tra repository bean:
+Test at the HTTP layer rather than only checking repository beans:
 
-1. Request A tạo session và lưu thuộc tính test.
-2. Lấy session cookie từ response.
-3. Request B gửi cookie tới node khác và đọc lại thuộc tính.
-4. Cập nhật thuộc tính, kết thúc response và xác minh request C đọc giá trị mới.
-5. Kiểm tra last access time và inactivity timeout.
-6. Logout/invalidate và xác minh ID cũ không khôi phục session.
-7. Thử request với session hết hạn.
-8. Khởi động lại một application node và xác minh session vẫn dùng được.
-9. Với Hazelcast, loại một member theo kịch bản test và kiểm tra backup/failover.
-10. Với MongoDB, thử primary failover, index TTL và lỗi kết nối.
-11. Với migration, replay cookie được tạo trước cutover và xác minh hành vi theo kế hoạch.
+1. Request A creates a session and stores a test attribute.
+2. Capture the session cookie from the response.
+3. Request B sends the cookie to another node and reads the attribute back.
+4. Update the attribute, finish the response, and verify Request C reads the new value.
+5. Verify last access time and inactivity timeout.
+6. Logout/invalidate and verify the old ID does not restore the session.
+7. Send a request with an expired session.
+8. Restart an application node and verify sessions remain usable.
+9. For Hazelcast, remove a member in a test scenario and test backup/failover.
+10. For MongoDB, test primary failover, TTL indexes, and connection failures.
+11. For migrations, replay cookies created before cutover and verify planned behavior.
 
-Kiểm thử thêm:
+Additional tests:
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected Result |
 |---|---|
-| Session được tạo trên node A | Node B đọc được cùng thuộc tính |
-| Session được cập nhật | Request kế tiếp thấy giá trị mới |
-| Session đã logout | Cookie cũ không khôi phục phiên |
-| Session quá hạn | Repository từ chối phiên dù record chưa bị cleanup vật lý |
-| Attribute không deserialize được | Có lỗi quan sát được hoặc policy loại bỏ phiên; không xác thực bằng dữ liệu thiếu |
-| Backend tạm mất kết nối | Hành vi lỗi phù hợp policy, không âm thầm tạo session giả |
-| Hai implementation cùng classpath | Ứng dụng vẫn dùng repository đã chỉ định rõ |
-| Rollback về store cũ | Các thay đổi mới hơn cutover không bị mất hoặc rollback có kế hoạch re-login |
+| Session created on node A | Node B reads the same attributes |
+| Session updated | Subsequent request sees the new value |
+| Logged-out session | Old cookie does not restore the session |
+| Expired session | Repository rejects the session even if not physically purged |
+| Undeserializable attribute | Observable error or policy-based rejection; never authenticate on partial data |
+| Temporary backend outage | Error handling follows policy, never silently creates fake sessions |
+| Two implementations on classpath | Application uses only the explicitly designated repository |
+| Rollback to old store | Post-cutover updates are not lost or rollback plans re-login |
 
-## 13. Rollback và ranh giới an toàn
+## 13. Rollback and Safety Boundaries
 
-Rollback không đơn giản là đổi property về store cũ. Sau cutover, session có thể đã được tạo, cập nhật, logout hoặc rotate chỉ trong store mới.
+Rollback is not simply flipping a property back to the old store. After cutover, sessions may have been created, updated, logged out, or rotated solely in the new store.
 
-Trước khi migration, quyết định:
+Before migrating, decide:
 
-- Có tiếp tục dual-write trong cửa sổ rollback không?
-- Có cơ chế reverse sync từ store mới về store cũ không?
-- Nếu reverse sync thất bại, có chấp nhận logout toàn bộ không?
-- Cookie/session ID có còn tương thích với store cũ không?
-- Có thể khôi phục index, TTL và event metadata không?
+- Will dual-writes continue throughout the rollback window?
+- Is there a reverse-sync mechanism from the new store back to the old store?
+- If reverse sync fails, is a full logout acceptable?
+- Are cookies/session IDs still compatible with the old store?
+- Can indexes, TTLs, and event metadata be restored?
 
-Nếu không có reverse sync đáng tin cậy, rollback nên đi kèm expire cookie và yêu cầu đăng nhập lại. Tránh đưa store cũ trở lại phục vụ các ID có thể đã bị thu hồi hoặc thay đổi sau cutover.
+Without reliable reverse sync, rollback should include expiring cookies and requiring re-login. Avoid returning the old store to service with IDs that may have been revoked or altered after cutover.
 
-## 14. Các lỗi thường gặp
+## 14. Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution Direction |
 |---|---|---|
-| Boot khởi động nhưng dùng Redis thay vì Hazelcast | Auto-configuration chọn store khác do dependency/classpath hoặc version | Kiểm tra dependency tree và cấu hình repository tường minh |
-| Hazelcast cluster có session nhưng node khác không đọc được | Khác cluster name, map config, serializer hoặc member classpath | Đồng nhất cấu hình và kiểm tra serialization liên node |
-| Hazelcast mất session sau restart toàn cluster | Chỉ dùng IMap in-memory, chưa cấu hình durability phù hợp | Thiết kế persistence/backup hoặc chấp nhận re-login |
-| Mongo document còn nhưng session đã hết hạn | TTL monitor chưa xóa document ngay | Repository phải kiểm tra expiry; xác minh TTL index |
-| Mongo không dọn session | TTL index sai field/kiểu dữ liệu hoặc chưa được tạo | Kiểm tra index và BSON date |
-| Mongo session không deserialize sau nâng cấp | Package/converter/Jackson version thay đổi | Theo migration guide và kiểm thử dữ liệu cũ |
-| Sau đổi store mọi người bị logout | Store mới không có dữ liệu hoặc cookie ID không khớp | Backfill/cutover theo kế hoạch hoặc expire cookie có chủ đích |
-| Logout ở store cũ nhưng phiên còn trong store mới | Delete event không được đồng bộ trong dual-write | Đồng bộ invalidate/delete và replay các sự kiện |
-| Chỉ một node mất session | Node dùng backend, namespace hoặc serializer khác | So sánh cấu hình runtime giữa các instance |
-| Principal session lookup không hoạt động | Thiếu index hoặc repository không hỗ trợ principal index | Tạo index/cấu hình hỗ trợ và kiểm thử truy vấn |
+| Boot starts using Redis instead of Hazelcast | Auto-configuration picks another store due to classpath dependencies or version | Inspect dependency tree and configure the repository explicitly |
+| Hazelcast cluster has session but another node cannot read it | Different cluster name, map config, serializer, or member classpath | Align configs and test cross-node serialization |
+| Hazelcast loses sessions after full cluster restart | Using in-memory `IMap` only without proper durability config | Design persistence/backups or accept re-login |
+| Mongo document remains after session expired | TTL monitor has not swept the document yet | Repository must check expiry; verify TTL index |
+| Mongo fails to purge sessions | TTL index on wrong field/data type or not created | Verify index and BSON date field |
+| Mongo sessions fail to deserialize after upgrade | Package/converter/Jackson version changed | Follow migration guide and test old data |
+| Everyone logged out after store switch | New store lacks data or mismatched cookie IDs | Planned backfill/cutover or intentional cookie expiration |
+| Logged out in old store yet session persists in new store | Delete events unsynchronized during dual-write | Synchronize invalidate/delete and replay events |
+| Only one node loses sessions | Node uses a different backend, namespace, or serializer | Compare runtime configs across instances |
+| Principal session lookup fails | Missing index or repository lacks principal index support | Create supporting index/config and test queries |
 
-## 15. Checklist chọn extension và thay đổi persistence
+## 15. Checklist for Choosing Extensions and Changing Persistence
 
-- [ ] Xác định Servlet hay WebFlux và repository interface tương ứng.
-- [ ] Kiểm tra extension Hazelcast/MongoDB có tương thích với Spring Boot, Spring Session và Java version.
-- [ ] Phân biệt module chính thức với community extension và artifact cũ đã đổi namespace.
-- [ ] Chỉ đưa implementation cần thiết vào classpath.
-- [ ] Cấu hình đúng cluster/map/serialization của Hazelcast hoặc database/collection/converter/index của MongoDB.
-- [ ] Xác minh TTL và cleanup theo semantics backend.
-- [ ] Đặt cookie name, Domain, Path và session ID policy rõ ràng.
-- [ ] Chọn re-login, backfill hay dual-read/write trước khi cutover.
-- [ ] Đồng bộ cả save, delete, expire và ID rotation trong migration.
-- [ ] Có phương án xử lý serialization/schema cũ.
-- [ ] Kiểm thử request round-trip qua nhiều node và backend failover.
-- [ ] Có rollback plan; nếu không thể đồng bộ ngược, chuẩn bị expire cookie và re-authentication.
+- [ ] Determine Servlet vs. WebFlux and the matching repository interface.
+- [ ] Verify the Hazelcast/MongoDB extension is compatible with Spring Boot, Spring Session, and Java versions.
+- [ ] Distinguish official modules from community extensions and old artifacts that changed namespaces.
+- [ ] Include only the needed implementation on the classpath.
+- [ ] Properly configure Hazelcast cluster/map/serialization or MongoDB database/collection/converter/indexes.
+- [ ] Verify TTLs and cleanup per backend semantics.
+- [ ] Define cookie name, Domain, Path, and session ID policies clearly.
+- [ ] Choose re-login, backfill, or dual-read/write before cutover.
+- [ ] Synchronize saves, deletes, expirations, and ID rotation during migration.
+- [ ] Have a plan for legacy serialization/schemas.
+- [ ] Test request round-trips across multiple nodes and backend failover.
+- [ ] Prepare a rollback plan; if reverse sync is impossible, prepare cookie expiration and re-authentication.
 
-## 16. Tài liệu tham khảo
+## 16. References
 
-- [Spring Session Reference và danh sách community extensions](https://docs.spring.io/spring-session/reference/index.html)
+- [Spring Session Reference and community extensions list](https://docs.spring.io/spring-session/reference/index.html)
 - [Spring Boot: Spring Session auto-configuration](https://docs.spring.io/spring-boot/reference/web/spring-session.html)
-- [Hazelcast Spring Session extension và hướng dẫn migration 3.x sang 4.x](https://github.com/hazelcast/hazelcast-spring-session)
-- [MongoDB Spring Session extension và migration package/converter](https://github.com/mongodb/mongo-spring-session)
+- [Hazelcast Spring Session extension and 3.x to 4.x migration guide](https://github.com/hazelcast/hazelcast-spring-session)
+- [MongoDB Spring Session extension and package/converter migration](https://github.com/mongodb/mongo-spring-session)
 
-Hazelcast và MongoDB mở rộng lựa chọn repository cho Spring Session, nhưng mỗi backend có yêu cầu riêng về cluster, durability, serialization, index và expiry. Khi thay đổi đơn vị duy trì, hãy xác định rõ repository đích, version compatibility, cookie/session ID, dữ liệu thuộc tính và sự kiện xóa. Nếu cần giữ phiên, di chuyển bằng quy trình backfill/catch-up có kiểm thử; nếu không thể chứng minh dữ liệu và semantics tương thích, expire cookie và yêu cầu đăng nhập lại là phương án an toàn hơn việc để session ID cũ trỏ tới một kho trống hoặc sai định dạng.
+Hazelcast and MongoDB expand repository options for Spring Session, yet each backend imposes its own requirements on clustering, durability, serialization, indexing, and expiry. When changing the persistence unit, clearly identify the target repository, version compatibility, cookies/session IDs, attribute data, and deletion events. If sessions must be preserved, migrate via a tested backfill/catch-up process; if data and semantic compatibility cannot be proven, expiring cookies and requiring re-login is safer than letting old session IDs point to an empty or misformatted store.

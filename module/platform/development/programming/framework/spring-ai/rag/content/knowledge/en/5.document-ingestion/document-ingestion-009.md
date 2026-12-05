@@ -1,28 +1,28 @@
-# Giới hạn kích thước, nguồn truy cập và tài liệu không đọc được
+# Size Limits, Access Sources, and Unreadable Documents
 
-Pipeline nạp tài liệu của ứng dụng Retrieval-Augmented Generation (RAG) phải xử lý dữ liệu đến từ nhiều nguồn: người dùng tải lên, kho lưu trữ nội bộ, hệ thống quản lý tài liệu hoặc dịch vụ bên ngoài. Không phải file nào cũng an toàn, hợp lệ hoặc có thể trích xuất thành văn bản. Một file rất lớn có thể làm cạn bộ nhớ; một URL do người dùng cung cấp có thể dẫn tới dịch vụ nội bộ; một PDF bị hỏng hoặc mã hóa có thể khiến parser thất bại.
+The document ingestion pipeline of a Retrieval-Augmented Generation (RAG) application must handle data arriving from diverse sources: user uploads, internal repositories, document management systems, or external services. Not every file is safe, valid, or extractable as text. A massive file can exhaust memory; a user-supplied URL can point to an internal service; a corrupted or encrypted PDF can cause the parser to fail.
 
-Với ứng dụng Spring AI, `DocumentReader` và các reader cụ thể giúp chuyển nguồn dữ liệu thành `Document` để tiếp tục chunking, embedding và lưu vào vector store. Reader chỉ là một phần của pipeline. Ứng dụng cần kiểm soát kích thước, loại nội dung, quyền truy cập, thời gian xử lý và cách phục hồi lỗi trước khi chấp nhận tài liệu vào chỉ mục. Mục tiêu là bảo đảm mỗi tài liệu được xử lý trong giới hạn tài nguyên, đúng phạm vi truy cập và có trạng thái rõ ràng khi không thể đọc.
+In Spring AI applications, `DocumentReader` and specific readers convert data sources into `Document` objects for downstream chunking, embedding, and vector store persistence. Readers are only one part of the pipeline. The application must enforce limits on size, content type, access permissions, processing time, and failure recovery before admitting documents into the index. The goal is to ensure every document is processed within resource bounds, within proper access scopes, and with an explicit status when it cannot be read.
 
-## 1. Những giới hạn cần kiểm soát
+## 1. Limits That Must Be Controlled
 
-Không nên chỉ đặt một giới hạn kích thước cho file tải lên rồi xem đó là đủ. Một tài liệu đi qua nhiều tầng, mỗi tầng tiêu thụ loại tài nguyên khác nhau:
+Do not set a single upload file size limit and consider it sufficient. A document passes through multiple layers, each consuming a different kind of resource:
 
-| Tầng | Giới hạn cần xem xét | Rủi ro khi không kiểm soát |
+| Layer | Limits to Consider | Risks Without Control |
 |---|---|---|
-| HTTP upload | Kích thước request và từng file | Request lớn chiếm băng thông, heap hoặc dung lượng tạm |
-| Lưu trữ đầu vào | Dung lượng theo tenant, người dùng và thời gian lưu | Kho lưu trữ đầy hoặc bị lạm dụng |
-| Định dạng và giải nén | Loại file, kích thước sau giải nén, số entry | File giả mạo, archive bomb hoặc payload không mong muốn |
-| Parser/OCR | Số trang, thời gian, bộ nhớ, số ký tự và số ảnh | Parser chạy quá lâu, tiêu thụ CPU/RAM hoặc tạo đầu ra khổng lồ |
-| Chunking | Kích thước chunk, tổng số chunk và overlap | Số lượng vector tăng đột biến |
-| Embedding | Batch size, token, giới hạn provider và số request đồng thời | Timeout, throttling và chi phí tăng |
-| Vector store | Kích thước batch, metadata và dung lượng index | Ghi thất bại, tăng độ trễ hoặc cạn lưu trữ |
+| HTTP upload | Request size and per-file size | Large requests exhaust bandwidth, heap, or temporary disk |
+| Intake storage | Capacity per tenant, user, and retention period | Storage fills up or gets abused |
+| Format and extraction | File type, decompressed size, entry count | Spoofed files, archive bombs, or unwanted payloads |
+| Parser/OCR | Page count, runtime, memory, character count, and image count | Parser stalls, exhausts CPU/RAM, or generates huge output |
+| Chunking | Chunk size, total chunk count, and overlap | Sudden spike in vector counts |
+| Embedding | Batch size, tokens, provider limits, and concurrent requests | Timeouts, throttling, and rising costs |
+| Vector store | Batch size, metadata size, and index capacity | Write failures, higher latency, or storage exhaustion |
 
-Các giới hạn nên được cấu hình theo loại tài liệu và mục đích sử dụng. Ví dụ, một PDF báo cáo 300 trang có thể hợp lệ trong quy trình xử lý nền, trong khi endpoint đồng bộ cần phản hồi nhanh có thể chỉ chấp nhận file nhỏ hơn. Hãy phân biệt giới hạn kỹ thuật, hạn mức sản phẩm và giới hạn của nhà cung cấp model.
+Limits should be configured by document type and use case. For instance, a 300-page report PDF may be valid in a background batch pipeline, whereas a synchronous endpoint expecting fast responses may accept only smaller files. Distinguish technical limits, product quotas, and model provider limits.
 
-## 2. Giới hạn upload trong Spring Boot
+## 2. Upload Limits in Spring Boot
 
-Với ứng dụng nhận multipart upload, Spring Boot cho phép đặt giới hạn request và file trong cấu hình:
+For applications accepting multipart uploads, Spring Boot lets you configure request and file limits:
 
 ```yaml
 spring:
@@ -33,26 +33,26 @@ spring:
       file-size-threshold: 1MB
 ```
 
-`max-file-size` giới hạn kích thước một file; `max-request-size` giới hạn tổng request multipart. `file-size-threshold` xác định ngưỡng để dữ liệu multipart được ghi ra vùng lưu trữ tạm thay vì giữ toàn bộ trong bộ nhớ. Các giá trị trên chỉ là ví dụ khởi đầu, cần điều chỉnh theo tài nguyên triển khai và yêu cầu nghiệp vụ.
+`max-file-size` bounds a single file's size; `max-request-size` bounds the total multipart request. `file-size-threshold` sets the threshold at which multipart data is flushed to temporary disk storage instead of held entirely in memory. These values are only starting examples and must be tuned to deployment resources and business requirements.
 
-Giới hạn tại Spring Boot cần đồng bộ với reverse proxy, API gateway, load balancer và servlet container. Nếu proxy giới hạn thấp hơn, request có thể bị từ chối trước khi tới ứng dụng. Nếu proxy cho phép request lớn hơn nhiều so với ứng dụng, hệ thống vẫn phải xử lý lỗi từ tầng ứng dụng một cách rõ ràng.
+Spring Boot limits must align with reverse proxies, API gateways, load balancers, and servlet containers. If a proxy has a lower limit, requests will be rejected before reaching the application. If a proxy allows much larger requests than the application, the system must still handle application-layer errors cleanly.
 
-Không nên đọc toàn bộ file lớn vào một `byte[]` chỉ để kiểm tra hoặc chuyển tiếp. Hãy xử lý theo stream, ghi vào vùng staging có quota, tính checksum trong lúc đọc và xóa file tạm khi kết thúc hoặc thất bại. Tên file do client gửi lên chỉ nên dùng làm thông tin hiển thị đã làm sạch; không ghép trực tiếp tên đó vào đường dẫn lưu trữ.
+Do not read entire large files into a `byte[]` just to inspect or forward them. Stream the data, write to a quota-bound staging area, compute checksums while streaming, and clean up temporary files upon completion or failure. Client-supplied filenames should be used solely as sanitized display names; never concatenate them directly into storage paths.
 
-## 3. Xác minh loại file và nội dung đầu vào
+## 3. Verifying File Types and Input Content
 
-Tên mở rộng và HTTP `Content-Type` do client gửi không đủ để xác định định dạng thực. Một file có tên `report.pdf` vẫn có thể chứa nội dung khác. Cần kết hợp:
+Client-provided filename extensions and HTTP `Content-Type` headers are insufficient to determine true format. A file named `report.pdf` can still hold completely different contents. Combine:
 
-- Allowlist các định dạng nghiệp vụ chấp nhận, ví dụ PDF, DOCX, TXT hoặc HTML.
-- Kiểm tra kích thước thực tế khi đọc stream, kể cả khi client khai báo `Content-Length`.
-- Kiểm tra chữ ký file (magic bytes) hoặc dùng thư viện nhận diện định dạng như Apache Tika.
-- Từ chối file rỗng, file không hợp lệ và định dạng không được hỗ trợ.
-- Quét malware theo chính sách của môi trường trước khi parser xử lý.
-- Với archive hoặc định dạng có thể giải nén, giới hạn tổng dung lượng sau giải nén, số entry và độ sâu lồng nhau.
+- An allowlist of accepted business formats, e.g., PDF, DOCX, TXT, or HTML.
+- Actual byte counting while reading the stream, even if the client declares `Content-Length`.
+- File signature checks (magic bytes) or a format-detection library such as Apache Tika.
+- Rejecting empty files, invalid files, and unsupported formats.
+- Malware scanning per environment policy before parsers run.
+- For archives or compressed formats, limiting total decompressed size, entry count, and nesting depth.
 
-Không nên chỉ dựa vào đuôi file để chọn `DocumentReader`. Sau khi xác định định dạng, chọn reader tương ứng và kiểm tra kết quả trích xuất. Ví dụ, PDF có thể dùng PDF reader, DOCX dùng reader hỗ trợ Office, còn văn bản thuần có thể được đọc bằng reader đơn giản. Với file scan hoặc ảnh, cần OCR thay vì kỳ vọng parser text thông thường sẽ đọc được.
+Do not rely solely on file extensions to pick a `DocumentReader`. After identifying the true format, select the matching reader and inspect extraction output. For example, PDFs can use a PDF reader, DOCX files can use an Office-capable reader, and plain text can use a simple reader. For scans or images, run OCR rather than expecting a regular text parser to read them.
 
-Một bước kiểm tra đầu vào ở mức ứng dụng có thể được tổ chức như sau:
+An application-level input validation step can be structured as follows:
 
 ```java
 public record AcceptedUpload(
@@ -96,172 +96,172 @@ public AcceptedUpload validateUpload(MultipartFile file) throws IOException {
 }
 ```
 
-Đây là ví dụ minh họa ranh giới kiểm tra, giả định ứng dụng đã cấu hình `tika`, `sanitizeDisplayName` và `calculateSha256`. Trong mã thực tế, nên tính checksum ngay trong lần stream đầu tiên hoặc lưu staging file rồi xử lý lại từ file đó; tránh mở nhiều stream không cần thiết. `MultipartFile.getSize()` cũng không thay thế kiểm tra số byte thực đọc. Nếu cần bảo đảm giới hạn trong lúc stream, bộ sao chép phải dừng ngay khi vượt `maxBytes`.
+This example illustrates a validation boundary assuming the application has configured `tika`, `sanitizeDisplayName`, and `calculateSha256`. In production code, compute the checksum during the first stream pass or save to staging and read from that file; avoid opening redundant streams. Nor does `MultipartFile.getSize()` replace counting actual bytes read. If strict streaming enforcement is required, the copy routine must abort immediately once `maxBytes` is exceeded.
 
-## 4. Kiểm soát nguồn truy cập
+## 4. Controlling Access Sources
 
-Nguồn dữ liệu không chỉ là file upload. Ứng dụng RAG có thể lấy tài liệu từ object storage, hệ thống quản lý nội dung, API nội bộ, website hoặc connector. Mỗi nguồn có mô hình xác thực và ranh giới tin cậy riêng.
+Data sources are not limited to file uploads. A RAG application may fetch documents from object storage, content management systems, internal APIs, websites, or connectors. Each source carries its own authentication model and trust boundary.
 
-### 4.1. Nguồn nội bộ và kho lưu trữ
+### 4.1. Internal Sources and Repositories
 
-Với nguồn nội bộ, ưu tiên dùng định danh tài liệu hoặc object key do hệ thống quản lý thay vì nhận đường dẫn filesystem tùy ý. Service nạp dữ liệu cần xác minh:
+For internal sources, prefer system-managed document IDs or object keys rather than accepting arbitrary filesystem paths. The ingestion service must verify:
 
-- Người yêu cầu có quyền đọc tài liệu nguồn.
-- Tài liệu thuộc tenant hoặc phạm vi dữ liệu nào.
-- Phiên bản nguồn và trạng thái hiệu lực của tài liệu.
-- Credential dùng để truy cập nguồn được lấy từ secret store hoặc identity context đáng tin cậy.
-- URI hoặc object key được ánh xạ tới vùng lưu trữ đã được cho phép.
+- The requester has permission to read the source document.
+- Which tenant or data scope the document belongs to.
+- The document's source version and active status.
+- Credentials used to access the source come from a secret store or trusted identity context.
+- URIs or object keys map strictly into an approved storage area.
 
-Không cho phép client truyền một đường dẫn filesystem tùy ý rồi dùng `FileSystemResource` để đọc. Cách đó có thể dẫn tới path traversal hoặc đọc file cấu hình, secret và dữ liệu của hệ điều hành. Hãy ánh xạ ID tài liệu sang object key sau khi kiểm tra quyền và bảo đảm thao tác nằm trong namespace được cấp phép.
+Never allow clients to pass an arbitrary filesystem path and read it with `FileSystemResource`. That can lead to path traversal or reading config files, secrets, and OS data. Map document IDs to object keys only after authorization checks and ensure operations stay within the permitted namespace.
 
-### 4.2. URL bên ngoài và nguy cơ SSRF
+### 4.2. External URLs and SSRF Risks
 
-Nếu ứng dụng cho phép người dùng gửi URL để nạp tài liệu, endpoint đó trở thành điểm có thể bị khai thác Server-Side Request Forgery (SSRF). Kẻ tấn công có thể thử yêu cầu ứng dụng truy cập loopback, địa chỉ private, metadata endpoint của cloud, cổng quản trị hoặc dịch vụ chỉ có thể truy cập từ mạng nội bộ.
+If an application lets users submit URLs for document ingestion, that endpoint becomes a potential Server-Side Request Forgery (SSRF) vector. Attackers may try to trick the application into accessing loopback addresses, private IPs, cloud metadata endpoints, admin ports, or internal-only services.
 
-Các biện pháp cần kết hợp:
+Combine these protections:
 
-- Chỉ cho phép scheme cần thiết, thường là `https`; từ chối `file:`, `ftp:`, `jar:` và scheme không dự kiến.
-- Dùng allowlist hostname hoặc danh sách domain đã được quản trị khi nghiệp vụ cho phép.
-- Resolve DNS và chặn địa chỉ loopback, private, link-local, multicast, unspecified và các dải địa chỉ nhạy cảm; kiểm tra lại sau redirect và khi kết nối thực tế.
-- Tắt redirect tự động hoặc giới hạn redirect; xác minh lại hostname và địa chỉ đích ở từng bước.
-- Giới hạn connect timeout, response timeout, số byte tải về và số lần redirect.
-- Dùng egress proxy hoặc network policy để chặn truy cập tới mạng nội bộ và metadata service.
-- Không chuyển tiếp cookie, bearer token hoặc credential của người dùng tới domain khác.
+- Allow only necessary schemes, typically `https`; reject `file:`, `ftp:`, `jar:`, and unexpected schemes.
+- Enforce a managed hostname allowlist or domain list when business requirements allow.
+- Resolve DNS and block loopback, private, link-local, multicast, unspecified, and sensitive IP ranges; re-check after redirects and at actual connection time.
+- Disable automatic redirects or cap redirect hops; re-verify hostname and target IP at every hop.
+- Enforce connect timeouts, response timeouts, maximum downloaded bytes, and redirect limits.
+- Use an egress proxy or network policy to block access to internal networks and metadata services.
+- Never forward cookies, bearer tokens, or user credentials to another domain on redirect.
 
-Chỉ kiểm tra chuỗi URL hoặc hostname trước khi gọi HTTP client là chưa đủ, vì DNS có thể thay đổi giữa lúc kiểm tra và lúc kết nối (DNS rebinding). Chính sách mạng ở tầng egress là lớp bảo vệ quan trọng. Không dùng `new URL(userInput).openStream()` hoặc một HTTP client có redirect mặc định để tải mọi URL tùy ý.
+Validating the URL string or hostname before invoking the HTTP client is not enough, because DNS can change between validation and connection (DNS rebinding). Egress-level network policy is a crucial layer of defense. Never use `new URL(userInput).openStream()` or an HTTP client with default redirects to fetch arbitrary URLs.
 
-### 4.3. Credential và phạm vi tenant
+### 4.3. Credentials and Tenant Scope
 
-Khi kết nối nguồn cần xác thực, dùng credential riêng cho service hoặc token được cấp đúng audience và scope. Không lưu access token trong metadata của `Document`, nội dung chunk hoặc log. Nếu nguồn có dữ liệu nhiều tenant, phải xác định tenant từ identity đã xác thực và áp dụng filter ở tầng truy xuất; không lấy tenant ID do client tự gửi làm bằng chứng quyền truy cập.
+When connecting to authenticated sources, use dedicated service credentials or tokens scoped to the exact audience and permissions needed. Never store access tokens in `Document` metadata, chunk content, or logs. If a source holds multi-tenant data, derive the tenant from the authenticated identity and enforce filters at the retrieval layer; never treat a client-supplied tenant ID as proof of access.
 
-## 5. Giới hạn khi đọc và xử lý tài liệu
+## 5. Limits When Reading and Processing Documents
 
-Sau khi nhận file hợp lệ, parser vẫn có thể tiêu thụ tài nguyên vượt dự kiến. Cần đặt giới hạn riêng cho từng bước:
+Even after receiving a valid file, parsers can consume unexpected resources. Set limits for each processing stage:
 
-| Bước | Ví dụ giới hạn |
+| Stage | Example Limits |
 |---|---|
-| PDF parser | Số trang tối đa, thời gian parse, bộ nhớ và số ảnh cần xử lý |
-| Office/archive | Số entry, kích thước giải nén, độ sâu archive và tổng thời gian |
-| OCR | Số trang OCR đồng thời, độ phân giải render, timeout và tổng số pixel |
-| Text extraction | Số ký tự đầu ra, số block và tỷ lệ nội dung rỗng |
-| Chunking | Số chunk tối đa trên tài liệu, token tối đa mỗi chunk và overlap |
-| Embedding | Batch size, token mỗi batch, concurrency và retry budget |
-| Vector store | Kích thước batch, thời gian ghi và số lần retry |
+| PDF parser | Maximum page count, parse timeout, memory, and image count to process |
+| Office/archive | Entry count, decompressed size, archive nesting depth, and total duration |
+| OCR | Concurrent OCR pages, render DPI, timeout, and total pixel count |
+| Text extraction | Output character count, block count, and empty-content ratio |
+| Chunking | Max chunks per document, max tokens per chunk, and overlap |
+| Embedding | Batch size, tokens per batch, concurrency, and retry budget |
+| Vector store | Batch size, write timeout, and retry count |
 
-Các con số cụ thể phụ thuộc tài nguyên và dịch vụ. Một giới hạn trang cố định có thể phù hợp với hợp đồng PDF, nhưng không thay thế giới hạn thời gian và bộ nhớ vì có trang chứa ảnh độ phân giải rất cao. Với parser không có khả năng đặt timeout nội bộ, chạy xử lý trong worker hoặc process/container có giới hạn CPU, memory và thời gian.
+Exact numbers depend on infrastructure and SLAs. A fixed page limit may work for PDF contracts, yet it does not replace time and memory limits because a single page can contain ultra-high-resolution images. For parsers without built-in timeouts, run processing inside workers or processes/containers with enforced CPU, memory, and runtime caps.
 
-Nên giới hạn số tác vụ parse đồng thời. Nếu nhiều người tải lên cùng lúc, mỗi file riêng lẻ có thể nằm trong giới hạn nhưng tổng số tác vụ vẫn làm cạn CPU, heap hoặc dung lượng tạm. Dùng bounded queue, semaphore hoặc worker pool có giới hạn; từ chối hoặc trì hoãn tác vụ khi hàng đợi đầy.
+Limit concurrent parsing tasks. If many users upload simultaneously, each individual file might stay under limits while aggregate tasks still exhaust CPU, heap, or temporary disk. Use bounded queues, semaphores, or capped worker pools; reject or defer tasks when the queue is full.
 
-## 6. Phân loại tài liệu không đọc được
+## 6. Classifying Unreadable Documents
 
-“Không đọc được” có nhiều nguyên nhân và mỗi loại cần cách xử lý khác nhau. Không nên gom tất cả thành một lỗi chung hoặc âm thầm bỏ qua trang lỗi.
+"Unreadable" has multiple root causes, and each requires a different response. Do not lump them all into one generic error or silently skip failing pages.
 
-| Nhóm lỗi | Dấu hiệu | Cách xử lý |
+| Error Category | Symptoms | Handling Strategy |
 |---|---|---|
-| File hỏng | Parser báo lỗi cấu trúc, EOF bất thường hoặc không mở được | Đánh dấu thất bại; cho phép tải lại hoặc yêu cầu bản mới |
-| Định dạng không hỗ trợ | MIME/định dạng không nằm trong allowlist | Từ chối sớm và trả lý do rõ ràng |
-| File mã hóa/mật khẩu | Parser yêu cầu password hoặc không giải mã được | Yêu cầu người dùng cung cấp qua kênh an toàn hoặc từ chối theo chính sách |
-| PDF scan | Không có text layer hoặc kết quả text gần như rỗng | Chuyển sang OCR nếu được hỗ trợ |
-| OCR chất lượng thấp | Nhiều ký tự lỗi, confidence thấp hoặc thiếu dấu | Đánh dấu cần kiểm tra, thử tiền xử lý hoặc yêu cầu bản tốt hơn |
-| Tài liệu quá lớn | Vượt giới hạn byte, trang, ký tự hoặc thời gian | Từ chối hoặc chuyển sang quy trình batch có quota cao hơn |
-| Nguồn không truy cập được | 401/403, 404, timeout, DNS hoặc lỗi mạng | Kiểm tra quyền, trạng thái nguồn; retry có điều kiện |
-| Trích xuất một phần | Một số trang đọc được, một số trang lỗi | Ghi nhận trang thành công/thất bại và áp dụng chính sách partial ingestion |
-| Nội dung rỗng hoặc không hữu ích | Chỉ có header/footer, ký tự rác hoặc text quá ít | Không lập chỉ mục; đưa vào hàng đợi kiểm tra |
+| Corrupted file | Parser reports structural error, unexpected EOF, or cannot open | Mark failed; allow re-upload or request a clean copy |
+| Unsupported format | MIME/format not on the allowlist | Reject early with a clear reason |
+| Encrypted/password file | Parser requests a password or fails decryption | Prompt user via a secure channel or reject per policy |
+| Scanned PDF | No text layer or nearly empty extracted text | Route to OCR if supported |
+| Low-quality OCR | Many garbled chars, low confidence, or missing diacritics | Flag for review, retry preprocessing, or request a better scan |
+| Oversized document | Exceeds byte, page, character, or time limits | Reject or route to a higher-quota batch workflow |
+| Unreachable source | 401/403, 404, timeout, DNS, or network failure | Verify permissions and source status; retry conditionally |
+| Partial extraction | Some pages succeed while others fail | Record succeeded/failed pages and apply partial ingestion policy |
+| Empty or useless content | Only headers/footers, garbage chars, or too little text | Do not index; route to inspection queue |
 
-Tài liệu mã hóa không đồng nghĩa với tài liệu bị hỏng. Nếu nghiệp vụ cho phép xử lý file có mật khẩu, cần có quy trình nhận password an toàn, không ghi password vào log và xóa khỏi bộ nhớ sau khi sử dụng. Không thử dò hoặc phá mật khẩu tài liệu.
+An encrypted document is not the same as a corrupted document. If business rules permit password-protected files, provide a secure mechanism to supply passwords, never log passwords, and clear them from memory after use. Never attempt to brute-force or crack document passwords.
 
-## 7. Trạng thái xử lý và phục hồi lỗi
+## 7. Processing States and Failure Recovery
 
-Nên quản lý trạng thái theo tài liệu và, khi cần, theo từng trang hoặc từng giai đoạn. Một state machine đơn giản:
+Manage state per document and, when needed, per page or stage. A simple state machine:
 
 ```mermaid
 stateDiagram-v2
     [*] --> RECEIVED
     RECEIVED --> VALIDATING
-    VALIDATING --> REJECTED: Không hợp lệ hoặc vượt quota
-    VALIDATING --> STAGED: Đầu vào được chấp nhận
+    VALIDATING --> REJECTED: Invalid or exceeds quota
+    VALIDATING --> STAGED: Input accepted
     STAGED --> EXTRACTING
-    EXTRACTING --> EXTRACTED: Đọc đủ nội dung
-    EXTRACTING --> PARTIAL: Một phần trang thất bại
-    EXTRACTING --> RETRY_WAIT: Lỗi tạm thời
-    EXTRACTING --> UNREADABLE: Lỗi không thể phục hồi
-    RETRY_WAIT --> EXTRACTING: Còn retry budget
+    EXTRACTING --> EXTRACTED: Full content read
+    EXTRACTING --> PARTIAL: Some pages failed
+    EXTRACTING --> RETRY_WAIT: Transient error
+    EXTRACTING --> UNREADABLE: Unrecoverable error
+    RETRY_WAIT --> EXTRACTING: Retry budget remaining
     EXTRACTED --> CHUNKING
-    PARTIAL --> REVIEW: Cần chính sách xử lý một phần
+    PARTIAL --> REVIEW: Requires partial handling policy
     CHUNKING --> EMBEDDING
     EMBEDDING --> INDEXING
     INDEXING --> INDEXED
-    REVIEW --> INDEXED: Được chấp nhận theo chính sách
-    REVIEW --> REJECTED: Không đạt yêu cầu
+    REVIEW --> INDEXED: Approved by policy
+    REVIEW --> REJECTED: Failed requirements
 ```
 
-Có thể bổ sung trạng thái `CANCELLED`, `QUARANTINED` hoặc `DELETED` tùy vòng đời. Mỗi lần chuyển trạng thái nên ghi thời điểm, mã lỗi, bước lỗi, số lần thử và correlation ID. Tránh ghi nội dung nhạy cảm vào trường lỗi.
+You can add states like `CANCELLED`, `QUARANTINED`, or `DELETED` depending on lifecycle needs. Every state transition should record timestamp, error code, failing stage, attempt count, and correlation ID. Avoid recording sensitive content in error fields.
 
-### Retry có điều kiện
+### Conditional Retries
 
-Retry phù hợp với lỗi tạm thời như timeout mạng, HTTP 429, một số lỗi 5xx hoặc provider embedding tạm thời không khả dụng. Retry không giải quyết file hỏng, định dạng không hỗ trợ, sai quyền hoặc tài liệu bị khóa. Dùng exponential backoff có jitter, giới hạn số lần thử và tổng thời gian; tôn trọng `Retry-After` khi provider trả về.
+Retries fit transient failures such as network timeouts, HTTP 429, certain 5xx errors, or temporary embedding provider unavailability. Retries do not fix corrupted files, unsupported formats, missing permissions, or locked documents. Use exponential backoff with jitter, cap attempt counts and total elapsed time, and respect `Retry-After` headers when returned by providers.
 
-Khi hết retry budget, chuyển tài liệu sang trạng thái chờ xử lý hoặc dead-letter queue để có thể điều tra. Không retry vô hạn vì có thể tạo vòng lặp tải nguồn, tăng chi phí và làm nghẽn hàng đợi.
+Once retry budget is exhausted, move the document to a pending-investigation state or dead-letter queue. Never retry indefinitely, as doing so creates fetch loops, drives up costs, and clogs queues.
 
-### Xử lý một phần
+### Partial Handling
 
-Với PDF nhiều trang, có thể một số trang đọc được và một số trang lỗi. Chính sách cần được xác định theo loại tài liệu:
+For multi-page PDFs, some pages may succeed while others fail. Define policy by document type:
 
-- Từ chối toàn bộ tài liệu nếu thiếu bất kỳ trang bắt buộc nào.
-- Cho phép lập chỉ mục các trang thành công nhưng đánh dấu tài liệu là `PARTIAL`, không tuyên bố đã nạp đầy đủ.
-- Yêu cầu người vận hành hoặc chủ tài liệu xác nhận trước khi công bố phiên bản mới.
+- Reject the entire document if any mandatory page is missing.
+- Allow indexing successful pages while marking the document `PARTIAL`, without claiming full ingestion.
+- Require an operator or document owner to approve before publishing a new version.
 
-Không âm thầm bỏ qua trang lỗi rồi đánh dấu tài liệu `INDEXED`. Điều đó tạo ấn tượng sai rằng toàn bộ nguồn đã được đưa vào RAG và có thể làm câu trả lời thiếu bằng chứng quan trọng.
+Never silently drop failed pages and mark the document `INDEXED`. That creates the false impression that the entire source is searchable and can leave answers missing critical evidence.
 
-## 8. Không để tài liệu lỗi làm hỏng chỉ mục đang hoạt động
+## 8. Protecting the Live Index from Bad Documents
 
-Nên tách vùng staging khỏi chỉ mục đang phục vụ truy vấn. Một quy trình an toàn:
+Separate staging areas from the live query-serving index. A safe workflow:
 
-1. Lưu file vào staging với ID và checksum.
-2. Kiểm tra quyền, loại file, kích thước và quota.
-3. Trích xuất và kiểm tra chất lượng; ghi nhận trang hoặc phần bị lỗi.
-4. Chia chunk, gắn metadata và tạo embedding.
-5. Ghi các vector vào vùng/version chưa được công bố.
-6. Kiểm tra số chunk, metadata bắt buộc và trạng thái ghi.
-7. Chỉ chuyển phiên bản sang `ACTIVE` khi đạt chính sách chất lượng.
-8. Dọn dữ liệu staging và phiên bản cũ theo chính sách lưu giữ.
+1. Store the file in staging with ID and checksum.
+2. Validate permissions, file type, size, and quotas.
+3. Extract and check quality; log failed pages or sections.
+4. Chunk, attach metadata, and generate embeddings.
+5. Write vectors to an unpublished area/version.
+6. Verify chunk counts, mandatory metadata, and write status.
+7. Switch the version to `ACTIVE` only after passing quality checks.
+8. Clean up staging data and old versions per retention policy.
 
-Nếu một tài liệu mới không đọc được, phiên bản đang hoạt động trước đó vẫn có thể tiếp tục phục vụ truy vấn nếu chính sách nguồn cho phép. Nếu tài liệu bị thu hồi hoặc không còn quyền sử dụng, phải vô hiệu hóa nguồn cũ theo yêu cầu quản trị, không giữ lại chỉ vì lần nạp mới thất bại.
+If a new document version is unreadable, the previously active version can keep serving queries if source policy permits. If a document is revoked or access expires, deactivate the old source per governance requirements—never leave revoked data live simply because the new ingest failed.
 
-Các thao tác nạp nên idempotent. Cùng một `sourceId`, `sourceVersion` và pipeline version không tạo nhiều bản sao chunk khi job được chạy lại. Dùng checksum, ID chunk xác định, upsert hoặc bảng theo dõi trạng thái để nhận biết công việc đã hoàn tất.
+Ingestion operations should be idempotent. The same `sourceId`, `sourceVersion`, and pipeline version must not create duplicate chunks when a job re-runs. Use checksums, deterministic chunk IDs, upserts, or state tracking tables to detect already-completed work.
 
-## 9. Giới hạn chi phí và chống lạm dụng
+## 9. Cost Limits and Abuse Prevention
 
-Ngoài giới hạn kỹ thuật, cần quota theo người dùng, tenant hoặc nguồn dữ liệu. Có thể giới hạn:
+Beyond technical bounds, enforce quotas per user, tenant, or data source. Limits can include:
 
-- Tổng byte upload trong ngày/tháng.
-- Số tài liệu đang chờ xử lý và số job đồng thời.
-- Số trang OCR hoặc tổng số pixel được xử lý.
-- Tổng token embedding và số lần gọi provider.
-- Số chunk tối đa được lập chỉ mục cho một tài liệu.
-- Dung lượng lưu trữ và thời gian giữ file gốc.
+- Total uploaded bytes per day/month.
+- Pending documents and concurrent jobs.
+- OCR pages or total pixels processed.
+- Total embedding tokens and provider API calls.
+- Maximum indexed chunks per document.
+- Storage footprint and original-file retention period.
 
-Ước lượng chi phí trước khi chạy pipeline nặng, đặc biệt với OCR và embedding. Nếu vượt quota, trả trạng thái dễ hiểu và cho phép người dùng chọn xử lý batch, giảm phạm vi hoặc liên hệ quản trị viên theo quy trình sản phẩm. Không để người dùng lặp upload cùng một file tạo ra nhiều lượt embedding không cần thiết; checksum có thể hỗ trợ phát hiện file trùng, nhưng phải tính cả tenant và quyền để tránh làm lộ sự tồn tại của tài liệu người khác.
+Estimate cost before running heavy pipelines, especially OCR and embeddings. When quotas are exceeded, return clear status messages and let users choose batch processing, narrow scope, or contact administrators per product flows. Prevent repeated uploads of the exact same file from triggering redundant embedding runs; checksums help detect duplicates, but always scope checks by tenant and permissions to avoid leaking the existence of another user's documents.
 
-## 10. Quan sát và thông tin lỗi
+## 10. Observability and Error Reporting
 
-Mỗi tài liệu nên có `ingestionId` hoặc correlation ID để nối log qua các bước. Các metric có thể theo dõi gồm:
+Every document should carry an `ingestionId` or correlation ID to link logs across steps. Trackable metrics include:
 
-| Nhóm | Metric |
+| Group | Metrics |
 |---|---|
-| Đầu vào | Số upload, byte nhận, loại file, số file bị từ chối và lý do |
-| Nguồn | Tỷ lệ HTTP 401/403/404/429/5xx, timeout, redirect và lỗi DNS |
-| Parser | Thời gian đọc, số trang, số ký tự, số trang lỗi, tỷ lệ text rỗng |
-| OCR | Số trang OCR, confidence, thời gian và tỷ lệ phải kiểm tra |
-| Tài nguyên | CPU, heap, dung lượng staging, queue depth và số job đồng thời |
-| Indexing | Số chunk, token embedding, vector ghi thành công/thất bại và thời gian cập nhật |
-| Chất lượng | Tỷ lệ tài liệu `PARTIAL`/`UNREADABLE`, metadata thiếu và tài liệu bị loại |
+| Intake | Upload count, received bytes, file types, rejected count and reasons |
+| Source | HTTP 401/403/404/429/5xx rates, timeouts, redirects, and DNS errors |
+| Parser | Read duration, page count, character count, failed pages, empty-text ratio |
+| OCR | OCR page count, confidence, latency, and manual-review rate |
+| Resources | CPU, heap, staging disk usage, queue depth, and active concurrent jobs |
+| Indexing | Chunk count, embedding tokens, vectors succeeded/failed, update latency |
+| Quality | `PARTIAL`/`UNREADABLE` rates, missing metadata, and quarantined documents |
 
-Log nên ghi mã lỗi, bước lỗi, loại nguồn, kích thước, thời gian và ID nội bộ. Không ghi API key, password PDF, signed URL đầy đủ, nội dung tài liệu hoặc token truy cập. Khi cần chẩn đoán, dùng bản mẫu đã được phê duyệt hoặc môi trường kiểm thử với dữ liệu đã loại thông tin nhạy cảm.
+Logs should record error codes, failing stage, source type, size, duration, and internal IDs. Never log API keys, PDF passwords, full signed URLs, document content, or access tokens. When troubleshooting, use approved sample fixtures or sanitized test environments.
 
-## 11. Ví dụ tổ chức service nạp tài liệu
+## 11. Example Service Organization for Ingestion
 
-Có thể chia pipeline thành các service Spring riêng để mỗi trách nhiệm có thể kiểm thử và giới hạn độc lập:
+Split the pipeline into dedicated Spring services so each responsibility can be tested and bounded independently:
 
 ```java
 public interface SourceAccessPolicy {
@@ -285,23 +285,23 @@ public interface IngestionCoordinator {
 }
 ```
 
-Các interface này là thiết kế minh họa của ứng dụng, không phải API có sẵn của Spring AI. `DocumentExtractor` có thể ủy quyền cho `PagePdfDocumentReader`, reader Office hoặc OCR adapter. `SourceAccessPolicy` kiểm tra nguồn và quyền trước khi tải; `DocumentValidator` áp dụng quota và allowlist; `ExtractionQualityChecker` quyết định tài liệu có đủ chất lượng để chuyển sang chunking hay không.
+These interfaces illustrate application design, not built-in Spring AI APIs. `DocumentExtractor` can delegate to `PagePdfDocumentReader`, Office readers, or OCR adapters. `SourceAccessPolicy` verifies source and permissions before fetching; `DocumentValidator` enforces quotas and allowlists; `ExtractionQualityChecker` decides whether a document passes quality checks to enter chunking.
 
-Không nên để controller tự tải URL, parse PDF, gọi embedding và ghi vector trong cùng một request đồng bộ. Controller nên xác thực yêu cầu, tạo ingestion job và trả ID/trạng thái; worker xử lý theo hàng đợi với giới hạn concurrency và timeout. Với tài liệu nhỏ cần phản hồi tức thời, vẫn phải giữ các giới hạn và cơ chế hủy phù hợp.
+Do not let controllers download URLs, parse PDFs, call embeddings, and write vectors inside a single synchronous request. Controllers should validate requests, enqueue an ingestion job, and return an ID/status; workers process the queue with bounded concurrency and timeouts. Even for small documents needing immediate responses, retain appropriate limits and cancellation controls.
 
-## 12. Checklist trước khi đưa pipeline vào vận hành
+## 12. Pre-Production Pipeline Checklist
 
-1. Đặt giới hạn request/file ở gateway và Spring Boot; kiểm tra số byte thực đọc.
-2. Đặt quota lưu trữ và xử lý theo người dùng/tenant.
-3. Chấp nhận allowlist định dạng, kiểm tra magic bytes và quét malware theo chính sách.
-4. Giới hạn kích thước giải nén, số trang, thời gian parser, OCR và số ký tự đầu ra.
-5. Chỉ đọc nguồn nội bộ qua ID/object key được phân quyền.
-6. Nếu tải URL, áp dụng allowlist, kiểm tra DNS/IP, redirect, timeout, byte limit và egress policy để chống SSRF.
-7. Quản lý credential ngoài metadata và log; kiểm tra quyền ở cả bước nạp lẫn bước truy xuất.
-8. Phân loại lỗi file hỏng, mã hóa, không hỗ trợ, scan, partial và lỗi mạng.
-9. Dùng retry có điều kiện, backoff, giới hạn số lần và dead-letter queue.
-10. Không công bố tài liệu `PARTIAL` hoặc `UNREADABLE` như một lần nạp đầy đủ.
-11. Dùng staging, trạng thái phiên bản và thao tác idempotent để bảo vệ chỉ mục đang hoạt động.
-12. Theo dõi metric, log an toàn, chi phí và tài nguyên theo từng giai đoạn.
+1. Enforce request/file limits at both gateway and Spring Boot; count actual bytes read.
+2. Configure storage and processing quotas per user/tenant.
+3. Enforce format allowlists, magic-byte checks, and policy-based malware scans.
+4. Cap decompressed size, page count, parser runtime, OCR volume, and output character counts.
+5. Read internal sources solely via authorized IDs/object keys.
+6. When fetching URLs, enforce allowlists, DNS/IP checks, redirect limits, timeouts, byte caps, and egress policies against SSRF.
+7. Keep credentials out of metadata and logs; enforce permissions at both ingestion and retrieval.
+8. Classify corrupted, encrypted, unsupported, scanned, partial, and network errors separately.
+9. Use conditional retries, backoff, attempt caps, and dead-letter queues.
+10. Never publish `PARTIAL` or `UNREADABLE` documents as complete ingestions.
+11. Use staging, version states, and idempotent writes to protect the active index.
+12. Monitor metrics, safe logs, costs, and resource usage at every stage.
 
-Một pipeline nạp tài liệu đáng tin cậy cần biết rõ file đến từ đâu, ai được phép đọc, bao nhiêu tài nguyên được sử dụng và điều gì xảy ra khi parser thất bại. Khi giới hạn được áp dụng xuyên suốt từ upload đến indexing, ứng dụng Spring AI có thể xử lý tài liệu lớn và nguồn đa dạng mà vẫn kiểm soát được bảo mật, chất lượng dữ liệu, khả năng phục hồi và chi phí vận hành.
+A trustworthy document ingestion pipeline knows exactly where files come from, who is authorized to read them, how many resources are consumed, and what happens when a parser fails. When limits are enforced end-to-end from upload to indexing, Spring AI applications can handle large documents and diverse sources while keeping security, data quality, resilience, and operational costs under control.

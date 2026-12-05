@@ -1,30 +1,30 @@
-# Phân trang theo khóa bằng điều kiện SQL++ tường minh
+# Keyset Pagination with Explicit SQL++ Conditions
 
-Trong ứng dụng dùng **Spring Data Couchbase**, cách phân trang quen thuộc là truyền `Pageable` với số trang rồi thực thi SQL++ chứa `LIMIT` và `OFFSET`. Khi dữ liệu lớn hoặc danh sách thường xuyên có bản ghi mới, việc “bỏ qua N hàng đầu tiên” vừa có thể tốn tài nguyên vừa khiến các hàng bị lặp/bỏ sót khi vị trí của chúng thay đổi.
+In **Spring Data Couchbase**, the familiar way to paginate is passing `Pageable` with a page number and executing SQL++ containing `LIMIT` and `OFFSET`. When datasets grow large or lists frequently receive new records, "skipping the first N rows" can both consume extra resources and cause rows to repeat or be skipped as their positions shift.
 
-**Phân trang theo khóa (keyset/seek pagination)** giải quyết một phần vấn đề đó bằng cách lưu **bộ giá trị sắp xếp của hàng cuối đã hiển thị**. Trang sau không bắt đầu từ chỉ số vị trí, mà dùng một điều kiện `WHERE` tường minh để chọn những hàng **đứng sau khóa đó** theo cùng thứ tự `ORDER BY`.
+**Keyset pagination (seek pagination)** solves part of that problem by storing **the sort key tuple of the last displayed row**. Instead of starting from a positional index, the next page uses an explicit `WHERE` condition to select rows **coming after those keys** under the exact same `ORDER BY`.
 
-Bài học thuộc chương **Chiếu và phân trang** của module **SPRING_DATA_COUCHBASE**. Chúng ta xây dựng cách tiếp cận từ SQL++ đến Java SDK, custom repository, projection, index, scan consistency và API reactive để giữ **đúng thứ tự, đúng cursor, đúng phạm vi dữ liệu** khi vận hành.
+This lesson belongs to the **Projections and Pagination** chapter of the **SPRING_DATA_COUCHBASE** module. We build the solution from SQL++ to the Java SDK, custom repositories, projections, indexes, scan consistency, and reactive APIs so that **ordering, cursors, and data scoping** remain accurate in production.
 
-Sau khi học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Viết điều kiện keyset cho một khóa và nhiều khóa, kể cả tổ hợp `ASC`/`DESC`.
-2. Chọn khóa phân xử duy nhất như `META(c).id`, xử lý các trường sắp xếp không duy nhất.
-3. Dùng `LIMIT pageSize + 1` để tính `hasNext` mà không cần truy vấn đếm tổng.
-4. Ánh xạ result row SQL++ sang DTO và tạo cursor từ **hàng cuối thực sự trả cho client**.
-5. Thiết kế cursor an toàn, ràng buộc với bộ lọc/tenant/sort và chống sử dụng sai hoặc sửa token.
-6. Đánh giá rủi ro của `NULL`, `MISSING`, cập nhật khóa sắp xếp, TTL và dữ liệu đọc từ index chưa kịp đồng bộ.
-7. Đọc `EXPLAIN` để kiểm tra index, `Fetch`, `Order` và chi phí của predicate keyset.
+1. Write keyset conditions for single keys and composite keys, including mixed `ASC`/`DESC` directions.
+2. Pick a unique tiebreaker such as `META(c).id` and handle non-unique sort fields.
+3. Use `LIMIT pageSize + 1` to compute `hasNext` without a total-count query.
+4. Map SQL++ result rows to DTOs and construct cursors from the **last row actually returned to the client**.
+5. Design safe cursors bound to filters/tenant/sort and resistant to misuse or token tampering.
+6. Assess risks from `NULL`, `MISSING`, sort-key updates, TTL, and lagging index reads.
+7. Read `EXPLAIN` to verify index usage, `Fetch`, `Order`, and the cost of keyset predicates.
 
-> **Phân biệt thuật ngữ:** “Phân trang theo khóa” ở đây là *keyset pagination* dựa trên **bộ giá trị sort**. Nó **không giống** thao tác Couchbase KV `collection.get(documentId)` hay SQL++ `USE KEYS` để lấy trực tiếp một document đã biết ID.
+> **Terminology note:** "Keyset pagination" here means *seek pagination* based on a **tuple of sort values**. It is **not the same** as Couchbase KV `collection.get(documentId)` or SQL++ `USE KEYS` fetching a single document by known ID.
 
-## 1. Bối cảnh: từ trang số đến “Tải thêm”
+## 1. Context: from page numbers to "Load more"
 
-Giả sử document ở bucket `shop`, scope `crm`, collection `customers` có body:
+Suppose a document in bucket `shop`, scope `crm`, collection `customers` has the body:
 
 ~~~json
 {
-  "fullName": "Trần Minh",
+  "fullName": "Tran Minh",
   "email": "minh@example.test",
   "active": true,
   "tenantId": "tenant-01",
@@ -32,9 +32,9 @@ Giả sử document ở bucket `shop`, scope `crm`, collection `customers` có b
 }
 ~~~
 
-Document key là `customer::42`, nằm ở Couchbase metadata.
+The document key is `customer::42`, stored in Couchbase metadata.
 
-API muốn trả khách hàng đang hoạt động, mới nhất trước, mỗi lần 20 hàng. Với offset pagination:
+The API wants to return active customers, newest first, 20 rows at a time. With offset pagination:
 
 ~~~sql
 SELECT META(c).id AS id,
@@ -48,9 +48,9 @@ ORDER BY c.createdAt DESC, META(c).id DESC
 LIMIT 20 OFFSET 20000;
 ~~~
 
-Để trả trang bắt đầu sau 20.000 hàng, Query Engine có thể cần xử lý rất nhiều index entries hoặc hàng trung gian trước khi bỏ phần đầu. Index có thể giúp, nhưng `LIMIT 20` **không chứng minh toàn bộ truy vấn chỉ xử lý 20 hàng**.
+To return a page starting after 20,000 rows, the Query Engine may need to process many index entries or intermediate rows before discarding the prefix. Indexes can help, yet `LIMIT 20` **does not prove the whole query processes only 20 rows**.
 
-Trong keyset pagination, client thay số trang bằng cursor:
+In keyset pagination, the client replaces the page number with a cursor:
 
 ~~~json
 {
@@ -59,45 +59,45 @@ Trong keyset pagination, client thay số trang bằng cursor:
 }
 ~~~
 
-Câu query cho trang kế tiếp tìm các document có bộ khóa sort **nhỏ hơn** bộ khóa này theo thứ tự `DESC`. Không cần `OFFSET`.
+The next-page query finds documents whose sort key tuple is **smaller** than this tuple under `DESC` order. No `OFFSET` is needed.
 
-### Khi nào phù hợp?
+### When does it fit?
 
-| Nhu cầu giao diện | Giải pháp nên cân nhắc | Vì sao |
+| UI requirement | Approach to consider | Why |
 | --- | --- | --- |
-| Feed “Tải thêm”, cuộn vô hạn | Keyset/cursor | Đi tới hàng sau khóa cuối, không cần biết tổng trang |
-| Đồng bộ theo lô, xử lý tập lớn tuần tự | Keyset với checkpoint phù hợp | Tiếp tục từ mốc đã xử lý |
-| Nhảy trực tiếp đến “trang 500” | Offset hoặc cơ chế điều hướng khác | Keyset cần cursor của vị trí trước đó |
-| Báo cáo phải giữ nguyên tập dữ liệu trong toàn phiên | Snapshot/export riêng | Keyset **không tạo snapshot** khi dữ liệu biến động |
-| Chỉ tìm một document đã biết ID | KV get hoặc `USE KEYS` | Không phải bài toán phân trang |
+| "Load more" feed, infinite scroll | Keyset/cursor | Advances past the last key without needing total pages |
+| Batch sync, sequential large-set processing | Keyset with suitable checkpointing | Resumes from the last processed watermark |
+| Jumping straight to "page 500" | Offset or another navigation design | Keyset requires the prior position's cursor |
+| Report requiring an unchanging set for the session | Dedicated snapshot/export | Keyset **does not create a snapshot** over mutating data |
+| Fetching one document by known ID | KV get or `USE KEYS` | Not a pagination problem |
 
-Keyset không mặc nhiên nhanh hơn offset ở mọi trường hợp. Hiệu quả phụ thuộc vào predicate, sort, index và kế hoạch Query Service.
+Keyset is not automatically faster than offset in every case. Efficiency depends on predicates, sorting, indexes, and the Query Service plan.
 
-## 2. Điều kiện đầu tiên: xác định một thứ tự toàn phần
+## 2. First prerequisite: establish a total order
 
-Giả sử sort theo `createdAt DESC`. Hai khách hàng có thể có cùng timestamp do import cùng lúc hoặc timestamp chỉ chính xác đến mili-giây. Nếu chỉ dùng:
+Suppose we sort by `createdAt DESC`. Two customers can share the exact same timestamp due to concurrent imports or millisecond precision. Using only:
 
 ~~~sql
 ORDER BY c.createdAt DESC
 ~~~
 
-thì thứ tự giữa các hàng trùng thời điểm **không xác định**. Một cursor chỉ chứa `createdAt` sẽ không phân biệt được vị trí giữa nhóm này.
+leaves the order among tied rows **unspecified**. A cursor holding only `createdAt` cannot distinguish positions within that group.
 
-Giải pháp: bổ sung khóa duy nhất làm tiêu chí cuối.
+Solution: append a unique key as the final tiebreaker:
 
 ~~~sql
 ORDER BY c.createdAt DESC, META(c).id DESC
 ~~~
 
-`META(c).id` lấy document key; nó khác `c.id`, vốn chỉ là một thuộc tính trong JSON body nếu tồn tại.
+`META(c).id` retrieves the document key; it differs from `c.id`, which is merely a property in the JSON body if present.
 
-Trong một collection đơn nguồn, document key là duy nhất và thường ổn định. Tổ hợp (`createdAt`, `id`) vì vậy tạo thứ tự toàn phần cho các document trong tập lọc, giả sử kiểu và giá trị của `createdAt` được chuẩn hóa.
+Within a single-source collection, the document key is unique and typically stable. The pair (`createdAt`, `id`) therefore establishes a total order over filtered documents, assuming `createdAt` types and values are standardized.
 
-### Dữ liệu minh họa
+### Illustrative data
 
-Với thứ tự `createdAt DESC, id DESC`:
+With order `createdAt DESC, id DESC`:
 
-| Thứ tự | `createdAt` | Document key |
+| Order | `createdAt` | Document key |
 | ---: | --- | --- |
 | 1 | 2026-11-20T10:00:00.000Z | `customer::109` |
 | 2 | 2026-11-20T10:00:00.000Z | `customer::108` |
@@ -105,21 +105,21 @@ Với thứ tự `createdAt DESC, id DESC`:
 | 4 | 2026-11-20T09:00:00.000Z | `customer::106` |
 | 5 | 2026-11-19T18:00:00.000Z | `customer::105` |
 
-Nếu page size bằng 2, trang đầu trả `109`, `108`. Cursor phải lưu (`2026-11-20T10:00:00.000Z`, `customer::108`), không chỉ timestamp.
+With page size 2, the first page returns `109` and `108`. The cursor must store (`2026-11-20T10:00:00.000Z`, `customer::108`), not just the timestamp.
 
-**Chú ý phạm vi:** nếu `JOIN` hoặc `UNNEST` tạo nhiều row từ một document, `META(c).id` có thể lặp giữa các row; khi đó cần thêm khóa duy nhất cho **row kết quả**, không chỉ cho document nguồn.
+**Scope note:** if `JOIN` or `UNNEST` generates multiple rows from a single document, `META(c).id` can repeat across rows; in that case include a unique key for the **result row**, not only the source document.
 
-## 3. Từ `ORDER BY` đến biểu thức `WHERE`
+## 3. From `ORDER BY` to a `WHERE` expression
 
-Điểm trung tâm của keyset pagination là **biểu thức so sánh theo thứ tự từ điển (lexicographic comparison)**.
+The core of keyset pagination is a **lexicographic comparison expression**.
 
-Với hai khóa tăng dần:
+With two ascending keys:
 
 ~~~sql
 ORDER BY c.fullName ASC, META(c).id ASC
 ~~~
 
-một hàng đứng **sau** cursor (`lastName`, `lastId`) khi:
+a row comes **after** cursor (`lastName`, `lastId`) when:
 
 ~~~sql
 c.fullName > $lastName
@@ -129,15 +129,15 @@ OR (
 )
 ~~~
 
-Diễn giải: nếu tên lớn hơn, hàng chắc chắn đứng sau; nếu tên bằng nhau, xét tiếp document key.
+Reading it: if the name is strictly greater, the row certainly comes after; if names tie, compare document keys.
 
-Với hai khóa giảm dần:
+With two descending keys:
 
 ~~~sql
 ORDER BY c.createdAt DESC, META(c).id DESC
 ~~~
 
-thì điều kiện sau cursor đảo chiều:
+the post-cursor condition flips direction:
 
 ~~~sql
 c.createdAt < $afterCreatedAt
@@ -147,28 +147,28 @@ OR (
 )
 ~~~
 
-Cách so sánh này không dựa vào số trang. Nó định nghĩa một **ranh giới trong thứ tự dữ liệu**.
+This comparison does not depend on page numbers. It defines a **boundary in the data order**.
 
-### Công thức tổng quát cho hai khóa
+### General formula for two keys
 
-Cho `ORDER BY k1 direction1, k2 direction2`, sau cursor (`v1`, `v2`):
+Given `ORDER BY k1 direction1, k2 direction2`, after cursor (`v1`, `v2`):
 
 ~~~text
-(k1 đứng sau v1 theo direction1)
+(k1 comes after v1 per direction1)
 OR
-(k1 = v1 AND k2 đứng sau v2 theo direction2)
+(k1 = v1 AND k2 comes after v2 per direction2)
 ~~~
 
-Phép “đứng sau” là:
+The "comes after" operator is:
 
-- `>` khi khóa được sắp `ASC`;
-- `<` khi khóa được sắp `DESC`.
+- `>` when the key is sorted `ASC`;
+- `<` when the key is sorted `DESC`.
 
-Điều kiện này cần được dùng **cùng với** toàn bộ `WHERE` lọc nghiệp vụ như ở trang đầu, không được thay thế bộ lọc.
+This predicate must be combined **alongside** all business filters in `WHERE` from the first page, never replacing those filters.
 
-## 4. SQL++ hoàn chỉnh cho trang đầu
+## 4. Complete SQL++ for the first page
 
-Đối với `createdAt DESC, id DESC`, giả định `createdAt` được lưu ở mọi document như chuỗi ISO-8601 UTC có độ dài và độ chính xác nhất quán.
+For `createdAt DESC, id DESC`, assume `createdAt` is stored in every document as an ISO-8601 UTC string with uniform length and precision.
 
 ~~~sql
 SELECT META(c).id AS id,
@@ -184,19 +184,19 @@ ORDER BY c.createdAt DESC, META(c).id DESC
 LIMIT $limit;
 ~~~
 
-Với page size 20, truyền `limit = 21`. Kết quả có tối đa 21 hàng, nhưng API chỉ cho client thấy tối đa 20.
+With page size 20, pass `limit = 21`. Up to 21 rows are returned by the query, while the API exposes at most 20 to the client.
 
-Phải trả `createdAt` và `id` (hoặc giữ chúng nội bộ trong mapper) vì ứng dụng cần tạo cursor. Nếu projection chỉ có `fullName`/`email` mà bỏ cả hai khóa sort, ứng dụng không đủ thông tin để dựng cursor trang sau.
+You must return `createdAt` and `id` (or keep them internally in the mapper) because the application needs them to construct the cursor. If the projection selects only `fullName`/`email` and drops both sort keys, the application lacks the data to build the next-page cursor.
 
-### Vì sao query lọc `MISSING`/`NULL`?
+### Why does the query filter `MISSING`/`NULL`?
 
-Đây là một **chính sách dữ liệu có chủ đích** để điều kiện range `<` hoạt động trên tập timestamp có thể so sánh được. Truy vấn không tự giải quyết các trường sai kiểu JSON; application cần validation/migration tương ứng.
+This is an **intentional data policy** so the `<` range condition operates over comparable timestamps. The query does not automatically fix wrong JSON types; the application needs corresponding validation/migration.
 
-Nếu nghiệp vụ phải hiển thị cả document thiếu `createdAt`, không được âm thầm bỏ chúng. Cần thiết kế normalized sort key có fallback hoặc một biểu thức và thuật toán cursor bao quát đủ các nhóm `MISSING`/`NULL`.
+If business rules require displaying documents missing `createdAt` as well, do not silently omit them. Design a normalized sort key with a fallback or a cursor expression and algorithm covering `MISSING`/`NULL` groups.
 
-## 5. SQL++ hoàn chỉnh cho trang sau
+## 5. Complete SQL++ for the next page
 
-Sau khi client đã thấy hàng cuối có:
+After the client has seen a final row with:
 
 ~~~json
 {
@@ -205,7 +205,7 @@ Sau khi client đã thấy hàng cuối có:
 }
 ~~~
 
-Trang kế tiếp dùng:
+The next page runs:
 
 ~~~sql
 SELECT META(c).id AS id,
@@ -239,63 +239,63 @@ Named parameters:
 }
 ~~~
 
-Trang này có thể trả `customer::107` dù `createdAt` bằng cursor, vì khóa ID đứng sau theo hướng `DESC`. Nếu điều kiện chỉ là `c.createdAt < $afterCreatedAt` thì document `107` sẽ bị **bỏ sót**.
+This page can return `customer::107` even though its `createdAt` equals the cursor's, because its ID key comes after in `DESC` order. If the condition were only `c.createdAt < $afterCreatedAt`, document `107` would be **skipped**.
 
-Tương tự, nếu dùng `<=` với timestamp mà không kết hợp khóa phụ, các hàng đã hiển thị có thể bị **lặp**.
+Likewise, using `<=` on the timestamp without the secondary key can cause already-displayed rows to **repeat**.
 
-### Các tính chất cần giữ giữa trang đầu và trang sau
+### Invariants to preserve between first and subsequent pages
 
-- `FROM` trỏ vào cùng keyspace.
-- Bộ lọc `tenantId`, `active` và mọi điều kiện phân quyền/loại document phải giống nhau.
-- `ORDER BY` không đổi cả danh sách khóa lẫn hướng ASC/DESC.
-- Cursor chứa giá trị của mọi khóa phân biệt thứ tự.
-- Predicate keyset được đặt trong `WHERE` **trước** `ORDER BY`/`LIMIT`, không lọc ở Java sau khi đã cắt 20 hàng.
-- Đặt `LIMIT pageSize + 1` để biết còn hàng tiếp hay không nếu API cần `hasNext`.
+- `FROM` targets the same keyspace.
+- `tenantId`, `active`, and all authorization/document-type predicates remain identical.
+- `ORDER BY` keeps both the same key list and the same ASC/DESC directions.
+- The cursor holds values for every key determining order.
+- The keyset predicate sits in `WHERE` **before** `ORDER BY`/`LIMIT`, not filtered in Java after taking 20 rows.
+- Set `LIMIT pageSize + 1` to detect whether more rows exist if the API returns `hasNext`.
 
-## 6. Ví dụ kiểm tra bằng tay với dữ liệu trùng khóa
+## 6. Hand-traced example with duplicate keys
 
-Giả sử page size 2 và tập kết quả đã sắp xếp:
+Suppose page size is 2 and the sorted result set is:
 
 ~~~text
 1. createdAt=10:00, id=109
 2. createdAt=10:00, id=108
 3. createdAt=10:00, id=107
 4. createdAt=09:00, id=106
-5. createdAt=18:00 ngày trước, id=105
+5. createdAt=18:00 previous day, id=105
 ~~~
 
-Trang đầu query `LIMIT 3` và nhận hàng `109`, `108`, `107`.
+The first page queries `LIMIT 3` and receives rows `109`, `108`, `107`.
 
-- Trả client: `109` và `108`.
-- `hasNext = true` vì có hàng thứ ba.
-- Cursor: (`10:00`, `108`), **không** phải (`10:00`, `107`).
+- Return to client: `109` and `108`.
+- `hasNext = true` because a third row exists.
+- Cursor: (`10:00`, `108`), **not** (`10:00`, `107`).
 
-Trang hai bắt đầu sau `108`. Query trả `107`, `106`, `105`:
+Page two starts after `108`. The query returns `107`, `106`, `105`:
 
-- Trả client: `107` và `106`.
+- Return to client: `107` and `106`.
 - `hasNext = true`.
 - Cursor: (`09:00`, `106`).
 
-Trang ba trả `105`, không có hàng dư; `hasNext = false` và `nextCursor = null` trong hợp đồng API minh họa.
+Page three returns `105`, with no extra row; `hasNext = false` and `nextCursor = null` in the illustrative API contract.
 
-Nếu cursor bị dựng từ hàng look-ahead (`107` ở trang đầu), hàng `107` sẽ không bao giờ được trả cho client. Đây là một lỗi off-by-one phổ biến.
+If the cursor were built from the look-ahead row (`107` on the first page), row `107` would never be returned to the client. This is a common off-by-one bug.
 
-| Trường hợp | Số hàng truy vấn nhận khi `pageSize = 2` | Nội dung API | `hasNext` |
+| Case | Rows received by query when `pageSize = 2` | API content | `hasNext` |
 | --- | ---: | --- | --- |
-| Hết dữ liệu | 0 | Rỗng | false |
-| Còn một hàng | 1 | Một hàng | false |
-| Còn đúng hai hàng | 2 | Hai hàng | false |
-| Còn ba hàng trở lên | 3 (do `LIMIT 3`) | Hai hàng đầu | true |
+| No data left | 0 | Empty | false |
+| One row left | 1 | One row | false |
+| Exactly two rows left | 2 | Two rows | false |
+| Three or more rows left | 3 (from `LIMIT 3`) | First two rows | true |
 
-## 7. Hai khóa với chiều sắp xếp khác nhau
+## 7. Two keys with mixed sort directions
 
-Không phải tất cả tiêu chí `ORDER BY` đều cùng hướng. Ví dụ danh sách xếp điểm cao trước, khi điểm bằng nhau thì ID tăng dần:
+Not all `ORDER BY` criteria share the same direction. For instance, sorting highest score first, with ascending ID on ties:
 
 ~~~sql
 ORDER BY c.score DESC, META(c).id ASC
 ~~~
 
-Điều kiện đi **sau** cursor (`lastScore`, `lastId`):
+The predicate **after** cursor (`lastScore`, `lastId`):
 
 ~~~sql
 AND (
@@ -307,20 +307,20 @@ AND (
 )
 ~~~
 
-Dấu `<` của `score` và `>` của ID khác nhau vì hướng sắp xếp khác nhau.
+The `<` for `score` and `>` for ID differ because their sort directions differ.
 
-| `ORDER BY` | Phần so sánh khóa 1 | Phần so sánh khóa 2 khi khóa 1 bằng nhau |
+| `ORDER BY` | Key 1 comparison | Key 2 comparison when key 1 ties |
 | --- | --- | --- |
 | `k1 ASC, k2 ASC` | `k1 > v1` | `k2 > v2` |
 | `k1 ASC, k2 DESC` | `k1 > v1` | `k2 < v2` |
 | `k1 DESC, k2 ASC` | `k1 < v1` | `k2 > v2` |
 | `k1 DESC, k2 DESC` | `k1 < v1` | `k2 < v2` |
 
-Khi đổi chiều sort từ UI, **cursor cũ không còn hợp lệ**. Nó phải được tạo lại theo thứ tự mới; không chỉ đổi `ORDER BY` mà giữ predicate/keyset token cũ.
+When the UI switches sort direction, **the old cursor is no longer valid**. It must be reset for the new order; never swap `ORDER BY` while reusing an old predicate or keyset token.
 
-### Từ hai khóa lên ba khóa
+### Scaling from two keys to three keys
 
-Ví dụ:
+Example:
 
 ~~~sql
 ORDER BY c.tier ASC,
@@ -328,7 +328,7 @@ ORDER BY c.tier ASC,
          META(c).id ASC
 ~~~
 
-Điều kiện tương ứng:
+Corresponding condition:
 
 ~~~sql
 AND (
@@ -345,11 +345,11 @@ AND (
 )
 ~~~
 
-Đây là biểu thức “so khóa đầu tiên khác cursor; nếu bằng thì chuyển sang khóa kế tiếp”. Với `n` khóa, ta có các nhánh so sánh theo thứ tự từ trái sang phải. Mỗi field thêm vào cursor cũng làm phức tạp index và logic kiểm thử. Không cần cho phép sort tùy ý nếu API thực tế chỉ có vài thứ tự được hỗ trợ.
+This expresses "compare the first key differing from the cursor; if equal, move to the next key." With `n` keys, you build comparison branches from left to right. Every additional cursor field also complicates indexes and testing. Do not expose arbitrary multi-column sorting if the real API supports only a handful of sort orders.
 
-## 8. Đặt điều kiện `WHERE` đúng và giữ nguyên bộ lọc
+## 8. Parenthesizing `WHERE` properly and keeping filters intact
 
-Truy vấn trang đầu:
+First-page query filter:
 
 ~~~sql
 WHERE c.tenantId = $tenantId
@@ -357,7 +357,7 @@ WHERE c.tenantId = $tenantId
   AND c.type = "customer"
 ~~~
 
-Trang sau **phải giữ nguyên** ba điều kiện trên và **thêm** predicate cursor:
+Subsequent pages **must keep** all three conditions and **append** the cursor predicate:
 
 ~~~sql
 WHERE c.tenantId = $tenantId
@@ -372,53 +372,53 @@ WHERE c.tenantId = $tenantId
   )
 ~~~
 
-Không viết thiếu ngoặc theo dạng:
+Never omit parentheses like this:
 
 ~~~sql
--- SAI: nhánh OR có thể bỏ qua tenant và active.
+-- WRONG: the OR branch can bypass tenant and active.
 WHERE c.tenantId = $tenantId
   AND c.active = TRUE
   AND c.createdAt < $afterCreatedAt
   OR META(c).id < $afterId;
 ~~~
 
-Do thứ tự ưu tiên toán tử, nhánh sau `OR` có thể nhận document nằm ngoài tenant hoặc không active. Đây không chỉ là bug phân trang, mà còn có thể gây **rò rỉ dữ liệu ngoài phạm vi truy cập**.
+Because of operator precedence, the branch after `OR` can match documents outside the tenant or inactive records. That is not just a pagination bug—it can cause **cross-tenant data leakage**.
 
-Nếu Spring Data lưu nhiều loại entity trong cùng collection, custom SQL++ còn cần điều kiện discriminator tương ứng. `#{#n1ql.filter}` dùng trong một số query entity của Spring Data Couchbase **không đồng nghĩa** query SDK viết tay tự được gắn type filter. Hãy dùng predicate đúng với mô hình dữ liệu thực tế.
+If Spring Data stores multiple entity types in one collection, custom SQL++ also needs the corresponding discriminator condition. `#{#n1ql.filter}` used in some Spring Data Couchbase entity queries **does not mean** hand-written SDK queries automatically receive type filters. Add the predicate matching your actual data model.
 
-## 9. `NULL`, `MISSING` và khác biệt về kiểu dữ liệu
+## 9. `NULL`, `MISSING`, and data type differences
 
-Couchbase là document database; một field có thể có giá trị, là `NULL` hoặc hoàn toàn không có trong document (`MISSING`). Một query sort có thể đặt các trạng thái này trong một thứ tự, nhưng phép so sánh `>`/`<` trong `WHERE` **không tự lặp lại mọi quy tắc xếp vị trí của NULL/MISSING**.
+Couchbase is a document database; a field may hold a value, be `NULL`, or be absent from the document (`MISSING`). A sort query can place these states in an order, yet `>`/`<` comparisons in `WHERE` **do not automatically mirror every NULL/MISSING ordering rule**.
 
-Ví dụ không nên tự giả định rằng:
+For example, do not assume:
 
 ~~~sql
 WHERE c.createdAt < $afterCreatedAt
 ~~~
 
-sẽ nhận đủ các row `NULL`/`MISSING` đúng như `ORDER BY`. Đối với dữ liệu thời gian, nên quy định:
+will include `NULL`/`MISSING` rows the exact way `ORDER BY` places them. For timestamps, enforce:
 
-- `createdAt` bắt buộc khi tạo document.
-- Lưu dạng thống nhất: timestamp theo số hoặc chuỗi ISO-8601 UTC **chuẩn hóa cùng precision**.
-- Không trộn string, number, null và thiếu field trong cùng một khóa sort khi chưa có chính sách.
-- Nếu có tài liệu cũ thiếu trường, migration hoặc định nghĩa normalized sort expression phù hợp.
-- Dùng cùng biểu thức chuẩn hóa trong `ORDER BY`, cursor predicate và index nếu có.
+- `createdAt` is required at document creation.
+- Store uniformly: numeric epoch timestamps or ISO-8601 UTC strings **normalized to consistent precision**.
+- Avoid mixing strings, numbers, nulls, and missing fields in a single sort key without an explicit policy.
+- For legacy documents missing the field, migrate them or define a suitable normalized sort expression.
+- Use the exact same normalized expression in `ORDER BY`, the cursor predicate, and any supporting index.
 
-Ví dụ `WHERE c.createdAt IS NOT MISSING AND c.createdAt IS NOT NULL` đã **loại** document không có timestamp. Chỉ làm vậy nếu hợp đồng nghiệp vụ cho phép; đừng gọi đó là “giải pháp chung” khi sản phẩm bắt buộc hiển thị mọi bản ghi.
+For instance, `WHERE c.createdAt IS NOT MISSING AND c.createdAt IS NOT NULL` **excludes** documents without timestamps. Do that only if permitted by the business contract; never call it a "general solution" when the product must display every record.
 
-### Sắp xếp chuỗi và ngôn ngữ
+### String sorting and language collation
 
-Với `fullName` tiếng Việt, thứ tự SQL++ theo chuỗi có thể khác mong đợi về dấu, hoa/thường và Unicode normalization. Nếu nghiệp vụ yêu cầu thứ tự ngôn ngữ tự nhiên, cần khóa sort chuẩn hóa hoặc cơ chế collation được thiết kế rõ ràng. Không dùng cursor theo tên gốc khi backend và client có thể hiểu thứ tự khác nhau.
+For Vietnamese `fullName` values, SQL++ string order may differ from expectations regarding accents, casing, and Unicode normalization. If business rules demand natural linguistic order, create a normalized sort key or an explicitly designed collation strategy. Do not use raw display names as cursors when backend and client could disagree on order.
 
-### Trường sort thay đổi
+### Mutable sort fields
 
-`createdAt` thường phù hợp hơn `updatedAt` cho feed vì có thể giữ nguyên sau khi tạo. Nếu sort theo `updatedAt` hoặc `score`, cập nhật có thể chuyển document qua ranh giới cursor. Ngay cả điều kiện keyset hoàn toàn đúng cũng có thể **lặp hoặc bỏ sót** document trên một chuỗi request khi khóa sort thay đổi.
+`createdAt` is generally better suited than `updatedAt` for feeds because it stays immutable after creation. If sorting by `updatedAt` or `score`, updates can move a document across the cursor boundary. Even a mathematically sound keyset predicate can **duplicate or skip** documents across a sequence of requests when the sort key mutates.
 
-## 10. Java SDK: repository adapter có cursor tường minh
+## 10. Java SDK: repository adapter with explicit cursors
 
-Với Spring Data Couchbase, `Pageable`/`PageRequest` là cơ chế tốt cho phân trang theo số trang. Nhưng điều kiện keyset có thể phức tạp và cần kiểm soát `META(c).id`. Khi đó một **custom repository adapter** sử dụng Couchbase Java SDK là lựa chọn rõ ràng.
+In Spring Data Couchbase, `Pageable`/`PageRequest` works well for numbered pagination. However, keyset predicates can be intricate and require `META(c).id` control. In that situation, a **custom repository adapter** using the Couchbase Java SDK is a clean choice.
 
-Định nghĩa read model và token logic:
+Define the read model and logical cursor token:
 
 ~~~java
 import java.util.List;
@@ -439,7 +439,7 @@ public record SeekPage(
         SeekCursor nextCursor) {}
 ~~~
 
-Một method synchronous minh họa:
+Illustrative synchronous method:
 
 ~~~java
 import com.couchbase.client.java.Cluster;
@@ -449,7 +449,7 @@ import java.util.List;
 
 import static com.couchbase.client.java.query.QueryOptions.queryOptions;
 
-// Phương thức bên trong custom repository/service, nhận Cluster đã cấu hình.
+// Method inside a custom repository/service receiving a configured Cluster.
 public SeekPage findActiveCustomers(
         Cluster cluster,
         String tenantId,
@@ -468,7 +468,7 @@ public SeekPage findActiveCustomers(
         throw new IllegalArgumentException("Invalid cursor");
     }
 
-    // Chỉ ghép các mảnh SQL++ cố định do ứng dụng định nghĩa.
+    // Concatenate only fixed SQL++ fragments defined by the application.
     String seekPredicate = after == null ? "" : """
         AND (
             c.createdAt < $afterCreatedAt
@@ -531,24 +531,24 @@ public SeekPage findActiveCustomers(
 }
 ~~~
 
-Mã trên là **ví dụ method và record** cần đặt vào các lớp/Java file phù hợp của dự án. `Cluster` đã được quản lý bởi cấu hình Couchbase, không tạo mới mỗi request.
+This code contains **example methods and records** to place into appropriate Java classes/files in your project. `Cluster` is managed by your Couchbase configuration—never create it per request.
 
-Các lựa chọn quan trọng:
+Key design choices:
 
-1. `pageSize` giới hạn trong khoảng 1–100 theo **chính sách ứng dụng minh họa**, không phải giới hạn của Couchbase.
-2. Cả trang đầu và trang tiếp theo dùng **cùng filter, sort, select**.
-3. `seekPredicate` chỉ có hai nhánh **chuỗi cố định** do developer kiểm soát; giá trị cursor/tenant/limit được truyền bằng named parameters. Không nối input người dùng thành SQL++.
-4. `META(c).id AS id` cung cấp document key để ánh xạ và dùng làm tie-breaker.
-5. `LIMIT pageSize + 1` dùng look-ahead; phần tử dư không trả cho client.
-6. `nextCursor` lấy từ hàng cuối trong `visible`, **không** lấy từ phần tử cuối của `fetched`.
-7. Không chạy `COUNT` chỉ để biết `hasNext`.
-8. Nếu SDK gặp kết quả sai kiểu, lỗi query hoặc timeout, adapter phải có chiến lược xử lý lỗi, logging và mapping sang hợp đồng API.
+1. `pageSize` is capped at 1–100 per an **illustrative application policy**, not a Couchbase limit.
+2. Both the first and subsequent pages share the **exact same filters, sort, and select list**.
+3. `seekPredicate` has only two **developer-controlled fixed string branches**; cursor/tenant/limit values are passed as named parameters. Never concatenate user input into SQL++.
+4. `META(c).id AS id` supplies the document key for mapping and acts as the tiebreaker.
+5. `LIMIT pageSize + 1` performs look-ahead; the extra element is excluded from client output.
+6. `nextCursor` comes from the last row in `visible`, **not** from the last element of `fetched`.
+7. No `COUNT` runs just to determine `hasNext`.
+8. If the SDK encounters wrongly typed values, query failures, or timeouts, the adapter must handle errors, log appropriately, and map to the API contract.
 
-**Không coi đoạn code là snapshot pagination:** khi document đổi `createdAt`, bị xóa hoặc được thêm giữa các request, tập kết quả vẫn biến động.
+**Do not treat this code as snapshot pagination:** if documents change `createdAt`, get deleted, or are added between requests, the result set still shifts.
 
-## 11. Ranh giới giữa `Pageable`, Spring Data repository và SQL++ custom
+## 11. Boundary between `Pageable`, Spring Data repositories, and custom SQL++
 
-Spring Data repository có thể hỗ trợ:
+Spring Data repositories can support:
 
 ~~~java
 import org.springframework.data.couchbase.repository.CouchbaseRepository;
@@ -562,46 +562,46 @@ public interface CustomerRepository
 }
 ~~~
 
-Cách này có ý nghĩa khi UI **nhảy theo số trang** và framework quản lý phân trang kiểu offset/count theo những đường query được hỗ trợ.
+This makes sense when the UI **jumps by page number** and the framework manages offset/count pagination on supported query paths.
 
-Tuy nhiên, cursor keyset không chỉ là một `PageRequest.of(page, size)` khác. Nó cần điều kiện so sánh được sinh từ **giá trị của hàng cuối**. Để triển khai chính xác khi sort theo `META().id`, nên dùng custom repository/SDK hoặc `CouchbaseTemplate`/cơ chế query đã được kiểm chứng thay vì ép ý nghĩa cursor vào `Pageable` thông thường.
+However, a keyset cursor is not just another `PageRequest.of(page, size)`. It needs comparison predicates built from **the last row's values**. To implement it accurately when sorting by `META().id`, use a custom repository/SDK or a verified `CouchbaseTemplate`/query mechanism rather than forcing cursor semantics into standard `Pageable`.
 
-### `@Query` và `Pageable`
+### `@Query` and `Pageable`
 
-Với query entity:
+For entity queries:
 
 ~~~java
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} AND active = $1")
 Page<Customer> findActiveByQuery(boolean active, Pageable pageable);
 ~~~
 
-Spring Data Couchbase có thể thêm `ORDER BY`, `LIMIT` và `OFFSET` dựa trên `Pageable`. Nếu bạn viết sẵn chúng trong inline query rồi truyền `Pageable`, SQL++ có thể bị **trùng clause** hoặc không còn đúng thứ tự mong đợi.
+Spring Data Couchbase can append `ORDER BY`, `LIMIT`, and `OFFSET` based on `Pageable`. If you hardcode them in the inline query and also pass `Pageable`, SQL++ may end up with **duplicate clauses** or an unexpected ordering.
 
-Với keyset, hãy chọn **một nơi duy nhất kiểm soát cả `WHERE` cursor và `ORDER BY/LIMIT`**. Khi query trả DTO/record tùy chỉnh, cũng phải kiểm thử ánh xạ alias và converter trên phiên bản Spring Data Couchbase thực tế.
+For keyset pagination, pick **one single place controlling both the cursor `WHERE` clause and `ORDER BY/LIMIT`**. When queries return custom DTOs/records, also test alias mapping and converters on your exact Spring Data Couchbase version.
 
-### `CouchbaseTemplate` và reactive API
+### `CouchbaseTemplate` and reactive APIs
 
-`CouchbaseTemplate` và `ReactiveCouchbaseTemplate` hữu ích cho entity mapping và một số truy vấn. Nhưng API query tùy chỉnh, converter và hỗ trợ DTO có thể khác theo phiên bản. Nếu dùng template thay SDK, hãy kiểm chứng:
+`CouchbaseTemplate` and `ReactiveCouchbaseTemplate` are useful for entity mapping and various queries. Still, custom query APIs, converters, and DTO support can vary by version. If using templates instead of the SDK directly, verify:
 
-- Query có đặt predicate keyset trước bước giới hạn không?
-- `META(c).id` được ánh xạ đúng?
-- Sort theo document ID có dùng metadata hay chỉ một field body `id`?
-- Cursor được xây từ giá trị đã chọn trong result row?
-- Reactive không vô tình gọi blocking query hoặc `block()` trên event-loop?
+- Does the query place the keyset predicate before the limit step?
+- Is `META(c).id` mapped properly?
+- Does sorting by document ID use metadata or merely a body `id` field?
+- Is the cursor built from values selected in the result row?
+- Does the reactive path avoid blocking queries or `block()` on an event loop?
 
-Reactive không thay đổi thuật toán so khóa và không tự cải thiện một query thiếu index.
+Reactive programming does not change key-comparison logic and does not fix a query lacking indexes.
 
-## 12. Thiết kế cursor cho REST API
+## 12. Designing cursors for REST APIs
 
-Thay vì cho client tự truyền ba tham số kỹ thuật, có thể cung cấp một cursor **opaque**.
+Instead of making clients pass three technical parameters directly, you can expose an **opaque** cursor.
 
-Trang đầu:
+First page:
 
 ~~~http
 GET /customers/feed?limit=20
 ~~~
 
-Kết quả rút gọn:
+Abbreviated response:
 
 ~~~json
 {
@@ -618,15 +618,15 @@ Kết quả rút gọn:
 }
 ~~~
 
-Token ở ví dụ chỉ minh họa, không phải token đã được tạo bởi thuật toán ký thực tế. Khi client gửi:
+The token in the example is illustrative, not generated by an actual signing algorithm. When the client sends:
 
 ~~~http
 GET /customers/feed?limit=20&cursor=eyJ2IjoxLCJ...
 ~~~
 
-backend giải mã cursor, xác minh rồi truyền các giá trị khóa sort vào query SQL++.
+the backend decodes the cursor, verifies it, and binds the sort key values into the SQL++ query.
 
-### Payload logic bên trong token
+### Logical payload inside the token
 
 ~~~json
 {
@@ -643,51 +643,51 @@ backend giải mã cursor, xác minh rồi truyền các giá trị khóa sort v
 }
 ~~~
 
-Đây là **thiết kế gợi ý**, không phải schema bắt buộc của Couchbase. Ứng dụng có thể encode JSON theo Base64URL và dùng chữ ký HMAC để phát hiện token bị chỉnh sửa. Base64URL **không mã hóa bí mật**: người có token vẫn có thể giải mã nội dung. Nếu cursor chứa dữ liệu nhạy cảm, cần giảm payload hoặc dùng mã hóa/opaque server-side reference phù hợp.
+This is a **suggested design**, not a mandatory Couchbase schema. Applications can encode JSON with Base64URL and attach an HMAC signature to detect tampering. Base64URL **does not encrypt secrets**: anyone holding the token can decode its contents. If cursors contain sensitive data, minimize the payload or use encryption / opaque server-side references.
 
-Quy trình kiểm tra token:
+Token validation workflow:
 
-1. Kiểm tra độ dài tối đa và định dạng token.
-2. Xác minh chữ ký/HMAC bằng khóa bí mật do backend quản lý, dùng phép so sánh an toàn khi phù hợp.
-3. Kiểm tra version `v` được hỗ trợ và hạn dùng.
-4. Xác minh `tenant` từ token khớp với tenant đã xác thực, không lấy quyền từ token làm nguồn duy nhất.
-5. Xác minh sort, filter hash và page size theo chính sách API; nếu thay bộ lọc, **cursor cũ vô hiệu**.
-6. Kiểm tra `createdAt` đúng format và `id` hợp lệ; bind cả hai vào SQL++, không nối vào text query.
-7. Nếu token sai/hết hạn, trả lỗi validation phù hợp và hướng dẫn bắt đầu lại từ trang đầu.
+1. Check maximum length and token format.
+2. Verify the signature/HMAC with a backend-managed secret key using constant-time comparison where appropriate.
+3. Verify token version `v` is supported and check expiration.
+4. Confirm token `tenant` matches the authenticated tenant—never treat the token as the sole source of permissions.
+5. Verify sort, filter hash, and page size per API policy; if filters changed, **the old cursor is invalid**.
+6. Validate `createdAt` formatting and `id` validity; bind both into SQL++, never concatenate into query text.
+7. If invalid or expired, return a clear validation error instructing the caller to restart from page 1.
 
-Đừng trả lời bằng cách dùng `afterId` trực tiếp từ user mà bỏ kiểm tra tenant hoặc ràng buộc filter. Cursor không phải cơ chế authorization.
+Never accept `afterId` directly from a user while skipping tenant checks or filter bindings. Cursors are not an authorization mechanism.
 
-## 13. Cursor có phải snapshot token không?
+## 13. Is a cursor a snapshot token?
 
-**Không.** Cursor keyset chỉ định một vị trí tương đối theo bộ khóa sort. Nó không khóa hay chụp ảnh một tập document tại thời điểm nào.
+**No.** A keyset cursor designates only a relative position along a sort key tuple. It does not lock or snapshot a set of documents at a point in time.
 
-Các kịch bản:
+Scenarios:
 
-| Thay đổi giữa hai request | Offset | Keyset |
+| Change between two requests | Offset | Keyset |
 | --- | --- | --- |
-| Chèn document mới trước điểm đang duyệt | Có thể lặp hàng đã thấy vì offset bị dịch | Thường không lặp do dịch chỉ số, nhưng hàng mới trước cursor có thể không được đọc |
-| Xóa document trước điểm đang duyệt | Có thể bỏ sót hàng do offset bị dịch | Không dựa vào vị trí số, nhưng document bị xóa đương nhiên biến mất |
-| Sửa field sort của document đã hiển thị | Có thể lặp/bỏ sót | Vẫn có thể lặp/bỏ sót nếu document vượt qua ranh giới cursor |
-| Sửa field không ảnh hưởng sort/filter | Vị trí thường không đổi | Vị trí thường không đổi; nội dung đọc được có thể khác |
-| TTL làm document hết hạn | Tập kết quả dịch chuyển | Document hết hạn không còn trong tập duyệt |
-| Index phản ánh thay đổi với độ trễ | Kết quả tùy consistency | Kết quả vẫn tùy consistency |
+| New document inserted before current point | May repeat seen rows due to offset shift | Usually avoids index-shift repeats, though new items before cursor may be missed |
+| Document deleted before current point | May skip rows due to offset shift | Does not rely on positional counting, though deleted doc naturally disappears |
+| Sort field modified on a seen document | May repeat/skip | Can still repeat/skip if document crosses cursor boundary |
+| Non-sort, non-filter field modified | Position usually unchanged | Position usually unchanged; read content may reflect update |
+| TTL expires a document | Result set shifts | Expired document drops out of traversal |
+| Index reflects changes with lag | Depends on consistency | Still depends on consistency |
 
-`REQUEST_PLUS` có thể giúp query chờ index bắt kịp các mutation đã hoàn tất tới thời điểm request theo cơ chế scan consistency, nhưng **không cung cấp snapshot chung** cho nhiều lần gọi HTTP.
+`REQUEST_PLUS` can instruct a query to wait for indexes to catch up to mutations completed by request time under scan consistency rules, yet **it does not provide a shared snapshot** across multiple HTTP calls.
 
-### Cần xử lý một tập bất biến thì làm gì?
+### What if you must process an immutable set?
 
-Nếu nghiệp vụ yêu cầu “duyệt chính xác mỗi document trong tập tại thời điểm 08:00”, hãy xem xét thiết kế riêng:
+If business rules require "process every document present in the set at 08:00," consider a dedicated design:
 
-- Vật hóa danh sách ID hoặc snapshot/export theo yêu cầu.
-- Gắn watermark và định nghĩa rõ thế nào là phần tử của tập.
-- Dùng một cơ chế transaction/snapshot phù hợp với khả năng Server và giới hạn thời gian của công việc.
-- Với job dài, lưu checkpoint và thiết kế idempotency để xử lý lại an toàn khi xảy ra lỗi.
+- Materialize the ID list or an on-demand snapshot/export.
+- Attach a watermark and define clear set-membership rules.
+- Use a transaction/snapshot mechanism suited to Server capabilities and job duration bounds.
+- For long jobs, persist checkpoints and design idempotency for safe retries on failure.
 
-Đừng hứa đạt tính đúng đắn snapshot chỉ bằng `ORDER BY` và keyset. CAS chỉ bảo vệ phiên bản của **một document** trong thao tác ghi có điều kiện, không phải mốc snapshot của toàn collection và không phù hợp làm khóa thứ tự cursor.
+Never promise snapshot correctness using only `ORDER BY` and keyset. CAS protects only **a single document's** version during conditional writes; it is not a collection-wide snapshot marker and is unsuitable as a cursor sort key.
 
-## 14. Đọc `EXPLAIN`: keyset có thực sự nhanh hơn?
+## 14. Reading `EXPLAIN`: is keyset actually faster?
 
-Một query keyset tiêu biểu:
+A typical keyset query:
 
 ~~~sql
 EXPLAIN
@@ -711,7 +711,7 @@ ORDER BY c.createdAt DESC, META(c).id DESC
 LIMIT 21;
 ~~~
 
-Index ứng viên:
+Candidate index:
 
 ~~~sql
 CREATE INDEX ix_customers_tenant_active_created
@@ -722,21 +722,21 @@ ON `shop`.`crm`.`customers` (
 );
 ~~~
 
-**Đây chỉ là index để khảo sát.** Việc tối ưu đầy đủ `ORDER BY createdAt DESC, META(c).id DESC` còn tùy cách optimizer xử lý document key, thứ tự và cấu trúc index; `fullName`/`email` không nằm trong khóa index đã khai báo nên Query Engine có thể cần `Fetch`. Nếu collection chứa nhiều loại document, cần cân nhắc discriminator filter và index tương ứng.
+**This is only an index to investigate.** Full optimization of `ORDER BY createdAt DESC, META(c).id DESC` also depends on how the optimizer handles document keys, ordering, and index structure; `fullName` and `email` are not in the declared index keys, so the Query Engine may need a `Fetch`. If the collection holds multiple document types, consider a discriminator filter and matching index.
 
-Khi dùng `EXPLAIN`/profiling, xem:
+When inspecting `EXPLAIN`/profiling, check:
 
-- **IndexScan:** có dùng index phù hợp với tenant, active và range trên `createdAt` không?
-- **Span/range:** điều kiện cursor có thu hẹp vùng quét không, hay server vẫn xét rất nhiều entries?
-- **`Order`:** query có sort thêm ở Query Service vì index chưa cung cấp đúng thứ tự không?
-- **`Fetch`:** có phải đọc body để lấy projection/predicate không?
-- **`covers`:** index có bao phủ các biểu thức cần đọc/sắp xếp không?
-- **`Limit`:** được áp dụng sớm hay sau nhiều operator đắt tiền?
-- **Số hàng quét và độ trễ:** thực tế ở trang đầu và sau cursor sâu, không chỉ số hàng output.
+- **IndexScan:** does it choose an index aligned with tenant, active, and the range on `createdAt`?
+- **Span/range:** does the cursor predicate narrow the scan range, or does the server still scan many entries?
+- **`Order`:** does the Query Service perform an extra sort because the index does not already supply the exact order?
+- **`Fetch`:** must document bodies be read for projection or predicates?
+- **`covers`:** does the index cover the fields needed for reading and sorting?
+- **`Limit`:** is it applied early, or after expensive operators?
+- **Scanned rows and latency:** actual metrics on page 1 and deep cursors, not just output row counts.
 
-### So sánh công bằng với offset
+### Fair comparison against offset
 
-Đối chứng:
+Baseline:
 
 ~~~sql
 EXPLAIN
@@ -751,186 +751,186 @@ ORDER BY c.createdAt DESC, META(c).id DESC
 LIMIT 21 OFFSET 200000;
 ~~~
 
-Cần giữ cùng tập dữ liệu, bộ lọc, sort, projection, index và scan consistency. So sánh scan entries, `Fetch`, `Order` và p95 latency. Với keyset có `OR`, optimizer có thể không chọn index tối ưu như dự kiến. Không kết luận “bỏ OFFSET nghĩa là query luôn O(pageSize)”.
+Keep the same dataset, filters, sort, projection, indexes, and scan consistency. Compare scanned entries, `Fetch`, `Order`, and p95 latency. With keyset queries containing `OR`, the optimizer may not choose the ideal index as expected. Never conclude "removing OFFSET means the query is always O(pageSize)."
 
-### Index và chi phí ghi
+### Indexes and write overhead
 
-Một index rộng có thể phục vụ tốt truy vấn đọc nhưng tăng dung lượng, thời gian cập nhật index và write amplification. Với Couchbase có nhiều workload, chọn index theo các sort thật sự phổ biến thay vì cho client sắp xếp theo hàng chục trường tùy ý.
+Wide indexes serve reads well at the expense of storage, index update time, and write amplification. In multi-workload Couchbase deployments, choose indexes for genuinely common sorts rather than letting clients sort by dozens of arbitrary fields.
 
-## 15. Phân trang theo khóa, `Page` và `Slice` có thể kết hợp thế nào?
+## 15. How can keyset pagination, `Page`, and `Slice` fit together?
 
-`Page<T>` cung cấp `getTotalElements()` và `getTotalPages()`. Điều này có thể buộc ứng dụng chạy một query `COUNT` cho toàn bộ filter, ngay cả khi trang dữ liệu chỉ lấy 20 hàng.
+`Page<T>` exposes `getTotalElements()` and `getTotalPages()`. This can force the application to run a `COUNT` query across the entire filter even when the data page fetches only 20 rows.
 
-`Slice<T>` biết nội dung hiện tại và `hasNext()` mà không cần tổng, thường dựa trên look-ahead `pageSize + 1`.
+`Slice<T>` provides the current content and `hasNext()` without a total, typically via `pageSize + 1` look-ahead.
 
-Tuy nhiên:
+However:
 
-- Một `Slice` được lấy bằng `PageRequest.of(page, size)` vẫn có thể dùng offset. `Slice` không đồng nghĩa **keyset**.
-- Keyset thường dùng **cursor token riêng** thay cho `pageNumber`, nên DTO kết quả kiểu `SeekPage` trong ví dụ là dễ hiểu.
-- Có thể tự gói kết quả keyset thành kiểu tương tự `Slice`, nhưng phải tránh ngụ ý rằng client có thể gọi `nextPageable()` để tìm đúng trang sau; `Pageable` mặc định không mang cursor.
-- Trừ khi UI thật sự cần total chính xác, không chạy `COUNT` chỉ để xác định `hasNext`.
+- A `Slice` retrieved via `PageRequest.of(page, size)` can still use offset. `Slice` does not mean **keyset**.
+- Keyset normally uses a **dedicated cursor token** instead of `pageNumber`, which is why a result DTO like `SeekPage` in the example is clearer.
+- You can wrap keyset results in a `Slice`-like type, but avoid implying callers can call `nextPageable()` to locate the next page; standard `Pageable` carries no cursor.
+- Unless the UI truly needs an exact total, never run `COUNT` just to compute `hasNext`.
 
-| Phương án | Xác định trang sau bằng | Tổng phần tử | Đặc điểm |
+| Approach | How next page is found | Total elements | Characteristics |
 | --- | --- | --- | --- |
-| `Page<T>` + `Pageable` | Số trang/offset | Có | Phù hợp UI trang số, count có thể đắt |
-| `Slice<T>` + `Pageable` | Số trang/offset | Không | Tránh count, vẫn có thể tốn offset |
-| Keyset/cursor custom | Bộ khóa sort của hàng cuối | Không mặc định | Tốt cho duyệt tiếp, cần filter/sort/cursor ổn định |
-| KV get theo ID | Document key cụ thể | Không phải phân trang | Đọc một document đã biết key |
+| `Page<T>` + `Pageable` | Page number / offset | Yes | Fits numbered-page UI; count can be costly |
+| `Slice<T>` + `Pageable` | Page number / offset | No | Avoids count; still pays offset cost |
+| Custom keyset/cursor | Last row's sort key tuple | Not by default | Great for sequential feeds; needs stable filter/sort/cursor |
+| KV get by ID | Specific document key | Not pagination | Reads a single document by known key |
 
-Đây là các hợp đồng khác nhau. Không nên tự đổi kiểu `Page` sang `Slice` rồi tuyên bố đã chuyển sang keyset.
+These are distinct contracts. Do not switch `Page` to `Slice` and claim you migrated to keyset pagination.
 
-## 16. Cursor và bảo mật truy vấn
+## 16. Cursors and query security
 
-SQL++ bind parameter xử lý **giá trị**, không thay thế kiểm tra quyền.
+SQL++ parameter binding protects **values**, not access permissions.
 
-Các nguyên tắc:
+Principles:
 
-1. Lấy tenant và quyền từ context xác thực, không từ cursor do người dùng gửi.
-2. Predicate giới hạn dữ liệu (`tenantId`, loại entity, quyền) phải được áp dụng ở **mọi trang**.
-3. Đặt ngoặc toàn bộ nhánh `OR` của keyset trước khi kết hợp với các điều kiện `AND`.
-4. Dùng allowlist các sort cố định; không biến `sort=...` từ URL thành text SQL++ tùy ý.
-5. Không dùng tên keyspace/field từ client để ghép câu query mà không xác minh.
-6. Token cursor có thể bị đoán hoặc chỉnh sửa: dùng chữ ký, hạn dùng và ràng buộc filter khi cần.
-7. Trả DTO đủ dùng, không trả entity chứa thông tin nhạy cảm nếu API không yêu cầu.
-8. Nếu cần chính xác quyền trên từng document, kiểm tra predicate và chính sách authorization độc lập với cursor.
+1. Derive tenant and permissions from the authenticated context, never from a client-supplied cursor.
+2. Data-scoping predicates (`tenantId`, entity type, permissions) must be enforced on **every page**.
+3. Parenthesize the entire keyset `OR` clause before combining it with `AND` conditions.
+4. Use an allowlist of fixed sorts; never turn `sort=...` from a URL into arbitrary SQL++ text.
+5. Never splice keyspace or field names from client input into a query unvalidated.
+6. Cursor tokens can be guessed or tampered with: add signatures, expirations, and filter bindings where needed.
+7. Return lean DTOs, not entities holding sensitive fields unrequested by the API.
+8. If per-document authorization accuracy is required, validate predicates and authorization policies independently of the cursor.
 
-Một lỗi ngoặc `OR` trong `WHERE` có thể làm vượt qua bộ lọc tenant, đặc biệt nguy hiểm hơn lỗi lặp hàng.
+One missing pair of parentheses around `OR` in `WHERE` can bypass a tenant filter—far more dangerous than duplicate rows.
 
-## 17. Vận hành với Spring Data, TTL, CAS và reactive
+## 17. Operating with Spring Data, TTL, CAS, and reactive APIs
 
 ### Projection
 
-Có thể dùng interface projection hoặc DTO để giới hạn field Java được tiêu thụ. Nhưng chỉ khai báo DTO nhỏ **không bảo đảm** SQL++ gửi ít field; kiểm tra query thực tế, alias và `META(c).id`. Với keyset, phải giữ mọi khóa sort cần để tạo cursor.
+You can use interface projections or DTOs to limit Java-exposed fields. Yet declaring a small DTO **does not guarantee** SQL++ transmits fewer fields; inspect the actual query, aliases, and `META(c).id`. With keyset, retain every sort key needed to build the cursor.
 
 ### CAS
 
-CAS dùng cho **optimistic locking** khi sửa document. Cursor keyset dùng thứ tự để đọc tiếp. Không đưa CAS vào predicate “đứng sau” vì CAS không phải thứ tự nghiệp vụ hay timestamp toàn cục. Nếu UI cho phép sửa trực tiếp mỗi hàng, CAS có thể được giữ **riêng** cho luồng cập nhật.
+CAS serves **optimistic locking** when editing documents. Keyset cursors use ordering to continue reading. Never put CAS into a "comes after" predicate because CAS is neither a business order nor a global timestamp. If the UI supports inline editing per row, store CAS **separately** for the update flow.
 
 ### TTL
 
-Document hết hạn TTL có thể biến mất giữa hai lần lấy trang. Keyset không phục hồi document đã hết hạn, nhưng thường giảm hiện tượng offset bị dịch bởi việc xóa các hàng ở trước vị trí hiện tại. Hãy xác định rõ ứng dụng cho phép tập kết quả biến động đến đâu.
+Documents expiring via TTL can vanish between page fetches. Keyset cannot resurrect expired documents, though it generally reduces offset shifts caused by deleting items ahead of the current position. Clearly define how much result-set drift the application tolerates.
 
 ### Reactive
 
-Couchbase Java SDK và Spring Data Couchbase có các API reactive, nhưng thuật toán `WHERE` keyset không đổi. Với WebFlux, dùng reactive query path, không gọi `block()` trên event-loop. Giới hạn page size dù có backpressure; một câu SQL++ không giới hạn có thể vẫn tiêu thụ nhiều tài nguyên server.
+Both the Couchbase Java SDK and Spring Data Couchbase provide reactive APIs, yet the keyset `WHERE` algorithm stays identical. In WebFlux, use the reactive query path and never call `block()` on an event loop. Bound page size even with backpressure; an unbounded SQL++ query can still exhaust server resources.
 
-### Giao dịch
+### Transactions
 
-Couchbase transaction có thể cần thiết cho bất biến nhiều document, không phải giải pháp mặc định để giữ một cursor vô thời hạn qua nhiều request. Một feed keyset bình thường thường chấp nhận dữ liệu đang thay đổi; một báo cáo cần snapshot phải được thiết kế khác.
+Couchbase transactions can be essential for multi-document invariants, not a default tool for holding an indefinite cursor across HTTP requests. Normal keyset feeds tolerate live changes; reports needing snapshots must be designed separately.
 
-## 18. Lỗi thường gặp và cách sửa
+## 18. Common mistakes and fixes
 
-| Lỗi | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Cursor chỉ chứa `createdAt` | Bỏ sót các document cùng timestamp | Thêm `META(c).id` làm tie-breaker |
-| Dùng `>` cho khóa `DESC` | Lặp/bỏ sót hoặc quay ngược | So `<` cho khóa giảm dần |
-| `ORDER BY score DESC, id ASC` nhưng cả hai dùng `<` | Sai vị trí trong nhóm score bằng nhau | So score `<`, ID `>` |
-| Lấy cursor từ hàng look-ahead | Mất hàng chưa hiển thị | Lấy từ hàng cuối của trang **visible** |
-| Thiếu ngoặc quanh `OR` | Sai filter, có nguy cơ lộ dữ liệu tenant khác | Bọc toàn bộ predicate keyset bằng `(...)` |
-| Trang sau đổi sort hoặc filter | Cursor không còn ý nghĩa | Reset về trang đầu hoặc từ chối token |
-| Dùng `PageRequest` rồi gọi là keyset | Vẫn chạy offset | Tạo predicate từ khóa cuối, không dùng offset |
-| Field sort là `NULL`/`MISSING` | So range không tương thích thứ tự | Thiết kế normalized key/chính sách null |
-| Truy vấn có JOIN làm trùng document ID | Tie-breaker không duy nhất theo row | Bổ sung khóa riêng cho row kết quả |
-| Dữ liệu update field sort trong lúc cuộn | Có thể lặp/bỏ sót dù predicate đúng | Chính sách snapshot/mốc dữ liệu nếu cần |
-| Keyset chậm dù bỏ offset | Index không hỗ trợ range/order, `Fetch`/`Order` đắt | Kiểm tra `EXPLAIN` và số đo |
-| Cursor bị chỉnh sửa | Sai bộ lọc hoặc giá trị seek | Xác thực token, tenant/sort/filter |
-| SQL++ chỉ chọn vài field rồi lưu thành entity | Có thể mất field khác khi replace | Tách read DTO và đường mutation có CAS |
-| Khi nhiều document trùng tên, không có ID | Thứ tự không toàn phần | Thêm khóa phân xử duy nhất |
+| Cursor holds only `createdAt` | Skips documents sharing a timestamp | Add `META(c).id` as tiebreaker |
+| Using `>` for a `DESC` key | Repeats/skips or walks backward | Use `<` for descending keys |
+| `ORDER BY score DESC, id ASC` but both use `<` | Wrong position inside tied-score groups | Compare score `<`, ID `>` |
+| Building cursor from look-ahead row | Drops an undisplayed row | Take cursor from last **visible** row |
+| Missing parentheses around `OR` | Broken filters, risk of cross-tenant leak | Wrap the entire keyset predicate in `(...)` |
+| Changing sort or filter on next page | Cursor becomes meaningless | Reset to page 1 or reject token |
+| Using `PageRequest` and calling it keyset | Still executes offset | Build predicate from last keys, no offset |
+| Sort field is `NULL`/`MISSING` | Range check misaligned with sort order | Design normalized key / null policy |
+| JOIN query duplicates document IDs | Tiebreaker is not unique per row | Add a unique key per output row |
+| Sort field mutates while scrolling | Can repeat/skip even with valid predicate | Use snapshot/watermark design if needed |
+| Keyset slow despite dropping offset | Index fails to support range/order; costly `Fetch`/`Order` | Inspect `EXPLAIN` and measurements |
+| Tampered cursor | Altered filters or seek values | Validate token, tenant/sort/filter |
+| Selecting few fields then saving as entity | Risks wiping fields on replace | Separate read DTOs from CAS-guarded mutations |
+| Multiple docs share name, no ID tiebreaker | Non-total ordering | Add a unique tiebreaker key |
 
-## 19. Kiểm thử tích hợp từng lớp
+## 19. Layer-by-layer integration testing
 
-### Kiểm thử cú pháp và kết quả query
+### Query syntax and result tests
 
-1. Seed tập dữ liệu có ít nhất ba document cùng `createdAt`, khác ID.
-2. Query trang đầu `LIMIT 3` với page size 2, xác nhận thứ tự đúng.
-3. Lấy cursor từ hàng thứ hai, query trang sau, xác nhận hàng thứ ba xuất hiện.
-4. Thử nhóm có nhiều timestamp, vị trí chuyển nhóm và trang cuối.
-5. Thử các cặp sort `ASC/ASC`, `ASC/DESC`, `DESC/ASC`, `DESC/DESC`.
-6. Kiểm tra số hàng API tối đa là page size, không bao gồm hàng look-ahead.
+1. Seed a dataset with at least three documents sharing `createdAt` and differing in ID.
+2. Query page 1 with `LIMIT 3` for page size 2; verify order.
+3. Take the cursor from the second row, query the next page, and verify the third row appears.
+4. Test multiple timestamp groups, group boundaries, and the final page.
+5. Test sort pairs `ASC/ASC`, `ASC/DESC`, `DESC/ASC`, `DESC/DESC`.
+6. Verify API row count never exceeds page size, excluding the look-ahead row.
 
-### Kiểm thử dữ liệu và bảo mật
+### Data edge-case and security tests
 
-7. Tạo document có `createdAt = null`, thiếu field, sai kiểu; xác minh chính sách không bỏ sót trái yêu cầu.
-8. Tạo document thuộc tenant khác, cùng giá trị sort; xác minh mọi trang vẫn lọc theo tenant.
-9. Thử cursor cũ sau khi đổi sort/filter/tenant/page size; phải bị từ chối hoặc khởi tạo lại.
-10. Thử token hỏng, hết hạn, quá dài, bị chỉnh sửa và chứa giá trị không hợp lệ.
-11. Thử field sort trùng, ID đặc biệt, Unicode và giá trị gần ranh giới so sánh.
+7. Create documents with `createdAt = null`, missing field, and wrong type; confirm policy does not silently drop required records.
+8. Create documents in another tenant with identical sort values; verify every page remains tenant-filtered.
+9. Reuse an old cursor after changing sort/filter/tenant/page size; must be rejected or reset.
+10. Test malformed, expired, oversized, tampered, and invalid-value tokens.
+11. Test duplicate sort fields, special IDs, Unicode, and values near comparison boundaries.
 
-### Kiểm thử dữ liệu động và vận hành
+### Dynamic data and operational tests
 
-12. Chèn document mới đứng trước cursor giữa hai request; ghi nhận nó có thể không nằm trong các trang sau.
-13. Xóa document trước cursor và so với offset; keyset không phụ thuộc việc đếm vị trí hàng bị xóa.
-14. Đổi `createdAt` của document đã trả; chứng minh keyset không phải snapshot.
-15. Thử TTL hết hạn và query ngay sau mutation với scan consistency đã chọn.
-16. Dùng `EXPLAIN`/profiling so offset sâu với keyset trên cùng index, filter và sort.
-17. Đo p50/p95, index entries scanned, `Fetch`, `Order`, timeout và số byte trả về.
-18. Kiểm tra đường code blocking/reactive thực tế và số query mỗi lần “Tải thêm”.
+12. Insert a new document ahead of the cursor between two requests; note it may not appear in subsequent pages.
+13. Delete a document ahead of the cursor and compare with offset; keyset does not depend on counting deleted positions.
+14. Update `createdAt` on an already-returned document; demonstrate keyset is not a snapshot.
+15. Test TTL expiration and querying right after mutations under the chosen scan consistency.
+16. Use `EXPLAIN`/profiling to compare deep offset against keyset under identical indexes, filters, and sorts.
+17. Measure p50/p95, index entries scanned, `Fetch`, `Order`, timeouts, and response bytes.
+18. Verify the actual blocking/reactive code path and query count per "Load more" request.
 
-### Bảng ca kiểm thử tối thiểu
+### Minimal test case table
 
-Với `pageSize = 2`, sort `createdAt DESC, id DESC`:
+With `pageSize = 2`, sort `createdAt DESC, id DESC`:
 
-| Bộ dữ liệu | Hành vi mong muốn |
+| Dataset | Expected behavior |
 | --- | --- |
-| 0 hàng | `items=[]`, `hasNext=false`, cursor null |
-| 1 hàng | Trả một hàng, không có trang sau |
-| 2 hàng | Trả đúng hai hàng, không có trang sau |
-| 3 hàng | Trả hai hàng, có trang sau; hàng thứ ba không bị mất |
-| 3 hàng cùng timestamp | Không bỏ sót vì cursor giữ ID |
-| 5 hàng nhiều timestamp | Duyệt hết từng hàng đúng một lần **khi dữ liệu đứng yên** |
-| Query bị thay đổi filter | Cursor cũ bị từ chối hoặc reset |
-| Có insert/delete/update giữa request | Phản ánh chính sách dữ liệu biến động, không hứa snapshot |
+| 0 rows | `items=[]`, `hasNext=false`, cursor null |
+| 1 row | Returns one row, no next page |
+| 2 rows | Returns both rows, no next page |
+| 3 rows | Returns two rows, has next page; third row is not lost |
+| 3 rows sharing timestamp | None skipped because cursor retains ID |
+| 5 rows across timestamps | Visits every row exactly once **when data is stationary** |
+| Query filter altered | Old cursor rejected or reset |
+| Inserts/deletes/updates between requests | Reflects mutating-data policy, no snapshot promise |
 
-## 20. Bài tập thực hành
+## 20. Hands-on exercise
 
-Xây dựng endpoint `GET /customers/feed` với:
+Build the `GET /customers/feed` endpoint with:
 
-- `limit` trong khoảng 1–100.
-- `cursor` tùy chọn; không cung cấp cursor nghĩa là trang đầu.
-- Filter `tenantId` từ người dùng đã xác thực và `active = TRUE`.
-- Thứ tự `createdAt DESC, META(c).id DESC`.
-- `LIMIT limit+1`; trả tối đa `limit` hàng.
-- `nextCursor` opaque chỉ xuất hiện khi `hasNext = true`.
-- Không chạy `COUNT` chỉ để phục vụ nút “Tải thêm”.
+- `limit` between 1 and 100.
+- Optional `cursor`; omitting cursor starts at the first page.
+- Filters `tenantId` from the authenticated user and `active = TRUE`.
+- Order `createdAt DESC, META(c).id DESC`.
+- `LIMIT limit+1`; return at most `limit` rows.
+- Opaque `nextCursor` present only when `hasNext = true`.
+- No `COUNT` executed just for the "Load more" button.
 
-Các bước:
+Steps:
 
-1. Tạo 50 document với nhiều document có cùng `createdAt`, cộng thêm một số document thuộc tenant khác.
-2. Viết SQL++ trang đầu và trang sau, bind parameters.
-3. Tạo `CustomerCard`, `SeekCursor` và `SeekPage` hoặc kiểu tương đương.
-4. Thêm token encoding/validation, version, thời hạn và ràng buộc tenant/filter/sort.
-5. Chạy thử duyệt hết dữ liệu: không trùng, không bỏ sót **khi dữ liệu không đổi**.
-6. Đổi điều kiện sang `createdAt DESC, id ASC`; sửa đúng dấu trong predicate.
-7. Dùng `EXPLAIN` để so query cursor với `OFFSET` 10.000 và 100.000; không kết luận trước khi đo.
-8. Chèn/xóa/sửa một document giữa các trang; mô tả rõ giới hạn tính nhất quán.
-9. Viết kiểm thử SQL++ có ngoặc `OR` đúng, không đọc document của tenant khác.
-10. Nêu những thay đổi cần thiết nếu product manager yêu cầu nhảy thẳng đến trang 200 hoặc xuất báo cáo snapshot.
+1. Seed 50 documents with several sharing `createdAt`, plus several documents belonging to a different tenant.
+2. Write first-page and next-page SQL++ with bound parameters.
+3. Define `CustomerCard`, `SeekCursor`, and `SeekPage` or equivalent types.
+4. Add token encoding/validation, versioning, expiration, and tenant/filter/sort bindings.
+5. Traverse the entire dataset: zero duplicates and zero omissions **while data is stationary**.
+6. Switch sorting to `createdAt DESC, id ASC`; update comparison operators in the predicate accordingly.
+7. Use `EXPLAIN` to compare cursor queries against `OFFSET` 10,000 and 100,000; draw conclusions only after measuring.
+8. Insert/delete/edit a document between pages; describe consistency limitations clearly.
+9. Write a test proving SQL++ `OR` parentheses cannot read another tenant's documents.
+10. Outline changes required if a product manager asks to jump straight to page 200 or export a snapshot report.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Keyset pagination khác KV get theo document ID ở điểm nào?
-2. Vì sao `ORDER BY createdAt DESC` không đủ cho một cursor chắc chắn?
-3. Với `ORDER BY score DESC, id ASC`, điều kiện “sau cursor” dùng dấu gì ở mỗi khóa?
-4. Vì sao cursor được tạo từ hàng cuối **hiển thị**, không phải hàng look-ahead?
-5. Nếu `WHERE` chứa `OR` thiếu ngoặc, điều gì có thể xảy ra với bộ lọc tenant?
-6. Vì sao `Pageable` có thể vẫn dùng offset ngay cả khi method trả `Slice`?
-7. Thế nào là snapshot pagination, và vì sao keyset đơn thuần không đáp ứng yêu cầu đó?
-8. Cần xem những operator/thông số nào trong `EXPLAIN` để đánh giá index phù hợp?
-9. Khi nào timestamp string có thể so sánh đúng thứ tự thời gian?
-10. Vì sao không được dùng CAS làm cursor thay cho (`createdAt`, `id`)?
+1. How does keyset pagination differ from KV get by document ID?
+2. Why is `ORDER BY createdAt DESC` insufficient for a reliable cursor?
+3. For `ORDER BY score DESC, id ASC`, which comparison operators are used in the "after cursor" condition for each key?
+4. Why is the cursor built from the last **displayed** row rather than the look-ahead row?
+5. If `WHERE` contains an unparenthesized `OR`, what can happen to a tenant filter?
+6. Why can `Pageable` still execute an offset query even when the method returns `Slice`?
+7. What is snapshot pagination, and why does plain keyset pagination not satisfy it?
+8. Which operators/metrics in `EXPLAIN` should you examine to evaluate index fit?
+9. When do string timestamps sort in accurate chronological order?
+10. Why must CAS not be used as a cursor instead of (`createdAt`, `id`)?
 
-## 21. Tài liệu chính thức
+## 21. Official documentation
 
-- [Couchbase SQL++ — ORDER BY clause](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/orderby.html): quy tắc thứ tự, hướng ASC/DESC, giá trị MISSING/NULL.
-- [Couchbase SQL++ — WHERE clause](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/where.html): predicate và biểu thức điều kiện.
-- [Couchbase SQL++ — LIMIT clause](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/limit.html): cắt số hàng kết quả.
-- [Couchbase SQL++ — OFFSET clause](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/offset.html): khác biệt khi bỏ qua hàng theo vị trí.
-- [Couchbase Server — Index pushdowns](https://docs.couchbase.com/server/current/indexes/index_pushdowns.html): điều kiện đẩy scan/order/limit/offset xuống indexer.
-- [Couchbase Server — EXPLAIN](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/explain.html): đọc query plan.
-- [Couchbase Java SDK — SQL++ Queries](https://docs.couchbase.com/java-sdk/current/howtos/sqlpp-queries-with-sdk.html): named parameters, `QueryResult` và các lựa chọn consistency.
-- [Spring Data Couchbase — Couchbase repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): query methods, `@Query` và `Pageable`.
-- [Spring Data Couchbase — Projections](https://docs.spring.io/spring-data/couchbase/reference/repositories/projections.html): trả kết quả projection và giới hạn mapping tùy phiên bản.
+- [Couchbase SQL++ — ORDER BY clause](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/orderby.html): ordering rules, ASC/DESC directions, `MISSING`/`NULL` values.
+- [Couchbase SQL++ — WHERE clause](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/where.html): predicates and conditional expressions.
+- [Couchbase SQL++ — LIMIT clause](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/limit.html): capping result row counts.
+- [Couchbase SQL++ — OFFSET clause](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/offset.html): positional row-skipping behavior.
+- [Couchbase Server — Index pushdowns](https://docs.couchbase.com/server/current/indexes/index_pushdowns.html): conditions for pushing scan/order/limit/offset down to the indexer.
+- [Couchbase Server — EXPLAIN](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/explain.html): reading query plans.
+- [Couchbase Java SDK — SQL++ Queries](https://docs.couchbase.com/java-sdk/current/howtos/sqlpp-queries-with-sdk.html): named parameters, `QueryResult`, and consistency options.
+- [Spring Data Couchbase — Couchbase repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): query methods, `@Query`, and `Pageable`.
+- [Spring Data Couchbase — Projections](https://docs.spring.io/spring-data/couchbase/reference/repositories/projections.html): returning projections and version-dependent mapping limits.
 
-Khi triển khai trong dự án, hãy đối chiếu **phiên bản Couchbase Server, Couchbase Java SDK và Spring Data Couchbase** đang được khóa. Kế hoạch index, converter, cách repository ghép `Pageable` và API reactive có thể khác nhau theo phiên bản; kiểm thử tích hợp và profiling vẫn là cơ sở kết luận.
+When implementing in a project, cross-check against your locked **Couchbase Server, Couchbase Java SDK, and Spring Data Couchbase** versions. Index plans, converters, how repositories compose `Pageable`, and reactive APIs can vary across versions; integration tests and profiling remain the ultimate source of truth.
 
-> **Ghi nhớ:** Keyset pagination là câu hỏi **“hàng nào đứng sau bộ khóa sort cuối cùng đã thấy?”**. Viết predicate lexicographic tương ứng chính xác với `ORDER BY`, thêm khóa phân xử duy nhất, giữ nguyên bộ lọc, bind cursor an toàn và lấy cursor từ hàng cuối hiển thị. Nó giúp tránh chi phí bỏ qua offset sâu trong nhiều trường hợp, nhưng **không tự bảo đảm snapshot hay hiệu năng nếu index không phù hợp**.
+> **Remember:** Keyset pagination asks **"which rows come after the last seen sort-key tuple?"**. Write lexicographic predicates matching `ORDER BY` exactly, add a unique tiebreaker key, keep all filters intact, bind cursors safely, and build the cursor from the last displayed row. It avoids deep-offset skipping costs in many cases, yet **does not by itself guarantee snapshots or performance without suitable indexes**.

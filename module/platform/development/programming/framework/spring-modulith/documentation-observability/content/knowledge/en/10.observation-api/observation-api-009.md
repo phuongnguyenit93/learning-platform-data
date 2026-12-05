@@ -1,33 +1,33 @@
-# Low-cardinality key value và high-cardinality key value
+# Low-Cardinality Key Value and High-Cardinality Key Value
 
-Trong Spring Boot sử dụng **Spring Modulith**, một yêu cầu nghiệp vụ có thể đi qua các application module như `order`, `inventory` và `payment`. Khi một yêu cầu đặt hàng chậm, người vận hành cần hai kiểu thông tin khác nhau:
+In Spring Boot using **Spring Modulith**, a business request can cross application modules such as `order`, `inventory`, and `payment`. When an order placement request is slow, operators need two different kinds of information:
 
-- **Thông tin để tổng hợp:** trong 10 phút gần nhất, bao nhiêu thao tác `order.place` từ kênh `web` bị lỗi, và độ trễ p95 là bao nhiêu?
-- **Thông tin để điều tra một lần chạy:** thao tác gắn với mã đơn hàng nào, span nào trong trace tương ứng mất nhiều thời gian, và bước thanh toán nào gặp lỗi?
+- **Information for aggregation:** in the last 10 minutes, how many `order.place` operations from the `web` channel failed, and what is the p95 latency?
+- **Information for investigating a single execution:** which order ID was tied to the operation, which span in the corresponding trace took the most time, and which payment step failed?
 
-Micrometer **Observation API** phân chia metadata theo hai nhóm: **low-cardinality key value** và **high-cardinality key value**. Lựa chọn đúng nhóm giúp bạn tạo metrics dễ tổng hợp và traces đủ chi tiết mà không làm bùng nổ số chuỗi thời gian.
+The Micrometer **Observation API** splits metadata into two groups: **low-cardinality key values** and **high-cardinality key values**. Picking the right group lets you produce aggregatable metrics and sufficiently detailed traces without exploding the number of time series.
 
-Đây là bài thuộc chương **Observation API** của học phần `SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY`. Học phần sử dụng Spring Modulith để sinh tài liệu ranh giới application module và quan sát tương tác giữa các phần trong một ứng dụng Spring Boot thông qua module graph, Actuator, event metrics, tracing và context propagation. Hai nhóm key value là nền tảng để thiết kế dữ liệu quan sát có ý nghĩa, tiết kiệm và an toàn.
+This lesson belongs to the **Observation API** chapter of the `SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY` module. The module uses Spring Modulith to generate application module boundary documentation and observe interactions across parts of a Spring Boot application through the module graph, Actuator, event metrics, tracing, and context propagation. These two key-value groups form the foundation for designing meaningful, economical, and safe telemetry.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích `Observation`, `ObservationRegistry`, `ObservationHandler` và `KeyValue`.
-2. Phân biệt low/high cardinality theo **số giá trị có thể xuất hiện**, không chỉ theo tên field.
-3. Sử dụng `lowCardinalityKeyValue(...)` và `highCardinalityKeyValue(...)` trong code Java.
-4. Dự đoán metadata nào có thể xuất hiện trong Micrometer metrics và spans.
-5. Kiểm tra dữ liệu qua Spring Boot Actuator, Prometheus và tracing backend.
-6. Áp dụng cách phân loại vào module/event metrics mà không đưa mã nghiệp vụ riêng lẻ vào nhãn metric.
+1. Explain `Observation`, `ObservationRegistry`, `ObservationHandler`, and `KeyValue`.
+2. Distinguish low/high cardinality by **how many values can appear**, not just by field name.
+3. Use `lowCardinalityKeyValue(...)` and `highCardinalityKeyValue(...)` in Java code.
+4. Predict which metadata can appear in Micrometer metrics and spans.
+5. Inspect telemetry via Spring Boot Actuator, Prometheus, and a tracing backend.
+6. Apply this classification to module/event metrics without putting individual business IDs into metric tags.
 
-## 1. Observation API và khái niệm key value
+## 1. Observation API and the Key-Value Concept
 
-Trong Micrometer, **Observation** đại diện cho một hoạt động có bắt đầu và kết thúc, ví dụ xử lý `POST /orders`, gọi một API module hoặc thực hiện nghiệp vụ `order.place`. Một observation có **tên**, **ngữ cảnh**, **vòng đời** và **metadata**.
+In Micrometer, an **Observation** represents an operation with a start and an end—for example, handling `POST /orders`, calling a module API, or running the `order.place` business operation. An observation has a **name**, **context**, **lifecycle**, and **metadata**.
 
-Một cặp **key value** gồm:
+A **key value** pair consists of:
 
-- **Key:** tên thuộc tính, ví dụ `app.module`, `order.channel` hoặc `order.id`.
-- **Value:** giá trị thuộc tính trong một lần thực thi, ví dụ `order`, `mobile` hoặc một mã đơn hàng cụ thể.
+- **Key:** attribute name, such as `app.module`, `order.channel`, or `order.id`.
+- **Value:** attribute value for a single execution, such as `order`, `mobile`, or a specific order ID.
 
-Ví dụ:
+Example:
 
 ```text
 Observation name: shop.order.place
@@ -37,67 +37,67 @@ order.channel = mobile
 order.id      = ORD-2026-1042
 ```
 
-Cả ba cặp đều có giá trị để chẩn đoán, nhưng mục đích sử dụng của chúng khác nhau: `app.module` và `order.channel` có tập giá trị nhỏ; `order.id` thường thay đổi theo từng đơn hàng.
+All three pairs are valuable for diagnostics, yet their usage differs: `app.module` and `order.channel` have small value sets; `order.id` typically changes per order.
 
-Micrometer cung cấp hai phương thức tương ứng:
+Micrometer provides two corresponding methods:
 
 ```java
 observation.lowCardinalityKeyValue("app.module", "order");
 observation.highCardinalityKeyValue("order.id", "ORD-2026-1042");
 ```
 
-Đây là hai cách phân loại metadata trong Observation API. Chúng **không phải** hai kiểu biến Java khác nhau; về mặt logic, cả hai vẫn là các cặp chuỗi key/value.
+These are two metadata classifications in the Observation API. They are **not** two different Java variable types; logically, both remain string key/value pairs.
 
-### Các thành phần tham gia
+### Participating Components
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `Observation` | Đại diện một thao tác đang được ghi nhận; hỗ trợ start, scope, error, stop |
-| `Observation.Context` | Mang thông tin của thao tác và các key value được gắn |
-| `ObservationRegistry` | Nơi đăng ký cấu hình và handlers của observations |
-| `ObservationHandler` | Phản ứng với vòng đời observation để tạo metrics, spans hoặc xử lý khác |
-| `ObservationConvention` | Chuẩn hóa tên observation và cách trích xuất key values theo loại ngữ cảnh |
-| `KeyValue` / `KeyValues` | Đại diện một hoặc nhiều cặp metadata |
-| Micrometer Meter Registry | Ghi nhận meter (timer, counter...) với các nhãn được cho phép |
-| Micrometer Tracing bridge | Chuyển observation thành span khi tracing được cấu hình |
+| `Observation` | Represents a recorded operation; supports start, scope, error, stop |
+| `Observation.Context` | Carries operation information and attached key values |
+| `ObservationRegistry` | Registers configuration and handlers for observations |
+| `ObservationHandler` | Reacts to observation lifecycle to produce metrics, spans, or other processing |
+| `ObservationConvention` | Standardizes observation naming and how key values are extracted per context type |
+| `KeyValue` / `KeyValues` | Represents one or more metadata pairs |
+| Micrometer Meter Registry | Records meters (timers, counters, etc.) with permitted labels |
+| Micrometer Tracing bridge | Turns observations into spans when tracing is configured |
 
-Một `ObservationRegistry` có mặt trên classpath **chưa bảo đảm** backend đã nhận dữ liệu. Muốn xem metrics cần handler/registry phù hợp; muốn xem traces cần tracing bridge, exporter, sampling và collector/backend phù hợp.
+Having `ObservationRegistry` on the classpath **does not guarantee** the backend receives data. Viewing metrics requires an appropriate handler/registry; viewing traces requires a tracing bridge, exporter, sampling, and collector/backend.
 
-## 2. Cardinality là gì?
+## 2. What Is Cardinality?
 
-**Cardinality** là số lượng giá trị phân biệt mà một thuộc tính có thể nhận được trong tập dữ liệu đang quan sát. Trong observability, người ta thường quan tâm đến **số tổ hợp label khác nhau** tạo nên các time series.
+**Cardinality** is the number of distinct values an attribute can take within the observed dataset. In observability, teams primarily watch the **number of distinct label combinations** that create time series.
 
-Ví dụ:
+Examples:
 
-| Key | Một số giá trị | Cardinality dự kiến | Phân loại thường dùng |
+| Key | Sample Values | Expected Cardinality | Common Classification |
 | --- | --- | --- | --- |
-| `app.module` | `order`, `inventory`, `payment` | Ít, do kiến trúc quyết định | Low |
+| `app.module` | `order`, `inventory`, `payment` | Small, determined by architecture | Low |
 | `order.channel` | `web`, `mobile`, `pos` | 3 | Low |
 | `operation.result` | `success`, `failure` | 2 | Low |
-| `http.method` | `GET`, `POST`, `PUT` | Nhỏ, có giới hạn | Low |
-| `http.route` | `/orders/{id}`, `/payments/{id}` | Thường có giới hạn theo route template | Low |
-| `order.id` | Mỗi đơn hàng một ID | Có thể tăng theo số đơn | High |
-| `customer.id` | Mỗi khách hàng một ID | Có thể rất lớn | High; đồng thời nhạy cảm |
-| `http.url` nguyên bản | `/orders/1001`, `/orders/1002`... | Có thể vô hạn | High |
-| `exception.message` | Nội dung lỗi phát sinh tự do | Không kiểm soát | High; thường nên tránh ghi nguyên văn |
+| `http.method` | `GET`, `POST`, `PUT` | Small, bounded | Low |
+| `http.route` | `/orders/{id}`, `/payments/{id}` | Usually bounded by route templates | Low |
+| `order.id` | One ID per order | Grows with order volume | High |
+| `customer.id` | One ID per customer | Potentially very large | High; also sensitive |
+| Raw `http.url` | `/orders/1001`, `/orders/1002`... | Potentially unbounded | High |
+| `exception.message` | Free-form runtime error text | Uncontrolled | High; generally avoid logging verbatim |
 
-**Low cardinality** nghĩa là key value thuộc nhóm có số giá trị **ít và được giới hạn hợp lý**. **High cardinality** nghĩa là tập giá trị có thể rất lớn hoặc không có giới hạn thực tế.
+**Low cardinality** means a key value belongs to a group with a **small and reasonably bounded** number of values. **High cardinality** means the value set can be very large or practically unbounded.
 
-Điều đáng chú ý: tên key giống nhau không bảo đảm cardinality giống nhau. `http.route=/orders/{id}` là một mẫu route ổn định, trong khi `http.url=/orders/20261042` thay đổi theo từng request. Tương tự, `error.type=payment_declined` thường hữu hạn nhưng `error.message=Payment declined for card ...` có thể có vô số biến thể và chứa dữ liệu cần bảo vệ.
+Notice that having a similar key name does not guarantee similar cardinality. `http.route=/orders/{id}` is a stable route template, whereas `http.url=/orders/20261042` changes on every request. Likewise, `error.type=payment_declined` is usually finite, whereas `error.message=Payment declined for card ...` can have endless variations and contain protected data.
 
-## 3. Low-cardinality key value đi vào đâu?
+## 3. Where Do Low-Cardinality Key Values Go?
 
-Trong mô hình thông dụng của Spring Boot/Micrometer Observation:
+In the standard Spring Boot/Micrometer Observation model:
 
-- **Low-cardinality key values** được dùng làm **metric tags** và cũng có thể được gắn thành **span attributes/tags** khi tracing handler hoạt động.
-- **High-cardinality key values** được dành cho **traces**, không được đưa vào meter tags bởi meter observation handler chuẩn.
+- **Low-cardinality key values** are used as **metric tags** and can also be attached as **span attributes/tags** when a tracing handler is active.
+- **High-cardinality key values** are intended for **traces** and are excluded from meter tags by the standard meter observation handler.
 
 ```mermaid
 flowchart TD
     OP["Observation: shop.order.place"]
     LOW["Low: app.module=order; channel=web; result=success"]
     HIGH["High: order.id=ORD-1042"]
-    METER["Metrics: timer shop.order.place với low tags"]
+    METER["Metrics: timer shop.order.place with low tags"]
     SPAN["Trace span: low + high attributes"]
     OP --> LOW
     OP --> HIGH
@@ -106,11 +106,11 @@ flowchart TD
     HIGH --> SPAN
 ```
 
-Sơ đồ mô tả **luồng kỳ vọng khi handlers phù hợp được cấu hình**. Không phải mọi installation đều có exporter tracing; một span có thể không được lấy mẫu hoặc không được gửi thành công. Việc key value nằm trong observation cũng không tự ghi nó vào log.
+The diagram depicts the **expected flow when matching handlers are configured**. Not every installation has a tracing exporter; a span may be unsampled or fail to ship. Placing a key value on an observation also does not automatically write it to logs.
 
-### Ví dụ bộ metric từ một observation
+### Example Meter Set from an Observation
 
-Nếu tạo observation tên `shop.order.place` với:
+If you create an observation named `shop.order.place` with:
 
 ```text
 Low:
@@ -122,7 +122,7 @@ High:
   order.id         = ORD-1042
 ```
 
-Một meter/timer có thể lưu số lần, tổng thời gian và thời gian tối đa cho nhóm:
+A meter/timer can store count, total time, and max time for the group:
 
 ```text
 name: shop.order.place
@@ -136,55 +136,55 @@ measurements:
   MAX
 ```
 
-`order.id` **không được dùng để tạo một metric series riêng cho đơn hàng ORD-1042** khi sử dụng meter observation handler chuẩn. Mỗi đơn hàng có thể có một ID mới; nếu đưa ID vào tags, hệ thống metrics có nguy cơ không thể tổng hợp hiệu quả.
+`order.id` **is not used to create a separate metric series for order ORD-1042** when using the standard meter observation handler. Each order can have a new ID; putting IDs into tags risks making the metrics system impossible to aggregate efficiently.
 
-Trong backend tracing, span tương ứng có thể chứa thêm `order.id=ORD-1042` để điều tra một lần chạy. Quyết định gửi mã đơn hàng vào backend tracing vẫn phải tuân thủ chính sách dữ liệu và quyền truy cập.
+In a tracing backend, the corresponding span can additionally carry `order.id=ORD-1042` to investigate a single run. Deciding to send order IDs to a tracing backend must still comply with data policies and access controls.
 
-## 4. Vì sao high cardinality nguy hiểm đối với metrics?
+## 4. Why Is High Cardinality Dangerous for Metrics?
 
-Một time series thường được phân biệt bằng **tên metric + bộ nhãn + nguồn thu thập**. Mỗi tổ hợp giá trị nhãn khác nhau có thể tạo ra một chuỗi thời gian khác nhau.
+A time series is typically identified by **metric name + label set + collection source**. Each distinct combination of label values can create a distinct time series.
 
-Giả sử timer `shop.order.place` có ba nhãn low-cardinality:
+Suppose timer `shop.order.place` has three low-cardinality labels:
 
-| Nhãn | Số giá trị minh họa |
+| Label | Illustrative Value Count |
 | --- | ---: |
 | `app.module` | 4 |
 | `order.channel` | 3 |
 | `operation.result` | 2 |
 
-Nếu mọi tổ hợp đều xuất hiện, riêng ba chiều này có thể tạo tối đa:
+If every combination appears, these three dimensions alone can create at most:
 
 \[
-4 \times 3 \times 2 = 24 \text{ tổ hợp nhãn.}
+4 \times 3 \times 2 = 24 \text{ label combinations.}
 \]
 
-Giả sử hệ thống triển khai trên 5 instance và backend còn phân biệt `instance`, số chuỗi có thể lên đến khoảng `24 × 5 = 120` cho một tên metric, trước khi tính các nhãn khác. Những con số này chỉ nhằm minh họa nguyên tắc nhân tổ hợp.
+Suppose the system runs across 5 instances and the backend also distinguishes `instance`; the series count can reach roughly `24 × 5 = 120` for a single metric name before adding other labels. These numbers simply illustrate the combinatorial multiplication principle.
 
-Nếu thêm `order.id` với 100.000 giá trị khác nhau vào **metric tags**, số chuỗi có thể tăng thêm hàng chục hoặc hàng trăm nghìn, tùy tổ hợp thực tế. Khi ấy:
+If you add `order.id` with 100,000 distinct values to **metric tags**, the series count can jump by tens or hundreds of thousands depending on actual combinations. When that happens:
 
-- Registry phải lưu nhiều meter/series và tốn thêm bộ nhớ.
-- Prometheus hoặc metrics backend phải nhận, index và lưu nhiều chuỗi thời gian hơn.
-- Truy vấn và dashboard khó tổng hợp, có thể chậm hoặc tốn kém.
-- Alert có thể thiếu ổn định nếu biểu thức không xử lý đầy đủ nhãn phát sinh.
+- The registry must hold many meters/series and consume extra memory.
+- Prometheus or the metrics backend must ingest, index, and store far more time series.
+- Queries and dashboards become hard to aggregate, slow, or expensive.
+- Alerts can become brittle if expressions fail to account for newly emerging labels.
 
-**Kết luận về thiết kế tag:** nhãn metric nên diễn tả **nhóm nghiệp vụ ổn định**, còn thuộc tính nhận diện **một thực thể cụ thể** thường không phù hợp để làm metric tag.
+**Tag design rule:** metric tags should describe **stable business groupings**, whereas attributes identifying **a specific entity** are normally unsuitable as metric tags.
 
-### High cardinality trong traces có miễn phí không?
+### Is High Cardinality in Traces Free?
 
-Không. Traces cũng có chi phí lưu trữ, truyền tải, index và tìm kiếm; giá trị high-cardinality còn có thể chứa thông tin cá nhân hoặc bí mật. Việc Observation API cho phép high-cardinality không có nghĩa mọi dữ liệu đều nên đưa vào span.
+No. Traces also incur storage, network transfer, indexing, and search costs; high-cardinality values can also carry personal data or secrets. Just because the Observation API permits high cardinality does not mean all data belongs in spans.
 
-Ví dụ `order.id` giả lập có thể hữu ích để tìm trace, nhưng trong hệ thống thật cần kiểm tra:
+A simulated `order.id` can help locate a trace, yet in real systems check:
 
-1. ID có được phép gửi tới tracing backend không?
-2. Backend/collector có retention và quyền truy cập phù hợp không?
-3. Có thể thay bằng mã correlation không mang dữ liệu nhạy cảm không?
-4. Việc tìm theo ID có thực sự cần thiết, hay tra cứu qua log/transaction database đã đủ?
+1. Is sending the ID to the tracing backend permitted?
+2. Does the backend/collector have appropriate retention and access controls?
+3. Can it be replaced by a correlation ID free of sensitive data?
+4. Is searching by ID truly necessary, or is lookup via logs/transaction database already sufficient?
 
-Tuyệt đối tránh đưa password, token, số thẻ thanh toán, email chưa xử lý hoặc nội dung request nhạy cảm vào trace chỉ vì thuộc nhóm high-cardinality.
+Strictly avoid putting passwords, tokens, payment card numbers, raw emails, or sensitive request payloads into traces merely because they fall under high cardinality.
 
-## 5. Ví dụ Java: gắn hai loại key value khi đặt hàng
+## 5. Java Example: Attaching Both Key-Value Types During Order Placement
 
-Giả sử module `order` xử lý lệnh `PlaceOrder` có `orderId` và `channel`. Module này gọi các API công khai của `inventory` và `payment`.
+Suppose the `order` module handles a `PlaceOrder` command containing `orderId` and `channel`. This module calls public APIs of `inventory` and `payment`.
 
 ```java
 package com.example.shop.order;
@@ -228,35 +228,35 @@ class OrderPlacementService {
 }
 ```
 
-**Giả định của đoạn code:** `PlaceOrder`, `InventoryPort` và `PaymentPort` là các kiểu nghiệp vụ do ứng dụng tự định nghĩa; ví dụ không thể biên dịch độc lập nếu chưa có chúng. Các API observation được minh họa theo Micrometer Observation tích hợp với Spring Boot. Trong hệ thống có Spring Modulith observability tự động, hãy xem những module calls đã có span trước khi thêm observation thủ công, để tránh tạo dữ liệu trùng lặp.
+**Snippet assumptions:** `PlaceOrder`, `InventoryPort`, and `PaymentPort` are domain types defined by the application; the example cannot compile standalone without them. The observation calls follow Micrometer Observation integrated with Spring Boot. In systems with automatic Spring Modulith observability, check which module calls already emit spans before adding manual observations to avoid duplicate telemetry.
 
-Giải thích theo thứ tự:
+Step-by-step explanation:
 
-1. `Observation.createNotStarted(...)` tạo một observation chưa bắt đầu.
-2. `contextualName(...)` cung cấp tên dễ đọc khi hiển thị tracing; tên metric vẫn dựa trên observation name và convention áp dụng.
-3. `lowCardinalityKeyValue("app.module", "order")` tạo nhãn nhóm module có số lượng giá trị hạn chế.
-4. `lowCardinalityKeyValue("order.channel", ...)` biến enum thành một tập giá trị cố định như `web`, `mobile`, `pos`.
-5. `highCardinalityKeyValue("order.id", ...)` thêm metadata chi tiết của lượt xử lý, **không dùng làm nhãn metric**.
-6. `observe(...)` bắt đầu observation, mở scope, chạy nghiệp vụ, ghi nhận exception thích hợp, đóng scope và kết thúc observation.
+1. `Observation.createNotStarted(...)` creates an unstarted observation.
+2. `contextualName(...)` supplies a readable name in tracing views; metric names still derive from the observation name and applied convention.
+3. `lowCardinalityKeyValue("app.module", "order")` creates a module grouping tag with a bounded value count.
+4. `lowCardinalityKeyValue("order.channel", ...)` turns an enum into a fixed set of values such as `web`, `mobile`, `pos`.
+5. `highCardinalityKeyValue("order.id", ...)` adds per-execution detail, **not used as a metric label**.
+6. `observe(...)` starts the observation, opens scope, runs business code, records thrown exceptions properly, closes scope, and stops the observation.
 
-Nếu `inventory.reserve(...)` hoặc `payment.capture(...)` tạo các observation/span con trong cùng tracing context, chúng có thể nằm dưới span `shop.order.place`. Đây là **quan hệ runtime**; API không tự tạo hay kiểm chứng dependency trên module graph.
+If `inventory.reserve(...)` or `payment.capture(...)` creates child observations/spans within the same tracing context, they can appear underneath the `shop.order.place` span. This is a **runtime relationship**; the API does not create or validate edges on the module graph.
 
-### Vì sao chọn `order.channel` làm low, còn `order.id` làm high?
+### Why Choose `order.channel` as Low and `order.id` as High?
 
-| Thuộc tính | Ví dụ | Số giá trị dự kiến | Lựa chọn |
+| Attribute | Example | Expected Value Count | Choice |
 | --- | --- | --- | --- |
-| `app.module` | `order` | Số module có giới hạn | Low |
-| `order.channel` | `mobile` | Enum có 3 giá trị | Low |
-| `order.id` | `ORD-2026-1042` | Tăng theo số đơn hàng | High nếu chính sách cho phép |
-| `customer.email` | `example@example.com` | Rất lớn và nhạy cảm | **Không đưa vào telemetry mặc định** |
+| `app.module` | `order` | Bounded number of modules | Low |
+| `order.channel` | `mobile` | Enum with 3 values | Low |
+| `order.id` | `ORD-2026-1042` | Grows with order count | High if policy permits |
+| `customer.email` | `example@example.com` | Very large and sensitive | **Do not include in default telemetry** |
 
-Khi không cần tra cứu span theo `order.id` hoặc chính sách dữ liệu không cho phép, **bỏ hẳn high-cardinality attribute**. Không có yêu cầu phải gắn cả hai loại key value vào mọi observation.
+When span lookup by `order.id` is unnecessary or disallowed by data policy, **omit the high-cardinality attribute altogether**. There is no requirement to attach both key-value types to every observation.
 
-## 6. Thêm trạng thái thành công/thất bại đúng thời điểm
+## 6. Adding Success/Failure Status at the Right Time
 
-Thao tác đặt hàng có thể thành công hoặc thất bại. Trạng thái thường phù hợp với low cardinality vì chỉ có vài giá trị như `success`, `failure`.
+Order placement can succeed or fail. Status usually fits low cardinality because there are only a few values such as `success`, `failure`.
 
-Nếu cần gắn kết quả **sau khi xử lý**, có thể quản lý vòng đời observation bằng `start()`, `openScope()` và `stop()`:
+If you need to attach the outcome **after processing**, manage the observation lifecycle with `start()`, `openScope()`, and `stop()`:
 
 ```java
 Observation observation = Observation
@@ -278,17 +278,17 @@ try (Observation.Scope scope = observation.openScope()) {
 }
 ```
 
-Đoạn trên là **mã bên trong một phương thức đã có** các biến `observationRegistry`, `command`, `inventory` và `payment`; không phải class hoàn chỉnh. Việc gọi `observation.error(ex)` ghi nhận lỗi cho các handlers hỗ trợ, còn `throw ex` giữ nguyên hành vi lỗi của nghiệp vụ.
+The snippet above is **code inside an existing method** that already has `observationRegistry`, `command`, `inventory`, and `payment`; it is not a complete class. Calling `observation.error(ex)` records the failure for supporting handlers, while `throw ex` preserves business error behavior.
 
-**Chú ý về thời điểm gắn tag:** với nhiều loại meter thông thường, low-cardinality keys có thể được thu thập khi observation kết thúc; nhưng một số handlers/meter, như long task timer, dùng nhãn **đã có tại thời điểm bắt đầu**. Vì thế khi có thể, nên xác định key values có tính nhóm như module/kênh **trước khi `start()`**. Những giá trị chỉ biết sau khi kết thúc có thể cần convention hoặc chiến lược observation riêng, tùy cách instrument.
+**Timing note for tags:** for many ordinary meters, low-cardinality keys can be collected when the observation stops; however, some handlers/meters, such as long-task timers, use tags **already present at start time**. Therefore, whenever possible, set grouping key values like module/channel **before `start()`**. Values only known after completion may require a custom convention or separate observation strategy, depending on instrumentation.
 
-Nếu hệ thống cần phân loại lỗi chi tiết, sử dụng mã lỗi hữu hạn như `payment_declined`, `stock_unavailable` hoặc `unexpected`. Không lấy `ex.getMessage()` làm low-cardinality tag: thông báo exception có thể chứa vô số chuỗi hoặc dữ liệu nhạy cảm.
+If the system needs detailed error categorization, use finite error codes such as `payment_declined`, `stock_unavailable`, or `unexpected`. Never use `ex.getMessage()` as a low-cardinality tag: exception messages can contain unbounded strings or sensitive data.
 
-## 7. Phân biệt với Spring Modulith module observations
+## 7. Distinguishing from Spring Modulith Module Observations
 
-Spring Modulith có khả năng quan sát tương tác giữa các application module. Khi gọi từ API công khai của module này sang module khác, instrumentation có thể tạo observation/span cho **ranh giới module**.
+Spring Modulith can observe interactions between application modules. When calling from one module's public API into another module, instrumentation can create an observation/span for the **module boundary**.
 
-Một trace minh họa:
+An illustrative trace:
 
 ```text
 Trace T1
@@ -298,32 +298,32 @@ Trace T1
         └── payment.capture          [module=payment]
 ```
 
-Các tên span và thuộc tính trong ngoặc là **dữ liệu minh họa**: tên key thực tế của Spring Modulith và của code tự instrument có thể khác nhau theo phiên bản/config. Không phải mọi Java method đều tự được quan sát. Bởi vậy:
+The span names and bracketed attributes are **illustrative data**: actual Spring Modulith key names and manually instrumented names can differ by version/config. Not every Java method is observed automatically. Therefore:
 
-- **Module graph** xác định module nào tồn tại và những phụ thuộc cấu trúc nào được phát hiện.
-- **Observation/trace** cho biết những công việc đã được instrument của một lượt xử lý.
-- **Low-cardinality key value** giúp nhóm theo module, loại thao tác, kết quả hoặc kênh.
-- **High-cardinality key value** có thể giúp điều tra lượt xử lý cụ thể nếu backend lưu dữ liệu đó.
-- **Context propagation** quyết định liệu span ở thread/message khác có giữ được ngữ cảnh liên quan đến trace gốc hay không.
+- **Module graph** identifies which modules exist and which structural dependencies were detected.
+- **Observation/trace** shows instrumented work during a single execution.
+- **Low-cardinality key values** help group by module, operation type, result, or channel.
+- **High-cardinality key values** can help investigate a specific execution if the backend stores that data.
+- **Context propagation** decides whether spans on another thread/message retain linkage to the original trace.
 
-Khi xử lý sự kiện bằng `@ApplicationModuleListener` hoặc executor bất đồng bộ, một sự kiện có thể đi vào trace khác hoặc không có span nếu context không được truyền. Việc thêm `order.id` vào observation ở module phát **không tự truyền nó sang listener**, không tự mở rộng scope và không biến thuộc tính này thành trace ID. Nếu cần correlation bền vững, dùng event ID hoặc mã nghiệp vụ trong payload/log theo quy định dữ liệu và thiết kế propagation phù hợp.
+When handling events with `@ApplicationModuleListener` or an async executor, an event may land in a different trace or lack a span if context is not propagated. Adding `order.id` to an observation in the publishing module **does not automatically propagate it to the listener**, extend scope, or turn that attribute into a trace ID. For durable correlation, use an event ID or business key in payloads/logs per data policy alongside proper propagation.
 
-### Observation API và event metrics customizer có giống nhau?
+### Are the Observation API and Event Metrics Customizer the Same?
 
-Không. Hai cơ chế có liên hệ về ý tưởng cardinality, nhưng khác nơi tác động:
+No. Both relate to cardinality concepts, yet act on different targets:
 
-| Cơ chế | Đối tượng đang chỉnh | Kết quả |
+| Mechanism | Target Being Modified | Result |
 | --- | --- | --- |
-| `Observation.lowCardinalityKeyValue(...)` | Observation của một thao tác | Metadata low-cardinality cho metrics và có thể cho spans |
-| `Observation.highCardinalityKeyValue(...)` | Observation của một thao tác | Metadata high-cardinality dành cho tracing |
-| `ModulithEventMetricsCustomizer` | Micrometer `Counter.Builder` cho event metric riêng của Modulith | Tùy chỉnh **metric tags** của counter event |
-| Spring Modulith module instrumentation | Lời gọi qua ranh giới application module | Observations/spans tự động theo khả năng hỗ trợ |
+| `Observation.lowCardinalityKeyValue(...)` | Observation of an operation | Low-cardinality metadata for metrics and possibly spans |
+| `Observation.highCardinalityKeyValue(...)` | Observation of an operation | High-cardinality metadata for tracing |
+| `ModulithEventMetricsCustomizer` | Micrometer `Counter.Builder` for Modulith's dedicated event metric | Customizes **metric tags** on event counters |
+| Spring Modulith module instrumentation | Calls crossing application module boundaries | Automatic observations/spans as supported |
 
-Khi dùng `ModulithEventMetricsCustomizer`, bạn nên bổ sung **chỉ những tag ít giá trị** vào counter. Không nhầm API này với việc thêm high-cardinality attributes cho span của từng lượt phát event.
+When using `ModulithEventMetricsCustomizer`, add **only low-value-count tags** to counters. Do not confuse this API with adding high-cardinality attributes to spans for individual event publications.
 
-## 8. Quan sát dữ liệu qua Actuator và tracing backend
+## 8. Inspecting Data via Actuator and Tracing Backends
 
-Giả sử ứng dụng Spring Boot đã có Actuator và meter registry/tracing bridge phù hợp. Với local, có thể expose các endpoint cần học tập:
+Suppose the Spring Boot app has Actuator and a suitable meter registry/tracing bridge. Locally, you can expose endpoints needed for study:
 
 ```yaml
 management:
@@ -336,16 +336,16 @@ management:
       probability: 1.0
 ```
 
-`management.tracing.sampling.probability=1.0` phù hợp với **local có lưu lượng thấp** để tìm trace dễ hơn; production phải cân nhắc sampling, chi phí và chính sách dữ liệu. Việc cấu hình sampling **không tự cài exporter/collector**.
+`management.tracing.sampling.probability=1.0` suits **low-traffic local environments** for easier trace discovery; production must balance sampling, cost, and data policy. Configuring sampling **does not automatically install an exporter/collector**.
 
-Tạo một đơn hàng thử, rồi kiểm tra Actuator:
+Place a test order, then check Actuator:
 
 ```bash
 curl -s http://localhost:8080/actuator/metrics
 curl -s http://localhost:8080/actuator/metrics/shop.order.place
 ```
 
-Nếu observation đã được meter handler ghi nhận, một response **minh họa** có thể chứa:
+If the observation was recorded by a meter handler, an **illustrative** response might contain:
 
 ```json
 {
@@ -362,11 +362,11 @@ Nếu observation đã được meter handler ghi nhận, một response **minh 
 }
 ```
 
-Chỉ xem response này như **mẫu để đọc**, không phải dữ liệu đã chạy. Số đo, unit, những tag bổ sung và tên meter thay đổi theo registry/handler và configuration. Tên `order.id` sẽ **không xuất hiện trong `availableTags`** của meter handler chuẩn chỉ vì đã được gắn high-cardinality vào observation.
+Treat this response solely as a **sample to read**, not live output. Measurements, units, extra tags, and meter names vary by registry/handler and configuration. `order.id` will **not appear in `availableTags`** for a standard meter handler simply because it was attached as high-cardinality on the observation.
 
-### Xem trong Prometheus
+### Viewing in Prometheus
 
-Khi có Prometheus registry và endpoint `/actuator/prometheus`, tên `shop.order.place` thường được chuyển thành tên tuân thủ Prometheus naming convention. Một timer có thể xuất ra những series như:
+With a Prometheus registry and `/actuator/prometheus`, `shop.order.place` is typically converted to Prometheus naming conventions. A timer can export series such as:
 
 ```text
 shop_order_place_seconds_count
@@ -374,9 +374,9 @@ shop_order_place_seconds_sum
 shop_order_place_seconds_max
 ```
 
-Tên cụ thể có thể khác theo Micrometer, naming convention và cấu hình percentile/histogram. Hãy kiểm tra output **thực tế** trước khi xây dựng PromQL.
+Exact names vary by Micrometer version, naming convention, and percentile/histogram config. Inspect the **actual** output before building PromQL.
 
-Ví dụ, nếu series count có tên `shop_order_place_seconds_count` và label `order_channel`:
+For example, if the count series is named `shop_order_place_seconds_count` with label `order_channel`:
 
 ```promql
 sum by (order_channel) (
@@ -384,22 +384,22 @@ sum by (order_channel) (
 )
 ```
 
-Truy vấn trên biểu diễn tốc độ hoàn thành observation theo kênh trong một khoảng thời gian. Để đo p95, cần cấu hình histogram/SLO buckets phù hợp và dùng metric bucket thực tế; **không thể suy ra p95 chính xác chỉ từ `COUNT` và `TOTAL_TIME`**.
+This query expresses the completion rate of observations per channel over a time window. To measure p95, configure appropriate histogram/SLO buckets and query the actual bucket metric; **you cannot derive an accurate p95 solely from `COUNT` and `TOTAL_TIME`**.
 
-### Xem trong tracing backend
+### Viewing in a Tracing Backend
 
-Khi có Micrometer Tracing bridge + exporter + collector/backend phù hợp, hãy tìm trace của `shop.order.place`:
+With a Micrometer Tracing bridge + exporter + collector/backend configured, search for a trace of `shop.order.place`:
 
-- Low-cardinality attributes có thể gồm `app.module=order` và `order.channel=mobile`.
-- High-cardinality attribute có thể gồm `order.id=ORD-2026-1042` nếu được gắn, không bị filter và span đã được sample/export.
-- `traceId`/`spanId` xác định quan hệ thực thi; chúng **khác** `order.id`.
-- Nếu attribute không xuất hiện, kiểm tra sampling, tracing handler, exporter và filter, thay vì mặc định API không hoạt động.
+- Low-cardinality attributes may include `app.module=order` and `order.channel=mobile`.
+- High-cardinality attributes may include `order.id=ORD-2026-1042` if attached, unfiltered, and the span was sampled/exported.
+- `traceId`/`spanId` establish execution linkage; they are **different** from `order.id`.
+- If an attribute is missing, check sampling, tracing handler, exporter, and filters instead of assuming the API is broken.
 
-**Dùng ít nhất hai góc nhìn** trong bài thực hành: Actuator/metrics để xác minh low-cardinality, và tracing backend để xác minh high-cardinality.
+**Use at least two perspectives** in practice: Actuator/metrics to verify low cardinality, and a tracing backend to verify high cardinality.
 
-## 9. Common tags, conventions và quản trị tên thuộc tính
+## 9. Common Tags, Conventions, and Attribute Governance
 
-Spring Boot có thể cấu hình một số low-cardinality key values chung qua property:
+Spring Boot can configure shared low-cardinality key values via properties:
 
 ```yaml
 management:
@@ -409,96 +409,96 @@ management:
       environment: staging
 ```
 
-Những thuộc tính ổn định này thường hữu ích để phân biệt telemetry theo dịch vụ và môi trường. Tuy nhiên `environment` chỉ là một giá trị nhãn tự khai báo; nó không thay thế cấu hình deployment hoặc chứng minh trace đang đi đúng collector.
+These stable attributes are useful for slicing telemetry by service and environment. However, `environment` is just a self-declared label; it does not replace deployment config or prove traces are reaching the right collector.
 
-Với nhiều observation cùng loại, nên cân nhắc sử dụng `ObservationConvention` để tập trung quy tắc đặt tên và cung cấp `KeyValues` từ một `Observation.Context` thay vì để mỗi lớp tự gắn key theo cách khác nhau. Ví dụ nhóm thống nhất một bảng quy ước:
+For multiple observations of the same kind, consider using `ObservationConvention` to centralize naming rules and produce `KeyValues` from an `Observation.Context`, rather than letting every class attach keys differently. For instance, a team can agree on a convention table:
 
-| Key thống nhất | Ý nghĩa | Nguồn | Cardinality |
+| Standard Key | Meaning | Source | Cardinality |
 | --- | --- | --- | --- |
-| `app.module` | Identifier ứng dụng | Metadata module | Low |
-| `operation.result` | Kết quả nghiệp vụ | Mã trạng thái hữu hạn | Low |
-| `order.channel` | Kênh đặt hàng | Enum đã chuẩn hóa | Low |
-| `order.id` | ID của đơn hàng | Lệnh nghiệp vụ | High nếu được phép |
-| `event.id` | ID một event publication cụ thể | Metadata sự kiện | High nếu được phép |
+| `app.module` | Application module identifier | Module metadata | Low |
+| `operation.result` | Business outcome | Finite status code | Low |
+| `order.channel` | Order channel | Normalized enum | Low |
+| `order.id` | Order ID | Business command | High if permitted |
+| `event.id` | ID of a specific event publication | Event metadata | High if permitted |
 
-Nên có **danh sách key được phê duyệt**, kiểu dữ liệu/khoảng giá trị dự kiến, nơi phát sinh, chính sách retention và người sở hữu. Khi đổi `order.channel=mobile` thành `order.channel=app`, dashboard sẽ thấy những chuỗi thời gian khác nhau; thay đổi nhãn cần được review cùng alert và tài liệu vận hành.
+Maintain an **approved key registry** documenting data types/expected value ranges, origin, retention policy, and owner. Changing `order.channel=mobile` to `order.channel=app` splits time series on dashboards; label changes should be reviewed alongside alerts and runbooks.
 
-### Phân biệt key với value
+### Distinguishing Key from Value
 
-Một key **có tên cố định** vẫn có thể high-cardinality nếu value có rất nhiều biến thể. Chẳng hạn key `order.id` luôn giống nhau nhưng value thay đổi theo đơn hàng. Ngược lại key `app.module` có thể chỉ nhận vài giá trị trong một ứng dụng dù người dùng tạo hàng triệu request.
+A key with a **fixed name** can still be high cardinality if its values have huge variation. For example, the key `order.id` is always the same string, yet its values change per order. Conversely, `app.module` may take only a handful of values in an application even when users send millions of requests.
 
-Do đó, tiêu chí low/high **nằm chủ yếu ở số lượng giá trị phân biệt của cặp key/value**, không phải độ dài của key, kiểu String hay việc field có nằm trong domain event hay không.
+Therefore, the low/high criterion **depends primarily on the number of distinct values of the key/value pair**, not key length, String type, or whether a field comes from a domain event.
 
-## 10. Các lỗi phổ biến và cách đọc đúng
+## 10. Common Pitfalls and Correct Interpretation
 
-| Hiện tượng / ngộ nhận | Cách hiểu và kiểm tra |
+| Symptom / Misconception | Correct Understanding and Check |
 | --- | --- |
-| “Đưa `order.id` vào low tags để tìm từng đơn hàng.” | Sẽ có thể tạo quá nhiều time series; dùng high attribute có kiểm soát hoặc log/correlation store. |
-| “High-cardinality sẽ có trong Prometheus vì đã gắn vào observation.” | Meter observation handler chuẩn không dùng high-cardinality làm meter tags. |
-| “Low-cardinality chỉ dành cho metrics.” | Trong Spring Boot/Micrometer tracing, low key values có thể được đưa vào cả metrics **và** traces. |
-| “Một key luôn low/high bất kể dữ liệu.” | Phải xem tập giá trị thực tế và khả năng phát triển của chúng. |
-| “Cùng trace ID là cùng module.” | Một trace có thể có spans từ nhiều module; trace là runtime execution, module là ranh giới kiến trúc. |
-| “Bật `sampling=1.0` là có trace trên giao diện.” | Còn cần tracing handler/bridge, exporter, collector, backend và kết nối đúng. |
-| “Không thấy tag trong meter nghĩa là observation không chạy.” | Kiểm tra meter handler, filter, thời điểm gắn key và đúng tên meter. |
-| “Thêm high-cardinality tự liên kết listener async vào request gốc.” | Cần context propagation hoặc correlation riêng khi qua executor/broker. |
-| “Exception message là tag trạng thái hợp lý.” | Message có thể có giá trị không giới hạn và thông tin nhạy cảm; nên dùng mã lỗi hữu hạn. |
-| “Metric có low tag là đã an toàn tuyệt đối.” | Low cardinality không tự loại bỏ dữ liệu nhạy cảm; vẫn cần rà soát nội dung và quyền truy cập. |
+| "Put `order.id` in low tags to look up individual orders." | Likely creates excessive time series; use controlled high attributes or logs/correlation stores. |
+| "High-cardinality keys will appear in Prometheus because they were attached to the observation." | Standard meter observation handlers do not turn high-cardinality keys into meter tags. |
+| "Low cardinality is only for metrics." | In Spring Boot/Micrometer tracing, low key values can feed both metrics **and** traces. |
+| "A key is always low or high regardless of data." | You must inspect actual value sets and how they grow. |
+| "Same trace ID means same module." | One trace can span multiple modules; traces show runtime execution, modules are architectural boundaries. |
+| "Setting `sampling=1.0` guarantees traces appear in the UI." | You also need tracing handler/bridge, exporter, collector, backend, and working connectivity. |
+| "Tag missing from meter means the observation did not run." | Check meter handler, filters, tag timing, and exact meter name. |
+| "Adding high cardinality automatically links async listeners to the original request." | Context propagation or explicit correlation is required across executors/brokers. |
+| "Exception message is a reasonable status tag." | Messages can have unbounded values and sensitive info; use finite error codes instead. |
+| "A metric with low tags is completely safe." | Low cardinality does not sanitize sensitive content; still review values and access controls. |
 
-### Quy trình tìm lỗi khi tag không xuất hiện
+### Troubleshooting Flow When a Tag Is Missing
 
 ```mermaid
 flowchart TD
-    A["Không thấy key value mong đợi"] --> B{"Observation được tạo/chạy?"}
-    B -->|Không| C["Kiểm tra code và đường thực thi"]
-    B -->|Có| D{"Cần xem metric hay trace?"}
-    D -->|Metric| E{"Đây là low-cardinality?"}
-    E -->|Không| F["Không đưa high-cardinality vào metric labels"]
-    E -->|Có| G["Kiểm tra MeterRegistry, handler, tag timing, endpoint"]
-    D -->|Trace| H["Kiểm tra bridge, sampling, exporter, backend"]
-    H --> I["Kiểm tra filters và span attributes"]
+    A["Expected key value is missing"] --> B{"Was Observation created/run?"}
+    B -->|No| C["Check code and execution path"]
+    B -->|Yes| D{"Checking metric or trace?"}
+    D -->|Metric| E{"Is it low-cardinality?"}
+    E -->|No| F["Do not put high-cardinality in metric labels"]
+    E -->|Yes| G["Check MeterRegistry, handler, tag timing, endpoint"]
+    D -->|Trace| H["Check bridge, sampling, exporter, backend"]
+    H --> I["Check filters and span attributes"]
 ```
 
-Khi chạy qua nhiều instance, Actuator ở một tiến trình chỉ hiển thị metrics của tiến trình đó. Nếu muốn tổng hợp toàn hệ thống, cần Prometheus hoặc metrics backend thu thập và nhóm đúng nhãn như `service`, `instance`, `environment`.
+When running multiple instances, Actuator on a single process only reports that process's metrics. For system-wide aggregation, Prometheus or a metrics backend must scrape and group by labels such as `service`, `instance`, and `environment`.
 
-## 11. Bài thực hành: thiết kế metadata cho một luồng đặt hàng
+## 11. Hands-On Exercise: Designing Metadata for an Order Flow
 
-**Bối cảnh:** ứng dụng Spring Modulith có các module `order`, `inventory`, `payment`. Lệnh đặt hàng mang `orderId`, `channel` và `customerEmail`; kết quả là `success` hoặc `failure`.
+**Context:** A Spring Modulith application has `order`, `inventory`, and `payment` modules. The order command carries `orderId`, `channel`, and `customerEmail`; outcome is `success` or `failure`.
 
-Thực hiện các bước:
+Perform these steps:
 
-1. **Lập bảng phân loại:** ghi rõ nhóm low/high/không thu thập cho `app.module`, `order.channel`, `operation.result`, `order.id` và `customerEmail`. Giải thích giới hạn cardinality, tính nhạy cảm và nhu cầu vận hành.
-2. **Tạo observation:** viết code dùng `Observation.createNotStarted("shop.order.place", registry)`, gắn low keys cho module/kênh, high key cho ID giả lập nếu được phép. Đóng scope và stop đúng cách hoặc dùng `observe(...)`.
-3. **Thử hai kênh:** phát ba yêu cầu `web` và hai yêu cầu `mobile`. Kiểm tra trong `/actuator/metrics/shop.order.place` các tags hiện có và cách bộ đếm/timer phân nhóm.
-4. **Kiểm tra trace:** mở một span `shop.order.place` đã được lấy mẫu; xác định nhãn low, high, `traceId` và các span con tương ứng với module khác nếu có.
-5. **Thử lỗi:** cho `payment.capture` ném exception. Xác nhận exception không bị nuốt và tag `operation.result` có giá trị hữu hạn thay vì nội dung message.
-6. **Đo cardinality:** giả lập 10.000 order ID. Giải thích vì sao vẫn chỉ có vài nhóm metric nếu ID nằm ở high attributes, nhưng trace backend vẫn chịu chi phí khi xuất nhiều span.
-7. **Thử bất đồng bộ:** phát `OrderPlaced` cho một listener. Kiểm tra propagation qua executor và mô tả vì sao `order.id` trên span ban đầu không tự chuyển thành tag trên span listener.
-8. **Đối chiếu module graph:** xác minh module `order` có quan hệ hợp lệ với `inventory`/`payment` trong cấu trúc; dùng trace để kiểm tra luồng cụ thể, metrics để đánh giá nhiều lần chạy.
-9. **Review dữ liệu:** xác định nơi lưu, retention và quyền xem attributes; bỏ email/token/định danh nhạy cảm khỏi telemetry nếu không được phép.
+1. **Create a classification table:** specify low / high / do-not-collect for `app.module`, `order.channel`, `operation.result`, `order.id`, and `customerEmail`. Explain cardinality bounds, sensitivity, and operational needs.
+2. **Create the observation:** write code using `Observation.createNotStarted("shop.order.place", registry)`, attach low keys for module/channel and a high key for a simulated ID if permitted. Close scope and stop properly or use `observe(...)`.
+3. **Test two channels:** send three `web` requests and two `mobile` requests. Check `/actuator/metrics/shop.order.place` for available tags and how counters/timers group results.
+4. **Inspect traces:** open a sampled `shop.order.place` span; identify low tags, high attributes, `traceId`, and any child spans corresponding to other modules.
+5. **Test error handling:** have `payment.capture` throw an exception. Confirm the exception is not swallowed and `operation.result` takes a finite code rather than the message text.
+6. **Evaluate cardinality:** simulate 10,000 order IDs. Explain why metrics still stay within a few series when IDs sit in high attributes, yet the tracing backend still pays the cost of exporting many spans.
+7. **Test asynchronously:** publish `OrderPlaced` to a listener. Verify propagation across the executor and explain why `order.id` on the initial span does not automatically become a tag on the listener span.
+8. **Reconcile with the module graph:** verify `order` has valid structural relationships with `inventory`/`payment`; use traces to inspect individual flows and metrics to evaluate aggregate runs.
+9. **Review data governance:** identify storage location, retention, and attribute access rights; strip email/tokens/sensitive identifiers from telemetry if unapproved.
 
-**Kết quả mong đợi:** người học phân biệt được data để **tổng hợp theo nhóm** với data để **điều tra một lần thực thi**; code không phát sinh metric tags cardinality cao; và kiểm chứng được low/high key values bằng các tín hiệu runtime phù hợp.
+**Expected outcome:** learners distinguish data for **group aggregation** from data for **investigating a single execution**; code avoids generating high-cardinality metric tags; and both low and high key values are verified through the proper runtime signals.
 
-## 12. Nguyên tắc áp dụng ở production
+## 12. Production Principles
 
-Đối với từng observation nghiệp vụ, hãy đặt câu hỏi: **chúng ta cần thống kê theo chiều nào, và cần biết chi tiết đến đâu khi điều tra?**
+For every business observation, ask: **which dimensions do we need to aggregate by, and how much detail do we need during incident investigation?**
 
-- Đưa vào **low-cardinality keys** các chiều nhóm hữu hạn, ổn định và cần thiết cho dashboard/alerts, chẳng hạn module, operation, channel, outcome.
-- Đưa vào **high-cardinality keys** một lượng nhỏ thông tin chi tiết có mục đích rõ và được phép theo chính sách bảo mật, chẳng hạn ID correlation giả lập.
-- **Không đưa bí mật và dữ liệu cá nhân không cần thiết vào cả hai nhóm**.
-- Tránh tag động như UUID, path thô, exception message và dữ liệu nhập tự do trên metrics.
-- Xác nhận instrumentation và exporters thực tế hoạt động; kiểm tra sampling, pipeline, cardinality/chi phí và retention theo môi trường.
-- Giữ thống nhất key names giữa các module, tài liệu module graph, dashboard và alert; kiểm tra tác động khi thay đổi convention.
+- Put into **low-cardinality keys** the finite, stable grouping dimensions needed for dashboards/alerts, such as module, operation, channel, and outcome.
+- Put into **high-cardinality keys** a small amount of targeted detail permitted by security policy, such as a synthetic correlation ID.
+- **Keep secrets and unnecessary personal data out of both groups.**
+- Avoid dynamic tags such as UUIDs, raw paths, exception messages, and free-form user input in metrics.
+- Confirm instrumentation and exporters actually run; check sampling, pipelines, cardinality/cost, and retention per environment.
+- Keep key names consistent across modules, module graph documentation, dashboards, and alerts; evaluate impact before changing conventions.
 
-Một observation được thiết kế tốt cho phép **metrics trả lời tình hình chung**, còn **trace cho biết chi tiết một lần chạy**. Khi kết hợp với module graph và các công cụ Spring Modulith, hai loại key value giúp nhóm phát triển hiểu không chỉ hệ thống đang hoạt động ra sao mà còn hành vi đó tương ứng với ranh giới module nào.
+A well-designed observation lets **metrics answer the overall health picture** while **traces reveal single-request details**. Combined with the module graph and Spring Modulith tools, these two key-value categories help teams understand not only how the system behaves, but also which module boundaries that behavior traverses.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Boot — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): ví dụ chính thức về `lowCardinalityKeyValue(...)` và `highCardinalityKeyValue(...)`, cùng cách hai nhóm xuất vào metrics/traces.
-- [Micrometer — Observation Introduction](https://docs.micrometer.io/micrometer/reference/observation/introduction.html): Observation API, vòng đời observation và khái niệm cardinality.
-- [Micrometer — Observation Components](https://docs.micrometer.io/micrometer/reference/observation/components.html): handlers, meter tags, conventions và thời điểm metadata được sử dụng.
-- [Micrometer Tracing — Configuring with Observation](https://docs.micrometer.io/tracing/reference/configuring.html): minh họa cùng một observation tạo metrics và spans với các tags khác nhau.
-- [Spring Framework — Observability Support](https://docs.spring.io/spring-framework/reference/integration/observability.html): `ObservationContext`, `ObservationHandler` và `ObservationConvention`.
-- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): module instrumentation và dữ liệu quan sát runtime.
-- [Spring Boot — Actuator Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): tra cứu meter qua Actuator, registry và Prometheus.
+- [Spring Boot — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): official examples of `lowCardinalityKeyValue(...)` and `highCardinalityKeyValue(...)`, and how both flow into metrics/traces.
+- [Micrometer — Observation Introduction](https://docs.micrometer.io/micrometer/reference/observation/introduction.html): Observation API, observation lifecycle, and cardinality concepts.
+- [Micrometer — Observation Components](https://docs.micrometer.io/micrometer/reference/observation/components.html): handlers, meter tags, conventions, and when metadata is read.
+- [Micrometer Tracing — Configuring with Observation](https://docs.micrometer.io/tracing/reference/configuring.html): illustrates a single observation producing metrics and spans with different tag sets.
+- [Spring Framework — Observability Support](https://docs.spring.io/spring-framework/reference/integration/observability.html): `ObservationContext`, `ObservationHandler`, and `ObservationConvention`.
+- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): module instrumentation and runtime observability telemetry.
+- [Spring Boot — Actuator Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): inspecting meters via Actuator, registry, and Prometheus.
 
-**Lưu ý:** các ví dụ Java, YAML, tên span và output metric trong bài là mẫu để học và cần điều chỉnh theo BOM, cấu hình observability và chính sách quản lý dữ liệu của ứng dụng thực tế.
+**Note:** Java snippets, YAML configurations, span names, and metric outputs in this lesson are learning samples and must be adapted to your actual BOM, observability setup, and data governance policies.

@@ -1,35 +1,35 @@
-# Kiểm tra event được externalize sau commit
+# Verifying that events are externalized after commit
 
-Một trong những lỗi nghiêm trọng nhất của hệ thống tích hợp bằng sự kiện là **consumer bên ngoài nhận thông báo một giao dịch đã thành công, trong khi transaction cơ sở dữ liệu của producer thực tế đã rollback**. Ví dụ, hệ thống bán hàng gửi `OrderConfirmed` lên Kafka, dịch vụ vận chuyển bắt đầu tạo vận đơn, nhưng đơn hàng trong database không hề được xác nhận. Đây không chỉ là lỗi test mà còn là **vi phạm hợp đồng nghiệp vụ giữa các hệ thống**.
+One of the gravest bugs in event-driven integration is **an external consumer receiving notification that a transaction succeeded when the producer's database transaction actually rolled back**. For example, the sales system sends `OrderConfirmed` to Kafka, shipping starts creating a waybill, yet the order in the database was never confirmed. This is not merely a test bug, but a **violation of the business contract between systems**.
 
-Trong Spring Modulith, event externalization giúp công bố một số Spring application event ra Kafka, AMQP/RabbitMQ, JMS hoặc transport được cấu hình. Tuy nhiên, **thời điểm phát event trong Java, thời điểm transaction commit, thời điểm adapter gửi broker và thời điểm consumer xử lý không phải cùng một mốc**. Việc kiểm tra “đã externalize sau commit” đòi hỏi thiết kế test quan sát được những mốc đó, đặc biệt là cả nhánh **commit thành công** và **rollback**.
+In Spring Modulith, event externalization publishes selected Spring application events to Kafka, AMQP/RabbitMQ, JMS, or a configured transport. However, **when the event is published in Java, when the transaction commits, when the adapter sends to the broker, and when the consumer processes it are not the same point in time**. Verifying "externalized after commit" requires designing tests that observe those milestones—especially both the **successful commit** branch and the **rollback** branch.
 
-Bài thuộc chương **Externalization** của học phần `SPRING_MODULITH_VERIFICATION_TESTING`. Học phần rèn kiểm chứng ranh giới kiến trúc bằng `ApplicationModules` và quy tắc phụ thuộc, `@ApplicationModuleTest`, kiểm thử sự kiện/cơ sở dữ liệu/tích hợp và quality gate CI để ngăn phụ thuộc sai và hồi quy. Trọng tâm bài này là **phương pháp chứng minh external event chỉ phản ánh trạng thái đã commit theo hợp đồng cấu hình**, chứ không chỉ kiểm tra có gọi `publishEvent(...)` hay không.
+This lesson belongs to the **Externalization** chapter of the `SPRING_MODULITH_VERIFICATION_TESTING` module. The module builds skills in verifying architectural boundaries with `ApplicationModules` and dependency rules, `@ApplicationModuleTest`, event/database/integration testing, and CI quality gates to prevent invalid dependencies and regressions. The focus here is **how to prove external events reflect only committed state under the configured contract**, rather than merely checking whether `publishEvent(...)` was called.
 
-## 1. Mục tiêu kiểm chứng: điều gì phải đúng?
+## 1. Verification goal: what must hold true?
 
-Giả sử module `orders` phát `OrderConfirmed` sau khi ghi đơn hàng:
+Suppose the `orders` module publishes `OrderConfirmed` after saving an order:
 
 ```text
 orders DB transaction
-  ├── ghi Order.status = CONFIRMED
-  ├── publish OrderConfirmed trong JVM
-  └── COMMIT hoặc ROLLBACK
+  ├── write Order.status = CONFIRMED
+  ├── publish OrderConfirmed inside JVM
+  └── COMMIT or ROLLBACK
 
 externalization adapter
-  └── gửi OrderConfirmed đến orders.confirmed.v1 trên broker
+  └── send OrderConfirmed to orders.confirmed.v1 on broker
 ```
 
-Hai bất biến quan trọng:
+Two critical invariants:
 
-1. **Nhánh commit:** khi `CONFIRMED` đã được commit và externalization vận hành bình thường, message tương ứng phải được gửi đúng destination, payload và identity.
-2. **Nhánh rollback:** nếu transaction tạo ra sự thật `CONFIRMED` bị rollback, không được công bố ra broker một message xác nhận sai sự thật theo hợp đồng đã chọn.
+1. **Commit branch:** when `CONFIRMED` has committed and externalization operates normally, the corresponding message must be sent to the right destination with the right payload and identity.
+2. **Rollback branch:** if the transaction creating the `CONFIRMED` fact rolls back, no message asserting that false fact may be published to the broker under the chosen contract.
 
-Ngoài ra còn các yêu cầu về **failure recovery**: nếu DB commit nhưng broker tạm lỗi, event phải được ghi nhận/khôi phục theo mức bảo đảm mà ứng dụng cam kết. Không có broker message ngay lập tức trong trường hợp này **không nhất thiết** là lỗi nếu cơ chế publication/retry chủ động được thiết kế và kiểm chứng.
+Additionally, there are **failure recovery** requirements: if the DB commits yet the broker temporarily fails, the event must be recorded/recovered according to the guarantees the application promises. Not seeing a broker message immediately in that situation is **not necessarily** a bug if an active publication/retry mechanism is designed and verified.
 
-**Đừng thay bất biến thứ hai bằng câu “method không ném exception”.** Một method hoàn tất trước khi transaction commit; một listener đồng bộ có thể đã chạy rồi, dù transaction bị đánh dấu rollback ở bước sau.
+**Do not substitute the second invariant with "the method did not throw an exception."** A method completes before the transaction commits; a synchronous listener may have already executed even if the transaction is marked rollback-only at a later step.
 
-## 2. Phân biệt bốn thời điểm quan trọng
+## 2. Distinguishing four critical points in time
 
 ```mermaid
 sequenceDiagram
@@ -38,60 +38,60 @@ sequenceDiagram
     participant EV as Spring event infrastructure
     participant X as Externalization adapter
     participant B as Message broker
-    O->>DB: Ghi Order=CONFIRMED
+    O->>DB: Write Order=CONFIRMED
     O->>EV: publishEvent(OrderConfirmed)
-    Note over O,DB: Transaction chưa nhất thiết commit
+    Note over O,DB: Transaction has not necessarily committed yet
     O->>DB: Commit
-    DB-->>O: Commit thành công
-    EV->>X: Xử lý event theo phase/cấu hình
+    DB-->>O: Commit succeeds
+    EV->>X: Handle event per phase/config
     X->>B: Publish message
     B-->>X: Broker acknowledgement
 ```
 
-Sơ đồ thể hiện **đường đi mong muốn**. Nó không tuyên bố mọi cấu hình externalization đều chạy đúng thứ tự đó. Cụ thể:
+The diagram shows the **intended path**. It does not claim every externalization configuration runs in that exact order. Specifically:
 
-| Mốc | Ý nghĩa | Cách kiểm chứng |
+| Milestone | Meaning | How to verify |
 | --- | --- | --- |
-| `publishEvent(...)` được gọi | Event đi vào Spring event infrastructure | Unit test / `PublishedEvents` |
-| Database commit | Trạng thái nghiệp vụ bền vững, tùy transaction manager | Database integration test, transaction kết thúc thật |
-| Adapter gửi và broker xác nhận | Message đến được transport theo semantics producer | Broker integration test, consumer test đọc message |
-| Consumer áp dụng side effect | Hệ thống nhận hoàn thành việc của mình | Consumer integration/contract test |
+| `publishEvent(...)` called | Event enters Spring event infrastructure | Unit tests / `PublishedEvents` |
+| Database commit | Business state durable, depending on transaction manager | Database integration tests, real transaction completion |
+| Adapter sends and broker acknowledges | Message reached transport per producer semantics | Broker integration tests, test consumer reads message |
+| Consumer applies side effect | Receiving system completes its own work | Consumer integration/contract tests |
 
-Event có thể đã được **phát bên trong JVM** khi transaction còn mở. Do đó, câu “event được phát trước commit” không nhất thiết đồng nghĩa “event đã gửi ra broker trước commit”. Phải kiểm tra **listener phase và externalization configuration**.
+An event may already be **published inside the JVM** while the transaction is still open. Therefore, "the event was published before commit" does not automatically mean "the event was sent to the broker before commit." Inspect the **listener phase and externalization configuration**.
 
-Đồng thời, **broker acknowledgement** không đồng nghĩa consumer đã ghi dữ liệu thành công. Nếu cần chứng minh end-to-end processing, phải có test và/hoặc business acknowledgement phía consumer.
+At the same time, **broker acknowledgement** does not mean the consumer wrote data successfully. If end-to-end processing must be proven, consumer-side tests and/or business acknowledgements are required.
 
-## 3. Vì sao `@EventListener` thông thường không đủ bảo đảm after-commit?
+## 3. Why a plain `@EventListener` is insufficient for after-commit guarantees
 
-Một listener Spring tiêu chuẩn:
+A standard Spring listener:
 
 ```java
 @org.springframework.context.event.EventListener
 void on(OrderConfirmed event) {
-    // Một side effect có thể xảy ra khi transaction producer còn mở.
+    // A side effect may run while the producer transaction is still open.
 }
 ```
 
-Với cấu hình mặc định thông thường, `@EventListener` có thể được gọi **đồng bộ** tại thời điểm `publishEvent(...)`. Nếu listener này gửi message trực tiếp lên broker, message có thể ra ngoài **trước khi transaction ghi đơn hàng commit**.
+Under typical default configuration, `@EventListener` can be invoked **synchronously** at the moment `publishEvent(...)` is called. If this listener sends a message directly to the broker, the message can leave the process **before the order-saving transaction commits**.
 
 ```text
 BEGIN TRANSACTION
   INSERT/UPDATE order
   publishEvent(OrderConfirmed)
-    -> @EventListener chạy ngay
-    -> gọi broker producer
-    -> broker nhận message
-  ném exception
+    -> @EventListener runs immediately
+    -> calls broker producer
+    -> broker receives message
+  throws exception
 ROLLBACK
 ```
 
-Hậu quả: consumer thấy `OrderConfirmed` dù database đã rollback. Một unit test chỉ kiểm tra số lần gọi `@EventListener` vẫn có thể PASS.
+Consequence: consumers see `OrderConfirmed` even though the database rolled back. A unit test checking only how many times `@EventListener` ran would still pass.
 
-**Giải pháp không phải đơn giản thêm `@Async`.** Bất đồng bộ thay đổi luồng chạy, không tự gắn việc gửi với kết quả commit, và có thể tạo race condition nghiêm trọng hơn.
+**The solution is not simply adding `@Async`.** Asynchrony alters execution threads without binding sending to the commit outcome, and can create even worse race conditions.
 
-## 4. `@TransactionalEventListener` và các transaction phase
+## 4. `@TransactionalEventListener` and transaction phases
 
-Spring Framework hỗ trợ lắng nghe event gắn với transaction:
+Spring Framework supports transaction-bound event listening:
 
 ```java
 import org.springframework.transaction.event.TransactionPhase;
@@ -99,51 +99,51 @@ import org.springframework.transaction.event.TransactionalEventListener;
 
 @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
 void afterCommit(OrderConfirmed event) {
-    // Chỉ thực hiện theo nhánh commit của transaction liên quan.
+    // Runs only along the commit branch of the associated transaction.
 }
 ```
 
-Những phase cần hiểu:
+Phases to understand:
 
-| Phase | Thời điểm theo transaction | Có thích hợp làm “đã commit” chưa? |
+| Phase | Timing relative to transaction | Suitable for "already committed"? |
 | --- | --- | --- |
-| `BEFORE_COMMIT` | Trước khi transaction hoàn tất commit | **Chưa**; vẫn có khả năng rollback |
-| `AFTER_COMMIT` | Sau khi transaction commit thành công | Thích hợp cho side effect cần trạng thái đã commit |
-| `AFTER_ROLLBACK` | Sau khi transaction rollback | Dùng để xử lý/quan sát nhánh thất bại |
-| `AFTER_COMPLETION` | Sau khi transaction kết thúc theo bất kỳ kết quả nào | **Không** đồng nghĩa commit thành công |
+| `BEFORE_COMMIT` | Before transaction completes commit | **No**; rollback can still happen |
+| `AFTER_COMMIT` | After transaction commits successfully | Suitable for side effects needing committed state |
+| `AFTER_ROLLBACK` | After transaction rolls back | Used to handle/observe the failure branch |
+| `AFTER_COMPLETION` | After transaction finishes with any outcome | **Does not** mean commit succeeded |
 
-`@TransactionalEventListener` mặc định gắn với phase `AFTER_COMMIT` nếu không chỉ định khác; việc ghi tường minh phase trong bài giúp rõ ý định.
+`@TransactionalEventListener` defaults to `AFTER_COMMIT` if unspecified; stating the phase explicitly in the lesson clarifies intent.
 
-**Điều kiện bắt buộc:** event phải được publish trong **transaction phù hợp** để listener transaction-bound được kích hoạt theo quy tắc mặc định. Khi không có transaction, listener thông thường sẽ bị bỏ qua trừ khi dùng tùy chọn fallback thích hợp. Bật `fallbackExecution = true` có thể làm listener chạy khi **không có commit nào để chờ**, nên không được dùng để tuyên bố đã bảo đảm after-commit.
+**Mandatory condition:** the event must be published inside an **appropriate transaction** for a transaction-bound listener to fire under default rules. Without a transaction, the listener is normally skipped unless a suitable fallback option is used. Enabling `fallbackExecution = true` can cause the listener to run when **there is no commit to wait for**, so it must never be used to claim after-commit guarantees.
 
-### Một lưu ý về tài nguyên giao dịch sau commit
+### A note on transactional resources after commit
 
-Theo semantics của Spring transaction synchronization, ở phase `AFTER_COMMIT` một số tài nguyên transaction có thể vẫn đang gắn với thread dù transaction đã commit. Nếu listener cần **ghi dữ liệu mới** sau commit, cần thiết kế một transaction riêng khi phù hợp, chẳng hạn `REQUIRES_NEW`, thay vì mặc định mọi thao tác database sẽ được commit cùng giao dịch cũ.
+Under Spring transaction synchronization semantics, in the `AFTER_COMMIT` phase certain transaction resources may still remain bound to the thread even though the transaction has committed. If the listener needs to **write new data** after commit, design a separate transaction when appropriate—such as `REQUIRES_NEW`—instead of assuming every database operation commits inside the old transaction.
 
-Đặc biệt, listener `AFTER_COMMIT` không cho phép “quay lại” giao dịch business đã hoàn tất để rollback đơn hàng nếu gửi broker thất bại. Đây là lý do cần cơ chế lưu ý định publication và phục hồi.
+In particular, an `AFTER_COMMIT` listener cannot "go back" into the already-finished business transaction to roll back the order if sending to the broker fails. That is why publication intent persistence and recovery are necessary.
 
-## 5. Spring Modulith có gì liên quan tới externalization sau commit?
+## 5. What does Spring Modulith provide for post-commit externalization?
 
-Spring Modulith cung cấp:
+Spring Modulith provides:
 
-- **Application events** để module phát thông báo nghiệp vụ mà không import consumer cụ thể.
-- **Event externalization** để chọn các event phù hợp và gửi qua adapter Kafka/AMQP/JMS hoặc transport khác.
-- **Event Publication Registry** để theo dõi publication tới các target, khi được cấu hình cùng thành phần lưu trữ phù hợp.
-- **Testing support** như `@ApplicationModuleTest`, `PublishedEvents` để kiểm thử sự kiện trong phạm vi module.
+- **Application events** so modules publish business notifications without importing specific consumers.
+- **Event externalization** to select eligible events and send them through Kafka/AMQP/JMS or other transport adapters.
+- **Event Publication Registry** to track publications to targets when configured with an appropriate storage component.
+- **Testing support** such as `@ApplicationModuleTest` and `PublishedEvents` for module-scoped event testing.
 
-Các thành phần này **bổ trợ nhau** nhưng không phải một bảo đảm duy nhất được tự bật chỉ vì thêm một annotation. Nhất là với yêu cầu **after-commit + durable recovery**, cần xác nhận đúng:
+These components **complement one another** rather than forming a single automatic guarantee switched on merely by adding an annotation. Especially for **after-commit + durable recovery**, verify:
 
-1. Phiên bản Spring Modulith và adapter externalization đang dùng.
-2. Cách externalization tham gia vòng đời transaction.
-3. Registry có persistent store hay chỉ là cơ chế in-memory.
-4. Thời điểm publication được coi là complete.
-5. Recovery/resubmission đã được cấu hình và kiểm thử chưa.
+1. The Spring Modulith version and externalization adapter in use.
+2. How externalization participates in the transaction lifecycle.
+3. Whether the registry has a persistent store or is purely in-memory.
+4. When a publication is considered complete.
+5. Whether recovery/resubmission is configured and tested.
 
-**Không nên coi `@Externalized` là đồng nghĩa với `@TransactionalEventListener(AFTER_COMMIT)` trong mọi ngữ cảnh hoặc phiên bản**. Hãy kiểm chứng hành vi của chính cấu hình ứng dụng và transport mà bạn triển khai.
+**Do not equate `@Externalized` with `@TransactionalEventListener(AFTER_COMMIT)` in every context or version.** Verify the behavior of the actual application configuration and transport you deploy.
 
-## 6. Thiết kế mẫu: `orders` công bố `OrderConfirmed`
+## 6. Sample design: `orders` publishes `OrderConfirmed`
 
-Một cấu trúc module minh họa:
+An illustrative module structure:
 
 ```text
 com.example.shop
@@ -160,7 +160,7 @@ com.example.shop
         └── InventoryRepository.java
 ```
 
-Module `orders` sở hữu việc tạo và xác nhận đơn hàng; entity, repository ở `orders.internal` chỉ phục vụ module này. Việc gửi external event không đòi `OrderPlacementService` phải inject một Kafka producer trực tiếp.
+The `orders` module owns order creation and confirmation; entities and repositories in `orders.internal` serve only this module. Emitting external events does not require `OrderPlacementService` to inject a Kafka producer directly.
 
 ```java
 // com/example/shop/orders/OrderConfirmed.java
@@ -179,15 +179,15 @@ public record OrderConfirmed(
 ) {}
 ```
 
-`@Externalized` đánh dấu loại event dành cho externalization khi adapter và policy phù hợp được bật. `"orders.confirmed.v1"` mô tả route/destination của ví dụ; để trở thành Kafka topic hay AMQP route cụ thể còn phụ thuộc adapter/configuration.
+`@Externalized` marks the event type for externalization when the right adapter and policy are enabled. `"orders.confirmed.v1"` describes the route/destination in the example; turning it into a specific Kafka topic or AMQP route still depends on the adapter/configuration.
 
-### Một event ID riêng với order ID
+### A separate event ID from order ID
 
-`orderId` xác định đơn hàng, còn `eventId` xác định **một sự kiện cụ thể**. Cùng một đơn có thể có `OrderConfirmed`, `OrderCancelled` và các thay đổi khác; không dùng `orderId` làm định danh duy nhất của mọi sự kiện.
+`orderId` identifies the order, whereas `eventId` identifies **one specific event**. The same order can emit `OrderConfirmed`, `OrderCancelled`, and other transitions; never use `orderId` as the unique identifier for every event.
 
-Nếu broker đã nhận event nhưng producer crash trước khi đánh dấu publication complete, resubmission có thể gửi lại **cùng eventId**. Đây là điều kiện cần cho consumer dedupe hiệu quả.
+If the broker received the event while the producer crashed before marking publication complete, resubmission can resend **the same `eventId`**. This is a prerequisite for effective consumer deduplication.
 
-## 7. Repository và entity minh họa
+## 7. Illustrative repository and entity
 
 ```java
 // com/example/shop/orders/internal/OrderEntity.java
@@ -228,9 +228,9 @@ import org.springframework.data.jpa.repository.JpaRepository;
 interface OrderJpaRepository extends JpaRepository<OrderEntity, UUID> {}
 ```
 
-Đây là lớp persistence tối thiểu để diễn giải biên commit. Ứng dụng thật cần constraint, validation, transaction isolation, business state machine, idempotency và migration phù hợp. Bảng `customer_orders` **không phải bảng Event Publication Registry**; hai dữ liệu phục vụ mục đích khác nhau.
+This is a minimal persistence layer to explain the commit boundary. A real application requires constraints, validation, transaction isolation, a business state machine, idempotency, and proper migrations. The `customer_orders` table is **not the Event Publication Registry table**; the two datasets serve different purposes.
 
-## 8. Service lưu đơn và publish event trong transaction
+## 8. Service saving the order and publishing the event inside a transaction
 
 ```java
 // com/example/shop/orders/internal/OrderPlacementService.java
@@ -272,17 +272,17 @@ public class OrderPlacementService {
 }
 ```
 
-Với Spring transaction proxy hoạt động đúng, `place(...)` chạy trong một transaction của database. **Khi gọi `publishEvent(...)`, transaction chưa nhất thiết commit**. Lệnh `return orderId` cũng không phải mốc chứng minh đã gửi broker: transaction thường hoàn tất khi lời gọi đi qua interceptor/proxy kết thúc.
+With a properly functioning Spring transaction proxy, `place(...)` runs inside a database transaction. **When `publishEvent(...)` is called, the transaction has not necessarily committed yet.** `return orderId` is likewise not proof that the broker was notified: the transaction usually finishes when the call exits the interceptor/proxy.
 
-Trong production, nên chỉ phát `OrderConfirmed` khi trạng thái đơn thật sự chuyển từ một trạng thái hợp lệ sang `CONFIRMED`, không mỗi lần một HTTP retry gọi `place(...)`. Đây là **idempotency nghiệp vụ** khác với deduplication của consumer.
+In production, publish `OrderConfirmed` only when the order truly transitions from a valid state to `CONFIRMED`, not every time an HTTP retry invokes `place(...)`. That is **business idempotency**, distinct from consumer deduplication.
 
-### Một lỗi cấu hình thường gặp: gọi nội bộ bỏ qua proxy
+### A common configuration mistake: self-invocation bypassing the proxy
 
-Nếu một method trong cùng Spring bean gọi `this.place(...)`, lời gọi tự thân có thể bỏ qua transaction proxy, dẫn tới `@Transactional` không được áp dụng như kỳ vọng. Kiểm tra **transaction thực tế** bằng integration test và tránh dựa vào annotation như bằng chứng tuyệt đối.
+If a method inside the same Spring bean calls `this.place(...)`, self-invocation can bypass the transaction proxy, causing `@Transactional` not to apply as expected. Verify **real transactions** with integration tests instead of treating annotations as absolute proof.
 
-## 9. Kiểm thử đầu tiên: event đã được publish trong JVM
+## 9. First test: the event was published in the JVM
 
-Spring Modulith Test có thể thu thập event đã phát bằng `PublishedEvents`:
+Spring Modulith Test can collect published events via `PublishedEvents`:
 
 ```java
 // src/test/java/com/example/shop/orders/internal/OrdersEventsTests.java
@@ -311,22 +311,22 @@ class OrdersEventsTests {
 }
 ```
 
-Test trên đòi Spring Data JPA, database test và cấu hình module phù hợp. Nó hữu ích để xác nhận producer **tạo ra loại sự kiện đúng**, nhưng **không đủ** để chứng minh:
+This test requires Spring Data JPA, a test database, and suitable module configuration. It is useful for confirming the producer **emits the right event type**, yet is **insufficient** to prove:
 
-- Transaction database đã commit thành công.
-- Externalization adapter xử lý sau commit.
-- Message xuất hiện trên broker.
-- Một transaction rollback không tạo message.
-- Publication registry có thể khôi phục sau crash.
+- The database transaction committed successfully.
+- The externalization adapter processed after commit.
+- A message appeared on the broker.
+- A rolled-back transaction emits no message.
+- The publication registry can recover after a crash.
 
-**Kết luận chính xác:** `PublishedEvents` là lớp kiểm chứng **sự kiện được phát trong ứng dụng**, không phải bằng chứng “event đã externalize sau commit”.
+**Accurate conclusion:** `PublishedEvents` is a verification layer for **events published inside the application**, not proof of "event externalized after commit."
 
-## 10. Tạo after-commit probe để test chính xác biên transaction
+## 10. Creating an after-commit probe to test the exact transaction boundary
 
-Trước khi kéo broker vào test, có thể thêm một **listener kiểm thử** được gọi sau commit. Nó giúp xác minh việc Spring transaction synchronization hoạt động đúng cho luồng business event.
+Before pulling a broker into tests, you can add a **test listener** invoked after commit. It verifies Spring transaction synchronization works properly for the business event flow.
 
 ```java
-// Test helper, không phải production externalization adapter.
+// Test helper, not a production externalization adapter.
 import com.example.shop.orders.OrderConfirmed;
 import java.util.Set;
 import java.util.UUID;
@@ -350,15 +350,15 @@ public class AfterCommitProbe {
 }
 ```
 
-Đây là một **probe phục vụ test**, không phải một adapter Kafka giả. Nó chứng minh listener đã nhận event theo phase `AFTER_COMMIT`, nhưng **không chứng minh Spring Modulith externalization adapter sử dụng chính phase đó trong cấu hình hiện tại**. Bước đó cần broker integration test riêng.
+This is a **probe for testing**, not a fake Kafka adapter. It proves the listener received the event under the `AFTER_COMMIT` phase, yet **does not prove the Spring Modulith externalization adapter uses that exact phase in the current configuration**. That step needs a dedicated broker integration test.
 
-Nếu listener thực tế bất đồng bộ, cần quan sát bằng điều kiện/timeout thay vì giả định probe đã cập nhật ngay trên cùng thread sau `TestTransaction.end()`.
+If the actual listener is asynchronous, observe via conditions/timeouts instead of assuming the probe updated on the same thread immediately after `TestTransaction.end()`.
 
-## 11. Test commit thật bằng `TestTransaction`
+## 11. Testing a real commit with `TestTransaction`
 
-Spring Test cung cấp `TestTransaction` để điều khiển transaction do test framework quản lý. Đây là cách tránh nhầm “method đã return” với “transaction đã commit”.
+Spring Test provides `TestTransaction` to control transactions managed by the test framework. This avoids confusing "method returned" with "transaction committed."
 
-Ví dụ một bài test **đặt trong package `com.example.shop.orders.internal`**:
+Example test **placed in package `com.example.shop.orders.internal`**:
 
 ```java
 package com.example.shop.orders.internal;
@@ -395,30 +395,30 @@ class OrderCommitBoundaryTests {
         assertThat(probe.hasObserved(orderId)).isFalse();
 
         TestTransaction.flagForCommit();
-        TestTransaction.end(); // Kết thúc transaction test bằng COMMIT.
+        TestTransaction.end(); // Ends the test transaction with a COMMIT.
 
         assertThat(probe.hasObserved(orderId)).isTrue();
     }
 }
 ```
 
-Giả sử class `AfterCommitProbe` ở phần 10 được đặt trong test source và được khai báo import/đặt package phù hợp. Test cần có transaction manager thực, repository/JPA mapping hợp lệ và context có bean `ProbeConfig`. Để test production tương đương, hãy tạo dữ liệu không trùng và cô lập database.
+Assume `AfterCommitProbe` from section 10 is placed in test sources with matching imports/package. The test requires a real transaction manager, valid repository/JPA mappings, and a context containing `ProbeConfig`. For production-equivalent tests, generate unique data and isolate the database.
 
-**Ý nghĩa của ba bước assertion:**
+**Meaning of the three assertion steps:**
 
-1. Sau `service.place(...)` nhưng **trước `TestTransaction.end()`**, transaction test vẫn đang mở; listener `AFTER_COMMIT` chưa nên chạy.
-2. `flagForCommit()` yêu cầu transaction test kết thúc bằng commit thay vì rollback mặc định.
-3. `end()` thực sự kết thúc transaction do test framework quản lý; sau đó mới kiểm tra probe đã được gọi.
+1. After `service.place(...)` yet **before `TestTransaction.end()`**, the test transaction is still open; the `AFTER_COMMIT` listener must not have run yet.
+2. `flagForCommit()` tells the test transaction to end with a commit instead of the default rollback.
+3. `end()` actually terminates the test-framework-managed transaction; only afterward do we assert the probe was invoked.
 
-Điều này chứng minh **transaction-bound listener** chứ chưa phải broker externalization. Một test hoàn chỉnh còn phải đọc message ở transport.
+This proves a **transaction-bound listener**, not broker externalization yet. A complete test must also read the message from the transport.
 
-### Cách trình bày code tránh nhầm lẫn
+### Structuring code to avoid confusion
 
-Phần 10 giới thiệu `AfterCommitProbe` như một test helper; phần 11 đăng ký nó bằng `@TestConfiguration`. Khi đặt vào project thật, dùng một class `AfterCommitProbe` duy nhất. Nếu cấu hình project quét test helper như component và đồng thời tạo `@Bean`, có thể vô tình đăng ký hai listener, làm test không còn phản ánh đúng kỳ vọng.
+Section 10 introduced `AfterCommitProbe` as a test helper; section 11 registers it via `@TestConfiguration`. When putting this into a real project, keep a single `AfterCommitProbe` class. If project component scanning picks up the test helper while `@Bean` also defines it, two listeners could accidentally register, skewing test expectations.
 
-## 12. Test rollback: bằng chứng âm quan trọng hơn happy path
+## 12. Rollback test: negative evidence matters more than the happy path
 
-Tương tự, yêu cầu một transaction test rollback thật:
+Similarly, force a test transaction to truly roll back:
 
 ```java
 @Test
@@ -434,13 +434,13 @@ void doesNotInvokeAfterCommitProbeOnRollback() {
 }
 ```
 
-Đây là method bổ sung trong `OrderCommitBoundaryTests` của phần 11. Nó xác nhận **probe after-commit không chạy ở nhánh rollback**; trong test externalization thực tế, cũng phải assert **không có message xác nhận đơn trên broker** và **không có publication thành công cho business fact đã rollback** theo mô hình lưu trữ được cấu hình.
+This is an additional method inside `OrderCommitBoundaryTests` from section 11. It confirms **the after-commit probe does not run on the rollback branch**; in a real externalization test, also assert **no order-confirmation message exists on the broker** and **no successful publication exists for the rolled-back business fact** per the configured persistence model.
 
-**Test âm (negative test) không được suy diễn quá mức:** chỉ kiểm tra probe không thấy event chưa chứng minh broker không nhận, vì adapter có thể là một listener khác gửi trước commit. Muốn loại trừ lỗi đó phải bật adapter thật trong integration test và quan sát transport.
+**Do not over-interpret negative tests:** checking only that the probe did not see the event does not prove the broker received nothing, since an adapter could be a separate listener sending before commit. To rule out that bug, enable the real adapter in an integration test and observe the transport.
 
-## 13. Cạm bẫy: `@Transactional` trên test thường rollback
+## 13. Pitfall: `@Transactional` on a test defaults to rollback
 
-Một bài test Spring được đánh dấu `@Transactional` thường chạy trong **test-managed transaction** và rollback khi kết thúc theo cấu hình mặc định.
+A Spring test annotated with `@Transactional` usually runs inside a **test-managed transaction** and rolls back on completion by default.
 
 ```java
 @SpringBootTest
@@ -449,126 +449,126 @@ class MisleadingExternalizationTest {
 
     @Test
     void expectsMessageButNeverCommits() {
-        // gọi service phát event
-        // rồi chờ @TransactionalEventListener(AFTER_COMMIT)
-        // mà không commit transaction test
+        // calls service that publishes event
+        // then waits for @TransactionalEventListener(AFTER_COMMIT)
+        // without ever committing the test transaction
     }
 }
 ```
 
-Khi đó, test có thể **không kích hoạt listener sau commit dù ứng dụng production vẫn đúng**, hoặc ngược lại test `PublishedEvents` PASS nhưng chưa hề có commit. Các cách thiết kế phù hợp gồm:
+In that case, the test may **fail to trigger the after-commit listener even though production code is right**, or conversely `PublishedEvents` passes even though no commit ever occurred. Suitable design options include:
 
-- **Không đặt `@Transactional` trên toàn bộ integration test**, để lời gọi service `@Transactional` tự commit khi method trả về.
-- **Dùng `TestTransaction.flagForCommit()/end()`** khi muốn điều khiển transaction test và quan sát before/after commit.
-- Dùng `@Commit` hoặc `@Rollback(false)` khi đúng với mục tiêu test, nhưng cần hiểu **commit xảy ra ở cuối method/test**, nên assertion ngay trong test có thể vẫn được chạy trước commit.
+- **Do not put `@Transactional` on the entire integration test**, allowing the `@Transactional` service call to commit on return.
+- **Use `TestTransaction.flagForCommit()/end()`** when you want to drive the test transaction and observe before/after commit.
+- Use `@Commit` or `@Rollback(false)` when fitting the test goal, while understanding **commit occurs at the end of the method/test**, so assertions inside the test body may still execute before commit.
 
-### Chọn cách nào?
+### Which approach to choose?
 
-Nếu muốn assert “**trước commit chưa được gửi, sau commit mới được gửi**”, `TestTransaction` giúp tạo hai thời điểm quan sát ngay trong một ca. Nếu chỉ muốn kiểm thử cuối cùng rằng **service đã commit và broker nhận message**, một test **không được bọc bởi transaction test** thường trực tiếp hơn, với service tự quản lý transaction của nó.
+If you want to assert "**not sent before commit, only sent after commit**," `TestTransaction` gives two observation points inside a single test case. If you only want a final check that **the service committed and the broker received the message**, a test **not wrapped in a test transaction** is usually more direct, letting the service manage its own transaction.
 
-## 14. Test có transaction ngoài khác với lời gọi service bình thường
+## 14. A test with an outer transaction differs from a normal service call
 
-Giả sử test có `@Transactional` và gọi `service.place(...)`. Với propagation mặc định `REQUIRED`, service thường **tham gia transaction đã mở bởi test**. Khi service trả về, transaction ngoài **vẫn chưa kết thúc**.
+Suppose the test has `@Transactional` and calls `service.place(...)`. With default `REQUIRED` propagation, the service normally **joins the transaction opened by the test**. When the service returns, the outer transaction **has not finished yet**.
 
 ```text
 Test @Transactional BEGIN
-    service.place()   -- tham gia transaction test
-    method returns    -- chưa commit
-    PublishedEvents có thể đã thấy OrderConfirmed
-    @TransactionalEventListener(AFTER_COMMIT) chưa chạy
+    service.place()   -- joins test transaction
+    method returns    -- not committed yet
+    PublishedEvents may already see OrderConfirmed
+    @TransactionalEventListener(AFTER_COMMIT) has not run
 Test framework ROLLBACK/COMMIT
 ```
 
-Đây là lý do không được mô tả `service.place()` là “đã commit” khi nó được gọi **bên trong một transaction lớn hơn**. Trong hệ thống thật, cũng có thể có một orchestration service mở transaction rồi gọi `orders`; cần xác định **transaction boundary cuối cùng** chứ không chỉ nhìn annotation ở method con.
+That is why you must never describe `service.place()` as "already committed" when called **inside a larger transaction**. In real systems, an orchestration service can likewise open a transaction before calling `orders`; identify the **final transaction boundary** rather than inspecting annotations on inner methods alone.
 
-Đối với `REQUIRES_NEW`, transaction có thể được commit độc lập với transaction bao ngoài, làm thay đổi kết quả kỳ vọng. Test phải xác định propagation thật và liệu “event thành công” có đúng với business transaction đã cam kết hay không.
+With `REQUIRES_NEW`, a transaction can commit independently of the outer transaction, altering expected outcomes. Tests must verify real propagation and whether a "success event" matches a genuinely committed business transaction.
 
-## 15. Testbroker: xác minh externalization thật sự sau commit
+## 15. Broker test: proving externalization truly happens after commit
 
-Một kiểm thử broker dùng Kafka/RabbitMQ Testcontainers hoặc môi trường tương đương cần **adapter Spring Modulith thực** và serializer/route tương ứng; không chỉ một mock `ApplicationEventPublisher`.
+A broker test using Kafka/RabbitMQ Testcontainers or an equivalent environment needs the **real Spring Modulith adapter** and matching serializer/route; not merely a mocked `ApplicationEventPublisher`.
 
-Thiết kế test:
+Test design:
 
 ```text
 Given:
-  database test sẵn sàng
-  externalization adapter hoạt động
-  broker test có destination orders.confirmed.v1
-  consumer test đọc từ offset/queue được cô lập
+  test database is ready
+  externalization adapter is active
+  test broker has destination orders.confirmed.v1
+  test consumer reads from an isolated offset/queue
 
 When:
-  1. Mở transaction tạo đơn nhưng chưa commit.
+  1. Open order creation transaction without committing yet.
 Then:
-  2. Chưa có OrderConfirmed được externalize ra broker
-     (theo contract after-commit cần kiểm).
+  2. No OrderConfirmed has been externalized to the broker
+     (per the after-commit contract being tested).
 
 When:
-  3. COMMIT transaction.
+  3. COMMIT the transaction.
 Then:
-  4. Broker nhận message OrderConfirmed trong timeout hữu hạn.
-  5. Message có eventId/orderId phù hợp.
-  6. Database có Order.status=CONFIRMED đã commit.
+  4. Broker receives OrderConfirmed message within finite timeout.
+  5. Message has matching eventId/orderId.
+  6. Database has committed Order.status=CONFIRMED.
 
 When:
-  7. Tạo đơn khác và ROLLBACK transaction.
+  7. Create another order and ROLLBACK the transaction.
 Then:
-  8. Broker không có OrderConfirmed cho đơn rollback.
-  9. Database không tồn tại trạng thái CONFIRMED của đơn đó.
+  8. Broker has no OrderConfirmed for the rolled-back order.
+  9. Database has no CONFIRMED state for that order.
 ```
 
-Nếu kiểm thử cả **trước commit**, test nên điều khiển transaction bằng `TestTransaction` hoặc một transaction boundary được mở/commit thủ công. Nếu kiểm thử chỉ **sau commit**, hãy tránh test-managed rollback mặc định.
+If testing **before commit** as well, drive the transaction with `TestTransaction` or a manually opened/committed transaction boundary. If testing only **after commit**, avoid default test-managed rollbacks.
 
-**Quan trọng:** test broker chỉ có giá trị nếu **adapter externalization được bật thực tế**. Một test dùng fake producer không chứng minh adapter Spring Modulith gửi sau commit, tương tự test probe ở phần 10 không tự chứng minh routing Kafka.
+**Important:** a broker test is meaningful only if **the externalization adapter is actually enabled**. A test using a fake producer does not prove the Spring Modulith adapter sends after commit, just as the probe test in section 10 does not by itself prove Kafka routing.
 
-## 16. Kiểm thử không có message: làm sao tránh flaky?
+## 16. Testing absence of messages: how to avoid flakiness?
 
-Kiểm thử “**không có message trước commit**” là bài toán khó hơn “đọc được một message sau commit”. Với hệ thống bất đồng bộ, **không đọc được trong 10 ms** chưa phải bằng chứng vững rằng event không bao giờ được gửi.
+Testing "**no message before commit**" is harder than "reading one message after commit." In asynchronous systems, **reading nothing for 10 ms** is not solid proof an event will never be sent.
 
-Thiết kế đáng tin cậy hơn:
+More reliable design:
 
-1. Dùng **broker test và consumer group/queue cô lập** cho từng test để không nhận nhầm message từ ca khác.
-2. Gắn **`orderId`/`eventId` đặc thù cho test**, lọc chính xác chúng thay vì chỉ kiểm topic rỗng.
-3. Kết hợp **kiểm thử phase** bằng `TestTransaction` với kiểm thử transport để hạn chế khoảng mù.
-4. Dùng **bounded wait** đủ cho đường gửi bất đồng bộ và điều kiện quan sát rõ; không coi một lần poll tức thì là kết luận cuối cùng.
-5. Với rollback, kết hợp assert database thật và trạng thái publication registry phù hợp nếu storage đã bật.
-6. Không chạy song song các test dùng chung topic/consumer group nếu không cô lập offset và message.
+1. Use an **isolated test broker and consumer group/queue** per test so you never read stale messages from another case.
+2. Attach **test-specific `orderId`/`eventId`** values and filter precisely for them rather than just checking an empty topic.
+3. Combine **phase testing** via `TestTransaction` with transport testing to shrink blind spots.
+4. Use a **bounded wait** sufficient for the async sending path and explicit observation conditions; do not treat one instant poll as final proof.
+5. For rollbacks, combine assertions on the real database and appropriate publication registry state if storage is enabled.
+6. Do not run tests sharing a topic/consumer group in parallel without isolating offsets and messages.
 
-Trong môi trường CI, test có thể dựa trên timeout, poll có điều kiện hoặc cơ chế assertion của test consumer. Không đặt `Thread.sleep(...)` dài và coi nó là “proof” đầy đủ.
+In CI environments, tests can use timeouts, conditional polling, or test consumer assertion utilities. Do not place a long `Thread.sleep(...)` and call it complete "proof."
 
-**Giới hạn nhận thức:** một negative test trong khoảng thời gian hữu hạn không thể chứng minh tuyệt đối không có message được gửi ở mọi thời điểm tương lai. Ta cần thêm **đảm bảo cấu hình phase** và **regression tests** để có độ tin cậy thực tế.
+**Epistemic limit:** a negative test over a finite window cannot prove with absolute certainty that no message will ever be sent in the distant future. Combine it with **phase configuration guarantees** and **regression tests** for practical confidence.
 
-## 17. Database assertion phải chạy ngoài transaction đã kết thúc
+## 17. Database assertions must run outside the finished transaction
 
-Trong test sau commit, nên đọc lại database **qua transaction/EntityManager mới** sau khi transaction gốc đã kết thúc hoặc qua một connection độc lập phù hợp. Nếu assert trạng thái từ persistence context cũ, JPA cache có thể cho thấy object đã thay đổi dù chưa commit.
+In post-commit tests, re-read the database **via a new transaction/`EntityManager`** after the original transaction finishes, or via a suitable independent connection. Assert state from an old persistence context and the JPA cache may show mutated objects even when uncommitted.
 
-Một kiểm tra có ý nghĩa:
+A meaningful check:
 
 ```text
-Đầu vào: orderId = O
+Input: orderId = O
 
 Before commit:
-  Transaction A thấy thay đổi do mình ghi (chưa chứng minh committed)
+  Transaction A sees its own uncommitted changes (not proven committed)
 
 After commit:
-  Transaction B / separate connection đọc lại Order(O).status
+  Transaction B / separate connection reads Order(O).status
   -> CONFIRMED
 
 After rollback:
-  Transaction B / separate connection đọc Order(O)
-  -> Không có thay đổi CONFIRMED mới
+  Transaction B / separate connection reads Order(O)
+  -> No new CONFIRMED change
 ```
 
-Điều này đặc biệt quan trọng khi muốn chứng minh broker event tương ứng với **trạng thái đã commit**, chứ không đơn thuần tương ứng với một object Java in-memory.
+This matters especially when proving the broker event corresponds to **committed state**, not merely an in-memory Java object.
 
-### Không nhầm flush với commit
+### Do not confuse flush with commit
 
-`entityManager.flush()` có thể gửi SQL xuống database và phát hiện constraint violation sớm, nhưng **không kết thúc transaction**. Một test `flush()` rồi thấy JPA entity có trạng thái `CONFIRMED` vẫn chưa chứng minh có commit và chưa đủ điều kiện cho “externalized after commit”.
+`entityManager.flush()` can send SQL to the database and catch constraint violations early, yet **does not end the transaction**. A test calling `flush()` and seeing the JPA entity in `CONFIRMED` state has not proven a commit and does not qualify as "externalized after commit."
 
-## 18. Transaction rollback do exception và do rollback-only
+## 18. Transaction rollbacks via exception vs. rollback-only
 
-Hai tình huống cần test:
+Two scenarios to test:
 
-**A. Service ném exception trước khi transaction commit**
+**A. Service throws an exception before transaction commit**
 
 ```text
 BEGIN
@@ -578,23 +578,23 @@ BEGIN
 ROLLBACK
 ```
 
-**B. Transaction bị đánh dấu rollback-only ở lớp gọi**
+**B. Transaction marked rollback-only in a caller layer**
 
 ```text
 BEGIN orchestration transaction
   orders.place()
-  otherStep() -> đánh dấu rollback-only
-  method kết thúc
+  otherStep() -> marks rollback-only
+  method returns
 ROLLBACK/UnexpectedRollbackException
 ```
 
-Ở B, method `orders.place()` có thể return thành công trong transaction ngoài, nhưng **transaction cuối cùng vẫn thất bại**. Đây là một regression case đặc biệt quan trọng vì dễ bị bỏ qua nếu test chỉ gọi service độc lập không có orchestration.
+In B, `orders.place()` may return normally inside the outer transaction, yet **the final transaction still fails**. This is a particularly important regression case because it is easily missed when tests only call the isolated service without orchestration.
 
-Sự kiện externalized theo contract “đã xác nhận đơn” phải phụ thuộc **kết quả commit của transaction sở hữu sự thật nghiệp vụ**, không phụ thuộc vào việc method con trả về bình thường.
+An event externalized under an "order confirmed" contract must depend on the **commit outcome of the transaction owning the business fact**, not on whether a sub-method returned normally.
 
-## 19. Test listener `AFTER_COMMIT` và `AFTER_ROLLBACK` cùng lúc
+## 19. Testing `AFTER_COMMIT` and `AFTER_ROLLBACK` listeners together
 
-Để xác định Spring transaction synchronization đang hoạt động, có thể tạo hai listener probe trong test:
+To verify Spring transaction synchronization is active, you can create two probe listeners in tests:
 
 ```java
 import org.springframework.transaction.event.TransactionPhase;
@@ -626,46 +626,46 @@ class TransactionPhaseProbe {
 }
 ```
 
-Kỳ vọng:
+Expectation:
 
-| Kịch bản | `afterCommit` | `afterRollback` |
+| Scenario | `afterCommit` | `afterRollback` |
 | --- | --- | --- |
-| Transaction commit thành công | Có | Không |
-| Transaction rollback | Không | Có |
-| Event phát ngoài transaction, `fallbackExecution` mặc định | Thường không chạy | Thường không chạy |
+| Transaction commits successfully | Yes | No |
+| Transaction rolls back | No | Yes |
+| Event published outside transaction, default `fallbackExecution` | Normally does not run | Normally does not run |
 
-Đây vẫn chỉ là **test phase của Spring listener**, không phải chính externalization adapter. Hãy sử dụng nó để chứng minh hiểu đúng transaction boundary trước khi kiểm tra broker.
+This is still only a **Spring listener phase test**, not the externalization adapter itself. Use it to verify transaction boundary understanding before testing the broker.
 
-## 20. Event Publication Registry bảo vệ điểm nào?
+## 20. What does the Event Publication Registry protect?
 
-Kịch bản khó:
+Hard scenario:
 
 ```text
-T0  Database commit Order CONFIRMED
-T1  Broker không khả dụng
-T2  Externalization adapter gửi thất bại
-T3  Ứng dụng restart
-T4  Broker khôi phục
-T5  Publication được gửi lại nếu recovery được bật đúng
+T0  Database commits Order CONFIRMED
+T1  Broker unavailable
+T2  Externalization adapter send fails
+T3  Application restarts
+T4  Broker recovers
+T5  Publication is resent if recovery is properly enabled
 ```
 
-Nếu không có cơ chế lưu **ý định publication** đủ bền vững, sự cố giữa T0 và T5 có thể khiến event không còn được gửi lại. Spring Modulith cung cấp **Event Publication Registry** để theo dõi việc publication đến target, với persistence adapter và cấu hình recovery phù hợp.
+Without sufficiently durable persistence for **publication intent**, a failure between T0 and T5 can prevent the event from ever being resent. Spring Modulith provides the **Event Publication Registry** to track publications to targets with an appropriate persistence adapter and recovery configuration.
 
-**Không mặc định `@Externalized` tự kích hoạt persistent registry**. Việc một event type được chọn externalize, một publication được ghi nhận trong memory và một publication được ghi bền vững qua database là ba khẳng định khác nhau.
+**Do not assume `@Externalized` automatically enables a persistent registry.** Selecting an event type for externalization, recording a publication in memory, and durably persisting a publication in a database are three different claims.
 
-Một thiết kế cần xác định:
+A design must establish:
 
-1. Registry persistence có bật trong ứng dụng không?
-2. Publication intent có được lưu theo transaction phù hợp với đơn hàng không?
-3. Có API/hook/job resubmission cho publication incomplete không?
-4. Completion được adapter ghi sau điều kiện xác nhận nào?
-5. Có monitoring số publication incomplete và tuổi lâu nhất không?
+1. Is registry persistence enabled in the application?
+2. Is publication intent stored in a transaction aligned with the order?
+3. Is there a resubmission API/hook/job for incomplete publications?
+4. Under what confirmation condition does the adapter mark completion?
+5. Is there monitoring for incomplete publication count and oldest age?
 
-**Kết luận:** test “after commit” nên được kết hợp với test “DB commit nhưng broker lỗi” nếu hệ thống cam kết không làm mất sự kiện trong khoảng gián đoạn.
+**Conclusion:** "after commit" tests should be combined with "DB commits while broker fails" tests if the system promises zero event loss across outages.
 
-## 21. Phân biệt trạng thái publication với trạng thái nghiệp vụ
+## 21. Distinguishing publication state from business state
 
-Một event đã ghi nhận trong registry và một order đã commit có thể có:
+An event recorded in the registry and a committed order can show:
 
 ```text
 Order state:
@@ -674,81 +674,81 @@ Order state:
 
 Publication state for OrderConfirmed(eventId = E-999):
   destination = orders.confirmed.v1
-  lifecycle  = INCOMPLETE (khái niệm)
+  lifecycle  = INCOMPLETE (conceptual)
 ```
 
-Không có mâu thuẫn: đơn đã được xác nhận, **chỉ công việc externalization chưa hoàn tất**.
+There is no contradiction: the order is confirmed, **only the externalization job has not finished yet**.
 
-Và:
+And:
 
 ```text
 Publication for E-999: COMPLETED
 Analytics consumer: has not processed E-999 yet
 ```
 
-Điều này cũng có thể xảy ra. Completion của registry producer không phải business acknowledgement của analytics consumer.
+This can also happen. Producer registry completion is not the analytics consumer's business acknowledgement.
 
-Tên `INCOMPLETE`/`COMPLETED` ở đây là **nhãn khái niệm**. Schema, enum và API lưu publication trong từng adapter/version không nhất thiết sử dụng chính những tên này. Đừng viết SQL dựa trên một cột `status` tự đoán mà không đối chiếu persistence implementation thực tế.
+The names `INCOMPLETE`/`COMPLETED` here are **conceptual labels**. Actual schemas, enums, and publication storage APIs vary across adapters/versions. Never write SQL against a guessed `status` column without checking the real persistence implementation.
 
-## 22. Kiểm thử persistence và commit của registry
+## 22. Testing registry persistence and commits
 
-Một test registry có giá trị cần dùng **storage thật được cấu hình** (JDBC/JPA hoặc lựa chọn khác theo phiên bản), không chỉ fake trong memory. Bộ test nên bao gồm:
+A valuable registry test must use the **real configured storage** (JDBC/JPA or another option per version), not solely an in-memory fake. The test suite should include:
 
-| Test | Điều cần chứng minh |
+| Test | What to prove |
 | --- | --- |
-| Transaction tạo đơn commit | Publication được ghi nhận theo cơ chế đã cấu hình |
-| Transaction tạo đơn rollback | Không giữ publication hợp lệ để gửi một business fact đã rollback |
-| Broker outage sau commit | Publication còn incomplete và có thể quan sát theo persistence |
-| Restart app sau outage | Publication cần khôi phục còn tồn tại |
-| Khôi phục broker và resubmit | Message đúng được gửi và publication hoàn tất theo adapter |
-| Broker ack nhưng mark complete thất bại | Recovery có thể gây duplicate, consumer xử lý an toàn |
-| Hai target nhận cùng event | Kết quả hoàn tất theo từng target, không gộp sai |
+| Order creation transaction commits | Publication is recorded per configured mechanism |
+| Order creation transaction rolls back | No valid publication retained to emit a rolled-back business fact |
+| Broker outage after commit | Publication remains incomplete and observable in persistence |
+| App restart after outage | Publication needing recovery still exists |
+| Broker recovers and resubmits | Right message is sent and publication completes per adapter |
+| Broker acks yet mark-complete fails | Recovery may cause duplicates; consumer handles safely |
+| Two targets receive same event | Completion tracked per target, not wrongly merged |
 
-Test này nên sử dụng **một database test có schema/migration registry thật**. Đừng dựa vào test chỉ chạy H2 khi production dùng một DB với transaction isolation/DDL khác mà chưa có ca phù hợp.
+This test should run against **a test database with the real registry schema/migrations**. Do not rely solely on H2 tests when production uses a DB with different transaction isolation/DDL without matching cases.
 
-Một điều quan trọng: nếu registry lưu publication trong **transaction khác** hoặc store khác với transaction đơn hàng, khả năng atomicity không giống nhau. Test commit/rollback phải phát hiện được sự khác biệt đó.
+An important point: if the registry persists publications in a **different transaction** or different store from the order transaction, atomicity properties differ. Commit/rollback tests must catch that difference.
 
-## 23. Broker outage không đồng nghĩa transaction business rollback
+## 23. A broker outage does not mean rolling back the business transaction
 
-Nếu externalization xảy ra sau commit, broker không khả dụng tại thời điểm gửi **không thể tự làm transaction order đã commit quay ngược**. Do đó, yêu cầu nghiệp vụ cần xác định chính sách:
+If externalization occurs after commit, a broker being down at send time **cannot automatically undo an already-committed order transaction**. Business requirements must therefore define the policy:
 
-- Đơn hàng **vẫn CONFIRMED**; publication được giữ để retry.
-- Một cảnh báo/metric cho phép operator thấy backlog.
-- Không tự động tạo thêm một `OrderConfirmed` mới với eventId mới chỉ để khắc phục broker outage.
-- Consumer phải chịu được việc nhận lại cùng message.
+- The order **remains CONFIRMED**; the publication is retained for retry.
+- An alert/metric lets operators see the backlog.
+- Do not automatically generate a brand-new `OrderConfirmed` with a new `eventId` just to work around a broker outage.
+- Consumers must tolerate receiving the same message again.
 
-Nếu nghiệp vụ thật sự yêu cầu “không xác nhận đơn nếu không thể gửi broker ngay”, đây là một **yêu cầu đồng bộ khác**. Cần thiết kế giao thức, timeout và giới hạn tính nhất quán phù hợp, không dùng after-commit event như một lời hứa rằng broker và database commit nguyên tử.
+If business logic genuinely requires "do not confirm the order unless the broker accepts immediately," that is a **different synchronous requirement**. Design appropriate protocols, timeouts, and consistency bounds rather than treating an after-commit event as a promise that broker and database commit atomically.
 
-## 24. Retry và at-least-once: hai lần gửi có thể cùng hợp lệ
+## 24. Retries and at-least-once: two sends can both be valid
 
-Một kịch bản không thể bỏ qua:
+An unmissable scenario:
 
 ```text
-1. DB commit OrderConfirmed(eventId = E).
-2. Adapter gửi E đến broker.
-3. Broker nhận và ack E.
-4. Ứng dụng crash trước khi registry ghi publication complete.
-5. Restart, registry vẫn thấy publication incomplete.
-6. Recovery gửi lại E.
+1. DB commits OrderConfirmed(eventId = E).
+2. Adapter sends E to broker.
+3. Broker receives and acks E.
+4. App crashes before registry records publication complete.
+5. Restart; registry still sees publication incomplete.
+6. Recovery resends E.
 ```
 
-Broker có thể có **hai delivery của cùng event E**. Một publisher registry được thiết kế tốt cho khả năng phục hồi vẫn có thể gặp duplicate vì điểm lỗi giữa ack và cập nhật completion.
+The broker may see **two deliveries of the same event E**. Even a well-designed publisher registry for resilience can still emit duplicates due to the failure window between ack and completion update.
 
-**Đừng khẳng định exactly-once end-to-end** chỉ vì đã kiểm thử event sau commit. After-commit đảm bảo một **điều kiện thời điểm**, không tự đảm bảo chỉ có một message hoặc consumer side effect đúng một lần.
+**Never claim end-to-end exactly-once** simply because you tested events after commit. After-commit ensures a **timing condition**, not that only one message or one consumer side effect occurs.
 
-Các biện pháp:
+Countermeasures:
 
-- Event ID ổn định qua retry/replay.
-- Consumer idempotency với unique constraint/transaction.
-- Recovery có backoff/batching/monitoring.
-- Contract rõ về việc producer có thể gửi lại.
+- Stable event ID across retries/replays.
+- Consumer idempotency via unique constraints/transactions.
+- Recovery with backoff/batching/monitoring.
+- Explicit contract stating the producer may redeliver.
 
-## 25. Consumer idempotent: kiểm thử phía nhận
+## 25. Idempotent consumers: testing the receiving side
 
-Một consumer đơn giản có thể lưu ID đã xử lý:
+A simple consumer can track processed IDs:
 
 ```sql
--- Bảng minh họa của CONSUMER, không phải registry Spring Modulith.
+-- Illustrative table belonging to the CONSUMER, not Spring Modulith's registry.
 CREATE TABLE processed_events (
     event_id VARCHAR(36) PRIMARY KEY,
     processed_at TIMESTAMP NOT NULL
@@ -768,50 +768,50 @@ COMMIT
 ACK broker message
 ```
 
-**Cần đảm bảo insertion marker và business side effect cùng transaction**, hoặc có một cơ chế idempotency tương đương. Đánh dấu `eventId` là processed rồi fail trước khi cập nhật báo cáo khiến retry bị bỏ qua sai. Cập nhật báo cáo rồi fail trước khi ghi marker khiến retry nhân đôi side effect.
+**Ensure marker insertion and business side effect share the same transaction**, or use an equivalent idempotency mechanism. Marking `eventId` processed and failing before updating reports causes retries to skip wrongly. Updating reports and failing before writing the marker causes retries to duplicate side effects.
 
-Trong integration test, cố ý gửi cùng một event hai lần và assert báo cáo/side effect **chỉ có một lần**. Bài test này **khác** bài kiểm tra after-commit phía producer; cả hai đều cần thiết để tin cậy end-to-end.
+In integration tests, intentionally send the same event twice and assert the report/side effect **occurs only once**. This test is **distinct** from producer-side after-commit tests; both are required for end-to-end confidence.
 
-## 26. Ordering: commit đúng vẫn có thể nhận sai thứ tự
+## 26. Ordering: right commit can still arrive out of order
 
-Ví dụ:
+Example:
 
 ```text
-E1: OrderConfirmed(orderId=O) -- publication bị kẹt, gửi muộn
-E2: OrderCancelled(orderId=O) -- publication gửi sớm
+E1: OrderConfirmed(orderId=O) -- publication stalled, sent late
+E2: OrderCancelled(orderId=O) -- publication sent early
 ```
 
-Consumer có thể nhận `E2` trước `E1`, rồi `E1` xuất hiện sau retry. After-commit không đảm bảo ordering tổng thể. Các lựa chọn:
+The consumer may receive `E2` before `E1`, with `E1` arriving later on retry. After-commit does not guarantee global ordering. Options:
 
-1. Dùng `orderId` làm Kafka key khi các event thuộc cùng aggregate được phát qua cùng topic/partitioning strategy phù hợp.
-2. Có aggregate version/sequence trong payload nếu consumer cần phát hiện event cũ.
-3. Dùng state machine ở consumer, xử lý an toàn event cũ hoặc đến sai thứ tự.
-4. Có reconciliation khi các sự kiện trễ.
+1. Use `orderId` as the Kafka key when events for the same aggregate pass through an appropriate topic/partitioning strategy.
+2. Include aggregate version/sequence in the payload if consumers need to detect stale events.
+3. Use a consumer state machine that handles stale or out-of-order events safely.
+4. Implement reconciliation for delayed events.
 
-Không coi một topic name trong `@Externalized` là bằng chứng Kafka key đã được cấu hình. Không suy từ “sau commit” thành “theo đúng thứ tự commit trên mọi transport”.
+Do not treat a topic name in `@Externalized` as proof that the Kafka key is configured. Do not infer "strictly in commit order across all transports" from "after commit."
 
-## 27. Test container/adapter phải đúng với môi trường thật
+## 27. Test containers/adapters must match production
 
-Một test Kafka có thể dùng Kafka Testcontainers và producer/consumer thực, một test AMQP dùng RabbitMQ Testcontainers hoặc hạ tầng tương đương. Nhưng cần rà soát:
+A Kafka test can use Kafka Testcontainers with a real producer/consumer, while an AMQP test uses RabbitMQ Testcontainers or equivalent infra. Review:
 
-| Yếu tố | Điểm cần kiểm |
+| Factor | What to check |
 | --- | --- |
-| Adapter | Module Spring Modulith externalization đúng phiên bản |
-| Serializer | JSON/Avro/Protobuf thực tế, không chỉ Java record |
-| Destination | Kafka topic hoặc AMQP routing/queue được provision |
-| Message key | Có được cấu hình và kiểm tra nếu business cần ordering? |
-| Transaction | Producer service và transaction manager đúng |
-| Registry | Persistence, schema, recovery path đúng |
-| Consumer test | Group/offset/queue cô lập, timeout hữu hạn |
-| Test failure | Broker down/up, rollback, crash/retry ở mức khả thi |
+| Adapter | Correct version of Spring Modulith externalization module |
+| Serializer | Real JSON/Avro/Protobuf, not just Java records |
+| Destination | Provisioned Kafka topic or AMQP routing/queue |
+| Message key | Configured and verified if business needs ordering? |
+| Transaction | Right producer service and transaction manager |
+| Registry | Right persistence, schema, recovery path |
+| Test consumer | Isolated group/offset/queue, finite timeout |
+| Failure tests | Broker down/up, rollback, crash/retry where feasible |
 
-**Không viết một test chỉ mock `KafkaTemplate` rồi gọi là externalization integration test.** Mock cho phép test một adapter tự viết, nhưng không chứng minh Spring Modulith adapter gửi broker thật, serialization đúng hoặc lệnh gửi chờ kết quả commit.
+**Do not write a test that only mocks `KafkaTemplate` and call it an externalization integration test.** Mocks can test a custom-written adapter, yet do not prove Spring Modulith's adapter sends to a real broker, serializes properly, or waits for commit outcome.
 
-## 28. `@ApplicationModuleListener` có thay thế externalization test không?
+## 28. Does `@ApplicationModuleListener` replace externalization tests?
 
-Spring Modulith có `@ApplicationModuleListener`, một tiện ích cho việc xử lý application event giữa các module theo mẫu transaction-aware/asynchronous tương ứng với phiên bản sử dụng.
+Spring Modulith provides `@ApplicationModuleListener`, a convenience for handling application events across modules in a transaction-aware/asynchronous pattern matching the version used.
 
-Ví dụ conceptual listener trong module `reporting`:
+Conceptual listener example in `reporting`:
 
 ```java
 // com/example/shop/reporting/internal/OrderProjectionListener.java
@@ -826,19 +826,19 @@ class OrderProjectionListener {
 
     @ApplicationModuleListener
     void on(OrderConfirmed event) {
-        // Cập nhật projection thuộc reporting.
-        // Cần idempotency và DB transaction thực tế.
+        // Update projection owned by reporting.
+        // Requires idempotency and a real DB transaction.
     }
 }
 ```
 
-Đây là **consumer nội bộ JVM**. Nó không phải minh chứng broker nhận external event; externalization adapter là một luồng tích hợp khác. Muốn kiểm thử listener này, có thể dùng `@ApplicationModuleTest`/`Scenario` và kiểm tra projection/transaction, nhưng vẫn phải chạy **broker integration test** để xác minh event ra ngoài ứng dụng sau commit.
+This is an **in-JVM internal consumer**. It is not evidence that a broker received an external event; the externalization adapter is a separate integration path. To test this listener, use `@ApplicationModuleTest`/`Scenario` and check projections/transactions, while still running **broker integration tests** to verify events leave the application after commit.
 
-**Chiều phụ thuộc Java:** `reporting` dùng kiểu `orders.OrderConfirmed` nên có cạnh `reporting → orders`. Dòng event runtime từ `orders` sang `reporting` không đồng nghĩa có cạnh ngược `orders → reporting`.
+**Java dependency direction:** `reporting` uses `orders.OrderConfirmed`, creating a `reporting → orders` edge. Runtime event flow from `orders` to `reporting` does not imply a reverse `orders → reporting` edge.
 
-## 29. `ApplicationModules.verify()` bảo vệ gì?
+## 29. What does `ApplicationModules.verify()` protect?
 
-Trước khi test DB/broker, kiểm chứng kiến trúc:
+Before DB/broker tests, verify architecture:
 
 ```java
 // src/test/java/com/example/shop/ModularityTests.java
@@ -856,85 +856,85 @@ class ModularityTests {
 }
 ```
 
-`verify()` kiểm tra các quy tắc kiến trúc theo mô hình Spring Modulith, trong đó có **không tạo dependency cycle**, **không truy cập phần nội bộ của module khác trái quy tắc**, và **tuân thủ `allowedDependencies` nếu được khai báo**.
+`verify()` enforces Spring Modulith architectural rules, including **no dependency cycles**, **no illegal access to other modules' internals**, and **compliance with `allowedDependencies` if declared**.
 
-Nhưng `verify()` **không chứng minh**:
+However, `verify()` **does not prove**:
 
-- Order transaction thật sự commit.
-- Externalization adapter chỉ gửi sau commit.
-- Broker ack thành công.
-- Payload/schema đúng.
-- Registry persistent/recovery hoạt động.
-- Consumer xử lý idempotent.
+- The order transaction actually commits.
+- The externalization adapter sends only after commit.
+- The broker ack succeeds.
+- Payloads/schemas are right.
+- Persistent registry/recovery works.
+- Consumers process idempotently.
 
-Ngược lại, broker integration test PASS không chứng minh module không import `inventory.internal.StockRepository` trái phép. Hai nhóm test phục vụ **những bất biến khác nhau**, cần giữ cả hai.
+Conversely, a passing broker integration test does not prove a module isn't illegally importing `inventory.internal.StockRepository`. Both test groups guard **different invariants**, so keep both.
 
-## 30. Một ma trận kiểm thử đủ sức phát hiện hồi quy
+## 30. A test matrix strong enough to catch regressions
 
-| Ca | Transaction producer | Broker | Kỳ vọng chính |
+| Case | Producer transaction | Broker | Primary expectation |
 | --- | --- | --- | --- |
-| A — Happy path | Commit | Hoạt động | Một sự kiện hợp đồng đúng xuất hiện theo điều kiện bình thường |
-| B — Rollback | Rollback | Hoạt động | Không có external event thành công giả |
-| C — Before commit | Chưa commit | Hoạt động | Chưa gửi event theo contract after-commit |
-| D — Broker outage | Commit | Không hoạt động | Business state commit; publication incomplete nếu registry persistence được cấu hình |
-| E — Recovery | Đã commit | Hồi phục | Event cũ được gửi lại, identity giữ nguyên |
-| F — Duplicate | Đã commit | Nhận lặp | Consumer side effect không nhân đôi |
-| G — Rollback-only propagation | Rollback ngoài | Hoạt động | Không có message cho đơn không commit |
-| H — Schema mismatch | Commit | Hoạt động | Lỗi serialize/contract được quan sát, không âm thầm báo complete |
-| I — Missing destination/ACL | Commit | Từ chối | Publication/error được theo dõi và có quy trình hồi phục |
-| J — Out of order | Commit nhiều event | Retry gây đảo thứ tự | Consumer/reconciliation xử lý đúng |
+| A — Happy path | Commit | Healthy | One valid contract event appears under normal conditions |
+| B — Rollback | Rollback | Healthy | No false external success event |
+| C — Before commit | Uncommitted | Healthy | Event not sent yet per after-commit contract |
+| D — Broker outage | Commit | Down | Business state commits; publication incomplete if registry persistence configured |
+| E — Recovery | Committed | Recovers | Old event resent, identity preserved |
+| F — Duplicate | Committed | Repeated delivery | Consumer side effect not duplicated |
+| G — Rollback-only propagation | Outer rollback | Healthy | No message for uncommitted order |
+| H — Schema mismatch | Commit | Healthy | Serialization/contract error observed, not silently marked complete |
+| I — Missing destination/ACL | Commit | Rejects | Publication/error tracked with recovery workflow |
+| J — Out of order | Multiple commits | Retry reorders | Consumer/reconciliation handles cleanly |
 
-Một bộ test không nhất thiết nhồi tất cả vào một class; nên tách **unit/module tests**, **transaction tests**, **registry persistence tests**, **broker tests** và **consumer contract tests** để dễ chẩn đoán lỗi.
+A test suite need not cram everything into one class; separate **unit/module tests**, **transaction tests**, **registry persistence tests**, **broker tests**, and **consumer contract tests** to diagnose failures easily.
 
-## 31. Chẩn đoán khi thấy event gửi trước commit
+## 31. Diagnosing events sent before commit
 
-Khi test phát hiện broker đã nhận `OrderConfirmed` trước khi DB commit, kiểm tra:
+When tests catch the broker receiving `OrderConfirmed` before DB commit, check:
 
-1. Có code gọi Kafka/RabbitMQ producer trực tiếp trong `@EventListener` hoặc service không?
-2. Listener dùng `@EventListener` thay vì một cơ chế after-commit phù hợp?
-3. `@Transactional` có được proxy áp dụng không, hay bị self-invocation bỏ qua?
-4. Event được phát trong transaction nào? Có một `REQUIRES_NEW` commit sớm hơn không?
-5. Có bật `fallbackExecution` khiến listener chạy ngoài transaction không?
-6. Adapter externalization có được cấu hình và sử dụng đúng version không?
-7. Test đang kiểm tra database qua transaction khác hay chỉ object đã flush/chưa commit?
-8. Có message tồn dư từ test khác do topic/group/queue không cô lập?
+1. Is any code calling Kafka/RabbitMQ producers directly inside `@EventListener` or a service?
+2. Is a listener using `@EventListener` instead of an appropriate after-commit mechanism?
+3. Is `@Transactional` applied by a proxy, or bypassed by self-invocation?
+4. Which transaction published the event? Did a `REQUIRES_NEW` commit earlier?
+5. Is `fallbackExecution` enabled, causing the listener to run outside any transaction?
+6. Is the externalization adapter configured and running the right version?
+7. Is the test inspecting the database through a separate transaction or only an uncommitted flushed object?
+8. Are leftover messages arriving from another test due to unisolated topics/groups/queues?
 
-**Cách sửa** phải dựa vào nguyên nhân; không chỉ tăng `Thread.sleep` hay thêm retry. Đặc biệt, xóa test rollback vì “test flaky” có thể khiến một lỗi tính nhất quán nghiệp vụ nghiêm trọng lọt production.
+**Fixes** must address the root cause; do not simply increase `Thread.sleep` or add retries. Especially, deleting a rollback test for being "flaky" can let a severe business consistency bug reach production.
 
-## 32. Chẩn đoán khi event chỉ xuất hiện sau commit nhưng không đáng tin cậy
+## 32. Diagnosing events sent only after commit yet still unreliable
 
-Một test happy path chứng minh message đến sau commit nhưng vẫn có thể có những lỗ hổng:
+A happy-path test may prove messages arrive after commit while still leaving gaps:
 
-| Triệu chứng | Câu hỏi |
+| Symptom | Question |
 | --- | --- |
-| Broker down làm mất event | Có publication persistence và recovery không? |
-| Kafka có message trùng | Consumer có idempotency theo eventId không? |
-| Registry complete nhưng analytics trống | Consumer có lag/DLQ/deserialize errors không? |
-| DB rollback nhưng topic vẫn có message | Có đường publish trước commit/ngoài transaction không? |
-| Event đến sau event mới | Có sequence/aggregate version và state machine không? |
-| Test module PASS, test broker FAIL | Adapter/route/serializer/broker config có đúng không? |
+| Broker outage loses events | Are publication persistence and recovery configured? |
+| Kafka has duplicate messages | Does the consumer enforce idempotency by `eventId`? |
+| Registry complete yet analytics empty | Does the consumer have lag/DLQ/deserialization errors? |
+| DB rolled back yet topic has message | Is there a pre-commit/non-transactional publish path? |
+| Stale event arrives after newer event | Are sequence/aggregate version and state machine present? |
+| Module test PASS, broker test FAIL | Are adapter/route/serializer/broker configs right? |
 
-**After-commit là một điều kiện cần cho loại sự kiện mô tả business fact đã commit, không phải lời hứa đầy đủ về giao nhận và xử lý end-to-end.**
+**After-commit is a necessary condition for events describing committed business facts, not a full promise of end-to-end delivery and processing.**
 
-## 33. Quan sát và metric khi vận hành
+## 33. Operational observability and metrics
 
-Một dashboard hữu ích nên tách:
+A useful dashboard should separate:
 
-- Số `OrderConfirmed` được tạo trong nghiệp vụ.
-- Số publication được ghi nhận cho externalization target.
-- Số publication incomplete và tuổi lớn nhất (nếu registry có persistence).
-- Số lần send/retry và tỷ lệ adapter failure.
+- Number of `OrderConfirmed` events created in business logic.
+- Number of publications recorded for externalization targets.
+- Number of incomplete publications and oldest age (if registry persistence is enabled).
+- Send/retry counts and adapter failure rate.
 - Broker publish latency/ack errors.
-- Consumer lag, DLQ, xử lý trùng, schema failures.
-- Số đơn `CONFIRMED` chưa xuất hiện ở downstream theo thời hạn nghiệp vụ.
+- Consumer lag, DLQ, deduplication count, schema failures.
+- Count of `CONFIRMED` orders missing downstream past business SLA.
 
-Không ghi log đầy đủ payload chứa dữ liệu nhạy cảm chỉ để debug transaction. Dùng `eventId`, `orderId` và correlation ID, đồng thời tuân thủ chính sách quyền truy cập và retention.
+Never log full payloads containing sensitive data just to debug transactions. Use `eventId`, `orderId`, and correlation IDs while honoring access and retention policies.
 
-Khi broker đã nhận message nhưng consumer chưa xử lý, đó là vấn đề **sau broker**, không thể được chẩn đoán chỉ bằng registry producer. Một publication được mark complete không phải business acknowledgement của dịch vụ nhận.
+When the broker has received the message yet the consumer hasn't processed it, that is a **post-broker** issue that cannot be diagnosed from the producer's registry alone. A publication marked complete is not a business acknowledgement from the receiving service.
 
-## 34. Quality gate CI kiểm tra after-commit
+## 34. CI quality gate verifying after-commit
 
-Một pipeline đề xuất:
+A suggested pipeline:
 
 ```text
 Pull request
@@ -944,185 +944,185 @@ Compile + unit tests
   |
   v
 ApplicationModules.verify()
-  |-- Không cycle?
-  |-- Đúng API/named interface?
-  '-- allowedDependencies phù hợp?
+  |-- No cycles?
+  |-- Valid API/named interfaces?
+  '-- Matching allowedDependencies?
   |
   v
 @ApplicationModuleTest + PublishedEvents
-  '-- Producer tạo OrderConfirmed đúng?
+  '-- Producer emits OrderConfirmed properly?
   |
   v
 Transaction boundary tests (TestTransaction)
-  |-- AFTER_COMMIT chỉ khi commit?
-  '-- AFTER_ROLLBACK đúng nhánh?
+  |-- AFTER_COMMIT only on commit?
+  '-- AFTER_ROLLBACK right branch?
   |
   v
 Broker integration tests
-  |-- Không message trước commit/rollback?
-  '-- Có message đúng sau commit?
+  |-- No message before commit/rollback?
+  '-- Right message after commit?
   |
   v
 Registry persistence & failure tests
-  '-- Broker outage/restart/recovery nếu có cam kết?
+  '-- Broker outage/restart/recovery if guaranteed?
   |
   v
 Consumer idempotency / contract tests
-  '-- Duplicate/schema/ordering theo nghiệp vụ?
+  '-- Duplicates/schema/ordering per business rules?
   |
   v
-Merge khi các gate bắt buộc PASS
+Merge when required gates PASS
 ```
 
-Với các test dùng container, cần cung cấp broker/database test ổn định, timeout hợp lý, isolation giữa các job và cleanup dữ liệu. Có thể tách slow integration tests vào một job CI riêng nhưng phải bảo đảm chúng **thực sự chạy ở thời điểm bắt buộc** và fail sẽ chặn merge/release theo quy trình.
+For container-based tests, provide stable test brokers/databases, sensible timeouts, job isolation, and data cleanup. Slow integration tests can live in a separate CI job, provided they **actually run at required points** and failures block merge/release per policy.
 
-Đừng chỉ kiểm `mvn test` hoặc `./gradlew test` trả exit code 0 nếu configuration đang bỏ qua `ModularityTests`, integration test hoặc test annotated `@Disabled`. Quality gate cần có bằng chứng test đã thực thi.
+Never just check that `mvn test` or `./gradlew test` exits 0 if configuration skips `ModularityTests`, integration tests, or tests marked `@Disabled`. Quality gates need evidence that tests actually executed.
 
-## 35. Quy trình kiểm chứng thực tế từ đơn giản đến đầy đủ
+## 35. Practical verification workflow from simple to complete
 
-Để đưa một luồng `OrderConfirmed` vào vận hành:
+To take an `OrderConfirmed` flow to production:
 
-1. **Viết hợp đồng business fact.** Chỉ phát `OrderConfirmed` khi thay đổi trạng thái đơn được cam kết.
-2. **Thiết kế event ổn định.** Có `eventId`, `orderId`, thời điểm và payload tối thiểu; không xuất JPA entity.
-3. **Chọn externalization policy.** `@Externalized` hoặc selection theo chương trình, cùng adapter/route rõ ràng.
-4. **Chạy `ApplicationModules.verify()`.** Không có vòng phụ thuộc hoặc truy cập internal API.
-5. **Test producer với `PublishedEvents`.** Nghiệp vụ phát đúng event.
-6. **Test transaction-bound listener.** Dùng `TestTransaction` kiểm tra commit/rollback rõ ràng.
-7. **Test database từ transaction mới.** Xác nhận business state thật sự đã commit hoặc rollback.
-8. **Test transport thực.** Kiểm event trước/sau commit bằng broker có isolation.
-9. **Test registry persistence/recovery.** Nếu cam kết không mất publication sau crash, kiểm broker outage, restart, resubmit.
-10. **Test consumer idempotent.** Gửi trùng event ID và kiểm side effect chỉ một lần.
-11. **Bật CI gates và monitoring.** Theo dõi incomplete publication, broker error, consumer lag và dữ liệu downstream.
+1. **Write the business-fact contract.** Publish `OrderConfirmed` only when the order state transition is committed.
+2. **Design a stable event.** Include `eventId`, `orderId`, timestamp, and minimal payload; never export JPA entities.
+3. **Choose externalization policy.** `@Externalized` or programmatic selection, with an explicit adapter/route.
+4. **Run `ApplicationModules.verify()`.** No dependency cycles or internal API access.
+5. **Test producer with `PublishedEvents`.** Business logic emits the right event.
+6. **Test transaction-bound listeners.** Use `TestTransaction` to verify commit/rollback explicitly.
+7. **Test the database from a fresh transaction.** Confirm business state truly committed or rolled back.
+8. **Test real transport.** Check events before/after commit with an isolated broker.
+9. **Test registry persistence/recovery.** If zero loss across crashes is promised, test broker outage, restart, and resubmission.
+10. **Test idempotent consumers.** Send duplicate event IDs and verify side effects occur once.
+11. **Enable CI gates and monitoring.** Track incomplete publications, broker errors, consumer lag, and downstream state.
 
-Trong sản phẩm thật, việc đặt integration event trước hay sau một bước thanh toán hoặc giữ hàng còn phụ thuộc giao dịch nào sở hữu sự thật nghiệp vụ. Không xem “đã commit một bảng” là tương đương “toàn bộ checkout đã thành công” nếu luồng nghiệp vụ có nhiều trạng thái.
+In real products, placing an integration event before or after a payment or stock reservation step also depends on which transaction owns the business fact. Do not equate "committed one table" with "entire checkout succeeded" when the workflow spans multiple states.
 
-## 36. Checklist kiểm tra nhanh
+## 36. Quick verification checklist
 
-| Hạng mục | Câu hỏi bắt buộc |
+| Item | Mandatory question |
 | --- | --- |
-| **Transaction owner** | Transaction nào quyết định `OrderConfirmed` là sự thật? |
-| **Publish location** | Event được phát trong transaction đó hay ngoài transaction? |
-| **Listener phase** | Externalization thật được kích hoạt theo phase nào? |
-| **Rollback behavior** | Rollback có ngăn event thành công sai không? |
-| **Test semantics** | Test có thật sự commit, hay đang rollback mặc định? |
-| **DB assertion** | Đã đọc lại từ transaction/connection mới chưa? |
-| **Broker evidence** | Có đọc message thật và kiểm route/payload không? |
-| **Registry** | Có persistent publication storage, đúng transaction, resubmission? |
-| **Recovery** | Broker outage + restart có được test không? |
-| **Duplicate** | Consumer có bảo vệ side effect khi nhận event hai lần? |
-| **Ordering** | Replay muộn có làm sai trạng thái downstream không? |
-| **Architecture** | `ApplicationModules.verify()` và `allowedDependencies` có PASS? |
-| **CI** | Tests bắt buộc chạy thật và chặn merge khi lỗi? |
+| **Transaction owner** | Which transaction decides `OrderConfirmed` is a fact? |
+| **Publish location** | Is the event published inside that transaction or outside it? |
+| **Listener phase** | Under which phase is real externalization triggered? |
+| **Rollback behavior** | Does rollback prevent false success events? |
+| **Test semantics** | Do tests truly commit, or are they rolling back by default? |
+| **DB assertion** | Is state re-read from a new transaction/connection? |
+| **Broker evidence** | Are real messages read and route/payload verified? |
+| **Registry** | Are persistent publication storage, transaction alignment, and resubmission configured? |
+| **Recovery** | Are broker outage + restart tested? |
+| **Duplicates** | Does the consumer guard side effects when receiving an event twice? |
+| **Ordering** | Can late replays corrupt downstream state? |
+| **Architecture** | Do `ApplicationModules.verify()` and `allowedDependencies` pass? |
+| **CI** | Do required tests actually run and block merge on failure? |
 
-Đây là checklist logic; các annotation, API của event registry, tên bảng và property cấu hình cụ thể vẫn cần kiểm tra theo **phiên bản Spring Modulith/Spring Boot mà dự án sử dụng**.
+This is a logical checklist; exact annotations, event registry APIs, table names, and configuration properties must be checked against **the Spring Modulith/Spring Boot version the project uses**.
 
-## 37. Bài tập và đáp án
+## 37. Exercises and answers
 
-### Bài 1 — `PublishedEvents` có chứng minh sau commit?
+### Exercise 1 — Does `PublishedEvents` prove after-commit?
 
-Một bài `@ApplicationModuleTest` gọi `orders.place(...)`, `PublishedEvents` chứa một `OrderConfirmed`, nhưng test đang chạy trong transaction tự rollback.
+An `@ApplicationModuleTest` calls `orders.place(...)`, `PublishedEvents` contains one `OrderConfirmed`, yet the test runs inside a transaction that rolls back automatically.
 
-**Hỏi:** Có thể khẳng định Kafka đã nhận event sau commit không?
+**Question:** Can we assert Kafka received the event after commit?
 
-**Đáp án:** **Không.** `PublishedEvents` chỉ chứng minh event được publish trong Spring context. Transaction test có thể chưa commit rồi rollback. Cần kiểm tra commit thật và broker integration test.
+**Answer:** **No.** `PublishedEvents` only proves the event was published in the Spring context. The test transaction may never have committed and rolled back instead. Real commit checks and broker integration tests are required.
 
-### Bài 2 — Dùng `@EventListener` để gọi Kafka
+### Exercise 2 — Using `@EventListener` to call Kafka
 
-`@EventListener` nhận `OrderConfirmed` rồi gửi Kafka trước khi method tạo đơn kết thúc.
+`@EventListener` receives `OrderConfirmed` and sends to Kafka before the order-creation method finishes.
 
-**Hỏi:** Rủi ro lớn nhất?
+**Question:** What is the biggest risk?
 
-**Đáp án:** Broker có thể nhận message trước khi transaction commit; nếu transaction rollback, downstream nhận một sự thật nghiệp vụ sai. Cần thiết kế externalization gắn đúng phase/transaction, không chỉ thêm `@Async`.
+**Answer:** The broker may receive the message before the transaction commits; if the transaction rolls back, downstream receives a false business fact. Design externalization bound to the proper phase/transaction—do not merely add `@Async`.
 
-### Bài 3 — Test mặc định rollback
+### Exercise 3 — Default test rollback
 
-Một test có `@Transactional` và listener `@TransactionalEventListener(AFTER_COMMIT)`, nhưng listener không chạy.
+A test has `@Transactional` and a `@TransactionalEventListener(AFTER_COMMIT)` listener, yet the listener never runs.
 
-**Hỏi:** Đây có nhất thiết là bug không?
+**Question:** Is this necessarily a bug?
 
-**Đáp án:** **Không.** Test-managed transaction thường rollback mặc định, nên `AFTER_COMMIT` không kích hoạt. Dùng `TestTransaction.flagForCommit()/end()` hoặc thiết kế test không bọc transaction ngoài để service tự commit.
+**Answer:** **No.** Test-managed transactions normally roll back by default, so `AFTER_COMMIT` never triggers. Use `TestTransaction.flagForCommit()/end()` or structure the test without an outer transaction so the service commits on its own.
 
-### Bài 4 — `flush()` có đủ không?
+### Exercise 4 — Is `flush()` enough?
 
-Test gọi `entityManager.flush()` và thấy SQL `UPDATE order SET status='CONFIRMED'` đã chạy.
+A test calls `entityManager.flush()` and sees the SQL `UPDATE order SET status='CONFIRMED'` ran.
 
-**Hỏi:** Đã chứng minh commit chưa?
+**Question:** Has commit been proven?
 
-**Đáp án:** **Chưa.** `flush()` đồng bộ persistence context xuống database nhưng transaction vẫn có thể rollback. Cần kết thúc transaction bằng commit và đọc lại bằng transaction/connection mới.
+**Answer:** **Not yet.** `flush()` synchronizes the persistence context to the database, yet the transaction can still roll back. End the transaction with a commit and re-read from a fresh transaction/connection.
 
-### Bài 5 — Broker không khả dụng sau commit
+### Exercise 5 — Broker unavailable after commit
 
-Đơn hàng đã commit, externalization gửi lỗi vì Kafka ngừng hoạt động.
+The order already committed, and externalization fails because Kafka is down.
 
-**Hỏi:** Có nên rollback order bằng cách ném exception từ listener sau commit?
+**Question:** Should we roll back the order by throwing an exception from an after-commit listener?
 
-**Đáp án:** **Không thể giả định điều đó sẽ đảo ngược transaction đã commit.** Cần Event Publication Registry/outbox/recovery theo thiết kế; nếu business muốn đồng bộ với broker, phải thiết kế một hợp đồng khác.
+**Answer:** **You cannot assume that will undo an already-committed transaction.** Event Publication Registry/outbox/recovery per design is needed; if business requires synchronous agreement with the broker, design a different contract.
 
-### Bài 6 — Broker ack rồi publisher crash
+### Exercise 6 — Broker ack then publisher crash
 
-Kafka nhận một `OrderConfirmed(E)`, publisher crash trước khi đánh dấu publication complete, recovery gửi lại E.
+Kafka receives `OrderConfirmed(E)`, the publisher crashes before marking the publication complete, and recovery resends E.
 
-**Hỏi:** After-commit bảo vệ điều gì và không bảo vệ điều gì?
+**Question:** What does after-commit protect against, and what does it not protect against?
 
-**Đáp án:** After-commit giúp gửi khi trạng thái nghiệp vụ đã commit theo cấu hình đúng; **không ngăn duplicate** giữa broker ack và completion. Cần `eventId` ổn định và consumer idempotent.
+**Answer:** After-commit ensures sending happens once business state commits under proper configuration; **it does not prevent duplicates** between broker ack and completion. A stable `eventId` and an idempotent consumer are required.
 
-### Bài 7 — Hai transaction lồng nhau
+### Exercise 7 — Nested transactions
 
-Một orchestration service có transaction ngoài, gọi `orders.place(...)` với `REQUIRED` rồi bước sau đánh dấu rollback-only.
+An orchestration service opens an outer transaction, calls `orders.place(...)` with `REQUIRED`, and a later step marks rollback-only.
 
-**Hỏi:** Lời gọi `orders.place(...)` return có phải đã commit không?
+**Question:** Does `orders.place(...)` returning mean it committed?
 
-**Đáp án:** **Không.** Nó tham gia transaction ngoài; chỉ khi transaction ngoài commit thành công mới có trạng thái bền vững. Test cần bao phủ nhánh rollback-only, không suy từ method con return.
+**Answer:** **No.** It joined the outer transaction; durable state exists only once the outer transaction commits successfully. Tests must cover rollback-only branches rather than inferring from inner method returns.
 
-### Bài 8 — `@TransactionalEventListener(AFTER_COMMIT)` ngoài transaction
+### Exercise 8 — `@TransactionalEventListener(AFTER_COMMIT)` outside a transaction
 
-Một handler phát event ngoài mọi transaction, listener không bật `fallbackExecution`.
+A handler publishes an event outside any transaction, and the listener does not enable `fallbackExecution`.
 
-**Hỏi:** Listener có chắc chạy không?
+**Question:** Will the listener definitely run?
 
-**Đáp án:** **Không.** Transaction-bound listener thường không chạy khi không có transaction liên quan. Nếu bật fallback, listener có thể chạy mà **không có commit**; không dùng fallback để chứng minh after-commit.
+**Answer:** **No.** Transaction-bound listeners normally skip execution when no transaction is active. If fallback is enabled, the listener can run **without a commit**; never use fallback to prove after-commit.
 
-### Bài 9 — Negative test chỉ poll 1 ms
+### Exercise 9 — Negative test polling for 1 ms
 
-Test rollback poll Kafka một lần trong 1 ms, không thấy message rồi PASS.
+A rollback test polls Kafka once for 1 ms, sees no message, and passes.
 
-**Hỏi:** Bằng chứng có đủ mạnh?
+**Question:** Is the evidence strong enough?
 
-**Đáp án:** **Không.** Message bất đồng bộ có thể đến muộn hoặc test consumer dùng sai offset. Cần test isolation, xác minh phase/transaction, bounded observation với điều kiện đúng và kiểm tra registry/DB khi phù hợp.
+**Answer:** **No.** Asynchronous messages may arrive later, or the test consumer may use the wrong offset. Test isolation, phase/transaction verification, bounded observation with exact conditions, and registry/DB checks when applicable are needed.
 
-### Bài 10 — Event gửi sau commit nhưng consumer nhận sai thứ tự
+### Exercise 10 — Event sent after commit yet consumer receives out of order
 
-`OrderConfirmed` kẹt trong registry; `OrderCancelled` được broker nhận trước. Khi retry, `OrderConfirmed` đến sau.
+`OrderConfirmed` stalls in the registry; `OrderCancelled` reaches the broker first. On retry, `OrderConfirmed` arrives later.
 
-**Hỏi:** Có vi phạm after-commit không, và cần xử lý gì?
+**Question:** Does this violate after-commit, and what handling is needed?
 
-**Đáp án:** **Không nhất thiết vi phạm after-commit.** Hai transaction đều có thể commit đúng nhưng gửi/nhận bị đảo thứ tự do retry. Cần ordering/aggregate version/state machine ở consumer.
+**Answer:** **Not necessarily an after-commit violation.** Both transactions may have committed properly while delivery/receipt reordered due to retries. Ordering/aggregate versions/state machines are needed on the consumer.
 
-### Bài 11 — Completed khác consumer processed
+### Exercise 11 — Completed differs from consumer processed
 
-Registry đánh dấu publication completed nhưng analytics chưa cập nhật báo cáo.
+The registry marks the publication completed, yet analytics has not updated reports.
 
-**Hỏi:** Có thể xem đây là bug registry không?
+**Question:** Can this be called a registry bug?
 
-**Đáp án:** **Chưa thể kết luận.** Completion thường là thành công của publication target theo adapter, không phải business acknowledgement của consumer. Cần kiểm tra broker, consumer lag, deserialization và consumer transaction.
+**Answer:** **Not enough to conclude that.** Completion usually indicates target publication success per adapter, not consumer business acknowledgement. Check the broker, consumer lag, deserialization, and consumer transactions.
 
-### Bài 12 — Cổng CI nào đang thiếu?
+### Exercise 12 — Which CI gate is missing?
 
-CI chạy `ApplicationModules.verify()` và test `PublishedEvents`, tất cả PASS. Không có test transaction rollback hoặc broker.
+CI runs `ApplicationModules.verify()` and `PublishedEvents` tests; all pass. There are no transaction rollback or broker tests.
 
-**Hỏi:** Hệ thống đã được bảo vệ khỏi sự kiện externalize trước commit chưa?
+**Question:** Is the system protected from pre-commit event externalization?
 
-**Đáp án:** **Chưa.** Hai test hiện tại không chứng minh thời điểm gửi externalization. Cần thêm commit/rollback boundary test với transaction thực và broker integration test có adapter thật.
+**Answer:** **Not yet.** Those two tests do not prove externalization send timing. Add commit/rollback boundary tests with real transactions and broker integration tests with the real adapter.
 
-## 38. Tổng kết
+## 38. Summary
 
-**Kiểm tra event được externalize sau commit** nghĩa là chứng minh message ra ngoài chỉ phản ánh một business fact đã được transaction producer xác nhận, đồng thời không công bố một sự thật sai khi transaction rollback. Cần tách rõ **event publish trong JVM**, **database commit**, **externalization adapter gửi/broker ack** và **consumer processing**.
+**Verifying that events are externalized after commit** means proving outgoing messages reflect only business facts confirmed by the producer's transaction, while never publishing false facts when transactions roll back. Clearly separate **JVM event publication**, **database commit**, **externalization adapter send/broker ack**, and **consumer processing**.
 
-Trong Spring Modulith, `@Externalized` biểu thị lựa chọn event ra ngoài; `@TransactionalEventListener(AFTER_COMMIT)` giúp diễn đạt một phase của listener trong Spring; Event Publication Registry có thể giúp theo dõi publication và phục hồi khi được cấu hình phù hợp. **Không annotation nào đơn lẻ tự chứng minh mọi bảo đảm này**. Đặc biệt, một test `@Transactional` rollback mặc định có thể khiến `AFTER_COMMIT` không chạy, và một test `PublishedEvents` PASS chưa chứng minh broker đã nhận event sau commit.
+In Spring Modulith, `@Externalized` denotes selecting an event for external delivery; `@TransactionalEventListener(AFTER_COMMIT)` expresses a Spring listener phase; and the Event Publication Registry can help track publications and recover when configured appropriately. **No single annotation automatically proves all of these guarantees.** Specifically, a default-rollback `@Transactional` test can prevent `AFTER_COMMIT` from running, and a passing `PublishedEvents` test does not prove the broker received the event after commit.
 
-Quy trình kiểm chứng đáng tin cậy kết hợp **`ApplicationModules.verify()`**, **`@ApplicationModuleTest`/`PublishedEvents`**, **`TestTransaction` với hai nhánh commit/rollback**, **database assertion từ transaction mới**, **broker integration test** với adapter thật, **registry recovery/retry test** và **consumer idempotency test**. Giữ các kiểm thử bắt buộc trong **quality gate CI** giúp ngăn lỗi nhất quán dữ liệu và hồi quy kiến trúc trước khi phát hành.
+A reliable verification suite combines **`ApplicationModules.verify()`**, **`@ApplicationModuleTest`/`PublishedEvents`**, **`TestTransaction` across both commit and rollback branches**, **database assertions from a fresh transaction**, **broker integration tests** with the real adapter, **registry recovery/retry tests**, and **consumer idempotency tests**. Keeping required checks in **CI quality gates** prevents data-consistency bugs and architectural regressions before release.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith — Working with Application Events and Externalization](https://docs.spring.io/spring-modulith/reference/events.html)
 - [Spring Modulith — Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html)

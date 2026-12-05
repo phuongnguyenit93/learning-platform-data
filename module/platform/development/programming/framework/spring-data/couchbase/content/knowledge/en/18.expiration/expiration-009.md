@@ -1,48 +1,48 @@
-# Thiết kế phiên đăng nhập, mã xác thực và dữ liệu tạm
+# Designing Login Sessions, Verification Codes, and Temporary Data
 
-## 1. Bài toán: không phải mọi document ngắn hạn đều có cùng vòng đời
+## 1. The Problem: Not All Short-Lived Documents Share the Same Lifecycle
 
-Trong **Spring Data Couchbase**, TTL (time to live) cho phép một document không còn hiệu lực sau một thời điểm nhất định. Điều này phù hợp với phiên đăng nhập, mã OTP, token xác minh, giỏ hàng nháp, khóa giữ chỗ và dữ liệu xử lý trung gian. Tuy nhiên, chỉ thêm `@Document(expiry = 900)` hoặc `UpsertOptions.expiry(Duration.ofMinutes(15))` chưa đủ để thiết kế đúng vòng đời và bảo mật.
+In **Spring Data Couchbase**, TTL (time to live) lets a document stop being valid after a certain time. This suits login sessions, OTP codes, verification tokens, draft shopping carts, reservation holds, and intermediate processing data. However, merely adding `@Document(expiry = 900)` or `UpsertOptions.expiry(Duration.ofMinutes(15))` is not enough for proper lifecycle and security design.
 
-Ba tình huống thể hiện sự khác nhau:
+Three scenarios illustrate the differences:
 
-- **Phiên đăng nhập:** có thể cần gia hạn sau hoạt động hợp lệ, nhưng không được vượt quá tuổi thọ tối đa tính từ lúc phát hành; phải có cách thu hồi.
-- **Mã xác thực:** có deadline cố định, số lần thử giới hạn và chỉ được sử dụng thành công một lần; việc kiểm tra hoặc nhập sai không được gia hạn.
-- **Dữ liệu tạm:** có thể được xóa khi không còn cần thiết, nhưng TTL không phải scheduler đáng tin cậy để kích hoạt nghiệp vụ đúng giờ; dữ liệu đang xử lý cũng không nên tự biến mất giữa chừng nếu quy trình chưa được bảo vệ.
+- **Login sessions:** may need extension after valid activity, yet must not exceed a maximum lifetime from issuance; and must support revocation.
+- **Verification codes:** have a fixed deadline, limited attempts, and can succeed only once; checking or entering wrong codes must not extend them.
+- **Temporary data:** can be removed when no longer needed, yet TTL is not a reliable scheduler for triggering business actions on time; in-flight processing data also must not vanish mid-step unless the workflow is protected.
 
-Bài thuộc chương **Thời gian hết hạn** của module **SPRING_DATA_COUCHBASE**. Phạm vi module là xây dựng tầng truy cập Couchbase bằng document mapping, repository, `CouchbaseTemplate` và SQL++; thiết kế bucket/scope/collection, chỉ mục, TTL, CAS, giao dịch và lựa chọn API reactive để bảo đảm hiệu năng, nhất quán và khả năng vận hành.
+This lesson belongs to the **Expiration** chapter of the **SPRING_DATA_COUCHBASE** module. The module covers building the Couchbase access layer with document mapping, repositories, `CouchbaseTemplate`, and SQL++; designing buckets/scopes/collections, indexes, TTL, CAS, transactions, and choosing reactive APIs to ensure performance, consistency, and operability.
 
-**Mục tiêu học tập:**
+**Learning Objectives:**
 
-1. Lựa chọn đúng TTL tương đối và deadline tuyệt đối cho từng loại dữ liệu.
-2. Thiết kế session với idle expiry, absolute lifetime, rotation, logout/revocation và concurrency.
-3. Thiết kế OTP một lần, deadline không gia hạn, giới hạn số lần thử và cập nhật bằng CAS.
-4. Phân biệt TTL dùng dọn dữ liệu với deadline nghiệp vụ cần kiểm tra trước khi chấp nhận hành động.
-5. Tách keyspace và `maxTTL` theo retention, đồng thời thống nhất đường ghi Spring Data/SDK/SQL++.
-6. Thiết kế retry, idempotency, reactive pipeline, kiểm thử và observability phù hợp.
+1. Choose the right relative TTL vs. absolute deadline for each data type.
+2. Design sessions with idle expiry, absolute lifetime, rotation, logout/revocation, and concurrency control.
+3. Design one-time OTPs with non-extending deadlines, attempt limits, and CAS updates.
+4. Distinguish TTL used for cleanup from business deadlines that must be verified before accepting an action.
+5. Separate keyspaces and `maxTTL` by retention, while unifying Spring Data/SDK/SQL++ write paths.
+6. Design appropriate retries, idempotency, reactive pipelines, testing, and observability.
 
-Ví dụ theo phong cách **Java 17, Spring Boot 3.x, Spring Data Couchbase 5.x và Couchbase Java SDK 3.x** tương thích. API nâng cao hoặc ngữ nghĩa expire/update có thể khác giữa các phiên bản, vì thế cần xác minh artifact cùng Couchbase Server thực tế trước khi triển khai.
+Examples follow a compatible **Java 17, Spring Boot 3.x, Spring Data Couchbase 5.x, and Couchbase Java SDK 3.x** style. Advanced APIs or expire/update semantics may vary across versions, so verify resolved artifacts against your actual Couchbase Server before deployment.
 
-## 2. Bắt đầu bằng bảng chính sách dữ liệu
+## 2. Start with a Data Policy Table
 
-Trước khi chọn annotation hoặc SDK method, viết chính sách nghiệp vụ:
+Before picking annotations or SDK methods, write down the business policy:
 
-| Loại dữ liệu | Thời gian sống | Được gia hạn? | Được tái sử dụng? | Điều kiện kết thúc |
+| Data Type | Lifetime | Extendable? | Reusable? | Termination Conditions |
 | --- | --- | --- | --- | --- |
-| Session đăng nhập | Idle 20 phút, tối đa 8 giờ từ lúc tạo | Có, sau hoạt động hợp lệ | Chỉ phiên chưa bị thu hồi | Idle timeout, hard deadline, logout, revoke |
-| OTP xác minh | 5 phút từ lúc phát hành | **Không** | **Không** sau khi dùng thành công | Hết hạn, dùng thành công, hết lượt thử, revoke |
-| Token reset mật khẩu | Ví dụ 15 phút từ lúc tạo | **Không** | **Không** | Sử dụng, thu hồi hoặc hết hạn |
-| Giỏ hàng nháp | 30 phút từ lần sửa gần nhất | Có, sau thao tác sửa | Có thể tiếp tục sửa | TTL hoặc người dùng chốt/xóa |
-| Reservation giữ chỗ | Deadline cố định đã thông báo | Chỉ theo thao tác gia hạn được phê duyệt | Không sau xác nhận/hủy | Xác nhận, hủy, hết hạn |
-| Kết quả xuất báo cáo tạm | Ví dụ 1 ngày từ lúc tạo xong | Thường không | Có thể tải trong hạn | Hết hạn hoặc xóa chủ động |
-| Job trung gian | Theo giai đoạn xử lý | Theo checkpoint/lease được thiết kế | Có thể retry có kiểm soát | Hoàn thành, thất bại, cleanup |
-| Khóa idempotency | Bằng hoặc dài hơn cửa sổ retry đã cam kết | Theo contract rõ ràng | Ngăn tác động lặp | Hết cửa sổ chống trùng |
+| Login session | 20-min idle, max 8 hours from creation | Yes, after valid activity | Only unrevoked sessions | Idle timeout, hard deadline, logout, revoke |
+| Verification OTP | 5 minutes from issuance | **No** | **No** after successful use | Expiry, successful use, attempts exhausted, revoke |
+| Password reset token | E.g., 15 minutes from creation | **No** | **No** | Consumption, revocation, or expiry |
+| Draft shopping cart | 30 minutes from latest edit | Yes, after edit operations | Can continue editing | TTL or user checkout/deletion |
+| Reservation hold | Announced fixed deadline | Only via approved extension operation | No after confirmation/cancellation | Confirmation, cancellation, expiration |
+| Temporary export result | E.g., 1 day from completion | Usually no | Downloadable within window | Expiration or intentional deletion |
+| Intermediate job | By processing stage | Via designed checkpoint/lease | Controlled retries allowed | Completion, failure, cleanup |
+| Idempotency key | Equal to or longer than committed retry window | Per clear contract | Prevents duplicate side effects | Deduplication window ends |
 
-**TTL không thay thế state machine.** Một OTP hết hạn không đồng nghĩa mọi bước xác minh được rollback; một reservation hết hạn không tự hoàn tiền; một job document mất đi không làm scheduler biết công việc đã xử lý thành công.
+**TTL does not replace a state machine.** An expired OTP does not automatically roll back verification steps; an expired reservation does not automatically refund money; a vanishing job document does not tell a scheduler the job succeeded.
 
-## 3. Mô hình bucket/scope/collection theo vòng đời
+## 3. Bucket/Scope/Collection Model by Lifecycle
 
-Ví dụ hệ thống thương mại:
+Example e-commerce system:
 
 ~~~text
 Bucket: commerce
@@ -59,19 +59,19 @@ Bucket: commerce
     └── Collection: temporary_results
 ~~~
 
-Lợi ích của phân nhóm:
+Benefits of grouping:
 
-1. Dễ áp quyền RBAC khác nhau cho session, mã xác thực và dữ liệu tạm.
-2. Có thể đặt và quan sát policy `maxTTL` phù hợp theo khả năng của server.
-3. Dễ xây index SQL++ theo nhu cầu từng loại, tránh query/index chung quá rộng.
-4. Dễ đặt cảnh báo document-not-found, số document sống và lưu lượng mutation theo collection.
-5. Hạn chế việc thay TTL của dữ liệu tạm vô tình ảnh hưởng order hoặc audit.
+1. Easier to apply distinct RBAC permissions to sessions, verification codes, and temporary data.
+2. Easier to configure and observe appropriate `maxTTL` policies per server capabilities.
+3. Easier to build tailored SQL++ indexes per type, avoiding overly broad shared queries/indexes.
+4. Easier to alert on document-not-found rates, live document counts, and mutation rates per collection.
+5. Reduces risk of temporary-data TTL changes accidentally affecting orders or audits.
 
-**Cảnh báo:** `maxTTL` của bucket/collection là cấu hình phía Couchbase Server. Nó có thể áp expiry mặc định hoặc giới hạn thời gian mà client yêu cầu; cơ chế kế thừa/ưu tiên cần kiểm tra theo server version. Không có annotation Java nào tự tạo collection hay tự chỉnh maxTTL.
+**Warning:** bucket/collection `maxTTL` is a Couchbase Server configuration. It may apply a default expiry or cap client-requested lifetimes; inheritance/precedence must be checked for your server version. No Java annotation creates collections or adjusts `maxTTL`.
 
-### 3.1. Đặt key có ngữ nghĩa và khó đoán khi cần
+### 3.1. Name Keys Semantically and Unpredictably When Needed
 
-Ví dụ:
+Examples:
 
 ~~~text
 session::[opaque-random-token]
@@ -82,13 +82,13 @@ job::[job-id]
 idempotency::[caller-scope]::[operation-id]
 ~~~
 
-Với session, key hoặc token được sử dụng để xác thực **phải khó đoán và có entropy cao**; không dùng `session::user-42` như một bearer token. Nếu session key được lộ ra log hoặc URL, TTL không bảo vệ khỏi việc chiếm phiên trong thời gian còn hạn.
+For sessions, keys or tokens used for authentication **must be unpredictable and high-entropy**; never use `session::user-42` as a bearer token. If a session key leaks into logs or URLs, TTL does not protect against session hijacking while it remains valid.
 
-Đối với OTP, key nên là challenge ID riêng, tránh vô tình ghi đè một challenge còn hiệu lực khi người dùng yêu cầu mã mới. Tách **định danh challenge** khỏi **giá trị OTP**.
+For OTPs, the key should be a distinct challenge ID to avoid accidentally overwriting a live challenge when a user requests a new code. Separate **challenge identity** from the **OTP value**.
 
-## 4. Relative TTL và absolute deadline khác nhau ra sao?
+## 4. How Do Relative TTL and Absolute Deadlines Differ?
 
-`Duration` diễn đạt “sống thêm bao lâu kể từ khi áp expiry”; `Instant` diễn đạt “hết hạn lúc nào”.
+`Duration` expresses "how much longer to live from when expiry is applied"; `Instant` expresses "when to expire."
 
 ~~~java
 import java.time.Duration;
@@ -100,41 +100,41 @@ Instant issuedAt = Instant.parse("2026-12-01T10:00:00Z");
 Instant otpDeadline = issuedAt.plus(Duration.ofMinutes(5));
 ~~~
 
-Nếu cùng một mutation dùng `expiry(Duration.ofMinutes(5))` lúc 10:03 thay vì 10:00, deadline mới có thể dịch từ 10:05 thành 10:08. Đây là lỗi với OTP, nhưng có thể đúng với một giỏ hàng sliding.
+If the same mutation uses `expiry(Duration.ofMinutes(5))` at 10:03 instead of 10:00, the new deadline shifts from 10:05 to 10:08. That is a bug for OTPs, yet may be valid for a sliding cart.
 
 ~~~mermaid
 sequenceDiagram
     participant App as Application
     participant CB as Couchbase KV
-    App->>CB: 10:00 tạo OTP, deadline 10:05
-    alt Cập nhật bằng TTL tương đối mới
-        App->>CB: 10:03 update, TTL 5 phút
-        Note over CB: Deadline có thể thành 10:08
-    else Preserve hoặc cùng Instant cũ
-        App->>CB: 10:03 update, giữ hạn 10:05
-        Note over CB: Deadline vẫn là 10:05
+    App->>CB: 10:00 create OTP, deadline 10:05
+    alt Update with new relative TTL
+        App->>CB: 10:03 update, TTL 5 min
+        Note over CB: Deadline may become 10:08
+    else Preserve or reuse original Instant
+        App->>CB: 10:03 update, keep deadline 10:05
+        Note over CB: Deadline remains 10:05
     end
 ~~~
 
-Để kiểm soát vòng đời an toàn, lưu một deadline nghiệp vụ đáng tin cậy và chọn API expiry phù hợp cho **từng đường ghi**.
+To manage lifecycles safely, store a reliable business deadline and choose the appropriate expiry API for **each write path**.
 
-## 5. TTL không tự thực thi một hành động nghiệp vụ
+## 5. TTL Does Not Execute Business Actions on Its Own
 
-Couchbase có thể khiến document hết hạn và không còn đọc được như dữ liệu hợp lệ. Tuy nhiên, không nên dựa vào mốc expire để cam kết:
+Couchbase makes expired documents unreadable as valid data. However, do not rely on the expiration mark to guarantee:
 
-- Gửi email “phiên đã hết hạn” chính xác đúng giây.
-- Hủy giữ chỗ và hoàn tồn kho tức thời.
-- Đánh dấu đơn hàng thành trạng thái `CANCELLED`.
-- Gọi webhook hoặc phát event đúng deadline.
-- Xóa vật lý mọi byte khỏi replica, backup hoặc hệ thống downstream cùng lúc.
+- Sending a "session expired" email at the exact second.
+- Canceling reservations and returning inventory instantaneously.
+- Marking an order `CANCELLED`.
+- Calling a webhook or emitting an event right at the deadline.
+- Physically erasing every byte from replicas, backups, or downstream systems simultaneously.
 
-Expiry logic, quét dọn nền, cập nhật index và compaction có thể diễn ra theo nhịp riêng. Với nhiệm vụ cần diễn ra vào giờ cụ thể, phải thiết kế **scheduler/event processor** hoặc state transition có kiểm tra deadline/idempotency, dùng TTL như cơ chế dọn dữ liệu bổ sung.
+Logical expiry, background sweeping, index updates, and compaction run on their own schedules. For tasks that must happen at a specific time, design a **scheduler/event processor** or state transition with deadline checks and idempotency, using TTL as supplemental cleanup.
 
-Một tình huống dễ sai: reservation document hết hạn và biến mất trước khi job giải phóng inventory đọc nó. Nếu toàn bộ thông tin giải phóng chỉ nằm trong document đã bị TTL, job có thể **mất ngữ cảnh**. Khi nghiệp vụ phải thực thi hậu quả, lưu state/event bền vững ở nơi phù hợp, không chỉ chờ document biến mất.
+A common pitfall: a reservation document expires and disappears before an inventory-release job reads it. If all release details lived only inside the TTL-expired document, the job **loses context**. When business consequences must execute, persist durable state/events elsewhere rather than waiting for a document to vanish.
 
-## 6. Cấu hình TTL có kiểu và validation
+## 6. Typed and Validated TTL Configuration
 
-Giữ thời hạn ở một nguồn cấu hình của ứng dụng:
+Keep lifetimes in one application configuration source:
 
 ~~~yaml
 app:
@@ -147,7 +147,7 @@ app:
     temporary-result: 1d
 ~~~
 
-Các property `app.expiration.*` là **tự định nghĩa**. Spring Boot không tự biến chúng thành expiry của Couchbase; service phải bind rồi truyền vào SDK hoặc một cơ chế mapping được version hỗ trợ.
+The `app.expiration.*` properties are **application-defined**. Spring Boot does not automatically turn them into Couchbase expiry; the service must bind and pass them to the SDK or a version-supported mapping mechanism.
 
 ~~~java
 import java.time.Duration;
@@ -185,13 +185,13 @@ public record ExpirationProperties(
 }
 ~~~
 
-Đăng ký bằng `@ConfigurationPropertiesScan` hoặc `@EnableConfigurationProperties`. Việc parse `20m` thành `Duration` giúp tránh lỗi số `1200` bị hiểu là 1200 mili giây khi bind Duration không có suffix. `@Document(expiry = 1200)` lại thường diễn đạt **giây** trên Spring Data Couchbase release hỗ trợ API đó.
+Register with `@ConfigurationPropertiesScan` or `@EnableConfigurationProperties`. Parsing `20m` into `Duration` prevents `1200` from being interpreted as 1200 milliseconds when binding a `Duration` without a suffix. Meanwhile, `@Document(expiry = 1200)` typically expresses **seconds** on Spring Data Couchbase releases supporting that API.
 
-Không để một bản config production vô tình bật các TTL ngắn phục vụ integration test. Khi thay config, document cũ **không tự động đổi expiry metadata** nếu không có mutation/migration.
+Never let a production config accidentally enable short integration-test TTLs. When configuration changes, existing documents **do not automatically update their expiry metadata** without a mutation or migration.
 
-## 7. Kết nối Spring Data và lấy SDK collection đúng vòng đời
+## 7. Connecting Spring Data and Obtaining Lifecycle-Safe SDK Collections
 
-Cấu hình Spring Boot:
+Spring Boot configuration:
 
 ~~~yaml
 spring:
@@ -204,9 +204,9 @@ spring:
       bucket-name: commerce
 ~~~
 
-Đây là ví dụ cấu hình, không dùng mật khẩu minh họa trong production. Kết nối thật cần TLS/trust và secret injection phù hợp.
+This is an example configuration; never use placeholder passwords in production. Real deployments require appropriate TLS/trust and secret injection.
 
-Dùng `CouchbaseClientFactory` do Spring Data quản lý:
+Use `CouchbaseClientFactory` managed by Spring Data:
 
 ~~~java
 import com.couchbase.client.java.Collection;
@@ -231,13 +231,13 @@ public final class AuthCollections {
 }
 ~~~
 
-Đây là một class helper; muốn inject nó như bean cần đăng ký ở Spring configuration phù hợp. Bucket/scope/collection phải được tạo trên server trước. Không tạo/đóng `Cluster` ở mỗi request và không gọi `disconnect()` cho SDK handle riêng lẻ sau `get` hoặc `upsert`.
+This is a helper class; to inject it as a bean, register it in an appropriate Spring configuration. The bucket/scope/collection must already exist on the server. Do not create/close a `Cluster` per request and do not call `disconnect()` on an individual SDK handle after `get` or `upsert`.
 
-**Trộn SDK với repository cần kiểm soát mapping.** Các lệnh `Collection` SDK trực tiếp không tự chạy `@Document` converter, `@Version` hoặc expiry annotation của entity.
+**Mixing SDK and repositories requires mapping discipline.** Direct SDK `Collection` commands do not automatically run `@Document` converters, `@Version`, or entity expiry annotations.
 
-## 8. Thiết kế session: state tối thiểu
+## 8. Designing Sessions: Minimal State
 
-Một session có thể lưu các trường:
+A session can store these fields:
 
 ~~~json
 {
@@ -250,27 +250,27 @@ Một session có thể lưu các trường:
 }
 ~~~
 
-Thời hạn metadata nên được đặt theo **deadline hiệu lực**, ví dụ sớm hơn giữa idle deadline và absolute deadline. Không coi JSON field `absoluteDeadline` là TTL metadata tự động: SDK cần đặt expiry thực.
+Metadata expiry should be set to the **effective deadline**, e.g., the earlier of idle deadline and absolute deadline. Do not treat the JSON field `absoluteDeadline` as automatic TTL metadata: the SDK must set the real expiry.
 
-Session identifier phải được sinh từ bộ tạo số ngẫu nhiên an toàn, đủ dài và không được đưa nguyên vào logs. Với ứng dụng trình duyệt, thiết kế cookie bảo mật (Secure, HttpOnly, SameSite phù hợp), rotation/session fixation defense, CSRF và yêu cầu logout là những phần cần kết hợp với TTL.
+Session identifiers must come from a cryptographically secure random generator, be sufficiently long, and never be logged raw. For browser applications, secure cookie settings (`Secure`, `HttpOnly`, appropriate `SameSite`), rotation/session fixation defense, CSRF protection, and logout handling must be paired with TTL.
 
-**Quan trọng:** Spring Security hoặc Spring Session **không tự động sử dụng Couchbase làm session store** chỉ vì đã thêm `spring-boot-starter-data-couchbase`. Nếu dự án xây custom session repository, phải triển khai rõ cơ chế xác thực, lưu trữ và cập nhật, hoặc dùng một integration được hỗ trợ/kiểm chứng riêng.
+**Important:** Spring Security or Spring Session **does not automatically use Couchbase as a session store** simply because `spring-boot-starter-data-couchbase` was added. If a project builds a custom session repository, it must explicitly implement validation, storage, and updates, or use a separately supported/verified integration.
 
-## 9. Session idle TTL và absolute lifetime
+## 9. Session Idle TTL and Absolute Lifetime
 
-Giả sử:
+Suppose:
 
 ~~~text
 issuedAt:           09:00
-idle timeout:       20 phút
-absolute lifetime:  8 giờ
+idle timeout:       20 minutes
+absolute lifetime:  8 hours
 last activity:      16:50
 idle deadline:      17:10
 absolute deadline:  17:00
 effective deadline: 17:00
 ~~~
 
-Một hàm thuần Java:
+A pure Java helper:
 
 ~~~java
 import java.time.Clock;
@@ -298,11 +298,11 @@ public final class SessionExpiryPolicy {
 }
 ~~~
 
-Hàm tính deadline, **không tự ghi Couchbase**. Phải kiểm tra session vẫn còn hợp lệ và chưa bị thu hồi tại lúc quyết định renew.
+This function computes the deadline; **it does not write to Couchbase itself**. You must verify the session is still valid and unrevoked when deciding to renew.
 
-### 9.1. Không để idle renewal vượt hard deadline
+### 9.1. Do Not Let Idle Renewal Exceed the Hard Deadline
 
-Nếu service chỉ gọi:
+If a service simply calls:
 
 ~~~java
 sessions.touch(
@@ -311,11 +311,11 @@ sessions.touch(
 );
 ~~~
 
-sau mỗi request, phiên có thể được kéo dài vượt 8 giờ. Với hard deadline, phải chọn một mutation thích hợp để đặt **`Instant effectiveDeadline`** hoặc thời lượng không vượt hạn cứng; đồng thời xác thực deadline trong logic nghiệp vụ.
+on every request, the session can stretch past 8 hours. With a hard deadline, choose an appropriate mutation to set **`Instant effectiveDeadline`** or a duration capped by the hard limit, and validate the deadline in business logic.
 
-### 9.2. Không gia hạn ở mọi GET
+### 9.2. Do Not Extend on Every GET
 
-GET phiên để hiển thị tên người dùng và một hành động đã xác thực có thể là hai use case khác nhau. Không âm thầm dùng `getAndTouch` trong mọi truy vấn:
+Fetching a session to display a username and performing an authenticated action may be two distinct use cases. Never silently use `getAndTouch` across all queries:
 
 ~~~java
 var session = sessions.getAndTouch(
@@ -324,11 +324,11 @@ var session = sessions.getAndTouch(
 );
 ~~~
 
-`getAndTouch` đặt expiry **trong lúc đọc, trước khi code Java có cơ hội kiểm tra field `revoked` hoặc hard deadline**. Vì vậy không phù hợp nếu việc gia hạn phụ thuộc các kiểm tra đó. Cần tách đọc, xác minh và cập nhật có kiểm soát; lưu ý hai thao tác độc lập vẫn có race nếu không dùng điều phối/CAS phù hợp.
+`getAndTouch` sets expiry **during the read, before Java code has a chance to inspect `revoked` or the hard deadline**. Thus it is unsuitable when renewal depends on those checks. Separate reading, validating, and controlled updating; note that two independent operations still have a race unless coordinated with CAS.
 
-## 10. Tạo session: insert một key không thể đoán
+## 10. Issuing Sessions: Insert an Unpredictable Key
 
-Mẫu minh họa:
+Illustrative pattern:
 
 ~~~java
 import java.security.SecureRandom;
@@ -387,29 +387,29 @@ public final class SessionIssuer {
 }
 ~~~
 
-**Giới hạn của ví dụ:** token trả về là bearer credential và chỉ được gửi qua kênh/cookie bảo mật; không log hoặc lưu plaintext tùy tiện. Với hệ thống yêu cầu giảm tác động khi key store bị lộ, có thể dùng **hash/HMAC của token làm document key** thay vì nguyên token, với secret/rotation được quản lý riêng. Cần xử lý xác thực user trước khi phát hành, rủi ro token bị đánh cắp, logout và giới hạn session đồng thời.
+**Scope limits of this example:** the returned token is a bearer credential and must travel only over secure channels/cookies; never log or store plaintext arbitrarily. For systems requiring reduced blast radius if the key store is compromised, use a **hash/HMAC of the token as the document key** instead of the raw token, with separately managed secrets/rotation. You must also handle user authentication before issuance, token-theft risks, logout, and concurrent session limits.
 
-`insert` tránh thay một document có cùng key nếu xảy ra trùng (rất hiếm với random đủ mạnh). Không tự chuyển sang upsert khi trùng mà chưa xác định semantics.
+`insert` avoids overwriting an existing document if a collision ever occurred (vanishingly rare with strong randomness). Never blindly switch to `upsert` on collision without verifying semantics.
 
-## 11. Gia hạn session: validate rồi ghi theo CAS
+## 11. Renewing Sessions: Validate Then Write with CAS
 
-Luồng mong muốn:
+Desired flow:
 
 ~~~mermaid
 flowchart TD
-    A["Request mang session token"] --> B["KV GET theo session key"]
-    B --> C{"Document tồn tại?"}
-    C -- "Không" --> D["Từ chối: không tồn tại/hết hạn"]
-    C -- "Có" --> E{"Revoked hoặc quá hard deadline?"}
-    E -- "Có" --> F["Từ chối và không renew"]
-    E -- "Không" --> G["Tính min(now+idle, hardDeadline)"]
-    G --> H["REPLACE theo CAS + expiry(Instant)"]
-    H --> I{"Mutation thành công?"}
-    I -- "Có" --> J["Trả session hợp lệ theo policy"]
-    I -- "CAS/not-found/timeout" --> K["Phân loại lỗi, đối soát và retry hữu hạn"]
+    A["Request carrying session token"] --> B["KV GET by session key"]
+    B --> C{"Document exists?"}
+    C -- "No" --> D["Reject: nonexistent/expired"]
+    C -- "Yes" --> E{"Revoked or past hard deadline?"}
+    E -- "Yes" --> F["Reject and do not renew"]
+    E -- "No" --> G["Compute min(now+idle, hardDeadline)"]
+    G --> H["REPLACE with CAS + expiry(Instant)"]
+    H --> I{"Mutation succeeded?"}
+    I -- "Yes" --> J["Return valid session per policy"]
+    I -- "CAS/not-found/timeout" --> K["Classify error, reconcile, bounded retry"]
 ~~~
 
-Ví dụ phần cốt lõi:
+Core snippet:
 
 ~~~java
 import java.time.Clock;
@@ -444,44 +444,44 @@ sessions.replace(
 );
 ~~~
 
-Đây là đoạn mã dịch vụ minh họa với các biến `sessions`, `sessionKey`, `clock` và `policy` đã được khai báo ở lớp bao quanh. `replace` ghi lại **toàn bộ JSON**; phải giữ các trường cần thiết. CAS phát hiện thay đổi cạnh tranh nhưng không tự bảo đảm tính nguyên tử với hành động kinh doanh khác.
+This illustrative service snippet assumes `sessions`, `sessionKey`, `clock`, and `policy` are provided by the enclosing class. `replace` writes the **entire JSON**; keep all necessary fields. CAS detects concurrent modifications, though it does not automatically make external business actions atomic.
 
-**Race:** phiên có thể hết hạn ngay giữa GET và REPLACE; lúc đó nhận not-found. Nếu có request revoke đồng thời, CAS có thể conflict. Không chữa bằng upsert tạo lại session cũ.
+**Race:** the session may expire right between GET and REPLACE, yielding not-found. If a concurrent revoke request occurs, CAS may conflict. Never fix this with an `upsert` that recreates an old session.
 
-### 11.1. Đồng bộ lần gia hạn
+### 11.1. Coalescing Renewals
 
-Với lượng request cao, không nhất thiết gia hạn session trên mỗi request. Có thể chỉ renew khi còn dưới một ngưỡng (ví dụ năm phút), nhưng cần bảo đảm hard deadline, concurrency và bảo mật. Thao tác metadata write quá thường xuyên có thể gây CAS contention và tải Data service.
+Under high request volume, you do not have to renew a session on every single request. You can renew only when remaining idle time falls below a threshold (e.g., five minutes), while still enforcing hard deadlines, concurrency, and security checks. Overly frequent metadata writes can cause CAS contention and Data service load.
 
-## 12. Logout và thu hồi session
+## 12. Logout and Session Revocation
 
-TTL chỉ đợi thời gian trôi qua; logout cần **vô hiệu hóa trước hạn**.
+TTL merely waits for time to pass; logout requires **early invalidation**.
 
-Các cách phổ biến:
+Common approaches:
 
-- **Remove session document** theo key: các KV reads tiếp theo không tìm thấy, khi mutation xóa đã được xử lý.
-- **Mark revoked** theo CAS: giữ một bản ghi ngắn phục vụ audit/đối soát nếu policy cần, đồng thời không cho xác thực.
-- **Revoke all sessions**: cần index/cơ chế quản lý danh sách session của user hoặc một version/fencing token trên user profile; không thể chỉ dựa vào việc chờ TTL.
-- **Session rotation** sau đăng nhập/nâng quyền: phát token mới, vô hiệu token cũ; tránh session fixation.
+- **Remove session document** by key: subsequent KV reads find nothing once the delete mutation is processed.
+- **Mark revoked** with CAS: retain a short-lived record for audit/reconciliation if policy requires, while denying authentication.
+- **Revoke all sessions**: requires an index/tracking mechanism for a user's session list or a version/fencing token on the user profile; you cannot rely on waiting for TTL.
+- **Session rotation** after login/privilege escalation: issue a new token and invalidate the old token to prevent session fixation.
 
-Nếu dùng cache ở service/gateway, logout phải xét **invalidation**: xóa document Couchbase mà cache vẫn trả session cũ là lỗi kiến trúc. Với thao tác nhạy cảm, kiểm tra trạng thái phiên tại điểm quyết định, không chỉ dựa vào một lần cache hit trước đó.
+If caches exist in the service or gateway, logout must handle **invalidation**: deleting the Couchbase document while a cache still returns the old session is an architectural bug. For sensitive actions, verify session state at the decision point rather than trusting a prior cache hit.
 
-### 12.1. Không dùng TTL như cơ chế logout duy nhất
+### 12.1. Never Use TTL as the Sole Logout Mechanism
 
-Một phiên có TTL 20 phút và người dùng logout lúc phút thứ hai phải bị vô hiệu hóa ngay theo contract dịch vụ. `@Document(expiry = 1200)` hoặc touch không thay điều kiện này.
+If a session has a 20-minute TTL and the user logs out at minute two, it must be invalidated immediately per service contract. `@Document(expiry = 1200)` or `touch` does not change that requirement.
 
-## 13. OTP là một challenge có deadline cố định
+## 13. OTPs Are Challenges with Fixed Deadlines
 
-Thiết kế OTP cần tối thiểu:
+An OTP design needs at minimum:
 
-- `challengeId` ngẫu nhiên, xác định đúng một lần cấp mã.
-- `subject/userId` và `purpose` để tránh dùng mã của nghiệp vụ này cho nghiệp vụ khác.
-- Hash/HMAC của mã; **không lưu hoặc log OTP thô**.
-- `issuedAt` và `expiresAt` cố định.
-- `attemptsRemaining` hoặc counter dùng CAS để chống cập nhật mất.
-- `used` hoặc trạng thái tiêu thụ.
-- Rate limit ở nhiều lớp: user/account, IP/device, challenge và kênh gửi.
+- Random `challengeId` identifying a single issuance.
+- `subject/userId` and `purpose` to prevent cross-workflow code reuse.
+- Hash/HMAC of the code; **never store or log raw OTPs**.
+- Fixed `issuedAt` and `expiresAt`.
+- `attemptsRemaining` or a counter updated with CAS to prevent lost updates.
+- `used` or consumption status.
+- Multi-layer rate limiting: user/account, IP/device, challenge, and delivery channel.
 
-Ví dụ document JSON:
+Example JSON document:
 
 ~~~json
 {
@@ -495,11 +495,11 @@ Ví dụ document JSON:
 }
 ~~~
 
-**Vì sao HMAC/secret pepper?** OTP 6 chữ số chỉ có khoảng một triệu khả năng; một hash nhanh không có secret, nếu bị lộ, có thể bị dò offline dễ dàng. HMAC với secret phía server hoặc chiến lược bảo vệ credential chuyên dụng làm giảm rủi ro này. Vẫn phải giới hạn số lần thử và bảo vệ secret; HMAC không tự làm OTP thành token entropy cao.
+**Why HMAC/secret pepper?** A 6-digit OTP has only about one million possibilities; an unsalted/unkeyed fast hash, if leaked, can be brute-forced offline trivially. HMAC with a server-side secret or a dedicated credential protection scheme mitigates this risk. You must still enforce attempt limits and protect the secret; HMAC does not turn an OTP into a high-entropy token.
 
-## 14. Cấp OTP với absolute expiry
+## 14. Issuing OTPs with Absolute Expiry
 
-Ví dụ tạo document challenge:
+Example creating a challenge document:
 
 ~~~java
 import java.time.Clock;
@@ -512,7 +512,7 @@ import com.couchbase.client.java.kv.InsertOptions;
 Instant issuedAt = Instant.now(clock);
 Instant deadline = issuedAt.plus(policy.otp());
 
-// codeMac được tạo bởi thành phần bảo mật và secret được quản lý an toàn.
+// codeMac is generated by the security component using a safely managed secret.
 JsonObject challenge = JsonObject.create()
         .put("subject", userId)
         .put("purpose", "LOGIN_STEP_UP")
@@ -529,61 +529,61 @@ otpChallenges.insert(
 );
 ~~~
 
-Đoạn mã giả định `clock`, `policy`, `userId`, `codeMac`, `challengeId` và `otpChallenges` đã có trong service. Phát mã ngẫu nhiên bằng CSPRNG, gửi qua kênh đã định và **không tái sử dụng cùng mã/challenge** khi phát hành mới.
+This snippet assumes `clock`, `policy`, `userId`, `codeMac`, `challengeId`, and `otpChallenges` exist in the service. Generate random codes via a CSPRNG, deliver via the designated channel, and **never reuse the same code/challenge** when issuing a new one.
 
-Lợi thế của `expiry(Instant)`: nếu mutation timeout và có một lần retry được phép, deadline giữ nguyên. Nếu dùng TTL tương đối `expiry(Duration.ofMinutes(5))` tính lại lúc retry, hạn có thể bị kéo dài.
+Advantage of `expiry(Instant)`: if the mutation times out and a retry is allowed, the deadline remains fixed. Using a relative `expiry(Duration.ofMinutes(5))` recalculated on retry could push the deadline out.
 
-### 14.1. Đơn vị và thời gian cấp phát
+### 14.1. Units and Issuance Timing
 
-Một số API expiry dạng raw numeric có quy tắc legacy phân biệt thời lượng tương đối với Unix timestamp ở ngưỡng 30 ngày. Với SDK Java hiện đại, ưu tiên overload `Duration`/`Instant` và kiểm tra API tương ứng thay vì truyền số epoch mili giây không rõ nghĩa.
+Some raw numeric expiry APIs have legacy rules distinguishing relative durations from Unix timestamps around a 30-day threshold. In modern Java SDKs, prefer `Duration`/`Instant` overloads and verify the corresponding API rather than passing an ambiguous epoch-millisecond integer.
 
-Không tin clock client thiết bị người dùng làm nguồn sự thật cho deadline. Dùng đồng hồ backend đồng bộ và một `Clock` có thể inject để test. Với OTP nhạy cảm, cần điều chỉnh skew/latency theo policy bảo mật được phê duyệt chứ không tự gia hạn âm thầm.
+Never trust the user device's client clock as the source of truth for deadlines. Use synchronized backend clocks and an injectable `Clock` for testing. For sensitive OTPs, account for skew/latency per approved security policy rather than silently extending deadlines.
 
-## 15. Xác minh OTP: kiểm tra deadline và tiêu thụ một lần
+## 15. Verifying OTPs: Check Deadline and Consume Once
 
-Một thuật toán hợp lý:
+A sound algorithm:
 
-1. Load document bằng **KV GET theo challenge ID**, không dựa vào query theo user.
-2. Kiểm tra purpose/subject, `used == false`, số lượt thử còn lại và `now < expiresAt`.
-3. Tính MAC của mã người dùng gửi bằng secret phía server và so sánh theo cách hạn chế timing leak.
-4. Với mã sai: giảm lượt thử bằng **CAS replace + preserve expiry**.
-5. Với mã đúng: đánh dấu `used = true` bằng **CAS replace + preserve expiry** hoặc thao tác state transition tương đương.
-6. Chỉ công nhận xác minh thành công nếu mutation tiêu thụ thành công; nếu CAS conflict hoặc document hết hạn, phải đọc lại/đánh giá theo policy.
-7. Nếu thành công dẫn tới hiệu ứng ngoài (thanh toán, thay mật khẩu), kết hợp idempotency/transaction/outbox thích hợp; một CAS trên OTP **không** nguyên tử với API ngoài hệ thống.
+1. Load the document via **KV GET by challenge ID**, not by querying on user.
+2. Verify purpose/subject, `used == false`, remaining attempts, and `now < expiresAt`.
+3. Compute the MAC of the user-submitted code with the server secret and compare in a timing-leak-resistant way.
+4. On mismatch: decrement attempts via **CAS replace + preserve expiry**.
+5. On match: mark `used = true` via **CAS replace + preserve expiry** or an equivalent state transition.
+6. Acknowledge success only if the consumption mutation succeeds; on CAS conflict or expiration, re-read and evaluate per policy.
+7. If success triggers external side effects (payment, password change), combine appropriate idempotency/transactions/outbox; a CAS on the OTP is **not** atomic with external APIs.
 
 ~~~mermaid
 flowchart TD
-    A["Nhận challengeId + mã OTP"] --> B["GET challenge từ KV"]
-    B --> C{"Tồn tại và chưa hết hạn?"}
-    C -- "Không" --> X["Từ chối"]
-    C -- "Có" --> D{"Đúng subject, purpose, chưa used, còn attempts?"}
-    D -- "Không" --> X
-    D -- "Có" --> E{"MAC của mã khớp?"}
-    E -- "Không" --> F["CAS: giảm lượt thử, preserve expiry"]
-    F --> G["Trả kết quả sai"]
-    E -- "Có" --> H["CAS: used=true, preserve expiry"]
-    H --> I{"CAS thành công?"}
-    I -- "Có" --> J["Chấp nhận một lần / tiếp tục idempotent flow"]
-    I -- "Không" --> K["Đối soát, không tự coi là thành công"]
+    A["Receive challengeId + OTP code"] --> B["GET challenge from KV"]
+    B --> C{"Exists and not expired?"}
+    C -- "No" --> X["Reject"]
+    C -- "Yes" --> D{"Valid subject, purpose, unused, attempts left?"}
+    D -- "No" --> X
+    D -- "Yes" --> E{"Code MAC matches?"}
+    E -- "No" --> F["CAS: decrement attempts, preserve expiry"]
+    F --> G["Return invalid code"]
+    E -- "Yes" --> H["CAS: used=true, preserve expiry"]
+    H --> I{"CAS succeeded?"}
+    I -- "Yes" --> J["Accept once / continue idempotent flow"]
+    I -- "No" --> K["Reconcile, do not assume success"]
 ~~~
 
-### 15.1. Vì sao dùng CAS?
+### 15.1. Why Use CAS?
 
-Hai request có thể cùng đọc `used=false`. Nếu cả hai lập tức trả thành công mà không có update điều kiện, OTP có thể được sử dụng hai lần.
+Two requests can simultaneously read `used=false`. If both immediately return success without a conditional update, the OTP can be used twice.
 
-CAS cho phép chỉ một request ghi thành công dựa trên **phiên bản document đã đọc**. Tuy nhiên, CAS mismatch không tự chứng minh request khác đã dùng đúng OTP; service phải đọc lại, kiểm tra trạng thái và từ chối hoặc xử lý theo protocol.
+CAS lets only one request succeed based on **the document version that was read**. However, a CAS mismatch does not by itself prove the other request submitted a valid OTP; the service must re-read, inspect state, and reject or proceed per protocol.
 
-### 15.2. Pseudocode cập nhật trạng thái
+### 15.2. State-Transition Pseudocode
 
 ~~~java
 import com.couchbase.client.java.kv.GetResult;
 import com.couchbase.client.java.kv.ReplaceOptions;
 
-// Gọi sau khi kiểm tra deadline, purpose và mã đúng.
+// Call after verifying deadline, purpose, and valid code.
 GetResult current = otpChallenges.get(otpKey);
 var state = current.contentAsObject();
 
-// Trong thực tế, phải kiểm tra lại fields của phiên bản current.
+// In practice, re-validate fields on the current version.
 if (Boolean.TRUE.equals(state.getBoolean("used"))) {
     throw new IllegalStateException("OTP already consumed");
 }
@@ -598,13 +598,13 @@ otpChallenges.replace(
 );
 ~~~
 
-**Đoạn trên minh họa mechanics CAS/preserve, không phải implementation OTP hoàn chỉnh.** Luồng thật phải kiểm tra lại `expiresAt`, `attemptsRemaining`, user/purpose và MAC từ chính phiên bản `current` trước khi replace; nếu không, có thể chấp nhận mã đã đổi hoặc đã hết hạn. Bảo đảm an toàn dựa trên **kiểm tra lại + CAS + chỉ trả success sau replace**, không chỉ mỗi cờ `used`.
+**This snippet illustrates CAS/preserve mechanics, not a complete OTP implementation.** Real flows must re-check `expiresAt`, `attemptsRemaining`, user/purpose, and MAC against that exact `current` version before replacing; otherwise they risk accepting an altered or expired challenge. Safety relies on **re-validation + CAS + returning success only after replace**, not just the `used` flag alone.
 
-Nếu muốn xóa ngay challenge khi dùng thành công, phải xác minh API remove/CAS và hậu quả đối với idempotency; một bản ghi `used=true` sống tới expiry có thể giúp nhận diện và từ chối replay rõ hơn.
+If you want to delete the challenge immediately upon successful use, verify the `remove`/CAS API and its impact on idempotency; keeping a `used=true` record until expiry can make detecting and rejecting replays clearer.
 
-## 16. Mã sai không được gia hạn OTP
+## 16. Wrong Codes Must Not Extend OTPs
 
-Ví dụ cập nhật bộ đếm bằng CAS:
+Example updating the attempt counter with CAS:
 
 ~~~java
 import com.couchbase.client.java.kv.GetResult;
@@ -627,72 +627,72 @@ otpChallenges.replace(
 );
 ~~~
 
-Đoạn code chỉ minh họa mutation: trước khi cập nhật, service thật cần kiểm tra deadline, trạng thái used, user/purpose, mức rate limit và xử lý CAS/not-found rõ ràng. Nếu TTL reset 5 phút mỗi lần nhập sai, attacker có thể giữ mã lâu hơn deadline bằng cách liên tục thử; **preserve expiry** loại bỏ hình thức gia hạn đó.
+This code illustrates the mutation only: before updating, a real service must check the deadline, used state, user/purpose, rate limits, and handle CAS/not-found cleanly. If TTL reset to 5 minutes on every wrong entry, an attacker could keep the code alive past its deadline by continuously guessing; **preserve expiry** eliminates that extension vector.
 
-**Đừng dùng `getAndTouch(id, Duration.ofMinutes(5))`** để đọc OTP. Đây là lệnh vừa đọc vừa gia hạn, trái với chính sách “5 phút từ lúc phát hành”.
+**Do not use `getAndTouch(id, Duration.ofMinutes(5))`** to read an OTP. That command both reads and extends, violating "5 minutes from issuance."
 
-## 17. Giới hạn số lần thử và rate limit không phải TTL
+## 17. Attempt Limits and Rate Limiting Are Not TTL
 
-TTL ngắn không tự chặn online brute force. Một challenge OTP 6 chữ số có số khả năng hữu hạn; nếu được thử không giới hạn, rủi ro vẫn cao dù chỉ sống 5 phút.
+A short TTL alone does not stop online brute force. A 6-digit OTP challenge has a finite search space; if unlimited guesses are allowed, risk remains high even with a 5-minute window.
 
-Cần ít nhất:
+You need at least:
 
-- Counter cho challenge, cập nhật atomically bằng CAS hoặc cơ chế phù hợp.
-- Rate limit theo account/địa chỉ mạng/thiết bị và kênh gửi mã.
-- Cooldown phát mã mới.
-- Chính sách khóa tạm khi vượt ngưỡng, không phát mã trùng không kiểm soát.
-- Quan sát lỗi và phát hiện tấn công nhưng không log mã/thông tin nhạy cảm.
-- Kiểm soát chi phí các request gửi SMS/email để tránh lạm dụng.
+- Per-challenge counter, updated atomically with CAS or an equivalent mechanism.
+- Rate limits by account, network address/device, and delivery channel.
+- Cooldowns on issuing new codes.
+- Temporary lockout policies when thresholds are exceeded, without uncontrolled duplicate code issuance.
+- Failure monitoring and attack detection without logging codes or sensitive details.
+- Cost controls on SMS/email dispatch requests to prevent abuse.
 
-Nếu lưu counter rate limit ở một document Couchbase ngắn hạn, expiry metadata của counter cũng cần được thiết kế đúng. Dùng `touch` liên tục có thể khiến cửa sổ rate limit kéo dài khác với mô hình fixed-window; dùng CAS/subdocument counter và deadline theo policy.
+If rate-limit counters are stored in short-lived Couchbase documents, design their expiry metadata carefully too. Calling `touch` continuously can stretch a rate-limit window beyond a fixed-window model; use CAS/sub-document counters and policy-aligned deadlines.
 
-## 18. Idempotency và retry khi phát mã/tiêu thụ mã
+## 18. Idempotency and Retries When Issuing/Consuming Codes
 
-Các thao tác Couchbase có thể timeout sau khi server đã áp mutation. Với `AmbiguousTimeoutException`, client không chắc trạng thái server.
+Couchbase operations can time out after the server already applied the mutation. With `AmbiguousTimeoutException`, the client is uncertain of server state.
 
-Không nên:
+Avoid:
 
 ~~~text
-Timeout phát OTP
-→ tạo challenge mới và mã mới vô điều kiện
-→ gửi hai mã hoặc đẩy deadline xa hơn
+Timeout issuing OTP
+→ unconditionally create a new challenge and new code
+→ sends two codes or pushes deadline farther out
 ~~~
 
-Thay vào đó, cần:
+Instead:
 
-1. Sinh **operation/challenge ID ổn định** cho một yêu cầu phát hành.
-2. Tính `issuedAt` và `expiresAt` **một lần**.
-3. Nếu retry được phép, dùng lại deadline và identity hoặc đọc/đối soát kết quả trước.
-4. Đảm bảo gửi thông báo ra ngoài được điều phối để tránh gửi hai lần theo ý định (outbox/idempotency).
-5. Khi một OTP đã consumed, lần xác minh lặp phải bị từ chối hoặc trả kết quả idempotent chỉ trong phạm vi đã thiết kế, tuyệt đối không tạo quyền mới.
+1. Generate a **stable operation/challenge ID** for a single issuance request.
+2. Compute `issuedAt` and `expiresAt` **once**.
+3. If retries are permitted, reuse the deadline and identity or read/reconcile the outcome first.
+4. Coordinate outbound notification dispatch to prevent duplicate sends (outbox/idempotency).
+5. Once an OTP is consumed, duplicate verification attempts must be rejected or return an idempotent outcome strictly within design bounds—never granting fresh authorization.
 
-Việc idempotency của Couchbase KV operation và idempotency **nghiệp vụ** là hai khái niệm khác nhau. Một `upsert` lặp có thể tạo nội dung giống nhau nhưng lại reset expiry, trong khi side effect bên ngoài vẫn bị lặp.
+Couchbase KV operation idempotency and **business** idempotency are two different concepts. A repeated `upsert` may write the same content yet reset expiry, while external side effects still run twice.
 
-## 19. Token reset mật khẩu và mã xác minh email
+## 19. Password Reset Tokens and Email Verification Codes
 
-Token reset mật khẩu thường cần:
+Password reset tokens typically require:
 
-| Thuộc tính | Thiết kế |
+| Attribute | Design |
 | --- | --- |
-| Định danh | Opaque, entropy cao, không suy từ user ID |
-| Expiry | Fixed `Instant` từ lúc cấp |
-| Lưu trên Couchbase | Hash/HMAC token; tránh lưu bearer secret thô |
-| State | One-time consumed, revoked hoặc active |
+| Identifier | Opaque, high entropy, not derived from user ID |
+| Expiry | Fixed `Instant` from issuance |
+| Storage in Couchbase | Hash/HMAC of token; avoid storing raw bearer secrets |
+| State | One-time consumed, revoked, or active |
 | Verification | Deadline + purpose + subject + CAS/state |
-| Side effect | Thay mật khẩu và tiêu thụ token phải được điều phối nhất quán |
-| Logging | Không log token/raw secret |
+| Side effects | Password change and token consumption must be coordinated consistently |
+| Logging | Never log tokens/raw secrets |
 
-Với token entropy cao, hashing có tính chất và threat model khác OTP entropy thấp, nhưng nguyên tắc bảo vệ secret và chống replay vẫn giống nhau.
+For high-entropy tokens, hashing properties and threat models differ from low-entropy OTPs, yet the principles of secret protection and replay prevention remain the same.
 
-**Không dùng TTL làm phép phân quyền duy nhất.** Token còn đọc được không đồng nghĩa hợp lệ: nó có thể đã dùng, bị revoke, sai purpose hoặc tài khoản đã bị khóa.
+**Never use TTL as the sole authorization check.** A readable token is not necessarily valid: it may already be used, revoked, for the wrong purpose, or tied to a locked account.
 
-## 20. Dữ liệu tạm: phân loại theo mục đích trước khi đặt TTL
+## 20. Temporary Data: Classify by Purpose Before Setting TTL
 
-Không phải dữ liệu tạm nào cũng có thể đơn giản “TTL 10 phút”.
+Not all temporary data can simply be given a "10-minute TTL."
 
-### 20.1. Cache kết quả tính toán
+### 20.1. Computation Result Caches
 
-Ví dụ document kết quả gợi ý sản phẩm:
+Example product recommendation result document:
 
 ~~~json
 {
@@ -702,41 +702,41 @@ Ví dụ document kết quả gợi ý sản phẩm:
 }
 ~~~
 
-Có thể dùng `expiry(Duration.ofMinutes(30))` nếu chấp nhận cache miss sau TTL và có thể tính lại. Không cần scheduler để “hoàn tất” việc hết hạn cache.
+You can use `expiry(Duration.ofMinutes(30))` if cache misses after TTL are acceptable and values can be recomputed. No scheduler is needed to "complete" cache expiration.
 
-### 20.2. Export/report tạm
+### 20.2. Temporary Exports/Reports
 
-Một kết quả xuất CSV có thể sống 24 giờ sau khi **tạo xong**; nếu document job được tạo lúc bắt đầu và chạy 3 giờ mới hoàn tất, TTL tính từ lúc bắt đầu có thể khiến metadata biến mất trước khi người dùng được tải.
+A CSV export result may live 24 hours after **finishing generation**; if the job document is created at start time and takes 3 hours to run, a TTL measured from start time could cause metadata to disappear before the user downloads it.
 
-Chọn lifecycle:
+Choose a lifecycle:
 
 ~~~text
 CREATED → RUNNING → SUCCEEDED → DOWNLOADABLE → EXPIRED
                     ↘ FAILED
 ~~~
 
-Có thể đặt TTL ngắn cho kết quả tạm **tại thời điểm hoàn tất**. Nhưng metadata job cần tồn tại đủ lâu để quản lý retry, hiển thị lỗi, theo dõi và cleanup object storage. Nếu cần callback “expired”, dùng job riêng hoặc event state, không phụ thuộc TTL.
+You can set a short TTL on the temporary result **at completion time**. However, job metadata must live long enough to manage retries, display failures, monitor progress, and clean up object storage. If an "expired" callback is required, use a dedicated job or event state rather than relying on TTL.
 
-### 20.3. Reservation giữ chỗ
+### 20.3. Reservation Holds
 
-Reservation có deadline, nhưng nếu TTL xóa document ngay, hệ thống có thể mất dữ liệu để trả hàng về kho. Giữ trạng thái bền vững hoặc event timeout ở cơ chế riêng; TTL chỉ dành cho record tạm sau khi hậu quả nghiệp vụ đã được xử lý.
+A reservation has a deadline, yet if TTL immediately removes the document, the system may lose the data needed to return inventory to stock. Keep durable state or timeout events in a dedicated mechanism; TTL should apply only to temporary records after business consequences have been processed.
 
-### 20.4. Khóa idempotency
+### 20.4. Idempotency Keys
 
-Ví dụ API thanh toán có operation ID. Nếu idempotency record hết hạn quá sớm nhưng client còn quyền retry, cùng operation có thể được xử lý lại, gây double charge hoặc tạo đơn trùng.
+For example, a payment API has an operation ID. If the idempotency record expires too early while the client is still allowed to retry, the same operation can be processed again, causing double charges or duplicate orders.
 
-Vì vậy TTL của khóa idempotency phải tối thiểu đáp ứng **cửa sổ retry và yêu cầu chống trùng đã cam kết**, không đặt bằng “TTL cache thông thường” chỉ để tiết kiệm storage.
+Therefore, idempotency key TTL must at minimum cover the **committed retry and deduplication window**, rather than using a "typical cache TTL" just to save storage.
 
-## 21. Dùng SDK ghi dữ liệu tạm với TTL
+## 21. Using the SDK to Write Temporary Data with TTL
 
-Ví dụ kết quả tạm sau khi tính xong:
+Example temporary result upon completion:
 
 ~~~java
 import java.time.Duration;
 import com.couchbase.client.java.json.JsonObject;
 import com.couchbase.client.java.kv.UpsertOptions;
 
-// temporaryResults trỏ đúng scope/collection processing.
+// temporaryResults points to the processing scope/collection.
 temporaryResults.upsert(
         "result::job-123",
         JsonObject.create()
@@ -748,13 +748,13 @@ temporaryResults.upsert(
 );
 ~~~
 
-TTL được áp **khi mutation hoàn thành**, nếu maxTTL server không giới hạn ngắn hơn. Nếu update lại kết quả sau một giờ với Duration 1 ngày, deadline có thể được làm mới; đó có thể đúng hoặc sai tùy retention contract.
+TTL is applied **when the mutation completes**, unless server `maxTTL` enforces a shorter cap. Re-upserting the result an hour later with a 1-day `Duration` may refresh the deadline; whether that is right or wrong depends on the retention contract.
 
-Một số đường API/legacy xử lý raw numeric expiry có ranh giới 30 ngày; ưu tiên `Duration`/`Instant` theo SDK version thay vì một số giây thiếu ý nghĩa.
+Some legacy/raw numeric expiry paths have a 30-day boundary; prefer `Duration`/`Instant` per your SDK version instead of a raw number of seconds with unclear meaning.
 
-## 22. `@Document(expiry)` trong Spring Data Couchbase
+## 22. `@Document(expiry)` in Spring Data Couchbase
 
-Một entity dữ liệu tạm có TTL tĩnh:
+A temporary-data entity with static TTL:
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -762,7 +762,7 @@ import org.springframework.data.couchbase.core.mapping.Collection;
 import org.springframework.data.couchbase.core.mapping.Document;
 import org.springframework.data.couchbase.core.mapping.Scope;
 
-@Document(expiry = 3600) // Thông thường: 3600 giây.
+@Document(expiry = 3600) // Typically: 3600 seconds.
 @Scope("processing")
 @Collection("temporary_results")
 public class TemporaryResultDocument {
@@ -793,29 +793,29 @@ public interface TemporaryResultRepository
 }
 ~~~
 
-`@Document(expiry = 3600)` mô tả TTL tĩnh khi đi qua mapper được hỗ trợ, **không tạo collection và không set maxTTL**. Một số release có expiry expression hoặc annotation expiry động, nhưng cú pháp, kiểu giá trị và precedence cần kiểm tra đúng version.
+`@Document(expiry = 3600)` describes a static TTL when routed through a supported mapper; **it does not create collections and does not set `maxTTL`**. Some releases support expiry expressions or dynamic expiry annotations, but syntax, value types, and precedence must be verified in your exact version.
 
-Nếu một entity cần deadline cố định tùy từng instance hoặc update phải preserve chính xác, không mặc định repository `save` đáp ứng chỉ nhờ annotation tĩnh. Kiểm tra behavior insert/update bằng metadata expiry trên server.
+If an entity needs per-instance fixed deadlines or updates that must strictly preserve expiry, do not assume repository `save` satisfies that purely from a static annotation. Verify insert/update behavior via server expiry metadata.
 
-### 22.1. Spring Data và SDK là hai đường khác nhau
+### 22.1. Spring Data and the SDK Are Separate Paths
 
-| Đường ghi | Điều phải kiểm soát |
+| Write Path | What Must Be Controlled |
 | --- | --- |
-| `repository.save(entity)` | Mapping expiry, update behavior, CAS/`@Version` |
-| `CouchbaseTemplate` entity operation | Mapper và operation options của version |
-| SDK `insert/upsert` | `expiry(Duration/Instant)` rõ ràng, schema JSON |
-| SDK `replace` | `preserveExpiry` hoặc expiry mới, CAS |
-| SDK `touch/getAndTouch` | Renewal có chủ đích, không thay JSON |
-| SQL++ `UPDATE/UPSERT` | Semantics server statement; không tự đọc `@Document` |
-| Reactive repository/template | Subscription, mapping và retry |
+| `repository.save(entity)` | Expiry mapping, update behavior, CAS/`@Version` |
+| `CouchbaseTemplate` entity operation | Mapper and version-specific operation options |
+| SDK `insert`/`upsert` | Explicit `expiry(Duration/Instant)`, JSON schema |
+| SDK `replace` | `preserveExpiry` or new expiry, CAS |
+| SDK `touch`/`getAndTouch` | Intentional renewal, no JSON modification |
+| SQL++ `UPDATE`/`UPSERT` | Server statement semantics; does not auto-read `@Document` |
+| Reactive repository/template | Subscription, mapping, and retries |
 
-Khi refactor từ repository sang SDK vì tối ưu hiệu năng, phải xem lại TTL, schema serialization, CAS và converter; không coi đó là thay đổi thuần túy về cú pháp.
+When refactoring from a repository to the SDK for performance tuning, re-evaluate TTL, JSON serialization, CAS, and converters; do not treat it as a purely syntactic change.
 
-## 23. Preserve expiry khi cập nhật mà không gia hạn
+## 23. Preserving Expiry on Update Without Extending
 
-Một lần sửa trạng thái tạm hoặc ghi audit metadata không nhất thiết được phép kéo dài hạn.
+Updating temporary status or recording audit metadata should not necessarily extend the deadline.
 
-Ví dụ SDK `replace`:
+SDK `replace` example:
 
 ~~~java
 import com.couchbase.client.java.kv.GetResult;
@@ -834,45 +834,45 @@ temporaryResults.replace(
 );
 ~~~
 
-`preserveExpiry(true)` yêu cầu giữ expiry metadata đã có trong các mutation được hỗ trợ. CAS giúp tránh ghi đè content cạnh tranh; chúng giải quyết hai vấn đề khác nhau. `replace` ghi toàn bộ JSON sau khi đã cập nhật object, không phải partial update.
+`preserveExpiry(true)` requests retaining existing expiry metadata on supported mutations. CAS prevents overwriting concurrent content updates; they solve two distinct problems. `replace` writes the entire updated JSON object, not a partial update.
 
-Nếu document hết hạn giữa GET và REPLACE, mutation có thể trả not-found; không dùng upsert để hồi sinh dữ liệu đã quá hạn, trừ khi đó là một nghiệp vụ tạo mới độc lập được cho phép.
+If the document expires between GET and REPLACE, the mutation may return not-found; do not use `upsert` to resurrect expired data unless that is an authorized independent creation flow.
 
-## 24. MaxTTL của server và chính sách không thể vượt qua
+## 24. Server `maxTTL` Is a Policy You Cannot Override
 
-Giả sử:
+Suppose:
 
 ~~~text
-commerce.auth.sessions          maxTTL 15 phút
-commerce.auth.otp_challenges    maxTTL 5 phút
-commerce.checkout.carts         maxTTL 10 phút
-commerce.processing.results     maxTTL 1 ngày
+commerce.auth.sessions          maxTTL 15 minutes
+commerce.auth.otp_challenges    maxTTL 5 minutes
+commerce.checkout.carts         maxTTL 10 minutes
+commerce.processing.results     maxTTL 1 day
 ~~~
 
-Nếu session cần idle 20 phút và server policy giới hạn 15 phút, document có thể hết hạn **sớm hơn policy ứng dụng**. Nếu cart muốn 30 phút nhưng maxTTL 10 phút, giỏ có thể biến mất trước mong đợi.
+If sessions need a 20-minute idle TTL and server policy caps at 15 minutes, documents may expire **earlier than application policy**. If carts expect 30 minutes yet `maxTTL` is 10 minutes, carts may vanish earlier than expected.
 
-| Nhu cầu | TTL ứng dụng | Server maxTTL | Vấn đề |
+| Need | App TTL | Server `maxTTL` | Issue |
 | --- | --- | --- | --- |
-| Session idle 20m | 20m | 15m | Phiên có thể hết sớm |
-| OTP cố định 5m | 5m | 5m | Thường tương thích nếu mutation đúng |
-| Cart sau sửa 30m | 30m | 10m | Chính sách mâu thuẫn |
-| Reset token 15m | 15m | 24h | TTL ngắn hợp lệ, vẫn cần hard deadline |
-| Export tạm 1d | 1d | 2h | File/job metadata có thể mất sớm |
+| 20m idle session | 20m | 15m | Session may expire early |
+| 5m fixed OTP | 5m | 5m | Generally compatible if mutation is right |
+| 30m post-edit cart | 30m | 10m | Conflicting policies |
+| 15m reset token | 15m | 24h | Short TTL valid, hard deadline still needed |
+| 1d temporary export | 1d | 2h | File/job metadata may vanish early |
 
-Bảng minh họa hướng chẩn đoán; quy tắc áp dụng, kế thừa bucket/collection và preserve expiry phải đối chiếu theo server version thực tế.
+This table illustrates diagnostic direction; application rules, bucket/collection inheritance, and `preserveExpiry` behavior must be checked against your actual server version.
 
-**Không xem maxTTL là một session hard lifetime tính từ issuedAt.** Một TTL tương đối được áp lại có thể dịch deadline; session cần lưu **absoluteDeadline** riêng.
+**Never treat `maxTTL` as a session hard lifetime measured from `issuedAt`.** A reapplied relative TTL can shift the deadline; sessions must store a separate **`absoluteDeadline`**.
 
-## 25. Dữ liệu tạm và index SQL++
+## 25. Temporary Data and SQL++ Indexes
 
-Các truy vấn phổ biến:
+Common queries:
 
-- Tìm các export job của user theo trạng thái.
-- Liệt kê reservation sắp hết hạn để scheduler xử lý.
-- Tìm session còn hiệu lực trong một nghiệp vụ quản trị.
-- Phân tích số lượt OTP bị khóa (thường nên tổng hợp vào hệ thống telemetry thay vì query raw secret).
+- Find a user's export jobs by status.
+- List reservations nearing expiration for scheduler processing.
+- Find active sessions in an admin workflow.
+- Analyze locked OTP counts (usually aggregated into telemetry rather than querying raw secrets).
 
-SQL++ phù hợp với truy vấn theo predicate nhưng cần index/scan consistency hợp lý. Ví dụ:
+SQL++ suits predicate queries when paired with appropriate indexes and scan consistency. Example:
 
 ~~~sql
 SELECT META(j).id AS documentId, j.status, j.generatedAt
@@ -880,29 +880,29 @@ FROM `commerce`.`processing`.`export_jobs` AS j
 WHERE j.status = "SUCCEEDED";
 ~~~
 
-Một document không xuất hiện qua SQL++ có thể do query plan/index, keyspace hoặc expiry. Với một challenge/session đã biết key, KV GET là phép kiểm tra trực tiếp hơn.
+A document missing from SQL++ can result from the query plan/index, keyspace, or expiry. For a challenge/session with a known key, KV GET is a more direct check.
 
-**Không xem SQL++ index như một scheduler “tìm đúng tất cả record vào mili giây hết hạn”.** Index được duy trì theo cơ chế riêng; nếu cần xử lý timeout reservation, dùng scheduler có idempotency và kiểm tra deadline/status trước khi thay đổi.
+**Do not treat a SQL++ index as a scheduler that "finds every record at the exact millisecond of expiration."** Indexes are maintained asynchronously; to process reservation timeouts, use an idempotent scheduler and check deadline/status before mutating state.
 
-## 26. Thời điểm read và deadline nghiệp vụ
+## 26. Read Time vs. Business Deadline
 
-Ví dụ:
+Example:
 
 ~~~text
-10:04:59.900  GET OTP thành công
-10:05:00.000  OTP đến hạn
-10:05:00.200  Service chuẩn bị chấp nhận OTP
+10:04:59.900  GET OTP succeeds
+10:05:00.000  OTP reaches deadline
+10:05:00.200  Service is about to accept OTP
 ~~~
 
-Nếu chính sách yêu cầu “chưa hết hạn tại thời điểm chấp nhận”, một GET thành công trước hạn **chưa đủ**. Phải kiểm tra deadline trong cùng luồng quyết định và xử lý concurrency. Đây là tình huống *time-of-check/time-of-use*.
+If policy requires "not expired at the moment of acceptance," an earlier successful GET **is not enough**. Check the deadline in the same decision flow and handle concurrency. This is a *time-of-check/time-of-use* situation.
 
-Không thể đảm bảo một thao tác Couchbase tự tạo snapshot nguyên tử với mọi xử lý Java hoặc external API. Nếu cần xác minh trước side effect có giá trị cao, dùng CAS/transaction/idempotency và định nghĩa điểm quyết định rõ ràng.
+A single Couchbase operation cannot automatically form an atomic snapshot spanning arbitrary Java processing or external APIs. When validating before high-value side effects, use CAS/transactions/idempotency and define the decision point explicitly.
 
-**Chú ý:** `DocumentNotFoundException` chỉ nói key không còn tồn tại hợp lệ ở thời điểm thao tác; không khẳng định nó đã hết hạn thay vì bị xóa, chưa từng tồn tại hoặc request đang trỏ sai collection. Timeout cũng không đồng nghĩa expired.
+**Note:** `DocumentNotFoundException` only states the key no longer validly exists at operation time; it does not confirm expiration as opposed to deletion, never existing, or targeting the wrong collection. Timeouts also do not mean expired.
 
-## 27. Reactive API: subscription và retries
+## 27. Reactive API: Subscriptions and Retries
 
-SDK reactive dùng expiry tương tự blocking:
+The reactive SDK uses expiry similarly to the blocking SDK:
 
 ~~~java
 import com.couchbase.client.java.json.JsonObject;
@@ -921,72 +921,72 @@ Mono<?> write = otpChallenges.reactive().insert(
 );
 ~~~
 
-Đây là ví dụ về **fixed deadline**, chưa đủ trường thông tin cho một OTP production.
+This example demonstrates a **fixed deadline** and does not include all fields required for a production OTP.
 
-- Chỉ tạo `Mono` chưa chắc mutation đã chạy; cần subscription.
-- `retryWhen` hoặc resubscribe có thể lặp mutation; `insert` trên key đã tồn tại có thể báo trùng, cần đối soát thay vì tạo key mới.
-- Dùng `Instant` đã tính trước publisher giúp không gia hạn deadline khi retry.
-- `Mono.timeout(Duration.ofSeconds(2))` là pipeline timeout, không phải document TTL.
-- Cancellation không đảm bảo mutation đã gửi tới server được rollback.
-- Không nuốt mọi lỗi thành `Mono.empty()`: outage, auth error và not-found khác nhau.
+- Creating a `Mono` does not run the mutation; a subscription is required.
+- `retryWhen` or resubscribing can repeat the mutation; `insert` on an existing key may report key-exists, requiring reconciliation rather than generating a new key.
+- Computing `Instant` outside the publisher prevents extending the deadline on retry.
+- `Mono.timeout(Duration.ofSeconds(2))` is a pipeline timeout, not document TTL.
+- Cancellation does not guarantee a mutation already sent to the server is rolled back.
+- Never swallow all errors into `Mono.empty()`: outages, auth errors, and not-found differ.
 
-Với xác minh OTP, mọi nhánh reactive phải giữ nguyên điều kiện kiểm tra, CAS và idempotency như đường blocking.
+For OTP verification, every reactive branch must preserve the exact same validation checks, CAS, and idempotency as the blocking path.
 
-## 28. Cache ứng dụng không được sống lâu hơn quyền sử dụng
+## 28. Application Caches Must Not Outlive Usage Rights
 
-Một service có thể cache session/OTP result trong Caffeine/Redis hoặc Reactor `Mono.cache(...)`. TTL của cache là một **đồng hồ khác** với expiry metadata Couchbase.
+A service may cache session/OTP results in Caffeine/Redis or Reactor `Mono.cache(...)`. Cache TTL is a **different clock** from Couchbase expiry metadata.
 
-Ví dụ Couchbase session hết hạn sau 20 phút nhưng cache application giữ 1 giờ. Một cache hit có thể tiếp tục trả dữ liệu đã hết hạn trên server nếu ứng dụng không kiểm tra deadline.
+For example, a Couchbase session expires after 20 minutes while the application cache keeps it for 1 hour. A cache hit can keep returning data that already expired on the server if the application fails to check the deadline.
 
-Giải pháp:
+Solutions:
 
-1. Không cache raw OTP/secret.
-2. Với session, cache TTL không vượt deadline hiệu lực, nhưng còn cần invalidation khi revoke/logout.
-3. Ở điểm có yêu cầu bảo mật cao, kiểm tra trạng thái mới thay vì tin một cached value cũ.
-4. Không coi `REQUEST_PLUS` của SQL++ là cách invalidate cache.
-5. Thiết kế nhất quán khi nhiều service cùng xác thực một session.
+1. Never cache raw OTPs/secrets.
+2. For sessions, cap cache TTL at or below the effective deadline, and still invalidate on revoke/logout.
+3. At high-security checkpoints, verify fresh state rather than trusting an old cached value.
+4. Do not treat SQL++ `REQUEST_PLUS` as cache invalidation.
+5. Design consistency when multiple services validate the same session.
 
-Cũng không dùng `getAndTouch` chỉ để “đọc lại cache” vì lệnh này gia hạn expiry và có thể thay CAS.
+Also never use `getAndTouch` merely to "refresh cache reads," since that extends expiry and can alter CAS.
 
-## 29. Giao dịch, CAS và side effect bên ngoài
+## 29. Transactions, CAS, and External Side Effects
 
-Một OTP được dùng để phê duyệt nghiệp vụ có giá trị cao:
+An OTP is used to approve a high-value operation:
 
 ~~~text
-GET OTP → xác minh → CAS used=true → gọi thanh toán
+GET OTP → verify → CAS used=true → call payment
 ~~~
 
-CAS giúp chỉ một lần cập nhật trạng thái OTP thành công, nhưng **không tự thực hiện giao dịch phân tán với hệ thống thanh toán ngoài Couchbase**. Nếu payment call thất bại sau khi OTP đã consumed, cần quy tắc retry/reconciliation/idempotency để không trừ tiền hai lần hoặc dùng mã nhiều lần.
+CAS ensures only one attempt updates the OTP state, yet **it does not create a distributed transaction with an external payment system outside Couchbase**. If the payment call fails after the OTP is consumed, you need retry/reconciliation/idempotency rules so you neither double-charge nor reuse the code.
 
-Một số lựa chọn kiến trúc:
+Architectural options:
 
-- State machine bền vững cho operation được phê duyệt.
-- Outbox hoặc job có idempotency key.
-- Transaction Couchbase nếu các document liên quan ở phạm vi khả năng hỗ trợ và đáp ứng giới hạn hệ thống.
-- Đối soát kết quả external side effect sau ambiguous timeout.
+- Durable state machine for the approved operation.
+- Outbox or job with an idempotency key.
+- Couchbase transactions when related documents fall within supported scope and system limits.
+- Reconciling external side-effect outcomes after ambiguous timeouts.
 
-**Transaction timeout khác TTL**. Một document bị expiry không tự commit/rollback thanh toán; một transaction commit không bảo đảm OTP còn trong hạn nếu code không kiểm tra deadline khi ra quyết định.
+**Transaction timeout differs from TTL.** An expiring document does not automatically commit/roll back a payment; a committed transaction does not ensure the OTP was within its deadline if code failed to check the deadline at decision time.
 
-## 30. Tối ưu hiệu năng mà vẫn đúng chính sách
+## 30. Optimizing Performance Without Breaking Policy
 
-Các thao tác auth thường nhạy latency nhưng không nên đánh đổi tính đúng đắn:
+Auth operations are often latency-sensitive, yet correctness must not be sacrificed:
 
-| Thao tác | Đường thường phù hợp | Lưu ý |
+| Operation | Typically Suitable Path | Notes |
 | --- | --- | --- |
-| Lookup session theo token | SDK KV GET hoặc repository theo ID | Tránh query SQL++ không cần thiết |
-| Renew session | Replace theo CAS + expiry effective deadline | Không renew session revoked/expired |
-| Verify OTP theo challenge ID | KV GET + CAS mutation | Một lần dùng, giới hạn attempts, fixed deadline |
-| Liệt kê export jobs theo status | SQL++ có index | Chấp nhận semantics index, không làm clock TTL |
-| Cart read-only | KV GET | Không getAndTouch nếu không được gia hạn |
-| Cart sau sửa | Replace/upsert có expiry rõ | CAS nếu có concurrency |
-| Cleanup dữ liệu không cần workflow | TTL | Đừng tạo job xóa vô ích nếu policy chỉ yêu cầu expiry |
-| Deadline có side effect | Scheduler/job + state transition | TTL chỉ hỗ trợ cleanup |
+| Lookup session by token | SDK KV GET or repository by ID | Avoid unnecessary SQL++ queries |
+| Renew session | Replace with CAS + effective deadline expiry | Never renew revoked/expired sessions |
+| Verify OTP by challenge ID | KV GET + CAS mutation | Single use, attempt limit, fixed deadline |
+| List export jobs by status | Indexed SQL++ | Accept index semantics, not as a TTL clock |
+| Read-only cart | KV GET | Do not `getAndTouch` if renewal is unauthorized |
+| Cart after edit | Replace/upsert with explicit expiry | Use CAS under contention |
+| Cleanup needing no workflow | TTL | Avoid pointless delete jobs if policy only needs expiry |
+| Deadline with side effects | Scheduler/job + state transition | TTL only assists cleanup |
 
-Khi throughput cao, gia hạn session mỗi request làm tăng metadata mutation, ảnh hưởng CAS contention và chi phí. Có thể **coalesce renewal** khi remaining idle TTL xuống một ngưỡng, nhưng phải giữ hard deadline và không thay policy bảo mật.
+Under high throughput, renewing a session on every request increases metadata mutations, CAS contention, and cost. You can **coalesce renewals** when remaining idle TTL drops below a threshold, provided hard deadlines and security policies remain intact.
 
-## 31. Đọc expiry metadata để kiểm chứng
+## 31. Reading Expiry Metadata to Verify
 
-Java SDK 3.x có API yêu cầu metadata expiry:
+Java SDK 3.x provides an API to request expiry metadata:
 
 ~~~java
 import com.couchbase.client.java.kv.GetOptions;
@@ -1001,21 +1001,21 @@ result.expiryTime().ifPresent(deadline ->
 );
 ~~~
 
-`withExpiry(true)` yêu cầu thông tin expiry ở phiên bản hỗ trợ; `expiryTime()` thường trả giá trị tùy chọn. Không mặc định một giá trị trống luôn có cùng nghĩa ở mọi phiên bản. Khi đã expired, GET thông thường có thể không trả document để bạn đọc metadata; vì vậy test phải ghi nhận expiry **ngay sau insert/update**.
+`withExpiry(true)` requests expiry information in supported versions; `expiryTime()` typically returns an optional value. Do not assume an empty value always carries the exact same meaning across all versions. Once expired, a normal GET may no longer return the document for metadata inspection; therefore tests must capture expiry **immediately after insert/update**.
 
-So sánh:
+Compare:
 
-1. Mốc `issuedAt` và deadline nghiệp vụ.
-2. Expiry metadata quan sát từ server.
-3. Server `maxTTL` hiệu lực ở đúng collection.
-4. Thời điểm mutation được áp, rounding/time resolution.
-5. Các mutation `touch`, `replace` hoặc save khác có thể thay đổi expiry.
+1. `issuedAt` and the business deadline.
+2. Expiry metadata observed from the server.
+3. Server `maxTTL` effective on that collection.
+4. Time the mutation was applied and rounding/resolution.
+5. Any `touch`, `replace`, or `save` mutations that could alter expiry.
 
-Không assert chính xác tới từng nano giây; dùng dung sai hợp lý.
+Never assert down to the nanosecond; use a reasonable tolerance.
 
-## 32. Kiểm thử unit: chính sách session
+## 32. Unit Testing: Session Policy
 
-Dùng `Clock.fixed` để chắc chắn kết quả không phụ thuộc thời gian test thật:
+Use `Clock.fixed` so results never depend on real wall-clock test timing:
 
 ~~~java
 import java.time.Clock;
@@ -1048,35 +1048,35 @@ class SessionExpiryPolicyTest {
 }
 ~~~
 
-Bổ sung:
+Additional cases:
 
-- `issuedAt` sau hiện tại: từ chối hoặc xử lý clock skew theo policy.
-- `now` sau hard deadline: không gia hạn.
-- Idle TTL bằng 0/âm: validation fail.
-- TTL không được vượt cấu hình server nếu cần đủ thời gian cho user flow.
-- Session `revoked=true`: không được renew.
+- `issuedAt` in the future: reject or handle clock skew per policy.
+- `now` past hard deadline: do not extend.
+- Zero/negative idle TTL: validation fails.
+- TTL must not exceed server config if full user-flow time is required.
+- Session `revoked=true`: must not renew.
 
-Test này chỉ chứng minh phép tính; cần integration test để chứng minh metadata Couchbase.
+This test proves the math only; integration tests are required to prove Couchbase metadata.
 
-## 33. Kiểm thử integration: session và OTP
+## 33. Integration Testing: Sessions and OTPs
 
-Chạy với bucket/scope/collection **dành riêng cho test**, quyền tối thiểu và `maxTTL` được biết rõ. Không thay maxTTL production để thử.
+Run against a **dedicated test** bucket/scope/collection with least privilege and known `maxTTL`. Never alter production `maxTTL` to test.
 
-| Kịch bản | Điều cần khẳng định |
+| Scenario | What to Assert |
 | --- | --- |
-| Tạo session | Expiry metadata tương ứng min(idle, absolute) |
-| Renew session còn hợp lệ | Deadline mới không vượt hard limit |
-| Renew session bị revoke | Từ chối, không làm mới TTL |
-| Logout/remove session | KV lookup sau mutation không còn hiệu lực |
-| Tạo OTP | Expiry metadata trùng deadline cố định trong dung sai |
-| Nhập sai OTP | Attempts giảm, expiry không được gia hạn |
-| Hai request dùng OTP đồng thời | Chỉ một CAS state transition tiêu thụ thành công |
-| OTP hết hạn giữa GET/REPLACE | Không tự upsert tạo lại |
-| Retry phát OTP | Cùng operation identity và fixed deadline |
-| maxTTL server thấp hơn policy | Test phát hiện mâu thuẫn trước deployment |
-| Cache/session invalidation | Sau logout, không còn xác thực qua cache cũ |
+| Create session | Expiry metadata matches `min(idle, absolute)` |
+| Renew valid session | New deadline does not exceed hard limit |
+| Renew revoked session | Rejected, TTL not refreshed |
+| Logout/remove session | Post-mutation KV lookup is no longer valid |
+| Create OTP | Expiry metadata matches fixed deadline within tolerance |
+| Enter wrong OTP | Attempts decrease, expiry is not extended |
+| Concurrent OTP consumption | Only one CAS state transition succeeds |
+| OTP expires between GET/REPLACE | Does not auto-upsert to recreate |
+| Retry issuing OTP | Same operation identity and fixed deadline |
+| Server `maxTTL` lower than policy | Test catches conflict prior to deployment |
+| Cache/session invalidation | After logout, old cache can no longer authenticate |
 
-### 33.1. Tạo test document có TTL ngắn
+### 33.1. Creating a Short-TTL Test Document
 
 ~~~java
 import java.time.Duration;
@@ -1094,11 +1094,11 @@ testCollection.upsert(
 );
 ~~~
 
-Ngay sau ghi, GET nội dung và expiry metadata. Sau deadline, poll có giới hạn thay vì cố sleep đúng 5.000 mili giây rồi assert một lần.
+Immediately after writing, GET content and expiry metadata. After the deadline, perform bounded polling instead of sleeping exactly 5,000 milliseconds and asserting once.
 
-### 33.2. Polling xác minh dữ liệu hết hạn
+### 33.2. Polling to Verify Expiration
 
-Với Awaitility (dependency test của dự án):
+With Awaitility (project test dependency):
 
 ~~~java
 import static org.awaitility.Awaitility.await;
@@ -1113,64 +1113,64 @@ await()
         });
 ~~~
 
-Đây là phác thảo test: cần fixture kết nối Couchbase, setup/cleanup và độ dung sai cho môi trường. Phải chứng minh document đã được tạo **trước khi** chờ hết hạn, nếu không test có thể “thành công” vì key chưa từng tồn tại.
+This is a test outline: it requires a Couchbase connection fixture, setup/cleanup, and environment tolerances. Prove the document was created **before** waiting for expiration; otherwise a test could "pass" simply because the key never existed.
 
-## 34. Kiểm thử concurrency và kết quả ghi mơ hồ
+## 34. Testing Concurrency and Ambiguous Write Outcomes
 
-Các test dễ bị bỏ qua:
+Tests that are easily overlooked:
 
-1. Hai request xác minh OTP cùng mã đúng từ cùng CAS → không được cùng được công nhận thành công.
-2. Tăng bộ đếm OTP sai và xác minh đúng chạy đồng thời → cập nhật không bị mất, deadline không bị reset.
-3. Session revoke xảy ra giữa GET và REPLACE renew → CAS/not-found được xử lý, không hồi sinh.
-4. TTL chạm hạn giữa GET và mutation → trả expired/not-found thay vì upsert.
-5. Timeout mutation tạo OTP → client đối soát, không phát hành lại mã mới vô điều kiện.
-6. Reactive retry/resubscribe → không tạo deadline mới.
-7. Update qua repository rồi SDK → expiry không bị thay đổi trái policy.
-8. Cache cũ sau revoke → hệ thống không chấp nhận hành động nhạy cảm chỉ dựa vào cache.
+1. Two requests verifying the exact same valid OTP from the same CAS → both must not be accepted as successful.
+2. Concurrent wrong-attempt increment and valid verification → updates are not lost and the deadline is not reset.
+3. Session revocation occurring between GET and renew REPLACE → CAS/not-found is handled without resurrecting the session.
+4. TTL hitting its deadline between GET and mutation → returns expired/not-found rather than upserting.
+5. Timeout creating an OTP → client reconciles rather than unconditionally issuing a new code.
+6. Reactive retries/resubscriptions → do not create a new deadline.
+7. Repository update followed by SDK update → expiry is not altered against policy.
+8. Stale cache after revocation → system does not accept sensitive actions from cache alone.
 
-Trong test cạnh tranh, không dựa trên `Thread.sleep` để tạo race theo may rủi. Có thể dùng barrier, executor hoặc test harness điều phối request rồi kiểm tra kết quả CAS/state; quan sát expiry metadata riêng.
+In concurrency tests, do not rely on `Thread.sleep` to stumble into races. Use barriers, executors, or test harnesses coordinating requests and inspect CAS/state results; observe expiry metadata separately.
 
-## 35. Vận hành: log và metrics đúng tầng
+## 35. Operations: Layer-Appropriate Logs and Metrics
 
-| Tín hiệu | Mục đích |
+| Signal | Purpose |
 | --- | --- |
-| Tỷ lệ session-not-found/expired | Phát hiện chính sách hết hạn bất thường |
-| Số lượt revoke/logout | Đo hành vi và xác minh invalidation |
-| Rate limit/OTP attempts | Phát hiện brute-force và lỗi kênh gửi |
-| CAS conflict | Quan sát cập nhật cạnh tranh trên session/OTP |
-| KV timeout/ambiguous mutation | Phân biệt outage với expired |
-| Lưu lượng TOUCH/GET-AND-TOUCH | Tránh renew quá thường xuyên |
-| Expiry metadata mẫu trong test/staging | Xác minh `maxTTL` và mapping |
-| Query/index latency | Đo danh sách dữ liệu tạm theo SQL++ |
-| Số export jobs đang RUNNING quá hạn | Phát hiện workflow cần recovery, không chỉ cleanup |
-| Idempotency duplicate prevented | Bảo đảm retry không tạo side effect lặp |
+| Session not-found/expired rate | Detect abnormal expiration policies |
+| Revoke/logout count | Measure behavior and verify invalidation |
+| Rate limit / OTP attempts | Detect brute force and delivery issues |
+| CAS conflicts | Observe concurrent updates on sessions/OTPs |
+| KV timeouts / ambiguous mutations | Distinguish outages from expirations |
+| TOUCH / GET-AND-TOUCH volume | Prevent overly frequent renewals |
+| Sampled expiry metadata in test/staging | Verify `maxTTL` and mapping |
+| Query/index latency | Monitor SQL++ temporary data listings |
+| Overdue RUNNING export jobs | Detect workflows needing recovery, not just cleanup |
+| Idempotency duplicates prevented | Confirm retries do not repeat side effects |
 
-Không log raw session token, OTP, reset token, secret HMAC, mật khẩu hoặc toàn bộ document auth. Có thể log correlation ID đã ẩn danh, collection, loại thao tác và trạng thái lỗi theo chính sách bảo mật.
+Never log raw session tokens, OTPs, reset tokens, HMAC secrets, passwords, or full auth documents. Log anonymized correlation IDs, collection names, operation types, and error states compliant with security policies.
 
-## 36. Các lỗi thường gặp
+## 36. Common Mistakes
 
-| Dấu hiệu | Nguyên nhân khả dĩ | Cách khắc phục |
+| Symptom | Likely Cause | Fix |
 | --- | --- | --- |
-| Session kéo dài vượt 8 giờ | Renew idle TTL không xét hard deadline | Tính `min(idleDeadline, hardDeadline)` |
-| Session bị revoke vẫn được chấp nhận | Cache cũ hoặc getAndTouch trước khi validate | Kiểm tra revoked và invalidation |
-| OTP sống lâu hơn 5 phút | Update/retry áp lại relative TTL | Fixed `Instant` hoặc preserve expiry |
-| OTP được dùng hai lần | Check-then-use không có CAS | State transition có CAS, success sau mutation |
-| Nhập sai không giảm counter đáng tin cậy | Concurrent updates lost | CAS/retry giới hạn |
-| OTP bị brute force | Không giới hạn attempts/rate | Rate limiting và challenge lifecycle |
-| Mã OTP lộ qua logs | Log/raw storage thiếu bảo vệ | HMAC/pepper, không log secret |
-| Cart mất sớm | Server maxTTL ngắn hơn app TTL | Kiểm tra policy collection |
-| Export job biến mất khi đang chạy | TTL bắt đầu quá sớm | Tách job state và result TTL |
-| Idempotency mất trước cửa sổ retry | TTL quá ngắn | Chọn retention theo contract |
-| Reservation hết hạn nhưng inventory chưa giải phóng | Dùng TTL như scheduler | Job/event transition riêng |
-| SDK path làm sai expiry entity | SDK không đọc `@Document` | Truyền expiry/preserve rõ ràng |
-| SQL++ không thấy nhưng KV có | Index/consistency/keyspace | Kiểm tra KV theo key và query plan |
-| Timeout bị báo thành expired | Phân loại exception sai | Tách not-found, timeout và CAS |
-| Reactive write không chạy | Publisher chưa subscribe | Kiểm tra signal/subscription |
-| Expired nhưng disk chưa giảm | Expiry logic khác purge vật lý | Dùng metrics server đúng tầng |
+| Session lasts past 8 hours | Renewing idle TTL without hard deadline | Compute `min(idleDeadline, hardDeadline)` |
+| Revoked session still accepted | Stale cache or `getAndTouch` before validation | Check `revoked` and invalidate cache |
+| OTP lives past 5 minutes | Update/retry reapplies relative TTL | Fixed `Instant` or preserve expiry |
+| OTP accepted twice | Check-then-use without CAS | CAS state transition; succeed only after mutation |
+| Wrong attempts fail to decrement counter reliably | Concurrent updates lost | CAS with bounded retries |
+| OTP brute-forced | Missing attempt/rate limits | Rate limiting and challenge lifecycle |
+| OTP leaked in logs | Unprotected logging/raw storage | HMAC/pepper, never log secrets |
+| Cart disappears early | Server `maxTTL` shorter than app TTL | Check collection policy |
+| Export job vanishes mid-run | TTL started too early | Separate job state and result TTL |
+| Idempotency lost before retry window ends | TTL too short | Set retention per contract |
+| Reservation expired yet inventory unreleased | Treating TTL as a scheduler | Dedicated job/event transitions |
+| SDK path corrupts entity expiry | SDK does not read `@Document` | Pass expiry/preserve explicitly |
+| SQL++ misses doc yet KV has it | Index/consistency/keyspace | Check KV by key and query plan |
+| Timeout reported as expired | Misclassified exception | Separate not-found, timeout, and CAS |
+| Reactive write never runs | Publisher unsubscribed | Check signals/subscriptions |
+| Expired yet disk hasn't dropped | Logical expiry differs from physical purge | Check layer-appropriate server metrics |
 
-## 37. Bài tập tình huống tổng hợp
+## 37. Comprehensive Scenario Exercise
 
-Một hệ thống checkout có:
+A checkout system has:
 
 ~~~text
 commerce.auth.sessions
@@ -1181,65 +1181,64 @@ commerce.processing.export_jobs
 commerce.processing.temporary_results
 ~~~
 
-Yêu cầu:
+Requirements:
 
-- Session: idle 20 phút; tối đa 8 giờ; có logout và revoke-all.
-- OTP login step-up: 5 phút từ phát hành; tối đa năm lượt thử; chỉ thành công một lần.
-- Cart: 30 phút từ lần sửa cuối, không renew khi chỉ xem.
-- Reservation: giữ hàng đến deadline 10 phút; phải giải phóng giữ chỗ nếu timeout.
-- Export result: có thể tải trong 24 giờ sau khi job thành công.
-- Idempotency key: phải bao phủ ít nhất thời gian gateway/client được phép retry.
-- Collection sessions đang có `maxTTL` 10 phút; collection exports có `maxTTL` 2 giờ.
-- Ứng dụng có repository, SDK trực tiếp và reactive endpoint.
+- Session: 20-minute idle; max 8 hours; supports logout and revoke-all.
+- Login step-up OTP: 5 minutes from issuance; max five attempts; succeeds once only.
+- Cart: 30 minutes from latest edit, never renewed on view-only.
+- Reservation: holds inventory until a 10-minute deadline; must release hold on timeout.
+- Export result: downloadable for 24 hours after job succeeds.
+- Idempotency key: must cover at least the gateway/client permitted retry window.
+- Collection `sessions` currently has a 10-minute `maxTTL`; collection `exports` has a 2-hour `maxTTL`.
+- Application uses repositories, direct SDK, and reactive endpoints.
 
-**Câu hỏi thực hành:**
+**Practice Questions:**
 
-1. Vì sao cấu hình `maxTTL` của session và export mâu thuẫn yêu cầu?
-2. Viết công thức tính deadline session khi thời gian phát hành 09:00 và hoạt động cuối lúc 16:50.
-3. Vì sao không dùng `getAndTouch` để đọc OTP hoặc session revoked?
-4. Thiết kế một lệnh cấp OTP với `expiry(Instant)` và challenge ID ổn định.
-5. Khi tăng lượt thử sai, phải preserve expiry hay refresh TTL? Vì sao?
-6. Hai yêu cầu dùng cùng OTP đồng thời cần CAS/state transition thế nào?
-7. Vì sao một OTP được lưu dưới dạng hash đơn giản không secret vẫn có thể bị dò offline?
-8. Tại sao không cho export job RUNNING và result DOWNLOADABLE cùng TTL từ lúc tạo job?
-9. Vì sao TTL của idempotency key phải căn cứ vào cửa sổ retry?
-10. Nếu reservation document hết hạn trước khi scheduler chạy, lấy dữ liệu nào để giải phóng tồn kho?
-11. Xử lý `AmbiguousTimeoutException` khi phát mã để tránh tạo hai challenge như thế nào?
-12. Viết ma trận integration test so sánh repository, SDK và reactive expiry behavior.
+1. Why do the session and export `maxTTL` settings conflict with requirements?
+2. Write the formula for a session deadline issued at 09:00 with last activity at 16:50.
+3. Why shouldn't `getAndTouch` be used to read an OTP or a potentially revoked session?
+4. Design an OTP issuance command with `expiry(Instant)` and a stable challenge ID.
+5. When incrementing failed attempts, should you preserve expiry or refresh TTL? Why?
+6. How do two concurrent requests using the same OTP need CAS/state transitions?
+7. Why can an OTP stored as a plain unsalted hash still be brute-forced offline?
+8. Why shouldn't a RUNNING export job and DOWNLOADABLE result share the same TTL starting at job creation?
+9. Why must idempotency key TTL be based on the retry window?
+10. If a reservation document expires before the scheduler runs, where does the scheduler get data to release inventory?
+11. How do you handle `AmbiguousTimeoutException` when issuing a code to avoid creating two challenges?
+12. Write an integration test matrix comparing repository, SDK, and reactive expiry behavior.
 
-**Định hướng lời giải:** session cần idle + absolute deadline và thu hồi; OTP cần fixed deadline, giới hạn lượt thử, MAC được bảo vệ và CAS tiêu thụ một lần; dữ liệu tạm phải phân loại theo workflow; TTL là cleanup, còn side effect phải do state machine/scheduler idempotent xử lý. Server maxTTL và đường ghi thực tế quyết định expiry metadata.
+**Guided Solutions:** sessions need idle + absolute deadlines plus revocation; OTPs need fixed deadlines, attempt caps, protected MACs, and CAS one-time consumption; temporary data must be classified by workflow stage; TTL is cleanup while side effects belong to an idempotent state machine/scheduler. Server `maxTTL` and the real write path govern expiry metadata.
 
-## 38. Checklist trước production
+## 38. Pre-Production Checklist
 
-- [ ] Đã phân loại session, OTP, token, cart, reservation, job và idempotency theo retention thực.
-- [ ] Session ID/token có entropy cao và được truyền/lưu an toàn.
-- [ ] Session có idle TTL, absolute deadline và cơ chế logout/revoke.
-- [ ] Không renew session revoked hoặc đã qua hard deadline.
-- [ ] Không tự dùng GET-AND-TOUCH cho mọi thao tác xác thực.
-- [ ] OTP có challenge ID riêng, subject/purpose, deadline cố định và one-time state.
-- [ ] Không lưu/log OTP thô; cơ chế MAC/hash và secret phù hợp threat model.
-- [ ] Rate limit, giới hạn lượt thử, chống phát mã trùng được thiết kế riêng.
-- [ ] OTP update dùng preserve expiry và CAS khi cần.
-- [ ] Retry không gia hạn deadline hoặc tạo tác động ngoài nhiều lần.
-- [ ] Có idempotency và xử lý ambiguous timeout.
-- [ ] Không dùng TTL để thực thi scheduler/hủy reservation tức thời.
-- [ ] Export job state và temporary result có policy TTL khác nếu cần.
-- [ ] Idempotency retention đủ dài so với cửa sổ retry.
-- [ ] `maxTTL` bucket/collection tương thích với yêu cầu nghiệp vụ.
-- [ ] Entity mapping, repository, template, SDK và SQL++ tuân cùng chính sách.
-- [ ] CAS/`@Version` kiểm soát concurrency, không bị hiểu nhầm là TTL.
-- [ ] Cache session không bỏ qua revoke/hard deadline.
-- [ ] Reactive publisher được subscribe và retry đúng ngữ nghĩa.
-- [ ] Có unit test `Clock.fixed` và integration test metadata expiry.
-- [ ] Đã test document expired giữa GET/REPLACE và concurrent one-time use.
-- [ ] Monitoring phân biệt not-found, timeout, CAS mismatch và query lag.
-- [ ] Không coi TTL là cam kết xóa vật lý tức thì khỏi backup/replica.
+- [ ] Classified sessions, OTPs, tokens, carts, reservations, jobs, and idempotency keys by real retention.
+- [ ] Session IDs/tokens have high entropy and are transmitted/stored securely.
+- [ ] Sessions enforce idle TTL, absolute deadline, and logout/revoke mechanisms.
+- [ ] Revoked or past-deadline sessions are never renewed.
+- [ ] `getAndTouch` is not used blindly across all auth operations.
+- [ ] OTPs have unique challenge IDs, subject/purpose, fixed deadlines, and one-time state.
+- [ ] Raw OTPs are never stored or logged; MAC/hashing and secrets match the threat model.
+- [ ] Rate limiting, attempt caps, and duplicate-issuance prevention are designed explicitly.
+- [ ] OTP updates preserve expiry and use CAS where needed.
+- [ ] Retries never extend deadlines or repeat external side effects.
+- [ ] Idempotency and ambiguous-timeout handling are implemented.
+- [ ] TTL is not relied upon as an immediate reservation-cancellation scheduler.
+- [ ] Export job state and temporary results have separate TTL policies where needed.
+- [ ] Idempotency retention spans the full retry window.
+- [ ] Bucket/collection `maxTTL` aligns with business requirements.
+- [ ] Entity mapping, repositories, templates, SDK, and SQL++ follow one unified policy.
+- [ ] CAS/`@Version` controls concurrency without being mistaken for TTL.
+- [ ] Session caches do not bypass revocation or hard deadlines.
+- [ ] Reactive publishers are subscribed and retried with proper semantics.
+- [ ] Unit tests use `Clock.fixed` and integration tests inspect expiry metadata.
+- [ ] Tested expiration between GET/REPLACE and concurrent one-time consumption.
+- [ ] Monitoring distinguishes not-found, timeout, CAS mismatch, and query lag.
+- [ ] TTL is not treated as an immediate physical erasure guarantee from backups/replicas.
 
-## 39. Tổng kết
+## 39. Summary
 
-Thiết kế session, mã xác thực và dữ liệu tạm với Couchbase đòi hỏi **chính sách vòng đời khác nhau**. Session cần sliding idle TTL nhưng phải chịu hard deadline và revocation; OTP phải có thời hạn cố định, bảo vệ bí mật, giới hạn lượt thử và trạng thái tiêu thụ một lần được cập nhật có điều kiện; dữ liệu tạm cần TTL gắn với đúng **giai đoạn công việc**, không thay thế scheduler và idempotency.
+Designing sessions, verification codes, and temporary data with Couchbase requires **distinct lifecycle policies**. Sessions need sliding idle TTLs bounded by hard deadlines and revocation; OTPs need fixed deadlines, secret protection, attempt caps, and conditionally updated one-time consumption state; temporary data needs TTLs tied to the right **workflow stage**, never replacing schedulers or idempotency.
 
-Spring Data Couchbase cung cấp document mapping, repository và `CouchbaseTemplate`; Couchbase Java SDK cho phép chỉ định `Duration`, `Instant`, `preserveExpiry` và CAS phù hợp. Các đường ghi này không tự có semantics đồng nhất nếu ứng dụng không thống nhất policy, và tất cả còn chịu `maxTTL` server.
+Spring Data Couchbase provides document mapping, repositories, and `CouchbaseTemplate`; the Couchbase Java SDK lets you specify `Duration`, `Instant`, `preserveExpiry`, and CAS. These write paths do not automatically share uniform semantics unless the application standardizes policy, and all remain subject to server `maxTTL`.
 
-Khi giữ rõ nguồn sự thật của deadline, kiểm tra trạng thái ở điểm quyết định, đọc expiry metadata sau mutation và kiểm thử concurrency/retry, hệ thống có thể sử dụng TTL để dọn dữ liệu hiệu quả mà vẫn bảo vệ tính đúng đắn và an toàn của phiên đăng nhập, mã xác thực và dữ liệu tạm.
-
+By keeping deadline ownership clear, checking state at the decision point, reading expiry metadata after mutations, and testing concurrency and retries, systems can use TTL for efficient cleanup while protecting the correctness and security of sessions, verification codes, and temporary data.

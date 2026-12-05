@@ -1,25 +1,25 @@
-# Kafka `ProducerRecord` trong Spring Modulith
+# Kafka `ProducerRecord` in Spring Modulith
 
-Khi một application event cần được gửi tới Kafka, lớp tích hợp phải chuyển sự kiện nghiệp vụ thành một Kafka record có đủ thông tin để broker định tuyến và consumer hiểu được. Trong Kafka Java Client, `ProducerRecord<K, V>` là đối tượng mô tả message sắp gửi: topic, partition tùy chọn, timestamp tùy chọn, key, value và headers.
+When an application event needs to be sent to Kafka, the integration layer must convert the business event into a Kafka record containing enough information for the broker to route it and for consumers to understand it. In the Kafka Java Client, `ProducerRecord<K, V>` is the object that describes the message to be sent: topic, optional partition, optional timestamp, key, value, and headers.
 
-Trong kiến trúc Spring Modulith, module nghiệp vụ nên phát application event theo ngôn ngữ nghiệp vụ. Một adapter ở ranh giới tích hợp mới quyết định cách ánh xạ event thành `ProducerRecord`. Nhờ đó, module phát sự kiện không phải phụ thuộc Kafka client, tên topic, serializer hoặc cấu hình partition.
+In a Spring Modulith architecture, business modules should publish application events using domain language. An adapter at the integration boundary then decides how to map the event into a `ProducerRecord`. As a result, the event-publishing module does not depend on the Kafka client, topic names, serializers, or partition configuration.
 
-## 1. `ProducerRecord` là gì?
+## 1. What Is a `ProducerRecord`?
 
-`ProducerRecord<K, V>` thuộc Kafka Java Client (`org.apache.kafka.clients.producer`). Đây là một class mô tả một bản ghi mà producer gửi tới Kafka. Chữ *record* ở đây có nghĩa là bản ghi message của Kafka; nó không đồng nghĩa với Java `record` declaration.
+`ProducerRecord<K, V>` belongs to the Kafka Java Client (`org.apache.kafka.clients.producer`). It is a class describing a record that a producer sends to Kafka. The word *record* here refers to a Kafka message record; it is not synonymous with a Java `record` declaration.
 
-Một producer record có các thành phần chính:
+A producer record has the following main components:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 |---|---|
-| `topic` | Topic nhận message; đây là thông tin bắt buộc |
-| `partition` | Partition đích; có thể bỏ trống để producer partitioner lựa chọn |
-| `timestamp` | Thời điểm gắn với record; có thể để producer tự gán |
-| `key` | Khóa định danh hoặc phân vùng message; có thể null |
-| `value` | Nội dung message; có thể null trong trường hợp tombstone hoặc message không có payload |
-| `headers` | Metadata dạng key và byte value gắn với message |
+| `topic` | Destination topic for the message; this is required |
+| `partition` | Target partition; can be left unset so the producer partitioner selects it |
+| `timestamp` | Timestamp associated with the record; can be assigned automatically by the producer |
+| `key` | Key for identifying or partitioning the message; may be null |
+| `value` | Message body; may be null in the case of a tombstone or a payload-less message |
+| `headers` | Key and byte-value metadata attached to the message |
 
-Luồng cơ bản:
+Basic flow:
 
 ```mermaid
 flowchart TD
@@ -32,60 +32,60 @@ flowchart TD
     G --> H[Consumer]
 ```
 
-`ProducerRecord` là mô tả đầu vào cho producer. Nó không tự gửi message, không tự bảo đảm message đã được broker lưu và cũng không định nghĩa toàn bộ hợp đồng nghiệp vụ của event.
+`ProducerRecord` is an input descriptor for the producer. It does not send the message by itself, does not guarantee the message has been persisted by the broker, and does not define the entire business contract of the event.
 
-## 2. Tạo một producer record
+## 2. Creating a Producer Record
 
-Có thể tạo record với topic và value:
+You can create a record with a topic and value:
 
 ```java
 ProducerRecord<String, String> record =
     new ProducerRecord<>("orders", "order completed");
 ```
 
-Hoặc cung cấp key và value:
+Or provide a key and value:
 
 ```java
 ProducerRecord<String, String> record =
     new ProducerRecord<>("orders", "order-1042", "completed");
 ```
 
-Khi cần kiểm soát partition và timestamp, có thể dùng constructor đầy đủ hơn:
+When you need control over partition and timestamp, you can use a fuller constructor:
 
 ```java
 ProducerRecord<String, String> record =
     new ProducerRecord<>(
         "orders",
-        null,                   // để partitioner chọn partition
+        null,                   // let the partitioner choose the partition
         System.currentTimeMillis(),
         "order-1042",
         "completed"
     );
 ```
 
-Các ví dụ trên dùng `String` cho dễ đọc. Trong ứng dụng thực tế, kiểu key/value phải khớp với serializer được cấu hình cho producer. Chỉ định partition là một quyết định vận hành có ảnh hưởng tới ordering và phân tải; không nên điền partition cố định nếu chưa có lý do rõ ràng.
+The examples above use `String` for readability. In a real application, the key and value types must match the serializers configured for the producer. Specifying a partition is an operational decision that affects ordering and load distribution; do not hardcode a fixed partition without a clear reason.
 
-## 3. Chọn topic
+## 3. Choosing the Topic
 
-Topic xác định luồng dữ liệu logic mà message sẽ đi vào. Với event tích hợp, topic nên được ánh xạ từ event type hoặc target logic bằng cấu hình tập trung.
+The topic defines the logical data stream into which the message flows. For integration events, the topic should be mapped from the event type or logical target via centralized configuration.
 
-Ví dụ:
+Example:
 
-| Event type | Target logic | Topic minh họa |
+| Event type | Logical target | Illustrative topic |
 |---|---|---|
 | `order.completed` | `orders` | `orders.events` |
 | `payment.authorized` | `payments` | `payments.events` |
 | `shipment.dispatched` | `shipping` | `shipping.events` |
 
-Tên topic trong bảng là ví dụ; ứng dụng cần thống nhất naming convention với nền tảng Kafka. Không ghép tên topic trực tiếp từ dữ liệu không tin cậy trong payload. Nếu cần định tuyến động, hãy dùng một registry cấu hình đã được quản trị và kiểm tra event type được phép gửi tới target nào.
+The topic names in the table are examples; the application must align its naming convention with the Kafka platform. Never construct topic names directly from untrusted data in the payload. If dynamic routing is needed, use a governed configuration registry and validate which event types are permitted to be sent to which targets.
 
-Với Spring Modulith, `@Externalized` có thể khai báo event nào được externalize và target logic tương ứng. Target logic cần được ánh xạ sang topic vật lý bởi integration adapter hoặc cấu hình transport. Không mặc định chuỗi trong annotation luôn là tên topic Kafka ở mọi môi trường.
+With Spring Modulith, `@Externalized` can declare which events are externalized and their corresponding logical targets. The logical target must be mapped to a physical topic by the integration adapter or transport configuration. Do not assume the string inside the annotation is always the Kafka topic name in every environment.
 
-## 4. Key và lựa chọn partition
+## 4. Keys and Partition Selection
 
-Key là byte sequence sau khi serialize, được dùng bởi partitioner để quyết định record đi vào partition nào khi partition chưa được chỉ định rõ. Với partitioner mặc định, key ổn định thường giúp các record có cùng key được đưa vào cùng partition, nhờ đó consumer có thể quan sát thứ tự của chúng trong partition đó.
+The key is a byte sequence after serialization, used by the partitioner to decide which partition a record goes to when no partition is explicitly specified. With the default partitioner, a stable key generally ensures records with the same key go to the same partition, allowing consumers to observe their order within that partition.
 
-Ví dụ dùng aggregate ID làm key:
+Example using an aggregate ID as the key:
 
 ```java
 ProducerRecord<String, byte[]> record = new ProducerRecord<>(
@@ -95,32 +95,32 @@ ProducerRecord<String, byte[]> record = new ProducerRecord<>(
 );
 ```
 
-Chọn key theo aggregate thường hữu ích khi các event của cùng một đơn hàng cần được xử lý theo thứ tự. Một số lựa chọn khác:
+Choosing an aggregate-based key is typically useful when events for the same order must be processed in order. Other options include:
 
-- `orderId`: giữ các event của cùng đơn hàng trong cùng partition.
-- `customerId`: gom sự kiện theo khách hàng nếu nghiệp vụ cần ordering theo khách hàng.
-- `tenantId`: gom sự kiện theo tenant, nhưng tenant có lưu lượng lớn có thể tạo hot partition.
-- `null`: không có key; partitioner quyết định cách phân phối theo cấu hình và phiên bản Kafka.
+- `orderId`: keeps events for the same order in the same partition.
+- `customerId`: groups events by customer if the business requires per-customer ordering.
+- `tenantId`: groups events by tenant, though high-traffic tenants can create a hot partition.
+- `null`: no key; the partitioner determines distribution based on configuration and Kafka version.
 
-Không nên dùng một key duy nhất cho toàn bộ message vì nó có thể dồn tải vào một partition. Cũng không nên dùng random UUID mới cho mỗi message nếu mục tiêu là giữ ordering theo aggregate, vì các event của cùng aggregate có thể bị phân tán.
+Avoid using a single constant key for all messages, as it can concentrate all load onto one partition. Also avoid generating a new random UUID for every message when the goal is per-aggregate ordering, as events for the same aggregate can become scattered.
 
-Nếu ứng dụng chỉ định `partition` trực tiếp trong `ProducerRecord`, partitioner không còn quyết định partition đích cho record đó. Cần bảo đảm partition tồn tại trong topic và cấu hình không bị lỗi khi số partition thay đổi. Chỉ định partition bằng số cố định làm tăng coupling với topology Kafka và thường khó vận hành hơn dùng key.
+If the application specifies `partition` directly in `ProducerRecord`, the partitioner no longer chooses the destination partition for that record. You must ensure the partition exists in the topic and that configuration does not break when the partition count changes. Hardcoding numeric partitions increases coupling to Kafka topology and is generally harder to operate than using keys.
 
-Ordering của Kafka chỉ được đảm bảo trong phạm vi một partition. Key không tạo ra thứ tự toàn cục giữa nhiều partition hoặc giữa nhiều topic. Nếu nghiệp vụ yêu cầu thứ tự theo aggregate, producer và consumer cần dùng cùng quy ước key và xử lý offset/processing phù hợp.
+Kafka ordering is only guaranteed within a single partition. Keys do not create global ordering across multiple partitions or multiple topics. If business logic requires per-aggregate ordering, producers and consumers must share the same key convention and handle offsets/processing appropriately.
 
 ## 5. Timestamp
 
-Timestamp trong `ProducerRecord` là thời điểm gắn với record. Nếu không chỉ định, producer có thể gán timestamp khi gửi. Cách broker lưu và diễn giải timestamp phụ thuộc cấu hình topic/broker, đặc biệt loại timestamp được dùng như thời điểm do producer tạo (`CreateTime`) hay thời điểm broker nhận (`LogAppendTime`).
+The timestamp in `ProducerRecord` is the time associated with the record. If unspecified, the producer can assign a timestamp at send time. How the broker stores and interprets timestamps depends on topic/broker configuration, especially the configured timestamp type such as producer creation time (`CreateTime`) or broker append time (`LogAppendTime`).
 
-Với event nghiệp vụ, `occurredAt` trong payload thể hiện thời điểm nghiệp vụ xảy ra. Timestamp Kafka phục vụ semantics của record và vận hành broker. Hai giá trị này có thể khác nhau: event được tạo lúc 10:00 nhưng worker gửi lại lúc 10:05. Khi cần đo độ trễ hoặc audit, nên giữ `occurredAt` trong event contract và hiểu rõ timestamp broker đang đại diện cho điều gì.
+For business events, `occurredAt` in the payload represents when the business event happened. The Kafka timestamp serves record semantics and broker operations. These two values can differ: an event might be created at 10:00, while a worker retries sending it at 10:05. When measuring latency or auditing, keep `occurredAt` in the event contract and be clear about what the broker timestamp represents.
 
-Không dùng timestamp làm event ID hoặc khóa chống trùng. Nhiều event có thể có cùng millisecond timestamp; clock của các máy cũng có thể lệch nhau.
+Do not use timestamps as event IDs or deduplication keys. Multiple events can share the same millisecond timestamp, and machine clocks can drift.
 
-## 6. Headers và metadata
+## 6. Headers and Metadata
 
-Headers cho phép gắn metadata mà không cần nhồi mọi thông tin vào payload. Mỗi header có key và value dạng byte array; cùng một header key có thể xuất hiện nhiều lần. Producer và consumer phải thống nhất tên header, encoding và cách xử lý header lặp.
+Headers allow attaching metadata without stuffing everything into the payload. Each header has a key and a byte-array value; the same header key can appear multiple times. Producers and consumers must agree on header names, encoding, and how duplicate headers are handled.
 
-Ví dụ:
+Example:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -137,49 +137,49 @@ record.headers().add(new RecordHeader(
 ));
 ```
 
-Các header thường hữu ích:
+Commonly useful headers:
 
-| Header | Mục đích |
+| Header | Purpose |
 |---|---|
-| `event-id` | Nhận diện event qua retry và deduplication |
-| `event-type` | Chọn handler hoặc DTO tương ứng |
-| `schema-version` | Chọn schema/mapper để deserialize |
-| `content-type` | Mô tả định dạng payload, ví dụ JSON hoặc Avro |
-| `correlation-id` | Liên kết các bước xử lý cùng một luồng nghiệp vụ |
-| `traceparent` | Truyền trace context theo chuẩn tracing được hỗ trợ |
-| `tenant-id` | Định tuyến hoặc áp dụng tenant scope nếu hợp đồng cho phép |
+| `event-id` | Identifies an event across retries and deduplication |
+| `event-type` | Selects the corresponding handler or DTO |
+| `schema-version` | Selects the schema/mapper for deserialization |
+| `content-type` | Describes payload format, e.g., JSON or Avro |
+| `correlation-id` | Links processing steps within the same business flow |
+| `traceparent` | Propagates trace context according to supported tracing standards |
+| `tenant-id` | Routes or applies tenant scope if permitted by the contract |
 
-Header là metadata vận chuyển, không tự xác thực danh tính hoặc quyền truy cập. Consumer không nên tin `tenant-id`, `producer` hay `event-type` chỉ vì chúng nằm trong header. Producer phải có quyền publish và consumer phải xác thực nguồn, kiểm tra hợp đồng cùng tenant scope.
+Headers are transport metadata and do not authenticate identity or access rights by themselves. Consumers should not trust `tenant-id`, `producer`, or `event-type` solely because they appear in headers. Producers must be authorized to publish, and consumers must verify the source, validate the contract, and enforce tenant scope.
 
-Không đưa access token, password, secret hoặc payload lớn vào headers. Metadata nhạy cảm có thể bị lộ qua broker tooling, logs và tracing. Chỉ truyền dữ liệu cần thiết và bảo vệ broker bằng TLS/ACL.
+Do not put access tokens, passwords, secrets, or large payloads into headers. Sensitive metadata can be exposed via broker tooling, logs, and tracing. Only transmit necessary data and protect the broker with TLS/ACLs.
 
-## 7. Serializer cho key và value
+## 7. Key and Value Serializers
 
-Kafka producer gửi bytes. `ProducerRecord<K, V>` có kiểu generic, nhưng key và value phải được serializer chuyển thành byte array trước khi ghi lên broker.
+The Kafka producer sends bytes. `ProducerRecord<K, V>` has generic types, but the key and value must be converted into byte arrays by serializers before being written to the broker.
 
-Producer thường cấu hình hai serializer riêng:
+Producers typically configure two separate serializers:
 
-- `key.serializer`: chuyển key thành bytes.
-- `value.serializer`: chuyển payload thành bytes.
+- `key.serializer`: converts the key into bytes.
+- `value.serializer`: converts the payload into bytes.
 
-Ví dụ cấu hình dạng properties:
+Example properties configuration:
 
 ```properties
 key.serializer=org.apache.kafka.common.serialization.StringSerializer
 value.serializer=org.apache.kafka.common.serialization.ByteArraySerializer
 ```
 
-Với JSON, ứng dụng có thể serialize DTO thành `byte[]` bằng Jackson trước khi tạo record, hoặc dùng serializer JSON phù hợp với Spring Kafka và cấu hình hiện tại. Nếu dùng Schema Registry với Avro/Protobuf, producer và consumer cần thống nhất schema subject, version và compatibility policy.
+With JSON, the application can serialize a DTO to `byte[]` using Jackson before creating the record, or use a JSON serializer compatible with Spring Kafka and the current configuration. When using a Schema Registry with Avro/Protobuf, producers and consumers must agree on schema subjects, versions, and compatibility policies.
 
-Không serialize trực tiếp JPA entity hoặc object có lazy relation. Hãy chuyển thành integration DTO ổn định, tránh proxy và dữ liệu nội bộ. Khi schema thay đổi, cần kiểm tra consumer cũ có đọc được message mới không.
+Do not serialize JPA entities or objects with lazy relations directly. Map them to stable integration DTOs, avoiding proxies and internal state. When schemas change, verify that existing consumers can still read new messages.
 
-Serialization có thể thất bại trước khi message được gửi, ví dụ do kiểu dữ liệu không được hỗ trợ hoặc payload sai schema. Lỗi serialize cần được phân biệt với lỗi broker timeout. Retry broker không sửa được payload không thể serialize.
+Serialization can fail before the message is even sent, for example due to unsupported data types or schema mismatches. Serialization errors must be distinguished from broker timeout errors. Retrying the broker will not fix an unserializable payload.
 
-## 8. Gửi `ProducerRecord` bằng `KafkaTemplate`
+## 8. Sending a `ProducerRecord` with `KafkaTemplate`
 
-Trong Spring Kafka, `KafkaTemplate` cung cấp API gửi message và có overload nhận trực tiếp `ProducerRecord`. Điều này hữu ích khi adapter cần chỉ định key, partition, timestamp hoặc headers một cách rõ ràng.
+In Spring Kafka, `KafkaTemplate` provides the message-sending API and has overloads that directly accept a `ProducerRecord`. This is helpful when the adapter needs to explicitly specify the key, partition, timestamp, or headers.
 
-Ví dụ với Spring Kafka 3.x:
+Example with Spring Kafka 3.x:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -230,15 +230,15 @@ public class OrderKafkaPublisher {
 }
 ```
 
-Ví dụ minh họa cách ánh xạ event thành record và gửi bằng `KafkaTemplate`; `OrderCompleted`, `ObjectMapper` và các import ứng dụng cần được khai báo trong project thực tế. Spring Kafka 3.x dùng `CompletableFuture` cho kết quả gửi; các phiên bản cũ có API future khác, vì vậy cần đối chiếu phiên bản dependency đang dùng.
+This example illustrates mapping an event to a record and sending it with `KafkaTemplate`; `OrderCompleted`, `ObjectMapper`, and application imports must be declared in the actual project. Spring Kafka 3.x uses `CompletableFuture` for send results; older versions have different future APIs, so check against your dependency version.
 
-Nếu không cần tùy chỉnh headers hoặc partition, các overload tiện ích như `send(topic, key, value)` có thể đủ dùng. Chúng vẫn tạo ra record ở bên dưới. Dùng `ProducerRecord` trực tiếp khi muốn thể hiện đầy đủ metadata ở ranh giới adapter.
+If you do not need custom headers or partition control, convenience overloads like `send(topic, key, value)` may suffice. They still construct a record underneath. Use `ProducerRecord` directly when you want to make all metadata explicit at the adapter boundary.
 
-## 9. Xử lý kết quả gửi bất đồng bộ
+## 9. Handling Asynchronous Send Results
 
-Lệnh gửi thường trả về future vì Kafka producer gửi bất đồng bộ. Khi hoàn tất, kết quả của Spring Kafka `SendResult` cung cấp record đã gửi và `RecordMetadata` từ broker. Metadata có thể cho biết topic, partition, offset và timestamp của record được ghi.
+Send calls typically return a future because the Kafka producer sends asynchronously. Upon completion, Spring Kafka's `SendResult` provides the sent record and `RecordMetadata` from the broker. The metadata can reveal the topic, partition, offset, and timestamp of the written record.
 
-Ví dụ:
+Example:
 
 ```java
 return kafkaTemplate.send(record)
@@ -263,154 +263,154 @@ return kafkaTemplate.send(record)
     });
 ```
 
-Không ghi log toàn bộ payload. Với lỗi gửi, cần lưu event ID, topic, attempt và nguyên nhân. Với thành công, metadata broker hữu ích cho tracing và điều tra. Không nên block thread nghiệp vụ để chờ kết quả gửi nếu kiến trúc đã thiết kế xử lý bất đồng bộ; nếu cần đồng bộ, hãy xác định timeout và tác động tới throughput.
+Do not log full payloads. On send failures, record the event ID, topic, attempt, and cause. On success, broker metadata is valuable for tracing and investigation. Avoid blocking business threads waiting for send results if your architecture is designed for asynchronous processing; if synchronous behavior is required, define timeouts and evaluate the impact on throughput.
 
-Một future hoàn tất thành công thể hiện producer nhận được kết quả theo acknowledgement policy đã cấu hình. Ý nghĩa durability phụ thuộc `acks`, replication, ISR và cấu hình broker. `acks=0`, `acks=1` và `acks=all` có mức xác nhận khác nhau. Hãy chọn policy theo yêu cầu mất dữ liệu, độ trễ và khả năng chịu lỗi.
+A successfully completed future indicates the producer received a result according to the configured acknowledgment policy. Durability guarantees depend on `acks`, replication, ISR, and broker configuration. `acks=0`, `acks=1`, and `acks=all` provide different acknowledgment levels. Choose the policy based on data-loss tolerance, latency, and fault-tolerance requirements.
 
-## 10. Retry, idempotence và producer reliability
+## 10. Retries, Idempotence, and Producer Reliability
 
-Kafka producer có cấu hình retry và idempotence để xử lý lỗi gửi trong phạm vi producer session. `enable.idempotence` giúp Kafka loại bỏ duplicate do producer retry theo cơ chế hỗ trợ của broker. Nó không làm cho toàn bộ luồng database → application event → Kafka → consumer trở thành exactly-once.
+The Kafka producer offers retry and idempotence settings to handle send failures within a producer session. `enable.idempotence` enables Kafka to deduplicate producer retries according to broker-supported mechanisms. It does not make the entire database → application event → Kafka → consumer pipeline exactly-once.
 
-Các cấu hình cần hiểu cùng nhau:
+Settings to understand together:
 
-- `acks`: mức xác nhận broker cần trả về trước khi send được coi là thành công.
-- `retries`: số lần producer thử lại khi gặp lỗi có thể retry; hành vi cụ thể phụ thuộc version và cấu hình liên quan.
-- `enable.idempotence`: hỗ trợ tránh duplicate do retry của producer trong phạm vi semantics Kafka cung cấp.
-- `delivery.timeout.ms`: giới hạn thời gian producer cố gắng hoàn tất gửi.
-- `request.timeout.ms`: thời gian chờ phản hồi cho một request.
-- `max.in.flight.requests.per.connection`: số request chưa hoàn tất trên một connection; cần cấu hình tương thích khi quan tâm ordering và idempotence.
+- `acks`: acknowledgment level the broker must return before the send is considered successful.
+- `retries`: number of times the producer retries on retriable errors; exact behavior depends on version and related settings.
+- `enable.idempotence`: helps prevent duplicates from producer retries within the semantics Kafka provides.
+- `delivery.timeout.ms`: upper time limit the producer spends attempting to complete a send.
+- `request.timeout.ms`: time to wait for a response to a single request.
+- `max.in.flight.requests.per.connection`: number of unacknowledged requests per connection; must be configured compatibly when ordering and idempotence matter.
 
-Với Kafka client hiện đại, idempotence có thể được bật mặc định trong nhiều cấu hình, nhưng ứng dụng nên xác minh behavior theo phiên bản và cấu hình thực tế. Không sao chép properties từ một hướng dẫn cũ mà không kiểm tra tương thích.
+In modern Kafka clients, idempotence may be enabled by default in many configurations, but the application should verify behavior against its actual version and settings. Do not copy properties from an old guide without checking compatibility.
 
-Ở cấp ứng dụng, có thể vẫn gửi trùng nếu broker đã nhận record nhưng ứng dụng bị dừng trước khi ghi nhận publication hoàn tất. Nếu Spring Modulith Event Publication Registry hoặc worker phục hồi gửi lại event, cùng event ID có thể xuất hiện lần nữa. Consumer cần idempotency theo event ID để tránh lặp tác động nghiệp vụ.
+At the application level, duplicates can still occur if the broker received the record but the application stopped before recording publication completion. If the Spring Modulith Event Publication Registry or a recovery worker resends the event, the same event ID can appear again. Consumers need idempotency keyed by event ID to avoid repeating business effects.
 
-## 11. Gắn `ProducerRecord` với Spring Modulith
+## 11. Integrating `ProducerRecord` with Spring Modulith
 
-Spring Modulith tổ chức giao tiếp giữa module thông qua application event và Event Publication Registry. Một event được externalize có thể được chuyển tới adapter Kafka; adapter chịu trách nhiệm chuyển event thành message và gửi đi.
+Spring Modulith organizes inter-module communication through application events and the Event Publication Registry. An externalized event can be passed to a Kafka adapter; the adapter is responsible for converting the event into a message and sending it.
 
-Luồng trách nhiệm điển hình:
+Typical flow of responsibilities:
 
-1. Module nghiệp vụ phát event như `OrderCompleted`.
-2. Event Publication Registry ghi nhận publication theo cấu hình persistence.
-3. Externalization integration hoặc adapter chọn event cần gửi ra ngoài.
-4. Adapter ánh xạ event type/target sang topic.
-5. Adapter tạo `ProducerRecord` với key, value, timestamp và headers.
-6. `KafkaTemplate` hoặc Kafka producer gửi record.
-7. Kết quả gửi được phản ánh vào vòng đời publication theo integration đang dùng.
+1. A business module publishes an event such as `OrderCompleted`.
+2. The Event Publication Registry records the publication according to its persistence configuration.
+3. The externalization integration or adapter selects events to send externally.
+4. The adapter maps the event type/target to a topic.
+5. The adapter constructs a `ProducerRecord` with key, value, timestamp, and headers.
+6. `KafkaTemplate` or a Kafka producer sends the record.
+7. The send outcome is reflected back into the publication lifecycle according to the integration in use.
 
-Không nhúng `ProducerRecord` vào domain event và không để module nghiệp vụ import `KafkaTemplate`. Những kiểu này thuộc hạ tầng vận chuyển. Nếu thay Kafka bằng một broker khác, event contract và module phát không nên phải thay đổi.
+Do not embed `ProducerRecord` in domain events and do not let business modules import `KafkaTemplate`. Those types belong to transport infrastructure. If Kafka were replaced with another broker, event contracts and publishing modules should not have to change.
 
-Event Publication Registry và Kafka record là hai khái niệm khác nhau. Registry theo dõi publication ở phía ứng dụng; `ProducerRecord` mô tả một message sẽ gửi tới Kafka. Registry không phải Kafka topic, còn việc tạo một `ProducerRecord` không tự động đăng ký hoặc hoàn tất publication trong Spring Modulith.
+The Event Publication Registry and a Kafka record are two distinct concepts. The registry tracks publications on the application side; `ProducerRecord` describes a message to be sent to Kafka. The registry is not a Kafka topic, and instantiating a `ProducerRecord` does not automatically register or complete a publication in Spring Modulith.
 
-Khi dùng externalization integration có sẵn, hãy dùng extension point được hỗ trợ bởi đúng phiên bản Spring Modulith/Spring Kafka. Nếu tự xây adapter, cần xác định rõ transaction boundary, acknowledgement, retry và cách báo kết quả cho publication lifecycle. Không giả định pseudocode của adapter là API framework.
+When using a built-in externalization integration, use the extension points supported by your exact Spring Modulith/Spring Kafka version. If building a custom adapter, clearly define transaction boundaries, acknowledgments, retries, and how results are reported back to the publication lifecycle. Do not assume adapter pseudocode represents framework APIs.
 
-## 12. Transaction và khoảng trống giữa database với Kafka
+## 12. Transactions and the Gap Between Database and Kafka
 
-Một database transaction và một Kafka send là hai tài nguyên khác nhau. Nếu service cập nhật database rồi gửi Kafka trực tiếp, có thể xảy ra hai tình huống:
+A database transaction and a Kafka send are two separate resources. If a service updates the database and then sends directly to Kafka, two scenarios can happen:
 
-- Database commit nhưng Kafka send thất bại: hệ thống ngoài không nhận được event.
-- Kafka nhận record nhưng database rollback hoặc publication state không được ghi nhận: hệ thống ngoài thấy event không tương ứng với trạng thái đã commit hoặc event được gửi lại.
+- Database commits, but Kafka send fails: external systems do not receive the event.
+- Kafka receives the record, but the database rolls back or publication state is not recorded: external systems observe an event that does not match committed state, or the event gets sent again.
 
-Spring Modulith Event Publication Registry giúp theo dõi publication và hỗ trợ phục hồi theo cấu hình persistence. Nó không biến một database transaction thông thường và một Kafka send độc lập thành một atomic transaction chung. Kafka transactions có semantics riêng và không tự bao trùm transaction database.
+The Spring Modulith Event Publication Registry helps track publications and supports recovery based on persistence configuration. It does not turn a standard database transaction and an independent Kafka send into a single shared atomic transaction. Kafka transactions have their own semantics and do not automatically encompass database transactions.
 
-Với yêu cầu tin cậy cao, hãy thiết kế luồng dựa trên publication persistence, retry có kiểm soát và consumer idempotent; hoặc dùng outbox/CDC phù hợp với kiến trúc. Chỉ dùng Kafka transaction khi cần atomicity giữa các thao tác Kafka trong phạm vi mà Kafka transaction hỗ trợ. Đừng gọi toàn bộ giải pháp là exactly-once nếu database hoặc external side effect nằm ngoài transaction đó.
+For high-reliability requirements, design the flow around publication persistence, controlled retries, and idempotent consumers; or use an outbox/CDC pattern suited to your architecture. Only use Kafka transactions when atomicity between Kafka operations is needed within the scope Kafka transactions support. Do not call the entire solution exactly-once if database or external side effects sit outside that transaction.
 
-## 13. Xử lý lỗi và phân loại failure
+## 13. Error Handling and Failure Classification
 
-Các lỗi khi gửi record có thể xảy ra ở nhiều giai đoạn:
+Errors when sending records can happen at several stages:
 
-| Giai đoạn | Ví dụ | Cách xử lý |
+| Stage | Example | How to Handle |
 |---|---|---|
-| Tạo payload | Mapping lỗi, dữ liệu bắt buộc thiếu | Sửa event contract hoặc mapper; không retry vô hạn |
-| Serialize key/value | Serializer không hỗ trợ kiểu dữ liệu | Sửa serializer/schema và kiểm thử fixture |
-| Resolve metadata | Topic chưa tồn tại hoặc metadata broker không sẵn sàng | Kiểm tra topic/configuration; retry lỗi tạm thời |
-| Gửi request | Timeout, network exception, broker unavailable | Retry theo policy và delivery timeout |
-| Authorization | ACL hoặc credential sai | Sửa quyền/secret, tránh retry dày đặc |
-| Broker reject | Record quá lớn hoặc quota | Sửa kích thước/ quota hoặc cách phân phối |
-| Consumer decode | Schema không tương thích | Giữ contract tương thích hoặc nâng consumer |
+| Payload creation | Mapping failure, missing required fields | Fix event contract or mapper; do not retry indefinitely |
+| Key/value serialization | Serializer does not support the data type | Fix serializer/schema and test with fixtures |
+| Metadata resolution | Topic does not exist or broker metadata unavailable | Check topic/configuration; retry transient errors |
+| Request sending | Timeout, network exception, broker unavailable | Retry according to policy and delivery timeout |
+| Authorization | Invalid ACL or credentials | Fix permissions/secrets; avoid tight retry loops |
+| Broker rejection | Record too large or quota exceeded | Adjust size/quotas or distribution strategy |
+| Consumer decoding | Incompatible schema | Maintain compatible contracts or upgrade consumers |
 
-Lỗi serialize thường có thể phát sinh ngay khi producer chuẩn bị gửi, trước khi broker lưu record. Lỗi mạng và broker tạm thời có thể retry; lỗi payload hoặc authorization cần xử lý nguyên nhân. Không bắt mọi exception rồi coi như gửi thành công, vì điều đó có thể làm publication bị đánh dấu hoàn tất trong khi message chưa được lưu.
+Serialization errors typically occur as the producer prepares to send, before the broker persists the record. Transient network and broker errors can be retried; payload or authorization errors require fixing the root cause. Never catch all exceptions and treat the send as successful, as that can mark a publication complete when the message was never stored.
 
-## 14. Kích thước record và giới hạn payload
+## 14. Record Size and Payload Limits
 
-Record gồm key, value và headers; tổng kích thước cần nằm trong giới hạn producer, broker, topic và consumer. Một payload lớn làm tăng memory pressure, network cost, thời gian replication và khả năng gặp lỗi message size.
+A record consists of key, value, and headers; total size must stay within producer, broker, topic, and consumer limits. Large payloads increase memory pressure, network cost, replication time, and the likelihood of message-size errors.
 
-Các thực hành nên dùng:
+Recommended practices:
 
-- Chỉ gửi trường consumer cần, không gửi toàn bộ entity graph.
-- Tránh nhúng file hoặc blob lớn trực tiếp trong event; lưu object ở storage và gửi reference có quyền truy cập phù hợp.
-- Thống nhất giới hạn kích thước ở producer, broker và consumer.
-- Theo dõi kích thước p95/p99 của record theo event type.
-- Kiểm tra header count và header size; không dùng headers như nơi chứa payload thứ hai.
-- Nếu cần nén, đánh giá CPU, khả năng tương thích và cấu hình compression của producer/broker.
+- Send only fields consumers need; do not send entire entity graphs.
+- Avoid embedding large files or blobs directly in events; store objects in storage and send a reference with appropriate access controls.
+- Align size limits across producers, brokers, and consumers.
+- Monitor p95/p99 record sizes by event type.
+- Check header count and header size; do not use headers as a secondary payload store.
+- If compression is needed, evaluate CPU overhead, compatibility, and producer/broker compression settings.
 
-Không tăng giới hạn message size một cách đơn lẻ ở producer. Các giới hạn liên quan ở broker và consumer cũng phải tương thích, và thay đổi có thể ảnh hưởng đến bộ nhớ cùng độ trễ của toàn cụm.
+Do not raise message size limits on the producer in isolation. Related limits on brokers and consumers must also be compatible, and changes can impact memory and latency across the entire cluster.
 
-## 15. Bảo mật record
+## 15. Record Security
 
-Kafka record có thể được lưu trên broker, replicate, giữ theo retention và xuất hiện trong tooling vận hành. Vì vậy, không đưa secret hoặc dữ liệu nhạy cảm không cần thiết vào value hay headers.
+Kafka records may be stored on brokers, replicated, kept per retention policies, and surfaced in operational tooling. Therefore, do not place secrets or unnecessary sensitive data into values or headers.
 
-- Dùng TLS cho kết nối producer-broker.
-- Cấp ACL publish tối thiểu theo topic.
-- Quản lý credential qua secret manager hoặc cơ chế cấu hình bảo mật.
-- Xác định quyền consumer theo topic và môi trường.
-- Mã hóa hoặc token hóa dữ liệu nhạy cảm khi hợp đồng yêu cầu.
-- Không ghi payload/credential vào logs hoặc exception không được kiểm soát.
-- Có retention và quy trình xử lý dữ liệu theo chính sách của tổ chức.
+- Use TLS for producer-broker connections.
+- Grant least-privilege publish ACLs per topic.
+- Manage credentials via a secret manager or secure configuration mechanism.
+- Scope consumer permissions by topic and environment.
+- Encrypt or tokenize sensitive data when required by contract.
+- Do not log payloads or credentials in logs or unhandled exceptions.
+- Establish retention and data-handling processes aligned with organizational policy.
 
-Headers cũng có thể bị đọc bởi broker tooling và tracing. Không coi header là kênh bí mật. Với tenant routing, tenant ID chỉ là metadata; consumer vẫn cần xác minh producer và áp dụng tenant authorization trước khi truy cập dữ liệu.
+Headers can also be read by broker tooling and tracing. Do not treat headers as a confidential channel. For tenant routing, tenant ID is only metadata; consumers must still authenticate the producer and enforce tenant authorization before accessing data.
 
-## 16. Kiểm thử producer record
+## 16. Testing Producer Records
 
-Kiểm thử adapter nên xác minh đúng từng trường của record, không chỉ xác nhận phương thức send đã được gọi.
+Adapter tests should verify every field of the record, not merely assert that a send method was called.
 
-| Trường hợp | Điều cần xác minh |
+| Case | What to Verify |
 |---|---|
-| Event hợp lệ | Topic, key và value được ánh xạ đúng |
-| Aggregate có nhiều event | Key giữ ổn định theo aggregate để hỗ trợ ordering |
-| Partition không chỉ định | Partitioner có thể chọn theo key/configuration |
-| Header metadata | Event ID, event type và schema version đúng encoding |
-| Timestamp | Thể hiện đúng thời điểm theo quy ước đã chọn |
-| Payload serialize lỗi | Không giả lập thành send success |
-| Broker timeout | Failure được ghi nhận và xử lý theo retry policy |
-| Broker xác nhận | Metadata topic/partition/offset được quan sát đúng |
-| Event gửi lại | Consumer idempotency ngăn lặp tác động nghiệp vụ |
-| Topic mapping sai | Adapter từ chối hoặc báo lỗi có thể quan sát |
+| Valid event | Topic, key, and value are mapped accurately |
+| Aggregate with multiple events | Key remains stable per aggregate to support ordering |
+| Unspecified partition | Partitioner can choose based on key/configuration |
+| Header metadata | Event ID, event type, and schema version use correct encoding |
+| Timestamp | Represents the intended time under the chosen convention |
+| Payload serialization error | Not faked as a send success |
+| Broker timeout | Failure is recorded and handled according to retry policy |
+| Broker acknowledgment | Topic/partition/offset metadata is observed accurately |
+| Resent event | Consumer idempotency prevents repeated business effects |
+| Invalid topic mapping | Adapter rejects or reports an observable error |
 
-Ở unit test, có thể mock `KafkaTemplate` và capture `ProducerRecord` để kiểm tra topic, key, partition, timestamp, value và headers. Ở integration test, dùng Kafka broker test hoặc Testcontainers để kiểm tra serializer, partitioning, acknowledgement và consumer thực tế. Mock không chứng minh được behavior partitioner hoặc broker.
+In unit tests, you can mock `KafkaTemplate` and capture the `ProducerRecord` to inspect topic, key, partition, timestamp, value, and headers. In integration tests, use an embedded test Kafka broker or Testcontainers to verify serializers, partitioning, acknowledgments, and real consumers. Mocks cannot prove partitioner or broker behavior.
 
-Khi kiểm thử async send, chờ future hoàn tất bằng cơ chế đồng bộ của test thay vì dùng `Thread.sleep` tùy ý. Test cần xác nhận cả nhánh thành công lẫn nhánh exception để tránh mất lỗi do callback không được quan sát.
+When testing asynchronous sends, await future completion using test synchronization mechanisms rather than arbitrary `Thread.sleep` calls. Tests must verify both success and exception branches so errors are not lost in unobserved callbacks.
 
-## 17. Observability và chẩn đoán
+## 17. Observability and Diagnostics
 
-Theo dõi producer ở cả mức ứng dụng và broker:
+Monitor the producer at both application and broker levels:
 
-- Số record gửi thành công/thất bại theo topic và event type.
-- Send latency và tỷ lệ timeout.
-- Retry count, record size và số lỗi serialization.
-- Phân bố message theo partition và key hot spot.
-- Số record bị broker reject do authorization hoặc size limit.
-- Publication tồn đọng ở Event Publication Registry nếu registry đang quản lý luồng gửi.
+- Count of successful/failed records sent by topic and event type.
+- Send latency and timeout rate.
+- Retry count, record size, and serialization error count.
+- Message distribution across partitions and key hot spots.
+- Count of records rejected by brokers due to authorization or size limits.
+- Backlog of incomplete publications in the Event Publication Registry if the registry manages the send flow.
 
-Khi send thành công, `RecordMetadata` cung cấp topic, partition, offset và timestamp hữu ích cho điều tra. Log nên có event ID, topic, key đã được chuẩn hóa nếu không nhạy cảm, partition, offset, attempt và correlation/trace ID. Tránh dùng event ID hoặc customer ID làm metric label không giới hạn vì cardinality cao.
+When a send succeeds, `RecordMetadata` provides topic, partition, offset, and timestamp useful for investigation. Logs should include the event ID, topic, normalized key if non-sensitive, partition, offset, attempt, and correlation/trace ID. Avoid using unbounded event IDs or customer IDs as metric labels due to high cardinality.
 
-Nếu nhiều record dồn vào một partition, xem lại key và partition count. Nếu send latency tăng, xem broker availability, replication, buffer pressure, network và acknowledgement policy. Nếu lỗi tăng ngay sau deploy, kiểm tra serializer, schema version, topic mapping và ACL.
+If many records pile onto one partition, review the key and partition count. If send latency rises, check broker availability, replication, buffer pressure, network, and acknowledgment policy. If errors spike immediately after a deployment, check serializers, schema versions, topic mappings, and ACLs.
 
-## 18. Checklist trước khi phát hành Kafka adapter
+## 18. Pre-Release Checklist for a Kafka Adapter
 
-- [ ] Module nghiệp vụ phát application event độc lập với Kafka client.
-- [ ] Adapter ánh xạ event type/target sang topic được cấu hình rõ ràng.
-- [ ] Key được chọn theo yêu cầu ordering và phân tải.
-- [ ] Không hardcode partition nếu không có lý do vận hành.
-- [ ] Timestamp và `occurredAt` có ý nghĩa được phân biệt rõ.
-- [ ] Headers có encoding, naming và semantics thống nhất.
-- [ ] Key/value serializer tương thích với consumer và schema.
-- [ ] Payload nhỏ, ổn định và không chứa dữ liệu nhạy cảm không cần thiết.
-- [ ] `acks`, idempotence, retries và delivery timeout phù hợp yêu cầu.
-- [ ] Async send result được quan sát và lỗi không bị nuốt.
-- [ ] Event Publication Registry/outbox và consumer idempotency xử lý được trường hợp gửi lại.
-- [ ] Có kiểm thử record mapping và integration test với Kafka.
-- [ ] Có metric/log cho latency, failure, partition skew và publication backlog.
-- [ ] TLS, ACL và secret management được cấu hình theo môi trường.
+- [ ] Business modules publish application events independently of the Kafka client.
+- [ ] The adapter maps event types/targets to explicitly configured topics.
+- [ ] Keys are chosen based on ordering and load-distribution requirements.
+- [ ] Partitions are not hardcoded without an operational reason.
+- [ ] Timestamp and `occurredAt` have clearly distinguished meanings.
+- [ ] Headers use consistent encoding, naming, and semantics.
+- [ ] Key/value serializers are compatible with consumers and schemas.
+- [ ] Payloads are small, stable, and free of unnecessary sensitive data.
+- [ ] `acks`, idempotence, retries, and delivery timeout match requirements.
+- [ ] Asynchronous send results are observed and errors are not swallowed.
+- [ ] Event Publication Registry/outbox and consumer idempotency handle redelivery.
+- [ ] Tests cover record mapping and Kafka integration.
+- [ ] Metrics/logs cover latency, failures, partition skew, and publication backlog.
+- [ ] TLS, ACLs, and secret management are configured per environment.
 
-`ProducerRecord` là điểm chuyển tiếp giữa event contract của ứng dụng và message model của Kafka. Chọn đúng topic, key, partition, timestamp, value và headers giúp broker định tuyến và consumer xử lý đúng. Đặt việc tạo record trong adapter, kết hợp serializer tương thích, acknowledgement rõ ràng, retry có kiểm soát và idempotency ở consumer để giữ cho tích hợp Kafka đáng tin cậy mà không kéo Kafka vào module nghiệp vụ.
+`ProducerRecord` is the handoff point between the application's event contract and Kafka's message model. Choosing the right topic, key, partition, timestamp, value, and headers enables brokers to route and consumers to process messages properly. Keeping record creation inside the adapter, combined with compatible serializers, explicit acknowledgments, controlled retries, and consumer idempotency, keeps the Kafka integration reliable without pulling Kafka into business modules.

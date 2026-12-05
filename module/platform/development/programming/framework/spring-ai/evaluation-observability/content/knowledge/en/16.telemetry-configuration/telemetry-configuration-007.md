@@ -1,36 +1,36 @@
-# Xác minh một yêu cầu mẫu tạo đủ metric và trace
+# Verifying a Sample Request Produces Required Metrics and Traces
 
-## 1. Mục tiêu: kiểm tra một request từ đầu đến nơi lưu telemetry
+## 1. Goal: Tracing a Request End-to-End to Telemetry Storage
 
-Một ứng dụng Spring AI có thể trả lời câu hỏi bằng RAG, gọi chat model, sử dụng advisor và gọi tool. Khi chạy thử một request, nhóm phát triển cần xác nhận rằng:
+A Spring AI application can answer questions via RAG, invoke a chat model, run advisors, and execute tools. When testing a sample request, the development team needs to confirm that:
 
-- HTTP request được ghi nhận ở tầng ứng dụng.
-- Các operation Spring AI thực sự chạy được đo bằng Micrometer.
-- Trace chứa những spans cần thiết để lần theo luồng xử lý.
-- Trace được export, nhận và truy vấn được ở backend.
-- Token usage xuất hiện khi model provider cung cấp metadata usage.
-- Những bước RAG/tool chỉ được kỳ vọng xuất hiện khi request thực sự đi qua các bước đó.
+- The HTTP request is recorded at the application layer.
+- Actually executed Spring AI operations are measured by Micrometer.
+- The trace contains the spans needed to follow the execution flow.
+- The trace is exported, ingested, and queryable in the backend.
+- Token usage appears when the model provider supplies usage metadata.
+- RAG/tool steps are only expected to appear when the request actually exercises those steps.
 
-Trong module `SPRING_AI_EVALUATION_OBSERVABILITY`, mục tiêu cuối cùng là dùng dữ liệu này để giải thích thay đổi relevance, factual correctness, độ đúng của retrieval/tool, chi phí và độ trễ giữa các phiên bản prompt, model và pipeline.
+In the `SPRING_AI_EVALUATION_OBSERVABILITY` module, the ultimate goal is to use this data to explain changes in relevance, factual correctness, retrieval/tool accuracy, cost, and latency across prompt, model, and pipeline versions.
 
-**Một endpoint trả HTTP 200 chưa chứng minh observability đã hoạt động.** Cần kiểm tra từng tầng từ instrumentation → registry/exporter → receiver → backend → truy vấn. Cũng không thể đòi một request không dùng vector store phải sinh vector-store metric, hoặc một request không gọi tool phải có tool span.
+**An endpoint returning HTTP 200 does not prove observability works.** You must verify every layer from instrumentation → registry/exporter → receiver → backend → query. Nor should you expect a request that skips the vector store to emit vector-store metrics, or a request that skips tools to emit a tool span.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Xác định những metric và span dự kiến cho một luồng Spring AI cụ thể.
-2. Tạo một request kiểm thử có thể tái hiện và có trace ID biết trước.
-3. So sánh số liệu trước/sau request để xác nhận counter/timer tăng.
-4. Xác nhận metric HTTP, ChatClient, ChatModel, token usage và VectorStore.
-5. Tìm trace trong backend, kiểm tra quan hệ parent/child và các bước bị thiếu.
-6. Phân biệt lỗi instrumentation, sampling, export, receiver, storage và query.
-7. Xây smoke test có assertion hợp lý, không giả định số lần model call luôn bằng một.
-8. Liên kết trace với kết quả evaluation mà không đưa dữ liệu nhạy cảm vào metric labels.
+1. Identify expected metrics and spans for a given Spring AI flow.
+2. Construct a reproducible test request with a known trace ID.
+3. Compare measurements before and after the request to confirm counters/timers increment.
+4. Verify HTTP, ChatClient, ChatModel, token usage, and VectorStore metrics.
+5. Locate the trace in the backend and inspect parent/child links and any missing steps.
+6. Distinguish instrumentation, sampling, export, receiver, storage, and query failures.
+7. Build smoke tests with sound assertions without assuming model call counts always equal one.
+8. Link traces with evaluation results without placing sensitive data into metric labels.
 
-## 2. Kiến trúc kiểm thử và các điểm cần quan sát
+## 2. Test Architecture and Observation Points
 
-Sơ đồ sau minh họa một request RAG có thể gọi tool. Đây là luồng tham chiếu; ứng dụng thực tế có thể bỏ một số bước hoặc gọi model nhiều lần.
+The following diagram illustrates a RAG request that may invoke a tool. This is a reference flow; a real application may skip some steps or call the model multiple times.
 
 ~~~mermaid
 sequenceDiagram
@@ -45,11 +45,11 @@ sequenceDiagram
     participant B as Trace backend
     C->>A: POST /api/answers + traceparent
     A->>CC: call()
-    CC->>VS: similarity query (nếu bật RAG)
+    CC->>VS: similarity query (if RAG is enabled)
     VS-->>CC: retrieved documents
     CC->>M: model request
-    M-->>CC: tool call hoặc answer
-    opt Model yêu cầu tool
+    M-->>CC: tool call or answer
+    opt Model requests tool
         CC->>T: execute tool
         T-->>CC: tool result
         CC->>M: follow-up model call
@@ -58,62 +58,62 @@ sequenceDiagram
     CC-->>A: answer
     A-->>C: HTTP response
     P->>A: scrape /actuator/prometheus
-    A->>O: OTLP spans (đường export độc lập)
+    A->>O: OTLP spans (independent export path)
     O->>B: export traces
-    C->>B: tìm trace theo trace ID
+    C->>B: search trace by trace ID
 ~~~
 
-Metrics và traces là hai đường dữ liệu khác nhau:
+Metrics and traces travel separate data paths:
 
-| Đường | Thành phần | Điều cần xác minh |
+| Path | Components | What to Verify |
 |---|---|---|
-| Metrics | Micrometer Observation → MeterRegistry → Prometheus registry/Actuator | Counter/timer có tăng sau request |
-| Traces | Observation/Tracing bridge → exporter → Collector → trace backend | Trace được lưu và có spans dự kiến |
-| Evaluation | Runner → application → evaluator/result store | PASS/FAIL dựa trên reference, rubric và tool events |
+| Metrics | Micrometer Observation → MeterRegistry → Prometheus registry/Actuator | Counters/timers increment after the request |
+| Traces | Observation/Tracing bridge → exporter → Collector → trace backend | Trace is stored and contains expected spans |
+| Evaluation | Runner → application → evaluator/result store | PASS/FAIL based on references, rubrics, and tool events |
 
-**Prometheus scrape không tạo trace.** Sampling trace cũng không làm giảm counter metrics theo cùng tỷ lệ. Evaluation result phải được lưu độc lập với trace sampling.
+**Prometheus scraping does not generate traces.** Trace sampling also does not reduce metric counters proportionally. Evaluation results must persist independently of trace sampling.
 
-## 3. Những tín hiệu Spring AI có thể tạo
+## 3. Signals Spring AI Can Produce
 
-Spring AI xây dựng observability trên Micrometer/Spring. Các thành phần cốt lõi có instrumentation gồm ChatClient, advisor, ChatModel, EmbeddingModel và VectorStore. Tool calling cũng tạo observations khi tool được thực thi.
+Spring AI builds observability atop Micrometer/Spring. Core instrumented components include `ChatClient`, advisors, `ChatModel`, `EmbeddingModel`, and `VectorStore`. Tool calling also produces observations when tools execute.
 
-| Thành phần | Metric/observation thường thấy | Span/trace mong đợi |
+| Component | Common Metric/Observation | Expected Span/Trace |
 |---|---|---|
-| Spring MVC/WebFlux | `http.server.requests` | HTTP server span hoặc observation tương ứng |
+| Spring MVC/WebFlux | `http.server.requests` | HTTP server span or matching observation |
 | ChatClient | `gen_ai.chat.client.operation` | ChatClient operation |
-| Advisor | `spring.ai.advisor` | Advisor span; có thể bao gồm thời gian của advisor bên trong |
-| ChatModel | `gen_ai.client.operation` | Model operation, có provider/model attributes |
-| Token usage | `gen_ai.client.token.usage` | Token attributes trong model observation nếu provider trả usage |
+| Advisor | `spring.ai.advisor` | Advisor span; may include nested advisor duration |
+| ChatModel | `gen_ai.client.operation` | Model operation with provider/model attributes |
+| Token usage | `gen_ai.client.token.usage` | Token attributes on model observation if provider returns usage |
 | VectorStore | `db.vector.client.operation` | Vector query/add/upsert/delete operation |
-| Tool calling | `spring.ai.tool` observation | Tool execution span khi tool thực sự chạy |
-| HTTP client | `http.client.requests` hoặc provider-specific observation | HTTP span đến AI gateway/provider khi client được instrument |
+| Tool calling | `spring.ai.tool` observation | Tool execution span when a tool actually runs |
+| HTTP client | `http.client.requests` or provider-specific observation | HTTP span to AI gateway/provider when client is instrumented |
 
-Các tên metric dưới đây là tên Prometheus thường thấy trong tài liệu Spring AI stable 1.x. Phiên bản Spring AI, Micrometer naming convention và registry có thể làm thay đổi tên hoặc tập tags; một số tài liệu snapshot đã thể hiện cách đặt tên ChatClient khác. Hãy xác minh trực tiếp trên endpoint /actuator/prometheus của ứng dụng và dùng đúng tài liệu của release đã khóa.
+The metric names below are common Prometheus exposition names in Spring AI stable 1.x documentation. Spring AI versions, Micrometer naming conventions, and registries can alter names or tag sets; some snapshot docs already show different `ChatClient` naming. Verify directly on your app's `/actuator/prometheus` endpoint and follow docs for your pinned release.
 
-| Metric Prometheus | Loại | Dùng để kiểm tra |
+| Prometheus Metric | Type | Used to Verify |
 |---|---|---|
-| `http_server_requests_seconds_count` | Counter từ Timer | Số request HTTP đã hoàn tất |
-| `gen_ai_chat_client_operation_seconds_count` | Counter từ Timer | Số ChatClient call/stream đã hoàn tất |
-| `gen_ai_client_operation_seconds_count` | Counter từ Timer | Số operation ở ChatModel/EmbeddingModel |
-| `gen_ai_client_token_usage_total` | Counter | Token usage, phân theo token type |
-| `db_vector_client_operation_seconds_count` | Counter từ Timer | Số operation VectorStore đã hoàn tất |
+| `http_server_requests_seconds_count` | Counter from Timer | Completed HTTP requests |
+| `gen_ai_chat_client_operation_seconds_count` | Counter from Timer | Completed ChatClient calls/streams |
+| `gen_ai_client_operation_seconds_count` | Counter from Timer | ChatModel/EmbeddingModel operations |
+| `gen_ai_client_token_usage_total` | Counter | Token usage, broken down by token type |
+| `db_vector_client_operation_seconds_count` | Counter from Timer | Completed VectorStore operations |
 
-Một Timer thường được export thành _seconds_count, _seconds_sum, _seconds_max và có thể có _active_count. Counter usage có thể mang hậu tố _total. Không suy ra p95 từ _seconds_max; muốn tính histogram quantile phải có bucket series và cấu hình histogram phù hợp.
+A Timer typically exports as `_seconds_count`, `_seconds_sum`, `_seconds_max`, and possibly `_active_count`. Usage counters may carry a `_total` suffix. Never infer p95 from `_seconds_max`; computing histogram quantiles requires bucket series and matching histogram configuration.
 
-### Metric và span không có quan hệ một-một
+### Metrics and Spans Do Not Have a One-to-One Relationship
 
-- Một HTTP request có thể tạo nhiều model calls do advisor, retry hoặc tool loop.
-- Một ChatClient call có thể chứa nhiều advisor và nhiều lần gọi model.
-- Một vector query có thể xảy ra trước một hoặc nhiều model calls.
-- Token usage chỉ xuất hiện khi provider/client cung cấp metadata usage.
-- Một trace có thể bị sampling loại trong khi metrics vẫn tăng.
-- Một metric count tăng không đảm bảo trace đã được export thành công.
+- One HTTP request can trigger multiple model calls via advisors, retries, or tool loops.
+- One `ChatClient` call can encompass multiple advisors and multiple model calls.
+- One vector query can precede one or more model calls.
+- Token usage appears only when the provider/client supplies usage metadata.
+- A trace can be dropped by sampling while metrics still increment.
+- An incrementing metric count does not guarantee the trace was exported successfully.
 
-Vì vậy, smoke test nên xác nhận **có tín hiệu đúng loại và đúng xu hướng**, không hard-code mọi counter phải tăng chính xác một đơn vị.
+Therefore, smoke tests should assert **the right signal types and directional increases**, without hardcoding that every counter increments by exactly one.
 
-## 4. Chuẩn bị dependency và cấu hình cho môi trường local
+## 4. Preparing Dependencies and Configuration for Local Development
 
-Ví dụ dưới đây dùng Spring Boot 3.5, Actuator, Prometheus registry và Micrometer Tracing bridge OpenTelemetry. Hãy dùng Spring Boot BOM để quản lý phiên bản tương thích. Với dòng Spring AI, ghép Spring Boot 3.5 cùng Spring AI 1.1.x; Spring AI 2.x đi cùng Spring Boot 4.x. Không ghép dependency chỉ vì API nhìn giống nhau.
+The example below uses Spring Boot 3.5, Actuator, the Prometheus registry, and the Micrometer Tracing OpenTelemetry bridge. Use the Spring Boot BOM to manage compatible versions. For Spring AI lines, pair Spring Boot 3.5 with Spring AI 1.1.x; Spring AI 2.x pairs with Spring Boot 4.x. Never mix dependencies just because APIs look similar.
 
 Gradle:
 
@@ -126,7 +126,7 @@ dependencies {
 }
 ~~~
 
-Ví dụ application-local.yml:
+Example `application-local.yml`:
 
 ~~~yaml
 spring:
@@ -162,13 +162,13 @@ management:
       environment: local
 ~~~
 
-Sampling probability 1.0 giúp local dễ kiểm tra trace. Không dùng mặc định này cho production khi chưa tính lượng spans, dữ liệu nhạy cảm và chi phí. Các property log prompt/completion/tool/vector content cần đối chiếu theo phiên bản Spring AI đang chạy; để mặc định tắt khi kiểm thử bằng dữ liệu có thể nhạy cảm.
+A sampling probability of `1.0` makes local trace verification straightforward. Never use this default in production without calculating span volume, sensitive data exposure, and cost. Properties for logging prompt/completion/tool/vector content must be verified against your running Spring AI version; keep them disabled by default when testing with potentially sensitive data.
 
-Nếu dùng Spring Boot 4.x, dependency starter và nhóm property OpenTelemetry khác Boot 3.5. Không copy nguyên cấu hình trên sang Boot 4.x; dùng đúng property metadata của version đang triển khai. Mục tiêu bài học là quy trình xác minh, không phải thay thế hướng dẫn cấu hình version ở bài trước.
+If using Spring Boot 4.x, starter dependencies and OpenTelemetry property namespaces differ from Boot 3.5. Do not copy the config above verbatim to Boot 4.x; use the exact property metadata of your deployed version. This lesson focuses on the verification workflow rather than replacing version-specific configuration guides from earlier lessons.
 
-## 5. Xác định trước request sẽ đi qua những component nào
+## 5. Identify Which Components the Request Will Traverse Beforehand
 
-Trước khi chạy, viết một expected path ngắn. Ví dụ:
+Before running, write a brief expected path. For example:
 
 ~~~text
 POST /api/answers
@@ -181,27 +181,27 @@ POST /api/answers
   -> HTTP response
 ~~~
 
-Nếu endpoint không dùng QuestionAnswerAdvisor, không được kỳ vọng có VectorStore query. Nếu model không quyết định gọi tool, không được kỳ vọng tool execution span. Nếu provider không trả token usage, thiếu token counter có thể là giới hạn usage metadata chứ không phải trace exporter lỗi.
+If the endpoint does not use `QuestionAnswerAdvisor`, do not expect a `VectorStore` query. If the model chooses not to call a tool, do not expect a tool execution span. If the provider omits token usage, a missing token counter may reflect a usage-metadata limitation rather than a broken trace exporter.
 
-Ghi lại các điều kiện:
+Record the test conditions:
 
-| Điều kiện | Ví dụ |
+| Condition | Example |
 |---|---|
-| Endpoint | POST /api/answers |
-| Operation | ChatClient call() |
-| RAG | Có/không; vector store nào |
-| Tool | Có/không; tool nào được phép |
-| Model provider | Tên provider và model config |
-| Streaming | false cho request đầu tiên để giảm biến số |
-| Sampling | 100% local |
-| Trace backend | Collector nhận OTLP, Tempo/Jaeger lưu trace |
-| Dataset/fixture | Một case tổng hợp có expected evidence |
+| Endpoint | `POST /api/answers` |
+| Operation | `ChatClient` `call()` |
+| RAG | Yes/no; which vector store |
+| Tool | Yes/no; which tools permitted |
+| Model provider | Provider name and model config |
+| Streaming | `false` for the initial request to reduce variables |
+| Sampling | 100% locally |
+| Trace backend | Collector receiving OTLP, Tempo/Jaeger storing traces |
+| Dataset/fixture | One synthetic case with expected evidence |
 
-Nên bắt đầu bằng request không streaming, không retry và không có tool nếu mục tiêu đầu tiên chỉ là xác minh ChatClient/ChatModel. Sau khi baseline đạt, thêm RAG, rồi tool calling để mỗi lần chỉ thêm một nhóm observation.
+Start with a non-streaming, non-retrying, tool-free request if your initial goal is verifying `ChatClient`/`ChatModel`. Once the baseline passes, add RAG and then tool calling so each step introduces only one new observation group at a time.
 
-## 6. Endpoint mẫu để tạo một ChatClient operation
+## 6. Sample Endpoint to Trigger a ChatClient Operation
 
-Nếu ứng dụng chưa có endpoint kiểm thử, đoạn tối giản dưới đây minh họa cách expose một ChatClient call. Nó chỉ tạo model operation; để kiểm tra RAG hoặc tool, hãy gọi endpoint hiện có đã cấu hình advisor/tool tương ứng.
+If the app lacks a test endpoint, the minimal snippet below illustrates exposing a `ChatClient` call. It triggers only a model operation; to test RAG or tools, invoke an existing endpoint configured with the corresponding advisor/tools.
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -231,87 +231,87 @@ class AnswerController {
 }
 ~~~
 
-Spring AI tự instrument ChatClient và ChatModel ở các phiên bản có observability support. Không cần tự tạo meter trùng tên để ép metric xuất hiện. Nếu cần theo dõi một bước nghiệp vụ riêng mà framework không instrument, hãy tạo custom Observation với tên/low-cardinality tags do ứng dụng quản lý.
+Spring AI automatically instruments `ChatClient` and `ChatModel` in versions with observability support. Do not create duplicate meters under the same names to force metrics to appear. If you need to track a custom business step not instrumented by the framework, create a custom `Observation` with app-managed names and low-cardinality tags.
 
-## 7. Bật RAG và tool theo cách có thể kiểm chứng
+## 7. Enabling RAG and Tools in a Verifiable Way
 
-Để xác minh vector store, request phải thực sự đi qua cấu hình RAG đã instrument. Một flow RAG điển hình:
+To verify the vector store, the request must actually travel through an instrumented RAG configuration. A typical RAG flow:
 
-1. Endpoint nhận câu hỏi.
-2. Advisor hoặc retrieval service tạo truy vấn tìm kiếm.
-3. VectorStore thực hiện query.
-4. Context được đưa vào model prompt.
-5. ChatModel tạo câu trả lời dựa trên context.
+1. Endpoint receives the question.
+2. Advisor or retrieval service constructs a search query.
+3. `VectorStore` executes the query.
+4. Context is injected into the model prompt.
+5. `ChatModel` generates an answer grounded in that context.
 
-Để xác minh tool calling:
+To verify tool calling:
 
-1. Request/fixture khiến model cần gọi đúng tool đã khai báo.
-2. Model trả về tool call.
-3. Spring AI thực thi tool.
-4. Tool trả kết quả.
-5. Model có thể được gọi tiếp để tạo câu trả lời cuối.
+1. Request/fixture gives the model reason to invoke the declared tool.
+2. Model returns a tool call.
+3. Spring AI executes the tool.
+4. Tool returns a result.
+5. Model may be invoked again to produce the final response.
 
-**Không gọi tool ghi hoặc thay đổi dữ liệu thật trong smoke test.** Dùng fake service, sandbox hoặc fixture read-only. Để xác minh một tool span, phải xác nhận tool thực sự được thực thi, không chỉ được khai báo trong danh sách tool.
+**Never invoke write tools or mutate real data in smoke tests.** Use mock services, sandboxes, or read-only fixtures. To verify a tool span, confirm the tool actually executed rather than merely being registered in the tool list.
 
-Nếu vector store/tool không có span:
+If vector store or tool spans are missing:
 
-- Kiểm tra request đã đi qua advisor/tool path chưa.
-- Kiểm tra component/provider version có hỗ trợ observability không.
-- Kiểm tra observation/tracing registry có được kết nối không.
-- Kiểm tra trace sampling và exporter.
-- Nếu đây là business step tự viết, thêm custom Observation phù hợp thay vì tạo meter giả.
+- Check whether the request actually entered the advisor/tool path.
+- Check whether your component/provider version supports observability.
+- Check whether observation/tracing registries are wired.
+- Check trace sampling and exporter settings.
+- If it is a custom business step, add an appropriate custom `Observation` rather than fabricating metrics.
 
-## 8. Tạo một trace ID có thể tìm lại
+## 8. Generating a Trace ID That Can Be Looked Up
 
-Khi ứng dụng dùng W3C Trace Context, client có thể gửi traceparent để tạo một trace ID biết trước trong local test. Ví dụ:
+When the app uses W3C Trace Context, a client can send `traceparent` to produce a known trace ID in local tests. Example:
 
 ~~~text
 traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01
 ~~~
 
-Trong header này:
+In this header:
 
-- 00 là version của Trace Context.
-- Chuỗi 32 ký tự hex là trace ID.
-- Chuỗi 16 ký tự hex là parent span ID.
-- 01 đặt sampled flag.
+- `00` is the Trace Context version.
+- The 32-hex-character string is the trace ID.
+- The 16-hex-character string is the parent span ID.
+- `01` sets the sampled flag.
 
-Trace ID chỉ dùng để tương quan và tìm trace, **không phải credential hoặc bằng chứng quyền truy cập**. Chỉ sử dụng giá trị cố định trong local test; production client phải tạo trace context hợp lệ theo quy trình của mình.
+Trace IDs are strictly for correlation and lookup—**not credentials or proof of authorization**. Use fixed values only in local tests; production clients must generate valid trace context via their standard instrumentation.
 
-Nếu hệ thống dùng propagation format khác hoặc gateway loại bỏ header, trace ID có thể được tạo mới. Khi đó tìm theo service name và khoảng thời gian, sau đó xác nhận root span của request.
+If the system uses another propagation format or a gateway strips the header, a new trace ID may be generated. In that case, search by service name and time window, then confirm the request's root span.
 
-## 9. Gửi request mẫu
+## 9. Sending a Sample Request
 
-Dùng câu hỏi tổng hợp khớp với fixture knowledge base. Không đưa tên khách hàng, mã đơn thật hoặc thông tin cá nhân vào request kiểm thử.
+Use a synthetic question matching the fixture knowledge base. Never include real customer names, real order IDs, or personal data in test requests.
 
-Ví dụ PowerShell:
+PowerShell example:
 
 ~~~powershell
 $headers = @{
   traceparent = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
 }
 $body = @{
-  question = "Tóm tắt điều kiện hoàn trả cho sản phẩm chưa sử dụng."
+  question = "Summarize the return conditions for unused products."
 } | ConvertTo-Json
 Invoke-RestMethod -Method Post -Uri "http://localhost:8080/api/answers" -Headers $headers -ContentType "application/json" -Body $body
 ~~~
 
-Ví dụ curl:
+curl example:
 
 ~~~bash
 curl -i -X POST http://localhost:8080/api/answers \
   -H 'Content-Type: application/json' \
   -H 'traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01' \
-  --data '{"question":"Tóm tắt điều kiện hoàn trả cho sản phẩm chưa sử dụng."}'
+  --data '{"question":"Summarize the return conditions for unused products."}'
 ~~~
 
-Ghi lại thời điểm chạy, HTTP status, trace ID đã gửi và response. Response body không cần được sao chép vào metrics hoặc span attributes. Nếu cần lưu output để chấm evaluation, lưu trong result store được phân quyền.
+Record the timestamp, HTTP status, sent trace ID, and response. The response body does not need to be copied into metrics or span attributes. If output must be saved for evaluation scoring, store it in a permissioned result store.
 
-## 10. Kiểm tra Actuator trước và sau request
+## 10. Checking Actuator Before and After the Request
 
-Trước request, lấy baseline. Sau request, đợi ít nhất một chu kỳ scrape Prometheus rồi lấy snapshot lần hai.
+Before the request, capture a baseline. After the request, wait at least one Prometheus scrape interval and take a second snapshot.
 
-Endpoint local:
+Local endpoints:
 
 ~~~text
 GET http://localhost:8080/actuator/health
@@ -333,52 +333,52 @@ curl -s http://localhost:8080/actuator/prometheus \
   | grep -E 'http_server_requests|gen_ai_|db_vector'
 ~~~
 
-Nếu endpoint /actuator/prometheus trả 404, kiểm tra Prometheus registry dependency và exposure config. Nếu trả 401/403, dùng danh tính được cấp cho smoke test. Không mở rộng toàn bộ Actuator chỉ để vượt qua bước này.
+If `/actuator/prometheus` returns 404, check the Prometheus registry dependency and exposure config. If it returns 401/403, authenticate with the identity provisioned for smoke tests. Never open all of Actuator just to pass this step.
 
-### Snapshot trước/sau quan trọng hơn giá trị tuyệt đối
+### Before/After Snapshots Matter More Than Absolute Values
 
-Nếu ứng dụng đã xử lý traffic khác, giá trị counter tuyệt đối không cho biết request vừa chạy có tạo meter hay không. So sánh:
+If the application has already processed prior traffic, absolute counter values cannot tell whether your latest request recorded meters. Compare:
 
-delta = counter_after - counter_before
+`delta = counter_after - counter_before`
 
-Với một request ChatClient call thông thường, kỳ vọng gen_ai_chat_client_operation_seconds_count tăng. ChatModel operation count thường tăng ít nhất một; nếu tool loop/retry có nhiều lần model call, mức tăng có thể lớn hơn một.
+For a normal `ChatClient` call, expect `gen_ai_chat_client_operation_seconds_count` to increase. `ChatModel` operation count typically increases by at least one; if tool loops/retries issue multiple model calls, the increase can exceed one.
 
-## 11. Các metric cần thấy sau request
+## 11. Metrics Expected After the Request
 
-Tên sau là dạng Prometheus exposition phổ biến từ Spring AI/Spring Boot. Kiểm tra đúng tên trên version thực tế trước khi viết alert hoặc test tự động.
+The names below represent common Prometheus exposition forms from Spring AI/Spring Boot. Verify exact names on your running version before writing alerts or automated tests.
 
-| Metric | Kỳ vọng sau request | Điều kiện |
+| Metric | Expected After Request | Condition |
 |---|---|---|
-| http_server_requests_seconds_count | Tăng | Endpoint được instrument bởi Spring MVC/WebFlux |
-| gen_ai_chat_client_operation_seconds_count | Tăng | ChatClient call()/stream() thực sự chạy |
-| gen_ai_client_operation_seconds_count | Tăng | ChatModel operation thực sự chạy |
-| gen_ai_client_token_usage_total | Có thể tăng | Provider/client trả usage metadata |
-| db_vector_client_operation_seconds_count | Tăng | Request đi qua VectorStore operation |
-| JVM/process meters | Đã tồn tại và thay đổi theo runtime | Actuator/Micrometer auto-configuration |
+| `http_server_requests_seconds_count` | Increases | Endpoint is instrumented by Spring MVC/WebFlux |
+| `gen_ai_chat_client_operation_seconds_count` | Increases | `ChatClient` `call()`/`stream()` actually executed |
+| `gen_ai_client_operation_seconds_count` | Increases | `ChatModel` operation actually executed |
+| `gen_ai_client_token_usage_total` | May increase | Provider/client returns usage metadata |
+| `db_vector_client_operation_seconds_count` | Increases | Request executed a `VectorStore` operation |
+| JVM/process meters | Already present and updating with runtime | Actuator/Micrometer auto-configuration |
 
-Token usage counter thường có label phân biệt input, output và total qua gen_ai_token_type. Vector store operation thường có tags như db_operation_name, db_system và spring_ai_kind.
+Token usage counters typically carry a `gen_ai_token_type` label distinguishing `input`, `output`, and `total`. Vector store operations typically carry tags such as `db_operation_name`, `db_system`, and `spring_ai_kind`.
 
-### Không hard-code chính xác số lần model call
+### Do Not Hardcode Exact Model Call Counts
 
-| Kịch bản | ChatClient count | ChatModel count |
+| Scenario | ChatClient Count | ChatModel Count |
 |---|---:|---:|
-| Một call đơn giản | Thường tăng 1 | Thường tăng 1 |
-| Advisor gọi model thêm | Thường tăng 1 | Có thể tăng nhiều hơn 1 |
-| Tool calling và follow-up model | Có thể tăng 1 | Có thể tăng ít nhất 2 |
-| Retry | Tùy nơi retry được đặt | Có thể tăng theo số lần thử |
-| Streaming | Một operation cho stream | Một operation theo stream completion |
+| Simple single call | Usually +1 | Usually +1 |
+| Advisor makes extra model calls | Usually +1 | May be >1 |
+| Tool calling and follow-up model call | May be +1 | May be ≥2 |
+| Retries | Depends where retry sits | Can scale with retry attempts |
+| Streaming | One operation per stream | One operation upon stream completion |
 
-Timer _seconds_count phản ánh operation đã hoàn tất. Gauge _active_count có thể trở về 0 khi scrape sau khi request kết thúc; không dùng nó làm điều kiện bắt buộc của smoke test đã chạy xong.
+Timer `_seconds_count` reflects completed operations. `_active_count` gauges may return to `0` by the time a scrape runs after the request ends; do not require `_active_count > 0` in post-request smoke assertions.
 
-## 12. Kiểm tra metric bằng PromQL
+## 12. Checking Metrics with PromQL
 
-Trước tiên xác nhận Prometheus đã scrape target:
+First confirm Prometheus scraped the target:
 
 ~~~promql
 up{job="spring-ai"}
 ~~~
 
-Giá trị 1 nghĩa là scrape thành công tại thời điểm đó. Sau đó tìm counter:
+A value of `1` confirms a successful scrape at that point. Next query the counters:
 
 ~~~promql
 gen_ai_chat_client_operation_seconds_count
@@ -396,7 +396,7 @@ gen_ai_client_token_usage_total
 db_vector_client_operation_seconds_count
 ~~~
 
-Để quan sát thay đổi theo thời gian khi có đủ samples:
+To observe changes over time once enough samples exist:
 
 ~~~promql
 increase(gen_ai_chat_client_operation_seconds_count[10m])
@@ -406,11 +406,11 @@ increase(gen_ai_chat_client_operation_seconds_count[10m])
 increase(gen_ai_client_operation_seconds_count[10m])
 ~~~
 
-increase() cần các samples trong time window. Ngay sau lần scrape đầu tiên hoặc khi chỉ có một sample, kết quả có thể trống hoặc chưa ổn định. Trong smoke test đơn lẻ, snapshot Actuator trước/sau thường dễ kiểm chứng hơn.
+`increase()` needs sufficient samples inside the time window. Right after the first scrape or with only one sample, results can be empty or unstable. For single-request smoke tests, before/after Actuator snapshots are often easier to verify.
 
-### p95 không phải điều kiện mặc định của smoke test
+### p95 Is Not a Default Smoke-Test Assertion
 
-Timer _seconds_sum và _seconds_count cho phép tính average duration:
+Timer `_seconds_sum` and `_seconds_count` allow computing average duration:
 
 ~~~promql
 sum(rate(gen_ai_client_operation_seconds_sum[5m]))
@@ -418,7 +418,7 @@ sum(rate(gen_ai_client_operation_seconds_sum[5m]))
 sum(rate(gen_ai_client_operation_seconds_count[5m]))
 ~~~
 
-Muốn tính p95 phải có histogram buckets được export. Ví dụ biểu thức nếu metric có _bucket:
+Computing p95 requires exported histogram buckets. Example query if `_bucket` exists:
 
 ~~~promql
 histogram_quantile(
@@ -429,25 +429,25 @@ histogram_quantile(
 )
 ~~~
 
-Nếu không có _bucket, không được kết luận histogram đang hoạt động chỉ vì _seconds_sum và _seconds_count xuất hiện. Hãy bật cấu hình histogram đúng meter, kiểm tra cardinality và xác nhận bucket series trước khi dùng p95 trong dashboard.
+If `_bucket` is absent, never assume histograms are active merely because `_seconds_sum` and `_seconds_count` appear. Enable histogram settings on the target meter, check cardinality, and verify `_bucket` series before putting p95 on dashboards.
 
-## 13. Kiểm tra trace trong Collector và backend
+## 13. Verifying Traces in the Collector and Backend
 
-Sau khi request kết thúc, xác minh theo từng chặng:
+After the request completes, verify each hop:
 
-1. App có tracing bridge và exporter tương thích.
-2. Sampler chọn trace (local có thể đặt xác suất 1.0).
-3. Exporter gửi OTLP đúng protocol, endpoint và path.
-4. Collector receiver nhận spans.
-5. Collector traces pipeline có processor/exporter đang hoạt động.
-6. Trace backend nhận và lưu trace.
-7. Query API tìm thấy trace theo trace ID hoặc service/time.
+1. The app has a compatible tracing bridge and exporter.
+2. The sampler keeps the trace (local tests can use probability `1.0`).
+3. The exporter sends OTLP over the right protocol, endpoint, and path.
+4. The Collector receiver ingests the spans.
+5. The Collector traces pipeline has active processors/exporters.
+6. The trace backend receives and stores the trace.
+7. The query API finds the trace by trace ID or service/time.
 
-Nếu dùng Collector debug exporter trong local, output của Collector có thể cho biết receiver đã nhận spans. Tuy nhiên, điều đó chưa chứng minh trace đã được lưu ở Tempo/Jaeger. Bước cuối vẫn phải query backend.
+If using the Collector debug exporter locally, Collector logs can show the receiver ingested spans. However, that does not prove Tempo/Jaeger persisted the trace. The final step must still query the backend.
 
-### Cây trace tham chiếu
+### Reference Trace Tree
 
-Với request ChatClient có RAG và tool, một trace có thể trông như sau:
+For a `ChatClient` request with RAG and a tool, a trace might look like:
 
 ~~~text
 HTTP POST /api/answers
@@ -455,101 +455,101 @@ HTTP POST /api/answers
       ├── spring.ai.advisor (RAG advisor)
       │   └── db.vector.client.operation (query)
       ├── gen_ai.client.operation (ChatModel)
-      ├── spring.ai.tool (nếu model gọi tool)
-      └── gen_ai.client.operation (follow-up model, nếu có)
+      ├── spring.ai.tool (if the model calls a tool)
+      └── gen_ai.client.operation (follow-up model, if any)
 ~~~
 
-Tên span hiển thị có thể được chuẩn hóa theo version/provider. Cần xác minh semantics và parent/child relationship, không chỉ so chuỗi tên chính xác.
+Displayed span names may vary by version/provider. Verify semantics and parent/child relationships rather than brittle exact-string matches.
 
-### Đối chiếu trace ID
+### Matching the Trace ID
 
-Nếu đã gửi W3C traceparent và propagation được bật, tìm trace ID đã biết trong Tempo/Jaeger. Nếu backend không hỗ trợ tìm trực tiếp theo trace ID, tìm service spring-ai-quality-service trong khoảng thời gian request rồi mở trace tương ứng.
+If W3C `traceparent` was sent and propagation is enabled, look up the known trace ID in Tempo/Jaeger. If the backend does not support direct trace ID lookup or if a new ID was generated, search for service `spring-ai-quality-service` around the request timestamp and open the matching trace.
 
-Trong trace, kiểm tra:
+Inside the trace, verify:
 
-- Root span đại diện HTTP request.
-- ChatClient operation tồn tại.
-- Model operation có duration và model/provider metadata phù hợp.
-- VectorStore query tồn tại khi RAG được thực thi.
-- Tool span tồn tại khi tool thực sự chạy.
-- Các spans có cùng trace ID và quan hệ cha/con hợp lý.
-- Span status/error attributes phản ánh lỗi thực tế.
+- Root span represents the HTTP request.
+- `ChatClient` operation exists.
+- Model operation includes duration and appropriate model/provider metadata.
+- `VectorStore` query exists when RAG ran.
+- Tool span exists when a tool actually executed.
+- Spans share the same trace ID with sensible parent/child nesting.
+- Span status/error attributes reflect actual errors.
 
-Không kỳ vọng mỗi span có cùng duration. Span cha thường bao trùm các span con; không cộng durations của các span lồng nhau để suy ra latency end-to-end.
+Do not expect every span to have equal duration. Parent spans encompass child spans; never sum nested span durations to infer end-to-end latency.
 
-## 14. Kiểm tra token usage và chi phí
+## 14. Verifying Token Usage and Cost
 
-Token usage không phải lúc nào cũng có. Nguồn dữ liệu thường là usage metadata do model provider trả về. Để xác minh:
+Token usage is not always present. Its data source is typically usage metadata returned by the model provider. To verify:
 
-1. Chạy request với provider/model hỗ trợ usage reporting.
-2. Kiểm tra span model có gen_ai.usage.input_tokens, gen_ai.usage.output_tokens hoặc gen_ai.usage.total_tokens khi provider trả.
-3. Kiểm tra metric gen_ai_client_token_usage_total và label gen_ai_token_type.
-4. Đối chiếu token usage với response metadata của provider nếu có.
-5. Tính chi phí bằng bảng giá đúng model, thời điểm và loại token.
+1. Run a request with a provider/model supporting usage reporting.
+2. Check model spans for `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, or `gen_ai.usage.total_tokens` when provided.
+3. Check `gen_ai_client_token_usage_total` and the `gen_ai_token_type` label.
+4. Cross-check token usage against provider response metadata if available.
+5. Compute cost using a rate card matching the exact model, timestamp, and token categories.
 
-Nếu không có usage:
+If usage is missing:
 
-- Kiểm tra provider có trả usage trong response không.
-- Kiểm tra streaming mode có yêu cầu bật usage reporting riêng không.
-- Kiểm tra adapter/version có chuyển usage metadata sang Spring AI không.
-- Ghi null/unavailable trong kết quả kiểm thử, không ước tính token từ số ký tự rồi gọi đó là số đo.
+- Check whether the provider returns usage in its response.
+- Check whether streaming mode requires explicitly enabling usage reporting.
+- Check whether the adapter/version maps usage metadata into Spring AI.
+- Record `null`/`unavailable` in test results; never estimate tokens from character counts and pass that off as measured usage.
 
-**Chi phí không tự xuất hiện chỉ vì có trace.** Trace có thể chứa usage attributes; để tính tiền cần pricing source có hiệu lực và quy tắc tính input/output/cache token tương ứng.
+**Cost does not appear automatically just because traces exist.** Traces may carry usage attributes; calculating money requires a valid pricing source and rules for input/output/cached tokens.
 
-## 15. Kiểm tra RAG: metric và trace của VectorStore
+## 15. Verifying RAG: VectorStore Metrics and Spans
 
-Một request chỉ được coi là đã kiểm tra RAG khi bằng chứng cho thấy request thực sự truy vấn VectorStore và context được sử dụng trong luồng xử lý.
+A request is only verified for RAG when evidence shows it actually queried `VectorStore` and injected context into processing.
 
-| Bằng chứng | Nơi kiểm tra |
+| Evidence | Where to Check |
 |---|---|
-| VectorStore query counter tăng | Actuator/Prometheus |
-| Operation query và DB/provider tag | Metric labels |
-| VectorStore span có trong trace | Tempo/Jaeger |
-| Số chunk và source IDs hợp lệ | Evaluation runner/result store hoặc trace metadata đã được lọc |
-| Câu trả lời grounded vào source | Evaluator đối chiếu reference/rubric |
+| `VectorStore` query counter incremented | Actuator/Prometheus |
+| Query operation and DB/provider tags | Metric labels |
+| `VectorStore` span present in trace | Tempo/Jaeger |
+| Valid chunk count and source IDs | Evaluation runner/result store or filtered trace metadata |
+| Answer grounded in sources | Evaluator comparing against references/rubric |
 
-Không bật xuất toàn bộ query text hoặc retrieved document response chỉ để chứng minh retrieval hoạt động. Spring AI mặc định không export vector query response content vì có thể nhạy cảm; giữ mặc định an toàn và xác nhận bằng metadata tối thiểu.
+Never enable exporting full query text or retrieved document payloads just to prove retrieval ran. Spring AI disables exporting vector query response content by default because it may be sensitive; preserve safe defaults and verify via minimal metadata.
 
-### Một metric tăng không chứng minh relevance tốt
+### A Rising Metric Does Not Prove Good Relevance
 
-VectorStore query thành công chỉ chứng minh operation đã chạy. Cần đánh giá relevance/recall/grounding bằng dataset có nhãn hoặc evidence references. Nếu metric tăng nhưng factual correctness giảm, có thể retriever lấy sai tài liệu, prompt không dùng context hoặc model suy diễn ngoài evidence.
+A successful `VectorStore` query only proves the operation ran. Evaluate relevance/recall/grounding with a labeled dataset or evidence references. If the metric rises while factual correctness drops, the retriever may fetch wrong documents, the prompt may ignore context, or the model may extrapolate beyond evidence.
 
-## 16. Kiểm tra tool calling
+## 16. Verifying Tool Calling
 
-Tool observations được ghi khi thực hiện tool call trong tương tác với chat model. Để xác minh:
+Tool observations are recorded when tools execute during interaction with a chat model. To verify:
 
-1. Tạo fixture khiến model có lý do gọi đúng tool.
-2. Xác nhận tool được gọi và trả kết quả.
-3. Kiểm tra trace có tool span.
-4. Nếu flow có follow-up model call, kiểm tra model operation bổ sung.
-5. Đối chiếu tool arguments/result với fixture ở evaluator, không cần export payload thô.
+1. Create a fixture that gives the model reason to invoke the target tool.
+2. Confirm the tool was called and returned a result.
+3. Verify the trace contains a tool span.
+4. If the flow triggers a follow-up model call, verify the additional model operation.
+5. Compare tool arguments/results against fixtures in the evaluator without exporting raw payloads to telemetry.
 
-Tool arguments và kết quả có thể chứa thông tin nhạy cảm; Spring AI không export content đó mặc định. Không bật spring.ai.tools.observations.include-content chỉ để smoke test trong môi trường có dữ liệu thật.
+Tool arguments and outputs can contain sensitive information; Spring AI does not export that content by default. Never enable `spring.ai.tools.observations.include-content` for smoke tests in environments with real data.
 
-**Không có tool span chưa chắc là lỗi** nếu model quyết định trả lời trực tiếp. Ngược lại, có tool span cũng không chứng minh tool trả dữ liệu đúng hoặc hành động được phép; cần kiểm tra tool event/state và hard gates.
+**A missing tool span is not necessarily a bug** if the model chose to answer directly. Conversely, seeing a tool span does not prove the tool returned accurate data or that the action was authorized; verify tool events/state and hard gates.
 
-## 17. Smoke test tự động: assertion theo điều kiện
+## 17. Automated Smoke Tests: Conditional Assertions
 
-Một smoke test tốt xác nhận các điều kiện bắt buộc mà không giả định provider luôn có cùng số model calls.
+A good smoke test asserts mandatory invariants without assuming every provider always executes the exact same number of model calls.
 
-### Ma trận assertion
+### Assertion Matrix
 
-| Assertion | Bắt buộc? | Ghi chú |
+| Assertion | Mandatory? | Notes |
 |---|---|---|
-| HTTP response hợp lệ | Có | Kiểm tra status và schema |
-| HTTP server metric count tăng | Có nếu HTTP instrumentation bật | So sánh baseline và after |
-| ChatClient operation count tăng | Có khi endpoint dùng ChatClient | call()/stream() đã hoàn tất |
-| ChatModel operation count tăng | Có khi model được gọi | Có thể lớn hơn 1 |
-| Trace query được ở backend | Có nếu tracing/export/backend được cấu hình | Sampling phải giữ trace |
-| VectorStore query metric/span | Chỉ khi request đi qua RAG | Không áp dụng cho direct model call |
-| Tool span | Chỉ khi tool thực sự được gọi | Không ép model phải gọi tool trong mọi test |
-| Token usage metric | Có điều kiện | Phụ thuộc provider usage metadata |
-| p95 histogram | Có điều kiện | Chỉ nếu histogram bucket được bật |
+| Valid HTTP response | Yes | Verify status and schema |
+| HTTP server metric count increased | Yes, if HTTP instrumentation enabled | Compare baseline vs. after |
+| `ChatClient` operation count increased | Yes, when endpoint uses `ChatClient` | `call()`/`stream()` completed |
+| `ChatModel` operation count increased | Yes, when model is invoked | May exceed 1 |
+| Trace queryable in backend | Yes, if tracing/export/backend configured | Sampling must retain trace |
+| `VectorStore` query metric/span | Only when request goes through RAG | Not applicable to direct model calls |
+| Tool span | Only when a tool actually runs | Do not force tool calls in every test |
+| Token usage metric | Conditional | Depends on provider usage metadata |
+| p95 histogram | Conditional | Only if histogram buckets are enabled |
 
-### Pseudocode kiểm thử
+### Test Pseudocode
 
 ~~~java
-// Pseudocode: thay tên endpoint, DTO và meter theo ứng dụng thực tế.
+// Pseudocode: replace endpoint, DTO, and meter names to match the actual application.
 long httpBefore = readCounter("http.server.requests");
 long chatClientBefore = readCounter("gen_ai.chat.client.operation");
 long modelBefore = readCounter("gen_ai.client.operation");
@@ -569,81 +569,81 @@ assertThat(modelAfter).isGreaterThan(modelBefore);
 assertTraceExists(knownTraceId);
 ~~~
 
-Đây là pseudocode minh họa, không phải class test có thể biên dịch nguyên trạng. readCounter có thể đọc qua Actuator Metrics API, Prometheus exposition hoặc query backend. Nếu dùng Prometheus scrape, đợi đủ chu kỳ scrape trước khi đọc.
+This is illustrative pseudocode, not a compilable test class as written. `readCounter` can read via the Actuator Metrics API, Prometheus exposition, or backend queries. When using Prometheus scraping, wait long enough for a scrape interval before asserting.
 
-### Không test counter qua rate() ngay sau một request
+### Do Not Test Counters via `rate()` Immediately After One Request
 
-rate() và increase() cần đủ samples trong time window. Một test chạy ngay sau startup có thể chưa có hai samples để tính rate. Để smoke test một request, dùng meter snapshot trước/sau hoặc query raw counter sau khi scrape.
+`rate()` and `increase()` require enough samples within the time window. A test running right after startup may lack two samples to compute a rate. For single-request smoke tests, use before/after meter snapshots or query raw counters after scraping.
 
-## 18. Negative controls: chứng minh từng pipeline độc lập
+## 18. Negative Controls: Proving Each Pipeline Is Independent
 
-Ngoài happy path, nên có một vài kiểm thử đối chứng trong local/staging:
+Beyond the happy path, include a few negative controls in local/staging:
 
-| Thử nghiệm | Kết quả mong đợi |
+| Experiment | Expected Result |
 |---|---|
-| Tắt trace sampling cho một test riêng | Metrics vẫn tăng; trace có thể không được lưu |
-| Collector dừng tạm thời | App vẫn phục vụ theo thiết kế; exporter báo lỗi/drop/queue |
-| Endpoint OTLP sai | Metrics vẫn có; trace không tới backend |
-| Prometheus scrape target DOWN | Trace pipeline có thể vẫn hoạt động |
-| Request không dùng RAG | Không kỳ vọng vector query meter/span |
-| Request không gọi tool | Không kỳ vọng tool span |
-| Provider không trả usage | Token metric có thể vắng mặt |
+| Disable trace sampling for one isolated test | Metrics still increment; trace may not be stored |
+| Temporarily stop Collector | App keeps serving as designed; exporter logs errors/drops/queueing |
+| Misconfigure OTLP endpoint | Metrics remain intact; traces do not reach backend |
+| Prometheus scrape target DOWN | Trace pipeline can still keep working |
+| Request without RAG | Expect no vector query meters/spans |
+| Request without tool call | Expect no tool span |
+| Provider omits usage | Token metric may be absent |
 
-Khi test parent-based sampling, lưu ý remote traceparent có sampled flag có thể ảnh hưởng quyết định của child. Nếu muốn kiểm tra xác suất root, dùng request không mang parent context hoặc cấu hình flags đúng với mục tiêu test.
+When testing parent-based sampling, note that an incoming `traceparent` with the sampled flag set can influence child sampling decisions. To test root probability, send requests without parent context or configure flags to match your test objective.
 
-Negative control giúp xác định metrics và traces có hai pipeline độc lập, và ngăn đội ngũ hiểu nhầm dashboard trống là model không chạy.
+Negative controls confirm that metrics and traces are independent pipelines and prevent teams from misreading an empty dashboard as "the model isn't running."
 
-## 19. Những nguyên nhân khiến metric hoặc trace không xuất hiện
+## 19. Reasons Why Metrics or Traces Fail to Appear
 
-| Triệu chứng | Nguyên nhân thường gặp | Kiểm tra tiếp theo |
+| Symptom | Common Cause | Next Check |
 |---|---|---|
-| Actuator có jvm.* nhưng không có HTTP metric | Request chưa chạy hoặc web instrumentation bị tắt | Gọi endpoint, kiểm tra Spring MVC/WebFlux và meter registry |
-| HTTP metric có nhưng ChatClient metric không tăng | Endpoint không dùng ChatClient hoặc call chưa hoàn tất | Xác minh code path và operation |
-| ChatClient metric có nhưng ChatModel metric không có | ChatClient chưa gọi model, mock/stub bypass instrumentation hoặc lỗi sớm | Kiểm tra model call thực tế |
-| Model metric có nhưng token usage thiếu | Provider không trả usage hoặc adapter không map | Kiểm tra response usage metadata |
-| Không có vector metric | Request không qua VectorStore hoặc provider/version chưa instrument | Kiểm tra advisor/retriever path |
-| Không có tool span | Model không gọi tool hoặc tool instrumentation không được bật | Xác minh tool event |
-| Metrics có nhưng không có trace | Thiếu tracing bridge/exporter, sampling loại hoặc export lỗi | Kiểm tra sampler → exporter → Collector |
-| Collector nhận nhưng backend không tìm thấy | Exporter/pipeline/storage/query lỗi | Kiểm tra collector exporter và trace backend |
-| Trace có root nhưng thiếu span con | Instrumentation không bao phủ bước hoặc context bị đứt | Kiểm tra advisor/client/async propagation |
-| Trace ID khác ID test | Gateway bỏ traceparent hoặc propagation format không khớp | Kiểm tra header và propagator |
-| Prometheus target DOWN | Sai host/port/path/auth/TLS | Kiểm tra từ network của Prometheus |
-| Counter không tăng ngay | Chưa scrape hoặc timer chưa hoàn tất | Chờ scrape, lấy snapshot sau response |
-| p95 query trống | Không có histogram buckets hoặc thiếu samples | Kiểm tra _bucket series và histogram config |
+| Actuator shows `jvm.*` but no HTTP metrics | No requests run yet or web instrumentation disabled | Call endpoint; check Spring MVC/WebFlux and meter registry |
+| HTTP metrics exist, `ChatClient` metric does not increment | Endpoint skips `ChatClient` or call did not finish | Verify code path and operation |
+| `ChatClient` metric exists, `ChatModel` metric missing | `ChatClient` bypassed model, mock/stub bypassed instrumentation, or early error | Inspect actual model call |
+| Model metric exists, token usage missing | Provider omits usage or adapter doesn't map it | Inspect response usage metadata |
+| No vector metrics | Request skipped `VectorStore` or version lacks instrumentation | Check advisor/retriever path |
+| No tool span | Model didn't invoke tool or tool instrumentation disabled | Inspect tool events |
+| Metrics exist, traces missing | Missing tracing bridge/exporter, dropped by sampling, or export failure | Check sampler → exporter → Collector |
+| Collector receives spans, backend finds none | Exporter/pipeline/storage/query error | Check collector exporter and trace backend |
+| Trace has root span, missing child spans | Instrumentation gaps or broken context propagation | Check advisors/clients/async propagation |
+| Trace ID differs from test ID | Gateway stripped `traceparent` or propagation format mismatch | Inspect headers and propagators |
+| Prometheus target DOWN | Wrong host/port/path/auth/TLS | Test from Prometheus's network |
+| Counter does not increment immediately | Scrape hasn't run yet or timer not finished | Wait for scrape; take snapshot after response |
+| p95 query returns empty | Missing histogram buckets or too few samples | Check `_bucket` series and histogram config |
 
-## 20. Đọc trace của request và xác định bước chậm
+## 20. Reading a Request Trace and Pinpointing Slow Steps
 
-Khi đã tìm được trace:
+Once you locate the trace:
 
-1. Bắt đầu ở root HTTP server span để biết tổng thời gian request.
-2. Tìm ChatClient span để xác định thời gian xử lý orchestration.
-3. Xem advisor/RAG span và VectorStore query span.
-4. Xem model operation span và HTTP client span đến provider nếu có.
-5. Xem tool span và thời gian gọi hệ thống ngoài nếu tool được chạy.
-6. So sánh start/end và quan hệ cha/con để tìm phần chiếm nhiều thời gian.
+1. Start at the root HTTP server span to see total request duration.
+2. Locate the `ChatClient` span to inspect orchestration time.
+3. Inspect advisor/RAG and `VectorStore` query spans.
+4. Inspect model operation spans and downstream provider HTTP client spans if present.
+5. Inspect tool spans and external service call durations if a tool executed.
+6. Compare start/end timestamps and parent/child nesting to identify what consumed the bulk of time.
 
-Ví dụ:
+Example:
 
-| Operation | Duration giả định | Nhận định cần kiểm chứng |
+| Operation | Hypothetical Duration | Hypothesis to Verify |
 |---|---:|---|
-| HTTP request | 2.8 s | Tổng thời gian người dùng chờ |
-| RAG advisor | 0.35 s | Bao gồm truy xuất và xử lý advisor bên trong |
-| VectorStore query | 0.22 s | Có thể là phần chính của retrieval |
-| ChatModel call 1 | 1.1 s | Model tạo tool call hoặc câu trả lời trung gian |
-| Tool call | 0.65 s | Gọi service nghiệp vụ |
-| ChatModel call 2 | 0.55 s | Model tổng hợp kết quả tool |
+| HTTP request | 2.8 s | Total user wait time |
+| RAG advisor | 0.35 s | Includes retrieval and internal advisor work |
+| `VectorStore` query | 0.22 s | Likely main portion of retrieval |
+| `ChatModel` call 1 | 1.1 s | Model generates tool call or intermediate reply |
+| Tool call | 0.65 s | Calls business service |
+| `ChatModel` call 2 | 0.55 s | Model synthesizes tool result |
 
-Các con số trên chỉ là minh họa. Span lồng nhau có thể chồng thời gian; không cộng duration của mọi hàng để tính tổng request. Dùng waterfall và parent-child relationship để phân tích.
+These figures are illustrative only. Nested spans overlap in time; never sum durations across every row to compute total request duration. Use the waterfall view and parent-child relationships for analysis.
 
-### Lưu ý provider và streaming
+### Provider and Streaming Nuances
 
-Việc một span HTTP của provider được lồng dưới span model có thể phụ thuộc SDK và streaming implementation. Tài liệu Spring AI hiện hành có ghi nhận khác biệt ở OpenAI streaming so với synchronous calls và Anthropic streaming. Nếu trace thiếu quan hệ cha/con ở một provider path, kiểm tra giới hạn SDK/version trước khi kết luận toàn bộ instrumentation bị hỏng.
+Whether a provider HTTP span nests under the model span can depend on the SDK and streaming implementation. Current Spring AI documentation notes differences in OpenAI streaming compared with synchronous calls and Anthropic streaming. If a trace lacks parent/child nesting on a specific provider path, check SDK/version limitations before concluding all instrumentation is broken.
 
-## 21. Liên kết trace với evaluation result
+## 21. Linking Traces with Evaluation Results
 
-Smoke test kỹ thuật xác nhận telemetry được tạo. Đánh giá chất lượng vẫn phải do evaluator đảm nhiệm.
+Technical smoke tests confirm telemetry is produced. Quality assessment still belongs to the evaluator.
 
-Ví dụ result record:
+Example result record:
 
 ~~~yaml
 evaluationResult:
@@ -669,92 +669,92 @@ evaluationResult:
     estimatedCost: null
 ~~~
 
-Đây là schema minh họa, không phải output mặc định của Spring AI. Giá trị token/cost là null vì chưa chỉ ra nguồn usage và pricing. Không ghi trace ID, run ID hoặc case ID làm Prometheus labels nếu mỗi giá trị là duy nhất; lưu quan hệ này trong result store có quyền truy cập.
+This is an illustrative schema, not a default Spring AI output. Token/cost fields are `null` because usage and pricing sources were not specified. Never use unique per-request trace IDs, run IDs, or case IDs as Prometheus labels; store that relationship in an access-controlled result store.
 
-Khi trace bị sampling loại, result record vẫn phải tồn tại. Nếu trace được lưu, traceId cho phép evaluator hoặc người vận hành mở đúng request để xem retrieval/model/tool path.
+When a trace is dropped by sampling, the result record must still persist. When the trace is stored, `traceId` lets the evaluator or operator open the exact request to inspect retrieval/model/tool paths.
 
-## 22. Bảo vệ dữ liệu khi xác minh telemetry
+## 22. Protecting Data During Telemetry Verification
 
-Một request smoke test có thể vô tình tạo trace chứa prompt, completion, vector query, retrieved documents, tool arguments hoặc kết quả. Các nội dung này thường lớn và có thể chứa PII hoặc thông tin nội bộ.
+A smoke-test request can inadvertently generate traces containing prompts, completions, vector queries, retrieved documents, tool arguments, or results. These payloads are often large and may contain PII or internal information.
 
-Nguyên tắc:
+Principles:
 
-- Dùng fixture tổng hợp và dữ liệu giả.
-- Giữ prompt/completion logging tắt theo mặc định.
-- Không bật tool content hoặc vector response export chỉ để kiểm tra span.
-- Không ghi Authorization, Cookie, API key hoặc secret vào span/log.
-- Chỉ lưu model/provider, operation, duration và metadata ít nhạy cảm cần cho điều tra.
-- Dùng low-cardinality tags cho metrics; không dùng raw question, user ID hoặc case ID duy nhất.
-- Giới hạn quyền truy cập trace backend và retention.
-- Xóa dữ liệu test theo chính sách môi trường nếu có raw content được lưu ngoài dự kiến.
+- Use synthetic fixtures and mock data.
+- Keep prompt/completion logging off by default.
+- Never enable tool content or vector response export merely to verify span existence.
+- Never record `Authorization`, `Cookie`, API keys, or secrets in spans/logs.
+- Retain only model/provider, operation, duration, and low-sensitivity diagnostic metadata.
+- Use low-cardinality tags for metrics; never raw questions, user IDs, or unique case IDs.
+- Restrict trace backend access and enforce retention.
+- Purge test data per environment policy if raw content is captured unexpectedly.
 
-**Có trace không đồng nghĩa được phép lưu mọi nội dung của request.** Việc xác minh đủ metric/trace nên dựa trên sự tồn tại và quan hệ của spans, không phụ thuộc vào việc export toàn bộ payload.
+**Having traces does not grant permission to store full request contents.** Verifying metrics/traces should rely on span existence and structure rather than exporting full payloads.
 
-## 23. Bài thực hành: kiểm chứng một luồng RAG có tool
+## 23. Practical Exercise: Verifying a RAG Flow with a Tool
 
-Một ứng dụng trả lời câu hỏi về chính sách hoàn trả bằng RAG và có tool đọc trạng thái đơn. Hãy thực hiện:
+An application answers return-policy questions using RAG and has a read-only order-status tool. Execute:
 
-1. Dùng Spring Boot/Spring AI version đã cố định; ghi rõ provider, model, vector store và tool fixture.
-2. Bật Actuator metrics, Prometheus registry và tracing exporter phù hợp.
-3. Đặt sampling 100% ở local, dùng Collector và trace backend có thể truy vấn.
-4. Chụp baseline của http.server.requests, gen_ai.chat.client.operation, gen_ai.client.operation và db.vector.client.operation.
-5. Gửi request với traceparent đã biết và fixture có evidence phù hợp.
-6. Chụp metric sau request; xác nhận HTTP, ChatClient, ChatModel và VectorStore counters tăng.
-7. Tìm trace theo trace ID; kiểm tra root, advisor, vector query và model spans.
-8. Gửi ca thứ hai buộc phải gọi tool read-only; xác nhận tool span và tool event.
-9. So sánh token usage trong metric/span với usage metadata của provider nếu có.
-10. Chấm câu trả lời bằng relevance/factual correctness và reference; không dùng sự tồn tại của trace làm điểm chất lượng.
-11. Tắt tracing trong một test riêng và xác nhận metrics/evaluation vẫn được ghi.
-12. Dừng Collector hoặc làm sai endpoint trong local; xác nhận exporter báo lỗi mà app không bị treo vô hạn.
-13. Kiểm tra trace không có raw prompt, retrieved document, tool payload hoặc credential ngoài phạm vi được phép.
-14. Lưu report gồm version, config, expected path, metric delta, trace ID, quality score và các tín hiệu chưa có nguồn đo.
+1. Pin the Spring Boot/Spring AI versions; document provider, model, vector store, and tool fixtures.
+2. Enable Actuator metrics, Prometheus registry, and the matching tracing exporter.
+3. Set sampling to 100% locally with a queryable Collector and trace backend.
+4. Capture baseline snapshots for `http.server.requests`, `gen_ai.chat.client.operation`, `gen_ai.client.operation`, and `db.vector.client.operation`.
+5. Send a request with a known `traceparent` and a fixture containing valid evidence.
+6. Capture post-request metrics; confirm HTTP, `ChatClient`, `ChatModel`, and `VectorStore` counters increased.
+7. Look up the trace by trace ID; verify root, advisor, vector query, and model spans.
+8. Send a second case requiring a read-only tool call; verify the tool span and tool event.
+9. Compare token usage in metrics/spans against provider usage metadata if available.
+10. Score the answer using relevance/factual correctness and references; never use trace presence as a quality score.
+11. Disable tracing in an isolated test and confirm metrics/evaluation still record.
+12. Stop the Collector or misconfigure its endpoint locally; verify the exporter reports errors without hanging the app indefinitely.
+13. Confirm traces contain no raw prompts, retrieved documents, tool payloads, or unauthorized credentials.
+14. Save a report capturing versions, config, expected path, metric deltas, trace ID, quality scores, and unmeasured signals.
 
-### Câu hỏi tự kiểm
+### Self-Check Questions
 
-**Câu 1:** Một request ChatClient gọi tool hai lần và gọi model ba lần. Có phải metric model operation tăng đúng một không?
+**Question 1:** A `ChatClient` request invokes a tool twice and the model three times. Must the model operation metric increment by exactly one?
 
-**Không.** Mỗi model operation hoàn tất có thể tạo một lần ghi timer; số lần tăng phụ thuộc tool loop, advisor và retry.
+**No.** Each completed model operation can record a timer observation; total increments depend on tool loops, advisors, and retries.
 
-**Câu 2:** Có gen_ai_client_operation_seconds_count nhưng không có gen_ai_client_token_usage_total. Có thể kết luận tracing hỏng không?
+**Question 2:** `gen_ai_client_operation_seconds_count` exists, yet `gen_ai_client_token_usage_total` is missing. Can we conclude tracing is broken?
 
-**Không.** Operation timer và token usage là các tín hiệu khác nhau; provider có thể không cung cấp usage metadata.
+**No.** Operation timers and token usage are separate signals; the provider may not emit usage metadata.
 
-**Câu 3:** Prometheus target UP nhưng trace backend trống. Cần kiểm tra đâu?
+**Question 3:** The Prometheus target is `UP`, yet the trace backend is empty. Where should you look?
 
-**Tracing pipeline riêng:** sampler, bridge, exporter, Collector receiver/exporter và trace storage/query.
+**The separate tracing pipeline:** sampler, bridge, exporter, Collector receiver/exporter, and trace storage/query.
 
-**Câu 4:** Request không dùng VectorStore nhưng không có db_vector_client_operation_seconds_count. Đây có phải lỗi không?
+**Question 4:** A request does not use `VectorStore`, and `db_vector_client_operation_seconds_count` is absent. Is that an error?
 
-**Không.** Không có operation thì không có vector metric cần tăng.
+**No.** Without a vector operation, no vector metric should increment.
 
-**Câu 5:** Trace có model span nhưng factual correctness bằng 0. Điều đó nói lên điều gì?
+**Question 5:** A trace shows a model span, yet factual correctness is scored 0. What does that tell us?
 
-Trace chứng minh model operation đã chạy; evaluator mới xác định nội dung có đúng evidence/reference hay không.
+The trace proves the model operation ran; the evaluator separately determines whether the output aligns with evidence/references.
 
-## 24. Checklist nghiệm thu một request mẫu
+## 24. Acceptance Checklist for a Sample Request
 
-- [ ] Đã ghi rõ expected request path: HTTP → ChatClient → model và các bước RAG/tool nếu có.
-- [ ] Dependency Actuator, Prometheus registry và tracing bridge/exporter phù hợp version.
-- [ ] Actuator expose đúng metrics endpoint và được bảo vệ.
-- [ ] Trace sampling đủ cho smoke test local.
-- [ ] OTLP exporter trỏ đúng Collector receiver, protocol, path và port.
-- [ ] Collector traces pipeline được bật và export tới backend.
-- [ ] Prometheus scrape target UP và đọc được /actuator/prometheus.
-- [ ] HTTP server metric tăng sau request.
-- [ ] ChatClient metric tăng khi call()/stream() hoàn tất.
-- [ ] ChatModel metric tăng; không hard-code số lần call bằng một.
-- [ ] Token usage có nguồn provider; nếu thiếu được ghi nhận là unavailable.
-- [ ] VectorStore metric/span chỉ được kỳ vọng khi request thực sự query vector store.
-- [ ] Tool span chỉ được kỳ vọng khi tool thực sự chạy.
-- [ ] Trace tìm được theo trace ID hoặc service/time và có quan hệ spans hợp lý.
-- [ ] Không dùng rate()/increase() trước khi có đủ scrape samples.
-- [ ] Không dùng _seconds_max thay p95 hoặc giả định histogram buckets luôn tồn tại.
-- [ ] Evaluation result được lưu độc lập với trace sampling.
-- [ ] Không đưa PII, prompt, completion, raw retrieval/tool content hoặc secrets vào telemetry ngoài phạm vi được phép.
-- [ ] Có negative control cho sampling/export/scrape và ghi lại kết quả.
-- [ ] Có báo cáo phiên bản, config, metric deltas, trace ID và quality scores.
+- [ ] Documented the expected request path: HTTP → `ChatClient` → model, plus RAG/tool steps if used.
+- [ ] Actuator, Prometheus registry, and tracing bridge/exporter dependencies match the project versions.
+- [ ] Actuator exposes only required metrics endpoints and enforces access control.
+- [ ] Trace sampling is sufficient for local smoke tests.
+- [ ] OTLP exporter targets the right Collector receiver, protocol, path, and port.
+- [ ] Collector traces pipeline is enabled and exports to the backend.
+- [ ] Prometheus scrape target is `UP` and `/actuator/prometheus` is readable.
+- [ ] HTTP server metric increments after the request.
+- [ ] `ChatClient` metric increments when `call()`/`stream()` finishes.
+- [ ] `ChatModel` metric increments; call count is not hardcoded to equal one.
+- [ ] Token usage comes from provider metadata; if absent, marked unavailable.
+- [ ] `VectorStore` metrics/spans are expected only when the request actually queries the vector store.
+- [ ] Tool spans are expected only when a tool actually runs.
+- [ ] Trace is findable by trace ID or service/time with sensible span relationships.
+- [ ] `rate()`/`increase()` are not relied on before enough scrape samples exist.
+- [ ] `_seconds_max` is not mistaken for p95, nor are histogram buckets assumed present automatically.
+- [ ] Evaluation results persist independently of trace sampling.
+- [ ] PII, prompts, completions, raw retrieval/tool contents, and secrets are excluded from telemetry beyond approved scope.
+- [ ] Negative controls executed for sampling/export/scrape with documented results.
+- [ ] Report records versions, config, metric deltas, trace ID, and quality scores.
 
-### Tài liệu chính thức
+### Official Documentation
 
 - Spring AI Observability: https://docs.spring.io/spring-ai/reference/observability/
 - Spring AI version compatibility: https://github.com/spring-projects/spring-ai#readme
@@ -763,4 +763,4 @@ Trace chứng minh model operation đã chạy; evaluator mới xác định n�
 - Spring Boot 4.0 Metrics: https://docs.spring.io/spring-boot/4.0/reference/actuator/metrics.html
 - Spring Framework Observability: https://docs.spring.io/spring-framework/reference/integration/observability.html
 
-**Kết luận:** xác minh một request mẫu cần chứng minh cả metrics và traces đã đi qua đúng pipeline. Metric counter/timer cho biết operation đã chạy và đo thời gian; trace cho biết các bước liên kết trong request; evaluator mới xác định câu trả lời và hành vi tool có đúng hay không. Khi kiểm tra theo baseline/delta, điều kiện thực thi và trace ID có thể tìm lại, nhóm có thể phát hiện thiếu instrumentation, sampling hoặc export trước khi dùng telemetry để phân tích regression của Spring AI.
+**Conclusion:** Verifying a sample request requires proving that both metrics and traces traversed their respective pipelines. Metric counters/timers confirm operations ran and measure duration; traces expose linked execution steps within a request; the evaluator determines whether answers and tool behavior are right or wrong. By checking baseline/delta measurements, execution conditions, and lookable trace IDs, teams catch instrumentation, sampling, or export gaps before relying on telemetry to diagnose Spring AI regressions.

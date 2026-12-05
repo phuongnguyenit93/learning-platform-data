@@ -1,40 +1,40 @@
-# Phân biệt `busrefresh` với `busenv` và tính bền vững của thay đổi
+# Distinguishing `busrefresh` from `busenv` and Change Persistence
 
-Spring Cloud Bus giúp nhiều instance Spring Boot trao đổi sự kiện qua một message broker như RabbitMQ hoặc Kafka. Trong quản lý cấu hình, hai endpoint thường được dùng là `/actuator/busrefresh` và `/actuator/busenv`. Tên gần giống nhau nhưng chúng giải quyết hai việc khác nhau: `busrefresh` yêu cầu các instance làm mới cấu hình và bean có thể refresh; `busenv` gửi một cặp key/value để cập nhật `Environment` đang chạy.
+Spring Cloud Bus enables multiple Spring Boot instances to exchange events over a message broker such as RabbitMQ or Kafka. In configuration management, two commonly used endpoints are `/actuator/busrefresh` and `/actuator/busenv`. Despite their similar names, they solve different problems: `busrefresh` instructs instances to refresh configuration and refreshable beans; `busenv` sends a key/value pair to update the running `Environment`.
 
-Khác biệt quan trọng nhất nằm ở nơi lưu giá trị. `busenv` tạo thay đổi cục bộ, tạm thời trong bộ nhớ của từng ứng dụng; nó không ghi vào Git, Config Server hay parameter store. `busrefresh` cũng không ghi cấu hình về backend: nó yêu cầu ứng dụng tải lại cấu hình từ nguồn đã được cấu hình. Muốn thay đổi tồn tại sau khi instance khởi động lại, cần cập nhật nguồn cấu hình chuẩn rồi phát lệnh refresh.
+The most important difference lies in where values are stored. `busenv` makes a local, temporary change in each application's memory; it does not write to Git, Config Server, or a parameter store. `busrefresh` also does not write configuration back to the backend: it instructs applications to reload configuration from their configured source. For a change to survive an instance restart, update the canonical configuration source first and then issue a refresh command.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của Spring Cloud Bus và message broker trong việc phân phối sự kiện.
-- Phân biệt tác động của `/actuator/busrefresh` và `/actuator/busenv`.
-- Xác định thay đổi nào được lưu bền vững trong Git hoặc parameter store và thay đổi nào chỉ tồn tại trong `Environment` của process.
-- Gửi sự kiện đến tất cả instance, một service hoặc một instance cụ thể.
-- Kiểm tra event delivery, giá trị hiệu lực và trạng thái refresh trên các node.
-- Thiết kế quy trình cập nhật, override khẩn cấp, hoàn nguyên và bảo vệ endpoint Bus.
+- Explain the role of Spring Cloud Bus and the message broker in distributing events.
+- Distinguish the effects of `/actuator/busrefresh` and `/actuator/busenv`.
+- Determine which changes are persisted in Git or a parameter store and which exist only in process `Environment` memory.
+- Send events to all instances, a single service, or a specific instance.
+- Verify event delivery, effective values, and refresh status across nodes.
+- Design workflows for updates, emergency overrides, rollback, and securing Bus endpoints.
 
-## Spring Cloud Bus truyền sự kiện như thế nào?
+## How Does Spring Cloud Bus Transmit Events?
 
-Spring Cloud Bus kết nối các ứng dụng trong hệ thống phân tán qua một broker. Mỗi instance tham gia Bus có định danh riêng; khi một instance phát sự kiện, broker chuyển sự kiện đến các node phù hợp với destination. Các node nhận sự kiện rồi thực hiện hành động tương ứng.
+Spring Cloud Bus connects applications in a distributed system through a broker. Each instance joining the Bus has its own identifier; when one instance publishes an event, the broker delivers it to nodes matching the destination. Receiving nodes then execute the corresponding action.
 
 ```mermaid
 flowchart LR
-    O[Operator hoặc automation] -->|POST busrefresh / busenv| A[Instance phát lệnh]
+    O[Operator or automation] -->|POST busrefresh / busenv| A[Issuing instance]
     A --> B[Spring Cloud Bus]
-    B <--> Q[(RabbitMQ hoặc Kafka)]
-    Q --> C[Instance order-service 1]
-    Q --> D[Instance order-service 2]
-    Q --> E[Instance inventory-service]
+    B <--> Q[(RabbitMQ or Kafka)]
+    Q --> C[order-service instance 1]
+    Q --> D[order-service instance 2]
+    Q --> E[inventory-service instance]
     C --> F[Environment / RefreshScope]
     D --> G[Environment / RefreshScope]
     E --> H[Environment / RefreshScope]
 ```
 
-Để bật Bus, ứng dụng thêm một starter transport phù hợp, thường là `spring-cloud-starter-bus-amqp` hoặc `spring-cloud-starter-bus-kafka`, đồng thời cấu hình broker. Nếu cần gọi các endpoint HTTP, ứng dụng cũng cần Spring Boot Actuator và phải expose endpoint có chủ đích. Bus sử dụng Spring Cloud Stream bên dưới nên có thể tích hợp các binder khác theo hệ sinh thái và phiên bản tương ứng.
+To enable the Bus, an application adds an appropriate transport starter—typically `spring-cloud-starter-bus-amqp` or `spring-cloud-starter-bus-kafka`—and configures the broker. If HTTP endpoints need to be invoked, the application also needs Spring Boot Actuator and must intentionally expose the endpoints. Because the Bus uses Spring Cloud Stream underneath, other binders can integrate according to the ecosystem and version in use.
 
-Ví dụ dependency Maven cho RabbitMQ:
+Maven dependency example for RabbitMQ:
 
 ```xml
 <dependency>
@@ -43,7 +43,7 @@ Ví dụ dependency Maven cho RabbitMQ:
 </dependency>
 ```
 
-Hoặc dùng Kafka:
+Or using Kafka:
 
 ```xml
 <dependency>
@@ -52,9 +52,9 @@ Hoặc dùng Kafka:
 </dependency>
 ```
 
-Để Spring Cloud BOM quản lý phiên bản tương thích với Spring Boot. Broker phải sẵn sàng, các instance phải kết nối được và sử dụng cấu hình xác thực phù hợp. Broker có thể có cơ chế lưu message, acknowledgement và redelivery tùy cấu hình, nhưng điều đó chỉ liên quan đến vận chuyển sự kiện. Bus vẫn không phải kho lưu cấu hình chuẩn và không biến một override runtime thành dữ liệu cấu hình bền vững.
+Let the Spring Cloud BOM manage versions compatible with Spring Boot. The broker must be available, instances must be able to connect, and appropriate authentication configuration must be used. The broker may handle message storage, acknowledgements, and redelivery depending on configuration, though that applies only to event transport. The Bus is still not a canonical configuration store and does not turn a runtime override into persisted configuration data.
 
-## `busrefresh`: làm mới cấu hình và bean có thể refresh
+## `busrefresh`: Refreshing Configuration and Refreshable Beans
 
 Endpoint:
 
@@ -62,9 +62,9 @@ Endpoint:
 POST /actuator/busrefresh
 ```
 
-`busrefresh` phát sự kiện yêu cầu các instance nhận sự kiện chạy quy trình refresh. Hành động này tương ứng với refresh ở từng ứng dụng: làm mới các property source có thể tải lại, xóa cache của `RefreshScope` và rebind các bean `@ConfigurationProperties` theo cơ chế Spring Cloud. Nhờ vậy, những bean dùng proxy refresh scope có thể tạo target mới khi được gọi tiếp theo.
+`busrefresh` publishes an event instructing receiving instances to run the refresh process. This action corresponds to refreshing each application: refreshing reloadable property sources, clearing the `RefreshScope` cache, and rebinding `@ConfigurationProperties` beans per Spring Cloud's mechanism. Consequently, beans using refresh-scope proxies can instantiate new targets on their next invocation.
 
-Ví dụ, nhóm đã cập nhật timeout của dịch vụ thanh toán trong Git:
+For example, the team updated the payment gateway timeout in Git:
 
 ```yaml
 payment:
@@ -72,17 +72,17 @@ payment:
     connect-timeout: 4s
 ```
 
-Sau khi commit đã có trên branch/label mà Config Server phục vụ, gửi:
+Once the commit is present on the branch/label served by Config Server, send:
 
 ```bash
 curl -X POST http://order-service:8080/actuator/busrefresh
 ```
 
-Các instance nhận sự kiện sẽ lấy lại cấu hình theo nguồn và label đang dùng, rồi cập nhật các thành phần được hỗ trợ. `busrefresh` không tạo commit và không sửa file trong Git. Nếu backend vẫn trả giá trị cũ, refresh sẽ không tự tạo ra giá trị mới.
+Receiving instances re-fetch configuration from their current source and label, then update supported components. `busrefresh` does not create commits and does not modify files in Git. If the backend still returns the old value, a refresh will not conjure the new value.
 
-`busrefresh` cũng không bảo đảm mọi bean trong ứng dụng đều thay đổi. Bean singleton tự lưu snapshot hoặc tài nguyên được tạo từ cấu hình cũ có thể vẫn giữ trạng thái cũ. Các bean đó cần được thiết kế bằng `@RefreshScope`, rebind phù hợp hoặc cơ chế thay thế tài nguyên riêng.
+`busrefresh` also does not guarantee every bean in the application changes. Singleton beans holding their own snapshots or resources constructed from old configuration may retain old state. Those beans must be designed using `@RefreshScope`, proper rebinding, or a dedicated resource replacement mechanism.
 
-## `busenv`: cập nhật một key/value trong Environment đang chạy
+## `busenv`: Updating a Key/Value in the Running Environment
 
 Endpoint:
 
@@ -90,7 +90,7 @@ Endpoint:
 POST /actuator/busenv
 ```
 
-Endpoint nhận JSON có tên thuộc tính và giá trị mới:
+The endpoint accepts JSON containing a property name and new value:
 
 ```json
 {
@@ -99,7 +99,7 @@ Endpoint nhận JSON có tên thuộc tính và giá trị mới:
 }
 ```
 
-Ví dụ gửi thay đổi đến các instance đang tham gia Bus:
+Example sending a change to instances participating in the Bus:
 
 ```bash
 curl -X POST http://order-service:8080/actuator/busenv \
@@ -107,33 +107,33 @@ curl -X POST http://order-service:8080/actuator/busenv \
   -d '{"name":"orders.max-items","value":"25"}'
 ```
 
-`busenv` cập nhật `Environment` trên các instance đích bằng một property source runtime có độ ưu tiên cao. Sự kiện thay đổi môi trường được phát để các thành phần hỗ trợ có thể phản ứng, ví dụ bean `@ConfigurationProperties` được rebind theo cơ chế Spring Cloud Context.
+`busenv` updates `Environment` on target instances using a high-priority runtime property source. An environment change event is published so supported components can react—for example, `@ConfigurationProperties` beans are rebound by Spring Cloud Context.
 
-Điểm cần nhớ là thay đổi này chỉ nằm trong bộ nhớ của process. `busenv` không gọi Config Server để lưu giá trị, không ghi vào Git và không cập nhật parameter store. Tài liệu `EnvironmentManager` mô tả loại thay đổi này là thay đổi local nhưng volatile, được thêm vào property source có độ ưu tiên cao của `Environment`.
+The key point to remember is that this change exists only in process memory. `busenv` does not call Config Server to store the value, does not write to Git, and does not update a parameter store. The `EnvironmentManager` documentation describes this type of change as local but volatile, added to a high-priority property source in `Environment`.
 
-Vì `busenv` không tương đương với refresh scope, không mặc định rằng mọi target `@RefreshScope` đã được xóa cache chỉ bằng một sự kiện `busenv`. Nếu một bean refresh-scoped cần tạo lại từ giá trị vừa thay đổi, cần có bước refresh phù hợp và kiểm tra kết quả trên đúng phiên bản Spring Cloud đang dùng.
+Because `busenv` is not equivalent to refreshing scope, do not assume every `@RefreshScope` target has its cache evicted solely from a `busenv` event. If a refresh-scoped bean must be recreated from the newly changed value, run an appropriate refresh step and verify the result on the exact Spring Cloud version in use.
 
-## So sánh hai endpoint
+## Comparing the Two Endpoints
 
-| Tiêu chí | `busrefresh` | `busenv` |
+| Criterion | `busrefresh` | `busenv` |
 |---|---|---|
-| Mục đích | Yêu cầu các instance làm mới cấu hình và bean được hỗ trợ | Đưa một cặp key/value vào `Environment` đang chạy |
-| Dữ liệu đầu vào | Thường không cần body; ứng dụng tải lại nguồn cấu hình hiện tại | Tên thuộc tính và giá trị mới trong POST body |
-| Tác động chính | Refresh property sources, xóa cache `RefreshScope`, rebind `@ConfigurationProperties` | Thêm/cập nhật giá trị runtime trong property source có ưu tiên cao; phát sự kiện môi trường |
-| Ghi vào Git/Config Server | Không | Không |
-| Tính bền vững | Phụ thuộc nguồn cấu hình đã lưu; refresh chỉ tải lại nguồn đó | Volatile, không tồn tại như một thay đổi bền vững trong backend |
-| Khi restart instance | Giá trị chuẩn được tải lại từ nguồn cấu hình | Override runtime mất đi, trừ khi đã được lưu riêng ở nguồn khác |
-| Tình huống phù hợp | Phân phối thay đổi đã commit vào nguồn cấu hình chuẩn | Override tạm thời, có kiểm soát cho một tình huống vận hành |
+| Purpose | Instruct instances to refresh configuration and supported beans | Inject a key/value pair into the running `Environment` |
+| Input data | Usually no body required; applications reload their current config source | Property name and new value in POST body |
+| Primary effect | Refresh property sources, clear `RefreshScope` cache, rebind `@ConfigurationProperties` | Add/update runtime value in a high-priority property source; emit environment change event |
+| Writes to Git/Config Server | No | No |
+| Persistence | Depends on saved configuration source; refresh only reloads that source | Volatile; does not persist as a durable change in the backend |
+| On instance restart | Canonical values are reloaded from the config source | Runtime override is lost unless saved separately in another source |
+| Suitable scenario | Distributing changes already committed to the canonical config source | Temporary, controlled override for an operational incident |
 
-Không dùng `busenv` như một quy trình phát hành cấu hình dài hạn. Nó hữu ích cho thao tác runtime có chủ đích, nhưng nếu giá trị phải được giữ sau restart hoặc áp dụng cho instance mới trong tương lai thì cần ghi thay đổi vào nguồn cấu hình chuẩn.
+Do not use `busenv` as a long-term configuration release workflow. It is useful for intentional runtime operations, but if a value must survive restarts or apply to future new instances, write the change into the canonical configuration source.
 
-## Tính bền vững: nguồn chuẩn, sự kiện và trạng thái runtime
+## Persistence: Canonical Source, Events, and Runtime State
 
-Trong hệ thống Config Server, cần tách ba lớp sau:
+In a Config Server architecture, keep these three layers distinct:
 
-1. **Nguồn cấu hình chuẩn:** Git, object storage hoặc parameter service. Đây là nơi lưu giá trị được review, version và dùng lại khi instance khởi động.
-2. **Sự kiện Bus:** thông điệp báo cho các instance biết cần refresh hoặc cập nhật một thuộc tính. Broker vận chuyển sự kiện; bản thân sự kiện không phải một bản phát hành cấu hình.
-3. **Environment runtime:** tập property source trong bộ nhớ của mỗi instance. `busenv` thêm override vào lớp này; `busrefresh` yêu cầu tải lại nguồn cấu hình và làm mới bean theo cơ chế hỗ trợ.
+1. **Canonical configuration source:** Git, object storage, or a parameter service. This stores reviewed, versioned values reused when instances start.
+2. **Bus events:** messages telling instances to refresh or update a property. The broker transports events; an event itself is not a configuration release.
+3. **Runtime Environment:** the in-memory set of property sources in each instance. `busenv` adds overrides to this layer; `busrefresh` requests reloading the config source and refreshing beans via supported mechanisms.
 
 ```mermaid
 flowchart TD
@@ -141,28 +141,28 @@ flowchart TD
     R[POST busrefresh] --> Q[(Message broker)]
     V[POST busenv key/value] --> Q
     Q --> I[Config Client instances]
-    I -->|busrefresh: fetch lại nguồn| C
-    C --> E[Environment và RefreshScope]
-    I -->|busenv: thêm override volatile| E
-    E --> P[Bean sử dụng cấu hình]
+    I -->|busrefresh: re-fetch source| C
+    C --> E[Environment and RefreshScope]
+    I -->|busenv: add volatile override| E
+    E --> P[Beans consuming config]
 ```
 
-### Ví dụ 1: thay đổi bền vững
+### Example 1: Durable Change
 
-Nhóm muốn đổi timeout thanh toán từ 3 giây thành 4 giây cho tất cả instance production:
+The team wants to change the payment timeout from 3 seconds to 4 seconds for all production instances:
 
-1. Sửa file `order-service-prod.yml` trong repository cấu hình.
-2. Tạo pull request, review và chạy kiểm tra YAML/validation.
-3. Merge commit vào branch hoặc tag mà Config Server sử dụng.
-4. Xác nhận Config Server trả giá trị 4 giây cho đúng application, profile và label.
-5. Gửi `POST /actuator/busrefresh` để các instance nạp cấu hình mới.
-6. Kiểm tra từng instance đã nhận giá trị và bean/tài nguyên liên quan đã áp dụng nó.
+1. Edit `order-service-prod.yml` in the configuration repository.
+2. Open a pull request, review, and run YAML/validation checks.
+3. Merge the commit into the branch or tag used by Config Server.
+4. Confirm Config Server returns 4 seconds for the target application, profile, and label.
+5. Send `POST /actuator/busrefresh` so running instances load the new configuration.
+6. Verify each instance received the value and related beans/resources applied it.
 
-Giá trị 4 giây được lưu trong Git nên instance mới khởi động sau đó cũng lấy được. Bus chỉ giúp các instance đang chạy cập nhật nhanh hơn.
+The 4-second value is stored in Git, so newly launched instances afterward also receive it. The Bus simply helps already-running instances update faster.
 
-### Ví dụ 2: override runtime tạm thời
+### Example 2: Temporary Runtime Override
 
-Trong sự cố, nhóm cần tắt tạm một tính năng:
+During an incident, the team needs to temporarily disable a feature:
 
 ```json
 {
@@ -171,33 +171,33 @@ Trong sự cố, nhóm cần tắt tạm một tính năng:
 }
 ```
 
-Gửi qua `busenv` để các instance nhận override. Giá trị này có thể có hiệu lực ngay sau khi sự kiện được xử lý và các bean liên quan phản ứng. Tuy nhiên, file Git vẫn giữ giá trị cũ. Instance khởi động mới không tự biết override runtime trước đó; khi process bị thay thế hoặc khởi động lại, thay đổi volatile không còn.
+Send via `busenv` so instances receive the override. This value can take effect immediately after the event is processed and relevant beans react. However, the Git file still holds the old value. Newly launched instances do not inherit the previous runtime override; when a process is replaced or restarted, the volatile change disappears.
 
-Sau khi xử lý sự cố, nhóm cần quyết định giữ hay bỏ thay đổi:
+After resolving the incident, the team must decide whether to keep or discard the change:
 
-- Nếu muốn giữ, cập nhật feature flag trong nguồn cấu hình chuẩn, review/commit rồi chạy `busrefresh`.
-- Nếu chỉ là override tạm thời, kết thúc override bằng quy trình reset được hỗ trợ cho phiên bản đang dùng hoặc restart có kiểm soát; sau đó xác nhận giá trị hiệu lực trở về nguồn chuẩn.
+- If keeping it, update the feature flag in the canonical config source, review/commit, and run `busrefresh`.
+- If it was only temporary, clear the override using the reset procedure supported for your version or a controlled restart; then confirm the effective value returns to the canonical source.
 
-Không giả định rằng gọi `busrefresh` tự động xóa override do `busenv` tạo. Vì override được đặt trong property source runtime có độ ưu tiên cao, cần kiểm tra thứ tự property source và cách reset của phiên bản Spring Cloud cụ thể. Khi chưa có cơ chế reset được xác nhận, restart instance là cách rõ ràng để loại bỏ trạng thái volatile, nhưng phải bảo đảm nguồn chuẩn đã có giá trị mong muốn trước khi restart.
+Do not assume calling `busrefresh` automatically removes overrides created by `busenv`. Because the override lives in a high-priority runtime property source, verify property source precedence and the reset behavior of your specific Spring Cloud version. Without a verified reset mechanism, restarting the instance is a clear way to clear volatile state, provided the canonical source already holds the desired value before restart.
 
-## Nhắm đích đến một service hoặc instance
+## Targeting a Single Service or Instance
 
-Nếu không chỉ định destination, sự kiện Bus thường được phát đến toàn bộ node phù hợp. Có thể giới hạn sự kiện bằng phần destination trong path:
+If no destination is specified, Bus events are typically broadcast to all matching nodes. You can narrow the event using the destination path segment:
 
 ```text
 POST /actuator/busrefresh/order-service:**
 POST /actuator/busenv/order-service:8081
 ```
 
-Ví dụ thứ nhất nhắm đến các instance có service ID khớp `order-service:**`; ví dụ thứ hai nhắm một instance có ID `order-service:8081`. Destination được so khớp bằng `PathMatcher` với dấu `:` làm dấu phân tách.
+The first example targets instances whose service ID matches `order-service:**`; the second targets one instance with ID `order-service:8081`. Destinations are matched by `PathMatcher` using `:` as the delimiter.
 
-Mỗi node phải có Bus ID duy nhất để tránh sự kiện bị bỏ qua hoặc xử lý sai. ID mặc định được tạo từ tên ứng dụng và thông tin instance như port/index/instance ID. Có thể cấu hình `spring.cloud.bus.id` nếu cần kiểm soát rõ định danh; trong môi trường nhiều replica, bảo đảm mỗi instance có phần định danh riêng.
+Each node must have a unique Bus ID to prevent events from being ignored or misrouted. The default ID is built from the application name and instance details such as port/index/instance ID. You can configure `spring.cloud.bus.id` when explicit identity control is required; in multi-replica environments, ensure every instance has a unique identifier segment.
 
-Chỉ target một service hoặc instance khi đã xác định rõ phạm vi ảnh hưởng. Nếu thay đổi ảnh hưởng đến tất cả node dùng chung cấu hình, cần kiểm tra rollout và khả năng tương thích giữa các phiên bản trước khi broadcast.
+Target a single service or instance only when the impact scope is clear. If a change affects all nodes sharing configuration, verify rollout safety and cross-version compatibility before broadcasting.
 
-## Cấu hình endpoint và bảo vệ quyền thay đổi
+## Endpoint Configuration and Protecting Modification Privileges
 
-Chỉ expose các endpoint cần dùng:
+Expose only the endpoints you need:
 
 ```yaml
 management:
@@ -207,23 +207,23 @@ management:
         include: health,busrefresh,busenv
 ```
 
-Đây là ví dụ cho môi trường có nhu cầu vận hành cả hai endpoint; nếu không cần `busenv`, hãy bỏ nó khỏi danh sách exposure. Các endpoint có thể thay đổi hành vi runtime trên nhiều instance nên cần:
+This is an example for environments needing both endpoints; if `busenv` is not needed, omit it from the exposure list. Because these endpoints can alter runtime behavior across many instances, you should:
 
-- Bật TLS khi truy cập qua mạng và xác thực người gọi.
-- Phân quyền riêng cho thao tác refresh và thao tác sửa Environment.
-- Chỉ cho phép truy cập từ mạng quản trị hoặc hệ thống automation được tin cậy.
-- Ghi audit người gọi, thời điểm, endpoint, destination và tên thuộc tính bị thay đổi.
-- Không gửi password, token, private key hoặc dữ liệu nhạy cảm qua `busenv`; event payload có thể đi qua broker, log và hệ thống tracing.
-- Bảo vệ RabbitMQ/Kafka bằng credential, TLS, quyền publish/consume và network policy phù hợp.
-- Tránh expose rộng các endpoint Actuator khác như `env`, `configprops` hoặc `shutdown` nếu không có nhu cầu.
+- Enable TLS over the network and authenticate callers.
+- Separate authorization permissions for refresh operations from `Environment` modification operations.
+- Allow access only from the administrative network or trusted automation systems.
+- Audit caller, timestamp, endpoint, destination, and the modified property name.
+- Never send passwords, tokens, private keys, or sensitive data via `busenv`; event payloads may traverse brokers, logs, and tracing systems.
+- Protect RabbitMQ/Kafka with credentials, TLS, publish/consume permissions, and appropriate network policies.
+- Avoid broadly exposing other Actuator endpoints such as `env`, `configprops`, or `shutdown` unless required.
 
-`busenv` đặc biệt nhạy cảm vì có thể ghi đè một thuộc tính với độ ưu tiên cao. Chỉ nhóm vận hành được ủy quyền mới nên sử dụng, và mỗi override cần có ticket/change record, lý do, thời hạn và bước hoàn nguyên.
+`busenv` is especially sensitive because it can override a property with high precedence. Only authorized operators should use it, and every override should have a ticket/change record, justification, expiration time, and rollback step.
 
-## Kiểm tra sự kiện đã đến và thay đổi đã có hiệu lực
+## Verifying Event Delivery and Effective Changes
 
-HTTP request thành công chỉ cho biết endpoint ở node phát lệnh đã nhận yêu cầu. Nó không tự chứng minh mọi instance đã nhận sự kiện và đã áp dụng giá trị mới.
+A successful HTTP request only indicates that the endpoint on the issuing node accepted the request. It does not prove every instance received the event and applied the new value.
 
-Để theo dõi Bus event, có thể bật tracing trong môi trường phù hợp:
+To trace Bus events, enable tracing in suitable environments:
 
 ```yaml
 spring:
@@ -233,63 +233,63 @@ spring:
         enabled: true
 ```
 
-Khi `TraceRepository` có mặt, trace có thể ghi nhận sự kiện đã gửi và các acknowledgement từ instance. Tùy phiên bản Spring Boot và cơ chế tracing đang dùng, endpoint hiển thị trace có thể khác; hãy kiểm tra telemetry của ứng dụng thay vì mặc định một endpoint trace luôn có sẵn.
+When a `TraceRepository` is present, tracing can record sent events and acknowledgements from instances. Depending on the Spring Boot version and tracing setup, the endpoint displaying traces may differ; inspect your application's telemetry rather than assuming a trace endpoint is always available.
 
-Checklist xác minh:
+Verification checklist:
 
-1. Xác nhận broker hoạt động và các instance đang kết nối đúng destination/topic.
-2. Ghi nhận event ID, origin và destination nếu tracing được bật.
-3. Kiểm tra log/ack từ các instance dự kiến nhận sự kiện.
-4. Với `busrefresh`, kiểm tra Config Server đang phục vụ đúng commit/label và kiểm tra giá trị hiệu lực ở từng instance.
-5. Với `busenv`, kiểm tra key/value trong `Environment` và xác nhận property source runtime đang thắng theo thứ tự ưu tiên.
-6. Gọi chức năng nghiệp vụ có sử dụng thuộc tính đó để xác nhận hành vi thực tế.
-7. Ghi nhận node không phản hồi và xử lý riêng; không xem broadcast thành công là bằng chứng tất cả node đã đồng bộ.
+1. Confirm the broker is healthy and instances are connected to the right destination/topic.
+2. Record event ID, origin, and destination if tracing is enabled.
+3. Check logs/acks from instances expected to receive the event.
+4. For `busrefresh`, verify Config Server serves the expected commit/label and check the effective value on each instance.
+5. For `busenv`, check the key/value in `Environment` and confirm the runtime property source takes precedence.
+6. Exercise a business operation using that property to confirm actual behavior.
+7. Identify unresponsive nodes and handle them separately; do not treat a successful broadcast as proof all nodes are synchronized.
 
-## Kiểm thử tính bền vững
+## Testing Persistence
 
-Trong môi trường thử nghiệm, kiểm tra ít nhất các trường hợp sau:
+In a test environment, test at least these scenarios:
 
-| Tình huống | Kết quả cần xác nhận |
+| Scenario | Outcome to Verify |
 |---|---|
-| Sửa Git rồi gửi `busrefresh` | Các instance đang chạy nhận giá trị từ commit mới |
-| Gửi `busenv` mà không sửa Git | Instance đang chạy nhận override; repository không thay đổi |
-| Khởi động một instance mới sau `busenv` | Instance mới lấy giá trị từ nguồn chuẩn, không tự kế thừa override volatile của instance cũ |
-| Restart instance đã nhận `busenv` | Override runtime mất; giá trị khởi động đến từ nguồn cấu hình được nạp lại |
-| Gửi `busenv`, sau đó `busrefresh` | Xác minh riêng property source runtime và giá trị hiệu lực; không giả định refresh xóa override |
-| Target một service hoặc instance | Chỉ các node khớp destination xử lý sự kiện |
-| Broker tạm thời gián đoạn | Theo dõi event chưa được xử lý, retry/ack và trạng thái sau khi broker phục hồi |
+| Edit Git then send `busrefresh` | Running instances receive values from the new commit |
+| Send `busenv` without editing Git | Running instances receive the override; repository remains unchanged |
+| Launch a new instance after `busenv` | New instance fetches values from canonical source and does not inherit the volatile override |
+| Restart an instance that received `busenv` | Runtime override disappears; startup value comes from reloaded config source |
+| Send `busenv`, then `busrefresh` | Verify runtime property source and effective value separately; do not assume refresh removes override |
+| Target one service or instance | Only nodes matching the destination process the event |
+| Temporary broker outage | Observe unprocessed events, retry/ack behavior, and state after broker recovery |
 
-Không dùng secret thật trong bài kiểm thử. Với cấu hình nhạy cảm, chỉ kiểm tra tên property hoặc giá trị giả lập và bảo đảm log không in payload.
+Do not use real secrets in tests. For sensitive configuration, test only property names or dummy values and ensure logs do not print payloads.
 
-## Quy trình vận hành đề xuất
+## Recommended Operational Workflows
 
-Đối với thay đổi cấu hình thông thường:
+For standard configuration changes:
 
-1. Sửa nguồn cấu hình chuẩn (Git hoặc parameter service).
-2. Review, kiểm thử validation và phát hành một version/label rõ ràng.
-3. Kiểm tra Config Server trả về đúng giá trị.
-4. Gửi `busrefresh` đến phạm vi instance phù hợp.
-5. Theo dõi event acknowledgement, giá trị hiệu lực và sức khỏe ứng dụng.
-6. Nếu có lỗi, rollback nguồn cấu hình về commit/version đã biết tốt rồi phát `busrefresh` lần nữa.
+1. Edit the canonical configuration source (Git or parameter service).
+2. Review, run validation checks, and publish a clear version/label.
+3. Verify Config Server returns the expected value.
+4. Send `busrefresh` to the appropriate instance scope.
+5. Monitor event acknowledgements, effective values, and application health.
+6. If errors occur, roll back the config source to a known-good commit/version and publish `busrefresh` again.
 
-Đối với override khẩn cấp:
+For emergency overrides:
 
-1. Ghi nhận lý do, người phê duyệt, key, giá trị và phạm vi destination.
-2. Đánh giá liệu `busenv` có phù hợp và không tác động đến bí mật hoặc thuộc tính khởi động bất biến.
-3. Gửi override đến đúng service/instance và xác minh từng node.
-4. Đặt thời hạn cho override và theo dõi hành vi sau khi áp dụng.
-5. Chuyển thay đổi thành commit/version bền vững nếu cần giữ; nếu không, reset hoặc restart theo quy trình đã kiểm thử.
-6. Xác minh không còn override runtime ngoài ý muốn.
+1. Record justification, approver, key, value, and destination scope.
+2. Evaluate whether `busenv` is suitable and does not touch secrets or immutable startup properties.
+3. Send the override to the target service/instance and verify each node.
+4. Set a time limit for the override and monitor behavior after applying.
+5. Promote the change into a durable commit/version if keeping it; otherwise, reset or restart using a tested procedure.
+6. Verify no unintended runtime overrides remain.
 
-## Kết luận
+## Conclusion
 
-`busrefresh` và `busenv` đều phân phối thay đổi qua Spring Cloud Bus nhưng có ý nghĩa khác nhau. `busrefresh` yêu cầu các instance làm mới cấu hình từ nguồn hiện tại, xóa cache `RefreshScope` và rebind `@ConfigurationProperties`. `busenv` thêm hoặc cập nhật một key/value trong `Environment` runtime của các instance đích.
+`busrefresh` and `busenv` both distribute changes over Spring Cloud Bus, yet carry distinct semantics. `busrefresh` instructs instances to reload configuration from their current source, clear the `RefreshScope` cache, and rebind `@ConfigurationProperties`. `busenv` adds or updates a key/value in target instances' runtime `Environment`.
 
-Thay đổi do `busenv` tạo là volatile và không được lưu vào Git, Config Server hay parameter store. Broker chỉ vận chuyển sự kiện, không biến override runtime thành cấu hình bền vững. Muốn thay đổi tồn tại sau restart, hãy cập nhật nguồn cấu hình chuẩn, phát hành version/commit rồi gửi `busrefresh`. Với override khẩn cấp, cần audit, giới hạn phạm vi, đặt thời hạn và có cách reset đã được kiểm thử.
+Changes made by `busenv` are volatile and are not saved to Git, Config Server, or a parameter store. The broker only transports events; it does not convert runtime overrides into persistent configuration. To ensure changes survive restarts, update the canonical configuration source, publish a version/commit, and send `busrefresh`. For emergency overrides, enforce auditing, limit scope, set an expiration, and maintain a tested reset procedure.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Cloud Bus – Bus Endpoints](https://docs.spring.io/spring-cloud-bus/reference/spring-cloud-bus/bus-endpoints.html)
-- [Spring Cloud Bus – Quickstart và broker](https://docs.spring.io/spring-cloud-bus/reference/quickstart.html)
-- [Spring Cloud Bus – Configuration và tracing](https://docs.spring.io/spring-cloud-bus/reference/spring-cloud-bus/configuration.html)
+- [Spring Cloud Bus – Quickstart and Brokers](https://docs.spring.io/spring-cloud-bus/reference/quickstart.html)
+- [Spring Cloud Bus – Configuration and Tracing](https://docs.spring.io/spring-cloud-bus/reference/spring-cloud-bus/configuration.html)
 - [Spring Cloud Context – EnvironmentManager API](https://javadoc.io/doc/org.springframework.cloud/spring-cloud-context/3.1.9/org/springframework/cloud/context/environment/EnvironmentManager.html)

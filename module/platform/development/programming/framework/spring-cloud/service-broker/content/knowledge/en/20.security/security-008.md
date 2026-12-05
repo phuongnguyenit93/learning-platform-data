@@ -1,26 +1,26 @@
-# Lưu credentials trong kho bí mật và mã hóa dữ liệu nhạy cảm
+# Storing Credentials in a Secret Store and Encrypting Sensitive Data
 
-Service broker xử lý nhiều loại dữ liệu nhạy cảm: password của service binding, token mà broker dùng để gọi provider, private key, client secret và thông tin xác thực của nền tảng. Nếu lưu các giá trị này trực tiếp trong bảng nghiệp vụ, file cấu hình hoặc log, một sự cố đọc database hay truy cập repository có thể làm lộ quyền truy cập tới nhiều tài nguyên.
+A service broker handles many types of sensitive data: service binding passwords, tokens the broker uses to call providers, private keys, client secrets, and platform authentication credentials. If these values are stored directly in business tables, configuration files, or logs, a database read compromise or repository leak can expose access to many resources.
 
-Trong module **SPRING_CLOUD_SERVICE_BROKER**, bảo vệ credentials là một phần của thiết kế vòng đời service instance và binding. Open Service Broker API (OSB API) yêu cầu broker trả credentials cho consumer khi bind; một số offering còn hỗ trợ truy xuất lại binding. Spring Cloud Open Service Broker (SCOSB) cung cấp request/response model và service abstraction, còn ứng dụng broker phải quản lý việc tạo, lưu, đọc, rotate và thu hồi secret một cách an toàn.
+In the **SPRING_CLOUD_SERVICE_BROKER** module, protecting credentials is part of designing the service instance and binding lifecycle. The Open Service Broker API (OSB API) requires the broker to return credentials to consumers on bind; some offerings also support retrieving bindings again. Spring Cloud Open Service Broker (SCOSB) provides the request/response models and service abstractions, while the broker application must safely manage generating, storing, reading, rotating, and revoking secrets.
 
-Bài học này trình bày cách phân loại dữ liệu, sử dụng secret manager, mã hóa dữ liệu nhạy cảm bằng envelope encryption và KMS, giới hạn quyền đọc secret, tích hợp với Spring, bảo vệ credentials binding/provider, xử lý rotation, backup, audit và kiểm thử.
+This lesson covers data classification, using a secret manager, encrypting sensitive data with envelope encryption and KMS, restricting secret read permissions, Spring integration, protecting binding/provider credentials, handling rotation, backups, auditing, and testing.
 
-## 1. Xác định dữ liệu nào cần được bảo vệ
+## 1. Identifying What Data Needs Protection
 
-Không phải mọi dữ liệu của broker đều cần cùng một cơ chế bảo vệ. Trước khi chọn secret manager hoặc thuật toán mã hóa, hãy phân loại dữ liệu theo tác động nếu bị lộ.
+Not all broker data needs the same protection mechanism. Before selecting a secret manager or encryption algorithm, classify data by the impact of exposure.
 
-| Nhóm dữ liệu | Ví dụ | Mức độ nhạy cảm | Nơi lưu phù hợp |
+| Data Group | Example | Sensitivity Level | Appropriate Storage |
 |---|---|---|---|
-| Metadata công khai | Service ID, plan ID, mô tả catalog | Thấp | Database, catalog |
-| Metadata nội bộ | Instance ID, provider resource ID, tenant reference | Trung bình | Database có kiểm soát truy cập |
-| Cấu hình nghiệp vụ | Region, quota, storage size, feature flags | Tùy dữ liệu | Database; mã hóa nếu chứa thông tin nhạy cảm |
-| Binding credentials | Username, password, connection token, certificate | Cao | Secret manager hoặc kho mã hóa chuyên biệt |
-| Provider credentials | API key, client secret, private key, refresh token | Rất cao | Secret manager, workload identity hoặc KMS |
-| Encryption key | Data encryption key, key encryption key | Rất cao | KMS/HSM, không lưu cùng dữ liệu đã mã hóa |
-| Audit metadata | Actor, secret ID, operation ID, timestamp | Trung bình | Audit store, không chứa secret payload |
+| Public metadata | Service ID, plan ID, catalog description | Low | Database, catalog |
+| Internal metadata | Instance ID, provider resource ID, tenant reference | Medium | Access-controlled database |
+| Business configuration | Region, quota, storage size, feature flags | Depends on data | Database; encrypt if it contains sensitive details |
+| Binding credentials | Username, password, connection token, certificate | High | Secret manager or dedicated encrypted store |
+| Provider credentials | API key, client secret, private key, refresh token | Very high | Secret manager, workload identity, or KMS |
+| Encryption keys | Data encryption key, key encryption key | Very high | KMS/HSM, never stored alongside encrypted data |
+| Audit metadata | Actor, secret ID, operation ID, timestamp | Medium | Audit store, without secret payloads |
 
-Ví dụ một service instance PostgreSQL có thể lưu các trường không bí mật trong database broker:
+For example, a PostgreSQL service instance can store non-secret fields in the broker database:
 
 ~~~text
 instance_id = instance-pg-100
@@ -30,7 +30,7 @@ provider_resource_id = db-9a8f
 state = READY
 ~~~
 
-Credentials dành cho ứng dụng được lưu riêng:
+Credentials for the application are stored separately:
 
 ~~~text
 secret reference = secret://broker/bindings/binding-orders-204
@@ -43,38 +43,38 @@ port = 5432
 database = orders
 ~~~
 
-Bảng binding chỉ cần giữ secret reference và version. Worker hoặc service được phân quyền mới đọc nội dung secret khi thực sự cần.
+The binding table only needs to keep the secret reference and version. Only authorized workers or services read the secret contents when genuinely required.
 
-### Không coi mọi dữ liệu có tên credentials là cùng một loại
+### Do Not Treat Everything Named Credentials as the Same Type
 
-Cần phân biệt:
+Distinguish clearly between:
 
-- **Provider credential:** broker dùng để gọi cloud API, Kubernetes API hoặc database administration API.
-- **Binding credential:** consumer dùng để kết nối service đã bind.
-- **Platform credential:** platform dùng để xác thực khi gọi broker.
-- **Encryption key:** khóa dùng để mã hóa hoặc giải mã dữ liệu.
+- **Provider credential:** Used by the broker to call cloud APIs, Kubernetes APIs, or database administration APIs.
+- **Binding credential:** Used by the consumer to connect to the bound service.
+- **Platform credential:** Used by the platform to authenticate when calling the broker.
+- **Encryption key:** Key used to encrypt or decrypt data.
 
-Các credential này có chủ thể, phạm vi và vòng đời khác nhau. Không tái sử dụng provider credential làm binding credential; không lưu platform password trong bản ghi service instance; không dùng encryption key như một credential để gọi provider.
+These credentials have different owners, scopes, and lifecycles. Never reuse a provider credential as a binding credential; never store platform passwords in service instance records; never use an encryption key as a credential to call a provider.
 
-## 2. Secret manager giải quyết vấn đề gì?
+## 2. What Problem Does a Secret Manager Solve?
 
-Secret manager là hệ thống chuyên lưu trữ, phân phối, kiểm soát truy cập, version và audit secret. Ví dụ có thể dùng HashiCorp Vault, AWS Secrets Manager, Google Secret Manager, Azure Key Vault hoặc dịch vụ nội bộ có cùng đặc tính.
+A secret manager is a system dedicated to storing, distributing, access-controlling, versioning, and auditing secrets. Examples include HashiCorp Vault, AWS Secrets Manager, Google Secret Manager, Azure Key Vault, or an internal service with equivalent capabilities.
 
-Secret manager giúp broker:
+A secret manager helps the broker:
 
-- Lưu secret ngoài source code và bảng nghiệp vụ thông thường.
-- Kiểm soát service identity nào được đọc hoặc ghi từng secret.
-- Quản lý version khi thay đổi credentials.
-- Hỗ trợ rotation và thu hồi.
-- Audit việc đọc, ghi và xóa secret.
-- Mã hóa secret khi lưu và khi truyền.
-- Tích hợp KMS/HSM để quản lý encryption key.
+- Keep secrets out of source code and ordinary business tables.
+- Control which service identity can read or write each secret.
+- Manage versions when credentials change.
+- Support rotation and revocation.
+- Audit secret reads, writes, and deletions.
+- Encrypt secrets at rest and in transit.
+- Integrate with KMS/HSM to manage encryption keys.
 
-Secret manager không tự động làm cho hệ thống an toàn. Nếu mọi pod broker đều có quyền đọc toàn bộ secret của mọi tenant, một pod bị xâm nhập vẫn có thể làm lộ tất cả credentials. Cần giới hạn quyền theo workload, provider account, tenant hoặc secret path.
+A secret manager does not automatically make a system secure. If every broker pod can read every secret of every tenant, one compromised pod can still leak all credentials. Restrict permissions by workload, provider account, tenant, or secret path.
 
-### Cấu trúc lưu trữ nên dùng
+### Recommended Storage Structure
 
-Một binding record có thể lưu:
+A binding record can store:
 
 ~~~json
 {
@@ -87,7 +87,7 @@ Một binding record có thể lưu:
 }
 ~~~
 
-Nội dung secret ở secret manager:
+Secret contents inside the secret manager:
 
 ~~~json
 {
@@ -100,11 +100,11 @@ Nội dung secret ở secret manager:
 }
 ~~~
 
-Database broker chỉ lưu reference, version và metadata cần truy vấn. Không lưu cả JSON credentials vào cột metadata hoặc parameters nếu không có cơ chế mã hóa và phân quyền tương đương secret manager.
+The broker database stores only the reference, version, and queryable metadata. Never store the entire credentials JSON in a metadata or `parameters` column without encryption and access controls equivalent to a secret manager.
 
-## 3. Thiết kế đường dẫn secret theo tenant và resource
+## 3. Designing Secret Paths by Tenant and Resource
 
-Đường dẫn secret cần có cấu trúc ổn định để phân quyền, rotation và điều tra. Ví dụ:
+Secret paths need a stable structure for authorization, rotation, and investigation. Example:
 
 ~~~text
 broker/
@@ -125,44 +125,44 @@ broker/
           credentials
 ~~~
 
-Các nguyên tắc thiết kế:
+Design principles:
 
-- Có namespace hoặc prefix riêng cho ứng dụng broker.
-- Tách secret provider khỏi secret binding.
-- Có tenant reference đã được xác minh trong đường dẫn.
-- Mỗi binding có secret riêng hoặc secret object với policy riêng.
-- Tránh đặt secret trực tiếp trong tên path, tag hoặc metadata.
-- Không cho request OSB API tự quyết định secret path tùy ý.
-- Giới hạn quyền theo prefix hoặc secret ID nếu secret manager hỗ trợ.
-- Dùng ID ổn định và không tái sử dụng secret path cho một binding khác sau khi thu hồi.
+- Use a dedicated namespace or prefix for the broker application.
+- Separate provider secrets from binding secrets.
+- Include the verified tenant reference in the path.
+- Give each binding its own secret or secret object with its own policy.
+- Avoid placing secrets directly in path names, tags, or metadata.
+- Never let OSB API requests dictate arbitrary secret paths.
+- Restrict permissions by prefix or secret ID if the secret manager supports it.
+- Use stable IDs and never reuse a secret path for a different binding after revocation.
 
-Đường dẫn secret là một định danh, không phải cơ chế authorization. Broker vẫn phải kiểm tra quyền truy cập instance, binding và tenant trước khi yêu cầu secret manager đọc giá trị.
+A secret path is an identifier, not an authorization mechanism. The broker must still check permissions on the instance, binding, and tenant before asking the secret manager to read the value.
 
-## 4. Mã hóa khi truyền và khi lưu
+## 4. Encryption in Transit and at Rest
 
-Có hai lớp bảo vệ cơ bản:
+There are two fundamental layers of protection:
 
-**Mã hóa khi truyền (in transit):** bảo vệ dữ liệu khi đi qua network. Dùng TLS cho kết nối platform-to-broker, broker-to-secret-manager, broker-to-provider và các kết nối tới database. Với môi trường có yêu cầu cao, cân nhắc mutual TLS để xác thực cả hai phía.
+**Encryption in transit:** Protects data while crossing the network. Use TLS for platform-to-broker, broker-to-secret-manager, broker-to-provider, and database connections. In high-assurance environments, consider mutual TLS to authenticate both sides.
 
-**Mã hóa khi lưu (at rest):** bảo vệ dữ liệu trên database, disk, object storage, backup và secret store. Có thể dùng mã hóa volume/database do cloud cung cấp, mã hóa cột hoặc envelope encryption cho dữ liệu đặc biệt nhạy cảm.
+**Encryption at rest:** Protects data on databases, disks, object storage, backups, and secret stores. Use cloud-provided volume/database encryption, column encryption, or envelope encryption for especially sensitive data.
 
-| Vị trí | Biện pháp |
+| Location | Control |
 |---|---|
-| HTTP platform-to-broker | TLS, certificate validation, mTLS nếu phù hợp |
-| Broker-to-provider | TLS, kiểm tra hostname/certificate, token ngắn hạn |
-| Broker-to-secret-manager | TLS và workload identity |
-| Database broker | Storage encryption; mã hóa trường nhạy cảm nếu cần |
-| Secret manager | Encryption at rest, KMS/HSM và access policy |
-| Backup/snapshot | Mã hóa riêng, quyền restore hạn chế |
-| Log/trace | Loại bỏ secret trước khi ghi, không dựa vào mã hóa log để cho phép ghi secret |
+| Platform-to-broker HTTP | TLS, certificate validation, mTLS if appropriate |
+| Broker-to-provider | TLS, hostname/certificate verification, short-lived tokens |
+| Broker-to-secret-manager | TLS and workload identity |
+| Broker database | Storage encryption; field encryption if needed |
+| Secret manager | Encryption at rest, KMS/HSM, and access policies |
+| Backups/snapshots | Separate encryption, restricted restore permissions |
+| Logs/traces | Strip secrets before writing; never rely on log encryption to justify logging secrets |
 
-Mã hóa at rest không thay thế phân quyền. Nếu attacker lấy được quyền đọc ứng dụng hoặc quyền gọi KMS để giải mã, dữ liệu vẫn có thể bị lộ. Cần kiểm soát cả database access, secret access và key usage.
+Encryption at rest does not replace authorization. If an attacker gains application read access or permission to call KMS to decrypt, data can still be exposed. Control database access, secret access, and key usage together.
 
-## 5. Envelope encryption và vai trò của KMS
+## 5. Envelope Encryption and the Role of KMS
 
-Với dữ liệu nhạy cảm cần mã hóa trong database, một mẫu thường dùng là **envelope encryption**. Ứng dụng tạo một Data Encryption Key (DEK) để mã hóa payload; KMS quản lý Key Encryption Key (KEK) và dùng KEK để bảo vệ DEK.
+For sensitive data that must be encrypted inside the database, a common pattern is **envelope encryption**. The application generates a Data Encryption Key (DEK) to encrypt the payload; KMS manages a Key Encryption Key (KEK) and uses the KEK to protect the DEK.
 
-Luồng tổng quát:
+General flow:
 
 ~~~mermaid
 flowchart TD
@@ -178,31 +178,31 @@ flowchart TD
     I --> J["Decrypt payload in memory"]
 ~~~
 
-Khi lưu, broker ghi ciphertext, wrapped DEK, key version và metadata thuật toán. Khi đọc, workload được phân quyền yêu cầu KMS unwrap DEK, sau đó giải mã payload trong memory.
+On write, the broker persists ciphertext, wrapped DEK, key version, and algorithm metadata. On read, an authorized workload asks KMS to unwrap the DEK, then decrypts the payload in memory.
 
-Không lưu plaintext DEK cạnh ciphertext. Wrapped DEK có thể được lưu cùng ciphertext vì chỉ KMS hoặc principal được phép mới có thể unwrap nó.
+Never store a plaintext DEK alongside ciphertext. The wrapped DEK may be stored alongside the ciphertext because only KMS or an authorized principal can unwrap it.
 
-### Vì sao không tự tạo một khóa AES cố định trong code?
+### Why Not Hardcode a Static AES Key in Code?
 
-Một khóa cố định trong source code hoặc image dễ bị lộ qua repository, artifact, backup hay quyền truy cập máy chủ. Nếu cùng một khóa mã hóa mọi tenant, sự cố của khóa ảnh hưởng toàn bộ dữ liệu.
+A static key in source code or container images is easily exposed through repositories, artifacts, backups, or host access. If the same key encrypts every tenant, a key compromise exposes all data.
 
-Dùng KMS/HSM để quản lý KEK, kiểm soát quyền sử dụng key và audit. DEK có thể được tạo theo từng record hoặc nhóm record tùy yêu cầu hiệu năng và threat model. Không tự thiết kế thuật toán mã hóa; sử dụng thư viện và chế độ authenticated encryption đã được kiểm chứng.
+Use KMS/HSM to manage the KEK, control key usage permissions, and audit access. DEKs can be generated per record or per group of records depending on performance requirements and the threat model. Never design custom encryption algorithms; use proven cryptographic libraries and authenticated encryption modes.
 
-## 6. Chọn thuật toán và lưu metadata mã hóa
+## 6. Choosing Algorithms and Storing Encryption Metadata
 
-Khi ứng dụng phải tự mã hóa payload trước khi ghi database, dùng authenticated encryption để vừa bảo mật nội dung vừa phát hiện dữ liệu bị sửa đổi. Một lựa chọn phổ biến là AES-GCM với nonce duy nhất cho mỗi lần mã hóa bằng cùng một key.
+When the application must encrypt payloads before writing to the database, use authenticated encryption to protect both confidentiality and integrity against tampering. A common choice is AES-GCM with a unique nonce for every encryption under the same key.
 
-Các nguyên tắc:
+Principles:
 
-- Không tái sử dụng nonce với cùng một AES-GCM key.
-- Dùng thư viện mật mã chuẩn của nền tảng.
-- Lưu nonce, authentication tag, ciphertext và key version theo format rõ ràng.
-- Có version cho format mã hóa để hỗ trợ thay đổi thuật toán.
-- Không tự cắt ghép ciphertext hoặc bỏ qua authentication tag.
-- Không dùng mã hóa tự chế hoặc XOR/base64 như biện pháp bảo mật.
-- Không dùng hash một chiều khi cần khôi phục credential để trả cho platform.
+- Never reuse a nonce with the same AES-GCM key.
+- Use standard platform cryptographic libraries.
+- Store nonce, authentication tag, ciphertext, and key version in an explicit format.
+- Version the encryption format to support algorithm changes.
+- Never manually slice ciphertext improperly or ignore authentication tags.
+- Never use homegrown encryption or XOR/Base64 as a security measure.
+- Never use one-way hashing when the original credential must be recovered to return to the platform.
 
-Ví dụ record lưu dữ liệu đã mã hóa:
+Example record storing encrypted data:
 
 ~~~json
 {
@@ -216,24 +216,24 @@ Ví dụ record lưu dữ liệu đã mã hóa:
 }
 ~~~
 
-Đây là cấu trúc minh họa. Trong triển khai thực tế, format cần được chuẩn hóa, xác thực đầu vào, giới hạn kích thước và quản lý version. Không đưa plaintext hoặc DEK vào log khi xử lý lỗi.
+This is an illustrative structure. In production, standardize the format, validate inputs, bound sizes, and manage versions. Never put plaintext or DEKs into logs during error handling.
 
-Nếu secret manager đã mã hóa và quản lý secret an toàn, broker thường không cần mã hóa lại secret bằng một khóa ứng dụng tự quản lý mà không có lý do rõ ràng. Mã hóa nhiều lớp chỉ có ích khi mỗi lớp có ranh giới quyền và mục đích độc lập; nếu không, nó làm tăng độ phức tạp rotation và phục hồi.
+If the secret manager already encrypts and manages secrets safely, the broker typically does not need to re-encrypt secrets with an application-managed key without a clear reason. Multi-layer encryption helps only when each layer has independent permission boundaries and purposes; otherwise, it increases rotation and recovery complexity.
 
-## 7. Lưu provider credentials
+## 7. Storing Provider Credentials
 
-Provider credential cho phép broker gọi API quản trị. Đây thường là dữ liệu có quyền rộng và cần được bảo vệ nghiêm ngặt.
+Provider credentials allow the broker to call management APIs. These typically carry broad permissions and require strict protection.
 
-Ưu tiên theo thứ tự:
+Order of preference:
 
-1. Workload identity hoặc managed identity, không lưu static secret.
-2. Token ngắn hạn được cấp từ identity provider.
-3. Secret manager với API key/client secret có rotation.
-4. File credential mount chỉ khi môi trường yêu cầu và có quyền filesystem tối thiểu.
+1. Workload identity or managed identity, storing no static secrets.
+2. Short-lived tokens issued by an identity provider.
+3. Secret manager with rotatable API keys/client secrets.
+4. Mounted credential files only when required by the environment and with minimal filesystem permissions.
 
-Provider credential nên được tách theo môi trường và account. Nếu broker phục vụ nhiều cloud account, mỗi account reference cần policy riêng. Không dùng một access key có quyền quản trị toàn bộ organization chỉ để giảm số cấu hình.
+Provider credentials should be separated by environment and account. If the broker serves multiple cloud accounts, each account reference needs its own policy. Never use one access key with organization-wide admin rights just to reduce configuration count.
 
-Ví dụ cấu hình Spring chỉ giữ metadata:
+Example Spring configuration holding only metadata:
 
 ~~~yaml
 broker:
@@ -243,7 +243,7 @@ broker:
     region: ap-southeast-1
 ~~~
 
-Với provider chưa hỗ trợ workload identity:
+For providers not yet supporting workload identity:
 
 ~~~yaml
 broker:
@@ -253,23 +253,23 @@ broker:
     secret-reference: secret://broker/providers/legacy-account/credential
 ~~~
 
-Không đặt access key, secret key hoặc client secret trực tiếp trong YAML. Cấu hình chỉ tham chiếu tới nguồn secret đã được cấp quyền.
+Never put access keys, secret keys, or client secrets directly in YAML. Configuration should reference only authorized secret sources.
 
-## 8. Lưu binding credentials và đáp ứng OSB API
+## 8. Storing Binding Credentials and Fulfilling the OSB API
 
-Khi xử lý bind, broker thường tạo một user, role hoặc token riêng cho consumer rồi trả credentials trong response OSB API. Broker cần giữ khả năng quản lý vòng đời credential đó để hỗ trợ fetch/retrieval nếu offering công bố capability tương ứng.
+When handling a bind request, the broker typically creates a dedicated user, role, or token for the consumer and returns credentials in the OSB API response. The broker must retain the ability to manage that credential's lifecycle to support fetch/retrieval if the offering advertises that capability.
 
-Luồng bind gợi ý:
+Suggested bind flow:
 
-1. Xác thực platform và kiểm tra quyền bind trên service instance.
-2. Tạo binding ID và binding record ở trạng thái CREATING.
-3. Yêu cầu provider tạo principal/credential với quyền tối thiểu.
-4. Lưu credentials vào secret manager dưới path của binding.
-5. Lưu secret reference và version vào binding record.
-6. Chuyển binding sang ACTIVE sau khi các bước cần thiết đã commit.
-7. Trả response binding theo OSB API.
+1. Authenticate the platform and verify bind permission on the service instance.
+2. Create the binding ID and binding record in `CREATING` state.
+3. Ask the provider to create a principal/credential with least privilege.
+4. Store the credentials in the secret manager under the binding's path.
+5. Save the secret reference and version in the binding record.
+6. Transition the binding to `ACTIVE` after the required steps commit.
+7. Return the binding response per the OSB API.
 
-Ví dụ response có thể chứa credentials:
+Example response containing credentials:
 
 ~~~json
 {
@@ -284,39 +284,39 @@ Ví dụ response có thể chứa credentials:
 }
 ~~~
 
-Response này chỉ chứa credential dành riêng cho consumer. Không trả provider API token, database admin password hoặc secret reference nội bộ.
+This response contains only consumer-specific credentials. Never return provider API tokens, database admin passwords, or internal secret references.
 
-### GET binding và bindings_retrievable
+### GET Binding and bindings_retrievable
 
-Nếu service offering công bố **bindings_retrievable=true**, broker cần có cách trả lại thông tin binding hiện hành qua endpoint GET binding. Vì vậy, chỉ lưu password hash là không đủ nếu response cần password gốc. Hash một chiều không thể khôi phục credential.
+If a service offering advertises **bindings_retrievable=true**, the broker must be able to return the current binding details via the GET binding endpoint. Therefore, storing only a password hash is insufficient if the response requires the original password. One-way hashes cannot recover credentials.
 
-Có thể lưu credentials trong secret manager để lấy lại khi platform yêu cầu. Khi GET binding:
+Credentials can be stored in the secret manager for retrieval when the platform requests them. On GET binding:
 
-1. Xác thực caller và kiểm tra quyền trên instance/binding.
-2. Tra cứu binding theo cả instance ID và binding ID.
-3. Kiểm tra binding đang ACTIVE và chưa bị revoke.
-4. Đọc đúng secret version hiện hành.
-5. Xây dựng response chỉ gồm field được OSB API hỗ trợ.
-6. Không tạo credential mới và không gọi provider bind lại chỉ vì GET.
+1. Authenticate the caller and verify permissions on the instance/binding.
+2. Look up the binding by both instance ID and binding ID.
+3. Verify the binding is `ACTIVE` and not revoked.
+4. Read the exact current secret version.
+5. Construct the response using only fields supported by the OSB API.
+6. Never generate new credentials or re-invoke provider bind merely for a GET.
 
-Nếu không thể lưu hoặc tái tạo credentials an toàn, không công bố capability retrieval cho offering đó.
+If credentials cannot be safely persisted or reconstructed, do not advertise retrieval capability for that offering.
 
-## 9. Không để secret đi vào log, trace hoặc error response
+## 9. Keeping Secrets Out of Logs, Traces, and Error Responses
 
-Một lỗi phổ biến là log toàn bộ request/response để debug. Response bind có thể chứa password; provider SDK exception có thể chứa Authorization header hoặc URL có token; HTTP client wiretap có thể ghi payload.
+A common mistake is logging full requests/responses for debugging. Bind responses can contain passwords; provider SDK exceptions can contain Authorization headers or tokenized URLs; HTTP client wiretaps can dump payloads.
 
-Cần có chính sách redaction tập trung:
+Maintain a centralized redaction policy:
 
-- Không log Authorization header, Cookie, access token, refresh token hoặc private key.
-- Không log body response bind chứa credentials.
-- Không log object chứa secret bằng toString().
-- Không đưa secret vào exception message hoặc error description của last_operation.
-- Mask field nhạy cảm trong tracing và telemetry.
-- Không đưa secret vào metric label.
-- Không lưu raw request vào dead-letter queue nếu payload có secret.
-- Không bật HTTP wire logging trong production nếu chưa có redaction đáng tin cậy.
+- Never log `Authorization` headers, Cookies, access tokens, refresh tokens, or private keys.
+- Never log bind response bodies containing credentials.
+- Never log objects containing secrets via `toString()`.
+- Never include secrets in exception messages or `last_operation` error descriptions.
+- Mask sensitive fields in tracing and telemetry.
+- Never put secrets into metric labels.
+- Never store raw requests in dead-letter queues if payloads contain secrets.
+- Never enable HTTP wire logging in production without reliable redaction.
 
-Log nên ghi các thông tin đủ điều tra mà không tiết lộ secret:
+Logs should record enough detail for investigation without revealing secrets:
 
 ~~~text
 event=provider_credential_read
@@ -327,15 +327,15 @@ result=SUCCESS
 correlation_id=trace-8c12
 ~~~
 
-Không ghi giá trị password, token hoặc nội dung secret. Secret reference cũng có thể tiết lộ cấu trúc tenant; mask hoặc giới hạn quyền đọc log nếu cần.
+Never log passwords, tokens, or secret contents. Secret references can also reveal tenant structure; mask them or restrict log read permissions as needed.
 
-## 10. Kiểm soát quyền truy cập secret
+## 10. Controlling Secret Access Permissions
 
-Áp dụng nguyên tắc least privilege ở cả hai lớp: broker authorization và secret manager policy.
+Apply least privilege at both layers: broker authorization and secret manager policy.
 
-**Broker authorization** xác minh caller có quyền trên tenant, instance và binding. **Secret manager authorization** xác minh workload identity của broker có quyền đọc đúng secret path.
+**Broker authorization** verifies that the caller has permissions on the tenant, instance, and binding. **Secret manager authorization** verifies that the broker's workload identity has permission to read the exact secret path.
 
-Một quy trình GET binding nên đi theo thứ tự:
+A GET binding flow should follow this sequence:
 
 ~~~mermaid
 sequenceDiagram
@@ -354,43 +354,43 @@ sequenceDiagram
     B-->>P: Binding response
 ~~~
 
-Không đọc secret trước khi kiểm tra authorization. Nếu caller không có quyền, broker không nên gọi secret manager để tránh lộ dữ liệu qua side channel hoặc audit.
+Never read a secret before checking authorization. If the caller is unauthorized, the broker must not call the secret manager, avoiding side-channel or audit exposure.
 
-Các quyền gợi ý:
+Recommended permissions:
 
-| Principal | Quyền |
+| Principal | Permission |
 |---|---|
-| OSB request handler | Đọc secret binding sau khi authorization thành công |
-| Provision worker | Đọc provider credential và ghi secret resource cần thiết |
-| Binding worker | Tạo/ghi secret cho binding mà worker sở hữu |
-| Reconciliation worker | Đọc metadata/secret cần thiết cho resource đang đối chiếu |
-| Support/operator | Truy cập qua quy trình break-glass có phê duyệt và audit |
-| Consumer application | Nhận credential binding của chính mình; không có quyền đọc secret manager |
+| OSB request handler | Read binding secret after authorization succeeds |
+| Provision worker | Read provider credential and write required resource secrets |
+| Binding worker | Create/write secrets for bindings owned by that worker |
+| Reconciliation worker | Read metadata/secrets needed for the resource under reconciliation |
+| Support/operator | Access through an approved, audited break-glass workflow |
+| Consumer application | Receive its own binding credentials; no permission to read the secret manager directly |
 
-Nếu secret manager hỗ trợ policy theo path/version, dùng policy hẹp. Nếu tất cả broker replica đều có quyền đọc mọi secret, cân nhắc tách worker role hoặc secret namespace theo tenant/provider account.
+If the secret manager supports path/version-based policies, apply narrow policies. If every broker replica can read every secret, consider separating worker roles or secret namespaces by tenant/provider account.
 
-## 11. Rotation và versioning
+## 11. Rotation and Versioning
 
-Credentials cần được rotate khi hết hạn, theo lịch hoặc khi có dấu hiệu bị lộ. Rotation phải đồng bộ giữa provider, secret manager, database reference và consumer.
+Credentials must be rotated on expiration, on schedule, or when compromise is suspected. Rotation must be coordinated across the provider, secret manager, database reference, and consumer.
 
-Một quy trình rotation an toàn khi provider hỗ trợ hai credential đồng thời:
+A safe rotation workflow when the provider supports two concurrent credentials:
 
-1. Tạo credential mới tại provider với quyền giống credential hiện hành.
-2. Ghi credential mới thành version mới trong secret manager.
-3. Kiểm tra credential mới bằng một thao tác xác thực an toàn.
-4. Cập nhật binding record sang secret version mới hoặc alias hiện hành.
-5. Bảo đảm consumer/platform nhận được credential mới theo cơ chế của offering.
-6. Theo dõi kết nối và lỗi xác thực.
-7. Thu hồi credential cũ khi không còn consumer sử dụng.
-8. Ghi audit record về version, actor và thời điểm.
+1. Create a new credential at the provider with the same permissions as the active credential.
+2. Write the new credential as a new version in the secret manager.
+3. Verify the new credential using a safe authentication check.
+4. Update the binding record to the new secret version or active alias.
+5. Ensure the consumer/platform receives the new credential per the offering's mechanism.
+6. Monitor connections and authentication errors.
+7. Revoke the old credential once no consumers rely on it.
+8. Record an audit entry capturing version, actor, and timestamp.
 
-Nếu provider chỉ cho phép một credential, cần có cửa sổ chuyển đổi hoặc cơ chế tạo principal thay thế. Không ghi đè secret cũ trước khi đã có phương án rollback và xác nhận credential mới hoạt động.
+If the provider allows only a single credential, schedule a cutover window or use a replacement principal mechanism. Never overwrite the old secret before having a rollback plan and confirming the new credential works.
 
-### Version và alias
+### Versions and Aliases
 
-Secret manager thường cung cấp version bất biến và alias như current/latest. Với operation đang chạy, nên lưu rõ version đã sử dụng để có thể tái hiện hoặc điều tra. Alias tiện cho lần đọc mới nhưng không nên là bằng chứng duy nhất về version đã dùng.
+Secret managers usually provide immutable versions and aliases such as `current`/`latest`. For in-flight operations, store the exact version used so execution can be reproduced or investigated. Aliases are convenient for fresh reads, but should not be the sole record of which version was used.
 
-Khi rotate, binding record có thể lưu:
+During rotation, a binding record can store:
 
 ~~~json
 {
@@ -400,49 +400,49 @@ Khi rotate, binding record có thể lưu:
 }
 ~~~
 
-Không xóa version cũ ngay nếu còn operation đang chạy hoặc cần rollback. Sau thời hạn retention, thu hồi hoặc xóa version theo chính sách.
+Do not delete the old version immediately if operations are still in flight or rollback may be needed. After the retention period, revoke or delete old versions per policy.
 
-## 12. Thu hồi secret khi unbind hoặc deprovision
+## 12. Revoking Secrets on Unbind or Deprovision
 
-Khi platform gọi unbind, broker phải thu hồi quyền của consumer tại provider. Chỉ xóa secret trong vault chưa đủ nếu user hoặc token ở provider vẫn còn hiệu lực.
+When the platform calls unbind, the broker must revoke the consumer's access at the provider. Deleting the secret from the vault alone is insufficient if the user or token on the provider remains active.
 
-Trình tự gợi ý:
+Suggested sequence:
 
-1. Đánh dấu binding REVOKING để chặn GET binding mới.
-2. Gọi provider disable/revoke principal hoặc token.
-3. Xác nhận quyền truy cập không còn hiệu lực.
-4. Xóa, disable hoặc đánh dấu secret hết hiệu lực theo policy.
-5. Đánh dấu binding REVOKED.
-6. Giữ metadata tối thiểu phục vụ audit và retry.
+1. Mark the binding `REVOKING` to block new GET binding calls.
+2. Call the provider to disable/revoke the principal or token.
+3. Confirm access is no longer valid.
+4. Delete, disable, or mark the secret expired per policy.
+5. Mark the binding `REVOKED`.
+6. Retain minimal metadata for auditing and retries.
 
-Khi deprovision service instance, cần xác định binding còn hoạt động và xử lý theo hợp đồng OSB API cùng chính sách provider. Không xóa secret và record quá sớm khiến broker mất dữ liệu cần thiết để retry thu hồi quyền.
+When deprovisioning a service instance, identify any still-active bindings and handle them per the OSB API contract and provider policies. Never delete secrets and records prematurely, which would strip the broker of data needed to retry revocation.
 
-Nếu provider revoke thành công nhưng broker không cập nhật được database, reconciliation phải phát hiện và hoàn tất trạng thái. Nếu secret manager không truy cập được, operation cần giữ trạng thái phù hợp để retry; không đánh dấu unbind thành công chỉ vì database đã xóa secret reference.
+If provider revocation succeeds but the broker fails to update the database, reconciliation must detect and complete the state transition. If the secret manager is unreachable, keep the operation in a retryable state; never mark unbind successful merely because the database removed the secret reference.
 
-## 13. Backup, restore và disaster recovery
+## 13. Backup, Restore, and Disaster Recovery
 
-Secret manager và database broker có thể có backup lifecycle riêng. Cần bảo đảm backup được mã hóa và quyền restore được kiểm soát.
+The secret manager and broker database may have separate backup lifecycles. Ensure backups are encrypted and restore permissions are tightly controlled.
 
-- Mã hóa backup database và snapshot bằng key được quản lý.
-- Secret manager có versioning, replication và backup phù hợp với SLA.
-- Giữ key metadata và KMS configuration cần thiết để giải mã backup.
-- Hạn chế quyền restore vì restore có thể khôi phục secret đã bị revoke.
-- Kiểm thử khôi phục trong môi trường cô lập.
-- Sau restore, đối chiếu secret version với provider state trước khi mở traffic.
-- Không đưa secret backup vào artifact hoặc bucket công khai.
-- Có quy trình xử lý khi KMS key bị disable, scheduled deletion hoặc mất quyền truy cập.
+- Encrypt database backups and snapshots with managed keys.
+- Ensure the secret manager has versioning, replication, and backups matching the SLA.
+- Preserve key metadata and KMS configuration required to decrypt backups.
+- Restrict restore permissions because restoring can resurrect revoked secrets.
+- Test recovery in an isolated environment.
+- After a restore, reconcile secret versions against provider state before opening traffic.
+- Never place secret backups in artifacts or public buckets.
+- Maintain a runbook for when a KMS key is disabled, scheduled for deletion, or loses access permissions.
 
-### Tránh khôi phục credential đã bị thu hồi
+### Avoiding Resurrection of Revoked Credentials
 
-Giả sử backup database từ tuần trước chứa secret reference version 4, trong khi credential đã được rotate lên version 6 và version 4 đã bị revoke. Sau restore, broker không được trả version 4 như credential hiện hành.
+Suppose last week's database backup holds secret reference version 4, while the credential was rotated to version 6 and version 4 was revoked. After a restore, the broker must not return version 4 as the active credential.
 
-Cần đối chiếu binding state và version với secret manager/provider. Nếu credential cũ không còn hợp lệ, broker phải lấy version hiện hành đã được xác nhận hoặc đánh dấu binding cần reconciliation. Backup không được xem là nguồn có thẩm quyền hơn trạng thái thu hồi hiện tại.
+Reconcile binding state and versions against the secret manager/provider. If the old credential is no longer valid, the broker must retrieve the verified current version or mark the binding for reconciliation. A backup must never override current revocation state.
 
-## 14. Tích hợp secret manager với Spring
+## 14. Integrating a Secret Manager with Spring
 
-Nên đặt một abstraction giữa nghiệp vụ broker và nhà cung cấp secret. Nhờ đó, service instance/binding service không phụ thuộc trực tiếp vào API cụ thể của Vault hoặc cloud secret manager.
+Place an abstraction between broker business logic and the secret provider. That keeps service instance/binding services decoupled from the specific API of Vault or a cloud secret manager.
 
-Ví dụ interface reactive:
+Example reactive interface:
 
 ~~~java
 import java.util.Map;
@@ -470,9 +470,9 @@ public record SecretVersion(
 }
 ~~~
 
-Implementation có thể dùng Spring Cloud Vault, SDK của cloud secret manager hoặc HTTP client tới hệ thống secret nội bộ. Việc chọn thư viện phụ thuộc nền tảng triển khai và phiên bản Spring.
+Implementations can use Spring Cloud Vault, a cloud secret manager SDK, or an HTTP client to an internal secret service. Library choice depends on deployment platform and Spring version.
 
-Ví dụ application service lưu credentials cho binding:
+Example application service persisting binding credentials:
 
 ~~~java
 import java.util.Map;
@@ -514,120 +514,119 @@ public class BindingCredentialService {
 }
 ~~~
 
-Đây là pseudocode minh họa. Trong implementation thực tế, cần xác minh tenant ID đã được broker xác thực và chuẩn hóa trước khi đưa vào path. Nếu secret write thành công nhưng database update thất bại, cần cleanup hoặc reconciliation để xử lý secret mồ côi. Nếu database update thành công nhưng secret write chưa hoàn tất, binding không được chuyển sang ACTIVE.
+This is illustrative pseudocode. In real implementations, verify that `tenantId` is broker-authenticated and normalized before placing it in a path. If secret write succeeds but the database update fails, run cleanup or reconciliation to handle orphaned secrets. If the database update succeeds while the secret write has not completed, the binding must not transition to `ACTIVE`.
 
-### Không block reactive request path
+### Do Not Block the Reactive Request Path
 
-Nếu secret SDK chỉ cung cấp blocking API, không gọi trực tiếp trên WebFlux event loop. Có thể bọc bằng Mono.fromCallable và chạy trên boundedElastic, hoặc sử dụng client reactive phù hợp. Giới hạn concurrency và timeout để secret manager chậm không làm cạn thread hoặc queue của broker.
+If the secret SDK offers only a blocking API, never call it directly on the WebFlux event loop. Wrap it with `Mono.fromCallable` on `boundedElastic`, or use an appropriate reactive client. Bound concurrency and timeouts so a slow secret manager cannot exhaust broker threads or queues.
 
-Không gọi subscribe() fire-and-forget để ghi secret. Hãy trả publisher cho caller để transaction/workflow có thể kiểm soát thành công, lỗi và retry.
+Never call fire-and-forget `subscribe()` to write secrets. Return the publisher to the caller so the transaction/workflow can track success, errors, and retries.
 
-## 15. Xử lý lỗi khi đọc và ghi secret
+## 15. Error Handling When Reading and Writing Secrets
 
-Secret manager là dependency bên ngoài nên có thể timeout, throttling hoặc từ chối quyền.
+The secret manager is an external dependency and can time out, throttle, or deny access.
 
-| Tình huống | Hướng xử lý |
+| Situation | Handling Approach |
 |---|---|
-| Secret không tồn tại | Trả lỗi nội bộ phù hợp; không tạo credential giả |
-| Workload không có quyền | Dừng thao tác, cảnh báo policy và audit |
-| Secret manager timeout | Retry có giới hạn với backoff và jitter |
-| Provider tạo credential nhưng secret write lỗi | Giữ operation chưa hoàn tất; retry hoặc revoke credential mồ côi |
-| Secret write thành công nhưng DB commit lỗi | Reconciliation/cleanup secret theo binding ID |
-| KMS key bị disable | Dừng giải mã, cảnh báo key state; không bypass mã hóa |
-| Secret version bị revoke | Không trả version cũ; xác minh version hiện hành |
-| Payload không giải mã được | Ghi mã lỗi, correlation ID; không log plaintext |
-| Rotation thất bại giữa chừng | Giữ version cũ còn hợp lệ theo policy, rollback hoặc tiếp tục reconcile |
+| Secret does not exist | Return an appropriate internal error; never fabricate dummy credentials |
+| Workload lacks permission | Stop operation, raise policy alert, and audit |
+| Secret manager timeout | Bounded retries with backoff and jitter |
+| Provider created credential but secret write failed | Keep operation incomplete; retry or revoke orphaned credential |
+| Secret write succeeded but DB commit failed | Reconcile/clean up secret by binding ID |
+| KMS key disabled | Halt decryption, alert on key state; never bypass encryption |
+| Secret version revoked | Do not return old version; verify active version |
+| Payload fails decryption | Log error code and correlation ID; never log plaintext |
+| Rotation fails mid-way | Keep valid old version per policy, roll back or continue reconciliation |
 
-Không retry vô hạn. Nếu lỗi là permission denied hoặc key disabled, retry liên tục không giải quyết được nguyên nhân. Nếu timeout xảy ra sau khi secret manager có thể đã ghi thành công, hãy tra cứu theo reference/version hoặc idempotency token trước khi ghi lại.
+Never retry infinitely. If the error is permission denied or key disabled, continuous retries will not resolve the root cause. If a timeout occurs after the secret manager may already have succeeded, look up by reference/version or idempotency token before writing again.
 
-## 16. Audit và giám sát truy cập secret
+## 16. Auditing and Monitoring Secret Access
 
-Audit cần ghi nhận ai truy cập secret nào, vào lúc nào, cho operation nào và kết quả ra sao. Nội dung secret không thuộc audit record.
+Audits must record who accessed which secret, when, for which operation, and with what result. Secret contents do not belong in audit records.
 
-Một audit event gợi ý:
+Suggested audit event:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| actor/workload identity | Principal thực hiện truy cập |
-| tenant reference | Tenant đã được xác minh |
-| secret reference | ID đã mask hoặc định danh được phép ghi log |
-| secret version | Phiên bản được đọc/ghi |
-| action | READ, WRITE, ROTATE, REVOKE |
-| binding/instance ID | Đối tượng nghiệp vụ liên quan |
-| operation ID | Operation gây ra truy cập |
-| result | SUCCESS hoặc DENIED/FAILED |
-| timestamp | Thời điểm |
-| correlation ID | Liên kết với trace/log |
+| actor/workload identity | Principal performing the access |
+| tenant reference | Verified tenant |
+| secret reference | Masked ID or log-safe identifier |
+| secret version | Version read/written |
+| action | `READ`, `WRITE`, `ROTATE`, `REVOKE` |
+| binding/instance ID | Related business object |
+| operation ID | Operation triggering the access |
+| result | `SUCCESS` or `DENIED`/`FAILED` |
+| timestamp | Event timestamp |
+| correlation ID | Links to traces/logs |
 
-Theo dõi các chỉ số:
+Metrics to track:
 
-- Số lần đọc secret theo workload và tenant.
-- Số lần truy cập bị từ chối.
-- Số secret sắp hết hạn hoặc chưa rotate.
-- Số lần rotate thất bại.
-- Số secret reference không có binding tương ứng.
-- Số binding ACTIVE nhưng thiếu secret version.
-- Thời gian phản hồi và tỷ lệ lỗi secret manager.
-- Số lần KMS decrypt/unwrap theo workload.
+- Secret reads by workload and tenant.
+- Denied access counts.
+- Secrets nearing expiration or overdue for rotation.
+- Failed rotations.
+- Secret references without matching bindings.
+- `ACTIVE` bindings missing a secret version.
+- Secret manager latency and error rates.
+- KMS decrypt/unwrap counts by workload.
 
-Cảnh báo khi một workload đọc secret bất thường, một tenant có số lần fetch tăng đột biến hoặc một secret bị truy cập từ principal ngoài dự kiến. Không dùng secret ID hoặc tenant ID có độ phân biệt cao làm metric label nếu tạo cardinality lớn.
+Alert when a workload reads secrets abnormally, a tenant experiences a sudden fetch spike, or a secret is accessed by an unexpected principal. Avoid using high-cardinality secret IDs or tenant IDs as metric labels if that creates excessive cardinality.
 
-## 17. Kiểm thử bảo vệ credentials
+## 17. Testing Credential Protection
 
-Kiểm thử phải chứng minh secret được lưu, đọc và thu hồi đúng quyền, đồng thời không rò rỉ qua response không phù hợp, log hay exception.
+Tests must prove secrets are stored, read, and revoked with proper permissions, and never leak through inappropriate responses, logs, or exceptions.
 
-| Ca kiểm thử | Kết quả mong đợi |
+| Test Case | Expected Result |
 |---|---|
-| Bind thành công | Secret được ghi và binding giữ đúng reference/version |
-| Secret write thất bại | Binding không chuyển ACTIVE |
-| Database commit thất bại sau secret write | Secret mồ côi được cleanup hoặc đưa vào reconciliation |
-| GET binding hợp lệ | Chỉ trả credentials của đúng binding |
-| Caller không có quyền | Bị từ chối trước khi đọc secret |
-| Binding đã REVOKED | Không trả secret cũ |
-| Secret version bị thu hồi | Không dùng version đã revoke |
-| Provider credential hết hạn | Refresh theo policy, không log token |
-| KMS decrypt bị từ chối | Không trả plaintext hoặc fallback bằng key yếu |
-| Ciphertext bị sửa | Authenticated decryption thất bại |
-| Rotation | Version mới được xác minh trước khi revoke version cũ |
-| Backup restore | Không khôi phục credentials đã bị thu hồi thành trạng thái active |
-| Log/trace/exception | Không chứa password, token, private key hoặc plaintext |
-| Multi-tenant | Tenant A không thể đọc secret của tenant B |
-| Secret manager timeout | Retry có giới hạn và operation giữ trạng thái đúng |
+| Successful bind | Secret written and binding stores matching reference/version |
+| Secret write failure | Binding does not transition to `ACTIVE` |
+| Database commit failure after secret write | Orphaned secret cleaned up or queued for reconciliation |
+| Valid GET binding | Returns credentials only for that exact binding |
+| Unauthorized caller | Rejected before reading the secret |
+| `REVOKED` binding | Does not return old secret |
+| Revoked secret version | Does not use the revoked version |
+| Expired provider credential | Refreshed per policy, token never logged |
+| KMS decrypt denied | Never returns plaintext or falls back to a weak key |
+| Modified ciphertext | Authenticated decryption fails |
+| Rotation | New version verified before revoking old version |
+| Backup restore | Does not resurrect revoked credentials as active |
+| Logs/traces/exceptions | Contain no passwords, tokens, private keys, or plaintext |
+| Multi-tenant | Tenant A cannot read Tenant B's secrets |
+| Secret manager timeout | Bounded retries and operation retains accurate state |
 
-Nên có integration test với secret manager sandbox hoặc test container nếu nền tảng hỗ trợ. Mock SecretStore phù hợp cho unit test luồng nghiệp vụ, nhưng không xác minh IAM policy, KMS permission, TLS hoặc audit thực tế.
+Include integration tests against a secret manager sandbox or test container if supported by the platform. Mocking `SecretStore` fits unit testing business flows, but does not verify IAM policies, KMS permissions, TLS, or real auditing.
 
-## 18. Checklist trước production
+## 18. Pre-Production Checklist
 
-- Phân loại provider, binding, platform credentials và encryption keys.
-- Dùng secret manager hoặc workload identity cho provider credential.
-- Database nghiệp vụ chỉ lưu secret reference/version.
-- TLS được bật cho mọi kết nối có secret.
-- Database, secret store và backup được mã hóa phù hợp.
-- KMS/HSM quản lý key; key không nằm cùng ciphertext.
-- Envelope encryption dùng authenticated encryption và nonce đúng cách.
-- Secret path tách theo tenant, provider và binding.
-- Authorization được kiểm tra trước khi đọc secret.
-- Quyền secret manager theo least privilege.
-- Không log secret, token, Authorization header hoặc response bind.
-- Rotation có version, kiểm tra, rollback và thu hồi.
-- Unbind/deprovision thu hồi cả provider principal và secret.
-- Restore không làm sống lại credential đã bị revoke.
-- Có audit và cảnh báo truy cập bất thường.
-- Có test cho allow/deny, rotation, KMS failure, timeout và data leak.
+- Classify provider, binding, platform credentials, and encryption keys.
+- Use a secret manager or workload identity for provider credentials.
+- Store only secret references/versions in the business database.
+- Enable TLS on every connection carrying secrets.
+- Encrypt databases, secret stores, and backups appropriately.
+- Manage keys with KMS/HSM; never place keys alongside ciphertext.
+- Use authenticated encryption and unique nonces properly in envelope encryption.
+- Separate secret paths by tenant, provider, and binding.
+- Enforce authorization before reading secrets.
+- Apply least privilege to secret manager permissions.
+- Never log secrets, tokens, `Authorization` headers, or bind responses.
+- Implement rotation with versioning, verification, rollback, and revocation.
+- Revoke both provider principals and secrets on unbind/deprovision.
+- Ensure restores cannot revive revoked credentials.
+- Enforce auditing and alerts for anomalous access.
+- Test allow/deny, rotation, KMS failures, timeouts, and data leakage.
 
-## Kết luận
+## Conclusion
 
-Credentials của service broker phải được quản lý như tài sản bảo mật có vòng đời riêng. Hãy lưu provider và binding secret trong secret manager, chỉ giữ reference/version trong database nghiệp vụ, mã hóa dữ liệu khi truyền và khi lưu, dùng KMS/HSM cho key, kiểm soát quyền đọc theo workload và tenant, đồng thời thiết kế rotation, revoke, backup, audit và recovery. Trong Spring Cloud Service Broker, một abstraction như **SecretStore** giúp application service thao tác secret nhất quán mà không phụ thuộc vào một nhà cung cấp cụ thể. Khi kết hợp với authorization trước khi đọc, response allowlist và quy trình bind/unbind có kiểm soát, broker có thể trả credentials cần thiết cho OSB platform mà vẫn hạn chế rò rỉ và quyền truy cập ngoài phạm vi.
+Service broker credentials must be managed as security assets with distinct lifecycles. Store provider and binding secrets in a secret manager, keep only references/versions in the business database, encrypt data in transit and at rest, use KMS/HSM for keys, restrict reads by workload and tenant, and design for rotation, revocation, backup, auditing, and recovery. In Spring Cloud Service Broker, an abstraction such as **SecretStore** lets application services handle secrets consistently without coupling to a single vendor. Combined with pre-read authorization, response allowlists, and controlled bind/unbind workflows, the broker can deliver required credentials to OSB platforms while curbing leaks and out-of-scope access.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Cloud Vault Reference](https://docs.spring.io/spring-cloud-vault/reference/) — tích hợp ứng dụng Spring với HashiCorp Vault.
-- [Spring Boot Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html) — quản lý cấu hình từ nguồn bên ngoài.
-- [HashiCorp Vault Documentation](https://developer.hashicorp.com/vault/docs) — secret engines, policy, lease, audit và rotation.
-- [AWS Secrets Manager Documentation](https://docs.aws.amazon.com/secretsmanager/latest/userguide/intro.html) — lưu trữ, truy xuất và rotate secret.
-- [Google Secret Manager Documentation](https://cloud.google.com/secret-manager/docs) — secret version, IAM và audit.
-- [Azure Key Vault Documentation](https://learn.microsoft.com/en-us/azure/key-vault/general/overview) — secret, key và certificate management.
-- [OWASP Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html) — nguyên tắc quản lý vòng đời secret.
-- [NIST SP 800-57 Part 1](https://csrc.nist.gov/pubs/sp/800/57/pt1/r5/final) — khuyến nghị quản lý khóa mật mã.
-- [Open Service Broker API Specification](https://github.com/openservicebrokerapi/servicebroker/blob/master/spec.md) — service binding, credentials và bindings_retrievable.
-
+- [Spring Cloud Vault Reference](https://docs.spring.io/spring-cloud-vault/reference/) — Integrating Spring applications with HashiCorp Vault.
+- [Spring Boot Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html) — Managing configuration from external sources.
+- [HashiCorp Vault Documentation](https://developer.hashicorp.com/vault/docs) — Secret engines, policies, leases, auditing, and rotation.
+- [AWS Secrets Manager Documentation](https://docs.aws.amazon.com/secretsmanager/latest/userguide/intro.html) — Storing, retrieving, and rotating secrets.
+- [Google Secret Manager Documentation](https://cloud.google.com/secret-manager/docs) — Secret versions, IAM, and auditing.
+- [Azure Key Vault Documentation](https://learn.microsoft.com/en-us/azure/key-vault/general/overview) — Secret, key, and certificate management.
+- [OWASP Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html) — Principles for secret lifecycle management.
+- [NIST SP 800-57 Part 1](https://csrc.nist.gov/pubs/sp/800/57/pt1/r5/final) — Recommendations for cryptographic key management.
+- [Open Service Broker API Specification](https://github.com/openservicebrokerapi/servicebroker/blob/master/spec.md) — Service bindings, credentials, and `bindings_retrievable`.

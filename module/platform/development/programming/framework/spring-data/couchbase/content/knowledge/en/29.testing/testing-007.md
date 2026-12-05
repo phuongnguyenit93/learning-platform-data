@@ -1,38 +1,38 @@
-# Kiểm thử CRUD, truy vấn dẫn xuất và @Query trên dữ liệu thực trong Spring Data Couchbase
+# Testing CRUD, Derived Queries, and @Query Against Real Data in Spring Data Couchbase
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Xây dựng **integration test với Couchbase Server thật** cho `save`, `findById`, `existsById`, `deleteById` và cập nhật entity qua Spring Data Couchbase.
-2. Phân biệt rõ **Key-Value (KV) operations theo document key** và **SQL++ queries theo JSON field**; chuẩn bị secondary index cho từng truy vấn tương ứng.
-3. Kiểm tra phương thức truy vấn dẫn xuất như `findByCustomerIdAndStatusOrderByCreatedAtAsc` trên **tập dữ liệu có kiểm soát**.
-4. Viết và test `@Query` dùng `#{#n1ql.selectEntity}`, `#{#n1ql.filter}`, tham số positional `$1`/`$2` hoặc named `@Param` một cách an toàn.
-5. Chứng minh ánh xạ `@Id`, `@Field`, `@Scope`, `@Collection` và `@Version` bằng cách đối chiếu với JSON body và CAS từ Couchbase Java SDK.
-6. Điều khiển query consistency qua `@ScanConsistency` hoặc SDK `QueryOptions` để tránh test flaky ngay sau khi seed.
-7. Viết test âm tính, biên, sắp xếp, pagination, dữ liệu thiếu/null, optimistic locking, reactive và cleanup an toàn.
-8. Tổ chức bộ test trong CI sao cho kết quả không phụ thuộc Docker host port, dữ liệu sót, thứ tự JUnit hoặc index chưa sẵn sàng.
+1. Build **integration tests against a real Couchbase Server** for `save`, `findById`, `existsById`, `deleteById`, and entity updates via Spring Data Couchbase.
+2. Clearly distinguish **Key-Value (KV) operations by document key** from **SQL++ queries on JSON fields**; provision matching secondary indexes for each query.
+3. Verify derived query methods such as `findByCustomerIdAndStatusOrderByCreatedAtAsc` against a **controlled dataset**.
+4. Write and test `@Query` using `#{#n1ql.selectEntity}`, `#{#n1ql.filter}`, positional `$1`/`$2` parameters, or named `@Param` safely.
+5. Prove `@Id`, `@Field`, `@Scope`, `@Collection`, and `@Version` mappings by cross-checking against the JSON body and CAS from the Couchbase Java SDK.
+6. Control query consistency with `@ScanConsistency` or SDK `QueryOptions` to eliminate flaky tests immediately after seeding.
+7. Write negative, boundary, sorting, pagination, missing/null data, optimistic locking, reactive, and safe cleanup tests.
+8. Organize the suite in CI so results never depend on Docker host ports, leftover data, JUnit execution order, or unready indexes.
 
-Chủ đề nằm trong chương **Kiểm thử** của module **SPRING_DATA_COUCHBASE**: xây dựng tầng truy cập Couchbase với document mapping, repository, `CouchbaseTemplate` và SQL++, cùng mô hình bucket/scope/collection, chỉ mục, TTL, CAS, transaction và API reactive. Mục tiêu không phải test một mock repository trả dữ liệu theo kịch bản dựng sẵn, mà là **xác minh hợp đồng giữa Java code và Couchbase đang thực thi**.
+This topic belongs to the **Testing** chapter of the **SPRING_DATA_COUCHBASE** module: building a Couchbase access layer with document mapping, repositories, `CouchbaseTemplate`, and SQL++, alongside buckets/scopes/collections, indexes, TTL, CAS, transactions, and reactive APIs. The goal is not testing a mock repository returning scripted data, but **verifying the contract between Java code and a running Couchbase Server**.
 
-> **Trục kiểm thử:** CRUD theo ID chủ yếu dùng KV; truy vấn theo field/`@Query` dùng SQL++ và index; test viết–đọc entity cần thêm raw JSON check để phát hiện hai chiều mapping cùng sai.
+> **Testing axis:** ID-based CRUD mainly uses KV; field queries/`@Query` use SQL++ and indexes; entity write–read tests must include raw JSON checks to catch symmetric mapping bugs on both sides.
 
-## 1. Bốn câu hỏi mà một bộ test dữ liệu phải trả lời
+## 1. Four Questions a Data Test Suite Must Answer
 
-Khi một Order được tạo, cập nhật, tìm kiếm rồi xóa, bộ test cần trả lời những câu hỏi độc lập:
+When an Order is created, updated, searched, and deleted, the test suite must answer four independent questions:
 
-| Câu hỏi | Đường code cần chạy | Lỗi mà mock thường bỏ sót |
+| Question | Code Path Exercised | Bugs Mocks Usually Miss |
 | --- | --- | --- |
-| Có lưu được document vào key đúng? | Repository → Converter → SDK KV → Server | Sai keyspace, sai ID, dữ liệu không được lưu |
-| Có đọc JSON về entity đúng? | SDK KV → Converter → Repository | Sai tên `@Field`, type hint, constructor |
-| Query theo customer/status chạy đúng? | Spring Data query creator → SQL++ → Index → Converter | Query sai cú pháp/index, type filter, projection |
-| Có bảo vệ update/delete khi cạnh tranh không? | Spring Data CAS/Version → SDK KV → Server | Lost update, CAS cũ bị ghi đè |
+| Is the document saved under the right key? | Repository → Converter → SDK KV → Server | Wrong keyspace, wrong ID, data not saved |
+| Does JSON decode back into the entity properly? | SDK KV → Converter → Repository | Wrong `@Field` name, type hint, constructor |
+| Do customer/status queries run properly? | Spring Data query creator → SQL++ → Index → Converter | Invalid query syntax/index, type filter, projection |
+| Are updates/deletes protected under concurrency? | Spring Data CAS/Version → SDK KV → Server | Lost updates, stale CAS overwritten |
 
 ~~~mermaid
 flowchart TD
     A["JUnit 5 integration test"] --> B["Spring Data repository"]
-    B --> C{"Loại thao tác?"}
-    C -->|"save/findById/deleteById"| D["KV theo document key"]
+    B --> C{"Operation type?"}
+    C -->|"save/findById/deleteById"| D["KV by document key"]
     C -->|"findBy... / @Query"| E["SQL++ Query Service"]
     E --> F["Secondary index"]
     D --> G["Couchbase Server"]
@@ -40,35 +40,35 @@ flowchart TD
     H["Raw SDK JSON + CAS assertion"] --> G
 ~~~
 
-**Không gọi một test chỉ `when(repository.findById(...)).thenReturn(...)` là test CRUD Couchbase.** Nó hữu ích cho tầng service nhưng không chạm server, không kiểm chứng JSON hay index.
+**Never call a test that only stubs `when(repository.findById(...)).thenReturn(...)` a Couchbase CRUD test.** That is useful for the service layer, but never touches the server, JSON, or indexes.
 
-### 1.1. Ma trận phạm vi
+### 1.1. Scope Matrix
 
-| Kiểm thử | Unit/mock | Couchbase thật |
+| Test | Unit/Mock | Real Couchbase |
 | --- | --- | --- |
-| Business rule không chấp nhận amount âm | Tốt | Không bắt buộc |
-| Service chuyển not-found thành HTTP 404 | Tốt | Không bắt buộc |
-| `save` ghi field `amount_vnd` | Không | Có |
-| `findById` đúng `sales.orders` | Không | Có |
-| `findByCustomerId` có dữ liệu mới ghi | Không | Có + scan consistency |
-| `@Query` phân giải SpEL/param đúng | Không | Có + Query Service/index |
-| `@Version` phát hiện CAS conflict | Chỉ stub được nhánh xử lý | Có |
-| TTL/multi-document transaction | Chỉ test policy | Có + setup chuyên biệt |
+| Business rule rejects negative amounts | Good | Not required |
+| Service maps not-found to HTTP 404 | Good | Not required |
+| `save` writes field `amount_vnd` | No | Yes |
+| `findById` targets `sales.orders` | No | Yes |
+| `findByCustomerId` sees newly written data | No | Yes + scan consistency |
+| `@Query` resolves SpEL/params accurately | No | Yes + Query Service/index |
+| `@Version` detects CAS conflicts | Only stubs handler branch | Yes |
+| TTL / multi-document transactions | Policy tests only | Yes + dedicated setup |
 
-## 2. Môi trường kiểm thử: pin version và tạo tài nguyên riêng
+## 2. Test Environment: Pin Versions and Create Isolated Resources
 
-Ví dụ trong bài dùng **Java 17+, Spring Boot 3.5.x, Testcontainers 1.x và Couchbase Java SDK 3.x**. Với Spring Boot 4.x/Testcontainers 2.x, đổi artifact/package theo bảng, không trộn hai major versions.
+Examples in this lesson use **Java 17+, Spring Boot 3.5.x, Testcontainers 1.x, and Couchbase Java SDK 3.x**. For Spring Boot 4.x/Testcontainers 2.x, update artifacts/packages per the table without mixing major versions.
 
-| Thành phần | Boot 3.x / Testcontainers 1.x | Boot 4.x / Testcontainers 2.x |
+| Component | Boot 3.x / Testcontainers 1.x | Boot 4.x / Testcontainers 2.x |
 | --- | --- | --- |
-| Data starter | `spring-boot-starter-data-couchbase` | Starter tương ứng |
+| Data starter | `spring-boot-starter-data-couchbase` | Corresponding starter |
 | Test slice | `org.springframework.boot.test.autoconfigure.data.couchbase.DataCouchbaseTest` | `org.springframework.boot.data.couchbase.test.autoconfigure.DataCouchbaseTest` |
-| Boot test dependencies | `spring-boot-starter-test` | `spring-boot-starter-data-couchbase-test` hoặc module test tương ứng |
+| Boot test dependencies | `spring-boot-starter-test` | `spring-boot-starter-data-couchbase-test` or matching test module |
 | Testcontainers Couchbase | `org.testcontainers:couchbase` | `org.testcontainers:testcontainers-couchbase` |
 | Testcontainers JUnit | `org.testcontainers:junit-jupiter` | `org.testcontainers:testcontainers-junit-jupiter` |
 | Boot Testcontainers support | `spring-boot-testcontainers` | `spring-boot-testcontainers` |
 
-Ví dụ Gradle:
+Gradle example:
 
 ~~~groovy
 dependencies {
@@ -82,29 +82,29 @@ dependencies {
 }
 ~~~
 
-Image Couchbase được pin **theo dự án**, ví dụ:
+Pin the Couchbase image **per project**, for example:
 
 ~~~java
 DockerImageName image =
     DockerImageName.parse("couchbase/server:community-7.2.5");
 ~~~
 
-Tag này chỉ để minh họa và cần được thay bằng phiên bản Server nằm trong ma trận tương thích SDK/production. Không dùng `latest` trong integration regression suite.
+This tag is illustrative and should be replaced with a Server version within your SDK/production compatibility matrix. Never use `latest` in integration regression suites.
 
-### 2.1. Tài nguyên trong bài
+### 2.1. Resources Used in This Lesson
 
 ~~~text
 Bucket:       shop_it
 Scope:        sales
 Collection:   orders
 Index:        ix_orders_customer_status_created
-Document key: it::<runId>::order::draft-a
+Document keys: it::<runId>::order::draft-a
               it::<runId>::order::draft-b
               it::<runId>::order::confirmed-c
               it::<runId>::order::other-d
 ~~~
 
-Tài nguyên này **không nằm trong database production**. Mỗi test tạo `runId` hoặc namespace riêng để tránh trùng keys khi chạy song song.
+These resources are **never in a production database**. Each test generates a `runId` or isolated namespace to prevent key collisions during parallel execution.
 
 ~~~mermaid
 flowchart TB
@@ -114,14 +114,14 @@ flowchart TB
     D --> E["CRUD/KV tests"]
     D --> F["Derived queries"]
     D --> G["@Query tests"]
-    E --> H["Cleanup owned keys"]
+    E --> H["Clean up owned keys"]
     F --> H
     G --> H
 ~~~
 
-## 3. Entity mẫu: OrderDocument với key, mapping và CAS
+## 3. Sample Entity: OrderDocument with Key, Mapping, and CAS
 
-Ta lưu Order của khách hàng. Các field có tên vật lý dạng snake_case, còn Java property dùng camelCase.
+We store customer Orders. Physical JSON fields use `snake_case`, while Java properties use `camelCase`.
 
 ~~~java
 package com.example.shop.sales;
@@ -164,7 +164,7 @@ public class OrderDocument {
                 || status == null || status.isBlank()
                 || amountVnd < 0
                 || createdAt == null || createdAt.isBlank()) {
-            throw new IllegalArgumentException("Order không hợp lệ");
+            throw new IllegalArgumentException("Invalid Order");
         }
         this.id = id;
         this.customerId = customerId;
@@ -182,29 +182,29 @@ public class OrderDocument {
 
     public void confirm() {
         if (!"DRAFT".equals(status)) {
-            throw new IllegalStateException("Chỉ xác nhận đơn DRAFT");
+            throw new IllegalStateException("Can only confirm DRAFT orders");
         }
         status = "CONFIRMED";
     }
 
     public void changeAmount(long newAmount) {
         if (!"DRAFT".equals(status) || newAmount < 0) {
-            throw new IllegalStateException("Không thể đổi tiền");
+            throw new IllegalStateException("Cannot change amount");
         }
         amountVnd = newAmount;
     }
 }
 ~~~
 
-**Lưu ý mapping:**
+**Mapping notes:**
 
-- `@Id` dùng **document key** tại `shop_it.sales.orders`, không mặc định lưu một JSON field `id`.
-- `@Version Long cas` liên kết với **CAS metadata** do Couchbase Server cấp; nó không phải JSON `version`.
-- `@Field("customer_id")` đổi tên Java property `customerId` thành JSON key `customer_id`.
-- `@Scope` và `@Collection` trỏ tới resource được fixture tạo; tên key `order::...` không tự chọn collection.
-- `createdAt` được lưu chuỗi UTC ISO-8601 chỉ để fixture sort dễ dự đoán; với production nên chọn `Instant`/converter và test riêng.
+- `@Id` uses the **document key** in `shop_it.sales.orders`, and does not automatically write a JSON `id` field.
+- `@Version Long cas` binds to **CAS metadata** issued by Couchbase Server; it is not a JSON `version` field.
+- `@Field("customer_id")` maps the Java property `customerId` to JSON key `customer_id`.
+- `@Scope` and `@Collection` point to the fixture-created resources; an `order::...` key prefix never selects a collection automatically.
+- `createdAt` is stored as an ISO-8601 UTC string solely so fixture sorting stays deterministic; in production prefer `Instant`/converters and test them separately.
 
-Body JSON kỳ vọng sau khi lưu:
+Expected JSON body after saving:
 
 ~~~json
 {
@@ -216,11 +216,11 @@ Body JSON kỳ vọng sau khi lưu:
 }
 ~~~
 
-`_class` có thể khác nếu dùng `@TypeAlias` hoặc custom type mapper. Không hardcode class name này vào tất cả test nếu việc đổi alias là một phần cấu hình có chủ đích.
+`_class` may differ if `@TypeAlias` or a custom type mapper is used. Do not hardcode this class name into every test if changing the alias is an intentional configuration choice.
 
-## 4. Repository: CRUD, derived query và @Query
+## 4. Repository: CRUD, Derived Queries, and @Query
 
-Spring Data repository bao gồm các method CRUD theo key; ta khai báo thêm phương thức truy vấn dựa trên tên và custom SQL++.
+A Spring Data repository includes key-based CRUD methods; we add name-derived queries and custom SQL++.
 
 ~~~java
 package com.example.shop.sales;
@@ -235,13 +235,13 @@ import org.springframework.data.repository.query.Param;
 public interface OrderRepository
         extends CouchbaseRepository<OrderDocument, String> {
 
-    // Derived query: Java property names, mapper đổi sang JSON field names.
+    // Derived query: uses Java property names; mapper translates to JSON field names.
     @ScanConsistency(query = QueryScanConsistency.REQUEST_PLUS)
     List<OrderDocument>
     findByCustomerIdAndStatusOrderByCreatedAtAsc(
         String customerId, String status);
 
-    // Inline SQL++: JSON field names là customer_id, amount_vnd.
+    // Inline SQL++: JSON field names are customer_id, amount_vnd.
     @ScanConsistency(query = QueryScanConsistency.REQUEST_PLUS)
     @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} " +
            "AND customer_id = $1 AND status = $2 " +
@@ -249,7 +249,7 @@ public interface OrderRepository
     List<OrderDocument> findAtLeastAmount(
         String customerId, String status, long minimumAmount);
 
-    // Named parameters là một phương án THAY THẾ positional parameters.
+    // Named parameters are an ALTERNATIVE to positional parameters.
     @ScanConsistency(query = QueryScanConsistency.REQUEST_PLUS)
     @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} " +
            "AND customer_id = $customer AND status = $state " +
@@ -260,19 +260,19 @@ public interface OrderRepository
 }
 ~~~
 
-**Ba nhóm method khác nhau:**
+**Three distinct method groups:**
 
-| Method | Spring Data thực thi chủ yếu qua | Tài nguyên cần |
+| Method | Primarily Executed via Spring Data As | Required Resources |
 | --- | --- | --- |
-| `save`, `findById`, `existsById`, `deleteById` | KV theo ID | KV service, collection |
-| `findByCustomerIdAndStatusOrderByCreatedAtAsc` | SQL++ do Spring Data tạo | Query/Index Services và index |
-| `findAtLeastAmount`, `findByNamedParameters` | SQL++ từ `@Query` | Query/Index Services, correct projection/type filter |
+| `save`, `findById`, `existsById`, `deleteById` | Key-based KV | KV service, collection |
+| `findByCustomerIdAndStatusOrderByCreatedAtAsc` | Spring Data-generated SQL++ | Query/Index Services and index |
+| `findAtLeastAmount`, `findByNamedParameters` | SQL++ from `@Query` | Query/Index Services, proper projection/type filter |
 
-### 4.1. Tại sao @Query dùng hai SpEL macro?
+### 4.1. Why Does @Query Use Two SpEL Macros?
 
-`#{#n1ql.selectEntity}` tạo phần SELECT/FROM phù hợp để Spring Data **dựng lại entity đầy đủ**, bao gồm metadata cần thiết như document ID và CAS. `#{#n1ql.filter}` thêm điều kiện phân biệt entity type theo type metadata.
+`#{#n1ql.selectEntity}` builds the SELECT/FROM clause so Spring Data can **reconstruct the full entity**, including required metadata like document ID and CAS. `#{#n1ql.filter}` appends the entity type filter based on type metadata.
 
-Mẫu:
+Pattern:
 
 ~~~java
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} " +
@@ -280,11 +280,11 @@ Mẫu:
 List<OrderDocument> findOneCustomer(String customerId);
 ~~~
 
-Tài liệu Spring Data Couchbase khuyến nghị dùng hai SpEL macro này cho inline query trả **full entity**. Nếu viết raw `SELECT customer_id, amount_vnd FROM ...` rồi trả `OrderDocument`, có thể thiếu ID/CAS/`_class` và gây lỗi materialization hoặc hành vi update không đúng.
+Spring Data Couchbase documentation recommends these two SpEL macros for inline queries returning **full entities**. Writing raw `SELECT customer_id, amount_vnd FROM ...` while returning `OrderDocument` can omit ID/CAS/`_class` and cause materialization failures or broken subsequent updates.
 
-Trong Spring Data Couchbase hiện đại còn có `#{#n1ql.bucket}`, `#{#n1ql.scope}`, `#{#n1ql.collection}` khi cần xây dựng query động theo metadata; đừng hardcode keyspace production vào annotation rồi dùng nó để truy cập test bucket.
+Modern Spring Data Couchbase also offers `#{#n1ql.bucket}`, `#{#n1ql.scope}`, and `#{#n1ql.collection}` for dynamic metadata-driven queries; avoid hardcoding production keyspaces inside annotations that then fail against test buckets.
 
-### 4.2. Positional và named parameters
+### 4.2. Positional vs Named Parameters
 
 **Positional**:
 
@@ -304,17 +304,17 @@ List<OrderDocument> findNamed(
     @Param("state") String status);
 ~~~
 
-**Không trộn `$1` và `$state` trong cùng một inline query.** Hai cách đều được Spring Data hỗ trợ, nhưng việc phối hợp có thể gây `IllegalArgumentException`. Giá trị được binding thành parameter; không nối trực tiếp input của user thành SQL++ string.
+**Never mix `$1` and `$state` in the same inline query.** Both forms are supported by Spring Data, but mixing them can throw `IllegalArgumentException`. Values are bound as parameters; never concatenate user input directly into SQL++ strings.
 
-### 4.3. @ScanConsistency giải quyết read-after-write thế nào?
+### 4.3. How @ScanConsistency Solves Read-After-Write
 
-Repository SQL++ thường mặc định mức `NOT_BOUNDED`: index có thể chưa phản ánh mutation vừa ghi. `@ScanConsistency(query = QueryScanConsistency.REQUEST_PLUS)` yêu cầu Query Service chờ index đủ mới theo request, đổi lại có thể tăng latency.
+Repository SQL++ typically defaults to `NOT_BOUNDED`: indexes may not yet reflect newly written mutations. `@ScanConsistency(query = QueryScanConsistency.REQUEST_PLUS)` instructs Query Service to wait until indexes catch up to the request, at the cost of higher latency.
 
-Tại sao test có annotation này? Bởi bài kiểm thử cần assert **sau khi seed vừa ghi**, SQL++ phải đọc được dữ liệu. Không phải mọi production query cũng nên dùng `REQUEST_PLUS`: hãy chọn theo yêu cầu consistency/latency của workload, và test cả chế độ production khi cần.
+Why does the test use this annotation? Because the test asserts that **immediately after seeding**, SQL++ can read the data. Not every production query should use `REQUEST_PLUS`: choose based on your workload's consistency/latency requirements, and test production consistency modes when relevant.
 
-## 5. Chuẩn bị container, named collection và index
+## 5. Setting Up the Container, Named Collection, and Index
 
-Ví dụ một Spring Boot 3.x slice test:
+Example Spring Boot 3.x slice test:
 
 ~~~java
 import org.junit.jupiter.api.TestInstance;
@@ -352,16 +352,16 @@ class OrderRepositoryIT {
 
     @BeforeAll
     void provisionKeyspace() {
-        // Implement ensureScope/ensureCollection/createIndex/wait như mục 6.
+        // Implement ensureScope/ensureCollection/createIndex/wait as in Section 6.
     }
 }
 ~~~
 
-`@ServiceConnection` cấp endpoint/credentials, nhưng **không tạo scope, collection hoặc index**. Nếu dùng `@DynamicPropertySource` thay thế, phải đăng ký `spring.couchbase.connection-string`, `username`, `password` và `spring.data.couchbase.bucket-name` từ cùng container.
+`@ServiceConnection` supplies endpoints/credentials, but **does not create scopes, collections, or indexes**. If using `@DynamicPropertySource` instead, register `spring.couchbase.connection-string`, `username`, `password`, and `spring.data.couchbase.bucket-name` from the same container.
 
-`@DataCouchbaseTest` cũng **không tự khởi chạy Couchbase Server** hoặc scan mọi service/controller. Với test service + repository + HTTP, cân nhắc `@SpringBootTest`; với repository mapping/query, slice thường là phù hợp.
+`@DataCouchbaseTest` also **does not launch Couchbase Server itself** or scan all services/controllers. For service + repository + HTTP tests, consider `@SpringBootTest`; for repository mapping/queries, the slice is usually ideal.
 
-### 5.1. Chuỗi thiết lập tài nguyên
+### 5.1. Resource Setup Sequence
 
 ~~~mermaid
 flowchart TD
@@ -373,13 +373,13 @@ flowchart TD
     F --> G["watchIndexes ONLINE"]
     G --> H["Seed isolated Order documents"]
     H --> I["CRUD / derived / @Query assertions"]
-    I --> J["Cleanup owned keys"]
+    I --> J["Clean up owned keys"]
 ~~~
 
 
-## 6. Provision scope, collection và secondary index
+## 6. Provisioning Scope, Collection, and Secondary Index
 
-Dùng Couchbase Java SDK để tạo resource test trong **đúng bucket**.
+Use the Couchbase Java SDK to create test resources in the **right bucket**.
 
 ~~~java
 import java.time.Duration;
@@ -399,13 +399,13 @@ var manager = cluster.bucket("shop_it").collections();
 try {
     manager.createScope("sales");
 } catch (ScopeExistsException alreadyExists) {
-    // Setup idempotent: đúng scope đã có.
+    // Idempotent setup: scope already exists.
 }
 
 try {
     manager.createCollection(CollectionSpec.create("orders", "sales"));
 } catch (CollectionExistsException alreadyExists) {
-    // Collection đã có.
+    // Collection already exists.
 }
 
 var indexes = cluster.queryIndexes();
@@ -429,11 +429,11 @@ indexes.watchIndexes(
 );
 ~~~
 
-Đây là code minh họa API cluster-level QueryIndexManager trong Couchbase Java SDK 3.x. Những phiên bản SDK mới hơn có thể ưu tiên API `collection.queryIndexes()`; cần đồng nhất với dependency của dự án. `ignoreIfExists(true)` chỉ cho phép setup gọi lại khi index **cùng tên** đã tồn tại; nó **không xác minh index hiện hữu có cùng fields/condition**. Với test migration/index schema, cần kiểm tra metadata qua `getAllIndexes`/`system:indexes` hoặc `EXPLAIN`.
+This illustrates the cluster-level `QueryIndexManager` API in Couchbase Java SDK 3.x. Newer SDK versions may prefer `collection.queryIndexes()`; align with your project's dependency. `ignoreIfExists(true)` only allows re-running setup when an index with the **same name** already exists; it **does not verify the existing index has the same fields/condition**. For index schema/migration tests, verify metadata via `getAllIndexes`/`system:indexes` or `EXPLAIN`.
 
-### 6.1. Index được tạo để phục vụ query nào?
+### 6.1. Which Query Does the Index Serve?
 
-SQL++ tương đương của derived method:
+SQL++ equivalent of the derived method:
 
 ~~~sql
 SELECT META(o).id AS documentKey,
@@ -444,7 +444,7 @@ WHERE o.customer_id = $customer
 ORDER BY o.created_at ASC;
 ~~~
 
-Index ứng viên:
+Candidate index:
 
 ~~~sql
 CREATE INDEX ix_orders_customer_status_created
@@ -455,13 +455,13 @@ ON `shop_it`.`sales`.`orders`(
 );
 ~~~
 
-Hai field đầu phù hợp equality filters; `created_at` có thể giúp sort theo timestamp. Custom `@Query` có thêm điều kiện `amount_vnd >= $3`, nên optimizer vẫn có thể phải fetch/filter sau index scan. **Tính đúng của kết quả không đồng nghĩa index tối ưu**; nếu hiệu năng quan trọng, dùng `EXPLAIN`, dữ liệu đại diện và phân tích query plan.
+The first two fields match equality filters; `created_at` helps sort by timestamp. The custom `@Query` adds `amount_vnd >= $3`, so the optimizer may still fetch/filter after the index scan. **Correct results do not imply an optimal index**; when performance matters, use `EXPLAIN`, representative datasets, and query plan analysis.
 
-Không tạo primary index đại trà chỉ để test SQL++ “chạy được”. Điều đó che việc thiếu secondary index mà migration production thực sự cần.
+Never create a blanket primary index just to make SQL++ tests “pass”. That hides missing secondary indexes that production migrations genuinely need.
 
-### 6.2. Readiness của collection khác index
+### 6.2. Collection Readiness Differs from Index Readiness
 
-`Cluster.waitUntilReady`/`Bucket.waitUntilReady` không tự tạo scope hay index. Collection mới tạo còn có thể cần manifest propagation. Nếu SDK request gặp `CollectionNotFoundException` trong cửa sổ ngay sau khi create, hãy retry **đúng lỗi tạm thời** bằng KV probe có deadline:
+`Cluster.waitUntilReady`/`Bucket.waitUntilReady` do not create scopes or indexes. Newly created collections can still experience manifest propagation delay. If SDK requests hit `CollectionNotFoundException` right after creation, retry **that specific transient error** using a deadline-bounded KV probe:
 
 ~~~java
 import java.time.Duration;
@@ -480,31 +480,31 @@ while (true) {
     } catch (CollectionNotFoundException notReady) {
         if (Instant.now().isAfter(deadline)) {
             throw new IllegalStateException(
-                "sales.orders chưa usable", notReady);
+                "sales.orders not usable in time", notReady);
         }
         try {
             Thread.sleep(200);
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
-            throw new IllegalStateException("Đã ngắt khi chờ", ex);
+            throw new IllegalStateException("Interrupted while waiting", ex);
         }
     }
 }
 ~~~
 
-`Thread.sleep(200)` ở đây chỉ giãn cách **giữa các lần probe có điều kiện**, không phải một lệnh sleep cố định rồi coi hệ thống đã sẵn sàng. Với permission, authentication, sai bucket hoặc Query Service không bật, phải **fail fast**.
+`Thread.sleep(200)` here only spaces out **conditional probe attempts**, not a fixed sleep treating the system as ready. On permission failures, auth errors, wrong buckets, or disabled Query Service, **fail fast**.
 
-### 6.3. Vòng đời và isolation
+### 6.3. Lifecycle and Isolation
 
-- `static @Container` thường được JUnit extension quản lý một lần cho class.
-- Index/scope/collection có thể được chia sẻ trong class, nhưng test methods cần keys riêng.
-- Không `deleteAll()` trong collection dùng chung khi test song song.
-- Spring TestContext cache có thể giữ Spring `Cluster` kết nối container đã dừng nếu nhiều test classes cấu hình lifecycle không phù hợp; cần quản lý context/container thống nhất.
-- Dùng `@DirtiesContext` có chủ đích, không thêm vô điều kiện làm mọi test chậm.
+- A `static @Container` is normally managed once per class by the JUnit extension.
+- Indexes/scopes/collections can be shared within a class, but test methods need separate keys.
+- Never call `deleteAll()` on a shared collection during parallel tests.
+- Spring TestContext cache can retain a Spring `Cluster` pointing to a stopped container if multiple test classes misalign lifecycles; keep context/container lifecycles consistent.
+- Use `@DirtiesContext` intentionally rather than applying it everywhere and slowing down every test.
 
-## 7. Fixture tái lập: logical IDs ổn định, physical keys duy nhất
+## 7. Reproducible Fixtures: Stable Logical IDs, Unique Physical Keys
 
-Một dataset ít nhưng rõ ràng có giá trị hơn hàng trăm document không kiểm soát.
+A small, crisp dataset is far more valuable than hundreds of uncontrolled documents.
 
 | Logical ID | Customer | Status | amount_vnd | created_at |
 | --- | --- | --- | ---: | --- |
@@ -513,7 +513,7 @@ Một dataset ít nhưng rõ ràng có giá trị hơn hàng trăm document khô
 | `confirmed-c` | u100 | CONFIRMED | 400000 | 2026-01-15T10:00:00Z |
 | `other-d` | u200 | DRAFT | 100000 | 2026-01-15T11:00:00Z |
 
-Để các test query theo customer không lẫn nhau, **cả customer ID của fixture cũng có runId riêng**, không chỉ document key.
+So customer queries do not bleed into one another, **fixture customer IDs should also carry a unique `runId`**, not just document keys.
 
 ~~~java
 import java.util.List;
@@ -536,25 +536,25 @@ List<OrderDocument> sample = List.of(
 );
 ~~~
 
-**Tái lập nghĩa là expected values ổn định**, còn namespace có thể thay đổi để bảo vệ isolation. Những test dùng `Instant.now()`, random status hoặc random amount mà không ghi seed dễ trở nên flaky.
+**Reproducible means expected values stay deterministic**, while namespaces vary to guarantee isolation. Tests using `Instant.now()`, random statuses, or random amounts without recording a seed easily turn flaky.
 
-### 7.1. Seed bằng repository hay SDK?
+### 7.1. Seed via Repository or SDK?
 
-| Mục tiêu kiểm thử | Seed phù hợp |
+| Testing Goal | Suitable Seeding |
 | --- | --- |
-| Derived query trên dữ liệu ứng dụng ghi | Repository `save`, bảo đảm type metadata phù hợp |
-| JSON body mapping contract | Spring Data `save` rồi SDK đọc raw JSON |
-| Reader tương thích dữ liệu legacy | SDK `insert` raw JSON rồi Spring Data `findById` |
-| Duplicate key semantics | SDK `insert` và assert DocumentExists |
-| CAS conflict | Ghi rồi đọc hai snapshots từ repository thật |
-| TTL | SDK mutation với expiry hoặc entity TTL |
-| SQL++ thuần không phụ thuộc entity type | SDK raw JSON và query có tham số |
+| Derived queries over app-written data | Repository `save`, ensuring proper type metadata |
+| JSON body mapping contract | Spring Data `save` then SDK reads raw JSON |
+| Legacy data reader compatibility | SDK `insert` raw JSON then Spring Data `findById` |
+| Duplicate key semantics | SDK `insert` and assert `DocumentExistsException` |
+| CAS conflict | Save then load two snapshots from real repository |
+| TTL | SDK mutation with expiry or entity TTL |
+| Pure SQL++ independent of entity type | SDK raw JSON and parameterized query |
 
-**Đừng mặc định mọi document raw SDK thiếu `_class` sẽ xuất hiện trong derived query của Spring Data.** Framework có thể thêm type predicate để phân biệt entity, trong khi raw SQL++ chỉ lọc theo JSON field.
+**Do not assume every raw SDK document lacking `_class` will appear in Spring Data derived queries.** The framework may append a type predicate to distinguish entities, whereas raw SQL++ filters only on JSON fields.
 
-### 7.2. Fixture phải sở hữu những key nó tạo
+### 7.2. Fixtures Must Own the Keys They Create
 
-Trong test thực tế có thể đăng ký key **trước khi save** để dọn được cả khi thao tác server thành công nhưng client bị timeout trước khi nhận response:
+In real tests, register keys **before saving** so cleanup runs even when the server succeeds and the client times out before receiving the response:
 
 ~~~java
 List<String> ownedKeys = new ArrayList<>();
@@ -575,9 +575,9 @@ try {
 }
 ~~~
 
-Code trên là mẫu đơn giản; trong hệ thống có khả năng network lỗi lúc cleanup, nên giữ primary test failure và báo cleanup failure riêng thay vì che kết quả. Khi reactive, publisher cleanup phải được subscribe. Không xóa toàn collection khi chỉ cần dọn vài keys.
+This snippet is a simple pattern; where network errors can happen during cleanup, preserve the primary test failure and report cleanup errors separately instead of masking results. In reactive tests, subscribe to the cleanup publisher. Never wipe the entire collection just to clean up a few keys.
 
-## 8. Kiểm thử CREATE: save rồi xác minh KV và raw JSON
+## 8. Testing CREATE: Save Then Verify KV and Raw JSON
 
 ~~~java
 @Test
@@ -614,28 +614,28 @@ void createsOrderWithCorrectKeyAndJson() {
 }
 ~~~
 
-Test này kiểm tra **hai đường đọc độc lập**: repository đọc thành Java object và SDK đọc body JSON. Nếu `@Field("amount_vnd")` bị gõ sai thành `@Field("amount_vd")`, một round-trip qua repository có thể vẫn PASS; raw JSON assertion sẽ phát hiện.
+This test verifies **two independent read paths**: the repository reading back into a Java object and the SDK reading the raw JSON body. If `@Field("amount_vnd")` were mistyped as `@Field("amount_vd")`, a repository round-trip could still PASS; the raw JSON assertion catches it.
 
-### 8.1. @Id không phải body.id
+### 8.1. @Id Is Not body.id
 
-Couchbase định danh document bằng **key tại collection**, ví dụ:
+Couchbase identifies a document by its **key in the collection**, for example:
 
 ~~~text
 shop_it.sales.orders / it::<runId>::order::create
 ~~~
 
-Không tự thêm `"id":key` vào fixture JSON chỉ vì Java entity có `@Id`. Nếu có custom converter chủ động ghi `id` vào body, điều chỉnh test theo hợp đồng riêng; đừng hiểu giá trị `@Id` mặc định là một JSON property.
+Do not add `"id":key` to fixture JSON automatically just because the Java entity has `@Id`. If a custom converter intentionally writes `id` into the body, adjust tests to match that contract; never assume `@Id` defaults to a JSON property.
 
-### 8.2. @Version dùng CAS metadata
+### 8.2. @Version Uses CAS Metadata
 
-`@Version` trong Spring Data Couchbase thể hiện CAS token. Kiểm tra:
+`@Version` in Spring Data Couchbase represents the CAS token. Verify:
 
-- Sau khi lưu/đọc, entity có CAS được mapping nếu cấu hình hỗ trợ đúng.
-- SDK `GetResult.cas()` khác zero.
-- Khi mutation xảy ra, CAS mới khác CAS cũ.
-- **Không assert CAS tăng đúng 1**: CAS là opaque token, không phải bộ đếm liên tiếp.
+- After saving/loading, the entity has CAS populated when configured appropriately.
+- SDK `GetResult.cas()` is non-zero.
+- When a mutation occurs, the new CAS differs from the old CAS.
+- **Never assert CAS increments by 1**: CAS is an opaque token, not a sequential counter.
 
-## 9. Kiểm thử READ: tìm theo key có và không có
+## 9. Testing READ: Existing and Missing Keys
 
 ~~~java
 @Test
@@ -658,17 +658,17 @@ void readsExistingAndMissingKeys() {
 }
 ~~~
 
-**Không đưa `null` vào `findById` rồi mong `Optional.empty()`.** Spring Data repository có thể từ chối null ID bằng argument validation; đó là một contract khác. Hãy test missing key bằng **chuỗi ID hợp lệ không tồn tại**.
+**Never pass `null` to `findById` expecting `Optional.empty()`.** Spring Data repositories may reject null IDs via argument validation; that is a different contract. Test missing keys with a **valid non-existent ID string**.
 
-### 9.1. Cùng key ở collection khác không được đọc lẫn
+### 9.1. Same Key in Different Collections Must Not Bleed Across
 
-Nếu cùng `id` tồn tại tại `_default._default` và `sales.orders`, repository có `@Scope("sales")`/`@Collection("orders")` chỉ được làm việc với `sales.orders`.
+If the same `id` exists in `_default._default` and `sales.orders`, a repository annotated with `@Scope("sales")`/`@Collection("orders")` must read only `sales.orders`.
 
-Kiểm tra bằng SDK chèn hai JSON khác nhau vào hai collections và đọc qua repository. Điều này bắt lỗi mapping keyspace mà mock `findById` không thấy.
+Verify by inserting different JSON into both collections via the SDK and reading via the repository. This catches keyspace mapping bugs that mocked `findById` calls miss.
 
-## 10. Kiểm thử UPDATE và optimistic locking
+## 10. Testing UPDATE and Optimistic Locking
 
-Khi entity có `@Version`:
+When an entity has `@Version`:
 
 ~~~java
 @Test
@@ -694,9 +694,9 @@ void updatesOneDocumentAndKeepsCasInvariant() {
 }
 ~~~
 
-Test này chứng minh cập nhật có hiệu lực ở server và metadata thay đổi. Đừng dựa vào Java object cũ để kết luận state đã được persist.
+This proves the update took effect on the server and metadata changed. Never rely on the stale in-memory Java object to conclude state was persisted.
 
-### 10.1. Hai writers phải xuất phát từ hai snapshots
+### 10.1. Two Writers Must Start from Two Snapshots
 
 ~~~java
 @Test
@@ -728,29 +728,29 @@ void rejectsStaleWriterInsteadOfLosingUpdate() {
 }
 ~~~
 
-Vì cả hai writers ban đầu có cùng CAS, writer B không được ghi đè thay đổi writer A. Nếu test chỉ mock `save` để ném `OptimisticLockingFailureException` thì mới chứng minh **service xử lý exception**, chưa chứng minh cơ chế CAS thật hoạt động.
+Because both writers initially share the same CAS, writer B cannot overwrite writer A's change. A test that merely mocks `save` to throw `OptimisticLockingFailureException` proves **service exception handling**, not that real CAS conflict detection works.
 
-### 10.2. Retry đúng khi gặp conflict
+### 10.2. Proper Retry on Conflict
 
-Sai:
+Wrong:
 
 ~~~java
 for (int retry = 0; retry < 3; retry++) {
-    repository.save(staleOrder); // Vẫn dùng CAS cũ!
+    repository.save(staleOrder); // Still carries stale CAS!
 }
 ~~~
 
-Đúng về nguyên tắc:
+Right in principle:
 
-1. Bắt lỗi CAS/optimistic locking theo loại có thể retry.
-2. Đọc lại Order mới nhất.
-3. Kiểm tra lại trạng thái/invariant domain.
-4. Tính lại cập nhật trên snapshot mới, không dùng stale object.
-5. Ghi lại với retry budget/backoff/idempotency phù hợp.
+1. Catch the retryable CAS/optimistic locking error.
+2. Re-read the latest Order.
+3. Re-validate domain state/invariants.
+4. Recompute the update on the fresh snapshot—never reuse the stale object.
+5. Re-save with an appropriate retry budget, backoff, and idempotency.
 
-Đây là policy nghiệp vụ có thể unit test bằng mock, còn **CAS detection** cần ít nhất một integration test trên Couchbase thực.
+This is a business policy suitable for unit testing with mocks, while **CAS detection** needs at least one integration test on real Couchbase.
 
-## 11. Kiểm thử DELETE: xóa đúng key và xác nhận không tồn tại
+## 11. Testing DELETE: Delete the Target Key and Verify Absence
 
 ~~~java
 @Test
@@ -779,18 +779,18 @@ void deletesByIdAndDoesNotTouchOtherOrders() {
 }
 ~~~
 
-**Không gọi `deleteAll()` để làm cleanup trong collection dùng chung.** `deleteAll` có thể dùng SQL++/scan tùy implementation và xóa document của test khác, gây lỗi không tái lập. Cleanup phải giới hạn trong key do test sở hữu.
+**Never call `deleteAll()` for cleanup in a shared collection.** Depending on implementation, `deleteAll` can run SQL++/scans and wipe other tests' documents, causing non-reproducible failures. Restrict cleanup strictly to test-owned keys.
 
-### 11.1. Delete với CAS và concurrent delete
+### 11.1. Conditional Delete with CAS and Concurrent Deletes
 
-Nếu ứng dụng cần xóa có điều kiện không được làm mất cập nhật mới nhất, kiểm tra đúng phương thức repository/SDK có dùng CAS:
+When the application needs conditional deletes that never lose recent updates, verify the specific repository/SDK method uses CAS:
 
-- `deleteById` theo key và `delete(entity)` có thể có ngữ nghĩa concurrency khác; kiểm tra theo version Spring Data đang dùng.
-- SDK `remove` với `RemoveOptions.cas(expectedCas)` cho phép test xóa có điều kiện.
+- Key-based `deleteById` and entity-based `delete(entity)` can differ in concurrency semantics; verify for your Spring Data version.
+- SDK `remove` with `RemoveOptions.cas(expectedCas)` lets you test conditional deletion directly.
 
-## 12. Test derived query trên tập dữ liệu thật
+## 12. Testing Derived Queries Against Real Datasets
 
-Spring Data Couchbase có thể suy câu SQL++ từ method name:
+Spring Data Couchbase can derive SQL++ from a method name:
 
 ~~~java
 @ScanConsistency(query = QueryScanConsistency.REQUEST_PLUS)
@@ -798,9 +798,9 @@ List<OrderDocument> findByCustomerIdAndStatusOrderByCreatedAtAsc(
     String customerId, String status);
 ~~~
 
-Tên property trong Java là `customerId`, `createdAt`, nhưng JSON body lưu `customer_id` và `created_at`. Test phải xác minh **Spring Data Query Creator hiểu đúng mapping `@Field`**.
+Java property names are `customerId` and `createdAt`, while the JSON body stores `customer_id` and `created_at`. Tests must verify **Spring Data Query Creator honors `@Field` mappings**.
 
-### 12.1. Test đầy đủ: đúng bộ lọc, đúng thứ tự, không lẫn khách khác
+### 12.1. Full Test: Right Filter, Right Order, No Customer Bleed
 
 ~~~java
 @Test
@@ -846,34 +846,34 @@ void derivedQueryFiltersCustomerStatusAndOrdersByTime() {
 }
 ~~~
 
-**Những bằng chứng test trên cung cấp:**
+**Evidence provided by this test:**
 
-- Query Service thực thi query theo tên method.
-- Mapping `customerId` → `customer_id` đúng.
-- Mapping `createdAt` → `created_at` đúng cho sắp xếp.
-- Filter `status` không lấy nhầm Order CONFIRMED.
-- Không vô tình trả document của `customerB`.
-- `@ScanConsistency(REQUEST_PLUS)` giúp test ổn định khi query ngay sau seed.
+- Query Service executes the method-derived query.
+- Mapping `customerId` → `customer_id` works.
+- Mapping `createdAt` → `created_at` works for sorting.
+- The `status` filter excludes CONFIRMED Orders.
+- No documents belonging to `customerB` leak in.
+- `@ScanConsistency(REQUEST_PLUS)` keeps queries stable immediately after seeding.
 
-**Không thể kết luận index được sử dụng tối ưu chỉ vì kết quả đúng.** Cần `EXPLAIN`, index metadata và dataset đủ đại diện nếu muốn đánh giá kế hoạch thực thi.
+**Optimal index usage cannot be concluded merely from correct results.** Check `EXPLAIN`, index metadata, and representative datasets to evaluate query execution plans.
 
-### 12.2. Những trường hợp biên nên có
+### 12.2. Boundary Cases to Cover
 
-| Tình huống | Fixture | Kỳ vọng |
+| Scenario | Fixture | Expectation |
 | --- | --- | --- |
-| Customer không có Order | ID hợp lệ chưa seed | Trả list rỗng |
-| Status không hợp lệ | `"ARCHIVED_UNKNOWN"` | Không trả bản ghi không khớp |
-| Hai Order cùng timestamp | `created_at` trùng | Không suy thứ tự giữa chúng nếu không có tie-breaker |
-| Field amount bằng 0 | `amount_vnd:0` | Không loại nhầm vì falsy |
-| Field JSON thiếu | Raw document thiếu `customer_id` | Không khớp điều kiện equality |
-| JSON null | `customer_id:null` | Khác với MISSING nếu nghiệp vụ phân biệt |
-| Sai kiểu | `amount_vnd:"150000"` | Converter/query phải được kiểm tra theo chính sách xử lý sai kiểu |
-| Type hint khác | Raw JSON có `_class` khác | Query repository có thể loại theo entity filter |
-| Key khác collection | Same ID nằm ở default collection | Repository named collection không đọc lẫn |
+| Customer with no Orders | Valid unseeded ID | Returns empty list |
+| Unknown status | `"ARCHIVED_UNKNOWN"` | Returns no unintended records |
+| Two Orders sharing timestamp | Duplicate `created_at` | Do not assume deterministic relative order without a tie-breaker |
+| Zero amount field | `amount_vnd:0` | Not excluded as falsy |
+| Missing JSON field | Raw document lacking `customer_id` | Does not match equality predicate |
+| JSON null | `customer_id:null` | Distinct from MISSING if business rules differentiate them |
+| Wrong type | `amount_vnd:"150000"` | Converter/query verified per wrong-type policy |
+| Different type hint | Raw JSON with another `_class` | Repository query filters by entity type |
+| Key in another collection | Same ID in default collection | Named-collection repository does not read it |
 
-Không cần mọi test chạy trong một method lớn; có thể dùng `@Nested` và fixture factories, nhưng giữ từng assertion bám một hợp đồng rõ ràng.
+Not everything needs to live in one huge method; use `@Nested` classes and fixture factories, keeping each assertion tied to a clear contract.
 
-## 13. Test @Query positional parameters trên server thật
+## 13. Testing @Query Positional Parameters Against a Real Server
 
 Custom query:
 
@@ -885,7 +885,7 @@ List<OrderDocument> findAtLeastAmount(
     String customerId, String status, long minimumAmount);
 ~~~
 
-Các parameter `$1`, `$2`, `$3` được bind **theo thứ tự method parameters**. SQL++ phải dùng **tên field JSON**, không viết `customerId`/`amountVnd` trong query nếu body không có những tên đó.
+Parameters `$1`, `$2`, `$3` bind **by method parameter order**. SQL++ must reference **JSON field names**, not `customerId`/`amountVnd` when the body lacks those names.
 
 ~~~java
 @Test
@@ -922,38 +922,38 @@ void inlineQueryBindsAllPositionalParameters() {
 }
 ~~~
 
-Test này kiểm chứng:
+This verifies:
 
-- Tham số customer/status/amount được bind đúng vị trí.
-- Query dùng `>=` và không loại nhầm giá trị bằng ngưỡng.
-- SpEL `selectEntity/filter` trả full entity có document key.
-- Query trả một kết quả duy nhất trong dataset thuộc test.
+- Customer, status, and amount parameters bind in the right positions.
+- The query uses `>=` without dropping boundary matches.
+- SpEL `selectEntity/filter` returns full entities with document keys.
+- The query returns a single match in the test's isolated dataset.
 
-### 13.1. Test ngưỡng đúng bằng giá trị
+### 13.1. Boundary-Equality Threshold Test
 
-Một test khác dùng `minimumAmount=150000` và dữ liệu có Order đúng `150000` để xác minh phép so sánh **lớn hơn hoặc bằng** thay vì lớn hơn:
+Add another test using `minimumAmount=150000` with an Order having exact amount `150000` to verify **greater than or equal** rather than strictly greater:
 
 ~~~java
 var matches = orders.findAtLeastAmount(customerA, "DRAFT", 150000L);
 assertEquals(2, matches.size());
 ~~~
 
-Đừng chỉ test ngưỡng lớn hơn mọi amount và nhận list rỗng; query sai field cũng có thể trả rỗng, khiến test không phân biệt được lỗi.
+Do not test only thresholds higher than every amount expecting an empty list; a query referencing a misspelled field can also return empty, hiding the bug.
 
-### 13.2. SQL injection và query parameters
+### 13.2. SQL Injection and Query Parameters
 
-Không nối input user vào câu SQL++:
+Never concatenate user input into SQL++ strings:
 
 ~~~java
-// Không làm: giá trị user có thể phá cú pháp hoặc gây injection.
+// Do not do this: user input can break syntax or inject SQL++.
 String sql = "SELECT ... WHERE customer_id = '" + userInput + "'";
 ~~~
 
-Dùng positional/named binding trong `@Query` hoặc SDK `QueryOptions.parameters`. Khi test một customer ID chứa ký tự `'`, `"` hoặc khoảng trắng, query có parameter **vẫn phải chạy đúng**, không đổi cú pháp. Query builder chỉ nên interpolating **identifier từ whitelist cố định** nếu buộc phải tạo keyspace/field động.
+Use positional/named binding in `@Query` or SDK `QueryOptions.parameters`. When testing a customer ID containing `'`, `"`, or spaces, parameterized queries **must still execute safely** without altering query syntax. Query builders should only interpolate **identifiers from a fixed whitelist** when dynamic keyspaces or fields are unavoidable.
 
-## 14. Test @Query named parameters và @Param
+## 14. Testing @Query Named Parameters and @Param
 
-Custom method thứ hai:
+Second custom method:
 
 ~~~java
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} " +
@@ -964,7 +964,7 @@ List<OrderDocument> findByNamedParameters(
     @Param("state") String status);
 ~~~
 
-Dùng `@Param` để không phụ thuộc cờ compile lưu Java parameter names. Test cần xác minh:
+Use `@Param` so queries do not depend on compiler flags preserving Java parameter names. Verify parity:
 
 ~~~java
 var fromPositional =
@@ -979,24 +979,24 @@ assertEquals(
 );
 ~~~
 
-Kỳ vọng trên chỉ hợp lệ nếu dữ liệu fixture không có amount âm (entity đã từ chối âm) và cả hai query đều sort theo `created_at`. Với timestamp trùng, cần tie-breaker hoặc so `Set` của keys thay vì thứ tự danh sách.
+This expectation holds only when fixture data contains no negative amounts (already rejected by the entity) and both queries sort by `created_at`. With tied timestamps, include a tie-breaker or compare a `Set` of keys instead of list ordering.
 
-**Không trộn named `$customer` với positional `$2` trong một inline query.** Spring Data Couchbase tài liệu hóa hai phương án riêng và không hỗ trợ trộn chúng trong cùng query.
+**Never mix named `$customer` with positional `$2` in one inline query.** Spring Data Couchbase documents them as separate styles and does not support mixing both in the same query.
 
-## 15. Query trả full entity khác query projection
+## 15. Queries Returning Full Entities vs Projections
 
-Một lỗi phổ biến:
+A common mistake:
 
 ~~~java
-// Thiếu ID/CAS/type metadata để tạo full entity đúng.
+// Missing ID/CAS/type metadata needed to construct a full entity.
 @Query("SELECT customer_id, amount_vnd " +
        "FROM `shop_it`.`sales`.`orders` WHERE status = $1")
 List<OrderDocument> findBrokenProjection(String status);
 ~~~
 
-Query này chọn vài field JSON nhưng không cung cấp đầy đủ metadata mà Spring Data dùng để dựng entity. Kết quả có thể khác kỳ vọng, thậm chí lỗi khi materialize/ghi tiếp.
+This selects a few JSON fields without supplying the metadata Spring Data needs to materialize the entity. Results can behave unexpectedly or fail when materializing or saving back.
 
-### 15.1. Cách phù hợp khi trả OrderDocument
+### 15.1. Proper Approach When Returning OrderDocument
 
 ~~~java
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} " +
@@ -1004,22 +1004,22 @@ Query này chọn vài field JSON nhưng không cung cấp đầy đủ metadata
 List<OrderDocument> findByStatusCustom(String status);
 ~~~
 
-Macro `selectEntity`/`filter` được Spring Data cung cấp để giữ metadata/entity type. Khi app dùng named scope/collection, tránh hardcode production bucket vào `@Query` vì như vậy test `shop_it` và production `shop` sẽ khác keyspace.
+`selectEntity`/`filter` macros are provided by Spring Data to preserve metadata and entity types. When an app uses named scopes/collections, avoid hardcoding a production bucket inside `@Query`, otherwise tests on `shop_it` and production on `shop` target different keyspaces.
 
-### 15.2. Khi nào dùng projection riêng?
+### 15.2. When to Use Dedicated Projections?
 
-Nếu API chỉ cần vài field, có thể dùng **interface/DTO projection** với mapping đúng theo tính năng/version Spring Data đang dùng, hoặc query SDK và map kết quả sang DTO rõ ràng. Không trả `OrderDocument` từ SQL++ chỉ chứa `amount_vnd` rồi kỳ vọng Spring tự đoán ID/CAS.
+If an API needs only a few fields, use an **interface/DTO projection** matching the mapping features of your Spring Data version, or execute an SDK query and map rows into an explicit DTO. Never return `OrderDocument` from SQL++ selecting only `amount_vnd` and expect Spring to guess ID/CAS.
 
-Các phép test khác cần có:
+Additional projection tests to include:
 
-- Projection trả đúng field names và type.
-- Trường thiếu/null được xử lý đúng.
-- Projection không được mang giả định “có CAS của entity” nếu query không lấy metadata.
-- Không dùng entity projection thiếu metadata để update toàn document.
+- Projection populates exact field names and types.
+- Missing/null fields are handled properly.
+- Projections carry no assumption of holding “the entity's CAS” when metadata was not selected.
+- Incomplete entity projections are never used to overwrite entire documents.
 
-## 16. So sánh query Repository với SDK SQL++ độc lập
+## 16. Comparing Repository Queries Against Independent SDK SQL++
 
-Khi cần xác định bug nằm ở SQL++ hay Spring Data mapping, chạy một query SDK độc lập, **trên cùng keyspace và dataset**:
+When isolating whether a bug lies in SQL++ or Spring Data mapping, run an independent SDK query **on the exact same keyspace and dataset**:
 
 ~~~java
 import static com.couchbase.client.java.query.QueryOptions.queryOptions;
@@ -1048,18 +1048,18 @@ var result = cluster.query(
 List<JsonObject> sdkRows = result.rowsAsObject();
 ~~~
 
-Nếu SDK query thấy document mà repository derived query không thấy, kiểm tra:
+If the SDK query sees documents that the repository derived query misses, inspect:
 
-1. `_class`/type alias và `#{#n1ql.filter}`.
-2. `@Field` mapping và property name của derived method.
-3. Repository `@Scope`/`@Collection` so với SDK path.
-4. Scan consistency của hai query có giống nhau không.
-5. Projection/ID/CAS metadata có đầy đủ không.
-6. Index/cú pháp/Query Service có sẵn sàng không.
+1. `_class`/type aliases and `#{#n1ql.filter}`.
+2. `@Field` mappings and derived method property names.
+3. Repository `@Scope`/`@Collection` vs the SDK path.
+4. Whether both queries use the same scan consistency.
+5. Whether projection/ID/CAS metadata is complete.
+6. Whether indexes/syntax/Query Service are ready.
 
-**Đừng vội kết luận repository bị lỗi** khi dữ liệu được seed bằng SDK thuần không có type hint; query Spring Data có thể chủ động loại document không đúng entity type.
+**Do not rush to blame the repository** when data was seeded by the raw SDK without type hints; Spring Data queries can intentionally filter out documents lacking the right entity type.
 
-### 16.1. EXPLAIN kiểm tra access path, không chỉ output
+### 16.1. EXPLAIN Verifies the Access Path, Not Just Output
 
 ~~~sql
 EXPLAIN
@@ -1069,45 +1069,45 @@ WHERE o.customer_id = "customer::u100"
   AND o.status = "DRAFT";
 ~~~
 
-Plan nên được xem xét để bảo đảm query có thể tận dụng `ix_orders_customer_status_created` hoặc index đúng nhu cầu. Nếu optimizer chọn index khác do thống kê hoặc dữ liệu nhỏ, test nên kiểm tra **khả năng và SLO hợp lý**, không hardcode toàn bộ JSON plan của một Couchbase Server version.
+Inspect the plan to confirm the query can leverage `ix_orders_customer_status_created` or the intended index. If the optimizer chooses another index due to statistics or tiny datasets, tests should validate **index availability and reasonable SLOs** rather than hardcoding the entire plan JSON of a single Couchbase Server version.
 
-## 17. Tính nhất quán và nguồn flaky thường gặp
+## 17. Consistency and Common Sources of Flakiness
 
-### 17.1. KV vừa ghi không đồng nghĩa secondary index đã phản ánh mutation
+### 17.1. A Successful KV Write Does Not Mean the Secondary Index Reflects It Yet
 
-Luồng:
+Flow:
 
 ~~~text
-T0: repository.save(order)  -> KV write thành công
-T1: repository.findById(id) -> KV thấy document
-T2: repository.findByCustomerId(...) -> SQL++ index có thể chưa bắt kịp
+T0: repository.save(order)  -> KV write succeeds
+T1: repository.findById(id) -> KV sees document
+T2: repository.findByCustomerId(...) -> SQL++ index may lag behind
 ~~~
 
-`QueryScanConsistency.NOT_BOUNDED` có thể trả index state gần nhất, còn `REQUEST_PLUS` chờ index đủ cập nhật tại thời điểm request. Spring Data repository có `@ScanConsistency`; SDK có:
+`QueryScanConsistency.NOT_BOUNDED` can return the latest available index state, whereas `REQUEST_PLUS` waits for the index to catch up to the request timestamp. Spring Data repositories offer `@ScanConsistency`; the SDK offers:
 
 ~~~java
 queryOptions()
     .scanConsistency(QueryScanConsistency.REQUEST_PLUS)
 ~~~
 
-**Không dùng `Thread.sleep(2000)` làm tiêu chí sẵn sàng**. Nếu muốn test read-after-write, chỉ rõ consistency. Nếu muốn test production chấp nhận eventual consistency, thiết kế assertion theo hợp đồng đó, không ép mỗi query phải thấy ghi tức thì.
+**Never use `Thread.sleep(2000)` as a readiness criterion.** When testing read-after-write, declare consistency explicitly. When testing production tolerance for eventual consistency, write assertions around that contract instead of forcing instant query visibility everywhere.
 
-### 17.2. Query không có index và index chưa ONLINE
+### 17.2. Missing Indexes vs Unready Indexes
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| `findById` PASS, `findByCustomerId` FAIL | Thiếu Query/Index hoặc secondary index | Bật services/tạo index |
-| `No index available` | Không có index sử dụng được | Tạo index đúng WHERE và type filters |
-| DDL vừa xong nhưng query lỗi | Index đang build | `watchIndexes` ONLINE có timeout |
-| Query thiếu document mới | Scan consistency | `@ScanConsistency(REQUEST_PLUS)` nếu cần |
-| Query trả quá nhiều document | Fixture không cô lập customer/status | Dùng runId cho keys và customer |
-| Lỗi chỉ ở CI | Docker resources, Index Service startup | Log service state, cấp RAM/CPU |
-| Query đọc sai fields | `@Field` hoặc SQL++ field name sai | SDK raw JSON, `EXPLAIN` |
-| Query thiếu ID/CAS | Projection full entity sai | `#{#n1ql.selectEntity}` |
+| `findById` PASSES, `findByCustomerId` FAILS | Missing Query/Index or secondary index | Enable services / create index |
+| `No index available` | No usable index exists | Create index matching WHERE and type filters |
+| DDL finished, query still errors | Index is still building | `watchIndexes` ONLINE with timeout |
+| Query misses newly saved documents | Scan consistency | `@ScanConsistency(REQUEST_PLUS)` where needed |
+| Query returns too many documents | Fixture lacks customer/status isolation | Use `runId` in keys and customer IDs |
+| Fails only in CI | Docker resources, Index Service startup | Log service states, allocate RAM/CPU |
+| Query reads wrong fields | Wrong `@Field` or SQL++ field name | Inspect SDK raw JSON and `EXPLAIN` |
+| Query misses ID/CAS | Broken full-entity projection | Use `#{#n1ql.selectEntity}` |
 
-### 17.3. MISSING, NULL, zero và type mismatch
+### 17.3. MISSING, NULL, Zero, and Type Mismatches
 
-Couchbase phân biệt:
+Couchbase distinguishes:
 
 ~~~json
 {}
@@ -1121,13 +1121,13 @@ Couchbase phân biệt:
 {"amount_vnd": 0}
 ~~~
 
-`amount_vnd IS MISSING`, `IS NULL` và `IS VALUED` có kết quả khác nhau. Một Java primitive `long` có thể làm mất thông tin về NULL/MISSING trong domain materialization hoặc gây exception tùy converter.
+`amount_vnd IS MISSING`, `IS NULL`, and `IS VALUED` evaluate differently. A Java primitive `long` can drop the distinction between NULL and MISSING during domain materialization or throw an exception depending on converter rules.
 
-Với test repository query, seed các fixture **đúng kiểu và không đúng kiểu** rồi kiểm tra hành vi dự kiến. Nếu mục tiêu là SQL++ semantics, chạy query SDK trực tiếp trên raw JSON và phân biệt lỗi dữ liệu với lỗi mapping. Không dùng `IS NOT NULL` như thể nó luôn loại cả MISSING; hãy xem xét `IS VALUED` khi cần không thiếu và không null.
+For repository query tests, seed **both valid-typed and wrong-typed** fixtures and assert the intended behavior. When testing SQL++ semantics directly, run parameterized SDK queries over raw JSON and keep data errors separate from mapping errors. Never treat `IS NOT NULL` as always excluding `MISSING`; consider `IS VALUED` when both absent and null values must be excluded.
 
-## 18. Pagination, sort và total count cần test riêng
+## 18. Pagination, Sorting, and Total Counts Need Dedicated Tests
 
-Khi dataset lớn, một repository có thể hỗ trợ:
+For large datasets, a repository can support:
 
 ~~~java
 import org.springframework.data.domain.Page;
@@ -1137,7 +1137,7 @@ Page<OrderDocument> findByCustomerId(
     String customerId, Pageable pageable);
 ~~~
 
-Test có thể dùng:
+Tests can run:
 
 ~~~java
 PageRequest page0 = PageRequest.of(
@@ -1147,52 +1147,52 @@ Page<OrderDocument> firstPage =
     orders.findByCustomerId(customerA, page0);
 ~~~
 
-Phải import `PageRequest` và `Sort` theo Spring Data Commons. Đối với `Page<T>`, framework có thể thực thi **count query** bổ sung; đây là một phần cần test trên Server thật và index phù hợp.
+Import `PageRequest` and `Sort` from Spring Data Commons. For `Page<T>`, the framework may run an extra **count query**—which must also be tested against a real Server with a suitable index.
 
-### 18.1. Test pagination không chỉ kiểm tra size
+### 18.1. Pagination Tests Must Check More Than Size
 
-Cần kiểm tra:
+Verify:
 
-- Page 0 và page 1 không có key trùng.
-- Kết quả lọc đúng customer.
-- Sort theo `createdAt` mapping sang `created_at`.
-- Total elements và total pages phản ánh dataset cô lập.
-- Không có document lọt giữa pages do test khác thay đổi dataset.
-- Nếu timestamp trùng, sort phải có **tie-breaker ổn định** (ví dụ document key qua SQL++ custom query/SDK) khi dùng offset pagination.
+- Page 0 and page 1 share no duplicate keys.
+- Results filter strictly to the target customer.
+- Sorting on `createdAt` maps to `created_at`.
+- Total elements and total pages reflect the isolated dataset.
+- No documents shift between pages due to concurrent test mutations.
+- With duplicate timestamps, sorting includes a **stable tie-breaker** (e.g., document key via custom SQL++/SDK query) when using offset pagination.
 
-**Không tự thêm `ORDER BY`/`LIMIT`/`OFFSET` vào một inline `@Query` đang được Spring Data áp dụng `Pageable` nếu phiên bản framework cũng thêm các mệnh đề ấy.** Query có thể trở thành SQL++ malformed; chọn một nơi chịu trách nhiệm paging/sort và kiểm thử rõ.
+**Never add `ORDER BY`/`LIMIT`/`OFFSET` manually to an inline `@Query` alongside Spring Data `Pageable` if your framework version also appends those clauses.** That can produce malformed SQL++; designate one mechanism to own paging/sorting and test it explicitly.
 
-### 18.2. Đặt dữ liệu trùng timestamp để bắt pagination không ổn định
+### 18.2. Seed Duplicate Timestamps to Catch Unstable Pagination
 
-Nếu hai Order có cùng `created_at`, thứ tự chỉ `ORDER BY created_at` không xác định được giữa chúng. Kiểm thử phân trang thực sự nên có trường hợp đồng timestamp và dùng tie-breaker như `META(o).id` nếu giải pháp yêu cầu stable order.
+If two Orders share the same `created_at`, `ORDER BY created_at` alone leaves their relative order indeterminate. Real pagination tests should include tied timestamps and verify a tie-breaker like `META(o).id` when stable ordering is required.
 
 
-## 19. Test lỗi, dữ liệu biên và khả năng tương thích
+## 19. Testing Errors, Boundary Data, and Compatibility
 
-Không nên chỉ tạo “happy path” với Order hợp lệ. Tầng persistence cần được kiểm tra khi dữ liệu không đúng hợp đồng.
+Do not test only the “happy path” with valid Orders. The persistence layer must be tested when data violates contracts.
 
-### 19.1. Ma trận kiểm thử âm tính
+### 19.1. Negative Test Matrix
 
-| Case | Setup | Hành vi cần kiểm tra |
+| Case | Setup | Behavior to Verify |
 | --- | --- | --- |
-| Missing key | `findById` với ID hợp lệ không tồn tại | `Optional.empty`, không bị exception giả |
-| Duplicate key | SDK `insert` hai lần cùng key | `DocumentExistsException` |
-| Null ID | `findById(null)` | Validation theo contract Spring Data đang dùng |
-| Amount âm | Constructor/Service tạo Order âm | Domain validation, không gọi persistence |
-| Sai JSON field name | Spring Data writer sai `@Field` | SDK raw JSON test phát hiện |
-| Sai JSON type | SDK chèn `amount_vnd:"150000"` | Mapper fail/convert theo chính sách dự án |
-| Missing field | SDK chèn body thiếu `amount_vnd` | Không làm sai nghiệp vụ khi đọc legacy |
-| JSON null | SDK chèn `amount_vnd:null` | Phân biệt với missing khi domain yêu cầu |
-| Enum/status mới | `status:"REFUNDED_V9"` | Reader xử lý hoặc báo lỗi có chủ đích |
-| Entity type khác | `_class` không phù hợp | Query filter không trả sai subtype |
-| SQL++ không có index | Cố tình loại index trong môi trường riêng | Test setup fail với lỗi rõ, không ném nhầm business exception |
-| CAS stale | Hai snapshots cùng version | Optimistic locking, state cuối được giữ |
-| Query thiếu metadata | Raw SELECT chỉ vài field nhưng trả entity | Test phát hiện projection không tương thích |
-| Timeout/connection loss | Fault-injection trong suite chuyên biệt | Phân loại retryable vs ambiguous mutation result |
+| Missing key | `findById` with valid non-existent ID | `Optional.empty`, no unexpected exception |
+| Duplicate key | Two SDK `insert` calls with same key | `DocumentExistsException` |
+| Null ID | `findById(null)` | Validation per active Spring Data contract |
+| Negative amount | Constructor/Service creates negative Order | Domain validation, persistence never called |
+| Wrong JSON field name | Spring Data writer uses wrong `@Field` | Caught by SDK raw JSON test |
+| Wrong JSON type | SDK inserts `amount_vnd:"150000"` | Mapper fails/converts per project policy |
+| Missing field | SDK inserts body lacking `amount_vnd` | Does not corrupt business logic on legacy reads |
+| JSON null | SDK inserts `amount_vnd:null` | Distinct from missing where domain requires |
+| New enum/status | `status:"REFUNDED_V9"` | Reader handles or fails intentionally |
+| Different entity type | Mismatched `_class` | Query filter excludes wrong subtypes |
+| SQL++ without index | Drop/omit index in isolated environment | Fails clearly on missing index, not mistaken for business error |
+| Stale CAS | Two snapshots sharing version | Optimistic locking rejects stale write, latest state preserved |
+| Query missing metadata | Raw SELECT of a few fields mapped to entity | Test catches incompatible projection |
+| Timeout/connection loss | Fault injection in dedicated suite | Classifies retryable vs ambiguous mutation results |
 
-**Không dùng `assertThrows(Exception.class, ...)` cho mọi lỗi.** Một test âm tính có thể PASS vì cluster chưa khởi động, không phải vì chính sách validation hoạt động. Xác nhận đúng exception type, message/cause khi cần, và **state cuối**.
+**Never use `assertThrows(Exception.class, ...)` indiscriminately.** A negative test can PASS because the cluster never started rather than because validation worked. Assert the exact exception type, message/cause where appropriate, and **final state**.
 
-### 19.2. Duplicate bằng SDK và ranh giới insert/upsert
+### 19.2. Duplicates via SDK and the insert/upsert Boundary
 
 ~~~java
 import com.couchbase.client.core.error.DocumentExistsException;
@@ -1220,22 +1220,22 @@ try {
 }
 ~~~
 
-`insert` khác `upsert`: `insert` chỉ tạo mới, còn `upsert` có thể thay document đã có. **Không suy repository `save` tương đương insert-only**, nhất là khi entity có ID/CAS. Test này chứng minh Couchbase Server thật xử lý collision.
+`insert` differs from `upsert`: `insert` creates only, whereas `upsert` overwrites existing documents. **Do not assume repository `save` behaves like insert-only**, especially with populated IDs/CAS. This test proves real Couchbase Server collision handling.
 
-### 19.3. Legacy raw JSON phải được test theo hai chiều
+### 19.3. Legacy Raw JSON Must Be Tested in Both Directions
 
-Hai chiều kiểm thử độc lập:
+Two independent directions:
 
-1. Spring Data `save` → SDK `get(contentAsObject)`: xác minh JSON field names, key và CAS.
-2. SDK `insert` legacy JSON → Spring Data `findById`: xác minh reader tương thích dữ liệu không do framework ghi.
+1. Spring Data `save` → SDK `get(contentAsObject)`: verifies JSON field names, keys, and CAS.
+2. SDK `insert` legacy JSON → Spring Data `findById`: verifies the reader handles data written outside the framework.
 
-Nếu chỉ test chiều 1 rồi dùng Spring Data đọc lại, writer và reader có thể cùng dùng `@Field` sai khiến lỗi bị che. Nếu chỉ test chiều 2, chưa chứng minh Spring Data writer phát ra JSON phù hợp với các hệ thống khác.
+If you only test direction 1 and read back with Spring Data, writer and reader can share the same broken `@Field` and hide the bug. If you only test direction 2, you never verify Spring Data's writer produces JSON compatible with external consumers.
 
-Khi có subtype/`@TypeAlias`, fixture legacy có thể cần `_class`/alias đúng hoặc kỳ vọng lỗi rõ khi type metadata thiếu. Tài liệu schema migration cần chỉ rõ trạng thái MISSING, NULL, zero và giá trị mặc định.
+When subtypes/`@TypeAlias` are involved, legacy fixtures may require valid `_class`/aliases or explicit assertions for missing type metadata. Schema migration tests should document expected handling of MISSING, NULL, zero, and defaults.
 
-## 20. Reactive repository: publisher phải được subscribe
+## 20. Reactive Repositories: Publishers Must Be Subscribed
 
-Nếu ứng dụng dùng Spring Data Couchbase reactive:
+When the app uses reactive Spring Data Couchbase:
 
 ~~~java
 import org.springframework.data.couchbase.repository.ReactiveCouchbaseRepository;
@@ -1249,7 +1249,7 @@ public interface ReactiveOrderRepository
 }
 ~~~
 
-`Mono`/`Flux` thường không thực hiện I/O trước khi được subscribe. Dùng Reactor `StepVerifier`:
+`Mono`/`Flux` typically perform no I/O until subscribed. Use Reactor `StepVerifier`:
 
 ~~~java
 import reactor.test.StepVerifier;
@@ -1273,33 +1273,33 @@ StepVerifier.create(reactiveOrders.deleteById(key))
     .verifyComplete();
 ~~~
 
-**Những điểm cần kiểm tra thêm:**
+**Additional checks:**
 
-- `StepVerifier` xác nhận số phần tử, giá trị, terminal signal và lỗi mong đợi.
-- Khi test derived query reactive, cần đảm bảo Query/Index Services và consistency phù hợp; không mặc định query Flux thấy mutation mới ngay.
-- Cleanup reactive phải được subscribe; bỏ publisher delete sẽ có nguy cơ rò rỉ fixture.
-- `StepVerifier.withVirtualTime` không tua nhanh TTL server hoặc tiến độ xây dựng index.
-- Nếu cần CAS conflict reactive, đọc hai snapshots độc lập và assert `onError` từ operation thực; không dùng `onErrorResume` để nuốt lỗi.
+- `StepVerifier` verifies item counts, values, terminal signals, and expected errors.
+- When testing reactive derived queries, ensure Query/Index Services and consistency are configured; never assume a query `Flux` sees fresh mutations immediately.
+- Reactive cleanup must be subscribed; discarding the delete publisher risks leaking fixtures.
+- `StepVerifier.withVirtualTime` does not fast-forward server TTL or index build progress.
+- For reactive CAS conflicts, load two independent snapshots and assert `onError` from the real operation; never swallow errors via `onErrorResume`.
 
-### 20.1. Không gọi block trong production reactive pipeline
+### 20.1. Never Call block() Inside Production Reactive Pipelines
 
-Trong test có thể dùng `StepVerifier` hoặc một bước blocking có timeout phù hợp để setup/cleanup, nhưng không đưa `block()` vào application code chạy trên event-loop. Test cần phản ánh đường reactive thật, không biến mọi thao tác thành blocking rồi kết luận backpressure/cancellation đã đúng.
+Tests may use `StepVerifier` or a bounded blocking step for setup/cleanup, but never put `block()` inside application code running on event loops. Tests should reflect the real reactive path rather than converting everything to blocking and assuming backpressure/cancellation work.
 
-## 21. Test transaction, TTL và sub-document không được suy từ CRUD
+## 21. Transactions, TTL, and Sub-Documents Cannot Be Inferred from CRUD
 
-Một bộ test CRUD PASS không tự động bảo đảm các yêu cầu khác trong module.
+A passing CRUD test suite does not automatically guarantee other module features work.
 
-| Khả năng | Vì sao cần test riêng? |
+| Capability | Why Dedicated Tests Are Required |
 | --- | --- |
-| **TTL** | Expiry thuộc metadata server, không chỉ một JSON field |
-| **Sub-document** | `mutateIn` có JSON path và atomicity theo document |
-| **Durability** | Phụ thuộc topology/replicas/quorum, không suy từ single-node |
-| **Transaction** | Multi-document commit/abort khác save nhiều lần |
-| **Reactive** | Publisher/cancellation/error signal có ngữ nghĩa riêng |
-| **Optimistic locking** | Cần CAS thật, không chỉ gọi `save` tuần tự |
-| **SQL++ index** | Read-after-write và execution plan khác KV |
+| **TTL** | Expiry is server metadata, not just a JSON field |
+| **Sub-document** | `mutateIn` involves JSON paths and document-level atomicity |
+| **Durability** | Depends on topology/replicas/quorum, not inferable from single-node |
+| **Transactions** | Multi-document commit/abort differs from sequential saves |
+| **Reactive** | Publishers/cancellation/error signals have distinct semantics |
+| **Optimistic locking** | Needs real CAS, not sequential `save` calls |
+| **SQL++ indexes** | Read-after-write and execution plans differ from KV |
 
-Ví dụ TTL test bằng SDK:
+SDK TTL test example:
 
 ~~~java
 import static com.couchbase.client.java.kv.InsertOptions.insertOptions;
@@ -1313,65 +1313,65 @@ collection.insert(key,
 );
 ~~~
 
-Sau đó dùng polling có deadline (hoặc Awaitility) cho đến khi `collection.exists(key).exists()` thành false. **Không dùng `Clock.fixed` để thay server time**, cũng không kỳ vọng hết hạn chính xác đến mili-giây.
+Then poll with a deadline (or Awaitility) until `collection.exists(key).exists()` becomes false. **Never use `Clock.fixed` in place of server time**, and never expect millisecond-exact expiration.
 
-Multi-document transaction cần **transaction API/configuration thật** và lỗi được chủ động kích hoạt; không mặc định `@Transactional` trên test tự rollback mọi Couchbase mutation giống JPA.
+Multi-document transactions require **real transaction API/configuration** and deterministic fault injection; never assume `@Transactional` on a test auto-rolls back Couchbase mutations like JPA.
 
-## 22. Tổ chức lớp test và CI để có phản hồi nhanh
+## 22. Organizing Test Classes and CI for Fast Feedback
 
-Đề xuất các lớp:
+Suggested test classes:
 
-| Suite | Tài nguyên | Kết quả cần chứng minh |
+| Suite | Resources | What It Proves |
 | --- | --- | --- |
-| `OrderPolicyTest` | JUnit thuần | Validation, state machine |
-| `OrderCrudIT` | KV + converter | Create/read/update/delete đúng |
-| `OrderMappingIT` | KV + SDK raw JSON | `@Field`, `@Id`, metadata CAS, legacy |
-| `OrderDerivedQueryIT` | KV/Query/Index | Filter/sort/empty results |
-| `OrderAnnotatedQueryIT` | KV/Query/Index | `@Query` SpEL + positional/named binding |
-| `OrderCasIT` | KV | Stale writer bị từ chối |
-| `OrderPaginationIT` | Query/Index + dataset riêng | Pages, counts, deterministic order |
-| `OrderReactiveIT` | Reactive repository | Subscription, terminal signals, cleanup |
-| `OrderTtlIT` | KV + expiry | Server TTL có polling |
-| `OrderPerformanceIT` | Môi trường đại diện | Index plans, p95/p99, hot keys |
+| `OrderPolicyTest` | Plain JUnit | Validation, state machine |
+| `OrderCrudIT` | KV + converter | Create/read/update/delete work |
+| `OrderMappingIT` | KV + SDK raw JSON | `@Field`, `@Id`, CAS metadata, legacy |
+| `OrderDerivedQueryIT` | KV/Query/Index | Filters/sorts/empty results |
+| `OrderAnnotatedQueryIT` | KV/Query/Index | `@Query` SpEL + positional/named bindings |
+| `OrderCasIT` | KV | Stale writer rejected |
+| `OrderPaginationIT` | Query/Index + isolated dataset | Pages, counts, deterministic order |
+| `OrderReactiveIT` | Reactive repository | Subscriptions, terminal signals, cleanup |
+| `OrderTtlIT` | KV + expiry | Server TTL with polling |
+| `OrderPerformanceIT` | Representative environment | Index plans, p95/p99, hot keys |
 
-### 22.1. Nguyên tắc CI
+### 22.1. CI Principles
 
-- Container runtime phải hoạt động; thiếu Docker thì test integration **chưa được chạy**, không báo PASS.
-- Pin image/version SDK/Spring Boot/Testcontainers để kết quả hồi quy ổn định.
-- Bật Query/Index Services khi có derived/`@Query`.
-- Tạo resource qua fixture với quyền phù hợp, chờ index ONLINE bằng `watchIndexes`.
-- Không dùng bucket hoặc credentials production.
-- Seed key và customer namespaced theo runId để không lẫn dữ liệu khi chạy song song.
-- Cleanup theo owned keys, không dùng `deleteAll()` trên collection chia sẻ.
-- Có timeout hữu hạn cho container startup, cluster/bucket readiness, index build và từng query.
-- Log tên keyspace, index state, loại exception; **không log secrets hoặc raw customer PII**.
-- Khi nâng SDK/Server, chạy lại contract tests với JSON legacy và generated query.
-- Đừng dùng một Couchbase container đơn node làm bằng chứng về failover/quorum durability nhiều node.
+- The container runtime must work; without Docker, integration tests **did not run** and must not report PASS.
+- Pin images/versions across SDK/Spring Boot/Testcontainers for stable regression results.
+- Enable Query/Index Services whenever derived/`@Query` methods are tested.
+- Provision resources via fixtures with appropriate permissions, waiting for indexes ONLINE via `watchIndexes`.
+- Never use production buckets or credentials.
+- Namespace seeded keys and customer IDs by `runId` so parallel runs never collide.
+- Clean up by owned keys; never call `deleteAll()` on shared collections.
+- Enforce finite timeouts for container startup, cluster/bucket readiness, index builds, and individual queries.
+- Log keyspace names, index states, and exception types; **never log secrets or raw customer PII**.
+- When upgrading SDK/Server, re-run contract tests against legacy JSON and generated queries.
+- Never use a single-node Couchbase container as proof of multi-node failover/quorum durability.
 
-### 22.2. Chẩn đoán test flaky trước khi tăng timeout
+### 22.2. Diagnosing Flaky Tests Before Increasing Timeouts
 
-| Triệu chứng | Kiểm tra |
+| Symptom | What to Check |
 | --- | --- |
-| `@DataCouchbaseTest` load nhưng repository query lỗi | Có index và Query Service chưa? |
-| `findById` PASS, `findBy...` FAIL | SQL++ index/type mapping/consistency |
-| Query bị thiếu dữ liệu vừa save | `@ScanConsistency`/`REQUEST_PLUS` |
-| Một test PASS riêng, FAIL khi chạy chung | ID/customer collision hoặc cleanup |
-| Test class thứ hai lỗi sau class đầu | Spring context cache vs container đã stop |
-| CAS test không fail | Hai snapshots độc lập? `@Version` đúng chưa? |
-| Count sai | Query đếm lẫn dữ liệu ngoài namespace |
-| Sorting khác nhau | Thiếu ORDER BY hoặc tie-breaker |
-| `@Query` trả entity không có ID/CAS | Thiếu `selectEntity` hoặc metadata projection |
-| Query named params lỗi | `@Param`/placeholder không khớp hoặc trộn kiểu |
-| `@Query` khác derived query | Field name, type filter, keyspace, scan consistency |
-| Raw SDK thấy document nhưng repository không | `_class`/type alias hoặc `@Scope/@Collection` |
+| `@DataCouchbaseTest` loads, repository query fails | Are indexes and Query Service ready? |
+| `findById` PASSES, `findBy...` FAILS | SQL++ index / type mapping / consistency |
+| Query misses newly saved data | `@ScanConsistency`/`REQUEST_PLUS` |
+| Passes alone, FAILS in suite | ID/customer collision or missing cleanup |
+| Second test class fails after first | Spring context cache vs stopped container |
+| CAS test does not fail | Two independent snapshots? `@Version` configured? |
+| Wrong count | Query counting documents outside namespace |
+| Sorting varies | Missing `ORDER BY` or tie-breaker |
+| `@Query` returns entity without ID/CAS | Missing `selectEntity` or metadata projection |
+| Named-param query errors | Mismatched `@Param`/placeholder or mixed styles |
+| `@Query` differs from derived query | Field name, type filter, keyspace, scan consistency |
+| Raw SDK sees document, repository misses it | `_class`/type alias or `@Scope/@Collection` |
 
-## 23. Bài thực hành tổng hợp: ProductRepository trong catalog
+## 23. Comprehensive Practice Exercise: ProductRepository in Catalog
 
-**Bối cảnh:** dự án lưu Product trong `shop_it.catalog.products`.
+**Context:** a project stores Products in `shop_it.catalog.products`.
 
 ~~~json
 {
-  "display_name": "Cà phê hạt 250 g",
+  "display_name": "Coffee Beans 250 g",
   "category": "COFFEE",
   "price_vnd": 150000,
   "active": true,
@@ -1385,22 +1385,22 @@ Entity:
 - `@Id String id`, `@Version Long cas`.
 - `@Field("display_name") String displayName`.
 - `@Field String category`, `@Field("price_vnd") long priceVnd`, `@Field boolean active`.
-- Timestamp được lưu/ánh xạ theo policy của ứng dụng.
+- Timestamps stored/mapped per application policy.
 
-### 23.1. Yêu cầu
+### 23.1. Requirements
 
-1. Khởi tạo CouchbaseContainer với `shop_it`, KV/Query/Index Services.
-2. Tạo `catalog.products` và secondary index phù hợp với `category, active, price_vnd`.
-3. Viết CRUD integration test, đối chiếu `display_name` bằng SDK raw JSON.
-4. Định nghĩa derived query `findByCategoryAndActiveOrderByPriceVndAsc`, seed dataset riêng và assert thứ tự.
-5. Viết `@Query` dùng `selectEntity/filter` cùng parameter binding để lọc `price_vnd >= $1`.
-6. Chọn `@ScanConsistency(REQUEST_PLUS)` hoặc một chiến lược tương đương cho read-after-write.
-7. Test Product không tồn tại, duplicate key, giá bằng zero và JSON `price_vnd:null`.
-8. Test hai writers update cùng Product dựa trên CAS cũ.
-9. Thử pagination với hai Product cùng giá và thiết kế tie-breaker.
-10. Cleanup chỉ các keys của test; không `deleteAll`.
+1. Start `CouchbaseContainer` with `shop_it` and KV/Query/Index Services.
+2. Create `catalog.products` and a secondary index covering `category, active, price_vnd`.
+3. Write CRUD integration tests, verifying `display_name` with SDK raw JSON.
+4. Define derived query `findByCategoryAndActiveOrderByPriceVndAsc`, seed an isolated dataset, and assert ordering.
+5. Write a `@Query` using `selectEntity/filter` and parameter binding to filter `price_vnd >= $1`.
+6. Choose `@ScanConsistency(REQUEST_PLUS)` or an equivalent strategy for read-after-write.
+7. Test non-existent Product, duplicate key, zero price, and JSON `price_vnd:null`.
+8. Test two writers updating the same Product from a stale CAS.
+9. Test pagination with two Products sharing the same price and design a tie-breaker.
+10. Clean up only test-owned keys; never call `deleteAll`.
 
-### 23.2. Bộ dữ liệu tham khảo
+### 23.2. Reference Dataset
 
 | Logical ID | category | active | price_vnd | created_at |
 | --- | --- | :---: | ---: | --- |
@@ -1409,14 +1409,14 @@ Entity:
 | `coffee-c` | COFFEE | false | 250000 | 10:00 |
 | `tea-d` | TEA | true | 100000 | 11:00 |
 
-Expected result:
+Expected results:
 
-- Derived query `COFFEE + true`: `coffee-a` rồi `coffee-b`.
-- Custom query `COFFEE + true + price>=180000`: chỉ `coffee-b`.
-- `TEA + true`: một Product; `COFFEE + false`: `coffee-c`.
-- Khi update Product `coffee-a` từ hai snapshots cũ, writer thứ hai phải conflict và không ghi đè writer trước.
+- Derived query `COFFEE + true`: `coffee-a` then `coffee-b`.
+- Custom query `COFFEE + true + price>=180000`: only `coffee-b`.
+- `TEA + true`: one Product; `COFFEE + false`: `coffee-c`.
+- When updating Product `coffee-a` from two stale snapshots, the second writer must conflict without overwriting the first writer.
 
-### 23.3. Skeleton repository gợi ý
+### 23.3. Suggested Repository Skeleton
 
 ~~~java
 public interface ProductRepository
@@ -1435,67 +1435,64 @@ public interface ProductRepository
 }
 ~~~
 
-Lưu ý khi so `findAvailableAbovePrice` với derived query: cả hai dùng **same category/active params**, test phải seed đúng type hint/field names. Nếu query bị lỗi cú pháp, đừng đổi assertion thành “trả list rỗng” để cho qua.
+Note when comparing `findAvailableAbovePrice` with the derived query: both share the **same category/active params**, and tests must seed matching type hints and field names. If a query has syntax errors, never weaken assertions to “returns empty list” to pass.
 
-### 23.4. Tự kiểm tra
+### 23.4. Self-Check Questions
 
-1. **Vì sao CRUD theo key có thể PASS khi derived query FAIL?** Vì KV không cần secondary index như SQL++.
-2. **Test Mockito repository có chứng minh `@Query` chạy đúng không?** Không.
-3. **`@Field("display_name")` cần kiểm tra bằng gì ngoài round-trip?** SDK raw JSON.
-4. **`@Version` dùng metadata nào?** CAS, không phải JSON schema version.
-5. **`#{#n1ql.selectEntity}` giúp gì?** Chọn đủ fields/metadata để dựng entity.
-6. **`#{#n1ql.filter}` nhằm mục đích gì?** Giới hạn entity type theo mapping.
-7. **Có thể trộn `$1` và `$name` trong một `@Query` không?** Không.
-8. **`@Param` giúp gì trong named query?** Gắn parameter name một cách tường minh.
-9. **`@ScanConsistency(REQUEST_PLUS)` có thay index creation không?** Không.
-10. **Query không có ORDER BY có bảo đảm thứ tự không?** Không.
-11. **Pagination có timestamp/price trùng cần gì?** Tie-breaker ổn định.
-12. **Vì sao cần namespace cả customer ID nếu query đếm theo customer?** Tránh lẫn dữ liệu test khác.
-13. **`deleteAll` có phù hợp cleanup shared collection không?** Không.
-14. **Reactive publisher không được subscribe có ghi data không?** Không nên giả định.
-15. **TTL có được tua nhanh bằng `Clock.fixed` không?** Không.
-16. **Kết quả query đúng có chứng minh index hiệu quả không?** Không; cần `EXPLAIN`/performance test.
+1. **Why can key-based CRUD pass while derived queries fail?** Because KV does not need secondary indexes like SQL++.
+2. **Do Mockito repository tests prove `@Query` executes properly?** No.
+3. **What else besides round-trip should verify `@Field("display_name")`?** SDK raw JSON.
+4. **Which metadata does `@Version` bind to?** CAS, not a JSON schema version.
+5. **What does `#{#n1ql.selectEntity}` provide?** Selects all fields/metadata needed to materialize the entity.
+6. **What is the purpose of `#{#n1ql.filter}`?** Restricts results by mapped entity type.
+7. **Can `$1` and `$name` be mixed in one `@Query`?** No.
+8. **How does `@Param` help in named queries?** Binds parameter names explicitly.
+9. **Does `@ScanConsistency(REQUEST_PLUS)` replace index creation?** No.
+10. **Do queries without `ORDER BY` guarantee ordering?** No.
+11. **What does pagination with tied timestamps/prices require?** A stable tie-breaker.
+12. **Why namespace customer IDs too when queries filter/count by customer?** To prevent cross-test data bleed.
+13. **Is `deleteAll` appropriate for cleaning up shared collections?** No.
+14. **Does an unsubscribed reactive publisher write data?** Never assume so.
+15. **Can TTL be fast-forwarded with `Clock.fixed`?** No.
+16. **Do correct query results prove the index is optimal?** No; `EXPLAIN` and performance tests are needed.
 
-## 24. Checklist trước khi đánh dấu “CRUD và @Query đã được kiểm thử”
+## 24. Checklist Before Marking “CRUD and @Query Tested”
 
-- [ ] Dùng Couchbase Server test thực (Testcontainers hoặc test cluster cô lập).
-- [ ] Cấu hình đúng bucket, scope và collection được entity chỉ định.
-- [ ] Query/Index Services được bật và secondary index tồn tại, ONLINE.
-- [ ] CRUD `save/findById/existsById/deleteById` chạy qua repository thật.
-- [ ] Create test đối chiếu JSON body bằng SDK thay vì chỉ repository round-trip.
-- [ ] `@Id`, `@Field`, `@Version`/CAS được xác minh trên document thật.
-- [ ] Update test đọc lại sau save, CAS conflict test dùng hai snapshots độc lập.
-- [ ] Delete test chứng minh xóa đúng key và không xóa document khác.
-- [ ] Derived query test xác minh filter, sort, empty result và mapping snake_case.
-- [ ] `@Query` test dùng `selectEntity` và `filter` khi trả full entity.
-- [ ] Positional `$1/$2` và named `@Param` được test riêng; không trộn kiểu.
-- [ ] Không nối input không tin cậy thành SQL++; dùng parameter binding.
-- [ ] SQL++ read-after-write có consistency phù hợp, không sửa flaky bằng sleep cứng.
-- [ ] Test index definition/`EXPLAIN` nếu access path là yêu cầu.
-- [ ] Data fixture có logical IDs rõ, physical keys/customer namespaced.
-- [ ] SQL++ query không đếm dữ liệu ngoài namespace.
-- [ ] Dữ liệu MISSING, NULL, 0, sai kiểu và legacy được test theo reader policy.
-- [ ] Pagination có sort/tie-breaker ổn định, count query không lẫn fixture khác.
-- [ ] Reactive test và cleanup subscribe bằng StepVerifier.
-- [ ] Cleanup chỉ các keys thuộc quyền sở hữu, kể cả khi assertion thất bại.
-- [ ] CI có Docker/resources/timeouts đủ và báo rõ integration test chưa chạy.
-- [ ] Không coi mock, one-node failover hoặc test context load là bằng chứng persistence đầy đủ.
+- [ ] Run against a real test Couchbase Server (Testcontainers or isolated test cluster).
+- [ ] Configure the exact bucket, scope, and collection declared on the entity.
+- [ ] Enable Query/Index Services and ensure secondary indexes exist and are ONLINE.
+- [ ] Run CRUD `save/findById/existsById/deleteById` through the real repository.
+- [ ] Cross-check JSON bodies on creation via the SDK rather than relying only on repository round-trips.
+- [ ] Verify `@Id`, `@Field`, and `@Version`/CAS on real documents.
+- [ ] Re-read after save in update tests, and use two independent snapshots for CAS conflict tests.
+- [ ] Prove delete tests remove only the target key and leave other documents intact.
+- [ ] Verify filters, sorting, empty results, and `snake_case` mapping in derived queries.
+- [ ] Use `selectEntity` and `filter` in `@Query` when returning full entities.
+- [ ] Test positional `$1/$2` and named `@Param` separately without mixing styles.
+- [ ] Never concatenate untrusted input into SQL++; use parameter binding.
+- [ ] Use appropriate consistency for SQL++ read-after-write rather than fixing flakiness with fixed sleeps.
+- [ ] Verify index definitions/`EXPLAIN` when access paths are a requirement.
+- [ ] Keep data fixtures explicit with logical IDs and namespaced physical keys/customer IDs.
+- [ ] Ensure SQL++ queries never count records outside their namespace.
+- [ ] Test MISSING, NULL, 0, wrong types, and legacy payloads per reader policy.
+- [ ] Verify deterministic sorting/tie-breakers in pagination and isolated count queries.
+- [ ] Subscribe to both reactive tests and cleanup using `StepVerifier`.
+- [ ] Clean up only owned keys, even when assertions fail.
+- [ ] Ensure CI provides Docker/resources/timeouts and clearly flags skipped integration tests.
+- [ ] Never treat mocks, single-node “failover”, or context-loads tests as full persistence proof.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): CRUD, derived queries, `@Query`, SpEL macros, `@ScanConsistency`, pagination và projection.
-- [Spring Data Couchbase — @Query API](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/repository/Query.html): inline SQL++ và các biến SpEL hỗ trợ.
-- [Spring Data Couchbase — @ScanConsistency API](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/repository/ScanConsistency.html): `QueryScanConsistency` cho repository method.
-- [Spring Data Couchbase — Entity Mapping](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): `@Document`, `@Id`, `@Field`, `@Version` và converter.
-- [Spring Boot — Data Couchbase Tests](https://docs.spring.io/spring-boot/reference/testing/spring-boot-applications.html): `@DataCouchbaseTest` và phạm vi test slice.
-- [Spring Boot — Testcontainers](https://docs.spring.io/spring-boot/reference/testing/testcontainers.html): `@ServiceConnection` và connection details.
+- [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): CRUD, derived queries, `@Query`, SpEL macros, `@ScanConsistency`, pagination, and projections.
+- [Spring Data Couchbase — @Query API](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/repository/Query.html): inline SQL++ and supported SpEL variables.
+- [Spring Data Couchbase — @ScanConsistency API](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/repository/ScanConsistency.html): `QueryScanConsistency` for repository methods.
+- [Spring Data Couchbase — Entity Mapping](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): `@Document`, `@Id`, `@Field`, `@Version`, and converters.
+- [Spring Boot — Data Couchbase Tests](https://docs.spring.io/spring-boot/reference/testing/spring-boot-applications.html): `@DataCouchbaseTest` and test slice scope.
+- [Spring Boot — Testcontainers](https://docs.spring.io/spring-boot/reference/testing/testcontainers.html): `@ServiceConnection` and connection details.
 - [Testcontainers Java — Couchbase Module](https://java.testcontainers.org/modules/databases/couchbase/): `CouchbaseContainer`, `BucketDefinition`, services.
-- [Testcontainers Java — JUnit 5](https://java.testcontainers.org/test_framework_integration/junit_5/): `@Testcontainers` và `@Container` lifecycle.
-- [Couchbase Java SDK — KV Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): insert/upsert/replace/get/remove/CAS.
+- [Testcontainers Java — JUnit 5](https://java.testcontainers.org/test_framework_integration/junit_5/): `@Testcontainers` and `@Container` lifecycle.
+- [Couchbase Java SDK — KV Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): `insert`/`upsert`/`replace`/`get`/`remove`/CAS.
 - [Couchbase Java SDK — SQL++ Queries](https://docs.couchbase.com/java-sdk/current/howtos/sqlpp-queries-with-sdk.html): parameters, query consistency, `REQUEST_PLUS`.
-- [Couchbase Java SDK — Provisioning Cluster Resources](https://docs.couchbase.com/java-sdk/current/howtos/provisioning-cluster-resources.html): scope/collection/index provisioning và `watchIndexes`.
-- [Couchbase Server — SQL++ CREATE INDEX](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/createindex.html): composite index và query planner.
-- [Project Reactor — StepVerifier](https://projectreactor.io/docs/test/release/reference/): kiểm thử publisher reactive.
-
-
-
+- [Couchbase Java SDK — Provisioning Cluster Resources](https://docs.couchbase.com/java-sdk/current/howtos/provisioning-cluster-resources.html): scope/collection/index provisioning and `watchIndexes`.
+- [Couchbase Server — SQL++ CREATE INDEX](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/createindex.html): composite indexes and query planner.
+- [Project Reactor — StepVerifier](https://projectreactor.io/docs/test/release/reference/): testing reactive publishers.

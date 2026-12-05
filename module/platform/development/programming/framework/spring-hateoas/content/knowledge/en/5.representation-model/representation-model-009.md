@@ -1,35 +1,35 @@
-# Mở rộng representation
+# Extending representations
 
-## Mục tiêu
+## Objectives
 
-Spring HATEOAS cung cấp lớp cơ sở RepresentationModel để ứng dụng xây dựng representation riêng có thể mang các liên kết hypermedia. Khi API cần nhiều hơn một DTO được bọc cùng links, bạn có thể tạo kiểu model chuyên biệt kế thừa RepresentationModel, định nghĩa các thuộc tính của response và bổ sung liên kết theo trạng thái tài nguyên. Với các trường hợp đơn giản hơn, EntityModel vẫn là lựa chọn gọn để bọc DTO hiện có.
+Spring HATEOAS provides the RepresentationModel base class for applications to build custom representations capable of carrying hypermedia links. When an API needs more than a wrapped DTO with links, you can create a specialized model type extending RepresentationModel, define the response attributes, and add links according to resource state. For simpler cases, EntityModel remains a concise option for wrapping an existing DTO.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt RepresentationModel, EntityModel và CollectionModel.
-- Tạo custom representation model kế thừa RepresentationModel<T>.
-- Chuyển domain object thành custom model bằng RepresentationModelAssembler.
-- Tùy chỉnh item relation và collection relation trong HAL.
-- Kiểm thử cấu trúc dữ liệu, embedded relation và links của representation.
+- Distinguish RepresentationModel, EntityModel, and CollectionModel.
+- Create a custom representation model extending RepresentationModel<T>.
+- Convert domain objects into custom models using RepresentationModelAssembler.
+- Customize item relations and collection relations in HAL.
+- Test data structure, embedded relations, and links of a representation.
 
-## Hai cách đưa dữ liệu vào hypermedia model
+## Two ways to put data into a hypermedia model
 
-Spring HATEOAS tách nội dung tài nguyên khỏi các liên kết điều hướng. Có hai cách thường dùng để tạo representation:
+Spring HATEOAS separates resource content from navigation links. There are two common ways to create a representation:
 
-| Cách | Khi phù hợp |
+| Approach | When appropriate |
 |---|---|
-| Bọc DTO bằng EntityModel<T> | DTO đã có cấu trúc dữ liệu phù hợp; chỉ cần thêm links cho tài nguyên. |
-| Tạo lớp riêng kế thừa RepresentationModel<T> | API cần định nghĩa một kiểu representation cụ thể, kết hợp dữ liệu, trường tổng hợp và links trong cùng một model. |
+| Wrap a DTO with EntityModel<T> | The DTO already has the right data structure; you only need to add links for the resource. |
+| Create a custom class extending RepresentationModel<T> | The API needs to define a concrete representation type combining data, computed fields, and links in a single model. |
 
-EntityModel không buộc DTO phải kế thừa lớp của Spring HATEOAS. Điều này hữu ích khi DTO được dùng ở nhiều nơi, hoặc khi muốn giữ mô hình dữ liệu ứng dụng độc lập với thư viện hypermedia. Custom model kế thừa RepresentationModel phù hợp khi cấu trúc response là một phần rõ ràng của hợp đồng API và cần được tái sử dụng nhất quán.
+EntityModel does not require DTOs to extend a Spring HATEOAS class. This is useful when DTOs are used in multiple places, or when you want to keep the application's data model independent of the hypermedia library. A custom model extending RepresentationModel is appropriate when the response structure is an explicit part of the API contract and needs consistent reuse.
 
-RepresentationModel lưu các Link và cung cấp API để thêm, truy vấn hoặc kiểm tra links. Lớp này không tự chứa quy tắc nghiệp vụ, không truy cập repository và không thay thế controller. Các thuộc tính nghiệp vụ của custom model vẫn do ứng dụng định nghĩa.
+RepresentationModel stores Link instances and provides an API to add, query, or inspect links. This class does not contain business rules, does not access repositories, and does not replace controllers. Business properties on a custom model are still defined by the application.
 
-## Tạo custom model kế thừa RepresentationModel
+## Creating a custom model extending RepresentationModel
 
-Một lớp representation thường kế thừa RepresentationModel với chính kiểu lớp đó làm tham số generic. Mẫu self type này giúp API fluent của lớp cơ sở trả về đúng kiểu model con khi thêm links.
+A representation class typically extends RepresentationModel with that same class type as its generic parameter. This self-type pattern allows fluent methods on the base class to return the concrete subclass type when adding links.
 
-Ví dụ, response đơn hàng cần các trường định danh, trạng thái, tổng tiền và links:
+For example, an order response needs identifier, status, total amount, and links:
 
 ~~~java
 import java.math.BigDecimal;
@@ -65,19 +65,19 @@ public class OrderModel extends RepresentationModel<OrderModel> {
 }
 ~~~
 
-Lớp này có ba phần:
+This class has three parts:
 
-1. Các thuộc tính dữ liệu mô tả đơn hàng.
-2. RepresentationModel<OrderModel> cung cấp nơi gắn links.
-3. @Relation định nghĩa quan hệ của item và collection khi serializer hypermedia sử dụng model này.
+1. Data properties describing the order.
+2. RepresentationModel<OrderModel> providing a place to attach links.
+3. @Relation defining the item and collection relations when a hypermedia serializer uses this model.
 
-Các trường dữ liệu được khai báo final để model không bị thay đổi sau khi tạo. Links được bổ sung khi assembler xây representation. Nếu dự án dùng Jackson với chính sách visibility hoặc constructor riêng, hãy bảo đảm các thuộc tính có thể được serialize theo cấu hình JSON của ứng dụng.
+Data fields are declared final so the model cannot be mutated after creation. Links are added when the assembler builds the representation. If the project uses Jackson with custom visibility policies or constructors, make sure the properties can be serialized under the application's JSON configuration.
 
-Không nên cho entity JPA kế thừa RepresentationModel chỉ để thêm links. Entity thuộc mô hình persistence, còn custom model thuộc hợp đồng HTTP. Giữ hai lớp riêng giúp thay đổi schema lưu trữ không tự động làm thay đổi response và tránh đưa các quan hệ lazy hoặc thuộc tính nội bộ ra ngoài API.
+Do not make a JPA entity extend RepresentationModel just to add links. Entities belong to the persistence model, whereas custom models belong to the HTTP contract. Keeping the two classes separate prevents storage schema changes from automatically altering API responses and avoids exposing lazy relationships or internal fields over the API.
 
-## Chuyển domain object thành representation
+## Converting domain objects into representations
 
-RepresentationModelAssembler gom logic chuyển đổi và tạo links vào một nơi. Controller chỉ cần gọi service lấy dữ liệu và yêu cầu assembler tạo model.
+RepresentationModelAssembler consolidates conversion and link-building logic in one place. Controllers simply call services to retrieve data and ask the assembler to build the model.
 
 ~~~java
 import org.springframework.hateoas.IanaLinkRelations;
@@ -114,11 +114,11 @@ class OrderModelAssembler
 }
 ~~~
 
-Assembler thực hiện ba việc: tạo phần dữ liệu, gắn link self và collection, sau đó thêm link cancel khi trạng thái cho phép. Các URI được tạo từ mapping của controller thông qua linkTo và methodOn; không cần ghép chuỗi URL bằng tay.
+The assembler performs three tasks: creating the data portion, attaching self and collection links, and then adding the cancel link when state allows. URIs are built from controller mappings via linkTo and methodOn; there is no manual URL string concatenation.
 
-Nếu nhiều endpoint cần cùng một biểu diễn, dùng chung assembler giúp link relation và cách chuyển dữ liệu nhất quán. Nếu một endpoint cần thêm thông tin theo ngữ cảnh, có thể tách phương thức tạo model hoặc dùng một assembler chuyên biệt; tránh nhồi mọi biến thể response vào một assembler lớn với nhiều nhánh khó kiểm soát.
+If multiple endpoints need the same representation, sharing an assembler keeps link relations and data conversion consistent. If an endpoint needs additional contextual information, split out a model creation method or use a specialized assembler; avoid cramming every response variant into a single large assembler with hard-to-maintain branches.
 
-Controller có thể trả custom model trực tiếp:
+A controller can return the custom model directly:
 
 ~~~java
 import java.util.Collection;
@@ -160,18 +160,18 @@ class OrderController {
 }
 ~~~
 
-Phương thức toCollectionModel mặc định chuyển từng phần tử bằng toModel; controller có thể bổ sung link cấp collection sau khi tạo collection model. Với danh sách phân trang, cân nhắc PagedModel và các link điều hướng trang thay vì tự thêm query parameter vào URL.
+The default toCollectionModel method converts each element using toModel; the controller can add collection-level links after building the collection model. For paginated lists, consider PagedModel and page navigation links instead of appending query parameters to URLs manually.
 
-## Tùy chỉnh quan hệ trong HAL
+## Customizing relations in HAL
 
-Khi serializer HAL chuyển một collection model thành JSON, nó cần biết tên relation dùng cho các phần tử nhúng. Annotation @Relation cho phép custom model công bố tên item relation và collection relation.
+When the HAL serializer converts a collection model into JSON, it needs to know the relation name used for embedded items. The @Relation annotation lets a custom model advertise its item relation and collection relation names.
 
-Với OrderModel ở trên:
+With OrderModel above:
 
-- itemRelation = "order" là tên relation của một phần tử đơn hàng.
-- collectionRelation = "orders" là tên relation của collection đơn hàng.
+- itemRelation = "order" is the relation name for a single order item.
+- collectionRelation = "orders" is the relation name for the order collection.
 
-Một collection response có thể có dạng:
+A collection response might look like:
 
 ~~~json
 {
@@ -194,13 +194,13 @@ Một collection response có thể có dạng:
 }
 ~~~
 
-Tên relation là một phần của hợp đồng hypermedia. Nếu client đang tìm _embedded.orders, đổi collectionRelation thành purchases sẽ ảnh hưởng client dù đường dẫn endpoint không đổi. Hãy chọn tên có ý nghĩa, ổn định và kiểm thử chúng như kiểm thử các trường dữ liệu khác.
+Relation names are part of the hypermedia contract. If clients look up _embedded.orders, changing collectionRelation to purchases impacts clients even if the endpoint path stays the same. Choose meaningful, stable names and test them just like other data fields.
 
-Annotation @Relation có thể đặt trên custom model. Với DTO được bọc trong EntityModel hoặc collection model dùng loại phần tử khác, hãy kiểm tra cách relation được xác định theo cấu hình hypermedia và loại model thực tế; đừng giả định tên Java class luôn tạo ra relation đúng ý muốn.
+The @Relation annotation can be placed on custom models. For DTOs wrapped in EntityModel or collection models using other element types, verify how the relation is resolved under your hypermedia configuration and actual model type; do not assume a Java class name always produces the intended relation.
 
-## Kết hợp custom model và EntityModel
+## Combining custom models and EntityModel
 
-Không cần tạo custom subclass cho mọi response. Nếu API đã có DTO rõ ràng và chỉ cần links, dùng EntityModel:
+There is no need to create a custom subclass for every response. If the API already has a clear DTO and only needs links, use EntityModel:
 
 ~~~java
 OrderResponse response = OrderResponse.from(order);
@@ -210,18 +210,18 @@ EntityModel<OrderResponse> model = EntityModel.of(response)
                 .findById(order.getId())).withSelfRel());
 ~~~
 
-Nếu response có cấu trúc riêng, nhiều trường tổng hợp hoặc được dùng như một kiểu công khai ổn định trong nhiều endpoint, custom OrderModel giúp mô tả rõ cấu trúc đó. Có thể dùng CollectionModel<OrderModel> cho collection, hoặc PagedModel<OrderModel> cho dữ liệu phân trang.
+If a response has a custom structure, multiple computed fields, or serves as a stable public type across multiple endpoints, a custom OrderModel helps describe that structure explicitly. You can use CollectionModel<OrderModel> for collections, or PagedModel<OrderModel> for paginated data.
 
-Một nguyên tắc hữu ích là giữ model ở mức cần thiết cho hợp đồng API:
+A useful principle is keeping models at the level required by the API contract:
 
-- Dùng DTO để mô tả dữ liệu ứng dụng.
-- Dùng EntityModel khi chỉ cần bọc DTO và links.
-- Dùng custom RepresentationModel khi cần một kiểu representation riêng có links.
-- Dùng CollectionModel hoặc PagedModel để biểu diễn tập tài nguyên và điều hướng collection.
+- Use DTOs to describe application data.
+- Use EntityModel when you only need to wrap a DTO and links.
+- Use a custom RepresentationModel when you need a dedicated representation type with links.
+- Use CollectionModel or PagedModel to represent resource collections and collection navigation.
 
-## Mở rộng model dùng chung
+## Extending shared base models
 
-Nếu nhiều representation có cùng metadata, chẳng hạn thời điểm tạo hoặc phiên bản tài nguyên, có thể tạo một lớp cơ sở riêng của ứng dụng. Hãy dùng generic self type để giữ kiểu con khi kế thừa:
+If multiple representations share the same metadata, such as creation timestamps or resource versions, you can create an application-specific base class. Use a generic self type to preserve the subtype across inheritance:
 
 ~~~java
 import java.time.Instant;
@@ -249,7 +249,7 @@ abstract class AuditedModel<T extends AuditedModel<T>>
 }
 ~~~
 
-Một model cụ thể có thể kế thừa lớp này:
+A concrete model can extend this class:
 
 ~~~java
 import java.math.BigDecimal;
@@ -281,11 +281,11 @@ public class AuditedOrderModel extends AuditedModel<AuditedOrderModel> {
 }
 ~~~
 
-Chỉ nên tạo lớp cơ sở khi các representation thật sự chia sẻ cùng khái niệm và hợp đồng. Nếu chỉ có vài trường giống nhau nhưng ý nghĩa hoặc vòng đời khác nhau, composition hoặc các DTO riêng thường dễ hiểu hơn. Tránh biến lớp cơ sở thành nơi chứa mọi tiện ích, link hoặc logic nghiệp vụ của API.
+Only create a base class when representations truly share the same concept and contract. If they only share a few fields with different semantics or lifecycles, composition or separate DTOs are usually easier to understand. Avoid turning the base class into a dumping ground for every API utility, link, or business logic.
 
-## Kiểm thử custom representation
+## Testing custom representations
 
-Kiểm thử controller nên xác minh dữ liệu và links được serialize đúng định dạng. Ví dụ với MockMvc và HAL JSON:
+Controller tests should verify that data and links are serialized in the expected format. Example with MockMvc and HAL JSON:
 
 ~~~java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -305,7 +305,7 @@ mockMvc.perform(get("/api/orders/{id}", orderId)
         .andExpect(jsonPath("$._links.cancel.href").exists());
 ~~~
 
-Kiểm thử collection relation riêng:
+Test the collection relation separately:
 
 ~~~java
 mockMvc.perform(get("/api/orders")
@@ -315,25 +315,25 @@ mockMvc.perform(get("/api/orders")
         .andExpect(jsonPath("$._links.self.href").exists());
 ~~~
 
-Nếu relation trong HAL đổi ngoài ý muốn, test _embedded.orders sẽ phát hiện thay đổi hợp đồng. Bổ sung trường hợp đơn hàng không thể hủy để bảo đảm link cancel không xuất hiện. Với collection lớn hoặc phân trang, kiểm tra cả các link first, prev, self, next và last theo trang đang trả.
+If a HAL relation changes unexpectedly, the _embedded.orders test will catch the contract change. Add a test case for non-cancellable orders to verify the cancel link does not appear. For large or paginated collections, also test the first, prev, self, next, and last links against the returned page.
 
-## Những lỗi thường gặp
+## Common mistakes
 
-- **Cho entity JPA kế thừa RepresentationModel:** điều này trộn mô hình persistence với hợp đồng HTTP và có thể làm lộ dữ liệu không mong muốn. Tạo DTO hoặc custom representation riêng.
-- **Dùng custom subclass cho mọi DTO:** lớp mới làm tăng cấu trúc phải duy trì. EntityModel phù hợp khi chỉ cần bọc dữ liệu và links.
-- **Quên generic self type:** dùng RepresentationModel<OrderModel> để API fluent của lớp cơ sở giữ kiểu model con.
-- **Đặt logic nghiệp vụ trong model hoặc assembler:** model mô tả dữ liệu và links; assembler chuyển đổi và tạo links; service/domain quyết định nghiệp vụ.
-- **Không kiểm thử relation HAL:** tên collection relation có thể thay đổi cấu trúc _embedded mà client đang sử dụng.
-- **Tự tạo thuộc tính links trong DTO:** để Spring HATEOAS quản lý Link và hypermedia serialization, tránh duy trì một cấu trúc links song song.
-- **Tạo lớp cơ sở quá rộng:** chỉ chia sẻ abstraction khi các representation thực sự có cùng ngữ nghĩa và vòng đời.
+- **Making a JPA entity extend RepresentationModel:** this mixes the persistence model with the HTTP contract and can expose unintended data. Create a separate DTO or custom representation.
+- **Using a custom subclass for every DTO:** extra classes increase structures to maintain. EntityModel fits when you only need to wrap data and links.
+- **Forgetting the generic self type:** use RepresentationModel<OrderModel> so the base class's fluent API preserves the concrete model type.
+- **Putting business logic in the model or assembler:** models describe data and links; assemblers convert and build links; services/domain decide business rules.
+- **Not testing HAL relations:** collection relation names can change the _embedded structure clients rely on.
+- **Creating a custom links property in DTOs:** let Spring HATEOAS manage Link instances and hypermedia serialization rather than maintaining a parallel links structure.
+- **Making base classes overly broad:** only share an abstraction when representations genuinely share semantics and lifecycle.
 
-## Quy trình mở rộng representation
+## Workflow for extending representations
 
-1. Xác định DTO hiện tại đã đủ hay cần một kiểu representation riêng.
-2. Nếu cần kiểu riêng, tạo lớp kế thừa RepresentationModel với generic self type và các thuộc tính response rõ ràng.
-3. Dùng @Relation khi cần kiểm soát item relation và collection relation trong HAL.
-4. Viết RepresentationModelAssembler để chuyển domain object thành model và tạo links từ controller mapping.
-5. Trả custom model hoặc CollectionModel/PagedModel từ controller; để Spring HATEOAS xử lý hypermedia serialization.
-6. Kiểm thử dữ liệu, media type, link relation và tên embedded collection như các phần của hợp đồng API.
+1. Decide whether an existing DTO is sufficient or a dedicated representation type is needed.
+2. If a dedicated type is needed, create a class extending RepresentationModel with a generic self type and explicit response properties.
+3. Use @Relation when you need control over item relations and collection relations in HAL.
+4. Write a RepresentationModelAssembler to convert domain objects into models and build links from controller mappings.
+5. Return the custom model or CollectionModel/PagedModel from the controller; let Spring HATEOAS handle hypermedia serialization.
+6. Test data, media types, link relations, and embedded collection names as parts of the API contract.
 
-Mở rộng representation đúng cách giúp API có cấu trúc response rõ ràng, tái sử dụng được và gắn links nhất quán với trạng thái tài nguyên. Spring HATEOAS cung cấp lớp cơ sở và assembler để phần dữ liệu của ứng dụng cùng tồn tại với hypermedia mà không buộc entity persistence phải mang trách nhiệm của hợp đồng HTTP.
+Extending representations properly gives the API a clear, reusable response structure with links consistent with resource state. Spring HATEOAS provides the base class and assembler so application data can coexist with hypermedia without forcing persistence entities to carry HTTP contract responsibilities.

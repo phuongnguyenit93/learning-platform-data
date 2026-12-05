@@ -1,210 +1,210 @@
-# Tính số lượt gọi mô hình do rewrite và multi-query
+# Counting Model Invocations Caused by Rewrite and Multi-Query
 
-Trong Retrieval-Augmented Generation (RAG), query rewriting và multi-query expansion có thể cải thiện khả năng tìm tài liệu khi câu hỏi mơ hồ, thiếu ngữ cảnh hoặc dùng từ khác với tài liệu. Đổi lại, các bước này có thể gọi thêm chat model, tạo thêm embedding và phát sinh nhiều truy vấn tới vector store. Nếu chỉ nhìn số câu hỏi của người dùng hoặc số lần gọi model cuối cùng để trả lời, nhóm phát triển sẽ đánh giá thiếu chi phí thực tế của pipeline.
+In Retrieval-Augmented Generation (RAG), query rewriting and multi-query expansion can improve document retrieval when a question is ambiguous, lacks context, or uses different wording from the corpus. In return, these steps may invoke additional chat models, generate additional embeddings, and trigger multiple queries against the vector store. If the development team only looks at the number of user questions or the final model call that generates the answer, they will underestimate the true cost of the pipeline.
 
-Để ước lượng chính xác, cần phân biệt **lượt gọi ChatModel**, **lượt gọi EmbeddingModel**, **lượt truy vấn kho dữ liệu** và **số query variant được sinh ra**. Đây là các đơn vị khác nhau. Một lần gọi LLM có thể sinh ra nhiều query variant; mỗi variant có thể dẫn tới một truy vấn vector riêng; vector store có thể gọi embedding provider một lần cho mỗi query hoặc gom nhiều query theo khả năng adapter. Không thể lấy số variant làm số lượt gọi chat model.
+To estimate accurately, you must distinguish **ChatModel invocations**, **EmbeddingModel invocations**, **data store retrieval requests**, and **generated query variants**. These are different units. A single LLM call can produce multiple query variants; each variant can lead to a separate vector query; a vector store may call the embedding provider once per query or batch multiple queries depending on adapter capabilities. You cannot treat the number of variants as the number of chat model calls.
 
-Trong **SPRING_AI_RAG**, Spring AI cung cấp các abstraction như **QueryTransformer**, **RewriteQueryTransformer**, **CompressionQueryTransformer**, **MultiQueryExpander**, **DocumentRetriever**, **VectorStore** và **ChatClient** để xây dựng pipeline. Ứng dụng cần quyết định bước nào chạy, số biến thể cần tạo, có giữ query gốc hay không, cách batching, retry, cache và điều kiện bật/tắt theo từng loại câu hỏi. Bài này đưa ra cách đếm từng loại lời gọi, lập công thức chi phí, tính tác động latency và đo thực tế trong Spring AI.
+In **SPRING_AI_RAG**, Spring AI provides abstractions such as **QueryTransformer**, **RewriteQueryTransformer**, **CompressionQueryTransformer**, **MultiQueryExpander**, **DocumentRetriever**, **VectorStore**, and **ChatClient** to build pipelines. The application must decide which steps run, how many variants to generate, whether to retain the original query, how to handle batching, retries, caching, and conditional enable/disable rules by question type. This lesson presents how to count each type of call, formulate cost models, calculate latency impact, and measure actual usage in Spring AI.
 
-## 1. Phân biệt bốn con số thường bị nhầm
+## 1. Distinguishing Four Commonly Confused Numbers
 
-Khi một câu hỏi đi qua rewrite và multi-query, cần ghi nhận ít nhất bốn đại lượng:
+When a question passes through rewrite and multi-query, record at least four quantities:
 
-| Đại lượng | Ý nghĩa | Ví dụ |
+| Quantity | Meaning | Example |
 |---|---|---|
-| ChatModel invocation | Một lần ứng dụng yêu cầu chat model xử lý prompt | Một lần rewrite hoặc một lần expansion |
-| Query variant | Một câu truy vấn độc lập được tạo ra để tìm kiếm | Query gốc, query viết lại, ba biến thể |
-| Embedding request/item | Request gửi tới embedding provider và số văn bản được embed | Một request batch chứa bốn query |
-| Retrieval request | Một truy vấn thực tế gửi tới vector store hoặc search backend | Bốn query × hai nguồn = tối đa tám lượt truy vấn |
+| ChatModel invocation | A single application request asking a chat model to process a prompt | One rewrite or one expansion |
+| Query variant | An independent query string created for searching | Original query, rewritten query, three variants |
+| Embedding request/item | Request sent to the embedding provider and number of texts embedded | One batch request containing four queries |
+| Retrieval request | An actual query sent to a vector store or search backend | Four queries × two sources = up to eight queries |
 
-Một lần gọi ChatModel có thể trả về một danh sách gồm bốn query variant. Khi đó số query variant là bốn nhưng số ChatModel invocation để tạo chúng vẫn là một. Ngược lại, nếu ứng dụng gọi một model riêng cho từng sub-question, số invocation sẽ tăng theo số sub-question.
+A single ChatModel call can return a list of four query variants. In that case, the number of query variants is four, while the number of ChatModel invocations to produce them is still one. Conversely, if the application calls a model separately for each sub-question, invocations scale with the number of sub-questions.
 
-Tương tự, một lần gọi VectorStore không nhất thiết là một lần gọi EmbeddingModel. Adapter có thể tự embed query bên trong, dùng vector đã có, hoặc dùng API batch. Vì vậy, khi tính chi phí phải đo theo từng ranh giới provider và backend, không suy ra một con số từ con số khác.
+Similarly, one VectorStore call is not necessarily one EmbeddingModel call. The adapter may embed the query internally, reuse an existing vector, or use a batch API. Therefore, cost calculations must measure at each provider and backend boundary rather than inferring one number from another.
 
-## 2. Rewrite query thường phát sinh bao nhiêu lượt gọi?
+## 2. How Many Calls Does Query Rewrite Typically Generate?
 
-Rewrite query dùng một chat model để chuyển câu hỏi hiện tại thành một query phù hợp hơn với retrieval. Ví dụ:
+Query rewrite uses a chat model to turn the current question into a query better suited for retrieval. For example:
 
 ~~~text
 History:
-Người dùng đang hỏi về chính sách bảo hành pin của mẫu X.
+The user is asking about the battery warranty policy for model X.
 
 Original query:
-Còn trường hợp đã thay pin một lần thì sao?
+What about the case where the battery has already been replaced once?
 
 Rewritten query:
-Theo chính sách bảo hành pin của mẫu X, thiết bị đã thay pin một lần
-có còn đủ điều kiện bảo hành không?
+Under the battery warranty policy for model X, is a device whose battery has been replaced once
+still eligible for warranty?
 ~~~
 
-Với một lần rewrite thông thường:
+For a typical single rewrite:
 
-- Một input query được gửi tới một transformer.
-- Transformer gọi ChatModel một lần để tạo query mới.
-- Kết quả thường là một query đã được viết lại.
-- Retriever sử dụng query mới để tìm kiếm.
+- One input query is sent to a transformer.
+- The transformer calls ChatModel once to generate a new query.
+- The result is usually a single rewritten query.
+- The retriever uses the new query to search.
 
-Do đó, rewrite một lần thường làm tăng **một ChatModel invocation** cho mỗi request đủ điều kiện chạy rewrite. Nếu transformer chỉ chạy khi phát hiện câu hỏi phụ thuộc history, câu hỏi độc lập có thể không phát sinh lượt gọi này.
+Thus, a single rewrite typically adds **one ChatModel invocation** for every request eligible for rewriting. If the transformer only runs when the question is detected as history-dependent, standalone questions may not incur this call.
 
-Một số pipeline có thể có nhiều bước model-backed như compression history, rewrite, translation hoặc intent classification. Nếu mỗi bước dùng một lần gọi ChatModel riêng, tổng số invocation là tổng số bước thực sự được thực thi. Không nên gộp chúng thành một lượt chỉ vì cùng phục vụ chuẩn bị query.
+Some pipelines include multiple model-backed steps such as history compression, rewrite, translation, or intent classification. If each step makes its own ChatModel call, total invocations equal the sum of steps actually executed. Do not lump them into a single call just because they all prepare the query.
 
-## 3. Multi-query expansion thường phát sinh bao nhiêu lượt gọi?
+## 3. How Many Calls Does Multi-Query Expansion Typically Generate?
 
-Multi-query expansion dùng LLM tạo nhiều cách diễn đạt hoặc các sub-query từ một câu hỏi. Mục tiêu là tăng recall khi một cách diễn đạt duy nhất không khớp với cách dùng từ trong tài liệu.
+Multi-query expansion uses an LLM to generate multiple phrasings or sub-queries from a single question. The goal is to raise recall when a single phrasing fails to match the wording in documents.
 
-Ví dụ, câu hỏi “Làm sao khôi phục tài khoản bị khóa?” có thể được mở rộng thành:
+For example, the question "How do I recover a locked account?" can be expanded into:
 
-1. Quy trình mở khóa tài khoản người dùng.
-2. Điều kiện xác minh danh tính khi tài khoản bị khóa.
-3. Các nguyên nhân khiến hệ thống khóa tài khoản.
-4. Cách gửi yêu cầu hỗ trợ để khôi phục quyền truy cập.
+1. Procedure for unlocking a user account.
+2. Identity verification requirements when an account is locked.
+3. Reasons why the system locks an account.
+4. How to submit a support request to restore access.
 
-Nếu **MultiQueryExpander** được cấu hình để sinh bốn biến thể trong một prompt và một response, thông thường chỉ có **một ChatModel invocation** để tạo cả bốn query. Số bốn là số biến thể, không phải bốn lượt gọi LLM.
+If **MultiQueryExpander** is configured to generate four variants in one prompt and one response, there is normally only **one ChatModel invocation** to create all four queries. Four is the number of variants, not four LLM calls.
 
-Sau đó, mỗi query variant có thể được gửi tới retriever. Nếu có bốn query và một vector store, pipeline có thể thực hiện bốn retrieval requests. Nếu truy vấn hai nguồn độc lập cho từng variant, có thể có tối đa tám retrieval requests. Đây là lượt gọi search backend, không phải lượt gọi ChatModel.
+Next, each query variant may be sent to the retriever. With four queries and one vector store, the pipeline may execute four retrieval requests. If querying two independent sources per variant, there can be up to eight retrieval requests. These are search backend calls, not ChatModel calls.
 
-Số biến thể thực tế phụ thuộc cấu hình expander, prompt, cách phân rã câu hỏi và việc có giữ query gốc hay không. Không nên giả định một giá trị mặc định cố định giữa các phiên bản Spring AI.
+The actual variant count depends on the expander configuration, prompt, question decomposition behavior, and whether the original query is kept. Do not assume a fixed default across Spring AI versions.
 
-## 4. Tính tổng ChatModel invocation cho một request
+## 4. Calculating Total ChatModel Invocations per Request
 
-Đặt:
+Let:
 
-- \(R\): số lần rewrite được thực thi.
-- \(M\): số lần multi-query expansion được thực thi.
-- \(D\): số lần query decomposition hoặc sub-question generation được thực thi.
-- \(C\): số lần compression/translation/classification có dùng ChatModel.
-- \(K\): số lần reranking hoặc document decision có dùng ChatModel.
-- \(G\): số lần gọi ChatModel để tạo câu trả lời.
-- \(A\): số lần gọi ChatModel cho các advisor hoặc bước phụ khác.
+- \(R\): number of rewrites executed.
+- \(M\): number of multi-query expansions executed.
+- \(D\): number of query decompositions or sub-question generations executed.
+- \(C\): number of compressions/translations/classifications using ChatModel.
+- \(K\): number of rerankings or document decisions using ChatModel.
+- \(G\): number of ChatModel calls to generate the answer.
+- \(A\): number of ChatModel calls for advisors or other auxiliary steps.
 
-Tổng số ChatModel invocation ở mức ứng dụng:
+Total logical ChatModel invocations at the application level:
 
 \[
 N_{chat} = R + M + D + C + K + G + A
 \]
 
-Đây là số lần gọi logic trước retry. Nếu một bước được bỏ qua theo điều kiện, biến tương ứng bằng 0. Nếu một bước được gọi hai lần để sửa output hoặc xử lý nhiều sub-question, phải tính cả hai.
+This is the logical call count before retries. If a step is conditionally skipped, its variable is 0. If a step is called twice to repair output or handle multiple sub-questions, count both.
 
-Với một pipeline chỉ có rewrite, multi-query và answer generation:
+For a pipeline with only rewrite, multi-query, and answer generation:
 
 \[
 N_{chat} = R + M + G
 \]
 
-Nếu cả rewrite và expansion đều chạy đúng một lần, sau đó tạo câu trả lời đúng một lần:
+If both rewrite and expansion run exactly once, followed by one answer generation:
 
 \[
 N_{chat} = 1 + 1 + 1 = 3
 \]
 
-Con số này là ba lần gọi ChatModel cho một request, không phải sáu hoặc bảy lần chỉ vì expansion tạo ra nhiều query variant.
+That is three ChatModel calls for one request, not six or seven simply because expansion produced multiple query variants.
 
-## 5. Bảng so sánh các cấu hình thường gặp
+## 5. Comparison Table of Common Configurations
 
-Giả sử mỗi request chỉ có một câu hỏi, answer generation chạy một lần, chưa tính retry, reranker hoặc model-based filter:
+Assume each request has one question, answer generation runs once, and retries, rerankers, or model-based filters are excluded:
 
-| Cấu hình | Rewrite calls | Expansion calls | Answer calls | Tổng ChatModel calls |
+| Configuration | Rewrite calls | Expansion calls | Answer calls | Total ChatModel calls |
 |---|---:|---:|---:|---:|
-| Không rewrite, không multi-query | 0 | 0 | 1 | 1 |
-| Rewrite một lần | 1 | 0 | 1 | 2 |
-| Multi-query một lần, sinh 4 variants | 0 | 1 | 1 | 2 |
-| Rewrite rồi multi-query một lần | 1 | 1 | 1 | 3 |
-| Hai sub-question, mỗi câu được rewrite riêng và mở rộng riêng | 2 | 2 | 1 | 5 |
+| No rewrite, no multi-query | 0 | 0 | 1 | 1 |
+| Single rewrite | 1 | 0 | 1 | 2 |
+| Single multi-query generating 4 variants | 0 | 1 | 1 | 2 |
+| Rewrite then single multi-query | 1 | 1 | 1 | 3 |
+| Two sub-questions, each rewritten and expanded separately | 2 | 2 | 1 | 5 |
 
-Bảng giả định mỗi transformer gọi ChatModel một lần cho một lần thực thi. Nếu ứng dụng tạo một prompt gộp cho hai sub-question thì số invocation có thể khác; cần đo implementation thực tế.
+This table assumes each transformer calls ChatModel once per execution. If the application builds one combined prompt for two sub-questions, invocation counts may differ; measure the actual implementation.
 
-## 6. Số query variant và số retrieval requests
+## 6. Query Variants and Retrieval Requests
 
-Đặt:
+Let:
 
-- \(V\): số query variant được gửi tới retrieval sau toàn bộ bước biến đổi.
-- \(S\): số nguồn retrieval được truy vấn cho mỗi variant.
-- \(F\): số lượt retrieval requests.
+- \(V\): number of query variants sent to retrieval after all transformation steps.
+- \(S\): number of retrieval sources queried per variant.
+- \(F\): number of retrieval requests.
 
-Nếu mọi variant đều được gửi tới mọi nguồn:
+If every variant is sent to every source:
 
 \[
 F = V \times S
 \]
 
-Ví dụ:
+Examples:
 
-| Query variants | Số nguồn | Retrieval requests |
+| Query variants | Number of sources | Retrieval requests |
 |---:|---:|---:|
 | 1 | 1 | 1 |
 | 4 | 1 | 4 |
 | 4 | 2 | 8 |
 | 6 | 3 | 18 |
 
-Nếu router chỉ gửi từng variant tới một số nguồn, hãy tính theo số cặp query-source thực tế thay vì nhân toàn bộ. Nếu một retriever hỗ trợ batch search, số request mạng có thể ít hơn số query được xử lý; vẫn phải ghi nhận số query và số item để hiểu tải.
+If a router sends each variant to only a subset of sources, count actual query-source pairs instead of multiplying all combinations. If a retriever supports batch search, network requests may be fewer than queries processed; still record both query count and item count to understand load.
 
-Khi kết hợp rewrite và expansion, cần định nghĩa rõ expansion nhận query nào:
+When combining rewrite and expansion, clearly define which query expansion receives:
 
-- Rewrite tạo một query chuẩn hóa, rồi expansion sinh \(V\) biến thể từ query đó.
-- Expansion có thể giữ query gốc trong danh sách kết quả nếu được cấu hình.
-- Một số pipeline giữ cả original query và các rewritten variants.
+- Rewrite produces one normalized query, and expansion generates \(V\) variants from it.
+- Expansion may retain the original query in the output list if configured.
+- Some pipelines retain both the original query and rewritten variants.
 
-Không cộng query gốc hai lần. Hãy đếm danh sách query cuối cùng thực sự được gửi tới retriever.
+Do not double-count the original query. Count the final list of queries actually sent to the retriever.
 
-## 7. Multi-query không nhất thiết tạo một embedding request cho mỗi variant
+## 7. Multi-Query Does Not Necessarily Create One Embedding Request per Variant
 
-Nếu vector store nhận văn bản query và tự tạo embedding, mỗi variant có thể làm phát sinh một thao tác embedding. Nhưng số request tới provider phụ thuộc adapter và khả năng batching.
+If the vector store takes query text and generates embeddings internally, each variant can trigger an embedding operation. However, the number of provider requests depends on the adapter and batching support.
 
-Đặt:
+Let:
 
-- \(V\): số query text cần embedding.
-- \(B\): số text tối đa có thể gửi trong một embedding batch theo adapter/provider.
-- \(E\): số embedding requests nếu ứng dụng gom batch tối đa.
+- \(V\): number of query texts requiring embedding.
+- \(B\): maximum number of texts sent in one embedding batch supported by the adapter/provider.
+- \(E\): number of embedding requests if the application batches maximally.
 
-Ước lượng:
+Estimate:
 
 \[
 E = \left\lceil \frac{V}{B} \right\rceil
 \]
 
-Nếu adapter chỉ embed từng query một, \(B=1\), do đó \(E=V\). Nếu adapter có thể embed cả danh sách trong một request, số request có thể nhỏ hơn \(V\). Giới hạn batch thực tế còn phụ thuộc provider, token limit, payload size và cách vector store adapter triển khai.
+If the adapter embeds queries one by one, \(B=1\), so \(E=V\). If the adapter can embed a list in one request, request count can be lower than \(V\). Practical batch limits also depend on provider constraints, token limits, payload size, and vector store adapter implementation.
 
-Ngoài số request, cần ghi số embedding input items và tổng token văn bản được embed. Một batch gồm tám query vẫn xử lý tám văn bản, nên chi phí embedding có thể gần tương ứng với tổng token của cả tám query dù chỉ có một HTTP request.
+Besides request count, record the number of embedding input items and total text tokens embedded. A batch of eight queries still processes eight texts, so embedding cost generally scales with the total tokens across all eight queries even when sent as a single HTTP request.
 
-## 8. Ví dụ tính đầy đủ cho rewrite kết hợp multi-query
+## 8. Complete Counting Example for Rewrite Combined with Multi-Query
 
-Giả sử một request có cấu hình:
+Suppose a request has this configuration:
 
-- Rewrite query một lần.
-- Multi-query expansion sinh ba biến thể, có bao gồm query gốc trong danh sách cuối nên tổng cộng ba query.
-- Một vector store.
-- Embedding provider chỉ nhận một query mỗi request.
-- Answer generation một lần.
-- Không có reranker, retry hoặc compression.
+- Query rewrite runs once.
+- Multi-query expansion generates three variants, including the original query in the final list, making three queries total.
+- One vector store.
+- Embedding provider accepts only one query per request.
+- Answer generation runs once.
+- No reranker, retries, or compression.
 
-Kết quả:
+Result:
 
-| Thành phần | Số lượt |
+| Component | Count |
 |---|---:|
 | ChatModel rewrite | 1 |
 | ChatModel multi-query expansion | 1 |
 | ChatModel answer generation | 1 |
-| Tổng ChatModel invocations | 3 |
+| Total ChatModel invocations | 3 |
 | Query variants | 3 |
 | Embedding requests | 3 |
 | Vector retrieval requests | 3 |
 
-Nếu cùng cấu hình nhưng embedding adapter hỗ trợ batch ba query trong một request, embedding requests có thể giảm còn một, nhưng vẫn có ba query được embed. Tổng ChatModel invocations vẫn là ba.
+With the same configuration, if the embedding adapter supports batching three queries in one request, embedding requests can drop to one, while three queries are still embedded. Total ChatModel invocations remain three.
 
-Nếu truy vấn thêm một keyword search backend cho mỗi variant, có thêm ba retrieval requests tới keyword engine. Chúng không làm tăng ChatModel calls nếu keyword search không gọi model.
+If an additional keyword search backend is queried for each variant, there are three more retrieval requests to the keyword engine. These do not increase ChatModel calls unless the keyword search invokes a model.
 
-## 9. Tính chi phí theo từng loại model call
+## 9. Calculating Cost by Model Call Type
 
-Không phải mọi ChatModel invocation có cùng chi phí. Rewrite và expansion thường có output ngắn hơn answer generation, nhưng prompt có thể chứa history dài hoặc nhiều ví dụ. Vì vậy, nên tính theo input/output tokens của từng stage.
+Not all ChatModel invocations cost the same. Rewrite and expansion typically have shorter outputs than answer generation, though their prompts may include long history or many examples. Therefore, calculate cost using input/output tokens per stage.
 
-Đặt:
+Let:
 
-- \(P_i\): giá trên một triệu input tokens của model ở stage \(i\).
-- \(Q_i\): giá trên một triệu output tokens của model ở stage \(i\).
-- \(T^{in}_i\): input tokens của stage \(i\).
-- \(T^{out}_i\): output tokens của stage \(i\).
+- \(P_i\): price per million input tokens for the model at stage \(i\).
+- \(Q_i\): price per million output tokens for the model at stage \(i\).
+- \(T^{in}_i\): input tokens at stage \(i\).
+- \(T^{out}_i\): output tokens at stage \(i\).
 
-Chi phí ChatModel:
+ChatModel cost:
 
 \[
 Cost_{chat} =
@@ -214,14 +214,14 @@ Cost_{chat} =
 \right)
 \]
 
-Chi phí embedding:
+Embedding cost:
 
 \[
 Cost_{embedding} =
 \frac{T_{embedding} \times P_{embedding}}{10^6}
 \]
 
-Tổng chi phí truy xuất còn có thể bao gồm:
+Total retrieval and serving cost can also include:
 
 \[
 Cost_{request} =
@@ -229,36 +229,36 @@ Cost_{chat} + Cost_{embedding} +
 Cost_{vectorDB} + Cost_{keyword} + Cost_{rerank} + Cost_{infra}
 \]
 
-Các mức giá phụ thuộc provider, model, khu vực, tier và thời điểm. Dùng bảng giá thực tế của deployment để tính; không lấy một giá chung cho mọi model. Nếu reranker hoặc compression dùng model riêng, phải tính vào đúng nhóm chi phí tương ứng.
+Pricing depends on provider, model, region, tier, and time. Use actual deployment rate cards for calculation; do not apply one generic price across all models. If a reranker or compression step uses a separate model, allocate it to the corresponding cost category.
 
-## 10. Ví dụ ước lượng chi phí bằng token
+## 10. Token-Based Cost Estimation Example
 
-Giả sử một request có:
+Suppose a request has:
 
 | Stage | Input tokens | Output tokens |
 |---|---:|---:|
 | Rewrite | 900 | 90 |
 | Multi-query expansion | 500 | 220 |
-| Answer generation | 5.000 | 500 |
+| Answer generation | 5,000 | 500 |
 
-Tổng:
+Totals:
 
-- Input: 6.400 tokens.
+- Input: 6,400 tokens.
 - Output: 810 tokens.
-- Tổng token qua ChatModel: 7.210 tokens.
-- Số ChatModel invocations: 3.
+- Total ChatModel tokens: 7,210 tokens.
+- ChatModel invocations: 3.
 
-Nếu bỏ rewrite và multi-query, chỉ còn answer generation:
+If rewrite and multi-query are skipped, leaving only answer generation:
 
-- Input: 5.000 tokens.
+- Input: 5,000 tokens.
 - Output: 500 tokens.
-- Số ChatModel invocations: 1.
+- ChatModel invocations: 1.
 
-Phần chi phí tăng thêm không chỉ là hai request. Rewrite và expansion có input/output tokens riêng; expansion có thể làm tăng số embedding và vector search; retrieval nhiều hơn cũng có thể làm tăng context size nếu joiner không deduplicate. Cần đo toàn bộ đường đi để tránh chỉ nhìn giá token của hai prompt phụ.
+The extra cost is not merely two extra requests. Rewrite and expansion have their own input/output tokens; expansion can increase embeddings and vector searches; retrieving more results can also enlarge context size if the joiner does not deduplicate. Measure the entire path instead of only checking token prices of the two auxiliary prompts.
 
-## 11. Tác động đến latency: tuần tự và song song
+## 11. Latency Impact: Sequential vs. Parallel
 
-Rewrite và multi-query thường là hai bước có phụ thuộc nếu expansion dùng query đã rewrite:
+Rewrite and multi-query are typically dependent steps when expansion consumes the rewritten query:
 
 ~~~text
 User query
@@ -276,119 +276,119 @@ Merge / rerank / context build
 Answer model call
 ~~~
 
-Nếu rewrite và expansion phải chạy tuần tự, thời gian tiền xử lý gần bằng tổng latency của hai lần gọi model, cộng thời gian retrieval và merge:
+If rewrite and expansion must run sequentially, preprocessing time is roughly the sum of both model call latencies plus retrieval and merge time:
 
 \[
 T_{pre} \approx T_{rewrite} + T_{expand} +
 T_{embedding/retrieval} + T_{merge}
 \]
 
-Các truy vấn retrieval theo từng variant có thể chạy song song. Khi đó thời gian chờ nhóm retrieval gần với truy vấn chậm nhất cộng overhead, không phải tổng latency của tất cả query. Tuy nhiên, parallel fan-out làm tăng tải đồng thời lên vector store và embedding provider.
+Per-variant retrieval queries can run in parallel. Then the retrieval group wait time is close to the slowest query plus overhead rather than the sum of all queries. However, parallel fan-out increases concurrent load on the vector store and embedding provider.
 
-Nếu rewrite và expansion độc lập, có thể cân nhắc chạy song song trên query gốc, nhưng kết quả sẽ khác pipeline rewrite-then-expand. Chỉ làm vậy khi chất lượng đã được đánh giá; không thay đổi thứ tự chỉ để giảm latency.
+If rewrite and expansion are independent, you could consider running them in parallel on the original query, though the results will differ from a rewrite-then-expand pipeline. Only do this after evaluating quality; do not change execution order just to shave latency.
 
-## 12. Đếm retry và fallback đúng cách
+## 12. Counting Retries and Fallbacks Properly
 
-Một lời gọi logic có thể phát sinh nhiều lần thử:
+One logical call can trigger multiple attempts:
 
-- Timeout trước khi provider trả kết quả.
-- HTTP 429 hoặc lỗi tạm thời.
-- Output không parse được và ứng dụng yêu cầu sửa lại.
-- Fallback sang model khác.
-- Retry theo chính sách của SDK, framework hoặc gateway.
+- Timeout before the provider returns a result.
+- HTTP 429 or transient error.
+- Unparseable output requiring the application to request a fix.
+- Fallback to another model.
+- Retries configured by SDK, framework, or gateway policies.
 
-Phải phân biệt:
+Distinguish:
 
-- **Logical invocation:** một yêu cầu nghiệp vụ, ví dụ rewrite một query.
-- **Provider attempt:** mỗi lần gửi request tới model provider.
-- **Successful response:** lần thử trả kết quả được chấp nhận.
+- **Logical invocation:** one business operation, e.g. rewriting one query.
+- **Provider attempt:** each request sent to a model provider.
+- **Successful response:** the attempt that returns an accepted result.
 
-Nếu rewrite có một logical invocation nhưng provider attempt hai lần do retry, chi phí thực tế có thể gồm cả hai lần gửi nếu provider tính phí. Không giả định retry luôn miễn phí hoặc luôn được tính như một lần.
+If rewrite has one logical invocation but two provider attempts due to a retry, actual cost may include both calls if the provider bills for them. Do not assume retries are always free or always billed once.
 
-Một công thức tổng quát:
+A general formula:
 
 \[
 N_{attempts} = \sum_{j=1}^{N_{logical}} attempts_j
 \]
 
-Khi báo cáo, ghi cả số logical invocations và provider attempts. Nếu chỉ đếm lần thành công, dashboard sẽ đánh giá thấp chi phí khi có retry hoặc lỗi.
+When reporting, record both logical invocations and provider attempts. Counting only successful responses causes dashboards to underreport costs during retries or errors.
 
-## 13. Cache làm thay đổi số lượt gọi như thế nào?
+## 13. How Caching Changes Call Counts
 
-Cache có thể tránh lặp lại một số bước:
+Caching can avoid repeating certain steps:
 
-| Cache | Có thể giảm | Điều kiện cache key |
+| Cache | Can reduce | Cache key requirements |
 |---|---|---|
 | Rewrite result | ChatModel rewrite calls | Query, relevant history, prompt version, model, language |
 | Multi-query result | ChatModel expansion calls | Canonical query, expander prompt/model/version, config |
 | Query embedding | Embedding requests | Exact query text, embedding model/version, preprocessing |
 | Retrieval result | Vector/keyword search | Query/embedding, tenant, ACL, filter, index/corpus version |
-| Final answer | Answer generation calls | Query, context/evidence version, prompt/model, user scope và policy |
+| Final answer | Answer generation calls | Query, context/evidence version, prompt/model, user scope and policy |
 
-Cache hit có thể làm số invocation của stage tương ứng bằng 0 cho request đó. Nhưng cache key thiếu history hoặc model version có thể trả query rewrite sai ngữ cảnh. Cache retrieval không được chia sẻ giữa tenant nếu quyền truy cập khác nhau.
+A cache hit can reduce the corresponding stage's invocation count to 0 for that request. However, a cache key missing history or model version can return a stale or out-of-context rewritten query. Retrieval caches must never be shared across tenants when access permissions differ.
 
-Không cache query rewrite chỉ theo câu hỏi cuối nếu rewrite phụ thuộc conversation history. Không cache multi-query output qua lần đổi prompt hoặc số variant mà không invalidation. Cần theo dõi hit rate, miss rate và số lượt gọi thực sự được tránh.
+Do not cache query rewrites using only the latest question if the rewrite depends on conversation history. Do not cache multi-query outputs across prompt or variant-count changes without invalidation. Track hit rate, miss rate, and calls actually avoided.
 
-## 14. Khi nào nên chạy rewrite và multi-query?
+## 14. When Should Rewrite and Multi-Query Run?
 
-Không nên bật cả hai cho mọi request. Mỗi bước cần có một mục tiêu:
+Do not enable both for every request. Each step needs a clear purpose:
 
-| Đặc điểm câu hỏi | Rewrite | Multi-query |
+| Question characteristic | Rewrite | Multi-query |
 |---|---|---|
-| Câu hỏi độc lập, rõ ràng | Thường không cần | Thường không cần |
-| Có đại từ hoặc tham chiếu vào history | Có thể cần để làm rõ thực thể | Chỉ khi cần thêm cách diễn đạt sau khi đã làm rõ |
-| Câu hỏi dùng thuật ngữ khác tài liệu | Có thể chuẩn hóa | Có thể hữu ích để tạo biến thể từ đồng nghĩa |
-| Câu hỏi nhiều khía cạnh | Có thể viết lại thành câu rõ hơn | Có thể dùng để tăng coverage theo các khía cạnh |
-| Query rất ngắn, mơ hồ | Rewrite hoặc hỏi lại | Không nên mở rộng một ý chưa rõ thành nhiều suy đoán |
-| Từ khóa chính xác như mã lỗi/ID | Cẩn trọng, tránh thay đổi token | Có thể làm nhiễu nếu sinh biến thể không cần thiết |
+| Standalone, clear question | Usually unnecessary | Usually unnecessary |
+| Contains pronouns or references to history | May be needed to resolve entities | Only if more phrasings are needed after clarification |
+| Uses terminology different from documents | Can normalize terms | Useful for generating synonym variants |
+| Multi-faceted question | Can rewrite into a clearer form | Useful to expand coverage across facets |
+| Very short, ambiguous query | Rewrite or ask user to clarify | Should not expand an unclear intent into guesses |
+| Exact keywords like error codes/IDs | Careful, avoid altering tokens | May add noise if generating unnecessary variants |
 
-Với query có ID, mã hợp đồng, version, số tiền, phủ định hoặc điều kiện, phải kiểm tra transformer giữ nguyên các ràng buộc. Nếu không chắc ý định, hỏi lại người dùng thay vì tạo nhiều biến thể dựa trên giả định.
+For queries containing IDs, contract codes, versions, monetary amounts, negations, or conditions, verify that transformers preserve those constraints. When intent is uncertain, ask the user for clarification instead of generating multiple speculative variants.
 
-## 15. Chọn số lượng query variant theo lợi ích biên
+## 15. Choosing Variant Count by Marginal Benefit
 
-Tăng số variant thường tăng recall ở một mức nào đó, nhưng cũng làm tăng embedding, retrieval, merge và context noise. Không nên chọn số variant lớn chỉ vì model có thể tạo được.
+Increasing variant count generally improves recall up to a point, while also increasing embedding, retrieval, merging, and context noise. Do not pick a high variant count just because the model can produce them.
 
-Có thể đánh giá theo từng mức \(V\):
+Evaluate across levels of \(V\):
 
-| Số variants | Điều cần đo |
+| Variant count | What to measure |
 |---:|---|
-| 1 | Baseline với query gốc hoặc query đã rewrite |
-| 2 | Recall tăng thêm có đáng kể không? |
-| 3 | Có tìm được evidence mới hay chỉ lặp lại? |
-| 4–5 | Mức tăng chất lượng có còn đủ bù chi phí và latency? |
-| Cao hơn | Có tăng duplicate/noise hoặc vượt context budget không? |
+| 1 | Baseline with original or rewritten query |
+| 2 | Is the incremental recall gain meaningful? |
+| 3 | Does it uncover new evidence or mostly duplicates? |
+| 4–5 | Does the quality gain still justify cost and latency? |
+| Higher | Does it raise duplicates/noise or exceed context budget? |
 
-Một tiêu chí đơn giản:
+A simple criterion:
 
 \[
 MarginalBenefit(V) =
 Quality(V) - Quality(V-1)
 \]
 
-So sánh marginal benefit với marginal cost và latency. Nếu tăng từ ba lên năm variants chỉ tăng recall rất nhỏ nhưng làm retrieval requests gần gấp đôi, cấu hình ba variants có thể phù hợp hơn. Ngưỡng chấp nhận cần dựa trên dataset và mục tiêu sản phẩm.
+Compare marginal benefit against marginal cost and latency. If going from three to five variants yields minimal recall improvement while nearly doubling retrieval requests, three variants may be the better fit. Acceptable thresholds depend on your dataset and product goals.
 
-## 16. Multi-query và query decomposition không giống nhau
+## 16. Multi-Query and Query Decomposition Are Not the Same
 
-Hai kỹ thuật đều có thể tạo nhiều query nhưng phục vụ mục tiêu khác:
+Both techniques can generate multiple queries, but they serve different purposes:
 
-- **Multi-query expansion:** tạo nhiều cách diễn đạt của cùng một ý định để tăng khả năng khớp tài liệu.
-- **Query decomposition:** chia một câu hỏi phức hợp thành các câu hỏi con cần bằng chứng riêng.
+- **Multi-query expansion:** generates multiple phrasings of the same intent to improve document matching.
+- **Query decomposition:** splits a compound question into sub-questions that each require separate evidence.
 
-Ví dụ câu hỏi “So sánh thời hạn bảo hành và quy trình đổi pin của mẫu A với mẫu B” có thể được decomposition thành các sub-question về bảo hành mẫu A, bảo hành mẫu B, đổi pin mẫu A và đổi pin mẫu B. Mỗi sub-question có thể tiếp tục được mở rộng thành nhiều variant.
+For example, the question "Compare the warranty period and battery replacement process of model A and model B" can be decomposed into sub-questions for model A warranty, model B warranty, model A battery replacement, and model B battery replacement. Each sub-question can then be expanded into multiple variants.
 
-Nếu có \(D\) sub-question và mỗi sub-question sinh \(V\) variant, tổng số retrieval query có thể lên tới:
+If there are \(D\) sub-questions and each generates \(V\) variants, total retrieval queries can reach:
 
 \[
 Q_{retrieval} = D \times V
 \]
 
-Nhưng số ChatModel calls không nhất thiết là \(D \times V\). Nếu một lần decomposition tạo ra toàn bộ sub-question và một lần expansion xử lý danh sách, có thể chỉ có một hoặc một số ít invocation cho từng stage. Nếu ứng dụng gọi model riêng cho từng sub-question, invocation sẽ tăng tương ứng. Cần đo theo cách implementation thực tế.
+However, ChatModel calls do not have to be \(D \times V\). If a single decomposition call produces all sub-questions and one expansion call processes the list, there may be only one or a few invocations per stage. If the application calls the model separately per sub-question, invocations rise accordingly. Measure based on the actual implementation.
 
-## 17. Ví dụ pipeline có điều kiện trong Spring AI
+## 17. Conditional Pipeline Example in Spring AI
 
-Một service có thể quyết định transformer theo loại câu hỏi trước khi gọi retriever. Các interface Query, QueryTransformer và QueryExpander thuộc mô hình RAG của Spring AI; phần chọn chiến lược theo policy là logic ứng dụng.
+A service can choose transformers by question type before calling the retriever. The `Query`, `QueryTransformer`, and `QueryExpander` interfaces belong to Spring AI's RAG model; policy-based strategy selection is application logic.
 
-Ví dụ minh họa luồng điều phối:
+Illustrative orchestration flow:
 
 ~~~java
 Query prepared = new Query(userQuestion);
@@ -410,21 +410,21 @@ List<Document> context = documentPostProcessor.process(candidates);
 String answer = answerGenerator.generate(userQuestion, context);
 ~~~
 
-Đây là pseudocode mô tả thứ tự và điểm đếm, không phải một method signature hoàn chỉnh áp dụng cho mọi phiên bản Spring AI. Cần kiểm tra kiểu tham số và API của QueryExpander/DocumentRetriever ở dependency đang dùng. **policy** và **answerGenerator** cùng quyết định chạy transformer là thành phần ứng dụng.
+This is pseudocode illustrating execution order and counting points, not a complete method signature applicable across all Spring AI versions. Check the exact parameter types and APIs of `QueryExpander` and `DocumentRetriever` in your active dependencies. `policy`, `answerGenerator`, and the transformer selection logic are application components.
 
-Điểm cần đo:
+Points to measure:
 
-- Counter rewrite tăng khi transformer thực sự được gọi.
-- Counter multi-query tăng khi expander thực sự được gọi.
-- Ghi số query variants sau expansion.
-- Ghi số embedding items và provider requests.
-- Ghi số retrieval requests theo source.
-- Ghi số tài liệu trước/sau merge và post-processing.
-- Ghi số ChatModel calls cho answer generation riêng.
+- Increment the rewrite counter when the transformer is actually invoked.
+- Increment the multi-query counter when the expander is actually invoked.
+- Record query variant count after expansion.
+- Record embedding items and provider requests.
+- Record retrieval requests by source.
+- Record document counts before and after merging and post-processing.
+- Record ChatModel calls for answer generation separately.
 
-## 18. Đo lượt gọi thực tế bằng Micrometer
+## 18. Measuring Actual Calls with Micrometer
 
-Nên tạo metric theo stage thay vì chỉ đếm tổng request:
+Create per-stage metrics instead of counting only total requests:
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -463,13 +463,13 @@ class RagCallMetrics {
 }
 ~~~
 
-Đây là instrumentation do ứng dụng định nghĩa. Đặt counter tại ranh giới thực sự gọi model hoặc retriever; nếu đặt trước cache lookup, counter có thể đếm cả những lần không gửi request. Nếu cần đếm provider attempts, instrument ở HTTP client/provider boundary hoặc lấy usage/telemetry do provider cung cấp.
+This is application-defined instrumentation. Place counters at the actual boundary where the model or retriever is called; placing them before a cache lookup may count calls that never sent a request. To count provider attempts, instrument at the HTTP client/provider boundary or pull usage/telemetry reported by the provider.
 
-Không dùng raw query, conversation ID, document ID, tenant ID hoặc user ID làm metric tag vì cardinality có thể tăng không giới hạn và làm lộ dữ liệu. Dùng tag có tập giá trị nhỏ như stage, model family, source type và result. Trace/log chi tiết cần tuân theo quyền và retention.
+Do not use raw queries, conversation IDs, document IDs, tenant IDs, or user IDs as metric tags because cardinality can grow unboundedly and expose sensitive data. Use low-cardinality tags such as stage, model family, source type, and result. Detailed traces and logs must follow access and retention policies.
 
-## 19. Tính chi phí trung bình theo request volume
+## 19. Estimating Average Cost by Request Volume
 
-Giả sử có \(U\) user requests trong một khoảng thời gian. Tỷ lệ request chạy rewrite là \(p_r\), tỷ lệ chạy multi-query là \(p_m\), và mỗi stage chỉ chạy tối đa một lần:
+Suppose there are \(U\) user requests over a period. Let \(p_r\) be the fraction running rewrite and \(p_m\) be the fraction running multi-query, with each stage running at most once:
 
 \[
 N_{rewrite} = U \times p_r
@@ -487,22 +487,22 @@ N_{answer} = U
 N_{chat} = U(1 + p_r + p_m)
 \]
 
-Ví dụ, với 100.000 user requests/tháng, 30% chạy rewrite và 20% chạy multi-query:
+For example, with 100,000 user requests/month, 30% running rewrite and 20% running multi-query:
 
-| Stage | Tỷ lệ | Số logical invocations |
+| Stage | Rate | Logical invocations |
 |---|---:|---:|
-| Answer generation | 100% | 100.000 |
-| Rewrite | 30% | 30.000 |
-| Multi-query | 20% | 20.000 |
-| Tổng | — | 150.000 |
+| Answer generation | 100% | 100,000 |
+| Rewrite | 30% | 30,000 |
+| Multi-query | 20% | 20,000 |
+| Total | — | 150,000 |
 
-Trong ví dụ, 150.000 là số ChatModel logical invocations, chưa tính retry, query decomposition, reranker hoặc compression. Nếu 20.000 expansion invocations sinh trung bình bốn variants, có 80.000 variant outputs (hoặc số khác nếu bao gồm query gốc), nhưng không có nghĩa 80.000 ChatModel calls.
+In this example, 150,000 is the number of ChatModel logical invocations, before accounting for retries, query decomposition, reranking, or compression. If the 20,000 expansion invocations average four variants each, there are 80,000 variant outputs (or another number if including the original query), which does not mean 80,000 ChatModel calls.
 
-Nếu cả rewrite và multi-query cùng chạy trên 10% request, cần xác định hai tỷ lệ có giao nhau hay không. Công thức tổng quát dùng số request thực tế chạy từng stage; không cộng tỷ lệ một cách mù quáng nếu các nhóm được định nghĩa chồng lấp và có nhiều lần thực thi.
+If both rewrite and multi-query run together on 10% of requests, clarify whether the two rates overlap. The general formula uses the actual count of requests executing each stage; do not blindly add percentages when cohorts overlap or run multiple executions.
 
-## 20. Dự báo chi phí khi có retries và nhiều sub-question
+## 20. Forecasting Cost with Retries and Multiple Sub-Questions
 
-Với request phức tạp, nên tính theo số lần thực thi từng stage:
+For complex requests, sum by actual execution count per stage:
 
 \[
 N_{chat} =
@@ -510,102 +510,102 @@ N_{chat} =
 (R_u + M_u + D_u + C_u + K_u + G_u)
 \]
 
-Trong đó mỗi biến là số logical invocations thực tế của request \(u\), có thể lớn hơn một nếu stage chạy theo từng sub-question hoặc cần sửa output. Sau đó tính provider attempts để ước lượng hóa đơn thực tế.
+Where each variable is the actual number of logical invocations for request \(u\), which can exceed one if a stage runs per sub-question or needs output repair. Then compute provider attempts to estimate the actual bill.
 
-Ví dụ:
+Example:
 
-- 1 lần rewrite.
-- 1 lần decomposition.
-- 3 sub-question, mỗi câu được expansion riêng một lần.
-- 1 lần reranking.
-- 1 lần answer generation.
+- 1 rewrite.
+- 1 decomposition.
+- 3 sub-questions, each expanded once separately.
+- 1 reranking.
+- 1 answer generation.
 
-Tổng logical ChatModel invocations là:
+Total logical ChatModel invocations:
 
 \[
 1 + 1 + 3 + 1 + 1 = 7
 \]
 
-Nếu một lần expansion duy nhất xử lý cả ba sub-question, tổng có thể là năm thay vì bảy. Cách đóng gói prompt và API quyết định số invocation; số query được sinh ra không tự quyết định số lần gọi model.
+If a single expansion call handles all three sub-questions, the total could be five instead of seven. Prompt packaging and API design determine invocation counts; the number of generated queries does not by itself determine model call counts.
 
-## 21. Tối ưu mà không làm mất chất lượng retrieval
+## 21. Optimizing Without Losing Retrieval Quality
 
-Các biện pháp có thể giảm chi phí:
+Measures that can reduce cost:
 
-- Chỉ rewrite khi query phụ thuộc history hoặc có cấu trúc mơ hồ.
-- Chỉ chạy multi-query khi baseline cho thấy recall của một query còn thấp.
-- Dùng một lần expansion để sinh danh sách variants thay vì gọi riêng từng variant.
-- Giới hạn số variants và loại trùng trước retrieval.
-- Dùng batch embedding khi provider và adapter hỗ trợ.
-- Chạy retrieval song song với bounded concurrency.
-- Cache kết quả transformer theo query, history và version.
-- Bỏ qua reranker hoặc compression khi không cần và đã có đánh giá chứng minh.
-- Dùng model nhỏ hơn cho query transformation nếu chất lượng được kiểm chứng.
-- Đặt deadline và retry budget cho từng stage.
+- Run rewrite only when the query depends on history or has ambiguous structure.
+- Run multi-query only when the baseline shows single-query recall is low.
+- Use a single expansion call to generate a list of variants instead of separate calls per variant.
+- Cap variant counts and deduplicate before retrieval.
+- Use batch embedding when supported by the provider and adapter.
+- Run parallel retrieval with bounded concurrency.
+- Cache transformer outputs by query, history, and version.
+- Skip reranking or compression when unnecessary and backed by evaluation.
+- Use a smaller model for query transformation if quality is verified.
+- Set deadlines and retry budgets per stage.
 
-Không giảm số variant bằng cách loại bỏ các query mang điều kiện quan trọng. Không dùng cache chung giữa tenant hoặc giữa các phiên bản corpus. Mọi tối ưu phải được đo trên retrieval recall, context coverage, faithfulness, citation accuracy và latency.
+Do not cut variants by stripping queries that carry critical constraints. Never share caches across tenants or corpus versions. Every optimization must be evaluated on retrieval recall, context coverage, faithfulness, citation accuracy, and latency.
 
-## 22. Quy trình benchmark để chọn số lượt gọi phù hợp
+## 22. Benchmarking Workflow to Choose the Right Call Count
 
-Để chọn có dùng rewrite, multi-query hoặc cả hai:
+To decide whether to use rewrite, multi-query, or both:
 
-1. Tạo baseline chỉ dùng query gốc.
-2. Chạy cấu hình rewrite-only.
-3. Chạy cấu hình multi-query-only với nhiều mức variant.
-4. Chạy cấu hình rewrite-then-multi-query nếu có lý do cần cả hai.
-5. Dùng cùng golden dataset và corpus snapshot.
-6. Đo ChatModel invocations, provider attempts, token input/output.
-7. Đo embedding requests/items, retrieval requests và số nguồn.
-8. Đo Recall@k, Precision@k, MRR/nDCG, context coverage và answer quality.
-9. Đo latency p50/p95/p99, cost/request và tỷ lệ lỗi.
-10. So sánh paired theo domain, ngôn ngữ và độ khó.
-11. Chọn cấu hình có lợi ích chất lượng phù hợp với ngân sách và SLO.
-12. Đặt policy bật/tắt theo nhóm query và tiếp tục theo dõi production.
+1. Create a baseline using only the original query.
+2. Run a rewrite-only configuration.
+3. Run a multi-query-only configuration across several variant counts.
+4. Run a rewrite-then-multi-query configuration if there is reason to need both.
+5. Use the same golden dataset and corpus snapshot.
+6. Measure ChatModel invocations, provider attempts, and input/output tokens.
+7. Measure embedding requests/items, retrieval requests, and source counts.
+8. Measure Recall@k, Precision@k, MRR/nDCG, context coverage, and answer quality.
+9. Measure p50/p95/p99 latency, cost/request, and error rate.
+10. Perform paired comparisons by domain, language, and difficulty.
+11. Pick the configuration whose quality gain fits your budget and SLOs.
+12. Define conditional enable/disable policies by query group and continue monitoring in production.
 
-Không chọn cấu hình chỉ vì nó có Recall@k cao nhất. Nếu expansion tạo nhiều tài liệu nhiễu, context budget có thể bị chiếm chỗ và answer faithfulness giảm. Chất lượng end-to-end mới là mục tiêu cuối cùng.
+Do not pick a configuration solely because it achieves the highest Recall@k. If expansion pulls in noisy documents, the context budget may fill with noise and answer faithfulness may drop. End-to-end quality is the ultimate goal.
 
-## 23. Những lỗi thường gặp
+## 23. Common Mistakes
 
-- **Đếm mỗi query variant thành một ChatModel call:** nhầm số output của một lần expansion với số lần gọi model.
-- **Bỏ qua embedding calls:** chỉ tính ChatModel mà quên vector store có thể embed từng query.
-- **Không phân biệt retrieval requests và model calls:** làm sai dự báo tải và hóa đơn.
-- **Cộng query gốc hai lần:** không xác định rõ expander có include original hay không.
-- **Không tính retry:** số logical calls thấp hơn số provider attempts thực tế.
-- **Bật rewrite và expansion cho mọi request:** tăng chi phí cả với query vốn đã rõ.
-- **Mở rộng quá nhiều variants:** tăng retrieval noise, duplicate và latency.
-- **Không đo token từng stage:** prompt rewrite có history dài có thể tốn hơn dự kiến.
-- **Không version cache key:** dùng kết quả rewrite/expansion cũ sau khi đổi prompt hoặc model.
-- **Không đo batching:** nhầm số item embedding với số request mạng.
-- **Chỉ tối ưu số lần gọi:** làm giảm recall, coverage hoặc citation accuracy.
+- **Counting every query variant as one ChatModel call:** confusing the output count of one expansion call with model invocation count.
+- **Ignoring embedding calls:** counting only ChatModel while forgetting that the vector store may embed each query.
+- **Not separating retrieval requests from model calls:** skewing load and billing forecasts.
+- **Double-counting the original query:** failing to check whether the expander includes the original query.
+- **Ignoring retries:** logical calls end up lower than actual provider attempts.
+- **Enabling rewrite and expansion for every request:** driving up costs even for already clear queries.
+- **Expanding too many variants:** increasing retrieval noise, duplicates, and latency.
+- **Not measuring tokens per stage:** rewrite prompts with long history can cost more than expected.
+- **Not versioning cache keys:** serving stale rewrite/expansion outputs after changing prompts or models.
+- **Not measuring batching:** confusing embedding item counts with network request counts.
+- **Optimizing call count alone:** degrading recall, coverage, or citation accuracy.
 
-## 24. Quy trình áp dụng trong Spring AI RAG
+## 24. Practical Workflow in Spring AI RAG
 
-Khi tính số lượt gọi mô hình do rewrite và multi-query, hãy thực hiện theo trình tự:
+When counting model calls caused by rewrite and multi-query, proceed in order:
 
-1. Vẽ pipeline theo từng stage: rewrite, expansion, decomposition, embedding, retrieval, rerank, compression và answer.
-2. Đánh dấu stage nào thực sự gọi ChatModel, stage nào gọi EmbeddingModel và stage nào chỉ gọi search backend.
-3. Xác định số logical invocations của mỗi transformer trên một request.
-4. Xác định số query variants cuối cùng, kể cả quy tắc giữ query gốc.
-5. Tính retrieval requests theo số query-source pairs hoặc batch thực tế.
-6. Tính embedding requests và embedding items theo batching của provider/adapter.
-7. Cộng retry/fallback thành provider attempts riêng.
-8. Đo input/output tokens cho từng model stage và tính cost theo bảng giá tương ứng.
-9. Đo latency tuần tự, fan-out và queueing riêng.
-10. Dùng Micrometer counters/Observation theo stage; không gắn dữ liệu nhạy cảm vào metric tags.
-11. Benchmark rewrite-only, multi-query-only và kết hợp trên cùng dataset.
-12. Bật chiến lược theo điều kiện và theo dõi chất lượng, latency, cost sau triển khai.
+1. Map the pipeline by stage: rewrite, expansion, decomposition, embedding, retrieval, rerank, compression, and answer.
+2. Mark which stages actually call ChatModel, which call EmbeddingModel, and which only call a search backend.
+3. Determine logical invocations of each transformer per request.
+4. Determine final query variants, including rules for retaining the original query.
+5. Calculate retrieval requests by query-source pairs or actual batching.
+6. Calculate embedding requests and embedding items based on provider/adapter batching.
+7. Count retries/fallbacks separately as provider attempts.
+8. Measure input/output tokens per model stage and compute cost using the corresponding rate cards.
+9. Measure sequential, fan-out, and queuing latencies separately.
+10. Use Micrometer counters/Observations per stage; keep sensitive data out of metric tags.
+11. Benchmark rewrite-only, multi-query-only, and combined setups on the same dataset.
+12. Enable strategies conditionally and monitor quality, latency, and cost after deployment.
 
-Trong Spring AI, QueryTransformer và MultiQueryExpander giúp tổ chức các bước chuẩn bị query; VectorStoreDocumentRetriever và các adapter thực hiện retrieval. Để dự báo chi phí chính xác, ứng dụng phải đo số lần gọi thật ở từng ranh giới. Một lần expansion có thể tạo nhiều query nhưng chỉ cần một ChatModel invocation; chính số query cuối cùng, cách batching và số nguồn mới quyết định lượng embedding và retrieval phát sinh. Tách rõ các con số này giúp thiết kế RAG vừa đáp ứng chất lượng tìm kiếm vừa giữ được ngân sách và độ trễ.
+In Spring AI, `QueryTransformer` and `MultiQueryExpander` help structure query preparation steps; `VectorStoreDocumentRetriever` and adapters execute retrieval. To forecast cost accurately, the application must measure actual calls at each boundary. One expansion call can produce multiple queries with just a single ChatModel invocation; it is the final query count, batching behavior, and number of sources that govern resulting embedding and retrieval load. Separating these numbers allows designing RAG systems that meet search quality targets while staying within budget and latency bounds.
 
-## 25. Tự kiểm tra
+## 25. Self-Check
 
-1. Vì sao số query variants không bằng số ChatModel invocations?
-2. Một lần MultiQueryExpander tạo bốn variants có thể chỉ phát sinh bao nhiêu ChatModel invocation?
-3. Nếu rewrite chạy một lần, expansion chạy một lần và answer generation chạy một lần, tổng ChatModel calls là bao nhiêu?
-4. Vì sao số retrieval requests có thể là số variants nhân số nguồn?
-5. Batching ảnh hưởng thế nào tới số embedding requests và số embedding items?
-6. Cần phân biệt logical invocation và provider attempt trong trường hợp retry ra sao?
-7. Những trường nào phải có trong cache key của rewrite và multi-query result?
-8. Khi nào nên bật rewrite, khi nào nên bật multi-query?
-9. Vì sao cần benchmark rewrite-only, multi-query-only và kết hợp trên cùng golden dataset?
-10. Những metric chất lượng nào cần theo dõi cùng cost và latency?
+1. Why does the number of query variants not equal the number of ChatModel invocations?
+2. How few ChatModel invocations can a single `MultiQueryExpander` call producing four variants require?
+3. If rewrite runs once, expansion runs once, and answer generation runs once, what is the total number of ChatModel calls?
+4. Why can retrieval requests equal the number of variants multiplied by the number of sources?
+5. How does batching affect embedding request counts versus embedding item counts?
+6. How should logical invocations and provider attempts be distinguished in retry scenarios?
+7. Which fields must be included in cache keys for rewrite and multi-query results?
+8. When should rewrite be enabled, and when should multi-query be enabled?
+9. Why benchmark rewrite-only, multi-query-only, and combined setups on the same golden dataset?
+10. Which quality metrics should be tracked alongside cost and latency?

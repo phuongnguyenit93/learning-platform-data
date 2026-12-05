@@ -1,30 +1,30 @@
-# Topic và queue
+# Topics and queues
 
-*Định tuyến application event đến đúng nhóm consumer qua broker*
+*Routing application events to the right consumer groups via a broker*
 
-Khi application event vượt khỏi ranh giới của một ứng dụng Spring Modulith, hệ thống cần quyết định thông điệp sẽ đi đến đâu và thành phần nào sẽ nhận nó. Broker thường cung cấp hai cách tổ chức phổ biến là **topic** và **queue**. Topic phù hợp khi một sự kiện cần được nhiều nhóm hệ thống quan tâm độc lập; queue phù hợp khi một công việc cần được phân phối cho một nhóm worker xử lý. Chọn đúng mô hình giúp các module giao tiếp qua hợp đồng ổn định, giảm phụ thuộc trực tiếp và kiểm soát được tải xử lý.
+When an application event crosses the boundary of a Spring Modulith application, the system must decide where the message goes and which components will receive it. Brokers typically provide two common organizational models: **topics** and **queues**. A topic fits when an event needs to be received independently by multiple interested system groups; a queue fits when work needs to be distributed across a group of workers. Choosing the right model allows modules to communicate through stable contracts, reduces direct coupling, and keeps processing load under control.
 
-Spring Modulith cho phép đánh dấu application event cần externalize và khai báo target identifier. Phần tích hợp broker ánh xạ target đó thành topic, exchange, queue hoặc destination cụ thể. Vì vậy, thiết kế định tuyến cần thống nhất cả ý nghĩa nghiệp vụ của event lẫn ngữ nghĩa giao nhận mà broker cung cấp.
+Spring Modulith allows marking application events for externalization and declaring a target identifier. The broker integration maps that target to a concrete topic, exchange, queue, or destination. Therefore, routing design must align both the business meaning of the event and the delivery semantics provided by the broker.
 
-## 1. Topic và queue giải quyết hai nhu cầu khác nhau
+## 1. Topics and queues solve two different needs
 
-Hãy hình dung module `orders` phát `OrderCompleted`. Hệ thống phân tích cần nhận sự kiện để cập nhật báo cáo, dịch vụ thông báo cần gửi email và module hóa đơn cần tạo chứng từ. Ba bên này xử lý cùng một sự kiện vì các mục đích khác nhau. Mỗi bên nên có luồng nhận độc lập để tốc độ hoặc lỗi của một bên không làm dừng các bên còn lại.
+Imagine the `orders` module emits `OrderCompleted`. The analytics system needs the event to update reports, the notification service needs to send an email, and the billing module needs to generate an invoice. These three parties process the same event for different reasons. Each party should have an independent consumption stream so that the pace or failure of one party does not stall the others.
 
-Ngược lại, khi hệ thống cần tạo một tác vụ gửi email, có thể có nhiều worker cùng lấy việc từ một hàng đợi. Mỗi tác vụ chỉ cần được một worker trong nhóm xử lý thành công. Đây là mô hình phân phối công việc.
+Conversely, when the system needs to create a task to send an email, multiple workers may pull jobs from a single queue. Each task only needs to be successfully processed by one worker in the group. This is the work distribution model.
 
-| Tiêu chí | Topic / publish-subscribe | Queue / competing consumers |
+| Criterion | Topic / publish-subscribe | Queue / competing consumers |
 |---|---|---|
-| Mục đích | Phát một loại sự kiện đến nhiều nhóm quan tâm | Phân phối công việc cho một nhóm worker |
-| Quan hệ nhận | Mỗi subscription hoặc consumer group có luồng nhận riêng | Các consumer cùng đọc một queue và chia nhau message |
-| Mở rộng | Thêm subscription hoặc consumer group mới cho một nhu cầu mới | Thêm worker để tăng năng lực xử lý của nhóm |
-| Lỗi một bên nhận | Có thể được cô lập theo subscription/group | Thường ảnh hưởng việc xử lý message trong queue đó cho đến khi retry hoặc chuyển tiếp |
-| Ví dụ | `orders.completed` cho phân tích, hóa đơn và thông báo | `email.delivery` cho các worker gửi email |
+| Purpose | Broadcast an event type to multiple interested groups | Distribute work across a pool of workers |
+| Consumption relationship | Each subscription or consumer group has its own consumption stream | Consumers read from the same queue and split messages among themselves |
+| Scaling | Add a new subscription or consumer group for a new use case | Add workers to increase the group's processing capacity |
+| Failure of one receiver | Can be isolated per subscription/group | Typically affects message handling in that queue until retried or forwarded |
+| Example | `orders.completed` for analytics, billing, and notifications | `email.delivery` for email-sending workers |
 
-Tên gọi và chi tiết triển khai thay đổi theo broker. Kafka dùng topic và consumer group; RabbitMQ có exchange định tuyến message vào một hoặc nhiều queue. Không nên coi “topic” của Kafka và “topic exchange” của RabbitMQ là cùng một cấu trúc vật lý.
+Naming and implementation details vary by broker. Kafka uses topics and consumer groups; RabbitMQ uses exchanges that route messages into one or more queues. Do not treat a Kafka "topic" and a RabbitMQ "topic exchange" as the same physical construct.
 
-## 2. Topic: một sự kiện, nhiều luồng tiêu thụ độc lập
+## 2. Topic: one event, multiple independent consumption streams
 
-Topic thường đại diện cho một luồng sự kiện có cùng chủ đề hoặc hợp đồng. Producer publish message lên topic; các subscription hoặc consumer group nhận luồng đó theo cách độc lập. Ví dụ:
+A topic typically represents a stream of events sharing a subject or contract. A producer publishes messages to the topic; subscriptions or consumer groups consume that stream independently. For example:
 
 ```text
                     +--> consumer group analytics
@@ -34,15 +34,15 @@ orders.completed ---+--> consumer group invoicing
                     +--> consumer group notifications
 ```
 
-Trong Kafka, mỗi consumer group có offset riêng. Các consumer trong cùng group chia nhau partition của topic; một message trong một partition được một consumer thuộc group xử lý tại một thời điểm. Một group khác có thể đọc lại cùng message theo offset riêng. Vì vậy, ba nhóm `analytics`, `invoicing` và `notifications` có thể cùng nhận `OrderCompleted` mà không tranh nhau message.
+In Kafka, each consumer group maintains its own offsets. Consumers within the same group divide the topic's partitions; a message in a given partition is processed by one consumer in that group at a time. Another group can read the same message according to its own offsets. Thus, the three groups `analytics`, `invoicing`, and `notifications` can all receive `OrderCompleted` without competing with one another for messages.
 
-Topic phù hợp khi mỗi nhóm cần tự quyết định tốc độ tiêu thụ, thời điểm xử lý và chính sách retry. Nếu dịch vụ thông báo tạm ngừng, nhóm phân tích vẫn có thể tiếp tục đọc message của nó, miễn là dữ liệu còn trong thời hạn retention và consumer không vượt quá khả năng khôi phục.
+A topic is appropriate when each group needs to control its own consumption rate, processing timing, and retry policy. If the notification service goes down temporarily, the analytics group can continue reading its messages as long as the data stays within the retention window and the consumer stays within recovery limits.
 
-Topic không tự bảo đảm mọi consumer đều nhận được message vô thời hạn. Cần cấu hình retention, replication, partition, quyền truy cập và chính sách offset phù hợp. Với Kafka, message thường được giữ theo chính sách lưu trữ của topic thay vì bị xóa ngay khi một consumer đọc xong.
+A topic does not automatically guarantee that every consumer receives messages indefinitely. You must configure appropriate retention, replication, partitions, access permissions, and offset policies. With Kafka, messages are usually retained according to the topic's storage policy rather than deleted immediately once a consumer reads them.
 
-## 3. Queue: phân phối công việc cho các worker
+## 3. Queue: distributing work across workers
 
-Queue phù hợp với tác vụ mà một nhóm worker cùng chịu trách nhiệm. Ví dụ, ứng dụng tạo yêu cầu gửi email và đẩy message vào queue `email.delivery`. Nhiều worker cùng đọc queue; broker phân phối mỗi message cho một worker, và message được xác nhận sau khi xử lý thành công theo cơ chế của broker.
+A queue fits tasks shared by a pool of workers. For instance, an application creates an email-sending request and pushes a message to the `email.delivery` queue. Multiple workers read from the queue; the broker delivers each message to one worker, and the message is acknowledged after successful processing according to the broker's mechanism.
 
 ```text
                  +--> worker 1
@@ -50,24 +50,24 @@ email.delivery --+--> worker 2
                  +--> worker 3
 ```
 
-Trong mô hình competing consumers, các worker chia nhau tải. Khi một worker xử lý chậm hoặc dừng, broker có thể giao lại message chưa được acknowledge theo cấu hình. Điều này tăng khả năng phục hồi nhưng cũng có nghĩa một worker có thể đã thực hiện side effect trước khi mất kết nối và sau đó nhận lại message. Consumer vẫn cần idempotent.
+In the competing consumers model, workers share the load. When a worker is slow or stops, the broker can redeliver unacknowledged messages as configured. This improves resilience, but it also means a worker may have performed side effects before losing its connection and then receive the message again. Consumers still need to be idempotent.
 
-Queue thường có vòng đời message gắn với acknowledgement, retry, dead-letter và chính sách lưu trữ. Cần cấu hình durability, message persistence, visibility/acknowledgement timeout nếu broker hỗ trợ, giới hạn số lần giao và dead-letter queue. Những tùy chọn này là đặc tính broker, không tự được tạo chỉ bằng cách đặt tên target trong application event.
+Queues typically have a message lifecycle tied to acknowledgement, retries, dead-lettering, and storage policies. You need to configure durability, message persistence, visibility/acknowledgement timeouts if supported by the broker, delivery attempt limits, and dead-letter queues. These options are broker capabilities and are not created automatically just by naming a target on an application event.
 
-## 4. RabbitMQ: exchange định tuyến vào queue
+## 4. RabbitMQ: exchanges routing into queues
 
-Trong RabbitMQ, producer thường publish message vào exchange. Exchange áp dụng loại định tuyến và binding để quyết định queue nào nhận message. Một queue có thể nhận từ nhiều binding; một exchange có thể định tuyến message đến nhiều queue.
+In RabbitMQ, producers normally publish messages to an exchange. The exchange applies a routing type and bindings to decide which queues receive the message. A queue can receive from multiple bindings; an exchange can route messages to multiple queues.
 
-Các loại exchange thường gặp:
+Common exchange types:
 
-| Exchange | Cách định tuyến | Trường hợp dùng |
+| Exchange | Routing mechanism | Use case |
 |---|---|---|
-| Direct | Routing key phải khớp chính xác binding key | Định tuyến theo loại event hoặc nhóm đích cụ thể |
-| Topic | Routing key khớp pattern gồm các đoạn phân tách bằng dấu chấm | Định tuyến theo chủ đề và phân cấp, ví dụ `orders.completed` |
-| Fanout | Gửi đến mọi queue được bind | Phát cùng thông điệp đến nhiều queue mà không lọc routing key |
-| Headers | So khớp theo header của message | Định tuyến dựa trên metadata thay vì routing key |
+| Direct | Routing key must match the binding key exactly | Routing by specific event type or target group |
+| Topic | Routing key matches patterns made of dot-separated segments | Routing by subject and hierarchy, e.g., `orders.completed` |
+| Fanout | Sends to every bound queue | Broadcasting the same message to multiple queues without routing key filtering |
+| Headers | Matches based on message headers | Routing based on metadata instead of routing key |
 
-Với topic exchange, `*` khớp đúng một đoạn và `#` khớp không hoặc nhiều đoạn. Ví dụ binding `orders.*` có thể nhận `orders.completed` hoặc `orders.cancelled`; binding `orders.#` có thể nhận thêm `orders.payment.failed`. Mỗi queue được bind là một luồng nhận độc lập. Nếu ba queue cùng bind với pattern phù hợp, cả ba queue đều có thể nhận một bản message.
+With a topic exchange, `*` matches exactly one segment and `#` matches zero or more segments. For example, a binding `orders.*` can receive `orders.completed` or `orders.cancelled`; a binding `orders.#` can additionally receive `orders.payment.failed`. Each bound queue is an independent consumption stream. If three queues bind with matching patterns, all three queues can receive a copy of the message.
 
 ```text
 Producer
@@ -79,23 +79,23 @@ orders.events (topic exchange)
    +-- orders.# ---------> queue audit.events
 ```
 
-Trong ví dụ, `analytics.events` và `invoice.commands` nhận event hoàn tất đơn hàng; `audit.events` nhận mọi event thuộc họ `orders`. Tên queue mô tả mục đích tiêu thụ, còn routing key mô tả chủ đề message. Giữ hai khái niệm tách biệt giúp thay đổi nhóm consumer mà không buộc producer biết từng queue.
+In this example, `analytics.events` and `invoice.commands` receive order completion events; `audit.events` receives all events in the `orders` family. The queue name describes the consumption purpose, while the routing key describes the message topic. Keeping these two concepts separate allows changing consumer groups without forcing the producer to know about individual queues.
 
-## 5. Kafka: topic, partition và consumer group
+## 5. Kafka: topics, partitions, and consumer groups
 
-Kafka tổ chức message thành các topic có một hoặc nhiều partition. Producer có thể chỉ định key; partitioner dùng key để chọn partition, nhờ đó các message cùng key thường đi vào cùng partition. Kafka bảo toàn thứ tự trong một partition, không bảo đảm thứ tự toàn cục giữa mọi partition.
+Kafka organizes messages into topics with one or more partitions. A producer can specify a key; the partitioner uses the key to pick a partition, so messages with the same key usually go to the same partition. Kafka preserves order within a single partition, not globally across all partitions.
 
-Consumer group là đơn vị phối hợp đọc topic. Các consumer trong cùng group được chia partition; thông thường mỗi partition chỉ được gán cho tối đa một consumer trong group tại cùng thời điểm. Nếu group có ít consumer hơn số partition, một consumer có thể nhận nhiều partition. Nếu group có nhiều consumer hơn số partition, một số consumer sẽ không được gán partition.
+A consumer group is the coordination unit for reading a topic. Consumers in the same group are assigned partitions; typically each partition is assigned to at most one consumer in the group at any given time. If the group has fewer consumers than partitions, one consumer may handle multiple partitions. If the group has more consumers than partitions, some consumers will remain unassigned.
 
-Ví dụ, topic `orders.events` có sáu partition. Group `billing` có ba consumer thì mỗi consumer có thể xử lý hai partition. Group `analytics` có sáu consumer có thể xử lý song song từng partition. Cả hai group vẫn đọc cùng luồng topic theo offset riêng.
+For example, the `orders.events` topic has six partitions. If the `billing` group has three consumers, each consumer can process two partitions. If the `analytics` group has six consumers, it can process each partition in parallel. Both groups still read the same topic stream using their own offsets.
 
-Chọn message key theo yêu cầu thứ tự nghiệp vụ. Nếu cần xử lý các thay đổi của cùng một đơn hàng theo thứ tự, `orderId` là key hợp lý. Nếu dùng key ngẫu nhiên, các event của cùng đơn hàng có thể nằm ở nhiều partition và được xử lý song song, làm phức tạp việc dựng trạng thái. Ngược lại, một key có lưu lượng quá lớn có thể tạo hot partition và giới hạn thông lượng.
+Choose message keys according to business ordering requirements. If changes to the same order must be processed in sequence, `orderId` is a sensible key. Using a random key can spread events for the same order across multiple partitions and process them concurrently, complicating state reconstruction. Conversely, a key with disproportionately high traffic can create a hot partition and limit throughput.
 
-Consumer group không phải queue vật lý. Nó là cơ chế phối hợp offset và phân công partition trên topic. Mỗi group độc lập có thể đọc cùng message; các consumer trong cùng group chia nhau message theo partition.
+A consumer group is not a physical queue. It is a mechanism for coordinating offsets and partition assignments on a topic. Each independent group can read the same messages; consumers within the same group split messages by partition.
 
-## 6. Khai báo ý định định tuyến với Spring Modulith
+## 6. Declaring routing intent with Spring Modulith
 
-Trong Spring Modulith, module nghiệp vụ có thể đánh dấu event cần externalize bằng `@Externalized`. Target identifier biểu thị đích logic; integration adapter chịu trách nhiệm diễn giải identifier và gửi message theo cấu hình broker.
+In Spring Modulith, a business module can mark an event for externalization with `@Externalized`. The target identifier expresses the logical destination; the integration adapter is responsible for interpreting the identifier and sending the message according to broker configuration.
 
 ```java
 import java.time.Instant;
@@ -110,7 +110,7 @@ public record OrderCompleted(
 ) {}
 ```
 
-Service nghiệp vụ phát event trong transaction:
+The business service publishes the event within a transaction:
 
 ```java
 import org.springframework.context.ApplicationEventPublisher;
@@ -144,41 +144,41 @@ class CompleteOrder {
 }
 ```
 
-Trong ví dụ, `orders.completed` là target identifier được chọn theo quy ước của ứng dụng. Adapter Kafka có thể ánh xạ nó thành topic; adapter RabbitMQ có thể ánh xạ nó thành exchange và routing key, rồi dùng binding để đưa message vào các queue. Đây là ánh xạ ở tầng tích hợp; annotation không tự khai báo partition, consumer group, exchange, queue hay binding.
+In this example, `orders.completed` is a logical target identifier chosen by application convention. The Kafka adapter can map it to a topic; the RabbitMQ adapter can map it to an exchange and routing key, and then use bindings to deliver messages to queues. This mapping happens at the integration layer; the annotation does not itself declare partitions, consumer groups, exchanges, queues, or bindings.
 
-Giữ module phát event phụ thuộc vào hợp đồng nghiệp vụ và cơ chế publish của Spring. Không đưa tên queue riêng của từng consumer vào service nghiệp vụ, vì điều đó khiến producer phải biết topology vận hành của mọi hệ thống nhận.
+Keep the publishing module dependent only on business contracts and Spring's publishing mechanism. Do not embed consumer-specific queue names inside business services, as doing so forces the producer to know the operational topology of every receiving system.
 
-## 7. Thiết kế quy ước tên và topology
+## 7. Designing naming conventions and topology
 
-Tên topic, exchange, routing key và queue nên nhất quán, dễ tìm và phản ánh đúng vai trò:
+Topic, exchange, routing key, and queue names should be consistent, discoverable, and reflect their roles accurately:
 
-| Thành phần | Ví dụ | Ý nghĩa |
+| Component | Example | Meaning |
 |---|---|---|
-| Event type | `OrderCompleted` | Sự kiện nghiệp vụ đã xảy ra |
-| Target logic | `orders.completed` | Đích externalization do ứng dụng quy ước |
-| Kafka topic | `orders.events` | Luồng event của đơn hàng |
-| Kafka message key | `orderId` | Khóa chọn partition và giữ thứ tự theo đơn hàng |
-| Kafka consumer group | `billing` | Nhóm consumer xử lý cho nghiệp vụ hóa đơn |
-| Rabbit exchange | `orders.events` | Điểm nhận message để áp dụng routing |
-| Rabbit routing key | `orders.completed` | Chủ đề được dùng khi match binding |
-| Rabbit queue | `billing.order-completed` | Hàng đợi riêng của consumer hóa đơn |
+| Event type | `OrderCompleted` | The business event that occurred |
+| Logical target | `orders.completed` | Externalization target defined by application convention |
+| Kafka topic | `orders.events` | Stream of order events |
+| Kafka message key | `orderId` | Key for selecting partitions and preserving order per order |
+| Kafka consumer group | `billing` | Consumer group processing for the billing domain |
+| Rabbit exchange | `orders.events` | Entry point for applying routing |
+| Rabbit routing key | `orders.completed` | Subject matched against bindings |
+| Rabbit queue | `billing.order-completed` | Dedicated queue for the billing consumer |
 
-Không cần tạo một topic hoặc queue cho mọi class event nếu nhiều event thuộc cùng một luồng và có schema tương thích. Ngược lại, không nên dồn mọi loại message không liên quan vào một topic duy nhất nếu chúng có yêu cầu retention, quyền truy cập, thứ tự hoặc tải xử lý rất khác nhau.
+There is no need to create a separate topic or queue for every event class if multiple events belong to the same stream and have compatible schemas. Conversely, do not lump unrelated message types into a single topic if they have vastly different retention, access control, ordering, or traffic profiles.
 
-Khi quyết định topology, hãy xem xét:
+When deciding topology, consider:
 
-- Số nhóm consumer độc lập và khả năng xuất hiện consumer mới.
-- Nhu cầu giữ thứ tự theo aggregate hoặc loại nghiệp vụ.
-- Lưu lượng, kích thước message, partition và mức độ song song.
-- Retention, replay, acknowledgement, retry và dead-letter.
-- Ranh giới bảo mật, quyền publish/subscribe và dữ liệu được phép chia sẻ.
-- Cách triển khai schema và thay đổi topology mà không làm gián đoạn consumer hiện tại.
+- The number of independent consumer groups and likelihood of new consumers being added.
+- Ordering requirements per aggregate or business category.
+- Traffic volume, message size, partitions, and concurrency level.
+- Retention, replay, acknowledgement, retries, and dead-letter handling.
+- Security boundaries, publish/subscribe permissions, and what data may be shared.
+- How to evolve schemas and topology changes without disrupting existing consumers.
 
-## 8. Transaction, độ tin cậy và xử lý message trùng
+## 8. Transactions, reliability, and handling duplicate messages
 
-Việc publish event cần gắn với transaction nghiệp vụ. Nếu message được gửi trước khi transaction commit, consumer có thể nhìn thấy một thay đổi sau đó bị rollback. Nếu transaction đã commit nhưng ứng dụng dừng trước khi publish, message có thể chưa đến broker. Event publication registry của Spring Modulith hỗ trợ theo dõi publication và xác định công việc giao event còn chưa hoàn tất, tùy theo persistence và integration được cấu hình.
+Event publishing must be tied to the business transaction. If a message is sent before the transaction commits, consumers could observe a change that is later rolled back. If the transaction commits but the application stops before publishing, the message might never reach the broker. Spring Modulith's Event Publication Registry helps track publications and identify incomplete event deliveries, depending on the configured persistence and integration.
 
-Khi broker hoặc adapter retry, message có thể được giao nhiều lần. Với Kafka, consumer có thể đọc lại sau khi restart hoặc khi offset chưa được commit; với RabbitMQ, message chưa được acknowledge có thể được giao lại. Do đó, consumer nên lưu `eventId` đã xử lý và áp dụng side effect trong cùng transaction:
+When a broker or adapter retries, messages can be delivered more than once. With Kafka, a consumer may re-read messages after a restart or when offsets have not been committed; with RabbitMQ, unacknowledged messages can be redelivered. Consequently, consumers should record processed `eventId`s and apply side effects in the same transaction:
 
 ```java
 import org.springframework.transaction.annotation.Transactional;
@@ -194,63 +194,63 @@ public void handle(OrderCompleted event) {
 }
 ```
 
-Đặt unique constraint trên `eventId` để bảo vệ trường hợp nhiều worker nhận cùng event đồng thời. Nếu consumer gọi hệ thống bên ngoài, hãy truyền idempotency key hoặc dùng quy trình đối soát; transaction cục bộ không thể bảo đảm side effect ở dịch vụ khác chỉ xảy ra một lần.
+Place a unique constraint on `eventId` to guard against multiple workers receiving the same event concurrently. If the consumer calls external systems, pass an idempotency key or use a reconciliation process; a local transaction cannot guarantee that side effects in another service occur only once.
 
-Đối với lỗi tạm thời, dùng retry có backoff, jitter và giới hạn số lần thử. Lỗi không thể tự phục hồi như schema không hợp lệ cần chuyển sang dead-letter hoặc hàng chờ điều tra. Tránh retry vô hạn vì một message độc hại hoặc không tương thích có thể chiếm tài nguyên và cản trở các message khác.
+For transient errors, use retries with backoff, jitter, and a maximum attempt limit. Non-recoverable errors such as invalid schemas should go to a dead-letter queue or an investigation queue. Avoid infinite retries because a poison or incompatible message can tie up resources and block other messages.
 
-## 9. Thứ tự, phân vùng và khả năng mở rộng
+## 9. Ordering, partitioning, and scalability
 
-Định tuyến message không tự bảo đảm thứ tự nghiệp vụ. Kafka chỉ bảo toàn thứ tự trong một partition; RabbitMQ có thể thay đổi thứ tự quan sát được khi có nhiều consumer, retry, requeue hoặc nhiều queue. Nếu nghiệp vụ yêu cầu thứ tự, cần xác định rõ phạm vi: toàn hệ thống, theo khách hàng, theo đơn hàng hay theo aggregate.
+Message routing does not guarantee business ordering by itself. Kafka only preserves order within a single partition; RabbitMQ can alter observed order when multiple consumers, retries, requeues, or multiple queues are involved. If the business requires ordering, clearly define the scope: system-wide, per customer, per order, or per aggregate.
 
-Một cách phổ biến là dùng aggregate ID làm partition key hoặc routing key. Với Kafka, key giúp các event cùng aggregate vào cùng partition. Với RabbitMQ, có thể dùng routing key để đưa event của một aggregate đến một queue hoặc nhóm queue nhất định, nhưng cần thiết kế consumer để không xử lý song song sai thứ tự. Có thể dùng sequence number hoặc aggregate version để phát hiện event đến muộn hoặc bị thiếu.
+A common pattern is using the aggregate ID as the partition key or routing key. With Kafka, the key routes events for the same aggregate to the same partition. With RabbitMQ, routing keys can direct events for an aggregate to a specific queue or queue group, though consumers must be designed to avoid out-of-order concurrent processing. Sequence numbers or aggregate versions can be used to detect late or missing events.
 
-Mở rộng consumer cũng cần gắn với topology. Tăng số consumer trong Kafka group chỉ tăng song song đến giới hạn số partition. Tăng worker đọc cùng Rabbit queue có thể tăng thông lượng, nhưng cần cân nhắc thứ tự và tải lên hệ thống phụ thuộc. Một queue hoặc partition có lưu lượng lệch lớn có thể trở thành nút thắt.
+Consumer scaling also depends on topology. Increasing consumers in a Kafka group only increases parallelism up to the number of partitions. Adding workers reading from the same RabbitMQ queue can increase throughput, but you must weigh ordering and downstream load. A queue or partition with heavily skewed traffic can become a bottleneck.
 
-## 10. Bảo mật và quan sát định tuyến
+## 10. Security and routing observability
 
-Broker là ranh giới bảo mật giữa các tiến trình. Chỉ cấp quyền publish cho producer và subscribe cho đúng consumer; dùng TLS và cơ chế xác thực của nền tảng. Không đưa token, mật khẩu hoặc dữ liệu nhạy cảm không cần thiết vào payload, header hay routing key. Routing key và tên topic thường hiển thị trong công cụ vận hành nên không nên chứa bí mật.
+The broker is a security boundary between processes. Grant publish permissions only to producers and subscribe permissions only to authorized consumers; use TLS and the platform's authentication mechanisms. Do not put tokens, passwords, or unnecessary sensitive data into payloads, headers, or routing keys. Routing keys and topic names often show up in operational tools, so they must not contain secrets.
 
-Để điều tra một event không đến đúng nơi, cần theo dõi:
+To troubleshoot an event that did not arrive where expected, track:
 
-- Event ID, correlation ID và trace ID xuyên suốt producer, broker và consumer.
-- Target identifier và destination thực tế được adapter chọn.
-- Tỷ lệ publish thành công, lỗi theo destination và tuổi publication đang chờ.
-- Kafka: partition, offset, consumer group lag và rebalance.
-- RabbitMQ: queue depth, unacknowledged messages, redelivery và dead-letter count.
-- Độ trễ từ lúc event xảy ra đến lúc từng consumer hoàn tất xử lý.
+- Event ID, correlation ID, and trace ID across producer, broker, and consumer.
+- Target identifier and the actual destination chosen by the adapter.
+- Publish success rate, errors per destination, and age of pending publications.
+- Kafka: partition, offset, consumer group lag, and rebalances.
+- RabbitMQ: queue depth, unacknowledged messages, redeliveries, and dead-letter counts.
+- Latency from when the event occurred until each consumer completes processing.
 
-Không ghi toàn bộ payload vào log mặc định. Log metadata định tuyến, định danh event và mã lỗi thường đủ để tìm message mà không làm lộ dữ liệu nghiệp vụ.
+Do not log full payloads by default. Logging routing metadata, event identifiers, and error codes is usually sufficient to locate a message without exposing business data.
 
-## 11. Kiểm thử topology và routing
+## 11. Testing topology and routing
 
-Kiểm thử định tuyến cần chứng minh message đến đúng nhóm nhận và không bị gửi nhầm sang nhóm khác. Các trường hợp nên có:
+Routing tests must prove that messages reach the intended receiving groups and are not misrouted to others. Cases to cover:
 
-1. **Target mapping:** event có `@Externalized` được ánh xạ đến đúng topic hoặc exchange theo cấu hình adapter.
-2. **Nhiều nhóm nhận:** một event trên topic được các consumer group độc lập nhận; hoặc một message RabbitMQ được route đến tất cả queue có binding phù hợp.
-3. **Queue competing consumers:** nhiều worker cùng đọc một queue và chia sẻ tải theo ngữ nghĩa broker.
-4. **Routing key:** kiểm tra direct/topic/fanout binding hoặc quy tắc chọn partition key theo các trường hợp thực tế.
-5. **Transaction rollback:** publisher rollback thì không phát ra message đại diện cho thay đổi chưa commit.
-6. **Retry và duplicate:** mô phỏng lỗi, redelivery hoặc đọc lại và xác nhận consumer idempotent.
-7. **Ordering:** phát nhiều event cùng aggregate và xác nhận thứ tự theo phạm vi nghiệp vụ đã chọn.
-8. **Quyền truy cập:** producer và consumer chỉ truy cập destination được cấp quyền.
+1. **Target mapping:** an event with `@Externalized` maps to the expected topic or exchange per adapter configuration.
+2. **Multiple receiving groups:** an event on a topic is received by independent consumer groups; or a RabbitMQ message is routed to all queues with matching bindings.
+3. **Competing consumers queue:** multiple workers read from one queue and share load according to broker semantics.
+4. **Routing key:** verify direct/topic/fanout bindings or partition key selection rules against realistic scenarios.
+5. **Transaction rollback:** when the publisher rolls back, no message representing uncommitted changes is emitted.
+6. **Retries and duplicates:** simulate failures, redeliveries, or re-reads and confirm consumers are idempotent.
+7. **Ordering:** publish multiple events for the same aggregate and verify ordering within the chosen business scope.
+8. **Access control:** producers and consumers can only access authorized destinations.
 
-Unit test có thể kiểm tra quy tắc chọn target hoặc routing key. Integration test với broker tương thích cần xác nhận topology, serializer, binding, partition, acknowledgement và quyền truy cập. Mock một adapter không chứng minh cấu hình broker thực tế đúng.
+Unit tests can check target or routing key selection rules. Integration tests with a compatible broker should verify topology, serializers, bindings, partitions, acknowledgements, and access control. Mocking an adapter does not prove that the actual broker configuration is valid.
 
-## 12. Quy trình xử lý sự cố
+## 12. Troubleshooting workflow
 
-Khi consumer không nhận được event, lần theo đường đi từ producer đến broker rồi đến consumer. Trước tiên xác nhận transaction publisher đã commit và publication được registry ghi nhận. Tiếp theo kiểm tra target identifier, ánh xạ destination, kết nối và quyền publish. Sau đó xác nhận topic hoặc exchange có tồn tại, routing key hoặc binding có khớp, message đã vào broker chưa và consumer có subscribe đúng topic, group hoặc queue không.
+When a consumer does not receive an event, trace the path from producer to broker to consumer. First confirm the publisher transaction committed and the publication was recorded in the registry. Next check the target identifier, destination mapping, connectivity, and publish permissions. Then confirm the topic or exchange exists, the routing key or binding matches, the message entered the broker, and the consumer is subscribed to the right topic, group, or queue.
 
-Nếu message đã vào broker nhưng chưa được xử lý, xem consumer lag, queue depth, trạng thái worker, offset hoặc acknowledgement và lỗi deserialize. Nếu message bị đưa vào dead-letter, giữ lại event ID và nguyên nhân trước khi quyết định sửa payload hay cấu hình rồi phát lại. Khi replay hoặc resubmit, duy trì event ID để consumer nhận diện bản gửi lại và tránh lặp side effect.
+If the message reached the broker but has not been processed, inspect consumer lag, queue depth, worker health, offsets or acknowledgements, and deserialization errors. If a message landed in a dead-letter queue, preserve the event ID and failure reason before deciding whether to fix the payload or configuration and replay it. When replaying or resubmitting, preserve the event ID so consumers recognize the redelivery and avoid duplicating side effects.
 
-Không xóa queue, reset offset hoặc purge topic như bước xử lý đầu tiên. Những thao tác này có thể làm mất message hoặc khiến consumer xử lý lại lượng dữ liệu lớn. Chỉ thực hiện theo quy trình vận hành có đánh giá phạm vi ảnh hưởng và phương án khôi phục.
+Do not delete queues, reset offsets, or purge topics as a first troubleshooting step. Those actions can cause message loss or force consumers to reprocess large volumes of data. Only perform them under an operational procedure after assessing blast radius and recovery plans.
 
-## 13. Những điểm cần nhớ
+## 13. Key takeaways
 
-- Topic phù hợp cho publish-subscribe: nhiều nhóm consumer độc lập có thể nhận cùng một luồng event.
-- Queue phù hợp cho competing consumers: một nhóm worker chia nhau xử lý công việc.
-- Kafka dùng topic, partition và consumer group; RabbitMQ dùng exchange, routing key, binding và queue.
-- `@Externalized` khai báo event và target logic; adapter cùng cấu hình broker quyết định destination và routing thực tế.
-- Message có thể được giao lại; consumer cần idempotent, retry có giới hạn và có quan sát.
-- Chọn key, partition, queue và binding theo yêu cầu thứ tự, tải, retention, bảo mật và khả năng phục hồi.
+- Topics fit publish-subscribe: multiple independent consumer groups can receive the same event stream.
+- Queues fit competing consumers: a pool of workers shares the workload.
+- Kafka uses topics, partitions, and consumer groups; RabbitMQ uses exchanges, routing keys, bindings, and queues.
+- `@Externalized` declares the event and logical target; the adapter together with broker configuration determines the actual destination and routing.
+- Messages may be redelivered; consumers must be idempotent, retries must be bounded, and observability must be in place.
+- Choose keys, partitions, queues, and bindings according to ordering, traffic, retention, security, and recovery requirements.
 
-Khi mô hình topic và queue phản ánh đúng nhu cầu tiêu thụ, target externalization được ánh xạ rõ ràng và consumer có khả năng xử lý lặp an toàn, hệ thống Spring Modulith có thể mở rộng giao tiếp sự kiện qua broker mà vẫn giữ module nghiệp vụ độc lập với topology của các hệ thống nhận.
+When the topic and queue model accurately reflects consumption needs, externalization targets are mapped cleanly, and consumers handle duplicates safely, a Spring Modulith system can scale event communication over a broker while keeping business modules independent of downstream topology.

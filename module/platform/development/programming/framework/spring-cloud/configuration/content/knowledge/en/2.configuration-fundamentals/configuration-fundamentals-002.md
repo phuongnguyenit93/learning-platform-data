@@ -1,36 +1,36 @@
-# Đọc cấu hình bằng Environment, @Value và @ConfigurationProperties
+# Reading Configuration with Environment, @Value, and @ConfigurationProperties
 
-Trong ứng dụng Spring Boot, cấu hình có thể đến từ nhiều nguồn: file YAML hoặc properties, biến môi trường, tham số JVM, dòng lệnh và Spring Cloud Config Server. Spring Boot hợp nhất các nguồn này thành môi trường cấu hình của ứng dụng. Mã Java đọc giá trị từ môi trường đó bằng `Environment`, nhận một vài giá trị trực tiếp bằng `@Value`, hoặc ánh xạ cả nhóm cấu hình thành đối tượng có kiểu bằng `@ConfigurationProperties`.
+In a Spring Boot application, configuration can come from multiple sources: YAML or properties files, environment variables, JVM arguments, command-line arguments, and Spring Cloud Config Server. Spring Boot merges these sources into the application's configuration environment. Java code reads values from that environment using `Environment`, injects individual values directly with `@Value`, or binds an entire group of properties into a typed object with `@ConfigurationProperties`.
 
-Bài học này tập trung vào cách chọn đúng cơ chế đọc cấu hình, cách giá trị được phân giải khi có nhiều nguồn và điều cần lưu ý khi cấu hình được tải tập trung từ Git qua Spring Cloud Config.
+This lesson focuses on choosing the right configuration-reading mechanism, how values are resolved when multiple sources exist, and what to keep in mind when configuration is loaded centrally from Git via Spring Cloud Config.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích vai trò của `Environment` và thứ tự ưu tiên giữa các nguồn cấu hình.
-- Đọc một giá trị đơn bằng `Environment` hoặc `@Value`.
-- Gom cấu hình phân cấp vào một lớp `@ConfigurationProperties`, có chuyển đổi kiểu và kiểm tra hợp lệ.
-- Theo dấu cấu hình từ Config Server đến bean Spring Boot và hiểu giới hạn của việc cập nhật nóng.
+- Explain the role of `Environment` and the precedence order among configuration sources.
+- Read a single value using `Environment` or `@Value`.
+- Group hierarchical configuration into a `@ConfigurationProperties` class with type conversion and validation.
+- Trace configuration from Config Server to Spring Boot beans and understand the limits of hot reloading.
 
-## 1. Từ nguồn cấu hình đến mã Java
+## 1. From Configuration Sources to Java Code
 
-Spring Boot không yêu cầu mỗi thành phần tự mở file cấu hình. Trong quá trình khởi động, framework nạp các nguồn cấu hình và cung cấp chúng qua `Environment`. Các cơ chế đọc cấu hình của ứng dụng sử dụng môi trường này:
+Spring Boot does not require each component to open configuration files on its own. During startup, the framework loads configuration sources and exposes them through `Environment`. The application's configuration-reading mechanisms use this environment:
 
 ```mermaid
 flowchart TD
     A["application.yml / application.properties"] --> E["Spring Environment"]
-    B["Biến môi trường, JVM, dòng lệnh"] --> E
+    B["Environment variables, JVM, command line"] --> E
     C["Spring Cloud Config Server"] --> E
     E --> D["Environment.getProperty(...)"]
     E --> V["@Value"]
     E --> P["@ConfigurationProperties"]
-    D --> R["Mã ứng dụng"]
+    D --> R["Application code"]
     V --> R
     P --> R
 ```
 
-Với Spring Cloud Config, ứng dụng khách (Config Client) lấy cấu hình từ Config Server trong lúc khởi động. Config Server thường đọc một Git repository và chọn tập tin dựa trên tên ứng dụng, profile và label. Sau khi được nạp, các thuộc tính từ xa trở thành một phần của môi trường cấu hình ở phía client; mã ứng dụng vẫn đọc chúng bằng các cơ chế Spring Boot quen thuộc.
+With Spring Cloud Config, the client application (Config Client) fetches configuration from Config Server during startup. Config Server typically reads a Git repository and selects files based on the application name, profile, and label. Once loaded, remote properties become part of the client's configuration environment; application code continues to read them using familiar Spring Boot mechanisms.
 
-Ví dụ, phần cấu hình phía client có thể khai báo:
+For example, the client-side configuration may declare:
 
 ```yaml
 spring:
@@ -44,7 +44,7 @@ spring:
       label: main
 ```
 
-Trong Git repository của Config Server, một file như `inventory-service-dev.yml` có thể chứa:
+In Config Server's Git repository, a file such as `inventory-service-dev.yml` may contain:
 
 ```yaml
 inventory:
@@ -55,13 +55,13 @@ inventory:
     backoff: 500ms
 ```
 
-Tên ứng dụng, profile và label giúp Config Server chọn đúng cấu hình. Có thể hình dung endpoint tra cứu của Config Server theo dạng `/{application}/{profile}/{label}`: `inventory-service` là application, `dev` là profile và `main` là nhánh hoặc label Git. Label cũng có thể đại diện cho tag hay commit tùy cấu hình backend.
+The application name, profile, and label help Config Server select the right configuration. You can think of Config Server's lookup endpoint as `/{application}/{profile}/{label}`: `inventory-service` is the application, `dev` is the profile, and `main` is the Git branch or label. Depending on backend configuration, the label can also represent a tag or commit.
 
-Tiền tố `optional:` trong `spring.config.import` cho phép ứng dụng tiếp tục khởi động nếu Config Server không truy cập được; khi đó ứng dụng có thể thiếu các giá trị chỉ có ở nguồn từ xa. Nếu Config Server là phụ thuộc bắt buộc để ứng dụng chạy đúng, bỏ `optional:` để lỗi kết nối được phát hiện ngay khi khởi động. Không nên dùng chế độ tùy chọn rồi âm thầm dựa vào các giá trị mặc định cho cấu hình quan trọng.
+The `optional:` prefix in `spring.config.import` allows the application to continue starting if Config Server is unreachable; in that case, the application may lack values that only exist in the remote source. If Config Server is a required dependency for the application to run correctly, omit `optional:` so connection failures are caught immediately at startup. Avoid using optional mode and silently relying on defaults for critical configuration.
 
-## 2. Đọc giá trị bằng Environment
+## 2. Reading Values with Environment
 
-`Environment` là giao diện truy cập môi trường cấu hình của Spring. Nó phù hợp khi cần tra cứu theo tên khóa, kiểm tra một thuộc tính có tồn tại hay không, hoặc cần giá trị mặc định và kiểu dữ liệu đích.
+`Environment` is Spring's interface for accessing the configuration environment. It is suitable when you need to look up a property by key name, check whether a property exists, or specify a default value and target data type.
 
 ```java
 import java.time.Duration;
@@ -92,21 +92,21 @@ public class InventoryConfigInspector {
 }
 ```
 
-Một số thao tác thường dùng:
+Commonly used operations:
 
-- `getProperty("inventory.api-url")` trả về chuỗi hoặc `null` nếu không tìm thấy khóa.
-- `getProperty("inventory.connect-timeout", Duration.class)` yêu cầu Spring chuyển đổi giá trị sang kiểu `Duration`.
-- `getProperty(key, targetType, defaultValue)` trả về giá trị mặc định khi khóa không tồn tại.
-- `containsProperty(key)` kiểm tra sự hiện diện của khóa.
-- `getActiveProfiles()` cho biết các profile đang hoạt động trong môi trường.
+- `getProperty("inventory.api-url")` returns a string or `null` if the key is not found.
+- `getProperty("inventory.connect-timeout", Duration.class)` asks Spring to convert the value to `Duration`.
+- `getProperty(key, targetType, defaultValue)` returns the default value when the key does not exist.
+- `containsProperty(key)` checks whether the key is present.
+- `getActiveProfiles()` returns the profiles currently active in the environment.
 
-Spring hỗ trợ chuyển đổi kiểu cho nhiều kiểu dữ liệu phổ biến, chẳng hạn `Duration`, số, boolean, enum và URI. Ví dụ `2s`, `500ms` hoặc `3m` có thể được chuyển thành `Duration` mà không cần tự phân tích chuỗi.
+Spring supports type conversion for many common types, such as `Duration`, numbers, booleans, enums, and URIs. For example, `2s`, `500ms`, or `3m` can be converted to `Duration` without writing manual string parsing logic.
 
-`Environment` hữu ích cho tra cứu có điều kiện hoặc những tình huống cần kiểm tra khóa ở thời điểm chạy. Tuy nhiên, nếu nhiều lớp nghiệp vụ cùng gọi `getProperty` với các chuỗi khóa rải rác, việc đổi tên khóa và kiểm tra cấu hình sẽ khó quản lý. Với một nhóm cấu hình ổn định, nên gom chúng vào `@ConfigurationProperties`.
+`Environment` is useful for conditional lookups or cases where keys must be inspected at runtime. However, if many business classes call `getProperty` with scattered key strings, renaming keys and validating configuration become difficult to manage. For a stable group of properties, consolidate them into `@ConfigurationProperties`.
 
-## 3. Tiêm một vài giá trị bằng @Value
+## 3. Injecting Individual Values with @Value
 
-`@Value` đưa một thuộc tính vào bean khi Spring tạo bean đó. Cách này gọn khi một thành phần chỉ cần một hoặc vài giá trị đơn lẻ.
+`@Value` injects a property into a bean when Spring creates that bean. This approach is concise when a component only needs one or a few standalone values.
 
 ```java
 import java.net.URI;
@@ -128,25 +128,25 @@ public class InventoryClient {
         this.connectTimeout = connectTimeout;
     }
 
-    // Các phương thức gọi dịch vụ sử dụng apiUrl và connectTimeout.
+    // Service call methods using apiUrl and connectTimeout.
 }
 ```
 
-Trong biểu thức `@Value`:
+In a `@Value` expression:
 
-- `${inventory.api-url}` là placeholder tham chiếu đến khóa cấu hình.
-- `${inventory.connect-timeout:2s}` dùng `2s` làm giá trị mặc định nếu khóa không có.
-- Nếu khóa bắt buộc không tồn tại và không có giá trị mặc định, Spring thường báo lỗi khi tạo bean. Điều này giúp phát hiện cấu hình thiếu sớm.
+- `${inventory.api-url}` is a placeholder referencing a configuration key.
+- `${inventory.connect-timeout:2s}` uses `2s` as the default value if the key is absent.
+- If a required key does not exist and has no default value, Spring typically fails when creating the bean. This helps catch missing configuration early.
 
-Spring cũng hỗ trợ SpEL với cú pháp `#{...}`, nhưng không nên biến các biểu thức `@Value` thành nơi chứa logic cấu hình phức tạp. Hãy giữ phép tính nghiệp vụ trong mã Java và giữ cấu hình ở dạng dữ liệu rõ ràng.
+Spring also supports SpEL with the `#{...}` syntax, but you should not turn `@Value` expressions into a place for complex configuration logic. Keep business calculations in Java code and keep configuration as clear data.
 
-Ưu tiên constructor injection như ví dụ trên để thể hiện rõ bean cần những giá trị nào và giúp kiểm thử dễ hơn. `@Value` không tự biến một giá trị đã tiêm thành giá trị luôn thay đổi theo Config Server. Giá trị thường được giải quyết khi bean được tạo; nếu bean cần được làm mới sau một sự kiện refresh, phải dùng cơ chế refresh phù hợp của Spring Cloud.
+Prefer constructor injection as shown above to make the bean's dependencies explicit and make testing easier. `@Value` does not automatically turn an injected value into something that dynamically changes whenever Config Server updates. Values are typically resolved when the bean is created; if a bean needs to be refreshed after a refresh event, an appropriate Spring Cloud refresh mechanism must be used.
 
-## 4. Ánh xạ nhóm cấu hình bằng @ConfigurationProperties
+## 4. Binding Configuration Groups with @ConfigurationProperties
 
-Khi cấu hình có nhiều khóa liên quan, cấu trúc lồng nhau, danh sách hoặc bản đồ, `@ConfigurationProperties` thường là lựa chọn phù hợp. Spring Boot bind các khóa có cùng prefix vào một đối tượng Java có kiểu.
+When configuration involves multiple related keys, nested structures, lists, or maps, `@ConfigurationProperties` is usually the right choice. Spring Boot binds keys sharing a prefix into a typed Java object.
 
-Với YAML ở phần đầu bài, có thể khai báo:
+With the YAML shown earlier, you can declare:
 
 ```java
 import java.net.URI;
@@ -173,7 +173,7 @@ public record InventoryProperties(
 }
 ```
 
-Đăng ký quét các lớp cấu hình trong ứng dụng:
+Register configuration property scanning in the application:
 
 ```java
 import org.springframework.boot.SpringApplication;
@@ -190,7 +190,7 @@ public class InventoryApplication {
 }
 ```
 
-Sau đó, inject đối tượng cấu hình vào thành phần cần dùng:
+Then, inject the configuration object into the component that needs it:
 
 ```java
 import java.net.URI;
@@ -211,98 +211,97 @@ public class InventoryService {
         URI endpoint = properties.apiUrl();
         Duration timeout = properties.connectTimeout();
         int attempts = properties.retry().maxAttempts();
-        // Sử dụng các giá trị đã được bind trong xử lý dịch vụ.
+        // Use the bound values in service processing.
     }
 }
 ```
 
-Ví dụ trên dùng Java record và cú pháp phù hợp với Spring Boot 3.x. Nếu dùng các phiên bản Spring Boot cũ hơn, cần đối chiếu cách hỗ trợ constructor binding và namespace validation của phiên bản đó. Khi sử dụng các annotation như `@NotNull` hoặc `@Min`, ứng dụng cần có implementation Jakarta Bean Validation, thường được thêm qua `spring-boot-starter-validation`.
+The example above uses Java records and syntax appropriate for Spring Boot 3.x. If you use older versions of Spring Boot, verify how constructor binding and validation namespaces are supported in that version. When using annotations such as `@NotNull` or `@Min`, the application needs a Jakarta Bean Validation implementation, typically added via `spring-boot-starter-validation`.
 
-Các lợi ích chính của `@ConfigurationProperties`:
+Key benefits of `@ConfigurationProperties`:
 
-1. **Có cấu trúc:** các khóa `inventory.*` được gom vào một đối tượng thay vì nằm rải rác trong nhiều biểu thức chuỗi.
-2. **Có kiểu dữ liệu:** Spring chuyển đổi chuỗi thành `URI`, `Duration`, số, boolean, enum và các kiểu được hỗ trợ.
-3. **Hỗ trợ cấu hình lồng nhau:** nhóm `inventory.retry.*` được bind vào đối tượng `Retry`.
-4. **Hỗ trợ kiểm tra hợp lệ:** `@Validated`, `@NotNull`, `@Min` và `@Valid` giúp phát hiện giá trị thiếu hoặc không hợp lệ khi khởi động.
-5. **Dễ kiểm thử và bảo trì:** các thành phần nhận một đối tượng cấu hình rõ ràng, có thể kiểm tra độc lập.
+1. **Structured:** `inventory.*` keys are grouped into one object instead of scattered across multiple string expressions.
+2. **Typed:** Spring converts strings into `URI`, `Duration`, numbers, booleans, enums, and other supported types.
+3. **Supports nested configuration:** the `inventory.retry.*` group is bound into the `Retry` object.
+4. **Supports validation:** `@Validated`, `@NotNull`, `@Min`, and `@Valid` help detect missing or invalid values at startup.
+5. **Easy to test and maintain:** components receive a clear configuration object that can be tested independently.
 
-Spring Boot hỗ trợ relaxed binding, vì vậy tên khóa trong YAML thường viết theo kebab-case như `connect-timeout`, trong khi thuộc tính Java dùng camelCase như `connectTimeout`. Các dạng tên tương ứng được binder ánh xạ theo quy tắc của Spring Boot. Dù vậy, nên thống nhất một cách viết trong file cấu hình để người vận hành dễ tìm và so sánh.
+Spring Boot supports relaxed binding, so YAML key names are commonly written in kebab-case such as `connect-timeout`, while Java properties use camelCase such as `connectTimeout`. Equivalent name variants are mapped by the binder according to Spring Boot rules. Even so, stick to one consistent naming style in configuration files so operators can easily search and compare settings.
 
-## 5. Chọn cơ chế nào?
+## 5. Which Mechanism Should You Choose?
 
-| Nhu cầu | Cơ chế phù hợp | Lý do |
+| Need | Suitable Mechanism | Reason |
 |---|---|---|
-| Tra cứu một khóa theo điều kiện hoặc tại thời điểm chạy | `Environment` | Chủ động tra cứu, kiểm tra tồn tại và chọn kiểu trả về |
-| Tiêm một hoặc vài giá trị đơn vào một bean | `@Value` | Ngắn gọn, thể hiện trực tiếp phụ thuộc của bean |
-| Quản lý một nhóm cấu hình có cấu trúc | `@ConfigurationProperties` | Có kiểu, hỗ trợ cấu trúc lồng nhau và validation |
-| Cấu hình cần được dùng ở nhiều thành phần | `@ConfigurationProperties` | Tập trung prefix và tạo một hợp đồng cấu hình dùng chung |
+| Look up a key conditionally or at runtime | `Environment` | Explicit lookup, existence checks, and target type selection |
+| Inject one or a few standalone values into a bean | `@Value` | Concise, directly shows bean dependencies |
+| Manage a structured configuration group | `@ConfigurationProperties` | Strongly typed, supports nested structures and validation |
+| Configuration needed across multiple components | `@ConfigurationProperties` | Centralizes the prefix and creates a shared configuration contract |
 
-Tránh khai báo cùng một khóa ở nhiều lớp cấu hình Java chỉ vì mỗi nơi có thể dùng một cách đọc khác nhau. Hãy xác định một đối tượng cấu hình làm điểm truy cập chính cho nhóm thuộc tính dùng chung; chỉ dùng `Environment` hoặc `@Value` cho nhu cầu thực sự đơn giản hoặc đặc thù.
+Avoid declaring the same key across multiple Java configuration classes just because each place uses a different reading approach. Define a single configuration object as the primary access point for a shared property group; reserve `Environment` or `@Value` for genuinely simple or specialized needs.
 
-## 6. Hiểu thứ tự ưu tiên khi nhiều nguồn cùng khai báo một khóa
+## 6. Understanding Precedence Order When Multiple Sources Declare the Same Key
 
-Một khóa có thể xuất hiện đồng thời trong file cấu hình local, Config Server, biến môi trường, thuộc tính JVM hoặc tham số dòng lệnh. Spring giải quyết xung đột dựa trên thứ tự ưu tiên của các property source: nguồn có độ ưu tiên cao hơn sẽ cung cấp giá trị được đọc.
+A key can appear simultaneously in local configuration files, Config Server, environment variables, JVM properties, or command-line arguments. Spring resolves conflicts based on the precedence order of property sources: the higher-precedence source provides the value that is read.
 
-Không nên học thuộc một danh sách thứ tự duy nhất rồi áp dụng cho mọi ứng dụng. Thứ tự cụ thể phụ thuộc phiên bản Spring Boot, cách nạp cấu hình, môi trường chạy và cách Spring Cloud Config được tích hợp. Đặc biệt, remote property source của Config Server có quy tắc override riêng. Các thuộc tính như `spring.cloud.config.allowOverride`, `spring.cloud.config.overrideNone` và `spring.cloud.config.overrideSystemProperties` điều chỉnh khả năng ghi đè giữa cấu hình từ xa và cấu hình local. Cần kiểm tra tài liệu đúng phiên bản Spring Cloud đang dùng; `allowOverride` phải được đặt trong property source do Config Server cung cấp để có hiệu lực theo cơ chế override này.
+Do not memorize a single fixed precedence list and apply it blindly to every application. The exact order depends on the Spring Boot version, how configuration is loaded, the runtime environment, and how Spring Cloud Config is integrated. In particular, Config Server's remote property source has its own override rules. Properties such as `spring.cloud.config.allowOverride`, `spring.cloud.config.overrideNone`, and `spring.cloud.config.overrideSystemProperties` govern override behavior between remote and local configuration. Check the documentation for your exact Spring Cloud version; `allowOverride` must be placed in a property source provided by Config Server to take effect under that override mechanism.
 
-Giả sử cùng khóa `inventory.connect-timeout` được khai báo ở Git, file local và biến môi trường. Nếu ứng dụng nhận giá trị không như mong đợi, hãy kiểm tra lần lượt:
+Suppose the same key `inventory.connect-timeout` is declared in Git, a local file, and an environment variable. If the application receives an unexpected value, check the following in order:
 
-1. Client có tải đúng Config Server URI hay không.
-2. `spring.application.name`, profile và label có khớp với file/nhánh trong Git hay không.
-3. Khóa có đúng chính tả và đúng prefix hay không.
-4. Các nguồn cấu hình nào đang chứa khóa đó và nguồn nào có độ ưu tiên cao hơn.
-5. Các cờ override của Spring Cloud Config có đang thay đổi quy tắc mặc định hay không.
+1. Whether the client loaded the right Config Server URI.
+2. Whether `spring.application.name`, profile, and label match the file/branch in Git.
+3. Whether the key spelling and prefix are exact.
+4. Which configuration sources contain that key and which source has higher precedence.
+5. Whether Spring Cloud Config override flags are changing the default rules.
 
-Trong môi trường phát triển, Spring Boot Actuator có thể hỗ trợ kiểm tra endpoint `env` hoặc `configprops` nếu endpoint được bật. Các endpoint này có thể tiết lộ tên khóa và thông tin cấu hình nhạy cảm, vì vậy chỉ bật khi cần, giới hạn quyền truy cập và không công khai chúng tùy tiện trên production.
+In development environments, Spring Boot Actuator can help inspect the `env` or `configprops` endpoints if enabled. These endpoints can expose key names and sensitive configuration details, so enable them only when needed, restrict access, and never expose them indiscriminately in production.
 
-## 7. Cấu hình tập trung và cập nhật khi ứng dụng đang chạy
+## 7. Centralized Configuration and Runtime Updates
 
-Config Client thường lấy cấu hình trong quá trình khởi động. Khi một commit mới được đẩy lên Git, các instance đang chạy không tự động đọc lại mọi thay đổi chỉ vì repository đã cập nhật.
+Config Client typically fetches configuration during startup. When a new commit is pushed to Git, running instances do not automatically reload every change simply because the repository was updated.
 
-Spring Cloud cung cấp cơ chế refresh để client nạp lại cấu hình. Khi endpoint refresh được bật và được bảo vệ phù hợp, có thể gửi yêu cầu `POST /actuator/refresh` đến một instance để phát sự kiện làm mới. Các bean thuộc `@RefreshScope` được loại khỏi cache và tạo lại khi được truy cập lần tiếp theo. Spring Cloud cũng hỗ trợ cập nhật lại các bean `@ConfigurationProperties` theo cơ chế refresh; cần kiểm thử hành vi của loại bean và phiên bản đang triển khai.
+Spring Cloud provides a refresh mechanism for clients to reload configuration. When the refresh endpoint is enabled and properly secured, you can send a `POST /actuator/refresh` request to an instance to trigger a refresh event. Beans marked with `@RefreshScope` are evicted from the scope cache and recreated the next time they are accessed. Spring Cloud also supports updating `@ConfigurationProperties` beans during refresh; test the behavior for your specific bean types and deployed version.
 
-Trong hệ thống có nhiều instance, Spring Cloud Bus có thể phát sự kiện refresh qua message broker để các client cùng nhận thông báo, thay vì gọi từng instance thủ công. Endpoint bus refresh thường được dùng dưới dạng `POST /actuator/busrefresh`. Cần cấu hình broker, dependency Bus, quyền truy cập endpoint và kiểm thử số lượng instance thực tế trước khi dùng trong vận hành.
+In a multi-instance system, Spring Cloud Bus can broadcast refresh events over a message broker so clients receive notifications together instead of calling each instance manually. The bus refresh endpoint is typically `POST /actuator/busrefresh`. Configure the broker, Bus dependency, and endpoint permissions, and test with a realistic number of instances before using it in operations.
 
-Refresh không thay thế quy trình quản trị thay đổi. Một thay đổi cấu hình vẫn cần được review, kiểm thử theo profile, ghi nhận commit/label, triển khai theo kế hoạch và theo dõi sau khi áp dụng. Với thay đổi ảnh hưởng đến kết nối, timeout, giới hạn retry hoặc hành vi bảo mật, nên có phương án quay lại label/commit cấu hình đã biết là ổn định.
+Refresh does not replace change governance. A configuration change still needs review, profile-specific testing, commit/label tracking, planned rollout, and post-change monitoring. For changes affecting connections, timeouts, retry limits, or security behavior, keep a rollback plan to return to a known stable configuration label/commit.
 
-## 8. Bảo vệ cấu hình nhạy cảm
+## 8. Protecting Sensitive Configuration
 
-Git giúp theo dõi lịch sử và review thay đổi, nhưng không nên lưu bí mật dạng rõ trong repository. Mật khẩu, token, khóa riêng và thông tin xác thực nên được cấp từ secret manager hoặc cơ chế quản lý bí mật phù hợp với môi trường triển khai.
+Git helps track history and review changes, but secrets must not be stored in plaintext inside a repository. Passwords, tokens, private keys, and credentials should be supplied from a secret manager or a secret management mechanism suited to your deployment environment.
 
-Nếu dùng tính năng mã hóa của Spring Cloud Config, repository có thể lưu ciphertext theo định dạng mà Config Server hỗ trợ, thường có tiền tố `{cipher}`. Khóa giải mã phải được quản lý riêng ở phía server; tuyệt đối không commit khóa này cùng repository cấu hình. Đồng thời cần bảo vệ đường truyền bằng TLS, xác thực client với Config Server, giới hạn quyền đọc repository và giới hạn quyền gọi các endpoint Actuator.
+If using Spring Cloud Config's encryption feature, the repository can store ciphertext in the format supported by Config Server, typically prefixed with `{cipher}`. The decryption key must be managed separately on the server side; never commit this key alongside the configuration repository. Also protect transport with TLS, authenticate clients with Config Server, restrict repository read permissions, and restrict access to Actuator endpoints.
 
-Không ghi toàn bộ `Environment`, đối tượng cấu hình hoặc giá trị bí mật vào log để gỡ lỗi. Khi cần chẩn đoán, chỉ ghi tên khóa hoặc trạng thái đã được che giá trị.
+Do not log the entire `Environment`, configuration objects, or secret values for debugging. When diagnostics are needed, log only key names or masked status values.
 
-## 9. Quy trình áp dụng trong một ứng dụng
+## 9. Adoption Workflow in an Application
 
-Khi thêm một cấu hình mới cho dịch vụ Spring Boot dùng Spring Cloud Config, có thể thực hiện theo trình tự sau:
+When adding a new configuration setting to a Spring Boot service using Spring Cloud Config, you can follow this sequence:
 
-1. **Đặt tên khóa có ý nghĩa:** chọn prefix theo miền chức năng, chẳng hạn `inventory.retry.max-attempts`.
-2. **Chọn nguồn và phạm vi:** xác định giá trị mặc định ở local hay Git, profile nào cần giá trị riêng và label nào được triển khai.
-3. **Chọn cách đọc:** dùng `@ConfigurationProperties` cho nhóm thuộc tính; dùng `@Value` cho một vài giá trị đơn; dùng `Environment` cho tra cứu có điều kiện.
-4. **Khai báo kiểu và validation:** dùng `Duration`, `URI`, số hoặc boolean thay cho chuỗi tùy tiện; đặt giới hạn hợp lệ cho giá trị quan trọng.
-5. **Kiểm tra lúc khởi động:** xác nhận Config Client tải đúng application/profile/label và ứng dụng dừng sớm nếu thiếu cấu hình bắt buộc.
-6. **Kiểm tra xung đột:** thử các nguồn cấu hình có thể ghi đè và xác nhận giá trị cuối cùng.
-7. **Kiểm tra refresh và bảo mật:** thử refresh trên một instance, thử Bus nếu có nhiều instance, đồng thời bảo đảm endpoint và bí mật được bảo vệ.
+1. **Choose a meaningful key name:** pick a prefix aligned with the functional domain, such as `inventory.retry.max-attempts`.
+2. **Choose source and scope:** decide whether the default lives locally or in Git, which profiles need overrides, and which label is deployed.
+3. **Choose the reading mechanism:** use `@ConfigurationProperties` for property groups; use `@Value` for a few single values; use `Environment` for conditional lookups.
+4. **Declare types and validation:** use `Duration`, `URI`, numbers, or booleans instead of arbitrary strings; set validation constraints on critical values.
+5. **Verify at startup:** confirm Config Client loads the right application/profile/label and that the application fails fast if required configuration is missing.
+6. **Verify overrides:** test potential overriding sources and confirm the final effective value.
+7. **Verify refresh and security:** test refresh on one instance, test Bus if running multiple instances, and ensure endpoints and secrets are secured.
 
-## 10. Lỗi thường gặp
+## 10. Common Errors
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common Cause | How to Check |
 |---|---|---|
-| `@Value` báo không tìm thấy placeholder | Sai tên khóa hoặc nguồn cấu hình chưa được nạp | So sánh prefix, application name, profile, label và Config Server import |
-| `@ConfigurationProperties` không được inject | Lớp chưa được đăng ký hoặc quét | Kiểm tra `@ConfigurationPropertiesScan` hoặc đăng ký bằng `@EnableConfigurationProperties` |
-| Thuộc tính lồng nhau không được bind như mong đợi | Tên khóa, cấu trúc YAML hoặc kiểu Java không khớp | So sánh từng cấp prefix và kiểu dữ liệu |
-| Ứng dụng dùng giá trị khác với file Git | Có property source ưu tiên cao hơn hoặc quy tắc override khác dự kiến | Kiểm tra property source và các cờ override |
-| Sửa Git nhưng instance vẫn dùng giá trị cũ | Client chưa nhận sự kiện refresh | Thực hiện refresh có kiểm soát hoặc phát sự kiện qua Bus |
-| Ứng dụng vẫn khởi động khi thiếu cấu hình từ xa | Config import được đánh dấu `optional:` hoặc khóa có default | Xác định khóa nào bắt buộc và cấu hình fail-fast phù hợp |
+| `@Value` reports placeholder not found | Wrong key name or configuration source not loaded | Compare prefix, application name, profile, label, and Config Server import |
+| `@ConfigurationProperties` is not injected | Class is not registered or scanned | Check `@ConfigurationPropertiesScan` or registration via `@EnableConfigurationProperties` |
+| Nested properties do not bind as expected | Key names, YAML structure, or Java types do not match | Compare each prefix level and data type |
+| Application uses a different value from the Git file | Higher-precedence property source or unexpected override rules | Inspect property sources and override flags |
+| Git updated but instance still uses old value | Client has not received a refresh event | Perform a controlled refresh or broadcast an event via Bus |
+| Application still starts when remote config is missing | Config import is marked `optional:` or key has a default | Identify which keys are required and configure appropriate fail-fast behavior |
 
-## 11. Tự kiểm tra
+## 11. Self-Check
 
-1. Nếu một bean cần ba thuộc tính liên quan như endpoint, timeout và retry, vì sao `@ConfigurationProperties` thường dễ bảo trì hơn ba trường `@Value`?
-2. `Environment.getProperty(key, Duration.class)` giúp ích gì so với việc lấy chuỗi rồi tự phân tích?
-3. Một giá trị trong Config Server khác với biến môi trường đang có trên máy chạy. Bạn sẽ kiểm tra những yếu tố nào trước khi kết luận nguồn nào thắng?
-4. Sau khi commit cấu hình mới lên Git, vì sao các instance đang chạy có thể vẫn dùng giá trị cũ?
-5. Vì sao endpoint Actuator dùng để xem cấu hình và khóa giải mã của Config Server phải được bảo vệ?
+1. If a bean needs three related properties such as endpoint, timeout, and retry, why is `@ConfigurationProperties` usually easier to maintain than three `@Value` fields?
+2. How does `Environment.getProperty(key, Duration.class)` help compared to reading a string and parsing it manually?
+3. A value in Config Server differs from an environment variable present on the host machine. What factors will you check before concluding which source wins?
+4. After committing new configuration to Git, why might running instances still use the old value?
+5. Why must Actuator endpoints used to inspect configuration and Config Server's decryption key be protected?
 
-Hãy thử thay đổi `inventory.connect-timeout` ở Git, khởi động client với profile `dev`, rồi đọc giá trị bằng `Environment` và `InventoryProperties`. Tiếp đó, tạo một giá trị trùng khóa ở nguồn local hoặc biến môi trường, quan sát kết quả và giải thích nguồn nào được ưu tiên trong cấu hình triển khai của bạn.
-
+Try changing `inventory.connect-timeout` in Git, starting the client with the `dev` profile, and reading the value using both `Environment` and `InventoryProperties`. Next, define a duplicate key in a local source or environment variable, observe the result, and explain which source takes precedence in your deployment setup.

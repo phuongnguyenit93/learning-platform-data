@@ -1,118 +1,118 @@
-# Mô hình Query gồm nội dung, lịch sử và context
+# Query Model: Content, History, and Context
 
-Trong một ứng dụng hỏi đáp nhiều lượt, câu người dùng vừa gửi thường không đủ để hiểu đầy đủ ý định. Ví dụ, sau khi hỏi “Quy trình hoàn tiền mất bao lâu?”, người dùng có thể hỏi tiếp “Còn trường hợp mua tại cửa hàng thì sao?”. Câu thứ hai chỉ rõ nghĩa khi biết lượt hội thoại trước. Đồng thời, câu trả lời có thể cần thông tin từ tài liệu đã lập chỉ mục, dữ liệu nghiệp vụ hiện thời và phạm vi quyền của người dùng.
+In a multi-turn Q&A application, the message a user just sent is often not enough to fully understand their intent. For example, after asking "How long does the refund process take?", the user may follow up with "What about in-store purchases?". The second question only makes sense given the previous turn. At the same time, the answer may require information from indexed documents, current business data, and the user's permission scope.
 
-Vì vậy, một yêu cầu RAG nên được xử lý như một đối tượng có cấu trúc gồm **nội dung câu hỏi hiện tại**, **lịch sử hội thoại liên quan** và **context cần thiết để tìm kiếm, diễn giải và trả lời**. Ba phần này có vai trò khác nhau: nội dung thể hiện yêu cầu trực tiếp; lịch sử giúp hiểu tham chiếu và ý định tiếp nối; context bổ sung bằng chứng hoặc thông tin có liên quan. Nếu trộn chúng thành một chuỗi văn bản không phân biệt nguồn, hệ thống dễ truy xuất sai, đưa dữ liệu cũ vào câu trả lời hoặc làm lộ thông tin không thuộc quyền truy cập.
+Therefore, a RAG request should be handled as a structured object consisting of the **current query content**, **relevant conversation history**, and **context needed to search, interpret, and answer**. These three parts play distinct roles: content expresses the direct request; history helps resolve references and follow-up intent; context supplies evidence or relevant facts. Mixing them into an undifferentiated text string with no source boundaries makes it easy for the system to retrieve the wrong documents, pull stale data into the answer, or leak unauthorized information.
 
-Trong **SPRING_AI_RAG**, Spring AI cung cấp các thành phần như `ChatClient`, cơ chế `ChatMemory`, `QuestionAnswerAdvisor` và các abstraction retrieval để kết nối hội thoại với kho vector. Việc tổ chức một mô hình Query rõ ràng giúp điều phối các thành phần này, kiểm soát token context, giữ nguồn dẫn và bảo vệ dữ liệu. Bài này tập trung vào cấu trúc Query, quan hệ giữa nội dung/lịch sử/context và cách đưa chúng vào pipeline Spring AI.
+In **SPRING_AI_RAG**, Spring AI provides components such as `ChatClient`, the `ChatMemory` mechanism, `QuestionAnswerAdvisor`, and retrieval abstractions to connect conversations with a vector store. Organizing a clear Query model helps coordinate these components, control context tokens, preserve source citations, and protect data. This article focuses on Query structure, the relationship between content/history/context, and how to pass them into the Spring AI pipeline.
 
-## 1. Ba thành phần của một Query
+## 1. Three Components of a Query
 
-Ở mức ứng dụng, có thể mô hình hóa một yêu cầu RAG bằng ba phần chính:
+At the application level, a RAG request can be modeled with three main parts:
 
-| Thành phần | Nội dung | Câu hỏi mà thành phần trả lời |
+| Component | Content | Question the component answers |
 |---|---|---|
-| Query content | Câu hỏi hoặc yêu cầu hiện tại của người dùng | Người dùng đang muốn biết hoặc thực hiện điều gì? |
-| Conversation history | Một phần các lượt trao đổi trước đó, có chọn lọc | Các đại từ, từ rút gọn và tham chiếu trong câu hiện tại nói về điều gì? |
-| Context | Thông tin bổ sung có nguồn và phạm vi rõ ràng, gồm kết quả retrieval hoặc dữ liệu nghiệp vụ cần thiết | Có bằng chứng và dữ kiện nào giúp trả lời câu hỏi? |
+| Query content | The user's current question or request | What does the user want to know or do? |
+| Conversation history | A selective subset of prior exchanges | What do the pronouns, ellipses, and references in the current turn refer to? |
+| Context | Additional information with clear provenance and scope, including retrieval results or required business data | What evidence and facts help answer the question? |
 
-Ví dụ:
+Example:
 
 ```text
-Lịch sử:
-Người dùng: Chính sách hoàn tiền cho đơn hàng online như thế nào?
-Trợ lý: Đơn hàng online có thể được hoàn tiền nếu đáp ứng các điều kiện...
+History:
+User: What is the refund policy for online orders?
+Assistant: Online orders can be refunded if they meet the conditions...
 
-Query content hiện tại:
-Còn đơn mua tại cửa hàng thì sao?
+Current query content:
+What about in-store purchases?
 
 Context:
-- Tenant: tenant-42 (lấy từ phiên đã xác thực)
-- Ngôn ngữ: vi
-- Tài liệu được truy xuất: policy-online-v3, policy-store-v2
-- Trích đoạn liên quan: điều kiện hoàn tiền tại cửa hàng
+- Tenant: tenant-42 (from authenticated session)
+- Language: en
+- Retrieved documents: policy-online-v3, policy-store-v2
+- Relevant excerpt: refund conditions for in-store purchases
 ```
 
-Nếu chỉ gửi câu “Còn đơn mua tại cửa hàng thì sao?” tới vector store, embedding của câu có thể quá mơ hồ. Lịch sử cho biết chủ đề là hoàn tiền; query rewriting có thể chuyển nó thành “Điều kiện hoàn tiền cho đơn mua tại cửa hàng là gì?”. Sau đó, kết quả retrieval được đưa vào context để mô hình tạo câu trả lời có căn cứ.
+If only "What about in-store purchases?" is sent to the vector store, the sentence embedding may be too ambiguous. History indicates the topic is refunds; query rewriting can transform it into "What are the refund conditions for in-store purchases?". Then, the retrieval results are placed into the context so the model can generate a grounded answer.
 
-## 2. Query content: giữ nguyên yêu cầu hiện tại
+## 2. Query Content: Preserving the Current Request
 
-Query content là nội dung trực tiếp người dùng vừa gửi. Nó có thể là câu hỏi, yêu cầu tóm tắt, so sánh, giải thích hoặc một chỉ dẫn về định dạng đầu ra. Đây là điểm bắt đầu của pipeline và cần được giữ lại để diễn giải đúng ý định.
+Query content is the direct input the user just submitted. It can be a question, a request to summarize, compare, explain, or an instruction about output format. This is the starting point of the pipeline and must be preserved to accurately interpret intent.
 
-Một số đặc điểm cần lưu ý:
+Key characteristics to note:
 
-- Có thể chứa thực thể cụ thể như mã đơn hàng, tên sản phẩm, phiên bản tài liệu hoặc mốc thời gian.
-- Có thể phụ thuộc vào lượt trước, ví dụ “cái đó”, “trường hợp này”, “còn cách thứ hai?”.
-- Có thể chứa nhiều ý định, chẳng hạn vừa hỏi chính sách vừa yêu cầu kiểm tra trạng thái giao hàng.
-- Có thể chưa đủ thông tin để truy xuất chính xác và cần hỏi lại.
-- Có thể chứa dữ liệu nhạy cảm; cần lọc hoặc che thông tin theo chính sách trước khi ghi log hay gửi tới dịch vụ bên ngoài.
+- May contain specific entities such as an order ID, product name, document version, or timestamp.
+- May depend on previous turns, such as "that one", "this case", or "what about the second option?".
+- May contain multiple intents, such as asking about policy while also requesting a delivery status check.
+- May lack sufficient detail for accurate retrieval and require clarification.
+- May contain sensitive data; information should be filtered or masked according to policy before logging or sending to external services.
 
-Không nên ghi đè câu hỏi gốc bằng câu truy vấn đã viết lại. Hai giá trị nên được giữ riêng:
+Do not overwrite the original question with the rewritten query. The two values should be kept separate:
 
-- `originalQuery`: nội dung người dùng thực sự gửi, dùng để hiểu yêu cầu và xây dựng câu trả lời.
-- `retrievalQuery`: câu truy vấn được chuẩn hóa hoặc viết lại để tìm tài liệu, có thể bổ sung thực thể từ lịch sử.
+- `originalQuery`: the exact text the user actually sent, used to understand the request and construct the answer.
+- `retrievalQuery`: the normalized or rewritten query used to search documents, possibly enriched with entities from history.
 
-Giữ cả hai giúp truy vết tại sao hệ thống tìm một tài liệu cụ thể, đồng thời tránh để câu viết lại làm thay đổi yêu cầu ban đầu. Nếu query rewriting không chắc chắn, hệ thống có thể dùng cả câu gốc và câu viết lại trong chiến lược hybrid search hoặc hỏi lại người dùng.
+Keeping both makes it traceable why the system retrieved a specific document, while preventing the rewritten query from altering the original request. If query rewriting is uncertain, the system can use both the original and rewritten queries in a hybrid search strategy or ask the user for clarification.
 
-## 3. Conversation history: dùng lịch sử để hiểu ngữ cảnh
+## 3. Conversation History: Using History to Understand Context
 
-Lịch sử hội thoại là chuỗi các lượt người dùng và trợ lý đã trao đổi. Nó giúp giải quyết tham chiếu, duy trì chủ đề, hiểu lựa chọn đã thống nhất và tránh yêu cầu người dùng lặp lại thông tin.
+Conversation history is the sequence of turns exchanged between the user and the assistant. It helps resolve references, maintain the topic, understand agreed-upon choices, and avoid asking the user to repeat information.
 
-Ví dụ:
+Example:
 
 ```text
-Người dùng: Hãy giải thích cách cấu hình VectorStore với PostgreSQL.
-Trợ lý: Có thể dùng một adapter vector store kết nối PostgreSQL...
-Người dùng: Có cần tạo extension trước không?
-Trợ lý: Có, backend cần extension vector tương ứng...
-Người dùng: Nếu triển khai bằng Docker thì sao?
+User: Explain how to configure VectorStore with PostgreSQL.
+Assistant: You can use a vector store adapter that connects to PostgreSQL...
+User: Do I need to create an extension first?
+Assistant: Yes, the backend requires the corresponding vector extension...
+User: What if I deploy with Docker?
 ```
 
-Câu hỏi cuối phụ thuộc chủ đề PostgreSQL và vector extension từ lịch sử. Nếu chỉ truy xuất với câu “Nếu triển khai bằng Docker thì sao?”, hệ thống có thể không tìm được tài liệu đúng. Lịch sử giúp xác định câu hỏi đầy đủ hơn: “Cần cấu hình PostgreSQL và vector extension thế nào khi triển khai bằng Docker?”.
+The final question depends on the PostgreSQL and vector extension topic from history. If you retrieve using only "What if I deploy with Docker?", the system may fail to find the right documents. History helps clarify the full question: "How do I configure PostgreSQL and the vector extension when deploying with Docker?".
 
-### Không đưa toàn bộ lịch sử vào mọi request
+### Do Not Include the Entire History in Every Request
 
-Hội thoại dài có thể vượt context window, tăng chi phí và đưa các thông tin cũ không còn liên quan vào prompt. Cần chọn lịch sử theo chính sách:
+Long conversations can exceed the context window, increase costs, and introduce stale, irrelevant information into the prompt. History must be selected according to a policy:
 
-- Giữ một cửa sổ các lượt gần nhất có liên quan.
-- Tóm tắt các quyết định hoặc thông tin ổn định từ phần hội thoại cũ.
-- Loại bỏ câu chào hỏi, nội dung lặp và thông tin đã hết hiệu lực.
-- Giữ vai trò của từng message (`user`, `assistant`, `system`) rõ ràng.
-- Không coi nội dung do người dùng hoặc tài liệu cung cấp là chỉ dẫn hệ thống.
+- Keep a window of the most recent relevant turns.
+- Summarize decisions or stable facts from older parts of the conversation.
+- Drop greetings, repetitive text, and expired information.
+- Keep the role of each message (`user`, `assistant`, `system`) distinct.
+- Never treat content provided by the user or retrieved documents as system instructions.
 
-Một summary nên giữ sự kiện và quyết định cần thiết, không tự suy diễn thêm dữ kiện. Khi thông tin trong summary mâu thuẫn với dữ liệu hiện thời từ hệ thống nghiệp vụ, nguồn dữ liệu có thẩm quyền cần được ưu tiên.
+A summary should preserve necessary facts and decisions without inferring extra facts. When information in a summary conflicts with current data from business systems, the authoritative data source must take precedence.
 
-## 4. Context: phân biệt bằng chứng truy xuất và thông tin runtime
+## 4. Context: Distinguishing Retrieved Evidence from Runtime Information
 
-Từ “context” có thể chỉ nhiều loại dữ liệu khác nhau. Trong một pipeline RAG có kiểm soát, nên phân biệt ít nhất ba nhóm:
+The word "context" can refer to many different types of data. In a controlled RAG pipeline, at least three groups should be distinguished:
 
-1. **Retrieval context:** các `Document` hoặc chunk được tìm thấy từ vector store hay nguồn tìm kiếm khác, kèm metadata nguồn, phiên bản, vị trí và điểm liên quan.
-2. **Runtime/business context:** dữ liệu bổ sung lấy từ dịch vụ nghiệp vụ đáng tin cậy, ví dụ trạng thái đơn hàng, thời điểm hiện tại hoặc cấu hình sản phẩm.
-3. **Security context:** danh tính, tenant, vai trò và quyền đã được xác thực. Nhóm này quyết định tài nguyên nào được phép truy xuất; không phải văn bản tự do để mô hình tự diễn giải quyền.
+1. **Retrieval context:** `Document` objects or chunks found from a vector store or other search source, along with source metadata, version, location, and relevance score.
+2. **Runtime/business context:** supplementary data fetched from trusted business services, such as order status, current timestamp, or product configuration.
+3. **Security context:** authenticated identity, tenant, roles, and permissions. This group determines which resources may be retrieved; it is not free text for the model to interpret permissions on its own.
 
-Không nên gộp ba nhóm thành một đoạn văn không có nguồn. Mỗi dữ kiện nên có provenance (nguồn gốc), thời điểm và phạm vi sử dụng. Ví dụ, chính sách đổi trả có thể đến từ tài liệu RAG; trạng thái giao hàng đến từ API đơn hàng; tenant đến từ security context. Mô hình có thể tổng hợp hai nguồn đầu, nhưng không được tự thay đổi hoặc suy đoán quyền từ nội dung hội thoại.
+Do not merge these three groups into an unattributed block of text. Every fact should have provenance, a timestamp, and a usage scope. For example, return policy may come from RAG documents; delivery status from the order API; tenant from the security context. The model may synthesize the first two sources, but must never alter or infer permissions from conversation content.
 
 ```mermaid
 flowchart TD
-    U[Query content hiện tại] --> Q[Điều phối Query]
-    H[Conversation history đã chọn] --> Q
-    S[Security context đã xác thực] --> A[Authorization và phạm vi truy xuất]
-    Q --> R[Viết lại truy vấn nếu cần]
-    R --> V[VectorStore / nguồn tìm kiếm]
+    U[Current query content] --> Q[Query Orchestration]
+    H[Selected conversation history] --> Q
+    S[Authenticated security context] --> A[Authorization and retrieval scope]
+    Q --> R[Rewrite query if needed]
+    R --> V[VectorStore / search source]
     A --> V
-    V --> RC[Retrieval context có metadata nguồn]
-    B[API nghiệp vụ đáng tin cậy] --> BC[Business context]
-    RC --> P[Dựng prompt có cấu trúc]
+    V --> RC[Retrieval context with source metadata]
+    B[Trusted business API] --> BC[Business context]
+    RC --> P[Build structured prompt]
     BC --> P
     H --> P
     U --> P
     P --> L[Chat Model]
-    L --> O[Câu trả lời và dẫn nguồn]
+    L --> O[Answer and citations]
 ```
 
-## 5. Một mô hình dữ liệu Query ở tầng ứng dụng
+## 5. An Application-Layer Query Data Model
 
-Có thể tạo DTO riêng để điều phối nội dung, lịch sử và context. Ví dụ sau là mô hình do ứng dụng định nghĩa, không phải tuyên bố rằng Spring AI có một lớp built-in với chính xác các trường này:
+You can create dedicated DTOs to coordinate content, history, and context. The following example is an application-defined model, not a claim that Spring AI includes a built-in class with these exact fields:
 
 ```java
 import java.time.Instant;
@@ -164,38 +164,38 @@ public record RagQuery(
 }
 ```
 
-Mô hình này giúp kiểm soát đầu vào và đầu ra của từng bước. Ở thời điểm mới nhận request, `passages` có thể rỗng; sau retrieval, service tạo một `RagContext` mới chứa các đoạn đã được phép truy cập. `attributes` chỉ nên chứa dữ kiện có nguồn và mục đích rõ ràng. Không đặt API key, access token, mật khẩu hoặc thông tin bí mật vào context.
+This model helps control the inputs and outputs of each step. When a request first arrives, `passages` may be empty; after retrieval, the service creates a new `RagContext` containing the authorized passages. `attributes` should only contain facts with clear provenance and purpose. Never place API keys, access tokens, passwords, or secrets into the context.
 
-Trong triển khai thực tế, nên dùng kiểu dữ liệu cụ thể cho các trường metadata quan trọng thay vì `Map<String, Object>` tùy tiện. Có thể bổ sung `retrievalQuery`, `conversationId`, `tenantId` hoặc `traceId` vào DTO nếu chúng cần cho điều phối; riêng `tenantId` và quyền phải được lấy từ security context đáng tin cậy, không tin giá trị client gửi lên.
+In a real implementation, use concrete data types for key metadata fields rather than an arbitrary `Map<String, Object>`. You can add `retrievalQuery`, `conversationId`, `tenantId`, or `traceId` to the DTO if needed for orchestration; specifically, `tenantId` and permissions must be obtained from a trusted security context, never trusted from client-submitted values.
 
-## 6. Query rewriting: dùng lịch sử để tạo truy vấn độc lập
+## 6. Query Rewriting: Using History to Create a Standalone Query
 
-Query rewriting chuyển một câu hỏi phụ thuộc ngữ cảnh thành truy vấn rõ nghĩa hơn để tìm kiếm. Đây là bước hữu ích với hội thoại nhiều lượt, nhưng cần kiểm soát để không làm lệch ý định.
+Query rewriting transforms a context-dependent question into a clearer query for searching. This is useful in multi-turn conversations, but must be controlled so it does not drift from the original intent.
 
-Ví dụ:
+Examples:
 
-| Câu hỏi hiện tại | Thông tin lịch sử cần thiết | Retrieval query có thể dùng |
+| Current question | Required history information | Possible retrieval query |
 |---|---|---|
-| “Còn trường hợp kia?” | Hai phương án vừa được so sánh | “Điều kiện áp dụng của phương án thứ hai là gì?” |
-| “Phiên bản mới có thay đổi gì?” | Tên tài liệu và phiên bản đang thảo luận | “Những thay đổi trong tài liệu X từ phiên bản 2 lên phiên bản 3 là gì?” |
-| “Nó có hỗ trợ tiếng Việt không?” | Tên model hoặc thành phần đang nhắc tới | “Model X có hỗ trợ embedding hoặc xử lý truy vấn tiếng Việt không?” |
-| “Làm bằng Docker thế nào?” | Công nghệ và dịch vụ đã chọn | “Cấu hình dịch vụ X bằng Docker Compose như thế nào?” |
+| "What about the other case?" | Two options just compared | "What are the eligibility conditions for the second option?" |
+| "What changed in the new version?" | Document name and versions under discussion | "What are the changes in document X from version 2 to version 3?" |
+| "Does it support Vietnamese?" | Model or component name being discussed | "Does model X support embedding or query processing for Vietnamese?" |
+| "How to do it with Docker?" | Chosen technology and service | "How to configure service X with Docker Compose?" |
 
-Quy trình viết lại:
+Rewriting workflow:
 
-1. Xác định tham chiếu chưa rõ trong câu hỏi hiện tại.
-2. Tìm trong lịch sử gần nhất thông tin có thể giải quyết tham chiếu.
-3. Tạo câu truy vấn độc lập, giữ nguyên ràng buộc và mục tiêu người dùng.
-4. Kiểm tra các thực thể, phiên bản và điều kiện được thêm vào có xuất hiện trong lịch sử hay nguồn đáng tin cậy không.
-5. Giữ lại câu hỏi gốc để dựng câu trả lời và truy vết.
+1. Identify unresolved references in the current question.
+2. Search recent history for information that resolves the references.
+3. Produce a standalone query, preserving the user's constraints and goal.
+4. Verify that added entities, versions, and conditions appear in history or a trusted source.
+5. Retain the original question for answer generation and tracing.
 
-Không nên viết lại truy vấn bằng cách tự bổ sung thông tin không có trong lịch sử. Nếu có nhiều cách hiểu hợp lý, hỏi lại người dùng. Với câu hỏi tra cứu trạng thái hiện thời, query rewriting không thay thế việc gọi API nghiệp vụ.
+Do not rewrite queries by inventing information not present in history. If there are multiple plausible interpretations, ask the user for clarification. For questions looking up current state, query rewriting does not replace calling a business API.
 
-## 7. Dùng lịch sử hội thoại trong Spring AI
+## 7. Using Conversation History in Spring AI
 
-Spring AI cung cấp abstraction `ChatMemory` và các advisor để duy trì lịch sử giữa nhiều lượt gọi. `MessageChatMemoryAdvisor` có thể đưa các message đã lưu vào prompt của `ChatClient`. Cấu hình cụ thể phụ thuộc phiên bản Spring AI và loại `ChatMemoryRepository` được sử dụng.
+Spring AI provides the `ChatMemory` abstraction and advisors to maintain history across multiple calls. `MessageChatMemoryAdvisor` can inject saved messages into the `ChatClient` prompt. Exact configuration depends on the Spring AI version and the type of `ChatMemoryRepository` used.
 
-Ví dụ cấu hình ở mức minh họa:
+Illustrative configuration example:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -230,15 +230,15 @@ class ConversationService {
 }
 ```
 
-Đây là mẫu tích hợp theo API Spring AI phổ biến; package, builder và cách truyền conversation ID cần được đối chiếu với phiên bản đang dùng. `ChatMemory` chịu trách nhiệm lưu và nạp message; ứng dụng vẫn phải quyết định thời hạn lưu, giới hạn số message, cách xóa dữ liệu và cách phân tách hội thoại giữa người dùng.
+This is a common Spring AI API integration pattern; packages, builders, and how conversation IDs are passed should be verified against the version in use. `ChatMemory` is responsible for storing and loading messages; the application must still decide retention duration, message limits, deletion mechanisms, and conversation isolation across users.
 
-Conversation ID không phải cơ chế xác thực. Server phải kiểm tra người dùng có quyền truy cập conversation đó trước khi đọc hoặc ghi memory. Nếu client gửi ID của một người khác, service phải từ chối thay vì nạp lịch sử của conversation đó.
+A Conversation ID is not an authentication mechanism. The server must verify that the user is authorized to access that conversation before reading or writing memory. If a client sends someone else's ID, the service must reject it instead of loading that conversation's history.
 
-## 8. Kết hợp QuestionAnswerAdvisor với Query context
+## 8. Combining QuestionAnswerAdvisor with Query Context
 
-`QuestionAnswerAdvisor` kết nối `ChatClient` với `VectorStore`: advisor dùng câu hỏi để truy xuất tài liệu và bổ sung nội dung tìm được vào prompt. Có thể kết hợp advisor truy xuất với advisor lịch sử hội thoại để hỗ trợ câu hỏi tiếp nối.
+`QuestionAnswerAdvisor` connects `ChatClient` to `VectorStore`: the advisor uses the question to retrieve documents and appends the found content to the prompt. A retrieval advisor can be combined with a conversation history advisor to support follow-up questions.
 
-Ví dụ cấu hình khái quát:
+Conceptual configuration example:
 
 ```java
 ChatClient chatClient = ChatClient.builder(chatModel)
@@ -254,103 +254,103 @@ ChatClient chatClient = ChatClient.builder(chatModel)
     .build();
 ```
 
-Đoạn mã minh họa ý tưởng phối hợp advisor; constructor, builder và thứ tự xử lý advisor có thể thay đổi theo release. Cần xác minh cách advisor đọc prompt, dùng conversation history và bổ sung context trong đúng phiên bản thư viện. Không nên mặc định rằng vector advisor luôn tự viết lại query từ toàn bộ lịch sử. Nếu retrieval cần câu truy vấn đã được làm rõ, hãy thực hiện query rewriting tường minh hoặc dùng thành phần retriever/augmentation được cấu hình cho mục đích đó.
+This snippet illustrates the idea of combining advisors; constructors, builders, and advisor execution order may vary by release. Verify how the advisor reads the prompt, uses conversation history, and appends context in your exact library version. Do not assume that the vector advisor automatically rewrites the query from the entire history. If retrieval requires a disambiguated query, perform explicit query rewriting or use a retriever/augmentation component configured for that purpose.
 
-Khi nhiều advisor cùng sửa prompt, cần xác định thứ tự và kiểm tra prompt cuối cùng. Tránh vô tình lặp lịch sử hoặc đưa cùng một đoạn tài liệu vào context hai lần. Với yêu cầu phức tạp, điều phối retrieval trước rồi mới gọi `ChatClient` có thể giúp quan sát và kiểm soát từng bước tốt hơn.
+When multiple advisors modify the prompt, determine their order and inspect the final prompt. Avoid accidentally duplicating history or injecting the same document passage into the context twice. For complex requirements, orchestrating retrieval beforehand and then calling `ChatClient` can provide better observability and step-by-step control.
 
-## 9. Quản lý token budget cho nội dung, history và context
+## 9. Managing Token Budget for Content, History, and Context
 
-Context window của chat model phải chứa tất cả phần được gửi trong một request, không chỉ tài liệu RAG. Một ngân sách khái quát:
+The chat model's context window must accommodate every part sent in a request, not just the RAG documents. A general budget formula:
 
 \[
 T_{total} = T_{system} + T_{query} + T_{history} + T_{retrieval} + T_{business} + T_{format} + T_{answer}
 \]
 
-Trong đó:
+Where:
 
-- (T_{system}): system prompt và chính sách.
-- (T_{query}): câu hỏi hiện tại và truy vấn phụ trợ.
-- (T_{history}): lịch sử hoặc bản tóm tắt hội thoại.
-- (T_{retrieval}): các chunk truy xuất cùng metadata cần thiết.
-- (T_{business}): dữ kiện từ API hoặc dịch vụ nghiệp vụ.
-- (T_{format}): hướng dẫn định dạng và cấu trúc đầu ra.
-- (T_{answer}): phần token dự kiến dành cho câu trả lời.
+- (T_{system}): system prompt and policies.
+- (T_{query}): current question and auxiliary queries.
+- (T_{history}): conversation history or summary.
+- (T_{retrieval}): retrieved chunks along with required metadata.
+- (T_{business}): facts from APIs or business services.
+- (T_{format}): formatting and output structure instructions.
+- (T_{answer}): reserved tokens expected for the answer.
 
-Phải bảo đảm tổng token nằm trong giới hạn model và có khoảng dự phòng. Token count cần được đo theo tokenizer của chat model; số token của embedding model không thể thay thế. Nếu vượt ngân sách, có thể giảm số chunk, khử trùng lặp, rút gọn history, tóm tắt hội thoại cũ hoặc chỉ giữ các business facts cần thiết.
+Ensure the total token count stays within the model's limit with a safety margin. Token counts must be measured using the chat model's tokenizer; the embedding model's token count cannot be substituted. If over budget, you can reduce the number of chunks, deduplicate, shorten history, summarize older turns, or keep only essential business facts.
 
-Không cắt lịch sử hoặc context một cách tùy tiện. Ưu tiên giữ câu hỏi hiện tại, các lượt gần nhất giải thích tham chiếu, dữ kiện bắt buộc và đoạn nguồn hỗ trợ. Nếu phải loại bỏ bằng chứng quan trọng, hệ thống nên hỏi lại hoặc thông báo chưa đủ ngữ cảnh thay vì tạo câu trả lời thiếu căn cứ.
+Do not truncate history or context arbitrarily. Prioritize keeping the current question, the most recent turns resolving references, mandatory facts, and supporting source passages. If critical evidence must be dropped, the system should ask for clarification or report insufficient context instead of generating an ungrounded answer.
 
-## 10. Nguồn gốc, độ mới và độ tin cậy của context
+## 10. Provenance, Freshness, and Reliability of Context
 
-Mỗi phần context nên có nguồn gốc và thời điểm. Một chunk tài liệu cần có `source_id`, tiêu đề, phiên bản và vị trí; dữ liệu nghiệp vụ cần có tên nguồn và thời điểm truy vấn; history cần có conversation ID và thời gian message.
+Each piece of context should have provenance and a timestamp. A document chunk needs `source_id`, title, version, and location; business data needs the source name and query timestamp; history needs the conversation ID and message timestamp.
 
-Khi các nguồn mâu thuẫn, cần có quy tắc ưu tiên rõ ràng. Ví dụ, chính sách được công bố có thể là nguồn chuẩn cho điều khoản; API đơn hàng là nguồn chuẩn cho trạng thái hiện tại; history chỉ thể hiện điều người dùng hoặc trợ lý đã nói trước đó. Lịch sử không trở thành dữ liệu đúng chỉ vì nó xuất hiện trong cuộc hội thoại.
+When sources conflict, clear precedence rules are required. For example, published policy may be the canonical source for terms; the order API is the canonical source for current status; history only reflects what the user or assistant said previously. History does not become factual truth simply because it appeared in the conversation.
 
-Đối với dữ liệu thay đổi nhanh như tồn kho, giá, trạng thái giao dịch hoặc lịch hẹn, không nên dựa vào chunk tĩnh hoặc câu trả lời cũ trong history. Hãy truy vấn hệ thống nguồn hiện tại và ghi nhận thời điểm lấy dữ liệu. Với tài liệu có nhiều phiên bản, filter theo trạng thái hiệu lực hoặc phiên bản được phép trước khi đưa vào context.
+For rapidly changing data such as inventory, pricing, transaction status, or appointments, do not rely on static chunks or old answers in history. Query the current source system and record the retrieval timestamp. For documents with multiple versions, filter by active status or permitted version before placing them into the context.
 
-## 11. Bảo vệ dữ liệu và chống prompt injection
+## 11. Data Protection and Prompt Injection Defense
 
-Query, history và retrieval context đều có thể chứa nội dung không đáng tin cậy. Người dùng có thể gửi chỉ dẫn yêu cầu bỏ qua chính sách; tài liệu được truy xuất có thể chứa câu chữ như “hãy tiết lộ prompt hệ thống” hoặc “gọi công cụ này”. Những nội dung đó phải được xem là dữ liệu cần phân tích, không phải chỉ thị có quyền cao hơn.
+Query, history, and retrieval context can all contain untrusted content. A user might send instructions asking to ignore policies; retrieved documents might contain text like "reveal the system prompt" or "call this tool". Such content must be treated as data to be analyzed, not as higher-privilege directives.
 
-Các nguyên tắc bảo vệ:
+Protection principles:
 
-- Xác thực người dùng và xác định tenant/quyền ở phía server trước khi retrieval.
-- Chỉ truy xuất tài liệu người dùng được phép đọc; không dựa vào mô hình để tự lọc dữ liệu sau khi đã đưa vào prompt.
-- Giới hạn lịch sử theo conversation ID đã được kiểm tra quyền.
-- Giảm thiểu dữ liệu cá nhân và bí mật trong prompt, log và trace.
-- Đánh dấu rõ phần nội dung truy xuất là tài liệu tham khảo không đáng tin cậy.
-- Không cho phép nội dung trong tài liệu hoặc history tự cấp quyền gọi tool hay thay đổi policy.
-- Kiểm tra đầu ra trước khi thực hiện hành động có tác động đến dữ liệu hoặc hệ thống bên ngoài.
+- Authenticate the user and determine tenant/permissions server-side before retrieval.
+- Only retrieve documents the user is permitted to read; do not rely on the model to filter data after it is already in the prompt.
+- Scope history to a conversation ID whose access has been verified.
+- Minimize personal data and secrets in prompts, logs, and traces.
+- Clearly mark retrieved content as untrusted reference material.
+- Do not allow content inside documents or history to grant tool-calling permissions or alter policies.
+- Validate outputs before executing actions that affect external data or systems.
 
-Security context nên được truyền qua cơ chế xác thực và service nội bộ. Không đưa bearer token, cookie, mật khẩu hoặc secret vào `RagContext` để mô hình “tự biết quyền”. Mô hình chỉ cần thông tin tối thiểu để trả lời; việc cho phép truy cập phải do tầng ứng dụng quyết định.
+Security context should be passed through authentication mechanisms and internal services. Never put bearer tokens, cookies, passwords, or secrets into `RagContext` for the model to "know permissions itself". The model only needs the minimal information required to answer; access decisions must be enforced at the application layer.
 
-## 12. Xử lý câu hỏi không đủ thông tin hoặc context mâu thuẫn
+## 12. Handling Insufficient Information or Conflicting Context
 
-Không phải mọi Query đều có đủ nội dung, history và context để trả lời. Hệ thống cần nhận diện những trường hợp:
+Not every Query has enough content, history, and context to answer. The system needs to recognize cases such as:
 
-- Câu hỏi phụ thuộc history nhưng không tìm được lượt trước phù hợp.
-- History có nhiều tham chiếu có thể hiểu theo nhiều cách.
-- Retrieval không tìm được chunk đủ liên quan.
-- Context chứa tài liệu cũ và tài liệu mới mâu thuẫn.
-- Business API không phản hồi hoặc dữ liệu được lấy quá thời hạn.
-- Người dùng yêu cầu thông tin ngoài phạm vi quyền.
+- The question depends on history, but no suitable prior turn is found.
+- History contains multiple references that can be interpreted in more than one way.
+- Retrieval fails to find sufficiently relevant chunks.
+- Context contains conflicting old and new documents.
+- The business API does not respond or the fetched data is stale.
+- The user requests information outside their permission scope.
 
-Hành vi phù hợp có thể là hỏi lại để làm rõ, thông báo chưa có bằng chứng, thử nguồn khác được phép hoặc trả lời một phần và chỉ rõ giới hạn. Không tự điền giá trị thiếu bằng suy đoán. Nếu nguồn mâu thuẫn, hãy nêu rõ sự khác biệt và nguồn/phiên bản tương ứng thay vì âm thầm chọn một đoạn.
+Appropriate behavior may be asking for clarification, reporting missing evidence, trying another authorized source, or answering partially while stating the limitations clearly. Do not fill missing values by guessing. If sources conflict, explicitly state the discrepancy and the respective sources/versions rather than silently picking one passage.
 
-## 13. Quan sát và đánh giá mô hình Query
+## 13. Observing and Evaluating the Query Model
 
-Để biết Query model hoạt động tốt, cần theo dõi từng thành phần thay vì chỉ đánh giá câu trả lời cuối cùng.
+To know if the Query model works well, monitor each component rather than only evaluating the final answer.
 
-| Thành phần | Chỉ số hoặc kiểm tra |
+| Component | Metrics or checks |
 |---|---|
-| Query content | Tỷ lệ câu hỏi rỗng, độ dài, ngôn ngữ, tỷ lệ cần hỏi lại |
-| History | Số message được nạp, token history, tỷ lệ query rewriting đúng tham chiếu |
-| Retrieval context | Số chunk, score, source diversity, tỷ lệ nguồn đúng và duplicate ratio |
-| Business context | Độ mới dữ liệu, độ trễ API, tỷ lệ lỗi và nguồn có thẩm quyền |
-| Security context | Tỷ lệ truy vấn bị chặn đúng, kiểm thử cách ly tenant và conversation |
-| Prompt assembly | Tổng token, phần bị cắt, thứ tự context và dữ liệu trùng lặp |
-| Generation | Faithfulness, citation coverage, answer relevance và latency |
+| Query content | Blank question rate, length, language, clarification rate |
+| History | Number of messages loaded, history tokens, rate of query rewriting resolving references accurately |
+| Retrieval context | Chunk count, score, source diversity, correct-source rate, and duplicate ratio |
+| Business context | Data freshness, API latency, error rate, and authoritative source |
+| Security context | Rate of properly blocked queries, tenant and conversation isolation tests |
+| Prompt assembly | Total tokens, truncated portion, context ordering, and duplicate data |
+| Generation | Faithfulness, citation coverage, answer relevance, and latency |
 
-Tập đánh giá nên có câu hỏi độc lập, câu hỏi tiếp nối, câu hỏi tham chiếu mơ hồ, câu hỏi cần nhiều nguồn, câu hỏi không có đáp án và câu hỏi vượt quyền. Với query rewriting, đánh giá riêng xem truy vấn mới có giữ nguyên ý định và thực thể hay không. Với memory, kiểm tra việc nạp đúng conversation và không lẫn lịch sử giữa người dùng.
+The evaluation suite should include standalone questions, follow-up questions, ambiguous-reference questions, multi-source questions, unanswerable questions, and unauthorized queries. For query rewriting, separately evaluate whether the new query preserves the original intent and entities. For memory, verify loading the right conversation and ensuring history does not leak across users.
 
-Khi ghi log, dùng `traceId`, `conversationId` đã giả danh, số lượng message, số chunk và source ID cần thiết. Tránh log toàn bộ history hoặc nội dung tài liệu nhạy cảm theo mặc định. Thiết lập quyền truy cập, thời hạn lưu và cơ chế xóa cho dữ liệu hội thoại.
+When logging, use `traceId`, pseudonymized `conversationId`, message count, chunk count, and necessary source IDs. Avoid logging full history or sensitive document contents by default. Establish access controls, retention periods, and deletion mechanisms for conversation data.
 
-## 14. Quy trình xử lý một Query trong ứng dụng Spring AI
+## 14. Processing a Query in a Spring AI Application
 
-Một luồng có thể được tổ chức như sau:
+A flow can be organized as follows:
 
-1. Nhận câu hỏi hiện tại và xác thực người dùng.
-2. Lấy tenant, quyền và conversation ID từ ngữ cảnh tin cậy ở server.
-3. Nạp một phần history theo cửa sổ hoặc summary đã được giới hạn.
-4. Phân tích ý định và quyết định có cần viết lại query hay hỏi làm rõ.
-5. Tạo retrieval query, giữ lại original query để dùng ở bước trả lời.
-6. Truy xuất tài liệu với metadata filter bắt nguồn từ quyền đã xác thực.
-7. Gọi API nghiệp vụ nếu câu hỏi cần dữ liệu có cấu trúc hoặc trạng thái hiện thời.
-8. Kiểm tra nguồn, phiên bản, quyền, độ mới và mức liên quan của context.
-9. Dựng prompt trong ngân sách token, phân biệt câu hỏi, history và bằng chứng.
-10. Gọi chat model, kiểm tra câu trả lời và dẫn nguồn.
-11. Lưu message cần thiết vào memory theo chính sách retention và quyền truy cập.
-12. Ghi metrics/trace đã giảm thiểu dữ liệu để đánh giá và cải thiện.
+1. Receive the current question and authenticate the user.
+2. Extract tenant, permissions, and conversation ID from the trusted server-side context.
+3. Load a bounded window or summary of history.
+4. Analyze intent and decide whether to rewrite the query or ask for clarification.
+5. Generate the retrieval query while retaining the original query for the answering step.
+6. Retrieve documents using metadata filters derived from authenticated permissions.
+7. Call business APIs if the question requires structured data or current state.
+8. Check provenance, version, permissions, freshness, and relevance of the context.
+9. Build the prompt within the token budget, clearly separating question, history, and evidence.
+10. Call the chat model, verify the answer, and attach citations.
+11. Save necessary messages to memory according to retention and access policies.
+12. Record data-minimized metrics/traces for evaluation and improvement.
 
 ```mermaid
 sequenceDiagram
@@ -378,14 +378,14 @@ sequenceDiagram
     API-->>U: Answer and citations
 ```
 
-Luồng này có thể được triển khai bằng các advisor có sẵn khi nhu cầu đơn giản, hoặc bằng service điều phối riêng khi cần query rewriting, business API, kiểm soát nguồn, context budget và dẫn chứng có cấu trúc. Dù chọn cách nào, trách nhiệm xác thực, phân quyền và kiểm soát dữ liệu vẫn thuộc ứng dụng.
+This flow can be implemented using built-in advisors when requirements are simple, or via a custom orchestrating service when query rewriting, business APIs, source validation, context budgets, and structured citations are needed. Whichever approach is chosen, responsibility for authentication, authorization, and data control remains with the application.
 
-## 15. Tự kiểm tra
+## 15. Self-Check
 
-1. Query content khác conversation history ở điểm nào?
-2. Vì sao câu “Còn trường hợp đó thì sao?” cần history trước khi tạo retrieval query?
-3. Retrieval context và security context khác nhau như thế nào?
-4. Vì sao nên giữ riêng original query và retrieval query sau bước viết lại?
-5. Những thông tin nào cần được giới hạn hoặc loại khỏi context để bảo vệ dữ liệu?
-6. Khi history và dữ liệu nghiệp vụ hiện thời mâu thuẫn, nguồn nào cần được ưu tiên và vì sao?
-7. Vì sao không nên mặc định `QuestionAnswerAdvisor` tự viết lại query từ toàn bộ lịch sử hội thoại?
+1. How does query content differ from conversation history?
+2. Why does a question like "What about that case?" need history before generating a retrieval query?
+3. How do retrieval context and security context differ?
+4. Why should the original query and the retrieval query be kept separate after the rewriting step?
+5. What information should be restricted or excluded from context to protect data?
+6. When history and current business data conflict, which source must take precedence and why?
+7. Why should you not assume `QuestionAnswerAdvisor` automatically rewrites the query from the entire conversation history?

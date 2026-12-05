@@ -1,29 +1,29 @@
-# Kiểm tra named interface và allowed dependencies trong Spring Modulith
+# Checking Named Interfaces and Allowed Dependencies in Spring Modulith
 
-## 1. Hai câu hỏi cần kiểm chứng ở ranh giới module
+## 1. Two Questions to Verify at Module Boundaries
 
-Khi tổ chức ứng dụng Spring Boot theo Spring Modulith, chỉ chia mã thành các package như `catalog`, `ordering`, `payment` chưa đủ để bảo đảm các module phụ thuộc đúng thiết kế. Một kiểu của `ordering` có thể gọi một interface `public` trong `payment` và biên dịch thành công nhưng vẫn vi phạm quy tắc kiến trúc: interface đó chưa được **module `payment` công khai**, hoặc `ordering` chưa được phép phụ thuộc vào phần API ấy.
+When structuring a Spring Boot application with Spring Modulith, simply splitting code into packages like `catalog`, `ordering`, and `payment` is not enough to ensure modules depend on each other as designed. A type in `ordering` can call a `public` interface in `payment` and compile cleanly, yet still violate architectural rules: either that interface has not been **exposed by the `payment` module**, or `ordering` has not been permitted to depend on that part of the API.
 
-Để bảo vệ ranh giới, cần trả lời **hai câu hỏi khác nhau**:
+To protect boundaries, **two distinct questions** must be answered:
 
-1. **Module đích công bố API nào?** Các kiểu trong package gốc module thuộc API mặc định; các package con có thể được công khai có chọn lọc qua `@NamedInterface`. Những kiểu chưa xuất bản là nội bộ.
-2. **Module nguồn được phép dùng API của module nào?** `@ApplicationModule(allowedDependencies = ...)` giới hạn các phụ thuộc được phép, có thể chỉ định module hoặc named interface bằng cú pháp `module::interface`.
+1. **Which APIs does the target module publish?** Types in the module's root package belong to the default API; subpackages can be selectively exposed via `@NamedInterface`. Unpublished types are internal.
+2. **Which modules' APIs may the source module use?** `@ApplicationModule(allowedDependencies = ...)` restricts allowed dependencies, optionally specifying a module or named interface with the `module::interface` syntax.
 
-`ApplicationModules.verify()` kiểm chứng các quan hệ phụ thuộc tĩnh theo những ranh giới đó. Phép kiểm tra còn phát hiện vòng phụ thuộc giữa application module, vì một cạnh hợp lệ về mặt API vẫn có thể góp phần tạo chu kỳ.
+`ApplicationModules.verify()` checks static dependency relationships against those boundaries. The check also detects dependency cycles between application modules, because even an API-valid edge can contribute to a cycle.
 
-Bài học nằm trong `SPRING_MODULITH_VERIFICATION_TESTING`, tập trung rèn kỹ năng kiểm chứng kiến trúc bằng `ApplicationModules`. Sau khi kiểm tra ranh giới, cần kết hợp `@ApplicationModuleTest`, kiểm thử sự kiện, cơ sở dữ liệu, tích hợp và quality gate CI để phát hiện cả hồi quy cấu trúc lẫn hành vi.
+This lesson is part of `SPRING_MODULITH_VERIFICATION_TESTING`, focusing on building skills in architecture verification using `ApplicationModules`. After boundary checking, you need to combine `@ApplicationModuleTest`, event testing, database testing, integration testing, and CI quality gates to detect both structural and behavioral regressions.
 
-**Mục tiêu học tập:**
+**Learning objectives:**
 
-- Giải thích sự khác nhau giữa API mặc định, named interface và kiểu nội bộ.
-- Khai báo `@NamedInterface` trong `package-info.java` để công bố hợp đồng của package con.
-- Giới hạn phụ thuộc bằng `@ApplicationModule(allowedDependencies = ...)` và cú pháp `module::interface`.
-- Dự đoán quan hệ nào được phép, quan hệ nào sẽ khiến `ApplicationModules.verify()` thất bại.
-- Tổ chức test JUnit và CI để phát hiện thay đổi trái ranh giới từ sớm.
+- Explain the difference between default APIs, named interfaces, and internal types.
+- Declare `@NamedInterface` in `package-info.java` to publish a subpackage's contract.
+- Restrict dependencies with `@ApplicationModule(allowedDependencies = ...)` and the `module::interface` syntax.
+- Predict which relationships are allowed and which will cause `ApplicationModules.verify()` to fail.
+- Set up JUnit tests and CI to detect boundary-violating changes early.
 
-## 2. Từ package Java đến giao diện application module
+## 2. From Java Packages to Application Module Interfaces
 
-Giả sử ứng dụng có lớp gốc `com.acme.shop.ShopApplication`. Theo cách nhận diện module mặc định, các package con trực tiếp của `com.acme.shop` là các application module:
+Suppose the application has root class `com.acme.shop.ShopApplication`. Under the default module detection strategy, direct subpackages of `com.acme.shop` are application modules:
 
 ```text
 com.acme.shop
@@ -48,24 +48,24 @@ com.acme.shop
         └── OrderRepository.java
 ```
 
-Ở đây có ba module: `catalog`, `payment` và `ordering`. Dự án thực tế có thể tùy chỉnh chiến lược nhận diện; ví dụ giả định quy ước mặc định để tập trung vào các quy tắc.
+Here there are three modules: `catalog`, `payment`, and `ordering`. Real projects can customize the detection strategy; this example assumes default conventions to focus on the rules.
 
-| Kiểu hoặc package | Vai trò trong mô hình module |
+| Type or package | Role in the module model |
 | --- | --- |
-| `catalog.ProductCatalog` | API mặc định của `catalog`, vì nằm trực tiếp tại package gốc module |
-| `catalog.internal.ProductJpaRepository` | Kiểu nội bộ của `catalog`; module khác không được tự ý sử dụng |
-| `payment.PaymentFacade` | API mặc định của `payment` |
-| `payment.spi.PaymentPort` | Kiểu trong package con; chỉ được công bố khi khai báo named interface tương ứng |
-| `payment.internal.PaymentPortAdapter` | Implementation thuộc `payment`, không nên xuất bản cho module khác |
-| `ordering.OrderPlacement` | Kiểu thuộc API mặc định của `ordering` |
+| `catalog.ProductCatalog` | Default API of `catalog`, as it resides directly in the module root package |
+| `catalog.internal.ProductJpaRepository` | Internal type of `catalog`; other modules must not use it arbitrarily |
+| `payment.PaymentFacade` | Default API of `payment` |
+| `payment.spi.PaymentPort` | Type in a subpackage; published only when a corresponding named interface is declared |
+| `payment.internal.PaymentPortAdapter` | Implementation belonging to `payment`, should not be exposed to other modules |
+| `ordering.OrderPlacement` | Type belonging to the default API of `ordering` |
 
-Điểm cần nhớ: `public` trong Java là **quyền truy cập ở mức ngôn ngữ**, còn “được module khác sử dụng” là **quy tắc API của Spring Modulith**. Một kiểu `public` trong `payment.internal` vẫn có thể bị kiểm chứng kiến trúc xem là nội bộ. Ngược lại, kiểu trong API module nhưng không đáp ứng Java visibility cũng không thể được Java sử dụng một cách tùy ý.
+Key point to remember: `public` in Java is **language-level access control**, whereas "usable by other modules" is a **Spring Modulith API rule**. A `public` type in `payment.internal` can still be treated as internal by architecture verification. Conversely, a type in the module API that does not satisfy Java visibility cannot be arbitrarily used by Java either.
 
-## 3. Khai báo và sử dụng một named interface
+## 3. Declaring and Using a Named Interface
 
-### 3.1. Công bố package con bằng `@NamedInterface`
+### 3.1. Publishing a Subpackage with `@NamedInterface`
 
-Giả sử `payment` muốn cung cấp một hợp đồng xử lý yêu cầu thanh toán cho các module khác, nhưng vẫn giữ riêng adapter và repository. Tạo `payment/spi/package-info.java`:
+Suppose `payment` wants to provide a contract for handling payment requests to other modules, while keeping its adapter and repository private. Create `payment/spi/package-info.java`:
 
 ```java
 // src/main/java/com/acme/shop/payment/spi/package-info.java
@@ -75,7 +75,7 @@ package com.acme.shop.payment.spi;
 import org.springframework.modulith.NamedInterface;
 ```
 
-Tiếp đó khai báo hợp đồng trong package đã xuất bản:
+Next, declare the contract inside the published package:
 
 ```java
 // src/main/java/com/acme/shop/payment/spi/PaymentPort.java
@@ -86,13 +86,13 @@ public interface PaymentPort {
 }
 ```
 
-Với `@NamedInterface("spi")`, phần API được công bố của `payment.spi` mang tên **`spi`** trong mô hình Spring Modulith. Module khác có thể phụ thuộc vào named interface này khi các luật phụ thuộc tương ứng cho phép.
+With `@NamedInterface("spi")`, the published API portion of `payment.spi` carries the name **`spi`** in the Spring Modulith model. Other modules can depend on this named interface when corresponding dependency rules permit.
 
-Đây là bước **module đích công bố hợp đồng**. Nó không tự tạo một quan hệ phụ thuộc; quan hệ phụ thuộc chỉ xuất hiện khi một kiểu ở module khác thật sự tham chiếu hợp đồng đó.
+This is the step where **the target module publishes its contract**. It does not create a dependency relationship on its own; a dependency relationship only appears when a type in another module actually references that contract.
 
-### 3.2. Giữ implementation ở module sở hữu
+### 3.2. Keeping the Implementation in the Owning Module
 
-Trong `payment.internal`, triển khai hợp đồng bằng adapter nội bộ:
+In `payment.internal`, implement the contract using an internal adapter:
 
 ```java
 // src/main/java/com/acme/shop/payment/internal/PaymentPortAdapter.java
@@ -117,25 +117,25 @@ class PaymentPortAdapter implements PaymentPort {
 }
 ```
 
-Trong ví dụ, `PaymentProcessor` là thành phần nội bộ khác thuộc `payment.internal`, thực hiện nghiệp vụ thanh toán thực tế. `ordering` không cần biết `PaymentPortAdapter`, `PaymentProcessor` hay `JpaPaymentRepository`.
+In the example, `PaymentProcessor` is another internal component belonging to `payment.internal` that executes the actual payment logic. `ordering` does not need to know `PaymentPortAdapter`, `PaymentProcessor`, or `JpaPaymentRepository`.
 
-Thiết kế phân biệt rõ:
+The design clearly separates:
 
-- **API cho bên ngoài:** `payment.spi.PaymentPort`.
-- **Implementation thuộc sở hữu `payment`:** `payment.internal.PaymentPortAdapter` và các thành phần kỹ thuật.
-- **Điểm kết nối runtime:** Spring có thể inject bean triển khai `PaymentPort` vào nơi cần dùng; việc kiểm tra module đánh giá **quan hệ kiểu Java**, không chỉ việc inject có chạy hay không.
+- **External-facing API:** `payment.spi.PaymentPort`.
+- **Implementation owned by `payment`:** `payment.internal.PaymentPortAdapter` and technical components.
+- **Runtime connection point:** Spring can inject the bean implementing `PaymentPort` where needed; module verification evaluates **Java type relationships**, not merely whether injection works at runtime.
 
-### 3.3. Khi nào nên tạo named interface?
+### 3.3. When Should You Create a Named Interface?
 
-Named interface hữu ích khi module muốn cung cấp nhiều **nhóm hợp đồng ổn định** cho các bên sử dụng khác nhau. Ví dụ `payment.spi` dành cho yêu cầu thanh toán, còn phần JPA được giữ kín. Việc xuất bản nhóm API riêng giúp reviewer biết chính xác đường tương tác được thiết kế.
+Named interfaces are useful when a module wants to provide multiple **stable contract groups** for different consumers. For example, `payment.spi` is dedicated to payment requests, while JPA components stay hidden. Publishing a dedicated API group helps reviewers see the exact interaction surface designed.
 
-Không nên tạo named interface để “mở khóa” toàn bộ package `internal`, vì như vậy sẽ biến repository, entity và adapter thành hợp đồng liên module, làm mất ý nghĩa của đóng gói.
+Do not create a named interface to "unlock" an entire `internal` package, as doing so turns repositories, entities, and adapters into inter-module contracts, defeating encapsulation.
 
-## 4. Dùng `allowedDependencies` để giới hạn module nguồn
+## 4. Using `allowedDependencies` to Restrict the Source Module
 
-Một module có API được xuất bản vẫn chưa có nghĩa **mọi module tiêu thụ đều nên sử dụng API ấy**. Dự án có thể quy định `ordering` chỉ dùng `catalog` và named interface `spi` của `payment`.
+A module having a published API still does not mean **every consuming module should use that API**. A project may stipulate that `ordering` only uses `catalog` and the `spi` named interface of `payment`.
 
-Đặt trong `ordering/package-info.java`:
+Place this in `ordering/package-info.java`:
 
 ```java
 // src/main/java/com/acme/shop/ordering/package-info.java
@@ -147,15 +147,15 @@ package com.acme.shop.ordering;
 import org.springframework.modulith.ApplicationModule;
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `catalog`: `ordering` được phép phụ thuộc vào module `catalog` theo phần API được nó công bố.
-- `payment::spi`: `ordering` được phép phụ thuộc vào **named interface `spi` của module `payment`**.
-- Việc `payment` có một API mặc định khác như `payment.PaymentFacade` không tự biến API đó thành phụ thuộc được cho phép bởi khai báo `payment::spi`.
+- `catalog`: `ordering` is permitted to depend on the `catalog` module through its published API.
+- `payment::spi`: `ordering` is permitted to depend on the **named interface `spi` of the `payment` module**.
+- The fact that `payment` has another default API such as `payment.PaymentFacade` does not automatically make that API allowed by the `payment::spi` declaration.
 
-Cú pháp `module::interface` dùng **tên application module** và **tên named interface**, không phải đường dẫn package hay tên lớp. Trong ví dụ, `payment::spi` tương ứng với named interface `spi` đã đăng ký trong module `payment`.
+The `module::interface` syntax uses the **application module name** and **named interface name**, not a package path or class name. In the example, `payment::spi` corresponds to the named interface `spi` registered in the `payment` module.
 
-Một class sử dụng hai hợp đồng được phép:
+A class using both allowed contracts:
 
 ```java
 // src/main/java/com/acme/shop/ordering/OrderPlacement.java
@@ -183,86 +183,86 @@ public class OrderPlacement {
 }
 ```
 
-Ở đây `ProductCatalog` được giả định là interface công khai trong `catalog`, có phương thức `boolean existsById(Long productId)`. Đoạn ví dụ tập trung vào tính hợp lệ của dependency; xử lý tạo đơn, transaction, đảm bảo thanh toán và kết quả nghiệp vụ cần được triển khai/kiểm thử riêng.
+Here `ProductCatalog` is assumed to be a public interface in `catalog` with the method `boolean existsById(Long productId)`. The snippet focuses on dependency validity; order creation, transactions, payment guarantees, and business outcomes must be implemented/tested separately.
 
 ```mermaid
 flowchart LR
-    O["ordering.OrderPlacement"] -->|"catalog: API được phép"| C["catalog.ProductCatalog"]
-    O -->|"payment::spi: API được phép"| P["payment.spi.PaymentPort"]
+    O["ordering.OrderPlacement"] -->|"catalog: allowed API"| C["catalog.ProductCatalog"]
+    O -->|"payment::spi: allowed API"| P["payment.spi.PaymentPort"]
     A["payment.internal.PaymentPortAdapter"] -->|"implements"| P
     A --> R["payment.internal.PaymentProcessor"]
 ```
 
-Đường phụ thuộc từ `ordering` chỉ đến hợp đồng công khai được cấp quyền. Phần triển khai của `payment` vẫn nằm phía sau ranh giới module.
+Dependency paths from `ordering` only reach authorized public contracts. `payment`'s implementation remains behind the module boundary.
 
-## 5. `verify()` đối chiếu hai lớp quy tắc ra sao?
+## 5. How Does `verify()` Cross-Check Both Layers of Rules?
 
-Có thể hình dung một phụ thuộc `A → B` được đánh giá qua các câu hỏi:
+You can picture a dependency `A → B` being evaluated through these questions:
 
-1. **Kiểu nguồn thuộc module nào?** Ví dụ `ordering.OrderPlacement` thuộc `ordering`.
-2. **Kiểu đích thuộc module nào và nằm ở đâu?** Ví dụ `payment.spi.PaymentPort` thuộc `payment` và nằm trong named interface `spi`.
-3. **Kiểu đích có thuộc API được xuất bản không?** Nếu nằm trong package con không được công bố, đó là vi phạm đóng gói.
-4. **Module nguồn có được phép phụ thuộc tới API đích không?** Nếu khai báo `allowedDependencies`, quan hệ phải thỏa danh sách module/named interface cho phép.
-5. **Có vi phạm luật kiến trúc khác không?** Chẳng hạn phụ thuộc hợp lệ này lại góp phần tạo chu kỳ giữa các module.
+1. **Which module does the source type belong to?** For example, `ordering.OrderPlacement` belongs to `ordering`.
+2. **Which module does the target type belong to, and where is it located?** For example, `payment.spi.PaymentPort` belongs to `payment` and resides in the `spi` named interface.
+3. **Does the target type belong to a published API?** If it sits in an unpublished subpackage, that is an encapsulation violation.
+4. **Is the source module allowed to depend on the target API?** If `allowedDependencies` is declared, the relationship must match the allowed modules/named interfaces list.
+5. **Does it violate other architectural rules?** For instance, this otherwise valid dependency might contribute to a cycle between modules.
 
 ```mermaid
 flowchart TD
-    S["Tham chiếu kiểu tĩnh từ module A sang B"] --> P{"Kiểu đích là API được công bố?"}
-    P -->|"Không"| F["Vi phạm ranh giới module"]
-    P -->|"Có"| A{"Thỏa allowedDependencies của A?"}
-    A -->|"Không"| F
-    A -->|"Có"| C{"Đồ thị module có chu kỳ?"}
-    C -->|"Có"| F
-    C -->|"Không"| OK["Đạt các quy tắc đang xét"]
+    S["Static type reference from module A to B"] --> P{"Is target type a published API?"}
+    P -->|"No"| F["Module boundary violation"]
+    P -->|"Yes"| A{"Satisfies A's allowedDependencies?"}
+    A -->|"No"| F
+    A -->|"Yes"| C{"Does module graph have a cycle?"}
+    C -->|"Yes"| F
+    C -->|"No"| OK["Passes the rules under evaluation"]
 ```
 
-Sơ đồ là **mô hình giải thích**, không phải cam kết về thứ tự thực thi nội bộ của Spring Modulith. Phép kiểm chứng làm việc với mô hình module và các phụ thuộc tĩnh nhận diện được trong mã đã biên dịch, sử dụng cơ chế kiểm tra kiến trúc như ArchUnit.
+The diagram is an **explanatory model**, not a guarantee of Spring Modulith's internal execution order. Verification operates on the module model and static dependencies detected in compiled code, using an architecture checking engine such as ArchUnit.
 
-### Không khai báo `allowedDependencies` khác gì có khai báo?
+### How Does Omitting `allowedDependencies` Differ from Declaring It?
 
-Nếu không khai báo danh sách giới hạn, Spring Modulith không mặc nhiên cấm module đó phụ thuộc vào **mọi** module khác. Các quan hệ tới API được xuất bản có thể được chấp nhận, miễn không vi phạm các luật còn lại. Khi thêm `allowedDependencies`, nhóm phát triển chủ động **thu hẹp hướng phụ thuộc** mà module nguồn được phép có.
+If no restriction list is declared, Spring Modulith does not by default forbid a module from depending on **any** other module. Relationships to published APIs can be accepted as long as they do not violate remaining rules. When adding `allowedDependencies`, the development team actively **narrows the dependency directions** the source module is permitted to have.
 
-Vì vậy, thay đổi từ không giới hạn sang `allowedDependencies = {"catalog", "payment::spi"}` là một **quyết định kiến trúc**: các tham chiếu trực tiếp tới module khác không nằm trong danh sách sẽ bị kiểm chứng và có thể bị chặn. Thêm phần tử mới vào danh sách chỉ nên thực hiện khi đó là hướng phụ thuộc được thiết kế có chủ đích.
+Therefore, switching from unrestricted to `allowedDependencies = {"catalog", "payment::spi"}` is an **architectural decision**: direct references to other modules not on the list will be checked and can be blocked. Adding a new entry to the list should only be done when it is an intentional architectural dependency direction.
 
-## 6. Bảng phân loại phụ thuộc hợp lệ và vi phạm
+## 6. Classification Table of Valid and Violating Dependencies
 
-Giả sử:
+Suppose:
 
-- `ordering` khai báo `allowedDependencies = {"catalog", "payment::spi"}`.
-- `catalog.ProductCatalog` là API mặc định của `catalog`.
-- `payment.spi.PaymentPort` thuộc named interface `spi`.
-- `payment.PaymentFacade` là API mặc định khác của `payment`.
-- `payment.internal.JpaPaymentRepository` và `catalog.internal.ProductJpaRepository` là kiểu nội bộ, chưa được xuất bản.
+- `ordering` declares `allowedDependencies = {"catalog", "payment::spi"}`.
+- `catalog.ProductCatalog` is the default API of `catalog`.
+- `payment.spi.PaymentPort` belongs to the `spi` named interface.
+- `payment.PaymentFacade` is another default API of `payment`.
+- `payment.internal.JpaPaymentRepository` and `catalog.internal.ProductJpaRepository` are internal, unpublished types.
 
-Các quan hệ dưới đây được xét **riêng lẻ**, với giả định không tạo vòng phụ thuộc khác:
+The relationships below are evaluated **individually**, assuming no other dependency cycles are created:
 
-| Tham chiếu từ `ordering` | API công khai? | Nằm trong quyền phụ thuộc? | Kết quả dự kiến |
+| Reference from `ordering` | Public API? | Within dependency permissions? | Expected result |
 | --- | --- | --- | --- |
-| `catalog.ProductCatalog` | Có | Có, qua `catalog` | **Hợp lệ** |
-| `payment.spi.PaymentPort` | Có, qua `spi` | Có, qua `payment::spi` | **Hợp lệ** |
-| `payment.PaymentFacade` | Có, qua API mặc định | Không thuộc named interface `spi` được liệt kê | **Vi phạm danh sách phụ thuộc** |
-| `payment.internal.JpaPaymentRepository` | Không | Không | **Vi phạm ranh giới API**, đồng thời không thỏa phạm vi được phép |
-| `catalog.internal.ProductJpaRepository` | Không | Module `catalog` có trong danh sách | **Vi phạm ranh giới API** |
-| `ordering.internal.OrderRepository` | Là kiểu nội bộ của chính `ordering` | Không phải phụ thuộc liên module | Không vi phạm luật liên module vì quan hệ này |
-| `shipping.ShippingService` | Có thể là API của `shipping` | `shipping` không được liệt kê | **Vi phạm danh sách phụ thuộc** |
+| `catalog.ProductCatalog` | Yes | Yes, via `catalog` | **Valid** |
+| `payment.spi.PaymentPort` | Yes, via `spi` | Yes, via `payment::spi` | **Valid** |
+| `payment.PaymentFacade` | Yes, via default API | Does not belong to listed `spi` named interface | **Allowed dependencies violation** |
+| `payment.internal.JpaPaymentRepository` | No | No | **API boundary violation**, and fails allowed scope |
+| `catalog.internal.ProductJpaRepository` | No | Module `catalog` is on the list | **API boundary violation** |
+| `ordering.internal.OrderRepository` | Internal type of `ordering` itself | Not an inter-module dependency | Does not violate inter-module rules for this edge |
+| `shipping.ShippingService` | May be `shipping`'s API | `shipping` is not listed | **Allowed dependencies violation** |
 
-Lưu ý: một quan hệ có thể **vi phạm hơn một ràng buộc**. Thông báo thực tế phụ thuộc phiên bản công cụ, nên không nên giả định luôn có một hoặc nhiều câu báo lỗi theo thứ tự cố định.
+Note: a single relationship can **violate more than one constraint**. Actual messages depend on the tool version, so do not assume there will always be one or multiple error messages in a fixed order.
 
-### Vì sao `payment.PaymentFacade` có thể bị chặn dù là `public`?
+### Why Can `payment.PaymentFacade` Be Blocked Even Though It Is `public`?
 
-`@NamedInterface("spi")` xuất bản nhóm API `spi`, còn khai báo `allowedDependencies = "payment::spi"` chỉ cho phép `ordering` phụ thuộc **phần API đó** của `payment`. Nếu `ordering` gọi `PaymentFacade` ở API mặc định ngoài phạm vi đã cho phép, khai báo `payment::spi` không bao phủ quan hệ mới.
+`@NamedInterface("spi")` publishes the `spi` API group, while declaring `allowedDependencies = "payment::spi"` only permits `ordering` to depend on **that portion** of `payment`'s API. If `ordering` calls `PaymentFacade` in the default API outside the permitted scope, the `payment::spi` declaration does not cover that new relationship.
 
-Muốn `ordering` sử dụng `PaymentFacade`, đội phát triển phải đánh giá lại trách nhiệm và cập nhật phạm vi phụ thuộc khi phù hợp. Không nên tự động mở toàn bộ quyền chỉ để một bài test hết báo lỗi.
+To let `ordering` use `PaymentFacade`, the team must re-evaluate responsibilities and update the dependency scope when appropriate. Do not automatically open full access just to stop a test from failing.
 
-### Vì sao `catalog.internal.ProductJpaRepository` vẫn bị chặn?
+### Why Is `catalog.internal.ProductJpaRepository` Still Blocked?
 
-`catalog` được liệt kê trong `allowedDependencies`, nhưng repository nằm trong package nội bộ chưa được xuất bản. **Được phép phụ thuộc vào một module không đồng nghĩa được phép truy cập tất cả lớp của nó.**
+`catalog` is listed in `allowedDependencies`, yet the repository lies in an unpublished internal package. **Being allowed to depend on a module does not mean being allowed to access all of its classes.**
 
-Đây là lỗi thường gặp khi người phát triển chỉ nhìn danh sách module nguồn được phép gọi mà bỏ qua ranh giới API của module đích.
+This is a common mistake when developers look only at the source module's allowed-modules list and overlook the target module's API boundary.
 
-## 7. Kiểm tra bằng `ApplicationModules.verify()` trong JUnit
+## 7. Verifying with `ApplicationModules.verify()` in JUnit
 
-Tạo một bài kiểm thử kiến trúc:
+Create an architecture test:
 
 ```java
 // src/test/java/com/acme/shop/ModuleArchitectureTests.java
@@ -283,15 +283,15 @@ class ModuleArchitectureTests {
 }
 ```
 
-Các bước khi chạy:
+Steps during execution:
 
-1. `ApplicationModules.of(ShopApplication.class)` xây dựng mô hình application module từ ứng dụng.
-2. `verify()` phân tích các quan hệ phụ thuộc kiểu tĩnh, đối chiếu API được công bố và `allowedDependencies`, đồng thời kiểm tra các luật kiến trúc khác như chu kỳ module.
-3. Nếu có tham chiếu trái ranh giới hoặc danh sách phụ thuộc, bài kiểm thử thất bại; nếu không phát hiện vi phạm, bài kiểm thử đạt.
+1. `ApplicationModules.of(ShopApplication.class)` builds the application module model from the application.
+2. `verify()` analyzes static type dependencies, checks against published APIs and `allowedDependencies`, and checks other architectural rules such as module cycles.
+3. If there is a boundary- or list-violating reference, the test fails; if no violations are found, the test passes.
 
-`verify()` là **kiểm chứng kiến trúc tĩnh**, vì vậy thông thường không cần khởi động đầy đủ Spring application context hoặc kết nối cơ sở dữ liệu chỉ để chạy bài test này. Dự án vẫn cần cấu hình Spring Modulith và JUnit phù hợp.
+`verify()` is **static architecture verification**, so it typically does not need to start a full Spring application context or connect to a database just to run this test. The project still needs the appropriate Spring Modulith and JUnit configuration.
 
-**Ví dụ ý nghĩa thông báo**, không phải thông báo nguyên văn từ một phiên bản Spring Modulith cụ thể:
+**Illustration of message meaning**, not verbatim output from a specific Spring Modulith version:
 
 ```text
 Module dependency violation:
@@ -305,51 +305,51 @@ Module boundary violation:
   Rule: target type is not part of the published API
 ```
 
-Khi kiểm tra lỗi thật, tập trung vào **module nguồn**, **module đích**, **kiểu gây tham chiếu** và **luật bị vi phạm**. Dựa vào thông tin đó để sửa ranh giới hoặc hướng phụ thuộc đúng chủ đích.
+When investigating real errors, focus on the **source module**, **target module**, **referencing type**, and **violated rule**. Use that information to fix the boundary or dependency direction intentionally.
 
-## 8. Những lỗi cấu hình thường gặp
+## 8. Common Configuration Mistakes
 
-### Lỗi A — Đặt `@NamedInterface` sai package
+### Mistake A — Placing `@NamedInterface` on the Wrong Package
 
-Giả sử cần công bố `payment.spi.PaymentPort` nhưng lại đặt `@NamedInterface("spi")` trên `payment.internal/package-info.java`. Khi đó tên interface `spi` đang trỏ đến một nhóm kiểu **khác** với hợp đồng mong muốn. Cần đặt annotation vào đúng package chứa API cần xuất bản và kiểm tra lại tên interface.
+Suppose you need to publish `payment.spi.PaymentPort`, yet place `@NamedInterface("spi")` on `payment.internal/package-info.java`. Then the `spi` interface name points to a **different** group of types than the intended contract. Place the annotation on the exact package containing the API to publish and re-check the interface name.
 
-Tương tự, chỉ tạo `payment.spi.PaymentPort` mà quên khai báo named interface thích hợp không mặc nhiên khiến package con `payment.spi` trở thành API được công bố trong cấu hình mặc định.
+Similarly, creating `payment.spi.PaymentPort` without declaring the appropriate named interface does not automatically make the `payment.spi` subpackage a published API under the default configuration.
 
-### Lỗi B — Nhầm `payment::spi` với đường dẫn package
+### Mistake B — Confusing `payment::spi` with a Package Path
 
-`payment::spi` là cú pháp tham chiếu **module và named interface**. Nó không phải classpath Java, `payment.spi` hoặc một package tùy ý. Tên `payment` phải khớp tên module được Spring Modulith nhận diện; `spi` phải khớp tên interface được khai báo.
+`payment::spi` is syntax referencing a **module and a named interface**. It is not a Java classpath, `payment.spi`, or an arbitrary package. The name `payment` must match the module name detected by Spring Modulith; `spi` must match the declared interface name.
 
-### Lỗi C — Công bố implementation detail để đạt test
+### Mistake C — Exposing Implementation Details to Make Tests Pass
 
-Ví dụ đánh dấu `payment.internal` là named interface để `ordering` truy cập repository và adapter. Bài test có thể không còn lỗi công khai API khi cấu hình được mở rộng phù hợp, nhưng lúc đó ranh giới của `payment` bị suy yếu. Hãy xuất bản **hợp đồng nghiệp vụ**, giữ repository, entity, adapter và cấu hình kỹ thuật ở phần nội bộ.
+For example, marking `payment.internal` as a named interface so `ordering` can access repositories and adapters. The test may stop failing on API exposure once configuration is widened, yet `payment`'s boundary is weakened. Publish **business contracts**, keeping repositories, entities, adapters, and technical configuration in the internal area.
 
-### Lỗi D — Mở `allowedDependencies` quá rộng
+### Mistake D — Opening `allowedDependencies` Too Broadly
 
-Khi `ordering` xuất hiện phụ thuộc mới tới `shipping`, việc thêm ngay `shipping` vào danh sách mà không xem lại thiết kế có thể che giấu thay đổi sai hướng. Hãy xác định luồng nghiệp vụ nên trực tiếp gọi module khác, dùng port hay giao tiếp bằng sự kiện.
+When `ordering` acquires a new dependency on `shipping`, immediately adding `shipping` to the list without reviewing the design can mask a wrong-direction change. Determine whether the business flow should call another module directly, use a port, or communicate via events.
 
-### Lỗi E — Cho rằng named interface loại bỏ luật chu kỳ
+### Mistake E — Assuming Named Interfaces Eliminate Cycle Rules
 
-Nếu `ordering` dùng `payment::spi`, còn `payment` có kiểu tham chiếu ngược tới API của `ordering`, có thể vẫn hình thành chu kỳ `ordering → payment → ordering`. Named interface bảo vệ **bề mặt API**; `allowedDependencies` bảo vệ **hướng phụ thuộc được phép**; kiểm tra chu kỳ bảo vệ **cấu trúc toàn đồ thị**.
+If `ordering` uses `payment::spi`, while `payment` has a type referencing back to `ordering`'s API, the cycle `ordering → payment → ordering` can still form. Named interfaces protect the **API surface**; `allowedDependencies` protects **allowed dependency directions**; cycle checks protect the **overall graph structure**.
 
-## 9. Sửa một phụ thuộc sai theo từng bước
+## 9. Fixing an Invalid Dependency Step by Step
 
-Giả sử lập trình viên thêm field sau vào `ordering.OrderPlacement`:
+Suppose a developer adds the following field to `ordering.OrderPlacement`:
 
 ```java
-// Không hợp lệ với allowedDependencies = {"catalog", "payment::spi"}
+// Invalid with allowedDependencies = {"catalog", "payment::spi"}
 private final com.acme.shop.payment.internal.JpaPaymentRepository repository;
 ```
 
-Để xử lý:
+To resolve it:
 
-1. **Xác định nhu cầu nghiệp vụ:** `ordering` cần yêu cầu thanh toán, hay thực sự cần thao tác trên bảng payment?
-2. **Kiểm tra phần API đã công bố:** `payment.spi.PaymentPort` có đáp ứng nhu cầu đó chưa?
-3. **Sửa tham chiếu ở module nguồn:** tiêm `PaymentPort` thay cho `JpaPaymentRepository`.
-4. **Chuyển xử lý vào module sở hữu:** adapter/repository thuộc `payment.internal` chịu trách nhiệm gọi hạ tầng.
-5. **Chạy lại `verify()`:** xác nhận không còn phụ thuộc sai API/danh sách và không phát sinh chu kỳ.
-6. **Chạy test hành vi:** kiểm tra đơn hàng, yêu cầu thanh toán, lỗi nghiệp vụ, dữ liệu và sự kiện theo thiết kế.
+1. **Identify the business need:** does `ordering` need to request a payment, or does it actually need to operate on the payment table?
+2. **Inspect published APIs:** does `payment.spi.PaymentPort` already satisfy that need?
+3. **Fix the reference in the source module:** inject `PaymentPort` instead of `JpaPaymentRepository`.
+4. **Keep processing in the owning module:** adapters/repositories in `payment.internal` handle calling infrastructure.
+5. **Re-run `verify()`:** confirm no invalid API/list dependencies remain and no cycles were introduced.
+6. **Run behavioral tests:** test order creation, payment requests, business errors, data, and events according to the design.
 
-Ví dụ sau sửa:
+Example after fixing:
 
 ```java
 package com.acme.shop.ordering;
@@ -370,80 +370,80 @@ public class PaymentRequest {
 }
 ```
 
-Sửa này vẫn tạo phụ thuộc tĩnh `ordering → payment`, nhưng đi qua named interface được xuất bản và cho phép. Cách đó giữ `ordering` độc lập với entity, repository và adapter của `payment`.
+This fix still creates a static dependency `ordering → payment`, but it goes through a published and permitted named interface. That keeps `ordering` independent of `payment`'s entities, repositories, and adapters.
 
-## 10. Kiểm thử kiến trúc và kiểm thử hành vi bổ sung cho nhau
+## 10. Architecture Testing and Behavioral Testing Complement Each Other
 
-Bài `ModuleArchitectureTests` trả lời câu hỏi **“cấu trúc có tuân thủ ranh giới module không?”**. Nó không xác nhận việc tạo đơn, thanh toán, transaction hoặc event vận hành đúng.
+`ModuleArchitectureTests` answers **"does the structure comply with module boundaries?"**. It does not confirm that order creation, payment, transactions, or events work properly.
 
-| Tầng kiểm thử | Câu hỏi chính | Ví dụ công cụ |
+| Testing layer | Core question | Example tools |
 | --- | --- | --- |
-| Kiến trúc | Có dùng API chưa công bố, vượt `allowedDependencies` hoặc tạo vòng module không? | `ApplicationModules.verify()` |
-| Module | Các bean và logic trong một module có hoạt động đúng không? | `@ApplicationModuleTest`, unit test |
-| Sự kiện | Event được phát, xử lý và kết hợp transaction theo yêu cầu không? | Kiểm thử sự kiện/kịch bản của Spring Modulith |
-| Dữ liệu | Mapping, repository, transaction, rollback có đúng không? | Integration test với database phù hợp |
-| Tích hợp | Payment gateway, API bên ngoài và broker có hoạt động theo hợp đồng không? | Integration test/contract test, Testcontainers khi phù hợp |
+| Architecture | Are unpublished APIs used, `allowedDependencies` exceeded, or module cycles created? | `ApplicationModules.verify()` |
+| Module | Do beans and logic inside one module work properly? | `@ApplicationModuleTest`, unit tests |
+| Events | Are events published, handled, and integrated with transactions as required? | Spring Modulith event/scenario testing |
+| Data | Are mappings, repositories, transactions, and rollbacks correct? | Integration tests with an appropriate database |
+| Integration | Do payment gateways, external APIs, and brokers work according to contract? | Integration/contract tests, Testcontainers when appropriate |
 
-Ví dụ, `verify()` có thể xác nhận `ordering` chỉ tham chiếu `payment.spi.PaymentPort`; nó **không bảo đảm** Spring tìm đúng bean triển khai `PaymentPort`, hệ thống thanh toán phản hồi đúng hay giao dịch được xử lý an toàn. Điều đó thuộc kiểm thử hành vi và tích hợp.
+For example, `verify()` can confirm that `ordering` only references `payment.spi.PaymentPort`; it **does not guarantee** that Spring finds the right bean implementing `PaymentPort`, that the payment system responds accurately, or that transactions are handled safely. That belongs to behavioral and integration testing.
 
-Các phụ thuộc động qua HTTP, message broker, reflection hoặc việc hai module cùng cập nhật một bảng dữ liệu cũng **không nhất thiết xuất hiện** như một cạnh kiểu Java giữa module nguồn và đích. Cần quy ước kiến trúc, review, test tích hợp và kiểm tra sở hữu dữ liệu để bổ sung cho `verify()`.
+Dynamic dependencies over HTTP, message brokers, reflection, or two modules updating the same database table also **do not necessarily appear** as Java type edges between source and target modules. Architectural conventions, code reviews, integration tests, and data-ownership checks are needed to complement `verify()`.
 
-## 11. Đưa các luật vào quality gate CI
+## 11. Integrating Rules into a CI Quality Gate
 
-Đặt bài kiểm thử kiến trúc trong `src/test/java`, để chạy cùng bộ test chuẩn của dự án:
+Place the architecture test in `src/test/java`, so it runs with the project's standard test suite:
 
 ```bash
-# Dự án dùng Maven Wrapper
+# Project using Maven Wrapper
 ./mvnw test
 
-# Hoặc dự án dùng Gradle Wrapper
+# Or project using Gradle Wrapper
 ./gradlew test
 ```
 
-Với pull request, CI có thể thực hiện luồng kiểm tra:
+For pull requests, CI can execute the verification flow:
 
 ```mermaid
 flowchart LR
-    PR["Pull request"] --> BUILD["Build và chạy test"]
+    PR["Pull request"] --> BUILD["Build and run tests"]
     BUILD --> ARCH["ApplicationModules.verify()"]
-    ARCH -->|"Vi phạm named interface / dependency"| BLOCK["Không được merge"]
-    ARCH -->|"Đạt"| OTHER["Module / event / DB / integration tests"]
-    OTHER -->|"Đạt"| READY["Đủ điều kiện merge"]
-    OTHER -->|"Không đạt"| BLOCK
+    ARCH -->|"Named interface / dependency violation"| BLOCK["Cannot merge"]
+    ARCH -->|"Pass"| OTHER["Module / event / DB / integration tests"]
+    OTHER -->|"Pass"| READY["Eligible to merge"]
+    OTHER -->|"Fail"| BLOCK
 ```
 
-Cần cấu hình job test thành **required check** trên nhánh bảo vệ để lỗi kiến trúc thật sự ngăn việc hợp nhất. Nếu một lập trình viên thay `PaymentPort` bằng `JpaPaymentRepository` hoặc bắt đầu gọi `payment.PaymentFacade` trái với quyền đã khai báo, `verify()` sẽ làm test thất bại trên CI.
+Configure the test job as a **required check** on the protected branch so architectural errors truly block merging. If a developer replaces `PaymentPort` with `JpaPaymentRepository` or starts calling `payment.PaymentFacade` against declared permissions, `verify()` will fail the test in CI.
 
-Không nên tắt hoặc nới giới hạn `allowedDependencies` khi CI đỏ mà chưa xác định nguyên nhân. Hãy kiểm tra thiết kế hợp đồng và luồng phụ thuộc trước, sau đó chạy lại cả test kiến trúc và test nghiệp vụ liên quan.
+Do not disable or loosen `allowedDependencies` when CI turns red without identifying the root cause. Review the contract design and dependency flow first, then re-run both architecture tests and related business tests.
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-Check Exercises
 
-Dùng cấu hình sau:
+Use the following configuration:
 
 - `ordering`: `@ApplicationModule(allowedDependencies = {"catalog", "payment::spi"})`.
-- `payment.spi` được xuất bản bằng `@NamedInterface("spi")`.
-- `payment.PaymentFacade` là API mặc định, không nằm trong named interface `spi`.
-- `payment.internal.JpaPaymentRepository` chưa được xuất bản.
-- `catalog.ProductCatalog` là API mặc định; `catalog.internal.JpaProductCatalog` là implementation nội bộ.
+- `payment.spi` is published with `@NamedInterface("spi")`.
+- `payment.PaymentFacade` is the default API, not part of the `spi` named interface.
+- `payment.internal.JpaPaymentRepository` is unpublished.
+- `catalog.ProductCatalog` is the default API; `catalog.internal.JpaProductCatalog` is an internal implementation.
 
-**Câu 1.** `ordering` tiêm `payment.spi.PaymentPort`. Quan hệ có hợp lệ không?
+**Question 1.** `ordering` injects `payment.spi.PaymentPort`. Is the relationship valid?
 
-**Đáp án:** Có, xét riêng cạnh này: kiểu đích nằm trong named interface được xuất bản và `ordering` được phép dùng `payment::spi`. Vẫn phải kiểm tra cả đồ thị xem có chu kỳ hay vi phạm khác không.
+**Answer:** Yes, for this edge alone: the target type lies in a published named interface and `ordering` is allowed to use `payment::spi`. You still need to check the entire graph for cycles or other violations.
 
-**Câu 2.** `ordering` gọi `payment.PaymentFacade`, một kiểu `public` tại package gốc `payment`. Có hợp lệ không?
+**Question 2.** `ordering` calls `payment.PaymentFacade`, a `public` type in the `payment` root package. Is this valid?
 
-**Đáp án:** Không theo cấu hình giới hạn đã nêu. `PaymentFacade` là API công khai, nhưng `ordering` chỉ được cho phép phần `payment::spi` của `payment`, không phải API mặc định đó.
+**Answer:** No, under the stated restriction configuration. `PaymentFacade` is a public API, yet `ordering` is only permitted the `payment::spi` portion of `payment`, not that default API.
 
-**Câu 3.** `ordering` tiêm `catalog.internal.JpaProductCatalog`, dù đã được phép phụ thuộc `catalog`. Vì sao `verify()` có thể thất bại?
+**Question 3.** `ordering` injects `catalog.internal.JpaProductCatalog`, even though it is allowed to depend on `catalog`. Why can `verify()` fail?
 
-**Đáp án:** Vì `catalog.internal.JpaProductCatalog` là implementation nội bộ chưa được xuất bản. Quyền phụ thuộc module không tự mở API nội bộ.
+**Answer:** Because `catalog.internal.JpaProductCatalog` is an unpublished internal implementation. Permission to depend on a module does not automatically open internal APIs.
 
-**Câu 4.** Nếu `payment` dùng ngược một kiểu của `ordering`, việc mọi tham chiếu đều dùng API công khai có bảo đảm `verify()` đạt không?
+**Question 4.** If `payment` depends back on a type in `ordering`, does using only public APIs for every reference guarantee `verify()` will pass?
 
-**Đáp án:** Không. Nếu có hai cạnh `ordering → payment` và `payment → ordering`, đồ thị có chu kỳ và có thể thất bại ở luật không có vòng phụ thuộc.
+**Answer:** No. If both edges `ordering → payment` and `payment → ordering` exist, the graph has a cycle and can fail on the acyclicity rule.
 
-**Câu 5.** Bài kiểm chứng kiến trúc đã đạt. Có thể bỏ test sự kiện thanh toán và database không?
+**Question 5.** The architecture verification test has passed. Can payment event and database tests be skipped?
 
-**Đáp án:** Không. `verify()` không xác nhận event xử lý đúng, repository truy vấn đúng hay transaction thành công. Cần `@ApplicationModuleTest` và các bài test event, cơ sở dữ liệu, tích hợp phù hợp.
+**Answer:** No. `verify()` does not verify whether events are handled properly, repositories query correctly, or transactions succeed. `@ApplicationModuleTest` and appropriate event, database, and integration tests are required.
 
-**Ghi nhớ:** `@NamedInterface` quyết định **phần API nào của module đích được xuất bản**; `allowedDependencies` quyết định **module nguồn được phép phụ thuộc phần nào**. Cú pháp `module::interface` cho phép giới hạn tới một named interface cụ thể. `ApplicationModules.verify()` kiểm chứng các quan hệ tĩnh, cùng luật không có vòng; kết hợp nó với kiểm thử module, sự kiện, dữ liệu, tích hợp và required CI check để giữ ranh giới Spring Modulith đúng thiết kế qua mỗi thay đổi.
+**Takeaway:** `@NamedInterface` determines **which portion of the target module's API is published**; `allowedDependencies` determines **which portion the source module is allowed to depend on**. The `module::interface` syntax lets you restrict to a specific named interface. `ApplicationModules.verify()` verifies static relationships along with the acyclicity rule; combine it with module, event, data, and integration tests and required CI checks to keep Spring Modulith boundaries aligned with design across every change.

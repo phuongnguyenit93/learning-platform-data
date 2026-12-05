@@ -1,64 +1,64 @@
-# Kiểm tra chỉ mục đã sẵn sàng và xử lý thay đổi cấu hình
+# Verifying index readiness and handling configuration changes
 
-Một ứng dụng Spring AI có thể kết nối được PostgreSQL hoặc vector database, tạo được bean `VectorStore` và ghi được document nhưng vẫn chưa chắc đã có chỉ mục vector sẵn sàng phục vụ truy vấn. Bảng có thể chưa được tạo, index đang build, index bị invalid sau một lần migration lỗi, dimension không khớp với embedding model hoặc query planner không sử dụng index như dự kiến.
+A Spring AI application may successfully connect to PostgreSQL or a vector database, create the `VectorStore` bean, and write documents, yet still not have a vector index ready to serve queries. The table might not exist yet, the index may still be building, an index may be invalid after a failed migration, dimensionality may not match the embedding model, or the query planner may not be using the index as expected.
 
-Vì vậy, cần kiểm tra readiness của chỉ mục trước khi đưa luồng tìm kiếm vào phục vụ người dùng và có quy trình rõ ràng khi cấu hình thay đổi. Với Spring AI, `VectorStore` cung cấp abstraction để ghi và tìm kiếm document; trạng thái sẵn sàng của index thường phải được xác minh ở tầng database và orchestration của ứng dụng. Bài này dùng PGvector làm ví dụ cụ thể, đồng thời trình bày các nguyên tắc có thể áp dụng cho vector store khác.
+Therefore, index readiness must be verified before routing search traffic to users, and a clear procedure must exist for configuration changes. In Spring AI, `VectorStore` provides the abstraction for writing and searching documents; index readiness usually has to be verified at the database and application orchestration layers. This lesson uses PGvector as a concrete example while presenting principles applicable to other vector stores.
 
-## 1. Phân biệt ứng dụng đã khởi động và index đã sẵn sàng
+## 1. Distinguishing application startup from index readiness
 
-Có ít nhất ba trạng thái khác nhau:
+There are at least three distinct states:
 
-1. **Ứng dụng sẵn sàng:** Spring context đã khởi tạo, cấu hình và dependency injection thành công.
-2. **Vector store sẵn sàng:** ứng dụng kết nối được backend, schema cần thiết tồn tại và các thao tác cơ bản có thể thực hiện.
-3. **Vector index sẵn sàng:** index đúng bảng, dimension, metric và cấu hình đã được tạo thành công, có thể phục vụ workload dự kiến.
+1. **Application ready:** the Spring context has initialized, and configuration plus dependency injection succeeded.
+2. **Vector store ready:** the application can reach the backend, required schemas exist, and basic operations work.
+3. **Vector index ready:** an index matching the target table, dimension, metric, and configuration has been successfully built and can serve the intended workload.
 
-Ba trạng thái này không đồng nghĩa. Ví dụ, `PgVectorStore` bean có thể được tạo thành công nhưng một index HNSW vẫn đang build hoặc migration tạo index đã thất bại. Tương tự, bảng vector có thể tồn tại nhưng cột `vector(1536)` không tương thích với model hiện tại trả về 768 chiều.
+These three states are not synonymous. For instance, the `PgVectorStore` bean may be constructed successfully while an HNSW index is still building or an index-creation migration failed. Similarly, the vector table may exist, but a `vector(1536)` column is incompatible with a current model returning 768 dimensions.
 
-Spring AI không định nghĩa một trạng thái readiness chung áp dụng cho mọi implementation `VectorStore`. Vì vậy, ứng dụng nên xác định các điều kiện readiness dựa trên backend cụ thể và nghiệp vụ của mình. Với PGvector, có thể kiểm tra extension, bảng, cột vector, index catalog, dữ liệu và query plan.
+Spring AI does not define a universal readiness status across all `VectorStore` implementations. Applications should therefore define readiness criteria based on their specific backend and business requirements. With PGvector, you can inspect extensions, tables, vector columns, index catalogs, data, and query plans.
 
-## 2. Xác định tiêu chí readiness
+## 2. Defining readiness criteria
 
-Trước khi viết health check, hãy xác định index được coi là sẵn sàng khi thỏa những điều kiện nào. Một checklist thực tế có thể gồm:
+Before writing a health check, define the exact conditions under which an index is considered ready. A practical checklist may include:
 
-| Nhóm | Điều kiện cần xác minh | Ý nghĩa |
+| Area | Condition to verify | Significance |
 |---|---|---|
-| Kết nối | Database có thể truy cập bằng tài khoản ứng dụng | Ứng dụng có thể thực hiện thao tác cần thiết |
-| Extension | PGvector đã được cài và có phiên bản được hỗ trợ | Database hiểu kiểu vector và toán tử cần dùng |
-| Schema | Schema, bảng và cột vector tồn tại | VectorStore có nơi lưu dữ liệu |
-| Dimension | Số chiều cột khớp embedding model | Tránh lỗi ghi và truy vấn vector |
-| Metric | Distance operator class khớp metric truy vấn | Index có thể phục vụ phép đo mong muốn |
-| Index catalog | Index tồn tại, sẵn sàng và hợp lệ | PostgreSQL có thể sử dụng index |
-| Dữ liệu | Dữ liệu ingest đã đạt mức tối thiểu của nghiệp vụ | Truy vấn có nội dung để tìm |
-| Statistics | Thống kê planner đã được cập nhật khi cần | Planner có thông tin để chọn kế hoạch phù hợp |
-| Smoke search | Truy vấn thử chạy thành công trong đúng scope | Kiểm tra được toàn bộ đường đi ứng dụng-backend |
-| Query plan | Workload đại diện có kế hoạch truy vấn phù hợp | Index không chỉ tồn tại mà còn có cơ hội được sử dụng |
+| Connectivity | Database is reachable using application credentials | Application can execute required operations |
+| Extension | PGvector is installed at a supported version | Database understands vector types and operators |
+| Schema | Schema, table, and vector column exist | VectorStore has a place to persist data |
+| Dimension | Column dimensionality matches embedding model | Prevents vector write and query errors |
+| Metric | Distance operator class matches query metric | Index can serve the intended distance measure |
+| Index catalog | Index exists, is ready, and is valid | PostgreSQL can use the index |
+| Data | Ingested data meets business minimum threshold | Queries have content to search |
+| Statistics | Planner statistics updated when needed | Planner has info to pick appropriate plans |
+| Smoke search | Test query succeeds within expected scope | Validates the full application-to-backend path |
+| Query plan | Representative workload produces suitable query plans | Index does not merely exist, it can actually be used |
 
-Không phải môi trường nào cũng cần mọi điều kiện để chuyển trạng thái readiness. Ví dụ, một môi trường mới tạo có thể cho phép ứng dụng khởi động trước khi ingest dữ liệu; nhưng chức năng semantic search chỉ nên được bật khi index và dữ liệu đã đạt điều kiện nghiệp vụ.
+Not every environment requires every condition before transitioning readiness. For instance, a freshly provisioned environment might allow the application to start before data ingestion, while semantic search remains gated until the index and data satisfy business criteria.
 
-## 3. Quản lý trạng thái index ở tầng ứng dụng
+## 3. Managing index state at the application layer
 
-Có thể định nghĩa trạng thái vận hành cho mỗi index trong ứng dụng:
+You can define operational states per index in the application:
 
-| Trạng thái ứng dụng | Ý nghĩa | Hành động gợi ý |
+| Application state | Meaning | Recommended action |
 |---|---|---|
-| `ABSENT` | Schema hoặc index chưa tồn tại | Chạy migration/khởi tạo |
-| `BUILDING` | Đang tạo hoặc tái tạo index | Theo dõi tiến độ, chưa chuyển traffic |
-| `READY` | Đã qua các kiểm tra bắt buộc | Cho phép ingest/search theo chính sách |
-| `DEGRADED` | Index dùng được nhưng có cảnh báo về hiệu năng hoặc recall | Tiếp tục phục vụ nếu chính sách cho phép, đồng thời cảnh báo |
-| `FAILED` | Migration hoặc kiểm tra readiness thất bại | Dừng chuyển traffic, điều tra và phục hồi |
+| `ABSENT` | Schema or index does not exist yet | Run migration/initialization |
+| `BUILDING` | Index creation or rebuild in progress | Monitor progress; do not route traffic yet |
+| `READY` | Required checks have passed | Allow ingest/search per policy |
+| `DEGRADED` | Index is usable but has performance or recall warnings | Keep serving if policy permits while alerting |
+| `FAILED` | Migration or readiness check failed | Halt traffic shift, investigate, and recover |
 
-Đây là state machine do ứng dụng hoặc quy trình triển khai quản lý, không phải enum trạng thái chuẩn của Spring AI hay PostgreSQL. Có thể lưu trạng thái cùng các thông tin như `indexName`, `schemaVersion`, `configFingerprint`, `buildStartedAt`, `readyAt` và `lastError`.
+This is a state machine managed by the application or deployment pipeline, not a standard Spring AI or PostgreSQL status enum. You can store state alongside fields such as `indexName`, `schemaVersion`, `configFingerprint`, `buildStartedAt`, `readyAt`, and `lastError`.
 
-Một cách tổ chức tốt là tách liveness và readiness:
+A good practice is separating liveness from readiness:
 
-- **Liveness:** tiến trình còn hoạt động và không bị deadlock.
-- **Readiness:** ứng dụng có thể phục vụ đúng chức năng mà instance được giao. Với search instance, cần xác nhận index đang active đã sẵn sàng.
+- **Liveness:** the process is alive and not deadlocked.
+- **Readiness:** the application can serve the specific role assigned to the instance. For search instances, confirm the active index is ready.
 
-Không nên đánh dấu toàn bộ ứng dụng unhealthy chỉ vì một index phụ đang được rebuild nếu traffic có thể tiếp tục dùng index cũ. Trong mô hình blue/green, index cũ có thể giữ trạng thái `READY` trong khi index mới ở `BUILDING`.
+Do not mark the entire application unhealthy just because a secondary index is rebuilding if traffic can safely continue using the old index. Under a blue/green model, the old index can stay `READY` while the new index is `BUILDING`.
 
-## 4. Kiểm tra PostgreSQL và extension PGvector
+## 4. Checking PostgreSQL and the PGvector extension
 
-Trước tiên, xác nhận extension đã được cài trong đúng database:
+First, verify the extension is installed in the target database:
 
 ```sql
 SELECT extname, extversion
@@ -66,15 +66,15 @@ FROM pg_extension
 WHERE extname = 'vector';
 ```
 
-Nếu không có dòng kết quả, extension chưa được cài trong database hiện tại hoặc tài khoản không nhìn thấy catalog theo cách truy vấn đang dùng. Có thể cài bằng migration hoặc quyền quản trị phù hợp:
+If no row returns, the extension is not installed in the current database or the account lacks visibility into the catalog as queried. Install it via migration or appropriate administrative privileges:
 
 ```sql
 CREATE EXTENSION IF NOT EXISTS vector;
 ```
 
-Không nên để mọi instance ứng dụng tự ý cài extension trong production nếu quy trình vận hành yêu cầu DBA quản lý schema. Hãy xác minh extension version đáp ứng các tính năng mà migration và index configuration cần sử dụng.
+Do not let every application instance automatically install extensions in production if operational policy requires DBA schema management. Verify the extension version supports the features required by your migrations and index configuration.
 
-Kiểm tra bảng vector nằm trong schema dự kiến:
+Verify the vector table exists in the expected schema:
 
 ```sql
 SELECT table_schema, table_name
@@ -83,7 +83,7 @@ WHERE table_schema = 'public'
   AND table_name = 'knowledge_vectors';
 ```
 
-Kiểm tra kiểu cột và số chiều:
+Inspect column types and dimensions:
 
 ```sql
 SELECT
@@ -95,11 +95,11 @@ WHERE table_schema = 'public'
   AND table_name = 'knowledge_vectors';
 ```
 
-`information_schema` có thể cho biết kiểu nền là `USER-DEFINED`; để xem đầy đủ định nghĩa cột, có thể dùng `\d+ public.knowledge_vectors` trong `psql` hoặc truy vấn catalog PostgreSQL. Với cột `vector(n)`, `n` phải khớp số chiều embedding model được cấu hình cho index.
+`information_schema` may report the underlying type as `USER-DEFINED`; to view the full column definition, run `\d+ public.knowledge_vectors` in `psql` or query PostgreSQL system catalogs. For a `vector(n)` column, `n` must match the embedding model dimensionality configured for the index.
 
-## 5. Kiểm tra index tồn tại, ready và valid
+## 5. Checking index existence, readiness, and validity
 
-PostgreSQL lưu thông tin index trong catalog `pg_class`, `pg_index`, `pg_namespace` và `pg_am`. Với một bảng vector, có thể kiểm tra index như sau:
+PostgreSQL stores index metadata across the `pg_class`, `pg_index`, `pg_namespace`, and `pg_am` catalogs. For a vector table, check indexes as follows:
 
 ```sql
 SELECT
@@ -120,15 +120,15 @@ WHERE ns.nspname = 'public'
   AND tbl.relname = 'knowledge_vectors';
 ```
 
-Các cờ quan trọng:
+Key flags:
 
-- `indisready`: index đã sẵn sàng nhận cập nhật từ thao tác ghi.
-- `indisvalid`: planner có thể sử dụng index cho truy vấn.
-- `indislive`: index chưa bị đánh dấu trong quá trình drop.
+- `indisready`: index is ready to receive updates from write operations.
+- `indisvalid`: the planner can use the index for queries.
+- `indislive`: index has not been marked for deletion during a drop.
 
-Với một index cần phục vụ truy vấn, thông thường phải xác nhận cả `indisready` và `indisvalid` là `true`. Chỉ thấy tên index trong `pg_indexes` chưa đủ để kết luận index hợp lệ.
+For an index intended to serve queries, verify both `indisready` and `indisvalid` are `true`. Merely seeing an index name in `pg_indexes` is not sufficient proof that the index is valid.
 
-Có thể xem nhanh định nghĩa index bằng:
+Quickly inspect index definitions via:
 
 ```sql
 SELECT indexname, indexdef
@@ -137,11 +137,11 @@ WHERE schemaname = 'public'
   AND tablename = 'knowledge_vectors';
 ```
 
-Định nghĩa phải khớp với cấu hình mong muốn: access method `hnsw` hoặc `ivfflat`, cột vector đúng, operator class đúng metric và các tham số build đúng. Nếu có nhiều index trên cùng bảng, readiness check phải xác định đúng index phục vụ workload chứ không chỉ kiểm tra bảng có ít nhất một index bất kỳ.
+The definition must match your intended setup: `hnsw` or `ivfflat` access method, correct vector column, metric-matching operator class, and expected build parameters. If multiple indexes exist on the same table, readiness checks must pinpoint the specific index serving the workload rather than merely checking that at least one arbitrary index exists.
 
-## 6. Theo dõi quá trình tạo index
+## 6. Monitoring index creation progress
 
-Tạo index trên bảng lớn có thể mất thời gian. PostgreSQL cung cấp `pg_stat_progress_create_index` để theo dõi tiến độ một số loại thao tác tạo index:
+Building an index on a large table takes time. PostgreSQL provides `pg_stat_progress_create_index` to monitor progress for several index creation operations:
 
 ```sql
 SELECT
@@ -160,29 +160,29 @@ SELECT
 FROM pg_stat_progress_create_index;
 ```
 
-Các cột tiến độ có thể có giá trị khác nhau theo giai đoạn build và phiên bản PostgreSQL. Không nên dùng một phần trăm tự tính từ các cột này như cam kết chính xác về thời gian hoàn tất.
+Progress columns behave differently across build phases and PostgreSQL versions. Do not treat a self-computed percentage from these columns as a precise completion ETA.
 
-Trong thời gian index build, ứng dụng nên giữ trạng thái `BUILDING` cho index mới. Khi lệnh kết thúc, vẫn cần kiểm tra `indisready`, `indisvalid`, định nghĩa index và smoke search trước khi chuyển sang `READY`.
+While an index is building, the application should keep the new index in `BUILDING` state. Once the command finishes, still check `indisready`, `indisvalid`, index definition, and a smoke search before transitioning to `READY`.
 
-Nếu dùng `CREATE INDEX CONCURRENTLY`, lưu ý lệnh này không được chạy bên trong transaction block. Với Flyway hoặc công cụ migration khác, cần cấu hình migration tương ứng để không bọc lệnh trong transaction nếu công cụ và phiên bản hỗ trợ cách chạy đó. Nếu build concurrent thất bại, PostgreSQL có thể để lại index invalid; phải kiểm tra catalog và xử lý index lỗi trước khi chạy lại.
+If using `CREATE INDEX CONCURRENTLY`, note that it cannot execute inside a transaction block. With Flyway or another migration tool, configure the migration not to wrap the statement in a transaction if supported by your tool and version. If a concurrent build fails, PostgreSQL may leave an invalid index behind; inspect the catalog and clean up the broken index before retrying.
 
-## 7. Xác minh dimension và tính nhất quán của model
+## 7. Verifying dimensionality and model consistency
 
-Index vector chỉ có ý nghĩa khi vector tài liệu và vector truy vấn thuộc cùng không gian biểu diễn. Vì vậy, readiness không nên chỉ kiểm tra dimension ở database.
+A vector index is meaningful only when document vectors and query vectors belong to the same representation space. Readiness checks should therefore look beyond database column dimensions alone.
 
-Thông tin cần đối chiếu:
+Attributes to reconcile:
 
-| Thành phần | Giá trị cần khớp |
+| Component | Value to match |
 |---|---|
-| Embedding provider | Provider và endpoint dự kiến |
-| Embedding model | Model ID và revision/tag |
-| Vector output | Số chiều và kiểu dữ liệu |
-| Preprocessing | Quy tắc chuẩn hóa, prefix, ngôn ngữ và chunking có ảnh hưởng embedding |
-| Database column | Kiểu `vector(n)` và `n` |
-| Index operator class | Metric tương ứng với truy vấn |
-| Query path | Cùng model/configuration dùng khi tạo query embedding |
+| Embedding provider | Expected provider and endpoint |
+| Embedding model | Model ID and revision/tag |
+| Vector output | Dimensionality and data type |
+| Preprocessing | Normalization, prefixes, language, and chunking rules affecting embeddings |
+| Database column | `vector(n)` type and `n` |
+| Index operator class | Metric corresponding to queries |
+| Query path | Same model/configuration used when generating query embeddings |
 
-Có thể kiểm tra dimension của dữ liệu đã lưu:
+Check dimensions of stored data:
 
 ```sql
 SELECT
@@ -192,21 +192,21 @@ FROM public.knowledge_vectors
 GROUP BY vector_dims(embedding);
 ```
 
-Truy vấn này giả định cột tên `embedding` và dữ liệu có thể gọi `vector_dims`. Với cột `vector(n)`, PostgreSQL/pgvector đã ràng buộc số chiều ở schema. Việc kiểm tra dữ liệu vẫn hữu ích khi schema dùng kiểu vector không cố định chiều hoặc khi cần phát hiện dữ liệu bất thường.
+This query assumes a column named `embedding` and data compatible with `vector_dims`. With a `vector(n)` column, PostgreSQL/pgvector already enforces dimensionality at the schema level. Inspecting data remains useful when schemas use unconstrained vector types or to catch anomalous records.
 
-Nên tạo một fingerprint cấu hình, ví dụ hash từ model ID, revision, dimension, metric, preprocessing version, table name và index definition. Khi ứng dụng khởi động, so sánh fingerprint mong đợi với fingerprint đã được dùng để tạo index. Nếu khác nhau ở thuộc tính ảnh hưởng tính tương thích, không nên âm thầm tiếp tục ghi vào index cũ.
+Create a configuration fingerprint—for example, a hash of model ID, revision, dimension, metric, preprocessing version, table name, and index definition. At application startup, compare the expected fingerprint against the fingerprint used to build the index. If compatibility-critical attributes differ, do not silently keep writing into the old index.
 
-## 8. Xác minh metric và operator class
+## 8. Verifying metric and operator class
 
-Với PGvector, operator class phải khớp với phép đo khoảng cách:
+In PGvector, the operator class must match the distance measure:
 
-| Metric | Toán tử | Operator class |
+| Metric | Operator | Operator class |
 |---|---|---|
 | L2 / Euclidean | `<->` | `vector_l2_ops` |
 | Cosine distance | `<=>` | `vector_cosine_ops` |
 | Negative inner product | `<#>` | `vector_ip_ops` |
 
-Ví dụ tạo HNSW index cho cosine distance:
+Example creating an HNSW index for cosine distance:
 
 ```sql
 CREATE INDEX knowledge_vectors_hnsw_cosine_idx
@@ -214,13 +214,13 @@ ON public.knowledge_vectors
 USING hnsw (embedding vector_cosine_ops);
 ```
 
-Nếu ứng dụng chuyển từ cosine sang L2 nhưng vẫn giữ index với `vector_cosine_ops`, planner có thể không dùng index đó cho truy vấn L2. Thay metric là thay đổi cấu trúc index và cần kế hoạch tạo index tương ứng, không chỉ đổi một property trong `application.yml`.
+If an application switches from cosine to L2 while keeping an index built with `vector_cosine_ops`, the planner will not use that index for L2 queries. Changing the metric changes the index structure and requires an index creation plan, not just changing a property in `application.yml`.
 
-## 9. Xác minh index có được query planner sử dụng
+## 9. Verifying the query planner uses the index
 
-Index tồn tại và hợp lệ chưa đảm bảo PostgreSQL sẽ chọn nó cho mọi truy vấn. Query planner cân nhắc kích thước bảng, thống kê, điều kiện lọc, operator class, giới hạn kết quả và chi phí ước tính.
+An existing, valid index does not guarantee PostgreSQL chooses it for every query. The query planner weighs table size, statistics, filter conditions, operator class, result limits, and estimated costs.
 
-Dùng `EXPLAIN` để xem kế hoạch:
+Use `EXPLAIN` to inspect the plan:
 
 ```sql
 EXPLAIN
@@ -230,7 +230,7 @@ ORDER BY embedding <=> '[0.01, 0.02, 0.03]'::vector
 LIMIT 5;
 ```
 
-Vector trong ví dụ có ba chiều để minh họa cú pháp; truy vấn thật phải dùng đúng số chiều của model và bảng. Để đo thời gian thực thi và buffer:
+The three-dimensional vector in the example illustrates syntax; real queries must match the exact dimensionality of the model and table. To measure execution time and buffers:
 
 ```sql
 EXPLAIN (ANALYZE, BUFFERS)
@@ -240,31 +240,31 @@ ORDER BY embedding <=> '[...]'::vector
 LIMIT 5;
 ```
 
-`EXPLAIN ANALYZE` thực sự chạy truy vấn, vì vậy nên dùng trên dữ liệu và môi trường phù hợp. Với bảng nhỏ, sequential scan có thể nhanh hơn và là lựa chọn đúng của planner. Không nên kết luận index hỏng chỉ vì planner không dùng index ở một bảng thử nghiệm nhỏ.
+`EXPLAIN ANALYZE` actually executes the query, so run it on appropriate data and environments. On small tables, a sequential scan can be faster and is the planner's proper choice. Do not conclude an index is broken merely because the planner skips it on a small test table.
 
-Sau khi nạp lượng lớn dữ liệu hoặc thay đổi phân bố dữ liệu, cập nhật thống kê:
+After loading large datasets or shifting data distributions, update statistics:
 
 ```sql
 ANALYZE public.knowledge_vectors;
 ```
 
-Hãy kiểm tra bằng query đại diện cho workload thật, gồm cả metadata filter. Một index được dùng tốt cho truy vấn không filter chưa chắc đáp ứng tốt truy vấn có filter tenant hoặc category.
+Test with queries representative of your real workload, including metadata filters. An index used efficiently for unfiltered queries may not behave well for queries filtered by tenant or category.
 
-## 10. Thay đổi nào có thể áp dụng mà không rebuild index?
+## 10. Which changes can be applied without rebuilding the index?
 
-Một số tham số ảnh hưởng cách tìm kiếm tại thời điểm query nhưng không thay đổi vector đã lưu hoặc cấu trúc index.
+Some parameters affect search at query time without modifying stored vectors or index structure.
 
-| Thay đổi | Có cần tạo lại vector? | Có cần rebuild index? | Lưu ý |
+| Change | Re-embed vectors? | Rebuild index? | Notes |
 |---|---|---|---|
-| `topK` | Không | Không | Thay số kết quả trả về |
-| Similarity threshold | Không | Không | Lọc kết quả theo điểm tương đồng |
-| Metadata filter | Không | Thông thường không | Có thể cần index metadata riêng nếu filter chậm |
-| HNSW `ef_search` | Không | Không | Điều chỉnh số ứng viên xét khi query |
-| IVFFlat `probes` | Không | Không | Điều chỉnh số list được xét khi query |
-| Connection pool/timeout | Không | Không | Thay đổi vận hành kết nối |
-| Query timeout hoặc retry policy | Không | Không | Thay đổi hành vi ứng dụng |
+| `topK` | No | No | Changes number of returned results |
+| Similarity threshold | No | No | Filters results by similarity score |
+| Metadata filter | No | Usually no | May need separate metadata index if filtering is slow |
+| HNSW `ef_search` | No | No | Adjusts candidate count examined at query time |
+| IVFFlat `probes` | No | No | Adjusts number of lists examined at query time |
+| Connection pool/timeout | No | No | Connection operational change |
+| Query timeout or retry policy | No | No | Application behavior change |
 
-Ví dụ điều chỉnh HNSW search effort trong một transaction PostgreSQL:
+Example tuning HNSW search effort inside a PostgreSQL transaction:
 
 ```sql
 BEGIN;
@@ -278,66 +278,66 @@ LIMIT 5;
 COMMIT;
 ```
 
-Với IVFFlat, `ivfflat.probes` điều chỉnh số list được thăm trong lúc query. Các tham số này có thể tăng recall nhưng thường làm tăng latency. Cần đo trên tập truy vấn đánh giá trước khi áp dụng.
+For IVFFlat, `ivfflat.probes` adjusts how many lists are visited at query time. These parameters can raise recall while typically increasing latency. Measure on an evaluation query set before rolling them out.
 
-## 11. Thay đổi nào yêu cầu rebuild hoặc tái lập chỉ mục?
+## 11. Which changes require rebuilding or reindexing?
 
-Những thay đổi ảnh hưởng không gian embedding hoặc cấu trúc index cần quy trình migration riêng.
+Changes affecting the embedding space or index structure require a dedicated migration process.
 
-| Thay đổi | Tạo lại embedding? | Rebuild index? | Vì sao |
+| Change | Regenerate embeddings? | Rebuild index? | Why |
 |---|---|---|---|
-| Đổi embedding model hoặc revision | Có | Có, thường tạo index mới | Vector mới có thể thuộc không gian khác |
-| Đổi số chiều | Có | Có | Cột `vector(n)` và index phải phù hợp dimension mới |
-| Đổi preprocessing/prefix có ảnh hưởng embedding | Có | Có | Vector cũ và mới có thể không tương thích |
-| Đổi distance metric/operator class | Không nhất thiết | Có | Cấu trúc index phải khớp phép đo mới |
-| Đổi HNSW `m` hoặc `ef_construction` | Không | Có | Đây là tham số xây dựng graph |
-| Đổi IVFFlat `lists` | Không | Có | Thay cấu trúc phân cụm của index |
-| Đổi index type HNSW ↔ IVFFlat | Không | Có | Phải tạo index theo access method mới |
-| Đổi metadata schema hoặc cách filter | Tùy | Có thể cần index metadata mới | Phụ thuộc kiểu dữ liệu và workload filter |
+| Changing embedding model or revision | Yes | Yes, usually create new index | New vectors may lie in a different space |
+| Changing dimensionality | Yes | Yes | `vector(n)` column and index must match new dimension |
+| Changing preprocessing/prefixes affecting embeddings | Yes | Yes | Old and new vectors may be incompatible |
+| Changing distance metric/operator class | Not necessarily | Yes | Index structure must match new measure |
+| Changing HNSW `m` or `ef_construction` | No | Yes | These are graph build parameters |
+| Changing IVFFlat `lists` | No | Yes | Alters index clustering structure |
+| Switching index type HNSW ↔ IVFFlat | No | Yes | Must build index under new access method |
+| Changing metadata schema or filter pattern | Depends | May need new metadata index | Depends on data types and filter workload |
 
-Đổi model thường yêu cầu tái tạo embedding cho toàn bộ document/chunk liên quan. Đổi index type hoặc build parameter thường không yêu cầu gọi embedding lại nếu vector đã lưu vẫn hợp lệ; chỉ cần xây index mới trên cột vector hiện tại. Cần phân biệt rõ hai công việc để tránh phát sinh chi phí embedding không cần thiết.
+Changing models generally requires regenerating embeddings for all affected documents/chunks. Changing index type or build parameters generally does not require re-calling the embedding model if stored vectors remain valid; simply build a new index on the existing vector column. Separate these two tasks clearly to avoid unnecessary embedding costs.
 
-## 12. Cập nhật index an toàn bằng blue/green
+## 12. Safe index updates via blue/green
 
-Với hệ thống đang phục vụ traffic, không nên drop index đang hoạt động rồi mới tạo index mới nếu việc đó làm gián đoạn tìm kiếm. Một quy trình blue/green có thể gồm:
+In systems serving live traffic, avoid dropping an active index before creating the new one if doing so disrupts search. A blue/green workflow can include:
 
-1. Ghi nhận cấu hình hiện tại và xác định thuộc tính thay đổi.
-2. Tạo bảng/collection hoặc index generation mới với tên riêng.
-3. Nếu đổi model hoặc preprocessing, ingest lại tài liệu và tạo embedding mới vào generation mới.
-4. Nếu chỉ đổi index type/build parameters, có thể xây index mới từ vector đã có hoặc tạo một bảng/index thay thế theo kế hoạch migration.
-5. Tạo index và theo dõi trạng thái build.
-6. Chạy kiểm tra schema, dimension, operator class, catalog flags và query plan.
-7. Chạy smoke search và bộ evaluation retrieval trên generation mới.
-8. Chuyển cấu hình ứng dụng sang generation mới bằng một thay đổi routing/configuration có kiểm soát.
-9. Theo dõi latency, lỗi, recall và số kết quả sau khi chuyển traffic.
-10. Giữ generation cũ trong khoảng rollback đã định; chỉ xóa sau khi xác nhận ổn định.
+1. Record the current configuration and identify changed attributes.
+2. Create a new table/collection or index generation with a distinct name.
+3. If the model or preprocessing changed, re-ingest documents and generate new embeddings into the new generation.
+4. If only index type/build parameters changed, build the new index from existing vectors or create an alternate table/index per your migration plan.
+5. Create the index and monitor build status.
+6. Verify schema, dimensionality, operator class, catalog flags, and query plans.
+7. Run smoke searches and retrieval evaluations against the new generation.
+8. Switch application routing/configuration to the new generation in a controlled change.
+9. Monitor latency, errors, recall, and result counts after cutting over traffic.
+10. Retain the old generation for a defined rollback window; delete only after stability is confirmed.
 
 ```mermaid
 flowchart TD
-    A["Index A đang READY"] --> B["Tạo Index B"]
+    A["Index A is READY"] --> B["Create Index B"]
     B --> C["BUILDING: ingest/rebuild"]
-    C --> D["Kiểm tra catalog, dimension, metric"]
+    C --> D["Check catalog, dimension, metric"]
     D --> E["Smoke search + evaluation"]
-    E --> F{"Đạt tiêu chí?"}
-    F -- "Không" --> G["Giữ A, sửa hoặc hủy B"]
-    F -- "Có" --> H["Chuyển routing sang B"]
-    H --> I["Theo dõi và giữ A để rollback"]
-    I --> J["Hết thời gian an toàn: dọn A"]
+    E --> F{"Meets criteria?"}
+    F -- "No" --> G["Keep A, fix or drop B"]
+    F -- "Yes" --> H["Switch routing to B"]
+    H --> I["Monitor and keep A for rollback"]
+    I --> J["Safety window elapsed: clean up A"]
 ```
 
-Nếu dữ liệu tiếp tục thay đổi trong lúc build, cần có cơ chế đồng bộ delta: dual-write có kiểm soát, change data capture hoặc một lần catch-up trước cutover. Nếu không, index mới có thể thiếu những document được thêm/cập nhật sau thời điểm snapshot.
+If data continues mutating during the build, implement a delta sync mechanism: controlled dual-writes, change data capture, or a catch-up pass before cutover. Otherwise, the new index may miss documents added or updated after the snapshot point.
 
-## 13. Quản lý migration cho PGvector
+## 13. Managing migrations for PGvector
 
-Schema và index nên được quản lý bằng migration có version, ví dụ Flyway hoặc Liquibase, đặc biệt trong production. Migration cần thể hiện rõ:
+Schemas and indexes should be managed using versioned migrations such as Flyway or Liquibase, especially in production. Migrations should explicitly capture:
 
-- Tạo extension và bảng.
-- Tạo hoặc thay đổi cột vector với dimension cụ thể.
-- Tạo index với metric/operator class và build parameters.
-- Tạo index metadata phục vụ filter nếu có căn cứ từ workload.
-- Phương án rollback hoặc forward-fix.
+- Creating extensions and tables.
+- Creating or altering vector columns with explicit dimensionality.
+- Creating indexes with metric/operator class and build parameters.
+- Creating metadata indexes for filters when justified by the workload.
+- Rollback or forward-fix plans.
 
-Ví dụ migration tạo HNSW index:
+Example migration creating an HNSW index:
 
 ```sql
 CREATE INDEX knowledge_vectors_hnsw_cosine_idx
@@ -346,7 +346,7 @@ USING hnsw (embedding vector_cosine_ops)
 WITH (m = 16, ef_construction = 64);
 ```
 
-Ví dụ thay đổi index cần tạo lại:
+Example index change requiring recreation:
 
 ```sql
 DROP INDEX IF EXISTS public.knowledge_vectors_hnsw_cosine_idx;
@@ -357,15 +357,15 @@ USING hnsw (embedding vector_cosine_ops)
 WITH (m = 24, ef_construction = 96);
 ```
 
-Đoạn drop/create trực tiếp có thể làm mất khả năng dùng index trong thời gian build. Với bảng đang phục vụ production, cân nhắc tạo index mới bằng tên khác, xác minh xong mới chuyển và drop index cũ. `CREATE INDEX CONCURRENTLY` giảm mức khóa ghi trong một số tình huống nhưng có giới hạn vận hành và không chạy trong transaction block; cần thiết kế migration tương ứng.
+Direct drop/create can leave queries without index acceleration during the build. For production tables serving live traffic, consider creating a new index under a different name, verifying it, switching over, and dropping the old index. `CREATE INDEX CONCURRENTLY` reduces write blocking in several scenarios, though it has operational restrictions and cannot run inside a transaction block; design migrations accordingly.
 
-Không dùng tùy chọn xóa bảng vector tự động khi khởi động ứng dụng để áp dụng thay đổi cấu hình trong môi trường có dữ liệu cần giữ. Thay đổi phá vỡ tương thích phải có kế hoạch backup, rebuild, validation và rollback.
+Never use automatic table-dropping options on application startup to apply configuration changes in environments holding persistent data. Breaking changes must include backup, rebuild, validation, and rollback plans.
 
-## 14. Đồng bộ cấu hình giữa Spring AI và database
+## 14. Synchronizing configuration between Spring AI and the database
 
-Một nguồn lỗi phổ biến là cấu hình Spring thay đổi nhưng schema/index database chưa được cập nhật. Nên quản lý một manifest cấu hình cho từng vector store.
+A common source of errors is updating Spring configuration while leaving the database schema/index outdated. Maintain a configuration manifest for each vector store.
 
-Ví dụ manifest dạng YAML để quản lý trong hệ thống cấu hình/deployment:
+Example YAML manifest managed in your configuration/deployment system:
 
 ```yaml
 vectorStore:
@@ -388,80 +388,80 @@ vectorStore:
     efSearch: 100
 ```
 
-Đây là manifest minh họa do ứng dụng/tổ chức quản lý, không phải cấu trúc property chuẩn của Spring AI. Các property runtime thực tế cần ánh xạ theo starter hoặc builder của phiên bản đang dùng.
+This is an illustrative manifest managed by the application/organization, not a standard Spring AI property structure. Actual runtime properties must map to the starter or builder for your Spring AI version.
 
-Khi deploy, so sánh manifest với trạng thái database quan sát được. Nếu `dimensions`, `metric`, `operatorClass`, model revision hoặc table name không khớp, ứng dụng có thể từ chối bật chức năng search hoặc chỉ cho phép instance phục vụ index generation cũ. Tránh tự động thay đổi schema lớn ngay trong startup nếu không có migration được phê duyệt.
+At deployment, compare the manifest against observed database state. If `dimensions`, `metric`, `operatorClass`, model revision, or table name mismatches, the application can refuse to enable search or restrict instances to serving the older index generation. Avoid automatically executing major schema changes during startup without approved migrations.
 
-## 15. Kiểm tra readiness từ ứng dụng Spring
+## 15. Checking readiness from a Spring application
 
-Có thể triển khai một health check riêng cho vector index. Health check nên thực hiện các kiểm tra nhanh, có timeout và không tạo embedding cho một tập tài liệu lớn.
+You can implement a dedicated health check for vector indexes. Health checks should run fast, enforce timeouts, and never embed large document sets.
 
-Một readiness check thực tế có thể gồm:
+A practical readiness check may include:
 
-1. Kiểm tra database connection.
-2. Kiểm tra extension version và schema/table tồn tại.
-3. Kiểm tra dimension và index definition khớp manifest.
-4. Kiểm tra `indisready` và `indisvalid` của index mong đợi.
-5. Chạy một truy vấn nhẹ hoặc smoke search định kỳ.
-6. Kiểm tra generation được cấu hình cho instance đang active.
+1. Check database connectivity.
+2. Check extension version and schema/table existence.
+3. Check that dimensionality and index definition match the manifest.
+4. Check `indisready` and `indisvalid` on the expected index.
+5. Run a lightweight query or periodic smoke search.
+6. Verify the generation configured for active instances.
 
-Có thể dùng Spring Boot Actuator `HealthIndicator` hoặc cơ chế readiness probe của nền tảng triển khai để công bố trạng thái. API cụ thể của Actuator tùy phiên bản Spring Boot; health check nên gọi một service kiểm tra riêng thay vì nhúng SQL và logic migration vào controller.
+You can use a Spring Boot Actuator `HealthIndicator` or your deployment platform's readiness probe to expose status. Specific Actuator APIs vary by Spring Boot version; the health check should invoke a dedicated verification service rather than embedding SQL and migration logic inside a controller.
 
-Không nên chạy `EXPLAIN ANALYZE` hoặc truy vấn full scan ở mỗi lần health probe. Các kiểm tra tốn kém nên chạy trong deployment validation hoặc tác vụ giám sát định kỳ. Readiness endpoint cần nhanh, ổn định và tránh tạo tải phụ lên database.
+Avoid running `EXPLAIN ANALYZE` or full-scan queries on every health probe tick. Expensive checks belong in deployment validation or scheduled monitoring tasks. Readiness endpoints must be fast, stable, and avoid adding load to the database.
 
-## 16. Xử lý các trạng thái lỗi thường gặp
+## 16. Handling common error states
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Bảng có nhưng index không có | Migration chưa chạy hoặc index creation bị bỏ qua | Kiểm tra migration history và tạo index theo manifest |
-| `indisvalid = false` | `CREATE INDEX CONCURRENTLY` thất bại hoặc build bị gián đoạn | Xem lỗi, drop index invalid theo kế hoạch rồi tạo lại |
-| `indisready = false` | Index chưa hoàn tất trạng thái sẵn sàng | Kiểm tra tiến trình build và log database |
-| Lỗi dimension khi insert/search | Model và cột vector không khớp | Xác minh model output, schema và tạo generation tương thích |
-| Query planner không dùng index | Bảng nhỏ, statistics cũ, operator class sai hoặc query không khớp | Chạy `ANALYZE`, kiểm tra `EXPLAIN`, operator và metric |
-| Search chậm sau khi thêm filter | Filter chọn tập nhỏ hoặc index metadata chưa phù hợp | Đo query plan có filter, tối ưu metadata index hoặc chiến lược ANN |
-| Recall giảm sau rebuild | Tham số index hoặc search effort thay đổi | Chạy lại evaluation set, điều chỉnh build/query parameters |
-| Ứng dụng báo READY nhưng search lỗi | Health check chỉ kiểm tra kết nối | Bổ sung schema/index validation và smoke search |
-| Index mới thiếu dữ liệu | Không đồng bộ delta trong thời gian rebuild | Catch-up dữ liệu trước cutover hoặc giữ dual-write |
+| Table exists but index is missing | Migration has not run or index creation was skipped | Check migration history and create index per manifest |
+| `indisvalid = false` | `CREATE INDEX CONCURRENTLY` failed or build was interrupted | Inspect error, drop invalid index cleanly, and recreate |
+| `indisready = false` | Index has not completed readiness transition | Check build progress and database logs |
+| Dimension error on insert/search | Model and vector column mismatch | Verify model output, schema, and build a compatible generation |
+| Query planner ignores index | Small table, stale stats, wrong operator class, or query mismatch | Run `ANALYZE`, check `EXPLAIN`, operator, and metric |
+| Search slow after adding filters | Filter selects a small subset or metadata index is unsuitable | Inspect filtered query plan; optimize metadata index or ANN strategy |
+| Recall drops after rebuild | Index or search effort parameters changed | Re-run evaluation set and tune build/query parameters |
+| App reports READY yet search fails | Health check only verified connectivity | Add schema/index validation and smoke search |
+| New index missing records | Delta not synced during rebuild | Run catch-up before cutover or keep dual-writes |
 
-Khi index build thất bại, không nên chỉ chạy lại migration một cách mù quáng. Trước tiên kiểm tra catalog để biết index có tồn tại nhưng invalid hay không, xem log PostgreSQL và xác định có cần drop index lỗi. Việc dọn dẹp phải dựa trên đúng schema và index name để không ảnh hưởng index đang phục vụ.
+When an index build fails, do not blindly re-run the migration. First check the catalog to see whether an invalid index remains, review PostgreSQL logs, and determine whether the broken index must be dropped. Cleanup must target the exact schema and index name so active serving indexes are never touched.
 
-## 17. Kiểm thử thay đổi cấu hình trước khi cutover
+## 17. Testing configuration changes before cutover
 
-Mỗi lần thay đổi dimension, model, metric hoặc index parameters cần có bộ kiểm tra tương ứng:
+Every change to dimensions, models, metrics, or index parameters requires a matching test suite:
 
-- **Schema test:** xác nhận bảng, cột, kiểu vector và dimension.
-- **Catalog test:** xác nhận access method, operator class và index flags.
-- **Ingestion test:** ghi document mẫu và xác nhận vector được lưu.
-- **Search smoke test:** truy vấn một nội dung đã biết và xác nhận có kết quả.
-- **Filter test:** xác nhận metadata scope và tenant không bị thay đổi.
-- **Performance test:** đo latency, throughput và tài nguyên với dữ liệu gần production.
-- **Retrieval evaluation:** so sánh Precision@k, Recall@k, MRR hoặc nDCG với baseline.
-- **Rollback test:** xác nhận có thể chuyển routing về index generation cũ.
+- **Schema test:** verify table, column, vector type, and dimensions.
+- **Catalog test:** verify access method, operator class, and index flags.
+- **Ingestion test:** write sample documents and confirm vectors are persisted.
+- **Search smoke test:** query known content and verify expected results return.
+- **Filter test:** confirm metadata scoping and tenant boundaries remain intact.
+- **Performance test:** measure latency, throughput, and resources on production-like data.
+- **Retrieval evaluation:** compare Precision@k, Recall@k, MRR, or nDCG against baseline.
+- **Rollback test:** verify traffic can route back to the prior index generation.
 
-Đừng chỉ so sánh thời gian truy vấn. Một index ANN có thể nhanh hơn nhưng recall thấp hơn. Cần đặt tiêu chí chấp nhận cho cả hiệu năng lẫn chất lượng retrieval.
+Never compare query latency alone. An ANN index can be faster while delivering lower recall. Define acceptance criteria for both performance and retrieval quality.
 
-## 18. Checklist vận hành
+## 18. Operational checklist
 
-- [ ] Đã ghi rõ model ID/revision, dimension và preprocessing version.
-- [ ] Extension và phiên bản PGvector phù hợp.
-- [ ] Schema, bảng và cột vector tồn tại đúng vị trí.
-- [ ] Dimension của database khớp output của embedding model.
-- [ ] Metric và operator class tương ứng.
-- [ ] Index đúng tên, đúng access method và build parameters.
-- [ ] `indisready` và `indisvalid` đều đạt yêu cầu.
-- [ ] Dữ liệu đã ingest và thống kê database được cập nhật khi cần.
-- [ ] Smoke search hoạt động với query và filter đại diện.
-- [ ] Query plan được kiểm tra bằng workload thực tế.
-- [ ] Thay đổi cấu hình đã phân loại thành runtime-only hoặc rebuild-required.
-- [ ] Migration có checkpoint, log, rollback/forward-fix và owner rõ ràng.
-- [ ] Index mới được đánh giá trước khi chuyển traffic.
-- [ ] Index cũ được giữ đủ lâu cho phương án rollback.
-- [ ] Readiness probe không chạy truy vấn nặng hoặc tạo embedding không cần thiết.
+- [ ] Model ID/revision, dimensionality, and preprocessing version are documented.
+- [ ] PGvector extension and version are appropriate.
+- [ ] Schema, table, and vector column exist in the expected locations.
+- [ ] Database dimension matches embedding model output.
+- [ ] Metric and operator class align.
+- [ ] Index has the expected name, access method, and build parameters.
+- [ ] Both `indisready` and `indisvalid` meet requirements.
+- [ ] Data is ingested and database statistics are updated as needed.
+- [ ] Smoke search succeeds with representative queries and filters.
+- [ ] Query plans are verified under realistic workloads.
+- [ ] Config changes are classified as runtime-only or rebuild-required.
+- [ ] Migrations have clear checkpoints, logs, rollback/forward-fix plans, and owners.
+- [ ] New index is evaluated before shifting traffic.
+- [ ] Old index is retained long enough to support rollback.
+- [ ] Readiness probe avoids heavy queries or unnecessary embedding calls.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI – PGvector Vector Store](https://docs.spring.io/spring-ai/reference/api/vectordbs/pgvector.html)
 - [PostgreSQL – System Catalog `pg_index`](https://www.postgresql.org/docs/current/catalog-pg-index.html)
 - [PostgreSQL – Progress Reporting](https://www.postgresql.org/docs/current/progress-reporting.html)
 - [PostgreSQL – `CREATE INDEX`](https://www.postgresql.org/docs/current/sql-createindex.html)
-- [pgvector – HNSW, IVFFlat và query options](https://github.com/pgvector/pgvector)
+- [pgvector – HNSW, IVFFlat, and query options](https://github.com/pgvector/pgvector)

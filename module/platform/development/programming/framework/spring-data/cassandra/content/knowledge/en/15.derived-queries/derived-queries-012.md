@@ -1,21 +1,21 @@
-# Kiểm tra CQL thực tế và xử lý truy vấn không hợp lệ theo mô hình khóa
+# Verifying Actual CQL and Handling Queries Invalid Under the Key Model
 
-**Derived query** (truy vấn dẫn xuất) trong **Spring Data Cassandra** cho phép khai báo phương thức repository như `findByKeyTenantIdAndKeyCustomerIdAndKeyMonthBucket(...)` để Spring Data phân tích tên phương thức, ánh xạ property Java sang tên cột Cassandra và tạo truy vấn CQL. Cách viết này ngắn gọn, nhưng **một tên phương thức parse được không đồng nghĩa CQL được Cassandra chấp nhận**, càng không bảo đảm truy vấn đi theo đường đọc có hiệu năng tốt.
+**Derived queries** in **Spring Data Cassandra** let you declare repository methods like `findByKeyTenantIdAndKeyCustomerIdAndKeyMonthBucket(...)` so Spring Data parses the method name, maps Java properties to Cassandra column names, and generates a CQL query. This notation is concise, yet **a parseable method name does not mean Cassandra accepts the CQL**, much less guarantee the query follows an efficient read path.
 
-Bài học thuộc chương **Truy vấn dẫn xuất** của module **SPRING_DATA_CASSANDRA**. Trọng tâm là **kiểm chứng CQL thực tế và xử lý truy vấn không hợp lệ theo mô hình khóa**, với các mối liên hệ thiết yếu đến entity mapping, `CassandraRepository`, `CassandraTemplate`, CQL có tham số, partition key, clustering columns, consistency, paging và khả năng chịu tải phân tán.
+This lesson belongs to the **Derived Queries** chapter of the **SPRING_DATA_CASSANDRA** module. The focus is on **verifying actual CQL and handling queries invalid under the key model**, with essential links to entity mapping, `CassandraRepository`, `CassandraTemplate`, parameterized CQL, partition keys, clustering columns, consistency, paging, and distributed scalability.
 
-Kết thúc bài, bạn cần làm được bốn việc:
+By the end of this lesson, you should be able to:
 
-1. Từ yêu cầu nghiệp vụ và schema, dự đoán các `WHERE` được phép trước khi viết repository method.
-2. Phân biệt lỗi **phân tích tên property**, lỗi **ánh xạ entity**, lỗi **CQL bị Cassandra từ chối** và truy vấn **chạy được nhưng có chi phí xấu**.
-3. Quan sát statement do ứng dụng thực sự gửi, đối chiếu với CQL tường minh và viết integration test trên Cassandra thật.
-4. Sửa truy vấn bằng cách **hoàn thiện khóa**, dùng `@Query`/`CassandraTemplate` đúng cách hoặc **thiết kế bảng truy cập khác**, thay vì dùng `ALLOW FILTERING` theo phản xạ.
+1. From business requirements and schemas, predict permitted `WHERE` clauses before writing repository methods.
+2. Distinguish **property-name parsing errors**, **entity mapping errors**, **CQL rejected by Cassandra**, and queries that **run with poor cost**.
+3. Observe statements actually sent by the application, compare against explicit CQL, and write integration tests against real Cassandra.
+4. Fix queries by **completing key conditions**, using `@Query`/`CassandraTemplate` properly, or **designing a different access table**, instead of reflexively reaching for `ALLOW FILTERING`.
 
-> **Thông điệp cốt lõi:** Repository method là giao diện Java. **Primary key, schema và quy tắc CQL** mới quyết định Cassandra có thể xử lý truy vấn nào. Tên phương thức không thay thế việc thiết kế bảng theo truy vấn.
+> **Core message:** Repository methods are the Java interface. **Primary keys, schemas, and CQL rules** decide which queries Cassandra can handle. Method names do not replace query-driven table design.
 
-## 1. Truy vấn dẫn xuất được hình thành thế nào?
+## 1. How Are Derived Queries Formed?
 
-Một repository có thể viết:
+A repository may declare:
 
 ~~~java
 public interface CustomerRepository
@@ -25,34 +25,34 @@ public interface CustomerRepository
 }
 ~~~
 
-Nếu entity `Customer` ánh xạ thuộc tính `customerId` vào cột CQL `customer_id`, Spring Data có thể phân tích `findByCustomerId` thành điều kiện `customer_id = ?`. Nhưng có hai câu hỏi khác nhau:
+If the `Customer` entity maps `customerId` to CQL column `customer_id`, Spring Data can parse `findByCustomerId` into `customer_id = ?`. Yet two distinct questions arise:
 
-- **Spring Data có hiểu tên property và dựng được CQL không?**
-- **Cassandra có cho phép `WHERE customer_id = ?` trên bảng đang dùng không?**
+- **Can Spring Data resolve the property name and build CQL?**
+- **Does Cassandra allow `WHERE customer_id = ?` on the target table?**
 
-Ví dụ này hợp lý nếu `customer_id` là partition key đơn hoặc có một đường truy cập được cấu hình tương thích; nếu `customer_id` chỉ là cột thường trong bảng khác thì tên phương thức vẫn có thể được phân tích nhưng truy vấn **không có đường đọc tự nhiên**.
+This example works if `customer_id` is a single partition key or has a compatible configured access path; if `customer_id` is merely a regular column in another table, the method name still parses, yet the query **lacks a natural read path**.
 
 ~~~mermaid
 flowchart TD
-    A[Yêu cầu API] --> B[Thiết kế bảng theo truy vấn]
-    B --> C[Entity mapping và primary key]
-    C --> D[Tên phương thức repository]
-    D --> E{Spring Data phân tích được property?}
-    E -->|Không| F[Lỗi cấu hình/query creation]
-    E -->|Có| G[Tạo CQL + bind parameters]
-    G --> H{CQL hợp lệ với schema/index?}
-    H -->|Không| I[Invalid query / query rejected]
-    H -->|Có| J[Thực thi trên Cassandra]
-    J --> K{Đáp ứng SLA và consistency?}
-    K -->|Không| L[Tối ưu access table, paging, tải và retry]
-    K -->|Có| M[Giữ integration test và giám sát]
+    A[API requirement] --> B[Query-driven table design]
+    B --> C[Entity mapping and primary key]
+    C --> D[Repository method name]
+    D --> E{Spring Data resolves properties?}
+    E -->|No| F[Config/query creation error]
+    E -->|Yes| G[Generate CQL + bind parameters]
+    G --> H{CQL valid for schema/indexes?}
+    H -->|No| I[Invalid query / query rejected]
+    H -->|Yes| J[Execute on Cassandra]
+    J --> K{Meets SLA and consistency?}
+    K -->|No| L[Optimize access table, paging, load, and retries]
+    K -->|Yes| M[Keep integration tests and monitoring]
 ~~~
 
-Một số lỗi được phát hiện khi Spring tạo repository bean, nhưng một số chỉ xuất hiện **khi câu lệnh thật được gửi tới cluster**. Tùy phiên bản Spring Data Cassandra, chiến lược khởi tạo repository và loại query, không được mặc định rằng ứng dụng khởi động thành công nghĩa là mọi derived method đều hợp lệ.
+Some errors surface when Spring creates the repository bean, while others appear **only when the real statement reaches the cluster**. Depending on your Spring Data Cassandra version, repository initialization strategy, and query type, never assume successful application startup means every derived method is valid.
 
-## 2. Thiết kế bảng ví dụ và hợp đồng truy vấn
+## 2. Example Table Design and Query Contract
 
-Ứng dụng quản lý đơn hàng cần **20 đơn mới nhất của một khách trong một tháng**, với các chiều tenant, customer và time bucket. Bảng:
+An order management application needs **the 20 newest orders for a customer in a given month**, across tenant, customer, and time-bucket dimensions. Table:
 
 ~~~sql
 CREATE TABLE orders_by_customer_month (
@@ -71,17 +71,17 @@ CREATE TABLE orders_by_customer_month (
 ) WITH CLUSTERING ORDER BY (created_at DESC, order_id ASC);
 ~~~
 
-| Cột | Nhóm khóa | Vị trí | Ý nghĩa |
+| Column | Key Group | Position | Meaning |
 |---|---|---:|---|
-| `tenant_id` | Partition | 0 | Tách đường truy cập theo tenant |
-| `customer_id` | Partition | 1 | Tập đơn của một khách |
-| `month_bucket` | Partition | 2 | Giới hạn độ lớn partition theo tháng |
-| `created_at` | Clustering | 0 | Đơn mới hơn đứng trước |
-| `order_id` | Clustering | 1 | Phân biệt các đơn cùng timestamp |
-| `status` | Cột thường | — | Trạng thái đơn |
-| `total_amount` | Cột thường | — | Số tiền `decimal` |
+| `tenant_id` | Partition | 0 | Isolates access paths per tenant |
+| `customer_id` | Partition | 1 | Orders belonging to one customer |
+| `month_bucket` | Partition | 2 | Caps partition size by month |
+| `created_at` | Clustering | 0 | Newer orders first |
+| `order_id` | Clustering | 1 | Disambiguates orders sharing a timestamp |
+| `status` | Regular | — | Order status |
+| `total_amount` | Regular | — | Amount as `decimal` |
 
-**Cấu trúc kép cần nhớ:**
+**Dual key structure to remember:**
 
 ~~~text
 Partition key = (tenant_id, customer_id, month_bucket)
@@ -89,7 +89,7 @@ Clustering    = (created_at DESC, order_id ASC)
 Full row key  = (tenant_id, customer_id, month_bucket, created_at, order_id)
 ~~~
 
-Câu truy vấn phù hợp:
+Suitable query:
 
 ~~~sql
 SELECT *
@@ -100,11 +100,11 @@ WHERE tenant_id = ?
 LIMIT 20;
 ~~~
 
-Câu truy vấn có **đầy đủ ba thành phần partition key**, nên Cassandra có thể định vị một partition. Phần `ORDER BY` không bắt buộc vì bảng đã khai báo clustering order. Nếu API cần lịch sử trên nhiều tháng, phải truy vấn **nhiều partition**, rồi hợp nhất và phân trang theo hợp đồng riêng.
+The query provides **all three partition key components**, enabling Cassandra to locate one partition. `ORDER BY` is optional because the table already declares clustering order. If the API needs multi-month history, it must query **multiple partitions**, then merge and paginate under an explicit contract.
 
-### 2.1. Một bảng khác cho yêu cầu tra đúng order ID
+### 2.1. Another Table for Exact Order ID Lookups
 
-API `GET /tenants/{tenantId}/orders/{orderId}` có đường đọc khác. Thiết kế:
+The API `GET /tenants/{tenantId}/orders/{orderId}` has a different read path. Design:
 
 ~~~sql
 CREATE TABLE orders_by_id (
@@ -118,7 +118,7 @@ CREATE TABLE orders_by_id (
 );
 ~~~
 
-`(tenant_id, order_id)` là **composite partition key**, đồng thời là toàn bộ primary key của bảng này. Truy vấn hợp lệ:
+`(tenant_id, order_id)` is a **composite partition key** and also the entire primary key of this table. Valid query:
 
 ~~~sql
 SELECT *
@@ -126,13 +126,13 @@ FROM orders_by_id
 WHERE tenant_id = ? AND order_id = ?;
 ~~~
 
-**Không cố ép một bảng phục vụ mọi `findBy...`**. Cassandra thường dùng nhiều read models/bảng truy cập tương ứng với các truy vấn quan trọng; ứng dụng phải chịu trách nhiệm đồng bộ dữ liệu, idempotency và xử lý ghi thất bại giữa các bảng.
+**Never force one table to serve every `findBy...` method**. Cassandra routinely uses multiple read models / access tables aligned with critical queries; the application takes responsibility for data synchronization, idempotency, and partial write failure handling across tables.
 
-## 3. Mapping entity và lớp khóa ghép để hỗ trợ derived query
+## 3. Mapping Entities and Composite Key Classes for Derived Queries
 
-Giả sử entity `OrderByCustomerMonth` có field `key` kiểu `OrderMonthKey`. Chúng ta cố tình dùng tên field `key` để thấy rõ cách parser truy cập property lồng nhau.
+Suppose `OrderByCustomerMonth` has a `key` field of type `OrderMonthKey`. We intentionally name the field `key` to show clearly how the parser traverses nested properties.
 
-### 3.1. Lớp khóa với @PrimaryKeyClass
+### 3.1. Key Class with @PrimaryKeyClass
 
 ~~~java
 package example.orders;
@@ -215,11 +215,11 @@ public class OrderMonthKey implements Serializable {
 }
 ~~~
 
-`ordinal` được đánh theo **toàn bộ primary key**: ba trường partition nhận 0–2, hai trường clustering nhận 3–4. `PrimaryKeyType` thuộc package `org.springframework.data.cassandra.core.cql`; không nhầm với package `core.mapping`.
+`ordinal` spans the **entire primary key**: the three partition fields get 0–2, and the two clustering fields get 3–4. `PrimaryKeyType` belongs to package `org.springframework.data.cassandra.core.cql`; do not confuse it with `core.mapping`.
 
-Khi tạo khóa, sử dụng `LocalDate.of(year, month, 1)` làm `monthBucket` và giữ `createdAt` ở độ chính xác phù hợp CQL `timestamp` (mili giây). Cùng một command được retry cần giữ nguyên ID và khóa; thay `Instant.now()` hay UUID trong mỗi lần thử có thể tạo hàng mới.
+When constructing keys, use `LocalDate.of(year, month, 1)` for `monthBucket` and keep `createdAt` at precision compatible with CQL `timestamp` (milliseconds). Retrying the same command must reuse the same ID and key; generating a fresh `Instant.now()` or UUID per retry would insert a new row.
 
-### 3.2. Entity chính
+### 3.2. Main Entity
 
 ~~~java
 package example.orders;
@@ -258,9 +258,9 @@ public class OrderByCustomerMonth {
 }
 ~~~
 
-Trong Java, đường property của `tenantId` là `key.tenantId`, của `monthBucket` là `key.monthBucket`. Trong CQL, các tên cột tương ứng lại là `tenant_id`, `month_bucket`. Repository derivation đi qua **metadata Java và mapping**; server Cassandra chỉ nhìn thấy tên **cột CQL**.
+In Java, the property path for `tenantId` is `key.tenantId`, and for `monthBucket` is `key.monthBucket`. In CQL, the corresponding column names are `tenant_id` and `month_bucket`. Repository derivation operates through **Java metadata and mappings**; the Cassandra server sees only **CQL column names**.
 
-## 4. Khai báo derived query hợp lý và dự đoán CQL
+## 4. Declaring Valid Derived Queries and Predicting CQL
 
 Repository:
 
@@ -281,9 +281,9 @@ public interface OrderByCustomerMonthRepository
 }
 ~~~
 
-`findByKeyTenantIdAndKeyCustomerIdAndKeyMonthBucket` mô tả ba đường property lồng nhau, tương đương `key.tenantId`, `key.customerId`, `key.monthBucket`. Tùy phiên bản Spring Data Cassandra và cách đặt tên property, cần xác minh parser nhận đúng đường lồng nhau. Nếu tên property dễ nhập nhằng, phương thức có thể cần biểu diễn đường lồng nhau bằng dấu gạch dưới như `findByKey_TenantIdAndKey_CustomerIdAndKey_MonthBucket`; dấu `_` là ký hiệu **phân tách đường property của Spring Data**, không phải dấu gạch dưới trong tên cột Cassandra.
+`findByKeyTenantIdAndKeyCustomerIdAndKeyMonthBucket` describes three nested property paths corresponding to `key.tenantId`, `key.customerId`, and `key.monthBucket`. Depending on your Spring Data Cassandra version and property naming, confirm the parser resolves nested paths cleanly. If property names are ambiguous, the method can delimit nested paths with underscores like `findByKey_TenantIdAndKey_CustomerIdAndKey_MonthBucket`; `_` is **Spring Data's property path delimiter**, not an underscore in Cassandra column names.
 
-**CQL kỳ vọng về ngữ nghĩa** (không cam kết từng byte của statement framework sinh):
+**Semantically expected CQL** (not guaranteeing byte-for-byte text emitted by the framework):
 
 ~~~sql
 SELECT *
@@ -293,11 +293,11 @@ WHERE tenant_id = ?
   AND month_bucket = ?;
 ~~~
 
-Framework có thể khác về danh sách cột, quoting, thứ tự điều kiện hoặc chi tiết prepared statement theo phiên bản. Quan trọng là **các điều kiện khóa cuối cùng**: đủ ba thành phần partition key, đúng tên cột và đúng kiểu tham số.
+The framework may vary column projections, identifier quoting, predicate ordering, or prepared statement details by version. What matters is the **final key conditions**: all three partition key components, exact column names, and matching parameter types.
 
-### 4.1. Truy vấn theo toàn bộ primary key
+### 4.1. Querying by Full Primary Key
 
-Với một hàng cụ thể, kế thừa repository CRUD đã đủ:
+For one specific row, inherited repository CRUD suffices:
 
 ~~~java
 OrderMonthKey key = new OrderMonthKey(
@@ -306,11 +306,11 @@ OrderMonthKey key = new OrderMonthKey(
 Optional<OrderByCustomerMonth> order = repository.findById(key);
 ~~~
 
-`findById` nhận **toàn bộ lớp khóa ghép**, không nhận riêng `orderId`. Đây là cách an toàn khi service đã có đủ năm thành phần và muốn lấy đúng một hàng. Không cố viết `findByKeyOrderId` trên bảng này và kỳ vọng Cassandra tự tìm partition.
+`findById` accepts the **entire composite key class**, not `orderId` alone. This is the safe route when the service already holds all five components and wants one exact row. Never try writing `findByKeyOrderId` on this table expecting Cassandra to locate the partition automatically.
 
-### 4.2. Khi cần giới hạn số hàng
+### 4.2. When Row Limits Are Needed
 
-`List<T>` trên một partition có hàng nghìn đơn không mặc nhiên giới hạn kết quả. Nếu API chỉ cần **20 đơn mới nhất**, một phương thức `@Query` tường minh có thể thể hiện contract rõ ràng:
+`List<T>` on a partition holding thousands of orders does not cap results by default. If the API only wants **the 20 newest orders**, an explicit `@Query` method states the contract clearly:
 
 ~~~java
 import org.springframework.data.cassandra.repository.Query;
@@ -322,16 +322,16 @@ List<OrderByCustomerMonth> findLatestTwenty(
         UUID tenantId, UUID customerId, LocalDate monthBucket);
 ~~~
 
-Đoạn này là **phương thức cần đặt bên trong repository** đã khai báo, không phải Java file độc lập. `@Query` không miễn áp dụng quy tắc khóa: câu lệnh vẫn phải có đủ partition key và giới hạn theo đường đọc hợp lệ.
+This snippet is a **method placed inside the declared repository**, not a standalone Java file. `@Query` does not exempt you from key rules: the query must still supply the full partition key and bound along a valid read path.
 
-Với API có nhu cầu nhiều trang, nên dùng khả năng `Slice`/`CassandraPageRequest` phù hợp phiên bản Spring Data và paging state của Cassandra, thay vì tải toàn bộ `List` rồi gọi `subList`.
+For multi-page APIs, use `Slice`/`CassandraPageRequest` matching your Spring Data version and Cassandra's paging state instead of loading a full `List` and calling `subList`.
 
-## 5. Một số phương thức parse được nhưng không có đường đọc hợp lệ
+## 5. Methods That Parse Cleanly Yet Lack Valid Read Paths
 
-Giả sử vẫn dùng bảng `orders_by_customer_month`. Những ví dụ sau **không nên đưa vào repository production** chỉ để thử:
+Still assuming `orders_by_customer_month`, the following examples **must not go into production repositories** just to experiment:
 
 ~~~java
-// Ví dụ cố ý sai hoặc thiếu đường đọc theo schema hiện tại:
+// Intentionally wrong or missing read paths under the current schema:
 List<OrderByCustomerMonth> findByStatus(String status);
 
 List<OrderByCustomerMonth> findByKeyCustomerId(UUID customerId);
@@ -344,27 +344,27 @@ findByKeyTenantIdAndKeyCustomerIdAndKeyMonthBucketAndStatus(
         String status);
 ~~~
 
-Vì sao?
+Why?
 
-| Tên truy vấn/điều kiện dự kiến | Vấn đề | Kết quả có thể gặp |
+| Intended Query / Condition | Issue | Likely Outcome |
 |---|---|---|
-| `WHERE status = ?` | `status` là cột thường, chưa có index | Cassandra từ chối hoặc cần index/đường đọc khác |
-| `WHERE customer_id = ?` | Thiếu `tenant_id` và `month_bucket` | Không định vị đầy đủ partition |
-| `WHERE order_id = ?` | `order_id` là clustering column thứ hai, không phải partition key | Không có đường đọc theo ID riêng |
-| `WHERE tenant_id=? AND customer_id=? AND month_bucket=? AND status=?` | Partition hợp lệ nhưng thêm filter trên cột thường | Có thể bị từ chối nếu không có index hỗ trợ |
-| `ORDER BY total_amount DESC` | Sắp xếp theo cột thường | Không phải `ORDER BY` được hỗ trợ theo clustering key |
+| `WHERE status = ?` | `status` is a regular column with no index | Rejected by Cassandra or needs an index / other read path |
+| `WHERE customer_id = ?` | Missing `tenant_id` and `month_bucket` | Fails to identify full partition |
+| `WHERE order_id = ?` | `order_id` is the second clustering column, not a partition key | No read path by ID alone |
+| `WHERE tenant_id=? AND customer_id=? AND month_bucket=? AND status=?` | Valid partition, yet adds regular-column filter | Likely rejected without supporting index |
+| `ORDER BY total_amount DESC` | Sorting by regular column | Not a supported `ORDER BY` along clustering keys |
 
-Phương thức Java **có thể hợp lệ về tên**, nhưng CQL có thể bị Cassandra kiểm tra và từ chối ở runtime. Nếu Spring Data phiên bản đang dùng kiểm tra thêm các hạn chế trong giai đoạn tạo repository, lỗi có thể xảy ra **ngay khi khởi tạo bean**. Do đó đừng phụ thuộc vào đúng một thời điểm phát sinh lỗi.
+The Java method **may be valid syntactically**, yet CQL gets checked and rejected by Cassandra at runtime. If your Spring Data version validates extra restrictions during repository creation, errors can trigger **right at bean initialization**. So never assume a fixed point in the lifecycle where errors appear.
 
-### 5.1. Dễ nhầm giữa lỗi property và lỗi primary key
+### 5.1. Easy to Confuse Property Errors with Primary Key Errors
 
-Ví dụ khai báo `findByCustomerCode` nhưng entity không có property `customerCode`: đây là **lỗi phân tích property path**. Repository có thể không khởi tạo được, thường được bọc trong lỗi tạo bean hoặc lỗi tạo truy vấn; cần sửa tên property hoặc mapping.
+For instance, declaring `findByCustomerCode` when the entity lacks a `customerCode` property is a **property-path parsing error**. The repository may fail to initialize, typically wrapped in a bean or query creation exception; fix the property name or mapping.
 
-Ngược lại, `findByStatus` tham chiếu một property Java **có tồn tại**, nên parser có thể tạo CQL. Nhưng `status` không nằm trong partition/clustering key: đây là **lỗi đường truy vấn theo schema** nếu không có index hỗ trợ. Đổi `Status` thành `STATUS` trong tên method không khắc phục được.
+Conversely, `findByStatus` references a Java property **that exists**, so the parser can build CQL. Yet `status` is outside the partition/clustering key: that is a **schema read-path error** without a supporting index. Changing `Status` to `STATUS` in the method name fixes nothing.
 
-## 6. Quy tắc WHERE cần tự kiểm tra trước khi chạy
+## 6. WHERE Rules to Self-Check Before Running
 
-Với bảng:
+With the table:
 
 ~~~sql
 PRIMARY KEY (
@@ -373,18 +373,18 @@ PRIMARY KEY (
 )
 ~~~
 
-Hãy kiểm tra theo thứ tự:
+Check in order:
 
-1. **Đã biết đầy đủ partition key chưa?** Đường đọc một partition thông thường dùng điều kiện bằng (`=`) trên cả `tenant_id`, `customer_id`, `month_bucket`.
-2. **Điều kiện clustering có đi theo thứ tự khóa không?** Muốn lọc `order_id` trong đường chuẩn thường phải tuân thủ điều kiện trên `created_at` đứng trước nó.
-3. **Có lọc/sort trên cột thường không?** `status`, `total_amount` không tự có đường truy cập chỉ vì entity có `@Column`.
-4. **Có index hoặc access table thực sự hỗ trợ không?** Nếu có, vẫn phải benchmark độ chọn lọc, kích thước kết quả và chi phí phân tán.
-5. **Có giới hạn số hàng và paging đúng không?** `LIMIT` khác page size và paging state.
-6. **Có quyền tenant và consistency phù hợp không?** Đúng CQL không đồng nghĩa tự kiểm soát quyền truy cập hay nhất quán nghiệp vụ.
+1. **Is the full partition key known?** Standard single-partition reads use equality (`=`) across all three: `tenant_id`, `customer_id`, `month_bucket`.
+2. **Do clustering conditions follow key order?** Filtering `order_id` on the standard path usually requires constraining `created_at` ahead of it.
+3. **Any filters/sorts on regular columns?** `status` and `total_amount` do not gain query paths merely from `@Column`.
+4. **Is an index or access table genuinely supporting it?** Even if present, benchmark selectivity, result size, and distributed cost.
+5. **Are row limits and paging right?** `LIMIT` differs from page size and paging state.
+6. **Are tenant isolation and consistency appropriate?** Valid CQL alone does not enforce authorization or business consistency.
 
-### 6.1. Truy vấn hợp lệ khi có điều kiện clustering đúng thứ tự
+### 6.1. Valid Queries When Clustering Conditions Follow Key Order
 
-Đọc đơn trong một khoảng thời gian của một partition:
+Reading orders inside a time window for one partition:
 
 ~~~sql
 SELECT *
@@ -397,7 +397,7 @@ WHERE tenant_id = ?
 LIMIT 100;
 ~~~
 
-Đây là **khoảng nửa mở** `[fromInclusive, toExclusive)` trên clustering column đầu. Thay vì đoán việc parser có hỗ trợ mọi biến thể `Between`, `GreaterThanEqual`, `LessThan` cho đường nested key trên phiên bản đang dùng, có thể ghi CQL tường minh bằng `@Query`:
+This is a **half-open interval** `[fromInclusive, toExclusive)` on the first clustering column. Instead of guessing whether the parser supports every variant of `Between`, `GreaterThanEqual`, and `LessThan` for nested key paths on your version, you can write explicit CQL with `@Query`:
 
 ~~~java
 import java.time.Instant;
@@ -412,21 +412,21 @@ List<OrderByCustomerMonth> findInWindow(
         Instant fromInclusive, Instant toExclusive);
 ~~~
 
-Code trên cũng là **method nằm trong repository**. Service cần validate `fromInclusive < toExclusive` và chuẩn hóa precision của `Instant`: CQL `timestamp` là mili giây, không bảo toàn mọi nano giây của Java.
+This code is also a **method inside the repository**. Services must validate `fromInclusive < toExclusive` and normalize `Instant` precision: CQL `timestamp` is millisecond-granular and does not preserve all Java nanoseconds.
 
-### 6.2. Sort theo clustering khác sort toàn bảng
+### 6.2. Clustering Order Differs from Table-Wide Sorting
 
-`WITH CLUSTERING ORDER BY (created_at DESC, order_id ASC)` sắp thứ tự **trong từng partition**. Không có một thứ tự toàn cục cho tất cả tenant/customer/month. Một lời gọi dùng `Sort.by("totalAmount").descending()` không biến `total_amount` thành clustering column; trong Cassandra, `ORDER BY` chỉ được hỗ trợ trên các cột clustering và theo các quy tắc CQL áp dụng.
+`WITH CLUSTERING ORDER BY (created_at DESC, order_id ASC)` sorts rows **within each partition**. There is no global order across all tenants, customers, and months. Calling `Sort.by("totalAmount").descending()` does not turn `total_amount` into a clustering column; in Cassandra, `ORDER BY` is supported only on clustering columns under applicable CQL rules.
 
-Nếu sản phẩm cần “10 đơn có tổng tiền lớn nhất của mọi khách”, cần thiết kế đường đọc khác, index/search hoặc hệ phân tích phù hợp. Không nên lấy mọi hàng rồi sort trong JVM khi dữ liệu có thể không giới hạn.
+If the product wants "the 10 largest orders across all customers", design another read path, index/search system, or analytics pipeline. Never fetch every row and sort in the JVM when data is unbounded.
 
-## 7. Làm thế nào để thấy CQL thực sự được gửi?
+## 7. How to See the Actual CQL Sent?
 
-**CQL trong tài liệu minh họa không được coi là bằng chứng statement do Spring Data sinh.** Việc quan sát cần được thực hiện trong một **test/staging environment có quyền truy cập hợp lệ**, không ghi dữ liệu khách hàng thật vào log.
+**Illustrative CQL in documentation does not count as proof of the statements Spring Data generates.** Observation must happen in a **test/staging environment with proper permissions**, without logging real customer data.
 
-### 7.1. Quan sát từ tầng Java Driver
+### 7.1. Observing from the Java Driver Layer
 
-Java Driver 4 cung cấp cơ chế **request tracking / request logging** có thể ghi statement và kết quả thực thi theo cấu hình. Tùy phiên bản driver, có thể cấu hình `RequestLogger` trong file `application.conf`:
+Java Driver 4 provides **request tracking / request logging** capable of logging statements and execution outcomes as configured. Depending on driver version, you can configure `RequestLogger` in `application.conf`:
 
 ~~~hocon
 datastax-java-driver {
@@ -439,38 +439,38 @@ datastax-java-driver {
 }
 ~~~
 
-**Cảnh báo:** đây là cấu hình gợi ý để kiểm thử; khóa cấu hình và khả năng hiển thị tham số/values phải được đối chiếu với phiên bản Java Driver thực tế. Chỉ bật mức log phù hợp ở môi trường test hoặc trong khoảng chẩn đoán có kiểm soát. Tránh ghi giá trị bind nhạy cảm, credentials, thông tin tenant/customer hay payload nghiệp vụ vào log; tắt diagnostic verbosity sau khi kiểm tra.
+**Warning:** this is a suggested test configuration; exact config keys and parameter value visibility must be checked against your real Java Driver version. Enable appropriate logging only in test environments or during controlled diagnostics. Avoid logging sensitive bind values, credentials, tenant/customer details, or business payloads; turn off verbose diagnostics afterward.
 
-Có thể tăng log level có chọn lọc cho Spring Data Cassandra trong test:
+You can selectively raise Spring Data Cassandra log levels in tests:
 
 ~~~yaml
-# application-test.yml — chỉ phục vụ chẩn đoán.
+# application-test.yml — diagnostics only.
 logging:
   level:
     org.springframework.data.cassandra: DEBUG
 ~~~
 
-Log Spring Data có thể hữu ích để hiểu repository, mapping hoặc lifecycle, nhưng **không bảo đảm mỗi phiên bản sẽ in nguyên CQL đầy đủ**. Dữ liệu từ request tracker ở tầng driver và test đối chiếu bằng CQL là nguồn xác minh đáng tin hơn cho statement thực thi.
+Spring Data logs help clarify repositories, mappings, or lifecycles, yet **are not guaranteed to print full CQL verbatim in every version**. Driver-layer request tracking and CQL verification tests are more trustworthy evidence of executed statements.
 
-### 7.2. Những gì cần ghi nhận từ request
+### 7.2. What to Inspect from a Request
 
-Với method `findByKeyTenantIdAndKeyCustomerIdAndKeyMonthBucket`, ghi lại trong môi trường test:
+For `findByKeyTenantIdAndKeyCustomerIdAndKeyMonthBucket`, record in a test environment:
 
-| Cần quan sát | Ví dụ kỳ vọng | Vì sao quan trọng |
+| What to Observe | Expected Example | Why It Matters |
 |---|---|---|
-| Keyspace và bảng | `orders_by_customer_month` | Tránh chạy nhầm schema hoặc tenant |
-| Danh sách cột | `SELECT ...` | Mapper có nhận đủ các cột cần thiết không? |
-| Điều kiện `WHERE` | Ba cột partition key | Có đúng query-driven design không? |
-| Bind markers và kiểu | UUID, UUID, date | Không đảo thứ tự/đổi kiểu |
-| `ORDER BY`, `LIMIT` | Theo clustering và giới hạn đã chọn | Kết quả đúng thứ tự và kích thước |
-| Consistency/timeout | Theo statement/profile thực tế | Không nhầm lỗi availability với lỗi query |
-| Kết quả/lỗi driver | Query thành công hoặc server từ chối | Xác định tầng gây lỗi |
+| Keyspace and table | `orders_by_customer_month` | Prevents hitting the wrong schema or tenant |
+| Column list | `SELECT ...` | Does the mapper receive all needed columns? |
+| `WHERE` predicates | Three partition key columns | Matches query-driven design? |
+| Bind markers and types | UUID, UUID, date | No swapped arguments or wrong types |
+| `ORDER BY`, `LIMIT` | Matches clustering and chosen cap | Results in right order and size |
+| Consistency / timeout | Matches actual statement / profile | Avoid confusing availability errors with query bugs |
+| Driver outcome / error | Query succeeds or server rejects | Pinpoints which layer failed |
 
-Giá trị bind có thể được **ẩn** khi log; vẫn có thể kiểm tra số marker, kiểu dữ liệu, thứ tự khai báo trong code và kết quả integration test. Không bật log chứa giá trị nhạy cảm chỉ để nhìn UUID cụ thể.
+Bind values may be **redacted** in logs; you can still check marker counts, data types, parameter declaration order in code, and integration test results. Never enable sensitive-value logging just to inspect a specific UUID.
 
-### 7.3. Dùng CQL độc lập để đối chiếu hành vi
+### 7.3. Using Independent CQL for Behavioral Verification
 
-Trong test, thực thi câu CQL tương đương qua `CqlSession` hoặc `cqlsh` bằng **cùng dữ liệu fixture**:
+In tests, execute the equivalent CQL via `CqlSession` or `cqlsh` against the **same fixture data**:
 
 ~~~sql
 SELECT created_at, order_id, status, total_amount
@@ -480,13 +480,13 @@ WHERE tenant_id = ?
   AND month_bucket = ?;
 ~~~
 
-Khi dùng `cqlsh`, phải thay bind markers bằng literal hợp lệ; khi dùng Java Driver, nên chuẩn bị statement và bind tham số. Đừng coi việc `cqlsh` chạy trên máy quản trị là bằng chứng ứng dụng ở container/Kubernetes có cùng network, keyspace, credentials hay consistency.
+In `cqlsh`, substitute bind markers with valid literals; in Java Driver, prepare the statement and bind parameters. Never treat `cqlsh` succeeding on an admin machine as proof that an app in a container/Kubernetes shares the same network, keyspace, credentials, or consistency.
 
-**Truy vấn tường minh chỉ đối chiếu ngữ nghĩa.** Nếu derived method thực sự gửi CQL khác, cần quay lại quan sát logs/tracker và kiểm tra parser/metadata, không mặc định rằng hai truy vấn giống nhau vì kết quả một bộ fixture tình cờ bằng nhau.
+**Explicit queries only cross-check semantics.** If the derived method actually sends different CQL, return to logs/tracker inspection and check parser/metadata rather than assuming two queries match because they happened to return the same rows on a tiny fixture.
 
-## 8. Kiểm tra schema thực tế trước khi đổ lỗi cho repository
+## 8. Inspecting the Real Schema Before Blaming the Repository
 
-Trong Cassandra, một schema có thể đã được thay đổi bằng migration, hoặc entity Java mới chưa khớp bảng vật lý. Kiểm tra bằng CQL:
+In Cassandra, a schema may have changed via migrations, or a new Java entity may not match the physical table yet. Inspect via CQL:
 
 ~~~sql
 SELECT table_name
@@ -499,9 +499,9 @@ WHERE keyspace_name = 'app_data'
   AND table_name = 'orders_by_customer_month';
 ~~~
 
-Đổi `app_data` thành keyspace của môi trường đang chạy. Với bảng ví dụ, cần xác nhận:
+Replace `app_data` with your environment's active keyspace. For the example table, confirm:
 
-| `column_name` | `kind` | `position` | Kiểu |
+| `column_name` | `kind` | `position` | Type |
 |---|---|---:|---|
 | `tenant_id` | `partition_key` | 0 | `uuid` |
 | `customer_id` | `partition_key` | 1 | `uuid` |
@@ -511,40 +511,40 @@ WHERE keyspace_name = 'app_data'
 | `status` | `regular` | — | `text` |
 | `total_amount` | `regular` | — | `decimal` |
 
-Có thể dùng `DESCRIBE TABLE orders_by_customer_month;` trong **cqlsh** để xem DDL thực tế; `DESCRIBE` là lệnh tiện ích của cqlsh chứ không phải prepared CQL thông thường gửi qua Java Driver.
+You can run `DESCRIBE TABLE orders_by_customer_month;` in **cqlsh** to inspect the actual DDL; `DESCRIBE` is a cqlsh utility command, not standard prepared CQL sent through the Java Driver.
 
-`@Table`, `@PrimaryKeyClass` và `@PrimaryKeyColumn` mô tả **mapping Java**. Sửa annotation không tự sửa partition key của bảng đã có dữ liệu. `CREATE_IF_NOT_EXISTS` chỉ tạo bảng chưa có, **không phải schema migration**.
+`@Table`, `@PrimaryKeyClass`, and `@PrimaryKeyColumn` describe **Java mapping**. Editing annotations never alters the partition key of an existing table with data. `CREATE_IF_NOT_EXISTS` only creates absent tables; **it is not schema migration**.
 
-## 9. Phân loại lỗi để xử lý đúng nguyên nhân
+## 9. Classifying Errors to Fix the Root Cause
 
-| Giai đoạn | Dấu hiệu có thể gặp | Nguyên nhân điển hình | Cách kiểm tra |
+| Stage | Possible Symptom | Typical Cause | How to Check |
 |---|---|---|---|
-| **Phân tích tên method** | Lỗi tạo repository/query, `PropertyReferenceException` | Method nhắc property không có hoặc nested path sai | Đối chiếu entity `key.customerId` và tên method |
-| **Mapping** | Không nhận field hoặc lỗi chuyển đổi | `@Column` sai, kiểu Java không khớp CQL | Đọc metadata, schema và converter |
-| **CQL gửi tới server** | Driver `InvalidQueryException` hoặc lỗi Spring chuyển đổi | Thiếu partition key, lọc cột thường, sort sai | Ghi CQL thật, chạy câu tương đương trong test |
-| **Schema** | Bảng/cột/keyspace không tồn tại | Migration chưa chạy hoặc keyspace sai | `system_schema`, `DESCRIBE` |
-| **Authorization** | `Unauthorized` | Role không có quyền đọc/ghi | Kiểm tra grants, không mở quyền bừa bãi |
-| **Kết nối** | Không bootstrap/không tìm thấy node | Contact points, DC, TLS, DNS | Kiểm tra network và driver config |
-| **Hiệu năng** | Query có kết quả nhưng p99 cao/timeout | Hot partition, tombstone, paging, query fan-out | Đo query/cluster, review access pattern |
-| **Nhất quán nghiệp vụ** | Dữ liệu giữa các bảng khác nhau | Projection chậm, ghi một phần, retry | Xem mutation flow, idempotency, consistency |
+| **Method-name parsing** | Repository/query creation error, `PropertyReferenceException` | Method cites nonexistent property or bad nested path | Compare entity `key.customerId` and method name |
+| **Mapping** | Missing field or conversion failure | Wrong `@Column`, Java type mismatches CQL | Inspect metadata, schema, and converters |
+| **CQL sent to server** | Driver `InvalidQueryException` or Spring translation error | Missing partition key, regular-column filter, bad sort | Log actual CQL, run equivalent query in test |
+| **Schema** | Table/column/keyspace missing | Migration hasn't run or wrong keyspace | `system_schema`, `DESCRIBE` |
+| **Authorization** | `Unauthorized` | Role lacks read/write permissions | Check grants without over-permissive roles |
+| **Connectivity** | Bootstrap failure / no nodes found | Contact points, DC, TLS, DNS | Check networking and driver config |
+| **Performance** | Query succeeds yet p99 spikes / times out | Hot partition, tombstones, paging, query fan-out | Profile query/cluster, review access pattern |
+| **Business consistency** | Tables disagree | Projection lag, partial writes, retries | Inspect mutation flow, idempotency, consistency |
 
-Khi Spring chuyển ngoại lệ driver thành `DataAccessException`, cần đọc **cause gốc** để biết lỗi đến từ Cassandra hay từ parser/mapping. Không dựa duy nhất vào message bọc ngoài kiểu `BeanCreationException` hoặc `DataAccessException`.
+When Spring wraps driver exceptions into `DataAccessException`, inspect the **root cause** to see whether the failure originated in Cassandra or in parser/mapping code. Never rely solely on outer wrapper messages like `BeanCreationException` or `DataAccessException`.
 
-### 9.1. Ví dụ: tìm theo status nhưng thiếu index
+### 9.1. Example: Searching by Status Without an Index
 
-Giả sử developer viết:
+Suppose a developer writes:
 
 ~~~java
 List<OrderByCustomerMonth> findByStatus(String status);
 ~~~
 
-Nếu `status` chỉ là cột thường, câu truy vấn mong muốn:
+When `status` is merely a regular column, the intended query:
 
 ~~~sql
 SELECT * FROM orders_by_customer_month WHERE status = 'PAID';
 ~~~
 
-không có đường truy cập theo partition key. Tùy CQL/index/configuration, Cassandra có thể từ chối hoặc không đáp ứng hiệu năng mong muốn. **Không sửa bằng cách tăng timeout, bật `ALLOW FILTERING` đại trà hay đổi tên phương thức.** Nếu sản phẩm cần tìm các đơn `PAID` theo khách/tháng thường xuyên, thiết kế bảng đọc riêng:
+lacks a partition-key access path. Depending on CQL/indexes/config, Cassandra may reject it or fail performance expectations. **Do not fix this by raising timeouts, slapping on `ALLOW FILTERING` everywhere, or renaming the method.** If the product frequently queries `PAID` orders by customer/month, design a dedicated read table:
 
 ~~~sql
 CREATE TABLE orders_by_customer_status_month (
@@ -562,7 +562,7 @@ CREATE TABLE orders_by_customer_status_month (
 ) WITH CLUSTERING ORDER BY (created_at DESC, order_id ASC);
 ~~~
 
-Truy vấn trên bảng mới:
+Query against the new table:
 
 ~~~sql
 SELECT *
@@ -574,11 +574,11 @@ WHERE tenant_id = ?
 LIMIT 20;
 ~~~
 
-Ở đây `status` là **thành phần partition key**, không còn là cột thường. Đánh đổi: khi một đơn đổi trạng thái, ứng dụng phải xử lý việc xóa/ghi projection tương ứng và kiểm tra dữ liệu giữa các bảng. **Consistency level cao hơn trên từng mutation không biến nhiều bảng thành một transaction ACID thống nhất.**
+Here `status` is a **partition key component**, no longer a regular column. Trade-off: when an order changes status, the application must delete/insert corresponding projection rows and keep data reconciled across tables. **Higher consistency on individual mutations does not merge multiple tables into one atomic ACID transaction.**
 
-### 9.2. Ví dụ: chỉ có orderId
+### 9.2. Example: Knowing Only orderId
 
-Nếu một API chỉ nhận `orderId`, không thể dùng repository của `orders_by_customer_month` như một lookup toàn cục. Có thể dùng `orders_by_id` với `tenant_id` từ ngữ cảnh xác thực và `order_id` từ request:
+If an API receives only `orderId`, it cannot use `orders_by_customer_month`'s repository as a global lookup. Use `orders_by_id` with `tenant_id` from the authenticated context and `order_id` from the request:
 
 ~~~sql
 SELECT *
@@ -586,19 +586,19 @@ FROM orders_by_id
 WHERE tenant_id = ? AND order_id = ?;
 ~~~
 
-Thiết kế này vừa xác định đường truy cập theo partition key vừa có cơ hội kiểm soát quyền tenant. Không tin tưởng một `tenant_id` bất kỳ do client cung cấp nếu chưa kiểm tra authorization.
+This design both gives a partition-key access path and enforces tenant isolation. Never trust an arbitrary client-supplied `tenant_id` without checking authorization.
 
-### 9.3. Khi nào dùng index?
+### 9.3. When to Use Indexes?
 
-Secondary index hoặc storage-attached indexing (SAI, tùy phiên bản Cassandra/nhà cung cấp) có thể hỗ trợ một số bộ lọc trên cột không thuộc primary key. Nhưng tính phù hợp phụ thuộc **độ chọn lọc, kích thước dữ liệu, tải, consistency và phiên bản cluster**. Không suy ra “chỉ cần thêm index” sẽ thay thế tất cả read model.
+Secondary indexes or Storage-Attached Indexing (SAI, depending on Cassandra version/provider) can serve certain non-primary-key filters. Yet suitability depends on **selectivity, dataset size, load, consistency, and cluster version**. Never assume "just add an index" replaces all read models.
 
-Nếu truy vấn quan trọng phải có latency ổn định ở quy mô lớn, hãy thử nghiệm index với dữ liệu thật, so sánh với access table chuyên dụng và xem xét chi phí vận hành, ghi bổ sung và phục hồi dữ liệu.
+If a critical query needs stable latency at scale, test the index on real data, compare against a dedicated access table, and factor in operational, write amplification, and recovery costs.
 
-## 10. Sửa truy vấn bằng @Query hoặc CassandraTemplate đúng cách
+## 10. Fixing Queries Properly with @Query or CassandraTemplate
 
-Sửa derived method thành `@Query` hữu ích khi muốn **CQL rõ ràng và dự đoán được**, nhưng chỉ khi câu CQL đó **đúng schema**.
+Replacing a derived method with `@Query` helps when you want **clear, predictable CQL**, provided that CQL **matches the schema**.
 
-### 10.1. Dùng @Query có điều kiện khóa đầy đủ
+### 10.1. Using @Query with Complete Key Conditions
 
 ~~~java
 import java.time.LocalDate;
@@ -606,7 +606,7 @@ import java.util.List;
 import java.util.UUID;
 import org.springframework.data.cassandra.repository.Query;
 
-// Đặt phương thức vào OrderByCustomerMonthRepository:
+// Place method inside OrderByCustomerMonthRepository:
 @Query("SELECT * FROM orders_by_customer_month " +
        "WHERE tenant_id = ?0 AND customer_id = ?1 " +
        "AND month_bucket = ?2 LIMIT 20")
@@ -614,9 +614,9 @@ List<OrderByCustomerMonth> findRecent(
         UUID tenantId, UUID customerId, LocalDate monthBucket);
 ~~~
 
-Câu CQL được người viết kiểm soát, dễ đối chiếu với `system_schema`. Tuy vậy, **không đặt `WHERE status = ?` trái đường khóa** rồi kỳ vọng `@Query` bỏ qua hạn chế của Cassandra.
+The CQL is controlled by the author and easy to cross-check with `system_schema`. Still, **never write `WHERE status = ?` violating key rules** and expect `@Query` to bypass Cassandra's constraints.
 
-### 10.2. Dùng CassandraTemplate và Query/Criteria
+### 10.2. Using CassandraTemplate and Query/Criteria
 
 ~~~java
 import java.time.LocalDate;
@@ -627,7 +627,7 @@ import org.springframework.data.cassandra.core.CassandraOperations;
 import org.springframework.data.cassandra.core.query.Criteria;
 import org.springframework.data.cassandra.core.query.Query;
 
-// Phương thức trong service có CassandraOperations operations:
+// Method inside a service holding CassandraOperations operations:
 public List<OrderByCustomerMonth> findRecentViaTemplate(
         UUID tenantId, UUID customerId, LocalDate monthBucket,
         CassandraOperations operations) {
@@ -641,11 +641,11 @@ public List<OrderByCustomerMonth> findRecentViaTemplate(
 }
 ~~~
 
-`CassandraTemplate` cung cấp DSL diễn đạt điều kiện và ánh xạ entity; nó **vẫn tạo CQL chịu cùng quy tắc Cassandra**. Với một API cho phép tùy chọn khoảng thời gian, service có thể thêm `Criteria.where("created_at").gte(...)` khi đã có toàn bộ partition key và kiểm tra khoảng. Nhưng tùy chọn lọc theo `status` không hợp lệ trên bảng hiện tại vẫn cần index hoặc read model khác.
+`CassandraTemplate` provides a DSL for conditions and entity mapping; it **still produces CQL bound by the exact same Cassandra rules**. For an API with an optional time window, the service can append `Criteria.where("created_at").gte(...)` once the full partition key is present and bounds are validated. Yet an invalid `status` filter on the current table still requires an index or another read model.
 
-### 10.3. Trường hợp cần CQL trực tiếp
+### 10.3. When Direct CQL Is Needed
 
-`CqlTemplate`/`CqlOperations` hoặc Java Driver `CqlSession` phù hợp khi muốn kiểm soát chính xác statement, bind values hoặc driver execution profile. Ví dụ Java Driver:
+`CqlTemplate`/`CqlOperations` or Java Driver's `CqlSession` fit when you need exact control over statements, bind values, or driver execution profiles. Java Driver example:
 
 ~~~java
 import java.time.LocalDate;
@@ -668,29 +668,29 @@ public ResultSet selectPartition(
 }
 ~~~
 
-Đây là **phương thức minh họa**; ở DAO thực tế nên giữ `PreparedStatement` để tái sử dụng, không prepare lại trên mọi request. Dùng bind markers `?` thay vì ghép trực tiếp dữ liệu người dùng vào CQL.
+This is an **illustrative method**; in a real DAO, cache and reuse `PreparedStatement` instead of re-preparing on every request. Always use bind markers `?` rather than concatenating user data into CQL.
 
-## 11. Viết integration test kiểm chứng derived query và CQL
+## 11. Writing Integration Tests to Verify Derived Queries and CQL
 
-Một bài test hợp lệ cần kiểm chứng **hai điều riêng biệt**: repository trả đúng dữ liệu và Cassandra thực sự thực thi được truy vấn theo khóa. Có thể dùng Cassandra test instance được tạo riêng cho CI hoặc Testcontainers, với keyspace và bảng đã provision trước khi chạy. Không dùng production làm môi trường thử các truy vấn cố ý sai.
+A valid test must verify **two distinct things**: the repository returns accurate data and Cassandra actually executes the key-based query. Use an isolated Cassandra test instance in CI or Testcontainers with the keyspace and tables provisioned beforehand. Never use production to test intentionally invalid queries.
 
-### 11.1. Fixture kiểm tra partition và thứ tự
+### 11.1. Fixture Checking Partitions and Ordering
 
-Tạo tối thiểu các bản ghi:
+Create at minimum these records:
 
-| Bản ghi | Tenant | Customer | Bucket | Created at | Vai trò |
+| Record | Tenant | Customer | Bucket | Created at | Role |
 |---|---|---|---|---|---|
-| A | T1 | C1 | 2026-11-01 | 2026-11-25 10:00Z | Đơn mới trong partition mục tiêu |
-| B | T1 | C1 | 2026-11-01 | 2026-11-25 09:00Z | Đơn cũ hơn trong cùng partition |
-| C | T1 | C1 | 2026-10-01 | 2026-10-30 20:00Z | Partition tháng khác |
-| D | T1 | C2 | 2026-11-01 | 2026-11-25 11:00Z | Khách khác |
-| E | T2 | C1 | 2026-11-01 | 2026-11-25 12:00Z | Tenant khác |
+| A | T1 | C1 | 2026-11-01 | 2026-11-25 10:00Z | Newer order in target partition |
+| B | T1 | C1 | 2026-11-01 | 2026-11-25 09:00Z | Older order in same partition |
+| C | T1 | C1 | 2026-10-01 | 2026-10-30 20:00Z | Different month partition |
+| D | T1 | C2 | 2026-11-01 | 2026-11-25 11:00Z | Different customer |
+| E | T2 | C1 | 2026-11-01 | 2026-11-25 12:00Z | Different tenant |
 
-Với `tenantId=T1`, `customerId=C1`, `monthBucket=2026-11-01`, phương thức derived đúng phải trả **A và B**, theo thứ tự clustering mới trước cũ; C/D/E không được lọt vào kết quả.
+With `tenantId=T1`, `customerId=C1`, `monthBucket=2026-11-01`, the valid derived method must return **A and B**, in newest-first clustering order; C, D, and E must never leak into the result.
 
-### 11.2. So sánh với CQL có bind parameters
+### 11.2. Comparing Against Parameterized CQL
 
-Một khung integration test khi đã có bean `CqlSession`, repository, schema và fixture:
+An integration test skeleton assuming `CqlSession`, repository, schema, and fixtures are ready:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -731,7 +731,7 @@ class DerivedQueryIntegrationTest {
                 "(tenant_id, customer_id, month_bucket, created_at, " +
                 "order_id, status, total_amount) VALUES (?, ?, ?, ?, ?, ?, ?)");
 
-        // Hai hàng trong partition mục tiêu; ba hàng ngoài partition.
+        // Two rows inside target partition; three rows outside partition.
         session.execute(insert.bind(
                 tenantId, customerId, month, recent, a,
                 "PAID", new BigDecimal("100.00")));
@@ -773,13 +773,13 @@ class DerivedQueryIntegrationTest {
 }
 ~~~
 
-**Lưu ý:** Đoạn test sử dụng schema đã được tạo trong một Cassandra test instance, có `CqlSession` và repository được Spring inject. Nó tạo UUID riêng cho từng lượt test để tránh va chạm dữ liệu; khi áp dụng thực tế cần có fixture migration, chính sách dọn dữ liệu và consistency/phối hợp test phù hợp. Ví dụ dùng `Stream.toList()` của Java 16+.
+**Note:** This test uses a schema pre-created in a Cassandra test instance with Spring-injected `CqlSession` and repository. It generates fresh UUIDs per test run to avoid collisions; real-world setups need fixture migrations, cleanup policies, and appropriate test consistency/coordination. The example uses Java 16+ `Stream.toList()`.
 
-Mục đích của phép so sánh là **đường derived** và **đường CQL tường minh** có cùng kết quả trên partition đã biết. Nó không thay thế việc quan sát CQL được driver gửi (phần 7), bởi hai câu khác nhau đôi khi vẫn cho cùng kết quả trên fixture quá nhỏ.
+The purpose of the comparison is verifying that the **derived path** and **explicit CQL path** yield identical results on a known partition. It does not replace inspecting the CQL sent by the driver (Section 7), since two different statements can occasionally return identical outputs on tiny fixtures.
 
-### 11.3. Test âm tính cho truy vấn không đúng khóa
+### 11.3. Negative Tests for Invalid-Key Queries
 
-Có thể test **CQL cố ý thiếu partition key** trực tiếp bằng driver, trên một keyspace test **không có index hỗ trợ**:
+You can test **CQL intentionally missing a partition key** directly via the driver in a test keyspace **lacking supporting indexes**:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -797,13 +797,13 @@ void rejectsQueryWithoutPartitionKeyOrIndex() {
 }
 ~~~
 
-Đoạn code là **method minh họa cho class test có `session` đã được inject**. Việc Cassandra từ chối hay hỗ trợ bằng index phụ thuộc vào schema/version thực tế; test phải được chạy trên một schema mà ta đã xác nhận **không có đường truy cập phụ**. Không nên khai báo derived method cố ý sai trong một repository được Spring quét khi bootstrap, vì nó có thể khiến cả application context không khởi tạo được trước khi test đến bước assertion.
+This snippet is an **illustrative method for a test class with an injected `session`**. Whether Cassandra rejects it or serves it via an index depends on the actual schema and version; the test must run against a schema verified to **have no auxiliary access path**. Never declare intentionally broken derived methods inside a repository scanned by Spring at bootstrap, or the entire application context could fail to start before the test reaches its assertion.
 
-Trong môi trường có security policy, `InvalidQueryException` cũng có thể được bọc lại ở tầng Spring hoặc thay bằng lỗi khác nếu cấu hình/index khác. Hãy khẳng định **bất biến về đường khóa**, không chỉ so khớp chuỗi thông báo lỗi theo phiên bản.
+In security-hardened environments, `InvalidQueryException` may also be wrapped at the Spring layer or differ under altered index configurations. Assert the **key-path invariant**, not brittle version-specific error message strings.
 
-## 12. Paging: tên method đúng vẫn có thể trả quá nhiều hàng
+## 12. Paging: A Valid Method Name Can Still Return Too Many Rows
 
-Một derived finder hợp lệ:
+A valid derived finder:
 
 ~~~java
 List<OrderByCustomerMonth>
@@ -811,20 +811,20 @@ findByKeyTenantIdAndKeyCustomerIdAndKeyMonthBucket(
         UUID tenantId, UUID customerId, LocalDate monthBucket);
 ~~~
 
-vẫn có thể trả hàng chục nghìn hàng trong một partition; `List` sẽ khiến ứng dụng materialize toàn bộ kết quả. Với API có nhiều trang, dùng `Slice` và `Pageable` theo khả năng Spring Data Cassandra của phiên bản đang dùng:
+can still return tens of thousands of rows inside a single partition; `List` forces the application to materialize the entire result. For multi-page APIs, use `Slice` and `Pageable` per your Spring Data Cassandra version's capabilities:
 
 ~~~java
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Slice;
 
-// Khai báo trong repository:
+// Declared inside repository:
 Slice<OrderByCustomerMonth>
 findByKeyTenantIdAndKeyCustomerIdAndKeyMonthBucket(
         UUID tenantId, UUID customerId, LocalDate monthBucket,
         Pageable pageable);
 ~~~
 
-Lời gọi minh họa:
+Illustrative call:
 
 ~~~java
 import org.springframework.data.cassandra.core.query.CassandraPageRequest;
@@ -842,69 +842,69 @@ if (first.hasNext()) {
 }
 ~~~
 
-Hai phương thức ví dụ cùng tên khác tham số được trình bày như **lựa chọn thiết kế**; khi sử dụng, nên chỉ giữ overload thực sự cần trong repository và kiểm thử query được sinh. Pagination của Cassandra dựa trên **paging state**, không hỗ trợ `OFFSET` tùy ý giống nhiều hệ SQL.
+The two same-named methods with different parameters are shown as **design alternatives**; in real repositories, keep only the overloads actually needed and test the generated query. Cassandra pagination relies on **paging state**, without arbitrary SQL-like `OFFSET` support.
 
-**Page size không phải `LIMIT`.** Một `CassandraPageRequest.first(50)` phục vụ đọc theo trang; muốn API chỉ bao giờ trả tối đa 20 đơn mới nhất, nên biểu đạt giới hạn tổng/response trong contract và triển khai tương ứng.
+**Page size is not `LIMIT`.** `CassandraPageRequest.first(50)` serves page-by-page reading; if the API should never return more than the 20 newest orders, express that total/response cap in the contract and implementation.
 
-Paging state gắn với **cùng CQL, bind values và cấu hình tương thích**. Không lấy state của `tenant T1/customer C1/month 11` rồi tái sử dụng cho `month 10`. Nếu cần ghép nhiều partition, ứng dụng phải điều phối cursor của từng truy vấn và trộn kết quả theo chính sách thứ tự đã xác định.
+Paging state is tied to **identical CQL, bind values, and compatible configuration**. Never take state from `tenant T1/customer C1/month 11` and reuse it for `month 10`. When merging across partitions, the application must manage per-query cursors and merge results according to a defined ordering policy.
 
-## 13. Consistency và retry không giải quyết truy vấn sai khóa
+## 13. Consistency and Retries Cannot Fix a Wrong-Key Query
 
-`LOCAL_ONE`, `LOCAL_QUORUM` và các consistency levels mô tả yêu cầu phản hồi replica của một thao tác trên keyspace có replication cụ thể. Với RF=3 ở local datacenter, `LOCAL_QUORUM` thường cần hai replica phản hồi. Nhưng:
+`LOCAL_ONE`, `LOCAL_QUORUM`, and other consistency levels govern replica response rules for an operation on a keyspace with a given replication setup. With RF=3 in the local datacenter, `LOCAL_QUORUM` typically requires two replicas to respond. Yet:
 
-- Chuyển từ `LOCAL_ONE` sang `LOCAL_QUORUM` **không** làm `WHERE status=?` trở thành đường đọc hợp lệ.
-- Tăng timeout/retry **không** giảm số partition phải đọc nếu model sai.
-- Với dữ liệu được denormalize qua `orders_by_id` và `orders_by_customer_month`, consistency của từng câu lệnh **không tạo** transaction nguyên tử giữa hai bảng.
-- Một câu derived query đúng khóa vẫn có thể chậm khi partition nóng, tombstone nhiều hoặc số hàng quá lớn.
+- Switching from `LOCAL_ONE` to `LOCAL_QUORUM` **never** makes `WHERE status=?` a valid read path.
+- Raising timeouts or retries **never** reduces how many partitions a bad model scans.
+- With data denormalized across `orders_by_id` and `orders_by_customer_month`, per-statement consistency **never creates** an atomic transaction across both tables.
+- A key-valid derived query can still be slow under hot partitions, heavy tombstones, or oversized partitions.
 
-Để vận hành đúng trong hệ phân tán, nên đo:
+To operate reliably in a distributed system, measure:
 
-| Chỉ số | Hỏi điều gì? |
+| Metric | What Question Does It Answer? |
 |---|---|
-| p50/p95/p99 latency | Truy vấn có đáp ứng SLO dưới tải thực không? |
-| Timeout và retry | Có lỗi hạ tầng, truy vấn quá lớn hay bão retry không? |
-| Partition size/hot key | Một customer/month có nhiều đơn bất thường không? |
-| Tombstones | Có nhiều xóa/TTL hoặc chuyển trạng thái trong projection không? |
-| Số trang và byte đọc | Một request có tiêu thụ quá nhiều dữ liệu không? |
-| CQL và số partition liên quan | Mọi query có đúng đường khóa không? |
-| Projection lag | Hai access tables có nhất quán theo yêu cầu nghiệp vụ không? |
+| p50/p95/p99 latency | Does the query meet SLOs under real load? |
+| Timeouts and retries | Infrastructure errors, oversized queries, or retry storms? |
+| Partition size / hot keys | Does one customer/month accumulate abnormal order counts? |
+| Tombstones | Heavy deletes/TTLs or status moves inside projections? |
+| Pages and bytes read | Does one request consume excessive data? |
+| CQL and touched partitions | Do all queries follow valid key paths? |
+| Projection lag | Are both access tables fresh enough for business needs? |
 
-Không có một ngưỡng page size hoặc partition size tuyệt đối cho mọi ứng dụng. Benchmark cần dùng dữ liệu có phân phối đại diện, concurrency và replication tương đương môi trường vận hành.
+There is no universal page-size or partition-size threshold for every application. Benchmarks must use representative data distributions, concurrency, and replication matching production.
 
-## 14. Quy trình xử lý khi một derived query bị từ chối
+## 14. Workflow When a Derived Query Is Rejected
 
-Ví dụ một developer thêm `findByStatus("PAID")` và nhận lỗi. Thực hiện theo trình tự:
+Suppose a developer adds `findByStatus("PAID")` and hits an error. Follow this sequence:
 
-1. **Ghi lại yêu cầu nghiệp vụ:** tìm theo trạng thái trên toàn hệ thống hay chỉ theo tenant/customer/month? Kết quả có sắp theo thời gian không, cần mấy hàng/trang?
-2. **Kiểm tra entity và property path:** `status` có tồn tại không? Nếu method dùng nested key, tên `key.tenantId` đã được parser hiểu đúng chưa?
-3. **Đọc schema vật lý:** xác nhận partition/clustering columns và index; đừng suy từ annotation đơn độc.
-4. **Quan sát CQL thực tế trong test:** bảng nào, cột `WHERE` nào, thứ tự bind và `ORDER BY` gì?
-5. **Đối chiếu quy tắc Cassandra:** có đầy đủ partition key, clustering đúng thứ tự, cột thường được index phù hợp không?
-6. **Chọn hướng sửa:** hoàn thiện tham số khóa, viết `@Query`/template rõ ràng, hoặc thiết kế access table mới. Không chuyển lỗi schema thành `ALLOW FILTERING` không kiểm soát.
-7. **Test kết quả và performance:** test nhiều tenant, nhiều partition, time bucket, paging và dữ liệu biên; đo latency/tải.
-8. **Giám sát sau triển khai:** log truy vấn chọn lọc, bảo vệ PII, theo dõi retry/tombstone/projection và xác thực quyền.
+1. **Restate the business requirement:** search by status system-wide, or only within tenant/customer/month? Should results sort chronologically, and how many rows/pages are needed?
+2. **Check entity and property paths:** does `status` exist? If using nested keys, did the parser resolve `key.tenantId` accurately?
+3. **Inspect physical schema:** confirm partition/clustering columns and indexes; never infer from annotations alone.
+4. **Observe real CQL in tests:** which table, `WHERE` columns, bind order, and `ORDER BY`?
+5. **Check against Cassandra rules:** full partition key present, clustering in order, or regular column backed by a suitable index?
+6. **Choose a fix:** supply full key arguments, write clear `@Query`/template logic, or design a new access table. Never convert schema errors into uncontrolled `ALLOW FILTERING`.
+7. **Test correctness and performance:** test multiple tenants, multiple partitions, time buckets, paging, and boundary data; measure latency and load.
+8. **Monitor post-deploy:** log selectively, protect PII, and track retries, tombstones, projections, and authorization.
 
 ~~~text
 findByStatus("PAID")
     |
-    +-- Property không tồn tại?
-    |      → Sửa tên method / entity mapping.
+    +-- Property missing?
+    |      → Fix method name / entity mapping.
     |
-    +-- Property tồn tại, nhưng CQL sai đường khóa?
-    |      → Bổ sung đầy đủ partition key
-    |         hoặc thiết kế bảng orders_by_customer_status_month.
+    +-- Property exists, yet CQL violates key path?
+    |      → Supply full partition key
+    |         or design orders_by_customer_status_month.
     |
-    +-- Có index phù hợp và CQL chạy được?
-    |      → Benchmark, kiểm tra độ chọn lọc và tính nhất quán.
+    +-- Suitable index exists and CQL executes?
+    |      → Benchmark; verify selectivity and consistency.
     |
-    +-- Query đúng nhưng timeout?
-           → Kiểm tra partition size, hot key, tombstone,
-              paging, concurrency và availability.
+    +-- Query is valid yet times out?
+           → Check partition size, hot keys, tombstones,
+              paging, concurrency, and availability.
 ~~~
 
-## 15. Bài tập thực hành
+## 15. Hands-On Exercises
 
-Hệ thống quản lý kiện hàng có schema:
+A package-tracking system has the schema:
 
 ~~~sql
 CREATE TABLE scans_by_package_day (
@@ -918,7 +918,7 @@ CREATE TABLE scans_by_package_day (
 ) WITH CLUSTERING ORDER BY (scanned_at DESC, scan_id ASC);
 ~~~
 
-Yêu cầu API:
+API requirements:
 
 ~~~text
 GET /packages/{packageId}/scans?day=2026-11-25&limit=50
@@ -926,19 +926,19 @@ GET /hubs/{hubId}/scans?day=2026-11-25&limit=50
 GET /scans/{scanId}
 ~~~
 
-**Bài tập A — phân loại ba truy vấn**
+**Exercise A — Classify the three queries**
 
-| API | Có thể phục vụ trực tiếp từ `scans_by_package_day`? | Hướng giải |
+| API | Directly Servable from `scans_by_package_day`? | Solution Direction |
 |---|---|---|
-| Lịch sử một package trong ngày | **Có** | `WHERE package_id=? AND scan_day=?` |
-| Lịch sử của một hub trong ngày | **Không theo primary-key path** | Bảng `scans_by_hub_day` hoặc index được benchmark |
-| Tra chỉ bằng scanId | **Không** | Bảng `scans_by_id` hoặc locator theo ID |
+| Daily scan history of one package | **Yes** | `WHERE package_id=? AND scan_day=?` |
+| Daily scan history of one hub | **No via primary-key path** | `scans_by_hub_day` table or benchmarked index |
+| Lookup by scanId alone | **No** | `scans_by_id` table or ID locator |
 
-**Bài tập B — viết repository**
+**Exercise B — Write the repository**
 
-Tạo `@PrimaryKeyClass` gồm `package_id`, `scan_day` là partition, `scanned_at`, `scan_id` là clustering. Entity `PackageScan` có field `key`; khai báo derived finder theo đường `key.packageId` và `key.scanDay`. Dự đoán CQL, sau đó **kiểm tra CQL thực tế** trong integration test.
+Create a `@PrimaryKeyClass` with `package_id` and `scan_day` partitioned, and `scanned_at` and `scan_id` clustered. Entity `PackageScan` has field `key`; declare a derived finder traversing `key.packageId` and `key.scanDay`. Predict the CQL, then **verify the actual CQL** in an integration test.
 
-Một truy vấn tường minh để đối chiếu:
+An explicit query for cross-checking:
 
 ~~~sql
 SELECT scanned_at, scan_id, hub_id, result
@@ -947,51 +947,51 @@ WHERE package_id = ? AND scan_day = ?
 LIMIT 50;
 ~~~
 
-**Bài tập C — cố ý tạo lỗi an toàn**
+**Exercise C — Safely trigger the error**
 
-Trên **test cluster không có index theo hub_id**, chạy:
+On a **test cluster with no index on `hub_id`**, execute:
 
 ~~~sql
 SELECT * FROM scans_by_package_day
 WHERE hub_id = ?;
 ~~~
 
-Ghi lại lỗi server, xác định vì sao `hub_id` không thuộc partition key. Không thêm `ALLOW FILTERING` như lời giải; hãy đề xuất schema của `scans_by_hub_day` với `(hub_id, scan_day)` làm partition key, đồng thời cân nhắc hub có thể trở thành hot partition. Nếu cần tra theo `scan_id`, thiết kế bảng `scans_by_id` và thảo luận cách giữ dữ liệu đồng bộ.
+Record the server error and explain why `hub_id` is not part of the partition key. Do not add `ALLOW FILTERING` as the solution; propose the schema for `scans_by_hub_day` with `(hub_id, scan_day)` as partition key while considering that a busy hub can become a hot partition. If lookup by `scan_id` is required, design `scans_by_id` and discuss keeping data synchronized.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao một derived repository method có tên đúng vẫn có thể bị Cassandra từ chối?
-2. Sai property Java và thiếu partition key khác nhau ở bước phát hiện lỗi nào?
-3. Với `PRIMARY KEY ((tenant_id, customer_id, month_bucket), created_at, order_id)`, `WHERE customer_id=?` có đủ đường truy vấn không?
-4. `@Query` có thể biến một câu lọc trên cột thường thành truy vấn hiệu quả mà không đổi schema không?
-5. Dùng `CassandraTemplate` có tránh được quy tắc `WHERE` của CQL không?
-6. Vì sao cần so sánh derived query với CQL có bind parameters trên **nhiều partition** thay vì chỉ một hàng?
-7. Có nên bật request logging chứa tham số nhạy cảm trên production để debug không?
-8. `CassandraPageRequest.first(50)` có ý nghĩa như `LIMIT 50` tổng số hàng không?
-9. Tăng consistency hoặc timeout có sửa được lỗi CQL thiếu partition key không?
-10. Khi chuyển từ truy vấn theo ID sang truy vấn theo status, vì sao có thể cần bảng truy cập khác?
+1. Why can a properly named derived repository method still be rejected by Cassandra?
+2. At which detection stage do a wrong Java property and a missing partition key differ?
+3. With `PRIMARY KEY ((tenant_id, customer_id, month_bucket), created_at, order_id)`, is `WHERE customer_id=?` a complete query path?
+4. Can `@Query` turn a filter on a regular column into an efficient query without changing the schema?
+5. Does using `CassandraTemplate` bypass CQL `WHERE` restrictions?
+6. Why should you compare a derived query against parameterized CQL across **multiple partitions** instead of just a single row?
+7. Should request logging containing sensitive bind values be enabled in production for debugging?
+8. Does `CassandraPageRequest.first(50)` mean the same as `LIMIT 50` total rows?
+9. Can raising consistency or timeouts fix a CQL query missing a partition key?
+10. When shifting from lookup by ID to lookup by status, why might you need another access table?
 
-**Đáp án gợi ý:** (1) parser Java không kiểm chứng đầy đủ đường truy cập; (2) property path sai có thể lỗi khi tạo query, CQL sai khóa có thể bị từ chối khi thực thi; (3) không; (4) không; (5) không; (6) phát hiện dữ liệu bị lẫn tenant/month và thứ tự sai; (7) không; (8) không; (9) không; (10) status là chiều truy vấn khác, cần index hoặc partitioning phù hợp.
+**Suggested answers:** (1) Java parser does not fully validate access paths; (2) wrong property paths can fail at query creation, wrong-key CQL can be rejected at execution time; (3) no; (4) no; (5) no; (6) catches cross-tenant/cross-month leaks and wrong ordering; (7) no; (8) no; (9) no; (10) status is a different access dimension requiring an index or aligned partitioning.
 
-## 16. Checklist kiểm chứng trước khi release
+## 16. Pre-Release Verification Checklist
 
-- [ ] Đã xác định query contract và access pattern trước khi viết `findBy...`.
-- [ ] Entity có metadata `@Table`, `@Column`, primary key đúng với schema vật lý.
-- [ ] Nested property path trong tên method được kiểm chứng trên phiên bản Spring Data đang dùng.
-- [ ] Đã đối chiếu toàn bộ partition key, thứ tự clustering và các điều kiện lọc/sort.
-- [ ] Đã quan sát **CQL thật** từ Java Driver trong môi trường test/staging.
-- [ ] Dữ liệu bind có kiểu và thứ tự khớp câu CQL; không ghép trực tiếp dữ liệu người dùng.
-- [ ] Đã phân biệt lỗi parser/property, mapping, CQL server, schema, quyền và timeout.
-- [ ] Không thêm `ALLOW FILTERING` tùy tiện để bỏ qua schema sai đường đọc.
-- [ ] Khi dùng `@Query` hoặc `CassandraTemplate`, query vẫn tuân thủ primary key.
-- [ ] Có integration test với nhiều tenant, customer, month, clustering order và trường hợp rỗng.
-- [ ] Dùng `Slice`/paging state cho truy vấn nhiều hàng; không tải toàn bộ rồi chia trang.
-- [ ] Đã kiểm tra consistency, retry, hot partition, tombstone và projection lag.
-- [ ] Request logs không để lộ secrets/PII; chỉ bật chẩn đoán có kiểm soát.
-- [ ] Schema migration/backfill được quản lý riêng; đổi method hoặc annotation không tự di chuyển dữ liệu.
-- [ ] Có benchmark p95/p99 và kiểm tra hiệu năng với dữ liệu đại diện.
+- [ ] Defined the query contract and access patterns before writing `findBy...`.
+- [ ] Entity `@Table`, `@Column`, and primary key metadata match the physical schema.
+- [ ] Nested property paths in method names verified on your active Spring Data version.
+- [ ] Verified full partition keys, clustering order, and filter/sort conditions.
+- [ ] Observed **actual CQL** from Java Driver in a test/staging environment.
+- [ ] Bound values match CQL types and order; never concatenate user input directly.
+- [ ] Distinguished parser/property, mapping, server CQL, schema, authorization, and timeout errors.
+- [ ] No arbitrary `ALLOW FILTERING` added to bypass a mismatched schema.
+- [ ] When using `@Query` or `CassandraTemplate`, queries still obey the primary key.
+- [ ] Integration tests cover multiple tenants, customers, months, clustering order, and empty cases.
+- [ ] `Slice`/paging state used for multi-row queries instead of loading everything and slicing.
+- [ ] Evaluated consistency, retries, hot partitions, tombstones, and projection lag.
+- [ ] Request logs expose no secrets/PII; diagnostics enabled only under control.
+- [ ] Schema migrations/backfills managed separately; changing methods or annotations never migrates data automatically.
+- [ ] Benchmarked p95/p99 and performance with representative data.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Cassandra — Repository Query Methods](https://docs.spring.io/spring-data/cassandra/reference/cassandra/repositories/query-methods.html).
 - [Spring Data Cassandra — Defining Query Methods](https://docs.spring.io/spring-data/cassandra/reference/repositories/query-methods-details.html).

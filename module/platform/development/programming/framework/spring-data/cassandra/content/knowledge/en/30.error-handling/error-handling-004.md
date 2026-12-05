@@ -1,51 +1,51 @@
-# Lỗi xác thực, phân quyền, DNS và TLS trong Spring Data Cassandra
+# Authentication, Authorization, DNS, and TLS Errors in Spring Data Cassandra
 
-Trong ứng dụng sử dụng **Spring Data Cassandra**, một thao tác đơn giản như `repository.findById(id)` hoặc `CassandraTemplate.selectOne(...)` có thể thất bại trước khi câu CQL thực sự được chạy. Nguyên nhân có thể nằm ở tên miền của node Cassandra, kết nối mạng, bắt tay TLS, thông tin đăng nhập hoặc quyền của role đối với bảng. Chẩn đoán đúng tầng giúp tránh sửa nhầm cấu hình, tránh retry vô ích và tránh làm lộ bí mật truy cập.
+In an application using **Spring Data Cassandra**, a simple operation like `repository.findById(id)` or `CassandraTemplate.selectOne(...)` can fail before the CQL statement actually executes. The root cause may lie in a Cassandra node's hostname, network connectivity, TLS handshake, login credentials, or the role's permissions on the table. Diagnosing the right layer avoids editing the wrong configuration, prevents futile retries, and avoids exposing access secrets.
 
-Bài này tập trung vào bốn nhóm lỗi **xác thực (authentication)**, **phân quyền (authorization)**, **DNS** và **TLS** khi Spring Data Cassandra làm việc với Apache Cassandra qua Java Driver và giao thức CQL. Ngoài việc sửa lỗi, ta cần hiểu vì sao cấu hình của một cụm phân tán khiến hiện tượng khác với cơ sở dữ liệu chạy trên một máy.
+This lesson focuses on four error categories—**authentication**, **authorization**, **DNS**, and **TLS**—when Spring Data Cassandra communicates with Apache Cassandra via the Java Driver and the CQL protocol. Beyond fixing errors, we need to understand why a distributed cluster's configuration makes symptoms differ from a single-machine database.
 
-## 1. Đường đi của một thao tác CQL
+## 1. Path of a CQL Operation
 
 ~~~mermaid
 flowchart TD
     A["Repository / CassandraTemplate"] --> B["Cassandra Java Driver"]
-    B --> C["Phân giải DNS và định tuyến tới node"]
-    C --> D["Kết nối TCP tới cổng CQL"]
-    D --> E{"Node yêu cầu TLS?"}
-    E -->|Có| F["TLS handshake: CA, SAN, thời hạn, mTLS"]
-    E -->|Không| G["CQL protocol handshake"]
+    B --> C["DNS resolution and routing to node"]
+    C --> D["TCP connection to CQL port"]
+    D --> E{"Does node require TLS?"}
+    E -->|Yes| F["TLS handshake: CA, SAN, validity period, mTLS"]
+    E -->|No| G["CQL protocol handshake"]
     F --> G
-    G --> H["Xác thực role / credentials"]
-    H --> I["Kiểm tra quyền trên tài nguyên CQL"]
-    I --> J["Thực thi câu lệnh và trả kết quả"]
+    G --> H["Authenticate role / credentials"]
+    H --> I["Check permissions on CQL resource"]
+    I --> J["Execute statement and return results"]
 ~~~
 
-Sơ đồ thể hiện **thứ tự chẩn đoán**, không phải cam kết mọi lỗi đều xuất hiện đúng một lần theo chuỗi. Driver có thể mở nhiều kết nối, khám phá topology và chuyển request giữa các node. Vì vậy một contact point kết nối thành công vẫn chưa chứng minh các node được driver khám phá đều có DNS, đường mạng hoặc chứng chỉ hợp lệ.
+The diagram illustrates the **diagnostic order**, not a guarantee that every error occurs once in strict sequence. The Driver may open multiple connections, discover topology, and route requests across nodes. Thus, a single contact point connecting successfully does not prove all nodes discovered by the driver have valid DNS, network paths, or certificates.
 
-Phân biệt hai thuật ngữ thường bị nhầm:
+Distinguish two commonly confused terms:
 
-- **Authentication – xác thực:** Cassandra có nhận diện và chấp nhận role đăng nhập hay không? Kiểm tra credentials, tình trạng role có quyền `LOGIN` và cơ chế xác thực của cluster.
-- **Authorization – phân quyền:** Role đã đăng nhập có quyền thực hiện thao tác `SELECT`, `MODIFY`, `CREATE`… trên tài nguyên đang truy cập hay không?
+- **Authentication:** Does Cassandra recognize and accept the login role? Check credentials, whether the role has `LOGIN` privilege, and the cluster's authenticator mechanism.
+- **Authorization:** Does the logged-in role have permission to execute `SELECT`, `MODIFY`, `CREATE`, etc. on the target resource?
 
-Không nên suy ra lỗi đăng nhập chỉ từ việc API phía ngoài trả HTTP 401, hoặc suy ra thiếu quyền CQL chỉ từ việc API trả HTTP 403. Đây là hai lớp bảo mật độc lập: người dùng HTTP của ứng dụng và role Cassandra mà ứng dụng sử dụng.
+Do not infer a Cassandra login failure merely because an external API returns HTTP 401, or infer missing CQL permissions merely because an API returns HTTP 403. These are two independent security layers: the application's HTTP users and the Cassandra role used by the application.
 
-## 2. Bảng nhận diện lỗi theo tầng
+## 2. Layer-by-Layer Error Identification Table
 
-| Tầng | Dấu hiệu thường gặp | Kiểm tra ưu tiên | Hướng xử lý |
+| Layer | Common Symptoms | Check First | Handling Approach |
 | --- | --- | --- | --- |
-| DNS | `UnknownHostException`; tên contact point không phân giải được; node được khám phá có tên/địa chỉ không dùng được | DNS từ **chính runtime** của ứng dụng; hostname của contact point và các node đã khám phá | Sửa bản ghi DNS, search domain, cấu hình service discovery hoặc địa chỉ node quảng bá |
-| TCP / mạng | Connection refused, connect timeout, không tới được cổng CQL | Firewall, route, cổng CQL thực tế, network policy | Mở đúng luồng kết nối; sửa địa chỉ hoặc cổng |
-| TLS | `SSLHandshakeException`, `PKIX path building failed`, hostname mismatch, lỗi client certificate | Chứng chỉ server, chuỗi CA, SAN, truststore, mTLS, cổng TLS | Cập nhật truststore/chứng chỉ và cấu hình TLS tương ứng |
-| Xác thực | Authentication failed, invalid credentials, role không được phép đăng nhập | Role, cơ chế authenticator, username/password hiện hành, thời điểm rotation | Sửa secret hoặc role với quyền `LOGIN`; đồng bộ cấu hình client/server |
-| Phân quyền | Unauthorized / missing permission khi `SELECT`, `INSERT`, `UPDATE`… | CQL thực tế, keyspace/table và quyền của role ứng dụng | Cấp quyền tối thiểu cần thiết cho đúng tài nguyên |
+| DNS | `UnknownHostException`; contact point hostname fails to resolve; discovered node has unusable name/address | DNS from the application's **actual runtime**; hostnames of contact points and discovered nodes | Fix DNS records, search domains, service discovery config, or node broadcast addresses |
+| TCP / network | Connection refused, connect timeout, cannot reach CQL port | Firewalls, routes, actual CQL port, network policies | Open the proper network path; fix address or port |
+| TLS | `SSLHandshakeException`, `PKIX path building failed`, hostname mismatch, client certificate error | Server certificates, CA chain, SAN, truststore, mTLS, TLS port | Update truststore/certificates and corresponding TLS settings |
+| Authentication | Authentication failed, invalid credentials, role not permitted to log in | Role, authenticator mechanism, active username/password, rotation timing | Fix secret or role with `LOGIN` privilege; synchronize client/server config |
+| Authorization | Unauthorized / missing permission on `SELECT`, `INSERT`, `UPDATE`, ... | Actual CQL, keyspace/table, and application role permissions | Grant least-privilege permissions required on the exact resources |
 
-**Lưu ý:** `AllNodesFailedException` của Cassandra Java Driver là lỗi *tổng hợp*. Nó không tự nói rằng tất cả node đã bị tắt. Các nguyên nhân bên dưới có thể khác nhau ở từng node, ví dụ một node lỗi TLS, một node bị timeout, một node không phân giải được DNS. Phải đọc **các lỗi theo từng node và chuỗi nguyên nhân** trước khi kết luận.
+**Note:** Cassandra Java Driver's `AllNodesFailedException` is a *composite* error. It does not by itself mean all nodes are down. Underlying causes can differ per node—for instance, one node fails TLS, one times out, and another fails DNS resolution. Always inspect **per-node errors and the cause chain** before drawing conclusions.
 
-## 3. Lỗi xác thực: kết nối được nhưng không đăng nhập được
+## 3. Authentication Errors: Connected, Unable to Log In
 
-Trong cluster bật `PasswordAuthenticator`, ứng dụng phải cung cấp thông tin đăng nhập hợp lệ cho Cassandra. Nếu cluster dùng phương thức xác thực khác, cần cấu hình nhà cung cấp xác thực (auth provider) tương thích trên Java Driver; ví dụ username/password chỉ áp dụng khi cơ chế phía server hỗ trợ.
+In a cluster with `PasswordAuthenticator` enabled, the application must provide valid credentials to Cassandra. If the cluster uses another authentication scheme, configure a compatible auth provider on the Java Driver; for example, username/password only applies when supported by the server-side authenticator.
 
-Một cấu hình Spring Boot 3.x điển hình:
+A typical Spring Boot 3.x configuration:
 
 ~~~yaml
 spring:
@@ -59,68 +59,68 @@ spring:
     password: ${CASSANDRA_PASSWORD}
 ~~~
 
-Các giá trị trên chỉ để minh họa: thay `dc1`, hostname, cổng và keyspace theo cluster đang dùng. Bí mật được cấp từ biến môi trường hoặc secret manager, không hard-code vào repository hay ghi lại trong log. Tên property có thể khác nếu dự án đang dùng nhánh Spring Boot cũ; ví dụ Spring Boot 2.x có cách đặt prefix Cassandra khác.
+The values above are illustrative only: replace `dc1`, hostnames, port, and keyspace for your cluster. Secrets should be injected via environment variables or a secret manager, never hard-coded in repositories or written to logs. Property names may differ if the project uses an older Spring Boot line; for example, Spring Boot 2.x uses different Cassandra property prefixes.
 
-Trình tự kiểm tra khi lỗi đăng nhập:
+Checklist when login fails:
 
-1. **Xác nhận có kết nối TCP/TLS trước đó:** nếu lỗi sớm hơn ở DNS hoặc TLS, thay mật khẩu sẽ không sửa được.
-2. **Xác nhận đúng cluster:** hostname có thể trỏ sang môi trường staging/production khác với nơi role được tạo.
-3. **Kiểm tra role và credentials:** username chính xác, mật khẩu chưa bị đổi hoặc hết hiệu lực qua secret rotation, role còn được phép `LOGIN`.
-4. **Kiểm tra cơ chế xác thực:** server có bật authenticator phù hợp? Ứng dụng đang sử dụng auth provider nào?
-5. **Kiểm tra các kết nối đang tồn tại:** thông tin xác thực thường được dùng khi tạo kết nối; sau rotation có thể cần để các session/kết nối tái tạo theo cách vận hành đã thiết kế.
+1. **Confirm prior TCP/TLS connectivity:** if it failed earlier at DNS or TLS, changing the password will not fix it.
+2. **Confirm the right cluster:** the hostname may point to a staging/production environment different from where the role was created.
+3. **Check role and credentials:** exact username, password has not changed or expired during secret rotation, and the role still has `LOGIN` enabled.
+4. **Check authentication mechanism:** has the server enabled the right authenticator? Which auth provider is the application using?
+5. **Check existing connections:** credentials are typically used when establishing connections; after rotation, sessions/connections may need to be recreated according to your operational design.
 
-Ví dụ CQL do người quản trị có quyền thích hợp thực hiện:
+Example CQL executed by an administrator with appropriate privileges:
 
 ~~~sql
 CREATE ROLE catalog_reader
-WITH PASSWORD = '<secret-duoc-cap-an-toan>'
+WITH PASSWORD = '<securely-provisioned-secret>'
 AND LOGIN = true
 AND SUPERUSER = false;
 ~~~
 
-Dấu `<secret-duoc-cap-an-toan>` là ký hiệu mô tả, **không phải mật khẩu được sử dụng thật**. Trong môi trường thực, tránh nhập plaintext secret vào script chia sẻ, command history hay pipeline log. Tạo role mới cũng chưa đủ: role cần quyền truy cập tài nguyên như phần tiếp theo.
+The `<securely-provisioned-secret>` placeholder is descriptive, **not an actual password to use**. In real environments, avoid entering plaintext secrets into shared scripts, command history, or pipeline logs. Creating a new role is not enough either: the role needs permissions on resources as covered next.
 
-**Không retry liên tục** với cùng một username/password đã bị Cassandra từ chối. Retry không tạo ra quyền mới, có thể tăng tải và che khuất lỗi cấu hình gốc. Trả cảnh báo nội bộ hoặc đánh dấu dependency chưa sẵn sàng để người vận hành xử lý.
+**Do not retry continuously** with the same username/password already rejected by Cassandra. Retrying does not grant new access, can increase load, and masks the underlying configuration error. Emit an internal alert or mark the dependency unready for operators to address.
 
-## 4. Lỗi phân quyền: đã đăng nhập nhưng CQL bị từ chối
+## 4. Authorization Errors: Logged In, CQL Rejected
 
-Cassandra phân quyền cho **role Cassandra**, không tự kế thừa các vai trò `USER`, `ADMIN` hoặc JWT scope trong Spring Security. Một service có thể xác thực thành công khi khởi động, đọc metadata được, nhưng vẫn bị từ chối khi `findById` trên một bảng cụ thể.
+Cassandra grants permissions to **Cassandra roles**, and does not automatically inherit `USER`, `ADMIN`, or JWT scopes from Spring Security. A service may authenticate cleanly at startup and read metadata, yet still be denied when running `findById` on a specific table.
 
-Giả sử ứng dụng chỉ đọc bảng `catalog.products`:
+Suppose the application only reads the `catalog.products` table:
 
 ~~~sql
 GRANT SELECT ON TABLE catalog.products TO catalog_reader;
 LIST ALL PERMISSIONS OF catalog_reader;
 ~~~
 
-Nếu service còn ghi dữ liệu, chỉ cấp thêm quyền phù hợp với thao tác:
+If the service also writes data, grant only the permissions matching its operations:
 
 ~~~sql
 GRANT MODIFY ON TABLE catalog.products TO catalog_writer;
 ~~~
 
-Trong Cassandra, quyền `MODIFY` áp dụng cho các thao tác thay đổi dữ liệu như `INSERT`, `UPDATE` và `DELETE`; quyền `SELECT` dành cho đọc. Quyền được gán cho keyspace có phạm vi rộng hơn quyền gán cho một bảng. Nếu dùng role inheritance, cần kiểm tra cả quyền kế thừa, không chỉ quyền được cấp trực tiếp.
+In Cassandra, `MODIFY` covers data-mutating operations such as `INSERT`, `UPDATE`, and `DELETE`; `SELECT` covers reads. Permissions granted on a keyspace have broader scope than those granted on a single table. If using role inheritance, inspect inherited permissions as well, not just directly granted ones.
 
-Khi chẩn đoán, phải đối chiếu **CQL mà driver thực sự gửi** với **tài nguyên thực tế**:
+When diagnosing, compare the **actual CQL sent by the driver** against the **actual resource**:
 
-| Thao tác Spring Data | CQL điển hình | Quyền Cassandra cần xem |
+| Spring Data Operation | Typical CQL | Cassandra Permission to Check |
 | --- | --- | --- |
-| `repository.findById(id)` | `SELECT ... FROM catalog.products WHERE ...` | `SELECT` trên bảng |
-| `repository.save(entity)` | `INSERT` hoặc `UPDATE` tùy mapping/luồng ghi | `MODIFY` trên bảng |
-| `repository.deleteById(id)` | `DELETE FROM catalog.products ...` | `MODIFY` trên bảng |
-| Khởi tạo schema nếu bật tính năng tạo bảng | `CREATE TABLE ...` | Quyền DDL tương ứng trên keyspace |
-| Ứng dụng dùng custom CQL qua `CassandraTemplate` | Phụ thuộc câu CQL cụ thể | Kiểm tra chính thao tác được gọi |
+| `repository.findById(id)` | `SELECT ... FROM catalog.products WHERE ...` | `SELECT` on the table |
+| `repository.save(entity)` | `INSERT` or `UPDATE` depending on mapping/write path | `MODIFY` on the table |
+| `repository.deleteById(id)` | `DELETE FROM catalog.products ...` | `MODIFY` on the table |
+| Schema initialization if table creation is enabled | `CREATE TABLE ...` | Appropriate DDL permission on the keyspace |
+| Application uses custom CQL via `CassandraTemplate` | Depends on the specific CQL statement | Inspect the exact operation invoked |
 
-Đừng nhầm lỗi thiếu quyền với lỗi bảng không tồn tại, keyspace sai, hoặc câu CQL không hợp lệ. Những lỗi này có nguyên nhân và cách sửa khác nhau. Với một service production, nên quản trị schema và role qua luồng migration/provisioning có kiểm soát; không cấp `SUPERUSER` để làm cho một truy vấn hoạt động.
+Do not confuse missing-permission errors with non-existent tables, wrong keyspaces, or invalid CQL queries. Those errors have different causes and fixes. For a production service, manage schemas and roles through controlled migration/provisioning workflows; never grant `SUPERUSER` just to make a query work.
 
-## 5. Lỗi DNS: contact point và địa chỉ node được khám phá
+## 5. DNS Errors: Contact Points and Discovered Node Addresses
 
-Driver Cassandra sử dụng **contact points** để khởi tạo kết nối, rồi lấy thông tin topology và có thể kết nối đến các node khác. Do đó có hai nhóm vấn đề:
+The Cassandra Driver uses **contact points** to bootstrap connections, then fetches topology information and may connect to other nodes. Hence there are two problem categories:
 
-- **Contact point không phân giải được:** ví dụ hostname sai, search domain không đúng, private DNS không khả dụng trong container, hoặc cấu hình Kubernetes Service bị đổi.
-- **Contact point phân giải được nhưng các node được khám phá không truy cập được:** địa chỉ node quảng bá cho client không có route phù hợp, hostname chỉ dùng được bên trong mạng khác, bản ghi DNS của từng node thiếu hoặc stale. Khi đó ứng dụng có thể kết nối ban đầu rồi lỗi khi thực hiện request.
+- **Unresolvable contact point:** e.g., misspelled hostname, wrong search domain, private DNS unavailable inside containers, or changed Kubernetes Service configuration.
+- **Contact point resolves, but discovered nodes are unreachable:** node addresses broadcast to clients lack a route, hostnames only work inside another network, or per-node DNS records are missing or stale. In this case, the application may connect initially and then fail when executing requests.
 
-Trên máy chạy ứng dụng, có thể kiểm tra bằng:
+From the host running the application, you can test using:
 
 ~~~bash
 nslookup cassandra-1.internal.example
@@ -128,43 +128,43 @@ getent hosts cassandra-1.internal.example
 nc -vz cassandra-1.internal.example 9042
 ~~~
 
-`getent` và `nc` không có trên mọi hệ điều hành hoặc container image; trong PowerShell có thể dùng:
+`getent` and `nc` are not present on every OS or container image; in PowerShell you can use:
 
 ~~~powershell
 Resolve-DnsName cassandra-1.internal.example
 Test-NetConnection cassandra-1.internal.example -Port 9042
 ~~~
 
-**Giới hạn của kiểm tra:** DNS thành công chỉ chứng minh phân giải tên tại nơi thực thi; TCP thành công chỉ chứng minh cổng có thể nhận kết nối. Cả hai không chứng minh TLS, đăng nhập hoặc quyền CQL. Chạy cùng phép thử từ **pod/container/VM của ứng dụng** vì DNS, proxy và route ở máy phát triển có thể khác.
+**Limits of these checks:** DNS success only proves name resolution where executed; TCP success only proves the port accepts connections. Neither proves TLS, authentication, or CQL authorization. Run the same checks from the **application's pod/container/VM** because DNS, proxies, and routes on a developer laptop may differ.
 
-Các điểm cần đối chiếu thêm trong cluster nhiều node:
+Additional items to verify in a multi-node cluster:
 
-1. Danh sách contact point và local datacenter được khai báo đúng với cluster.
-2. Mỗi địa chỉ node mà driver khám phá có thể phân giải và kết nối từ runtime ứng dụng.
-3. Thiết lập node quảng bá cho client (ví dụ `broadcast_rpc_address` trong những triển khai Cassandra sử dụng cơ chế này) phản ánh địa chỉ thật mà client có thể truy cập.
-4. Địa chỉ private/public, DNS theo vùng và network policy không làm một phần node bị cô lập.
+1. Contact point list and local datacenter match the cluster.
+2. Every node address discovered by the driver is resolvable and reachable from the application runtime.
+3. Client-facing broadcast settings (such as `broadcast_rpc_address` in Cassandra deployments using it) reflect addresses clients can actually reach.
+4. Private/public addresses, zoned DNS, and network policies do not isolate a subset of nodes.
 
-Nếu tên miền hoạt động lúc được lúc mất, thu thập thời điểm, resolver được sử dụng, câu trả lời DNS và node bị ảnh hưởng. Chỉ thay contact point có thể che triệu chứng mà không giải quyết địa chỉ quảng bá của các node còn lại.
+If name resolution works intermittently, capture timestamps, the resolver used, DNS responses, and affected nodes. Changing only contact points may hide the symptom without fixing the broadcast addresses of remaining nodes.
 
-## 6. Lỗi TLS: tin cậy chứng chỉ và xác minh danh tính node
+## 6. TLS Errors: Trusting Certificates and Verifying Node Identity
 
-TLS bảo vệ kênh kết nối giữa ứng dụng và endpoint CQL. Bắt tay TLS xảy ra **trước** bước xác thực Cassandra trong một kết nối dùng TLS. Cần phân biệt ba kiểm tra:
+TLS secures the channel between the application and the CQL endpoint. The TLS handshake happens **before** Cassandra authentication on a TLS-enabled connection. Distinguish three checks:
 
-1. **Tính tin cậy:** truststore của client tin CA ký chứng chỉ server và chuỗi chứng chỉ đầy đủ.
-2. **Danh tính endpoint:** hostname mà client kết nối phải khớp tên hợp lệ trong SAN của chứng chỉ (theo cấu hình xác minh hostname của client).
-3. **mTLS nếu cluster yêu cầu:** ngoài chứng chỉ server, client phải cung cấp chứng chỉ và private key hợp lệ.
+1. **Trust:** the client's truststore trusts the CA signing the server certificate and the complete certificate chain.
+2. **Endpoint identity:** the hostname the client connects to matches a valid name in the certificate's SAN (according to the client's hostname verification configuration).
+3. **mTLS if required by the cluster:** in addition to the server certificate, the client must present a valid client certificate and private key.
 
-Một số lỗi điển hình:
+Common failures:
 
-| Triệu chứng | Cách hiểu và hướng điều tra |
+| Symptom | Interpretation and Investigation |
 | --- | --- |
-| `PKIX path building failed` | CA hoặc chuỗi chứng chỉ chưa được truststore tin cậy |
-| `No subject alternative DNS name matching ...` | SAN không chứa hostname đang dùng; có thể node quảng bá IP trong khi chứng chỉ chỉ có DNS |
-| `certificate expired` / `not yet valid` | Thời hạn chứng chỉ hoặc đồng hồ hệ thống có vấn đề |
-| `bad_certificate` / `certificate_required` | Cần kiểm tra chứng chỉ client, private key và cấu hình mTLS |
-| `wrong version number` / `unrecognized_name` / kết nối bị đóng khi handshake | Có thể sai cổng TLS/plaintext, sai SNI hoặc endpoint không tương thích; cần đối chiếu cấu hình server và dấu vết handshake |
+| `PKIX path building failed` | CA or certificate chain is not trusted by the truststore |
+| `No subject alternative DNS name matching ...` | SAN lacks the hostname in use; node may broadcast an IP while the certificate only has DNS names |
+| `certificate expired` / `not yet valid` | Certificate validity window or system clock issue |
+| `bad_certificate` / `certificate_required` | Check client certificate, private key, and mTLS config |
+| `wrong version number` / `unrecognized_name` / connection closed during handshake | Possible TLS/plaintext port mismatch, wrong SNI, or incompatible endpoint; compare server config and handshake traces |
 
-Kiểm tra endpoint TLS (chạy khi đã xác nhận endpoint CQL **có bật TLS**):
+Test the TLS endpoint (run once you confirm the CQL endpoint **has TLS enabled**):
 
 ~~~bash
 openssl s_client \
@@ -174,9 +174,9 @@ openssl s_client \
   -showcerts
 ~~~
 
-Lệnh trên hiển thị chứng chỉ và thông tin xác minh; nó không phải phép thử quyền CQL. Nếu dùng địa chỉ IP để kết nối, chứng chỉ cần tương thích với cách xác minh IP/hostname đang bật. Đừng giải quyết lỗi SAN bằng cách tắt hostname verification trên production.
+This command displays certificates and verification details; it does not test CQL permissions. If connecting by IP address, the certificate must match the active IP/hostname verification mode. Never solve SAN errors by disabling hostname verification in production.
 
-Với Java Driver, TLS có thể được thiết lập qua SSL engine factory và truststore/keystore, hoặc qua `SSLContext` khi ứng dụng chủ động cấu hình `CqlSession`. Ví dụ phần cốt lõi của session builder:
+With the Java Driver, TLS can be configured via an SSL engine factory and truststore/keystore, or via an `SSLContext` when the application explicitly configures `CqlSession`. Example core session builder snippet:
 
 ~~~java
 CqlSession session = CqlSession.builder()
@@ -187,15 +187,15 @@ CqlSession session = CqlSession.builder()
     .build();
 ~~~
 
-Ở ví dụ này, `sslContext` phải được **khởi tạo trước** với trust manager tin CA của cluster và key manager nếu cần mTLS. Đây là đoạn minh họa cho cách gắn TLS vào driver; không nên tạo thêm một `CqlSession` ở mỗi request. Trong ứng dụng Spring Boot, chọn **một** cơ chế quản lý session nhất quán với auto-configuration hoặc cấu hình session tùy biến của dự án. Khi triển khai thật, phải kiểm tra cả tùy chọn xác minh danh tính endpoint của driver/SSL engine factory theo phiên bản đang dùng.
+In this example, `sslContext` must be **initialized beforehand** with a trust manager trusting the cluster CA and a key manager if mTLS is needed. This illustrates attaching TLS to the driver; do not create a new `CqlSession` per request. In a Spring Boot app, pick **one** session management mechanism consistent with auto-configuration or your project's custom session config. In real deployments, verify endpoint identity verification options on the driver/SSL engine factory for your exact version.
 
-**Không khắc phục bằng cách** dùng trust manager tin mọi chứng chỉ, tắt kiểm tra hostname, chuyển sang plaintext tùy tiện hoặc copy private key vào mã nguồn. Những thay đổi này có thể khiến kết nối “hoạt động” nhưng phá vỡ mục tiêu bảo mật của TLS.
+**Never remediate by** using a trust-all trust manager, disabling hostname checks, falling back to plaintext arbitrarily, or copying private keys into source code. Those workarounds may make connections "work" while defeating TLS security.
 
-## 7. Chẩn đoán đúng tầng khi Spring ném ngoại lệ
+## 7. Diagnosing the Right Layer When Spring Throws an Exception
 
-Spring Data Cassandra và Java Driver có thể bọc nhiều ngoại lệ. Vì vậy tên ngoại lệ bắt được tại service layer không phải lúc nào cũng là nguyên nhân gốc.
+Spring Data Cassandra and the Java Driver can wrap multiple exceptions. Thus, the exception class caught at the service layer is not always the root cause.
 
-Ví dụ:
+Example:
 
 ~~~text
 org.springframework.dao.DataAccessResourceFailureException
@@ -204,133 +204,132 @@ org.springframework.dao.DataAccessResourceFailureException
     node B -> ConnectTimeoutException
 ~~~
 
-Đây chỉ là **sơ đồ minh họa** một chuỗi lỗi, không phải cam kết về lớp exception hoặc định dạng thông điệp của mọi phiên bản. Thực tế phải kiểm tra cause chain và các node errors mà driver cung cấp.
+This is an **illustrative diagram** of a failure chain, not a guarantee of exact exception classes or message formats across all versions. In practice, inspect the cause chain and per-node errors provided by the driver.
 
-Cách xử lý thực tế:
+Practical troubleshooting steps:
 
-1. Xác định **thời điểm**: tạo session, truy cập repository lần đầu, đổi node sau khi hoạt động một lúc, hay chỉ khi gọi một truy vấn cụ thể.
-2. Xác định **phạm vi**: tất cả node, một vài node, một role, một bảng, một thao tác đọc/ghi, hoặc chỉ một môi trường triển khai.
-3. Ghi nhận **lớp lỗi gần nguyên nhân nhất**: `UnknownHostException`, lỗi TLS, authentication failed hay unauthorized CQL.
-4. Thử nghiệm tối thiểu theo thứ tự DNS → TCP → TLS → đăng nhập → quyền của một truy vấn đại diện.
-5. Sau khi sửa, kiểm thử lại bằng **chính role và mạng của ứng dụng**, không chỉ bằng tài khoản admin từ laptop.
+1. Identify **timing**: session creation, first repository call, switching nodes after running for a while, or only on a specific query.
+2. Identify **scope**: all nodes, a few nodes, one role, one table, one read/write operation, or only one deployment environment.
+3. Record the **error layer closest to the root cause**: `UnknownHostException`, TLS error, authentication failed, or unauthorized CQL.
+4. Perform minimal checks in order: DNS → TCP → TLS → login → permissions for a representative query.
+5. After fixing, retest using the **application's actual role and network**, not merely an admin account from a laptop.
 
-Có thể dùng một bảng quyết định ngắn:
+A compact decision flowchart:
 
 ~~~mermaid
 flowchart TD
-    A["Thao tác Cassandra thất bại"] --> B{"Tên node phân giải được?"}
-    B -->|Không| C["Kiểm tra DNS / địa chỉ quảng bá"]
-    B -->|Có| D{"Tới được cổng CQL?"}
-    D -->|Không| E["Kiểm tra TCP / route / firewall"]
-    D -->|Có| F{"TLS handshake thành công?"}
-    F -->|Không| G["Kiểm tra CA / SAN / mTLS / cổng TLS"]
-    F -->|Có| H{"Đăng nhập thành công?"}
-    H -->|Không| I["Kiểm tra credentials / LOGIN / authenticator"]
-    H -->|Có| J{"CQL được cho phép?"}
-    J -->|Không| K["Kiểm tra quyền role trên keyspace/bảng"]
-    J -->|Có| L["Tiếp tục chẩn đoán CQL, consistency và hiệu năng"]
+    A["Cassandra operation failed"] --> B{"Node name resolves?"}
+    B -->|No| C["Check DNS / broadcast address"]
+    B -->|Yes| D{"Reachable on CQL port?"}
+    D -->|No| E["Check TCP / route / firewall"]
+    D -->|Yes| F{"TLS handshake succeeds?"}
+    F -->|No| G["Check CA / SAN / mTLS / TLS port"]
+    F -->|Yes| H{"Login succeeds?"}
+    H -->|No| I["Check credentials / LOGIN / authenticator"]
+    H -->|Yes| J{"CQL permitted?"}
+    J -->|No| K["Check role permissions on keyspace/table"]
+    J -->|Yes| L["Continue diagnosing CQL, consistency, and performance"]
 ~~~
 
-Ở cluster không bật TLS, bỏ qua nhánh handshake TLS nhưng vẫn kiểm tra cấu hình bảo mật theo chính sách triển khai.
+On clusters without TLS enabled, skip the TLS handshake branch while still verifying security settings according to deployment policy.
 
-### Ghi log đủ để điều tra mà không rò rỉ bí mật
+### Logging Enough to Investigate Without Leaking Secrets
 
-Log nên có thời gian, môi trường, cluster/datacenter, tên thao tác logic, loại lỗi, node liên quan và correlation/request ID. Nếu dùng CQL động hoặc có dữ liệu nhạy cảm, cần kiểm soát việc ghi nguyên câu query và bind values.
+Logs should include timestamp, environment, cluster/datacenter, logical operation name, error type, involved node(s), and correlation/request ID. If using dynamic CQL or sensitive data, control logging of raw queries and bind values.
 
-Không ghi:
+Never log:
 
-- Password, token, nội dung secret, private key, truststore password.
-- Nguyên chuỗi kết nối chứa thông tin xác thực.
-- Thông tin cá nhân trong bind parameters hoặc stack trace được trả trực tiếp cho người dùng cuối.
+- Passwords, tokens, secret contents, private keys, or truststore passwords.
+- Full connection strings containing credentials.
+- Personal data in bind parameters or raw stack traces returned directly to end users.
 
-Với dịch vụ HTTP gọi Cassandra, lỗi **đăng nhập của service vào Cassandra** thường là vấn đề hạ tầng/cấu hình nội bộ; không nên tự động trả HTTP 401 cho người dùng, vì 401 hàm ý người dùng HTTP cần xác thực lại. Ánh xạ trạng thái phía API theo hợp đồng API và tính chất lỗi (ví dụ 503 cho dependency tạm thời không sẵn sàng); luôn giữ thông tin chi tiết trong hệ thống quan sát nội bộ.
+For an HTTP service calling Cassandra, a failure of **the service logging into Cassandra** is usually an internal infrastructure/configuration issue; do not automatically return HTTP 401 to the user, because 401 implies the HTTP caller must re-authenticate. Map API status codes according to your API contract and failure semantics (e.g., 503 for a temporarily unavailable dependency); always preserve details in internal observability systems.
 
-## 8. Retry, readiness và khôi phục an toàn
+## 8. Retries, Readiness, and Safe Recovery
 
-Bốn nhóm lỗi này không có cùng chính sách retry:
+These four error categories do not share the same retry policy:
 
-| Nhóm lỗi | Có nên retry tự động? | Vì sao |
+| Error Category | Should Auto-Retry? | Why |
 | --- | --- | --- |
-| Credentials sai / role bị khóa đăng nhập | Không retry vô hạn | Cấu hình sai sẽ tiếp tục sai cho đến khi cập nhật |
-| Thiếu quyền CQL | Không | Retry không cấp thêm quyền |
-| DNS không phân giải được | Retry có giới hạn khi nghi lỗi tạm thời | Resolver hoặc service discovery có thể phục hồi, nhưng hostname sai cần sửa cấu hình |
-| TLS trust/SAN/mTLS sai | Không retry vô hạn | Chứng chỉ hoặc truststore cần được cập nhật |
-| TCP timeout do gián đoạn mạng | Có thể retry giới hạn, kèm backoff | Cần xét idempotency và retry policy của driver |
+| Wrong credentials / role locked from login | No unbounded retries | Misconfiguration stays broken until updated |
+| Missing CQL permissions | No | Retrying does not grant permissions |
+| Unresolvable DNS | Bounded retry when transient failure suspected | Resolver or service discovery may recover, though a wrong hostname requires a config fix |
+| Invalid TLS trust/SAN/mTLS | No unbounded retries | Certificates or truststore must be updated |
+| TCP timeout due to network disruption | Bounded retry with backoff possible | Must consider idempotency and driver retry policy |
 
-Không mặc định retry các thao tác ghi CQL ngoài chính sách có đánh giá tính idempotent; một request có thể đã tới node trước khi client nhận timeout. Tránh tạo vòng lặp retry ở cả Java Driver, Spring service và API gateway cùng lúc.
+Do not blindly retry CQL write operations outside policies that account for idempotency; a request may have already reached a node before the client timed out. Avoid stacking retry loops simultaneously in the Java Driver, Spring service, and API gateway.
 
-Về giám sát:
+For monitoring:
 
-- **Readiness:** nếu chức năng chính yêu cầu Cassandra, ứng dụng không nên nhận traffic trước khi dependency thiết yếu sẵn sàng. Readiness cần dựa trên khả năng thực hiện thao tác kiểm tra được thiết kế hợp lý, không chỉ việc DNS trả địa chỉ.
-- **Liveness:** không đánh dấu tiến trình Java “đã chết” chỉ vì Cassandra đang lỗi tạm thời; nếu không sẽ gây vòng lặp restart làm điều tra khó hơn.
-- **Metrics/log:** theo dõi tỷ lệ connection failure, TLS handshake error, authentication failure, unauthorized CQL theo node và thời điểm, cùng số request thành công/thất bại.
+- **Readiness:** if core functionality requires Cassandra, the application should not accept traffic before this essential dependency is ready. Readiness should rely on executing a well-designed check operation, not just DNS returning an IP.
+- **Liveness:** do not mark the Java process "dead" simply because Cassandra is transiently failing; otherwise restart loops will hinder investigation.
+- **Metrics/logs:** track connection failure rates, TLS handshake errors, authentication failures, and unauthorized CQL by node and time, alongside request success/failure counts.
 
-Nếu cần kiểm thử quyền truy cập, truy vấn `system.local` có thể kiểm tra kết nối và xác thực cơ bản nhưng **không chứng minh** role có quyền trên bảng nghiệp vụ. Hãy chạy thêm một truy vấn nhẹ tới đúng bảng được service sử dụng, ưu tiên truy vấn theo partition key đã biết và tránh `ALLOW FILTERING` hoặc quét bảng lớn chỉ để làm health check.
+If verifying access permissions, querying `system.local` can verify basic connectivity and authentication, **but does not prove** the role has permissions on business tables. Run a lightweight query against the actual table used by the service, preferring a known partition key and avoiding `ALLOW FILTERING` or large table scans just for a health check.
 
-Khi xoay vòng credential hoặc chứng chỉ, nên có khoảng chuyển tiếp cho các giá trị mới/cũ theo chính sách của hệ thống, triển khai từng phần và xác minh các kết nối mới trước khi thu hồi giá trị cũ. Đặc biệt trong cluster Cassandra có nhiều node, chứng chỉ và cấu hình địa chỉ phải phù hợp **trên toàn bộ những node mà driver có thể chọn**.
+When rotating credentials or certificates, provide a transition window for old/new values per system policy, roll out incrementally, and verify new connections before revoking old values. Especially in multi-node Cassandra clusters, certificates and address configurations must be consistent **across every node the driver may select**.
 
-## 9. Tình huống thực tế
+## 9. Practical Scenarios
 
-### Tình huống A — Ứng dụng bật TLS rồi đột ngột không khởi động
+### Scenario A — App Enables TLS and Suddenly Fails to Start
 
-Log có `AllNodesFailedException` và một lỗi con `PKIX path building failed`. DNS và TCP của contact point đều hoạt động.
+Logs show `AllNodesFailedException` with a child error `PKIX path building failed`. DNS and TCP to the contact point both succeed.
 
-**Phân tích:** kết nối tới server đủ xa để bắt đầu TLS, nhưng client không xây dựng được chuỗi tin cậy cho chứng chỉ server. Tập trung kiểm tra CA, intermediate certificates và truststore đã triển khai; không thay mật khẩu Cassandra để “thử”.
+**Analysis:** the connection reached the server far enough to begin TLS, but the client could not build a trust chain for the server certificate. Focus on checking the CA, intermediate certificates, and deployed truststore; do not change the Cassandra password "just to test".
 
-**Xác minh sau sửa:** kết nối TLS thành công từ runtime ứng dụng; driver tạo session được; truy vấn nghiệp vụ bằng role app hoạt động.
+**Verification after fix:** TLS connects from the application runtime; the driver builds a session; business queries succeed using the app role.
 
-### Tình huống B — Đọc được, ghi bị từ chối
+### Scenario B — Reads Work, Writes Are Denied
 
-`repository.findById(id)` trả dữ liệu, nhưng `repository.save(entity)` thất bại với thông điệp unauthorized trên `catalog.products`.
+`repository.findById(id)` returns data, while `repository.save(entity)` fails with an unauthorized message on `catalog.products`.
 
-**Phân tích:** xác thực và quyền `SELECT` đã đủ cho đọc. Kiểm tra role và quyền `MODIFY` trên bảng mà câu ghi thực sự nhắm đến. Không cấp `SUPERUSER`, không sửa cấu hình DNS/TLS.
+**Analysis:** authentication and `SELECT` permission are sufficient for reads. Check the role and `MODIFY` permission on the table the write statement actually targets. Do not grant `SUPERUSER`, and do not edit DNS/TLS settings.
 
-### Tình huống C — Khởi động được nhưng lỗi rải rác theo node
+### Scenario C — Starts Up Cleanly, Then Fails Sporadically by Node
 
-Một contact point được phân giải và kết nối thành công. Sau khi driver khám phá topology, một số request tới node có địa chỉ private không thể định tuyến từ cụm Kubernetes của ứng dụng.
+One contact point resolves and connects cleanly. Once the driver discovers topology, some requests hit a node whose private address is unroutable from the application's Kubernetes cluster.
 
-**Phân tích:** không chỉ kiểm tra contact point; kiểm tra địa chỉ CQL mà từng node quảng bá, DNS của từng node và network policy. Nếu chỉ sửa danh sách contact point, lỗi có thể tái xuất hiện khi driver chọn node khác.
+**Analysis:** do not check only the contact point; inspect the CQL address each node broadcasts, per-node DNS, and network policies. Fixing only the contact point list may allow the error to reappear whenever the driver selects another node.
 
-### Tình huống D — Di chuyển từ hostname sang IP gây lỗi TLS
+### Scenario D — Switching from Hostname to IP Triggers TLS Errors
 
-Service đổi contact point sang IP để “né DNS” rồi gặp lỗi xác minh hostname/SAN.
+A service switches contact points to IPs to "bypass DNS" and hits hostname/SAN verification errors.
 
-**Phân tích:** chứng chỉ có thể hợp lệ với hostname cũ nhưng không hợp lệ cho địa chỉ IP đang dùng. Chọn địa chỉ kết nối được định danh đúng theo chứng chỉ hoặc cấp chứng chỉ có SAN phù hợp; giữ nguyên xác minh danh tính.
+**Analysis:** the certificate may be valid for the old hostname but not for the IP address in use. Connect using an address matching the certificate or issue a certificate with an appropriate SAN; keep identity verification enabled.
 
-## 10. Bài tập tự kiểm tra
+## 10. Self-Check Exercises
 
-**Câu 1.** `AllNodesFailedException` có đủ để kết luận cluster Cassandra đã down toàn bộ chưa?
+**Question 1.** Is `AllNodesFailedException` enough to conclude the entire Cassandra cluster is down?
 
-**Đáp án:** Chưa. Phải đọc lỗi con theo node; vấn đề có thể là DNS, TCP, TLS hoặc xác thực, xảy ra trên nhiều node vì các nguyên nhân khác nhau.
+**Answer:** No. Inspect per-node child errors; the issue could be DNS, TCP, TLS, or authentication, occurring across nodes for different reasons.
 
-**Câu 2.** Service login được, nhưng `DELETE FROM catalog.products ...` bị từ chối. Nên kiểm tra gì đầu tiên?
+**Question 2.** A service logs in successfully, yet `DELETE FROM catalog.products ...` is denied. What should be checked first?
 
-**Đáp án:** Role mà service thực sự sử dụng và quyền `MODIFY` trên `catalog.products` (hoặc quyền kế thừa tương ứng). Không đổi mật khẩu khi xác thực đã thành công.
+**Answer:** The role the service actually uses and its `MODIFY` permission on `catalog.products` (or corresponding inherited permissions). Do not change the password when authentication already succeeded.
 
-**Câu 3.** `nslookup` và `nc` đều thành công. Điều đó đã chứng minh kết nối Cassandra sử dụng được chưa?
+**Question 3.** Both `nslookup` and `nc` succeed. Does that prove the Cassandra connection is usable?
 
-**Đáp án:** Chưa. Cần xác minh TLS, cơ chế xác thực, quyền CQL và cả khả năng kết nối những node được driver khám phá.
+**Answer:** No. You still need to verify TLS, authentication mechanism, CQL permissions, and reachability of all nodes discovered by the driver.
 
-**Câu 4.** Vì sao không nên tắt kiểm tra chứng chỉ để xử lý lỗi `PKIX` hoặc SAN?
+**Question 4.** Why shouldn't you disable certificate verification to resolve `PKIX` or SAN errors?
 
-**Đáp án:** Vì client có thể chấp nhận sai server hoặc kết nối bị chặn giữa đường; phải sửa truststore, certificate chain và danh tính endpoint.
+**Answer:** Because the client could accept the wrong server or allow traffic interception; fix the truststore, certificate chain, and endpoint identity instead.
 
-**Câu 5.** Khi nào nên xem xét retry?
+**Question 5.** When should retries be considered?
 
-**Đáp án:** Với sự cố có khả năng tạm thời, như gián đoạn DNS/mạng, và chỉ khi có giới hạn, backoff và đánh giá idempotency. Xác thực sai, thiếu quyền hay chứng chỉ không hợp lệ thường cần can thiệp cấu hình.
+**Answer:** For likely transient failures such as DNS/network blips, and only with bounds, backoff, and idempotency evaluation. Invalid credentials, missing permissions, or invalid certificates require configuration fixes.
 
 ---
 
-## Checklist trước khi kết luận đã xử lý xong
+## Checklist Before Marking an Issue Resolved
 
-- [ ] Ứng dụng phân giải được cả contact point **và** địa chỉ node mà driver cần truy cập.
-- [ ] Cổng CQL thực tế kết nối được từ môi trường chạy ứng dụng.
-- [ ] Nếu bật TLS, trust chain, SAN, thời hạn, mTLS và cổng được xác minh đúng.
-- [ ] Role Cassandra đăng nhập được với credentials hiện hành và được phép `LOGIN`.
-- [ ] Role có quyền tối thiểu để thực thi đúng các thao tác repository/template đang dùng.
-- [ ] Không có secret hoặc bind value nhạy cảm trong log, cấu hình commit hay thông báo API.
-- [ ] Đã kiểm thử một thao tác đọc/ghi đại diện từ cùng runtime, bằng cùng role của ứng dụng.
-- [ ] Retry/readiness hoạt động theo loại sự cố và không che giấu lỗi cấu hình cần sửa.
+- [ ] Application resolves both contact points **and** node addresses the driver needs to reach.
+- [ ] The actual CQL port is reachable from the application's runtime environment.
+- [ ] If TLS is enabled, trust chain, SAN, expiration, mTLS, and port are verified.
+- [ ] The Cassandra role logs in with current credentials and has `LOGIN` enabled.
+- [ ] The role holds least-privilege permissions for the exact repository/template operations used.
+- [ ] No secrets or sensitive bind values appear in logs, committed configs, or API responses.
+- [ ] Tested a representative read/write operation from the same runtime using the application's exact role.
+- [ ] Retry/readiness behavior matches the failure type and does not mask configuration bugs needing fixes.
 
-**Ghi nhớ:** Trong Spring Data Cassandra, thất bại tại repository có thể bắt nguồn từ một tầng hoàn toàn khác với truy vấn CQL. Hãy bám theo chuỗi **DNS → TCP → TLS → xác thực → phân quyền → thực thi CQL**, đọc nguyên nhân sâu nhất theo từng node và kiểm chứng bằng đúng môi trường, đúng role của ứng dụng.
-
+**Takeaway:** In Spring Data Cassandra, a repository failure can originate from an entirely different layer than the CQL query. Follow **DNS → TCP → TLS → authentication → authorization → CQL execution**, inspect the deepest cause per node, and verify in the exact environment with the application's exact role.

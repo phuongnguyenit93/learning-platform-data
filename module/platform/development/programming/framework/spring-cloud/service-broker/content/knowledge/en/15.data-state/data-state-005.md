@@ -1,12 +1,12 @@
-# Ranh giới giao dịch giữa cơ sở dữ liệu broker và API hạ tầng
+# Transaction Boundaries Between the Broker Database and Infrastructure APIs
 
-Một service broker thường phải cập nhật cơ sở dữ liệu nội bộ và gọi API của nhà cung cấp hạ tầng trong cùng một nghiệp vụ. Ví dụ, khi platform yêu cầu provision PostgreSQL, broker cần ghi nhận service instance và operation, gọi provider để tạo database, sau đó lưu external resource ID cùng trạng thái mới. Hai hệ thống này không cùng tham gia một giao dịch cơ sở dữ liệu, vì vậy không thể mặc định rằng một annotation `@Transactional` sẽ khiến cả thao tác SQL lẫn HTTP request tới provider cùng commit hoặc cùng rollback.
+A service broker frequently has to update its internal database and call an infrastructure provider API within the same business action. For example, when the platform requests provisioning PostgreSQL, the broker needs to record the service instance and operation, call the provider to create the database, and then persist the external resource ID along with the new state. These two systems do not participate in a single database transaction, so you cannot assume that a `@Transactional` annotation will make both the SQL operations and the HTTP request to the provider commit or roll back together.
 
-Với `SPRING_CLOUD_SERVICE_BROKER`, ranh giới này quyết định broker có thể phục hồi sau timeout, process restart, retry và lỗi một phần hay không. Thiết kế đúng cần tách giao dịch local trong database khỏi side effect bên ngoài, lưu ý định công việc một cách bền vững, gọi provider bằng idempotency key khi có thể và đối soát trạng thái khi không biết chắc provider đã thực hiện thao tác hay chưa.
+In `SPRING_CLOUD_SERVICE_BROKER`, this boundary determines whether the broker can recover from timeouts, process restarts, retries, and partial failures. Proper design requires separating local database transactions from external side effects, durably recording work intent, calling the provider with an idempotency key whenever possible, and reconciling state whenever it is uncertain whether the provider executed the operation.
 
-## 1. Vì sao không có một transaction chung?
+## 1. Why is there no single shared transaction?
 
-Giả sử broker xử lý một request provision theo cách đơn giản:
+Suppose a broker processes a provision request in a naive way:
 
 ```java
 @Transactional
@@ -18,43 +18,43 @@ public void provision(String instanceId, ProvisionRequest request) {
 }
 ```
 
-`@Transactional` thường quản lý transaction của resource manager được cấu hình cho Spring, ví dụ database JDBC. HTTP client gọi provider là một hệ thống độc lập. Khi provider tạo database thành công nhưng câu lệnh SQL cuối cùng thất bại, transaction database có thể rollback trong khi database bên ngoài vẫn tồn tại. Ngược lại, nếu transaction database đã commit nhưng provider request thất bại, broker có thể có bản ghi instance mà chưa có tài nguyên.
+`@Transactional` typically manages the transaction of a resource manager configured for Spring, such as a JDBC database. The HTTP client calling the provider is an independent system. When the provider creates the database successfully but the final SQL statement fails, the database transaction may roll back while the external database still exists. Conversely, if the database transaction commits but the provider request fails, the broker may hold an instance record with no underlying resource.
 
-Không thể giải quyết vấn đề này bằng cách giữ transaction SQL mở trong suốt thời gian gọi HTTP. Cách đó vẫn không tạo ra atomic commit giữa hai hệ thống, đồng thời giữ connection và lock lâu, làm tăng contention, timeout và nguy cơ cạn connection pool.
+You cannot solve this problem by holding the SQL transaction open for the duration of the HTTP call. That still does not create an atomic commit across the two systems, while holding connections and locks open for a long time increases contention, timeouts, and the risk of exhausting the connection pool.
 
-### Hai hệ thống, hai kết quả commit
+### Two systems, two commit outcomes
 
-| Hệ thống | Phạm vi kiểm soát | Điều broker có thể bảo đảm |
+| System | Control scope | What the broker can guarantee |
 |---|---|---|
-| Database broker | Transaction SQL do broker quản lý | Các thay đổi trong cùng transaction local commit hoặc rollback cùng nhau. |
-| Provider API | Hệ thống bên ngoài, có network và trạng thái riêng | Broker chỉ biết kết quả provider trả về hoặc trạng thái có thể truy vấn/đối soát. |
+| Broker database | SQL transaction managed by the broker | Changes within the same local transaction commit or roll back together. |
+| Provider API | External system with its own network and state | The broker only knows the result returned by the provider or state that can be queried/reconciled. |
 
-Nếu provider không tham gia cùng distributed transaction coordinator và không hỗ trợ giao thức commit chung, broker không có cơ chế rollback tự động side effect của provider khi SQL rollback. Trong phần lớn tích hợp HTTP, cần thiết kế theo hướng eventual consistency, durable operation và compensation/reconciliation.
+If the provider does not participate in the same distributed transaction coordinator and does not support a shared commit protocol, the broker has no mechanism to automatically roll back provider side effects when SQL rolls back. For most HTTP integrations, you must design around eventual consistency, durable operations, and compensation/reconciliation.
 
-## 2. Những cửa sổ lỗi giữa database và provider
+## 2. Failure windows between the database and the provider
 
-Một thao tác có thể gặp lỗi ở nhiều thời điểm khác nhau. Cần phân biệt request chưa tới provider, provider chưa thực hiện side effect, provider đã thực hiện nhưng response bị mất và provider đã trả thành công nhưng broker chưa lưu kết quả.
+An operation can fail at several different points. You must distinguish a request that never reached the provider, a provider that has not executed the side effect, a provider that executed it but whose response was lost, and a provider that returned success before the broker saved the result.
 
-| Thời điểm xảy ra lỗi | Trạng thái có thể còn lại | Cách phục hồi |
+| When failure occurs | Possible remaining state | Recovery approach |
 |---|---|---|
-| Trước khi transaction local commit | Chưa có operation bền vững | Platform retry; broker nhận request mới theo cùng định danh. |
-| Sau khi ghi operation nhưng trước khi gửi job | Operation còn trong DB, chưa có side effect | Outbox dispatcher tiếp tục phát job. |
-| Request chưa tới provider hoặc bị từ chối | Operation đang chờ hoặc lỗi | Retry theo phân loại lỗi và chính sách. |
-| Provider đã tạo resource nhưng response timeout | Resource có thể tồn tại, broker chưa biết external ID | Tra cứu bằng idempotency key, correlation ID hoặc ownership tag; không tạo lại mù quáng. |
-| Provider trả thành công nhưng broker chưa commit kết quả | Resource tồn tại, DB vẫn ở trạng thái trước | Worker retry/reconcile và ghi nhận resource hiện có. |
-| DB đã ghi kết quả nhưng message chưa được ack | Operation đã hoàn tất, message có thể được phát lại | Consumer deduplicate bằng operation ID và state/version. |
+| Before local transaction commits | No durable operation yet | Platform retries; broker accepts the new request under the same identifier. |
+| After recording operation but before dispatching job | Operation remains in DB, no side effect yet | Outbox dispatcher continues dispatching the job. |
+| Request did not reach provider or was rejected | Operation pending or failed | Retry according to error classification and policy. |
+| Provider created resource but response timed out | Resource may exist, broker lacks external ID | Look up by idempotency key, correlation ID, or ownership tag; do not recreate blindly. |
+| Provider returned success but broker failed to commit result | Resource exists, DB remains in prior state | Worker retries/reconciles and records the existing resource. |
+| DB saved result but message was not acked | Operation completed, message may be redelivered | Consumer deduplicates by operation ID and state/version. |
 
-Điểm khó nhất là timeout không chứng minh provider chưa thực hiện thao tác. Một HTTP timeout chỉ cho biết broker không nhận được response đúng hạn. Nếu broker lập tức gọi `create` lần nữa, có thể tạo hai database hoặc hai credential.
+The hardest part is that a timeout does not prove the provider did not perform the operation. An HTTP timeout only indicates that the broker did not receive a response in time. If the broker immediately calls `create` again, it could create two databases or two sets of credentials.
 
-## 3. Tách transaction local khỏi side effect bên ngoài
+## 3. Separating local transactions from external side effects
 
-Một luồng bền vững thường chia thành ba giai đoạn:
+A durable flow is typically divided into three phases:
 
-1. **Ghi nhận ý định:** trong một transaction database ngắn, tạo hoặc cập nhật service instance, tạo operation và ghi outbox event.
-2. **Thực hiện side effect:** sau khi transaction commit, worker lấy event, gọi provider và dùng idempotency key/correlation ID ổn định.
-3. **Ghi nhận kết quả:** trong một transaction local khác, lưu external resource ID, trạng thái operation, bước tiếp theo và mô tả lỗi đã chuẩn hóa.
+1. **Record intent:** in a short database transaction, create or update the service instance, create the operation, and write an outbox event.
+2. **Execute side effect:** after the transaction commits, the worker picks up the event, calls the provider, and uses a stable idempotency key/correlation ID.
+3. **Record outcome:** in another local transaction, save the external resource ID, operation state, next step, and normalized error description.
 
-Với thao tác dài, broker có thể trả `202 Accepted` sau khi transaction đầu tiên commit và operation đã được lưu bền vững. Platform polling `last_operation` sẽ đọc trạng thái từ database. Không trả `202` chỉ vì một job mới được đặt trong memory của process.
+For long-running actions, the broker can return `202 Accepted` after the first transaction commits and the operation has been durably persisted. The platform polling `last_operation` reads state from the database. Never return `202` just because a job was placed into in-process memory.
 
 ```mermaid
 sequenceDiagram
@@ -86,17 +86,17 @@ sequenceDiagram
 
 ## 4. Transactional Outbox
 
-Transactional Outbox giải quyết vấn đề ghi database và phát một message cho worker. Thay vì commit bản ghi instance rồi gọi queue riêng rẽ, broker ghi operation và outbox event trong cùng transaction local.
+The Transactional Outbox solves the problem of writing to the database and publishing a message for a worker. Instead of committing the instance record and then calling a queue separately, the broker writes the operation and the outbox event in the same local transaction.
 
-Ví dụ các bảng tối thiểu:
+Example minimal tables:
 
-| Bảng | Trường tiêu biểu | Vai trò |
+| Table | Representative fields | Role |
 |---|---|---|
-| `service_instance` | `instance_id`, `service_id`, `plan_id`, `state`, `version` | Trạng thái vòng đời instance. |
-| `operation` | `operation_id`, `instance_id`, `type`, `state`, `attempt_count` | Theo dõi công việc OSB API. |
-| `outbox_event` | `event_id`, `aggregate_id`, `event_type`, `payload`, `created_at`, `published_at` | Ghi lại công việc cần phát đi. |
+| `service_instance` | `instance_id`, `service_id`, `plan_id`, `state`, `version` | Instance lifecycle state. |
+| `operation` | `operation_id`, `instance_id`, `type`, `state`, `attempt_count` | Track OSB API work. |
+| `outbox_event` | `event_id`, `aggregate_id`, `event_type`, `payload`, `created_at`, `published_at` | Record work to be dispatched. |
 
-Ví dụ transaction tạo operation:
+Example transaction creating an operation:
 
 ```java
 @Service
@@ -122,19 +122,19 @@ public class ProvisionCommandService {
 }
 ```
 
-Ở đây ba bản ghi được commit hoặc rollback cùng nhau. Nếu process dừng ngay sau commit, outbox event vẫn còn trong database và dispatcher có thể phát lại sau khi khởi động. Nếu transaction rollback, không có operation được xác nhận và cũng không có event mồ côi.
+Here, the three records commit or roll back together. If the process stops right after commit, the outbox event remains in the database and the dispatcher can republish it after startup. If the transaction rolls back, no operation is confirmed and no orphaned event exists.
 
-### Dispatcher và giao nhận ít nhất một lần
+### Dispatcher and at-least-once delivery
 
-Dispatcher đọc các event chưa publish, gửi tới message broker hoặc chuyển cho worker, sau đó đánh dấu đã publish. Có thể xảy ra trường hợp message đã được gửi nhưng process dừng trước khi cập nhật `published_at`; khi chạy lại, dispatcher gửi event lần nữa. Vì vậy, Outbox thường cung cấp semantics **at-least-once**, không tự bảo đảm exactly-once side effect.
+The dispatcher reads unpublished events, sends them to the message broker or hands them off to workers, and then marks them published. A case can occur where the message is sent but the process stops before updating `published_at`; upon restart, the dispatcher sends the event again. Therefore, the Outbox typically provides **at-least-once** semantics and does not automatically guarantee exactly-once side effects.
 
-Consumer/worker phải deduplicate theo `event_id` hoặc `operation_id`. Việc đánh dấu event đã xử lý và cập nhật trạng thái operation cần có transaction/unique constraint phù hợp. Dù message được phát hai lần, chỉ một lần xử lý nghiệp vụ hợp lệ được phép tạo side effect mới.
+Consumers/workers must deduplicate by `event_id` or `operation_id`. Marking an event as processed and updating operation state require appropriate transactions/unique constraints. Even if a message is delivered twice, only one valid business execution is allowed to produce a new side effect.
 
-## 5. Idempotency khi gọi provider
+## 5. Idempotency when calling the provider
 
-Idempotency giúp một thao tác được gửi lại nhiều lần nhưng chỉ tạo ra một kết quả nghiệp vụ. Broker nên tạo một idempotency key ổn định cho operation và gửi nó tới provider nếu API hỗ trợ.
+Idempotency allows an action to be sent multiple times while producing only a single business outcome. The broker should generate a stable idempotency key for the operation and send it to the provider if the API supports it.
 
-Ví dụ:
+Example:
 
 ```http
 POST /v1/databases HTTP/1.1
@@ -153,48 +153,48 @@ Content-Type: application/json
 }
 ```
 
-Nếu provider nhận lại cùng idempotency key, nó nên trả về kết quả của lần thực hiện trước hoặc cùng resource thay vì tạo mới. Cần kiểm tra semantics thực tế: thời gian lưu key, phạm vi unique, cách xử lý request body khác nhau và khả năng tra cứu kết quả.
+If the provider receives the same idempotency key again, it should return the previous execution's result or the same resource instead of creating a new one. Check the actual semantics: key retention duration, uniqueness scope, handling of differing request bodies, and result lookup capabilities.
 
-Nếu provider không hỗ trợ idempotency key:
+If the provider does not support idempotency keys:
 
-- Dùng tên tài nguyên xác định hoặc external correlation ID nếu provider cho phép.
-- Gắn ownership tag/label chứa broker instance ID để có thể tìm lại resource.
-- Trước khi retry create, truy vấn provider theo khóa hoặc tag đã lưu.
-- Lưu external resource ID ngay khi có thể và dùng nó cho update/delete tiếp theo.
-- Dùng unique constraint/lock nội bộ để ngăn hai worker cùng xử lý một instance.
-- Nếu không thể xác định provider đã thực hiện hay chưa, chuyển operation sang trạng thái `UNKNOWN`/`RECONCILIATION_REQUIRED` và đối soát thay vì tạo thêm tài nguyên.
+- Use a deterministic resource name or external correlation ID if the provider allows it.
+- Attach an ownership tag/label containing the broker instance ID so the resource can be located later.
+- Before retrying creation, query the provider by the stored key or tag.
+- Save the external resource ID as soon as possible and use it for subsequent updates/deletes.
+- Use internal unique constraints/locks to prevent two workers from processing the same instance simultaneously.
+- If you cannot determine whether the provider executed the action, transition the operation to `UNKNOWN`/`RECONCILIATION_REQUIRED` and reconcile instead of creating another resource.
 
-Không tạo idempotency key mới cho mỗi lần retry. Key phải đại diện cho cùng một nghiệp vụ logic, ví dụ một operation provision cụ thể. Một lần update hoặc một lần deprovision mới có operation ID riêng.
+Do not generate a new idempotency key for every retry. The key must represent the same logical business action, such as a specific provision operation. A new update or deprovision gets its own operation ID.
 
-## 6. Saga và compensation
+## 6. Sagas and compensation
 
-Một workflow có nhiều side effect không thể được rollback bằng một transaction SQL duy nhất. Saga chia workflow thành các bước có trạng thái và, khi có thể, các hành động bù (compensation).
+A workflow with multiple side effects cannot be rolled back by a single SQL transaction. A Saga splits the workflow into stateful steps and, where possible, compensating actions.
 
-Ví dụ provision một service PostgreSQL:
+Example of provisioning a PostgreSQL service:
 
-| Bước | Side effect | Compensation có thể có |
+| Step | Side effect | Possible compensation |
 |---|---|---|
-| 1 | Tạo network endpoint | Xóa endpoint nếu chưa có consumer. |
-| 2 | Tạo database | Xóa database nếu không còn dữ liệu cần giữ. |
-| 3 | Tạo monitoring configuration | Gỡ cấu hình monitoring. |
-| 4 | Ghi trạng thái AVAILABLE | Chuyển sang trạng thái lỗi/cleanup nếu bước trước chưa hoàn tất. |
+| 1 | Create network endpoint | Delete endpoint if no consumers exist yet. |
+| 2 | Create database | Delete database if no data needs to be retained. |
+| 3 | Create monitoring configuration | Remove monitoring configuration. |
+| 4 | Record AVAILABLE state | Transition to error/cleanup state if prior steps did not complete. |
 
-Không phải mọi side effect đều có compensation an toàn. Ví dụ, xóa database có thể không thể khôi phục nếu backup không tồn tại. Deprovision cũng thường là thao tác phá hủy, vì vậy nếu đã xóa một tài nguyên thì không thể coi rollback SQL là phục hồi tài nguyên. Broker cần thiết kế theo hướng forward recovery: tiếp tục các bước cleanup còn lại, hoặc yêu cầu can thiệp khi không thể tự phục hồi.
+Not every side effect has a safe compensation. For instance, deleting a database may be irreversible if no backup exists. Deprovisioning is also generally a destructive action, so once a resource has been deleted, an SQL rollback cannot be treated as restoring the resource. The broker should be designed for forward recovery: continuing the remaining cleanup steps, or requesting intervention when self-recovery is impossible.
 
-Một saga record có thể lưu `saga_id`, `operation_id`, `current_step`, `completed_steps`, `compensation_state` và `last_error_code`. Không lưu raw provider response hoặc secret vào saga record.
+A saga record can store `saga_id`, `operation_id`, `current_step`, `completed_steps`, `compensation_state`, and `last_error_code`. Do not store raw provider responses or secrets in the saga record.
 
-## 7. Desired state và observed state
+## 7. Desired state and observed state
 
-Để đối soát, broker nên phân biệt:
+For reconciliation, the broker should distinguish:
 
-- **Desired state:** trạng thái mà broker đang cố đạt, ví dụ `AVAILABLE` sau provision hoặc `DEPROVISIONED` sau delete.
-- **Observed state:** trạng thái mà broker xác nhận từ provider hoặc kết quả operation đã được kiểm chứng.
+- **Desired state:** the state the broker is trying to achieve, e.g., `AVAILABLE` after provision or `DEPROVISIONED` after delete.
+- **Observed state:** the state the broker has confirmed from the provider or a verified operation result.
 
-Ví dụ, sau khi platform yêu cầu provision, desired state là `AVAILABLE` nhưng observed state có thể là `CREATING`. Khi provider trả external ID, broker lưu lại và truy vấn provider để xác nhận `READY`. Nếu worker bị dừng giữa chừng, một reconcile job so sánh desired/observed state để tiếp tục xử lý.
+For example, after the platform requests provision, desired state is `AVAILABLE`, while observed state may be `CREATING`. When the provider returns an external ID, the broker persists it and queries the provider to confirm `READY`. If a worker stops midway, a reconcile job compares desired/observed state to continue processing.
 
-Không nên ghi `AVAILABLE` chỉ vì đã gửi lệnh create. Cũng không nên ghi `DEPROVISIONED` chỉ vì HTTP DELETE đã được gửi. Trạng thái cuối cần dựa trên xác nhận của provider hoặc bằng chứng đủ tin cậy theo hợp đồng provider.
+Do not record `AVAILABLE` merely because the create command was sent. Likewise, do not record `DEPROVISIONED` just because an HTTP DELETE was dispatched. Final state must rest on provider confirmation or sufficiently reliable evidence per the provider contract.
 
-Một mô hình dữ liệu có thể gồm:
+A data model may include:
 
 ```text
 service_instance
@@ -227,33 +227,33 @@ outbox_event
   published_at
 ```
 
-Các trường này là mô hình gợi ý; schema thật cần phản ánh loại provider, yêu cầu audit, retention và tải hệ thống.
+These fields are a suggested model; the actual schema must reflect the provider type, audit requirements, retention, and system load.
 
-## 8. Transaction boundary trong từng thao tác OSB API
+## 8. Transaction boundaries per OSB API operation
 
 ### Provision
 
-Trong transaction đầu tiên, broker xác minh request, tạo instance ở trạng thái `PROVISIONING`, tạo operation và outbox event. Sau commit, worker gọi provider. Khi provider thành công, worker mở transaction mới để lưu external resource ID, chuyển observed state và operation sang `succeeded`.
+In the first transaction, the broker validates the request, creates the instance in `PROVISIONING`, creates the operation, and writes the outbox event. After commit, the worker calls the provider. When the provider succeeds, the worker opens a new transaction to save the external resource ID and transition observed state and operation to `succeeded`.
 
-Nếu provider thất bại trước khi tạo resource, worker lưu lỗi đã chuẩn hóa và quyết định retry. Nếu provider tạo resource nhưng broker mất response, worker tìm lại resource theo idempotency key hoặc ownership tag.
+If the provider fails before creating the resource, the worker saves the normalized error and decides on retry. If the provider created the resource but the broker lost the response, the worker locates the resource by idempotency key or ownership tag.
 
 ### Update
 
-Broker lưu plan/cấu hình đích và operation update trong transaction local. Worker áp dụng thay đổi tới provider rồi ghi observed state mới. Nếu update nhiều bước, lưu tiến trình từng bước và compensation hoặc forward recovery. Không cập nhật plan hiện tại thành công trước khi provider đạt cấu hình đích theo chính sách.
+The broker saves the target plan/configuration and the update operation in a local transaction. The worker applies the change to the provider and then records the new observed state. If the update involves multiple steps, record step-by-step progress along with compensation or forward recovery. Do not mark the current plan updated successfully before the provider reaches the target configuration per policy.
 
 ### Bind
 
-Broker tạo binding record ở trạng thái `CREATING` và outbox event. Worker tạo credential/quyền truy cập riêng cho binding. Sau khi xác nhận credential đã được tạo và lưu an toàn, broker chuyển binding sang `ACTIVE`. Nếu provider tạo user nhưng DB commit thất bại, worker phải tra cứu theo binding ID/idempotency key hoặc revoke credential vừa tạo trong một bước bù có kiểm soát.
+The broker creates a binding record in `CREATING` and an outbox event. The worker creates dedicated credentials/access permissions for the binding. After confirming that the credentials have been created and stored securely, the broker transitions the binding to `ACTIVE`. If the provider creates the user but the DB commit fails, the worker must look it up by binding ID/idempotency key or revoke the newly created credentials in a controlled compensating step.
 
-### Unbind và deprovision
+### Unbind and deprovision
 
-Broker ghi nhận ý định thu hồi và operation trước khi gọi provider. Worker revoke credential hoặc xóa tài nguyên bằng external ID đã lưu. DELETE thường cần idempotent: nếu provider xác nhận resource đã không tồn tại, có thể coi bước xóa đã đạt mục tiêu sau khi xác minh đúng resource. Bản ghi tombstone giúp nhận diện request lặp và audit.
+The broker records revocation intent and the operation before calling the provider. The worker revokes credentials or deletes resources using the stored external ID. DELETE generally needs to be idempotent: if the provider confirms the resource no longer exists, the delete step can be considered complete after verifying the exact resource. Tombstone records help detect duplicate requests and support auditing.
 
-## 9. Transaction trong Spring: phạm vi và cách sử dụng
+## 9. Transactions in Spring: scope and usage
 
-`@Transactional` nên bao quanh các thay đổi local cần nguyên tử, chẳng hạn lưu instance, operation và outbox event. Giao tiếp HTTP với provider nên diễn ra sau khi transaction đó commit.
+`@Transactional` should surround local changes that need to be atomic, such as saving the instance, operation, and outbox event. HTTP communication with the provider should happen after that transaction commits.
 
-Ví dụ command service:
+Command service example:
 
 ```java
 @Service
@@ -272,7 +272,7 @@ public class InstanceCommandService {
 }
 ```
 
-Worker gọi provider ngoài transaction local:
+The worker calls the provider outside the local transaction:
 
 ```java
 @Component
@@ -288,7 +288,7 @@ public class ProvisionWorker {
 }
 ```
 
-Result recorder dùng một transaction mới hoặc transaction local ngắn để lưu kết quả:
+The result recorder uses a new transaction or short local transaction to save the outcome:
 
 ```java
 @Service
@@ -306,32 +306,32 @@ public class ProvisionResultRecorder {
 }
 ```
 
-Đây là cấu trúc minh họa. Cần kiểm tra trạng thái operation/version trước khi ghi để worker cũ không ghi đè kết quả của operation mới hoặc ghi `AVAILABLE` sau khi instance đã chuyển `DEPROVISIONING`.
+This is an illustrative structure. You must check the operation state/version before writing so an older worker cannot overwrite a newer operation's result or write `AVAILABLE` after the instance has already moved to `DEPROVISIONING`.
 
-### Tránh self-invocation và hiểu đúng propagation
+### Avoiding self-invocation and understanding propagation
 
-Spring proxy thường áp dụng `@Transactional` khi method được gọi qua proxy. Gọi một method transactional khác bằng `this.someMethod()` trong cùng bean có thể bỏ qua proxy và không mở transaction như mong đợi. Nên tách command service, result recorder và repository thành bean có ranh giới rõ ràng hoặc dùng transaction template khi cần kiểm soát tường minh.
+Spring proxies typically apply `@Transactional` when a method is invoked through the proxy. Calling another transactional method via `this.someMethod()` inside the same bean can bypass the proxy and fail to open a transaction as expected. Separate command services, result recorders, and repositories into beans with clear boundaries, or use a transaction template when explicit control is needed.
 
-`REQUIRES_NEW` có thể hữu ích cho một số transaction ghi nhận lỗi/kết quả độc lập, nhưng không tự làm cho provider call atomic. Không dùng propagation để che giấu side effect bên ngoài. Transaction nên ngắn, có timeout và chỉ giữ lock khi cần cập nhật dữ liệu local.
+`REQUIRES_NEW` can be useful for certain independent error/result-recording transactions, but it does not make provider calls atomic. Do not use propagation to mask external side effects. Transactions should be short, have timeouts, and hold locks only when updating local data.
 
-### Reactive và R2DBC
+### Reactive and R2DBC
 
-Trong WebFlux/reactive stack, Spring có reactive transaction management cho R2DBC. `@Transactional` trên reactive method gắn transaction với Reactor context khi dùng đúng transaction manager. Không trộn JDBC blocking transaction với reactive chain rồi giả định transaction context tự truyền qua mọi thread.
+In a WebFlux/reactive stack, Spring provides reactive transaction management for R2DBC. `@Transactional` on a reactive method binds the transaction to the Reactor context when configured with the proper transaction manager. Do not mix blocking JDBC transactions with a reactive chain and assume transaction context automatically propagates across threads.
 
-Không dùng `.block()` trong event loop chỉ để giữ transaction mở khi gọi provider. Hãy giữ transaction reactive ngắn quanh thao tác DB, kết thúc trước khi gọi API hạ tầng. Nếu provider client blocking, cô lập trên scheduler phù hợp hoặc dùng client non-blocking.
+Do not call `.block()` on the event loop just to keep a transaction open while calling the provider. Keep reactive transactions short around DB operations, completing before calling infrastructure APIs. If the provider client is blocking, isolate it on an appropriate scheduler or use a non-blocking client.
 
-## 10. Concurrency và optimistic locking
+## 10. Concurrency and optimistic locking
 
-Hai worker có thể cùng nhận event cho một instance. Platform cũng có thể gửi update và deprovision gần như đồng thời. Broker cần cơ chế ngăn các chuyển trạng thái không hợp lệ:
+Two workers may simultaneously receive events for the same instance. The platform may also send an update and a deprovision nearly simultaneously. The broker needs mechanisms to prevent invalid state transitions:
 
-- Unique constraint trên `instance_id`, `operation_id`, `event_id` và binding ID theo mô hình dữ liệu.
-- Version column để optimistic locking.
-- Claim/lease cho worker để chỉ một worker xử lý operation tại một thời điểm.
-- Kiểm tra trạng thái hiện tại trước mỗi side effect và trước khi commit kết quả.
-- Dùng state transition có điều kiện, ví dụ chỉ chuyển `PROVISIONING` sang `AVAILABLE` nếu version và operation ID vẫn khớp.
-- Không giữ row lock trong khi chờ HTTP provider; claim operation rồi nhả transaction trước khi gọi mạng.
+- Unique constraints on `instance_id`, `operation_id`, `event_id`, and binding ID per the data model.
+- A version column for optimistic locking.
+- Worker claims/leases so only one worker processes an operation at a time.
+- Checking current state before every side effect and before committing results.
+- Using conditional state transitions, e.g., only moving `PROVISIONING` to `AVAILABLE` if version and operation ID still match.
+- Never holding row locks while waiting on provider HTTP calls; claim the operation and release the transaction before making network calls.
 
-Ví dụ update có điều kiện:
+Conditional update example:
 
 ```sql
 UPDATE service_instance
@@ -343,82 +343,82 @@ WHERE instance_id = :instance_id
   AND version = :expected_version;
 ```
 
-Nếu số dòng cập nhật là 0, trạng thái đã thay đổi hoặc worker đã lỗi thời. Không được bỏ qua kết quả này; worker phải đọc lại operation/instance và quyết định bỏ qua, reconcile hoặc thực hiện compensation.
+If the number of updated rows is 0, the state has changed or the worker is stale. Never ignore this result; the worker must re-read the operation/instance and decide whether to skip, reconcile, or run compensation.
 
-## 11. Lỗi một phần và reconciliation
+## 11. Partial failures and reconciliation
 
-Reconciliation là quy trình so sánh trạng thái broker lưu với trạng thái thật của provider, rồi đưa chúng về nhất quán theo policy. Nó cần thiết vì có những cửa sổ lỗi không thể giải quyết chỉ bằng retry cùng request.
+Reconciliation is the process of comparing the state stored by the broker with the actual state on the provider, and bringing them into alignment according to policy. It is necessary because certain failure windows cannot be resolved merely by retrying the same request.
 
-Ví dụ:
+Examples:
 
-- Database được tạo nhưng external ID chưa được ghi vào broker.
-- Broker ghi `DEPROVISIONING` nhưng worker không bao giờ nhận được message.
-- Provider đã xóa resource nhưng response timeout.
-- Credential đã được tạo nhưng binding record chưa chuyển `ACTIVE`.
-- Provider thay đổi trạng thái ngoài broker hoặc operator can thiệp thủ công.
+- The database was created, but the external ID was never saved in the broker.
+- The broker recorded `DEPROVISIONING`, but the worker never received the message.
+- The provider deleted the resource, but the response timed out.
+- Credentials were created, but the binding record never transitioned to `ACTIVE`.
+- The provider changed state outside the broker or an operator intervened manually.
 
-Một reconcile job có thể tìm resource theo ownership tag, external correlation ID hoặc idempotency key, sau đó cập nhật `observed_state` và external ID. Nếu resource tồn tại nhưng desired state là `DEPROVISIONED`, reconcile tiếp tục cleanup. Nếu desired state là `AVAILABLE` nhưng provider không có resource, broker có thể retry create hoặc đánh dấu lỗi cần can thiệp tùy khả năng phục hồi.
+A reconcile job can search for resources by ownership tag, external correlation ID, or idempotency key, then update `observed_state` and the external ID. If the resource exists while desired state is `DEPROVISIONED`, reconciliation continues cleanup. If desired state is `AVAILABLE` but the provider has no resource, the broker can retry creation or flag an error requiring intervention depending on recoverability.
 
-Không tự động xóa mọi resource không tìm thấy trong DB. Provider có thể chứa tài nguyên dùng chung hoặc được quản lý bởi hệ thống khác. Chỉ thao tác trên tài nguyên có ownership xác minh được và nằm trong phạm vi broker.
+Do not automatically delete any resource not found in the DB. The provider may host shared resources or resources managed by other systems. Act only on resources with verifiable ownership within the broker's scope.
 
-## 12. Timeout, retry và phân loại lỗi provider
+## 12. Timeouts, retries, and provider error classification
 
-Không phải lỗi nào cũng nên retry:
+Not every error should be retried:
 
-| Lỗi | Hướng xử lý |
+| Error | Handling direction |
 |---|---|
-| Connect timeout trước khi gửi request | Có thể retry với cùng idempotency key. |
-| Read timeout sau khi provider có thể đã thực hiện side effect | Tra cứu trạng thái trước khi retry. |
-| HTTP 429/rate limit | Tôn trọng `Retry-After`, backoff và jitter. |
-| HTTP 5xx tạm thời | Retry có giới hạn nếu operation idempotent hoặc có cách tra cứu. |
-| HTTP 4xx do request không hợp lệ | Không retry mù quáng; đánh dấu lỗi nghiệp vụ. |
-| Authentication/authorization failure | Dừng retry nhanh, cảnh báo cấu hình credential provider. |
-| Resource conflict | Đọc lại resource theo external ID/tag và reconcile. |
+| Connect timeout before sending request | Can retry with the same idempotency key. |
+| Read timeout after provider may have executed side effect | Query state before retrying. |
+| HTTP 429 / rate limit | Honor `Retry-After`, backoff, and jitter. |
+| Transient HTTP 5xx | Limited retries if operation is idempotent or has a lookup mechanism. |
+| HTTP 4xx due to invalid request | Do not retry blindly; mark as business error. |
+| Authentication/authorization failure | Fail fast without retrying; alert on provider credential configuration. |
+| Resource conflict | Re-read resource by external ID/tag and reconcile. |
 
-Mỗi operation nên có timeout tổng, timeout cho từng bước, số lần thử tối đa và `next_retry_at`. Retry phải bền vững qua restart; không chỉ dùng vòng lặp trong một request HTTP. Log chỉ chứa error code đã chuẩn hóa, operation ID và correlation ID, không chứa secret hoặc raw request/response.
+Each operation should have an overall timeout, per-step timeouts, maximum attempt count, and `next_retry_at`. Retries must survive restarts; do not rely solely on a loop inside an HTTP request. Logs should contain only normalized error codes, operation IDs, and correlation IDs—no secrets or raw requests/responses.
 
-## 13. Deprovision và compensation không đồng nghĩa rollback
+## 13. Deprovision and compensation do not equal rollback
 
-Trong deprovision, provider có thể xóa database thành công nhưng broker chưa ghi được trạng thái cuối. Retry DELETE cần nhận diện tài nguyên đã biến mất và tiếp tục ghi nhận `DEPROVISIONED`. Nếu provider trả not found, chỉ coi đó là thành công khi external ID và ownership đã được xác minh.
+During deprovision, the provider may successfully delete a database while the broker fails to record the final state. Retrying DELETE needs to recognize that the resource is already gone and proceed to record `DEPROVISIONED`. If the provider returns not found, treat it as success only after external ID and ownership are verified.
 
-Nếu cleanup gồm nhiều bước và một bước thất bại, broker không nên cố “rollback” bằng cách tạo lại mọi tài nguyên đã xóa. Việc tạo lại có thể mất dữ liệu hoặc tạo một resource khác. Với các thao tác phá hủy, forward recovery thường phù hợp hơn: tiếp tục xóa các thành phần còn lại, giữ trạng thái `DEPROVISION_FAILED` nếu cần và đưa vào hàng đợi vận hành.
+If cleanup involves multiple steps and one step fails, the broker should not try to "roll back" by recreating every deleted resource. Recreating could lose data or produce a different resource. For destructive operations, forward recovery is usually more appropriate: continue deleting the remaining components, keep a `DEPROVISION_FAILED` state if needed, and route to an operations queue.
 
-Tombstone tối thiểu có thể giữ instance ID, service/plan ID, external ID đã xử lý, operation ID, trạng thái cuối và thời điểm hoàn tất. Không giữ credential hoặc parameters nhạy cảm chỉ để phục vụ retry.
+A minimal tombstone can keep the instance ID, service/plan ID, processed external ID, operation ID, final state, and completion timestamp. Do not keep credentials or sensitive parameters merely to serve retries.
 
-## 14. Kiểm thử transaction boundary
+## 14. Testing transaction boundaries
 
-Kiểm thử cần mô phỏng lỗi ở từng cửa sổ giữa DB và provider, không chỉ kiểm tra happy path.
+Tests should simulate failures at every window between the DB and the provider, not just the happy path.
 
-| Kịch bản | Điều cần xác minh |
+| Scenario | What to verify |
 |---|---|
-| DB transaction rollback trước khi commit | Không có outbox event được publish và không gọi provider. |
-| Process dừng sau commit trước dispatch | Outbox event còn lại và được phát sau restart. |
-| Dispatcher gửi trùng event | Worker deduplicate và không tạo resource trùng. |
-| Provider tạo resource nhưng response timeout | Reconcile/lookup tìm được resource, không tạo bản thứ hai. |
-| Provider thành công, DB ghi kết quả thất bại | Retry ghi nhận cùng external resource ID. |
-| Worker restart giữa các bước saga | Tiếp tục từ step đã lưu hoặc chạy compensation có kiểm soát. |
-| Update cạnh tranh với deprovision | Version/state check ngăn worker cũ ghi đè trạng thái mới. |
-| Provider trả 429/5xx | Retry theo backoff và giới hạn. |
-| Provider trả 4xx vĩnh viễn | Không retry vô hạn; operation chuyển lỗi. |
-| Deprovision retry sau khi resource đã xóa | Không xóa nhầm resource khác; trạng thái cuối được ghi đúng. |
+| DB transaction rolls back before commit | No outbox event is published and the provider is not called. |
+| Process stops after commit before dispatch | Outbox event remains and is dispatched after restart. |
+| Dispatcher sends duplicate event | Worker deduplicates and does not create duplicate resources. |
+| Provider creates resource but response times out | Reconcile/lookup finds the resource and does not create a second one. |
+| Provider succeeds, DB result write fails | Retry records the same external resource ID. |
+| Worker restarts between saga steps | Resumes from saved step or runs controlled compensation. |
+| Update races with deprovision | Version/state check prevents older worker from overwriting newer state. |
+| Provider returns 429/5xx | Retries according to backoff and limits. |
+| Provider returns permanent 4xx | Does not retry indefinitely; operation transitions to failed. |
+| Deprovision retried after resource deleted | Does not delete a different resource; final state recorded properly. |
 
-Nên dùng provider fake có thể điều khiển thời điểm side effect và timeout để tái tạo trường hợp “provider đã tạo resource nhưng response bị mất”. Với outbox, kiểm tra message có thể được phát nhiều lần nhưng chỉ tạo một kết quả nghiệp vụ. Với database, kiểm tra unique constraint, optimistic lock và rollback thực sự hoạt động.
+Use a controllable fake provider that can inject side-effect timing and timeouts to reproduce "provider created resource but response was lost". For outbox, verify messages can be delivered multiple times while producing only one business outcome. For the database, verify unique constraints, optimistic locks, and actual rollbacks work.
 
-## 15. Checklist thiết kế
+## 15. Design checklist
 
-- Transaction SQL chỉ bao quanh thay đổi local cần nguyên tử.
-- Không giữ transaction/DB connection trong lúc chờ provider HTTP.
-- Operation và outbox event được ghi trong cùng transaction trước khi trả `202`.
-- Outbox dispatcher và worker có thể chạy lại sau restart.
-- Message được xem là at-least-once; worker deduplicate theo operation/event ID.
-- Provider call dùng idempotency key hoặc cơ chế tra cứu ownership/external ID.
-- Timeout sau side effect dẫn tới lookup/reconciliation, không retry create mù quáng.
-- Desired state và observed state được phân biệt.
-- Kết quả provider được ghi bằng transaction local ngắn và kiểm tra version/state.
-- Saga lưu từng bước; compensation chỉ dùng khi thực sự an toàn.
-- Deprovision ưu tiên forward recovery và giữ tombstone cần thiết.
-- Retry có phân loại lỗi, backoff, jitter, giới hạn và cảnh báo.
-- Log/error không chứa secret hoặc raw provider response.
-- Có test cho từng cửa sổ lỗi và xử lý request đồng thời.
+- SQL transactions wrap only local changes requiring atomicity.
+- Do not hold transactions/DB connections while waiting on provider HTTP calls.
+- Operation and outbox event are written in the same transaction before returning `202`.
+- Outbox dispatcher and workers can resume after restarts.
+- Messages are treated as at-least-once; workers deduplicate by operation/event ID.
+- Provider calls use idempotency keys or ownership/external ID lookup mechanisms.
+- Timeouts after side effects trigger lookup/reconciliation, not blind create retries.
+- Desired state and observed state are kept distinct.
+- Provider results are persisted via short local transactions with version/state checks.
+- Sagas store each step; compensation is used only when genuinely safe.
+- Deprovisioning favors forward recovery and retains required tombstones.
+- Retries include error classification, backoff, jitter, limits, and alerts.
+- Logs/errors contain no secrets or raw provider responses.
+- Tests cover every failure window and concurrent request handling.
 
-Ranh giới transaction rõ ràng giúp service broker không nhầm một lần gọi HTTP thành một phần của transaction database. Hãy commit ý định và operation trước, thực hiện side effect qua worker có idempotency, rồi ghi nhận kết quả bằng transaction local khác. Khi provider timeout hoặc process dừng giữa chừng, outbox, saga và reconciliation giúp broker tiếp tục từ trạng thái đã lưu, tránh tạo tài nguyên trùng và không báo thành công khi hạ tầng chưa đạt trạng thái mong muốn.
+Clear transaction boundaries keep a service broker from mistaking an HTTP call for part of a database transaction. Commit intent and operations first, perform side effects through idempotent workers, and record outcomes in another local transaction. When the provider times out or a process stops mid-flight, outbox, sagas, and reconciliation let the broker resume from saved state, avoid creating duplicate resources, and never report success before infrastructure reaches the desired state.

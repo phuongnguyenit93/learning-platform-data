@@ -1,42 +1,42 @@
-# Xây CLI chào hỏi với tùy chọn, đối số và trợ giúp rõ ràng
+# Building a Greeting CLI with Clear Options, Arguments, and Help
 
-Một CLI nhỏ là cách tốt để kiểm tra toàn bộ đường đi của một command: người dùng gõ tên lệnh, parser tách đối số và tùy chọn, Spring Shell chuyển giá trị vào method, command kiểm tra dữ liệu rồi trả kết quả ra terminal. Bài thực hành này xây dựng một ứng dụng chào hỏi bằng Spring Shell 4.x. Người dùng có thể nhập tên, chọn ngôn ngữ, bật chữ hoa và tự xem hướng dẫn ngay trong shell.
+A small CLI is a good way to verify the entire path of a command: the user types a command name, the parser splits arguments and options, Spring Shell passes values into the method, the command validates the data, and then returns the result to the terminal. This practice exercise builds a greeting application with Spring Shell 4.x. Users can enter a name, choose a language, enable uppercase, and view help directly inside the shell.
 
-Ứng dụng chỉ có một command nghiệp vụ là greet. Dù nhỏ, command này thể hiện những phần cơ bản cần có trong một CLI dễ dùng: tên command dễ nhớ, đối số vị trí có giá trị mặc định, tùy chọn có tên và viết tắt, kiểm tra giá trị đầu vào, mô tả ngắn và phần help có ví dụ.
+The application has only one business command, greet. Although small, this command demonstrates the essential parts needed in an easy-to-use CLI: a memorable command name, a positional argument with a default value, options with long and short names, input validation, a short description, and a help section with examples.
 
-## Mục tiêu thực hành
+## Practice Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Tạo một ứng dụng Spring Boot có Spring Shell starter.
-- Đăng ký command bằng @Component và @Command.
-- Khai báo đối số vị trí bằng @Argument.
-- Khai báo tùy chọn dài và tùy chọn ngắn bằng @Option.
-- Đặt mô tả, nhóm lệnh và phần hướng dẫn cho command.
-- Hiểu cách giá trị mặc định được áp dụng khi người dùng bỏ qua input.
-- Phân tích cú pháp command có dấu cách và dấu nháy.
-- Validate tên và ngôn ngữ trước khi tạo lời chào.
-- Dùng command help tích hợp để xem danh sách và hướng dẫn chi tiết.
-- Kiểm thử command bằng ShellTestClient.
-- Chạy ứng dụng trong terminal và thử các tình huống hợp lệ, không hợp lệ.
+- Create a Spring Boot application with the Spring Shell starter.
+- Register commands using @Component and @Command.
+- Declare positional arguments using @Argument.
+- Declare long and short options using @Option.
+- Set a description, command group, and help text for a command.
+- Understand how default values are applied when the user omits input.
+- Parse command inputs containing spaces and quotes.
+- Validate the name and language before generating a greeting.
+- Use the built-in help command to view the command list and detailed instructions.
+- Test commands using ShellTestClient.
+- Run the application in the terminal and test valid and invalid scenarios.
 
-## 1. Kết quả mong đợi
+## 1. Expected Result
 
-Ứng dụng cung cấp command:
+The application provides the command:
 
 ~~~text
 greet [name] [--language <vi|en>] [--uppercase]
 ~~~
 
-Trong đó:
+Where:
 
-| Thành phần | Ý nghĩa | Giá trị mặc định |
+| Component | Meaning | Default value |
 |---|---|---|
-| name | Tên người được chào, là đối số vị trí | bạn |
-| --language, -l | Ngôn ngữ của lời chào | vi |
-| --uppercase, -u | Chuyển toàn bộ lời chào thành chữ hoa | false |
+| name | Name of the person to greet, positional argument | bạn |
+| --language, -l | Language of the greeting | vi |
+| --uppercase, -u | Convert the entire greeting to uppercase | false |
 
-Ví dụ:
+Examples:
 
 ~~~text
 shell:> greet
@@ -52,23 +52,23 @@ shell:> greet Linh -l vi -u
 XIN CHÀO, LINH!
 ~~~
 
-Command cũng có hướng dẫn tích hợp:
+The command also has built-in help:
 
 ~~~text
 shell:> help
 ~~~
 
-Lệnh help liệt kê các command đã đăng ký và mô tả ngắn của chúng. Để xem riêng command chào hỏi:
+The help command lists the registered commands and their short descriptions. To view only the greeting command:
 
 ~~~text
 shell:> help greet
 ~~~
 
-Phần trợ giúp chi tiết hiển thị cú pháp, đối số, tùy chọn và mô tả đã khai báo trong annotation.
+The detailed help section displays the syntax, arguments, options, and descriptions declared in the annotations.
 
-## 2. Tạo project và thêm dependency
+## 2. Create the Project and Add Dependencies
 
-Tạo một ứng dụng Spring Boot với Java tương thích với phiên bản Spring Shell đang chọn. Thêm starter của Spring Shell vào Maven:
+Create a Spring Boot application with a Java version compatible with the chosen Spring Shell version. Add the Spring Shell starter to Maven:
 
 ~~~xml
 <dependency>
@@ -78,11 +78,11 @@ Tạo một ứng dụng Spring Boot với Java tương thích với phiên bả
 </dependency>
 ~~~
 
-Nếu dự án đã quản lý phiên bản Spring Shell bằng dependency management hoặc BOM tương ứng, bỏ thẻ version ở dependency và để bộ quản lý phiên bản cung cấp giá trị nhất quán. Không trộn các module Spring Shell thuộc những phiên bản khác nhau.
+If the project already manages the Spring Shell version via dependency management or the corresponding BOM, omit the version tag in the dependency and let the version manager provide a consistent value. Do not mix Spring Shell modules from different versions.
 
-Starter cung cấp tích hợp Spring Boot và các command chuẩn, trong đó có help. Nếu dùng các module thấp hơn thay cho starter, cần tự bảo đảm những thành phần command chuẩn mà ứng dụng mong đợi đã có mặt.
+The starter provides Spring Boot integration and standard commands, including help. If you use lower-level modules instead of the starter, ensure that the standard command components expected by the application are present.
 
-Cấu trúc source tối thiểu:
+Minimal source structure:
 
 ~~~text
 src/
@@ -97,9 +97,9 @@ src/
         GreetingCommandsTests.java
 ~~~
 
-## 3. Tạo lớp khởi động Spring Boot
+## 3. Create the Spring Boot Bootstrap Class
 
-Tạo GreetingApplication.java:
+Create GreetingApplication.java:
 
 ~~~java
 package com.example.greeting;
@@ -116,13 +116,13 @@ public class GreetingApplication {
 }
 ~~~
 
-@SpringBootApplication bật auto-configuration và component scanning từ package chứa lớp khởi động trở xuống. Vì GreetingCommands nằm trong cùng package, Spring sẽ phát hiện bean command khi ứng dụng khởi động.
+@SpringBootApplication enables auto-configuration and component scanning from the package containing the bootstrap class downward. Because GreetingCommands is in the same package, Spring will detect the command bean when the application starts.
 
-Với ứng dụng Spring Boot, không cần thêm @EnableCommand thủ công cho lớp command được component scan. Nếu xây ứng dụng Spring không dùng Spring Boot, cần đăng ký command target bằng @EnableCommand trên một configuration class.
+For a Spring Boot application, you do not need to manually add @EnableCommand to a component-scanned command class. If building a Spring application without Spring Boot, register command targets using @EnableCommand on a configuration class.
 
-## 4. Viết command chào hỏi
+## 4. Write the Greeting Command
 
-Tạo GreetingCommands.java:
+Create GreetingCommands.java:
 
 ~~~java
 package com.example.greeting;
@@ -139,42 +139,42 @@ public class GreetingCommands {
 
     @Command(
             name = "greet",
-            description = "Chào một người bằng ngôn ngữ được chọn.",
-            group = "Chào hỏi",
-            help = "Hiển thị lời chào cho một tên. Ví dụ: greet; "
+            description = "Greet a person in the selected language.",
+            group = "Greeting",
+            help = "Display a greeting for a name. Examples: greet; "
                     + "greet An; greet \"Nguyễn An\" --language en; "
                     + "greet Linh -l vi -u")
     public String greet(
             @Argument(
                     index = 0,
-                    description = "Tên người được chào",
+                    description = "Name of the person to greet",
                     defaultValue = "bạn")
             String name,
             @Option(
                     shortName = 'l',
                     longName = "language",
-                    description = "Ngôn ngữ lời chào: vi hoặc en",
+                    description = "Greeting language: vi or en",
                     defaultValue = "vi")
             String language,
             @Option(
                     shortName = 'u',
                     longName = "uppercase",
-                    description = "Chuyển lời chào thành chữ hoa",
+                    description = "Convert the greeting to uppercase",
                     defaultValue = "false")
             boolean uppercase) {
 
         String normalizedName = name.strip();
         if (normalizedName.isBlank()) {
             throw new IllegalArgumentException(
-                    "Tên người được chào không được để trống.");
+                    "Name of the person to greet must not be blank.");
         }
 
         String message = switch (language.toLowerCase(Locale.ROOT)) {
             case "vi" -> "Xin chào, " + normalizedName + "!";
             case "en" -> "Hello, " + normalizedName + "!";
             default -> throw new IllegalArgumentException(
-                    "Ngôn ngữ không được hỗ trợ: " + language
-                            + ". Hãy chọn vi hoặc en.");
+                    "Unsupported language: " + language
+                            + ". Please choose vi or en.");
         };
 
         return uppercase ? message.toUpperCase(Locale.ROOT) : message;
@@ -182,138 +182,138 @@ public class GreetingCommands {
 }
 ~~~
 
-Đây là toàn bộ command nghiệp vụ của bài thực hành. Method trả về String; Spring Shell sẽ ghi giá trị trả về vào output của shell. Vì vậy, command không cần tự gọi System.out.println().
+This is the entire business command of the practice exercise. The method returns a String; Spring Shell writes the return value to the shell output. Therefore, the command does not need to call System.out.println() itself.
 
-### 4.1. Vì sao dùng @Component?
+### 4.1. Why Use @Component?
 
-Annotation @Component đăng ký GreetingCommands thành Spring bean. Spring Shell tìm các method được đánh dấu @Command trong những bean phù hợp và tạo command tương ứng.
+The @Component annotation registers GreetingCommands as a Spring bean. Spring Shell scans for methods annotated with @Command in eligible beans and creates the corresponding commands.
 
-Nếu class không được Spring quản lý, method có @Command sẽ không tự xuất hiện trong shell. Khi command không hiển thị trong help, hãy kiểm tra package scan và việc class có được đăng ký thành bean hay không.
+If the class is not managed by Spring, methods with @Command will not automatically appear in the shell. When a command does not show up in help, check package scanning and verify whether the class is registered as a bean.
 
-### 4.2. Đặt tên và mô tả command
+### 4.2. Naming and Describing the Command
 
-Phần annotation:
+Annotation section:
 
 ~~~java
 @Command(
         name = "greet",
-        description = "Chào một người bằng ngôn ngữ được chọn.",
-        group = "Chào hỏi",
-        help = "Hiển thị lời chào cho một tên. Ví dụ: ...")
+        description = "Greet a person in the selected language.",
+        group = "Greeting",
+        help = "Display a greeting for a name. Examples: ...")
 ~~~
 
-Các thuộc tính có mục đích riêng:
+Each attribute has a specific purpose:
 
-| Thuộc tính | Mục đích |
+| Attribute | Purpose |
 |---|---|
-| name | Tên mà người dùng gõ để gọi command |
-| description | Mô tả ngắn hiển thị trong danh sách help |
-| group | Nhóm dùng để tổ chức command trong tài liệu trợ giúp |
-| help | Hướng dẫn dài hơn, có thể kèm ví dụ sử dụng |
+| name | The name users type to invoke the command |
+| description | Short description shown in the help list |
+| group | Group used to organize commands in the help documentation |
+| help | Longer instructions, which can include usage examples |
 
-group là nhãn phân nhóm trong help; nó không tự thêm tiền tố vào cú pháp command. Người dùng vẫn gọi greet, không phải chao-hoi greet.
+group is a grouping label in help; it does not automatically add a prefix to the command syntax. Users still invoke greet, not greeting greet.
 
-Tên command nên ngắn, ổn định và dùng từ mà người vận hành dễ nhớ. Mô tả nên nói rõ hành động của command. Phần help có thể giải thích thêm cách kết hợp option và đưa ra ví dụ copy được.
+Command names should be short, stable, and use words that operators can easily remember. The description should clearly state what the command does. The help section can further explain how to combine options and provide copyable examples.
 
-### 4.3. Khai báo đối số vị trí bằng @Argument
+### 4.3. Declaring a Positional Argument with @Argument
 
-Đối số đầu tiên:
+The first argument:
 
 ~~~java
 @Argument(
         index = 0,
-        description = "Tên người được chào",
+        description = "Name of the person to greet",
         defaultValue = "bạn")
 String name
 ~~~
 
-@Argument dùng cho giá trị được xác định theo vị trí trong command line. index bắt đầu từ 0:
+@Argument is used for values identified by their position on the command line. index starts at 0:
 
-- index = 0 là đối số vị trí thứ nhất.
-- index = 1 là đối số vị trí thứ hai.
-- Các đối số tiếp theo tăng dần theo thứ tự.
+- index = 0 is the first positional argument.
+- index = 1 is the second positional argument.
+- Subsequent arguments increment sequentially.
 
-name có defaultValue là bạn. Vì vậy, khi người dùng chỉ gõ greet, Spring Shell đưa giá trị mặc định vào tham số name.
+name has a defaultValue of bạn. Therefore, when the user only types greet, Spring Shell passes the default value into the name parameter.
 
-Khi người dùng gõ greet An, giá trị An được dùng thay cho mặc định.
+When the user types greet An, the value An is used instead of the default.
 
-Đối số vị trí phù hợp với một giá trị tự nhiên, thường xuyên xuất hiện và dễ hiểu từ vị trí của nó. Nếu command có nhiều giá trị dễ nhầm lẫn, hãy ưu tiên option có tên rõ ràng.
+Positional arguments fit a single natural value that appears frequently and is easy to understand from its position. If a command has multiple values that are easy to confuse, prefer clearly named options.
 
-### 4.4. Khai báo tùy chọn bằng @Option
+### 4.4. Declaring Options with @Option
 
-Tùy chọn ngôn ngữ:
+The language option:
 
 ~~~java
 @Option(
         shortName = 'l',
         longName = "language",
-        description = "Ngôn ngữ lời chào: vi hoặc en",
+        description = "Greeting language: vi or en",
         defaultValue = "vi")
 String language
 ~~~
 
-Tùy chọn có hai cách gọi:
+The option has two ways to be invoked:
 
-- Dạng dài: --language vi
-- Dạng ngắn: -l vi
+- Long form: --language vi
+- Short form: -l vi
 
-Tùy chọn có tên giúp người đọc hiểu ý nghĩa giá trị ngay cả khi command có nhiều tham số. shortName là một ký tự; longName là tên dài dễ đọc.
+Named options help readers understand the meaning of a value even when a command has many parameters. shortName is a single character; longName is a readable long name.
 
-Tùy chọn uppercase:
+The uppercase option:
 
 ~~~java
 @Option(
         shortName = 'u',
         longName = "uppercase",
-        description = "Chuyển lời chào thành chữ hoa",
+        description = "Convert the greeting to uppercase",
         defaultValue = "false")
 boolean uppercase
 ~~~
 
-Đây là option kiểu boolean. Mặc định false nên lời chào giữ nguyên kiểu chữ. Người dùng có thể bật cờ bằng:
+This is a boolean option. It defaults to false so the greeting keeps its normal letter case. Users can enable the flag with:
 
 ~~~text
 greet An --uppercase
 greet An -u
 ~~~
 
-Có thể truyền giá trị boolean tường minh:
+An explicit boolean value can also be passed:
 
 ~~~text
 greet An --uppercase=true
 greet An --uppercase false
 ~~~
 
-Trong cú pháp Spring Shell 4.x, boolean option có thể được dùng như cờ không kèm giá trị để bật true. Những option khác cần có giá trị theo kiểu dữ liệu của chúng.
+In Spring Shell 4.x syntax, a boolean option can be used as a flag without a value to set it to true. Other options require a value matching their data type.
 
-## 5. Phân biệt đối số và tùy chọn
+## 5. Distinguishing Arguments and Options
 
-Đối số vị trí và option đều cung cấp dữ liệu cho method command, nhưng cách người dùng biểu đạt khác nhau:
+Positional arguments and options both supply data to a command method, but users express them differently:
 
-| Đặc điểm | Đối số vị trí | Tùy chọn |
+| Characteristic | Positional Argument | Option |
 |---|---|---|
 | Annotation | @Argument | @Option |
-| Nhận diện | Vị trí trong command | Tên option |
-| Cú pháp ví dụ | greet An | greet --language en |
-| Giá trị mặc định | Có thể khai báo | Có thể khai báo |
-| Dạng ngắn | Không có | Có thể có, ví dụ -l |
-| Phù hợp | Giá trị chính, đơn giản | Cấu hình bổ sung hoặc giá trị có thể tùy chỉnh |
+| Identification | Position in command | Option name |
+| Example syntax | greet An | greet --language en |
+| Default value | Can be declared | Can be declared |
+| Short form | None | Optional, e.g. -l |
+| Best suited for | Primary, simple value | Additional configuration or customizable values |
 
-Với command greet:
+With the greet command:
 
 ~~~text
 greet "Nguyễn An" --language en --uppercase
 ~~~
 
-Nguyễn An là đối số vị trí. en là giá trị của option language. uppercase là cờ boolean.
+Nguyễn An is a positional argument. en is the value of the language option. uppercase is a boolean flag.
 
-Spring Shell hỗ trợ option và argument theo cú pháp dài/ngắn. Option và argument có thể xuất hiện theo thứ tự khác nhau trong command line. Tuy nhiên, để command dễ đọc, hãy giữ cách trình bày nhất quán trong tài liệu và ví dụ.
+Spring Shell supports options and arguments in long/short syntax. Options and arguments can appear in different orders on the command line. However, to keep commands readable, maintain a consistent presentation in documentation and examples.
 
-## 6. Cách parser xử lý giá trị có dấu cách
+## 6. How the Parser Handles Values with Spaces
 
-Parser chia input thành các từ theo khoảng trắng. Nếu giá trị chứa dấu cách, hãy đặt toàn bộ giá trị trong dấu nháy đơn hoặc nháy kép.
+The parser splits input into tokens by whitespace. If a value contains spaces, enclose the entire value in single or double quotes.
 
-Ví dụ đúng:
+Valid examples:
 
 ~~~text
 greet "Nguyễn An"
@@ -321,124 +321,124 @@ greet 'Nguyễn An'
 greet --language en "Nguyễn An"
 ~~~
 
-Trong các ví dụ này, command nhận name là một chuỗi Nguyễn An.
+In these examples, the command receives name as a single string Nguyễn An.
 
-Nếu bỏ dấu nháy:
+If quotes are omitted:
 
 ~~~text
 greet Nguyễn An
 ~~~
 
-parser có thể hiểu Nguyễn và An là hai đối số riêng. Vì command hiện chỉ khai báo một đối số name, input đó không còn đúng hợp đồng.
+the parser may interpret Nguyễn and An as two separate arguments. Because the command currently declares only one name argument, that input no longer matches the contract.
 
-Có thể dùng dấu nháy kép khi giá trị chứa dấu nháy đơn và ngược lại:
+You can use double quotes when the value contains a single quote and vice versa:
 
 ~~~text
 greet "An's team"
-greet 'An nói "Xin chào"'
+greet 'An said "Hello"'
 ~~~
 
-Nếu cần đưa chính dấu nháy đang bao quanh vào giá trị, escape dấu nháy bằng dấu gạch chéo ngược theo quy tắc parser. Không dùng cách quoting của Bash hoặc PowerShell để suy luận máy móc cách parser nội bộ của Spring Shell xử lý chuỗi; hai lớp parser có thể khác nhau khi command được gọi từ terminal bên ngoài.
+If you need to include the same quote character used as the delimiter inside the value, escape the quote with a backslash according to the parser rules. Do not rely mechanically on Bash or PowerShell quoting rules to infer how Spring Shell's internal parser handles strings; the two parsing layers can differ when commands are invoked from an external terminal.
 
-## 7. Validate dữ liệu đầu vào
+## 7. Validating Input Data
 
-Một CLI dễ dùng phải báo lỗi rõ khi người dùng truyền dữ liệu không hợp lệ. Trong ví dụ này có hai quy tắc:
+An easy-to-use CLI must report clear errors when users pass invalid data. In this example there are two rules:
 
-1. Tên người được chào không được rỗng hoặc chỉ có khoảng trắng.
-2. language chỉ nhận vi hoặc en.
+1. The name of the person to greet must not be empty or whitespace-only.
+2. language only accepts vi or en.
 
-Kiểm tra tên:
+Checking the name:
 
 ~~~java
 String normalizedName = name.strip();
 if (normalizedName.isBlank()) {
     throw new IllegalArgumentException(
-            "Tên người được chào không được để trống.");
+            "Name of the person to greet must not be blank.");
 }
 ~~~
 
-strip() loại bỏ khoảng trắng ở hai đầu chuỗi. isBlank() phát hiện chuỗi rỗng hoặc chỉ chứa whitespace.
+strip() removes leading and trailing whitespace from the string. isBlank() detects empty strings or strings containing only whitespace.
 
-Kiểm tra ngôn ngữ:
+Checking the language:
 
 ~~~java
 String message = switch (language.toLowerCase(Locale.ROOT)) {
     case "vi" -> "Xin chào, " + normalizedName + "!";
     case "en" -> "Hello, " + normalizedName + "!";
     default -> throw new IllegalArgumentException(
-            "Ngôn ngữ không được hỗ trợ: " + language
-                    + ". Hãy chọn vi hoặc en.");
+            "Unsupported language: " + language
+                    + ". Please choose vi or en.");
 };
 ~~~
 
-Locale.ROOT giúp chuẩn hóa mã ngôn ngữ theo quy tắc không phụ thuộc locale mặc định của máy đang chạy. Nếu người dùng gõ EN hoặc En, command vẫn chấp nhận và xử lý như en.
+Locale.ROOT normalizes the language code independently of the host machine's default locale. If a user types EN or En, the command still accepts and processes it as en.
 
-Validation diễn ra trước khi tạo kết quả. Khi input không hợp lệ, command ném IllegalArgumentException để Spring Shell xử lý lỗi thực thi và hiển thị thông báo. Không tiếp tục trả lời như thể thao tác thành công.
+Validation runs before building the result. When input is invalid, the command throws IllegalArgumentException so Spring Shell handles the execution error and displays the message. Do not continue returning a response as if the operation succeeded.
 
-Với command thực tế, validation có thể được khai báo bằng Bean Validation annotation trên tham số nếu ứng dụng đã có dependency validation phù hợp. Bài này dùng kiểm tra trực tiếp để làm rõ quy tắc nghiệp vụ và không yêu cầu thêm dependency.
+In real-world commands, validation can be declared with Bean Validation annotations on parameters if the application already has the appropriate validation dependency. This exercise uses direct checks to make business rules explicit and avoid requiring extra dependencies.
 
-## 8. Trợ giúp rõ ràng ngay trong shell
+## 8. Clear Help Directly in the Shell
 
-Trợ giúp của Spring Shell được tạo từ metadata command và tham số. Hãy khai báo mô tả ở cả cấp command và cấp từng tham số.
+Spring Shell's help is generated from command and parameter metadata. Declare descriptions at both the command level and the individual parameter level.
 
-### 8.1. Danh sách command
+### 8.1. Command List
 
-Gõ:
+Type:
 
 ~~~text
 help
 ~~~
 
-Spring Shell hiển thị danh sách command đã đăng ký cùng mô tả ngắn. Người dùng có thể nhận ra greet làm gì mà chưa cần đọc source code.
+Spring Shell displays the list of registered commands along with their short descriptions. Users can recognize what greet does without having to read the source code.
 
-### 8.2. Trợ giúp chi tiết
+### 8.2. Detailed Help
 
-Gõ:
+Type:
 
 ~~~text
 help greet
 ~~~
 
-Phần help chi tiết lấy thông tin từ:
+The detailed help pulls information from:
 
-- @Command.description: mô tả ngắn.
-- @Command.help: giải thích và ví dụ.
-- @Argument.description: ý nghĩa đối số name.
-- @Option.description: ý nghĩa language và uppercase.
-- defaultValue: giá trị được dùng khi input bị bỏ qua.
+- @Command.description: short description.
+- @Command.help: explanation and examples.
+- @Argument.description: meaning of the name argument.
+- @Option.description: meaning of language and uppercase.
+- defaultValue: value used when input is omitted.
 
-Định dạng và cách sắp xếp các mục có thể thay đổi theo phiên bản hoặc terminal theme. Điều quan trọng là nội dung mô tả và cú pháp phải rõ ràng, nhất quán với hành vi thật.
+Formatting and section ordering may vary across versions or terminal themes. What matters is that the description content and syntax are clear and consistent with actual behavior.
 
-### 8.3. Viết help hướng tới người sử dụng
+### 8.3. Writing User-Oriented Help
 
-Một phần help tốt nên trả lời:
+A good help section should answer:
 
-- Command thực hiện việc gì?
-- Đối số nào có thể hoặc phải truyền?
-- Option nào có sẵn?
-- Giá trị mặc định là gì?
-- Các giá trị nào được chấp nhận?
-- Có ví dụ nào cho cách gọi phổ biến?
+- What does the command do?
+- Which arguments can or must be passed?
+- Which options are available?
+- What are the default values?
+- Which values are accepted?
+- Are there examples for common invocations?
 
-Ví dụ help của greet nêu rõ hai ngôn ngữ được hỗ trợ và cung cấp cách gọi với cả tên có dấu cách. Người dùng có thể sao chép ví dụ và điều chỉnh tên của mình.
+The help example for greet clearly states the two supported languages and provides invocations including names with spaces. Users can copy the example and substitute their own name.
 
-Với command được khai báo theo annotation như bài này, dùng built-in command help để xem hướng dẫn. Không giả định mọi method command đều tự có option --help hoặc -h; cách xử lý các cờ help đó phụ thuộc loại command và cơ chế đăng ký tương ứng.
+For annotation-declared commands like in this exercise, use the built-in help command to view instructions. Do not assume every command method automatically supports a --help or -h option; how those help flags are handled depends on the command type and registration mechanism.
 
-## 9. Chạy ứng dụng
+## 9. Running the Application
 
-Từ thư mục project, chạy bằng Maven:
+From the project directory, run with Maven:
 
 ~~~bash
 ./mvnw spring-boot:run
 ~~~
 
-Trên Windows:
+On Windows:
 
 ~~~powershell
 .\mvnw.cmd spring-boot:run
 ~~~
 
-Khi shell khởi động, thử các lệnh:
+Once the shell starts, try the commands:
 
 ~~~text
 greet
@@ -450,55 +450,55 @@ help
 help greet
 ~~~
 
-Nếu muốn chạy artifact đã đóng gói:
+If you want to run the packaged artifact:
 
 ~~~bash
 ./mvnw package
 java -jar target/greeting-cli-0.0.1-SNAPSHOT.jar
 ~~~
 
-Tên JAR thực tế phụ thuộc artifactId và version trong pom.xml. Hãy thay đường dẫn ví dụ bằng file được build của project.
+The actual JAR filename depends on the artifactId and version in pom.xml. Replace the example path with the file built by your project.
 
-## 10. Kiểm tra các trường hợp lỗi
+## 10. Testing Error Cases
 
-Thử ngôn ngữ không hỗ trợ:
+Try an unsupported language:
 
 ~~~text
 greet An --language fr
 ~~~
 
-Command phải báo rằng fr không nằm trong tập giá trị hỗ trợ và gợi ý vi hoặc en.
+The command should report that fr is not in the supported set of values and suggest vi or en.
 
-Thử tên chỉ có khoảng trắng:
+Try a whitespace-only name:
 
 ~~~text
 greet "   "
 ~~~
 
-Command phải báo tên không được để trống.
+The command should report that the name must not be blank.
 
-Thử truyền option thiếu giá trị:
+Try passing an option without a value:
 
 ~~~text
 greet An --language
 ~~~
 
-Parser sẽ báo lỗi cú pháp hoặc thiếu giá trị option trước khi command chạy. Đây là lỗi ở ranh giới cú pháp, khác với lỗi validation do method command tự phát hiện.
+The parser will report a syntax error or missing option value before the command runs. This is an error at the syntax boundary, distinct from validation errors detected by the command method itself.
 
-Phân biệt hai nhóm lỗi:
+Distinguish the two error groups:
 
-| Nhóm | Ví dụ | Nơi xử lý |
+| Group | Example | Where Handled |
 |---|---|---|
-| Lỗi cú pháp | Thiếu giá trị --language, option không tồn tại | Command parser và framework |
-| Lỗi nghiệp vụ | language=fr, tên chỉ có khoảng trắng | Logic validation trong command |
+| Syntax error | Missing --language value, unknown option | Command parser and framework |
+| Business error | language=fr, whitespace-only name | Validation logic inside the command |
 
-Thông báo lỗi cần giúp người dùng biết nên sửa phần nào. Không nên để lỗi nội bộ như NullPointerException trở thành phản hồi thông thường cho input sai.
+Error messages should help users understand which part to fix. Avoid letting internal errors such as NullPointerException become the normal response for invalid input.
 
-## 11. Kiểm thử command bằng ShellTestClient
+## 11. Testing Commands with ShellTestClient
 
-Spring Shell cung cấp test utilities để gửi command như thể người dùng nhập vào shell và kiểm tra output.
+Spring Shell provides test utilities to send commands as if a user typed them into the shell and inspect the output.
 
-Để dùng @ShellTest, thêm các module test của Spring Shell cùng phiên bản với starter:
+To use @ShellTest, add the Spring Shell test modules with the same version as the starter:
 
 ~~~xml
 <dependency>
@@ -515,9 +515,9 @@ Spring Shell cung cấp test utilities để gửi command như thể người d
 </dependency>
 ~~~
 
-Đồng thời, dự án cần dependency kiểm thử Spring/JUnit phù hợp, thường được cung cấp qua spring-boot-starter-test.
+At the same time, the project needs appropriate Spring/JUnit testing dependencies, typically provided via spring-boot-starter-test.
 
-Tạo GreetingCommandsTests.java:
+Create GreetingCommandsTests.java:
 
 ~~~java
 package com.example.greeting;
@@ -574,174 +574,174 @@ class GreetingCommandsTests {
 }
 ~~~
 
-@ShellTest thiết lập test context dành cho Spring Shell. @ContextConfiguration chỉ rõ ứng dụng chứa command. ShellTestClient gửi chuỗi command và trả về ShellScreen để kiểm tra nội dung.
+@ShellTest sets up a test context for Spring Shell. @ContextConfiguration specifies the application containing the commands. ShellTestClient sends a command string and returns a ShellScreen to assert its contents.
 
-Các test trên kiểm tra bốn hợp đồng quan trọng:
+These tests verify four key contracts:
 
-- Không truyền name và language thì dùng mặc định.
-- Có thể truyền đối số chứa dấu cách cùng option dài.
-- Có thể dùng option ngắn và cờ boolean.
-- Trợ giúp chi tiết hiển thị command cùng các option.
+- Omitting name and language uses the defaults.
+- An argument containing spaces can be passed together with a long option.
+- Short options and boolean flags can be used.
+- Detailed help displays the command along with its options.
 
-Nếu muốn kiểm tra lỗi validation, có thể gửi input không hợp lệ rồi xác nhận shell hiển thị diagnostic tương ứng. Hãy tránh phụ thuộc vào toàn bộ câu chữ hoặc stack trace nếu chúng không phải hợp đồng công khai.
+If you want to test validation errors, you can send invalid input and verify that the shell displays the corresponding diagnostic. Avoid coupling tests to exact full-message wording or stack traces if they are not part of the public contract.
 
-## 12. Đọc kết quả test và sửa lỗi thường gặp
+## 12. Reading Test Results and Fixing Common Issues
 
-### Command không xuất hiện trong help
+### Command does not appear in help
 
-Kiểm tra:
+Check:
 
-- Lớp chứa command có @Component hoặc được đăng ký thành bean không.
-- Package của command có nằm trong phạm vi component scan không.
-- Method có annotation @Command không.
-- Ứng dụng có đang chạy đúng Spring context không.
+- Whether the command class has @Component or is registered as a bean.
+- Whether the command's package is within the component scan scope.
+- Whether the method has the @Command annotation.
+- Whether the application is running the right Spring context.
 
-### Tên command khác với dự kiến
+### Command name differs from expected
 
-Kiểm tra thuộc tính name trong @Command. Nếu bỏ name, Spring Shell có thể lấy tên method làm tên command. Với CLI có hợp đồng công khai, khai báo name rõ ràng giúp tránh thay đổi ngoài ý muốn khi đổi tên method Java.
+Check the name attribute in @Command. If name is omitted, Spring Shell may use the method name as the command name. For CLIs with a public contract, declaring name explicitly prevents unintended changes when renaming a Java method.
 
-### Đối số name không nhận cả họ tên
+### The name argument does not capture the full name
 
-Đặt toàn bộ giá trị có khoảng trắng trong dấu nháy đơn hoặc kép:
+Enclose the entire value containing spaces in single or double quotes:
 
 ~~~text
 greet "Nguyễn An"
 ~~~
 
-### Option không nhận dạng
+### Option is not recognized
 
-Kiểm tra longName và shortName trong @Option. Tên dài được gọi bằng hai dấu gạch ngang; tên ngắn dùng một dấu gạch ngang và một ký tự.
+Check longName and shortName in @Option. Long names are invoked with two hyphens; short names use one hyphen and a single character.
 
-### Option boolean luôn false
+### Boolean option is always false
 
-Kiểm tra giá trị mặc định và cách gọi cờ. Với ví dụ này, dùng --uppercase hoặc -u để bật. Nếu truyền giá trị tường minh, dùng true hoặc false.
+Check the default value and how the flag is invoked. In this example, use --uppercase or -u to enable it. If passing an explicit value, use true or false.
 
-### Help thiếu phần giải thích
+### Help is missing explanations
 
-Kiểm tra description và help của @Command, description của từng @Argument/@Option. Mô tả ngắn và hướng dẫn dài có vai trò khác nhau; không nên để trống tất cả rồi kỳ vọng help tự suy ra ý nghĩa nghiệp vụ.
+Check description and help on @Command, and description on each @Argument/@Option. Short descriptions and long help serve different roles; do not leave everything blank and expect help to infer business meaning automatically.
 
-### Test không tìm thấy ShellTestClient
+### Test cannot find ShellTestClient
 
-Kiểm tra hai dependency spring-shell-test và spring-shell-test-autoconfigure đã có trong test scope và cùng phiên bản với Spring Shell starter. Kiểm tra import package org.springframework.shell.test và org.springframework.shell.test.autoconfigure.
+Check that both spring-shell-test and spring-shell-test-autoconfigure are in test scope with the same version as the Spring Shell starter. Check package imports for org.springframework.shell.test and org.springframework.shell.test.autoconfigure.
 
-## 13. Mở rộng bài thực hành
+## 13. Extending the Practice Exercise
 
-Sau khi command cơ bản hoạt động, hãy thử các thay đổi sau:
+Once the basic command works, try the following changes:
 
-**Bài tập A — Thêm ngôn ngữ mới**
+**Exercise A — Add a New Language**
 
-Thêm ngôn ngữ ja với lời chào tiếng Nhật. Cập nhật validation, mô tả option và help để phản ánh tập giá trị mới. Viết test cho giá trị ja.
+Add language ja with a Japanese greeting. Update validation, option description, and help to reflect the new set of values. Write a test for the ja value.
 
-**Bài tập B — Thêm option tên dài**
+**Exercise B — Add a Title Option**
 
-Thêm option --title để thêm danh xưng trước tên người được chào. Ví dụ:
+Add a --title option to prepend an honorific before the greeted person's name. For example:
 
 ~~~text
 greet An --title "chị"
 ~~~
 
-Kết quả có thể là:
+The result could be:
 
 ~~~text
 Xin chào, chị An!
 ~~~
 
-Xác định rõ title có giá trị mặc định hay không và cập nhật phần help.
+Clearly decide whether title has a default value and update the help section.
 
-**Bài tập C — Thêm option đảo ngược**
+**Exercise C — Add an Inverse Option**
 
-Thêm --lowercase để chuyển output thành chữ thường. Xác định hành vi khi người dùng truyền cả --uppercase và --lowercase. Có thể từ chối tổ hợp xung đột bằng validation hoặc định nghĩa một quy tắc ưu tiên rõ ràng.
+Add --lowercase to convert the output to lowercase. Define the behavior when the user passes both --uppercase and --lowercase. You can reject the conflicting combination with validation or define a clear precedence rule.
 
-**Bài tập D — Chào nhiều người**
+**Exercise D — Greet Multiple People**
 
-Tạo command greet-many nhận một tập đối số tên bằng @Arguments. Dùng String.join để tạo lời chào cho nhiều người. Đọc tài liệu API của @Arguments để hiểu cách thu thập phần còn lại của command line và thuộc tính arity.
+Create a greet-many command that accepts multiple name arguments using @Arguments. Use String.join to build a greeting for multiple people. Read the @Arguments API documentation to understand how remaining command-line tokens are collected and how the arity attribute works.
 
-**Bài tập E — Làm help thân thiện hơn**
+**Exercise E — Make Help Friendlier**
 
-Viết lại help để có ví dụ cho:
+Rewrite the help text to include examples for:
 
-- Lời chào mặc định.
-- Lời chào bằng tiếng Anh.
-- Tên chứa khoảng trắng.
-- Chế độ chữ hoa.
+- Default greeting.
+- English greeting.
+- Name containing spaces.
+- Uppercase mode.
 
-Sau đó kiểm tra help greet trong test.
+Then verify help greet in tests.
 
-## 14. Nguyên tắc thiết kế command dễ dùng
+## 14. Principles for Designing Easy-to-Use Commands
 
-Một command tốt nên:
+A good command should:
 
-- Có tên ngắn, rõ nghĩa và ổn định.
-- Dùng argument cho dữ liệu vị trí chính, option cho cấu hình bổ sung.
-- Đặt defaultValue có chủ đích và mô tả mặc định trong help.
-- Có short option dễ nhớ nhưng tránh trùng lặp trong cùng command.
-- Nêu rõ giá trị hợp lệ trong description.
-- Báo lỗi validation gần với ngôn ngữ người dùng.
-- Không bắt người dùng đoán thứ tự tham số nếu có thể dùng option có tên.
-- Cung cấp ví dụ có thể sao chép.
-- Được kiểm thử cả hành vi thành công và input sai.
+- Have a short, meaningful, and stable name.
+- Use arguments for primary positional data and options for additional configuration.
+- Set defaultValue intentionally and document defaults in help.
+- Provide memorable short options while avoiding duplicates within the same command.
+- Clearly state valid values in description.
+- Report validation errors in language close to the user.
+- Not force users to guess parameter order when named options can be used.
+- Provide copyable examples.
+- Be tested for both successful behavior and invalid input.
 
-Không nên thêm option chỉ vì framework hỗ trợ. Mỗi option mới làm tăng số cách kết hợp mà người dùng phải hiểu và đội phát triển phải duy trì.
+Do not add options just because the framework supports them. Every new option increases the number of combinations users must understand and the development team must maintain.
 
-## 15. Checklist hoàn thành
+## 15. Completion Checklist
 
-- [ ] Project có Spring Boot và spring-shell-starter tương thích.
-- [ ] Lớp khởi động có @SpringBootApplication.
-- [ ] Lớp command được đăng ký thành Spring bean.
-- [ ] Command có tên greet rõ ràng.
-- [ ] Command có description, group và help.
-- [ ] Tên người được chào là đối số vị trí có mô tả và mặc định.
-- [ ] language là option có tên dài, tên ngắn, mô tả và mặc định.
-- [ ] uppercase là option boolean có mặc định false.
-- [ ] Tên rỗng bị từ chối.
-- [ ] Chỉ vi và en được chấp nhận.
-- [ ] Tên có dấu cách được truyền trong dấu nháy.
-- [ ] help liệt kê command.
-- [ ] help greet hiển thị hướng dẫn và tham số.
-- [ ] Test xác minh mặc định, option dài, option ngắn và help.
-- [ ] Ứng dụng chạy được từ Maven hoặc JAR đã đóng gói.
+- [ ] The project has compatible Spring Boot and spring-shell-starter versions.
+- [ ] The bootstrap class has @SpringBootApplication.
+- [ ] The command class is registered as a Spring bean.
+- [ ] The command has a clear name greet.
+- [ ] The command has description, group, and help.
+- [ ] The greeted person's name is a positional argument with a description and default.
+- [ ] language is an option with a long name, short name, description, and default.
+- [ ] uppercase is a boolean option with default false.
+- [ ] Blank names are rejected.
+- [ ] Only vi and en are accepted.
+- [ ] Names with spaces are passed in quotes.
+- [ ] help lists the command.
+- [ ] help greet displays usage instructions and parameters.
+- [ ] Tests verify defaults, long options, short options, and help.
+- [ ] The application runs via Maven or a packaged JAR.
 
-## 16. Tự kiểm tra
+## 16. Self-Check
 
-**Câu 1.** Annotation nào đánh dấu một method thành command của Spring Shell 4.x?
+**Question 1.** Which annotation marks a method as a Spring Shell 4.x command?
 
-**Gợi ý trả lời:** @Command. Method phải thuộc một bean Spring được phát hiện trong application context.
+**Suggested answer:** @Command. The method must belong to a Spring bean discovered in the application context.
 
-**Câu 2.** Khác biệt giữa @Argument và @Option là gì?
+**Question 2.** What is the difference between @Argument and @Option?
 
-**Gợi ý trả lời:** @Argument nhận giá trị theo vị trí; @Option nhận giá trị theo tên dài hoặc tên ngắn.
+**Suggested answer:** @Argument receives a value by position; @Option receives a value by long name or short name.
 
-**Câu 3.** index của @Argument bắt đầu từ số nào?
+**Question 3.** What number does the index of @Argument start from?
 
-**Gợi ý trả lời:** Bắt đầu từ 0.
+**Suggested answer:** It starts from 0.
 
-**Câu 4.** Trong ví dụ, vì sao greet không cần truyền tên?
+**Question 4.** In the example, why does greet not require passing a name?
 
-**Gợi ý trả lời:** Đối số name có defaultValue là bạn, nên Spring Shell cung cấp giá trị mặc định khi người dùng bỏ qua đối số.
+**Suggested answer:** The name argument has defaultValue set to bạn, so Spring Shell supplies the default value when the user omits the argument.
 
-**Câu 5.** Làm thế nào bật option boolean uppercase?
+**Question 5.** How do you enable the boolean option uppercase?
 
-**Gợi ý trả lời:** Gõ --uppercase hoặc -u. Có thể truyền tường minh --uppercase=true.
+**Suggested answer:** Type --uppercase or -u. You can also pass --uppercase=true explicitly.
 
-**Câu 6.** Dùng command nào để xem hướng dẫn chi tiết của greet?
+**Question 6.** Which command is used to view detailed help for greet?
 
-**Gợi ý trả lời:** help greet.
+**Suggested answer:** help greet.
 
-**Câu 7.** Vì sao phải đặt Nguyễn An trong dấu nháy?
+**Question 7.** Why must Nguyễn An be placed in quotes?
 
-**Gợi ý trả lời:** Parser tách input theo khoảng trắng. Dấu nháy làm cả cụm có khoảng trắng trở thành một đối số.
+**Suggested answer:** The parser splits input by whitespace. Quotes make the entire phrase containing spaces a single argument.
 
-**Câu 8.** Spring Shell test client nào dùng để gửi command trong test?
+**Question 8.** Which Spring Shell test client is used to send commands in tests?
 
-**Gợi ý trả lời:** ShellTestClient; sendCommand() nhận chuỗi command và trả về ShellScreen để kiểm tra bằng ShellAssertions.
+**Suggested answer:** ShellTestClient; sendCommand() accepts a command string and returns a ShellScreen to inspect with ShellAssertions.
 
-## Kết luận
+## Conclusion
 
-Bài thực hành đã xây dựng một CLI chào hỏi hoàn chỉnh bằng Spring Shell 4.x. Command greet nhận tên bằng @Argument, nhận ngôn ngữ và chế độ chữ hoa bằng @Option, kiểm tra dữ liệu trước khi tạo kết quả và trả String để shell hiển thị.
+This practice exercise built a complete greeting CLI using Spring Shell 4.x. The greet command accepts a name via @Argument, accepts language and uppercase mode via @Option, validates data before generating output, and returns a String for the shell to display.
 
-Trợ giúp được tạo từ mô tả command, mô tả tham số và ví dụ trong thuộc tính help. Người dùng có thể dùng help để xem danh sách lệnh và help greet để đọc cách gọi cụ thể. Cuối cùng, ShellTestClient xác nhận các đường chạy mặc định, option dài, option ngắn và phần help. Đây là nền tảng để mở rộng CLI sang nhiều command mà vẫn giữ cú pháp nhất quán và dễ tự khám phá.
+Help is generated from the command description, parameter descriptions, and examples in the help attribute. Users can run help to view the command list and help greet to read specific invocation details. Finally, ShellTestClient verifies the default execution path, long options, short options, and help output. This provides a foundation for expanding the CLI to multiple commands while keeping syntax consistent and self-discoverable.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell 4.0.3 — Command Registration](https://docs.spring.io/spring-shell/reference/commands/registration.html)
 - [Spring Shell 4.0.3 — Command Syntax](https://docs.spring.io/spring-shell/reference/commands/syntax.html)

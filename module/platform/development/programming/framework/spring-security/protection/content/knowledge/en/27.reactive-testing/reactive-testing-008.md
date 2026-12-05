@@ -1,13 +1,13 @@
-# Kiểm tra header cùng redirect trên ứng dụng WebFlux
+# Testing Headers Alongside Redirects in WebFlux Applications
 
-> **Chương:** Kiểm thử Reactive  
+> **Chapter:** Reactive Testing  
 > **Module:** `SPRING_SECURITY_HTTP_PROTECTION`  
-> **Chủ đề:** Kiểm thử đồng thời **HTTP response headers** và **redirects** trong ứng dụng Spring Security WebFlux: các header mặc định, CSP, HSTS, cookie/session, redirect khi chưa xác thực, sau login/logout, từ controller và khi buộc HTTPS.  
-> **Phạm vi:** Spring Security 6.5/7.x, Spring Framework WebFlux, Spring Boot 3.5/4.x, JUnit Jupiter và `WebTestClient`; ví dụ Java 17+. Chú ý sự khác biệt giữa mock WebTestClient, HTTP server thật và browser qua TLS/reverse proxy.
+> **Topic:** Testing **HTTP response headers** and **redirects** together in Spring Security WebFlux applications: default headers, CSP, HSTS, cookies/sessions, unauthenticated redirects, post-login/logout redirects, controller redirects, and HTTPS enforcement.  
+> **Scope:** Spring Security 6.5/7.x, Spring Framework WebFlux, Spring Boot 3.5/4.x, JUnit Jupiter, and `WebTestClient`; Java 17+ examples. Pay close attention to differences between mock `WebTestClient`, live HTTP servers, and browsers behind TLS/reverse proxies.
 
-## 1. Vì sao cần kiểm tra header **cùng** redirect?
+## 1. Why Test Headers **Together** with Redirects?
 
-Một ứng dụng WebFlux có thể trả:
+A WebFlux application might respond:
 
 ```http
 HTTP/1.1 302 Found
@@ -17,74 +17,74 @@ X-Content-Type-Options: nosniff
 X-Frame-Options: DENY
 ```
 
-Một test chỉ viết `expectStatus().is3xxRedirection()` chưa đủ. Response có thể redirect tới **sai địa chỉ**, tạo open redirect, rò host nội bộ, chuyển từ HTTPS xuống HTTP hoặc thiếu header cần thiết. Ngược lại, test chỉ assert `nosniff`/CSP trên HTTP 200 có thể bỏ sót **response 302/401/403** được client và browser nhận trong luồng authentication.
+A test asserting only `expectStatus().is3xxRedirection()` is insufficient. The response might redirect to the **wrong destination**, introduce an open redirect, leak an internal host, downgrade HTTPS to HTTP, or omit essential headers. Conversely, a test asserting `nosniff`/CSP only on HTTP 200 responses misses **302/401/403 responses** received by clients and browsers during authentication flows.
 
-Tình huống sản xuất điển hình:
+Typical production scenarios:
 
-1. Người dùng truy cập `GET /account/home` khi chưa login.
-2. Spring Security redirect đến `/login` (hoặc API dùng Bearer trả 401, không redirect).
-3. Sau login thành công, server đưa người dùng về URL phù hợp theo request-cache/success strategy.
-4. Người dùng POST tạo đơn, handler trả 303 để client tải trang xác nhận bằng GET.
-5. Ứng dụng chạy sau ingress HTTPS, nhưng Spring nhìn thấy HTTP nội bộ và tạo `Location: http://...` hoặc vòng lặp redirect.
-6. Một số trang HTML do CDN/frontend khác phục vụ có CSP/HSTS khác với response JSON từ WebFlux.
+1. An unauthenticated user requests `GET /account/home`.
+2. Spring Security redirects to `/login` (whereas a Bearer API returns 401 without redirecting).
+3. After successful login, the server routes the user back via a request-cache or success strategy.
+4. A user submits a POST to create an order, and the handler returns 303 so the client fetches the confirmation page with GET.
+5. The app sits behind HTTPS ingress, yet Spring sees plain internal HTTP and produces `Location: http://...` or an infinite redirect loop.
+6. HTML pages served by a separate CDN/frontend carry different CSP/HSTS from JSON responses emitted by WebFlux.
 
-Muốn khẳng định đúng chính sách, phải kiểm tra **status + Location + response headers + cookie/session + selected security chain + hành vi qua browser**. Bài này tổ chức các kiểm thử đó theo mức độ tin cậy.
+To verify the full policy, you must test **status + `Location` + response headers + cookies/sessions + selected security chain + real browser behavior**. This lesson structures those tests by increasing confidence.
 
-### 1.1. Kết quả học tập
+### 1.1. Learning Outcomes
 
-Người học sẽ:
+You will learn to:
 
-1. Phân biệt redirect từ controller với redirect do `ServerAuthenticationEntryPoint`, authentication success/failure, logout và `redirectToHttps`.
-2. Hiểu security headers mặc định của Spring Security và những header cần chủ động cấu hình, đặc biệt CSP, HSTS, `Referrer-Policy`.
-3. Dùng `WebTestClient` kiểm tra `Location`, 301/302/303/307/308, `Cache-Control`, `X-Content-Type-Options`, `X-Frame-Options` và CSP.
-4. Kiểm chứng **HSTS chỉ có trên response HTTPS**, không nhầm với redirect HTTP → HTTPS.
-5. Viết tests cho đăng nhập chưa xác thực, POST có/thiếu CSRF, login/logout và API trả 401 thay vì redirect.
-6. Chống open redirect, protocol downgrade, rò host/port nội bộ, redirect loops, cache/headers sai trên 3xx.
-7. Đối chiếu mock context, live `RANDOM_PORT`, ingress/CDN và browser HTTPS; tách CORS/cookie/CSP issues.
-8. Xây ma trận hồi quy và runbook chẩn đoán có thể đưa vào CI.
+1. Distinguish controller redirects from redirects emitted by `ServerAuthenticationEntryPoint`, authentication success/failure, logout, and `redirectToHttps`.
+2. Understand Spring Security's default security headers versus headers you must configure explicitly—especially CSP, HSTS, and `Referrer-Policy`.
+3. Use `WebTestClient` to assert `Location`, 301/302/303/307/308, `Cache-Control`, `X-Content-Type-Options`, `X-Frame-Options`, and CSP.
+4. Verify **HSTS appears only on HTTPS responses**, without confusing it with an HTTP → HTTPS redirect.
+5. Write tests for unauthenticated redirects, POSTs with/without CSRF, login/logout, and APIs returning 401 instead of redirecting.
+6. Prevent open redirects, protocol downgrades, internal host/port leaks, redirect loops, and bad cache/headers on 3xx responses.
+7. Compare mock contexts, live `RANDOM_PORT`, ingress/CDN, and HTTPS browsers while isolating CORS/cookie/CSP issues.
+8. Build a regression matrix and diagnostic runbook suitable for CI.
 
-## 2. Response headers và redirects có quan hệ thế nào?
+## 2. How Do Response Headers and Redirects Relate?
 
-Redirect là **một response HTTP** có status 3xx và thường có `Location` cho client đi tới URL khác; security headers cũng là các field trên response ấy. Nhưng hiệu lực của chúng có phạm vi khác nhau:
+A redirect is an **HTTP response** carrying a 3xx status and normally a `Location` pointing the client elsewhere; security headers are fields on that same response. Yet their scopes differ:
 
-| Thành phần | Vai trò | Kiểm thử cần làm |
+| Component | Role | What to Test |
 | --- | --- | --- |
-| `Location` | Đích client có thể đi tới | Scheme, host, port, path, query, allowlist và encoding |
-| `Cache-Control` | Kiểm soát lưu response | Trang nhạy cảm/redirect login không bị cache tùy tiện |
-| `X-Content-Type-Options: nosniff` | Hạn chế MIME sniffing | Có trên response qua Security chain |
-| `X-Frame-Options` / CSP `frame-ancestors` | Chống framing/clickjacking | Header trên **HTML document** cần bảo vệ |
-| `Content-Security-Policy` | Hạn chế script, frame, connect, resource loads | **Chủ động cấu hình** cho HTML; không giả định default |
-| `Strict-Transport-Security` | Chính sách HTTPS của **hostname** mà browser nhớ | Chỉ assert trên HTTPS và qua public host |
-| `Referrer-Policy` | Điều khiển dữ liệu Referer ra ngoài | Assert theo policy/version thực tế |
-| `Set-Cookie` | Session/security cookie | `Secure`, `HttpOnly`, `SameSite`, `Domain`, `Path`, rotation/logout |
-| `Access-Control-Allow-*` | Browser cross-origin response access | Origin, method, headers; không thay authentication/CSRF |
+| `Location` | Target the client may navigate to | Scheme, host, port, path, query, allowlist, and encoding |
+| `Cache-Control` | Governs response caching | Sensitive pages and login redirects must not be cached arbitrarily |
+| `X-Content-Type-Options: nosniff` | Restricts MIME sniffing | Present on responses traversing the Security chain |
+| `X-Frame-Options` / CSP `frame-ancestors` | Prevents framing/clickjacking | Present on protected **HTML documents** |
+| `Content-Security-Policy` | Restricts scripts, frames, connections, resource loads | **Explicitly configured** for HTML; never assume a default |
+| `Strict-Transport-Security` | **Hostname-wide** HTTPS policy remembered by browsers | Assert only on HTTPS and via public hosts |
+| `Referrer-Policy` | Controls outgoing Referer data | Assert per your policy and actual resolved version |
+| `Set-Cookie` | Session/security cookies | `Secure`, `HttpOnly`, `SameSite`, `Domain`, `Path`, rotation/logout |
+| `Access-Control-Allow-*` | Cross-origin browser response access | Origin, method, headers; never replaces auth/CSRF |
 
-### 2.1. Các loại redirect cần phân biệt
+### 2.1. Types of Redirects to Distinguish
 
-| Nguồn redirect | Ví dụ | Điểm dễ kiểm thử sai |
+| Redirect Source | Example | Common Testing Pitfall |
 | --- | --- | --- |
-| Controller `ResponseEntity` | `GET /public/go` → `/public/landing` | Chỉ kiểm status, không check Location |
-| Spring Security form login entry point | Anonymous `/account/home` → `/login` | API cũng bị 302 thay vì trả 401 |
-| Login success/failure handler | Đăng nhập thành công → saved request/home; sai password → error page | Request cache/session sai, redirect tới URL ngoài |
-| Logout success handler | POST `/logout` → logout success | Cookie/session cũ vẫn dùng được |
-| `redirectToHttps` | `http://...` → `https://...` | Redirect loop sau TLS termination |
-| Reverse proxy/CDN | HTTP → HTTPS hoặc canonical host | Location bị đổi host, mất path/query |
+| Controller `ResponseEntity` | `GET /public/go` → `/public/landing` | Checking status without verifying `Location` |
+| Spring Security form-login entry point | Anonymous `/account/home` → `/login` | APIs also returning 302 instead of 401 |
+| Login success/failure handler | Valid login → saved request/home; bad password → error page | Wrong request cache/session, or redirecting to external URLs |
+| Logout success handler | POST `/logout` → logout success | Old cookies/sessions remain usable |
+| `redirectToHttps` | `http://...` → `https://...` | Redirect loops behind TLS termination |
+| Reverse proxy / CDN | HTTP → HTTPS or canonical host | `Location` rewrites host or drops path/query |
 
-### 2.2. Các mã trạng thái redirect không hoàn toàn tương đương
+### 2.2. Redirect Status Codes Are Not Equivalent
 
-| HTTP status | Ý nghĩa | Phương thức cho request kế tiếp |
+| HTTP Status | Meaning | Method on Follow-Up Request |
 | --- | --- | --- |
-| 301 Moved Permanently | Đích mới có tính dài hạn | User agent lịch sử có thể chuyển POST thành GET |
-| 302 Found | Redirect tạm | User agent lịch sử có thể chuyển POST thành GET |
-| 303 See Other | Sau POST, client **nên** truy cập Location bằng GET | Phù hợp Post/Redirect/Get |
-| 307 Temporary Redirect | Redirect tạm và **giữ method/body** | Cẩn trọng khi redirect POST và auth credentials |
-| 308 Permanent Redirect | Redirect lâu dài và **giữ method/body** | Không dùng bừa cho flow login |
+| 301 Moved Permanently | Long-term new destination | Historical user agents may change POST to GET |
+| 302 Found | Temporary redirect | Historical user agents may change POST to GET |
+| 303 See Other | After POST, client **should** fetch `Location` with GET | Standard for Post/Redirect/Get |
+| 307 Temporary Redirect | Temporary redirect **preserving method and body** | Dangerous when redirecting POST with credentials/body |
+| 308 Permanent Redirect | Permanent redirect **preserving method and body** | Avoid casually on login flows |
 
-Không hard-code “mọi redirect phải là 302”. Hãy xác định semantics từng endpoint: sau POST thành công thường chọn **303**; redirect HTTPS có status tùy framework/proxy và policy đã thiết kế. Mã 3xx cùng `Location` không tự chứng minh browser đã tới đích.
+Do not hard-code "every redirect must be 302." Match each endpoint's semantics: after a successful POST, prefer **303**; HTTPS redirects depend on your framework/proxy policy. A 3xx status with `Location` alone does not prove the browser actually reached the destination.
 
-### 2.3. Đừng tự động theo redirect trong kiểm thử đầu tiên
+### 2.3. Do Not Auto-Follow Redirects in Your First Test
 
-Trình duyệt có thể tự follow redirect, nhưng kiểm thử **response trung gian** cần nhìn được:
+Browsers follow redirects automatically, whereas testing **intermediate responses** requires seeing each hop:
 
 ```text
 GET /account/home
@@ -94,11 +94,11 @@ GET /account/home
           +-- GET /login -> 200 HTML login
 ```
 
-Hai HTTP responses có thể do **hai chains/servers khác nhau** tạo ra và mang headers khác nhau. Đầu tiên assert riêng 302 + Location + security headers; sau đó GET đích ở một bước khác. Nếu client/tool tự follow, bạn có thể chỉ thấy status cuối 200 và mất bằng chứng redirect đúng.
+Two HTTP responses can originate from **two different chains or servers** with different headers. First assert the 302 + `Location` + security headers directly; fetch the destination in a separate step. If a client auto-follows redirects, you may see only the final 200 and miss a broken redirect hop.
 
-## 3. Security headers mặc định và những điều không nên mặc định
+## 3. Default Security Headers and What You Must Not Assume
 
-Spring Security cung cấp headers an toàn mặc định khi request đi qua chain có header writers. Theo tài liệu chính thức về HTTP Response Headers, các giá trị phổ biến gồm:
+Spring Security emits default security headers when requests pass through a chain with header writers. Per official HTTP Response Headers documentation, common defaults include:
 
 ```http
 Cache-Control: no-cache, no-store, max-age=0, must-revalidate
@@ -110,74 +110,74 @@ X-XSS-Protection: 0
 Strict-Transport-Security: max-age=31536000 ; includeSubDomains
 ```
 
-**HSTS chỉ được thêm vào HTTPS responses**, không coi nó là header mặc định cho HTTP plaintext. `X-XSS-Protection` là header legacy, giá trị `0` nhằm tắt các XSS Auditor cũ; nó **không** thay thế CSP hay output encoding.
+**HSTS is added only to HTTPS responses**—never treat it as a default on plain HTTP. `X-XSS-Protection` is a legacy header set to `0` to disable broken old XSS auditors; it **does not** replace CSP or output encoding.
 
-### 3.1. Trạng thái mặc định cần kiểm tra theo phiên bản
+### 3.1. Default Behavior to Verify by Version
 
-| Header | Mặc định phổ biến | Khi nào viết test? |
+| Header | Common Default | When to Write Tests |
 | --- | --- | --- |
-| `Cache-Control`/`Pragma`/`Expires` | Chống cache nội dung nhạy cảm | HTML login, account API, redirect auth |
-| `X-Content-Type-Options` | `nosniff` | HTML, JSON, JS và 3xx thuộc chain |
-| `X-Frame-Options` | `DENY` | HTML/iframe policy |
-| `Strict-Transport-Security` | HTTPS-only, thời hạn tùy config | Trên URL HTTPS thật, proxy và redirects |
-| `X-XSS-Protection` | Thường `0` ở các dòng hỗ trợ | Không coi là lớp chống XSS chính |
-| `Content-Security-Policy` | **Không được tự thêm một CSP ứng dụng hoàn chỉnh** | Phải cấu hình và test trên HTML |
-| `Referrer-Policy` | Tài liệu WebFlux theo dòng có thể đặt mặc định `no-referrer`; cần kiểm chứng resolved version | Assert policy dự án, không suy từ Servlet docs |
-| `Permissions-Policy` | Không giả định có sẵn | Chỉ assert khi chủ động cấu hình |
-| `Clear-Site-Data` | Không mặc định cho mọi response | Test logout flow nếu đã thiết kế |
+| `Cache-Control`/`Pragma`/`Expires` | Prevents caching sensitive responses | Login HTML, account APIs, auth redirects |
+| `X-Content-Type-Options` | `nosniff` | HTML, JSON, JS, and chain 3xx responses |
+| `X-Frame-Options` | `DENY` | HTML and iframe policies |
+| `Strict-Transport-Security` | HTTPS-only, configurable max-age | Real HTTPS URLs, proxies, and redirects |
+| `X-XSS-Protection` | Typically `0` on supported lines | Never treat as primary XSS defense |
+| `Content-Security-Policy` | **Does not auto-add a complete app CSP** | Must configure and test on HTML |
+| `Referrer-Policy` | Reactive docs on some lines default to `no-referrer`; check resolved version | Assert your project's policy rather than inferring from Servlet docs |
+| `Permissions-Policy` | Do not assume present | Assert only when explicitly configured |
+| `Clear-Site-Data` | Not emitted by default on all responses | Test logout flows if configured |
 
-**Ghi chú phiên bản:** tài liệu Reactive hiện hành mô tả `Referrer-Policy: no-referrer` là default, trong khi tài liệu Servlet mô tả khác. Vì vậy hãy kiểm tra **WebFlux và version đang chạy**, không copy nguyên assertions của Servlet/MockMvc sang Reactive. Các ví dụ test dưới đây dùng những header cố ý cấu hình hoặc có hành vi mặc định được nêu rõ.
+**Version note:** current Reactive documentation describes `Referrer-Policy: no-referrer` as default, whereas Servlet docs differ. Verify against **WebFlux and your running version** rather than copying Servlet/MockMvc assertions blindly into Reactive tests. The test examples below use explicitly configured headers or clearly stated defaults.
 
-### 3.2. Header writer có thể nhường chỗ cho response cache policy
+### 3.2. Header Writers May Defer to Application Cache Policies
 
-Default cache writer của Spring Security thường không ghi đè `Cache-Control` đã được ứng dụng đặt. Vì thế với asset public (JS/CSS/hash-file) bạn có thể chủ động trả:
+Spring Security's default cache writer normally does not overwrite a `Cache-Control` header already set by the application. Thus, for public immutable assets (JS/CSS/hashed files), you can explicitly return:
 
 ```http
 Cache-Control: public, max-age=3600
 ```
 
-và giữ `nosniff`/các lớp khác. Test cần phân biệt **private account page** với **immutable static asset**; không assert toàn bộ responses luôn `no-store`, điều đó khiến caching hợp pháp bị phá.
+while preserving `nosniff` and other headers. Tests should distinguish **private account pages** from **immutable static assets**—never assert every response is `no-store`, or you break legitimate caching.
 
-### 3.3. Header hiệu lực phụ thuộc owner của response
+### 3.3. Effective Headers Depend on the Response Owner
 
-`SecurityWebFilterChain` chỉ ghi headers cho response nằm trong pipeline của nó. Nếu:
+`SecurityWebFilterChain` writes headers only for responses traversing its pipeline. If:
 
-- CDN phục vụ trực tiếp HTML,
-- Nginx/Ingress trả 301/302 trước khi tới app,
-- gateway tự xử lý OPTIONS preflight,
-- request bị server/parser từ chối trước WebFlux,
+- A CDN serves HTML directly,
+- Nginx/Ingress returns 301/302 before reaching the app,
+- A gateway handles OPTIONS preflight itself, or
+- A request is rejected by the server/parser ahead of WebFlux,
 
-thì không được suy những response đó tự nhận mọi Spring Security headers. Cần xác định **owner** của từng response rồi test đúng lớp, nhất là CSP trên HTML và HSTS tại public HTTPS host.
+never assume those responses automatically carry Spring Security headers. Identify the **owner** of each response and test at that layer—especially CSP on HTML and HSTS on the public HTTPS host.
 
-## 4. WebFlux và Servlet: import nhầm dễ khiến bài test sai
+## 4. WebFlux vs Servlet: Wrong Imports Break Tests Subtlety
 
-| Servlet security/test | Reactive WebFlux security/test |
+| Servlet Security / Test | Reactive WebFlux Security / Test |
 | --- | --- |
 | `HttpSecurity` | `ServerHttpSecurity` |
 | `SecurityFilterChain` | `SecurityWebFilterChain` |
 | `HttpServletResponse`, `OncePerRequestFilter` | `ServerHttpResponse`, `WebFilter` |
 | `MockMvc` | `WebTestClient` |
 | `SecurityMockMvcRequestPostProcessors.csrf()` | `SecurityMockServerConfigurers.csrf()` |
-| `HeaderWriterFilter` Servlet | `HttpHeaderWriterWebFilter` Reactive |
-| `RedirectStrategy` Servlet | `ServerRedirectStrategy`/Reactive authentication entry point |
+| Servlet `HeaderWriterFilter` | Reactive `HttpHeaderWriterWebFilter` |
+| Servlet `RedirectStrategy` | `ServerRedirectStrategy` / Reactive auth entry point |
 
-Đừng dùng snippets Servlet `HttpSecurity.headers(...).cacheControl(...)` để thay WebFlux APIs: Reactive DSL dùng `.headers(headers -> headers.cache(cache -> ...))` và các spec tương ứng. Không dùng `MockMvc` để kết luận một WebFlux `SecurityWebFilterChain` đã ghi headers.
+Do not copy Servlet `HttpSecurity.headers(...).cacheControl(...)` into WebFlux: the Reactive DSL uses `.headers(headers -> headers.cache(cache -> ...))` and corresponding specs. Never use `MockMvc` to claim a WebFlux `SecurityWebFilterChain` writes headers.
 
-## 5. Cách tổ chức tests có độ tin cậy tăng dần
+## 5. Structuring Tests by Increasing Confidence
 
-| Cấp | Cách chạy | Chứng minh được | Chưa chứng minh |
+| Tier | How Executed | What It Proves | What It Misses |
 | --- | --- | --- | --- |
-| Unit controller | Gọi method trực tiếp hoặc bind controller đơn giản | Controller tạo `ResponseEntity.status/location` | Security headers/auth redirect |
-| Mock app context | `WebTestClient.bindToApplicationContext(...).apply(springSecurity())` | Headers/redirect trong Security WebFilters, status và Location | TLS thật, gateway, browser HSTS |
-| Full context | `@SpringBootTest` + bind to context | Wiring và Security chains gần runtime | Không tự mở TCP |
-| Live HTTP | `@SpringBootTest(RANDOM_PORT)` / `bindToServer()` | Server adapter, real auth/cookies, redirect status | HTTPS public/edge nếu chạy HTTP local |
-| Browser HTTPS staging | Playwright/Selenium/browser DevTools | Redirect chain, cookie rules, CSP/HSTS, CORS và gateway | Không thay kiểm tra multi-region production |
+| Controller unit test | Direct method call or bare controller bind | Controller builds `ResponseEntity.status/location` | Security headers and auth redirects |
+| Mock app context | `WebTestClient.bindToApplicationContext(...).apply(springSecurity())` | Headers/redirects across Security WebFilters, status, `Location` | Real TLS, gateways, browser HSTS |
+| Full context | `@SpringBootTest` + bind to context | Wiring and Security chains close to runtime | Does not open TCP |
+| Live HTTP | `@SpringBootTest(RANDOM_PORT)` / `bindToServer()` | Server adapter, real auth/cookies, redirect status | Public HTTPS/edge if running local HTTP |
+| Browser HTTPS staging | Playwright/Selenium/browser DevTools | Redirect chains, cookie rules, CSP/HSTS, CORS, gateway | Multi-region production edge differences |
 
-Các tests mock là nền tảng ổn định để phát hiện regressions nhanh, nhưng HSTS và cookie `Secure/SameSite` phải được xác nhận qua **browser HTTPS** khi phát hành.
+Mock tests provide a fast regression baseline, while HSTS and `Secure`/`SameSite` cookies must be verified over **browser HTTPS** before release.
 
-## 6. Dependencies cho fixture kiểm thử WebFlux
+## 6. Dependencies for the WebFlux Test Fixture
 
-### 6.1. Gradle với Spring Boot quản lý BOM
+### 6.1. Gradle with Spring Boot BOM Management
 
 ```groovy
 dependencies {
@@ -194,7 +194,7 @@ tasks.named('test') {
 }
 ```
 
-### 6.2. Maven test dependencies
+### 6.2. Maven Test Dependencies
 
 ```xml
 <dependencies>
@@ -211,7 +211,7 @@ tasks.named('test') {
 </dependencies>
 ```
 
-Spring Boot 4 có thể dùng những test starters được tách theo web stack, ví dụ WebFlux test starter. Dùng dependency và test annotation **đúng dòng đang chạy**; không tự pin Spring Security version khác với BOM. Để xác minh version resolved:
+Spring Boot 4 may split test starters by web stack (e.g., WebFlux test starter). Use dependencies and test annotations **matching your active release line**; never pin a Spring Security version diverging from the BOM. To check resolved versions:
 
 ```bash
 ./gradlew dependencyInsight --dependency spring-security-web --configuration runtimeClasspath
@@ -219,13 +219,13 @@ Spring Boot 4 có thể dùng những test starters được tách theo web stac
 ./mvnw dependency:tree -Dincludes=org.springframework.security
 ```
 
-Trên Windows dùng wrapper `gradlew.bat`/`mvnw.cmd`. Các snippets là tài liệu thực hành; bài viết ở STEP 4 chưa chạy build hoặc QA chuyên môn STEP 6.
+On Windows, use `gradlew.bat`/`mvnw.cmd`. Snippets here are instructional templates, not pre-executed build artifacts.
 
-## 7. Controller fixture: HTML, assets, business redirect và POST/303
+## 7. Controller Fixture: HTML, Assets, Business Redirects, and POST/303
 
-Controller dưới đây tách rõ response từ **controller** và redirect do Spring Security. Nó dùng những đích cố định; không echo URL tự do từ query string vào `Location`.
+The controller below separates **controller** responses from Spring Security redirects. It uses fixed targets rather than echoing arbitrary query parameters into `Location`.
 
-### 7.1. Bộ đếm side effect
+### 7.1. Side-Effect Counter
 
 ```java
 package com.example.protection.redirects;
@@ -249,9 +249,9 @@ final class OrderCounter {
 }
 ```
 
-Đây là counter **test-only** để chứng minh request bị chặn không thực thi nghiệp vụ; với hệ thống thực, verify service/repository hoặc test database isolation.
+This is a **test-only** counter proving rejected requests execute no business logic; in real systems, verify services, repositories, or isolated test databases.
 
-### 7.2. Controller trả response và Location
+### 7.2. Controller Returning Responses and `Location`
 
 ```java
 package com.example.protection.redirects;
@@ -374,18 +374,18 @@ public class HeaderRedirectController {
 }
 ```
 
-**Đọc code đúng mục đích:**
+**Intent behind each route:**
 
-- `/public/go` trả **302** với Location nội bộ cố định.
-- `/public/keep-method` trả **307** để minh họa redirect giữ method; route này là GET và không tạo dữ liệu, nên không có chuyện vô ý retry POST.
-- `/public/choose?next=...` chỉ chấp nhận **key** trong map `REDIRECTS`, không chấp nhận URL do user đưa vào. Input lạ sẽ đưa về landing nội bộ.
-- `POST /account/orders` chỉ chạy khi **được xác thực và có CSRF hợp lệ**, trả **303** để client tiếp tục GET. Side effect được thực thi một lần trước response 303.
-- `GET /public/csrf` tiêu thụ `Mono<CsrfToken>` của WebFlux để bootstrap token/session thật. Endpoint chỉ dùng cho fixture; nếu làm production, cần CORS, cache và exposure policy rõ ràng.
-- `/public/document` là HTML do chính WebFlux tạo. Nếu HTML thực của SPA nằm ở CDN, phải test headers trên **CDN response** thay vì nghĩ Security chain của API luôn sở hữu CSP.
+- `/public/go` returns **302** with a fixed internal `Location`.
+- `/public/keep-method` returns **307** to illustrate method-preserving redirects; the route is a read-only GET so no accidental POST replay occurs.
+- `/public/choose?next=...` accepts only **keys** in `REDIRECTS`, never user-supplied URLs. Unknown input falls back to the internal landing page.
+- `POST /account/orders` runs only when **authenticated with valid CSRF**, returning **303** so clients follow with GET. The side effect executes once before the 303 response.
+- `GET /public/csrf` consumes WebFlux's `Mono<CsrfToken>` to bootstrap a real token and session. This endpoint is for the fixture; production token endpoints need explicit CORS, caching, and exposure policies.
+- `/public/document` is HTML produced by WebFlux itself. When real SPA HTML lives on a CDN, test headers on the **CDN response** rather than assuming the API Security chain owns CSP.
 
-## 8. Security fixture: form login, CSRF và CSP tường minh
+## 8. Security Fixture: Form Login, CSRF, and Explicit CSP
 
-### 8.1. Cấu hình WebFlux và user store test-only
+### 8.1. WebFlux Config and Test-Only User Store
 
 ```java
 package com.example.protection.redirects;
@@ -410,9 +410,9 @@ public class RedirectWebConfig {
 }
 ```
 
-`@EnableWebFlux` thích hợp với **Spring Test context thuần**, còn Spring Boot app đã tự cấu hình WebFlux thì không nên thêm tùy tiện vì có thể thay đổi Boot auto-config.
+`@EnableWebFlux` suits **plain Spring Test contexts**; in Spring Boot apps with WebFlux auto-configuration, do not add it casually because it alters Boot auto-config.
 
-### 8.2. Security chain chuyên thử redirect login và headers
+### 8.2. Security Chain Focused on Login Redirects and Headers
 
 ```java
 package com.example.protection.redirects;
@@ -465,15 +465,15 @@ public class HeaderRedirectSecurityConfig {
 }
 ```
 
-Ta bật **form login** và chủ động tắt HTTP Basic ở browser chain để yêu cầu anonymous `GET /account/home` được redirect sang trang login, không bị nhiễu bởi một Basic entry point trả 401. Nếu triển khai API JSON Bearer-only, test **401 thay cho 302** ở chain riêng (mục sau).
+We enable **form login** and explicitly disable HTTP Basic on this browser chain so an anonymous `GET /account/home` redirects to the login page without interference from a 401 Basic entry point. For a Bearer-only JSON API, test **401 instead of 302** on a separate chain (shown later).
 
-**CSP được cấu hình rõ ràng**, vì Spring Security không thể tự tạo CSP đáp ứng mọi website. Policy trên được áp cho responses qua chain, nhưng ý nghĩa browser đặc biệt quan trọng với **HTML document**; nó chỉ là điểm khởi đầu của một policy thật. Nếu trang có scripts, styles, fonts, API calls, WebSocket hoặc third-party resources, phải review `script-src/style-src/connect-src/frame-src` và nguồn tin cậy.
+**CSP is configured explicitly**, because Spring Security cannot auto-generate a CSP fitting every site. The policy above applies to responses passing through this chain, though browser enforcement matters chiefly for **HTML documents**; treat this as a baseline starting point. If your pages load scripts, styles, fonts, APIs, WebSockets, or third-party assets, review `script-src`/`style-src`/`connect-src`/`frame-src` and trusted origins.
 
-`frame-ancestors 'none'` ngăn framing theo CSP; `X-Frame-Options: DENY` của default header writers hỗ trợ defense in depth. Không sửa cả hai thành allow-all vì một iframe integration chưa được review.
+`frame-ancestors 'none'` blocks framing via CSP; `X-Frame-Options: DENY` from default header writers provides defense in depth. Never relax both to allow-all for an unreviewed iframe integration.
 
-**Password `{noop}` chỉ cho test**, tuyệt đối không đưa vào môi trường production.
+**`{noop}` passwords are for tests only**—never ship them to production.
 
-### 8.3. Test context và WebTestClient
+### 8.3. Test Context and WebTestClient
 
 ```java
 package com.example.protection.redirects;
@@ -513,15 +513,15 @@ class HeaderAndRedirectWebFluxTest {
             .build();
     }
 
-    // Các @Test ở các mục 9–17 bên dưới nằm trong class này.
+    // The @Test methods in Sections 9–17 belong inside this class.
 }
 ```
 
-`bindToApplicationContext` dựng **WebFlux handler chain cùng Spring Security**, không mở TCP port. `apply(springSecurity())` tích hợp security test support cho `mockUser`/`csrf`. Test class dùng HTTP scheme mặc định cho hầu hết assertions; khi cần mô phỏng HTTPS, tạo client bằng `client.mutate().baseUrl("https://local.test").build()`. Mô phỏng scheme **không thay thử TLS thật**.
+`bindToApplicationContext` wires the **WebFlux handler chain with Spring Security**, opening no TCP port. `apply(springSecurity())` enables security test support for `mockUser` and `csrf`. The test class uses HTTP by default for most assertions; to simulate HTTPS, build a mutated client with `client.mutate().baseUrl("https://local.test").build()`. Simulating the scheme **does not replace real TLS tests**.
 
-Counter được reset ở `@BeforeEach`; do Spring test context có bean dùng chung, các tests này giả định chạy tuần tự. Nếu bật parallel JUnit, cô lập counter/session state theo test instance.
+The counter resets in `@BeforeEach`; because the Spring test context shares beans, these tests assume sequential execution. If parallel JUnit execution is enabled, isolate counter and session state per test instance.
 
-### 8.4. Không dùng `bindToController` để kết luận header writer đang chạy
+### 8.4. Never Use `bindToController` to Claim Header Writers Are Active
 
 ```java
 WebTestClient controllerOnly =
@@ -530,13 +530,13 @@ WebTestClient controllerOnly =
     .build();
 ```
 
-Client trên chỉ nạp controller và WebFlux infrastructure tối thiểu; **không tự dùng `HeaderRedirectSecurityConfig` hay toàn bộ Security WebFilters**. Nếu thiếu `nosniff`/`HSTS` trong controller-only test, chưa thể kết luận production Security config sai. Với header/redirect do Security tạo, phải bind full application context hoặc HTTP server thật.
+That client loads only the controller and minimal WebFlux infrastructure; it **does not load `HeaderRedirectSecurityConfig` or the Security WebFilters**. Missing `nosniff` or HSTS in a controller-only test says nothing about production Security config. For Security-generated headers and redirects, bind the application context or a real HTTP server.
 
-## 9. Test security headers trên HTTP 200
+## 9. Testing Security Headers on HTTP 200
 
-### 9.1. `nosniff`, `X-Frame-Options` và cache-control
+### 9.1. `nosniff`, `X-Frame-Options`, and Cache-Control
 
-Thêm tests vào `HeaderAndRedirectWebFluxTest`:
+Add to `HeaderAndRedirectWebFluxTest`:
 
 ```java
 @Test
@@ -555,9 +555,9 @@ void publicHtmlGetsSecurityHeaders() {
 }
 ```
 
-Những assertions được viết dựa trên **chain cụ thể đang dùng**: Security headers mặc định còn bật và HTML đi qua chain. Không kết luận rằng mọi HTTP 200 từ *CDN hoặc proxy* đều có các header này.
+These assertions rely on the **active chain**: default Security headers enabled and HTML passing through the chain. Never assume HTTP 200 responses from a *CDN or proxy* automatically carry these headers.
 
-### 9.2. CSP được chủ động cấu hình: assert cả tên và directives
+### 9.2. Explicitly Configured CSP: Assert Both Header Name and Directives
 
 ```java
 @Test
@@ -574,31 +574,31 @@ void htmlGetsExplicitCspPolicy() {
 }
 ```
 
-`Content-Security-Policy` **không được Spring Security tạo sẵn một policy hoàn chỉnh mặc định**; test này pass vì `HeaderRedirectSecurityConfig` đã gọi `headers.contentSecurityPolicy(...).policyDirectives(...)`. Nếu CSP được cấu hình ở CDN nhưng HTML không đi qua WebFlux, test phải chạy qua CDN public entrypoint.
+`Content-Security-Policy` **is not populated with a complete policy by default**; this test passes because `HeaderRedirectSecurityConfig` explicitly called `headers.contentSecurityPolicy(...).policyDirectives(...)`. If CSP is set at a CDN and HTML bypasses WebFlux, test through the CDN's public entry point.
 
-### 9.3. Không phụ thuộc vào thứ tự CSP directives
+### 9.3. Do Not Depend on CSP Directive Ordering
 
-Browser xử lý CSP theo cấu trúc directives, không yêu cầu thứ tự hard-code:
+Browsers parse CSP by directive structure rather than requiring a hard-coded string order:
 
 ```text
 default-src 'self'; object-src 'none'; base-uri 'self'
 ```
 
-và
+and
 
 ```text
 base-uri 'self'; object-src 'none'; default-src 'self'
 ```
 
-có thể tương đương với một số policy. Khi kiểm thử, assert directives cần thiết và kiểm tra CSP bằng browser, không dùng một chuỗi equals duy nhất nếu framework/CDN có thể sắp xếp lại. Nhưng đừng chỉ assert header “tồn tại”: policy `default-src *; script-src * 'unsafe-inline'` có thể vẫn nguy hiểm.
+are equivalent for many policies. Assert the required directives and test CSP in a real browser rather than demanding exact full-string equality if frameworks or CDNs reorder directives. Still, never check only header *presence*: a policy like `default-src *; script-src * 'unsafe-inline'` remains dangerous.
 
-### 9.4. HTML phải là đúng response owner
+### 9.4. HTML Must Come from the Real Response Owner
 
-`CSP frame-ancestors` và `X-Frame-Options` có ý nghĩa với **document mà browser cố render trong iframe**. Nếu application thực tế trả React SPA HTML từ Nginx nhưng Spring Security chỉ trả JSON, việc JSON có CSP không bảo vệ tài liệu HTML do Nginx tạo. Xác định owner của `index.html`/login page và test từ hostname/cổng mà người dùng thật truy cập.
+CSP `frame-ancestors` and `X-Frame-Options` matter on the **document the browser renders or frames**. If production serves React SPA HTML from Nginx while Spring Security serves only JSON, CSP on JSON responses does not protect Nginx's HTML document. Identify the owner of `index.html` and login pages, and test at the hostname/port real users hit.
 
-## 10. Cache header trên static asset khác trang nhạy cảm
+## 10. Cache Headers on Static Assets vs Sensitive Pages
 
-Trong fixture, `GET /public/cacheable` đặt explicit `Cache-Control: public, max-age=3600`.
+In our fixture, `GET /public/cacheable` sets explicit `Cache-Control: public, max-age=3600`.
 
 ```java
 @Test
@@ -615,24 +615,24 @@ void explicitPublicCachePolicyIsNotSilentlyOverwritten() {
 }
 ```
 
-Đừng áp `Cache-Control: public` cho nội dung cá nhân hóa, CSRF bootstrap token hoặc trang login chỉ để tăng hiệu năng. Với hashed JS/CSS assets, cache public có thể là hợp lý nếu URL/version immutable và hệ thống xử lý invalidation đúng.
+Never apply `Cache-Control: public` to personalized content, CSRF bootstrap tokens, or login pages just for performance. For hashed JS/CSS assets, public caching is appropriate when URLs/versions are immutable and invalidation is handled cleanly.
 
-### 10.1. Ma trận cache
+### 10.1. Cache Policy Matrix
 
-| Response | Cache policy nên kiểm tra | Lý do |
+| Response | Cache Policy to Test | Rationale |
 | --- | --- | --- |
-| `GET /account/home` | Thường `no-store` khi mang thông tin nhạy cảm | Không lưu nội dung sau logout |
-| `GET /login` | Không cache tùy tiện token/form cá nhân hóa | Tránh form/token cũ |
-| `GET /public/csrf` | `no-store` do endpoint đặt | Token gắn session/request handler |
-| `GET /public/cacheable` | `public, max-age=3600` trong fixture | Nội dung công khai không cá nhân |
-| `GET /public/go` 302 | Theo redirect policy, tránh cache không mong muốn | Không giữ redirect stale |
-| `POST /account/orders` 303 | Không cache private operation | Redirect không được làm lộ dữ liệu |
+| `GET /account/home` | Typically `no-store` for sensitive data | Prevents viewing cached content after logout |
+| `GET /login` | Do not cache personalized forms/tokens | Prevents stale forms or tokens |
+| `GET /public/csrf` | `no-store` set by endpoint | Token bound to session/request handler |
+| `GET /public/cacheable` | `public, max-age=3600` in fixture | Non-personal public content |
+| `GET /public/go` 302 | Per redirect policy; avoid unintended caching | Prevents stale redirects |
+| `POST /account/orders` 303 | Never cache private mutations | Redirect must not leak data |
 
-**Lưu ý:** Security cache writer có thể không ghi đè header do controller đặt. Để chứng minh *policy an toàn*, test cả nội dung và cache policy thay vì khẳng định mọi response phải có một header giống hệt.
+**Note:** Security's cache writer generally leaves controller-set headers intact. To verify a *safe policy*, assert both content sensitivity and cache headers rather than expecting every response to carry the exact same header.
 
-## 11. Test controller redirect: status và Location phải đi cùng nhau
+## 11. Testing Controller Redirects: Status and `Location` Together
 
-### 11.1. Redirect 302 hợp lệ
+### 11.1. Valid 302 Redirect
 
 ```java
 @Test
@@ -650,9 +650,9 @@ void controllerRedirectHasExpectedLocationAndHeaders() {
 }
 ```
 
-Status 302 là **kết quả chủ động của controller**. Nó không phải authentication redirect vì URL công khai, cũng không phải HTTPS redirect vì fixture chưa bật `redirectToHttps`. Điều này giúp test tách nguyên nhân.
+Status 302 is an **intentional controller response**. It is neither an authentication redirect (route is public) nor an HTTPS redirect (`redirectToHttps` is off in this fixture). Keeping them distinct clarifies root causes.
 
-### 11.2. Redirect 307 giữ method trên lần truy cập tiếp theo
+### 11.2. 307 Redirect Preserving Method on the Next Request
 
 ```java
 @Test
@@ -666,9 +666,9 @@ void temporaryRedirectUses307Not302() {
 }
 ```
 
-Không dùng 307/308 cho mọi POST form login hoặc thanh toán nếu không chủ định bảo toàn method/body: user agent có thể phát lại cùng request chứa credential/body sang đích redirect. Với Post/Redirect/Get hãy dùng 303 có chủ đích.
+Never use 307/308 on login or payment POSTs unless you explicitly intend to replay the method and body: user agents may resend credentials or payload to the redirect target. For Post/Redirect/Get, deliberately use 303.
 
-### 11.3. Test từng hop để tránh che mất response 302
+### 11.3. Test Hop by Hop So 302s Are Not Hidden
 
 ```java
 @Test
@@ -687,11 +687,11 @@ void redirectedTargetRespondsSuccessfullyWhenFetchedSeparately() {
 }
 ```
 
-Đây là **hai requests độc lập**. Chúng chứng minh destination exists; chúng không kiểm tra browser thực hiện auto-follow, cookie transfer giữa hosts, hoặc full redirect chain do proxy tạo. Thêm E2E cho các hành vi đó.
+These are **two independent requests**. They prove the destination exists, but do not test browser auto-follow, cross-host cookie transfer, or proxy-inserted hops. Cover those in E2E tests.
 
-### 11.4. Redirect không được đưa người dùng ra host do input điều khiển
+### 11.4. Redirects Must Never Send Users to Input-Controlled Hosts
 
-Controller `/public/choose` dùng map **keys** cho phép, không lấy trực tiếp `next` làm Location:
+`/public/choose` maps **allowed keys** rather than using `next` directly as `Location`:
 
 ```java
 @Test
@@ -718,30 +718,30 @@ void knownRedirectKeyCanTargetAccountPage() {
 }
 ```
 
-Test thứ hai **không tự xác thực** người dùng: redirect tới `/account/home` là một response 303 công khai; khi browser GET `/account/home`, Security vẫn có thể chuyển tiếp tới `/login`. Đó là behavior đúng vì redirect destination không thay authorization.
+The second test **does not authenticate** the user: redirecting to `/account/home` is a public 303 response; when the browser subsequently requests `GET /account/home`, Security still redirects to `/login`. That is right—a redirect target never replaces authorization.
 
-### 11.5. Các payload open redirect nên có negative tests
+### 11.5. Open Redirect Payloads to Cover with Negative Tests
 
-Nếu ứng dụng phải nhận tham số `returnTo`/`next`, cần chống nhiều biến thể đầu vào:
+Whenever an app accepts `returnTo` or `next` parameters, guard against input variants:
 
-| Input | Rủi ro | Kỳ vọng ở fixture |
+| Input | Risk | Fixture Expectation |
 | --- | --- | --- |
-| `https://attacker.example` | External phishing | Fallback path nội bộ |
-| `//attacker.example/path` | Scheme-relative external host | Fallback path nội bộ |
-| `http://localhost:8080/admin` | Rò internal/local address | Fallback path nội bộ |
-| `%2f%2fattacker.example` | Encoded scheme-relative | Fallback sau decode/validation |
-| `\\attacker.example` | Browser normalization khác nhau | Fallback |
+| `https://attacker.example` | External phishing | Internal fallback path |
+| `//attacker.example/path` | Scheme-relative external host | Internal fallback path |
+| `http://localhost:8080/admin` | Internal/local address leak | Internal fallback path |
+| `%2f%2fattacker.example` | Encoded scheme-relative | Fallback after decode/validation |
+| `\\attacker.example` | Divergent browser normalization | Fallback |
 | `javascript:...` | Unsafe scheme | Fallback |
-| `landing` | Key hợp lệ | `/public/landing` |
-| `account` | Key hợp lệ | `/account/home` |
+| `landing` | Valid key | `/public/landing` |
+| `account` | Valid key | `/account/home` |
 
-Không tự ghép `Location` bằng concatenation với input chưa normalize/validate. Cách dễ kiểm toán là map key → **fixed path**; nếu cần URL ngoài, dùng allowlist **scheme, host, port, path** với redirect service riêng.
+Never concatenate raw, unnormalized user input into `Location`. The most auditable pattern maps keys → **fixed paths**; when external URLs are truly required, enforce a strict server-side allowlist of **scheme, host, port, and path**.
 
-## 12. POST/Redirect/GET: kiểm tra 303 và side effect
+## 12. POST/Redirect/GET: Testing 303 and Side Effects
 
-POST `/account/orders` được auth + CSRF bảo vệ. Khi thành công, controller thực thi side effect rồi trả 303 sang `/account/home`.
+`POST /account/orders` is protected by auth and CSRF. On success, the controller records the order and returns 303 to `/account/home`.
 
-### 12.1. POST thiếu CSRF phải bị từ chối
+### 12.1. POST Missing CSRF Must Be Rejected
 
 ```java
 @Test
@@ -755,9 +755,9 @@ void unsafePostWithoutCsrfIsRejectedBeforeRedirectHandler() {
 }
 ```
 
-Không thấy `Location` trong response 403 là điều bình thường; flow CSRF phải chặn **trước** khi handler tạo đơn và trả 303. Nếu test POST luôn nhận 303 dù thiếu token trong browser chain, kiểm tra CSRF có bị disable/ignored hoặc `csrf()` test mutator đã gắn nhầm trên client dùng chung chưa.
+Seeing no `Location` on 403 is normal: CSRF must block the request **before** the handler creates an order and emits 303. If a tokenless POST in a browser chain returns 303, check whether CSRF was disabled/ignored or a shared client accidentally attached `csrf()`.
 
-### 12.2. POST authenticated + CSRF mock positive control trả 303
+### 12.2. Authenticated POST + Valid Mock CSRF Positive Control Returns 303
 
 ```java
 @Test
@@ -777,9 +777,9 @@ void successfulPostReturns303SeeOtherWithSafeLocation() {
 }
 ```
 
-`csrf()` ở đây chỉ là **mock test hỗ trợ request qua CSRF**; nó không chứng minh token repository/session cookie hoạt động thật. Viết round-trip GET `/public/csrf` → POST cùng session/header nếu muốn kiểm tra token thật, hoặc dùng HTTP server test.
+`csrf()` here is a **mock test helper satisfying CSRF**; it does not prove real token repositories or session cookies work. Write a `GET /public/csrf` → POST round-trip with real session cookies and headers or a live HTTP server test to verify real tokens.
 
-### 12.3. GET destination không tạo order lần nữa
+### 12.3. Follow-Up GET Does Not Repeat Order Creation
 
 ```java
 @Test
@@ -802,13 +802,13 @@ void getAfter303DoesNotRepeatPostSideEffect() {
 }
 ```
 
-Đây là kiểm tra **business idempotency qua PRG ở mức demo**. 303 không tự chống double-submit khi browser gửi **hai POST độc lập**; để đảm bảo thanh toán/đặt hàng không trùng, cần idempotency key/deduplication ở domain/API.
+This checks **demo-level PRG business idempotency**. 303 alone does not prevent double-submission if a browser sends **two separate POSTs**; protecting payments or orders against duplicates requires domain/API idempotency keys and deduplication.
 
-## 13. Kiểm tra redirect khi chưa xác thực: `/account/home` → `/login`
+## 13. Testing Unauthenticated Redirects: `/account/home` → `/login`
 
-Form login của Reactive Spring Security thường dùng `RedirectServerAuthenticationEntryPoint` để đưa browser đến login page. Điều này **khác** API Resource Server trả 401 JSON/WWW-Authenticate.
+Reactive Spring Security form login typically uses `RedirectServerAuthenticationEntryPoint` to send browsers to the login page—**unlike** an API Resource Server returning 401 JSON/`WWW-Authenticate`.
 
-### 13.1. Anonymous request phải có Location hợp lệ
+### 13.1. Anonymous Requests Must Have a Valid `Location`
 
 ```java
 @Test
@@ -824,9 +824,9 @@ void anonymousBrowserRequestRedirectsToLogin() {
 }
 ```
 
-Biểu thức `[?]` trong regex Java khớp dấu hỏi literal của query string; `Location` có thể tương đối (`/login`) hoặc do redirect strategy tạo absolute URL tùy cấu hình. Nếu app chủ động cam kết `Location: /login` chính xác, có thể dùng `valueEquals("Location", "/login")`. Không hard-code hostname local nếu chạy qua proxy.
+The `[?]` in Java regex matches a literal query-string question mark; `Location` may be relative (`/login`) or an absolute URL built by a redirect strategy depending on configuration. If your app explicitly guarantees `Location: /login`, you can use `valueEquals("Location", "/login")`. Never hard-code local hostnames when running behind proxies.
 
-### 13.2. Logged-in mock principal không bị redirect
+### 13.2. Logged-In Mock Principal Is Not Redirected
 
 ```java
 @Test
@@ -839,9 +839,9 @@ void authenticatedBrowserCanReadAccountWithoutRedirect() {
 }
 ```
 
-Cặp tests này giúp xác nhận response 302 là **authentication entry point**, không phải controller `/account/home` tự trả redirect, vì handler chỉ trả `"account-home"`.
+This pair of tests confirms the 302 came from the **authentication entry point** rather than the `/account/home` controller, which only returns `"account-home"`.
 
-### 13.3. Default login page có thể được Spring Security render
+### 13.3. Default Generated Login Page Is Reachable
 
 ```java
 @Test
@@ -856,34 +856,34 @@ void generatedLoginPageIsReachableAndHasHeaders() {
 }
 ```
 
-Trong fixture dùng `formLogin(Customizer.withDefaults())`, Spring Security có thể tạo trang login mặc định. Nếu app thay `formLogin(form -> form.loginPage("/signin"))`, application phải thực sự render trang `/signin`, xử lý error page và permission đúng; **không tự suy Spring còn tạo default login page tại `/login`**.
+With `formLogin(Customizer.withDefaults())`, Spring Security generates a default login page. If your app switches to `formLogin(form -> form.loginPage("/signin"))`, the app must actually render `/signin`, handle error pages, and permit access—**never assume Spring still generates a default page at `/login`**.
 
-### 13.4. Saved request và cookie có thể ảnh hưởng đích sau login
+### 13.4. Saved Requests and Cookies Affect Post-Login Destination
 
-`RedirectServerAuthenticationEntryPoint` có thể hợp tác với `ServerRequestCache` để ghi nhớ tài nguyên user muốn mở; authentication success handler có thể redirect về saved request hoặc default target tùy cấu hình/phiên bản. Khi test:
+`RedirectServerAuthenticationEntryPoint` can coordinate with `ServerRequestCache` to remember the target resource; the authentication success handler redirects to the saved request or default target depending on configuration/version. When testing:
 
 ```text
 1. GET /account/home (anonymous)
    -> 302 Location: /login
-   -> có thể tạo session/request cache cookie
+   -> may create session / request-cache cookie
 
-2. GET /login với cookie mới nhất
-   -> login form + token CSRF
+2. GET /login with latest cookie
+   -> login form + CSRF token
 
-3. POST /login với username/password và CSRF từ form
-   -> 3xx Location: saved target hoặc default target
+3. POST /login with username/password and CSRF from form
+   -> 3xx Location: saved target or default target
 
-4. GET Location với authenticated session cookie
-   -> 200 khi có quyền
+4. GET Location with authenticated session cookie
+   -> 200 when authorized
 ```
 
-**Không kết luận “login success phải luôn tới `/`”** nếu request cache đã lưu `/account/home`. Test phải bắt chính xác chiến lược mà dự án dùng và xác nhận session cookie mới nhất được giữ qua các requests.
+**Do not assert "login success always redirects to `/`" if the request cache saved `/account/home`.** Match your test to the project's actual strategy and preserve the latest session cookie across hops.
 
-## 14. Kiểm tra login failure và logout redirect
+## 14. Testing Login Failure and Logout Redirects
 
-### 14.1. Đăng nhập sai password sẽ redirect tới error page
+### 14.1. Invalid Password Redirects to Error Page
 
-Trong fixture test-only user `alice` có password `test-only-password`:
+In our fixture, test-only user `alice` has password `test-only-password`:
 
 ```java
 import org.springframework.http.MediaType;
@@ -904,9 +904,9 @@ void invalidFormCredentialsRedirectToErrorPage() {
 }
 ```
 
-`csrf()` là mock helper cho mục đích cô lập authentication failure. Nếu không có token CSRF, request POST `/login` có thể bị từ chối **trước khi password được kiểm tra**, khiến test không còn đo failure redirect. Test form login HTTP thật phải lấy token từ `/login` hoặc `/public/csrf` và gửi đúng WebSession cookie/form parameter.
+`csrf()` here is a mock helper isolating the authentication failure. Without a CSRF token, `POST /login` is rejected **before the password is even checked**, so the test stops measuring the failure redirect. Live HTTP form-login tests must extract the token from `/login` or `/public/csrf` and submit the matching `WebSession` cookie and form parameter.
 
-### 14.2. Logout cũng là unsafe request và cần CSRF
+### 14.2. Logout Is Also an Unsafe Request Requiring CSRF
 
 ```java
 @Test
@@ -929,11 +929,11 @@ void logoutPostWithMockCsrfRedirectsToLogin() {
 }
 ```
 
-Reactive Spring Security cung cấp logout support theo `LogoutWebFilter`. Mặc định, POST logout có CSRF hợp lệ có thể redirect về `/login?logout`. **Đừng chuyển logout thành GET state-changing** chỉ để “chữa” một POST 403.
+Reactive Spring Security provides logout support via `LogoutWebFilter`. By default, a valid POST logout redirects to `/login?logout`. **Never convert logout to a state-changing GET** just to "fix" a POST 403.
 
-### 14.3. Redirect logout thành công ≠ WebSession đã bị hủy
+### 14.3. Logout Redirect Success ≠ WebSession Destroyed
 
-Tài liệu Reactive logout chỉ ra các trách nhiệm xóa SecurityContext/CSRF và chuyển đến login; ứng dụng **có thể cần cấu hình thêm `WebSessionServerLogoutHandler`** để invalidate toàn bộ WebSession. Một phương án cụ thể:
+Reactive logout docs note clearing `SecurityContext`/CSRF and redirecting to login; apps **may need to add `WebSessionServerLogoutHandler`** to invalidate the entire `WebSession`. One concrete setup:
 
 ```java
 import org.springframework.security.web.server.authentication.logout.DelegatingServerLogoutHandler;
@@ -948,13 +948,13 @@ var logoutHandler = new DelegatingServerLogoutHandler(
 http.logout(logout -> logout.logoutHandler(logoutHandler));
 ```
 
-Đây là **đoạn cấu hình thay thế/tùy chỉnh trong một Security chain**, không phải code để thêm vào class JUnit ở trên. Hãy kiểm thử sau logout rằng **request với cookie cũ không còn truy cập được tài nguyên được bảo vệ**, token CSRF cũ không được tái sử dụng trái policy, và session ID/cookie clearing đúng ứng dụng. Một 302 success page đơn lẻ không chứng minh toàn bộ post-logout invariants.
+This is a **Security chain customization snippet**, not code to drop into the JUnit class above. Verify after logout that **requests with the old cookie can no longer access protected resources**, old CSRF tokens cannot be replayed against policy, and session IDs/cookies clear properly. A lone 302 redirect never proves all post-logout invariants hold.
 
-### 14.4. Không dùng `mockUser` để kết luận logout session thật
+### 14.4. Never Use `mockUser` to Claim Real Session Logout Works
 
-`mockUser` tạo principal cho mock exchange; nó **không** thực hiện authentication login thật hoặc lưu WebSession SecurityContext giống form login. Để kiểm tra saved request, session rotation, login success và logout invalidation, cần HTTP round-trip **cookie + CSRF + form credential thật** trong test profile.
+`mockUser` creates a principal in the mock exchange; it **does not** perform real login or persist `SecurityContext` into `WebSession` like form login. To test saved requests, session rotation, login success, and logout invalidation, run a live HTTP round-trip with **real cookies + CSRF + form credentials** in a test profile.
 
-### 14.5. Header trên 302/303 phải kiểm đúng response
+### 14.5. Headers on 302/303 Must Be Checked on the Exact Response
 
 ```java
 @Test
@@ -968,15 +968,15 @@ void loginRedirectIsStillPartOfSecurityHeaderPolicy() {
 }
 ```
 
-Đây là test header viết lên **redirect response từ Security pipeline**. Nếu không thấy header, kiểm tra header writers và thứ tự commit response; nhưng nếu redirect được tạo bởi **edge proxy trước Spring**, hãy sửa/test header policy tại edge, không kỳ vọng Spring có thể ghi header lên một response nó không sở hữu.
+This tests headers written onto a **redirect response from the Security pipeline**. If missing, check header writers and response commit order; however, if an **edge proxy ahead of Spring** generated the redirect, configure and test headers at the edge—never expect Spring to add headers to responses it does not own.
 
-## 15. Kiểm thử HSTS chỉ trên HTTPS
+## 15. Testing HSTS Only on HTTPS
 
-Spring Security mặc định bật hỗ trợ HSTS cho HTTPS. Header HSTS là **cam kết của hostname** rằng browser nên dùng HTTPS trong những lần truy cập sau; nó không tự làm request HTTP hiện tại đổi sang HTTPS, và browser không tin HSTS được phát qua HTTP plaintext.
+Spring Security enables HSTS support by default for HTTPS. The HSTS header is a **hostname-level commitment** telling browsers to use HTTPS on future visits; it does not upgrade the current plain HTTP request, and browsers ignore HSTS sent over plaintext HTTP.
 
-### 15.1. So sánh mock request HTTP và HTTPS
+### 15.1. Comparing Mock HTTP and HTTPS Requests
 
-Trong `HeaderAndRedirectWebFluxTest`, request HTTP:
+In `HeaderAndRedirectWebFluxTest`, an HTTP request:
 
 ```java
 @Test
@@ -989,7 +989,7 @@ void hstsIsNotWrittenOnPlainHttpResponse() {
 }
 ```
 
-Và mock request có HTTPS scheme:
+And a mock request with an HTTPS scheme:
 
 ```java
 @Test
@@ -1007,22 +1007,22 @@ void hstsIsWrittenForMockSecureRequest() {
 }
 ```
 
-Mục đích là chứng minh **header writer quyết định theo request scheme** trong mock context. Nếu mock request chưa mang scheme đúng do custom builder, kiểm tra `ServerHttpRequest.getURI()` hoặc baseUrl. Test này **không** tạo TLS handshake, không xác nhận browser tin chứng chỉ và không kiểm tra ingress/CDN đã phát header.
+The goal is proving **the header writer reacts to request scheme** in a mock context. If a mock request lacks the right scheme due to a custom builder, inspect `ServerHttpRequest.getURI()` or `baseUrl`. This test **does not** perform a TLS handshake, validate browser certificate trust, or verify ingress/CDN header emission.
 
-### 15.2. HSTS không đồng nghĩa HTTP → HTTPS redirect
+### 15.2. HSTS Does Not Equal HTTP → HTTPS Redirect
 
-| Tính năng | Kích hoạt bởi | Response/hành vi |
+| Feature | Triggered By | Response / Behavior |
 | --- | --- | --- |
-| `Strict-Transport-Security` | Header writer trên HTTPS | Browser nhớ HTTPS policy cho hostname |
-| `redirectToHttps` | Rule Security được cấu hình | HTTP request nhận 3xx Location HTTPS |
-| Ingress `http→https` | Proxy/load balancer | Edge trả 301/302/307/308, app có thể không nhận HTTP |
-| Browser HSTS preloaded | Danh sách preload/đã lưu | Browser có thể tự nâng cấp request trước khi gửi HTTP |
+| `Strict-Transport-Security` | Header writer on HTTPS | Browser remembers HTTPS policy for the hostname |
+| `redirectToHttps` | Configured Security rule | HTTP request gets 3xx `Location` to HTTPS |
+| Ingress `http→https` | Proxy / load balancer | Edge returns 301/302/307/308; app may never receive HTTP |
+| Browser HSTS preloaded | Preload list / cached state | Browser upgrades requests before sending HTTP |
 
-Một site có thể có HTTPS HSTS đúng nhưng HTTP endpoint **không redirect** nếu HTTP traffic bị chặn ở network/edge theo thiết kế. Ngược lại, có HTTP → HTTPS 301 nhưng response HTTPS không có HSTS. Test riêng cả hai chính sách khi yêu cầu vận hành.
+A site can have valid HTTPS HSTS while plain HTTP is dropped at the network edge by design. Conversely, HTTP → HTTPS 301 can work while HTTPS responses lack HSTS. Test both policies separately when operationally required.
 
-### 15.3. Tùy biến HSTS cần cân nhắc toàn hostname
+### 15.3. Customizing HSTS Requires Hostname-Wide Review
 
-Spring Security Reactive hỗ trợ:
+Spring Security Reactive supports:
 
 ```java
 import java.time.Duration;
@@ -1034,19 +1034,19 @@ http.headers(headers -> headers.hsts(hsts -> hsts
 ));
 ```
 
-Đây là **mẫu thay đổi cấu hình có chủ đích**, không nên copy vào staging domain có subdomains chạy HTTP. `preload` directive **không tự đăng ký hostname vào browser preload list**; nó báo ý định, còn việc preload có yêu cầu và quy trình riêng. Cần kiểm tra toàn bộ subdomains, redirect HTTPS, TLS certificate hợp lệ trước khi áp.
+This is a **deliberate configuration change**—do not copy it onto staging domains that have HTTP-only subdomains. The `preload` directive **does not automatically register your hostname in browser preload lists**; it signals intent, while submission has strict prerequisites and processes. Verify all subdomains, HTTPS redirects, and valid TLS certificates first.
 
-## 16. `redirectToHttps`: kiểm thử 3xx Location theo scheme
+## 16. `redirectToHttps`: Testing Scheme-Based 3xx `Location`
 
-Nếu yêu cầu app tự redirect HTTP sang HTTPS (không giao hoàn toàn cho ingress), `ServerHttpSecurity.redirectToHttps` cung cấp WebFlux-specific filter. Spring Security docs minh họa:
+When the app itself must redirect HTTP to HTTPS (rather than delegating fully to ingress), `ServerHttpSecurity.redirectToHttps` provides a WebFlux-specific filter. Spring Security docs show:
 
 ```java
 http.redirectToHttps(Customizer.withDefaults());
 ```
 
-Để test **redirect HTTPS riêng**, không thêm tùy tiện filter này vào fixture trước rồi khiến mọi HTTP tests đều chuyển thành 3xx. Tạo một config/test context **thay thế**.
+To test **HTTPS redirects independently**, do not drop this filter into the earlier fixture and turn every HTTP test into a 3xx. Create a **separate replacement** config and test context.
 
-### 16.1. Security config chuyên thử HTTPS redirect
+### 16.1. Dedicated Security Config for HTTPS Redirects
 
 ```java
 package com.example.protection.redirects;
@@ -1071,9 +1071,9 @@ public class HttpsRedirectSecurityConfig {
 }
 ```
 
-**Không nạp cùng `HeaderRedirectSecurityConfig`** trong context này, trừ khi bạn chủ động thiết kế nhiều chains và order. Đây là fixture riêng để cô lập HTTPS redirect.
+**Never load `HeaderRedirectSecurityConfig` alongside this** unless intentionally configuring multiple ordered chains. This is an isolated fixture for testing HTTPS redirects.
 
-### 16.2. HTTP request được chuyển sang HTTPS
+### 16.2. HTTP Request Redirected to HTTPS
 
 ```java
 @SpringJUnitConfig(classes = {
@@ -1124,9 +1124,9 @@ class HttpsRedirectTest {
 }
 ```
 
-Đoạn test dùng imports JUnit/`@SpringJUnitConfig`, `@Autowired ApplicationContext`, `WebTestClient` và `springSecurity()` như mục 8.3. Nó dùng **scheme trong mock request URI** để đo filter logic, không thử TLS certificate hay actual network port. Status redirect có thể thay đổi theo HTTP redirect strategy; test kiểm tra 3xx và **Location scheme/host/path** là điều kiện chính.
+This test uses the same JUnit/`@SpringJUnitConfig`, `@Autowired ApplicationContext`, `WebTestClient`, and `springSecurity()` imports as Section 8.3. It exercises filter logic via the **mock request URI scheme**, not real TLS certificates or network ports. The redirect status code can vary by HTTP redirect strategy; asserting 3xx and **`Location` scheme/host/path** is the core check.
 
-### 16.3. Ngăn redirect loop sau TLS termination
+### 16.3. Preventing Redirect Loops Behind TLS Termination
 
 ```text
 Browser --> HTTPS public.example.com
@@ -1139,34 +1139,34 @@ Browser --> HTTPS public.example.com
                       v
               Spring WebFlux sees http?
                       |
-                      +--> redirect https://public.example.com
+                      +--> redirects to https://public.example.com
                                |
-                               +--> Browser HTTPS again -> LOOP
+                               +--> Browser hits HTTPS again -> LOOP
 ```
 
-Nếu application chỉ nhìn scheme `http` mà không xử lý trusted forwarded metadata đúng, `redirectToHttps` có thể liên tục redirect dù user đã ở HTTPS. Mô hình khắc phục:
+If the application sees only `http` without processing trusted forwarded metadata properly, `redirectToHttps` loops even though the user is already on HTTPS. Standard remedies:
 
-- Ingress sở hữu HTTPS redirect, Spring không bật redirect trùng, **hoặc**
-- Spring tin `Forwarded`/`X-Forwarded-Proto` **chỉ từ reverse proxy đáng tin**, hoặc
-- `httpsRedirectWhen` matcher được thiết kế rõ theo topology nếu cần.
+- Ingress owns HTTPS redirects and Spring omits duplicate redirects, **or**
+- Spring trusts `Forwarded`/`X-Forwarded-Proto` **strictly from trusted reverse proxies**, or
+- An explicit `httpsRedirectWhen` matcher matches your topology.
 
-Spring Boot có `server.forward-headers-strategy` theo phiên bản; việc cấu hình phải dựa trên network/trust boundaries. **Đừng tin client-supplied `X-Forwarded-*` tùy ý từ Internet**; attacker có thể thao túng scheme/host nếu trust sai.
+Spring Boot provides `server.forward-headers-strategy` per version; configure it strictly around network trust boundaries. **Never blindly trust client-supplied `X-Forwarded-*` headers from the public Internet**, as attackers can spoof scheme or host.
 
-### 16.4. Tránh rò hostname/port nội bộ trong Location
+### 16.4. Avoiding Internal Hostname/Port Leaks in `Location`
 
-Đích HTTPS phải là hostname/cổng public hợp lệ. Một redirect:
+HTTPS redirect targets must use a valid public hostname and port. A redirect like:
 
 ```http
 Location: https://service.default.svc.cluster.local:8080/account/home
 ```
 
-có thể làm browser đi sai đích và tiết lộ cấu trúc nội bộ. Đừng chỉ assert `Location` bắt đầu bằng `https://`; test `target.getHost()`, `getPort()`, path và query theo public contract. Nếu có multi-tenant domains, allowlist những hosts đã xác minh, không lấy host tùy ý từ untrusted `Host` header.
+breaks browser navigation and exposes internal topology. Never assert only that `Location` starts with `https://`; parse it and assert `target.getHost()`, `getPort()`, path, and query match your public contract. For multi-tenant domains, allowlist verified hosts rather than reading arbitrary untrusted `Host` headers.
 
-## 17. Header tùy chỉnh: CSP, Referrer-Policy và frame control
+## 17. Custom Headers: CSP, Referrer-Policy, and Frame Controls
 
-### 17.1. Referrer-Policy phải được test theo hành vi dự án
+### 17.1. `Referrer-Policy` Must Be Tested Against Project Policy
 
-Theo tài liệu Reactive hiện hành, `Referrer-Policy` mặc định có thể là `no-referrer`. Nếu sản phẩm muốn policy khác như `same-origin` hoặc `strict-origin-when-cross-origin`, cấu hình explicit và viết test phù hợp:
+Per current Reactive docs, `Referrer-Policy` may default to `no-referrer`. If your product needs a different policy like `same-origin` or `strict-origin-when-cross-origin`, configure it explicitly and test it:
 
 ```java
 import org.springframework.security.web.server.header.ReferrerPolicyServerHttpHeadersWriter.ReferrerPolicy;
@@ -1178,7 +1178,7 @@ http.headers(headers -> headers
 );
 ```
 
-Test cho **biến thể có cấu hình explicit**:
+Test for the **explicitly configured variant**:
 
 ```java
 @Test
@@ -1191,9 +1191,9 @@ void configuredReferrerPolicyIsExposedOnDocument() {
 }
 ```
 
-Đoạn test **không** thuộc fixture chính ở mục 8 trừ khi bạn đã thêm cấu hình referrer policy tương ứng; nếu không, assert theo default của version resolved hoặc bỏ assertion này.
+This test **does not belong** in Section 8's base fixture unless you added the `referrerPolicy` config; otherwise assert your resolved version's default or omit it.
 
-### 17.2. Frame policy phải thống nhất với CSP
+### 17.2. Frame Policy Must Align with CSP
 
 ```java
 import org.springframework.security.web.server.header.XFrameOptionsServerHttpHeadersWriter.Mode;
@@ -1203,11 +1203,11 @@ http.headers(headers -> headers
 );
 ```
 
-Nếu sản phẩm muốn embed vào iframe **cùng origin**, test `X-Frame-Options: SAMEORIGIN` và review CSP `frame-ancestors 'self'` tương ứng. Nếu CSP vẫn là `frame-ancestors 'none'`, browser hỗ trợ CSP sẽ **không cho iframe**, dù X-Frame-Options đã thành SAMEORIGIN. Không sửa một header mà quên header kia.
+If the product must allow **same-origin** iframe embedding, test `X-Frame-Options: SAMEORIGIN` and update CSP `frame-ancestors 'self'` accordingly. If CSP remains `frame-ancestors 'none'`, CSP-aware browsers **still block the iframe** even after `X-Frame-Options` becomes `SAMEORIGIN`. Never update one header while forgetting the other.
 
-### 17.3. CSP report-only khác enforcement
+### 17.3. CSP Report-Only vs Enforcement
 
-Spring Security Reactive hỗ trợ:
+Spring Security Reactive supports:
 
 ```java
 http.headers(headers -> headers
@@ -1219,28 +1219,28 @@ http.headers(headers -> headers
 );
 ```
 
-Khi test biến thể này, assert `Content-Security-Policy-Report-Only` **thay vì** nhầm là `Content-Security-Policy` enforcing. Report-only dùng để thu thập vi phạm/tuning policy, không thay enforcement. Với CSP reporting endpoint, kiểm tra sampling/rate-limits, privacy, retention và không để báo cáo lộ dữ liệu nhạy cảm.
+When testing this variant, assert `Content-Security-Policy-Report-Only` **rather than** expecting enforcing `Content-Security-Policy`. Report-only collects violation telemetry for tuning and never replaces enforcement. For CSP reporting endpoints, review sampling, rate limits, privacy, retention, and ensure reports do not leak sensitive data.
 
-### 17.4. `Permissions-Policy` và các headers hiện đại
+### 17.4. `Permissions-Policy` and Modern Headers
 
-Nếu ứng dụng cần hạn chế camera/microphone/geolocation, cấu hình và test `Permissions-Policy` theo browser compatibility hiện tại. Header này khác CSP; không suy rằng `nosniff` và `frame-ancestors` tự cấm quyền thiết bị. Cross-Origin-Opener/Embedder/Resource Policies (COOP/COEP/CORP) cũng cần lựa chọn phù hợp với frontend/third-party integrations; không bật hàng loạt mà thiếu browser tests.
+If your application restricts camera, microphone, or geolocation access, configure and test `Permissions-Policy` per browser compatibility. This is separate from CSP; never assume `nosniff` and `frame-ancestors` restrict hardware permissions. Cross-Origin-Opener/Embedder/Resource Policies (COOP/COEP/CORP) also need alignment with frontend and third-party integrations—never enable them en masse without browser testing.
 
-### 17.5. Không vô hiệu hóa toàn bộ header writers để sửa một rule
+### 17.5. Never Disable All Header Writers to Fix One Rule
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ```java
-// Không khuyến nghị khi chỉ muốn thay CSP/frame policy:
+// NOT recommended when you only want to adjust CSP or frame policy:
 http.headers(headers -> headers.disable());
 ```
 
-Cách này có thể loại `nosniff`, cache-control, frame protection, HSTS và các headers khác của Security chain. Thay vì tắt tất cả, hãy cấu hình **đúng spec cần sửa** và viết regression tests cho defaults còn lại.
+Disabling all headers strips `nosniff`, cache-control, frame protection, HSTS, and other defaults from the Security chain. Adjust **only the specific spec** you need and keep regression tests for all remaining defaults.
 
-## 18. Multi-chain: header và redirect thuộc chain được chọn
+## 18. Multi-Chain: Headers and Redirects Belong to the Selected Chain
 
-Một ứng dụng có thể có browser session chain và Bearer-only API chain. Hai loại client cần **khác authentication entry point**.
+Applications often combine a browser session chain and a Bearer-only API chain. Those two client classes require **different authentication entry points**.
 
-### 18.1. Cấu hình minh họa có hai chains
+### 18.1. Two-Chain Illustrative Configuration
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -1260,8 +1260,8 @@ SecurityWebFilterChain api(ServerHttpSecurity http) {
             .anyExchange().authenticated())
         .oauth2ResourceServer(oauth2 -> oauth2
             .jwt(Customizer.withDefaults()))
-        // Chỉ miễn CSRF nếu API thực sự Bearer-only, không nhận
-        // browser credentials tự đính kèm: threat-model review.
+        // Exempt CSRF ONLY if the API is truly Bearer-only, never accepting
+        // browser auto-attached credentials: requires threat-model review.
         .csrf(csrf -> csrf.disable())
         .build();
 }
@@ -1279,14 +1279,14 @@ SecurityWebFilterChain browser(ServerHttpSecurity http) {
 }
 ```
 
-Đây là **cấu hình thay thế** `HeaderRedirectSecurityConfig` trong một context/ứng dụng khác, không đăng ký cả hai fallback chains tùy tiện. API chain cần OAuth2 Resource Server dependencies và `ReactiveJwtDecoder`/issuer config thực; chưa phải demo có thể xác thực JWT thật ngay.
+This **replaces** `HeaderRedirectSecurityConfig` in a separate context/app rather than running alongside another unordered fallback chain. The API chain requires OAuth2 Resource Server dependencies and a real `ReactiveJwtDecoder`/issuer config; it is not a standalone runnable JWT demo on its own.
 
-### 18.2. Tests phân biệt 302 browser và 401 API
+### 18.2. Tests Distinguishing Browser 302 from API 401
 
 ```java
 @Test
 void anonymousBrowserGetsLoginRedirect() {
-    // Dành cho context hai chain có /account/home handler:
+    // Targets a two-chain context with an /account/home handler:
     client.get().uri("/account/home")
         .exchange()
         .expectStatus().is3xxRedirection()
@@ -1295,7 +1295,7 @@ void anonymousBrowserGetsLoginRedirect() {
 
 @Test
 void anonymousBearerApiGetsUnauthorizedNotLoginRedirect() {
-    // Dành cho context hai chain, handler protected /api/profile:
+    // Targets a two-chain context with a protected /api/profile handler:
     client.get().uri("/api/profile")
         .exchange()
         .expectStatus().isUnauthorized()
@@ -1303,28 +1303,28 @@ void anonymousBearerApiGetsUnauthorizedNotLoginRedirect() {
 }
 ```
 
-Đoạn này là **test template cho cấu hình hai chain**, không chạy y nguyên trong fixture chính vì nó không có `ReactiveJwtDecoder` và handler `/api/profile`. 401 có thể được resource-server entry point thêm `WWW-Authenticate: Bearer`; test HTTP thực cần kiểm JWT decoder/issuer thay vì `mockJwt()` nếu mục tiêu là token invalid/expired.
+This is a **test template for a two-chain setup**; it does not run verbatim on our base fixture because the base fixture lacks `ReactiveJwtDecoder` and `/api/profile`. The resource-server entry point may include `WWW-Authenticate: Bearer` on 401; real HTTP tests should exercise the JWT decoder/issuer rather than `mockJwt()` when verifying invalid/expired tokens.
 
-### 18.3. Header policy khác nhau theo chain nhưng HSTS có hiệu lực theo host
+### 18.3. Header Policies Differ Per Chain, Yet HSTS Applies Per Host
 
-`headers(...)` được cấu hình trong từng `SecurityWebFilterChain`. Nếu browser chain thêm CSP nhưng API chain không, response API không nhất thiết có CSP như HTML; đây có thể là chủ đích. Tuy nhiên HSTS có **hiệu lực browser theo hostname**, dù được ghi vào response do chain nào tạo. Vì vậy:
+`headers(...)` is configured independently on each `SecurityWebFilterChain`. If the browser chain sets CSP while the API chain does not, JSON API responses lack HTML CSP—often intentionally. However, HSTS has **browser-wide scope by hostname**, regardless of which chain emitted it. Therefore:
 
-- Test headers trên từng nhóm path/chain.
-- Bảo đảm HTML frontend nhận CSP từ đúng response owner.
-- Kiểm tra HSTS ở public HTTPS hostname, không chỉ một API path.
-- Không bỏ toàn bộ headers ở API chain rồi giả định browser chain đã “bảo vệ hộ” tất cả responses.
+- Test headers on each path/chain group.
+- Ensure frontend HTML receives CSP from its actual response owner.
+- Verify HSTS on the public HTTPS hostname, not only one API path.
+- Do not strip all headers from the API chain assuming the browser chain "protects everything."
 
-### 18.4. Matcher và response owner ảnh hưởng redirect
+### 18.4. Matchers and Response Owners Affect Redirects
 
-`/api/**` không bao phủ `/api-v2/**`. Nếu API mới lọt sang browser fallback, một anonymous JSON client có thể thấy **302 /login** thay vì **401**. Đây là regression thường gặp khi tách chains: cần test route mẫu của từng nhóm API, management context (nếu có) và các rewritten paths sau ingress.
+`/api/**` does not cover `/api-v2/**`. If a new API falls into the browser fallback chain, anonymous JSON clients receive **302 `/login`** instead of **401**. This is a common regression when splitting chains: test sample routes for each API group, management endpoints if exposed, and paths rewritten by ingress.
 
-## 19. `@WebFluxTest` slice, full context và test dependency wiring
+## 19. `@WebFluxTest` Slices, Full Contexts, and Test Dependency Wiring
 
-### 19.1. Slice test phải import custom Security configuration
+### 19.1. Slice Tests Must Import Custom Security Configurations
 
-Spring Boot `@WebFluxTest` chỉ nạp web slice; **custom `SecurityWebFilterChain`, header writers hoặc controller dependencies không được đảm bảo nạp giống full app**. Nếu test không import `HeaderRedirectSecurityConfig`, bạn có thể đang chạy default Spring Security khác production.
+Spring Boot's `@WebFluxTest` loads only the web slice; **custom `SecurityWebFilterChain` beans, header writers, and controller dependencies are not guaranteed to match the full app**. Without importing `HeaderRedirectSecurityConfig`, you may silently run Spring Security defaults that differ from production.
 
-Ví dụ **Spring Boot 3.5 package**:
+**Spring Boot 3.5 package** example:
 
 ```java
 import org.junit.jupiter.api.BeforeEach;
@@ -1375,9 +1375,9 @@ class HeaderRedirectSliceTest {
 }
 ```
 
-Đây là **khung slice test**: tùy Boot version và project component scan, cần kiểm tra số lượng/loại `SecurityWebFilterChain` beans thực sự được import, test user store, codecs, `@ControllerAdvice` và filter order. Nếu setup quá khác production, dùng full-context `@SpringBootTest` thay cho việc tự mock hết Security.
+This is a **slice test skeleton**: depending on Boot version and component scanning, verify how many `SecurityWebFilterChain` beans are loaded, along with test user stores, codecs, `@ControllerAdvice`, and filter ordering. If slice wiring diverges too far from production, use full-context `@SpringBootTest` instead of mocking away Security.
 
-### 19.2. Boot 4 dùng package khác cho WebFlux test annotations
+### 19.2. Boot 4 Moves WebFlux Test Annotation Packages
 
 ```java
 // Boot 4:
@@ -1389,9 +1389,9 @@ import org.springframework.boot.webtestclient.autoconfigure.AutoConfigureWebTest
 // org.springframework.boot.test.autoconfigure.web.reactive.AutoConfigureWebTestClient
 ```
 
-Đừng trộn hai bộ imports. Chọn test starter/version phù hợp BOM, nhất là nếu lên Spring Framework 7 hoặc Security 7. Mock WebTestClient dùng cùng principles nhưng boot annotations đã đổi package ở các dòng.
+Never mix both import sets. Pick the test starter and version aligned with your BOM, especially when moving to Spring Framework 7 or Security 7. Mock `WebTestClient` follows the same principles, while Boot annotation packages changed between lines.
 
-### 19.3. Full context vẫn có thể dùng mock HTTP
+### 19.3. Full Context Can Still Use Mock HTTP
 
 ```java
 @SpringBootTest
@@ -1416,13 +1416,13 @@ class FullHeaderRedirectTest {
 }
 ```
 
-`@SpringBootTest` với default web environment không tự nghĩa là có server TCP. Trên đây vẫn là mock request/response chạy qua handler chain được nạp từ full Spring context; tốt cho bean wiring, chưa kiểm HTTPS public.
+`@SpringBootTest` with the default web environment does not start a TCP server. Requests still run over mock exchanges against the full Spring context—great for bean wiring, not a test of public HTTPS.
 
-## 20. Live HTTP và browser E2E: điều gì mock không chứng minh?
+## 20. Live HTTP and Browser E2E: What Mocks Cannot Prove
 
-### 20.1. `RANDOM_PORT`: kiểm tra headers và redirect qua network
+### 20.1. `RANDOM_PORT`: Testing Headers and Redirects Over Network
 
-Trong một Spring Boot WebFlux test application có bean Security/controller fixture tương ứng:
+In a Spring Boot WebFlux test app with the fixture Security and controller beans:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -1458,20 +1458,20 @@ class LiveHeaderRedirectTest {
 }
 ```
 
-`@AutoConfigureWebTestClient` import ở trên là Boot 3.5; Boot 4 dùng `org.springframework.boot.webtestclient.autoconfigure.AutoConfigureWebTestClient`. Test `RANDOM_PORT` thường chạy HTTP plaintext local, vì vậy không assert HSTS hiện diện trừ khi server thật đã TLS-enabled.
+The `@AutoConfigureWebTestClient` import above is for Boot 3.5; Boot 4 uses `org.springframework.boot.webtestclient.autoconfigure.AutoConfigureWebTestClient`. `RANDOM_PORT` tests usually speak plain local HTTP, so do not assert HSTS unless the test server actually enables TLS.
 
-### 20.2. Live login POST phải mang CSRF token **thật**
+### 20.2. Live Login POSTs Must Carry **Real** CSRF Tokens
 
-`SecurityMockServerConfigurers.csrf()`/`mockUser()` chỉ hoạt động với mock WebFlux handler builder; chúng không tự thêm principal/CSRF token qua TCP. Để test form login thực:
+`SecurityMockServerConfigurers.csrf()` and `mockUser()` work only with the mock WebFlux handler builder; they cannot inject principals or CSRF tokens over TCP. To test real form login:
 
-1. GET `/public/csrf` để nhận `CsrfEnvelope` và cookie session.
-2. POST `/login` với form credentials + token field/header đúng, mang cookie session cũ.
-3. Assert status 3xx, Location đúng chiến lược (default/home/saved request), và lấy cookie session **mới nhất** nếu auth strategy đổi.
-4. GET `/account/home` với cookie authenticated session mới nhất, assert 200 + security headers.
-5. POST `/logout` với CSRF hợp lệ của trạng thái đang login; assert redirect và state bị xóa theo logout config.
-6. GET `/account/home` bằng cookie cũ phải bị từ chối/redirect, không được lộ dữ liệu.
+1. GET `/public/csrf` to capture `CsrfEnvelope` and the session cookie.
+2. POST `/login` with form credentials, the matching token field/header, and the session cookie.
+3. Assert 3xx status, expected `Location` per strategy (default/home/saved request), and capture any **new** session cookie if auth rotated it.
+4. GET `/account/home` with the latest authenticated session cookie, asserting 200 and security headers.
+5. POST `/logout` with a valid CSRF token for the logged-in state; assert redirect and state removal per logout config.
+6. Retry `GET /account/home` with the old cookie and confirm it is rejected/redirected without leaking data.
 
-Fragment minh họa POST login thực:
+Fragment showing a real login POST:
 
 ```java
 import org.springframework.http.MediaType;
@@ -1489,365 +1489,365 @@ http.post().uri("/login")
     .expectHeader().exists("Location");
 ```
 
-`sessionIdFromBootstrap` và `tokenFromBootstrap` là dữ liệu thực từ GET cùng HTTP client; không hard-code. Với custom CSRF parameter name hoặc XOR handler, lấy đúng `parameterName`/exposed token và giữ cookie. Chỉ dùng **test credentials** và không ghi chúng/token vào shell history, CI log, screenshots.
+`sessionIdFromBootstrap` and `tokenFromBootstrap` must come from a live GET in the same HTTP client—never hard-coded. For custom CSRF parameter names or XOR handlers, extract the exact `parameterName` and exposed token while keeping the cookie. Use **test-only credentials** and never record credentials or tokens in shell history, CI logs, or screenshots.
 
-### 20.3. Test TLS/public host bằng curl
+### 20.3. Testing TLS and Public Hosts with `curl`
 
-Trên staging HTTPS:
+On HTTPS staging:
 
 ```bash
 curl -sSI 'https://app.example.com/public/document'
 ```
 
-Kiểm tra `Strict-Transport-Security`, `Content-Security-Policy` (nếu owner HTML này có), `X-Frame-Options`, `X-Content-Type-Options` và cache headers.
+Inspect `Strict-Transport-Security`, `Content-Security-Policy` (if this HTML owner sets it), `X-Frame-Options`, `X-Content-Type-Options`, and cache headers.
 
-Kiểm tra HTTPS redirect **không tự follow**:
+Check HTTPS redirects **without auto-following**:
 
 ```bash
 curl -sSI 'http://app.example.com/account/home'
 ```
 
-Kiểm tra status 3xx + `Location` có scheme/host/path đúng. `-I` gửi HEAD nên behavior có thể khác GET/POST; nếu policy phụ thuộc method, dùng:
+Verify 3xx status plus `Location` scheme, host, and path. Note `-I` sends HEAD, which can differ from GET/POST; when policy depends on method, use:
 
 ```bash
 curl -sS -D - -o /dev/null 'http://app.example.com/account/home'
 ```
 
-Chỉ ở bước riêng có thể dùng `curl -L` để xem toàn redirect chain. Nếu dùng `-L` ngay từ đầu, dễ chỉ thấy response cuối và bỏ qua headers tại hop 301/302 trung gian.
+Only in a separate step should you run `curl -L` to inspect the full chain. Using `-L` immediately shows only the final hop and hides headers on intermediate 301/302 responses.
 
-### 20.4. Dùng browser để kiểm CSP và HSTS có hiệu lực
+### 20.4. Using a Browser to Verify CSP and HSTS Enforcement
 
-`WebTestClient` không thực thi browser Content Security Policy, sandbox iframe, HSTS preload, mixed-content upgrade hoặc cross-site cookie policies. Kiểm tra qua browser automation/DevTools trên **public HTTPS origin**:
+`WebTestClient` does not enforce browser Content Security Policy, iframe sandboxing, HSTS preloading, mixed-content upgrades, or cross-site cookie rules. Verify via browser automation or DevTools on the **public HTTPS origin**:
 
-- CSP có chặn inline script/external script không được phép không?
-- `frame-ancestors` và `X-Frame-Options` có ngăn framing đúng mục tiêu?
-- HSTS được browser nhận trên hostname với certificate tin cậy?
-- Cookie `Secure/SameSite/HttpOnly` có bị browser từ chối hoặc gửi sai domain?
-- Redirect chain có giữ đúng scheme/host/path, không lặp, không downgrade?
-- SPA fetch có bị `connect-src`/CORS chặn, khiến frontend báo lỗi dù API 200?
+- Does CSP block disallowed inline or external scripts?
+- Do `frame-ancestors` and `X-Frame-Options` prevent unwanted framing?
+- Does the browser accept HSTS on the hostname with a trusted certificate?
+- Are `Secure`/`SameSite`/`HttpOnly` cookies accepted and scoped to the right domain?
+- Does the redirect chain preserve scheme/host/path without loops or downgrades?
+- Is SPA `fetch` blocked by `connect-src` or CORS even when the API returns 200?
 
-Browser E2E phải lấy dữ liệu test đã redacted; không công khai session cookie, auth token, raw CSRF token hoặc thông tin tài khoản thật trong artifacts.
+Sanitize any artifacts from browser E2E runs; never publish session cookies, auth tokens, raw CSRF tokens, or real account details.
 
-### 20.5. Test ở edge không được suy từ app response
+### 20.5. Never Infer Edge Behavior from App Responses
 
 ```text
 Browser
   |
   +-- HTTP :80 --> CDN/Ingress 301 Location: https://...
-  |                  (Response do edge sở hữu)
+  |                  (Response owned by edge)
   |
-  +-- HTTPS :443 --> CDN (serve index.html + CSP/HSTS?)
+  +-- HTTPS :443 --> CDN (serves index.html + CSP/HSTS?)
                        |
                        +--> WebFlux API (JSON, auth, CSP?)
 ```
 
-Nếu HTTP redirect được tạo hoàn toàn bởi edge, Spring Security **không bao giờ chạy** cho request HTTP đó. Nếu HTML được CDN phục vụ, Security headers của WebFlux JSON API không bảo vệ HTML. Test cần phân chia **CSP owner**, **HSTS owner**, **redirect owner** và **cookie owner** cụ thể thay vì assert mọi headers trên một URI ngẫu nhiên.
+When an HTTP redirect is emitted entirely by the edge, Spring Security **never runs** for that HTTP request. When HTML is served by a CDN, WebFlux JSON API headers do not protect the HTML. Separate tests clearly by **CSP owner**, **HSTS owner**, **redirect owner**, and **cookie owner** rather than asserting every header on one arbitrary URI.
 
-## 21. Runbook chẩn đoán lỗi headers và redirects WebFlux
+## 21. Diagnostic Runbook for WebFlux Header and Redirect Failures
 
-### Lỗi A — Anonymous `GET /account/home` trả 401 thay vì 302
+### Issue A — Anonymous `GET /account/home` Returns 401 Instead of 302
 
-**Có thể do:** chain đang bật HTTP Basic/Bearer entry point, Content Negotiation/`Accept` chọn entry point khác, route thuộc API chain, hoặc formLogin chưa được cấu hình. Một JSON API **có thể đúng** khi trả 401; một browser form-login chain **thường cần** 302.
+**Possible causes:** The chain uses HTTP Basic or Bearer entry points, content negotiation/`Accept` selected a different entry point, the route hit the API chain, or `formLogin` is not configured. A JSON API **may rightly** return 401, whereas a browser form-login chain **normally expects** 302.
 
-**Chẩn đoán:** kiểm tra `securityMatcher`/`@Order`, `formLogin(...)`/`httpBasic(...)`/`oauth2ResourceServer(...)` và response `WWW-Authenticate`. Dùng test cùng request với `Accept: text/html` để cô lập browser case, nhưng đừng mặc định thêm redirect cho mọi API client.
+**Diagnosis:** Inspect `securityMatcher`/`@Order`, `formLogin(...)`/`httpBasic(...)`/`oauth2ResourceServer(...)`, and `WWW-Authenticate`. Test with `Accept: text/html` to isolate browser flows without adding redirects to API clients blindly.
 
-### Lỗi B — Redirect login trả 302 nhưng `Location` sai
+### Issue B — Login Redirect Returns 302 with the Wrong `Location`
 
-**Có thể do:** custom `loginPage` đã chuyển `/login` sang `/signin`, context path/prefix rewrite khác nhau, saved request được tạo hoặc redirect strategy ghi absolute URL thay vì relative. Test phải kiểm Location theo **policy đã chọn**, không dựa hoàn toàn vào browser cuối cùng tới một trang login nào đó.
+**Possible causes:** Custom `loginPage` moved `/login` to `/signin`, context path/prefix rewrites differ, a saved request overrides the target, or a redirect strategy emits an absolute URL instead of relative. Assert `Location` against your **actual chosen policy** rather than assuming where browsers end up.
 
-### Lỗi C — Login redirect thành công nhưng tài nguyên vẫn 401/302
+### Issue C — Login Redirect Succeeds, Yet Protected Resources Still Return 401/302
 
-**Có thể do:** cookie session `SESSION` không được giữ, SecurityContext không được lưu/nạp, session ID đổi sau login, cookie `Path/SameSite/Secure` sai hoặc proxy rewrite đường dẫn. Một HTTP status login success 3xx **không chứng minh** user đã authenticated trong request tiếp theo.
+**Possible causes:** `SESSION` cookie was not preserved, `SecurityContext` was not saved/loaded, session ID rotated on login, cookie `Path`/`SameSite`/`Secure` failed, or a proxy rewrote paths. A 3xx login success **does not prove** subsequent requests are authenticated.
 
-**Cách kiểm tra:** theo dõi `Set-Cookie` của các bước, dùng cookie mới nhất và GET protected route, assert 200. Test riêng WebSession store và logout/invalidation.
+**Check:** Track `Set-Cookie` across hops, submit the latest cookie on a protected GET, and assert 200. Test `WebSession` storage and logout/invalidation separately.
 
-### Lỗi D — POST `/login` trả 403 thay vì redirect `/login?error`
+### Issue D — `POST /login` Returns 403 Instead of Redirecting to `/login?error`
 
-**Có thể do:** CSRF token thiếu/sai hoặc client không trả session cookie được dùng khi tạo token, nên request bị CsrfWebFilter từ chối **trước authentication failure handler**.
+**Possible causes:** Missing/invalid CSRF token or the client omitted the session cookie used to generate the token, causing `CsrfWebFilter` to reject the request **before the authentication failure handler runs**.
 
-**Cách sửa:** trong mock test dùng `mutateWith(csrf())` nếu đang kiểm credential failure; trong live HTTP test lấy token qua form/`GET /public/csrf`, gửi đúng cookie và form field. Không disable CSRF của login để sửa test.
+**Fix:** In mock tests isolating credential errors, add `mutateWith(csrf())`; in live HTTP tests, fetch a token from the form or `GET /public/csrf` and send the matching cookie and field. Never disable CSRF on login to make a test pass.
 
-### Lỗi E — Logout redirect 302 nhưng session vẫn dùng được
+### Issue E — Logout Redirects 302, Yet the Old Session Still Works
 
-**Có thể do:** logout chỉ clear SecurityContext/CSRF token theo config nhưng chưa invalidate toàn WebSession, client còn giữ cookie/remember-me, hoặc test dùng `mockUser` nên không có session auth thật để xóa.
+**Possible causes:** Logout cleared only `SecurityContext`/CSRF per default config without invalidating the full `WebSession`, the client kept a cookie or remember-me token, or the test used `mockUser` so there was no real session auth to delete.
 
-**Cách kiểm tra:** chạy authentication thật, POST logout có CSRF, sau đó GET protected resource bằng cookie cũ và assert bị chặn; nếu yêu cầu invalidation toàn session, cấu hình `WebSessionServerLogoutHandler` và kiểm tra store/cookie.
+**Check:** Perform real authentication, POST logout with CSRF, then retry a protected GET with the old cookie and assert denial; if full invalidation is required, configure `WebSessionServerLogoutHandler` and verify the store/cookie.
 
-### Lỗi F — Header `X-Content-Type-Options` không xuất hiện trên 302
+### Issue F — `X-Content-Type-Options` Missing on 302
 
-**Có thể do:** redirect được tạo tại gateway trước khi request tới WebFlux; header writers bị disable trên selected chain; response custom filter commit sớm/không chạy như dự kiến. Phân biệt **owner** của redirect và đối chiếu header trên 200 trong cùng chain.
+**Possible causes:** A gateway emitted the redirect before reaching WebFlux, header writers were disabled on the selected chain, or a custom filter committed early. Identify the redirect **owner** and compare against 200 responses on the same chain.
 
-**Cách kiểm tra:** test cả redirect do controller **và** redirect do Security, sau đó test public edge. Đừng yêu cầu Spring ghi header lên response của CDN.
+**Check:** Test both controller redirects and Security redirects, then test the public edge. Never expect Spring to add headers to CDN-owned responses.
 
-### Lỗi G — Không thấy `Strict-Transport-Security` trên HTTP local
+### Issue G — `Strict-Transport-Security` Missing on Local HTTP
 
-**Giải thích:** HSTS không được gửi trên plain HTTP theo chuẩn. Một mock/local `http://localhost:...` thiếu HSTS là **bình thường**.
+**Explanation:** HSTS is never sent over plain HTTP by specification. Absence on mock or local `http://localhost:...` is **normal**.
 
-**Cách kiểm tra:** dùng mock request HTTPS scheme để kiểm writer logic và public HTTPS URL với certificate hợp lệ để kiểm hành vi deployment. Không thêm HSTS vào HTTP plaintext để làm test xanh.
+**Check:** Use a mock HTTPS request scheme to test writer logic and a public HTTPS URL with a valid cert to verify deployment. Never emit HSTS over plain HTTP just to turn a test green.
 
-### Lỗi H — HTTPS public bị redirect lặp vô hạn
+### Issue H — Infinite Redirect Loop on Public HTTPS
 
-**Có thể do:** TLS termination ở ingress nhưng backend vẫn nghĩ request là HTTP, cả ingress và Spring cùng redirect hoặc trusted forwarded scheme bị xử lý sai.
+**Possible causes:** Ingress terminates TLS while the backend still sees plain HTTP, both ingress and Spring issue redirects, or trusted forwarded schemes are misconfigured.
 
-**Cách kiểm tra:** ghi lại từng `Location`/status của redirect chain (không tự follow ban đầu), xác nhận `Forwarded`/`X-Forwarded-Proto` từ **trusted proxy** và trách nhiệm redirect của mỗi lớp. Không bật trust forwarded headers từ Internet tùy ý.
+**Check:** Inspect each `Location` and status hop without auto-following, verify `Forwarded`/`X-Forwarded-Proto` from **trusted proxies**, and clarify which layer owns redirects. Never trust arbitrary `X-Forwarded-*` headers from the Internet.
 
-### Lỗi I — `Location` chứa `service:8080` hoặc host nội bộ
+### Issue I — `Location` Leaks `service:8080` or Internal Hostnames
 
-**Có thể do:** app xây absolute URL từ request host/scheme nội bộ, reverse proxy chưa truyền/khôi phục public host, hoặc redirect strategy dùng absolute URL từ unsafe input.
+**Possible causes:** App built an absolute URL from internal request host/scheme, reverse proxy failed to restore the public host, or a redirect strategy trusted an unsafe `Host` header.
 
-**Cách kiểm tra:** parse `Location` thành `URI`, assert scheme=https, host public, port/path/query hợp lệ; không chỉ assert 3xx.
+**Check:** Parse `Location` into a `URI` and assert HTTPS scheme, public host, and valid port/path/query—never assert 3xx alone.
 
-### Lỗi J — `Content-Security-Policy` không xuất hiện trên trang SPA
+### Issue J — `Content-Security-Policy` Missing on SPA Pages
 
-**Có thể do:** CSP chỉ được cấu hình trong Spring WebFlux API, nhưng `index.html` do CDN/Nginx tạo; hoặc Security chain khác không cấu hình CSP.
+**Possible causes:** CSP was configured only in the Spring WebFlux API while `index.html` is served by a CDN/Nginx, or another Security chain lacked CSP.
 
-**Cách sửa:** xác định owner của **HTML document**, cấu hình CSP ở owner đó và test qua public URL. JSON API có CSP không tự bảo vệ HTML của origin khác.
+**Fix:** Identify the **HTML document** owner, configure CSP there, and test the public URL. CSP on a JSON API never protects HTML served from another host.
 
-### Lỗi K — CSP có nhưng script hoặc fetch bị browser chặn
+### Issue K — CSP Present, Yet Browser Blocks Scripts or Fetch Calls
 
-**Có thể do:** `script-src` thiếu nguồn script hợp lệ/nonce/hash, `connect-src` không cho API/WebSocket, inline script không được phép, hoặc resource được tải từ external host.
+**Possible causes:** `script-src` lacks valid script sources/nonces/hashes, `connect-src` omits the API/WebSocket origin, inline scripts are blocked, or external hosts are referenced.
 
-**Cách kiểm tra:** browser DevTools Console/CSP reports, tập trung đúng directive; điều chỉnh allowlist tối thiểu. Không chuyển `default-src *; script-src * 'unsafe-inline'` chỉ để hết lỗi.
+**Check:** Read browser DevTools Console and CSP reports, adjust the specific directive minimally, and never resort to `default-src *; script-src * 'unsafe-inline'` to silence errors.
 
-### Lỗi L — `X-Frame-Options: SAMEORIGIN` nhưng iframe vẫn bị chặn
+### Issue L — `X-Frame-Options: SAMEORIGIN`, Yet Iframe Still Blocked
 
-**Có thể do:** CSP `frame-ancestors 'none'` đang áp dụng hoặc iframe dùng một origin khác. Browser thường ưu tiên CSP `frame-ancestors` khi có. Kiểm tra **cả hai policies** trên HTML document và iframe origin.
+**Possible causes:** CSP `frame-ancestors 'none'` is still active or the iframe uses a different origin. Modern browsers prioritize CSP `frame-ancestors` over `X-Frame-Options`. Inspect **both policies** on the HTML document and iframe origin.
 
-### Lỗi M — Security cache-control bị thay bằng public
+### Issue M — Security Cache-Control Replaced by `public`
 
-**Có thể do:** controller/CDN chủ động đặt `Cache-Control: public`, default Security header writer không override header có sẵn; hoặc headers được CDN sửa sau app.
+**Possible causes:** Controller or CDN explicitly set `Cache-Control: public` (default Security header writer leaves existing headers intact), or a CDN rewrote headers downstream.
 
-**Cách kiểm tra:** xác định URL có chứa thông tin cá nhân hoặc CSRF token không. Với private content, `public` là regression; với hashed public assets, đó có thể là chính sách caching đúng.
+**Check:** Verify whether the URL contains personal data or CSRF tokens. On private content, `public` is a regression; on hashed public assets, it may be intentional.
 
-### Lỗi N — CSP test xanh ở 200 nhưng login 302 vẫn thiếu header
+### Issue N — CSP Test Passes on 200, Yet Login 302 Lacks Headers
 
-**Có thể do:** test chỉ gọi controller HTML, chưa gọi Security authentication entry point; filter ordering/selected chain khác; hoặc 302 do proxy. Bổ sung test trực tiếp **anonymous protected GET** và assert response 302/Location/headers.
+**Possible causes:** Tests only hit the HTML controller without hitting Security's authentication entry point, filter order/chain differed, or a proxy emitted the 302. Add a direct test for **anonymous protected GET** and assert the 302, `Location`, and headers.
 
-### Lỗi O — Post/Redirect/Get tạo đơn hai lần
+### Issue O — Post/Redirect/Get Creates Orders Twice
 
-**Có thể do:** client gửi hai POST, retry do timeout/redirect, user double-click, hoặc ứng dụng chọn 307/308 giữ method rồi chuyển POST sang endpoint khác. **303 không tự bảo đảm idempotency**.
+**Possible causes:** Client sent two POSTs, retried on timeout, user double-clicked, or the app used 307/308 which preserved POST across the redirect. **303 does not enforce idempotency on its own.**
 
-**Cách kiểm tra:** test counter/DB unique constraints/idempotency key, mô phỏng retry và xác minh business state. Chọn 303 cho PRG đúng nghĩa, không chỉ thay status để che double-submit.
+**Check:** Test counters, DB unique constraints, and idempotency keys under simulated retries. Use 303 for true PRG rather than changing status codes to hide double-submits.
 
-### Lỗi P — POST có `csrf()` pass nhưng HTTP real request 403
+### Issue P — POST with `csrf()` Passes, Yet Live HTTP Returns 403
 
-**Giải thích:** mock helper đáp ứng CSRF condition trong test builder nhưng không bootstrap WebSession/repository/cookie thật qua TCP.
+**Explanation:** The mock helper satisfies CSRF in the test builder without bootstrapping real `WebSession`/repository/cookie state over TCP.
 
-**Cách sửa:** GET `/public/csrf`, giữ `SESSION` cookie và exposed token, POST actual header/form trong live test. Không coi redirect test mock là bằng chứng CSRF toàn hệ thống.
+**Fix:** Call `GET /public/csrf`, preserve the `SESSION` cookie and exposed token, and POST the real header/form in live tests. Never treat mock redirect tests as full-system CSRF proof.
 
-### Lỗi Q — Không nhìn thấy security headers khi thử bare OPTIONS
+### Issue Q — Security Headers Missing on Bare OPTIONS
 
-**Có thể do:** `CorsWebFilter` xử lý preflight trước Spring Security hoặc OPTIONS bị ingress xử lý; hoặc request không đúng preflight vì thiếu `Origin`/`Access-Control-Request-Method`.
+**Possible causes:** `CorsWebFilter` handled preflight ahead of Spring Security, ingress handled OPTIONS, or the request lacked `Origin`/`Access-Control-Request-Method`.
 
-**Cách kiểm tra:** kiểm tra CORS response semantics riêng; **không bắt buộc** preflight response sở hữu cùng header writers như HTML/JSON từ Security chain.
+**Check:** Verify CORS response semantics separately; preflight responses **do not have to** carry the same header writers as HTML/JSON responses from the Security chain.
 
-### Lỗi R — Browser bị CORS khi API redirect đến login
+### Issue R — Browser Hits CORS Error When API Redirects to Login
 
-**Có thể do:** SPA fetch cross-origin `/api/**` anonymous nhận 302 đến login page, browser theo redirect và gặp CORS/HTML thay JSON; API nên có **401/WWW-Authenticate** để client biết cần login, thay vì browser redirect xuyên origin.
+**Possible causes:** Cross-origin SPA fetch to `/api/**` anonymously receives a 302 to a login page; the browser follows it and hits CORS or HTML instead of JSON. APIs should return **401/`WWW-Authenticate`** so clients know to authenticate instead of triggering cross-origin browser redirects.
 
-**Cách sửa:** tách browser form-login chain và API Bearer/JSON chain; test `/api/**` anonymous 401, `/account/**` anonymous 302, không dùng một catch-all `formLogin` cho mọi API path khi behavior mong muốn khác.
+**Fix:** Separate the browser form-login chain from the Bearer/JSON API chain; assert anonymous `/api/**` returns 401 and anonymous `/account/**` returns 302 rather than using one catch-all `formLogin` across APIs.
 
-### Lỗi S — Thêm CORS hoặc CSRF config làm mất HSTS
+### Issue S — Adding CORS or CSRF Config Breaks HSTS
 
-**Có thể do:** khi chỉnh chain đã gọi `headers(headers -> headers.disable())`, chuyển request sang chain khác hoặc header writer không còn được áp dụng. Kiểm tra regression matrix trên từng chain/HTTPS.
+**Possible causes:** Editing the chain introduced `headers(headers -> headers.disable())`, routed requests to another chain, or dropped header writers. Re-run the regression matrix per chain and HTTPS endpoint.
 
-### Lỗi T — `@WebFluxTest` xanh, public HTTPS staging đỏ
+### Issue T — `@WebFluxTest` Is Green While Public HTTPS Staging Fails
 
-**Có thể do:** test slice không nạp đúng Security chain, hostname/proxy policies khác, CDN tạo HTML/redirect, headers bị override hoặc cookie scheme mismatch. Test full-context `RANDOM_PORT` và public endpoint để định vị tầng.
+**Possible causes:** Slice omitted the custom Security chain, host/proxy policies differ, a CDN serves HTML/redirects, headers are overwritten, or cookie schemes mismatch. Run full-context `RANDOM_PORT` and public endpoint tests to pinpoint the failing layer.
 
-### Lỗi U — Browser vẫn dùng redirect cũ dù server đã đổi
+### Issue U — Browser Keeps Using an Old Redirect After Server Changes
 
-**Có thể do:** 301/308 hoặc CDN cache được giữ, HSTS được browser nhớ, service worker intercept navigation, hoặc cache của redirect response. Kiểm tra profile sạch và cache headers, không vội đổi Security rule liên tục.
+**Possible causes:** Cached 301/308 or CDN cache, browser-pinned HSTS, a service worker intercepting navigation, or cached redirect responses. Test in a clean profile and inspect cache headers before repeatedly changing Security rules.
 
-### Lỗi V — Open redirect qua `next`/`returnUrl`
+### Issue V — Open Redirect via `next`/`returnUrl`
 
-**Có thể do:** server echo input vào `Location`, chấp nhận URL bắt đầu `//`, mixed-encoded slash/backslash hoặc dựa vào untrusted Host/X-Forwarded-Host.
+**Possible causes:** Server echoed raw input into `Location`, accepted `//` scheme-relative URLs, failed on mixed-encoded slashes/backslashes, or trusted untrusted `Host`/`X-Forwarded-Host` headers.
 
-**Cách sửa:** dùng map keys → fixed internal path hoặc server-side allowlist URI sau normalization; test malicious inputs và assert Location không rời origin/trust boundary.
+**Fix:** Map keys → fixed internal paths or enforce a server-side URI allowlist after normalization; test malicious payloads and assert `Location` never leaves your origin/trust boundary.
 
-## 22. Ma trận hồi quy headers + redirect
+## 22. Header + Redirect Regression Matrix
 
-| ID | Request/kịch bản | Kỳ vọng chính |
+| ID | Request / Scenario | Key Expectation |
 | --- | --- | --- |
 | H01 | GET `/public/document` | 200, `nosniff` |
-| H02 | HTML qua Security chain | `X-Frame-Options: DENY` |
-| H03 | HTML qua configured chain | CSP có `default-src`/`frame-ancestors` |
-| H04 | HTML qua HTTP | Không có HSTS |
-| H05 | HTML mock HTTPS | Có HSTS với `max-age` |
-| H06 | GET `/public/cacheable` | Cache public 3600s, `nosniff` vẫn có |
-| H07 | GET `/public/csrf` | `no-store`, token envelope/session theo repo |
-| H08 | GET `/public/go` | 302, Location `/public/landing` |
-| H09 | GET `/public/keep-method` | 307, Location đúng |
-| H10 | GET `/public/choose?next=landing` | 303, Location nội bộ |
-| H11 | `next=https://attacker.example` | Không open redirect |
-| H12 | `next=//attacker.example` | Không open redirect |
-| H13 | GET `/account/home` anonymous | 3xx về `/login` |
-| H14 | GET `/account/home` mock authenticated | 200, không redirect |
-| H15 | GET `/login` | Trang login, cache/header policy đúng |
-| H16 | POST `/login` sai password + CSRF | Redirect error, không phải CSRF 403 |
-| H17 | POST `/login` thiếu CSRF | Từ chối (theo CSRF policy) |
-| H18 | POST `/logout` thiếu CSRF | 403 |
-| H19 | POST `/logout` có CSRF | Redirect logout success |
-| H20 | Cookie/session cũ sau logout thật | Không được phép đọc private content |
-| H21 | POST `/account/orders` thiếu CSRF | 403, counter 0 |
-| H22 | POST `/account/orders` auth + CSRF | 303, Location `/account/home`, counter 1 |
-| H23 | GET sau 303 | 200, không tạo thêm order |
-| H24 | Security-created 302 | Header `nosniff` theo chain policy |
-| H25 | HTTP request với `redirectToHttps` | 3xx, Location HTTPS public host |
-| H26 | HTTPS request với `redirectToHttps` | Không loop, route xử lý bình thường |
+| H02 | HTML through Security chain | `X-Frame-Options: DENY` |
+| H03 | HTML through configured chain | CSP includes `default-src` / `frame-ancestors` |
+| H04 | HTML over HTTP | No HSTS |
+| H05 | HTML over mock HTTPS | HSTS with `max-age` |
+| H06 | GET `/public/cacheable` | Public cache 3600s, `nosniff` preserved |
+| H07 | GET `/public/csrf` | `no-store`, token envelope/session per repo |
+| H08 | GET `/public/go` | 302, `Location: /public/landing` |
+| H09 | GET `/public/keep-method` | 307, expected `Location` |
+| H10 | GET `/public/choose?next=landing` | 303, internal `Location` |
+| H11 | `next=https://attacker.example` | No open redirect |
+| H12 | `next=//attacker.example` | No open redirect |
+| H13 | GET `/account/home` anonymous | 3xx to `/login` |
+| H14 | GET `/account/home` mock authenticated | 200, no redirect |
+| H15 | GET `/login` | Login page with proper cache/header policy |
+| H16 | POST `/login` bad password + CSRF | Error redirect, not CSRF 403 |
+| H17 | POST `/login` missing CSRF | Rejected per CSRF policy |
+| H18 | POST `/logout` missing CSRF | 403 |
+| H19 | POST `/logout` with CSRF | Logout success redirect |
+| H20 | Old cookie/session after real logout | Denied private content |
+| H21 | POST `/account/orders` missing CSRF | 403, counter 0 |
+| H22 | POST `/account/orders` auth + CSRF | 303, `Location: /account/home`, counter 1 |
+| H23 | Follow-up GET after 303 | 200, no duplicate order created |
+| H24 | Security-emitted 302 | `nosniff` header per chain policy |
+| H25 | HTTP request with `redirectToHttps` | 3xx, public HTTPS `Location` |
+| H26 | HTTPS request with `redirectToHttps` | No loop; route handled normally |
 | H27 | Form-login browser chain anonymous | 302 |
-| H28 | Bearer-only API chain anonymous | 401, không login Location |
-| H29 | Browser/CSP `frame-ancestors` | Chống iframe theo policy |
-| H30 | SPA CSP `connect-src` | Cho phép/chặn API theo policy |
-| H31 | Public HTTPS HSTS qua ingress | HSTS trên hostname/chứng chỉ tin cậy |
-| H32 | HTTP → HTTPS ở proxy | Status/Location/canonical host đúng |
-| H33 | CDN HTML và JSON WebFlux | CSP/HSTS từ đúng response owner |
-| H34 | `@WebFluxTest` slice | Security config có nạp đúng không |
-| H35 | `@SpringBootTest(RANDOM_PORT)` | Live HTTP headers/redirect |
-| H36 | Saved-request login flow | Không open redirect, cookie/session đúng |
-| H37 | Browser cookie `Secure/SameSite/HttpOnly` | Đúng với HTTPS và login/logout |
-| H38 | Origin không tin cậy/CORS | Không cấp permission trái policy |
-| H39 | Response từ HTTP firewall/edge | Xác minh status/headers tại đúng owner |
-| H40 | Staging canary/rolling deployment | Không redirect loop, headers ổn định |
+| H28 | Bearer-only API chain anonymous | 401, no login `Location` |
+| H29 | Browser / CSP `frame-ancestors` | Framing blocked per policy |
+| H30 | SPA CSP `connect-src` | Allows/blocks API per policy |
+| H31 | Public HTTPS HSTS through ingress | HSTS on trusted hostname and cert |
+| H32 | HTTP → HTTPS at proxy | Proper status, `Location`, and canonical host |
+| H33 | CDN HTML and WebFlux JSON | CSP/HSTS verified on respective owners |
+| H34 | `@WebFluxTest` slice | Security config confirmed loaded |
+| H35 | `@SpringBootTest(RANDOM_PORT)` | Live HTTP headers and redirects |
+| H36 | Saved-request login flow | No open redirect; cookies/session valid |
+| H37 | Browser cookie `Secure/SameSite/HttpOnly` | Aligned with HTTPS and login/logout |
+| H38 | Untrusted origin / CORS | No unauthorized permissions granted |
+| H39 | HTTP firewall / edge responses | Status and headers verified on actual owner |
+| H40 | Staging canary / rolling deploy | No redirect loops; stable headers |
 
-### 22.1. Đừng bỏ negative controls
+### 22.1. Never Omit Negative Controls
 
-Một bộ test chỉ kiểm tra 200 HTML có CSP và một 302 có Location không đủ. Ít nhất cần:
+A suite checking only that a 200 HTML response has CSP and a 302 has `Location` is incomplete. At minimum include:
 
-1. **Anonymous browser redirect** đúng `/login`, authenticated browser không redirect.
-2. **API 401** khi thiếu Bearer trên chain riêng, không redirect đến HTML login.
-3. **POST không CSRF** bị chặn và **POST có CSRF** trả 303 khi hợp lệ.
-4. **Location allowlist** chống external URL/scheme-relative URLs.
-5. **HSTS HTTPS-only** và redirect HTTPS ở đúng deployment layer.
-6. **CSP on HTML document** và no-store cho nội dung nhạy cảm.
-7. **Logout/session old-cookie replay** bị từ chối bằng auth flow thật.
-8. **Public HTTPS redirect chain** có host/scheme/cookie headers không bị proxy làm sai.
+1. **Anonymous browser redirect** to `/login`, with authenticated browser requests not redirected.
+2. **API 401** when Bearer is missing on its dedicated chain, without redirecting to HTML login.
+3. **Tokenless POST** rejected and **valid-CSRF POST** returning 303.
+4. **`Location` allowlist** blocking external and scheme-relative URLs.
+5. **HTTPS-only HSTS** and HTTPS redirects at the designated deployment layer.
+6. **CSP on the HTML document** and `no-store` on sensitive content.
+7. **Logout/old-cookie replay** rejected under real authentication.
+8. **Public HTTPS redirect chain** preserving host/scheme/cookie headers through proxies.
 
-### 22.2. Điều kiện nên chặn phát hành
+### 22.2. Release-Blocking Conditions
 
-Đánh dấu regression bảo mật nghiêm trọng nếu redirect đưa user đến attacker-controlled domain từ tham số không tin cậy, Location HTTPS chứa host nội bộ, browser POST thiếu CSRF vẫn thực thi nghiệp vụ, logout không làm mất quyền truy cập của session cũ trái contract, hoặc CSP/HSTS cần thiết bị mất trên **HTML/public HTTPS response owner**. Đừng “fix test” bằng cách tắt header writers hoặc nới authorization toàn ứng dụng.
+Flag a critical security regression if untrusted parameters redirect users to attacker-controlled domains, HTTPS `Location` headers leak internal hosts, tokenless browser POSTs still execute business logic, logout leaves old sessions usable contrary to contract, or required CSP/HSTS disappears on **HTML or public HTTPS response owners**. Never "fix a test" by disabling header writers or loosening app-wide authorization.
 
-## 23. Bài tập thực hành
+## 23. Practice Exercises
 
-### Bài 1 — Assert headers trên HTML công khai
+### Exercise 1 — Asserting Headers on Public HTML
 
-Tạo `GET /public/document` trả HTML và cấu hình `SecurityWebFilterChain` có CSP explicit. Viết `WebTestClient` test `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Cache-Control` chống cache và CSP `default-src`/`frame-ancestors`. Sau đó chủ động disable header writers trên **test variant riêng** và kiểm tra regression; giải thích vì sao không nên dùng `headers.disable()` làm giải pháp production.
+Create `GET /public/document` returning HTML and configure a `SecurityWebFilterChain` with explicit CSP. Test `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, anti-cache `Cache-Control`, and CSP `default-src`/`frame-ancestors` via `WebTestClient`. Then disable header writers in a **separate test variant** to watch tests fail, and explain why `headers.disable()` is unacceptable in production.
 
-### Bài 2 — Static asset và cache-control
+### Exercise 2 — Static Assets and Cache-Control
 
-Viết `GET /public/cacheable` trả `Cache-Control: public, max-age=3600`. Xác nhận Security default writer **không xóa** cache policy đã đặt, nhưng `nosniff` vẫn có. So sánh với private account response `no-store`. Vì sao bắt mọi response `no-store` có thể phá hiệu năng static assets?
+Implement `GET /public/cacheable` returning `Cache-Control: public, max-age=3600`. Confirm Security's default writer **does not overwrite** your cache header while still emitting `nosniff`. Contrast with private account `no-store` responses. Why does forcing `no-store` everywhere hurt static asset performance?
 
-### Bài 3 — Controller 302 và follow redirect
+### Exercise 3 — Controller 302 and Following Redirects
 
-Viết GET `/public/go` → 302 `Location: /public/landing`. Test status + exact Location + headers trên response 302. Sau đó GET destination độc lập và assert 200. Vì sao một test tự follow redirect chỉ assert status cuối 200 có thể che sai Location ở hop đầu?
+Implement `GET /public/go` → 302 `Location: /public/landing`. Assert status, exact `Location`, and headers on the 302 response. Then fetch the destination separately and assert 200. Why can an auto-following test asserting only the final 200 hide a bad `Location` on the first hop?
 
-### Bài 4 — POST/Redirect/GET 303 và CSRF
+### Exercise 4 — POST/Redirect/GET 303 and CSRF
 
-Tạo POST `/account/orders` có side effect counter. Anonymous hoặc authenticated thiếu CSRF bị chặn; authenticated + CSRF mock hợp lệ nhận 303 sang `/account/home`, counter tăng 1. GET trang đích không làm counter tăng nữa. Giải thích sự khác biệt 303 và 307, và vì sao 303 **không** thay idempotency key khi có hai POST.
+Implement `POST /account/orders` with a side-effect counter. Reject anonymous or tokenless authenticated calls; return 303 to `/account/home` with counter = 1 for authenticated + valid mock CSRF. Fetch the destination via GET and assert the counter stays 1. Explain 303 vs 307, and why 303 **does not** replace idempotency keys across two separate POSTs.
 
-### Bài 5 — Anonymous browser redirect khác API 401
+### Exercise 5 — Anonymous Browser Redirect vs API 401
 
-Cấu hình hai `SecurityWebFilterChain`: browser form login fallback và Bearer-only API hẹp `/api/**`. Viết test anonymous `GET /account/home` nhận 302 `/login`; anonymous `GET /api/profile` nhận 401 không có `Location` login. Bổ sung test `/api-v2/profile` để phát hiện matcher chưa bao phủ route mới.
+Configure two `SecurityWebFilterChain` beans: a browser form-login fallback and a narrow `/api/**` Bearer-only chain. Verify anonymous `GET /account/home` returns 302 `/login`, while anonymous `GET /api/profile` returns 401 with no login `Location`. Add a `/api-v2/profile` test to catch uncovered new routes.
 
-### Bài 6 — Form login failure redirect
+### Exercise 6 — Form Login Failure Redirect
 
-Gửi POST `/login` với username đúng, password sai và CSRF mock condition hợp lệ, kiểm Location `/login?error`. Lặp lại nhưng bỏ CSRF, giải thích tại sao response 403 không phải bằng chứng authentication failure handler sai. Sau đó thay bằng HTTP live GET token/cookie và POST form thật.
+Send `POST /login` with a valid username, wrong password, and valid mock CSRF condition, verifying `Location` `/login?error`. Repeat without CSRF and explain why 403 does not prove the auth failure handler is broken. Then replace with live HTTP token/cookie retrieval and a real form POST.
 
-### Bài 7 — Logout và WebSession invalidation
+### Exercise 7 — Logout and `WebSession` Invalidation
 
-Đăng nhập bằng HTTP form thật trong test profile, lấy session cookie. POST logout với CSRF hợp lệ, assert 3xx, rồi GET private resource bằng cookie cũ và assert không được phép. Thêm `WebSessionServerLogoutHandler` nếu policy yêu cầu invalidate toàn session, test session store không còn attributes/authentication. Vì sao `mockUser()` không đủ cho phần kiểm chứng này?
+Log in via a real HTTP form in a test profile and capture the session cookie. POST logout with valid CSRF, assert 3xx, then retry a private GET with the old cookie and assert denial. Add `WebSessionServerLogoutHandler` if policy requires full session invalidation and confirm attributes/auth are cleared. Why is `mockUser()` insufficient for this check?
 
-### Bài 8 — HTTP và HTTPS HSTS
+### Exercise 8 — HTTP vs HTTPS HSTS
 
-Trong mock context, GET `http://local.test/public/document` không có HSTS; GET `https://local.test/public/document` có HSTS. Sau đó gọi public staging HTTPS bằng curl/browser, kiểm HSTS thực và certificate. Nếu mock HTTPS xanh nhưng browser không có HSTS, những lớp nào có thể là nguyên nhân?
+In a mock context, verify `http://local.test/public/document` omits HSTS while `https://local.test/public/document` includes it. Then hit public staging HTTPS via `curl`/browser to inspect real HSTS and certificates. If mock HTTPS passes yet browsers see no HSTS, which layers could be responsible?
 
-### Bài 9 — `redirectToHttps` và redirect loop
+### Exercise 9 — `redirectToHttps` and Redirect Loops
 
-Dùng fixture `HttpsRedirectSecurityConfig`. Test HTTP response 3xx với `Location` scheme=https, hostname public và path giữ nguyên; test HTTPS response 200 không redirect. Triển khai sau TLS-terminating ingress và cố tình cấu hình forwarded headers sai trên staging để phân tích redirect loop. Không mở quyền tin `X-Forwarded-*` cho mọi client.
+Use the `HttpsRedirectSecurityConfig` fixture. Test HTTP 3xx with `Location` scheme=https, public host, and preserved path; test HTTPS 200 without redirect. Deploy behind TLS-terminating ingress and intentionally misconfigure forwarded headers on staging to diagnose a redirect loop—without trusting `X-Forwarded-*` from arbitrary clients.
 
-### Bài 10 — Open redirect và normalization
+### Exercise 10 — Open Redirects and Normalization
 
-Cho endpoint `/public/choose?next=...` và map key → fixed path. Thử input `https://attacker.example`, `//attacker.example`, encoded slash, backslash, `javascript:`, hostname nội bộ và key hợp lệ. Assert Location **không** rời allowlist, không chứa scheme nguy hiểm. Giải thích vì sao kiểm `startsWith("/")` đơn lẻ có thể vẫn chấp nhận `//attacker.example`.
+Using `/public/choose?next=...` and a key → fixed-path map, test `https://attacker.example`, `//attacker.example`, encoded slashes, backslashes, `javascript:`, internal hostnames, and valid keys. Assert `Location` never leaves the allowlist or uses dangerous schemes. Explain why a naive `startsWith("/")` check still lets `//attacker.example` slip through.
 
-### Bài 11 — CSP và iframe
+### Exercise 11 — CSP and Iframes
 
-Cấu hình `frame-ancestors 'none'` và `X-Frame-Options: DENY`, dùng browser staging để thử render HTML trong iframe từ origin khác. Chuyển cả hai chính sách thành một phương án `SAMEORIGIN`/`frame-ancestors 'self'` được review rồi thử iframe cùng/khác origin. Vì sao chỉ sửa X-Frame-Options có thể không tạo hiệu ứng mong muốn?
+Configure `frame-ancestors 'none'` and `X-Frame-Options: DENY`, and try framing the HTML from another origin in staging. Switch both to a reviewed `SAMEORIGIN`/`frame-ancestors 'self'` policy and test same-origin vs cross-origin iframes. Why might changing only `X-Frame-Options` fail to produce the expected behavior?
 
-### Bài 12 — CSP `connect-src` và redirect login API
+### Exercise 12 — CSP `connect-src` and API Login Redirects
 
-SPA phục vụ ở origin A gọi WebFlux API origin B. Khi anonymous API trả 302 `/login`, browser fetch có thể báo CORS hoặc nhận HTML thay JSON. Tách API trả 401 phù hợp, cập nhật CSP `connect-src`/CORS allowlist nếu cần, rồi test qua browser. Không mở CORS `*` với credentialed sessions.
+An SPA on origin A calls a WebFlux API on origin B. When an anonymous API call returns 302 `/login`, browser `fetch` reports CORS errors or receives HTML instead of JSON. Split the API to return 401, update CSP `connect-src` and CORS allowlists as needed, and retest in a browser without opening CORS `*` for credentialed sessions.
 
-### Bài 13 — Owner của header sau CDN/Ingress
+### Exercise 13 — Header Ownership Behind CDN/Ingress
 
-Lập sơ đồ request path: CDN phục vụ `/index.html`, ingress redirect HTTP → HTTPS, WebFlux phục vụ `/api/**`. Đối với mỗi response 200/301/302/401, ghi owner và expected `CSP/HSTS/nosniff/Location`. Thử HTTP public path, HTTPS HTML và API bằng curl **không tự follow redirect**, sau đó browser E2E.
+Diagram the request path: CDN serves `/index.html`, ingress redirects HTTP → HTTPS, and WebFlux serves `/api/**`. For each 200/301/302/401 response, document the owner and expected `CSP/HSTS/nosniff/Location`. Test public HTTP, HTTPS HTML, and API with `curl` **without auto-following redirects**, followed by browser E2E.
 
-### Bài 14 — Saved request qua đăng nhập
+### Exercise 14 — Saved Requests Across Login
 
-Gọi anonymous `GET /account/home`, lưu cookie từ response redirect nếu có, GET login page lấy CSRF, POST credentials+token, kiểm Location theo saved request strategy, GET đích bằng authenticated cookie. Tại sao không thể assert login success luôn redirect tới `/` trên mọi phiên bản/cấu hình?
+Send an anonymous `GET /account/home`, capture any cookie from the redirect response, fetch the login page for CSRF, POST credentials + token, verify `Location` matches your saved-request strategy, and GET the target with the authenticated cookie. Why can you not hard-code an assertion that login always redirects to `/` across every version and configuration?
 
-### Bài 15 — Audit rollout Spring Security/Boot
+### Exercise 15 — Spring Security/Boot Rollout Audit
 
-Sau khi nâng dependency theo BOM, chạy các tests H01–H40 ở mock context, HTTP live và HTTPS staging. Kiểm tra sự thay đổi default headers (`Referrer-Policy`, cache headers), Location format, login/logout redirect, HSTS, CSP và cookie. Giải thích vì sao không sửa expected test value mà không phân tích lý do behavior đổi.
+After upgrading dependencies via BOM, run tests H01–H40 across mock contexts, live HTTP, and HTTPS staging. Check for changes in default headers (`Referrer-Policy`, cache headers), `Location` formats, login/logout redirects, HSTS, CSP, and cookies. Explain why you must never alter expected test values without analyzing why behavior changed.
 
-## 24. Checklist review khi kiểm tra header và redirect WebFlux
+## 24. Review Checklist When Testing WebFlux Headers and Redirects
 
-- [ ] Application là **WebFlux Reactive**; code dùng `ServerHttpSecurity`/`SecurityWebFilterChain` và `WebTestClient`, không lẫn Servlet `HttpSecurity`/`MockMvc`.
-- [ ] Dependencies Framework/Security/Boot/test nằm cùng dòng BOM, version-specific APIs đã đối chiếu.
-- [ ] Mock test dùng `bindToApplicationContext(...).apply(springSecurity())` với chain/header policy đúng.
-- [ ] Nếu dùng `@WebFluxTest` slice, custom Security config và controller dependencies được import rõ; có full-context coverage.
-- [ ] Có test HTTP 200 HTML trả `X-Content-Type-Options: nosniff` và `X-Frame-Options` theo policy.
-- [ ] Có test `Cache-Control`/`Pragma`/`Expires` cho private content; không cache công khai dữ liệu cá nhân/CSRF.
-- [ ] Explicit public cache policy cho hashed static assets được test riêng, không xóa `nosniff`.
-- [ ] CSP được **chủ động cấu hình**, test directives quan trọng trên **HTML response owner** chứ không chỉ JSON API.
-- [ ] CSP `Content-Security-Policy-Report-Only` không bị hiểu là enforcing CSP.
-- [ ] CSP `frame-ancestors` và `X-Frame-Options` không mâu thuẫn theo yêu cầu iframe.
-- [ ] `Referrer-Policy`/`Permissions-Policy` được assert theo version và configuration, không suy từ Servlet defaults.
-- [ ] Không dùng `headers.disable()` để sửa một directive nhỏ.
-- [ ] Response controller 302/303/307 được test **status + Location + security headers**.
-- [ ] 303 được dùng đúng cho Post/Redirect/Get khi phù hợp, không nhầm là đảm bảo idempotency.
-- [ ] Không chỉ assert status cuối sau auto-follow; kiểm từng hop redirect trung gian.
-- [ ] `Location` được validate/normalize, chống external/scheme-relative/encoded open redirects.
-- [ ] `Location` không lộ service hostname/port nội bộ hoặc chuyển HTTPS xuống HTTP trái chính sách.
-- [ ] Anonymous browser chain đúng redirect `/login`; authenticated request không bị redirect sai.
-- [ ] Bearer/JSON API anonymous trả 401 theo policy, không tự redirect đến HTML login page.
-- [ ] Form login sai password + CSRF valid được kiểm authentication failure redirect.
-- [ ] POST login/logout thiếu CSRF bị từ chối; không disable CSRF để làm flow pass.
-- [ ] Login success/saved request strategy, session cookie mới nhất và protected GET sau login được test qua auth thật.
-- [ ] Logout redirect được kiểm riêng với việc xóa SecurityContext, CSRF token và invalidation WebSession khi cần.
-- [ ] HSTS **chỉ** được assert trên HTTPS responses; mock scheme khác TLS thật.
-- [ ] `redirectToHttps` hoặc redirect tại ingress có owner và policy rõ, không gây redirect loop.
-- [ ] Nếu `includeSubDomains`/`preload` được bật, toàn bộ host/subdomain/TLS prerequisites được review.
-- [ ] Trusted forwarded headers cấu hình đúng topology, không tin untrusted `Host`/`X-Forwarded-*`.
-- [ ] CSP/HSTS được kiểm trên public HTML hostname; CDN/Ingress và API owner không bị nhầm.
-- [ ] Redirect 301/308 caching, browser HSTS memory và service worker được xét trong debugging.
-- [ ] Browser E2E kiểm CSP violation, iframe, cookie `SameSite/Secure/HttpOnly`, CORS và full redirect chain.
-- [ ] Response preflight/HTTP firewall/edge được test tại đúng owner; không bắt mọi security headers trên response Spring không sở hữu.
-- [ ] Multi-chain có route regression: browser 302, API 401, fallback và URL rewrite.
-- [ ] HTTP live test dùng credentials, CSRF token và cookies thực; mock `csrf()`/`mockUser()` không thay thế request TCP.
-- [ ] Side effects không xảy ra khi request CSRF/authorization bị từ chối; domain idempotency được test nếu cần.
-- [ ] Không ghi session ID, password, JWT hoặc raw CSRF token vào tests/logs/screenshots/redirect query.
+- [ ] Application is confirmed **WebFlux Reactive**; code uses `ServerHttpSecurity`/`SecurityWebFilterChain` and `WebTestClient`, never Servlet `HttpSecurity`/`MockMvc`.
+- [ ] Framework/Security/Boot/test dependencies align on the same BOM line, with version-specific APIs verified.
+- [ ] Mock tests use `bindToApplicationContext(...).apply(springSecurity())` with the real chain and header policy.
+- [ ] If using `@WebFluxTest` slices, custom Security config and controller dependencies are imported explicitly alongside full-context coverage.
+- [ ] HTTP 200 HTML tests verify `X-Content-Type-Options: nosniff` and `X-Frame-Options` per policy.
+- [ ] `Cache-Control`/`Pragma`/`Expires` tested on private content; personal/CSRF responses are never publicly cached.
+- [ ] Explicit public cache policies for hashed static assets are tested separately without stripping `nosniff`.
+- [ ] CSP is **configured explicitly**, and key directives are tested on the **HTML response owner**, not only JSON APIs.
+- [ ] `Content-Security-Policy-Report-Only` is never mistaken for enforcing CSP.
+- [ ] CSP `frame-ancestors` and `X-Frame-Options` align consistently with iframe requirements.
+- [ ] `Referrer-Policy`/`Permissions-Policy` are asserted per version and config rather than assumed from Servlet defaults.
+- [ ] `headers.disable()` is never used to work around a single directive.
+- [ ] Controller 302/303/307 responses assert **status + `Location` + security headers**.
+- [ ] 303 is used properly for Post/Redirect/Get without assuming it guarantees idempotency.
+- [ ] Intermediate redirect hops are checked rather than asserting only the final auto-followed status.
+- [ ] `Location` targets are validated/normalized against external, scheme-relative, and encoded open redirects.
+- [ ] `Location` never leaks internal service hostnames/ports or downgrades HTTPS to HTTP unexpectedly.
+- [ ] Anonymous browser chain redirects properly to `/login`; authenticated requests are not redirected.
+- [ ] Anonymous Bearer/JSON APIs return 401 per policy rather than redirecting to HTML login.
+- [ ] Form login with wrong password + valid CSRF verifies the authentication failure redirect.
+- [ ] Login/logout POSTs missing CSRF are rejected; CSRF is never disabled to force flows green.
+- [ ] Login success/saved-request behavior, latest session cookie, and post-login protected GETs are tested with real auth.
+- [ ] Logout redirects are tested alongside clearing `SecurityContext`, CSRF tokens, and invalidating `WebSession` where required.
+- [ ] HSTS is asserted **only** on HTTPS responses; mock schemes are not mistaken for real TLS.
+- [ ] `redirectToHttps` or ingress redirects have a single clear owner without redirect loops.
+- [ ] When `includeSubDomains`/`preload` are enabled, all host/subdomain/TLS prerequisites are verified.
+- [ ] Trusted forwarded headers match network topology; untrusted `Host`/`X-Forwarded-*` headers are ignored.
+- [ ] CSP/HSTS verified on public HTML hostnames without confusing CDN/Ingress and API owners.
+- [ ] Cached 301/308 redirects, browser HSTS pinning, and service workers are considered during debugging.
+- [ ] Browser E2E verifies CSP violations, iframes, `SameSite`/`Secure`/`HttpOnly` cookies, CORS, and full redirect chains.
+- [ ] Preflight, HTTP firewall, and edge responses are tested at their actual owner rather than expecting Spring headers everywhere.
+- [ ] Multi-chain suites include route regressions: browser 302, API 401, fallback, and URL rewrites.
+- [ ] Live HTTP tests send real credentials, CSRF tokens, and cookies rather than mock `csrf()`/`mockUser()` over TCP.
+- [ ] Rejected CSRF/authorization requests produce zero side effects; domain idempotency is tested where required.
+- [ ] Session IDs, passwords, JWTs, and raw CSRF tokens are never written to tests, logs, screenshots, or redirect queries.
 
-## 25. Nguồn chính thức và đọc thêm
+## 25. Official Sources and Further Reading
 
-1. [Spring Security — Reactive HTTP Response Headers](https://docs.spring.io/spring-security/reference/reactive/exploits/headers.html) — default headers, cache-control, nosniff, X-Frame-Options, HSTS, CSP, Referrer-Policy và header customizations.
-2. [Spring Security 6.5 — Reactive HTTP Headers](https://docs.spring.io/spring-security/reference/6.5/reactive/exploits/headers.html) và [Spring Security 7.0 — Reactive Headers](https://docs.spring.io/spring-security/reference/7.0/reactive/exploits/headers.html) — đối chiếu version đang dùng thay vì dựa trên Servlet examples.
-3. [Spring Security — Reactive HTTPS Redirect / HTTP](https://docs.spring.io/spring-security/reference/reactive/exploits/http.html) — `redirectToHttps`, `httpsRedirectWhen`, HSTS và proxy considerations.
-4. [Spring Security — Security HTTP Response Headers](https://docs.spring.io/spring-security/reference/features/exploits/headers.html) — mục đích và default HTTP security headers.
-5. [Spring Security — Getting Started with WebFlux](https://docs.spring.io/spring-security/reference/reactive/getting-started.html) — generated login page, anonymous browser redirect và Spring Boot security flow.
-6. [Spring Security — Reactive Logout](https://docs.spring.io/spring-security/reference/reactive/authentication/logout.html) — `LogoutWebFilter`, CSRF/security-context clearing, `WebSessionServerLogoutHandler`.
-7. [Spring Security API — ServerHttpSecurity.FormLoginSpec](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/config/web/server/ServerHttpSecurity.FormLoginSpec.html) — `loginPage`, authentication entry point, success/failure handlers.
-8. [Spring Security API — RedirectServerAuthenticationEntryPoint](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/server/authentication/RedirectServerAuthenticationEntryPoint.html) — Location, redirect strategy và request cache.
-9. [Spring Security API — RedirectServerLogoutSuccessHandler](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/server/authentication/logout/RedirectServerLogoutSuccessHandler.html) — logout redirect URL và custom success handler.
+1. [Spring Security — Reactive HTTP Response Headers](https://docs.spring.io/spring-security/reference/reactive/exploits/headers.html) — default headers, cache-control, nosniff, X-Frame-Options, HSTS, CSP, Referrer-Policy, and customizations.
+2. [Spring Security 6.5 — Reactive HTTP Headers](https://docs.spring.io/spring-security/reference/6.5/reactive/exploits/headers.html) and [Spring Security 7.0 — Reactive Headers](https://docs.spring.io/spring-security/reference/7.0/reactive/exploits/headers.html) — verify against your running version rather than Servlet examples.
+3. [Spring Security — Reactive HTTPS Redirect / HTTP](https://docs.spring.io/spring-security/reference/reactive/exploits/http.html) — `redirectToHttps`, `httpsRedirectWhen`, HSTS, and proxy considerations.
+4. [Spring Security — Security HTTP Response Headers](https://docs.spring.io/spring-security/reference/features/exploits/headers.html) — purpose and default HTTP security headers.
+5. [Spring Security — Getting Started with WebFlux](https://docs.spring.io/spring-security/reference/reactive/getting-started.html) — generated login page, anonymous browser redirect, and Spring Boot security flow.
+6. [Spring Security — Reactive Logout](https://docs.spring.io/spring-security/reference/reactive/authentication/logout.html) — `LogoutWebFilter`, CSRF/security-context clearing, and `WebSessionServerLogoutHandler`.
+7. [Spring Security API — ServerHttpSecurity.FormLoginSpec](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/config/web/server/ServerHttpSecurity.FormLoginSpec.html) — `loginPage`, authentication entry point, and success/failure handlers.
+8. [Spring Security API — RedirectServerAuthenticationEntryPoint](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/server/authentication/RedirectServerAuthenticationEntryPoint.html) — `Location`, redirect strategy, and request cache.
+9. [Spring Security API — RedirectServerLogoutSuccessHandler](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/server/authentication/logout/RedirectServerLogoutSuccessHandler.html) — logout redirect URL and custom success handlers.
 10. [Spring Security API — HttpHeaderWriterWebFilter](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/server/header/HttpHeaderWriterWebFilter.html) — Reactive response security header writers.
 11. [Spring Security API — StrictTransportSecurityServerHttpHeadersWriter](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/server/header/StrictTransportSecurityServerHttpHeadersWriter.html) — secure scheme, max-age/includeSubDomains.
-12. [Spring Security API — ContentSecurityPolicyServerHttpHeadersWriter](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/server/header/ContentSecurityPolicyServerHttpHeadersWriter.html) — CSP directives/report-only.
-13. [Spring Security — WebFlux Security Configuration](https://docs.spring.io/spring-security/reference/reactive/configuration/webflux.html) — `SecurityWebFilterChain`, chain selection/order.
-14. [Spring Security — Reactive WebTestClient Setup](https://docs.spring.io/spring-security/reference/reactive/test/web/setup.html) và [Reactive CSRF Testing](https://docs.spring.io/spring-security/reference/reactive/test/web/csrf.html) — mock security support và giới hạn `csrf()` mutator.
-15. [Spring Framework — WebTestClient](https://docs.spring.io/spring-framework/reference/testing/webtestclient.html) — `expectStatus`, `expectHeader`, mock context vs real HTTP.
-16. [Spring Boot — Testing Spring Boot Applications](https://docs.spring.io/spring-boot/reference/testing/spring-boot-applications.html) — `@WebFluxTest`, `@SpringBootTest`, `RANDOM_PORT` theo phiên bản.
-17. [MDN — HTTP Redirections](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Redirections) — các mã 3xx, `Location` và method semantics.
-18. [MDN — Strict-Transport-Security](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Strict-Transport-Security) — HSTS HTTPS-only, subdomains, preload.
-19. [MDN — Content-Security-Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy) — browser CSP enforcement/directives và report-only.
-20. [OWASP — HTTP Security Response Headers Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/HTTP_Headers_Cheat_Sheet.html) và [Unvalidated Redirects and Forwards Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Unvalidated_Redirects_and_Forwards_Cheat_Sheet.html) — chọn headers đúng threat model và chống open redirect.
+12. [Spring Security API — ContentSecurityPolicyServerHttpHeadersWriter](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/server/header/ContentSecurityPolicyServerHttpHeadersWriter.html) — CSP directives and report-only.
+13. [Spring Security — WebFlux Security Configuration](https://docs.spring.io/spring-security/reference/reactive/configuration/webflux.html) — `SecurityWebFilterChain`, chain selection, and ordering.
+14. [Spring Security — Reactive WebTestClient Setup](https://docs.spring.io/spring-security/reference/reactive/test/web/setup.html) and [Reactive CSRF Testing](https://docs.spring.io/spring-security/reference/reactive/test/web/csrf.html) — mock security support and `csrf()` mutator limits.
+15. [Spring Framework — WebTestClient](https://docs.spring.io/spring-framework/reference/testing/webtestclient.html) — `expectStatus`, `expectHeader`, mock context vs live HTTP.
+16. [Spring Boot — Testing Spring Boot Applications](https://docs.spring.io/spring-boot/reference/testing/spring-boot-applications.html) — `@WebFluxTest`, `@SpringBootTest`, and `RANDOM_PORT` by version.
+17. [MDN — HTTP Redirections](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Redirections) — 3xx codes, `Location`, and method semantics.
+18. [MDN — Strict-Transport-Security](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Strict-Transport-Security) — HTTPS-only HSTS, subdomains, and preloading.
+19. [MDN — Content-Security-Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy) — browser CSP enforcement, directives, and report-only.
+20. [OWASP — HTTP Security Response Headers Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/HTTP_Headers_Cheat_Sheet.html) and [Unvalidated Redirects and Forwards Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Unvalidated_Redirects_and_Forwards_Cheat_Sheet.html) — selecting headers per threat model and preventing open redirects.
 
-**Tự đánh giá:** Vì sao test một 302 chỉ assert status là chưa đủ? Headers nào Spring Security WebFlux thêm mặc định, headers nào phải chủ động cấu hình? Vì sao HSTS không xuất hiện trên HTTP mock response? Sự khác biệt giữa HTTP → HTTPS redirect và HSTS browser policy là gì? Khi nào `/account/home` anonymous nên trả 302, nhưng `/api/profile` nên trả 401? Vì sao login failure POST có thể bị CSRF chặn trước khi authentication handler chạy? Vì sao một logout 302 không chứng minh WebSession đã bị hủy? Khi nào 303 thích hợp hơn 307? Một `Location: //attacker.example` có rủi ro gì? Nếu HTML nằm ở CDN còn JSON ở WebFlux, bạn sẽ đặt và test CSP/HSTS ở đâu? Cuối cùng, bộ test nào cần chạy thêm sau mock WebTestClient để xác minh TLS, cookies, redirect loops và chính sách browser thật?
+**Self-assessment:** Why is asserting only the status code on a 302 insufficient? Which headers does Spring Security WebFlux add by default, and which must you configure explicitly? Why is HSTS absent on plain HTTP mock responses? What is the difference between an HTTP → HTTPS redirect and an HSTS browser policy? When should an anonymous `/account/home` return 302 while `/api/profile` returns 401? Why might a failing login POST be rejected by CSRF before the authentication handler runs? Why does a 302 logout redirect not prove `WebSession` was destroyed? When is 303 preferable to 307? What risk does `Location: //attacker.example` pose? If HTML lives on a CDN and JSON on WebFlux, where do you configure and test CSP/HSTS? Finally, what tests beyond mock `WebTestClient` are required to verify TLS, cookies, redirect loops, and real browser enforcement?

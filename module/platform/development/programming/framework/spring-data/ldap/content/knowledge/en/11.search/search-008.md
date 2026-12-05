@@ -1,27 +1,27 @@
-# Xử lý một kết quả, nhiều kết quả và kết quả ngoài dự kiến
+# Handling Single Results, Multiple Results, and Unexpected Outcomes
 
-Một API nội bộ tìm nhân viên theo `uid` có thể trả về đúng một người trong môi trường thử nghiệm. Nhưng khi dữ liệu thật được đồng bộ từ nhiều đơn vị, cùng một `uid` có thể xuất hiện ở hai nhánh OU, một entry có thể thiếu `mail`, hoặc truy vấn không trả kết quả vì tài khoản bind không có quyền đọc. Nếu service chỉ gọi `findFirst()` hoặc lấy phần tử đầu tiên của danh sách, ứng dụng có thể gắn nhầm hồ sơ, che giấu dữ liệu trùng và báo “không tồn tại” khi directory thực ra đang gặp lỗi.
+An internal API that looks up employees by `uid` may return exactly one person in a test environment. Yet when real data is synchronized from multiple departments, the same `uid` can appear in two OU branches, an entry might lack `mail`, or a query might return nothing because the bind account lacks read permission. If the service blindly calls `findFirst()` or grabs the first list element, the application can attach the wrong profile, hide duplicate records, and report "does not exist" when the directory actually encountered an error.
 
-Trong chương **Tìm kiếm** của module **SPRING_DATA_LDAP**, bài này giải thích cách xử lý **0 kết quả, đúng 1 kết quả, nhiều kết quả và kết quả ngoài dự kiến** khi tìm kiếm directory bằng Spring Data LDAP. Ta sử dụng DN, `objectClass`, schema, `LdapRepository`, `LdapTemplate`, query builder, mapper và các ngoại lệ Spring LDAP. Trọng tâm là chọn API phù hợp với số lượng kết quả mong đợi, bảo toàn thông tin khi dữ liệu bất thường và phân biệt một lần tìm kiếm rỗng hợp lệ với một truy vấn đã thất bại hoặc chỉ trả dữ liệu một phần.
+In the **Search** chapter of the **SPRING_DATA_LDAP** module, this lesson explains how to handle **0 results, exactly 1 result, multiple results, and unexpected results** when searching a directory with Spring Data LDAP. We use DNs, `objectClass`, schemas, `LdapRepository`, `LdapTemplate`, query builders, mappers, and Spring LDAP exceptions. The focus is on choosing APIs suited to expected result cardinality, preserving signals when data is anomalous, and distinguishing a valid empty search from a failed or partial query.
 
-**Quy tắc cốt lõi:** Nếu nghiệp vụ yêu cầu đúng một entry, hãy thực thi hợp đồng “đúng một” và để lỗi nhiều kết quả được phát hiện rõ ràng. Nếu nghiệp vụ chấp nhận nhiều entry, hãy dùng collection và xử lý toàn bộ kết quả theo quy tắc đã định. Không âm thầm chọn một entry bất kỳ.
+**Core rule:** If business logic requires exactly one entry, enforce the "exactly one" contract and let multi-result errors surface clearly. If business logic accepts multiple entries, use a collection and process all results under defined rules. Never silently pick an arbitrary entry.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt kết quả **không có entry**, **một entry**, **nhiều entry** và **kết quả không hoàn chỉnh/lỗi**.
-2. Chọn giữa `LdapTemplate.search(...)`, `searchForObject(...)`, `searchForContext(...)`, `LdapRepository.findOne(...)` và các query method trả về `Optional`/`List`.
-3. Hiểu chính xác hành vi của `Optional<T>` khi không có kết quả và khi có nhiều kết quả.
-4. Dùng `countLimit(2)` để phát hiện một định danh không duy nhất mà không cần tải toàn bộ danh sách trùng.
-5. Xây dựng DN/base/filter/scope đúng và dùng filter builder để mã hóa giá trị an toàn.
-6. Ánh xạ attribute thiếu, nhiều giá trị, dữ liệu sai schema và thuộc tính tùy chọn.
-7. Xử lý lỗi LDAP, referral, timeout, ACL, replica và kết quả partial mà không giả vờ rằng search thành công.
-8. Viết unit test và integration test cho mọi trường hợp cardinality, dữ liệu trùng và lỗi ngoài dự kiến.
+1. Distinguish **zero entries**, **one entry**, **multiple entries**, and **incomplete/failed results**.
+2. Choose among `LdapTemplate.search(...)`, `searchForObject(...)`, `searchForContext(...)`, `LdapRepository.findOne(...)`, and query methods returning `Optional`/`List`.
+3. Understand the exact behavior of `Optional<T>` when zero or multiple results are found.
+4. Use `countLimit(2)` to detect a non-unique identifier without loading all duplicate entries.
+5. Construct DNs/bases/filters/scopes properly and use filter builders to escape values safely.
+6. Map missing attributes, multi-valued attributes, schema-mismatched data, and optional properties.
+7. Handle LDAP errors, referrals, timeouts, ACLs, replicas, and partial results without pretending the search succeeded.
+8. Write unit tests and integration tests covering every cardinality, duplicate-data, and unexpected-error scenario.
 
-## 2. Một lần search có thể cho những trạng thái nào?
+## 2. What Outcomes Can a Single Search Produce?
 
-Giả sử ứng dụng cần tìm nhân viên theo `uid=lan.nguyen` trong cây:
+Suppose an application needs to find an employee by `uid=lan.nguyen` in the tree:
 
 ~~~text
 dc=corp,dc=example
@@ -34,58 +34,58 @@ dc=corp,dc=example
     └── cn=app-reader
 ~~~
 
-Nếu base là `dc=corp,dc=example` và scope là `SUBTREE`, filter `(uid=lan.nguyen)` có thể trả **hai entry**. Nếu base là `ou=employees` và scope `ONELEVEL`, truy vấn có thể trả một entry. Kết quả phụ thuộc cả base DN, scope, filter, schema/matching rule, ACL và topology directory.
+If the base is `dc=corp,dc=example` and the scope is `SUBTREE`, filter `(uid=lan.nguyen)` may return **two entries**. If the base is `ou=employees` and the scope is `ONELEVEL`, the query may return one entry. Outcomes depend on base DN, scope, filter, schema/matching rules, ACLs, and directory topology.
 
-| Trạng thái | Ý nghĩa | Ví dụ |
+| Status | Meaning | Example |
 | --- | --- | --- |
-| **0 — NOT_FOUND** | Search kết thúc bình thường và không có entry nào khớp trong phạm vi/quyền hiện tại. | Không có `uid` tương ứng trong `ou=employees`. |
-| **1 — FOUND** | Có đúng một entry phù hợp. | Một nhân viên có `uid=lan.nguyen` trong OU đã chọn. |
-| **N — MULTIPLE / AMBIGUOUS** | Có từ hai entry trở lên cùng khớp. | Hai OU chứa cùng `uid`. |
-| **INVALID_DATA** | Entry có tồn tại nhưng thiếu field bắt buộc, sai kiểu hoặc vi phạm quy tắc nghiệp vụ. | Thiếu `sn` bắt buộc, `uid` rỗng hoặc attribute có giá trị bất ngờ. |
-| **PARTIAL** | Có một phần entry nhưng search bị referral, giới hạn server hoặc lỗi giữa chừng. | Chỉ đọc được một partition, hoặc nhận `PartialResultException`. |
-| **FAILED** | Không thể hoàn tất thao tác do bind, TLS, timeout, kết nối, filter hoặc lỗi server. | `invalidCredentials`, `insufficientAccessRights`, `timeLimitExceeded`. |
+| **0 — NOT_FOUND** | Search completed normally with no matching entries in current scope/permissions. | No matching `uid` under `ou=employees`. |
+| **1 — FOUND** | Exactly one matching entry exists. | One employee with `uid=lan.nguyen` in the chosen OU. |
+| **N — MULTIPLE / AMBIGUOUS** | Two or more entries match simultaneously. | Two OUs contain the same `uid`. |
+| **INVALID_DATA** | Entry exists but lacks a required field, has wrong type, or violates business rules. | Missing required `sn`, blank `uid`, or unexpected attribute value. |
+| **PARTIAL** | Some entries received, but search hit referrals, server limits, or mid-stream errors. | Read only one partition, or encountered `PartialResultException`. |
+| **FAILED** | Operation could not complete due to bind, TLS, timeout, connection, filter, or server error. | `invalidCredentials`, `insufficientAccessRights`, `timeLimitExceeded`. |
 
-Điểm quan trọng là **NOT_FOUND chỉ hợp lệ khi thao tác tìm kiếm hoàn tất bình thường**. Một exception hoặc partial result không được đổi thành danh sách rỗng để service tiếp tục nghiệp vụ như thể user không tồn tại.
+Crucially, **NOT_FOUND is valid only when the search operation completed normally**. An exception or partial result must never be converted into an empty list so that the service proceeds as though the user does not exist.
 
-### 2.1. Sơ đồ quyết định
+### 2.1. Decision flow
 
 ~~~mermaid
 flowchart TD
-    A["Nhận yêu cầu tìm theo UID"] --> B["Validate input + xác định base/scope"]
-    B --> C["Search LDAP bằng filter an toàn"]
-    C --> D{"Search kết thúc bình thường?"}
-    D -- "Không" --> E["FAILED hoặc PARTIAL<br/>phân loại exception"]
-    D -- "Có" --> F{"Số entry quan sát được"}
+    A["Receive lookup request by UID"] --> B["Validate input + determine base/scope"]
+    B --> C["Search LDAP with safe filter"]
+    C --> D{"Did search complete normally?"}
+    D -- "No" --> E["FAILED or PARTIAL<br/>classify exception"]
+    D -- "Yes" --> F{"Observed entry count"}
     F -- "0" --> G["NOT_FOUND"]
     F -- "1" --> H["Map + validate entry"]
     F -- ">= 2" --> I["MULTIPLE / AMBIGUOUS"]
-    H --> J{"Dữ liệu hợp lệ?"}
-    J -- "Có" --> K["FOUND"]
-    J -- "Không" --> L["INVALID_DATA"]
+    H --> J{"Is data valid?"}
+    J -- "Yes" --> K["FOUND"]
+    J -- "No" --> L["INVALID_DATA"]
 ~~~
 
-Không được chuyển nhánh `E` thành `G` chỉ vì code muốn trả HTTP 404 đơn giản hơn. Cũng không được chuyển nhánh `I` thành `H` bằng cách lấy phần tử đầu tiên nếu nghiệp vụ đòi hỏi danh tính duy nhất.
+Never route branch `E` into `G` simply to make returning HTTP 404 easier. Nor should you route branch `I` into `H` by taking the first element when business rules require a unique identity.
 
-## 3. Phân biệt lookup theo DN và search theo thuộc tính
+## 3. Distinguishing Lookup by DN from Search by Attribute
 
-Hai thao tác thường bị gọi chung là “tìm người dùng”, nhưng chúng có ý nghĩa khác nhau.
+Two operations are often loosely called "find user," yet they mean different things.
 
-| Thao tác | API | Dùng khi | Kết quả thiếu |
+| Operation | API | When to use | Missing result |
 | --- | --- | --- | --- |
-| **Lookup** | `ldapTemplate.lookup(dn, mapper)` | Đã biết DN cụ thể, cần đọc entry tại vị trí đó. | Thường nhận ngoại lệ naming đã được Spring LDAP dịch, chẳng hạn `NameNotFoundException`. |
-| **Search** | `ldapTemplate.search(query, mapper)` | Tìm theo thuộc tính/filter trong một base/scope. | Danh sách rỗng nếu search hoàn tất nhưng không có entry khớp. |
-| **Repository ID lookup** | `repository.findById(dn)` | Tìm theo ID của entity; trong Spring Data LDAP ID là DN. | `Optional.empty()` nếu ID không tìm thấy. |
-| **Repository query** | `repository.findByUid(uid)` hoặc `findOne(query)` | Tìm theo thuộc tính đã ánh xạ trong entity. | Phụ thuộc kiểu trả về: List hoặc Optional. |
+| **Lookup** | `ldapTemplate.lookup(dn, mapper)` | Specific DN is already known; read the entry at that location. | Typically receives a Spring LDAP-translated naming exception, such as `NameNotFoundException`. |
+| **Search** | `ldapTemplate.search(query, mapper)` | Search by attributes/filter within a base/scope. | Empty list if search completed with no matching entries. |
+| **Repository ID lookup** | `repository.findById(dn)` | Find by entity ID; in Spring Data LDAP the ID is the DN. | `Optional.empty()` if ID is not found. |
+| **Repository query** | `repository.findByUid(uid)` or `findOne(query)` | Search by mapped attributes on the entity. | Depends on return type: `List` or `Optional`. |
 
-Ví dụ:
+Example:
 
 ~~~java
-// Đã biết DN: đọc đúng một vị trí trong cây.
+// Known DN: read one exact location in the tree.
 Person person = ldapTemplate.lookup(
         "uid=lan.nguyen,ou=employees",
         personMapper);
 
-// Chỉ biết UID: tìm trong phạm vi đã chọn.
+// Known UID only: search within the selected scope.
 List<Person> people = ldapTemplate.search(
         LdapQueryBuilder.query()
                 .base("ou=employees")
@@ -95,19 +95,19 @@ List<Person> people = ldapTemplate.search(
         personMapper);
 ~~~
 
-DN có thể thay đổi khi entry được rename hoặc move. Nếu hệ thống chỉ lưu DN cũ rồi lookup sau khi entry đã được chuyển OU, lookup đó không còn trỏ đến vị trí mới. Search theo stable attribute/identifier có thể tìm lại entry, nhưng phải kiểm soát tính duy nhất và ACL.
+A DN can change when an entry is renamed or moved. If a system stores only an old DN and calls `lookup` after the entry moved to another OU, that lookup no longer points to the new location. Searching by a stable attribute/identifier can relocate the entry, provided uniqueness and ACLs are controlled.
 
-**Một kết quả lookup không phải bằng chứng rằng toàn directory chỉ có một entry cùng UID.** Nó chỉ chứng minh entry tại DN đó tồn tại và caller có thể đọc nó.
+**A successful lookup does not prove the entire directory holds only one entry with that UID.** It only proves the entry at that specific DN exists and the caller can read it.
 
-## 4. Dùng `LdapTemplate.search` khi cần xử lý 0, 1 hoặc nhiều kết quả
+## 4. Using `LdapTemplate.search` When Handling 0, 1, or Multiple Results
 
-`LdapTemplate.search(...)` thu thập những entry mà search nhận được và trả về một `List<T>`. Vì vậy:
+`LdapTemplate.search(...)` collects entries received by the search and returns a `List<T>`. Therefore:
 
-- `list.isEmpty()`: không nhận entry nào.
-- `list.size() == 1`: nhận đúng một entry.
-- `list.size() > 1`: nhận nhiều entry.
+- `list.isEmpty()`: no entries received.
+- `list.size() == 1`: exactly one entry received.
+- `list.size() > 1`: multiple entries received.
 
-Ví dụ truy vấn theo UID:
+Example query by UID:
 
 ~~~java
 import java.util.List;
@@ -146,11 +146,11 @@ public class PersonSearchService {
 }
 ~~~
 
-Trong ví dụ, `textOrNull(...)` là hàm phụ trợ được định nghĩa ở mục 8.1; trong dự án, đặt helper trong class hoặc utility mà service có thể gọi. `LdapQueryBuilder` tạo filter theo cấu trúc, giúp giá trị `uid` được escape theo quy tắc LDAP filter. Base và scope được code quyết định thay vì nhận một DN tùy ý từ HTTP client.
+In this example, `textOrNull(...)` is a helper defined in section 8.1; in a real project, place the helper in a class or utility accessible to the service. `LdapQueryBuilder` constructs a structured filter, ensuring `uid` is escaped according to LDAP filter rules. Base and scope are decided by code rather than accepting an arbitrary DN from the HTTP client.
 
-### 4.1. Xử lý cardinality ở tầng service
+### 4.1. Handling cardinality at the service layer
 
-Nếu nghiệp vụ muốn phân loại rõ:
+If business logic wants explicit classification:
 
 ~~~java
 public PersonLookupResult findUniqueByUid(String uid) {
@@ -166,7 +166,7 @@ public PersonLookupResult findUniqueByUid(String uid) {
 }
 ~~~
 
-Kiểu kết quả có thể khai báo:
+The result type can be declared as:
 
 ~~~java
 public sealed interface PersonLookupResult {
@@ -176,21 +176,21 @@ public sealed interface PersonLookupResult {
 }
 ~~~
 
-Đây là ví dụ dùng Java 17+ sealed interface. Trong dự án Java cũ hơn, có thể dùng class/enum và DTO tương ứng.
+This example uses Java 17+ sealed interfaces. In older Java projects, use corresponding classes/enums and DTOs.
 
-**Giới hạn của cách làm:** `search` đang tạo một list chứa tất cả kết quả nhận được. Nếu filter có thể khớp hàng nghìn entry, đừng tải toàn bộ chỉ để biết có nhiều hơn một. Với use case “có đúng một không?”, nên dùng API exact-one hoặc đặt `countLimit(2)` để dừng ở ngưỡng phát hiện trùng.
+**Limitation of this approach:** `search` builds a list containing every returned entry. If a filter might match thousands of entries, do not download all of them just to learn there are more than one. For an "is there exactly one?" check, use an exact-one API or set `countLimit(2)` to stop as soon as duplicates are detected.
 
-## 5. Khi nghiệp vụ yêu cầu đúng một entry
+## 5. When Business Logic Requires Exactly One Entry
 
-Spring LDAP có các API được thiết kế để yêu cầu **chính xác một kết quả**:
+Spring LDAP provides APIs designed to require **exactly one result**:
 
 - `LdapTemplate.searchForObject(query, mapper)`.
 - `LdapTemplate.searchForContext(query)`.
 - `LdapRepository.findOne(query)`.
 
-Hai API đầu ném `IncorrectResultSizeDataAccessException` nếu không có entry hoặc có nhiều hơn một entry. `LdapRepository.findOne(query)` trả `Optional<T>`: không có entry thì `Optional.empty()`, nhiều hơn một thì ném `IncorrectResultSizeDataAccessException`.
+The first two throw `IncorrectResultSizeDataAccessException` if zero or more than one entry is found. `LdapRepository.findOne(query)` returns `Optional<T>`: `Optional.empty()` if none, and `IncorrectResultSizeDataAccessException` if more than one.
 
-### 5.1. Ví dụ với `LdapTemplate.searchForContext`
+### 5.1. Example with `LdapTemplate.searchForContext`
 
 ~~~java
 import org.springframework.dao.IncorrectResultSizeDataAccessException;
@@ -215,19 +215,19 @@ public PersonSummary requireExactlyOne(String uid) {
                 context.getStringAttribute("cn"),
                 context.getStringAttribute("mail"));
     } catch (IncorrectResultSizeDataAccessException ex) {
-        // Không có hoặc nhiều hơn một entry.
-        // Nếu cần phân biệt hai trường hợp, dùng List/countLimit(2)
-        // hoặc repository.findOne(query) như các mục tiếp theo.
+        // Zero or more than one entry.
+        // If you need to distinguish the two cases, use List/countLimit(2)
+        // or repository.findOne(query) as shown in the next sections.
         throw ex;
     }
 }
 ~~~
 
-API này phù hợp khi hợp đồng thật sự yêu cầu đúng một entry và caller muốn mọi sai lệch cardinality trở thành lỗi rõ ràng. Nếu cần phân biệt **không tồn tại** với **trùng định danh**, dùng một trong các cách dưới đây.
+This API fits when the contract strictly requires one entry and the caller wants any cardinality mismatch to fail loudly. To distinguish **nonexistent** from **duplicate identifier**, use one of the approaches below.
 
-### 5.2. Dùng `LdapRepository.findOne(LdapQuery)`
+### 5.2. Using `LdapRepository.findOne(LdapQuery)`
 
-Khai báo repository:
+Repository declaration:
 
 ~~~java
 import java.util.List;
@@ -242,9 +242,9 @@ public interface PersonRepository extends LdapRepository<Person> {
 }
 ~~~
 
-`LdapRepository` dùng `Name` làm kiểu ID, tức **DN của entity**. Phương thức `findByUid` trả về nhiều kết quả; `findByEmployeeNumber` trả về `Optional` và ngụ ý truy vấn kỳ vọng tối đa một entry.
+`LdapRepository` uses `Name` as the ID type, i.e., **the entity's DN**. `findByUid` returns multiple results; `findByEmployeeNumber` returns `Optional` and implies the query expects at most one entry.
 
-Khi có một `LdapQuery` được xây dựng rõ:
+When you have an explicitly built `LdapQuery`:
 
 ~~~java
 import java.util.Optional;
@@ -261,34 +261,34 @@ LdapQuery query = LdapQueryBuilder.query()
 Optional<Person> person = personRepository.findOne(query);
 ~~~
 
-Hành vi:
+Behavior:
 
-| Số entry phù hợp | Kết quả của `findOne(query)` |
+| Matching entries | Result of `findOne(query)` |
 | --- | --- |
 | 0 | `Optional.empty()`. |
 | 1 | `Optional.of(person)`. |
-| 2 trở lên | `IncorrectResultSizeDataAccessException`. |
+| 2 or more | `IncorrectResultSizeDataAccessException`. |
 
-### 5.3. `Optional<T>` không phải cách che giấu duplicate
+### 5.3. `Optional<T>` is not a way to hide duplicates
 
-Trong Spring Data query method, `Optional<Person> findByEmployeeNumber(...)` có hợp đồng **tối đa một kết quả**. Nếu không tìm thấy, Optional rỗng; nếu có nhiều hơn một kết quả, Spring Data ném `IncorrectResultSizeDataAccessException`. Không nên viết:
+In a Spring Data query method, `Optional<Person> findByEmployeeNumber(...)` has an **at-most-one result** contract. If none is found, the `Optional` is empty; if more than one matches, Spring Data throws `IncorrectResultSizeDataAccessException`. Avoid writing:
 
 ~~~java
-// KHÔNG NÊN: ép một tập nhiều kết quả thành một phần tử tùy ý.
+// AVOID: forcing a multi-result set down to an arbitrary single element.
 Optional<Person> findFirstByUid(String uid);
 ~~~
 
-trừ khi nghiệp vụ thực sự có quy tắc sắp xếp/chọn một entry rõ ràng. `First`/`Top` là giới hạn kết quả, **không chứng minh dữ liệu duy nhất**.
+unless business logic truly defines an explicit ordering/selection rule. `First`/`Top` is a result-count cap, **not proof of unique data**.
 
-## 6. Phát hiện duplicate mà không tải toàn bộ kết quả
+## 6. Detecting Duplicates Without Downloading All Results
 
-Giả sử `uid` phải duy nhất trong OU nhân viên. Ta cần biết:
+Suppose `uid` must be unique within the employee OU. We need to know:
 
-- Không có UID.
-- Có đúng một UID.
-- Có từ hai UID trở lên.
+- No UID exists.
+- Exactly one UID exists.
+- Two or more UIDs exist.
 
-Không cần tải hàng trăm entry để phân biệt ba trạng thái đó. Đặt `countLimit(2)`:
+You do not need to load hundreds of entries to distinguish those three states. Set `countLimit(2)`:
 
 ~~~java
 import java.util.List;
@@ -315,32 +315,32 @@ List<PersonSummary> matches = ldapTemplate.search(
                         textOrNull(attrs, "mail")));
 
 if (matches.isEmpty()) {
-    // Không tìm thấy trong phạm vi và quyền hiện tại.
+    // Not found within the current scope and permissions.
 } else if (matches.size() == 1) {
-    // Có đúng một entry quan sát được nếu search hoàn tất bình thường.
+    // Exactly one observed entry if the search completed normally.
 } else {
-    // Có ít nhất hai entry: đã đủ bằng chứng UID không duy nhất.
+    // At least two entries: sufficient evidence that UID is not unique.
 }
 ~~~
 
-`countLimit(2)` có ý nghĩa **dừng ở mức đủ phát hiện nhiều hơn một**, không phải lấy chính xác tổng số duplicate. Nếu có 12 entry, ứng dụng có thể chỉ nhận tối đa 2. Đây là điều mong muốn khi chỉ cần phân loại cardinality.
+`countLimit(2)` means **stop as soon as more than one is detected**, not retrieve the exact total number of duplicates. If 12 entries exist, the application may receive at most 2. That is ideal when you only need to classify cardinality.
 
-### 6.1. Không dùng count limit để giả vờ uniqueness
+### 6.1. Do not use count limit to fake uniqueness
 
-Các trường hợp khác nhau:
+Comparing approaches:
 
-| Cách làm | Điều chứng minh được | Rủi ro |
+| Approach | What it proves | Risk |
 | --- | --- | --- |
-| `countLimit(1)` rồi lấy phần tử đầu. | Có ít nhất một entry nếu search trả về. | Không thể phát hiện duplicate. |
-| `countLimit(2)` và kiểm tra 0/1/2. | Có 0, 1 hoặc **ít nhất 2** entry trong kết quả quan sát. | Không biết tổng duplicate chính xác khi có từ 2. |
-| Search không giới hạn và đếm toàn bộ. | Số entry nhận được trong lần search hoàn tất. | Tốn tài nguyên; server vẫn có thể giới hạn hoặc dữ liệu thay đổi. |
-| Unique constraint/policy ở nguồn directory. | Có cơ chế ngăn dữ liệu trùng theo phạm vi/thuộc tính được định nghĩa. | Cách enforce phụ thuộc server, schema/overlay và quy trình provisioning. |
+| `countLimit(1)` then take first item. | At least one entry exists if search returns one. | Cannot detect duplicates. |
+| `countLimit(2)` and check 0/1/2. | 0, 1, or **at least 2** entries in observed results. | Does not know exact total duplicates when 2 or more exist. |
+| Unbounded search and count all. | Number of entries received in a completed search. | Expensive; server may still impose limits or data may change. |
+| Unique constraint/policy at directory source. | Enforces prevention of duplicates for defined scope/attribute. | Enforcement depends on server, schema/overlays, and provisioning workflow. |
 
-Nếu uniqueness là điều kiện quan trọng cho đăng nhập, phân quyền hoặc gắn danh tính, hãy enforce nó ở **quy trình tạo/cập nhật directory** và có kiểm tra reconciliation. Việc chỉ giới hạn search về 1 kết quả không sửa được dữ liệu đã trùng.
+If uniqueness is critical for login, authorization, or identity linking, enforce it in **directory provisioning/update workflows** with reconciliation checks. Simply capping a search at 1 result never fixes duplicate data.
 
-## 7. Repository query method: chọn kiểu trả về đúng hợp đồng
+## 7. Repository Query Methods: Choosing a Return Type Matching the Contract
 
-Spring Data LDAP hỗ trợ derived query method theo tên phương thức. Ví dụ:
+Spring Data LDAP supports derived query methods by method name. Example:
 
 ~~~java
 import javax.naming.Name;
@@ -364,59 +364,59 @@ public class Person {
     @Attribute(name = "departmentCode")
     private String departmentCode;
 
-    // Constructor khong tham so, getters va setters theo ODM.
+    // No-arg constructor, getters, and setters per ODM.
 }
 
 public interface PersonRepository extends LdapRepository<Person> {
 
-    // Có thể trả về 0, 1 hoặc nhiều kết quả.
+    // May return 0, 1, or many results.
     List<Person> findByDepartmentCode(String departmentCode);
 
-    // Hợp đồng tối đa một kết quả.
+    // At-most-one result contract.
     Optional<Person> findByEmployeeNumber(String employeeNumber);
 
-    // Tối đa hai entry để kiểm tra duplicate.
+    // At most two entries to detect duplicates.
     List<Person> findTop2ByUid(String uid);
 
-    // Giới hạn kết quả theo tiêu chí sắp xếp có ý nghĩa.
+    // Limit results with a meaningful sort criterion.
     List<Person> findTop5ByDepartmentCodeOrderByUidAsc(
             String departmentCode);
 }
 ~~~
 
-Các điểm cần nhớ:
+Points to remember:
 
-- `List<T>` thích hợp khi nghiệp vụ chấp nhận nhiều kết quả.
-- `Optional<T>` thích hợp khi tối đa một kết quả; duplicate sẽ gây lỗi cardinality.
-- `Top/First` giới hạn số kết quả trả về. Nó **không phải kiểm tra uniqueness** và không thay thế quy tắc chọn dữ liệu.
-- `OrderBy` chỉ có ý nghĩa nếu store/server hỗ trợ tiêu chí sắp xếp và quy tắc matching phù hợp; cần kiểm thử trên directory thực tế.
-- Các query method được phân tích theo property/entity mapping. Tên thuộc tính Java phải ánh xạ đúng LDAP attribute/schema.
+- `List<T>` fits when business logic accepts multiple results.
+- `Optional<T>` fits when at most one result is valid; duplicates trigger a cardinality error.
+- `Top`/`First` caps the number of returned results. It is **not a uniqueness check** and does not replace selection rules.
+- `OrderBy` is meaningful only if the store/server supports sorting criteria and matching rules; test against a real directory.
+- Query methods are parsed from entity property mappings. Java property names must map accurately to LDAP attributes/schema.
 
-### 7.1. Không dùng `findAll()` cho một câu hỏi đơn giản
+### 7.1. Do not use `findAll()` for a simple lookup
 
-Đoạn sau thường không cần thiết:
+The following is usually unnecessary:
 
 ~~~java
-// Tốn tài nguyên: tải toàn bộ entry rồi mới lọc ở Java.
+// Resource-intensive: loads all entries before filtering in Java.
 List<Person> all = personRepository.findAll();
 return all.stream()
         .filter(p -> uid.equals(p.getUid()))
         .findFirst();
 ~~~
 
-Thay bằng query cụ thể:
+Replace with a targeted query:
 
 ~~~java
 List<Person> matches = personRepository.findByUid(uid);
 ~~~
 
-Hoặc `findOne(query)`/`Optional<Person>` khi có hợp đồng duy nhất. Search có base DN và filter cụ thể giúp directory xử lý truy vấn phù hợp hơn, giảm payload và tránh đọc những entry không cần thiết.
+Or `findOne(query)`/`Optional<Person>` when a uniqueness contract applies. Searching with a specific base DN and filter lets the directory process the query efficiently, reduces payload, and avoids reading irrelevant entries.
 
-## 8. Một entity có thể ánh xạ không đầy đủ hoặc khác dự kiến
+## 8. An Entry May Map Incompletely or Differently Than Expected
 
-Một LDAP entry là tập attribute có thể đa trị, chịu schema và ACL. Không phải mọi attribute đều bắt buộc có mặt ở mọi entry.
+An LDAP entry is a set of potentially multi-valued attributes governed by schema and ACLs. Not every attribute is guaranteed present on every entry.
 
-Ví dụ:
+Example:
 
 ~~~ldif
 dn: uid=lan.nguyen,ou=employees,dc=corp,dc=example
@@ -432,11 +432,11 @@ telephoneNumber: +84-28-5555-0100
 telephoneNumber: +84-28-5555-0101
 ~~~
 
-`telephoneNumber` có hai giá trị. Nếu mapper chỉ gọi `attribute.get()`, nó chỉ đọc một giá trị đầu tiên và bỏ qua phần còn lại.
+`telephoneNumber` has two values. If a mapper only calls `attribute.get()`, it reads only the first value and ignores the rest.
 
-### 8.1. Phân biệt attribute thiếu với giá trị rỗng
+### 8.1. Distinguishing missing attributes from blank values
 
-Trong JNDI, `Attributes.get("mail")` có thể trả `null` nếu attribute không tồn tại. Nếu attribute tồn tại, `Attribute` có thể có một hoặc nhiều giá trị. Đừng gọi `get()` mà không kiểm tra:
+In JNDI, `Attributes.get("mail")` returns `null` if the attribute does not exist. If it exists, the `Attribute` may hold one or many values. Never call `get()` without checking:
 
 ~~~java
 import java.util.ArrayList;
@@ -477,18 +477,18 @@ static List<String> allTextValues(Attributes attrs, String name)
 }
 ~~~
 
-Hai helper phân biệt:
+Both helpers distinguish:
 
-- **Không có attribute:** trả `null`/danh sách rỗng.
-- **Có một giá trị:** trả một giá trị.
-- **Có nhiều giá trị:** trả toàn bộ giá trị trong danh sách.
-- **Lỗi đọc attribute:** ném `NamingException` để tầng trên phân loại; không âm thầm coi như attribute không tồn tại.
+- **Attribute absent:** returns `null` / empty list.
+- **Single value:** returns one value.
+- **Multiple values:** returns all values in a list.
+- **Attribute read error:** throws `NamingException` for upper layers to classify; never silently treats it as absent.
 
-Nếu attribute là binary như `jpegPhoto`, `objectGUID` hoặc certificate, không gọi `toString()` rồi coi là dữ liệu text. Dùng kiểu byte[]/binary mapping và quy tắc chuyển đổi theo schema/provider.
+If an attribute is binary such as `jpegPhoto`, `objectGUID`, or a certificate, do not call `toString()` and treat it as text. Use `byte[]`/binary mapping and schema/provider-specific conversion rules.
 
-### 8.2. Trường bắt buộc và tùy chọn
+### 8.2. Required vs. optional fields
 
-Một DTO có thể phân biệt:
+A DTO can make the distinction explicit:
 
 ~~~java
 import java.util.List;
@@ -516,24 +516,24 @@ AttributesMapper<PersonView> personMapper = attrs -> {
 
     if (uid == null || uid.isBlank()) {
         throw new IllegalStateException(
-                "LDAP entry thieu uid bat buoc");
+                "LDAP entry missing required uid");
     }
     if (cn == null || cn.isBlank()) {
         throw new IllegalStateException(
-                "LDAP entry thieu cn bat buoc");
+                "LDAP entry missing required cn");
     }
 
     return new PersonView(uid, cn, sn, mail, phones);
 };
 ~~~
 
-Khi dùng mapper này, projection của query phải yêu cầu đủ `uid`, `cn`, `sn`, `mail` và `telephoneNumber`. Nếu query chỉ trả `uid`/`cn`, mapper sẽ không thể đọc được các thuộc tính còn lại dù chúng có tồn tại trên entry.
+When using this mapper, the query projection must request all of `uid`, `cn`, `sn`, `mail`, and `telephoneNumber`. If the query returns only `uid`/`cn`, the mapper will not see the remaining attributes even though they exist on the entry.
 
-Trong ví dụ, `uid` và `cn` là bắt buộc theo hợp đồng ứng dụng; `sn`, `mail` và số điện thoại có thể tùy chọn tùy nghiệp vụ/schema. Nếu `sn` bắt buộc theo objectClass mà entry thiếu, cần xem đây là **dữ liệu không hợp lệ hoặc schema violation**, không mặc định thay bằng chuỗi rỗng.
+In this example, `uid` and `cn` are required by the application contract; `sn`, `mail`, and phone numbers may be optional depending on business/schema rules. If `sn` is required by the `objectClass` yet missing on the entry, treat it as **invalid data or a schema violation**, rather than substituting an empty string by default.
 
-### 8.3. Trường hợp objectClass không như dự kiến
+### 8.3. Unexpected `objectClass`
 
-Search filter nên chỉ định `objectClass` phù hợp:
+Search filters should specify the appropriate `objectClass`:
 
 ~~~java
 LdapQuery query = LdapQueryBuilder.query()
@@ -543,86 +543,86 @@ LdapQuery query = LdapQueryBuilder.query()
         .and("uid").is(uid);
 ~~~
 
-Nếu chỉ tìm `(uid=...)`, một entry thiết bị/dịch vụ/nhóm có cùng attribute `uid` (nếu schema/provider cho phép) có thể xuất hiện. `objectClass` giúp giới hạn loại entry, nhưng mapper vẫn cần xác minh các trường cần thiết. Không suy ra kiểu Java chỉ từ tên DN.
+If you search only `(uid=...)`, a device/service/group entry carrying the same `uid` attribute (if schema/provider allows) might appear. `objectClass` restricts entry types, yet the mapper must still validate required fields. Never infer Java type solely from a DN string.
 
-## 9. Kết quả ngoài dự kiến: phân loại trước khi phản hồi
+## 9. Unexpected Outcomes: Classify Before Responding
 
-Một search không phải lúc nào cũng chỉ trả 0/1/N. Directory có thể trả lỗi hoặc một phần dữ liệu.
+A search does not always return simply 0/1/N. The directory can return errors or partial data.
 
-| Tình huống | Dấu hiệu | Cách xử lý |
+| Situation | Signal | How to handle |
 | --- | --- | --- |
-| Input rỗng/sai định dạng | Validation lỗi trước khi query. | Từ chối input; không gửi filter rộng. |
-| DN/base không tồn tại | Naming exception hoặc kết quả phụ thuộc overload/provider. | Kiểm tra context base và DN tương đối; không tự đổi thành user không tồn tại toàn hệ thống. |
-| Không có filter match | Search hoàn tất và trả list rỗng. | Trả NOT_FOUND theo phạm vi đã tìm. |
-| Nhiều entry | List có từ 2 entry hoặc exact-one API báo cardinality error. | Trả AMBIGUOUS, điều tra dữ liệu trùng. |
-| Thiếu attribute | Mapper thấy `attrs.get(name) == null`. | Áp quy tắc required/optional, báo INVALID_DATA nếu cần. |
-| Attribute đa trị | `Attribute.size() > 1`. | Đọc toàn bộ giá trị hoặc xác định quy tắc chọn. |
-| Invalid credentials | LDAP result code 49. | Kiểm tra bind DN/secret; không coi là NOT_FOUND. |
-| Insufficient access | LDAP result code 50 hoặc attribute/entry bị ẩn. | Kiểm tra ACL của bind account và quyền caller. |
-| Size limit | `sizeLimitExceeded` (code 4) hoặc kết quả bị giới hạn. | PARTIAL/FAILED; paging nếu use case cần đọc hết và server hỗ trợ. |
-| Time limit | `timeLimitExceeded` (code 3). | Thu hẹp query, kiểm tra server; không trả empty list như thành công. |
-| Admin limit | `adminLimitExceeded` (code 11). | Tuân thủ policy, điều chỉnh truy vấn/concurrency. |
-| Referral/partial result | ReferralException hoặc PartialResultException tùy provider. | Theo chính sách referral; nếu bỏ nhánh thì kết quả không đầy đủ. |
-| Connection/TLS | Communication/SSL exception. | Phân loại hạ tầng; không đổi thành NOT_FOUND. |
-| Mapper failure | NamingException, sai kiểu hoặc validation exception. | Ghi nhận lỗi mapping/data quality và không công bố kết quả đầy đủ. |
-| Replica stale | Kết quả khác giữa endpoint. | Xem replication lag và nguồn có thẩm quyền. |
+| Empty/malformed input | Validation error before querying. | Reject input; never send broad filters. |
+| Nonexistent DN/base | Naming exception or result depending on overload/provider. | Check context base and relative DN; do not turn into system-wide "user not found." |
+| No filter match | Search completes and returns empty list. | Return NOT_FOUND for the searched scope. |
+| Multiple entries | List has 2+ entries or exact-one API reports cardinality error. | Return AMBIGUOUS; investigate duplicate data. |
+| Missing attribute | Mapper observes `attrs.get(name) == null`. | Apply required/optional rules; report INVALID_DATA if needed. |
+| Multi-valued attribute | `Attribute.size() > 1`. | Read all values or apply explicit selection rule. |
+| Invalid credentials | LDAP result code 49. | Check bind DN/secret; do not treat as NOT_FOUND. |
+| Insufficient access | LDAP result code 50 or hidden entry/attribute. | Check bind account ACLs and caller permissions. |
+| Size limit | `sizeLimitExceeded` (code 4) or truncated results. | PARTIAL/FAILED; use paging if all data is required and supported. |
+| Time limit | `timeLimitExceeded` (code 3). | Narrow query, inspect server; do not return empty list as success. |
+| Admin limit | `adminLimitExceeded` (code 11). | Respect policy; adjust query/concurrency. |
+| Referral/partial result | `ReferralException` or `PartialResultException` per provider. | Follow referral policy; skipping branches means incomplete results. |
+| Connection/TLS | Communication/SSL exception. | Classify as infrastructure failure; do not turn into NOT_FOUND. |
+| Mapper failure | `NamingException`, type mismatch, or validation exception. | Record mapping/data quality error and do not report complete success. |
+| Stale replica | Results differ across endpoints. | Inspect replication lag and authoritative source. |
 
-### 9.1. Lỗi LDAP không phải lúc nào cũng được ném cùng một kiểu
+### 9.1. LDAP errors do not always throw the same exception type
 
-Spring LDAP dịch các lỗi JNDI thành exception thuộc hệ phân cấp data access của Spring. Kiểu cụ thể có thể phụ thuộc lỗi gốc và phiên bản/provider. Tầng service nên phân loại theo **root cause/LDAP result code**, không chỉ bắt một exception tổng quát rồi trả HTTP 404.
+Spring LDAP translates JNDI errors into exceptions in Spring's data-access hierarchy. Exact types depend on the underlying error, version, and provider. The service layer should classify by **root cause / LDAP result code**, not catch a generic exception and return HTTP 404.
 
-Ví dụ mapping ở tầng API:
+Example API-layer mapping:
 
-| Trạng thái service | HTTP response gợi ý |
+| Service state | Suggested HTTP response |
 | --- | --- |
-| NOT_FOUND | 404 nếu tài nguyên thực sự không tồn tại trong phạm vi được phép. |
+| NOT_FOUND | 404 if the resource truly does not exist within permitted scope. |
 | FOUND | 200. |
-| AMBIGUOUS | 409 hoặc lỗi nghiệp vụ có mã riêng. |
-| INVALID_DATA | 502/500 tùy nguồn lỗi và hợp đồng API; ghi log data quality. |
-| PARTIAL | 503 hoặc lỗi phụ thuộc có thông tin retry phù hợp; không trả dữ liệu như full success. |
-| FAILED do hạ tầng | 503/504 tùy lỗi; không tiết lộ chi tiết LDAP nội bộ cho caller. |
-| ACCESS_DENIED | 403 nếu quyền caller bị từ chối; lỗi ACL của service account có thể là lỗi cấu hình phụ thuộc. |
+| AMBIGUOUS | 409 or domain error with dedicated error code. |
+| INVALID_DATA | 502/500 depending on fault source and API contract; log data quality issue. |
+| PARTIAL | 503 or dependency error with retry guidance; never return as full success. |
+| Infrastructure FAILED | 503/504 depending on error; never leak internal LDAP details to callers. |
+| ACCESS_DENIED | 403 if caller lacks permission; service account ACL failure may be a dependency config error. |
 
-Đây là gợi ý thiết kế, không phải bảng HTTP mapping bắt buộc. Không trả bind DN, filter raw, credential, hostname nội bộ hoặc stack trace cho client.
+These are design suggestions, not a mandatory HTTP mapping table. Never return bind DNs, raw filters, credentials, internal hostnames, or stack traces to clients.
 
-## 10. Đừng nhầm “không tìm thấy” với “không được phép thấy”
+## 10. Do Not Confuse "Not Found" with "Not Permitted to See"
 
-LDAP ACL có thể giới hạn việc search hoặc đọc attribute. Ví dụ service account chỉ được phép đọc `ou=employees`, nhưng API lại tìm ở root `dc=corp,dc=example`. Một số server có thể trả lỗi; một số tình huống có thể ẩn entry/attribute theo policy.
+LDAP ACLs can restrict searches or attribute reads. For example, a service account might be permitted to read `ou=employees`, while an API searches at root `dc=corp,dc=example`. Some servers return an error; other setups hide entries/attributes per policy.
 
-Vì vậy:
+Therefore:
 
-- List rỗng có nghĩa **không có entry được trả về** trong phạm vi và quyền hiện tại.
-- Nó không chứng minh người dùng không tồn tại ở mọi naming context hoặc dưới tài khoản khác.
-- Thiếu attribute có thể do entry thật sự không có, do projection, hoặc do quyền đọc; cần kiểm tra ACL/schema.
-- Nếu service account có quyền rộng hơn caller HTTP, tầng ứng dụng phải kiểm tra tenant/ownership trước khi trả entry.
-- Không dùng tài khoản quản trị để xác nhận user tồn tại rồi tiết lộ kết quả cho người gọi không đủ quyền.
+- An empty list means **no entries were returned** within the current scope and permissions.
+- It does not prove the user does not exist across all naming contexts or under another account.
+- A missing attribute may mean the entry truly lacks it, projection omitted it, or read permission denied it; inspect ACLs and schema.
+- If the service account holds broader rights than the HTTP caller, the application layer must verify tenant/ownership before returning entries.
+- Never use an admin account to verify user existence and leak that information to an unauthorized caller.
 
-### 10.1. Quy tắc cho endpoint tìm kiếm
+### 10.1. Rules for search endpoints
 
-Một endpoint tìm người dùng nên:
+A user-lookup endpoint should:
 
-1. Xác thực caller và kiểm tra authority.
-2. Xác định tenant/OU caller được phép tra cứu.
-3. Validate UID/name và giới hạn độ dài input.
-4. Dùng `LdapQueryBuilder`/query method có tham số; không ghép filter thô.
-5. Chỉ yêu cầu attribute cần trả về.
-6. Phân biệt 0/1/N và partial/error.
-7. Không log toàn bộ entry, DN nhạy cảm hoặc filter có PII.
+1. Authenticate the caller and check authorities.
+2. Determine the tenant/OU the caller is authorized to query.
+3. Validate UID/name and enforce input length limits.
+4. Use `LdapQueryBuilder`/parameterized query methods; never concatenate raw filters.
+5. Request only the attributes that need to be returned.
+6. Distinguish 0/1/N and partial/error states.
+7. Avoid logging full entries, sensitive DNs, or filters containing PII.
 
-## 11. Filter an toàn và query annotation
+## 11. Safe Filters and Query Annotations
 
-### 11.1. Derived query method
+### 11.1. Derived query methods
 
-Ví dụ:
+Example:
 
 ~~~java
 List<Person> findByUid(String uid);
 Optional<Person> findByEmployeeNumber(String employeeNumber);
 ~~~
 
-Derived query method tạo predicate dựa trên property được ánh xạ. Giá trị tham số được xử lý theo cơ chế query của Spring Data LDAP; vẫn cần test ký tự đặc biệt theo version và không cho client chọn tên attribute tùy ý.
+Derived query methods build predicates from mapped properties. Parameter values are processed by Spring Data LDAP's query mechanism; still test special characters for your version and never allow clients to pick arbitrary attribute names.
 
-### 11.2. Dùng `LdapQueryBuilder`
+### 11.2. Using `LdapQueryBuilder`
 
 ~~~java
 LdapQuery query = LdapQueryBuilder.query()
@@ -631,61 +631,61 @@ LdapQuery query = LdapQueryBuilder.query()
         .and("uid").is(userInput);
 ~~~
 
-Builder phù hợp khi muốn cố định cấu trúc filter và chỉ truyền giá trị. Ví dụ input `lan*)(uid=*)` phải được coi là **giá trị literal**, không được phép mở rộng filter thành điều kiện mới.
+The builder suits keeping the filter structure fixed while passing values safely. For instance, input `lan*)(uid=*)` must be treated as a **literal value**, never expanding the filter into a new condition.
 
-### 11.3. Cẩn trọng với `@Query`, SpEL và property placeholders
+### 11.3. Caution with `@Query`, SpEL, and property placeholders
 
-Spring Data LDAP hỗ trợ `@Query` với named/positional parameter binding. Tham số chuỗi trong declared query được mã hóa theo RFC 2254 (tiền thân của RFC 4515) theo tài liệu Spring Data LDAP. Tuy nhiên, **SpEL expressions và property placeholders không tự động được escape**; khi sử dụng phải đảm bảo giá trị được mã hóa đúng ngữ cảnh, ví dụ bằng helper `LdapEncoder` phù hợp.
+Spring Data LDAP supports `@Query` with named/positional parameter binding. String parameters in declared queries are encoded per RFC 2254 (predecessor to RFC 4515) according to Spring Data LDAP documentation. However, **SpEL expressions and property placeholders are not automatically escaped**; when using them, ensure values are contextually encoded, such as via the appropriate `LdapEncoder` helper.
 
-Ví dụ declared query:
+Declared query example:
 
 ~~~java
 @Query("(&(objectClass=inetOrgPerson)(mail=:email))")
 Optional<Person> findByMail(String email);
 ~~~
 
-Không đưa một filter hoàn chỉnh do client gửi vào `@Query`, SpEL hoặc placeholder. Filter là cấu trúc điều khiển truy vấn; chỉ bind các giá trị cần thiết và kiểm tra encoding.
+Never inject a complete client-supplied filter into `@Query`, SpEL, or placeholders. Filters define query control structure; bind only values and verify encoding.
 
-### 11.4. DN escaping khác filter escaping
+### 11.4. DN escaping differs from filter escaping
 
-Nếu tìm theo DN, dùng `LdapNameBuilder`/`LdapName` để tạo tên có cấu trúc. Nếu tìm theo giá trị attribute, dùng filter builder/encoder. Không lấy chuỗi DN đã escape rồi dùng như filter assertion value. Hai chuẩn khác nhau:
+When querying by DN, use `LdapNameBuilder`/`LdapName` to construct structured names. When querying by attribute value, use filter builders/encoders. Never take a DN-escaped string and plug it straight into a filter assertion value without proper encoding, or vice versa. Two different standards apply:
 
 - DN string: RFC 4514.
 - Search filter: RFC 4515.
 
-## 12. Chọn một kết quả theo thứ tự có ý nghĩa — khi nào được?
+## 12. Picking One Result by Meaningful Order — When Is It Valid?
 
-Có nghiệp vụ thật sự muốn lấy “bản ghi ưu tiên” trong nhiều kết quả, ví dụ hồ sơ đang hoạt động thay vì hồ sơ lưu trữ. Khi đó phải định nghĩa tiêu chí lựa chọn rõ ràng:
+Some business workflows genuinely want a "preferred record" among multiple matches, such as an active profile over an archived one. In that case, define explicit selection criteria:
 
-1. Filter chỉ chọn trạng thái hợp lệ nếu schema/dữ liệu cho phép.
-2. Thứ tự sắp xếp phải được server/store hỗ trợ và có khóa tie-breaker ổn định.
-3. Nếu hai entry vẫn cùng ưu tiên, trả AMBIGUOUS thay vì chọn tùy ý.
-4. Ghi nhận lý do lựa chọn để audit.
+1. Filter only valid statuses if schema/data supports it.
+2. Sort order must be supported by the server/store with a deterministic tie-breaker key.
+3. If two entries still share equal priority, return AMBIGUOUS rather than choosing arbitrarily.
+4. Record the selection rationale for auditing.
 
-Ví dụ query method:
+Query method example:
 
 ~~~java
 List<Person> findTop5ByDepartmentCodeOrderByUidAsc(
         String departmentCode);
 ~~~
 
-Phương thức này giới hạn kết quả và yêu cầu thứ tự theo `uid` theo khả năng của store. Nó phù hợp cho danh sách gợi ý có quy tắc sắp xếp, **không chứng minh** rằng một UID là duy nhất.
+This method limits results and requests ordering by `uid` as supported by the store. It suits sorted suggestion lists, **not proving** that a UID is unique.
 
-Không viết:
+Avoid writing:
 
 ~~~java
 Person selected = matches.get(0);
 ~~~
 
-trừ khi kết quả đã được sắp xếp theo quy tắc nghiệp vụ và việc lấy đầu tiên là hành vi được đặc tả. Thứ tự kết quả LDAP không nên được coi là thứ tự ổn định nếu ứng dụng không yêu cầu/kiểm soát sort.
+unless results are sorted by explicit business rules and picking the first is specified behavior. LDAP result ordering must not be assumed stable if the application neither requests nor controls sorting.
 
-## 13. Kiểm thử cardinality và kết quả bất thường
+## 13. Testing Cardinality and Unexpected Outcomes
 
-Một bộ test tốt cần kiểm tra cả **hợp đồng trả về** và **directory thực tế**.
+A strong test suite must verify both **return contracts** and **a real directory**.
 
-### 13.1. Unit test cho xử lý 0/1/N
+### 13.1. Unit tests for 0/1/N handling
 
-Nếu service đã tách phần quyết định cardinality thành một hàm thuần:
+If the service isolates cardinality decisions into a pure function:
 
 ~~~java
 import java.util.List;
@@ -738,11 +738,11 @@ class CardinalityTest {
 }
 ~~~
 
-Hàm này chỉ phân loại một list **đã có**. Nó không xác minh LDAP search hoàn tất, ACL hoặc server size limit; nếu query ném exception, không truyền list partial vào hàm rồi gọi là NOT_FOUND.
+This function only classifies an **already obtained** list. It does not verify search completion, ACLs, or server size limits; if the query throws an exception, never pass a partial list into this function and label it NOT_FOUND.
 
-### 13.2. Kiểm thử repository method
+### 13.2. Testing repository methods
 
-Giả sử repository:
+Suppose the repository is:
 
 ~~~java
 public interface PersonRepository extends LdapRepository<Person> {
@@ -751,20 +751,20 @@ public interface PersonRepository extends LdapRepository<Person> {
 }
 ~~~
 
-Với fixture test có dữ liệu kiểm soát:
+With a controlled test fixture:
 
-| Dữ liệu trong OU test | Gọi method | Kỳ vọng |
+| Data in test OU | Method call | Expectation |
 | --- | --- | --- |
-| Không có UID | `findByUid("unknown")` | List rỗng. |
-| Một entry UID=lan | `findByUid("lan")` | List có một phần tử. |
-| Hai entry UID=lan ở hai OU | `findByUid("lan")` với base phù hợp | List có hai phần tử nếu cả hai nằm trong scope/ACL. |
-| Không có employeeNumber | `findByEmployeeNumber("E-404")` | `Optional.empty()`. |
-| Một employeeNumber duy nhất | `findByEmployeeNumber("E-100")` | Optional có giá trị. |
-| Hai entry cùng employeeNumber | `findByEmployeeNumber("E-100")` | `IncorrectResultSizeDataAccessException`. |
+| No matching UID | `findByUid("unknown")` | Empty list. |
+| One entry UID=lan | `findByUid("lan")` | Single-element list. |
+| Two UID=lan entries in two OUs | `findByUid("lan")` with appropriate base | Two-element list if both lie within scope/ACLs. |
+| No matching employeeNumber | `findByEmployeeNumber("E-404")` | `Optional.empty()`. |
+| One unique employeeNumber | `findByEmployeeNumber("E-100")` | Present `Optional`. |
+| Two entries with same employeeNumber | `findByEmployeeNumber("E-100")` | `IncorrectResultSizeDataAccessException`. |
 
-Test repository phải dùng directory test hoặc test container đã được cấu hình; không giả định mock repository chứng minh được server matching rule hoặc ACL.
+Repository tests should run against a configured test directory or test container; do not assume a mocked repository proves server matching rules or ACLs.
 
-Ví dụ integration test với fixture đã được nạp vào **OU test riêng**:
+Integration test example with fixtures loaded into a **dedicated test OU**:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -792,73 +792,73 @@ class PersonRepositoryCardinalityIT {
 
     @Test
     void optionalRejectsDuplicateEmployeeNumber() {
-        // Fixture test có hai entry khác DN nhưng cùng employeeNumber=E-DUP.
+        // Test fixture has two entries with different DNs sharing employeeNumber=E-DUP.
         assertThrows(IncorrectResultSizeDataAccessException.class,
                 () -> repository.findByEmployeeNumber("E-DUP"));
     }
 }
 ~~~
 
-Test này cần fixture `E-DUP` tồn tại trong base/scope mà repository thực sự tìm kiếm; hai entry phải có DN khác nhau nhưng cùng employeeNumber. Không chạy với directory production và không tự xóa dữ liệu ngoài OU test. Khi test báo rỗng, hãy xác minh fixture, base DN, scope và ACL trước khi kết luận query method sai.
+This test requires the `E-DUP` fixture to exist within the base/scope actually queried by the repository; the two entries must have distinct DNs yet share the same `employeeNumber`. Never run against a production directory or delete data outside the test OU. When a test returns empty unexpectedly, verify fixture, base DN, scope, and ACLs before blaming the query method.
 
-### 13.3. Kiểm thử `LdapTemplate.searchForObject` và `search`
+### 13.3. Testing `LdapTemplate.searchForObject` and `search`
 
-| Số entry trong fixture | API | Kỳ vọng |
+| Entry count in fixture | API | Expectation |
 | --- | --- | --- |
-| 0 | `search(query, mapper)` | List rỗng nếu search kết thúc bình thường. |
-| 1 | `search(query, mapper)` | List một phần tử. |
-| 2 | `search(query, mapper)` | List hai phần tử. |
+| 0 | `search(query, mapper)` | Empty list if search completes normally. |
+| 1 | `search(query, mapper)` | One-element list. |
+| 2 | `search(query, mapper)` | Two-element list. |
 | 0 | `searchForObject(query, mapper)` | `IncorrectResultSizeDataAccessException`. |
-| 1 | `searchForObject(query, mapper)` | Trả object duy nhất. |
+| 1 | `searchForObject(query, mapper)` | Returns single object. |
 | 2 | `searchForObject(query, mapper)` | `IncorrectResultSizeDataAccessException`. |
 
-### 13.4. Ma trận kiểm thử dữ liệu ngoài dự kiến
+### 13.4. Test matrix for unexpected data
 
-| Tình huống | Dữ liệu/thiết lập | Kết quả mong đợi |
+| Scenario | Data/setup | Expected outcome |
 | --- | --- | --- |
-| Thiếu `mail` | Entry không có mail. | Mapper trả null nếu mail tùy chọn; nếu bắt buộc, báo INVALID_DATA. |
-| Thiếu `uid` | Entry không có uid. | Không tạo Person hợp lệ; báo data quality/mapping error. |
-| Nhiều `telephoneNumber` | Attribute có hai giá trị. | Mapper giữ cả hai nếu DTO hỗ trợ collection. |
-| Attribute binary | `objectGUID` hoặc ảnh. | Không ép qua `toString()`; xử lý byte[]. |
-| Sai objectClass | Entry là nhóm hoặc thiết bị. | Filter loại entry ngoài phạm vi; mapper xác minh schema/type. |
-| UID trùng | Hai OU có cùng UID. | Cardinality MULTIPLE; không lấy phần tử đầu. |
-| Case/matching rule | UID khác hoa/thường. | Ghi nhận hành vi theo matching rule/schema server. |
-| Rename/move | DN cũ không còn, DN mới tồn tại. | Lookup DN cũ thất bại; search theo stable identifier có thể tìm được DN mới. |
-| Base DN sai | OU test không tồn tại. | Phân loại base/name error theo API/provider, không giả định là filter không khớp. |
-| ACL thiếu | Reader không có quyền search/read. | Phân biệt access error/attribute visibility với NOT_FOUND. |
-| Referral | Query đi qua partition có referral. | Theo policy; partial result không được báo full success. |
-| Size/time limit | Fixture/query vượt policy test. | FAILED/PARTIAL; không coi số đã nhận là total. |
-| Server mất kết nối | Ngắt giữa search. | Lỗi hạ tầng; retry có giới hạn nếu phù hợp. |
-| Mapper exception | Entry sai kiểu hoặc field bắt buộc thiếu. | Scan/search bị lỗi theo hợp đồng; không bỏ qua âm thầm. |
+| Missing `mail` | Entry has no `mail`. | Mapper returns null if optional; if required, reports INVALID_DATA. |
+| Missing `uid` | Entry has no `uid`. | Cannot build valid Person; reports data quality/mapping error. |
+| Multiple `telephoneNumber`s | Attribute has two values. | Mapper keeps both if DTO supports collections. |
+| Binary attribute | `objectGUID` or photo. | Do not coerce via `toString()`; handle `byte[]`. |
+| Wrong `objectClass` | Entry is a group or device. | Filter excludes out-of-scope entries; mapper verifies schema/type. |
+| Duplicate UID | Two OUs have the same UID. | Cardinality MULTIPLE; do not pick the first item. |
+| Case/matching rule | UID differs by letter case. | Record behavior per server matching rule/schema. |
+| Rename/move | Old DN gone, new DN exists. | Lookup of old DN fails; search by stable identifier can find new DN. |
+| Wrong Base DN | Test OU does not exist. | Classify base/name error per API/provider, do not assume filter mismatch. |
+| Missing ACL | Reader lacks search/read rights. | Distinguish access error/attribute visibility from NOT_FOUND. |
+| Referral | Query crosses partition with referral. | Per policy; partial results must not report full success. |
+| Size/time limit | Fixture/query exceeds test policy. | FAILED/PARTIAL; do not treat received count as total. |
+| Server disconnected | Drops mid-search. | Infrastructure error; bounded retry if appropriate. |
+| Mapper exception | Wrong entry type or missing required field. | Scan/search fails per contract; never ignore silently. |
 
-### 13.5. Test filter injection
+### 13.5. Filter injection test
 
-Đầu vào thử:
+Test input:
 
 ~~~text
 lan*)(|(uid=*))
 ~~~
 
-Khi dùng `LdapQueryBuilder.where("uid").is(input)`, giá trị phải được mã hóa như assertion value, không được làm thay đổi cấu trúc filter. Kiểm thử cả những ký tự đặc biệt của RFC 4515 như `*`, `(`, `)`, `\` và NUL (nếu validation cho phép chuỗi đi tới tầng builder). Không tự escape bằng replace thủ công.
+When using `LdapQueryBuilder.where("uid").is(input)`, the value must be encoded as an assertion value without altering filter structure. Also test special RFC 4515 characters such as `*`, `(`, `)`, `\`, and NUL (if validation permits strings reaching the builder layer). Never write manual string-replace escaping.
 
-## 14. Quan sát và vận hành kết quả search
+## 14. Observing and Operating Search Outcomes
 
-Để biết hệ thống có dữ liệu trùng hoặc lỗi bất thường, ghi các số liệu cardinality ở mức an toàn:
+To spot duplicate data or anomalous errors in production, record cardinality metrics safely:
 
-| Metric/log field | Ý nghĩa | Lưu ý |
+| Metric/log field | Meaning | Notes |
 | --- | --- | --- |
-| `ldap.search.duration` | Thời gian search. | Theo dõi p50/p95/p99. |
-| `ldap.search.result_count` | Số entry nhận được trong một search hoàn tất. | Không gọi là total nếu bị giới hạn/partial. |
-| `ldap.search.outcome` | `NOT_FOUND`, `FOUND`, `MULTIPLE`, `PARTIAL`, `FAILED`. | Enum cardinality thấp. |
-| `ldap.search.duplicate_detected` | Số lần phát hiện từ hai entry khớp. | Theo dõi lỗi dữ liệu. |
-| `ldap.search.mapping_failures` | Lỗi mapper/schema/data quality. | Không log toàn entry. |
-| `ldap.search.access_denied` | Lỗi ACL/authorization. | Phân biệt HTTP caller và LDAP bind identity. |
-| `ldap.search.referral_partial` | Search bị referral/partial. | Ghi trạng thái completeness. |
-| `ldap.search.limit_exceeded` | Server time/size/admin limit. | Không biến thành NOT_FOUND. |
+| `ldap.search.duration` | Search latency. | Track p50/p95/p99. |
+| `ldap.search.result_count` | Entries received in a completed search. | Never label as total if bounded/partial. |
+| `ldap.search.outcome` | `NOT_FOUND`, `FOUND`, `MULTIPLE`, `PARTIAL`, `FAILED`. | Low-cardinality enum. |
+| `ldap.search.duplicate_detected` | Count of occurrences matching two or more entries. | Tracks data quality bugs. |
+| `ldap.search.mapping_failures` | Mapper/schema/data quality errors. | Never log full entries. |
+| `ldap.search.access_denied` | ACL/authorization errors. | Separate HTTP caller from LDAP bind identity. |
+| `ldap.search.referral_partial` | Search hit referral/partial state. | Records completeness status. |
+| `ldap.search.limit_exceeded` | Server time/size/admin limit. | Never convert into NOT_FOUND. |
 
-Không gắn `uid`, email, DN hoặc filter nguyên bản làm metric label. Chúng có cardinality lớn và chứa dữ liệu cá nhân/cấu trúc directory. Nếu cần điều tra một request, dùng correlation ID và log có quyền truy cập hạn chế; che hoặc băm định danh theo chính sách tổ chức.
+Never attach `uid`, email, DN, or raw filters as metric labels. They have high cardinality and expose personal data or directory structure. When investigating a specific request, use a correlation ID and access-restricted logs; mask or hash identifiers per organizational policy.
 
-### 14.1. Ví dụ log kết quả an toàn
+### 14.1. Safe result log example
 
 ~~~json
 {
@@ -873,11 +873,11 @@ Không gắn `uid`, email, DN hoặc filter nguyên bản làm metric label. Ch�
 }
 ~~~
 
-Đây là log giả minh họa. Không đưa toàn bộ DN/UID hoặc nội dung entry vào log mặc định. Khi kết quả nhiều, ghi outcome MULTIPLE và tạo sự kiện xử lý dữ liệu trùng; không log mọi thuộc tính của hai người chỉ để báo lỗi.
+This is an illustrative log sample. Omit full DNs/UIDs and entry payloads from default logs. When multiple results occur, log outcome MULTIPLE and emit a duplicate-data remediation event; never dump every attribute of both people just to report the error.
 
-## 15. Bài tập tình huống
+## 15. Case Study Exercise
 
-Một hệ thống HR dùng Spring Data LDAP để tìm nhân viên theo `employeeNumber`. Directory có base `dc=corp,dc=example`:
+An HR system uses Spring Data LDAP to look up employees by `employeeNumber`. The directory has base `dc=corp,dc=example`:
 
 ~~~text
 dc=corp,dc=example
@@ -892,7 +892,7 @@ dc=corp,dc=example
         └── employeeNumber: E-100
 ~~~
 
-Service hiện tại:
+Current service:
 
 ~~~java
 Person findEmployee(String employeeNumber) {
@@ -901,41 +901,41 @@ Person findEmployee(String employeeNumber) {
 }
 ~~~
 
-Nhóm phát hiện một số request trả sai người vì employeeNumber `E-100` xuất hiện hai lần ở hai OU. Một số entry khác không có `mail`, và đôi khi search trả partial khi directory referral sang partition contractor.
+The team discovers that some requests return the wrong person because `employeeNumber` `E-100` appears twice across two OUs. Other entries lack `mail`, and searches sometimes return partial results when the directory refers to the contractor partition.
 
-**Yêu cầu:**
+**Questions:**
 
-1. Vì sao `Optional<Person>` không tự giải quyết duplicate?
-2. Với repository query method trả Optional, kết quả khi có hai entry sẽ như thế nào?
-3. Nên chọn base DN và scope nào nếu use case chỉ tìm nhân viên chính thức? Nếu cần cả contractor thì sao?
-4. Viết query trả `List<Person>` và cách phát hiện 0/1/N.
-5. Khi chỉ cần biết có duplicate hay không, vì sao `countLimit(2)` phù hợp?
-6. Nếu muốn yêu cầu đúng một entry và coi cả 0 lẫn nhiều là lỗi, dùng API nào của `LdapTemplate`?
-7. Nếu muốn 0 kết quả là bình thường nhưng duplicate là lỗi, dùng API nào của `LdapRepository`?
-8. `mail` không có trong entry: khi nào mapper trả null, khi nào báo INVALID_DATA?
-9. Attribute `telephoneNumber` có nhiều giá trị: mapper nên biểu diễn thế nào?
-10. Search gặp `PartialResultException` khi theo referral: có được trả empty list và kết luận employee không tồn tại không?
-11. Làm sao phân biệt caller không có quyền với bind account không có quyền đọc?
-12. Đề xuất cách phát hiện, sửa và ngăn duplicate employeeNumber trong quy trình provisioning.
+1. Why does `Optional<Person>` not automatically resolve duplicates?
+2. With a repository query method returning `Optional`, what happens when two entries exist?
+3. Which base DN and scope should be chosen if the use case searches only permanent employees? What if contractors are needed too?
+4. Write a query returning `List<Person>` and show how to detect 0/1/N.
+5. When you only need to know whether duplicates exist, why is `countLimit(2)` suitable?
+6. If you want to require exactly one entry and treat both 0 and many as errors, which `LdapTemplate` API should you use?
+7. If 0 results is normal while duplicates are an error, which `LdapRepository` API should you use?
+8. `mail` is absent on an entry: when should the mapper return `null`, and when should it report `INVALID_DATA`?
+9. The `telephoneNumber` attribute has multiple values: how should the mapper represent them?
+10. The search encounters `PartialResultException` while following a referral: may it return an empty list and conclude the employee does not exist?
+11. How do you distinguish an unauthorized caller from a bind account lacking read permission?
+12. Propose how to detect, fix, and prevent duplicate `employeeNumber` values in the provisioning workflow.
 
-**Gợi ý đáp án:**
+**Answer hints:**
 
-- `Optional` chỉ mô tả 0 hoặc 1 kết quả; khi có nhiều, Spring Data LDAP ném `IncorrectResultSizeDataAccessException`.
-- Nếu chỉ tìm nhân viên chính thức, dùng base `ou=employees`. Nếu cần contractor, mở rộng phạm vi có chủ đích và xử lý định danh trùng giữa hai OU.
-- `List` cho phép phân loại 0/1/N; `countLimit(2)` đủ biết có ít nhất hai, không cần tải mọi duplicate.
-- `LdapTemplate.searchForObject` yêu cầu đúng một và ném lỗi nếu 0 hoặc nhiều; `LdapRepository.findOne(query)` trả Optional rỗng khi 0 và ném khi nhiều.
-- `mail` tùy chọn thì null; nếu nghiệp vụ/schema yêu cầu bắt buộc thì INVALID_DATA. Nhiều phone nên dùng List.
-- Partial result không chứng minh không tồn tại; phải đánh dấu PARTIAL/FAILED và kiểm tra referral.
-- Spring Security kiểm tra caller/tenant; LDAP ACL kiểm tra service bind identity.
-- Cần unique constraint/overlay hoặc quy trình provisioning kiểm tra uniqueness trong phạm vi toàn bộ naming context được quản lý, kèm reconciliation theo stable ID.
+- `Optional` expresses only 0 or 1 result; when multiple exist, Spring Data LDAP throws `IncorrectResultSizeDataAccessException`.
+- When searching only permanent employees, use base `ou=employees`. If contractors are needed, widen scope deliberately and handle duplicate identifiers across OUs.
+- `List` lets you classify 0/1/N; `countLimit(2)` suffices to prove at least two exist without loading all duplicates.
+- `LdapTemplate.searchForObject` requires exactly one and throws if 0 or many; `LdapRepository.findOne(query)` returns empty `Optional` on 0 and throws on many.
+- If `mail` is optional, return `null`; if business rules/schema require it, report `INVALID_DATA`. Multiple phones should use `List`.
+- Partial results do not prove nonexistence; mark `PARTIAL`/`FAILED` and investigate referrals.
+- Spring Security validates caller/tenant; LDAP ACLs govern the service bind identity.
+- Enforce uniqueness via constraints/overlays or provisioning checks across all managed naming contexts, backed by reconciliation using a stable ID.
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-**Kết quả tìm kiếm LDAP phải được xử lý theo cardinality và trạng thái hoàn tất.** `LdapTemplate.search` trả danh sách để xử lý 0/1/N; `searchForObject`/`searchForContext` đòi đúng một và ném `IncorrectResultSizeDataAccessException` nếu 0 hoặc nhiều; `LdapRepository.findOne(query)` trả `Optional.empty()` khi 0, trả entry khi 1 và ném lỗi cardinality khi nhiều. Query method trả `List` dành cho nhiều kết quả, còn `Optional` ngụ ý tối đa một.
+**LDAP search results must be handled according to cardinality and completion status.** `LdapTemplate.search` returns a list for handling 0/1/N; `searchForObject`/`searchForContext` require exactly one and throw `IncorrectResultSizeDataAccessException` for 0 or many; `LdapRepository.findOne(query)` returns `Optional.empty()` for 0, the entry for 1, and throws a cardinality exception for many. Query methods returning `List` handle multiple results, whereas `Optional` implies at most one.
 
-Không lấy phần tử đầu tiên để che giấu duplicate. Không coi lỗi ACL, referral, timeout, size limit, mapper hoặc kết quả partial là NOT_FOUND. Hãy xác định base/scope/filter/`objectClass` chính xác, map attribute thiếu/đa trị theo schema, dùng stable identifier khi cần đồng bộ và kiểm thử với directory thật. Khi hợp đồng tìm kiếm được thể hiện rõ ở kiểu trả về và trạng thái service, ứng dụng sẽ tránh được việc chọn nhầm danh tính và dễ quan sát lỗi dữ liệu hơn.
+Never pick the first element to hide duplicates. Never treat ACL errors, referrals, timeouts, size limits, mapper failures, or partial results as `NOT_FOUND`. Define base/scope/filter/`objectClass` accurately, map missing and multi-valued attributes per schema, use stable identifiers for synchronization, and test against a real directory. When search contracts are explicitly encoded in return types and service states, applications avoid selecting the wrong identity and surface data anomalies clearly.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Data LDAP — Query Methods](https://docs.spring.io/spring-data/ldap/reference/ldap/query-methods.html)
 - [Spring Data LDAP — Defining Query Methods and Limiting Results](https://docs.spring.io/spring-data/ldap/reference/repositories/query-methods-details.html)

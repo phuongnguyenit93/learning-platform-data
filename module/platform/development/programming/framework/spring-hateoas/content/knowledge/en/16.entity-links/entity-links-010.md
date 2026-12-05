@@ -1,33 +1,33 @@
-# Giới hạn của EntityLinks trong Spring HATEOAS
+# Limitations of EntityLinks in Spring HATEOAS
 
-`EntityLinks` là một abstraction của Spring HATEOAS giúp tạo liên kết đến tài nguyên item và collection dựa trên kiểu tài nguyên. Nó hữu ích khi ứng dụng muốn tạo link mà không cần tham chiếu trực tiếp đến class controller. Tuy nhiên, abstraction này chỉ giải quyết một phần bài toán xây dựng hypermedia.
+`EntityLinks` is a Spring HATEOAS abstraction that helps create links to item and collection resources based on resource type. It is useful when an application wants to build links without directly referencing controller classes. However, this abstraction only solves part of the problem of building hypermedia.
 
-`EntityLinks` không tự hiểu toàn bộ quy trình nghiệp vụ, không quyết định người dùng có được phép thực hiện hành động hay không và cũng không mô tả đầy đủ HTTP method hoặc dữ liệu đầu vào của một thao tác. Khi API có route tùy biến, tài nguyên lồng nhau hoặc hành động phụ thuộc trạng thái, cần kết hợp nó với các công cụ và logic biểu diễn khác của Spring HATEOAS.
+`EntityLinks` does not understand the entire business workflow, does not decide whether a user is allowed to perform an action, and does not fully describe the HTTP method or input payload of an operation. When an API has custom routes, nested resources, or state-dependent actions, it must be combined with other Spring HATEOAS tools and presentation logic.
 
-## 1. EntityLinks giải quyết bài toán nào?
+## 1. What problem does EntityLinks solve?
 
-Trong một API theo quy ước tài nguyên, thường có endpoint cho collection và item:
+In a resource-oriented API by convention, there are typically endpoints for collections and items:
 
 ~~~http
 GET /orders
 GET /orders/42
 ~~~
 
-Nếu muốn tạo link đến hai loại tài nguyên trên, code có thể tham chiếu controller trực tiếp bằng `WebMvcLinkBuilder`. Nhưng trong một số trường hợp, assembler chỉ cần biết kiểu tài nguyên và ID, không cần biết controller nào đang triển khai route.
+To create links to those two resources, code could reference the controller directly via `WebMvcLinkBuilder`. Yet in some cases, an assembler only needs to know the resource type and ID, without needing to know which controller implements the route.
 
-`EntityLinks` cung cấp abstraction cho tình huống này:
+`EntityLinks` provides an abstraction for this situation:
 
 ~~~java
 Link item = entityLinks.linkToItemResource(Order.class, order.getId());
 Link collection = entityLinks.linkToCollectionResource(Order.class);
 ~~~
 
-Hai lời gọi biểu đạt ý định ở mức tài nguyên:
+These two calls express resource-level intent:
 
-- `linkToItemResource(...)` tạo link đến một item cụ thể.
-- `linkToCollectionResource(...)` tạo link đến collection của kiểu tài nguyên đó.
+- `linkToItemResource(...)` creates a link to a specific item.
+- `linkToCollectionResource(...)` creates a link to the collection of that resource type.
 
-Ứng dụng có thể gắn relation sau khi tạo link:
+The application can attach relations after building the links:
 
 ~~~java
 Link self = entityLinks
@@ -39,11 +39,11 @@ Link orders = entityLinks
     .withRel(IanaLinkRelations.COLLECTION);
 ~~~
 
-Cách làm này giảm phụ thuộc trực tiếp vào tên controller và phương thức. Tuy nhiên, nó dựa trên metadata và quy ước mà implementation của `EntityLinks` có thể nhận diện.
+This approach reduces direct coupling to controller names and methods. However, it relies on metadata and conventions that the `EntityLinks` implementation can recognize.
 
-## 2. Controller cần công bố loại tài nguyên
+## 2. Controllers must declare the resource type
 
-Với implementation dựa trên Spring MVC controller, `@ExposesResourceFor` cho biết controller đang công bố loại tài nguyên nào. Controller cũng cần mapping phản ánh collection và item route.
+For implementations based on Spring MVC controllers, `@ExposesResourceFor` indicates which resource type a controller exposes. The controller also needs mappings reflecting the collection and item routes.
 
 ~~~java
 import org.springframework.hateoas.server.ExposesResourceFor;
@@ -56,21 +56,21 @@ public class OrderController {
 
     @GetMapping
     public CollectionModel<OrderDto> all() {
-        // Trả về collection đơn hàng.
-        throw new UnsupportedOperationException("Ví dụ minh họa");
+        // Return the orders collection.
+        throw new UnsupportedOperationException("Illustrative example");
     }
 
     @GetMapping("/{id}")
     public EntityModel<OrderDto> one(@PathVariable Long id) {
-        // Trả về một đơn hàng.
-        throw new UnsupportedOperationException("Ví dụ minh họa");
+        // Return a single order.
+        throw new UnsupportedOperationException("Illustrative example");
     }
 }
 ~~~
 
-Sau khi controller được cấu hình để expose `Order.class`, thành phần tạo link có thể dùng kiểu `Order.class` làm khóa để tìm mapping phù hợp.
+Once the controller is configured to expose `Order.class`, link-building components can use `Order.class` as the key to look up the matching mapping.
 
-Ví dụ inject abstraction vào assembler:
+Example injecting the abstraction into an assembler:
 
 ~~~java
 @Component
@@ -96,20 +96,20 @@ public class OrderLinks {
 }
 ~~~
 
-Ví dụ tập trung vào cách dùng API. Ứng dụng cần bật cấu hình hypermedia phù hợp và bảo đảm implementation `EntityLinks` được đăng ký trong application context. Chi tiết cấu hình có thể khác theo phiên bản Spring HATEOAS và loại web stack đang sử dụng.
+The example focuses on API usage. The application must enable the appropriate hypermedia configuration and ensure an `EntityLinks` implementation is registered in the application context. Configuration details may vary depending on the Spring HATEOAS version and web stack in use.
 
-## 3. Giới hạn ở mô hình item và collection
+## 3. Limited to the item and collection model
 
-Điểm mạnh của `EntityLinks` cũng là phạm vi giới hạn của nó: abstraction được thiết kế quanh việc định vị item resource và collection resource theo kiểu tài nguyên.
+The strength of `EntityLinks` is also its boundary: the abstraction is designed around locating item resources and collection resources by resource type.
 
-Nó phù hợp với các đường dẫn có hình dạng tương đối chuẩn:
+It works well for paths with a relatively standard shape:
 
 ~~~text
 /orders
 /orders/42
 ~~~
 
-Nhưng nhiều API có route diễn đạt ngữ cảnh nghiệp vụ phức tạp hơn:
+However, many APIs have routes expressing richer business contexts:
 
 ~~~text
 /orders/42/items
@@ -119,11 +119,11 @@ Nhưng nhiều API có route diễn đạt ngữ cảnh nghiệp vụ phức t�
 /reports/monthly
 ~~~
 
-Những route này có thể phụ thuộc nhiều tham số, quan hệ cha-con, truy vấn hoặc một hành động cụ thể. Một kiểu domain như `Order.class` không đủ để mô tả mọi route có thể liên quan đến đơn hàng.
+These routes may depend on multiple parameters, parent-child relationships, queries, or a specific action. A domain type like `Order.class` is not enough to describe every route related to an order.
 
-Ví dụ, `linkToCollectionResource(Order.class)` có thể tạo link đến collection đơn hàng, nhưng không thể tự suy ra rằng trong một ngữ cảnh cụ thể, máy khách cần collection đơn hàng của khách hàng số 7 tại `/customers/7/orders`.
+For example, `linkToCollectionResource(Order.class)` can create a link to the orders collection, but it cannot infer on its own that in a specific context the client needs customer 7's order collection at `/customers/7/orders`.
 
-Với route phụ thuộc nhiều tham số hoặc một phương thức cụ thể, nên tham chiếu trực tiếp controller method bằng `WebMvcLinkBuilder`:
+For routes depending on multiple parameters or a specific method, reference the controller method directly using `WebMvcLinkBuilder`:
 
 ~~~java
 Link customerOrders = linkTo(
@@ -131,13 +131,13 @@ Link customerOrders = linkTo(
 ).withRel("https://api.example.com/rels/customer-orders");
 ~~~
 
-Cách này diễn đạt rõ endpoint và tham số cần thiết. `EntityLinks` vẫn có thể dùng cho link item/collection chuẩn, còn link route đặc thù được tạo bằng builder phù hợp.
+This explicitly expresses the required endpoint and parameters. `EntityLinks` can still be used for standard item/collection links, while specialized route links are built with the appropriate builder.
 
-## 4. Không tự tạo link cho mọi hành động nghiệp vụ
+## 4. Does not automatically create links for every business action
 
-Một tài nguyên có thể có nhiều hành động: hủy đơn, xác nhận thanh toán, hoàn tiền, gửi lại hóa đơn hoặc cập nhật địa chỉ giao hàng. Những hành động này không nhất thiết tương ứng với một item hay collection resource.
+A resource may have many actions: cancel an order, confirm a payment, issue a refund, resend an invoice, or update a shipping address. These actions do not necessarily correspond to an item or collection resource.
 
-Ví dụ:
+Examples:
 
 ~~~http
 POST /orders/42/cancel
@@ -145,9 +145,9 @@ POST /payments/91/refunds
 PATCH /orders/42/shipping-address
 ~~~
 
-`EntityLinks` không thể tự suy ra các endpoint hành động này chỉ từ `Order.class` hoặc `Payment.class`. Nó cũng không biết HTTP method, request body hay điều kiện nghiệp vụ của từng thao tác.
+`EntityLinks` cannot infer these action endpoints solely from `Order.class` or `Payment.class`. Nor does it know the HTTP method, request body, or business preconditions of each operation.
 
-Hãy dùng link builder tham chiếu phương thức controller hoặc tạo link tường minh:
+Use a link builder referencing a controller method or construct an explicit link:
 
 ~~~java
 Link cancel = linkTo(
@@ -155,13 +155,13 @@ Link cancel = linkTo(
 ).withRel("https://api.example.com/rels/cancel");
 ~~~
 
-Nếu cần công bố thêm HTTP method và dữ liệu đầu vào, có thể dùng affordance và một định dạng hypermedia hỗ trợ affordance, chẳng hạn HAL-FORMS. Một link thông thường chỉ cung cấp đích đến và relation; relation cần được tài liệu hóa để máy khách biết ý nghĩa thao tác.
+If you also need to advertise the HTTP method and input payload, use affordances together with a hypermedia format that supports affordances, such as HAL-FORMS. A plain link only provides a target and a relation; the relation must be documented so clients understand the operation's semantics.
 
-## 5. Không biết trạng thái nghiệp vụ để quyết định link
+## 5. Unaware of business state to decide links
 
-`EntityLinks` tạo link dựa trên loại tài nguyên và mapping. Nó không tự kiểm tra đơn hàng có thể hủy hay không, thanh toán đã được xác nhận chưa hoặc người dùng đã hoàn thành bước xác minh nào.
+`EntityLinks` builds links based on resource type and mapping. It does not check whether an order can be cancelled, whether payment has been confirmed, or which verification step a user has completed.
 
-Ví dụ, chỉ đơn hàng ở trạng thái `PENDING` mới có thể hủy:
+For example, only orders in the `PENDING` state can be cancelled:
 
 ~~~java
 EntityModel<OrderDto> model = EntityModel.of(mapper.toDto(order));
@@ -176,20 +176,20 @@ if (order.canBeCancelled()) {
 }
 ~~~
 
-Ở đây, `EntityLinks` có thể tạo link self. Điều kiện `canBeCancelled()` đến từ domain/service quyết định link hủy có xuất hiện trong biểu diễn hay không.
+Here, `EntityLinks` can build the self link. The `canBeCancelled()` condition from the domain/service decides whether the cancel link appears in the representation.
 
-Cần giữ hai trách nhiệm riêng:
+Keep the two responsibilities separate:
 
-- EntityLinks định vị tài nguyên theo mapping.
-- Domain/service hoặc policy layer xác định hành động nào khả dụng trong trạng thái hiện tại.
+- EntityLinks locates resources by mapping.
+- The domain/service or policy layer determines which actions are available in the current state.
 
-Không nên thêm link hành động chỉ vì endpoint tồn tại. Máy khách cần nhận được tập link phản ánh đúng ngữ cảnh nghiệp vụ mà API công bố.
+Do not add action links merely because an endpoint exists. Clients should receive a set of links that accurately reflects the business context exposed by the API.
 
-## 6. Không thay thế authorization và bảo mật
+## 6. Does not replace authorization and security
 
-Sự hiện diện hoặc vắng mặt của link không phải cơ chế phân quyền. Nếu API không trả về link hủy, một máy khách vẫn có thể thử gửi request trực tiếp đến URI của endpoint hủy.
+The presence or absence of a link is not an authorization mechanism. Even if an API omits a cancel link, a client can still try sending a request directly to the cancel endpoint's URI.
 
-Endpoint đích phải tự xác thực và kiểm tra quyền:
+The target endpoint must authenticate and authorize requests itself:
 
 ~~~java
 @PostMapping("/{id}/cancel")
@@ -203,64 +203,64 @@ public EntityModel<OrderDto> cancel(@PathVariable Long id) {
 }
 ~~~
 
-Đoạn code minh họa việc kiểm tra quyền trước khi thực hiện thao tác. Kiểm tra thực tế có thể nằm trong service, method security hoặc policy layer tùy kiến trúc ứng dụng.
+This snippet illustrates checking permissions before executing an operation. Actual checks may live in a service, method security, or policy layer depending on application architecture.
 
-Cần kiểm tra ít nhất:
+Check at least the following:
 
-- Người gọi đã được xác thực chưa?
-- Người gọi có quyền trên đúng đối tượng này không?
-- Đối tượng có thuộc tenant hoặc phạm vi dữ liệu của người gọi không?
-- Trạng thái hiện tại có cho phép thao tác không?
-- Request có đáp ứng các điều kiện nghiệp vụ khác không?
+- Is the caller authenticated?
+- Does the caller have permission on this specific object?
+- Does the object belong to the caller's tenant or data scope?
+- Does the current state permit the operation?
+- Does the request satisfy any other business preconditions?
 
-`EntityLinks` không thay thế bất kỳ bước nào trong số đó. Nó chỉ hỗ trợ tạo địa chỉ liên kết.
+`EntityLinks` does not replace any of those steps. It only assists in constructing link addresses.
 
-## 7. Phụ thuộc vào metadata controller và quy ước mapping
+## 7. Dependent on controller metadata and mapping conventions
 
-Khả năng tạo link của implementation dựa trên controller phụ thuộc vào việc controller được khai báo nhất quán và framework có thể nhận diện mapping.
+The controller-based implementation's ability to build links depends on controllers being declared consistently and the framework being able to recognize mappings.
 
-Một số tình huống có thể gây khó khăn:
+Several situations can cause difficulties:
 
-- Controller không khai báo loại tài nguyên bằng annotation cần thiết.
-- Mapping item hoặc collection không theo quy ước mà implementation hỗ trợ.
-- Có nhiều controller cùng expose một kiểu domain.
-- Route cần tham số cha hoặc tham số bổ sung mà abstraction không thể suy ra.
-- Mapping được tạo động hoặc phụ thuộc cấu hình đặc biệt.
+- The controller does not declare the resource type with the required annotation.
+- Item or collection mappings do not follow conventions supported by the implementation.
+- Multiple controllers expose the same domain type.
+- Routes require parent parameters or extra parameters that the abstraction cannot infer.
+- Mappings are generated dynamically or rely on special configuration.
 
-Ví dụ, hai controller cùng công bố `Order.class` nhưng phục vụ hai API khác nhau:
+For example, two controllers expose `Order.class` for two different APIs:
 
 ~~~java
 @RestController
 @RequestMapping("/orders")
 @ExposesResourceFor(Order.class)
 class PublicOrderController {
-    // API công khai.
+    // Public API.
 }
 
 @RestController
 @RequestMapping("/admin/orders")
 @ExposesResourceFor(Order.class)
 class AdminOrderController {
-    // API quản trị.
+    // Admin API.
 }
 ~~~
 
-Trong trường hợp này, chỉ biết `Order.class` không đủ để diễn đạt rõ muốn tạo link theo route công khai hay route quản trị. Không nên dựa vào thứ tự scan component hoặc giả định rằng implementation sẽ chọn controller mong muốn.
+In this case, knowing only `Order.class` is insufficient to specify whether to build a link to the public route or the admin route. Do not rely on component scan order or assume the implementation will pick the desired controller.
 
-Hãy chọn một cách rõ ràng: dùng controller method cụ thể, tách resource type/representation theo hợp đồng, hoặc cấu hình implementation phù hợp để ánh xạ duy nhất.
+Choose an explicit approach: use a specific controller method, separate resource types/representations by contract, or configure an implementation that resolves a unique mapping.
 
-## 8. Ràng buộc giữa domain type và hợp đồng API
+## 8. Coupling between domain type and API contract
 
-API công khai thường dùng DTO hoặc representation model, trong khi `EntityLinks` nhận một class làm định danh loại tài nguyên. Trong ví dụ, class đó thường là domain type như `Order.class`.
+Public APIs usually use DTOs or representation models, whereas `EntityLinks` accepts a class as the resource type identifier. In examples, that class is often a domain type such as `Order.class`.
 
-Điều này tạo ra một liên kết giữa tầng biểu diễn và kiểu domain. Liên kết đó có thể thuận tiện, nhưng cũng có giới hạn:
+This creates a link between the presentation layer and domain types. That link can be convenient, but it also has limitations:
 
-- Một domain type có thể được biểu diễn bằng nhiều DTO khác nhau.
-- Một DTO có thể tổng hợp dữ liệu từ nhiều domain type.
-- Một kiểu domain có thể được expose qua nhiều API với URI khác nhau.
-- Thay đổi cấu trúc domain không nhất thiết nên làm thay đổi hợp đồng URI công khai.
+- One domain type may be represented by multiple different DTOs.
+- One DTO may aggregate data from multiple domain types.
+- One domain type may be exposed through multiple APIs with different URIs.
+- Changes to domain structure should not necessarily change public URI contracts.
 
-Không nên vì `EntityLinks` nhận `Order.class` mà trả trực tiếp JPA entity ra HTTP. Vẫn nên chuyển entity/domain object sang DTO trước khi tạo representation:
+Do not return JPA entities directly over HTTP just because `EntityLinks` accepts `Order.class`. Still convert entities/domain objects to DTOs before building representations:
 
 ~~~java
 OrderDto dto = mapper.toDto(order);
@@ -272,36 +272,36 @@ EntityModel<OrderDto> model = EntityModel.of(
 );
 ~~~
 
-Trong ví dụ, domain type chỉ dùng làm khóa để định vị mapping; nội dung response vẫn là DTO. Nếu API có nhiều representation cho cùng domain type, hãy quyết định rõ relation và link có thể dùng chung hay cần endpoint riêng.
+In this example, the domain type is only used as a lookup key to locate the mapping; the response content remains a DTO. If an API has multiple representations for the same domain type, decide clearly whether relations and links can be shared or require separate endpoints.
 
-## 9. Không bảo đảm URI sẽ ổn định mãi mãi
+## 9. Does not guarantee URIs remain stable forever
 
-`EntityLinks` tạo URI dựa trên mapping hiện có. Nếu mapping thay đổi, URI được tạo ở phản hồi sau cũng có thể thay đổi.
+`EntityLinks` generates URIs from existing mappings. If a mapping changes, the URIs produced in subsequent responses can also change.
 
-Ví dụ:
+For example:
 
 ~~~text
 /orders/42
 /api/v2/orders/42
 ~~~
 
-Công cụ tạo link giúp code không phải tự ghép URL, nhưng không tự bảo đảm URI là vĩnh viễn. Độ ổn định của URI là cam kết trong thiết kế và vận hành hợp đồng API.
+A link-building tool saves code from assembling URLs manually, but it does not inherently guarantee URI permanence. URI stability is a commitment in API contract design and operations.
 
-Để máy khách ít phụ thuộc vào cấu trúc đường dẫn:
+To keep clients less coupled to path structures:
 
-- Duy trì relation có ý nghĩa ổn định.
-- Công bố link qua representation thay vì yêu cầu máy khách tự ghép URL.
-- Có chính sách tương thích hoặc chuyển hướng khi cần đổi URI.
-- Kiểm thử relation và link như một phần của hợp đồng API.
-- Tài liệu hóa thay đổi có ảnh hưởng đến máy khách.
+- Maintain relations with stable semantics.
+- Advertise links in representations rather than requiring clients to assemble URLs.
+- Have a compatibility or redirect policy when URIs must change.
+- Test relations and links as part of the API contract.
+- Document changes that affect clients.
 
-Relation và URI có vai trò khác nhau: relation mô tả ý nghĩa của link; href xác định đích đến hiện tại. Duy trì relation không tự động bảo đảm endpoint luôn tồn tại, nhưng giúp máy khách nhận diện loại liên kết qua các lần thay đổi định tuyến.
+Relations and URIs play different roles: the relation describes what a link means; the href identifies the current target. Keeping relations stable does not automatically guarantee an endpoint always exists, but it helps clients recognize link types across routing changes.
 
-## 10. Giới hạn khi mô tả API reactive
+## 10. Limitations when describing reactive APIs
 
-`EntityLinks` là abstraction chung, nhưng implementation và khả năng tích hợp controller phụ thuộc stack web cũng như phiên bản Spring HATEOAS đang dùng. Không nên mặc định mọi cách cấu hình dựa trên Spring MVC controller đều áp dụng nguyên trạng cho reactive controller.
+`EntityLinks` is a general abstraction, yet its implementations and controller integration depend on the web stack and Spring HATEOAS version in use. Do not assume every configuration pattern based on Spring MVC controllers applies as-is to reactive controllers.
 
-Với ứng dụng WebFlux cần tạo link từ phương thức reactive controller và request context, `WebFluxLinkBuilder` là công cụ chuyên biệt:
+For WebFlux applications needing links from reactive controller methods and request contexts, `WebFluxLinkBuilder` is the dedicated tool:
 
 ~~~java
 Mono<Link> self = linkTo(
@@ -309,23 +309,23 @@ Mono<Link> self = linkTo(
 ).withSelfRel();
 ~~~
 
-Kết quả là `Mono<Link>`, vì vậy cần ghép với dữ liệu bằng `flatMap`, `map` hoặc `Mono.zip`. Hãy xác minh implementation `EntityLinks` và hỗ trợ WebFlux theo đúng phiên bản đang sử dụng; nếu cần tham chiếu một reactive controller method cụ thể, dùng builder reactive là cách diễn đạt trực tiếp hơn.
+The result is a `Mono<Link>`, so it must be combined with data using `flatMap`, `map`, or `Mono.zip`. Verify `EntityLinks` implementations and WebFlux support for the exact version you use; if you need to reference a specific reactive controller method, using the reactive builder is more direct.
 
-## 11. Chọn công cụ phù hợp với từng loại liên kết
+## 11. Choosing the right tool for each link type
 
-Không cần buộc mọi liên kết phải được tạo bằng một abstraction duy nhất. Chọn công cụ theo mục tiêu:
+There is no need to force every link through a single abstraction. Choose the tool to fit the goal:
 
-| Nhu cầu | Công cụ phù hợp |
+| Need | Suitable tool |
 |---|---|
-| Link item/collection theo kiểu tài nguyên | `EntityLinks` |
-| Link đến một phương thức Spring MVC cụ thể | `WebMvcLinkBuilder` |
-| Link đến một phương thức Spring WebFlux cụ thể | `WebFluxLinkBuilder` |
-| URI ngoài mapping controller hoặc URI được cấu hình | `Link.of(...)` hoặc URI builder phù hợp |
-| Mẫu tìm kiếm có biến | URI template và templated `Link` |
-| Mô tả method và dữ liệu đầu vào của hành động | Affordance và định dạng hỗ trợ affordance |
-| Quyết định link nào được công bố | Assembler kết hợp domain/service hoặc policy |
+| Item/collection link by resource type | `EntityLinks` |
+| Link to a specific Spring MVC method | `WebMvcLinkBuilder` |
+| Link to a specific Spring WebFlux method | `WebFluxLinkBuilder` |
+| URI outside controller mappings or configured URI | `Link.of(...)` or an appropriate URI builder |
+| Search pattern with variables | URI template and templated `Link` |
+| Describing action method and input payload | Affordances and an affordance-capable format |
+| Deciding which links are published | Assembler combined with domain/service or policy |
 
-Một assembler có thể kết hợp nhiều nguồn link:
+An assembler can combine multiple link sources:
 
 ~~~java
 EntityModel<OrderDto> model = EntityModel.of(mapper.toDto(order));
@@ -341,13 +341,13 @@ model.add(
 );
 ~~~
 
-Link self dùng abstraction theo tài nguyên; link hủy tham chiếu trực tiếp phương thức endpoint. Cách kết hợp này phù hợp khi hai liên kết có hai yêu cầu tạo khác nhau.
+The self link uses the resource-based abstraction; the cancel link directly references the endpoint method. This combination fits well when two links have different construction requirements.
 
-## 12. Kiểm thử các giới hạn và hợp đồng link
+## 12. Testing boundaries and link contracts
 
-Kiểm thử không nên chỉ xác nhận rằng `EntityLinks` trả về một URI. Cần kiểm tra link có trỏ đến đúng route, đúng relation và được công bố trong đúng ngữ cảnh.
+Tests should not merely verify that `EntityLinks` returns a URI. Verify that links point to the right route, carry the right relation, and are published in the right context.
 
-Ví dụ kiểm thử phản hồi HAL:
+Example testing a HAL response:
 
 ~~~java
 mockMvc.perform(
@@ -358,17 +358,17 @@ mockMvc.perform(
     .andExpect(jsonPath("$._links.collection.href").exists());
 ~~~
 
-Với các hành động phụ thuộc trạng thái, kiểm thử cả hai nhánh:
+For state-dependent actions, test both branches:
 
 ~~~java
-// Đơn hàng có thể hủy: relation cancel xuất hiện.
+// Order can be cancelled: cancel relation appears.
 mockMvc.perform(get("/orders/42").accept(MediaTypes.HAL_JSON))
     .andExpect(status().isOk())
     .andExpect(jsonPath(
         "$._links['https://api.example.com/rels/cancel'].href"
     ).exists());
 
-// Đơn hàng không thể hủy: relation cancel không xuất hiện.
+// Order cannot be cancelled: cancel relation does not appear.
 mockMvc.perform(get("/orders/43").accept(MediaTypes.HAL_JSON))
     .andExpect(status().isOk())
     .andExpect(jsonPath(
@@ -376,29 +376,29 @@ mockMvc.perform(get("/orders/43").accept(MediaTypes.HAL_JSON))
     ).doesNotExist());
 ~~~
 
-Ngoài ra, nên kiểm thử:
+Additionally, test that:
 
-- Controller expose đúng resource type.
-- Item và collection link được tạo từ mapping mong muốn.
-- Không có mapping mơ hồ khi nhiều controller expose cùng kiểu.
-- Route lồng nhau giữ đủ ID cha và ID con.
-- Link hành động tuân theo trạng thái và policy.
-- Endpoint từ chối request không đủ quyền dù người gọi biết URI.
-- Relation được duy trì khi mapping thay đổi.
-- DTO không làm lộ trường nội bộ chỉ vì link được tạo từ domain type.
+- Controllers expose the right resource type.
+- Item and collection links are built from the intended mappings.
+- No ambiguous mappings exist when multiple controllers expose the same type.
+- Nested routes preserve both parent and child IDs.
+- Action links respect state and policies.
+- Endpoints reject unauthorized requests even when the caller knows the URI.
+- Relations remain preserved when mappings change.
+- DTOs do not leak internal fields just because links are built from domain types.
 
-## 13. Quy trình sử dụng EntityLinks có kiểm soát
+## 13. Controlled workflow for using EntityLinks
 
-Khi cân nhắc dùng `EntityLinks`, hãy đi theo trình tự:
+When considering `EntityLinks`, follow this sequence:
 
-1. Xác định tài nguyên có collection route và item route theo quy ước rõ ràng.
-2. Khai báo resource type mà controller expose.
-3. Kiểm tra implementation `EntityLinks` đã được cấu hình và nhận diện mapping.
-4. Dùng `linkToItemResource` hoặc `linkToCollectionResource` cho các link chuẩn.
-5. Dùng builder theo phương thức controller cho route lồng, route tùy biến hoặc hành động cụ thể.
-6. Dùng assembler để kết hợp link với DTO và điều kiện nghiệp vụ.
-7. Dùng affordance nếu máy khách cần khám phá method và dữ liệu đầu vào.
-8. Kiểm tra quyền ở endpoint đích, không dựa vào sự hiện diện của link.
-9. Kiểm thử relation, URI, trạng thái và khả năng tương thích của hợp đồng.
+1. Identify resources that have collection and item routes following clear conventions.
+2. Declare the resource type exposed by each controller.
+3. Verify the `EntityLinks` implementation is configured and recognizes mappings.
+4. Use `linkToItemResource` or `linkToCollectionResource` for standard links.
+5. Use controller-method builders for nested routes, custom routes, or specific actions.
+6. Use assemblers to combine links with DTOs and business conditions.
+7. Use affordances if clients need to discover HTTP methods and input payloads.
+8. Enforce authorization at target endpoints rather than relying on link presence.
+9. Test relations, URIs, state conditions, and contract compatibility.
 
-`EntityLinks` hữu ích khi API có mô hình item/collection nhất quán và muốn tạo link mà không phụ thuộc trực tiếp vào class controller. Giới hạn của nó xuất hiện khi API cần diễn đạt route tùy biến, quan hệ nhiều cấp, hành động nghiệp vụ hoặc quyền truy cập theo ngữ cảnh. Kết hợp `EntityLinks` với controller link builder, assembler, affordance và policy nghiệp vụ giúp biểu diễn hypermedia chính xác mà vẫn giữ ranh giới giữa định vị tài nguyên và quyết định nghiệp vụ.
+`EntityLinks` is useful when an API has a consistent item/collection model and wants to build links without directly depending on controller classes. Its limitations emerge when an API needs to express custom routes, multi-level relationships, business actions, or context-dependent access permissions. Combining `EntityLinks` with controller link builders, assemblers, affordances, and business policies keeps hypermedia representations accurate while maintaining a clear boundary between resource locating and business decisions.

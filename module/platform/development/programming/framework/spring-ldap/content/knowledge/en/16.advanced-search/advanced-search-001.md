@@ -1,64 +1,64 @@
-# SearchControls và các tham số quan trọng trong Spring LDAP
+# SearchControls and Key Parameters in Spring LDAP
 
-Một LDAP filter đúng chưa đủ để có một truy vấn tốt. Hai yêu cầu cùng dùng `(objectClass=inetOrgPerson)` có thể khác nhau rất lớn về lượng dữ liệu, thời gian chạy và mức độ an toàn: yêu cầu thứ nhất chỉ tra cứu một entry tại DN cụ thể; yêu cầu thứ hai duyệt toàn bộ cây người dùng, tải mọi thuộc tính và trả hàng chục nghìn kết quả. Trong Java, **`javax.naming.directory.SearchControls`** là công cụ JNDI quan trọng để đặt phạm vi tìm kiếm, giới hạn kết quả, thời gian và tập thuộc tính cần lấy.
+A valid LDAP filter alone is not enough for a good query. Two requests using the same `(objectClass=inetOrgPerson)` filter can differ greatly in data volume, execution time, and safety: the first looks up a single entry at a specific DN; the second traverses the entire user tree, loads every attribute, and returns tens of thousands of results. In Java, **`javax.naming.directory.SearchControls`** is the core JNDI tool for setting the search scope, result count limit, time limit, and the set of attributes to retrieve.
 
-Bài học thuộc chương **Search nâng cao** trong lộ trình **Spring LDAP**. Người học sẽ thực hành cấu hình `SearchControls`, hiểu ảnh hưởng của từng tham số đến giao thức và tài nguyên, sử dụng nó với JNDI hoặc `LdapTemplate`, đồng thời nhận biết những giới hạn riêng của máy chủ LDAP. Kiến thức này liên kết trực tiếp với cách cấu hình `ContextSource`, tìm theo DN/filter, ánh xạ entry, pooling, TLS và xử lý lỗi khi truy cập dịch vụ thư mục.
+This lesson belongs to the **Advanced Search** chapter in the **Spring LDAP** track. You will practice configuring `SearchControls`, understand how each parameter affects the protocol and resources, use it with JNDI or `LdapTemplate`, and recognize the LDAP server's own limits. This knowledge connects directly to how you configure `ContextSource`, search by DN/filter, map entries, configure pooling and TLS, and handle errors when accessing a directory service.
 
-## 1. SearchControls nằm ở đâu trong một truy vấn LDAP?
+## 1. Where Does SearchControls Fit in an LDAP Query?
 
-Một yêu cầu LDAP search thường gồm các phần:
+An LDAP search request typically consists of:
 
-1. **Search base**: DN gốc để bắt đầu tìm kiếm, ví dụ `ou=people,dc=example,dc=org`.
-2. **Search scope**: xét chính base, các con trực tiếp hay toàn bộ nhánh.
-3. **Filter**: biểu thức xác định entry khớp điều kiện, ví dụ `(&(objectClass=inetOrgPerson)(uid=linh))`.
-4. **Attribute projection**: tên các thuộc tính cần nhận, chẳng hạn `uid`, `cn` và `mail`.
-5. **Limits**: giới hạn số entry và thời gian xử lý.
-6. **Tùy chọn xử lý liên kết/kết quả**: ví dụ trả đối tượng Java hay dereference JNDI link, tùy provider.
+1. **Search base**: The root DN where the search starts, for example `ou=people,dc=example,dc=org`.
+2. **Search scope**: Whether to examine only the base, its immediate children, or the entire subtree.
+3. **Filter**: The expression that determines which entries match, for example `(&(objectClass=inetOrgPerson)(uid=linh))`.
+4. **Attribute projection**: The names of the attributes to retrieve, such as `uid`, `cn`, and `mail`.
+5. **Limits**: Limits on the number of entries and processing time.
+6. **Link/result handling options**: For example, whether to return Java objects or dereference JNDI links, depending on the provider.
 
-Với JNDI, **base** và **filter** thường được truyền trực tiếp vào phương thức `DirContext.search(...)`; `SearchControls` gói các tùy chọn còn lại:
+With JNDI, **base** and **filter** are typically passed directly into `DirContext.search(...)`; `SearchControls` encapsulates the remaining options:
 
 ~~~java
 NamingEnumeration<SearchResult> results =
         ctx.search("ou=people", "(uid=linh)", controls);
 ~~~
 
-Trong Spring LDAP, `LdapTemplate` có thể nhận `SearchControls` trực tiếp qua overload tìm kiếm hoặc nhận một `LdapQuery` được tạo bằng `LdapQueryBuilder`. Cả hai cách đều phải quy về các đặc tính tìm kiếm mà LDAP server hỗ trợ.
+In Spring LDAP, `LdapTemplate` can accept `SearchControls` directly via search overloads or accept an `LdapQuery` built using `LdapQueryBuilder`. Both approaches map to the search capabilities supported by the LDAP server.
 
 ~~~mermaid
 flowchart TD
-    A["Ứng dụng Java"] --> B["Search base + LDAP filter"]
+    A["Java Application"] --> B["Search base + LDAP filter"]
     A --> C["SearchControls"]
     C --> D["Scope"]
     C --> E["Time / count limit"]
     C --> F["Returning attributes"]
-    C --> G["Tùy chọn JNDI"]
+    C --> G["JNDI options"]
     B --> H["JNDI DirContext.search()"]
     D --> H
     E --> H
     F --> H
     G --> H
-    H --> I["LDAP server: schema + ACL + giới hạn server"]
+    H --> I["LDAP server: schema + ACL + server limits"]
     I --> J["NamingEnumeration<SearchResult>"]
-    J --> K["Đọc và ánh xạ DTO"]
-    K --> L["Đóng enumeration và context"]
+    J --> K["Read and map to DTO"]
+    K --> L["Close enumeration and context"]
 ~~~
 
-**SearchControls không phải là LDAP filter** và cũng không chứa thông tin xác thực. Danh tính kết nối, endpoint, TLS và thông tin bind thường đến từ `ContextSource`/JNDI context. SearchControls chỉ mô tả cách thực hiện một lần tìm kiếm.
+**SearchControls is not an LDAP filter**, nor does it hold authentication credentials. Connection identity, endpoints, TLS, and bind credentials typically come from `ContextSource`/the JNDI context. SearchControls only describes how a single search operation should be executed.
 
-## 2. Các thuộc tính của SearchControls
+## 2. Properties of SearchControls
 
-Các setter/getter quan trọng trong JNDI chuẩn:
+Key setters/getters in standard JNDI:
 
-| Setter | Giá trị/kiểu | Mục đích |
+| Setter | Value/Type | Purpose |
 |---|---|---|
-| `setSearchScope(int)` | `OBJECT_SCOPE`, `ONELEVEL_SCOPE` hoặc `SUBTREE_SCOPE` | Xác định phần DIT được duyệt |
-| `setCountLimit(long)` | Số nguyên không âm; `0` là không đặt giới hạn từ control | Giới hạn số entry trả về |
-| `setTimeLimit(int)` | Số nguyên không âm, **mili giây**; `0` là không đặt giới hạn từ control | Giới hạn thời gian tìm kiếm yêu cầu |
-| `setReturningAttributes(String[])` | Danh sách tên attribute, `null` hoặc mảng rỗng | Chọn tập thuộc tính trả về |
-| `setReturningObjFlag(boolean)` | `true`/`false` | Quyết định có yêu cầu trả đối tượng Java liên kết với kết quả JNDI hay không |
-| `setDerefLinkFlag(boolean)` | `true`/`false` | Điều khiển xử lý **JNDI links** theo cơ chế provider hỗ trợ |
+| `setSearchScope(int)` | `OBJECT_SCOPE`, `ONELEVEL_SCOPE`, or `SUBTREE_SCOPE` | Determines which part of the DIT is traversed |
+| `setCountLimit(long)` | Non-negative integer; `0` means no limit set by the control | Limits the number of entries returned |
+| `setTimeLimit(int)` | Non-negative integer, **milliseconds**; `0` means no limit set by the control | Limits the requested search duration |
+| `setReturningAttributes(String[])` | List of attribute names, `null`, or empty array | Selects the set of returned attributes |
+| `setReturningObjFlag(boolean)` | `true`/`false` | Determines whether to request returning the Java object bound to the JNDI result |
+| `setDerefLinkFlag(boolean)` | `true`/`false` | Controls handling of **JNDI links** according to what the provider supports |
 
-Ví dụ cấu hình rõ ràng để tìm người dùng trong một nhánh:
+An explicit configuration example for searching users in a branch:
 
 ~~~java
 import javax.naming.directory.SearchControls;
@@ -75,26 +75,26 @@ controls.setReturningObjFlag(false);
 controls.setDerefLinkFlag(false);
 ~~~
 
-Đây là một đối tượng Java **mutable**: các setter thay đổi trạng thái của chính instance đó. Đối với ứng dụng nhiều request, nên tạo cấu hình SearchControls cho từng lời gọi hoặc dùng đối tượng được quản lý riêng theo phạm vi request; đừng để nhiều thread cùng chỉnh sửa một instance dùng chung.
+This is a **mutable** Java object: setters modify the state of that specific instance. For multi-request applications, create a SearchControls configuration per call or use an instance scoped strictly to the request; do not let multiple threads mutate a shared instance concurrently.
 
-### Giá trị mặc định đáng nhớ
+### Default Values Worth Remembering
 
-Khi dùng constructor không tham số `new SearchControls()`, các giá trị mặc định trong API JNDI là:
+When using the no-argument constructor `new SearchControls()`, the default values in the JNDI API are:
 
-| Thuộc tính | Mặc định | Hệ quả |
+| Property | Default | Consequence |
 |---|---|---|
-| Search scope | `ONELEVEL_SCOPE` | Chỉ các entry con trực tiếp của search base |
-| Count limit | `0` | Không đặt giới hạn số entry bằng SearchControls |
-| Time limit | `0` | Không đặt giới hạn thời gian bằng SearchControls |
-| Returning attributes | `null` | Yêu cầu các attribute thông thường theo ngữ nghĩa của provider/server |
-| Returning object flag | `false` | Không yêu cầu trả đối tượng Java liên kết |
-| Dereference link flag | `false` | Không yêu cầu dereference JNDI link |
+| Search scope | `ONELEVEL_SCOPE` | Only immediate child entries of the search base |
+| Count limit | `0` | No entry count limit set via SearchControls |
+| Time limit | `0` | No time limit set via SearchControls |
+| Returning attributes | `null` | Requests normal attributes per provider/server semantics |
+| Returning object flag | `false` | Does not request returning the bound Java object |
+| Dereference link flag | `false` | Does not request dereferencing JNDI links |
 
-**Không đặt giới hạn trong SearchControls không đồng nghĩa với “không bao giờ bị giới hạn”.** LDAP server có thể áp hạn mức riêng theo tài khoản, cấu hình hoặc loại truy vấn; proxy/network cũng có timeout riêng. Khi debug một truy vấn khó hiểu, hãy ghi rõ cấu hình thay vì dựa vào mặc định.
+**Setting no limit in SearchControls does not mean "never limited."** The LDAP server may enforce its own limits by account, configuration, or query type; proxies and networks also have their own timeouts. When debugging a confusing query, configure these explicitly rather than relying on defaults.
 
-## 3. Search scope: OBJECT, ONELEVEL, SUBTREE
+## 3. Search Scope: OBJECT, ONELEVEL, SUBTREE
 
-Giả sử cây LDAP có dữ liệu:
+Suppose the LDAP tree contains the following data:
 
 ~~~text
 dc=example,dc=org
@@ -108,109 +108,109 @@ dc=example,dc=org
     └── cn=developers
 ~~~
 
-Chọn search base là `ou=people,dc=example,dc=org`.
+Choose the search base `ou=people,dc=example,dc=org`.
 
-### 3.1. OBJECT_SCOPE: chỉ xét base
+### 3.1. OBJECT_SCOPE: examine only the base
 
 ~~~java
 controls.setSearchScope(SearchControls.OBJECT_SCOPE);
 ~~~
 
-Phạm vi gồm **chính entry `ou=people`**, không gồm người dùng `uid=linh` hoặc `uid=binh`. Scope này hữu ích để đọc một entry đã biết DN, chẳng hạn kiểm tra attribute `ou` của phòng ban.
+The scope includes **only the `ou=people` entry itself**, excluding users `uid=linh` or `uid=binh`. This scope is useful for reading an entry whose DN is already known, such as checking a department's `ou` attribute.
 
-Nếu filter là `(objectClass=inetOrgPerson)` và base là organizational unit, kết quả có thể rỗng vì chính base không phải entry người.
+If the filter is `(objectClass=inetOrgPerson)` and the base is an organizational unit, the result may be empty because the base itself is not a person entry.
 
-### 3.2. ONELEVEL_SCOPE: con trực tiếp
+### 3.2. ONELEVEL_SCOPE: immediate children
 
 ~~~java
 controls.setSearchScope(SearchControls.ONELEVEL_SCOPE);
 ~~~
 
-Phạm vi xét `uid=linh`, `uid=an` và `ou=contractors`. Nó **không đi xuống** `uid=binh` hay `uid=mai` vì các entry đó là cháu của base.
+The scope examines `uid=linh`, `uid=an`, and `ou=contractors`. It **does not descend into** `uid=binh` or `uid=mai` because those entries are grandchildren of the base.
 
-Đây là mặc định của `new SearchControls()`. Vì thế một truy vấn “thiếu người dùng ở thư mục con” có thể bắt nguồn từ scope chưa được đặt, không phải LDAP server mất dữ liệu.
+This is the default of `new SearchControls()`. Therefore, a query "missing users in sub-folders" may stem from an unset scope rather than lost data on the LDAP server.
 
-### 3.3. SUBTREE_SCOPE: cả base và mọi cấp dưới
+### 3.3. SUBTREE_SCOPE: the base and all levels beneath it
 
 ~~~java
 controls.setSearchScope(SearchControls.SUBTREE_SCOPE);
 ~~~
 
-Phạm vi xét base và tất cả các entry nằm dưới nó, bao gồm người dùng trong `ou=contractors`. Scope này phù hợp khi nghiệp vụ cần tìm toàn bộ người dùng ở mọi đơn vị dưới nhánh đã chọn.
+The scope examines the base and all entries beneath it, including users in `ou=contractors`. This scope is appropriate when business logic needs to find all users across every unit under the selected branch.
 
-| Scope | Base `ou=people` | Con trực tiếp | Cháu/nhiều cấp | Trường hợp sử dụng |
+| Scope | Base `ou=people` | Immediate children | Grandchildren/multi-level | Use case |
 |---|---|---|---|---|
-| `OBJECT_SCOPE` | Có | Không | Không | Đọc/kiểm tra entry tại DN cụ thể |
-| `ONELEVEL_SCOPE` | Không | Có | Không | Liệt kê các tài khoản trực thuộc một OU |
-| `SUBTREE_SCOPE` | Có | Có | Có | Tìm xuyên các OU con |
+| `OBJECT_SCOPE` | Yes | No | No | Read/verify an entry at a specific DN |
+| `ONELEVEL_SCOPE` | No | Yes | No | List accounts directly under an OU |
+| `SUBTREE_SCOPE` | Yes | Yes | Yes | Search across child OUs |
 
-**Chọn base hẹp trước, sau đó mới chọn scope phù hợp.** Một `SUBTREE_SCOPE` trên toàn miền `dc=example,dc=org` thường tốn nhiều dữ liệu hơn cùng filter dưới `ou=people`. Việc dùng subtree không tự động gây chậm, nhưng kết quả có thể lớn hơn và phụ thuộc index, filter, schema, ACL.
+**Pick a narrow base first, then choose the appropriate scope.** A `SUBTREE_SCOPE` across the entire `dc=example,dc=org` domain typically costs much more data than the same filter under `ou=people`. Using subtree does not automatically make a query slow, but the result set can be larger and depends on indexes, filters, schema, and ACLs.
 
-## 4. Count limit: giới hạn số entry
+## 4. Count Limit: Limiting the Number of Entries
 
-Cấu hình:
+Configuration:
 
 ~~~java
 controls.setCountLimit(50L);
 ~~~
 
-`setCountLimit(long)` đặt mức tối đa **số entry** yêu cầu trả về trong một thao tác search. Giá trị `0` là không áp đặt giới hạn từ SearchControls, không phải “trả về 0 kết quả”.
+`setCountLimit(long)` sets the maximum **number of entries** requested to be returned in a single search operation. A value of `0` means no limit is imposed by SearchControls, not "return 0 results."
 
-Ví dụ:
+Examples:
 
-- Nhánh có 20 entry khớp, đặt `50`: dự kiến có thể nhận đủ 20 entry, nếu không có giới hạn khác.
-- Nhánh có 2.000 entry khớp, đặt `50`: kết quả bị giới hạn; **không được kết luận chỉ có 50 entry**.
-- Đặt `0`: không yêu cầu giới hạn phía client qua thuộc tính này, nhưng server có thể giới hạn ở 100, 1.000 hoặc một mức khác tùy cấu hình.
+- Branch has 20 matching entries, limit set to `50`: you can expect to receive all 20 entries, provided no other limits apply.
+- Branch has 2,000 matching entries, limit set to `50`: results are capped; **you must not conclude there are only 50 entries**.
+- Set to `0`: no client-side limit is requested through this property, but the server may still cap at 100, 1,000, or another threshold depending on configuration.
 
-**Count limit không phải phân trang.** Nó không có thông tin offset, số trang hoặc cookie. Nếu tìm kiếm yêu cầu nhiều đợt kết quả, cần thiết kế paging với cơ chế server hỗ trợ, chẳng hạn LDAP Simple Paged Results (RFC 2696), chứ không tăng count limit hoặc giả định rằng lần gọi tiếp theo lấy phần còn lại.
+**Count limit is not pagination.** It carries no offset, page number, or cookie. If a search requires multiple batches of results, design paging with a server-supported mechanism such as LDAP Simple Paged Results (RFC 2696), rather than increasing the count limit or assuming a subsequent call fetches the remainder.
 
-### Kết quả có thể không đầy đủ
+### Results Can Be Incomplete
 
-Khi vượt giới hạn số lượng do client/server áp đặt, provider có thể thông báo lỗi dạng `SizeLimitExceededException` hoặc mã LDAP `sizeLimitExceeded` (4), tùy bối cảnh. Dữ liệu được đọc trước khi exception phát sinh có thể chỉ là **kết quả một phần**.
+When a client- or server-imposed count limit is exceeded, the provider may throw an error such as `SizeLimitExceededException` or return LDAP result code `sizeLimitExceeded` (4), depending on context. Data read before the exception is thrown may only be **partial results**.
 
-Không nên viết nghiệp vụ:
+Do not write business logic like:
 
 ~~~java
 if (results.size() == 50) {
-    // Sai: kết luận LDAP chỉ có đúng 50 tài khoản.
+    // Wrong: concluding that LDAP contains exactly 50 accounts.
 }
 ~~~
 
-Mặt khác, nếu nhận ít hơn 50 entry cũng không đủ để chứng minh tất cả dữ liệu đã được thấy: còn phải tính đến quyền đọc, filter, timeout và giới hạn server. Nên thiết kế API trả kèm trạng thái đầy đủ/chưa đầy đủ khi việc thiếu kết quả gây hậu quả nghiệp vụ.
+On the other hand, receiving fewer than 50 entries is also insufficient to prove all data was seen: you must still account for read permissions, filters, timeouts, and server limits. Design APIs to return a completeness status alongside results whenever missing entries have business impact.
 
-### Count limit không thay thế giới hạn ứng dụng
+### Count Limit Does Not Replace Application-Level Limits
 
-Nếu endpoint web công bố một API tìm kiếm tổng quát, vẫn cần giới hạn số phần tử trả cho client, request rate, kích thước payload và tập thuộc tính. Cấu hình count limit giúp giảm chi phí LDAP search, nhưng không tự kiểm soát toàn bộ bộ nhớ, JSON serialization hoặc lưu lượng từ ứng dụng ra internet.
+If a web endpoint exposes a general search API, you still need to restrict the number of items returned to the client, request rate, payload size, and attribute set. Configuring count limit reduces LDAP search cost, but it does not automatically control total memory, JSON serialization, or outbound application traffic.
 
-## 5. Time limit: giới hạn thời gian xử lý
+## 5. Time Limit: Limiting Processing Time
 
-Cấu hình:
+Configuration:
 
 ~~~java
-controls.setTimeLimit(3_000); // 3.000 mili giây theo API JNDI.
+controls.setTimeLimit(3_000); // 3,000 milliseconds per the JNDI API.
 ~~~
 
-Tham số của `setTimeLimit(int)` được diễn giải bằng **milliseconds**, không phải giây. Giá trị `0` nghĩa là không đặt giới hạn thời gian qua SearchControls. Cần phân biệt với **LDAP protocol timeLimit**, được biểu diễn bằng đơn vị giây khi gửi trên giao thức; việc chuyển đổi/áp dụng giới hạn phụ thuộc LDAP provider và server.
+The parameter of `setTimeLimit(int)` is interpreted in **milliseconds**, not seconds. A value of `0` means no time limit is set via SearchControls. Distinguish this from the **LDAP protocol timeLimit**, which is expressed in seconds when sent on the wire; how the limit is converted and enforced depends on the LDAP provider and server.
 
-| Cơ chế | Ví dụ | Phạm vi ảnh hưởng |
+| Mechanism | Example | Scope of impact |
 |---|---|---|
-| `SearchControls.setTimeLimit(3000)` | 3 giây ở mức API JNDI | Giới hạn thời gian cho yêu cầu tìm kiếm; provider/server quyết định cách thực thi |
-| JNDI connect timeout | `com.sun.jndi.ldap.connect.timeout` | Chờ thiết lập kết nối của JDK LDAP provider |
-| JNDI read timeout | `com.sun.jndi.ldap.read.timeout` | Chờ phản hồi mạng ở JDK LDAP provider |
-| Server search time limit | Chính sách server theo user/search | Máy chủ từ chối hoặc kết thúc truy vấn vượt hạn mức |
-| Timeout ở tầng HTTP/business | Ví dụ request deadline 5 giây | Toàn bộ chuỗi nghiệp vụ, không chỉ một thao tác LDAP |
+| `SearchControls.setTimeLimit(3000)` | 3 seconds at the JNDI API level | Time limit for the search request; provider/server decides how to enforce it |
+| JNDI connect timeout | `com.sun.jndi.ldap.connect.timeout` | Waiting to establish a connection in the JDK LDAP provider |
+| JNDI read timeout | `com.sun.jndi.ldap.read.timeout` | Waiting for a network response in the JDK LDAP provider |
+| Server search time limit | Server policy per user/search | Server rejects or terminates queries exceeding the quota |
+| HTTP/business-layer timeout | e.g., 5-second request deadline | The entire business flow, not just a single LDAP operation |
 
-**Search time limit không phải một deadline tuyệt đối cho toàn bộ HTTP request.** Thời gian tạo kết nối, bind, retry, đọc phản hồi, ánh xạ kết quả và thực thi nhiều truy vấn có thể góp phần vào tổng độ trễ. Đặt SearchControls time limit không thay thế read/connect timeout.
+**Search time limit is not an absolute deadline for the whole HTTP request.** Connection creation, bind, retries, reading responses, mapping results, and executing multiple queries all contribute to total latency. Setting a SearchControls time limit does not replace read/connect timeouts.
 
-Khi quá thời gian, có thể gặp `TimeLimitExceededException` (JNDI) hoặc kết quả LDAP `timeLimitExceeded` (3). Một số entry có thể đã được trả trước khi exception xuất hiện; cần quyết định nghiệp vụ có chấp nhận dữ liệu một phần không.
+When the time limit is exceeded, you may encounter `TimeLimitExceededException` (JNDI) or the LDAP result `timeLimitExceeded` (3). Some entries may already have been returned before the exception occurs; business logic must decide whether partial data is acceptable.
 
-### Không đặt timeout tùy tiện theo một phép thử nhỏ
+### Do Not Set Timeouts Arbitrarily From a Single Small Test
 
-Giới hạn quá thấp khiến kết quả chập chờn trên mạng chậm; quá cao có thể khiến tài nguyên bị giữ lâu khi LDAP server không phản hồi. Hãy đo các truy vấn điển hình, dùng filter/index hợp lý và tính đến hạn mức của server. Với dữ liệu nhạy cảm hoặc thao tác trước khi xóa hàng loạt, **kết quả timeout không đủ để chứng minh nhánh đã được duyệt hết**.
+A limit that is too low causes flaky results on slow networks; a limit that is too high can hold resources for too long when the LDAP server is unresponsive. Measure typical queries, use proper filters and indexes, and account for server quotas. For sensitive data or pre-steps before bulk deletion, **a timed-out result is never sufficient to prove the branch was completely traversed**.
 
-## 6. Returning attributes: chỉ lấy dữ liệu cần dùng
+## 6. Returning Attributes: Fetch Only What You Need
 
-Nếu không giới hạn, một search có thể kéo về nhiều attribute không cần thiết. Chẳng hạn màn hình danh sách nhân viên chỉ hiển thị mã, tên và email:
+Without restriction, a search can pull back many unnecessary attributes. For example, an employee list screen only displays ID, name, and email:
 
 ~~~java
 controls.setReturningAttributes(new String[] {
@@ -218,30 +218,30 @@ controls.setReturningAttributes(new String[] {
 });
 ~~~
 
-Điều này giúp giảm payload và tránh lấy thêm dữ liệu mà ứng dụng không cần, nhưng không thay thế ACL của server. Cần phân biệt ba trường hợp:
+This reduces payload size and avoids fetching extra data the application does not need, though it does not replace server ACLs. Distinguish these three cases:
 
-| Thiết lập | Ý nghĩa thông thường |
+| Setting | Typical meaning |
 |---|---|
-| `setReturningAttributes(null)` | Không chỉ định danh sách cụ thể; yêu cầu các attribute mặc định của provider/server, thường là các user attributes |
-| `setReturningAttributes(new String[0])` | Yêu cầu **không trả attribute**, chỉ lấy thông tin về entry theo khả năng của API |
-| `setReturningAttributes(new String[] {"uid", "cn"})` | Chỉ yêu cầu hai attribute được nêu |
+| `setReturningAttributes(null)` | No explicit list specified; requests the provider/server default attributes, usually user attributes |
+| `setReturningAttributes(new String[0])` | Requests **no attributes**, retrieving only entry metadata as supported by the API |
+| `setReturningAttributes(new String[] {"uid", "cn"})` | Requests only the two named attributes |
 
-Một số **operational attributes** (như `modifyTimestamp`, `entryUUID` khi được hỗ trợ) không nhất thiết có trong kết quả “lấy tất cả” thông thường; cần yêu cầu rõ tên và có quyền truy cập. Cú pháp đặc biệt như `*` cho user attributes hoặc `+` cho operational attributes phụ thuộc chuẩn LDAP/protocol và mức hỗ trợ của server/provider.
+Some **operational attributes** (such as `modifyTimestamp` or `entryUUID` when supported) are not necessarily included in a normal "fetch all" result; they must be requested explicitly by name and require read permission. Special syntax like `*` for user attributes or `+` for operational attributes depends on the LDAP protocol standard and server/provider support.
 
-### Không được nhầm projection với filter
+### Do Not Confuse Projection With Filter
 
-Một filter vẫn có thể sử dụng attribute không nằm trong `returningAttributes`. Ví dụ:
+A filter can still reference an attribute that is not included in `returningAttributes`. For example:
 
 ~~~text
 Filter:             (&(objectClass=inetOrgPerson)(uid=linh))
 Returning attrs:    cn, mail
 ~~~
 
-Máy chủ lọc theo `uid`, nhưng kết quả không bắt buộc chứa `uid` vì client không yêu cầu. Nếu mapper Java đọc `attrs.get("uid").get()`, nó có thể gặp `NullPointerException`. Hãy đồng bộ danh sách attribute trả về với thứ mà callback thực sự sử dụng.
+The server filters by `uid`, yet the returned entry does not necessarily contain `uid` because the client did not request it. If the Java mapper calls `attrs.get("uid").get()`, it can hit a `NullPointerException`. Keep the list of returning attributes aligned with what the callback actually reads.
 
-### Trường hợp đặc biệt: chỉ cần biết entry có tồn tại
+### Special Case: Checking Only Whether an Entry Exists
 
-Một truy vấn kiểm tra sự tồn tại có thể dùng scope phù hợp, filter hẹp và không yêu cầu attribute:
+An existence-check query can use an appropriate scope, a narrow filter, and request no attributes:
 
 ~~~java
 SearchControls existsControls = new SearchControls();
@@ -250,52 +250,52 @@ existsControls.setReturningAttributes(new String[0]);
 existsControls.setCountLimit(1);
 ~~~
 
-Ví dụ này chỉ mô tả **cấu hình truy vấn**; việc kết quả trả về hay không còn phụ thuộc search base, filter và quyền đọc. Không dùng “không tìm thấy trong search” để khẳng định entry không tồn tại về mặt vật lý nếu caller không có quyền đọc.
+This example only describes **query configuration**; whether a result is returned still depends on the search base, filter, and read permissions. Do not treat "not found in search" as proof that an entry does not physically exist if the caller lacks read access.
 
-## 7. Returning object flag: khi nào cần trả object Java?
+## 7. Returning Object Flag: When Should Java Objects Be Returned?
 
-Mặc định:
+Default:
 
 ~~~java
 controls.setReturningObjFlag(false);
 ~~~
 
-`returningObjFlag` liên quan cơ chế trả **Java object liên kết với kết quả JNDI**, nếu provider/namespace có cách biểu diễn các đối tượng đó. Trong LDAP directory thông thường, ứng dụng Spring LDAP phần lớn chỉ cần `Attributes` của entry và DN, nên để `false` là lựa chọn đơn giản và phù hợp.
+`returningObjFlag` relates to the mechanism for returning **a Java object bound to the JNDI result**, if the provider/namespace has a way to represent such objects. In standard LDAP directories, Spring LDAP applications mostly need only the entry's `Attributes` and DN, so keeping this `false` is the simple and appropriate choice.
 
-Đặt `true` không làm máy chủ trả về DTO Java của ứng dụng, cũng không tự động ánh xạ LDAP entry sang entity ODM. Các cơ chế JNDI object binding/deserialization tùy môi trường có thể mang rủi ro bảo mật nếu cấu hình không an toàn.
+Setting it to `true` does not make the server return your application's Java DTOs, nor does it automatically map LDAP entries to ODM entities. JNDI object binding/deserialization mechanisms may introduce security risks depending on the environment if configured unsafely.
 
-Với Spring LDAP, nếu cần DTO Java, hãy dùng:
+With Spring LDAP, if you need Java DTOs, use:
 
-- `AttributesMapper<T>` để ánh xạ attribute được trả về.
-- `ContextMapper<T>` khi cần cả thông tin DN/context của entry.
-- ODM của Spring LDAP khi mô hình dữ liệu và phiên bản thư viện phù hợp.
+- `AttributesMapper<T>` to map the returned attributes.
+- `ContextMapper<T>` when you also need the entry's DN/context information.
+- Spring LDAP ODM when the data model and library version fit.
 
-**Mapping là công việc của ứng dụng**, khác với cờ `returningObjFlag` của JNDI.
+**Mapping is the application's responsibility**, separate from JNDI's `returningObjFlag`.
 
-## 8. Dereference link flag và LDAP alias không hoàn toàn giống nhau
+## 8. Dereference Link Flag and LDAP Aliases Are Not Identical
 
-Cờ:
+The flag:
 
 ~~~java
 controls.setDerefLinkFlag(false);
 ~~~
 
-`derefLinkFlag` thuộc hợp đồng **JNDI links**, chẳng hạn các tên liên kết kiểu `LinkRef` mà một naming provider hỗ trợ. Không nên mặc định rằng chuyển cờ này sang `true` sẽ điều khiển toàn bộ cách LDAP server xử lý **alias entries** theo giao thức.
+`derefLinkFlag` belongs to the **JNDI links** contract, such as `LinkRef`-style named links supported by a naming provider. Do not assume that flipping this flag to `true` controls all aspects of how an LDAP server handles **alias entries** at the protocol level.
 
-LDAPv3 có trường **derefAliases** trong SearchRequest với các lựa chọn như:
+LDAPv3 includes a **derefAliases** field in `SearchRequest` with options such as:
 
-- Không dereference alias.
-- Dereference alias khi tìm base.
-- Dereference alias trong quá trình search.
-- Dereference trong cả hai trường hợp.
+- Never dereference aliases.
+- Dereference aliases when finding the base.
+- Dereference aliases during the search.
+- Dereference in both cases.
 
-Cách thiết lập những tùy chọn alias này trong JNDI LDAP provider có thể qua cấu hình môi trường provider (ví dụ thuộc tính `java.naming.ldap.derefAliases` của JDK provider) hoặc cơ chế riêng, không chỉ cờ link của SearchControls. Với Spring LDAP, hãy kiểm tra cấu hình provider và cách framework chuyển yêu cầu.
+Configuring these alias options in a JNDI LDAP provider may rely on provider environment properties (for example, `java.naming.ldap.derefAliases` in the JDK provider) or provider-specific mechanisms, not just the SearchControls link flag. With Spring LDAP, verify your provider configuration and how the framework forwards the request.
 
-**Khi nào cần quan tâm?** Directory có alias/referral hoặc liên kết tên có thể trả kết quả khác dự kiến, phát sinh vòng lặp tham chiếu hoặc vượt phạm vi dự kiến nếu provider theo liên kết. Tránh bật dereference tùy tiện trong truy vấn cần giới hạn nghiêm ngặt nhánh dữ liệu.
+**When should you care?** Directories with aliases, referrals, or name links can return unexpected results, trigger reference loops, or cross intended boundaries if the provider follows links. Avoid enabling dereferencing casually in queries that must remain strictly bounded to a data branch.
 
-## 9. Ví dụ JNDI hoàn chỉnh: search có kiểm soát và dọn tài nguyên
+## 9. Complete JNDI Example: Controlled Search and Resource Cleanup
 
-Giả sử `ContextSource` đã đặt base DN `dc=example,dc=org`. Yêu cầu: tìm trong `ou=people`, bao gồm OU con, chỉ lấy `uid`, `cn`, `mail`, tối đa 100 kết quả và giới hạn search 4 giây.
+Suppose `ContextSource` already sets the base DN `dc=example,dc=org`. Requirement: search within `ou=people` including child OUs, fetch only `uid`, `cn`, `mail`, return at most 100 results, and limit search time to 4 seconds.
 
 ~~~java
 import java.util.ArrayList;
@@ -340,7 +340,7 @@ public final class ControlledSearchRepository {
         try {
             ctx = contextSource.getReadOnlyContext();
 
-            // filterArgs để JNDI escape giá trị uid trong biểu thức filter.
+            // filterArgs lets JNDI escape the uid value in the filter expression.
             results = ctx.search(
                     "ou=people",
                     "(&(objectClass=inetOrgPerson)(uid={0}))",
@@ -382,27 +382,27 @@ public final class ControlledSearchRepository {
 }
 ~~~
 
-Giải thích mối liên hệ giữa SearchControls và code:
+How SearchControls relates to the code:
 
-- **Search base** `ou=people` là DN tương đối so với base của `ContextSource` trong ví dụ.
-- **Filter** chọn đúng `inetOrgPerson` với UID mong muốn. Mảng `filterArgs` giúp xử lý ký tự đặc biệt của giá trị; không ghép user input trực tiếp thành chuỗi LDAP filter.
-- **Scope subtree** cho phép tìm ở cả các OU bên dưới `ou=people`.
-- **Count/time limit** tạo ranh giới chi phí truy vấn; nếu provider/server kết thúc do limit, tầng trên cần xử lý tình trạng kết quả không đầy đủ thay vì tin danh sách là hoàn chỉnh.
-- **Projection** lấy đúng ba attribute mapper cần dùng.
-- **Enumeration** được đóng trước context, kể cả nếu `hasMore()`, `next()` hoặc mapping ném exception.
-- **Context** được đóng/trả pool bởi đoạn code lấy context từ `ContextSource`. Dùng `LdapTemplate` thì framework sẽ thực hiện vòng đời này.
+- **Search base** `ou=people` is a relative DN under `ContextSource`'s base in this example.
+- **Filter** selects `inetOrgPerson` with the desired UID. The `filterArgs` array handles special characters in values; never concatenate user input directly into an LDAP filter string.
+- **Subtree scope** allows searching across OUs beneath `ou=people`.
+- **Count/time limits** bound query cost; if the provider/server terminates due to a limit, upper layers must handle incomplete results instead of treating the list as complete.
+- **Projection** fetches only the three attributes needed by the mapper.
+- **Enumeration** is closed before the context, even if `hasMore()`, `next()`, or mapping throws an exception.
+- **Context** is closed/returned to the pool by the code that acquired it from `ContextSource`. When using `LdapTemplate`, the framework handles this lifecycle.
 
-> Trong JNDI tiêu chuẩn, `DirContext` và `NamingEnumeration` có phương thức `close()` nhưng không phải lúc nào cũng dùng trực tiếp được trong `try-with-resources` vì các interface này không mở rộng `AutoCloseable`. Dùng `try/finally` khi trực tiếp quản lý chúng.
+> In standard JNDI, `DirContext` and `NamingEnumeration` have `close()` methods, yet they cannot always be used directly in `try-with-resources` because these interfaces do not extend `AutoCloseable`. Use `try/finally` when managing them directly.
 
-### Vì sao không trả `NamingEnumeration` cho controller?
+### Why Not Return `NamingEnumeration` to a Controller?
 
-Kết quả JNDI có thể được lấy **từng phần trong lúc duyệt**, nên enumeration có thể còn phụ thuộc kết nối hoặc trạng thái server. Nếu trả enumeration ra khỏi phương thức và đóng context ở `finally`, code ở controller có thể không đọc tiếp được. Nếu không đóng context, lại có nguy cơ rò rỉ tài nguyên.
+JNDI results can be fetched **lazily during iteration**, so the enumeration may still depend on an open connection or server state. If you return the enumeration from a method and close the context in `finally`, controller code may fail to read further. If you do not close the context, you risk resource leaks.
 
-Cách làm phù hợp là duyệt/map thành danh sách DTO trong phạm vi context còn mở rồi trả dữ liệu độc lập.
+The right approach is to iterate and map into a DTO list while the context is still open, then return standalone data.
 
-## 10. Spring LDAP: cấu hình tìm kiếm qua LdapQueryBuilder
+## 10. Spring LDAP: Configuring Searches via LdapQueryBuilder
 
-Khi không có yêu cầu JNDI cấp thấp, **`LdapTemplate`** thường giúp code ngắn và quản lý vòng đời tài nguyên tốt hơn. Spring LDAP có API dựng query, dùng những khái niệm giống SearchControls:
+When low-level JNDI is not required, **`LdapTemplate`** usually leads to shorter code and safer resource lifecycle management. Spring LDAP provides a query builder API using the same concepts as SearchControls:
 
 ~~~java
 import java.util.List;
@@ -444,9 +444,9 @@ public final class PersonSearchService {
 }
 ~~~
 
-Ở đây, `searchScope`, `countLimit`, `timeLimit` và `attributes` tương ứng trực tiếp với các lựa chọn của SearchControls. `LdapQueryBuilder` tạo filter từ các điều kiện đã mô tả và xử lý escape giá trị theo API; `LdapTemplate.search(...)` lấy context, chạy truy vấn và trả kết quả đã ánh xạ.
+Here, `searchScope`, `countLimit`, `timeLimit`, and `attributes` map directly to SearchControls options. `LdapQueryBuilder` constructs the filter from the specified conditions and escapes values via its API; `LdapTemplate.search(...)` acquires the context, runs the query, and returns the mapped results.
 
-Trong một số phiên bản hoặc overload của Spring LDAP, có thể truyền `SearchControls` trực tiếp cho `LdapTemplate.search(...)`:
+In some Spring LDAP versions or overloads, you can pass `SearchControls` directly to `LdapTemplate.search(...)`:
 
 ~~~java
 SearchControls controls = new SearchControls();
@@ -462,51 +462,51 @@ List<String> names = ldapTemplate.search(
 );
 ~~~
 
-Lựa chọn giữa `LdapQueryBuilder` và `SearchControls` phụ thuộc phiên bản Spring LDAP cũng như kiểu API cần dùng. Hãy kiểm tra signature của thư viện đang chạy. Mô hình JNDI vẫn là cơ sở để hiểu filter, scope, count/time limit và attribute projection của truy vấn.
+Choosing between `LdapQueryBuilder` and `SearchControls` depends on your Spring LDAP version and desired API style. Check the method signatures of the library version you are running. The JNDI model remains the foundation for understanding filter, scope, count/time limits, and attribute projection.
 
-### Chú ý khi ánh xạ kết quả
+### Notes on Mapping Results
 
-Nếu mapper yêu cầu DN, `AttributesMapper` chỉ nhận attribute được chọn, không phải luôn có DN của entry. Trong Spring LDAP, `ContextMapper` (hoặc API mapper có context thích hợp) giúp lấy thông tin về entry và tên. Không thể giả định DN xuất hiện như một attribute `dn` trong `returningAttributes`; DN là tên entry, không phải attribute schema thông thường.
+If a mapper needs the DN, `AttributesMapper` only receives the selected attributes and does not always include the entry's DN. In Spring LDAP, `ContextMapper` (or a context-aware mapper API) provides access to the entry and its name. You cannot assume the DN will appear as a `dn` attribute in `returningAttributes`; the DN is the entry's name, not a regular schema attribute.
 
-Một số attribute có nhiều giá trị: mapper không nên luôn ép thành một chuỗi. Với `member` hoặc `objectClass`, cần duyệt các giá trị theo API `Attribute.getAll()` nếu ứng dụng thật sự cần đầy đủ.
+Some attributes are multi-valued: a mapper should not always coerce them to a single string. For `member` or `objectClass`, iterate through values via `Attribute.getAll()` when the application truly needs all values.
 
-## 11. Phân biệt SearchControls với cấu hình kết nối và giới hạn server
+## 11. Distinguishing SearchControls From Connection Config and Server Limits
 
-Một số vấn đề tìm kiếm chỉ được giải quyết bằng cấu hình khác:
+Some search issues can only be solved with other configurations:
 
-| Vấn đề | Tham số/cơ chế liên quan | Không nên nhầm với |
+| Problem | Relevant parameter/mechanism | Do not confuse with |
 |---|---|---|
-| Chỉ muốn tìm một OU | Search base và scope | URL máy chủ LDAP |
-| Muốn giảm số entry trả về | Count limit và filter hẹp | Paging đầy đủ |
-| Muốn ngừng search lâu | Time limit, chính sách server | Connect/read timeout của provider |
-| Muốn giảm dữ liệu mỗi entry | Returning attributes | ACL và quy tắc bảo mật |
-| Muốn kết quả nhiều trang | LDAP Simple Paged Results/control phù hợp | `setCountLimit` |
-| Muốn kết quả có thứ tự | Server-side sort control nếu được hỗ trợ hoặc sắp xếp tại ứng dụng | `setSearchScope` |
-| Muốn bảo mật kết nối | LDAPS/StartTLS, xác thực chứng chỉ | SearchControls |
-| Muốn tái sử dụng kết nối | Pooling của provider/Spring LDAP | SearchControls |
-| Muốn điều khiển referral | Cấu hình JNDI/server/LDAP controls | Mặc định của scope |
-| Muốn thao tác đúng DN | DN builder và base DN đúng | Filter tìm kiếm |
+| Want to search only one OU | Search base and scope | LDAP server URL |
+| Want to reduce entries returned | Count limit and narrow filter | Full pagination |
+| Want to stop long-running searches | Time limit, server policy | Provider connect/read timeout |
+| Want to reduce data per entry | Returning attributes | ACLs and security rules |
+| Want multi-page results | LDAP Simple Paged Results/appropriate control | `setCountLimit` |
+| Want ordered results | Server-side sort control if supported, or in-app sorting | `setSearchScope` |
+| Want secure connections | LDAPS/StartTLS, certificate validation | SearchControls |
+| Want connection reuse | Provider/Spring LDAP pooling | SearchControls |
+| Want referral control | JNDI/server/LDAP controls config | Scope defaults |
+| Want to target the exact DN | DN builder and proper base DN | Search filter |
 
-### Giới hạn server có thể chặt hơn client
+### Server Limits Can Be Stricter Than Client Limits
 
-Ví dụ client đặt count limit 2.000 và time limit 10 giây, nhưng LDAP server quy định trả tối đa 500 entry và xử lý search tối đa 5 giây. Truy vấn vẫn chịu giới hạn phía server. Cần thống nhất chính sách với quản trị directory và xử lý lỗi một cách rõ ràng.
+For instance, the client sets a count limit of 2,000 and a time limit of 10 seconds, while the LDAP server enforces a maximum of 500 entries and 5 seconds per search. The query remains subject to server-side limits. Align policies with directory administrators and handle errors explicitly.
 
-Ngoài ra, hiệu năng có thể bị ảnh hưởng bởi:
+Additionally, performance can be affected by:
 
-- Attribute được filter có được lập index hay không.
-- Filter có sử dụng substring đầu chuỗi `(cn=*linh*)`, thường đắt hơn equality nếu cấu hình index không phù hợp.
-- Search base có bao trùm quá nhiều entry không liên quan.
-- Độ phức tạp của filter kết hợp `AND`, `OR`, `NOT`.
-- Quyền đọc của tài khoản bind và số attribute yêu cầu trả về.
-- Độ trễ mạng, cấu hình pool, chính sách alias/referral và khả năng xử lý song song của server.
+- Whether filtered attributes are indexed.
+- Filters with leading wildcards such as `(cn=*linh*)`, which are often more expensive than equality filters without matching index configuration.
+- A search base covering too many unrelated entries.
+- Complexity of combined `AND`, `OR`, `NOT` filters.
+- Read permissions of the bind account and the number of attributes requested.
+- Network latency, pool settings, alias/referral policies, and server concurrency capacity.
 
-Điều chỉnh SearchControls nên đi kèm đo lường search latency, lượng kết quả, tần suất lỗi và tải phía server, thay vì chỉ tăng timeout sau mỗi lỗi.
+Tuning SearchControls should go hand in hand with measuring search latency, result volume, error rates, and server load, rather than simply bumping timeouts after every error.
 
-## 12. Kết quả một phần và ngoại lệ khi duyệt
+## 12. Partial Results and Exceptions During Iteration
 
-Một điểm dễ bỏ sót: **`DirContext.search(...)` có thể trả về `NamingEnumeration` trước khi toàn bộ dữ liệu đã được đọc**. Lỗi do time/size limit, kết nối, referral hoặc quyền đọc có thể xảy ra trong `hasMore()` và `next()`.
+An easily overlooked detail: **`DirContext.search(...)` can return a `NamingEnumeration` before all data has been read**. Errors from time/size limits, connectivity, referrals, or read permissions can occur inside `hasMore()` and `next()`.
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ~~~java
 NamingEnumeration<SearchResult> results =
@@ -516,62 +516,62 @@ while (results.hasMore()) {
     process(results.next());
 }
 
-// Nếu hasMore() ném lỗi, việc đóng có thể bị bỏ qua.
-// Nếu process() ghi DB từng entry, có thể đã ghi một phần dữ liệu.
+// If hasMore() throws, closing may be skipped.
+// If process() writes each entry to a DB, partial data may already be persisted.
 ~~~
 
-Vì vậy cần:
+Therefore, you need to:
 
-1. Đóng enumeration và context trong `finally` hoặc để Spring LDAP quản lý qua template.
-2. Xác định nghiệp vụ có chấp nhận **kết quả một phần** hay phải coi cả truy vấn là thất bại.
-3. Nếu đang đồng bộ hoặc chuẩn bị xóa hàng loạt, chỉ áp dụng thay đổi khi tập dữ liệu được xác minh đủ và phù hợp giới hạn.
-4. Phân biệt `NameNotFoundException`/`noSuchObject`, `SizeLimitExceededException`, `TimeLimitExceededException`, lỗi quyền và lỗi mạng.
-5. Ghi log loại query, base/scope và chỉ số vận hành phù hợp, nhưng tránh ghi mật khẩu hoặc attribute nhạy cảm.
+1. Close the enumeration and context in `finally` or let Spring LDAP manage them via template.
+2. Decide whether business logic accepts **partial results** or must treat the entire query as failed.
+3. If syncing or preparing bulk deletions, apply changes only after verifying the dataset is complete and within expected limits.
+4. Distinguish `NameNotFoundException`/`noSuchObject`, `SizeLimitExceededException`, `TimeLimitExceededException`, permission errors, and network errors.
+5. Log the query type, base/scope, and appropriate operational metrics, while avoiding logging passwords or sensitive attributes.
 
-Đối với nghiệp vụ hiển thị danh sách kết quả gợi ý, một tập hữu hạn có thể chấp nhận được nếu giao diện ghi rõ “chỉ hiển thị tối đa N kết quả”. Nhưng với nghiệp vụ đối soát toàn bộ tài khoản, **không thể âm thầm coi danh sách cắt ở N là dữ liệu đầy đủ**.
+For autocomplete or suggestion lists, a bounded subset may be acceptable if the UI clearly states "showing up to N results." However, for full-account reconciliation, **never silently treat a list truncated at N as complete data**.
 
-## 13. Truy vấn thực tế: cân bằng độ chính xác, hiệu năng và an toàn
+## 13. Practical Queries: Balancing Accuracy, Performance, and Safety
 
-Giả sử hệ thống quản lý nhân viên hỗ trợ ba tác vụ:
+Suppose an employee management system supports three tasks:
 
-| Tác vụ | Base | Scope | Count limit | Trả attribute |
+| Task | Base | Scope | Count limit | Returning attributes |
 |---|---|---|---|---|
-| Kiểm tra một entry theo DN | DN người dùng cụ thể | `OBJECT_SCOPE` | `1` | Chỉ attribute cần xác minh |
-| Liệt kê nhân viên trực tiếp thuộc OU | `ou=sales,ou=people` | `ONELEVEL_SCOPE` | Theo giới hạn màn hình | `uid`, `cn`, `mail` |
-| Tìm nhân viên toàn bộ công ty | `ou=people` | `SUBTREE_SCOPE` | Có giới hạn hoặc paging | Chỉ trường phục vụ kết quả |
+| Check an entry by DN | Specific user DN | `OBJECT_SCOPE` | `1` | Only attributes needing verification |
+| List employees directly in an OU | `ou=sales,ou=people` | `ONELEVEL_SCOPE` | Per screen limit | `uid`, `cn`, `mail` |
+| Search employees company-wide | `ou=people` | `SUBTREE_SCOPE` | Bounded or paged | Only fields displayed in results |
 
-### A. Kiểm tra tồn tại tại DN cụ thể
+### A. Existence Check at a Specific DN
 
-Nếu đã biết DN, search scope `OBJECT_SCOPE` tránh duyệt các entry con. Khi chỉ cần biết có entry nào khớp filter, request có thể dùng mảng returning attributes rỗng.
+When the DN is already known, `OBJECT_SCOPE` avoids scanning child entries. When you only need to know whether an entry matches the filter, the request can use an empty returning attributes array.
 
-### B. Liệt kê một OU trực tiếp
+### B. Listing a Direct OU
 
-Đặt `ONELEVEL_SCOPE` để không vô tình lấy tài khoản ở các OU con. Nếu danh sách có thể dài, kết hợp paging và giới hạn output; count limit một lần không cung cấp nhiều trang.
+Set `ONELEVEL_SCOPE` so you do not accidentally include accounts from child OUs. If the list can grow large, combine paging and output limits; a single count limit does not provide multiple pages.
 
-### C. Tìm toàn bộ nhánh nhân viên
+### C. Searching the Entire Employee Branch
 
-Dùng `SUBTREE_SCOPE` nhưng giới hạn base ở `ou=people`, không tìm trên toàn bộ naming context khi không cần. Có filter đúng schema, dựa trên attribute được index nếu có, chỉ lấy những trường cần hiển thị.
+Use `SUBTREE_SCOPE` while restricting the base to `ou=people`, rather than searching the entire naming context unnecessarily. Use a schema-valid filter based on indexed attributes when available, and fetch only fields required for display.
 
-**Khi input là dữ liệu người dùng**, dùng builder của Spring LDAP hoặc tham số JNDI `filterArgs`. Các ký tự `*`, `(`, `)`, backslash và NUL có ý nghĩa đặc biệt trong LDAP filter theo RFC 4515. Không ghép chuỗi filter thủ công để tránh kết quả sai hoặc LDAP filter injection.
+**When input comes from users**, use Spring LDAP's builder or JNDI's `filterArgs` parameters. Characters `*`, `(`, `)`, backslash, and NUL carry special meaning in LDAP filters under RFC 4515. Never concatenate filter strings manually, to avoid wrong results or LDAP filter injection.
 
-## 14. Lỗi cấu hình SearchControls thường gặp
+## 14. Common SearchControls Configuration Mistakes
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Không thấy entry ở OU con | Dùng `ONELEVEL_SCOPE` mặc định | Chọn `SUBTREE_SCOPE` khi thực sự cần |
-| Trả quá nhiều entry | Base rộng, filter yếu, count limit = 0 | Thu hẹp base/filter; đặt giới hạn thích hợp |
-| Mapper đọc `mail` bị null | Không yêu cầu attribute hoặc bị ACL che | Kiểm tra `returningAttributes` và xử lý attribute vắng mặt |
-| Có đúng 100 kết quả nhưng biết còn nhiều | `setCountLimit(100)` hoặc giới hạn server | Kiểm tra limit và dùng paging phù hợp |
-| Search dừng sau 3 giây | `setTimeLimit(3000)` hoặc giới hạn/timeout khác | Tách bạch search time, connect/read và server limit |
-| Search vẫn chậm dù đặt time limit | Chờ kết nối, networking hoặc nhiều thao tác | Kiểm tra toàn bộ pipeline và timeout của provider |
-| Kết quả không theo thứ tự mong muốn | SearchControls không quy định sort | Sử dụng server sort hoặc sort trong ứng dụng |
-| Bật `setDerefLinkFlag(true)` mà alias không đổi | Nhầm JNDI link với LDAP alias | Kiểm tra cấu hình alias dereferencing của provider |
-| Có kết quả một phần rồi ném exception | Server/client limit hoặc lỗi trong khi duyệt | Cleanup, phân loại lỗi và không dùng dữ liệu như tập đầy đủ |
-| Gọi cùng SearchControls ở nhiều thread bị thay đổi bất thường | Instance mutable bị chỉnh sửa đồng thời | Tạo SearchControls riêng theo request |
+| Entries in child OUs not found | Using default `ONELEVEL_SCOPE` | Choose `SUBTREE_SCOPE` when actually needed |
+| Too many entries returned | Broad base, weak filter, count limit = 0 | Narrow base/filter; set an appropriate limit |
+| Mapper reads `mail` as null | Attribute not requested or hidden by ACL | Check `returningAttributes` and handle missing attributes |
+| Exactly 100 results returned when more exist | `setCountLimit(100)` or server limit | Check limits and use appropriate paging |
+| Search stops after 3 seconds | `setTimeLimit(3000)` or other limit/timeout | Separate search time, connect/read, and server limits |
+| Search remains slow despite time limit | Waiting on connections, networking, or multiple calls | Inspect the full pipeline and provider timeouts |
+| Results not in expected order | SearchControls does not specify sorting | Use server-side sort or sort in the application |
+| `setDerefLinkFlag(true)` leaves aliases unchanged | Confusing JNDI link with LDAP alias | Check the provider's alias dereferencing configuration |
+| Partial results followed by an exception | Server/client limit or error during iteration | Clean up, classify the error, and do not treat partial data as complete |
+| Reusing one SearchControls across threads causes erratic changes | Mutable instance modified concurrently | Create a dedicated SearchControls per request |
 
-## 15. Thực hành tự kiểm tra
+## 15. Self-Check Exercises
 
-**Tình huống:** Directory có cấu trúc:
+**Scenario:** The directory has the following structure:
 
 ~~~text
 ou=people,dc=example,dc=org
@@ -582,11 +582,11 @@ ou=people,dc=example,dc=org
     └── uid=linh
 ~~~
 
-Một trang quản trị cần tìm tối đa 20 tài khoản, kể cả tài khoản trong `ou=contractors`, chỉ hiển thị mã và tên. Tài khoản sử dụng có quyền đọc phù hợp. Giới hạn thời gian xử lý search ở mức 2.500 ms.
+An admin page needs to find up to 20 accounts, including accounts in `ou=contractors`, displaying only ID and name. The service account has appropriate read permissions. Limit search processing time to 2,500 ms.
 
-**Bài tập 1.** Chọn search base, scope, count limit, time limit và danh sách returning attributes.
+**Exercise 1.** Choose the search base, scope, count limit, time limit, and returning attributes list.
 
-**Đáp án gợi ý:**
+**Suggested answer:**
 
 ~~~java
 SearchControls controls = new SearchControls();
@@ -596,69 +596,69 @@ controls.setTimeLimit(2_500);
 controls.setReturningAttributes(new String[] {"uid", "cn"});
 ~~~
 
-Search base là `ou=people` (tương đối với `ContextSource` có base `dc=example,dc=org`). Filter thích hợp có thể là `(objectClass=inetOrgPerson)` hoặc thêm điều kiện tìm kiếm người dùng. Cấu hình này cho **tối đa** 20 kết quả, không chứng minh chỉ có 20 entry trong directory.
+The search base is `ou=people` (relative to a `ContextSource` with base `dc=example,dc=org`). An appropriate filter could be `(objectClass=inetOrgPerson)` or include user search criteria. This configuration returns **at most** 20 results; it does not prove there are only 20 entries in the directory.
 
-**Bài tập 2.** Nếu đổi scope thành `ONELEVEL_SCOPE`, những entry nào không còn thuộc phạm vi truy vấn?
+**Exercise 2.** If you change the scope to `ONELEVEL_SCOPE`, which entries fall out of the query's scope?
 
-**Đáp án:** `uid=binh` và `uid=linh` nằm dưới `ou=contractors` sẽ không được xét. `uid=mai` và `uid=an` vẫn thuộc phạm vi tìm kiếm.
+**Answer:** `uid=binh` and `uid=linh` under `ou=contractors` will not be examined. `uid=mai` and `uid=an` remain within the search scope.
 
-**Bài tập 3.** Khi chỉ muốn trả DN, không cần attribute, bạn dùng returning attributes như thế nào?
+**Exercise 3.** When you only want to return the DN and no attributes, how do you configure returning attributes?
 
-**Đáp án:** Có thể đặt `new String[0]`. DN của kết quả được truy cập qua thông tin tên của `SearchResult`/context theo API/provider; đừng giả định DN có sẵn dưới attribute `dn`.
+**Answer:** You can pass `new String[0]`. The result's DN is accessed via the `SearchResult`/context name API provided by the provider; do not assume the DN is available as a `dn` attribute.
 
-**Bài tập 4.** Sau khi lấy 20 entry, có thể khẳng định không còn entry nào không?
+**Exercise 4.** After retrieving 20 entries, can you conclude there are no more entries?
 
-**Đáp án:** Không. `countLimit(20)` chỉ giới hạn tập trả về trong lần search, và server có thể áp các giới hạn khác. Nếu cần đầy đủ, phải kiểm tra trạng thái kết thúc của search và dùng cơ chế paging phù hợp.
+**Answer:** No. `countLimit(20)` only caps the set returned by that search call, and the server may enforce other limits. For completeness, inspect how the search terminated and use an appropriate paging mechanism.
 
-**Bài tập 5.** Nếu LDAP server timeout sau khi đã nhận 12 entry, tầng service đồng bộ danh sách người dùng nên làm gì?
+**Exercise 5.** If the LDAP server times out after returning 12 entries, what should the user-sync service layer do?
 
-**Đáp án:** Đánh dấu truy vấn thất bại hoặc chưa hoàn chỉnh, giải phóng tài nguyên, ghi log an toàn và có chiến lược thử lại dựa trên trạng thái thực. Không dùng 12 entry đó làm danh sách toàn bộ để xóa hoặc vô hiệu hóa những người không xuất hiện.
+**Answer:** Mark the query as failed or incomplete, release resources, log safely, and apply a retry strategy based on the actual state. Do not use those 12 entries as a complete list to delete or disable users who did not appear.
 
-**Bài tập 6.** `setDerefLinkFlag(true)` có đảm bảo mọi alias LDAP sẽ được dereference không?
+**Exercise 6.** Does `setDerefLinkFlag(true)` guarantee that all LDAP aliases will be dereferenced?
 
-**Đáp án:** Không. Cần phân biệt JNDI link với LDAP alias và xem cơ chế cấu hình alias dereferencing của provider/server.
+**Answer:** No. Distinguish JNDI links from LDAP aliases and check the provider/server's alias dereferencing configuration.
 
-## 16. Câu hỏi ôn tập
+## 16. Review Questions
 
-**1. `SearchControls` chứa search base và filter không?**
+**1. Does `SearchControls` contain the search base and filter?**
 
-Không. Trong JNDI, base và filter thường được truyền vào `DirContext.search(...)`; SearchControls mô tả scope, projection, giới hạn và vài tùy chọn kết quả.
+No. In JNDI, base and filter are typically passed to `DirContext.search(...)`; SearchControls describes scope, projection, limits, and a few result options.
 
-**2. Search scope nào cho phép tìm cả trong các OU con nhiều cấp?**
+**2. Which search scope allows searching inside multi-level child OUs as well?**
 
-`SUBTREE_SCOPE`, bao gồm cả entry base.
+`SUBTREE_SCOPE`, which also includes the base entry.
 
-**3. `setCountLimit(0)` có nghĩa là không trả entry?**
+**3. Does `setCountLimit(0)` mean return zero entries?**
 
-Không. Nó có nghĩa không đặt giới hạn số lượng qua tham số này; server vẫn có thể áp hạn mức riêng.
+No. It means no count limit is set via this parameter; the server may still enforce its own quota.
 
-**4. `setTimeLimit(2000)` có nghĩa là hai nghìn giây?**
+**4. Does `setTimeLimit(2000)` mean two thousand seconds?**
 
-Không. Đơn vị của API JNDI là mili giây; `2000` tương ứng 2 giây theo yêu cầu từ client.
+No. The JNDI API unit is milliseconds; `2000` corresponds to a 2-second client-requested limit.
 
-**5. Truy vấn có filter theo `uid` nhưng mapper không đọc được `uid` vì sao?**
+**5. Why might a query filter by `uid` yet the mapper fails to read `uid`?**
 
-Nếu `uid` không nằm trong danh sách `returningAttributes`, server không nhất thiết trả giá trị attribute đó, dù filter vẫn dùng được nó. ACL cũng có thể hạn chế.
+If `uid` is not in `returningAttributes`, the server does not necessarily return that attribute's value, even though the filter can still evaluate it. ACLs can also restrict access.
 
-**6. `NamingEnumeration` đã trả một vài kết quả rồi ném `TimeLimitExceededException` có được coi là truy vấn thành công không?**
+**6. Is a `NamingEnumeration` that returned a few results before throwing `TimeLimitExceededException` considered a successful query?**
 
-Không mặc nhiên. Đó là dữ liệu có thể chưa đầy đủ; nghiệp vụ phải quyết định cách xử lý và giải phóng tài nguyên.
+Not by default. That data may be incomplete; business logic must decide how to handle it and release resources.
 
-**7. Spring LDAP có thể cấu hình scope và giới hạn mà không tạo SearchControls trực tiếp không?**
+**7. Can Spring LDAP configure scope and limits without instantiating `SearchControls` directly?**
 
-Có. Với phiên bản hỗ trợ, `LdapQueryBuilder` cung cấp các lựa chọn tương ứng để xây dựng `LdapQuery`, sau đó thực thi qua `LdapTemplate`.
+Yes. In supported versions, `LdapQueryBuilder` provides corresponding options to construct an `LdapQuery`, which is then executed via `LdapTemplate`.
 
-## Tài liệu tham khảo
+## References
 
-- [Java JNDI SearchControls](https://docs.oracle.com/en/java/javase/17/docs/api/java.naming/javax/naming/directory/SearchControls.html): ý nghĩa các setter, kiểu giá trị và mặc định.
-- [Java JNDI DirContext](https://docs.oracle.com/en/java/javase/17/docs/api/java.naming/javax/naming/directory/DirContext.html): các overload `search()`.
-- [Java NamingEnumeration](https://docs.oracle.com/en/java/javase/17/docs/api/java.naming/javax/naming/NamingEnumeration.html): cơ chế duyệt và đóng kết quả.
-- [Spring LDAP Reference](https://docs.spring.io/spring-ldap/reference/): `ContextSource`, `LdapTemplate` và các mẫu tìm kiếm.
-- [Spring LDAP API — LdapQueryBuilder](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/query/LdapQueryBuilder.html): các lựa chọn query builder trong phiên bản sử dụng.
-- [RFC 4511 — LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511): SearchRequest, scope, limit và kết quả truy vấn.
-- [RFC 4515 — LDAP: String Representation of Search Filters](https://www.rfc-editor.org/rfc/rfc4515): cú pháp và cách escape LDAP filter.
-- [RFC 2696 — LDAP Control Extension for Simple Paged Results](https://www.rfc-editor.org/rfc/rfc2696): phân trang phía LDAP server.
+- [Java JNDI SearchControls](https://docs.oracle.com/en/java/javase/17/docs/api/java.naming/javax/naming/directory/SearchControls.html): meanings of setters, value types, and defaults.
+- [Java JNDI DirContext](https://docs.oracle.com/en/java/javase/17/docs/api/java.naming/javax/naming/directory/DirContext.html): `search()` overloads.
+- [Java NamingEnumeration](https://docs.oracle.com/en/java/javase/17/docs/api/java.naming/javax/naming/NamingEnumeration.html): iteration and result-closing mechanisms.
+- [Spring LDAP Reference](https://docs.spring.io/spring-ldap/reference/): `ContextSource`, `LdapTemplate`, and search patterns.
+- [Spring LDAP API — LdapQueryBuilder](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/query/LdapQueryBuilder.html): query builder options in your library version.
+- [RFC 4511 — LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511): SearchRequest, scope, limits, and query results.
+- [RFC 4515 — LDAP: String Representation of Search Filters](https://www.rfc-editor.org/rfc/rfc4515): LDAP filter syntax and escaping.
+- [RFC 2696 — LDAP Control Extension for Simple Paged Results](https://www.rfc-editor.org/rfc/rfc2696): server-side LDAP pagination.
 
-## Ghi nhớ
+## Key Takeaways
 
-**`SearchControls` xác định một truy vấn LDAP được mở rộng đến đâu, lấy bao nhiêu entry, được xử lý trong khoảng thời gian nào và trả những attribute gì.** Ba lựa chọn quan trọng nhất là **scope**, **count/time limit** và **returning attributes**; các cờ returning object và dereference link là chi tiết JNDI cần hiểu đúng mục đích. Trong Spring LDAP, có thể dùng các ý tưởng này qua `LdapTemplate`, `LdapQueryBuilder` hoặc JNDI trực tiếp. Chọn base hẹp, filter được escape đúng, giới hạn phù hợp, ánh xạ dữ liệu cần thiết và luôn xử lý tình trạng kết quả một phần sẽ giúp tìm kiếm thư mục hiệu quả, an toàn và dễ chẩn đoán hơn.
+**`SearchControls` defines how far an LDAP query reaches, how many entries it retrieves, how long it is allowed to process, and which attributes are returned.** The three most important choices are **scope**, **count/time limits**, and **returning attributes**; the returning-object and dereference-link flags are JNDI details whose exact purpose should be understood. In Spring LDAP, you can apply these concepts through `LdapTemplate`, `LdapQueryBuilder`, or raw JNDI. Choosing a narrow base, properly escaped filters, sensible limits, and accurate attribute mapping—while always handling partial results—makes directory searches efficient, safe, and easy to diagnose.

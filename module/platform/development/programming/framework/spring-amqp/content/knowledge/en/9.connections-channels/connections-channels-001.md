@@ -1,23 +1,23 @@
-# Spring ConnectionFactory và RabbitMQ Java Client ConnectionFactory
+# Spring ConnectionFactory and RabbitMQ Java Client ConnectionFactory
 
-Khi lập trình Spring AMQP, bạn sẽ gặp **hai kiểu có tên `ConnectionFactory`**: một lớp thuộc thư viện Java chính thức của RabbitMQ và một interface thuộc Spring AMQP. Chúng cùng tham gia kết nối đến broker nhưng **không cùng package, không cùng kiểu dữ liệu và không hoán đổi trực tiếp cho nhau**. Phân biệt hai lớp giúp tránh lỗi import, cấu hình sai `RabbitTemplate` hoặc `@RabbitListener`, tạo quá nhiều kết nối và xung đột cơ chế khôi phục.
+When programming with Spring AMQP, you will encounter **two types named `ConnectionFactory`**: a class from RabbitMQ's official Java library and an interface from Spring AMQP. Both participate in connecting to the broker, but they are **not in the same package, not the same data type, and cannot be swapped directly for each other**. Distinguishing the two classes helps avoid import errors, misconfiguring `RabbitTemplate` or `@RabbitListener`, creating too many connections, and conflicting recovery mechanisms.
 
-Bài thuộc chương **Kết nối và channel** của module **SPRING_AMQP**. Chủ đề đặt nền móng cho việc gửi message bằng `RabbitTemplate`, nhận qua `@RabbitListener`, khai báo exchange/queue/binding và xây các luồng bất đồng bộ có publisher confirm, consumer acknowledgement, retry, dead-letter, transaction và quan sát hệ thống.
+This lesson belongs to the **Connections and Channels** chapter of the **SPRING_AMQP** module. The topic lays the foundation for sending messages with `RabbitTemplate`, receiving via `@RabbitListener`, declaring exchanges/queues/bindings, and building asynchronous flows with publisher confirms, consumer acknowledgements, retries, dead-lettering, transactions, and system observability.
 
-## 1. Hai ConnectionFactory ở hai tầng
+## 1. Two ConnectionFactories at Two Layers
 
-| Tiêu chí | RabbitMQ Java Client | Spring AMQP |
+| Criterion | RabbitMQ Java Client | Spring AMQP |
 |---|---|---|
-| Tên đầy đủ | `com.rabbitmq.client.ConnectionFactory` | `org.springframework.amqp.rabbit.connection.ConnectionFactory` |
-| Loại | Class của thư viện `amqp-client` | Interface của module `spring-rabbit` |
-| Nhiệm vụ | Tạo kết nối AMQP 0-9-1 thực tế, cấu hình host/port, vhost, tài khoản, TLS, timeout, heartbeat và các tùy chọn native. | Cung cấp kết nối cho thành phần Spring; triển khai cụ thể còn quản lý/cache connection, channel và vòng đời của chúng. |
-| Lấy kết nối | `newConnection()` | `createConnection()` |
-| Kiểu connection trả về | `com.rabbitmq.client.Connection` | `org.springframework.amqp.rabbit.connection.Connection` (wrapper cho native connection) |
-| Channel được dùng cuối cùng | `com.rabbitmq.client.Channel` | `createChannel(boolean transactional)` trả về `com.rabbitmq.client.Channel` |
-| Dùng ở đâu? | Ứng dụng Java Client thuần, hoặc cấu hình tầng dưới cho Spring. | `RabbitTemplate`, `RabbitAdmin`, listener container, các tích hợp Spring. |
-| Lựa chọn phổ biến | `com.rabbitmq.client.ConnectionFactory` | `CachingConnectionFactory`, ngoài ra có `PooledChannelConnectionFactory`, `ThreadChannelConnectionFactory` |
+| Full name | `com.rabbitmq.client.ConnectionFactory` | `org.springframework.amqp.rabbit.connection.ConnectionFactory` |
+| Kind | Class from the `amqp-client` library | Interface from the `spring-rabbit` module |
+| Responsibility | Creates actual AMQP 0-9-1 connections; configures host/port, vhost, credentials, TLS, timeouts, heartbeat, and native options. | Provides connections for Spring components; concrete implementations also manage/cache connections, channels, and their lifecycle. |
+| Acquiring a connection | `newConnection()` | `createConnection()` |
+| Returned connection type | `com.rabbitmq.client.Connection` | `org.springframework.amqp.rabbit.connection.Connection` (wrapper around native connection) |
+| Underlying channel used | `com.rabbitmq.client.Channel` | `createChannel(boolean transactional)` returns `com.rabbitmq.client.Channel` |
+| Where is it used? | Plain Java Client applications, or lower-level configuration for Spring. | `RabbitTemplate`, `RabbitAdmin`, listener containers, Spring integrations. |
+| Common choices | `com.rabbitmq.client.ConnectionFactory` | `CachingConnectionFactory`, as well as `PooledChannelConnectionFactory`, `ThreadChannelConnectionFactory` |
 
-**Điểm cần ghi nhớ:** constructor của `RabbitTemplate` nhận **Spring `ConnectionFactory`**, chẳng hạn `CachingConnectionFactory`. Truyền trực tiếp `com.rabbitmq.client.ConnectionFactory` sẽ báo lỗi không tương thích kiểu. Nếu cần tùy chỉnh native client, hãy **bọc native factory** trong Spring factory.
+**Key takeaway:** `RabbitTemplate`'s constructor accepts a **Spring `ConnectionFactory`**, such as `CachingConnectionFactory`. Passing `com.rabbitmq.client.ConnectionFactory` directly causes a type mismatch error. If you need to customize the native client, **wrap the native factory** inside a Spring factory.
 
 ```mermaid
 flowchart TB
@@ -36,22 +36,22 @@ flowchart TB
     CH2 --> MQ
 ```
 
-Một `CachingConnectionFactory` thực chất dựa trên RabbitMQ Java Client để mở kết nối với broker. Spring bổ sung vòng đời, quản lý/caching channel, hỗ trợ các thành phần Spring và cơ chế recovery của framework. Ngược lại, native factory **không tự tạo Spring bean, `RabbitTemplate` hoặc listener container**.
+A `CachingConnectionFactory` actually relies on the RabbitMQ Java Client under the hood to open connections to the broker. Spring adds lifecycle management, channel management/caching, support for Spring components, and framework recovery mechanisms. Conversely, the native factory **does not automatically create Spring beans, `RabbitTemplate`, or listener containers**.
 
-## 2. Connection và channel: hiểu trước khi chọn factory
+## 2. Connections and Channels: Understanding Before Choosing a Factory
 
-**AMQP connection** là kết nối TCP lâu sống với broker, có xác thực, virtual host, heartbeat và bộ xử lý I/O. **AMQP channel** là một phiên giao tiếp logic chạy trên connection; publish, consume, ACK/NACK, publisher confirms và nhiều thao tác topology được thực hiện trên channel.
+An **AMQP connection** is a long-lived TCP connection to the broker with authentication, virtual host, heartbeat, and I/O processors. An **AMQP channel** is a logical communication session running over a connection; publishing, consuming, ACK/NACK, publisher confirms, and many topology operations are performed on a channel.
 
 | Connection | Channel |
 |---|---|
-| Mở qua `ConnectionFactory.newConnection()` ở Java Client hoặc do Spring quản lý. | Mở từ connection qua `createChannel()` / `createChannel(false)`. |
-| Có chi phí TCP/TLS, xác thực, socket và I/O thread. | Nhẹ hơn TCP connection nhưng vẫn chiếm tài nguyên ở cả client lẫn RabbitMQ. |
-| Một connection có thể phục vụ nhiều channel. | Delivery tag, publisher confirm sequence number, trạng thái transaction có phạm vi trên channel. |
-| Mất connection thường làm toàn bộ channel trên đó không còn sử dụng được. | Một lỗi cấp channel có thể đóng channel mà không nhất thiết đóng toàn bộ connection. |
+| Opened via `ConnectionFactory.newConnection()` in Java Client or managed by Spring. | Opened from a connection via `createChannel()` / `createChannel(false)`. |
+| Carries TCP/TLS, authentication, socket, and I/O thread overhead. | Lighter than a TCP connection, yet still consumes resources on both client and RabbitMQ. |
+| One connection can serve multiple channels. | Delivery tags, publisher confirm sequence numbers, and transaction state are scoped to a channel. |
+| Losing a connection typically renders all channels on it unusable. | A channel-level error can close the channel without necessarily closing the entire connection. |
 
 ```mermaid
 flowchart LR
-    S["Ứng dụng"] --> C["1 TCP / AMQP connection"]
+    S["Application"] --> C["1 TCP / AMQP connection"]
     C --> C1["Channel 1: publish"]
     C --> C2["Channel 2: consumer A"]
     C --> C3["Channel 3: consumer B"]
@@ -60,13 +60,13 @@ flowchart LR
     C3 --> B
 ```
 
-**Không mở một connection mới cho mỗi message.** Cách này làm tăng số socket, chi phí bắt tay, tải broker và độ trễ. Cũng **không dùng chung một instance `com.rabbitmq.client.Channel` để nhiều thread cùng publish đồng thời** nếu không có cơ chế đồng bộ phù hợp: RabbitMQ Java Client khuyến cáo tránh dùng channel chung giữa nhiều thread vì có thể interleave frame, gây lỗi giao thức hoặc publisher confirm sai lệch. `RabbitTemplate` kết hợp với Spring connection factory thường giải quyết việc mượn/trả channel cho luồng gọi thông thường.
+**Do not open a new connection for every message.** Doing so increases socket count, handshake overhead, broker load, and latency. Also **do not share a single `com.rabbitmq.client.Channel` instance for multiple threads to publish concurrently** without proper synchronization: the RabbitMQ Java Client recommends avoiding sharing channels across multiple threads because frames can interleave, causing protocol errors or skewed publisher confirms. `RabbitTemplate` combined with a Spring connection factory typically handles borrowing/returning channels for normal call flows.
 
-## 3. Spring Boot: đa số trường hợp chỉ cần cấu hình một factory
+## 3. Spring Boot: In Most Cases Only One Factory Needs Configuration
 
-Với một broker hoặc một virtual host, Spring Boot thường auto-configure `CachingConnectionFactory` khi có starter RabbitMQ AMQP 0-9-1. Ở Spring Boot 3.x, starter điển hình là `spring-boot-starter-amqp`; ở Spring Boot 4.x là `spring-boot-starter-rabbitmq`. Hãy dùng starter đúng với phiên bản Boot trong dự án.
+For a single broker or a single virtual host, Spring Boot typically auto-configures a `CachingConnectionFactory` when the RabbitMQ AMQP 0-9-1 starter is present. In Spring Boot 3.x, the typical starter is `spring-boot-starter-amqp`; in Spring Boot 4.x, it is `spring-boot-starter-rabbitmq`. Use the starter that matches the Boot version in your project.
 
-Ví dụ dependency Maven cho **Spring Boot 3.x**:
+Example Maven dependency for **Spring Boot 3.x**:
 
 ```xml
 <dependency>
@@ -75,7 +75,7 @@ Ví dụ dependency Maven cho **Spring Boot 3.x**:
 </dependency>
 ```
 
-Cấu hình cho RabbitMQ chạy cục bộ:
+Configuration for RabbitMQ running locally:
 
 ```yaml
 # src/main/resources/application.yml
@@ -93,9 +93,9 @@ spring:
         size: 25
 ```
 
-`spring.rabbitmq.requested-heartbeat` là thời gian heartbeat đề nghị cho kết nối; `connection-timeout` là giới hạn thiết lập kết nối TCP, **không phải** thời gian cho consumer xử lý một message. RabbitMQ mặc định thường chỉ cho tài khoản `guest` đăng nhập qua loopback, vì vậy cấu hình này dành cho môi trường phát triển.
+`spring.rabbitmq.requested-heartbeat` is the suggested heartbeat interval for the connection; `connection-timeout` is the limit for establishing the TCP connection, **not** the time allowed for a consumer to process a message. By default, RabbitMQ typically allows the `guest` account to log in only over loopback, so this configuration is intended for development environments.
 
-Publisher dùng `RabbitTemplate` do Spring quản lý:
+Publisher using the Spring-managed `RabbitTemplate`:
 
 ```java
 package com.example.orders;
@@ -118,7 +118,7 @@ public class OrderEventPublisher {
 }
 ```
 
-Consumer nhận từ queue:
+Consumer receiving from a queue:
 
 ```java
 package com.example.orders;
@@ -136,11 +136,11 @@ public class OrderEventConsumer {
 }
 ```
 
-Để chạy được hai đoạn code, exchange `orders.events`, queue `orders.created.q` và binding key `order.created` phải tồn tại trong virtual host đang kết nối. Có thể khai báo bằng các bean `DirectExchange`, `Queue`, `Binding` để `RabbitAdmin` khai báo trên broker. **Chỉ cấu hình connection factory không tự tạo một topology bất kỳ.**
+For both snippets to work, the `orders.events` exchange, the `orders.created.q` queue, and the `order.created` binding key must exist in the connected virtual host. You can declare them using `DirectExchange`, `Queue`, and `Binding` beans so `RabbitAdmin` declares them on the broker. **Merely configuring a connection factory does not create any topology automatically.**
 
-## 4. Tạo Spring CachingConnectionFactory thủ công
+## 4. Creating a Spring CachingConnectionFactory Manually
 
-Khi cần quản lý bean Spring factory thay vì dựa vào auto-configuration, có thể cấu hình trực tiếp:
+When you need to manage the Spring factory bean yourself instead of relying on auto-configuration, you can configure it directly:
 
 ```java
 package com.example.orders.config;
@@ -166,15 +166,15 @@ public class RabbitConnectionsConfig {
 }
 ```
 
-Kiểu trả về là một triển khai của **Spring `ConnectionFactory`**. Tên kết nối từ `setConnectionNameStrategy(...)` có thể xuất hiện trong RabbitMQ Management UI để phân biệt ứng dụng và môi trường; tên này phục vụ giám sát, không phải ID kỹ thuật duy nhất cho HTTP API.
+The return type is an implementation of **Spring `ConnectionFactory`**. The connection name from `setConnectionNameStrategy(...)` can appear in the RabbitMQ Management UI to distinguish applications and environments; this name is for monitoring, not a unique technical ID for the HTTP API.
 
-Khi ứng dụng tự cung cấp Spring factory bean, Spring Boot thường bỏ qua việc tự tạo factory mặc định. Các cấu hình `spring.rabbitmq.*` có thể không tự động áp lên bean được tạo thủ công theo cách ví dụ trên; hãy cấu hình đầy đủ credentials, vhost, TLS, timeout và caching qua properties của ứng dụng thực tế.
+When an application provides its own Spring factory bean, Spring Boot generally skips creating the default factory. Properties under `spring.rabbitmq.*` might not automatically apply to a bean created manually as in the example above; configure credentials, vhost, TLS, timeouts, and caching completely through properties in a real application.
 
-**Không dùng mật khẩu hardcode khi triển khai thật.** Sử dụng Spring configuration properties, biến môi trường hoặc secret manager. Đồng thời, không bật nhiều bean `connectionFactory` trùng tên từ nhiều lớp cấu hình mẫu; mỗi ví dụ ở bài này là một **cách cấu hình thay thế**.
+**Do not hardcode passwords in production deployments.** Use Spring configuration properties, environment variables, or a secret manager. Also, do not enable multiple `connectionFactory` beans with the same name from multiple sample configuration classes; each example in this lesson is an **alternative configuration approach**.
 
-## 5. Tùy chỉnh RabbitMQ Java Client rồi bọc bằng Spring
+## 5. Customizing the RabbitMQ Java Client and Wrapping It with Spring
 
-Một số yêu cầu cần điều chỉnh sâu native client, ví dụ connection timeout, heartbeat, TLS, socket hoặc client properties. Khi đó, **tạo `com.rabbitmq.client.ConnectionFactory` trước**, rồi truyền vào constructor của `CachingConnectionFactory`. Dùng tên đầy đủ của native class để tránh lỗi import.
+Some requirements call for fine-grained tuning of the native client, such as connection timeout, heartbeat, TLS, sockets, or client properties. In that case, **create `com.rabbitmq.client.ConnectionFactory` first**, then pass it to the `CachingConnectionFactory` constructor. Use the fully qualified name of the native class to avoid import conflicts.
 
 ```java
 package com.example.orders.config;
@@ -196,8 +196,8 @@ public class NativeRabbitBridgeConfig {
         nativeFactory.setUsername("guest");
         nativeFactory.setPassword("guest");
         nativeFactory.setVirtualHost("/");
-        nativeFactory.setRequestedHeartbeat(30);  // đơn vị: giây
-        nativeFactory.setConnectionTimeout(5_000); // đơn vị: mili giây
+        nativeFactory.setRequestedHeartbeat(30);  // unit: seconds
+        nativeFactory.setConnectionTimeout(5_000); // unit: milliseconds
         nativeFactory.setAutomaticRecoveryEnabled(false);
 
         // Spring: org.springframework.amqp.rabbit.connection.ConnectionFactory.
@@ -210,15 +210,15 @@ public class NativeRabbitBridgeConfig {
 }
 ```
 
-Đây là một **cấu hình thay thế** phần 4, không đặt hai class ví dụ cùng lúc vào một ứng dụng với cùng bean name. Từ đây, Spring có factory hợp lệ để tiêm cho `RabbitTemplate`, listener container hoặc `RabbitAdmin`. Các thành phần đó vẫn được Spring quản lý, dù kết nối vật lý được mở bằng factory của Java Client ở tầng dưới.
+This is an **alternative configuration** to section 4—do not place both sample classes into the same application with the same bean name. From here, Spring has a valid factory to inject into `RabbitTemplate`, listener containers, or `RabbitAdmin`. Those components remain managed by Spring, even though physical connections are opened by the Java Client factory underneath.
 
-Lệnh `setAutomaticRecoveryEnabled(false)` được ghi rõ để người học hiểu **Spring sở hữu recovery** của các connection này. Các phiên bản Spring AMQP hiện đại tự vô hiệu hóa native auto recovery trong `CachingConnectionFactory`, song không nên bật lại thủ công vì có thể tạo hai cơ chế phục hồi chồng chéo. Nếu bạn thực sự dùng Java Client **ngoài Spring**, cơ chế native recovery có quy tắc riêng được mô tả ở phần 8.
+Calling `setAutomaticRecoveryEnabled(false)` is written explicitly so learners understand that **Spring owns recovery** for these connections. Modern Spring AMQP versions automatically disable native auto-recovery in `CachingConnectionFactory`, yet you should not re-enable it manually because doing so can create two overlapping recovery mechanisms. If you actually use the Java Client **outside Spring**, native recovery follows its own rules as described in section 8.
 
-Một tình huống đặc biệt là nhiều vhost hoặc broker: có thể tạo hai Spring factory từ hai native factory khác nhau, nhưng cần gắn đúng `@Qualifier` cho từng `RabbitTemplate`, `RabbitAdmin` và listener container. **Chọn factory kết nối không tự chọn admin khai báo tài nguyên**; cấu hình topology cũng phải gắn đúng broker/vhost.
+A special scenario involves multiple vhosts or brokers: you can create two Spring factories from two different native factories, but you must attach the right `@Qualifier` to each `RabbitTemplate`, `RabbitAdmin`, and listener container. **Choosing a connection factory does not automatically select the admin that declares resources**; topology configuration must also be bound to the right broker/vhost.
 
-## 6. Dùng RabbitMQ Java Client thuần thì khác gì?
+## 6. How Using Plain RabbitMQ Java Client Differs
 
-Đối với ứng dụng Java thuần không dùng Spring, `com.rabbitmq.client.ConnectionFactory` là đối tượng chính. Bạn phải tự mở/đóng connection, channel và tổ chức publisher, consumer, acknowledgement, publisher confirms, recovery:
+For plain Java applications without Spring, `com.rabbitmq.client.ConnectionFactory` is the primary object. You must open/close connections and channels yourself and orchestrate publishers, consumers, acknowledgements, publisher confirms, and recovery:
 
 ```java
 import com.rabbitmq.client.Channel;
@@ -237,7 +237,7 @@ public class PlainRabbitPublisher {
         try (Connection connection = factory.newConnection();
              Channel channel = connection.createChannel()) {
 
-            // Chỉ dùng tạo topology trong môi trường thử nghiệm.
+            // Only used to create topology in a test environment.
             channel.exchangeDeclare("orders.events", "direct", true);
             channel.queueDeclare(
                     "orders.created.q", true, false, false, null);
@@ -254,54 +254,54 @@ public class PlainRabbitPublisher {
 }
 ```
 
-Trong ví dụ Java thuần, `newConnection()` trả về `com.rabbitmq.client.Connection`, `createChannel()` trả về `com.rabbitmq.client.Channel`, và `try-with-resources` đóng các tài nguyên **vật lý** sau khi chạy xong. Ví dụ chỉ mô phỏng **một chương trình ngắn**; không nên dùng cùng cấu trúc mở connection/channel mới cho **mỗi message** trong service lâu sống.
+In the plain Java example, `newConnection()` returns `com.rabbitmq.client.Connection`, `createChannel()` returns `com.rabbitmq.client.Channel`, and `try-with-resources` closes the **physical** resources after execution finishes. The example only simulates **a short-lived program**; you should not use this same pattern of opening a new connection/channel for **every message** in a long-lived service.
 
-Trong Spring, bạn thường **không cần** gọi các API đó trong nghiệp vụ: `RabbitTemplate` và listener container mượn kết nối/channel từ Spring factory. Nếu cần thao tác bằng native `Channel` trong một số tình huống đặc biệt, hãy dùng cơ chế quản lý channel được Spring hỗ trợ và hoàn trả đúng cách thay vì tự tạo connection bằng native factory ở giữa business method.
+In Spring, you normally **do not need** to call those APIs in business logic: `RabbitTemplate` and listener containers borrow connections/channels from the Spring factory. If you need to operate on a native `Channel` in special situations, use Spring's supported channel management mechanism and return it properly rather than creating connections via the native factory inside a business method.
 
-**Gửi thành công một lời gọi không đồng nghĩa broker đã xác nhận message.** Cả `basicPublish(...)` lẫn `RabbitTemplate.convertAndSend(...)` đều cần chiến lược publisher confirm/returns phù hợp nếu nghiệp vụ đòi hỏi biết trạng thái phát message. Message persistent cũng không thay thế yêu cầu queue durable, binding đúng và cơ chế xử lý sự cố.
+**A successful send call does not mean the broker has confirmed the message.** Both `basicPublish(...)` and `RabbitTemplate.convertAndSend(...)` require an appropriate publisher confirm/returns strategy if the business logic needs to know message delivery status. Persistent messages also do not replace the need for durable queues, proper bindings, and failure handling.
 
-## 7. Cache connection/channel của Spring: hiểu chính xác tham số
+## 7. Spring Connection/Channel Caching: Understanding Parameters Accurately
 
-`CachingConnectionFactory` có hai chế độ chính:
+`CachingConnectionFactory` has two main modes:
 
-| Chế độ | Hoạt động | Gợi ý |
+| Mode | Behavior | Recommendation |
 |---|---|---|
-| `CacheMode.CHANNEL` (mặc định) | Thường có **một connection dùng chung**; mượn và trả channel vào cache. Channel transactional/non-transactional có cache riêng. | Phù hợp phần lớn `RabbitTemplate` và listener container. |
-| `CacheMode.CONNECTION` | Mỗi lần `createConnection()` có thể dùng một connection khác hoặc lấy connection nhàn rỗi từ cache; channel cũng có cache. | Dành cho các nhu cầu kết nối đặc biệt. Không phù hợp với `RabbitAdmin` tự khai báo topology theo cơ chế mặc định. |
+| `CacheMode.CHANNEL` (default) | Usually maintains **one shared connection**; borrows and returns channels to the cache. Transactional and non-transactional channels have separate caches. | Suitable for most `RabbitTemplate` and listener container usages. |
+| `CacheMode.CONNECTION` | Each `createConnection()` call may use a different connection or take an idle connection from the cache; channels are also cached. | Intended for special connection needs. Not suitable for `RabbitAdmin` auto-declaring topology via the default mechanism. |
 
-### 7.1. `channelCacheSize` là số channel nhàn rỗi giữ lại
+### 7.1. `channelCacheSize` Is the Number of Idle Channels Retained
 
-Mặc định, `setChannelCacheSize(25)` chỉ đặt số channel **idle có thể giữ trong cache**, **không mặc nhiên giới hạn số channel đang mở đồng thời**. Khi tải tăng, Spring có thể mở thêm channel ngoài cache, rồi đóng những channel vượt quá chỗ trống khi trả về.
+By default, `setChannelCacheSize(25)` only sets the number of **idle channels that can be retained in the cache**; it **does not inherently cap the number of concurrently open channels**. When load increases, Spring can open additional channels beyond the cache, then close excess channels that exceed the available cache slots when returned.
 
-Nếu cần giới hạn số channel mượn đồng thời, dùng `setChannelCheckoutTimeout(...)` **lớn hơn 0**. Khi đã dùng hết số channel cho phép và không có channel rảnh, request có thể phải đợi đến hạn. Hết hạn có thể phát sinh `AmqpTimeoutException`. Giá trị timeout quá nhỏ có thể gây lỗi dưới tải đột biến; nên đo concurrency và thời gian xử lý thực tế.
+If you need to cap the number of concurrently borrowed channels, set `setChannelCheckoutTimeout(...)` **greater than 0**. Once all allowed channels are in use and none are idle, requests may wait up to the timeout. Exceeding the timeout can throw `AmqpTimeoutException`. Setting the timeout too small can cause errors under traffic spikes; measure concurrency and actual processing time.
 
 ```java
 CachingConnectionFactory factory =
         new CachingConnectionFactory("localhost");
-factory.setChannelCacheSize(25);           // kích thước cache
-factory.setChannelCheckoutTimeout(2_000);  // mili giây
+factory.setChannelCacheSize(25);           // cache size
+factory.setChannelCheckoutTimeout(2_000);  // milliseconds
 ```
 
-Trong `CacheMode.CONNECTION`, `setConnectionCacheSize(...)` chỉ điều chỉnh số **connection nhàn rỗi** giữ lại và không tự tạo trần tổng số connection. Nếu cần giới hạn số connection hoạt động trong mode này, xem `setConnectionLimit(...)`. Không nên bật mode này chỉ để “tăng tốc” khi chưa có bằng chứng hiệu năng.
+In `CacheMode.CONNECTION`, `setConnectionCacheSize(...)` only adjusts the number of **idle connections** retained and does not automatically cap total connections. If you need to limit active connections in this mode, see `setConnectionLimit(...)`. Do not enable this mode just to "speed things up" without performance evidence.
 
-### 7.2. Ai chịu trách nhiệm đóng channel?
+### 7.2. Who Is Responsible for Closing Channels?
 
-Khi dùng `RabbitTemplate` và listener container, Spring quản lý việc sử dụng và hoàn trả channel; không cần tự gọi `close()` trong từng business method. Khi tự mượn channel từ `CachingConnectionFactory`, bạn vẫn phải đóng/hoàn trả theo hợp đồng Spring để nó được đưa về cache nếu còn chỗ. `Channel.close()` trên wrapper do Spring cấp có thể là **đóng logic**; nó khác việc đóng ngay channel vật lý của Java Client.
+When using `RabbitTemplate` and listener containers, Spring manages borrowing and returning channels; you do not need to call `close()` in each business method. When borrowing a channel manually from `CachingConnectionFactory`, you still must close/return it according to Spring's contract so it is returned to the cache if space permits. `Channel.close()` on a Spring-provided wrapper can be a **logical close**; it differs from immediately closing the physical Java Client channel.
 
-Một số dấu hiệu cần quan sát khi tuning:
+Several signs to monitor when tuning:
 
-- Số connection và channel đang mở trong RabbitMQ Management UI.
-- Channel idle và high-water mark trong `CachingConnectionFactory.getCacheProperties()` hoặc qua cơ chế metrics/JMX phù hợp.
-- Lỗi `AmqpResourceNotAvailableException` khi broker đã đạt giới hạn channel, hoặc `AmqpTimeoutException` khi chờ channel quá hạn.
-- Connection blocked/unblocked khi broker thiếu bộ nhớ hoặc disk space; việc blocked có thể ảnh hưởng publisher và consumer dùng chung connection.
+- Number of open connections and channels in the RabbitMQ Management UI.
+- Idle channels and high-water mark in `CachingConnectionFactory.getCacheProperties()` or via appropriate metrics/JMX mechanisms.
+- `AmqpResourceNotAvailableException` when the broker has reached its channel limit, or `AmqpTimeoutException` when waiting for a channel times out.
+- Connection blocked/unblocked events when the broker runs low on memory or disk space; blocking can affect publishers and consumers sharing the connection.
 
-Với publisher và consumer trong cùng ứng dụng, có những trường hợp cần **kết nối publisher riêng** để giảm ảnh hưởng của broker resource alarm lên consumer. Đây là lựa chọn kiến trúc sau khi đo vận hành; cần cân nhắc thêm transaction và cách dùng publisher confirms.
+With publishers and consumers in the same application, there are cases where a **separate publisher connection** is needed to reduce the impact of broker resource alarms on consumers. This is an architectural choice made after operational measurement; also consider transactions and how publisher confirms are used.
 
-## 8. Recovery: không bật hai tầng tự phục hồi cùng lúc
+## 8. Recovery: Do Not Enable Two Self-Recovery Layers Simultaneously
 
-RabbitMQ Java Client có khả năng tự phục hồi connection, channel, consumer và topology khi dùng **trực tiếp**. Nhưng cơ chế này không phải phương án xử lý cho mọi lỗi: kết nối ban đầu thất bại cần ứng dụng xử lý, cấu hình sai credentials không tự sửa, và channel đóng do lỗi giao thức/ngữ nghĩa cũng không tự phục hồi chỉ bằng reconnect.
+The RabbitMQ Java Client has built-in automatic recovery for connections, channels, consumers, and topology when used **directly**. However, this mechanism is not a silver bullet for all errors: initial connection failures must be handled by the application, misconfigured credentials cannot fix themselves, and channels closed due to protocol/semantic errors also cannot recover simply by reconnecting.
 
-Spring AMQP có cơ chế phục hồi riêng đối với connection/channel do framework quản lý. `RabbitAdmin` có thể **khai báo lại các bean** `Queue`, `Exchange` và `Binding` khi một connection mới được thiết lập sau sự cố. Vì vậy, trong `CachingConnectionFactory` không nên kích hoạt lại native `automaticRecoveryEnabled=true`: Spring và client có thể cạnh tranh điều khiển cùng connection và sinh lỗi trong khoảng chuyển trạng thái.
+Spring AMQP has its own recovery mechanism for connections/channels managed by the framework. `RabbitAdmin` can **re-declare** `Queue`, `Exchange`, and `Binding` beans when a new connection is established after an outage. Therefore, in `CachingConnectionFactory`, you should not re-enable native `automaticRecoveryEnabled=true`: Spring and the client can compete for control of the same connection and produce errors during state transitions.
 
 ```mermaid
 sequenceDiagram
@@ -309,82 +309,82 @@ sequenceDiagram
     participant SPR as CachingConnectionFactory
     participant JAVA as RabbitMQ Java Client
     participant MQ as RabbitMQ broker
-    APP->>SPR: Mượn connection / channel
-    SPR->>JAVA: Yêu cầu native connection
-    JAVA->>MQ: Mở TCP + AMQP
-    MQ--xJAVA: Broker restart / mất mạng
-    JAVA-->>SPR: Lỗi I/O / connection đóng
-    SPR->>JAVA: Tạo lại native connection khi cần
-    JAVA->>MQ: Kết nối lại
-    Note over SPR,MQ: RabbitAdmin có thể khai báo lại bean topology
+    APP->>SPR: Borrow connection / channel
+    SPR->>JAVA: Request native connection
+    JAVA->>MQ: Open TCP + AMQP
+    MQ--xJAVA: Broker restart / network loss
+    JAVA-->>SPR: I/O error / connection closed
+    SPR->>JAVA: Recreate native connection when needed
+    JAVA->>MQ: Reconnect
+    Note over SPR,MQ: RabbitAdmin can re-declare topology beans
 ```
 
-Đường phục hồi kết nối **không đảm bảo exactly-once processing**:
+The connection recovery path **does not guarantee exactly-once processing**:
 
-1. Publisher đã gửi nhưng mất kết nối trước khi nhận publisher confirm: không biết broker đã nhận hay chưa; gửi lại có thể tạo message trùng.
-2. Consumer đã commit DB nhưng mất kết nối trước khi `basicAck`: broker có thể giao lại message khi consumer hồi phục.
-3. Queue/exchange/binding được tái khai báo không có nghĩa các message từng publish đều được lưu bền vững; còn phụ thuộc loại queue, durability, persistence và trạng thái broker.
+1. Publisher sent a message but lost the connection before receiving the publisher confirm: it is unknown whether the broker received it; resending may create duplicate messages.
+2. Consumer committed to the DB but lost the connection before `basicAck`: the broker may redeliver the message when the consumer recovers.
+3. Re-declaring a queue/exchange/binding does not mean previously published messages were durably persisted; that also depends on queue type, durability, persistence, and broker state.
 
-Để hệ thống đáng tin cậy cần kết hợp publisher confirms, returns khi unroutable, consumer ACK/NACK, retry có giới hạn, DLX/DLQ, transaction và **idempotency** (ví dụ lưu `eventId` với unique constraint). Khi cập nhật DB và phát message cần nhất quán, cân nhắc transactional outbox.
+For a reliable system, combine publisher confirms, returns for unroutable messages, consumer ACK/NACK, bounded retries, DLX/DLQ, transactions, and **idempotency** (for example, storing `eventId` with a unique constraint). When DB updates and message publishing must be consistent, consider the transactional outbox pattern.
 
-Nếu sử dụng Java Client thuần **không qua Spring**, có thể dùng cơ chế automatic recovery của client theo hướng dẫn RabbitMQ. Nhưng cũng cần xử lý publisher confirm, trạng thái message chưa xác định và tránh tự triển khai topology recovery trùng lặp với native recovery.
+If using the plain Java Client **without Spring**, you can use the client's automatic recovery mechanism following RabbitMQ's guide. However, you must also handle publisher confirms, indeterminate message states, and avoid implementing duplicate topology recovery alongside native recovery.
 
-## 9. Lỗi thường gặp và cách chẩn đoán
+## 9. Common Errors and How to Diagnose Them
 
-| Dấu hiệu | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| `RabbitTemplate` không nhận `ConnectionFactory` ở constructor | Đang import `com.rabbitmq.client.ConnectionFactory` thay vì Spring interface. | Dùng `org.springframework.amqp.rabbit.connection.ConnectionFactory` hoặc `CachingConnectionFactory`. |
-| IDE báo `ConnectionFactory` ambiguous | Import hai class/interface cùng tên. | Giữ một import và dùng tên đầy đủ cho lớp còn lại. |
-| Mỗi lần gửi message lại mở TCP connection | Tạo native `ConnectionFactory` và gọi `newConnection()` trong từng request. | Tái sử dụng Spring factory và `RabbitTemplate`; không tự kết nối trong business method. |
-| Lỗi channel bất thường khi nhiều thread publish | Dùng chung native `Channel` không an toàn giữa các thread. | Dùng `RabbitTemplate`/channel cache hoặc channel per thread với lifecycle thích hợp. |
-| Lỗi hết channel hoặc `AmqpTimeoutException` | Quá giới hạn broker, checkout timeout, tải cao hoặc rò rỉ channel. | Quan sát cache stats, số channel mở, thời gian xử lý; trả channel đúng cách, điều chỉnh có cơ sở. |
-| `@RabbitListener` không tìm thấy queue | Sai virtual host, sai tên queue hoặc chưa khai báo topology trên broker. | Kiểm tra vhost, `RabbitAdmin`, exchange/queue/binding và quyền tài khoản. |
-| Khai báo queue dẫn đến `PRECONDITION_FAILED` | Queue cùng tên đã tồn tại với thuộc tính khác (durable, arguments, queue type...). | So sánh topology trên broker; thực hiện migration có kế hoạch, không xóa queue dữ liệu thật tùy tiện. |
-| Kết nối không ổn định sau broker restart | Bật đồng thời native client recovery và Spring recovery, hoặc cấu hình backoff/timeout chưa phù hợp. | Để Spring quản lý recovery trên `CachingConnectionFactory`; xem log kết nối và listener container. |
-| RabbitMQ trả `ACCESS_REFUSED` | Sai tài khoản, mật khẩu, vhost hoặc quyền configure/write/read. | Kiểm tra credentials, quyền và security policy của broker. |
-| Publisher bị blocked, consumer dường như không tiến triển | Broker phát resource alarm, các bên dùng chung connection có thể bị ảnh hưởng. | Theo dõi blocked connections, bộ nhớ/disk và cân nhắc tách kết nối publisher/consumer phù hợp. |
+| `RabbitTemplate` does not accept `ConnectionFactory` in its constructor | Importing `com.rabbitmq.client.ConnectionFactory` instead of the Spring interface. | Use `org.springframework.amqp.rabbit.connection.ConnectionFactory` or `CachingConnectionFactory`. |
+| IDE reports `ConnectionFactory` is ambiguous | Importing both classes/interfaces with the same name. | Keep one import and use the fully qualified name for the other. |
+| Every message send opens a new TCP connection | Creating a native `ConnectionFactory` and calling `newConnection()` on every request. | Reuse the Spring factory and `RabbitTemplate`; do not open connections manually in business methods. |
+| Unusual channel errors when multiple threads publish | Sharing a native `Channel` unsafely across threads. | Use `RabbitTemplate`/channel cache or a channel per thread with proper lifecycle management. |
+| Out-of-channels error or `AmqpTimeoutException` | Exceeded broker limits, checkout timeout, high load, or channel leak. | Monitor cache stats, open channel count, and processing time; return channels properly and tune based on evidence. |
+| `@RabbitListener` cannot find the queue | Wrong virtual host, wrong queue name, or topology not declared on the broker. | Check vhost, `RabbitAdmin`, exchanges/queues/bindings, and account permissions. |
+| Queue declaration results in `PRECONDITION_FAILED` | A queue with the same name already exists with different attributes (durable, arguments, queue type, etc.). | Compare topology on the broker; perform a planned migration—do not arbitrarily delete queues with real data. |
+| Unstable connections after broker restart | Both native client recovery and Spring recovery enabled simultaneously, or inappropriate backoff/timeout settings. | Let Spring manage recovery on `CachingConnectionFactory`; inspect connection and listener container logs. |
+| RabbitMQ returns `ACCESS_REFUSED` | Incorrect username, password, vhost, or configure/write/read permissions. | Check credentials, permissions, and broker security policies. |
+| Publisher is blocked, consumer appears stuck | Broker raised a resource alarm; parties sharing the connection may be affected. | Monitor blocked connections, memory/disk, and consider separating publisher/consumer connections appropriately. |
 
-### Quan sát thực tế trong RabbitMQ Management UI
+### Observing Reality in the RabbitMQ Management UI
 
-Khi chạy ứng dụng với `CachingConnectionFactory` mặc định, hãy mở RabbitMQ Management UI (ví dụ `http://localhost:15672` khi Management plugin và cổng đã được bật), sau đó xem **Connections** và **Channels**. Tên connection do `setConnectionNameStrategy` tạo giúp đối chiếu với application instance. Số channel có thể tăng khi workload tăng nhưng thường không cần một connection vật lý riêng cho mỗi publish.
+When running the application with the default `CachingConnectionFactory`, open the RabbitMQ Management UI (e.g., `http://localhost:15672` when the Management plugin and port are enabled), then inspect **Connections** and **Channels**. Connection names generated by `setConnectionNameStrategy` help match connections to application instances. Channel counts can grow as workload increases, but typically you do not need a separate physical connection for every publish.
 
-Có thể kiểm tra trên máy có quyền thực thi `rabbitmqctl`:
+You can check on a machine with permission to execute `rabbitmqctl`:
 
 ```bash
 rabbitmqctl list_connections name user vhost channels state
 rabbitmqctl list_channels connection number consumer_count messages_unacknowledged
 ```
 
-Tên các trường hỗ trợ có thể thay đổi theo phiên bản RabbitMQ; khi lệnh báo trường không tồn tại, dùng `rabbitmqctl help list_connections` hoặc `rabbitmqctl help list_channels` để xem thông tin tương ứng. Chỉ số channel/connection cần đọc cùng với tốc độ publish, consume, confirm, ACK/NACK và các chỉ số resource alarm, không nên suy diễn độ tin cậy chỉ từ một số lượng connection thấp.
+Supported field names can vary by RabbitMQ version; if a command reports a non-existent field, run `rabbitmqctl help list_connections` or `rabbitmqctl help list_channels` to view the corresponding fields. Channel/connection metrics should be read alongside publish, consume, confirm, ACK/NACK rates, and resource alarm indicators—do not infer reliability solely from a low connection count.
 
-## 10. Bài thực hành
+## 10. Hands-on Exercises
 
-**Bài 1 — phân biệt import.** Tạo biến kiểu `com.rabbitmq.client.ConnectionFactory` rồi thử truyền trực tiếp vào `new RabbitTemplate(...)`. Giải thích lỗi không tương thích kiểu. Sau đó bọc bằng `new CachingConnectionFactory(nativeFactory)` và quan sát vì sao có thể truyền vào `RabbitTemplate`.
+**Exercise 1 — Distinguish imports.** Create a variable of type `com.rabbitmq.client.ConnectionFactory` and try passing it directly into `new RabbitTemplate(...)`. Explain the type incompatibility error. Then wrap it with `new CachingConnectionFactory(nativeFactory)` and observe why it can be passed into `RabbitTemplate`.
 
-**Bài 2 — Java Client so với Spring.** Dùng chương trình Java thuần ở phần 6 gửi một message `order.created`. Dùng `RabbitTemplate` gửi message tương tự đến cùng exchange. Xác nhận chúng đến queue đích khi binding tồn tại, sau đó so sánh ai sở hữu vòng đời connection/channel trong hai cách.
+**Exercise 2 — Java Client vs. Spring.** Use the plain Java program in section 6 to send an `order.created` message. Use `RabbitTemplate` to send a similar message to the same exchange. Verify both reach the target queue when the binding exists, then compare who owns connection/channel lifecycle in the two approaches.
 
-**Bài 3 — kiểm tra connection reuse.** Chạy ứng dụng Spring gửi 100 message trong môi trường test và quan sát tab **Connections** và **Channels**. Dự đoán vì sao số connection không tăng tương ứng 100 lần. Thử tăng số publisher concurrent; giải thích vì sao số channel có thể tăng trong khi connection vẫn được dùng chung.
+**Exercise 3 — Inspect connection reuse.** Run the Spring application to send 100 messages in a test environment and observe the **Connections** and **Channels** tabs. Predict why the number of connections does not grow 100-fold. Try increasing concurrent publishers; explain why channel count may increase while the connection remains shared.
 
-**Bài 4 — cache và giới hạn.** Cấu hình `channelCacheSize=2`, rồi thử nhiều thao tác publish đồng thời; quan sát số channel. Đặt `channelCheckoutTimeout > 0`, thử lại và giải thích điều kiện xuất hiện timeout. Không đặt tải lớn trên broker dùng chung/production.
+**Exercise 4 — Cache and limits.** Configure `channelCacheSize=2`, then test multiple concurrent publish operations; observe the channel count. Set `channelCheckoutTimeout > 0`, retry, and explain the condition under which a timeout occurs. Do not generate heavy load on a shared/production broker.
 
-**Bài 5 — khôi phục khi mất kết nối.** Chạy listener trên một queue durable và restart RabbitMQ trong môi trường test. Quan sát Spring tái kết nối và `RabbitAdmin` khai báo lại các bean topology cần thiết. Mô phỏng ngắt kết nối trước publisher confirm hoặc consumer ACK; xác minh vì sao cần idempotency thay vì giả định message chỉ xử lý một lần.
+**Exercise 5 — Recovery on connection loss.** Run a listener on a durable queue and restart RabbitMQ in a test environment. Observe Spring reconnecting and `RabbitAdmin` re-declaring the required topology beans. Simulate disconnecting before a publisher confirm or consumer ACK; verify why idempotency is needed instead of assuming a message is processed only once.
 
-**Bài 6 — thay đổi virtual host.** Chỉ đổi `virtual-host` của Spring factory sang một vhost khác. Kiểm tra exchange, queue và binding đang tồn tại trong vhost đó; giải thích tại sao connection tới vhost mới **không tự chuyển dữ liệu** từ vhost cũ.
+**Exercise 6 — Changing the virtual host.** Change only the `virtual-host` of the Spring factory to another vhost. Check which exchanges, queues, and bindings exist in that vhost; explain why connecting to the new vhost **does not automatically migrate data** from the old vhost.
 
-## 11. Tự kiểm tra
+## 11. Self-Check
 
-1. **Hai `ConnectionFactory` có chung kiểu không?** Không. Một bên là class native RabbitMQ, một bên là interface Spring; `CachingConnectionFactory` bọc native client.
-2. **`RabbitTemplate` nhận factory nào?** Spring `ConnectionFactory`, thường là `CachingConnectionFactory`.
-3. **Spring `createConnection()` trả về gì?** `org.springframework.amqp.rabbit.connection.Connection`, là wrapper quản lý connection native.
-4. **Một TCP connection có thể có nhiều channel không?** Có. Channel là luồng giao tiếp logic chạy trên connection.
-5. **`channelCacheSize=25` có luôn giới hạn tổng channel đang sử dụng là 25 không?** Không. Theo mặc định nó quản lý số channel nhàn rỗi giữ lại; giới hạn mượn channel có liên quan đến `channelCheckoutTimeout > 0`.
-6. **Có nên bật native recovery cho factory mà Spring đang quản lý không?** Không nên. Spring có cơ chế phục hồi riêng và `RabbitAdmin` có thể khai báo lại tài nguyên.
-7. **Tạo `ConnectionFactory` có đồng nghĩa exchange, queue và binding đã tồn tại không?** Không. Phải khai báo topology qua `RabbitAdmin`/API phù hợp.
-8. **Kết nối khôi phục có bảo đảm mọi message được xử lý đúng một lần không?** Không. Cần publisher confirms, consumer acknowledgement, retry có giới hạn và idempotent consumer.
+1. **Do the two `ConnectionFactory` types share the same type?** No. One is a native RabbitMQ class, the other is a Spring interface; `CachingConnectionFactory` wraps the native client.
+2. **Which factory does `RabbitTemplate` accept?** Spring `ConnectionFactory`, usually `CachingConnectionFactory`.
+3. **What does Spring's `createConnection()` return?** `org.springframework.amqp.rabbit.connection.Connection`, a wrapper managing the native connection.
+4. **Can one TCP connection have multiple channels?** Yes. A channel is a logical communication stream running over a connection.
+5. **Does `channelCacheSize=25` always cap total channels in use at 25?** No. By default it manages the number of idle channels retained; capping borrowed channels relates to `channelCheckoutTimeout > 0`.
+6. **Should native recovery be enabled on a factory managed by Spring?** No. Spring has its own recovery mechanism and `RabbitAdmin` can re-declare resources.
+7. **Does creating a `ConnectionFactory` mean exchanges, queues, and bindings already exist?** No. Topology must be declared via `RabbitAdmin`/appropriate APIs.
+8. **Does connection recovery guarantee every message is processed exactly once?** No. Publisher confirms, consumer acknowledgements, bounded retries, and idempotent consumers are required.
 
-**Ghi nhớ:** `com.rabbitmq.client.ConnectionFactory` là **factory tầng giao thức** tạo connection AMQP thực tế; `org.springframework.amqp.rabbit.connection.ConnectionFactory` là **hợp đồng kết nối của Spring**; `CachingConnectionFactory` là triển khai phổ biến giúp quản lý kết nối và tái sử dụng channel. Khi viết ứng dụng Spring AMQP, hãy để `RabbitTemplate`, `@RabbitListener` và `RabbitAdmin` dùng **Spring factory**, đồng thời dùng native factory ở tầng dưới chỉ khi thật sự cần tùy chỉnh chi tiết client.
+**Remember:** `com.rabbitmq.client.ConnectionFactory` is the **protocol-layer factory** that creates actual AMQP connections; `org.springframework.amqp.rabbit.connection.ConnectionFactory` is **Spring's connection contract**; `CachingConnectionFactory` is the common implementation that manages connections and reuses channels. When writing Spring AMQP applications, let `RabbitTemplate`, `@RabbitListener`, and `RabbitAdmin` use the **Spring factory**, and configure the native factory underneath only when you genuinely need fine-grained client customization.
 
-### Tài liệu tham khảo
+### References
 
 - Spring AMQP — [Connection and Resource Management](https://docs.spring.io/spring-amqp/reference/amqp/connections.html).
 - Spring AMQP — [RabbitTemplate](https://docs.spring.io/spring-amqp/reference/amqp/template.html).

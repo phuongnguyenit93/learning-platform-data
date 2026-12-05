@@ -1,30 +1,30 @@
-# Đưa strategy vào production khi runtime cần dùng
+# Moving the Strategy to Production When Runtime Needs It
 
-Một `ApplicationModuleDetectionStrategy` tùy chỉnh chỉ có tác dụng trong môi trường mà Spring Modulith tải được implementation đó. Nếu strategy chỉ nằm trong test source set, bài kiểm tra kiến trúc có thể chạy đúng nhưng ứng dụng triển khai vẫn phát hiện mô-đun theo cấu hình mặc định. Khi runtime cần dùng cùng mô hình mô-đun để xử lý sự kiện, quan sát hoặc cung cấp thông tin kiến trúc, strategy phải có mặt trên runtime classpath của artifact được triển khai.
+A custom `ApplicationModuleDetectionStrategy` only takes effect in environments where Spring Modulith can load that implementation. If the strategy resides solely in the test source set, architecture tests may pass while the deployed application still detects modules using the default configuration. When runtime needs the same module model for event handling, observability, or exposing architectural information, the strategy must be present on the runtime classpath of the deployed artifact.
 
-Bài học này tập trung vào việc đóng gói và đăng ký strategy để môi trường production sử dụng cùng quy tắc phát hiện mô-đun với môi trường phát triển. Ví dụ dùng ứng dụng `com.acme.shop`, có các mô-đun `orders`, `catalog` và `customers`.
+This lesson focuses on packaging and registering a strategy so production uses the same module detection rules as development. The example uses the `com.acme.shop` application with the `orders`, `catalog`, and `customers` modules.
 
-## 1. Phân biệt strategy trong test và strategy trong production
+## 1. Distinguishing test strategies from production strategies
 
-`ApplicationModuleDetectionStrategy` quyết định những package nào bên dưới package gốc của ứng dụng được xem là module base package. Spring Modulith dùng kết quả đó để xây dựng mô hình các mô-đun và kiểm tra quan hệ giữa chúng.
+`ApplicationModuleDetectionStrategy` decides which packages beneath the application's root package are treated as module base packages. Spring Modulith uses that result to build the module model and verify relationships between them.
 
-Trong một số dự án, quy ước mặc định như mỗi package con trực tiếp là một mô-đun không phù hợp với cấu trúc thực tế. Ví dụ, ứng dụng có thể gom các package nghiệp vụ dưới `com.acme.shop.contexts`, hoặc chỉ một tập package được chọn mới là mô-đun. Khi đó, strategy tùy chỉnh mô tả quy ước phát hiện riêng của ứng dụng.
+In some projects, the default convention—every direct subpackage is a module—does not fit the actual layout. For instance, an application might group business packages under `com.acme.shop.contexts`, or treat only a selected subset of packages as modules. In such cases, a custom strategy describes the application's specific detection convention.
 
-Vị trí đăng ký quyết định phạm vi sử dụng:
+Where you register it determines where it can be used:
 
-| Vị trí implementation và cấu hình | Môi trường có thể tải strategy |
+| Implementation and configuration location | Environments that can load the strategy |
 |---|---|
-| `src/test/java` và `src/test/resources` | Chỉ test runtime |
-| `src/main/java` và `src/main/resources` | Runtime ứng dụng và test runtime thông thường |
-| Một thư viện nằm trên runtime classpath, có đóng gói cấu hình factory | Các ứng dụng sử dụng thư viện đó có thể tải strategy |
+| `src/test/java` and `src/test/resources` | Test runtime only |
+| `src/main/java` and `src/main/resources` | Application runtime and standard test runtime |
+| A library on the runtime classpath packaging factory configuration | Applications depending on that library can load the strategy |
 
-Nếu production cần strategy, implementation và tệp đăng ký phải được đóng gói trong artifact hoặc dependency thực sự có trên runtime classpath. Đặt cấu hình trong `src/test/resources` chỉ giúp kiểm tra ở test; cấu hình đó không đi vào JAR ứng dụng thông thường.
+If production needs the strategy, both the implementation and registration file must be packaged inside an artifact or dependency actually present on the runtime classpath. Placing configuration in `src/test/resources` only enables test execution; that configuration does not go into a normal application JAR.
 
-## 2. Viết strategy theo quy ước package của ứng dụng
+## 2. Writing a strategy for the application's package convention
 
-Giả sử package gốc là `com.acme.shop` và chỉ ba package con `orders`, `catalog`, `customers` là mô-đun. Các package như `shared`, `configuration` hoặc package kỹ thuật khác không được xem là mô-đun độc lập.
+Suppose the root package is `com.acme.shop` and only the three subpackages `orders`, `catalog`, and `customers` are modules. Packages such as `shared`, `configuration`, or other technical packages are not considered independent modules.
 
-Tạo implementation trong source set chính:
+Create the implementation in the main source set:
 
 ```java
 package com.acme.shop.architecture;
@@ -56,36 +56,36 @@ public class BusinessPackageDetectionStrategy implements ApplicationModuleDetect
 }
 ```
 
-Strategy nhận package gốc do Spring Modulith cung cấp, sau đó chọn đúng các package có tên khớp với danh sách mô-đun. Việc so sánh tên đầy đủ với `modulePrefix` giúp tránh vô tình chọn một package lồng sâu như `com.acme.shop.orders.internal` làm mô-đun độc lập.
+The strategy receives the root package provided by Spring Modulith, then selects the exact packages whose names match the module list. Comparing fully qualified names with `modulePrefix` prevents accidentally picking a nested package like `com.acme.shop.orders.internal` as a standalone module.
 
-Ví dụ này cố ý dùng một allow-list nhỏ để quy tắc dễ kiểm soát. Nếu tổ chức dùng quy ước tên package hoặc cấu trúc nhiều bounded context, có thể thay phần lọc bằng quy tắc tương ứng. Dù chọn cách nào, strategy nên có kết quả xác định từ cấu trúc package và không phụ thuộc vào trạng thái runtime như dữ liệu cơ sở dữ liệu, biến môi trường hoặc dịch vụ mạng.
+This example intentionally uses a small allowlist to keep the rule easy to control. If your organization uses a package naming convention or multiple bounded contexts, replace the filtering step with the matching rule. Regardless of the approach, the strategy should produce deterministic output from package structure without depending on runtime state such as database records, environment variables, or network services.
 
-`ApplicationModuleDetectionStrategy` là cơ chế phát hiện mô-đun của Spring Modulith. Strategy không thay thế `@ApplicationModule`, `@NamedInterface` hay các quy tắc phụ thuộc. Nó xác định các package gốc được nhận diện là mô-đun; các khai báo boundary và API vẫn có vai trò riêng trong mô hình đó.
+`ApplicationModuleDetectionStrategy` is Spring Modulith's module detection mechanism. The strategy does not replace `@ApplicationModule`, `@NamedInterface`, or dependency rules. It determines the root packages recognized as modules; boundary and API declarations retain their own roles within that model.
 
-## 3. Đăng ký bằng `META-INF/spring.factories`
+## 3. Registering via `META-INF/spring.factories`
 
-Spring Modulith tải strategy tùy chỉnh thông qua cơ chế Spring factories. Tạo tệp sau trong source set chính:
+Spring Modulith loads custom strategies through the Spring factories mechanism. Create the following file in the main source set:
 
 ```text
 src/main/resources/META-INF/spring.factories
 ```
 
-Thêm mapping giữa interface và implementation:
+Add the mapping between the interface and implementation:
 
 ```properties
 org.springframework.modulith.core.ApplicationModuleDetectionStrategy=\
 com.acme.shop.architecture.BusinessPackageDetectionStrategy
 ```
 
-Tên bên trái là tên đầy đủ của interface `ApplicationModuleDetectionStrategy`; tên bên phải là implementation của ứng dụng. Khi tệp này nằm trong runtime classpath, Spring Modulith có thể tải strategy đã đăng ký khi xây dựng `ApplicationModules`.
+The left-hand side is the fully qualified name of the `ApplicationModuleDetectionStrategy` interface; the right-hand side is the application's implementation. When this file is on the runtime classpath, Spring Modulith can load the registered strategy when constructing `ApplicationModules`.
 
-Implementation cần có thể được khởi tạo bởi cơ chế Spring factories. Vì vậy, giữ lớp ở trạng thái `public`, không phải lớp trừu tượng và cung cấp constructor không tham số có thể truy cập. Strategy không được giả định rằng nó là Spring bean: không dựa vào `@Autowired`, constructor injection hoặc `ApplicationContext` để lấy dependency.
+The implementation must be instantiable by the Spring factories mechanism. Therefore, keep the class `public`, non-abstract, and provide an accessible no-argument constructor. Do not assume the strategy is a Spring bean: do not rely on `@Autowired`, constructor injection, or `ApplicationContext` to obtain dependencies.
 
-Không đăng ký cùng một implementation ở nhiều vị trí với các quy tắc khác nhau. Một ứng dụng nên có một chiến lược phát hiện mô-đun rõ ràng để kết quả không phụ thuộc vào thứ tự classpath hoặc cấu hình của từng môi trường.
+Do not register the same implementation in multiple places with conflicting rules. An application should have a single clear module detection strategy so results do not depend on classpath ordering or per-environment configuration.
 
-## 4. Bảo đảm cấu hình đi vào artifact production
+## 4. Ensuring configuration enters the production artifact
 
-Kiểm tra cấu trúc source trước khi build:
+Inspect the source layout before building:
 
 ```text
 src
@@ -102,21 +102,21 @@ src
             └── ModuleDetectionTests.java
 ```
 
-Với Spring Boot executable JAR, tài nguyên của ứng dụng thường được đặt dưới `BOOT-INF/classes/`. Với JAR Java thông thường, tài nguyên nằm trực tiếp dưới `META-INF/`. Sau khi build, kiểm tra artifact để xác nhận `spring.factories` đã được đóng gói và nội dung mapping trỏ tới đúng implementation.
+In a Spring Boot executable JAR, application resources are typically placed under `BOOT-INF/classes/`. In a standard Java JAR, resources sit directly under `META-INF/`. After building, inspect the artifact to confirm `spring.factories` was packaged and its mapping points to the right implementation.
 
-Ví dụ kiểm tra một JAR:
+Example inspecting a JAR:
 
 ```bash
 jar tf build/libs/shop-application.jar
 ```
 
-Trong danh sách kết quả, tìm `META-INF/spring.factories` hoặc `BOOT-INF/classes/META-INF/spring.factories`, tùy loại JAR. Sau đó có thể mở tệp JAR để xác minh nội dung mapping. Nếu strategy được cung cấp từ một thư viện riêng, kiểm tra JAR của thư viện đó và bảo đảm thư viện được khai báo trong runtime dependency của ứng dụng.
+In the output list, look for `META-INF/spring.factories` or `BOOT-INF/classes/META-INF/spring.factories`, depending on the JAR type. You can then inspect the file inside the JAR to verify the mapping contents. If the strategy comes from a separate library, inspect that library's JAR and verify the library is declared as a runtime dependency of the application.
 
-Không dựa vào việc test chạy thành công để kết luận artifact production có cấu hình. Test runtime thường nhìn thấy cả tài nguyên của `src/test/resources`; đây chính là lý do một cấu hình đặt nhầm ở test có thể che giấu lỗi đóng gói.
+Do not rely on passing tests to conclude that the production artifact contains the configuration. Test runtime usually sees resources from `src/test/resources`; that is why misplacing configuration in test resources can mask packaging bugs.
 
-## 5. Kiểm chứng mô hình mô-đun bằng cùng runtime classpath
+## 5. Verifying the module model with the same runtime classpath
 
-Tạo bài kiểm tra kiến trúc sử dụng lớp ứng dụng thực tế:
+Create an architecture test using the actual application class:
 
 ```java
 package com.acme.shop;
@@ -141,45 +141,45 @@ class ModuleDetectionTests {
 }
 ```
 
-Bài kiểm tra xác nhận các mô-đun dự kiến được phát hiện và các quy tắc kiến trúc có thể được xác minh trên mô hình vừa tạo. Vì implementation và `spring.factories` nằm trong `src/main`, test runtime thông thường sẽ dùng cùng cấu hình được đóng gói cho ứng dụng.
+The test confirms that the expected modules are detected and that architectural rules can be verified on the resulting model. Because the implementation and `spring.factories` reside in `src/main`, normal test runs use the same configuration packaged for the application.
 
-Để kiểm chứng gần với production hơn, chạy ứng dụng từ artifact đã build trong một môi trường kiểm thử triển khai. Quan sát log khởi động và các thành phần runtime có sử dụng mô hình mô-đun; đồng thời xác nhận các mô-đun được phát hiện đúng theo quy ước package. Kiểm tra artifact và kiểm tra runtime bổ sung cho nhau: một bên xác nhận tài nguyên được đóng gói, bên còn lại xác nhận ứng dụng thực sự tải và sử dụng nó.
+For verification closer to production, run the application from the built artifact in a deployment test environment. Observe startup logs and runtime components that use the module model, and confirm modules are detected according to the package convention. Artifact inspection and runtime testing complement each other: one confirms the resource is packaged, while the other confirms the application actually loads and uses it.
 
-## 6. Những lỗi thường gặp khi đưa strategy lên production
+## 6. Common mistakes when moving a strategy to production
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 |---|---|---|
-| Test nhận diện đúng mô-đun nhưng ứng dụng triển khai dùng kết quả khác | `spring.factories` chỉ nằm trong `src/test/resources` | Chuyển implementation và cấu hình cần thiết sang source set chính |
-| Không tìm thấy implementation khi khởi chạy | Sai tên lớp, sai key hoặc tài nguyên không có trong runtime classpath | Kiểm tra fully qualified class name và nội dung JAR |
-| Strategy được tải nhưng không phát hiện mô-đun mong muốn | Quy tắc lọc package không khớp package gốc thực tế | Kiểm tra package của lớp ứng dụng và các package con được trả về |
-| Package `internal` bị coi là mô-đun riêng | Strategy chọn mọi package lồng sâu | Chỉ trả về package gốc theo quy ước, không chọn package triển khai con |
-| Mỗi môi trường phát hiện một tập mô-đun khác nhau | Strategy phụ thuộc biến môi trường hoặc dữ liệu runtime | Dùng quy tắc ổn định, được kiểm soát bằng mã nguồn và cấu hình đóng gói |
-| Ứng dụng có nhiều strategy cạnh tranh | Nhiều dependency đăng ký cùng factory interface | Hợp nhất quy tắc và giữ một strategy có chủ đích cho ứng dụng |
+| Tests detect the right modules, but the deployed app gets different results | `spring.factories` is only in `src/test/resources` | Move the implementation and required configuration to the main source set |
+| Implementation not found at startup | Wrong class name, wrong key, or resource missing from runtime classpath | Check the fully qualified class name and JAR contents |
+| Strategy loads but does not detect expected modules | Package filtering rule does not match the actual root package | Check the application class's package and the returned subpackages |
+| `internal` package is treated as a standalone module | Strategy selects all deeply nested packages | Return only convention-defined root packages, not internal subpackages |
+| Different environments detect different sets of modules | Strategy depends on environment variables or runtime data | Use a stable rule governed by source code and packaged configuration |
+| Application has competing strategies | Multiple dependencies register the same factory interface | Consolidate rules and keep one intentional strategy for the application |
 
-Nếu strategy nằm trong một thư viện dùng chung, cần cân nhắc rằng cấu hình factories của dependency cũng có thể được phát hiện cùng cấu hình của ứng dụng. Không nên thêm một strategy dùng chung chỉ để thuận tiện nếu mỗi ứng dụng cần quy tắc phát hiện khác nhau. Khi quy tắc là đặc thù của một ứng dụng, giữ implementation và đăng ký ở ứng dụng đó sẽ giúp quyền sở hữu rõ ràng hơn.
+If the strategy resides in a shared library, keep in mind that a dependency's factories configuration can be discovered alongside the application's configuration. Do not add a shared strategy purely for convenience if different applications need different detection rules. When a rule is specific to one application, keeping both the implementation and registration in that application keeps ownership clear.
 
-## 7. Quy trình triển khai an toàn
+## 7. Safe rollout workflow
 
-Khi chuẩn bị đưa strategy tùy chỉnh vào production, thực hiện lần lượt:
+When preparing to ship a custom strategy to production, proceed step by step:
 
-1. Chốt package gốc của ứng dụng và danh sách package nào được xem là mô-đun.
-2. Viết strategy có kết quả xác định, chỉ trả về các module base package dự kiến.
-3. Đặt implementation trong source set chính và đăng ký bằng `META-INF/spring.factories`.
-4. Viết test xác nhận các mô-đun quan trọng được phát hiện, sau đó gọi `verify()` để kiểm tra boundary.
-5. Build artifact và kiểm tra tệp `spring.factories` đã xuất hiện trong JAR hoặc dependency runtime.
-6. Chạy artifact trong môi trường kiểm thử triển khai để xác nhận runtime sử dụng đúng mô hình mô-đun.
-7. Đưa cùng artifact đã kiểm chứng qua các môi trường triển khai để tránh sai khác giữa build được test và build được phát hành.
+1. Finalize the application root package and the list of packages treated as modules.
+2. Write a deterministic strategy returning only the intended module base packages.
+3. Place the implementation in the main source set and register it via `META-INF/spring.factories`.
+4. Write tests verifying that key modules are detected, then call `verify()` to check boundaries.
+5. Build the artifact and verify `spring.factories` appears in the JAR or runtime dependency.
+6. Run the artifact in a deployment test environment to confirm runtime uses the right module model.
+7. Promote the exact verified artifact across deployment environments to avoid drift between what was tested and what was released.
 
-Strategy phát hiện mô-đun là một phần của cấu hình kiến trúc. Thay đổi quy tắc này có thể làm thay đổi tập mô-đun, các quan hệ phụ thuộc được kiểm tra và cách thành phần runtime hiểu cấu trúc ứng dụng. Vì vậy, hãy xem thay đổi strategy như thay đổi boundary: cần review, kiểm thử và đóng gói cùng ứng dụng.
+A module detection strategy is part of your architectural configuration. Changing this rule can change the set of modules, the verified dependency relationships, and how runtime components interpret application structure. Treat strategy changes like boundary changes: review, test, and package them with the application.
 
-## 8. Bài tập tự kiểm tra
+## 8. Self-check exercises
 
-Với ứng dụng `com.acme.shop`, hãy trả lời các câu hỏi sau:
+Given the `com.acme.shop` application, answer the following questions:
 
-1. Nếu `BusinessPackageDetectionStrategy` chỉ được đặt trong `src/test/java`, production có tải được implementation đó không? Vì sao?
-2. Nếu `spring.factories` nằm trong `src/test/resources`, tại sao test vẫn có thể pass trong khi artifact triển khai thiếu strategy?
-3. Vì sao strategy nên chọn `com.acme.shop.orders` thay vì chọn thêm `com.acme.shop.orders.internal`?
-4. Nếu strategy phụ thuộc vào một biến môi trường để quyết định package nào là mô-đun, điều gì có thể xảy ra khi chạy cùng artifact ở hai môi trường khác nhau?
-5. Ngoài kiểm tra `ApplicationModules.verify()`, cần kiểm tra điều gì trong JAR và khi chạy ứng dụng để xác nhận cấu hình đã tới production?
+1. If `BusinessPackageDetectionStrategy` is only placed in `src/test/java`, can production load that implementation? Why?
+2. If `spring.factories` resides in `src/test/resources`, why can tests still pass while the deployed artifact lacks the strategy?
+3. Why should the strategy select `com.acme.shop.orders` instead of also selecting `com.acme.shop.orders.internal`?
+4. If the strategy depends on an environment variable to decide which packages are modules, what can happen when running the same artifact in two different environments?
+5. Beyond running `ApplicationModules.verify()`, what should you inspect in the JAR and during application startup to confirm the configuration reached production?
 
-Một câu trả lời tốt phải chỉ ra được cả ba điểm: implementation nằm trên runtime classpath, factory mapping được đóng gói trong artifact, và mô hình được tạo ở runtime chứa đúng các mô-đun dự kiến. Khi ba điều kiện này được kiểm chứng, strategy tùy chỉnh mới thực sự sẵn sàng cho ứng dụng production.
+A strong answer should cover all three points: the implementation is on the runtime classpath, the factory mapping is packaged inside the artifact, and the model constructed at runtime contains the expected modules. Only when all three conditions are verified is a custom strategy truly ready for a production application.

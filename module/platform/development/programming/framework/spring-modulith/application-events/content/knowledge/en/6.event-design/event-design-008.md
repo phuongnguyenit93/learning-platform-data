@@ -1,33 +1,33 @@
-# Causation identifier: xác định nguyên nhân trong chuỗi application events
+# Causation Identifier: Tracing Cause in Application Event Chains
 
-## 1. Bài toán: sự kiện này được tạo ra vì điều gì?
+## 1. The problem: why was this event created?
 
-Giả sử ứng dụng bán hàng được chia thành các module `order`, `payment` và `notification` theo kiến trúc Spring Modulith. Sau khi người dùng xác nhận đơn hàng, hệ thống có thể thực hiện chuỗi xử lý:
+Suppose an e-commerce application is divided into `order`, `payment`, and `notification` modules following Spring Modulith architecture. After a user confirms an order, the system might run the following sequence:
 
-1. Module `order` tạo đơn và phát `OrderPlaced`.
-2. Module `payment` nhận `OrderPlaced`, ghi nhận việc thanh toán và phát `PaymentRecorded`.
-3. Module `notification` nhận `PaymentRecorded` và gửi thông báo cho người dùng.
+1. The `order` module creates the order and publishes `OrderPlaced`.
+2. The `payment` module receives `OrderPlaced`, records the payment, and publishes `PaymentRecorded`.
+3. The `notification` module receives `PaymentRecorded` and notifies the user.
 
-Khi có lỗi tại bước 3, chỉ biết `paymentId` hoặc thời gian gửi thông báo thường **không đủ** để trả lời: thông báo này đến từ sự kiện thanh toán nào, sự kiện thanh toán ấy do đơn hàng nào kích hoạt, và ban đầu người dùng đã gửi yêu cầu nào?
+When an error occurs at step 3, knowing only `paymentId` or the notification timestamp is usually **not enough** to answer: which payment event triggered this notification, which order triggered that payment event, and what initial request did the user submit?
 
-**Causation identifier** (thường đặt tên `causationId`) là mã tham chiếu đến **nguyên nhân trực tiếp** làm phát sinh một thông điệp hoặc một sự kiện. Bằng cách đưa mã này vào metadata của từng domain event, ta có thể lần ngược chuỗi nguyên nhân, dù các listener chạy bất đồng bộ, xử lý sau commit hoặc được retry.
+A **causation identifier** (commonly named `causationId`) is an identifier referencing the **direct cause** that gave rise to a message or event. By placing this identifier in each domain event's metadata, we can trace backwards along the causal chain—even when listeners run asynchronously, execute post-commit, or are retried.
 
-Bài học thuộc chương **Thiết kế event** của module học **SPRING_MODULITH_APPLICATION_EVENTS**. Trọng tâm là thiết kế hợp đồng event rõ ràng để giao tiếp giữa các module Spring Modulith giảm phụ thuộc nhưng vẫn truy vết được nguyên nhân, phục vụ kiểm thử, quan sát và khôi phục xử lý sự kiện đáng tin cậy.
+This lesson belongs to the **Event Design** chapter of the **SPRING_MODULITH_APPLICATION_EVENTS** learning module. The focus is on designing clear event contracts so communication across Spring Modulith modules reduces coupling while remaining causally traceable, supporting testing, observability, and reliable event-processing recovery.
 
-> `causationId` là **quy ước metadata do ứng dụng thiết kế**. Spring Framework và Spring Modulith không mặc định tự thêm trường tên `causationId` vào mọi POJO/record được publish. Muốn giữ chuỗi nguyên nhân, ta phải chủ động tạo và truyền metadata trong hợp đồng event hoặc trong một envelope tương đương.
+> `causationId` is an **application-designed metadata convention**. Neither Spring Framework nor Spring Modulith automatically adds a field named `causationId` to every published POJO/record by default. To preserve the causal chain, you must actively create and pass metadata in the event contract or an equivalent envelope.
 
-## 2. Phân biệt bốn loại identifier quan trọng
+## 2. Distinguishing four key identifiers
 
-Các trường hay xuất hiện trong hệ thống event-driven có ý nghĩa khác nhau:
+Fields commonly found in event-driven systems carry distinct meanings:
 
-| Trường | Ý nghĩa | Thường thay đổi khi nào? | Ví dụ |
+| Field | Meaning | When does it usually change? | Example |
 | --- | --- | --- | --- |
-| `eventId` | Định danh **chính sự kiện đang xét** | Mỗi lần tạo **sự kiện mới** | `E-200` của `PaymentRecorded` |
-| `causationId` | ID của **thông điệp/lệnh/sự kiện trực tiếp gây ra** sự kiện hiện tại | Khi sự kiện được tạo bởi một nguyên nhân khác | `E-100` (ID của `OrderPlaced`) |
-| `correlationId` | ID dùng để gom các bước của **cùng một luồng nghiệp vụ** | Thường giữ nguyên suốt workflow | `C-900` cho quy trình đặt hàng |
-| `traceId` | ID của một trace quan sát phân tán, ví dụ theo OpenTelemetry/W3C Trace Context | Theo phạm vi trace instrumented, sampling và propagation | Một trace ID của HTTP request |
+| `eventId` | Identifier of **this exact event** | Each time a **new event** is created | `E-200` on `PaymentRecorded` |
+| `causationId` | ID of the **message/command/event that directly caused** the current event | When the event is produced by a different cause | `E-100` (ID of `OrderPlaced`) |
+| `correlationId` | ID used to group steps of **the same business flow** | Usually constant throughout the workflow | `C-900` for the order-placement flow |
+| `traceId` | ID of a distributed observability trace, e.g. per OpenTelemetry/W3C Trace Context | Follows instrumented trace scope, sampling, and propagation | A trace ID of an HTTP request |
 
-Đặt tên rõ hơn bằng một ví dụ:
+Illustrating with an example:
 
 ```text
 HTTP PlaceOrderCommand (commandId = CMD-9)
@@ -51,22 +51,22 @@ NotificationQueued
   correlationId = CMD-9
 ```
 
-Ở ví dụ này, ứng dụng chọn **ID lệnh khởi đầu** làm `correlationId` của toàn luồng. Đây là một quy ước đơn giản, không phải quy định bắt buộc. Dự án khác có thể sinh `correlationId` riêng cho workflow, kể cả khi đã có request ID.
+In this example, the application chooses the **originating command ID** as the `correlationId` for the entire flow. That is a simple convention, not a mandatory rule. Another project may generate a dedicated `correlationId` for the workflow even when a request ID already exists.
 
-### 2.1. Hai câu hỏi quan sát khác nhau
+### 2.1. Two distinct observability questions
 
-- **Correlation:** “Những bước nào thuộc cùng một lần đặt hàng?” → lọc theo một `correlationId`.
-- **Causation:** “Sự kiện `PaymentRecorded` cụ thể này bắt nguồn **trực tiếp** từ sự kiện nào?” → lấy `causationId` của nó và tìm bản ghi có `eventId` trùng khớp.
+- **Correlation:** “Which steps belong to the same order placement?” → filter by one `correlationId`.
+- **Causation:** “Which event **directly** gave rise to this specific `PaymentRecorded` event?” → read its `causationId` and look up the record with the matching `eventId`.
 
-Chỉ dùng `correlationId` sẽ cho biết nhiều bản ghi có liên quan đến cùng một workflow nhưng **không phân biệt được quan hệ cha–con**. Chỉ dùng `causationId` mà không có ID riêng cho từng event sẽ khó nhận diện chính xác node trong chuỗi và xử lý lặp.
+Using `correlationId` alone tells you multiple records belong to the same workflow, but **cannot distinguish parent–child relationships**. Using `causationId` alone without a distinct ID per event makes it hard to pinpoint nodes in the chain and handle duplicate deliveries.
 
-### 2.2. Causation ID khác idempotency key
+### 2.2. Causation ID differs from idempotency key
 
-`Idempotency-Key` do client truyền vào thường giúp API nhận biết một yêu cầu được gửi lại. `causationId` giúp xác định nguyên nhân của event. Hai mục đích có thể dùng cùng một giá trị ở bước đầu **nếu đó là quy ước chủ động của ứng dụng**, nhưng không mặc định là một.
+A client-supplied `Idempotency-Key` typically helps an API recognize a resent request. `causationId` identifies the cause of an event. The two purposes can share the same value at the first step **if that is an explicit application convention**, but they are not identical by default.
 
-Đặc biệt, **không nên dùng riêng `causationId` để deduplicate event**: cùng một event nguồn có thể hợp lệ tạo ra **nhiều sự kiện con**, tất cả đều có chung `causationId` nhưng có `eventId` riêng.
+In particular, **do not use `causationId` alone to deduplicate events**: the same source event can legitimately produce **multiple child events**, all sharing the same `causationId` yet each having its own `eventId`.
 
-## 3. Đọc chuỗi nguyên nhân qua sơ đồ
+## 3. Reading a causal chain through a diagram
 
 ```mermaid
 flowchart TD
@@ -81,72 +81,72 @@ flowchart TD
     P --> N
 ```
 
-Sơ đồ thể hiện **fan-out**: một `OrderPlaced` có thể đồng thời gây ra `PaymentRecorded` và `AnalyticsUpdated`. Hai event con có:
+The diagram shows **fan-out**: a single `OrderPlaced` can simultaneously cause `PaymentRecorded` and `AnalyticsUpdated`. The two child events have:
 
-- `eventId` **khác nhau** (`EVT-202` và `EVT-203`).
-- `causationId` **giống nhau** (`EVT-101`).
-- `correlationId` **giống nhau** (`CMD-9`).
+- **Different** `eventId` values (`EVT-202` and `EVT-203`).
+- **The same** `causationId` (`EVT-101`).
+- **The same** `correlationId` (`CMD-9`).
 
-Điều đó hoàn toàn hợp lệ: một nguyên nhân trực tiếp có thể dẫn tới nhiều kết quả.
+That is completely valid: one direct cause can lead to multiple outcomes.
 
-Nếu `PaymentRecorded` được xử lý lại do listener thất bại, bản event gốc vẫn là `EVT-202` với cause `EVT-101`. **Retry cùng một publication không phải một sự kiện nghiệp vụ mới**, vì vậy không được tùy tiện sinh `eventId`/`causationId` mới cho bản event đang phát lại.
+If `PaymentRecorded` is reprocessed due to a listener failure, the original event remains `EVT-202` with cause `EVT-101`. **Retrying the same publication is not a new business event**, so never arbitrarily generate a new `eventId`/`causationId` for the event being redelivered.
 
-### 3.1. Quy ước với sự kiện đầu tiên
+### 3.1. Conventions for the first event
 
-Sự kiện gốc cũng cần xác định một nguyên nhân theo quy ước. Có ba cách phổ biến:
+The root event also needs a defined cause by convention. There are three common patterns:
 
-| Tình huống | Quy ước causation |
+| Scenario | Causation convention |
 | --- | --- |
-| Phát event từ một command có ID | `causationId = commandId` |
-| Job chạy theo lịch và không có command từ client | Tạo một `jobExecutionId` hoặc `commandId` đại diện cho lần chạy |
-| Event tự phát sinh, chưa biết nguyên nhân | Cho phép `causationId = null` và ghi nhận đây là root, **nếu schema hợp đồng cho phép** |
+| Event published from a command carrying an ID | `causationId = commandId` |
+| Scheduled job without a client command | Generate a `jobExecutionId` or `commandId` representing that run |
+| Self-triggered event with unknown cause | Allow `causationId = null` and mark it as root, **if the contract schema permits** |
 
-Trong ví dụ Java của bài này, chúng ta chọn **bắt buộc có một command ID ngay cả ở root**. Nhờ đó, mọi event đều có `causationId` khác null và không cần suy đoán nguồn gốc từ thời gian hoặc thread.
+In this lesson's Java examples, we choose to **require a command ID even at the root**. Consequently, every event has a non-null `causationId`, eliminating any need to guess provenance from timestamps or threads.
 
-Để tránh mơ hồ giữa ID của command và ID của event, ứng dụng có thể bổ sung `causationType` (ví dụ `COMMAND`/`EVENT`) hoặc dùng ID có prefix/tên miền riêng. Khi chỉ dùng UUID, cần thống nhất trong tài liệu rằng ID nguyên nhân có thể trỏ tới một command hoặc event.
+To avoid ambiguity between command IDs and event IDs, an application can add `causationType` (e.g. `COMMAND`/`EVENT`) or use domain-prefixed IDs. When using plain UUIDs, document clearly that the causation ID may refer to either a command or an event.
 
-## 4. Các bất biến nên có trong hợp đồng event
+## 4. Invariants an event contract should uphold
 
-Một metadata đủ dùng cho kiến trúc Spring Modulith có thể tuân thủ những quy tắc sau:
+Sufficient metadata for a Spring Modulith architecture can adhere to the following rules:
 
-1. **Mỗi sự kiện nghiệp vụ mới có một `eventId` duy nhất.** Không tái sử dụng ID cho hai sự kiện khác nhau.
-2. **`causationId` trỏ tới nguyên nhân trực tiếp**, không tự động trỏ tới root. Với event con, nó thường bằng `eventId` của event cha.
-3. **`correlationId` được kế thừa** qua các bước của cùng workflow. Khi một quy trình thực sự mới bắt đầu, có thể tạo một correlation ID mới và lưu quan hệ với quy trình cũ nếu cần.
-4. **Metadata là bất biến** sau khi event đã được tạo/publish. Event đem đi retry hoặc replay phải giữ lại ID và thời gian xuất hiện nghiệp vụ ban đầu.
-5. **Không giả định event đến đúng thứ tự**: hệ thống có thể nhận event con trước bản ghi phục vụ truy vấn của event cha. ID cho phép liên kết trễ khi dữ liệu xuất hiện.
-6. **Không đồng nhất ID nghiệp vụ với ID của registry/broker**: `eventId` thuộc hợp đồng của ứng dụng; message ID hoặc publication ID do hạ tầng tự quản lý có thể khác.
-7. **Không đưa dữ liệu nhạy cảm vào ID hoặc log**: dùng UUID/tokens không chứa email, số điện thoại, mã xác thực hoặc payload bí mật.
+1. **Every new business event has a unique `eventId`.** Never reuse an ID for two different events.
+2. **`causationId` points to the direct cause**, not automatically to the root. For a child event, it usually equals the parent event's `eventId`.
+3. **`correlationId` is inherited** across steps of the same workflow. When a genuinely new workflow starts, a new correlation ID can be created and linked to the prior workflow if needed.
+4. **Metadata is immutable** once the event is created/published. An event undergoing retry or replay must retain its original ID and business occurrence timestamp.
+5. **Never assume events arrive in order**: the system may receive a child event before query records for the parent event exist. IDs enable late correlation once data appears.
+6. **Never equate business IDs with registry/broker IDs**: `eventId` belongs to the application contract; infrastructure-managed message IDs or publication IDs may differ.
+7. **Never put sensitive data into IDs or logs**: use opaque UUIDs/tokens free of emails, phone numbers, credentials, or secret payloads.
 
-### 4.1. Thời gian không thay thế được causation ID
+### 4.1. Timestamps cannot replace causation IDs
 
-Hai sự kiện có timestamp sát nhau chưa chắc liên quan nhân quả. Event xử lý bất đồng bộ, retry và nhiều worker có thể khiến thứ tự log khác thứ tự tạo event. `occurredAt` hữu ích để quan sát nhưng **không thay cho liên kết `eventId → causationId`**.
+Two events with close timestamps are not necessarily causally related. Asynchronous processing, retries, and multiple workers can make log order differ from event creation order. `occurredAt` is useful for observability, yet **does not replace the `eventId → causationId` link**.
 
-Tương tự, `traceId` rất hữu ích cho observability nhưng có thể bị mất khi vượt queue/job hoặc khi trace không được giữ lâu; correlation/causation metadata là hợp đồng nghiệp vụ có tuổi thọ riêng, không nên phụ thuộc hoàn toàn vào tracing context.
+Similarly, `traceId` is valuable for observability but may be lost across queues/jobs or trace retention windows; correlation/causation metadata is a business contract with its own lifecycle and should not depend entirely on tracing context.
 
-## 5. Thiết kế metadata dùng chung trong Spring Modulith
+## 5. Designing shared metadata in Spring Modulith
 
-Xét ứng dụng `com.example.shop` với các module `events` (hợp đồng metadata), `order`, `payment` và `notification`:
+Consider the `com.example.shop` application with `events` (metadata contract), `order`, `payment`, and `notification` modules:
 
 ```text
 com.example.shop
 ├── ShopApplication.java
 ├── events/
-│   └── EventMetadata.java            API ổn định, dùng chung
+│   └── EventMetadata.java            stable, shared API
 ├── order/
-│   ├── OrderPlaced.java              sự kiện do order sở hữu
+│   ├── OrderPlaced.java              event owned by order
 │   └── OrderManagement.java          publisher
 ├── payment/
-│   ├── PaymentRecorded.java          sự kiện do payment sở hữu
+│   ├── PaymentRecorded.java          event owned by payment
 │   └── internal/
-│       └── PaymentOnOrderPlaced.java  listener tạo event tiếp theo
+│       └── PaymentOnOrderPlaced.java  listener creating next event
 └── notification/
     └── internal/
         └── PaymentNotificationListener.java
 ```
 
-`events` là module cung cấp **một hợp đồng metadata nhỏ**, tránh việc `order` và `payment` phải import những kiểu cài đặt nội bộ của nhau chỉ để truyền các identifier. Nếu hệ thống lớn hơn, cần cân nhắc giới hạn API của module dùng chung để nó không trở thành nơi chứa mọi entity nghiệp vụ.
+`events` is a module providing **a small metadata contract**, preventing `order` and `payment` from having to import each other's internal implementation types merely to pass identifiers. As a system grows, carefully bound the shared module's API so it does not turn into a dumping ground for every business entity.
 
-### 5.1. Record EventMetadata bất biến
+### 5.1. Immutable `EventMetadata` record
 
 File `src/main/java/com/example/shop/events/EventMetadata.java`:
 
@@ -176,7 +176,7 @@ public record EventMetadata(
         }
     }
 
-    // Event đầu tiên xuất phát từ một command có ID ổn định.
+    // First event originating from a command with a stable ID.
     public static EventMetadata fromCommand(UUID commandId, Clock clock) {
         Objects.requireNonNull(commandId, "commandId");
         Objects.requireNonNull(clock, "clock");
@@ -188,7 +188,7 @@ public record EventMetadata(
                 clock.instant());
     }
 
-    // Event mới được tạo trực tiếp do một event khác.
+    // New event directly caused by another event.
     public static EventMetadata causedBy(
             EventMetadata parent,
             Clock clock) {
@@ -205,27 +205,27 @@ public record EventMetadata(
 }
 ```
 
-Lợi ích của record và các factory method:
+Benefits of the record and factory methods:
 
-- `eventId` được sinh **một lần khi sự kiện mới hình thành**.
-- `fromCommand()` chọn `causationId` là ID của command; ví dụ cũng chọn command ID làm `correlationId`.
-- `causedBy()` tự động kế thừa `correlationId` nhưng lấy `eventId` **của cha** làm `causationId` cho con.
-- Trường `occurredAt` biểu diễn thời điểm tạo event theo clock được truyền vào, **không phải** thời điểm commit transaction hay thời điểm broker giao thành công.
-- Đưa `Clock` vào factory giúp kiểm thử thời gian một cách xác định, không phải phụ thuộc đồng hồ máy thật.
+- `eventId` is generated **once when a new event is formed**.
+- `fromCommand()` sets `causationId` to the command's ID; the example also chooses the command ID as `correlationId`.
+- `causedBy()` automatically inherits `correlationId` while taking the **parent's `eventId`** as the child's `causationId`.
+- `occurredAt` represents the event creation time per the injected clock, **not** transaction commit time or broker delivery time.
+- Passing `Clock` into the factory makes time deterministic in tests without relying on the wall-clock.
 
-Ví dụ dùng `UUID.randomUUID()` cho ngắn gọn. Nếu tích hợp broker hoặc định danh event giữa nhiều hệ thống, cần thống nhất chính sách tạo ID, serialization, tính duy nhất và hỗ trợ versioning của hợp đồng.
+The example uses `UUID.randomUUID()` for brevity. When integrating a broker or identifying events across multiple systems, align on ID generation policies, serialization, uniqueness, and contract versioning.
 
-### 5.2. Dữ liệu nghiệp vụ không phải metadata truy vết
+### 5.2. Business data is not tracing metadata
 
-Event còn chứa **payload riêng** như `orderId`, `amount` hoặc `paymentId`. Các ID nghiệp vụ này dùng để tìm thực thể và thực hiện quy tắc domain; chúng **không thay** cho `eventId`:
+Events also carry **their own payload** such as `orderId`, `amount`, or `paymentId`. These business IDs locate entities and enforce domain rules; they **do not substitute for `eventId`**:
 
-- Một đơn hàng `orderId` có thể sinh `OrderPlaced`, `OrderCancelled`, `OrderPaid`… với những `eventId` khác nhau.
-- Một lần retry xử lý `OrderPlaced` vẫn là **cùng eventId**, dù phát sinh thêm nhiều attempt.
-- Một event có thể có nhiều consumer; mỗi consumer có trạng thái xử lý khác nhau, nhưng cùng tham chiếu event gốc.
+- A single `orderId` can produce `OrderPlaced`, `OrderCancelled`, `OrderPaid`, etc., with distinct `eventId` values.
+- A retry processing `OrderPlaced` retains **the same `eventId`**, even across multiple attempts.
+- One event can have multiple consumers; each consumer tracks its own processing status while referencing the same source event.
 
-## 6. Ví dụ end-to-end: kế thừa causationId qua module
+## 6. End-to-end example: propagating `causationId` across modules
 
-### 6.1. Module order tạo event gốc
+### 6.1. `order` module creates the root event
 
 File `src/main/java/com/example/shop/order/OrderPlaced.java`:
 
@@ -263,7 +263,7 @@ public class OrderManagement {
 
     @Transactional
     public UUID placeOrder(UUID commandId, UUID orderId) {
-        // Ứng dụng thật: validate và lưu order bằng repository tại đây.
+        // Real app: validate and persist the order with a repository here.
         var metadata = EventMetadata.fromCommand(commandId, clock);
         publisher.publishEvent(new OrderPlaced(metadata, orderId));
         return orderId;
@@ -271,7 +271,7 @@ public class OrderManagement {
 }
 ```
 
-Đăng ký `Clock` dùng chung ở package gốc ứng dụng (ví dụ `ShopApplication.java`):
+Register a shared `Clock` in the application's root package (e.g. `ShopApplication.java`):
 
 ```java
 package com.example.shop;
@@ -295,11 +295,11 @@ public class ShopApplication {
 }
 ```
 
-Lớp `OrderManagement` công bố event **trong transaction xử lý đơn hàng**. Đoạn mẫu chủ ý bỏ chi tiết persistence. Khi đưa vào dự án thực, phải có transaction manager phù hợp và thao tác lưu order thực sự để sự kiện phản ánh trạng thái nghiệp vụ đã ghi.
+`OrderManagement` publishes the event **inside the order-processing transaction**. The sample intentionally omits persistence details. In a real project, ensure a proper transaction manager and actual order persistence so the event reflects committed business state.
 
-Nếu command đến từ HTTP, tầng controller/command handler cần xác định `commandId` theo hợp đồng idempotency của API. Không nên sinh commandId mới ở mỗi lần HTTP retry của **cùng một command nghiệp vụ** khi mục tiêu là nhận diện và khử trùng lặp request.
+If the command arrives via HTTP, the controller/command-handler layer must determine `commandId` per the API's idempotency contract. Never generate a new `commandId` on each HTTP retry of **the same business command** when the goal is request recognition and deduplication.
 
-### 6.2. Module payment nhận event và phát event con
+### 6.2. `payment` module receives the event and emits a child event
 
 File `src/main/java/com/example/shop/payment/PaymentRecorded.java`:
 
@@ -338,8 +338,8 @@ class PaymentOnOrderPlaced {
 
     @ApplicationModuleListener
     void on(OrderPlaced source) {
-        // Demo: giả định nghiệp vụ thanh toán đã được ghi nhận thành công.
-        // Hệ thống thật cần xác thực, persistence, idempotency và lỗi thanh toán.
+        // Demo: assumes payment business logic has been recorded successfully.
+        // Real systems require verification, persistence, idempotency, and payment error handling.
 
         var metadata = EventMetadata.causedBy(source.metadata(), clock);
         publisher.publishEvent(
@@ -348,22 +348,22 @@ class PaymentOnOrderPlaced {
 }
 ```
 
-Điểm quyết định nằm ở dòng `EventMetadata.causedBy(source.metadata(), clock)`:
+The key line is `EventMetadata.causedBy(source.metadata(), clock)`:
 
 ```text
 source.metadata().eventId()       = E1
 source.metadata().correlationId() = C1
 
-child.metadata().eventId()       = E2     (mới)
-child.metadata().causationId()   = E1     (event cha)
-child.metadata().correlationId() = C1     (kế thừa)
+child.metadata().eventId()       = E2     (new)
+child.metadata().causationId()   = E1     (parent event)
+child.metadata().correlationId() = C1     (inherited)
 ```
 
-Ta tạo **metadata mới cho event mới**; không sao chép nguyên metadata của `OrderPlaced` sang `PaymentRecorded`, vì nếu làm vậy hai sự kiện sẽ bị gán chung `eventId` và làm sai đồ thị nguyên nhân.
+We create **new metadata for the new event**; never copy `OrderPlaced`'s metadata verbatim onto `PaymentRecorded`, because doing so would assign both events the same `eventId` and corrupt the causal graph.
 
-`@ApplicationModuleListener` là cách Spring Modulith khai báo listener bất đồng bộ, lắng nghe sau commit và thực hiện trong transaction riêng (thường tương đương kết hợp `@Async`, `@TransactionalEventListener` và `@Transactional(propagation = REQUIRES_NEW)`). Vì listener có thể chạy trên thread khác, việc lấy causation từ **payload event** đáng tin cậy hơn việc đọc một `ThreadLocal` hoặc MDC được thiết lập trong thread HTTP.
+`@ApplicationModuleListener` is Spring Modulith's way to declare an asynchronous listener invoked after commit in its own transaction (typically equivalent to combining `@Async`, `@TransactionalEventListener`, and `@Transactional(propagation = REQUIRES_NEW)`). Because listeners may run on a different thread, reading causation from the **event payload** is far more reliable than reading a `ThreadLocal` or MDC set on the HTTP thread.
 
-### 6.3. Module notification truy vết chuỗi đã nhận
+### 6.3. `notification` module traces the received chain
 
 File `src/main/java/com/example/shop/notification/internal/PaymentNotificationListener.java`:
 
@@ -394,21 +394,21 @@ class PaymentNotificationListener {
                 meta.correlationId(),
                 event.orderId());
 
-        // Demo: thao tác gửi thông báo sẽ nằm ở đây.
-        // Hệ thống thật cần cơ chế chống gửi trùng.
+        // Demo: notification sending logic goes here.
+        // Real systems need duplicate-send prevention.
     }
 }
 ```
 
-Ở đây listener biết `eventId` của `PaymentRecorded` và `causationId` trỏ về `OrderPlaced`. Nếu muốn lần ngược đến command ban đầu, hệ thống tra cứu `OrderPlaced` bằng `eventId` đó rồi đọc `causationId` của event cha.
+Here the listener sees `PaymentRecorded`'s `eventId` and `causationId` pointing back to `OrderPlaced`. To trace back to the initial command, the system looks up `OrderPlaced` by that `eventId` and reads the parent event's `causationId`.
 
-Điều kiện tiên quyết: các bản ghi phục vụ truy vấn phải được lưu đủ lâu. **Trường causationId không tự tạo một kho lịch sử event**. Nếu không lưu event/audit log hoặc bản ghi liên kết, log chỉ cho phép truy vết trong phạm vi dữ liệu còn giữ lại.
+Prerequisite: records needed for lookup must be retained long enough. **The `causationId` field does not automatically create an event history store.** Without persisting events/audit logs or linking records, logs only allow tracing within the retained data window.
 
-### 6.4. Ranh giới dependency được giữ như thế nào?
+### 6.4. How are dependency boundaries preserved?
 
 ```mermaid
 flowchart LR
-    subgraph Static["Phụ thuộc kiểu Java"]
+    subgraph Static["Java type dependencies"]
         P["payment"] --> O["order: OrderPlaced"]
         N["notification"] --> PE["payment: PaymentRecorded"]
         O --> M["events: EventMetadata"]
@@ -417,29 +417,29 @@ flowchart LR
     end
 ```
 
-Đây là **đồ thị phụ thuộc tĩnh**: module nhận import hợp đồng event do module phát sở hữu. Trong khi đó, **luồng xử lý ở runtime** là `order → payment → notification`. Module `order` không cần import `PaymentOnOrderPlaced` và module `payment` không cần import `PaymentNotificationListener`.
+This is the **static dependency graph**: receiving modules import event contracts owned by publishing modules. Meanwhile, **runtime execution flow** is `order → payment → notification`. `order` does not need to import `PaymentOnOrderPlaced`, and `payment` does not need to import `PaymentNotificationListener`.
 
-Đối với `ApplicationModules.verify()`, các loại phụ thuộc vẫn phải đi qua **API được công bố** của module đích; event đặt ở package gốc của `order`/`payment` là một cách đơn giản để đáp ứng ranh giới mặc định. Nếu chuyển kiểu event vào package con, cần công bố named interface tương ứng.
+For `ApplicationModules.verify()`, dependencies must still go through the target module's **published API**; placing events in the root package of `order`/`payment` is a simple way to satisfy default boundaries. If you move event types into a subpackage, declare an appropriate named interface.
 
-## 7. Propagation: đưa causationId qua các ranh giới xử lý
+## 7. Propagation: carrying `causationId` across processing boundaries
 
-“Propagation” nghĩa là **chuyển tiếp metadata** qua từng bước, sao cho một sự kiện mới biết được sự kiện/lệnh trực tiếp đã tạo ra nó.
+“Propagation” means **forwarding metadata** step by step so every new event knows the event/command that directly created it.
 
-| Chặng | Cách làm đáng tin cậy | Điều dễ sai |
+| Handoff | Reliable practice | Common mistake |
 | --- | --- | --- |
-| Controller → command handler | Truyền `commandId` / workflow context thành tham số có kiểu | Đọc request ID từ log rồi coi đó là command ID |
-| Command handler → event gốc | Gọi `EventMetadata.fromCommand(commandId, clock)` | Không sinh nguyên nhân, để event không có nguồn |
-| Event → `@ApplicationModuleListener` | Đọc metadata trong chính event được truyền vào listener | Phụ thuộc `ThreadLocal` của thread publisher |
-| Listener → event mới | Gọi `causedBy(parent.metadata(), clock)` | Sao chép nguyên `eventId` của cha cho con |
-| Event → broker/queue bên ngoài | Serialize metadata trong payload hoặc headers theo hợp đồng | Chỉ gửi domain payload, quên metadata khi vượt process |
-| Broker → consumer khác | Parse/validate metadata và giữ ID khi xử lý lại | Tạo `eventId` mới mỗi lần broker redeliver |
-| Listener → log/tracing | Gắn ID từ event hiện hành vào log/span | Tưởng `traceId` tự thay thế `causationId` |
+| Controller → command handler | Pass `commandId` / workflow context as a typed parameter | Reading a request ID from logs and treating it as command ID |
+| Command handler → root event | Call `EventMetadata.fromCommand(commandId, clock)` | Failing to generate cause, leaving the event unrooted |
+| Event → `@ApplicationModuleListener` | Read metadata from the event passed into the listener | Relying on `ThreadLocal` from the publisher thread |
+| Listener → new event | Call `causedBy(parent.metadata(), clock)` | Copying the parent's `eventId` verbatim onto the child |
+| Event → external broker/queue | Serialize metadata in payload or headers per contract | Sending only domain payload and dropping metadata across processes |
+| Broker → external consumer | Parse/validate metadata and preserve IDs on reprocessing | Generating a new `eventId` every time the broker redelivers |
+| Listener → logs/tracing | Attach IDs from the current event to logs/spans | Assuming `traceId` automatically substitutes for `causationId` |
 
-### 7.1. Tại sao không dựa hoàn toàn vào MDC hoặc ThreadLocal?
+### 7.1. Why not rely completely on MDC or ThreadLocal?
 
-Giả sử controller lưu `causationId` vào `MDC`. Một listener chạy với `@Async` có thể thực thi ở thread pool khác, nơi MDC của thread HTTP không được kế thừa tự động hoặc context cũ đã bị xóa/tái sử dụng.
+Suppose a controller puts `causationId` into `MDC`. A listener running with `@Async` may execute on a different thread pool where the HTTP thread's MDC is not automatically inherited or old context has been cleared/reused.
 
-Vì vậy, **nguồn chân lý là metadata nằm trong event**. MDC chỉ là lớp trình bày để có log dễ tìm. Trong listener, có thể tạm đưa ID từ event vào MDC:
+Therefore, **the source of truth is metadata inside the event**. MDC is merely a presentation layer for searchable logs. Inside a listener, you can temporarily put IDs from the event into MDC:
 
 ```java
 try (var correlation = org.slf4j.MDC.putCloseable(
@@ -447,103 +447,103 @@ try (var correlation = org.slf4j.MDC.putCloseable(
      var causation = org.slf4j.MDC.putCloseable(
              "causationId", event.metadata().causationId().toString())) {
 
-    // Các log được tạo trong đoạn này có context truy vết.
-    // Vẫn lấy metadata trực tiếp từ event khi phát event con.
+    // Logs emitted in this block carry tracing context.
+    // Still read metadata directly from the event when publishing child events.
 }
 ```
 
-Các cơ chế context propagation của Micrometer Tracing/OpenTelemetry có thể truyền trace/span context qua thread hoặc transport khi được cấu hình phù hợp. Chúng hỗ trợ quan sát, nhưng không thay thế yêu cầu hợp đồng `eventId` và `causationId` của domain.
+Micrometer Tracing/OpenTelemetry context propagation can carry trace/span context across threads or transports when configured properly. They support observability, yet do not replace the domain contract's `eventId` and `causationId` requirements.
 
-### 7.2. Fan-in và quy trình phức tạp
+### 7.2. Fan-in and complex workflows
 
-Nếu một bước cần **hai hoặc nhiều nguyên nhân độc lập** (ví dụ chỉ phát `ShipmentReady` khi cả `PaymentRecorded` và `StockReserved` đã hoàn tất), một trường `causationId` đơn lẻ không mô tả được toàn bộ đồ thị nguyên nhân.
+If a step requires **two or more independent causes** (for example, publishing `ShipmentReady` only when both `PaymentRecorded` and `StockReserved` have completed), a single `causationId` field cannot describe the whole causal graph.
 
-Có thể lựa chọn:
+Options include:
 
-- Chọn một **trigger trực tiếp** làm `causationId` và giữ các prerequisite khác trong trường/hồ sơ liên kết riêng.
-- Định nghĩa `causationIds` là một tập ID cha nếu hợp đồng và công cụ truy vết hỗ trợ quan hệ nhiều cha.
-- Ghi bảng audit “process step depends on event IDs” trong workflow/process manager.
+- Choosing one **direct trigger** as `causationId` and storing other prerequisites in a dedicated field or correlation record.
+- Defining `causationIds` as a set of parent IDs if the contract and tracing tools support multi-parent relationships.
+- Recording a “process step depends on event IDs” audit table inside a workflow/process manager.
 
-Nếu dự án quyết định dùng một trường `causationId`, cần tài liệu hóa rõ nó là **trigger trực tiếp cuối cùng**, không phải danh sách đầy đủ mọi điều kiện nghiệp vụ đã được thỏa mãn.
+If a project decides to keep a single `causationId` field, document clearly that it represents the **final direct trigger**, not an exhaustive list of all satisfied business preconditions.
 
-## 8. Causation identifier với transaction, registry và retry
+## 8. Causation identifier with transactions, registry, and retries
 
-### 8.1. Phát event trong transaction và xử lý sau commit
+### 8.1. Publishing events inside a transaction and processing post-commit
 
-Với `@ApplicationModuleListener`, listener mặc định được gọi sau khi transaction nguồn commit thành công, bất đồng bộ và thường trong transaction riêng. Điều này phù hợp cho nhiều tác vụ liên module: gửi thông báo, cập nhật projection, thực hiện hoạt động phụ sau khi dữ liệu nguồn được chốt.
+With `@ApplicationModuleListener`, listeners are invoked by default after the source transaction commits successfully, asynchronously, and typically in their own transaction. This suits many inter-module tasks: sending notifications, updating projections, and performing follow-up work once source data is finalized.
 
-Điều kiện quan trọng: cần một transaction nguồn thực sự và event phải được publish trong transaction đó. Nếu publish ngoài transaction, `@TransactionalEventListener` mặc định có thể không chạy, trừ khi có cấu hình xử lý không có transaction phù hợp. Do đó bài kiểm thử phải bao gồm cả tình huống commit và rollback.
+Crucial requirement: a real source transaction must exist and the event must be published inside it. If published outside a transaction, `@TransactionalEventListener` will not fire by default unless configured for non-transactional fallback. Tests must therefore cover both commit and rollback cases.
 
-Chuỗi thời gian:
+Timeline:
 
 ```mermaid
 sequenceDiagram
     participant O as order
     participant DB as Database
-    participant R as Registry (nếu cấu hình)
+    participant R as Registry (if configured)
     participant P as payment listener
 
-    O->>DB: Begin TX, lưu order
-    O->>O: Tạo OrderPlaced(E1, cause=C1, corr=C1)
-    O->>R: Ghi publication cho listener trong TX
+    O->>DB: Begin TX, save order
+    O->>O: Create OrderPlaced(E1, cause=C1, corr=C1)
+    O->>R: Record publication for listener in TX
     O->>DB: Commit TX
-    DB-->>P: Transaction đã commit
-    P->>P: Xử lý E1 và phát PaymentRecorded(E2, cause=E1)
-    P-->>R: Ghi nhận listener hoàn tất khi thành công
+    DB-->>P: Transaction committed
+    P->>P: Process E1 and emit PaymentRecorded(E2, cause=E1)
+    P-->>R: Mark listener complete on success
 ```
 
-Sơ đồ thể hiện **trường hợp có Event Publication Registry đã được cấu hình**; dòng ghi publication tương ứng với những listener giao dịch mà registry quản lý. Chi tiết triển khai, thời điểm cập nhật trạng thái và chế độ lưu completion phụ thuộc phiên bản/cấu hình Spring Modulith.
+The diagram shows **the case where the Event Publication Registry is configured**; writing the publication corresponds to transactional listeners managed by the registry. Implementation details, status update timing, and completion storage modes depend on the Spring Modulith version and configuration.
 
-### 8.2. Publication ID có phải causation ID không?
+### 8.2. Is a publication ID a causation ID?
 
-**Không.** Event Publication Registry của Spring Modulith phục vụ theo dõi **việc giao một event đến từng listener**. Một event gốc có thể tạo nhiều publication record khác nhau cho những listener đủ điều kiện.
+**No.** Spring Modulith's Event Publication Registry tracks **the delivery of an event to each listener**. A single root event can generate multiple distinct publication records for eligible listeners.
 
-| Đối tượng | Có thể dùng làm gì? | Không nên đồng nhất với |
+| Object | What can it be used for? | Do not confuse with |
 | --- | --- | --- |
-| `OrderPlaced.metadata.eventId` | ID bất biến của domain event | ID của database row publication |
-| `OrderPlaced.metadata.causationId` | Truy tới command/event làm phát sinh `OrderPlaced` | Listener ID |
-| `OrderPlaced.metadata.correlationId` | Gom workflow liên quan | HTTP trace ID bắt buộc |
-| Publication record của registry | Trạng thái phát/giao tới **một listener cụ thể** | Domain event ID do ứng dụng sở hữu |
-| Listener ID | Xác định consumer/handler của event | Nguyên nhân nghiệp vụ của event |
+| `OrderPlaced.metadata.eventId` | Immutable domain event ID | Publication database row ID |
+| `OrderPlaced.metadata.causationId` | Tracing to the command/event that produced `OrderPlaced` | Listener ID |
+| `OrderPlaced.metadata.correlationId` | Grouping a related workflow | Mandatory HTTP trace ID |
+| Registry publication record | Publish/delivery status to **one specific listener** | Application-owned domain event ID |
+| Listener ID | Identifying the event's consumer/handler | Business cause of the event |
 
-Registry ghi lại serialized event (khi có backend persistence và serializer phù hợp). Vì metadata của ví dụ nằm trong chính event, nó có thể được giữ cùng nội dung event để phục vụ xử lý lại. **CausationId không phải metadata có sẵn do registry tự thêm**.
+The registry stores the serialized event (when an appropriate persistence backend and serializer are configured). Because this example's metadata lives inside the event itself, it is preserved alongside the event payload for reprocessing. **`causationId` is not built-in metadata automatically added by the registry**.
 
-### 8.3. Quy tắc khi listener thất bại và được retry
+### 8.3. Rules when a listener fails and is retried
 
-Nếu `PaymentOnOrderPlaced` xử lý `OrderPlaced` có `eventId = E1` nhưng lỗi:
+If `PaymentOnOrderPlaced` handles `OrderPlaced` with `eventId = E1` and fails:
 
-1. Publication có thể còn ở trạng thái chưa hoàn tất/thất bại để được phát lại theo cơ chế áp dụng.
-2. Khi xử lý lại **chính `OrderPlaced(E1)`**, nó vẫn có `eventId = E1`, `causationId` gốc và `correlationId` gốc.
-3. Không phát sinh một `OrderPlaced` mới chỉ để biểu diễn attempt thứ hai; số lần thử là dữ liệu vận hành của consumer/publication.
-4. Nếu listener đã tạo side effect nhưng bị crash trước khi xác nhận completion, retry có thể lặp lại side effect. `eventId` giúp thiết kế idempotent consumer.
+1. The publication may remain in an incomplete/failed state to be redelivered per the active mechanism.
+2. When reprocessing **the same `OrderPlaced(E1)`**, it still carries `eventId = E1`, the original `causationId`, and the original `correlationId`.
+3. Do not generate a new `OrderPlaced` just to represent a second attempt; attempt count is operational data of the consumer/publication.
+4. If the listener already produced a side effect before crashing prior to marking completion, retries may repeat the side effect. `eventId` enables designing idempotent consumers.
 
-Spring Modulith hỗ trợ Event Publication Registry, theo dõi publication và các cách khôi phục những publication chưa hoàn thành. **Không được mặc định cho rằng retry luôn tự động ở mọi phiên bản/cấu hình**. Cần cấu hình persistence, chính sách resubmission và kiểm tra hành vi cụ thể; trong hệ thống nhiều instance phải cân nhắc cạnh tranh xử lý.
+Spring Modulith supports the Event Publication Registry, publication tracking, and ways to recover incomplete publications. **Do not assume retries are always automatic across every version/configuration**. Configure persistence, a resubmission policy, and verify concrete behavior; in multi-instance deployments, account for concurrent processing contention.
 
-### 8.4. Retry không phải một event mới
+### 8.4. A retry is not a new event
 
 ```text
 OrderPlaced E1 -> payment listener attempt 1: FAILED
                -> payment listener attempt 2: SUCCESS
 
-Đây là một event E1 được xử lý hai lần.
-Không tạo E1' chỉ vì có attempt 2.
+This is one event E1 processed twice.
+Do not create E1' just because attempt 2 occurs.
 ```
 
-Ngược lại, một nghiệp vụ **thật sự mới** như yêu cầu khách hàng trả lại hàng hoặc hoàn tiền tạo sự kiện mới `RefundRequested(E3)`, với `causationId` trỏ tới command/event trực tiếp làm phát sinh quyết định hoàn tiền.
+Conversely, a **genuinely new** business occurrence such as a customer return or refund request creates a new event `RefundRequested(E3)`, with `causationId` pointing to the command/event that directly triggered the refund decision.
 
-## 9. Idempotency: giữ đúng quan hệ nhân quả khi giao sự kiện lặp
+## 9. Idempotency: keeping causality accurate across duplicate deliveries
 
-Giả sử listener nhận `OrderPlaced(E1)`, ghi nhận thanh toán, publish `PaymentRecorded(E2)`, nhưng ứng dụng sập trước khi registry ghi nhận đã hoàn tất việc giao `E1`. Sau khởi động, `E1` được phát lại. Nếu listener cứ thực hiện lại mà không kiểm tra, có thể:
+Suppose a listener receives `OrderPlaced(E1)`, records payment, and publishes `PaymentRecorded(E2)`, but the application crashes before the registry marks `E1` delivery complete. After restart, `E1` is redelivered. If the listener runs blindly again, it may:
 
-- Thu tiền hai lần.
-- Sinh `PaymentRecorded(E3)` cho cùng một quyết định thanh toán.
-- Gửi hai email do downstream consumer nhận cả `E2` lẫn `E3`.
+- Charge payment twice.
+- Emit `PaymentRecorded(E3)` for the same payment decision.
+- Send two emails because a downstream consumer receives both `E2` and `E3`.
 
-Vấn đề này không được giải quyết chỉ bằng một `causationId` chính xác.
+This problem is not solved solely by having an accurate `causationId`.
 
-### 9.1. Khóa deduplication của một consumer
+### 9.1. Consumer deduplication key
 
-Một thiết kế thường dùng bảng:
+A common design uses a table:
 
 ```sql
 CREATE TABLE processed_event (
@@ -554,18 +554,18 @@ CREATE TABLE processed_event (
 );
 ```
 
-Một event có thể được nhiều listener hợp lệ xử lý, nên khóa `(listener_name, event_id)` giúp phân biệt trạng thái từng consumer. Listener cần kiểm tra/chèn marker theo **cùng transaction** với thay đổi nghiệp vụ nếu chúng nằm trong một database; trên database phù hợp, unique constraint chặn hai attempt cùng ghi marker thành công.
+One event may be validly handled by multiple listeners, so the `(listener_name, event_id)` key separates each consumer's state. Listeners should check/insert the marker **in the same transaction** as business updates when sharing the same database; on supporting databases, the unique constraint prevents two concurrent attempts from both inserting the marker successfully.
 
-Đặc biệt:
+Specifically:
 
-- Chỉ đánh dấu đã xử lý khi side effect nghiệp vụ đã được bảo đảm tương ứng. Nếu đánh dấu quá sớm rồi lỗi, retry có thể bị bỏ qua sai.
-- Nếu listener gọi hệ thống ngoài như cổng thanh toán hoặc email, một database transaction **không thể tự biến thao tác ngoài thành exactly-once**. Cần idempotency key với nhà cung cấp, trạng thái giao dịch/đối soát hoặc cơ chế phù hợp.
-- Nếu một event sinh hai kết quả hợp lệ trong cùng listener, không dùng `causationId` như khóa unique cho toàn bộ event con: nhiều sibling có cùng parent là bình thường.
-- Khi listener phát event downstream, chỉ nên tạo event downstream **một lần cho một kết quả nghiệp vụ đã được quyết định**. Nếu cần bền vững qua crash, ghép marker/side effect/outbox với transaction đúng phạm vi và chiến lược phát lại hợp lý.
+- Mark as processed only when the corresponding business side effect is secured. Marking too early before an error can cause retries to skip work wrongly.
+- If the listener calls an external system like a payment gateway or email provider, a database transaction **cannot make the external call automatically exactly-once**. Use provider idempotency keys, transaction status/reconciliation, or an appropriate pattern.
+- If one event legitimately yields two outcomes in the same listener, do not use `causationId` as a global unique key for child events: multiple siblings sharing one parent is normal.
+- When a listener emits downstream events, emit downstream events **once per decided business outcome**. To survive crashes reliably, combine markers, side effects, and outbox mechanisms within properly scoped transactions and replay strategies.
 
-### 9.2. CausationId trong điều tra sự cố
+### 9.2. `causationId` in incident investigation
 
-Một bản ghi log có thể ghi:
+A log record might look like:
 
 ```json
 {
@@ -581,13 +581,13 @@ Một bản ghi log có thể ghi:
 }
 ```
 
-Đây là **log minh họa do ứng dụng tự thiết kế**: các khóa `eventId`, `causationId`, `attempt`, `handler` không nhất thiết là các trường log mà Spring Modulith tự xuất. `attempt` lấy từ bộ đếm xử lý/registry hoặc context vận hành; nó **không nên** nằm trong metadata bất biến của domain event.
+This is an **application-designed illustrative log**: keys `eventId`, `causationId`, `attempt`, and `handler` are not necessarily fields Spring Modulith emits automatically. `attempt` comes from a processing/registry counter or operational context; it **should not** live inside the domain event's immutable metadata.
 
-## 10. Kiểm thử hợp đồng causation bằng JUnit
+## 10. Testing causation contracts with JUnit
 
-Kiểm thử tốt nhất là xác minh **bất biến nhân quả** tại nơi tạo metadata, rồi xác minh publisher và listener nhận đúng metadata khi chạy.
+The best testing verifies **causal invariants** where metadata is constructed, and then verifies that publishers and listeners receive the right metadata at runtime.
 
-### 10.1. Test thuần Java cho event metadata
+### 10.1. Pure Java tests for event metadata
 
 ```java
 package com.example.shop.events;
@@ -636,9 +636,9 @@ class EventMetadataTests {
 }
 ```
 
-### 10.2. Test publisher giữ đúng command ID
+### 10.2. Testing that the publisher preserves the command ID
 
-Dùng Mockito để bắt sự kiện được publish:
+Use Mockito to capture published events:
 
 ```java
 package com.example.shop.order;
@@ -681,56 +681,56 @@ class OrderManagementTests {
 }
 ```
 
-Test này không chạy Spring transaction; nó chỉ chứng minh publisher **đóng gói đúng metadata**. Trong ứng dụng thật, cần thêm integration test cho `@ApplicationModuleListener` và Event Publication Registry nếu được cấu hình.
+This test does not run Spring transactions; it only proves the publisher **packages metadata properly**. In a real application, add integration tests covering `@ApplicationModuleListener` and the Event Publication Registry if configured.
 
-### 10.3. Ma trận tích hợp nên xác minh
+### 10.3. Integration matrix to verify
 
-| Kịch bản | Kỳ vọng về causation và hành vi |
+| Scenario | Expectation for causation and behavior |
 | --- | --- |
-| Command phát `OrderPlaced(E1)` | `E1.causationId = commandId` |
-| Listener xử lý `E1` phát `PaymentRecorded(E2)` | `E2.causationId = E1.eventId`, correlation được kế thừa |
-| Hai listener xử lý cùng `E1` | Hai event mới có ID khác nhau nhưng cùng cause `E1` |
-| Transaction tạo `E1` rollback | Listener after-commit không xử lý như một giao dịch đã commit |
-| Listener lỗi sau commit | Publication đủ điều kiện còn có thể được truy xuất/xử lý lại theo registry |
-| Retry `E1` | Metadata `E1` không đổi; consumer tránh lặp side effect |
-| Nhận event sau khi context HTTP biến mất | Causation được đọc từ event, không phụ thuộc MDC |
-| Event cha đã hết thời gian lưu trữ | Hệ thống báo “không tìm thấy parent” thay vì tự bịa quan hệ |
-| Event bản cũ chưa có metadata | Có chính sách compatibility/migration rõ ràng |
+| Command emits `OrderPlaced(E1)` | `E1.causationId = commandId` |
+| Listener handling `E1` emits `PaymentRecorded(E2)` | `E2.causationId = E1.eventId`, correlation inherited |
+| Two listeners handle the same `E1` | Two new events get different IDs yet share cause `E1` |
+| Transaction creating `E1` rolls back | Post-commit listener does not treat it as committed |
+| Listener fails after commit | Eligible publication remains retrievable/reprocessable via registry |
+| Retry `E1` | `E1` metadata unchanged; consumer avoids duplicating side effects |
+| Event received after HTTP context vanishes | Causation read from event, independent of MDC |
+| Parent event expired from retention | System reports “parent not found” rather than fabricating links |
+| Legacy event lacks metadata | Clear compatibility/migration policy exists |
 
-Không nên kết luận “test bảo đảm exactly-once” chỉ vì sự kiện có `eventId`/`causationId`. Mức độ bảo đảm phụ thuộc transactional persistence, consumer idempotency và hành vi của hệ thống ngoài.
+Do not conclude “tests guarantee exactly-once” merely because events carry `eventId`/`causationId`. Actual guarantees depend on transactional persistence, consumer idempotency, and external systems' behavior.
 
-## 11. Những sai lầm thường gặp
+## 11. Common mistakes
 
-| Sai lầm | Vì sao không đúng | Cách sửa |
+| Mistake | Why it is wrong | How to fix |
 | --- | --- | --- |
-| Gán `causationId = correlationId` cho mọi event | Mọi event đều trỏ root, mất quan hệ cha–con | Event mới lấy `eventId` của nguyên nhân trực tiếp |
-| Dùng `orderId` làm `eventId` | Một order có thể phát nhiều event khác nhau | Tạo `eventId` độc lập, giữ `orderId` trong payload |
-| Sao chép nguyên metadata cha sang event con | Event con bị trùng ID với cha | Tạo metadata mới qua factory `causedBy()` |
-| Sinh `eventId` mới cho mỗi retry cùng event | Không còn nhận diện được bản giao trùng | Giữ nguyên event gốc, tách `attempt` khỏi domain metadata |
-| Dùng `causationId` để dedup toàn hệ thống | Hai event con hợp lệ có cùng nguyên nhân | Dedup theo `eventId` cộng định danh consumer |
-| Tin rằng Spring Modulith tự gắn causationId | API publish event không tự làm việc đó | Định nghĩa trường/envelope và truyền tường minh |
-| Đồng nhất registry publication ID với event ID | Một event có thể có nhiều publication theo listener | Giữ ID domain riêng và ID hạ tầng riêng |
-| Chỉ truyền ID qua MDC | Listener async có thể chạy thread khác | Đặt ID trong event hoặc headers được serialize |
-| Giữ payload có token/email trong ID/log | Có nguy cơ rò rỉ dữ liệu | Dùng opaque ID, quy định retention và hạn chế log |
-| Xem `traceId` là `causationId` | Trace thể hiện phạm vi quan sát, không chắc là parent event | Truy vết nghiệp vụ bằng ID bất biến trong hợp đồng |
-| Dùng một cause ID cho workflow cần nhiều parent mà không ghi chú | Không thể tái dựng mọi điều kiện nhân quả | Hỗ trợ nhiều parent hoặc lưu hồ sơ các prerequisite |
-| Đưa cả entity JPA vào event để “tra cứu nguyên nhân” | Rò rỉ ranh giới module và coupling | Dùng event metadata cùng ID/payload ổn định |
+| Setting `causationId = correlationId` on every event | All events point to the root, losing parent–child links | New events take `eventId` of their direct cause |
+| Using `orderId` as `eventId` | One order can emit many different events | Generate independent `eventId`; keep `orderId` in payload |
+| Copying parent metadata verbatim onto child events | Child gets duplicate ID matching parent | Create new metadata via `causedBy()` factory |
+| Generating a new `eventId` on each retry of the same event | Duplicate deliveries become unrecognizable | Keep original event unchanged; separate `attempt` from domain metadata |
+| Using `causationId` for system-wide deduplication | Two valid child events share the same cause | Deduplicate by `eventId` plus consumer identifier |
+| Assuming Spring Modulith attaches `causationId` automatically | Event publishing API does not do this automatically | Define fields/envelope and pass explicitly |
+| Equating registry publication ID with event ID | One event can have multiple publications per listener | Keep domain IDs and infrastructure IDs separate |
+| Passing IDs only via MDC | Async listeners may run on other threads | Put IDs inside serialized events or headers |
+| Putting tokens/emails inside IDs/logs | Risks data exposure | Use opaque IDs, define retention, and limit logs |
+| Treating `traceId` as `causationId` | Trace reflects observability scope, not necessarily parent event | Trace business flows via immutable IDs in the contract |
+| Using one cause ID for multi-parent workflows without notes | Cannot reconstruct all causal prerequisites | Support multiple parents or record prerequisites |
+| Putting an entire JPA entity in an event to “look up cause” | Leaks module boundaries and adds coupling | Use event metadata plus stable IDs/payloads |
 
-## 12. Bài thực hành: dựng causal chain cho quy trình đặt hàng
+## 12. Practice exercise: building a causal chain for an order flow
 
-**Bối cảnh:** ứng dụng `com.example.booking` gồm module `reservation`, `billing` và `email`. Khi nhận `ConfirmReservationCommand`, module `reservation` phát `ReservationConfirmed`; module `billing` xử lý, phát `InvoiceCreated`; module `email` phát `ConfirmationEmailQueued` sau khi nhận `InvoiceCreated`.
+**Context:** the `com.example.booking` application contains `reservation`, `billing`, and `email` modules. On receiving `ConfirmReservationCommand`, `reservation` publishes `ReservationConfirmed`; `billing` processes it and publishes `InvoiceCreated`; `email` publishes `ConfirmationEmailQueued` after receiving `InvoiceCreated`.
 
-### Yêu cầu
+### Requirements
 
-1. Tạo `EventMetadata` với các trường `eventId`, `causationId`, `correlationId` và `occurredAt`.
-2. Cho `ConfirmReservationCommand` có `commandId`; sử dụng nó làm cause và correlation của event gốc.
-3. Khi `billing` nhận `ReservationConfirmed`, tạo một `InvoiceCreated` **mới** với causation trỏ đến `ReservationConfirmed.eventId`.
-4. Khi `email` nhận `InvoiceCreated`, tạo event thứ ba với cause trỏ đến `InvoiceCreated.eventId`.
-5. Tạo thêm listener `analytics` nhận `ReservationConfirmed` và phát `ReservationViewed`; xác định `causationId` của event này và sự khác biệt với `InvoiceCreated.eventId`.
-6. Viết unit test xác minh mọi cạnh parent–child và correlation xuyên suốt workflow.
-7. Giả lập listener `billing` thất bại một lần rồi retry; chỉ ra những ID phải giữ nguyên, và đề xuất khóa idempotency hợp lệ cho từng listener.
+1. Create `EventMetadata` with `eventId`, `causationId`, `correlationId`, and `occurredAt`.
+2. Give `ConfirmReservationCommand` a `commandId`; use it as the root event's cause and correlation.
+3. When `billing` receives `ReservationConfirmed`, create a **new** `InvoiceCreated` with causation pointing to `ReservationConfirmed.eventId`.
+4. When `email` receives `InvoiceCreated`, create the third event with cause pointing to `InvoiceCreated.eventId`.
+5. Add an `analytics` listener receiving `ReservationConfirmed` and publishing `ReservationViewed`; determine its `causationId` and how it differs from `InvoiceCreated.eventId`.
+6. Write unit tests verifying all parent–child edges and correlation across the workflow.
+7. Simulate the `billing` listener failing once and retrying; identify which IDs must stay unchanged, and propose valid idempotency keys for each listener.
 
-### Kết quả mong đợi
+### Expected outcome
 
 ```text
 Command C1
@@ -745,32 +745,32 @@ E3.causationId = E2
 E4.causationId = E1
 
 E1/E2/E3/E4.correlationId = C1
-E1, E2, E3, E4 có eventId riêng
+E1, E2, E3, E4 each have their own eventId
 ```
 
-Khi retry `E1`, event gốc vẫn giữ `eventId = E1`. Với consumer `billing`, có thể dùng khóa `(billing-listener, E1)` để chống xử lý cùng thông điệp nhiều lần; nhưng để bảo vệ việc phát hành hóa đơn thực tế, vẫn cần khóa nghiệp vụ/idempotency cho thao tác tạo hóa đơn và transaction/outbox phù hợp.
+When retrying `E1`, the original event keeps `eventId = E1`. For the `billing` consumer, `(billing-listener, E1)` can guard against processing the same message multiple times; however, to protect actual invoice issuance, a business/idempotency key on invoice creation plus appropriate transaction/outbox handling is still required.
 
-## 13. Checklist khi thiết kế causation identifier
+## 13. Checklist when designing a causation identifier
 
-- Event có **eventId duy nhất và bất biến** hay không?
-- Event có **causationId trỏ đúng nguyên nhân trực tiếp** hay không?
-- Quy ước event gốc từ command/job có được viết rõ, kể cả trường hợp không có parent?
-- Các event cùng workflow có giữ **correlationId ổn định**?
-- Khi fan-out, các event con có ID riêng dù cùng parent?
-- Listener bất đồng bộ/sau commit có lấy metadata **từ event** thay vì chỉ từ ThreadLocal/MDC?
-- Khi retry/replay, ID event gốc có được giữ nguyên và attempt được ghi riêng?
-- Consumer có idempotency phù hợp với tác vụ và từng listener?
-- Event Publication Registry (nếu dùng) có backend persistence, chính sách khôi phục, lưu trữ và quan sát rõ ràng?
-- Có lịch sử event/log đủ để truy được cause và có retention hợp lý?
-- Các thử nghiệm đã bao phủ root, child, fan-out, rollback, retry và trường hợp dữ liệu parent không còn?
-- Schema event có chiến lược versioning/migration nếu nhiều hệ thống tiêu thụ hoặc còn event cũ được lưu bền?
+- Does the event have a **unique and immutable `eventId`**?
+- Does the event have a **`causationId` pointing to the exact direct cause**?
+- Is the root event convention from commands/jobs documented clearly, including cases with no parent?
+- Do events in the same workflow keep a **stable `correlationId`**?
+- During fan-out, do child events get distinct IDs despite sharing the same parent?
+- Do asynchronous/post-commit listeners read metadata **from the event** rather than relying solely on ThreadLocal/MDC?
+- On retry/replay, is the source event ID preserved while attempts are tracked separately?
+- Does each consumer implement idempotency suited to its task and listener?
+- Does the Event Publication Registry (if used) have clear persistence backend, recovery policy, retention, and observability?
+- Is event/log history sufficient to trace causes with reasonable retention?
+- Do tests cover root, child, fan-out, rollback, retry, and missing-parent-record cases?
+- Does the event schema have a versioning/migration strategy if multiple systems consume it or legacy events are persisted?
 
-**Điểm cần nhớ:** `correlationId` trả lời “cùng một hành trình nghiệp vụ nào?”, còn `causationId` trả lời “bước này do bước nào trực tiếp tạo ra?”. Khi Spring Modulith giúp các module giao tiếp bằng application events, hai định danh này cùng `eventId` cho phép truy vết chính xác mà không buộc publisher biết các consumer. Để giao sự kiện đáng tin cậy, vẫn cần xử lý transaction, registry, retry, idempotency và quan sát riêng.
+**Key takeaway:** `correlationId` answers “which single business journey?”, whereas `causationId` answers “which step directly created this step?”. While Spring Modulith enables modules to communicate through application events, these two identifiers alongside `eventId` allow accurate tracing without forcing publishers to know their consumers. Reliable delivery still requires dedicated handling for transactions, the registry, retries, idempotency, and observability.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): `@ApplicationModuleListener`, Event Publication Registry, externalization và xử lý publication.
-- [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): ranh giới phụ thuộc giữa module.
-- [Spring Framework — Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html): hành vi `@TransactionalEventListener` và transaction phase.
-- [W3C Trace Context](https://www.w3.org/TR/trace-context/): định nghĩa `traceparent` và trace identifiers trong distributed tracing.
-- [CloudEvents Specification](https://github.com/cloudevents/spec/blob/v1.0.2/cloudevents/spec.md): ví dụ một tiêu chuẩn envelope chứa `id`, `source`, `type` và metadata mở rộng khi externalize event. Không coi `causationId` là thuộc tính bắt buộc của CloudEvents core.
+- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): `@ApplicationModuleListener`, Event Publication Registry, externalization, and publication handling.
+- [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): inter-module dependency boundaries.
+- [Spring Framework — Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html): `@TransactionalEventListener` behavior and transaction phases.
+- [W3C Trace Context](https://www.w3.org/TR/trace-context/): definition of `traceparent` and trace identifiers in distributed tracing.
+- [CloudEvents Specification](https://github.com/cloudevents/spec/blob/v1.0.2/cloudevents/spec.md): an example envelope standard containing `id`, `source`, `type`, and extension metadata when externalizing events. Do not treat `causationId` as a required core CloudEvents attribute.

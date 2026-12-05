@@ -1,35 +1,35 @@
-# Search pagination
+# Search Pagination
 
-Một search endpoint thường trả về nhiều kết quả hơn mức client cần hiển thị trong một lần. Nếu client tìm đơn hàng theo trạng thái hoặc từ khóa, API nên hỗ trợ phân trang để giới hạn payload, thời gian xử lý và lượng dữ liệu cần giữ trong bộ nhớ. Trong REST API dùng Spring HATEOAS, server có thể công bố một **search link** để client khám phá thao tác tìm kiếm, sau đó trả kết quả dưới dạng `PagedModel` với các link điều hướng giữa các trang.
+A search endpoint often returns more results than a client needs to display at once. When a client searches orders by status or keyword, the API should support pagination to bound payload size, processing time, and memory usage. In a REST API built with Spring HATEOAS, the server can advertise a **search link** so clients discover the search operation, and then return results as a `PagedModel` with navigation links across pages.
 
-Search link thường dùng relation `search` và có thể là URI template chứa các biến như `q`, `status`, `page`, `size` và `sort`. Client mở rộng template bằng các tiêu chí tìm kiếm. Server trả một trang kết quả có metadata và các relation `self`, `first`, `prev`, `next`, `last` tùy vị trí hiện tại. Client tiếp tục theo link do server cung cấp để duyệt trang, thay vì tự ghép URI hoặc tự tính trang kế tiếp.
+A search link typically uses the `search` relation and can be a URI template containing variables such as `q`, `status`, `page`, `size`, and `sort`. The client expands the template with search criteria. The server returns a page of results with metadata and `self`, `first`, `prev`, `next`, and `last` relations depending on the current position. The client continues following the server-provided links to browse pages instead of manually assembling URIs or calculating the next page.
 
-Trong module SPRING_HATEOAS, search pagination kết hợp hai khả năng hypermedia: khám phá thao tác tìm kiếm qua relation và điều hướng một collection phân trang qua page links. Bài học này tập trung vào search URI template, `PagedModel`, `PagedResourcesAssembler`, cách giữ filter và sort giữa các trang, cách client theo `next`/`prev`, cùng các trường hợp biên và kiểm thử.
+In the SPRING_HATEOAS module, search pagination combines two hypermedia capabilities: discovering search operations through link relations and navigating a paginated collection through page links. This lesson focuses on search URI templates, `PagedModel`, `PagedResourcesAssembler`, preserving filters and sorting across pages, following `next`/`prev` on the client, as well as edge cases and testing.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của search link trong một collection resource.
-- Tạo search link có URI template cho filter và tham số phân trang.
-- Phân biệt search link với link `next` của một trang kết quả.
-- Trả kết quả tìm kiếm bằng `Page<T>` và `PagedModel<T>`.
-- Dùng `PagedResourcesAssembler` để tạo page metadata và navigation links.
-- Giữ filter, sort và page size khi chuyển trang.
-- Mở rộng search template và theo link pagination ở client.
-- Xử lý collection rỗng, trang đầu, trang cuối và page không hợp lệ.
-- Kiểm thử cả kết quả lọc lẫn hợp đồng hypermedia.
+- Explain the role of a search link in a collection resource.
+- Create a search link with a URI template for filters and pagination parameters.
+- Distinguish a search link from the `next` link of a result page.
+- Return search results using `Page<T>` and `PagedModel<T>`.
+- Use `PagedResourcesAssembler` to generate page metadata and navigation links.
+- Preserve filters, sorting, and page size when moving between pages.
+- Expand a search template and follow pagination links on the client.
+- Handle empty collections, first pages, last pages, and invalid pages.
+- Test both filtering behavior and the hypermedia contract.
 
-## Search pagination trong hypermedia
+## Search pagination in hypermedia
 
-Giả sử API quản lý đơn hàng có collection tại `/orders`. Client cần tìm các đơn hàng đã thanh toán:
+Suppose an order management API exposes a collection at `/orders`. The client needs to find paid orders:
 
 ~~~http
 GET /orders/search?status=PAID&page=0&size=20
 Accept: application/hal+json
 ~~~
 
-Kết quả có thể có hàng trăm đơn hàng. Nếu server trả toàn bộ dữ liệu trong một response, payload sẽ lớn và client phải xử lý nhiều phần tử dù chỉ hiển thị một trang. Pagination chia kết quả thành những trang có kích thước giới hạn.
+The result set may contain hundreds of orders. If the server returned all records in a single response, the payload would be large and the client would process many items while only displaying one page. Pagination splits results into bounded pages.
 
-Một luồng hypermedia điển hình:
+A typical hypermedia flow:
 
 ~~~text
 GET /orders
@@ -37,7 +37,7 @@ GET /orders
    +-- search
          URI template: /orders/search{?q,status,page,size,sort}
                 |
-                | client mở rộng với status=PAID, page=0, size=20
+                | client expands with status=PAID, page=0, size=20
                 v
         GET /orders/search?status=PAID&page=0&size=20
                 |
@@ -50,29 +50,29 @@ GET /orders
           _links.next
           _links.last
                 |
-                | client theo next
+                | client follows next
                 v
-        Trang tiếp theo với cùng filter và sort
+        Next page with the same filter and sort
 ~~~
 
-Search link và page links phục vụ hai giai đoạn khác nhau:
+Search links and page links serve two distinct phases:
 
-| Link | Vai trò |
+| Link | Role |
 | --- | --- |
-| `search` | Khám phá và bắt đầu một truy vấn |
-| `self` | URI của trang kết quả hiện tại |
-| `first` | Trang đầu của cùng truy vấn |
-| `prev` | Trang ngay trước trang hiện tại, nếu có |
-| `next` | Trang ngay sau trang hiện tại, nếu có |
-| `last` | Trang cuối của cùng truy vấn |
+| `search` | Discover and initiate a query |
+| `self` | URI of the current result page |
+| `first` | First page of the same query |
+| `prev` | Page immediately preceding the current page, if any |
+| `next` | Page immediately following the current page, if any |
+| `last` | Last page of the same query |
 
-Search link giúp client bắt đầu truy vấn. Các page links giúp client duyệt kết quả của truy vấn đó.
+The search link helps the client start a query. Page links help the client navigate the results of that query.
 
-## Công bố search link bằng URI template
+## Advertising a search link with a URI template
 
-Một search link có thể mô tả các query variable mà endpoint hỗ trợ. Spring HATEOAS biểu diễn link bằng `Link`; URI template được nhận biết từ biểu thức trong href.
+A search link can describe the query variables supported by the endpoint. Spring HATEOAS represents links with `Link`; URI templates are detected from expressions in `href`.
 
-Ví dụ:
+Example:
 
 ~~~java
 import org.springframework.hateoas.IanaLinkRelations;
@@ -83,17 +83,17 @@ Link search = Link
     .withRel(IanaLinkRelations.SEARCH);
 ~~~
 
-Spring HATEOAS nhận diện URI template ngay trong `Link.of(...)`. Có thể kiểm tra bằng `search.isTemplated()` và xem các biến qua `search.getVariableNames()`. Khi serialize thành HAL, link được đánh dấu `templated: true`.
+Spring HATEOAS recognizes the URI template directly inside `Link.of(...)`. You can inspect it with `search.isTemplated()` and view its variables via `search.getVariableNames()`. When serialized to HAL, the link is marked `templated: true`.
 
-Trong template:
+In the template:
 
-- `q` là từ khóa tìm kiếm.
-- `status` là filter theo trạng thái.
-- `page` là số trang.
-- `size` là số phần tử tối đa trong một trang.
-- `sort` là tiêu chí và hướng sắp xếp.
+- `q` is the search keyword.
+- `status` is the status filter.
+- `page` is the page number.
+- `size` is the maximum number of items per page.
+- `sort` is the sort criterion and direction.
 
-Ví dụ representation collection có search link:
+Example collection representation with a search link:
 
 ~~~java
 import org.springframework.hateoas.CollectionModel;
@@ -107,29 +107,29 @@ CollectionModel<OrderModel> model =
             .withRel(IanaLinkRelations.SEARCH));
 ~~~
 
-Đây là ví dụ minh họa cấu trúc. Trong ứng dụng thực tế, nên xây href từ mapping controller hoặc URI builder của Spring để giữ đúng context path, servlet path và cấu hình proxy. Một URI template thủ công phù hợp khi API có target ổn định và các biến được quản lý rõ ràng.
+This example illustrates the structure. In a real application, build `href` from controller mappings or Spring URI builders to preserve context path, servlet path, and proxy configuration. A manual URI template is suitable when the API has a stable target and explicitly managed variables.
 
-### Vì sao dùng relation search?
+### Why use the search relation?
 
-Relation `search` có semantics được đăng ký trong IANA Link Relations. Client có thể tìm link theo relation thay vì phụ thuộc tên đường dẫn `/orders/search`. Server có thể thay đổi cấu trúc URI mà vẫn giữ relation và semantics của thao tác.
+The `search` relation has semantics registered in IANA Link Relations. Clients can locate the link by relation rather than depending on the `/orders/search` path name. The server can change the URI structure while keeping the relation and operation semantics intact.
 
-Client nên coi href là đích do server công bố. Không nên giả định search luôn nằm ở `/search`, luôn là con của collection, hoặc luôn có cùng tên query parameter giữa các API.
+Clients should treat `href` as a server-advertised target. Never assume search is always located at `/search`, is always a child of the collection, or always uses identical query parameter names across APIs.
 
-### URI template không phải form body
+### URI templates are not form bodies
 
-Search GET thường đưa filter vào query string:
+GET searches typically place filters in the query string:
 
 ~~~http
 GET /orders/search?q=keyboard&status=PAID
 ~~~
 
-Các biến `q` và `status` trong URI template mở rộng URI. Chúng không phải các property của JSON body. Nếu API thiết kế một thao tác tìm kiếm bằng POST với body phức tạp, input model và media type của body phải được mô tả riêng trong affordance hoặc media type hỗ trợ form.
+The `q` and `status` variables in the URI template expand the URI. They are not JSON body properties. If an API designs a POST search operation with a complex body, the input model and body media type must be described separately via affordances or form-capable media types.
 
-## Thiết kế endpoint tìm kiếm có phân trang
+## Designing a paginated search endpoint
 
-Trong Spring MVC, Spring Data `Pageable` có thể nhận các tham số `page`, `size` và `sort`. Repository hoặc service trả `Page<T>`, sau đó `PagedResourcesAssembler` chuyển trang thành `PagedModel<D>`.
+In Spring MVC, Spring Data `Pageable` can bind `page`, `size`, and `sort` parameters. The repository or service returns `Page<T>`, and `PagedResourcesAssembler` converts that page into a `PagedModel<D>`.
 
-Ví dụ domain và response DTO:
+Example domain and response DTO:
 
 ~~~java
 public record Order(
@@ -145,7 +145,7 @@ public record OrderResponse(
 ) {}
 ~~~
 
-Assembler tạo representation có self link cho từng đơn hàng:
+The assembler creates a representation with a `self` link for each order:
 
 ~~~java
 import org.springframework.hateoas.EntityModel;
@@ -172,7 +172,7 @@ class OrderModelAssembler
 }
 ~~~
 
-Controller nhận filter cùng `Pageable`:
+Controller accepting filters along with `Pageable`:
 
 ~~~java
 import org.springframework.data.domain.Page;
@@ -215,11 +215,11 @@ class OrderController {
 }
 ~~~
 
-Ví dụ giả định `OrderService.search(query, status, pageable)` trả về `Page<Order>` và `OrderStatus` là enum. `PagedResourcesAssembler` chuyển mỗi `Order` thành `EntityModel<OrderResponse>`, đồng thời tạo page metadata và navigation links. Endpoint `one(id)` cần được khai báo trong controller thực tế để assembler tạo self link.
+The example assumes `OrderService.search(query, status, pageable)` returns `Page<Order>` and `OrderStatus` is an enum. `PagedResourcesAssembler` converts each `Order` into an `EntityModel<OrderResponse>`, while generating page metadata and navigation links. The `one(id)` endpoint must be declared in the actual controller for the assembler to build `self` links.
 
-Để Spring MVC phân giải `Pageable` và cung cấp `PagedResourcesAssembler`, ứng dụng cần bật Spring Data Web support. Spring Boot thường tự cấu hình phần này khi có dependency phù hợp; với cấu hình thủ công, dùng `@EnableSpringDataWebSupport` và tích hợp Spring HATEOAS tương ứng.
+For Spring MVC to resolve `Pageable` and provide `PagedResourcesAssembler`, the application must enable Spring Data Web support. Spring Boot normally auto-configures this when the appropriate dependencies are present; for manual configuration, use `@EnableSpringDataWebSupport` and the corresponding Spring HATEOAS integration.
 
-Mặc định, `pagedAssembler.toModel(result, assembler)` dùng URI của request hiện tại làm cơ sở tạo page links. Nếu cần chỉ định một base link khác, có thể dùng overload nhận `Link`:
+By default, `pagedAssembler.toModel(result, assembler)` uses the current request URI as the base for generating page links. If you need to specify a different base link, use the overload accepting a `Link`:
 
 ~~~java
 Link searchSelf = linkTo(methodOn(OrderController.class)
@@ -228,19 +228,19 @@ Link searchSelf = linkTo(methodOn(OrderController.class)
 return pagedAssembler.toModel(result, assembler, searchSelf);
 ~~~
 
-Base link cần chứa target search cùng các filter hiện tại. Assembler sẽ điều chỉnh các tham số phân trang theo `PageableHandlerMethodArgumentResolver`. Cách này hữu ích khi page links cần trỏ đến một URI khác với URI của request hiện tại.
+The base link must contain the search target along with the current filters. The assembler adjusts pagination parameters according to `PageableHandlerMethodArgumentResolver`. This is useful when page links need to point to a different URI than the current request URI.
 
-### Pageable nhận những tham số nào?
+### Which parameters does Pageable accept?
 
-Spring Data Web hỗ trợ các tham số phổ biến:
+Spring Data Web supports common parameters:
 
-| Tham số | Ý nghĩa | Ví dụ |
+| Parameter | Meaning | Example |
 | --- | --- | --- |
-| `page` | Chỉ số trang, mặc định là 0 | page=0 |
-| `size` | Số phần tử yêu cầu trong một trang, mặc định thường là 20 | size=20 |
-| `sort` | Trường sắp xếp và hướng; có thể lặp tham số để thêm tiêu chí | sort=createdAt,desc |
+| `page` | Page index, defaulting to 0 | page=0 |
+| `size` | Requested number of items per page, typically defaulting to 20 | size=20 |
+| `sort` | Sort field and direction; can be repeated for additional criteria | sort=createdAt,desc |
 
-Có thể đặt mặc định:
+You can set defaults:
 
 ~~~java
 @PageableDefault(
@@ -251,26 +251,26 @@ Có thể đặt mặc định:
 Pageable pageable
 ~~~
 
-Đoạn ví dụ cần import `org.springframework.data.domain.Sort` và `org.springframework.data.web.PageableDefault`. Cú pháp sort của Spring Data Web cũng cho phép lặp query parameter, ví dụ `?sort=createdAt,desc&sort=id,desc`.
+The snippet requires importing `org.springframework.data.domain.Sort` and `org.springframework.data.web.PageableDefault`. Spring Data Web sort syntax also allows repeated query parameters, such as `?sort=createdAt,desc&sort=id,desc`.
 
-Giá trị mặc định phải thống nhất giữa endpoint, search template và tài liệu API. Search template có thể để `page`, `size` và `sort` là biến tùy chọn vì server có thể áp dụng default khi client bỏ qua.
+Default values must be consistent across the endpoint, search template, and API documentation. The search template can leave `page`, `size`, and `sort` as optional variables because the server can apply defaults when the client omits them.
 
-### Giới hạn page size
+### Limiting page size
 
-Không nên cho client yêu cầu page size tùy ý. Đặt giới hạn tối đa ở cấu hình Spring Data Web hoặc trong tầng service để bảo vệ database và bộ nhớ. Ví dụ:
+Clients should not be allowed to request arbitrary page sizes. Configure a maximum limit in Spring Data Web configuration or in the service layer to protect the database and memory. For example:
 
 ~~~java
 @PageableDefault(size = 20)
 Pageable pageable
 ~~~
 
-`@PageableDefault` đặt giá trị mặc định, không phải giới hạn tối đa. Giới hạn tối đa cần cấu hình resolver hoặc kiểm tra và chuẩn hóa `Pageable` trước khi truy vấn.
+`@PageableDefault` sets the default value, not the maximum limit. Maximum limits require configuring the resolver or validating and normalizing `Pageable` before executing the query.
 
-## PagedModel và page metadata
+## PagedModel and page metadata
 
-`PagedModel<T>` là representation cho một collection có phân trang. Nó chứa content, metadata về trang và các link điều hướng.
+`PagedModel<T>` is the representation for a paginated collection. It contains the content, page metadata, and navigation links.
 
-Ví dụ response:
+Example response:
 
 ~~~json
 {
@@ -314,87 +314,87 @@ Ví dụ response:
 }
 ~~~
 
-Các giá trị trên chỉ minh họa một trang ở giữa kết quả. Trong response thực tế, link có thể là URI tuyệt đối hoặc tương đối tùy cấu hình; các relation không phù hợp với vị trí hiện tại sẽ không xuất hiện.
+The values above merely illustrate a middle page of results. In a real response, links may be absolute or relative URIs depending on configuration; relations that do not apply to the current position will not appear.
 
-Metadata page thường cho biết:
+Page metadata typically reports:
 
-- `size`: kích thước trang.
-- `totalElements`: tổng số phần tử thỏa truy vấn.
-- `totalPages`: tổng số trang.
-- `number`: chỉ số trang hiện tại.
+- `size`: page size.
+- `totalElements`: total number of items matching the query.
+- `totalPages`: total number of pages.
+- `number`: current page index.
 
-Client có thể dùng metadata để hiển thị “trang 2 trên 5” hoặc “85 kết quả”. Tuy nhiên, client nên theo các link để điều hướng vì server có thể thay đổi cách đánh số trang hoặc dùng chiến lược phân trang khác trong tương lai.
+Clients can use metadata to display "page 2 of 5" or "85 results". However, clients should follow the links for navigation because the server may change page numbering or switch to a different pagination strategy in the future.
 
-### Vai trò của từng relation
+### Role of each relation
 
-| Relation | Có thể xuất hiện khi | Client sử dụng |
+| Relation | May appear when | Client usage |
 | --- | --- | --- |
-| `self` | Trang hiện tại có representation | Tải lại trang hiện tại |
-| `first` | Collection có trang đầu | Quay về trang đầu |
-| `prev` | Trang hiện tại có trang đứng trước | Lùi một trang |
-| `next` | Trang hiện tại có trang đứng sau | Tiến một trang |
-| `last` | Có thể xác định trang cuối | Đi đến trang cuối |
+| `self` | The current page has a representation | Reload the current page |
+| `first` | The collection has a first page | Jump back to the first page |
+| `prev` | The current page has a preceding page | Move back one page |
+| `next` | The current page has a following page | Advance one page |
+| `last` | The last page can be determined | Jump to the last page |
 
-Trang đầu thường không có `prev`; trang cuối không có `next`. Nếu không có kết quả, response vẫn có thể là một page rỗng với metadata phù hợp, nhưng không có link next/last.
+The first page usually has no `prev`; the last page has no `next`. If there are no results, the response can still be an empty page with valid metadata, without `next`/`last` links.
 
-`PagedResourcesAssembler` mặc định tạo `prev` và `next` theo trạng thái trang. `first` và `last` không nhất thiết xuất hiện trong mọi response; có thể bật chúng bằng `setForceFirstAndLastRels(true)` nếu hợp đồng API muốn luôn công bố hai relation này. Vì vậy, client phải kiểm tra sự tồn tại của link trước khi dùng.
+`PagedResourcesAssembler` generates `prev` and `next` by default based on page state. `first` and `last` do not necessarily appear in every response; you can enable them with `setForceFirstAndLastRels(true)` if the API contract requires always advertising both relations. Therefore, clients must check for link presence before using them.
 
-Ví dụ cấu hình khi muốn luôn có `first` và `last`:
+Example configuration when you always want `first` and `last`:
 
 ~~~java
 pagedAssembler.setForceFirstAndLastRels(true);
 return pagedAssembler.toModel(result, assembler);
 ~~~
 
-Đặt tùy chọn trên instance `PagedResourcesAssembler` nhận được trong controller trước khi gọi `toModel`. Nếu muốn áp dụng thống nhất cho nhiều endpoint, hãy đóng gói tùy chọn này trong cấu hình hoặc thành phần dùng chung của ứng dụng.
+Set the option on the `PagedResourcesAssembler` instance injected into the controller before calling `toModel`. To apply this uniformly across endpoints, encapsulate the option in shared configuration or a reusable application component.
 
-## Giữ filter và sorting khi phân trang
+## Preserving filters and sorting across pagination
 
-Một search request thường có nhiều tham số:
+A search request often carries multiple parameters:
 
 ~~~http
 GET /orders/search?q=keyboard&status=PAID&sort=createdAt,desc&page=0&size=20
 ~~~
 
-Khi client theo link `next`, query state phải được giữ lại:
+When the client follows the `next` link, query state must be preserved:
 
 ~~~http
 GET /orders/search?q=keyboard&status=PAID&sort=createdAt,desc&page=1&size=20
 ~~~
 
-Chỉ `page` thay đổi; `q`, `status`, `sort` và `size` tiếp tục giữ nguyên. Nếu link next làm mất filter, client có thể nhận một tập kết quả khác và việc duyệt trang trở nên sai lệch.
+Only `page` changes; `q`, `status`, `sort`, and `size` remain intact. If the `next` link drops filters, the client may receive a different dataset and page traversal becomes inconsistent.
 
-`PagedResourcesAssembler` tạo các link phân trang dựa trên request hiện tại và `Pageable`. Với cấu hình Spring MVC/Spring Data chuẩn, các query parameter khác của request thường được giữ khi page link được tạo và các tham số phân trang được cập nhật. Nếu ứng dụng tùy biến URI building, dùng reverse proxy hoặc tự tạo page links, hãy kiểm tra response thực tế để bảo đảm filter và sort không bị mất.
+`PagedResourcesAssembler` builds pagination links from the current request and `Pageable`. With standard Spring MVC/Spring Data configuration, other request query parameters are normally preserved when page links are created and pagination parameters are updated. If the application customizes URI building, sits behind a reverse proxy, or constructs page links manually, inspect actual responses to ensure filters and sorting are not lost.
 
-### Khi filter thay đổi, bắt đầu lại từ trang đầu
+### When filters change, restart from the first page
 
-Giả sử client đang ở trang 4 của truy vấn `status=PAID`. Người dùng đổi filter thành `status=CANCELLED`. Không nên tiếp tục dùng `next` của truy vấn cũ. Client cần mở search template với filter mới và bắt đầu từ trang 0:
+Suppose the client is on page 4 of the query `status=PAID`. The user changes the filter to `status=CANCELLED`. Do not reuse `next` from the old query. The client must expand the search template with the new filter and start from page 0:
 
 ~~~text
-Truy vấn cũ:
+Old query:
 /orders/search?status=PAID&page=4&size=20
 
-Truy vấn mới:
+New query:
 /orders/search?status=CANCELLED&page=0&size=20
 ~~~
 
-Lý do là tập kết quả và số trang đã thay đổi. Trang 4 có thể không tồn tại trong tập kết quả mới.
+The reason is that the result set and total page count have changed. Page 4 may not even exist in the new result set.
 
-### Sort phải ổn định
+### Sorting must be deterministic
 
-Nếu nhiều bản ghi có cùng giá trị sort, thứ tự giữa chúng có thể thay đổi giữa các lần truy vấn. Để pagination ổn định, nên bổ sung một trường tie-breaker duy nhất, thường là ID:
+If multiple records share the same sort value, their relative order can shift between queries. For stable pagination, add a unique tie-breaker field, typically the ID:
 
 ~~~http
 sort=createdAt,desc&sort=id,desc
 ~~~
 
-Sort ổn định giảm nguy cơ một item bị lặp hoặc bị bỏ qua khi dữ liệu thay đổi giữa các request. Với dữ liệu thay đổi liên tục hoặc collection rất lớn, cursor/keyset pagination có thể phù hợp hơn offset pagination.
+Deterministic sorting reduces the risk of items being duplicated or skipped when data changes between requests. For continuously changing data or very large collections, cursor/keyset pagination may be more suitable than offset pagination.
 
-Tên trường trong `sort` là dữ liệu do client gửi. Spring Data phân giải các tên thuộc tính này từ request nhưng không tự xác thực chúng với domain model. Ứng dụng cần whitelist trường được phép sắp xếp và giới hạn số tiêu chí, tránh để client sắp xếp theo thuộc tính nội bộ hoặc gây truy vấn tốn kém.
+Field names in `sort` are client-supplied input. Spring Data resolves these property names from the request without automatically validating them against the domain model's public contract. The application must allowlist sortable fields and limit the number of sort criteria to prevent clients from sorting by internal properties or triggering expensive queries.
 
-## Mở rộng search link ở client
+## Expanding the search link on the client
 
-Client lấy search relation từ collection resource, sau đó mở rộng URI template:
+The client retrieves the `search` relation from the collection resource and expands the URI template:
 
 ~~~java
 import java.util.Map;
@@ -414,9 +414,9 @@ Link firstSearch = search.expand(Map.of(
     "sort", "createdAt,desc"));
 ~~~
 
-`expand` thay các biến trong URI template bằng giá trị tương ứng. Các giá trị cần được encode đúng theo URI template; không nối chuỗi query bằng phép cộng thủ công.
+`expand` substitutes variables in the URI template with the corresponding values. Values must be properly encoded per URI template rules; do not concatenate query strings manually with `+`.
 
-Gọi endpoint bằng WebClient:
+Calling the endpoint with WebClient:
 
 ~~~java
 import org.springframework.hateoas.EntityModel;
@@ -434,11 +434,11 @@ Mono<PagedModel<EntityModel<OrderResponse>>> firstPage =
             new TypeReferences.PagedModelType<EntityModel<OrderResponse>>() {});
 ~~~
 
-Ví dụ giả định `webClient` đã có base URL hoặc search href là URI tuyệt đối, đồng thời hypermedia decoder đã được cấu hình. Generic type reference giúp client giữ được content type của từng item và links của chúng.
+The example assumes `webClient` already has a base URL configured or the search `href` is an absolute URI, and that hypermedia decoders are configured. The generic type reference preserves the content type of each item and its links.
 
-## Theo link next và prev
+## Following next and prev links
 
-Sau khi nhận `PagedModel`, client tìm link điều hướng:
+After receiving a `PagedModel`, the client looks up navigation links:
 
 ~~~java
 import java.util.Optional;
@@ -452,7 +452,7 @@ Optional<Link> next = page.getLink(IanaLinkRelations.NEXT);
 Optional<Link> previous = page.getLink(IanaLinkRelations.PREV);
 ~~~
 
-Nếu link tồn tại, client gọi đúng href:
+If the link exists, the client calls its exact `href`:
 
 ~~~java
 Mono<PagedModel<EntityModel<OrderResponse>>> loadNext(
@@ -469,35 +469,35 @@ Mono<PagedModel<EntityModel<OrderResponse>>> loadNext(
 }
 ~~~
 
-Đoạn mã thể hiện nguyên tắc điều hướng; ứng dụng cần xử lý trường hợp link tương đối bằng base URL thích hợp và chuyển lỗi HTTP thành trạng thái UI hoặc lỗi nghiệp vụ phù hợp.
+This snippet demonstrates the navigation principle; applications must handle relative links with an appropriate base URL and translate HTTP errors into appropriate UI states or domain errors.
 
-Client không nên:
+Clients should not:
 
-- Tự cộng `page + 1` để tạo URL next.
-- Giả định `size` luôn bằng 20.
-- Bỏ qua filter hoặc sort đang áp dụng.
-- Gọi next khi relation không có.
-- Ghép thêm query parameter vào href đã được server cung cấp mà không hiểu semantics của link.
+- Manually increment `page + 1` to construct the next URL.
+- Assume `size` is always 20.
+- Drop active filters or sorting.
+- Request `next` when the relation is absent.
+- Append extra query parameters onto a server-provided `href` without understanding link semantics.
 
-Theo link giúp client thích ứng nếu server thay đổi URI, page size mặc định hoặc chiến lược điều hướng.
+Following links lets the client adapt if the server changes URIs, default page sizes, or navigation strategies.
 
-## Offset pagination và cursor pagination
+## Offset pagination vs. cursor pagination
 
-`Pageable` và `PagedModel` thường được dùng cho offset/page-number pagination. Request chỉ rõ page và size:
+`Pageable` and `PagedModel` are typically used for offset/page-number pagination. The request specifies `page` and `size`:
 
 ~~~http
 GET /orders/search?status=PAID&page=3&size=20
 ~~~
 
-Offset pagination phù hợp với nhiều màn hình quản trị và collection có quy mô vừa phải. Tuy nhiên, khi dữ liệu được thêm hoặc xóa trong lúc client đang duyệt, offset có thể dịch chuyển khiến kết quả giữa các trang thay đổi.
+Offset pagination suits many admin screens and medium-sized collections. However, when records are inserted or deleted while the client is paging, offsets can shift and cause results to drift across pages.
 
-Cursor pagination dùng một token đại diện vị trí tiếp tục:
+Cursor pagination uses a token representing the continuation position:
 
 ~~~http
 GET /orders/search?status=PAID&cursor=eyJjcmVhdGVkQXQiOi...
 ~~~
 
-Response công bố link `next` chứa cursor mới. Client không cần hiểu hoặc tự tạo token; nó chỉ theo link:
+The response advertises a `next` link containing the new cursor. The client does not need to understand or construct the token; it simply follows the link:
 
 ~~~json
 {
@@ -512,34 +512,34 @@ Response công bố link `next` chứa cursor mới. Client không cần hiểu 
 }
 ~~~
 
-Cursor pagination có thể ổn định và hiệu quả hơn với collection lớn hoặc thay đổi thường xuyên. `PagedModel` và `PagedResourcesAssembler` được thiết kế xoay quanh page metadata; cursor API có thể dùng `CollectionModel` hoặc representation tùy chỉnh với `next`/`prev` links và metadata cursor riêng. Không nên ép cursor token vào trường `page` nếu semantics không phải page number.
+Cursor pagination can be more stable and efficient for large or frequently mutated collections. `PagedModel` and `PagedResourcesAssembler` are designed around page metadata; a cursor API can use `CollectionModel` or a custom representation with `next`/`prev` links and dedicated cursor metadata. Do not force a cursor token into the `page` field if its semantics are not a page number.
 
-## Collection rỗng và các trang biên
+## Empty collections and boundary pages
 
-Search pagination cần xác định rõ hành vi ở những trường hợp đặc biệt:
+Search pagination must define clear behavior for edge cases:
 
-| Trường hợp | Hành vi mong đợi |
+| Case | Expected behavior |
 | --- | --- |
-| Không có filter | Trả trang đầu theo default và size |
-| Filter khớp nhiều kết quả | Trả page cùng links điều hướng |
-| Filter không khớp kết quả | Trả page rỗng hợp lệ |
-| Trang đầu | Không có `prev` |
-| Trang cuối | Không có `next` |
-| Page vượt quá tổng số trang | Theo chính sách API: page rỗng hoặc lỗi validation |
-| Size bằng 0 hoặc âm | Từ chối hoặc chuẩn hóa theo chính sách đã công bố |
-| Size quá lớn | Giới hạn ở mức tối đa |
+| No filter | Return the first page with default sort and size |
+| Filter matches multiple results | Return the page with navigation links |
+| Filter matches no results | Return a valid empty page |
+| First page | No `prev` link |
+| Last page | No `next` link |
+| Page exceeds total pages | Follow API policy: empty page or validation error |
+| Size is 0 or negative | Reject or normalize according to published policy |
+| Size exceeds maximum | Cap at the maximum allowed size |
 
-Không nên trả 404 chỉ vì filter không có kết quả. Search collection vẫn tồn tại; tập kết quả của truy vấn chỉ đang rỗng. Cần phân biệt trường hợp endpoint hoặc tài nguyên cha không tồn tại với trường hợp truy vấn hợp lệ không tìm thấy item.
+Do not return 404 merely because a filter matches zero results. The search collection still exists; the query's result set simply happens to be empty. Distinguish between a nonexistent endpoint or parent resource and a valid query returning zero items.
 
-### Tổng số kết quả có thể tốn chi phí
+### Total result counts can be expensive
 
-`Page<T>` thường cần tổng số phần tử để tạo `totalElements` và `totalPages`. Với truy vấn phức tạp hoặc dữ liệu rất lớn, phép đếm có thể tốn kém. Có thể cân nhắc `Slice<T>` cùng `SlicedModel<T>` và `SlicedResourcesAssembler` nếu client chỉ cần biết còn trang tiếp theo hay không. Khi đổi loại phân trang, representation và metadata cần phản ánh đúng semantics mới.
+`Page<T>` typically requires a total element count to populate `totalElements` and `totalPages`. For complex queries or very large tables, counting can be expensive. Consider `Slice<T>` with `SlicedModel<T>` and `SlicedResourcesAssembler` if the client only needs to know whether a next page exists. When changing pagination types, update the representation and metadata to reflect the new semantics accurately.
 
-## Kiểm thử search pagination
+## Testing search pagination
 
-Nên kiểm thử cả hành vi tìm kiếm, page metadata và links. Chỉ xác minh số phần tử trong `_embedded` là chưa đủ.
+Tests should verify search behavior, page metadata, and links together. Checking only the number of items in `_embedded` is not enough.
 
-### Kiểm thử endpoint trả PagedModel
+### Testing an endpoint returning PagedModel
 
 ~~~java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -578,11 +578,11 @@ class OrderSearchPaginationTest {
 }
 ~~~
 
-Test giả định dữ liệu chuẩn bị có ít nhất một đơn hàng PAID và relation collection được cấu hình là `orders`. Nếu có hơn hai kết quả, trang đầu còn có thể chứa `next`.
+The test assumes test fixtures contain at least one `PAID` order and the collection relation is configured as `orders`. If more than two matches exist, the first page can also contain `next`.
 
-### Kiểm tra filter được giữ trong page links
+### Verifying filters are preserved in page links
 
-Với dữ liệu có nhiều hơn một trang, kiểm tra href của `next` vẫn chứa filter và sort:
+With multi-page data, assert that the `next` href retains the filter and sort:
 
 ~~~java
 mockMvc.perform(get("/orders/search")
@@ -600,9 +600,9 @@ mockMvc.perform(get("/orders/search")
         )));
 ~~~
 
-Trong test thực tế, có thể parse href thành URI và kiểm tra từng query parameter để tránh phụ thuộc thứ tự hoặc encoding.
+In production tests, you can parse `href` into a `URI` and inspect individual query parameters to avoid sensitivity to parameter order or encoding.
 
-### Kiểm tra search relation
+### Verifying the search relation
 
 ~~~java
 mockMvc.perform(get("/orders")
@@ -611,7 +611,7 @@ mockMvc.perform(get("/orders")
     .andExpect(jsonPath("$._links.search.href").exists());
 ~~~
 
-Nếu API dùng URI template, hãy xác minh link được đánh dấu `templated` và có các biến mong đợi theo output của media type:
+If the API uses a URI template, verify the link is marked `templated` and includes the expected variables according to the media type output:
 
 ~~~json
 {
@@ -624,50 +624,50 @@ Nếu API dùng URI template, hãy xác minh link được đánh dấu `templat
 }
 ~~~
 
-Các trường hợp nên kiểm thử:
+Cases to test:
 
-1. Collection resource công bố relation `search`.
-2. Search template có đủ biến filter, page, size và sort.
-3. Client mở rộng template tạo đúng request URI.
-4. Endpoint áp dụng filter trước khi phân trang.
-5. Page metadata phản ánh đúng trang và tổng kết quả.
-6. `next` và `prev` chỉ xuất hiện khi có trang tương ứng.
-7. Page links giữ nguyên filter, sort và page size.
-8. Filter mới bắt đầu truy vấn từ trang đầu.
-9. Collection rỗng vẫn trả representation hợp lệ.
-10. Page size vượt giới hạn được xử lý theo chính sách.
-11. Client theo href thay vì tự ghép URI.
-12. Response có Content-Type phù hợp với `Accept`.
+1. The collection resource advertises the `search` relation.
+2. The search template includes all filter, `page`, `size`, and `sort` variables.
+3. Client template expansion produces the expected request URI.
+4. The endpoint applies filters before pagination.
+5. Page metadata accurately reflects the current page and total results.
+6. `next` and `prev` appear only when the corresponding page exists.
+7. Page links preserve filters, sort order, and page size.
+8. A new filter starts querying from the first page.
+9. An empty collection still returns a valid representation.
+10. Page sizes exceeding the limit are handled according to policy.
+11. Clients follow `href` instead of constructing URIs manually.
+12. The response has a `Content-Type` matching `Accept`.
 
-## Những sai lầm thường gặp
+## Common mistakes
 
-**Chỉ công bố endpoint search mà không có relation.** Client phải biết URI cụ thể. Dùng relation `search` để client khám phá thao tác.
+**Advertising a search endpoint without a relation.** Clients must know the concrete URI. Use the `search` relation so clients can discover the operation.
 
-**Nhầm search link với next link.** Search link bắt đầu một truy vấn; next link tiếp tục truy vấn hiện tại ở trang sau.
+**Confusing the search link with the next link.** The search link starts a query; the `next` link continues the current query on the following page.
 
-**Tự ghép URL trang kế tiếp.** Theo relation `next` hoặc `prev` do server trả về để tránh phụ thuộc cấu trúc URI.
+**Constructing the next page URL manually.** Follow the server-returned `next` or `prev` relation to avoid coupling to URI structure.
 
-**Làm mất filter khi tạo page links.** Giữ query state của search trong `self`, `first`, `prev`, `next` và `last`.
+**Dropping filters when building page links.** Preserve the search query state in `self`, `first`, `prev`, `next`, and `last`.
 
-**Đổi filter nhưng giữ page cũ.** Khi tiêu chí tìm kiếm thay đổi, bắt đầu lại từ trang đầu của tập kết quả mới.
+**Changing filters while keeping the old page number.** When search criteria change, restart from the first page of the new result set.
 
-**Chỉ dùng page metadata để điều hướng.** Metadata hữu ích để hiển thị, nhưng link mới là hướng dẫn điều hướng do server công bố.
+**Using page metadata alone for navigation.** Metadata is useful for display, but links are the server-published navigation instructions.
 
-**Không giới hạn page size.** Client có thể yêu cầu payload quá lớn. Đặt default và maximum rõ ràng.
+**Failing to cap page size.** Clients could request excessively large payloads. Define explicit defaults and maximum limits.
 
-**Sắp xếp không ổn định.** Khi nhiều bản ghi có cùng giá trị sort, thêm tie-breaker duy nhất để giảm lặp hoặc bỏ sót item giữa các trang.
+**Non-deterministic sorting.** When multiple records share the same sort value, add a unique tie-breaker to reduce duplicate or skipped items between pages.
 
-**Dùng Page cho mọi collection.** Nếu không cần tổng số phần tử, cân nhắc Slice hoặc cursor pagination để tránh truy vấn đếm tốn kém.
+**Using Page for every collection.** If total counts are unnecessary, consider `Slice` or cursor pagination to avoid costly count queries.
 
-**Trả 404 khi search không có kết quả.** Một truy vấn hợp lệ không có item thường nên trả page rỗng.
+**Returning 404 when search yields no results.** A valid query with no matching items should generally return an empty page.
 
-## Kết luận
+## Conclusion
 
-Search pagination kết hợp search relation và page navigation links. Search link công bố URI template để client bắt đầu truy vấn với filter, sort, page và size; endpoint trả `PagedModel` chứa embedded items, page metadata và các relation như `self`, `first`, `prev`, `next`, `last`. Spring Data `Pageable` nhận tham số phân trang, còn `PagedResourcesAssembler` chuyển `Page<T>` thành representation hypermedia.
+Search pagination combines the `search` relation with page navigation links. The search link advertises a URI template so clients can initiate queries with filters, sorting, `page`, and `size`; the endpoint returns a `PagedModel` containing embedded items, page metadata, and relations such as `self`, `first`, `prev`, `next`, and `last`. Spring Data `Pageable` binds pagination parameters, while `PagedResourcesAssembler` converts `Page<T>` into a hypermedia representation.
 
-Hãy giữ filter và sort trong các page links, bắt đầu lại từ trang đầu khi filter thay đổi, giới hạn page size và dùng sort ổn định. Client nên mở rộng search template rồi theo link next/prev do server trả về thay vì tự tạo URL. Kiểm thử cả kết quả lọc, metadata page, sự tồn tại của relation và việc giữ query state để bảo đảm quá trình duyệt kết quả nhất quán.
+Preserve filters and sorting in page links, restart from the first page when filters change, enforce page size limits, and use deterministic sorting. Clients should expand the search template and follow server-returned `next`/`prev` links instead of building URLs themselves. Test filtered results, page metadata, relation presence, and query state preservation to ensure consistent result browsing.
 
-Tài liệu tham khảo:
+References:
 
 - [Spring HATEOAS Reference — Pagination](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#fundamentals.paging).
 - [Spring HATEOAS Reference — Links and URI templates](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#fundamentals.links).

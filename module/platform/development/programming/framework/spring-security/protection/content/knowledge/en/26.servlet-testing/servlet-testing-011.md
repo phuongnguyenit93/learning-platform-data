@@ -1,35 +1,35 @@
-# Kiểm tra HTTP redirect cùng HSTS của yêu cầu secure
+# Testing HTTP Redirects and HSTS for Secure Requests
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Trong chương **Kiểm thử Servlet** của module **SPRING_SECURITY_HTTP_PROTECTION**, yêu cầu không dừng ở việc mở trang được bằng HTTPS: cần **chứng minh** rằng ứng dụng chuyển một request HTTP sang HTTPS và phát chính sách **HTTP Strict Transport Security (HSTS)** đúng trên phản hồi HTTPS. Đây là một mắt xích của phòng vệ HTTP và trình duyệt trong Spring Security, kết hợp cấu hình security headers, Servlet, reverse proxy và kiểm thử lỗi triển khai.
+In the **Servlet Testing** chapter of the **SPRING_SECURITY_HTTP_PROTECTION** module, requirements do not stop at verifying that a page opens over HTTPS: you must **prove** that the application redirects an HTTP request to HTTPS and emits the proper **HTTP Strict Transport Security (HSTS)** policy on HTTPS responses. This is a key link in Spring Security's HTTP and browser defenses, combining security header configuration, Servlet mechanics, reverse proxies, and deployment failure testing.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **redirect từ HTTP sang HTTPS** với **header HSTS**.
-2. Cấu hình SecurityFilterChain yêu cầu kết nối bảo mật và chính sách HSTS có thời hạn, phạm vi rõ ràng.
-3. Viết test **MockMvc** cho status, Location, scheme, host, port và header Strict-Transport-Security.
-4. Kiểm tra những tình huống biên: HTTP/HTTPS, nhiều filter chain, HTTPS phía ngoài proxy nhưng HTTP phía trong, redirect loop, HSTS thiếu hoặc bị ghi đè.
-5. Biết giới hạn của MockMvc và bổ sung kiểm thử qua kết nối TLS thật cùng trình duyệt.
+1. Distinguish an **HTTP-to-HTTPS redirect** from the **HSTS header**.
+2. Configure a `SecurityFilterChain` to require secure connections and an HSTS policy with clear max-age and scope.
+3. Write **MockMvc** tests for status, `Location`, scheme, host, port, and the `Strict-Transport-Security` header.
+4. Test edge cases: HTTP/HTTPS, multiple filter chains, external HTTPS behind a proxy with internal HTTP, redirect loops, and missing or overwritten HSTS.
+5. Understand the limitations of MockMvc and supplement it with tests over real TLS connections and browsers.
 
-> **Phạm vi:** Spring Security **Servlet** (Spring MVC, SecurityFilterChain, MockMvc). WebFlux dùng SecurityWebFilterChain và WebTestClient nên nằm ngoài ví dụ lập trình ở đây.
+> **Scope:** Spring Security **Servlet** (`Spring MVC`, `SecurityFilterChain`, `MockMvc`). WebFlux uses `SecurityWebFilterChain` and `WebTestClient`, which are outside the code examples here.
 
-## 2. Redirect và HSTS giải quyết hai vấn đề khác nhau
+## 2. Redirects and HSTS Solve Two Different Problems
 
-**HTTP → HTTPS redirect** là hành động của server đối với request đến qua HTTP: trả về status trong nhóm 3xx cùng header Location mang URL HTTPS. Client có thể thực hiện request tiếp theo qua HTTPS. Redirect cần thiết khi người dùng hoặc HTTP client lần đầu truy cập bằng HTTP mà chưa biết chính sách của domain.
+An **HTTP → HTTPS redirect** is the server's action on a request arriving over HTTP: returning a 3xx status code with a `Location` header containing the HTTPS URL so the client can issue the follow-up request over HTTPS. Redirects are necessary when a user or HTTP client accesses the site over HTTP on first visit before learning the domain's policy.
 
-**HSTS** là header Strict-Transport-Security được trình duyệt chấp nhận từ **phản hồi qua kết nối HTTPS hợp lệ**. Trình duyệt ghi nhớ chính sách sử dụng HTTPS cho những lần truy cập sau đến host đó trong thời gian max-age. HSTS không thay thế cho cơ chế redirect ở lần đầu, trừ trường hợp host đã có chính sách HSTS từ trước hoặc nằm trong danh sách preload của trình duyệt.
+**HSTS** is the `Strict-Transport-Security` header accepted by browsers from a **response over a valid HTTPS connection**. The browser remembers the policy to use HTTPS for subsequent visits to that host for `max-age` seconds. HSTS does not replace the initial redirect mechanism unless the host already has an active HSTS policy cached or is on the browser's preload list.
 
-| Tiêu chí | HTTP → HTTPS redirect | HSTS |
+| Criterion | HTTP → HTTPS redirect | HSTS |
 |---|---|---|
-| Nơi thực hiện quyết định | Spring Security hoặc reverse proxy | Trình duyệt sau khi nhận header từ HTTPS |
-| Dấu hiệu | HTTP 3xx và Location: https://... | Strict-Transport-Security: max-age=... |
-| Tác dụng | Điều hướng request HTTP hiện tại | Chủ động sử dụng HTTPS cho các request tiếp theo |
-| Lượt truy cập đầu tiên qua HTTP | Có thể redirect nhưng request đầu đã đi qua HTTP | Chưa bảo vệ nếu browser chưa học chính sách hoặc chưa preload |
-| Phạm vi | URL, route hoặc host theo cấu hình | Host phát header và subdomain nếu bật includeSubDomains |
-| Kiểm thử | Status và Location | Header trên request HTTPS, sau đó hành vi browser |
+| Where decision occurs | Spring Security or reverse proxy | Browser after receiving header over HTTPS |
+| Indicator | HTTP 3xx and `Location: https://...` | `Strict-Transport-Security: max-age=...` |
+| Effect | Redirects the current HTTP request | Proactively upgrades subsequent requests to HTTPS |
+| First visit over HTTP | Can redirect, though the first request already traveled over HTTP | Not yet protected unless browser already learned policy or is preloaded |
+| Scope | URL, route, or host per configuration | Host emitting the header, plus subdomains if `includeSubDomains` is enabled |
+| Testing | Status and `Location` | Header on HTTPS request, then browser behavior |
 
-Ví dụ kỳ vọng khi truy cập domain giả định app.example.test:
+Expected example when accessing the hypothetical domain `app.example.test`:
 
 ~~~http
 GET /public/ping HTTP/1.1
@@ -39,9 +39,9 @@ HTTP/1.1 302 Found
 Location: https://app.example.test/public/ping
 ~~~
 
-Mã 302 chỉ là minh họa: cấu hình và phiên bản khác có thể phát một status redirect 3xx khác. **Chỉ kiểm tra 3xx là chưa đủ** vì redirect sang trang đăng nhập cũng có thể trả 302. Phải xem Location thật sự dùng HTTPS, đúng host và path.
+Code 302 is merely illustrative: other configurations and versions may emit a different 3xx redirect status. **Checking only 3xx is insufficient** because redirecting to a login page can also return 302. Verify that `Location` actually uses HTTPS with the exact host and path.
 
-Sau khi client truy cập lại URL HTTPS:
+After the client re-requests the HTTPS URL:
 
 ~~~http
 GET /public/ping HTTP/1.1
@@ -54,11 +54,11 @@ Content-Type: text/plain;charset=UTF-8
 pong
 ~~~
 
-Trình duyệt tuân thủ chuẩn bỏ qua HSTS được truyền bằng **HTTP thuần**. Vì vậy, việc ghi header HSTS lên response HTTP không làm lần truy cập đầu tiên an toàn. Spring Security Servlet thông thường chỉ ghi HSTS khi Servlet request được xem là secure.
+Standards-compliant browsers ignore HSTS delivered over **plain HTTP**. Therefore writing an HSTS header onto an HTTP response does not secure the first visit. Spring Security Servlet normally emits HSTS only when the Servlet request is considered secure.
 
-## 3. Chuẩn bị cấu hình SecurityFilterChain có thể kiểm thử
+## 3. Preparing a Testable SecurityFilterChain Configuration
 
-Chọn một endpoint công khai để tránh nhiễu từ quy tắc xác thực: GET /public/ping. Khi dùng endpoint yêu cầu đăng nhập, response 401 hoặc redirect đến /login có thể che khuất lỗi chuyển kênh. Cấu hình minh họa dưới đây yêu cầu **tất cả request** đều secure, nhưng cho phép truy cập công khai endpoint kiểm thử.
+Choose a public endpoint to avoid interference from authentication rules: `GET /public/ping`. Using an endpoint that requires login can yield a `401` or redirect to `/login`, masking channel-transport bugs. The sample configuration below requires **all requests** to be secure while allowing public access to the test endpoint.
 
 ~~~java
 package example.security;
@@ -96,7 +96,7 @@ public class WebSecurityConfig {
 }
 ~~~
 
-Endpoint sử dụng trong test:
+Endpoint used in the test:
 
 ~~~java
 package example.security;
@@ -113,19 +113,19 @@ public class PingController {
 }
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- **requiresChannel().anyRequest().requiresSecure()**: nếu request được nhìn nhận là insecure, Spring Security áp dụng quy tắc chuyển hướng sang HTTPS. Quy tắc này áp dụng cả tài nguyên được permitAll.
-- **httpStrictTransportSecurity()**: ghi HSTS vào phản hồi qua security filter chain khi request được nhận diện secure.
-- **maxAgeInSeconds(31536000)**: chính sách một năm, dùng ở đây làm giá trị rõ ràng để kiểm thử. Môi trường mới nên triển khai với thời hạn ngắn trước khi nâng lên.
-- **includeSubDomains(true)**: trình duyệt có thể áp dụng HSTS cho các subdomain của host. Chỉ dùng khi tất cả subdomain thuộc phạm vi này hỗ trợ HTTPS đúng chuẩn.
-- **httpBasic()**: cung cấp xác thực HTTP Basic cho các route còn lại của ví dụ; ứng dụng thực tế có thể thay bằng form login hoặc phương thức khác.
+- **`requiresChannel().anyRequest().requiresSecure()`**: if the request is perceived as insecure, Spring Security applies the rule redirecting to HTTPS. This rule applies even to `permitAll` resources.
+- **`httpStrictTransportSecurity()`**: writes HSTS onto responses through the security filter chain when the request is recognized as secure.
+- **`maxAgeInSeconds(31536000)`**: a one-year policy, used here as an explicit test value. New environments should roll out with a shorter duration before raising it.
+- **`includeSubDomains(true)`**: browsers may apply HSTS to subdomains of the host. Enable this only when every subdomain in scope properly supports HTTPS.
+- **`httpBasic()`**: provides HTTP Basic auth for the remaining routes in the example; real applications may use form login or another mechanism.
 
-Spring Security có cấu hình HSTS mặc định khi headers được bật và request secure. Ví dụ viết tường minh max-age và includeSubDomains để test tránh phụ thuộc mặc định thay đổi theo cấu hình hoặc phiên bản. Không tự bật chỉ thị preload chỉ để “bảo mật hơn”: thêm từ preload vào header không tự đăng ký domain trong danh sách preload của trình duyệt, và phạm vi/tác động có thể kéo dài.
+Spring Security has default HSTS settings when headers are enabled and the request is secure. The example specifies `max-age` and `includeSubDomains` explicitly so tests do not depend on defaults that may change across configurations or versions. Do not blindly enable `preload` just to "be more secure": adding `preload` to the header does not automatically register the domain in browser preload lists, and its scope/impact can be long-lasting.
 
-## 4. Kiểm thử MockMvc cho HTTP redirect và HTTPS HSTS
+## 4. MockMvc Testing for HTTP Redirects and HTTPS HSTS
 
-Với Spring Boot, dự án thường có spring-boot-starter-web, spring-boot-starter-security cùng spring-boot-starter-test và spring-security-test cho môi trường kiểm thử. Sử dụng **@SpringBootTest** kết hợp **@AutoConfigureMockMvc** để MockMvc được tạo từ WebApplicationContext có Spring Security filter chain.
+With Spring Boot, projects typically include `spring-boot-starter-web` and `spring-boot-starter-security`, plus `spring-boot-starter-test` and `spring-security-test` for testing. Use **`@SpringBootTest`** combined with **`@AutoConfigureMockMvc`** so `MockMvc` is built from the `WebApplicationContext` with the Spring Security filter chain.
 
 ~~~java
 package example.security;
@@ -193,15 +193,15 @@ class SecureChannelHstsTest {
 }
 ~~~
 
-### Hiểu từng assertion
+### Understanding Each Assertion
 
-Trong test HTTP, **secure(false)** mô phỏng trạng thái mà Servlet API thông báo kết nối không an toàn. **setScheme("http")**, **setServerName** và **setServerPort(80)** giúp URL redirect dự đoán được. Khi sử dụng cổng 80/443 tiêu chuẩn, Location không cần thêm :443. Test so sánh trọn URL để phát hiện host hoặc path bị đổi sai.
+In the HTTP test, **`secure(false)`** simulates the Servlet API reporting an insecure connection. **`setScheme("http")`**, **`setServerName`**, and **`setServerPort(80)`** make the redirect URL predictable. When standard ports 80/443 are used, `Location` does not need `:443`. Comparing the full URL catches unwanted host or path rewrites.
 
-Trong test HTTPS, **secure(true)** là tín hiệu chính của Servlet request; nó không kích hoạt một TLS handshake thật. Status 200 chứng minh endpoint công khai được xử lý bình thường thay vì bị redirect lần nữa. Matcher kiểm tra max-age và includeSubDomains bằng các thành phần quan trọng, không phụ thuộc khoảng trắng trong header.
+In the HTTPS test, **`secure(true)`** is the primary Servlet request signal; it does not trigger a real TLS handshake. Status 200 proves the public endpoint executes normally instead of redirecting again. The matcher verifies `max-age` and `includeSubDomains` by key tokens without relying on exact whitespace in the header.
 
-Assertion không có HSTS trên response HTTP phản ánh hành vi HSTS header writer thông thường của Spring Security. HSTS trên response HTTP không được trình duyệt tin cậy. Trong hạ tầng có proxy tùy chỉnh header, điều cần xác minh cuối cùng vẫn là **HSTS trên response HTTPS công khai**.
+Asserting the absence of HSTS on the HTTP response reflects Spring Security's standard HSTS header writer behavior. HSTS on an HTTP response is ignored by browsers. In infrastructure with a proxy customizing headers, the ultimate check remains **HSTS on the public HTTPS response**.
 
-**Lưu ý quan trọng:** Nếu tự khởi tạo MockMvc bằng standaloneSetup mà không gắn springSecurityFilterChain, test sẽ bỏ qua bộ lọc bảo mật. Với cấu hình tự tạo từ WebApplicationContext, có thể áp dụng bộ tích hợp Spring Security:
+**Important note:** Constructing `MockMvc` via `standaloneSetup` without attaching `springSecurityFilterChain` skips the security filters. When constructing manually from `WebApplicationContext`, apply the Spring Security setup:
 
 ~~~java
 MockMvc mvc = MockMvcBuilders
@@ -210,13 +210,13 @@ MockMvc mvc = MockMvcBuilders
     .build();
 ~~~
 
-Các phương thức MockMvcBuilders và springSecurity cần import từ Spring Test và spring-security-test. Ví dụ trên là lựa chọn khác khi không dùng AutoConfigureMockMvc.
+`MockMvcBuilders` and `springSecurity` must be imported from Spring Test and `spring-security-test`. This snippet is an alternative when not using `@AutoConfigureMockMvc`.
 
-## 5. Test các biến thể URL và đường dẫn
+## 5. Testing URL and Path Variants
 
-### 5.1. Query string không được mất sau redirect
+### 5.1. Query Strings Must Not Be Lost After Redirect
 
-Ví dụ request GET /public/ping?locale=vi. Redirect cần bảo toàn query string theo hợp đồng:
+Example request `GET /public/ping?locale=vi`. The redirect should preserve the query string per contract:
 
 ~~~java
 mockMvc.perform(get("/public/ping")
@@ -235,85 +235,85 @@ mockMvc.perform(get("/public/ping")
     ));
 ~~~
 
-Test này cũng nhắc một nguyên tắc an toàn: không đưa bí mật, JWT hoặc access token vào query string vì URL có thể xuất hiện trong lịch sử, log và referrer.
+This test is also a security reminder: never put secrets, JWTs, or access tokens in query strings because URLs can leak in browser history, logs, and referrers.
 
-### 5.2. Port không mặc định
+### 5.2. Non-Default Ports
 
-Ở môi trường phát triển, HTTP thường dùng cổng 8080, HTTPS dùng 8443. Spring Security có cơ chế ánh xạ HTTP port sang HTTPS port cho redirect, cần kiểm tra và tùy chỉnh nếu hạ tầng khác mặc định. Kỳ vọng có thể là:
+In development environments, HTTP often uses port 8080 and HTTPS uses 8443. Spring Security maps HTTP ports to HTTPS ports for redirects, which should be verified and customized if infrastructure differs from defaults. Expected behavior might be:
 
 ~~~text
 http://localhost:8080/public/ping
     -> https://localhost:8443/public/ping
 ~~~
 
-Không mặc định rằng Location lúc nào cũng dùng cổng 443. Cổng được trình duyệt truy cập phải là **cổng công khai**, không phải cổng nội bộ của proxy hoặc container.
+Do not assume `Location` always uses port 443. The port targeted for the browser must be the **public port**, not an internal proxy or container port.
 
-### 5.3. Nhiều SecurityFilterChain
+### 5.3. Multiple SecurityFilterChains
 
-Ứng dụng có thể chia thành chain cho /api/** và /admin/**. Một request chỉ được xử lý bởi chain phù hợp. Nếu chain /api/** không bật requiresSecure hoặc không có header writer, test vào /admin/** thành công sẽ không phát hiện sai sót. Hãy thiết kế ca kiểm thử cho **từng nhóm endpoint quan trọng** và các matcher khác nhau.
+An application may split chains for `/api/**` and `/admin/**`. Each request runs through only its matched chain. If the `/api/**` chain omits `requiresSecure` or disables header writers, passing tests on `/admin/**` will miss the defect. Design test cases for **every critical endpoint group** and distinct matcher.
 
-### 5.4. Không đồng nhất redirect HTTPS với redirect đăng nhập
+### 5.4. Do Not Confuse HTTPS Redirects with Login Redirects
 
-Giả sử request HTTP tới /private/orders cần xác thực. Nếu response Location là /login hoặc một OAuth2 authorization endpoint, test chỉ kiểm tra status 302 có thể báo đạt nhầm. Cần phân tách **chuyển kênh HTTPS**, **xác thực** và **ủy quyền**. Dùng endpoint permitAll để kiểm tra chuyển kênh; dùng endpoint bảo vệ để kiểm tra cơ chế xác thực riêng.
+Suppose an HTTP request to `/private/orders` requires authentication. If the response `Location` points to `/login` or an OAuth2 authorization endpoint, a test checking only status 302 will pass falsely. Separate **HTTPS channel enforcement**, **authentication**, and **authorization**. Use a `permitAll` endpoint to test channel transport, and a protected endpoint to test authentication independently.
 
-### 5.5. Phương thức POST và body
+### 5.5. POST Method and Request Body
 
-GET giúp kiểm chứng redirect căn bản. Với POST chứa dữ liệu, các mã redirect 301/302/303 và 307/308 có thể khiến client xử lý phương thức, body theo cách khác nhau. Nếu API nhận POST qua HTTP có thể xảy ra, cần kiểm thử riêng hành vi client và cân nhắc từ chối HTTP hoặc bảo đảm client bắt đầu bằng HTTPS. Không kết luận “POST luôn được giữ nguyên” chỉ từ test GET.
+GET tests basic redirection. For POST requests carrying payloads, redirect codes `301`/`302`/`303` vs. `307`/`308` cause clients to handle methods and bodies differently. If an API might ever receive POST over HTTP, test client behavior explicitly and consider rejecting plain HTTP or ensuring clients start on HTTPS. Never conclude "POST is always preserved" solely from GET tests.
 
-## 6. Reverse proxy, TLS termination và forwarded headers
+## 6. Reverse Proxy, TLS Termination, and Forwarded Headers
 
-Trong hệ thống triển khai thường có kiến trúc:
+Production deployments commonly follow this architecture:
 
 ~~~mermaid
 flowchart LR
-    A["Trình duyệt"] -->|"HTTPS công khai"| B["Reverse proxy"]
-    B -->|"HTTP mạng nội bộ"| C["Spring MVC"]
+    A["Browser"] -->|"Public HTTPS"| B["Reverse proxy"]
+    B -->|"Internal network HTTP"| C["Spring MVC"]
     B -->|"Forwarded / X-Forwarded-Proto"| C
     C --> D["Spring Security Filter Chain"]
 ~~~
 
-Khi proxy kết thúc TLS, request tới JVM có thể đi bằng HTTP nội bộ mặc dù trình duyệt giao tiếp qua HTTPS. Spring Security quyết định secure channel dựa vào **thông tin Servlet request đã được xử lý**, đặc biệt là request.isSecure().
+When a proxy terminates TLS, requests reaching the JVM may travel over internal HTTP even though the browser spoke HTTPS. Spring Security determines a secure channel from **the processed Servlet request info**, notably `request.isSecure()`.
 
-Nếu proxy không truyền, hoặc ứng dụng không xử lý đúng thông tin scheme/host/port, những lỗi sau có thể xuất hiện:
+If the proxy fails to forward scheme/host/port or the application misconfigures forwarded header handling, the following failures occur:
 
-- **Redirect loop:** client gửi HTTPS tới proxy nhưng backend tiếp tục nghĩ request là HTTP, rồi redirect về cùng URL HTTPS.
-- **Thiếu HSTS:** browser kết nối HTTPS, nhưng HSTS writer trong ứng dụng đánh giá request là insecure.
-- **Location trỏ tới cổng hoặc host nội bộ:** browser không thể đi tới địa chỉ mà backend xây ra.
-- **Sai ranh giới tin cậy:** client bên ngoài tự gửi X-Forwarded-Host hoặc X-Forwarded-Proto khiến redirect bị điều khiển nếu proxy không lọc.
+- **Redirect loop:** client sends HTTPS to proxy, backend still believes the request is HTTP, and redirects back to the same HTTPS URL.
+- **Missing HSTS:** browser connects via HTTPS, yet the app's HSTS writer treats the request as insecure.
+- **Location pointing to internal port or host:** the browser cannot reach the address generated by the backend.
+- **Broken trust boundary:** external clients spoof `X-Forwarded-Host` or `X-Forwarded-Proto` to hijack redirects if the proxy fails to sanitize headers.
 
-Spring Boot có thể được cấu hình xử lý forwarded headers ở mức framework:
+Spring Boot can be configured to process forwarded headers at the framework level:
 
 ~~~properties
 server.forward-headers-strategy=framework
 ~~~
 
-Tùy môi trường, chiến lược native với container/proxy hỗ trợ tương ứng cũng có thể phù hợp. Không bật xử lý forwarded headers rồi mặc nhiên tin mọi header từ Internet. **Reverse proxy đáng tin cậy phải xóa hoặc ghi đè forwarded headers do client gửi**, và bảo đảm backend chỉ nhận nguồn header được cho phép.
+Depending on the environment, `native` mode with container/proxy support may also be appropriate. Never enable forwarded header processing and blindly trust headers from the Internet. **A trusted reverse proxy must strip or overwrite client-supplied forwarded headers**, and the backend must accept headers only from trusted proxies.
 
-### MockMvc không kiểm chứng TLS thực
+### MockMvc Does Not Verify Real TLS
 
-MockMvc sử dụng request/response giả lập, không mở socket HTTPS, không kiểm chứng certificate và không triển khai proxy. Gắn secure(true) giúp thử **quy tắc Spring Security sau khi request đã được coi là HTTPS**, không chứng minh hạ tầng thực tạo ra request đó đúng.
+MockMvc uses simulated request/response objects—it opens no HTTPS socket, validates no certificates, and runs no proxy. Setting `secure(true)` tests **Spring Security rules once a request is treated as HTTPS**, not whether real infrastructure produces that state accurately.
 
-Nếu muốn mô phỏng X-Forwarded-Proto, test phải thực sự có bộ xử lý forwarded headers trong cấu hình Filter/container; thêm một header như:
+To simulate `X-Forwarded-Proto`, the test context must actually register a forwarded-header processor in the filter/container stack; adding:
 
 ~~~java
 .header("X-Forwarded-Proto", "https")
 ~~~
 
-**không tự bảo đảm** request.isSecure() trở thành true trong mọi cấu hình. Nên kiểm thử integration qua proxy, vì URL công khai và cách xử lý forwarded headers là trách nhiệm chung của ứng dụng và hạ tầng.
+**does not automatically guarantee** `request.isSecure()` becomes true in every setup. Run integration tests through the proxy because public URLs and forwarded headers are a shared responsibility between application and infrastructure.
 
-### Ai nên thực hiện redirect?
+### Which Layer Should Perform the Redirect?
 
-Một hệ thống có thể đặt redirect ở **Spring Security**, ở **proxy**, hoặc cả hai nếu phối hợp đúng. Nếu proxy chặn request HTTP và redirect trước khi request đến JVM, MockMvc không thể chứng minh hành vi redirect đó; cần gửi HTTP trực tiếp tới endpoint công khai. Ở lớp ứng dụng, MockMvc vẫn có ích để xác minh HSTS và các ràng buộc secure do ứng dụng duy trì.
+A system may perform redirects in **Spring Security**, in the **proxy**, or both when coordinated cleanly. If the proxy intercepts HTTP requests and redirects before reaching the JVM, MockMvc cannot verify that redirect; issue plain HTTP directly to the public endpoint. At the application layer, MockMvc remains valuable for verifying HSTS and secure-channel constraints maintained by the app.
 
-| Nơi xử lý | Có thể chứng minh bằng MockMvc | Cần kiểm thử tích hợp |
+| Handling layer | Provable with MockMvc | Needs integration testing |
 |---|---|---|
-| Spring Security thực hiện HTTP redirect | requiresSecure, 3xx, Location | URL và TLS công khai |
-| Proxy chuyển HTTP sang HTTPS | Hành vi app khi được báo secure | Redirect tại proxy |
-| App và proxy cùng có quy tắc | Kết quả ở Servlet layer | Không có redirect loop, HSTS đúng ở HTTP response cuối cùng |
+| Spring Security executes HTTP redirect | `requiresSecure`, 3xx, `Location` | Public URL and TLS |
+| Proxy redirects HTTP to HTTPS | App behavior once signaled secure | Redirect at the proxy |
+| Both app and proxy enforce rules | Servlet-layer behavior | No redirect loops; correct HSTS on final HTTP response |
 
-## 7. Kiểm thử âm tính và trường hợp biên
+## 7. Negative Testing and Edge Cases
 
-**Phản hồi HTTPS thất bại vẫn cần HSTS.** Nếu response 401/403/404 được trả qua HTTPS và vẫn đi qua security filter chain có HSTS, header nên có mặt. Ví dụ với HTTP Basic:
+**Failed HTTPS responses still need HSTS.** When a 401/403/404 response is served over HTTPS through the security filter chain with HSTS enabled, the header should still appear. Example with HTTP Basic:
 
 ~~~java
 mockMvc.perform(get("/private/orders").secure(true))
@@ -324,87 +324,87 @@ mockMvc.perform(get("/private/orders").secure(true))
     ));
 ~~~
 
-Đoạn trên giả định route bảo vệ và HTTP Basic như cấu hình mục 3. Với form login, response có thể là redirect 302 đến trang login; cần đặt expected status cho phù hợp. Điều quan trọng là kiểm thử HSTS không gắn cứng vào response 200.
+This snippet assumes a protected route and HTTP Basic as configured in section 3. With form login, the response may be a 302 redirect to the login page; adjust the expected status accordingly. The key point is not tying HSTS checks solely to `200 OK` responses.
 
-**HTTPS không được redirect lặp.** Một request đã secure phải nhận response đúng nghiệp vụ (200, 401, 403 hoặc redirect đăng nhập có chủ đích), không bị redirect lặp tới chính URL HTTPS. Nếu lặp, kiểm tra cơ chế forwarded headers và port tại proxy.
+**HTTPS must never loop-redirect.** An already secure request must receive the appropriate business/security response (`200`, `401`, `403`, or intentional login redirect), never redirecting repeatedly to the same HTTPS URL. If it loops, inspect forwarded header handling and proxy port config.
 
-**HSTS thống nhất.** Cả proxy và Spring Security cùng phát HSTS có thể tạo nhiều giá trị khác nhau. Nên chọn một nơi chịu trách nhiệm hoặc chuẩn hóa giá trị để không có chính sách mâu thuẫn. Kiểm tra response qua proxy ngoài mạng, không chỉ các header MockMvc nhìn thấy.
+**Unified HSTS.** If both a proxy and Spring Security emit HSTS, conflicting values may appear. Designate a single authoritative owner or standardize values so policies do not contradict. Check external responses through the proxy, not just MockMvc headers.
 
-**HSTS không chữa lỗi TLS.** Header không sửa được certificate hết hạn, hostname không khớp, chuỗi chứng chỉ lỗi hoặc cipher yếu. HSTS có thể khiến trình duyệt nghiêm ngặt hơn khi có lỗi TLS; do vậy cần xác minh HTTPS thực trước khi áp max-age dài và includeSubDomains.
+**HSTS does not fix TLS errors.** The header cannot fix expired certificates, hostname mismatches, broken chains, or weak ciphers. HSTS makes browsers stricter on TLS errors; therefore verify real HTTPS before setting a long `max-age` or `includeSubDomains`.
 
-**Bộ nhớ HSTS của trình duyệt.** Sau khi browser học chính sách, gõ http:// có thể được nâng cấp thành HTTPS ngay trong trình duyệt mà **không gửi HTTP request** tới server. Điều này không có nghĩa redirect ở server đã ngừng hoạt động. MockMvc cũng không mô phỏng HSTS cache/preload.
+**Browser HSTS cache.** Once a browser learns the policy, typing `http://` upgrades to HTTPS inside the browser **without sending an HTTP request** to the server. That does not mean server redirects ceased to function—nor does MockMvc simulate HSTS caching or preloading.
 
-**Thay đổi chính sách.** max-age=0 trên phản hồi HTTPS là cách yêu cầu trình duyệt xóa HSTS đã học cho host liên quan, nhưng không tự xóa chính sách của domain cha áp dụng cho subdomain hoặc những hiệu lực preload riêng biệt. Cần thiết kế phạm vi, kiểm thử và kế hoạch rollback trước khi bật includeSubDomains/preload.
+**Changing policy.** `max-age=0` on an HTTPS response tells browsers to clear learned HSTS for that host, though it does not automatically clear a parent domain's policy covering subdomains or independent preload entries. Plan scope, tests, and rollback before enabling `includeSubDomains`/`preload`.
 
-## 8. Kiểm thử hệ thống ngoài MockMvc
+## 8. System Testing Beyond MockMvc
 
-Sau khi test Servlet pass, gửi request thật tới host công khai bằng HTTP client. Ví dụ dưới đây sử dụng domain giả định; thay bằng host có certificate hợp lệ. Không bỏ qua xác minh TLS trong kiểm thử production.
+Once Servlet tests pass, send real requests to the public host with an HTTP client. The examples below use a placeholder domain; replace it with a host holding a valid certificate. Never skip TLS verification in production testing.
 
 ~~~bash
-# Quan sát status và Location ban đầu, chưa follow redirect.
+# Inspect initial status and Location without following redirects.
 curl -I http://app.example.test/public/ping
 
-# Quan sát response HTTPS và header HSTS.
+# Inspect HTTPS response and HSTS header.
 curl -I https://app.example.test/public/ping
 
-# Quan sát chuỗi chuyển hướng khi cần.
+# Inspect the full redirect chain when needed.
 curl -IL http://app.example.test/public/ping
 ~~~
 
-Kết quả mong đợi:
+Expected outcomes:
 
-1. HTTP trả 3xx với Location là URL HTTPS công khai đúng scheme, host, port, path.
-2. HTTPS trả status đúng nghiệp vụ, có Strict-Transport-Security theo chính sách.
-3. Không bị lặp redirect; Location không lộ tên hoặc cổng nội bộ.
-4. TLS handshake và certificate được client xác minh hợp lệ.
-5. Endpoint bảo vệ vẫn đòi hỏi xác thực và phân quyền đúng ngay cả khi request đã HTTPS.
+1. HTTP returns 3xx with `Location` pointing to the public HTTPS URL with exact scheme, host, port, and path.
+2. HTTPS returns the expected status with `Strict-Transport-Security` matching policy.
+3. No redirect loops occur; `Location` leaks no internal hostnames or ports.
+4. TLS handshake and certificate validate cleanly on the client.
+5. Protected endpoints still require authentication and authorization even over HTTPS.
 
-Trong DevTools → Network, kiểm tra request đầu tiên, response của redirect và response HTTPS cuối cùng. Có thể thấy browser nâng cấp URL trước khi gửi nếu HSTS đã được lưu. Để xác minh redirect phía server mà không chịu tác động bộ nhớ HSTS, sử dụng HTTP client phù hợp hoặc hồ sơ trình duyệt sạch.
+In DevTools → Network, inspect the initial request, redirect response, and final HTTPS response. You may see the browser upgrade the URL prior to sending if HSTS is already cached. To test server-side redirects without HSTS cache interference, use a suitable HTTP client or a fresh browser profile.
 
-## 9. Ma trận kiểm thử và cách nhận diện lỗi
+## 9. Test Matrix and Failure Identification
 
-| Mã | Tình huống | Kỳ vọng | Tầng kiểm thử |
+| ID | Scenario | Expected | Test layer |
 |---|---|---|---|
-| S01 | GET HTTP tới /public/ping | 3xx, Location HTTPS đúng URL | MockMvc + client thật |
-| S02 | GET HTTPS tới /public/ping | 200, có HSTS, không redirect lặp | MockMvc + HTTPS thật |
-| S03 | GET HTTP có query | Giữ query cần thiết khi redirect | MockMvc |
-| S04 | HTTP 8080 sang HTTPS 8443 | Location đúng cổng được ánh xạ | MockMvc + tích hợp |
-| S05 | HTTPS /private/orders chưa xác thực | 401 hoặc redirect login hợp lệ; có HSTS | MockMvc |
-| S06 | Request thuộc chain /api/**, /admin/** | Chính sách đúng với từng matcher | MockMvc |
-| S07 | HTTPS ngoài proxy, HTTP nội bộ | App nhận diện secure, không có loop | Proxy/integration |
-| S08 | Browser đã học HSTS | Tự dùng HTTPS trong những lần sau | Browser |
-| S09 | App/proxy cùng viết HSTS | Giá trị thống nhất ở response cuối | HTTP integration |
-| S10 | Certificate/hostname lỗi | Phát hiện lỗi TLS trên client thật | Client/browser |
-| S11 | HTTP response có HSTS nhưng không redirect | Không xem là đạt yêu cầu secure | HTTP integration |
-| S12 | HSTS includeSubDomains thay đổi | Header đúng phạm vi đã quyết định | MockMvc + browser |
+| S01 | GET HTTP to `/public/ping` | 3xx, exact HTTPS `Location` | MockMvc + real client |
+| S02 | GET HTTPS to `/public/ping` | 200, HSTS present, no redirect loop | MockMvc + real HTTPS |
+| S03 | GET HTTP with query | Preserves query string across redirect | MockMvc |
+| S04 | HTTP 8080 to HTTPS 8443 | `Location` uses mapped port | MockMvc + integration |
+| S05 | Unauthenticated HTTPS `/private/orders` | 401 or valid login redirect; HSTS present | MockMvc |
+| S06 | Requests matching `/api/**`, `/admin/**` chains | Correct policy per matcher | MockMvc |
+| S07 | External HTTPS proxy, internal HTTP | App sees secure request, no loop | Proxy/integration |
+| S08 | Browser with cached HSTS | Automatically uses HTTPS on subsequent visits | Browser |
+| S09 | Both app and proxy write HSTS | Consistent value on final response | HTTP integration |
+| S10 | Certificate/hostname error | TLS error detected on real client | Client/browser |
+| S11 | HTTP response has HSTS without redirect | Not considered compliant secure behavior | HTTP integration |
+| S12 | HSTS `includeSubDomains` changed | Header matches intended scope | MockMvc + browser |
 
-| Biểu hiện lỗi | Nguyên nhân thường gặp | Hướng kiểm tra |
+| Failure symptom | Common root cause | Investigation direction |
 |---|---|---|
-| HTTP trả 200 | Không có requiresSecure ở chain, hoặc redirect nằm ngoài app | Kiểm tra filter chain và proxy |
-| HTTP trả 302 về /login | Test trộn lẫn chuyển kênh với xác thực | Dùng endpoint permitAll, kiểm tra Location |
-| HTTPS thiếu HSTS | isSecure() false, headers bị tắt hoặc route không qua chain | Kiểm tra request và cấu hình headers |
-| HTTPS redirect vô hạn | Backend không nhận forwarded scheme từ proxy | Kiểm tra proxy trust, Filter và port |
-| Location có hostname nội bộ | Server xây URL theo Host/Port nội bộ | Kiểm tra forwarded host/port và port mapping |
-| MockMvc pass nhưng browser từ chối HTTPS | TLS/certificate thật không được MockMvc mô phỏng | Test curl/browser qua domain thật |
-| Browser không phát HTTP khi gõ http:// | HSTS cache hoặc preload đã tự nâng cấp URL | Test server redirect bằng HTTP client |
-| HSTS sai max-age | Proxy/CDN hoặc chain khác ghi đè | Xem raw response ngoài proxy |
-| Thêm X-Forwarded-Proto nhưng không có hiệu lực | Không đăng ký cơ chế xử lý forwarded headers | Xác minh Boot/container config và proxy |
+| HTTP returns 200 | Missing `requiresSecure` on chain, or redirect happens outside app | Inspect filter chain and proxy |
+| HTTP returns 302 to `/login` | Test conflated channel redirect with authentication | Use a `permitAll` endpoint; inspect `Location` |
+| HTTPS missing HSTS | `isSecure()` is false, headers disabled, or route skipped chain | Inspect request properties and headers config |
+| Infinite HTTPS redirect | Backend ignores forwarded scheme from proxy | Inspect proxy trust, Filter, and ports |
+| `Location` has internal hostname | Server builds URL from internal Host/Port | Check forwarded host/port and port mapping |
+| MockMvc passes yet browser rejects HTTPS | Real TLS/certificate not simulated by MockMvc | Test curl/browser against real domain |
+| Browser sends no HTTP when typing `http://` | HSTS cache or preload upgraded the URL locally | Test server redirect with an HTTP client |
+| Wrong HSTS `max-age` | Proxy/CDN or another chain overwrites header | Inspect raw response outside proxy |
+| Added `X-Forwarded-Proto` had no effect | Forwarded header processing not registered | Verify Boot/container config and proxy |
 
-Khi chẩn đoán, hãy xác định theo thứ tự: **request.isSecure() ở JVM là gì, filter chain nào được chọn, thành phần nào tạo Location, thành phần nào viết HSTS và proxy có sửa response không**. Các bằng chứng này giúp định vị lỗi đúng tầng.
+When diagnosing, check in order: **what `request.isSecure()` returns in the JVM, which filter chain matched, which component built `Location`, which component wrote HSTS, and whether a proxy altered the response**. This evidence pins down the exact faulty layer.
 
-## 10. Bài thực hành tổng hợp
+## 10. Capstone Lab Exercise
 
-**Bối cảnh:** API quản trị Spring MVC tại admin.example.test cung cấp /public/ping và /admin/reports. HTTPS là bắt buộc; ứng dụng nằm sau reverse proxy TLS termination; chưa thể áp HSTS cho toàn bộ subdomain vì còn một hệ thống cũ chưa chuyển sang HTTPS.
+**Context:** A Spring MVC admin API at `admin.example.test` exposes `/public/ping` and `/admin/reports`. HTTPS is mandatory; the app sits behind a TLS-terminating reverse proxy; HSTS cannot yet cover all subdomains because a legacy system has not migrated to HTTPS.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Thiết lập chuyển hướng từ HTTP sang HTTPS ở lớp thích hợp, ghi rõ lớp chịu trách nhiệm.
-2. Cấu hình HSTS max-age=31536000 nhưng **includeSubDomains(false)** trong giai đoạn chuyển đổi; chưa dùng preload.
-3. Viết test MockMvc: HTTP /public/ping trả redirect đến https://admin.example.test/public/ping; HTTPS /public/ping trả 200 có max-age đúng và không có includeSubDomains.
-4. Viết test HTTPS /admin/reports khi chưa xác thực, kỳ vọng từ chối đúng cơ chế và vẫn có HSTS.
-5. Dùng curl qua proxy để xác minh Location, HSTS, certificate và không có redirect loop.
+1. Configure HTTP-to-HTTPS redirection at the appropriate layer and document the responsible component.
+2. Configure HSTS `max-age=31536000` with **`includeSubDomains(false)`** during the transition period; do not enable `preload`.
+3. Write `MockMvc` tests: HTTP `/public/ping` redirects to `https://admin.example.test/public/ping`; HTTPS `/public/ping` returns 200 with exact `max-age` and no `includeSubDomains`.
+4. Write a test for unauthenticated HTTPS `/admin/reports` expecting the configured rejection and HSTS present.
+5. Use `curl` through the proxy to verify `Location`, HSTS, certificate validity, and absence of redirect loops.
 
-Với cấu hình includeSubDomains(false), matcher của test HTTPS có thể viết:
+With `includeSubDomains(false)`, the HTTPS test matcher can be written as:
 
 ~~~java
 import static org.hamcrest.Matchers.not;
@@ -420,4 +420,4 @@ mockMvc.perform(get("/public/ping").secure(true))
     ));
 ~~~
 
-**Tiêu chí hoàn thành:** kiểm thử chứng minh **HTTP được chuyển tới URL HTTPS đúng** và **HSTS được phát trên response HTTPS** theo chính sách đã chọn; không nhầm redirect đăng nhập với redirect HTTPS; xác minh được ảnh hưởng của reverse proxy, port và nhiều filter chain; không suy kết quả TLS thật từ việc MockMvc pass. Sau Step 4, nội dung sẽ tiếp tục được đánh giá chuyên môn ở quy trình Content QA riêng.
+**Completion criteria:** tests prove **HTTP redirects to the exact HTTPS URL** and **HSTS is emitted on HTTPS responses** per the chosen policy; login redirects are not confused with HTTPS redirects; reverse proxy, port, and multi-chain impacts are verified; and real TLS results are never inferred from passing MockMvc tests alone. After Step 4, the content will undergo specialized evaluation in a dedicated Content QA process.

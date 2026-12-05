@@ -1,178 +1,178 @@
-# Phân chia trách nhiệm giữa mã ứng dụng và đội vận hành
+# Dividing Responsibilities Between Application Code and Operations
 
-Trong chương **Lựa chọn kiến trúc** của **SPRING_CLOUD_KUBERNETES**, bài này trả lời câu hỏi: phần nào cần được thiết kế trong ứng dụng Spring, phần nào thuộc môi trường Kubernetes, và hai bên phải thống nhất điều gì để hệ thống hoạt động đúng?
+In the **Architecture Decisions** chapter of **SPRING_CLOUD_KUBERNETES**, this lesson answers: what belongs inside the Spring application design, what belongs to the Kubernetes environment, and what must both sides agree on for the system to work reliably?
 
-Một cách phân chia thực dụng là:
+A practical division is:
 
-> Ứng dụng định nghĩa ý nghĩa cấu hình, hành vi nghiệp vụ và cách phản ứng khi điều kiện thay đổi. Vận hành cung cấp môi trường, danh tính, đường kết nối và cơ chế triển khai. Tại mỗi giao điểm, hai bên thống nhất đầu vào, giới hạn, tín hiệu thành công và cách khôi phục.
+> The application defines configuration semantics, business behavior, and how to react when conditions change. Operations provides the environment, identities, connectivity paths, and deployment mechanisms. At each boundary, both sides agree on inputs, limits, success signals, and recovery procedures.
 
-“Mã ứng dụng” là nơi thực thi hành vi, không phải một chủ thể chịu trách nhiệm con người. Trong bài, **nhóm ứng dụng** chịu trách nhiệm cho mã và kết quả của dịch vụ; **đội vận hành/nền tảng** chịu trách nhiệm cho các khả năng môi trường đã cam kết. Một tổ chức có thể để cùng một nhóm giữ cả hai vai trò.
+"Application code" is where behavior runs, not a human owner. In this lesson, the **application team** owns the code and service outcomes; the **operations/platform team** owns committed environment capabilities. An organization may assign both roles to the same team.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân chia trách nhiệm cho DiscoveryClient, ConfigMap, Secret, LoadBalancer, Configuration Watcher và sức khỏe Pod.
-- Viết hợp đồng cấu hình và cập nhật có thể kiểm chứng.
-- Xác định chủ sở hữu cho quyền Kubernetes, hành vi lỗi, rollout và quan sát.
-- Tránh hai bên cùng điều khiển một trạng thái mà không có quy tắc phối hợp.
-- Chọn những tính năng Spring Cloud Kubernetes thực sự cần cho triển khai.
+- Divide responsibilities for DiscoveryClient, ConfigMap, Secret, LoadBalancer, Configuration Watcher, and Pod health.
+- Write verifiable configuration and update contracts.
+- Identify owners for Kubernetes permissions, failure behavior, rollouts, and observability.
+- Avoid having both sides control the same state without coordination rules.
+- Select only the Spring Cloud Kubernetes features truly needed for deployment.
 
-Các bảng phân công trong bài là mô hình tham khảo. Cần điều chỉnh theo cách tổ chức và công cụ của đội, đồng thời giữ rõ người chịu trách nhiệm cuối cho từng kết quả.
+The responsibility tables in this lesson are reference models. Adapt them to your team's organization and tooling while keeping clear ultimate ownership for each outcome.
 
-## 1. Chia theo quyết định và hành vi
+## 1. Divide by Decisions and Behavior
 
-Một biến đặt trong ConfigMap vẫn có thể mang ý nghĩa nghiệp vụ. Một giá trị đặt trong `application.yaml` vẫn có thể là tham số môi trường do nền tảng cung cấp. Vị trí lưu tệp không đủ để quyết định ai sở hữu nội dung.
+A variable placed in a ConfigMap can still carry business meaning. A value placed in `application.yaml` can still be an environment parameter supplied by the platform. File storage location alone does not determine who owns its contents.
 
-Ví dụ `catalog.search.max-results=200`:
+For example, `catalog.search.max-results=200`:
 
-- Nhóm ứng dụng xác định “200” có ý nghĩa gì, miền giá trị hợp lệ và ảnh hưởng tới kết quả tìm kiếm.
-- Mã ứng dụng kiểm tra đầu vào và thực hiện giới hạn đó.
-- Vận hành đưa revision cấu hình vào đúng môi trường, theo cách cập nhật đã thống nhất.
-- Hai bên kiểm chứng dịch vụ dùng revision nào và có tác động gì lên thời gian đáp ứng/tài nguyên.
+- The application team defines what "200" means, its valid range, and its impact on search results.
+- Application code validates the input and enforces that limit.
+- Operations delivers the configuration revision to the right environment through the agreed update workflow.
+- Both sides verify which revision the service is using and what impact it has on response times/resources.
 
-Nếu chỉ đổi nơi lưu từ tệp trong image sang ConfigMap, trách nhiệm giải thích nghiệp vụ không tự chuyển sang vận hành.
+Merely moving storage from a file inside the image to a ConfigMap does not transfer business ownership to operations.
 
-### 1.1. Ba lớp cần có chủ sở hữu
+### 1.1. Three layers that need an owner
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng: ý nghĩa, validation, vòng đời và phản ứng lỗi"] --> C["Hợp đồng tích hợp"]
-    B["Vận hành: môi trường, danh tính, mạng và triển khai"] --> C
-    C --> D["Kiểm chứng: request, revision, sức khỏe và khả năng khôi phục"]
+    A["Application: semantics, validation, lifecycle, and failure response"] --> C["Integration contract"]
+    B["Operations: environment, identity, networking, and deployment"] --> C
+    C --> D["Verification: requests, revision, health, and recoverability"]
 ```
 
-| Lớp | Câu hỏi chính | Sản phẩm cần có |
+| Layer | Key question | Required deliverables |
 | --- | --- | --- |
-| Khả năng của ứng dụng | Dịch vụ hiểu cấu hình và xử lý thay đổi như thế nào? | Mã, schema, validation, hành vi lỗi và tín hiệu quan sát |
-| Khả năng của nền tảng | Dịch vụ được cấp gì và được chạy như thế nào? | Workload, quyền, mạng, nguồn cấu hình và quy trình triển khai |
-| Hợp đồng tích hợp | Hai khả năng gặp nhau theo quy tắc nào? | Tên/định dạng, phạm vi, thời điểm áp dụng, kiểm tra và khôi phục |
+| Application capabilities | How does the service interpret config and handle changes? | Code, schema, validation, failure behavior, and observability signals |
+| Platform capabilities | What is the service supplied with and how is it run? | Workloads, permissions, networking, config sources, and deployment workflows |
+| Integration contract | By what rules do the two capabilities meet? | Names/formats, scope, application timing, checks, and recovery |
 
-“Hai bên cùng chịu trách nhiệm” cần được diễn đạt bằng các đầu việc cụ thể. Nếu không, nó dễ trở thành khoảng trống khi xảy ra sự cố.
+"Shared responsibility" must be expressed as concrete deliverables. Otherwise, it easily becomes an ownership gap during incidents.
 
-## 2. Ma trận phân công theo tính năng
+## 2. Responsibility Matrix by Feature
 
-| Phạm vi | Nhóm ứng dụng và mã | Vận hành/nền tảng | Điều cần thống nhất |
+| Scope | Application team and code | Operations/platform | What must be agreed |
 | --- | --- | --- | --- |
-| DiscoveryClient | Chọn nhu cầu discovery, cách dùng metadata và phản ứng khi lookup lỗi | Service, endpoint, namespace, danh tính và quyền đọc | Service ID, port, phạm vi tra cứu và tiêu chí instance được dùng |
-| ConfigMap | Tên khóa, kiểu, validation, giá trị bắt buộc và cách áp dụng | Cấp nguồn, giá trị theo môi trường và quy trình cập nhật | Nguồn thắng, revision, refresh hay rollout |
-| Secret | Cách nạp/sử dụng, vòng đời client và xử lý credential không hợp lệ | Cấp phát, bảo vệ, phân phối và xoay theo cơ chế đã chọn | Thời gian chồng lấn, kiểm chứng sử dụng được và thu hồi |
-| Spring Cloud LoadBalancer | Chọn chế độ, thuật toán cần thiết, timeout/retry và tính idempotent | Tập backend, năng lực mạng và điều phối workload | Đường gọi, ngân sách lỗi và cách phản ứng khi endpoint thay đổi |
-| Configuration Watcher | Khả năng refresh của bean, endpoint/Bus và kết quả áp dụng | Chạy controller, quyền, phạm vi theo dõi và đường thông báo | Nguồn nào tác động ứng dụng nào, thời gian hội tụ và cách phục hồi |
-| Sức khỏe Pod | Ý nghĩa startup/readiness/liveness và đóng tài nguyên | Probe, grace period, replica, tài nguyên và rollout | Điều kiện nhận traffic, dừng traffic và ngân sách khởi động |
-| Quan sát | Tín hiệu nghiệp vụ, lỗi có ngữ cảnh và revision đã dùng | Thu thập, lưu giữ, dashboard và đường cảnh báo | Bằng chứng nào đủ kết luận thành công |
-| Khôi phục | Tương thích image/cấu hình/dữ liệu và cơ chế phục hồi trong mã | Triển khai bộ trạng thái đã biết tốt | Điểm dừng, phạm vi quay lại và xác minh sau phục hồi |
+| DiscoveryClient | Choose discovery needs, metadata usage, and lookup failure response | Services, endpoints, namespaces, identities, and read permissions | Service IDs, ports, lookup scope, and criteria for usable instances |
+| ConfigMap | Key names, types, validation, required values, and application mechanism | Source provisioning, per-environment values, and update workflow | Precedence winner, revisions, refresh vs. rollout |
+| Secret | Loading/usage, client lifecycle, and handling invalid credentials | Provisioning, protection, delivery, and rotation via chosen mechanism | Overlap window, usage verification, and revocation |
+| Spring Cloud LoadBalancer | Select mode, needed algorithm, timeouts/retries, and idempotency | Backend sets, network capacity, and workload scheduling | Call paths, error budgets, and response to endpoint changes |
+| Configuration Watcher | Bean refreshability, endpoint/Bus, and application results | Running controller, permissions, watch scope, and notification path | Which sources affect which apps, convergence time, and recovery |
+| Pod health | Meaning of startup/readiness/liveness and resource cleanup | Probes, grace periods, replicas, resources, and rollouts | Conditions to accept traffic, stop traffic, and startup budget |
+| Observability | Business signals, contextual errors, and active revision | Collection, retention, dashboards, and alerting routes | What evidence suffices to declare success |
+| Recovery | Image/config/data compatibility and in-code recovery mechanisms | Deploying known-good state bundles | Stop triggers, rollback scope, and post-recovery verification |
 
-Phân công theo vai trò không bắt buộc phải tách hai repository hoặc buộc mọi thay đổi đều qua thao tác thủ công. Nhóm ứng dụng có thể tự triển khai qua nền tảng tự phục vụ trong các giới hạn đã chốt.
+Role-based separation does not require splitting into two repositories or forcing every change through manual handoffs. Application teams can self-deploy through self-service platforms within agreed guardrails.
 
-## 3. Discovery và LoadBalancer: ai biết điều gì?
+## 3. Discovery and LoadBalancer: Who Knows What?
 
-### 3.1. Nhu cầu discovery phải xuất phát từ ứng dụng
+### 3.1. Discovery needs must originate from the application
 
-Ứng dụng cần trả lời:
+The application must answer:
 
-- Chỉ cần gọi một Service ổn định hay cần danh sách từng instance?
-- Có thực sự dùng metadata để chọn backend không?
-- Khi không có instance, request thất bại theo cách nào?
-- Có thể phục vụ với trạng thái đã biết trước trong bao lâu, nếu có thiết kế đó?
-- Retry một request có thể tạo tác động lặp hay không?
+- Does it only need to call a stable Service, or does it need a list of individual instances?
+- Does it genuinely use metadata to select backends?
+- When no instances exist, how do requests fail?
+- How long can it serve using previously known state, if designed to do so?
+- Can retrying a request create duplicate side effects?
 
-Vận hành trả lời các câu hỏi môi trường:
+Operations answers environment questions:
 
-- Service và port nào được cung cấp?
-- Caller được phép nhìn namespace/tài nguyên nào?
-- Endpoint Ready được cập nhật theo cơ chế nào?
-- Đường mạng nào được cho phép và theo dõi ra sao?
+- Which Services and ports are provided?
+- Which namespaces/resources may the caller see?
+- By what mechanism are Ready endpoints updated?
+- Which network paths are permitted and how are they monitored?
 
-DiscoveryClient có các lựa chọn namespace, filter và dữ liệu instance; cần kiểm tra đúng client/phiên bản đang dùng. Xem [DiscoveryClient for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
+DiscoveryClient offers options for namespaces, filters, and instance data; check the exact client/version in use. See [DiscoveryClient for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
 
-Không mở tra cứu mọi namespace chỉ để tránh phải thống nhất phạm vi. Phạm vi rộng hơn làm tăng quyền và ảnh hưởng của một lỗi chọn Service.
+Do not enable all-namespace lookups merely to avoid agreeing on scope. A wider scope increases permissions and the blast radius of a Service-selection error.
 
-### 3.2. Phân biệt ba đường gọi
+### 3.2. Distinguish three call paths
 
-| Đường gọi | Ứng dụng cần hiểu | Nền tảng cần cung cấp |
+| Call path | What the application must understand | What the platform must provide |
 | --- | --- | --- |
-| HTTP trực tiếp tới Service DNS | Tên đích, timeout, lỗi và hợp đồng API | DNS, Service, endpoint và mạng |
-| Spring Cloud Kubernetes LoadBalancer chế độ POD | DiscoveryClient, tập Pod, cách chọn và trạng thái cũ | Quyền discovery và đường gọi Pod phù hợp |
-| Spring Cloud Kubernetes LoadBalancer chế độ SERVICE | Logic tìm Service của thư viện và port/namespace liên quan | Service, quyền theo nhu cầu và đường mạng |
+| Direct HTTP to Service DNS | Target name, timeouts, errors, and API contract | DNS, Service, endpoints, and networking |
+| Spring Cloud Kubernetes LoadBalancer `POD` mode | DiscoveryClient, Pod sets, selection logic, and stale state | Discovery permissions and direct Pod call path |
+| Spring Cloud Kubernetes LoadBalancer `SERVICE` mode | Library's Service lookup logic and related port/namespace rules | Service, required permissions, and network path |
 
-Chế độ SERVICE của thư viện vẫn có logic tìm Service; không tự đồng nhất nó với một client HTTP thông thường chỉ dùng DNS. Xem [LoadBalancer for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/load-balancer.html).
+The library's `SERVICE` mode still runs Service-lookup logic; do not equate it with a standard HTTP client using only DNS. See [LoadBalancer for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/load-balancer.html).
 
-Nếu Service DNS đã đáp ứng nhu cầu, có thể giảm phần tích hợp trực tiếp Kubernetes API trong ứng dụng. Nếu cần metadata hoặc lựa chọn instance riêng, nhóm ứng dụng cần nêu rõ lợi ích và hành vi cần kiểm chứng.
+If Service DNS already meets requirements, you can avoid direct Kubernetes API integration in the application. If metadata or custom instance selection is needed, the application team must state the benefit and verifiable behavior.
 
-### 3.3. Chính sách retry và sức chứa cần phối hợp
+### 3.3. Retry policies and capacity must be coordinated
 
-Mã ứng dụng biết thao tác nào đọc an toàn, thao tác nào cần idempotency key và thao tác nào không được lặp tự động. Vận hành biết giới hạn kết nối, quota, sức chứa và tình trạng downstream.
+Application code knows which operations are read-safe, which need an idempotency key, and which must never be auto-retried. Operations knows connection limits, quotas, capacity, and downstream health.
 
-Ví dụ, tăng retry từ một lần lên nhiều lần có thể tăng tải khi downstream đang suy giảm. Vì vậy hợp đồng cần có timeout/deadline tổng, giới hạn thử lại và tín hiệu quan sát; không để mỗi tầng độc lập tăng retry mà không nhìn tổng thể.
+For example, increasing retries from once to multiple times can amplify load when a downstream is degraded. Thus the contract needs total timeouts/deadlines, retry limits, and observability signals; do not let each layer increase retries independently without looking at the whole.
 
-Cấp thêm replica có thể tăng sức chứa nhưng không sửa được logic retry sai. Ngược lại, mã xử lý lỗi tốt cũng không thay cho đường mạng hoặc backend còn khả dụng.
+Adding more replicas can increase capacity yet will not fix broken retry logic. Conversely, clean error handling in code cannot replace a working network path or available backends.
 
-## 4. ConfigMap: phân biệt schema với giá trị môi trường
+## 4. ConfigMap: Separate Schema from Environment Values
 
-### 4.1. Ai sở hữu từng phần?
+### 4.1. Who owns each piece?
 
-| Thành phần cấu hình | Chủ sở hữu nội dung chính | Ví dụ trách nhiệm |
+| Configuration element | Primary content owner | Example responsibility |
 | --- | --- | --- |
-| Ý nghĩa khóa và đơn vị | Nhóm ứng dụng | `read-timeout` là timeout của thao tác nào, dùng duration hay millisecond |
-| Kiểu và miền giá trị | Nhóm ứng dụng | `max-results` là số nguyên trong khoảng đã hỗ trợ |
-| Giá trị của môi trường | Vai trò đã được chỉ định theo loại khóa | Chọn giá trị trong miền cho phép và ghi lý do |
-| Tên/namespace nguồn | Theo hợp đồng tích hợp | Tránh ứng dụng tìm một tên nhưng môi trường cấp tên khác |
-| Cơ chế nạp | Hai bên chốt; ứng dụng hiện thực đường đọc | API, env hoặc tệp mount |
-| Cách phân phối/cập nhật | Vận hành theo quy trình phát hành | Bản cấu hình, phạm vi áp dụng và khả năng quay lại |
-| Kết quả áp dụng | Ứng dụng cung cấp tín hiệu; vận hành kiểm chứng | Từng Pod đang dùng revision nào |
+| Key meaning and units | Application team | Which operation `read-timeout` applies to; duration vs. milliseconds |
+| Types and valid ranges | Application team | `max-results` is an integer within the supported range |
+| Environment value | Role designated per key category | Pick a value within the allowed range and record rationale |
+| Source name/namespace | Per integration contract | Avoid app looking for one name while environment provides another |
+| Loading mechanism | Agreed by both sides; app implements reading path | API, env, or mounted files |
+| Distribution/update mechanism | Operations via release workflow | Config revision, rollout scope, and rollback ability |
+| Application outcome | App emits signals; operations verifies | Which revision each Pod is running |
 
-ConfigMap cung cấp dữ liệu; nó không tự định nghĩa validation, thứ tự nguồn của Spring hoặc cách bean dùng dữ liệu đó.
+A ConfigMap supplies data; it does not define validation, Spring property precedence, or how beans consume that data.
 
-Nếu đưa ConfigMap vào env, volume hay API, hành vi cập nhật khác nhau. Kubernetes mô tả env không tự đổi trong container hiện tại, volume đồng bộ theo cơ chế kubelet và giới hạn của `subPath` tại [ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/).
+Injecting a ConfigMap via env, volume, or API produces different update behaviors. Kubernetes documents that env vars do not update inside existing containers, volume syncing follows kubelet's mechanism, and `subPath` has limitations at [ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/).
 
-### 4.2. Mẫu hợp đồng cấu hình
+### 4.2. Sample configuration contract
 
-Bảng sau minh họa một dịch vụ `catalog-api`; các con số là lựa chọn giả định để thảo luận, không phải mặc định của Spring:
+The following table illustrates a `catalog-api` service; numbers are hypothetical choices for discussion, not Spring defaults:
 
-| Khóa | Ý nghĩa và miền hợp lệ | Cách áp dụng đã chọn | Chủ thể chốt giá trị |
+| Key | Meaning and valid range | Chosen application mechanism | Value owner |
 | --- | --- | --- | --- |
-| `catalog.search.max-results` | Số kết quả tối đa, 1–1.000 | Cập nhật snapshot động đã hiện thực | Nhóm ứng dụng/nghiệp vụ trong giới hạn tải đã thống nhất |
-| `catalog.inventory.read-timeout` | Thời gian chờ đọc của client, 100 ms–2 s | Rollout trong phiên bản hiện tại | Nhóm ứng dụng phối hợp vận hành |
-| `catalog.config-revision` | Mã bản cấu hình dùng để quan sát | Đi cùng dữ liệu cần áp dụng | Quy trình phát hành cấu hình |
-| `spring.cloud.kubernetes.discovery.namespaces` | Phạm vi discovery môi trường | Cấu hình khởi động theo thiết kế | Vận hành cùng nhóm ứng dụng xác nhận phạm vi |
-| Secret reference | Nơi cấp credential, không phải giá trị bí mật trong bảng | Theo quy trình xoay riêng | Đơn vị cấp credential/nền tảng |
+| `catalog.search.max-results` | Maximum results, 1–1,000 | Implemented dynamic snapshot update | Application/product team within agreed load limits |
+| `catalog.inventory.read-timeout` | Client read timeout, 100 ms–2 s | Rollout in the current version | Application team coordinating with operations |
+| `catalog.config-revision` | Config revision ID for observability | Travels alongside applied data | Config release workflow |
+| `spring.cloud.kubernetes.discovery.namespaces` | Environment discovery scope | Startup configuration by design | Operations confirming scope with application team |
+| Secret reference | Where credentials come from, not secret values in the table | Dedicated rotation workflow | Credential issuer/platform |
 
-Một giá trị được đưa ra ngoài image không có nghĩa nó được phép đổi bất kỳ lúc nào. Nếu phiên bản hiện tại chỉ dựng HTTP client một lần, thay timeout trong nguồn chưa chứng minh client đã dùng timeout mới.
+Moving a value outside the image does not mean it is safe to change at any time. If the current version builds its HTTP client once, changing a timeout in the source does not prove the client uses the new timeout.
 
-### 4.3. Nguồn hiệu lực cũng là một phần hợp đồng
+### 4.3. Effective precedence is also part of the contract
 
-Cần thống nhất khóa nào được đặt trong image, ConfigMap, biến môi trường hoặc tham số khởi động. Khi một khóa tồn tại nhiều nơi, việc sửa nguồn ưu tiên thấp có thể không đổi giá trị hiệu lực.
+Agree on which keys belong in the image, ConfigMaps, environment variables, or startup arguments. When a key appears in multiple places, editing a lower-precedence source may leave the effective value unchanged.
 
-Với Config Data, Kubernetes import tuân theo thứ tự nguồn của Spring Boot; các nguồn như env, system property hoặc CLI còn có ưu tiên riêng. Không để hai đội duy trì hai nguồn cùng khóa mà không biết nguồn nào thắng. Xem [Kubernetes PropertySource implementations](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config.html).
+With Config Data, Kubernetes imports follow Spring Boot's property source order; sources like env vars, system properties, or CLI args carry their own precedence. Do not let two teams maintain two sources for the same key without knowing which wins. See [Kubernetes PropertySource implementations](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config.html).
 
-Cách quan sát nên cho biết nguồn/revision hiệu lực của các khóa không nhạy cảm. Quyền xem cấu hình cần tách khỏi quyền xem bí mật; không dùng việc mở toàn bộ `/actuator/env` như cách bàn giao vận hành.
+Observability should show the effective source/revision for non-sensitive keys. Permission to inspect config must stay separate from permission to view secrets; never expose all of `/actuator/env` as an operational handoff tool.
 
-## 5. Cập nhật động: nền tảng gửi thông báo, ứng dụng bảo đảm điều gì?
+## 5. Dynamic Updates: The Platform Notifies, What Does the App Guarantee?
 
-Cần tách bốn mốc:
+Separate four milestones:
 
-1. Dữ liệu đã được xuất bản.
-2. Thông báo refresh đã tới ứng dụng.
-3. Ứng dụng đã đọc và chấp nhận dữ liệu.
-4. Request nghiệp vụ đã sử dụng trạng thái mới.
+1. Data has been published.
+2. Refresh notification has reached the application.
+3. The application has read and accepted the data.
+4. Business requests have used the new state.
 
-Một controller thành công ở mốc 2 chưa đủ chứng minh mốc 4.
+A controller succeeding at milestone 2 does not prove milestone 4.
 
-### 5.1. Trách nhiệm của nhóm ứng dụng
+### 5.1. Responsibilities of the application team
 
-Ứng dụng cần công bố:
+The application must declare:
 
-- Khóa nào hỗ trợ thay đổi động, khóa nào chỉ nhận khi khởi động.
-- Bean/tài nguyên nào được tạo lại và tài nguyên cũ được đóng thế nào.
-- Giá trị không hợp lệ làm ứng dụng từ chối bản mới, dừng phục vụ hay thất bại theo phạm vi nào.
-- Một request có dùng bản chụp cấu hình nhất quán không.
-- Trạng thái đã áp dụng được quan sát ở đâu.
-- Cách phục hồi khi một số replica đổi được, số khác chưa đổi.
+- Which keys support dynamic changes and which apply only at startup.
+- Which beans/resources are recreated and how old resources are closed.
+- Whether invalid values cause the app to reject the new version, stop serving, or fail within a specific scope.
+- Whether a single request sees a consistent configuration snapshot.
+- Where applied state is observed.
+- How to recover when some replicas updated while others did not.
 
-`@RefreshScope` và cơ chế bind cấu hình có phạm vi cùng giới hạn cụ thể. Không gắn annotation rồi coi việc tái tạo pool, scheduler hoặc client đang có request là tự động an toàn. Xem [Spring Cloud Context](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/application-context-services.html#refresh-scope).
+`@RefreshScope` and config rebinding mechanisms have concrete scopes and limitations. Do not attach an annotation and assume recreating pools, schedulers, or clients serving active requests is automatically safe. See [Spring Cloud Context](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/application-context-services.html#refresh-scope).
 
-### 5.2. Ví dụ một hành vi giữ cấu hình hợp lệ gần nhất
+### 5.2. Example of retaining the latest valid configuration
 
-Mã Java dưới đây minh họa **một cơ chế do ứng dụng thiết kế**, không phải hành vi mặc định của ConfigMap hay endpoint refresh:
+The Java code below illustrates **an application-designed mechanism**, not default behavior of ConfigMaps or refresh endpoints:
 
 ```java
 import java.util.Objects;
@@ -211,141 +211,141 @@ public final class SearchPolicyStore {
 }
 ```
 
-Ở ví dụ này, validation diễn ra trước khi thay snapshot. Nếu candidate sai, snapshot đang hoạt động không bị thay bởi lệnh `apply` đó. Một thao tác nghiệp vụ lấy snapshot một lần có thể dùng cùng revision trong suốt thao tác.
+In this example, validation runs before replacing the snapshot. If the candidate is invalid, the active snapshot is left untouched by that `apply` call. A business operation fetching the snapshot once can use the same revision throughout the operation.
 
-Nhóm ứng dụng vẫn phải hiện thực đường parse, gọi `apply`, ghi kết quả chấp nhận/từ chối và xử lý đồng thời phù hợp. Đoạn mã không tự nối vào Spring refresh, không bảo đảm revision đến theo thứ tự và không tạo giao dịch giữa nhiều bean hoặc nhiều Pod.
+The application team still must implement parsing, calling `apply`, recording acceptance/rejection outcomes, and proper concurrency handling. This snippet does not hook itself into Spring refresh, does not guarantee revisions arrive in order, and does not create transactions across multiple beans or Pods.
 
-Vận hành cần thấy revision đã áp dụng và lỗi từ chối, rồi thực hiện khôi phục theo quy trình. Không mặc định framework tự rollback nguyên tử `Environment` và tất cả tài nguyên về bản trước.
+Operations needs visibility into applied revisions and rejection errors, and then executes recovery per procedure. Do not assume the framework atomically rolls back `Environment` and all resources to a prior version.
 
-### 5.3. Trách nhiệm với Configuration Watcher
+### 5.3. Responsibilities with Configuration Watcher
 
-| Đội vận hành/nền tảng | Nhóm ứng dụng |
+| Operations/platform team | Application team |
 | --- | --- |
-| Triển khai/chốt phiên bản controller | Chốt khả năng nhận và áp dụng refresh của dịch vụ |
-| Phạm vi namespace, nguồn và bộ lọc | Công bố nguồn nào ứng dụng thực sự sử dụng |
-| Danh tính, quyền và đường mạng | Hiện thực endpoint/Bus và quyền truy cập trong ứng dụng |
-| Ánh xạ nguồn tới đúng ứng dụng | Kiểm chứng bean/hành vi sau thông báo |
-| Theo dõi controller và khôi phục đường thông báo | Báo revision đã áp dụng, bị từ chối hoặc còn cũ |
+| Deploy/pin controller version | Lock down service ability to receive and apply refreshes |
+| Namespace scope, sources, and filters | Declare which sources the application actually uses |
+| Identity, permissions, and network paths | Implement endpoint/Bus and access control in the app |
+| Map sources to the right applications | Verify beans/behavior after notifications |
+| Monitor controller and recover notification paths | Report applied, rejected, or stale revisions |
 
-Hai bên cùng xác nhận ánh xạ nguồn–ứng dụng, port/path management và ngân sách hội tụ. Chủ vận hành controller không tự quyết mọi dữ liệu của tất cả ứng dụng mà controller có thể tác động.
+Both sides confirm source-to-app mappings, management port/path, and convergence budgets. The controller operator does not decide all data for every application the controller might affect.
 
-Khi dùng volume, phải đối chiếu thời điểm dữ liệu đến với thời điểm refresh. Tăng một delay cố định không tạo bảo đảm đồng bộ cho mọi cluster. Các lựa chọn HTTP/Bus và cấu hình controller cần đối chiếu theo phiên bản tại [Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
+When using volumes, correlate data arrival time with refresh timing. Increasing a static delay does not guarantee synchronization across every cluster. HTTP/Bus options and controller settings must be checked against your version at [Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
 
-## 6. Secret và RBAC: cấp quyền tách khỏi sử dụng đúng
+## 6. Secret and RBAC: Separate Granting Permissions from Proper Usage
 
-### 6.1. Một danh tính có hợp đồng quyền rõ
+### 6.1. One identity with an explicit permission contract
 
-Ứng dụng cần kê khai nhu cầu theo **resource, verb và namespace**, thay vì yêu cầu một quyền rộng để tránh gặp lỗi.
+The application should declare needs by **resource, verb, and namespace**, rather than requesting broad permissions just to avoid errors.
 
-Ví dụ một ứng dụng chỉ đọc ConfigMap qua API khi khởi động có nhu cầu khác một controller theo dõi nhiều nguồn. Một ứng dụng chỉ đọc tệp do kubelet mount cũng khác ứng dụng trực tiếp gọi API.
+For example, an app reading a ConfigMap via API at startup has different needs from a controller watching many sources. An app reading only kubelet-mounted files also differs from an app calling the API directly.
 
-Vận hành cấp ServiceAccount và binding phù hợp, kiểm soát phạm vi theo chính sách môi trường, và giữ khả năng kiểm tra quyền của đúng danh tính. Xem [Service Accounts](https://kubernetes.io/docs/concepts/security/service-accounts/) và [RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
+Operations provisions the ServiceAccount and appropriate bindings, scopes access per environment policy, and preserves the ability to audit permissions of that exact identity. See [Service Accounts](https://kubernetes.io/docs/concepts/security/service-accounts/) and [RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
 
-Mã nghiệp vụ không nên tự nâng quyền, tự tạo RoleBinding rộng hoặc tự sửa tài nguyên triển khai chỉ để vượt qua lỗi đọc nguồn. Nếu một thành phần thật sự là controller quản trị, quyền và phạm vi điều khiển đó phải được thiết kế riêng.
+Business code should not escalate its own permissions, create broad RoleBindings, or modify deployment resources just to bypass source-read errors. If a component truly acts as an administrative controller, its permissions and control scope must be designed separately.
 
-### 6.2. Quy trình xoay Secret có hai nửa không thay thế nhau
+### 6.2. Secret rotation has two non-interchangeable halves
 
-| Giai đoạn | Năng lực môi trường | Năng lực ứng dụng |
+| Stage | Environment capability | Application capability |
 | --- | --- | --- |
-| Chuẩn bị | Cấp credential và kênh phân phối | Hỗ trợ định dạng/cơ chế xác thực |
-| Đưa bản mới vào | Xuất bản đúng nguồn và quyền | Đọc giá trị mới theo đường đã chọn |
-| Chuyển sử dụng | Giữ điều kiện chuyển đổi đã cam kết | Tạo/đổi client hoặc kết nối cần thiết |
-| Xác minh | Quan sát hạ tầng và hệ thống cấp credential | Chứng minh request nghiệp vụ dùng được |
-| Thu hồi bản cũ | Thu hồi theo mốc đã thống nhất | Không còn phụ thuộc kết nối/credential cũ |
+| Preparation | Provision credentials and distribution channel | Support authentication format/mechanism |
+| Introduce new version | Publish right source and permissions | Read new value via chosen path |
+| Cutover usage | Maintain agreed transition window | Recreate/update required clients or connections |
+| Verification | Observe infrastructure and credential issuer | Prove business requests succeed |
+| Revoke old version | Revoke at agreed milestone | No remaining dependency on old connections/credentials |
 
-Secret trên Kubernetes đã đổi không chứng minh pool kết nối đã đổi. Một client còn chạy bằng credential cũ không chứng minh rollout/refresh đã chuyển xong.
+A changed Kubernetes Secret does not prove connection pools switched. A client still running with old credentials does not prove rollout/refresh finished cutting over.
 
-Hạn chế đọc bí mật theo nhu cầu thật, không đưa giá trị vào log và gói chẩn đoán. Các thực hành này được mô tả tại [Good practices for Kubernetes Secrets](https://kubernetes.io/docs/concepts/security/secrets-good-practices/).
+Limit secret reading to actual need, and keep values out of logs and diagnostic bundles. These practices are described at [Good practices for Kubernetes Secrets](https://kubernetes.io/docs/concepts/security/secrets-good-practices/).
 
-Nếu credential cũ đã hết hiệu lực, việc khôi phục một Secret reference cũ chưa khôi phục được dịch vụ. Điều kiện quay lại phải tính cả khả năng sử dụng tại hệ thống đích.
+If old credentials already expired, restoring an old Secret reference will not restore the service. Rollback criteria must include usability at the target system.
 
-## 7. Sức khỏe Pod: ứng dụng định nghĩa, Kubernetes thực hiện phản ứng
+## 7. Pod Health: Application Defines Semantics, Kubernetes Executes Reactions
 
-### 7.1. Tín hiệu và hành động là hai phần khác nhau
+### 7.1. Signals and actions are two different parts
 
-| Tín hiệu | Nhóm ứng dụng xác định | Vận hành cấu hình |
+| Signal | Application team defines | Operations configures |
 | --- | --- | --- |
-| Startup | Khi nào khởi tạo cần thiết đã hoàn tất | Ngân sách startup và nhịp kiểm tra |
-| Readiness | Khi nào instance được phép nhận traffic theo hợp đồng | Probe, Service và cách điều phối replica |
-| Liveness | Khi nào tiến trình rơi vào trạng thái cần khởi động lại | Ngưỡng kiểm tra và hành vi restart |
-| Graceful shutdown | Dừng nhận việc mới, xử lý việc đang chạy, đóng tài nguyên | Tín hiệu kết thúc và thời gian grace của workload |
+| Startup | When required initialization has finished | Startup budget and check cadence |
+| Readiness | When an instance may receive traffic per contract | Probes, Services, and replica scheduling |
+| Liveness | When a process enters a state requiring restart | Check thresholds and restart behavior |
+| Graceful shutdown | Stop new work, drain active work, close resources | Termination signals and workload grace period |
 
-Readiness không nhất thiết bao phủ mọi downstream hoặc mọi loại request. Nếu banner mới chưa được áp dụng nhưng API cốt lõi vẫn đáp ứng đúng, việc loại toàn bộ Pod khỏi Service có thể là phản ứng quá rộng.
+Readiness need not cover every downstream or every request type. If a new banner failed to apply while core APIs still serve properly, pulling the entire Pod out of the Service may be overly broad.
 
-Ngược lại, nếu không có cấu hình bắt buộc để xử lý nghiệp vụ đúng, chỉ báo Running không đủ để cho traffic vào. Nhóm ứng dụng phải công bố trạng thái nào cần chặn phục vụ.
+Conversely, if mandatory configuration required for correct business processing is missing, merely reporting Running is not enough to admit traffic. The application team must declare which states must block serving.
 
-Spring Boot mô tả health groups và lưu ý liveness không nên phụ thuộc kiểm tra hệ thống ngoài dùng chung tại [Kubernetes Probes](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes).
+Spring Boot describes health groups and notes liveness should not depend on shared external checks at [Kubernetes Probes](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes).
 
-### 7.2. Ví dụ phối hợp về thời gian
+### 7.2. Example of timing coordination
 
-Giả sử dịch vụ cần tới 45 giây để khởi tạo trong điều kiện đã đo:
+Suppose a service takes up to 45 seconds to initialize under measured conditions:
 
-- Nhóm ứng dụng giải thích những bước cần hoàn tất và cung cấp số liệu startup.
-- Vận hành chọn ngân sách startup/probe có khoảng phù hợp với điều kiện môi trường.
-- Hai bên kiểm tra khi startup thật sự thất bại thì hệ thống phát hiện trong thời gian chấp nhận được.
-- Khi ứng dụng đóng, kiểm chứng request/tác vụ đang chạy và tài nguyên được xử lý trong ngân sách grace.
+- The application team explains required initialization steps and provides startup measurements.
+- Operations picks startup/probe budgets with margins suited to environment conditions.
+- Both sides verify that genuine startup failures are detected within an acceptable time.
+- On shutdown, verify in-flight requests/tasks and resources close within the grace budget.
 
-Tăng timeout probe vô hạn làm chậm phát hiện lỗi; giảm quá thấp có thể tạo vòng khởi động lại. Những giá trị này cần số liệu và tiêu chí, không chỉ một mẫu YAML dùng cho mọi ứng dụng.
+Increasing probe timeouts indefinitely slows failure detection; setting them too low can trigger restart loops. These numbers require measurements and criteria, not a one-size-fits-all YAML template.
 
-### 7.3. Replica và tài nguyên không thay thế thiết kế vòng đời
+### 7.3. Replicas and resources do not replace lifecycle design
 
-Vận hành quản lý replica, rollout, quota và tài nguyên theo mô hình nền tảng. Nhóm ứng dụng cung cấp hành vi chịu tải, nhu cầu bộ nhớ/CPU, metric phục vụ scaling và cách đóng request/tác vụ.
+Operations manages replicas, rollouts, quotas, and resources per the platform model. The application team provides load behavior, memory/CPU profiles, scaling metrics, and request/task draining logic.
 
-Với consumer hoặc scheduler, số Pod tăng/giảm còn tác động tới quyền xử lý việc, phân vùng và nguy cơ thực hiện lặp. Một Deployment đạt số replica mong muốn chưa chứng minh tác vụ nghiệp vụ được xử lý đúng một lần.
+For consumers or schedulers, scaling Pod counts up or down also affects work ownership, partitioning, and duplicate-execution risk. A Deployment reaching its desired replica count does not prove business tasks are processed exactly once.
 
-## 8. Hành vi khi lỗi: chốt trước lúc xảy ra sự cố
+## 8. Failure Behavior: Lock Down Before Incidents Happen
 
-### 8.1. Lập bảng phản ứng theo dependency
+### 8.1. Build a response table per dependency
 
-| Tình huống | Hành vi ứng dụng cần định nghĩa | Việc vận hành cần làm |
+| Scenario | Application behavior to define | Operations action needed |
 | --- | --- | --- |
-| Thiếu cấu hình bắt buộc khi khởi động | Thất bại rõ hoặc không nhận traffic theo hợp đồng | Kiểm tra nguồn, tham chiếu và quyền |
-| Bản cấu hình động không hợp lệ | Từ chối/áp dụng theo chính sách đã hiện thực, có tín hiệu | Ngăn mở rộng, khôi phục dữ liệu phù hợp |
-| Không tìm thấy instance | Lỗi có ngữ nghĩa, deadline và retry có giới hạn | Kiểm tra Service, endpoint, quyền và mạng |
-| Kubernetes API tạm không tới được | Hành vi lookup/cache/startup đã kiểm chứng | Khôi phục đường API và quan sát hội tụ |
-| Watcher không gửi thông báo | Tiếp tục trạng thái hiện tại theo giới hạn đã chốt | Phát hiện mất thông báo, xử lý cập nhật bù |
-| Credential mới chưa dùng được | Lỗi rõ, không ghi bí mật và không âm thầm hạ cơ chế xác thực | Phối hợp hệ thống cấp credential để phục hồi |
-| Pod bị kết thúc | Dừng nhận việc, xử lý việc đang chạy và khởi động lại đúng | Điều phối replica và xác nhận endpoint phục hồi |
+| Missing required config at startup | Fail fast or refuse traffic per contract | Check sources, references, and permissions |
+| Invalid dynamic config version | Reject/apply per implemented policy, with signals | Halt expansion, restore valid data |
+| No instances found | Meaningful error, deadline, and bounded retries | Check Services, endpoints, permissions, and networking |
+| Kubernetes API temporarily unreachable | Verified lookup/cache/startup behavior | Restore API path and observe convergence |
+| Watcher stops sending notifications | Continue with current state within agreed limits | Detect missed notifications, execute catch-up updates |
+| New credentials unusable | Clear failure without logging secrets or silently downgrading auth | Coordinate with credential issuer to recover |
+| Pod terminated | Stop accepting work, drain in-flight work, restart cleanly | Schedule replicas and verify endpoint recovery |
 
-Khả năng dùng trạng thái đã biết trước khi mất API phụ thuộc client và cache thực tế. Đội vận hành không nên hứa ứng dụng sẽ hoạt động bình thường nếu nhóm ứng dụng chưa đo điều đó; nhóm ứng dụng cũng không nên yêu cầu vận hành coi một cache cũ là dữ liệu luôn đúng.
+Ability to use previously known state when losing API access depends on the real client and cache. Operations should not promise the app keeps running normally unless the application team has measured it; the application team should not ask operations to treat a stale cache as always accurate.
 
-### 8.2. Quyết định cuối cần gắn với phạm vi
+### 8.2. Final decisions must bind to scope
 
-Một cách phân vai tham khảo:
+A reference role assignment:
 
-| Quyết định | Vai trò chịu trách nhiệm chính trong mô hình này | Bên cần phối hợp |
+| Decision | Primary responsible role in this model | Collaborating party |
 | --- | --- | --- |
-| Ý nghĩa khóa và miền giá trị nghiệp vụ | Nhóm ứng dụng | Vận hành khi ảnh hưởng tải/tài nguyên |
-| Cấp quyền và phạm vi mạng môi trường | Vận hành/nền tảng | Nhóm ứng dụng kê khai nhu cầu và kiểm chứng |
-| Bật một tính năng Spring Cloud Kubernetes trong dịch vụ | Nhóm ứng dụng | Nền tảng xác nhận khả năng/quyền cần cung cấp |
-| Phát hành controller dùng chung | Đơn vị vận hành controller | Các nhóm ứng dụng chịu ảnh hưởng |
-| Phát hành image của dịch vụ | Chủ dịch vụ được chỉ định | Vận hành hoặc công cụ triển khai |
-| Điều phối khi có sự cố nhiều thành phần | Người điều phối sự cố đã được chỉ định | Các chủ thành phần theo bằng chứng |
+| Key semantics and business value ranges | Application team | Operations when affecting load/resources |
+| Granting permissions and environment network scope | Operations/platform | Application team declaring needs and verifying |
+| Enabling a Spring Cloud Kubernetes feature in a service | Application team | Platform confirming capabilities/permissions to supply |
+| Releasing a shared controller | Controller operating unit | Affected application teams |
+| Releasing the service image | Designated service owner | Operations or deployment tooling |
+| Coordinating multi-component incidents | Designated incident commander | Component owners based on evidence |
 
-Đây là phân công về trách nhiệm kết quả, không bắt buộc một luồng xin phép thủ công cho mọi lần sửa cấu hình. Có thể dùng validation trong CI, policy và nền tảng tự phục vụ để thực hiện giới hạn đã thống nhất.
+This assigns accountability for outcomes, without forcing a manual approval ticket for every config edit. CI validation, policies, and self-service platforms can enforce agreed limits.
 
-Khi khẩn cấp, cần biết ai được dừng promotion, ai được thay dữ liệu hoặc ngắt một đường thông báo, và ai xác nhận dịch vụ đã phục hồi. Không để hai người đồng thời sửa hai nguồn cùng khóa mà không ghi nhận.
+In emergencies, know who can halt promotions, who can change data or sever a notification path, and who confirms service recovery. Never let two people edit two sources for the same key simultaneously without tracking.
 
-## 9. Một hợp đồng vận hành có thể kiểm chứng
+## 9. A Verifiable Operational Contract
 
-### 9.1. Những nội dung tối thiểu
+### 9.1. Minimum contents
 
-Một dịch vụ nên cung cấp một bản mô tả gắn với phiên bản phát hành, gồm:
+A service should provide a release-tied description covering:
 
-- Các chức năng Kubernetes mà ứng dụng thực sự dùng.
-- Nguồn cấu hình, schema, revision và cách áp dụng từng nhóm khóa.
-- Danh tính/quyền cần có và phạm vi namespace.
-- Đường gọi, timeout, retry và hành vi khi dependency không đáp ứng.
-- Probe, startup, shutdown và nhu cầu tài nguyên đã đo.
-- Các tín hiệu phục vụ điều tra mà không lộ Secret.
-- Điều kiện dừng triển khai, khôi phục và kiểm tra sau khôi phục.
-- Chủ dịch vụ, chủ nền tảng và đầu mối của thành phần dùng chung.
+- Which Kubernetes features the application genuinely uses.
+- Config sources, schemas, revisions, and application rules per key group.
+- Required identities/permissions and namespace scope.
+- Call paths, timeouts, retries, and behavior when dependencies fail.
+- Measured probes, startup, shutdown, and resource needs.
+- Diagnostic signals that never leak Secrets.
+- Rollout stop conditions, recovery, and post-recovery verification.
+- Service owner, platform owner, and shared-component contacts.
 
-Tài liệu đó nên đi cùng image/cấu hình đã kiểm chứng, không chỉ tồn tại trong một cuộc trao đổi chưa được cập nhật khi kiến trúc đổi.
+That documentation should travel alongside the verified image/config rather than living only in an outdated chat thread when architecture evolves.
 
-### 9.2. Ví dụ hợp đồng cho catalog-api
+### 9.2. Example contract for catalog-api
 
-Đoạn YAML sau là **mẫu tài liệu hợp đồng**, không phải Kubernetes resource hoặc tập thuộc tính Spring để apply trực tiếp:
+The following YAML is a **contract document template**, not a Kubernetes resource or Spring property set to apply directly:
 
 ```yaml
 contractVersion: "2"
@@ -394,21 +394,21 @@ changes:
   rollbackPlanReference: catalog-rollback-v2
 ```
 
-Tên tài liệu tham chiếu là minh họa cho những nội dung đội phải tạo/chốt, không phải tài nguyên có sẵn.
+Referenced document names illustrate what teams must create/finalize, not pre-existing resources.
 
-Hợp đồng chọn đường mount và Service DNS cho ví dụ. Nếu ứng dụng không có nhu cầu API Kubernetes khác, có thể tránh cấp token/quyền API cho chính Pod ứng dụng. Controller Watcher có danh tính và quyền riêng cho công việc của nó.
+The contract chooses mounts and Service DNS for this example. If the app has no other Kubernetes API needs, you can avoid granting API tokens/permissions to the application Pod itself. Watcher has its own identity and permissions for its work.
 
-Nhóm ứng dụng vẫn cần hiện thực bộ tích hợp giữa tín hiệu cập nhật và cơ chế áp dụng policy, gồm parse, validation và báo revision. Mẫu hợp đồng không làm `SearchPolicyStore` ở phần 5 tự nhận sự kiện Spring.
+The application team still must implement the bridge between update signals and policy application, including parsing, validation, and revision reporting. A contract template does not make `SearchPolicyStore` in section 5 subscribe to Spring events automatically.
 
-### 9.3. Chốt tín hiệu đầu ra của ứng dụng
+### 9.3. Lock down application output signals
 
-Ví dụ tín hiệu không nhạy cảm:
+Example non-sensitive signal:
 
 ```json
 {
   "service": "catalog-api",
   "releaseId": "release-candidate-17",
-  "podUid": "uid-cua-pod",
+  "podUid": "pod-uid",
   "configSchema": "catalog-config-v2",
   "appliedRevision": "r42",
   "lastAttemptedRevision": "r43",
@@ -417,165 +417,165 @@ Ví dụ tín hiệu không nhạy cảm:
 }
 ```
 
-Đây là giao diện quan sát do ứng dụng thiết kế. Một trường hợp như trên cho biết r43 đã được thử nhưng r42 vẫn là bản được ứng dụng chấp nhận theo chính sách của ví dụ.
+This is an application-designed observability interface. A case like the above indicates `r43` was attempted while `r42` remains the version accepted by the app per the example policy.
 
-Không đưa giá trị credential hoặc toàn bộ cấu hình vào đầu ra. Có thể dùng log/endpoint được bảo vệ cho revision; khi đưa thông tin vào metric cần kiểm soát số lượng giá trị nhãn.
+Never put credential values or full configurations into outputs. Protected logs/endpoints can carry revisions; when exporting metrics, control label cardinality.
 
-Vận hành thu thập và hiển thị tín hiệu. Nhóm ứng dụng chịu trách nhiệm để tín hiệu phản ánh trạng thái thật, không chỉ trả revision lấy từ annotation mong muốn của Deployment.
+Operations collects and displays signals. The application team is responsible for ensuring signals reflect actual state, rather than returning a revision copied from a desired Deployment annotation.
 
-## 10. Quy trình thay đổi từ yêu cầu tới xác nhận
+## 10. Change Workflow from Request to Confirmation
 
-### 10.1. Trước thay đổi
+### 10.1. Before the change
 
-Chốt năm câu hỏi:
+Lock down five questions:
 
-1. Đổi dữ liệu trong miền đã hỗ trợ, hay đổi schema/hành vi?
-2. Tác động một dịch vụ hay thành phần dùng chung?
-3. Thay đổi được áp dụng bằng refresh, thay tài nguyên hay rollout?
-4. Thành công được xác nhận bằng request/revision nào và trong bao lâu?
-5. Trạng thái trước còn có thể khôi phục không?
+1. Is data changing within supported bounds, or changing schema/behavior?
+2. Does it impact one service or a shared component?
+3. Is the change applied via refresh, resource replacement, or rollout?
+4. Which request/revision confirms success and within how long?
+5. Can the previous state still be restored?
 
-Nếu thay đổi vượt miền ứng dụng đã hỗ trợ, cần một thay đổi ứng dụng/hợp đồng. Không coi việc có quyền sửa ConfigMap là bằng chứng có thể đưa mọi giá trị vào an toàn.
+If a change exceeds bounds supported by the application, an application/contract update is required. Having permission to edit a ConfigMap is not proof that any value can be safely injected.
 
-### 10.2. Khi thực hiện
+### 10.2. During execution
 
-| Mốc | Nhóm ứng dụng cung cấp | Vận hành thực hiện/quan sát |
+| Stage | Application team supplies | Operations executes/observes |
 | --- | --- | --- |
-| Chuẩn bị | Image/schema và khả năng tương thích | Môi trường, quyền, nguồn và tài nguyên sẵn sàng |
-| Thử nhóm nhỏ | Phép kiểm tra nghiệp vụ và tiêu chí lỗi | Phạm vi traffic/nguồn/controller được cô lập |
-| Áp dụng | Logic xử lý bản mới và tín hiệu trạng thái | Phát hành cấu hình, refresh hoặc rollout đã chọn |
-| Xác nhận | Kết quả xử lý đúng, không chỉ phản hồi endpoint quản trị | Đủ Pod đích, sức khỏe, lỗi và độ trễ trong giới hạn |
-| Khôi phục | Khả năng dùng tổ hợp image/cấu hình trước | Khôi phục các tài nguyên và định tuyến cần thiết |
+| Preparation | Image/schema and compatibility | Environment, permissions, sources, and resources ready |
+| Canary subset | Business checks and failure criteria | Isolated traffic/source/controller scope |
+| Application | Logic handling new version and status signals | Chosen config release, refresh, or rollout |
+| Confirmation | Correct processing outcomes, not just management endpoint 200 | Target Pods, health, errors, and latency within limits |
+| Recovery | Usable prior image/config combination | Restore required resources and routing |
 
-Nếu một nguồn dùng chung tác động nhiều ứng dụng, danh sách bên nhận phải nằm trong phạm vi thay đổi. Một cập nhật “chỉ sửa ConfigMap” có thể rộng hơn một đợt phát hành image đơn lẻ.
+If a shared source affects multiple apps, the receiver list must be included in change scope. A "ConfigMap-only edit" can have wider blast radius than a single-service image release.
 
-### 10.3. Khi quay lại
+### 10.3. During rollback
 
-Rollback cần tính các thành phần độc lập: image, ConfigMap/Secret reference, dữ liệu nguồn, RBAC, Service/định tuyến và controller.
+Rollback must account for independent components: image, ConfigMap/Secret references, source data, RBAC, Service/routing, and controllers.
 
-Rollback Deployment chỉ khôi phục Pod template của revision; nó không tự khôi phục nội dung ConfigMap/Secret hay trạng thái hệ thống đích. Xem [Rolling Back a Deployment](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#rolling-back-a-deployment).
+Deployment rollback only restores the revision's Pod template; it does not automatically restore ConfigMap/Secret contents or target system state. See [Rolling Back a Deployment](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#rolling-back-a-deployment).
 
-Do đó:
+Therefore:
 
-- Nhóm ứng dụng xác nhận phiên bản cũ còn đọc được dữ liệu/cấu hình cần thiết.
-- Vận hành giữ và triển khai được bộ tham chiếu đã biết tốt.
-- Hai bên xác nhận request nghiệp vụ phục hồi, không chỉ rollout hoàn tất.
-- Với Secret, kiểm tra credential tương ứng còn được hệ thống đích chấp nhận.
+- The application team confirms the old version can still read required data/config.
+- Operations preserves and can redeploy the known-good reference set.
+- Both sides confirm business requests recover, not merely that rollout completed.
+- For Secrets, verify corresponding credentials remain accepted by target systems.
 
-## 11. Ba tình huống phối hợp cụ thể
+## 11. Three Concrete Coordination Scenarios
 
-### 11.1. ConfigMap mới vượt giới hạn nghiệp vụ
+### 11.1. New ConfigMap exceeds business limits
 
-Giả sử vận hành phát hành r43 với `max-results=10000`, trong khi hợp đồng chỉ hỗ trợ tới 1000.
+Suppose operations releases r43 with `max-results=10000`, while the contract only supports up to 1000.
 
-Trình tự xử lý phù hợp:
+Appropriate handling sequence:
 
-1. Ứng dụng từ chối candidate theo cơ chế đã hiện thực và báo reason code rõ.
-2. Dashboard cho thấy từng Pod còn áp dụng r42 và đã thử r43.
-3. Người thực hiện thay đổi khôi phục dữ liệu trong miền hợp lệ.
-4. Nhóm ứng dụng kiểm tra kết quả, xác nhận không có đường xử lý nào đã dùng dữ liệu sai.
-5. Hai bên bổ sung validation ở đường phát hành để phát hiện sớm lỗi tương tự.
+1. The app rejects the candidate per its implemented mechanism and emits a clear reason code.
+2. The dashboard shows each Pod still applying r42 while having attempted r43.
+3. The change executor restores data within the valid range.
+4. The application team inspects results, confirming no processing path used invalid data.
+5. Both sides add release-pipeline validation to catch similar errors early.
 
-Nếu nghiệp vụ thật sự cần 10000, cần đánh giá cách phân trang, giới hạn tải và tác động lên downstream. Vận hành có thể cung cấp số liệu/tài nguyên; việc đổi ý nghĩa và giới hạn vẫn cần thiết kế ứng dụng.
+If the business genuinely needs 10000, evaluate pagination, load limits, and downstream impact. Operations can supply metrics/resources; changing semantics and limits still requires application design.
 
-### 11.2. Watcher gửi được thông báo nhưng một số Pod còn cũ
+### 11.2. Watcher sends notifications yet some Pods stay stale
 
-Không phân công theo thông báo “controller đã thành công” rồi kết thúc.
+Do not assign work based solely on "controller succeeded" and stop there.
 
-Vận hành kiểm tra nguồn, namespace, ánh xạ ứng dụng, discovery, port/path và kết quả gửi tới từng instance. Nhóm ứng dụng kiểm tra nguồn đọc lại, validation, vòng đời bean và tín hiệu revision.
+Operations checks sources, namespaces, app mappings, discovery, management ports/paths, and delivery results to each instance. The application team checks source re-reads, validation, bean lifecycles, and revision signals.
 
-Phân loại các Pod:
+Classify Pods:
 
-| Trạng thái | Hướng xử lý chính |
+| State | Primary investigation direction |
 | --- | --- |
-| Chưa nhận thông báo | Điều tra đường Watcher/discovery/mạng |
-| Đã nhận nhưng đọc nguồn lỗi | Cùng kiểm tra quyền, đường nạp và lỗi ứng dụng |
-| Đã đọc nhưng từ chối dữ liệu | Điều tra schema/giá trị theo hợp đồng |
-| Environment mới nhưng tài nguyên còn cũ | Điều tra vòng đời và logic áp dụng trong ứng dụng |
-| Đã áp dụng nhưng request vẫn sai | Kiểm tra đường nghiệp vụ, cache hoặc đang quan sát nhầm Pod |
+| Notification not received | Investigate Watcher/discovery/network path |
+| Received yet failed reading source | Jointly check permissions, loading path, and app errors |
+| Read yet rejected data | Investigate schema/values against contract |
+| New Environment yet stale resources | Investigate lifecycle and application logic inside the app |
+| Applied yet requests still wrong | Check business paths, caches, or whether wrong Pod is being observed |
 
-Kết thúc khi các Pod cần phục vụ đạt trạng thái mong muốn hoặc đã được cô lập/khôi phục theo quy trình. Không dùng một lần gọi qua Service làm bằng chứng mọi replica đã cập nhật.
+Conclude once serving Pods reach the desired state or have been isolated/recovered per procedure. Never use one call through a Service as proof all replicas updated.
 
-### 11.3. Sau nâng cấp, ứng dụng gọi API và bị 403
+### 11.3. After upgrade, the app calls the API and gets 403
 
-Log chỉ ra request đọc một tài nguyên mà Role hiện tại chưa cấp.
+Logs show a read request for a resource the current Role does not grant.
 
-Nhóm ứng dụng cung cấp phiên bản/client, tính năng đã bật và resource/verb/namespace cần thiết. Vận hành đối chiếu danh tính và binding, xác nhận quyền đó phù hợp phạm vi môi trường.
+The application team provides version/client, enabled features, and required resource/verb/namespace. Operations reconciles identity and bindings, confirming whether that permission fits environment scope.
 
-Nếu dependency mới bật thêm một tính năng không cần, cách sửa có thể là tắt/gỡ tính năng thay vì mở rộng quyền. Nếu tính năng cần thiết, cập nhật quyền cùng hợp đồng và kiểm chứng lại.
+If a new dependency enabled an unneeded feature, the fix may be disabling/removing the feature rather than widening permissions. If the feature is needed, update permissions alongside the contract and re-verify.
 
-Không coi 403 là lý do tự cấp quyền toàn cluster; cũng không coi việc manifest không đổi là bằng chứng ứng dụng không thay nhu cầu API sau nâng cấp.
+Never treat 403 as a reason to grant cluster-wide permissions; nor treat an unchanged manifest as proof an application's API needs stayed identical after an upgrade.
 
-## 12. Ví dụ quyết định kiến trúc ngắn
+## 12. Short Sample Architecture Decision
 
-### Bối cảnh giả định
+### Hypothetical context
 
-`catalog-api` gọi `inventory`, chỉ cần đích Service ổn định. Một nhóm policy tìm kiếm cần cập nhật trong thời gian ngắn; timeout client và credential được thay theo đợt triển khai. Nền tảng đã có khả năng cung cấp tệp cấu hình và vận hành Watcher.
+`catalog-api` calls `inventory`, needing only a stable Service target. One search policy group needs fast updates; client timeouts and credentials change with deployments. The platform already provides file-based config delivery and operates Watcher.
 
-### Quyết định
+### Decision
 
-- Gọi inventory bằng Service DNS vì chưa có yêu cầu chọn Pod theo metadata.
-- Không thêm DiscoveryClient và POD LoadBalancer vào ứng dụng cho nhu cầu hiện tại.
-- Cấp cấu hình bằng tệp, có schema/revision và phân biệt khóa động với khóa theo startup.
-- Chỉ dùng Watcher cho nguồn policy đã được ánh xạ rõ tới catalog-api.
-- Nhóm ứng dụng hiện thực và kiểm chứng đường áp dụng policy; controller không thay thế validation.
-- Secret được cấp qua kênh nền tảng; credential/client đổi bằng quy trình rollout và xoay đã thống nhất.
-- Tách danh tính/quyền của Watcher khỏi Pod ứng dụng.
+- Call inventory via Service DNS since there is no metadata-based Pod selection requirement.
+- Do not add DiscoveryClient and POD LoadBalancer to the application for current needs.
+- Deliver config via files with schemas/revisions, separating dynamic keys from startup keys.
+- Use Watcher only for the policy source explicitly mapped to `catalog-api`.
+- The application team implements and verifies the policy application path; the controller does not replace validation.
+- Secrets are delivered via the platform channel; credentials/clients change via agreed rollout and rotation procedures.
+- Separate Watcher's identity/permissions from the application Pod.
 
-### Trách nhiệm và hệ quả
+### Responsibilities and consequences
 
-Nhóm ứng dụng sở hữu schema, giới hạn, adapter áp dụng policy, tín hiệu revision, probe semantics và tương thích khi quay lại. Vận hành sở hữu nguồn môi trường, danh tính controller, mạng, triển khai và thu thập tín hiệu.
+The application team owns schemas, limits, the policy-application adapter, revision signals, probe semantics, and rollback compatibility. Operations owns environment sources, controller identity, networking, deployments, and signal collection.
 
-Hai bên chốt thời hạn hội tụ, cách cập nhật bù nếu bỏ lỡ thông báo, phạm vi dữ liệu được giữ trước đó và tiêu chí dừng thay đổi. Khi cần cập nhật credential không khởi động lại hoặc định tuyến dựa trên metadata, xem lại quyết định thay vì tự bật thêm tính năng trong một lớp cấu hình.
+Both sides agree on convergence deadlines, catch-up update mechanisms if notifications are missed, retained fallback data scope, and change stop criteria. When restartless credential updates or metadata-based routing become necessary, revisit the decision rather than silently flipping features in a configuration layer.
 
-Đây là quyết định theo bối cảnh giả định, không phải mẫu bắt buộc cho mọi ứng dụng Spring trên Kubernetes.
+This decision reflects the hypothetical context, not a mandatory template for every Spring application on Kubernetes.
 
-## 13. Kiểm chứng trách nhiệm bằng các bài thử
+## 13. Verifying Responsibilities with Tests
 
-| Bài thử | Điều ứng dụng cần chứng minh | Điều nền tảng cần chứng minh |
+| Test | What the app must prove | What the platform must prove |
 | --- | --- | --- |
-| Cấu hình đúng | Hành vi nghiệp vụ và revision đúng | Dữ liệu tới đúng phạm vi |
-| Cấu hình sai kiểu/vượt miền | Lỗi rõ, phản ứng đúng hợp đồng | Phát hiện, ngăn mở rộng và khôi phục được |
-| Thiếu quyền nguồn | Báo lỗi có resource/namespace phù hợp | Cấp/kiểm tra đúng danh tính và giới hạn quyền |
-| Một Pod bỏ lỡ cập nhật | Trạng thái cũ được nhìn thấy | Có cách phát hiện và cập nhật bù/cô lập |
-| API không tới được | Hành vi startup/runtime đã công bố | Khôi phục đường API và quan sát hội tụ |
-| Một backend không Ready/bị dừng | Timeout/lỗi và xử lý việc đang chạy phù hợp | Endpoint và replica được điều phối theo thiết kế |
-| Xoay Secret | Request thật dùng credential mới thành công | Cấp phát, phân phối và thu hồi đúng mốc |
-| Quay lại release trước | Tổ hợp cũ vẫn sử dụng được | Artifact/nguồn/quyền còn có thể triển khai |
+| Valid configuration | Correct business behavior and revision | Data reaches the right scope |
+| Wrong type/out-of-range config | Clear error, contract-compliant reaction | Detected, expansion halted, and recoverable |
+| Missing source permissions | Error naming relevant resource/namespace | Grants/verifies exact identity and scoped permissions |
+| One Pod misses an update | Stale state is observable | Detection and catch-up/isolation path exists |
+| API unreachable | Declared startup/runtime behavior | API path recovers and convergence is observed |
+| One backend unready/stopped | Appropriate timeouts/errors and in-flight handling | Endpoints and replicas scheduled per design |
+| Secret rotation | Real requests succeed with new credentials | Provisioned, distributed, and revoked on milestone |
+| Roll back to prior release | Old combination remains usable | Artifacts/sources/permissions remain deployable |
 
-Bài thử nền tảng và bài thử mã ứng dụng có thể tự động hóa ở các tầng khác nhau. Trước khi xác nhận một năng lực dùng chung, vẫn cần phép thử tích hợp trên đường thực tế, gồm failure và recovery.
+Platform tests and application code tests can be automated at different layers. Before certifying a shared capability, integration tests on the real path—including failure and recovery—are still required.
 
-Nếu một đội không thể mô tả bằng chứng cho đầu việc mình nhận, trách nhiệm đó đang quá chung hoặc chưa có giao diện quan sát.
+If a team cannot describe the evidence for a task it owns, that responsibility is either too vague or lacks an observability interface.
 
-## 14. Dấu hiệu phân chia trách nhiệm chưa rõ
+## 14. Signs of Unclear Responsibility Division
 
-| Dấu hiệu | Điều cần sửa trong thiết kế |
+| Symptom | What to fix in the design |
 | --- | --- |
-| Ops sửa giá trị nhưng không biết giới hạn | Bổ sung schema, đơn vị, miền hợp lệ và chủ giá trị |
-| Dev nói “đã có refresh” nhưng không biết bean nào đổi | Công bố vòng đời, phạm vi và phép kiểm chứng |
-| Cả pipeline và ứng dụng cùng sửa một nguồn | Chốt chủ điều khiển và cơ chế phối hợp |
-| Mọi lỗi đều xử lý bằng restart | Bổ sung quan sát và phân loại nguyên nhân |
-| Tăng retry ở nhiều tầng | Chốt ngân sách tổng và tính idempotent |
-| Watcher dùng chung nhưng không biết danh sách bên nhận | Quản lý ánh xạ nguồn–ứng dụng và phạm vi thay đổi |
-| Có dashboard hạ tầng nhưng không biết nghiệp vụ đúng chưa | Thêm tín hiệu từ request và trạng thái ứng dụng |
-| Có log ứng dụng nhưng không biết Pod/image nào | Thêm thông tin release/Pod và đường thu thập |
-| Rollback báo xong nhưng dịch vụ vẫn lỗi | Quản lý tổ hợp image, nguồn, quyền và credential |
+| Ops edits values without knowing limits | Add schemas, units, valid ranges, and value owners |
+| Dev says "refresh is enabled" without knowing which beans update | Publish lifecycle, scope, and verification checks |
+| Both pipeline and app edit the same source | Lock down control owner and coordination mechanism |
+| Every error is handled by restarting | Add observability and root-cause classification |
+| Retries increased at multiple layers | Lock down total budget and idempotency |
+| Shared Watcher has no receiver inventory | Manage source-to-app mappings and change scope |
+| Infra dashboard exists without knowing if business logic works | Add request and application-state signals |
+| App logs exist without knowing which Pod/image | Add release/Pod metadata and collection paths |
+| Rollback reports done yet service still fails | Manage combined image, sources, permissions, and credentials |
 
-Tránh biến phân công thành việc chuyển lỗi qua lại. Cùng một triệu chứng thường đi qua nhiều lớp, nhưng mỗi lớp vẫn có thể cung cấp bằng chứng và hành động cụ thể.
+Avoid turning responsibility division into finger-pointing. A single symptom often crosses multiple layers, yet each layer can still supply concrete evidence and actions.
 
-## 15. Tiêu chí một quyết định phân công đạt yêu cầu
+## 15. Criteria for an Adequate Responsibility Decision
 
-Một thiết kế đủ rõ cần trả lời được:
+A sufficiently clear design must answer:
 
-- Ứng dụng thực sự cần những tính năng Spring Cloud Kubernetes nào?
-- Ai định nghĩa schema, ai chốt giá trị và ai phân phối nó?
-- Pod/controller dùng danh tính nào và cần quyền ở đâu?
-- Cấu hình nào nhận bằng refresh, cấu hình nào nhận bằng rollout?
-- Ứng dụng làm gì khi dữ liệu sai, nguồn mất hoặc instance thay đổi?
-- Ai công bố ý nghĩa probe và ai cấu hình phản ứng của Kubernetes?
-- Tín hiệu nào chứng minh dữ liệu mới đã được dùng trên từng Pod?
-- Ai điều phối khi thay đổi ảnh hưởng nhiều dịch vụ?
-- Khôi phục gồm những tài nguyên nào và có thể kiểm chứng ra sao?
-- Khi thêm tính năng hoặc nâng phiên bản, hợp đồng nào phải xem lại?
+- Which Spring Cloud Kubernetes features does the application genuinely need?
+- Who defines schemas, who sets values, and who distributes them?
+- Which identities do Pods/controllers use and where do they need permissions?
+- Which configs arrive via refresh and which arrive via rollout?
+- What does the app do when data is invalid, sources vanish, or instances change?
+- Who defines probe semantics and who configures Kubernetes reactions?
+- Which signals prove new data took effect on each Pod?
+- Who coordinates when a change impacts multiple services?
+- Which resources are involved in recovery and how is it verified?
+- When adding features or upgrading versions, which contracts must be reviewed?
 
-Phân chia trách nhiệm có hiệu quả khi mỗi bên cung cấp một năng lực có đầu vào, giới hạn và bằng chứng đầu ra rõ ràng. Tại điểm giao giữa mã ứng dụng và Kubernetes, hợp đồng được kiểm chứng giúp hệ thống thay đổi và phục hồi có chủ đích.
+Responsibility division works when each side delivers a capability with explicit inputs, limits, and verifiable outputs. At the boundary between application code and Kubernetes, tested contracts allow the system to change and recover intentionally.

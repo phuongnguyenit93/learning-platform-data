@@ -1,22 +1,22 @@
-# Đăng nhập, SecurityContext và thứ tự filter thực tế
+# Login, SecurityContext, and Actual Filter Order
 
-Trong ứng dụng Spring dùng Servlet, đăng nhập thường tạo hoặc cập nhật `SecurityContext` rồi lưu context đó vào HTTP session để request tiếp theo khôi phục trạng thái xác thực. Khi Spring Session thay session mặc định của Servlet bằng Redis, JDBC hoặc repository khác, việc kiểm thử cần xác nhận cả ba phần: quá trình đăng nhập thực tế, `SecurityContext` được lưu/đọc qua repository, và filter chạy đúng thứ tự để Spring Security sử dụng session của Spring Session.
+In a Spring application running on the Servlet stack, logging in typically creates or updates a `SecurityContext` and saves that context into the HTTP session so subsequent requests restore the authenticated state. When Spring Session replaces the default Servlet session with Redis, JDBC, or another repository, testing needs to verify all three parts: the actual login process, saving/reading `SecurityContext` through the repository, and that filters execute in the right order so Spring Security uses Spring Session's session.
 
-Một test chỉ gắn `@WithMockUser` có thể kiểm tra authorization, nhưng không chứng minh form login đã tạo session, context được lưu xuống Redis/JDBC hay request kế tiếp khôi phục được context qua cookie. Muốn kiểm tra tích hợp thực tế, hãy gửi request đăng nhập, lấy cookie session trong response, rồi dùng chính cookie đó ở request mới.
+A test that only attaches `@WithMockUser` can check authorization, but it does not prove that form login created a session, that the context was saved to Redis/JDBC, or that the next request restores the context via a cookie. To test real integration, send a login request, capture the session cookie from the response, and use that exact cookie in a new request.
 
-## 1. SecurityContext được tạo và lưu như thế nào?
+## 1. How is SecurityContext created and stored?
 
-Spring Security lưu thông tin người dùng đã xác thực trong `SecurityContext`. Context thường chứa một `Authentication`, bao gồm principal, authorities và trạng thái authenticated. `SecurityContextHolder` cung cấp context cho code xử lý request hiện tại.
+Spring Security stores authenticated user information in `SecurityContext`. The context normally contains an `Authentication`, including the principal, authorities, and authenticated state. `SecurityContextHolder` exposes the context to the code handling the current request.
 
-Trong ứng dụng Servlet stateful, `SecurityContextRepository` chịu trách nhiệm nạp và lưu `SecurityContext`. Cấu hình mặc định phổ biến là `HttpSessionSecurityContextRepository`, sử dụng `HttpSession` làm nơi lưu context giữa các request.
+In a stateful Servlet application, `SecurityContextRepository` is responsible for loading and saving `SecurityContext`. The common default configuration is `HttpSessionSecurityContextRepository`, which uses `HttpSession` to store the context between requests.
 
-Khi Spring Session được bật, `SessionRepositoryFilter` bọc request/response để các thao tác `HttpSession` được chuyển tới `SessionRepository`. Vì vậy, `HttpSessionSecurityContextRepository` vẫn làm việc với API Servlet quen thuộc, còn session attributes được lưu vào Redis/JDBC thông qua Spring Session. Attribute thường dùng để chứa context là `SPRING_SECURITY_CONTEXT`.
+When Spring Session is enabled, `SessionRepositoryFilter` wraps the request/response so `HttpSession` operations are routed to `SessionRepository`. Thus, `HttpSessionSecurityContextRepository` continues working with the familiar Servlet API, while session attributes are persisted to Redis/JDBC through Spring Session. The attribute commonly used to hold the context is `SPRING_SECURITY_CONTEXT`.
 
-Luồng khái quát:
+High-level flow:
 
 ```mermaid
 sequenceDiagram
-    participant Browser as Trình duyệt
+    participant Browser as Browser
     participant SRF as SessionRepositoryFilter
     participant Sec as Spring Security filter chain
     participant Auth as Authentication filter
@@ -24,76 +24,76 @@ sequenceDiagram
     participant Store as Spring Session repository
 
     Browser->>SRF: POST /login
-    SRF->>Sec: Request đã được bọc HttpSession
-    Sec->>Auth: Kiểm tra thông tin đăng nhập
-    Auth->>Auth: Tạo Authentication
-    Auth->>Repo: Lưu SecurityContext
-    Repo->>Store: Ghi attribute vào session
-    Store-->>Repo: Lưu thành công
-    Sec-->>SRF: Response đăng nhập
+    SRF->>Sec: Request wrapped with HttpSession
+    Sec->>Auth: Verify login credentials
+    Auth->>Auth: Create Authentication
+    Auth->>Repo: Save SecurityContext
+    Repo->>Store: Write attribute to session
+    Store-->>Repo: Saved successfully
+    Sec-->>SRF: Login response
     SRF-->>Browser: Set-Cookie session ID
-    Browser->>SRF: Request tiếp theo + cookie
-    SRF->>Store: Tìm session theo ID
-    Store-->>SRF: Session có SecurityContext
-    SRF->>Sec: Tiếp tục filter chain
-    Sec->>Repo: Nạp SecurityContext
-    Repo-->>Sec: Authentication đã khôi phục
+    Browser->>SRF: Next request + cookie
+    SRF->>Store: Find session by ID
+    Store-->>SRF: Session with SecurityContext
+    SRF->>Sec: Continue filter chain
+    Sec->>Repo: Load SecurityContext
+    Repo-->>Sec: Restored Authentication
 ```
 
-Điểm quan trọng là cookie chỉ mang session ID. `SecurityContext` nằm trong session repository. Nếu cookie được gửi nhưng node không tìm thấy session, hoặc deserialize context thất bại, request tiếp theo có thể trở thành anonymous.
+The key point is that the cookie only carries the session ID. `SecurityContext` resides in the session repository. If the cookie is sent but the node cannot find the session, or deserializing the context fails, the next request can become anonymous.
 
-## 2. Vai trò của thứ tự filter
+## 2. The role of filter order
 
-`SessionRepositoryFilter` phải chạy trước mọi filter cần truy cập `HttpSession`, đặc biệt là Spring Security filter chain. Filter này bọc request/response bằng wrapper của Spring Session để `request.getSession()` và các thao tác session được chuyển tới repository đã cấu hình.
+`SessionRepositoryFilter` must run before every filter that accesses `HttpSession`, especially the Spring Security filter chain. This filter wraps the request/response with Spring Session's wrapper so `request.getSession()` and session operations go to the configured repository.
 
-Thứ tự khái quát:
+High-level order:
 
 ```mermaid
 flowchart TD
-    A[Servlet container nhận request] --> B[SessionRepositoryFilter]
+    A[Servlet container receives request] --> B[SessionRepositoryFilter]
     B --> C[DelegatingFilterProxy]
     C --> D[FilterChainProxy]
-    D --> E[SecurityContextHolderFilter hoặc SecurityContextPersistenceFilter]
+    D --> E[SecurityContextHolderFilter or SecurityContextPersistenceFilter]
     E --> F[CSRF / Logout / Authentication filters]
     F --> G[AuthorizationFilter]
-    G --> H[DispatcherServlet và controller]
+    G --> H[DispatcherServlet and controller]
 ```
 
-Trong Spring Session Servlet, `SessionRepositoryFilter` được đăng ký với thứ tự rất sớm (mặc định `Ordered.HIGHEST_PRECEDENCE + 50` trong các phiên bản hỗ trợ). `springSecurityFilterChain` chạy sau đó. Bên trong `FilterChainProxy`, Spring Security quản lý thứ tự các security filters riêng.
+In Spring Session Servlet, `SessionRepositoryFilter` is registered with a very early order (defaulting to `Ordered.HIGHEST_PRECEDENCE + 50` in supported versions). `springSecurityFilterChain` runs after it. Inside `FilterChainProxy`, Spring Security manages the order of its individual security filters.
 
-Nếu security filter chạy trước `SessionRepositoryFilter`, một thành phần có thể tạo hoặc đọc container `HttpSession` trước khi Spring Session bọc request. Khi đó, `SecurityContext` có thể được lưu trong session cục bộ của Servlet container thay vì repository dùng chung. Triệu chứng có thể là đăng nhập hoạt động trên một node nhưng mất xác thực khi request chuyển sang node khác.
+If a security filter runs before `SessionRepositoryFilter`, a component may create or read the container's `HttpSession` before Spring Session wraps the request. In that case, `SecurityContext` may be saved in the Servlet container's local session instead of the shared repository. A symptom is login working on one node but losing authentication when a request goes to another node.
 
-Không đăng ký `SessionRepositoryFilter` lần thứ hai nếu Spring Boot/Spring Session đã tự đăng ký. Một filter trùng lặp hoặc thứ tự thủ công không đúng có thể khiến request bị bọc nhiều lần và làm hành vi session khó dự đoán.
+Do not register `SessionRepositoryFilter` a second time if Spring Boot/Spring Session already registers it automatically. A duplicate filter or incorrect manual order can wrap the request multiple times and make session behavior unpredictable.
 
-## 3. Filter bên trong Spring Security
+## 3. Filters inside Spring Security
 
-Thứ tự bên trong Spring Security phụ thuộc phiên bản và cấu hình. Trong các phiên bản mới, `SecurityContextHolderFilter` thường được dùng để nạp `SecurityContext` vào `SecurityContextHolder`. Các phiên bản cũ hoặc cấu hình tương thích có thể dùng `SecurityContextPersistenceFilter`.
+The internal order of Spring Security depends on version and configuration. In modern versions, `SecurityContextHolderFilter` is commonly used to load `SecurityContext` into `SecurityContextHolder`. Older versions or compatibility setups may use `SecurityContextPersistenceFilter`.
 
-Một chuỗi phổ biến có thể gồm:
+A common chain may include:
 
-1. `WebAsyncManagerIntegrationFilter` tích hợp context với xử lý async của Servlet.
-2. `SecurityContextHolderFilter` nạp context từ `SecurityContextRepository` (hoặc `SecurityContextPersistenceFilter` ở cấu hình cũ).
-3. Các filter ghi header bảo mật và xử lý CORS/CSRF theo cấu hình.
-4. `LogoutFilter` xử lý logout.
-5. Authentication filters như `UsernamePasswordAuthenticationFilter` xử lý form login.
-6. Các filter khác như remember-me, anonymous authentication và session management tùy cấu hình.
-7. `ExceptionTranslationFilter` chuyển lỗi authentication/authorization thành response phù hợp.
-8. `AuthorizationFilter` kiểm tra quyền trước khi request tới controller.
+1. `WebAsyncManagerIntegrationFilter` integrates the context with Servlet async processing.
+2. `SecurityContextHolderFilter` loads the context from `SecurityContextRepository` (or `SecurityContextPersistenceFilter` in older setups).
+3. Filters that write security headers and handle CORS/CSRF according to configuration.
+4. `LogoutFilter` handles logout.
+5. Authentication filters such as `UsernamePasswordAuthenticationFilter` handle form login.
+6. Other filters such as remember-me, anonymous authentication, and session management depending on configuration.
+7. `ExceptionTranslationFilter` translates authentication/authorization errors into appropriate responses.
+8. `AuthorizationFilter` checks permissions before the request reaches the controller.
 
-Đây là thứ tự minh họa, không phải danh sách cố định cho mọi ứng dụng. Spring Security chỉ chạy các filter phù hợp với request matcher và cấu hình thực tế. Hãy xem startup/debug logs hoặc cấu hình filter chain của phiên bản đang dùng khi cần xác nhận thứ tự chính xác.
+This is an illustrative order, not a fixed list for every application. Spring Security only runs filters matching the request matchers and actual configuration. Inspect startup/debug logs or the filter chain configuration of your version when you need to confirm the exact order.
 
-## 4. Khác biệt SecurityContextPersistenceFilter và SecurityContextHolderFilter
+## 4. Difference between SecurityContextPersistenceFilter and SecurityContextHolderFilter
 
-Sự khác biệt này đặc biệt quan trọng khi viết code xác thực tùy chỉnh.
+This distinction is especially important when writing custom authentication code.
 
-| Filter | Hành vi lưu context khái quát |
+| Filter | High-level context saving behavior |
 |---|---|
-| `SecurityContextPersistenceFilter` | Theo mô hình cũ, nạp context đầu request và quản lý việc lưu context trở lại repository ở cuối request |
-| `SecurityContextHolderFilter` | Nạp context theo mô hình mới; không tự động lưu mọi thay đổi trong `SecurityContextHolder` chỉ vì code đã đặt context |
+| `SecurityContextPersistenceFilter` | Under the older model, loads the context at the start of the request and manages saving the context back to the repository at the end of the request |
+| `SecurityContextHolderFilter` | Loads the context under the newer model; does not automatically save every change in `SecurityContextHolder` just because code set the context |
 
-Với mô hình mới, authentication mechanism chịu trách nhiệm lưu context qua `SecurityContextRepository` khi xác thực thành công. Các filter chuẩn như form login đã tích hợp logic này. Nhưng nếu ứng dụng tự viết filter đăng nhập, chỉ gọi `SecurityContextHolder.getContext().setAuthentication(authentication)` có thể không đủ để giữ trạng thái ở request tiếp theo.
+Under the newer model, the authentication mechanism is responsible for saving the context via `SecurityContextRepository` upon successful authentication. Standard filters such as form login already incorporate this logic. However, if the application writes a custom login filter, merely calling `SecurityContextHolder.getContext().setAuthentication(authentication)` may not be enough to retain state for the next request.
 
-Ví dụ về lưu tường minh trong một authentication filter tùy chỉnh:
+Example of explicit saving in a custom authentication filter:
 
 ```java
 SecurityContext context = SecurityContextHolder.createEmptyContext();
@@ -103,28 +103,28 @@ SecurityContextHolder.setContext(context);
 securityContextRepository.saveContext(context, request, response);
 ```
 
-Đoạn code chỉ minh họa bước lưu sau khi `authentication` đã được xác minh. Filter tùy chỉnh còn phải xử lý lỗi, session fixation, failure handler, CSRF và thứ tự filter phù hợp. Ưu tiên dùng authentication mechanism chuẩn của Spring Security nếu có thể.
+This snippet illustrates only the save step after `authentication` has been verified. A custom filter must also handle errors, session fixation, failure handlers, CSRF, and proper filter order. Prefer Spring Security's standard authentication mechanisms whenever possible.
 
-Không tự gọi `saveContext` nhiều lần ở các lớp không sở hữu vòng đời authentication. Hãy xác định rõ component nào chịu trách nhiệm ghi context để tránh ghi lặp hoặc ghi context chưa xác thực.
+Do not call `saveContext` repeatedly in layers that do not own the authentication lifecycle. Clearly identify which component is responsible for writing the context to avoid duplicate writes or saving an unauthenticated context.
 
-## 5. SecurityContextRepository và chính sách tạo session
+## 5. SecurityContextRepository and session creation policy
 
-`HttpSessionSecurityContextRepository` dùng session Servlet để lưu context. Spring Session thay backend của `HttpSession`, do đó context có thể được chia sẻ giữa các node nếu mọi node dùng cùng repository, serializer và cấu hình.
+`HttpSessionSecurityContextRepository` uses the Servlet session to store the context. Spring Session swaps out the backend of `HttpSession`, so the context can be shared across nodes if all nodes use the same repository, serializer, and configuration.
 
-Một số chính sách session ảnh hưởng tới kết quả:
+Several session policies affect the outcome:
 
-- `SessionCreationPolicy.IF_REQUIRED`: Spring Security có thể tạo session khi cần, phù hợp nhiều ứng dụng form login stateful.
-- `SessionCreationPolicy.ALWAYS`: yêu cầu luôn tạo session.
-- `SessionCreationPolicy.NEVER`: không chủ động tạo session nhưng có thể dùng session đã tồn tại.
-- `SessionCreationPolicy.STATELESS`: không dùng HTTP session để lưu SecurityContext cho cơ chế xác thực đó.
+- `SessionCreationPolicy.IF_REQUIRED`: Spring Security may create a session when needed, fitting many stateful form-login applications.
+- `SessionCreationPolicy.ALWAYS`: requires always creating a session.
+- `SessionCreationPolicy.NEVER`: does not proactively create a session, but can use an existing one.
+- `SessionCreationPolicy.STATELESS`: does not use an HTTP session to store `SecurityContext` for that authentication mechanism.
 
-Nếu ứng dụng đặt `STATELESS`, không kỳ vọng đăng nhập form tạo trạng thái SecurityContext lâu dài trong Spring Session repository. Với API bearer token stateless, điều đó có thể là chủ đích. Với ứng dụng web form login cần duy trì đăng nhập qua session, hãy chọn chính sách stateful phù hợp.
+If the application sets `STATELESS`, do not expect form login to create durable `SecurityContext` state in the Spring Session repository. For a stateless bearer-token API, that may be intentional. For a form-login web application that needs to maintain login via session, choose an appropriate stateful policy.
 
-Trong Spring Security hiện đại, `SecurityContextRepository` có thể được cấu hình tường minh. Nếu thay repository mặc định bằng `RequestAttributeSecurityContextRepository` hoặc repository stateless khác, context có thể chỉ tồn tại trong request hiện tại. Kiểm tra bean/configuration thực tế thay vì giả định luôn dùng HttpSession.
+In modern Spring Security, `SecurityContextRepository` can be configured explicitly. If the default repository is replaced with `RequestAttributeSecurityContextRepository` or another stateless repository, the context may exist only for the current request. Inspect the actual beans/configuration instead of assuming `HttpSession` is always used.
 
-## 6. Cấu hình ứng dụng Servlet dùng Spring Session
+## 6. Configuring a Servlet application with Spring Session
 
-Ví dụ dưới đây dùng Redis làm shared store. Ứng dụng có thể dùng JDBC thay thế; phần quan trọng với filter/security là repository được Spring Session đăng ký trước Spring Security.
+The example below uses Redis as a shared store. The application can use JDBC instead; what matters for filters/security is that Spring Session registers its repository before Spring Security.
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -136,7 +136,7 @@ class SpringSessionConfiguration {
 }
 ```
 
-Security chain stateful với form login:
+Stateful security chain with form login:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -161,30 +161,30 @@ class SecurityConfiguration {
 }
 ```
 
-Đây là ví dụ cấu hình Servlet. Với Spring Boot auto-configuration, không thêm `@EnableRedisHttpSession` nếu ứng dụng đã bật Spring Session bằng cơ chế khác và việc thêm annotation sẽ tạo cấu hình trùng. Nếu dùng JDBC, thay cấu hình Redis bằng repository JDBC tương ứng. Trong production, các node cần dùng chung backend và cùng serializer/schema.
+This is a Servlet configuration example. With Spring Boot auto-configuration, do not add `@EnableRedisHttpSession` if the application already enables Spring Session through another mechanism and adding the annotation would create duplicate configuration. If using JDBC, replace the Redis configuration with the corresponding JDBC repository. In production, nodes must share the same backend and use the same serializer/schema.
 
-## 7. Kiểm thử phân biệt mock authentication và login thật
+## 7. Testing: distinguishing mock authentication from real login
 
-Spring Security Test cung cấp một số cách đưa Authentication vào test. Mỗi cách xác minh một phạm vi khác nhau:
+Spring Security Test provides several ways to inject `Authentication` into tests. Each verifies a different scope:
 
-| Cách kiểm thử | Xác minh được | Không tự chứng minh |
+| Testing approach | What it verifies | What it does not prove on its own |
 |---|---|---|
-| `@WithMockUser` | Controller/authorization xử lý principal và authorities trong test context | Form login, password validation, session cookie hoặc persistence qua repository |
-| `.with(user("alice"))` | Request được chạy với Authentication giả lập | Authentication filter đã xác thực credentials thật |
-| `.with(authentication(...))` | Hành vi với Authentication object cụ thể | SecurityContext được lưu và khôi phục qua request khác |
-| POST `/login` rồi gửi lại cookie session | Luồng authentication và session persistence qua filter/repository đang được test | Không thay thế kiểm thử browser/proxy nếu cookie policy ngoài trình duyệt cũng quan trọng |
+| `@WithMockUser` | Controller/authorization handling of principal and authorities in the test context | Form login, password validation, session cookie, or repository persistence |
+| `.with(user("alice"))` | Request runs with a simulated `Authentication` | That the authentication filter verified real credentials |
+| `.with(authentication(...))` | Behavior with a specific `Authentication` object | That `SecurityContext` is saved and restored across requests |
+| POST `/login` then resend session cookie | Authentication flow and session persistence through the filter/repository under test | Does not replace browser/proxy testing if out-of-app cookie policies also matter |
 
-Vì chủ đề này tập trung vào đăng nhập và SecurityContext thực tế, cần có ít nhất một integration test gửi credentials tới login endpoint, sau đó gửi cookie session trong request mới.
+Because this topic focuses on real login and `SecurityContext`, include at least one integration test that submits credentials to the login endpoint and then sends the session cookie in a new request.
 
-## 8. Integration test với MockMvc và cookie Spring Session
+## 8. Integration testing with MockMvc and Spring Session cookies
 
-Ví dụ dưới đây giả định:
+The example below assumes:
 
-- Ứng dụng chạy Servlet với Spring Session.
-- Spring Security dùng form login và `HttpSessionSecurityContextRepository` theo cấu hình stateful.
-- Cookie serializer dùng tên mặc định `SESSION`; nếu ứng dụng đổi tên, test phải dùng tên thực tế.
-- Test context cung cấp một user hợp lệ tên `alice` và password test đã được encode theo cấu hình.
-- `/whoami` là endpoint được bảo vệ và trả về tên principal.
+- The application runs on Servlet with Spring Session.
+- Spring Security uses form login and `HttpSessionSecurityContextRepository` in a stateful configuration.
+- The cookie serializer uses the default name `SESSION`; if the application renames it, the test must use the actual name.
+- The test context provides a valid user named `alice` and a test password encoded according to configuration.
+- `/whoami` is a protected endpoint returning the principal's name.
 
 ```java
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
@@ -230,29 +230,29 @@ class LoginSessionIntegrationTests {
 }
 ```
 
-`@SpringBootTest` cùng `@AutoConfigureMockMvc` cho phép kiểm thử filter chain được đăng ký trong ứng dụng. Trong test context thực tế, cần có user fixture hợp lệ, password encoder và endpoint `/whoami`. Nếu ứng dụng dùng cookie name khác, hãy lấy đúng cookie name đã cấu hình. Login có thể xoay session ID theo session fixation protection; vì vậy hãy dùng cookie được trả về từ response đăng nhập thành công.
+`@SpringBootTest` with `@AutoConfigureMockMvc` lets you test the filter chain registered in the application. In a real test context, you need a valid user fixture, a password encoder, and the `/whoami` endpoint. If the application uses a different cookie name, extract the configured cookie name. Login may rotate the session ID due to session fixation protection; therefore, use the cookie returned from the successful login response.
 
-Nếu tự dựng MockMvc bằng `MockMvcBuilders.webAppContextSetup`, phải áp dụng Spring Security integration bằng `.apply(springSecurity())` và bảo đảm `SessionRepositoryFilter` cũng nằm trong chuỗi filter theo đúng thứ tự. Một MockMvc chỉ thêm `springSecurity()` mà bỏ qua filter Spring Session sẽ không chứng minh session được lưu vào Redis/JDBC.
+If you manually build MockMvc using `MockMvcBuilders.webAppContextSetup`, you must apply Spring Security integration with `.apply(springSecurity())` and ensure `SessionRepositoryFilter` is also in the filter chain in the proper order. A MockMvc setup that only adds `springSecurity()` while omitting the Spring Session filter will not prove sessions are saved to Redis/JDBC.
 
-## 9. Vì sao không nên dùng MockHttpSession để chứng minh persistence?
+## 9. Why should you not use MockHttpSession to prove persistence?
 
-`MockHttpSession` hữu ích để kiểm tra controller hoặc filter với một session giả trong cùng test. Nhưng nếu test tạo `MockHttpSession` rồi gọi `.session(mockSession)` cho request sau, nó có thể bỏ qua cookie resolver và lookup repository thực tế.
+`MockHttpSession` is useful for testing controllers or filters with a fake session within the same test. However, if a test creates a `MockHttpSession` and calls `.session(mockSession)` on the next request, it can bypass the cookie resolver and real repository lookup.
 
-Để xác minh Spring Session:
+To verify Spring Session:
 
-- Gửi cookie session ID trong request mới thay vì chuyền cùng object `MockHttpSession`.
-- Bảo đảm `SessionRepositoryFilter` đã chạy trong MockMvc.
-- Dùng repository test thật hoặc Testcontainers Redis/JDBC nếu cần xác minh backend.
-- Với nhiều instance, ghi session qua node A và đọc qua node B.
-- Không đọc hoặc assert trực tiếp key Redis nội bộ nếu có thể xác minh qua HTTP/API; cấu trúc key là chi tiết implementation.
+- Send the session ID cookie on the new request instead of passing the same `MockHttpSession` object.
+- Ensure `SessionRepositoryFilter` ran in MockMvc.
+- Use a real test repository or Redis/JDBC Testcontainers when you need to verify the backend.
+- With multiple instances, write the session via node A and read it via node B.
+- Do not read or assert internal Redis keys directly if you can verify through HTTP/APIs; key structure is an implementation detail.
 
-Một test dùng in-memory `MapSessionRepository` chỉ chứng minh filter và repository map tích hợp trong một process. Nó không chứng minh dữ liệu bền vững sau restart hoặc chia sẻ giữa nhiều process.
+A test using an in-memory `MapSessionRepository` only proves the filter and map repository integrate within one process. It does not prove data durability across restarts or sharing across multiple processes.
 
-## 10. Kiểm thử SecurityContext được lưu trong session
+## 10. Verifying SecurityContext stored in the session
 
-Sau login thành công, có thể kiểm tra session attributes trong test nếu cần chẩn đoán, nhưng không nên phụ thuộc quá mức vào tên attribute nội bộ. Bằng chứng hành vi tốt hơn là request thứ hai có cùng cookie và controller nhận đúng principal/authorities.
+After a successful login, you can inspect session attributes in tests for diagnostics if needed, but do not over-depend on internal attribute names. Stronger behavioral evidence is a second request carrying the same cookie where the controller receives the expected principal/authorities.
 
-Một endpoint test-only có thể trả thông tin principal:
+A test-only endpoint can return principal details:
 
 ```java
 import org.springframework.security.core.Authentication;
@@ -269,51 +269,51 @@ class WhoAmIController {
 }
 ```
 
-Trong production, không nhất thiết tạo endpoint này; có thể kiểm tra một endpoint nghiệp vụ chỉ người dùng đã đăng nhập mới truy cập được. Test nên xác nhận cả:
+In production, you do not necessarily need to create this endpoint; you can test a business endpoint accessible only to logged-in users. Tests should verify all of:
 
-- Principal đúng người dùng đã đăng nhập.
-- Authorities đúng theo user fixture.
-- Request không gửi cookie bị từ chối hoặc chuyển tới login theo cấu hình.
-- Request có cookie nhưng session đã bị invalidate không còn authenticated.
-- Logout làm session bị vô hiệu hóa và cookie được xóa đúng scope.
+- The principal matches the logged-in user.
+- Authorities match the user fixture.
+- Requests without a cookie are rejected or redirected to login per configuration.
+- Requests with a cookie whose session was invalidated are no longer authenticated.
+- Logout invalidates the session and clears the cookie with the proper scope.
 
-## 11. Kiểm thử session fixation và đổi session ID
+## 11. Testing session fixation and session ID rotation
 
-Spring Security có session fixation protection. Sau khi xác thực, framework có thể thay đổi session ID hoặc migrate session attributes theo strategy đang cấu hình. Spring Session cần nhận được thao tác thay đổi ID qua wrapper/repository để ID cũ không còn được dùng như phiên đã xác thực.
+Spring Security includes session fixation protection. After authentication, the framework may change the session ID or migrate session attributes depending on the configured strategy. Spring Session must receive the ID change through its wrapper/repository so the old ID can no longer be used as an authenticated session.
 
-Test nên so sánh trạng thái trước và sau login:
+Tests should compare state before and after login:
 
-1. Gửi request anonymous làm phát sinh session nếu ứng dụng có tạo session trước login.
-2. Lấy cookie trước login nếu có.
-3. Đăng nhập thành công.
-4. Lấy cookie session mới từ response login.
-5. Xác nhận request với cookie mới được xác thực.
-6. Xác nhận cookie/ID cũ không còn được dùng để tiếp tục phiên đã xác thực theo strategy.
+1. Send an anonymous request that triggers a session if the application creates sessions before login.
+2. Capture the pre-login cookie if present.
+3. Log in successfully.
+4. Capture the new session cookie from the login response.
+5. Confirm requests with the new cookie are authenticated.
+6. Confirm the old cookie/ID can no longer be used to continue the authenticated session per the strategy.
 
-Không giả định cookie trước login luôn tồn tại; session có thể chỉ được tạo khi login. Test phải phù hợp với `SessionCreationPolicy`, CSRF và cách ứng dụng tạo session.
+Do not assume a pre-login cookie always exists; a session may only be created upon login. Tests must align with `SessionCreationPolicy`, CSRF, and how the application creates sessions.
 
-## 12. Kiểm thử thứ tự filter thực tế
+## 12. Testing actual filter order
 
-Khi nghi ngờ session bị tạo trong Servlet container thay vì Spring Session, cần xác minh thứ tự filter trong ứng dụng đang chạy, không chỉ dựa vào cấu hình mong muốn.
+When you suspect sessions are being created in the Servlet container instead of Spring Session, verify the filter order in the running application rather than relying only on desired configuration.
 
-Các điểm kiểm tra:
+Checkpoints:
 
-- `SessionRepositoryFilter` được đăng ký và chạy trước `springSecurityFilterChain`.
-- `SessionRepositoryFilter` không bị đăng ký trùng bởi cả auto-configuration và `FilterRegistrationBean` thủ công.
-- Security filter chain dùng `HttpSessionSecurityContextRepository` nếu ứng dụng cần stateful session.
-- Filter tùy chỉnh đọc `HttpSession` phải chạy sau `SessionRepositoryFilter`.
-- Authentication filter tùy chỉnh nằm đúng vị trí so với `SecurityContextHolderFilter`, logout và authorization filters.
-- Không có filter hoặc servlet component tạo session sớm trước khi Spring Session bọc request.
+- `SessionRepositoryFilter` is registered and runs before `springSecurityFilterChain`.
+- `SessionRepositoryFilter` is not registered twice by both auto-configuration and a manual `FilterRegistrationBean`.
+- The security filter chain uses `HttpSessionSecurityContextRepository` if the application needs stateful sessions.
+- Custom filters that read `HttpSession` must run after `SessionRepositoryFilter`.
+- Custom authentication filters sit in the proper position relative to `SecurityContextHolderFilter`, logout, and authorization filters.
+- No filter or servlet component creates a session early before Spring Session wraps the request.
 
-Có thể bật debug logging cho Spring Security trong môi trường test để xem các filter được đặt trong chain và filter nào xử lý request. Không bật log nhạy cảm ở production; log filter không nên ghi cookie hoặc session ID.
+You can enable debug logging for Spring Security in the test environment to see which filters are placed in the chain and which filters process requests. Do not enable sensitive logging in production; filter logs must not record cookies or session IDs.
 
-Nếu tự đăng ký filter bằng `FilterRegistrationBean`, đặt order rõ ràng và xác nhận so với order mặc định của Spring Session. Không chọn một số order tùy ý mà không xem `SessionRepositoryFilter.DEFAULT_ORDER` và thứ tự security proxy của phiên bản dự án.
+If you register a filter manually with `FilterRegistrationBean`, set an explicit order and verify it against Spring Session's default order. Do not pick an arbitrary order number without checking `SessionRepositoryFilter.DEFAULT_ORDER` and your project version's security proxy order.
 
-## 13. Kiểm thử logout và request sau logout
+## 13. Testing logout and post-logout requests
 
-Logout mặc định của Spring Security thường xóa SecurityContext, invalidate session theo cấu hình và xóa cookie session. Với Spring Session, việc invalidate phải đi qua `HttpSession` wrapper để repository xóa session dùng chung.
+Spring Security's default logout usually clears `SecurityContext`, invalidates the session per configuration, and removes the session cookie. With Spring Session, invalidation must go through the `HttpSession` wrapper so the repository deletes the shared session.
 
-Ví dụ test logout bằng cookie đã đăng nhập:
+Example logout test with an authenticated cookie:
 
 ```java
 MvcResult login = mockMvc.perform(post("/login")
@@ -334,68 +334,68 @@ mockMvc.perform(get("/whoami").cookie(sessionCookie))
         .andExpect(status().is3xxRedirection());
 ```
 
-Đoạn test minh họa luồng logout mặc định form login. Ứng dụng có thể cấu hình logout URL, success handler hoặc response status khác. Nếu endpoint trả `204`, hãy assert status đó. Điều cần xác minh là cookie cũ không còn khôi phục một `SecurityContext` hợp lệ.
+This snippet illustrates the default form-login logout flow. An application may configure a different logout URL, success handler, or response status. If the endpoint returns `204`, assert that status. What must be verified is that the old cookie no longer restores a valid `SecurityContext`.
 
-## 14. Test với Redis/JDBC và nhiều instance
+## 14. Testing with Redis/JDBC and multiple instances
 
-Để chứng minh dữ liệu session được lưu vào kho dùng chung, cần integration test có backend thật hoặc container tương ứng.
+To prove session data is stored in a shared store, you need integration tests with a real backend or matching container.
 
-Một kịch bản nhiều node:
+A multi-node scenario:
 
-1. Khởi động Redis hoặc database test.
-2. Khởi động node A và node B với cùng session repository, namespace/schema và serializer.
-3. Gửi POST `/login` tới node A.
-4. Lấy cookie session từ response A.
-5. Gửi GET endpoint được bảo vệ tới node B với cookie đó.
-6. Xác nhận node B nhận đúng principal và authorities.
-7. Gửi logout tới node A hoặc B.
-8. Gửi lại request được bảo vệ tới node còn lại bằng cookie cũ và xác nhận bị từ chối.
-9. Khởi động lại node A hoặc B rồi lặp lại request để xác minh session vẫn được backend giữ nếu backend durability hỗ trợ.
+1. Start Redis or a test database.
+2. Start node A and node B with the same session repository, namespace/schema, and serializer.
+3. Send POST `/login` to node A.
+4. Extract the session cookie from A's response.
+5. Send GET to a protected endpoint on node B with that cookie.
+6. Confirm node B receives the expected principal and authorities.
+7. Send logout to node A or B.
+8. Resend a request to the protected endpoint on the other node using the old cookie and confirm it is rejected.
+9. Restart node A or B and repeat the request to verify the session is still retained by the backend if backend durability supports it.
 
-Kịch bản này kiểm tra đồng thời filter order, cookie resolver, repository dùng chung, serializer và SecurityContext persistence. Nếu chỉ dùng một node và in-memory repository, test không bao phủ các failure mode nhiều instance.
+This scenario tests filter order, cookie resolver, shared repository, serializer, and `SecurityContext` persistence simultaneously. Using only one node and an in-memory repository fails to cover multi-instance failure modes.
 
-## 15. Lỗi thường gặp và cách chẩn đoán
+## 15. Common pitfalls and diagnostics
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 |---|---|---|
-| Login thành công nhưng request tiếp theo anonymous | Context chưa được save, cookie không được gửi, repository không tìm thấy session hoặc serializer lỗi | Kiểm tra cookie, SecurityContextRepository và repository read-after-write |
-| Session có nhưng SecurityContext mất | Dùng repository stateless/request-only hoặc filter không lưu context | Kiểm tra `SessionCreationPolicy`, `SecurityContextRepository` và save semantics |
-| Hoạt động ở node A nhưng mất ở B | Session lưu trong container/local map hoặc filter order sai | Kiểm tra shared store và `SessionRepositoryFilter` chạy trước Security |
-| `JSESSIONID` xuất hiện thay vì cookie Spring Session | Spring Session filter chưa chạy, cấu hình chưa bật hoặc container session được tạo trước | Kiểm tra filter registration và cookie serializer |
-| Test `@WithMockUser` pass nhưng login thật fail | Test chỉ inject Authentication giả lập | Thêm integration test POST login và gửi lại cookie |
-| Login custom chỉ hoạt động trong request đầu | Đã đặt `SecurityContextHolder` nhưng không save context theo mô hình mới | Gọi `SecurityContextRepository.saveContext` từ authentication mechanism phù hợp |
-| Session ID không đổi sau login như mong đợi | Session fixation strategy hoặc filter chain tùy chỉnh sai | Kiểm tra session management và repository wrapper |
-| Logout node A nhưng node B vẫn authenticated | Repository/store không chia sẻ hoặc invalidation/event propagation có vấn đề | Kiểm tra cùng backend, cache và session lookup trên B |
-| Filter chạy hai lần | Filter được đăng ký qua nhiều cơ chế | Kiểm tra FilterRegistrationBean và auto-configuration |
-| MockMvc test không thấy cookie `SESSION` | Test thiếu Spring Session filter hoặc cookie name đã tùy chỉnh | Xác nhận filter chain, resolver và cấu hình serializer |
+| Login succeeds but next request is anonymous | Context was not saved, cookie was not sent, repository did not find session, or serializer failed | Check cookies, `SecurityContextRepository`, and repository read-after-write |
+| Session exists but `SecurityContext` is lost | Using a stateless/request-only repository or filter did not save context | Check `SessionCreationPolicy`, `SecurityContextRepository`, and save semantics |
+| Works on node A but lost on B | Session stored in container/local map or wrong filter order | Check shared store and that `SessionRepositoryFilter` runs before Security |
+| `JSESSIONID` appears instead of Spring Session cookie | Spring Session filter did not run, config not enabled, or container session created earlier | Check filter registration and cookie serializer |
+| `@WithMockUser` test passes but real login fails | Test only injects simulated `Authentication` | Add an integration test that POSTs login and resends the cookie |
+| Custom login works only on the first request | Set `SecurityContextHolder` without saving context under the new model | Call `SecurityContextRepository.saveContext` from the appropriate authentication mechanism |
+| Session ID does not rotate after login as expected | Misconfigured session fixation strategy or custom filter chain | Check session management and repository wrapper |
+| Logged out on node A but node B stays authenticated | Store not shared or invalidation/event propagation issue | Check same backend, caches, and session lookup on B |
+| Filter runs twice | Filter registered through multiple mechanisms | Check `FilterRegistrationBean` and auto-configuration |
+| MockMvc test sees no `SESSION` cookie | Test lacks Spring Session filter or cookie name was customized | Confirm filter chain, resolver, and serializer configuration |
 
-Khi ghi log, không in session ID, cookie value, password, raw `SecurityContext` hoặc principal chứa dữ liệu nhạy cảm. Ghi nhận correlation ID, filter/repository type, node và loại lỗi là đủ cho phần lớn điều tra.
+When logging, never print session IDs, cookie values, passwords, raw `SecurityContext`, or principals containing sensitive data. Recording a correlation ID, filter/repository type, node, and error type is sufficient for most investigations.
 
-## 16. Checklist cho bài kiểm thử tích hợp
+## 16. Integration test checklist
 
-Trước khi kết luận login và Spring Session hoạt động đúng, xác nhận:
+Before concluding that login and Spring Session work properly, verify:
 
-- [ ] Test context bật đúng `SessionRepositoryFilter`.
-- [ ] Filter Spring Session chạy trước `springSecurityFilterChain`.
-- [ ] Security dùng repository lưu context vào HttpSession nếu yêu cầu stateful login.
-- [ ] `SessionCreationPolicy` phù hợp với luồng xác thực.
-- [ ] Test gửi credentials thật tới login endpoint, có CSRF nếu được bật.
-- [ ] Test lấy cookie session từ response login, không tái sử dụng mock session object để thay thế repository lookup.
-- [ ] Request thứ hai gửi cookie và khôi phục đúng principal/authorities.
-- [ ] Session fixation protection được kiểm tra theo strategy.
-- [ ] Logout invalidate session và request sau logout bị từ chối.
-- [ ] Test backend Redis/JDBC và đọc chéo node nếu production chạy nhiều instance.
-- [ ] Test không log session ID, cookie hoặc SecurityContext.
+- [ ] The test context enables `SessionRepositoryFilter`.
+- [ ] The Spring Session filter runs before `springSecurityFilterChain`.
+- [ ] Security uses a repository that stores the context in `HttpSession` if stateful login is required.
+- [ ] `SessionCreationPolicy` matches the authentication flow.
+- [ ] Tests submit real credentials to the login endpoint, with CSRF if enabled.
+- [ ] Tests extract the session cookie from the login response without reusing a mock session object in place of repository lookup.
+- [ ] The second request sends the cookie and restores the right principal/authorities.
+- [ ] Session fixation protection is tested according to the strategy.
+- [ ] Logout invalidates the session and post-logout requests are rejected.
+- [ ] Tests verify Redis/JDBC backend and cross-node reads if production runs multiple instances.
+- [ ] Tests never log session IDs, cookies, or `SecurityContext`.
 
-## 17. Nguyên tắc cần nhớ
+## 17. Key principles to remember
 
-- `SecurityContextRepository` nạp và lưu `SecurityContext`; với stateful Servlet login, context thường được lưu trong `HttpSession`.
-- `SessionRepositoryFilter` phải chạy trước Spring Security để các thao tác `HttpSession` đi qua Spring Session repository.
-- `SessionRepositoryFilter` không thay thế security filters; nó cung cấp session wrapper cho các filter phía sau.
-- Spring Security 6 thường dùng `SecurityContextHolderFilter`; custom authentication phải lưu context tường minh qua `SecurityContextRepository` khi cần.
-- `@WithMockUser` và `.with(user())` kiểm tra authorization với Authentication giả lập, không chứng minh login/session persistence.
-- Kiểm thử login thật bằng POST credentials, lấy cookie session và gửi lại trong request mới.
-- `MockHttpSession` không tự chứng minh cookie resolver hoặc shared repository hoạt động.
-- Kiểm thử filter order, session fixation, logout, Redis/JDBC read-after-write và nhiều instance.
-- Đồng bộ filter order, session policy, repository, serializer và cookie configuration giữa các node.
-- Không log session ID, cookie, password hoặc raw SecurityContext.
+- `SecurityContextRepository` loads and saves `SecurityContext`; for stateful Servlet logins, the context is typically stored in `HttpSession`.
+- `SessionRepositoryFilter` must run before Spring Security so `HttpSession` operations go through the Spring Session repository.
+- `SessionRepositoryFilter` does not replace security filters; it provides the session wrapper for downstream filters.
+- Spring Security 6 typically uses `SecurityContextHolderFilter`; custom authentication must save the context explicitly via `SecurityContextRepository` when needed.
+- `@WithMockUser` and `.with(user())` test authorization with a simulated `Authentication` and do not prove login/session persistence.
+- Test real login by POSTing credentials, capturing the session cookie, and resending it in a new request.
+- `MockHttpSession` does not by itself prove the cookie resolver or shared repository works.
+- Test filter order, session fixation, logout, Redis/JDBC read-after-write, and multiple instances.
+- Keep filter order, session policy, repository, serializer, and cookie configuration consistent across nodes.
+- Never log session IDs, cookies, passwords, or raw `SecurityContext`.

@@ -1,25 +1,25 @@
-# Chia module khi phát hiện vòng phụ thuộc
+# Splitting Modules When a Dependency Cycle Is Detected
 
-Đồ thị phụ thuộc giữa các application module cần có hướng và không có chu trình. Khi module A phụ thuộc vào B, còn B lại phụ thuộc vào A, hai module đã mất khả năng thay đổi và kiểm tra độc lập. Spring Modulith phát hiện loại vòng phụ thuộc này khi xác minh mô hình module. Cách xử lý bền vững là tìm lại trách nhiệm và hướng phụ thuộc trong miền nghiệp vụ, sau đó tách hoặc tổ chức lại module sao cho mỗi module có quyền sở hữu rõ ràng.
+The dependency graph between application modules must be directed and acyclic. When module A depends on B and B also depends on A, the two modules lose the ability to change and be tested independently. Spring Modulith detects this kind of dependency cycle when verifying the module model. A sustainable fix is to re-establish responsibilities and dependency directions within the business domain, then split or reorganize modules so each module has clear ownership.
 
-Chia module không có nghĩa là tách package theo số lượng class hoặc tạo thêm module trung gian để làm cho kiểm tra qua. Trước khi thay đổi cấu trúc, cần hiểu vì sao hai phần mã cần gọi nhau, dữ liệu nào thuộc về ai và phần nào thực sự điều phối quy trình. Bài học này trình bày cách đọc vòng phụ thuộc, chọn điểm tách và kiểm chứng đồ thị sau khi tái cấu trúc.
+Splitting modules does not mean dividing packages by class count or introducing an extra intermediate module merely to make verification pass. Before changing structure, understand why two parts of code need to call each other, which data belongs to whom, and which part actually orchestrates the workflow. This lesson shows how to read dependency cycles, pick split points, and verify the graph after refactoring.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Đọc đồ thị phụ thuộc module và xác định một chu trình như `A → B → A`.
-- Dùng kiểm tra Spring Modulith để phát hiện chu trình trong kiến trúc.
-- Phân biệt vòng phụ thuộc do sai quyền sở hữu, do điều phối quy trình và do chia module chưa hợp lý.
-- Chọn cách tách module, chuyển trách nhiệm, công bố API hoặc dùng sự kiện phù hợp.
-- Giữ module mới có trách nhiệm gắn kết và không tạo thêm chu trình khác.
-- Bổ sung kiểm thử kiến trúc để ngăn vòng phụ thuộc quay trở lại.
+- Read a module dependency graph and identify a cycle such as `A → B → A`.
+- Use Spring Modulith verification to detect cycles in the architecture.
+- Distinguish dependency cycles caused by misplaced ownership, workflow orchestration, and poor module boundaries.
+- Choose the right strategy among splitting a module, moving responsibilities, exposing an API, or using events.
+- Keep newly created modules cohesive without introducing other cycles.
+- Add architectural tests to prevent dependency cycles from returning.
 
-## Đồ thị phụ thuộc module là gì?
+## What Is a Module Dependency Graph?
 
-Mỗi application module là một nút trong đồ thị. Một cạnh có hướng từ module A đến module B biểu thị mã của A phụ thuộc vào một type hoặc API do B cung cấp. Trong bài này, ký hiệu `A → B` có nghĩa là **A phụ thuộc vào B**.
+Each application module is a node in the graph. A directed edge from module A to module B indicates that code in A depends on a type or API provided by B. In this lesson, the notation `A → B` means **A depends on B**.
 
-Một đồ thị không có chu trình nếu không tồn tại đường đi có hướng bắt đầu từ một module và quay lại chính module đó. Ví dụ:
+A graph is acyclic if no directed path starts at a module and returns to that same module. For example:
 
 ```mermaid
 flowchart LR
@@ -28,9 +28,9 @@ flowchart LR
     Orders --> Customers
 ```
 
-Đồ thị trên không có chu trình. `web` có thể gọi `orders` và `customers`; `orders` có thể dùng API của `customers`. Không có đường đi có hướng quay ngược về `web` hoặc `orders`.
+The graph above is acyclic. `web` can call `orders` and `customers`; `orders` can use the API of `customers`. There is no directed path pointing back to `web` or `orders`.
 
-Ngược lại, đồ thị sau có chu trình:
+Conversely, the following graph has a cycle:
 
 ```mermaid
 flowchart LR
@@ -38,11 +38,11 @@ flowchart LR
     Inventory --> Orders
 ```
 
-`orders` gọi chức năng của `inventory`, đồng thời `inventory` tham chiếu vào type hoặc API của `orders`. Vòng phụ thuộc khiến việc hiểu, kiểm thử và thay đổi hai module khó hơn vì thay đổi ở một phía có thể buộc phía còn lại thay đổi theo.
+`orders` invokes functionality in `inventory`, while `inventory` references a type or API from `orders`. The dependency cycle makes understanding, testing, and changing both modules harder because changes on one side can force changes on the other.
 
-## Phát hiện chu trình bằng Spring Modulith
+## Detecting Cycles with Spring Modulith
 
-Spring Modulith xây dựng mô hình module từ package của ứng dụng. Kiểm tra kiến trúc thường được đặt trong một bài test để chạy tự động cùng CI:
+Spring Modulith builds the module model from the application's packages. Architectural verification is typically placed in a test that runs automatically in CI:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -57,62 +57,62 @@ class ModularityTests {
 }
 ```
 
-`verify()` kiểm tra các quy tắc của mô hình module, trong đó có yêu cầu đồ thị phụ thuộc module không có chu trình. Khi có vi phạm, thông báo thường chỉ ra các module và dependency liên quan. Hãy dùng thông tin đó để lần về type tạo ra cạnh phụ thuộc; đừng chỉ nhìn tên hai module trong thông báo rồi đoán nơi cần sửa.
+`verify()` checks the rules of the module model, including the requirement that the module dependency graph be acyclic. When a violation occurs, the message typically indicates the modules and dependencies involved. Use that information to trace back to the type creating the dependency edge; do not simply look at the two module names in the message and guess where to edit.
 
-Một dependency có thể phát sinh vì nhiều lý do: import một class, gọi service, tham chiếu interface, dùng event type hoặc truy cập API công khai của module khác. Điều cần tìm là **cạnh kiến trúc thực tế** được tạo ra bởi tham chiếu trong mã nguồn. Việc đổi tên class hay thêm một package trung gian không tự làm biến mất cạnh đó.
+A dependency can arise for many reasons: importing a class, calling a service, referencing an interface, using an event type, or accessing another module's public API. What you need to find is the **actual architectural edge** created by references in source code. Renaming a class or adding an intermediate package does not make that edge disappear on its own.
 
-Nên chạy kiểm tra trên mô hình ứng dụng và cấu hình detection thực tế của dự án. Nếu test dùng một package root khác với ứng dụng hoặc một detection strategy khác production, kết quả có thể không phản ánh đồ thị mà nhóm đang vận hành.
+Run verification against the application model and actual detection configuration of the project. If the test uses a different root package than the application or a different detection strategy from production, the result may not reflect the graph the team operates.
 
-## Vì sao vòng phụ thuộc xuất hiện?
+## Why Do Dependency Cycles Appear?
 
-Một chu trình thường là dấu hiệu cho thấy ranh giới trách nhiệm hoặc hướng điều phối chưa rõ. Một số nguyên nhân phổ biến:
+A cycle is usually a sign that responsibility boundaries or orchestration direction are unclear. Some common causes:
 
-**Hai module cùng sở hữu một phần nghiệp vụ.** Ví dụ, `orders` lưu trạng thái đơn hàng nhưng `customers` lại chứa logic cập nhật trạng thái đơn hàng. Hai module cần truy cập lẫn nhau vì trách nhiệm bị chia sai.
+**Two modules co-own a piece of business logic.** For example, `orders` stores order state while `customers` contains logic that updates order state. Both modules need to access each other because responsibilities were split improperly.
 
-**Module gọi trực tiếp implementation của nhau.** `orders` gọi `InventoryRepository`, còn `inventory` lại gọi `OrderRepository`. Hai module đang biết quá nhiều về cách lưu trữ của nhau, thay vì giao tiếp qua hợp đồng nghiệp vụ.
+**Modules directly call each other's implementations.** `orders` calls `InventoryRepository`, while `inventory` calls `OrderRepository`. The two modules know too much about each other's storage details instead of communicating through business contracts.
 
-**Quy trình điều phối nằm rải rác.** Một quy trình như đặt hàng, giữ tồn kho và xác nhận thanh toán được triển khai một phần trong `orders`, một phần trong `inventory`, một phần trong `payments`. Mỗi module gọi ngược lại module khác để tiếp tục quy trình.
+**Orchestration logic is scattered.** A workflow such as placing an order, reserving stock, and confirming payment is implemented partly in `orders`, partly in `inventory`, and partly in `payments`. Each module calls back into another module to continue the workflow.
 
-**Module gom quá nhiều trách nhiệm.** Một module lớn có thể chứa các capability có vòng đời và chủ sở hữu khác nhau. Khi tách module không theo ranh giới nghiệp vụ, các phần mới tiếp tục tham chiếu lẫn nhau.
+**A module accumulates too many responsibilities.** A large module may contain capabilities with different lifecycles and owners. When splitting modules without following business boundaries, the resulting parts continue referencing each other.
 
-**Dùng chung type hoặc event không có chủ sở hữu rõ ràng.** Các module cùng import model, enum hoặc event từ một module nghiệp vụ khác. Nếu module đó cũng phụ thuộc ngược lại, chu trình hình thành.
+**Shared types or events lack a clear owner.** Modules import models, enums, or events from another business module. If that module also depends back in reverse, a cycle forms.
 
-## Phân tích chu trình trước khi chia module
+## Analyzing a Cycle Before Splitting Modules
 
-Trước khi chỉnh sửa package, hãy lập danh sách cạnh tạo thành chu trình và tìm type chịu trách nhiệm cho từng cạnh. Ví dụ:
+Before modifying packages, list the edges forming the cycle and locate the type responsible for each edge. For example:
 
-| Cạnh | Dấu vết cần tìm | Câu hỏi cần trả lời |
+| Edge | Trace to locate | Question to answer |
 |---|---|---|
-| `orders → inventory` | `OrderService` gọi `InventoryService` | Orders cần một kết quả nghiệp vụ hay đang thao tác trực tiếp với kho? |
-| `inventory → orders` | `InventoryService` gọi `OrderRepository` | Inventory thực sự cần dữ liệu đơn hàng nào và ai sở hữu dữ liệu đó? |
+| `orders → inventory` | `OrderService` calls `InventoryService` | Does Orders need a business outcome or is it manipulating inventory directly? |
+| `inventory → orders` | `InventoryService` calls `OrderRepository` | What order data does Inventory actually need and who owns that data? |
 
-Tiếp theo, phân loại từng lời gọi:
+Next, classify each call:
 
-- **Truy vấn:** module cần đọc một thông tin do module khác sở hữu.
-- **Lệnh:** module yêu cầu module khác thực hiện một hành động nghiệp vụ.
-- **Thông báo sự kiện:** module thông báo một sự kiện đã xảy ra để bên quan tâm phản ứng.
-- **Điều phối:** một thành phần quản lý thứ tự các bước thuộc nhiều module.
-- **Truy cập dữ liệu nội bộ:** module truy cập repository, entity hoặc bảng dữ liệu của module khác.
+- **Query:** a module needs to read information owned by another module.
+- **Command:** a module asks another module to execute a business action.
+- **Event notification:** a module announces that an event occurred so interested parties can react.
+- **Orchestration:** a component coordinates the order of steps across multiple modules.
+- **Internal data access:** a module accesses another module's repository, entity, or database table.
 
-Phân loại này giúp chọn cách sửa phù hợp. Một truy vấn đồng bộ có thể cần API một chiều. Một quy trình nhiều bước có thể cần module điều phối. Một thông báo không yêu cầu phản hồi đồng bộ có thể phù hợp với event. Truy cập trực tiếp dữ liệu nội bộ thường cần xem lại quyền sở hữu dữ liệu.
+This classification helps pick the right fix. A synchronous query may call for a one-way API. A multi-step workflow may call for an orchestrating module. A notification that does not need a synchronous response may fit an event. Direct access to internal data usually requires revisiting data ownership.
 
-Đừng vội tạo module mới chỉ vì đồ thị có chu trình. Trước hết hãy xác định module nào nên sở hữu hành vi và dữ liệu. Có trường hợp chỉ cần chuyển một service hoặc repository về đúng module; có trường hợp cần tách một capability; cũng có trường hợp nên đưa phần điều phối ra một module riêng.
+Do not rush to create a new module simply because the graph has a cycle. First determine which module should own the behavior and data. Sometimes you only need to move a service or repository back to the right module; sometimes you need to extract a capability; and sometimes you should move orchestration into its own module.
 
-## Các cách tái cấu trúc để phá chu trình
+## Refactoring Approaches to Break a Cycle
 
-### Chuyển hành vi về module sở hữu
+### Move Behavior Back to the Owning Module
 
-Nếu một module đang thực hiện logic thuộc về module khác, chuyển logic về nơi sở hữu dữ liệu và quy tắc nghiệp vụ đó. Module còn lại chỉ gọi API công khai.
+If a module is executing logic belonging to another module, move that logic back to the owner of the data and business rules. The other module only calls the public API.
 
-Ví dụ, nếu `orders` đang gọi `InventoryRepository` để tự quyết định số lượng tồn, hãy chuyển quy tắc kiểm tra và giữ hàng về `inventory`. `orders` chỉ yêu cầu một thao tác nghiệp vụ như `reserveStock`. Đồng thời, `inventory` không nên gọi `OrderRepository` để sửa trạng thái đơn hàng; việc cập nhật trạng thái cần được thực hiện qua hợp đồng hoặc quy trình điều phối đã xác định.
+For example, if `orders` is calling `InventoryRepository` to decide stock quantities itself, move the checking and reservation rules into `inventory`. `orders` simply requests a business operation like `reserveStock`. Likewise, `inventory` should not call `OrderRepository` to modify order state; state updates should go through a well-defined contract or orchestration workflow.
 
-Chuyển hành vi đúng chủ sở hữu thường làm đồ thị đơn giản hơn mà không cần tăng số module.
+Moving behavior to the right owner often simplifies the graph without increasing the module count.
 
-### Tạo module điều phối quy trình
+### Create a Workflow Orchestration Module
 
-Khi hai module cần tham gia cùng một use case, có thể đặt phần điều phối trong một module ứng dụng riêng. Module điều phối phụ thuộc vào các module nghiệp vụ; các module nghiệp vụ không phụ thuộc ngược lại vào module điều phối hoặc vào nhau.
+When two modules need to participate in the same use case, orchestration can live in a separate application module. The orchestrating module depends on the business modules; the business modules do not depend back on the orchestrating module or on each other.
 
-Ví dụ, quy trình `fulfillment` cần tạo đơn hàng và giữ tồn kho:
+For example, the `fulfillment` workflow needs to create an order and reserve inventory:
 
 ```mermaid
 flowchart TD
@@ -120,13 +120,13 @@ flowchart TD
     Fulfillment --> Inventory[inventory]
 ```
 
-`fulfillment` gọi API của `orders` và `inventory` theo đúng thứ tự của use case. `orders` và `inventory` không gọi trực tiếp nhau. Đồ thị vẫn có thể thực hiện quy trình nghiệp vụ mà không có chu trình.
+`fulfillment` calls the APIs of `orders` and `inventory` in the order required by the use case. `orders` and `inventory` do not call each other directly. The graph can still execute the business workflow without a cycle.
 
-Module điều phối nên chứa logic của quy trình liên module: thứ tự gọi, xử lý kết quả, chính sách thử lại hoặc phản ứng khi một bước thất bại. Nó không nên trở thành nơi gom toàn bộ domain logic của các module khác. Mỗi module nghiệp vụ vẫn tự bảo vệ invariant và dữ liệu của mình.
+An orchestrating module should contain cross-module workflow logic: call ordering, result handling, retry policies, or reactions when a step fails. It should not become a home for the domain logic of the other modules. Each business module still protects its own invariants and data.
 
-### Dùng event cho giao tiếp một chiều
+### Use Events for One-Way Communication
 
-Nếu một module chỉ cần thông báo rằng một sự kiện nghiệp vụ đã xảy ra, module đó có thể phát event và module khác lắng nghe. Ví dụ, `orders` phát `OrderSubmitted`; `inventory` lắng nghe để tạo yêu cầu giữ hàng.
+If a module only needs to announce that a business event occurred, it can publish an event and let another module listen. For example, `orders` emits `OrderSubmitted`; `inventory` listens to create a stock reservation request.
 
 ```java
 package com.acme.orders.events;
@@ -136,20 +136,20 @@ import java.util.UUID;
 public record OrderSubmitted(UUID orderId) {}
 ```
 
-Đặt event trong named interface mà module `orders` công bố, chẳng hạn package `com.acme.orders.events`:
+Place the event in a named interface exposed by the `orders` module, such as the `com.acme.orders.events` package:
 
 ```java
 @org.springframework.modulith.NamedInterface("events")
 package com.acme.orders.events;
 ```
 
-Module `orders` phát event bằng Spring `ApplicationEventPublisher`:
+The `orders` module publishes the event using Spring's `ApplicationEventPublisher`:
 
 ```java
 publisher.publishEvent(new OrderSubmitted(orderId));
 ```
 
-Module `inventory` xử lý event:
+The `inventory` module handles the event:
 
 ```java
 import org.springframework.modulith.events.ApplicationModuleListener;
@@ -160,20 +160,20 @@ class InventoryOnOrderSubmitted {
 
     @ApplicationModuleListener
     void on(OrderSubmitted event) {
-        // Tạo yêu cầu giữ hàng trong module inventory.
+        // Create a stock reservation request inside the inventory module.
     }
 }
 ```
 
-Trong ví dụ này, `inventory` phụ thuộc vào named interface `orders::events` để tham chiếu `OrderSubmitted`; `orders` không cần tham chiếu vào `inventory`. Hướng phụ thuộc vẫn là một chiều.
+In this example, `inventory` depends on the `orders::events` named interface to reference `OrderSubmitted`; `orders` does not need to reference `inventory`. The dependency direction remains one-way.
 
-Event không tự động giải quyết mọi chu trình. Nếu `orders` import event do `inventory` sở hữu, đồng thời `inventory` import event do `orders` sở hữu, hai cạnh ngược chiều vẫn tồn tại. Với trao đổi hai chiều, hãy cân nhắc một hợp đồng event trung lập, có chủ sở hữu rõ ràng, hoặc một module điều phối. Module chứa hợp đồng chỉ nên chứa các type ổn định cần thiết và không phụ thuộc ngược vào các module sử dụng nó.
+Events do not automatically solve every cycle. If `orders` imports an event owned by `inventory` while `inventory` imports an event owned by `orders`, two opposite edges still exist. For bidirectional exchange, consider a neutral event contract with a clear owner, or an orchestrating module. A contract module should contain only the necessary stable types and must not depend back on the modules using it.
 
-Chỉ dùng event khi ngữ nghĩa nghiệp vụ cho phép xử lý bất đồng bộ hoặc tách rời người phát và người nhận. Nếu use case cần kết quả ngay trong cùng lời gọi, một API đồng bộ một chiều hoặc module điều phối có thể dễ hiểu hơn.
+Use events only when business semantics permit asynchronous processing or decoupling the publisher from the receiver. If the use case requires an immediate result within the same call, a one-way synchronous API or an orchestrating module may be easier to reason about.
 
-### Trích xuất một capability có chủ sở hữu độc lập
+### Extract an Independently Owned Capability
 
-Nếu một module đang chứa hai capability có trách nhiệm và vòng đời khác nhau, hãy tách phần có ranh giới nghiệp vụ rõ ràng thành module riêng. Ví dụ, `orders` đang chứa cả chính sách định giá và quản lý vòng đời đơn hàng. Nếu pricing có quy tắc, dữ liệu và API riêng, có thể tách thành module `pricing`.
+If one module contains two capabilities with distinct responsibilities and lifecycles, split the part with clear business boundaries into its own module. For example, `orders` contains both pricing policies and order lifecycle management. If pricing has its own rules, data, and API, it can be extracted into a `pricing` module.
 
 ```mermaid
 flowchart TD
@@ -182,13 +182,13 @@ flowchart TD
     Orders --> Pricing
 ```
 
-Ở đây `orders` dùng API định giá của `pricing`, còn `checkout` điều phối use case. `pricing` không cần phụ thuộc vào `orders`. Khi tách, hãy di chuyển cả dữ liệu và hành vi thuộc capability mới, đồng thời công bố API cần thiết. Nếu chỉ chuyển một số class nhưng vẫn để module mới gọi ngược về module cũ để hoàn tất cùng một quy tắc, chu trình có thể chỉ đổi hình thức.
+Here `orders` uses the pricing API of `pricing`, while `checkout` orchestrates the use case. `pricing` does not need to depend on `orders`. When splitting, move both the data and behavior belonging to the new capability, and expose the required API. If you only move some classes while leaving the new module calling back to the old module to complete the same rule, the cycle may simply change shape.
 
-Module mới cần có lý do tồn tại: trách nhiệm nghiệp vụ nhất quán, quyền sở hữu dữ liệu rõ và hợp đồng sử dụng có thể giải thích. Một module chỉ chứa vài DTO hoặc một interface được tạo ra để né kiểm tra thường làm kiến trúc khó hiểu hơn.
+A new module needs a reason to exist: cohesive business responsibility, clear data ownership, and an explainable usage contract. A module containing only a few DTOs or an interface created solely to evade verification usually makes the architecture harder to understand.
 
-### Trích xuất hợp đồng dùng chung
+### Extract a Shared Contract
 
-Khi nhiều module cần trao đổi cùng một loại message hoặc value object ổn định, có thể tạo module hợp đồng trung lập. Các module sử dụng hợp đồng cùng phụ thuộc vào module này:
+When multiple modules need to exchange the same message type or stable value object, a neutral contract module can be created. Modules using the contract both depend on this module:
 
 ```mermaid
 flowchart TD
@@ -197,28 +197,28 @@ flowchart TD
     Fulfillment[fulfillment] --> Contracts
 ```
 
-Module hợp đồng không được phụ thuộc ngược vào `orders`, `inventory` hoặc `fulfillment`. Nó nên chứa những type nhỏ, ổn định và không kéo theo implementation. Nếu hợp đồng chứa logic nghiệp vụ hoặc repository của một module cụ thể, nó đã trở thành một module nghiệp vụ trá hình và có thể tạo chu trình mới.
+The contract module must not depend back on `orders`, `inventory`, or `fulfillment`. It should contain small, stable types and avoid pulling in implementations. If the contract contains business logic or repositories of a specific module, it has become a disguised business module and can create new cycles.
 
-Không phải mọi DTO đều cần một module riêng. Chỉ trích xuất hợp đồng khi có nhiều bên thực sự cần cùng một mô hình và quyền sở hữu của nó được thống nhất.
+Not every DTO needs its own module. Extract a contract only when multiple parties genuinely need the same model and its ownership is agreed upon.
 
-## Ví dụ hoàn chỉnh: phá vòng `orders ↔ inventory`
+## Complete Example: Breaking the `orders ↔ inventory` Loop
 
-Giả sử ứng dụng ban đầu có hai module:
+Suppose the application initially has two modules:
 
-- `orders` tạo đơn hàng và gọi `InventoryService.reserve(…)`.
-- `inventory` giữ hàng nhưng lại gọi `OrderRepository.findById(…)` để đọc thông tin đơn và gọi `OrderService.markReserved(…)` để cập nhật trạng thái.
+- `orders` creates orders and calls `InventoryService.reserve(…)`.
+- `inventory` reserves stock but calls `OrderRepository.findById(…)` to read order details and calls `OrderService.markReserved(…)` to update status.
 
-Đồ thị có hai cạnh ngược chiều. Đầu tiên, xác định dữ liệu và hành vi thuộc quyền sở hữu của từng module:
+The graph has two opposite edges. First, determine which data and behavior belong to each module:
 
-| Trách nhiệm | Module sở hữu |
+| Responsibility | Owning module |
 |---|---|
-| Tạo đơn hàng, tổng tiền, trạng thái đơn | `orders` |
-| Số lượng tồn, chính sách giữ hàng, trạng thái reservation | `inventory` |
-| Thứ tự tạo đơn, yêu cầu giữ hàng và phản ứng khi kết quả thay đổi | `fulfillment` hoặc quy trình sự kiện |
+| Creating orders, totals, order status | `orders` |
+| Stock levels, reservation policy, reservation status | `inventory` |
+| Sequence of order creation, reservation request, and reacting when results change | `fulfillment` or an event-driven workflow |
 
-Nếu use case cần điều phối đồng bộ, tạo `fulfillment` phụ thuộc vào API của hai module. `orders` không gọi `inventory`; `inventory` không truy cập repository của `orders`. Nếu quy trình phù hợp với xử lý sự kiện, `orders` có thể phát `OrderSubmitted` và `inventory` lắng nghe. Khi cần thông báo kết quả ngược lại, hãy đặt event contract ở một module trung lập hoặc để module điều phối tiếp nhận kết quả rồi gọi API cập nhật trạng thái của `orders`.
+If the use case requires synchronous coordination, create `fulfillment` depending on the APIs of both modules. `orders` does not call `inventory`; `inventory` does not access `orders`'s repository. If the flow fits event-driven processing, `orders` can publish `OrderSubmitted` and `inventory` listens. When a result needs to be sent back, place the event contract in a neutral module or let the orchestrating module receive the result and invoke `orders`'s status-update API.
 
-Đồ thị sau khi chọn module điều phối:
+Graph after choosing an orchestrating module:
 
 ```mermaid
 flowchart TD
@@ -226,44 +226,44 @@ flowchart TD
     Fulfillment --> Inventory[inventory]
 ```
 
-Việc tách này chỉ hoàn chỉnh khi `OrderRepository` và `OrderService` không còn được `inventory` tham chiếu trực tiếp, đồng thời `orders` không còn gọi `InventoryService`. Kiểm tra lại các import, constructor injection, event type và package API để xác nhận không còn cạnh ngược.
+This split is complete only when `OrderRepository` and `OrderService` are no longer directly referenced by `inventory`, and `orders` no longer calls `InventoryService`. Re-check imports, constructor injections, event types, and API packages to confirm no reverse edges remain.
 
-## Cách xác nhận module mới có boundary tốt
+## How to Confirm New Modules Have Good Boundaries
 
-Sau khi chia module, hãy kiểm tra cả cấu trúc lẫn ý nghĩa của nó:
+After splitting modules, check both structure and semantics:
 
-1. Mỗi module có một trách nhiệm nghiệp vụ có thể diễn đạt rõ ràng.
-2. Dữ liệu và invariant được quản lý bởi module sở hữu.
-3. Module khác chỉ dùng API công khai hoặc named interface đã công bố.
-4. Module điều phối quản lý quy trình liên module, không chiếm quyền sở hữu domain logic.
-5. Module hợp đồng dùng chung không phụ thuộc vào các module tiêu thụ hợp đồng.
-6. Event phản ánh sự kiện nghiệp vụ đã xảy ra; consumer không cần gọi ngược publisher chỉ để hoàn tất một giao dịch mà đáng ra thuộc một nơi điều phối.
-7. Các module không phụ thuộc vào chi tiết persistence hoặc package `internal` của nhau.
+1. Each module has a clearly expressible business responsibility.
+2. Data and invariants are managed by the owning module.
+3. Other modules only use public APIs or exposed named interfaces.
+4. Orchestrating modules manage cross-module workflows without taking ownership of domain logic.
+5. Shared contract modules do not depend on modules consuming those contracts.
+6. Events reflect business facts that happened; consumers do not need to call back into the publisher just to finish a transaction that belongs in an orchestrator.
+7. Modules do not depend on each other's persistence details or `internal` packages.
 
-Nếu một module mới chỉ chuyển cạnh phụ thuộc thành nhiều cạnh khác, hoặc cần nhiều ngoại lệ trong `allowedDependencies`, hãy xem lại cách phân chia. Mục tiêu là một đồ thị phản ánh đúng quyền sở hữu và cách giao tiếp, chứ không chỉ một đồ thị vượt qua kiểm tra.
+If a new module merely turns one dependency edge into several others, or requires many exceptions in `allowedDependencies`, revisit the split. The goal is a graph that accurately reflects ownership and communication, not just a graph that passes a check.
 
-## Kiểm chứng bằng test và tài liệu kiến trúc
+## Verifying with Tests and Architecture Documentation
 
-Giữ test `ApplicationModules.of(Application.class).verify()` trong bộ kiểm thử kiến trúc và chạy nó trong CI. Khi một thay đổi tạo cạnh mới làm phát sinh chu trình, test cần thất bại ngay trong pull request.
+Keep the `ApplicationModules.of(Application.class).verify()` test in your architecture test suite and run it in CI. When a change adds a new edge that introduces a cycle, the test should fail right in the pull request.
 
-Ngoài kiểm tra tự động, hãy tạo hoặc cập nhật sơ đồ module sau khi tái cấu trúc. Sơ đồ cần thể hiện module, named interface quan trọng và hướng phụ thuộc. Đọc sơ đồ từ góc nhìn use case: module nào điều phối, module nào sở hữu dữ liệu, và module nào chỉ phản ứng với event?
+Beyond automated checks, generate or update the module diagram after refactoring. The diagram should show modules, key named interfaces, and dependency directions. Read the diagram from a use-case perspective: which module orchestrates, which module owns data, and which module only reacts to events?
 
-`allowedDependencies` có thể giới hạn những module mà một module được phép phụ thuộc. Đây là cách ghi lại quy tắc kiến trúc sau khi đã xác định hướng phụ thuộc đúng. Nó không tự phá chu trình; nếu hai module vẫn tham chiếu lẫn nhau, cần thay đổi source code và boundary trước khi điều chỉnh allowlist.
+`allowedDependencies` can restrict which modules a module is permitted to depend on. This is a way to record architectural rules once the right dependency direction has been established. It does not break cycles on its own; if two modules still reference each other, source code and boundaries must change before adjusting the allowlist.
 
-## Những cách chia module dễ gây vấn đề
+## Module-Splitting Patterns That Cause Problems
 
-| Cách làm | Vấn đề | Hướng xử lý |
+| Practice | Problem | Better approach |
 |---|---|---|
-| Tách mỗi package con thành một module | Module quá nhỏ, nhiều dependency và khó hiểu trách nhiệm | Chia theo capability và quyền sở hữu nghiệp vụ |
-| Tạo `common` để chuyển mọi type dùng chung vào đó | `common` trở thành nơi chứa logic không có chủ sở hữu | Chỉ trích xuất hợp đồng hoặc capability thực sự dùng chung |
-| Tạo module `bridge` chỉ để import hai module đang có chu trình | Bridge có thể chỉ che giấu dependency, không thay đổi hướng gọi | Đưa orchestration vào module sở hữu use case và loại bỏ cạnh ngược |
-| Dùng event hai chiều nhưng mỗi bên import event của bên kia | Đồ thị compile-time vẫn có thể tạo chu trình | Dùng hợp đồng trung lập hoặc module điều phối |
-| Chuyển interface sang package API nhưng vẫn giữ implementation phụ thuộc ngược | Cạnh phụ thuộc vẫn tồn tại qua type implementation | Xem lại dependency inversion và nơi đặt port |
-| Nới `allowedDependencies` để cho phép cả hai chiều | Quy tắc không còn bảo vệ được đồ thị acyclic | Thay đổi boundary và giữ dependency một chiều |
+| Splitting every subpackage into a module | Modules are too small, have many dependencies, and have unclear responsibilities | Split by business capability and ownership |
+| Creating `common` to dump every shared type into it | `common` becomes a home for unowned logic | Extract only genuinely shared contracts or capabilities |
+| Creating a `bridge` module just to import two cyclic modules | A bridge may merely hide dependencies without changing call direction | Put orchestration in the use-case owning module and remove reverse edges |
+| Using bidirectional events where each side imports the other's event | The compile-time graph can still form a cycle | Use a neutral contract or an orchestrating module |
+| Moving an interface to an API package while keeping the implementation depending back | The dependency edge still exists through the implementation type | Revisit dependency inversion and port placement |
+| Loosening `allowedDependencies` to permit both directions | The rule no longer protects an acyclic graph | Change boundaries and keep dependencies one-way |
 
-## Bài tập tự đánh giá
+## Self-Assessment Exercise
 
-Một ứng dụng có ba module `orders`, `inventory` và `payments`. Đồ thị hiện tại là:
+An application has three modules: `orders`, `inventory`, and `payments`. The current graph is:
 
 ```text
 orders    → inventory
@@ -272,24 +272,24 @@ orders    → payments
 payments  → orders
 ```
 
-`orders` gọi `inventory` để giữ hàng và gọi `payments` để thu tiền. `inventory` truy cập `OrderRepository` để lấy địa chỉ giao hàng. `payments` gọi `OrderService` để đổi trạng thái đơn sau khi thu tiền.
+`orders` calls `inventory` to reserve stock and calls `payments` to collect payment. `inventory` accesses `OrderRepository` to read the shipping address. `payments` calls `OrderService` to update the order status after collecting payment.
 
-Hãy trả lời:
+Answer the following:
 
-1. Những dữ liệu và invariant nào thuộc về `orders`, `inventory` và `payments`?
-2. Vì sao `inventory` và `payments` không nên truy cập `OrderRepository` hoặc gọi `OrderService` để tự điều phối trạng thái?
-3. Có thể tạo module `checkout` hoặc `fulfillment` để điều phối các bước nào?
-4. Event nào có thể được phát từ `orders` để các module khác phản ứng mà không tạo dependency ngược?
-5. Nếu cần gửi kết quả thanh toán về cho `orders`, nên dùng event contract trung lập hay module điều phối? Điều gì quyết định lựa chọn?
-6. Bạn sẽ kiểm tra điều gì trong `ApplicationModules.verify()` và sơ đồ module sau khi tái cấu trúc?
+1. Which data and invariants belong to `orders`, `inventory`, and `payments`?
+2. Why should `inventory` and `payments` not access `OrderRepository` or call `OrderService` to coordinate status themselves?
+3. Which steps could a `checkout` or `fulfillment` module coordinate?
+4. Which events could `orders` publish for other modules to react without creating reverse dependencies?
+5. If payment results must be sent back to `orders`, should you use a neutral event contract or an orchestrating module? What determines the choice?
+6. What will you inspect in `ApplicationModules.verify()` and the module diagram after refactoring?
 
-Một hướng giải quyết có thể là để `orders` sở hữu đơn hàng và phát các event nghiệp vụ; `inventory` sở hữu reservation; `payments` sở hữu giao dịch thanh toán; module `checkout` điều phối use case và tiếp nhận kết quả từ các bước. Nếu dùng event hai chiều, các event cần có hợp đồng trung lập hoặc được điều phối qua một bên thứ ba để tránh import event type ngược chiều. Thiết kế cuối cùng phải giữ quyền sở hữu dữ liệu rõ ràng và đồ thị phụ thuộc không có chu trình.
+One possible solution is for `orders` to own orders and publish business events; `inventory` to own reservations; `payments` to own payment transactions; and a `checkout` module to orchestrate the use case and receive step outcomes. If bidirectional events are used, events need a neutral contract or coordination through a third party to avoid importing event types in reverse. The final design must preserve clear data ownership and an acyclic dependency graph.
 
-## Kết luận
+## Conclusion
 
-Vòng phụ thuộc là tín hiệu để xem lại quyền sở hữu nghiệp vụ, hướng gọi và vị trí của logic điều phối. Hãy lần theo từng cạnh, xác định dữ liệu và hành vi thuộc module nào, rồi chọn chuyển trách nhiệm, tạo module điều phối, dùng event một chiều hoặc trích xuất hợp đồng có chủ sở hữu rõ ràng. Chỉ khi source code phản ánh đúng hướng phụ thuộc mới, `ApplicationModules.verify()` mới trở thành hàng rào kiến trúc đáng tin cậy.
+A dependency cycle is a signal to re-examine business ownership, call direction, and where orchestration logic lives. Trace each edge, identify which module owns which data and behavior, and choose among moving responsibilities, introducing an orchestrating module, using one-way events, or extracting a clearly owned contract. Only when source code reflects the right new dependency directions does `ApplicationModules.verify()` serve as a trustworthy architectural guardrail.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith Reference — Application Modules and Verification](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith Reference — Events](https://docs.spring.io/spring-modulith/reference/events.html)

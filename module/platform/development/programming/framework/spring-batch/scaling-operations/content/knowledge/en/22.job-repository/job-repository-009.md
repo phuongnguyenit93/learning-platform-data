@@ -1,51 +1,51 @@
-# Lock contention trong job lớn: nhận diện và tối ưu JobRepository
+# Lock Contention in Large Jobs: Identifying and Optimizing JobRepository
 
-Một Spring Batch job có thể đọc và ghi dữ liệu nghiệp vụ rất nhanh nhưng **chậm lại ở bước cập nhật metadata**. Khi nhiều chunk, step, partition hoặc launcher cùng truy cập JDBC `JobRepository`, các transaction có thể tranh nhau khóa trên bảng `BATCH_*`; một số phải chờ, timeout hoặc bị database chọn rollback. Tăng số worker trong tình huống ấy đôi khi làm thời gian hoàn thành job **dài hơn**.
+A Spring Batch job can read and write business data very quickly yet **slow down on metadata updates**. When many chunks, steps, partitions, or launchers access a JDBC `JobRepository` simultaneously, transactions can contend for locks on `BATCH_*` tables; some must wait, time out, or get rolled back by the database. Adding more workers in that situation sometimes makes total job duration **longer**.
 
-Bài thuộc chương **JobRepository** của module **SPRING_BATCH_SCALING_OPERATIONS**. Nội dung tập trung vào *lock contention trong job lớn*: phân biệt lock của metadata với lock của bảng nghiệp vụ, xác định transaction và câu SQL gây nghẽn, hiểu tác động của chunk size/parallelism/partitioning, đo trên database thật và chọn biện pháp giảm tranh chấp **mà không phá checkpoint hoặc restart**.
+This lesson belongs to the **JobRepository** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module. It focuses on *lock contention in large jobs*: distinguishing metadata locks from business-table locks, pinpointing blocking transactions and SQL statements, understanding the impact of chunk size, parallelism, and partitioning, measuring on a real database, and choosing contention-reduction fixes **without breaking checkpoints or restarts**.
 
-Sau bài học, bạn cần trả lời được: *“Job chậm vì pool hết connection, database đợi khóa, optimistic locking, hay writer nghiệp vụ?”* và *“Giảm tranh chấp bằng thay đổi nào, với bằng chứng nào?”*. Đặc biệt, không được “sửa” vấn đề bằng cách tắt metadata update hoặc cập nhật trực tiếp trạng thái bảng repository.
+After this lesson, you should be able to answer: *"Is the job slow because the pool is out of connections, the database is waiting on locks, optimistic locking is colliding, or the business writer is contending?"* and *"Which change reduces contention, backed by what evidence?"* Crucially, never "fix" the problem by disabling metadata updates or manually altering repository table statuses.
 
-## 1. Lock contention là gì?
+## 1. What is lock contention?
 
-**Lock contention** xảy ra khi nhiều transaction cần một tài nguyên có cơ chế khóa không tương thích, nên một hoặc nhiều transaction phải đợi. Trong database, tài nguyên có thể là row, index/key, bảng, range hoặc cấu trúc nội bộ khác. Lock contention **không đồng nghĩa deadlock**:
+**Lock contention** happens when multiple transactions need incompatible locks on the same resource, forcing one or more transactions to wait. In a database, that resource can be a row, index/key, table, range, or another internal structure. Lock contention is **not synonymous with deadlock**:
 
-| Hiện tượng | Cách nhận diện | Ý nghĩa |
+| Phenomenon | How to recognize | Meaning |
 | --- | --- | --- |
-| Lock wait | Transaction chờ transaction khác trả lock | Có thể tự hoàn tất nếu transaction giữ lock commit sớm |
-| Lock timeout | Chờ khóa quá ngưỡng policy | Một thao tác lỗi, không chứng minh có vòng chờ |
-| Deadlock | Nhiều transaction chờ nhau theo chu trình | Database thường hủy một victim để phá vòng |
-| Serialization failure | Database không thể cho transaction commit theo isolation yêu cầu | Có thể cần retry toàn transaction, không nhất thiết là deadlock |
-| Optimistic locking conflict | Row metadata có `VERSION` khác lúc update | Kiểm tra phiên bản phát hiện thay đổi đồng thời; không phải lúc nào cũng do lock wait |
+| Lock wait | Transaction waits for another to release a lock | Can still succeed if the holder commits promptly |
+| Lock timeout | Lock wait exceeds policy threshold | One operation errors; does not prove a wait cycle |
+| Deadlock | Multiple transactions wait on each other in a cycle | Database usually aborts a victim to break the cycle |
+| Serialization failure | Database cannot commit under required isolation | May require retrying the whole transaction; not necessarily a deadlock |
+| Optimistic locking conflict | Metadata row `VERSION` changed before update | Version check detected concurrent modification; not always caused by lock waits |
 
-Ví dụ, hai partition đang ghi đồng thời vào bảng thống kê nghiệp vụ có thể tranh khóa ở **database đích**. Trong khi đó, hai thread cập nhật cùng `StepExecution` có thể va chạm ở **JobRepository**. Hai nguồn tranh chấp này có cách sửa khác nhau.
+For example, two partitions writing concurrently to a business summary table can contend for locks in the **target database**. Meanwhile, two threads updating the same `StepExecution` can collide in **JobRepository**. These two sources of contention require different remedies.
 
-## 2. JobRepository cần ghi metadata ở những thời điểm nào?
+## 2. When does JobRepository write metadata?
 
-Với JDBC repository, Spring Batch dùng các bảng metadata như sau:
+With a JDBC repository, Spring Batch uses the metadata tables as follows:
 
-| Bảng | Lưu thông tin | Thời điểm thường truy cập |
+| Table | Stored information | Typical access points |
 | --- | --- | --- |
-| `BATCH_JOB_INSTANCE` | Logical JobInstance theo tên job và identifying parameters | Tạo/truy xuất instance khi launch/restart |
-| `BATCH_JOB_EXECUTION` | Trạng thái một lần chạy job | Launch, chuyển trạng thái, kết thúc |
-| `BATCH_JOB_EXECUTION_PARAMS` | JobParameters của execution | Tạo/tra cứu execution |
-| `BATCH_STEP_EXECUTION` | Status, counters, version và thời gian của step | Tạo step, commit/checkpoint, kết thúc |
-| `BATCH_JOB_EXECUTION_CONTEXT` | State checkpoint cấp job | Lưu/đọc context |
-| `BATCH_STEP_EXECUTION_CONTEXT` | State checkpoint của step | Định kỳ cập nhật ở các ranh giới phù hợp |
+| `BATCH_JOB_INSTANCE` | Logical JobInstance by job name and identifying parameters | Create/look up instance on launch/restart |
+| `BATCH_JOB_EXECUTION` | Status of one job run | Launch, status transitions, completion |
+| `BATCH_JOB_EXECUTION_PARAMS` | JobParameters of an execution | Create/look up execution |
+| `BATCH_STEP_EXECUTION` | Step status, counters, version, and timestamps | Step creation, commit/checkpoint, completion |
+| `BATCH_JOB_EXECUTION_CONTEXT` | Job-level checkpoint state | Save/read context |
+| `BATCH_STEP_EXECUTION_CONTEXT` | Step-level checkpoint state | Periodically updated at appropriate boundaries |
 
-Số transaction và câu SQL **không cố định một-một** theo số chunk trên mọi cấu hình: nó phụ thuộc loại step, transaction manager, reader, `ExecutionContext`, listener và cách tổ chức hạ tầng.
+The number of transactions and SQL statements **does not map strictly one-to-one** with chunk counts across all configurations: it depends on step type, transaction manager, reader, `ExecutionContext`, listeners, and infrastructure wiring.
 
-Trong chunk-oriented step thông dụng, cập nhật trạng thái `StepExecution` và context thường gắn với các ranh giới commit. Vì vậy, **chunk size nhỏ có thể tạo nhiều lần ghi metadata hơn**, còn nhiều step/partition đồng thời tạo nhiều điểm truy cập repository cùng lúc.
+In typical chunk-oriented steps, `StepExecution` and context updates align with commit boundaries. Thus, **small chunk sizes can generate more metadata writes**, while many concurrent steps/partitions create many simultaneous repository access points.
 
-Nhưng **không phải mọi commit đều tranh cùng một row**. Mỗi partition có `StepExecution` riêng; chúng có thể ghi các row khác nhau dù cùng bảng, trong khi các tình huống khác có thể tập trung nhiều cập nhật vào một execution. Phải đo thực tế trước khi gọi bảng `BATCH_STEP_EXECUTION` là “hot row”.
+However, **not every commit contends on the same row**. Each partition has its own `StepExecution`; they can update different rows even in the same table, whereas other patterns concentrate updates onto a single execution. Measure first before labeling `BATCH_STEP_EXECUTION` a "hot row."
 
-## 3. Hai loại tranh chấp phải được tách biệt
+## 3. Two kinds of contention that must be separated
 
-Trong một job dữ liệu lớn, sự cố có thể ở hai đường:
+In a large data job, bottlenecks can occur on two distinct paths:
 
 ```mermaid
 flowchart LR
-    JOB["Job / Step / Partitions"] --> META["JobRepository JDBC"]
+    JOB["Job / Step / Partitions"] --> META["JDBC JobRepository"]
     META --> BATCH[("Metadata DB: BATCH_*")]
     JOB --> RW["ItemReader / Processor / Writer"]
     RW --> DATA[("Business DB / API")]
@@ -53,60 +53,60 @@ flowchart LR
     DATA --> DS["Business key locks / API throttling"]
 ```
 
-| Câu hỏi | Metadata contention | Business-data contention |
+| Question | Metadata contention | Business-data contention |
 | --- | --- | --- |
-| Query bị chặn thuộc đâu? | `BATCH_*` hoặc schema metadata | Bảng đơn hàng, số dư, báo cáo, downstream |
-| Ai giữ khóa? | Launcher/step/repository metadata transaction | Writer/reader, giao dịch online hoặc worker khác |
-| Mất điều gì nếu update thất bại? | Status, counters, checkpoint có thể không cập nhật đúng | Business write/side effect có thể rollback hoặc bất định |
-| Tối ưu quan trọng | Metadata transaction, update frequency, sizing, concurrency | SQL/index, business key, isolation, chunk size, lock ordering |
-| Có thể sửa bằng giảm isolation create không? | Chỉ khi xác nhận contention tại `create*` | Thường **không** |
+| Where is the blocked query? | `BATCH_*` or metadata schema | Order tables, balances, reports, downstream targets |
+| Who holds the lock? | Launcher/step/repository metadata transaction | Writer/reader, online traffic, or another worker |
+| What breaks if the update fails? | Status, counters, or checkpoint may lag | Business write/side effect may roll back or become ambiguous |
+| Key optimizations | Metadata transactions, update rate, sizing, concurrency | SQL/indexes, business keys, isolation, chunk size, lock ordering |
+| Can lowering create isolation fix it? | Only if contention is confirmed at `create*` | Usually **no** |
 
-Cũng có trường hợp cả hai xảy ra đồng thời vì repository và writer dùng **cùng database/pool**. Khi đó phải quan sát **SQL thực tế, DB sessions và transaction boundary**, không chỉ tên class trên exception stack trace.
+Both can also happen together when the repository and writer share **the same database/pool**. In that case, inspect **actual SQL, DB sessions, and transaction boundaries**, not merely the exception class name in the stack trace.
 
-## 4. Tại sao job càng nhiều worker lại càng dễ nghẽn?
+## 4. Why do more workers increase contention risk?
 
-Tăng worker có thể làm ba đại lượng tăng:
+Adding workers can increase three quantities:
 
-1. **Số transaction thực thi đồng thời**, từ các thread/step/partition.
-2. **Tốc độ commit/checkpoint**, nếu tổng throughput item tăng.
-3. **Số kết nối database và câu SQL đồng thời** tới JobRepository, nguồn và đích.
+1. **Concurrent active transactions**, across threads, steps, and partitions.
+2. **Commit/checkpoint frequency**, if aggregate item throughput rises.
+3. **Concurrent database connections and SQL queries** hitting JobRepository, sources, and targets.
 
-Nhưng CPU, I/O, WAL/redo log, số connection và khả năng xử lý lock của DB không tự tăng theo số JVM.
+Meanwhile, DB CPU, I/O, WAL/redo logs, connection limits, and lock-processing capacity do not automatically scale with the number of JVMs.
 
 ```mermaid
 flowchart TD
-    A["Tăng worker/partition"] --> B["Nhiều StepExecution/chunk active"]
-    B --> C["Tăng commit + metadata updates/s"]
-    C --> D{"DB metadata còn headroom?"}
-    D -->|"Có"| E["Throughput có thể tăng"]
-    D -->|"Không"| F["Lock wait / pool wait / I/O saturation"]
-    F --> G["Transaction lâu, retry/rollback tăng"]
-    G --> H["Throughput committed có thể giảm"]
+    A["Add workers/partitions"] --> B["More active StepExecutions/chunks"]
+    B --> C["Higher commits + metadata updates/s"]
+    C --> D{"Metadata DB still has headroom?"}
+    D -->|"Yes"| E["Throughput can increase"]
+    D -->|"No"| F["Lock waits / pool waits / I/O saturation"]
+    F --> G["Longer transactions, more retries/rollbacks"]
+    G --> H["Committed throughput can drop"]
 ```
 
-Một công thức planning đơn giản:
+A simple planning relation:
 
 \[
 \text{metadata write demand}\ \propto\
 \text{active steps}\times\text{checkpoint rate per step}
 \]
 
-Đây chỉ là **quan hệ định tính**, không phải công thức đo số SQL thực tế. Listener và repository implementation có thể bổ sung các thao tác khác.
+This is a **qualitative relationship**, not a formula for exact SQL counts. Listeners and repository implementations can issue additional statements.
 
-**Tăng concurrency có ích khi thêm công suất xử lý hữu ích lớn hơn chi phí tranh chấp.** Nếu JobRepository đã bão hòa, tăng worker có thể làm *committed items per second* giảm mặc dù mỗi thread trông vẫn bận.
+**Increasing concurrency helps only when added useful capacity outweighs contention overhead.** If JobRepository is already saturated, adding workers can reduce *committed items per second* even while every thread looks busy.
 
-## 5. “Hot row” trong metadata: hiểu đúng StepExecution
+## 5. "Hot row" in metadata: understanding StepExecution properly
 
-Một `StepExecution` lưu `readCount`, `writeCount`, `commitCount`, `rollbackCount`, `VERSION` và các trạng thái khác. Nếu nhiều luồng cập nhật **cùng bản ghi StepExecution** bằng các phiên bản hoặc timing không nhất quán, có thể xuất hiện:
+A `StepExecution` stores `readCount`, `writeCount`, `commitCount`, `rollbackCount`, `VERSION`, and other state. When multiple threads update **the same StepExecution record** with inconsistent versions or timing, you can see:
 
-- Row lock waits vì transaction khác đang update row.
-- `OptimisticLockingFailureException` khi update dựa vào `VERSION` cũ.
-- Counters không phản ánh điều người vận hành kỳ vọng nếu code custom cùng sửa state thiếu đồng bộ.
-- Commit latency tăng khi một transaction giữ lock quá lâu.
+- Row lock waits while another transaction updates the row.
+- `OptimisticLockingFailureException` when updating against an older `VERSION`.
+- Counters that diverge from operator expectations if custom code mutates state unsynchronized.
+- Higher commit latency when a transaction holds the lock too long.
 
-Trường hợp cần thận trọng là **multi-threaded step**: nhiều chunk có thể hoạt động đồng thời trong cùng một logical step. Spring Batch có cơ chế quản lý metadata, nhưng **các bean custom và listener không được tùy tiện sửa cùng `StepExecution` hoặc `ExecutionContext` từ nhiều thread**.
+A pattern requiring extra care is a **multi-threaded step**: multiple chunks can run concurrently inside the same logical step. Spring Batch manages metadata internally, but **custom beans and listeners must not arbitrarily mutate the same `StepExecution` or `ExecutionContext` across threads**.
 
-Trong **partitioning**, mỗi partition thường có StepExecution riêng:
+In **partitioning**, each partition normally gets its own StepExecution:
 
 ```text
 managerStep
@@ -116,85 +116,85 @@ managerStep
   managerStep:partition3  -> StepExecution ID 904
 ```
 
-Điều này giúp tách metadata theo đơn vị việc. Tuy nhiên, số partition rất lớn vẫn làm tăng tổng số records, metadata operations, transaction/connection demand và công việc tổng hợp; **không thể kết luận partitioning luôn không tranh khóa metadata**.
+This separates metadata by unit of work. Still, a huge partition count increases total rows, metadata operations, transaction/connection demand, and aggregation work; **you cannot assume partitioning is always immune to metadata lock contention**.
 
-## 6. Lock wait, deadlock và optimistic locking không phải một lỗi
+## 6. Lock waits, deadlocks, and optimistic locking are not the same error
 
-| Tín hiệu | PostgreSQL/JDBC/Spring thường thấy | Hướng điều tra |
+| Signal | Typical PostgreSQL/JDBC/Spring symptom | Investigation path |
 | --- | --- | --- |
-| Deadlock | PostgreSQL SQLSTATE `40P01`, `DeadlockLoserDataAccessException` hoặc exception tương ứng tùy translator | Đọc deadlock graph/server logs, tìm thứ tự lock |
-| Serialization failure | PostgreSQL SQLSTATE `40001` | Kiểm tra isolation/transaction và retry toàn transaction đúng cách |
-| Lock not available | PostgreSQL `55P03` (ví dụ `NOWAIT`/lock timeout theo ngữ cảnh) | Xác định transaction giữ lock và deadline |
-| Statement canceled | PostgreSQL `57014` có thể do statement timeout/cancel | Không suy là deadlock nếu chưa đọc cause |
-| Optimistic lock conflict | `OptimisticLockingFailureException` liên quan metadata `VERSION` | Xác định ai cập nhật cùng execution/version |
-| Không lấy được connection | Hikari connection acquisition timeout, exception lấy DataSource connection | Kiểm tra `active/pending/max` và DB connection budget |
+| Deadlock | PostgreSQL SQLSTATE `40P01`, `DeadlockLoserDataAccessException` or equivalent translated exception | Read deadlock graph/server logs; check lock ordering |
+| Serialization failure | PostgreSQL SQLSTATE `40001` | Inspect isolation/transactions and retry the full transaction cleanly |
+| Lock not available | PostgreSQL `55P03` (e.g., `NOWAIT`/lock timeout depending on context) | Identify lock-holding transaction and deadline |
+| Statement canceled | PostgreSQL `57014`, possibly statement timeout/cancel | Do not assume deadlock without reading the cause |
+| Optimistic lock conflict | `OptimisticLockingFailureException` tied to metadata `VERSION` | Identify who updated the same execution/version |
+| Unable to acquire connection | Hikari connection acquisition timeout, DataSource connection error | Check `active/pending/max` and DB connection budget |
 
-Tên Java exception cụ thể tùy Spring Framework, JDBC driver, ORM và translator. **Không retry mọi `DataAccessException` như deadlock**. Một lỗi unique constraint hoặc cấu hình sai sẽ không tự khỏi chỉ vì chờ thêm vài trăm millisecond.
+Exact Java exception classes depend on Spring Framework, JDBC driver, ORM, and exception translators. **Never retry every `DataAccessException` as if it were a deadlock.** A unique-constraint violation or configuration bug will not heal after waiting a few hundred milliseconds.
 
-Một `OptimisticLockingFailureException` **có thể không cần chờ khóa đáng kể**: transaction khác đã commit phiên bản mới trước khi mình update. Ngược lại, transaction có thể chờ khóa mà sau đó update thành công. Hai hiện tượng cần metric và hành động khác nhau.
+An `OptimisticLockingFailureException` **may involve negligible lock waiting**: another transaction already committed a newer version before our update ran. Conversely, a transaction can wait on a lock and still succeed afterward. Both phenomena require distinct metrics and actions.
 
-## 7. Transaction isolation cho nhóm create* không quyết định mọi lock
+## 7. Transaction isolation on create* does not govern all locks
 
-Trong JDBC `JobRepository` Spring Batch 5.x, nhóm phương thức **tạo** metadata thường được cấu hình với `isolationLevelForCreate`, mặc định hay dùng `SERIALIZABLE`. Mục đích quan trọng là bảo vệ việc hai launcher cùng tạo một `JobInstance` cho cùng identifying `JobParameters`.
+In Spring Batch 5.x JDBC `JobRepository`, the **create** metadata methods are typically configured with `isolationLevelForCreate`, commonly defaulting to `SERIALIZABLE`. The main goal is protecting two launchers from concurrently creating a `JobInstance` for the same identifying `JobParameters`.
 
-Nhưng:
+However:
 
-- `createJobExecution(...)` không phải mọi `updateStepExecution(...)`.
-- Mức isolation của transaction tạo metadata **không tự áp dụng** cho transaction writer nghiệp vụ.
-- Hạ isolation create **không phải cách sửa mặc định** cho lock wait khi hàng nghìn chunk cập nhật StepExecution.
-- `SERIALIZABLE` không có nghĩa không xảy ra lỗi; database có thể abort một transaction để bảo toàn tính tuần tự hóa.
+- `createJobExecution(...)` is not every `updateStepExecution(...)`.
+- The isolation level of the metadata creation transaction **does not apply** to business writer transactions.
+- Lowering create isolation is **not a default fix** for lock waits while thousands of chunks update `StepExecution`.
+- `SERIALIZABLE` does not mean errors never occur; the database can abort a transaction to preserve serializability.
 
-Nếu log cho thấy lỗi ở thời điểm nhiều scheduler cùng launch job, hãy điều tra **duplicate trigger**, JobParameters định danh, giao dịch create và schema unique constraints. Nếu lỗi xuất hiện suốt giai đoạn xử lý chunk, cần phân tích đường metadata update hoặc database nghiệp vụ.
+If logs show errors right when multiple schedulers launch jobs simultaneously, investigate **duplicate triggers**, identifying JobParameters, create transactions, and schema unique constraints. If errors occur continuously during chunk processing, analyze the metadata update path or business database.
 
-**Không thay `SERIALIZABLE` bằng `READ_UNCOMMITTED` chỉ để giảm lock.** Mức cô lập phải được chọn dựa trên semantics repository, DB vendor và integration test concurrent launch.
+**Never replace `SERIALIZABLE` with `READ_UNCOMMITTED` just to reduce locking.** Choose isolation based on repository semantics, DB vendor behavior, and concurrent-launch integration tests.
 
-## 8. Chu kỳ commit và số lần ghi metadata
+## 8. Commit cadence and metadata write volume
 
-Giả sử `N` item được xử lý theo chunk size `C`, số chunk lý tưởng khoảng:
+Suppose `N` items are processed with chunk size `C`; the ideal chunk count is roughly:
 
 \[
 M_{\mathrm{chunk}}=
 \left\lceil\frac{N}{C}\right\rceil
 \]
 
-Ví dụ với **6.000.000 item**:
+Example with **6,000,000 items**:
 
-| Chunk size | Số chunk xấp xỉ | Tác động có thể có |
+| Chunk size | Approx. chunks | Potential impact |
 | ---: | ---: | --- |
-| 20 | 300.000 | Nhiều transaction/checkpoint và metadata overhead |
-| 100 | 60.000 | Giảm số lần cập nhật so với chunk 20 |
-| 500 | 12.000 | Ít commits hơn, transaction dài hơn |
-| 2.000 | 3.000 | Metadata nhẹ hơn nhưng tăng rollback/lock duration, memory và restart replay |
+| 20 | 300,000 | Heavy transaction/checkpoint and metadata overhead |
+| 100 | 60,000 | Fewer updates compared to chunk size 20 |
+| 500 | 12,000 | Fewer commits, longer transactions |
+| 2,000 | 3,000 | Lighter metadata load, but higher rollback/lock duration, memory, and restart replay |
 
-Nếu số thao tác metadata trên mỗi chunk gần tương đương, chuyển từ `C=20` sang `C=500` có thể giảm **số chu kỳ checkpoint khoảng 25 lần**. Không được suy rằng **thời gian job giảm 25 lần**, vì chi phí đọc/ghi nghiệp vụ, locks, nguồn/đích và tail latency vẫn có thể chi phối.
+Assuming metadata operations per chunk stay roughly constant, moving from `C=20` to `C=500` can cut **checkpoint cycles by roughly 25x**. Do not conclude that **job duration drops 25x**, because business read/write cost, locks, source/target I/O, and tail latency can still dominate.
 
-**Đánh đổi:** Chunk lớn khiến business transaction giữ khóa lâu hơn và một lần rollback phải xử lý lại nhiều item hơn. Tăng chunk size để giảm repository writes có thể làm deadlock ở business DB **tăng**. Tuning phải đo cả hai phía.
+**Trade-off:** Large chunks hold business transaction locks longer and force rollbacks to redo more items. Raising chunk size to cut repository writes can make business DB deadlocks **increase**. Tune by measuring both sides.
 
-### Với remote chunking
+### With remote chunking
 
-Manager tạo ChunkRequest từ dữ liệu đã đọc và tổng hợp reply; số request/chunk cũng phụ thuộc chunk size. Worker có thể không có một StepExecution riêng cho từng request. **Không dùng số message broker làm số metadata rows cần tạo.**
+The manager creates `ChunkRequest` payloads from read items and aggregates replies; request/chunk counts also depend on chunk size. Workers may not have individual `StepExecution` records per request. **Do not equate broker message counts with metadata rows to create.**
 
-### Với remote partitioning
+### With remote partitioning
 
-Mỗi partition thường có StepExecution riêng và có thể thực thi nhiều chunk; tăng số partition tăng số bước phải theo dõi, trong khi giảm chunk size làm tăng tần suất commit/update bên trong từng partition.
+Each partition usually has its own `StepExecution` and executes multiple chunks; increasing partitions raises the number of tracked steps, while shrinking chunk size raises commit/update frequency inside each partition.
 
-## 9. Concurrency: gridSize khác số thread đang chạy
+## 9. Concurrency: gridSize is not the number of running threads
 
-Trong partitioning, `gridSize` thường được truyền cho `Partitioner.partition(gridSize)` để gợi ý cách chia dữ liệu. **Số partition được tạo** phụ thuộc code partitioner; **số partition đang chạy đồng thời** phụ thuộc local executor hoặc số remote workers sẵn có.
+In partitioning, `gridSize` is passed to `Partitioner.partition(gridSize)` as a hint for splitting data. **How many partitions are created** depends on the partitioner implementation; **how many run concurrently** depends on the local executor or available remote workers.
 
-Ví dụ:
+Example:
 
-- `gridSize=32`, partitioner tạo 32 partition.
-- Local `ThreadPoolTaskExecutor` giới hạn tối đa 8 thread worker.
-- Ở một thời điểm có thể chỉ có 8 partition đang xử lý, dù metadata đã có 32 partition StepExecution.
+- `gridSize=32`; the partitioner creates 32 partitions.
+- Local `ThreadPoolTaskExecutor` caps worker threads at 8.
+- At any instant, at most 8 partitions execute concurrently, even though metadata holds 32 partition StepExecutions.
 
-Ở remote partitioning, 32 partition có thể được phân phối cho số worker JVM và concurrency khác nhau. Pool metadata là tài nguyên **trên từng JVM** và tổng kết nối phải tính trên toàn cluster.
+In remote partitioning, 32 partitions may be distributed across varying numbers of worker JVMs and thread pools. Each JVM owns its own metadata pool, and total connections must be budgeted cluster-wide.
 
-Nếu mỗi partition chứa ít item nhưng tạo một StepExecution riêng, số partition quá lớn sẽ sinh thêm overhead khởi tạo/tổng hợp. Nếu partition quá lớn và data skew, một partition chậm có thể quyết định thời gian hoàn tất. **Cần cân bằng phân phối dữ liệu, số phần việc và năng lực repository**, không chỉ đặt gridSize theo số CPU.
+If each partition holds few items yet gets its own `StepExecution`, an excessive partition count adds creation and aggregation overhead. If partitions are too large and skewed, one slow partition dictates total completion time. **Balance data distribution, unit count, and repository capacity**, rather than setting `gridSize` blindly from CPU cores.
 
-## 10. Ví dụ Spring Batch 5.x: chunk step và local partition manager
+## 10. Spring Batch 5.x example: chunk step and local partition manager
 
-Cấu hình lõi chunk-oriented step:
+Core chunk-oriented step configuration:
 
 ```java
 import org.springframework.batch.core.Step;
@@ -223,9 +223,9 @@ public Step orderWorkerStep(
 }
 ```
 
-Commit interval ở đây là **200**, nhưng không trực tiếp quy định JobRepository phải giữ đúng một connection/200 item. Điều đó phụ thuộc transaction scope, repository transaction manager và reader/processor/writer.
+Here the commit interval is **200**, though that alone does not dictate that JobRepository holds one connection per 200 items. That depends on transaction scopes, the repository transaction manager, and the reader/processor/writer.
 
-Local partitioning cho cùng worker step, với số thread hữu hạn:
+Local partitioning for the same worker step with a bounded thread pool:
 
 ```java
 import org.springframework.batch.core.Step;
@@ -252,7 +252,7 @@ public Step orderPartitionManager(
 }
 ```
 
-Có thể dùng một `ThreadPoolTaskExecutor` **bounded**:
+You can use a **bounded** `ThreadPoolTaskExecutor`:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -271,39 +271,39 @@ public TaskExecutor partitionExecutor() {
 }
 ```
 
-Các đoạn Java trên là cấu hình **trọng tâm**; ứng dụng thật phải định nghĩa `OrderInput/OrderOutput`, `Partitioner`, StepScoped reader, DataSource/TM, Job và dependencies. Một partitioner tốt gán context theo range/file/tenant không chồng lấn; nếu reader giữ state, dùng `@StepScope` để mỗi StepExecution có instance phù hợp.
+These Java snippets show **core configuration**; a full application must define `OrderInput`/`OrderOutput`, `Partitioner`, step-scoped readers, DataSources/TMs, Job, and dependencies. A sound partitioner assigns non-overlapping contexts by range, file, or tenant; if the reader holds state, annotate it `@StepScope` so each `StepExecution` gets its own instance.
 
-**Tại sao ví dụ hữu ích cho lock contention?** Nó cho phép thay đổi **một biến** là concurrency pool (4/8) mà không sinh worker vô hạn. Bắt đầu benchmark với ít thread rồi tăng dần, đo metadata DB trước khi mở rộng tiếp.
+**Why is this example helpful for lock contention?** It lets you vary **one variable**—pool concurrency (4/8)—without spawning unbounded workers. Start benchmarking with a small thread count and scale up gradually while measuring the metadata DB before expanding further.
 
-## 11. Tách contention của metadata khỏi cạn connection pool
+## 11. Separating metadata contention from connection pool exhaustion
 
-Một tình huống thường gây nhầm lẫn:
+A commonly misdiagnosed sequence:
 
 ```text
 JobRepository.update(stepExecution)
-    -> lấy connection từ pool
+    -> borrow connection from pool
     -> UPDATE BATCH_STEP_EXECUTION
-    -> chờ transaction khác giải phóng lock
+    -> wait for another transaction to release lock
     -> commit / timeout
 ```
 
-Nếu mỗi transaction giữ connection khi chờ lock, số connection **active** có thể tăng và số thread **pending** sau đó cũng tăng. Người vận hành thấy Hikari pool timeout nhưng nguyên nhân khởi đầu là **SQL/transaction bị chặn**, không phải đơn giản pool cấu hình quá nhỏ.
+When each transaction holds a connection while waiting on a lock, **active** connections climb and **pending** threads follow. Operators see Hikari pool timeouts, yet the root trigger is **a blocked SQL/transaction**, not simply an undersized pool.
 
-| Chỉ số | Khi pool quá nhỏ nhưng DB còn dư địa | Khi metadata DB bị lock/SQL chậm |
+| Metric | Pool too small while DB has headroom | Metadata DB blocked by locks / slow SQL |
 | --- | --- | --- |
-| Hikari `active` sát `max` | Có thể | Có thể |
-| Hikari `pending` tăng | Có thể | Có thể |
-| Acquisition latency tăng | Có thể | Có thể |
-| Connection usage/hold time tăng | Không bắt buộc | Thường có |
-| DB lock wait, blocked sessions | Thường thấp | Có thể tăng rõ |
-| DB CPU/IO/transaction latency | Thường còn headroom | Có thể cao |
-| Tăng pool có cải thiện? | Có thể nếu DB chịu được | Có thể không, thậm chí tệ hơn |
+| Hikari `active` near `max` | Possible | Possible |
+| Hikari `pending` rising | Possible | Possible |
+| Acquisition latency rising | Possible | Possible |
+| Connection usage/hold time rising | Not necessarily | Usually yes |
+| DB lock waits, blocked sessions | Usually low | Can rise sharply |
+| DB CPU/IO/transaction latency | Usually has headroom | Can be high |
+| Does enlarging the pool help? | Possible if DB can handle it | Likely no; may make it worse |
 
-Không nên điều chỉnh `maximumPoolSize` trước khi trả lời **“connection bị giữ để làm gì?”**. Nếu có nhiều session `idle in transaction`, xem code transaction/listener và lock lifetime. Nếu có SQL `UPDATE BATCH_*` đang chờ, xác định **blocking PID** và query của blocker.
+Do not adjust `maximumPoolSize` before answering **"what are connections held waiting for?"** If many sessions sit `idle in transaction`, check transaction/listener code and lock lifetimes. If `UPDATE BATCH_*` statements are waiting, identify the **blocking PID** and the blocker's query.
 
-## 12. PostgreSQL: xác định blocking sessions
+## 12. PostgreSQL: identifying blocking sessions
 
-Nếu JobRepository dùng PostgreSQL, bắt đầu từ `pg_stat_activity` và `pg_blocking_pids(...)`.
+If JobRepository runs on PostgreSQL, start with `pg_stat_activity` and `pg_blocking_pids(...)`.
 
 ```sql
 SELECT
@@ -320,9 +320,9 @@ WHERE cardinality(pg_blocking_pids(a.pid)) > 0
 ORDER BY a.query_start;
 ```
 
-Truy vấn cung cấp **snapshot của sessions đang bị chặn**. Sau khi database rollback một deadlock victim, vòng chờ có thể biến mất; cần server logs để phân tích lịch sử.
+This query gives a **snapshot of currently blocked sessions**. Once the DB rolls back a deadlock victim, the cycle disappears; inspect server logs for historical deadlocks.
 
-Khi cần biết blocker đang làm gì:
+To inspect what the blocker is doing:
 
 ```sql
 SELECT
@@ -343,21 +343,21 @@ JOIN pg_stat_activity AS blocker
 ORDER BY blocker.xact_start NULLS LAST;
 ```
 
-Quan sát:
+Check:
 
-- `blocked.query` có phải `UPDATE BATCH_STEP_EXECUTION` hay bảng nghiệp vụ?
-- `blocker.query` có là câu metadata SQL, SELECT dùng lock, hay một câu nghiệp vụ?
-- Blocker đang chạy hay **idle in transaction**?
-- Transaction blocker đã giữ lock bao lâu, và code path nào tạo nó?
-- Các sessions thuộc cùng service hay một ứng dụng/dashboard khác?
+- Is `blocked.query` an `UPDATE BATCH_STEP_EXECUTION` or a business table?
+- Is `blocker.query` a metadata SQL statement, a locking `SELECT`, or a business query?
+- Is the blocker actively running or **idle in transaction**?
+- How long has the blocker transaction held locks, and which code path opened it?
+- Do both sessions belong to the same service or to another application/dashboard?
 
-**Đừng lập tức terminate PID trên production.** Killing một transaction có thể rollback một chuỗi thay đổi, làm step FAILED hoặc làm worker khác retry. Hãy phối hợp DBA và runbook nếu thật sự cần can thiệp.
+**Do not immediately terminate PIDs in production.** Killing a transaction can roll back a chain of changes, mark a step `FAILED`, or trigger worker retries. Coordinate with the DBA and follow a runbook if intervention is truly necessary.
 
-**Bảo mật:** Nội dung `query` có thể chứa dữ liệu nhạy cảm. Giới hạn quyền xem, masking và retention khi trích xuất log.
+**Security:** `query` text can include sensitive values. Restrict viewing privileges, mask parameters, and enforce log retention when exporting diagnostics.
 
-## 13. PostgreSQL: đếm deadlock và xem tình trạng transaction
+## 13. PostgreSQL: counting deadlocks and checking transaction health
 
-Xem counters cấp database:
+Inspect database-level counters:
 
 ```sql
 SELECT
@@ -373,9 +373,9 @@ FROM pg_stat_database
 WHERE datname = current_database();
 ```
 
-`deadlocks` là số deadlock đã được database phát hiện tính từ `stats_reset`, **không phải số deadlock riêng Spring Batch**. Nó cũng không cho biết transaction nào bị chọn làm victim hoặc bảng nào là nguồn contention. Kết hợp với logs có SQLSTATE và trace của job.
+`deadlocks` counts all deadlocks detected in the database since `stats_reset`, **not just Spring Batch deadlocks**. Nor does it reveal which transaction became the victim or which table contended. Correlate with logs containing SQLSTATEs and job traces.
 
-Tìm sessions có transaction tồn tại lâu:
+Find sessions with long-running transactions:
 
 ```sql
 SELECT
@@ -392,13 +392,13 @@ WHERE datname = current_database()
 ORDER BY xact_start;
 ```
 
-Khi nhiều transaction giữ lock lâu, nên xem SQL execution plan, trigger/index, transaction scope và listener gọi I/O bên ngoài. Không tự tăng lock timeout/statement timeout vô hạn chỉ để che hiện tượng.
+When multiple transactions hold locks too long, inspect SQL execution plans, triggers/indexes, transaction scopes, and listeners performing external I/O. Never raise lock or statement timeouts indefinitely just to mask the symptom.
 
-Nếu bật `log_lock_waits` và logging lỗi theo quy tắc DBA, có thể xác định một số giao dịch chờ khóa dài. Tránh bật logging quá rộng trên tải cao khiến log volume làm DB/I/O nặng thêm.
+Enabling `log_lock_waits` and error logging per DBA guidelines can pinpoint long lock waits. Avoid overly verbose logging under peak load where log volume adds DB/I/O strain.
 
-## 14. Phân tích lock trên bảng metadata mà không làm sai dữ liệu
+## 14. Analyzing metadata table locks without corrupting data
 
-Có thể thống kê số lock liên quan quan hệ `BATCH_*` để định hướng, ví dụ PostgreSQL:
+You can aggregate lock modes on `BATCH_*` relations for orientation—e.g., on PostgreSQL:
 
 ```sql
 SELECT
@@ -414,107 +414,107 @@ GROUP BY c.relname, l.mode, l.granted
 ORDER BY lock_count DESC;
 ```
 
-**Giới hạn của truy vấn:** Lock trên bảng theo mức mode không chứng minh row-level conflict; trong PostgreSQL, row locks thường không hiện thành một entry cho từng row trong `pg_locks`. Relation name có thể đã được viết hoa/đổi schema/prefix, nên filter `batch_%` chỉ hợp nếu schema của bạn dùng tên chữ thường tương ứng.
+**Query limitation:** Relation-level lock modes do not prove row-level conflicts; in PostgreSQL, row locks normally do not appear as one entry per row in `pg_locks`. Relation names may also be uppercase or in another schema/prefix, so `batch_%` only matches lowercase names in the expected convention.
 
-Nếu `pg_stat_statements` được cài đặt và có quyền truy cập, nó giúp đo frequency/total execution time của query metadata. Không dùng extension này làm lý do tự thay cấu hình database production khi chưa có phê duyệt vận hành.
+If `pg_stat_statements` is installed and accessible, it measures frequency and total execution time of metadata queries. Never use this extension as an excuse to tweak production database settings without operational approval.
 
-### Không dùng SELECT FOR UPDATE tùy tiện để “xác minh khóa”
+### Do not run arbitrary SELECT FOR UPDATE to "verify locks"
 
-Một câu `SELECT ... FOR UPDATE` trên `BATCH_STEP_EXECUTION` **chính nó có thể tạo contention**, nhất là chạy trong transaction kéo dài. Để quan sát nên ưu tiên database monitoring views/logs, tránh tạo lock mới trên row metadata đang được job dùng.
+Running `SELECT ... FOR UPDATE` on `BATCH_STEP_EXECUTION` **creates contention itself**, especially inside a long transaction. Prefer read-only database monitoring views and logs rather than taking fresh locks on metadata rows actively used by running jobs.
 
-### Không sửa trực tiếp BATCH_*
+### Never edit BATCH_* directly
 
-Các bảng metadata có `VERSION` và lifecycle riêng của Spring Batch. Không làm `UPDATE BATCH_STEP_EXECUTION SET VERSION=...` hoặc sửa `STATUS` để xóa lỗi optimistic locking. Làm thế có thể phá khả năng restart và tạo hai worker cùng xử lý một logical step.
+Metadata tables have their own `VERSION` and Spring Batch lifecycle rules. Never run `UPDATE BATCH_STEP_EXECUTION SET VERSION=...` or alter `STATUS` to clear optimistic locking errors. Doing so can break restarts and let two workers execute the same logical step concurrently.
 
-## 15. Phân biệt contention do khởi chạy với contention lúc chạy chunk
+## 15. Distinguishing launch contention from chunk-execution contention
 
-Có hai thời điểm khác nhau:
+Two distinct phases exist:
 
-| Thời điểm | Metadata thường truy cập | Dạng tranh chấp cần lưu ý |
+| Phase | Metadata typically accessed | Contention pattern to watch |
 | --- | --- | --- |
-| Nhiều scheduler cùng launch | `JOB_INSTANCE`, `JOB_EXECUTION`, parameters | Race check/create cùng identifying params, unique constraint, SERIALIZABLE conflict |
-| Nhiều step/partition được khởi tạo | `STEP_EXECUTION`, context | Burst insert/update, connection demand |
-| Hàng nghìn chunk đang commit | `STEP_EXECUTION` counters/version, context | Update/checkpoint rate, SQL latency, transaction overlap |
-| Manager tổng hợp partition/step | StepExecution status/exit code | Aggregation delay, nhiều metadata reads/updates |
-| Restart sau failure | JobExecution/StepExecution/context reads và create | Trạng thái incomplete, stale execution, tranh chấp với worker cũ |
-| Dashboard polling | JobExplorer và query metadata | Read load, connection/CPU/I/O pressure |
+| Multiple schedulers launch concurrently | `JOB_INSTANCE`, `JOB_EXECUTION`, parameters | Check/create race on same identifying params, unique constraints, `SERIALIZABLE` conflicts |
+| Many steps/partitions initialize | `STEP_EXECUTION`, context | Burst inserts/updates, connection demand |
+| Thousands of chunks committing | `STEP_EXECUTION` counters/version, context | Update/checkpoint rate, SQL latency, transaction overlap |
+| Manager aggregates partitions/steps | `StepExecution` status/exit code | Aggregation delay, heavy metadata reads/updates |
+| Restart after failure | `JobExecution`/`StepExecution`/context reads and creates | Incomplete status, stale execution, collision with lingering worker |
+| Dashboard polling | `JobExplorer` and metadata queries | Read load, connection/CPU/I/O pressure |
 
-**Khi chỉ thấy lỗi lúc launch**, không nên giảm chunk size hoặc tăng số partition để “giảm lock”. **Khi chỉ thấy lỗi lúc commit**, hạ `isolationLevelForCreate` thường không liên quan.
+**When errors appear only at launch**, do not shrink chunk size or add partitions to "reduce locks." **When errors appear only during chunk commits**, lowering `isolationLevelForCreate` is usually irrelevant.
 
-Nguyên tắc: ghi lại method call/SQL operation và thời điểm của incident, rồi mới chọn tham số được phép thay đổi.
+Rule: record the exact method call/SQL operation and timing of the incident before deciding which parameter may be changed.
 
-## 16. Các anti-pattern làm transaction metadata dài hơn cần thiết
+## 16. Anti-patterns that stretch metadata transactions unnecessarily
 
-Những sai lầm đáng kiểm tra trong code mở rộng Spring Batch:
+Common mistakes to audit in scaled Spring Batch code:
 
-- Gọi remote HTTP/API **bên trong** transaction đang giữ connection mà không có deadline.
-- Listener thực hiện SQL phức tạp hoặc I/O nặng ngay tại commit checkpoint.
-- Trộn transaction manager metadata với transaction manager nghiệp vụ ngoài ý muốn.
-- Bao cả `JobLauncher.run(...)` trong một outer `@Transactional` kéo dài.
-- Custom DAO gọi `SELECT ... FOR UPDATE` trên bảng `BATCH_*`.
-- Nhiều thread cùng sửa mutable `ExecutionContext` hoặc cùng một `StepExecution` không có thiết kế rõ ràng.
-- Tăng `gridSize` đến hàng chục nghìn partition cực nhỏ mà không benchmark repository.
-- Dashboard truy vấn JobRepository quá thường xuyên hoặc thực hiện full scans trên lịch sử khổng lồ.
+- Calling remote HTTP/APIs **inside** a transaction holding a connection without a tight deadline.
+- Listeners executing heavy SQL or I/O right at commit checkpoints.
+- Accidentally mixing the metadata transaction manager with the business transaction manager.
+- Wrapping `JobLauncher.run(...)` in a long-running outer `@Transactional`.
+- Custom DAOs issuing `SELECT ... FOR UPDATE` against `BATCH_*` tables.
+- Multiple threads mutating a shared `ExecutionContext` or the same `StepExecution` without clear design.
+- Increasing `gridSize` to tens of thousands of tiny partitions without benchmarking the repository.
+- Dashboards polling `JobRepository` too frequently or running full scans across massive history.
 
-Ví dụ anti-pattern dạng khái niệm:
+Conceptual anti-pattern example:
 
 ```java
-// PHẢN VÍ DỤ: chạy network call chậm trong outer business transaction.
+// ANTI-PATTERN: slow network call inside an outer business transaction.
 @Transactional
 public void updateOrderAndNotify(long id) {
     orderDao.markPending(id);
-    remoteNotificationClient.send(id); // Có thể mất nhiều giây.
+    remoteNotificationClient.send(id); // Can take several seconds.
     orderDao.markComplete(id);
 }
 ```
 
-Nếu transaction giữ database connection/locks từ lệnh update đầu đến cuối, mạng chậm làm tăng lock lifetime. Đây có thể là **business DB contention**, không phải metadata; nhưng nếu hạ tầng dùng chung pool/DB, nó còn làm repository thiếu tài nguyên.
+When a transaction holds DB connections and locks from the first update to the last, slow networks stretch lock lifetimes. While this is primarily **business DB contention**, if both share a pool/DB it also starves the metadata repository.
 
-Cách sửa cần giữ **invariant nghiệp vụ**, có thể dùng transactional outbox, tách network call và một workflow idempotent, không đơn giản xóa `@Transactional` khi chưa xét consistency.
+Fixes must preserve **business invariants**—for example using a transactional outbox, separating network calls, and building an idempotent workflow—rather than blindly removing `@Transactional` without checking consistency.
 
-## 17. Chọn biện pháp theo bằng chứng
+## 17. Choosing remedies based on evidence
 
-| Bằng chứng | Giải pháp nên đánh giá | Không nên làm ngay |
+| Evidence | Remedies to evaluate | Do not do immediately |
 | --- | --- | --- |
-| Create job cùng identity bị tranh chấp | Scheduler dedup, unique constraints, test isolation create | Tự tăng run.id để né already-running |
-| `UPDATE BATCH_STEP_EXECUTION` chờ lock lâu | Tìm blocker/transaction duration, giảm cập nhật cạnh tranh custom, đo commit rate | Tắt lưu context hoặc sửa VERSION |
-| Mỗi chunk commit tốn metadata time đáng kể | Benchmark chunk size hợp lý, giảm excess listeners/polling | Tăng chunk size cực lớn bất chấp rollback |
-| Nhiều partition nhỏ, overhead vượt xử lý | Chia phần việc lớn hơn, giới hạn active partitions | Tăng gridSize thêm |
-| Pool pending cao, DB còn dư địa | Cân nhắc pool sizing/tách pool và giới hạn HPA | Giả định mọi timeout là lock contention |
-| Pool pending cao, DB lock/CPU cũng cao | Tối ưu transaction/SQL/concurrency trước | Tăng maximumPoolSize vô hạn |
-| Optimistic locking do sửa StepExecution chung | Cô lập state, không update cùng execution ngoài framework | Retry Exception.class mọi nơi |
-| Business table deadlock | Lock ordering, key partitioning, short transactions, retry writer hợp lệ | Chỉ hạ isolation create của JobRepository |
-| DBA thấy old historical metadata rất lớn | Kiểm tra indexes, query plan, archival/retention có quy trình | DELETE bừa bảng BATCH_* đang chạy |
+| Contention creating job with same identity | Scheduler dedup, unique constraints, test create isolation | Bump `run.id` to bypass already-running |
+| `UPDATE BATCH_STEP_EXECUTION` waiting on locks | Find blocker/transaction duration, remove competing custom updates, measure commit rate | Disable context saving or edit `VERSION` |
+| Each chunk commit spends significant metadata time | Benchmark reasonable chunk sizes, trim excess listeners/polling | Set huge chunk sizes ignoring rollback cost |
+| Many tiny partitions where overhead exceeds work | Make work slices larger, cap active partitions | Raise `gridSize` further |
+| High pool pending while DB has headroom | Evaluate pool sizing/splitting and HPA limits | Assume every timeout is lock contention |
+| High pool pending while DB locks/CPU are also high | Optimize transactions/SQL/concurrency first | Increase `maximumPoolSize` unboundedly |
+| Optimistic locking from editing shared `StepExecution` | Isolate state; stop external updates to the same execution | Retry `Exception.class` everywhere |
+| Business table deadlocks | Lock ordering, key partitioning, short transactions, valid writer retries | Simply lower JobRepository create isolation |
+| DBA observes huge historical metadata | Check indexes, query plans, structured archival/retention | Ad-hoc `DELETE` on active `BATCH_*` tables |
 
-**Không có biện pháp đơn lẻ giải quyết mọi loại contention.** Mỗi thay đổi nên đi kèm một giả thuyết đo được: “Giảm active partitions từ 24 xuống 12 để giảm 40% lock wait P95 trong khi throughput committed không giảm quá 10%”, rồi xác minh bằng benchmark.
+**No single change fixes every type of contention.** Pair each change with a measurable hypothesis—*"Reduce active partitions from 24 to 12 to cut lock wait P95 by 40% while keeping committed throughput within 10%"*—and verify with benchmarks.
 
-## 18. Tăng chunk size có thể giảm metadata contention nhưng tăng rủi ro khác
+## 18. Raising chunk size can cut metadata contention while raising other risks
 
-Hãy xét cùng 6 triệu item, reader và writer mỗi item có chi phí gần ổn định. Ta muốn từ 300.000 chunk (size 20) xuống 12.000 chunk (size 500).
+Consider the same 6 million items with roughly constant per-item reader/writer cost, moving from 300,000 chunks (size 20) to 12,000 chunks (size 500).
 
-**Lợi ích có thể đo:**
+**Measurable benefits:**
 
-- Ít lần commit/checkpoint hơn.
-- Giảm số cập nhật counters/context, nếu cấu hình lưu state tương tự.
-- Giảm transaction setup/teardown và roundtrip của metadata, nguồn, đích.
-- Có thể giảm contention ở một số bảng metadata.
+- Fewer commits and checkpoints.
+- Fewer counter/context updates under comparable state-saving settings.
+- Less transaction setup/teardown and fewer metadata/source/target round-trips.
+- Potentially lower contention on certain metadata tables.
 
-**Đánh đổi:**
+**Trade-offs:**
 
-- Transaction nghiệp vụ giữ nhiều khóa hơn và lâu hơn.
-- Worker thất bại ở item thứ 499 có thể rollback nhiều công việc hơn.
-- Reader/page state, memory và buffer writer tăng.
-- Restart có thể phải tái xử lý nhiều item chưa được commit.
-- Với remote chunking, message chứa nhiều item hơn và có thể vượt giới hạn broker.
-- Với hot business keys, chunk lớn có thể làm deadlock/lock wait **tăng**.
+- Business transactions hold more locks for longer durations.
+- A worker failing on item 499 rolls back far more work.
+- Reader/page state, heap usage, and writer buffers grow.
+- Restarts may reprocess more uncommitted items.
+- In remote chunking, messages carry more items and can exceed broker limits.
+- With hot business keys, larger chunks can **increase** deadlocks and lock waits.
 
-Tối ưu nên chọn **chunk size theo phép đo cả metadata và business DB**; nếu JobRepository đã nhanh nhưng writer chậm, tuning repository có thể không đem lại lợi ích.
+Choose **chunk size using measurements on both metadata and the business DB**; if JobRepository is already fast while the writer is slow, repository tuning will not help.
 
-Một lựa chọn khác là partition theo business key và giữ chunk vừa phải để tránh nhiều worker ghi cùng aggregate. Việc chia theo source ID không bảo đảm đích không trùng hot key.
+Another option is partitioning by business key while keeping moderate chunks so multiple workers do not write to the same aggregate. Partitioning by source ID does not guarantee non-overlapping hot keys at the destination.
 
-## 19. Lock contention và retry/restart: failure windows phải được kiểm thử
+## 19. Lock contention and retry/restart: failure windows must be tested
 
-Một cập nhật metadata thất bại không đồng nghĩa business write chưa xảy ra.
+A failed metadata update does not mean the business write did not happen.
 
 ```mermaid
 sequenceDiagram
@@ -522,64 +522,64 @@ sequenceDiagram
     participant S as Chunk Step / Worker
     participant B as Business DB
     participant R as JobRepository
-    S->>B: Ghi dữ liệu nghiệp vụ
-    B-->>S: Commit thành công ở transaction nghiệp vụ
-    S->>R: Cập nhật StepExecution / ExecutionContext
-    R-->>S: Lỗi lock/connection hoặc metadata transaction fail
-    Note over S,R: Checkpoint có thể không phản ánh business commit
-    S-->>S: Job fail / crash / restart
-    S->>B: Có thể reprocess item nếu checkpoint cũ
+    S->>B: Write business data
+    B-->>S: Business transaction commits
+    S->>R: Update StepExecution / ExecutionContext
+    R-->>S: Lock/connection error or metadata transaction fails
+    Note over S,R: Checkpoint may not reflect business commit
+    S-->>S: Job fails / crashes / restarts
+    S->>B: May reprocess items if checkpoint is stale
 ```
 
-Sơ đồ minh họa một **kiến trúc mà transaction metadata và business tách rời**, ví dụ dùng hai DataSource/transaction managers. Trong cấu hình dùng **chung transaction JDBC đúng cách**, một số cập nhật dữ liệu và metadata có thể được commit/rollback cùng nhau; không được suy rằng sơ đồ là lịch sự kiện bắt buộc của mọi chunk step.
+This diagram illustrates an **architecture where metadata and business transactions are separate**, such as using two DataSources/transaction managers. In a setup using **one shared JDBC transaction properly**, data and metadata updates can commit or roll back together; do not treat this diagram as mandatory for every chunk step.
 
-Dù dùng chung database, luôn phải xác minh transaction propagation và resource enlistment thật. Với API HTTP, broker hoặc hai DB riêng, không có ACID toàn cục mặc định.
+Even when sharing one database, always verify actual transaction propagation and resource enlistment. Across HTTP APIs, brokers, or two separate DBs, there is no automatic global ACID guarantee.
 
-**Quy tắc an toàn:**
+**Safety rules:**
 
-1. Business operation có idempotency key ổn định qua retry/restart.
-2. Writer/processor không tạo side effect trùng khi chunk replay.
-3. Reader có checkpoint/sort key ổn định và nguồn dữ liệu có snapshot/watermark khi cần.
-4. Không replay partition nếu worker cũ có thể vẫn đang xử lý cùng StepExecution.
-5. Retry deadlock/serialization failure phải chạy lại **đúng transaction scope** sau rollback, không thử SQL trong transaction đã abort.
-6. Dùng JobRepository lifecycle để restart; không sửa `STARTED/FAILED/COMPLETED` bằng SQL thủ công.
+1. Business operations carry stable idempotency keys across retries/restarts.
+2. Writers/processors produce no duplicate side effects when chunks replay.
+3. Readers use stable checkpoints/sort keys, and source data uses snapshots/watermarks where needed.
+4. Never replay a partition if the old worker might still be processing the same `StepExecution`.
+5. Retrying deadlocks/serialization failures must re-run **the entire transaction scope** after rollback, never executing SQL inside an aborted transaction.
+6. Use the JobRepository lifecycle to restart; never manually edit `STARTED/FAILED/COMPLETED` via SQL.
 
-### Retry lỗi repository khác retry lỗi writer
+### Retrying repository errors vs. retrying writer errors
 
-`.faultTolerant().retry(...)` trong một chunk step được thiết kế cho các lỗi read/process/write theo semantics framework. Nó **không tự bảo đảm** rằng mọi lỗi ở DAO metadata/interceptor ngoài vòng xử lý item đều có thể được thử lại theo cùng retry policy. Cần phân tích error boundary và dùng cơ chế recovery phù hợp với version hạ tầng đang chạy.
+`.faultTolerant().retry(...)` in a chunk step is designed for read/process/write exceptions per framework semantics. It **does not guarantee** that errors in metadata DAOs or interceptors outside the item loop will retry under the same policy. Analyze error boundaries and use recovery mechanisms suited to your Spring Batch version.
 
-## 20. Khả năng khôi phục khi StepExecution vẫn STARTED sau sự cố
+## 20. Recoverability when StepExecution remains STARTED after an incident
 
-Trong cluster, worker có thể chết hoặc mất kết nối trước khi cập nhật metadata cuối cùng. Repository còn `STARTED` không đủ để kết luận “worker đang chạy thật”; nhưng cũng không được tự hiểu “worker chắc chắn chết”.
+In a cluster, a worker can crash or lose connectivity before persisting final metadata. The repository still showing `STARTED` neither proves "the worker is definitely alive" nor proves "the worker is definitely dead."
 
-Cần kiểm tra:
+Check:
 
-- JobExecution ID, StepExecution ID, node/worker logs và timestamps.
-- JobLauncher/manager còn sống không, worker đang chạy/chờ mạng hay đã mất kết nối?
-- Broker còn request in-flight/queued/replied chưa?
-- DB nghiệp vụ đã commit đến operation ID/checkpoint nào?
-- Có thể thực hiện restart cùng JobInstance theo chính sách Spring Batch hay cần thủ tục recovery do operator quản lý?
+- `JobExecution` ID, `StepExecution` ID, node/worker logs, and timestamps.
+- Whether the `JobLauncher`/manager is alive, and whether the worker is running, waiting on network I/O, or disconnected.
+- Whether the broker still has in-flight, queued, or unacknowledged requests/replies.
+- Up to which operation ID/checkpoint the business DB committed.
+- Whether restarting the same `JobInstance` complies with Spring Batch policies or requires an operator-managed recovery procedure.
 
-Nếu dùng remote partitioning, mỗi partition có StepExecution riêng; khi worker chết giữa chừng, phải tránh **hai worker đồng thời cập nhật cùng StepExecution** nếu chưa có cơ chế ownership/lease được thiết kế. Nếu dùng remote chunking, manager chịu trách nhiệm step/reply; thiếu `ChunkResponse` không chứng minh writer chưa ghi dữ liệu.
+In remote partitioning, each partition has its own `StepExecution`; when a worker dies mid-run, prevent **two workers from concurrently updating the same `StepExecution`** unless an explicit ownership/leasing mechanism exists. In remote chunking, the manager owns the step/replies; a missing `ChunkResponse` does not prove the writer did not persist data.
 
-Đừng dùng trực tiếp `UPDATE BATCH_STEP_EXECUTION SET STATUS='COMPLETED'` để “đẩy nhanh tiến độ”: hành động này làm metadata mất liên hệ với dữ liệu thực và có thể phá restart.
+Never run `UPDATE BATCH_STEP_EXECUTION SET STATUS='COMPLETED'` directly to "speed things along": doing so detaches metadata from real data and can break restarts.
 
-## 21. Observability: dashboard tối thiểu để nhận diện metadata contention
+## 21. Observability: minimal dashboard to spot metadata contention
 
-Một dashboard hữu ích cần đặt các metrics cạnh nhau, tránh nhìn mỗi Hikari hoặc mỗi query time.
+A useful dashboard places related metrics side by side instead of looking solely at Hikari or query times in isolation.
 
-| Lớp | Metric | Câu hỏi |
+| Layer | Metrics | Question answered |
 | --- | --- | --- |
-| Job | Job duration, active JobExecutions, SLA remaining | Job đang chậm thật hay chỉ một stage? |
-| Step | `readCount/writeCount/commitCount/rollbackCount`, status | Progress và rollback tăng ở step nào? |
-| Partition | Active partition count, execution duration, failed/stale partitions | Tail latency do skew hay contention? |
-| JobRepository JDBC | Latency create/update/context writes, error categories | Metadata operations nào bị chặn? |
-| Hikari pool | `active/idle/pending/max`, acquisition/usage/timeout | Pool starved hay connection bị giữ lâu? |
-| Database | Lock waits, blocking PID, deadlock/serialization rate, CPU/IO | DB có đang tranh khóa hay bão hòa? |
-| Business writer | Commit latency, deadlock, idempotency collisions | Nghẽn nằm ở đích nghiệp vụ? |
-| Broker (remote) | Request/reply backlog, redelivery, oldest age | Hệ thống phân tán có đang chờ message? |
+| Job | Job duration, active JobExecutions, SLA remaining | Is the whole job slow or just one stage? |
+| Step | `readCount/writeCount/commitCount/rollbackCount`, status | Which step sees stalled progress or rising rollbacks? |
+| Partition | Active partition count, duration, failed/stale partitions | Is tail latency from skew or contention? |
+| JDBC JobRepository | Latency of create/update/context writes, error categories | Which metadata operations are blocked? |
+| Hikari pool | `active/idle/pending/max`, acquisition/usage/timeouts | Is the pool starved or are connections held too long? |
+| Database | Lock waits, blocking PIDs, deadlock/serialization rates, CPU/IO | Is the DB lock-contended or saturated? |
+| Business writer | Commit latency, deadlocks, idempotency collisions | Is the bottleneck at the business target? |
+| Broker (remote) | Request/reply backlog, redeliveries, oldest message age | Is the distributed pipeline waiting on messages? |
 
-SQL xem StepExecution trong một JobExecution:
+SQL to inspect StepExecutions in a JobExecution:
 
 ```sql
 SELECT
@@ -599,157 +599,157 @@ WHERE JOB_EXECUTION_ID = :jobExecutionId
 ORDER BY STEP_EXECUTION_ID;
 ```
 
-**Không dùng `LAST_UPDATED` như heartbeat realtime duy nhất**: một chunk chạy lâu có thể chưa cập nhật state, và worker chết có thể để lại timestamp cũ. Query phục vụ đọc trạng thái, không phải chẩn đoán row lock trực tiếp.
+**Do not use `LAST_UPDATED` as the sole real-time heartbeat**: a long-running chunk may not have updated state yet, and a dead worker leaves an old timestamp behind. This query inspects state, not row locks directly.
 
-Với Spring Boot/Actuator + Hikari/Micrometer khi đã bật metrics:
+With Spring Boot/Actuator + Hikari/Micrometer metrics enabled:
 
-- `hikaricp.connections.active` và `hikaricp.connections.pending` cho trạng thái pool.
-- `hikaricp.connections.acquire` và `hikaricp.connections.usage` cho thời gian chờ/giữ connection.
-- `hikaricp.connections.timeout` báo checkout timeout.
-- DB-specific lock wait/transaction duration cần lấy từ database monitoring.
+- `hikaricp.connections.active` and `hikaricp.connections.pending` show pool saturation.
+- `hikaricp.connections.acquire` and `hikaricp.connections.usage` show wait and hold durations.
+- `hikaricp.connections.timeout` reports checkout timeouts.
+- DB-specific lock waits and transaction durations come from database monitoring.
 
-Tag tên pool phải phân biệt metadata với business. Không đặt JobExecution ID/StepExecution ID vào mọi metric label nếu cardinality quá cao; dùng structured logs/traces cho định danh chi tiết.
+Tag pool names to separate metadata from business pools. Do not put `JobExecution` ID or `StepExecution` ID into every metric label where cardinality explodes; put detailed identifiers in structured logs and traces.
 
-## 22. Benchmark contention: đo đúng trước/sau khi scale
+## 22. Benchmarking contention: measure accurately before and after scaling
 
-Bộ đo nên giữ cùng dataset và workload đại diện. Đặt ít nhất các cấu hình:
+Benchmark runs should keep the exact same representative dataset and workload. Include at least these configurations:
 
-| Lần | Active workers/partitions | Chunk size | Điều muốn kiểm chứng |
+| Run | Active workers/partitions | Chunk size | What to verify |
 | --- | ---: | ---: | --- |
-| A | 1 | 100 | Baseline single-worker, không contention nội bộ |
-| B | 4 | 100 | Scale ban đầu và metadata latency |
-| C | 8 | 100 | Throughput tăng hay lock wait tăng? |
-| D | 16 | 100 | Điểm DB/pool/lock bắt đầu bão hòa |
-| E | 8 | 500 | Giảm checkpoint rate có giúp không? |
-| F | 8 | 20 | So sánh commit overhead và recovery cost |
-| G | 8 | 100 | Mô phỏng repository DB outage/restart |
+| A | 1 | 100 | Single-worker baseline with no internal contention |
+| B | 4 | 100 | Initial scaling and metadata latency |
+| C | 8 | 100 | Does throughput rise or do lock waits rise? |
+| D | 16 | 100 | Where DB/pool/locks begin saturating |
+| E | 8 | 500 | Does lowering checkpoint rate help? |
+| F | 8 | 20 | Compare commit overhead vs. recovery cost |
+| G | 8 | 100 | Simulate repository DB outage/restart |
 
-Ghi **ít nhất**:
+Record **at least**:
 
-1. *Committed business items/s*, không chỉ items đọc.
-2. *Job duration* và thời gian straggler partition cuối.
-3. *Metadata SQL operation latency* P50/P95/P99, số calls/s.
-4. *Lock wait/blocked sessions/deadlocks*, cộng optimistic locking conflicts.
-5. Hikari *pending/active/acquisition P95/usage P95/timeout*.
-6. DB CPU, I/O, connection count, WAL/redo log và resource pressure.
-7. Output correctness: business key unique, item thiếu/trùng sau retry/restart.
-8. Rollback counts, checkpoint progress, job/step statuses.
+1. *Committed business items/s*, not merely items read.
+2. *Job duration* and tail straggler partition duration.
+3. *Metadata SQL operation latency* P50/P95/P99 and calls/s.
+4. *Lock waits/blocked sessions/deadlocks*, plus optimistic locking conflicts.
+5. Hikari *pending/active/acquisition P95/usage P95/timeouts*.
+6. DB CPU, I/O, connection count, WAL/redo log, and resource pressure.
+7. Output correctness: unique business keys, missing/duplicate items after retry/restart.
+8. Rollback counts, checkpoint progress, and job/step statuses.
 
-Thay **một biến mỗi lượt** rồi quan sát trong cùng điều kiện tải. Nếu tăng worker lên 16 nhưng throughput giảm còn 90% của 8 worker trong khi lock wait tăng gấp bốn, đó là tín hiệu cần sửa thiết kế/tranh chấp, không phải tăng retryLimit thêm.
+Change **one variable per run** under identical load conditions. If scaling to 16 workers drops throughput to 90% of 8 workers while lock waits quadruple, fix the contention/design rather than raising `retryLimit`.
 
-## 23. Case study: 10 triệu giao dịch, metadata DB bị nghẽn
+## 23. Case study: 10 million transactions, metadata DB bottlenecked
 
-Một job đối soát có **10.000.000 giao dịch**, hạn xử lý 45 phút. Lúc đầu chạy local partitioning với 8 worker, chunk size 100. Sau khi tăng lên 32 worker, kết quả đo được:
+A reconciliation job processes **10,000,000 transactions** with a 45-minute SLA window. Initially it runs local partitioning with 8 workers and chunk size 100. After scaling to 32 workers, measurements show:
 
-| Chỉ số (giả định) | 8 worker | 32 worker |
+| Metric (illustrative) | 8 workers | 32 workers |
 | --- | ---: | ---: |
 | Chunk size | 100 | 100 |
-| Business throughput đã commit | 5.200 item/s | 4.100 item/s |
+| Committed business throughput | 5,200 items/s | 4,100 items/s |
 | JobRepository update P95 | 25 ms | 390 ms |
 | Blocked metadata transactions (P95) | 1 | 14 |
 | Hikari pending (P95) | 0 | 11 |
-| DB CPU metadata | 48% | 92% |
-| Step rollbackCount | Thấp | Tăng |
-| Job duration xấp xỉ | 32 phút | 41 phút |
+| Metadata DB CPU | 48% | 92% |
+| Step `rollbackCount` | Low | Rising |
+| Approx. job duration | 32 minutes | 41 minutes |
 
-Đây là **số liệu minh họa**, không phải benchmark của Spring Batch.
+These are **illustrative figures**, not an official Spring Batch benchmark.
 
-**Câu hỏi 1 — Vì sao 32 worker chậm hơn?** Tổng số chunk commit/update metadata và transaction đồng thời tăng vượt headroom của DB; lock wait, pool wait và retries có thể ăn hết lợi ích xử lý song song. Cần xem blocker thật để xác định bao nhiêu phần là lock và bao nhiêu là CPU/I/O.
+**Question 1 — Why are 32 workers slower?** Total chunk commits/metadata updates and concurrent transactions exceeded DB headroom; lock waits, pool waits, and retries eroded the benefit of parallel execution. Inspect actual blockers to separate lock waiting from CPU/I/O saturation.
 
-**Câu hỏi 2 — Tăng pool Hikari có chắc giúp?** Không. DB CPU đã 92% và blocked transactions cao; tăng pool có thể cho phép nhiều transaction cùng vào DB, làm tắc nặng hơn. Kiểm tra connection hold time, blocker và capacity trước.
+**Question 2 — Will increasing the Hikari pool definitely help?** No. Metadata DB CPU is already at 92% and blocked transactions are high; enlarging the pool can admit even more concurrent transactions into the DB and worsen congestion. Inspect connection hold times, blockers, and capacity first.
 
-**Câu hỏi 3 — Nếu đổi chunk size 100 thành 500?** Số chunk lý tưởng từ 100.000 xuống 20.000, có thể giảm overhead metadata khoảng năm lần **về số chu kỳ**, nhưng business transaction lớn hơn. Cần đo lock wait ở cả metadata và đích, retry cost và khả năng restart.
+**Question 3 — What if chunk size changes from 100 to 500?** Ideal chunks drop from 100,000 to 20,000, potentially cutting metadata overhead roughly fivefold **in cycle count**, but business transactions grow larger. Measure lock waits on both metadata and target tables, retry costs, and restart impact.
 
-**Câu hỏi 4 — Có nên đổi isolationLevelForCreate từ SERIALIZABLE sang READ_COMMITTED?** Không có bằng chứng nghẽn ở launch/create. Lỗi phát sinh trong metadata updates khi xử lý chunk; hạ isolation create thường không trúng nguyên nhân.
+**Question 4 — Should `isolationLevelForCreate` change from `SERIALIZABLE` to `READ_COMMITTED`?** There is no evidence of launch/create contention. Failures occur during chunk metadata updates; lowering create isolation misses the root cause.
 
-**Câu hỏi 5 — Nếu sau giảm worker còn 12, throughput đạt 5.800 item/s nhưng SLA là 45 phút?** Yêu cầu throughput tối thiểu:
+**Question 5 — If reducing workers to 12 achieves 5,800 items/s, is a 45-minute SLA safe?** Minimum required throughput:
 
 \[
-R_{\mathrm{required}}=\frac{10.000.000}{45\times60}
-\approx 3.704\text{ item/s}
+R_{\mathrm{required}}=\frac{10{,}000{,}000}{45\times60}
+\approx 3{,}704\text{ items/s}
 \]
 
-Ở 5.800 item/s, thời gian xử lý payload lý tưởng khoảng 28,7 phút. Điều kiện để đạt SLA thực tế còn startup, skew, retry, checkpoint, DB contention và validation; nên giữ headroom cho incident, không chỉ nhìn thời gian payload lý tưởng.
+At 5,800 items/s, ideal payload processing time is roughly 28.7 minutes. Meeting the real SLA also includes startup, skew, retries, checkpoints, DB contention, and validation; preserve headroom for incidents rather than sizing strictly to ideal payload time.
 
-**Câu hỏi 6 — Sau lỗi metadata commit, có được đánh dấu StepExecution COMPLETED thủ công?** Không. Đối soát output, xác định worker thực sự đã dừng hay chưa, kiểm tra JobRepository/ExecutionContext và dùng cơ chế restart/recovery hợp lệ.
+**Question 6 — After a metadata commit failure, can `StepExecution` be manually marked `COMPLETED`?** No. Reconcile outputs, verify whether the worker actually stopped, inspect `JobRepository`/`ExecutionContext`, and use valid restart/recovery mechanisms.
 
-## 24. Runbook xử lý metadata lock contention
+## 24. Runbook for handling metadata lock contention
 
-**Bước 1 — Khoanh vùng.** Ghi rõ job, StepExecution/JobExecution IDs, thời điểm tăng chậm, số worker/partition, chunk size, database/schema và SQLSTATE.
+**Step 1 — Isolate scope.** Record job name, `StepExecution`/`JobExecution` IDs, when slowdowns began, worker/partition counts, chunk size, database/schema, and SQLSTATEs.
 
-**Bước 2 — Xác nhận metadata hay nghiệp vụ.** Lấy query đang chờ và blocking PID; xem tên bảng `BATCH_*` hay business table; kiểm tra error chain.
+**Step 2 — Confirm metadata vs. business.** Capture waiting queries and blocking PIDs; verify `BATCH_*` vs. business tables and inspect the full error chain.
 
-**Bước 3 — Phân biệt lock, pool và optimistic locking.** Đo `pg_blocking_pids`, Hikari pending/usage, `VERSION` conflicts, CPU/IO.
+**Step 3 — Separate locks, pools, and optimistic locking.** Measure `pg_blocking_pids`, Hikari pending/usage, `VERSION` conflicts, and CPU/IO.
 
-**Bước 4 — Kiểm tra DB resource.** Connection budget toàn cluster, long transactions, deadlock rate, WAL/redo, index scans, slow queries và maintenance.
+**Step 4 — Check DB resources.** Review cluster-wide connection budgets, long transactions, deadlock rates, WAL/redo, index scans, slow queries, and maintenance tasks.
 
-**Bước 5 — Ổn định hệ thống.** Giảm active workers/partition concurrency hoặc dashboard polling nếu thích hợp; không thay đổi nhiều biến cùng lúc khi job đang lỗi.
+**Step 5 — Stabilize the system.** Reduce active workers/partition concurrency or dashboard polling if needed; avoid changing multiple knobs at once during an incident.
 
-**Bước 6 — Xác định nguyên nhân cấu trúc.** Có custom code sửa `ExecutionContext` chung? Long transaction? Quá nhiều partition nhỏ? Chunk size quá bé? Hạ tầng dùng chung pool DB đang quá tải?
+**Step 6 — Identify structural causes.** Is custom code mutating a shared `ExecutionContext`? Are transactions too long? Are there too many tiny partitions? Is chunk size too small? Is a shared DB/pool overloaded?
 
-**Bước 7 — Lựa chọn biện pháp.** Tối ưu query/transaction, giới hạn concurrency, thiết kế lại partitioning, thay commit interval có kiểm chứng hoặc điều chỉnh pool/DB capacity khi còn headroom.
+**Step 7 — Choose targeted fixes.** Optimize queries/transactions, cap concurrency, redesign partitioning, test-adjust commit intervals, or scale pools/DB capacity when headroom exists.
 
-**Bước 8 — Đối soát trạng thái.** So JobRepository checkpoint với business operations; xác định remote workers/in-flight messages; không đổi status tay.
+**Step 8 — Reconcile state.** Compare `JobRepository` checkpoints against business operations; account for remote workers and in-flight messages; never edit statuses manually.
 
-**Bước 9 — Test failure/restart.** Chạy thử DB outage, lock timeout, crash sau business commit và duplicate request trên môi trường cô lập.
+**Step 9 — Test failure/restart.** Rehearse DB outages, lock timeouts, post-business-commit crashes, and duplicate requests in an isolated environment.
 
-**Bước 10 — Kết luận bằng số liệu.** Kiểm tra committed items/s, lock wait P95, JobRepository latency, SLA và output correctness đều cải thiện.
+**Step 10 — Verify with metrics.** Confirm improvements across committed items/s, lock wait P95, JobRepository latency, SLA compliance, and output correctness.
 
-## 25. Những lỗi vận hành thường gặp
+## 25. Common operational mistakes
 
-1. **Nghĩ mọi database deadlock đều thuộc JobRepository** mà không xem table/query.
-2. **Đổi isolationLevelForCreate để sửa UPDATE StepExecution bị chặn**, nhầm hai transaction path.
-3. **Tăng Hikari max khi DB đã bão hòa** và tạo thêm blocked sessions.
-4. **Chỉ xem pool pending**, không xem connection usage/lock waits hoặc blocker.
-5. **Coi optimistic locking conflict là lock timeout** rồi retry toàn job không kiểm soát.
-6. **Dùng custom listener ghi BATCH_* trực tiếp**, bỏ qua VERSION/lifecycle.
-7. **Lạm dụng SELECT FOR UPDATE trên metadata**, vô tình tạo thêm khóa.
-8. **Tăng gridSize gấp nhiều lần nhưng giữ connection budget cũ**, overload metadata DB.
-9. **Đặt chunk size cực nhỏ khi dữ liệu lớn**, overhead checkpoint/commit cao.
-10. **Đặt chunk size cực lớn chỉ để giảm metadata write**, làm business transaction kéo dài.
-11. **Không step-scope reader/state theo partition**, trùng/thiếu item khi restart.
-12. **Để nhiều worker cùng cập nhật cùng StepExecution** do thiết kế ownership sai.
-13. **Dùng remote partitioning nhưng mỗi worker có repository khác nhau**, mất trạng thái chia sẻ.
-14. **Mất reply rồi replay chunk không đối soát**, business side effect bị trùng.
-15. **Xem LAST_UPDATED như heartbeat chắc chắn**, kết luận sai worker đã chết.
-16. **Xóa/truncate bảng metadata để tăng tốc job đang chạy**, phá checkpoint.
-17. **Không theo dõi SLA trong benchmark**, tối ưu SQL P95 nhưng tổng job duration không tốt hơn.
-18. **Không giữ baseline trước/sau**, không chứng minh được thay đổi concurrency có tác dụng.
+1. **Assuming every database deadlock belongs to JobRepository** without checking tables and queries.
+2. **Changing `isolationLevelForCreate` to fix a blocked `UPDATE StepExecution`**, confusing two separate transaction paths.
+3. **Increasing Hikari max when the DB is saturated**, creating even more blocked sessions.
+4. **Looking only at pool pending**, ignoring connection usage, lock waits, or blockers.
+5. **Treating optimistic locking conflicts as lock timeouts** and blindly retrying the entire job.
+6. **Writing directly to `BATCH_*` from custom listeners**, bypassing `VERSION` and lifecycle guarantees.
+7. **Abusing `SELECT FOR UPDATE` on metadata**, inadvertently introducing new locks.
+8. **Multiplying `gridSize` while keeping the old connection budget**, overloading the metadata DB.
+9. **Using tiny chunk sizes on huge datasets**, driving excessive checkpoint/commit overhead.
+10. **Using huge chunk sizes solely to cut metadata writes**, stretching business transactions.
+11. **Failing to step-scope stateful readers per partition**, causing duplicate or missing items on restart.
+12. **Letting multiple workers update the same `StepExecution`** due to broken ownership design.
+13. **Using remote partitioning while workers point to different repositories**, losing shared state.
+14. **Losing a reply and replaying a chunk without reconciliation**, duplicating business side effects.
+15. **Treating `LAST_UPDATED` as a guaranteed heartbeat**, falsely assuming a worker died.
+16. **Deleting/truncating metadata tables to speed up a running job**, destroying checkpoints.
+17. **Ignoring SLAs in benchmarks**, optimizing SQL P95 while total job duration fails to improve.
+18. **Skipping before/after baselines**, leaving no proof that concurrency changes helped.
 
-## 26. Checklist thiết kế và giám sát trước production
+## 26. Pre-production design and monitoring checklist
 
-- [ ] Xác định metadata tables, repository DataSource, transaction manager và DB engine/version.
-- [ ] Tách rõ lock contention trên `BATCH_*` khỏi tranh chấp business DB/API.
-- [ ] Có log SQLSTATE/vendor error code, phân biệt deadlock/serialization/lock timeout/optimistic conflict.
-- [ ] Biết `isolationLevelForCreate` phục vụ tạo metadata, không phải mọi update/transaction.
-- [ ] Giữ schema unique constraints và cột `VERSION` của JobRepository.
-- [ ] Reader/processor/writer và custom listeners có thread safety khi tăng concurrency.
-- [ ] Với partitioning, worker StepExecution/ExecutionContext riêng và ownership rõ ràng.
-- [ ] Đã đo chunk size, commit rate, metadata SQL operations/s và transaction hold time.
-- [ ] Có Hikari pool metrics theo tên metadata pool, DB lock wait và blocking PID.
-- [ ] Tính giới hạn pool trên toàn cluster khi remote partitioning/HPA scale.
-- [ ] Không điều chỉnh max pool hay retry limit khi DB đã bão hòa nếu chưa tìm nguyên nhân.
-- [ ] Có benchmark ở nhiều concurrency/chunk sizes bằng dataset và workload tương đương.
-- [ ] Có giới hạn active partitions và xử lý data skew/stragglers.
-- [ ] Không thực thi SQL tùy tiện trực tiếp lên `BATCH_*` trong application/diagnostic.
-- [ ] Writer bảo đảm idempotency hoặc có business reconciliation khi checkpoint/retry lệch.
-- [ ] Đã kiểm thử deadlock, lock timeout, metadata outage, worker crash và restart.
-- [ ] Không sửa status/VERSION trực tiếp để “mở khóa” StepExecution.
-- [ ] Có runbook và điều kiện dừng/giảm tải dựa trên committed throughput, SLA và dữ liệu đúng.
+- [ ] Identified metadata tables, repository DataSource, transaction manager, and DB engine/version.
+- [ ] Separated `BATCH_*` lock contention from business DB/API contention.
+- [ ] Logged SQLSTATE/vendor error codes distinguishing deadlocks, serialization failures, lock timeouts, and optimistic conflicts.
+- [ ] Understood `isolationLevelForCreate` covers metadata creation, not every update/transaction.
+- [ ] Preserved JobRepository unique constraints and `VERSION` columns.
+- [ ] Verified thread safety of readers, processors, writers, and custom listeners under higher concurrency.
+- [ ] Ensured partitioning assigns separate worker `StepExecution`/`ExecutionContext` records and clear ownership.
+- [ ] Measured chunk size, commit rate, metadata SQL operations/s, and transaction hold times.
+- [ ] Configured Hikari pool metrics tagged by metadata pool name, DB lock waits, and blocking PIDs.
+- [ ] Calculated cluster-wide pool limits under remote partitioning and HPA scaling.
+- [ ] Avoided raising max pool or retry limits when the DB is saturated before finding root causes.
+- [ ] Benchmarked across multiple concurrency/chunk-size levels on representative datasets and workloads.
+- [ ] Capped active partitions and addressed data skew/stragglers.
+- [ ] Prohibited ad-hoc direct SQL against `BATCH_*` in application/diagnostic code.
+- [ ] Enforced writer idempotency or business reconciliation when checkpoints/retries diverge.
+- [ ] Tested deadlocks, lock timeouts, metadata outages, worker crashes, and restarts.
+- [ ] Prohibited direct status/`VERSION` edits to "unblock" `StepExecution`.
+- [ ] Maintained runbooks and load-shedding/stop criteria based on committed throughput, SLAs, and data correctness.
 
-## 27. Tài liệu tham khảo
+## 27. References
 
-- [Spring Batch Reference — Configuring a JobRepository](https://docs.spring.io/spring-batch/reference/job/configuring-repository.html): cấu hình metadata persistence, transaction isolation nhóm create.
-- [Spring Batch Reference — Meta-Data Schema](https://docs.spring.io/spring-batch/reference/schema-appendix.html): bảng `BATCH_*`, counters, versioning và `ExecutionContext`.
-- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): multi-threaded steps, partitioning và remote chunking.
-- [Spring Batch Reference — Transactions and Retry](https://docs.spring.io/spring-batch/reference/transaction-appendix.html): rollback, retry, transaction boundaries.
-- [Spring Batch Reference — Step Execution](https://docs.spring.io/spring-batch/reference/domain.html): `JobExecution`, `StepExecution` và trạng thái.
-- [Spring Batch 5.2 API — StepBuilder](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/step/builder/StepBuilder.html): cấu hình chunk và partitioning.
-- [Spring Batch 5.2 API — JobRepository](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/repository/JobRepository.html): create/update và metadata lifecycle.
-- [PostgreSQL — Explicit Locking](https://www.postgresql.org/docs/current/explicit-locking.html): row/table locks và deadlock.
-- [PostgreSQL — Monitoring Database Activity](https://www.postgresql.org/docs/current/monitoring-stats.html): `pg_stat_activity`, `pg_locks` và `pg_stat_database`.
-- [PostgreSQL — Error Codes](https://www.postgresql.org/docs/current/errcodes-appendix.html): SQLSTATE 40P01, 40001, 55P03 và 57014.
-- [HikariCP — About Pool Sizing](https://github.com/brettwooldridge/HikariCP/wiki/About-Pool-Sizing): phân biệt tăng connections và tăng năng lực DB.
-- [Spring Framework — Data Access Exceptions](https://docs.spring.io/spring-framework/reference/data-access/dao.html): exception translation của JDBC/ORM.
+- [Spring Batch Reference — Configuring a JobRepository](https://docs.spring.io/spring-batch/reference/job/configuring-repository.html): metadata persistence setup and create transaction isolation.
+- [Spring Batch Reference — Meta-Data Schema](https://docs.spring.io/spring-batch/reference/schema-appendix.html): `BATCH_*` tables, counters, versioning, and `ExecutionContext`.
+- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): multi-threaded steps, partitioning, and remote chunking.
+- [Spring Batch Reference — Transactions and Retry](https://docs.spring.io/spring-batch/reference/transaction-appendix.html): rollbacks, retries, and transaction boundaries.
+- [Spring Batch Reference — Step Execution](https://docs.spring.io/spring-batch/reference/domain.html): `JobExecution`, `StepExecution`, and statuses.
+- [Spring Batch 5.2 API — StepBuilder](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/step/builder/StepBuilder.html): chunk and partitioning configuration.
+- [Spring Batch 5.2 API — JobRepository](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/repository/JobRepository.html): create/update operations and metadata lifecycle.
+- [PostgreSQL — Explicit Locking](https://www.postgresql.org/docs/current/explicit-locking.html): row/table locks and deadlocks.
+- [PostgreSQL — Monitoring Database Activity](https://www.postgresql.org/docs/current/monitoring-stats.html): `pg_stat_activity`, `pg_locks`, and `pg_stat_database`.
+- [PostgreSQL — Error Codes](https://www.postgresql.org/docs/current/errcodes-appendix.html): SQLSTATE 40P01, 40001, 55P03, and 57014.
+- [HikariCP — About Pool Sizing](https://github.com/brettwooldridge/HikariCP/wiki/About-Pool-Sizing): distinguishing more connections from more DB capacity.
+- [Spring Framework — Data Access Exceptions](https://docs.spring.io/spring-framework/reference/data-access/dao.html): JDBC/ORM exception translation.
 
-> **Ghi nhớ:** Lock contention trong job lớn cần được **định vị tới câu SQL, transaction và tài nguyên bị chặn** trước khi thay đổi cấu hình. Tranh chấp metadata `JobRepository` khác lock của writer nghiệp vụ; pool cạn khác deadlock; optimistic locking khác row lock wait. Giảm update/checkpoint thừa, giới hạn concurrency, chọn chunk size phù hợp và giám sát blocking transactions có thể cải thiện throughput, nhưng phải giữ **checkpoint, transaction, retry/restart và tính đúng dữ liệu**. Đích đến là *committed throughput* ổn định và job hoàn tất đúng SLA — không phải chỉ có nhiều worker hơn.
+> **Remember:** Lock contention in large jobs must be **pinpointed to the exact SQL statement, transaction, and blocked resource** before changing configuration. `JobRepository` metadata contention differs from business writer locks; pool exhaustion differs from deadlocks; optimistic locking differs from row lock waits. Trimming redundant updates/checkpoints, capping concurrency, picking an appropriate chunk size, and monitoring blocking transactions can raise throughput—while preserving **checkpoints, transactions, retry/restart, and data accuracy**. The target is steady *committed throughput* and jobs finishing within SLA, not simply running more workers.

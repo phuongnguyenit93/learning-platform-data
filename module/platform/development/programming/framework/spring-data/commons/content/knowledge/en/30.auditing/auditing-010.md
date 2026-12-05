@@ -1,80 +1,80 @@
-# Giới hạn auditing khi bỏ qua quy trình lưu entity
+# Auditing Limitations When Bypassing the Entity Save Pipeline
 
-## 1. Mục tiêu và phạm vi
+## 1. Goal and scope
 
-Trong chương **Auditing** của module **Spring Data Commons**, bài này giải thích vì sao một thao tác đã cập nhật dữ liệu thành công nhưng các trường người sửa và thời gian sửa vẫn có thể giữ nguyên.
+In the **Auditing** chapter of the **Spring Data Commons** module, this lesson explains why an operation can update data successfully while the modifier and modification timestamp fields remain unchanged.
 
-Sau bài học, bạn cần làm được các việc sau:
+After this lesson, you should be able to:
 
-- Phân biệt metadata auditing với cơ chế thực sự điền metadata.
-- Nhận diện những đường ghi không đi qua lifecycle của entity.
-- Quyết định giữa lưu entity và cập nhật trực tiếp kèm metadata tường minh.
-- Đánh giá riêng hành vi của JPA, JDBC, R2DBC và MongoDB.
-- Kiểm chứng dữ liệu đã lưu, thay vì chỉ quan sát object hoặc số bản ghi bị ảnh hưởng.
+- Distinguish auditing metadata from the mechanism that actually populates it.
+- Identify write paths that do not traverse the entity lifecycle.
+- Decide between saving an entity and issuing a direct update with explicit metadata.
+- Evaluate the behavior of JPA, JDBC, R2DBC, and MongoDB individually.
+- Verify persisted data rather than only observing in-memory objects or affected row counts.
 
-Tình huống xuyên suốt là đóng một phiếu xử lý. Hệ thống lưu trạng thái, người tạo, thời điểm tạo, người sửa gần nhất và thời điểm sửa gần nhất. Khi tối ưu thao tác đóng phiếu thành một câu update trực tiếp, lập trình viên cần giữ nguyên hợp đồng metadata đã công bố.
+The running scenario is closing a support ticket. The system stores status, creator, creation time, last modifier, and last modification time. When optimizing the close operation into a direct update statement, the developer must uphold the published metadata contract.
 
-## 2. Metadata không tự theo dõi mọi thay đổi trong database
+## 2. Metadata does not automatically track every database change
 
-Spring Data Commons cung cấp các abstraction dùng chung:
+Spring Data Commons provides shared abstractions:
 
-| Thành phần | Vai trò |
-| --- | --- |
-| `@CreatedBy`, `@CreatedDate` | Mô tả metadata tạo mới |
-| `@LastModifiedBy`, `@LastModifiedDate` | Mô tả metadata sửa gần nhất |
-| `AuditorAware<T>` | Cung cấp danh tính cho auditing đồng bộ |
-| `ReactiveAuditorAware<T>` | Cung cấp danh tính cho auditing reactive |
-| `DateTimeProvider` | Cung cấp thời gian cho hạ tầng auditing |
+| Component | Role |
+|---|---|
+| `@CreatedBy`, `@CreatedDate` | Describes creation metadata |
+| `@LastModifiedBy`, `@LastModifiedDate` | Describes most recent modification metadata |
+| `AuditorAware<T>` | Provides identity for synchronous auditing |
+| `ReactiveAuditorAware<T>` | Provides identity for reactive auditing |
+| `DateTimeProvider` | Provides timestamps for auditing infrastructure |
 
-Các thành phần này cần được kết nối với hạ tầng auditing của store. Chỉ thêm annotation vào class chưa đủ. Xem [Spring Data Commons: Auditing](https://docs.spring.io/spring-data/commons/reference/auditing.html).
+These components must be wired into the store's auditing infrastructure. Adding annotations to a class alone is not enough. See [Spring Data Commons: Auditing](https://docs.spring.io/spring-data/commons/reference/auditing.html).
 
-Có thể hình dung một đường ghi có auditing như sau:
+An audited write path can be pictured like this:
 
-~~~text
-Thao tác thay đổi entity
-    -> lifecycle/callback mà store hỗ trợ
-    -> điền metadata audit trên entity
-    -> ghi trạng thái entity
-    -> hoàn tất thao tác hoặc transaction
-~~~
+```text
+Operation modifies entity
+    -> store-supported lifecycle/callback
+    -> populates audit metadata on entity
+    -> persists entity state
+    -> completes operation or transaction
+```
 
-Một đường ghi khác có thể là:
+Another write path looks like this:
 
-~~~text
-Câu lệnh update + tham số
-    -> database cập nhật trực tiếp
-    -> không có bước điền metadata trên từng entity
-~~~
+```text
+Update statement + parameters
+    -> database updates directly
+    -> no per-entity metadata population step
+```
 
-Ở đường thứ hai, database chỉ biết những giá trị được lệnh ghi cung cấp, cộng với các cơ chế riêng của database nếu có. Nó không đọc annotation Java để tìm người dùng hiện tại.
+Along the second path, the database knows only the values passed in the write command, plus any database-level mechanisms if configured. It does not inspect Java annotations to look up the current user.
 
-**Nguyên tắc áp dụng:** xác định đường thực thi của thao tác ghi trước khi kết luận annotation auditing có hiệu lực.
+**Guiding principle:** identify the execution path of a write operation before concluding whether auditing annotations take effect.
 
-## 3. Phân loại đường ghi trước khi chọn giải pháp
+## 3. Classify the write path before choosing a solution
 
-| Đường ghi | Điều cần xác minh |
-| --- | --- |
-| Lưu entity qua repository của store | Auditing đã bật, mapping hợp lệ và đường lưu có tích hợp auditing |
-| Entity JPA đang managed thay đổi trong transaction | Listener auditing được cấu hình; provider thực hiện lifecycle cập nhật khi flush |
-| JPQL bulk update hoặc native SQL update | Lệnh có chủ động ghi metadata không; trạng thái entity đang giữ có còn đúng không |
-| Modifying query trong Spring Data JDBC | Các cột audit cần có trong câu SQL nếu muốn thay đổi chúng |
-| SQL trực tiếp qua `JdbcTemplate` hoặc `DatabaseClient` | Thành phần nào chịu trách nhiệm gán actor, thời gian và xử lý cạnh tranh |
-| Update theo điều kiện trong MongoDB | Không suy ra auditing của đường save từ việc API vẫn thuộc Spring Data |
-| Script, migration, ứng dụng khác ghi cùng database | Hợp đồng metadata có được triển khai tại đường ghi đó không |
+| Write path | What to verify |
+|---|---|
+| Saving an entity through a store repository | Auditing is enabled, mapping is valid, and the save path integrates auditing |
+| Managed JPA entity mutated inside a transaction | Auditing listener is configured; provider triggers update lifecycle on flush |
+| JPQL bulk update or native SQL update | Whether the statement explicitly writes metadata; whether held entity state remains valid |
+| Modifying query in Spring Data JDBC | Audit columns must appear in the SQL statement if they should change |
+| Direct SQL via `JdbcTemplate` or `DatabaseClient` | Which component handles actor, timestamp, and concurrency control |
+| Conditional update in MongoDB | Do not infer save-path auditing simply because the API still belongs to Spring Data |
+| Scripts, migrations, or other apps writing to the same database | Whether the metadata contract is implemented on that write path |
 
-Bảng này dùng để phân tích, không thay thế hợp đồng API của từng store và phiên bản đang sử dụng.
+This table is for analysis; it does not replace the API contract of the specific store and version in use.
 
-Tên method cũng chưa đủ để kết luận. Một custom repository fragment có thể tự tải entity rồi lưu, hoặc chỉ chạy SQL. Cùng nằm trong repository không có nghĩa cùng đi qua một chuỗi callback.
+Method names alone are also insufficient to tell. A custom repository fragment might load an entity and save it, or simply execute SQL. Residing in the same repository does not mean every method traverses the same callback chain.
 
-Tương tự, `saveAll` nhận nhiều entity và một bulk update theo điều kiện là hai hình thức khác nhau. Số lượng phần tử lớn không tự quyết định auditing có chạy; cần xem cơ chế thực thi.
+Similarly, `saveAll` taking multiple entities and a conditional bulk update are two different mechanisms. Batch size does not decide whether auditing runs; the underlying execution mechanism does.
 
-## 4. Ví dụ JPA: thay đổi entity và update trực tiếp
+## 4. JPA example: entity mutation vs. direct update
 
-### 4.1. Mô hình minh họa
+### 4.1. Illustrative model
 
-Các ví dụ JPA dưới đây giả định ứng dụng đã cấu hình datasource, repository và auditing đúng cách, bao gồm `@EnableJpaAuditing`, nguồn auditor kiểu `String` và listener tương ứng. Xem [Spring Data JPA: Auditing](https://docs.spring.io/spring-data/jpa/reference/auditing.html).
+The JPA examples below assume the application has datasource, repository, and auditing configured properly, including `@EnableJpaAuditing`, a `String`-typed auditor source, and the corresponding listener. See [Spring Data JPA: Auditing](https://docs.spring.io/spring-data/jpa/reference/auditing.html).
 
-Entity dùng Jakarta Persistence; đây là mô hình riêng của JPA:
+The entity uses Jakarta Persistence; this model is specific to JPA:
 
 ~~~java
 import java.time.Instant;
@@ -136,11 +136,11 @@ public class Ticket {
 }
 ~~~
 
-`updatable = false` kiểm soát mapping update của JPA cho cột tương ứng. Nó không ngăn một script SQL có quyền ghi sửa cột đó. Nếu cần ràng buộc ở database, phải thiết kế thêm tại database.
+`updatable = false` controls JPA update mapping for that column. It does not stop a SQL script with write privileges from altering that column. If database-level enforcement is needed, design it in the database as well.
 
-### 4.2. Đường thay đổi entity
+### 4.2. Entity mutation path
 
-Trong service đã inject `TicketRepository repository`:
+In a service injected with `TicketRepository repository`:
 
 ~~~java
 import org.springframework.transaction.annotation.Transactional;
@@ -155,13 +155,13 @@ public void closeThroughEntity(Long id) {
 }
 ~~~
 
-Nếu entity đang managed trong transaction JPA này, thay đổi có thể được đồng bộ nhờ dirty checking. Không bắt buộc phải có một lời gọi `save` mới tạo được cập nhật JPA.
+If the entity is managed inside this JPA transaction, changes can be synchronized via dirty checking. An explicit `save` call is not strictly required to trigger a JPA update.
 
-Với một thay đổi cần ghi, auditing đã cấu hình tham gia thông qua lifecycle của JPA. Điều cần kiểm tra là lifecycle có được thực hiện hay không, thay vì chỉ tìm từ khóa `save` trong service.
+When an actual change is persisted, configured auditing participates through the JPA lifecycle. What matters is whether the lifecycle runs, rather than searching the service for the keyword `save`.
 
-Không coi một lần gọi service không làm đổi trạng thái là bằng chứng chắc chắn sẽ có SQL update hoặc một mốc audit mới. Chính sách “ghi nhận mọi lần yêu cầu đóng phiếu” là yêu cầu khác với “ghi người sửa trạng thái gần nhất”.
+Do not treat a service call that leaves state unchanged as proof that a SQL update or a new audit timestamp will occur. A policy to "record every request to close a ticket" differs from "record the most recent modifier of ticket state."
 
-### 4.3. Đường update trực tiếp
+### 4.3. Direct update path
 
 ~~~java
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -184,25 +184,25 @@ public interface TicketRepository
 }
 ~~~
 
-Method này phải được gọi trong transaction ghi phù hợp. Nó gửi JPQL update trực tiếp, không tải từng phiếu rồi gọi `close()`.
+This method must be invoked inside an appropriate write transaction. It sends a JPQL update directly without loading each ticket and calling `close()`.
 
-Giả sử dữ liệu trước thao tác:
+Suppose the data before the operation is:
 
-| Thuộc tính | Giá trị |
-| --- | --- |
+| Property | Value |
+|---|---|
 | `status` | `OPEN` |
 | `modifiedBy` | `user-a` |
 | `modifiedAt` | `t0` |
 
-Người `user-b` gọi `changeStatusDirect(id, "CLOSED")`. Nếu không có cơ chế database bổ sung, câu query chỉ yêu cầu đổi `status`. Không có cơ sở để kỳ vọng hai cột audit tự chuyển thành `user-b` và `t1`.
+User `user-b` calls `changeStatusDirect(id, "CLOSED")`. Without an additional database mechanism, the query only requests changing `status`. There is no reason to expect the two audit columns to automatically switch to `user-b` and `t1`.
 
-Giá trị trả về `1` chỉ cho biết query ảnh hưởng một bản ghi. Nó không chứng minh metadata audit đã được cập nhật đúng.
+Returning `1` only tells you the query affected one row. It does not prove audit metadata was updated properly.
 
-## 5. Khi chọn update trực tiếp, ghi rõ hợp đồng metadata
+## 5. When choosing direct updates, make the metadata contract explicit
 
-Có thể giữ cách cập nhật trực tiếp nếu chủ động đưa các trường cần thay đổi vào query.
+You can keep direct updates if you intentionally include the columns that need updating in the query.
 
-Thêm method sau vào repository JPA ở trên:
+Add the following method to the JPA repository above:
 
 ~~~java
 @Modifying(
@@ -225,7 +225,7 @@ int changeStatusWithAudit(
         @Param("expectedVersion") long expectedVersion);
 ~~~
 
-Trong một service đã inject repository, `java.time.Clock clock` và thành phần `currentActor` của ứng dụng:
+In a service injected with the repository, `java.time.Clock clock`, and the application's `currentActor` component:
 
 ~~~java
 @Transactional
@@ -250,48 +250,48 @@ public void closeDirect(
 }
 ~~~
 
-`currentActor.requireActorId()` là hợp đồng minh họa: trả về định danh hợp lệ từ nguồn xác thực của ứng dụng hoặc báo lỗi. Nó không phải API sẵn có của Spring Data. `Clock` cũng cần được ứng dụng cung cấp.
+`currentActor.requireActorId()` is an illustrative contract: return a valid identifier from the application's authentication source or fail. It is not a built-in Spring Data API. `Clock` must likewise be supplied by the application.
 
-Các quyết định trong ví dụ:
+Decisions made in this example:
 
-- Chỉ ghi người sửa và thời gian sửa; giữ nguyên metadata tạo mới.
-- Đưa actor và thời gian vào cùng lệnh cập nhật trạng thái.
-- Kiểm tra phiên bản mong đợi và tăng phiên bản ngay trong lệnh.
-- Nếu không cập nhật được đúng một phiếu, dừng thao tác theo chính sách lỗi đã chọn.
+- Write only modifier and modification time; preserve creation metadata intact.
+- Include actor and timestamp in the same statement that updates status.
+- Check the expected version and increment version right inside the statement.
+- If exactly one ticket is not updated, abort the operation under the chosen error policy.
 
-Kết quả `0` có thể do id không tồn tại hoặc phiên bản đã khác. Ví dụ gộp hai trường hợp trong cùng một lỗi; nếu nghiệp vụ cần phân biệt, phải thiết kế quy trình kiểm tra riêng.
+A count of `0` may happen either because the ID does not exist or because the version changed. The example groups both cases into one exception; if business logic must distinguish them, design an explicit check flow.
 
-Đây là **ghi metadata tường minh**. Query không làm cho listener auditing bỗng được gọi. Cách này cần được duy trì khi thêm field audit hoặc thay đổi quy tắc danh tính, thời gian.
+This is **explicit metadata writing**. The query does not suddenly cause the auditing listener to be invoked. This approach must be maintained whenever audit fields are added or identity/time rules change.
 
-Nếu ứng dụng kết hợp auditing tự động với query trực tiếp, nên thống nhất nguồn actor và quy ước thời gian. Một bên dùng đồng hồ ứng dụng, bên khác dùng giờ database có thể tạo ra các mốc khó so sánh.
+If an application mixes automatic auditing with direct queries, standardize the actor source and time convention. Having one path use the application clock and another use database time can produce timestamps that are hard to compare.
 
-## 6. JPA còn có persistence context và phiên bản
+## 6. JPA also involves the persistence context and versions
 
-### 6.1. Entity trong bộ nhớ có thể đã cũ
+### 6.1. In-memory entities may become stale
 
-Sau bulk update, một entity đã tải trước đó có thể vẫn giữ trạng thái cũ trong persistence context. Đọc lại qua cùng context có thể khiến việc kiểm tra kết quả bị sai lệch.
+After a bulk update, an entity loaded earlier may still hold stale state inside the persistence context. Reading again through the same context can skew verification results.
 
-`flushAutomatically` yêu cầu flush trước khi chạy modifying query; `clearAutomatically` yêu cầu clear sau đó. Clear tác động đến persistence context, không chỉ phiếu vừa cập nhật. Các object đã detach không còn được dirty checking theo dõi như trước.
+`flushAutomatically` requests a flush before running the modifying query; `clearAutomatically` requests clearing afterward. Clearing affects the persistence context, not just the updated ticket. Detached objects are no longer tracked by dirty checking as before.
 
-Vì vậy, hai tùy chọn này cần phù hợp với ranh giới transaction. Không tiếp tục sửa một reference cũ rồi mặc định thay đổi sẽ được lưu.
+Therefore, these two options must align with transaction boundaries. Do not continue mutating an old reference assuming changes will automatically persist.
 
-Xem [Spring Data JPA: Modifying Queries](https://docs.spring.io/spring-data/jpa/reference/jpa/query-methods.html#jpa.modifying-queries).
+See [Spring Data JPA: Modifying Queries](https://docs.spring.io/spring-data/jpa/reference/jpa/query-methods.html#jpa.modifying-queries).
 
-### 6.2. Audit và optimistic locking là hai trách nhiệm khác nhau
+### 6.2. Auditing and optimistic locking are separate responsibilities
 
-Có `modifiedAt` không đồng nghĩa có kiểm soát lost update. Với bulk update JPA, không dựa vào `@Version` để tự thêm điều kiện phiên bản như đường thay đổi từng entity; ví dụ trên chủ động xử lý điều kiện và tăng phiên bản.
+Having `modifiedAt` does not mean lost updates are prevented. With JPA bulk updates, do not rely on `@Version` to inject a version predicate automatically as per-entity updates do; the example above checks and increments version explicitly.
 
-Đặc tả cũng nêu bulk update không tự đồng bộ persistence context với kết quả. Xem [Jakarta Persistence 3.2, Bulk Update and Delete Operations](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2#bulk-update-and-delete-operations).
+The specification also states that bulk updates do not automatically synchronize the persistence context with results. See [Jakarta Persistence 3.2, Bulk Update and Delete Operations](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2#bulk-update-and-delete-operations).
 
-Xét hai request cùng đọc phiên bản `7`. Nếu cả hai cùng ghi mà không kiểm tra phiên bản, request sau có thể ghi đè request trước. Hai trường audit có thể vẫn được điền đầy đủ, nhưng tính đúng của nghiệp vụ đã mất.
+Consider two requests reading version `7`. If both write without checking version, the second request can overwrite the first. Both audit fields may still be neatly populated, yet business correctness is lost.
 
-Đây là lý do cần kiểm tra riêng ba kết quả: dữ liệu nghiệp vụ, metadata audit và chính sách cạnh tranh.
+This is why three outcomes must be verified separately: business data, audit metadata, and concurrency policy.
 
-## 7. JDBC và R2DBC: SQL trực tiếp cần hợp đồng riêng
+## 7. JDBC and R2DBC: direct SQL needs its own contract
 
-Spring Data JDBC nói rõ modifying query chạy trực tiếp tại database, không gọi events/callbacks; các trường auditing không tự cập nhật nếu query không ghi chúng. Xem [Spring Data JDBC: Modifying Query](https://docs.spring.io/spring-data/relational/reference/jdbc/query-methods.html#jdbc.query-methods.at-query.modifying).
+Spring Data JDBC explicitly notes that modifying queries execute directly against the database without invoking events or callbacks; auditing fields do not update automatically unless the query writes them. See [Spring Data JDBC: Modifying Query](https://docs.spring.io/spring-data/relational/reference/jdbc/query-methods.html#jdbc.query-methods.at-query.modifying).
 
-Một SQL có chủ đích giữ hợp đồng của ví dụ đóng phiếu có thể là:
+Purpose-built SQL upholding the ticket-closing contract might look like:
 
 ~~~sql
 UPDATE ticket
@@ -303,23 +303,23 @@ UPDATE ticket
    AND version = :expectedVersion
 ~~~
 
-Đây là mẫu SQL với tham số có tên. Cần chọn API binding, kiểu thời gian và schema phù hợp với driver/database thực tế. Không nối chuỗi dữ liệu người dùng vào SQL.
+This is a named-parameter SQL template. Choose binding APIs, temporal types, and schema matching your actual driver and database. Never concatenate user input strings into SQL.
 
-Trong R2DBC, auditing có điểm tích hợp qua entity callback trước conversion. Xem [Spring Data R2DBC: EntityCallbacks](https://docs.spring.io/spring-data/relational/reference/r2dbc/entity-callbacks.html).
+In R2DBC, auditing integrates via an entity callback prior to conversion. See [Spring Data R2DBC: EntityCallbacks](https://docs.spring.io/spring-data/relational/reference/r2dbc/entity-callbacks.html).
 
-Khi dùng `DatabaseClient` để gửi SQL trực tiếp, không có bước chuyển entity qua callback đó. Một bean `ReactiveAuditorAware` vẫn cần thành phần gọi nó; bean không tự chặn mọi câu SQL để chèn actor.
+When using `DatabaseClient` to send SQL directly, no entity passes through that callback. A `ReactiveAuditorAware` bean still needs a caller to invoke it; the bean does not intercept arbitrary SQL statements to inject an actor.
 
-Thiết kế reactive cần xác định thêm thời điểm lấy danh tính: dữ liệu thuộc subscriber nên được giải quyết trong đúng publisher và context của thao tác. Tránh chụp danh tính một lần khi khởi tạo một publisher dùng chung rồi tái sử dụng cho nhiều người.
+Reactive designs must also clarify when identity is resolved: subscriber-scoped data should be resolved within the operation's exact publisher and context. Avoid capturing identity once when constructing a shared publisher and reusing it across multiple callers.
 
-Các annotation `@Query` và `@Modifying` thuộc module cụ thể. Không sao chép import JPA vào repository JDBC/R2DBC rồi coi chúng có cùng ngữ nghĩa.
+`@Query` and `@Modifying` annotations belong to their respective modules. Do not copy JPA imports into JDBC/R2DBC repositories assuming identical semantics.
 
-## 8. MongoDB: phân biệt save document với update theo điều kiện
+## 8. MongoDB: distinguish saving documents from conditional updates
 
-Spring Data MongoDB tích hợp auditing qua `AuditingEntityCallback` hoặc biến thể reactive tại bước trước conversion của entity. Xem [Spring Data MongoDB: Store specific EntityCallbacks](https://docs.spring.io/spring-data/mongodb/reference/mongodb/lifecycle-events.html#mongodb.entity-callbacks).
+Spring Data MongoDB integrates auditing via `AuditingEntityCallback` or its reactive counterpart right before entity conversion. See [Spring Data MongoDB: Store specific EntityCallbacks](https://docs.spring.io/spring-data/mongodb/reference/mongodb/lifecycle-events.html#mongodb.entity-callbacks).
 
-Một lệnh cập nhật bằng điều kiện và các update operator không tương đương với việc tải từng document, áp dụng auditing rồi save.
+An update command using criteria and update operators is not equivalent to loading each document, running auditing, and calling save.
 
-Ví dụ sau cập nhật collection `tickets` trực tiếp. Giả định tên field lưu thực tế là `status`, `modifiedBy`, `modifiedAt`; `ticketId` có kiểu BSON tương ứng với `_id` đang lưu:
+The example below updates the `tickets` collection directly. Assume the actual stored field names are `status`, `modifiedBy`, and `modifiedAt`, and `ticketId` has the BSON type matching stored `_id`:
 
 ~~~java
 import java.util.Date;
@@ -342,127 +342,127 @@ var result = mongoTemplate.updateFirst(
         "tickets");
 ~~~
 
-Ở đây metadata xuất hiện vì mã đã thêm chúng vào `Update`. Không phải vì `updateFirst` tự đọc `@LastModifiedBy`.
+Here metadata appears because the code added it to `Update`, not because `updateFirst` automatically reads `@LastModifiedBy`.
 
-Ví dụ dùng tên collection và tên field lưu trực tiếp; không giả định mapping của entity JPA ở mục trước áp dụng cho MongoDB. Nếu có `@Field` hoặc quy tắc đổi tên, phải xác định đúng tên field cho API đang dùng.
+The example uses collection and stored field names directly; do not assume the JPA entity mapping from earlier applies to MongoDB. If `@Field` or naming strategies exist, determine the exact field names for the API in use.
 
-Cần kiểm tra kết quả update và chính sách khi không khớp document. Ví dụ này chưa triển khai điều kiện phiên bản; nếu cần chống ghi đè, bổ sung cơ chế phù hợp với store và API đã chọn.
+Verify the update result and the policy when no document matches. This example does not yet enforce a version condition; if overwrite protection is needed, add a mechanism suited to the chosen store and API.
 
-Đối với upsert, còn phải phân biệt metadata chỉ ghi khi tạo và metadata ghi mỗi lần sửa. Một quy tắc `setOnInsert` cho dữ liệu tạo mới có thể hữu ích, nhưng cần thiết kế đầy đủ cả trường hợp chưa tồn tại và đã tồn tại. Không dùng cùng một phép `set` cho mọi field rồi vô tình đổi người tạo của document cũ.
+For upserts, also distinguish metadata written only on creation from metadata written on every modification. A `setOnInsert` rule for creation data can help, provided both absent and existing document cases are fully designed. Do not apply `set` blindly to every field and accidentally overwrite the creator of an existing document.
 
-## 9. Các writer ngoài ứng dụng và nguồn sự thật của metadata
+## 9. External writers and the source of truth for metadata
 
-Giả sử ứng dụng chính được kiểm tra auditing đầy đủ, nhưng dữ liệu còn được sửa bởi một job nhập liệu chạy SQL. Metadata vẫn thiếu nếu job đó chỉ cập nhật trạng thái.
+Suppose the primary application has thorough auditing, yet data is also modified by an import job running SQL. Metadata will still lag behind if that job updates only status.
 
-Một hợp đồng có thể được phân công như sau:
+Responsibilities can be assigned like this:
 
-| Writer | Trách nhiệm cần có |
-| --- | --- |
-| API nghiệp vụ qua entity lifecycle | Cấu hình và dùng auditing của store |
-| Query cập nhật trực tiếp | Ghi metadata cùng thao tác nghiệp vụ |
-| Job nền | Dùng actor hệ thống có định danh rõ và quy ước thời gian đã thống nhất |
-| Script sửa dữ liệu | Ghi lý do, actor vận hành và metadata theo quy trình sửa dữ liệu |
-| Hệ thống tích hợp | Thực thi cùng hợp đồng hoặc đi qua một dịch vụ ghi tập trung |
+| Writer | Required responsibility |
+|---|---|
+| Business API via entity lifecycle | Configure and use the store's auditing |
+| Direct update query | Write metadata alongside the business update |
+| Background job | Use an identified system actor and agreed time convention |
+| Data-fix script | Record reason, operator actor, and metadata per data-change procedure |
+| Integrating system | Follow the same contract or route through a centralized write service |
 
-Nếu nhiều writer không cùng nằm trong ứng dụng Java, có thể cân nhắc quy tắc ở database như trigger. Khi đó cần xác định cách truyền danh tính ứng dụng và thành phần nào là nguồn sự thật cho từng field.
+When multiple writers live outside the Java application, database rules such as triggers may be considered. In that case, define how application identity is passed and which component is the source of truth for each field.
 
-Tài khoản kết nối database thường đại diện cho ứng dụng hoặc pool kết nối; nó không tự đại diện cho người dùng nghiệp vụ. Việc truyền actor qua thuộc tính của session cần được thiết kế phù hợp với database và vòng đời connection.
+Database connection accounts typically represent the application or connection pool; they do not represent individual business users. Passing the actor via session attributes must be designed to match the database and connection lifecycle.
 
-Một default value cho cột cũng không mặc nhiên là cơ chế cập nhật mỗi lần sửa. Cần phân biệt giá trị mặc định lúc insert, biểu thức trong lệnh update và trigger.
+A column default value is likewise not an update-on-every-modification mechanism. Distinguish insert defaults, expressions inside update statements, and triggers.
 
-Nếu cả ứng dụng lẫn database cùng ghi `modifiedAt`, hãy chọn một quy tắc rõ ràng. Nếu không, giá trị trên object trả về có thể khác giá trị cuối cùng sau khi database xử lý.
+If both the application and the database write `modifiedAt`, establish one clear rule. Otherwise, the value on the returned object may differ from the final value after database processing.
 
-## 10. Transaction, xóa dữ liệu và lịch sử thay đổi
+## 10. Transactions, deletion, and change history
 
-### 10.1. Metadata trên object chưa chứng minh commit
+### 10.1. Metadata on an object does not prove commit
 
-Callback có thể đã điền `modifiedAt` trong bộ nhớ trước khi lệnh ghi hoặc transaction thất bại. Vì vậy:
+A callback may have populated `modifiedAt` in memory before the write command or transaction failed. Therefore:
 
 ~~~text
-Object có audit fields
-    không đủ để kết luận
-database đã lưu và transaction đã commit
+Object having audit fields
+    is insufficient to conclude
+database persisted and transaction committed
 ~~~
 
-Khi cần xác nhận thành công, kiểm tra kết quả lưu trong đúng ngữ cảnh transaction. Trong một phép kiểm tra rollback, đọc lại từ transaction khác sau khi transaction thất bại đã kết thúc.
+When confirmation of success is needed, inspect the write outcome in the proper transaction scope. In a rollback test, read back from a separate transaction after the failed transaction has ended.
 
-Thời điểm auditing được lấy cũng không nên được gọi là thời điểm commit chính xác. Nó thường đại diện cho lúc hạ tầng hoặc mã ứng dụng tạo metadata cho thao tác.
+Nor should the timestamp captured by auditing be called the exact commit time. It generally represents when infrastructure or application code generated metadata for the operation.
 
-### 10.2. Hard delete không để lại bản ghi chứa metadata
+### 10.2. Hard deletes leave no record carrying metadata
 
-Nếu phiếu bị xóa vật lý, các trường `createdBy` và `modifiedBy` trên chính phiếu không còn tồn tại trong bảng hoặc collection. Chúng không tự trở thành lịch sử người đã xóa.
+If a ticket is physically deleted, `createdBy` and `modifiedBy` on that ticket no longer exist in the table or collection. They do not automatically become a record of who deleted it.
 
-Nếu cần soft delete, hãy coi thao tác đặt cờ xóa là một đường ghi cần hợp đồng metadata. Nếu dùng query trực tiếp để đặt cờ, vẫn phải quyết định cách ghi người sửa và thời gian.
+If soft delete is needed, treat setting the deletion flag as a write path needing its own metadata contract. If using a direct query to set the flag, still decide how modifier and timestamp are recorded.
 
-### 10.3. Last modified không phải toàn bộ lịch sử
+### 10.3. Last modified is not a complete history
 
-Hai lần đóng/mở lại phiếu có thể liên tiếp ghi đè cùng cặp `modifiedBy` và `modifiedAt`. Không thể khôi phục các trạng thái trung gian chỉ từ cặp cuối cùng.
+Two close/reopen cycles overwrite the same `modifiedBy` and `modifiedAt` pair in succession. Intermediate states cannot be recovered from the final pair alone.
 
-Nếu cần lịch sử, thiết kế nơi lưu riêng, ví dụ bảng sự kiện nghiệp vụ, giải pháp revision phù hợp hoặc cơ chế thu nhận thay đổi ở database. Hãy xác định cả cách lưu actor và dữ liệu trước/sau cần thiết.
+If history is required, design dedicated storage, such as a business event table, a suitable revision solution, or database change-capture. Define both how actors are stored and which before/after data is needed.
 
-Nếu cập nhật phiếu và ghi một dòng lịch sử trong cùng database quan hệ, có thể đặt chúng trong cùng transaction phù hợp. Nếu gửi lịch sử sang hệ thống khác, cần giải quyết thêm việc chuyển giao và retry; lời gọi mạng sau update không tự có tính nguyên tử cùng database.
+When updating the ticket and inserting a history row in the same relational database, both can share an appropriate transaction. When sending history to an external system, also solve handoff and retries; a network call after an update is not automatically atomic with the database.
 
-## 11. Đọc lại dữ liệu để kiểm chứng từng đường ghi
+## 11. Reading back data to verify each write path
 
-Dùng một phiếu được tạo bởi `user-a` tại `t0`, sau đó sửa bởi `user-b` tại `t1`. Tạo dữ liệu riêng cho từng trường hợp để kết quả trước không che lỗi của trường hợp sau.
+Use a ticket created by `user-a` at `t0`, then edited by `user-b` at `t1`. Create isolated fixtures per test case so an earlier outcome never masks a bug in a later case.
 
-| Trường hợp | Kết quả cần kiểm tra |
-| --- | --- |
-| Thay đổi entity qua đường lifecycle đã cấu hình | Trạng thái mới và metadata sửa theo hợp đồng auditing |
-| Query chỉ đổi trạng thái | Trạng thái đổi; metadata không tự đổi nếu không có cơ chế bổ sung |
-| Query có metadata tường minh | Trạng thái, actor, thời gian được ghi đúng; metadata tạo giữ nguyên |
-| Phiên bản mong đợi đã cũ | Không ghi đè dữ liệu mới hơn theo chính sách cạnh tranh |
-| Không có actor nhưng thao tác bắt buộc có actor | Thao tác bị từ chối theo hợp đồng ứng dụng |
-| Job có actor hệ thống | Dữ liệu ghi rõ định danh job, không mượn danh tính request bất kỳ |
-| Transaction rollback | Dữ liệu lưu không chứa thay đổi bị rollback |
-| Upsert | Phân biệt đúng metadata tạo mới và metadata sửa |
+| Case | Outcome to verify |
+|---|---|
+| Entity mutation via configured lifecycle | New status and modification metadata match auditing contract |
+| Query changing only status | Status changes; metadata does not update automatically without extra mechanism |
+| Query with explicit metadata | Status, actor, and timestamp written accurately; creation metadata preserved |
+| Stale expected version | Newer data is not overwritten per concurrency policy |
+| Missing actor when actor is required | Operation rejected per application contract |
+| Job with system actor | Record clearly identifies the job, without borrowing an arbitrary request identity |
+| Transaction rollback | Stored data contains none of the rolled-back changes |
+| Upsert | Properly distinguishes creation metadata from modification metadata |
 
-Một trình tự kiểm tra hữu ích:
+A helpful verification sequence:
 
-1. Tạo fixture, lưu và kết thúc bước chuẩn bị.
-2. Thực hiện đúng API đang muốn kiểm tra với actor/thời gian kiểm soát được.
-3. Hoàn tất transaction hoặc publisher theo cơ chế của API.
-4. Đọc lại qua trạng thái truy cập mới, tránh object và cache cũ.
-5. So sánh các field nghiệp vụ, audit và phiên bản cần thiết.
+1. Create the fixture, save it, and finish setup.
+2. Invoke the exact API under test with controllable actor and time.
+3. Complete the transaction or publisher according to the API's mechanism.
+4. Read back through a fresh access boundary, avoiding stale objects and caches.
+5. Compare business, audit, and version fields as required.
 
-Với JPA, có thể flush/clear hoặc dùng transaction kiểm tra riêng tùy mục tiêu. Flush chưa có nghĩa commit; đừng dùng hai khái niệm này thay nhau.
+With JPA, flush/clear or use a separate test transaction depending on the goal. Flushing does not mean committing; do not use the two terms interchangeably.
 
-Khi so sánh thời gian, tính đến độ chính xác mà database thực sự lưu. Một `Instant` trong JVM có thể có phần lẻ chi tiết hơn cột hoặc BSON Date.
+When comparing timestamps, account for the precision the database actually stores. A JVM `Instant` may carry finer fractional digits than a SQL column or BSON Date.
 
-Đếm số lần gọi provider có ích để chẩn đoán, nhưng kết quả quan trọng vẫn là metadata được lưu bởi chính đường ghi đang kiểm tra.
+Counting provider invocations helps diagnostics, yet the decisive proof remains the metadata actually persisted by the write path under test.
 
-## 12. Các cách sửa dễ gây hiểu nhầm
+## 12. Fixes that cause misunderstandings
 
-| Cách làm | Vấn đề |
-| --- | --- |
-| Thêm tiếp annotation vào cùng field | Không tạo callback cho một đường ghi đang bỏ qua entity |
-| Thêm `@Transactional` rồi chờ auditing chạy | Transaction không tự biến SQL trực tiếp thành lifecycle entity |
-| Gọi `saveAndFlush` cho một entity không liên quan | Không áp dụng auditing cho các hàng khác đã bị bulk update |
-| Sau bulk update, save lại một object cũ để “bù audit” | Có thể ghi đè dữ liệu bằng trạng thái cũ hoặc phát sinh thêm lần ghi |
-| Chỉ ghi timestamp, bỏ actor ngoài ý muốn | Hợp đồng “ai sửa” vẫn chưa được đáp ứng |
-| Cho client tự gửi `modifiedBy` | Danh tính audit có thể không phản ánh người đã được hệ thống xác thực |
-| Gán metadata trong DTO phản hồi | Không chứng minh dữ liệu đã lưu có metadata tương ứng |
-| Gọi handler auditing trên một object tạm | Metadata chỉ được tính trên object; vẫn cần đưa giá trị vào lệnh ghi thực tế |
+| Practice | Problem |
+|---|---|
+| Adding more annotations to the same field | Does not create callbacks for a write path that bypasses the entity |
+| Adding `@Transactional` expecting auditing to run | A transaction does not turn direct SQL into an entity lifecycle |
+| Calling `saveAndFlush` on an unrelated entity | Does not apply auditing to other rows touched by a bulk update |
+| Re-saving an old object after bulk update to "backfill audit" | Risks overwriting data with stale state or issuing extra writes |
+| Recording only timestamp while accidentally omitting actor | The "who modified" contract remains unsatisfied |
+| Letting the client submit `modifiedBy` | Audit identity may no longer reflect the system-authenticated user |
+| Populating metadata inside a response DTO | Does not prove persisted storage contains matching metadata |
+| Calling auditing handler on a temporary object | Metadata is only computed on that object; values still must reach the actual write |
 
-Cách chọn giải pháp nên bắt đầu từ yêu cầu:
+Choosing a solution should start from requirements:
 
-- Nếu cần logic và lifecycle trên từng entity, ưu tiên đường ghi entity phù hợp với store.
-- Nếu cần cập nhật trực tiếp vì quy mô hoặc tính chất của thao tác, đưa metadata và điều kiện cạnh tranh vào thiết kế của chính đường ghi đó.
-- Nếu có nhiều writer độc lập, chọn cơ chế thực thi hợp đồng thống nhất ở tầng thích hợp.
+- If per-entity logic and lifecycle are needed, prefer the store's entity-write path.
+- If direct updates are required due to scale or operation nature, build metadata and concurrency conditions right into that write path's design.
+- If multiple independent writers exist, choose a mechanism enforcing a unified contract at the appropriate layer.
 
-Không giả định tối ưu ít câu lệnh hơn luôn giữ nguyên toàn bộ ngữ nghĩa của cách tải entity rồi lưu. Khi thay đổi đường ghi, metadata, validation, callback nghiệp vụ và kiểm soát cạnh tranh đều cần được xem xét theo yêu cầu thực tế.
+Do not assume an optimization with fewer statements automatically preserves all semantics of loading and saving an entity. When changing write paths, metadata, validation, business callbacks, and concurrency controls all need review against actual requirements.
 
-## 13. Bài thực hành
+## 13. Hands-on exercise
 
-Xây dựng thao tác đóng phiếu cho một store đã chọn:
+Build the ticket-closing flow for a chosen store:
 
-1. Định nghĩa rõ người tạo, thời gian tạo, người sửa và thời gian sửa.
-2. Cài đặt một đường ghi qua entity lifecycle và xác minh cấu hình auditing.
-3. Tạo một đường update trực tiếp chỉ đổi trạng thái để quan sát giới hạn.
-4. Sửa đường trực tiếp để ghi metadata cùng thao tác nghiệp vụ.
-5. Bổ sung chính sách cạnh tranh nếu phiếu có thể được nhiều bên sửa đồng thời.
-6. Đọc lại dữ liệu trong từng trường hợp, kiểm tra metadata tạo không bị thay đổi.
-7. Mô tả cách một job hoặc script ngoài ứng dụng sẽ tuân thủ cùng hợp đồng.
-8. Giải thích riêng cách đáp ứng yêu cầu lưu lịch sử nếu nghiệp vụ cần biết mọi lần thay đổi.
+1. Explicitly define creator, creation time, modifier, and modification time.
+2. Implement an entity-lifecycle write path and verify auditing configuration.
+3. Create a direct update path changing only status to observe the limitation.
+4. Fix the direct path to write metadata alongside the business update.
+5. Add a concurrency policy if tickets can be edited concurrently by multiple actors.
+6. Read back data in every case, verifying creation metadata remains untouched.
+7. Describe how an external job or script will adhere to the same contract.
+8. Explain separately how to satisfy history requirements if the business needs every individual change.
 
-Bài thực hành đạt yêu cầu khi bạn chỉ ra được **đường ghi nào gọi auditing**, **thành phần nào cung cấp metadata cho đường bỏ qua lifecycle** và **dữ liệu nào đã được lưu để chứng minh hợp đồng đó**.
+The exercise succeeds when you can point to **which write path invokes auditing**, **which component supplies metadata for paths bypassing the lifecycle**, and **which persisted data proves that contract**.

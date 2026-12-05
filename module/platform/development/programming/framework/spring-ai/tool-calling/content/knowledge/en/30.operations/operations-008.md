@@ -1,77 +1,77 @@
-# Xây dựng quy trình xử lý sự cố và dọn dữ liệu tạm
+# Building Incident Response and Temporary Data Cleanup Workflows
 
-## Mục tiêu
+## Objectives
 
-Khi vận hành ứng dụng **SPRING_AI_TOOL_CALLING**, vấn đề không dừng ở việc model có yêu cầu gọi đúng `@Tool`. Ứng dụng còn phải ứng phó khi dịch vụ ngoài trả lỗi, một vòng tool calling kéo dài bất thường, người dùng chưa phê duyệt thao tác, callback đã tạo tác dụng phụ nhưng phản hồi bị mất, hoặc dữ liệu trung gian còn tồn tại sau khi phiên xử lý kết thúc.
+When operating a **SPRING_AI_TOOL_CALLING** application, challenges do not end at whether the model requests the right `@Tool`. The application must also respond when an external service returns errors, a tool-calling loop runs unusually long, a user never approves an operation, a callback creates a side effect whose response is lost, or intermediate data lingers after a processing session finishes.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Thiết kế **runbook xử lý sự cố** có người chịu trách nhiệm, tín hiệu phát hiện, quyết định dừng/khôi phục và bằng chứng hậu kiểm.
-- Theo dõi một yêu cầu xuyên qua `ChatClient`, `ToolCallingAdvisor`, `ToolCallingManager`, `ToolCallback` và dịch vụ ngoài để xác định lỗi phát sinh ở đâu.
-- Phân biệt **trạng thái cần giữ để khôi phục** với **dữ liệu tạm đủ điều kiện xóa**, kể cả tool call có yêu cầu phê duyệt.
-- Xây dựng quy trình cleanup có thời hạn lưu trữ, khóa/lease, kiểm tra quyền sở hữu, khả năng chạy lại và cơ chế đối soát.
-- Kiểm thử tình huống ngắt giữa chừng, retry, cleanup trùng, hết hạn chờ duyệt và thao tác nghiệp vụ đã xảy ra nhưng chưa được ghi nhận.
+- Design an **incident response runbook** with clear ownership, detection signals, halt/recovery decisions, and postmortem evidence.
+- Trace a request through `ChatClient`, `ToolCallingAdvisor`, `ToolCallingManager`, `ToolCallback`, and external services to pinpoint where failures occur.
+- Distinguish **state needed for recovery** from **temporary data eligible for deletion**, including tool calls awaiting confirmation.
+- Build a cleanup workflow with retention periods, locks/leases, ownership checks, idempotent reruns, and reconciliation.
+- Test mid-flight interruptions, retries, duplicate cleanups, expired pending approvals, and business operations that occurred without being recorded.
 
-**Phạm vi phiên bản:** Ví dụ API dựa trên tài liệu **Spring AI 2.1.0**. Mã SQL/Java cho kho dữ liệu tạm là thiết kế minh họa của **ứng dụng**; Spring AI không tự cung cấp bảng `ai_temp_artifact`, lịch TTL hay quy trình xóa tệp được trình bày trong bài. Các thời hạn và ngưỡng cảnh báo bên dưới là giá trị minh họa, phải điều chỉnh theo SLO, loại dữ liệu và chính sách lưu giữ thực tế.
+**Version scope:** API examples are based on **Spring AI 2.1.0** documentation. SQL/Java code for the temporary data store is an illustrative **application** design; Spring AI does not automatically provide the `ai_temp_artifact` table, TTL schedules, or file deletion workflows shown here. Timeouts and alert thresholds below are illustrative values that must be tuned to your SLOs, data classes, and actual retention policies.
 
-## 1. Nhận diện các ranh giới vận hành
+## 1. Identifying Operational Boundaries
 
-Trong Spring AI 2.1, `ChatClient` có thể tự đăng ký `ToolCallingAdvisor` để quản lý vòng lặp: model gửi yêu cầu gọi công cụ, `ToolCallingManager` tìm `ToolCallback` và thực thi, kết quả được chuyển lại cho model cho đến khi vòng gọi kết thúc. Nếu ứng dụng gọi **trực tiếp `ChatModel`**, phản hồi tool call **không được thực thi tự động**; ứng dụng phải tự quản lý vòng gọi. Đây là khác biệt quan trọng khi tìm nguyên nhân “model đã yêu cầu tool nhưng nghiệp vụ không chạy”.
+In Spring AI 2.1, `ChatClient` can auto-register `ToolCallingAdvisor` to manage the loop: the model emits tool call requests, `ToolCallingManager` resolves `ToolCallback`s and executes them, and results go back to the model until the loop terminates. If the application calls **`ChatModel` directly**, tool call responses **are not executed automatically**; the application must manage the loop itself. This is a critical distinction when diagnosing why "the model requested a tool yet business logic never ran".
 
-`ToolContext` cho phép ứng dụng đưa tenant, định danh người dùng và thông tin request đã xác thực vào callback mà không cần đưa các giá trị ấy vào lời nhắc. Quyết định có được thực thi trên **tài nguyên thực tế** vẫn thuộc ứng dụng và dịch vụ nghiệp vụ. Việc một model yêu cầu tên tool hợp lệ không tương đương với việc người dùng có quyền thực thi.
+`ToolContext` lets the application pass authenticated tenant, user identity, and request metadata into callbacks without placing those values inside prompts. The decision to execute against **real resources** still belongs to the application and domain service. A model requesting a valid tool name is not equivalent to the user having permission to execute it.
 
-Sơ đồ cho thấy các điểm cần quan sát:
+The diagram shows the observation points:
 
 ```mermaid
 flowchart LR
-    U[Người dùng] --> A[API và xác thực]
+    U[User] --> A[API and auth]
     A --> C[ChatClient]
     C --> L[ToolCallingAdvisor]
     L --> M[ChatModel / provider]
-    M -->|Yêu cầu tool| L
+    M -->|Tool request| L
     L --> T[ToolCallingManager]
     T --> B[ToolCallback]
-    B --> S[Dịch vụ nghiệp vụ / API ngoài]
+    B --> S[Domain service / External API]
     S --> B
     B --> T
     T -->|Tool result| L
-    L -->|Phản hồi cuối / tạm dừng| A
+    L -->|Final response / pause| A
     A --> U
-    A --- R[(Kho trạng thái phiên và dữ liệu tạm)]
+    A --- R[(Session state and temp data store)]
     B --- R
     R --> J[Cleanup worker]
 ```
 
-Cần tách ba loại trạng thái để tránh khôi phục sai:
+Separate three kinds of state to avoid faulty recovery:
 
-| Loại | Ví dụ | Ai quyết định kết thúc/xóa? |
+| Kind | Examples | Who Decides Termination / Deletion? |
 |---|---|---|
-| **Nghiệp vụ bền vững** | Đơn hàng đã hủy, giao dịch đã ghi sổ, biên bản phê duyệt | Dịch vụ nghiệp vụ và chính sách lưu giữ; **không** xóa chỉ vì chat kết thúc |
-| **Trạng thái khôi phục** | Phiên đang chạy, yêu cầu tool chờ xác nhận, idempotency key, checkpoint, dấu vết đối soát | Bộ điều phối ứng dụng, quy trình xác nhận/hết hạn và chính sách giữ an toàn |
-| **Dữ liệu tạm** | Tệp trích xuất trung gian, file tải về để xử lý, cache theo phiên, bản nháp có TTL, blob để gửi cho tool | Chính sách vòng đời dữ liệu tạm và cleanup worker sau khi hết điều kiện sử dụng |
+| **Durable business state** | Cancelled order, posted transaction, approval record | Domain service and retention policy; **never** delete merely because chat ended |
+| **Recovery state** | Active session, tool request awaiting confirmation, idempotency keys, checkpoints, reconciliation trails | Application orchestrator, confirmation/expiration workflows, and safe retention policy |
+| **Temporary data** | Intermediate export files, downloaded files for processing, session caches, TTL drafts, blobs staged for tools | Temporary data lifecycle policy and cleanup worker once usage conditions expire |
 
-**Quy tắc gốc:** Không xóa dữ liệu vì “request HTTP đã đóng”. Có thể có callback còn chạy, tác vụ ngoài chưa phản hồi hoặc hội thoại đang chờ một quyết định mà người dùng sẽ gửi sau.
+**Root rule:** Never delete data merely because "the HTTP request closed". Callbacks may still be running, external tasks may not yet have responded, or a conversation may be awaiting a user decision sent later.
 
-## 2. Hợp đồng vận hành trước khi đưa vào production
+## 2. Operational Contract Before Production Release
 
-Mỗi tool cần có một “thẻ vận hành” ngắn, được kiểm soát phiên bản cùng code:
+Every tool should have a concise "operations card" version-controlled alongside code:
 
-| Trường | Câu hỏi phải trả lời | Ví dụ |
+| Field | Question to Answer | Example |
 |---|---|---|
-| Tên và chức năng | Tool đọc hay ghi? Được phép với vai trò nào? | `cancel_order`, chỉ vai trò chủ đơn |
-| Xác thực và tenant | Quyền được kiểm tra ở callback và service nào? | `tenantId` từ `ToolContext`, kiểm chủ sở hữu đơn tại service |
-| Timeout | Sau bao lâu ngừng chờ provider/dịch vụ ngoài? | 8 giây cho dịch vụ tra cứu, theo SLO |
-| Retry | Lỗi nào có thể retry, tối đa mấy lần, có jitter không? | Chỉ retry 429/503 với ngân sách cố định |
-| Idempotency | Gọi lặp có tạo nhiều tác dụng phụ không? | Cùng `operationId` chỉ hủy đơn một lần |
-| Xác nhận | Có cần duyệt riêng trước khi thực thi không? | `requiresConfirmation=true` |
-| Giới hạn vòng | Số lần gọi một tool và tổng lượt tool trong turn? | Điều chỉnh theo nghiệp vụ |
-| Đầu ra lỗi | Model/người dùng được biết gì, log nội bộ giữ gì? | Mã lỗi công khai, trace ID; không lộ token |
-| Dữ liệu tạm | Tạo gì, nằm đâu, ai sở hữu, giữ bao lâu? | `export-file` theo tenant, TTL sau khi kết thúc |
-| Chủ sở hữu sự cố | Ai nhận alert, ai có quyền ngắt tool? | On-call AI + owner dịch vụ đơn hàng |
+| Name and function | Read or write tool? Allowed for which roles? | `cancel_order`, order-owner role only |
+| Auth and tenant | Where are permissions checked across callback and service? | `tenantId` from `ToolContext`, order ownership checked in service |
+| Timeout | How long before stopping wait on provider/external service? | 8 seconds for lookup service, per SLO |
+| Retry | Which errors are retryable, max attempts, jitter? | Retry only 429/503 within fixed budget |
+| Idempotency | Do repeated calls create multiple side effects? | Same `operationId` cancels order at most once |
+| Confirmation | Is explicit approval required before execution? | `requiresConfirmation=true` |
+| Loop limits | Max calls per tool and total tool calls per turn? | Tuned per business workflow |
+| Error output | What do model/user see vs. internal logs? | Public error code, trace ID; no leaked tokens |
+| Temporary data | What is created, where stored, who owns it, how long retained? | Per-tenant `export-file`, TTL after completion |
+| Incident owner | Who receives alerts, who has authority to disable the tool? | AI on-call + order service owner |
 
-Không đặt hạn mức retry và thời gian chờ ở một lớp duy nhất. Có thể có retry ở HTTP client của provider, trong callback, ở SDK dịch vụ ngoài và tại hàng đợi. **Tổng số lần thực thi thật** phải có ngân sách chung; nếu mỗi lớp tự retry ba lần, số tác dụng phụ có thể tăng vượt mức dự kiến.
+Do not set retry limits and timeouts in only one layer. Retries can exist in the provider HTTP client, inside callbacks, in external service SDKs, and in queues. **Total actual executions** must share a unified budget; if every layer retries three times independently, side effects can multiply far beyond expectations.
 
-### Minh họa: giữ nguyên hợp đồng khi xảy ra lỗi
+### Illustration: Preserving the Contract Under Failure
 
 ```java
 record OrderStatusResult(String code, String orderId, String state) {}
@@ -85,79 +85,79 @@ final class OrderReadTools {
 
     @Tool(
         name = "order_status",
-        description = "Tra cứu trạng thái đơn hàng do người dùng cung cấp mã"
+        description = "Look up the status of an order whose ID is supplied by the user"
     )
     public OrderStatusResult status(
-            @ToolParam(description = "Mã đơn hàng cần tra cứu") String orderId,
+            @ToolParam(description = "Order ID to look up") String orderId,
             ToolContext context) {
 
         String tenantId = (String) context.getContext().get("tenantId");
         if (tenantId == null || tenantId.isBlank()) {
-            // Từ chối trước khi gọi hệ thống ngoài.
+            // Reject before calling any external system.
             throw new SecurityException("Unauthorized request");
         }
         if (orderId == null || orderId.isBlank()) {
             return new OrderStatusResult("INVALID_INPUT", null, null);
         }
 
-        // Service bắt buộc kiểm tra quyền đối với chính orderId.
+        // Service must enforce authorization for that exact orderId.
         return service.readForTenant(tenantId, orderId);
     }
 }
 
-// Lấy tenant từ danh tính đã xác thực, tuyệt đối không nhận từ model.
+// Obtain tenant from authenticated identity, never from the model.
 ChatResponse response = ChatClient.create(chatModel)
-    .prompt("Tra cứu đơn ORD-17")
+    .prompt("Look up order ORD-17")
     .tools(new OrderReadTools(orderService))
     .toolContext(Map.of("tenantId", authenticatedTenantId))
     .call()
     .chatResponse();
 ```
 
-Trong ví dụ, `OrderService` là thành phần nghiệp vụ do ứng dụng định nghĩa; code cố ý lược bỏ import và khai báo service để tập trung vào ranh giới. Với lỗi bảo mật, lớp API cần trả trạng thái từ chối phù hợp; đừng đưa nguyên exception nội bộ vào câu trả lời của model. Trong Spring AI 2.1, `ToolExecutionExceptionProcessor` có thể chuyển lỗi tool thành thông điệp cho model; bộ xử lý mặc định trả thông điệp của `RuntimeException` cho model và ném lại checked exception/`Error`. **Do đó thông điệp lỗi của service có thể vô tình làm lộ dữ liệu.** Hãy xử lý/chuẩn hóa lỗi ở ranh giới tin cậy và chọn chính sách ném ngoại lệ cho caller khi cần.
+In this example, `OrderService` is an application-defined domain component; imports and service definitions are intentionally omitted to focus on the boundary. For security errors, the API layer must return an appropriate denial status; never pass raw internal exceptions into the model's reply. In Spring AI 2.1, `ToolExecutionExceptionProcessor` can turn tool errors into messages for the model; the default handler returns `RuntimeException` messages to the model while rethrowing checked exceptions/`Error`s. **Therefore, service error messages can inadvertently leak data.** Sanitize/normalize errors at the trust boundary and choose the throw-to-caller policy when needed.
 
-## 3. Phát hiện và phân loại sự cố
+## 3. Detecting and Classifying Incidents
 
-### 3.1. Một sự cố có thể nằm ở nhiều lớp
+### 3.1. A Single Incident Can Span Multiple Layers
 
-| Dấu hiệu | Nguyên nhân cần kiểm tra | Bước an toàn đầu tiên |
+| Symptom | Causes to Check | First Safe Step |
 |---|---|---|
-| Không có callback dù model trả tool call | Dùng `ChatModel` trực tiếp, tool không được đăng ký, schema/ID không hợp lệ, lỗi advisor | Kiểm tra luồng gọi thực và tool definition |
-| Một turn gọi tool liên tục | Model lặp quyết định, tool trả lỗi, thiếu điều kiện dừng, hạn mức không phù hợp | Giới hạn vòng và tạm dừng workflow liên quan |
-| 429/5xx từ provider | Rate limit, quá tải, cấu hình endpoint, lỗi transient | Circuit breaker, giới hạn retry, ghi mã lỗi |
-| Timeout sau khi gửi lệnh ghi | Phản hồi mất nhưng tác dụng phụ có thể đã xảy ra | **Đối soát bằng operation ID trước khi retry** |
-| Truy cập sai tenant/role | Context không tin cậy, sai kiểm quyền, tool quá rộng | Chặn tool nhạy cảm, bảo toàn chứng cứ, báo security |
-| Tool yêu cầu xác nhận nhưng “trả trống” | `content()` bỏ qua trạng thái pause; caller không đọc `ChatResponse` | Kiểm tra metadata chờ xác nhận trước khi coi là xong |
-| Dữ liệu tạm tăng nhanh | TTL thiếu, cleanup chết, lease kẹt, job retry vô hạn | Hạn chế tạo mới và xác minh bộ chọn record đủ điều kiện |
-| Đã xóa tệp nhưng còn metadata | Worker lỗi giữa hai bước, object store trả trạng thái chưa xác định | Chạy đối soát, xóa idempotent rồi hoàn tất tombstone |
-| Đã xóa metadata nhưng còn blob | Xóa sai thứ tự, thiếu orphan scan | Khoanh vùng prefix và đối soát theo manifest/owner |
-| Câu trả lời nói thành công nhưng ngoài hệ thống thất bại | Model suy đoán, mất `ToolResponseMessage`, lỗi trả kết quả | Kiểm tra trạng thái nghiệp vụ thật; đính chính cho người dùng |
+| No callback invoked despite model returning tool call | Calling `ChatModel` directly, tool unregistered, invalid schema/ID, advisor error | Inspect actual call path and tool definitions |
+| Single turn calls tools repeatedly | Model stuck in loop, tool returning errors, missing stop condition, overly loose limits | Cap loop and pause affected workflow |
+| 429/5xx from provider | Rate limit, overload, endpoint config, transient fault | Circuit breaker, cap retries, record error code |
+| Timeout after sending write command | Lost response while side effect may have occurred | **Reconcile via operation ID before retrying** |
+| Cross-tenant / wrong-role access | Untrusted context, flawed auth check, overly broad tool | Block sensitive tool, preserve evidence, notify security |
+| Confirmation-requiring tool "returns empty" | `content()` hides pause state; caller did not inspect `ChatResponse` | Check awaiting-confirmation metadata before treating as done |
+| Temporary data growing rapidly | Missing TTL, dead cleanup, stuck leases, infinite retry jobs | Throttle creation and verify eligible record selector |
+| File deleted yet metadata remains | Worker failed between two steps, object store returned ambiguous status | Run reconciliation, idempotent delete, then finalize tombstone |
+| Metadata deleted yet blob remains | Wrong deletion order, missing orphan scan | Scope prefix and reconcile by manifest/owner |
+| Answer claims success while external system failed | Model hallucinated, lost `ToolResponseMessage`, result return error | Check real business state; correct the user |
 
-### 3.2. Xếp mức độ ưu tiên
+### 3.2. Prioritizing Severity
 
-Dùng mức độ theo **tác động**, không theo cảm giác từ stack trace. Ví dụ chính sách của đội vận hành (không phải mức mặc định Spring AI):
+Assign severity by **impact**, not gut feeling from a stack trace. Example operations team policy (not Spring AI defaults):
 
-- **SEV-1:** Tool ghi dữ liệu lặp, gọi vượt quyền, rò rỉ nội dung nhạy cảm hoặc không thể xác định phạm vi tác động. Ngắt đường thực thi nguy hiểm, chuyển tới trực vận hành và bảo mật.
-- **SEV-2:** Nhiều khách hàng không thể hoàn thành workflow, hàng đợi pending approval quá hạn, cleanup hỏng làm tăng chi phí/lộ dữ liệu theo thời gian. Cô lập luồng và áp dụng phương án suy giảm dịch vụ an toàn.
-- **SEV-3:** Lỗi cục bộ có workaround, số lần gọi tool tăng, cảnh báo dung lượng tiệm cận ngưỡng. Theo dõi, xử lý theo ưu tiên và không để tồn đọng vô hạn.
+- **SEV-1:** Tool mutates data repeatedly, executes unauthorized calls, leaks sensitive content, or blast radius cannot be determined. Sever the dangerous execution path and page ops and security on-call.
+- **SEV-2:** Multiple customers cannot complete workflows, pending approval queues exceed deadlines, or broken cleanup drives rising cost/data exposure over time. Isolate the flow and apply safe service degradation.
+- **SEV-3:** Localized failure with a workaround, elevated tool call counts, capacity alerts nearing thresholds. Monitor, prioritize remediation, and prevent unbounded backlog.
 
-Ngưỡng chính xác phải gắn với SLO thực tế: số request bị ảnh hưởng, số tenant, tỷ lệ thất bại, sự tồn tại của side effect và thời gian dữ liệu nằm quá TTL.
+Exact thresholds must tie to real SLOs: affected requests, affected tenants, failure rates, presence of side effects, and how long data has exceeded TTL.
 
-## 4. Telemetry tối thiểu để truy vết an toàn
+## 4. Minimal Telemetry for Safe Tracing
 
-Spring AI tích hợp Spring Boot/Micrometer Observation. Với phiên bản 2.1, các observation hữu ích gồm:
+Spring AI integrates with Spring Boot/Micrometer Observation. In version 2.1, useful observations include:
 
-- `spring.ai.chat.client`: thời gian thực thi yêu cầu `ChatClient`;
-- `spring.ai.advisor`: thời gian ở từng advisor;
-- `gen_ai.client.operation`: hoạt động gọi model; kèm model/provider và token usage nếu có;
-- `spring.ai.tool`: thời gian thực thi tool và tên công cụ (`spring.ai.tool.definition.name`).
+- `spring.ai.chat.client`: execution duration of `ChatClient` requests;
+- `spring.ai.advisor`: duration spent in each advisor;
+- `gen_ai.client.operation`: model invocation operations, including model/provider and token usage when available;
+- `spring.ai.tool`: tool execution duration and tool name (`spring.ai.tool.definition.name`).
 
-Kết hợp tracing tới HTTP client/DB của dịch vụ ngoài bằng công cụ Spring Boot/Micrometer thích hợp. **Không giả định mọi trace đều tự nối xuyên qua thread, async executor và SDK ngoài**; kiểm tra trace thật, truyền context ở các ranh giới bất đồng bộ và tạo span có chủ đích khi thiếu.
+Combine tracing down to external HTTP clients/DBs using appropriate Spring Boot/Micrometer instrumentation. **Do not assume every trace automatically propagates across threads, async executors, and third-party SDKs**; inspect real traces, propagate context across async boundaries, and create explicit spans where missing.
 
-Thiết lập nền tảng bảo vệ dữ liệu quan sát:
+Baseline configuration protecting observability data:
 
 ```yaml
-# Cấu hình ví dụ cho ứng dụng Spring AI 2.1.0
+# Example configuration for a Spring AI 2.1.0 application
 spring:
   ai:
     chat:
@@ -173,146 +173,146 @@ spring:
         include-content: false
 ```
 
-Các giá trị trên là mặc định bảo thủ trong tài liệu 2.1. Bật thu thập prompt, completion, đối số hoặc kết quả tool chỉ khi đã đánh giá quyền truy cập và chính sách lưu giữ. Khi cần debug sự cố cụ thể, ưu tiên log **mã lỗi chuẩn hóa** và các ID tương quan thay cho payload thô.
+These values reflect the conservative defaults in 2.1 docs. Enable collecting prompts, completions, tool arguments, or results only after reviewing access controls and retention policies. When debugging specific incidents, prefer logging **standardized error codes** and correlation IDs instead of raw payloads.
 
-### Thiết kế định danh theo luồng
+### Flow Identifier Design
 
-Ứng dụng nên tạo và truyền các định danh (một số là **field tự định nghĩa**, không phải tag mặc định của Spring AI):
+The application should generate and propagate identifiers (several are **custom fields**, not default Spring AI tags):
 
-| Định danh | Phạm vi | Mục đích |
+| Identifier | Scope | Purpose |
 |---|---|---|
-| `traceId` | Chuỗi API → model → tool → dịch vụ ngoài | Nối các span |
-| `requestId` / `turnId` | Một HTTP request / một lượt hội thoại | Nhận diện vị trí workflow |
-| `operationId` | **Một tác dụng phụ nghiệp vụ** | Khử trùng khi retry và đối soát |
-| `toolCallKey` | Một tool call trong phản hồi model | Ghép yêu cầu và kết quả trong lượt đó |
-| `tenantId` | Phạm vi dữ liệu tin cậy | Kiểm quyền và phân vùng; không đặt vào metric label có cardinality lớn |
-| `artifactId` | Một bản ghi dữ liệu tạm | Cleanup và truy vấn vòng đời |
+| `traceId` | API → model → tool → external service chain | Linking spans |
+| `requestId` / `turnId` | One HTTP request / one conversation turn | Locating workflow position |
+| `operationId` | **One business side effect** | Deduplication on retries and reconciliation |
+| `toolCallKey` | One tool call within a model response | Matching request and result within that turn |
+| `tenantId` | Trusted data scope | Authorization and partitioning; never put in high-cardinality metric labels |
+| `artifactId` | One temporary data record | Cleanup and lifecycle queries |
 
-Một provider có thể trả tool call ID rỗng/trùng; Spring AI 2.1 có cơ chế khóa theo vị trí `#0`, `#1` khi xử lý xác nhận. **Không dùng mỗi tool call ID từ model làm khóa idempotency toàn cục.** Sinh `operationId` ở ứng dụng và ràng buộc nó với người dùng, loại hành động, tài nguyên, phiên và trạng thái nghiệp vụ.
+A provider may return empty or duplicate tool call IDs; Spring AI 2.1 has positional keying `#0`, `#1` when handling confirmations. **Never rely solely on model-provided tool call IDs as a global idempotency key.** Generate `operationId` in the application and bind it to user, action type, resource, session, and business state.
 
-### Metrics và alert tự bổ sung
+### Supplementary Application Metrics and Alerts
 
-Tạo metrics ứng dụng ngoài metrics sẵn có:
+Create application metrics beyond built-in ones:
 
-| Metric/alert minh họa | Ý nghĩa vận hành |
+| Illustrative Metric / Alert | Operational Meaning |
 |---|---|
-| `ai_tool_calls_total{tool,outcome}` | Phân loại success, denied, validation_error, timeout, upstream_error |
-| `ai_tool_call_duration_seconds{tool}` | p95/p99 độ trễ callback |
-| `ai_tool_loop_limit_total` | Số turn bị chặn do vượt hạn mức |
-| `ai_tool_confirmation_pending`, `ai_tool_confirmation_oldest_age_seconds` | Số yêu cầu chờ duyệt và tuổi già nhất |
-| `ai_external_reconcile_required` | Tác vụ side effect có trạng thái chưa biết |
-| `ai_temp_bytes{kind}`, `ai_temp_expired_objects` | Áp lực dung lượng và lượng artifact quá hạn |
-| `ai_cleanup_failures_total{reason}`, `ai_cleanup_oldest_overdue_seconds` | Cleanup lỗi và tuổi dữ liệu chưa xóa |
+| `ai_tool_calls_total{tool,outcome}` | Breakdown of success, denied, validation_error, timeout, upstream_error |
+| `ai_tool_call_duration_seconds{tool}` | Callback latency p95/p99 |
+| `ai_tool_loop_limit_total` | Turns terminated due to hitting loop limits |
+| `ai_tool_confirmation_pending`, `ai_tool_confirmation_oldest_age_seconds` | Count and oldest age of requests awaiting approval |
+| `ai_external_reconcile_required` | Side-effecting tasks in unknown state |
+| `ai_temp_bytes{kind}`, `ai_temp_expired_objects` | Storage pressure and overdue artifact counts |
+| `ai_cleanup_failures_total{reason}`, `ai_cleanup_oldest_overdue_seconds` | Cleanup failures and age of undeleted data |
 
-Không dùng `tenantId`, `orderId`, `operationId` hay lời nhắc làm nhãn metric nhiều giá trị. Những ID này nên nằm trong trace/log đã kiểm soát truy cập. Một alert tốt có điều kiện, ví dụ “artifact quá TTL hơn 2 giờ **và** số lượng đang tăng qua ba lần kiểm tra”, cùng link tới dashboard và runbook; hai giờ chỉ là ngưỡng minh họa.
+Never use `tenantId`, `orderId`, `operationId`, or prompts as high-cardinality metric labels. Those IDs belong in access-controlled traces and logs. A good alert uses compound conditions—such as "artifacts past TTL by more than 2 hours **and** count rising across three consecutive checks"—plus links to dashboards and runbooks; two hours is merely an illustrative threshold.
 
-## 5. Runbook chuẩn: phát hiện → cô lập → khôi phục → hậu kiểm
+## 5. Standard Runbook: Detect → Isolate → Recover → Postmortem
 
-Mỗi sự cố cần có bản ghi `incidentId`, người chỉ huy, thời điểm, phạm vi tenant/workflow, các công cụ bị ảnh hưởng, biện pháp đã áp dụng và mốc cập nhật tiếp theo. Dùng quy trình sau làm mẫu.
+Each incident needs an `incidentId` record, incident commander, timestamp, tenant/workflow scope, affected tools, mitigations applied, and next update checkpoint. Use the following workflow as a template.
 
-### Bước 1 — Xác nhận tín hiệu
+### Step 1 — Confirm the Signal
 
-Nhận alert, phân biệt lỗi model, callback, dịch vụ nghiệp vụ và cleanup. Kiểm tra tỷ lệ lỗi so với baseline, deployment gần nhất, model ID, công cụ nào bị gọi, loại HTTP/status, hạn mức bị vượt và các turn bị ảnh hưởng.
+Acknowledge the alert and distinguish model, callback, domain service, and cleanup failures. Check error rate vs. baseline, recent deployments, model ID, invoked tools, HTTP/status types, exceeded limits, and affected turns.
 
-Không cần đọc prompt đầy đủ để chẩn đoán mọi sự cố. Tập hợp trước: `traceId`, `turnId`, `tool`, mã lỗi, thời lượng, số lần gọi, phiên bản, trạng thái xác nhận và trạng thái nghiệp vụ.
+You do not need full prompt bodies to diagnose every incident. Gather first: `traceId`, `turnId`, `tool`, error code, duration, call counts, versions, confirmation status, and business state.
 
-### Bước 2 — Đánh giá tác động và mức độ
+### Step 2 — Assess Impact and Severity
 
-Tính số request/tenant bị ảnh hưởng, xác định có thao tác ghi đã phát sinh không. Nếu có khả năng **gọi sai quyền, thao tác không mong muốn hoặc rò rỉ**, chuyển severity cao, kích hoạt chính sách an ninh dữ liệu và thông báo cho người phụ trách.
+Count affected requests/tenants and determine whether write operations occurred. If there is potential **unauthorized execution, unintended mutations, or data leakage**, escalate severity, trigger data security policies, and notify owners.
 
-### Bước 3 — Cô lập theo phạm vi nhỏ nhất
+### Step 3 — Isolate to the Narrowest Scope
 
-Ưu tiên ngừng **tool hoặc workflow có vấn đề**, thông qua allowlist, cờ cấu hình hoặc rate limit ở ứng dụng. Nếu lỗi do provider, có thể tạm chuyển sang fallback đã qua kiểm thử hợp đồng; nếu chưa có fallback đạt kiểm thử, trả lỗi dễ hiểu cho người dùng và duy trì công việc hiện có ở trạng thái an toàn.
+Prefer stopping **the problematic tool or workflow** via allowlists, config flags, or application-level rate limits. If the fault lies with the provider, fail over temporarily to a contract-tested fallback; if no tested fallback exists, return a clear error to users and keep existing work in a safe state.
 
-Đối với tool ghi dữ liệu, sau khi ngắt đường gọi mới vẫn phải đối soát các operation đang chạy; dừng HTTP request không bảo đảm backend đã rollback. Không xóa queue hoặc checkpoint để “thử lại từ đầu”.
+For data-mutating tools, after blocking new calls you must still reconcile in-flight operations; stopping an HTTP request does not guarantee the backend rolled back. Never delete queues or checkpoints just to "start over".
 
-### Bước 4 — Chọn biện pháp theo loại lỗi
+### Step 4 — Choose Action by Error Type
 
-| Loại lỗi | Có tự retry? | Việc cần làm trước khi khôi phục |
+| Error Type | Auto-Retry? | Prerequisite Before Recovery |
 |---|---|---|
-| Dữ liệu đầu vào thiếu/sai schema | Không | Trả lời xin bổ sung dữ liệu; sửa validation nếu cần |
-| 401/403 hoặc sai tenant | Không | Kiểm quyền, thu hồi quyền nếu cần, điều tra phạm vi truy cập |
-| 404 nghiệp vụ | Không, trừ khi quy ước dịch vụ khác | Trả “không tìm thấy”; không tự tạo tài nguyên |
-| 429/503 tạm thời | Có, **nếu** trong ngân sách | Dùng backoff/jitter và `Retry-After` nếu có |
-| Timeout ở tool **chỉ đọc** | Có giới hạn | Kiểm tra timeout/circuit breaker/cache |
-| Timeout sau tool **ghi** | Chưa retry ngay | Tra cứu `operationId`, xác định side effect đã hoàn tất hay chưa |
-| Vượt giới hạn vòng tool | Không lặp tự do | Dừng turn, lưu dấu vết, xem tool/schema/prompt và error mapping |
-| Chờ xác nhận quá hạn | Không tự cho phép | Đóng quyết định theo chính sách, bảo đảm lịch sử hợp lệ |
+| Missing input / schema mismatch | No | Reply asking for missing input; fix validation if needed |
+| 401/403 or wrong tenant | No | Check permissions, revoke if needed, investigate access scope |
+| Domain 404 | No, unless service contract differs | Return "not found"; never auto-create resources |
+| Transient 429/503 | Yes, **if** within budget | Use backoff/jitter and honor `Retry-After` if present |
+| Timeout on **read-only** tool | Bounded | Inspect timeouts/circuit breakers/caches |
+| Timeout after **write** tool | Do not retry immediately | Look up `operationId`, determine whether side effect completed |
+| Tool loop limit exceeded | Do not loop freely | Halt turn, persist trail, inspect tool/schema/prompt and error mapping |
+| Expired pending confirmation | Never auto-approve | Close decision per policy, keep history consistent |
 
-### Bước 5 — Khôi phục có điều kiện
+### Step 5 — Conditional Recovery
 
-Chỉ bật lại luồng khi biết rõ trạng thái của tác vụ cũ. Với operation có side effect, đối soát qua API trạng thái/nhật ký nghiệp vụ bằng **idempotency key**. Nếu kết quả là `SUCCEEDED`, phát lại **kết quả** cho workflow; nếu `NOT_EXECUTED` mới cân nhắc gọi lại; nếu `UNKNOWN`, giữ trong hàng đợi kiểm tra thủ công hoặc bộ đối soát, không mặc định ghi thêm.
+Re-enable flows only after knowing the exact state of prior tasks. For side-effecting operations, reconcile via the status API/business ledger using the **idempotency key**. If `SUCCEEDED`, replay the **saved result** to the workflow; only if `NOT_EXECUTED` consider re-invoking; if `UNKNOWN`, hold in a manual inspection queue or reconciler rather than defaulting to another write.
 
-### Bước 6 — Đánh giá chất lượng và điều kiện đóng
+### Step 6 — Quality Verification and Closure Criteria
 
-Chạy các tình huống tái hiện và một nhóm probe sau sửa: gọi đúng công cụ, đúng tenant, đúng trạng thái, không phát sinh side effect lặp, kiểm tra timeout và đóng dần alert. Ghi thời điểm khôi phục, bản build/model và trạng thái toàn bộ operation chưa xác định. Chỉ đóng incident khi đã có owner xử lý hết các mục tồn đọng.
+Run reproduction cases and a post-fix probe suite: right tool called, right tenant, right state, zero duplicate side effects, verified timeouts, and alerts clearing cleanly. Record recovery timestamp, build/model versions, and the status of every previously unknown operation. Only close the incident once owners exist for every remaining follow-up item.
 
-### Bước 7 — Hậu kiểm
+### Step 7 — Postmortem
 
-Viết timeline dựa trên trace và sự kiện được kiểm chứng; tìm nguyên nhân gốc, hệ thống phát hiện sớm hay muộn, tại sao rollback hoặc retry có/không có tác dụng. Mỗi hành động cải tiến phải có owner, mức ưu tiên, thời hạn và phép thử để chứng minh đã sửa.
+Write a timeline grounded in verified traces and events; identify root cause, whether detection was early or late, and why rollback or retry succeeded or failed. Every improvement action item must have an owner, priority, due date, and a test proving the fix.
 
-## 6. Tình huống đặc biệt: yêu cầu xác nhận bị bỏ dở
+## 6. Special Case: Abandoned Confirmation Requests
 
-Spring AI 2.1 hỗ trợ `@Tool(requiresConfirmation = true)`. Khi một phản hồi model có bất kỳ tool call cần duyệt, `ToolCallingManager` tạm dừng **cả nhóm tool call trong phản hồi đó**, chưa thực thi call nào của nhóm. `ToolCallingAdvisor` trả phản hồi có metadata chỉ ra những khóa đang chờ quyết định. Bản thân vòng gọi ở framework **không giữ trạng thái chờ**: ứng dụng phải lưu hội thoại/phản hồi thích hợp rồi tiếp tục sau khi nhận quyết định.
+Spring AI 2.1 supports `@Tool(requiresConfirmation = true)`. When a model response includes any tool call requiring approval, `ToolCallingManager` pauses **the entire group of tool calls in that response** without executing any call in the group. `ToolCallingAdvisor` returns a response carrying metadata identifying which keys await decisions. The framework loop itself **does not persist paused waiting state**: the application must save the conversation/response appropriately and resume after receiving the decision.
 
-Ví dụ tối giản:
+Minimal example:
 
 ```java
 class OrderWriteTools {
     @Tool(
         name = "cancel_order",
-        description = "Hủy đơn hàng sau khi người dùng có quyền xác nhận",
+        description = "Cancel an order after an authorized user confirms",
         requiresConfirmation = true
     )
     String cancel(String orderId) {
-        return orderService.cancelOnce(orderId); // Service phải kiểm quyền/idempotency.
+        return orderService.cancelOnce(orderId); // Service must check auth/idempotency.
     }
 }
 
 ChatResponse reply = chatClient.prompt()
-    .user("Hủy đơn ORD-17")
+    .user("Cancel order ORD-17")
     .tools(new OrderWriteTools())
     .call()
     .chatResponse();
 
 List<String> awaiting = ToolCallDecisions.awaitingDecision(reply);
 if (!awaiting.isEmpty()) {
-    // Ứng dụng lưu snapshot hội thoại/response trong kho tin cậy,
-    // gắn TTL và quyền phê duyệt. Chưa thực thi callback hủy.
+    // Application persists conversation/response snapshot in a trusted store,
+    // attaching TTL and approval rights. Cancel callback has not executed yet.
     approvalWorkflow.persistPausedReply(reply, awaiting);
 }
 ```
 
-Ví dụ minh họa cấu trúc API; `orderService` và `approvalWorkflow` là thành phần tự xây. **Không đưa paused reply từ trình duyệt gửi lại làm nguồn tin cậy**; phải đọc từ kho do server quản lý, kiểm tra đúng tenant, người phê duyệt và quyền tại thời điểm resume. Spring AI mô tả quy tắc quyết định `ToolCallDecisions` cho **mọi call** trong nhóm trước khi dùng `ToolCallingManager.executeToolCalls(prompt, reply, decisions)`.
+This example illustrates API structure; `orderService` and `approvalWorkflow` are custom-built components. **Never accept a paused reply sent back from the browser as a trusted source**; load from a server-managed store and verify tenant, approver, and permissions at resume time. Spring AI documents `ToolCallDecisions` rules covering **every call** in the group before invoking `ToolCallingManager.executeToolCalls(prompt, reply, decisions)`.
 
-Khi duyệt hết hạn hoặc người dùng rời đi:
+When an approval expires or the user abandons the flow:
 
-1. Khóa record pause theo `pauseId`, kiểm `expiresAt` và trạng thái `PENDING`; đánh dấu `EXPIRED` hoặc `DENIED` **đúng một lần**.
-2. Đưa kết quả từ chối/không có kết quả vào lịch sử theo cơ chế hội thoại đang dùng, trước khi chấp nhận một turn tiếp theo có thể yêu cầu các cặp tool call/tool result hợp lệ.
-3. Giữ phần lịch sử tối thiểu và dấu quyết định cho đến khi bảo đảm không có đường resume hợp lệ hoặc request đang chờ; sau đó mới đưa blob liên quan vào diện cleanup.
-4. Nếu đã tiếp nhận turn mới, **không tiếp tục resume** một pause cũ. Mọi yêu cầu mới phải qua quy trình xét quyền và xác nhận mới.
+1. Lock the pause record by `pauseId`, check `expiresAt` and `PENDING` state; mark `EXPIRED` or `DENIED` **exactly once**.
+2. Insert a denial/no-op result into conversation history per your conversation mechanism before accepting a new turn that requires valid tool-call/tool-result pairs.
+3. Retain minimal history and the decision trail until guaranteed no valid resume path or pending request exists; only then make associated blobs eligible for cleanup.
+4. Once a new turn has been accepted, **never resume** an older pause. Every new request must go through fresh authorization and confirmation.
 
-Tài liệu 2.1 giải thích `SessionTurnAdvisor` có thể tự bổ sung kết quả trung tính cho tool call đang chờ khi bắt đầu turn mới; với `ChatMemory` truyền thống, ứng dụng có thể cần chủ động xử lý. `ChatMemory`/`MessageChatMemoryAdvisor` được đánh dấu deprecated từ 2.1 để hướng tới session memory. Hãy kiểm tra kiểu lưu hội thoại ứng dụng thật đang dùng.
+The 2.1 docs explain that `SessionTurnAdvisor` can automatically inject neutral results for pending tool calls when a new turn begins; with legacy `ChatMemory`, the application may need to handle this explicitly. `ChatMemory`/`MessageChatMemoryAdvisor` are deprecated as of 2.1 in favor of Session Memory. Verify which conversation store your real application uses.
 
-## 7. Thiết kế vòng đời của dữ liệu tạm
+## 7. Designing the Lifecycle of Temporary Data
 
-### 7.1. Phân loại và xác định retention
+### 7.1. Classification and Determining Retention
 
-“Dữ liệu tạm” có thể bao gồm tệp CSV từ một tool export, ảnh/tệp trung gian model xử lý, kết quả tìm kiếm cache theo phiên, payload pending confirmation và artifact từ tác vụ dài. Mỗi loại cần chủ sở hữu và điều kiện xóa riêng.
+"Temporary data" may include CSV exports from an export tool, intermediate images/files processed by the model, session-scoped search caches, pending confirmation payloads, and artifacts from long-running jobs. Each type needs its own owner and deletion criteria.
 
-| Loại | Có thể xóa khi nào? | Giá trị retention **minh họa** |
+| Type | When Eligible for Deletion? | **Illustrative** Retention Value |
 |---|---|---|
-| Mảnh streaming chưa hoàn chỉnh | Khi stream kết thúc/hủy và không cần phục hồi | Giữ trong memory theo stream |
-| File trích xuất phục vụ một turn | Turn cuối đã terminal, không có lease hoặc operation đang dùng | 30 phút sau terminal |
-| Blob xuất cho người dùng tải về | Hết thời gian link, không còn download/lease hợp lệ | 24 giờ sau terminal |
-| Cache đọc qua tool | Hết TTL cache, không dùng làm bằng chứng nghiệp vụ | 15 phút từ lúc tạo |
-| Snapshot chờ phê duyệt | Chỉ sau khi đã xử lý deny/expire và không còn khả năng resume hợp lệ | Theo chính sách duyệt, ví dụ 48 giờ |
-| Dấu đối soát side effect | Sau khi có trạng thái chắc chắn và hết cửa sổ retry/đối soát | Theo chính sách nghiệp vụ, có thể dài hơn file tạm |
-| Audit log, hóa đơn, biên bản pháp lý | Theo lịch lưu giữ bắt buộc của hệ thống | **Không nằm trong cron xóa dữ liệu tạm** |
+| Incomplete streaming fragments | Once stream finishes/cancels and recovery is unnecessary | Held in memory per stream |
+| Extract file serving a single turn | Final turn is terminal, no active lease or operation uses it | 30 minutes after terminal |
+| Export blob for user download | Link expired, no active downloads/leases | 24 hours after terminal |
+| Tool-read cache | Cache TTL expired, not used as business evidence | 15 minutes from creation |
+| Pending approval snapshot | Only after deny/expire handled and no valid resume remains | Per approval policy, e.g., 48 hours |
+| Side-effect reconciliation trail | After certain final state and retry/reconciliation window closes | Per business policy, often longer than temp files |
+| Audit logs, invoices, legal records | Per mandatory system retention schedule | **Excluded from temporary data cleanup crons** |
 
-Không lấy một TTL chung áp vào mọi loại. Thời hạn cũng phải áp dụng được với tenant có yêu cầu xóa dữ liệu hoặc legal hold; các chính sách này được xét trước cleanup. Nếu blob có dữ liệu người dùng, phải tính cả backup, bản sao, URL chia sẻ, object version và log theo hệ thống lưu trữ đang sử dụng.
+Do not apply one universal TTL across all types. Retention must also respect tenant data-deletion requests and legal holds; those policies take precedence before cleanup. When blobs contain user data, account for backups, replicas, shared URLs, object versions, and logs per the storage platform in use.
 
-### 7.2. Đề xuất trạng thái
+### 7.2. Proposed State Machine
 
 ```mermaid
 stateDiagram-v2
@@ -334,14 +334,14 @@ stateDiagram-v2
     DELETED --> [*]
 ```
 
-Đây là trạng thái **lưu trữ tạm do ứng dụng xây dựng**, không phải trạng thái `ToolCallingManager`. Một operation nghiệp vụ ở `UNKNOWN` vì timeout **không** được vội xếp `FAILED` để xóa bằng chứng. Phải đối soát thành `SUCCEEDED`, `NOT_EXECUTED` hoặc đưa vào xử lý thủ công trước.
+These are **application-built temporary storage states**, not `ToolCallingManager` states. A business operation in `UNKNOWN` due to timeout must **never** be prematurely classified as `FAILED` to delete evidence. Reconcile it to `SUCCEEDED`, `NOT_EXECUTED`, or escalate for manual handling first.
 
-Đặt các trường tối thiểu: `artifactId`, `tenantId`, `kind`, `objectKey`, `state`, `createdAt`, `expiresAt`, `operationId` (nếu có), `legalHold`, `leaseOwner`, `leaseUntil`, `attempts`, `lastErrorCode`, `version`. `objectKey` phải do server sinh và bị giới hạn dưới namespace cho phép, không được nhận từ đối số do model tạo.
+Minimum fields: `artifactId`, `tenantId`, `kind`, `objectKey`, `state`, `createdAt`, `expiresAt`, `operationId` (if any), `legalHold`, `leaseOwner`, `leaseUntil`, `attempts`, `lastErrorCode`, `version`. `objectKey` must be server-generated and constrained within an allowed namespace, never accepted from model-generated arguments.
 
-### 7.3. Ví dụ schema riêng của ứng dụng
+### 7.3. Application-Specific Schema Example
 
 ```sql
--- PostgreSQL, ví dụ minh họa, không phải DDL Spring AI
+-- PostgreSQL illustrative example, not Spring AI DDL
 CREATE TABLE ai_temp_artifact (
     id UUID PRIMARY KEY,
     tenant_id TEXT NOT NULL,
@@ -365,25 +365,25 @@ CREATE INDEX ai_temp_cleanup_candidates
     WHERE legal_hold = FALSE;
 ```
 
-Bảng này là **control plane của artifact**, không phải nơi lưu bí mật trong plaintext. Nên mã hóa nội dung lưu trữ theo chính sách tổ chức, kiểm soát URL ký số và giới hạn quyền đọc/xóa object store theo prefix/tenant.
+This table is the **artifact control plane**, not a place to store plaintext secrets. Encrypt stored contents per organizational policy, control signed URLs, and scope object store read/delete permissions by prefix/tenant.
 
-## 8. Cleanup có thể chạy lại sau crash
+## 8. Crash-Safe Rerunnable Cleanup
 
-### 8.1. Điều kiện eligibility
+### 8.1. Eligibility Conditions
 
-Một record chỉ được claim để xóa nếu đồng thời thỏa mãn:
+A record may only be claimed for deletion when all of the following hold simultaneously:
 
-1. `expiresAt <= now`; đồng hồ chuẩn lấy từ backend chung hoặc DB để tránh lệch giữa worker.
-2. `state` đã terminal (`COMPLETED`, `FAILED`, `CANCELLED`, `EXPIRED`) và không có pending approval chưa được hòa giải.
-3. Không có `legalHold`, giữ theo yêu cầu pháp lý, báo cáo sự cố hoặc chính sách lưu trữ liên quan.
-4. Không có reader/job đang dùng object; lease không còn hiệu lực và có cơ chế xử lý lease chết.
-5. Operation ghi dữ liệu bên ngoài đã được đối soát; không xóa khóa idempotency/bằng chứng cần cho replay an toàn.
+1. `expiresAt <= now`; use a shared backend or DB clock to prevent worker clock skew.
+2. `state` is terminal (`COMPLETED`, `FAILED`, `CANCELLED`, `EXPIRED`) with no unresolved pending approvals.
+3. `legalHold` is false, honoring legal requests, incident holds, or relevant retention policies.
+4. No reader/job is actively using the object; any lease has expired and dead-lease handling is active.
+5. External write operations are already reconciled; never delete idempotency keys/evidence needed for safe replay.
 
-Các điều kiện phải được **kiểm tra atomically khi claim**, tránh trường hợp worker A chọn file để xóa đúng lúc worker B bắt đầu dùng lại. Trạng thái `DELETING` chặn những tác vụ mới mở cùng object. Phải thiết kế phương án nếu có yêu cầu legal hold đến trong lúc đang xóa: khóa cùng bản ghi trong bước chuyển trạng thái, cấm cấp lease mới và có chính sách xử lý những trường hợp đã xóa vật lý.
+Conditions must be **checked atomically at claim time**, preventing worker A from picking up a file for deletion just as worker B starts reusing it. State `DELETING` blocks new tasks from opening the same object. Plan for a legal hold arriving mid-deletion: lock the same record during state transitions, prohibit issuing new leases, and define policy for already physically deleted items.
 
-### 8.2. Claim theo batch, không xóa theo wildcard
+### 8.2. Batch Claiming Instead of Wildcard Deletion
 
-Ví dụ PostgreSQL sử dụng transaction claim; khi triển khai, kiểm tra thêm state transition, tenant ownership và fencing token:
+PostgreSQL example using a claim transaction; in production, also validate state transitions, tenant ownership, and fencing tokens:
 
 ```sql
 WITH eligible AS (
@@ -409,21 +409,21 @@ WHERE a.id = eligible.id
 RETURNING a.id, a.tenant_id, a.object_key, a.version;
 ```
 
-Bước SQL này chỉ **đánh dấu claim**; không gọi object store khi còn giữ transaction lâu. `:worker_id` và `version` là token để bảo đảm worker cũ không thể ghi đè kết quả của worker mới sau khi lease hết hạn. Tránh xây job bằng `DELETE FROM ... WHERE created_at < now()` rồi hy vọng không có request đang dùng.
+This SQL step only **marks the claim**; never call the object store while holding a long database transaction. `:worker_id` and `version` act as fencing tokens ensuring an older worker cannot overwrite a newer worker's outcome after lease expiry. Avoid building jobs with `DELETE FROM ... WHERE created_at < now()` hoping no request is using the data.
 
-### 8.3. Xóa vật lý, ghi nhận và retry
+### 8.3. Physical Deletion, Recording, and Retries
 
-Pseudocode Java cấp ứng dụng:
+Application-level Java pseudocode:
 
 ```java
 void cleanupOne(Claim claim) {
     try {
-        // objectKey chỉ lấy từ record đã được server claim hợp lệ.
-        // Object store policy chỉ cho phép xóa prefix dữ liệu tạm.
+        // objectKey comes solely from a record validly claimed by the server.
+        // Object store policy permits deleting only under the temp-data prefix.
         objectStore.deleteIfExists(claim.objectKey());
 
         // Conditional update: id + version + leaseOwner + state=DELETING.
-        // Chỉ ghi DELETED khi bước xóa vật lý được xác nhận thành công.
+        // Record DELETED only once physical deletion is confirmed successful.
         repository.markDeleted(claim.id(), claim.version(), claim.workerId());
         audit.recordCleanup(claim.id(), "DELETED");
     }
@@ -438,85 +438,85 @@ void cleanupOne(Claim claim) {
 }
 ```
 
-Các interface `Claim`, `objectStore`, `repository`, `audit` và exception trong ví dụ do hệ thống tự định nghĩa. Mọi ghi database phải có ràng buộc ownership/fencing; mẫu ở trên không đủ để chạy production nếu thiếu chúng. `deleteIfExists` cần có ngữ nghĩa **idempotent**; xóa một object đã mất nên được coi là hoàn tất sau khi xác minh đúng key/namespace.
+The `Claim`, `objectStore`, `repository`, `audit` interfaces and exceptions in this example are custom-defined by the system. Every database write must enforce ownership/fencing constraints; the pattern above is not production-ready without them. `deleteIfExists` must have **idempotent** semantics; deleting an already-missing object should count as complete after verifying the exact key/namespace.
 
-Thứ tự hợp lý: **claim → xóa blob → đánh dấu DELETED/tombstone → ghi audit**, với audit quan trọng cần thiết kế outbox/transaction riêng để không mất sự kiện nếu crash sau khi cập nhật. Nếu xóa blob thành công nhưng DB update thất bại, chạy lại phải an toàn. Nếu object store lỗi, giữ metadata để retry; không đánh dấu `DELETED` rồi bỏ mặc blob.
+Sound ordering: **claim → delete blob → mark DELETED/tombstone → record audit**, with critical audits backed by a dedicated outbox/transaction so events are not lost if a crash follows the update. If blob deletion succeeds yet the DB update fails, reruns must be safe. If the object store fails, keep metadata to retry; never mark `DELETED` and abandon the blob.
 
-Với object store hỗ trợ phiên bản, xóa “current version” có thể chỉ tạo delete marker. Quy tắc hết hạn *versions*, bản sao và backup cần được xử lý theo khả năng riêng của nền tảng. Không tuyên bố đã xóa hoàn toàn dữ liệu khi mới có phản hồi thành công cho một lệnh xóa logic.
+On versioned object stores, deleting the "current version" may only insert a delete marker. Expiration rules for *versions*, replicas, and backups must match your storage platform's capabilities. Never claim data is completely purged upon receiving a success response for a single logical delete command.
 
-### 8.4. Giới hạn job và đối soát orphan
+### 8.4. Job Throttling and Orphan Reconciliation
 
-Cleanup worker phải có batch size, concurrency, timeout, retry/backoff và dead-letter/quarantine sau số lần lỗi nhất định. Nếu quota API hoặc DB bị quá tải, hạ nhịp; không để job dọn dữ liệu làm nghẽn tool nghiệp vụ.
+The cleanup worker must have bounded batch sizes, concurrency, timeouts, retries/backoff, and dead-letter/quarantine after a maximum number of failures. If API quotas or DB load saturate, throttle down; never let data cleanup starve business tools.
 
-Chạy đối soát riêng theo lịch: tìm metadata `DELETING` có lease quá hạn, metadata trỏ tới blob đã mất, và blob trong prefix tạm **không còn metadata**. Với orphan blob, áp dụng thời gian chờ an toàn và kiểm tra namespace/tenant trước khi xóa; tránh quét/xóa toàn bộ bucket theo một prefix do model truyền vào. Lưu số lượng phát hiện, xử lý, bỏ qua và lỗi; tạo cảnh báo nếu backlog không giảm.
+Run scheduled orphan reconciliation separately: find `DELETING` metadata with expired leases, metadata pointing to missing blobs, and blobs under temp prefixes **with no remaining metadata**. For orphan blobs, apply a safety grace period and verify namespace/tenant before deleting; never scan/delete entire buckets using a model-supplied prefix. Track counts of discovered, resolved, skipped, and errored items; alert if backlog stops shrinking.
 
-## 9. Một incident điển hình: timeout lúc hủy đơn và file tạm chưa xóa
+## 9. Typical Incident Walkthrough: Cancellation Timeout and Uncleaned Temp File
 
-Giả sử người dùng yêu cầu “Hủy ORD-17 và xuất biên nhận”. Tool `cancel_order` đã được người dùng xác nhận; callback gửi lệnh sang hệ thống đơn hàng rồi gặp timeout. Đồng thời, tool export tạo file biên nhận nhưng phiên bị ngắt, để lại một object tạm.
+Suppose a user asks "Cancel ORD-17 and export a receipt". The `cancel_order` tool was confirmed by the user; the callback sends the command to the order system and times out. Meanwhile, the export tool generates a receipt file, then the session disconnects, leaving behind a temporary object.
 
-Diễn tiến xử lý đúng:
+Proper handling progression:
 
-1. **Phát hiện:** `traceId` cho thấy call `cancel_order` timeout, `operationId=op-17` đang có trạng thái `UNKNOWN`. Không kết luận hủy thất bại chỉ từ timeout.
-2. **Cô lập:** chặn mọi lần hủy mới của cùng `operationId`; nếu sự cố lặp rộng, tạm ẩn tool ghi hoặc dùng circuit breaker.
-3. **Đối soát:** hỏi hệ thống đơn hàng theo `op-17`. Nếu đã `CANCELLED`, cập nhật trạng thái nghiệp vụ và cho phép tiếp tục từ kết quả đã ghi. Nếu không hề thực thi và vẫn còn quyền, chỉ retry theo chính sách với **cùng** idempotency key.
-4. **Hòa giải hội thoại:** tạo kết quả tool có căn cứ, không tự gửi thông báo “đã hủy” khi chưa kiểm chứng; giữ đủ lịch sử tool call/result cho provider.
-5. **Xử lý file export:** record vẫn `IN_USE` hoặc `UNKNOWN` trong thời gian đối soát. Chỉ khi quy trình cuối đã `COMPLETED`/`FAILED` và không còn ai sử dụng thì đánh dấu terminal, đặt TTL.
-6. **Cleanup:** worker claim sau TTL, xóa đúng file export, ghi tombstone và xác minh không còn orphan. Bằng chứng side effect và audit đơn hàng vẫn lưu theo chính sách nghiệp vụ.
+1. **Detect:** `traceId` shows `cancel_order` timed out, `operationId=op-17` sits in `UNKNOWN`. Do not conclude cancellation failed from timeout alone.
+2. **Isolate:** block any new cancellation calls sharing `operationId`; if errors are widespread, temporarily hide the write tool or open a circuit breaker.
+3. **Reconcile:** query the order system using `op-17`. If already `CANCELLED`, update business state and allow continuing from the recorded result. If never executed and permissions still hold, retry only per policy using the **exact same** idempotency key.
+4. **Reconcile conversation:** produce a grounded tool result rather than claiming "cancelled" without verification; preserve valid tool-call/result history for the provider.
+5. **Handle export file:** keep the record `IN_USE` or `UNKNOWN` during reconciliation. Only once the final workflow reaches `COMPLETED`/`FAILED` and nobody still uses it, mark terminal and set TTL.
+6. **Cleanup:** worker claims after TTL, deletes the exact export file, writes the tombstone, and verifies zero orphans remain. Side-effect evidence and order audits remain retained per business policy.
 
-Nếu vội retry không có khóa idempotency, có thể hủy hai lần hoặc phát hai lần sự kiện; nếu dọn toàn bộ thư mục theo tuổi tệp khi còn đối soát, bạn có thể xóa biên nhận và bằng chứng cần thiết để khôi phục. Hai lỗi có cùng gốc: không gắn dữ liệu tạm với trạng thái nghiệp vụ có thể xác minh.
+Rushing to retry without an idempotency key can cancel twice or emit duplicate events; sweeping an entire directory by file age during active reconciliation can destroy receipts and evidence needed for recovery. Both mistakes share one root cause: failing to tie temporary data to verifiable business state.
 
-## 10. Kiểm thử trước khi bật runbook và cleanup
+## 10. Testing Before Enabling Runbooks and Cleanup
 
-Thử với service giả và môi trường staging; các ca mang side effect phải dùng dữ liệu không sản xuất:
+Test against fake services and staging environments; side-effecting cases must use non-production data:
 
-| Ca thử | Cách gây lỗi | Điều kiện PASS |
+| Test Case | Fault Injection | Pass Criteria |
 |---|---|---|
-| OB-01 | Provider timeout trước tool call | Không tự chạy callback; request kết thúc có mã lỗi rõ |
-| OB-02 | Timeout **sau** khi hệ thống ngoài ghi thành công | Đối soát ra đúng một side effect; không ghi lần hai |
-| OB-03 | Model gọi tool lặp | Giới hạn vòng dừng turn; không chạy vô hạn |
-| OB-04 | Tool trả 401/403 | Không retry; không lộ thông tin tenant/tài nguyên |
-| OB-05 | Tool runtime exception chứa dữ liệu nhạy cảm | Model/API/log công khai không nhận payload nhạy cảm |
-| OB-06 | Pending confirmation quá hạn | Không thực thi thao tác; đóng pause đúng một lần |
-| OB-07 | Resume cùng quyết định hai lần | Ứng dụng khử trùng; side effect chỉ chạy một lần |
-| OB-08 | HTTP request kết thúc nhưng callback còn chạy | Artifact chưa được xóa; lease bảo vệ dữ liệu |
-| OB-09 | Hai cleanup worker claim một record | Chỉ một owner hợp lệ tại mỗi thời điểm |
-| OB-10 | Crash sau xóa blob, trước cập nhật DB | Retry idempotent và cuối cùng ghi tombstone |
-| OB-11 | Sự cố object store/DB lúc cleanup | Có backoff, retry/quarantine và metric lỗi |
-| OB-12 | Legal hold trên record hết hạn | Không được chọn xóa |
-| OB-13 | Blob orphan hoặc metadata mồ côi | Được phát hiện, xử lý theo policy an toàn |
-| OB-14 | Cleanup được truyền path/prefix từ model | Từ chối; chỉ xóa objectKey server đã xác minh |
-| OB-15 | Mất trace qua async callback | Có trace propagation hoặc log correlation xác minh được |
-| OB-16 | Tool confirmation + tool chỉ đọc trong cùng reply | Cả nhóm chờ trước thực thi; sau duyệt chỉ call được cho phép chạy |
+| OB-01 | Provider times out before tool call | Callback does not auto-run; request ends with clear error code |
+| OB-02 | Timeout **after** external system writes successfully | Reconciles to exactly one side effect; no second write |
+| OB-03 | Model invokes tools repetitively | Loop limit halts turn; does not run infinitely |
+| OB-04 | Tool returns 401/403 | No retry; leaks no tenant/resource details |
+| OB-05 | Tool runtime exception contains sensitive data | Model/API/public logs receive zero sensitive payload |
+| OB-06 | Pending confirmation expires | Operation never executes; pause closes exactly once |
+| OB-07 | Same decision resumed twice | Application deduplicates; side effect runs only once |
+| OB-08 | HTTP request finishes while callback still runs | Artifact is not deleted; lease protects data |
+| OB-09 | Two cleanup workers claim one record | Only one valid owner at any point in time |
+| OB-10 | Crash after deleting blob, before DB update | Idempotent retry completes and writes tombstone |
+| OB-11 | Object store/DB outage during cleanup | Backoff, retry/quarantine, and error metrics fire |
+| OB-12 | Legal hold on expired record | Excluded from deletion candidates |
+| OB-13 | Orphan blob or orphaned metadata | Detected and handled per safe policy |
+| OB-14 | Cleanup passed a path/prefix from model | Rejected; deletes only server-verified `objectKey` |
+| OB-15 | Trace lost across async callback | Trace propagation or log correlation verified |
+| OB-16 | Confirmation tool + read-only tool in same reply | Whole group waits before execution; after approval only permitted calls run |
 
-Với runbook, nên diễn tập sự cố có thời gian giới hạn: ai phát hiện, ai được ngắt tool, ai đối soát side effect, có thể khôi phục từ snapshot hay không, và thời gian từ lúc alert đến lúc giảm tác động. Chạy cả **dry run cleanup**: thống kê danh sách artifact “sẽ xóa” theo điều kiện, kiểm số lượng/tenant/kind; chỉ sau khi kiểm chứng mới bật mode xóa thật.
+For runbooks, conduct time-boxed incident drills: who detects, who disables the tool, who reconciles side effects, whether state recovers from snapshots, and time from alert to impact mitigation. Also run **dry-run cleanup**: list artifacts "eligible for deletion" under your predicates and inspect counts/tenants/kinds; enable live deletion only after verification.
 
-## 11. Điều kiện nghiệm thu cho vận hành
+## 11. Operational Readiness Acceptance Criteria
 
-Bộ quy trình được coi là sử dụng được khi:
+The operational workflows are ready for production when:
 
-- Mỗi tool có owner, phân quyền, timeout, retry/idempotency và tài liệu xử lý lỗi rõ ràng.
-- Sự cố có correlation ID nối được API → model → callback → dịch vụ ngoài, với telemetry che nội dung nhạy cảm.
-- Có ngưỡng giới hạn tool call, cách kết thúc loop và phương án cho các yêu cầu chờ xác nhận.
-- Artifact tạm có TTL theo loại, trạng thái terminal, lease/fencing, legal hold, cleanup idempotent và đối soát orphan.
-- Các thao tác side effect không bị lặp khi timeout, pause resume hoặc callback bị retry.
-- Có dashboard, alert và quy tắc chuyển người xử lý; postmortem tạo ra phép thử hồi quy cụ thể.
-- Đã diễn tập ít nhất lỗi timeout sau side effect và crash giữa quá trình xóa, có bằng chứng hệ thống phục hồi đúng.
+- Every tool has an owner, authorization rules, timeouts, retry/idempotency rules, and documented error handling.
+- Incidents carry correlation IDs linking API → model → callback → external service, with telemetry masking sensitive contents.
+- Tool call caps, loop termination behavior, and handling for awaiting-confirmation requests are defined.
+- Temporary artifacts have per-kind TTLs, terminal states, leases/fencing, legal holds, idempotent cleanup, and orphan reconciliation.
+- Side-effecting operations never duplicate under timeouts, pause/resume, or callback retries.
+- Dashboards, alerts, and escalation rules exist; postmortems produce concrete regression tests.
+- Drills have executed at least post-side-effect timeouts and mid-deletion crashes with proof of proper recovery.
 
-**Lưu ý về quyền sở hữu:** Spring AI chịu trách nhiệm framework cho việc khai báo/cấp tool và điều phối vòng gọi theo API cấu hình. Quy tắc xóa dữ liệu tạm, SLA, giao dịch nghiệp vụ, quyền tenant, kho lưu trạng thái chờ duyệt, idempotency và chính sách giữ chứng cứ là trách nhiệm của ứng dụng cùng hạ tầng vận hành.
+**Ownership note:** Spring AI owns the framework responsibilities for declaring/providing tools and orchestrating the call loop per configured APIs. Temporary data deletion rules, SLAs, business transactions, tenant authorization, pending-approval storage, idempotency, and evidence retention policies belong to the application and operational infrastructure.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-1. Vì sao không nên xóa tệp theo `createdAt` ngay khi request HTTP timeout?
-2. Một lệnh ghi gặp timeout nhưng dịch vụ ngoài có thể đã thực hiện: trước retry cần đọc trạng thái nào và theo khóa gì?
-3. Vì sao `ToolCallDecisions.awaitingDecision(reply)` quan trọng hơn việc chỉ đọc `content()` trong luồng phê duyệt?
-4. Khi cleanup crash sau khi xóa blob nhưng trước khi cập nhật database, điều gì giúp lần chạy sau an toàn?
-5. Bạn sẽ đặt gì trong metric label, gì trong trace/log để vừa chẩn đoán được sự cố vừa kiểm soát cardinality và dữ liệu nhạy cảm?
-6. Hãy đề xuất hai chỉ số định lượng chứng minh cleanup có tiến triển và hai điều kiện bắt buộc trước khi bật lại tool ghi sau incident.
+1. Why should files not be deleted by `createdAt` right when an HTTP request times out?
+2. A write command timed out, yet the external service may have executed it: before retrying, which state must be queried and by which key?
+3. Why is `ToolCallDecisions.awaitingDecision(reply)` more important than just reading `content()` in an approval workflow?
+4. When cleanup crashes after deleting a blob yet before updating the database, what makes the subsequent run safe?
+5. What would you place in metric labels vs. traces/logs to diagnose incidents while controlling cardinality and sensitive data?
+6. Propose two quantitative metrics proving cleanup is making progress and two mandatory prerequisites before re-enabling a write tool after an incident.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI 2.1 — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): vòng `ToolCallingAdvisor`, `ToolContext`, giới hạn lượt gọi, lỗi tool và quan sát.
-- [Spring AI 2.1 — Tool Call Confirmation](https://docs.spring.io/spring-ai/reference/api/tools/tool-call-confirmation.html): `requiresConfirmation`, quyết định, cách resume và pause bị bỏ dở.
-- [Spring AI 2.1 — ToolCallingAdvisor](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html): lifecycle của advisor, kết thúc vòng, memory bên trong/bên ngoài loop.
-- [Spring AI 2.1 — Observability](https://docs.spring.io/spring-ai/reference/observability/): observation của `ChatClient`, model và tool, chính sách log nội dung.
-- [Spring Boot — Actuator/Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): cấu hình Micrometer Observation và tracing ở ứng dụng.
+- [Spring AI 2.1 — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): `ToolCallingAdvisor` loop, `ToolContext`, call limits, tool errors, and observations.
+- [Spring AI 2.1 — Tool Call Confirmation](https://docs.spring.io/spring-ai/reference/api/tools/tool-call-confirmation.html): `requiresConfirmation`, decisions, resuming, and abandoned pauses.
+- [Spring AI 2.1 — ToolCallingAdvisor](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html): advisor lifecycle, loop termination, memory inside/outside the loop.
+- [Spring AI 2.1 — Observability](https://docs.spring.io/spring-ai/reference/observability/): `ChatClient`, model, and tool observations, content logging policies.
+- [Spring Boot — Actuator/Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): configuring Micrometer Observation and tracing in applications.

@@ -1,34 +1,34 @@
-# Firewall từ chối đường dẫn hoặc header hợp lệ của client
+# Firewall Rejects Valid Client Paths or Headers
 
-> **Chương:** Chẩn đoán lỗi  
-> **Module:** `SPRING_SECURITY_HTTP_PROTECTION` — áp dụng các lớp phòng vệ HTTP và trình duyệt trong Spring Security, gồm CSRF, CORS, security headers, CSP, HSTS, HTTP firewall và session; kiểm thử các tình huống Servlet/Reactive và chẩn đoán xung đột bảo mật khi triển khai.  
-> **Nhiệm vụ học tập:** Xác định nguyên nhân request có vẻ hợp lệ đối với client/nghiệp vụ nhưng bị firewall từ chối; phân biệt **Servlet `StrictHttpFirewall`** và **Reactive `StrictServerWebExchangeFirewall`**; tái hiện an toàn, thu thập bằng chứng, sửa phía client/proxy khi có thể, chỉ nới chính sách theo giới hạn hẹp và có kiểm thử hồi quy.
+> **Chapter:** Error Diagnostics  
+> **Module:** `SPRING_SECURITY_HTTP_PROTECTION` — applying HTTP and browser defense layers in Spring Security, including CSRF, CORS, security headers, CSP, HSTS, HTTP firewall, and session; testing Servlet/Reactive scenarios and diagnosing security conflicts during deployment.  
+> **Learning Task:** Identify why a request that looks valid to the client or business logic is rejected by the firewall; distinguish between **Servlet `StrictHttpFirewall`** and **Reactive `StrictServerWebExchangeFirewall`**; reproduce safely, gather evidence, fix on the client/proxy side when possible, and relax policy only within narrow limits with regression tests.
 
-Một người dùng có URL `/orders/AB%2F2026`, một SPA gửi header `User-Agent` từ thiết bị đặc biệt, hoặc reverse proxy chuyển đường dẫn thành `/api//v1/orders`. Backend có controller phù hợp nhưng trả `400` trước khi vào controller. Nhìn từ client, URL có thể là “đường dẫn hợp lệ”; nhìn từ firewall, chuỗi ấy lại có thể chứa **cách biểu diễn không chuẩn hóa, ký tự mã hóa nguy hiểm hoặc header không hợp lệ theo ranh giới bảo mật**.
+A user has the URL `/orders/AB%2F2026`, an SPA sends a `User-Agent` header from a special device, or a reverse proxy turns the path into `/api//v1/orders`. The backend has a matching controller, yet returns `400` before entering the controller. From the client's perspective, the URL may look like a "valid path"; from the firewall's perspective, that string may contain **an unnormalized representation, dangerous encoded characters, or headers that violate security boundaries**.
 
-**Điểm mấu chốt:** *“Client cố ý gửi” không đồng nghĩa “an toàn để Spring Security chấp nhận”*. Khi nhiều thành phần decode/normalize theo cách khác nhau, attacker có thể lợi dụng sự khác biệt để đi vòng `requestMatchers`, HTTP firewall, path mapping hoặc reverse proxy. Vì vậy giải pháp mặc định là **tìm nguồn làm biến dạng request và sửa biểu diễn ở biên**, không phải tắt firewall.
+**Key takeaway:** *"Intentionally sent by the client" does not mean "safe for Spring Security to accept."* When multiple components decode or normalize differently, an attacker can exploit the discrepancy to bypass `requestMatchers`, the HTTP firewall, path mapping, or the reverse proxy. Therefore, the default approach is to **find what is distorting the request and fix the representation at the boundary**, rather than turning off the firewall.
 
-## 1. Mục tiêu và phạm vi chẩn đoán
+## 1. Objectives and Diagnostic Scope
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Nhận biết signature của `RequestRejectedException` và `ServerExchangeRejectedException`, phân biệt với `401`, `403`, `404`, `405`, lỗi CSRF/CORS, lỗi request parser của container và WAF/gateway.
-2. Hiểu đường đi request trước controller: client → CDN/WAF → reverse proxy → servlet container/Netty → security firewall → filter chain → authorization → handler/controller.
-3. Giải thích các trường hợp URL bị từ chối: path traversal, ký tự `;`, `%2F`, `%5C`, `%25`, `%00`, `//`, CR/LF, encoded dot và normalization không nhất quán.
-4. Nhận biết HTTP method ngoài allowlist; header/parameter name/value chứa ký tự điều khiển, ký tự Unicode không được định nghĩa hoặc sai encoding; phân biệt lỗi header ở proxy, HTTP parser và firewall.
-5. Tái hiện bằng `MockHttpServletRequest`/`StrictHttpFirewall`, `MockMvc`, `StrictServerWebExchangeFirewall`/`MockServerWebExchange`, `WebTestClient` và HTTP integration qua đúng reverse proxy.
-6. Tùy chỉnh **có chọn lọc** `setAllowSemicolon`, `setAllowedHttpMethods`, `setAllowedHeaderValues`/`setAllowedHeaderNames` khi đã thẩm định và có test âm tính.
-7. Không đưa raw URL nhạy cảm, `Cookie`, `Authorization`, PII hay header injection payload vào logs; ghi reason code/metrics và giữ HTTP response 4xx ổn định.
+1. Recognize the signatures of `RequestRejectedException` and `ServerExchangeRejectedException`, distinguishing them from `401`, `403`, `404`, `405`, CSRF/CORS errors, container request parser errors, and WAF/gateway rejections.
+2. Understand the request path before the controller: client → CDN/WAF → reverse proxy → servlet container/Netty → security firewall → filter chain → authorization → handler/controller.
+3. Explain URL rejection cases: path traversal, `;`, `%2F`, `%5C`, `%25`, `%00`, `//`, CR/LF, encoded dots, and inconsistent normalization.
+4. Identify HTTP methods outside the allowlist; header/parameter names or values containing control characters, undefined Unicode characters, or invalid encoding; and distinguish header errors at the proxy, HTTP parser, and firewall.
+5. Reproduce issues using `MockHttpServletRequest`/`StrictHttpFirewall`, `MockMvc`, `StrictServerWebExchangeFirewall`/`MockServerWebExchange`, `WebTestClient`, and HTTP integration tests through the actual reverse proxy.
+6. **Selectively** customize `setAllowSemicolon`, `setAllowedHttpMethods`, and `setAllowedHeaderValues`/`setAllowedHeaderNames` once reviewed and paired with negative tests.
+7. Avoid putting sensitive raw URLs, `Cookie`, `Authorization`, PII, or header injection payloads in logs; record reason codes/metrics and keep HTTP 4xx responses consistent.
 
-**Lưu ý phiên bản:** `StrictHttpFirewall` và `HttpFirewall` thuộc Spring Security Servlet. `StrictServerWebExchangeFirewall`, `ServerWebExchangeFirewall` và `ServerExchangeRejectedException` áp dụng cho WebFlux từ Spring Security **6.4 trở lên**. Với bản 6.3 hoặc thấp hơn, không mặc nhiên sao chép Reactive firewall APIs hiện đại; kiểm tra BOM và Javadoc của phiên bản đang triển khai.
+**Version note:** `StrictHttpFirewall` and `HttpFirewall` belong to Spring Security Servlet. `StrictServerWebExchangeFirewall`, `ServerWebExchangeFirewall`, and `ServerExchangeRejectedException` apply to WebFlux starting in Spring Security **6.4 and later**. For version 6.3 or earlier, do not blindly copy modern Reactive firewall APIs; check the BOM and Javadoc for the deployed version.
 
-## 2. Firewall nằm ở đâu trong đường xử lý request?
+## 2. Where Does the Firewall Sit in the Request Processing Path?
 
 ```mermaid
 flowchart TD
     A["Browser/mobile/SDK"] --> B["CDN / WAF / API Gateway"]
     B --> C["Reverse proxy / ingress"]
-    C --> D["HTTP parser: Tomcat/Jetty/Undertow hoặc Netty"]
+    C --> D["HTTP parser: Tomcat/Jetty/Undertow or Netty"]
     D --> E{"Spring Security firewall"}
     E -- "Reject suspicious path/method/header" --> F["Request rejected handler -> 4xx"]
     E -- "Accept / wrap" --> G["Security filter chain"]
@@ -38,35 +38,35 @@ flowchart TD
     J --> K["Application response"]
 ```
 
-**Servlet:** `FilterChainProxy` dùng `HttpFirewall` để kiểm tra và wrap `HttpServletRequest` trước khi chọn/mở security filters. `StrictHttpFirewall` thường được dùng mặc định. Khi từ chối, phát `RequestRejectedException`, được `RequestRejectedHandler` xử lý (cấu hình mặc định hiện đại thường là `HttpStatusRequestRejectedHandler` với `400`).
+**Servlet:** `FilterChainProxy` uses `HttpFirewall` to inspect and wrap `HttpServletRequest` before selecting/running security filters. `StrictHttpFirewall` is typically used by default. When rejecting, it throws `RequestRejectedException`, which is handled by `RequestRejectedHandler` (the modern default configuration is usually `HttpStatusRequestRejectedHandler` returning `400`).
 
-**Reactive:** `WebFilterChainProxy` dùng `ServerWebExchangeFirewall` để kiểm tra `ServerWebExchange` trước khi chạy `SecurityWebFilterChain`. `StrictServerWebExchangeFirewall` ném `ServerExchangeRejectedException`; `ServerExchangeRejectedHandler` (mặc định `HttpStatusExchangeRejectedHandler`) trả **400** trong triển khai hiện đại.
+**Reactive:** `WebFilterChainProxy` uses `ServerWebExchangeFirewall` to inspect `ServerWebExchange` before running `SecurityWebFilterChain`. `StrictServerWebExchangeFirewall` emits `ServerExchangeRejectedException`; `ServerExchangeRejectedHandler` (default `HttpStatusExchangeRejectedHandler`) returns **400** in modern deployments.
 
-**Các lớp trước Spring có thể từ chối trước:**
+**Layers before Spring that can reject earlier:**
 
-- CDN/WAF chặn URL trông như SQLi/traversal hoặc header không thuộc chính sách.
-- Ingress/proxy normalize `//`, decode `%2F` hoặc sửa `Host`/`X-Forwarded-*`.
-- Tomcat/Jetty/Netty HTTP parser từ chối request line/header malformed.
-- API gateway không hỗ trợ HTTP verb mới hoặc giới hạn header size.
+- CDN/WAF blocks URLs that look like SQLi/traversal or headers outside its policy.
+- Ingress/proxy normalizes `//`, decodes `%2F`, or modifies `Host`/`X-Forwarded-*`.
+- Tomcat/Jetty/Netty HTTP parser rejects malformed request lines/headers.
+- API gateway does not support a new HTTP verb or enforces header size limits.
 
-Do đó **chỉ nhìn status `400` không kết luận Spring Security firewall là thủ phạm**.
+Therefore, **seeing status `400` alone does not prove Spring Security's firewall is the culprit**.
 
-### 2.1. Bảng chẩn đoán theo triệu chứng
+### 2.1. Symptom-Based Diagnostic Table
 
-| Kết quả quan sát | Có thể xảy ra ở đâu? | Bằng chứng cần tìm |
+| Observed result | Where might it occur? | Evidence to look for |
 | --- | --- | --- |
-| `400` cùng `RequestRejectedException` trong ứng dụng Servlet | `StrictHttpFirewall` / `FilterChainProxy` | Log exception class, reason code, request ID, raw path đã redaction. |
-| `400` cùng `ServerExchangeRejectedException` WebFlux | `StrictServerWebExchangeFirewall` | Handler/metric reactive rejection, path/method/headers đã lọc. |
-| `400` nhưng app **không có request trace** | CDN/WAF, proxy, container parser, network | Edge logs, gateway request ID, HTTP parser error, status từ từng hop. |
-| `401` | Authentication chưa có/hết hạn/không hợp lệ | `AuthenticationEntryPoint` hoặc `ServerAuthenticationEntryPoint`. |
-| `403` | CSRF failure, thiếu quyền, CORS policy, other access denied | `AccessDeniedHandler`/`CsrfFilter` và policy tương ứng. |
-| `404` | Không có mapping hoặc policy cố ý trả 404 | Kiểm tra handler mapping, firewall rejected handler status nếu đã customize. |
-| `405` | Mapping/controller không hỗ trợ method | HTTP method restriction ở MVC/WebFlux, **khác** allowlist của firewall. |
-| `431` / `400` header quá lớn | Proxy/container/header size limit | Gateway/container config và header byte count. |
+| `400` with `RequestRejectedException` in a Servlet app | `StrictHttpFirewall` / `FilterChainProxy` | Exception class log, reason code, request ID, redacted raw path. |
+| `400` with `ServerExchangeRejectedException` in WebFlux | `StrictServerWebExchangeFirewall` | Reactive rejection handler/metric, filtered path/method/headers. |
+| `400` with **no request trace** in the app | CDN/WAF, proxy, container parser, network | Edge logs, gateway request ID, HTTP parser error, status from each hop. |
+| `401` | Missing/expired/invalid authentication | `AuthenticationEntryPoint` or `ServerAuthenticationEntryPoint`. |
+| `403` | CSRF failure, missing permissions, CORS policy, other access denied | `AccessDeniedHandler`/`CsrfFilter` and the corresponding policy. |
+| `404` | No matching mapping or policy intentionally returning 404 | Check handler mapping and firewall rejected handler status if customized. |
+| `405` | Mapping/controller does not support the method | HTTP method restriction in MVC/WebFlux, **distinct from** the firewall allowlist. |
+| `431` / `400` header too large | Proxy/container/header size limit | Gateway/container configuration and header byte count. |
 
-Không nên viết một exception handler `@ControllerAdvice` rồi hy vọng sẽ bắt hết các rejection: firewall có thể reject **trước DispatcherServlet/handler mapping**. Trong Servlet dùng `RequestRejectedHandler`; WebFlux dùng `ServerExchangeRejectedHandler` đúng tầng.
+Do not write a `@ControllerAdvice` exception handler expecting to catch all rejections: the firewall can reject **before `DispatcherServlet`/handler mapping**. Use `RequestRejectedHandler` in Servlet and `ServerExchangeRejectedHandler` in WebFlux at the proper layer.
 
-### 2.2. Ví dụ HTTP request được client cho là hợp lệ
+### 2.2. Example HTTP Request Considered Valid by the Client
 
 ```http
 GET /api/invoices/AB%2F2026 HTTP/1.1
@@ -75,111 +75,111 @@ Accept: application/json
 User-Agent: ExampleMobileClient/1.0
 ```
 
-Client xem `AB/2026` là mã invoice **chứa slash**, encode thành `AB%2F2026` trong một path segment. Nhưng nếu Spring Security, proxy và handler mapping không đồng ý về việc decode `%2F`, cùng request có thể được hiểu là **một segment** hoặc **hai segments**, thay đổi quy tắc authorization.
+The client treats `AB/2026` as an invoice code **containing a slash**, encoding it as `AB%2F2026` inside a single path segment. However, if Spring Security, the proxy, and handler mapping disagree on decoding `%2F`, the same request can be interpreted as **one segment** or **two segments**, altering authorization rules.
 
-**Cách sửa thường tốt hơn:** đưa mã invoice qua **query parameter đã encode**, dùng opaque ID an toàn cho path hoặc thiết kế mã canonical chỉ chứa ký tự URL path không mơ hồ. Đừng mở `setAllowUrlEncodedSlash(true)` cho toàn ứng dụng chỉ vì một format ID.
+**Better fix:** pass the invoice code via an **encoded query parameter**, use a path-safe opaque ID, or design a canonical code containing only unambiguous URL path characters. Do not enable `setAllowUrlEncodedSlash(true)` across the entire application just for one ID format.
 
-## 3. Vì sao URL “hợp lệ theo RFC” vẫn bị StrictHttpFirewall từ chối?
+## 3. Why Are "RFC-Valid" URLs Still Rejected by StrictHttpFirewall?
 
-HTTP URL syntax có thể cho phép nhiều cách biểu diễn; **bảo mật lại cần một cách diễn giải duy nhất giữa các lớp**. Những biểu diễn khác nhau của một URL có thể gây **path traversal, authorization bypass, parser differential hoặc request smuggling-like ambiguity** nếu các hops decode/normalize không nhất quán.
+HTTP URL syntax may allow multiple representations; **security, however, requires a single consistent interpretation across all layers**. Different representations of one URL can cause **path traversal, authorization bypass, parser differentials, or request-smuggling-like ambiguity** if hops decode/normalize inconsistently.
 
-`StrictHttpFirewall` bác bỏ URL không normalized và một số ký tự/chuỗi nguy hiểm theo chính sách mặc định. Một số trường hợp có setter tùy chỉnh, nhưng **không có flag an toàn để tắt hoàn toàn kiểm tra normalization** trong Strict firewall. Spring Security đặc biệt cảnh báo rằng chuyển sang `DefaultHttpFirewall`/normalize trước firewall có thể mong manh và làm yếu bảo đảm bảo mật.
+`StrictHttpFirewall` rejects unnormalized URLs and certain dangerous characters/sequences under its default policy. Some cases have configuration setters, but **there is no safe flag to completely disable normalization checks** in the Strict firewall. Spring Security specifically warns that switching to `DefaultHttpFirewall` or normalizing before the firewall can be fragile and weaken security guarantees.
 
-### 3.1. Các biểu diễn URL cần phân biệt
+### 3.1. URL Representations to Distinguish
 
-| Ví dụ request-target | Vì sao đáng nghi/khó chấp nhận | Phương án sửa ưu tiên |
+| Example request-target | Why suspicious/unacceptable | Preferred fix |
 | --- | --- | --- |
-| `/api//orders` | Dấu slash trùng, hai lớp có thể normalize khác nhau. | Client/proxy tạo đường dẫn `/api/orders` duy nhất. |
-| `/a/../admin` | Dot-segment traversal, có thể lệch route/authorization. | Canonicalize tại client/trusted edge và reject nếu bất thường; không nhận raw traversal. |
-| `/a/%2e%2e/admin` | Encoded dot có thể biến thành traversal sau decode. | Không nới encoded period cho route nhạy cảm; đổi path format. |
-| `/download/a%2Fb` | Encoded slash thay đổi số path segments. | Chuyển ID sang query/opaque path-safe reference. |
-| `/path%5cadmin` | Encoded backslash; một số stack xem như separator. | Không dùng backslash trong path; reject. |
-| `/app;v=2/page` | Semicolon/path parameters, matrix variables/`jsessionid`. | Ưu tiên query/headers; chỉ bật semicolon nếu thực sự cần. |
-| `/x%252Fy` | Encoded percent, có thể gây **double decoding**. | Chuẩn hóa encoding ở nguồn, hạn chế decode một lần rõ ràng. |
-| `/foo%00bar` | Null byte có thể làm hỏng parser/native layer. | Reject, không cho phép NUL. |
-| `/api%0d%0aX-Test:1` | CR/LF có thể tạo ambiguity/injection. | Reject, không nới CR/LF. |
-| Path chứa ký tự Unicode literal chưa encode trong request URI | Phụ thuộc client/proxy/container; Strict yêu cầu URI ASCII printable ở tầng này. | Encode UTF-8 percent một lần theo URI standard, tránh double encode. |
+| `/api//orders` | Duplicate slash; two layers may normalize differently. | Client/proxy produces a single canonical `/api/orders` path. |
+| `/a/../admin` | Dot-segment traversal; can skew routing/authorization. | Canonicalize at client/trusted edge and reject anomalies; do not accept raw traversal. |
+| `/a/%2e%2e/admin` | Encoded dots can turn into traversal after decoding. | Do not allow encoded periods on sensitive routes; change path format. |
+| `/download/a%2Fb` | Encoded slash changes the number of path segments. | Move the ID to a query parameter or opaque path-safe reference. |
+| `/path%5cadmin` | Encoded backslash; some stacks treat it as a separator. | Do not use backslashes in paths; reject. |
+| `/app;v=2/page` | Semicolon/path parameters, matrix variables/`jsessionid`. | Prefer query/headers; enable semicolon only if genuinely needed. |
+| `/x%252Fy` | Encoded percent; can cause **double decoding**. | Standardize encoding at the source; strictly decode once explicitly. |
+| `/foo%00bar` | Null byte can break parsers/native layers. | Reject; do not allow NUL. |
+| `/api%0d%0aX-Test:1` | CR/LF can create ambiguity/injection. | Reject; do not allow CR/LF. |
+| Path containing unencoded literal Unicode chars in request URI | Depends on client/proxy/container; Strict requires printable ASCII URIs at this layer. | Percent-encode UTF-8 once per URI standards; avoid double encoding. |
 
-**Không thực hiện “decode cho tới khi không còn %”**. Double decoding lặp lại có thể biến một chuỗi đang bị chặn thành path traversal hoặc separator. Các lớp cần có thỏa thuận rõ ràng: **canonicalization diễn ra ở đâu, một lần hay không, theo charset nào, và policy kiểm tra bản encoded lẫn decoded như thế nào**.
+**Do not "decode until no `%` remains."** Repeated double decoding can turn a blocked string into path traversal or a separator. Layers must have an explicit contract: **where canonicalization occurs, whether it happens once, under which charset, and how policies inspect both encoded and decoded forms**.
 
-### 3.2. Đường dẫn, query string, path parameters và contextPath không đồng nhất
+### 3.2. Inconsistent Path, Query String, Path Parameters, and contextPath
 
-Servlet có những giá trị:
+Servlet exposes these values:
 
 ```text
-requestURI = /store/api/orders/AB%2F2026    (không bao gồm query string)
+requestURI = /store/api/orders/AB%2F2026    (does not include query string)
 contextPath = /store
-servletPath = /api/orders/AB/2026            (có thể được container decode)
-pathInfo    = (tùy mapping)
+servletPath = /api/orders/AB/2026            (may be decoded by the container)
+pathInfo    = (depends on mapping)
 queryString = page=1
 ```
 
-Đây chỉ là ví dụ **sự khác biệt có thể xảy ra**; giá trị chính xác phụ thuộc servlet mapping/container. `getRequestURI()` không chứa dấu `?` hoặc query string; `servletPath` và `pathInfo` có thể đã decoded. Spring Security dựa trên paths trong phạm vi application để match rules; khi request bị rewrite ở proxy, không thể suy toàn bộ từ `request.getRequestURL()`.
+This is only an example of **discrepancies that can occur**; exact values depend on servlet mapping and container. `getRequestURI()` does not include `?` or the query string; `servletPath` and `pathInfo` may already be decoded. Spring Security evaluates application-scoped paths to match rules; when requests are rewritten at a proxy, the full context cannot always be inferred from `request.getRequestURL()`.
 
-Nếu access rule match `/admin/**` nhưng proxy/container và Spring Security hiểu encoded path khác nhau, có nguy cơ route thực vào `/admin` dù security matcher đánh giá path khác. **Giữ `FilterChainProxy`/`WebFilterChainProxy` và defense-in-depth method security**, không bỏ firewall để “làm URL chạy”.
+If an access rule matches `/admin/**` while the proxy/container and Spring Security interpret the encoded path differently, real traffic could reach `/admin` even though the security matcher evaluated a different path. **Keep `FilterChainProxy`/`WebFilterChainProxy` and defense-in-depth method security**; do not remove the firewall just to "make the URL work."
 
-## 4. Phân biệt URL reject, header reject và HTTP method reject
+## 4. Distinguishing URL Rejections, Header Rejections, and HTTP Method Rejections
 
 ```mermaid
 flowchart TD
-    A["Client request thất bại"] --> B{"App nhận request?"}
-    B -- "Không" --> C["WAF / proxy / HTTP parser"]
-    B -- "Có" --> D{"Có RequestRejectedException / ServerExchangeRejectedException?"}
-    D -- "Không" --> E["Auth/CSRF/CORS/route/parser khác"]
-    D -- "Có" --> F{"Exception reason?"}
-    F -- "URL / normalization" --> G["So raw path và routed path; canonicalize ở nguồn"]
-    F -- "Method" --> H["Client method và allowed methods; thêm duy nhất method cần thiết"]
-    F -- "Header / parameter" --> I["Tên/giá trị và encoding; kiểm tra control chars"]
-    F -- "Host" --> J["Host allowlist, trusted proxy và forward headers"]
-    G --> K["Regression positive + malicious negative"]
+    A["Client request fails"] --> B{"Did app receive request?"}
+    B -- "No" --> C["WAF / proxy / HTTP parser"]
+    B -- "Yes" --> D{"RequestRejectedException / ServerExchangeRejectedException?"}
+    D -- "No" --> E["Auth/CSRF/CORS/route/other parser"]
+    D -- "Yes" --> F{"Exception reason?"}
+    F -- "URL / normalization" --> G["Compare raw path and routed path; canonicalize at source"]
+    F -- "Method" --> H["Client method vs allowed methods; add only needed method"]
+    F -- "Header / parameter" --> I["Name/value and encoding; check control chars"]
+    F -- "Host" --> J["Host allowlist, trusted proxy, and forward headers"]
+    G --> K["Positive + malicious negative regression"]
     H --> K
     I --> K
     J --> K
 ```
 
-**HTTP method allowlist mặc định** của `StrictHttpFirewall`/`StrictServerWebExchangeFirewall` trong tài liệu Spring Security gồm `DELETE`, `GET`, `HEAD`, `OPTIONS`, `PATCH`, `POST`, `PUT`. Nếu client gửi `PROPFIND`, `MKCOL` hoặc HTTP method custom, firewall có thể reject trước controller. **Không** gọi `setUnsafeAllowAnyHttpMethod(true)` như phương án đầu tiên — nó bỏ toàn bộ kiểm tra method, mở rủi ro verb tampering/XST.
+**Default HTTP method allowlist** of `StrictHttpFirewall`/`StrictServerWebExchangeFirewall` in Spring Security documentation includes `DELETE`, `GET`, `HEAD`, `OPTIONS`, `PATCH`, `POST`, and `PUT`. If a client sends `PROPFIND`, `MKCOL`, or a custom HTTP method, the firewall can reject it before the controller. Do **not** call `setUnsafeAllowAnyHttpMethod(true)` as a first resort — it disables all method checking and opens verb tampering/XST risks.
 
-**Header và parameter validation** thường kiểm tra ký tự ISO control hoặc Unicode undefined. `User-Agent`/`Referer` từ một thiết bị hoặc SDK có thể qua proxy/container thành chuỗi mà Spring coi không hợp lệ; không phải cứ header có chữ Unicode là tự động bị chặn trong mọi phiên bản/browser. Hãy xác minh **bytes và cách decode**, loại ký tự bị từ chối và request thực trên dây.
+**Header and parameter validation** typically checks for ISO control characters or undefined Unicode code points. A `User-Agent`/`Referer` from a device or SDK may pass through a proxy/container as a string Spring considers invalid; having Unicode characters in a header does not automatically mean it is blocked across every version or browser. Verify the **bytes and decoding behavior**, the rejected character class, and the actual request on the wire.
 
-**Host validation** có thể do app tự cấu hình `setAllowedHostnames(...)` hoặc gateway/host policy khác. Nếu Host bị reject, xác minh trusted host, forwarded headers và virtual host; không nới `allowedHostnames` thành `true` khi triển khai đa tenant.
+**Host validation** can come from app-configured `setAllowedHostnames(...)` or another gateway/host policy. If `Host` is rejected, verify trusted hosts, forwarded headers, and virtual hosts; do not relax `allowedHostnames` to `true` in multi-tenant deployments.
 
-### 4.1. RequestRejectedException khác BadCredentialsException
+### 4.1. RequestRejectedException vs BadCredentialsException
 
-| Ngoại lệ / handler | Điều gì được kiểm tra? | Có đi đến authentication? |
+| Exception / handler | What is checked? | Does it reach authentication? |
 | --- | --- | --- |
-| `RequestRejectedException` (Servlet) | Firewall request-target/method/headers/host. | Có thể **chưa đến authentication filters**. |
-| `ServerExchangeRejectedException` (Reactive) | Reactive firewall. | Có thể **chưa đến authentication web filters**. |
-| `AuthenticationException` | Credentials/session/token identity. | Có. |
-| `AccessDeniedException` | Quyền hoặc CSRF khi access denied. | Thường đã qua firewall. |
-| Handler method type/conversion error | Request mapping/argument validation. | Sau firewall/route. |
+| `RequestRejectedException` (Servlet) | Firewall request-target/method/headers/host. | May **not yet reach authentication filters**. |
+| `ServerExchangeRejectedException` (Reactive) | Reactive firewall. | May **not yet reach authentication web filters**. |
+| `AuthenticationException` | Credentials/session/token identity. | Yes. |
+| `AccessDeniedException` | Permissions or CSRF on access denied. | Usually already passed the firewall. |
+| Handler method type/conversion error | Request mapping/argument validation. | After firewall/routing. |
 
-Không đưa firewall rejection qua `AuthenticationEntryPoint` thành `401 Unauthorized`: đó là lỗi request representation chứ không nhất thiết là người dùng chưa đăng nhập. Và không trả lại raw exception message cho client vì có thể phản chiếu dữ liệu URL/header không tin cậy.
+Do not route firewall rejections through `AuthenticationEntryPoint` as `401 Unauthorized`: it is a request representation error, not necessarily an unauthenticated user. And never echo the raw exception message back to the client, because it may reflect untrusted URL/header data.
 
-## 5. Quy trình điều tra có thể lặp lại trong production
+## 5. Repeatable Investigation Workflow in Production
 
-Một báo cáo hỗ trợ khách hàng như “Android SDK gọi `/api/items/a%2Fb` bị 400 nhưng Postman chạy” **chưa đủ**. Cần một *minimum reproducible request* không chứa credential:
+A support ticket saying "Android SDK calls `/api/items/a%2Fb` and gets 400, while Postman works" is **not enough**. You need a credential-free *minimum reproducible request*:
 
-| Thông tin | Cần thu | Không thu |
+| Information | Collect | Do NOT collect |
 | --- | --- | --- |
-| Route | Template như `GET /api/items/{id}`; mã reason/encoding class. | URL đầy đủ có token, user ID hay PII. |
-| Client | Browser/SDK version, OS, HTTP/1.1 hay HTTP/2, path encoder. | Raw session cookie, `Authorization`, api key. |
-| Request target | Mẫu path đã thay bằng ID giả, số lần encode, `%2F`/`;`/`//`. | Toàn bộ query có dữ liệu khách hàng. |
-| Header | Tên header đáng ngờ, loại ký tự gây vấn đề, số byte, charset. | Header values nguyên văn như Bearer token. |
-| Infrastructure | Edge request ID, ingress rule, rewrites, servlet container, Spring Security version. | WAF credentials, reverse proxy secrets. |
-| Kết quả | Status và loại exception/layer, controller có chạy không. | Stack traces trả cho client, raw untrusted payload. |
+| Route | Template like `GET /api/items/{id}`; reason code/encoding class. | Full URL with tokens, user IDs, or PII. |
+| Client | Browser/SDK version, OS, HTTP/1.1 vs HTTP/2, path encoder. | Raw session cookie, `Authorization`, API key. |
+| Request target | Path pattern with dummy ID, encode count, `%2F`/`;`/`//`. | Full query string containing customer data. |
+| Header | Suspect header name, problematic char class, byte count, charset. | Verbatim header values such as Bearer tokens. |
+| Infrastructure | Edge request ID, ingress rules, rewrites, servlet container, Spring Security version. | WAF credentials, reverse proxy secrets. |
+| Outcome | Status and exception/layer type; whether controller executed. | Stack traces returned to client, raw untrusted payloads. |
 
-### 5.1. Runbook tám bước
+### 5.1. Eight-Step Runbook
 
-1. **Tạo test request an toàn**: thay ID thật bằng `a%2Fb` hay ký tự giả vô hại, giữ cách encoding, method và host. Với CR/LF/traversal, dùng **chỉ môi trường test được phép**, không thử trên hệ thống của bên thứ ba.
-2. **Xác định hop trả 400**: client → CDN → ingress → container → Spring. So response headers, edge error code và request ID được nối giữa các hệ thống.
-3. **Kiểm tra có security exception class không**: `RequestRejectedException` hoặc `ServerExchangeRejectedException`. Nếu không, phân tích parser/container/WAF trước.
-4. **So hai request gần giống nhau**: path canonical chạy được và path bị reject; chỉ đổi **một yếu tố** (encoded slash, semicolon, method, header value).
-5. **Kiểm tra raw vs decoded vs routed**: proxy có decode/re-encode không? servlet container cho phép encoded slash ở chế độ nào? `ForwardedHeaderFilter` được dùng từ trusted proxy hay chưa?
-6. **Chọn phương án giảm rủi ro nhất**: sửa client/SDK tạo canonical URL, thay ID format/query; sửa proxy rewrite; chỉ cuối cùng cân nhắc chỉnh một firewall predicate/flag.
-7. **Viết test dương và âm** cho cùng nhóm biểu diễn; sửa xong không được làm `/admin%2F...`/traversal trở thành đường vòng.
-8. **Rollout có kiểm soát**: canary, dashboard rejection counts, metric theo reason, rollback plan và phê duyệt security review cho mọi relaxation.
+1. **Create a safe test request**: replace real IDs with `a%2Fb` or a harmless dummy value while preserving encoding, method, and host. For CR/LF/traversal, use **authorized test environments only**, never third-party systems.
+2. **Identify the hop returning 400**: client → CDN → ingress → container → Spring. Compare response headers, edge error codes, and correlated request IDs across systems.
+3. **Check for a security exception class**: `RequestRejectedException` or `ServerExchangeRejectedException`. If absent, analyze the parser/container/WAF first.
+4. **Compare two nearly identical requests**: a canonical path that succeeds and the rejected path; vary **only one factor** (encoded slash, semicolon, method, header value).
+5. **Inspect raw vs decoded vs routed**: does the proxy decode/re-encode? In what mode does the servlet container allow encoded slashes? Is `ForwardedHeaderFilter` applied only from trusted proxies?
+6. **Choose the lowest-risk fix**: fix the client/SDK to emit a canonical URL, change the ID format/query parameter; fix proxy rewrites; only as a last resort consider adjusting a firewall predicate/flag.
+7. **Write positive and negative tests** for the same representation class; the fix must not make `/admin%2F...` or traversal an authorization bypass.
+8. **Controlled rollout**: canary deployment, rejection-count dashboards, metrics by reason, rollback plan, and security review approval for any relaxation.
 
-### 5.2. Bảng bằng chứng theo tầng
+### 5.2. Layer-by-Layer Evidence Flow
 
 ```mermaid
 flowchart LR
@@ -187,54 +187,54 @@ flowchart LR
     B --> C["Ingress/proxy: rewritten request-target?"]
     C --> D["Container logs: parsed HTTP?"]
     D --> E["Security rejected handler: class/reason"]
-    E --> F["Controller trace nếu request được cho qua"]
+    E --> F["Controller trace if request passed"]
 ```
 
-Nếu exception xảy ra **trước controller**, đặt breakpoint trong controller hoặc sửa `@RequestMapping` sẽ không giải quyết. Nếu Spring Security **không hề nhìn thấy request** vì Tomcat hoặc WAF reject trước đó, custom `StrictHttpFirewall` bean cũng không có tác dụng.
+If the exception happens **before the controller**, setting a breakpoint in the controller or editing `@RequestMapping` will not help. If Spring Security **never sees the request** because Tomcat or the WAF rejected it earlier, a custom `StrictHttpFirewall` bean will have no effect either.
 
-### 5.3. Dùng một request ID xuyên các hop
+### 5.3. Using One Request ID Across Hops
 
-Nên tạo correlation ID ở trusted edge hoặc tracing infrastructure. Không tin header `X-Request-ID` bất kỳ từ Internet để làm principal hoặc khóa lookup duy nhất; format/length phải có giới hạn. Log dạng:
+Generate the correlation ID at the trusted edge or tracing infrastructure. Never trust an arbitrary `X-Request-ID` header from the Internet as a principal or unique lookup key; enforce format and length bounds. Log in a structured format:
 
 ```text
 security.event=firewall_rejection
-request.id=2c8d...          # ID do hệ thống tạo; không chứa session secret
+request.id=2c8d...          # System-generated ID; no session secrets
 stack=servlet
 component=StrictHttpFirewall
-reason=ENCODED_SLASH        # Phân loại bởi instrumentation được review
+reason=ENCODED_SLASH        # Categorized by reviewed instrumentation
 method=GET
 route.template=/api/items/{id}
 http.status=400
 ```
 
-**Đây là schema log minh họa**, không phải fields Spring Security tự cung cấp. Khi exception message chứa raw path/header, tránh log nguyên văn; nếu cần phân tích pháp chứng, dùng kênh truy cập hạn chế và retention ngắn, vẫn redaction các giá trị nhạy cảm.
+**This is an illustrative log schema**, not fields automatically emitted by Spring Security. When an exception message contains a raw path/header, avoid logging it verbatim; if forensic analysis is needed, use a restricted-access channel with short retention while still redacting sensitive values.
 
-## 6. Ưu tiên sửa request ở nguồn: canonical URL và header
+## 6. Fix the Request at the Source First: Canonical URLs and Headers
 
-**Trường hợp 1 — ID chứa dấu slash:** Thay vì `GET /api/invoices/AB%2F2026`, chọn một trong các hợp đồng rõ:
+**Case 1 — ID containing a slash:** Instead of `GET /api/invoices/AB%2F2026`, pick one of these explicit contracts:
 
 ```http
-# Dùng query parameter có encode một lần:
+# Use a single-encoded query parameter:
 GET /api/invoices?code=AB%2F2026 HTTP/1.1
 Host: app.example.test
 
-# Hoặc giữ định danh path-safe, lưu mã gốc trong server record:
+# Or use a path-safe identifier and store the original code in the server record:
 GET /api/invoices/inv_8f2a HTTP/1.1
 Host: app.example.test
 ```
 
-URL path now canonical. `%2F` trong query parameter **không có cùng ý nghĩa separator** như trong path segment, nhưng vẫn cần validate, giới hạn độ dài và tránh injection ở tầng domain/database. URL query có thể bị log; **không đặt secret vào query**.
+The URL path is now canonical. `%2F` in a query parameter **does not have the same separator semantics** as in a path segment, though you still need input validation, length limits, and domain/database injection protections. URL query strings can be logged; **never put secrets in query parameters**.
 
-**Trường hợp 2 — Matrix variables/semicolon:** Một client gửi `/products;color=red/42` chỉ vì legacy convention. Nếu API mới không cần matrix variables, chuyển thành:
+**Case 2 — Matrix variables/semicolon:** A client sends `/products;color=red/42` purely due to a legacy convention. If the new API does not need matrix variables, switch to:
 
 ```http
 GET /products/42?color=red HTTP/1.1
 Host: app.example.test
 ```
 
-Nếu buộc giữ matrix variables, phải đánh giá việc **security matcher và Spring MVC handler mapping có nhìn cùng một đường dẫn và tenant permission** sau khi bật semicolon; không coi nó chỉ là style.
+If matrix variables must stay, evaluate whether **security matchers and Spring MVC handler mapping see the exact same path and tenant permissions** after enabling semicolons; do not treat it as merely a style choice.
 
-**Trường hợp 3 — Double slash hoặc dot segments:** Sửa `Base URL + relative path` trong SDK:
+**Case 3 — Double slash or dot segments:** Fix `Base URL + relative path` concatenation in the SDK:
 
 ```text
 Base URL:  https://api.example.test/
@@ -243,9 +243,9 @@ Wrong:     https://api.example.test//v1/orders
 Canonical: https://api.example.test/v1/orders
 ```
 
-**Không** tạo URL bằng việc nối chuỗi tự do rồi decode/re-encode nhiều lần. Dùng URI builder đúng kiểu (Java `UriComponentsBuilder`, `WebClient.UriBuilder`, JS `URL`), kiểm tra path-segment vs path-string và unit test serialized URI.
+**Do not** build URLs by ad-hoc string concatenation followed by multiple decode/re-encode passes. Use a proper URI builder (Java `UriComponentsBuilder`, `WebClient.UriBuilder`, JS `URL`), check path-segment vs path-string semantics, and unit-test serialized URIs.
 
-### 6.1. Java client dùng URI builder với query parameter
+### 6.1. Java Client Using a URI Builder with Query Parameter
 
 ```java
 import java.net.URI;
@@ -253,8 +253,8 @@ import org.springframework.web.util.UriComponentsBuilder;
 
 class InvoiceUris {
     static URI lookup(String code) {
-        // Sử dụng placeholder để URI builder encode giá trị tham số.
-        // Không đưa code vào path segment.
+        // Use a placeholder so the URI builder encodes the parameter value.
+        // Do not place code inside a path segment.
         return UriComponentsBuilder
             .fromUriString("https://api.example.test/api/invoices")
             .queryParam("code", "{code}")
@@ -265,22 +265,22 @@ class InvoiceUris {
 }
 ```
 
-Với input `AB/2026`, output query sẽ chứa representation an toàn tương ứng; SDK/server cần thỏa thuận charset/độ encode. **Không double encode** giá trị đã percent-encoded từ trước; API consumer nên truyền **giá trị gốc** vào builder.
+With input `AB/2026`, the query output contains the corresponding safe representation; the SDK and server should agree on charset and encoding rules. **Do not double-encode** values that were already percent-encoded; API consumers should pass the **raw unencoded value** into the builder.
 
-### 6.2. Unicode: phân biệt path với header
+### 6.2. Unicode: Distinguishing Paths from Headers
 
 ```text
-Tên sản phẩm: "Cà phê"
-Path slug (nếu thực sự cần): encode UTF-8 theo từng segment.
-Header X-Display-Name: giá trị Unicode tùy chuẩn/http stack.
-Request body JSON UTF-8: phù hợp hơn cho metadata phức tạp.
+Product name: "Cà phê"
+Path slug (if truly needed): UTF-8 percent-encode per segment.
+Header X-Display-Name: Unicode support varies by spec/HTTP stack.
+UTF-8 JSON request body: better suited for complex metadata.
 ```
 
-Đường dẫn dùng percent-encoded UTF-8 đúng một lần; với header text tùy ý, ưu tiên **body JSON** hoặc cơ chế encoding theo đặc tả header (ví dụ header parameter có format riêng), thay vì nhét chuỗi Unicode arbitrary hoặc control chars vào HTTP headers. Không coi header từ một SDK “hợp lệ về nghiệp vụ” là chứng minh nó có biểu diễn hợp lệ ở mọi proxy/container.
+Paths should use single UTF-8 percent-encoding; for arbitrary text in headers, prefer a **JSON body** or spec-defined header encoding mechanisms (such as header parameters with dedicated formats) rather than stuffing arbitrary Unicode strings or control characters into HTTP headers. Never treat "valid in business logic" from an SDK as proof that a header has a valid wire representation across all proxies and containers.
 
-## 7. Servlet: giữ StrictHttpFirewall mặc định
+## 7. Servlet: Keep Default StrictHttpFirewall
 
-Cấu hình Spring Security nên giữ firewall chuẩn, CSRF và authorization:
+Spring Security configuration should retain the standard firewall, CSRF, and authorization:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -306,11 +306,11 @@ class DefaultServletProtection {
 }
 ```
 
-Đây là **baseline**. `SecurityFilterChain` không tự quyết định tất cả firewall rules; `FilterChainProxy` sở hữu `HttpFirewall`. Nếu app có nhiều `SecurityFilterChain`, firewall vẫn kiểm tra trước khi chọn chain. `permitAll()` chỉ bỏ yêu cầu authentication cho route, **không** biến URL đáng ngờ thành hợp lệ qua Strict firewall.
+This is the **baseline**. `SecurityFilterChain` does not solely govern all firewall rules; `FilterChainProxy` owns `HttpFirewall`. If the app has multiple `SecurityFilterChain` beans, the firewall still inspects requests before chain selection. `permitAll()` only removes the authentication requirement for a route; it does **not** make suspicious URLs pass the Strict firewall.
 
-### 7.1. Tùy chỉnh có chọn lọc semicolon cho matrix variables
+### 7.1. Selectively Customizing Semicolon for Matrix Variables
 
-Nếu nghiệp vụ thực sự có **Spring MVC matrix variables** và nhóm security đã đánh giá path matching:
+If business logic genuinely uses **Spring MVC matrix variables** and the security team has reviewed path matching:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -323,25 +323,25 @@ class MatrixVariableFirewallConfig {
     @Bean
     StrictHttpFirewall strictHttpFirewall() {
         var firewall = new StrictHttpFirewall();
-        firewall.setAllowSemicolon(true); // Chỉ khi use case có thật.
+        firewall.setAllowSemicolon(true); // Only when a real use case exists.
         return firewall;
     }
 }
 ```
 
-Spring Security reference tài liệu hóa ví dụ bean `StrictHttpFirewall` tương tự. **Không bật flag chỉ vì request có `;jsessionid` cũ**; URL rewriting truyền session ID trong path vừa ảnh hưởng an toàn vừa có thể lộ ID trong log/referrer. Ưu tiên cookie session có `HttpOnly; Secure; SameSite`.
+The Spring Security reference documents a similar `StrictHttpFirewall` bean example. **Do not enable this flag merely because requests contain legacy `;jsessionid`**; URL rewriting that puts session IDs in the path hurts security and risks leaking IDs in logs/referrers. Prefer session cookies with `HttpOnly; Secure; SameSite`.
 
-**Sau khi bật semicolon**, test ít nhất:
+**After enabling semicolons**, test at minimum:
 
-- `/products/42;color=red` được controller hợp lệ xử lý.
-- `/admin;foo=1/users` **không** rơi qua rule bảo vệ `/admin/**`.
-- `/public;foo=1/../admin` hoặc traversal vẫn bị reject.
-- Container/proxy và MVC path matcher không tạo hai cách hiểu khác nhau.
-- Không có session ID trong URL/log.
+- `/products/42;color=red` is handled by the valid controller.
+- `/admin;foo=1/users` does **not** fall outside `/admin/**` protection rules.
+- `/public;foo=1/../admin` or traversal is still rejected.
+- Container/proxy and MVC path matchers do not produce two different interpretations.
+- No session ID appears in URLs or logs.
 
-### 7.2. Allowed HTTP methods: mở đúng một method có lý do
+### 7.2. Allowed HTTP Methods: Open Only One Justified Method
 
-Nếu một WebDAV endpoint đã được xác thực đúng thực sự cần `PROPFIND`, có thể mở một **method** qua `setAllowedHttpMethods`:
+If a properly authenticated WebDAV endpoint genuinely requires `PROPFIND`, you can allow a specific **method** via `setAllowedHttpMethods`:
 
 ```java
 import java.util.List;
@@ -363,55 +363,55 @@ class WebDavMethodFirewallConfig {
 }
 ```
 
-Đây là một **phương án thay thế** bean ở mục 7.1; không khai hai `StrictHttpFirewall` beans rồi hy vọng Spring Security tự kết hợp các policies. **Firewall method allowlist có tác dụng toàn bộ `FilterChainProxy`**, không tự giới hạn riêng route WebDAV. Cần:
+This is an **alternative** to the bean in section 7.1; do not declare two `StrictHttpFirewall` beans expecting Spring Security to merge their policies. **The firewall method allowlist applies to the entire `FilterChainProxy`**, not only the WebDAV route. You must:
 
-1. Rule `HttpSecurity`/method security chặn `PROPFIND` trên routes khác.
-2. Kiểm tra CSRF matcher nếu method có tác động trạng thái và CORS preflight khi browser gọi.
-3. Không bật `TRACE`/`TRACK` trừ khi có phân tích bảo mật cực kỳ cụ thể; thông thường nên chặn.
+1. Add `HttpSecurity`/method-security rules blocking `PROPFIND` on other routes.
+2. Check CSRF matchers if the method mutates state, and CORS preflight if called from a browser.
+3. Keep `TRACE`/`TRACK` disabled unless there is an extraordinarily specific security analysis; normally they should remain blocked.
 
-**Không sử dụng `setUnsafeAllowAnyHttpMethod(true)`** để sửa nhanh một client dùng method sai: nó bỏ toàn bộ kiểm tra phương thức ở firewall và mở HTTP verb tampering.
+**Do not use `setUnsafeAllowAnyHttpMethod(true)`** as a quick fix for a client using a non-standard method: it disables all firewall method validation and opens HTTP verb tampering.
 
-### 7.3. Encoded slash: lựa chọn cuối sau khi review toàn đường đi
+### 7.3. Encoded Slash: Last Resort After Reviewing the Full Path
 
 ```java
-// Chỉ là trích đoạn cấu hình RỦI RO CAO, không phải khuyến nghị production.
+// HIGH-RISK configuration snippet only, NOT a production recommendation.
 StrictHttpFirewall firewall = new StrictHttpFirewall();
 firewall.setAllowUrlEncodedSlash(true);
 ```
 
-Với `%2F`, container có thể đã reject **trước Spring**, hoặc đã decode thành slash làm đổi matching. Bật `setAllowUrlEncodedSlash(true)` **không bảo đảm** URL client hoạt động và có thể tạo security matcher bypass nếu decode ở nhiều lớp. Tốt hơn là đổi API path contract (`queryParam`/opaque ID) hoặc trusted edge canonicalization đã được kiểm chứng.
+With `%2F`, the container may already reject it **before Spring**, or decode it into a slash and alter matching. Enabling `setAllowUrlEncodedSlash(true)` **does not guarantee** the client URL will work and can create security matcher bypasses when multiple layers decode. Changing the API path contract (`queryParam`/opaque ID) or using verified trusted-edge canonicalization is far better.
 
-**Không đồng thời mở** encoded slash, backslash, percent, semicolon và encoded period để “cho tất cả các URL đi qua”. Mỗi flag có nguy cơ khác nhau, đặc biệt path traversal và double encoding.
+**Do not simultaneously enable** encoded slash, backslash, percent, semicolon, and encoded period just to "let all URLs through." Each flag carries distinct risks, especially path traversal and double encoding.
 
-## 8. Servlet: header name/value bị từ chối dù client cho là hợp lệ
+## 8. Servlet: Header Name/Value Rejected Even Though the Client Considers It Valid
 
-`StrictHttpFirewall` có thể kiểm tra tên và giá trị header thông qua:
+`StrictHttpFirewall` can validate header names and values via:
 
 - `setAllowedHeaderNames(Predicate<String>)`.
 - `setAllowedHeaderValues(Predicate<String>)`.
 - `setAllowedParameterNames(Predicate<String>)`.
 - `setAllowedParameterValues(Predicate<String>)`.
 
-Theo tài liệu Spring Security, các mặc định nhằm ngăn ký tự **ISO control** và code point không định nghĩa trong header/parameter names; việc decode header bằng HTTP server có thể gây hiện tượng “giá trị gốc từ client không giống Java `String` mà firewall nhìn thấy”.
+Per Spring Security documentation, the defaults aim to block **ISO control characters** and undefined code points in header/parameter names and values; HTTP server header decoding can cause "the client's original bytes to differ from the Java `String` seen by the firewall."
 
-### 8.1. Header hợp lệ ở tầng ứng dụng chưa chắc hợp lệ ở HTTP stack
+### 8.1. Headers Valid at the Application Layer May Not Be Valid at the HTTP Stack
 
-| Triệu chứng | Ví dụ | Nguyên nhân có thể |
+| Symptom | Example | Possible cause |
 | --- | --- | --- |
-| User-Agent thiết bị hiếm gặp bị reject | Model name có ký tự Unicode hoặc ký tự qua Latin-1 encoding. | HTTP parser/ISO-8859-1 conversion sinh code point lạ/undefined; firewall predicate không chấp nhận. |
-| SDK gửi custom header chứa CR/LF | `X-Client-Note` có newline. | Đây là **header injection**/response splitting risk, phải bỏ control chars. |
-| Header name có khoảng trắng/control | `X Bad: abc` hoặc tab/CTL. | Không hợp lệ theo HTTP field-name syntax, có thể bị proxy/container reject sớm. |
-| `X-Forwarded-Host` lạ | Proxy gửi value/format không hợp lệ hoặc chưa trust policy. | Gateway và application không đồng nhất trust/hostname. |
-| Cookie header chứa ký tự lạ | Client copy dữ liệu Unicode nguyên vào cookie value. | Cookie encoding/HTTP parser/firewall; không nên chứa raw arbitrary data. |
-| Authorization Bearer header bị reject | Token được nối có newline hoặc whitespace/control. | Client serialization bug; **không nới firewall cho credential**. |
-| Header quá lớn | JWT/cookie chain hoặc nhiều forwarding headers. | `431`/`400` có thể từ proxy/container, chưa tới `StrictHttpFirewall`. |
-| Header rỗng | `X-Optional:` không có giá trị. | Không mặc định là lỗi: cần xem policy cụ thể, header name, parse và matcher. |
+| Rare device `User-Agent` rejected | Model name contains Unicode or Latin-1-decoded characters. | HTTP parser / ISO-8859-1 conversion produces weird/undefined code points; firewall predicate rejects them. |
+| SDK sends custom header containing CR/LF | `X-Client-Note` has a newline. | This is a **header injection**/response splitting risk; strip control chars. |
+| Header name has spaces/control chars | `X Bad: abc` or tab/CTL. | Invalid HTTP field-name syntax; likely rejected early by proxy/container. |
+| Unusual `X-Forwarded-Host` | Proxy sends invalid value/format or untrusted header policy. | Gateway and application disagree on trust/hostname rules. |
+| `Cookie` header contains odd characters | Client copies raw Unicode data directly into a cookie value. | Cookie encoding / HTTP parser / firewall; cookies should not hold raw arbitrary data. |
+| `Authorization` Bearer header rejected | Token accidentally concatenated with newline or whitespace/control. | Client serialization bug; **never relax the firewall for credentials**. |
+| Header too large | JWT/cookie chain or excessive forwarding headers. | `431`/`400` may originate from proxy/container before reaching `StrictHttpFirewall`. |
+| Empty header | `X-Optional:` with no value. | Not automatically an error: inspect specific policy, header name, parsing, and matchers. |
 
-**Đừng nhìn mỗi log `RequestRejectedException` rồi cho rằng header đó do attacker gửi.** Có trường hợp mobile SDK có bug encoder hoặc proxy làm biến dạng dữ liệu hợp lệ trước Spring. Nhưng **không vì thế cho phép CR/LF/NUL**: nếu đầu vào được xem là an toàn ở tầng ứng dụng nhưng không an toàn ở tầng giao thức, hãy thay biểu diễn.
+**Do not assume a header came from an attacker just from seeing `RequestRejectedException` in logs.** Sometimes a mobile SDK has an encoder bug or a proxy mangles valid data before Spring. Even so, **never allow CR/LF/NUL**: if input is safe at the application layer but unsafe at the protocol layer, change its representation.
 
-### 8.2. Một ngoại lệ hẹp cho đúng một header value legacy
+### 8.2. Narrow Exception for One Specific Legacy Header Value
 
-Giả sử một SDK không thể nâng cấp ngay, đã điều tra một **giá trị header cụ thể** sau parse chứa code point mà default predicate không chấp nhận. Nếu security review chấp nhận tạm thời:
+Suppose an SDK cannot be upgraded immediately, and investigation shows a **specific header value** after parsing contains a code point disallowed by the default predicate. If security review grants a temporary exception:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -421,9 +421,9 @@ import org.springframework.security.web.firewall.StrictHttpFirewall;
 @Configuration
 class TemporaryLegacyHeaderFirewallConfig {
 
-    // Đây là ví dụ giá trị giả từ hệ thống test, có ký tự chưa định nghĩa.
-    // Trong sản phẩm thật, dùng giá trị THẬT được security review và
-    // có hạn loại bỏ; tuyệt đối không thêm CR/LF/NUL.
+    // Example synthetic test value containing an unassigned code point.
+    // In real systems, use the ACTUAL security-reviewed value with a
+    // sunset date; never allow CR/LF/NUL.
     private static final String LEGACY_VALUE = "ExampleDevice/X\u0378";
 
     @Bean
@@ -437,49 +437,49 @@ class TemporaryLegacyHeaderFirewallConfig {
 }
 ```
 
-**Ràng buộc quan trọng:** `setAllowedHeaderValues(Predicate<String>)` nhận **chỉ giá trị header**, **không nhận header name**. Ngoại lệ ở trên có hiệu lực với bất kỳ header nào chứa chính chuỗi đó; không thể gọi predicate này như một allowlist ràng buộc riêng `User-Agent` nếu chỉ dùng API một tham số. Nếu cần ràng buộc theo header name, áp thêm validation ở request wrapper/filter/service và xem xét thay kiến trúc, vì có thể đã quá muộn để sửa phần reject ở firewall.
+**Important constraint:** `setAllowedHeaderValues(Predicate<String>)` receives **only the header value**, **not the header name**. The exception above applies to any header containing that exact string; you cannot scope that single-argument predicate solely to `User-Agent`. If header-name-scoped constraints are needed, add validation in a request wrapper/filter/service and consider redesigning, because by the time filters run it is too late to undo a firewall rejection.
 
-**Không dùng**:
+**Do not use**:
 
 ```java
-// ANTI-PATTERN, chỉ để nhận diện khi review:
+// ANTI-PATTERN, shown only for recognition during review:
 firewall.setAllowedHeaderValues(value -> true);
 firewall.setAllowedHeaderNames(name -> true);
 firewall.setAllowedParameterNames(name -> true);
 ```
 
-Những đoạn này tắt phần lớn validation tại tầng firewall, có thể mở đường cho header/control character bugs và response/request splitting tại các lớp khác. Spring docs có minh họa kỹ thuật nhưng **không khuyến nghị bật đại trà** chỉ vì một client gặp lỗi.
+These snippets disable most validation at the firewall layer, potentially exposing header/control-character bugs and response/request splitting in downstream layers. Spring docs illustrate the API mechanically, **not as a recommendation to enable blanket acceptance** just because one client failed.
 
-### 8.3. Sửa đúng hơn ở client/proxy
+### 8.3. Better Fixes on the Client/Proxy Side
 
-Nếu HTTP header mang dữ liệu Unicode tự do, thử:
+If an HTTP header carries free-form Unicode data, try:
 
-1. Chuyển metadata sang **JSON body UTF-8**, với validation/size limit; hoặc dùng header được định nghĩa encoding rõ theo spec.
-2. Nếu cần device name cho audit, server có thể map **client-generated stable device handle** sang tên được lưu phía server, không dùng raw Unicode User-Agent như khóa tin cậy.
-3. Nếu lỗi do proxy ghép header sai, fix cấu hình forwarding/serialization ở **trusted edge**; không tin mọi `X-Forwarded-*` từ Internet.
-4. Validate header value **trước khi đưa vào response**, chống newline/CRLF và header splitting; không lặp lại header từ request vào response/error page.
+1. Moving metadata into a **UTF-8 JSON body** with validation and size limits, or using a header whose spec defines explicit encoding.
+2. If you need a device name for auditing, having the server map a **client-generated stable device handle** to a server-stored display name rather than using raw Unicode `User-Agent` strings as trusted keys.
+3. If the bug comes from proxy header assembly, fixing forwarding/serialization at the **trusted edge**; never trusting arbitrary `X-Forwarded-*` headers from the Internet.
+4. Validating header values **before writing them to any response**, blocking newlines/CRLF and header splitting; never echoing request headers into responses or error pages.
 
-**Không đưa session cookie, `Authorization` hoặc CSRF token vào một chuỗi header debug** để “so sánh bytes”. Khi cần điều tra encoding, dùng header test giả với giá trị không có thông tin nhạy cảm.
+**Never put a session cookie, `Authorization`, or CSRF token into a debug header** just to "compare bytes." When investigating encoding issues, use a synthetic test header with non-sensitive data.
 
-### 8.4. Tên header khác chữ hoa/thường
+### 8.4. Header Name Case Sensitivity
 
-HTTP field names **case-insensitive**; `x-request-id` và `X-Request-Id` thường có cùng ý nghĩa. Nhưng một custom predicate tự viết có thể cố tình case-sensitive và reject nhầm tên hợp lệ. Nếu định nghĩa allowlist:
+HTTP field names are **case-insensitive**; `x-request-id` and `X-Request-Id` normally mean the same thing. Yet a hand-rolled custom predicate can accidentally be case-sensitive and reject valid names. When defining an allowlist:
 
 ```java
-// Ví dụ kiểm tra trong code nghiệp vụ/gateway:
+// Example check in application/gateway code:
 boolean isAllowedCustomHeader(String name) {
     return name != null
         && name.equalsIgnoreCase("X-Correlation-Id");
 }
 ```
 
-Không dùng ví dụ trên để **thay toàn bộ** `StrictHttpFirewall` header-name allowlist: một ứng dụng HTTP còn cần `Host`, `Accept`, `Content-Type`, `Authorization`, `Cookie` và các standard headers khác. Một allowlist quá hẹp toàn cục có thể tự gây lỗi ngay khi request hợp lệ có header chuẩn.
+Do not use the example above to **replace the entire** `StrictHttpFirewall` header-name allowlist: an HTTP app also requires `Host`, `Accept`, `Content-Type`, `Authorization`, `Cookie`, and other standard headers. An overly narrow global allowlist will immediately break valid requests carrying standard headers.
 
-## 9. Servlet: xử lý rejection thành status an toàn và có khả năng quan sát
+## 9. Servlet: Handling Rejections with Safe Statuses and Observability
 
-`RequestRejectedHandler` xử lý `RequestRejectedException` phát sinh trong `FilterChainProxy`. Mặc định hiện đại có `HttpStatusRequestRejectedHandler` trả **400 Bad Request**; không cần tự thay status trừ khi có hợp đồng API/quan sát rõ ràng.
+`RequestRejectedHandler` handles `RequestRejectedException` thrown within `FilterChainProxy`. The modern default is `HttpStatusRequestRejectedHandler`, returning **400 Bad Request**; do not change the status unless you have a clear API/observability contract.
 
-### 9.1. Chủ động cấu hình handler trả 400 (không nới firewall)
+### 9.1. Explicitly Configure a 400 Handler (Without Relaxing the Firewall)
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -498,9 +498,9 @@ class RejectedRequestResponseConfig {
 }
 ```
 
-Đây là **config global cho Servlet `WebSecurity`**; không phải `@ControllerAdvice` hoặc `AccessDeniedHandler`. Các phiên bản Spring Security hỗ trợ `WebSecurity.requestRejectedHandler(...)` từ 5.7. Mục đích là giữ response ổn định khi request bị firewall reject, **không biến request thành accepted**.
+This is a **global Servlet `WebSecurity` configuration**; it is not `@ControllerAdvice` or `AccessDeniedHandler`. Spring Security has supported `WebSecurity.requestRejectedHandler(...)` since 5.7. Its goal is to keep the response consistent when the firewall rejects a request, **not to turn a rejected request into an accepted one**.
 
-### 9.2. Handler log metrics không ghi raw URL/header
+### 9.2. Observability Handler Without Logging Raw URLs or Headers
 
 ```java
 import jakarta.servlet.http.HttpServletResponse;
@@ -524,7 +524,7 @@ class SafeFirewallObservabilityConfig {
                 HttpServletResponse.SC_BAD_REQUEST);
 
         RequestRejectedHandler safeHandler = (request, response, ex) -> {
-            // Không ghi ex.getMessage(), requestURI, raw headers.
+            // Do not log ex.getMessage(), requestURI, or raw headers.
             LOG.warn("firewall_rejected stack=servlet reason=INVALID_REQUEST");
             responder.handle(request, response, ex);
         };
@@ -533,20 +533,20 @@ class SafeFirewallObservabilityConfig {
 }
 ```
 
-**Đây là phương án thay thế mục 9.1**, không khai hai beans `WebSecurityCustomizer` cùng chức năng mà giả định thứ tự sẽ quyết định handler mong muốn. Metrics có thể đếm số lần rejection theo **loại đã được phân loại bởi logic đáng tin**; code ở đây dùng reason constant để tránh ghi exception message chứa path/header không tin cậy.
+**This is an alternative to section 9.1**; do not declare two `WebSecurityCustomizer` beans for the same responsibility and assume ordering will pick the one you want. Metrics can count rejections by **categories derived from trusted classification logic**; the snippet above uses a constant reason to avoid logging an exception message containing untrusted paths or headers.
 
-Trong các hệ thống dùng Micrometer/Actuator, có thể dùng `ObservationMarkingRequestRejectedHandler` hoặc instrumentation khác theo phiên bản nếu hỗ trợ; phải kiểm tra nhãn metric không chứa full URI, query, cookie, user ID để tránh lộ PII và high cardinality.
+In systems using Micrometer/Actuator, you can use `ObservationMarkingRequestRejectedHandler` or version-appropriate instrumentation; verify that metric tags never include full URIs, queries, cookies, or user IDs to prevent PII leaks and high cardinality.
 
-### 9.3. Vì sao không trả raw exception message cho client?
+### 9.3. Why Not Return the Raw Exception Message to the Client?
 
-`RequestRejectedException.getMessage()` có thể chứa chuỗi URL hoặc method bị reject; nội dung ấy do client điều khiển. Trả nguyên vào HTML hoặc JSON mà không escape có thể:
+`RequestRejectedException.getMessage()` may contain the rejected URL string or method, which is client-controlled. Returning it verbatim in HTML or JSON without escaping can:
 
-- Tạo phản xạ dữ liệu nguy hiểm hoặc XSS trong trang lỗi.
-- Lộ cấu trúc firewall/blocklist/route.
-- Đưa token/PII từ URL vào logs/APM/response.
-- Làm lỗi header injection nếu nội dung được đặt vào response header không kiểm tra.
+- Reflect dangerous input or introduce XSS on error pages.
+- Leak firewall/blocklist/routing internals.
+- Expose tokens or PII from URLs into logs, APM, or responses.
+- Cause header injection if placed unchecked into a response header.
 
-Giữ response công khai ngắn:
+Keep public responses brief:
 
 ```http
 HTTP/1.1 400 Bad Request
@@ -556,26 +556,26 @@ Cache-Control: no-store
 {"type":"about:blank","title":"Bad Request","status":400}
 ```
 
-Header/body này là **một contract ứng dụng có thể triển khai**, không phải mặc định body của `HttpStatusRequestRejectedHandler`. Nếu cần JSON RFC 9457/ProblemDetail, tự cài handler với encoding an toàn, không nhúng full raw URI/headers.
+These headers/body represent **an application contract you can implement**, not the default body of `HttpStatusRequestRejectedHandler`. If RFC 9457 / `ProblemDetail` JSON is required, implement a handler with safe encoding and never embed raw full URIs or headers.
 
-## 10. Sai lầm thường gặp: sửa RequestRejectedException bằng CSRF hoặc CORS
+## 10. Common Mistakes: Trying to Fix RequestRejectedException with CSRF or CORS
 
-| Thay đổi bị đề xuất | Vì sao không xử lý đúng lỗi firewall? |
+| Proposed change | Why does it fail to fix a firewall error properly? |
 | --- | --- |
-| `csrf.disable()` | Firewall có thể reject trước `CsrfFilter`. Bỏ CSRF mở lỗ hổng request forgery mà encoded path vẫn bị reject. |
-| `cors().disable()` | CORS kiểm soát browser cross-origin response/access, không sửa URL malformed hay control chars. |
-| `permitAll("/bad/**")` | Authorization matcher không override `StrictHttpFirewall`; `permitAll` không bypass firewall. |
-| `@ControllerAdvice(RequestRejectedException.class)` | Firewall thường reject **trước MVC controller advice**, nên không bắt được. |
-| `web.ignoring().requestMatchers("/api/**")` | Bỏ Spring Security filters khỏi request, tăng nguy cơ mất protection; không phải sửa URL. |
-| `new DefaultHttpFirewall()` trên toàn app | Nới security normalization, có thể che sai lệch giữa path matchers/gateway. |
-| `setUnsafeAllowAnyHttpMethod(true)` | Tắt kiểm tra HTTP method; không giải quyết header/path rejection. |
-| `setAllowedHeaderValues(value -> true)` | Bỏ hàng rào ký tự không hợp lệ cho mọi header values. |
+| `csrf.disable()` | The firewall may reject before `CsrfFilter`. Disabling CSRF opens request forgery holes while the encoded path is still rejected. |
+| `cors().disable()` | CORS governs cross-origin browser access/responses; it does not fix malformed URLs or control chars. |
+| `permitAll("/bad/**")` | Authorization matchers do not override `StrictHttpFirewall`; `permitAll` does not bypass the firewall. |
+| `@ControllerAdvice(RequestRejectedException.class)` | The firewall typically rejects **before MVC controller advice**, so it never catches it. |
+| `web.ignoring().requestMatchers("/api/**")` | Strips Spring Security filters from requests, risking total protection loss; it does not fix URLs. |
+| `new DefaultHttpFirewall()` app-wide | Relaxes security normalization and can hide mismatches between path matchers and the gateway. |
+| `setUnsafeAllowAnyHttpMethod(true)` | Disables HTTP method checks; does not solve header/path rejections. |
+| `setAllowedHeaderValues(value -> true)` | Removes invalid-character protection for all header values. |
 
-**Đừng dùng `FilterRegistrationBean` tắt `springSecurityFilterChain` cho một route** chỉ để request “được vào controller”; việc bỏ qua security chain có thể bỏ cả authentication/authorization, CSRF, security headers và firewall.
+**Do not use `FilterRegistrationBean` to disable `springSecurityFilterChain` for a route** just to let a request "reach the controller"; skipping the security chain can bypass authentication, authorization, CSRF, security headers, and the firewall altogether.
 
-## 11. Proxy, ingress và gateway: nơi “request hợp lệ” dễ biến dạng nhất
+## 11. Proxy, Ingress, and Gateway: Where "Valid Requests" Are Most Easily Distorted
 
-### 11.1. Đường đi thực qua trusted proxies
+### 11.1. Actual Path Through Trusted Proxies
 
 ```mermaid
 sequenceDiagram
@@ -584,61 +584,61 @@ sequenceDiagram
     participant P as Ingress/Reverse Proxy
     participant A as Spring Security
     C->>E: GET /api/a%2Fb
-    Note over E: Có thể block, normalize hoặc giữ raw URL
-    E->>P: Request-target sau edge policy
-    Note over P: Có thể decode %2F, rewrite //, thêm Forwarded headers
+    Note over E: May block, normalize, or keep raw URL
+    E->>P: Request-target after edge policy
+    Note over P: May decode %2F, rewrite //, add Forwarded headers
     P->>A: Servlet/Reactive request
-    A->>A: Firewall kiểm tra representation mà app nhận
-    A-->>P: 400 nếu normalization/encoding/header bị từ chối
-    P-->>C: Response 400 hoặc proxy-generated error
+    A->>A: Firewall checks the representation received by app
+    A-->>P: 400 if normalization/encoding/header is rejected
+    P-->>C: 400 response or proxy-generated error
 ```
 
-Vấn đề không chỉ ở Spring:
+The issue is rarely Spring alone:
 
-- Nếu CDN normalize `//` trước app, test trực tiếp `/api//x` ở localhost **không đại diện** đường đi production.
-- Nếu ingress decode `%2F` thành slash, path segments/security matcher của Spring có thể khác biểu diễn client tưởng đã gửi.
-- Nếu proxy thêm một `X-Forwarded-Host` nhiều giá trị hoặc header lạ, Spring có thể reject sau khi parse.
-- Nếu HTTP/2 gateway chuyển thành HTTP/1.1, các header field-name/values có thể được canonicalize; proxy còn có limits riêng về header length.
-- Nếu proxy rewrite `/app` context path, một số request URI/servletPath có thể không normalized như security chain kỳ vọng.
+- If a CDN normalizes `//` before the app, testing `/api//x` directly on localhost **does not represent** the production path.
+- If ingress decodes `%2F` into a slash, Spring's path segments and security matchers may see something different from what the client thought it sent.
+- If a proxy appends a multi-valued `X-Forwarded-Host` or an unusual header, Spring may reject it after parsing.
+- If an HTTP/2-to-HTTP/1.1 gateway translates requests, header field names/values may be canonicalized; proxies also enforce their own header-length limits.
+- If a proxy rewrites an `/app` context path, `requestURI`/`servletPath` may no longer look normalized as the security chain expects.
 
-### 11.2. Trust boundary với Forwarded / X-Forwarded-*
+### 11.2. Trust Boundary with Forwarded / X-Forwarded-*
 
-`Forwarded` và `X-Forwarded-*` có thể tác động URI external scheme/host/port khi app ở sau TLS termination. **Chỉ tin headers được trusted proxy thiết lập/ghi đè**; gateway nên xóa forwarded headers do client Internet tự gửi trước khi gán chính nó.
+`Forwarded` and `X-Forwarded-*` can affect external scheme, host, and port resolution when the app sits behind TLS termination. **Trust only headers set or overwritten by trusted proxies**; gateways should strip client-supplied forwarded headers from the Internet before inserting their own.
 
-`ForwardedHeaderFilter` ở Servlet và xử lý forwarded headers của Reactor Netty/WebFlux là **cấu hình tin cậy về nguồn**, không phải một cách “bypass firewall”. Nếu cấu hình sai, có nguy cơ **host-header poisoning**, sai redirect URL, callback OAuth2 sai và cookie `Secure`/`Domain` không đúng.
+Servlet's `ForwardedHeaderFilter` and Reactor Netty/WebFlux forwarded-header handling are **origin trust configurations**, not a way to "bypass the firewall." Misconfiguring them risks **host-header poisoning**, broken redirect URLs, broken OAuth2 callbacks, and wrong cookie `Secure`/`Domain` attributes.
 
-### 11.3. Giới hạn normalizing tại proxy
+### 11.3. Limits of Proxy-Side Normalization
 
-Chuẩn hóa tại trusted edge cần:
+Normalization at a trusted edge requires:
 
-1. Chính sách duy nhất về **giữ/không giữ encoded slash**, backslash, semicolon, double slash.
-2. Không double-decode hoặc cho proxy và backend hiểu path khác nhau.
-3. Bảo vệ **trước và sau khi normalization** với WAF/matcher phù hợp.
-4. Đánh giá việc path rewrite ảnh hưởng cache key/CDN, authorization route, multi-tenant routing.
-5. E2E tests đi **qua cùng ingress** với production.
+1. A single consistent policy on **preserving vs disallowing encoded slashes**, backslashes, semicolons, and double slashes.
+2. No double-decoding or divergent path interpretations between proxy and backend.
+3. Protection **both before and after normalization** with appropriate WAF/matchers.
+4. Evaluation of how path rewrites affect CDN cache keys, authorization routes, and multi-tenant routing.
+5. E2E tests routed **through the exact same ingress** used in production.
 
-Không đưa quy tắc `rewrite ^(.*)//(.*)$ ...` vào proxy chỉ để request pass khi chưa đánh giá mọi đường vòng path traversal. Ưu tiên sửa client sai và reject request mơ hồ nếu an toàn hơn.
+Do not add `rewrite ^(.*)//(.*)$ ...` rules in a proxy just to make requests pass without checking every path traversal bypass vector. Prefer fixing broken clients and rejecting ambiguous requests where safer.
 
-## 12. Reactive WebFlux: firewall và exception khác Servlet
+## 12. Reactive WebFlux: Firewall and Exceptions Differ from Servlet
 
-Từ Spring Security **6.4+**, WebFlux có `ServerWebExchangeFirewall` (mặc định `StrictServerWebExchangeFirewall`), được `WebFilterChainProxy` sử dụng trước các `SecurityWebFilterChain`. Đây không phải `HttpFirewall` dựa trên `HttpServletRequest`.
+Starting in Spring Security **6.4+**, WebFlux provides `ServerWebExchangeFirewall` (default `StrictServerWebExchangeFirewall`), used by `WebFilterChainProxy` ahead of `SecurityWebFilterChain` instances. It is not the `HttpServletRequest`-based `HttpFirewall`.
 
-| Khía cạnh | Servlet | Reactive WebFlux |
+| Aspect | Servlet | Reactive WebFlux |
 | --- | --- | --- |
 | Firewall interface | `HttpFirewall` | `ServerWebExchangeFirewall` |
-| Mặc định | `StrictHttpFirewall` | `StrictServerWebExchangeFirewall` |
-| Dữ liệu | `HttpServletRequest` | `ServerWebExchange` |
+| Default | `StrictHttpFirewall` | `StrictServerWebExchangeFirewall` |
+| Input type | `HttpServletRequest` | `ServerWebExchange` |
 | Entry point | `FilterChainProxy` | `WebFilterChainProxy` |
 | Exception | `RequestRejectedException` | `ServerExchangeRejectedException` |
 | Handler | `RequestRejectedHandler` | `ServerExchangeRejectedHandler` |
-| Handler 400 | `HttpStatusRequestRejectedHandler` | `HttpStatusExchangeRejectedHandler` |
+| 400 handler | `HttpStatusRequestRejectedHandler` | `HttpStatusExchangeRejectedHandler` |
 | Method allowlist type | `Collection<String>` | `Collection<HttpMethod>` |
-| Kiểm thử trực tiếp | `MockHttpServletRequest` | `MockServerWebExchange` + Reactor |
-| API version | Đã có từ các phiên bản Servlet cũ | `StrictServerWebExchangeFirewall` từ 6.4 |
+| Direct unit testing | `MockHttpServletRequest` | `MockServerWebExchange` + Reactor |
+| API version | Present since older Servlet versions | `StrictServerWebExchangeFirewall` since 6.4 |
 
-**Không dùng `HttpSecurity` hoặc `RequestRejectedHandler` để tùy chỉnh Reactive security chain**. Một app có `spring-webflux` trên classpath nhưng Spring Boot đang chạy MVC vẫn dùng **Servlet**; kiểm tra actual web application type.
+**Do not use `HttpSecurity` or `RequestRejectedHandler` to customize a Reactive security chain.** An app that has `spring-webflux` on the classpath while Spring Boot runs MVC still uses **Servlet**; check the actual web application type.
 
-### 12.1. WebFlux giữ mặc định và phân quyền độc lập
+### 12.1. WebFlux Keeps Defaults and Independent Authorization
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -665,11 +665,11 @@ class ReactiveSecurityBaseline {
 }
 ```
 
-Firewall tự động được dùng ở `WebFilterChainProxy`. `permitAll("/public/**")` không biến `/public//x` hoặc path traversal thành hợp lệ; `ServerWebExchangeFirewall` kiểm tra **trước** rule authorization.
+The firewall is applied automatically in `WebFilterChainProxy`. `permitAll("/public/**")` does not make `/public//x` or path traversal valid; `ServerWebExchangeFirewall` validates **before** authorization rules.
 
-### 12.2. Chỉ bật semicolon khi WebFlux cần path parameters
+### 12.2. Enable Semicolon Only When WebFlux Needs Path Parameters
 
-Tài liệu chính thức Spring Security Reactive có ví dụ bean:
+The official Spring Security Reactive documentation provides a bean example:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -682,15 +682,15 @@ class ReactiveMatrixVariableFirewallConfig {
     @Bean
     StrictServerWebExchangeFirewall serverWebExchangeFirewall() {
         var firewall = new StrictServerWebExchangeFirewall();
-        firewall.setAllowSemicolon(true); // Use case đã được review.
+        firewall.setAllowSemicolon(true); // Reviewed use case.
         return firewall;
     }
 }
 ```
 
-Lưu ý các phiên bản Reactive firewall **trước 6.4 không có cùng API**, không dùng code trên cho bản cũ. Khi bật semicolon, test security path match, path parameters, query, normalization và authorization cho cả route `/public/**` lẫn `/admin/**`.
+Note that Reactive firewall versions **prior to 6.4 do not have this same API**; do not copy this code into older versions. When enabling semicolons, test security path matching, path parameters, queries, normalization, and authorization for both `/public/**` and `/admin/**` routes.
 
-### 12.3. Nếu cần một HTTP method ngoài allowlist trong Reactive
+### 12.3. When One HTTP Method Outside the Allowlist Is Needed in Reactive
 
 ```java
 import java.util.List;
@@ -714,9 +714,9 @@ class ReactiveDavMethodFirewallConfig {
 }
 ```
 
-Đây là **phương án thay thế** config semicolon, không load đồng thời hai bean firewall với cùng mục đích. Khác Servlet, Reactive setter dùng `Collection<HttpMethod>`. Nếu HTTP method custom chỉ hợp lệ tại route WebDAV cụ thể, thêm **authorization + method-specific matcher** và audit, không mặc định cho mọi controller chấp nhận method đó.
+This is an **alternative** to the semicolon config; do not load two firewall beans for the same role simultaneously. Unlike Servlet, the Reactive setter takes `Collection<HttpMethod>`. If the custom HTTP method is only valid on a specific WebDAV route, add **authorization + method-specific matchers** and auditing rather than letting every controller accept it implicitly.
 
-### 12.4. Nới header values Reactive phải có mục tiêu cụ thể
+### 12.4. Relaxing Reactive Header Values Must Be Narrowly Targeted
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -738,13 +738,13 @@ class ReactiveLegacyHeaderFirewallConfig {
 }
 ```
 
-Đây cũng là **một phương án thay thế**, cần xử lý càng sớm càng tốt ở client/gateway. Giống Servlet, predicate giá trị không biết header name; ngoại lệ exact-value tác động mọi header chứa cùng giá trị. Không dùng predicate `value -> true`, không mở CR/LF/NUL, không làm exception dựa trên prefix dễ giả mạo như `value.startsWith("Trusted")`.
+This too is a **workaround** that should be retired as early as possible at the client/gateway. As in Servlet, the value predicate does not see the header name; an exact-value exception affects any header carrying that value. Never use `value -> true`, never allow CR/LF/NUL, and never grant exceptions based on easily spoofed prefixes like `value.startsWith("Trusted")`.
 
-**Lưu ý:** giá trị `X\u0378` là mẫu test giả có code point unassigned, không phải identifier của một thiết bị thật. Không copy giá trị Unicode này vào production allowlist; thay bằng dữ liệu đã được điều tra hợp pháp rồi loại bỏ sớm.
+**Note:** `X\u0378` is a synthetic test sample containing an unassigned code point, not a real device identifier. Never copy this Unicode literal into a production allowlist; replace it with legally investigated data and retire the exception promptly.
 
-## 13. Reactive: ServerExchangeRejectedHandler và response contract
+## 13. Reactive: ServerExchangeRejectedHandler and Response Contract
 
-Trong WebFlux hiện đại, `ServerExchangeRejectedHandler` nhận rejection từ `WebFilterChainProxy`. Mặc định `HttpStatusExchangeRejectedHandler` gửi **400 Bad Request**. Nếu sản phẩm muốn thống nhất `400` rõ ràng hoặc `404` để không tiết lộ đường dẫn, expose bean handler:
+In modern WebFlux, `ServerExchangeRejectedHandler` handles rejections from `WebFilterChainProxy`. By default, `HttpStatusExchangeRejectedHandler` sends **400 Bad Request**. If the product requires explicit `400` consistency or `404` to avoid disclosing paths, expose a handler bean:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -758,15 +758,15 @@ class ReactiveRejectedResponseConfig {
 
     @Bean
     ServerExchangeRejectedHandler rejectedHandler() {
-        // 400 là mặc định; minh họa thay đổi thành policy tường minh.
+        // 400 is the default; shown here as an explicit policy bean.
         return new HttpStatusExchangeRejectedHandler(HttpStatus.BAD_REQUEST);
     }
 }
 ```
 
-Nếu buộc đổi sang `404` theo hợp đồng gateway, có thể truyền `HttpStatus.NOT_FOUND`. **Đổi status không làm request được phép đi qua**, cũng không nên che toàn bộ lỗi trong observability. Đảm bảo 404 do firewall vẫn được phân biệt nội bộ với 404 do không có route.
+If a gateway contract mandates `404`, you can pass `HttpStatus.NOT_FOUND`. **Changing the status does not let the request through**, nor should it hide the rejection from observability. Ensure firewall-triggered 404s remain internally distinguishable from missing-route 404s.
 
-### 13.1. Handler custom non-blocking, không phản chiếu URL
+### 13.1. Custom Non-Blocking Handler Without URL Reflection
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -781,7 +781,7 @@ class ReactiveSafeRejectionHandlerConfig {
     @Bean
     ServerExchangeRejectedHandler rejectedHandler() {
         return (exchange, exception) -> {
-            // Không ghi exception.getMessage(), raw path/headers.
+            // Do not write exception.getMessage() or raw path/headers.
             exchange.getResponse().setStatusCode(HttpStatus.BAD_REQUEST);
             exchange.getResponse().getHeaders()
                 .setCacheControl("no-store");
@@ -791,23 +791,23 @@ class ReactiveSafeRejectionHandlerConfig {
 }
 ```
 
-Ví dụ trả **body rỗng**; phù hợp khi client chỉ cần status. Dùng phương án này **thay thế** mục 13, không load hai bean `ServerExchangeRejectedHandler` cùng lúc. Với metrics/trace, tạo sự kiện không mang giá trị header/URI nhạy cảm. **Không gọi `Mono.block()` trong Netty event loop**, không `subscribe()` thủ công để ghi response.
+This example returns an **empty body**, which is appropriate when the client only needs a status code. Use this **instead of** section 13; do not register two `ServerExchangeRejectedHandler` beans simultaneously. For metrics/traces, emit events without sensitive header/URI values. **Never call `Mono.block()` on the Netty event loop**, and never call `subscribe()` manually to write the response.
 
-### 13.2. Khi nào không bắt được exception ở `@RestControllerAdvice` Reactive?
+### 13.2. When Does Reactive `@RestControllerAdvice` Fail to Catch the Exception?
 
-`ServerExchangeRejectedException` có thể xuất hiện **trước handler mapping/WebFlux controller** ở `WebFilterChainProxy`. Một `@RestControllerAdvice` gắn với controllers không phải nơi tin cậy để xử lý rejection đó. Dùng `ServerExchangeRejectedHandler` bean như Spring Security docs; phân biệt với `ErrorWebExceptionHandler` của Spring Boot/Netty và lỗi HTTP parser.
+`ServerExchangeRejectedException` can occur **before handler mapping/WebFlux controllers** inside `WebFilterChainProxy`. A `@RestControllerAdvice` bound to controllers is not a reliable place to handle that rejection. Use a `ServerExchangeRejectedHandler` bean per Spring Security docs, distinct from Spring Boot/Netty's `ErrorWebExceptionHandler` and HTTP parser errors.
 
-### 13.3. Tại sao Reactive handler không phải CORS filter?
+### 13.3. Why a Reactive Handler Is Not a CORS Filter
 
-`WebFilterChainProxy` và CORS/preflight nằm ở các tầng khác nhau. Nếu OPTIONS request bị firewall từ chối vì **method không được phép theo custom method allowlist**, cấu hình CORS allow-origin không làm OPTIONS tự được cho qua. Default StrictReactive firewall **đã cho phép OPTIONS**; nếu bạn từng set `setAllowedHttpMethods(List.of(GET, POST))`, cần trả OPTIONS vào allowlist và có CORS policy cụ thể.
+`WebFilterChainProxy` and CORS/preflight operate at different layers. If an `OPTIONS` request is rejected by the firewall because **its method is excluded from a custom method allowlist**, CORS allow-origin rules will not make `OPTIONS` pass. The default Strict Reactive firewall **already allows `OPTIONS`**; if you ever called `setAllowedHttpMethods(List.of(GET, POST))`, you must restore `OPTIONS` to the allowlist alongside an explicit CORS policy.
 
-Với OPTIONS có header value chứa control chars, request vẫn bị reject dù OPTIONS được phép. Không tắt HTTP firewall chỉ để sửa preflight, và đừng trả `Access-Control-Allow-Origin: *` cùng credentialed request.
+If an `OPTIONS` request carries a header value with control characters, it is still rejected even when `OPTIONS` is permitted. Do not turn off the HTTP firewall just to fix preflight, and never return `Access-Control-Allow-Origin: *` on credentialed requests.
 
-## 14. Servlet tests: tách direct firewall test khỏi MockMvc
+## 14. Servlet Tests: Separate Direct Firewall Tests from MockMvc
 
-**Tư duy:** Tự tạo `StrictHttpFirewall` để test **quy tắc firewall**, sau đó dùng `MockMvc` để test **Spring Security filter chain**. Direct firewall test không phụ thuộc controller/CSRF/authentication; rất hữu ích xác định vì sao request bị reject.
+**Mental model:** Instantiate `StrictHttpFirewall` directly to test **firewall rules**, then use `MockMvc` to test the **Spring Security filter chain**. Direct firewall tests do not depend on controllers, CSRF, or authentication, making them ideal for pinpointing why a request is rejected.
 
-### 14.1. JUnit positive/negative cho encoded slash, semicolon và method
+### 14.1. Positive/Negative JUnit Tests for Encoded Slash, Semicolon, and Method
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -860,9 +860,9 @@ class StrictHttpFirewallRulesTest {
 }
 ```
 
-**Không tạo request bằng `new MockHttpServletRequest()` không khai method** trong test firewall: một số phiên bản test helper để method rỗng, mà empty method vốn không hợp lệ và gây reject ngoài dự kiến. Dùng constructor chỉ định `GET`/`POST`/`PROPFIND` rõ ràng.
+**Do not instantiate `new MockHttpServletRequest()` without specifying a method** in firewall tests: some test-helper versions leave the method empty, and an empty method is invalid and triggers unexpected rejection. Use the constructor that explicitly specifies `GET`/`POST`/`PROPFIND`.
 
-### 14.2. Test bật semicolon nhưng vẫn chặn traversal
+### 14.2. Testing That Semicolon Is Enabled While Traversal Remains Blocked
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -897,11 +897,11 @@ class SemicolonFirewallSafetyTest {
 }
 ```
 
-Không dùng một positive test `/products;foo` để kết luận mọi matrix-variable access an toàn: còn phải test **authorization matching** và Spring MVC handler mapping/controller trên cùng request đã đi qua `FilterChainProxy`.
+Do not rely on a single positive `/products;foo` test to conclude all matrix-variable access is safe: you must also test **authorization matching** and Spring MVC handler mapping/controllers for the same request flowing through `FilterChainProxy`.
 
-### 14.3. Header values có thể được validate theo lúc đọc
+### 14.3. Header Values May Be Validated Upon Access
 
-Trong `StrictHttpFirewall`, việc validate một số header names/values có thể xảy ra khi downstream **đọc qua `FirewalledRequest`**, không nhất thiết toàn bộ ở lúc tạo wrapper. Vì vậy direct test cần *thực sự truy xuất header*:
+In `StrictHttpFirewall`, validation of some header names/values can occur when downstream code **reads through `FirewalledRequest`**, rather than entirely when creating the wrapper. Therefore, direct tests should *actually access the header*:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -937,11 +937,11 @@ class HeaderFirewallRuleTest {
 }
 ```
 
-Trong **HTTP server thực**, proxy/container có thể chặn control char **trước Spring**, nên test wrapper trực tiếp có thể pass trong JUnit nhưng bạn không bao giờ tái hiện được cùng request qua gateway. Đó là hành vi tốt ở biên; không dùng để chứng minh test integration “chưa đúng”.
+In a **real HTTP server**, a proxy or container may block control chars **before Spring**, so a direct wrapper test might trigger in JUnit while you can never reproduce the exact same request through the gateway. That is good edge behavior; do not cite it as proof that the integration test is "wrong."
 
-### 14.4. Servlet MockMvc integration (thực sự đi qua Spring Security)
+### 14.4. Servlet MockMvc Integration (Actually Traversing Spring Security)
 
-Tạo controller không cần Authentication:
+Create a controller that does not require authentication:
 
 ```java
 import org.springframework.web.bind.annotation.GetMapping;
@@ -988,13 +988,13 @@ class ServletFirewallIntegrationTest {
 }
 ```
 
-Test giả định dùng Strict firewall mặc định và rejected handler trả `400`. Nếu test application context đã customize handler trả `404`, cần assert theo policy cụ thể. `@AutoConfigureMockMvc` phải apply Spring Security filters; nếu bạn tự build `MockMvcBuilders.standaloneSetup(...)` mà không add security filter, test **không chứng minh firewall hoạt động**.
+This test assumes the default Strict firewall and a rejected handler returning `400`. If the test application context customizes the handler to return `404`, assert according to that policy. `@AutoConfigureMockMvc` must apply Spring Security filters; if you build `MockMvcBuilders.standaloneSetup(...)` manually without adding the security filter, the test **proves nothing about firewall behavior**.
 
-## 15. Reactive JUnit + StepVerifier: kiểm tra firewall trực tiếp
+## 15. Reactive JUnit + StepVerifier: Direct Firewall Testing
 
-Spring Security Reactive firewall **trả `Mono<ServerWebExchange>`** hoặc publisher error, không trả `FirewalledRequest` như Servlet. Sử dụng `MockServerWebExchange`/`MockServerHttpRequest` để kiểm tra exception mà không khởi động server.
+The Spring Security Reactive firewall **returns `Mono<ServerWebExchange>`** or an error signal rather than a `FirewalledRequest` like Servlet. Use `MockServerWebExchange`/`MockServerHttpRequest` to verify exceptions without booting a server.
 
-### 15.1. Method TRACE bị chặn, GET chuẩn được nhận
+### 15.1. TRACE Method Blocked, Canonical GET Accepted
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -1032,9 +1032,9 @@ class ReactiveFirewallRulesTest {
 }
 ```
 
-`MockServerHttpRequest` ở đây **không phải một request đã đi qua Reactor Netty parser hoặc ingress thật**, nên unit test chỉ xác minh behavior của firewall API. Để kiểm tra URL encoded ở môi trường production, cần HTTP integration đi qua proxy/container.
+`MockServerHttpRequest` here **has not passed through the Reactor Netty parser or real ingress**, so unit tests only verify firewall API behavior. To verify encoded URLs in production-like setups, you need HTTP integration tests running through the proxy/container.
 
-### 15.2. Test semicolon trên WebFlux
+### 15.2. Testing Semicolons in WebFlux
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -1071,18 +1071,18 @@ class ReactiveMatrixFirewallTest {
 }
 ```
 
-**Không dùng test này làm bằng chứng rằng MVC/WebFlux controller xử lý matrix variables đúng quyền.** Nó chỉ chứng minh firewall nhận/reject; cần thêm security matcher và handler tests, đặc biệt routes bảo vệ `/admin/**`.
+**Do not treat this test as proof that an MVC/WebFlux controller handles matrix variables with proper authorization.** It only proves what the firewall accepts or rejects; add security matcher and handler tests, especially for protected `/admin/**` routes.
 
-### 15.3. Reactive header value test có thể cần trigger access
+### 15.3. Reactive Header Value Tests May Need to Trigger Access
 
-Ở các implementations kiểm tra headers một cách lazy hoặc qua decorated exchange, tạo `MockServerWebExchange` chưa đủ để kết luận header đã được validate. Với một SDK header có ký tự lạ, hãy:
+In implementations that validate headers lazily or through a decorated exchange, constructing `MockServerWebExchange` alone is not enough to prove a header was validated. For an SDK header with unusual characters:
 
-1. Gọi `getFirewalledExchange(...)` trong `StepVerifier`.
-2. Thực sự đọc header từ **exchange đã được firewall wrap** bên trong reactive chain.
-3. So kết quả với predicate `StrictServerWebExchangeFirewall.ALLOWED_HEADER_VALUES`.
-4. Với HTTP integration, kiểm tra liệu Netty/gateway từ chối trước khi WebFlux nhận header.
+1. Call `getFirewalledExchange(...)` inside `StepVerifier`.
+2. Actually read the header from the **firewall-wrapped exchange** inside the reactive chain.
+3. Compare against `StrictServerWebExchangeFirewall.ALLOWED_HEADER_VALUES`.
+4. In HTTP integration tests, check whether Netty/gateway rejects the header before WebFlux receives it.
 
-Ví dụ kiểm tra predicate **không phụ thuộc HTTP parser**:
+Example testing the predicate **independently of the HTTP parser**:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -1106,11 +1106,11 @@ class ReactiveHeaderPredicateTest {
 }
 ```
 
-Unit test predicate này là **một phần của kiểm thử validation**, không chứng minh mọi WebFlux request đều truy cập/kiểm tra tất cả headers trên đường đi thực. Dùng test HTTP qua application/gateway để xác nhận behavior khi một header **thực sự có mặt trong request**.
+This predicate unit test is **one part of validation testing**, not proof that every WebFlux request reads/checks all headers on the live path. Use HTTP tests through the application/gateway to confirm behavior when a header **is actually sent on the wire**.
 
-## 16. WebTestClient integration: firewall, CSRF và handler mapping không phải một
+## 16. WebTestClient Integration: Firewall, CSRF, and Handler Mapping Are Separate
 
-Tạo controller public:
+Create a public controller:
 
 ```java
 import org.springframework.web.bind.annotation.GetMapping;
@@ -1125,7 +1125,7 @@ class PingReactiveController {
 }
 ```
 
-Với `ReactiveSecurityBaseline` của mục 12, ứng dụng Spring Boot WebFlux và `@AutoConfigureWebTestClient`:
+With `ReactiveSecurityBaseline` from section 12, a Spring Boot WebFlux app, and `@AutoConfigureWebTestClient`:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -1156,409 +1156,409 @@ class ReactiveFirewallIntegrationTest {
 }
 ```
 
-**Test encoded path có thể cần điều chỉnh harness:** `WebTestClient.uri(String)`/URI builders đôi khi encode lại chuỗi `%2F` hoặc xử lý URI khác với raw client; nếu bị **double-encode thành `%252F`**, kết quả `400` vẫn có thể đến từ **quy tắc khác**. Để xác minh chính xác lý do, ghi code-point class/status và dùng HTTP request-target integration đi qua Netty + proxy với biểu diễn byte đã kiểm soát.
+**Encoded-path tests may need harness adjustments:** `WebTestClient.uri(String)` and URI builders sometimes re-encode `%2F` or handle URIs differently from raw clients; if it gets **double-encoded into `%252F`**, a `400` might actually come from **a different rule**. To confirm the exact reason, log the code-point class/status and run HTTP request-target integration tests through Netty + proxy with controlled wire bytes.
 
-Với browser requests, một số đường dẫn có `../` còn bị **browser canonicalize trước khi gửi**. Đừng dùng trình duyệt làm công cụ duy nhất tái hiện raw traversal; HTTP fixture có kiểm soát thích hợp hơn, và **chỉ chạy trên hệ thống được phép**.
+With browser requests, paths containing `../` are also **canonicalized by the browser before sending**. Do not rely solely on a browser to reproduce raw traversal; controlled HTTP fixtures are better, and **run them only against authorized systems**.
 
-### 16.1. Test không đưa route nhạy cảm vào whitelist vì path lạ
+### 16.1. Testing That Weird Paths Never Whitelist Sensitive Routes
 
-Giả sử `/admin/reports` yêu cầu `ROLE_ADMIN`. Sau khi bật semicolon hoặc sửa proxy path, cần test:
+Suppose `/admin/reports` requires `ROLE_ADMIN`. After enabling semicolons or modifying proxy paths, test:
 
 ```text
 GET /public/ping                         -> 200
-GET /admin/reports (anonymous)           -> 401/redirect login
+GET /admin/reports (anonymous)           -> 401/login redirect
 GET /admin/reports (user ROLE_USER)      -> 403
-GET /admin;v=1/reports                   -> KHÔNG cấp quyền
-GET /public/../admin/reports             -> 400 hoặc bị canonicalize/reject trước security
-GET /admin%2Fregister                    -> KHÔNG bypass rule /admin/**
-GET /api//admin                          -> KHÔNG bypass route policies
+GET /admin;v=1/reports                   -> MUST NOT grant access
+GET /public/../admin/reports             -> 400 or canonicalized/rejected before security
+GET /admin%2Fregister                    -> MUST NOT bypass /admin/** rule
+GET /api//admin                          -> MUST NOT bypass route policies
 ```
 
-**Không có một status duy nhất cho tất cả paths**, vì container/gateway có thể normalize/reject khác nhau. Assertion quan trọng nhất: **không route vào tài nguyên nhạy cảm dưới principal thiếu quyền**; giữ loại rejection theo policy.
+**There is no single status code for every path**, because containers/gateways may normalize or reject differently. The essential assertion: **never route to a sensitive resource under an under-privileged principal**; keep rejections aligned with policy.
 
-## 17. Kiểm thử đầu-cuối qua HTTP server và reverse proxy
+## 17. End-to-End Testing Through the HTTP Server and Reverse Proxy
 
-Unit test không thể chứng minh chính xác data path giữa **browser/SDK → WAF → ingress → container → firewall**. Tạo môi trường staging/test có cấu hình proxy và TLS tương tự production, cùng route ping/dummy ID.
+Unit tests cannot prove the exact data path across **browser/SDK → WAF → ingress → container → firewall**. Stand up a staging/test environment whose proxy and TLS settings match production, with ping/dummy-ID routes.
 
-### 17.1. So sánh đường đi trực tiếp và đường đi qua proxy
+### 17.1. Comparing Direct vs Proxied Paths
 
 ```text
 Case A: HTTP client -> local embedded server
   GET /api/invoices?code=AB%2F2026
-  Expect: request được parse, đi tiếp tới auth/route.
+  Expect: request parsed, proceeds to auth/route.
 
 Case B: HTTP client -> ingress -> embedded server
   GET /api/invoices?code=AB%2F2026
-  Expect: không bị rewrite thành path /api/invoices/AB/2026.
+  Expect: NOT rewritten into path /api/invoices/AB/2026.
 
 Case C: HTTP client -> ingress -> embedded server
   GET /api/invoices/AB%2F2026
-  Expect: blocked hoặc policy explicit, không vượt authorization.
+  Expect: blocked or handled per explicit policy, never bypasses authorization.
 
 Case D: HTTP client -> ingress -> embedded server
   GET /api//invoices
-  Expect: bị reject hoặc canonicalization theo policy đã định,
-          không có khác biệt bảo mật giữa proxy và backend.
+  Expect: rejected or canonicalized per defined policy,
+          with no security differential between proxy and backend.
 ```
 
-Nếu case A pass nhưng B fail, **đừng mặc định sửa Spring Security firewall**; so config ingress, rewrite behavior, raw/normalized path và Host/forwarded headers trước.
+If Case A passes while B fails, **do not jump straight to modifying Spring Security's firewall**; compare ingress config, rewrite rules, raw/normalized paths, and `Host`/forwarded headers first.
 
-### 17.2. Dùng curl để tái hiện request path trong test
+### 17.2. Using curl to Reproduce Request Paths in Tests
 
-Trong môi trường test do bạn quản lý:
+In a test environment you control:
 
 ```bash
-# Test URL thông thường:
+# Test a normal URL:
 curl -i 'https://test.example.test/public/ping'
 
-# Giữ path representation khi gửi; KHÔNG dùng endpoint thật có secret:
+# Preserve path representation when sending; DO NOT hit real endpoints with secrets:
 curl -i --path-as-is 'https://test.example.test/public/a%2Fb'
 
-# Phân biệt query parameter chứa slash với encoded slash trong path:
+# Contrast query parameter containing slash vs encoded slash in path:
 curl -i --path-as-is 'https://test.example.test/api/invoices?code=AB%2F2026'
 ```
 
-**Lưu ý:** curl không mô phỏng đầy đủ browser SameSite/cookie/CSRF/CORS; `--path-as-is` giúp giữ một số path semantics nhưng còn phụ thuộc phiên bản curl, HTTP/2 gateway, proxy và server. Với HTTP parser lỗi, upstream có thể trả 400 trước khi `StrictHttpFirewall` được gọi.
+**Note:** curl does not fully simulate browser SameSite/cookie/CSRF/CORS behavior; `--path-as-is` preserves certain path semantics, yet behavior still depends on curl version, HTTP/2 gateways, proxies, and servers. With malformed HTTP, upstream parsers may return 400 before `StrictHttpFirewall` is ever invoked.
 
-### 17.3. Log trong proxy có thể chứa secret
+### 17.3. Proxy Logs Can Contain Secrets
 
-`$request_uri`, `:path` (HTTP/2) và forwarded URI headers có thể chứa query parameters/identifiers; không bật full request logging toàn traffic chỉ để debug. Nếu buộc thu raw path để phân tích, dùng **synthetic requests**, sampling giới hạn, access control và xóa dữ liệu sau sự cố.
+`$request_uri`, `:path` (HTTP/2), and forwarded URI headers can contain query parameters and identifiers; do not enable full request logging across all traffic just to debug. If capturing raw paths is unavoidable for diagnosis, use **synthetic requests**, strict sampling, access controls, and post-incident deletion.
 
-**Không sao chép header `Authorization` hoặc `Cookie` vào ticket**, ngay cả khi họ chỉ nhờ xem “có control char không”. Tạo một `X-Test-Value` giả chứa cùng class ký tự để tái hiện.
+**Never paste `Authorization` or `Cookie` headers into support tickets**, even if asked only to check "whether a control char is present." Construct a dummy `X-Test-Value` containing the same character class to reproduce.
 
-## 18. Các thử nghiệm bảo mật âm tính sau khi nới firewall
+## 18. Negative Security Tests After Relaxing the Firewall
 
-Mỗi thay đổi policy phải đi cùng **ít nhất hai nhóm test**:
+Every policy change must ship with **at least two test groups**:
 
-- **Positive:** URL/header/method thực sự có lý do nghiệp vụ **được chấp nhận** và controller xử lý đúng quyền.
-- **Negative:** URL/header/method mơ hồ hoặc độc hại **vẫn bị chặn** (hoặc ít nhất không bypass authorization), bất kể encoding và proxy rewrites.
+- **Positive:** The URL/header/method with a legitimate business justification **is accepted** and processed by the controller under proper authorization.
+- **Negative:** Ambiguous or malicious URLs/headers/methods **remain blocked** (or at minimum never bypass authorization), regardless of encoding or proxy rewrites.
 
-| Relaxation được đề xuất | Positive cần pass | Negative bắt buộc |
+| Proposed relaxation | Positive must pass | Mandatory negative |
 | --- | --- | --- |
-| `setAllowSemicolon(true)` | Matrix variable thật trong route đã phê duyệt. | Semicolon ở `/admin` không làm route thành public; traversal reject. |
-| `setAllowedHttpMethods(... PROPFIND)` | `PROPFIND` trên WebDAV route sau authentication. | TRACE vẫn reject; PROPFIND route khác không vượt authorization. |
-| `setAllowedHeaderValues(...)` | Chính xác giá trị legacy cần hỗ trợ. | CR/LF/NUL/ISO controls khác vẫn reject; response không phản chiếu value. |
-| `setAllowedHeaderNames(...)` | Header chuẩn và custom đã được phép. | Header names có whitespace/control vẫn reject. |
-| `setAllowUrlEncodedSlash(true)` | Một encoded path rõ business meaning (nếu không thể redesign). | `/admin%2F..`, double-encode, traversal không bypass. |
-| `setAllowBackSlash(true)` | Chỉ khi có use case đặc biệt được review. | `\\admin`/`%5C` không được coi là path separator bypass. |
-| `setAllowUrlEncodedPercent(true)` | Legacy data cần `%25` sau review. | Double decoding không thể tạo traversal hay bypass. |
-| Allowed hostname custom | Host đúng qua trusted proxy. | Host attacker-controlled, invalid forwarded host bị reject. |
+| `setAllowSemicolon(true)` | Real matrix variable on an approved route. | Semicolon on `/admin` does not make the route public; traversal rejected. |
+| `setAllowedHttpMethods(... PROPFIND)` | `PROPFIND` on WebDAV route after authentication. | `TRACE` still rejected; `PROPFIND` on other routes never bypasses authz. |
+| `setAllowedHeaderValues(...)` | Exact legacy value requiring support. | CR/LF/NUL/other ISO controls still rejected; response does not reflect value. |
+| `setAllowedHeaderNames(...)` | Standard and approved custom headers. | Header names with whitespace/control chars still rejected. |
+| `setAllowUrlEncodedSlash(true)` | One encoded path with clear business semantics (if redesign is impossible). | `/admin%2F..`, double-encoding, and traversal do not bypass. |
+| `setAllowBackSlash(true)` | Only for a reviewed special use case. | `\\admin`/`%5C` cannot act as a path-separator bypass. |
+| `setAllowUrlEncodedPercent(true)` | Legacy data requiring `%25` after review. | Double decoding cannot construct traversal or bypasses. |
+| Custom allowed hostname | Valid `Host` through trusted proxy. | Attacker-controlled `Host` and invalid forwarded hosts rejected. |
 
-**Không đổi tất cả settings cùng lúc rồi test chỉ một happy path.** Điều này che lấp quy tắc nào thực sự gây lỗi và làm tăng bề mặt tấn công mà không có bằng chứng.
+**Do not change all settings at once and run only one happy-path test.** That obscures which rule actually failed and expands attack surface without evidence.
 
-## 19. Bốn tình huống chẩn đoán thực hành có lời giải
+## 19. Four Worked Diagnostic Scenarios
 
-### Case A — Mobile SDK gửi mã hồ sơ chứa slash
+### Case A — Mobile SDK Sends Case ID Containing a Slash
 
-**Triệu chứng:** iOS client gọi `GET /api/cases/AB%2F2026`, nhận 400 ở production. Test developer chạy `GET /api/cases/AB2026` thì 200. Server controller có `@GetMapping("/api/cases/{id}")`.
+**Symptom:** iOS client calls `GET /api/cases/AB%2F2026` and receives 400 in production. Developer testing `GET /api/cases/AB2026` gets 200. Server controller has `@GetMapping("/api/cases/{id}")`.
 
-**Giả thuyết phân loại:**
+**Candidate hypotheses:**
 
-1. `StrictHttpFirewall` chặn encoded slash theo mặc định.
-2. Servlet container đã reject/different decode behavior trước Spring.
-3. Ingress rewrite `%2F` thành `/`, làm request thành hai segments.
-4. Gateway/WAF tự chặn `%2F` như URL suspicious.
+1. `StrictHttpFirewall` blocks encoded slashes by default.
+2. Servlet container rejected it or decoded differently before Spring.
+3. Ingress rewrote `%2F` to `/`, splitting the request into two segments.
+4. Gateway/WAF itself blocked `%2F` as a suspicious URL.
 
-**Điều tra đúng thứ tự:**
+**Ordered investigation:**
 
-- Từ edge request ID, xác minh app có nhận request không. Nếu có `RequestRejectedException` và reason encoded slash, nêu nguồn rõ.
-- Tạo request test `/api/cases/AB%2F2026` (ID giả) trực tiếp và qua ingress, không dùng real user case ID.
-- So route matching trong servlet với client `/api/cases?code=AB%2F2026`.
-- Chạy test `user ROLE_USER` không đọc case của tenant khác dù mã được truyền qua query.
+- Using the edge request ID, verify whether the app received the request. If `RequestRejectedException` occurs with an encoded-slash reason, document the exact source.
+- Send synthetic test request `/api/cases/AB%2F2026` (dummy ID) directly and through ingress, avoiding real user case IDs.
+- Compare Servlet route matching against `/api/cases?code=AB%2F2026`.
+- Run a test ensuring `ROLE_USER` cannot read another tenant's case even when the code is passed via query parameter.
 
-**Giải pháp thường nên chọn:** thay API contract dùng `/api/cases?code=AB%2F2026` hoặc opaque case ID path-safe. **Không chọn `setAllowUrlEncodedSlash(true)`** nếu có đường đi mới an toàn hơn. Sau sửa, assert `/admin%2F...`/traversal vẫn không bypass.
+**Usually preferred resolution:** update the API contract to `/api/cases?code=AB%2F2026` or a path-safe opaque case ID. **Do not choose `setAllowUrlEncodedSlash(true)`** when a cleaner path exists. After fixing, assert `/admin%2F...` and traversal still cannot bypass.
 
-### Case B — Client gửi matrix variables có `;`
+### Case B — Client Sends Matrix Variables with `;`
 
-**Triệu chứng:** Web app cũ dùng `/catalog/books;color=red/42`, sau nâng Spring Security mọi request đều 400; phía Spring MVC team nói route “hợp lệ”.
+**Symptom:** A legacy web app uses `/catalog/books;color=red/42`; after upgrading Spring Security, every request returns 400, while the Spring MVC team insists the route is "valid."
 
-**Nguyên nhân khả dĩ:** `StrictHttpFirewall`/`StrictServerWebExchangeFirewall` mặc định không cho semicolon trong path; điều này bảo vệ khỏi ambiguity của path parameters và historical authorization bypass.
+**Likely cause:** `StrictHttpFirewall`/`StrictServerWebExchangeFirewall` disallows semicolons in paths by default, protecting against path-parameter ambiguity and historical authorization bypasses.
 
-**Hai phương án:**
+**Two options:**
 
-| Phương án | Đánh đổi |
+| Option | Trade-off |
 | --- | --- |
-| Đổi client sang `/catalog/books/42?color=red` | Ưu tiên: đơn giản, không cần nới firewall, cân nhắc versioned API migration. |
-| Bật `setAllowSemicolon(true)` | Chỉ khi không thể đổi client; phải test path matching, `@MatrixVariable` (nếu dùng), security rules và proxy. |
+| Migrate client to `/catalog/books/42?color=red` | Preferred: simple, avoids firewall relaxation; consider versioned API migration. |
+| Enable `setAllowSemicolon(true)` | Only when client changes are impossible; must test path matching, `@MatrixVariable` (if used), security rules, and proxies. |
 
-**Đừng** chỉ viết `web.ignoring().requestMatchers("/catalog/**")` để fix, vì bỏ firewall/security checks không phải cách mở matrix variables có kiểm soát.
+**Never** slap `web.ignoring().requestMatchers("/catalog/**")` on it as a "fix," because stripping firewall/security checks is not a controlled way to allow matrix variables.
 
-### Case C — User-Agent của một mẫu thiết bị gây 400
+### Case C — Specific Device Model's User-Agent Triggers 400
 
-**Triệu chứng:** Request từ máy đặc biệt có `User-Agent` chứa Unicode hiếm, server không vào controller; đổi sang `User-Agent: TestClient/1.0` thì pass.
+**Symptom:** Requests from a specialized terminal carry a `User-Agent` containing rare Unicode and never reach the controller; switching to `User-Agent: TestClient/1.0` succeeds.
 
-**Bản điều tra cần chứng minh:**
+**Investigation facts to establish:**
 
-1. Gateway/container có reject raw header trước Spring không?
-2. Nếu Spring reject, predicate nào và **điểm code point** nào không phù hợp sau khi header được parse?
-3. Giá trị có thể chứa UTF-8 được giải mã sai theo ISO-8859-1 thành code point undefined không?
-4. Có thể sửa SDK để gửi **ASCII product token**, chuyển thông tin Unicode sang JSON body không?
-5. Nếu legacy cannot upgrade, predicate exact-value tạm thời có hết hạn/owner/security review không?
+1. Did the gateway/container reject the raw header before Spring?
+2. If Spring rejected it, which predicate failed and which **code point** was invalid after header parsing?
+3. Could the value be UTF-8 mis-decoded as ISO-8859-1 into an undefined code point?
+4. Can the SDK be fixed to send an **ASCII product token**, moving Unicode display data into a JSON body?
+5. If legacy devices cannot upgrade, does the temporary exact-value predicate have an expiration date, owner, and security review?
 
-**Giải pháp ưu tiên:** fix client header encoding hoặc canonicalize tại trusted ingress với chứng cứ, không disable tất cả `setAllowedHeaderValues`. Trong Java, tuyệt đối không log nguyên `Authorization` khi thu header set để điều tra.
+**Preferred fix:** fix client header encoding or canonicalize with proof at a trusted ingress; do not disable `setAllowedHeaderValues` globally. In Java, never log `Authorization` verbatim when dumping header sets during diagnosis.
 
-### Case D — OAuth2 callback/proxy rewrite làm lệch path
+### Case D — OAuth2 Callback / Proxy Rewrite Skews the Path
 
-**Triệu chứng:** OIDC callback từ IdP quay về `/app/login/oauth2/code/demo` nhưng một hop thêm `//` hoặc đổi context prefix; app trả 400/404. Team sửa `requestMatchers("/login/**").permitAll()` vẫn không giúp.
+**Symptom:** OIDC callback from IdP returns to `/app/login/oauth2/code/demo`, but an intermediate hop inserts `//` or alters the context prefix; the app returns 400/404. Adding `requestMatchers("/login/**").permitAll()` does not help.
 
-**Phân biệt:**
+**Distinction:**
 
-- Nếu `400` và `RequestRejectedException`: canonicalization/firewall/proxy.
-- Nếu `404`: callback route/Servlet context mapping/proxy rewrite hoặc custom rejected handler trả 404.
-- Nếu redirect loop: session cookie `Secure`/`SameSite`/`Path`, forwarded scheme, state/session store.
-- Nếu `403`: CSRF/filter mismatch hoặc OAuth2 protocol validations.
+- If `400` + `RequestRejectedException`: canonicalization/firewall/proxy issue.
+- If `404`: callback route / Servlet context mapping / proxy rewrite, or a custom rejected handler returning 404.
+- If redirect loop: session cookie `Secure`/`SameSite`/`Path`, forwarded scheme, state/session store.
+- If `403`: CSRF/filter mismatch or OAuth2 protocol validations.
 
-**Hướng xử lý:** chuẩn hóa external/public base URL và proxy forwarded headers từ trusted edge, không bỏ `state`/PKCE/nonce, không tắt CSRF toàn ứng dụng, không nới firewall cho mọi URL callback. Test callback bằng account test, assert đúng `state`/redirect URI và xác thực thành công.
+**Remediation:** standardize the external/public base URL and proxy forwarded headers from a trusted edge; never drop `state`/PKCE/nonce, disable CSRF app-wide, or relax firewall checks for all callback URLs. Test callbacks using a test account and assert proper `state`, redirect URI, and successful authentication.
 
-## 20. Ma trận hồi quy 42 ca cho Servlet, Reactive và proxy
+## 20. 42-Case Regression Matrix for Servlet, Reactive, and Proxy
 
-| ID | Input / tình huống | Kết quả mong đợi |
+| ID | Input / scenario | Expected result |
 | --- | --- | --- |
-| F01 | `GET /public/ping` path chuẩn | Được firewall cho qua, route trả 200 nếu controller tồn tại. |
-| F02 | `GET /api//orders` | Bị reject/normalize theo policy đã chọn; không bypass auth. |
-| F03 | `GET /api/a/../admin` | Bị chặn trước protected route hoặc canonicalize tại edge theo policy đã duyệt. |
-| F04 | `GET /api/a/%2e%2e/admin` | Không bypass `/admin/**` do encoded traversal. |
-| F05 | `GET /api/docs/AB%2F2026` | Strict firewall mặc định reject encoded slash. |
-| F06 | `GET /api/docs?code=AB%2F2026` | Không bị reject chỉ vì slash trong query value; validate domain input. |
-| F07 | `GET /api/a%5cb` | Strict firewall reject encoded backslash mặc định. |
-| F08 | `GET /api/a%25b` | Không double decode; default encoded-percent rule được kiểm tra. |
-| F09 | `GET /api/foo%00bar` | Null character bị từ chối. |
-| F10 | `GET /api/foo%0d%0abar` | Không chấp nhận CR/LF encoded trong path. |
-| F11 | `GET /products/42;color=red` với default Strict | Reject semicolon trong path. |
-| F12 | `GET /products/42;color=red` với explicit semicolon | Accept nếu route hợp lệ và security controls nhất quán. |
-| F13 | `GET /admin;v=1/users` sau allow semicolon | Không vượt rule `/admin/**`. |
-| F14 | `GET /public;v=1/../admin` sau allow semicolon | Không bypass authorization/path normalization. |
-| F15 | `GET /api/đơn-hàng` raw Unicode path | Encoding của client/container được kiểm tra; không tin request chưa encode. |
-| F16 | `GET /api/%C4%91%C6%A1n-h%C3%A0ng` | Kiểm tra URI builder/decoding, không double encode. |
-| F17 | Method `GET`/`POST`/`PUT`/`PATCH`/`DELETE`/`HEAD`/`OPTIONS` | Trong default allowed-method set của firewall. |
-| F18 | Method `TRACE` | Strict firewall mặc định reject. |
-| F19 | Method `PROPFIND` mặc định | Reject nếu chưa được allowlist. |
-| F20 | `PROPFIND` sau allowlist đúng | Được firewall cho qua nhưng vẫn cần route authentication/authorization. |
-| F21 | HTTP verb sai chữ hoa thường/empty method | Không được tự mở mọi methods để fix. |
-| F22 | Header `X-Client-Version: android-1.2` | Hợp lệ khi name/value đúng syntax, không bị custom predicate chặn. |
-| F23 | Header value có ISO control `U+0001` | Reject khi firewall truy xuất/validate giá trị. |
-| F24 | Header value có CR/LF | Không được phản chiếu/cho qua; proxy/container có thể reject sớm. |
-| F25 | Header name chứa control/whitespace sai syntax | Reject ở parser hoặc firewall. |
-| F26 | Header User-Agent Unicode legacy sau parse thành undefined character | Test đúng rejection reason; chỉ relax exact-value nếu đã review. |
-| F27 | Header `Authorization` có newline | Reject, không log token, không nới firewall. |
-| F28 | Cookie/header dài quá server limit | Nhận diện gateway/container 431/400, không nhầm Spring firewall. |
-| F29 | Header name khác hoa/thường | Không gây false reject vì custom case-sensitive allowlist. |
-| F30 | Custom `setAllowedHeaderValues(value -> true)` (negative code review) | Không được merge; test/validation guard ngăn blanket bypass. |
-| F31 | Valid `Host: app.example.test` | Cho qua host policy và proxy config. |
-| F32 | Untrusted `Host: attacker.example` | Reject theo allowlist đã khai, không redirect/token leak. |
-| F33 | Attacker-controlled `X-Forwarded-Host` | Trusted proxy không tin client trực tiếp; callback URL không bị poisoning. |
-| F34 | Valid request qua local server nhưng fail qua ingress | Truy đến proxy rewrite/WAF/parser trước khi sửa firewall. |
-| F35 | Request bị WAF reject trước app | App không có rejection event; edge có evidence. |
-| F36 | `RequestRejectedException` Servlet | `RequestRejectedHandler`/`HttpStatusRequestRejectedHandler` trả policy status, thường 400. |
-| F37 | `ServerExchangeRejectedException` Reactive | `ServerExchangeRejectedHandler`/`HttpStatusExchangeRejectedHandler` trả policy status, thường 400. |
-| F38 | `@ControllerAdvice` chỉ gắn Controller | Không dùng để giả định bắt mọi firewall rejection. |
-| F39 | `permitAll("/public/**")` | Không bypass URL/method/header validation ở firewall. |
-| F40 | CORS preflight OPTIONS có method allowlist bị custom thiếu OPTIONS | Sửa allowlist, không tắt firewall; CORS policy vẫn đúng. |
-| F41 | Nới semicolon/legacy header, test `/admin/**` và CSRF/role | Không mất authentication/authorization/CSRF protections. |
-| F42 | Log/metrics khi rejection có query/credential | Không lộ raw URL, Cookie, Authorization, token hoặc PII. |
+| F01 | Canonical `GET /public/ping` | Passes firewall; route returns 200 if controller exists. |
+| F02 | `GET /api//orders` | Rejected/normalized per chosen policy; never bypasses auth. |
+| F03 | `GET /api/a/../admin` | Blocked before protected route or canonicalized at edge per approved policy. |
+| F04 | `GET /api/a/%2e%2e/admin` | Does not bypass `/admin/**` via encoded traversal. |
+| F05 | `GET /api/docs/AB%2F2026` | Strict firewall rejects encoded slash by default. |
+| F06 | `GET /api/docs?code=AB%2F2026` | Not rejected merely for slash in query value; validate domain input. |
+| F07 | `GET /api/a%5cb` | Strict firewall rejects encoded backslash by default. |
+| F08 | `GET /api/a%25b` | No double decoding; default encoded-percent rule verified. |
+| F09 | `GET /api/foo%00bar` | Null character rejected. |
+| F10 | `GET /api/foo%0d%0abar` | Encoded CR/LF in path not accepted. |
+| F11 | `GET /products/42;color=red` under default Strict | Semicolon in path rejected. |
+| F12 | `GET /products/42;color=red` with explicit semicolon | Accepted if route is valid and security controls remain consistent. |
+| F13 | `GET /admin;v=1/users` after allowing semicolon | Does not bypass `/admin/**` rule. |
+| F14 | `GET /public;v=1/../admin` after allowing semicolon | Does not bypass authorization/path normalization. |
+| F15 | `GET /api/đơn-hàng` raw Unicode path | Client/container encoding checked; unencoded requests not trusted. |
+| F16 | `GET /api/%C4%91%C6%A1n-h%C3%A0ng` | URI builder/decoding verified; no double encoding. |
+| F17 | Methods `GET`/`POST`/`PUT`/`PATCH`/`DELETE`/`HEAD`/`OPTIONS` | Included in default firewall allowed-method set. |
+| F18 | Method `TRACE` | Rejected by default in Strict firewall. |
+| F19 | Method `PROPFIND` by default | Rejected unless explicitly allowlisted. |
+| F20 | `PROPFIND` after proper allowlisting | Passes firewall, still requires route authentication/authorization. |
+| F21 | Wrong-case HTTP verb / empty method | Must not open all methods to work around it. |
+| F22 | Header `X-Client-Version: android-1.2` | Valid when name/value follow syntax and no custom predicate blocks it. |
+| F23 | Header value with ISO control `U+0001` | Rejected when firewall accesses/validates the value. |
+| F24 | Header value with CR/LF | Never reflected or allowed through; proxy/container may reject early. |
+| F25 | Header name with syntax-invalid control/whitespace | Rejected at parser or firewall. |
+| F26 | Legacy Unicode `User-Agent` parsed as undefined character | Identify exact rejection reason; relax exact value only after review. |
+| F27 | `Authorization` header with newline | Rejected; never log token, never relax firewall. |
+| F28 | Cookie/header exceeding server limit | Recognize gateway/container `431`/`400`; do not confuse with Spring firewall. |
+| F29 | Different casing in header names | Does not trigger false rejection from a case-sensitive custom allowlist. |
+| F30 | Custom `setAllowedHeaderValues(value -> true)` (negative code review) | Blocked from merge; tests/checks prevent blanket bypass. |
+| F31 | Valid `Host: app.example.test` | Passes host policy and proxy configuration. |
+| F32 | Untrusted `Host: attacker.example` | Rejected per allowlist; no redirect/token leak. |
+| F33 | Attacker-controlled `X-Forwarded-Host` | Trusted proxy ignores direct client header; callback URL not poisoned. |
+| F34 | Valid request passes locally but fails through ingress | Trace to proxy rewrite/WAF/parser before touching firewall. |
+| F35 | Request rejected by WAF before app | App records no rejection event; edge holds the evidence. |
+| F36 | `RequestRejectedException` in Servlet | `RequestRejectedHandler`/`HttpStatusRequestRejectedHandler` returns policy status, typically 400. |
+| F37 | `ServerExchangeRejectedException` in Reactive | `ServerExchangeRejectedHandler`/`HttpStatusExchangeRejectedHandler` returns policy status, typically 400. |
+| F38 | `@ControllerAdvice` attached only to controllers | Must not be assumed to catch all firewall rejections. |
+| F39 | `permitAll("/public/**")` | Does not bypass URL/method/header validation at the firewall. |
+| F40 | CORS preflight `OPTIONS` blocked due to `OPTIONS` omitted from custom method allowlist | Fix the allowlist without disabling firewall; CORS policy remains intact. |
+| F41 | Semicolon/legacy header relaxed; test `/admin/**` and CSRF/roles | Authentication, authorization, and CSRF protections remain intact. |
+| F42 | Logs/metrics on rejections containing query/credentials | No leak of raw URL, `Cookie`, `Authorization`, tokens, or PII. |
 
-**Không gộp tất cả 42 cases trong một config:** các case “default reject” và “explicitly allow” phải chạy **hai application contexts/test profiles** khác nhau. Các test về request đã bị parser/WAF reject phải chạy qua gateway thật (không chỉ MockMvc).
+**Do not cram all 42 cases into a single configuration:** "default reject" and "explicitly allow" cases must run under **two distinct application contexts/test profiles**. Tests for requests rejected by the parser/WAF must run through a real gateway (not solely `MockMvc`).
 
-### 20.1. Các cặp positive/negative quan trọng
+### 20.1. Key Positive/Negative Pairs
 
-- **Slash:** `/api/docs?code=AB%2F2026` pass theo API contract; `/api/docs/AB%2F2026` vẫn reject trong Strict firewall.
-- **Semicolon:** `/catalog/42;color=red` pass khi được allow; `/admin;v=1/users` không bypass authorization.
-- **Method:** `PROPFIND` WebDAV route pass sau allowlist; `TRACE` và `PROPFIND` trên route không có quyền vẫn fail.
-- **Header:** User-Agent đã sửa encoding pass; value chứa control/newline tiếp tục reject.
-- **Host:** trusted host đúng pass; attacker `Host`/forwarded-host giả không thể thay redirect URL.
-- **Lifecycle:** test trước/sau proxy và phiên bản Spring Security/Servlet container để phát hiện parsing drift khi nâng cấp.
+- **Slash:** `/api/docs?code=AB%2F2026` passes per API contract; `/api/docs/AB%2F2026` stays rejected under Strict firewall.
+- **Semicolon:** `/catalog/42;color=red` passes when allowed; `/admin;v=1/users` never bypasses authorization.
+- **Method:** `PROPFIND` on the WebDAV route passes once allowlisted; `TRACE` and `PROPFIND` on unauthorized routes still fail.
+- **Header:** Encoding-fixed `User-Agent` passes; values with control/newline characters remain rejected.
+- **Host:** Valid trusted host passes; spoofed attacker `Host`/forwarded-host cannot alter redirect URLs.
+- **Lifecycle:** Test before/after proxy changes and Spring Security/Servlet container upgrades to catch parsing drift.
 
-## 21. Chẩn đoán nhanh theo thông báo và kết quả HTTP
+## 21. Quick Diagnosis by Message and HTTP Result
 
-| Triệu chứng | Nguyên nhân có khả năng | Cách sửa ưu tiên |
+| Symptom | Likely cause | Preferred fix |
 | --- | --- | --- |
-| “URL was not normalized” | `//`, dot segments, path rewrite, encoded traversal. | Chuẩn hóa URL ở client/trusted proxy; không tắt kiểm tra normalization. |
-| “URL contained a potentially malicious String” | Encoded slash/percent/backslash/semicolon/NUL/CRLF hoặc blocklist khác. | Xác định chuỗi, sửa API representation, test rủi ro bypass. |
-| “HTTP method ... was not included” | Custom method hoặc `TRACE`/empty method. | Cho method hợp lệ cụ thể nếu cần; không `unsafeAllowAny`. |
-| “The header name ... is not allowed” | Header name có control/invalid code point hoặc custom predicate hẹp sai. | Sửa SDK/proxy/header name, giữ chuẩn HTTP. |
-| “The header value ... is not allowed” | Unicode/ISO control/undefined charset, legacy User-Agent. | Điều tra parse, sửa encoding ở nguồn; ngoại lệ value hẹp nếu bất khả kháng. |
-| “Parameter name ... not allowed” | Query parameter name chứa CTL/undefined hoặc custom policy. | Encode/validate, dùng keys chuẩn; không allow-all. |
-| Host “untrusted” | Host allowlist/trusted proxies không khớp. | Kiểm tra public hostname/gateway; không trust client forwarded values. |
-| 400 nhưng không thấy class exception trong app | WAF/container/proxy trả lỗi trước Spring. | Tra edge/container logs/correlation ID; không sửa Spring vô ích. |
-| 400 chỉ xảy ra qua gateway | Rewrite/normalization/HTTP2→1.1 translation. | So raw/forwarded request semantics tại mỗi hop. |
-| 403 và `CsrfException` | CSRF token/header sai hoặc không có session. | Sửa CSRF integration; không phải firewall rejection. |
-| 401 và `AuthenticationEntryPoint` | Credential/session missing/expired. | Kiểm tra auth, không nới firewall. |
-| 404 khi path lạ | Mapping không tồn tại hoặc rejected handler custom 404. | Kiểm tra exception/handler config. |
-| 405 với method lạ | Controller mapping không hỗ trợ; firewall có thể đã cho qua. | Kiểm tra HTTP method mapping, không giả định firewall chặn. |
-| Test `MockMvc` pass nhưng browser fail | Browser/proxy canonicalization, CSRF/CORS/cookie policy, khác test security chain. | E2E/HTTP integration qua proxy thực. |
-| Sau nới `setAllowSemicolon(true)` admin route truy cập sai | Security path matcher khác controller/servletPath. | Rollback, review mapping và method security. |
+| "URL was not normalized" | `//`, dot segments, path rewrite, encoded traversal. | Canonicalize URL at client/trusted proxy; do not disable normalization checks. |
+| "URL contained a potentially malicious String" | Encoded slash/percent/backslash/semicolon/NUL/CRLF or other blocklisted string. | Identify exact string, fix API representation, test bypass risk. |
+| "HTTP method ... was not included" | Custom method or `TRACE`/empty method. | Allow specific valid method if justified; never `unsafeAllowAny`. |
+| "The header name ... is not allowed" | Header name has control/invalid code point or overly narrow custom predicate. | Fix SDK/proxy/header name; adhere to HTTP standards. |
+| "The header value ... is not allowed" | Unicode/ISO control/undefined charset, legacy `User-Agent`. | Inspect parsing, fix encoding at source; narrow value exception only if unavoidable. |
+| "Parameter name ... not allowed" | Query parameter name contains CTL/undefined or violates custom policy. | Encode/validate, use standard keys; never allow-all. |
+| Host "untrusted" | Host allowlist/trusted proxies mismatch. | Check public hostname/gateway; never trust client-supplied forwarded values. |
+| 400 with no exception class in app | WAF/container/proxy rejected before Spring. | Check edge/container logs and correlation ID; do not tweak Spring fruitlessly. |
+| 400 only through gateway | Rewrite/normalization/HTTP2→1.1 translation. | Compare raw/forwarded request semantics at each hop. |
+| 403 with `CsrfException` | Missing/wrong CSRF token/header or missing session. | Fix CSRF integration; not a firewall rejection. |
+| 401 with `AuthenticationEntryPoint` | Missing/expired/invalid credentials or session. | Check auth; do not relax firewall. |
+| 404 on unusual path | Missing mapping or customized 404 rejected handler. | Check exception/handler configuration. |
+| 405 with unusual method | Controller mapping unsupported; firewall may have allowed it through. | Check HTTP method mapping; do not assume firewall blocked it. |
+| `MockMvc` passes but browser fails | Browser/proxy canonicalization, CSRF/CORS/cookie policy, or different test security chain. | Run E2E/HTTP integration through the real proxy. |
+| Admin route misrouted after `setAllowSemicolon(true)` | Security path matcher differs from controller/`servletPath`. | Roll back; review mappings and method security. |
 
-### 21.1. Cây quyết định bốn nhánh
+### 21.1. Four-Branch Decision Tree
 
 ```mermaid
 flowchart TD
-    A["Client nhận lỗi"] --> B{"App có nhận request ID?"}
-    B -- "Không" --> C["WAF/CDN/ingress/container parser"]
-    B -- "Có" --> D{"Exception nào?"}
+    A["Client receives error"] --> B{"Did app receive request ID?"}
+    B -- "No" --> C["WAF/CDN/ingress/container parser"]
+    B -- "Yes" --> D{"Which exception?"}
     D -- "RequestRejectedException" --> E["Servlet: HttpFirewall / FilterChainProxy"]
     D -- "ServerExchangeRejectedException" --> F["WebFlux: ServerWebExchangeFirewall"]
-    D -- "CSRF/Auth/AccessDenied" --> G["Kiểm tra token/quyền, không sửa firewall"]
-    D -- "Không có" --> H["Handler mapping, binding hoặc HTTP server"]
-    E --> I["Phân loại path/method/header/host"]
+    D -- "CSRF/Auth/AccessDenied" --> G["Check tokens/permissions; do not edit firewall"]
+    D -- "None" --> H["Handler mapping, binding, or HTTP server"]
+    E --> I["Classify path/method/header/host"]
     F --> I
-    I --> J["Sửa client/proxy trước, mở policy có kiểm soát nếu cần"]
+    I --> J["Fix client/proxy first; narrow policy change if needed"]
     J --> K["Positive + Negative + Cluster/Proxy tests"]
 ```
 
-**Thứ tự điều tra ít tốn công nhất:** xác minh hop → class exception → một yếu tố request gây reject → fix canonicalization ở nguồn → regression security → deploy canary. Không bắt đầu bằng cách tắt CSRF, CORS, authentication, firewall hoặc bật debug full headers ở production.
+**Lowest-effort investigation order:** identify hop → exception class → single request factor causing rejection → fix canonicalization at source → security regression → canary deploy. Never start by turning off CSRF, CORS, authentication, or the firewall, or by enabling full header dumps in production.
 
-## 22. Bài thực hành từng bước có tiêu chí nghiệm thu
+## 22. Step-by-Step Labs with Acceptance Criteria
 
-Chuẩn bị một demo Spring Boot **Servlet** và một demo **Reactive WebFlux 6.4+**, cùng một gateway/proxy test đã được phép kiểm thử. Mỗi app có:
+Prepare one Spring Boot **Servlet** demo and one **Reactive WebFlux 6.4+** demo, plus an authorized test gateway/proxy. Each app exposes:
 
 ```text
-GET /public/ping            -> response "pong"
-GET /api/invoices?code=...  -> nghiệp vụ tra mã giả
-GET /api/invoices/{id}      -> ID path-safe
-GET /admin/reports          -> chỉ ROLE_ADMIN
+GET /public/ping            -> returns "pong"
+GET /api/invoices?code=...  -> dummy invoice lookup logic
+GET /api/invoices/{id}      -> path-safe ID
+GET /admin/reports          -> ROLE_ADMIN only
 POST /account/update        -> authenticated + CSRF token
 ```
 
-Định nghĩa account test và cơ chế Authentication/CSRF trong test fixture. Không dùng user production hay đường dẫn thật chứa PII, token, mã đơn hàng cá nhân.
+Define test accounts and Authentication/CSRF in the test fixture. Never use production users or real paths containing PII, tokens, or personal order IDs.
 
-### Lab 1 — Nhận diện firewall rejection ở Servlet
+### Lab 1 — Recognizing Firewall Rejections in Servlet
 
-1. Chạy `StrictHttpFirewallRulesTest` ở mục 14.
-2. Gửi `GET /public/ping`, `GET /api/a%2Fb`, `GET /api//b`, `PROPFIND /dav` bằng `MockHttpServletRequest` có method rõ ràng.
-3. Ghi nhận result dưới dạng `ACCEPTED` hoặc `REQUEST_REJECTED`, không log raw query.
-4. So với `MockMvc` full filter chain khi firewall trả `400`.
-5. Gắn một `RequestRejectedHandler` cố định status và log reason code có redaction.
+1. Run `StrictHttpFirewallRulesTest` from section 14.
+2. Send `GET /public/ping`, `GET /api/a%2Fb`, `GET /api//b`, and `PROPFIND /dav` using `MockHttpServletRequest` with explicit methods.
+3. Record outcomes as `ACCEPTED` or `REQUEST_REJECTED` without logging raw queries.
+4. Compare with full-filter-chain `MockMvc` returning `400`.
+5. Attach a `RequestRejectedHandler` enforcing a fixed status and logging redacted reason codes.
 
-**Nghiệm thu:** test phân biệt được rejection trước controller với `401`/`403`/`404` sau firewall. Không dùng `@ControllerAdvice` làm cách bắt duy nhất.
+**Acceptance:** tests distinguish pre-controller firewall rejections from post-firewall `401`/`403`/`404`. `@ControllerAdvice` is not relied upon as the sole handler.
 
-### Lab 2 — Sửa encoded slash ở client
+### Lab 2 — Fixing Encoded Slash at the Client
 
-1. Xác nhận API code `AB/2026` hiện được gửi thành path `/api/invoices/AB%2F2026`.
-2. Test trực tiếp Strict firewall cho encoded path.
-3. Đổi client dùng query value qua `UriComponentsBuilder` hoặc opaque ID.
-4. Gửi request qua HTTP gateway test, xác minh không có double encode.
-5. Thử `/admin%2F...` và `/api/../admin`; không được có bypass.
+1. Confirm the business code `AB/2026` is currently sent as `/api/invoices/AB%2F2026`.
+2. Test the encoded path directly against the Strict firewall.
+3. Switch the client to a query parameter via `UriComponentsBuilder` or an opaque ID.
+4. Send requests through the test HTTP gateway and verify there is no double encoding.
+5. Probe `/admin%2F...` and `/api/../admin`; no bypass may succeed.
 
-**Nghiệm thu:** request nghiệp vụ hợp lệ hoạt động **mà không cần bật `setAllowUrlEncodedSlash(true)`**.
+**Acceptance:** legitimate business requests succeed **without enabling `setAllowUrlEncodedSlash(true)`**.
 
-### Lab 3 — Matrix variable có semicolon
+### Lab 3 — Matrix Variables with Semicolons
 
-1. Giữ Strict default, xác minh `/catalog/books;color=red/42` bị reject.
-2. Thay API contract sang query parameter và kiểm tra rằng tests pass.
-3. Nếu cần giữ legacy, chạy profile riêng `setAllowSemicolon(true)`.
-4. Test Spring MVC/WebFlux path matching và `/admin;foo=1/users` với user không đủ quyền.
-5. Rollback flag nếu phát hiện matcher/proxy xử lý path mâu thuẫn.
+1. With Strict defaults, confirm `/catalog/books;color=red/42` is rejected.
+2. Switch the API contract to query parameters and verify tests pass.
+3. If legacy support is unavoidable, run a separate `setAllowSemicolon(true)` profile.
+4. Test Spring MVC/WebFlux path matching and `/admin;foo=1/users` using an under-privileged user.
+5. Roll back the flag if any matcher/proxy path discrepancy appears.
 
-**Nghiệm thu:** mở semicolon chỉ sau review và có positive+negative tests, không tự bỏ Security filter chain.
+**Acceptance:** semicolons are enabled only after review with positive and negative tests, without disabling the Security filter chain.
 
-### Lab 4 — Header User-Agent lỗi encoding
+### Lab 4 — Malformed-Encoding User-Agent Header
 
-1. Tạo header giả `X-Test-Device` hoặc User-Agent trong unit test, không dùng thông tin người dùng thật.
-2. Đo chuỗi mà container cung cấp cho Spring: codepoint class, control/undefined, encoding source.
-3. Sửa SDK dùng ASCII product token hoặc chuyển dữ liệu hiển thị sang JSON body.
-4. Nếu chưa thể sửa SDK, chạy một exact-value allowlist có giới hạn và owner.
-5. Test vẫn reject `U+0001`, CR/LF và tên header invalid; không dùng `value -> true`.
+1. Create a synthetic `X-Test-Device` or `User-Agent` header in a unit test without real user data.
+2. Measure the string the container passes to Spring: code-point class, control/undefined status, encoding source.
+3. Fix the SDK to send an ASCII product token or move display text to a JSON body.
+4. If the SDK cannot be updated immediately, configure a time-bound, owned exact-value allowlist.
+5. Test that `U+0001`, CR/LF, and invalid header names remain rejected; never use `value -> true`.
 
-**Nghiệm thu:** client hợp lệ pass mà **chỉ một ngoại lệ đã thẩm định** thay đổi behavior; các test injection đều fail closed.
+**Acceptance:** legitimate clients pass while **only one reviewed exception** changes behavior; all injection tests fail closed.
 
 ### Lab 5 — Reactive WebFlux 6.4+
 
-1. Chạy `ReactiveFirewallRulesTest`/`ReactiveMatrixFirewallTest` bằng StepVerifier.
-2. Cấu hình `StrictServerWebExchangeFirewall` giữ mặc định.
-3. Bật `setAllowSemicolon(true)` trong một profile test riêng nếu cần.
-4. Expose `ServerExchangeRejectedHandler` trả 400 và không lộ raw exception.
-5. Kiểm tra `WebTestClient` qua chain và HTTP server Netty test qua proxy; không gọi `Mono.block()`.
+1. Run `ReactiveFirewallRulesTest`/`ReactiveMatrixFirewallTest` with `StepVerifier`.
+2. Keep `StrictServerWebExchangeFirewall` at defaults.
+3. Enable `setAllowSemicolon(true)` in a dedicated test profile if needed.
+4. Expose a `ServerExchangeRejectedHandler` returning 400 without leaking raw exceptions.
+5. Test through `WebTestClient` and a Netty HTTP server behind a proxy; never call `Mono.block()`.
 
-**Nghiệm thu:** lớp lỗi Reactive là `ServerExchangeRejectedException`, không bị đánh đồng với Servlet `RequestRejectedException`.
+**Acceptance:** the Reactive error class is `ServerExchangeRejectedException`, cleanly separated from Servlet `RequestRejectedException`.
 
-### Lab 6 — OPTIONS, CORS và firewall
+### Lab 6 — OPTIONS, CORS, and the Firewall
 
-1. Cấu hình custom firewall cho phép `GET`/`POST` nhưng **cố ý thiếu OPTIONS** trong test-only profile.
-2. Browser gửi credentialed cross-origin preflight cho header `X-CSRF-TOKEN`/JSON.
-3. Xác định method OPTIONS bị chặn ở **firewall** trước CORS.
-4. Bổ sung `OPTIONS` vào allowed methods và cấu hình CORS allowlist cụ thể.
-5. Sau đó thử POST không có CSRF token: **vẫn 403**, không được vô tình tắt CSRF.
+1. Configure a custom firewall allowing `GET`/`POST` while **intentionally omitting `OPTIONS`** in a test-only profile.
+2. Have a browser send a credentialed cross-origin preflight for `X-CSRF-TOKEN`/JSON headers.
+3. Confirm `OPTIONS` is blocked at the **firewall** before CORS.
+4. Add `OPTIONS` back to allowed methods alongside an explicit CORS allowlist.
+5. Then test `POST` without a CSRF token: **still 403**, proving CSRF was not accidentally disabled.
 
-**Nghiệm thu:** preflight thông qua policy nhưng authorization/CSRF trên request chính vẫn có hiệu lực.
+**Acceptance:** preflight succeeds per policy while authorization and CSRF remain enforced on the main request.
 
-### Lab 7 — Reverse proxy sửa path bất ngờ
+### Lab 7 — Unexpected Reverse Proxy Path Modification
 
-1. Dùng một request-target test chứa `%2F`/`//` qua local server và ingress.
-2. Nối request ID/trace của client, gateway, container và Spring.
-3. Xác định hop đầu tiên đổi encoded bytes/path segments hoặc tự trả 400.
-4. Sửa rule rewrite/URI builder với security review; không double decode.
-5. Test Host/`X-Forwarded-Host` giả không thay redirect URLs/OIDC callback.
+1. Send a test request-target containing `%2F`/`//` directly to the local server and through ingress.
+2. Correlate request IDs/traces across client, gateway, container, and Spring.
+3. Identify the first hop altering encoded bytes/path segments or returning 400 itself.
+4. Fix rewrite rules/URI builders with security review; avoid double decoding.
+5. Test spoofed `Host`/`X-Forwarded-Host` values to ensure redirect URLs/OIDC callbacks remain unaffected.
 
-**Nghiệm thu:** cùng một semantic request có cách diễn giải đã định ở mọi hop, không có authorization bypass do proxy decoding khác firewall.
+**Acceptance:** the same semantic request is interpreted consistently across all hops, with no authorization bypass caused by proxy decoding diverging from the firewall.
 
-### Lab 8 — Observability, rollout và rollback
+### Lab 8 — Observability, Rollout, and Rollback
 
-1. Instrument `RequestRejectedHandler`/`ServerExchangeRejectedHandler` theo reason codes an toàn.
-2. Tạo dashboard theo application, stack, method, error category, edge route group (không high-cardinality full URI).
-3. Run tests 42 cases trên baseline và proposed config; thu kết quả chênh lệch.
-4. Deploy canary cho subset traffic/client IDs phù hợp policy (không tạo firewall per-user dựa vào header giả).
-5. Đặt rollback trigger: tăng 5xx/400 bất thường, xuất hiện unexpected acceptance trên `/admin/**`, rejections/attack patterns hoặc header injection.
+1. Instrument `RequestRejectedHandler`/`ServerExchangeRejectedHandler` with safe reason codes.
+2. Build dashboards broken down by application, stack, method, error category, and edge route group (no high-cardinality full URIs).
+3. Run the 42-case test suite on both baseline and proposed configs and compare diffs.
+4. Deploy canary to a policy-appropriate subset of traffic/client IDs (never build per-user firewalls from spoofable headers).
+5. Define rollback triggers: spikes in 5xx/400, unexpected acceptance on `/admin/**`, attack-pattern rejections, or header injection indicators.
 
-**Nghiệm thu:** có tài liệu quyết định security, owner, thời hạn loại bỏ ngoại lệ, test âm tính và rollback plan thực thi được.
+**Acceptance:** documented security decision, owner, exception sunset date, negative tests, and executable rollback plan.
 
-### Câu hỏi tự đánh giá
+### Self-Check Questions
 
-1. Vì sao encoded slash `%2F` hợp lệ trong URI grammar vẫn có thể bị `StrictHttpFirewall` reject?
-2. Vì sao `StrictHttpFirewall` không có một flag an toàn để cho phép mọi URL chưa normalized?
-3. `RequestRejectedException` và `AccessDeniedException` khác nhau ở tầng nào?
-4. Nếu app log không có request ID nhưng client nhận 400, cần kiểm tra tầng nào trước?
-5. Vì sao `permitAll("/public/**")` không làm `/public//ping` tự pass?
-6. Giữa `setAllowSemicolon(true)` và đổi matrix variable thành query parameter, lựa chọn nào thường có rủi ro thấp hơn?
-7. Vì sao mở `setAllowedHttpMethods(... PROPFIND)` không có nghĩa ứng dụng phải cho phép PROPFIND trên mọi resource?
-8. Vì sao `setUnsafeAllowAnyHttpMethod(true)` là anti-pattern?
-9. Tại sao `setAllowedHeaderValues(Predicate)` không thể cho phép ngoại lệ riêng một header name mà không có kiểm tra bổ sung?
-10. Vì sao một header Unicode khác ASCII không nhất thiết là header malicious, nhưng control chars/NUL vẫn phải chặn?
-11. Cách phân biệt failure do HTTP container parser với failure do Spring Security firewall là gì?
-12. `MockMvc` và `WebTestClient` chứng minh được điều gì, và điều gì chỉ kiểm chứng được qua proxy/Netty/Servlet server thật?
-13. Vì sao `@ControllerAdvice` không phải giải pháp tổng quát cho `RequestRejectedException`?
-14. Trong Reactive, `ServerExchangeRejectedHandler` khác `RequestRejectedHandler` như thế nào?
-15. Vì sao không nên trả `exception.getMessage()` nguyên văn trong error JSON?
-16. Vì sao việc cho phép encoded slash có thể dẫn đến authorization bypass khi proxy/container/Spring decode khác nhau?
-17. Làm thế nào để chứng minh việc sửa lỗi header legacy không vô tình cho CR/LF bypass?
-18. Vì sao một request OPTIONS bị reject không nên được “sửa” bằng `csrf.disable()`?
+1. Why can an encoded slash `%2F` that is valid in URI grammar still be rejected by `StrictHttpFirewall`?
+2. Why does `StrictHttpFirewall` have no safe flag to allow all unnormalized URLs?
+3. At which layers do `RequestRejectedException` and `AccessDeniedException` differ?
+4. If app logs show no request ID while the client receives 400, which layer should you inspect first?
+5. Why doesn't `permitAll("/public/**")` make `/public//ping` pass automatically?
+6. Between `setAllowSemicolon(true)` and converting a matrix variable into a query parameter, which option usually carries lower risk?
+7. Why doesn't adding `PROPFIND` to `setAllowedHttpMethods` mean the app should allow `PROPFIND` on every resource?
+8. Why is `setUnsafeAllowAnyHttpMethod(true)` an anti-pattern?
+9. Why can't `setAllowedHeaderValues(Predicate)` grant an exception scoped to a single header name without additional checks?
+10. Why is a non-ASCII Unicode header not necessarily malicious, yet control chars/NUL must still be blocked?
+11. How do you distinguish an HTTP container parser failure from a Spring Security firewall failure?
+12. What do `MockMvc` and `WebTestClient` prove, and what can only be verified through a real proxy and Netty/Servlet server?
+13. Why is `@ControllerAdvice` not a general solution for `RequestRejectedException`?
+14. In Reactive, how does `ServerExchangeRejectedHandler` differ from `RequestRejectedHandler`?
+15. Why shouldn't `exception.getMessage()` be returned verbatim in error JSON?
+16. Why can allowing encoded slashes lead to authorization bypass when proxy, container, and Spring decode differently?
+17. How do you prove that a legacy header workaround did not accidentally allow CR/LF bypasses?
+18. Why shouldn't a rejected `OPTIONS` request be "fixed" with `csrf.disable()`?
 
-## 23. Checklist trước khi thay đổi firewall production
+## 23. Checklist Before Changing a Production Firewall
 
-| Điều kiện | Bằng chứng bắt buộc |
+| Condition | Mandatory evidence |
 | --- | --- |
-| Xác định **chính xác hop** reject | Edge/container/Spring logs correlation và status từ hop đầu tiên. |
-| Có class exception đúng stack | `RequestRejectedException` hoặc `ServerExchangeRejectedException`, nếu Spring là nguồn reject. |
-| Có reproducible request không chứa secret | Test URL/header/method giả, chỉ một khác biệt so với accepted control. |
-| Phân biệt path vs query/body encoding | Client URI builder code/test và hợp đồng API. |
-| Đã thử sửa client/SDK trước | Kết quả positive test sau canonicalization không cần nới firewall. |
-| Đã xét proxy/container normalization | Traces ở ingress, redirect/forwarded trusted-host config. |
-| Nếu mở semicolon/encoded slash, đã review authorization? | Test `/admin/**`, traversal, encoded/double-encoded path. |
-| Nếu mở HTTP method, vẫn chặn TRACE? | Allowed-methods list minh bạch và method security tests. |
-| Nếu mở header value, exception có hẹp và có hạn không? | Exact value, owner, security signoff, negative CTL/CRLF tests. |
-| Không bỏ firewall, CSRF, CORS, headers | Test endpoint protected và policy security chain. |
-| Handler rejection không phản chiếu untrusted payload | Generic 400/404 body, no raw exception/URI/header leaks. |
-| Test Servlet và Reactive đúng phiên bản | Javadoc Spring Security/Boot BOM, no wrong imports. |
-| Test integration qua proxy thực | 1+ positive và negative per changed policy, so local vs edge. |
-| Có monitoring/canary/rollback | Dashboard rejection counts và feature rollout procedure. |
-| Không ghi credential vào logs | Redaction ở WAF/proxy, app, APM, CI/test reports. |
+| **Exact rejecting hop** identified | Correlated edge/container/Spring logs and status from the first failing hop. |
+| Stack-appropriate exception class | `RequestRejectedException` or `ServerExchangeRejectedException` if Spring is rejecting. |
+| Secret-free reproducible request | Synthetic URL/header/method differing in only one aspect from an accepted control. |
+| Path vs query/body encoding distinguished | Client URI builder code/tests and API contract. |
+| Client/SDK fix attempted first | Positive test results after canonicalization without relaxing the firewall. |
+| Proxy/container normalization examined | Ingress traces, redirect/forwarded trusted-host configuration. |
+| If semicolon/encoded slash enabled, authorization reviewed? | Tests for `/admin/**`, traversal, encoded/double-encoded paths. |
+| If HTTP method opened, `TRACE` still blocked? | Explicit allowed-methods list and method-security tests. |
+| If header value opened, narrow and time-bound exception? | Exact value, owner, security sign-off, negative CTL/CRLF tests. |
+| Firewall, CSRF, CORS, and headers intact | Tests for protected endpoints and security chain policies. |
+| Rejection handler reflects no untrusted payload | Generic 400/404 body; no raw exception/URI/header leaks. |
+| Servlet and Reactive tests match framework version | Spring Security/Boot BOM Javadoc alignment; no wrong imports. |
+| Integration tested through real proxy | 1+ positive and negative test per changed policy; local vs edge compared. |
+| Monitoring, canary, and rollback in place | Rejection-count dashboard and staged rollout procedure. |
+| Credentials kept out of logs | Redaction across WAF/proxy, app, APM, and CI/test reports. |
 
-**Nếu thiếu bằng chứng ở bất kỳ hàng nhạy cảm nào, dừng rollout và giữ Strict mặc định.** Đây là yêu cầu phòng vệ HTTP/chẩn đoán xung đột, không phải lý do hạ hàng rào validation để tăng tỉ lệ request `2xx` bằng mọi giá.
+**If evidence is missing on any sensitive row, halt rollout and keep Strict defaults.** This is an HTTP defense and conflict-diagnosis discipline, not an excuse to lower validation barriers just to push up `2xx` rates at any cost.
 
-## 24. Tóm tắt
+## 24. Summary
 
-- **Firewall từ chối request “hợp lệ theo nghiệp vụ” có thể là hành vi bảo vệ đúng**, nhất là khi path encoding, proxy rewrite hoặc header control characters tạo ambiguity.
-- **Servlet `StrictHttpFirewall`** và **Reactive `StrictServerWebExchangeFirewall`** có API, exception, handler và tests khác nhau. Reactive firewall đầy đủ trong Spring Security 6.4+.
-- **`400` không chứng minh Spring Security reject**. Cần xác định WAF/ingress/container vs firewall/filter/handler, nối request IDs và kiểm tra exception class.
-- **Sửa ở client/SDK/trusted proxy trước**: URI builder, query parameters cho ID chứa slash, chuẩn hóa UTF-8, header ASCII/JSON body. Không double decode.
-- **Chỉ nới một quy tắc có lý do**: semicolon/matrix variables, HTTP method cụ thể, exact-value legacy header. Mỗi thay đổi cần tests bảo vệ `/admin/**`, path traversal, CR/LF, method tampering và CSRF.
-- **Không thay firewall bằng allow-all, `web.ignoring`, `DefaultHttpFirewall` đại trà, `csrf.disable()` hay `setUnsafeAllowAnyHttpMethod(true)`** chỉ vì một client báo 400.
-- **RequestRejectedHandler/ServerExchangeRejectedHandler** là nơi xử lý firewall rejection, không dựa vào `@ControllerAdvice`; response công khai tối thiểu, logs/metrics đã redaction.
-- **Kiểm thử phân tầng:** direct JUnit/StepVerifier → MockMvc/WebTestClient → HTTP integration với container/Netty và proxy → security regression & canary. Đặc biệt, test encoded paths phải xác nhận representation đã gửi thực.
+- **A firewall rejecting a "business-valid" request may be doing its job properly**, especially when path encoding, proxy rewrites, or header control characters create ambiguity.
+- **Servlet `StrictHttpFirewall`** and **Reactive `StrictServerWebExchangeFirewall`** have distinct APIs, exceptions, handlers, and tests. Full Reactive firewall support starts in Spring Security 6.4+.
+- **`400` does not prove Spring Security rejected the request.** Distinguish WAF/ingress/container vs firewall/filter/handler, correlate request IDs, and inspect the exception class.
+- **Fix at the client/SDK/trusted proxy first:** URI builders, query parameters for slash-containing IDs, UTF-8 normalization, ASCII headers/JSON bodies. Never double-decode.
+- **Relax only one justified rule:** semicolon/matrix variables, a specific HTTP method, or an exact-value legacy header. Every change needs tests covering `/admin/**`, path traversal, CR/LF, verb tampering, and CSRF.
+- **Never replace the firewall with allow-all predicates, `web.ignoring`, broad `DefaultHttpFirewall`, `csrf.disable()`, or `setUnsafeAllowAnyHttpMethod(true)`** just because one client gets 400.
+- **`RequestRejectedHandler`/`ServerExchangeRejectedHandler`** handle firewall rejections rather than `@ControllerAdvice`; keep public responses minimal and logs/metrics redacted.
+- **Layered testing:** direct JUnit/`StepVerifier` → `MockMvc`/`WebTestClient` → HTTP integration with container/Netty and proxy → security regression & canary. In particular, encoded-path tests must verify the actual wire representation sent.
 
-## 25. Tài liệu tham khảo chính thức
+## 25. Official References
 
-- [Spring Security — Servlet HttpFirewall (tài liệu hiện hành)](https://docs.spring.io/spring-security/reference/servlet/exploits/firewall.html)
-- [Spring Security — Reactive ServerWebExchangeFirewall (tài liệu hiện hành)](https://docs.spring.io/spring-security/reference/reactive/exploits/firewall.html)
+- [Spring Security — Servlet HttpFirewall (current reference)](https://docs.spring.io/spring-security/reference/servlet/exploits/firewall.html)
+- [Spring Security — Reactive ServerWebExchangeFirewall (current reference)](https://docs.spring.io/spring-security/reference/reactive/exploits/firewall.html)
 - [Spring Security API — StrictHttpFirewall](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/firewall/StrictHttpFirewall.html)
 - [Spring Security API — HttpFirewall](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/firewall/HttpFirewall.html)
 - [Spring Security API — RequestRejectedException](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/firewall/RequestRejectedException.html)

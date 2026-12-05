@@ -1,27 +1,27 @@
-# EntityLinks trong controller
+# EntityLinks in controllers
 
-`EntityLinks` là một abstraction của Spring HATEOAS cho phép tạo liên kết đến tài nguyên dựa trên kiểu domain mà controller công bố. Thay vì để một controller biết tên và mapping của controller khác, ứng dụng có thể yêu cầu `EntityLinks` tạo link đến collection hoặc item resource bằng cách truyền vào kiểu tài nguyên và định danh của nó.
+`EntityLinks` is a Spring HATEOAS abstraction that creates links to resources based on the domain type exposed by a controller. Instead of letting one controller know the name and mappings of another controller, an application can ask `EntityLinks` to build a link to a collection or item resource by passing the resource type and its identifier.
 
-Ví dụ, `PaymentController` cần trả về link đến đơn hàng liên quan. Nếu gọi trực tiếp `linkTo(methodOn(OrderController.class).one(orderId))`, controller thanh toán phụ thuộc vào lớp `OrderController`. Với `EntityLinks`, nó chỉ cần gọi `entityLinks.linkToItemResource(Order.class, orderId)`. Controller quản lý `Order` được đánh dấu bằng `@ExposesResourceFor(Order.class)`, và Spring HATEOAS ánh xạ kiểu domain đó đến URI do controller công bố.
+For example, `PaymentController` needs to return a link to the related order. Calling `linkTo(methodOn(OrderController.class).one(orderId))` directly makes the payment controller depend on the `OrderController` class. With `EntityLinks`, it only needs to call `entityLinks.linkToItemResource(Order.class, orderId)`. The controller managing `Order` is annotated with `@ExposesResourceFor(Order.class)`, and Spring HATEOAS maps that domain type to the URI exposed by the controller.
 
-Cách tiếp cận này tách việc sử dụng tài nguyên khỏi chi tiết controller đang xử lý nó. Nó đặc biệt hữu ích khi nhiều controller hoặc assembler cần tạo link đến cùng một loại tài nguyên, hoặc khi muốn thay đổi cách tổ chức controller mà vẫn giữ một API tạo link thống nhất.
+This approach decouples resource usage from the details of the controller handling it. It is particularly useful when multiple controllers or assemblers need to build links to the same resource type, or when you want to reorganize controllers while keeping a consistent link-building API.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của `EntityLinks` và cách nó khác với `WebMvcLinkBuilder`.
-- Đánh dấu controller bằng `@ExposesResourceFor` để công bố kiểu tài nguyên.
-- Kích hoạt hạ tầng hypermedia và inject `EntityLinks`.
-- Tạo link đến collection resource và item resource.
-- Dùng `EntityLinks` trong controller và assembler để liên kết các tài nguyên.
-- Dùng `TypedEntityLinks` để tái sử dụng logic lấy định danh.
-- Nhận diện cấu trúc URI mà `ControllerEntityLinks` có thể suy ra.
-- Kiểm thử mapping giữa domain type và controller.
+- Explain the role of `EntityLinks` and how it differs from `WebMvcLinkBuilder`.
+- Annotate controllers with `@ExposesResourceFor` to expose a resource type.
+- Enable hypermedia infrastructure and inject `EntityLinks`.
+- Create links to collection resources and item resources.
+- Use `EntityLinks` in controllers and assemblers to link resources together.
+- Use `TypedEntityLinks` to reuse identifier extraction logic.
+- Recognize URI structures that `ControllerEntityLinks` can derive.
+- Test mappings between domain types and controllers.
 
-## 1. Vì sao cần EntityLinks?
+## 1. Why is EntityLinks needed?
 
-Giả sử hệ thống thương mại điện tử có hai tài nguyên: `Order` và `Payment`. Một khoản thanh toán luôn tham chiếu đến một đơn hàng. Khi trả về thông tin thanh toán, API muốn cung cấp link đến đơn hàng tương ứng.
+Suppose an e-commerce system has two resources: `Order` and `Payment`. A payment always references an order. When returning payment details, the API wants to provide a link to the corresponding order.
 
-Nếu tạo link trực tiếp từ controller:
+If building the link directly from the controller:
 
 ~~~java
 Link orderLink = linkTo(
@@ -29,9 +29,9 @@ Link orderLink = linkTo(
 ).withRel("order");
 ~~~
 
-Cách này hợp lệ, nhưng `PaymentController` phải biết `OrderController`. Khi ứng dụng có nhiều controller hoặc muốn thay đổi cấu trúc tổ chức controller, các tham chiếu lớp có thể lan rộng.
+This approach is valid, but `PaymentController` must know `OrderController`. As an application grows to many controllers or undergoes controller restructuring, direct class references can spread throughout the codebase.
 
-Dùng `EntityLinks`:
+Using `EntityLinks`:
 
 ~~~java
 Link orderLink = entityLinks
@@ -39,23 +39,23 @@ Link orderLink = entityLinks
     .withRel("order");
 ~~~
 
-Ở đây, code chỉ nêu kiểu domain `Order` và ID. `EntityLinks` tìm implementation biết cách tạo URI cho kiểu đó. Với Spring MVC, implementation mặc định là `ControllerEntityLinks`, sử dụng metadata từ controller đã công bố tài nguyên bằng `@ExposesResourceFor`.
+Here, the code only specifies the `Order` domain type and its ID. `EntityLinks` finds an implementation that knows how to generate a URI for that type. With Spring MVC, the default implementation is `ControllerEntityLinks`, which uses metadata from controllers exposing resources via `@ExposesResourceFor`.
 
-Sự khác biệt về trách nhiệm:
+The difference in responsibilities:
 
-| Cách tạo link | Phụ thuộc vào | Phù hợp khi |
+| Link-building approach | Depends on | Best suited when |
 |---|---|---|
-| `WebMvcLinkBuilder.linkTo(methodOn(...))` | Controller class và method cụ thể | Cần link đến một endpoint hoặc hành động cụ thể |
-| `EntityLinks` | Kiểu domain và hạ tầng ánh xạ tài nguyên | Cần link đến collection hoặc item resource theo quy ước |
-| URI lấy từ cấu hình | Địa chỉ do hệ thống ngoài quản lý | Link đến dịch vụ hoặc tài liệu bên ngoài |
+| `WebMvcLinkBuilder.linkTo(methodOn(...))` | Specific controller class and method | A link to a specific endpoint or action is needed |
+| `EntityLinks` | Domain type and resource mapping infrastructure | A link to a conventional collection or item resource is needed |
+| URI from configuration | Address managed by an external system | Linking to external services or documentation |
 
-`EntityLinks` không thay thế toàn bộ link builder. Nó giải quyết việc định vị collection và item resource theo kiểu domain. Với endpoint hành động như `cancel`, `approve` hoặc `publish`, `WebMvcLinkBuilder` vẫn hữu ích vì các hành động này không nhất thiết là item resource theo quy ước.
+`EntityLinks` does not replace all link builders. It solves locating collection and item resources by domain type. For action endpoints such as `cancel`, `approve`, or `publish`, `WebMvcLinkBuilder` remains useful because those operations are not necessarily conventional item resources.
 
-## 2. Công bố kiểu tài nguyên bằng @ExposesResourceFor
+## 2. Exposing a resource type with @ExposesResourceFor
 
-Để `ControllerEntityLinks` tìm được controller quản lý một kiểu domain, controller cần khai báo `@ExposesResourceFor`.
+So that `ControllerEntityLinks` can locate the controller managing a domain type, the controller must declare `@ExposesResourceFor`.
 
-Ví dụ:
+Example:
 
 ~~~java
 @RestController
@@ -76,7 +76,7 @@ public class OrderController {
 }
 ~~~
 
-Các import chính cho controller:
+Key imports for the controller:
 
 ~~~java
 import java.util.UUID;
@@ -90,51 +90,51 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 ~~~
 
-Annotation:
+The annotation:
 
 ~~~java
 @ExposesResourceFor(Order.class)
 ~~~
 
-cho biết controller này công bố collection và item resource cho kiểu `Order`.
+indicates that this controller exposes collection and item resources for the `Order` type.
 
-Các thành phần của mapping:
+Parts of the mapping:
 
-- `@ExposesResourceFor(Order.class)` liên kết domain type với controller.
-- `@RequestMapping("/orders")` xác định URI cơ sở của collection.
-- `@GetMapping` hoặc một mapping HTTP khác tại cấp phương thức cho phép xử lý collection.
-- `@GetMapping("/{id}")` công bố item resource có định danh trong path.
+- `@ExposesResourceFor(Order.class)` binds the domain type to the controller.
+- `@RequestMapping("/orders")` defines the base URI of the collection.
+- `@GetMapping` or another method-level HTTP mapping handles the collection.
+- `@GetMapping("/{id}")` exposes the item resource with an identifier in the path.
 
-Controller cần có phương thức được ánh xạ cho collection và một phương thức ánh xạ item resource bằng path variable. Đây là quy ước mà `ControllerEntityLinks` sử dụng để suy ra URI.
+The controller needs a mapped method for the collection and a mapped method for the item resource with a path variable. This is the convention `ControllerEntityLinks` uses to derive URIs.
 
-### 2.1. Phân biệt domain type và representation type
+### 2.1. Distinguishing domain type and representation type
 
-Giá trị của `@ExposesResourceFor` thường là kiểu domain mà controller quản lý, ví dụ `Order.class`. Nó không bắt buộc phải là DTO được serialize trong response.
+The value of `@ExposesResourceFor` is typically the domain type managed by the controller, such as `Order.class`. It does not have to be the DTO serialized in the response.
 
 ~~~java
 @ExposesResourceFor(Order.class)
 public class OrderController {
-    // Response có thể trả EntityModel<OrderRepresentation>
+    // The response can return EntityModel<OrderRepresentation>
 }
 ~~~
 
-Ở đây:
+Here:
 
-- `Order` là kiểu được dùng để tra cứu link.
-- `OrderRepresentation` là kiểu dữ liệu công khai trong response.
-- `EntityModel<OrderRepresentation>` bao DTO cùng link hypermedia.
+- `Order` is the type used to look up links.
+- `OrderRepresentation` is the public data type in the response.
+- `EntityModel<OrderRepresentation>` wraps the DTO together with hypermedia links.
 
-Cách tách này giúp API thay đổi DTO mà không cần đổi cách `EntityLinks` nhận diện tài nguyên.
+This separation allows the API to evolve DTOs without changing how `EntityLinks` identifies resources.
 
-### 2.2. Một kiểu tài nguyên cần ánh xạ rõ ràng
+### 2.2. Each resource type needs a clear mapping
 
-Nếu một domain type được nhiều controller công bố với những URI khác nhau, việc tra cứu có thể trở nên mơ hồ hoặc implementation không biết chọn mapping nào. Nên xác định rõ controller nào sở hữu collection và item resource chuẩn cho kiểu đó.
+If a domain type is exposed by multiple controllers with different URIs, lookup can become ambiguous or the implementation may not know which mapping to choose. Clearly identify which controller owns the canonical collection and item resources for that type.
 
-Nếu hệ thống có nhiều representation hoặc nhiều API version cho cùng domain type, hãy cân nhắc dùng kiểu resource riêng, custom `EntityLinks` implementation hoặc một abstraction khác để lựa chọn đúng endpoint theo ngữ cảnh.
+If the system has multiple representations or multiple API versions for the same domain type, consider using distinct resource types, a custom `EntityLinks` implementation, or another abstraction to pick the appropriate endpoint for the context.
 
-## 3. Kích hoạt EntityLinks và inject vào controller
+## 3. Enabling EntityLinks and injecting it into a controller
 
-Trong cấu hình Spring MVC, kích hoạt hypermedia support bằng `@EnableHypermediaSupport`. Ví dụ khi dùng HAL:
+In Spring MVC configuration, enable hypermedia support with `@EnableHypermediaSupport`. Example using HAL:
 
 ~~~java
 @Configuration
@@ -143,7 +143,7 @@ public class HypermediaConfiguration {
 }
 ~~~
 
-Các import:
+Imports:
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -151,9 +151,9 @@ import org.springframework.hateoas.config.EnableHypermediaSupport;
 import org.springframework.hateoas.config.HypermediaType;
 ~~~
 
-Khi hypermedia support được kích hoạt, Spring HATEOAS đăng ký các implementation mặc định của `EntityLinks`. Implementation nền tảng cho Spring MVC là `ControllerEntityLinks`; nó kiểm tra các controller trong `ApplicationContext` để tìm `@ExposesResourceFor` và suy ra mapping collection/item.
+When hypermedia support is enabled, Spring HATEOAS registers the default `EntityLinks` implementations. The foundational implementation for Spring MVC is `ControllerEntityLinks`; it inspects controllers in the `ApplicationContext` for `@ExposesResourceFor` and derives collection/item mappings.
 
-Có thể inject interface `EntityLinks` vào controller:
+You can inject the `EntityLinks` interface into a controller:
 
 ~~~java
 @RestController
@@ -168,20 +168,20 @@ public class PaymentController {
 }
 ~~~
 
-Import:
+Imports:
 
 ~~~java
 import org.springframework.hateoas.server.EntityLinks;
 import org.springframework.hateoas.server.LinkBuilder;
 ~~~
 
-Nên inject interface thay vì tự khởi tạo `ControllerEntityLinks`. Interface cho phép Spring chọn implementation phù hợp và hỗ trợ mở rộng bằng các implementation khác.
+Inject the interface rather than instantiating `ControllerEntityLinks` directly. Using the interface allows Spring to choose the appropriate implementation and supports extensibility with other implementations.
 
-Nếu ứng dụng Spring Boot đã có cấu hình hypermedia support thông qua cấu hình hiện hành, hãy sử dụng cấu hình đó và tránh đăng ký lặp lại không cần thiết. Điểm cốt lõi là trong ApplicationContext phải có bean `EntityLinks` và các controller được đánh dấu phải được phát hiện.
+If your Spring Boot application already configures hypermedia support through its active setup, use that configuration and avoid unnecessary duplicate registrations. The key requirement is that an `EntityLinks` bean exists in the `ApplicationContext` and annotated controllers are discovered.
 
-## 4. Tạo link đến collection resource
+## 4. Creating links to a collection resource
 
-Một collection resource đại diện cho tập hợp các đối tượng cùng loại. Với controller:
+A collection resource represents a set of objects of the same type. Given the controller:
 
 ~~~java
 @RestController
@@ -202,7 +202,7 @@ public class OrderController {
 }
 ~~~
 
-Có thể tạo link builder đến collection:
+You can create a link builder to the collection:
 
 ~~~java
 Link collection = entityLinks
@@ -210,9 +210,9 @@ Link collection = entityLinks
     .withRel(IanaLinkRelations.COLLECTION);
 ~~~
 
-`linkFor(Order.class)` trả về `LinkBuilder` trỏ đến collection resource của kiểu `Order`. Sau đó có thể chọn relation phù hợp bằng `withRel(...)`.
+`linkFor(Order.class)` returns a `LinkBuilder` pointing to the collection resource of type `Order`. You can then choose the appropriate relation using `withRel(...)`.
 
-Một overload trả về link hoàn chỉnh:
+An alternative returns a complete link directly:
 
 ~~~java
 Link collection = entityLinks
@@ -220,24 +220,24 @@ Link collection = entityLinks
     .withRel(IanaLinkRelations.COLLECTION);
 ~~~
 
-`linkToCollectionResource(...)` trả về `Link` đã được tạo. Theo hợp đồng API, relation mặc định do implementation quyết định và thường là `self`; nếu cần biểu diễn collection relation trong một tài nguyên khác, có thể thay bằng relation phù hợp như `collection`.
+`linkToCollectionResource(...)` returns a built `Link`. By API contract, the default relation is determined by the implementation and is typically `self`; if you need to represent a collection relation inside another resource, override it with an appropriate relation such as `collection`.
 
-Import relation chuẩn:
+Standard relation import:
 
 ~~~java
 import org.springframework.hateoas.IanaLinkRelations;
 ~~~
 
-Không nên giả định link collection luôn phải có relation `self` hoặc luôn phải có relation `collection`. Ý nghĩa phụ thuộc vào vị trí link trong biểu diễn:
+Do not assume a collection link must always have the `self` relation or always have the `collection` relation. The meaning depends on where the link sits in the representation:
 
-- Khi response chính là collection, link đến chính collection thường dùng `self`.
-- Khi một item trỏ về collection chứa nó, relation `collection` diễn đạt rõ quan hệ đó.
+- When the response itself is the collection, the link to the collection typically uses `self`.
+- When an item points back to the collection containing it, the `collection` relation expresses that relationship clearly.
 
-## 5. Tạo link đến item resource
+## 5. Creating links to an item resource
 
-Item resource là một tài nguyên thành viên có định danh riêng, ví dụ `/orders/{id}`.
+An item resource is a member resource with its own identifier, such as `/orders/{id}`.
 
-Dùng `linkForItemResource(...)` để nhận `LinkBuilder`:
+Use `linkForItemResource(...)` to obtain a `LinkBuilder`:
 
 ~~~java
 LinkBuilder itemBuilder = entityLinks
@@ -246,13 +246,13 @@ LinkBuilder itemBuilder = entityLinks
 Link self = itemBuilder.withSelfRel();
 ~~~
 
-Hoặc dùng `linkToItemResource(...)` để nhận trực tiếp `Link`:
+Or use `linkToItemResource(...)` to obtain a `Link` directly:
 
 ~~~java
 Link self = entityLinks.linkToItemResource(Order.class, orderId);
 ~~~
 
-Theo quy ước, link đến item resource thường có relation `self`. Có thể thay relation nếu link được dùng trong một biểu diễn khác:
+By convention, a link to an item resource typically carries the `self` relation. You can change the relation when using the link inside another representation:
 
 ~~~java
 Link orderLink = entityLinks
@@ -260,24 +260,24 @@ Link orderLink = entityLinks
     .withRel("order");
 ~~~
 
-Điều này thường hữu ích khi một tài nguyên khác tham chiếu đến đơn hàng. Ví dụ, biểu diễn thanh toán có thể có link relation `order` trỏ đến item resource của đơn hàng.
+This is often useful when another resource references an order. For example, a payment representation may include an `order` link relation pointing to the order's item resource.
 
-### 5.1. So sánh các phương thức chính
+### 5.1. Comparing the main methods
 
-| Phương thức | Kết quả | Mục đích |
+| Method | Return type | Purpose |
 |---|---|---|
-| `linkFor(Order.class)` | `LinkBuilder` | Tạo link builder đến collection |
-| `linkForItemResource(Order.class, id)` | `LinkBuilder` | Tạo link builder đến item |
-| `linkToCollectionResource(Order.class)` | `Link` | Tạo link collection hoàn chỉnh |
-| `linkToItemResource(Order.class, id)` | `Link` | Tạo link item hoàn chỉnh |
+| `linkFor(Order.class)` | `LinkBuilder` | Create a link builder to the collection |
+| `linkForItemResource(Order.class, id)` | `LinkBuilder` | Create a link builder to the item |
+| `linkToCollectionResource(Order.class)` | `Link` | Create a complete collection link |
+| `linkToItemResource(Order.class, id)` | `Link` | Create a complete item link |
 
-Các phương thức bắt đầu bằng `linkFor...` trả về builder để có thể bổ sung path segment hoặc relation. Các phương thức bắt đầu bằng `linkTo...` trả về `Link` đã sẵn sàng để gắn vào representation.
+Methods starting with `linkFor...` return a builder so you can append path segments or relations. Methods starting with `linkTo...` return a `Link` ready to attach to a representation.
 
-## 6. Dùng EntityLinks trong một controller khác
+## 6. Using EntityLinks in another controller
 
-Một trường hợp thực tế là controller đang xử lý tài nguyên này nhưng cần tạo link đến một tài nguyên khác. Ví dụ `PaymentController` trả về khoản thanh toán cùng link đến đơn hàng.
+A practical case is a controller handling one resource that needs to create links to another resource. For instance, `PaymentController` returns a payment along with a link to the order.
 
-Giả sử các DTO:
+Suppose these DTOs exist:
 
 ~~~java
 public record PaymentRepresentation(
@@ -292,7 +292,7 @@ public record CreatePaymentRequest(
 ) {}
 ~~~
 
-Controller công bố payment resource và dùng `EntityLinks` để tạo link đến cả payment lẫn order:
+The controller exposes the payment resource and uses `EntityLinks` to create links to both payment and order:
 
 ~~~java
 @RestController
@@ -355,11 +355,11 @@ public class PaymentController {
 }
 ~~~
 
-Controller không cần import hoặc gọi `OrderController`. Nó chỉ biết rằng `Order.class` là kiểu tài nguyên được công bố. Spring HATEOAS tìm controller được đánh dấu `@ExposesResourceFor(Order.class)` và tạo href theo mapping của controller đó.
+The controller does not need to import or call `OrderController`. It only knows that `Order.class` is an exposed resource type. Spring HATEOAS finds the controller annotated with `@ExposesResourceFor(Order.class)` and constructs the href from that controller's mapping.
 
-Trong ví dụ, `PaymentController` cũng được đánh dấu `@ExposesResourceFor(Payment.class)`, vì chính nó công bố item resource cho `Payment`. Do đó, link self của payment có thể được tạo bằng `entityLinks.linkToItemResource(Payment.class, payment.getId())`.
+In the example, `PaymentController` is also annotated with `@ExposesResourceFor(Payment.class)` because it exposes the item resource for `Payment`. Thus, the payment's self link can be created with `entityLinks.linkToItemResource(Payment.class, payment.getId())`.
 
-### 6.1. Các import chính
+### 6.1. Key imports
 
 ~~~java
 import java.math.BigDecimal;
@@ -377,11 +377,11 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 ~~~
 
-Ví dụ giả định các kiểu `Payment`, `Order`, `PaymentService` và các phương thức truy cập của chúng đã được định nghĩa trong ứng dụng.
+The example assumes types `Payment`, `Order`, `PaymentService`, and their accessor methods are already defined in the application.
 
-## 7. Dùng EntityLinks trong assembler
+## 7. Using EntityLinks in an assembler
 
-Nếu nhiều response cần tạo link đến cùng loại tài nguyên, có thể inject `EntityLinks` vào assembler thay vì lặp logic trong controller.
+If multiple responses need to create links to the same resource type, you can inject `EntityLinks` into an assembler rather than repeating logic in controllers.
 
 ~~~java
 @Component
@@ -417,7 +417,7 @@ public class PaymentModelAssembler {
 }
 ~~~
 
-Controller lúc này chỉ điều phối:
+The controller now only coordinates:
 
 ~~~java
 @GetMapping("/{id}")
@@ -427,46 +427,46 @@ public EntityModel<PaymentRepresentation> one(
 }
 ~~~
 
-Lợi ích của cách tổ chức này:
+Benefits of this organization:
 
-- Quy tắc chuyển Payment thành representation được tập trung.
-- Các link đến Payment và Order được tạo theo cùng một cơ chế.
-- Controller không cần biết cấu trúc URI của controller quản lý Order.
-- Có thể kiểm thử assembler riêng bằng cách mock `EntityLinks`.
+- Rules for converting `Payment` into a representation are centralized.
+- Links to `Payment` and `Order` are built using the same mechanism.
+- The controller does not need to know the URI structure of the controller managing `Order`.
+- The assembler can be unit tested independently by mocking `EntityLinks`.
 
-Không bắt buộc mọi link đều phải nằm trong assembler. Với một hành động chỉ xuất hiện ở một endpoint, controller hoặc assembler có thể tạo link tương ứng. Hãy chọn vị trí sao cho logic biểu diễn được tái sử dụng và dễ kiểm thử.
+Not every link has to live inside an assembler. For an action that only appears on a single endpoint, either the controller or the assembler can create the corresponding link. Choose the placement that keeps presentation logic reusable and easy to test.
 
-## 8. TypedEntityLinks và định danh được khai báo một lần
+## 8. TypedEntityLinks and declaring the identifier once
 
-Khi thường xuyên tạo link cho cùng một kiểu domain, ứng dụng có thể lặp lại việc truyền class và ID:
+When frequently generating links for the same domain type, an application might repeat passing the class and ID:
 
 ~~~java
 entityLinks.linkToItemResource(Order.class, order.getId());
 entityLinks.linkToItemResource(Order.class, anotherOrder.getId());
 ~~~
 
-`EntityLinks.forType(...)` tạo một `TypedEntityLinks<T>` đã gắn với hàm lấy ID. Ví dụ:
+`EntityLinks.forType(...)` creates a `TypedEntityLinks<T>` bound to an ID extraction function. For example:
 
 ~~~java
 TypedEntityLinks<Order> orderLinks =
     entityLinks.forType(Order::getId);
 ~~~
 
-Import cho kiểu typed:
+Import for the typed variant:
 
 ~~~java
 import org.springframework.hateoas.server.TypedEntityLinks;
 ~~~
 
-Sau đó:
+Then:
 
 ~~~java
 Link self = orderLinks.linkToItemResource(order);
 ~~~
 
-Hàm `Order::getId` được khai báo một lần; mỗi lần tạo link, chỉ cần truyền đối tượng Order.
+The `Order::getId` function is declared once; each time you build a link, you only need to pass the `Order` object.
 
-Có thể dùng trong assembler:
+It can be used inside an assembler:
 
 ~~~java
 @Component
@@ -491,19 +491,19 @@ public class OrderModelAssembler {
 }
 ~~~
 
-Nếu cần cả thông tin kiểu rõ ràng và khả năng tạo link collection, API có overload `forType(Order.class, Order::getId)` trả về `ExtendedTypedEntityLinks<Order>`. Chọn dạng typed phù hợp với nhu cầu của assembler và controller.
+If you need both explicit type information and the ability to build collection links, the API provides an overload `forType(Order.class, Order::getId)` returning `ExtendedTypedEntityLinks<Order>`. Pick the typed form matching the needs of your assembler and controller.
 
-Typed links hữu ích khi ID có quy tắc lấy phức tạp hoặc được dùng ở nhiều nơi. Nếu chỉ tạo một hoặc hai link, gọi trực tiếp `linkToItemResource(Order.class, id)` có thể dễ đọc hơn.
+Typed links are useful when ID extraction has complex rules or is used in many places. If you only build one or two links, calling `linkToItemResource(Order.class, id)` directly may be easier to read.
 
-## 9. Mapping có tham số ở cấp controller
+## 9. Parameterized mappings at the controller level
 
-`ControllerEntityLinks` suy ra URI từ cấu trúc mapping đã công bố. Với collection mapping không có path variable, có thể gọi:
+`ControllerEntityLinks` derives URIs from declared mapping structures. For collection mappings without path variables, you can call:
 
 ~~~java
 entityLinks.linkFor(Order.class)
 ~~~
 
-Nếu mapping cấp lớp chứa biến, ví dụ:
+If the class-level mapping contains a variable, for example:
 
 ~~~java
 @RestController
@@ -514,7 +514,7 @@ public class CustomerOrderController {
 }
 ~~~
 
-thì cần truyền giá trị cho URI template khi tạo link collection:
+then you must supply values for the URI template when building the collection link:
 
 ~~~java
 LinkBuilder collection = entityLinks.linkFor(
@@ -525,7 +525,7 @@ LinkBuilder collection = entityLinks.linkFor(
 Link collectionLink = collection.withRel(IanaLinkRelations.COLLECTION);
 ~~~
 
-`linkFor(Class, Object... parameters)` nhận các tham số để mở rộng URI template của mapping controller. Với item resource nằm dưới collection đó, có thể nối ID vào builder:
+`linkFor(Class, Object... parameters)` accepts parameters to expand the URI template of the controller mapping. For an item resource nested under that collection, you can append the ID to the builder:
 
 ~~~java
 Link item = entityLinks
@@ -534,22 +534,22 @@ Link item = entityLinks
     .withSelfRel();
 ~~~
 
-Cách này dựa trên quy ước collection path có tham số cha và item ID là path segment tiếp theo. Hãy kiểm thử mapping thực tế, đặc biệt khi route có nhiều path variable hoặc cấu trúc lồng nhau.
+This relies on the convention that the collection path takes parent parameters and the item ID is the next path segment. Test the actual mappings, especially when routes have multiple path variables or nested structures.
 
-Với URI phức tạp không theo quy ước mà `ControllerEntityLinks` hỗ trợ, dùng `WebMvcLinkBuilder` cho endpoint cụ thể hoặc đăng ký một implementation `EntityLinks` riêng.
+For complex URIs that do not follow conventions supported by `ControllerEntityLinks`, use `WebMvcLinkBuilder` for the specific endpoint or register a custom `EntityLinks` implementation.
 
-## 10. Giới hạn và cách mở rộng EntityLinks
+## 10. Limitations and extending EntityLinks
 
-`ControllerEntityLinks` dựa trên quy ước mapping nhất định. Controller cần:
+`ControllerEntityLinks` relies on specific mapping conventions. A controller needs:
 
-1. Có `@ExposesResourceFor(DomainType.class)`.
-2. Có mapping cấp lớp làm URI cơ sở của collection.
-3. Có ít nhất một phương thức được ánh xạ để xử lý collection.
-4. Có phương thức ánh xạ item resource với path variable định danh.
+1. `@ExposesResourceFor(DomainType.class)`.
+2. A class-level mapping as the base URI of the collection.
+3. At least one mapped method handling the collection.
+4. A mapped method for the item resource with an identifier path variable.
 
-Nếu controller không tuân theo cấu trúc này, `EntityLinks` mặc định có thể không suy ra được link. Khi kiểu domain chưa được đăng ký hoặc implementation không hỗ trợ kiểu đó, lời gọi có thể ném `IllegalArgumentException`.
+If a controller does not follow this structure, the default `EntityLinks` may not be able to derive links. When a domain type is not registered or no implementation supports it, the call may throw `IllegalArgumentException`.
 
-Có thể kiểm tra implementation hỗ trợ kiểu tài nguyên trước khi gọi:
+You can check whether an implementation supports a resource type before calling it:
 
 ~~~java
 if (!entityLinks.supports(Order.class)) {
@@ -559,18 +559,18 @@ if (!entityLinks.supports(Order.class)) {
 }
 ~~~
 
-### 10.1. EntityLinks là một SPI
+### 10.1. EntityLinks is an SPI
 
-`EntityLinks` là một Service Provider Interface. Cấu hình hypermedia mặc định cung cấp `DelegatingEntityLinks`, tập hợp các implementation được đăng ký trong ApplicationContext. `ControllerEntityLinks` là implementation cơ bản cho Spring MVC controller.
+`EntityLinks` is a Service Provider Interface. Default hypermedia configuration provides `DelegatingEntityLinks`, which aggregates implementations registered in the `ApplicationContext`. `ControllerEntityLinks` is the foundational implementation for Spring MVC controllers.
 
-Ứng dụng có thể đăng ký implementation riêng khi URI được quản lý bởi một nguồn khác, ví dụ:
+An application can register a custom implementation when URIs are managed by another source, such as:
 
-- Repository-based resource mapping.
-- Một gateway hoặc API registry.
-- Một cấu trúc URI nghiệp vụ không theo quy ước controller mặc định.
-- Một hệ thống có nhiều kiểu biểu diễn cho cùng domain type.
+- Repository-based resource mappings.
+- A gateway or API registry.
+- A domain URI structure that does not follow default controller conventions.
+- A system with multiple representations for the same domain type.
 
-Ví dụ cấu hình một implementation riêng:
+Example configuring a custom implementation:
 
 ~~~java
 @Configuration
@@ -583,17 +583,17 @@ public class CustomEntityLinksConfiguration {
 }
 ~~~
 
-`CustomOrderEntityLinks` cần triển khai `EntityLinks` hoặc mở rộng một base implementation phù hợp. Khi được đăng ký đúng trong ApplicationContext, cơ chế delegate có thể chọn implementation hỗ trợ kiểu domain tương ứng.
+`CustomOrderEntityLinks` needs to implement `EntityLinks` or extend a suitable base implementation. When properly registered in the `ApplicationContext`, the delegating mechanism can select the implementation supporting the corresponding domain type.
 
-Không cần tự viết implementation riêng nếu `ControllerEntityLinks` đã đáp ứng quy ước URI của ứng dụng.
+There is no need to write a custom implementation if `ControllerEntityLinks` already satisfies your application's URI conventions.
 
-### 10.2. Giới hạn với WebFlux
+### 10.2. Limitations with WebFlux
 
-`EntityLinks` được thiết kế ban đầu cho Spring Web MVC. Spring HATEOAS hiện không cung cấp sẵn các implementation `EntityLinks` tương đương cho Spring WebFlux. Nếu ứng dụng dùng WebFlux, cần cân nhắc API link builder dành cho WebFlux hoặc một implementation phù hợp với kiến trúc reactive.
+`EntityLinks` was originally designed for Spring Web MVC. Spring HATEOAS does not currently provide equivalent built-in `EntityLinks` implementations for Spring WebFlux. If an application uses WebFlux, consider link builder APIs meant for WebFlux or an implementation suited to a reactive architecture.
 
-## 11. Kiểm thử EntityLinks
+## 11. Testing EntityLinks
 
-Kiểm thử nên xác nhận rằng domain type được ánh xạ đến đúng collection và item URI. Một integration test có thể khởi tạo ApplicationContext với hypermedia support và các controller đã đánh dấu.
+Tests should confirm that domain types map to the expected collection and item URIs. An integration test can initialize the `ApplicationContext` with hypermedia support and the annotated controllers.
 
 ~~~java
 @SpringBootTest
@@ -621,9 +621,9 @@ class EntityLinksIntegrationTest {
 }
 ~~~
 
-Ví dụ giả định controller quản lý Order có mapping collection `/orders`, item `/orders/{id}`, và test context kích hoạt `@EnableHypermediaSupport`. Relation mặc định của link do implementation quyết định; nếu cần kiểm tra relation cụ thể, hãy đặt relation trong API hoặc kiểm tra theo hợp đồng mà ứng dụng công bố.
+The example assumes the controller managing `Order` has collection mapping `/orders`, item mapping `/orders/{id}`, and the test context enables `@EnableHypermediaSupport`. The link's default relation is determined by the implementation; if you need to check a specific relation, set it in code or assert against the contract published by your application.
 
-Các import chính:
+Key imports:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -635,22 +635,22 @@ import org.springframework.hateoas.server.EntityLinks;
 import static org.assertj.core.api.Assertions.assertThat;
 ~~~
 
-### 11.1. Kiểm thử trường hợp kiểu tài nguyên chưa được đăng ký
+### 11.1. Testing unregistered resource types
 
-Nếu ứng dụng có nhiều domain type, nên kiểm tra kiểu nào được hỗ trợ:
+If an application has many domain types, test which types are supported:
 
 ~~~java
 assertThat(entityLinks.supports(Order.class)).isTrue();
 assertThat(entityLinks.supports(UnmappedResource.class)).isFalse();
 ~~~
 
-Không nên chỉ kiểm tra response JSON có một trường href. Cần xác nhận link đến đúng mapping mà controller công bố, đặc biệt khi có nhiều controller và nhiều resource type.
+Do not merely assert that a JSON response contains an `href` field. Confirm that the link points to the exact mapping exposed by the controller, especially when there are multiple controllers and multiple resource types.
 
-### 11.2. Kiểm thử qua response HAL
+### 11.2. Testing via HAL responses
 
-Ngoài kiểm thử trực tiếp `EntityLinks`, có thể kiểm tra response của controller chứa relation và href mong đợi:
+In addition to testing `EntityLinks` directly, you can verify that controller responses contain the expected relations and hrefs:
 
-Giả sử test đã inject `MockMvc` và các service cần thiết đã được cấu hình hoặc mock:
+Suppose the test injects `MockMvc` and required services are configured or mocked:
 
 ~~~java
 mvc.perform(get("/payments/{id}", paymentId)
@@ -662,7 +662,7 @@ mvc.perform(get("/payments/{id}", paymentId)
         .value(endsWith("/orders/" + orderId)));
 ~~~
 
-Các import thường dùng cho phần kiểm thử HTTP:
+Commonly used imports for HTTP tests:
 
 ~~~java
 import org.springframework.hateoas.MediaTypes;
@@ -674,49 +674,48 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 ~~~
 
-Điều này xác nhận `EntityLinks` được tích hợp đúng vào controller hoặc assembler và link được serialize trong HAL như mong đợi.
+This confirms that `EntityLinks` is properly integrated into the controller or assembler and links are serialized in HAL as expected.
 
-## 12. Lỗi thường gặp khi sử dụng EntityLinks
+## 12. Common pitfalls when using EntityLinks
 
-| Lỗi | Hệ quả | Cách khắc phục |
+| Pitfall | Consequence | How to fix |
 |---|---|---|
-| Quên `@ExposesResourceFor` | Controller không được nhận diện cho domain type | Đánh dấu controller quản lý tài nguyên |
-| Chỉ khai báo item mapping, thiếu collection mapping | Không suy ra được collection resource theo quy ước | Công bố mapping collection |
-| Không có method mapping với path variable cho item | Không tạo được item resource như mong đợi | Thêm mapping item có ID |
-| Truyền DTO class thay vì domain type đã expose | Không tìm thấy mapping | Truyền đúng kiểu trong `@ExposesResourceFor` |
-| Gọi EntityLinks khi hypermedia support chưa được kích hoạt | Không có bean hoặc không có ControllerEntityLinks | Cấu hình `@EnableHypermediaSupport` phù hợp |
-| Dùng EntityLinks cho endpoint hành động tùy ý | Không biểu diễn đúng mapping action | Dùng `WebMvcLinkBuilder` cho method cụ thể |
-| Cho rằng EntityLinks tự kiểm tra quyền | Client có thể thấy hoặc gọi hành động không phù hợp | Tạo link theo quyền và kiểm tra ở endpoint |
-| Dùng ControllerEntityLinks cho WebFlux | Không có implementation mặc định tương ứng | Dùng API WebFlux hoặc custom implementation |
-| Có nhiều controller expose cùng một domain type | Mapping có thể mơ hồ | Chọn một controller sở hữu resource hoặc dùng custom EntityLinks |
+| Forgetting `@ExposesResourceFor` | The controller is not recognized for the domain type | Annotate the controller managing the resource |
+| Declaring only an item mapping, missing collection mapping | Cannot derive the collection resource by convention | Declare the collection mapping |
+| Missing a method mapping with a path variable for the item | Cannot generate item resources as expected | Add an item mapping with an ID |
+| Passing a DTO class instead of the exposed domain type | Mapping not found | Pass the exact type used in `@ExposesResourceFor` |
+| Calling EntityLinks when hypermedia support is not enabled | No bean or no ControllerEntityLinks available | Configure `@EnableHypermediaSupport` appropriately |
+| Using EntityLinks for arbitrary action endpoints | Does not properly represent action mappings | Use `WebMvcLinkBuilder` for specific methods |
+| Assuming EntityLinks checks permissions automatically | Clients may see or invoke inappropriate actions | Conditionally emit links by permissions and enforce at endpoints |
+| Using ControllerEntityLinks for WebFlux | No equivalent default implementation | Use WebFlux APIs or a custom implementation |
+| Multiple controllers exposing the same domain type | Mapping can be ambiguous | Choose a single owning controller or use a custom EntityLinks |
 
-## 13. Quy trình áp dụng trong một API
+## 13. Adoption workflow in an API
 
-Khi thêm `EntityLinks` vào ứng dụng Spring HATEOAS, có thể làm theo trình tự:
+When adding `EntityLinks` to a Spring HATEOAS application, you can follow this sequence:
 
-1. Xác định domain type mà API muốn công bố, ví dụ `Order.class`.
-2. Đánh dấu controller quản lý kiểu đó bằng `@ExposesResourceFor(Order.class)`.
-3. Khai báo mapping cấp lớp cho collection và mapping item có path variable.
-4. Kích hoạt hypermedia support để Spring đăng ký `EntityLinks`.
-5. Inject interface `EntityLinks` vào controller hoặc assembler.
-6. Dùng `linkToCollectionResource` hoặc `linkFor` để tạo link collection.
-7. Dùng `linkToItemResource` hoặc `linkForItemResource` để tạo link item.
-8. Chọn relation phù hợp theo vị trí link trong representation.
-9. Dùng `TypedEntityLinks` nếu cần tái sử dụng logic lấy ID.
-10. Dùng `WebMvcLinkBuilder` cho các action endpoint không thuộc collection/item convention.
-11. Kiểm thử domain type, href, relation và response HAL.
-12. Dùng custom implementation nếu cấu trúc URI không phù hợp với ControllerEntityLinks mặc định.
+1. Identify the domain type your API wants to expose, such as `Order.class`.
+2. Annotate the controller managing that type with `@ExposesResourceFor(Order.class)`.
+3. Declare a class-level mapping for the collection and an item mapping with a path variable.
+4. Enable hypermedia support so Spring registers `EntityLinks`.
+5. Inject the `EntityLinks` interface into controllers or assemblers.
+6. Use `linkToCollectionResource` or `linkFor` to build collection links.
+7. Use `linkToItemResource` or `linkForItemResource` to build item links.
+8. Choose appropriate relations based on the link's role in the representation.
+9. Use `TypedEntityLinks` if you need to reuse ID extraction logic.
+10. Use `WebMvcLinkBuilder` for action endpoints outside collection/item conventions.
+11. Test domain types, hrefs, relations, and HAL responses.
+12. Use a custom implementation if the URI structure does not fit default `ControllerEntityLinks`.
 
-## 14. Kết luận
+## 14. Conclusion
 
-`EntityLinks` cung cấp cách tạo link dựa trên kiểu domain thay vì phụ thuộc trực tiếp vào controller class. Với Spring MVC, `ControllerEntityLinks` đọc controller được đánh dấu bằng `@ExposesResourceFor`, kết hợp mapping collection và item để tạo URI. Các phương thức `linkToCollectionResource`, `linkToItemResource`, `linkFor` và `linkForItemResource` đáp ứng những nhu cầu tạo link phổ biến; `TypedEntityLinks` giúp tái sử dụng hàm lấy định danh.
+`EntityLinks` provides a way to create links based on domain types instead of directly depending on controller classes. With Spring MVC, `ControllerEntityLinks` reads controllers annotated with `@ExposesResourceFor`, combining collection and item mappings to build URIs. Methods `linkToCollectionResource`, `linkToItemResource`, `linkFor`, and `linkForItemResource` cover common link-building needs; `TypedEntityLinks` helps reuse identifier extraction functions.
 
-Khi dùng `EntityLinks` trong controller hoặc assembler, một tài nguyên có thể tham chiếu đến tài nguyên khác mà không cần biết controller đích. Điều đó giúp giảm phụ thuộc giữa các controller và tập trung quy tắc định vị tài nguyên. Cần tuân theo cấu trúc mapping mà implementation hỗ trợ, kích hoạt hypermedia support, kiểm thử mapping và dùng `WebMvcLinkBuilder` hoặc custom implementation cho các trường hợp ngoài quy ước.
+When using `EntityLinks` in controllers or assemblers, one resource can reference another without knowing the target controller. This reduces coupling between controllers and centralizes resource-locating rules. Follow the mapping structure supported by the implementation, enable hypermedia support, test mappings, and use `WebMvcLinkBuilder` or custom implementations for cases outside conventions.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring HATEOAS Reference — Using the EntityLinks interface](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#server.entity-links): kích hoạt EntityLinks, ControllerEntityLinks, TypedEntityLinks và SPI.
-- [Spring HATEOAS API — EntityLinks](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/server/EntityLinks.html): các phương thức tạo link collection và item.
-- [Spring HATEOAS API — ControllerEntityLinks](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/server/core/ControllerEntityLinks.html): quy ước mapping và cách controller được phát hiện.
-- [Spring HATEOAS API — ExposesResourceFor](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/server/ExposesResourceFor.html): annotation công bố domain type mà controller quản lý.
-
+- [Spring HATEOAS Reference — Using the EntityLinks interface](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#server.entity-links): enabling EntityLinks, ControllerEntityLinks, TypedEntityLinks, and SPI.
+- [Spring HATEOAS API — EntityLinks](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/server/EntityLinks.html): methods for building collection and item links.
+- [Spring HATEOAS API — ControllerEntityLinks](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/server/core/ControllerEntityLinks.html): mapping conventions and how controllers are discovered.
+- [Spring HATEOAS API — ExposesResourceFor](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/server/ExposesResourceFor.html): annotation exposing the domain type managed by a controller.

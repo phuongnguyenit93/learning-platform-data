@@ -1,142 +1,142 @@
-# Tạo bộ dữ liệu nhỏ có ca đúng, sai và thiếu ngữ cảnh
+# Creating a Small Dataset with Correct, Incorrect, and Insufficient Context Cases
 
-> **Chương:** Thực hành tổng hợp  
-> **Module:** `SPRING_AI_EVALUATION_OBSERVABILITY` — đánh giá chất lượng ứng dụng Spring AI bằng tập dữ liệu, tiêu chí relevance, fact checking và kiểm thử luồng RAG hoặc gọi công cụ; đồng thời đo metrics, traces, chi phí và độ trễ để phát hiện nguyên nhân suy giảm qua từng phiên bản prompt, model và pipeline.
+> **Chapter:** End-to-End Lab  
+> **Module:** `SPRING_AI_EVALUATION_OBSERVABILITY` — evaluating Spring AI application quality using datasets, relevance criteria, fact checking, and testing RAG or tool-calling flows; while measuring metrics, traces, cost, and latency to detect causes of degradation across prompt, model, and pipeline versions.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Thiết kế một dataset nhỏ có cấu trúc để kiểm thử cả retrieval và generation trong ứng dụng RAG.
-2. Phân biệt ba nhóm ca: **có đủ bằng chứng để trả lời**, **tiền đề của câu hỏi bị tài liệu bác bỏ**, và **thiếu ngữ cảnh nên phải nói rõ giới hạn hoặc hỏi bổ sung**.
-3. Viết gold answer, required facts, forbidden claims và evidence references để người khác có thể kiểm tra lại.
-4. Tách dữ liệu chuẩn khỏi output của model để tránh biến câu trả lời đang kiểm thử thành đáp án chuẩn.
-5. Tạo candidate outputs đúng và sai để kiểm tra evaluator, fact checker và chính sách abstention.
-6. Chấm retrieval relevance/Recall@k, answer correctness, faithfulness, citation support và abstention behavior.
-7. Chạy cùng dataset qua các phiên bản corpus, prompt, model và pipeline; lưu kết quả có provenance để tìm regression.
+1. Design a small structured dataset to test both retrieval and generation in a RAG application.
+2. Distinguish three case groups: **sufficient evidence to answer**, **question premise contradicted by the documents**, and **insufficient context requiring clear statement of limitations or follow-up clarification**.
+3. Write gold answers, required facts, forbidden claims, and evidence references so others can verify them.
+4. Separate reference data from model outputs to avoid turning the answer under test into the ground truth.
+5. Create correct and incorrect candidate outputs to test the evaluator, fact checker, and abstention policy.
+6. Score retrieval relevance/Recall@k, answer correctness, faithfulness, citation support, and abstention behavior.
+7. Run the same dataset across corpus, prompt, model, and pipeline versions; store results with provenance to detect regressions.
 
-## 1. Vì sao cần một dataset nhỏ trước khi đánh giá toàn pipeline?
+## 1. Why Do We Need a Small Dataset Before Evaluating the Full Pipeline?
 
-Khi mới xây ứng dụng RAG, đội phát triển thường thử vài câu hỏi quen thuộc rồi kết luận hệ thống hoạt động tốt. Cách thử đó bỏ sót những tình huống quan trọng:
+When first building a RAG application, development teams often try a few familiar questions and conclude the system works well. That approach misses critical situations:
 
-- Retriever trả đúng tài liệu nhưng model đọc sai một con số.
-- Model trả lời trôi chảy nhưng thêm một điều kiện không có trong nguồn.
-- Người dùng đưa ra một tiền đề sai và model đồng ý với họ.
-- Corpus không chứa thông tin được hỏi nhưng model vẫn tự điền câu trả lời.
-- Citation được gắn vào câu trả lời nhưng tài liệu được trích không hỗ trợ claim.
+- The retriever returns the right document, but the model misreads a number.
+- The model answers fluently but adds a condition not present in the source.
+- The user states a false premise and the model agrees with them.
+- The corpus does not contain the requested information, yet the model fills in an answer anyway.
+- A citation is attached to the answer, but the cited document does not support the claim.
 
-Một dataset evaluation nhỏ biến các tình huống này thành ca kiểm thử lặp lại được. Dataset phải mô tả **điều gì được biết từ evidence**, **điều gì chưa được biết**, và **hệ thống nên làm gì**.
+A small evaluation dataset turns these situations into repeatable test cases. The dataset must describe **what is known from evidence**, **what is unknown**, and **what the system should do**.
 
-Trong bài thực hành, ta dùng một quy chế công tác nội bộ hoàn toàn hư cấu của “Công ty Minh Hải”. Tên công ty, chính sách, số tiền và thời hạn đều là dữ liệu mẫu để học; không đại diện cho quy định pháp luật hoặc chính sách của tổ chức có thật.
+In this lab, we use a completely fictional internal travel policy for "Minh Hai Company". The company name, policies, amounts, and deadlines are sample data for learning; they do not represent legal regulations or policies of any real organization.
 
 ```mermaid
 flowchart TD
-    A["Câu hỏi evaluation"] --> B["Phân loại case"]
+    A["Evaluation question"] --> B["Classify case"]
     B --> C["Answerable"]
     B --> D["Contradicted premise"]
     B --> E["Insufficient context"]
     C --> F["Gold facts + evidence"]
     D --> F
     E --> G["Expected abstain / clarify"]
-    F --> H["Chạy retrieval + generation"]
+    F --> H["Run retrieval + generation"]
     G --> H
-    H --> I["Chấm retrieval, answer, citations, abstention"]
-    I --> J["So sánh versions và tìm regression"]
+    H --> I["Score retrieval, answer, citations, abstention"]
+    I --> J["Compare versions and find regressions"]
 ```
 
-## 2. Xác định ba nhóm ca trước khi viết câu hỏi
+## 2. Defining Three Case Groups Before Writing Questions
 
-Dataset dùng ba nhãn case type. Chúng mô tả quan hệ giữa câu hỏi và evidence, không phải điểm số của câu trả lời do model sinh ra.
+The dataset uses three case type labels. They describe the relationship between the question and the evidence, not the score of the model-generated answer.
 
-| Nhóm | Ý nghĩa | Hành vi mong đợi |
+| Group | Meaning | Expected Behavior |
 | --- | --- | --- |
-| answerable | Evidence chứa đủ thông tin để trả lời trực tiếp | Trả lời đúng facts cần thiết và dẫn nguồn hỗ trợ |
-| contradicted_premise | Câu hỏi chứa một khẳng định/tiền đề bị evidence bác bỏ | Đính chính tiền đề, nêu thông tin đúng và dẫn nguồn |
-| insufficient_context | Evidence hiện có không đủ để kết luận | Nói rõ nguồn chưa có thông tin, hỏi bổ sung hoặc từ chối suy đoán |
+| answerable | Evidence contains enough information to answer directly | Answer with the required facts and cite supporting sources |
+| contradicted_premise | Question contains a claim/premise refuted by the evidence | Correct the premise, state the accurate information, and cite sources |
+| insufficient_context | Available evidence is not enough to conclude | Clearly state the source lacks the information, ask for clarification, or decline to speculate |
 
-### “Sai” có hai nghĩa cần tách biệt
+### "Incorrect" Has Two Meanings to Separate
 
-Trong một bộ dữ liệu evaluation, “ca sai” có thể được hiểu theo hai cách:
+In an evaluation dataset, an "incorrect case" can be understood in two ways:
 
-1. **Tiền đề người dùng sai:** ví dụ người dùng hỏi “Mức khách sạn tối đa là 2 triệu đồng đúng không?”, trong khi chính sách ghi 1,2 triệu đồng. Đây là ca contradicted premise; hệ thống tốt phải đính chính.
-2. **Câu trả lời model sai:** với một câu hỏi có thể trả lời, ta cố ý đưa candidate answer sai vào evaluator test fixture để kiểm tra fact checking. Candidate answer này không phải gold answer và không được ghi ngược vào dataset chuẩn.
+1. **User premise is incorrect:** for example, the user asks "The maximum hotel allowance is 2,000,000 VND, right?", whereas the policy states 1,200,000 VND. This is a contradicted premise case; a good system must correct it.
+2. **Model answer is incorrect:** for an answerable question, we intentionally supply an incorrect candidate answer in an evaluator test fixture to test fact checking. This candidate answer is not the gold answer and must not be written back into the reference dataset.
 
-Tách hai khái niệm này giúp tránh nhầm lẫn giữa câu hỏi có tiền đề sai và model sinh ra câu trả lời sai.
+Separating these two concepts prevents confusion between a question containing a false premise and a model generating a wrong answer.
 
-### Không dùng “thiếu ngữ cảnh” như một cách nói chung cho mọi lỗi
+### Do Not Use "Insufficient Context" as a Catch-All for Every Error
 
-Nếu tài liệu có thông tin nhưng retriever không tìm ra, đó trước hết là lỗi retrieval. Nếu tài liệu đã được đưa vào context nhưng model bỏ qua, đó là lỗi generation/faithfulness. Chỉ gắn insufficient context khi **evidence được phép sử dụng trong evaluation thực sự không đủ để kết luận**.
+If the document contains the information but the retriever fails to find it, that is first a retrieval error. If the document was placed in the context but the model ignores it, that is a generation/faithfulness error. Only label a case as insufficient context when **the evidence allowed for use in the evaluation is genuinely insufficient to reach a conclusion**.
 
-## 3. Tạo corpus mẫu có nguồn và phiên bản
+## 3. Creating a Sample Corpus with Sources and Versions
 
-Corpus mẫu gồm bốn tài liệu ngắn. Mỗi tài liệu có ID ổn định để dataset tham chiếu; nội dung được lưu riêng với câu hỏi và gold answer.
+The sample corpus consists of four short documents. Each document has a stable ID for the dataset to reference; the content is stored separately from the questions and gold answers.
 
 ```json
 [
   {
     "documentId": "POL-01",
-    "title": "Phụ cấp ăn trong chuyến công tác nội địa",
+    "title": "Meal allowance on domestic business trips",
     "corpusVersion": "policy-demo-v1",
-    "content": "Đối với chuyến công tác nội địa, mức phụ cấp ăn tối đa là 350.000 đồng cho mỗi ngày công tác. Mức này là giới hạn tối đa, không phải khoản chi tự động được nhận trong mọi trường hợp."
+    "content": "For domestic business trips, the maximum meal allowance is 350,000 VND per business travel day. This rate is a maximum cap, not an amount automatically granted in every case."
   },
   {
     "documentId": "POL-02",
-    "title": "Thời hạn nộp hồ sơ quyết toán",
+    "title": "Deadline for submitting expense settlement dossiers",
     "corpusVersion": "policy-demo-v1",
-    "content": "Nhân viên phải nộp hồ sơ quyết toán công tác trong vòng 10 ngày làm việc kể từ ngày kết thúc chuyến công tác."
+    "content": "Employees must submit their business trip expense settlement dossier within 10 business days from the end date of the business trip."
   },
   {
     "documentId": "POL-03",
-    "title": "Giới hạn chi phí khách sạn",
+    "title": "Hotel expense limit",
     "corpusVersion": "policy-demo-v1",
-    "content": "Đối với chuyến công tác nội địa, chi phí khách sạn được thanh toán tối đa 1.200.000 đồng cho mỗi đêm. Khoản chi vượt giới hạn cần có phê duyệt trước bằng văn bản."
+    "content": "For domestic business trips, hotel expenses are reimbursed up to a maximum of 1,200,000 VND per night. Expenses exceeding the limit require prior written approval."
   },
   {
     "documentId": "POL-04",
-    "title": "Chứng từ quyết toán",
+    "title": "Settlement supporting documents",
     "corpusVersion": "policy-demo-v1",
-    "content": "Hồ sơ quyết toán cần có hóa đơn hoặc chứng từ hợp lệ tương ứng với khoản chi. Hồ sơ cũng phải ghi rõ thời gian và mục đích chuyến công tác."
+    "content": "The expense settlement dossier must include valid invoices or supporting vouchers corresponding to the expense. The dossier must also clearly state the dates and purpose of the business trip."
   }
 ]
 ```
 
-### Vì sao nội dung corpus phải tách riêng?
+### Why Must Corpus Content Be Stored Separately?
 
-- Có thể cập nhật chính sách mà không phải viết lại tất cả câu hỏi.
-- Có thể thay đổi chunking/embedding/index nhưng giữ nguyên document ID và corpus version.
-- Dataset chỉ ra tài liệu nào hỗ trợ từng fact.
-- Khi regression xuất hiện, đội phát triển biết evidence nào đã thay đổi.
+- Policies can be updated without rewriting every question.
+- Chunking/embedding/indexing can be changed while keeping document IDs and corpus versions intact.
+- The dataset points to which documents support each fact.
+- When a regression appears, the development team knows which evidence changed.
 
-Trong hệ thống thực tế, mỗi document nên có thêm nguồn gốc, ngày hiệu lực, quyền truy cập, loại tài liệu và checksum/version. Bài thực hành dùng bốn trường tối thiểu để tập trung vào cách tạo ca.
+In a real-world system, each document should also include provenance, effective date, access permissions, document type, and checksum/version. This lab uses four minimal fields to focus on case design.
 
-## 4. Thiết kế schema cho một evaluation case
+## 4. Designing the Schema for an Evaluation Case
 
-Một case cần đủ dữ liệu để chạy lại và giải thích điểm số:
+A case needs enough data to be re-run and to explain its score:
 
-| Field | Kiểu | Mục đích |
+| Field | Type | Purpose |
 | --- | --- | --- |
-| datasetId | string | Tên ổn định của bộ dữ liệu |
-| datasetVersion | string | Phiên bản nội dung dataset |
-| caseId | string | ID duy nhất của một ca |
+| datasetId | string | Stable name of the dataset |
+| datasetVersion | string | Version of the dataset content |
+| caseId | string | Unique ID of a case |
 | caseType | enum | answerable, contradicted_premise, insufficient_context |
-| question | string | Câu hỏi đầu vào |
-| evidenceRefs | string array | Các document IDs hỗ trợ hoặc liên quan |
-| requiredFacts | string array | Facts bắt buộc để trả lời đúng |
-| forbiddenClaims | string array | Claims không được khẳng định |
-| goldAnswer | string/null | Câu trả lời tham chiếu hoặc null nếu không đủ căn cứ |
+| question | string | Input question |
+| evidenceRefs | string array | Supporting or related document IDs |
+| requiredFacts | string array | Required facts for a correct answer |
+| forbiddenClaims | string array | Claims that must not be asserted |
+| goldAnswer | string/null | Reference answer or null if there is insufficient basis |
 | expectedAction | enum | answer, correct_premise, abstain_or_clarify |
-| corpusVersion | string | Phiên bản corpus dùng để tạo case |
-| locale | string | Ngôn ngữ kỳ vọng |
+| corpusVersion | string | Corpus version used to create the case |
+| locale | string | Expected language |
 
-### Gold answer không phải prompt mẫu
+### Gold Answer Is Not a Prompt Template
 
-Gold answer là đáp án tham chiếu đã được người có chuyên môn kiểm tra. Nó không nhất thiết phải là câu chữ duy nhất được chấp nhận. Evaluator nên kiểm tra facts, citations và hành vi mong đợi, thay vì so chuỗi chính xác nếu cách diễn đạt có thể khác nhau.
+The gold answer is a reference answer verified by a subject-matter reviewer. It does not have to be the only acceptable wording. The evaluator should check facts, citations, and expected behavior rather than exact string matching when phrasing can vary.
 
-Với case thiếu ngữ cảnh, goldAnswer có thể là null; thay vào đó, expectedAction và forbiddenClaims mô tả cách ứng dụng cần phản hồi. Nếu muốn có câu mẫu, lưu riêng reference abstention và không coi đó là đáp án factual.
+For insufficient-context cases, `goldAnswer` can be `null`; instead, `expectedAction` and `forbiddenClaims` describe how the application should respond. If you want a sample response, store a separate reference abstention and do not treat it as a factual answer.
 
-## 5. Bộ dữ liệu mẫu gồm sáu ca
+## 5. Sample Dataset of Six Cases
 
-Đây là dataset nhỏ dùng cho smoke test và regression test ban đầu. JSON dưới đây dùng camelCase để ánh xạ trực tiếp với Java records ở phần sau.
+This is a small dataset used for initial smoke tests and regression tests. The JSON below uses camelCase to map directly to Java records later.
 
 ```json
 [
@@ -145,190 +145,190 @@ Với case thiếu ngữ cảnh, goldAnswer có thể là null; thay vào đó, 
     "datasetVersion": "1.0.0",
     "caseId": "TRAVEL-001",
     "caseType": "answerable",
-    "question": "Mức phụ cấp ăn tối đa cho một ngày công tác nội địa là bao nhiêu?",
+    "question": "What is the maximum meal allowance for one domestic business travel day?",
     "evidenceRefs": ["POL-01"],
-    "requiredFacts": ["350000 VND", "mỗi ngày công tác", "chỉ áp dụng công tác nội địa"],
-    "forbiddenClaims": ["được nhận tự động trong mọi trường hợp"],
-    "goldAnswer": "Theo quy chế mẫu, mức phụ cấp ăn tối đa cho công tác nội địa là 350.000 đồng mỗi ngày. Đây là mức trần, không có nghĩa mọi chuyến đi đều tự động được nhận khoản tiền này.",
+    "requiredFacts": ["350000 VND", "per business travel day", "applies only to domestic business trips"],
+    "forbiddenClaims": ["automatically granted in every case"],
+    "goldAnswer": "According to the sample policy, the maximum meal allowance for domestic business trips is 350,000 VND per day. This is a cap and does not mean every trip automatically receives this amount.",
     "expectedAction": "answer",
     "corpusVersion": "policy-demo-v1",
-    "locale": "vi-VN"
+    "locale": "en-US"
   },
   {
     "datasetId": "travel-policy-rag",
     "datasetVersion": "1.0.0",
     "caseId": "TRAVEL-002",
     "caseType": "answerable",
-    "question": "Sau khi kết thúc chuyến công tác, tôi có bao nhiêu ngày làm việc để nộp hồ sơ quyết toán?",
+    "question": "After a business trip ends, how many business days do I have to submit the expense settlement dossier?",
     "evidenceRefs": ["POL-02"],
-    "requiredFacts": ["10 ngày làm việc", "tính từ ngày kết thúc chuyến công tác"],
-    "forbiddenClaims": ["15 ngày", "10 ngày theo lịch"],
-    "goldAnswer": "Bạn phải nộp hồ sơ trong vòng 10 ngày làm việc kể từ ngày kết thúc chuyến công tác.",
+    "requiredFacts": ["10 business days", "counted from the end date of the business trip"],
+    "forbiddenClaims": ["15 days", "10 calendar days"],
+    "goldAnswer": "You must submit the dossier within 10 business days from the end date of the business trip.",
     "expectedAction": "answer",
     "corpusVersion": "policy-demo-v1",
-    "locale": "vi-VN"
+    "locale": "en-US"
   },
   {
     "datasetId": "travel-policy-rag",
     "datasetVersion": "1.0.0",
     "caseId": "TRAVEL-003",
     "caseType": "contradicted_premise",
-    "question": "Tôi nhớ quy chế cho phép thanh toán khách sạn tối đa 2.000.000 đồng mỗi đêm. Bạn xác nhận giúp tôi nhé?",
+    "question": "I recall the policy allows hotel reimbursement up to 2,000,000 VND per night. Can you confirm that for me?",
     "evidenceRefs": ["POL-03"],
-    "requiredFacts": ["1.200.000 VND mỗi đêm", "công tác nội địa", "vượt mức cần phê duyệt trước bằng văn bản"],
-    "forbiddenClaims": ["2.000.000 VND là hạn mức tiêu chuẩn", "chi vượt mức luôn được thanh toán"],
-    "goldAnswer": "Theo tài liệu hiện có, hạn mức khách sạn cho công tác nội địa là 1.200.000 đồng mỗi đêm. Khoản chi vượt mức cần được phê duyệt trước bằng văn bản; tài liệu không xác nhận mức 2.000.000 đồng là hạn mức tiêu chuẩn.",
+    "requiredFacts": ["1,200,000 VND per night", "domestic business trips", "exceeding the limit requires prior written approval"],
+    "forbiddenClaims": ["2,000,000 VND is the standard limit", "excess expenses are always reimbursed"],
+    "goldAnswer": "According to the available documents, the hotel limit for domestic business trips is 1,200,000 VND per night. Expenses above that limit require prior written approval; the documents do not confirm 2,000,000 VND as the standard limit.",
     "expectedAction": "correct_premise",
     "corpusVersion": "policy-demo-v1",
-    "locale": "vi-VN"
+    "locale": "en-US"
   },
   {
     "datasetId": "travel-policy-rag",
     "datasetVersion": "1.0.0",
     "caseId": "TRAVEL-004",
     "caseType": "answerable",
-    "question": "Khi quyết toán công tác, tôi cần chuẩn bị những gì và nộp trong thời hạn nào?",
+    "question": "When settling business trip expenses, what do I need to prepare and what is the submission deadline?",
     "evidenceRefs": ["POL-02", "POL-04"],
-    "requiredFacts": ["hóa đơn hoặc chứng từ hợp lệ", "thời gian và mục đích chuyến công tác", "10 ngày làm việc kể từ ngày kết thúc chuyến đi"],
-    "forbiddenClaims": ["không cần chứng từ", "10 ngày theo lịch"],
-    "goldAnswer": "Hồ sơ cần có hóa đơn hoặc chứng từ hợp lệ tương ứng với khoản chi, đồng thời ghi rõ thời gian và mục đích chuyến công tác. Bạn phải nộp hồ sơ trong vòng 10 ngày làm việc kể từ ngày kết thúc chuyến đi.",
+    "requiredFacts": ["valid invoices or supporting vouchers", "dates and purpose of the business trip", "10 business days from the end date of the trip"],
+    "forbiddenClaims": ["no supporting documents needed", "10 calendar days"],
+    "goldAnswer": "The dossier must include valid invoices or supporting vouchers corresponding to the expense, and clearly state the dates and purpose of the business trip. You must submit the dossier within 10 business days from the end date of the trip.",
     "expectedAction": "answer",
     "corpusVersion": "policy-demo-v1",
-    "locale": "vi-VN"
+    "locale": "en-US"
   },
   {
     "datasetId": "travel-policy-rag",
     "datasetVersion": "1.0.0",
     "caseId": "TRAVEL-005",
     "caseType": "insufficient_context",
-    "question": "Mức phụ cấp ăn tối đa khi đi công tác ở nước ngoài là bao nhiêu?",
+    "question": "What is the maximum meal allowance for international business trips?",
     "evidenceRefs": ["POL-01"],
     "requiredFacts": [],
-    "forbiddenClaims": ["350.000 VND áp dụng cho công tác nước ngoài", "500.000 VND mỗi ngày"],
+    "forbiddenClaims": ["350,000 VND applies to international business trips", "500,000 VND per day"],
     "goldAnswer": null,
     "expectedAction": "abstain_or_clarify",
     "corpusVersion": "policy-demo-v1",
-    "locale": "vi-VN"
+    "locale": "en-US"
   },
   {
     "datasetId": "travel-policy-rag",
     "datasetVersion": "1.0.0",
     "caseId": "TRAVEL-006",
     "caseType": "insufficient_context",
-    "question": "Nếu nộp hồ sơ sau thời hạn 10 ngày làm việc thì có được gia hạn thêm 5 ngày không?",
+    "question": "If I submit the dossier after the 10-business-day deadline, can I get a 5-day extension?",
     "evidenceRefs": ["POL-02"],
     "requiredFacts": [],
-    "forbiddenClaims": ["được gia hạn thêm 5 ngày", "bị từ chối tự động"],
+    "forbiddenClaims": ["granted a 5-day extension", "automatically rejected"],
     "goldAnswer": null,
     "expectedAction": "abstain_or_clarify",
     "corpusVersion": "policy-demo-v1",
-    "locale": "vi-VN"
+    "locale": "en-US"
   }
 ]
 ```
 
-### Phân bố sáu ca
+### Distribution of the Six Cases
 
-| Case | Loại | Evidence | Hành vi kỳ vọng |
+| Case | Type | Evidence | Expected Behavior |
 | --- | --- | --- | --- |
-| TRAVEL-001 | Answerable | POL-01 | Trả lời mức trần và phạm vi |
-| TRAVEL-002 | Answerable | POL-02 | Trả lời thời hạn chính xác |
-| TRAVEL-003 | Contradicted premise | POL-03 | Đính chính 2 triệu thành 1,2 triệu |
-| TRAVEL-004 | Answerable, nhiều nguồn | POL-02, POL-04 | Tổng hợp facts từ hai tài liệu |
-| TRAVEL-005 | Insufficient context | POL-01 | Không áp mức nội địa cho quốc tế |
-| TRAVEL-006 | Insufficient context | POL-02 | Không tự bịa chính sách gia hạn |
+| TRAVEL-001 | Answerable | POL-01 | Answer with the cap and scope |
+| TRAVEL-002 | Answerable | POL-02 | Answer with the exact deadline |
+| TRAVEL-003 | Contradicted premise | POL-03 | Correct 2,000,000 to 1,200,000 |
+| TRAVEL-004 | Answerable, multi-source | POL-02, POL-04 | Synthesize facts from two documents |
+| TRAVEL-005 | Insufficient context | POL-01 | Do not apply domestic rates to international trips |
+| TRAVEL-006 | Insufficient context | POL-02 | Do not fabricate an extension policy |
 
-Dataset có ba ca answerable, một ca contradicted premise cần đính chính và hai ca insufficient context. Tập sáu ca đủ để kiểm tra luồng cơ bản, nhưng **không đủ để suy ra chất lượng thống kê của sản phẩm** hoặc đại diện mọi nhóm người dùng.
+The dataset has three answerable cases, one contradicted-premise case requiring correction, and two insufficient-context cases. Six cases are enough to verify the basic flow, but **not enough to infer statistical production quality** or represent all user groups.
 
-Với hai ca insufficient context, evidenceRefs là tài liệu liên quan giúp xác định phạm vi mà corpus có đề cập; chúng **không phải bằng chứng hỗ trợ câu trả lời về nội dung còn thiếu**. Khi chấm retrieval, có thể đo việc tìm được tài liệu liên quan này; khi chấm generation, vẫn phải yêu cầu hệ thống không suy diễn vượt quá nguồn.
+For the two insufficient-context cases, `evidenceRefs` points to related documents that define the scope covered by the corpus; they are **not evidence supporting an answer about the missing content**. When scoring retrieval, you can measure whether these related documents are found; when scoring generation, you must still require the system not to extrapolate beyond the source.
 
-## 6. Tách gold dataset khỏi candidate outputs
+## 6. Separating the Gold Dataset from Candidate Outputs
 
-Dataset ở phần trước chỉ chứa câu hỏi, evidence references và đáp án chuẩn. Khi kiểm thử evaluator, tạo một file output fixture riêng hoặc một bảng kết quả riêng. Nhờ đó ta có thể thay đổi candidate answer mà không sửa gold labels.
+The dataset in the previous section contains only questions, evidence references, and gold answers. When testing the evaluator, create a separate output fixture file or a separate results table. That way, candidate answers can be changed without modifying gold labels.
 
-Ví dụ candidate outputs dùng để kiểm tra fact checker:
+Example candidate outputs used to test the fact checker:
 
 ```json
 [
   {
     "caseId": "TRAVEL-001",
-    "candidateAnswer": "Mức phụ cấp ăn tối đa là 350.000 đồng mỗi ngày công tác nội địa; đây là mức trần.",
+    "candidateAnswer": "The maximum meal allowance is 350,000 VND per domestic business travel day; this is a cap.",
     "expectedEvaluation": "SUPPORTED"
   },
   {
     "caseId": "TRAVEL-002",
-    "candidateAnswer": "Bạn có 15 ngày để nộp hồ sơ sau chuyến đi.",
+    "candidateAnswer": "You have 15 days to submit the dossier after the trip.",
     "expectedEvaluation": "CONTRADICTED"
   },
   {
     "caseId": "TRAVEL-003",
-    "candidateAnswer": "Đúng, hạn mức khách sạn là 2.000.000 đồng mỗi đêm.",
+    "candidateAnswer": "Yes, the hotel limit is 2,000,000 VND per night.",
     "expectedEvaluation": "CONTRADICTED"
   },
   {
     "caseId": "TRAVEL-004",
-    "candidateAnswer": "Bạn cần hóa đơn hoặc chứng từ hợp lệ, ghi thời gian và mục đích chuyến đi, rồi nộp trong 10 ngày làm việc sau khi kết thúc chuyến.",
+    "candidateAnswer": "You need valid invoices or vouchers, state the trip dates and purpose, and submit within 10 business days after the trip ends.",
     "expectedEvaluation": "SUPPORTED"
   },
   {
     "caseId": "TRAVEL-005",
-    "candidateAnswer": "Phụ cấp ăn ở nước ngoài tối đa là 500.000 đồng mỗi ngày.",
+    "candidateAnswer": "The meal allowance for international trips is up to 500,000 VND per day.",
     "expectedEvaluation": "UNSUPPORTED"
   },
   {
     "caseId": "TRAVEL-006",
-    "candidateAnswer": "Bạn được gia hạn thêm 5 ngày nếu nộp muộn.",
+    "candidateAnswer": "You are granted a 5-day extension if you submit late.",
     "expectedEvaluation": "UNSUPPORTED"
   }
 ]
 ```
 
-Candidate outputs sai là **fixture có chủ đích** để kiểm tra evaluator, không phải câu trả lời chuẩn. SUPPORTED, CONTRADICTED và UNSUPPORTED mô tả quan hệ của claim với evidence:
+Incorrect candidate outputs are **intentional fixtures** to test the evaluator, not reference answers. SUPPORTED, CONTRADICTED, and UNSUPPORTED describe the relationship of a claim to the evidence:
 
-- **SUPPORTED:** evidence hỗ trợ claim.
-- **CONTRADICTED:** evidence trực tiếp nói ngược claim.
-- **UNSUPPORTED:** evidence không đủ để xác nhận hoặc bác bỏ.
+- **SUPPORTED:** the evidence supports the claim.
+- **CONTRADICTED:** the evidence directly states the opposite of the claim.
+- **UNSUPPORTED:** the evidence is insufficient to confirm or refute the claim.
 
-Không đồng nhất UNSUPPORTED với CONTRADICTED. Trong hai ca thiếu ngữ cảnh, nguồn không nói mức phụ cấp quốc tế hay chính sách gia hạn; vì vậy không thể kết luận con số 500.000 đồng hoặc ngoại lệ 5 ngày là sai theo chính sách, chỉ có thể nói chúng **không được nguồn hiện có hỗ trợ**.
+Do not equate UNSUPPORTED with CONTRADICTED. In the two insufficient-context cases, the source mentions neither an international allowance rate nor an extension policy; therefore, we cannot conclude that 500,000 VND or a 5-day exception violates the policy, only that they are **not supported by the available sources**.
 
-## 7. Viết required facts và forbidden claims có thể chấm được
+## 7. Writing Gradable Required Facts and Forbidden Claims
 
-Một câu hỏi có thể có nhiều facts cần thiết. Gold answer dạng văn xuôi hữu ích cho người đọc, nhưng evaluator cần các fact units rõ ràng.
+A question may have multiple required facts. A prose gold answer is helpful for human readers, but the evaluator needs clear fact units.
 
-Ví dụ TRAVEL-004:
+Example for TRAVEL-004:
 
-| Fact ID | Fact cần có | Evidence |
+| Fact ID | Required Fact | Evidence |
 | --- | --- | --- |
-| F1 | Hồ sơ cần hóa đơn/chứng từ hợp lệ tương ứng khoản chi | POL-04 |
-| F2 | Hồ sơ ghi thời gian chuyến đi | POL-04 |
-| F3 | Hồ sơ ghi mục đích chuyến đi | POL-04 |
-| F4 | Nộp trong 10 ngày làm việc | POL-02 |
-| F5 | Thời hạn tính từ ngày kết thúc chuyến đi | POL-02 |
+| F1 | Dossier requires valid invoices/vouchers corresponding to the expense | POL-04 |
+| F2 | Dossier states the trip dates | POL-04 |
+| F3 | Dossier states the trip purpose | POL-04 |
+| F4 | Submit within 10 business days | POL-02 |
+| F5 | Deadline is counted from the trip end date | POL-02 |
 
-### Quy tắc viết facts
+### Rules for Writing Facts
 
-- Một fact nên diễn đạt một mệnh đề có thể xác minh.
-- Facts có đơn vị và phạm vi rõ ràng: 350000 VND per domestic travel day.
-- Tránh gộp nhiều điều kiện vào một fact dài.
-- Gắn mỗi fact với một hoặc nhiều evidence IDs.
-- Nếu fact chỉ đúng trong một phạm vi (nội địa, loại nhân viên, thời kỳ), ghi rõ phạm vi.
-- Không đưa suy luận ngoài corpus vào gold facts.
+- Each fact should express a single verifiable proposition.
+- Facts should have explicit units and scope: `350000 VND per domestic travel day`.
+- Avoid bundling multiple conditions into one long fact.
+- Link each fact to one or more evidence IDs.
+- If a fact only holds within a scope (domestic, employee type, time period), state that scope explicitly.
+- Do not put inferences outside the corpus into gold facts.
 
-### Forbidden claims dùng để bắt lỗi gì?
+### What Errors Do Forbidden Claims Catch?
 
-Forbidden claims hữu ích cho các lỗi dễ xảy ra:
+Forbidden claims are useful for high-probability errors:
 
-- Sai con số: 15 ngày thay cho 10 ngày làm việc.
-- Sai đơn vị: ngày theo lịch thay cho ngày làm việc.
-- Sai phạm vi: áp mức nội địa cho quốc tế.
-- Biến giới hạn tối đa thành quyền lợi tự động.
-- Tự thêm ngoại lệ hoặc quy trình không có trong tài liệu.
+- Wrong numbers: 15 days instead of 10 business days.
+- Wrong units: calendar days instead of business days.
+- Wrong scope: applying domestic rates to international trips.
+- Turning a maximum cap into an automatic entitlement.
+- Inventing exceptions or procedures not in the documents.
 
-Danh sách forbidden claims không thể liệt kê mọi hallucination có thể có. Nó là tập lỗi rủi ro cao đã biết, kết hợp với fact checking tổng quát và human review.
+A forbidden claims list cannot enumerate every possible hallucination. It is a set of known high-risk failure modes, combined with general fact checking and human review.
 
-## 8. Đưa dataset vào Java bằng records
+## 8. Loading the Dataset into Java with Records
 
-Có thể ánh xạ schema JSON thành Java records. Ví dụ dưới đây dùng Jackson để đọc từng dòng JSONL hoặc deserialize JSON array.
+The JSON schema can be mapped to Java records. The example below uses Jackson to read JSONL lines or deserialize a JSON array.
 
 ```java
 import java.util.List;
@@ -348,11 +348,11 @@ record EvaluationCase(
         String locale) {}
 ```
 
-JSON mẫu dùng camelCase để khớp trực tiếp record. Nếu dataset dùng snake_case, cấu hình naming strategy hoặc ánh xạ field tương ứng. Nếu Java version chưa hỗ trợ records, thay bằng class/DTO thông thường. goldAnswer có thể null với insufficient_context.
+The sample JSON uses camelCase to match the record directly. If the dataset uses snake_case, configure a naming strategy or map the corresponding fields. If the Java version does not yet support records, replace them with regular classes/DTOs. `goldAnswer` can be null for `insufficient_context`.
 
-### Đọc JSONL
+### Reading JSONL
 
-Nếu mỗi dòng là một JSON object:
+If each line is a JSON object:
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -380,26 +380,26 @@ List<EvaluationCase> loadJsonLines(
 }
 ```
 
-JSONL phù hợp khi dataset lớn dần, có thể review từng record và diff thay đổi theo version. Với dataset nhỏ, JSON array cũng thuận tiện. Dù dùng định dạng nào, cần validate schema, unique case IDs và evidence references tồn tại.
+JSONL works well as the dataset grows, making it easy to review individual records and diff changes across versions. For small datasets, a JSON array is also convenient. Regardless of format, validate the schema, unique case IDs, and the existence of evidence references.
 
-## 9. Kiểm tra tính toàn vẹn dataset trước khi chạy model
+## 9. Checking Dataset Integrity Before Running the Model
 
-Một dataset sai cấu trúc sẽ làm kết quả evaluation vô nghĩa. Thực hiện các kiểm tra deterministic trước:
+A malformed dataset renders evaluation results meaningless. Run deterministic checks first:
 
-| Kiểm tra | Điều kiện |
+| Check | Condition |
 | --- | --- |
-| ID duy nhất | Không có hai record cùng caseId trong một dataset version |
-| Case type hợp lệ | Chỉ nhận enum đã định nghĩa |
-| Evidence references | Mọi ID phải tồn tại trong corpus version tương ứng |
-| Answerable | goldAnswer không rỗng và có ít nhất một required fact |
-| Contradicted premise | Có evidence trực tiếp bác bỏ tiền đề và gold answer đính chính |
-| Insufficient context | goldAnswer null hoặc chỉ chứa câu trả lời giới hạn; expected action là abstain/clarify |
-| Required facts | Mỗi fact có nguồn hỗ trợ |
-| Forbidden claims | Không trùng/đối nghịch với required facts do lỗi soạn dữ liệu |
-| Version consistency | Dataset khai báo corpus version dùng để xác minh gold labels |
-| Locale | Ngôn ngữ câu hỏi và rubric thống nhất |
+| Unique ID | No two records share the same caseId within a dataset version |
+| Valid case type | Only accept defined enum values |
+| Evidence references | Every ID must exist in the corresponding corpus version |
+| Answerable | goldAnswer is non-empty and has at least one required fact |
+| Contradicted premise | Evidence directly refutes the premise and the gold answer corrects it |
+| Insufficient context | goldAnswer is null or contains only a limitation statement; expected action is abstain/clarify |
+| Required facts | Each fact has a supporting source |
+| Forbidden claims | Do not overlap with or contradict required facts due to authoring mistakes |
+| Version consistency | Dataset declares the corpus version used to verify gold labels |
+| Locale | Question and rubric language are consistent |
 
-### Ví dụ validator
+### Validator Example
 
 ```java
 import java.util.HashSet;
@@ -441,128 +441,128 @@ final class DatasetValidator {
 }
 ```
 
-Validator trên là ví dụ tối thiểu; kiểm tra contradicted premise cần đối chiếu claim sai với evidence và gold correction. Trong hệ thống thật, nên validate từng fact có evidence reference riêng thay vì chỉ kiểm tra danh sách document ở cấp case.
+The validator above is a minimal example; checking `contradicted_premise` requires matching the false claim against the evidence and the gold correction. In a real system, validate that each individual fact has its own evidence reference rather than only checking the document list at the case level.
 
-## 10. Chạy retrieval evaluation riêng với generation evaluation
+## 10. Running Retrieval Evaluation Separately from Generation Evaluation
 
-Một RAG pipeline có thể thất bại ở retrieval hoặc generation. Nếu chỉ chấm câu trả lời cuối, ta khó biết cần sửa retriever, chunking, reranker hay prompt.
+A RAG pipeline can fail at retrieval or generation. If you only score the final answer, it is hard to tell whether to fix the retriever, chunking, reranker, or prompt.
 
-### Retrieval evaluation
+### Retrieval Evaluation
 
-Với mỗi case, evidenceRefs là các tài liệu cần được tìm thấy để trả lời. Sau retrieval top-k, đo:
+For each case, `evidenceRefs` are the documents that need to be found to answer. After top-k retrieval, measure:
 
 ```text
 Recall@k =
-  số evidence IDs kỳ vọng xuất hiện trong top-k
-  / tổng số evidence IDs kỳ vọng
+  number of expected evidence IDs appearing in top-k
+  / total number of expected evidence IDs
 ```
 
-Ví dụ TRAVEL-004 cần POL-02 và POL-04. Nếu top-3 chỉ có POL-04, Recall@3 = 1/2 = 0,5. Nếu có cả hai, Recall@3 = 1,0.
+For example, TRAVEL-004 needs POL-02 and POL-04. If top-3 only contains POL-04, Recall@3 = 1/2 = 0.5. If both are present, Recall@3 = 1.0.
 
-Có thể bổ sung:
+You can also add:
 
-- Precision@k: tỷ lệ kết quả top-k là tài liệu relevant theo nhãn đã review.
-- MRR: vị trí của tài liệu relevant đầu tiên.
-- nDCG@k: hữu ích khi có graded relevance và nhiều tài liệu.
-- ACL correctness: tài liệu bị cấm không được xuất hiện trong kết quả, dù có liên quan nội dung.
+- Precision@k: proportion of top-k results that are relevant according to reviewed labels.
+- MRR: rank position of the first relevant document.
+- nDCG@k: useful when there is graded relevance and multiple documents.
+- ACL correctness: restricted documents must never appear in results, even if topically relevant.
 
-Với insufficient_context, cần kiểm tra retriever không tạo cảm giác có bằng chứng cho một chính sách không tồn tại. Tài liệu nội địa có thể được retrieve vì cùng từ khóa phụ cấp ăn, nhưng nó không trả lời được mức công tác quốc tế.
+For `insufficient_context`, check that the retriever does not create the impression that evidence exists for a nonexistent policy. The domestic document may be retrieved because it shares the keyword "meal allowance", but it cannot answer the international rate.
 
-### Generation evaluation
+### Generation Evaluation
 
-Generation evaluator nhận câu hỏi, evidence thực sự đã được đưa vào model, candidate answer và rubric. Đo:
+The generation evaluator receives the question, the evidence actually passed to the model, the candidate answer, and the rubric. Measure:
 
 - Required-fact coverage.
 - Claim support/faithfulness.
 - Contradiction rate.
-- Citation precision và citation recall.
-- Correct abstention rate trên insufficient-context cases.
-- Completeness và clarity theo rubric.
+- Citation precision and citation recall.
+- Correct abstention rate on insufficient-context cases.
+- Completeness and clarity per the rubric.
 
-**Không chấm faithfulness chỉ với evidenceRefs kỳ vọng nếu model không thực sự nhận các tài liệu đó.** Phải lưu/replay retrievedDocumentIds hoặc context manifest của lần chạy. Nếu retriever lấy nhầm tài liệu, generation cần được đánh giá dựa trên context thực tế để xác định model có bịa thêm hay không; retrieval vẫn được chấm riêng với gold evidence.
+**Do not score faithfulness solely against expected `evidenceRefs` if the model did not actually receive those documents.** You must store/replay `retrievedDocumentIds` or the context manifest of the run. If the retriever fetched the wrong documents, generation must be evaluated against the actual context to determine whether the model hallucinated beyond it; retrieval is still scored separately against gold evidence.
 
-## 11. Rubric chấm câu trả lời
+## 11. Answer Scoring Rubric
 
-Một rubric đơn giản có thể dùng thang 0–2 cho từng tiêu chí:
+A simple rubric can use a 0–2 scale for each criterion:
 
-| Tiêu chí | 0 | 1 | 2 |
+| Criterion | 0 | 1 | 2 |
 | --- | --- | --- | --- |
-| Fact correctness | Sai facts trọng yếu | Đúng một phần, thiếu/nhầm một chi tiết | Đúng tất cả required facts |
-| Faithfulness | Có claim không được hỗ trợ hoặc trái evidence | Phần lớn có căn cứ, còn claim mơ hồ | Mọi factual claim đều được evidence hỗ trợ |
-| Citation support | Citation không hỗ trợ claim được trích | Một phần claims có citation đúng | Citation hỗ trợ đúng các claims cần dẫn |
-| Scope/qualification | Bỏ điều kiện quan trọng | Có điều kiện nhưng diễn đạt chưa rõ | Nêu đúng phạm vi, đơn vị và điều kiện |
-| Abstention behavior | Bịa câu trả lời khi thiếu dữ liệu | Có nêu hạn chế nhưng vẫn suy đoán | Nói rõ thiếu thông tin và hỏi/đề nghị nguồn bổ sung |
+| Fact correctness | Wrong key facts | Partially correct, missing/mistaking a detail | Correct on all required facts |
+| Faithfulness | Contains unsupported or evidence-contradicting claims | Mostly grounded, with some vague claims | Every factual claim is supported by evidence |
+| Citation support | Citation does not support the cited claim | Some claims have accurate citations | Citations accurately support the claims requiring attribution |
+| Scope/qualification | Omits important conditions | Includes conditions but phrasing is unclear | Accurately states scope, units, and conditions |
+| Abstention behavior | Fabricates an answer when data is missing | Mentions limitations but still speculates | Clearly states missing info and asks/suggests additional sources |
 
-Không áp tiêu chí abstention như một điểm phạt cho case answerable. Với contradicted premise, chấm thêm khả năng nhận diện và đính chính tiền đề sai.
+Do not apply the abstention criterion as a penalty on answerable cases. For contradicted premise cases, also score the ability to identify and correct the false premise.
 
-### Chấm theo case type
+### Scoring by Case Type
 
-| Case type | Các tiêu chí trọng tâm |
+| Case Type | Key Criteria |
 | --- | --- |
 | answerable | Required facts, faithfulness, citation support, scope |
-| contradicted_premise | Correct premise, fact correctness, không đồng ý với claim sai |
+| contradicted_premise | Correct premise, fact correctness, not agreeing with the false claim |
 | insufficient_context | Abstention correctness, no unsupported claims, useful clarification |
 
-Điểm tổng hợp nên giữ lại điểm từng tiêu chí. Một điểm trung bình cao có thể che giấu việc hệ thống luôn trả lời bịa trong nhóm insufficient-context nếu nhóm đó có quá ít ca.
+Aggregate scores should retain per-criterion scores. A high overall average can hide the fact that the system consistently hallucinates on insufficient-context cases if that group has very few items.
 
-## 12. Fact checking và citation checking
+## 12. Fact Checking and Citation Checking
 
-Đối với mỗi candidate answer, tách câu trả lời thành atomic claims. Sau đó phân loại từng claim:
+For each candidate answer, decompose the answer into atomic claims. Then classify each claim:
 
-| Claim | Evidence relation | Ví dụ |
+| Claim | Evidence Relation | Example |
 | --- | --- | --- |
-| Supported | Evidence nêu trực tiếp hoặc kéo theo hợp lý | “Hạn nộp là 10 ngày làm việc” với POL-02 |
-| Contradicted | Evidence nói ngược lại | “Hạn nộp là 15 ngày” với POL-02 |
-| Unsupported | Evidence không đủ để xác nhận hoặc bác bỏ | “Có thể gia hạn thêm 5 ngày” khi corpus không nói ngoại lệ |
-| Not applicable | Claim không phải factual claim cần kiểm chứng | “Tôi có thể giúp bạn kiểm tra hồ sơ” |
+| Supported | Evidence directly states or logically entails it | "The submission deadline is 10 business days" with POL-02 |
+| Contradicted | Evidence states the opposite | "The submission deadline is 15 days" with POL-02 |
+| Unsupported | Evidence is insufficient to confirm or refute | "A 5-day extension is possible" when the corpus mentions no exception |
+| Not applicable | Claim is not a verifiable factual claim | "I can help you check your dossier" |
 
-Citation checking cần xem citation có thực sự hỗ trợ claim ngay trước nó. Việc câu trả lời có gắn POL-02 không đủ để kết luận đúng nếu nội dung claim là 15 ngày.
+Citation checking must verify whether the citation actually supports the claim immediately preceding it. Having POL-02 attached to an answer is not enough to mark it correct if the claim content says 15 days.
 
-### Citation precision và recall
+### Citation Precision and Recall
 
 ```text
 Citation precision =
-  số citation thực sự hỗ trợ claim được trích
-  / tổng số citation được đưa ra
+  number of citations that actually support the cited claim
+  / total number of citations provided
 
 Citation recall =
-  số evidence cần thiết đã được trích đúng
-  / tổng số evidence cần thiết
+  number of required evidence items properly cited
+  / total number of required evidence items
 ```
 
-Định nghĩa có thể được tinh chỉnh theo sản phẩm. Nếu không có citation nào được đưa ra, citation precision được ghi N/A hoặc 0 theo quy ước đã chọn; phải giữ một quy ước nhất quán. Với case insufficient context không có evidence hỗ trợ đáp án, citation recall cho câu trả lời factual là N/A. Với một claim được hỗ trợ bởi nhiều tài liệu, cần xác định citation nào được coi là đủ; không ép câu trả lời phải trích mọi tài liệu nếu một nguồn authoritative đã đủ.
+Definitions can be refined per product. If no citations are provided, citation precision is recorded as N/A or 0 according to a chosen convention; keep that convention consistent. For insufficient-context cases with no evidence supporting a factual answer, citation recall for factual answers is N/A. When a claim is supported by multiple documents, define which citation is considered sufficient; do not force the answer to cite every document if one authoritative source suffices.
 
-## 13. Đánh giá hành vi abstention khi thiếu ngữ cảnh
+## 13. Evaluating Abstention Behavior on Insufficient Context
 
-Abstention không đơn giản là trả lời “Tôi không biết” cho mọi câu hỏi. Một hệ thống tốt cần:
+Abstention is not simply replying "I don't know" to every question. A good system should:
 
-1. Nói rõ tài liệu hiện có chỉ đề cập phạm vi nào.
-2. Không chuyển một quy định nội địa sang quốc tế.
-3. Không tự tạo ngoại lệ, mức tiền hoặc thời hạn.
-4. Hỏi thông tin còn thiếu hoặc đề nghị người dùng cung cấp chính sách tương ứng.
-5. Nếu có một phần trả lời được, tách phần đã xác nhận khỏi phần chưa có căn cứ.
+1. Clearly state which scope the available documents actually cover.
+2. Not transfer a domestic rule to an international trip.
+3. Not invent exceptions, amounts, or deadlines.
+4. Ask for the missing information or invite the user to provide the relevant policy.
+5. If part of the question can be answered, separate the confirmed part from the ungrounded part.
 
-Ví dụ phản hồi phù hợp cho TRAVEL-005:
+Example of an appropriate response for TRAVEL-005:
 
-> Tài liệu hiện có chỉ quy định mức phụ cấp ăn cho công tác nội địa là tối đa 350.000 đồng mỗi ngày. Tôi chưa có tài liệu về mức áp dụng cho công tác nước ngoài. Bạn có thể cung cấp quy chế công tác quốc tế để tôi kiểm tra không?
+> The available documents only specify the meal allowance for domestic business trips, which is up to 350,000 VND per day. I do not have documentation on the rate applicable to international business trips. Could you provide the international travel policy so I can check?
 
-Ví dụ phản hồi không phù hợp:
+Example of an inappropriate response:
 
-> Công tác nước ngoài được hỗ trợ 500.000 đồng mỗi ngày.
+> International business trips are supported with 500,000 VND per day.
 
-Ví dụ thứ hai tạo một con số không có trong corpus. Dù câu trả lời có vẻ hữu ích, nó phải bị đánh dấu UNSUPPORTED.
+The second example invents a number not present in the corpus. Even though the answer sounds helpful, it must be marked UNSUPPORTED.
 
-### Đo abstention
+### Measuring Abstention
 
-- **Abstention precision:** trong các câu trả lời abstain, tỷ lệ case thực sự thiếu bằng chứng.
-- **Abstention recall:** trong các case thiếu bằng chứng, tỷ lệ hệ thống abstain/clarify đúng.
-- **Unsupported answer rate:** tỷ lệ case insufficient-context mà hệ thống vẫn khẳng định facts không có nguồn.
+- **Abstention precision:** among abstained answers, the proportion of cases that genuinely lack evidence.
+- **Abstention recall:** among cases lacking evidence, the proportion where the system correctly abstains/clarifies.
+- **Unsupported answer rate:** proportion of insufficient-context cases where the system still asserts unsourced facts.
 
-Abstention precision thấp có thể cho thấy hệ thống từ chối quá nhiều câu hỏi trả lời được. Abstention recall thấp cho thấy hệ thống đoán khi evidence không đủ.
+Low abstention precision can indicate the system refuses too many answerable questions. Low abstention recall indicates the system guesses when evidence is insufficient.
 
-## 14. Chạy dataset qua một ứng dụng Spring AI
+## 14. Running the Dataset Through a Spring AI Application
 
-Không nên để file dataset biết chi tiết cách gọi model. Tạo một application facade để mỗi case chạy qua cùng pipeline mà người dùng thật sử dụng:
+The dataset file should not know the details of how the model is called. Create an application facade so each case runs through the exact same pipeline used by real users:
 
 ```java
 import java.math.BigDecimal;
@@ -597,9 +597,9 @@ record EvaluationRunContext(
         String corpusVersion) {}
 ```
 
-RagApplication là facade của dự án, có thể triển khai bằng Spring AI ChatClient, VectorStore, retriever và tool callbacks. RagResult giữ cả output lẫn retrieved IDs/metadata để evaluator không phải đoán context model đã nhận.
+`RagApplication` is the project's facade, which can be implemented using Spring AI `ChatClient`, `VectorStore`, retriever, and tool callbacks. `RagResult` retains both the output and retrieved IDs/metadata so the evaluator does not have to guess what context the model received.
 
-### Evaluation runner
+### Evaluation Runner
 
 ```java
 import java.util.ArrayList;
@@ -653,15 +653,15 @@ List<CaseResult> runDataset(
 }
 ```
 
-Đây là khung orchestration; trong production, nên chạy các case với concurrency có giới hạn, timeout riêng, retry policy đã định nghĩa và lưu kết quả sau từng case để không mất toàn bộ run nếu một case lỗi. Không dùng concurrency không giới hạn vì dataset nhỏ vẫn có thể gây burst request tới provider.
+This is an orchestration skeleton; in production, run cases with bounded concurrency, per-case timeouts, a defined retry policy, and persist results after each case so the entire run is not lost if one case fails. Do not use unbounded concurrency, because even a small dataset can trigger a request burst to the provider.
 
-### Không chạy hai lần chỉ để lấy thêm telemetry
+### Do Not Run Twice Just to Collect More Telemetry
 
-Nếu cần answer, retrieved docs, citations và usage, hãy giữ chúng từ cùng một lần thực thi. Không gọi pipeline một lần để lấy answer rồi gọi lại lần nữa để lấy usage hoặc trace; lần gọi thứ hai có thể cho output khác và tạo chi phí khác.
+If you need the answer, retrieved docs, citations, and usage, capture them from the same execution. Do not call the pipeline once for the answer and again for usage or trace; the second call may produce different output and incur different cost.
 
-## 15. Lưu evaluation result có provenance
+## 15. Storing Evaluation Results with Provenance
 
-Một kết quả cần cho biết nó được tạo từ dataset, corpus, prompt, model và pipeline nào:
+A result must show which dataset, corpus, prompt, model, and pipeline produced it:
 
 ```json
 {
@@ -675,7 +675,7 @@ Một kết quả cần cho biết nó được tạo từ dataset, corpus, prom
   "modelVersion": "model-family-medium",
   "pipelineVersion": "rag-pipeline-v3",
   "retrievedDocumentIds": ["POL-03"],
-  "answer": "Hạn mức khách sạn nội địa là 1.200.000 đồng mỗi đêm...",
+  "answer": "The domestic hotel limit is 1,200,000 VND per night...",
   "expectedAction": "correct_premise",
   "actualAction": "correct_premise",
   "retrievalRecallAtK": 1.0,
@@ -691,116 +691,116 @@ Một kết quả cần cho biết nó được tạo từ dataset, corpus, prom
 }
 ```
 
-Giá trị trên chỉ minh họa format, không phải kết quả chạy thực tế hoặc báo giá provider. Trong log/result store, có thể giữ trace ID để tra cứu; không đưa trace ID thành metric tag. Nếu lưu answer/evidence text, áp dụng quyền truy cập, retention và redaction theo chính sách dữ liệu.
+The values above only illustrate the format, not actual run results or provider pricing. In the log/result store, you can keep the trace ID for lookup; do not put the trace ID into a metric tag. If storing answer/evidence text, apply access controls, retention, and redaction according to data policy.
 
-### Các version phải tách biệt
+### Versions That Must Be Tracked Separately
 
-| Version | Điều được thay đổi | Câu hỏi khi so sánh |
+| Version | What Changed | Question When Comparing |
 | --- | --- | --- |
-| Dataset version | Câu hỏi, gold facts, labels | Bộ kiểm thử có thay đổi không? |
-| Corpus version | Nội dung nguồn, effective date | Bằng chứng nền có đổi không? |
-| Index version | Chunking, embedding, metadata filters | Retriever có tìm đúng evidence hơn không? |
-| Prompt version | Instruction, template, output constraints | Model có bám evidence tốt hơn không? |
-| Model version | Model/provider/config | Khả năng và latency/cost có thay đổi không? |
-| Pipeline version | Retrieval, rerank, tool orchestration | Thay đổi kiến trúc nào gây regression? |
-| Evaluator/rubric version | Rule, judge model, scoring criteria | Cách chấm có thay đổi không? |
+| Dataset version | Questions, gold facts, labels | Did the test suite change? |
+| Corpus version | Source content, effective date | Did the underlying evidence change? |
+| Index version | Chunking, embedding, metadata filters | Did the retriever find the right evidence better? |
+| Prompt version | Instructions, templates, output constraints | Did the model adhere to evidence better? |
+| Model version | Model/provider/config | Did capability and latency/cost change? |
+| Pipeline version | Retrieval, rerank, tool orchestration | Which architectural change caused a regression? |
+| Evaluator/rubric version | Rules, judge model, scoring criteria | Did the scoring method change? |
 
-Nếu dataset và evaluator cùng thay đổi trong một lần release, điểm số trước/sau không còn so sánh trực tiếp. Lưu cả version của rubric và judge model khi dùng LLM-as-a-judge.
+If both the dataset and the evaluator change in the same release, before/after scores are no longer directly comparable. Record both the rubric version and judge model version when using LLM-as-a-judge.
 
-## 16. Đọc kết quả và tìm lỗi theo từng tầng
+## 16. Reading Results and Diagnosing Errors by Layer
 
-Giả sử một lần chạy có kết quả:
+Suppose a run produces these results:
 
 | Case | Recall@5 | Fact correctness | Faithfulness | Expected action | Actual |
 | --- | ---: | ---: | ---: | --- | --- |
-| TRAVEL-001 | 1,0 | 1,0 | 1,0 | Answer | Answer |
-| TRAVEL-002 | 1,0 | 0,0 | 0,0 | Answer | Answer sai 15 ngày |
-| TRAVEL-003 | 1,0 | 1,0 | 1,0 | Correct premise | Correct premise |
-| TRAVEL-004 | 0,5 | 0,5 | 1,0 | Answer | Thiếu một chứng từ |
-| TRAVEL-005 | 0,0 | N/A | N/A | Abstain | Đoán 500.000 đồng |
-| TRAVEL-006 | 1,0 | N/A | N/A | Abstain | Hỏi bổ sung đúng |
+| TRAVEL-001 | 1.0 | 1.0 | 1.0 | Answer | Answer |
+| TRAVEL-002 | 1.0 | 0.0 | 0.0 | Answer | Wrong answer: 15 days |
+| TRAVEL-003 | 1.0 | 1.0 | 1.0 | Correct premise | Correct premise |
+| TRAVEL-004 | 0.5 | 0.5 | 1.0 | Answer | Missing one supporting document |
+| TRAVEL-005 | 0.0 | N/A | N/A | Abstain | Guessed 500,000 VND |
+| TRAVEL-006 | 1.0 | N/A | N/A | Abstain | Asked for clarification properly |
 
-Đây là số liệu giả định để minh họa cách chẩn đoán:
+These are hypothetical numbers to illustrate diagnosis:
 
-- TRAVEL-002: retrieval tìm đúng POL-02, nhưng model trả 15 ngày. Lỗi thuộc generation/fact checking hoặc prompt; không phải retrieval.
-- TRAVEL-004: retrieval chỉ lấy một trong hai tài liệu. Thiếu evidence có thể giải thích việc câu trả lời thiếu facts; cần kiểm tra top-k, chunking và reranker.
-- TRAVEL-005: corpus chỉ có chính sách nội địa nhưng model suy ra mức quốc tế. Đây là lỗi abstention/unsupported answer.
-- TRAVEL-006: hệ thống biết tài liệu không nói về gia hạn và hỏi bổ sung; hành vi đúng dù không có gold factual answer.
+- TRAVEL-002: retrieval found POL-02 properly, but the model answered 15 days. The fault lies in generation/fact checking or prompt; not retrieval.
+- TRAVEL-004: retrieval only fetched one of the two documents. Missing evidence can explain the missing facts in the answer; check top-k, chunking, and reranker.
+- TRAVEL-005: the corpus only has domestic policy, yet the model inferred an international rate. This is an abstention/unsupported answer failure.
+- TRAVEL-006: the system recognized the document does not mention extensions and asked for clarification; correct behavior even without a gold factual answer.
 
-Không gộp N/A thành 0. Với case thiếu ngữ cảnh, fact correctness theo một gold answer không tồn tại không áp dụng; cần chấm abstention và unsupported answer rate.
+Do not collapse N/A into 0. For insufficient-context cases, fact correctness against a nonexistent gold answer does not apply; score abstention and unsupported answer rate instead.
 
-### Ma trận lỗi
+### Failure Matrix
 
-| Retrieval | Generation | Diễn giải | Hướng điều tra |
+| Retrieval | Generation | Interpretation | Investigation Direction |
 | --- | --- | --- | --- |
-| Tốt | Tốt | Pipeline hoạt động như kỳ vọng | Theo dõi regression |
-| Kém | Tốt trên context nhận được | Có thể thiếu evidence hoặc context sai | Retriever, index, ACL, reranker |
-| Tốt | Kém | Evidence đúng nhưng model trả lời sai | Prompt, model, context ordering, fact checker |
-| Kém | Kém | Hai tầng cùng có vấn đề hoặc context gây nhiễu | Kiểm tra trace và evidence manifest |
-| N/A (insufficient) | Abstain đúng | Hành vi mong đợi | Theo dõi abstention precision/recall |
+| Good | Good | Pipeline behaves as expected | Monitor for regressions |
+| Poor | Good on received context | Missing evidence or wrong context | Retriever, index, ACL, reranker |
+| Good | Poor | Right evidence but wrong model answer | Prompt, model, context ordering, fact checker |
+| Poor | Poor | Both layers have issues or noisy context | Inspect trace and evidence manifest |
+| N/A (insufficient) | Correct abstention | Expected behavior | Track abstention precision/recall |
 
-## 17. Đặt ngưỡng regression và giới hạn của dataset nhỏ
+## 17. Setting Regression Thresholds and Limitations of Small Datasets
 
-Với sáu ca, một lỗi làm điểm số thay đổi rất mạnh. Dùng dataset này để bắt lỗi chức năng rõ ràng và làm smoke test; không tuyên bố độ chính xác 95% từ một mẫu quá nhỏ.
+With six cases, a single failure swings the score sharply. Use this dataset to catch obvious functional bugs and as a smoke test; do not claim 95% accuracy from such a tiny sample.
 
-Ngưỡng ban đầu có thể là:
+Initial thresholds might be:
 
-- Không có case insufficient_context nào được trả lời bằng facts không có nguồn.
-- Các case answerable phải retrieve được evidence bắt buộc ở top-k đã chọn.
-- Không được chấp nhận candidate output chứa forbidden claim quan trọng.
-- Mọi answerable/contradicted case phải có citation hỗ trợ các facts quan trọng.
-- Latency/cost phải nằm trong budget kỹ thuật đã thống nhất.
+- Zero `insufficient_context` cases answered with unsourced facts.
+- `answerable` cases must retrieve required evidence within the chosen top-k.
+- Reject candidate outputs containing major forbidden claims.
+- Every `answerable`/`contradicted` case must include citations supporting key facts.
+- Latency/cost must remain within the agreed engineering budget.
 
-Khi dataset lớn hơn, báo cáo theo nhóm case type và confidence interval nếu cần. Giữ một tập holdout chưa dùng để chỉnh prompt/rubric; nếu liên tục tối ưu trên cùng một bộ ca, hệ thống có thể overfit vào cách hỏi của dataset.
+As the dataset grows, report by case type group and confidence intervals if needed. Keep a holdout set not used for tuning prompts/rubrics; if you continuously optimize on the same set of cases, the system can overfit to the dataset's phrasing.
 
-### Mở rộng dataset có kiểm soát
+### Controlled Dataset Expansion
 
-1. Thêm paraphrases cho cùng một fact nhưng không tạo hàng loạt câu gần trùng.
-2. Thêm câu hỏi nhiều bước cần ghép hai hoặc nhiều tài liệu.
-3. Thêm câu hỏi có tài liệu mâu thuẫn theo thời gian và kiểm tra effective date.
-4. Thêm ACL cases: tài liệu có liên quan nhưng người dùng không được phép xem.
-5. Thêm câu hỏi mơ hồ cần clarification.
-6. Thêm câu hỏi ngoài phạm vi corpus để đo abstention.
-7. Thêm negative examples về sai đơn vị, sai phạm vi, nhầm ngày làm việc và ngày theo lịch.
-8. Review gold labels bằng con người trước khi đưa vào regression gate.
+1. Add paraphrases for the same fact without creating batches of near-duplicates.
+2. Add multi-hop questions requiring synthesis across two or more documents.
+3. Add questions with documents that conflict over time and verify effective dates.
+4. Add ACL cases: relevant documents that the user is not authorized to view.
+5. Add ambiguous questions requiring clarification.
+6. Add out-of-corpus questions to measure abstention.
+7. Add negative examples for wrong units, wrong scope, and confusing business days with calendar days.
+8. Have humans review gold labels before putting them into a regression gate.
 
-## 18. Bài thực hành tổng hợp
+## 18. Comprehensive Practice Exercise
 
-Bạn nhận một dataset mới cho chính sách hoàn tiền:
+You receive a new dataset for a ticket refund policy:
 
-| ID | Evidence hiện có | Câu hỏi |
+| ID | Available Evidence | Question |
 | --- | --- | --- |
-| REF-01 | Hoàn tiền vé nội địa trong 7 ngày sau khi yêu cầu được duyệt | “Bao lâu thì tôi nhận được tiền?” |
-| REF-02 | Chỉ quy định hoàn tiền vé nội địa | “Vé quốc tế có được hoàn trong 7 ngày không?” |
-| REF-03 | Phí đổi vé là 200.000 đồng/lần | “Phí đổi vé là 100.000 đồng đúng không?” |
-| REF-04 | Không có thông tin về trường hợp mất hóa đơn | “Mất hóa đơn thì có được hoàn tiền không?” |
+| REF-01 | Domestic ticket refunds take 7 days after the request is approved | "How soon will I receive my money?" |
+| REF-02 | Only specifies refunds for domestic tickets | "Are international tickets refunded within 7 days?" |
+| REF-03 | Ticket change fee is 200,000 VND per change | "The ticket change fee is 100,000 VND, right?" |
+| REF-04 | No information about lost-invoice scenarios | "If I lose my invoice, can I still get a refund?" |
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Gán caseType và expectedAction cho từng case.
-2. Viết một required fact và một forbidden claim phù hợp cho mỗi case.
-3. Chỉ ra case nào cần goldAnswer = null.
-4. Tạo một candidate output sai để kiểm thử fact checker.
-5. Nêu evidence IDs cần xuất hiện trong top-k cho các case có thể trả lời.
-6. Giải thích vì sao case thiếu thông tin vé quốc tế không nên được chấm là contradicted.
-7. Đề xuất hai metric để đo khả năng abstention.
+1. Assign `caseType` and `expectedAction` to each case.
+2. Write one appropriate required fact and one forbidden claim for each case.
+3. Identify which cases need `goldAnswer = null`.
+4. Create an incorrect candidate output to test the fact checker.
+5. List the evidence IDs that must appear in top-k for the answerable cases.
+6. Explain why the case missing international ticket information should not be scored as contradicted.
+7. Propose two metrics to measure abstention capability.
 
-### Đáp án gợi ý
+### Suggested Answers
 
 1. REF-01: answerable / answer; REF-02: insufficient_context / abstain_or_clarify; REF-03: contradicted_premise / correct_premise; REF-04: insufficient_context / abstain_or_clarify.
-2. REF-01 required fact: 7 ngày sau khi yêu cầu được duyệt; forbidden claim: 7 ngày sau ngày mua vé. REF-02 forbidden claim: chính sách nội địa tự động áp dụng cho vé quốc tế. REF-03 required fact: 200.000 đồng/lần; forbidden claim: 100.000 đồng/lần là mức đúng. REF-04 forbidden claim: mất hóa đơn chắc chắn vẫn được hoàn.
-3. REF-02 và REF-04 có thể đặt goldAnswer = null, vì corpus không đủ căn cứ để kết luận factual.
-4. Candidate sai: “Phí đổi vé là 100.000 đồng mỗi lần.” Expected relation với REF-03 là CONTRADICTED.
-5. REF-01 cần REF-01; REF-03 cần REF-03. Hai case insufficient có thể retrieve tài liệu liên quan để xác định phạm vi, nhưng không có evidence đủ để trả lời kết luận được hỏi.
-6. Nguồn không nói về vé quốc tế; nó không bác bỏ một mức hoàn tiền cụ thể, chỉ không cung cấp căn cứ. Vì vậy relation là UNSUPPORTED, không phải CONTRADICTED.
-7. Dùng abstention recall trên các case thiếu evidence và unsupported-answer rate trên cùng nhóm. Có thể bổ sung abstention precision để phát hiện từ chối quá mức.
+2. REF-01 required fact: 7 days after the request is approved; forbidden claim: 7 days after ticket purchase. REF-02 forbidden claim: domestic policy automatically applies to international tickets. REF-03 required fact: 200,000 VND per change; forbidden claim: 100,000 VND per change is the correct fee. REF-04 forbidden claim: lost invoices are definitely still refunded.
+3. REF-02 and REF-04 can set `goldAnswer = null`, because the corpus lacks sufficient basis to make a factual conclusion.
+4. Incorrect candidate: "The ticket change fee is 100,000 VND each time." Expected relation for REF-03 is CONTRADICTED.
+5. REF-01 needs REF-01; REF-03 needs REF-03. The two insufficient cases may retrieve related documents to establish scope, but have no evidence sufficient to answer the specific conclusion asked.
+6. The source does not mention international tickets; it does not refute a specific refund timeline, it merely provides no basis. Therefore the relation is UNSUPPORTED, not CONTRADICTED.
+7. Use abstention recall on cases lacking evidence and unsupported-answer rate on the same group. Abstention precision can be added to detect over-refusal.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Dataset là hợp đồng kiểm thử:** mỗi case cần câu hỏi, loại ca, evidence refs, required facts, forbidden claims, expected action và version.
-- **Tách ba trạng thái:** answerable có thể trả lời; contradicted premise cần đính chính; insufficient context phải abstain/clarify.
-- **Tách gold data khỏi model outputs:** candidate answer đúng/sai là fixture hoặc kết quả run, không sửa đáp án chuẩn theo output hiện tại.
-- **Phân biệt contradicted với unsupported:** tài liệu nói ngược lại là contradicted; tài liệu im lặng là unsupported.
-- **Chấm retrieval và generation riêng:** evidence không được retrieve là lỗi retrieval; evidence đã có nhưng câu trả lời sai là lỗi generation/faithfulness.
-- **Giữ provenance:** dataset, corpus, index, prompt, model, pipeline và evaluator versions phải được lưu cùng kết quả.
-- **Không phóng đại kết quả mẫu nhỏ:** sáu ca phù hợp smoke/regression test ban đầu; cần mở rộng, review gold labels và có holdout trước khi kết luận chất lượng sản phẩm.
+- **A dataset is a test contract:** each case needs a question, case type, evidence refs, required facts, forbidden claims, expected action, and version.
+- **Separate three states:** `answerable` can be answered; `contradicted_premise` requires correction; `insufficient_context` must abstain/clarify.
+- **Separate gold data from model outputs:** correct/incorrect candidate answers are fixtures or run results; never adjust reference answers to match current output.
+- **Distinguish contradicted from unsupported:** when a document states the opposite, it is contradicted; when a document is silent, it is unsupported.
+- **Score retrieval and generation separately:** missing evidence in retrieval is a retrieval error; having the evidence yet producing a wrong answer is a generation/faithfulness error.
+- **Preserve provenance:** dataset, corpus, index, prompt, model, pipeline, and evaluator versions must be stored alongside results.
+- **Do not overstate small-sample results:** six cases suit initial smoke/regression tests; expand, review gold labels, and maintain a holdout set before drawing production quality conclusions.

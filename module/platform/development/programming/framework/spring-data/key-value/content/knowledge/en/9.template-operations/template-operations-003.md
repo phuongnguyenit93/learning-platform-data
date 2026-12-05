@@ -1,31 +1,31 @@
-# Phân biệt hành vi insert khi khóa mới và khóa đã tồn tại
+# Distinguishing Insert Behavior Between New and Existing Keys
 
-Trong Spring Data KeyValue, `KeyValueTemplate.insert(...)` được dùng khi ứng dụng muốn thêm một đối tượng vào keyspace với một ID chưa được sử dụng. Nếu cặp `(keyspace, id)` đã tồn tại, thao tác insert sẽ báo lỗi trùng khóa thay vì âm thầm thay thế dữ liệu hiện có. Khi muốn ghi giá trị mới vào một ID đã biết, hãy dùng `update(...)` hoặc chọn `save(...)` của repository theo đúng ngữ nghĩa nghiệp vụ.
+In Spring Data KeyValue, `KeyValueTemplate.insert(...)` is used when the application wants to add an object to a keyspace with an unused ID. If the `(keyspace, id)` pair already exists, the insert operation throws a duplicate key error instead of silently replacing the existing data. When you want to write a new value to a known ID, use `update(...)` or choose a repository's `save(...)` according to the intended business semantics.
 
-Điểm quan trọng là phải phân biệt ba API thường gặp:
+The key point is to distinguish three common APIs:
 
-- `KeyValueOperations.insert(...)` / `KeyValueTemplate.insert(...)`: thêm mới và từ chối khóa đã tồn tại.
-- `KeyValueOperations.update(...)` / `KeyValueTemplate.update(...)`: ghi giá trị tại ID được chỉ định thông qua adapter.
-- `KeyValueRepository.save(...)`: chọn insert hay update dựa trên việc Spring Data đánh giá entity là mới hay đã tồn tại theo metadata của entity.
+- `KeyValueOperations.insert(...)` / `KeyValueTemplate.insert(...)`: inserts a new entry and rejects an already-existing key.
+- `KeyValueOperations.update(...)` / `KeyValueTemplate.update(...)`: writes a value at the specified ID through the adapter.
+- `KeyValueRepository.save(...)`: chooses insert or update based on whether Spring Data evaluates the entity as new or existing according to entity metadata.
 
-Các API này có mục đích khác nhau. Nếu dùng nhầm, ứng dụng có thể ghi đè dữ liệu mà lẽ ra phải từ chối hoặc nhận lỗi trùng khóa trong một luồng cập nhật bình thường.
+These APIs serve different purposes. If misused, the application may overwrite data that should have been rejected or encounter duplicate key errors during a normal update flow.
 
-## 1. Khóa được kiểm tra trong phạm vi keyspace
+## 1. Keys Are Checked Within a Keyspace Scope
 
-Spring Data KeyValue định vị một đối tượng bằng cặp `(keyspace, id)`. Keyspace xác định nhóm dữ liệu; ID xác định một entry bên trong nhóm đó.
+Spring Data KeyValue locates an object by the `(keyspace, id)` pair. The keyspace identifies the data group; the ID identifies an entry within that group.
 
 ```text
 products
-├── P-100 -> Product(id=P-100, name="Bàn phím")
-└── P-200 -> Product(id=P-200, name="Chuột")
+├── P-100 -> Product(id=P-100, name="Keyboard")
+└── P-200 -> Product(id=P-200, name="Mouse")
 
 customers
 └── P-100 -> Customer(id=P-100, name="An")
 ```
 
-Trong ví dụ này, ID `P-100` xuất hiện ở cả `products` và `customers`, nhưng không trùng khóa vì hai entry thuộc hai keyspace khác nhau. Kiểm tra trùng khi insert được thực hiện trong keyspace của kiểu miền mà template xác định từ metadata mapping.
+In this example, the ID `P-100` appears in both `products` and `customers`, yet there is no key collision because the two entries belong to different keyspaces. Duplicate checking during insert is performed within the keyspace of the domain type resolved by the template from mapping metadata.
 
-Nếu entity `Product` dùng `@KeySpace("products")`, lệnh insert sản phẩm ID `P-100` kiểm tra entry `P-100` trong keyspace `products`. Một `Customer` có cùng ID trong keyspace `customers` không ngăn thao tác đó.
+If the `Product` entity uses `@KeySpace("products")`, inserting a product with ID `P-100` checks the `P-100` entry in the `products` keyspace. A `Customer` with the same ID in the `customers` keyspace does not block that operation.
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -57,20 +57,20 @@ public class Product {
 }
 ```
 
-`@Id` cung cấp định danh của đối tượng. `@KeySpace` xác định phạm vi lưu trữ. Nếu không khai báo keyspace tường minh, Spring Data sử dụng cơ chế phân giải keyspace của mapping context; không nên tự giả định tên mặc định khi ứng dụng có cấu hình resolver riêng.
+`@Id` provides the object's identifier. `@KeySpace` specifies the storage scope. If no keyspace is declared explicitly, Spring Data uses the mapping context's keyspace resolution mechanism; do not assume a default name when the application configures a custom resolver.
 
-## 2. `insert` với một khóa chưa tồn tại
+## 2. `insert` with a Non-Existent Key
 
-`KeyValueOperations` cung cấp hai dạng insert:
+`KeyValueOperations` provides two forms of insert:
 
 ```java
 <T> T insert(T objectToInsert);
 <T> T insert(Object id, T objectToInsert);
 ```
 
-Dạng thứ nhất lấy định danh từ metadata của entity và có thể dùng `IdentifierGenerator` được cấu hình để cấp ID khi cần. Dạng thứ hai nhận ID tường minh; ID truyền vào không được null. Trong cả hai trường hợp, template xác định keyspace từ kiểu đối tượng rồi kiểm tra vị trí tương ứng.
+The first form reads the identifier from entity metadata and can use a configured `IdentifierGenerator` to issue an ID when needed. The second form accepts an explicit ID; the passed ID must not be null. In both cases, the template resolves the keyspace from the object type and checks the corresponding slot.
 
-Ví dụ dùng ID do ứng dụng cấp:
+Example using an application-supplied ID:
 
 ```java
 import org.springframework.data.keyvalue.core.KeyValueOperations;
@@ -90,43 +90,43 @@ public class ProductCatalog {
 }
 ```
 
-Khi keyspace `products` chưa có ID `P-100`, insert ghi đối tượng vào vị trí đó và trả về đối tượng được insert:
+When the `products` keyspace does not yet contain ID `P-100`, insert writes the object at that location and returns the inserted object:
 
 ```text
-Trước:
+Before:
 products = {}
 
-insert("P-100", Product("P-100", "Bàn phím"))
+insert("P-100", Product("P-100", "Keyboard"))
 
-Sau:
+After:
 products
-└── P-100 -> Product(id=P-100, name="Bàn phím")
+└── P-100 -> Product(id=P-100, name="Keyboard")
 ```
 
-Với overload nhận ID tường minh, nên bảo đảm giá trị ID truyền vào trùng với thuộc tính `@Id` của đối tượng. Nếu hai giá trị khác nhau, địa chỉ mà template sử dụng và định danh mà ứng dụng nhìn thấy trong object sẽ không nhất quán.
+With the overload taking an explicit ID, ensure the passed ID value matches the object's `@Id` property. If the two values differ, the address used by the template and the identifier seen by the application inside the object will be inconsistent.
 
-## 3. `insert` khi khóa đã tồn tại
+## 3. `insert` When the Key Already Exists
 
-Nếu keyspace đã có entry với cùng ID, `KeyValueTemplate.insert(...)` ném `org.springframework.dao.DuplicateKeyException`. Giá trị cũ được giữ nguyên; insert không dùng giá trị mới để ghi đè entry hiện có.
+If the keyspace already contains an entry with the same ID, `KeyValueTemplate.insert(...)` throws `org.springframework.dao.DuplicateKeyException`. The old value is preserved; insert does not use the new value to overwrite the existing entry.
 
 ```java
-Product first = new Product("P-100", "Bàn phím cơ");
+Product first = new Product("P-100", "Mechanical keyboard");
 keyValues.insert("P-100", first);
 
-Product second = new Product("P-100", "Bàn phím không dây");
+Product second = new Product("P-100", "Wireless keyboard");
 keyValues.insert("P-100", second); // DuplicateKeyException
 ```
 
-Trạng thái sau hai lời gọi:
+State after the two calls:
 
 ```text
 products
-└── P-100 -> Product(id=P-100, name="Bàn phím cơ")
+└── P-100 -> Product(id=P-100, name="Mechanical keyboard")
 ```
 
-Lời gọi thứ hai không thay tên sản phẩm thành `Bàn phím không dây`. Đây là đặc tính cần thiết khi ID phải duy nhất và thao tác tạo mới cần phát hiện dữ liệu đã tồn tại.
+The second call does not change the product name to `Wireless keyboard`. This is the required behavior when IDs must be unique and creation operations must detect existing data.
 
-Có thể xử lý ngoại lệ ở tầng service để chuyển lỗi kỹ thuật thành lỗi nghiệp vụ rõ ràng:
+Exceptions can be handled at the service layer to translate technical errors into clear business errors:
 
 ```java
 import org.springframework.dao.DuplicateKeyException;
@@ -142,27 +142,27 @@ public Product create(String id, String name) {
 }
 ```
 
-`ProductAlreadyExistsException` là ngoại lệ nghiệp vụ do ứng dụng định nghĩa. Tùy API, tầng web có thể chuyển nó thành phản hồi HTTP `409 Conflict`, hoặc một giao thức tương đương nếu thao tác được gọi qua giao diện khác.
+`ProductAlreadyExistsException` is an application-defined business exception. Depending on the API, the web layer can translate it into an HTTP `409 Conflict` response, or an equivalent protocol response if invoked through another interface.
 
-Không nên bắt `DuplicateKeyException` rồi bỏ qua mà không có quyết định nghiệp vụ. Nếu người gọi yêu cầu tạo mới, việc ID đã tồn tại có thể là xung đột cần được thông báo. Nếu yêu cầu là cập nhật, hãy chuyển sang luồng update một cách tường minh.
+Do not catch `DuplicateKeyException` and ignore it without a business decision. If the caller requested creation, an already-existing ID may be a conflict that needs to be reported. If the request is an update, switch explicitly to the update flow.
 
-## 4. `update` ghi vào khóa đã biết
+## 4. `update` Writes to a Known Key
 
-`KeyValueTemplate.update(...)` dùng ID và keyspace để ghi đối tượng thông qua `KeyValueAdapter`. Với Map adapter, thao tác ghi được thực hiện bằng `put` tại vị trí tương ứng. Nếu entry đã tồn tại, giá trị mới thay thế giá trị cũ.
+`KeyValueTemplate.update(...)` uses the ID and keyspace to write the object through `KeyValueAdapter`. With the Map adapter, the write is performed via `put` at the corresponding location. If the entry already exists, the new value replaces the old value.
 
 ```java
-Product changed = new Product("P-100", "Bàn phím không dây");
+Product changed = new Product("P-100", "Wireless keyboard");
 keyValues.update("P-100", changed);
 
 Product loaded = keyValues.findById("P-100", Product.class)
         .orElseThrow();
 ```
 
-Sau thao tác, `loaded.getName()` là `Bàn phím không dây`.
+After the operation, `loaded.getName()` is `Wireless keyboard`.
 
-Điểm cần hiểu rõ: `update` của KeyValueTemplate không phải lúc nào cũng là một lệnh “chỉ cập nhật nếu đã tồn tại”. Trong implementation Map-backed, template chuyển thao tác sang `adapter.put`; thao tác này có thể tạo entry nếu ID chưa có. Vì vậy, ở tầng adapter, `update` có thể mang hành vi ghi vào vị trí (upsert) thay vì kiểm tra sự tồn tại trước khi ghi.
+An important point to understand: `KeyValueTemplate`'s `update` is not always an "update only if it already exists" command. In the Map-backed implementation, the template delegates the operation to `adapter.put`; that operation can create an entry if the ID does not yet exist. Therefore, at the adapter layer, `update` can behave as writing to a slot (upsert) rather than checking existence before writing.
 
-Nếu quy tắc nghiệp vụ yêu cầu chỉ cập nhật một bản ghi đang có, ứng dụng cần kiểm tra trạng thái trước khi ghi hoặc dùng một cơ chế điều kiện do adapter cung cấp:
+If business rules require updating only an existing record, the application must check state before writing or use a conditional mechanism provided by the adapter:
 
 ```java
 public Product renameExisting(String id, String newName) {
@@ -174,21 +174,21 @@ public Product renameExisting(String id, String newName) {
 }
 ```
 
-Đoạn mã trên thể hiện quy tắc nghiệp vụ, nhưng chuỗi `findById` rồi `update` không nguyên tử. Nếu nhiều luồng cùng thao tác một ID, một luồng khác có thể xóa hoặc thay đổi dữ liệu sau bước đọc. Với yêu cầu đồng thời nghiêm ngặt, cần cơ chế đồng bộ, optimistic locking hoặc tính năng có điều kiện mà adapter thực tế hỗ trợ.
+The snippet above expresses the business rule, but the `findById` followed by `update` sequence is not atomic. If multiple threads operate on the same ID concurrently, another thread could delete or modify the data after the read step. For strict concurrency requirements, synchronization, optimistic locking, or conditional features supported by the actual adapter are required.
 
-## 5. So sánh `insert`, `update` và `save`
+## 5. Comparing `insert`, `update`, and `save`
 
-| API | Khi khóa chưa có | Khi khóa đã có | Mục đích chính |
+| API | When key does not exist | When key already exists | Primary Purpose |
 |---|---|---|---|
-| `KeyValueTemplate.insert` | Ghi entry mới | Ném `DuplicateKeyException` | Tạo mới, từ chối ID trùng |
-| `KeyValueTemplate.update` | Có thể ghi tạo entry qua `put` của adapter | Ghi giá trị mới vào entry | Ghi dữ liệu tại ID xác định |
-| `KeyValueRepository.save` | Chọn insert hoặc update theo trạng thái mới của entity | Thường đi theo nhánh update nếu entity được đánh giá là đã tồn tại | Lưu entity theo chiến lược repository |
+| `KeyValueTemplate.insert` | Writes new entry | Throws `DuplicateKeyException` | Create new, reject duplicate IDs |
+| `KeyValueTemplate.update` | Can create entry via adapter's `put` | Writes new value to entry | Write data at a specific ID |
+| `KeyValueRepository.save` | Chooses insert or update based on entity's newness state | Usually follows update branch if entity is evaluated as existing | Save entity per repository strategy |
 
-`save` không đơn giản là bí danh của `insert`. Implementation repository tiêu chuẩn kiểm tra `EntityInformation.isNew(entity)`. Nếu entity được xem là mới, repository gọi `KeyValueOperations.insert(entity)`. Nếu không, repository gọi `KeyValueOperations.update(id, entity)`.
+`save` is not simply an alias for `insert`. The standard repository implementation checks `EntityInformation.isNew(entity)`. If the entity is considered new, the repository calls `KeyValueOperations.insert(entity)`. Otherwise, the repository calls `KeyValueOperations.update(id, entity)`.
 
-Với entity chỉ có ID được gán thủ công và không có version property, một ID khác null thường khiến entity được xem là đã có định danh và đi theo nhánh update. Do đó, gọi `repository.save(new Product("P-100", ...))` không nên được xem là cách bảo đảm phát hiện ID trùng. Chi tiết xác định “mới” còn phụ thuộc metadata version hoặc chiến lược `Persistable` mà entity sử dụng.
+For an entity with only a manually assigned ID and no version property, a non-null ID typically causes the entity to be treated as already having an identifier and follow the update branch. Therefore, calling `repository.save(new Product("P-100", ...))` should not be relied upon as a guaranteed way to detect duplicate IDs. The details of determining "new" also depend on version metadata or a `Persistable` strategy used by the entity.
 
-Ví dụ repository:
+Repository example:
 
 ```java
 import org.springframework.data.keyvalue.repository.KeyValueRepository;
@@ -198,11 +198,11 @@ public interface ProductRepository
 }
 ```
 
-Nếu nghiệp vụ cần từ chối ID đã tồn tại, gọi `KeyValueOperations.insert(...)` tường minh hoặc xây dựng phương thức tạo mới có quy tắc rõ ràng. Đừng dựa vào `save` để thay thế chính sách duy nhất.
+If business logic needs to reject an existing ID, call `KeyValueOperations.insert(...)` explicitly or build a creation method with explicit rules. Do not rely on `save` as a substitute for a uniqueness policy.
 
-## 6. Kịch bản thao tác đầy đủ
+## 6. Complete Operation Scenario
 
-Một service có thể phân chia rõ thao tác tạo và cập nhật:
+A service can clearly separate creation and update operations:
 
 ```java
 import java.util.Optional;
@@ -243,13 +243,13 @@ public class ProductService {
 }
 ```
 
-Trong service này, `create` diễn đạt yêu cầu tạo mới: ID đã tồn tại là xung đột. `updateName` diễn đạt yêu cầu cập nhật: ID phải được tìm thấy trước khi thay đổi tên. Hai thao tác có quy tắc nghiệp vụ riêng, dễ kiểm thử và dễ chuyển thành phản hồi API phù hợp.
+In this service, `create` expresses a creation request: an existing ID is a conflict. `updateName` expresses an update request: the ID must be found before changing the name. Both operations have distinct business rules, are easy to test, and map cleanly to appropriate API responses.
 
-Ví dụ lược bỏ constructor, package và định nghĩa các ngoại lệ nghiệp vụ để tập trung vào phần template. Trong dự án thật, hãy dùng entity đầy đủ và giữ nguyên các thuộc tính không liên quan khi tạo đối tượng cập nhật.
+The example omits constructors, package declarations, and business exception definitions to focus on the template usage. In a real project, use full entities and preserve unrelated properties when constructing the updated object.
 
-## 7. Không dùng kiểm tra tồn tại trước insert để thay thế xử lý xung đột
+## 7. Do Not Use Existence Checks Before Insert as a Substitute for Conflict Handling
 
-Một cách viết dễ gặp là:
+A common pattern is:
 
 ```java
 if (keyValues.findById(id, Product.class).isEmpty()) {
@@ -257,39 +257,39 @@ if (keyValues.findById(id, Product.class).isEmpty()) {
 }
 ```
 
-Đoạn mã này có thể giúp đưa ra thông báo sớm trong luồng đơn giản, nhưng không loại bỏ được race condition:
+This snippet may help surface an early message in a simple flow, but it does not eliminate race conditions:
 
 ```text
-Request A: đọc P-100 -> chưa tồn tại
-Request B: đọc P-100 -> chưa tồn tại
-Request A: insert P-100 -> thành công
-Request B: insert P-100 -> xung đột
+Request A: read P-100 -> does not exist
+Request B: read P-100 -> does not exist
+Request A: insert P-100 -> succeeded
+Request B: insert P-100 -> conflict
 ```
 
-Vì vậy, kết quả của thao tác insert vẫn phải được xử lý. Kiểm tra trước chỉ là một lần đọc bổ sung; nó không giữ chỗ cho ID.
+Therefore, the result of the insert operation still must be handled. A pre-check is just an extra read; it does not reserve the ID.
 
-Trong implementation template, việc kiểm tra `adapter.contains(id, keyspace)` rồi gọi `adapter.put(...)` là hai thao tác. Dù Map mặc định có thể dùng `ConcurrentHashMap`, tính an toàn luồng của từng thao tác Map không tự làm cho chuỗi kiểm tra và ghi trở thành một thao tác nguyên tử. Khi nhiều request cùng tạo một ID, cần xác minh khả năng ghi có điều kiện của adapter, đồng bộ hóa phù hợp hoặc dùng kho có ràng buộc duy nhất nguyên tử.
+In the template implementation, checking `adapter.contains(id, keyspace)` and then calling `adapter.put(...)` are two separate operations. Even though the default Map may use `ConcurrentHashMap`, the thread safety of individual Map operations does not automatically make the check-then-write sequence atomic. When multiple requests create the same ID concurrently, verify the adapter's conditional write capabilities, apply appropriate synchronization, or use a store with atomic unique constraints.
 
-Đặc tính này đặc biệt quan trọng khi chuyển từ Map adapter sang adapter khác. Một hệ thống lưu trữ có thể cung cấp lệnh insert-if-absent hoặc unique constraint, trong khi adapter khác có thể thực hiện theo quy trình riêng. Hãy kiểm tra bảo đảm của adapter trước khi dựa vào nó cho tính duy nhất trong môi trường nhiều luồng hoặc nhiều instance.
+This characteristic is especially important when migrating from the Map adapter to another adapter. One storage system may offer an insert-if-absent command or unique constraint, whereas another adapter may follow its own workflow. Verify the adapter's guarantees before relying on it for uniqueness in multi-threaded or multi-instance environments.
 
-## 8. Hành vi theo keyspace
+## 8. Keyspace-Scoped Behavior
 
-Kiểm tra duplicate không áp dụng toàn cục cho mọi loại entity. Nó áp dụng trong keyspace mà template phân giải từ kiểu miền.
+Duplicate checks do not apply globally across all entity types. They apply within the keyspace resolved by the template from the domain type.
 
-Ví dụ:
+Example:
 
 ```java
-keyValues.insert("42", new Product("42", "Bàn phím"));
+keyValues.insert("42", new Product("42", "Keyboard"));
 keyValues.insert("42", new Customer("42", "An"));
 ```
 
-Hai thao tác có thể cùng thành công nếu `Product` và `Customer` thuộc hai keyspace khác nhau. Nếu cả hai lớp được cấu hình cùng keyspace, ID `42` sẽ trùng cùng một vị trí và thao tác insert thứ hai bị từ chối.
+Both operations can succeed together if `Product` and `Customer` belong to two different keyspaces. If both classes are configured with the same keyspace, ID `42` will collide at the same slot and the second insert operation will be rejected.
 
-Khi dùng chung keyspace cho nhiều kiểu miền, hãy thiết kế ID không va chạm và cân nhắc cách template lọc kiểu khi đọc. Nếu hai tập dữ liệu độc lập, keyspace riêng thường làm phạm vi định danh dễ hiểu hơn.
+When sharing a keyspace across multiple domain types, design non-colliding IDs and consider how the template filters types on read. If two datasets are independent, separate keyspaces usually make identifier scope easier to reason about.
 
-## 9. Kiểm thử hành vi insert và update
+## 9. Testing Insert and Update Behavior
 
-Kiểm thử nên xác nhận cả kết quả ghi và giá trị còn lại sau khi có xung đột. Ví dụ với Map-backed `KeyValueOperations` đã được inject:
+Tests should verify both the write result and the remaining value after a conflict. Example with an injected Map-backed `KeyValueOperations`:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -315,90 +315,90 @@ class ProductInsertTest {
 
     @Test
     void insertRejectsAnExistingIdAndKeepsOriginalValue() {
-        keyValues.insert("P-100", new Product("P-100", "Bàn phím cơ"));
+        keyValues.insert("P-100", new Product("P-100", "Mechanical keyboard"));
 
         assertThatThrownBy(() -> keyValues.insert(
                 "P-100",
-                new Product("P-100", "Bàn phím không dây")
+                new Product("P-100", "Wireless keyboard")
         )).isInstanceOf(DuplicateKeyException.class);
 
         Product stored = keyValues.findById("P-100", Product.class).orElseThrow();
-        assertThat(stored.getName()).isEqualTo("Bàn phím cơ");
+        assertThat(stored.getName()).isEqualTo("Mechanical keyboard");
     }
 
     @Test
     void updateReplacesValueAtTheSameId() {
-        keyValues.insert("P-100", new Product("P-100", "Bàn phím cơ"));
+        keyValues.insert("P-100", new Product("P-100", "Mechanical keyboard"));
 
-        keyValues.update("P-100", new Product("P-100", "Bàn phím không dây"));
+        keyValues.update("P-100", new Product("P-100", "Wireless keyboard"));
 
         Product stored = keyValues.findById("P-100", Product.class).orElseThrow();
-        assertThat(stored.getName()).isEqualTo("Bàn phím không dây");
+        assertThat(stored.getName()).isEqualTo("Wireless keyboard");
     }
 }
 ```
 
-Đây là ví dụ kiểm thử tích hợp. `Product` cần có keyspace, ID và constructor/getter tương ứng; test context cần cấu hình Map repository hoặc `KeyValueTemplate`. `delete(Product.class)` xóa dữ liệu thuộc keyspace được mapping cho kiểu `Product`, do đó dùng nó để cô lập trạng thái trước test. Nếu nhiều kiểu miền cố ý dùng chung keyspace, cần cân nhắc tác động của thao tác dọn dữ liệu và thiết kế fixture phù hợp.
+This is an integration test example. `Product` needs the corresponding keyspace, ID, and constructor/getter; the test context needs to configure Map repositories or `KeyValueTemplate`. `delete(Product.class)` deletes data belonging to the keyspace mapped for `Product`, so it is used to isolate state before each test. If multiple domain types intentionally share a keyspace, consider the impact of cleanup operations and design fixtures accordingly.
 
-Ngoài hai trường hợp chính, nên kiểm thử:
+In addition to the two main cases, you should test:
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected Result |
 |---|---|
-| Insert với ID chưa tồn tại | Entry được tạo |
-| Insert lặp lại cùng keyspace và ID | `DuplicateKeyException`, giá trị cũ còn nguyên |
-| Insert cùng ID ở keyspace khác | Có thể tạo entry độc lập |
-| Update entry đang tồn tại | Giá trị tại ID được thay bằng object mới |
-| Update ID chưa tồn tại | Xác nhận hành vi adapter; Map-backed implementation có thể tạo entry qua `put` |
-| Insert với ID null ở overload nhận ID | Bị từ chối vì ID bắt buộc |
-| Hai request insert đồng thời | Xác nhận tính duy nhất và cơ chế xử lý xung đột thực tế |
-| Repository `save` với ID gán sẵn | Xác nhận nhánh insert/update theo `EntityInformation.isNew` |
+| Insert with a non-existent ID | Entry is created |
+| Repeated insert with the same keyspace and ID | `DuplicateKeyException`, old value remains intact |
+| Insert with the same ID in a different keyspace | Can create an independent entry |
+| Update an existing entry | Value at ID is replaced by the new object |
+| Update a non-existent ID | Verify adapter behavior; Map-backed implementation may create an entry via `put` |
+| Insert with a null ID on the ID-taking overload | Rejected because ID is required |
+| Two concurrent insert requests | Verify actual uniqueness and conflict handling mechanism |
+| Repository `save` with a pre-assigned ID | Verify insert/update branch per `EntityInformation.isNew` |
 
-## 10. Các lỗi thường gặp
+## 10. Common Mistakes
 
-### Dùng `insert` cho thao tác cập nhật
+### Using `insert` for update operations
 
-Khi ID đã tồn tại, insert báo trùng khóa. Nếu mục tiêu là thay đổi giá trị hiện tại, hãy dùng update hoặc repository save với chiến lược newness phù hợp.
+When the ID already exists, insert reports a duplicate key. If the goal is to change the current value, use update or repository save with an appropriate newness strategy.
 
-### Dùng `update` với kỳ vọng nó luôn từ chối ID chưa tồn tại
+### Using `update` expecting it to always reject non-existent IDs
 
-Với Map adapter, update ghi bằng `put`; entry chưa có có thể được tạo mới. Nếu nghiệp vụ yêu cầu update-only, hãy kiểm tra sự tồn tại và xử lý concurrency bằng cơ chế phù hợp.
+With the Map adapter, update writes using `put`; a missing entry may be created anew. If business logic requires update-only semantics, check existence and handle concurrency with an appropriate mechanism.
 
-### Nghĩ `repository.save` luôn phát hiện ID trùng
+### Assuming `repository.save` always detects duplicate IDs
 
-`save` chọn insert hoặc update theo `EntityInformation.isNew`. Entity có ID gán sẵn thường được xem là đã có định danh và đi theo nhánh update nếu không có chiến lược version/newness khác. Muốn kiểm tra trùng theo ngữ nghĩa insert, dùng template operation tường minh.
+`save` chooses insert or update according to `EntityInformation.isNew`. An entity with a pre-assigned ID is typically treated as already having an identifier and takes the update branch unless a different version/newness strategy is configured. To enforce duplicate checks with insert semantics, use explicit template operations.
 
-### Chỉ gọi `exists` trước khi insert
+### Only calling `exists` before inserting
 
-Một request khác có thể ghi cùng ID sau lần kiểm tra. Luôn xử lý kết quả của insert và không coi lần đọc trước đó là bảo đảm duy nhất.
+Another request can write the same ID right after the check. Always handle the result of insert and do not treat a prior read as a uniqueness guarantee.
 
-### Bắt mọi ngoại lệ rồi chuyển thành lỗi trùng khóa
+### Catching every exception and converting it into a duplicate key error
 
-Chỉ chuyển `DuplicateKeyException` thành lỗi nghiệp vụ “đã tồn tại”. Các lỗi khác như ID null, lỗi mapping hoặc lỗi adapter cần được xử lý riêng; không nên che giấu chúng bằng thông báo trùng ID.
+Only translate `DuplicateKeyException` into an "already exists" business error. Other errors such as null ID, mapping errors, or adapter failures must be handled separately; do not mask them with duplicate ID messages.
 
-### Bỏ qua keyspace khi phân tích trùng khóa
+### Ignoring the keyspace when analyzing duplicate keys
 
-ID chỉ trùng trong phạm vi keyspace. Khi điều tra, hãy ghi lại cả keyspace và ID thay vì chỉ ghi ID trong log.
+IDs only collide within a keyspace scope. When investigating, log both the keyspace and the ID rather than logging only the ID.
 
-## 11. Checklist chọn thao tác
+## 11. Operation Selection Checklist
 
-- [ ] Yêu cầu là tạo mới hay cập nhật một bản ghi hiện có?
-- [ ] Keyspace được xác định đúng từ metadata của entity?
-- [ ] ID truyền vào có khớp với thuộc tính `@Id` của object?
-- [ ] Nếu dùng `insert`, ứng dụng đã xử lý `DuplicateKeyException`?
-- [ ] Nếu dùng `update`, ứng dụng có cần xác nhận bản ghi đã tồn tại trước khi ghi?
-- [ ] Nếu dùng `repository.save`, đã hiểu chiến lược `EntityInformation.isNew` của entity?
-- [ ] Có kiểm thử cho ID trùng, ID khác keyspace và ID chưa tồn tại?
-- [ ] Có xem xét race condition khi nhiều request tạo cùng ID?
-- [ ] Adapter thực tế có bảo đảm nguyên tử hoặc ràng buộc duy nhất như nghiệp vụ cần không?
+- [ ] Is the requirement to create a new record or update an existing one?
+- [ ] Is the keyspace resolved accurately from entity metadata?
+- [ ] Does the passed ID match the object's `@Id` property?
+- [ ] If using `insert`, does the application handle `DuplicateKeyException`?
+- [ ] If using `update`, does the application need to verify the record exists before writing?
+- [ ] If using `repository.save`, is the entity's `EntityInformation.isNew` strategy understood?
+- [ ] Are there tests for duplicate IDs, IDs in different keyspaces, and non-existent IDs?
+- [ ] Have race conditions been considered when multiple requests create the same ID?
+- [ ] Does the actual adapter provide the atomicity or uniqueness constraints required by the business logic?
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-Check Exercises
 
-1. Khi `KeyValueTemplate.insert(id, object)` gặp ID đã tồn tại trong cùng keyspace, dữ liệu cũ có bị ghi đè không? Ngoại lệ nào được ném?
-2. Vì sao hai entity khác keyspace có thể cùng dùng ID `42`?
-3. `update` khác `insert` như thế nào khi thao tác trên Map adapter?
-4. Vì sao không thể mặc định `repository.save` luôn ném lỗi khi entity có ID trùng?
-5. Vì sao `findById` rồi `insert` vẫn có race condition?
-6. Một Map dùng `ConcurrentHashMap` có đủ để bảo đảm chuỗi `contains` rồi `put` nguyên tử không?
-7. Nếu nghiệp vụ chỉ cho phép cập nhật bản ghi đã tồn tại, cần bổ sung kiểm tra hoặc cơ chế nào?
+1. When `KeyValueTemplate.insert(id, object)` encounters an ID that already exists in the same keyspace, is the old data overwritten? Which exception is thrown?
+2. Why can two entities in different keyspaces share the ID `42`?
+3. How does `update` differ from `insert` when operating on the Map adapter?
+4. Why can you not assume `repository.save` always throws an error when an entity has a duplicate ID?
+5. Why does `findById` followed by `insert` still have a race condition?
+6. Is a Map backed by `ConcurrentHashMap` sufficient to make the `contains` then `put` sequence atomic?
+7. If business logic only permits updating existing records, what check or mechanism needs to be added?
 
-**Gợi ý:** Với mỗi lời gọi, hãy xác định keyspace, ID, trạng thái entry trước thao tác và API đang dùng. Sau đó dự đoán kết quả trả về, ngoại lệ có thể xảy ra và giá trị còn lại trong store.
+**Hint:** For each call, identify the keyspace, ID, entry state before the operation, and the API being used. Then predict the return value, possible exceptions, and remaining value in the store.

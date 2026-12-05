@@ -1,16 +1,16 @@
-# Virtual host và phạm vi cô lập tài nguyên trong RabbitMQ
+# Virtual Hosts and Resource Isolation Scope in RabbitMQ
 
-Khi tích hợp RabbitMQ bằng Spring AMQP, ứng dụng thường khai báo **exchange**, **queue** và **binding**, rồi dùng `RabbitTemplate` gửi message và `@RabbitListener` nhận message. Tuy nhiên, các tài nguyên đó không nằm trong một không gian tên chung cho toàn bộ broker: chúng luôn thuộc về một **virtual host** (viết tắt là **vhost**). Hiểu đúng vhost giúp tránh việc ứng dụng ở môi trường này vô tình sử dụng queue của môi trường khác, đồng thời thiết kế quyền truy cập phù hợp.
+When integrating RabbitMQ with Spring AMQP, an application typically declares **exchanges**, **queues**, and **bindings**, then uses `RabbitTemplate` to send messages and `@RabbitListener` to receive them. However, those resources do not live in one shared namespace for the entire broker: they always belong to a **virtual host** (abbreviated as **vhost**). Understanding vhosts properly helps prevent an application in one environment from accidentally using queues from another environment, while enabling appropriate access control design.
 
-Sau bài này, bạn có thể giải thích vhost cô lập những gì, cấu hình Spring Boot kết nối đến đúng vhost, cấp quyền truy cập và kiểm chứng rằng hai vhost không tự trao đổi message với nhau.
+After this lesson, you will be able to explain what a vhost isolates, configure Spring Boot to connect to the right vhost, grant access permissions, and verify that two vhosts do not automatically exchange messages with each other.
 
-## 1. Virtual host là gì?
+## 1. What Is a Virtual Host?
 
-**Virtual host là một không gian tên và phạm vi phân quyền logic bên trong RabbitMQ broker.** Mỗi connection AMQP kết nối vào **một vhost cụ thể**. Các channel tạo từ connection đó, cùng các thao tác khai báo, publish, bind và consume, hoạt động trong phạm vi vhost đã chọn.
+**A virtual host is a logical namespace and authorization boundary inside a RabbitMQ broker.** Each AMQP connection connects to **one specific vhost**. Channels created from that connection—along with declare, publish, bind, and consume operations—operate within the scope of the selected vhost.
 
-RabbitMQ thường có vhost mặc định tên `/`. Ta có thể tạo thêm các vhost như `/orders-dev`, `/orders-test` hoặc `/payments` để tách tài nguyên theo môi trường, ứng dụng hoặc nhóm sử dụng.
+RabbitMQ typically has a default vhost named `/`. You can create additional vhosts such as `/orders-dev`, `/orders-test`, or `/payments` to separate resources by environment, application, or user group.
 
-Ví dụ, hai vhost đều có thể sở hữu exchange `orders.events` và queue `orders.created`. Dù trùng tên, đây là **hai bộ tài nguyên độc lập**. Message gửi vào exchange `orders.events` thuộc `/orders-dev` sẽ không tự xuất hiện trong queue `orders.created` thuộc `/orders-test`.
+For example, two vhosts can both own an exchange named `orders.events` and a queue named `orders.created`. Despite having identical names, these are **two independent sets of resources**. A message sent to the `orders.events` exchange in `/orders-dev` will not automatically appear in the `orders.created` queue in `/orders-test`.
 
 ```mermaid
 flowchart TB
@@ -23,88 +23,88 @@ flowchart TB
     TE --> TQ["Queue: orders.created"]
 ```
 
-Đường nối trong sơ đồ là quan hệ sở hữu/định tuyến **bên trong từng vhost**; không có binding trực tiếp nối hai vhost.
+The edges in the diagram represent ownership/routing **within each vhost**; there is no direct binding connecting two vhosts.
 
-### Vhost khác gì với user và broker?
+### How Does a Vhost Differ from a User and a Broker?
 
-| Khái niệm | Chức năng | Phạm vi |
+| Concept | Function | Scope |
 | --- | --- | --- |
-| **Broker/cluster** | Chạy RabbitMQ, tiếp nhận kết nối và cung cấp hạ tầng xử lý message | Hạ tầng RabbitMQ đang dùng |
-| **Virtual host** | Chứa các tài nguyên AMQP và giới hạn phạm vi truy cập | Một không gian tên trong broker/cluster |
-| **User** | Danh tính để xác thực khi kết nối | Được quản lý ở cấp RabbitMQ, có thể được cấp quyền trên nhiều vhost |
-| **Permission** | Quy định user được cấu hình, ghi, đọc tài nguyên nào | Cấp **theo từng vhost** và mẫu tên tài nguyên |
+| **Broker/cluster** | Runs RabbitMQ, accepts connections, and provides message processing infrastructure | The RabbitMQ infrastructure in use |
+| **Virtual host** | Contains AMQP resources and bounds access scope | A namespace within a broker/cluster |
+| **User** | Identity for authenticating when connecting | Managed at the RabbitMQ level; can be granted permissions across multiple vhosts |
+| **Permission** | Specifies which resources a user may configure, write to, or read from | Granted **per vhost** and resource name pattern |
 
-Một user có thể được cấp quyền trên nhiều vhost; việc tạo user **không** mặc nhiên cho phép truy cập tất cả vhost. Ngược lại, có một vhost mới cũng không tự tạo user mới.
+A user can be granted permissions on multiple vhosts; creating a user does **not** automatically allow access to all vhosts. Conversely, creating a new vhost does not automatically create a new user.
 
-## 2. Những gì được cô lập và những gì vẫn dùng chung?
+## 2. What Is Isolated and What Remains Shared?
 
-| Thành phần | Ảnh hưởng của ranh giới vhost |
+| Component | Impact of the vhost boundary |
 | --- | --- |
-| **Exchange** | Cùng một tên exchange có thể được khai báo riêng trong nhiều vhost; publish đến exchange chỉ định tuyến bên trong vhost của connection. |
-| **Queue** | Cùng một tên queue có thể tồn tại ở nhiều vhost, với message và consumer riêng. |
-| **Binding / routing key** | Binding nối exchange với queue (hoặc exchange khác) trong cùng vhost. Routing key chỉ được đối chiếu với các binding ở vhost đó. |
-| **Default exchange** | Exchange mặc định (`""`) hoạt động riêng trong từng vhost, không phải đường tắt gửi message xuyên vhost. |
-| **Dead-letter exchange (DLX)** | Queue sử dụng DLX trong vhost của nó; một tên DLX giống nhau ở vhost khác không làm message tự chuyển sang đó. |
-| **Policy và quyền truy cập** | Policy, các quyền `configure`/`write`/`read` được áp dụng theo phạm vi vhost. |
-| **CPU, RAM, đĩa, mạng của broker** | Các vhost trên cùng broker/cluster **vẫn chia sẻ tài nguyên hạ tầng**; vhost không cung cấp cô lập hiệu năng tuyệt đối. |
+| **Exchange** | The same exchange name can be declared independently in multiple vhosts; publishing to an exchange only routes within the connection's vhost. |
+| **Queue** | The same queue name can exist in multiple vhosts, with separate messages and consumers. |
+| **Binding / routing key** | A binding connects an exchange to a queue (or another exchange) in the same vhost. Routing keys are only matched against bindings in that vhost. |
+| **Default exchange** | The default exchange (`""`) operates independently per vhost, not as a shortcut for cross-vhost messaging. |
+| **Dead-letter exchange (DLX)** | A queue uses a DLX within its own vhost; an identical DLX name in another vhost does not route messages across to it. |
+| **Policies and permissions** | Policies and `configure`/`write`/`read` permissions are applied per vhost scope. |
+| **Broker CPU, RAM, disk, network** | Vhosts on the same broker/cluster **still share infrastructure resources**; a vhost does not provide strict performance isolation. |
 
-Điều này tạo ra hai dạng cô lập cần phân biệt:
+This creates two kinds of isolation to distinguish:
 
-- **Cô lập tài nguyên AMQP:** cùng tên exchange/queue không xung đột giữa các vhost; không định tuyến trực tiếp xuyên ranh giới vhost.
-- **Cô lập quyền truy cập:** chỉ user được cấp quyền trên vhost mới được kết nối và thực hiện các thao tác phù hợp với quyền của mình.
+- **AMQP resource isolation:** identical exchange/queue names do not collide across vhosts; there is no direct routing across vhost boundaries.
+- **Access isolation:** only users granted permissions on a vhost can connect and perform operations allowed by their permissions.
 
-**Vhost không tương đương broker riêng, máy chủ riêng hoặc giới hạn tài nguyên riêng.** Một ứng dụng tạo backlog quá lớn có thể gây áp lực bộ nhớ, đĩa hoặc lưu lượng lên broker, từ đó ảnh hưởng ứng dụng ở vhost khác. Nếu cần mức cô lập vận hành cao giữa môi trường production và thử nghiệm, hãy cân nhắc broker/cluster riêng, cùng các cơ chế giám sát và giới hạn tài nguyên phù hợp.
+**A vhost is not equivalent to a dedicated broker, dedicated server, or dedicated resource quota.** An application building up an excessive backlog can put memory, disk, or traffic pressure on the broker, thereby affecting applications in other vhosts. If strong operational isolation between production and test environments is required, consider separate brokers/clusters along with appropriate monitoring and resource limits.
 
-## 3. Đường đi của message bị ràng buộc bởi vhost như thế nào?
+## 3. How Is the Message Path Constrained by the Vhost?
 
-Giả sử service đặt hàng sử dụng `/orders-dev`:
+Suppose an order service uses `/orders-dev`:
 
-1. Spring AMQP mở connection đến RabbitMQ với `virtual-host=/orders-dev`.
-2. `RabbitTemplate` publish payload tới exchange `orders.events`, routing key `order.created`.
-3. RabbitMQ tìm binding khớp **trong `/orders-dev`** và chuyển message vào queue `orders.created` của vhost đó.
-4. `@RabbitListener` đang consume queue `orders.created` trên connection tới `/orders-dev` nhận message.
+1. Spring AMQP opens a connection to RabbitMQ with `virtual-host=/orders-dev`.
+2. `RabbitTemplate` publishes a payload to exchange `orders.events` with routing key `order.created`.
+3. RabbitMQ looks up matching bindings **inside `/orders-dev`** and routes the message to the `orders.created` queue in that vhost.
+4. `@RabbitListener` consuming the `orders.created` queue on a connection to `/orders-dev` receives the message.
 
-Nếu ứng dụng consumer chuyển sang `/orders-test`, listener sẽ chỉ nhìn thấy queue `orders.created` của `/orders-test` (nếu queue đã tồn tại và user đủ quyền). Dù exchange, queue và routing key giữ nguyên tên, message ở `/orders-dev` vẫn ở `/orders-dev`.
+If the consumer application switches to `/orders-test`, the listener will only see the `orders.created` queue in `/orders-test` (provided the queue exists and the user has sufficient permissions). Even though the exchange, queue, and routing key keep the same names, messages in `/orders-dev` stay in `/orders-dev`.
 
-Vì connection có đúng một vhost, việc sử dụng nhiều vhost trong **một ứng dụng Spring** thường đòi hỏi cấu hình **nhiều connection factory** và các template/listener container tương ứng. Chỉ thay tên queue hoặc routing key không thể tạo định tuyến xuyên vhost. Nếu nghiệp vụ thực sự cần truyền message giữa vhost, phải có thành phần chuyển tiếp được cấu hình chủ động, chẳng hạn một service dùng hai connection hoặc cơ chế Shovel/Federation phù hợp.
+Because a connection belongs to exactly one vhost, using multiple vhosts within **one Spring application** usually requires configuring **multiple connection factories** and corresponding templates/listener containers. Changing only queue names or routing keys cannot create cross-vhost routing. If business requirements truly need messages transferred between vhosts, an explicitly configured forwarding component is required, such as a service using two connections or an appropriate Shovel/Federation mechanism.
 
-## 4. Tạo vhost và cấp quyền trên RabbitMQ
+## 4. Creating Vhosts and Granting Permissions in RabbitMQ
 
-Ví dụ dưới đây minh họa các lệnh `rabbitmqctl` trên máy có quyền quản trị broker. Cú pháp có thể được chạy trong terminal hoặc môi trường quản trị RabbitMQ phù hợp:
+The example below illustrates `rabbitmqctl` commands on a machine with broker administrative privileges. The commands can be run in an appropriate terminal or RabbitMQ management environment:
 
 ```bash
-# Hai không gian tên độc lập cho mục đích học và kiểm thử
+# Two independent namespaces for learning and testing
 rabbitmqctl add_vhost /orders-dev
 rabbitmqctl add_vhost /orders-test
 
-# Tạo user dùng cho ứng dụng (thay mật khẩu ví dụ bằng bí mật mạnh)
+# Create an application user (replace the example password with a strong secret)
 rabbitmqctl add_user orders_app 'replace-with-a-strong-password'
 
-# Chỉ cấp quyền truy cập các tài nguyên bắt đầu bằng "orders."
-# trong /orders-dev; chưa cấp quyền cho /orders-test.
+# Grant access only to resources starting with "orders."
+# in /orders-dev; no permissions granted yet for /orders-test.
 rabbitmqctl set_permissions -p /orders-dev orders_app '^orders\..*$' '^orders\..*$' '^orders\..*$'
 
-# Kiểm tra phạm vi và quyền đã cấu hình
+# Inspect configured vhosts and permissions
 rabbitmqctl list_vhosts
 rabbitmqctl list_permissions -p /orders-dev
 rabbitmqctl list_permissions -p /orders-test
 ```
 
-Lệnh `set_permissions` nhận lần lượt ba biểu thức chính quy:
+The `set_permissions` command takes three regular expressions in order:
 
-| Quyền | Ý nghĩa thường gặp | Ví dụ thao tác |
+| Permission | Typical Meaning | Example Operation |
 | --- | --- | --- |
-| `configure` | Tạo, xóa hoặc thay đổi định nghĩa tài nguyên được phép | Declare queue/exchange phù hợp |
-| `write` | Gửi message tới exchange được phép và tham gia một số thao tác binding | Publish tới `orders.events` |
-| `read` | Nhận message từ queue được phép và tham gia một số thao tác binding | Consume từ `orders.created` |
+| `configure` | Create, delete, or alter definitions of allowed resources | Declare matching queue/exchange |
+| `write` | Publish messages to allowed exchanges and participate in certain binding operations | Publish to `orders.events` |
+| `read` | Consume messages from allowed queues and participate in certain binding operations | Consume from `orders.created` |
 
-Trong ví dụ, cả ba mẫu `^orders\..*$` đều chỉ khớp với tên bắt đầu bằng `orders.`. Các quyền này **chỉ có hiệu lực trên `/orders-dev`** vì lệnh có `-p /orders-dev`; user chưa thể kết nối tới `/orders-test`. Với hệ thống thực tế, hãy cấp các mẫu quyền hẹp theo vai trò: một publisher thường không cần quyền `configure` hay `read` nếu hạ tầng đã khai báo tài nguyên cho nó. Khi đặt mật khẩu, ưu tiên cơ chế quản lý bí mật thay vì lưu mật khẩu thực vào mã nguồn hoặc lịch sử shell.
+In the example, all three `^orders\..*$` patterns match only names starting with `orders.`. These permissions **apply only on `/orders-dev`** because the command specifies `-p /orders-dev`; the user cannot yet connect to `/orders-test`. In real systems, grant narrow permission patterns by role: a publisher usually does not need `configure` or `read` permissions if infrastructure already declares resources for it. When setting passwords, prefer a secret management mechanism rather than storing real passwords in source code or shell history.
 
-> **Lưu ý:** Một số tên exchange đặc biệt do RabbitMQ tự tạo có tên bắt đầu bằng `amq.` hoặc tên rỗng `""`; mẫu quyền trong ví dụ cố ý giới hạn vào các tài nguyên ứng dụng `orders.*`. Nếu ứng dụng cần sử dụng tài nguyên khác, phải xem lại quyền cho đúng nhu cầu.
+> **Note:** Certain special exchanges created automatically by RabbitMQ have names starting with `amq.` or the empty name `""`; the permission pattern in the example intentionally restricts access to `orders.*` application resources. If an application needs to use other resources, review permissions to match its needs.
 
-## 5. Chọn vhost trong Spring Boot và Spring AMQP
+## 5. Selecting a Vhost in Spring Boot and Spring AMQP
 
-Với dependency `spring-boot-starter-amqp`, Spring Boot có thể tạo `ConnectionFactory`, `RabbitTemplate` và các thành phần listener dựa trên cấu hình `spring.rabbitmq.*`. Một cấu hình cho môi trường phát triển:
+With the `spring-boot-starter-amqp` dependency, Spring Boot can create `ConnectionFactory`, `RabbitTemplate`, and listener components based on `spring.rabbitmq.*` configuration. A configuration for a development environment:
 
 ```yaml
 # application.yml
@@ -117,9 +117,9 @@ spring:
     virtual-host: /orders-dev
 ```
 
-Thiết lập biến môi trường `RABBITMQ_USERNAME=orders_app` và `RABBITMQ_PASSWORD` tương ứng bằng cơ chế cấu hình an toàn của môi trường chạy. **Thuộc tính quyết định phạm vi AMQP ở đây là `spring.rabbitmq.virtual-host`.** Nếu không cấu hình vhost, connection thường dùng vhost mặc định `/`, nhưng ứng dụng thực tế nên khai báo tường minh để tránh kết nối nhầm.
+Set the environment variable `RABBITMQ_USERNAME=orders_app` and the corresponding `RABBITMQ_PASSWORD` using the runtime environment's secure configuration mechanism. **The property determining the AMQP scope here is `spring.rabbitmq.virtual-host`.** If no vhost is configured, the connection normally uses the default vhost `/`, yet real applications should declare it explicitly to avoid connecting to the wrong vhost.
 
-Tiếp theo, khai báo các tài nguyên thuộc ứng dụng bằng Spring AMQP:
+Next, declare the application's resources using Spring AMQP:
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -153,9 +153,9 @@ public class OrderMessagingConfig {
 }
 ```
 
-Với cấu hình tự động thông thường của Spring Boot, `RabbitAdmin` có thể khai báo các bean exchange/queue/binding trên broker qua connection ứng dụng, nghĩa là các khai báo trên nằm trong `/orders-dev`. Nếu đổi vhost sang `/orders-test` và cấp đủ quyền, Spring sẽ khai báo một bộ tài nguyên riêng tại vhost mới. Những bean Java trên **không** chứa tên vhost: vhost được xác định ở connection factory.
+With Spring Boot's standard auto-configuration, `RabbitAdmin` can declare these exchange/queue/binding beans on the broker over the application's connection, meaning the declarations above live inside `/orders-dev`. If you switch the vhost to `/orders-test` and grant sufficient permissions, Spring will declare a separate set of resources in the new vhost. The Java beans above do **not** contain the vhost name: the vhost is determined at the connection factory.
 
-Publisher và consumer có thể đơn giản như sau:
+The publisher and consumer can be as simple as:
 
 ```java
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -189,42 +189,42 @@ public class OrderConsumer {
 }
 ```
 
-Trong ví dụ này, payload là `String` để tập trung vào phạm vi vhost. Việc cần xác nhận giao nhận, retry hoặc dead-letter message là những khía cạnh khác của xử lý bất đồng bộ đáng tin cậy; chúng vẫn phải được cấu hình và quan sát **trong đúng vhost** của luồng message.
+In this example, the payload is a `String` to focus on vhost scope. Delivery confirmation, retries, and dead-lettering are other aspects of reliable asynchronous processing; they still must be configured and observed **inside the exact vhost** of the message flow.
 
-## 6. Thực hành kiểm chứng tính cô lập
+## 6. Hands-On Verification of Isolation
 
-Sau khi chạy ứng dụng kết nối với `/orders-dev`, thực hiện kiểm tra theo trình tự:
+After running the application connected to `/orders-dev`, verify in sequence:
 
-1. Kiểm tra exchange và queue đã được tạo tại `/orders-dev`:
+1. Check that the exchange and queue were created in `/orders-dev`:
 
    ```bash
    rabbitmqctl list_exchanges -p /orders-dev name type
    rabbitmqctl list_queues -p /orders-dev name messages consumers
    ```
 
-2. Gọi `OrderPublisher.publishCreated("ORD-1001")` từ luồng ứng dụng (chẳng hạn controller hoặc một bài test tích hợp) và quan sát `OrderConsumer` nhận được `ORD-1001` khi listener đang hoạt động.
-3. Kiểm tra `/orders-test` bằng `rabbitmqctl list_queues -p /orders-test name messages consumers`. Queue `orders.created` tại `/orders-dev` **không tự xuất hiện** ở `/orders-test`.
-4. Thử chạy một bản ứng dụng khác với `virtual-host: /orders-test` và `orders_app` sẽ bị từ chối kết nối do user chưa có quyền vào vhost đó. Nếu muốn kiểm chứng bộ tài nguyên độc lập, cần dùng một user có quyền tại `/orders-test` hoặc cấp quyền có chủ đích trước khi chạy bản thứ hai.
-5. Khi cả hai bản ứng dụng đã hoạt động ở hai vhost khác nhau, gửi message ở một bên rồi quan sát: listener bên kia không nhận message đó, dù tên exchange, queue và routing key giống nhau.
+2. Call `OrderPublisher.publishCreated("ORD-1001")` from an application flow (such as a controller or an integration test) and observe `OrderConsumer` receiving `ORD-1001` while the listener is active.
+3. Check `/orders-test` with `rabbitmqctl list_queues -p /orders-test name messages consumers`. The `orders.created` queue in `/orders-dev` **does not automatically appear** in `/orders-test`.
+4. Try running another instance of the application with `virtual-host: /orders-test`; `orders_app` will be refused connection because the user does not yet have permissions for that vhost. If you want to verify independent resource sets, use a user with permissions on `/orders-test` or intentionally grant permissions before running the second instance.
+5. Once both application instances are running in the two different vhosts, publish a message on one side and observe: the listener on the other side does not receive that message, even though the exchange, queue, and routing key names are identical.
 
-### Sự cố thường gặp
+### Common Issues
 
-| Triệu chứng | Khả năng cần kiểm tra | Hướng xử lý |
+| Symptom | Possible Cause to Check | How to Resolve |
 | --- | --- | --- |
-| Connection bị từ chối khi chọn vhost | Vhost chưa tồn tại hoặc user chưa có quyền truy cập vhost | Xác minh tên `virtual-host`, `list_vhosts` và `list_permissions -p ...` |
-| Báo `ACCESS_REFUSED` khi declare, publish hoặc consume | Regex `configure`, `write` hoặc `read` không bao phủ tài nguyên/thao tác | Kiểm tra tên exchange/queue và cấp quyền tối thiểu cần thiết |
-| Listener không tìm thấy queue (`NOT_FOUND`) | Queue chưa được khai báo ở **vhost hiện tại**, dù có thể đang tồn tại ở vhost khác | Kiểm tra queue theo `-p`; khai báo đúng vhost hoặc sửa cấu hình kết nối |
-| Message xuất hiện ở môi trường khác dự kiến | Hai ứng dụng thực ra đang dùng **cùng một vhost**, hoặc có bridge được cấu hình | Kiểm tra vhost của từng connection, connection factory và thành phần chuyển tiếp |
-| Một vhost quá tải gây tác động lên vhost khác | Chia sẻ tài nguyên broker/cluster | Theo dõi dung lượng queue, RAM, đĩa, thông lượng; tách hạ tầng khi cần |
+| Connection refused when selecting a vhost | Vhost does not exist or user lacks permission to access the vhost | Verify `virtual-host` name, `list_vhosts`, and `list_permissions -p ...` |
+| `ACCESS_REFUSED` reported when declaring, publishing, or consuming | `configure`, `write`, or `read` regex does not cover the resource/operation | Check exchange/queue names and grant minimum required permissions |
+| Listener cannot find queue (`NOT_FOUND`) | Queue has not been declared in the **current vhost**, even though it may exist in another vhost | Check queues with `-p`; declare in the right vhost or fix connection config |
+| Messages appear in an unintended environment | Two applications are actually using the **same vhost**, or a bridge is configured | Check the vhost of each connection, connection factory, and forwarding component |
+| One overloaded vhost impacts another vhost | Shared broker/cluster resources | Monitor queue depth, RAM, disk, and throughput; separate infrastructure when needed |
 
-Trong RabbitMQ Management UI, hãy luôn kiểm tra bộ lọc **Virtual host** khi xem Exchanges, Queues, Bindings và Connections. Việc một queue không hiện trên giao diện đôi khi chỉ do đang lọc sai vhost.
+In the RabbitMQ Management UI, always check the **Virtual host** filter when viewing Exchanges, Queues, Bindings, and Connections. A queue not showing up in the UI is sometimes simply due to filtering the wrong vhost.
 
-## 7. Nguyên tắc thiết kế khi dùng nhiều vhost
+## 7. Design Principles When Using Multiple Vhosts
 
-- Chọn vhost dựa trên **ranh giới quản trị và phân quyền rõ ràng**, ví dụ theo môi trường hoặc nhóm ứng dụng. Không cần tạo một vhost cho từng queue hay từng routing key.
-- Đặt `spring.rabbitmq.virtual-host` tường minh theo cấu hình môi trường; quản lý username/password bằng secret hoặc biến môi trường.
-- Cấp quyền theo từng vhost và giới hạn `configure`/`write`/`read` theo trách nhiệm của publisher, consumer và quy trình triển khai.
-- Xác định exchange, queue, binding và DLX **trong cùng vhost** với luồng nghiệp vụ; khi cần liên thông vhost, thiết kế cơ chế chuyển tiếp chủ động.
-- Giám sát vhost song song với tài nguyên **toàn broker**: vhost hỗ trợ cô lập logic, không bảo đảm cô lập CPU, bộ nhớ và đĩa.
+- Choose vhosts based on **clear administrative and authorization boundaries**, such as by environment or application group. There is no need to create a vhost per queue or per routing key.
+- Set `spring.rabbitmq.virtual-host` explicitly per environment configuration; manage usernames/passwords with secrets or environment variables.
+- Grant permissions per vhost and restrict `configure`/`write`/`read` to the responsibilities of publishers, consumers, and deployment pipelines.
+- Define exchanges, queues, bindings, and DLXs **within the same vhost** as the business flow; when cross-vhost communication is needed, design an explicit forwarding mechanism.
+- Monitor vhosts alongside **broker-wide** resources: vhosts provide logical isolation, not guaranteed CPU, memory, and disk isolation.
 
-**Ghi nhớ:** Khi một message không tới đúng consumer, trước khi tìm lỗi ở routing key hay `@RabbitListener`, hãy kiểm tra publisher và consumer có đang kết nối tới **cùng virtual host** hay không. Đó là điều kiện nền tảng để exchange, queue và binding có thể phối hợp trong RabbitMQ.
+**Key takeaway:** when a message fails to reach the right consumer, before hunting for bugs in the routing key or `@RabbitListener`, check whether the publisher and consumer are connected to the **same virtual host**. That is the foundational condition for exchanges, queues, and bindings to work together in RabbitMQ.

@@ -1,81 +1,81 @@
-# Chọn kho theo yêu cầu và bằng chứng thử nghiệm thay vì chỉ đổi dependency
+# Choosing a store based on requirements and test evidence rather than merely changing dependencies
 
-Spring Session tách API `HttpSession` khỏi nơi lưu dữ liệu phiên. Ứng dụng Servlet tiếp tục dùng `getAttribute`, `setAttribute`, `invalidate` và các API quen thuộc; `SessionRepositoryFilter` chuyển những thao tác đó đến một `SessionRepository` cụ thể. Repository có thể lưu phiên trong Redis, JDBC hoặc một implementation mở rộng phù hợp với phiên bản và hạ tầng của dự án.
+Spring Session separates the `HttpSession` API from where session data is stored. Servlet applications continue using `getAttribute`, `setAttribute`, `invalidate`, and familiar APIs; `SessionRepositoryFilter` delegates those operations to a concrete `SessionRepository`. The repository can persist sessions in Redis, JDBC, or an extended implementation compatible with your project's version and infrastructure.
 
-Vì vậy, chọn kho lưu phiên là quyết định kiến trúc và vận hành. Thêm dependency Redis hoặc JDBC chỉ đưa thư viện vào classpath; nó không chứng minh kho đó phù hợp với tải thực tế, không tự chuyển dữ liệu session đang tồn tại và cũng không bảo đảm nhiều instance dùng cùng một cấu hình. Hãy chọn theo yêu cầu đo được rồi xác nhận bằng thử nghiệm có thể lặp lại.
+Therefore, choosing a session store is an architectural and operational decision. Adding a Redis or JDBC dependency only puts the library on the classpath; it does not prove that the store fits your real workload, does not automatically migrate existing session data, and does not guarantee multiple instances share the same configuration. Make the choice based on measurable requirements, then validate it with repeatable tests.
 
-## 1. Bắt đầu từ yêu cầu của ứng dụng
+## 1. Start from application requirements
 
-Trước khi so sánh sản phẩm hoặc thêm dependency, mô tả cách ứng dụng sử dụng session:
+Before comparing products or adding dependencies, describe how the application uses sessions:
 
-- Có bao nhiêu phiên hoạt động đồng thời và tốc độ tạo phiên mới là bao nhiêu?
-- Mỗi request đọc/ghi session bao nhiêu lần? Có request chỉ đọc, request cập nhật thường xuyên hoặc request chạy lâu không?
-- Kích thước trung bình và kích thước lớn nhất của session là bao nhiêu byte sau serialization?
-- Session có chứa dữ liệu tạm thời có thể tạo lại hay trạng thái mà người dùng không được phép mất?
-- Cần tìm phiên theo session ID hay còn cần tra cứu theo principal để quản lý nhiều thiết bị?
-- Thời hạn không hoạt động, tuổi tuyệt đối và thời gian dọn dữ liệu được yêu cầu như thế nào?
-- Khi kho dữ liệu gián đoạn, ứng dụng cần fail closed, tạm từ chối request hay có một hành vi phục hồi cụ thể?
-- Các instance có cần chia sẻ phiên xuyên vùng, xuyên cụm hoặc xuyên phiên bản triển khai không?
+- How many concurrent active sessions exist, and what is the new session creation rate?
+- How many times does each request read or write the session? Are there read-only requests, write-heavy requests, or long-running requests?
+- What are the average and maximum serialized sizes of a session in bytes?
+- Do sessions hold transient, re-creatable data or state that users must never lose?
+- Do you only look up sessions by session ID, or do you also need principal lookups to manage multiple devices?
+- What are the required idle timeout, absolute lifetime, and data cleanup windows?
+- When the data store is disrupted, must the application fail closed, reject requests temporarily, or follow a specific recovery behavior?
+- Do instances need to share sessions across regions, clusters, or deployment versions?
 
-Các câu trả lời này tạo ra tiêu chí lựa chọn. Ví dụ, một ứng dụng nội bộ có ít phiên và database quan hệ đã được vận hành tốt có thể phù hợp với JDBC. Một ứng dụng có tần suất đọc/ghi session cao, cần độ trễ thấp và có hạ tầng Redis được vận hành tin cậy có thể ưu tiên Redis. Không có lựa chọn đúng cho mọi hệ thống.
+These answers establish your selection criteria. For example, an internal app with few sessions and a well-operated relational database may fit JDBC nicely. An application with high session read/write rates, low-latency requirements, and reliable Redis infrastructure may favor Redis. There is no single right choice for every system.
 
-## 2. Các tiêu chí cần đánh giá
+## 2. Criteria to evaluate
 
-Nên đánh giá kho session theo ít nhất các nhóm sau:
+Evaluate session stores across at least the following areas:
 
-| Tiêu chí | Câu hỏi cần trả lời | Bằng chứng nên thu thập |
+| Criterion | Questions to answer | Evidence to collect |
 |---|---|---|
-| Độ trễ | Request có thể chấp nhận thêm bao nhiêu thời gian khi đọc/ghi session? | p50, p95, p99 của request và thao tác repository |
-| Thông lượng | Kho có chịu được số request đồng thời và tốc độ tạo phiên dự kiến không? | Request/second, session operation/second, queue depth |
-| Dung lượng | Có bao nhiêu session và dữ liệu trung bình/lớn nhất mỗi session? | Số phiên, byte/phiên, memory hoặc dung lượng bảng |
-| Độ bền dữ liệu | Có thể chấp nhận mất session khi node hoặc kho gặp sự cố không? | Cấu hình persistence/backup, transaction, phục hồi và RPO/RTO |
-| Tính sẵn sàng | Ứng dụng xử lý ra sao khi một node hoặc cả kho bị lỗi? | Failover test, thời gian phục hồi, tỷ lệ lỗi trong sự cố |
-| Mẫu truy vấn | Chỉ cần tìm theo session ID hay cần tìm theo principal? | Test các API truy vấn và chi phí index |
-| Hết hạn và cleanup | Phiên hết hạn có bị từ chối đúng lúc và dữ liệu được dọn ra sao? | TTL, cleanup lag, số bản ghi hết hạn tồn đọng |
-| Đồng thời | Hai request cùng cập nhật một session có gây mất dữ liệu không? | Test race, lost update và quy tắc nghiệp vụ |
-| Tương thích dữ liệu | Các instance đang chạy có đọc được session do phiên bản khác ghi không? | Test serialization fixture và rolling deployment |
-| Vận hành | Đội ngũ có khả năng giám sát, backup, nâng cấp và xử lý sự cố không? | Runbook, dashboard, cảnh báo, thời gian thao tác thực tế |
-| Bảo mật | Có thể giới hạn quyền, mã hóa đường truyền và bảo vệ dữ liệu lưu không? | ACL/role, TLS, secret rotation, backup access review |
-| Chi phí | Chi phí tổng thể khi tải bình thường và tải đỉnh là bao nhiêu? | Hạ tầng, license nếu có, backup, vận hành và nhân lực |
+| Latency | How much extra time can requests tolerate for session reads/writes? | p50, p95, p99 of requests and repository operations |
+| Throughput | Can the store sustain peak concurrent requests and session creation rates? | Requests/second, session operations/second, queue depth |
+| Capacity | How many sessions exist and what is the average/maximum size per session? | Session count, bytes/session, memory or table storage |
+| Durability | Is session loss acceptable if a node or store fails? | Persistence/backup config, transactions, recovery, and RPO/RTO |
+| Availability | How does the application behave when a node or the entire store fails? | Failover tests, recovery time, error rate during outages |
+| Query patterns | Is lookup by session ID sufficient, or is principal lookup needed? | Query API tests and index overhead |
+| Expiration and cleanup | Are expired sessions rejected on time, and how is stale data purged? | TTL, cleanup lag, backlog of expired records |
+| Concurrency | Do two requests concurrently updating a session lose data? | Race tests, lost update tests, and business rules |
+| Data compatibility | Can running instances read sessions written by other versions? | Serialization fixture tests and rolling deployment tests |
+| Operations | Can the team monitor, back up, upgrade, and troubleshoot it? | Runbooks, dashboards, alerts, actual operational overhead |
+| Security | Can permissions be restricted, transport encrypted, and stored data protected? | ACL/roles, TLS, secret rotation, backup access reviews |
+| Cost | What is the total cost under normal and peak load? | Infrastructure, licenses if any, backups, operations, and staffing |
 
-Không nên chỉ chọn theo throughput tối đa trong một benchmark. Session store nằm trên đường xử lý request, nên độ trễ đuôi, độ ổn định khi tải đỉnh và hành vi khi kho gặp lỗi thường quan trọng không kém thông lượng trung bình.
+Never choose solely based on maximum throughput in a single benchmark. Because the session store sits on the request hot path, tail latency, stability under peak load, and failure behavior matter just as much as average throughput.
 
-## 3. So sánh Redis và JDBC theo workload
+## 3. Comparing Redis and JDBC by workload
 
-Redis và JDBC có đặc tính vận hành khác nhau. Bảng dưới đây là định hướng để xây dựng giả thuyết; kết quả cuối cùng phải đến từ cấu hình và tải thực tế.
+Redis and JDBC have different operational profiles. The table below serves as a guide for forming hypotheses; final decisions must come from actual configuration and load tests.
 
-| Khía cạnh | Spring Session Redis | Spring Session JDBC |
+| Aspect | Spring Session Redis | Spring Session JDBC |
 |---|---|---|
-| Mô hình lưu trữ | Key/value và cấu trúc dữ liệu Redis | Bảng quan hệ cho metadata và thuộc tính phiên |
-| Truy cập | Thường có độ trễ thấp khi Redis ở gần ứng dụng | Phụ thuộc database, connection pool, index và tải SQL |
-| Hết hạn | Có thể dùng TTL và cơ chế expiration của Redis | Repository quản lý thời hạn và cleanup các hàng hết hạn |
-| Giao dịch | Phụ thuộc thao tác và semantics của repository/Redis; không mặc định là transaction nghiệp vụ | Có thể dùng transaction JDBC và transaction manager tương ứng |
-| Tra cứu theo principal | Có repository indexed hỗ trợ index principal | Repository JDBC indexed hỗ trợ truy vấn theo principal theo cấu hình/schema |
-| Vận hành | Cần quản lý bộ nhớ, eviction, persistence, replication/failover và keyspace | Cần quản lý schema, index, connection pool, cleanup và backup database |
-| Khả năng dùng chung hạ tầng | Cần Redis deployment đủ độ sẵn sàng và cô lập phù hợp | Có thể tận dụng database quan hệ đã có, nhưng phải đánh giá tải phụ lên database |
-| Rủi ro nổi bật | Eviction/mất dữ liệu, memory pressure, failover và cấu hình TTL | Bảng tăng trưởng, query chậm, lock/connection exhaustion và cleanup lag |
+| Storage model | Keys/values and Redis data structures | Relational tables for session metadata and attributes |
+| Access | Typically low latency when Redis is close to the app | Depends on database, connection pool, indexes, and SQL load |
+| Expiration | Can use Redis TTL and expiration mechanisms | Repository tracks expiration and runs cleanup for expired rows |
+| Transactions | Depends on repository/Redis operations and semantics; not a business transaction by default | Can participate in JDBC transactions and matching transaction manager |
+| Principal lookup | Indexed repository supports principal indexing | Indexed JDBC repository supports principal queries per config/schema |
+| Operations | Must manage memory, eviction, persistence, replication/failover, and keyspace | Must manage schema, indexes, connection pools, cleanup, and database backups |
+| Infrastructure sharing | Needs a Redis deployment with proper availability and isolation | Can leverage existing relational databases, though added DB load must be assessed |
+| Notable risks | Eviction/data loss, memory pressure, failover, and TTL configuration | Table growth, slow queries, lock/connection exhaustion, and cleanup lag |
 
-Redis thường phù hợp khi yêu cầu độ trễ thấp, tải session lớn và tổ chức có năng lực vận hành Redis. JDBC có thể phù hợp khi muốn dùng database quan hệ hiện có, cần quản lý schema bằng migration và chấp nhận đặc tính độ trễ của database. Nếu session traffic lớn, dùng chung database nghiệp vụ có thể gây tranh chấp connection và tài nguyên; cần benchmark trước khi quyết định.
+Redis usually fits when low latency and high session throughput are required and the organization has Redis operational capability. JDBC can fit when leveraging an existing relational database, managing schema via migrations, and accepting database latency profiles. If session traffic is heavy, sharing the business database can cause connection and resource contention; benchmark before deciding.
 
-## 4. Xác định có cần repository mở rộng hay không
+## 4. Determining whether an extended repository is needed
 
-Ngoài repository cơ bản, Spring Session có thể cung cấp implementation mở rộng với khả năng như tra cứu theo principal, event hoặc tích hợp với một backend cụ thể. Tên module và tính năng có thể thay đổi theo phiên bản Spring Session. Cần xác minh artifact và tài liệu của đúng phiên bản đang dùng.
+Beyond basic repositories, Spring Session can provide extended implementations with features like principal lookup, events, or integration with a specific backend. Module names and capabilities can change across Spring Session versions. Verify the exact artifacts and documentation for the version you use.
 
-Hãy hỏi theo nghiệp vụ:
+Ask from a business perspective:
 
-- Có cần tìm mọi session của một người dùng khi không biết session ID không?
-- Có cần màn hình liệt kê thiết bị đang đăng nhập hoặc nút “đăng xuất tất cả thiết bị” không?
-- Có cần Spring Security concurrent session control dựa trên registry đọc từ repository không?
-- Có cần nhận event tạo, xóa hoặc hết hạn để dọn metadata phụ trợ không?
-- Có cần một backend riêng mà Spring Session chưa cung cấp implementation phù hợp không?
+- Do you need to find all sessions for a user without knowing the session ID?
+- Do you need a screen listing active logged-in devices or a "log out all devices" button?
+- Do you need Spring Security concurrent session control backed by a repository-driven registry?
+- Do you need creation, deletion, or expiration events to clean up auxiliary metadata?
+- Do you need a custom backend for which Spring Session does not ship a suitable implementation?
 
-Nếu không có nhu cầu tra cứu theo principal, repository cơ bản có thể đủ. Nếu cần tính năng indexed, chọn implementation hỗ trợ `FindByIndexNameSessionRepository` và xác minh principal thực sự được index. Nếu cần event, kiểm tra nguồn phát, cấu hình backend và khả năng giao event; không xem event listener là cơ chế duy nhất để bảo vệ quyền truy cập.
+If principal lookup is not needed, a basic repository may suffice. If indexed features are required, choose an implementation supporting `FindByIndexNameSessionRepository` and verify principals are actually indexed. If events are required, inspect the event source, backend configuration, and delivery reliability; never rely on event listeners as the sole mechanism protecting access control.
 
-Một implementation tùy chỉnh phải đáp ứng hợp đồng `SessionRepository` và semantics mà ứng dụng dựa vào: tạo session, tìm theo ID, lưu thay đổi, xóa, timeout và hành vi khi dữ liệu không tồn tại. Nếu ứng dụng dùng các interface mở rộng như `FindByIndexNameSessionRepository`, implementation cũng phải thực hiện đúng các hợp đồng đó. Không chỉ tạo một adapter có tên phù hợp mà bỏ qua semantics về hết hạn, đồng thời hoặc lưu dữ liệu.
+A custom implementation must satisfy the `SessionRepository` contract and the semantics the application relies on: creating sessions, finding by ID, saving updates, deleting, timeouts, and behavior when data is absent. If the application uses extended interfaces such as `FindByIndexNameSessionRepository`, the implementation must uphold those contracts properly too. Never build an adapter that only matches method names while ignoring expiration, concurrency, or persistence semantics.
 
-## 5. Dependency không phải bằng chứng repository đã được chọn
+## 5. A dependency is not proof the repository was selected
 
-Ví dụ một dự án thêm module Redis:
+For example, a project adds the Redis module:
 
 ```groovy
 dependencies {
@@ -84,9 +84,9 @@ dependencies {
 }
 ```
 
-Điều này đưa các lớp Redis vào classpath. Ứng dụng còn cần cấu hình kết nối, repository và filter theo cơ chế Spring Boot/Spring Session của phiên bản đang dùng. Nếu cùng lúc có nhiều module repository, cần xác nhận implementation nào được tạo và gắn với `SessionRepositoryFilter`.
+This places Redis classes on the classpath. The application still needs connection, repository, and filter configuration per the Spring Boot/Spring Session mechanism of your version. If multiple repository modules coexist, verify which implementation is instantiated and wired to `SessionRepositoryFilter`.
 
-Với Spring Boot, có thể chọn loại store bằng property nếu phiên bản hỗ trợ:
+With Spring Boot, you can select the store type via properties if supported by your version:
 
 ```yaml
 spring:
@@ -94,7 +94,7 @@ spring:
     store-type: redis
 ```
 
-Hoặc chọn JDBC:
+Or select JDBC:
 
 ```yaml
 spring:
@@ -102,11 +102,11 @@ spring:
     store-type: jdbc
 ```
 
-Các giá trị và hành vi auto-configuration phụ thuộc phiên bản Boot. Cần kiểm tra configuration metadata và bean thực tế, không chỉ kiểm tra file YAML. Đổi `store-type` không tự sao chép session từ Redis sang JDBC hoặc ngược lại.
+Valid values and auto-configuration behavior depend on the Boot version. Inspect configuration metadata and live beans, not just YAML files. Changing `store-type` does not migrate existing sessions from Redis to JDBC or vice versa.
 
-## 6. Dùng bằng chứng từ application context
+## 6. Using evidence from the application context
 
-Sau khi khởi động, xác nhận repository mà ứng dụng thực sự sử dụng. Có thể kiểm tra bean trong test:
+After startup, verify which repository the application actually uses. You can assert the bean in a test:
 
 ```java
 @SpringBootTest
@@ -122,186 +122,186 @@ class SessionRepositorySelectionTest {
 }
 ```
 
-Test cơ bản này chỉ xác nhận có bean. Để chứng minh lựa chọn đúng, kiểm tra kiểu implementation hoặc các interface capability cần thiết. Ví dụ, nếu nghiệp vụ cần tra cứu theo principal, kiểm tra bean có triển khai `FindByIndexNameSessionRepository`.
+This basic test only verifies a bean exists. To prove the right store was chosen, assert the concrete implementation type or required capability interfaces. For instance, if business logic needs principal lookups, verify the bean implements `FindByIndexNameSessionRepository`.
 
-Ngoài test, có thể dùng log khởi động và báo cáo điều kiện auto-configuration của Spring Boot để xem cấu hình nào được áp dụng. Không bật log chứa session ID hoặc thuộc tính nhạy cảm. Trong môi trường nhiều instance, thu thập thông tin loại repository, profile, namespace/schema và phiên bản ứng dụng từ từng node để phát hiện cấu hình lệch.
+Beyond tests, inspect startup logs and Spring Boot's auto-configuration condition report to see which configuration applied. Never log session IDs or sensitive attributes. In multi-instance environments, collect repository type, active profiles, namespace/schema, and application version from each node to catch configuration drift.
 
-## 7. Xây dựng bộ kiểm thử hợp đồng repository
+## 7. Building a repository contract test suite
 
-Trước khi benchmark hiệu năng, xác nhận implementation đáp ứng hành vi cần thiết. Một bộ kiểm thử hợp đồng tối thiểu nên gồm:
+Before benchmarking performance, verify the implementation satisfies required behavior. A minimal contract test suite should cover:
 
-1. **Create:** tạo session mới, kiểm tra ID và metadata ban đầu.
-2. **Save:** đặt thuộc tính, lưu session, rồi đọc lại và xác nhận giá trị.
-3. **Find:** tìm đúng session theo ID; ID không tồn tại phải cho kết quả không có session theo hợp đồng.
-4. **Delete:** xóa session, sau đó xác nhận không thể khôi phục.
-5. **Timeout:** để session hết hạn và xác nhận repository không trả phiên đã hết hạn.
-6. **Update:** thay đổi thuộc tính và metadata timeout, rồi xác nhận thay đổi được lưu.
-7. **Principal index:** nếu dùng tính năng này, xác nhận tìm đúng phiên và không trả phiên của principal khác.
-8. **Events:** nếu nghiệp vụ phụ thuộc event, xác nhận cấu hình phát và listener có thể xử lý lặp hoặc event đến trễ.
-9. **Serialization:** lưu bằng một instance và đọc bằng instance khác có cùng serializer/classpath.
-10. **Concurrency:** hai request cùng cập nhật một phiên phải có kết quả phù hợp với quy tắc nghiệp vụ đã định nghĩa.
+1. **Create:** create a new session and check its ID and initial metadata.
+2. **Save:** set attributes, save the session, read it back, and verify values.
+3. **Find:** retrieve the right session by ID; nonexistent IDs must report no session per the contract.
+4. **Delete:** delete the session, then confirm it cannot be restored.
+5. **Timeout:** let the session expire and confirm the repository never returns expired sessions.
+6. **Update:** modify attributes and timeout metadata, then verify updates persist.
+7. **Principal index:** if used, confirm lookups return only that principal's sessions and never another principal's.
+8. **Events:** if business logic depends on events, verify publishing config and confirm listeners handle duplicates or late arrivals.
+9. **Serialization:** save from one instance and read from another sharing the same serializer/classpath.
+10. **Concurrency:** two requests updating the same session concurrently must yield outcomes aligned with defined business rules.
 
-Test hợp đồng nên chạy với backend thật trong môi trường kiểm thử, chẳng hạn Redis test hoặc DBMS cùng loại với production. Mock repository có thể hữu ích cho unit test service, nhưng không chứng minh TTL, transaction, serialization hoặc failover của backend.
+Contract tests should run against a real backend in the test environment, such as a test Redis instance or a DBMS matching production. Mock repositories help unit-test services, but do not verify backend TTL, transactions, serialization, or failover.
 
-## 8. Thiết kế benchmark có thể so sánh
+## 8. Designing comparable benchmarks
 
-Benchmark chỉ có ý nghĩa khi hai lựa chọn nhận cùng workload và điều kiện hạ tầng. Trước khi chạy, cố định:
+Benchmarks are meaningful only when competing options face identical workloads and infrastructure conditions. Before running, hold constant:
 
-- Cùng phiên bản ứng dụng, JVM, Spring Boot và Spring Session.
-- Cùng cấu hình session attribute, serializer và kích thước dữ liệu.
-- Cùng số instance ứng dụng, CPU/memory limit và network path.
-- Cùng số phiên đồng thời, tỷ lệ tạo/đọc/cập nhật/xóa và timeout.
-- Cùng thời gian warm-up, thời gian đo, tải tăng dần và tải đỉnh.
-- Cùng điều kiện backup, persistence, replication và mức sẵn sàng mà production yêu cầu.
+- Identical application, JVM, Spring Boot, and Spring Session versions.
+- Identical session attribute shapes, serializers, and payload sizes.
+- Identical application instance counts, CPU/memory limits, and network paths.
+- Identical concurrent session counts, create/read/update/delete ratios, and timeouts.
+- Identical warm-up periods, measurement windows, ramp-up profiles, and peak loads.
+- Identical backup, persistence, replication, and availability settings required in production.
 
-Một workload mẫu có thể mô phỏng:
+A sample workload might simulate:
 
-| Loại thao tác | Tỷ lệ giả định | Mục đích |
+| Operation type | Assumed share | Purpose |
 |---|---:|---|
-| Đọc session | 70% | Mô phỏng request chủ yếu kiểm tra trạng thái người dùng |
-| Cập nhật một thuộc tính nhỏ | 20% | Mô phỏng cập nhật locale, workflow hoặc mã tham chiếu |
-| Tạo session mới | 7% | Mô phỏng đăng nhập hoặc khởi tạo phiên |
-| Xóa/invalidate session | 3% | Mô phỏng logout hoặc thu hồi |
+| Read session | 70% | Simulates requests mainly checking user state |
+| Update a small attribute | 20% | Simulates updating locale, workflow, or reference codes |
+| Create new session | 7% | Simulates login or session initialization |
+| Delete/invalidate session | 3% | Simulates logout or revocation |
 
-Các tỷ lệ này chỉ là ví dụ khởi đầu. Hãy thay bằng tỷ lệ quan sát từ hệ thống thật hoặc dự báo có căn cứ. Nếu ứng dụng có nhiều request ghi session hoặc session rất lớn, benchmark phải phản ánh đúng đặc điểm đó.
+These percentages are merely a starting example. Replace them with ratios observed in your live system or grounded projections. If the application writes sessions heavily or holds large sessions, the benchmark must faithfully reflect that profile.
 
-Không chỉ đo một endpoint đơn giản. Tạo test đi qua `SessionRepositoryFilter` và HTTP stack để tính cả serialization, cookie/header resolver, filter, connection pool và repository. Đồng thời đo trực tiếp repository ở một bài test riêng để tách chi phí backend khỏi chi phí ứng dụng.
+Do not measure only a trivial endpoint. Run tests through `SessionRepositoryFilter` and the HTTP stack to include serialization, cookie/header resolvers, filters, connection pools, and the repository. Also measure the repository directly in a separate test to isolate backend cost from application overhead.
 
-## 9. Đo các chỉ số quan trọng
+## 9. Measuring key metrics
 
-Ghi nhận tối thiểu:
+Capture at minimum:
 
-| Nhóm | Chỉ số |
+| Group | Metrics |
 |---|---|
-| Hiệu năng request | Throughput, p50/p95/p99 latency, timeout và error rate |
-| Repository | Thời gian find/save/delete, số lệnh backend trên mỗi request |
-| Redis | Memory usage, hit/miss nếu phù hợp, evictions, connected clients, command latency, replication lag |
-| JDBC | Active/idle connection, wait time, pool exhaustion, query latency, lock wait, deadlock |
-| Dữ liệu | Session count, bytes/session, tổng dung lượng, số phiên hết hạn chưa cleanup |
-| Ứng dụng | CPU, heap, GC, serialization time, thread saturation |
-| Phục hồi | Thời gian failover, thời gian phục hồi, số request lỗi và session bị mất |
+| Request performance | Throughput, p50/p95/p99 latency, timeouts, and error rates |
+| Repository | find/save/delete durations, backend commands per request |
+| Redis | Memory usage, hit/miss if applicable, evictions, connected clients, command latency, replication lag |
+| JDBC | Active/idle connections, wait times, pool exhaustion, query latency, lock waits, deadlocks |
+| Data | Session count, bytes/session, total size, unpurged expired sessions |
+| Application | CPU, heap, GC, serialization time, thread saturation |
+| Recovery | Failover time, recovery time, failed requests, and lost sessions |
 
-Độ trễ p99 đặc biệt hữu ích vì một số request chậm có thể làm người dùng cảm thấy hệ thống không ổn định dù độ trễ trung bình tốt. Theo dõi cả lúc tải bình thường và lúc tăng tải, restart node, backup hoặc failover.
+Tail latency at p99 is especially revealing because a small fraction of slow requests can make the system feel unstable even when average latency looks good. Monitor both steady load and load spikes, node restarts, backups, and failovers.
 
-## 10. Kiểm thử lỗi và phục hồi
+## 10. Failure and recovery testing
 
-Một kho phù hợp phải có hành vi rõ ràng khi xảy ra sự cố. Thử nghiệm có kiểm soát các tình huống:
+A suitable store must behave predictably when failures occur. Run controlled tests for:
 
-- Redis/database tạm thời không truy cập được.
-- Connection pool cạn hoặc hết timeout.
-- Một node ứng dụng bị dừng giữa lúc xử lý request.
-- Backend failover hoặc chuyển primary.
-- Mất kết nối sau khi nghiệp vụ commit nhưng trước khi session save hoàn tất.
-- Session hết TTL trong khi request khác đang sử dụng.
-- Serializer lỗi hoặc một instance chạy classpath khác phiên bản.
-- Cleanup/event listener bị dừng rồi khởi động lại.
+- Temporary unavailability of Redis/database.
+- Connection pool exhaustion or timeouts.
+- An application node stopping mid-request.
+- Backend failover or primary promotion.
+- Connection loss after business transaction commit but before session save completes.
+- Session TTL expiring while another request is in flight.
+- Serializer failures or an instance running a different classpath version.
+- Cleanup/event listeners stopping and restarting.
 
-Đối với mỗi tình huống, xác định request nào được retry, request nào phải thất bại, session có thể mất hay không và người dùng cần đăng nhập lại trong trường hợp nào. Không biến lỗi backend thành `session == null` một cách im lặng; không đọc được kho không đồng nghĩa session không tồn tại.
+For each scenario, define which requests retry, which must fail, whether sessions may be lost, and when users must log in again. Never silently turn backend errors into `session == null`; an unreachable store does not mean the session does not exist.
 
-Với dữ liệu session chỉ là trạng thái phụ, có thể chấp nhận người dùng đăng nhập lại sau sự cố. Với hệ thống yêu cầu giữ trạng thái cao hơn, cần cấu hình durability/backup/replication phù hợp và xác minh bằng phục hồi thực tế, không chỉ dựa vào tài liệu sản phẩm.
+When sessions hold only auxiliary state, forcing re-login after an outage may be acceptable. For systems requiring higher state retention, configure durability/backup/replication appropriately and verify via real recovery drills rather than relying solely on product docs.
 
-## 11. Kiểm thử nhiều instance và rolling deployment
+## 11. Multi-instance and rolling deployment testing
 
-Chạy ít nhất hai instance cùng trỏ tới một backend. Tạo phiên qua instance A, lấy cookie hoặc header session ID, rồi gửi request mang định danh đó đến instance B. B phải khôi phục được cùng thuộc tính. Tiếp theo, cập nhật phiên ở A và xác nhận B đọc được thay đổi sau khi lưu theo chính sách đã chọn.
+Run at least two instances pointing to the same backend. Create a session via instance A, capture the cookie or session ID header, and send a request carrying that identifier to instance B. B must restore the identical attributes. Next, update the session on A and confirm B reads the change after saving under your chosen policy.
 
-Thử thêm:
+Also test:
 
-- Logout ở A rồi gửi lại ID cũ đến B.
-- Hết TTL khi request luân phiên giữa A và B.
-- Rolling deployment với phiên bản mới và cũ chạy đồng thời.
-- Hai request cùng cập nhật một thuộc tính session.
-- Thay đổi serializer hoặc class attribute và xác nhận tương thích.
+- Logging out on A, then sending the old ID to B.
+- TTL expiration while requests alternate between A and B.
+- Rolling deployments with new and old versions running concurrently.
+- Two requests concurrently updating a session attribute.
+- Changing serializers or attribute classes and confirming compatibility.
 
-Các node cần thống nhất repository, endpoint, namespace/schema, cookie/header name, serializer và chính sách timeout. Sticky session ở load balancer không thay thế backend dùng chung. Nếu mỗi node dùng store cục bộ hoặc cấu hình khác nhau, kết quả kiểm thử chuyển node sẽ phát hiện phiên không được chia sẻ.
+Nodes must align on repository, endpoints, namespace/schema, cookie/header names, serializers, and timeout policies. Load-balancer sticky sessions do not replace a shared backend. If each node uses a local store or mismatched configuration, cross-node testing will expose that sessions are not shared.
 
-## 12. Đánh giá chi phí vận hành và tổng chi phí sở hữu
+## 12. Evaluating operational cost and total cost of ownership
 
-Chi phí kho session không chỉ là giá máy chủ. Hãy tính:
+Session store cost goes beyond server hardware. Account for:
 
-- Redis memory hoặc database storage theo số phiên và kích thước serialized.
-- CPU và network cho serialization, lệnh Redis hoặc truy vấn SQL.
-- Replica, backup, snapshot và môi trường phục hồi.
-- Connection pool và tài nguyên database nếu dùng JDBC.
-- Giám sát, cảnh báo, cleanup và thời gian xử lý sự cố.
-- Công sức nâng cấp schema, serializer và compatibility khi triển khai phiên bản mới.
-- Năng lực trực vận hành, runbook và yêu cầu phân quyền.
+- Redis memory or database storage based on session count and serialized size.
+- CPU and network overhead for serialization, Redis commands, or SQL queries.
+- Replicas, backups, snapshots, and recovery environments.
+- Connection pools and database resources when using JDBC.
+- Monitoring, alerting, cleanup, and incident response time.
+- Engineering effort for schema, serializer, and compatibility upgrades during new releases.
+- On-call readiness, runbooks, and access control requirements.
 
-Redis có thể cần bộ nhớ lớn hơn dự kiến nếu session attributes chứa object lớn hoặc key phụ/index; JDBC có thể tăng dung lượng bảng và áp lực index/cleanup. Hãy đo kích thước thực sau serialization, không ước lượng chỉ từ kích thước object trong heap.
+Redis can require more memory than anticipated if session attributes hold large objects or secondary/index keys; JDBC can experience table bloat and index/cleanup pressure. Measure actual serialized sizes rather than estimating from heap object sizes.
 
-Nếu session traffic làm ảnh hưởng database nghiệp vụ, cần tính chi phí tách database hoặc connection pool riêng. Nếu Redis dùng chung với cache không quan trọng, đánh giá chính sách eviction và khả năng cache workload đẩy session key ra khỏi bộ nhớ. Không để session quan trọng bị eviction chỉ vì cache khác dùng chung một giới hạn bộ nhớ.
+If session traffic impacts the business database, factor in the cost of isolating a separate database or connection pool. If Redis is shared with non-critical caches, evaluate eviction policies and the risk of cache workloads evicting session keys. Never allow critical sessions to be evicted just because another cache shares the same memory cap.
 
-## 13. Migration khi đổi repository
+## 13. Migration when switching repositories
 
-Đổi dependency hoặc `spring.session.store-type` không chuyển session đang tồn tại từ backend cũ sang backend mới. Cookie của client có thể còn giữ session ID cũ, nhưng repository mới không tìm thấy bản ghi tương ứng. Hệ quả thường là người dùng phải đăng nhập lại hoặc ứng dụng tạo một phiên mới khi được phép.
+Changing dependencies or `spring.session.store-type` does not move active sessions from the old backend to the new one. Client cookies may still hold old session IDs, yet the new repository will find no matching records. Typically, users must log in again or the application issues a fresh session where permitted.
 
-Trước khi chuyển đổi, chọn một trong các phương án:
+Before switching, choose one of the approaches:
 
-1. **Kết thúc phiên cũ:** thông báo trước, chuyển traffic theo cửa sổ triển khai và yêu cầu đăng nhập lại. Đây là cách đơn giản nếu session có thể tái tạo.
-2. **Migration dữ liệu:** đọc session cũ, chuyển đổi thuộc tính và serializer, ghi sang repository mới, xác minh số lượng và nội dung rồi mới chuyển traffic. Cần xử lý TTL còn lại, lỗi từng bản ghi, dữ liệu không tương thích và retry.
-3. **Chuyển tiếp có thời hạn:** một lớp migration đọc từ backend cũ và ghi sang backend mới theo quy tắc rõ ràng. Cách này phức tạp, cần tránh hai nguồn cùng nhận quyền ghi và cần có thời điểm kết thúc cụ thể.
+1. **Expire old sessions:** announce in advance, cut traffic over during a deployment window, and require re-authentication. This is the simplest path when sessions are re-creatable.
+2. **Data migration:** read legacy sessions, convert attributes and serializers, write to the new repository, verify counts and payloads, and then switch traffic. Handle remaining TTL, per-record failures, incompatible data, and retries.
+3. **Time-boxed transition:** a migration layer reads from the old backend and writes to the new one under explicit rules. This is complex, must avoid split-brain dual writes, and requires a firm sunset date.
 
-Không chạy một nửa cụm trên Redis và nửa còn lại trên JDBC với cùng cookie nếu chưa có cơ chế tương thích được thiết kế. Rolling deployment cần thống nhất nguồn dữ liệu phiên trong suốt giai đoạn chuyển tiếp. Có thể dùng namespace mới để cô lập thử nghiệm, nhưng client phải được định tuyến và chuyển định danh theo một quy tắc có kiểm soát.
+Never run half the cluster on Redis and the other half on JDBC with the same cookies unless an explicit compatibility layer is designed. Rolling deployments need a unified session source of truth throughout the transition. You may use a new namespace to isolate experiments, provided clients are routed and identifiers transitioned under controlled rules.
 
-## 14. Quy trình quyết định dựa trên bằng chứng
+## 14. Evidence-based decision workflow
 
-Một quy trình lựa chọn thực tế:
+A practical selection workflow:
 
-1. **Ghi yêu cầu:** số phiên, kích thước, tần suất đọc/ghi, timeout, query patterns, RPO/RTO và mục tiêu p95/p99.
-2. **Chọn ứng viên:** Redis, JDBC hoặc implementation mở rộng đáp ứng các yêu cầu chức năng.
-3. **Xác minh capability:** kiểm tra repository interface, principal index, event, TTL và serializer thực sự được hỗ trợ.
-4. **Tạo cấu hình thử nghiệm:** cùng phiên bản ứng dụng, cấu hình bảo mật, dữ liệu và hạ tầng gần production.
-5. **Chạy contract test:** create, find, save, delete, expiry, principal lookup và multi-instance.
-6. **Chạy benchmark:** workload đại diện, tải tăng dần, tải đỉnh và đo p50/p95/p99.
-7. **Chạy fault test:** backend outage, failover, connection exhaustion, restart và serialization mismatch.
-8. **So sánh chi phí:** tài nguyên, backup, giám sát, vận hành và công sức nâng cấp.
-9. **Ghi quyết định:** nêu tiêu chí, dữ liệu thử nghiệm, giới hạn đã biết và điều kiện cần đánh giá lại.
-10. **Triển khai có kiểm soát:** canary, giám sát, rollback plan và chính sách session cũ.
+1. **Document requirements:** session count, sizes, read/write ratios, timeouts, query patterns, RPO/RTO, and p95/p99 targets.
+2. **Shortlist candidates:** Redis, JDBC, or an extended implementation satisfying functional needs.
+3. **Verify capabilities:** check repository interfaces, principal indexes, events, TTL, and supported serializers.
+4. **Build test setup:** identical application version, security config, data shapes, and production-like infrastructure.
+5. **Run contract tests:** create, find, save, delete, expiry, principal lookup, and multi-instance sharing.
+6. **Run benchmarks:** representative workload, ramp-up, peak load, and p50/p95/p99 measurements.
+7. **Run fault tests:** backend outage, failover, connection exhaustion, restarts, and serialization mismatches.
+8. **Compare costs:** resources, backups, monitoring, operations, and upgrade effort.
+9. **Record the decision:** document criteria, test evidence, known limitations, and triggers for re-evaluation.
+10. **Roll out safely:** canary release, monitoring, rollback plan, and legacy session policy.
 
-## 15. Mẫu bảng quyết định
+## 15. Decision matrix template
 
-Có thể dùng bảng sau trong architecture decision record (ADR). Trọng số và điểm phải được nhóm dự án xác định từ yêu cầu, không lấy các giá trị ví dụ làm kết luận chung.
+Use the following table in an architecture decision record (ADR). Weights and scores must be set by the project team from requirements rather than treating sample values as universal conclusions.
 
-| Tiêu chí | Trọng số | Redis | JDBC | Bằng chứng cần đính kèm |
+| Criterion | Weight | Redis | JDBC | Evidence to attach |
 |---|---:|---:|---:|---|
-| p99 latency |  |  |  | Benchmark cùng workload |
-| Throughput tải đỉnh |  |  |  | Load test |
-| Durability/RPO |  |  |  | Backup/restore và failover test |
-| Principal lookup |  |  |  | Contract test theo principal |
-| TTL/cleanup |  |  |  | Expiration và cleanup test |
-| Vận hành hiện có |  |  |  | Runbook, năng lực đội ngũ |
-| Chi phí tổng thể |  |  |  | Ước tính tài nguyên và nhân lực |
+| p99 latency |  |  |  | Same-workload benchmark |
+| Peak throughput |  |  |  | Load test |
+| Durability/RPO |  |  |  | Backup/restore and failover tests |
+| Principal lookup |  |  |  | Principal contract test |
+| TTL/cleanup |  |  |  | Expiration and cleanup tests |
+| Existing operations |  |  |  | Runbooks, team capability |
+| Total cost |  |  |  | Resource and staffing estimates |
 | Migration/compatibility |  |  |  | Rolling deployment test |
 
-Mỗi điểm số cần gắn với bằng chứng. Nếu chưa có dữ liệu, đánh dấu chưa biết thay vì tự chấm điểm. Một lựa chọn có điểm hiệu năng tốt nhưng không đáp ứng RPO, khả năng phục hồi hoặc yêu cầu bảo mật bắt buộc phải bị loại dù tổng điểm có vẻ cao.
+Tie every score to evidence. When data is missing, mark it unknown instead of guessing a score. An option scoring high on performance that fails mandatory RPO, resilience, or security requirements must be disqualified regardless of its apparent total score.
 
-## 16. Những sai lầm thường gặp
+## 16. Common mistakes
 
-| Sai lầm | Hệ quả | Cách tránh |
+| Mistake | Consequence | How to avoid |
 |---|---|---|
-| Chọn Redis chỉ vì nghe nói nhanh | Có thể tăng chi phí và độ phức tạp vận hành mà không giải quyết bottleneck thật | Benchmark cùng workload và tính cả failover/durability |
-| Chọn JDBC vì đã có database | Session traffic có thể làm cạn connection pool hoặc tăng tải truy vấn | Tách pool, đo tải và đánh giá ảnh hưởng database nghiệp vụ |
-| Chỉ thêm dependency rồi triển khai | Repository hoặc filter có thể chưa được cấu hình như mong muốn | Kiểm tra bean, auto-configuration và hành vi HTTP |
-| Chỉ benchmark repository trực tiếp | Bỏ qua filter, serializer, cookie/header và application overhead | Chạy cả benchmark HTTP end-to-end |
-| Chỉ đo latency trung bình | Che giấu request chậm ở p99 | Theo dõi phân vị và tải đỉnh |
-| Dùng mock để kết luận backend hoạt động | Không kiểm tra TTL, transaction, serialization và failover | Dùng backend thật trong integration test |
-| Đổi store type mà không có migration plan | Session ID cũ không tìm thấy ở kho mới | Chủ động kết thúc hoặc chuyển đổi session |
-| Coi lỗi backend là session hết hạn | Có thể tạo phiên rỗng và che giấu sự cố xác thực | Phân biệt repository unavailable với session missing |
-| Bỏ qua rolling deployment | Instance cũ và mới có thể không đọc được cùng session | Kiểm thử serializer, schema và cấu hình giữa phiên bản |
+| Picking Redis just because it sounds fast | Increases cost and operational complexity without fixing real bottlenecks | Benchmark identical workloads including failover/durability |
+| Picking JDBC just because a database already exists | Session traffic can exhaust connection pools or overload queries | Isolate pools, measure load, and assess impact on business DB |
+| Only adding the dependency and deploying | Repository or filter may not be configured as intended | Verify beans, auto-configuration, and HTTP behavior |
+| Benchmarking only the repository directly | Ignores filter, serializer, cookie/header, and app overhead | Run end-to-end HTTP benchmarks too |
+| Measuring only average latency | Hides slow requests at p99 | Track percentiles and peak loads |
+| Using mocks to conclude the backend works | Misses TTL, transactions, serialization, and failover | Use real backends in integration tests |
+| Switching store type without a migration plan | Old session IDs are missing in the new store | Intentionally expire or migrate sessions |
+| Treating backend errors as expired sessions | Can spawn empty sessions and mask auth outages | Distinguish repository unavailable from session missing |
+| Ignoring rolling deployments | Old and new instances may fail to read the same sessions | Test serializers, schemas, and config across versions |
 
-## 17. Checklist trước khi chốt repository
+## 17. Pre-finalization repository checklist
 
-- [ ] Yêu cầu session được mô tả bằng số phiên, kích thước, tỷ lệ đọc/ghi và mục tiêu độ trễ.
-- [ ] Đã xác định có cần principal lookup, concurrent session control hoặc session events không.
-- [ ] Repository và capability thực tế đã được xác nhận trong application context.
-- [ ] Contract test chạy trên backend thật.
-- [ ] Benchmark đi qua HTTP filter và dùng workload gần production.
-- [ ] Có số liệu p50/p95/p99, throughput, lỗi, memory hoặc connection pool.
-- [ ] Đã kiểm thử TTL, cleanup, logout và request đồng thời.
-- [ ] Đã thử backend outage, restart và failover theo yêu cầu.
-- [ ] Đã kiểm tra hai instance đọc/ghi cùng session.
-- [ ] Đã kiểm tra rolling deployment và tương thích serializer/schema.
-- [ ] Có phương án migration hoặc kết thúc session cũ khi đổi backend.
-- [ ] Có dashboard, cảnh báo, backup/restore và runbook vận hành.
-- [ ] Quyết định được ghi lại cùng dữ liệu thử nghiệm và giới hạn còn tồn tại.
+- [ ] Session requirements are quantified by session count, size, read/write ratio, and latency targets.
+- [ ] Principal lookup, concurrent session control, and session event requirements are determined.
+- [ ] Actual repository and capabilities are verified in the application context.
+- [ ] Contract tests pass against a real backend.
+- [ ] Benchmarks pass through the HTTP filter using production-like workloads.
+- [ ] Metrics exist for p50/p95/p99, throughput, errors, memory, or connection pools.
+- [ ] TTL, cleanup, logout, and concurrent requests have been tested.
+- [ ] Backend outages, restarts, and failovers have been tested per requirements.
+- [ ] Two instances reading/writing the same session have been verified.
+- [ ] Rolling deployments and serializer/schema compatibility have been verified.
+- [ ] A migration or legacy-session expiration plan exists when switching backends.
+- [ ] Dashboards, alerts, backup/restore procedures, and operational runbooks are in place.
+- [ ] The decision is documented along with test evidence and remaining limitations.
 
-Chọn repository cho Spring Session không phải là thao tác thay một dependency. Đó là quyết định về semantics lưu phiên, hiệu năng trên đường request, khả năng phục hồi, truy vấn cần hỗ trợ và năng lực vận hành. Khi yêu cầu được lượng hóa, implementation được xác minh và lựa chọn được thử bằng contract test, benchmark cùng fault test, nhóm phát triển có bằng chứng để chọn kho phù hợp và có thể giải thích khi nào cần đánh giá lại quyết định đó.
+Choosing a repository for Spring Session is not a matter of swapping one dependency. It is a decision covering session storage semantics, request-path performance, resilience, required query patterns, and operational capability. When requirements are quantified, implementations are verified, and choices are validated through contract tests, benchmarks, and fault tests, engineering teams gain concrete evidence to select the right store—and clear criteria for when to revisit that decision.

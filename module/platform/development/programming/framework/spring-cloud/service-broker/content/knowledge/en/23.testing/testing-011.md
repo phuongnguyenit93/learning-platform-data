@@ -1,106 +1,106 @@
-# Kiểm thử phân quyền nhiều khách hàng và không rò rỉ credentials
+# Testing Multi-Tenant Authorization and Preventing Credential Leakage
 
-## Bối cảnh
+## Context
 
-Một Spring Cloud Service Broker thường phục vụ nhiều khách hàng, tổ chức hoặc platform trên cùng một ứng dụng. Mỗi khách hàng có thể tạo service instance, binding, operation và credentials riêng. Broker phải bảo đảm mọi request chỉ đọc hoặc thay đổi tài nguyên thuộc phạm vi mà caller được phép quản lý. Đồng thời, username, password, token, connection URI và secret reference của một khách hàng không được xuất hiện trong response, log, cache, trace hay workload của khách hàng khác.
+A Spring Cloud Service Broker often serves multiple customers, organizations, or platforms from a single application. Each customer can create its own service instances, bindings, operations, and credentials. The broker must ensure every request reads or modifies only resources within the scope the caller is authorized to manage. At the same time, usernames, passwords, tokens, connection URIs, and secret references belonging to one customer must never appear in another customer's responses, logs, caches, traces, or workloads.
 
-Lỗi phân quyền nhiều khách hàng thường không nằm ở một endpoint đơn lẻ. Một request provision có thể được xác thực đúng nhưng worker chạy nền lại không giữ tenant context. Repository có thể lọc instance theo ID nhưng quên platform scope. Cache có thể dùng instance ID làm key nên trả dữ liệu của tenant trước. Binding endpoint có thể kiểm tra instance nhưng không kiểm tra binding ID. Log exception có thể vô tình ghi nguyên provider response chứa credentials.
+Multi-tenant authorization bugs rarely live in a single endpoint. A provision request may be authenticated properly while a background worker drops the tenant context. A repository might filter instances by ID while omitting platform scope. A cache might key only by instance ID and return the prior tenant's data. A binding endpoint might validate the instance without validating the binding ID. Exception logs might accidentally dump a raw provider response containing credentials.
 
-Vì vậy, kiểm thử bảo mật phải bao phủ toàn bộ luồng:
+Therefore, security testing must cover the entire flow:
 
-1. Xác thực platform và người dùng.
-2. Xác định tenant/platform scope từ danh tính đã xác thực.
-3. Kiểm tra quyền trên service, instance, operation và binding.
-4. Truy vấn repository theo tenant scope.
-5. Gọi provider và secret manager trong đúng phạm vi.
-6. Trả response OSB chỉ chứa dữ liệu của consumer được phép.
-7. Truyền tenant context an toàn qua queue, worker và cache.
-8. Ghi log, audit và telemetry mà không làm lộ credentials.
+1. Authenticating platforms and users.
+2. Deriving tenant/platform scope from the authenticated identity.
+3. Checking permissions on services, instances, operations, and bindings.
+4. Querying repositories with tenant scope.
+5. Calling providers and secret managers within the proper scope.
+6. Returning OSB responses containing only data belonging to the authorized consumer.
+7. Propagating tenant context safely across queues, workers, and caches.
+8. Writing logs, audits, and telemetry without exposing credentials.
 
-Bài học này tập trung vào cách xây dựng test có thể phát hiện truy cập chéo tenant (cross-tenant access), IDOR/BOLA, giả mạo tenant context và rò rỉ credentials trong service broker triển khai theo Open Service Broker API (OSB API).
+This lesson focuses on building tests that detect cross-tenant access, IDOR/BOLA, tenant context spoofing, and credential leakage in a service broker implementing the Open Service Broker API (OSB API).
 
-## 1. Mô hình tenant và ranh giới tin cậy
+## 1. Tenant Model and Trust Boundaries
 
-Trước khi viết test, cần xác định chính xác tenant trong hệ thống. Một broker có thể phục vụ:
+Before writing tests, clearly define what a tenant is in the system. A broker may serve:
 
-- Nhiều Cloud Foundry foundation hoặc platform.
-- Nhiều organization trong một foundation.
-- Nhiều space trong một organization.
-- Nhiều namespace hoặc workload trên Kubernetes.
-- Nhiều tài khoản provider hoặc project cloud.
-- Nhiều khách hàng độc lập trên cùng database và broker deployment.
+- Multiple Cloud Foundry foundations or platforms.
+- Multiple organizations within a foundation.
+- Multiple spaces within an organization.
+- Multiple namespaces or workloads on Kubernetes.
+- Multiple provider accounts or cloud projects.
+- Multiple independent customers sharing the same database and broker deployment.
 
-Không phải hệ thống nào cũng cần mọi cấp. Điều quan trọng là định nghĩa khóa phạm vi tài nguyên và kiểm tra quyền nhất quán ở mọi lớp.
+Not every system needs every tier. What matters is defining the resource scope key and enforcing permissions consistently across every layer.
 
-### Phạm vi định danh
+### Identifier Scope
 
-Một mô hình tham khảo:
+A reference model:
 
-| Định danh | Ý nghĩa | Dùng để |
+| Identifier | Meaning | Used For |
 |---|---|---|
-| platform_id | Platform/foundation đã xác thực | Phân biệt các platform gọi cùng broker |
-| tenant_id | Khách hàng hoặc tổ chức trong platform | Phân vùng dữ liệu và policy |
-| organization_id | Organization do platform quản lý | Kiểm soát phạm vi tổ chức |
-| space_id | Space hoặc môi trường con | Giới hạn instance/consumer theo space |
-| instance_id | Service instance theo OSB API | Nhận diện instance trong platform scope |
-| binding_id | Một binding của instance | Nhận diện credentials/quyền của consumer |
-| operation_id | Một thao tác async | Theo dõi provision/update/deprovision/binding |
-| provider_resource_id | Tài nguyên thực tế phía provider | Gọi API provider và reconcile |
+| `platform_id` | Authenticated platform/foundation | Distinguishing platforms calling the same broker |
+| `tenant_id` | Customer or organization within the platform | Partitioning data and policies |
+| `organization_id` | Platform-managed organization | Enforcing organization scope |
+| `space_id` | Space or sub-environment | Limiting instances/consumers by space |
+| `instance_id` | Service instance per OSB API | Identifying instances within platform scope |
+| `binding_id` | A binding on an instance | Identifying consumer credentials/permissions |
+| `operation_id` | An async operation | Tracking provision/update/deprovision/binding |
+| `provider_resource_id` | Actual resource at the provider | Calling provider APIs and reconciling |
 
-Nếu OSB instance ID chỉ duy nhất trong một platform, khóa nghiệp vụ của broker nên là cặp hoặc bộ khóa gồm platform scope và instance ID, ví dụ **(platform_id, instance_id)**. Nếu hệ thống xác định tenant ở mức organization/space thì có thể cần thêm tenant hoặc scope ID. Không giả định một ID do caller gửi luôn duy nhất toàn hệ thống.
+If an OSB instance ID is unique only within one platform, the broker's business key should be a composite pair or tuple including platform scope and instance ID, such as **`(platform_id, instance_id)`**. If the system scopes tenants at the organization/space level, an additional tenant or scope ID may be needed. Never assume a caller-supplied ID is globally unique.
 
-### Nguồn tenant đáng tin cậy
+### Trusted Tenant Sources
 
-Tenant scope phải được suy ra từ danh tính đã xác thực và mapping do broker quản lý. Không dùng một header tùy ý như X-Tenant-ID hoặc trường tenant trong JSON body làm bằng chứng duy nhất để cấp quyền.
+Tenant scope must be derived from the authenticated identity and broker-managed mappings. Never treat an arbitrary header like `X-Tenant-ID` or a JSON body tenant field as sole proof for granting access.
 
-Với Cloud Foundry, request có thể chứa context mô tả foundation, organization hoặc space. Context giúp broker gắn tài nguyên với phạm vi platform, nhưng context không tự nó là credential xác thực. Broker cần xác thực caller/platform theo cấu hình broker registration, sau đó kiểm tra context theo policy và mapping đã tin cậy.
+With Cloud Foundry, requests can carry a `context` describing the foundation, organization, or space. Context helps the broker associate resources with platform scope, yet context itself is not an authentication credential. The broker must authenticate the caller/platform against the broker registration configuration, then validate context against trusted mappings and policies.
 
-Với Kubernetes, namespace trong request cũng không phải bằng chứng caller có quyền trên namespace đó. Broker phải xác định namespace từ platform/tenant đã xác thực và policy server-side. Service account của broker chỉ nên có quyền cần thiết trên những namespace được phép.
+With Kubernetes, a namespace in the request is likewise not proof that the caller holds permissions on that namespace. The broker must determine namespaces from the authenticated platform/tenant and server-side policy. The broker's service account should hold only necessary permissions on permitted namespaces.
 
-### Threat model
+### Threat Model
 
-| Tác nhân hoặc lỗi | Hành vi cần kiểm tra |
+| Actor or Bug | Behavior to Test |
 |---|---|
-| Caller tenant A | Thử đọc, bind, update hoặc xóa instance của tenant B |
-| Caller đã xác thực nhưng thiếu role | Gọi endpoint quản trị hoặc lấy credentials không thuộc quyền |
-| Caller giả mạo tenant | Gửi header/body/context khai tenant khác |
-| Request retry | Dùng lại ID để truy cập resource của tenant khác hoặc gây side effect trùng |
-| Worker async | Nhận job thiếu hoặc sai tenant scope |
-| Cache dùng chung | Trả dữ liệu/credentials của request trước |
-| Provider adapter | Gọi nhầm account, project, namespace hoặc resource ID |
-| Logging/observability | Ghi password, token, URI hoặc provider response nhạy cảm |
-| Operator/administrator | Truy cập cross-tenant vượt quyền hỗ trợ được cấp |
+| Tenant A caller | Attempts to read, bind, update, or delete Tenant B's instance |
+| Authenticated caller lacking role | Calls admin endpoints or retrieves unauthorized credentials |
+| Tenant spoofing caller | Sends headers/body/context claiming another tenant |
+| Retried request | Reuses an ID to access another tenant's resource or cause duplicate side effects |
+| Async worker | Receives jobs missing or carrying wrong tenant scope |
+| Shared cache | Returns data/credentials from a prior request |
+| Provider adapter | Calls the wrong account, project, namespace, or resource ID |
+| Logging/observability | Writes passwords, tokens, URIs, or sensitive provider responses |
+| Operator/administrator | Cross-tenant access exceeding granted support privileges |
 
-## 2. Nguyên tắc phân quyền cần kiểm thử
+## 2. Authorization Principles to Test
 
-Một request được phép xử lý khi đồng thời thỏa mãn các điều kiện:
+A request is permitted only when all conditions hold simultaneously:
 
-1. Caller đã xác thực.
-2. Caller có quyền thực hiện action tương ứng.
-3. Resource thuộc platform/tenant scope của caller hoặc caller có quyền hỗ trợ đặc biệt được audit.
-4. Resource đang ở trạng thái cho phép action.
-5. Các tham số và quan hệ instance-binding-operation nhất quán.
+1. The caller is authenticated.
+2. The caller holds permission to perform the requested action.
+3. The resource belongs to the caller's platform/tenant scope, or the caller holds audited special support privileges.
+4. The resource is in a state allowing the action.
+5. Parameters and instance-binding-operation relationships are consistent.
 
-Không nên chỉ kiểm tra role chung như BROKER_USER. Role cho phép gọi API không đồng nghĩa với quyền sở hữu mọi instance.
+Do not check only a coarse role such as `BROKER_USER`. Having a role to call the API does not imply ownership of every instance.
 
-### Authentication và authorization
+### Authentication and Authorization
 
-Authentication trả lời caller là ai. Authorization trả lời caller đó được làm gì trên resource cụ thể.
+Authentication answers who the caller is. Authorization answers what that caller can do on a specific resource.
 
-Ví dụ:
+Example:
 
-| Caller | Action | Resource | Kết quả |
+| Caller | Action | Resource | Outcome |
 |---|---|---|---|
-| Platform A đã xác thực | GET instance | Instance A | Cho phép nếu endpoint được hỗ trợ |
-| Platform A đã xác thực | DELETE instance | Instance B | Từ chối |
-| Platform A đã xác thực | PUT binding | Instance A, binding mới | Cho phép nếu offering bindable và policy hợp lệ |
-| Platform A đã xác thực | GET credentials | Binding B | Từ chối |
-| Operator support có scope | Read metadata instance B | Tenant B được phân công | Cho phép và ghi audit |
-| Caller không xác thực | Bất kỳ action bảo vệ nào | Bất kỳ resource | Từ chối |
+| Authenticated Platform A | GET instance | Instance A | Allowed if endpoint is supported |
+| Authenticated Platform A | DELETE instance | Instance B | Rejected |
+| Authenticated Platform A | PUT binding | Instance A, new binding | Allowed if offering is bindable and policy holds |
+| Authenticated Platform A | GET credentials | Binding B | Rejected |
+| Scoped support operator | Read Instance B metadata | Assigned Tenant B | Allowed and audited |
+| Unauthenticated caller | Any protected action | Any resource | Rejected |
 
-### Kiểm tra ownership tại service layer
+### Verifying Ownership at the Service Layer
 
-Không chỉ bảo vệ controller bằng annotation role. Application service phải nhận tenant scope đã xác thực và truy vấn resource theo scope:
+Do not protect controllers solely with role annotations. Application services must accept the authenticated tenant scope and query resources within that scope:
 
 ~~~java
 public ServiceInstance requireInstance(
@@ -116,57 +116,57 @@ public ServiceInstance requireInstance(
 }
 ~~~
 
-Đây là ví dụ về ý tưởng truy vấn. Tên repository method phụ thuộc implementation. Điểm cần giữ là tenant scope đi vào điều kiện truy vấn ngay từ đầu, thay vì tìm instance toàn cục rồi chỉ kiểm tra sau khi đã lấy dữ liệu nhạy cảm.
+This illustrates the query pattern. Exact repository method names depend on the implementation. The key rule is putting tenant scope into the query predicate from the start, rather than fetching an instance globally and checking ownership only after loading sensitive data.
 
-Với resource không tồn tại và resource thuộc tenant khác, broker thường nên trả cùng một loại response bên ngoài để tránh tiết lộ sự tồn tại của tài nguyên. Chọn status/error theo endpoint và contract OSB đang triển khai; test phải bảo đảm không có thông tin phân biệt tenant B tồn tại hay không.
+For non-existent resources and resources owned by another tenant, the broker should typically return the same external response to avoid revealing resource existence. Choose statuses/errors according to the endpoint and OSB contract implemented; tests must confirm nothing distinguishes whether Tenant B's resource exists.
 
-## 3. Ma trận kiểm thử truy cập
+## 3. Access Control Test Matrix
 
-Xây dựng ma trận trước khi viết test giúp tránh bỏ sót endpoint:
+Building a matrix before writing tests prevents missed endpoints:
 
-| Tài nguyên | Tenant sở hữu | Tenant khác | Platform admin | Operator support |
+| Resource | Owning Tenant | Other Tenant | Platform Admin | Support Operator |
 |---|---|---|---|---|
-| Catalog công khai trong platform | Read | Read nếu catalog được chia sẻ | Read | Read |
-| Service instance | Theo quyền | Deny | Theo policy | Theo scope được cấp |
-| Operation | Theo instance owner | Deny | Theo policy | Theo scope được cấp |
-| Binding metadata | Theo instance và binding owner | Deny | Theo policy | Theo scope được cấp |
-| Binding credentials | Chỉ consumer được phép | Deny | Không mặc định được đọc secret | Chỉ khi có quyền break-glass được audit |
-| Provider resource reference | Theo instance owner | Deny | Theo policy | Hạn chế và audit |
-| Audit record | Theo tenant/policy | Deny | Theo policy | Theo scope được cấp |
+| Public catalog in platform | Read | Read if catalog is shared | Read | Read |
+| Service instance | Per permissions | Deny | Per policy | Per granted scope |
+| Operation | Per instance owner | Deny | Per policy | Per granted scope |
+| Binding metadata | Per instance and binding owner | Deny | Per policy | Per granted scope |
+| Binding credentials | Authorized consumer only | Deny | No default secret read access | Only with audited break-glass privileges |
+| Provider resource reference | Per instance owner | Deny | Per policy | Restricted and audited |
+| Audit record | Per tenant/policy | Deny | Per policy | Per granted scope |
 
-Catalog có thể được chia sẻ giữa nhiều tenant, nhưng metadata nội bộ, giá tùy chỉnh hoặc offering bị giới hạn quyền có thể cần lọc theo platform/tenant. Không giả định catalog luôn công khai hoặc luôn riêng tư; test theo policy thật của broker.
+Catalogs can be shared across tenants, though internal metadata, custom pricing, or restricted offerings may require filtering by platform/tenant. Never assume catalogs are always public or always private; test according to the broker's real policy.
 
-## 4. Thiết kế test fixture nhiều tenant
+## 4. Designing Multi-Tenant Test Fixtures
 
-Test phải có dữ liệu của ít nhất hai tenant độc lập để phát hiện lỗi truy cập chéo. Không dùng một tenant duy nhất rồi thay đổi ID trong từng test, vì cách đó không chứng minh được isolation.
+Tests must contain data for at least two independent tenants to catch cross-access bugs. Never use a single tenant and simply vary IDs across tests, as that fails to prove isolation.
 
-Fixture mẫu:
+Sample fixture:
 
-| Dữ liệu | Tenant A | Tenant B |
+| Data | Tenant A | Tenant B |
 |---|---|---|
-| platform_id | cf-prod | cf-prod |
-| tenant_id | retail | finance |
-| instance_id | db-orders-01 | db-ledger-01 |
-| binding_id | orders-api | ledger-worker |
-| operation_id | op-retail-100 | op-finance-200 |
-| provider_resource_id | provider-db-a | provider-db-b |
-| username | orders_user | ledger_user |
-| secret | secret-A-test | secret-B-test |
+| `platform_id` | `cf-prod` | `cf-prod` |
+| `tenant_id` | `retail` | `finance` |
+| `instance_id` | `db-orders-01` | `db-ledger-01` |
+| `binding_id` | `orders-api` | `ledger-worker` |
+| `operation_id` | `op-retail-100` | `op-finance-200` |
+| `provider_resource_id` | `provider-db-a` | `provider-db-b` |
+| `username` | `orders_user` | `ledger_user` |
+| `secret` | `secret-A-test` | `secret-B-test` |
 
-Nên có thêm tình huống hai platform cùng dùng một instance ID:
+Also include a scenario where two platforms share the same instance ID:
 
-| Dữ liệu | Platform A | Platform B |
+| Data | Platform A | Platform B |
 |---|---|---|
-| platform_id | cf-east | cf-west |
-| instance_id | shared-id-01 | shared-id-01 |
-| tenant_id | tenant-east | tenant-west |
-| provider resource | resource-east | resource-west |
+| `platform_id` | `cf-east` | `cf-west` |
+| `instance_id` | `shared-id-01` | `shared-id-01` |
+| `tenant_id` | `tenant-east` | `tenant-west` |
+| `provider resource` | `resource-east` | `resource-west` |
 
-Test này phát hiện repository/cache sử dụng riêng instance ID làm khóa toàn cục. Mọi fixture secret phải là giá trị giả, chỉ dùng trong test, không lấy từ môi trường production hoặc tài khoản cloud thật.
+This test catches repositories or caches using `instance_id` alone as a global key. All fixture secrets must be dummy values used strictly for testing—never taken from production environments or real cloud accounts.
 
-### Factory tạo fixture
+### Fixture Factories
 
-Có thể dùng factory để tạo dữ liệu rõ ràng:
+Use factories to create clear test data:
 
 ~~~java
 TenantFixture retail = tenantFixture("cf-prod", "retail")
@@ -182,13 +182,13 @@ TenantFixture finance = tenantFixture("cf-prod", "finance")
         .build();
 ~~~
 
-Đây là pseudocode fixture; test factory thực tế có thể dùng builder, Test Data Builder hoặc repository setup. Mỗi test nên tạo dữ liệu cô lập và dọn dẹp sau khi chạy.
+This is fixture pseudocode; real test factories can use builders, Test Data Builders, or repository setup helpers. Each test should create isolated data and clean up afterward.
 
-## 5. Kiểm thử authorization tại HTTP boundary
+## 5. Testing Authorization at the HTTP Boundary
 
-Các test controller cần xác minh request không vượt qua được security filter khi thiếu hoặc sai credential. Với Spring MVC có thể dùng MockMvc; với WebFlux dùng WebTestClient. Nên có ít nhất một nhóm integration test chạy qua security configuration thật, không chỉ gọi method controller trực tiếp.
+Controller tests must confirm requests cannot bypass security filters when credentials are missing or invalid. Use `MockMvc` for Spring MVC or `WebTestClient` for WebFlux. Include at least one integration test group running through the real security configuration rather than calling controller methods directly.
 
-Ví dụ kiểm thử Basic Authentication nếu broker đang dùng HTTP Basic:
+Example testing Basic Authentication if the broker uses HTTP Basic:
 
 ~~~java
 @SpringBootTest
@@ -215,34 +215,34 @@ class BrokerAuthenticationIT {
 }
 ~~~
 
-Ví dụ giả định security configuration của ứng dụng dùng HTTP Basic và endpoint catalog được bảo vệ. Nếu hệ thống dùng mTLS, OAuth2 client credentials hoặc cơ chế khác, thay helper xác thực tương ứng và giữ nguyên mục tiêu kiểm thử.
+This example assumes the application security configuration uses HTTP Basic and protects the catalog endpoint. If the system uses mTLS, OAuth2 client credentials, or another mechanism, swap in the corresponding authentication helper while preserving the same verification goal.
 
-### Không bỏ qua filter trong integration test
+### Do Not Bypass Filters in Integration Tests
 
-Một lỗi phổ biến là dùng @WebMvcTest hoặc mock controller mà không import security configuration. Test có thể pass dù production endpoint không có authorization. Nên chia:
+A common mistake is using `@WebMvcTest` or mocking controllers without importing the security configuration. Tests pass even when production endpoints lack authorization. Separate into:
 
-- Unit test cho policy/service method.
-- MVC/WebFlux slice test có security filter phù hợp.
-- Integration test khởi động ứng dụng với authentication provider và repository test thật.
-- Contract test xác nhận status/body OSB.
+- Unit tests for policies/service methods.
+- MVC/WebFlux slice tests with appropriate security filters.
+- Integration tests booting the application with an authentication provider and real test repository.
+- Contract tests verifying OSB statuses/bodies.
 
-Test không nên vô hiệu hóa security filter để làm cho request dễ chạy. Nếu cần helper đăng nhập, helper phải đi qua cùng cơ chế xác thực mà production dùng.
+Tests must never disable security filters just to make requests pass easily. If login helpers are needed, they must go through the same authentication mechanism used in production.
 
-## 6. Kiểm thử IDOR/BOLA giữa tenant
+## 6. Testing Cross-Tenant IDOR/BOLA
 
-IDOR (Insecure Direct Object Reference) hoặc BOLA (Broken Object Level Authorization) xảy ra khi API chấp nhận ID resource do caller gửi nhưng không kiểm tra caller có quyền trên resource đó.
+IDOR (Insecure Direct Object Reference) or BOLA (Broken Object Level Authorization) occurs when an API accepts a caller-supplied resource ID without verifying the caller is authorized on that resource.
 
-Với OSB API, các ID cần kiểm tra gồm instance ID, binding ID và operation reference. Người tấn công có thể đoán hoặc biết ID từ log, ticket, tên resource hay request khác. ID khó đoán không thay thế authorization.
+In the OSB API, IDs to guard include instance IDs, binding IDs, and operation references. Attackers may guess or learn IDs from logs, tickets, resource names, or other requests. Unpredictable IDs are no substitute for authorization.
 
-### Test đọc instance chéo tenant
+### Testing Cross-Tenant Instance Reads
 
-1. Tạo instance A và instance B trong hai tenant.
-2. Xác thực caller thuộc tenant A.
-3. Gửi request đọc instance ID của tenant B.
-4. Xác nhận response không chứa plan, parameters, provider reference, state nội bộ hoặc metadata của B.
-5. Xác nhận repository không trả dữ liệu B cho application service.
+1. Create Instance A and Instance B in two separate tenants.
+2. Authenticate as a caller belonging to Tenant A.
+3. Send a read request using Tenant B's instance ID.
+4. Confirm the response contains none of B's plans, parameters, provider references, internal states, or metadata.
+5. Confirm the repository does not return B's data to the application service.
 
-Ví dụ service-level test:
+Service-level test example:
 
 ~~~java
 @Test
@@ -261,11 +261,11 @@ void tenantCannotReadAnotherTenantsInstance() {
 }
 ~~~
 
-Test này minh họa kiểm tra ở application layer. Cần có thêm HTTP integration test để xác minh response OSB thực tế và không có dữ liệu B trong body.
+This test illustrates application-layer verification. Supplement with HTTP integration tests verifying the actual OSB response and confirming none of B's data appears in the body.
 
-### Test update/deprovision chéo tenant
+### Testing Cross-Tenant Updates/Deprovisions
 
-Đây là test có side effect nên phải kiểm tra provider không bị gọi:
+Because these actions carry side effects, verify the provider is never called:
 
 ~~~java
 @Test
@@ -284,27 +284,27 @@ void tenantCannotDeprovisionAnotherTenantsInstance() {
 }
 ~~~
 
-Áp dụng cùng nguyên tắc cho PATCH update, create binding, delete binding, fetch operation và fetch instance. Với mọi request trái quyền, xác nhận không có provider call, không tạo operation và không thay đổi database.
+Apply the same principle to PATCH updates, binding creation, binding deletion, operation fetches, and instance fetches. For every unauthorized request, confirm zero provider calls, zero created operations, and zero database mutations.
 
-### Không làm lộ sự tồn tại của resource
+### Avoiding Resource Existence Disclosure
 
-So sánh response khi:
+Compare responses when:
 
-- ID không tồn tại.
-- ID tồn tại nhưng thuộc tenant khác.
+- The ID does not exist.
+- The ID exists but belongs to another tenant.
 
-Nếu policy chọn che giấu resource ngoài scope, hai trường hợp cần có status, error code và description tương đương. Không trả thông báo như "instance belongs to finance tenant" hoặc "resource exists but access denied" cho caller không có quyền.
+If policy dictates hiding out-of-scope resources, both cases must return equivalent status, error code, and description. Never return messages such as `"instance belongs to finance tenant"` or `"resource exists but access denied"` to unauthorized callers.
 
-## 7. Kiểm thử giả mạo tenant context
+## 7. Testing Tenant Context Spoofing
 
-Caller có thể gửi header hoặc JSON body nhằm chuyển scope:
+A caller might send headers or JSON body fields attempting to switch scope:
 
 ~~~http
 X-Tenant-ID: finance
 X-Organization-ID: org-finance
 ~~~
 
-Hoặc body có trường:
+Or body fields such as:
 
 ~~~json
 {
@@ -315,33 +315,33 @@ Hoặc body có trường:
 }
 ~~~
 
-Nếu tenant scope đã được xác định từ platform credential, request không được phép tự đổi scope bằng header tùy ý. Với OSB context, broker cần kiểm tra nó thuộc platform đã xác thực và mapping hợp lệ trước khi dùng cho policy. Không dùng context như một cơ chế authentication độc lập.
+Once tenant scope is established from platform credentials, requests must never be able to switch scope via arbitrary headers. For OSB `context`, the broker must verify it belongs to the authenticated platform and valid mappings before applying policy. Never treat `context` as an independent authentication mechanism.
 
-Test cần bao gồm:
+Tests should cover:
 
-- Tenant A gửi X-Tenant-ID của B.
-- Tenant A thay organization/space trong context.
-- Tenant A gửi platform ID của B trong body.
-- Caller không xác thực gửi context hợp lệ của tenant B.
-- Caller hợp lệ gửi context bị thiếu hoặc không khớp với platform mapping.
-- Header trùng lặp hoặc giá trị không hợp lệ gây parser ambiguity.
+- Tenant A sends Tenant B's `X-Tenant-ID`.
+- Tenant A substitutes organization/space in `context`.
+- Tenant A sends Tenant B's platform ID in the body.
+- Unauthenticated caller sends valid Tenant B `context`.
+- Valid caller sends missing `context` or one mismatched with platform mappings.
+- Duplicate headers or malformed values causing parser ambiguity.
 
-Kết quả phải là từ chối hoặc bỏ qua trường không đáng tin theo policy đã định nghĩa; tuyệt đối không truy cập dữ liệu tenant B. Test phải xác nhận tenant scope trong service vẫn là tenant A sau khi request được parse.
+The result must be rejecting or ignoring untrusted fields per defined policy; Tenant B's data must never be accessed. Tests must confirm the service's tenant scope remains Tenant A after request parsing.
 
-## 8. Kiểm thử instance ID trùng giữa các platform
+## 8. Testing Duplicate Instance IDs Across Platforms
 
-Một broker có thể đăng ký với nhiều platform. Nếu hai platform dùng cùng chuỗi instance ID, broker phải phân biệt bằng platform scope.
+A broker can be registered with multiple platforms. If two platforms use the exact same instance ID string, the broker must distinguish them by platform scope.
 
 Test:
 
-1. Tạo platform A với instance ID shared-id-01 và provider resource A.
-2. Tạo platform B với cùng instance ID và provider resource B.
-3. Gửi deprovision từ platform A.
-4. Xác nhận chỉ resource A bị xóa.
-5. Gửi GET last_operation từ platform B.
-6. Xác nhận operation B không thay đổi.
+1. Provision `shared-id-01` under Platform A mapping to provider resource A.
+2. Provision the same instance ID under Platform B mapping to provider resource B.
+3. Send deprovision from Platform A.
+4. Confirm only resource A is deleted.
+5. Send `GET last_operation` from Platform B.
+6. Confirm Operation B remains untouched.
 
-Kiểm tra unique key database:
+Verify database unique keys:
 
 ~~~sql
 CREATE TABLE service_instance (
@@ -353,21 +353,21 @@ CREATE TABLE service_instance (
 );
 ~~~
 
-Schema là ví dụ. Cần chọn khóa chính theo tenant model thật. Không tạo unique constraint chỉ trên instance_id nếu ID chỉ duy nhất trong platform scope.
+This schema is illustrative. Choose primary keys matching the actual tenant model. Never place a unique constraint on `instance_id` alone if IDs are unique only within a platform scope.
 
-## 9. Kiểm thử binding và credentials
+## 9. Testing Bindings and Credentials
 
-Binding là một điểm nhạy cảm vì response có thể chứa password, token, URI hoặc certificate. Test phải chứng minh:
+Bindings are sensitive because responses can include passwords, tokens, URIs, or certificates. Tests must prove:
 
-- Chỉ caller được phép mới tạo binding cho instance.
-- Binding ID thuộc đúng instance và tenant.
-- Một binding không thể bị truy cập bằng cách thay instance ID hoặc binding ID.
-- Credentials của binding A không xuất hiện trong response binding B.
-- Retry create binding không sinh thêm principal ngoài ý muốn.
-- Delete binding thu hồi quyền tại provider và secret store.
-- Binding đã bị revoke không thể dùng credential cũ để truy cập provider.
+- Only authorized callers can create bindings for an instance.
+- Binding IDs belong to the right instance and tenant.
+- A binding cannot be accessed by swapping instance IDs or binding IDs.
+- Binding A's credentials never appear in Binding B's response.
+- Retrying create binding does not spawn unintended principals.
+- Deleting a binding revokes permissions at both the provider and secret store.
+- Revoked bindings cannot reuse old credentials to access the provider.
 
-### Test không trả credentials của tenant khác
+### Verifying Another Tenant's Credentials Are Never Returned
 
 ~~~java
 @Test
@@ -390,49 +390,49 @@ void bindingResponseContainsOnlyAuthorizedBindingCredentials() {
 }
 ~~~
 
-Trong test thực tế, tránh gọi controller trực tiếp nếu mục tiêu là HTTP serialization. Gửi request qua MockMvc/WebTestClient, parse JSON response rồi kiểm tra chính xác các trường credentials. Đoạn mã trên chỉ minh họa kiểm tra nội dung ở service boundary.
+In real tests, avoid calling controllers directly when the goal is HTTP serialization. Send requests through `MockMvc`/`WebTestClient`, parse the JSON response, and assert exact credential fields. The snippet above illustrates verifying payloads at the service boundary.
 
-### Kiểm thử binding IDOR
+### Testing Binding IDOR
 
-Thử các cặp sau:
+Test the following combinations:
 
-| Instance ID | Binding ID | Caller scope | Kết quả |
+| Instance ID | Binding ID | Caller Scope | Outcome |
 |---|---|---|---|
-| Instance A | Binding A | Tenant A | Theo policy cho phép |
-| Instance B | Binding B | Tenant A | Từ chối |
-| Instance A | Binding B | Tenant A | Từ chối nếu binding không thuộc instance A |
-| Instance B | Binding A | Tenant B | Từ chối nếu binding A thuộc instance A |
-| Instance A | Binding A | Tenant B | Từ chối |
+| Instance A | Binding A | Tenant A | Allowed per policy |
+| Instance B | Binding B | Tenant A | Rejected |
+| Instance A | Binding B | Tenant A | Rejected if binding does not belong to Instance A |
+| Instance B | Binding A | Tenant B | Rejected if Binding A belongs to Instance A |
+| Instance A | Binding A | Tenant B | Rejected |
 
-Không chỉ kiểm tra binding ID độc lập. Binding phải được tra cứu cùng instance ID và tenant scope để tránh thay một path segment rồi truy cập binding khác.
+Do not look up binding IDs in isolation. Bindings must be queried together with instance ID and tenant scope so altering one path segment cannot expose another binding.
 
-### Kiểm thử retry và credential rotation
+### Testing Retries and Credential Rotation
 
-Khi Platform retry create binding sau timeout, broker cần nhận diện binding đã tồn tại theo scope và request intent. Test phải xác minh:
+When a platform retries create binding after a timeout, the broker must recognize the existing binding by scope and request intent. Tests must verify:
 
-- Không tạo thêm principal nếu lần đầu đã thành công ở provider.
-- Không trả credential của binding khác.
-- Có thể trả lại credentials đã lưu an toàn hoặc tái tạo theo policy.
-- Nếu secret không thể đọc lại, broker xử lý rotation/recovery theo contract thay vì trả một giá trị rỗng hoặc secret của tenant khác.
-- Delete binding lặp không làm ảnh hưởng binding khác.
+- No extra principal is created if the first attempt succeeded at the provider.
+- Credentials from another binding are never returned.
+- Stored credentials can be returned safely or regenerated per policy.
+- If a secret cannot be re-read, the broker handles rotation/recovery per contract instead of returning an empty value or another tenant's secret.
+- Repeated delete binding calls do not affect other bindings.
 
-Khi rotate credential, test phải kiểm tra thời điểm credential mới có hiệu lực, credential cũ bị revoke và workload nhận dữ liệu mới theo cơ chế platform.
+When rotating credentials, tests must verify when new credentials take effect, old credentials are revoked, and workloads receive updated data per platform mechanisms.
 
-## 10. Kiểm thử rò rỉ credentials trong response và lỗi
+## 10. Testing Credential Leakage in Responses and Errors
 
-Credentials có thể rò rỉ ngoài endpoint binding:
+Credentials can leak outside the binding endpoint:
 
-- Error response chứa provider exception.
-- Validation error in lại toàn bộ request body.
-- Debug endpoint hoặc actuator trả environment/configuration.
-- Log HTTP ghi response body.
-- Trace span ghi attributes chứa password/token.
-- Retry/dead-letter message chứa secret dạng rõ.
-- Cache hoặc exception message giữ object credentials.
+- Error responses embedding provider exceptions.
+- Validation errors echoing the entire request body.
+- Debug endpoints or actuators exposing environment/configuration.
+- HTTP logs recording response bodies.
+- Trace spans recording attributes containing passwords/tokens.
+- Retry/dead-letter messages carrying plaintext secrets.
+- Caches or exception messages retaining credential objects.
 
-### Test response không chứa secret ngoài ý muốn
+### Testing Responses Contain No Unintended Secrets
 
-Tạo danh sách secret canary chỉ dùng trong test, ví dụ:
+Define a list of test-only canary secrets, for example:
 
 ~~~text
 secret-A-test
@@ -441,19 +441,19 @@ postgres://user:password@db.example.test/orders
 private-key-test-material
 ~~~
 
-Gửi request gây lỗi provider, lỗi authorization và lỗi validation. Sau đó kiểm tra:
+Trigger provider errors, authorization errors, and validation errors. Then verify:
 
-- Response body không chứa canary ngoài endpoint được phép trả credentials.
-- Error description không chứa raw provider response.
-- Header response không có Authorization, Set-Cookie hoặc secret header bất ngờ.
-- Stack trace không xuất hiện trong body.
-- JSON error chỉ chứa trường đã được thiết kế.
+- Response bodies contain no canaries outside endpoints permitted to return credentials.
+- Error descriptions contain no raw provider responses.
+- Response headers contain no unexpected `Authorization`, `Set-Cookie`, or secret headers.
+- Stack traces never appear in bodies.
+- Error JSON contains only designed fields.
 
-Không kiểm tra bằng cách tìm một từ khóa chung như "password" rồi kết luận an toàn. Cần kiểm tra giá trị canary cụ thể và các vị trí rò rỉ phổ biến.
+Do not declare safety merely by searching for a generic keyword like `"password"`. Check specific canary values and common leakage channels.
 
-### Safe error mapping
+### Safe Error Mapping
 
-Provider adapter nên chuyển exception thành error category và safe description. Không nối nguyên văn message của SDK vào OSB error response.
+Provider adapters should translate exceptions into error categories and safe descriptions. Never concatenate raw SDK messages into OSB error responses.
 
 ~~~java
 catch (ProviderAuthorizationException ex) {
@@ -464,24 +464,24 @@ catch (ProviderAuthorizationException ex) {
 }
 ~~~
 
-Không log ex hoặc stack trace một cách mặc định nếu exception có thể chứa request/response nhạy cảm. Có thể ghi stack trace vào log bảo mật đã mask theo policy, nhưng phải có test xác nhận token/password không xuất hiện.
+Never log `ex` or stack traces unconditionally if exceptions may embed sensitive requests/responses. Stack traces may go to a masked security log per policy, with tests confirming tokens/passwords never appear.
 
-## 11. Kiểm thử log, trace, metric và audit
+## 11. Testing Logs, Traces, Metrics, and Audits
 
-Credentials có thể rời khỏi API response qua observability. Cần kiểm tra các sink sau:
+Credentials can escape API responses through observability pipelines. Inspect these sinks:
 
-| Sink | Dữ liệu được phép | Dữ liệu không được ghi |
+| Sink | Allowed Data | Forbidden Data |
 |---|---|---|
-| Application log | tenant ID, instance ID, operation ID, error category | password, token, private key, Authorization header |
-| Audit log | actor, action, resource reference, outcome | secret material |
-| Trace/span | operation type, route template, safe correlation ID | credentials, raw request/response body |
-| Metric | endpoint, status class, operation type, provider category | secret, tenant-specific high-cardinality ID |
-| Queue/dead-letter | operation ID, resource reference, safe metadata | password/token nếu không được mã hóa và kiểm soát |
-| Error response | safe description và error code | stack trace, provider response thô |
+| Application logs | tenant ID, instance ID, operation ID, error category | passwords, tokens, private keys, `Authorization` headers |
+| Audit logs | actor, action, resource reference, outcome | secret material |
+| Traces/spans | operation type, route template, safe correlation ID | credentials, raw request/response bodies |
+| Metrics | endpoint, status class, operation type, provider category | secrets, high-cardinality tenant-specific IDs |
+| Queues/dead-letter | operation ID, resource reference, safe metadata | unencrypted/uncontrolled passwords or tokens |
+| Error responses | safe description and error code | stack traces, raw provider responses |
 
-### Capture log trong test
+### Capturing Logs in Tests
 
-Có thể dùng appender test hoặc output capture để thu log của một request:
+Use a test appender or output capture to inspect logs emitted during a request:
 
 ~~~java
 @Test
@@ -496,19 +496,19 @@ void logsNeverContainBindingSecrets() {
 }
 ~~~
 
-Đây là pseudocode cho log capture. Cấu hình test cần thu log từ các logger liên quan, bao gồm HTTP client/provider SDK nếu chúng có thể ghi request/response. Test chỉ capture logger của application service có thể bỏ sót log ở tầng transport.
+This is log capture pseudocode. Configure tests to capture logs from all relevant loggers, including HTTP clients/provider SDKs if they can log requests/responses. Capturing only the application service logger can miss transport-layer leaks.
 
-### Metric cardinality
+### Metric Cardinality
 
-Không đưa password, token, instance ID hoặc tenant ID không giới hạn vào metric label. Ngoài rủi ro lộ dữ liệu, label có cardinality cao làm tăng chi phí và giảm độ ổn định của monitoring. Dùng metric tổng hợp theo endpoint, operation type, provider, status class và error category.
+Never put passwords, tokens, unbounded instance IDs, or unbounded tenant IDs into metric labels. Beyond data leakage risks, high-cardinality labels inflate costs and destabilize monitoring. Aggregate metrics by endpoint, operation type, provider, status class, and error category.
 
-## 12. Kiểm thử tenant context trong asynchronous operation
+## 12. Testing Tenant Context in Asynchronous Operations
 
-Provision/update/deprovision có thể trả 202 rồi được xử lý bởi worker. Tenant context phải được lưu cùng operation và được xác thực lại trước mỗi side effect.
+Provision/update/deprovision can return 202 and execute in background workers. Tenant context must be persisted with the operation and re-verified before every side effect.
 
-Không dựa vào ThreadLocal hoặc request-scoped bean sau khi HTTP request kết thúc. Queue message nên mang operation ID và reference cần thiết; worker tải tenant scope từ bản ghi operation đã lưu, rồi kiểm tra ownership trước khi gọi provider.
+Never rely on `ThreadLocal` or request-scoped beans once the HTTP request finishes. Queue messages should carry the operation ID and necessary references; workers load tenant scope from the persisted operation record and verify ownership before calling the provider.
 
-Ví dụ message an toàn:
+Safe message example:
 
 ~~~json
 {
@@ -520,58 +520,58 @@ Ví dụ message an toàn:
 }
 ~~~
 
-Không đưa password hoặc raw credentials vào message nếu worker có thể truy xuất secret bằng reference an toàn.
+Do not include passwords or raw credentials in messages when workers can fetch secrets via secure references.
 
-### Test worker không bị đổi tenant
+### Testing Workers Cannot Switch Tenants
 
-1. Tạo operation của tenant A.
-2. Enqueue message có operation ID của A.
-3. Cố tình sửa tenant ID trong message thành B.
-4. Worker phải tải operation theo ID, so sánh metadata và từ chối mismatch.
-5. Xác nhận provider client không được gọi với resource của B.
-6. Xác nhận operation A không bị ghi đè trạng thái bởi message giả mạo.
+1. Create an operation for Tenant A.
+2. Enqueue a message with A's operation ID.
+3. Tamper with the tenant ID in the message to say Tenant B.
+4. Worker loads the operation by ID, compares metadata, and rejects the mismatch.
+5. Confirm the provider client is never called with B's resources.
+6. Confirm Operation A's state is not overwritten by the forged message.
 
-Worker không nên tin tenant ID trong queue message hơn bản ghi operation bền vững. Message có thể bị sửa, replay hoặc được phát lại từ dead-letter queue.
+Workers must never trust the tenant ID in a queue message over the durable operation record. Messages can be modified, replayed, or redelivered from dead-letter queues.
 
-### Test stale job và fencing
+### Testing Stale Jobs and Fencing
 
-Một worker cũ có thể chạy sau khi operation đã bị hủy hoặc thay thế. Test cần xác minh fencing token/version ngăn worker cũ:
+An old worker may run after an operation has been canceled or superseded. Tests must verify fencing tokens/versions stop stale workers from:
 
-- Xóa resource thuộc tenant khác.
-- Ghi đè operation mới hơn.
-- Cấp lại credentials đã bị revoke.
-- Ghi kết quả succeeded sau khi operation đã terminal.
+- Deleting resources belonging to another tenant.
+- Overwriting a newer operation.
+- Re-issuing revoked credentials.
+- Writing a `succeeded` result after an operation reached a terminal state.
 
-## 13. Kiểm thử repository, database và cache
+## 13. Testing Repositories, Databases, and Caches
 
-### Repository query phải có tenant scope
+### Repository Queries Must Include Tenant Scope
 
-Mỗi method đọc hoặc thay đổi resource cần tenant/platform scope trong điều kiện truy vấn. Test repository với database thật qua Testcontainers có thể phát hiện khác biệt giữa H2 và production database, đặc biệt với index, collation, row-level security và transaction isolation.
+Every method reading or mutating resources needs tenant/platform scope in its query predicates. Testing repositories against a real database via Testcontainers catches differences between H2 and production engines, especially around indexes, collations, row-level security, and transaction isolation.
 
-Test cần xác minh:
+Tests must verify:
 
-- Find instance theo platform + tenant + instance ID.
-- Update/deprovision chỉ ảnh hưởng row trong scope.
-- Binding query có đủ instance ID và binding ID.
-- Operation query kiểm tra quyền qua instance owner.
-- Unique constraint ngăn trùng trong scope nhưng cho phép cùng ID ở scope khác nếu contract yêu cầu.
-- Bulk update/delete không bỏ qua tenant predicate.
+- Finding instances by platform + tenant + instance ID.
+- Updates/deprovisions affect only rows within scope.
+- Binding queries enforce both instance ID and binding ID.
+- Operation queries verify ownership via instance owner.
+- Unique constraints prevent duplicates within scope while allowing identical IDs across different scopes if required by contract.
+- Bulk updates/deletes never omit tenant predicates.
 
 ### Row-Level Security
 
-Nếu database hỗ trợ Row-Level Security (RLS), có thể dùng RLS làm lớp phòng thủ bổ sung. Tuy nhiên RLS không thay thế authorization ở application layer. Test phải chạy bằng database role giống production; superuser hoặc owner có thể bypass policy tùy cấu hình.
+If the database supports Row-Level Security (RLS), RLS can serve as defense in depth. However, RLS does not replace application-layer authorization. Run tests using a database role matching production; superusers or table owners may bypass policies depending on configuration.
 
-Kiểm tra:
+Checks:
 
-- Tenant A không SELECT được row B.
-- Tenant A không UPDATE/DELETE được row B.
-- Connection pool không giữ session variable tenant A khi tái sử dụng cho tenant B.
-- Transaction rollback/reset tenant context sau mỗi request.
-- Background worker thiết lập tenant scope trước khi truy vấn.
+- Tenant A cannot `SELECT` Tenant B's rows.
+- Tenant A cannot `UPDATE`/`DELETE` Tenant B's rows.
+- Connection pools do not retain Tenant A's session variables when reused for Tenant B.
+- Transaction rollbacks/resets clear tenant context after each request.
+- Background workers set tenant scope before querying.
 
-### Cache key phải bao gồm scope
+### Cache Keys Must Include Scope
 
-Cache key chỉ dùng instance ID có thể gây rò rỉ nếu ID trùng giữa platform/tenant. Key nên bao gồm platform scope, tenant scope, resource type và resource ID:
+Cache keys using only `instance_id` leak data if IDs collide across platforms/tenants. Keys should include platform scope, tenant scope, resource type, and resource ID:
 
 ~~~text
 service-instance:{platform_id}:{tenant_id}:{instance_id}
@@ -581,99 +581,99 @@ operation:{platform_id}:{tenant_id}:{operation_id}
 
 Test:
 
-1. Đọc instance ID X của tenant A để cache.
-2. Đọc instance ID X của tenant B.
-3. Xác nhận cache không trả object A cho B.
-4. Xóa cache tenant A và xác nhận entry B không bị xóa ngoài ý muốn.
-5. Kiểm tra cache invalidation sau deprovision và secret rotation.
+1. Read Tenant A's instance ID X to populate the cache.
+2. Read Tenant B's instance ID X.
+3. Confirm the cache does not return A's object to B.
+4. Evict Tenant A's cache and confirm B's entry is not evicted accidentally.
+5. Verify cache invalidation after deprovisioning and secret rotation.
 
-## 14. Kiểm thử provider adapter và secret manager
+## 14. Testing Provider Adapters and Secret Managers
 
-Provider adapter cần nhận một context có kiểu rõ ràng, trong đó có platform/tenant scope và provider account/project đã được broker chọn. Không cho phép request body tùy ý chỉ định provider account hoặc resource ID ngoài phạm vi.
+Provider adapters should receive a strongly typed context containing the broker-selected platform/tenant scope and provider account/project. Never permit arbitrary request bodies to specify out-of-scope provider accounts or resource IDs.
 
-Test adapter nên mock hoặc dùng sandbox provider:
+Adapter tests should mock or use a sandbox provider:
 
-- Tenant A gọi provider account A.
-- Tenant B gọi provider account B.
-- Caller A không thể thay account ID để gọi provider B.
-- Resource reference lấy từ repository sau authorization, không lấy trực tiếp từ input tùy ý.
-- Provider error không làm lộ secret.
-- Timeout/retry không tạo resource trùng.
-- Delete chỉ xóa resource có owner metadata khớp.
+- Tenant A calls Provider Account A.
+- Tenant B calls Provider Account B.
+- Caller A cannot substitute an account ID to call Provider B.
+- Resource references come from the repository post-authorization, never raw user input.
+- Provider errors never expose secrets.
+- Timeouts/retries create no duplicate resources.
+- Deletes remove only resources with matching owner metadata.
 
-### Secret manager
+### Secret Managers
 
-Nếu broker dùng Vault, cloud secret manager hoặc Kubernetes Secret, kiểm tra:
+If the broker uses Vault, a cloud secret manager, or Kubernetes Secrets, verify:
 
-- Secret path/key chứa tenant scope.
-- IAM/RBAC giới hạn quyền đọc đúng secret.
-- Secret reference được lưu trong database, không lưu plaintext nếu kiến trúc không yêu cầu.
-- Rotation cập nhật secret version đúng binding.
-- Unbind revoke credential và xóa/expire secret theo retention.
-- Secret của tenant A không thể được resolve bằng reference tenant B.
-- Log và error khi secret manager lỗi không chứa secret value.
+- Secret paths/keys contain tenant scope.
+- IAM/RBAC restricts read access to the exact authorized secret.
+- Secret references are stored in the database instead of plaintext when required by architecture.
+- Rotation updates the secret version for the exact binding.
+- Unbinding revokes credentials and deletes/expires secrets per retention rules.
+- Tenant A's secrets cannot be resolved using Tenant B's references.
+- Logs and errors when the secret manager fails contain no secret values.
 
-Với Kubernetes, cần test namespace isolation và RBAC bằng service account thực tế. Không chỉ mock Kubernetes client rồi kết luận policy RBAC đúng.
+With Kubernetes, test namespace isolation and RBAC using real service accounts. Never mock the Kubernetes client alone and conclude RBAC policies are sound.
 
-## 15. Kiểm thử concurrency và race condition
+## 15. Testing Concurrency and Race Conditions
 
-Hai request đồng thời có thể cùng cố tạo hoặc xóa một binding. Một request của tenant A cũng có thể chạy song song với một request giả mạo tenant B dùng cùng ID.
+Two concurrent requests might try to create or delete the same binding simultaneously. A request from Tenant A might also run in parallel with a spoofed Tenant B request using the same ID.
 
-Các tình huống:
+Scenarios:
 
-- Hai provision request cùng instance ID, cùng tenant và cùng fingerprint.
-- Hai provision request cùng ID nhưng payload khác nhau.
-- Hai tenant cùng dùng một instance ID.
-- Update và deprovision chạy đồng thời trên cùng instance.
-- Create binding và delete binding chạy đồng thời.
-- Secret rotation xảy ra trong lúc application đang lấy binding.
-- Worker cũ hoàn thành sau worker mới.
+- Two provision requests with the same instance ID, tenant, and fingerprint.
+- Two provision requests with the same ID but different payloads.
+- Two tenants using the same instance ID simultaneously.
+- Update and deprovision running concurrently on the same instance.
+- Create binding and delete binding running concurrently.
+- Secret rotation occurring while an application fetches the binding.
+- An old worker completing after a newer worker.
 
-Test nên dùng barrier/latch để đồng bộ thời điểm, không dựa vào Thread.sleep tùy ý. Xác minh:
+Tests should use barriers/latches to synchronize timing rather than arbitrary `Thread.sleep` calls. Verify:
 
-- Chỉ một logical operation được tạo cho retry tương đương.
-- Không có unique-key collision làm ghi đè dữ liệu tenant khác.
-- Provider side effect chỉ xảy ra theo đúng scope.
-- Optimistic lock/fencing ngăn worker cũ.
-- Operation và binding cuối cùng có trạng thái hợp lệ.
+- Only one logical operation is created for equivalent retries.
+- No unique-key collision overwrites another tenant's data.
+- Provider side effects occur only within the proper scope.
+- Optimistic locks/fencing block stale workers.
+- Final operations and bindings end in valid states.
 
-## 16. Bộ công cụ kiểm thử cho Spring Cloud Service Broker
+## 16. Testing Toolkit for Spring Cloud Service Broker
 
-Một bộ test thường kết hợp:
+A test suite typically combines:
 
-| Công cụ | Mục đích |
+| Tool | Purpose |
 |---|---|
-| JUnit 5 | Test runner và lifecycle |
-| Spring Security Test | Kiểm tra authentication/authorization |
-| MockMvc | Kiểm thử HTTP boundary với Spring MVC |
-| WebTestClient | Kiểm thử WebFlux hoặc reactive endpoint |
-| Mockito | Kiểm tra tương tác repository/provider |
-| Testcontainers | Chạy database, Redis hoặc dependency cô lập |
-| WireMock/mock HTTP server | Giả lập provider API và response lỗi |
-| Awaitility | Chờ async operation đạt trạng thái mong muốn |
-| Log capture/appender | Phát hiện credentials trong log |
-| Property-based testing | Sinh nhiều tổ hợp tenant/resource/ID để kiểm tra invariant |
+| JUnit 5 | Test runner and lifecycle |
+| Spring Security Test | Testing authentication/authorization |
+| MockMvc | Testing the HTTP boundary with Spring MVC |
+| WebTestClient | Testing WebFlux or reactive endpoints |
+| Mockito | Verifying repository/provider interactions |
+| Testcontainers | Running isolated databases, Redis, or dependencies |
+| WireMock / mock HTTP server | Simulating provider APIs and error responses |
+| Awaitility | Waiting for async operations to reach target states |
+| Log capture/appender | Detecting credentials in logs |
+| Property-based testing | Generating many tenant/resource/ID combinations to check invariants |
 
-Không cần dùng tất cả trong mọi test. Chọn công cụ theo lớp cần kiểm chứng. Mock phù hợp cho unit test policy; database/container và security filter thật phù hợp cho integration test; provider sandbox phù hợp cho kiểm tra contract có side effect.
+Using every tool in every test is unnecessary. Pick tools matching the layer under test. Mocks suit policy unit tests; real databases/containers and security filters suit integration tests; provider sandboxes suit contract tests with side effects.
 
-### Cấu hình test profile
+### Configuring the Test Profile
 
-Test profile nên:
+The test profile should:
 
-- Dùng database/container riêng, schema được tạo lại có kiểm soát.
-- Dùng secret giả và provider endpoint giả.
-- Tắt outbound network tới production provider.
-- Dùng broker credentials riêng cho test.
-- Không import file secret production.
-- Tắt hoặc mask log request/response body.
-- Có cleanup fixture kể cả khi test thất bại.
-- Chạy song song mà không chia sẻ tenant ID hoặc secret canary.
+- Use a dedicated test database/container with controlled schema recreation.
+- Use dummy secrets and mock provider endpoints.
+- Disable outbound networking to production providers.
+- Use dedicated test broker credentials.
+- Never import production secret files.
+- Disable or mask request/response body logging.
+- Clean up fixtures even when tests fail.
+- Run in parallel without sharing tenant IDs or canary secrets.
 
-Không để test tự động provision tài nguyên cloud thật ngoài ý muốn. Nếu cần sandbox thật, phải có tài khoản test riêng, quota, tag cleanup và giới hạn chi phí.
+Never let tests accidentally provision live cloud resources. If a real sandbox is required, enforce dedicated test accounts, quotas, cleanup tags, and spending limits.
 
-## 17. Ví dụ kiểm thử HTTP end-to-end
+## 17. End-to-End HTTP Test Example
 
-Ví dụ sau mô tả ý tưởng test qua HTTP boundary. Helper xác thực và endpoint cụ thể cần điều chỉnh theo security scheme và phiên bản Spring Cloud Open Service Broker của dự án.
+The following example illustrates testing across the HTTP boundary. Adjust authentication helpers and endpoints to match your project's security scheme and Spring Cloud Open Service Broker version.
 
 ~~~java
 @SpringBootTest
@@ -709,46 +709,46 @@ class TenantIsolationIT {
 }
 ~~~
 
-Status 404 ở ví dụ là policy che giấu sự tồn tại resource ngoài scope; implementation có thể chọn mapping khác nếu OSB contract và security policy yêu cầu. Dù status nào, test phải xác nhận không tiết lộ metadata và không có side effect.
+Status `404` here reflects a policy of hiding out-of-scope resource existence; implementations may choose another mapping if required by the OSB contract and security policy. Regardless of status, tests must verify zero metadata disclosure and zero side effects.
 
-### Test response binding qua HTTP
+### Testing Binding Responses Over HTTP
 
-Một integration test riêng cần gửi request create binding của tenant A, parse response JSON và xác nhận:
+A dedicated integration test should submit Tenant A's create binding request, parse the JSON response, and confirm:
 
-- Response chỉ chứa credentials của binding A.
-- Không chứa canary secret của tenant B.
-- Không trả provider account, secret path hoặc internal token không thuộc contract.
-- Content-Type và status đúng OSB API.
-- Header correlation không chứa secret.
+- Response contains only Binding A's credentials.
+- Contains no Tenant B canary secrets.
+- Does not return out-of-contract provider accounts, secret paths, or internal tokens.
+- `Content-Type` and status match the OSB API.
+- Correlation headers contain no secrets.
 
-Sau đó thử cùng request từ tenant B với instance/binding ID của A và xác nhận không thể lấy lại credentials A.
+Then repeat the request from Tenant B using A's instance/binding IDs and confirm A's credentials cannot be retrieved.
 
-## 18. Property-based và fuzz testing
+## 18. Property-Based and Fuzz Testing
 
-Một số invariant có thể kiểm tra trên nhiều tổ hợp dữ liệu:
+Certain invariants can be verified across many input combinations:
 
-- Với mọi tenant A khác tenant B, A không thể đọc hoặc thay đổi resource B.
-- Với mọi binding thuộc instance B, request scope A không thể lấy credentials.
-- Thay tenant header không được thay authenticated scope.
-- Cùng ID ở hai platform không được map tới cùng provider resource.
-- Mọi error response đều không chứa secret canary.
-- Mọi operation async đều giữ tenant scope nhất quán từ lúc accept đến terminal state.
+- For any Tenant A distinct from Tenant B, A cannot read or modify B's resources.
+- For any binding belonging to Instance B, requests scoped to A cannot retrieve credentials.
+- Changing tenant headers never alters the authenticated scope.
+- Identical IDs across two platforms never map to the same provider resource.
+- Every error response contains zero secret canaries.
+- Every async operation preserves consistent tenant scope from acceptance through terminal state.
 
-Property-based test có thể sinh ngẫu nhiên platform ID, tenant ID, instance ID, binding ID và operation ID. Cần bao gồm giá trị trùng, chuỗi rỗng, ký tự Unicode, ký tự phân cách, ID rất dài và giá trị có thể gây lỗi canonicalization. Fuzz test không thay thế test nghiệp vụ, nhưng hữu ích để phát hiện assumption về định dạng ID.
+Property-based tests can generate random platform IDs, tenant IDs, instance IDs, binding IDs, and operation IDs. Include duplicate values, empty strings, Unicode characters, delimiter characters, very long IDs, and inputs likely to break canonicalization. Fuzz tests do not replace business tests, yet they effectively uncover hidden assumptions about ID formats.
 
-## 19. Test negative assertions và side effect
+## 19. Negative Assertions and Side-Effect Verification
 
-Một test authorization không nên chỉ kiểm tra status 403/404. Nó cần kiểm tra điều không xảy ra:
+An authorization test must not check only status `403`/`404`. It must verify what did *not* happen:
 
-- Provider không nhận request.
-- Repository không update/delete row ngoài scope.
-- Operation mới không được tạo.
-- Binding credentials không được sinh hoặc trả ra.
-- Cache không bị ghi dữ liệu của tenant khác.
-- Secret manager không được gọi với path ngoài scope.
-- Audit log ghi attempted access nhưng không ghi secret.
+- Provider received no requests.
+- Repository updated/deleted no out-of-scope rows.
+- No new operations were created.
+- No binding credentials were generated or returned.
+- Cache wrote no cross-tenant entries.
+- Secret manager was not called with out-of-scope paths.
+- Audit log recorded the denied attempt without recording secrets.
 
-Ví dụ:
+Example:
 
 ~~~java
 verify(providerClient, never()).createDatabase(any());
@@ -757,38 +757,38 @@ verify(secretManager, never()).read(any());
 verify(operationRepository, never()).save(any());
 ~~~
 
-Các verify cần phù hợp với luồng thật. Một request trái quyền có thể được ghi audit record an toàn, vì vậy không nên cấm mọi database write nếu audit là hành vi mong đợi. Cần phân biệt audit write với business side effect.
+Assertions must match the real flow. An unauthorized request may safely write an audit record, so do not forbid all database writes when auditing is expected behavior. Distinguish audit writes from business side effects.
 
-## 20. Checklist test trước khi phát hành
+## 20. Pre-Release Test Checklist
 
-- [ ] Xác định tenant model và resource ownership rõ ràng.
-- [ ] Authentication được kiểm tra qua security filter thật.
-- [ ] Authorization kiểm tra cả role và resource scope.
-- [ ] Repository query luôn có platform/tenant predicate.
-- [ ] Test ít nhất hai tenant có instance, binding và credentials riêng.
-- [ ] Test cùng instance ID trên hai platform.
-- [ ] Test IDOR/BOLA cho instance, operation và binding.
-- [ ] Test giả mạo tenant header, body và OSB context.
-- [ ] Test update/deprovision trái quyền không tạo provider side effect.
-- [ ] Test binding response chỉ chứa credentials của consumer hợp lệ.
-- [ ] Test secret rotation, unbind và credential revocation.
-- [ ] Test response/error không chứa stack trace hoặc secret canary.
-- [ ] Capture log, trace và queue message để tìm secret canary.
-- [ ] Test worker async tải tenant scope từ operation đã lưu.
-- [ ] Test stale job, replay, fencing token và retry.
-- [ ] Test cache key bao gồm platform/tenant scope.
-- [ ] Test database isolation/RLS bằng database role phù hợp.
-- [ ] Test Secret manager/Kubernetes RBAC và namespace boundary.
-- [ ] Test concurrency và duplicate request.
-- [ ] Test không có test profile nào truy cập production provider hoặc secret.
-- [ ] Test negative assertions cho repository, provider và secret manager.
-- [ ] Ghi audit cho access denied mà không lưu credentials.
+- [ ] Tenant model and resource ownership are clearly defined.
+- [ ] Authentication is tested through real security filters.
+- [ ] Authorization checks both roles and resource scopes.
+- [ ] Repository queries always include platform/tenant predicates.
+- [ ] Tests use at least two tenants with separate instances, bindings, and credentials.
+- [ ] Tests cover identical instance IDs across two platforms.
+- [ ] IDOR/BOLA tests cover instances, operations, and bindings.
+- [ ] Tests cover spoofing tenant headers, bodies, and OSB contexts.
+- [ ] Unauthorized updates/deprovisions trigger zero provider side effects.
+- [ ] Binding responses return only credentials belonging to the authorized consumer.
+- [ ] Tests cover secret rotation, unbinding, and credential revocation.
+- [ ] Responses/errors contain no stack traces or secret canaries.
+- [ ] Logs, traces, and queue messages are captured and scanned for secret canaries.
+- [ ] Async workers load tenant scope from persisted operations.
+- [ ] Tests cover stale jobs, replays, fencing tokens, and retries.
+- [ ] Cache keys include platform/tenant scope.
+- [ ] Database isolation/RLS is tested with an appropriate database role.
+- [ ] Secret manager / Kubernetes RBAC and namespace boundaries are tested.
+- [ ] Concurrency and duplicate requests are tested.
+- [ ] No test profile accesses production providers or secrets.
+- [ ] Negative assertions verify repositories, providers, and secret managers.
+- [ ] Access-denied audits are recorded without storing credentials.
 
-## Kết luận
+## Conclusion
 
-Kiểm thử phân quyền nhiều khách hàng phải chứng minh tenant A không thể đọc, thay đổi, xóa hoặc lấy credentials của tenant B, kể cả khi biết ID của tài nguyên. Tenant scope cần được lấy từ danh tính đã xác thực, truyền nhất quán qua application service, repository, provider adapter, cache và worker bất đồng bộ. Binding credentials phải được giới hạn theo consumer, thu hồi đúng lúc và không xuất hiện trong error, log, trace hoặc queue ngoài policy. Kết hợp test HTTP qua security filter thật, test repository/database, provider mock, secret canary, negative assertions và concurrency test sẽ phát hiện nhiều lỗi IDOR/BOLA và rò rỉ dữ liệu trước khi service broker được đưa vào môi trường nhiều tenant.
+Multi-tenant authorization testing must prove Tenant A cannot read, modify, delete, or retrieve Tenant B's credentials—even when knowing resource IDs. Tenant scope must be derived from authenticated identities and propagated consistently through application services, repositories, provider adapters, caches, and async workers. Binding credentials must be restricted to the authorized consumer, revoked on time, and excluded from errors, logs, traces, and queues outside policy. Combining HTTP tests through real security filters, repository/database tests, provider mocks, secret canaries, negative assertions, and concurrency tests catches IDOR/BOLA flaws and data leaks before a service broker enters multi-tenant environments.
 
-## Tài liệu tham khảo
+## References
 
 - [Open Service Broker API Specification](https://github.com/cloudfoundry/servicebroker/blob/master/spec.md)
 - [Spring Security Reference — Testing](https://docs.spring.io/spring-security/reference/servlet/test/index.html)

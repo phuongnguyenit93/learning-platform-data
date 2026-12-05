@@ -1,118 +1,118 @@
-# Xác định hệ thống nguồn và chiều đồng bộ
+# Identifying the Source System and Sync Direction
 
-Trong một tổ chức, thông tin nhân viên có thể xuất hiện đồng thời ở hệ thống nhân sự (HRIS), dịch vụ quản lý danh tính (IAM), thư mục LDAP và nhiều ứng dụng. Các hệ thống này cần trao đổi dữ liệu, nhưng không thể để bất kỳ nơi nào cũng tùy ý sửa mọi thuộc tính: nếu tên, phòng ban hoặc quyền truy cập bị sửa ở hai phía, giá trị nào sẽ được giữ lại?
+In an organization, employee information may appear simultaneously in the human resources information system (HRIS), identity management service (IAM), LDAP directory, and multiple applications. These systems need to exchange data, but no party can be allowed to arbitrarily modify every attribute: if a name, department, or access permission is modified on both sides, which value should be kept?
 
-Bước đầu tiên khi thiết kế **đồng bộ dữ liệu** là xác định **hệ thống nguồn có thẩm quyền (system of record/source of truth)** cho từng loại thông tin, **hệ thống nhận dữ liệu** và **chiều đồng bộ**. Với **Spring Data LDAP**, quyết định này cho biết ứng dụng chỉ nên đọc entry LDAP qua repository/`LdapTemplate` hay được phép thực hiện các thao tác tạo, cập nhật, đổi DN và xóa entry. ODM giúp ánh xạ entry phân cấp sang đối tượng Java; bản thân ODM không quyết định dữ liệu của hệ thống nào là đúng.
+The first step when designing **data synchronization** is to identify the **authoritative source system (system of record/source of truth)** for each type of information, the **target systems**, and the **sync direction**. With **Spring Data LDAP**, this decision determines whether the application should only read LDAP entries via a repository/`LdapTemplate` or is permitted to perform create, update, DN rename, and delete operations. ODM helps map hierarchical entries to Java objects; ODM itself does not decide which system's data is correct.
 
-Sau bài học, bạn có thể phân biệt nguồn và bản sao, mô tả luồng một chiều/hai chiều, lập ma trận quyền sở hữu thuộc tính và đề xuất cách xử lý sai lệch, xung đột, thay đổi DN, cập nhật nhóm và ngừng cấp quyền.
+After this lesson, you will be able to distinguish between sources and replicas, describe unidirectional/bidirectional flows, create an attribute ownership matrix, and propose strategies for handling drift, conflicts, DN changes, group updates, and deprovisioning.
 
-## 1. Từ một bài toán điển hình
+## 1. Starting from a Typical Problem
 
-Giả sử công ty vận hành:
+Suppose a company operates:
 
-- **HRIS** lưu mã nhân viên, họ tên, phòng ban và trạng thái làm việc.
-- **IAM** tạo tài khoản, điều phối cấp/thu hồi quyền, gắn định danh tài khoản với mã nhân viên.
-- **LDAP directory** lưu các entry người dùng/nhóm; ứng dụng sử dụng LDAP để tra cứu danh tính hoặc làm việc với dịch vụ xác thực.
-- **Ứng dụng nghiệp vụ** đọc tên hiển thị, email và nhóm truy cập để xây dựng giao diện và kiểm soát quyền.
+- **HRIS** stores employee IDs, full names, departments, and employment status.
+- **IAM** creates accounts, orchestrates provisioning/revoking permissions, and links account identifiers to employee IDs.
+- **LDAP directory** stores user/group entries; applications use LDAP for identity lookup or working with authentication services.
+- **Business applications** read display names, emails, and access groups to build UIs and enforce access control.
 
-Một thiết kế có thể có luồng:
+A design might have the following flow:
 
 ```text
-HRIS ──(thông tin nhân sự)──> IAM ──(cấp phát tài khoản)──> LDAP
-                                                              │
-                                                     (đọc người/nhóm)
-                                                              ▼
-                                                      Ứng dụng Java
-                                                   Spring Data LDAP
+HRIS ──(HR information)──> IAM ──(account provisioning)──> LDAP
+                                                            │
+                                                  (read users/groups)
+                                                            ▼
+                                                     Java Application
+                                                     Spring Data LDAP
 ```
 
-Trong mô hình trên, HRIS quyết định nhân viên còn làm việc hay không; IAM quyết định cách biến trạng thái đó thành thao tác cấp quyền; LDAP là nơi ứng dụng đọc dữ liệu danh tính đã được cung cấp. **LDAP không đương nhiên là nguồn gốc của mọi thuộc tính chỉ vì ứng dụng truy vấn LDAP.**
+In the model above, the HRIS decides whether an employee is still employed; IAM decides how to translate that status into provisioning operations; LDAP is where the application reads the provisioned identity data. **LDAP is not automatically the source of truth for every attribute just because the application queries LDAP.**
 
-Một mô hình khác cũng hợp lệ: tổ chức trực tiếp quản trị nhóm trong LDAP, khi đó LDAP có thể là nguồn có thẩm quyền cho **thành viên nhóm** trong khi HRIS vẫn là nguồn cho **phòng ban**. Phải xác định quyền sở hữu **theo tập dữ liệu hoặc theo thuộc tính**, không chỉ chọn một “hệ thống chính” cho toàn bộ người dùng.
+Another valid model is when the organization directly manages groups in LDAP, in which case LDAP can be the authoritative source for **group membership** while the HRIS remains the source for **departments**. Ownership must be defined **per dataset or per attribute**, rather than picking a single "master system" for the entire user record.
 
-## 2. Hiểu đúng những vai trò trong đồng bộ
+## 2. Understanding Synchronization Roles Correctly
 
-| Thuật ngữ | Ý nghĩa | Câu hỏi cần trả lời |
+| Term | Meaning | Question to Answer |
 |---|---|---|
-| Hệ thống nguồn có thẩm quyền | Nơi được phép quyết định giá trị đúng của thuộc tính theo quy tắc nghiệp vụ | Ai được thay đổi giá trị này và thay đổi ở đâu? |
-| Hệ thống đích | Nơi nhận bản sao hoặc dữ liệu suy ra để phục vụ nghiệp vụ | Đích cần những trường nào và với độ trễ bao nhiêu? |
-| Bản sao/consumer | Hệ thống chỉ đọc hoặc lưu bản sao để tra cứu | Có được ghi ngược về nguồn hay không? |
-| Chủ sở hữu thuộc tính | Dịch vụ/nhóm chịu trách nhiệm duy trì một thuộc tính | `mail`, `departmentNumber` hay `member` thuộc ai? |
-| Khóa đối chiếu | Định danh để nhận ra cùng một người/tài khoản qua các hệ thống | Nếu DN hoặc email đổi, có còn nhận đúng tài khoản không? |
-| Chiều đồng bộ | Đường dữ liệu được phép truyền giữa các bên | A → B, B → A, hay hai chiều có điều kiện? |
-| Quy tắc xung đột | Cách quyết định khi hai nguồn có dữ liệu khác nhau | Hệ thống nào thắng, có cần duyệt thủ công không? |
-| Độ trễ chấp nhận | Khoảng thời gian tối đa cho phép dữ liệu ở đích chậm hơn nguồn | Thu hồi quyền cần trong vài phút hay chấp nhận qua đêm? |
+| Authoritative source system | The system allowed to determine the correct value of an attribute per business rules | Who is allowed to change this value and where is it changed? |
+| Target system | The system receiving a replica or derived data to serve business operations | Which fields does the target need and with what acceptable latency? |
+| Replica / consumer | A system that only reads or stores a copy for lookup | Is it allowed to write back to the source? |
+| Attribute owner | The service/team responsible for maintaining an attribute | Who owns `mail`, `departmentNumber`, or `member`? |
+| Correlation key | The identifier used to recognize the same person/account across systems | If the DN or email changes, can the account still be matched accurately? |
+| Sync direction | The permitted data flow paths between parties | A → B, B → A, or conditional bidirectional? |
+| Conflict resolution rule | How to decide when two sources have different data | Which system wins, and is manual review required? |
+| Acceptable latency | The maximum allowed delay for target data to lag behind the source | Does permission revocation need to happen within minutes or is overnight acceptable? |
 
-Phân biệt thêm **nguồn có thẩm quyền** với **hệ thống trực tiếp cung cấp dữ liệu cho chương trình**. Một ứng dụng có thể đọc `departmentNumber` trực tiếp từ LDAP, nhưng giá trị vẫn do HRIS sở hữu và được IAM truyền tới LDAP. Nếu phát hiện sai phòng ban trong LDAP, cách sửa bền vững thường là sửa ở HRIS hoặc luồng IAM tương ứng, sau đó đồng bộ lại.
+Also distinguish between the **authoritative source** and the **system directly serving data to the application**. An application may read `departmentNumber` directly from LDAP, yet the value is still owned by the HRIS and propagated to LDAP by IAM. If an incorrect department is discovered in LDAP, the sustainable fix is usually to correct it in the HRIS or the corresponding IAM flow, and then re-synchronize.
 
-## 3. Xác định hệ thống nguồn bằng ma trận thuộc tính
+## 3. Identifying Source Systems with an Attribute Matrix
 
-Thay vì ghi “LDAP là master”, hãy lập bảng quyết định theo từng trường. Ví dụ sau là **giả định thiết kế** cho một tổ chức; nguồn thật và các thuộc tính được phép ghi phải được xác nhận với đơn vị vận hành directory.
+Instead of stating "LDAP is the master," create a decision table per field. The following example is a **design assumption** for an organization; the actual source and writable attributes must be confirmed with the directory operations team.
 
-| Dữ liệu | Nguồn có thẩm quyền đề xuất | Luồng được phép | Ứng dụng Spring Data LDAP được làm gì? |
+| Data | Proposed Authoritative Source | Permitted Flow | What Can the Spring Data LDAP Application Do? |
 |---|---|---|---|
-| Mã nhân viên (`employeeNumber`) | HRIS | HRIS → IAM → LDAP → ứng dụng | Đọc để đối chiếu; không sửa mã nhân viên |
-| Họ, tên (`givenName`, `sn`, `cn`) | HRIS, qua quy tắc chuyển đổi của IAM | HRIS → IAM → LDAP → ứng dụng | Đọc; báo sai lệch về nguồn |
-| Tên đăng nhập (`uid`) | IAM | IAM → LDAP → ứng dụng | Tra cứu; không tự đổi `uid` hoặc RDN |
-| Email (`mail`) | Dịch vụ quản lý email hoặc IAM, tùy tổ chức | Chủ sở hữu email → IAM/LDAP → ứng dụng | Đọc; không mặc định sửa tại LDAP |
-| Thành viên nhóm (`member`, `uniqueMember`) | IAM hoặc quản trị nhóm LDAP | Nguồn được chỉ định → LDAP → ứng dụng | Đọc nhóm; chỉ ghi khi được phân quyền rõ |
-| Trạng thái còn làm việc | HRIS; IAM quyết định chính sách tài khoản | HRIS → IAM → directory/ứng dụng | Không tự suy ra rằng xóa entry là cách nghỉ việc |
-| Cấu hình riêng của ứng dụng | Chính ứng dụng | Nội bộ ứng dụng | Lưu ở kho dữ liệu ứng dụng; không tùy tiện đẩy vào LDAP |
+| Employee ID (`employeeNumber`) | HRIS | HRIS → IAM → LDAP → application | Read for correlation; do not modify employee ID |
+| Given name, surname, full name (`givenName`, `sn`, `cn`) | HRIS, via IAM transformation rules | HRIS → IAM → LDAP → application | Read; report discrepancies back to the source |
+| Username (`uid`) | IAM | IAM → LDAP → application | Lookup; do not independently change `uid` or RDN |
+| Email (`mail`) | Email management service or IAM, depending on the organization | Email owner → IAM/LDAP → application | Read; do not modify directly in LDAP by default |
+| Group membership (`member`, `uniqueMember`) | IAM or LDAP group administration | Designated source → LDAP → application | Read groups; write only when explicitly authorized |
+| Employment status | HRIS; IAM determines account policy | HRIS → IAM → directory/application | Do not infer that deleting an entry means termination |
+| Application-specific configuration | The application itself | Internal to the application | Store in the application's data store; do not arbitrarily push to LDAP |
 
-Các thuộc tính LDAP là một phần của **schema**: `objectClass` quy định tập thuộc tính bắt buộc và được phép. Không thể thêm một trường tùy ý vào entry chỉ vì đã thống nhất nó là “nguồn”. Ví dụ, muốn lưu mã đối chiếu riêng như `externalHrId`, phải kiểm tra schema có hỗ trợ hay cần mở rộng schema. Cũng không thể coi `mail`, `uid` hoặc tên hiển thị mặc nhiên là duy nhất giữa tất cả directory.
+LDAP attributes are part of the **schema**: `objectClass` defines the mandatory and allowed set of attributes. You cannot add an arbitrary field to an entry simply because it was agreed to be the "source." For example, to store a custom correlation ID such as `externalHrId`, you must verify whether the schema supports it or requires a schema extension. Nor can you assume `mail`, `uid`, or display name is inherently unique across all directories.
 
-Khi lập ma trận, ghi rõ ít nhất: tên thuộc tính, nguồn có thẩm quyền, hệ thống nhận, quy tắc chuyển đổi, quyền đọc/ghi, khóa đối chiếu, tần suất cập nhật, cách xử lý khi mất dữ liệu và người chịu trách nhiệm vận hành.
+When building the matrix, document at least: attribute name, authoritative source, target system, transformation rules, read/write permissions, correlation key, update frequency, handling of missing data, and operational owner.
 
-## 4. Chọn chiều đồng bộ: một chiều, hai chiều và luồng nhiều chặng
+## 4. Choosing Sync Direction: Unidirectional, Bidirectional, and Multi-Hop Flows
 
-### 4.1. Một chiều A → B
+### 4.1. Unidirectional A → B
 
-Đây là lựa chọn mặc định khi đã có một hệ thống sở hữu rõ ràng. Ví dụ:
+This is the default choice when there is a clearly defined owning system. For example:
 
 ```text
-HRIS (nguồn phòng ban) ──> IAM ──> LDAP (bản sao) ──> App (chỉ đọc)
+HRIS (department source) ──> IAM ──> LDAP (replica) ──> App (read-only)
 ```
 
-Nhân viên đổi phòng ban: HRIS phát sinh thay đổi; IAM chuẩn hóa giá trị rồi cập nhật entry LDAP; ứng dụng đọc giá trị mới. Nếu ai đó sửa `departmentNumber` trực tiếp trong LDAP, lần đối soát sau có thể ghi đè bằng giá trị HRIS. Cần quy định điều này công khai để tránh vòng lặp sửa sai.
+When an employee changes departments: HRIS emits the change; IAM normalizes the value and updates the LDAP entry; the application reads the new value. If someone modifies `departmentNumber` directly in LDAP, the next reconciliation run may overwrite it with the HRIS value. This policy must be documented openly to avoid a correction loop.
 
-**Ưu điểm:** nguồn rõ ràng, ít xung đột, dễ truy vết. **Đánh đổi:** nếu nguồn hoặc kênh đồng bộ ngừng hoạt động, đích sẽ có độ trễ; cần hàng đợi, retry hoặc đối soát.
+**Pros:** clear source, minimal conflicts, easy traceability. **Trade-offs:** if the source or sync channel goes down, the target experiences latency; queues, retries, or reconciliation are required.
 
-### 4.2. Một chiều B → A
+### 4.2. Unidirectional B → A
 
-Chiều ngược lại hoàn toàn hợp lệ khi **LDAP là nguồn thật** của dữ liệu đang xét. Ví dụ, nhóm `cn=approvers,ou=groups,...` được quản trị trực tiếp bởi đội IAM trong directory, còn ứng dụng nghiệp vụ chỉ cần nạp danh sách thành viên để xét quyền. Khi đó luồng là **LDAP → ứng dụng** cho dữ liệu thành viên nhóm. Không nên đổi chiều chỉ vì ứng dụng cũng có nút “thêm thành viên”; nếu cần thay đổi nhóm, nút đó nên tạo yêu cầu tới hệ thống quản lý nhóm có thẩm quyền.
+The reverse direction is completely valid when **LDAP is the source of truth** for the data in question. For example, the group `cn=approvers,ou=groups,...` is administered directly by the IAM team in the directory, while the business application only needs to load the member list to evaluate permissions. In that case, the flow is **LDAP → application** for group membership data. Do not reverse the direction just because the application also has an "add member" button; if group changes are needed, that button should submit a request to the authoritative group management system.
 
-### 4.3. Hai chiều A ↔ B
+### 4.3. Bidirectional A ↔ B
 
-Đồng bộ hai chiều cần nhiều quy tắc hơn một mũi tên trên sơ đồ. Chỉ nên cho phép khi yêu cầu nghiệp vụ thật sự cần dữ liệu thay đổi ở cả hai phía và có cơ chế giải quyết xung đột:
+Bidirectional sync requires far more rules than a double-headed arrow on a diagram. It should only be allowed when business requirements genuinely require data changes on both sides and a conflict resolution mechanism is in place:
 
-- **Chia quyền theo trường:** hệ thống A sở hữu `displayName`; hệ thống B sở hữu trường liên hệ do người dùng tự cập nhật. Mỗi bên chỉ ghi trường mình quản lý. Đây là hai luồng một chiều có phân quyền rõ.
-- **Chia quyền theo đối tượng:** một số tài khoản do HRIS quản lý, tài khoản dịch vụ do IAM quản lý; nguồn được xác định theo loại tài khoản.
-- **Cùng một trường có thể được sửa ở hai nơi:** phải xác định phiên bản, nguồn ưu tiên, điều kiện từ chối, cách hợp nhất hoặc quy trình duyệt thủ công. Không nên áp dụng “ai sửa sau thắng” chỉ vì dễ triển khai.
+- **Field-level ownership split:** system A owns `displayName`; system B owns user-updated contact fields. Each side only writes the fields it manages. This is actually two clearly segregated unidirectional flows.
+- **Object-level ownership split:** some accounts are managed by the HRIS, while service accounts are managed by IAM; the source is determined by account type.
+- **Same field editable in two places:** you must define versioning, source priority, rejection conditions, merge rules, or a manual approval workflow. Do not apply "last write wins" simply because it is easy to implement.
 
-Với cùng thuộc tính như `sn` hoặc `member`, hai bên cùng sửa mà không có hợp đồng đồng bộ sẽ gây vòng lặp: A ghi B, B phát hiện thay đổi lại ghi A. Cần lưu nguồn gốc sự kiện, phiên bản/checkpoint và kiểm soát không phát lại thay đổi do chính mình tạo.
+For the same attribute such as `sn` or `member`, allowing both sides to edit without a sync contract will cause an infinite loop: A writes to B, B detects a change and writes back to A. You must record event origin, version/checkpoint, and prevent echoing back changes you originated yourself.
 
-### 4.4. Luồng nhiều chặng
+### 4.4. Multi-Hop Flows
 
-Sơ đồ **HRIS → IAM → LDAP → ứng dụng** gồm các hop có trách nhiệm khác nhau: HRIS cung cấp dữ liệu nhân sự, IAM ánh xạ và cấp quyền, LDAP lưu entry, ứng dụng tiêu thụ. Đừng coi các hop độc lập thành “mọi nơi đều có quyền sửa”. Nếu IAM là hệ thống trung gian, tài liệu thiết kế phải mô tả cả đường đi, biến đổi dữ liệu và cách báo lỗi ở từng chặng.
+The **HRIS → IAM → LDAP → application** flow consists of hops with distinct responsibilities: HRIS supplies personnel data, IAM maps and provisions access, LDAP stores entries, and the application consumes them. Do not treat independent hops as "every place has write permission." If IAM acts as an intermediary system, the design document must describe the full path, data transformations, and error reporting at each hop.
 
-> **Cách gọi chiều dễ gây nhầm:** “Inbound” và “outbound” luôn phụ thuộc vào hệ thống đang xét. Với ứng dụng Java đọc LDAP, đó là **inbound vào ứng dụng** và **outbound từ LDAP**. Hãy viết rõ `LDAP → App` hoặc `HRIS → LDAP` trong tài liệu để tránh hiểu ngược.
+> **Direction terms that easily cause confusion:** "Inbound" and "outbound" always depend on the system under consideration. For a Java application reading LDAP, it is **inbound to the application** and **outbound from LDAP**. Explicitly write `LDAP → App` or `HRIS → LDAP` in documentation to avoid inverted interpretations.
 
-## 5. Cách quyết định chiều đồng bộ theo từng bước
+## 5. Step-by-Step Approach to Deciding Sync Direction
 
-1. **Liệt kê hệ thống và dữ liệu:** ứng dụng nào dùng LDAP, ai tạo tài khoản, ai quản lý nhân viên/nhóm, có directory nào khác (ví dụ Active Directory) không?
-2. **Xác định nguồn có thẩm quyền:** ai có quy trình nghiệp vụ và quyền chịu trách nhiệm cho từng thuộc tính? Quyết định theo từng trường và nhóm đối tượng.
-3. **Xác định người nhận và nhu cầu:** đích dùng dữ liệu để đăng nhập, phân quyền, hiển thị hay báo cáo? Đích có cần sửa giá trị không?
-4. **Chốt chiều và quyền ghi:** vẽ mũi tên cho mỗi tập thuộc tính, phân biệt chỉ đọc với quyền ghi; quy định ai được tạo/sửa/xóa entry.
-5. **Chọn khóa đối chiếu ổn định:** ánh xạ cùng một tài khoản giữa HRIS, IAM và LDAP mà không dựa duy nhất vào thuộc tính có thể thay đổi như `cn`, `mail` hay DN.
-6. **Quy định thời điểm và cách phát hiện thay đổi:** đồng bộ theo sự kiện, theo lịch hoặc đối soát toàn phần; ghi rõ mục tiêu độ trễ.
-7. **Định nghĩa xử lý lỗi và xung đột:** nguồn nào thắng, khi nào retry, khi nào cách ly bản ghi, khi nào cần người xử lý, xóa và ngừng cấp quyền ra sao.
-8. **Kiểm chứng với directory thực tế:** đối chiếu schema, quyền tài khoản bind, đặc tính đổi DN, hỗ trợ phát hiện thay đổi, dữ liệu đa trị và giới hạn kết quả tìm kiếm.
+1. **List systems and data:** which applications use LDAP, who creates accounts, who manages employees/groups, and are there other directories (e.g., Active Directory)?
+2. **Identify authoritative sources:** who owns the business process and accountability for each attribute? Decide per field and per object group.
+3. **Identify consumers and needs:** does the target use the data for login, authorization, display, or reporting? Does the target need to modify values?
+4. **Lock down direction and write permissions:** draw arrows for each attribute set, distinguishing read-only from write access; specify who can create/update/delete entries.
+5. **Choose a stable correlation key:** map the same account across HRIS, IAM, and LDAP without relying solely on mutable attributes like `cn`, `mail`, or DN.
+6. **Define timing and change detection:** event-driven, scheduled, or full reconciliation; specify latency targets.
+7. **Define error and conflict handling:** which source wins, when to retry, when to quarantine records, when human intervention is needed, and how deletion and deprovisioning work.
+8. **Verify against the real directory:** check schema, bind account permissions, DN rename behavior, change-detection support, multi-valued attributes, and search size limits.
 
-Một câu hỏi quyết định quan trọng là: **“Nếu LDAP và HRIS đang có hai giá trị khác nhau cho phòng ban, hệ thống nào được phép tự động sửa bên còn lại?”** Nếu chưa trả lời được, chưa đủ cơ sở để bật đồng bộ tự động thuộc tính đó.
+A decisive question is: **"If LDAP and the HRIS currently hold two different values for department, which system is allowed to automatically overwrite the other?"** If you cannot answer this yet, you do not have enough basis to enable automatic synchronization for that attribute.
 
-## 6. Chọn khóa đối chiếu: DN không phải ID nghiệp vụ bất biến
+## 6. Choosing a Correlation Key: DN Is Not an Immutable Business ID
 
-LDAP lưu entry theo **Distinguished Name (DN)**, chẳng hạn:
+LDAP stores entries by **Distinguished Name (DN)**, for example:
 
 ```ldif
 dn: uid=an.nguyen,ou=people,dc=example,dc=org
@@ -127,17 +127,17 @@ employeeNumber: HR-00421
 mail: an.nguyen@example.org
 ```
 
-Ở ví dụ này, DN giúp định vị entry trong cây; `uid` là thành phần của RDN, `employeeNumber` là mã liên kết với nhân sự. Nếu người dùng đổi tên đăng nhập hoặc chuyển từ `ou=people` sang `ou=alumni`, **DN thay đổi** dù con người không đổi. Nếu email đổi, `mail` cũng không còn dùng được làm khóa đối chiếu cũ.
+In this example, the DN locates the entry in the tree; `uid` is part of the RDN, and `employeeNumber` is the HR linkage code. If the user changes their username or moves from `ou=people` to `ou=alumni`, **the DN changes** even though the person has not changed. If the email changes, `mail` can no longer serve as the old correlation key either.
 
-Một thiết kế thường cần **mã định danh ổn định do hệ thống nguồn quản lý**, ví dụ mã nhân viên bất biến của HRIS hoặc một ID định danh được IAM phát hành. Trước khi dùng `employeeNumber` làm khóa đối chiếu, phải kiểm tra tính đầy đủ, duy nhất, khả năng bị tái sử dụng và chính sách thay đổi của tổ chức; LDAP schema không tự bảo đảm tính duy nhất toàn cục cho mọi thuộc tính.
+A sound design typically requires a **stable identifier managed by the source system**, such as an immutable HRIS employee ID or an identity ID issued by IAM. Before using `employeeNumber` as the correlation key, verify its completeness, uniqueness, potential for reuse, and organizational change policy; LDAP schema does not automatically guarantee global uniqueness for every attribute.
 
-Một số directory cung cấp ID nội bộ như `entryUUID` (tùy máy chủ LDAP) hoặc `objectGUID` (Active Directory). Chúng có thể hữu ích để theo dõi entry, nhưng phải kiểm tra khả năng hỗ trợ, quyền đọc và vòng đời ID khi di chuyển, xóa hoặc tạo lại entry. Không coi tên thuộc tính hoặc định dạng của chúng là phổ quát cho mọi LDAP server.
+Some directories provide internal IDs such as `entryUUID` (depending on the LDAP server) or `objectGUID` (Active Directory). These can be useful for tracking entries, but you must verify support, read permissions, and ID lifecycle during entry moves, deletions, or recreations. Do not assume their attribute names or formats are universal across all LDAP servers.
 
-**Nguyên tắc:** khóa đối chiếu người/tài khoản giữa hệ thống cần ổn định theo nghiệp vụ; DN là địa chỉ hiện tại của entry. Hãy lưu mối liên hệ giữa hai giá trị và xử lý rõ sự kiện rename/move.
+**Rule of thumb:** the cross-system person/account correlation key must be business-stable; the DN is the entry's current address. Store the association between both values and handle rename/move events explicitly.
 
-## 7. Thiết kế ranh giới truy cập với Spring Data LDAP
+## 7. Designing Access Boundaries with Spring Data LDAP
 
-Giả sử ứng dụng Java là **consumer chỉ đọc** của LDAP, còn IAM có quyền provision tài khoản. Ta ánh xạ entry về đối tượng Java với ODM và giới hạn thao tác của tầng ứng dụng vào đọc/truy vấn.
+Suppose the Java application is a **read-only consumer** of LDAP, while IAM holds account provisioning permissions. We map entries to Java objects using ODM and restrict application-layer operations to reading/querying.
 
 ```java
 import javax.naming.Name;
@@ -168,7 +168,7 @@ public class DirectoryAccount {
 }
 ```
 
-Ví dụ dùng repository để tra cứu:
+Example using a repository for lookup:
 
 ```java
 import java.util.List;
@@ -180,9 +180,9 @@ public interface DirectoryAccountRepository
 }
 ```
 
-`findByEmployeeNumber(...)` giúp ứng dụng tra cứu entry dựa trên thuộc tính LDAP đã ánh xạ. Dù phương thức trả về một hoặc nhiều kết quả, ứng dụng vẫn phải kiểm tra yêu cầu **duy nhất** trước khi nhận đây là một tài khoản xác định; không được lấy phần tử đầu tiên và bỏ qua bản ghi trùng.
+`findByEmployeeNumber(...)` helps the application look up entries by a mapped LDAP attribute. Even when the method returns one or more results, the application must verify **uniqueness** before accepting it as a single deterministic account; never grab the first element and ignore duplicate records.
 
-Khi cần chỉ rõ vùng tìm kiếm, có thể dùng `LdapTemplate` cùng trình xây dựng LDAP filter:
+When you need to specify the search scope explicitly, you can use `LdapTemplate` with the LDAP filter builder:
 
 ```java
 import java.util.List;
@@ -206,89 +206,89 @@ public class AccountDirectoryReader {
 }
 ```
 
-Giả định `LdapContextSource` đã cấu hình base DN `dc=example,dc=org`, nên `ou=people` là nhánh tương đối với base đó; thư mục thực tế phải hỗ trợ thuộc tính và object class được sử dụng. `LdapQueryBuilder` giúp escape giá trị filter đúng cách, tránh việc nối chuỗi nguy hiểm như `"(employeeNumber=" + hrId + ")"`. Nếu cần xây DN, hãy dùng `LdapNameBuilder` thay vì ghép chuỗi từ input.
+Assuming `LdapContextSource` is configured with base DN `dc=example,dc=org`, `ou=people` is the branch relative to that base; the actual directory must support the attributes and object classes used. `LdapQueryBuilder` properly escapes filter values, avoiding dangerous string concatenation such as `"(employeeNumber=" + hrId + ")"`. If you need to construct a DN, use `LdapNameBuilder` instead of concatenating raw input strings.
 
-**Không nên xem việc kế thừa `LdapRepository` là hàng rào quyền:** interface vẫn cung cấp các thao tác ghi như `save` hoặc `delete`. Trong kiến trúc chỉ đọc, tầng service chỉ công khai thao tác tra cứu, không gọi phương thức ghi và dùng **tài khoản bind LDAP chỉ có quyền đọc**. Quyền trên directory là lớp kiểm soát cuối cùng. Khi triển khai, cần cấu hình kết nối bảo vệ bằng LDAPS/StartTLS cùng xác thực chứng chỉ máy chủ.
+**Do not treat extending `LdapRepository` as an access control barrier:** the interface still exposes write methods like `save` or `delete`. In a read-only architecture, the service layer should expose only lookup operations, avoid calling write methods, and use a **read-only LDAP bind account**. Directory permissions are the final line of defense. In deployment, configure connections protected by LDAPS/StartTLS with server certificate validation.
 
-Nếu hệ thống được chỉ định làm **writer vào LDAP**, tách riêng thành dịch vụ provision có trách nhiệm áp dụng thay đổi. Khi đó cần quyết định trước thao tác `LdapTemplate.bind(...)`/tạo mới, `modifyAttributes(...)`/sửa thuộc tính, `rename(...)`/đổi DN và `unbind(...)`/xóa, cùng cách repository nhận biết entry mới. Đó là các thao tác LDAP chịu schema và ACL; đừng xem chúng là `INSERT`/`UPDATE` SQL đơn giản.
+If a system is designated as an **LDAP writer**, isolate it into a provisioning service responsible for applying changes. In that case, decide in advance how `LdapTemplate.bind(...)`/creation, `modifyAttributes(...)`/attribute updates, `rename(...)`/DN changes, and `unbind(...)`/deletion work, as well as how the repository detects new entries. These are LDAP operations governed by schema and ACLs; do not treat them like simple SQL `INSERT`/`UPDATE` statements.
 
-## 8. Hợp đồng đồng bộ phải quy định trạng thái, xung đột và xóa
+## 8. The Sync Contract Must Define State, Conflicts, and Deletions
 
-Giả sử quy tắc là **HRIS có thẩm quyền cho phòng ban**, **IAM có thẩm quyền cho `uid` và cấp quyền**, còn LDAP lưu trạng thái đã provision. Một hợp đồng đồng bộ đủ rõ có thể quy định:
+Suppose the rule is that **HRIS is authoritative for departments**, **IAM is authoritative for `uid` and access provisioning**, and LDAP stores the provisioned state. A sufficiently clear sync contract might specify:
 
-| Tình huống | Quyết định | Hành động kỳ vọng |
+| Scenario | Decision | Expected Action |
 |---|---|---|
-| HRIS đổi phòng ban | HRIS thắng cho thuộc tính phòng ban | IAM chuyển đổi, cập nhật LDAP, ghi nhận phiên bản đã áp dụng |
-| Ứng dụng sửa tên hiển thị cục bộ | Chỉ thay đổi dữ liệu cục bộ nếu ứng dụng sở hữu trường đó | Không tự ghi `cn` ngược vào LDAP |
-| LDAP có phòng ban khác HRIS | Sai lệch tại bản sao LDAP | Ghi log chẩn đoán, đối soát và áp lại giá trị nguồn theo chính sách |
-| Hai nhân viên trỏ tới cùng khóa đối chiếu | Không xác định được tài khoản duy nhất | Cách ly bản ghi, báo lỗi dữ liệu; không cập nhật bừa |
-| `uid` hoặc OU thay đổi | IAM quản lý tên/vị trí entry | Đổi DN có kiểm soát, cập nhật liên kết hoặc tham chiếu cần thiết |
-| Nhân viên nghỉ việc | HRIS quyết định trạng thái; IAM quyết định cách thu hồi | Vô hiệu hóa/thu hồi quyền theo loại directory, chính sách lưu trữ và kiểm toán |
-| Bản ghi bị mất khỏi đợt đồng bộ gia tăng | Chưa đủ kết luận là đã xóa ở nguồn | Đối soát lại; chỉ xóa khi có sự kiện xóa hoặc chứng cứ đầy đủ |
+| HRIS changes department | HRIS wins for the department attribute | IAM transforms, updates LDAP, and records the applied version |
+| Application edits display name locally | Only changes local data if the application owns that field | Do not write `cn` back to LDAP |
+| LDAP has a different department from HRIS | Drift in the LDAP replica | Log diagnostics, reconcile, and reapply the source value per policy |
+| Two employees point to the same correlation key | Cannot identify a unique account | Quarantine records, raise a data error; do not update blindly |
+| `uid` or OU changes | IAM manages entry naming/location | Perform controlled DN rename and update necessary links or references |
+| Employee leaves the company | HRIS determines status; IAM determines revocation method | Disable/revoke access according to directory type, retention, and audit policies |
+| Record missing from incremental sync batch | Insufficient evidence of deletion at source | Reconcile again; delete only when a delete event or sufficient proof exists |
 
-Đặc biệt, **“xóa khỏi nguồn”**, **“không thấy trong kết quả tìm kiếm”**, **“vô hiệu hóa tài khoản”** và **“xóa entry LDAP”** là bốn sự kiện khác nhau. Một LDAP search có thể không trả entry vì search base, quyền ACL hoặc giới hạn kết quả; do đó không được biến một lần tìm kiếm không thấy thành lệnh xóa. Cách khóa tài khoản cũng phụ thuộc directory/schema; không có một thuộc tính `disabled` chuẩn chung cho mọi LDAP server.
+In particular, **"deleted at source,"** **"not found in search results,"** **"account disabled,"** and **"LDAP entry deleted"** are four distinct events. An LDAP search may omit an entry due to search base, ACL permissions, or search size limits; therefore, never turn a single missed search result into a delete command. Account locking mechanisms also depend on the directory/schema; there is no single universal `disabled` attribute across all LDAP servers.
 
-Với nhóm LDAP, thành viên thường được biểu diễn bằng thuộc tính đa trị như `member` hoặc `uniqueMember` trên entry nhóm (tùy object class). Nếu đồng bộ nhóm từ IAM, hãy phân biệt **thay thế toàn bộ tập thành viên** với **thêm/bớt một thành viên**; bản sao một phần hoặc cập nhật đồng thời có thể làm mất thành viên hợp lệ.
+For LDAP groups, membership is typically represented by a multi-valued attribute such as `member` or `uniqueMember` on the group entry (depending on the object class). When syncing groups from IAM, distinguish between **replacing the entire member set** and **adding/removing a single member**; partial replicas or concurrent updates can silently drop valid members.
 
-## 9. Chọn cơ chế đồng bộ theo yêu cầu độ trễ
+## 9. Choosing a Sync Mechanism Based on Latency Requirements
 
-Sau khi xác định nguồn và chiều, mới chọn cách vận chuyển dữ liệu:
+Only after determining sources and directions should you choose the data transport mechanism:
 
-| Cơ chế | Phù hợp khi | Rủi ro và cách bù |
+| Mechanism | Best Suited When | Risks and Compensations |
 |---|---|---|
-| Theo sự kiện từ nguồn | Cần cập nhật nhanh khi HRIS/IAM phát sinh thay đổi | Sự kiện có thể trễ, mất hoặc đến nhiều lần; cần retry và đối soát |
-| Theo lịch/polling | Nguồn không phát sự kiện hoặc chấp nhận độ trễ | Phải có checkpoint an toàn, phân trang và phát hiện xóa |
-| Đồng bộ đầy đủ/reconciliation | Khởi tạo hoặc sửa sai lệch định kỳ | Tốn tài nguyên; phải phân biệt thiếu dữ liệu vì lỗi đọc với xóa thật |
-| Delta từ directory | LDAP server có cơ chế change log, sync control hoặc API thay đổi phù hợp | Hỗ trợ và ngữ nghĩa phụ thuộc máy chủ; cần xử lý mất checkpoint |
+| Event-driven from source | Fast updates needed when HRIS/IAM changes occur | Events can arrive late, be lost, or duplicate; requires retries and reconciliation |
+| Scheduled / polling | Source does not emit events or latency is acceptable | Needs safe checkpoints, pagination, and deletion detection |
+| Full sync / reconciliation | Initial load or periodic drift repair | Resource-intensive; must distinguish read failures from true deletions |
+| Directory delta | LDAP server provides a suitable change log, sync control, or change API | Support and semantics are server-dependent; must handle lost checkpoints |
 
-Một số directory cung cấp `modifyTimestamp` và các cơ chế đồng bộ thay đổi riêng. **Chỉ dựa vào thời điểm sửa gần nhất thường chưa đủ** để bảo đảm không bỏ sót: có khác biệt đồng hồ, giới hạn kết quả, trùng thời điểm và trường hợp entry bị xóa/di chuyển. Không mặc định mọi LDAP server đều có changelog hay hỗ trợ cùng một LDAP Sync control. Hãy kiểm tra khả năng thực tế của server rồi chọn cách lưu checkpoint và đối soát.
+Some directories provide `modifyTimestamp` and proprietary change-sync mechanisms. **Relying solely on last-modified timestamps is usually insufficient** to guarantee zero missed changes: clock skew, search limits, identical timestamps, and entry deletions/moves can all cause gaps. Never assume every LDAP server has a changelog or supports the same LDAP Sync control. Inspect your server's actual capabilities before selecting a checkpointing and reconciliation strategy.
 
-**LDAP replication** (sao chép giữa các máy chủ directory) cũng khác **đồng bộ nghiệp vụ** giữa HRIS, IAM, LDAP và ứng dụng. Replication giữ dữ liệu trong hạ tầng directory; nó không tự giải quyết ai có thẩm quyền cho phòng ban hay cách xử lý xung đột giữa HRIS và IAM.
+**LDAP replication** (copying data between directory servers) is also distinct from **business synchronization** across HRIS, IAM, LDAP, and applications. Replication keeps data consistent within the directory infrastructure; it does not resolve who is authoritative for departments or how conflicts between HRIS and IAM are handled.
 
-### Ví dụ quy trình đồng bộ một chiều từ nguồn tới LDAP
+### Example Unidirectional Sync Workflow from Source to LDAP
 
-Mô tả ở mức quy trình, không phải mã API chạy trực tiếp:
+Process-level description, not runnable API code:
 
 ```text
-1. Nhận bản ghi thay đổi từ HRIS/IAM kèm sourceId và version.
-2. Kiểm tra quyền sở hữu trường; validate dữ liệu và mapping LDAP schema.
-3. Tìm entry bằng khóa đối chiếu đã thống nhất; phát hiện 0/1/n kết quả.
-4. Nếu chưa có và được phép cấp phát: tạo entry với DN hợp lệ.
-5. Nếu đã có: chỉ cập nhật thuộc tính do nguồn này sở hữu.
-6. Nếu cần đổi uid/OU: thực hiện rename/move theo chính sách.
-7. Nếu nghỉ việc hoặc bị xóa ở nguồn: áp dụng chính sách thu hồi quyền.
-8. Ghi kết quả, lỗi, version/checkpoint; chỉ xác nhận hoàn tất sau khi ghi thành công.
-9. Định kỳ đối soát đầy đủ để phát hiện và sửa sai lệch.
+1. Receive change record from HRIS/IAM with sourceId and version.
+2. Verify field ownership; validate data and LDAP schema mapping.
+3. Look up entry using the agreed correlation key; detect 0/1/n results.
+4. If absent and provisioning is allowed: create entry with a valid DN.
+5. If present: update only attributes owned by this source.
+6. If uid/OU changes are needed: perform rename/move according to policy.
+7. If terminated or deleted at source: apply access revocation policy.
+8. Record outcome, errors, and version/checkpoint; acknowledge completion only after successful write.
+9. Run periodic full reconciliation to detect and repair drift.
 ```
 
-Các bước cần **idempotent**: phát lại cùng sự kiện không được tạo thêm tài khoản hoặc nhân đôi thành viên nhóm. Nếu cập nhật nhiều entry, không mặc định có giao dịch ACID trải nhiều entry như RDBMS; cần lưu tiến độ, retry có giới hạn và quy trình bù trừ khi một phần thành công.
+Steps must be **idempotent**: replaying the same event must not create duplicate accounts or duplicate group members. When updating multiple entries, do not assume multi-entry ACID transactions like an RDBMS; persist progress, use bounded retries, and implement compensating workflows for partial successes.
 
-## 10. Kiểm thử thiết kế nguồn và chiều đồng bộ
+## 10. Testing the Source and Sync Direction Design
 
-Trước khi cho một luồng tự động ghi vào LDAP thật, hãy chuẩn bị directory thử nghiệm có schema/ACL tương đồng và kiểm tra:
+Before allowing an automated flow to write to production LDAP, prepare a test directory with matching schema/ACLs and verify:
 
-1. **Nguồn đúng:** sửa phòng ban tại nguồn có thẩm quyền, xác nhận đích nhận; sửa trái phép tại bản sao không ghi ngược vào nguồn.
-2. **Định danh:** đổi email, `uid` hoặc OU, bảo đảm vẫn khớp đúng người và không tạo tài khoản trùng.
-3. **Tạo và cập nhật:** object class, thuộc tính MUST/MAY, thuộc tính đơn trị/đa trị, RDN và base DN phù hợp.
-4. **Xung đột:** hai hệ thống sửa cùng trường, sự kiện đến sai thứ tự, nhận trùng và nhận lại sự kiện cũ.
-5. **Ngừng cấp quyền:** nhân viên nghỉ việc, nhóm bị thu hồi, tìm kiếm không thấy tạm thời, bảo đảm không xóa nhầm.
-6. **Khả năng phục hồi:** directory không truy cập được, giới hạn kích thước search, mất kết nối giữa chừng, checkpoint bị lệch.
-7. **Bảo mật:** chứng chỉ LDAPS/StartTLS, tài khoản bind quyền tối thiểu, dữ liệu nhạy cảm, ký tự đặc biệt trong LDAP filter/DN và audit thao tác ghi.
+1. **Correct source:** update department at the authoritative source and confirm the target receives it; unauthorized edits on the replica do not write back to the source.
+2. **Identity:** change email, `uid`, or OU, ensuring the same person remains matched without creating duplicate accounts.
+3. **Create and update:** appropriate object classes, MUST/MAY attributes, single-valued/multi-valued attributes, RDN, and base DN.
+4. **Conflicts:** two systems editing the same field, out-of-order events, duplicate deliveries, and replayed stale events.
+5. **Deprovisioning:** employee termination, group revocation, temporary search misses—ensuring no accidental deletions.
+6. **Resilience:** unreachable directory, search size limits, mid-flight disconnects, and skewed checkpoints.
+7. **Security:** LDAPS/StartTLS certificates, least-privilege bind accounts, sensitive data, special characters in LDAP filters/DNs, and write auditing.
 
-Một hệ thống đồng bộ không chỉ cần “dữ liệu cuối cùng giống nhau”, mà còn phải trả lời: **dữ liệu đó đến từ nguồn nào, ai có quyền đổi, cập nhật nào bị bỏ qua, và có thể truy vết vì sao không?** Bên cạnh log kỹ thuật, nên theo dõi số lượng bản ghi đã xử lý, độ trễ, số xung đột, số lần retry, lỗi schema/ACL và số tài khoản bị cách ly.
+A sync system should not merely achieve "eventual matching data"; it must also answer: **where did this data come from, who is permitted to change it, which updates were skipped, and can we trace why?** Alongside technical logs, monitor processed record counts, latency, conflict counts, retry counts, schema/ACL errors, and quarantined accounts.
 
-## 11. Bài tập thiết kế
+## 11. Design Exercise
 
-Hệ thống có HRIS quản lý hồ sơ nhân viên, IAM cấp phát tài khoản LDAP và một ứng dụng dùng Spring Data LDAP đọc người dùng/nhóm. Một nhân viên đổi phòng ban, đồng thời quản trị viên ứng dụng sửa phòng ban ngay trên màn hình ứng dụng. Sau đó tài khoản được chuyển từ `ou=people` sang `ou=alumni`.
+A system consists of an HRIS managing employee profiles, IAM provisioning LDAP accounts, and an application using Spring Data LDAP to read users/groups. An employee changes departments, while at the same time an application administrator edits the department directly in the application UI. Later, the account is moved from `ou=people` to `ou=alumni`.
 
-Hãy tự trả lời:
+Answer for yourself:
 
-1. Nguồn nào có quyền quyết định phòng ban, nguồn nào quyết định OU/tình trạng tài khoản?
-2. Ứng dụng nên viết thẳng về LDAP hay gửi yêu cầu đến hệ thống có thẩm quyền?
-3. Khóa nào giữ được liên kết người dùng khi DN đổi? Cần bảo đảm đặc tính gì của khóa?
-4. Nếu một lần search LDAP không thấy entry, có đủ căn cứ xóa tài khoản khỏi ứng dụng không?
-5. Bảng ma trận và log đồng bộ phải ghi gì để xác minh luồng đang hoạt động đúng?
+1. Which source has authority over the department, and which source decides the OU/account status?
+2. Should the application write directly to LDAP or submit a request to the authoritative system?
+3. Which key preserves the user linkage when the DN changes? What properties must that key guarantee?
+4. If a single LDAP search does not return the entry, is that sufficient grounds to delete the account from the application?
+5. What must the ownership matrix and sync logs record to verify that the flow is working properly?
 
-**Gợi ý đối chiếu:** Trong thiết kế ví dụ, HRIS sở hữu phòng ban, IAM chịu trách nhiệm provision và chính sách chuyển OU, ứng dụng chỉ đọc LDAP. Khóa liên kết nên là định danh nghiệp vụ ổn định đã kiểm chứng tính duy nhất; không dựa duy nhất vào DN hoặc email. Việc không tìm thấy entry phải được xác minh trong bối cảnh base DN, ACL và trạng thái đồng bộ trước khi quyết định vô hiệu hóa/xóa bản sao.
+**Reference Hints:** In the example design, HRIS owns the department, IAM is responsible for provisioning and OU transition policy, and the application only reads LDAP. The correlation key should be a stable business identifier with verified uniqueness; never rely solely on DN or email. A missing entry in a search must be verified against base DN, ACLs, and sync state before deciding to disable/delete the replica.
 
-**Ghi nhớ:** Với Spring Data LDAP, trước khi viết repository, `LdapTemplate` hay luồng CRUD, hãy thống nhất **ai sở hữu dữ liệu nào, dữ liệu đi theo chiều nào và điều gì xảy ra khi hai nơi khác nhau**. LDAP là thư mục entry theo DN, `objectClass` và schema; sự tiện lợi của ánh xạ Java không thay thế các quyết định về nguồn dữ liệu, quyền ghi, bảo mật và kiểm thử đồng bộ.
+**Key Takeaway:** With Spring Data LDAP, before writing a repository, `LdapTemplate`, or CRUD flow, agree on **who owns which data, which direction data flows, and what happens when two places disagree**. LDAP is a directory of entries governed by DNs, `objectClass`, and schema; the convenience of Java mapping does not replace decisions on data ownership, write permissions, security, and sync testing.

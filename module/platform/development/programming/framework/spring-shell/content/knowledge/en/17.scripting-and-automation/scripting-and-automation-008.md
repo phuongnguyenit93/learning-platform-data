@@ -1,12 +1,12 @@
-# Truyền cấu hình và dữ liệu đầu vào một cách có thể tái hiện
+# Passing Configuration and Input Data Reproducibly
 
-Một tác vụ CLI chỉ có thể chạy lại đáng tin cậy khi biết rõ nó đã dùng cấu hình nào, dữ liệu đầu vào nào và command nào. Nếu một lần chạy lấy cấu hình từ file mặc định, lần khác lấy từ biến môi trường, còn dữ liệu được nhập trực tiếp trong terminal, rất khó giải thích vì sao hai kết quả khác nhau.
+A CLI task can only be re-run reliably when you know exactly which configuration, input data, and commands it used. If one run picks up configuration from a default file, another picks it up from environment variables, and data is typed directly in the terminal, it becomes very hard to explain why two runs produced different outcomes.
 
-Với Spring Shell 4.x, nên tách rõ bốn loại đầu vào: **cấu hình ứng dụng**, **tham số của command**, **file dữ liệu nghiệp vụ** và **script chứa nhiều command**. Spring Boot cung cấp cơ chế externalized configuration để nạp cấu hình từ YAML, properties, biến môi trường, JVM system properties và command-line properties. Spring Shell `NonInteractiveShellRunner` thực thi một command hoặc một script file. Bài viết kết hợp các cơ chế này thành một quy trình chạy có thể ghi nhận và tái hiện.
+With Spring Shell 4.x, you should cleanly separate four types of input: **application configuration**, **command parameters**, **business data files**, and **scripts containing multiple commands**. Spring Boot provides externalized configuration to load settings from YAML, properties, environment variables, JVM system properties, and command-line properties. Spring Shell's `NonInteractiveShellRunner` executes a single command or a script file. This article combines these mechanisms into an auditable and reproducible execution workflow.
 
-## 1. Phân biệt cấu hình, tham số command và dữ liệu đầu vào
+## 1. Distinguishing Configuration, Command Parameters, and Input Data
 
-Ba loại dữ liệu thường xuất hiện trong một lệnh import:
+Three types of data commonly appear in an import invocation:
 
 ```bash
 java -jar catalog-cli.jar customer-import \
@@ -15,28 +15,28 @@ java -jar catalog-cli.jar customer-import \
   --dry-run
 ```
 
-- **Cấu hình ứng dụng:** các giá trị mặc định hoặc hành vi theo môi trường, ví dụ batch size mặc định, định dạng ngày, timezone, endpoint dịch vụ.
-- **Tham số command:** giá trị chỉ áp dụng cho lần gọi này, ví dụ file cần import, mã lần chạy, chế độ dry-run hoặc batch size ghi đè.
-- **Dữ liệu nghiệp vụ:** nội dung file CSV/JSON hoặc dữ liệu khác mà command xử lý.
-- **Script:** file văn bản chứa một chuỗi command Spring Shell để thực thi theo thứ tự.
+- **Application configuration:** default values or environment-specific behavior, such as default batch size, date format, timezone, and service endpoints.
+- **Command parameters:** values applying only to this invocation, such as the file to import, run ID, dry-run mode, or an overridden batch size.
+- **Business data:** the contents of CSV/JSON files or other data processed by the command.
+- **Script:** a text file containing a sequence of Spring Shell commands to execute in order.
 
-Không nên nhầm file script với file dữ liệu. `@commands.txt` là danh sách command; `--input=customers.csv` trỏ tới dữ liệu mà một command xử lý.
+Do not confuse a script file with a data file. `@commands.txt` is a list of commands; `--input=customers.csv` points to the data processed by a single command.
 
-| Loại đầu vào | Ví dụ | Nơi quản lý phù hợp |
+| Input type | Example | Appropriate management location |
 |---|---|---|
-| Cấu hình dùng chung | `catalog.import.batch-size` | `application.yml`, profile, environment hoặc JVM property |
-| Tham số một lần chạy | `--input`, `--dry-run`, `--run-id` | Option/argument của command |
-| Dữ liệu lớn | `customers.csv`, `orders.json` | File riêng, object storage hoặc nguồn dữ liệu đã định danh |
-| Chuỗi thao tác | `@commands.txt` | Script Spring Shell được quản lý cùng quy trình automation |
-| Bí mật | API token, mật khẩu database | Secret store hoặc config tree; không nhúng vào script |
+| Shared configuration | `catalog.import.batch-size` | `application.yml`, profile, environment, or JVM property |
+| Per-run parameters | `--input`, `--dry-run`, `--run-id` | Command options/arguments |
+| Large data | `customers.csv`, `orders.json` | Dedicated file, object storage, or identified data source |
+| Operation sequence | `@commands.txt` | Spring Shell script managed alongside automation workflows |
+| Secrets | API token, database password | Secret store or config tree; never embedded in scripts |
 
-Việc phân loại rõ ràng giúp người vận hành biết giá trị nào cần cố định để tái hiện, giá trị nào được thay đổi theo từng lần chạy và dữ liệu nào cần bảo vệ.
+Clear classification helps operators know which values must stay fixed for reproducibility, which vary per run, and which data must be protected.
 
-## 2. Đưa cấu hình ra khỏi command
+## 2. Externalizing Configuration Outside Commands
 
-Spring Boot hỗ trợ externalized configuration từ nhiều nguồn. Có thể giữ giá trị mặc định trong `application.yml`, ghi đè theo môi trường bằng `application-prod.yml`, hoặc cung cấp file cấu hình bên ngoài artifact khi triển khai.
+Spring Boot supports externalized configuration from multiple sources. You can keep defaults in `application.yml`, override per environment with `application-prod.yml`, or supply external configuration files outside the artifact at deployment time.
 
-Ví dụ `application.yml`:
+Example `application.yml`:
 
 ```yaml
 catalog:
@@ -49,7 +49,7 @@ catalog:
     delimiter: ","
 ```
 
-File cấu hình theo profile có thể ghi đè một số giá trị. Ví dụ `application-automation.yml`:
+Profile-specific configuration files can override selected values. Example `application-automation.yml`:
 
 ```yaml
 catalog:
@@ -57,11 +57,11 @@ catalog:
     batch-size: 250
 ```
 
-Kích hoạt profile `automation` khi chạy ứng dụng. Cách truyền profile sẽ được trình bày ở phần sau; với CLI non-interactive, nên đặt cấu hình khởi động qua environment hoặc JVM property để dành process arguments cho command Spring Shell.
+Activate the `automation` profile when running the application. How to pass profiles is covered in a later section; for a non-interactive CLI, place startup configuration in environment or JVM properties to reserve process arguments for Spring Shell commands.
 
-### Dùng `@ConfigurationProperties` để bind cấu hình có cấu trúc
+### Using `@ConfigurationProperties` to Bind Structured Configuration
 
-Khi có nhiều thuộc tính liên quan, dùng `@ConfigurationProperties` thay vì rải nhiều `@Value` trong command hoặc service.
+When multiple related properties exist, use `@ConfigurationProperties` instead of scattering `@Value` annotations across commands or services.
 
 ```java
 import jakarta.validation.constraints.Min;
@@ -82,7 +82,7 @@ public record ImportProperties(
 }
 ```
 
-Đăng ký quét configuration properties ở lớp ứng dụng:
+Register configuration properties scanning on the application class:
 
 ```java
 import org.springframework.boot.autoconfigure.SpringBootApplication;
@@ -98,9 +98,9 @@ public class CatalogCliApplication {
 }
 ```
 
-Khi có dependency Bean Validation phù hợp, các constraint như `@Min` và `@NotBlank` giúp phát hiện cấu hình sai ngay lúc khởi động. Service có thể nhận `ImportProperties` qua constructor và dùng chung một cấu hình đã bind.
+With the appropriate Bean Validation dependency present, constraints like `@Min` and `@NotBlank` catch misconfiguration immediately at startup. Services can receive `ImportProperties` via constructor injection and share the same bound configuration.
 
-Để kích hoạt các constraint Jakarta Validation trên configuration properties, thêm `spring-boot-starter-validation` vào ứng dụng.
+To enable Jakarta Validation constraints on configuration properties, add `spring-boot-starter-validation` to the application.
 
 ```java
 import org.springframework.stereotype.Service;
@@ -120,37 +120,37 @@ public class CustomerImportService {
 }
 ```
 
-Với cấu hình dạng record, các giá trị được gom vào một đối tượng bất biến, dễ kiểm tra và dễ ghi lại trong báo cáo lần chạy.
+With record-based configuration, values are grouped into an immutable object that is easy to inspect and record in a run report.
 
-## 3. Hiểu thứ tự ưu tiên của các nguồn cấu hình
+## 3. Understanding Precedence of Configuration Sources
 
-Khi cùng một property xuất hiện ở nhiều nguồn, Spring Boot áp dụng thứ tự ưu tiên. Nguồn có ưu tiên cao hơn ghi đè nguồn thấp hơn. Với ứng dụng CLI thông thường, có thể ghi nhớ thứ tự khái quát sau, từ thấp đến cao:
+When the same property appears in multiple sources, Spring Boot applies a precedence order. Higher-priority sources override lower-priority ones. For a typical CLI application, remember this general order from lowest to highest:
 
-1. Giá trị mặc định do ứng dụng khai báo.
-2. Cấu hình trong file được đóng gói cùng JAR.
-3. File cấu hình profile được đóng gói cùng JAR.
-4. File cấu hình bên ngoài JAR và file profile bên ngoài.
-5. Biến môi trường của hệ điều hành.
+1. Default values declared by the application.
+2. Configuration in files packaged inside the JAR.
+3. Profile-specific configuration files packaged inside the JAR.
+4. Configuration files and profile files external to the JAR.
+5. Operating system environment variables.
 6. Java system properties (`-Dkey=value`).
 7. `SPRING_APPLICATION_JSON`.
-8. Command-line properties của Spring Boot (`--key=value`).
+8. Spring Boot command-line properties (`--key=value`).
 
-Thứ tự chi tiết còn có các nguồn như `@PropertySource`, JNDI và servlet parameters; các nguồn này thường không xuất hiện trong một CLI độc lập. Hãy xem tài liệu Externalized Configuration của đúng phiên bản Spring Boot nếu ứng dụng dùng thêm những nguồn đó.
+The full order also includes sources such as `@PropertySource`, JNDI, and servlet parameters, which typically do not appear in a standalone CLI. Consult the Externalized Configuration documentation for your exact Spring Boot version if the application uses any of those sources.
 
-Ví dụ `catalog.import.batch-size` được đặt là `500` trong `application.yml`, `250` trong `application-automation.yml` và `100` trong biến môi trường `CATALOG_IMPORT_BATCH_SIZE`. Khi profile `automation` được bật, giá trị từ environment có ưu tiên cao hơn file cấu hình và được dùng là `100`.
+For example, suppose `catalog.import.batch-size` is set to `500` in `application.yml`, `250` in `application-automation.yml`, and `100` in the `CATALOG_IMPORT_BATCH_SIZE` environment variable. When the `automation` profile is active, the environment variable takes precedence over configuration files and resolves to `100`.
 
-Không nên để người vận hành phải đoán property nào đang thắng. Với mỗi lần chạy cần tái hiện, hãy ghi lại profile, đường dẫn file cấu hình, các biến môi trường quan trọng (không ghi secret) và các override được truyền vào.
+Operators should never have to guess which property wins. For every run that needs to be reproducible, record the active profile, config file paths, key environment variables (excluding secrets), and passed overrides.
 
-## 4. Chọn đúng `spring.config.location` hoặc `spring.config.additional-location`
+## 4. Choosing `spring.config.location` or `spring.config.additional-location` Properly
 
-Spring Boot có hai property thường dùng để nạp cấu hình ngoài JAR:
+Spring Boot provides two properties commonly used to load configuration outside the JAR:
 
-- `spring.config.location`: thay thế các vị trí mặc định mà Spring Boot tìm file cấu hình.
-- `spring.config.additional-location`: thêm vị trí cấu hình mới bên cạnh các vị trí mặc định. Giá trị từ vị trí bổ sung có thể ghi đè giá trị mặc định.
+- `spring.config.location`: replaces the default locations where Spring Boot searches for configuration files.
+- `spring.config.additional-location`: adds new configuration locations alongside the default locations. Values from additional locations can override default values.
 
-Trong đa số tình huống triển khai, `spring.config.additional-location` phù hợp hơn vì vẫn giữ các giá trị mặc định đã đóng gói trong ứng dụng.
+In most deployment scenarios, `spring.config.additional-location` is preferable because it retains defaults packaged inside the application.
 
-Ví dụ file `config/automation.yml`:
+Example `config/automation.yml` file:
 
 ```yaml
 catalog:
@@ -163,7 +163,7 @@ catalog:
     delimiter: ","
 ```
 
-Có thể chỉ định file này bằng JVM system property trước `-jar`:
+You can specify this file via a JVM system property before `-jar`:
 
 ```bash
 java \
@@ -173,24 +173,24 @@ java \
   customer-import --input=./data/customers.csv --run-id=import-2026-11-26
 ```
 
-Nếu file cấu hình bắt buộc phải tồn tại, không dùng tiền tố `optional:`. Khi file không tồn tại, ứng dụng sẽ dừng lúc khởi động và báo lỗi cấu hình thay vì âm thầm chạy bằng default.
+If the configuration file must exist, do not use the `optional:` prefix. When the file is missing, the application will fail at startup with a configuration error instead of silently running with defaults.
 
-Nếu cần thay toàn bộ vị trí tìm kiếm mặc định, dùng `spring.config.location`. Hãy cẩn thận vì các file `application.yml` đã đóng gói có thể không còn được nạp nếu không được thêm lại vào danh sách location.
+If you need to replace all default search locations, use `spring.config.location`. Be careful because packaged `application.yml` files may no longer be loaded unless added back to the location list.
 
-## 5. Tách cấu hình khởi động khỏi command arguments của Spring Shell
+## 5. Separating Startup Configuration from Spring Shell Command Arguments
 
-Spring Shell 4 mặc định chạy interactive mode. Để thực thi command từ process arguments, đặt `spring.shell.interactive.enabled=false`. Non-interactive runner nhận một command hoặc script file rồi kết thúc.
+Spring Shell 4 runs in interactive mode by default. To execute commands from process arguments, set `spring.shell.interactive.enabled=false`. The non-interactive runner executes a single command or script file and exits.
 
-Một điểm dễ nhầm là Spring Boot cũng đọc các application arguments bắt đầu bằng `--` và mặc định đưa chúng vào Spring `Environment` như command-line properties. Các property này có độ ưu tiên cao hơn file cấu hình. Vì vậy, nếu dùng cùng một dòng lệnh cho cả cấu hình Boot và option command, cần xác định rõ token nào thuộc lớp nào.
+A common point of confusion is that Spring Boot also reads application arguments starting with `--` and by default exposes them in the Spring `Environment` as command-line properties. These properties have higher precedence than configuration files. Therefore, if you use the same command line for both Boot configuration and command options, clearly distinguish which tokens belong to which layer.
 
-Quy ước dễ tái hiện:
+A reproducible convention:
 
-- Đặt property khởi động như profile, config location và interactive mode trong biến môi trường hoặc JVM `-D` trước `-jar`.
-- Đặt tên command và option nghiệp vụ sau tên JAR.
-- Không dùng cùng một tên cho property Spring Boot và option command nếu chúng mang ý nghĩa khác nhau.
-- Không đưa toàn bộ cấu hình nghiệp vụ vào hàng chục option mỗi lần chạy; lưu phần mặc định trong file cấu hình có version.
+- Put startup properties such as profile, config location, and interactive mode in environment variables or JVM `-D` flags before `-jar`.
+- Put the command name and business options after the JAR name.
+- Never use the same name for a Spring Boot property and a command option if they have different meanings.
+- Do not pass all business configuration through dozens of options on every run; store defaults in a versioned configuration file.
 
-Ví dụ:
+Example:
 
 ```bash
 java \
@@ -201,11 +201,11 @@ java \
   customer-import --input=./data/customers.csv --batch-size=750 --dry-run
 ```
 
-Ở đây, các tham số `-D...` nằm trước `-jar` là JVM system properties được Spring Boot đọc như cấu hình khởi động. Các token sau tên JAR là command và option mà Spring Shell xử lý.
+Here, the `-D...` flags before `-jar` are JVM system properties read by Spring Boot as startup configuration. The tokens after the JAR name are the command and options processed by Spring Shell.
 
-Nếu ứng dụng chủ động gọi `SpringApplication.setAddCommandLineProperties(false)`, Spring Boot sẽ không thêm `CommandLinePropertySource` vào `Environment`. Thiết lập này chỉ thay đổi cách Boot công bố command-line arguments thành property; nó không thay đổi cú pháp parser của Spring Shell. Hãy giữ config bootstrap ở environment/JVM properties và kiểm thử runner của ứng dụng nếu thay đổi cách xử lý command-line properties.
+If an application explicitly calls `SpringApplication.setAddCommandLineProperties(false)`, Spring Boot will not add a `CommandLinePropertySource` to the `Environment`. That setting only changes how Boot exposes command-line arguments as properties; it does not change Spring Shell's parser syntax. Keep bootstrap configuration in environment/JVM properties and test the application's runner if you alter command-line property handling.
 
-Với môi trường CI, có thể đặt cùng các giá trị bằng environment variables. Spring Boot dùng relaxed binding nên dấu chấm trong property được đổi thành dấu gạch dưới và tên biến được viết hoa:
+In CI environments, you can set the same values via environment variables. Spring Boot uses relaxed binding, so dots in property names become underscores and variable names are uppercased:
 
 ```bash
 SPRING_SHELL_INTERACTIVE_ENABLED=false \
@@ -214,7 +214,7 @@ SPRING_CONFIG_ADDITIONAL_LOCATION=file:./config/automation.yml \
 java -jar catalog-cli.jar @commands.txt
 ```
 
-Trong PowerShell:
+In PowerShell:
 
 ```powershell
 $env:SPRING_SHELL_INTERACTIVE_ENABLED = "false"
@@ -223,15 +223,15 @@ $env:SPRING_CONFIG_ADDITIONAL_LOCATION = "file:./config/automation.yml"
 java -jar .\catalog-cli.jar "@commands.txt"
 ```
 
-## 6. Truyền dữ liệu nghiệp vụ bằng file có định danh
+## 6. Passing Business Data via Identified Files
 
-Với dữ liệu lớn như CSV, JSON hoặc XML, nên truyền đường dẫn file qua option thay vì đưa nội dung dữ liệu vào command line. Ví dụ:
+For large data such as CSV, JSON, or XML, pass the file path via an option rather than putting data contents on the command line. Example:
 
 ```text
 customer-import --input=./data/customers.csv --run-id=import-2026-11-26
 ```
 
-Một command có thể khai báo:
+A command can declare:
 
 ```java
 import java.nio.file.Path;
@@ -262,36 +262,36 @@ public class CustomerCommands {
 }
 ```
 
-`batchSize` dùng wrapper `Integer` để phân biệt trường hợp người gọi không truyền option. Service có thể dùng giá trị cấu hình `ImportProperties.batchSize()` khi `batchSize == null`; nếu người vận hành truyền `--batch-size`, giá trị đó chỉ ghi đè cho lần chạy hiện tại.
+`batchSize` uses the `Integer` wrapper to distinguish when the caller omitted the option. The service can fall back to the configured `ImportProperties.batchSize()` when `batchSize == null`; if the operator passes `--batch-size`, that value overrides only the current run.
 
-### Xác định rõ working directory
+### Define the Working Directory Explicitly
 
-Đường dẫn tương đối như `./data/customers.csv` được phân giải theo working directory của tiến trình. Nếu chạy từ thư mục khác, cùng một command có thể đọc file khác hoặc không tìm thấy file.
+Relative paths like `./data/customers.csv` are resolved against the process working directory. When run from another directory, the exact same command may read a different file or fail to find it.
 
-Để chạy lại chính xác:
+To re-run accurately:
 
-- Quy định working directory trong script/CI.
-- Hoặc truyền đường dẫn tuyệt đối.
-- Ghi lại đường dẫn đã chuẩn hóa trong log của lần chạy.
-- Kiểm tra file tồn tại và có quyền đọc trước khi bắt đầu import.
+- Set the working directory explicitly in scripts/CI.
+- Or pass absolute paths.
+- Log the normalized path in the run log.
+- Verify the file exists and is readable before starting the import.
 
-Không nên dựa vào thư mục hiện tại của IDE hoặc terminal cá nhân khi triển khai automation.
+Do not rely on an IDE's or personal terminal's current directory when deploying automation.
 
-## 7. Cố định encoding, timezone và định dạng dữ liệu
+## 7. Pinning Encoding, Timezone, and Data Formats
 
-Một file đầu vào giống nhau vẫn có thể cho kết quả khác nếu ứng dụng đọc bằng charset, timezone hoặc quy tắc parse khác nhau. Hãy cấu hình rõ các giá trị có thể phụ thuộc môi trường:
+The exact same input file can produce different results if the application reads it with a different charset, timezone, or parsing rules. Explicitly configure all environment-dependent values:
 
-| Thuộc tính | Giá trị nên công bố | Ví dụ |
+| Setting | Value to declare | Example |
 |---|---|---|
-| Encoding | UTF-8 hoặc charset đã thống nhất | `charset: UTF-8` |
-| Ngày | Mẫu ngày rõ ràng | `date-pattern: yyyy-MM-dd` |
-| Timezone | Tên vùng thời gian hoặc UTC | `zone-id: UTC` |
-| Locale | Locale cụ thể khi parse/format | `locale: vi-VN` hoặc `en-US` |
-| CSV delimiter | Ký tự phân cách cố định | `delimiter: ","` |
-| Decimal separator | Dấu thập phân đã quy ước | `.` |
-| Sort order | Thứ tự xử lý rõ ràng | `customer-id ASC` |
+| Encoding | UTF-8 or standardized charset | `charset: UTF-8` |
+| Date | Explicit date pattern | `date-pattern: yyyy-MM-dd` |
+| Timezone | Timezone name or UTC | `zone-id: UTC` |
+| Locale | Explicit locale for parsing/formatting | `locale: vi-VN` or `en-US` |
+| CSV delimiter | Fixed delimiter character | `delimiter: ","` |
+| Decimal separator | Standardized decimal mark | `.` |
+| Sort order | Explicit processing order | `customer-id ASC` |
 
-Ví dụ đọc file với charset cấu hình rõ ràng:
+Example reading a file with an explicitly configured charset:
 
 ```java
 import java.io.BufferedReader;
@@ -305,13 +305,13 @@ try (BufferedReader reader = Files.newBufferedReader(inputFile, charset)) {
 }
 ```
 
-Đoạn code trên giả định service đã nhận `ImportProperties` qua constructor và `inputFile` là đường dẫn đã được xác thực. Với ngày giờ, không dùng timezone mặc định của máy nếu kết quả nghiệp vụ phụ thuộc thời điểm. Với số thập phân, không để parser tự suy đoán dấu phẩy hay dấu chấm từ locale máy chạy.
+The snippet above assumes the service received `ImportProperties` via constructor injection and `inputFile` is a validated path. For dates and times, never use the host machine's default timezone if business results depend on timestamps. For decimals, never let the parser infer commas or periods from the host machine's locale.
 
-## 8. Chạy nhiều command bằng script `@file`
+## 8. Running Multiple Commands via `@file` Scripts
 
-Trong Spring Shell 4, `NonInteractiveShellRunner` hỗ trợ chạy một command hoặc một script chứa nhiều command. Script được truyền bằng cách đặt ký tự `@` trước tên file trong process arguments.
+In Spring Shell 4, `NonInteractiveShellRunner` supports running a single command or a script containing multiple commands. A script is passed by placing `@` before the file name in process arguments.
 
-Ví dụ `commands.txt`:
+Example `commands.txt`:
 
 ```text
 help
@@ -319,7 +319,7 @@ customer-import --input=./data/customers.csv --run-id=customers-2026-11-26 --dry
 customer-import --input=./data/orders.csv --run-id=orders-2026-11-26 --dry-run
 ```
 
-Chạy script:
+Run the script:
 
 ```bash
 java \
@@ -329,32 +329,32 @@ java \
   @commands.txt
 ```
 
-Mỗi dòng là một command Spring Shell. Giữ script ở version control hoặc phát hành cùng bộ automation để có thể xem lại chính xác chuỗi thao tác đã chạy.
+Each line is a Spring Shell command. Keep scripts in version control or release them alongside the automation suite so you can review the exact sequence of operations executed.
 
-Script `@commands.txt` không phải file CSV/JSON đầu vào của command. Nó chứa cú pháp command; mỗi command có thể tham chiếu đến một file dữ liệu riêng qua `--input`.
+The `@commands.txt` script is not the command's CSV/JSON input data file. It contains command syntax; each command can reference its own data file via `--input`.
 
-### Quy tắc tổ chức script
+### Script Organization Rules
 
-- Một command trên mỗi dòng để dễ đọc và truy vết.
-- Ghi chú mục tiêu và thứ tự chạy bằng comment theo cú pháp script được phiên bản Spring Shell đang dùng hỗ trợ.
-- Dùng tên file dữ liệu và run ID rõ ràng.
-- Không đặt mật khẩu hoặc token trực tiếp trong script.
-- Giữ đường dẫn ổn định hoặc xác định working directory trước khi chạy.
-- Tách bước kiểm tra đầu vào, chạy dry-run và chạy ghi dữ liệu thành các command riêng nếu quy trình cần xác nhận.
+- One command per line for readability and traceability.
+- Document goals and execution order using comments in the syntax supported by your running Spring Shell version.
+- Use clear data file names and run IDs.
+- Never put passwords or tokens directly in scripts.
+- Keep paths stable or pin the working directory before running.
+- Separate input validation, dry-run execution, and data-writing runs into distinct commands if the workflow requires verification.
 
-## 9. Không dùng file script thay cho stdin một cách mặc định
+## 9. Do Not Assume a Script File Replaces Stdin
 
-`@commands.txt` là cơ chế nạp **các dòng command** của Spring Shell non-interactive runner. Nó không tự biến nội dung file thành stdin của command nghiệp vụ.
+`@commands.txt` is the mechanism for loading **command lines** in the Spring Shell non-interactive runner. It does not automatically turn file contents into stdin for a business command.
 
-Nếu command cần đọc dữ liệu từ stdin, ứng dụng phải triển khai và kiểm thử cơ chế đọc stdin một cách tường minh. Nếu chưa có hợp đồng đó, hãy dùng option như `--input=path/to/file.csv` để chỉ rõ nguồn dữ liệu. Cách này giúp log, kiểm tra quyền đọc và tính toán checksum của dữ liệu dễ hơn.
+If a command needs to read data from stdin, the application must explicitly implement and test stdin reading. Without such a contract, use an option like `--input=path/to/file.csv` to specify the data source explicitly. This makes logging, permission checks, and data checksum calculation straightforward.
 
-Không giả định rằng lệnh kiểu Unix `cat data.csv | java -jar app.jar import` sẽ tự động đưa nội dung CSV vào tham số command. Hành vi pipe phụ thuộc vào cách ứng dụng đọc `System.in` hoặc input provider; Spring Shell non-interactive runner không tự định nghĩa quy ước stdin cho mọi command nghiệp vụ.
+Do not assume that a Unix-style command like `cat data.csv | java -jar app.jar import` will automatically feed CSV contents into a command parameter. Pipe behavior depends on how the application reads `System.in` or an input provider; Spring Shell's non-interactive runner does not define a universal stdin convention for all business commands.
 
-## 10. Quản lý secret riêng khỏi script và command arguments
+## 10. Managing Secrets Separately from Scripts and Command Arguments
 
-Không truyền password, API token hoặc private key trực tiếp trong script hoặc option command nếu có thể tránh. Các giá trị này có thể xuất hiện trong shell history, danh sách process, log CI hoặc báo cáo chạy.
+Never pass passwords, API tokens, or private keys directly in scripts or command options if avoidable. These values can appear in shell history, process listings, CI logs, or run reports.
 
-Với triển khai hỗ trợ mounted secret files, Spring Boot có thể nạp cấu hình dạng config tree:
+For deployments that support mounted secret files, Spring Boot can load configuration as a config tree:
 
 ```yaml
 spring:
@@ -362,7 +362,7 @@ spring:
     import: "configtree:/run/secrets/"
 ```
 
-Ví dụ volume:
+Example volume layout:
 
 ```text
 /run/secrets/
@@ -370,17 +370,17 @@ Ví dụ volume:
   catalog.database.password
 ```
 
-Tên file trở thành tên property; nội dung file trở thành giá trị. Service có thể nhận các property này qua `@ConfigurationProperties` hoặc `Environment`. Với hệ thống có secret manager, dùng integration phù hợp để cấp secret theo quyền và vòng đời của workload.
+The file name becomes the property name; the file content becomes the value. Services can read these properties via `@ConfigurationProperties` or `Environment`. In systems with a secret manager, use an appropriate integration to provision secrets scoped to the workload's permissions and lifecycle.
 
-Chỉ thêm tiền tố `optional:` nếu ứng dụng thực sự được phép khởi động khi thư mục secret chưa được mount. Với credential bắt buộc, để location là bắt buộc và kiểm tra property cần thiết lúc khởi động.
+Add the `optional:` prefix only if the application is genuinely allowed to start when the secret directory is not mounted. For mandatory credentials, keep the location required and validate necessary properties at startup.
 
-Secret không nên được ghi vào manifest tái hiện. Chỉ ghi nguồn secret hoặc phiên bản secret nếu hệ thống quản lý secret cung cấp định danh an toàn; không ghi nội dung secret hoặc giá trị hash có thể giúp dò secret yếu.
+Secrets should never be written into reproducibility manifests. Record only the secret source or secret version if your secret management system provides a safe identifier; never record secret values or hashes that could assist brute-forcing weak secrets.
 
-## 11. Tạo manifest để ghi lại một lần chạy
+## 11. Creating a Manifest to Record Each Run
 
-Để tái hiện một lần import, chỉ lưu command là chưa đủ. Cần ghi lại phiên bản ứng dụng, cấu hình, profile, dữ liệu đầu vào và các tham số có ảnh hưởng đến kết quả.
+To reproduce an import run, saving the command alone is not enough. You must record the application version, configuration, profile, input data, and parameters that affect the outcome.
 
-Ví dụ manifest không chứa secret:
+Example manifest without secrets:
 
 ```yaml
 run:
@@ -403,34 +403,34 @@ run:
   dry-run: true
 ```
 
-Các chuỗi checksum ở ví dụ chỉ minh họa định dạng; khi triển khai cần tính SHA-256 thực tế trên file cấu hình và dữ liệu. Nếu config file chứa secret, không lưu nguyên file hoặc checksum của toàn bộ secret-bearing file vào nơi công khai; hãy tách cấu hình không nhạy cảm khỏi secret và ghi nhận phiên bản/định danh an toàn của nguồn secret.
+The checksum strings in the example illustrate format only; in real deployments, compute actual SHA-256 digests over configuration and data files. If a config file contains secrets, do not store the raw file or the checksum of the entire secret-bearing file in a public location; separate non-sensitive configuration from secrets and record a safe version/identifier for the secret source.
 
-Tính checksum trên Linux:
+Compute checksums on Linux:
 
 ```bash
 sha256sum config/automation.yml data/customers.csv
 ```
 
-Trên macOS:
+On macOS:
 
 ```bash
 shasum -a 256 config/automation.yml data/customers.csv
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 Get-FileHash .\config\automation.yml -Algorithm SHA256
 Get-FileHash .\data\customers.csv -Algorithm SHA256
 ```
 
-Manifest nên được ghi cùng log hoặc artifact của pipeline. Nó giúp xác định chính xác dữ liệu và tham số nào đã tạo ra kết quả, đồng thời hỗ trợ so sánh hai lần chạy.
+The manifest should be stored alongside pipeline logs or artifacts. It identifies exactly which data and parameters produced an outcome and makes comparing two runs straightforward.
 
-## 12. Kiểm tra cấu hình thực tế trước khi chạy
+## 12. Inspecting Effective Configuration Before Running
 
-Khi một property có giá trị khác mong đợi, kiểm tra các nguồn theo thứ tự ưu tiên. Với ứng dụng có Spring Boot Actuator và được phép bật endpoint quản trị, `env` và `configprops` có thể giúp xác định property source và giá trị đã bind. Không mở các endpoint này công khai chỉ để debug CLI.
+When a property evaluates differently from expectations, inspect sources in precedence order. For applications with Spring Boot Actuator and authorized management endpoints, `env` and `configprops` help identify the winning property source and bound values. Never expose these endpoints publicly just to debug a CLI.
 
-Trong ứng dụng CLI nhỏ, có thể cung cấp command chẩn đoán chỉ hiển thị các cấu hình không nhạy cảm:
+In a small CLI application, you can provide a diagnostic command that prints only non-sensitive settings:
 
 ```java
 @Command(name = "config-show", description = "Show effective import settings")
@@ -444,9 +444,9 @@ public String showConfig() {
 }
 ```
 
-Không in token, mật khẩu hoặc toàn bộ `Environment`. Command chẩn đoán nên chọn danh sách property được phép hiển thị và ghi rõ nguồn nếu ứng dụng có khả năng truy xuất nguồn đó.
+Never print tokens, passwords, or the entire `Environment`. A diagnostic command should whitelist the properties allowed for display and indicate their source if the application can inspect origins.
 
-Có thể bật log cấu hình ở mức trace trong thời gian điều tra:
+You can enable config logging at trace level during troubleshooting:
 
 ```bash
 java -Dlogging.level.org.springframework.boot.context.config=TRACE \
@@ -454,11 +454,11 @@ java -Dlogging.level.org.springframework.boot.context.config=TRACE \
   -jar catalog-cli.jar config-show
 ```
 
-Log trace có thể tiết lộ đường dẫn file hoặc chi tiết cấu hình. Chỉ bật trong môi trường kiểm soát và rà soát log trước khi chia sẻ.
+Trace logs can expose file paths or configuration details. Enable them only in controlled environments and review logs before sharing.
 
-## 13. Ví dụ quy trình automation có thể chạy lại
+## 13. Example of a Reproducible Automation Workflow
 
-Một pipeline import khách hàng có thể tổ chức thành các artifact:
+A customer import pipeline can be organized into these artifacts:
 
 ```text
 automation/
@@ -472,9 +472,9 @@ automation/
     └── customers-2026-11-26.yml
 ```
 
-`config/automation.yml` chứa batch size, charset, date format, timezone, locale và delimiter. `scripts/import-customers.txt` chứa command. `data/customers.csv` là dữ liệu. Manifest trong `runs/` ghi version, profile, checksum và các tham số thực tế.
+`config/automation.yml` holds batch size, charset, date format, timezone, locale, and delimiter. `scripts/import-customers.txt` holds commands. `data/customers.csv` holds the data. The manifest in `runs/` records version, profile, checksums, and actual parameters.
 
-Chạy dry-run trước:
+Run a dry-run first:
 
 ```bash
 java \
@@ -488,46 +488,46 @@ java \
   --dry-run
 ```
 
-Sau khi kiểm tra kết quả, chạy script hoặc command chính thức với run ID được ghi nhận. Với thao tác ghi dữ liệu, service nên hỗ trợ idempotency hoặc cơ chế chống chạy lặp dựa trên run ID nếu nghiệp vụ yêu cầu. Cùng một input được chạy lại không nên vô tình tạo bản ghi trùng hoặc áp dụng side effect hai lần.
+After reviewing the dry-run output, run the official script or command with the recorded run ID. For data-writing operations, services should support idempotency or duplicate-run guards keyed by run ID if business rules require it. Re-running the same input must not accidentally create duplicate records or apply side effects twice.
 
-## 14. Những lỗi thường gặp
+## 14. Common Errors
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | How to resolve |
 |---|---|---|
-| Chạy lại cùng command nhưng kết quả khác | Profile, env hoặc config file khác | Ghi active profile, nguồn cấu hình và checksum |
-| Property không nhận giá trị trong file ngoài | Dùng sai `spring.config.location` hoặc đường dẫn | Dùng `spring.config.additional-location` khi muốn bổ sung và kiểm tra URI `file:` |
-| Giá trị trong file bị ghi đè ngoài dự kiến | Environment, JVM hoặc command-line property có ưu tiên cao hơn | Kiểm tra thứ tự property source và các override |
-| Spring Shell báo không nhận ra `--spring.config...` | Bootstrap property bị đặt sau tên JAR và bị runner xem như command input | Đưa property vào environment hoặc `-D` trước `-jar` |
-| File input không tìm thấy trong CI | Working directory khác môi trường phát triển | Dùng working directory cố định hoặc đường dẫn tuyệt đối |
-| CSV đọc sai dấu tiếng Việt | Charset không được cố định | Dùng UTF-8 rõ ràng và kiểm tra file thực tế |
-| Ngày bị lệch một ngày hoặc lệch giờ | Timezone hoặc định dạng ngày phụ thuộc máy | Cố định date pattern và zone ID |
-| Script chạy được nhưng không đọc CSV | Nhầm `@commands.txt` là stdin dữ liệu | Dùng `--input` để trỏ file nghiệp vụ hoặc triển khai stdin tường minh |
-| Bí mật xuất hiện trong log | Truyền token/mật khẩu qua option hoặc in toàn bộ cấu hình | Dùng secret store/config tree và redaction |
-| Chạy lại import tạo dữ liệu trùng | Command không có run ID/idempotency | Định nghĩa khóa lần chạy và chính sách xử lý lặp |
+| Re-running the same command yields different results | Different profile, env, or config file | Record the active profile, config sources, and checksums |
+| Property does not pick up values from external file | Misused `spring.config.location` or path | Use `spring.config.additional-location` when supplementing and check the `file:` URI |
+| Values in file get overridden unexpectedly | Environment, JVM, or command-line property has higher precedence | Inspect property source order and overrides |
+| Spring Shell reports unrecognized `--spring.config...` | Bootstrap property placed after JAR name and treated as command input | Move properties to environment or `-D` before `-jar` |
+| Input file not found in CI | Different working directory from dev environment | Use a fixed working directory or absolute path |
+| CSV misreads accented Vietnamese characters | Charset is not pinned | Explicitly specify UTF-8 and inspect the actual file |
+| Dates shift by a day or hours | Timezone or date format depends on host machine | Pin date pattern and zone ID |
+| Script runs but does not read CSV | Confusing `@commands.txt` with data stdin | Use `--input` to point to the business file or implement stdin explicitly |
+| Secrets appear in logs | Passing tokens/passwords via options or printing full configuration | Use a secret store/config tree and redaction |
+| Re-running import creates duplicate data | Command lacks run ID/idempotency | Define a run key and duplicate-handling policy |
 
-## 15. Checklist trước khi đưa script vào CI/CD
+## 15. Pre-CI/CD Checklist for Scripts
 
-- [ ] Đã tách cấu hình ứng dụng, command options, file dữ liệu và script.
-- [ ] Cấu hình mặc định nằm trong file có version và được bind bằng `@ConfigurationProperties`.
-- [ ] Đã xác định profile và nguồn override cho từng môi trường.
-- [ ] Dùng `spring.config.additional-location` khi cần thêm file ngoài JAR; hiểu rằng `spring.config.location` thay thế vị trí mặc định.
-- [ ] Đã đặt `spring.shell.interactive.enabled=false` cho non-interactive run.
-- [ ] Đặt cấu hình bootstrap bằng environment hoặc JVM `-D` trước `-jar`.
-- [ ] Process arguments sau JAR chỉ chứa command và dữ liệu điều khiển lần chạy.
-- [ ] File dữ liệu có đường dẫn ổn định, charset và định dạng rõ ràng.
-- [ ] Đã cố định timezone, locale, delimiter và thứ tự xử lý nếu chúng ảnh hưởng kết quả.
-- [ ] Script `@file` chỉ chứa command; file dữ liệu được truyền riêng cho command.
-- [ ] Secret được cấp qua secret store/config tree, không nhúng vào script hoặc manifest.
-- [ ] Có run ID, version ứng dụng, checksum config và checksum input.
-- [ ] Có dry-run, kiểm tra input và idempotency phù hợp trước side effect.
-- [ ] Đã thử chạy lại cùng artifact, config và input trong môi trường tương đương.
+- [ ] Separated application configuration, command options, data files, and scripts.
+- [ ] Default configuration lives in versioned files and is bound via `@ConfigurationProperties`.
+- [ ] Defined profiles and override sources for each environment.
+- [ ] Used `spring.config.additional-location` when adding external files outside the JAR; understood that `spring.config.location` replaces default locations.
+- [ ] Set `spring.shell.interactive.enabled=false` for non-interactive runs.
+- [ ] Placed bootstrap configuration in environment variables or JVM `-D` flags before `-jar`.
+- [ ] Process arguments after the JAR contain only commands and per-run control values.
+- [ ] Data files have stable paths, explicit charsets, and clear formats.
+- [ ] Pinned timezone, locale, delimiter, and processing order if they affect results.
+- [ ] `@file` scripts contain only commands; data files are passed separately to commands.
+- [ ] Secrets are supplied via a secret store/config tree, never embedded in scripts or manifests.
+- [ ] Recorded run ID, application version, config checksum, and input checksum.
+- [ ] Provided dry-run, input validation, and appropriate idempotency before side effects.
+- [ ] Verified re-running the exact same artifact, config, and input in an equivalent environment.
 
-## Tài liệu tham khảo
+## References
 
-1. [Spring Shell 4 – Execution](https://docs.spring.io/spring-shell/reference/execution.html) – interactive/non-interactive mode và property `spring.shell.interactive.enabled`.
-2. [Spring Shell 4 – `NonInteractiveShellRunner` API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/NonInteractiveShellRunner.html) – chạy một command hoặc script file với tiền tố `@`.
-3. [Spring Boot 4 – Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html) – nguồn cấu hình, thứ tự ưu tiên, file ngoài JAR, config location, config tree và `@ConfigurationProperties`.
-4. [Spring Boot 4 – Profiles](https://docs.spring.io/spring-boot/reference/features/profiles.html) – kích hoạt profile và quy tắc ghi đè profile.
-5. [Spring Boot – Type-safe Configuration Properties](https://docs.spring.io/spring-boot/reference/features/external-config.html#features.external-config.typesafe-configuration-properties) – bind cấu hình có cấu trúc và validation.
+1. [Spring Shell 4 – Execution](https://docs.spring.io/spring-shell/reference/execution.html) – interactive/non-interactive mode and the `spring.shell.interactive.enabled` property.
+2. [Spring Shell 4 – `NonInteractiveShellRunner` API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/NonInteractiveShellRunner.html) – executing a single command or script file with the `@` prefix.
+3. [Spring Boot 4 – Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html) – configuration sources, precedence order, external files outside JAR, config locations, config trees, and `@ConfigurationProperties`.
+4. [Spring Boot 4 – Profiles](https://docs.spring.io/spring-boot/reference/features/profiles.html) – activating profiles and profile override rules.
+5. [Spring Boot – Type-safe Configuration Properties](https://docs.spring.io/spring-boot/reference/features/external-config.html#features.external-config.typesafe-configuration-properties) – binding structured configuration and validation.
 
-Một lần chạy có thể tái hiện khi command, profile, cấu hình hiệu lực, dữ liệu, định dạng và phiên bản ứng dụng đều được xác định. Hãy lưu cấu hình trong file có version, truyền dữ liệu qua file có định danh, tách secret khỏi script và ghi manifest của từng lần chạy. Cách tổ chức này giúp người khác có thể kiểm tra và chạy lại cùng một quy trình mà không phải đoán các giá trị ẩn trong terminal cá nhân.
+A run is reproducible when the command, profile, effective configuration, data, formats, and application version are all explicitly determined. Store configuration in versioned files, pass data through identified files, keep secrets separate from scripts, and record a manifest for every run. This organization allows anyone to audit and re-run the exact same workflow without guessing hidden values from a personal terminal.

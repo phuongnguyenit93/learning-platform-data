@@ -1,14 +1,14 @@
-# Tách package để giới hạn quét repository
+# Separating Packages to Scope Repository Scanning
 
-Khi một ứng dụng chỉ có một module Spring Data, việc đặt tất cả repository dưới package gốc của ứng dụng thường đủ cho ví dụ đầu tiên. Khi thêm store thứ hai, cùng một vùng package rộng có thể bị nhiều cấu hình xét đến. Kết quả có thể là một repository không được nhận diện rõ, bị đăng ký ngoài dự định hoặc gắn với cấu hình persistence không phù hợp.
+When an application has only one Spring Data module, placing all repositories under the application's root package is often sufficient for an initial example. When a second store is added, the same broad package area can be evaluated by multiple configurations. As a result, a repository may not be clearly identified, may be registered unintentionally, or may be bound to an inappropriate persistence configuration.
 
-Trong chương **Nhiều store** của Spring Data Commons (`SPRING_DATA_COMMONS`), bài này tổ chức repository thành các vùng package riêng và giới hạn từng lần quét vào đúng vùng. Ví dụ dùng **Spring Data JPA cho mô hình ghi đơn hàng** và **Spring Data MongoDB cho mô hình đọc đơn hàng**. Đây là cách minh họa ranh giới cấu hình, không phải yêu cầu mọi ứng dụng phải dùng hai database.
+In the **Multiple Stores** chapter of Spring Data Commons (`SPRING_DATA_COMMONS`), this lesson organizes repositories into separate package regions and constrains each scan to its proper region. The example uses **Spring Data JPA for the order write model** and **Spring Data MongoDB for the order read model**. This illustrates configuration boundaries, not a requirement that every application use two databases.
 
-Commons cung cấp các abstraction như Repository, CRUD, query method, phân trang, projection và auditing. Tách package giúp xác định nhóm interface nào được một module đưa vào quy trình đăng ký. Nó không làm các store có cùng mapping, cùng khả năng truy vấn hoặc một giao dịch chung.
+Commons provides abstractions such as Repository, CRUD, query methods, pagination, projections, and auditing. Separating packages helps determine which group of interfaces a module brings into its registration pipeline. It does not give stores identical mappings, identical query capabilities, or a shared transaction.
 
-## 1. Vì sao một package gốc rộng trở thành vấn đề?
+## 1. Why Does a Broad Root Package Become a Problem?
 
-Giả sử ban đầu có:
+Suppose you start with:
 
 ```text
 com.example.orders.repository
@@ -17,34 +17,34 @@ com.example.orders.repository
 └── ExperimentalOrderRepository
 ```
 
-Sau đó ứng dụng có cả cấu hình JPA và MongoDB, nhưng cả hai đều quét `com.example.orders`.
+Later the application has both JPA and MongoDB configurations, yet both scan `com.example.orders`.
 
 ```mermaid
 flowchart TD
-    JPA[Cấu hình repository JPA] --> ROOT[Package gốc rộng]
-    MONGO[Cấu hình repository MongoDB] --> ROOT
+    JPA[JPA repository configuration] --> ROOT[Broad root package]
+    MONGO[MongoDB repository configuration] --> ROOT
     ROOT --> A[OrderRepository]
     ROOT --> B[OrderViewRepository]
     ROOT --> C[ExperimentalOrderRepository]
 ```
 
-Không phải cứ có hai lần quét là chắc chắn mọi interface đều tạo thành hai bean. Hạ tầng còn kiểm tra điều kiện repository và nhận diện module. Tuy nhiên, phạm vi rộng khiến nhiều interface không thuộc trách nhiệm của module vẫn trở thành ứng viên phải được xét.
+Having two scans does not guarantee every interface becomes two beans. The infrastructure still checks repository conditions and module identification. However, a broad scope forces many interfaces outside a module's responsibility to be evaluated as candidates.
 
-Khi nhiều module Spring Data cùng hiện diện, việc nhận diện repository có thể chặt hơn, dựa trên những tín hiệu như interface đặc thù hoặc annotation trên kiểu miền. Một repository chỉ kế thừa interface Commons và dùng một kiểu miền không có tín hiệu rõ cho store có thể không được gán cho module như người viết mong đợi.
+When multiple Spring Data modules are present together, repository identification can become stricter, relying on signals such as store-specific interfaces or annotations on the domain type. A repository extending only a Commons interface and using a domain type without clear store signals may not be assigned to a module as the author expects.
 
-Tách package làm rõ từ đầu:
+Separating packages clarifies things from the start:
 
 ```text
-Nhóm repository ghi quan hệ -> cấu hình JPA xét
-Nhóm repository đọc document -> cấu hình MongoDB xét
-Nhóm thử nghiệm -> không nằm trong các gốc quét đang bật
+Relational write repository group -> evaluated by JPA configuration
+Document read repository group -> evaluated by MongoDB configuration
+Experimental group -> outside enabled scan roots
 ```
 
-Đây là ranh giới ứng viên, chưa phải toàn bộ cấu hình store.
+This is the candidate boundary, not yet the full store configuration.
 
-## 2. Thiết kế package theo tính năng và trách nhiệm lưu trữ
+## 2. Designing Packages by Feature and Storage Responsibility
 
-Một cấu trúc phù hợp cho ví dụ:
+A suitable structure for this example:
 
 ```text
 com.example.orders
@@ -73,26 +73,26 @@ com.example.orders
         └── ExperimentalOrderRepository
 ```
 
-Các đường dẫn là package và kiểu của ứng dụng minh họa; mỗi kiểu public cần file Java tương ứng khi người học dựng project.
+The paths represent packages and types of the illustrative application; each public type needs a corresponding Java file when learners build the project.
 
-Có thể tổ chức theo tính năng trước rồi theo store, như trên. Một lựa chọn khác là `persistence.jpa` và `persistence.mongo` nếu cấu trúc đó diễn đạt trách nhiệm rõ hơn trong project hiện tại. Điều quan trọng không phải một tên thư mục cố định, mà là **mỗi gốc quét có một ranh giới dễ giải thích**.
+You can organize by feature first and then by store, as above. Another option is `persistence.jpa` and `persistence.mongo` if that structure expresses responsibilities more clearly in the current project. What matters is not a fixed directory name, but that **each scan root has an easily explainable boundary**.
 
-| Vùng | Vai trò | Có nên làm gốc quét repository không? |
+| Area | Role | Should it be a repository scan root? |
 | --- | --- | --- |
-| `configuration.persistence` | Chứa lớp cấu hình kích hoạt. | Không mặc định, vì repository nằm ở nhánh khác. |
-| `write.jpa.repository` | Interface cho đường ghi JPA. | Có, cho cấu hình JPA của ví dụ. |
-| `read.mongo.repository` | Interface cho mô hình đọc MongoDB. | Có, cho cấu hình MongoDB của ví dụ. |
-| `write.jpa.model` | Mapping entity JPA. | Đây là vùng mô hình, không thay cho vùng repository. |
-| `shared` | Giá trị hoặc hợp đồng thật sự dùng chung. | Không quét rộng chỉ vì có kiểu dùng chung. |
-| `experimental.repository` | Mã thử nghiệm chưa đưa vào cấu hình chạy. | Không thuộc hai gốc chính nếu chưa chủ đích bật. |
+| `configuration.persistence` | Holds enabling configuration classes. | Not by default, since repositories live in another branch. |
+| `write.jpa.repository` | Interfaces for the JPA write path. | Yes, for the example's JPA configuration. |
+| `read.mongo.repository` | Interfaces for the MongoDB read model. | Yes, for the example's MongoDB configuration. |
+| `write.jpa.model` | JPA entity mappings. | This is the model area, not a substitute for the repository area. |
+| `shared` | Values or contracts genuinely shared. | Do not scan broadly just because shared types exist. |
+| `experimental.repository` | Experimental code not yet wired into active configuration. | Outside the two main roots unless intentionally enabled. |
 
-Đặt một repository vào package `read` không tự làm nó chỉ đọc. Nếu interface vẫn mở `save` hoặc `delete`, những phương thức ấy vẫn là một phần hợp đồng. Giới hạn quyền thao tác phải được diễn đạt bằng hợp đồng và thiết kế ứng dụng phù hợp, không chỉ bằng tên package.
+Placing a repository in a `read` package does not automatically make it read-only. If the interface still exposes `save` or `delete`, those methods remain part of the contract. Operation restrictions must be expressed via proper contracts and application design, not solely via package names.
 
-## 3. Tách cả mô hình persistence khi hai store có vai trò khác nhau
+## 3. Separating Persistence Models as Well When Two Stores Have Different Roles
 
-Package repository rõ ràng sẽ hữu ích hơn khi mô hình của mỗi store cũng có trách nhiệm rõ ràng.
+Clear repository packages are even more useful when each store's model also has a clear responsibility.
 
-### 3.1. Entity cho đường ghi JPA
+### 3.1. Entity for the JPA Write Path
 
 ```java
 package com.example.orders.write.jpa.model;
@@ -118,7 +118,7 @@ public class PurchaseOrderEntity {
 
     public PurchaseOrderEntity(String reference) {
         if (reference == null || reference.isBlank()) {
-            throw new IllegalArgumentException("Mã tham chiếu không được rỗng");
+            throw new IllegalArgumentException("Reference must not be blank");
         }
         this.reference = reference;
     }
@@ -133,7 +133,7 @@ public class PurchaseOrderEntity {
 }
 ```
 
-### 3.2. Document cho mô hình đọc MongoDB
+### 3.2. Document for the MongoDB Read Model
 
 ```java
 package com.example.orders.read.mongo.model;
@@ -174,19 +174,19 @@ public class OrderViewDocument {
 }
 ```
 
-Hai mô hình có định danh khác nhau:
+The two models have different identifiers:
 
-- `PurchaseOrderEntity.id` là định danh của entity quan hệ trong ví dụ.
-- `OrderViewDocument.id` là định danh của document.
-- `sourceOrderId` ghi mối liên hệ nghiệp vụ với đơn gốc, không phải một quan hệ được framework tự join xuyên hai store.
+- `PurchaseOrderEntity.id` is the relational entity identifier in the example.
+- `OrderViewDocument.id` is the document identifier.
+- `sourceOrderId` records the business link to the source order, not a relationship automatically joined across two stores by the framework.
 
-Không cần gắn đồng thời `@Entity` và `@Document` lên một lớp chỉ để tiết kiệm vài thuộc tính. Một kiểu miền mang nhiều annotation store có thể cung cấp tín hiệu cho nhiều module và làm ranh giới mapping khó hiểu hơn. Nếu cố ý dùng một kiểu cho nhiều store, phải thiết kế và kiểm tra từng đường mapping, nhận diện module và vòng đời riêng.
+Do not attach both `@Entity` and `@Document` to a single class just to save a few fields. A domain type carrying multiple store annotations can provide signals to multiple modules and obscure mapping boundaries. If you intentionally use one type across multiple stores, you must design and test each mapping path, module recognition, and lifecycle separately.
 
-Các kiểu giá trị như enum trạng thái hoặc DTO trao đổi có thể dùng chung khi ý nghĩa thật sự thống nhất. Dùng chung giá trị không đồng nghĩa dùng chung mọi annotation và cấu trúc persistence.
+Value types such as status enums or interchange DTOs can be shared when their meaning is genuinely unified. Sharing value types does not mean sharing all persistence annotations and structures.
 
-## 4. Khai báo repository với tín hiệu module rõ ràng
+## 4. Declaring Repositories with Clear Module Signals
 
-### 4.1. Repository JPA
+### 4.1. JPA Repository
 
 ```java
 package com.example.orders.write.jpa.repository;
@@ -202,7 +202,7 @@ public interface OrderJpaRepository
 }
 ```
 
-### 4.2. Repository MongoDB
+### 4.2. MongoDB Repository
 
 ```java
 package com.example.orders.read.mongo.repository;
@@ -218,28 +218,28 @@ public interface OrderViewMongoRepository
 }
 ```
 
-Ví dụ dùng interface đặc thù để làm rõ quyền sở hữu module. Các khả năng CRUD và nhiều kiểu truy vấn vẫn liên quan tới abstraction Commons, nhưng phần mở rộng của JPA và MongoDB không trở thành một cam kết chung cho mọi store.
+The example uses store-specific interfaces to clarify module ownership. CRUD capabilities and many query styles remain tied to Commons abstractions, while JPA and MongoDB extensions do not become a shared guarantee across all stores.
 
-Tên `OrderJpaRepository` hoặc `OrderViewMongoRepository` giúp người đọc và việc đặt tên bean dễ phân biệt. Framework không chọn store chỉ bằng cách đọc hậu tố `Jpa` hoặc `Mongo`; quan hệ kiểu, metadata và cấu hình kích hoạt mới là các yếu tố có ý nghĩa.
+Names like `OrderJpaRepository` or `OrderViewMongoRepository` make code easier for readers to follow and keep default bean names distinct. The framework does not pick a store solely by reading the `Jpa` or `Mongo` suffix; type relationships, metadata, and enabling configurations are the meaningful factors.
 
-Các query method dựa trên thuộc tính của mô hình tương ứng. `sourceOrderId` là thuộc tính trong document, không phải yêu cầu framework truy vấn database JPA trước rồi join kết quả sang MongoDB.
+Query methods are based on properties of the corresponding model. `sourceOrderId` is a property in the document, not a request for the framework to query the JPA database first and join results into MongoDB.
 
-### 4.3. Nếu chỉ muốn kế thừa interface Commons thì sao?
+### 4.3. What If You Only Want to Extend Commons Interfaces?
 
-Có thể thiết kế repository dựa trên `CrudRepository`, `Repository` hoặc các hợp đồng Commons khác khi module hỗ trợ. Khi nhiều module cùng hiện diện, vẫn cần tín hiệu nhận diện store phù hợp, chẳng hạn annotation miền được module nhận biết.
+You can design repositories based on `CrudRepository`, `Repository`, or other Commons contracts when supported by the module. When multiple modules are present, appropriate store identification signals are still needed, such as domain annotations recognized by the module.
 
-Không dùng lập luận “đã tách package nên mọi interface generic với mọi POJO đều sẽ được nhận”. Package thu hẹp vùng xét; tính hợp lệ và khả năng nhận diện module vẫn phải được thỏa mãn.
+Do not use the reasoning "because packages are separated, any generic interface with any POJO will be picked up." Packages narrow the evaluation region; module validity and recognition requirements must still be satisfied.
 
-| Yếu tố | Giúp trả lời câu hỏi nào? |
+| Factor | Which question does it help answer? |
 | --- | --- |
-| Package gốc | Interface nào thuộc vùng cần xét của lần quét? |
-| Interface đặc thù module | Hợp đồng repository này gắn rõ với module nào? |
-| Annotation trên kiểu miền | Mô hình cung cấp tín hiệu mapping/nhận diện store nào? |
-| Factory và template/client | Đường thực thi cuối dùng hạ tầng persistence nào? |
+| Root package | Which interfaces fall within the scan's evaluation region? |
+| Store-specific module interface | Which module is this repository contract explicitly bound to? |
+| Annotations on the domain type | Which store mapping/identification signals does the model provide? |
+| Factory and template/client | Which persistence infrastructure does the final execution path use? |
 
-## 5. Đặt marker tại đúng ranh giới repository
+## 5. Placing Markers Right at Repository Boundaries
 
-Marker cho JPA:
+Marker for JPA:
 
 ```java
 package com.example.orders.write.jpa.repository;
@@ -250,7 +250,7 @@ public final class JpaRepositoryPackage {
 }
 ```
 
-Marker cho MongoDB:
+Marker for MongoDB:
 
 ```java
 package com.example.orders.read.mongo.repository;
@@ -261,25 +261,25 @@ public final class MongoRepositoryPackage {
 }
 ```
 
-Marker là kiểu Java bình thường. Nó không cần `@Repository`, `@Entity`, `@Document` hoặc một bean riêng.
+A marker is an ordinary Java type. It does not need `@Repository`, `@Entity`, `@Document`, or a separate bean.
 
-`basePackageClasses` lấy package của marker làm gốc. Nó không chỉ chọn đúng một lớp marker, và không tự tìm ngược lên package cha để quét cả tính năng.
+`basePackageClasses` takes the marker's package as the root. It does not select just the single marker class, nor does it walk upward to the parent package to scan an entire feature.
 
-### 5.1. Đúng vị trí quan trọng hơn tên lớp
+### 5.1. Exact Placement Matters More Than Class Name
 
-Nếu chuyển marker JPA vào:
+If you move the JPA marker into:
 
 ```text
 com.example.orders.write.jpa.repository.marker
 ```
 
-thì các repository ở chính `com.example.orders.write.jpa.repository` nằm phía trên gốc đó và không được bao gồm chỉ vì tên marker vẫn giữ nguyên.
+then repositories in `com.example.orders.write.jpa.repository` itself sit above that root and are not included merely because the marker keeps the same name.
 
-Ngược lại, nếu đặt cả hai marker ở `com.example.orders`, hai cấu hình cùng có một gốc rộng. Hai tên marker khác nhau không tạo ra hai phạm vi khác nhau khi package của chúng giống nhau.
+Conversely, placing both markers in `com.example.orders` gives both configurations the same broad root. Two different marker names do not produce two different scopes when their package is the same.
 
-### 5.2. Khi mỗi store có nhiều nhóm repository
+### 5.2. When Each Store Has Multiple Repository Groups
 
-Có thể dùng nhiều marker, mỗi marker đặt tại một vùng mà module đó sở hữu:
+You can use multiple markers, placing each marker in an area owned by that module:
 
 ```java
 @EnableJpaRepositories(basePackageClasses = {
@@ -288,11 +288,11 @@ Có thể dùng nhiều marker, mỗi marker đặt tại một vùng mà module
 })
 ```
 
-Đó là tập các gốc cần xét, không phải điều kiện giao nhau. Không thêm một marker ở package cha rộng chỉ để tránh liệt kê những gốc có ranh giới rõ ràng.
+That specifies the set of roots to inspect, not an intersection condition. Do not add a single marker in a broad parent package just to avoid listing roots with clear boundaries.
 
-## 6. Kích hoạt hai lần quét không chồng phạm vi
+## 6. Enabling Two Non-Overlapping Scans
 
-### 6.1. Cấu hình JPA
+### 6.1. JPA Configuration
 
 ```java
 package com.example.orders.configuration.persistence;
@@ -307,7 +307,7 @@ public class JpaRepositoryConfiguration {
 }
 ```
 
-### 6.2. Cấu hình MongoDB
+### 6.2. MongoDB Configuration
 
 ```java
 package com.example.orders.configuration.persistence;
@@ -322,7 +322,7 @@ public class MongoRepositoryConfiguration {
 }
 ```
 
-Hai lớp cần thực sự được nạp vào context, chẳng hạn được quét như configuration dưới package ứng dụng hoặc được import rõ ràng:
+Both classes must actually be loaded into the context, such as being scanned as configurations under the application package or explicitly imported:
 
 ```java
 @Import({
@@ -331,9 +331,9 @@ Hai lớp cần thực sự được nạp vào context, chẳng hạn được 
 })
 ```
 
-Các đoạn kích hoạt này giả định hạ tầng JPA và MongoDB tương ứng đã được cấu hình. `@EnableMongoRepositories` không tự cài một MongoDB server; `@EnableJpaRepositories` không tự chọn JDBC URL.
+These enabling snippets assume the corresponding JPA and MongoDB infrastructure is already configured. `@EnableMongoRepositories` does not install a MongoDB server; `@EnableJpaRepositories` does not pick a JDBC URL.
 
-Bản đồ phạm vi lúc này là:
+The scope map is now:
 
 ```mermaid
 flowchart TD
@@ -341,23 +341,23 @@ flowchart TD
     JP --> JR[OrderJpaRepository]
     MONGO[MongoRepositoryConfiguration] --> MP[read.mongo.repository]
     MP --> MR[OrderViewMongoRepository]
-    EXP[experimental.repository] --> OFF[Ngoài hai gốc quét chính]
+    EXP[experimental.repository] --> OFF[Outside both main scan roots]
 ```
 
-### 6.3. Ma trận kỳ vọng
+### 6.3. Expectation Matrix
 
-| Interface | Cấu hình JPA xét? | Cấu hình MongoDB xét? |
+| Interface | Evaluated by JPA config? | Evaluated by MongoDB config? |
 | --- | --- | --- |
-| `OrderJpaRepository` | Có. | Không nằm trong gốc MongoDB. |
-| `OrderViewMongoRepository` | Không nằm trong gốc JPA. | Có. |
-| Repository con trong `write.jpa.repository.history` | Có, nếu thỏa điều kiện repository và module. | Không. |
-| `ExperimentalOrderRepository` ở nhánh thử nghiệm | Không. | Không. |
+| `OrderJpaRepository` | Yes. | Not inside MongoDB root. |
+| `OrderViewMongoRepository` | Not inside JPA root. | Yes. |
+| Sub-repository in `write.jpa.repository.history` | Yes, if repository and module conditions are met. | No. |
+| `ExperimentalOrderRepository` in experimental branch | No. | No. |
 
-Nếu một repository ngoài gốc vẫn có bean, đừng kết luận package marker không hoạt động. Có thể một cấu hình khác hoặc một đường tự cấu hình khác đã đăng ký bean đó.
+If a repository outside the roots still has a bean, do not conclude that the package marker failed to work. Another configuration or auto-configuration path may have registered that bean.
 
-### 6.4. Dùng `basePackages` nếu phù hợp với project
+### 6.4. Using `basePackages` When It Fits the Project
 
-Có thể diễn đạt cùng ý định bằng chuỗi:
+The same intent can be expressed with strings:
 
 ```java
 @EnableJpaRepositories(
@@ -371,42 +371,42 @@ Có thể diễn đạt cùng ý định bằng chuỗi:
 )
 ```
 
-Tên package không phải đường dẫn `src/main/java` hoặc đường dẫn filesystem. Với chuỗi, compiler không kiểm tra một lỗi chính tả trong package như khi tham chiếu một kiểu Java. Với marker, compiler kiểm tra kiểu tồn tại nhưng vẫn cần xem việc di chuyển marker có làm đổi phạm vi không.
+Package names are not `src/main/java` paths or filesystem paths. With strings, the compiler does not catch a typo in a package name the way it does when referencing a Java type. With markers, the compiler checks that the type exists, though you still need to watch whether moving a marker changes the scope.
 
-Chọn cách diễn đạt mà project quản lý rõ ràng. Không trộn cả hai với kỳ vọng chúng tạo một phép giao phạm vi nếu chưa xác định cơ chế tổng hợp của annotation.
+Choose the expression your project manages cleanly. Do not mix both expecting them to intersect scopes unless you have verified the annotation's merging behavior.
 
-## 7. Giới hạn quét không thay thế cấu hình persistence
+## 7. Limiting Scanning Does Not Replace Persistence Configuration
 
-### 7.1. Quét repository khác quét component
+### 7.1. Repository Scanning Differs from Component Scanning
 
-Lớp cấu hình phải vào được context bằng component/configuration scanning hoặc import. Nhưng sau khi được nạp, phạm vi repository do annotation kích hoạt tương ứng điều khiển.
+Configuration classes must enter the context via component/configuration scanning or import. Once loaded, however, repository scope is governed by the respective enabling annotation.
 
-Trong Boot, không nên hiểu việc mở rộng `scanBasePackages` trên `@SpringBootApplication` là cách tự động thay đổi mọi vùng entity và repository. Những cơ chế này có quy tắc riêng, dù phạm vi mặc định thường thuận tiện khi các kiểu nằm dưới package ứng dụng.
+In Boot, expanding `scanBasePackages` on `@SpringBootApplication` should not be understood as a way to automatically alter all entity and repository regions. Those mechanisms have their own rules, even though defaults are often convenient when types sit under the application package.
 
-Một interface được thêm `@Repository` cũng không tự có triển khai Spring Data nếu chưa có cơ chế kích hoạt repository phù hợp.
+Adding `@Repository` to an interface also does not automatically produce a Spring Data implementation without an appropriate repository-enabling mechanism.
 
-### 7.2. Quét repository khác mapping kiểu miền
+### 7.2. Repository Scanning Differs from Domain Type Mapping
 
-JPA repository đã được chọn vẫn cần `PurchaseOrderEntity` nằm trong persistence unit của factory đang dùng. MongoDB repository cần mapping context có thể xử lý `OrderViewDocument`.
+A selected JPA repository still requires `PurchaseOrderEntity` to be in the persistence unit of the active factory. A MongoDB repository requires a mapping context capable of handling `OrderViewDocument`.
 
-Với Boot và một persistence unit JPA thông thường, entity dưới package gốc phù hợp có thể được phát hiện theo mặc định. Nếu entity ở module hoặc package ngoài vùng mặc định, cấu hình entity scanning hoặc persistence unit cho đúng trường hợp. `basePackageClasses` trên `@EnableJpaRepositories` không tự chuyển thành cấu hình entity scan.
+With Boot and a typical single JPA persistence unit, entities under an appropriate root package can be discovered by default. If entities live in modules or packages outside the default region, configure entity scanning or the persistence unit accordingly. `basePackageClasses` on `@EnableJpaRepositories` does not automatically become an entity scan configuration.
 
-| Tầng cấu hình | Ví dụ vấn đề nếu thiếu hoặc sai |
+| Configuration layer | Example issue if missing or wrong |
 | --- | --- |
-| Nạp configuration | Annotation kích hoạt chưa có hiệu lực. |
-| Phạm vi repository | Không tìm thấy interface cần đăng ký hoặc xét thừa interface. |
-| Nhận diện module | Không xác định được store phù hợp cho repository. |
-| Mapping | Kiểu miền chưa được quản lý hoặc không dựng/lưu được dữ liệu. |
-| Kết nối | Driver, client, URL hoặc quyền truy cập không phù hợp. |
-| Giao dịch | Đường ghi không dùng transaction manager hoặc ranh giới mong muốn. |
+| Loading configuration | Enabling annotation has not taken effect. |
+| Repository scope | Target interface not found for registration, or extra interfaces inspected. |
+| Module identification | Cannot determine suitable store for the repository. |
+| Mapping | Domain type is unmanaged or cannot construct/persist data. |
+| Connectivity | Driver, client, URL, or access credentials are unsuitable. |
+| Transactions | Write path does not use the desired transaction manager or boundaries. |
 
-Đặt repository vào đúng package chỉ giải quyết một phần của bảng này.
+Placing repositories into the right packages solves only part of this table.
 
-### 7.3. Mặc định bean và cấu hình có tên riêng
+### 7.3. Default Beans vs. Named Configurations
 
-Ở cấu hình thông dụng, JPA repository dùng các hạ tầng theo quy ước như entity manager factory và transaction manager; MongoDB repository dùng `MongoTemplate` tương ứng. Nếu project có nhiều lựa chọn cùng loại, cần chỉ rõ nguồn của từng nhóm.
+In common setups, JPA repositories use conventional infrastructure such as the entity manager factory and transaction manager; MongoDB repositories use the corresponding `MongoTemplate`. If the project has multiple choices of the same kind, specify the source for each group explicitly.
 
-Ví dụ JPA, khi các bean mang tên dưới đây đã được cấu hình:
+JPA example, when beans with the names below are already configured:
 
 ```java
 @EnableJpaRepositories(
@@ -416,7 +416,7 @@ Ví dụ JPA, khi các bean mang tên dưới đây đã được cấu hình:
 )
 ```
 
-Ví dụ MongoDB, khi có template mang tên tương ứng:
+MongoDB example, when a template with the corresponding name exists:
 
 ```java
 @EnableMongoRepositories(
@@ -425,13 +425,13 @@ Ví dụ MongoDB, khi có template mang tên tương ứng:
 )
 ```
 
-Đây là các biến thể thay cho cấu hình mặc định, không phải đoạn thêm vào mà không tạo những bean được tham chiếu. Tên bean phải khớp hạ tầng thực tế.
+These are variants replacing default configuration, not snippets to paste in without creating the referenced beans. Bean names must match actual infrastructure.
 
-Với hai database đều dùng JPA, vẫn cần tách vùng repository của từng persistence unit và cấu hình factory, entity, datasource cùng transaction manager phù hợp. Với hai database MongoDB, package cũng không tự chọn database; template được gắn vào nhóm repository mới cung cấp đường thực thi tương ứng.
+With two databases both using JPA, you still need to separate repository regions per persistence unit and configure matching factories, entities, datasources, and transaction managers. With two MongoDB databases, packages likewise do not select a database automatically; the template bound to each repository group supplies the corresponding execution path.
 
-## 8. Đặt hợp đồng repository dùng chung ở đâu?
+## 8. Where Should Shared Repository Contracts Live?
 
-Một base interface có thể dùng abstraction Commons mà chưa thuộc riêng một store:
+A base interface can use Commons abstractions without belonging to a single store:
 
 ```java
 package com.example.orders.shared.repository;
@@ -444,76 +444,76 @@ public interface BaseRepository<T, ID> extends CrudRepository<T, ID> {
 }
 ```
 
-Interface cơ sở không có domain type cụ thể nên không có mục đích tạo bean repository riêng. `@NoRepositoryBean` thể hiện điều đó cho hạ tầng.
+The base interface has no concrete domain type and is not meant to create a separate repository bean. `@NoRepositoryBean` expresses that to the infrastructure.
 
-Có thể đặt base ở vùng dùng chung ngoài các gốc cụ thể. Tuy nhiên, không dựa duy nhất vào việc nó hiện nằm ngoài vùng quét để bỏ qua vai trò của annotation khi nó là một repository cơ sở dùng lại.
+You can place the base in a shared area outside the concrete roots. However, do not rely solely on its currently sitting outside scan roots to omit the annotation when it serves as a reusable base repository.
 
-Những interface cụ thể vẫn cần cung cấp domain type, ID và tín hiệu module phù hợp. Nếu chỉ kế thừa base Commons, mô hình persistence hoặc cơ chế được module hỗ trợ phải làm rõ quyền sở hữu store. Khi cần các khả năng đặc thù, có thể chọn hợp đồng đặc thù của module ở repository cụ thể.
+Concrete interfaces still must provide the domain type, ID, and appropriate module signals. When extending only a Commons base, the persistence model or module-supported mechanism must clarify store ownership. When store-specific capabilities are needed, choose a module-specific contract on the concrete repository.
 
-### 8.1. Đừng loại cả họ kiểu để loại một base
+### 8.1. Do Not Exclude an Entire Type Family Just to Exclude One Base
 
-Một exclude filter theo `ASSIGNABLE_TYPE` của `BaseRepository` có thể loại luôn tất cả repository con. Đó không tương đương với đánh dấu interface cơ sở không cần bean.
+An exclude filter using `ASSIGNABLE_TYPE` for `BaseRepository` can exclude all sub-repositories as well. That is not equivalent to marking the base interface as not needing a bean.
 
-Dùng package để phân vùng sở hữu, `@NoRepositoryBean` cho base interface và filter cho những điều kiện lựa chọn bổ sung thật sự cần thiết.
+Use packages to partition ownership, `@NoRepositoryBean` for base interfaces, and filters for genuinely needed additional selection criteria.
 
-### 8.2. Chỉ dùng chung những gì có cùng hợp đồng
+### 8.2. Share Only What Shares the Same Contract
 
-Không thêm vào base chung một phương thức dùng JPQL rồi kỳ vọng MongoDB thực thi được nó. Không đặt một annotation truy vấn đặc thù store vào hợp đồng dùng chung chỉ vì tên phương thức trông tổng quát.
+Do not add a JPQL method to a shared base expecting MongoDB to execute it. Do not put a store-specific query annotation onto a shared contract just because the method name looks generic.
 
-Các kiểu như `Pageable`, `Sort`, projection interface hoặc `Example` có thể giúp chia sẻ cách diễn đạt ở những module có hỗ trợ. Việc module thực thi được các khả năng ấy vẫn cần được xác minh riêng. Tách package không làm một tính năng chưa được store hỗ trợ trở thành khả dụng.
+Types such as `Pageable`, `Sort`, projection interfaces, or `Example` can help share expressions across modules that support them. Whether a module executes those capabilities still must be verified separately. Separating packages does not make an unsupported feature available on a store.
 
-## 9. Xử lý package chồng lấp và tên bean
+## 9. Handling Overlapping Packages and Bean Names
 
-### 9.1. Tránh một cấu hình cũ quét toàn bộ root
+### 9.1. Avoid an Old Configuration Scanning the Entire Root
 
-Sau khi thêm hai cấu hình hẹp, có thể còn một cấu hình cũ như:
+After adding two narrow configurations, an old configuration might still remain, such as:
 
 ```java
 @EnableJpaRepositories(basePackages = "com.example.orders")
 ```
 
-Cấu hình rộng này vẫn có thể đưa những nhóm ngoài ý định vào quá trình xét. Phải đọc toàn bộ các nguồn kích hoạt đang có hiệu lực trong ứng dụng thực tế, không chỉ kiểm tra hai lớp vừa thêm.
+This broad configuration can still pull unintended groups into evaluation. Read all active enabling sources in the real application, not just the two classes recently added.
 
-Boot auto-configuration có thể lùi lại khi có cấu hình tường minh phù hợp, tùy điều kiện của dòng phiên bản. Vì vậy, không kết luận chỉ nhìn thấy cả Boot và `@Enable...` là chắc chắn đã có quét trùng. Cần xác định đường cấu hình nào thực sự đang đăng ký repository.
+Boot auto-configuration may back off when appropriate explicit configuration is present, depending on the release line's conditions. Therefore, seeing both Boot and `@Enable...` does not automatically prove duplicate scanning is happening. Determine which configuration path is actually registering repositories.
 
-Nếu có hai cấu hình tường minh quét cùng một nhóm, làm rõ quyền sở hữu của nhóm đó thay vì dựa vào thứ tự nạp.
+If two explicit configurations scan the same group, clarify ownership of that group rather than relying on load order.
 
-### 9.2. Tên package khác chưa bảo đảm tên bean khác
+### 9.2. Different Package Names Do Not Guarantee Different Bean Names
 
-Hai interface cùng tên `OrderRepository` trong hai package khác nhau có thể gây xung đột tên bean theo cơ chế đặt tên đang dùng.
+Two interfaces both named `OrderRepository` in two different packages can cause a bean name collision under the naming strategy in use.
 
-Ví dụ chính chọn `OrderJpaRepository` và `OrderViewMongoRepository` để làm khác biệt rõ ở cả code và cách đặt tên mặc định. Nếu ứng dụng dùng bean name generator hoặc qualifier riêng, phải cấu hình và kiểm tra nhất quán theo khả năng của module.
+The main example chooses `OrderJpaRepository` and `OrderViewMongoRepository` to make the distinction clear in both code and default naming. If the application uses a custom bean name generator or qualifiers, configure and test them consistently according to module capabilities.
 
-Không bật bean overriding chỉ để làm biến mất lỗi đăng ký trùng. Khi một bean bị thay thế ngoài dự định, ứng dụng có thể khởi động nhưng sử dụng một cấu hình không như mong muốn.
+Do not enable bean overriding just to make duplicate registration errors disappear. When one bean unintentionally replaces another, the application may start up using an unintended configuration.
 
-### 9.3. `@Primary` không quyết định phạm vi quét
+### 9.3. `@Primary` Does Not Govern Scanning Scope
 
-`@Primary` và `@Qualifier` giúp giải quyết một số tình huống lựa chọn dependency khi inject bean. Chúng không tự sửa một repository bị module sai xét đến hoặc một nhóm bị cấu hình sai factory.
+`@Primary` and `@Qualifier` help resolve certain dependency selection cases when injecting beans. They do not fix a repository being evaluated by the wrong module or a group configured with the wrong factory.
 
-Trước hết đăng ký đúng tập repository và gắn đúng hạ tầng. Sau đó mới giải quyết việc người dùng bean muốn inject lựa chọn nào khi có nhiều bean hợp lệ.
+First register the right set of repositories and bind the right infrastructure. Only then address which bean consumers want to inject when multiple valid beans exist.
 
-## 10. Tách thành nhiều module build có đủ không?
+## 10. Is Splitting into Multiple Build Modules Enough?
 
-Có thể đặt phần JPA và MongoDB vào hai module build khác nhau để quản lý dependency. Điều đó hữu ích, nhưng không tự tạo hai Spring context tách biệt.
+You can place JPA and MongoDB code into two separate build modules to manage dependencies. That is helpful, yet it does not automatically create two isolated Spring contexts.
 
-Khi ứng dụng đưa cả hai module lên cùng classpath, scanner vẫn làm việc trên các package và resource có thể nhìn thấy trong context đó. Một gốc quét rộng vẫn có thể bao gồm repository từ nhiều JAR.
+When the application brings both modules onto the same classpath, the scanner still operates across visible packages and resources in that context. A broad scan root can still include repositories from multiple JARs.
 
-Vì vậy cần giữ hai ranh giới cùng rõ:
+Therefore, keep both boundaries clear:
 
-| Ranh giới | Điều nó quản lý |
+| Boundary | What it manages |
 | --- | --- |
-| Module build | Dependency, artifact và cấu trúc biên dịch/đóng gói. |
-| Package gốc của repository | Tập interface được một cấu hình persistence xét trong context chạy. |
+| Build modules | Dependencies, artifacts, and compilation/packaging structure. |
+| Repository root packages | The set of interfaces inspected by a persistence configuration in the running context. |
 
-Không dùng vị trí file trong hai thư mục source khác nhau làm bằng chứng rằng một lần quét runtime không thể nhìn thấy cả hai.
+Do not use file placement in two different source directories as proof that a runtime scan cannot see both.
 
-Nếu tách thành hai ứng dụng hoặc hai context thật sự độc lập, cần đánh giá lại phạm vi của mỗi bên. Đó là quyết định kiến trúc khác với chỉ tách package trong cùng một ứng dụng.
+If splitting into two truly independent applications or two contexts, re-evaluate each side's scope. That is an architectural decision different from separating packages within one application.
 
-## 11. Kiểm tra cả repository được chọn và repository bị để ngoài
+## 11. Testing Both Included and Excluded Repositories
 
-### 11.1. Tạo một trường hợp ngoài phạm vi có chủ đích
+### 11.1. Create an Intentionally Out-of-Scope Case
 
-Trong vùng thử nghiệm của ví dụ có thể có:
+In the example's experimental area, you might have:
 
 ```java
 package com.example.orders.experimental.repository;
@@ -526,11 +526,11 @@ public interface ExperimentalOrderRepository
 }
 ```
 
-Interface này hợp lệ về hình dạng JPA, nhưng nằm ngoài hai gốc quét chính. Nó là một trường hợp giúp kiểm tra rằng ứng dụng không vô tình mở rộng scan quá xa.
+This interface has valid JPA shape, yet lies outside both main scan roots. It serves as a case verifying that the application does not accidentally scan too far.
 
-### 11.2. Kiểm tra tập bean trong context
+### 11.2. Verify the Bean Set in Context
 
-Đoạn test sau đặt trong ứng dụng đã cấu hình đủ JPA, MongoDB, các package và hai lớp kích hoạt ở trên. Profile `multiple-stores-test` phải có môi trường test phù hợp, không trỏ tới dữ liệu cần giữ.
+The test snippet below sits in an application that has already fully configured JPA, MongoDB, the packages, and the two enabling classes above. The `multiple-stores-test` profile must have an appropriate test environment and not point to data that must be preserved.
 
 ```java
 package com.example.orders;
@@ -565,115 +565,115 @@ class RepositoryScopeTest {
 }
 ```
 
-Đây là ví dụ kiểm tra phạm vi trong cấu hình ứng dụng, không phải một project test độc lập có sẵn mọi dependency và kết nối.
+This is an example scope check in an application configuration, not a standalone test project containing every dependency and connection out of the box.
 
-Assertion phủ định quan trọng: chỉ xác nhận hai repository mong muốn có mặt không phát hiện được một repository ngoài vùng cũng đã bị đăng ký thêm.
+The negative assertion matters: checking only that the two expected repositories exist fails to detect when an out-of-scope repository was also registered.
 
-Nếu thử nghiệm repository bị bỏ vào một gốc quét rộng, test có thể phát hiện bean ngoài dự định hoặc context thất bại trước assertion do cấu hình sai. Cả hai đều là tín hiệu cần xem lại nguồn đăng ký.
+If the experimental repository gets swept into a broad scan root, the test can catch the unexpected bean or the context may fail before the assertion due to misconfiguration. Both are signals to re-examine registration sources.
 
-### 11.3. Bean tồn tại chưa chứng minh store hoạt động đúng
+### 11.3. Bean Existence Does Not Prove Store Functionality Works
 
-Một số thành phần có thể kết nối hoặc kiểm tra muộn. Vì vậy, context khởi động và bean tồn tại chưa đủ để kết luận MongoDB đã truy cập được hoặc mọi query method đều thực thi đúng.
+Some components may connect or validate lazily. Therefore, context startup and bean existence are not enough to conclude MongoDB is reachable or every query method executes properly.
 
-Bổ sung các kiểm tra theo mục tiêu:
+Add checks aligned with your goals:
 
-| Mục tiêu | Cách quan sát |
+| Goal | How to observe |
 | --- | --- |
-| Đúng tập repository | Có bean mong muốn, không có bean ngoài phạm vi. |
-| JPA thực sự lưu được | Lưu entity và đọc lại ở database test phù hợp. |
-| MongoDB thực sự lưu được | Lưu document và đọc lại bằng repository MongoDB trên instance test. |
-| Liên kết mô hình đọc với đơn gốc | Kiểm tra `sourceOrderId` được truyền đúng theo luồng ứng dụng. |
-| Query method hoặc projection | Tạo fixture có dữ liệu khớp/không khớp và kiểm tra kết quả qua store thật. |
-| Auditing | Bật đúng hạ tầng của từng module và kiểm tra metadata thao tác tương ứng. |
+| Right repository set | Expected beans present, out-of-scope beans absent. |
+| JPA actually persists | Save entity and read back against an appropriate test database. |
+| MongoDB actually persists | Save document and read back via MongoDB repository on a test instance. |
+| Read model linked to source order | Verify `sourceOrderId` is propagated properly along the application flow. |
+| Query methods or projections | Create fixtures with matching/non-matching data and verify results against real stores. |
+| Auditing | Enable proper infrastructure per module and verify corresponding operation metadata. |
 
-Một kiểm tra đi qua cả hai store vẫn cần mô tả giới hạn của nó. Chẳng hạn, tạo entity JPA rồi tự tạo document trong test chứng minh được hai đường persistence cơ bản, nhưng không tự chứng minh cơ chế đồng bộ mô hình đọc của ứng dụng đã được triển khai đúng.
+A test crossing both stores still needs to state its limits. For instance, creating a JPA entity and manually creating a document in a test proves two basic persistence paths, yet does not prove the application's read-model synchronization mechanism is implemented properly.
 
-### 11.4. Kiểm tra từng cấu hình riêng khi cần chẩn đoán
+### 11.4. Test Each Configuration Separately When Diagnosing
 
-Nếu lỗi nằm ở phạm vi, có thể tạo context test chỉ import cấu hình JPA, rồi một context chỉ import cấu hình MongoDB, với hạ tầng test tương ứng.
+If an issue lies in scope, you can create a test context importing only the JPA configuration, then one importing only the MongoDB configuration, with corresponding test infrastructure.
 
-Trong test cô lập như vậy, phải kiểm soát auto-configuration và các nguồn đăng ký còn lại. Nếu test JPA vẫn để một cơ chế MongoDB tự đăng ký repository, kết quả không còn trả lời đúng câu hỏi về riêng cấu hình đang kiểm tra.
+In such isolated tests, control auto-configuration and remaining registration sources. If a JPA test still lets a MongoDB mechanism auto-register repositories, results no longer accurately answer questions about the configuration under test alone.
 
-Sau khi từng cấu hình đúng, test toàn ứng dụng giúp phát hiện chồng lấp chỉ xuất hiện khi chúng cùng hiện diện. Hai phạm vi kiểm tra bổ sung cho nhau.
+Once each configuration is right, a full-application test helps detect overlaps that only appear when both are present together. The two test scopes complement each other.
 
-## 12. Tách package không tạo giao dịch chung hoặc join xuyên store
+## 12. Separating Packages Does Not Create Shared Transactions or Cross-Store Joins
 
-Ví dụ có thể có một luồng:
+The example may have a flow:
 
 ```text
-1. Lưu đơn bằng OrderJpaRepository.
-2. Tạo hoặc cập nhật OrderViewDocument bằng OrderViewMongoRepository.
+1. Save order via OrderJpaRepository.
+2. Create or update OrderViewDocument via OrderViewMongoRepository.
 ```
 
-Nếu bước đầu đã commit còn bước sau thất bại, việc package được chia đúng không tự hoàn tác dữ liệu JPA. Một annotation giao dịch thông thường cũng không tự biến hai công nghệ thành một giao dịch nguyên tử chung.
+If the first step commits and the second fails, having separated packages does not automatically roll back the JPA data. A typical transactional annotation also does not automatically turn two technologies into one shared atomic transaction.
 
-Ứng dụng phải chọn cơ chế nhất quán phù hợp, chẳng hạn một luồng đồng bộ có xử lý lỗi rõ ràng hoặc một cơ chế cập nhật mô hình đọc theo sự kiện với khả năng phục hồi. Bài này không triển khai cơ chế ấy; nó chỉ làm rõ nhóm repository nào chịu trách nhiệm cho mỗi đường persistence.
+The application must choose an appropriate consistency mechanism, such as a synchronization flow with explicit error handling or an event-driven read-model update mechanism with recovery capability. This lesson does not implement that mechanism; it clarifies which repository group owns each persistence path.
 
-Tương tự, `OrderViewDocument` là một mô hình được lưu riêng. Nó không tự là một projection interface của Commons chỉ vì tên có chữ `View`. Projection mô tả hình dạng kết quả truy vấn; mô hình đọc ở một store khác có thêm vòng đời dữ liệu và trách nhiệm đồng bộ của nó.
+Similarly, `OrderViewDocument` is a separately stored model. It does not become a Commons projection interface just because its name contains `View`. Projections describe query result shapes; a read model in another store carries its own data lifecycle and synchronization responsibility.
 
-Giữ rõ sự khác biệt này giúp tránh một hiểu lầm phổ biến: cấu hình được repository không có nghĩa mọi quan hệ giữa các store đã được framework quản lý tự động.
+Keeping this distinction clear prevents a common misunderstanding: configuring repositories does not mean all relationships between stores are automatically managed by the framework.
 
-## 13. Trình tự đưa một project đang quét rộng về phạm vi rõ ràng
+## 13. Sequence to Narrow a Broadly Scanning Project to Clear Scopes
 
-Có thể thực hiện theo các bước nhỏ trong dự án thực tế:
+This can be done in small steps in a real project:
 
-1. Liệt kê các nhóm repository theo store và hạ tầng mà chúng dự định sử dụng.
-2. Chọn package gốc riêng cho từng nhóm; xem cả các package con sẽ được bao gồm.
-3. Chuyển repository và cập nhật import ở những nơi sử dụng theo cấu trúc đã chọn.
-4. Đặt marker ngay tại ranh giới cần quét hoặc khai báo các tên package chính xác.
-5. Cập nhật từng cấu hình `@Enable...Repositories` và kiểm tra nó được nạp.
-6. Đối chiếu domain mapping, factory/template và transaction manager của từng nhóm.
-7. Kiểm tra các nguồn quét cũ có phạm vi chồng lấp hoặc quá rộng.
-8. Xác nhận tập bean có cả điều kiện phải có và không được có.
-9. Kiểm tra đường CRUD/truy vấn thực sự cần trên từng store.
+1. List repository groups by store and the infrastructure they are intended to use.
+2. Choose separate root packages for each group; inspect subpackages that will be included as well.
+3. Move repositories and update imports at usage sites according to the chosen structure.
+4. Place markers right at the intended scan boundaries or declare exact package names.
+5. Update each `@Enable...Repositories` configuration and verify it is loaded.
+6. Cross-check domain mappings, factories/templates, and transaction managers for each group.
+7. Inspect legacy scan sources that have overlapping or overly broad scopes.
+8. Verify the bean set has both required presence and required absence conditions.
+9. Verify actual CRUD/query paths needed on each store.
 
-Không cần đổi đồng thời package, ID, schema, chiến lược mapping và loại database để giải quyết một vấn đề phạm vi. Tách những thay đổi đó giúp chẩn đoán kết quả rõ hơn.
+There is no need to simultaneously change packages, IDs, schemas, mapping strategies, and database types to fix a scope problem. Separating those changes makes results clearer to diagnose.
 
-Các lỗi thường gặp:
+Common errors:
 
-| Dấu hiệu | Hướng kiểm tra |
+| Symptom | Where to check |
 | --- | --- |
-| Thiếu repository sau khi di chuyển package | Marker có cùng di chuyển không, gốc quét còn bao gồm interface không? |
-| Repository thử nghiệm vẫn có bean | Có một cấu hình root rộng hoặc đường tự cấu hình khác đang đăng ký không? |
-| Không xác định được module | Interface và kiểu miền có tín hiệu store rõ ràng không? |
-| JPA báo kiểu miền không managed | Persistence unit của đúng factory có chứa entity không? |
-| MongoDB dùng nhầm database | Template được cấu hình cho nhóm có đúng không? |
-| Hai store gây xung đột tên bean | Interface có cùng simple name hoặc có nguồn đăng ký trùng không? |
-| `@Qualifier` không chữa được khởi động | Lỗi có đang xảy ra ở bước đăng ký/mapping trước bước inject không? |
-| Một store chạy, store kia lỗi kết nối | Dependency, cấu hình và môi trường của mỗi store đã được chuẩn bị riêng chưa? |
+| Missing repository after moving packages | Did the marker move with it, and does the scan root still include the interface? |
+| Experimental repository still has a bean | Is a broad root configuration or another auto-configuration path registering it? |
+| Module cannot be identified | Do the interface and domain type carry clear store signals? |
+| JPA reports domain type unmanaged | Does the right factory's persistence unit include the entity? |
+| MongoDB uses the wrong database | Is the template configured for the group correct? |
+| Two stores cause bean name collision | Do interfaces share a simple name or have duplicate registration sources? |
+| `@Qualifier` fails to fix startup | Is the error happening at registration/mapping before injection? |
+| One store works, the other fails to connect | Are dependencies, configuration, and environment prepared separately for each store? |
 
-Log về nhận diện module và số repository tìm thấy có thể hỗ trợ điều tra, nhưng một con số tổng không cho biết mọi interface đã gắn đúng nhóm. Đối chiếu trực tiếp với các repository mà ứng dụng mong muốn sử dụng.
+Logs about module identification and counts of repositories found can assist investigation, yet a total count does not tell you every interface bound to the right group. Cross-check directly against the repositories the application expects to use.
 
-## 14. Bài tập tình huống
+## 14. Scenario Exercises
 
-### Bài 1: hai marker khác tên nhưng cùng package
+### Exercise 1: Two Differently Named Markers in the Same Package
 
-`JpaRepositoryPackage` và `MongoRepositoryPackage` đều đặt ở `com.example.orders`. Hai cấu hình dùng marker tương ứng. Phạm vi đã tách chưa?
+`JpaRepositoryPackage` and `MongoRepositoryPackage` are both placed in `com.example.orders`. Both configurations use their respective markers. Are the scopes separated?
 
-**Gợi ý:** Chưa. Cả hai marker cùng xác định một package gốc. Cần đặt tại các ranh giới package khác nhau đúng với nhóm muốn quét.
+**Hint:** No. Both markers specify the same root package. They must be placed at different package boundaries matching the groups to scan.
 
-### Bài 2: repository ở module build khác
+### Exercise 2: Repository in Another Build Module
 
-Nhóm MongoDB được chuyển sang một artifact riêng nhưng vẫn nằm dưới gốc package mà JPA đang quét rộng. Ứng dụng đưa cả hai artifact vào runtime.
+The MongoDB group is moved to a separate artifact yet remains under a package root currently scanned broadly by JPA. The application brings both artifacts into runtime.
 
-**Gợi ý:** Module build không tự cô lập vùng nhìn thấy của scanner trong cùng context. Giới hạn package của cấu hình JPA và MongoDB vẫn cần rõ ràng.
+**Hint:** Build modules do not automatically isolate scanner visibility within the same context. Package boundaries for JPA and MongoDB configurations must still be explicit.
 
-### Bài 3: package đúng nhưng entity sai
+### Exercise 3: Right Package, Wrong Entity
 
-`OrderJpaRepository` nằm trong nhánh JPA, nhưng domain type chỉ được mapping thành MongoDB document.
+`OrderJpaRepository` sits in the JPA branch, yet its domain type is mapped only as a MongoDB document.
 
-**Gợi ý:** Package không chuyển mapping giữa các store. Repository phải có domain type hợp lệ với module và persistence unit thực thi.
+**Hint:** Packages do not convert mappings between stores. A repository must have a domain type valid for the executing module and persistence unit.
 
-### Bài 4: hai persistence unit đều dùng JPA
+### Exercise 4: Two Persistence Units Both Using JPA
 
-Đã chia repository đơn hàng và báo cáo thành hai package, nhưng cả hai vẫn dùng một factory mặc định.
+Order and report repositories are split into two packages, yet both still use a single default factory.
 
-**Gợi ý:** Package chọn interface. Cần cấu hình đúng factory, datasource, entity và transaction manager, rồi gắn từng nhóm vào hạ tầng tương ứng.
+**Hint:** Packages select interfaces. You must configure proper factories, datasources, entities, and transaction managers, then bind each group to its corresponding infrastructure.
 
-### Bài 5: tất cả bean mong muốn đều có mặt
+### Exercise 5: All Expected Beans Are Present
 
-Test xác nhận hai repository chính có bean, nhưng một repository thử nghiệm cũng bị quét. Vì sao test hiện tại chưa phát hiện?
+A test confirms both primary repositories have beans, yet an experimental repository is also scanned. Why didn't the current test catch it?
 
-**Gợi ý:** Test mới kiểm tra điều kiện phải có. Thêm điều kiện repository ngoài phạm vi không được đăng ký và xem có nguồn quét rộng nào còn hiệu lực không.
+**Hint:** The test only checked required presence. Add a condition verifying out-of-scope repositories are not registered and check whether any broad scan source remains active.
 
-Tách package hiệu quả khi mỗi nhóm repository có quyền sở hữu rõ: **gốc quét nào xét nó, module nào nhận diện nó, và factory hoặc template nào thực thi nó**. Ranh giới này giúp dùng các abstraction Commons trong ứng dụng nhiều store mà vẫn giữ được sự khác biệt về mapping, kết nối, truy vấn và tính nhất quán của từng đường dữ liệu.
+Package separation is effective when each repository group has clear ownership: **which scan root evaluates it, which module identifies it, and which factory or template executes it**. This boundary enables using Commons abstractions in multi-store applications while preserving each data path's distinct mapping, connectivity, queries, and consistency guarantees.

@@ -1,24 +1,24 @@
-# Chỉ mục trên mảng và truy vấn dữ liệu lồng nhau trong Spring Data Couchbase
+# Array Indexes and Querying Nested Data in Spring Data Couchbase
 
-Một document Couchbase thường chứa nhiều thông tin liên quan trong cùng một cấu trúc JSON. Ví dụ, đơn hàng có danh sách `items`, danh sách nhãn `tags`, địa chỉ giao hàng `shipping.address` và nhiều kiện hàng `packages`. Cách lưu này giúp đọc toàn bộ đơn hàng thuận tiện, nhưng phát sinh câu hỏi: **Làm sao tìm nhanh tất cả đơn hàng có một SKU nằm bên trong mảng, hoặc lọc theo thuộc tính của một phần tử trong mảng?**
+A Couchbase document often holds lots of related information inside a single JSON structure. For example, an order has an `items` list, a `tags` list, a shipping address `shipping.address`, and multiple `packages`. Storing data this way makes reading an entire order convenient, but raises a question: **How do you quickly find all orders containing a specific SKU inside an array, or filter by a property of an array element?**
 
-**Array index** là một dạng secondary index của Couchbase được thiết kế để đánh chỉ mục trên phần tử mảng. Nó khác index trên đường dẫn JSON lồng nhau thông thường: điều kiện truy vấn cần thể hiện rõ phép tìm phần tử, và biểu thức của index cần tương thích với biểu thức truy vấn. Trong **Spring Data Couchbase**, các truy vấn như vậy thường được viết bằng SQL++ qua `@Query` hoặc API truy vấn phù hợp của `CouchbaseTemplate`.
+An **array index** is a type of Couchbase secondary index designed to index array elements. It differs from an index on a standard nested JSON path: the query condition must explicitly express element matching, and the index expression must be compatible with the query expression. In **Spring Data Couchbase**, such queries are typically written in SQL++ via `@Query` or the appropriate `CouchbaseTemplate` query API.
 
-Bài thuộc chương **Chỉ mục** của module **SPRING_DATA_COUCHBASE**. Bên cạnh array index, nội dung liên hệ với document mapping, repository, bucket/scope/collection, các lựa chọn API reactive, chi phí vận hành, TTL, CAS, giao dịch và tính nhất quán của SQL++.
+This lesson belongs to the **Indexes** chapter of the **SPRING_DATA_COUCHBASE** module. Alongside array indexes, the content connects to document mapping, repositories, buckets/scopes/collections, reactive API choices, operational costs, TTL, CAS, transactions, and SQL++ consistency.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau khi hoàn thành, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Phân biệt index trên **trường object lồng nhau** với index trên **phần tử của mảng**.
-2. Viết SQL++ dùng `ANY ... IN ... SATISFIES ... END` và `UNNEST` để truy vấn dữ liệu mảng, hiểu sự khác biệt về số hàng trả về.
-3. Tạo array index bằng `DISTINCT ARRAY` và `ALL ARRAY`, biết khi nào cần composite array index hoặc khóa bổ sung.
-4. Hiểu điều kiện **cùng một phần tử thỏa nhiều predicate**, vấn đề mảng lồng nhiều cấp, và ảnh hưởng của `NULL`/`MISSING`/mảng rỗng.
-5. Liên kết truy vấn mảng với `@Query`/`CouchbaseTemplate`, kiểm tra kế hoạch bằng `EXPLAIN` và chọn index theo workload.
+1. Distinguish between an index on a **nested object field** and an index on **elements of an array**.
+2. Write SQL++ using `ANY ... IN ... SATISFIES ... END` and `UNNEST` to query array data, understanding the difference in returned row counts.
+3. Create array indexes using `DISTINCT ARRAY` and `ALL ARRAY`, and know when composite array indexes or additional keys are needed.
+4. Understand the **same element satisfying multiple predicates** condition, multi-level nested arrays, and the effects of `NULL`/`MISSING`/empty arrays.
+5. Connect array queries with `@Query`/`CouchbaseTemplate`, verify plans using `EXPLAIN`, and choose indexes based on workload.
 
-## 2. Mô hình dữ liệu minh họa
+## 2. Illustrative Data Model
 
-Giả sử hệ thống thương mại điện tử lưu đơn hàng trong bucket `commerce`, scope `sales`, collection `orders`. Document ID `order::1001` có cấu trúc:
+Suppose an e-commerce system stores orders in bucket `commerce`, scope `sales`, collection `orders`. Document ID `order::1001` has the structure:
 
 ```json
 {
@@ -52,20 +52,20 @@ Giả sử hệ thống thương mại điện tử lưu đơn hàng trong bucke
 }
 ```
 
-Trong ví dụ này, `_class` minh họa một discriminator cho ánh xạ entity; giá trị thực có thể là tên lớp đầy đủ, `@TypeAlias` hoặc trường kiểu khác tùy cấu hình. `createdAt` là chuỗi thời gian ISO-8601 UTC thống nhất định dạng để có thể so sánh theo chuỗi; với `Instant` trong Java, luôn kiểm tra định dạng mà bộ chuyển đổi thực sự lưu.
+In this example, `_class` illustrates a discriminator for entity mapping; the actual value may be a full class name, a `@TypeAlias`, or another type field depending on configuration. `createdAt` is a consistently formatted UTC ISO-8601 timestamp string so it can be compared as a string; with `Instant` in Java, always verify the format actually persisted by the converter.
 
-Có ba dạng dữ liệu cần truy vấn:
+There are three forms of data to query:
 
-| Kiểu JSON | Ví dụ | Cách truy vấn đặc trưng |
+| JSON Shape | Example | Typical Query Pattern |
 | --- | --- | --- |
-| Thuộc tính object lồng nhau | `shipping.address.city` | Truy cập trực tiếp bằng đường dẫn trường |
-| Mảng scalar | `tags: ["priority", "gift"]` | `ANY tag IN ... SATISFIES ... END` |
-| Mảng object | `items: [{sku, quantity}, ...]` | `ANY item IN ... SATISFIES item.sku = ... END` |
-| Mảng nhiều cấp | `packages[*].lines[*].sku` | Lồng `ANY` hoặc `UNNEST` nhiều tầng, thiết kế index thích hợp |
+| Nested object property | `shipping.address.city` | Direct access via field path |
+| Scalar array | `tags: ["priority", "gift"]` | `ANY tag IN ... SATISFIES ... END` |
+| Object array | `items: [{sku, quantity}, ...]` | `ANY item IN ... SATISFIES item.sku = ... END` |
+| Multi-level array | `packages[*].lines[*].sku` | Nested `ANY` or multi-stage `UNNEST`, appropriate index design |
 
-## 3. Object lồng nhau: có thể dùng secondary index thông thường
+## 3. Nested Objects: Standard Secondary Indexes Can Be Used
 
-Điều kiện tìm đơn theo thành phố giao hàng không cần một array index nếu `shipping.address` là một **object**, không phải mảng:
+Finding orders by shipping city does not need an array index if `shipping.address` is an **object**, not an array:
 
 ```sql
 SELECT META(o).id AS orderId, o.customerId, o.shipping.address.city AS city
@@ -73,7 +73,7 @@ FROM `commerce`.`sales`.`orders` AS o
 WHERE o.shipping.address.city = "Ha Noi";
 ```
 
-Chỉ mục thứ cấp tương ứng:
+Corresponding secondary index:
 
 ```sql
 CREATE INDEX ix_orders_shipping_city
@@ -82,7 +82,7 @@ ON `commerce`.`sales`.`orders`(
 );
 ```
 
-Đây là index trên **đường dẫn của một field JSON**, không phải index của các phần tử một mảng. Nếu yêu cầu luôn giới hạn theo tenant, có thể cân nhắc:
+This is an index on a **JSON field path**, not an index of array elements. If requirements always scope by tenant, you can consider:
 
 ```sql
 CREATE INDEX ix_orders_tenant_shipping_city
@@ -92,15 +92,15 @@ ON `commerce`.`sales`.`orders`(
 );
 ```
 
-Chọn thứ tự khóa theo mẫu truy vấn thực: `tenantId = ? AND shipping.address.city = ?` thường tận dụng hai khóa đầu. Với truy vấn chỉ lọc thành phố toàn hệ thống, index có `tenantId` dẫn đầu chưa chắc hiệu quả bằng index có thành phố đứng đầu.
+Choose key order from the actual query pattern: `tenantId = ? AND shipping.address.city = ?` usually leverages both leading keys. For a system-wide city-only filter query, an index leading with `tenantId` may not be as efficient as an index leading with city.
 
-**Điểm phân biệt:** Một đường dẫn như `items.sku` không tự động biểu thị “SKU của bất kỳ phần tử nào” khi `items` là array. Để diễn tả phép tìm trong các phần tử, cần cú pháp SQL++ dành cho mảng và cân nhắc array index.
+**Key distinction:** A path like `items.sku` does not automatically mean "SKU of any element" when `items` is an array. To express searching across elements, you need array SQL++ syntax and should consider an array index.
 
-## 4. Truy vấn mảng bằng `ANY ... SATISFIES`
+## 4. Querying Arrays with `ANY ... SATISFIES`
 
-### 4.1. Mảng scalar: tìm nhãn trong `tags`
+### 4.1. Scalar Array: Searching for a Label in `tags`
 
-Yêu cầu: tìm các đơn có tag `priority`.
+Requirement: find orders that have the `priority` tag.
 
 ```sql
 SELECT META(o).id AS orderId, o.tags
@@ -110,11 +110,11 @@ WHERE ANY tag IN o.tags
       END;
 ```
 
-`ANY` diễn tả: **tồn tại ít nhất một phần tử** trong mảng làm điều kiện đúng. Với `tags = ["priority", "gift"]`, kết quả là đúng; với mảng `["gift"]`, không có phần tử thỏa.
+`ANY` expresses: **there exists at least one element** in the array making the condition true. For `tags = ["priority", "gift"]`, the result is true; for `["gift"]`, no element matches.
 
-### 4.2. Mảng object: tìm đơn chứa SKU
+### 4.2. Object Array: Finding Orders Containing a SKU
 
-Yêu cầu: tìm các đơn có ít nhất một dòng hàng mang SKU `SKU-42`.
+Requirement: find orders that have at least one line item with SKU `SKU-42`.
 
 ```sql
 SELECT META(o).id AS orderId, o.tenantId, o.status
@@ -124,11 +124,11 @@ WHERE ANY item IN o.items
       END;
 ```
 
-Đây là truy vấn theo thuộc tính của **từng phần tử mảng**, nên một array index trên `items[*].sku` là ứng viên tự nhiên. Query Service sẽ quyết định có sử dụng index hay không dựa trên biểu thức, predicate và kế hoạch.
+This queries a property of **individual array elements**, so an array index on `items[*].sku` is a natural candidate. The Query Service decides whether to use the index based on the expression, predicates, and plan.
 
-### 4.3. Nhiều điều kiện phải đúng trên **cùng phần tử**
+### 4.3. Multiple Conditions Must Hold on the **Same Element**
 
-Yêu cầu: đơn hàng có **một dòng** vừa là SKU `SKU-42`, vừa có `quantity >= 2`. Hãy đặt cả hai điều kiện trong **cùng một `SATISFIES`**:
+Requirement: an order has **a single line item** that both has SKU `SKU-42` and has `quantity >= 2`. Put both conditions inside the **same `SATISFIES`**:
 
 ```sql
 SELECT META(o).id AS orderId
@@ -139,30 +139,30 @@ WHERE ANY item IN o.items
       END;
 ```
 
-So sánh với điều kiện sau:
+Compare with the following condition:
 
 ```sql
 WHERE ANY item IN o.items SATISFIES item.sku = "SKU-42" END
   AND ANY item IN o.items SATISFIES item.quantity >= 2 END
 ```
 
-Hai biểu thức `ANY` tách rời **có thể được thỏa bởi hai phần tử khác nhau**. Chẳng hạn, một item là `SKU-42` có `quantity = 1`, một item khác có `quantity = 5`: điều kiện tách rời vẫn đúng nhưng không đáp ứng yêu cầu “cùng một dòng hàng”. Đây là sai sót logic dễ xảy ra khi chuyển điều kiện Java sang SQL++.
+Two separate `ANY` expressions **can be satisfied by two different elements**. For instance, one item is `SKU-42` with `quantity = 1`, while another item has `quantity = 5`: the split condition evaluates to true, yet it does not meet the "same line item" requirement. This is an easy logic bug when translating Java conditions into SQL++.
 
-### 4.4. `EVERY` và `ANY AND EVERY`
+### 4.4. `EVERY` and `ANY AND EVERY`
 
-SQL++ cũng có những phép lượng từ khác:
+SQL++ also provides other quantifiers:
 
-- `EVERY item IN o.items SATISFIES item.quantity > 0 END`: mọi phần tử đều thỏa. Với mảng **rỗng**, `EVERY` là đúng theo logic “mọi phần tử của tập rỗng”.
-- `ANY AND EVERY item IN o.items SATISFIES item.quantity > 0 END`: mảng phải có ít nhất một phần tử và mọi phần tử đều thỏa; với mảng rỗng, biểu thức không đúng.
-- `ANY`: cần ít nhất một phần tử thỏa nên không thể đúng khi mảng rỗng.
+- `EVERY item IN o.items SATISFIES item.quantity > 0 END`: every element satisfies the condition. For an **empty** array, `EVERY` evaluates to true by vacuous truth ("every element of the empty set").
+- `ANY AND EVERY item IN o.items SATISFIES item.quantity > 0 END`: the array must have at least one element and every element must satisfy the condition; for an empty array, it does not evaluate to true.
+- `ANY`: requires at least one matching element, so it cannot be true when the array is empty.
 
-Các trường hợp field `items` bị thiếu, có `NULL`, hoặc phần tử mang kiểu không mong đợi phải được xem xét riêng vì SQL++ phân biệt `MISSING`, `NULL` và Boolean. Đừng tự giả định mọi điều kiện trên một mảng không tồn tại đều trả `FALSE` trong mọi biểu thức và ngữ cảnh.
+Cases where the `items` field is missing, `NULL`, or contains elements of an unexpected type must be evaluated separately because SQL++ distinguishes `MISSING`, `NULL`, and Boolean. Never assume every condition on a non-existent array returns `FALSE` in every expression and context.
 
-## 5. Tạo array index trên mảng scalar và mảng object
+## 5. Creating Array Indexes on Scalar and Object Arrays
 
-### 5.1. Cú pháp `DISTINCT ARRAY`
+### 5.1. `DISTINCT ARRAY` Syntax
 
-Index trên các nhãn đơn hàng:
+Index on order tags:
 
 ```sql
 CREATE INDEX ix_orders_tags
@@ -171,7 +171,7 @@ ON `commerce`.`sales`.`orders`(
 );
 ```
 
-Index trên SKU của từng dòng hàng:
+Index on the SKU of each line item:
 
 ```sql
 CREATE INDEX ix_orders_items_sku
@@ -180,29 +180,29 @@ ON `commerce`.`sales`.`orders`(
 );
 ```
 
-Đối chiếu với các truy vấn:
+Match against the queries:
 
 ```sql
--- Index tags
+-- tags index
 SELECT META(o).id AS orderId
 FROM `commerce`.`sales`.`orders` AS o
 WHERE ANY tag IN o.tags SATISFIES tag = "priority" END;
 
--- Index items.sku
+-- items.sku index
 SELECT META(o).id AS orderId
 FROM `commerce`.`sales`.`orders` AS o
 WHERE ANY item IN o.items SATISFIES item.sku = "SKU-42" END;
 ```
 
-Phần `ARRAY ... FOR ... IN ... END` của định nghĩa index mô tả **biểu thức được trích từ các phần tử mảng**. Predicate của truy vấn cần có cấu trúc và biểu thức tương thích thì optimizer mới có cơ sở biến điều kiện `ANY` thành một index scan hiệu quả.
+The `ARRAY ... FOR ... IN ... END` part of the index definition describes the **expression extracted from array elements**. The query predicate needs a compatible structure and expression so the optimizer has grounds to turn the `ANY` condition into an efficient index scan.
 
-`DISTINCT` loại các giá trị trùng lặp được trích từ **cùng một document** khi xây dựng các entry của array key. Ví dụ một đơn có SKU `SKU-42` ở hai dòng thì index kiểu `DISTINCT ARRAY item.sku` không cần giữ hai entry cùng giá trị cho chính document đó. Điều này phù hợp truy vấn kiểu “đơn nào có SKU này?” khi kết quả mong muốn là một document đơn hàng.
+`DISTINCT` deduplicates repeated values extracted from **the same document** when building array key entries. For example, if an order has SKU `SKU-42` on two lines, a `DISTINCT ARRAY item.sku` index does not need to store two identical entries for that same document. This fits queries like "which orders contain this SKU?" where the desired result is one order document.
 
-> **Quan trọng:** `DISTINCT` trong array index khác với `SELECT DISTINCT`. Một cái quyết định cách lập chỉ mục các phần tử, cái kia quyết định loại hàng trùng trong kết quả truy vấn.
+> **Important:** `DISTINCT` in an array index differs from `SELECT DISTINCT`. One determines how array elements are indexed, while the other removes duplicate rows in query output.
 
-### 5.2. `ALL ARRAY` và việc giữ lại phần tử lặp
+### 5.2. `ALL ARRAY` and Retaining Repeated Elements
 
-Một dạng khác:
+Another form:
 
 ```sql
 CREATE INDEX ix_orders_items_sku_all
@@ -211,19 +211,19 @@ ON `commerce`.`sales`.`orders`(
 );
 ```
 
-`ALL` giữ thông tin về các lần xuất hiện của phần tử được lập chỉ mục, còn `DISTINCT` loại các giá trị lặp trong phạm vi document. `ALL` có thể phục vụ những truy vấn cần đi qua **từng phần tử**, đặc biệt những mẫu `UNNEST` tương thích; đổi lại index có thể nhiều entry hơn khi các mảng chứa giá trị lặp.
+`ALL` retains information about each occurrence of indexed elements, whereas `DISTINCT` deduplicates values within a document. `ALL` can serve queries that need to iterate through **every individual element**, especially compatible `UNNEST` patterns; in return, the index may store more entries when arrays contain repeated values.
 
-Không nên tạo cả hai index chỉ vì cú pháp có sẵn. Hãy xác định ứng dụng cần tìm document theo điều kiện tồn tại (`ANY`), hay cần kết quả ở cấp phần tử (`UNNEST`), rồi dùng `EXPLAIN` và metrics để chọn cấu trúc phù hợp.
+Do not create both indexes just because the syntax exists. Determine whether the application needs to find documents by an existence condition (`ANY`) or needs element-level rows (`UNNEST`), then use `EXPLAIN` and metrics to pick the right structure.
 
-### 5.3. Vì sao index thường theo SKU thay vì toàn bộ item JSON?
+### 5.3. Why Index Only SKU Instead of the Whole Item JSON?
 
-Một phần tử item có nhiều trường: `sku`, `quantity`, `price`, thậm chí metadata khác. Khi truy vấn chủ yếu hỏi theo `sku`, index trên `item.sku` giúp các entry nhỏ hơn và tập trung vào predicate. Việc lập chỉ mục nguyên object hoặc mọi trường có thể tăng dung lượng mà không mang lại lợi ích tương xứng.
+An item element has multiple fields: `sku`, `quantity`, `price`, or even extra metadata. When queries mainly filter by `sku`, indexing `item.sku` keeps entries smaller and focused on the predicate. Indexing the entire object or every field can inflate storage without proportional benefit.
 
-Nếu cần lọc theo `quantity`, giá `price` hoặc một tổ hợp điều kiện, hãy xem phần composite array index tiếp theo, đồng thời đo độ chọn lọc của từng thuộc tính.
+If you need to filter on `quantity`, `price`, or a combination of conditions, see the composite array index section next, while also measuring each property's selectivity.
 
-## 6. Composite array index: lọc theo tenant và phần tử mảng
+## 6. Composite Array Indexes: Filtering by Tenant and Array Element
 
-Hệ thống đa tenant thường có mẫu truy vấn:
+Multi-tenant systems often have this query pattern:
 
 ```sql
 SELECT META(o).id AS orderId, o.tenantId
@@ -234,7 +234,7 @@ WHERE o.tenantId = "TENANT-A"
       END;
 ```
 
-Thay vì chỉ lập chỉ mục `sku` trên toàn bộ đơn hàng, có thể kết hợp một **khóa scalar dẫn đầu** với array key:
+Instead of indexing `sku` across all orders, you can combine a **leading scalar key** with an array key:
 
 ```sql
 CREATE INDEX ix_orders_tenant_item_sku
@@ -244,11 +244,11 @@ ON `commerce`.`sales`.`orders`(
 );
 ```
 
-Về ý tưởng, hệ thống có thể thu hẹp theo tenant, rồi theo các giá trị SKU bên trong mỗi document. Quy tắc thứ tự khóa vẫn quan trọng: nếu index đặt `tenantId` đầu tiên, truy vấn không lọc tenant có thể khó tận dụng hiệu quả toàn bộ cấu trúc này.
+Conceptually, the system can narrow by tenant first, then by the SKU values inside each document. Key-order rules still matter: if the index puts `tenantId` first, queries that do not filter by tenant may struggle to use this structure efficiently.
 
-### 6.1. Điều kiện cùng phần tử có nhiều field
+### 6.1. Multiple Field Conditions on the Same Element
 
-Nếu có hai điều kiện trên một item:
+If there are two conditions on an item:
 
 ```sql
 SELECT META(o).id AS orderId
@@ -260,7 +260,7 @@ WHERE o.tenantId = "TENANT-A"
       END;
 ```
 
-Index chỉ trích `item.sku` vẫn có thể giảm tập document ứng viên theo SKU; sau đó Query Service có thể phải đọc document và kiểm tra `quantity`. Nếu truy vấn theo cả hai thuộc tính rất thường xuyên, những phiên bản Couchbase hỗ trợ **flattened array index** có thể sử dụng `FLATTEN_KEYS` để lập chỉ mục nhiều trường của cùng phần tử:
+An index extracting only `item.sku` can still narrow the candidate documents by SKU; the Query Service may then have to fetch documents and check `quantity`. If querying on both properties is very frequent, Couchbase versions supporting **flattened array indexes** can use `FLATTEN_KEYS` to index multiple fields of the same element:
 
 ```sql
 CREATE INDEX ix_orders_tenant_sku_qty
@@ -271,13 +271,13 @@ ON `commerce`.`sales`.`orders`(
 );
 ```
 
-Với dạng này, các khóa được trích từ cùng item, giúp optimizer có thêm cơ hội áp dụng đồng thời điều kiện theo `sku` và `quantity`. Đây là kỹ thuật chuyên biệt: hãy xác nhận tính năng/cú pháp hỗ trợ trên **phiên bản Couchbase đang sử dụng**, kiểm tra `EXPLAIN` và quan sát chi phí index trước khi áp dụng.
+With this form, the keys are extracted from the same item, giving the optimizer a better chance to apply `sku` and `quantity` conditions together. This is a specialized technique: confirm feature/syntax support on **your deployed Couchbase version**, verify with `EXPLAIN`, and monitor index cost before adopting it.
 
-Không được thay hai điều kiện cùng phần tử bằng hai index riêng rồi mặc định kết quả của phép nối điều kiện vẫn có ngữ nghĩa “cùng item”. Ngữ nghĩa của `ANY` phải đúng trước khi tối ưu bằng index.
+Never replace two same-element conditions with two separate indexes and assume joining the conditions preserves "same item" semantics. `ANY` semantics must be correct before optimizing with indexes.
 
-### 6.2. Kết hợp điều kiện loại entity hoặc trạng thái
+### 6.2. Combining Entity Type or Status Conditions
 
-Nếu collection chứa nhiều entity hoặc có soft delete, partial array index có thể tập trung vào các đơn hàng hợp lệ:
+If a collection holds multiple entities or uses soft deletes, a partial array index can focus on valid orders:
 
 ```sql
 CREATE INDEX ix_live_orders_tenant_item_sku
@@ -289,7 +289,7 @@ WHERE `_class` = "salesOrder"
   AND `deleted` = FALSE;
 ```
 
-Truy vấn muốn dùng index này phải có điều kiện **hàm ý** predicate:
+A query wishing to use this index must have conditions that **imply** the predicate:
 
 ```sql
 SELECT META(o).id AS orderId
@@ -302,13 +302,13 @@ WHERE o._class = "salesOrder"
       END;
 ```
 
-Nếu truy vấn bỏ `deleted = FALSE` vì cần cả đơn đã xóa mềm, index này **không chứa đủ dữ liệu**. Nếu Spring Data thêm điều kiện `_class` với giá trị khác `"salesOrder"` do cấu hình mapping, optimizer có thể không dùng index mong đợi. Phải đối chiếu document thật và truy vấn phát sinh.
+If a query omits `deleted = FALSE` because it needs soft-deleted orders too, this index **does not contain enough data**. If Spring Data adds a `_class` condition with a value other than `"salesOrder"` due to mapping config, the optimizer may not pick the expected index. Always verify against actual documents and generated queries.
 
-## 7. `UNNEST`: một document có thể tạo nhiều hàng kết quả
+## 7. `UNNEST`: One Document Can Produce Multiple Result Rows
 
-`ANY` là phép kiểm tra “document có tồn tại phần tử thỏa điều kiện hay không”. Nếu ứng dụng cần **trả ra chính các dòng hàng**, `UNNEST` thường phù hợp hơn.
+`ANY` checks "does a document contain an element matching the condition?". If the application needs to **return the line items themselves**, `UNNEST` is usually more suitable.
 
-Ví dụ:
+Example:
 
 ```sql
 SELECT META(o).id AS orderId,
@@ -320,21 +320,21 @@ WHERE o.tenantId = "TENANT-A"
   AND i.sku = "SKU-42";
 ```
 
-Giả sử một đơn có **hai dòng cùng SKU**: kết quả `UNNEST` có thể có **hai hàng** mang cùng `orderId`, mỗi hàng ứng với một phần tử `items`. Trong khi đó, một truy vấn `WHERE ANY ... END` chọn document đơn hàng thì **không nhân bản document** chỉ vì có nhiều item thỏa.
+Suppose an order has **two lines with the same SKU**: the `UNNEST` result can have **two rows** carrying the same `orderId`, one per element of `items`. By contrast, a `WHERE ANY ... END` query selecting the order document **does not duplicate the document** just because multiple items match.
 
-| Đặc điểm | `ANY` | `UNNEST` |
+| Characteristic | `ANY` | `UNNEST` |
 | --- | --- | --- |
-| Mục đích | Kiểm tra có phần tử thỏa điều kiện | Tạo một hàng ngữ cảnh truy vấn cho từng phần tử |
-| Số hàng khi một document có hai item khớp | Thường một hàng document nếu `SELECT` trên parent | Có thể hai hàng |
-| Khi thường dùng | Tìm đơn hàng có SKU | Liệt kê dòng hàng, báo cáo hoặc tổng hợp theo item |
-| Độ phức tạp | Đơn giản nếu chỉ cần parent document | Cần xử lý khả năng nhân hàng, `DISTINCT`/`GROUP BY` khi cần |
-| Khả năng dùng array index | Cần expression `ANY` tương thích với index | Cần index và kế hoạch thích hợp; thường cân nhắc `ALL ARRAY` |
+| Purpose | Check if an element satisfies a condition | Produce a query row context for each element |
+| Row count when one document has two matching items | Typically one document row if `SELECT` is on parent | Can produce two rows |
+| Typical use cases | Find orders containing a SKU | List line items, reports, or per-item aggregations |
+| Complexity | Simple when only parent documents are needed | Must handle row multiplication, `DISTINCT`/`GROUP BY` when needed |
+| Array index eligibility | Needs an `ANY` expression compatible with the index | Needs a suitable index and plan; often consider `ALL ARRAY` |
 
-Trong Couchbase, `UNNEST` có thể tận dụng array index ở những trường hợp đủ điều kiện, nhưng **không phải mọi index `DISTINCT ARRAY` đều tối ưu mọi truy vấn `UNNEST`**. Sử dụng `EXPLAIN` cho SQL++ thực tế, đặc biệt nếu truy vấn có nhiều `UNNEST`, tổng hợp hoặc phép nối.
+In Couchbase, `UNNEST` can utilize array indexes in qualifying cases, but **not every `DISTINCT ARRAY` index optimizes every `UNNEST` query**. Run `EXPLAIN` on the actual SQL++, especially if the query uses multiple `UNNEST` clauses, aggregations, or joins.
 
-### 7.1. `UNNEST` và array rỗng
+### 7.1. `UNNEST` and Empty Arrays
 
-Với phép `UNNEST` thông thường, document có `items = []` sẽ không sinh hàng kết quả từ mảng đó. Khi muốn giữ cả document không có item, SQL++ có biến thể outer unnest:
+With a standard `UNNEST`, a document with `items = []` produces no result rows from that array. When you want to keep documents that have no items, SQL++ offers an outer unnest variant:
 
 ```sql
 SELECT META(o).id AS orderId, i.sku AS sku
@@ -343,19 +343,19 @@ LEFT OUTER UNNEST o.items AS i
 WHERE o.tenantId = "TENANT-A";
 ```
 
-Điều kiện đặt sau `UNNEST` có thể làm thay đổi hiệu quả của phép outer join; nếu thêm `WHERE i.sku = ...`, các hàng không có item có thể bị loại. Cần viết đúng ngữ nghĩa mong muốn, không chỉ tối ưu index.
+Conditions placed after `UNNEST` can alter the effect of the outer join; adding `WHERE i.sku = ...` can filter out rows that have no items. Write the exact intended semantics, not just for index optimization.
 
-### 7.2. Phân trang trên dòng hàng khác phân trang trên đơn hàng
+### 7.2. Paginating Line Items Differs from Paginating Orders
 
-`LIMIT 20` sau `UNNEST` thường giới hạn **20 hàng đã unnested**, không mặc nhiên là 20 đơn hàng. Nếu sản phẩm yêu cầu “20 đơn mới nhất có chứa SKU”, nên tìm tập order phù hợp bằng `ANY` rồi phân trang theo order. Nếu sản phẩm yêu cầu “20 dòng hàng”, `UNNEST` và phân trang ở cấp item có thể hợp lý.
+`LIMIT 20` after `UNNEST` typically limits **20 unnested rows**, not necessarily 20 orders. If the product asks for "the 20 newest orders containing this SKU," find the matching orders with `ANY` and paginate at the order level. If the product asks for "20 line items," `UNNEST` and item-level pagination make sense.
 
-Đối với phân trang ổn định, cần `ORDER BY` xác định (thường thêm khóa phụ khi trùng thời gian) và chọn index tương thích; `OFFSET` lớn có thể tốn chi phí nên có thể cân nhắc keyset pagination khi workload phù hợp.
+For stable pagination, use a deterministic `ORDER BY` (often adding a tie-breaker key when timestamps collide) and pick a compatible index; large `OFFSET` values can be costly, so consider keyset pagination when the workload fits.
 
-## 8. Mảng lồng nhiều cấp: `ANY` lồng và nhiều lần `UNNEST`
+## 8. Multi-Level Nested Arrays: Nested `ANY` and Multiple `UNNEST`s
 
-Trong document minh họa, `packages` là mảng các kiện hàng và mỗi kiện chứa mảng `lines`. Bài toán: tìm đơn có SKU `SKU-42` trong bất kỳ kiện nào.
+In the illustrative document, `packages` is an array of packages and each package contains a `lines` array. Problem: find orders having SKU `SKU-42` in any package.
 
-### 8.1. Truy vấn tồn tại ở hai cấp
+### 8.1. Two-Level Existence Query
 
 ```sql
 SELECT META(o).id AS orderId
@@ -367,11 +367,11 @@ WHERE ANY pkg IN o.packages
       END;
 ```
 
-Mỗi `ANY ... END` có **phạm vi biến** của chính nó. `pkg` là một phần tử của `packages`; `line` là một phần tử của `pkg.lines`. Việc viết thiếu tầng hoặc dùng nhầm biến có thể thay đổi hoàn toàn ý nghĩa truy vấn.
+Each `ANY ... END` has its own **variable scope**. `pkg` is an element of `packages`; `line` is an element of `pkg.lines`. Missing a level or referencing the wrong variable can completely change the query's meaning.
 
-Nếu chỉ cần tìm theo `items[*].sku` ở cấp một, nên truy vấn `items` trực tiếp; không có lý do buộc phải đi qua `packages` nếu dữ liệu nghiệp vụ không yêu cầu.
+If you only need to search by top-level `items[*].sku`, query `items` directly; there is no reason to go through `packages` unless business logic requires it.
 
-### 8.2. Truy vấn trả các dòng ở hai cấp
+### 8.2. Two-Level Row-Returning Query
 
 ```sql
 SELECT META(o).id AS orderId,
@@ -385,21 +385,21 @@ WHERE o.tenantId = "TENANT-A"
   AND line.sku = "SKU-42";
 ```
 
-Một đơn có nhiều kiện, mỗi kiện có nhiều dòng, nên số hàng có thể tăng nhanh. Đây là hiện tượng **mở rộng cardinality**; nếu không đặt predicate phù hợp, Query Service phải xử lý nhiều phần tử và tốn chi phí memory/CPU.
+An order can have many packages, and each package many lines, so row counts can multiply rapidly. This is **cardinality expansion**; without proper predicates, the Query Service has to process many elements and consume significant memory/CPU.
 
-### 8.3. Thiết kế index nhiều cấp
+### 8.3. Multi-Level Index Design
 
-Array index một cấp như `DISTINCT ARRAY item.sku FOR item IN items END` **không mặc nhiên áp dụng** cho cấu trúc `packages[*].lines[*].sku`. Đối với hai tầng mảng, Couchbase có các biểu thức array lồng nhau và những khả năng lập chỉ mục chuyên biệt; cú pháp và khả năng optimizer sử dụng phụ thuộc cấu trúc dữ liệu, phiên bản và dạng `ANY`/`UNNEST`.
+A single-level array index like `DISTINCT ARRAY item.sku FOR item IN items END` **does not automatically apply** to `packages[*].lines[*].sku`. For two array levels, Couchbase offers nested array expressions and specialized indexing capabilities; exact syntax and optimizer eligibility depend on data structure, version, and `ANY`/`UNNEST` form.
 
-Quy trình an toàn là:
+A safe workflow is:
 
-1. Viết đúng truy vấn SQL++ trước; kiểm tra kết quả với cả document có mảng rỗng, thiếu mảng và nhiều phần tử khớp.
-2. Xác định trường nào cần index và cấp mảng nào chứa trường đó.
-3. Tạo index array lồng phù hợp với phiên bản Couchbase; **không** áp dụng máy móc index trên một đường dẫn object như `packages.lines.sku`.
-4. Dùng `EXPLAIN` xác nhận phép quét có dùng index và những điều kiện có được đẩy xuống hay không.
-5. Nếu truy vấn nhiều cấp là trường hợp cực nóng, cân nhắc thiết kế lại document, tạo trường tìm kiếm đã chuẩn hóa hoặc tách collection đọc riêng, nhưng phải bảo đảm đồng bộ dữ liệu đúng nghiệp vụ.
+1. Write the correct SQL++ query first; verify results with documents having empty arrays, missing arrays, and multiple matching elements.
+2. Identify which field needs indexing and which array level contains it.
+3. Create a nested array index appropriate for your Couchbase version; **do not** mechanically apply a plain object path index like `packages.lines.sku`.
+4. Use `EXPLAIN` to confirm whether the scan uses the index and which conditions are pushed down.
+5. If a multi-level query is extremely hot, consider redesigning the document, adding a normalized search field, or separating a read collection, while ensuring data stays consistent with business logic.
 
-Một trường chuẩn hóa bổ trợ như `allSkus` chứa toàn bộ SKU được trích từ `packages[*].lines[*]` có thể giúp các truy vấn tìm tồn tại đơn giản hơn:
+An auxiliary normalized field such as `allSkus` holding all SKUs extracted from `packages[*].lines[*]` can simplify existence queries:
 
 ```json
 {
@@ -415,13 +415,13 @@ Một trường chuẩn hóa bổ trợ như `allSkus` chứa toàn bộ SKU đ�
 }
 ```
 
-Khi đó có thể dùng array index trên `allSkus` và `ANY` tương ứng. **Đổi lại**, ứng dụng phải cập nhật `allSkus` cùng lúc mỗi khi `packages` thay đổi để không xuất hiện dữ liệu tìm kiếm sai lệch; cần cân nhắc cơ chế ghi nguyên tử, CAS hoặc giao dịch theo phạm vi thay đổi.
+You can then use an array index on `allSkus` and a matching `ANY`. **In return**, the application must update `allSkus` synchronously whenever `packages` changes so stale search data never appears; consider atomic writes, CAS, or transactions depending on the update scope.
 
-## 9. Spring Data Couchbase: mapping và truy vấn mảng
+## 9. Spring Data Couchbase: Mapping and Array Queries
 
-### 9.1. Mapping document có mảng object
+### 9.1. Mapping a Document with an Object Array
 
-Entity minh họa, lược bỏ constructor, getter và setter:
+Illustrative entities, constructors, getters, and setters omitted:
 
 ```java
 import java.time.Instant;
@@ -447,7 +447,7 @@ public class SalesOrder {
     private List<String> tags;
     private List<OrderItem> items;
 
-    // Constructor, getter và setter được lược bỏ.
+    // Constructors, getters and setters omitted.
 }
 
 public class OrderItem {
@@ -455,17 +455,17 @@ public class OrderItem {
     private int quantity;
     private long price;
 
-    // Constructor, getter và setter được lược bỏ.
+    // Constructors, getters and setters omitted.
 }
 ```
 
-Nếu đặt cả hai class trong cùng một file Java thực, phải điều chỉnh `public`/cấu trúc file theo quy tắc Java; các class trên chỉ là phần trích minh họa cho mapping. Bucket `commerce` được cấu hình trong ứng dụng; annotation xác định scope/collection theo mapping đang dùng.
+If placing both classes in a real Java file, adjust `public`/file structure according to Java rules; the classes above are snippets illustrating mapping. Bucket `commerce` is configured in the application; annotations determine the scope/collection according to the active mapping.
 
-Không cần khai báo một annotation “array index” trên `List<OrderItem>` để tự động có GSI mong muốn. Index phục vụ SQL++ cần được tạo và quản lý ở Couchbase theo chính sách môi trường.
+You do not declare an "array index" annotation on `List<OrderItem>` to automatically create the desired GSI. Indexes serving SQL++ should be created and managed in Couchbase according to environment policies.
 
-### 9.2. Dùng `@Query` cho `ANY`
+### 9.2. Using `@Query` for `ANY`
 
-Ví dụ repository tìm đơn thuộc một tenant và có SKU trong mảng:
+Example repository finding orders belonging to a tenant and containing a SKU in the array:
 
 ```java
 import java.util.List;
@@ -482,15 +482,15 @@ public interface SalesOrderRepository
 }
 ```
 
-`#{#n1ql.selectEntity}` và `#{#n1ql.filter}` là các biểu thức hỗ trợ mapping entity của Spring Data Couchbase. Biểu thức filter có thể bổ sung điều kiện theo loại entity, ví dụ `_class`, và do đó ảnh hưởng đến việc partial index có tương thích hay không. Giá trị `$1`, `$2` là tham số; không nối trực tiếp SKU từ request vào SQL++.
+`#{#n1ql.selectEntity}` and `#{#n1ql.filter}` are Spring Data Couchbase entity-mapping helper expressions. The filter expression may add an entity type condition, such as `_class`, and thereby affect whether a partial index is compatible. `$1` and `$2` are parameters; do not concatenate SKU values directly from requests into SQL++.
 
-Đối với truy vấn mảng có điều kiện phức tạp, `@Query` cho phép diễn tả chính xác `ANY` hoặc `UNNEST`. Không nên suy đoán rằng tên phương thức derived query như `findByItemsSku(...)` luôn tạo đúng cú pháp và ngữ nghĩa mong muốn trong mọi phiên bản Spring Data.
+For array queries with complex conditions, `@Query` lets you express `ANY` or `UNNEST` accurately. Do not assume that derived query method names like `findByItemsSku(...)` always produce the desired syntax and semantics across every Spring Data version.
 
 ### 9.3. `CouchbaseTemplate`
 
-`CouchbaseTemplate` hữu ích khi lớp truy cập dữ liệu cần xây dựng điều kiện linh hoạt, projection hoặc phân trang mà repository method cố định không đáp ứng. Nếu template chạy một truy vấn SQL++ có `ANY`, optimizer vẫn dựa trên cùng các array index của Query Service.
+`CouchbaseTemplate` is useful when the data access layer needs dynamic conditions, projections, or pagination that fixed repository methods do not cover. When a template runs a SQL++ query containing `ANY`, the optimizer still relies on the same Query Service array indexes.
 
-Một câu SQL++ có thể dùng làm tiêu chuẩn kiểm tra:
+A SQL++ statement you can use as a verification benchmark:
 
 ```sql
 SELECT META(o).id AS orderId, o.tenantId, o.status
@@ -501,17 +501,17 @@ WHERE o.tenantId = $tenantId
       END;
 ```
 
-Đây là mẫu query để xem hành vi của index. Cách gọi API `CouchbaseTemplate` và cách mapping projection phụ thuộc phiên bản Spring Data Couchbase; không được coi `SELECT` minh họa này là phương thức Java hoàn chỉnh.
+This is a query template for inspecting index behavior. Exact `CouchbaseTemplate` API calls and projection mapping depend on the Spring Data Couchbase version; do not treat this illustrative `SELECT` as a complete Java method.
 
-### 9.4. Reactive API không thay đổi nhu cầu index
+### 9.4. Reactive APIs Do Not Change Index Requirements
 
-`ReactiveCouchbaseRepository` và các API reactive có thể trả `Flux`/`Mono`, giúp ứng dụng xử lý I/O không đồng bộ và backpressure. Tuy nhiên, nếu Query Service phải quét quá nhiều document hoặc mở rộng mảng bằng `UNNEST` rồi lọc sau, reactive **không loại bỏ** công việc đó.
+`ReactiveCouchbaseRepository` and reactive APIs can return `Flux`/`Mono`, helping the application handle asynchronous I/O and backpressure. However, if the Query Service has to scan too many documents or expand arrays with `UNNEST` and filter afterward, reactive execution **does not eliminate** that work.
 
-Đầu tiên cần tối ưu predicate, array index, `SELECT`, `LIMIT` và chiến lược phân trang; sau đó mới đo hiệu quả của reactive trong các tình huống đồng thời cao.
+Optimize predicates, array indexes, `SELECT`, `LIMIT`, and pagination strategy first; only then measure reactive effectiveness under high-concurrency scenarios.
 
-## 10. Dùng `EXPLAIN` để xác nhận array index thực sự được chọn
+## 10. Using `EXPLAIN` to Confirm the Array Index Is Actually Chosen
 
-Đối với truy vấn tìm đơn theo SKU và tenant:
+For the query finding orders by SKU and tenant:
 
 ```sql
 EXPLAIN
@@ -523,21 +523,21 @@ WHERE o.tenantId = "TENANT-A"
       END;
 ```
 
-Nếu đã tạo `ix_orders_tenant_item_sku`, hãy tìm trong kế hoạch:
+If you created `ix_orders_tenant_item_sku`, look for the following in the plan:
 
-| Dấu hiệu | Câu hỏi |
+| Indicator | Question |
 | --- | --- |
-| `IndexScan` hoặc `IndexScan3` | Có chọn index `ix_orders_tenant_item_sku` không? |
-| `spans`/điều kiện quét | Index có giới hạn theo `tenantId` và giá trị `item.sku` không? |
-| `Filter` | Bao nhiêu predicate còn phải kiểm tra sau khi scan? |
-| `Fetch` | Có cần đọc JSON gốc để xác minh điều kiện hay trả đủ dữ liệu không? |
-| `Order` | Query có phải sắp xếp bổ sung không? |
-| `Distinct`/`Group` | Với `UNNEST` hoặc tập item lặp, kết quả có cần khử trùng/tổng hợp không? |
-| `Limit` | Phân trang áp dụng ở cấp document hay cấp dòng sau `UNNEST`? |
+| `IndexScan` or `IndexScan3` | Is `ix_orders_tenant_item_sku` selected? |
+| `spans`/scan conditions | Is the index narrowed by `tenantId` and the `item.sku` value? |
+| `Filter` | How many predicates remain to be checked after the scan? |
+| `Fetch` | Does it need to read the original JSON to verify conditions or return all fields? |
+| `Order` | Does the query have to perform extra sorting? |
+| `Distinct`/`Group` | With `UNNEST` or repeated items, do results require deduplication/aggregation? |
+| `Limit` | Is pagination applied at the document level or at the post-`UNNEST` row level? |
 
-Tên operator phụ thuộc phiên bản Couchbase. Không kết luận “array index hoạt động tốt” chỉ vì thấy `IndexScan`; còn phải xem **phạm vi scan, số entry đọc và chi phí `Fetch`**.
+Operator names depend on the Couchbase version. Never conclude "the array index works great" just because you see `IndexScan`; also inspect **scan ranges, entry counts read, and `Fetch` cost**.
 
-Kiểm tra thông tin index:
+Check index metadata:
 
 ```sql
 SELECT name, state, index_key, condition
@@ -547,24 +547,24 @@ WHERE bucket_id = "commerce"
   AND keyspace_id = "orders";
 ```
 
-Index phải được xây dựng và ở trạng thái dùng được (thường là `online`) trước khi có thể kỳ vọng optimizer sử dụng. Sau khi `CREATE INDEX`, hãy đợi việc build và cập nhật hoàn tất theo cơ chế triển khai.
+The index must be built and in a usable state (typically `online`) before expecting the optimizer to pick it. After `CREATE INDEX`, wait for builds and updates to finish according to deployment procedures.
 
-### 10.1. Khi index không được chọn
+### 10.1. When the Index Is Not Selected
 
-Kiểm tra tuần tự:
+Check sequentially:
 
-1. Câu SQL++ thực từ ứng dụng có **đúng đường dẫn và biểu thức mảng** như index không? Ví dụ `items`, `item.sku` và cú pháp `ANY`.
-2. Query đang tìm document bằng `ANY` hay phát sinh hàng bằng `UNNEST`? Index hiện tại là `DISTINCT ARRAY` hay `ALL ARRAY`?
-3. Có bỏ qua khóa dẫn đầu của composite index như `tenantId` không?
-4. Partial index có điều kiện `_class`, `deleted` hoặc `status` không? Query có hàm ý đầy đủ predicate đó không?
-5. Kiểu dữ liệu thực tế có thống nhất? `item.sku` có phải string trong mọi document, hay tồn tại `NULL`/`MISSING`?
-6. Index đã `online` chưa? Optimizer có lựa chọn index khác được đánh giá ít tốn kém hơn không?
+1. Does the actual SQL++ from the application use the **exact same path and array expression** as the index? For example, `items`, `item.sku`, and `ANY` syntax.
+2. Is the query finding documents with `ANY` or generating rows with `UNNEST`? Is the current index `DISTINCT ARRAY` or `ALL ARRAY`?
+3. Did the query omit a leading key of a composite index such as `tenantId`?
+4. Does a partial array index have `_class`, `deleted`, or `status` conditions? Does the query imply all of those predicates?
+5. Are actual data types consistent? Is `item.sku` a string in every document, or do `NULL`/`MISSING` exist?
+6. Is the index `online`? Did the optimizer choose another index it estimated as cheaper?
 
-Hãy đo Query Profile và metrics với dữ liệu đại diện: số entry index được quét, số document cần fetch, thời gian xử lý, tài nguyên Index Service và độ trễ khi trả kết quả. Một tập chỉ vài document có thể che giấu vấn đề mở rộng mảng trên collection lớn.
+Measure Query Profile and metrics on representative data: scanned index entries, fetched documents, execution duration, Index Service resources, and response latency. A dataset of just a few documents can hide array expansion problems on large collections.
 
-## 11. `NULL`, `MISSING`, mảng rỗng và dữ liệu không đồng nhất
+## 11. `NULL`, `MISSING`, Empty Arrays, and Heterogeneous Data
 
-Trong dữ liệu JSON thực tế có thể gặp:
+Real JSON data may contain:
 
 ```json
 { "items": [] }
@@ -582,72 +582,72 @@ Trong dữ liệu JSON thực tế có thể gặp:
 { "items": [{ "sku": null, "quantity": 2 }] }
 ```
 
-Và document hoàn toàn **không có field `items`**. Những trường hợp này khác nhau về mặt ngữ nghĩa; array index trên `item.sku` cũng không nên được coi là chỉ mục tổng quát để tìm mọi document thiếu `items`, thiếu `sku` hoặc có kiểu dữ liệu sai.
+And documents completely **missing the `items` field**. These cases differ semantically; an array index on `item.sku` should also not be treated as a general index for finding all documents missing `items`, missing `sku`, or having wrong data types.
 
-Một truy vấn chọn document có ít nhất một SKU cụ thể:
+A query selecting documents with at least one specific SKU:
 
 ```sql
 WHERE ANY item IN o.items SATISFIES item.sku = "SKU-42" END
 ```
 
-không tương đương với truy vấn tìm document không có mảng, có mảng rỗng hoặc thiếu `sku`. Nếu sản phẩm cần báo cáo lỗi dữ liệu “đơn không có mặt hàng”, hãy thiết kế truy vấn và index phục vụ **nhóm báo cáo dữ liệu lỗi** riêng, thay vì kỳ vọng array index tìm SKU cũng tối ưu các trường hợp đó.
+is not equivalent to a query finding documents without an array, with an empty array, or missing `sku`. If the product needs a data-quality report for "orders with no items," design a dedicated query and index for **that anomaly report group**, rather than expecting the SKU search array index to optimize those cases too.
 
-**Khuyến nghị mapping:** Chuẩn hóa danh sách `items` về một cấu trúc nhất quán (mảng object với `sku` và `quantity` có kiểu xác định); xác định rõ việc `items = []` có hợp lệ trong nghiệp vụ hay không. Validation ở tầng ứng dụng giúp tránh các truy vấn có quá nhiều nhánh xử lý dữ liệu bất thường.
+**Mapping recommendation:** Normalize the `items` list to a consistent structure (an array of objects with typed `sku` and `quantity`); explicitly define whether `items = []` is valid in business logic. Application-layer validation prevents queries with excessive branches handling malformed data.
 
-## 12. Chi phí cập nhật, TTL, CAS, giao dịch và scan consistency
+## 12. Update Cost, TTL, CAS, Transactions, and Scan Consistency
 
-### 12.1. Mỗi phần tử có thể tạo thêm entry index
+### 12.1. Each Element Can Create Additional Index Entries
 
-Với array index, một document có 50 dòng hàng có thể cần nhiều entry hơn document chỉ có một dòng. Khi số lượng phần tử trong mảng lớn, tổng số index entry và chi phí duy trì có thể tăng đáng kể. Chênh lệch giữa `DISTINCT` và `ALL` cũng thể hiện rõ khi nhiều phần tử trong cùng document có giá trị lặp.
+With an array index, a document with 50 line items can require many more entries than a document with one line. When array element counts are large, total index entries and maintenance costs can rise substantially. The difference between `DISTINCT` and `ALL` also becomes pronounced when many elements in the same document repeat values.
 
-Khi ứng dụng thêm, sửa hoặc xóa phần tử `items`, Couchbase phải cập nhật các entry index chịu ảnh hưởng. Không nên tạo hàng loạt index trên mọi thuộc tính phần tử chỉ vì các trường tồn tại trong JSON. Hãy ưu tiên mẫu truy vấn nóng và đo lợi ích/chi phí trên workload thật.
+When the application adds, modifies, or removes `items` elements, Couchbase must update affected index entries. Do not create numerous indexes on every element property just because fields exist in JSON. Prioritize hot query patterns and measure cost/benefit on real workloads.
 
-### 12.2. Ghi cập nhật mảng: nguy cơ ghi đè đồng thời
+### 12.2. Updating Arrays: Risk of Concurrent Overwrites
 
-Giả sử hai request cùng đọc một đơn hàng rồi cùng sửa `items`. Nếu không kiểm soát cạnh tranh, một bản ghi mới có thể ghi đè thay đổi của request khác. **CAS** là một cơ chế kiểm tra phiên bản document để phát hiện xung đột và hỗ trợ retry có kiểm soát. Nếu thay đổi liên quan nhiều document/collection, đánh giá giao dịch phù hợp thay vì dựa vào array index.
+Suppose two requests read the same order concurrently and both edit `items`. Without concurrency control, one write can overwrite the other's changes. **CAS** is a document version checking mechanism to detect conflicts and support controlled retries. If changes span multiple documents/collections, evaluate appropriate transactions instead of relying on array indexes.
 
-Index giúp **đọc/tìm**, không giải quyết xung đột ghi vào mảng. Nếu ứng dụng duy trì thêm trường phụ như `allSkus`, cần cập nhật nó đồng bộ với mảng nguồn để bảo đảm dữ liệu tìm kiếm nhất quán về nội dung.
+Indexes help **reading/searching**, not resolving array write conflicts. If the application maintains an auxiliary field like `allSkus`, it must be kept synchronized with the source array to ensure consistent search data.
 
-### 12.3. TTL và index
+### 12.3. TTL and Indexes
 
-Document hết hạn theo TTL sẽ không còn là bản ghi hợp lệ cho các truy vấn; các index liên quan cần phản ánh việc loại bỏ đó. Tuy nhiên TTL không phải một array index và không giúp truy vấn `ANY` tự nhanh hơn. Nếu nghiệp vụ đòi hỏi giữ dữ liệu theo thời gian, hãy phối hợp TTL với chỉ mục theo điều kiện/trường thời gian phù hợp.
+Documents that expire via TTL are no longer valid records for queries; affected indexes need to reflect that removal. However, TTL is not an array index and does not make `ANY` queries faster on its own. If business rules require retaining data over time, combine TTL with appropriate time conditions/indexes.
 
-### 12.4. SQL++ có thể chưa thấy mutation mới ngay lập tức
+### 12.4. SQL++ May Not Immediately See New Mutations
 
-Các GSI được duy trì bất đồng bộ so với thao tác KV. Sau khi `save(...)` hoàn tất, một truy vấn `ANY` qua array index ở mức consistency ưu tiên tốc độ có thể tạm chưa nhìn thấy thay đổi vừa ghi.
+GSIs are maintained asynchronously relative to KV operations. After `save(...)` finishes, an `ANY` query via an array index using speed-oriented consistency may temporarily not reflect the just-written change.
 
-| Scan consistency | Điều cần hiểu |
+| Scan Consistency | What to Understand |
 | --- | --- |
-| `NOT_BOUNDED` | Không đợi index bắt kịp các mutation trước khi thực thi; độ trễ thấp hơn trong nhiều trường hợp nhưng kết quả có thể tạm cũ |
-| `REQUEST_PLUS` | Đợi index bắt kịp các mutation liên quan trước khi truy vấn; dữ liệu mới hơn nhưng có thể tăng thời gian chờ |
+| `NOT_BOUNDED` | Does not wait for the index to catch up with mutations before executing; lower latency in many cases, though results may be temporarily stale |
+| `REQUEST_PLUS` | Waits for the index to catch up with relevant mutations before querying; fresher data, though wait time may increase |
 
-Nếu đã biết ID của đơn hàng vừa sửa và chỉ cần đọc lại chính đơn đó, KV `findById` là lựa chọn trực tiếp. Nếu cần tìm **tập các đơn** theo SKU sau mutation, hãy chọn scan consistency theo yêu cầu nghiệp vụ, cách gọi Spring Data/SDK của phiên bản thực tế và phép đo độ trễ. Một array index tối ưu không tự bảo đảm read-your-writes cho mọi câu SQL++.
+If you already know the ID of the modified order and only need to read back that single order, KV `findById` is the direct option. If you need to search **a set of orders** by SKU right after a mutation, choose scan consistency based on business requirements, your Spring Data/SDK version's API, and latency measurements. An optimal array index does not automatically guarantee read-your-writes for every SQL++ query.
 
-## 13. Những lỗi thường gặp
+## 13. Common Mistakes
 
-| Hiện tượng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| Truy vấn `ANY` rất chậm dù có primary index | Primary index không tổ chức entry theo SKU trong mảng | Tạo array secondary index tương thích biểu thức `ANY` |
-| Đã tạo index trên `items.sku` nhưng không hiệu quả | `items` là mảng object; index đường dẫn field không biểu diễn đúng mẫu tìm phần tử | Xem lại định nghĩa `DISTINCT ARRAY item.sku FOR item IN items END` |
-| Query theo SKU và quantity trả đơn không hợp lệ | Hai điều kiện được viết trong hai `ANY` khác nhau | Đặt cả hai predicate trong cùng một `SATISFIES` |
-| `UNNEST` trả trùng orderId | Một đơn có nhiều phần tử phù hợp | Xác định cần đơn hay dòng hàng; cân nhắc `ANY` hoặc xử lý `DISTINCT` đúng nghĩa |
-| `ORDER BY` và `LIMIT` cho kết quả phân trang lạ | Phân trang ở cấp item thay vì cấp order; thiếu thứ tự ổn định | Quy định rõ cấp phân trang, khóa sort và index tương ứng |
-| Index chỉ trên SKU không được chọn khi thêm tenant | Thiếu index ghép hoặc optimizer chọn kế hoạch khác | Thử `(tenantId, DISTINCT ARRAY ... END)` và đo `EXPLAIN` |
-| Partial array index không được dùng | Truy vấn thiếu predicate kiểu entity hoặc soft delete | Đối chiếu SQL++ thực, `_class`, `deleted` và điều kiện index |
-| Dữ liệu vừa cập nhật chưa hiện trong kết quả tìm SKU | GSI cập nhật bất đồng bộ | Xem scan consistency; với một ID cụ thể có thể đọc KV |
-| Index rất lớn và write throughput giảm | Mảng có nhiều phần tử, dùng `ALL` hoặc nhiều index dư thừa | Đo số entry, loại index ít dùng, cân nhắc `DISTINCT` khi ngữ nghĩa phù hợp |
+| `ANY` query is very slow despite having a primary index | Primary index does not organize entries by array SKU | Create an array secondary index compatible with the `ANY` expression |
+| Created index on `items.sku` but it is ineffective | `items` is an object array; a field-path index does not match element lookup | Review `DISTINCT ARRAY item.sku FOR item IN items END` definition |
+| Query by SKU and quantity returns invalid orders | Two conditions written in two separate `ANY` expressions | Put both predicates inside the same `SATISFIES` |
+| `UNNEST` returns duplicate `orderId`s | One order has multiple matching elements | Decide whether you want orders or line items; consider `ANY` or proper `DISTINCT` handling |
+| `ORDER BY` and `LIMIT` give strange pagination results | Paginating at item level instead of order level; missing stable ordering | Explicitly define pagination level, sort keys, and matching index |
+| SKU-only index is not chosen when tenant is added | Missing composite index or optimizer chooses another plan | Try `(tenantId, DISTINCT ARRAY ... END)` and inspect `EXPLAIN` |
+| Partial array index is not used | Query lacks entity type or soft-delete predicates | Compare actual SQL++, `_class`, `deleted`, and index condition |
+| Recently updated data is missing in SKU search results | Asynchronous GSI updates | Review scan consistency; for a known ID, use KV lookup |
+| Index is huge and write throughput drops | Arrays have many elements, using `ALL`, or redundant indexes | Measure entry counts, drop unused indexes, consider `DISTINCT` when semantics allow |
 
-## 14. Bài thực hành: thiết kế chỉ mục cho ba màn hình
+## 14. Practice Exercise: Designing Indexes for Three Screens
 
-Giả sử API bán hàng có ba màn hình:
+Suppose a sales API has three screens:
 
-1. **A — Tra cứu đơn theo SKU:** nhận `tenantId` và `sku`; trả danh sách đơn, mỗi đơn xuất hiện một lần.
-2. **B — Báo cáo dòng hàng:** nhận `tenantId` và `sku`; trả từng dòng hàng với `quantity` để tính tổng.
-3. **C — Thống kê giao hàng:** nhận `tenantId` và `city`; lọc theo `shipping.address.city`.
+1. **A — Order lookup by SKU:** takes `tenantId` and `sku`; returns a list of orders, each appearing once.
+2. **B — Line-item report:** takes `tenantId` and `sku`; returns individual line items with `quantity` for totaling.
+3. **C — Shipping statistics:** takes `tenantId` and `city`; filters on `shipping.address.city`.
 
-### Bước 1 — Viết truy vấn theo đúng ngữ nghĩa
+### Step 1 — Write Queries with Exact Semantics
 
-Màn hình A:
+Screen A:
 
 ```sql
 SELECT META(o).id AS orderId, o.status
@@ -656,7 +656,7 @@ WHERE o.tenantId = "TENANT-A"
   AND ANY i IN o.items SATISFIES i.sku = "SKU-42" END;
 ```
 
-Màn hình B:
+Screen B:
 
 ```sql
 SELECT META(o).id AS orderId, i.sku, i.quantity
@@ -666,7 +666,7 @@ WHERE o.tenantId = "TENANT-A"
   AND i.sku = "SKU-42";
 ```
 
-Màn hình C:
+Screen C:
 
 ```sql
 SELECT META(o).id AS orderId, o.shipping.address.city AS city
@@ -675,9 +675,9 @@ WHERE o.tenantId = "TENANT-A"
   AND o.shipping.address.city = "Ha Noi";
 ```
 
-### Bước 2 — Đề xuất index
+### Step 2 — Propose Indexes
 
-Với A, thử:
+For A, try:
 
 ```sql
 CREATE INDEX ix_practice_tenant_sku
@@ -687,9 +687,9 @@ ON `commerce`.`sales`.`orders`(
 );
 ```
 
-Với B, thử một index `ALL ARRAY` phù hợp với `UNNEST` và so sánh chi phí scan/Fetch với index của A. Đừng mặc định B phải dùng chung index A chỉ vì cùng lọc SKU.
+For B, try an `ALL ARRAY` index suited for `UNNEST` and compare scan/`Fetch` costs against A's index. Do not assume B must share A's index just because both filter by SKU.
 
-Với C, thử:
+For C, try:
 
 ```sql
 CREATE INDEX ix_practice_tenant_city
@@ -698,24 +698,24 @@ ON `commerce`.`sales`.`orders`(
 );
 ```
 
-Mẫu C không có mảng tại đường dẫn cần lọc, nên dùng secondary index thông thường là điểm khởi đầu hợp lý.
+Pattern C has no array along the filtered path, so a regular secondary index is a sensible starting point.
 
-### Bước 3 — Kiểm tra `EXPLAIN` cho từng truy vấn
+### Step 3 — Check `EXPLAIN` for Each Query
 
-Chạy `EXPLAIN` của A, B, C với đúng SQL++ và tham số mà ứng dụng dùng. Ghi lại tên index được chọn, số entry ước tính/quét thực tế, operator `Fetch`, kết quả ở cấp document hay item, và độ trễ. Kiểm tra cả trường hợp một đơn có nhiều dòng `SKU-42`, một đơn không có `items` và một đơn có `items = []`.
+Run `EXPLAIN` on A, B, and C using the exact SQL++ and parameters used by the application. Record the selected index name, estimated/actual scanned entries, `Fetch` operator, whether results are at the document or item level, and latency. Also test orders with multiple `SKU-42` lines, orders missing `items`, and orders with `items = []`.
 
-### Bước 4 — Đánh giá ảnh hưởng tới ghi và đồng thời
+### Step 4 — Evaluate Impact on Writes and Concurrency
 
-Sinh dữ liệu với số item thay đổi, ví dụ 1, 5, 50 phần tử trong mỗi document. So sánh chi phí index của `DISTINCT` và `ALL` theo thực tế số SKU lặp. Thử tình huống cập nhật mảng rồi tìm lại theo SKU, quan sát khác biệt giữa tính nhất quán mặc định và mức yêu cầu index cập nhật mới hơn. Đảm bảo lớp ứng dụng xử lý xung đột cập nhật qua CAS/giao dịch nếu nghiệp vụ yêu cầu.
+Generate data with varying item counts—for instance 1, 5, and 50 elements per document. Compare index cost between `DISTINCT` and `ALL` based on actual repeated SKU counts. Test updating an array and immediately querying by SKU, observing the difference between default consistency and a mode requiring fresher index updates. Ensure the application layer handles update conflicts via CAS/transactions when business logic requires it.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao `shipping.address.city` thường dùng index trên đường dẫn field, còn `items[*].sku` thường cần array index?
-2. `DISTINCT ARRAY` và `ALL ARRAY` khác nhau ra sao khi một document có ba dòng cùng SKU?
-3. Viết SQL++ để tìm đơn có một item `sku = "SKU-42"` và `quantity >= 2` **trên cùng item**.
-4. Tại sao `UNNEST` có thể trả nhiều dòng với cùng một `orderId` trong khi `ANY` không làm như vậy?
-5. Vì sao array index một cấp trên `items` không mặc nhiên tối ưu truy vấn hai cấp trên `packages[*].lines[*]`?
-6. Khi repository trả entity có `@TypeAlias` và index có predicate `_class`, cần kiểm tra những gì trước khi kết luận index dùng được?
-7. Vì sao sau khi cập nhật một item bằng KV, truy vấn SQL++ qua array index có thể tạm trả kết quả cũ?
+1. Why does `shipping.address.city` typically use a field-path index, whereas `items[*].sku` usually needs an array index?
+2. How do `DISTINCT ARRAY` and `ALL ARRAY` differ when a document has three lines with the same SKU?
+3. Write SQL++ to find orders containing an item with `sku = "SKU-42"` and `quantity >= 2` **on the same item**.
+4. Why can `UNNEST` return multiple rows with the same `orderId` while `ANY` does not?
+5. Why doesn't a single-level array index on `items` automatically optimize a two-level query on `packages[*].lines[*]`?
+6. When a repository returns an entity with `@TypeAlias` and an index has a `_class` predicate, what must you check before concluding the index can be used?
+7. Why might a SQL++ query through an array index temporarily return stale results right after updating an item via KV?
 
-**Kết luận:** Với Couchbase, **đường dẫn object lồng nhau** và **phần tử mảng** cần chiến lược chỉ mục khác nhau. Hãy dùng `ANY` khi cần biết document có phần tử phù hợp, dùng `UNNEST` khi cần truy cập từng phần tử, và thiết kế `DISTINCT ARRAY`/`ALL ARRAY` theo ngữ nghĩa và workload. Trong **Spring Data Couchbase**, truy vấn mảng phải chính xác về logic, tương thích với mapping và array index; hãy xác nhận bằng `EXPLAIN`, đo chi phí đọc/ghi và chọn mức nhất quán đáp ứng nghiệp vụ trước khi triển khai.
+**Conclusion:** With Couchbase, **nested object paths** and **array elements** require different indexing strategies. Use `ANY` when checking whether a document contains a matching element, use `UNNEST` when accessing individual elements, and design `DISTINCT ARRAY`/`ALL ARRAY` according to semantics and workload. In **Spring Data Couchbase**, array queries must be logically accurate, compatible with mapping and array indexes; verify with `EXPLAIN`, measure read/write costs, and choose a consistency level that meets business requirements before deploying.

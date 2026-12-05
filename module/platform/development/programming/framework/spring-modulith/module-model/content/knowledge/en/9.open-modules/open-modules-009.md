@@ -1,12 +1,12 @@
-# Thu hẹp open module theo từng bước
+# Narrowing open modules step by step
 
-`@ApplicationModule(type = Type.OPEN)` giúp đưa một codebase cũ vào Spring Modulith mà chưa cần đóng gói lại toàn bộ các package con. Tuy nhiên, open module cho phép các module khác truy cập nhiều type nội bộ và đưa các type đó vào unnamed interface. Nếu giữ trạng thái này lâu dài, ranh giới kiến trúc sẽ khó được bảo vệ.
+`@ApplicationModule(type = Type.OPEN)` helps bring a legacy codebase into Spring Modulith without having to encapsulate every sub-package right away. However, an open module allows other modules to access many internal types and places those types into the unnamed interface. If kept in this state long-term, architectural boundaries become difficult to protect.
 
-Vì vậy, hãy xem `OPEN` là một trạng thái chuyển tiếp. Ta có thể thu hẹp phạm vi API qua từng đợt: kiểm kê các truy cập hiện có, xác định hợp đồng cần duy trì, gom chúng vào base package hoặc named interface, chuyển từng caller sang hợp đồng đó, rồi đóng module và chạy kiểm tra kiến trúc.
+Therefore, treat `OPEN` as a transitional state. You can narrow the API scope in iterations: inventory existing accesses, identify contracts to preserve, group them into the base package or named interfaces, migrate each caller onto those contracts, then close the module and run architecture verification.
 
-## 1. Hiểu chính xác phạm vi của open module
+## 1. Understand the exact scope of an open module
 
-Giả sử module `inventory` có cấu trúc:
+Suppose the `inventory` module has the structure:
 
 ```text
 com.example.shop.inventory
@@ -20,14 +20,14 @@ com.example.shop.inventory
     └── StockEntity.java
 ```
 
-Khi `inventory` là open module:
+When `inventory` is an open module:
 
-- Các type ở base package tiếp tục thuộc unnamed interface mặc định.
-- Các type ở sub-package cũng được đưa vào unnamed interface, trừ những type hoặc package được gán rõ ràng vào named interface.
-- Module khác nhìn chung có thể truy cập type nội bộ của `inventory`.
-- `inventory` bị loại khỏi thuật toán phát hiện chu trình phụ thuộc.
+- Types in the base package continue to belong to the default unnamed interface.
+- Types in sub-packages are also placed into the unnamed interface, except for types or packages explicitly assigned to a named interface.
+- Other modules can generally access internal types of `inventory`.
+- `inventory` is excluded from the dependency cycle detection algorithm.
 
-Khai báo open module trong `inventory/package-info.java`:
+Declare the open module in `inventory/package-info.java`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -36,35 +36,35 @@ Khai báo open module trong `inventory/package-info.java`:
 package com.example.shop.inventory;
 ```
 
-Điều này giải thích vì sao chỉ thêm `@NamedInterface` hoặc chỉ chuyển một vài lớp ra base package chưa đủ để kết thúc quá trình. Khi module còn `OPEN`, những type nội bộ chưa được gán named interface vẫn nằm trong unnamed interface và có thể tiếp tục được caller sử dụng.
+This explains why merely adding `@NamedInterface` or moving a few classes to the base package is not enough to finish the process. While the module remains `OPEN`, internal types not assigned to a dedicated named interface still reside in the unnamed interface and can continue to be used by callers.
 
-## 2. Bước đầu tiên: lập danh sách truy cập xuyên module
+## 2. First step: list cross-module accesses
 
-Trước khi thay đổi package, hãy tìm các module đang tham chiếu vào sub-package của `inventory`. Tập trung vào các import và chữ ký method có type thuộc `inventory.internal`, `inventory.persistence`, `inventory.service` hoặc các package con tương tự.
+Before changing packages, find the modules referencing sub-packages of `inventory`. Focus on imports and method signatures containing types from `inventory.internal`, `inventory.persistence`, `inventory.service`, or similar sub-packages.
 
-Có thể dùng tìm kiếm toàn workspace hoặc chức năng Find Usages của IDE. Mục tiêu là ghi lại quan hệ caller, type đang được dùng và mục đích nghiệp vụ của từng lần sử dụng.
+You can use workspace-wide search or your IDE's Find Usages feature. The goal is to record the calling relationship, the type being used, and the business purpose of each usage.
 
-Ví dụ bảng kiểm kê:
+Example inventory table:
 
-| Caller | Type đang dùng từ `inventory` | Mục đích | Hướng xử lý |
+| Caller | Type used from `inventory` | Purpose | Action plan |
 |---|---|---|---|
-| `orders` | `StockRepository` | Đọc tồn kho trực tiếp | Thay bằng API kiểm tra tồn kho |
-| `shipping` | `StockEntity` | Đọc số lượng và kho lưu trữ | Trả về DTO nghiệp vụ phù hợp |
-| `reporting` | `StockService` | Lấy dữ liệu báo cáo | Tạo API truy vấn báo cáo có phạm vi rõ |
-| `inventory` | `StockRepository` | Triển khai nội bộ | Giữ trong module |
+| `orders` | `StockRepository` | Read stock directly | Replace with stock check API |
+| `shipping` | `StockEntity` | Read quantity and warehouse | Return an appropriate business DTO |
+| `reporting` | `StockService` | Retrieve reporting data | Create a clearly scoped reporting query API |
+| `inventory` | `StockRepository` | Internal implementation | Keep inside the module |
 
-Phân biệt caller bên ngoài module với code nội bộ của chính `inventory`. Mục tiêu là di chuyển dependency xuyên module; các lớp nội bộ vẫn có thể gọi repository và service nội bộ như trước.
+Distinguish callers outside the module from internal code of `inventory` itself. The goal is to migrate cross-module dependencies; internal classes can continue calling internal repositories and services as before.
 
-## 3. Phân loại type thành API, SPI và implementation
+## 3. Classify types into API, SPI, and implementation
 
-Không phải mọi type đang bị sử dụng đều cần được công khai. Với mỗi type trong danh sách, hãy xác định vai trò của nó:
+Not every type currently in use needs to be exposed. For each type in the list, determine its role:
 
-- **API nghiệp vụ:** thao tác mà module khác cần yêu cầu, chẳng hạn kiểm tra tồn kho hoặc giữ chỗ.
-- **DTO/giá trị trả về:** dữ liệu ổn định mà caller cần để hoàn tất use case.
-- **SPI:** hợp đồng mà module sở hữu muốn module khác triển khai hoặc cung cấp, nếu có nhu cầu thực tế.
-- **Implementation:** entity, repository, adapter, service nội bộ và chi tiết framework; caller không nên phụ thuộc trực tiếp.
+- **Business API:** operations other modules need to request, such as checking stock or reserving items.
+- **DTO/return value:** stable data that callers need to complete a use case.
+- **SPI:** contracts owned by the module that it wants other modules to implement or provide, if there is a real need.
+- **Implementation:** entities, repositories, adapters, internal services, and framework details; callers should not depend on them directly.
 
-Ví dụ, `orders` cần biết một SKU có đủ hàng hay không. Nó không cần biết tồn kho được lưu trong bảng nào hoặc repository dùng JPA ra sao. Ta có thể đưa hợp đồng nghiệp vụ vào base package:
+For example, `orders` needs to know whether a SKU has enough stock. It does not need to know which table stores stock or how the repository uses JPA. We can place the business contract in the base package:
 
 ```java
 package com.example.shop.inventory;
@@ -75,7 +75,7 @@ public interface StockAvailability {
 }
 ```
 
-Nếu caller cần thêm dữ liệu, hãy trả về một kiểu dữ liệu ổn định và có ý nghĩa nghiệp vụ thay vì đưa `StockEntity` ra ngoài:
+If the caller needs more data, return a stable, business-meaningful data type instead of exposing `StockEntity`:
 
 ```java
 package com.example.shop.inventory;
@@ -86,7 +86,7 @@ public record StockPosition(
 }
 ```
 
-Implementation vẫn nằm trong module:
+The implementation remains inside the module:
 
 ```java
 package com.example.shop.inventory.persistence;
@@ -111,13 +111,13 @@ class DefaultStockAvailability implements StockAvailability {
 }
 ```
 
-Ví dụ minh họa ranh giới hợp đồng. Trong dự án thực tế, kiểu trả về và tên method cần phản ánh use case, chính sách tồn kho và lỗi nghiệp vụ mà module muốn công bố.
+The example illustrates contract boundaries. In a real project, return types and method names should reflect the use cases, stock policies, and business errors the module wants to expose.
 
-## 4. Gom các hợp đồng theo named interface
+## 4. Group contracts by named interface
 
-Nếu module có nhiều nhóm API, không cần đặt tất cả vào base package. Hãy gom các hợp đồng liên quan vào sub-package và đánh dấu bằng `@NamedInterface`.
+If a module has multiple API groups, you do not need to put everything in the base package. Group related contracts into sub-packages and annotate them with `@NamedInterface`.
 
-Ví dụ, module `inventory` có một nhóm API dành cho thao tác giữ chỗ:
+For example, the `inventory` module has an API group dedicated to reservation operations:
 
 ```text
 com.example.shop.inventory
@@ -131,14 +131,14 @@ com.example.shop.inventory
     └── DefaultStockReservation.java
 ```
 
-Nội dung `reservation/package-info.java`:
+Contents of `reservation/package-info.java`:
 
 ```java
 @org.springframework.modulith.NamedInterface("reservation")
 package com.example.shop.inventory.reservation;
 ```
 
-Caller có thể khai báo dependency vào đúng hợp đồng:
+Callers can declare a dependency on that exact contract:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -147,19 +147,19 @@ Caller có thể khai báo dependency vào đúng hợp đồng:
 package com.example.shop.orders;
 ```
 
-Named interface chỉ nên chứa type thực sự là hợp đồng. Không đưa repository, entity hoặc service triển khai vào đó chỉ để làm cho kiểm thử qua. Khi module còn `OPEN`, các type chưa được gán named interface riêng vẫn nằm trong unnamed interface; việc chuyển type hợp đồng sang named interface giúp xác định rõ nhóm API cần giữ lại và cho phép caller giới hạn dependency bằng tên interface.
+Named interfaces should contain only types that are genuine contracts. Do not put repositories, entities, or implementation services into them just to make tests pass. While the module remains `OPEN`, types not assigned to a dedicated named interface still sit in the unnamed interface; moving contract types into named interfaces helps clearly identify which API groups to keep and allows callers to restrict dependencies by interface name.
 
-## 5. Chuyển caller theo từng nhóm nhỏ
+## 5. Migrate callers in small batches
 
-Sau khi xác định API, hãy chuyển từng caller thay vì sửa tất cả cùng lúc. Với mỗi caller:
+After defining the API, migrate callers one by one instead of modifying everything at once. For each caller:
 
-1. Thay import type nội bộ bằng interface hoặc DTO công khai.
-2. Thay lời gọi repository/service nội bộ bằng method nghiệp vụ tương ứng.
-3. Cập nhật dependency declaration của caller để chỉ cho phép module hoặc named interface cần dùng.
-4. Chạy unit test và integration test liên quan đến use case của caller.
-5. Tìm lại các import cũ để chắc chắn caller không còn phụ thuộc vào implementation.
+1. Replace internal type imports with public interfaces or DTOs.
+2. Replace calls to internal repositories/services with the corresponding business methods.
+3. Update the caller's dependency declaration to allow only the modules or named interfaces it needs.
+4. Run unit tests and integration tests related to the caller's use cases.
+5. Re-search for old imports to ensure the caller no longer depends on implementations.
 
-Ví dụ, `orders` không còn inject `StockRepository` mà chỉ inject `StockAvailability`:
+For example, `orders` no longer injects `StockRepository` and only injects `StockAvailability`:
 
 ```java
 package com.example.shop.orders.internal;
@@ -178,19 +178,19 @@ class OrderService {
 
     void validateOrder(String sku, int quantity) {
         if (!stockAvailability.isAvailable(sku, quantity)) {
-            throw new IllegalStateException("Không đủ hàng trong kho");
+            throw new IllegalStateException("Insufficient stock available");
         }
     }
 }
 ```
 
-Khi một nhóm caller đã chuyển xong, có thể tiếp tục với nhóm kế tiếp. Điều này giúp mỗi đợt refactor có phạm vi nhỏ, dễ review và dễ xác định nguyên nhân nếu kiểm thử thất bại.
+Once one batch of callers is migrated, you can move on to the next batch. This keeps each refactoring pass small in scope, easy to review, and easy to diagnose if tests fail.
 
-## 6. Thu hẹp allow-list khi caller đã chuyển
+## 6. Narrow the allow-list once callers have migrated
 
-Nếu caller chưa khai báo `allowedDependencies`, Spring Modulith không áp dụng allow-list tường minh cho caller đó. Khi muốn kiểm soát chặt hơn, hãy khai báo module và named interface cụ thể mà caller được phép dùng.
+If a caller has not declared `allowedDependencies`, Spring Modulith does not apply an explicit allow-list to that caller. When you want tighter control, declare the specific modules and named interfaces the caller is allowed to use.
 
-Ví dụ, `orders` chỉ cần API giữ chỗ của `inventory`:
+For example, `orders` only needs `inventory`'s reservation API:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -199,22 +199,22 @@ Ví dụ, `orders` chỉ cần API giữ chỗ của `inventory`:
 package com.example.shop.orders;
 ```
 
-Nếu caller cần cả base package API lẫn tất cả named interface của module đích, cú pháp dependency có thể khác; hãy chỉ cấp đúng phạm vi cần thiết. Không dùng `inventory` hoặc wildcard rộng hơn nếu caller chỉ cần `inventory::reservation`.
+If a caller needs both the base package API and all named interfaces of the target module, the dependency syntax differs; grant only the exact scope needed. Do not use `inventory` or a broader wildcard if the caller only needs `inventory::reservation`.
 
-Trong giai đoạn module đích vẫn `OPEN`, hãy nhớ rằng những type nội bộ chưa được gán named interface riêng vẫn thuộc unnamed interface. Allow-list của caller cần được cấu hình nhất quán để chỉ cho phép hợp đồng caller thực sự cần. `OPEN` không tự thay thế allow-list của module sử dụng.
+During the phase when the target module is still `OPEN`, remember that internal types not assigned to a dedicated named interface still belong to the unnamed interface. The caller's allow-list should be configured consistently to permit only the contracts the caller genuinely needs. `OPEN` does not replace the consuming module's allow-list.
 
-## 7. Đóng module và xử lý các vi phạm còn lại
+## 7. Close the module and address remaining violations
 
-Khi các caller đã chuyển khỏi implementation nội bộ, hãy bỏ `type = Type.OPEN` khỏi `@ApplicationModule` hoặc đặt module về `Type.CLOSED`:
+Once callers have moved off internal implementations, remove `type = Type.OPEN` from `@ApplicationModule` or set the module back to `Type.CLOSED`:
 
 ```java
 @org.springframework.modulith.ApplicationModule
 package com.example.shop.inventory;
 ```
 
-`CLOSED` là trạng thái mặc định nên annotation có thể chỉ giữ lại metadata khác nếu cần. Sau khi đóng, base package là API mặc định; các sub-package trở lại nội bộ trừ những package được công khai bằng `@NamedInterface`.
+`CLOSED` is the default state, so the annotation can simply retain any other metadata if needed. After closing, the base package is the default API; sub-packages return to being internal except those exposed with `@NamedInterface`.
 
-Chạy kiểm tra kiến trúc:
+Run architecture verification:
 
 ```java
 package com.example.shop;
@@ -231,30 +231,30 @@ class ModularityTests {
 }
 ```
 
-Nếu kiểm thử báo một dependency đến `inventory.persistence.StockRepository`, hãy xem đó là danh sách công việc còn lại. Xác định caller nào còn dùng type đó, đưa hợp đồng phù hợp ra API, chuyển caller, rồi chạy lại kiểm thử. Đừng mở module trở lại chỉ để bỏ qua vi phạm mà chưa hiểu nguyên nhân.
+If the test reports a dependency on `inventory.persistence.StockRepository`, treat it as the remaining work list. Identify which caller still uses that type, expose an appropriate contract in the API, migrate the caller, and re-run the test. Do not reopen the module just to bypass a violation without understanding the cause.
 
-## 8. Đo tiến độ thu hẹp module
+## 8. Measure module narrowing progress
 
-Để biết module đã sẵn sàng đóng chưa, có thể theo dõi các chỉ số đơn giản:
+To tell whether a module is ready to be closed, you can track simple indicators:
 
-| Chỉ số | Trước chuyển đổi | Mục tiêu trước khi đóng |
+| Indicator | Before migration | Target before closing |
 |---|---|---|
-| Caller bên ngoài import sub-package implementation | Nhiều | Không còn |
-| Caller phụ thuộc entity/repository nội bộ | Có | Không còn |
-| API công khai có hợp đồng rõ ràng | Chưa đầy đủ | Đủ cho các use case bên ngoài |
-| `allowedDependencies` của caller | Rộng hoặc chưa khai báo | Chỉ rõ module/interface cần thiết |
-| `ApplicationModules.verify()` khi module đóng | Có thể thất bại | PASS |
+| External callers importing implementation sub-packages | Many | None |
+| Callers depending on internal entities/repositories | Yes | None |
+| Public API with clear contracts | Incomplete | Sufficient for external use cases |
+| Caller `allowedDependencies` | Broad or undeclared | Specifies only required modules/interfaces |
+| `ApplicationModules.verify()` when module is closed | May fail | PASS |
 
-Có thể lưu kết quả kiểm kê cùng pull request hoặc issue của từng đợt refactor để nhóm biết caller nào đã chuyển, caller nào còn lại và API nào đã ổn định. Khi không còn caller bên ngoài sử dụng implementation, việc chuyển về `CLOSED` trở thành một thay đổi có thể kiểm chứng.
+You can record inventory results alongside pull requests or issues for each refactoring pass so the team knows which callers have migrated, which remain, and which APIs have stabilized. When no external callers use the implementation anymore, switching back to `CLOSED` becomes a verifiable change.
 
-## 9. Những điều cần tránh
+## 9. Things to avoid
 
-- Không mở toàn bộ module chỉ vì một vài type nội bộ đang được dùng xuyên module.
-- Không công khai repository hoặc entity chỉ để tránh sửa caller.
-- Không tạo named interface quá rộng chứa cả API lẫn implementation.
-- Không bỏ qua `allowedDependencies` nếu mục tiêu là kiểm soát hướng phụ thuộc giữa các module.
-- Không coi `verify()` PASS khi module còn `OPEN` là bằng chứng rằng module đã đóng gói tốt; module open được miễn một số kiểm tra ranh giới và cycle detection.
+- Do not open an entire module just because a few internal types are used across modules.
+- Do not expose repositories or entities just to avoid updating callers.
+- Do not create overly broad named interfaces containing both API and implementation.
+- Do not skip `allowedDependencies` if the goal is to control dependency direction between modules.
+- Do not treat a passing `verify()` while a module is still `OPEN` as proof that the module is well encapsulated; open modules are exempt from certain boundary checks and cycle detection.
 
-Một lộ trình tốt kết thúc bằng module `CLOSED`, API nhỏ và có chủ đích, các caller phụ thuộc vào hợp đồng ổn định, và kiểm thử kiến trúc bảo vệ được ranh giới. `OPEN` giúp bắt đầu quá trình; việc chuyển caller và thu hẹp hợp đồng mới tạo ra modular monolith có thể duy trì lâu dài.
+A sound roadmap ends with a `CLOSED` module, a small and intentional API, callers depending on stable contracts, and architecture tests protecting boundaries. `OPEN` helps start the process; migrating callers and narrowing contracts is what produces a modular monolith maintainable over the long term.
 
-Tài liệu tham khảo: [Open Application Modules trong Spring Modulith Fundamentals](https://docs.spring.io/spring-modulith/reference/fundamentals.html#modules.advanced.open) và [Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html).
+Reference: [Open Application Modules in Spring Modulith Fundamentals](https://docs.spring.io/spring-modulith/reference/fundamentals.html#modules.advanced.open) and [Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html).

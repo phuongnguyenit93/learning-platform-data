@@ -1,139 +1,139 @@
-# Chiến lược kiểm tra thuộc tính @Id
+# Strategy for Checking the @Id Property
 
-Trong chương **Phát hiện trạng thái** của **SPRING_DATA_COMMONS**, bài này tập trung vào việc dùng giá trị định danh để suy ra một đối tượng có được xem là mới hay không. Đây là một đầu vào cho cách repository lưu dữ liệu, không phải một phép truy vấn xác nhận bản ghi tồn tại trong kho.
+In the **State Detection** chapter of **SPRING_DATA_COMMONS**, this article focuses on using an identifier value to infer whether an object should be treated as new. This is an input into how a repository persists data, not a query confirming that a record exists in the store.
 
-Mục tiêu là hiểu đúng các trường hợp ID chưa gán, ID số không, ID do ứng dụng tự cấp và ID được phục hồi từ dữ liệu đã lưu. Những trường hợp này trông gần giống nhau trong mã Java nhưng có thể dẫn đến nhánh lưu khác nhau.
+The goal is to properly understand unassigned IDs, zero IDs, application-assigned IDs, and IDs reconstructed from persisted data. These cases look almost identical in Java code, yet can lead to different persistence branches.
 
-## 1. “Mới” ở đây có nghĩa gì?
+## 1. What Does "New" Mean Here?
 
-Có ít nhất ba câu hỏi độc lập:
+There are at least three independent questions:
 
-| Câu hỏi | Nguồn thông tin |
+| Question | Source of Truth |
 | --- | --- |
-| Đối tượng Java vừa được tạo bằng new hay đã có từ trước? | Luồng thực thi của ứng dụng |
-| Hạ tầng persistence xem đối tượng là mới hay không mới? | Chiến lược state detection |
-| Trong kho hiện có bản ghi mang ID này không? | Trạng thái thực của kho dữ liệu |
+| Was the Java object just created with `new` or did it already exist? | Application execution flow |
+| Does the persistence infrastructure treat the object as new or not new? | State detection strategy |
+| Is there currently a record with this ID in the store? | Actual state of the datastore |
 
-Một đối tượng vừa được tạo bằng `new` vẫn có thể bị xem là **không mới** nếu nó đã mang ID. Ngược lại, một đối tượng có ID chưa gán có thể được xem là **mới** mà chưa cần đọc kho dữ liệu.
+An object just created with `new` can still be treated as **not new** if it already carries an ID. Conversely, an object with an unassigned ID can be treated as **new** without needing to read from the datastore.
 
-Trong bài, kết quả `isNew = true` nghĩa là “chiến lược đang dùng phân loại đối tượng là mới”. Nó không tự mang các ý nghĩa sau:
+In this article, `isNew = true` means "the active strategy classifies the object as new." It does not automatically carry any of the following meanings:
 
-- Đã kiểm tra trong cơ sở dữ liệu và không thấy bản ghi.
-- ID hợp lệ theo quy tắc nghiệp vụ.
-- Thao tác lưu chắc chắn thành công.
-- Mọi module sẽ phát ra cùng loại lệnh ghi.
+- Checked the database and found no record.
+- The ID is valid according to business rules.
+- The save operation is guaranteed to succeed.
+- Every module will emit the same kind of write command.
 
-Sự phân biệt này đặc biệt quan trọng khi dùng repository generic hoặc tái sử dụng cùng một thiết kế miền trên các loại kho dữ liệu khác nhau.
+This distinction is especially important when using generic repositories or reusing the same domain design across different types of datastores.
 
-## 2. Quy tắc kiểm tra ID mặc định
+## 2. Default ID Checking Rules
 
-Khi chiến lược dựa trên ID được áp dụng:
+When the ID-based strategy is applied:
 
-- ID có kiểu tham chiếu và giá trị `null`: đối tượng được xem là mới.
-- ID có kiểu số primitive và giá trị `0`: đối tượng được xem là mới.
-- Các trường hợp còn lại: đối tượng được xem là không mới.
+- An ID of a reference type with value `null`: the object is considered new.
+- An ID of a primitive numeric type with value `0`: the object is considered new.
+- All remaining cases: the object is considered not new.
 
-Quy tắc này được mô tả trong [Entity State Detection Strategies](https://docs.spring.io/spring-data/commons/reference/is-new-state-detection.html).
+This rule is described in [Entity State Detection Strategies](https://docs.spring.io/spring-data/commons/reference/is-new-state-detection.html).
 
-Bảng ví dụ dưới đây giả định không có chiến lược khác thay thế việc kiểm tra ID:
+The example table below assumes no other strategy overrides the ID check:
 
-| Kiểu thuộc tính ID | Giá trị | Kết quả theo ID |
+| ID Property Type | Value | Result by ID |
 | --- | --- | --- |
-| `Long` | `null` | Mới |
-| `Long` | `0L` | Không mới |
-| `Long` | `42L` | Không mới |
-| `long` | `0L` | Mới |
-| `long` | `42L` | Không mới |
-| `Integer` | `null` | Mới |
-| `Integer` | `0` | Không mới |
-| `int` | `0` | Mới |
-| `String` | `null` | Mới |
-| `String` | `""` | Không mới |
-| `String` | `"ORDER-42"` | Không mới |
-| `UUID` | `null` | Mới |
-| `UUID` | Một UUID đã được gán | Không mới |
+| `Long` | `null` | New |
+| `Long` | `0L` | Not new |
+| `Long` | `42L` | Not new |
+| `long` | `0L` | New |
+| `long` | `42L` | Not new |
+| `Integer` | `null` | New |
+| `Integer` | `0` | Not new |
+| `int` | `0` | New |
+| `String` | `null` | New |
+| `String` | `""` | Not new |
+| `String` | `"ORDER-42"` | Not new |
+| `UUID` | `null` | New |
+| `UUID` | An assigned UUID | Not new |
 
-Điểm cần chú ý là **kiểu khai báo của thuộc tính**. `Long` và `long` không có cùng giá trị biểu diễn “chưa có ID”.
+The point to watch is the **declared type of the property**. `Long` and `long` do not share the same value for representing "no ID yet."
 
-Ở tầng abstraction, `AbstractEntityInformation` cũng mô tả cách phân loại dựa trên ID null hoặc ID primitive bằng không. Xem [AbstractEntityInformation API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/core/support/AbstractEntityInformation.html).
+At the abstraction layer, `AbstractEntityInformation` also describes classification based on a null ID or zero primitive ID. See [AbstractEntityInformation API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/core/support/AbstractEntityInformation.html).
 
-## 3. @Id đánh dấu định danh, không tự sinh định danh
+## 3. @Id Marks the Identifier, It Does Not Generate It
 
-Annotation của Commons là:
+The Commons annotation is:
 
 ~~~java
 import org.springframework.data.annotation.Id;
 ~~~
 
-Ví dụ khai báo:
+Declaration example:
 
 ~~~java
 @Id
 private Long id;
 ~~~
 
-`@Id` xác định thành phần đóng vai trò định danh. Bản thân annotation không quy định rằng ID phải là số tự tăng, UUID, chuỗi ngẫu nhiên hoặc giá trị lấy từ một sequence. Xem [Id API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/annotation/Id.html).
+`@Id` identifies the member that serves as the identifier. The annotation itself does not dictate that the ID must be an auto-increment number, UUID, random string, or a value obtained from a sequence. See [Id API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/annotation/Id.html).
 
-Có thể tách các trách nhiệm:
+Responsibilities can be separated as follows:
 
-| Trách nhiệm | Ví dụ |
+| Responsibility | Example |
 | --- | --- |
-| Nhận diện thuộc tính định danh | Metadata của @Id |
-| Nhận diện trạng thái mới | Kiểm tra giá trị ID theo chiến lược đang dùng |
-| Cấp giá trị ID | Cơ sở dữ liệu, module, callback hoặc ứng dụng |
-| Kiểm tra tồn tại | Một thao tác đọc phù hợp |
-| Bảo đảm không trùng khóa | Ràng buộc và hành vi của kho dữ liệu |
+| Identifying the identifier property | `@Id` metadata |
+| Detecting new state | Checking the ID value per the active strategy |
+| Assigning the ID value | Database, module, callback, or application |
+| Checking existence | An appropriate read operation |
+| Ensuring no duplicate keys | Datastore constraints and behavior |
 
-Nếu ứng dụng chỉ thêm `@Id` lên một field rồi chờ mọi kho tự sinh được giá trị đúng kiểu, thiết kế còn thiếu chính sách cấp ID.
+If an application only adds `@Id` to a field and expects every store to auto-generate a value of the right type, the design is missing an ID assignment policy.
 
-Với JPA, annotation định danh thuộc namespace `jakarta.persistence.Id` và chiến lược sinh khóa theo JPA là vấn đề riêng. Không đổi annotation giữa Commons và JPA chỉ vì chúng có cùng tên ngắn.
+With JPA, the identifier annotation belongs to the `jakarta.persistence.Id` namespace, and key generation strategies under JPA are a separate concern. Do not swap annotations between Commons and JPA just because they share the same short name.
 
-## 4. Vì sao Long nullable thường rõ ràng hơn long cho ID được cấp khi lưu?
+## 4. Why Is a Nullable Long Usually Clearer Than long for IDs Assigned on Save?
 
-Với kiểu primitive:
+With a primitive type:
 
 ~~~java
 @Id
 private long id;
 ~~~
 
-Một instance chưa gán field có `id = 0`. Giá trị không này được dùng làm dấu hiệu “chưa có định danh” trong chiến lược primitive tương ứng.
+An instance with an unassigned field has `id = 0`. This zero value is used as the "no identifier yet" signal under the corresponding primitive strategy.
 
-Với wrapper:
+With a wrapper:
 
 ~~~java
 @Id
 private Long id;
 ~~~
 
-Một instance chưa gán field có `id = null`. Trạng thái chưa được cấp khóa có thể biểu diễn tách biệt với một giá trị số thực sự.
+An instance with an unassigned field has `id = null`. The state of not having a key assigned yet can be represented distinctly from an actual numeric value.
 
-Sai lầm phổ biến là:
+A common mistake is:
 
 ~~~java
 @Id
 private Long id = 0L;
 ~~~
 
-Ứng dụng đã chuyển từ primitive sang wrapper nhưng vẫn dùng số không làm dấu hiệu chưa lưu. Theo kiểm tra ID, field này không null nên đối tượng được xem là không mới.
+The application switched from primitive to wrapper yet still used zero as the "not yet saved" signal. Under the ID check, this field is non-null, so the object is considered not new.
 
-Tương tự, nếu constructor hoặc bộ ánh xạ request thay `null` bằng `0L`, trạng thái persistence có thể thay đổi dù người viết chỉ muốn “tránh null”.
+Similarly, if a constructor or request mapper replaces `null` with `0L`, the persistence state can change even though the author only wanted to "avoid null."
 
-Cần thống nhất quy ước ở mọi đường tạo đối tượng:
+Conventions need to be consistent across every object creation path:
 
-- Factory tạo mới.
-- Constructor hoặc builder.
-- Chuyển đổi từ DTO.
-- Phục hồi dữ liệu.
-- Sao chép và thay đổi đối tượng immutable.
+- Creation factories.
+- Constructors or builders.
+- Conversion from DTOs.
+- Data hydration/restoration.
+- Copying and modifying immutable objects.
 
-Không dùng một hàm chung kiểu `id == null || id == 0` cho mọi kiểu ID rồi coi đó là quy tắc của Spring Data. Hàm đó làm mất sự khác biệt giữa `Long` và `long`.
+Do not use a generic function like `id == null || id == 0` for all ID types and treat it as Spring Data's rule. That function erases the distinction between `Long` and `long`.
 
-## 5. Ví dụ riêng cho Spring Data JDBC: khóa được cấp khi insert
+## 5. Spring Data JDBC Example: Key Assigned on Insert
 
-Phần này dùng Spring Data JDBC để minh họa một vòng đời cụ thể. Nó không phải cam kết rằng mọi module lưu trữ đều thực hiện giống JDBC.
+This section uses Spring Data JDBC to illustrate a concrete lifecycle. It is not a guarantee that every storage module works identically to JDBC.
 
-### 5.1. Mô hình miền
+### 5.1. Domain Model
 
 ~~~java
 package com.acme.catalog;
@@ -176,9 +176,9 @@ public final class CatalogItem {
 }
 ~~~
 
-Mô hình không có thuộc tính version và không triển khai `Persistable`. Vì vậy ví dụ tập trung vào việc kiểm tra ID.
+The model has no version property and does not implement `Persistable`. Therefore, the example focuses on ID checking.
 
-Constructor cần metadata tên tham số phù hợp để phục hồi đối tượng. `withId` và constructor đầy đủ cung cấp đường tạo instance chứa định danh sau khi khóa được cấp. Những phương thức sao chép phải giữ các giá trị không thay đổi.
+The constructor needs appropriate parameter name metadata to hydrate the object. `withId` and the full constructor provide a way to create an instance containing the identifier once the key is assigned. Copy methods must preserve unchanged values.
 
 ### 5.2. Repository
 
@@ -192,9 +192,9 @@ public interface CatalogItemRepository
 }
 ~~~
 
-Ví dụ giả định ứng dụng đã cấu hình Spring Data JDBC, datasource, transaction manager và phạm vi quét repository. Nếu có nhiều module repository cùng hiện diện, cần phân biệt rõ repository thuộc module nào.
+The example assumes the application has already configured Spring Data JDBC, a datasource, a transaction manager, and repository scanning scope. If multiple repository modules are present together, clearly distinguish which module a repository belongs to.
 
-Một bảng tương ứng theo cú pháp PostgreSQL có thể là:
+A corresponding table in PostgreSQL syntax might be:
 
 ~~~sql
 CREATE TABLE catalog_item (
@@ -203,9 +203,9 @@ CREATE TABLE catalog_item (
 );
 ~~~
 
-DDL chỉ minh họa chính sách cấp khóa ở cơ sở dữ liệu. Khi dùng hệ quản trị khác, cần cú pháp và cấu hình tương ứng.
+The DDL only illustrates the key assignment policy in the database. When using a different database engine, use the corresponding syntax and configuration.
 
-### 5.3. Tạo mới rồi cập nhật
+### 5.3. Create Then Update
 
 ~~~java
 CatalogItem candidate = CatalogItem.newItem("BOOK-01");
@@ -217,46 +217,46 @@ CatalogItem changed = saved.withSku("BOOK-02");
 CatalogItem updated = repository.save(changed);
 ~~~
 
-Biến `repository` giả định được inject dưới kiểu `CatalogItemRepository`.
+The `repository` variable is assumed to be injected as type `CatalogItemRepository`.
 
-Ý nghĩa từng bước:
+Meaning of each step:
 
-| Thời điểm | ID trong instance đang xét | Phân loại theo ID |
+| Moment | ID in the Instance Under Consideration | Classification by ID |
 | --- | --- | --- |
-| Sau newItem | null | Mới |
-| Sau lần lưu thành công và nhận instance trả về | Giá trị khóa đã được cấp | Không mới |
-| Sau withSku trên instance đã lưu | Giữ khóa đã cấp | Không mới |
+| After `newItem` | `null` | New |
+| After successful save and receiving the returned instance | Assigned key value | Not new |
+| After `withSku` on the saved instance | Retains assigned key | Not new |
 
-Spring Data JDBC sử dụng trạng thái mới để chọn insert cho aggregate mới và đường cập nhật cho aggregate không mới. Với cột tự tăng được cấu hình phù hợp, khóa trả về được đưa vào đối tượng sau insert. Xem [Persisting Entities của Spring Data JDBC](https://docs.spring.io/spring-data/relational/reference/jdbc/entity-persistence.html).
+Spring Data JDBC uses the new state to choose insert for a new aggregate and the update path for a not-new aggregate. With an appropriately configured auto-increment column, the returned key is populated into the object after insert. See [Spring Data JDBC Persisting Entities](https://docs.spring.io/spring-data/relational/reference/jdbc/entity-persistence.html).
 
-Không giả định `candidate` ban đầu đã bị sửa tại chỗ. Mô hình trong ví dụ là immutable nên ứng dụng phải tiếp tục từ kết quả `saved`.
+Do not assume the original `candidate` was mutated in place. The model in the example is immutable, so the application must continue from the `saved` result.
 
-Hợp đồng `CrudRepository.save` yêu cầu sử dụng instance trả về cho các thao tác tiếp theo vì instance có thể được thay thế. Xem [CrudRepository API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/CrudRepository.html).
+The `CrudRepository.save` contract requires using the returned instance for further operations because the instance may be replaced. See [CrudRepository API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/CrudRepository.html).
 
-## 6. Một đối tượng Java mới vẫn có thể là entity không mới
+## 6. A New Java Object Can Still Be a Not-New Entity
 
-Xét một bản ghi đã lưu có ID `42`. Ứng dụng nhận dữ liệu từ nơi khác và tạo lại đối tượng:
+Consider a persisted record with ID `42`. The application receives data from elsewhere and reconstructs the object:
 
 ~~~java
 CatalogItem reconstructed = new CatalogItem(42L, "BOOK-03");
 ~~~
 
-`reconstructed` là instance Java vừa được cấp phát, nhưng ID không null nên chiến lược ID xem nó là không mới.
+`reconstructed` is a newly allocated Java instance, but its ID is non-null, so the ID strategy treats it as not new.
 
-Điều này hợp lý nếu ứng dụng đang phục hồi một định danh đã có. Tuy nhiên, nó không chứng minh rằng:
+This makes sense if the application is restoring an existing identifier. However, it does not prove that:
 
-- Bản ghi 42 hiện còn tồn tại.
-- Dữ liệu SKU đang dùng là phiên bản mới nhất.
-- Người gọi có quyền thay đổi bản ghi.
-- Những field khác không bị mất trong quá trình dựng lại đối tượng.
+- Record 42 currently still exists.
+- The SKU data being used is the latest version.
+- The caller has permission to modify the record.
+- Other fields were not lost during object reconstruction.
 
-Cũng không dùng `equals`, `hashCode` hoặc so sánh tham chiếu để suy ra nhánh state detection. Một đối tượng khác tham chiếu nhưng giữ cùng ID vẫn có thể đại diện cho cùng định danh persistence.
+Also do not use `equals`, `hashCode`, or reference comparison to infer the state detection branch. A different object reference holding the same ID can still represent the same persistence identifier.
 
-Với thao tác cập nhật nghiệp vụ cần kiểm tra tồn tại, một luồng thường rõ ràng là tải đối tượng theo ID, xử lý trường hợp không tìm thấy, áp dụng thay đổi rồi lưu kết quả. Luồng ấy cung cấp dữ liệu cho nghiệp vụ; nó không biến phép kiểm tra ID thành một truy vấn tồn tại.
+For business update operations that need to verify existence, a clear flow is usually to load the object by ID, handle the not-found case, apply changes, and then save the result. That flow supplies data to the business logic; it does not turn the ID check into an existence query.
 
-## 7. ID do ứng dụng tự gán: giới hạn quan trọng của chiến lược
+## 7. Application-Assigned IDs: An Important Limitation of the Strategy
 
-Ví dụ một đơn hàng được cấp UUID ngay trong ứng dụng:
+Example of an order assigned a UUID directly in the application:
 
 ~~~java
 package com.acme.orders;
@@ -291,105 +291,105 @@ public final class AssignedOrder {
 }
 ~~~
 
-Lời gọi:
+Call:
 
 ~~~java
-AssignedOrder order = AssignedOrder.create("Đơn hàng đầu tiên");
+AssignedOrder order = AssignedOrder.create("First order");
 ~~~
 
-Đối tượng vừa được tạo để lưu lần đầu, nhưng UUID đã khác null. Nếu chỉ kiểm tra ID, kết quả là không mới.
+The object was just created to be saved for the first time, yet the UUID is already non-null. If only the ID is checked, the result is not new.
 
-Mâu thuẫn nằm ở hai quy ước khác nhau:
+The conflict lies between two different conventions:
 
 ~~~text
-Nghiệp vụ:
-    Chưa từng lưu → muốn tạo bản ghi mới
+Business logic:
+    Never saved before → wants to create a new record
 
-Chiến lược ID:
-    ID đã có giá trị → không mới
+ID strategy:
+    ID already has a value → not new
 ~~~
 
-Chiến lược ID không thể tự biết UUID vừa được cấp trong bộ nhớ hay vừa đọc từ kho. Cả hai tình huống đều có một giá trị UUID khác null.
+The ID strategy cannot tell on its own whether the UUID was just allocated in memory or just read from the store. Both situations have a non-null UUID value.
 
-Điều tương tự xảy ra với:
+The same thing happens with:
 
-- Mã khách hàng dạng `"CUS-100"`.
-- Số khóa lấy trước từ một dịch vụ cấp số.
-- ID từ hệ thống nguồn trong quá trình nhập dữ liệu.
-- Khóa nghiệp vụ được xác định trước khi ghi.
+- Customer codes like `"CUS-100"`.
+- Key numbers fetched in advance from a numbering service.
+- IDs from a source system during data import.
+- Business keys determined before writing.
 
-### Những hướng thiết kế phù hợp
+### Appropriate Design Directions
 
-| Nhu cầu | Hướng cần cân nhắc |
+| Need | Direction to Consider |
 | --- | --- |
-| Khóa được kho cấp tại lần ghi đầu | Giữ trạng thái chưa gán phù hợp trước khi lưu |
-| ID được gán trước nhưng cần theo dõi vòng đời mới | Chiến lược Persistable hoặc metadata tùy biến được module hỗ trợ |
-| Mô hình thật sự cần optimistic locking | Kiểm tra vai trò của thuộc tính version theo module |
-| Use case yêu cầu insert tường minh | API insert của module nếu có |
-| Use case yêu cầu upsert | API upsert và điều kiện hỗ trợ của kho |
+| Key assigned by the store on first write | Keep an appropriate unassigned state before saving |
+| Pre-assigned ID requiring new-lifecycle tracking | `Persistable` strategy or custom metadata supported by the module |
+| Model genuinely needs optimistic locking | Check the role of the version property per module |
+| Use case requires explicit insert | Module's insert API if available |
+| Use case requires upsert | Upsert API and store support conditions |
 
-Không thêm version chỉ như một mẹo để vượt qua vấn đề ID. Version có ý nghĩa về cạnh tranh cập nhật và cần vòng đời phù hợp.
+Do not add a version just as a trick to bypass the ID problem. Version carries concurrency-update semantics and requires a proper lifecycle.
 
-Với `Persistable`, ứng dụng phải quản lý trạng thái mới sau khi lưu và sau khi đọc lại; callback hoặc cơ chế chuyển trạng thái phải thuộc đúng module. Không sao chép callback của JPA vào một mô hình JDBC rồi mặc định nó sẽ được thực thi.
+With `Persistable`, the application must manage the new state after saving and after reloading; callbacks or state-transition mechanisms must belong to the right module. Do not copy a JPA callback into a JDBC model and assume it will be executed.
 
-Spring Data JDBC có `JdbcAggregateTemplate.insert` và `update` để chọn thao tác tường minh, bỏ qua bước phân loại mới của `save`. Đây là lựa chọn riêng của module được mô tả trong [Template API của Spring Data JDBC](https://docs.spring.io/spring-data/relational/reference/jdbc/entity-persistence.html).
+Spring Data JDBC provides `JdbcAggregateTemplate.insert` and `update` to choose the operation explicitly, bypassing the newness classification step of `save`. This is a module-specific option described in the [Spring Data JDBC Template API](https://docs.spring.io/spring-data/relational/reference/jdbc/entity-persistence.html).
 
-## 8. Giá trị rỗng và giá trị không hợp lệ không được xử lý như null
+## 8. Empty and Invalid Values Are Not Treated as Null
 
-Ví dụ:
+Example:
 
 ~~~java
 @Id
 private String id = "";
 ~~~
 
-Chuỗi rỗng là một đối tượng String khác null. Chiến lược kiểm tra ID không mặc định coi nó là chưa có khóa.
+An empty string is a non-null String object. The ID-checking strategy does not treat it by default as having no key.
 
-Tương tự:
+Similarly:
 
 ~~~java
 @Id
 private Long id = -1L;
 ~~~
 
-`-1L` vẫn là một giá trị khác null. Việc ứng dụng quy ước số âm là “tạm thời” không làm Spring Data tự hiểu quy ước ấy.
+`-1L` is still a non-null value. The application having a convention that negative numbers are "temporary" does not make Spring Data automatically understand that convention.
 
-Cần phân biệt:
+You need to distinguish:
 
-| Quy tắc | Câu hỏi |
+| Rule | Question |
 | --- | --- |
-| State detection | Giá trị có phù hợp dấu hiệu “chưa có ID” của chiến lược không? |
-| Validation | ID có đúng định dạng hoặc miền giá trị được phép không? |
-| Mapping | ID có chuyển đổi được sang kiểu của kho không? |
-| Ràng buộc lưu trữ | Giá trị có được kho chấp nhận và có bị trùng không? |
+| State detection | Does the value match the strategy's "no ID yet" signal? |
+| Validation | Does the ID match the allowed format or value domain? |
+| Mapping | Can the ID be converted to the store's type? |
+| Storage constraints | Is the value accepted by the store and is it duplicate? |
 
-Ví dụ, một String khác null có thể bị phân loại không mới nhưng vẫn bị ứng dụng từ chối vì không đúng mẫu mã đơn hàng. Hai kết quả không mâu thuẫn vì chúng phục vụ hai mục đích khác nhau.
+For example, a non-null String might be classified as not new yet still be rejected by the application for not matching the order code pattern. The two results do not contradict each other because they serve two different purposes.
 
-Không tự trim, đổi chữ hoa/thường hoặc thay đổi giá trị ID tại nhiều tầng khác nhau. Nếu hệ thống có chuẩn hóa khóa, cần một chính sách nhất quán để thao tác tìm, lưu và đối chiếu cùng hiểu một định danh.
+Do not trim, change case, or alter the ID value independently across multiple layers. If the system normalizes keys, a consistent policy is needed so lookup, save, and comparison operations all interpret the same identifier.
 
-## 9. Không mới chưa xác định câu lệnh ghi cuối cùng
+## 9. Not New Does Not Determine the Final Write Statement
 
-Commons cung cấp abstraction chung; module lưu trữ quyết định dùng kết quả nhận diện như thế nào.
+Commons provides the shared abstraction; the storage module decides how to use the detection result.
 
-| Module hoặc API | Điều cần hiểu |
+| Module or API | What to Understand |
 | --- | --- |
-| Spring Data JDBC repository save | Trạng thái mới và không mới điều khiển đường insert hoặc cập nhật aggregate |
-| Spring Data JPA repository save | Lựa chọn giữa EntityManager.persist và EntityManager.merge theo metadata trạng thái |
-| MongoTemplate save | Có hành vi lưu có thể tạo document nếu đối tượng chưa có trong kho |
+| Spring Data JDBC repository `save` | New and not-new states drive the aggregate insert or update path |
+| Spring Data JPA repository `save` | Chooses between `EntityManager.persist` and `EntityManager.merge` based on state metadata |
+| MongoTemplate `save` | Has save behavior that can create a document if the object is not yet in the store |
 
-Spring Data JPA mô tả việc chọn `persist` hoặc `merge` trong [Persisting Entities](https://docs.spring.io/spring-data/jpa/reference/jpa/entity-persistence.html). Không đồng nhất `merge` với lời cam kết “chỉ có một SQL UPDATE”, vì JPA provider còn xử lý trạng thái và vòng đời persistence.
+Spring Data JPA describes choosing `persist` or `merge` in [Persisting Entities](https://docs.spring.io/spring-data/jpa/reference/jpa/entity-persistence.html). Do not equate `merge` with a promise of "only one SQL UPDATE," because the JPA provider also handles persistence state and lifecycle.
 
-MongoDB mô tả sự khác nhau giữa insert và save tại [Saving, Updating, and Removing Documents](https://docs.spring.io/spring-data/mongodb/reference/mongodb/template-crud-operations.html). Đặc biệt, cần xét thêm version, điều kiện cập nhật và API cụ thể trước khi suy ra kết quả.
+MongoDB describes the difference between insert and save in [Saving, Updating, and Removing Documents](https://docs.spring.io/spring-data/mongodb/reference/mongodb/template-crud-operations.html). In particular, you must also consider version, update conditions, and the specific API before inferring the outcome.
 
-Hệ quả thực hành: một đối tượng có ID tự gán có thể đi qua API save thành công ở một module nhưng không chứng minh thiết kế state detection ấy phù hợp khi chuyển sang module khác.
+Practical consequence: an object with a self-assigned ID might pass through the `save` API successfully in one module without proving that state detection design is suitable when switching to another module.
 
-Không dùng một kết quả thử nghiệm trên một kho để khẳng định `save` luôn là upsert trong toàn bộ Spring Data.
+Do not use a test result on one store to assert that `save` is always an upsert across all of Spring Data.
 
-Cũng không suy rằng `isNew = true` có thể bỏ qua ràng buộc khóa. Nếu thao tác insert dùng một ID đã có, kho vẫn có thể từ chối do trùng định danh.
+Likewise, do not infer that `isNew = true` can bypass key constraints. If an insert operation uses an ID that already exists, the store can still reject it due to a duplicate identifier.
 
-## 10. Kiểm tra tồn tại trước không sửa được chiến lược ID
+## 10. Checking Existence First Does Not Fix the ID Strategy
 
-Xét đoạn minh họa cho mô hình JDBC ở phần 5:
+Consider the illustrative snippet for the JDBC model in Section 5:
 
 ~~~java
 Long chosenId = 900L;
@@ -400,108 +400,108 @@ if (!repository.existsById(chosenId)) {
 }
 ~~~
 
-Dù `existsById` trả false, candidate vẫn có ID khác null. Không có phép gán nào trong đoạn mã làm chiến lược ID đổi kết quả thành mới.
+Even though `existsById` returns false, `candidate` still has a non-null ID. No assignment in the snippet makes the ID strategy switch its result to new.
 
-Phép đọc tồn tại và phép phân loại mới là hai thao tác khác nhau. Thêm một câu đọc trước không tự thay đổi metadata hoặc trạng thái của đối tượng.
+An existence read and a newness classification are two different operations. Adding a preceding read does not automatically alter the object's metadata or state.
 
-Đoạn mã còn có khoảng thời gian giữa kiểm tra và ghi:
+The snippet also has a time gap between checking and writing:
 
 ~~~text
-Luồng A: kiểm tra ID chưa tồn tại
-Luồng B: tạo bản ghi mang ID đó
-Luồng A: thực hiện thao tác ghi
+Thread A: checks that the ID does not exist
+Thread B: creates a record with that ID
+Thread A: executes the write operation
 ~~~
 
-Do đó, kiểm tra trước có thể hữu ích cho phản hồi nghiệp vụ nhưng không thay thế ràng buộc và cơ chế xử lý cạnh tranh của kho.
+Therefore, checking beforehand can be useful for business feedback, but it does not replace the store's constraints and concurrency-handling mechanisms.
 
-Nếu yêu cầu là “tạo nếu chưa có”, cần xác định đúng ngữ nghĩa: insert và xử lý trùng khóa, upsert theo điều kiện, hay một cơ chế khác được module hỗ trợ. Không đổi tên phương thức service thành `create` rồi coi đó là bảo đảm về hành vi repository.
+If the requirement is "create if not present," you must define the exact semantics: insert and handle duplicate keys, conditional upsert, or another mechanism supported by the module. Do not rename a service method to `create` and treat that as a guarantee of repository behavior.
 
-## 11. Giới hạn phạm vi: khi nào việc kiểm tra ID bị thay thế?
+## 11. Scope Limits: When Is ID Checking Replaced?
 
-Các bảng đầu bài nói về **chiến lược ID đang có hiệu lực**, không phải mọi entity bất kể cấu hình.
+The tables at the beginning of this article describe the **ID strategy in effect**, not every entity regardless of configuration.
 
-Hai tình huống cần nhận diện:
+Two situations to recognize:
 
-- Một thuộc tính version có thể được dùng để suy ra trạng thái trước khi rơi về ID.
-- Với entity triển khai `Persistable`, hạ tầng có thể giao việc quyết định cho `isNew()`.
+- A version property can be used to infer state before falling back to the ID.
+- For an entity implementing `Persistable`, the infrastructure can delegate the decision to `isNew()`.
 
-Các lựa chọn được mô tả tại [Entity State Detection Strategies](https://docs.spring.io/spring-data/commons/reference/is-new-state-detection.html).
+The options are described at [Entity State Detection Strategies](https://docs.spring.io/spring-data/commons/reference/is-new-state-detection.html).
 
-Vì vậy, nếu một đối tượng có ID khác null nhưng vẫn được nhận diện mới, trước khi kết luận có lỗi hãy kiểm tra xem nó có version hoặc triển khai `Persistable` hay không.
+Therefore, if an object has a non-null ID yet is still detected as new, before concluding there is a bug, check whether it has a version or implements `Persistable`.
 
-Quy tắc cụ thể vẫn cần đọc theo module. Ví dụ Spring Data JPA ưu tiên thuộc tính version không phải primitive; primitive version không dùng để nhận diện mới theo cùng quy ước của những module khác. Điểm khác biệt này được giải thích trong [chiến lược state detection của Spring Data JPA](https://docs.spring.io/spring-data/jpa/reference/jpa/entity-persistence.html).
+Specific rules still need to be read per module. For example, Spring Data JPA prioritizes a non-primitive version property; a primitive version is not used to detect newness under the same convention as other modules. This difference is explained in the [Spring Data JPA state detection strategy](https://docs.spring.io/spring-data/jpa/reference/jpa/entity-persistence.html).
 
-Các annotation hoặc field nghiệp vụ như `createdAt`, `status = DRAFT` hay `wasSaved` không tự có vai trò state detection nếu không có cơ chế tích hợp tương ứng.
+Business annotations or fields such as `createdAt`, `status = DRAFT`, or `wasSaved` do not automatically play a state detection role without a corresponding integration mechanism.
 
-Tương tự, một đối tượng được trả về từ derived query, Query by Example hoặc một trang kết quả thường có ID do mapping cung cấp, nhưng tên kiểu truy vấn không phải tiêu chí nhận diện mới.
+Similarly, an object returned from a derived query, Query by Example, or a page of results usually has an ID provided by mapping, but the query method type is not a newness detection criterion.
 
-## 12. Giữ định danh đúng qua các đường tạo và sao chép
+## 12. Preserving the Correct Identifier Across Creation and Copy Paths
 
-Trong ứng dụng thực tế, lỗi thường xuất hiện ngoài repository:
+In real-world applications, bugs often appear outside the repository:
 
-| Đường đi | Lỗi có thể phát sinh |
+| Path | Error That Can Occur |
 | --- | --- |
-| DTO tạo mới sang entity | Gán Long bằng 0 thay vì null |
-| DTO cập nhật sang entity | Bỏ mất ID nên đối tượng bị xem là mới |
-| Factory sao chép | Giữ ID cũ khi mục tiêu thật sự là tạo một thực thể khác |
-| Wither hoặc mapper immutable | Quên mang theo ID đã được cấp |
-| Import dữ liệu | Gán ID nguồn nhưng vẫn dựa vào quy tắc ID null để insert |
-| Tiếp tục dùng object cũ sau save | Object cũ còn ID null nên lần lưu tiếp theo lại bị xem là mới |
+| Creation DTO to entity | Assigning `Long` to `0` instead of `null` |
+| Update DTO to entity | Dropping the ID so the object is treated as new |
+| Copy factory | Keeping the old ID when the actual goal is creating another entity |
+| Wither or immutable mapper | Forgetting to carry over the assigned ID |
+| Data import | Assigning source IDs while still relying on the null-ID rule to insert |
+| Continuing to use the old object after save | The old object still has a `null` ID, so the next save is treated as new again |
 
-Không đặt lại ID về null như một cách buộc cập nhật phải thành insert mà không xác định nghiệp vụ. Thao tác ấy có thể tạo một thực thể khác thay vì thay đổi thực thể hiện tại.
+Do not reset the ID to null as a way to force an update to become an insert without clarifying the business intent. That operation can create a different entity instead of modifying the current one.
 
-Nếu nghiệp vụ thật sự cần nhân bản, hãy có một factory hoặc luồng clone rõ ràng: chọn thuộc tính cần sao chép, cấp định danh mới theo chính sách và xử lý các liên kết liên quan.
+If the business logic genuinely needs cloning, have an explicit factory or clone flow: choose which properties to copy, assign a new identifier per policy, and handle related associations.
 
-Với một API cập nhật, cần phân biệt định danh của đối tượng đang sửa với dữ liệu có thể thay đổi. Đừng để quá trình ánh xạ request vô tình làm mất hoặc thay định danh rồi để repository suy ra một ý định khác.
+For an update API, distinguish the identifier of the object being edited from the mutable data. Do not let request mapping accidentally lose or alter the identifier and leave the repository inferring a different intent.
 
-Đối với audit, việc bản ghi được tạo hay cập nhật cũng có thể ảnh hưởng field người tạo, người sửa và thời điểm. Khi gặp dữ liệu audit bất thường, cần kiểm tra cả state detection và cơ chế auditing cụ thể, không chỉ logic gán timestamp trong service.
+For auditing, whether a record is created or updated can also affect creator, modifier, and timestamp fields. When encountering unexpected audit data, inspect both state detection and the specific auditing mechanism, not just timestamp assignment logic in the service.
 
-## 13. Cách chẩn đoán và kế hoạch kiểm chứng
+## 13. Diagnosis Approach and Verification Plan
 
-Khi một lần lưu đi vào nhánh ngoài dự kiến, nên quan sát theo trình tự:
+When a save takes an unexpected branch, inspect in order:
 
-1. Xác định repository hoặc template thuộc module nào.
-2. Xác định thuộc tính định danh mà metadata thực sự dùng.
-3. Kiểm tra kiểu khai báo: Long hay long, String hay UUID.
-4. Ghi nhận giá trị ID ngay trước thao tác lưu.
-5. Kiểm tra version, Persistable hoặc metadata tùy biến.
-6. Xác nhận dữ liệu của instance trả về sau lưu.
-7. Quan sát thao tác lưu và dữ liệu trong kho theo API thực tế.
+1. Identify which module the repository or template belongs to.
+2. Identify which identifier property the metadata actually uses.
+3. Check the declared type: `Long` or `long`, `String` or `UUID`.
+4. Record the ID value right before the save operation.
+5. Check version, `Persistable`, or custom metadata.
+6. Verify the data on the returned instance after saving.
+7. Observe the save operation and stored data via the actual API.
 
-Không chẩn đoán chỉ bằng câu “tôi vừa new đối tượng”. Cũng không giả định ID trong request giống ID của instance cuối cùng được truyền vào repository.
+Do not diagnose merely by saying "I just `new`ed the object." Also do not assume the ID in the request matches the ID of the final instance passed to the repository.
 
-Bảng dưới là kế hoạch kiểm chứng cho người học, chưa phải kết quả chạy thử kèm bài:
+The table below is a verification plan for learners, not test results included with the article:
 
-| Tình huống | Kết quả cần xác nhận |
+| Scenario | Outcome to Confirm |
 | --- | --- |
-| Long ID null, chỉ dùng chiến lược ID | Được xem là mới |
-| Long ID bằng 0, chỉ dùng chiến lược ID | Được xem là không mới |
-| long ID bằng 0 | Được xem là mới theo quy tắc primitive |
-| String ID rỗng | Không bị coi là null |
-| UUID được cấp tại factory | Không mới theo kiểm tra ID đơn thuần |
-| Đối tượng dựng lại với ID đã có | Cấp phát Java mới không làm đổi phân loại |
-| Lưu thành công với khóa tự sinh | Instance trả về có khóa và không còn mới theo ID |
-| Bản ghi bị xóa sau khi tải | ID không tự thay đổi để phản ánh việc bản ghi đã mất |
-| Kiểm tra existsById trước save | Không tự sửa phân loại của candidate |
-| Thêm version hoặc Persistable | Xác định lại chiến lược thực sự đang có hiệu lực |
+| `Long` ID is null, ID-only strategy | Treated as new |
+| `Long` ID equals 0, ID-only strategy | Treated as not new |
+| `long` ID equals 0 | Treated as new per primitive rule |
+| Empty `String` ID | Not treated as null |
+| UUID assigned in factory | Not new under plain ID check |
+| Object reconstructed with existing ID | New Java allocation does not change classification |
+| Successful save with generated key | Returned instance has the key and is no longer new by ID |
+| Record deleted after loading | ID does not automatically change to reflect the missing record |
+| Checking `existsById` before save | Does not automatically fix candidate classification |
+| Adding version or `Persistable` | Re-identify which strategy is actually in effect |
 
-Một phép thử tự viết lại công thức `id == null` chỉ kiểm tra công thức của mã thử. Để kiểm chứng hành vi ứng dụng, cần dùng metadata hoặc đường lưu của module thực tế.
+A test that re-implements the `id == null` formula only tests the test code's formula. To verify application behavior, use the metadata or save path of the actual module.
 
-Với thử nghiệm tích hợp, nên kiểm tra cả ID trước/sau, dữ liệu được lưu và loại thất bại mong đợi nếu bản ghi không tồn tại hoặc trùng khóa. Tránh chỉ khẳng định rằng phương thức save được gọi.
+For integration tests, verify before/after IDs, persisted data, and the expected failure type if a record does not exist or a key collides. Avoid merely asserting that the `save` method was called.
 
-## 14. Bài thực hành: hai cách cấp định danh
+## 14. Practice Exercise: Two Ways to Assign Identifiers
 
-Thiết kế hai mô hình độc lập:
+Design two independent models:
 
-1. `CatalogItem` dùng Long nullable, khóa được cơ sở dữ liệu cấp.
-2. `ExternalOrder` dùng mã String được cấp trước trong ứng dụng.
+1. `CatalogItem` using a nullable `Long`, with keys assigned by the database.
+2. `ExternalOrder` using a `String` code assigned upfront in the application.
 
-Với mỗi mô hình, mô tả:
+For each model, describe:
 
-- Giá trị ID trước lần lưu đầu.
-- Kết quả nhận diện nếu chỉ kiểm tra ID.
-- API lưu phù hợp với ý định tạo mới hoặc cập nhật.
-- Giá trị và instance cần tiếp tục sử dụng sau lưu.
-- Hành vi mong đợi khi ID trùng hoặc bản ghi cập nhật đã bị xóa.
+- The ID value before the first save.
+- The detection result if only the ID is checked.
+- The save API suited to create-new or update intent.
+- The value and instance to continue using after saving.
+- Expected behavior when the ID collides or the record being updated has been deleted.
 
-Riêng `ExternalOrder`, phải giải quyết rõ khoảng cách giữa “đã có mã” và “đã được lưu”. Chọn cơ chế trạng thái hoặc thao tác lưu thích hợp của module, thay vì thay ID bằng chuỗi rỗng hoặc thêm một lần existsById rồi mặc định vấn đề đã được giải quyết.
+Specifically for `ExternalOrder`, clearly resolve the gap between "already has a code" and "already persisted." Choose an appropriate state mechanism or module save operation, rather than replacing the ID with an empty string or adding an `existsById` call and assuming the issue is solved.

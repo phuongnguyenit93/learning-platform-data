@@ -1,12 +1,12 @@
-# Phân biệt khai báo @Id với tạo constraint trong cơ sở dữ liệu
+# Distinguishing @Id Declaration from Creating a Database Constraint
 
-Trong Spring Data Neo4j, một entity cần có trường định danh để framework biết node nào tương ứng với object Java. Annotation `@Id` khai báo trường đó trong mô hình ánh xạ. Tuy nhiên, việc đánh dấu một property bằng `@Id` **không tự tạo uniqueness constraint trong Neo4j** và cũng không ngăn một client khác ghi node trùng giá trị.
+In Spring Data Neo4j, an entity needs an identifier field so the framework knows which node corresponds to a Java object. The `@Id` annotation declares that field in the mapping model. However, marking a property with `@Id` **does not automatically create a uniqueness constraint in Neo4j**, nor does it prevent another client from writing nodes with duplicate values.
 
-Muốn database bảo vệ tính duy nhất, cần tạo constraint ở cấp schema bằng Cypher hoặc công cụ migration. Hai việc này giải quyết hai trách nhiệm khác nhau: `@Id` định nghĩa identity trong Java/SDN; constraint thực thi quy tắc dữ liệu cho mọi thao tác ghi vào database, kể cả từ ứng dụng khác.
+To have the database enforce uniqueness, you must create a schema-level constraint using Cypher or a migration tool. These two things serve different responsibilities: `@Id` defines identity in Java/SDN; a constraint enforces a data rule for every write operation to the database, including writes from other applications.
 
-## 1. @Id là metadata ánh xạ của entity
+## 1. @Id Is Entity Mapping Metadata
 
-`@Id` thuộc package `org.springframework.data.neo4j.core.schema`. Nó đánh dấu property được Spring Data Neo4j sử dụng làm định danh của entity:
+`@Id` belongs to the `org.springframework.data.neo4j.core.schema` package. It marks the property that Spring Data Neo4j uses as the entity's identifier:
 
 ```java
 import org.springframework.data.neo4j.core.schema.Id;
@@ -23,7 +23,7 @@ public class Person {
 }
 ```
 
-Khi repository khai báo:
+When a repository declares:
 
 ```java
 import org.springframework.data.neo4j.repository.Neo4jRepository;
@@ -32,13 +32,13 @@ public interface PersonRepository extends Neo4jRepository<Person, String> {
 }
 ```
 
-kiểu ID `String` tương ứng với property `personId` được đánh dấu `@Id`. SDN dùng identity này để thực hiện các thao tác như `findById`, xác định entity và đồng bộ object graph.
+the `String` ID type corresponds to the `personId` property annotated with `@Id`. SDN uses this identity to perform operations like `findById`, resolve entities, and synchronize the object graph.
 
-`@Id` không phải câu lệnh DDL. Nó không tự tạo constraint, index hoặc quy tắc `UNIQUE` trong Neo4j. Nếu hai node `Person` có cùng `personId`, database vẫn có thể chứa cả hai khi chưa có constraint phù hợp.
+`@Id` is not a DDL statement. It does not automatically create a constraint, index, or `UNIQUE` rule in Neo4j. If two `Person` nodes have the same `personId`, the database can still store both when no appropriate constraint exists.
 
-## 2. Constraint là quy tắc được database thực thi
+## 2. A Constraint Is a Rule Enforced by the Database
 
-Constraint được khai báo trong Neo4j schema bằng Cypher. Ví dụ, để mỗi node `Person` có `personId` duy nhất:
+Constraints are declared in the Neo4j schema using Cypher. For example, to ensure every `Person` node has a unique `personId`:
 
 ```cypher
 CREATE CONSTRAINT person_id_unique IF NOT EXISTS
@@ -46,13 +46,13 @@ FOR (p:Person)
 REQUIRE p.personId IS UNIQUE;
 ```
 
-Constraint này yêu cầu giá trị `personId` không bị trùng giữa các node mang label `Person`. Sau khi constraint được tạo, mọi thao tác ghi từ Spring Data Neo4j, Neo4j Browser, một service khác hoặc Neo4j Driver đều phải tuân thủ quy tắc đó.
+This constraint requires `personId` values not to repeat across nodes carrying the `Person` label. Once the constraint is created, every write operation from Spring Data Neo4j, Neo4j Browser, another service, or the Neo4j Driver must obey that rule.
 
-Nếu một transaction cố tạo node `Person` có `personId` đã tồn tại, Neo4j từ chối thao tác và trả lỗi constraint violation. Transaction chứa thao tác ghi đó sẽ không thể commit thành công.
+If a transaction attempts to create a `Person` node with an existing `personId`, Neo4j rejects the operation and returns a constraint violation error. The transaction containing that write cannot commit successfully.
 
-Phạm vi constraint được xác định bởi label và property. Constraint `:Person(personId)` không tự áp dụng cho node `Customer` hoặc `Employee`, dù chúng cũng có property cùng tên.
+Constraint scope is determined by label and property. A `:Person(personId)` constraint does not automatically apply to `Customer` or `Employee` nodes, even if they also have a property with the same name.
 
-Nếu entity đổi tên property trong database bằng `@Property`, constraint phải tham chiếu tên property thực tế được lưu. Ví dụ:
+If an entity renames its property in the database via `@Property`, the constraint must reference the actual stored property name. For example:
 
 ```java
 @Id
@@ -60,7 +60,7 @@ Nếu entity đổi tên property trong database bằng `@Property`, constraint 
 private String personId;
 ```
 
-thì Cypher constraint dùng `p.person_id`:
+then the Cypher constraint uses `p.person_id`:
 
 ```cypher
 CREATE CONSTRAINT person_id_unique IF NOT EXISTS
@@ -68,9 +68,9 @@ FOR (p:Person)
 REQUIRE p.person_id IS UNIQUE;
 ```
 
-## 3. Kết hợp @Id với uniqueness constraint
+## 3. Combining @Id with a Uniqueness Constraint
 
-Với business ID do ứng dụng cấp, thường nên dùng cả mapping identity và constraint database:
+For an application-assigned business ID, you should typically use both mapping identity and a database constraint:
 
 ```java
 import org.springframework.data.annotation.Version;
@@ -91,7 +91,7 @@ public class Person {
 }
 ```
 
-`@Id` cho SDN biết property định danh. `@Version` giúp SDN nhận diện trạng thái mới/đã lưu với assigned ID và hỗ trợ optimistic locking. Constraint được tạo riêng trong database:
+`@Id` tells SDN the identifier property. `@Version` helps SDN detect new vs. persisted state with assigned IDs and supports optimistic locking. The constraint is created separately in the database:
 
 ```cypher
 CREATE CONSTRAINT person_id_unique IF NOT EXISTS
@@ -99,19 +99,19 @@ FOR (p:Person)
 REQUIRE p.personId IS UNIQUE;
 ```
 
-Ba thành phần không thay thế nhau:
+The three components do not replace one another:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| `@Id` | Chỉ định property identity trong mô hình entity của SDN |
-| `@Version` | Theo dõi version khi SDN lưu entity và phát hiện cập nhật cạnh tranh |
-| `IS UNIQUE` constraint | Ngăn database lưu các node cùng label có giá trị property trùng nhau |
+| `@Id` | Specifies the identity property in SDN's entity model |
+| `@Version` | Tracks version when SDN saves an entity and detects concurrent updates |
+| `IS UNIQUE` constraint | Prevents the database from storing nodes of the same label with duplicate property values |
 
-Với entity dùng assigned ID, để `version` là `null` trên object mới và để SDN quản lý giá trị sau khi lưu. Không tự tăng version trong service. Constraint cần tồn tại độc lập với annotation trên entity.
+For entities using assigned IDs, leave `version` as `null` on new objects and let SDN manage the value after saving. Do not manually increment the version in services. The constraint must exist independently of annotations on the entity.
 
-## 4. @Id với ID được sinh tự động
+## 4. @Id with Generated IDs
 
-Nếu không muốn ứng dụng tự cấp ID, có thể dùng `@GeneratedValue` cùng `@Id`:
+If you do not want the application to assign IDs manually, you can use `@GeneratedValue` alongside `@Id`:
 
 ```java
 import org.springframework.data.neo4j.core.schema.GeneratedValue;
@@ -130,7 +130,7 @@ public class Person {
 }
 ```
 
-`@GeneratedValue` yêu cầu SDN cung cấp giá trị định danh theo generator được cấu hình. Nó không tạo uniqueness constraint cho `externalCode` hoặc `email`. Nếu nghiệp vụ yêu cầu email duy nhất, vẫn cần constraint riêng:
+`@GeneratedValue` instructs SDN to provide an identifier value using the configured generator. It does not create a uniqueness constraint on `externalCode` or `email`. If business rules require unique emails, a separate constraint is still needed:
 
 ```cypher
 CREATE CONSTRAINT person_email_unique IF NOT EXISTS
@@ -138,13 +138,13 @@ FOR (p:Person)
 REQUIRE p.email IS UNIQUE;
 ```
 
-ID kỹ thuật được sinh tự động và business key là hai khái niệm khác nhau. Nếu API hoặc hệ thống tích hợp cần một mã ổn định như `externalCode`, hãy lưu nó thành property riêng và bảo vệ bằng constraint tương ứng khi yêu cầu nghiệp vụ đòi hỏi duy nhất.
+An auto-generated technical ID and a business key are two distinct concepts. If APIs or external integrations need a stable code like `externalCode`, store it as a separate property and guard it with the appropriate constraint when business rules require uniqueness.
 
-## 5. Uniqueness constraint không phải quy tắc bắt buộc property tồn tại
+## 5. A Uniqueness Constraint Does Not Require a Property to Exist
 
-Một uniqueness constraint bảo đảm các giá trị đã có không trùng nhau. Nó không tự yêu cầu mọi node mang label đó phải có property.
+A uniqueness constraint ensures that existing values do not duplicate. It does not automatically require every node carrying that label to have the property.
 
-Ví dụ:
+For example:
 
 ```cypher
 CREATE CONSTRAINT person_email_unique IF NOT EXISTS
@@ -152,9 +152,9 @@ FOR (p:Person)
 REQUIRE p.email IS UNIQUE;
 ```
 
-Constraint này ngăn hai node `Person` có cùng giá trị `email`. Nhưng node không có property `email` vẫn có thể tồn tại; uniqueness constraint không đồng nghĩa với `NOT NULL`.
+This constraint prevents two `Person` nodes from having the same `email` value. However, a node without an `email` property can still exist; a uniqueness constraint does not mean `NOT NULL`.
 
-Nếu email là trường bắt buộc, cần bổ sung quy tắc tồn tại. Ví dụ với phiên bản/edition Neo4j hỗ trợ property existence constraint:
+If email is a required field, you need an additional existence rule. For example, on Neo4j versions/editions that support property existence constraints:
 
 ```cypher
 CREATE CONSTRAINT person_email_required IF NOT EXISTS
@@ -162,13 +162,13 @@ FOR (p:Person)
 REQUIRE p.email IS NOT NULL;
 ```
 
-Property existence constraint và node key constraint có yêu cầu hỗ trợ theo edition của Neo4j; hãy xác nhận khả năng trên cụm database đang triển khai. Trong môi trường không hỗ trợ loại constraint đó, cần kiểm tra ở tầng ứng dụng và cân nhắc quy tắc triển khai phù hợp. Validation trong Java không thay thế được constraint database nếu dữ liệu còn có thể được ghi từ client khác.
+Property existence constraints and node key constraints have Neo4j edition requirements; confirm capabilities on your target database cluster. In environments that do not support that constraint type, validate in the application layer and adopt suitable deployment practices. Java validation cannot substitute for a database constraint if data can still be written by other clients.
 
-## 6. Constraint duy nhất trên nhiều property
+## 6. Uniqueness Constraints Across Multiple Properties
 
-Một số quy tắc nghiệp vụ chỉ yêu cầu duy nhất theo tổ hợp nhiều trường. Ví dụ, mã đơn hàng chỉ duy nhất trong phạm vi từng tenant; hai tenant khác nhau có thể dùng cùng `externalOrderId`.
+Some business rules only require uniqueness across a combination of multiple fields. For instance, an order code may only be unique within each tenant; two different tenants can use the same `externalOrderId`.
 
-Có thể tạo composite uniqueness constraint:
+You can create a composite uniqueness constraint:
 
 ```cypher
 CREATE CONSTRAINT order_tenant_external_id_unique IF NOT EXISTS
@@ -176,26 +176,26 @@ FOR (o:Order)
 REQUIRE (o.tenantId, o.externalOrderId) IS UNIQUE;
 ```
 
-Constraint này kiểm tra tổ hợp `(tenantId, externalOrderId)`. Nó cho phép cùng `externalOrderId` xuất hiện ở hai tenant khác nhau, nhưng không cho hai node `Order` cùng tenant có cùng mã ngoài.
+This constraint checks the `(tenantId, externalOrderId)` combination. It allows the same `externalOrderId` to appear across two different tenants, while forbidding two `Order` nodes in the same tenant from having the same external code.
 
-Composite constraint không có nghĩa entity SDN tự động có composite `@Id`. `@Id` vẫn đánh dấu property identity theo mô hình entity. Nếu muốn SDN dùng một business ID duy nhất, ứng dụng có thể định nghĩa ID phù hợp; constraint tổ hợp vẫn có thể được dùng như quy tắc bổ sung ở database.
+A composite constraint does not mean the SDN entity automatically has a composite `@Id`. `@Id` still marks the identity property in the entity model. If you want SDN to use a single unique business ID, the application can define an appropriate ID; the composite constraint can still serve as an additional rule in the database.
 
-Với constraint tổ hợp, cần bảo đảm các property tham gia có giá trị theo yêu cầu nghiệp vụ. Uniqueness constraint không tự thay thế quy tắc bắt buộc tồn tại của từng property.
+With composite constraints, ensure the participating properties have values as required by business rules. A uniqueness constraint does not substitute for existence rules on each individual property.
 
-## 7. Phân biệt uniqueness constraint và index
+## 7. Distinguishing Uniqueness Constraints from Indexes
 
-Index và constraint có mục tiêu khác nhau:
+Indexes and constraints serve different purposes:
 
-| Cơ chế | Mục tiêu | Có ngăn dữ liệu trùng? |
+| Mechanism | Purpose | Prevents duplicate data? |
 |---|---|---|
-| Range index | Tăng tốc truy vấn lọc, tìm kiếm hoặc sắp xếp theo property phù hợp | Không |
-| Uniqueness constraint | Bảo đảm giá trị hoặc tổ hợp property không trùng trong phạm vi label/type | Có |
-| Property existence constraint | Bắt buộc property tồn tại trên entity thuộc phạm vi constraint | Không tự bảo đảm uniqueness |
-| Node key constraint | Kết hợp tính tồn tại và duy nhất của một hoặc nhiều property trên node | Có |
+| Range index | Speeds up filtering, lookup, or sorting queries on matching properties | No |
+| Uniqueness constraint | Guarantees a property value or combination does not duplicate within a label/type | Yes |
+| Property existence constraint | Requires a property to exist on entities within the constraint scope | Does not guarantee uniqueness |
+| Node key constraint | Combines existence and uniqueness of one or more properties on a node | Yes |
 
-Neo4j sử dụng range index để hỗ trợ uniqueness constraint; index backing constraint được quản lý cùng constraint. Không cần tạo thêm một range index trùng đúng cùng schema chỉ để thực hiện lại công việc của uniqueness constraint.
+Neo4j uses a range index to back a uniqueness constraint; the constraint's backing index is managed together with the constraint. Do not create an additional range index on the exact same schema just to duplicate the work of the uniqueness constraint.
 
-Nếu chỉ cần tăng tốc truy vấn theo `name` mà cho phép nhiều người trùng tên, tạo index:
+If you only need to speed up queries by `name` while allowing multiple people to share the same name, create an index:
 
 ```cypher
 CREATE INDEX person_name_index IF NOT EXISTS
@@ -203,7 +203,7 @@ FOR (p:Person)
 ON (p.name);
 ```
 
-Nếu `email` phải duy nhất, tạo constraint:
+If `email` must be unique, create a constraint:
 
 ```cypher
 CREATE CONSTRAINT person_email_unique IF NOT EXISTS
@@ -211,11 +211,11 @@ FOR (p:Person)
 REQUIRE p.email IS UNIQUE;
 ```
 
-Không dùng index thường thay cho constraint. Query có thể nhanh hơn nhưng database vẫn chấp nhận các giá trị trùng.
+Do not use a regular index as a substitute for a constraint. Queries may run faster, yet the database will still accept duplicate values.
 
-## 8. Constraint chỉ áp dụng cho label/type được khai báo
+## 8. Constraints Apply Only to the Declared Label/Type
 
-Constraint được giới hạn theo label của node hoặc relationship type. Ví dụ:
+Constraints are scoped by node label or relationship type. For example:
 
 ```cypher
 CREATE CONSTRAINT person_email_unique IF NOT EXISTS
@@ -223,15 +223,15 @@ FOR (p:Person)
 REQUIRE p.email IS UNIQUE;
 ```
 
-Một node có nhiều label, ví dụ `:Person:Customer`, vẫn thuộc phạm vi `:Person` và chịu constraint này. Một node chỉ có label `:Customer` thì không thuộc phạm vi đó.
+A node with multiple labels, such as `:Person:Customer`, still falls within `:Person` and is subject to this constraint. A node with only the `:Customer` label does not fall within that scope.
 
-Điều này quan trọng khi thiết kế label inheritance hoặc nhiều loại entity cùng dùng một property name. Nếu cần email duy nhất trên toàn bộ nhóm node có nhiều label khác nhau, một constraint theo một label đơn lẻ không tự tạo phạm vi toàn cục. Hãy chọn mô hình label chung hoặc một cơ chế định danh phù hợp để biểu diễn chính xác phạm vi uniqueness.
+This matters when designing label inheritance or when multiple entity types share a property name. If an email must be unique across a group of nodes with different labels, a constraint on a single label does not create a global scope automatically. Choose a shared base label or an appropriate identity model to accurately represent the uniqueness scope.
 
-## 9. Tạo constraint trong migration hoặc quy trình triển khai schema
+## 9. Creating Constraints in Migrations or Schema Deployment Workflows
 
-Không nên phụ thuộc vào thao tác lưu entity đầu tiên để tạo constraint. Constraint là schema của database, nên được quản lý như một thay đổi có phiên bản.
+You should not rely on saving the first entity to create constraints. Constraints belong to the database schema and should be managed as versioned changes.
 
-Ví dụ một migration Cypher:
+Example of a Cypher migration:
 
 ```cypher
 // V001__person_constraints.cypher
@@ -244,9 +244,9 @@ FOR (p:Person)
 REQUIRE p.email IS UNIQUE;
 ```
 
-Có thể chạy migration bằng công cụ quản lý schema mà dự án lựa chọn hoặc trong bước triển khai database được kiểm soát. Mỗi môi trường cần áp dụng cùng phiên bản schema để ứng dụng hoạt động nhất quán.
+You can run migrations using your project's chosen schema management tool or in a controlled database deployment step. Every environment must apply the same schema version so the application behaves consistently.
 
-Trước khi tạo constraint trên dữ liệu đang tồn tại, cần kiểm tra duplicate và giá trị thiếu:
+Before creating constraints on existing data, check for duplicates and missing values:
 
 ```cypher
 MATCH (p:Person)
@@ -257,7 +257,7 @@ RETURN personId, occurrences
 ORDER BY occurrences DESC;
 ```
 
-Kiểm tra các node chưa có ID:
+Check nodes without an ID:
 
 ```cypher
 MATCH (p:Person)
@@ -265,23 +265,23 @@ WHERE p.personId IS NULL
 RETURN count(p) AS peopleWithoutId;
 ```
 
-Nếu dữ liệu vi phạm uniqueness, Neo4j không thể tạo constraint thành công. Cần làm sạch hoặc hợp nhất dữ liệu trùng theo quy tắc nghiệp vụ trước khi áp dụng migration. Không xóa node trùng tự động nếu chưa xác định cách bảo toàn relationship và dữ liệu phụ thuộc.
+If existing data violates uniqueness, Neo4j cannot create the constraint successfully. Clean up or merge duplicate records according to business rules before applying the migration. Do not automatically delete duplicate nodes before determining how to preserve relationships and dependent data.
 
-## 10. Kiểm tra constraint và index hiện có
+## 10. Inspecting Existing Constraints and Indexes
 
-Sau khi migration chạy, có thể kiểm tra schema bằng lệnh:
+After a migration runs, you can inspect the schema with:
 
 ```cypher
 SHOW CONSTRAINTS;
 ```
 
-Hoặc xem các index:
+Or view indexes:
 
 ```cypher
 SHOW INDEXES;
 ```
 
-Để kiểm tra constraint cụ thể theo tên:
+To inspect a specific constraint by name:
 
 ```cypher
 SHOW CONSTRAINTS
@@ -290,23 +290,23 @@ WHERE name = 'person_id_unique'
 RETURN name, type, entityType, labelsOrTypes, properties;
 ```
 
-Các lệnh `SHOW` giúp xác nhận schema đã được áp dụng ở đúng database. Trong môi trường có nhiều database, hãy chắc chắn lệnh migration và lệnh kiểm tra đang chạy trên database mà ứng dụng Spring Data Neo4j sử dụng.
+`SHOW` commands confirm that the schema has been applied to the right database. In multi-database environments, verify that migration commands and inspection queries run against the exact database used by the Spring Data Neo4j application.
 
-## 11. Gỡ hoặc thay đổi constraint
+## 11. Dropping or Changing Constraints
 
-Nếu cần thay đổi định nghĩa constraint, hãy tạo migration mới có kiểm soát. Có thể gỡ constraint theo tên:
+If you need to change a constraint definition, create a new controlled migration. You can drop a constraint by name:
 
 ```cypher
 DROP CONSTRAINT person_email_unique IF EXISTS;
 ```
 
-Sau đó tạo lại với định nghĩa mới. Việc gỡ constraint tạm thời làm database không còn bảo vệ quy tắc uniqueness tương ứng; chỉ thực hiện trong quy trình triển khai đã đánh giá ảnh hưởng và có bước tạo lại phù hợp.
+Then recreate it with the new definition. Temporarily dropping a constraint leaves the database without protection for that uniqueness rule; only do this in a deployment procedure whose impact has been assessed and that includes a proper recreation step.
 
-Không xóa index backing của uniqueness constraint như thể đó là một index độc lập. Quản lý constraint qua tên constraint; Neo4j sẽ quản lý index hỗ trợ constraint.
+Do not delete the backing index of a uniqueness constraint as if it were an independent index. Manage the constraint via its constraint name; Neo4j manages its backing index automatically.
 
-## 12. Tình huống thực tế: ID ứng dụng và email duy nhất
+## 12. Real-World Scenario: Application ID and Unique Email
 
-Một ứng dụng có thể dùng `personId` làm identity nội bộ của entity và `email` làm business key dùng để đăng nhập. Mô hình Java:
+An application might use `personId` as the entity's internal identity and `email` as a business key for login. Java model:
 
 ```java
 import org.springframework.data.annotation.Version;
@@ -327,7 +327,7 @@ public class Person {
 }
 ```
 
-Schema database:
+Database schema:
 
 ```cypher
 CREATE CONSTRAINT person_id_unique IF NOT EXISTS
@@ -339,56 +339,56 @@ FOR (p:Person)
 REQUIRE p.email IS UNIQUE;
 ```
 
-Trong mô hình này:
+In this model:
 
-- `personId` là identity mà repository dùng qua `@Id`.
-- `version` được SDN quản lý để nhận diện entity mới và kiểm soát cập nhật cạnh tranh.
-- `email` là business key có uniqueness constraint riêng.
-- `displayName` có thể trùng giữa nhiều người và không cần constraint uniqueness.
+- `personId` is the identity repositories use via `@Id`.
+- `version` is managed by SDN to detect new entities and guard concurrent updates.
+- `email` is a business key with its own uniqueness constraint.
+- `displayName` can be shared across multiple people and does not need a uniqueness constraint.
 
-Nếu hệ thống cho phép thay đổi email, constraint vẫn bảo vệ tính duy nhất trong suốt quá trình cập nhật. Nếu hai request đồng thời đặt cùng email cho hai người khác nhau, database chỉ cho một thao tác thành công; thao tác còn lại nhận lỗi constraint violation.
+If the system allows changing email addresses, the constraint continues to protect uniqueness during updates. If two concurrent requests assign the same email to two different people, the database allows only one operation to succeed; the other receives a constraint violation error.
 
-## 13. Xử lý lỗi khi vi phạm constraint
+## 13. Handling Errors on Constraint Violations
 
-Khi database từ chối một thao tác do uniqueness constraint, Spring Data Neo4j chuyển lỗi Driver thành hệ thống exception truy cập dữ liệu của Spring. Ứng dụng nên xử lý theo ý nghĩa nghiệp vụ, chẳng hạn email đã được sử dụng.
+When the database rejects an operation due to a uniqueness constraint, Spring Data Neo4j translates the Driver error into Spring's data access exception hierarchy. The application should handle it with business meaning, such as indicating that the email is already in use.
 
-Không nên chỉ bắt mọi `DataAccessException` rồi trả về thông báo “ID trùng”, vì exception có thể xuất phát từ constraint khác, lỗi kết nối hoặc lỗi truy vấn. Hãy phân loại nguyên nhân cụ thể theo Neo4j error code/constraint name ở tầng adapter phù hợp, sau đó chuyển thành exception nghiệp vụ rõ ràng.
+Do not catch every `DataAccessException` and return a generic "Duplicate ID" message, because the exception could originate from a different constraint, a connection issue, or a query error. Classify the exact cause by Neo4j error code/constraint name in an appropriate adapter layer, then translate it into a clear business exception.
 
-Ví dụ ở tầng API, lỗi email đã tồn tại có thể được chuyển thành HTTP `409 Conflict`. Không trả nguyên thông báo nội bộ hoặc stack trace từ Neo4j cho client. Nếu constraint violation xảy ra trong transaction nhiều bước, transaction đó cần được rollback; không tiếp tục các thao tác phụ thuộc vào lần ghi đã thất bại.
+For example, at the API layer, an already-used email error can be mapped to HTTP `409 Conflict`. Do not expose raw internal Neo4j messages or stack traces to clients. If a constraint violation happens inside a multi-step transaction, that transaction must roll back; do not proceed with operations that depend on the failed write.
 
-## 14. Lỗi thường gặp
+## 14. Common Mistakes
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | How to fix |
 |---|---|---|
-| Hai node có cùng giá trị `@Id` vẫn được ghi | Chỉ khai báo `@Id`, chưa có uniqueness constraint trong database | Tạo constraint `IS UNIQUE` trên label và property tương ứng. |
-| Nghĩ `@GeneratedValue` tạo constraint cho email | Generator chỉ cấp identity cho field được đánh dấu | Tạo constraint riêng cho business key cần duy nhất. |
-| Tạo constraint thất bại | Dữ liệu hiện có đã chứa giá trị trùng | Tìm duplicate, xử lý dữ liệu rồi chạy lại migration. |
-| Vẫn tạo được node thiếu email | Uniqueness constraint không bắt buộc property tồn tại | Dùng property existence hoặc node key constraint nếu edition hỗ trợ; đồng thời validate ở service. |
-| Tạo index nhưng dữ liệu vẫn trùng | Index thường chỉ hỗ trợ truy vấn, không kiểm tra uniqueness | Dùng uniqueness constraint. |
-| Constraint không ảnh hưởng node label khác | Constraint chỉ áp dụng label/type được khai báo | Thiết kế label chung hoặc constraint đúng phạm vi dữ liệu. |
-| Môi trường dev có constraint nhưng production không có | Schema không được quản lý bằng migration nhất quán | Áp dụng migration có phiên bản cho mọi database/môi trường. |
-| Tạo range index trùng với constraint backing index | Không phân biệt index thường và index hỗ trợ uniqueness constraint | Kiểm tra `SHOW INDEXES` và tránh tạo index dư thừa. |
+| Two nodes with the same `@Id` value still get written | Only `@Id` was declared; no uniqueness constraint exists in the database | Create an `IS UNIQUE` constraint on the corresponding label and property. |
+| Thinking `@GeneratedValue` creates a constraint for email | The generator only supplies identity for the annotated field | Create a separate constraint for any business key that must be unique. |
+| Constraint creation fails | Existing data already contains duplicate values | Find duplicates, resolve the data, then re-run the migration. |
+| Nodes missing email can still be created | A uniqueness constraint does not require the property to exist | Use a property existence or node key constraint if supported by your edition; also validate in the service layer. |
+| Index created, yet duplicates still occur | Regular indexes only assist queries; they do not check uniqueness | Use a uniqueness constraint. |
+| Constraint has no effect on nodes with another label | Constraints only apply to the declared label/type | Design a shared base label or a constraint matching the exact data scope. |
+| Constraint exists in dev but not in production | Schema is not managed consistently via migrations | Apply versioned migrations across all databases/environments. |
+| Range index created duplicating a constraint's backing index | Confusing regular indexes with indexes backing uniqueness constraints | Inspect `SHOW INDEXES` and avoid redundant indexes. |
 
-## 15. Quy trình triển khai @Id và constraint
+## 15. Checklist for Implementing @Id and Constraints
 
-1. Chọn identity cho entity: assigned business ID hoặc generated ID.
-2. Đánh dấu property identity bằng `@Id`; dùng `@GeneratedValue` nếu ID do SDN sinh.
-3. Với assigned ID, khai báo `@Version Long` và để SDN quản lý version.
-4. Liệt kê các business key cần duy nhất, ví dụ email, mã đơn hàng hoặc mã ngoài.
-5. Tạo uniqueness constraint bằng Cypher trong migration schema.
-6. Nếu property bắt buộc phải có, bổ sung existence/node key constraint khi edition hỗ trợ và validation ở tầng ứng dụng.
-7. Kiểm tra duplicate và dữ liệu thiếu trước khi tạo constraint trên database hiện hữu.
-8. Dùng `SHOW CONSTRAINTS` và `SHOW INDEXES` để xác minh schema đã được triển khai.
-9. Kiểm thử hai thao tác ghi cùng một business key và xác nhận chỉ một thao tác thành công.
-10. Xử lý constraint violation thành lỗi nghiệp vụ phù hợp ở API/service boundary.
+1. Choose entity identity: assigned business ID or generated ID.
+2. Mark the identity property with `@Id`; add `@GeneratedValue` if SDN generates the ID.
+3. For assigned IDs, declare `@Version Long` and let SDN manage the version.
+4. List business keys that must be unique, such as email, order code, or external code.
+5. Create uniqueness constraints with Cypher in schema migrations.
+6. If a property is mandatory, add existence/node key constraints when your edition supports them along with application-layer validation.
+7. Check for duplicates and missing data before creating constraints on an existing database.
+8. Use `SHOW CONSTRAINTS` and `SHOW INDEXES` to verify the deployed schema.
+9. Test two concurrent writes with the same business key and confirm only one succeeds.
+10. Translate constraint violations into appropriate business errors at the API/service boundary.
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-`@Id` là metadata của Spring Data Neo4j, dùng để xác định property identity của entity trong mô hình Java. Nó không tự tạo uniqueness constraint và không bảo vệ database khỏi dữ liệu trùng. `@GeneratedValue` cũng chỉ giải quyết việc cấp ID cho field được đánh dấu; nó không tự làm cho các business key khác trở nên duy nhất.
+`@Id` is Spring Data Neo4j metadata used to identify an entity's identity property in the Java model. It does not automatically create a uniqueness constraint and does not protect the database against duplicate data. `@GeneratedValue` likewise only handles ID generation for the annotated field; it does not make other business keys unique automatically.
 
-Muốn Neo4j thực thi tính duy nhất, hãy tạo constraint như `CREATE CONSTRAINT ... REQUIRE n.property IS UNIQUE`. Constraint được áp dụng theo label/type và property; uniqueness không mặc nhiên yêu cầu property tồn tại. Index thường chỉ tăng tốc truy vấn, còn uniqueness constraint vừa bảo vệ dữ liệu vừa có index hỗ trợ. Hãy quản lý constraint bằng migration có phiên bản, kiểm tra dữ liệu cũ trước khi tạo và xác minh bằng `SHOW CONSTRAINTS` để mọi môi trường có cùng schema.
+To make Neo4j enforce uniqueness, create constraints such as `CREATE CONSTRAINT ... REQUIRE n.property IS UNIQUE`. Constraints are scoped by label/type and property; uniqueness does not implicitly require a property to exist. Regular indexes only accelerate queries, whereas uniqueness constraints both protect data and provide a backing index. Manage constraints using versioned migrations, inspect legacy data beforehand, and verify with `SHOW CONSTRAINTS` so every environment shares the same schema.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j – Mapping IDs](https://docs.spring.io/spring-data/neo4j/reference/object-mapping/mapping-ids.html)
 - [Spring Data Neo4j – Metadata-based Mapping](https://docs.spring.io/spring-data/neo4j/reference/object-mapping/metadata-based-mapping.html)

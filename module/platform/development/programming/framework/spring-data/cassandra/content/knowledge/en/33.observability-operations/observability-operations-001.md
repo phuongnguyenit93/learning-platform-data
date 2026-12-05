@@ -1,54 +1,54 @@
-# Trạng thái session, node và mức sẵn sàng của ứng dụng trong Spring Data Cassandra
+# Session State, Node Status, and Application Readiness in Spring Data Cassandra
 
-## 1. Vì sao ứng dụng “đang chạy” vẫn có thể không phục vụ được?
+## 1. Why Can a "Running" Application Still Be Unable to Serve Traffic?
 
-Trong **Spring Data Cassandra**, ứng dụng truy cập Apache Cassandra qua `CqlSession` của Cassandra Java Driver. Repository, `CassandraTemplate` và những câu CQL tường minh cùng phụ thuộc vào khả năng driver tìm được node phù hợp, mở kết nối và thực hiện yêu cầu với mức nhất quán đã chọn.
+In **Spring Data Cassandra**, the application accesses Apache Cassandra through the Cassandra Java Driver's `CqlSession`. Repositories, `CassandraTemplate`, and explicit CQL statements all depend on the driver's ability to locate suitable nodes, open connections, and execute requests at the chosen consistency level.
 
-Khi vận hành một dịch vụ, ba câu hỏi sau **khác nhau**:
+When operating a service, the following three questions are **distinct**:
 
-1. **Session còn hoạt động không?** Ứng dụng đã tạo `CqlSession` thành công chưa, và session có bị đóng không?
-2. **Driver nhìn thấy những node nào?** Metadata của session báo node nào `UP`, `DOWN` hay chưa xác định; kết nối thực tế và khả năng chọn coordinator đang ra sao?
-3. **Ứng dụng có sẵn sàng nhận lưu lượng không?** Các thao tác thiết yếu với keyspace, bảng, replication và consistency hiện tại có đủ điều kiện thành công trong thời gian chấp nhận được không?
+1. **Is the session still active?** Has the application created `CqlSession` successfully, and is the session still open?
+2. **Which nodes does the driver see?** What does the session metadata report as `UP`, `DOWN`, or unknown; what is the current state of actual connections and coordinator selection?
+3. **Is the application ready to receive traffic?** Are the essential operations capable of succeeding within acceptable latency given the current keyspace, tables, replication, and consistency?
 
-Ví dụ, một ứng dụng có `CqlSession` chưa đóng và vẫn thấy một node đang `UP`. Tuy nhiên, nếu một partition có replication factor 3 và request yêu cầu `QUORUM`, chỉ một replica khả dụng sẽ không đủ để đáp ứng mức nhất quán này. Tương tự, session và node có thể bình thường nhưng một truy vấn repository theo cột không được hỗ trợ hoặc một hot partition vẫn làm nghiệp vụ lỗi hay chậm.
+For example, an application may have an open `CqlSession` and still see one node as `UP`. However, if a partition has a replication factor of 3 and a request requires `QUORUM`, a single available replica will not be enough to satisfy this consistency level. Similarly, the session and nodes may be healthy, yet a repository query on an unsupported column or a hot partition can still cause business operations to fail or slow down.
 
-Trong chương **Quan sát và vận hành**, cần phân tách tín hiệu quan sát ở ba tầng để tránh đánh đồng “process còn sống” với “dịch vụ thực hiện được truy vấn”.
+In the **Observability and Operations** chapter, observability signals must be separated across three layers to avoid equating "the process is alive" with "the service can execute queries".
 
 ```mermaid
 flowchart TB
-    P[Ứng dụng Spring Boot] --> H[Actuator: liveness / readiness]
+    P[Spring Boot Application] --> H[Actuator: liveness / readiness]
     P --> R[Repository / CassandraTemplate]
-    R --> S[CqlSession dùng chung]
+    R --> S[Shared CqlSession]
     S --> D[Java Driver: topology / pool / request]
     D --> N1[Cassandra node A]
     D --> N2[Cassandra node B]
     D --> N3[Cassandra node C]
-    H -. quan sát khả năng phục vụ .-> S
-    H -. không thay thế .-> Q[Kiểm tra truy vấn / consistency / độ trễ]
+    H -. observes serviceability .-> S
+    H -. does not replace .-> Q[Query / consistency / latency checks]
     R --> Q
 ```
 
-## 2. Phân biệt session, node và trạng thái ứng dụng
+## 2. Distinguishing Session, Node, and Application State
 
-| Phạm vi | Tín hiệu | Cho biết điều gì? | Không chứng minh được điều gì? |
+| Scope | Signal | What does it tell you? | What does it fail to prove? |
 | --- | --- | --- | --- |
-| Tiến trình ứng dụng | Process chạy, HTTP server nhận kết nối | JVM và HTTP stack hoạt động | Cassandra có thể truy cập được |
-| `CqlSession` | Đã khởi tạo, chưa `close()` | Đối tượng driver vẫn trong vòng đời sử dụng | Có node phù hợp hoặc truy vấn sẽ thành công |
-| Metadata node | `NodeState.UP / DOWN / UNKNOWN` | Góc nhìn hiện tại của driver về node đã biết | Mọi replica của partition đều khả dụng |
-| Kết nối và request | Pool, request in-flight, timeout, lỗi chọn coordinator | Khả năng trao đổi với node ở thời điểm yêu cầu | CQL đúng hoặc dữ liệu phù hợp schema |
-| CQL theo nghiệp vụ | Truy vấn đọc/ghi đại diện thành công | Một đường xử lý thực tế hoạt động | Mọi bảng/partition và mọi mức consistency đều khỏe |
-| Readiness | Ứng dụng tự công bố có thể nhận lưu lượng | Quyết định định tuyến ở mức ứng dụng | Hiệu năng luôn đạt SLO dưới mọi tải |
-| Liveness | Ứng dụng còn có thể tự phục hồi không | Có lý do tiếp tục chạy hay cần khởi động lại | Các dịch vụ phụ thuộc đều sẵn sàng |
+| Application process | Process is running, HTTP server accepts connections | JVM and HTTP stack are functioning | Cassandra is reachable |
+| `CqlSession` | Initialized, `close()` has not been called | The driver object is still within its usable lifecycle | Suitable nodes exist or queries will succeed |
+| Node metadata | `NodeState.UP / DOWN / UNKNOWN` | The driver's current view of known nodes | All replicas of a partition are available |
+| Connections and requests | Pool, in-flight requests, timeouts, coordinator selection errors | Ability to communicate with nodes at the time of the request | CQL is valid or data matches the schema |
+| Business CQL | Representative read/write query succeeds | One real execution path works | All tables/partitions and all consistency levels are healthy |
+| Readiness | Application declares it can receive traffic | Application-level routing decision | Performance always meets SLO under all loads |
+| Liveness | Can the application still recover on its own? | Whether there is reason to keep running or restart | All dependent services are ready |
 
-**Nguyên tắc quan trọng:** không lấy `!session.isClosed()` làm bằng chứng duy nhất cho readiness; cũng không dùng một phép thử truy vấn Cassandra thất bại để kết luận JVM đã mất liveness.
+**Key principle:** do not use `!session.isClosed()` as the sole evidence for readiness; nor should you use a failed Cassandra test query to conclude that the JVM has lost liveness.
 
-## 3. Vòng đời `CqlSession` trong Spring Data Cassandra
+## 3. The `CqlSession` Lifecycle in Spring Data Cassandra
 
-### 3.1. Tạo một session dùng chung
+### 3.1. Creating a Shared Session
 
-Trong ứng dụng Spring Boot được cấu hình với Spring Data Cassandra, session thường được quản lý như một bean dùng chung. Repository và `CassandraTemplate` sử dụng hạ tầng kết nối do Spring cấu hình, thay vì tự tạo phiên kết nối cho từng request.
+In a Spring Boot application configured with Spring Data Cassandra, the session is typically managed as a shared bean. Repositories and `CassandraTemplate` use the connection infrastructure configured by Spring rather than creating a new session per request.
 
-Ví dụ cấu hình kết nối ở môi trường phát triển (Spring Boot 3.x; đặt các giá trị theo môi trường thực tế):
+Example connection configuration for a development environment (Spring Boot 3.x; set values according to your actual environment):
 
 ```yaml
 spring:
@@ -61,31 +61,31 @@ spring:
     keyspace-name: commerce
 ```
 
-Các tên máy trong ví dụ là minh họa. `contact-points` là điểm bootstrap để driver khám phá cluster; đây không phải danh sách cố định mọi node có thể sử dụng trong suốt vòng đời. `local-datacenter` cần khớp datacenter được triển khai và chính sách định tuyến của driver.
+The hostnames in this example are illustrative. `contact-points` serve as bootstrap endpoints for the driver to discover the cluster; they are not a fixed list of every node that may be used throughout the lifecycle. `local-datacenter` must match the deployed datacenter and the driver's routing policy.
 
-Không tự tạo `CqlSession.builder().build()` trong mỗi lần gọi repository hoặc ở mỗi HTTP request. Session quản lý topology, pool kết nối, prepared statement và nhiều tác vụ nền; tạo/đóng liên tục làm tăng chi phí và gây khó khăn cho việc giám sát.
+Do not manually create `CqlSession.builder().build()` on every repository call or HTTP request. The session manages topology, connection pools, prepared statements, and many background tasks; creating and closing it repeatedly increases overhead and makes monitoring difficult.
 
-### 3.2. Phân biệt các giai đoạn
+### 3.2. Distinguishing Lifecycle Phases
 
-- **Chưa kết nối:** ứng dụng chưa tạo được session; có thể do contact point sai, xác thực/TLS, local datacenter sai hoặc cluster không thể truy cập.
-- **Đã khởi tạo:** `CqlSession` tồn tại. Driver đã hoàn tất quá trình bootstrap cần thiết, nhưng không có nghĩa tất cả node hoặc replica đều khả dụng.
-- **Đang phục vụ:** session chưa đóng, driver tìm được coordinator và các truy vấn phù hợp hoàn thành theo độ trễ/consistency yêu cầu.
-- **Suy giảm:** session vẫn tồn tại nhưng một số node, pool hoặc đường truy vấn đang lỗi/chậm; driver có thể tự cập nhật topology và tái kết nối.
-- **Đang đóng/đã đóng:** ứng dụng shutdown hoặc đóng session; không tiếp tục nhận request mới cần session đó.
+- **Not connected:** the application has not been able to create a session; this may be due to wrong contact points, authentication/TLS issues, an incorrect local datacenter, or an unreachable cluster.
+- **Initialized:** `CqlSession` exists. The driver has completed the required bootstrap process, but this does not mean all nodes or replicas are available.
+- **Serving:** the session is open, the driver can find coordinators, and eligible queries complete within required latency/consistency targets.
+- **Degraded:** the session still exists, but some nodes, pools, or query paths are failing/slow; the driver may automatically refresh topology and reconnect.
+- **Closing/Closed:** the application is shutting down or closing the session; it should not continue accepting new requests that require that session.
 
-Trong vận hành, “session tồn tại” và “session có thể thực hiện truy vấn thành công” là hai thuộc tính khác nhau. Sau mất kết nối tạm thời, driver thường có cơ chế reconnect/topology refresh. Đừng giải quyết mọi timeout bằng cách tự `close()` rồi tạo lại session: làm vậy có thể phá hủy pool và tăng tải trong lúc cluster đang bất ổn.
+In operations, "the session exists" and "the session can execute queries successfully" are two different properties. After a temporary disconnect, the driver typically has reconnect/topology refresh mechanisms. Do not handle every timeout by manually calling `close()` and recreating the session: doing so can destroy connection pools and increase load while the cluster is unstable.
 
-### 3.3. Thao tác đóng session khi shutdown
+### 3.3. Closing the Session on Shutdown
 
-Spring nên quản lý vòng đời của bean `CqlSession` và đóng tài nguyên khi ApplicationContext kết thúc. Nếu tự cấu hình session, phải bảo đảm bean có phương thức destroy hoặc cơ chế shutdown phù hợp; tránh đóng session từ một component trong khi repository khác vẫn sử dụng.
+Spring should manage the lifecycle of the `CqlSession` bean and close resources when the `ApplicationContext` shuts down. If configuring the session manually, ensure the bean has an appropriate destroy method or shutdown hook; avoid closing the session from one component while other repositories are still using it.
 
-Khi triển khai rolling update, ứng dụng nên ngừng nhận request mới, cho request đang chạy hoàn tất trong khoảng thời gian hợp lý, rồi đóng tài nguyên. Một readiness probe chuyển sang trạng thái không nhận lưu lượng trước khi process dừng sẽ giúp load balancer ngừng gửi thêm request, nhưng vẫn cần cơ chế graceful shutdown và giới hạn thời gian phù hợp.
+During a rolling update, the application should stop accepting new requests, allow in-flight requests to complete within a reasonable period, and then close resources. A readiness probe transitioning to a non-serving state before the process stops helps the load balancer stop sending new requests, though graceful shutdown and appropriate timeouts are still necessary.
 
-## 4. Quan sát node qua metadata của Cassandra Java Driver
+## 4. Observing Nodes via Cassandra Java Driver Metadata
 
-### 4.1. Đọc trạng thái node do driver nhìn thấy
+### 4.1. Reading Node States Seen by the Driver
 
-Với **Apache Cassandra Java Driver 4.x** (các lớp thường nằm dưới `com.datastax.oss.driver.api.core`), có thể xem node đã biết thông qua metadata của session:
+With **Apache Cassandra Java Driver 4.x** (classes typically under `com.datastax.oss.driver.api.core`), you can inspect known nodes through the session metadata:
 
 ```java
 @Component
@@ -127,47 +127,47 @@ public class CassandraTopologySnapshot {
 }
 ```
 
-Các import chính gồm `CqlSession`, `Node` và `NodeState` của driver 4, `java.util.Collection` và `org.springframework.stereotype.Component`; ví dụ dùng Java 17+ để có `record`. Đoạn mã chỉ lấy **ảnh chụp trạng thái metadata**, không thực hiện truy vấn CQL và không kiểm tra mức consistency của một partition.
+Key imports include `CqlSession`, `Node`, and `NodeState` from driver 4, `java.util.Collection`, and `org.springframework.stereotype.Component`; the example uses Java 17+ for `record`. This snippet only takes a **metadata state snapshot**; it does not execute any CQL query and does not verify the consistency level of a partition.
 
-Cần hiểu các trạng thái:
+Understand the states:
 
-- **UP:** driver hiện coi node là khả dụng theo cơ chế theo dõi của nó; không đảm bảo request đến mọi bảng đều thành công.
-- **DOWN:** driver nhận định node không khả dụng; có thể xuất phát từ mất kết nối, sự cố tiến trình hoặc quan sát của driver.
-- **UNKNOWN:** driver chưa đủ thông tin hoặc chưa xác định trạng thái; không được tự coi là UP.
+- **UP:** the driver currently considers the node available according to its tracking mechanism; it does not guarantee requests to all tables will succeed.
+- **DOWN:** the driver determines the node is unavailable; this may stem from a lost connection, process failure, or driver observations.
+- **UNKNOWN:** the driver does not yet have enough information or has not determined the state; it must not be assumed to be UP.
 
-Thống kê `knownNodes` phụ thuộc khả năng khám phá topology, cấu hình driver và thời điểm lấy snapshot. Tín hiệu này có thể thay đổi sau khi node được thêm/bỏ hoặc sau một sự cố mạng. Không dùng số node UP như một phép tính quorum trực tiếp: để biết một request đáp ứng được consistency hay không còn cần keyspace, replication, datacenter, partition và số replica có khả năng phản hồi.
+The `knownNodes` statistic depends on topology discovery, driver configuration, and when the snapshot is taken. This signal may change after nodes are added/removed or after a network incident. Do not use the UP node count as a direct quorum calculation: determining whether a request can meet consistency also requires knowing the keyspace, replication, datacenter, partition, and the number of responsive replicas.
 
-### 4.2. Đối chiếu thêm từ phía cluster
+### 4.2. Cross-Checking from the Cluster Side
 
-Metadata Java Driver phản ánh **góc nhìn của một ứng dụng**. Để chẩn đoán, người vận hành còn cần so với thông tin từ Cassandra:
+Java Driver metadata reflects **one application's perspective**. For diagnosis, operators also need to compare it with information from Cassandra:
 
 ```text
 nodetool status
 nodetool info
 ```
 
-`nodetool status` cung cấp trạng thái các node theo góc nhìn của cluster, còn `nodetool info` hỗ trợ xem thông tin cục bộ của node đang được truy vấn. Những công cụ này cần quyền truy cập và cấu hình Cassandra phù hợp; không nên gọi `nodetool` theo từng HTTP request hoặc trực tiếp từ health endpoint của ứng dụng.
+`nodetool status` provides node states from the cluster's perspective, while `nodetool info` helps inspect local information of the queried node. These tools require appropriate access permissions and Cassandra configuration; do not invoke `nodetool` on every HTTP request or directly from an application health endpoint.
 
-Một trường hợp đáng chú ý: `nodetool status` cho thấy nhiều node UP, nhưng một pod ứng dụng chỉ nhìn thấy một phần do DNS, firewall, TLS, local datacenter hoặc chính sách định tuyến. Khi đó, vấn đề có thể nằm trên đường kết nối ứng dụng → cluster, không phải do toàn cluster bị hỏng.
+A notable case: `nodetool status` shows multiple nodes UP, yet an application pod only sees a subset due to DNS, firewall, TLS, local datacenter, or routing policies. In that case, the issue may lie along the application → cluster network path rather than the entire cluster being broken.
 
-### 4.3. Không suy diễn quá mức từ node count
+### 4.3. Avoid Over-Inferring from Node Count
 
-Giả sử keyspace dùng replication factor 3 và thao tác ghi yêu cầu consistency `QUORUM`. Với ba replica liên quan tới partition, một request cần đủ hai phản hồi xác nhận theo semantics của Cassandra. Nếu chỉ một replica có thể đáp ứng, request có thể thất bại dù session còn mở và driver nhận ra một node `UP`.
+Suppose a keyspace uses a replication factor of 3 and a write operation requires `QUORUM` consistency. With three replicas associated with the partition, a request needs two acknowledgment responses per Cassandra semantics. If only one replica can respond, the request can fail even though the session is open and the driver sees an `UP` node.
 
-Ngược lại, trong cluster có nhiều node, một node `DOWN` không nhất thiết làm mọi request lỗi: driver có thể định tuyến sang coordinator khác và replication vẫn đủ điều kiện phục vụ. Vì vậy cảnh báo “một node down” nên được đánh giá cùng sự phân bố replica, mức nhất quán, độ trễ và tỷ lệ lỗi, thay vì tự động kết luận toàn ứng dụng mất sẵn sàng.
+Conversely, in a multi-node cluster, one `DOWN` node does not necessarily cause all requests to fail: the driver can route to another coordinator and replication may still be sufficient to serve requests. Therefore, a "one node down" alert should be evaluated alongside replica distribution, consistency level, latency, and error rate, rather than automatically concluding the entire application is unavailable.
 
-## 5. Readiness và liveness trong Spring Boot Actuator
+## 5. Readiness and Liveness in Spring Boot Actuator
 
-Spring Boot Actuator cung cấp health endpoint và, khi bật availability probes, hai nhóm trạng thái thường gặp:
+Spring Boot Actuator provides health endpoints and, when availability probes are enabled, two common state groups:
 
-- **Liveness:** ứng dụng còn ở trạng thái có thể tiếp tục chạy hay cần khởi động lại? Một lỗi kết nối Cassandra tạm thời **không nên** mặc định khiến liveness thất bại và tạo vòng lặp restart.
-- **Readiness:** ứng dụng đã sẵn sàng nhận lưu lượng mới? Cần cân nhắc các dependency thiết yếu, bao gồm Cassandra khi các đường xử lý chính không thể phục vụ nếu không có nó.
+- **Liveness:** is the application still in a state where it can continue running, or does it need to be restarted? A temporary Cassandra connection error **should not** by default fail liveness and trigger a restart loop.
+- **Readiness:** is the application ready to receive new traffic? Essential dependencies must be considered, including Cassandra when primary execution paths cannot serve requests without it.
 
-Các trạng thái liveness/readiness của Spring Boot phản ánh vòng đời ứng dụng; health contributor của Cassandra phản ánh khả năng truy cập dịch vụ dữ liệu. Hai nguồn tín hiệu này cần được kết hợp có chủ đích.
+Spring Boot's liveness/readiness states reflect the application lifecycle; the Cassandra health contributor reflects data service reachability. These two signal sources need to be combined intentionally.
 
-### 5.1. Bật health probes
+### 5.1. Enabling Health Probes
 
-Ví dụ cấu hình cho **Spring Boot 3.x** có `spring-boot-starter-actuator`:
+Configuration example for **Spring Boot 3.x** with `spring-boot-starter-actuator`:
 
 ```yaml
 management:
@@ -184,48 +184,48 @@ management:
         include: "health,info"
 ```
 
-Khi có contributor `cassandra` được Spring Boot tự cấu hình, endpoint thông dụng là:
+When the `cassandra` contributor is auto-configured by Spring Boot, the common endpoints are:
 
 ```text
 GET /actuator/health/liveness
 GET /actuator/health/readiness
 ```
 
-Theo quy ước HTTP Actuator, health trạng thái `UP` trả phản hồi thành công; `DOWN` và một số trạng thái lỗi trả mã HTTP không thành công, thường 503. Kiểm tra chính xác cấu hình status-to-HTTP mapping nếu hệ thống đã tùy chỉnh.
+By Actuator HTTP conventions, an `UP` health status returns a success response; `DOWN` and certain error states return an unsuccessful HTTP code, typically 503. Verify the exact status-to-HTTP mapping configuration if the system customizes it.
 
-**Điểm thường bị bỏ sót:** trong nhiều cấu hình, nhóm readiness mặc định chỉ phản ánh `readinessState`; các dependency như Cassandra không tự được thêm vào readiness. Dòng `include: "readinessState,cassandra"` thể hiện một quyết định vận hành: Cassandra là điều kiện để nhận lưu lượng mới. Nếu contributor `cassandra` không được đăng ký do phiên bản/dependency/cấu hình khác, cần kiểm tra các health contributors thực tế trước khi áp dụng cấu hình nhóm; không giả định endpoint luôn có cùng tên trong mọi dự án.
+**Commonly overlooked point:** in many configurations, the default readiness group only reflects `readinessState`; dependencies like Cassandra are not automatically added to readiness. The line `include: "readinessState,cassandra"` represents an operational decision: Cassandra is a prerequisite for accepting new traffic. If the `cassandra` contributor is not registered due to differing versions/dependencies/configurations, inspect the actual health contributors before applying group configuration; do not assume the endpoint or contributor always has the same name across all projects.
 
-Không đưa `cassandra` vào nhóm liveness chỉ vì muốn “phát hiện DB down”: khi cluster gặp sự cố chung, restart hàng loạt pod không sửa được Cassandra và có thể làm tình hình xấu hơn.
+Do not put `cassandra` into the liveness group just to "detect DB down": during a cluster-wide outage, restarting all pods will not fix Cassandra and can make the situation worse.
 
-### 5.2. Readiness phụ thuộc loại ứng dụng
+### 5.2. Readiness Depends on Application Type
 
-Không phải mọi ứng dụng đều nên có cùng quy tắc readiness:
+Not every application should share the same readiness rules:
 
-| Ứng dụng | Khi Cassandra không truy cập được | Lựa chọn readiness cần xem xét |
+| Application | When Cassandra is unreachable | Readiness choice to consider |
 | --- | --- | --- |
-| API đồng bộ chỉ có thao tác đọc/ghi Cassandra | Các endpoint chính không phục vụ được | Có thể `DOWN` để ngừng nhận request mới |
-| API có nhiều chức năng, một phần không dùng Cassandra | Một số endpoint vẫn hoạt động | Cân nhắc kiểm tra theo tuyến, thiết kế degrade hoặc endpoint riêng |
-| Worker xử lý queue có cơ chế retry | Có thể tạm dừng tiêu thụ mà không cần restart | Phân biệt readiness với trạng thái tiêu thụ message |
-| Ứng dụng dùng cache và có chế độ đọc hạn chế | Có thể tiếp tục phục vụ dữ liệu cũ với giới hạn | Xác định contract degraded mode, tránh công bố `UP` quá mức |
+| Synchronous API with only Cassandra read/write operations | Primary endpoints cannot serve traffic | May report `DOWN` to stop receiving new requests |
+| Multi-purpose API where some features do not use Cassandra | Some endpoints still work | Consider per-route checks, degraded design, or separate endpoints |
+| Queue worker with retry mechanism | Can pause consumption without restarting | Separate readiness from message consumption state |
+| Application using cache with a limited read mode | Can continue serving stale data within limits | Define a degraded mode contract; avoid over-reporting `UP` |
 
-Có một đánh đổi quan trọng: nếu **tất cả** pod đều trả readiness `DOWN` vì một dependency chung lỗi, load balancer có thể không còn backend khả dụng và toàn bộ traffic bị từ chối. Điều này có thể phù hợp nếu mọi request chắc chắn thất bại; nếu ứng dụng còn chức năng độc lập hoặc fallback đáng tin cậy, readiness nên thể hiện khả năng phục vụ thực tế đó. Quyết định cần dựa trên SLO và hành vi nghiệp vụ, không chỉ dựa trên tình trạng của một node.
+There is an important trade-off: if **all** pods return readiness `DOWN` because a shared dependency fails, the load balancer may have no available backends left and all traffic gets rejected. This may be appropriate if every request is guaranteed to fail; if the application still has independent features or reliable fallbacks, readiness should reflect that actual serving capability. The decision should be based on SLOs and business behavior, not solely on the state of a single node.
 
-### 5.3. Giới hạn của một health check Cassandra
+### 5.3. Limitations of a Cassandra Health Check
 
-Health contributor có thể dùng một truy vấn nhẹ để xác định khả năng giao tiếp với Cassandra, tùy phiên bản implementation. Một phép kiểm tra kết nối thành công **không đảm bảo**:
+The health contributor may run a lightweight query to verify communication with Cassandra, depending on the implementation version. A successful connection check **does not guarantee**:
 
-- Keyspace/bảng nghiệp vụ tồn tại và schema đã đúng.
-- Query theo partition key, clustering key và mức consistency cụ thể sẽ thành công.
-- Một partition nóng hay replica cần dùng không bị quá tải.
-- Hệ thống đạt độ trễ và throughput theo SLO.
+- The business keyspace/tables exist and the schema is correct.
+- Queries by specific partition key, clustering key, and consistency level will succeed.
+- A hot partition or required replica is not overloaded.
+- The system meets latency and throughput SLOs.
 
-Nếu cần readiness nghiệp vụ sâu hơn, hãy thiết kế một **truy vấn đại diện có chi phí thấp, khóa cố định, thời gian chờ hữu hạn**. Truy vấn này phải tương thích với schema và consistency của workload, không scan toàn bảng, không ghi dữ liệu mới sau mỗi health probe và không tạo điểm nóng vì tần suất quá cao. Đừng dùng `SELECT COUNT(*)` trên bảng lớn, `ALLOW FILTERING` hoặc kiểm tra toàn bộ node trong mỗi probe.
+If deeper business readiness is needed, design a **representative query with low cost, fixed key, and bounded timeout**. This query must match the workload's schema and consistency, must not perform full table scans, must not write new data on every health probe, and must not create a hotspot due to excessive probe frequency. Do not use `SELECT COUNT(*)` on large tables, `ALLOW FILTERING`, or check all nodes on every probe.
 
-Một health check rất sâu có thể trở thành nguồn tải hoặc tạo cảnh báo giả khi Cassandra có nhiễu nhất thời. Có thể dùng readiness nhanh để ra quyết định định tuyến và dùng synthetic transaction/monitoring riêng với chu kỳ thưa hơn để kiểm tra nghiệp vụ đầu cuối.
+A very deep health check can become a source of load or trigger false alerts when Cassandra experiences transient noise. You can use fast readiness for routing decisions and separate, less frequent synthetic transactions/monitoring for end-to-end business checks.
 
-## 6. Khi nào cần health indicator tùy chỉnh?
+## 6. When Is a Custom Health Indicator Needed?
 
-Nếu ứng dụng cần hiển thị thống kê node ở mức phù hợp, có thể tạo health indicator chỉ tổng hợp trạng thái session/metadata. Ví dụ:
+If the application needs to expose node statistics at an appropriate level, you can create a health indicator that only summarizes session/metadata state. For example:
 
 ```java
 @Component("cassandraNodes")
@@ -257,15 +257,15 @@ public class CassandraNodesHealthIndicator implements HealthIndicator {
 }
 ```
 
-Ở ví dụ trên, `Health`/`HealthIndicator` thuộc `org.springframework.boot.actuate.health`; Spring sẽ đăng ký indicator với tên `cassandraNodes`. Có thể hiển thị nó trong health endpoint để phục vụ chẩn đoán nếu chính sách truy cập cho phép.
+In the example above, `Health`/`HealthIndicator` belong to `org.springframework.boot.actuate.health`; Spring registers the indicator under the name `cassandraNodes`. It can be exposed on the health endpoint for diagnostics if access policies permit.
 
-**Không coi indicator này là phép đo mức sẵn sàng đầy đủ.** Logic `upNodes() > 0` chỉ kiểm tra metadata có ít nhất một node đang UP. Nó chưa kiểm tra consistency, auth/schema của keyspace hoặc khả năng hoàn thành truy vấn. Nếu đưa `cassandraNodes` vào readiness group, cần có quyết định rõ ràng về ý nghĩa và giới hạn; có thể giữ nó như tín hiệu chẩn đoán và dùng contributor `cassandra` cùng các phép kiểm tra nghiệp vụ phù hợp để quyết định readiness.
+**Do not treat this indicator as a complete readiness measurement.** The `upNodes() > 0` logic only checks that metadata has at least one node UP. It does not check consistency, keyspace auth/schema, or query completion ability. If including `cassandraNodes` in the readiness group, make a clear decision about its meaning and limitations; you can keep it as a diagnostic signal and use the `cassandra` contributor along with appropriate business checks to determine readiness.
 
-Tránh công khai host, IP nội bộ, token, user, raw CQL hoặc dữ liệu hàng hóa/khách hàng trong `withDetail(...)`. Health details, metrics và tracing nên được giới hạn quyền truy cập, nhất là trong môi trường production.
+Avoid exposing hosts, internal IPs, tokens, users, raw CQL, or product/customer data in `withDetail(...)`. Health details, metrics, and tracing should have restricted access, especially in production environments.
 
-## 7. Cấu hình probe khi triển khai bằng Kubernetes
+## 7. Configuring Probes for Kubernetes Deployment
 
-Kubernetes có thể dùng các endpoint Actuator làm HTTP probes. Ví dụ khung cấu hình:
+Kubernetes can use Actuator endpoints as HTTP probes. Example configuration skeleton:
 
 ```yaml
 startupProbe:
@@ -290,50 +290,50 @@ readinessProbe:
   failureThreshold: 3
 ```
 
-Đây là các trường trong cấu hình container của Pod, không phải một Kubernetes manifest hoàn chỉnh. Cổng, đường dẫn, timeout, failure threshold và startup budget cần được điều chỉnh theo dịch vụ. Nếu Actuator dùng management port riêng, hãy cân nhắc việc một management port vẫn nhận probe dù cổng ứng dụng chính không còn đáp ứng; cấu hình probe trên cổng phù hợp với điều muốn kiểm tra.
+These are fields within a Pod container configuration, not a complete Kubernetes manifest. Ports, paths, timeouts, failure thresholds, and startup budgets must be tuned per service. If Actuator uses a separate management port, consider that a management port may still accept probes even when the main application port stops responding; configure probes on the port appropriate for what you want to verify.
 
-Các tình huống cần phân biệt:
+Scenarios to distinguish:
 
-- **Khởi động lâu do bootstrap/khởi tạo schema:** `startupProbe` cho ứng dụng thời gian hoàn tất khởi động mà không kích hoạt liveness restart quá sớm.
-- **Cassandra mất kết nối tạm thời:** readiness có thể giảm, nhưng liveness vẫn khỏe; driver và ứng dụng có cơ hội tự phục hồi.
-- **JVM deadlock hoặc ứng dụng không phản hồi:** liveness có thể thất bại, giúp orchestrator khởi động lại process.
-- **Shutdown có kiểm soát:** ứng dụng ngừng nhận lưu lượng mới rồi hoàn tất request đang xử lý, tránh cắt ngang các tác vụ ghi đang diễn ra.
+- **Slow startup due to bootstrap/schema initialization:** `startupProbe` gives the application time to finish starting without triggering premature liveness restarts.
+- **Temporary Cassandra disconnect:** readiness may drop, while liveness remains healthy; the driver and application get a chance to self-recover.
+- **JVM deadlock or unresponsive application:** liveness can fail, allowing the orchestrator to restart the process.
+- **Controlled shutdown:** the application stops accepting new traffic and finishes in-flight requests, avoiding cutting off ongoing write operations.
 
-Đừng cấu hình liveness như một bản sao của readiness. Sự cố chung ở Cassandra có thể khiến toàn bộ nhóm pod restart cùng lúc, làm tăng áp lực kết nối khi cluster phục hồi.
+Do not configure liveness as a duplicate of readiness. A shared Cassandra outage could cause the entire pod group to restart simultaneously, increasing connection pressure when the cluster recovers.
 
-## 8. Tín hiệu observability cần theo dõi ngoài health endpoint
+## 8. Observability Signals to Monitor Beyond Health Endpoints
 
-Health là tín hiệu ngắn gọn; để chẩn đoán nguyên nhân, cần thêm **metrics, logs và traces**. Với Spring Data Cassandra, hữu ích nhất là quan sát theo đường đi: API → repository/`CassandraTemplate` → `CqlSession` → driver → Cassandra nodes.
+Health is a concise signal; to diagnose root causes, you also need **metrics, logs, and traces**. With Spring Data Cassandra, it is most useful to observe along the execution path: API → repository/`CassandraTemplate` → `CqlSession` → driver → Cassandra nodes.
 
-| Nhóm quan sát | Tín hiệu cần có | Ý nghĩa vận hành |
+| Observability group | Signals needed | Operational meaning |
 | --- | --- | --- |
-| HTTP/API | Request rate, error rate, p95/p99 latency | Khách hàng đang chịu ảnh hưởng thế nào |
-| Nghiệp vụ Cassandra | Latency đọc/ghi theo loại thao tác, tỷ lệ lỗi, timeout | Đường xử lý nào bị ảnh hưởng |
-| Session/driver | Session lifecycle, node UP/DOWN, request in-flight, pool connections | Khả năng kết nối, định tuyến và nghẽn phía client |
-| Cassandra server | Read/write latency, dropped messages, pending compactions, tài nguyên CPU/disk/GC | Cluster có chậm hoặc quá tải không |
-| Dữ liệu/truy vấn | Partition size, kiểu truy vấn, paging, consistency, retry | Hiệu năng xấu do mô hình dữ liệu hay mức nhất quán |
-| Triển khai | Thay đổi schema, release version, rolling restart, node maintenance | Liên hệ triệu chứng với thay đổi hệ thống |
+| HTTP/API | Request rate, error rate, p95/p99 latency | How clients are being affected |
+| Cassandra business operations | Read/write latency by operation type, error rate, timeouts | Which execution paths are impacted |
+| Session/driver | Session lifecycle, node UP/DOWN, in-flight requests, pool connections | Connectivity, routing, and client-side bottlenecks |
+| Cassandra server | Read/write latency, dropped messages, pending compactions, CPU/disk/GC resources | Whether the cluster is slow or overloaded |
+| Data/queries | Partition size, query patterns, paging, consistency, retries | Whether poor performance is due to data model or consistency level |
+| Deployments | Schema changes, release versions, rolling restarts, node maintenance | Correlating symptoms with system changes |
 
-### 8.1. Phân biệt ba dạng latency
+### 8.1. Distinguishing Three Types of Latency
 
-1. **HTTP latency:** thời gian từ khi request vào đến khi trả kết quả; có thể gồm validation, logic nghiệp vụ và serialization.
-2. **Driver request latency:** thời gian xử lý một yêu cầu CQL ở client, gồm các pha định tuyến, chờ/trao đổi với coordinator theo cách driver đo; xem định nghĩa chính thức của metric đang dùng.
-3. **Cassandra server latency:** số đo từ node/cluster; không nhất thiết bằng HTTP hoặc client request latency.
+1. **HTTP latency:** time from when a request enters until the response is returned; may include validation, business logic, and serialization.
+2. **Driver request latency:** time to process a CQL request on the client, including routing phases and waiting/communicating with the coordinator as measured by the driver; check the official definition of the specific metric in use.
+3. **Cassandra server latency:** measurements from the node/cluster; not necessarily equal to HTTP or client request latency.
 
-Nếu HTTP p99 tăng nhưng driver request latency ổn định, nên kiểm tra logic ứng dụng và hạ tầng HTTP. Nếu driver request latency và client timeout cùng tăng, tiếp tục kiểm tra pool, network, coordinator và server metrics. Nếu chỉ một query pattern chậm, kiểm tra partition key, kích thước partition, paging và dữ liệu thay vì chỉ đếm số node UP.
+If HTTP p99 increases while driver request latency remains stable, inspect application logic and HTTP infrastructure. If both driver request latency and client timeouts increase, continue checking pools, network, coordinators, and server metrics. If only one query pattern is slow, check the partition key, partition size, paging, and data rather than just counting UP nodes.
 
-### 8.2. Metrics của driver và Spring Boot
+### 8.2. Driver and Spring Boot Metrics
 
-Cassandra Java Driver 4 có khả năng xuất session/node metrics qua các module và backend phù hợp, ví dụ Micrometer. Cần bảo đảm đúng dependency, phiên bản driver và cấu hình bật các metric mong muốn. Các nhóm thường có ích gồm:
+Cassandra Java Driver 4 can export session/node metrics via appropriate modules and backends, such as Micrometer. Ensure the right dependencies, driver version, and configuration are enabled for the desired metrics. Useful groups typically include:
 
-- Số request CQL, phân phối latency và các loại timeout ở client.
-- Số kết nối pool đang mở, số request đang xử lý hoặc chờ.
-- Số node đang có thể sử dụng theo cách driver báo cáo.
-- Retry, throttling và trạng thái thất bại theo loại request, nếu phiên bản driver hỗ trợ metric tương ứng.
+- CQL request counts, latency distributions, and client-side timeout types.
+- Open pool connections, in-flight or queued requests.
+- Usable node counts as reported by the driver.
+- Retries, throttling, and failure statuses by request type, if supported by the driver version's metrics.
 
-Không nên giả định một tên metric cụ thể tồn tại trên mọi bản driver hoặc mọi exporter: tên, đơn vị và scope `session`/`node` phụ thuộc dependency cùng cấu hình. Hãy xác nhận bằng endpoint metrics và tài liệu của **phiên bản đang chạy**.
+Do not assume a specific metric name exists across every driver version or exporter: names, units, and `session`/`node` scopes depend on dependencies and configuration. Verify against the metrics endpoint and documentation of the **running version**.
 
-Nếu dùng Spring Boot Actuator với Micrometer và Prometheus registry, có thể bật xuất metrics trong môi trường được cấp quyền:
+If using Spring Boot Actuator with Micrometer and a Prometheus registry, you can enable metrics export in an authorized environment:
 
 ```yaml
 management:
@@ -343,129 +343,129 @@ management:
         include: "health,info,metrics,prometheus"
 ```
 
-Đoạn này là ví dụ **bổ sung** cho cấu hình Actuator ở mục 5, không phải yêu cầu bật endpoint `prometheus` công khai ra Internet. Muốn xuất Prometheus thực tế cần registry dependency và cấu hình bảo vệ endpoint/collector phù hợp.
+This snippet is an **addition** to the Actuator configuration in section 5, not a requirement to expose the `prometheus` endpoint publicly to the Internet. Actually exporting Prometheus metrics requires the registry dependency and appropriate endpoint/collector security configuration.
 
-### 8.3. Log có ngữ cảnh nhưng tránh cardinality cao
+### 8.3. Contextual Logs While Avoiding High Cardinality
 
-Một bản ghi chẩn đoán tốt nên có:
+A good diagnostic log entry should contain:
 
-- Correlation/request ID và service instance/release version.
-- Loại thao tác, ví dụ `ordersByCustomer.read` hoặc `ordersByCustomer.write`.
-- Keyspace/table và nhãn loại truy vấn đã được kiểm soát.
-- Latency, outcome, tên exception và nguyên nhân gốc phù hợp.
+- Correlation/request ID and service instance/release version.
+- Operation type, such as `ordersByCustomer.read` or `ordersByCustomer.write`.
+- Keyspace/table and a controlled query-type label.
+- Latency, outcome, exception name, and relevant root cause.
 
-Không dùng raw partition key, `customerId`, UUID từng đơn hàng, full CQL có tham số thật hoặc địa chỉ node chi tiết làm **metric label**: độ phân mảnh cardinality có thể gây quá tải hệ thống quan sát và rò rỉ dữ liệu. Khi cần theo dấu một trường hợp cụ thể, đưa dữ liệu đã được xử lý/masking vào log có quyền truy cập chặt chẽ; metrics chỉ dùng nhãn có số lượng giá trị hữu hạn.
+Do not use raw partition keys, `customerId`, individual order UUIDs, full CQL with real parameters, or detailed node addresses as **metric labels**: cardinality explosion can overload the observability system and leak data. When tracing a specific case is needed, put sanitized/masked data into tightly access-controlled logs; metrics should only use labels with a bounded number of values.
 
-### 8.4. Tracing: tách lỗi gọi CQL và lỗi xử lý dữ liệu
+### 8.4. Tracing: Separating CQL Call Errors from Data Processing Errors
 
-Nếu ứng dụng đã dùng distributed tracing, span có thể cho thấy thời gian tại API, service, repository hoặc driver. Hữu ích nhất là so sánh:
+If the application uses distributed tracing, spans can show time spent in the API, service, repository, or driver. It is most helpful to compare:
 
-- Truy vấn có được gửi tới Cassandra hay bị từ chối ngay ở tầng mapping/conversion?
-- Request đang chờ kết nối/pool, đã tới coordinator hay thất bại ở một replica cần cho consistency?
-- Retry có làm tăng tổng latency và số lần thao tác không?
+- Was the query sent to Cassandra, or was it rejected immediately at the mapping/conversion layer?
+- Is the request waiting for a connection/pool, has it reached the coordinator, or did it fail at a replica needed for consistency?
+- Are retries increasing total latency and operation counts?
 
-Tracing phải được cấu hình theo khả năng instrumentation của stack đang dùng; không mặc định mọi method repository đều có span chi tiết. Giữ sampling và thông tin CQL an toàn để không tạo quá nhiều trace hoặc lộ tham số truy vấn.
+Tracing must be configured according to the instrumentation capabilities of the stack in use; do not assume every repository method automatically gets detailed spans. Keep sampling and CQL details safe to avoid generating excessive traces or leaking query parameters.
 
-## 9. Đọc exception đúng theo góc độ vận hành
+## 9. Reading Exceptions from an Operational Perspective
 
-Một HTTP 500 hoặc health `DOWN` chỉ là triệu chứng. Cần xem cause chain từ Spring Data và Cassandra Java Driver:
+An HTTP 500 or health `DOWN` is only a symptom. Inspect the cause chain from Spring Data and the Cassandra Java Driver:
 
-| Triệu chứng / exception thường gặp | Khả năng cần kiểm tra | Hành động ưu tiên |
+| Common symptom / exception | Possibilities to check | Priority action |
 | --- | --- | --- |
-| Không khởi tạo được `CqlSession` | Contact points, DNS, TLS, auth, local DC | Xác minh cấu hình và kết nối bootstrap |
-| `AllNodesFailedException` | Không thể hoàn tất yêu cầu qua những node driver thử | Kiểm tra các lỗi theo node, pool và mạng |
-| `UnavailableException` | Không đủ replica khả dụng cho consistency yêu cầu | Xem RF, CL, DC và trạng thái các replica liên quan |
-| `ReadTimeoutException` / `WriteTimeoutException` | Không nhận đủ phản hồi đúng hạn | Xem latency, overload, network, hot partition, CL |
-| Query CQL invalid | Sai cột, query không hợp lệ theo partition/clustering key | Kiểm tra schema và câu CQL, không restart session |
-| Conversion/mapping error | Entity/codec/schema không khớp | So Java type, annotation, CQL type và dữ liệu |
-| Session mở nhưng request chậm | Pool nghẽn, coordinator chậm, GC, truy vấn nặng | Kết hợp client metrics, server metrics và trace |
+| Cannot initialize `CqlSession` | Contact points, DNS, TLS, auth, local DC | Verify configuration and bootstrap connectivity |
+| `AllNodesFailedException` | Could not complete request across nodes tried by driver | Check per-node errors, pools, and network |
+| `UnavailableException` | Not enough replicas available for required consistency | Check RF, CL, DC, and status of relevant replicas |
+| `ReadTimeoutException` / `WriteTimeoutException` | Insufficient responses received in time | Check latency, overload, network, hot partitions, CL |
+| Invalid CQL query | Wrong column, invalid query by partition/clustering key | Check schema and CQL statement; do not restart session |
+| Conversion/mapping error | Entity/codec/schema mismatch | Compare Java types, annotations, CQL types, and data |
+| Session open but slow requests | Pool contention, slow coordinator, GC, heavy queries | Combine client metrics, server metrics, and traces |
 
-Tên và cách bọc exception có thể khác giữa các phiên bản Spring Data Cassandra và driver. Ở tầng API, Spring có thể chuyển lỗi driver sang nhóm `DataAccessException`; vì vậy phải xem **root cause** và điều kiện phát sinh.
+Exception names and wrapping behavior can vary across Spring Data Cassandra and driver versions. At the API layer, Spring may translate driver errors into the `DataAccessException` hierarchy; therefore, always inspect the **root cause** and conditions of occurrence.
 
-Đặc biệt, `UnavailableException` không tương đương với “mọi node DOWN”. Cluster có thể còn nhiều node UP nhưng không đủ **replica cần thiết** cho một thao tác cụ thể. Tương tự, timeout không nhất thiết là “không kết nối”: coordinator có thể đã nhận yêu cầu nhưng phản hồi không kịp thời, hoặc một vài replica quá tải.
+In particular, `UnavailableException` is not equivalent to "all nodes DOWN". The cluster may still have many nodes UP while lacking enough **required replicas** for a specific operation. Similarly, a timeout does not necessarily mean "no connectivity": the coordinator may have received the request but failed to respond in time, or a few replicas may be overloaded.
 
-Với thao tác ghi, timeout **không chắc** dữ liệu hoàn toàn chưa được ghi. Việc retry cần dựa trên tính idempotent và ngữ nghĩa nghiệp vụ, tránh tạo tác dụng phụ trùng lặp.
+For write operations, a timeout **does not guarantee** that data was completely unwritten. Retries must be based on idempotency and business semantics to avoid creating duplicate side effects.
 
-## 10. Runbook xử lý tình huống: readiness giảm nhưng liveness vẫn UP
+## 10. Incident Runbook: Readiness Drops While Liveness Remains UP
 
-**Bối cảnh:** API đọc đơn hàng theo `customer_id` bắt đầu lỗi; `/actuator/health/liveness` vẫn `UP`, trong khi readiness trả `DOWN` hoặc tỷ lệ HTTP 5xx tăng.
+**Context:** An API reading orders by `customer_id` starts failing; `/actuator/health/liveness` remains `UP`, while readiness returns `DOWN` or the HTTP 5xx rate rises.
 
-### Bước 1 — Xác nhận phạm vi ảnh hưởng
+### Step 1 — Confirm Scope of Impact
 
-Quan sát tỷ lệ request lỗi, latency và số pod không ready. Xác minh các endpoint đều lỗi hay chỉ một nhóm truy vấn Cassandra. Đối chiếu thời điểm lỗi với deploy ứng dụng, thay đổi schema, bảo trì node hoặc thay đổi mạng.
+Observe the error request rate, latency, and number of unready pods. Verify whether all endpoints are failing or only a subset of Cassandra queries. Correlate the error onset time with application deployments, schema changes, node maintenance, or network changes.
 
-### Bước 2 — Đọc health contributors và trạng thái session
+### Step 2 — Check Health Contributors and Session State
 
-Xem liệu `readinessState`, `cassandra` hay health indicator tùy chỉnh nào đang DOWN. Kiểm tra `CqlSession` đã tạo thành công, đã bị đóng hay vẫn mở. Nếu session còn mở nhưng không truy vấn được, chuyển sang metadata node và driver errors; không kết luận session hoạt động tốt chỉ dựa trên `isClosed() == false`.
+Check whether `readinessState`, `cassandra`, or a custom health indicator is DOWN. Verify whether `CqlSession` was created successfully, has been closed, or is still open. If the session is still open yet cannot query, move on to node metadata and driver errors; do not conclude the session works properly based solely on `isClosed() == false`.
 
-### Bước 3 — Đối chiếu node theo hai góc nhìn
+### Step 3 — Cross-Check Nodes from Both Perspectives
 
-Xem snapshot metadata từ session và các số đo driver; đối chiếu `nodetool status`/metrics từ Cassandra. Nếu một pod thấy ít node hơn các pod khác, kiểm tra network policy, DNS, firewall, TLS hoặc route tới datacenter. Nếu toàn cluster giảm replica, xác minh replication và mức consistency của truy vấn bị lỗi.
+Inspect the session metadata snapshot and driver metrics; compare with `nodetool status`/metrics from Cassandra. If one pod sees fewer nodes than other pods, check network policies, DNS, firewalls, TLS, or routes to the datacenter. If replicas are reduced cluster-wide, verify replication and the consistency level of the failing queries.
 
-### Bước 4 — Phân biệt lỗi kết nối với lỗi truy vấn
+### Step 4 — Distinguish Connection Errors from Query Errors
 
-- Nếu lỗi `AllNodesFailedException` xảy ra nhiều pod, kiểm tra khả năng truy cập coordinator, pool và địa chỉ node.
-- Nếu `UnavailableException`, kiểm tra replica đáp ứng CL; việc có node khác UP không đủ kết luận.
-- Nếu timeout tập trung vào một bảng/partition, xem phân bố tải, partition size, filtering, paging và độ trễ server.
-- Nếu `InvalidQueryException` hoặc conversion exception xuất hiện sau deploy, kiểm tra migration, annotation entity và kiểu CQL.
+- If `AllNodesFailedException` occurs across multiple pods, check coordinator reachability, pools, and node addresses.
+- If `UnavailableException` occurs, check replicas satisfying CL; having other nodes UP is not sufficient to conclude health.
+- If timeouts cluster around one table/partition, examine load distribution, partition size, filtering, paging, and server latency.
+- If `InvalidQueryException` or conversion exceptions appear after a deploy, check migrations, entity annotations, and CQL types.
 
-### Bước 5 — Phục hồi có kiểm soát
+### Step 5 — Controlled Recovery
 
-Tùy nguyên nhân, phục hồi node/network hoặc sửa schema/truy vấn/cấu hình; điều chỉnh tải và retry có giới hạn khi cluster phục hồi. Không tăng timeout, thêm `ALLOW FILTERING` hay restart toàn bộ pod như biện pháp mặc định. Những cách đó có thể che lỗi thiết kế hoặc làm cluster quá tải hơn.
+Depending on the cause, restore nodes/network or fix schema/queries/configuration; throttle load and bound retries while the cluster recovers. Do not increase timeouts, add `ALLOW FILTERING`, or restart all pods as a default remedy. Those actions can mask design flaws or overload the cluster further.
 
-### Bước 6 — Xác nhận mức sẵn sàng thực tế
+### Step 6 — Confirm Real Readiness
 
-Khi health phục hồi, kiểm tra một số truy vấn đại diện theo partition key và consistency sử dụng trong sản phẩm. Đối chiếu tỷ lệ lỗi và p95/p99 latency trở lại ngưỡng SLO, không chỉ số node UP. Đảm bảo các pod sẵn sàng nhận traffic ổn định và không có retry storm sau khi khôi phục.
+Once health recovers, verify representative queries by partition key and consistency used in production. Confirm that error rates and p95/p99 latency return within SLO thresholds, not just the UP node count. Ensure pods are ready to receive steady traffic and there is no retry storm after recovery.
 
-## 11. Kiểm thử các trạng thái sẵn sàng
+## 11. Testing Readiness States
 
-Health check cần được kiểm thử như một tính năng vận hành, không chỉ được viết rồi tin rằng endpoint sẽ luôn đúng.
+Health checks must be tested like an operational feature, not merely written and assumed the endpoint will always be right.
 
-| Kịch bản | Môi trường phù hợp | Kỳ vọng cần xác minh |
+| Scenario | Suitable environment | Expectations to verify |
 | --- | --- | --- |
-| Khởi động, Cassandra chưa sẵn sàng | Testcontainers/integration | Readiness không báo phục vụ trước khi dependency cần thiết sẵn sàng |
-| Session tồn tại, query bình thường | Testcontainers một node | Health contributor được cấu hình báo UP; repository đọc/ghi thành công |
-| Sai keyspace, credentials hoặc TLS | Môi trường tích hợp | Lỗi bootstrap/health rõ ràng, không báo ready giả |
-| Node không thể truy cập sau bootstrap | Tích hợp/chaos test | Driver ghi nhận lỗi/reconnect; readiness và metric phản ánh đúng chính sách |
-| Chỉ một replica còn khả dụng với CL QUORUM | Staging nhiều node, RF phù hợp | Khả năng truy vấn giảm dù session còn mở |
-| Một partition quá lớn, query chậm | Kiểm thử tải | Latency và timeout được cảnh báo, dù node count không đổi |
-| Dependency tạm thời DOWN | Tích hợp/staging | Liveness không bị ràng buộc khiến pod restart liên tục |
-| Rolling shutdown | Staging/Kubernetes | Readiness giảm trước khi hoàn tất drain request |
+| Startup while Cassandra is not yet ready | Testcontainers/integration | Readiness does not report serving before required dependencies are ready |
+| Session exists, normal queries | Single-node Testcontainers | Configured health contributor reports UP; repository reads/writes succeed |
+| Wrong keyspace, credentials, or TLS | Integration environment | Clear bootstrap/health failure; no false ready status |
+| Node becomes unreachable after bootstrap | Integration/chaos test | Driver logs errors/reconnects; readiness and metrics reflect policy accurately |
+| Only one replica available with CL QUORUM | Multi-node staging, suitable RF | Query capability degrades even while session remains open |
+| Oversized partition, slow queries | Load testing | Latency and timeouts alert, even though node count is unchanged |
+| Dependency temporarily DOWN | Integration/staging | Liveness is not coupled in a way that causes continuous pod restarts |
+| Rolling shutdown | Staging/Kubernetes | Readiness drops before finishing request draining |
 
-Testcontainers một node phát hiện lỗi CQL, mapping, bootstrap và một số tình huống mất kết nối. Nó không đại diện được cho các điều kiện replica, multi-datacenter hay quorum của một cluster production. Các bài test consistency và failure mode thực tế cần môi trường nhiều node với topology và replication phù hợp.
+Single-node Testcontainers catches CQL, mapping, bootstrap, and some disconnect scenarios. It does not represent replica conditions, multi-datacenter setups, or quorums of a production cluster. Realistic consistency and failure-mode tests require a multi-node environment with appropriate topology and replication.
 
-### 11.1. Bài tập phân tích
+### 11.1. Analysis Exercise
 
-Giả sử dịch vụ có những số liệu sau:
+Suppose a service shows the following metrics:
 
-| Quan sát | Giá trị |
+| Observation | Value |
 | --- | --- |
 | `CqlSession.isClosed()` | `false` |
-| Driver metadata | 1 node UP, 2 node DOWN |
-| Bảng đơn hàng | RF = 3, yêu cầu ghi `QUORUM` |
+| Driver metadata | 1 node UP, 2 nodes DOWN |
+| Orders table | RF = 3, writes require `QUORUM` |
 | Liveness | UP |
 | Readiness | DOWN |
-| Error logs | Nhiều `UnavailableException` |
+| Error logs | Multiple `UnavailableException` |
 
-**Câu hỏi:** có nên restart ứng dụng và đổi health indicator thành `UP` vì session còn mở không?
+**Question:** should you restart the application and change the health indicator to `UP` because the session is still open?
 
-**Phân tích:** Không. Với ba replica và consistency `QUORUM`, cần ít nhất hai replica đáp ứng điều kiện cần thiết; một replica khả dụng thường không đủ cho thao tác ghi. Session chưa đóng không giải quyết thiếu replica. Ưu tiên phục hồi các replica/đường mạng liên quan và kiểm tra keyspace, topology, consistency cùng request path. Liveness UP là hợp lý vì process vẫn hoạt động và có thể phục hồi khi Cassandra trở lại; readiness DOWN phù hợp nếu API không thể hoàn thành chức năng cốt lõi. Sau khi phục hồi, đo tỷ lệ ghi thành công và latency để xác nhận, thay vì chỉ chuyển trạng thái thủ công.
+**Analysis:** No. With three replicas and `QUORUM` consistency, at least two replicas are needed to meet the requirement; one available replica is typically insufficient for a write operation. An unclosed session does not solve missing replicas. Prioritize restoring the affected replicas/network paths and checking the keyspace, topology, consistency, and request path. Liveness UP is appropriate because the process is still functional and can recover when Cassandra returns; readiness DOWN is appropriate if the API cannot fulfill its core function. After recovery, measure write success rate and latency to confirm, rather than just flipping status manually.
 
-Nếu yêu cầu nghiệp vụ cho phép giảm consistency trong một tình huống đặc biệt, đó là quyết định thiết kế về độ nhất quán và rủi ro dữ liệu, cần được đánh giá rõ; không đổi CL tùy tiện chỉ để health chuyển xanh.
+If business requirements allow lowering consistency in a special situation, that is an architectural decision regarding consistency and data risk that must be explicitly evaluated; do not change CL arbitrarily just to make health turn green.
 
-## 12. Checklist trước khi đưa dịch vụ vào vận hành
+## 12. Pre-Production Operations Checklist
 
-- [ ] Sử dụng `CqlSession` do container Spring quản lý, không tạo/đóng theo từng request.
-- [ ] Xác nhận contact points, local datacenter, keyspace, TLS/auth và cấu hình driver theo môi trường.
-- [ ] Phân biệt session open, node UP và khả năng thực hiện query theo consistency.
-- [ ] Có health probes cho liveness/readiness; Cassandra chỉ tham gia readiness khi phù hợp với contract dịch vụ.
-- [ ] Có startup budget và graceful shutdown phù hợp, không khiến outage Cassandra dẫn đến restart loop.
-- [ ] Có metric HTTP/API, latency/timeout của CQL, pool và node; có server metrics từ Cassandra.
-- [ ] Có dashboard/alert dựa trên tỷ lệ lỗi, p95/p99 và các tín hiệu cluster, không chỉ tổng số node UP.
-- [ ] Log/trace có correlation ID và loại thao tác; không lộ dữ liệu nhạy cảm hoặc dùng metric labels có cardinality cao.
-- [ ] Có runbook đối chiếu driver metadata, Cassandra server, CL/RF và truy vấn thực tế.
-- [ ] Đã thử các kịch bản cluster lỗi và phục hồi, đặc biệt consistency và retry có giới hạn.
-- [ ] Không dùng truy vấn nặng, scan toàn bảng hoặc ghi mới vào mỗi health probe.
-- [ ] Xác minh health và metrics được giới hạn truy cập trong production.
+- [ ] Use a Spring-managed `CqlSession` container bean; do not create/close per request.
+- [ ] Verify contact points, local datacenter, keyspace, TLS/auth, and driver configuration per environment.
+- [ ] Distinguish session open, node UP, and ability to execute queries at the required consistency level.
+- [ ] Configure health probes for liveness/readiness; include Cassandra in readiness only when aligned with the service contract.
+- [ ] Configure appropriate startup budget and graceful shutdown so a Cassandra outage does not cause a restart loop.
+- [ ] Collect HTTP/API metrics, CQL latency/timeouts, pool and node metrics; collect Cassandra server metrics.
+- [ ] Build dashboards/alerts based on error rate, p95/p99, and cluster signals, not solely total UP node count.
+- [ ] Include correlation ID and operation type in logs/traces; do not expose sensitive data or use high-cardinality metric labels.
+- [ ] Maintain a runbook to cross-check driver metadata, Cassandra server state, CL/RF, and actual queries.
+- [ ] Test cluster failure and recovery scenarios, especially consistency behavior and bounded retries.
+- [ ] Do not execute heavy queries, full table scans, or new writes inside every health probe.
+- [ ] Verify that health details and metrics access are restricted in production.
 
-**Ghi nhớ:** trong Spring Data Cassandra, **session mở** là điều kiện về vòng đời, **node UP** là quan sát cục bộ của driver, còn **ứng dụng sẵn sàng** là cam kết phục vụ workload cụ thể. Một hệ thống quan sát tốt kết hợp cả ba tầng với thành công của truy vấn, mức consistency và độ trễ thực tế; nhờ đó nhóm vận hành tìm đúng nguyên nhân và khôi phục dịch vụ mà không tạo thêm tải hoặc đánh mất tính đúng đắn dữ liệu.
+**Key takeaway:** in Spring Data Cassandra, **an open session** is a lifecycle condition, **an UP node** is a local driver observation, and **application readiness** is a commitment to serve a specific workload. A strong observability setup combines all three layers with query success, consistency level, and actual latency; this enables operations teams to find the right root cause and restore service without adding load or compromising data correctness.

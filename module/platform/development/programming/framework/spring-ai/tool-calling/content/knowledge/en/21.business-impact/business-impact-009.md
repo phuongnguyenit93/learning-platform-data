@@ -1,111 +1,111 @@
-# Khôi phục sau khi ứng dụng dừng giữa chuỗi hành động
+# Recovering When an Application Stops Mid-Action Chain
 
-Một yêu cầu AI có thể dẫn đến nhiều hành động nghiệp vụ nối tiếp nhau: kiểm tra tồn kho, giữ hàng, thu tiền, tạo vận đơn và gửi thông báo. Nếu tiến trình ứng dụng dừng sau khi đã giữ hàng hoặc thu tiền nhưng trước khi ghi nhận bước tiếp theo, việc gửi lại toàn bộ prompt và chạy lại tool loop có thể tạo ra tác động phụ trùng lặp.
+An AI request can trigger multiple sequential business actions: checking stock, reserving inventory, capturing payment, creating a shipment, and sending notifications. If the application process stops after reserving stock or capturing payment but before recording the next step, re-sending the entire prompt and re-running the tool loop can produce duplicate side effects.
 
-Muốn khôi phục an toàn, ứng dụng phải lưu trạng thái workflow và kết quả từng bước vào nơi lưu trữ bền vững. Conversation history giúp mô hình hiểu ngữ cảnh, nhưng không thể thay thế operation ledger. Khi ứng dụng khởi động lại, worker đọc trạng thái đã lưu, xác định bước nào đã hoàn tất, bước nào cần đối soát và bước nào có thể chạy lại bằng idempotency key.
+To recover safely, the application must persist workflow state and per-step outcomes to durable storage. Conversation history helps the model understand context, yet it cannot replace an operation ledger. When the application restarts, a worker reads the persisted state, determines which steps completed, which need reconciliation, and which can rerun using an idempotency key.
 
-Spring AI cung cấp cơ chế gọi tool và điều phối vòng lặp; trách nhiệm khôi phục một chuỗi hành động nghiệp vụ thuộc về ứng dụng. Với chuỗi nhiều bước có side effect, hãy thiết kế như một durable workflow hoặc saga thay vì coi một lần gọi `ChatClient.call()` là một giao dịch nguyên tử.
+Spring AI provides tool invocation and loop orchestration; responsibility for recovering a chain of business actions rests with the application. For multi-step chains with side effects, design them as a durable workflow or saga instead of treating a single `ChatClient.call()` as an atomic transaction.
 
-## Vì sao tool loop không tự khôi phục được workflow?
+## Why Cannot the Tool Loop Recover a Workflow Automatically?
 
-Trong Spring AI 2.x, `ToolCallingAdvisor` điều phối các lượt gọi mô hình và thực thi `ToolCallback` qua `ToolCallingManager`. Vòng lặp giữ lịch sử message để mô hình nhận kết quả tool ở lượt tiếp theo. Trạng thái này phục vụ một lần tương tác đang chạy; nó không tự ghi lại toàn bộ tiến trình nghiệp vụ để khôi phục sau khi JVM bị kill, container bị thay thế hoặc máy chủ mất điện.
+In Spring AI 2.x, `ToolCallingAdvisor` orchestrates model turns and executes `ToolCallback` via `ToolCallingManager`. The loop retains message history so the model receives tool results on the next turn. That state serves a single active interaction; it does not automatically persist full business progress to recover after a JVM kill, container replacement, or power loss.
 
-Vị trí của vòng tool calling khác nhau theo phiên bản:
+Where the tool-calling loop resides varies by version:
 
-| Phiên bản | Cách thực thi | Khi cần quan sát và checkpoint từng iteration |
+| Version | Execution Mechanism | When Observing and Checkpointing Each Iteration |
 | --- | --- | --- |
-| Spring AI 1.x | Vòng tool execution nằm bên trong `ChatModel` thông qua `ToolCallingManager` | Dùng user-controlled execution, ví dụ tắt `internalToolExecutionEnabled` trong `ToolCallingChatOptions`, rồi tự điều khiển từng lượt. |
-| Spring AI 2.x | `ToolCallingAdvisor` quản lý vòng lặp trong advisor chain của `ChatClient` | Dùng user-controlled execution bằng cách tắt auto-registration cho request (`AdvisorParams.toolCallingAdvisorAutoRegister(false)`) hoặc xây dựng advisor/orchestrator phù hợp. |
+| Spring AI 1.x | Tool execution loop runs inside `ChatModel` via `ToolCallingManager` | Use user-controlled execution, e.g., disable `internalToolExecutionEnabled` in `ToolCallingChatOptions` and drive each turn manually. |
+| Spring AI 2.x | `ToolCallingAdvisor` manages the loop inside `ChatClient`'s advisor chain | Use user-controlled execution by disabling auto-registration per request (`AdvisorParams.toolCallingAdvisorAutoRegister(false)`) or building a custom advisor/orchestrator. |
 
-Các tùy chọn điều khiển vòng lặp giúp ứng dụng quan sát từng tool call, nhưng bản thân chúng vẫn không tạo ra durable workflow. Dù dùng phiên bản nào, ứng dụng vẫn phải persist operation ledger, idempotency key và kết quả side effect. Khi tool callback chỉ tạo một workflow nền, có thể giữ vòng tự động; khi mỗi iteration cần được checkpoint riêng, hãy sở hữu vòng lặp ở tầng ứng dụng.
+Loop-control options let the application observe every tool call, yet by themselves they still do not create a durable workflow. Regardless of version, the application must persist an operation ledger, idempotency keys, and side-effect outcomes. When a tool callback merely initiates a background workflow, the automatic loop can remain; when each iteration needs its own checkpoint, own the loop at the application layer.
 
-Ví dụ workflow tạo đơn hàng:
+Example order-creation workflow:
 
-1. Kiểm tra sản phẩm và giá.
-2. Giữ tồn kho.
-3. Thu tiền.
-4. Tạo vận đơn.
-5. Gửi thông báo xác nhận.
+1. Validate products and pricing.
+2. Reserve inventory.
+3. Capture payment.
+4. Create shipment.
+5. Send confirmation notification.
 
-Giả sử bước 2 và 3 đã hoàn tất, sau đó tiến trình dừng trước khi lưu kết quả bước 3. Khi chạy lại, ứng dụng không thể chỉ nhìn vào conversation history rồi suy luận rằng khoản tiền đã được thu hay chưa. Nếu gọi lại API thu tiền bằng một request mới, khách hàng có thể bị tính phí hai lần.
+Suppose steps 2 and 3 completed, and then the process stopped before persisting step 3's outcome. On restart, the application cannot simply look at conversation history and infer whether funds were captured. Calling the payment capture API again with a new request could charge the customer twice.
 
-Có ba trạng thái khác nhau cần phân biệt:
+Three distinct states must be distinguished:
 
-| Trạng thái | Ý nghĩa | Cách khôi phục |
+| State | Meaning | How to Recover |
 | --- | --- | --- |
-| Đã xác nhận hoàn tất | Kết quả bước và external reference đã được lưu bền vững | Bỏ qua bước này và tiếp tục bước kế tiếp. |
-| Chưa bắt đầu | Chưa ghi nhận intent hoặc chưa gọi hệ thống đích | Có thể claim và thực thi bước. |
-| Không rõ kết quả | Đã gửi request ra ngoài nhưng tiến trình dừng trước khi lưu kết quả | Đối soát với hệ thống đích hoặc retry bằng cùng idempotency key. |
+| Confirmed completed | Step outcome and external reference are durably persisted | Skip this step and advance to the next step. |
+| Not started | No intent recorded and target system never called | Claim and execute the step. |
+| Outcome unknown | Request sent externally, yet process stopped before persisting result | Reconcile with the target system or retry with the same idempotency key. |
 
-Không được coi trạng thái “không rõ kết quả” là “thất bại”. Đây là khoảng trống phổ biến giữa side effect bên ngoài và commit dữ liệu nội bộ.
+Never treat "outcome unknown" as "failed." This is a common gap between external side effects and local database commits.
 
-## Conversation history khác workflow state
+## Conversation History Differs from Workflow State
 
-Conversation history lưu message của người dùng, assistant, tool call và tool response. Workflow state lưu những gì đã thực sự xảy ra trong nghiệp vụ: hàng đã giữ chưa, giao dịch thanh toán có mã nào, vận đơn đã tạo chưa và bước tiếp theo là gì.
+Conversation history stores user, assistant, tool call, and tool response messages. Workflow state stores what actually happened in the business domain: whether stock was reserved, what transaction ID payment has, whether a shipment was created, and what step comes next.
 
-| Dữ liệu | Conversation history | Workflow state / operation ledger |
+| Data | Conversation History | Workflow State / Operation Ledger |
 | --- | --- | --- |
-| Câu hỏi của người dùng | Có | Có thể lưu tham chiếu hoặc bản tóm tắt nếu cần audit. |
-| Tool call arguments | Có thể có trong transcript | Lưu input đã validate và định danh bước nếu cần tái thực thi/đối soát. |
-| Tool response | Có thể có trong transcript | Lưu kết quả nghiệp vụ có cấu trúc và external reference. |
-| Trạng thái side effect | Không đủ tin cậy để kết luận | Nguồn sự thật chính thức. |
-| Retry count, lease, next attempt | Không | Có. |
-| Compensation và reconciliation | Không | Có. |
+| User's question | Yes | Can store a reference or summary if needed for audit. |
+| Tool call arguments | May appear in transcript | Store validated inputs and step identity if needed for replay/reconciliation. |
+| Tool response | May appear in transcript | Store structured business outcomes and external references. |
+| Side-effect status | Not reliable enough to conclude | Authoritative source of truth. |
+| Retry count, lease, next attempt | No | Yes. |
+| Compensation and reconciliation | No | Yes. |
 
-Một model response có thể bị mất sau khi service đã thực thi tool. Ngược lại, conversation history có thể đã lưu một tool call request nhưng callback chưa từng chạy. Vì vậy, không dùng sự xuất hiện của message `ToolResponseMessage` hoặc assistant tool call để kết luận trạng thái database hay payment provider.
+A model response can be lost after a service already executed a tool. Conversely, conversation history may contain a tool call request whose callback never ran. Therefore, never use the presence of a `ToolResponseMessage` or assistant tool call to deduce database or payment provider state.
 
-Khi resume, ứng dụng đọc operation ledger trước. Nếu cần mô hình tiếp tục hội thoại, hãy dựng prompt từ một bản tóm tắt đã được tạo từ trạng thái nghiệp vụ đã xác nhận. Không yêu cầu mô hình tự đoán một side effect có xảy ra hay chưa.
+On resume, the application reads the operation ledger first. If the model must continue the conversation, build the prompt from a summary derived from verified business state. Never ask the model to guess whether a side effect occurred.
 
-## Mô hình hóa workflow thành các bước bền vững
+## Modeling Workflows as Durable Steps
 
-Thay vì lưu một cờ `completed` cho toàn bộ chuỗi, hãy lưu từng bước. Mỗi bước có một định danh ổn định và một trạng thái riêng.
+Instead of storing a single `completed` flag for the whole chain, persist individual steps. Each step has a stable identifier and its own status.
 
-Ví dụ workflow tạo đơn:
+Example order workflow:
 
-| Thứ tự | Step key | Hành động | Kết quả cần lưu |
+| Order | Step Key | Action | Outcome to Persist |
 | ---: | --- | --- | --- |
-| 1 | `VALIDATE_ORDER` | Kiểm tra dữ liệu và giá | Phiên bản giá, tổng tiền, điều kiện hợp lệ. |
-| 2 | `RESERVE_STOCK` | Giữ tồn kho | Reservation ID, thời hạn giữ hàng. |
-| 3 | `CAPTURE_PAYMENT` | Thu tiền | Payment ID, trạng thái, số tiền và currency. |
-| 4 | `CREATE_SHIPMENT` | Tạo vận đơn | Shipment ID, tracking number. |
-| 5 | `SEND_CONFIRMATION` | Gửi thông báo | Notification ID hoặc delivery status. |
+| 1 | `VALIDATE_ORDER` | Validate data and pricing | Price version, total amount, eligibility checks. |
+| 2 | `RESERVE_STOCK` | Reserve inventory | Reservation ID, hold expiration. |
+| 3 | `CAPTURE_PAYMENT` | Capture funds | Payment ID, status, amount, and currency. |
+| 4 | `CREATE_SHIPMENT` | Create shipment | Shipment ID, tracking number. |
+| 5 | `SEND_CONFIRMATION` | Send notification | Notification ID or delivery status. |
 
-Mỗi step cần có:
+Each step needs:
 
-- `workflowId`: định danh workflow.
-- `stepKey`: tên bước ổn định trong phiên bản workflow.
-- `status`: trạng thái hiện tại.
-- `idempotencyKey`: khóa ổn định cho một hành động logic.
-- `attemptCount` và `nextAttemptAt`: kiểm soát retry.
-- `requestSnapshot` hoặc tham chiếu đến input đã validate.
-- `resultSnapshot` hoặc external reference sau khi thực thi.
+- `workflowId`: workflow identifier.
+- `stepKey`: stable step name within the workflow version.
+- `status`: current status.
+- `idempotencyKey`: stable key for a single logical action.
+- `attemptCount` and `nextAttemptAt`: retry control.
+- `requestSnapshot` or reference to validated inputs.
+- `resultSnapshot` or external reference after execution.
 - `startedAt`, `completedAt`, `lastErrorCode`.
-- `leaseOwner`, `leaseUntil` và `version` để phối hợp worker.
+- `leaseOwner`, `leaseUntil`, and `version` for worker coordination.
 
-Không lưu toàn bộ prompt, ToolContext hoặc dữ liệu cá nhân vào operation ledger nếu không cần thiết. Chỉ lưu payload tối thiểu để tiếp tục nghiệp vụ; mã hóa các trường nhạy cảm và áp dụng retention phù hợp.
+Do not store full prompts, `ToolContext`, or personal data in the operation ledger unnecessarily. Persist only the minimal payload needed to resume business logic; encrypt sensitive fields and enforce appropriate retention.
 
-### Bảng trạng thái gợi ý
+### Suggested Status Table
 
-Workflow có thể dùng các trạng thái:
+Workflows can use these statuses:
 
-| Status | Ý nghĩa |
+| Status | Meaning |
 | --- | --- |
-| `ACCEPTED` | Đã nhận yêu cầu và lưu workflow. |
-| `RUNNING` | Có worker đang xử lý. |
-| `WAITING_RETRY` | Có bước lỗi tạm thời và chờ đến thời điểm retry. |
-| `WAITING_APPROVAL` | Đang chờ người có thẩm quyền xác nhận. |
-| `NEEDS_RECONCILIATION` | Kết quả side effect chưa rõ hoặc cần đối soát thủ công. |
-| `COMPENSATING` | Đang thực hiện các hành động bù. |
-| `SUCCEEDED` | Tất cả bước bắt buộc đã hoàn tất. |
-| `FAILED` | Workflow dừng do lỗi không thể tự phục hồi. |
-| `COMPENSATED` | Các bước cần bù đã được xử lý thành công. |
-| `CANCELLED` | Workflow đã được hủy trước khi có thêm side effect. |
+| `ACCEPTED` | Request accepted and workflow persisted. |
+| `RUNNING` | A worker is actively processing. |
+| `WAITING_RETRY` | A step hit a transient error and awaits retry time. |
+| `WAITING_APPROVAL` | Awaiting confirmation from an authorized person. |
+| `NEEDS_RECONCILIATION` | Side-effect outcome unclear or requires manual reconciliation. |
+| `COMPENSATING` | Executing compensating actions. |
+| `SUCCEEDED` | All required steps completed. |
+| `FAILED` | Workflow stopped due to an unrecoverable error. |
+| `COMPENSATED` | Steps needing compensation succeeded. |
+| `CANCELLED` | Workflow canceled before further side effects occurred. |
 
-Mỗi step có thể dùng `PENDING`, `IN_PROGRESS`, `SUCCEEDED`, `RETRYABLE_FAILURE`, `TERMINAL_FAILURE`, `UNKNOWN_OUTCOME`, `COMPENSATION_PENDING` và `COMPENSATED`. Việc tách `UNKNOWN_OUTCOME` khỏi `FAILED` giúp worker không vô tình thực hiện lại một thao tác có thể đã thành công.
+Each step can use `PENDING`, `IN_PROGRESS`, `SUCCEEDED`, `RETRYABLE_FAILURE`, `TERMINAL_FAILURE`, `UNKNOWN_OUTCOME`, `COMPENSATION_PENDING`, and `COMPENSATED`. Separating `UNKNOWN_OUTCOME` from `FAILED` prevents workers from accidentally re-running an operation that may already have succeeded.
 
-## Operation ledger là nguồn sự thật
+## The Operation Ledger Is the Source of Truth
 
-Một schema đơn giản có thể tách workflow và step:
+A simple schema can separate workflows and steps:
 
 ```sql
 CREATE TABLE business_workflow (
@@ -146,13 +146,13 @@ CREATE TABLE workflow_step (
 );
 ```
 
-Đây là schema khởi đầu, không phải một chuẩn bắt buộc. Có thể bổ sung bảng `workflow_event`, `outbox_event`, `workflow_compensation` hoặc bảng audit tùy yêu cầu. Nếu một step có nhiều lần gọi con, hãy dùng bảng invocation riêng thay vì ghi đè một `external_reference`.
+This is a starter schema, not a mandatory standard. You can add `workflow_event`, `outbox_event`, `workflow_compensation`, or audit tables as needed. If a step performs multiple sub-invocations, use a dedicated invocation table instead of overwriting a single `external_reference`.
 
-`workflow_version` giúp biết logic nào đã tạo workflow. Khi triển khai phiên bản mới, worker phải tiếp tục workflow cũ theo định nghĩa tương thích hoặc có migration rõ ràng; không âm thầm diễn giải lại step cũ bằng code mới có ý nghĩa khác.
+`workflow_version` identifies which logic created the workflow. When deploying new code versions, workers must continue older workflows under compatible definitions or explicit migrations; never silently reinterpret old steps using new code with altered semantics.
 
-## Ghi intent trước, gọi hệ thống đích sau
+## Record Intent First, Call Target System Second
 
-Mỗi side effect nên có một bản ghi intent được commit trước khi gọi hệ thống bên ngoài. Sau đó callback gọi provider bằng idempotency key ổn định và lưu kết quả.
+Every side effect should have a committed intent record before calling the external system. Then the callback calls the provider using a stable idempotency key and persists the outcome.
 
 ```mermaid
 sequenceDiagram
@@ -162,30 +162,30 @@ sequenceDiagram
 
     Worker->>DB: Claim CAPTURE_PAYMENT
     DB-->>Worker: Lease + idempotency key
-    Worker->>DB: Lưu intent / IN_PROGRESS
+    Worker->>DB: Persist intent / IN_PROGRESS
     DB-->>Worker: Commit
     Worker->>API: Capture payment + idempotency key
     API-->>Worker: Payment ID + status
-    Worker->>DB: Lưu external reference + SUCCEEDED
+    Worker->>DB: Save external reference + SUCCEEDED
     DB-->>Worker: Commit
 ```
 
-Nếu tiến trình dừng sau khi provider đã thu tiền nhưng trước khi bước `SUCCEEDED` được commit, step ở trạng thái `IN_PROGRESS` hoặc `UNKNOWN_OUTCOME`. Khi lease hết hạn, worker mới phải đối soát hoặc retry bằng cùng idempotency key. Provider có hỗ trợ idempotency sẽ trả lại kết quả của thao tác logic cũ thay vì tạo giao dịch mới.
+If the process crashes after the provider captured payment but before `SUCCEEDED` commits, the step stays in `IN_PROGRESS` or `UNKNOWN_OUTCOME`. When the lease expires, a new worker must reconcile or retry using the exact same idempotency key. Providers supporting idempotency will return the outcome of the original logical operation rather than creating a new transaction.
 
-Không dùng `attemptCount` để tạo idempotency key mới cho mỗi retry. Nếu mỗi lần thử có key mới, provider sẽ coi đó là thao tác mới và có thể thu tiền nhiều lần. Key nên gắn với workflow và step, ví dụ `workflowId:CAPTURE_PAYMENT:v1`.
+Never use `attemptCount` to generate a new idempotency key on every retry. If each attempt gets a fresh key, the provider treats it as a new operation and may charge multiple times. Bind keys to the workflow and step, such as `workflowId:CAPTURE_PAYMENT:v1`.
 
-## Idempotency: retry mà không lặp side effect
+## Idempotency: Retrying Without Repeating Side Effects
 
-Trong hệ thống phân tán, worker có thể không biết request trước đã đến hệ thống đích hay chưa. Retry là điều cần thiết, nhưng retry an toàn cần idempotency.
+In distributed systems, workers may not know whether a prior request reached the target system. Retries are necessary, and safe retries require idempotency.
 
-Một operation được xem là idempotent khi thực hiện lại với cùng định danh logic không tạo thêm tác động mới và trả về kết quả tương đương. Ví dụ:
+An operation is idempotent when re-executing it with the same logical identity creates no additional effects and returns an equivalent outcome. Examples:
 
-- `reserveStock(orderId, sku)` chỉ tạo một reservation cho cùng order/sku.
-- `capturePayment(orderId, paymentAttemptId)` chỉ capture một lần cho cùng payment attempt.
-- `createShipment(orderId)` không tạo vận đơn thứ hai nếu một vận đơn đã được tạo cho order đó.
-- `sendConfirmation(orderId, notificationType)` không gửi nhiều email giống nhau khi worker retry.
+- `reserveStock(orderId, sku)` creates only one reservation for the same order/SKU.
+- `capturePayment(orderId, paymentAttemptId)` captures only once for the same payment attempt.
+- `createShipment(orderId)` does not create a second shipment if one already exists for that order.
+- `sendConfirmation(orderId, notificationType)` does not send duplicate emails when a worker retries.
 
-### Tạo idempotency key ổn định
+### Generating a Stable Idempotency Key
 
 ```java
 import java.util.UUID;
@@ -201,27 +201,27 @@ public record StepIdentity(
 }
 ```
 
-Khóa phải được lưu trong ledger trước khi thực thi và được dùng lại qua mọi lần retry. Nếu người dùng gửi lại cùng yêu cầu, API tạo workflow cũng cần idempotency key riêng để không tạo hai workflow tương đương.
+Keys must be persisted in the ledger before execution and reused across every retry. If a user resubmits the same request, the workflow submission API also needs its own idempotency key to avoid spawning two equivalent workflows.
 
-### Nếu hệ thống đích không hỗ trợ idempotency
+### When the Target System Does Not Support Idempotency
 
-Ưu tiên gửi một `clientReference` duy nhất do ứng dụng tạo và dùng nó để tra cứu trước khi retry. Ví dụ, trước khi gọi lại `createShipment`, truy vấn partner API theo `clientReference` hoặc order reference. Nếu đã có vận đơn, lưu external reference vào ledger và tiếp tục.
+Prefer passing a unique application-generated `clientReference` and querying by it before retrying. For example, before calling `createShipment` again, query the partner API by `clientReference` or order reference. If a shipment already exists, store the external reference in the ledger and continue.
 
-Nếu không thể truy vấn và cũng không có idempotency key, không thể đảm bảo retry không tạo side effect trùng. Hãy chuyển step sang `NEEDS_RECONCILIATION`, yêu cầu đối soát thủ công hoặc thiết kế adapter có cơ chế deduplication ở phía mình. Không tự động retry vô hạn một thao tác không thể xác định kết quả.
+If neither querying nor idempotency keys are available, retries cannot guarantee avoiding duplicate side effects. Move the step to `NEEDS_RECONCILIATION`, require manual reconciliation, or design an adapter with local deduplication. Never infinitely auto-retry an operation whose outcome cannot be verified.
 
-## Ranh giới transaction: không giữ transaction khi gọi model hoặc API bên ngoài
+## Transaction Boundaries: Never Hold Transactions During Model or External API Calls
 
-Không mở một database transaction dài bao trùm toàn bộ tool loop, model request và HTTP call. Những thao tác này có thời gian không xác định; giữ transaction lâu sẽ giữ connection/lock và vẫn không thể rollback side effect đã xảy ra ở hệ thống khác.
+Never open a long database transaction spanning the entire tool loop, model requests, and HTTP calls. Those operations have unbounded durations; holding transactions open ties up connections/locks and still cannot roll back side effects committed in external systems.
 
-Hãy dùng các transaction ngắn:
+Use short transactions instead:
 
-1. Transaction A: tạo workflow, các step ban đầu và outbox event.
-2. Transaction B: claim workflow/step, tăng version/attempt và ghi intent.
-3. Không có database transaction mở: gọi model hoặc service bên ngoài.
-4. Transaction C: ghi kết quả, external reference và trạng thái step.
-5. Transaction D: xác định bước tiếp theo hoặc ghi compensation/outbox event.
+1. Transaction A: create the workflow, initial steps, and outbox event.
+2. Transaction B: claim the workflow/step, increment version/attempt, and record intent.
+3. No open database transaction: call the model or external service.
+4. Transaction C: persist the result, external reference, and step status.
+5. Transaction D: determine the next step or write compensation/outbox events.
 
-Ví dụ transaction tạo workflow:
+Example workflow creation transaction:
 
 ```java
 import java.util.UUID;
@@ -266,15 +266,15 @@ public class WorkflowSubmissionService {
 }
 ```
 
-Ví dụ giả định unique constraint `(tenant_id, idempotency_key)` và xử lý race condition khi hai request gửi đồng thời cùng key. Trong code thực tế, bắt duplicate-key violation ở ranh giới transaction rồi đọc lại workflow đã tồn tại; không dựa vào `find` trước `insert` như một biện pháp chống race duy nhất.
+This example assumes a unique constraint `(tenant_id, idempotency_key)` and handles race conditions when two concurrent requests send the same key. In real code, catch duplicate-key violations at the transaction boundary and reload the existing workflow; do not rely solely on `find` before `insert` for race protection.
 
-Không đặt `.call()` hoặc HTTP request vào bên trong method `@Transactional` này. Transaction chỉ ghi trạng thái ban đầu và sự kiện để worker xử lý sau commit.
+Never place `.call()` or HTTP requests inside this `@Transactional` method. The transaction only records initial state and events for workers to process after commit.
 
-## Dùng transactional outbox để không mất yêu cầu khởi chạy
+## Using Transactional Outbox to Avoid Losing Launch Requests
 
-Một lỗi thường gặp là commit workflow vào database rồi publish message lên broker. Nếu ứng dụng dừng giữa hai thao tác, workflow tồn tại nhưng không có message để worker xử lý. Làm ngược lại cũng có thể tạo message trỏ đến workflow chưa được commit.
+A common bug is committing a workflow to the database and then publishing a message to a broker. If the application crashes between the two operations, the workflow exists without a message for workers to pick up. Doing it in reverse can emit a message pointing to an uncommitted workflow.
 
-Transactional outbox giải quyết khoảng trống đó bằng cách ghi workflow và outbox event trong cùng một database transaction. Một publisher đọc các outbox record chưa gửi và phát lên broker. Việc phát có thể lặp, nên consumer vẫn phải idempotent.
+A transactional outbox closes that gap by writing the workflow and outbox event in the same database transaction. A publisher reads unsent outbox records and dispatches them to the broker. Publishing may repeat, so consumers must still be idempotent.
 
 ```mermaid
 flowchart LR
@@ -288,26 +288,26 @@ flowchart LR
     H --> I[Persist result]
 ```
 
-Spring Modulith Event Publication Registry có thể hỗ trợ ghi publication record cùng transaction và cho phép resubmit các publication chưa hoàn tất. Với broker hoặc outbox tự xây dựng, cần đảm bảo event được publish lại sau crash và consumer có deduplication. Không xem broker delivery là exactly-once.
+Spring Modulith's Event Publication Registry can persist publication records within the same transaction and resubmit incomplete publications. With a broker or custom outbox, ensure events can be republished after crashes and consumers deduplicate them. Never treat broker delivery as strictly once.
 
-## Worker khôi phục sau khi ứng dụng khởi động lại
+## Workers Recovering After Application Restarts
 
-Worker không nên chỉ quét các workflow có status `FAILED`. Khi tiến trình chết đột ngột, workflow có thể vẫn mang status `RUNNING` hoặc step có `IN_PROGRESS`. Lease giúp xác định worker cũ không còn sở hữu công việc sau một khoảng thời gian.
+Workers must not scan only workflows in `FAILED` status. When a process dies abruptly, a workflow may still have status `RUNNING` or a step in `IN_PROGRESS`. Leases let workers determine that a previous worker no longer owns the job after a timeout window.
 
-Quy trình recovery:
+Recovery workflow:
 
-1. Tìm workflow có step `PENDING`, `RETRYABLE_FAILURE` đến hạn hoặc `IN_PROGRESS` có lease hết hạn.
-2. Claim bằng một thao tác atomic/optimistic lock để chỉ một worker được sở hữu tại một thời điểm.
-3. Gia hạn lease khi xử lý lâu; worker cũ không được commit nếu lease/version của nó đã hết hiệu lực.
-4. Đọc step đã lưu. Bỏ qua step `SUCCEEDED`.
-5. Với `UNKNOWN_OUTCOME`, đối soát hệ thống đích trước khi quyết định retry.
-6. Với step chưa bắt đầu, ghi intent rồi thực thi.
-7. Lưu kết quả và cập nhật workflow trong transaction ngắn.
-8. Tiếp tục step tiếp theo hoặc chuyển sang retry/compensation/reconciliation.
+1. Find workflows with `PENDING` steps, due `RETRYABLE_FAILURE` steps, or `IN_PROGRESS` steps whose leases expired.
+2. Claim via an atomic/optimistic-lock operation so only one worker holds ownership at a time.
+3. Renew leases during long operations; an old worker must fail to commit if its lease/version expired.
+4. Read stored steps. Skip `SUCCEEDED` steps.
+5. For `UNKNOWN_OUTCOME`, reconcile with the target system before deciding to retry.
+6. For unstarted steps, persist intent before executing.
+7. Save results and update workflow state inside short transactions.
+8. Advance to the next step or branch to retry/compensation/reconciliation.
 
-### Claim bằng lease và optimistic locking
+### Claiming with Leases and Optimistic Locking
 
-Ví dụ repository có thể claim một workflow bằng conditional update:
+A repository can claim a workflow using a conditional update:
 
 ```sql
 UPDATE business_workflow
@@ -323,17 +323,17 @@ WHERE id = :workflowId
   AND (lease_until IS NULL OR lease_until < CURRENT_TIMESTAMP);
 ```
 
-Nếu số dòng cập nhật bằng 1, worker đã claim thành công. Nếu bằng 0, workflow đã được worker khác claim hoặc version đã thay đổi. Worker phải đọc lại trạng thái, không được tiếp tục theo dữ liệu cũ.
+If the updated row count is 1, the worker claimed successfully. If 0, another worker claimed the workflow or the version changed. The worker must reload state and never continue with stale data.
 
-Lease không đủ nếu worker cũ vẫn chạy sau khi lease hết hạn. Dùng `version` hoặc fencing token tăng đơn điệu; mọi lần ghi kết quả phải kèm token đã claim. Database từ chối ghi từ worker có token cũ. Với hệ thống đích hỗ trợ fencing/version, truyền token đến đó để ngăn stale worker tạo side effect sau khi mất lease.
+Leases alone are insufficient if an old worker continues running after its lease expires. Use a monotonically increasing `version` or fencing token; every result write must include the claimed token. The database rejects writes carrying stale tokens. For target systems supporting fencing/versioning, pass the token downstream to prevent stale workers from creating side effects after losing their lease.
 
-### Heartbeat và thời hạn lease
+### Heartbeats and Lease Duration
 
-Nếu một bước có thể chạy lâu hơn lease, worker cần gia hạn lease định kỳ. Thời hạn lease phải lớn hơn khoảng heartbeat dự kiến và phù hợp timeout của operation. Khi worker không thể gia hạn, nó phải dừng bắt đầu side effect mới; kết quả đang chờ cần được đối soát bởi worker tiếp theo.
+If a step can run longer than the lease, the worker must renew its lease periodically. Lease duration should exceed the expected heartbeat interval and align with operation timeouts. When a worker fails to renew, it must stop initiating new side effects; any in-flight outcome must be reconciled by the next worker.
 
-Không đặt lease quá ngắn khiến hai worker liên tục giành cùng một workflow. Không đặt lease quá dài khiến công việc chờ lâu sau khi process chết. Hãy đo thời gian xử lý thực tế và chọn giá trị có biên an toàn.
+Do not set leases too short, causing two workers to thrash over the same workflow. Do not set leases too long, leaving jobs stalled after process crashes. Measure actual processing times and choose a duration with a safe margin.
 
-## Pseudocode cho recovery worker
+## Recovery Worker Pseudocode
 
 ```java
 import java.util.UUID;
@@ -341,7 +341,7 @@ import java.util.UUID;
 public void recover(UUID workflowId) {
     ClaimedWorkflow claim = this.workflowTransactions.claim(workflowId, workerId);
     if (claim == null) {
-        return; // Worker khác đang sở hữu hoặc workflow không đến hạn.
+        return; // Another worker owns it or the workflow is not due yet.
     }
 
     try {
@@ -388,83 +388,83 @@ public void recover(UUID workflowId) {
 }
 ```
 
-Đây là pseudocode mô tả thứ tự xử lý, không phải implementation hoàn chỉnh. Các hàm `workflowTransactions` phải mở transaction ngắn và kiểm tra fencing token/version. `stepExecutor.execute(...)` gọi hệ thống đích ngoài transaction. Nếu worker chết giữa hai dòng đó, lease hết hạn và worker sau sẽ đối soát bằng idempotency key.
+This pseudocode illustrates processing order rather than a complete implementation. `workflowTransactions` methods must open short transactions and enforce fencing tokens/versions. `stepExecutor.execute(...)` calls target systems outside any transaction. If the worker crashes between those lines, the lease expires and the next worker reconciles using the idempotency key.
 
-Không bắt mọi exception rồi đánh dấu `FAILED` ngay. Phải phân loại timeout, lỗi mạng không rõ kết quả, lỗi tạm thời, lỗi nghiệp vụ terminal và lỗi quyền. Mỗi loại có chính sách recovery khác nhau.
+Never catch all exceptions and immediately mark `FAILED`. Classify timeouts, ambiguous network errors, transient errors, terminal business errors, and permission errors. Each category has a distinct recovery policy.
 
-## Phân loại retry và giới hạn số lần thử
+## Classifying Retries and Capping Attempts
 
-Không phải lỗi nào cũng retry được:
+Not every error is retryable:
 
-| Nhóm lỗi | Ví dụ | Hướng xử lý |
+| Error Category | Examples | Handling Strategy |
 | --- | --- | --- |
-| Retryable | HTTP 429, 503, timeout trước khi provider nhận request | Retry có backoff, jitter và giới hạn attempt. |
-| Unknown outcome | Socket timeout sau khi gửi lệnh thu tiền; mất kết nối trước khi nhận response | Đối soát hoặc retry cùng idempotency key. |
-| Terminal business error | Hết hàng, đơn đã bị hủy, trạng thái không cho phép | Dừng workflow hoặc bắt đầu compensation theo chính sách. |
-| Authorization error | User/tenant không có quyền | Không retry tự động; ghi audit và dừng. |
-| Invalid input | Arguments sai schema hoặc dữ liệu nghiệp vụ không hợp lệ | Yêu cầu sửa input; không retry cùng payload. |
-| Internal defect | Lỗi lập trình, invariant bị vi phạm | Dừng, cảnh báo vận hành và điều tra. |
+| Retryable | HTTP 429, 503, timeout before provider receives request | Retry with backoff, jitter, and attempt limits. |
+| Unknown outcome | Socket timeout after sending capture command; connection drop before response | Reconcile or retry with the same idempotency key. |
+| Terminal business error | Out of stock, order already canceled, invalid state | Stop workflow or initiate compensation per policy. |
+| Authorization error | User/tenant lacks permission | Do not auto-retry; record audit and stop. |
+| Invalid input | Schema mismatch or invalid business inputs | Request input fix; do not retry same payload. |
+| Internal defect | Programming bug, violated invariant | Stop, alert operators, and investigate. |
 
-Retry nên dùng exponential backoff có jitter, ví dụ 1s, 2s, 4s, 8s với random jitter và max attempt. Đặt `nextAttemptAt` trong ledger thay vì giữ thread ngủ. Khi hết attempt, chuyển `NEEDS_RECONCILIATION` hoặc `FAILED` tùy khả năng xác định side effect.
+Retries should use exponential backoff with jitter—e.g., 1s, 2s, 4s, 8s plus random jitter and a max attempt cap. Schedule `nextAttemptAt` in the ledger instead of sleeping threads. Once attempts are exhausted, transition to `NEEDS_RECONCILIATION` or `FAILED` depending on whether side-effect status can be determined.
 
-Không retry thao tác không idempotent chỉ vì lỗi là HTTP timeout. Timeout không chứng minh provider chưa thực hiện thao tác.
+Never retry a non-idempotent operation solely because the error was an HTTP timeout. A timeout does not prove the provider never executed the operation.
 
-## Dùng Saga để bù các bước đã hoàn tất
+## Using Sagas to Compensate Completed Steps
 
-Một workflow nhiều hệ thống không thể được bảo vệ bằng một database transaction duy nhất. Nếu một bước sau thất bại và nghiệp vụ yêu cầu hoàn tác các bước trước, dùng Saga: mỗi hành động chính có một hành động bù tương ứng.
+A multi-system workflow cannot be protected by one database transaction. If a later step fails and business rules require undoing earlier steps, use a Saga: each forward action has a corresponding compensating action.
 
-Ví dụ:
+Examples:
 
-| Hành động chính | Hành động bù |
+| Forward Action | Compensating Action |
 | --- | --- |
-| Giữ tồn kho | Giải phóng reservation. |
-| Thu tiền | Hoàn tiền hoặc void authorization tùy trạng thái payment. |
-| Tạo vận đơn | Hủy vận đơn nếu carrier cho phép. |
-| Gửi email | Không thể thu hồi email đã gửi; có thể gửi thông báo đính chính. |
+| Reserve stock | Release reservation. |
+| Capture payment | Refund or void authorization depending on payment state. |
+| Create shipment | Cancel shipment if permitted by carrier. |
+| Send email | Cannot unsend an email; send a correction notice if appropriate. |
 
-Compensation không phải rollback vật lý. Nó là một hành động nghiệp vụ mới, có thể thất bại, có phí hoặc cần phê duyệt. Ví dụ hoàn tiền có thể mất thời gian xử lý; carrier có thể không cho hủy vận đơn sau khi đã nhận hàng.
+Compensation is not physical rollback. It is a new business action that can fail, incur fees, or require approval. For example, refunds take time to settle; carriers may refuse shipment cancellation once parcels are picked up.
 
-Khi một bước terminal failure xảy ra:
+When a step hits a terminal failure:
 
-1. Dừng tạo side effect mới.
-2. Đọc danh sách step đã `SUCCEEDED` theo thứ tự thực thi.
-3. Tạo compensation record cho các bước cần bù theo thứ tự ngược.
-4. Thực thi từng compensation bằng idempotency key riêng.
-5. Lưu trạng thái từng compensation và retry an toàn nếu cần.
-6. Khi tất cả compensation hoàn tất, chuyển workflow sang `COMPENSATED`; nếu có bước không thể bù, chuyển `NEEDS_RECONCILIATION`.
+1. Stop creating new forward side effects.
+2. Read the list of `SUCCEEDED` steps in execution order.
+3. Create compensation records for steps requiring compensation in reverse order.
+4. Execute each compensation with its own idempotency key.
+5. Persist each compensation's status and retry safely if needed.
+6. Once all compensations finish, mark the workflow `COMPENSATED`; if any step cannot be compensated, move to `NEEDS_RECONCILIATION`.
 
-Không chạy compensation cho một step `UNKNOWN_OUTCOME` trước khi đối soát. Nếu chưa biết khoản tiền đã được thu hay chưa, gọi hoàn tiền có thể tạo giao dịch ngược sai hoặc không có giao dịch gốc.
+Never execute compensation for a step in `UNKNOWN_OUTCOME` before reconciling. If you do not yet know whether funds were captured, issuing a refund could create an erroneous reverse transaction without an original charge.
 
-## Phân biệt retry, resume và compensation
+## Distinguishing Retry, Resume, and Compensation
 
-| Hành động | Mục đích | Điều kiện |
+| Action | Purpose | Precondition |
 | --- | --- | --- |
-| Retry | Thực hiện lại một step chưa hoàn tất | Lỗi retryable hoặc đã xác nhận thao tác trước chưa xảy ra; phải dùng idempotency. |
-| Resume | Tiếp tục từ step kế tiếp chưa hoàn tất | Các step trước đã có kết quả bền vững và hợp lệ. |
-| Reconcile | Xác định kết quả của một side effect không rõ | Đối chiếu external reference/client reference với hệ thống đích. |
-| Compensate | Tạo hành động bù cho các step đã thành công | Workflow không thể tiếp tục và nghiệp vụ yêu cầu bù. |
-| Manual intervention | Chuyển quyết định cho người vận hành/người có thẩm quyền | Không thể xác định kết quả hoặc không có compensation tự động an toàn. |
+| Retry | Re-execute an incomplete step | Retryable error or confirmed prior attempt never ran; must use idempotency. |
+| Resume | Continue from the next incomplete step | Prior steps already have durable, valid outcomes. |
+| Reconcile | Determine the outcome of an ambiguous side effect | Cross-check external/client reference with the target system. |
+| Compensate | Run balancing actions for already-succeeded steps | Workflow cannot proceed and business rules require reversal. |
+| Manual intervention | Escalate decision to an operator/authorized person | Outcome unverifiable or no safe automated compensation exists. |
 
-Không dùng từ “retry workflow” cho tất cả các tình huống. Một workflow có thể cần resume step 4, retry step 3, reconcile step 2 hoặc compensate step 1. Tên trạng thái rõ ràng giúp dashboard và vận hành không nhầm lẫn.
+Do not call every recovery path "retry workflow." A single workflow might need to resume step 4, retry step 3, reconcile step 2, or compensate step 1. Clear status names keep dashboards and operations unambiguous.
 
-## Tích hợp durable workflow với Spring AI
+## Integrating Durable Workflows with Spring AI
 
-`ChatClient` phù hợp để nhận yêu cầu, phân tích ý định và đề xuất hành động. `ToolCallback` nên gọi application service có thể kiểm tra quyền và ghi operation ledger. Với chuỗi dài, API nên tạo workflow rồi trả mã theo dõi; worker thực thi nền.
+`ChatClient` is well suited to accepting requests, analyzing intent, and proposing actions. `ToolCallback` should invoke an application service capable of enforcing permissions and writing to the operation ledger. For long chains, the API should create the workflow and return a tracking ID while workers execute in the background.
 
-Luồng đề xuất:
+Recommended flow:
 
-1. Endpoint xác thực user và tenant.
-2. Ứng dụng tạo `workflowId` cùng idempotency key từ request.
-3. `ChatClient`/mô hình đề xuất plan hoặc gọi tool tạo yêu cầu nghiệp vụ.
-4. Ứng dụng validate plan, quyền, giới hạn và yêu cầu approval.
-5. Transaction lưu workflow, step và outbox event.
-6. Worker claim workflow, gọi tool/service theo từng step và ghi kết quả.
-7. Sau restart, recovery worker tiếp tục từ operation ledger.
-8. Khi hoàn tất, ứng dụng lưu kết quả và có thể gửi bản tóm tắt cho mô hình để tạo phản hồi thân thiện.
+1. Endpoint authenticates user and tenant.
+2. Application generates `workflowId` and request idempotency key.
+3. `ChatClient`/model proposes a plan or calls a tool to create a business request.
+4. Application validates plan, permissions, limits, and requests approval.
+5. Transaction persists workflow, steps, and outbox event.
+6. Workers claim the workflow, call tools/services step-by-step, and record outcomes.
+7. After a restart, recovery workers resume from the operation ledger.
+8. Upon completion, the application saves results and can send a summary to the model to craft a user-friendly response.
 
-Không yêu cầu mô hình tự quyết định rằng một khoản tiền đã thu hoặc một shipment đã tạo chỉ dựa vào transcript. Trạng thái đó phải đến từ ledger hoặc truy vấn đối soát với hệ thống đích.
+Never ask the model to decide whether payment was captured or a shipment was created based solely on the chat transcript. Those facts must come from the ledger or reconciliation queries against target systems.
 
-### Tool callback nên gọi application service
+### Tool Callbacks Should Call an Application Service
 
 ```java
 import org.springframework.ai.chat.model.ToolContext;
@@ -481,9 +481,9 @@ public class OrderWorkflowTools {
         this.workflowSubmissionService = workflowSubmissionService;
     }
 
-    @Tool(description = "Bắt đầu xử lý đơn hàng sau khi ứng dụng xác thực yêu cầu")
+    @Tool(description = "Start order fulfillment after the application validates the request")
     public WorkflowAccepted startOrderFulfillment(
-            @ToolParam(description = "Mã đơn hàng") String orderId,
+            @ToolParam(description = "Order ID") String orderId,
             ToolContext toolContext) {
 
         String tenantId = requiredString(toolContext, "tenantId");
@@ -494,11 +494,11 @@ public class OrderWorkflowTools {
 }
 ```
 
-Tool không trực tiếp gọi liên tiếp payment, inventory và shipping. Nó tạo một workflow đã được kiểm tra. Worker nghiệp vụ mới thực hiện chuỗi hành động có checkpoint và recovery. Nếu yêu cầu chỉ là tra cứu nhẹ, tool có thể gọi service đồng bộ; hãy chuyển sang durable workflow khi chuỗi dài, có side effect hoặc cần tiếp tục sau khi process chết.
+The tool does not call payment, inventory, and shipping directly in sequence. It creates a validated workflow. Business workers then execute the action chain with checkpoints and recovery. If a request is just a lightweight lookup, the tool can call a service synchronously; switch to a durable workflow when the chain is long, has side effects, or must survive process crashes.
 
-`requiredString(...)` là helper đọc khóa bắt buộc từ `ToolContext` và kiểm tra kiểu/giá trị rỗng. `submitFromTool(...)` phải dùng cùng operation ledger và idempotency constraint như endpoint submit; không tạo một đường thực thi bỏ qua quyền hoặc checkpoint chỉ vì yêu cầu đến từ mô hình.
+`requiredString(...)` is a helper reading required keys from `ToolContext` and checking types/non-blank values. `submitFromTool(...)` must share the exact same operation ledger and idempotency constraints as the submission endpoint; never create an execution path that bypasses permissions or checkpoints simply because the request originated from the model.
 
-### Trả mã workflow thay vì giữ request HTTP mở
+### Returning a Workflow ID Instead of Holding the HTTP Request Open
 
 ```java
 import java.util.UUID;
@@ -543,67 +543,67 @@ public class WorkflowController {
 }
 ```
 
-Ví dụ chỉ minh họa API bất đồng bộ. `getStatusForTenant(...)` phải kiểm tra quyền truy cập workflow và tenant; không được để người dùng đoán UUID rồi đọc workflow của người khác. Endpoint submit phải validate header `Idempotency-Key`, giới hạn độ dài/format và xử lý unique constraint khi request trùng.
+This example illustrates an asynchronous API. `getStatusForTenant(...)` must verify workflow access permissions and tenant scope; never allow users to guess UUIDs to read someone else's workflow. The submit endpoint must validate the `Idempotency-Key` header, enforce length/format limits, and handle unique constraint conflicts on duplicate requests.
 
-Client có thể polling endpoint trạng thái hoặc nhận event/SSE khi workflow thay đổi. Việc đóng kết nối HTTP không được tự động hủy workflow đã được chấp nhận, trừ khi nghiệp vụ có một lệnh cancel riêng được xác thực.
+Clients can poll the status endpoint or receive SSE/events when the workflow changes. Closing the HTTP connection must not automatically cancel an accepted workflow unless the business supports an explicit authenticated cancel command.
 
-## Không dùng model call làm transaction coordinator
+## Do Not Use Model Calls as Transaction Coordinators
 
-Model có thể đề xuất bước tiếp theo dựa trên kết quả hiện tại, nhưng quyết định có được phép thực hiện hay không thuộc về orchestrator. Không để một lần sinh câu trả lời điều khiển trực tiếp các side effect không có checkpoint.
+The model may suggest the next step based on current outcomes, yet deciding whether execution is allowed belongs to the orchestrator. Never let a single generated answer directly drive uncheckpointed side effects.
 
-- Persist plan đã được validate trước khi chạy chuỗi dài.
-- Gắn `workflowVersion` và `stepKey` ổn định vào mỗi bước.
-- Nếu model được gọi lại sau restart, đưa vào prompt bản tóm tắt từ ledger và danh sách bước còn được phép; không đưa secret hoặc toàn bộ PII.
-- Không coi tool call ID do provider sinh ra là idempotency key nghiệp vụ. Tool call ID chỉ dùng để ghép request/response trong transcript.
-- Không để model thay đổi thứ tự các step đã thực hiện nếu điều đó làm sai invariant nghiệp vụ.
-- Với quyết định mới từ model, lưu đề xuất và kiểm tra lại quyền, trạng thái và điều kiện trước khi cập nhật workflow plan.
+- Persist the validated plan before executing long chains.
+- Attach `workflowVersion` and stable `stepKey` values to every step.
+- If calling the model again after a restart, feed the prompt a summary from the ledger and the list of remaining permitted steps; omit secrets and full PII.
+- Never treat a provider-generated tool call ID as a business idempotency key. Tool call IDs only correlate requests and responses in the transcript.
+- Never allow the model to reorder already-executed steps if doing so violates business invariants.
+- For new decisions from the model, persist the proposal and re-verify permissions, state, and preconditions before updating the workflow plan.
 
-Nếu workflow cần một nhánh quyết định dựa trên kết quả tool, orchestrator có thể yêu cầu model đề xuất nhánh. Sau đó ứng dụng validate nhánh, persist quyết định và tiếp tục. Nếu process dừng sau khi model trả lời nhưng trước khi lưu quyết định, có thể gọi model lại; nhưng không được lặp side effect đã thực thi.
+If a workflow needs a decision branch based on tool output, the orchestrator can ask the model to propose a branch. The application then validates the branch, persists the decision, and continues. If the process stops after the model responds but before persisting the decision, you can call the model again—without repeating already-executed side effects.
 
-## Xử lý thay đổi phiên bản và dữ liệu workflow
+## Handling Workflow Versioning and Data Evolution
 
-Workflow có thể sống lâu hơn một lần deploy. Code mới có thể đổi tên tool, thay schema, thay chính sách giá hoặc thay cách tính compensation. Vì vậy:
+Workflows can outlive a single deployment. New code may rename tools, change schemas, revise pricing policies, or change compensation calculations. Therefore:
 
-- Lưu `workflowVersion` và phiên bản step.
-- Giữ adapter tương thích cho workflow đang chạy hoặc viết migration rõ ràng.
-- Không dùng lại cùng `stepKey` cho một hành động có ý nghĩa khác.
-- Lưu snapshot giá/điều kiện đã được chấp nhận khi workflow bắt đầu nếu nghiệp vụ yêu cầu tính nhất quán.
-- Đối với workflow cũ không thể tiếp tục tự động, chuyển sang `NEEDS_RECONCILIATION` thay vì diễn giải lại theo code mới.
-- Mã hóa request/result snapshot có PII hoặc dữ liệu tài chính; ưu tiên external reference và dữ liệu tối thiểu.
+- Persist `workflowVersion` and step versions.
+- Maintain compatible handlers for in-flight workflows or write explicit migrations.
+- Never reuse the same `stepKey` for an action with different semantics.
+- Store snapshots of accepted prices/terms when the workflow starts if business consistency demands it.
+- For legacy workflows that cannot continue automatically, transition to `NEEDS_RECONCILIATION` instead of reinterpreting them under new code.
+- Encrypt request/result snapshots containing PII or financial data; prefer external references and minimal data.
 
-Không lưu Java serialized object làm định dạng duy nhất cho workflow lâu dài. Dùng JSON/schema có version hoặc cột dữ liệu ổn định để worker mới có thể đọc workflow cũ.
+Never use Java serialized objects as the sole persistence format for long-lived workflows. Use versioned JSON/schemas or stable columns so new workers can read older workflows.
 
-## Quan sát và vận hành recovery
+## Observability and Recovery Operations
 
-Một workflow bền vững cần dashboard và cảnh báo để đội vận hành biết công việc nào bị mắc kẹt:
+A durable workflow requires dashboards and alerts so operators know which jobs are stuck:
 
-- Số workflow theo status và tenant.
-- Số step `IN_PROGRESS` có lease hết hạn.
-- Số step `UNKNOWN_OUTCOME` và thời gian chờ đối soát.
-- Retry count, thời gian chờ và tỷ lệ retry thành công.
-- Số compensation đang chờ hoặc thất bại.
-- Tuổi của workflow lâu nhất chưa hoàn tất.
-- Lỗi provider, timeout, duplicate idempotency key và lease conflict.
+- Workflow counts by status and tenant.
+- Count of `IN_PROGRESS` steps with expired leases.
+- Count of `UNKNOWN_OUTCOME` steps and reconciliation wait times.
+- Retry counts, wait durations, and retry success rates.
+- Count of pending or failed compensations.
+- Age of the oldest incomplete workflow.
+- Provider errors, timeouts, duplicate idempotency keys, and lease conflicts.
 
-Log/trace nên có `workflowId`, `stepKey`, `attempt`, `workerId`, correlation ID và external reference đã được phép ghi. Không log token, payment data nhạy cảm hoặc payload đầy đủ. Mỗi chuyển trạng thái nên có audit event để có thể dựng lại chuỗi quyết định.
+Logs/traces should include `workflowId`, `stepKey`, `attempt`, `workerId`, correlation ID, and permitted external references. Never log tokens, sensitive payment data, or full payloads. Every state transition should emit an audit event so the decision trail can be reconstructed.
 
-Recovery worker cần giới hạn concurrency, backoff và số workflow xử lý mỗi batch. Khi một workflow lỗi lặp lại, đưa nó vào hàng chờ vận hành thay vì để một worker chiếm tài nguyên liên tục.
+Recovery workers need concurrency caps, backoff, and batch size limits. When a workflow fails repeatedly, route it to an operator queue rather than letting one worker monopolize resources endlessly.
 
-## Kiểm thử các điểm dừng giữa chuỗi hành động
+## Testing Failure Points Mid-Action Chain
 
-Kiểm thử bình thường không đủ. Cần mô phỏng process chết ở các khoảng thời gian nguy hiểm:
+Normal tests are not enough. Simulate process crashes inside dangerous windows:
 
-| Điểm dừng | Trạng thái sau restart | Hành vi mong đợi |
+| Stopping Point | State After Restart | Expected Behavior |
 | --- | --- | --- |
-| Trước khi ghi intent | Step vẫn `PENDING` | Worker claim và thực thi. |
-| Sau khi ghi intent, trước khi gọi provider | `IN_PROGRESS`, chưa có external result | Đối soát; nếu provider xác nhận chưa có thao tác thì retry cùng key. |
-| Provider thành công, trước khi lưu kết quả | `UNKNOWN_OUTCOME` hoặc lease hết hạn | Tra cứu theo idempotency/client reference; không tạo thao tác mới. |
-| Sau khi lưu kết quả, trước khi phát event tiếp theo | Step `SUCCEEDED`, outbox còn pending | Publisher phát lại event; worker bỏ qua step đã thành công. |
-| Worker cũ tiếp tục sau khi lease hết hạn | Version/fencing token cũ | Ghi kết quả bị từ chối; không được cập nhật workflow. |
-| Compensation thành công, trước khi đánh dấu hoàn tất | Compensation có thể đã tác động | Retry cùng compensation idempotency key hoặc đối soát trước. |
-| Ứng dụng deploy phiên bản mới | Workflow version cũ | Dùng handler tương thích hoặc chuyển reconciliation. |
+| Before recording intent | Step remains `PENDING` | Worker claims and executes. |
+| After recording intent, before calling provider | `IN_PROGRESS`, no external result | Reconcile; if provider confirms no operation occurred, retry with same key. |
+| Provider succeeded, before saving result | `UNKNOWN_OUTCOME` or expired lease | Query by idempotency/client reference; do not create a new operation. |
+| After saving result, before emitting next event | Step `SUCCEEDED`, outbox still pending | Publisher resends event; worker skips succeeded step. |
+| Stale worker continues after lease expired | Stale version/fencing token | Result write rejected; workflow remains uncorrupted. |
+| Compensation succeeded, before marking completed | Compensation may have taken effect | Retry with same compensation idempotency key or reconcile first. |
+| Application deploys new version | Older workflow version | Uses compatible handler or moves to reconciliation. |
 
-### Test idempotency cho payment
+### Testing Payment Idempotency
 
 ```java
 @Test
@@ -611,16 +611,16 @@ void retryAfterCrashDoesNotCapturePaymentTwice() {
     String key = "wf-123:CAPTURE_PAYMENT:v1";
 
     paymentProvider.capture("order-123", key);
-    paymentProvider.capture("order-123", key); // mô phỏng worker retry
+    paymentProvider.capture("order-123", key); // simulate worker retry
 
     verify(paymentProvider, times(2)).capture("order-123", key);
     assertThat(fakeProvider.capturedTransactionsFor("order-123")).hasSize(1);
 }
 ```
 
-Test trên giả định fake provider mô phỏng đúng hợp đồng idempotency của nhà cung cấp. Với provider thật, cần integration test ở sandbox để xác nhận cùng key trả lại cùng giao dịch và không capture lần hai.
+This test assumes `fakeProvider` accurately models the provider's idempotency contract. With real providers, run sandbox integration tests to verify that repeating the key returns the existing transaction without a second capture.
 
-### Test recovery bỏ qua step đã hoàn tất
+### Testing Recovery Skipping Completed Steps
 
 ```java
 @Test
@@ -638,57 +638,57 @@ void recoveryContinuesAtNextPendingStep() {
 }
 ```
 
-### Test kết quả không rõ
+### Testing Unknown Outcomes
 
-Giả lập provider đã nhận payment request và hoàn tất capture nhưng worker bị dừng trước khi ghi ledger. Khi recovery chạy, xác minh nó tra cứu theo client reference hoặc gọi lại cùng idempotency key; không sinh key mới và không tạo giao dịch thứ hai.
+Simulate the provider receiving a payment request and completing capture while the worker crashes before updating the ledger. When recovery runs, verify it queries by client reference or retries with the same idempotency key—generating no new key and no second transaction.
 
-Các test khác cần có:
+Additional tests to include:
 
-1. Hai worker cùng claim một workflow: chỉ một worker được nhận lease/version hợp lệ.
-2. Worker cũ ghi sau khi lease bị worker mới claim: fencing token ngăn ghi đè.
-3. Lỗi retryable: `nextAttemptAt` được tính và worker không retry trước hạn.
-4. Lỗi terminal: workflow dừng và tạo compensation theo thứ tự ngược.
-5. Compensation thất bại: workflow vẫn ở `COMPENSATING` hoặc `NEEDS_RECONCILIATION`, không báo `COMPENSATED`.
-6. Outbox publisher chết sau khi broker nhận event nhưng trước khi đánh dấu sent: event có thể phát lại và consumer không lặp side effect.
-7. Request submit lặp cùng idempotency key: trả lại cùng workflow ID.
-8. Request từ tenant khác đọc workflow ID: bị từ chối.
-9. Model được gọi lại sau restart: prompt dựng từ ledger, không lặp step đã thành công.
-10. Workflow cũ gặp code version mới: handler tương thích hoặc chuyển sang reconciliation.
+1. Two workers claim the same workflow concurrently: only one receives a valid lease/version.
+2. Old worker writes after its lease was claimed by a new worker: fencing token blocks overwrite.
+3. Retryable error: `nextAttemptAt` is scheduled and workers do not retry early.
+4. Terminal error: workflow stops and creates compensations in reverse order.
+5. Compensation failure: workflow remains `COMPENSATING` or `NEEDS_RECONCILIATION`, never `COMPENSATED`.
+6. Outbox publisher crashes after broker receives event but before marking sent: event can resend and consumer does not repeat side effects.
+7. Duplicate submit requests with the same idempotency key: returns the same workflow ID.
+8. Request from another tenant reads workflow ID: rejected.
+9. Model invoked again after restart: prompt built from ledger without repeating succeeded steps.
+10. Legacy workflow encounters new code version: compatible handler runs or routes to reconciliation.
 
-## Những sai lầm thường gặp
+## Common Mistakes
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ lưu conversation history | Không biết side effect đã xảy ra chưa | Dùng operation ledger cho từng step. |
-| Retry toàn bộ tool loop | Thu tiền/đặt hàng/gửi thông báo trùng | Resume từ step chưa hoàn tất và dùng idempotency. |
-| Đánh dấu `FAILED` ngay khi timeout | Có thể bỏ sót side effect đã thành công | Dùng `UNKNOWN_OUTCOME` và reconciliation. |
-| Giữ transaction trong lúc gọi provider | Lock/connection kéo dài nhưng không rollback được API ngoài | Dùng transaction ngắn quanh state transition. |
-| Publish event sau commit mà không outbox | Mất sự kiện nếu process chết ở giữa | Ghi outbox trong cùng transaction. |
-| Dùng lease nhưng không có fencing/version | Worker cũ có thể ghi đè kết quả worker mới | Kiểm tra fencing token ở mọi lần commit. |
-| Tạo idempotency key mới theo attempt | Provider coi retry là thao tác mới | Dùng key ổn định theo workflow và step. |
-| Compensation ngay khi kết quả chưa rõ | Hoàn tiền hoặc giải phóng tài nguyên sai | Reconcile trước khi bù. |
-| Xem compensation như rollback | Không xử lý được side effect bên ngoài | Thiết kế compensation như step bền vững, idempotent và retryable. |
-| Dùng model làm nguồn xác nhận trạng thái | Mô hình có thể suy luận sai | Đọc ledger hoặc truy vấn hệ thống đích. |
-| Không version workflow | Deploy mới có thể diễn giải sai workflow cũ | Lưu workflow/step version và giữ handler tương thích. |
+| Storing only conversation history | Cannot tell whether side effects happened | Maintain an operation ledger per step. |
+| Retrying the entire tool loop | Duplicate charges, orders, or notifications | Resume from incomplete step with idempotency. |
+| Marking `FAILED` immediately on timeout | May overlook a succeeded side effect | Use `UNKNOWN_OUTCOME` and reconciliation. |
+| Holding DB transactions while calling providers | Holds locks/connections without rolling back external APIs | Use short transactions around state transitions. |
+| Publishing events after commit without outbox | Events lost if process crashes in between | Write outbox inside the same transaction. |
+| Using leases without fencing/versions | Stale worker can overwrite newer worker's results | Verify fencing tokens on every commit. |
+| Generating a new idempotency key per attempt | Provider treats retries as new operations | Use stable keys scoped to workflow and step. |
+| Compensating while outcome is unclear | Erroneous refunds or resource releases | Reconcile before compensating. |
+| Treating compensation like rollback | Fails to handle external side effects | Design compensation as durable, idempotent, retryable steps. |
+| Using the model as source of state truth | Model can reason inaccurately | Read the ledger or query target systems. |
+| Failing to version workflows | New deployments misinterpret older workflows | Store workflow/step versions and keep compatible handlers. |
 
-## Quy trình triển khai
+## Implementation Rollout Checklist
 
-1. Xác định chuỗi hành động nào có side effect và điểm nào có thể dừng giữa chừng.
-2. Mô hình hóa workflow cùng các step có key ổn định và trạng thái rõ ràng.
-3. Tạo operation ledger, unique idempotency constraint và lưu external reference.
-4. Tạo workflow và outbox event trong cùng transaction.
-5. Dùng worker claim bằng lease/version, heartbeat và fencing token.
-6. Ghi intent trước side effect; gọi provider ngoài transaction; lưu kết quả trong transaction ngắn.
-7. Dùng idempotency key ổn định và reconciliation cho kết quả không rõ.
-8. Phân loại retryable, terminal và authorization errors; đặt backoff và max attempts.
-9. Thiết kế saga compensation cho side effect có thể bù; đưa trường hợp không thể bù vào hàng chờ vận hành.
-10. Tích hợp `ToolCallback` với application service và workflow orchestrator; không để model tự xác nhận kết quả nghiệp vụ.
-11. Kiểm thử crash ở từng ranh giới, request lặp, worker đồng thời, outbox replay và workflow version cũ.
-12. Theo dõi workflow mắc kẹt, lease hết hạn, reconciliation và compensation qua dashboard/audit.
+1. Identify which action chains produce side effects and where crashes can interrupt mid-chain.
+2. Model workflows with steps that carry stable keys and explicit states.
+3. Create an operation ledger, unique idempotency constraints, and external reference storage.
+4. Write workflows and outbox events in the same transaction.
+5. Have workers claim via leases/versions, heartbeats, and fencing tokens.
+6. Persist intent before side effects; call providers outside transactions; persist results in short transactions.
+7. Use stable idempotency keys and reconciliation for ambiguous outcomes.
+8. Classify retryable, terminal, and authorization errors; configure backoff and attempt caps.
+9. Design saga compensations for reversible side effects; route non-compensable cases to operator queues.
+10. Integrate `ToolCallback` with application services and workflow orchestrators; never let models self-confirm business outcomes.
+11. Test crashes at every boundary, duplicate requests, concurrent workers, outbox replays, and legacy workflow versions.
+12. Monitor stuck workflows, expired leases, reconciliations, and compensations via dashboards and audits.
 
-Khôi phục sau khi ứng dụng dừng không phải là phát lại nguyên chuỗi tool call. Đó là việc tiếp tục một quy trình nghiệp vụ từ trạng thái bền vững, biết chính xác bước nào đã hoàn tất, bước nào chưa rõ kết quả và bước nào cần bù. Khi operation ledger, idempotency, outbox, lease và saga được thiết kế cùng nhau, ứng dụng có thể chịu được process restart mà không biến retry thành một side effect mới.
+Recovering after an application stops mid-chain is not replaying the raw sequence of tool calls. It means resuming a business workflow from durable state—knowing exactly which steps succeeded, which have unknown outcomes, and which need compensation. When an operation ledger, idempotency, outboxes, leases, and sagas work together, applications survive process restarts without turning retries into new side effects.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI Reference — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html)
 - [Spring AI Reference — User-Controlled Tool Execution](https://docs.spring.io/spring-ai/reference/api/tools.html#_user_controlled_tool_execution)

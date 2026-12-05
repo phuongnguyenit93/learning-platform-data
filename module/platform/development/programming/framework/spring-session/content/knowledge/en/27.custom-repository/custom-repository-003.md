@@ -1,31 +1,31 @@
-# Phân biệt tạo trong bộ nhớ với lưu vào kho bền vững
+# Distinguishing In-Memory Creation from Persistent Store Saving
 
-Spring Session tách API quản lý phiên khỏi nơi lưu dữ liệu. Ứng dụng Servlet tiếp tục thao tác với `HttpSession`, còn Spring Session chuyển các thao tác đó tới một `SessionRepository`. Repository có thể giữ session trong bộ nhớ của một tiến trình hoặc ghi vào kho dữ liệu bên ngoài như Redis, JDBC hay một hệ thống lưu trữ tùy chỉnh.
+Spring Session separates the session management API from where data is stored. Servlet applications continue interacting with `HttpSession`, and Spring Session forwards those operations to a `SessionRepository`. The repository may keep sessions in a single process's memory or write them to an external data store such as Redis, JDBC, or a custom storage system.
 
-Hai việc thường bị nhầm lẫn là **tạo một đối tượng session** và **lưu session vào một kho có khả năng tồn tại qua vòng đời request, restart hoặc nhiều instance**. `createSession()` tạo một session object và cấp định danh; nó không nhất thiết ghi dữ liệu vào kho bền vững. Việc lưu thường diễn ra khi repository nhận `save(session)` theo vòng đời của filter hoặc theo logic ứng dụng.
+Two things that are frequently confused are **creating a session object** and **persisting a session into a store capable of surviving request lifecycles, restarts, or multiple instances**. `createSession()` creates a session object and assigns an identifier; it does not necessarily write data to a persistent store. Saving usually occurs when the repository receives `save(session)` according to the filter lifecycle or application logic.
 
-## 1. Session object, repository và storage là ba lớp khác nhau
+## 1. Session Object, Repository, and Storage Are Three Distinct Layers
 
-Một session có thể được nhìn qua ba lớp:
+A session can be viewed across three layers:
 
-1. **Session object:** đại diện trạng thái của một phiên, gồm ID, thời điểm tạo, lần truy cập cuối, idle timeout và các attributes.
-2. **SessionRepository:** hợp đồng để tạo, tìm, lưu và xóa session. Trong Servlet, API imperative thường là `SessionRepository<S extends Session>`.
-3. **Storage backend:** nơi repository giữ dữ liệu, ví dụ một `Map` trong JVM, Redis, bảng JDBC hoặc kho tùy chỉnh.
+1. **Session object:** represents the state of a session, including ID, creation time, last access time, idle timeout, and attributes.
+2. **SessionRepository:** the contract to create, find, save, and delete sessions. In Servlet, the imperative API is typically `SessionRepository<S extends Session>`.
+3. **Storage backend:** where the repository keeps data, such as a `Map` in the JVM, Redis, JDBC tables, or a custom store.
 
-`MapSession` là một implementation session object. `MapSessionRepository` là repository sử dụng một map làm storage. `JdbcIndexedSessionRepository` là repository dùng database quan hệ. Hai repository có thể cung cấp API tương tự nhưng khác nhau về phạm vi chia sẻ, durability, latency và vận hành.
+`MapSession` is a session object implementation. `MapSessionRepository` is a repository that uses a map as storage. `JdbcIndexedSessionRepository` is a repository backed by a relational database. Two repositories may expose a similar API while differing in sharing scope, durability, latency, and operations.
 
-| Thành phần | Câu hỏi nó trả lời |
+| Component | Question It Answers |
 |---|---|
-| `MapSession` hoặc session implementation khác | Phiên có ID, metadata và attributes nào? |
-| `SessionRepository` | Làm thế nào để tạo, tìm, lưu và xóa phiên? |
-| `ConcurrentHashMap` | Dữ liệu có nằm trong bộ nhớ của JVM hiện tại không? |
-| Redis/JDBC/custom store | Dữ liệu được chia sẻ và phục hồi qua những tiến trình nào? |
+| `MapSession` or other session implementation | What ID, metadata, and attributes does the session hold? |
+| `SessionRepository` | How are sessions created, found, saved, and deleted? |
+| `ConcurrentHashMap` | Does data live inside the current JVM's memory? |
+| Redis/JDBC/custom store | Across which processes is data shared and recovered? |
 
-Không nên kết luận một session đã bền vững chỉ vì `createSession()` trả về một object hợp lệ hoặc vì response đã phát cookie chứa session ID.
+Do not conclude a session is durable merely because `createSession()` returned a valid object or because the response issued a cookie containing the session ID.
 
-## 2. Tạo session trong bộ nhớ
+## 2. Creating Sessions in Memory
 
-Repository in-memory giữ dữ liệu trong RAM của một tiến trình. Ví dụ đơn giản với `MapSessionRepository`:
+An in-memory repository keeps data in the RAM of a single process. A simple example using `MapSessionRepository`:
 
 ```java
 import java.util.concurrent.ConcurrentHashMap;
@@ -44,9 +44,9 @@ class InMemorySessionConfiguration {
 }
 ```
 
-`MapSessionRepository` lưu các `MapSession` trong map được truyền vào constructor. `ConcurrentHashMap` cho phép nhiều thread truy cập cấu trúc map an toàn ở mức thao tác map. Nó không biến dữ liệu thành dữ liệu bền vững và cũng không tự giải quyết mọi race condition khi nhiều request cùng sửa một session object.
+`MapSessionRepository` stores `MapSession` instances inside the map passed to its constructor. `ConcurrentHashMap` allows multiple threads to access the map structure safely at the level of map operations. It does not make the data durable, nor does it automatically solve every race condition when multiple requests mutate the same session object concurrently.
 
-Ví dụ sử dụng trực tiếp repository để minh họa vòng đời:
+Example calling the repository directly to illustrate the lifecycle:
 
 ```java
 import java.time.Duration;
@@ -67,44 +67,44 @@ MapSession restored = repository.findById(session.getId());
 String cartId = restored.getAttribute("cartId");
 ```
 
-Ví dụ gọi repository trực tiếp để làm rõ sự khác nhau giữa tạo object và lưu object. Trong ứng dụng web, `SessionRepositoryFilter` thường điều phối việc lưu session theo vòng đời request; controller thông thường không cần tự gọi repository như đoạn minh họa.
+The example calls the repository directly to clarify the difference between creating an object and saving an object. In a web application, `SessionRepositoryFilter` normally coordinates saving sessions along the request lifecycle; regular controllers do not need to call the repository directly as shown in the snippet.
 
-### 2.1. Đặc tính của in-memory storage
+### 2.1. Characteristics of In-Memory Storage
 
-- Dữ liệu chỉ tồn tại trong heap của tiến trình đang chạy.
-- Restart, crash hoặc redeploy tiến trình làm mất map nếu không có cơ chế phục hồi riêng.
-- Node A và node B có map độc lập; cùng session ID không khiến dữ liệu tự xuất hiện ở node còn lại.
-- Không có backup/restore hoặc replication chỉ nhờ `ConcurrentHashMap`.
-- Latency đọc/ghi thường thấp và không cần network round trip tới storage ngoài.
-- Dung lượng bị giới hạn bởi RAM và garbage collection của JVM.
+- Data exists only in the heap of the running process.
+- Process restarts, crashes, or redeployments wipe the map unless a separate recovery mechanism exists.
+- Node A and Node B have independent maps; the same session ID does not cause data to automatically appear on the other node.
+- There is no backup/restore or replication merely from using `ConcurrentHashMap`.
+- Read/write latency is typically low and requires no network round trips to external storage.
+- Capacity is bounded by RAM and JVM garbage collection.
 
-In-memory phù hợp với unit test, demo, môi trường local hoặc ứng dụng một instance chấp nhận mất session khi restart. Nó không phải lựa chọn mặc định cho hệ thống nhiều instance cần duy trì đăng nhập qua deployment.
+In-memory storage is suited for unit tests, demos, local environments, or single-instance applications that accept losing sessions on restart. It is not the default choice for multi-instance systems that must preserve logins across deployments.
 
-## 3. Lưu vào kho bền vững
+## 3. Saving to a Persistent Store
 
-Repository bền vững ghi session vào một hệ thống nằm ngoài heap của application process. Ví dụ:
+A persistent repository writes sessions to a system outside the application process's heap. For example:
 
-- Redis repository ghi session attributes và metadata vào Redis.
-- JDBC repository ghi metadata và attributes vào các bảng session.
-- Custom repository có thể ghi vào document store, key-value store, database khác hoặc dịch vụ nội bộ.
+- The Redis repository writes session attributes and metadata to Redis.
+- The JDBC repository writes metadata and attributes to session tables.
+- A custom repository can write to a document store, key-value store, another database, or an internal service.
 
-Khi process khởi động lại, repository mới kết nối lại backend và có thể tìm các session còn hạn nếu dữ liệu vẫn tồn tại, backend còn truy cập được và serializer/schema tương thích.
+When a process restarts, the new repository reconnects to the backend and can find unexpired sessions if the data still exists, the backend is reachable, and the serializer/schema are compatible.
 
-“Bền vững” không có nghĩa dữ liệu không thể mất trong mọi tình huống. Độ bền thực tế phụ thuộc cấu hình persistence, replication, backup, transaction, eviction, failover và chính sách retention của backend.
+"Persistent" does not mean data can never be lost under any circumstance. Actual durability depends on backend persistence configuration, replication, backups, transactions, eviction, failover, and retention policies.
 
-| Tiêu chí | In-memory trong một JVM | Kho bền vững dùng chung |
+| Criterion | In-Memory in One JVM | Shared Persistent Store |
 |---|---|---|
-| Sau restart ứng dụng | Mất dữ liệu trong map | Có thể đọc lại nếu backend giữ dữ liệu |
-| Nhiều instance | Mỗi node có map riêng | Các node có thể cùng truy cập một kho |
-| Latency | Thường thấp | Có network/database latency |
-| Failure domain | Gắn với process/host | Gắn với backend và đường kết nối |
-| Backup/restore | Không có sẵn | Có thể dùng cơ chế của backend |
-| Vận hành | Đơn giản | Cần quản lý kết nối, dung lượng, HA và bảo mật |
-| Phù hợp | Test, local, single instance đơn giản | Production nhiều node hoặc cần giữ phiên qua restart |
+| After application restart | Data in the map is lost | Readable again if backend retains data |
+| Multiple instances | Each node has its own map | Nodes can access a shared store |
+| Latency | Typically low | Includes network/database latency |
+| Failure domain | Tied to process/host | Tied to backend and network path |
+| Backup/restore | Not built-in | Can leverage backend mechanisms |
+| Operations | Simple | Must manage connections, capacity, HA, and security |
+| Best suited for | Tests, local dev, simple single instance | Multi-node production or preserving sessions across restarts |
 
-## 4. Tạo session không đồng nghĩa ghi xuống storage
+## 4. Creating a Session Does Not Equal Writing to Storage
 
-Hợp đồng `SessionRepository` có các thao tác cốt lõi:
+The `SessionRepository` contract defines these core operations:
 
 ```java
 public interface SessionRepository<S extends Session> {
@@ -115,82 +115,82 @@ public interface SessionRepository<S extends Session> {
 }
 ```
 
-Đây là hình dạng API imperative ở mức khái niệm; generic type và chi tiết API cần đối chiếu phiên bản Spring Session của dự án.
+This is the conceptual shape of the imperative API; verify generic types and API details against the project's Spring Session version.
 
-- `createSession()` tạo một session object mới và thường cấp ID. Repository có thể chưa ghi object đó xuống backend ở thời điểm này.
-- `save(session)` yêu cầu repository lưu trạng thái hiện tại. Với backend bền vững, đây là điểm ghi dữ liệu vào Redis/database theo semantics của implementation.
-- `findById(id)` tìm session đã được lưu và còn hợp lệ. Session hết hạn hoặc không tồn tại thường được biểu diễn bằng kết quả không tìm thấy (`null` trong API imperative chuẩn).
-- `deleteById(id)` xóa session theo ID khỏi repository.
+- `createSession()` creates a new session object and usually assigns an ID. The repository may not have written that object to the backend yet at this point.
+- `save(session)` instructs the repository to persist the current state. With a persistent backend, this is where data is written to Redis/database according to the implementation's semantics.
+- `findById(id)` finds a saved and still-valid session. Expired or missing sessions are typically represented by a not-found result (`null` in the standard imperative API).
+- `deleteById(id)` deletes the session by ID from the repository.
 
-Một ứng dụng có thể tạo session, thay đổi nhiều attributes trong request rồi chỉ lưu ở giai đoạn cuối. Nếu process chết trước khi save hoàn tất, thay đổi mới nhất có thể không tồn tại trong kho. Với `FlushMode`, `SaveMode` và repository implementation khác nhau, thời điểm và phạm vi ghi có thể khác; không suy ra mọi lần `setAttribute()` đều lập tức tạo một transaction bền vững.
+An application may create a session, modify several attributes during the request, and only save at the final stage. If the process dies before `save` completes, the latest changes may not exist in the store. Across different `FlushMode`, `SaveMode`, and repository implementations, the timing and scope of writes may vary; do not assume every `setAttribute()` call immediately triggers a durable transaction.
 
-## 5. Spring Session điều phối save trong ứng dụng Servlet
+## 5. How Spring Session Coordinates Save in Servlet Applications
 
-Trong ứng dụng Servlet, `SessionRepositoryFilter` bọc request/response để lời gọi `HttpSession` được ánh xạ sang session của Spring Session. Filter tìm session theo ID, cho phép ứng dụng thao tác attributes, sau đó lưu thay đổi theo chính sách repository và flush mode.
+In Servlet applications, `SessionRepositoryFilter` wraps the request/response so `HttpSession` calls are mapped to Spring Session's session. The filter looks up the session by ID, lets the application manipulate attributes, and then saves changes according to the repository policy and flush mode.
 
-Luồng khái quát:
+High-level flow:
 
 ```mermaid
 sequenceDiagram
-    participant Browser as Trình duyệt
+    participant Browser as Browser
     participant Filter as SessionRepositoryFilter
     participant App as Controller / Security
     participant Repo as SessionRepository
-    participant Store as In-memory hoặc Redis/JDBC
+    participant Store as In-memory or Redis/JDBC
 
-    Browser->>Filter: Request kèm session cookie
+    Browser->>Filter: Request with session cookie
     Filter->>Repo: findById(sessionId)
-    Repo->>Store: Đọc dữ liệu nếu cần
-    Store-->>Repo: Session hoặc không tìm thấy
+    Repo->>Store: Read data if needed
+    Store-->>Repo: Session or not found
     Repo-->>Filter: Session
-    Filter->>App: Tiếp tục request với HttpSession
-    App->>App: Đọc/ghi session attributes
-    App-->>Filter: Kết thúc filter chain
-    Filter->>Repo: save(session) nếu cần
-    Repo->>Store: Ghi trạng thái session
-    Store-->>Repo: Kết quả lưu
-    Filter-->>Browser: Response và cookie nếu cần
+    Filter->>App: Continue request with HttpSession
+    App->>App: Read/write session attributes
+    App-->>Filter: End of filter chain
+    Filter->>Repo: save(session) if needed
+    Repo->>Store: Write session state
+    Store-->>Repo: Save result
+    Filter-->>Browser: Response and cookie if needed
 ```
 
-Với in-memory repository, bước đọc/ghi tác động tới map trong JVM. Với Redis/JDBC, repository tương tác với backend bên ngoài. API `HttpSession` mà controller nhìn thấy có thể giống nhau, nhưng failure mode và phạm vi dữ liệu rất khác.
+With an in-memory repository, the read/write steps touch the map inside the JVM. With Redis/JDBC, the repository interacts with an external backend. The `HttpSession` API seen by controllers may look identical, but failure modes and data scope are completely different.
 
-Nếu save thất bại ở backend bền vững, request có thể gặp lỗi ở giai đoạn cuối hoặc tại thời điểm ghi tùy flush mode. Không giả định response đã được gửi thành công đồng nghĩa session đã lưu thành công. Cần quan sát lỗi repository và kiểm thử thời điểm response commit.
+If `save` fails against a persistent backend, the request may fail at the end stage or at write time depending on flush mode. Do not assume a successfully sent response means the session was saved successfully. Observe repository errors and test response commit timing.
 
-## 6. Thiết kế custom repository bền vững
+## 6. Designing a Persistent Custom Repository
 
-Khi tự triển khai `SessionRepository`, cần định nghĩa rõ mapping từ session object sang storage record. Một repository bền vững thường phải xử lý:
+When implementing `SessionRepository` yourself, clearly define the mapping from session object to storage record. A persistent repository typically must handle:
 
-1. **ID:** tạo ID đủ ngẫu nhiên, khó đoán và không tái sử dụng ngoài chính sách.
-2. **Metadata:** lưu creation time, last access time, max inactive interval và expiry time.
-3. **Attributes:** serialize từng attribute hoặc một payload có version.
-4. **Save semantics:** xác định insert/update, upsert, transaction và xử lý ghi lặp.
-5. **Find semantics:** không trả session đã hết hạn; chuyển dữ liệu thành object có đúng kiểu.
-6. **Delete semantics:** xóa metadata và attributes liên quan một cách nhất quán.
-7. **Concurrency:** xử lý hai request cùng đọc và cập nhật một session.
-8. **Cleanup:** dọn dữ liệu hết hạn mà không làm hỏng phiên đang được cập nhật.
-9. **Failure handling:** timeout, retry có giới hạn, lỗi serialization và backend unavailable.
-10. **Observability:** metrics cho latency, error, lookup miss, save và cleanup.
+1. **ID:** generate sufficiently random, unpredictable IDs and avoid reusing them outside policy.
+2. **Metadata:** store creation time, last access time, max inactive interval, and expiry time.
+3. **Attributes:** serialize individual attributes or a versioned payload.
+4. **Save semantics:** define insert/update, upsert, transactions, and idempotent/repeated writes.
+5. **Find semantics:** never return expired sessions; deserialize data into objects of the right types.
+6. **Delete semantics:** consistently delete metadata and related attributes.
+7. **Concurrency:** handle two requests reading and updating the same session concurrently.
+8. **Cleanup:** purge expired data without corrupting sessions currently being updated.
+9. **Failure handling:** timeouts, bounded retries, serialization errors, and backend unavailability.
+10. **Observability:** metrics for latency, errors, lookup misses, saves, and cleanup.
 
-Không nên chỉ serialize toàn bộ `MapSession` thành một blob mà không có kế hoạch version hóa, expiration, concurrency và bảo mật. Thiết kế payload phải có khả năng được đọc bởi các node đang chạy đồng thời trong quá trình deploy.
+Do not simply serialize an entire `MapSession` into a single blob without a plan for versioning, expiration, concurrency, and security. Payload design must remain readable by nodes running concurrently during deployments.
 
-## 7. Ví dụ mô hình record lưu trữ
+## 7. Example Storage Record Model
 
-Một custom JDBC/document repository có thể lưu metadata và payload theo cấu trúc tương tự:
+A custom JDBC/document repository might store metadata and payload in a structure like this:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| `session_id` | Định danh phiên, có unique constraint/index |
-| `created_at` | Thời điểm tạo |
-| `last_accessed_at` | Lần truy cập cuối |
+| `session_id` | Session identifier, with unique constraint/index |
+| `created_at` | Creation timestamp |
+| `last_accessed_at` | Last access timestamp |
 | `max_inactive_seconds` | Idle timeout |
-| `expires_at` | Deadline expiration để truy vấn hiệu quả |
-| `payload` | Attributes đã serialize |
-| `payload_version` | Phiên bản schema/serializer |
-| `updated_at` | Thời điểm ghi gần nhất, nếu cần audit/optimistic concurrency |
+| `expires_at` | Expiration deadline for efficient querying |
+| `payload` | Serialized attributes |
+| `payload_version` | Schema/serializer version |
+| `updated_at` | Most recent write timestamp, if needed for audit/optimistic concurrency |
 
-`expires_at` thường được tính từ `last_accessed_at + max_inactive_interval`. Tuy nhiên, phải thống nhất đơn vị thời gian, timezone và cách làm tròn. Dùng UTC cho timestamp lưu trữ và tránh so sánh deadline bằng đồng hồ khác nhau giữa các node nếu database có thể cung cấp thời gian nhất quán.
+`expires_at` is typically calculated from `last_accessed_at + max_inactive_interval`. However, time units, timezone, and rounding must be consistent. Use UTC for stored timestamps and avoid comparing deadlines using divergent node clocks if the database can provide consistent time.
 
-Ví dụ SQL minh họa, không phải schema chuẩn của Spring Session:
+Illustrative SQL example, not Spring Session's standard schema:
 
 ```sql
 CREATE TABLE APP_SESSION (
@@ -207,155 +207,155 @@ CREATE INDEX IDX_APP_SESSION_EXPIRES_AT
     ON APP_SESSION (EXPIRES_AT);
 ```
 
-Kiểu binary chính xác phụ thuộc database. PostgreSQL thường dùng `BYTEA`; MySQL có thể dùng `BLOB`; SQL Server có `VARBINARY`. Khi triển khai thực tế, cần schema migration phù hợp và kiểm thử với database dialect được hỗ trợ.
+Exact binary column types depend on the database. PostgreSQL typically uses `BYTEA`; MySQL may use `BLOB`; SQL Server has `VARBINARY`. In actual implementations, apply proper schema migrations and test against the supported database dialect.
 
-## 8. Expiration và cleanup
+## 8. Expiration and Cleanup
 
-Session có idle timeout. Khi không có request trong khoảng `maxInactiveInterval`, session hết hạn logic. Repository phải từ chối session hết hạn khi `findById()` được gọi, kể cả khi dữ liệu vật lý chưa được xóa.
+Sessions have an idle timeout. When there are no requests within `maxInactiveInterval`, the session logically expires. The repository must reject expired sessions when `findById()` is called, even if physical data has not yet been deleted.
 
-Hai việc cần tách biệt:
+Separate these two concerns:
 
-- **Kiểm tra expiration:** bảo đảm session quá hạn không được khôi phục hoặc dùng để xác thực.
-- **Cleanup:** xóa record/attributes hết hạn để thu hồi dung lượng.
+- **Expiration check:** ensures overdue sessions are not restored or used for authentication.
+- **Cleanup:** deletes expired records/attributes to reclaim storage space.
 
-Với in-memory map, repository có thể kiểm tra expiration khi đọc và chạy cleanup định kỳ để xóa entry cũ. Nếu không cleanup, map có thể tăng mãi dù session hết hạn. Với Redis, TTL có thể giúp backend tự xóa key; với JDBC, thường cần scheduled cleanup và index trên cột expiry.
+With an in-memory map, the repository can check expiration on read and run periodic cleanup to remove stale entries. Without cleanup, the map can grow unbounded even after sessions expire. With Redis, TTL helps the backend auto-delete keys; with JDBC, scheduled cleanup and an index on the expiry column are typically needed.
 
-Không dựa vào cleanup chạy đúng thời điểm để bảo vệ quyền truy cập. Cleanup có thể trễ hoặc thất bại; repository vẫn phải kiểm tra deadline khi đọc. Không xóa session bằng SQL/Redis command tùy tiện vì có thể bỏ sót dữ liệu phụ hoặc phá cấu trúc index của repository.
+Do not rely on cleanup running exactly on time to protect access. Cleanup may be delayed or fail; the repository must still check the deadline on read. Do not delete sessions using ad-hoc SQL/Redis commands that might leave behind auxiliary data or break repository index structures.
 
-## 9. Bộ nhớ cục bộ không phải kho chia sẻ nhiều node
+## 9. Local Memory Is Not a Multi-Node Shared Store
 
-Giả sử load balancer phân phối request như sau:
+Suppose a load balancer distributes requests as follows:
 
 ```mermaid
 flowchart TD
-    C[Trình duyệt với session cookie] --> LB[Load balancer]
-    LB --> A[Node A: Map trong JVM A]
-    LB --> B[Node B: Map trong JVM B]
+    C[Browser with session cookie] --> LB[Load balancer]
+    LB --> A[Node A: Map in JVM A]
+    LB --> B[Node B: Map in JVM B]
     A --> MA[(Map A)]
     B --> MB[(Map B)]
-    MA -. Không đồng bộ .- MB
+    MA -. Not synchronized .- MB
 ```
 
-Người dùng đăng nhập ở node A; A lưu session trong map A và phát cookie. Request tiếp theo đi tới B mang cùng session ID, nhưng B tra map B và không tìm thấy phiên. Người dùng có thể bị xem là chưa đăng nhập.
+A user logs in on Node A; A stores the session in Map A and issues a cookie. The next request goes to B carrying the same session ID, but B checks Map B and finds no session. The user may be treated as unauthenticated.
 
-Sticky session có thể khiến request thường quay lại node A, nhưng không tạo durability. Khi A restart, scale-in, crash hoặc bị thay thế, map mất và session không còn. Sticky session chỉ là một chiến lược định tuyến; nó không thay thế shared session store nếu cần tính sẵn sàng và chia sẻ dữ liệu.
+Sticky sessions can route requests back to Node A most of the time, but they do not provide durability. When A restarts, scales in, crashes, or is replaced, the map is lost and the session vanishes. Sticky sessions are merely a routing strategy; they do not replace a shared session store when availability and shared data are needed.
 
-Với production nhiều instance, thường chọn một repository dùng chung như Redis/JDBC hoặc backend phù hợp. Tất cả node phải dùng cùng endpoint/schema/namespace, serializer, timeout và cấu hình cookie/session ID resolver.
+For multi-instance production, typically choose a supported shared repository such as Redis/JDBC or a suitable backend. All nodes must share the same endpoint/schema/namespace, serializer, timeout, and cookie/session ID resolver configuration.
 
-## 10. In-memory vẫn có thể có concurrency bug
+## 10. In-Memory Can Still Have Concurrency Bugs
 
-`ConcurrentHashMap` bảo vệ thao tác cấu trúc map như `get`, `put`, `remove`; nó không tự làm mọi thao tác trên object session trở thành atomic. Nếu hai request cùng lấy một mutable session object và thay đổi attributes đồng thời, có thể xảy ra lost update hoặc trạng thái một phần.
+`ConcurrentHashMap` protects map structural operations like `get`, `put`, and `remove`; it does not automatically make all operations on a session object atomic. If two requests fetch the same mutable session object and modify attributes concurrently, lost updates or partial state can occur.
 
-Ví dụ:
+Example:
 
-1. Request A đọc `cartCount = 1`.
-2. Request B cũng đọc `cartCount = 1`.
-3. A tăng thành 2 và lưu.
-4. B tăng từ giá trị cũ thành 2 và lưu.
+1. Request A reads `cartCount = 1`.
+2. Request B also reads `cartCount = 1`.
+3. A increments to 2 and saves.
+4. B increments from the old value to 2 and saves.
 
-Kết quả cuối là 2 thay vì 3. Cùng vấn đề có thể xảy ra với backend bền vững nếu repository không có chiến lược concurrency. Durability và concurrency là hai thuộc tính khác nhau.
+The final result is 2 instead of 3. The same problem can happen with a persistent backend if the repository lacks a concurrency strategy. Durability and concurrency are two separate properties.
 
-Các chiến lược thường dùng:
+Common strategies:
 
-- Defensive copy khi đọc và ghi để request không cùng sửa một object mutable trong map.
-- Atomic replace hoặc compute/update có kiểm soát cho một key.
-- Version number và optimistic locking để phát hiện update dựa trên snapshot cũ.
-- Transaction/locking ở database khi cần tính nguyên tử phù hợp.
-- Chuyển dữ liệu nghiệp vụ có cập nhật đồng thời cao ra khỏi session và lưu trong kho chuyên dụng.
+- Defensive copies on read and write so requests do not simultaneously mutate a single mutable object in the map.
+- Atomic replace or controlled compute/update for a key.
+- Version numbers and optimistic locking to detect updates based on stale snapshots.
+- Database transactions/locking when appropriate atomicity is required.
+- Moving high-concurrency business data out of the session into a dedicated store.
 
-Không dùng session làm nơi lưu số dư, trạng thái thanh toán hoặc dữ liệu cần transaction mạnh chỉ vì repository có thể lưu bền vững.
+Do not use sessions to store balances, payment state, or data requiring strong transactions just because the repository can persist durably.
 
-## 11. Lựa chọn giữa in-memory và persistent repository
+## 11. Choosing Between In-Memory and Persistent Repositories
 
-| Nhu cầu | In-memory | Persistent/shared store |
+| Need | In-Memory | Persistent/Shared Store |
 |---|---|---|
-| Unit test logic session | Rất phù hợp | Có thể dùng integration test riêng |
-| Local development | Đơn giản, ít phụ thuộc | Gần production hơn nếu cần kiểm thử backend |
-| Restart không mất phiên | Không đáp ứng nếu không có snapshot riêng | Có thể đáp ứng theo cấu hình backend |
-| Nhiều instance cùng đọc/ghi | Không tự đáp ứng | Có thể đáp ứng nếu cùng kho và serializer |
-| Latency tối thiểu | Thường tốt | Có thêm network/database overhead |
-| Cần backup/restore | Không có sẵn | Dựa vào khả năng backend |
-| Cần audit/retention tập trung | Khó quản lý phân tán theo process | Dễ quản lý hơn qua backend chung |
-| Failure dependency | Ít phụ thuộc ngoài | Backend có thể trở thành dependency quan trọng |
+| Unit testing session logic | Very suitable | Can use separate integration tests |
+| Local development | Simple, few dependencies | Closer to production if backend testing is needed |
+| Survive restarts without losing sessions | Cannot meet without separate snapshots | Can meet depending on backend configuration |
+| Multiple instances reading/writing | Does not meet on its own | Can meet if sharing store and serializer |
+| Minimum latency | Typically good | Adds network/database overhead |
+| Backup/restore needed | Not built-in | Relies on backend capabilities |
+| Centralized audit/retention needed | Hard to manage per process | Easier to manage via shared backend |
+| Failure dependency | Few external dependencies | Backend can become a critical dependency |
 
-Quyết định dựa trên yêu cầu sản phẩm: người dùng có cần giữ đăng nhập sau deploy không, có bao nhiêu instance, session có cần chia sẻ giữa node không, downtime backend ảnh hưởng ra sao và ngân sách vận hành thế nào.
+Base the decision on product requirements: do users need to stay logged in after deploys, how many instances run, do sessions need to be shared across nodes, what is the impact of backend downtime, and what is the operational budget?
 
-## 12. Failure mode của kho bền vững
+## 12. Failure Modes of a Persistent Store
 
-Persistent store làm session sống lâu hơn process nhưng tạo dependency vận hành mới.
+A persistent store lets sessions outlive processes, but introduces new operational dependencies.
 
-| Sự cố | Tác động | Hướng xử lý |
+| Incident | Impact | Handling Approach |
 |---|---|---|
-| Redis/JDBC unavailable | Không tìm hoặc lưu được session | Timeout rõ ràng, health check, circuit/alert và chính sách lỗi request |
-| Connection pool cạn | Request chờ lấy connection, tăng latency | Theo dõi pool, giới hạn concurrency và cấu hình timeout |
-| Serializer không tương thích | Không khôi phục được attributes | Version hóa payload và triển khai reader tương thích |
-| Backend failover | Có thể có gián đoạn hoặc mất một số ghi tùy durability | Kiểm thử failover, replication và recovery semantics |
-| Eviction/memory pressure | Redis có thể loại key session trước TTL theo policy | Theo dõi eviction và cấu hình memory policy phù hợp |
-| Database cleanup chậm | Bảng session tăng và query chậm | Index expiry, batch cleanup và giám sát lock |
-| Ghi thành công một phần | Metadata và attributes có thể không đồng nhất nếu transaction thiết kế sai | Dùng transaction hoặc atomic write phù hợp backend |
+| Redis/JDBC unavailable | Cannot find or save sessions | Explicit timeouts, health checks, circuit/alerts, and request error policy |
+| Connection pool exhausted | Requests wait for connections, higher latency | Monitor pools, bound concurrency, and configure timeouts |
+| Incompatible serializer | Cannot restore attributes | Version payloads and deploy compatible readers |
+| Backend failover | May see brief disruption or lose some writes depending on durability | Test failover, replication, and recovery semantics |
+| Eviction/memory pressure | Redis may evict session keys before TTL per policy | Monitor eviction and configure an appropriate memory policy |
+| Slow database cleanup | Session table grows and queries slow down | Index expiry, batch cleanup, and monitor locks |
+| Partial write succeeds | Metadata and attributes can diverge if transactions are misdesigned | Use transactions or backend-appropriate atomic writes |
 
-Không tự fallback sang map local khi shared repository gặp lỗi mà không có thiết kế rõ. Nếu node A fallback local còn node B tiếp tục dùng Redis, hai node có thể tạo hai phiên khác nhau cho cùng người dùng. Fallback âm thầm còn có thể làm session mất sau khi request chuyển node.
+Do not automatically fall back to a local map when a shared repository fails without an explicit design. If Node A falls back locally while Node B keeps using Redis, the two nodes can create two separate sessions for the same user. Silent fallback can also cause sessions to vanish when requests switch nodes.
 
-## 13. Bảo mật và vòng đời định danh
+## 13. Security and Identifier Lifecycle
 
-Session ID cần đủ ngẫu nhiên, khó đoán và được bảo vệ như bearer credential. Repository tùy chỉnh phải tránh dùng user ID, email hoặc số thứ tự làm session ID. Khi xác thực thành công hoặc có thay đổi đặc quyền, ứng dụng cần có chính sách đổi session ID để giảm rủi ro session fixation.
+Session IDs must be sufficiently random, unpredictable, and protected as bearer credentials. Custom repositories must avoid using user IDs, emails, or sequential numbers as session IDs. Upon successful authentication or privilege changes, the application needs a policy to rotate the session ID to mitigate session fixation risks.
 
-Các điểm cần bảo vệ:
+Points to protect:
 
-- Dùng HTTPS và cookie `Secure`, `HttpOnly`, `SameSite` phù hợp.
-- Không ghi session ID, cookie hoặc raw payload vào log.
-- Hạn chế quyền đọc/ghi storage cho service account của ứng dụng.
-- Mã hóa dữ liệu nhạy cảm khi yêu cầu bảo mật và quản lý key rotation.
-- Giới hạn session attributes; không lưu password hoặc credential không cần thiết.
-- Xóa session ở repository khi logout/invalidate; xóa cookie đúng scope ở client.
-- Đảm bảo `findById()` không trả session hết hạn chỉ vì cleanup vật lý chưa chạy.
+- Use HTTPS and appropriate `Secure`, `HttpOnly`, and `SameSite` cookies.
+- Never write session IDs, cookies, or raw payloads to logs.
+- Restrict storage read/write permissions for the application service account.
+- Encrypt sensitive data when security requires it and manage key rotation.
+- Limit session attributes; do not store passwords or unnecessary credentials.
+- Delete the session in the repository on logout/invalidation; clear the cookie with matching scope on the client.
+- Ensure `findById()` does not return expired sessions simply because physical cleanup has not run yet.
 
-## 14. Kiểm thử sự khác nhau giữa memory và persistence
+## 14. Testing the Difference Between Memory and Persistence
 
-Một bài test chỉ tạo session và đọc lại ngay trong cùng repository không chứng minh dữ liệu bền vững. Cần test theo các failure boundary thực tế.
+A test that only creates a session and immediately reads it back in the same repository does not prove data durability. Test across real failure boundaries.
 
-Các kịch bản nên có:
+Recommended scenarios:
 
-1. **Create vs save:** gọi `createSession()`, đặt attribute và xác nhận repository chỉ ghi theo semantics của `save()`.
-2. **Read-after-save:** lưu session rồi tạo repository instance mới kết nối cùng backend và đọc lại session.
-3. **Restart simulation:** khởi động lại application context nhưng giữ backend; xác nhận session vẫn đọc được nếu backend bảo toàn dữ liệu.
-4. **In-memory restart:** tạo repository mới với map mới và xác nhận session cũ không tồn tại.
-5. **Two nodes:** ghi ở node A và đọc ở node B với cùng repository backend.
-6. **Expiration:** xác nhận repository từ chối session hết hạn dù cleanup chưa xóa record.
-7. **Cleanup:** chạy cleanup và xác nhận metadata/attributes được dọn đúng.
-8. **Concurrent update:** gửi hai request cùng session và xác nhận chiến lược concurrency không làm mất cập nhật quan trọng.
-9. **Backend unavailable:** ngắt Redis/database và xác nhận lỗi được xử lý theo policy, không fallback local âm thầm.
-10. **Serialization compatibility:** ghi payload bằng phiên bản trước và đọc bằng phiên bản mới.
+1. **Create vs. save:** call `createSession()`, set an attribute, and verify the repository only writes according to `save()` semantics.
+2. **Read-after-save:** save a session, create a new repository instance connected to the same backend, and read the session back.
+3. **Restart simulation:** restart the application context while keeping the backend; confirm the session remains readable if the backend preserves data.
+4. **In-memory restart:** create a new repository with a fresh map and confirm the old session does not exist.
+5. **Two nodes:** write on Node A and read on Node B using the same repository backend.
+6. **Expiration:** confirm the repository rejects expired sessions even before cleanup deletes the record.
+7. **Cleanup:** run cleanup and verify metadata/attributes are purged properly.
+8. **Concurrent update:** send two requests for the same session and verify the concurrency strategy does not drop critical updates.
+9. **Backend unavailable:** disconnect Redis/database and confirm errors are handled per policy without silent local fallback.
+10. **Serialization compatibility:** write payloads using the previous version and read with the new version.
 
-Với in-memory repository, unit test có thể đủ cho logic cơ bản. Với Redis/JDBC/custom persistent repository, cần integration test bằng backend thực tế hoặc container tương ứng. Test restart nên phân biệt restart application với restart backend; hai sự kiện có semantics khác nhau.
+For an in-memory repository, unit tests may suffice for basic logic. For Redis/JDBC/custom persistent repositories, integration tests against a real backend or matching container are required. Restart tests should distinguish restarting the application from restarting the backend; the two events have different semantics.
 
-## 15. Checklist thiết kế custom repository
+## 15. Custom Repository Design Checklist
 
-Trước khi chọn hoặc tự viết repository, trả lời:
+Before choosing or writing a repository, answer:
 
-- Session có cần tồn tại qua restart ứng dụng không?
-- Có cần chia sẻ giữa nhiều node hoặc nhiều ứng dụng không?
-- Backend có bảo đảm durability/replication/backup theo yêu cầu không?
-- `createSession()` cấp ID như thế nào và khi nào dữ liệu được ghi?
-- `save()` có atomic không; lỗi một phần được xử lý ra sao?
-- `findById()` kiểm tra expiration ở đâu?
-- `deleteById()` xóa cả attributes và index phụ như thế nào?
-- Serializer có version và tương thích rolling deployment không?
-- Nhiều request cùng cập nhật session được xử lý ra sao?
-- Cleanup, metrics, timeout, retry và health check được thiết kế thế nào?
-- Có test chứng minh đọc chéo node và phục hồi sau restart không?
+- Do sessions need to survive application restarts?
+- Do they need to be shared across multiple nodes or applications?
+- Does the backend provide required durability/replication/backups?
+- How does `createSession()` allocate IDs and when is data written?
+- Is `save()` atomic; how are partial failures handled?
+- Where does `findById()` check expiration?
+- How does `deleteById()` delete both attributes and secondary indexes?
+- Is the serializer versioned and rolling-deployment compatible?
+- How are multiple requests concurrently updating a session handled?
+- How are cleanup, metrics, timeouts, retries, and health checks designed?
+- Are there tests proving cross-node reads and recovery after restart?
 
-Nếu chỉ cần local/test, `MapSessionRepository` thường đủ đơn giản. Nếu cần production nhiều node, chọn repository dùng chung được hỗ trợ hoặc thiết kế custom repository với hợp đồng lưu trữ, concurrency, expiration và failure behavior rõ ràng.
+If only local/testing is needed, `MapSessionRepository` is usually simple enough. If multi-node production is needed, pick a supported shared repository or design a custom repository with clear storage, concurrency, expiration, and failure contracts.
 
-## 16. Nguyên tắc cần nhớ
+## 16. Principles to Remember
 
-- `createSession()` tạo session object; việc ghi bền vững thường xảy ra khi repository thực hiện `save()`.
-- `MapSessionRepository` giữ session trong map của JVM; restart process làm mất dữ liệu trong map.
-- `ConcurrentHashMap` bảo vệ thao tác map nhưng không tự giải quyết race condition trên mutable session object.
-- Redis/JDBC/custom backend có thể giữ session qua restart và chia sẻ giữa node, tùy durability, HA và cấu hình backend.
-- Persistent storage không tự bảo đảm concurrency, transaction hoặc không mất dữ liệu trong mọi failure.
-- `findById()` phải từ chối session hết hạn ngay cả khi cleanup vật lý chưa xóa record.
-- Repository tùy chỉnh phải xác định ID, metadata, attributes, serialization, save/delete semantics, concurrency và cleanup.
-- Tất cả node cần cùng repository, namespace/schema, serializer và timeout policy.
-- Không fallback âm thầm từ shared store sang local map khi backend lỗi.
-- Kiểm thử create/save, restart, hai node, expiration, cleanup, concurrent update và backend outage.
+- `createSession()` creates the session object; durable writes usually occur when the repository executes `save()`.
+- `MapSessionRepository` holds sessions in a JVM map; process restarts wipe data in the map.
+- `ConcurrentHashMap` protects map operations but does not automatically solve race conditions on mutable session objects.
+- Redis/JDBC/custom backends can preserve sessions across restarts and share across nodes, depending on durability, HA, and backend configuration.
+- Persistent storage does not automatically guarantee concurrency safety, transactions, or zero data loss under all failures.
+- `findById()` must reject expired sessions even when physical cleanup has not yet deleted the record.
+- A custom repository must define IDs, metadata, attributes, serialization, save/delete semantics, concurrency, and cleanup.
+- All nodes need the same repository, namespace/schema, serializer, and timeout policy.
+- Do not silently fall back from a shared store to a local map when the backend fails.
+- Test create/save, restarts, two nodes, expiration, cleanup, concurrent updates, and backend outages.

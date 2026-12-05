@@ -1,23 +1,23 @@
-# Link sai relation
+# Wrong link relations
 
-Trong REST API dùng Spring HATEOAS, một link không chỉ là URL để client gọi. Link còn mô tả quan hệ giữa resource hiện tại và resource đích thông qua **link relation** (`rel`). Client có thể dựa vào relation để tìm trang tiếp theo, mở collection, truy cập tài nguyên liên quan hoặc nhận biết một action có thể thực hiện.
+In a REST API using Spring HATEOAS, a link is not merely a URL for the client to call. A link also describes the relationship between the current resource and the target resource via a **link relation** (`rel`). Clients can rely on the relation to find the next page, open a collection, access a related resource, or recognize an action that can be performed.
 
-Một anti-pattern phổ biến là gắn relation theo tên method controller, HTTP method, tên field hoặc một nhãn tùy ý mà không định nghĩa semantics. Một lỗi khác là dùng relation chuẩn như `next`, `self`, `edit` hoặc `item` cho một quan hệ khác nghĩa. Link vẫn có thể trả HTTP 200 khi được mở trực tiếp, nhưng client hiểu sai cấu trúc API và có thể điều hướng sai.
+A common anti-pattern is setting the relation to a controller method name, HTTP method, field name, or an arbitrary label without defined semantics. Another mistake is using a standard relation such as `next`, `self`, `edit`, or `item` for a relationship with a different meaning. The link may still return HTTP 200 when opened directly, yet the client misunderstands the API structure and may navigate incorrectly.
 
-Bài học này giải thích semantics của relation, cách chọn relation IANA hoặc extension URI, cách tạo link đúng trong Spring HATEOAS, cách phân biệt relation với affordance và cách kiểm thử hợp đồng hypermedia.
+This lesson explains relation semantics, how to choose IANA or extension URI relations, how to construct links properly in Spring HATEOAS, how to distinguish relations from affordances, and how to test the hypermedia contract.
 
-## 1. Relation mô tả quan hệ giữa hai resource
+## 1. Relations describe the relationship between two resources
 
-Theo RFC 8288, một link là kết nối có kiểu giữa hai resource. Nó gồm:
+According to RFC 8288, a link is a typed connection between two resources. It consists of:
 
-- **Link context**: resource đang công bố link.
-- **Link relation type**: loại quan hệ giữa context và target.
-- **Link target**: resource mà link trỏ tới.
-- **Target attributes**: metadata tùy chọn mô tả link hoặc target.
+- **Link context**: the resource publishing the link.
+- **Link relation type**: the type of relationship between the context and the target.
+- **Link target**: the resource the link points to.
+- **Target attributes**: optional metadata describing the link or target.
 
-Có thể đọc một link như câu: “Resource hiện tại có một resource liên quan theo quan hệ X tại URI Y”.
+You can read a link as a sentence: "The current resource has a related resource under relation X at URI Y."
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -34,41 +34,41 @@ Ví dụ:
 }
 ~~~
 
-Trong representation này:
+In this representation:
 
-- Context là đơn hàng số 42.
-- Relation `self` trỏ tới chính resource đơn hàng hiện tại.
-- Relation `customer` mô tả resource khách hàng liên quan.
-- `href` xác định nơi client có thể truy cập resource đích.
+- The context is order 42.
+- The `self` relation points to the current order resource itself.
+- The `customer` relation describes the related customer resource.
+- `href` specifies where the client can access the target resource.
 
-`rel` trả lời câu hỏi “đây là quan hệ gì?”, còn `href` trả lời “đi tới đâu?”. Nếu hai giá trị không khớp semantics, client có thể gọi sai luồng dù URL vẫn hợp lệ.
+`rel` answers the question "what is this relationship?", whereas `href` answers "where do I go?". If these two values do not match semantically, the client can call the wrong flow even when the URL is valid.
 
-Relation không phải media type. Nó không mô tả JSON, XML hay HAL được trả về. Media type của representation đích được thương lượng qua HTTP và có thể được gợi ý bằng thuộc tính `type` của link.
+A relation is not a media type. It does not describe whether JSON, XML, or HAL is returned. The target representation's media type is negotiated via HTTP and can be hinted using the link's `type` attribute.
 
-## 2. Vì sao relation sai làm hỏng khả năng điều hướng?
+## 2. Why do wrong relations break navigation?
 
-Client HATEOAS thường không cần biết route nội bộ của server. Thay vào đó, client tìm link theo relation mà nó hiểu:
+HATEOAS clients typically do not need to know the server's internal routes. Instead, the client looks up links by relations it understands:
 
 ~~~java
 Link nextPage = model.getRequiredLink(IanaLinkRelations.NEXT);
 ~~~
 
-Client mong `next` dẫn tới phần tiếp theo của một chuỗi resource, chẳng hạn trang tiếp theo của collection. Nếu server gắn `next` vào URL hủy đơn hàng, client có thể xem action hủy như trang kế tiếp.
+The client expects `next` to lead to the next item in a sequence of resources, such as the next page of a collection. If the server attaches `next` to an order cancellation URL, the client could treat the cancel action as the next page.
 
-Relation sai tạo ra các vấn đề sau:
+Wrong relations create the following problems:
 
-- Client không tìm thấy link cần thiết vì server dùng tên khác với vocabulary đã thống nhất.
-- Client chọn nhầm link vì nhiều mục đích khác nhau dùng cùng một relation.
-- Client gọi một URL với kỳ vọng sai về semantics hoặc kết quả.
-- Khi đổi tên method controller, relation thay đổi theo dù ý nghĩa nghiệp vụ không đổi.
-- Các client độc lập không thể tái sử dụng vocabulary vì relation chỉ có ý nghĩa trong một codebase.
-- Test chỉ kiểm tra URL có phản hồi mà bỏ qua hợp đồng hypermedia.
+- The client cannot find the required link because the server used a name different from the agreed vocabulary.
+- The client picks the wrong link because different purposes share the same relation.
+- The client calls a URL with incorrect expectations about semantics or outcomes.
+- Renaming a controller method changes the relation even when business meaning has not changed.
+- Independent clients cannot reuse the vocabulary because the relation only makes sense inside one codebase.
+- Tests check only that the URL responds while ignoring the hypermedia contract.
 
-Một link có thể đúng về cú pháp và sai về semantics. Vì vậy, kiểm tra `href` tồn tại chưa đủ; phải kiểm tra relation diễn đạt đúng quan hệ.
+A link can be syntactically valid and semantically wrong. Therefore, checking that `href` exists is not enough; you must verify that the relation expresses the right relationship.
 
-## 3. Anti-pattern: dùng tên method hoặc HTTP method làm relation
+## 3. Anti-pattern: using method names or HTTP methods as relations
 
-Ví dụ sau gắn relation theo tên method:
+The following example sets relations based on method names:
 
 ~~~java
 model.add(
@@ -82,9 +82,9 @@ model.add(
 );
 ~~~
 
-Tên `cancel` hoặc `delete` có thể giúp người đọc đoán ý định, nhưng chưa xác định một vocabulary dùng chung. Đặc biệt, `delete` thường chỉ lặp lại HTTP method mà client phải dùng, trong khi relation cần diễn đạt ý nghĩa của target.
+Names like `cancel` or `delete` may help a reader guess the intent, but they do not establish a shared vocabulary. In particular, `delete` often merely repeats the HTTP method the client should use, whereas a relation needs to express the meaning of the target.
 
-Không nên coi `rel` là trường `method`:
+Do not treat `rel` as a `method` field:
 
 ~~~json
 {
@@ -99,17 +99,17 @@ Không nên coi `rel` là trường `method`:
 }
 ~~~
 
-`POST` và `DELETE` là HTTP methods. Chúng không mô tả quan hệ của target với order. HAL link cơ bản cũng không tự khai báo HTTP method hay request body mà client phải gửi.
+`POST` and `DELETE` are HTTP methods. They do not describe the target's relationship to the order. Basic HAL links also do not declare the HTTP method or request body the client must send.
 
-Với action nghiệp vụ như hủy đơn hàng, hãy định nghĩa một extension relation ổn định, ví dụ:
+For a business action such as cancelling an order, define a stable extension relation, for example:
 
 `https://api.example.com/rels/cancel-order`
 
-Sau đó mô tả method và input bằng affordance hoặc media type hỗ trợ form khi client cần thông tin đó. Relation giữ semantics của action; affordance mô tả cách thực hiện action.
+Then describe the method and inputs using affordances or a form-capable media type when clients need that information. The relation preserves the semantics of the action; the affordance describes how to execute the action.
 
-## 4. Anti-pattern: dùng tên field hoặc dữ liệu động làm relation
+## 4. Anti-pattern: using field names or dynamic data as relations
 
-Một relation không nên thay đổi theo giá trị của resource:
+A relation should not vary with resource values:
 
 ~~~java
 model.add(customerLink.withRel(order.getCustomer().getName()));
@@ -117,16 +117,16 @@ model.add(orderLink.withRel("order-" + order.getId()));
 model.add(statusLink.withRel(order.getStatus().name().toLowerCase()));
 ~~~
 
-Các relation như `Nguyen An`, `order-42` hoặc `pending` gây ra nhiều vấn đề:
+Relations such as `Nguyen An`, `order-42`, or `pending` cause several issues:
 
-- Client phải biết trước giá trị dữ liệu mới có thể tìm relation.
-- Relation thay đổi khi tên khách hàng, ID hoặc trạng thái thay đổi.
-- Số lượng relation tăng theo dữ liệu thay vì theo vocabulary API.
-- Relation bị dùng như nơi chứa data, làm client khó phân biệt metadata và nội dung resource.
+- The client must know the data value in advance just to look up the relation.
+- The relation changes whenever the customer name, ID, or status changes.
+- The number of relations grows with data rather than with the API vocabulary.
+- Relations are misused as data containers, making it hard for clients to separate metadata from resource content.
 
-Nếu client cần tên khách hàng, hãy trả field `customerName` trong representation hoặc cung cấp link relation `customer`. Nếu cần trạng thái, trả field `status`. Nếu cần link tới order hiện tại, dùng `self`.
+If the client needs the customer's name, return a `customerName` field in the representation or provide a `customer` link relation. If it needs the status, return a `status` field. If it needs a link to the current order, use `self`.
 
-Ví dụ:
+Example:
 
 ~~~java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -166,25 +166,25 @@ OrderSummary summary = new OrderSummary(
 EntityModel<OrderSummary> model = EntityModel.of(summary, customerLink);
 ~~~
 
-Relation giữ nguyên qua các order; dữ liệu cụ thể nằm trong payload hoặc URI target.
+The relation remains constant across orders; specific data lives in the payload or target URI.
 
-## 5. Anti-pattern: dùng relation chuẩn sai semantics
+## 5. Anti-pattern: using standard relations with the wrong semantics
 
-Relation đã đăng ký có ý nghĩa được định nghĩa trước. Không nên tái sử dụng chúng chỉ vì tên có vẻ phù hợp.
+Registered relations have predefined meanings. Do not repurpose them merely because the name looks convenient.
 
-| Relation | Ý nghĩa chuẩn | Cách dùng sai thường gặp |
+| Relation | Standard meaning | Common misuse |
 | --- | --- | --- |
-| `self` | Link tới chính resource hiện tại | Trỏ tới collection hoặc action khác |
-| `collection` | Target là collection chứa hoặc đại diện cho context | Dùng cho link tới một item |
-| `item` | Target là một thành viên của collection context | Dùng cho link tới trang tổng quan |
-| `next` | Resource tiếp theo trong một chuỗi | Dùng cho action tiếp theo trong quy trình |
-| `prev` | Resource trước đó trong một chuỗi | Dùng cho thao tác quay lại trạng thái |
-| `edit` | Target có thể được dùng để chỉnh sửa context | Dùng cho endpoint xóa hoặc hủy |
-| `edit-form` | Target cung cấp form để chỉnh sửa resource liên quan | Dùng cho JSON detail thông thường |
-| `canonical` | Phiên bản được ưu tiên của resource | Dùng như alias cho `self` |
-| `related` | Một resource có liên quan | Dùng cho mọi quan hệ dù đã có relation cụ thể hơn |
+| `self` | Link to the current resource itself | Pointing to a collection or another action |
+| `collection` | Target is the collection containing or representing the context | Using it for a link to a single item |
+| `item` | Target is a member of the collection context | Using it for a link to an overview page |
+| `next` | Next resource in a series | Using it for the next action in a workflow |
+| `prev` | Previous resource in a series | Using it for a rollback/back-state operation |
+| `edit` | Target can be used to edit the context | Using it for a delete or cancel endpoint |
+| `edit-form` | Target provides a form to edit the related resource | Using it for a plain JSON detail endpoint |
+| `canonical` | Preferred version of a resource | Using it as an alias for `self` |
+| `related` | A related resource | Using it for every relationship even when a more specific relation exists |
 
-Ví dụ sai: đơn hàng công bố link hủy với relation `next`:
+Wrong example: an order exposes its cancellation link with the `next` relation:
 
 ~~~java
 Link cancelLink = linkTo(
@@ -192,9 +192,9 @@ Link cancelLink = linkTo(
 ).withRel(IanaLinkRelations.NEXT);
 ~~~
 
-`next` không có nghĩa “action kế tiếp mà người dùng có thể làm”. Nó mô tả resource tiếp theo trong một chuỗi. Nếu đây là action hủy, hãy dùng extension relation dành cho action hủy.
+`next` does not mean "the next action the user can take." It describes the next resource in a series. If this is a cancellation action, use an extension relation designated for cancelling.
 
-Một ví dụ khác là gắn `self` cho link collection trong representation của một order. `self` phải trỏ tới order đang được biểu diễn. Link từ order về collection có thể dùng `collection`:
+Another example is attaching `self` to a collection link inside an order representation. `self` must point to the order being represented. A link from the order back to the collection can use `collection`:
 
 ~~~java
 Link self = linkTo(
@@ -205,13 +205,13 @@ Link collection = linkTo(OrderController.class)
         .withRel(IanaLinkRelations.COLLECTION);
 ~~~
 
-Khi collection trỏ tới từng phần tử, relation `item` diễn tả rằng target là một thành viên của collection. Hãy chọn theo hướng quan hệ giữa context và target.
+When a collection points to individual elements, the `item` relation states that the target is a member of the collection. Choose based on the direction of the relationship between context and target.
 
-## 6. Chọn relation IANA khi semantics đã tồn tại
+## 6. Choosing IANA relations when semantics already exist
 
-IANA duy trì danh mục relation chuẩn để nhiều ứng dụng có thể dùng chung vocabulary. Trước khi tạo relation riêng, hãy kiểm tra danh mục này.
+IANA maintains a registry of standard relations so applications can share a common vocabulary. Before inventing a custom relation, check this registry.
 
-Spring HATEOAS cung cấp `IanaLinkRelations` với các hằng số có kiểu `LinkRelation`. Ví dụ:
+Spring HATEOAS provides `IanaLinkRelations` with typed `LinkRelation` constants. For example:
 
 ~~~java
 import org.springframework.hateoas.IanaLinkRelations;
@@ -223,29 +223,29 @@ Link next = Link.of(nextPageUri.toString(), IanaLinkRelations.NEXT);
 Link edit = Link.of(editUri.toString(), IanaLinkRelations.EDIT);
 ~~~
 
-Một số relation thường hữu ích trong API:
+Commonly useful relations in APIs include:
 
-| Relation | Khi nên dùng |
+| Relation | When to use |
 | --- | --- |
-| `self` | Định danh URI của representation hiện tại |
-| `collection` | Từ resource thành viên trỏ về collection |
-| `item` | Từ collection trỏ tới một thành viên |
-| `next`, `prev`, `first`, `last` | Điều hướng trong chuỗi hoặc collection có phân trang |
-| `edit` | Trỏ tới resource có thể dùng để chỉnh sửa context |
-| `edit-form` | Trỏ tới form resource để chỉnh sửa context |
-| `describedby` | Trỏ tới tài liệu mô tả context |
-| `profile` | Nêu profile mà representation tuân theo |
-| `related` | Resource liên quan khi không có relation cụ thể phù hợp hơn |
+| `self` | Identifies the URI of the current representation |
+| `collection` | From a member resource pointing back to its collection |
+| `item` | From a collection pointing to a member |
+| `next`, `prev`, `first`, `last` | Navigating within a series or paginated collection |
+| `edit` | Points to a resource that can be used to edit the context |
+| `edit-form` | Points to a form resource for editing the context |
+| `describedby` | Points to documentation describing the context |
+| `profile` | Identifies the profile to which the representation conforms |
+| `related` | A related resource when no more specific relation fits |
 
-Tên relation đã đăng ký được so sánh không phân biệt chữ hoa chữ thường theo RFC 8288, nhưng nên viết chữ thường để nhất quán với registry. Trong Java, ưu tiên dùng hằng số `IanaLinkRelations` thay vì gõ chuỗi thủ công.
+Registered relation names are compared case-insensitively under RFC 8288, though lowercase should be used to stay consistent with the registry. In Java, prefer `IanaLinkRelations` constants instead of typing raw strings manually.
 
-Không biến relation chuẩn thành URI bằng cách tự thêm base URL. Ví dụ `https://api.example.com/rels/next` không tự động tương đương với relation đã đăng ký `next`. Nếu semantics là IANA `next`, hãy dùng đúng relation `next`.
+Do not turn a standard relation into a URI by prepending a base URL. For instance, `https://api.example.com/rels/next` is not automatically equivalent to the registered relation `next`. If the semantics are IANA `next`, use `next` directly.
 
-## 7. Tạo extension relation URI cho nghiệp vụ riêng
+## 7. Creating extension relation URIs for domain-specific semantics
 
-Nếu IANA chưa có relation phù hợp, ứng dụng có thể định nghĩa extension relation. Theo RFC 8288, extension relation là một URI duy nhất nhận diện semantics của quan hệ. URI nên thuộc quyền kiểm soát của tổ chức định nghĩa relation.
+If IANA has no suitable relation, an application may define an extension relation. According to RFC 8288, an extension relation is a unique URI identifying the semantics of the relationship. The URI should be under the control of the organization defining the relation.
 
-Ví dụ:
+Examples:
 
 ~~~text
 https://api.example.com/rels/cancel-order
@@ -253,15 +253,15 @@ https://api.example.com/rels/approve-order
 https://api.example.com/rels/request-refund
 ~~~
 
-URI có thể dẫn tới tài liệu giải thích semantics, ví dụ:
+The URI can resolve to documentation explaining its semantics, for example:
 
 ~~~text
 https://api.example.com/rels/cancel-order
 ~~~
 
-Client không nên tự động truy cập URI relation chỉ để tìm hiểu ý nghĩa. Client cần được xây dựng theo hợp đồng và tài liệu API đã công bố. Nếu URI relation được dùng làm tài liệu, hãy giữ định nghĩa ổn định và không tái sử dụng URI cho semantics mới.
+Clients should not automatically fetch relation URIs at runtime just to learn their meaning. Clients should be built against the published API contract and documentation. If a relation URI is used for documentation, keep its definition stable and never reuse the URI for new semantics.
 
-Spring HATEOAS tạo relation riêng bằng `LinkRelation.of(...)`:
+In Spring HATEOAS, create custom relations with `LinkRelation.of(...)`:
 
 ~~~java
 import org.springframework.hateoas.Link;
@@ -273,13 +273,13 @@ Link cancelOrder = Link.of(
 );
 ~~~
 
-RFC khuyến nghị extension URI viết chữ thường. Dù quy tắc so sánh relation extension là không phân biệt hoa thường theo RFC 8288, dùng một cách viết thống nhất giúp giảm lỗi trong log, test và tài liệu.
+The RFC recommends lowercase extension URIs. Even though extension relation comparisons are case-insensitive under RFC 8288, using one consistent casing reduces mismatches in logs, tests, and documentation.
 
-Không dùng các chuỗi chung như `action`, `operation`, `do-it` hoặc `custom-link` cho nhiều ý nghĩa. Một relation cần đủ cụ thể để client hiểu target đại diện cho điều gì.
+Do not use generic strings like `action`, `operation`, `do-it`, or `custom-link` for multiple meanings. A relation must be specific enough for the client to understand what the target represents.
 
-## 8. Tạo link đúng trong Spring HATEOAS
+## 8. Creating links properly in Spring HATEOAS
 
-Ví dụ dưới đây tạo representation cho order, link self, link collection và action hủy. Relation của action là extension URI do API định nghĩa:
+The example below builds an order representation with a self link, a collection link, and a cancellation action. The action relation is an API-defined extension URI:
 
 ~~~java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -335,50 +335,50 @@ public class OrderModelAssembler {
 }
 ~~~
 
-Ví dụ giả định controller có các method `one(id)` và `cancel(id)`, còn `OrderSummary` chứa field công khai cần trả về. Link hủy chỉ xuất hiện khi order đang ở trạng thái `PENDING`. Relation vẫn giữ một ý nghĩa ổn định; sự hiện diện của link cho biết action hiện khả dụng theo chính sách của server.
+This example assumes the controller exposes `one(id)` and `cancel(id)` methods, while `OrderSummary` holds the public fields to return. The cancel link appears only when the order is in `PENDING` state. The relation keeps one stable meaning; the presence of the link indicates the action is currently available according to server policy.
 
-Không dùng sự tồn tại của link làm cơ chế bảo mật duy nhất. Endpoint `cancel` vẫn phải xác thực người gọi, kiểm tra quyền và kiểm tra trạng thái tại thời điểm request được thực thi. Client có thể giữ representation cũ hoặc gọi URI trực tiếp.
+Do not rely on link presence as the sole security mechanism. The `cancel` endpoint must still authenticate the caller, verify permissions, and check state when the request executes. Clients may hold stale representations or call URIs directly.
 
-## 9. Relation không thay thế affordance
+## 9. Relations do not replace affordances
 
-Một HAL link cơ bản thường cho biết relation và target. Nó không nhất thiết mô tả đầy đủ:
+A basic HAL link usually conveys only a relation and a target. It does not necessarily describe:
 
-- HTTP method cần dùng.
-- Request body hoặc các field bắt buộc.
-- Media type của request.
-- Quy tắc validation.
-- Các điều kiện nghiệp vụ để action thành công.
+- Which HTTP method to use.
+- Request body structure or required fields.
+- Request media type.
+- Validation rules.
+- Business preconditions for the action to succeed.
 
-Không nên cố mã hóa các chi tiết đó bằng relation như `post-cancel-order`, `delete-order` hoặc `patch-order-status`. Các tên như vậy trộn lẫn ý nghĩa quan hệ với cách truyền tải.
+Do not try to encode those details into relations such as `post-cancel-order`, `delete-order`, or `patch-order-status`. Names like those mix relationship meaning with transport mechanics.
 
-Nếu client cần biết cách thực hiện action, hãy dùng affordance hoặc media type có form, chẳng hạn HAL-FORMS. Relation vẫn mô tả action hoặc resource đích; affordance cung cấp method và metadata payload.
+If the client needs to know how to execute an action, use affordances or a form-capable media type such as HAL-FORMS. The relation still describes the action or target resource; the affordance supplies the method and payload metadata.
 
-Ví dụ vocabulary có thể được tổ chức như sau:
+A vocabulary can be organized as follows:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| `rel` `.../cancel-order` | Định danh action hủy đơn hàng |
-| `href` | URI của endpoint thực hiện action |
-| Affordance | Mô tả HTTP method, input và output |
-| `type` | Gợi ý media type của representation đích hoặc payload theo ngữ cảnh |
-| `title` | Nhãn thân thiện để hiển thị cho người dùng |
+| `rel` `.../cancel-order` | Identifies the order cancellation action |
+| `href` | URI of the endpoint performing the action |
+| Affordance | Describes the HTTP method, inputs, and outputs |
+| `type` | Hints the media type of the target representation or contextual payload |
+| `title` | User-friendly label for display |
 
-Không dùng `title` thay cho relation. `title` có thể được bản địa hóa hoặc đổi cách diễn đạt; relation phải ổn định để client nhận diện.
+Do not use `title` as a substitute for the relation. `title` may be localized or rephrased; the relation must remain stable for client identification.
 
-## 10. Phân biệt relation với title, type và tên property
+## 10. Distinguishing relation from title, type, and property names
 
-Các thuộc tính của link có vai trò khác nhau:
+Each link attribute has a distinct role:
 
-| Thành phần | Câu hỏi nó trả lời |
+| Component | Question it answers |
 | --- | --- |
-| `rel` | Target có quan hệ gì với context? |
-| `href` | Target ở đâu? |
-| `title` | Con người nên đọc nhãn nào cho link? |
-| `type` | Representation đích có media type nào? |
-| `hreflang` | Representation đích gắn với ngôn ngữ nào? |
-| Affordance | Client có thể gửi request theo cách nào? |
+| `rel` | What relationship does the target have with the context? |
+| `href` | Where is the target located? |
+| `title` | What label should humans read for this link? |
+| `type` | What media type does the target representation use? |
+| `hreflang` | What language is associated with the target representation? |
+| Affordance | How can the client submit a request? |
 
-Một anti-pattern khác là dùng media type làm relation:
+Another anti-pattern is using a media type as a relation:
 
 ~~~json
 {
@@ -390,19 +390,19 @@ Một anti-pattern khác là dùng media type làm relation:
 }
 ~~~
 
-`application/json` mô tả định dạng representation, không mô tả quan hệ của resource đích với context. Hãy dùng relation phù hợp và thương lượng media type qua `Accept`; nếu cần, dùng thuộc tính `type` của link làm hint.
+`application/json` describes a representation format, not the relationship of the target resource to the context. Use an appropriate relation and negotiate media types via `Accept`; if needed, use the link's `type` attribute as a hint.
 
-Tương tự, `customerName` là dữ liệu, không phải relation. Nếu link trỏ tới khách hàng, relation phải mô tả quan hệ khách hàng.
+Similarly, `customerName` is data, not a relation. If a link points to a customer, the relation should describe the customer relationship.
 
-## 11. Không nhầm relation của link với relation của embedded collection
+## 11. Do not confuse link relations with embedded collection relations
 
-Trong HAL, `_links` và `_embedded` có thể dùng tên relation để biểu diễn hai khía cạnh khác nhau:
+In HAL, `_links` and `_embedded` can use relation names to represent two different concepts:
 
-- `_links.customer` là link tới resource khách hàng.
-- `_embedded.customer` là representation khách hàng được nhúng.
-- `_embedded.orders` có thể là collection các đơn hàng được nhúng.
+- `_links.customer` is a link to the customer resource.
+- `_embedded.customer` is the embedded customer representation.
+- `_embedded.orders` can be an embedded collection of orders.
 
-Spring HATEOAS có annotation `@Relation` để tùy chỉnh relation dùng khi biểu diễn một item hoặc collection được nhúng:
+Spring HATEOAS provides the `@Relation` annotation to customize the relation names used when representing an embedded item or collection:
 
 ~~~java
 import org.springframework.hateoas.RepresentationModel;
@@ -416,23 +416,23 @@ public class OrderModel extends RepresentationModel<OrderModel> {
 }
 ~~~
 
-`itemRelation` và `collectionRelation` điều khiển tên relation trong representation collection/embedded theo cơ chế của Spring HATEOAS. Chúng không tự động thay thế việc chọn relation cho mọi link được thêm bằng `Link` hoặc `RepresentationModel.add(...)`.
+`itemRelation` and `collectionRelation` control the relation names inside collection/embedded representations under Spring HATEOAS conventions. They do not automatically replace choosing relations for links added via `Link` or `RepresentationModel.add(...)`.
 
-Đừng sửa `@Relation` với mục đích đổi semantics của một link action. Hãy xác định rõ đang đặt tên cho embedded item, embedded collection hay link target.
+Do not modify `@Relation` with the intent of changing an action link's semantics. Be explicit about whether you are naming an embedded item, an embedded collection, or a link target.
 
-## 12. Relation phải ổn định khi implementation thay đổi
+## 12. Relations must remain stable when implementation changes
 
-Relation là một phần hợp đồng công khai. Không để tên method Java hoặc cấu trúc package quyết định relation:
+A relation is part of the public contract. Do not let Java method names or package structures dictate relations:
 
 ~~~java
-// Dễ gây thay đổi hợp đồng khi refactor tên method.
+// Likely to break the contract when refactoring method names.
 model.add(linkTo(methodOn(OrderController.class).cancel(id))
         .withRel("cancelOrderV2"));
 ~~~
 
-Nếu method được đổi từ `cancel` thành `requestCancellation`, relation không nên đổi theo. Client quan tâm ý nghĩa action, không quan tâm tên method nội bộ.
+If the method is renamed from `cancel` to `requestCancellation`, the relation should not change with it. Clients care about the meaning of the action, not internal method names.
 
-Đặt relation trong một nơi dùng chung:
+Define relations in a shared location:
 
 ~~~java
 import org.springframework.hateoas.LinkRelation;
@@ -454,20 +454,20 @@ public final class ApiRelations {
 }
 ~~~
 
-Assembler, controller và test cùng dùng các constant này. Cách tổ chức đó giảm lỗi gõ sai và giúp review khi vocabulary thay đổi.
+Assemblers, controllers, and tests share these constants. This organization reduces typos and makes vocabulary changes easier to review.
 
-Không thay đổi semantics của một relation URI đã công bố. Nếu một action mới có ý nghĩa khác, tạo relation mới. Nếu chỉ đổi URL đích hoặc implementation mà ý nghĩa không đổi, giữ relation cũ và cập nhật link target.
+Do not change the semantics of an already published relation URI. If a new action has a different meaning, create a new relation. If only the target URL or implementation changes while the meaning stays the same, keep the old relation and update the link target.
 
-## 13. Kiểm thử relation, không chỉ kiểm thử href
+## 13. Testing relations, not just hrefs
 
-Một test chỉ kiểm tra endpoint trả HTTP 200 không phát hiện relation sai:
+A test that only checks an endpoint returns HTTP 200 will not catch an incorrect relation:
 
 ~~~java
 mockMvc.perform(get("/api/orders/42"))
         .andExpect(status().isOk());
 ~~~
 
-Hãy kiểm tra relation quan trọng trong HAL response:
+Verify the key relations in the HAL response:
 
 ~~~java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -514,21 +514,21 @@ class OrderRelationTest {
 }
 ~~~
 
-Ví dụ test giả định fixture order `42` ở trạng thái `PENDING`, controller và service đã được cấu hình cho slice test. Trong test đầy đủ, mock service hoặc cung cấp dữ liệu test xác định để không phụ thuộc database.
+This test example assumes fixture order `42` is in `PENDING` state and that the controller and service are configured for a slice test. In complete tests, mock the service or supply deterministic test data to avoid database coupling.
 
-Ngoài sự tồn tại của relation, hãy kiểm tra target:
+Beyond checking relation presence, verify the target:
 
-- `self` trỏ đúng URI của resource đang được biểu diễn.
-- `collection` trỏ về collection resource.
-- `next` trỏ tới trang hoặc resource tiếp theo trong chuỗi.
-- Relation action trỏ tới endpoint tương ứng với semantics.
-- Action link chỉ xuất hiện khi action khả dụng theo trạng thái và quyền.
+- `self` points to the URI of the resource being represented.
+- `collection` points back to the collection resource.
+- `next` points to the next page or resource in the sequence.
+- Action relations point to endpoints matching their semantics.
+- Action links appear only when the action is available by state and permissions.
 
-Nên có test âm: một action không khả dụng thì relation tương ứng không xuất hiện. Điều này giúp phát hiện lỗi assembler thêm link vô điều kiện.
+Include negative tests: when an action is unavailable, the corresponding relation must not appear. This catches assemblers that add links unconditionally.
 
-## 14. Dùng client test để xác nhận khả năng khám phá
+## 14. Using client tests to verify discoverability
 
-Contract test phía server có thể xác nhận relation được phát ra. Một client test nhỏ có thể xác nhận client tìm thấy đúng relation và theo link đó:
+Server-side contract tests can confirm that relations are emitted. A small client test can confirm the client locates the right relation and follows that link:
 
 ~~~java
 Link cancelLink = representation.getRequiredLink(
@@ -541,69 +541,69 @@ assertThat(cancelLink.getHref())
         .endsWith("/api/orders/42/cancellation");
 ~~~
 
-Đừng để client phụ thuộc vào thứ tự link trong JSON hoặc vị trí phần tử của mảng link. Hãy tìm bằng relation và xử lý trường hợp link vắng mặt.
+Do not let clients depend on link ordering in JSON or array element positions. Look up links by relation and handle missing links gracefully.
 
-Nếu client sử dụng `LinkDiscoverer` hoặc `Traverson`, hãy kiểm tra bằng đúng media type đang được API công bố. Client có thể xử lý nhiều representation khác nhau; contract test cần xác nhận relation vẫn được nhận diện khi server thay đổi implementation.
+If the client uses `LinkDiscoverer` or `Traverson`, test with the exact media type published by the API. Clients may process multiple representations; contract tests should confirm that relations remain recognized even when the server changes its implementation.
 
-## 15. Quy trình thiết kế relation
+## 15. Relation design workflow
 
-Trước khi thêm một link mới, hãy thực hiện các bước:
+Before adding a new link, follow these steps:
 
-1. Xác định context: resource nào đang công bố link?
-2. Xác định target: resource hoặc action nào nằm ở URI đích?
-3. Viết một câu mô tả quan hệ từ context tới target.
-4. Kiểm tra IANA registry xem đã có relation phù hợp chưa.
-5. Nếu chưa có, tạo extension relation URI thuộc quyền kiểm soát của API.
-6. Xác định `href` bằng `WebMvcLinkBuilder` hoặc URI builder phù hợp.
-7. Nếu là action, bổ sung affordance/form metadata khi client cần method và input.
-8. Kiểm tra authorization và điều kiện nghiệp vụ trước khi công bố action link.
-9. Viết contract test cho relation và target.
-10. Ghi relation vào catalog và giữ semantics ổn định qua các phiên bản.
+1. Identify the context: which resource is publishing the link?
+2. Identify the target: which resource or action lives at the target URI?
+3. Write one sentence describing the relationship from context to target.
+4. Check the IANA registry to see if an appropriate relation already exists.
+5. If not, create an extension relation URI under the API's control.
+6. Compute `href` using `WebMvcLinkBuilder` or a suitable URI builder.
+7. If it is an action, add affordance/form metadata when the client needs method and input details.
+8. Check authorization and business preconditions before publishing an action link.
+9. Write contract tests for both the relation and its target.
+10. Record the relation in a catalog and keep its semantics stable across versions.
 
-Một catalog nhỏ giúp cả nhóm dùng cùng vocabulary:
+A small catalog helps the whole team share one vocabulary:
 
-| Relation | Loại | Ý nghĩa | Target |
+| Relation | Kind | Meaning | Target |
 | --- | --- | --- | --- |
-| `self` | IANA | Chính resource hiện tại | Chi tiết order |
-| `collection` | IANA | Collection chứa order | Danh sách orders |
-| `next` | IANA | Trang tiếp theo | Trang kế tiếp |
-| `.../customer` | Extension URI | Khách hàng của order | Chi tiết customer |
-| `.../cancel-order` | Extension URI | Action hủy order | Endpoint cancellation |
-| `.../approve-order` | Extension URI | Action duyệt order | Endpoint approval |
+| `self` | IANA | The current resource itself | Order details |
+| `collection` | IANA | Collection containing the order | Orders list |
+| `next` | IANA | Next page | Next page |
+| `.../customer` | Extension URI | Customer of the order | Customer details |
+| `.../cancel-order` | Extension URI | Order cancellation action | Cancellation endpoint |
+| `.../approve-order` | Extension URI | Order approval action | Approval endpoint |
 
-## 16. Các lỗi thường gặp và cách sửa
+## 16. Common mistakes and fixes
 
-**Dùng `next` cho action tiếp theo trong workflow.** `next` chỉ quan hệ tới resource tiếp theo trong chuỗi. Dùng extension relation như `.../approve-order` hoặc `.../submit-order` cho action nghiệp vụ.
+**Using `next` for the next workflow action.** `next` denotes the relationship to the next resource in a sequence. Use an extension relation such as `.../approve-order` or `.../submit-order` for business actions.
 
-**Dùng `self` cho collection từ item.** `self` phải trỏ tới item đang được biểu diễn. Dùng `collection` khi target là collection của item.
+**Using `self` for the collection from an item.** `self` must point to the item being represented. Use `collection` when the target is the item's collection.
 
-**Dùng `item` cho link tới collection.** `item` có nghĩa target là thành viên của collection context. Chọn `collection` khi điều hướng từ item về collection.
+**Using `item` for a link to the collection.** `item` means the target is a member of the collection context. Choose `collection` when navigating from an item back to its collection.
 
-**Dùng `delete` làm relation vì endpoint dùng HTTP DELETE.** HTTP method và relation có trách nhiệm khác nhau. Đặt relation theo semantics của resource hoặc action; dùng affordance để mô tả method nếu cần.
+**Using `delete` as a relation because the endpoint uses HTTP DELETE.** HTTP methods and relations have different responsibilities. Name the relation after the semantics of the resource or action; use affordances to describe the method if needed.
 
-**Dùng tên field làm relation.** Field là dữ liệu trong payload. Relation phải mô tả quan hệ tới resource khác.
+**Using field names as relations.** Fields are payload data. Relations must describe relationships to other resources.
 
-**Dùng relation động theo ID hoặc trạng thái.** Relation phải ổn định. Đưa ID vào `href`, trạng thái vào representation và chỉ công bố action link khi phù hợp.
+**Using dynamic relations per ID or state.** Relations must be stable. Put IDs in `href`, state in the representation, and publish action links only when applicable.
 
-**Dùng `related` cho mọi link.** `related` quá chung khi API đã biết rõ target là customer, invoice hoặc shipment. Tạo extension relation cụ thể hoặc chọn IANA relation chính xác hơn.
+**Using `related` for every link.** `related` is too generic when the API already knows the target is a customer, invoice, or shipment. Create specific extension relations or select a more exact IANA relation.
 
-**Tạo extension relation trùng nghĩa với IANA.** Dùng đúng relation chuẩn để client có thể tái sử dụng vocabulary.
+**Creating extension relations that duplicate IANA semantics.** Use the standard relation so clients can reuse a common vocabulary.
 
-**Dùng URI relation của ứng dụng để thay thế relation IANA.** `https://api.example.com/rels/next` không tương đương với `next`. Hãy giữ đúng loại relation.
+**Using an application relation URI to replace an IANA relation.** `https://api.example.com/rels/next` is not equivalent to `next`. Keep the proper relation type.
 
-**Dùng title thay cho rel.** Title là nhãn hiển thị, có thể thay đổi hoặc dịch. Client cần relation ổn định để khám phá.
+**Using `title` instead of `rel`.** Title is a display label that may change or be translated. Clients need stable relations for discovery.
 
-**Chỉ kiểm thử URL.** URL có thể hợp lệ trong khi relation sai. Test cả semantics của relation và target.
+**Testing only URLs.** A URL can be valid while the relation is wrong. Test both relation semantics and targets.
 
-## 17. Ghi nhớ
+## 17. Takeaways
 
-Link relation là semantics công khai của kết nối giữa resource hiện tại và resource đích. Đừng dùng relation như tên method, HTTP method, tên field, dữ liệu động hoặc nhãn hiển thị. Relation chuẩn phải được dùng đúng ý nghĩa; relation nghiệp vụ riêng cần extension URI ổn định thuộc quyền kiểm soát của API.
+A link relation is the public semantics of the connection between the current resource and the target resource. Do not use relations as method names, HTTP methods, field names, dynamic data, or display labels. Standard relations must be used with their defined meanings; domain-specific relations require stable extension URIs controlled by the API.
 
-Trong Spring HATEOAS, dùng `IanaLinkRelations` cho relation IANA và `LinkRelation.of(...)` cho extension relation. Dùng `WebMvcLinkBuilder` để tạo URI theo mapping controller. Với action cần mô tả method hoặc input, bổ sung affordance hay HAL-FORMS thay vì nhét những thông tin đó vào tên relation.
+In Spring HATEOAS, use `IanaLinkRelations` for IANA relations and `LinkRelation.of(...)` for extension relations. Use `WebMvcLinkBuilder` to derive URIs from controller mappings. For actions that need method or input descriptions, add affordances or HAL-FORMS instead of cramming that information into the relation name.
 
-Cuối cùng, kiểm thử cả `rel` và `href`, kiểm tra sự hiện diện của action theo trạng thái, và duy trì một catalog relation dùng chung. Một vocabulary chính xác giúp client điều hướng API ổn định ngay cả khi server thay đổi route hoặc implementation.
+Finally, test both `rel` and `href`, verify action link presence by state, and maintain a shared relation catalog. An accurate vocabulary enables clients to navigate the API reliably even as the server changes routes or implementations.
 
-## Tài liệu tham khảo
+## References
 
 - [RFC 8288 – Web Linking](https://www.rfc-editor.org/rfc/rfc8288.html)
 - [IANA – Link Relation Types Registry](https://www.iana.org/assignments/link-relations/)

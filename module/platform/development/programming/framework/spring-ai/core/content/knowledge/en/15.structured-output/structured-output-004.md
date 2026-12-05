@@ -1,12 +1,12 @@
-# Sử dụng ParameterizedTypeReference cho kiểu tổng quát
+# Using ParameterizedTypeReference for Generic Types
 
-Đầu ra có cấu trúc thường được chuyển thành DTO để ứng dụng xử lý bằng kiểu Java. Với kiểu đơn giản như `ProductDto`, có thể truyền `ProductDto.class` cho `ChatClient.entity(...)`. Nhưng khi kết quả là `List<ProductDto>`, `Map<String, ProductDto>` hoặc một wrapper tổng quát như `PageResult<ProductDto>`, `Class<T>` không thể biểu diễn đầy đủ kiểu phần tử bên trong.
+Structured output is commonly converted into DTOs so the application can process it with Java types. For simple types like `ProductDto`, you can pass `ProductDto.class` to `ChatClient.entity(...)`. However, when the result is `List<ProductDto>`, `Map<String, ProductDto>`, or a generic wrapper like `PageResult<ProductDto>`, `Class<T>` cannot fully express the inner element types.
 
-`ParameterizedTypeReference<T>` của Spring Core giúp giữ thông tin kiểu tổng quát tại runtime. Spring AI có thể nhận type reference này qua `.entity(...)` để chuyển nội dung model sinh ra thành cấu trúc Java có cả kiểu generic lồng nhau. Cách này tránh việc ứng dụng phải nhận một `List` không rõ kiểu rồi tự ép kiểu từng phần tử.
+Spring Core's `ParameterizedTypeReference<T>` preserves generic type information at runtime. Spring AI can accept this type reference via `.entity(...)` to convert model-generated content into Java structures including nested generic types. This avoids having the application receive an untyped `List` and manually cast every element.
 
-## 1. Vì sao Class không đủ cho kiểu tổng quát?
+## 1. Why Is Class Insufficient for Generic Types?
 
-Java sử dụng type erasure: phần lớn thông tin generic như `List<ProductDto>` bị xóa khỏi kiểu runtime sau khi biên dịch. Vì vậy, hai biểu thức sau có cùng đối tượng `Class`:
+Java uses type erasure: most generic information such as `List<ProductDto>` is stripped from the runtime type after compilation. As a result, the following two expressions share the same `Class` object:
 
 ```java
 import java.util.ArrayList;
@@ -16,24 +16,24 @@ List<ProductDto> products = new ArrayList<>();
 Class<?> rawListType = List.class;
 ```
 
-`List.class` chỉ cho biết đích là một danh sách. Nó không nói rằng mỗi phần tử phải là `ProductDto`. Nếu chuyển dữ liệu JSON vào một kiểu raw, converter không có đủ thông tin kiểu đích để chuyển đổi từng phần tử một cách an toàn.
+`List.class` only indicates that the target is a list. It does not state that each element must be `ProductDto`. If JSON data is mapped into a raw type, the converter lacks sufficient target type information to safely convert each element.
 
-Với một DTO không generic, `Class<T>` vẫn phù hợp:
+For a non-generic DTO, `Class<T>` remains appropriate:
 
 ```java
 ProductDto product = chatClient.prompt()
-        .user("Tạo thông tin sản phẩm mẫu theo yêu cầu: ...")
+        .user("Create sample product information as requested: ...")
         .call()
         .entity(ProductDto.class);
 ```
 
-Khi kiểu đích có tham số generic, hãy cung cấp toàn bộ kiểu thông qua `ParameterizedTypeReference`.
+When the target type has generic type parameters, supply the full type via `ParameterizedTypeReference`.
 
-## 2. ParameterizedTypeReference giữ kiểu như thế nào?
+## 2. How Does ParameterizedTypeReference Preserve Types?
 
-`ParameterizedTypeReference<T>` tạo một type token bằng cách khai báo lớp con ẩn danh. Kiểu generic cụ thể được giữ trong metadata của lớp con để thư viện có thể đọc ở runtime.
+`ParameterizedTypeReference<T>` creates a type token by declaring an anonymous subclass. The concrete generic type is stored in the subclass metadata so libraries can inspect it at runtime.
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.core.ParameterizedTypeReference;
@@ -42,20 +42,20 @@ ParameterizedTypeReference<List<ProductDto>> productListType =
         new ParameterizedTypeReference<List<ProductDto>>() {};
 ```
 
-Phần `{}` tạo lớp con ẩn danh. Spring Core đọc kiểu generic được khai báo trên lớp con đó và giữ lại `List<ProductDto>` thay vì chỉ còn `List`.
+The `{}` creates an anonymous subclass. Spring Core reads the generic type declared on that subclass and retains `List<ProductDto>` instead of just `List`.
 
-Có thể dùng cú pháp diamond với Java hỗ trợ suy luận kiểu cho lớp con ẩn danh:
+You can use diamond syntax with Java versions that support type inference for anonymous subclasses:
 
 ```java
 ParameterizedTypeReference<List<ProductDto>> productListType =
         new ParameterizedTypeReference<>() {};
 ```
 
-Type reference là mô tả kiểu đích, không phải dữ liệu kết quả và cũng không tự xác thực nội dung do model sinh ra.
+A type reference is a description of the target type, not result data, and does not validate model-generated content on its own.
 
-## 3. Chuyển kết quả thành List<DTO>
+## 3. Converting Results to List<DTO>
 
-Ví dụ phổ biến là yêu cầu model trả về danh sách sản phẩm. Khai báo DTO:
+A common scenario is asking the model to return a list of products. Declare the DTO:
 
 ```java
 import java.math.BigDecimal;
@@ -63,7 +63,7 @@ import java.math.BigDecimal;
 record ProductDto(String sku, String name, BigDecimal price) {}
 ```
 
-Tạo type reference cho danh sách và dùng với `ChatClient`:
+Create a type reference for the list and use it with `ChatClient`:
 
 ```java
 import java.util.List;
@@ -74,19 +74,19 @@ ParameterizedTypeReference<List<ProductDto>> productListType =
         new ParameterizedTypeReference<>() {};
 
 List<ProductDto> products = chatClient.prompt()
-        .system("Trả về danh sách sản phẩm theo cấu trúc yêu cầu. Giá phải là số không âm.")
-        .user("Tạo ba sản phẩm mẫu thuộc nhóm phụ kiện máy tính.")
+        .system("Return a list of products matching the requested structure. Price must be non-negative.")
+        .user("Create three sample products in the computer accessories category.")
         .call()
         .entity(productListType);
 ```
 
-`entity(productListType)` yêu cầu chuyển kết quả thành `List<ProductDto>`. Converter có thông tin kiểu phần tử nên có thể ánh xạ các object trong danh sách sang `ProductDto`.
+`entity(productListType)` requests conversion into `List<ProductDto>`. Because the converter has element type metadata, it can map each object in the list to `ProductDto`.
 
-Kết quả vẫn phải được kiểm tra. Model có thể trả danh sách rỗng, thiếu trường, giá trị sai hoặc dữ liệu không phù hợp với nghiệp vụ. Hãy xác thực từng phần tử trước khi lưu hoặc hiển thị.
+The result must still be validated. The model may return an empty list, missing fields, wrong values, or data inconsistent with business rules. Validate every element before saving or displaying it.
 
-## 4. Chuyển kiểu generic lồng nhau
+## 4. Converting Nested Generic Types
 
-`ParameterizedTypeReference` cũng mô tả được các kiểu lồng nhau. Ví dụ, ứng dụng muốn nhóm sản phẩm theo danh mục:
+`ParameterizedTypeReference` can also describe nested types. For example, if an application wants to group products by category:
 
 ```java
 import java.util.List;
@@ -96,22 +96,22 @@ ParameterizedTypeReference<Map<String, List<ProductDto>>> groupedProductsType =
         new ParameterizedTypeReference<>() {};
 
 Map<String, List<ProductDto>> groupedProducts = chatClient.prompt()
-        .user("Nhóm các sản phẩm mẫu theo danh mục và trả về dữ liệu có cấu trúc.")
+        .user("Group sample products by category and return structured data.")
         .call()
         .entity(groupedProductsType);
 ```
 
-Kiểu đích mô tả rõ:
+The target type clearly specifies:
 
-- Key của map là `String`, ví dụ tên danh mục.
-- Value của map là `List<ProductDto>`.
-- Mỗi phần tử trong danh sách là một DTO sản phẩm.
+- The map key is `String`, such as category name.
+- The map value is `List<ProductDto>`.
+- Each element in the list is a product DTO.
 
-Việc mô tả đầy đủ kiểu giúp converter biết cấu trúc mong muốn ở từng cấp. Tuy nhiên, khả năng chuyển đổi vẫn phụ thuộc output converter, kiểu dữ liệu và provider/model đang dùng.
+Providing the full type tells the converter the expected structure at every level. However, conversion support still depends on the output converter, data types, and provider/model being used.
 
-## 5. Dùng generic wrapper
+## 5. Using a Generic Wrapper
 
-Nhiều API nghiệp vụ bọc dữ liệu trong một đối tượng có metadata như tổng số bản ghi, trang hiện tại hoặc trạng thái xử lý. Có thể khai báo generic record:
+Many business APIs wrap data inside an object holding metadata such as total records, current page, or processing status. You can declare a generic record:
 
 ```java
 import java.util.List;
@@ -119,47 +119,47 @@ import java.util.List;
 record PageResult<T>(List<T> items, int total, int page) {}
 ```
 
-Khi cần `PageResult<ProductDto>`, truyền toàn bộ kiểu wrapper:
+When you need `PageResult<ProductDto>`, pass the full wrapper type:
 
 ```java
 ParameterizedTypeReference<PageResult<ProductDto>> pageType =
         new ParameterizedTypeReference<>() {};
 
 PageResult<ProductDto> page = chatClient.prompt()
-        .system("Trả về items, total và page theo đúng cấu trúc được yêu cầu.")
-        .user("Tạo dữ liệu mẫu cho trang đầu tiên gồm ba sản phẩm.")
+        .system("Return items, total, and page following the exact requested structure.")
+        .user("Generate sample data for the first page containing three products.")
         .call()
         .entity(pageType);
 ```
 
-Converter có thể nhìn thấy cả kiểu `PageResult` lẫn kiểu phần tử `ProductDto`. Sau khi nhận kết quả, ứng dụng cần kiểm tra `items` không null, `total` không âm, `page` nằm trong miền hợp lệ và các phần tử trong danh sách đáp ứng quy tắc sản phẩm.
+The converter sees both the `PageResult` type and the `ProductDto` element type. After receiving the result, the application must verify that `items` is non-null, `total` is non-negative, `page` is within valid bounds, and list elements satisfy product rules.
 
-## 6. So sánh Class và ParameterizedTypeReference
+## 6. Comparing Class and ParameterizedTypeReference
 
-| Kiểu đích | Cách truyền phù hợp | Ví dụ |
+| Target Type | Appropriate Argument | Example |
 | --- | --- | --- |
-| DTO cụ thể | `Class<T>` | `ProductDto.class` |
-| Danh sách DTO | `ParameterizedTypeReference<T>` | `new ParameterizedTypeReference<List<ProductDto>>() {}` |
-| Map có value generic | `ParameterizedTypeReference<T>` | `new ParameterizedTypeReference<Map<String, List<ProductDto>>>() {}` |
-| Wrapper generic | `ParameterizedTypeReference<T>` | `new ParameterizedTypeReference<PageResult<ProductDto>>() {}` |
+| Concrete DTO | `Class<T>` | `ProductDto.class` |
+| List of DTOs | `ParameterizedTypeReference<T>` | `new ParameterizedTypeReference<List<ProductDto>>() {}` |
+| Map with generic value | `ParameterizedTypeReference<T>` | `new ParameterizedTypeReference<Map<String, List<ProductDto>>>() {}` |
+| Generic wrapper | `ParameterizedTypeReference<T>` | `new ParameterizedTypeReference<PageResult<ProductDto>>() {}` |
 
-Không nên dùng raw `List.class` rồi ép kiểu như sau:
+Avoid passing raw `List.class` and casting as follows:
 
 ```java
-// Không nên: kiểu phần tử không được mô tả.
+// Avoid: element type is not described.
 List rawProducts = chatClient.prompt()
-        .user("Tạo danh sách sản phẩm.")
+        .user("Generate a product list.")
         .call()
         .entity(List.class);
 
-// Ép kiểu này không xác thực rằng phần tử thực sự là ProductDto.
+// This cast does not verify that elements are actually ProductDto.
 ```
 
-Ép kiểu danh sách không biến các phần tử bên trong thành DTO. Lỗi có thể chỉ xuất hiện sau đó khi ứng dụng đọc phần tử hoặc ép kiểu ở một vị trí khác.
+Casting a list does not transform the elements inside it into DTOs. Errors may only surface later when the application reads an element or casts it elsewhere.
 
-## 7. Tái sử dụng type reference
+## 7. Reusing Type References
 
-Nếu cùng một kiểu đích được dùng ở nhiều nơi, có thể khai báo type reference thành hằng số:
+If the same target type is used in multiple places, you can declare the type reference as a constant:
 
 ```java
 final class OutputTypes {
@@ -174,20 +174,20 @@ final class OutputTypes {
 }
 ```
 
-Service có thể dùng lại:
+Services can reuse it:
 
 ```java
 List<ProductDto> products = chatClient.prompt()
-        .user("Tạo danh sách sản phẩm mẫu.")
+        .user("Generate a sample product list.")
         .call()
         .entity(OutputTypes.PRODUCT_LIST);
 ```
 
-Type reference chỉ mô tả kiểu và phù hợp để tái sử dụng như hằng số bất biến. Không tạo type reference mới cho mọi request nếu kiểu đích không thay đổi; cũng không cần lưu kết quả model vào một biến dùng chung.
+A type reference only describes a type and is well suited for reuse as an immutable constant. Do not instantiate a new type reference for every request when the target type does not change; likewise, never store model results in a shared variable.
 
-## 8. Truyền type reference vào hàm generic
+## 8. Passing Type References into Generic Methods
 
-Một service dùng chung có thể nhận type reference từ nơi gọi:
+A shared service can accept a type reference from its caller:
 
 ```java
 import org.springframework.core.ParameterizedTypeReference;
@@ -200,63 +200,63 @@ import org.springframework.core.ParameterizedTypeReference;
 }
 ```
 
-Gọi hàm với kiểu cụ thể:
+Call the method with a concrete type:
 
 ```java
 List<ProductDto> products = generate(
-        "Tạo danh sách sản phẩm mẫu.",
+        "Generate a sample product list.",
         new ParameterizedTypeReference<List<ProductDto>>() {}
 );
 ```
 
-Điểm quan trọng là caller tạo type token tại nơi vẫn biết kiểu generic cụ thể. Không nên tạo `new ParameterizedTypeReference<T>() {}` bên trong một phương thức generic rồi kỳ vọng nó tự khôi phục kiểu `T`; do type erasure, `T` có thể không còn thông tin cụ thể ở runtime. Hãy nhận type reference đã được caller tạo làm tham số.
+The key point is that the caller constructs the type token at the site where the concrete generic type is still known. Do not instantiate `new ParameterizedTypeReference<T>() {}` inside a generic method expecting it to recover `T` automatically; due to type erasure, `T` may no longer retain concrete runtime information. Accept the caller-created type reference as a parameter instead.
 
-## 9. Structured output không đồng nghĩa dữ liệu luôn đúng
+## 9. Structured Output Does Not Guarantee Accurate Data
 
-`ParameterizedTypeReference` cho converter biết kiểu Java mong muốn. Nó không bảo đảm model luôn sinh JSON hợp lệ hoặc giá trị đúng nghiệp vụ. Cần phân biệt ba bước:
+`ParameterizedTypeReference` tells the converter the desired Java type. It does not guarantee the model always produces valid JSON or business-accurate values. Distinguish three steps:
 
-1. **Hướng dẫn định dạng:** Spring AI/output converter có thể bổ sung chỉ dẫn định dạng để model tạo cấu trúc phù hợp; khả năng ràng buộc native schema phụ thuộc provider và model.
-2. **Chuyển đổi:** converter phân tích nội dung và ánh xạ sang kiểu Java được mô tả bởi `Class` hoặc `ParameterizedTypeReference`.
-3. **Xác thực nghiệp vụ:** ứng dụng kiểm tra dữ liệu sau chuyển đổi, bao gồm trường bắt buộc, miền giá trị, quyền, tham chiếu và tính nhất quán.
+1. **Format guidance:** Spring AI/output converters can append format instructions so the model produces the right structure; native schema enforcement depends on the provider and model.
+2. **Conversion:** the converter parses the content and maps it to the Java type described by `Class` or `ParameterizedTypeReference`.
+3. **Business validation:** the application checks the data after conversion, including required fields, value domains, permissions, references, and consistency.
 
-Ví dụ, `ProductDto` có thể được tạo thành công nhưng `price` âm hoặc `sku` không tồn tại trong hệ thống. Việc parse thành DTO chỉ xác nhận chuyển đổi kỹ thuật thành công; service vẫn phải xác minh dữ liệu trước khi ghi vào cơ sở dữ liệu.
+For example, `ProductDto` may be constructed successfully while `price` is negative or `sku` does not exist in the system. Parsing into a DTO only confirms technical conversion succeeded; the service must still verify data before writing to a database.
 
-## 10. Xử lý lỗi và trường hợp biên
+## 10. Handling Errors and Edge Cases
 
-| Tình huống | Nguyên nhân có thể | Cách xử lý |
+| Scenario | Possible Cause | Mitigation |
 | --- | --- | --- |
-| Không parse được output | Model trả văn bản ngoài cấu trúc hoặc JSON không hợp lệ | Kiểm tra prompt/format converter; xử lý lỗi chuyển đổi và thử lại có giới hạn nếu phù hợp |
-| Thiếu trường DTO | Model bỏ qua thuộc tính hoặc dữ liệu không đủ | Validation sau chuyển đổi; yêu cầu bổ sung hoặc đánh dấu kết quả không hợp lệ |
-| Sai kiểu dữ liệu | Số được trả dưới dạng chuỗi không tương thích, object sai cấu trúc | Điều chỉnh schema/DTO và xác thực kiểu |
-| Danh sách có phần tử sai | Kiểu generic không được truyền đầy đủ hoặc nội dung không đồng nhất | Dùng `ParameterizedTypeReference<List<...>>` và kiểm tra từng phần tử |
-| `items` null hoặc danh sách rỗng | Model không tìm thấy dữ liệu hoặc trả cấu trúc thiếu | Phân biệt “không có kết quả” với “đầu ra không hợp lệ” theo hợp đồng API |
-| Response bị cắt | Giới hạn token hoặc lỗi giữa luồng | Kiểm tra finish reason/trạng thái hoàn tất trước khi chuyển đổi và sử dụng |
-| Provider không hỗ trợ định dạng cần thiết | Khác biệt capability giữa model/provider | Kiểm tra khả năng của provider; chọn converter hoặc model phù hợp |
+| Unable to parse output | Model returned unstructured text or invalid JSON | Check prompt/format converter; handle conversion errors and retry with bounds if appropriate |
+| Missing DTO fields | Model skipped properties or data was insufficient | Validate after conversion; request completion or mark result invalid |
+| Type mismatch | Number returned as an incompatible string, or object has wrong structure | Adjust schema/DTO and validate types |
+| List contains wrong elements | Generic type was not fully passed or content is inconsistent | Use `ParameterizedTypeReference<List<...>>` and validate each element |
+| Null `items` or empty list | Model found no data or returned incomplete structure | Distinguish "no results" from "invalid output" per API contract |
+| Truncated response | Token limit reached or mid-stream error | Inspect finish reason/completion status before converting and using |
+| Provider lacks required format support | Capability differences across models/providers | Check provider capabilities; choose an appropriate converter or model |
 
-Không nên bắt mọi exception rồi trả một danh sách rỗng. Danh sách rỗng có thể là kết quả hợp lệ, trong khi lỗi parse hoặc lỗi provider là tình huống khác. Hãy giữ sự khác biệt trong kiểu kết quả hoặc lỗi nghiệp vụ để caller quyết định đúng.
+Do not catch every exception and return an empty list. An empty list can be a valid result, whereas parse or provider failures are different situations. Preserve the distinction in result types or business errors so the caller makes the right decision.
 
-## 11. Kiểm thử kiểu tổng quát
+## 11. Testing Generic Types
 
-Unit test nên xác minh service truyền đúng type reference và xử lý đúng kết quả chuyển đổi. Có thể mock ranh giới `ChatClient`/`ChatModel` hoặc kiểm thử riêng converter với các mẫu JSON cố định.
+Unit tests should verify that the service passes the right type reference and handles converted results properly. You can mock the `ChatClient`/`ChatModel` boundary or test converters in isolation against fixed JSON fixtures.
 
-Các trường hợp nên kiểm tra:
+Cases to test:
 
-1. `List<ProductDto>` được chuyển thành danh sách có đúng kiểu phần tử.
-2. `Map<String, List<ProductDto>>` giữ đúng kiểu key, value và phần tử lồng nhau.
-3. `PageResult<ProductDto>` giữ đúng kiểu generic của `items`.
-4. Output thiếu trường, sai kiểu hoặc chứa giá trị ngoài miền bị phát hiện.
-5. Output rỗng, danh sách rỗng và trường hợp parse thất bại được phân biệt.
-6. Response bị cắt hoặc provider trả lỗi không bị coi là dữ liệu hợp lệ.
+1. `List<ProductDto>` converts into a list with the expected element type.
+2. `Map<String, List<ProductDto>>` preserves key, value, and nested element types.
+3. `PageResult<ProductDto>` preserves the generic type of `items`.
+4. Outputs with missing fields, wrong types, or out-of-range values are caught.
+5. Empty output, empty lists, and parse failures are distinguished.
+6. Truncated responses or provider errors are not treated as valid data.
 
-Integration test với model thật cần giới hạn chi phí và đánh giá trên nhiều lần chạy. Vì model có tính không tất định, ưu tiên kiểm tra schema, kiểu, miền giá trị và quy tắc nghiệp vụ thay vì yêu cầu toàn bộ nội dung giống hệt một chuỗi mẫu.
+Integration tests against a real model should cap costs and evaluate across multiple runs. Because models are non-deterministic, prioritize verifying schema, types, value domains, and business rules rather than requiring the entire output to match a single sample string verbatim.
 
-## 12. Tự kiểm tra
+## 12. Self-Check
 
-1. Vì sao `List.class` không mô tả được `List<ProductDto>`?
-2. `ParameterizedTypeReference` giữ thông tin generic ở runtime bằng cách nào?
-3. Khi nào nên dùng `Class<T>` và khi nào nên dùng `ParameterizedTypeReference<T>`?
-4. Làm thế nào mô tả kiểu `Map<String, List<ProductDto>>` hoặc `PageResult<ProductDto>`?
-5. Vì sao một phương thức generic nên nhận type reference từ caller thay vì tự tạo type token cho `T` bên trong?
-6. Chuyển đổi thành DTO có bảo đảm dữ liệu hợp lệ về nghiệp vụ không?
+1. Why can `List.class` not describe `List<ProductDto>`?
+2. How does `ParameterizedTypeReference` preserve generic information at runtime?
+3. When should you use `Class<T>` versus `ParameterizedTypeReference<T>`?
+4. How do you describe `Map<String, List<ProductDto>>` or `PageResult<ProductDto>`?
+5. Why should a generic method accept a type reference from its caller instead of creating a type token for `T` internally?
+6. Does converting to a DTO guarantee the data is business-valid?
 
-Khi đầu ra của Spring AI là kiểu generic, hãy truyền đầy đủ kiểu đích bằng `ParameterizedTypeReference`, để converter biết cấu trúc lồng nhau cần tạo. Sau khi chuyển đổi, vẫn phải xác thực từng trường và áp dụng quy tắc nghiệp vụ trước khi sử dụng dữ liệu.
+When Spring AI output has a generic type, pass the full target type using `ParameterizedTypeReference` so the converter knows the nested structure to construct. After conversion, still validate every field and apply business rules before using the data.

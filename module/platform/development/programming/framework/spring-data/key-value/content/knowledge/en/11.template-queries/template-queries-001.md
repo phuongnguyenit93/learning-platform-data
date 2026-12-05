@@ -1,14 +1,14 @@
-# Cấu trúc KeyValueQuery và vai trò kiểu dữ liệu tiêu chí
+# KeyValueQuery Structure and the Role of Criteria Data Types
 
-Trong module **SPRING_DATA_KEY_VALUE**, `KeyValueTemplate` cung cấp API truy vấn trực tiếp trên kho key-value. Khi cần tìm entity theo thuộc tính, ứng dụng có thể mô tả điều kiện bằng `Criteria`, đóng gói điều kiện đó trong `KeyValueQuery` rồi truyền query cùng kiểu entity cho template.
+In the **SPRING_DATA_KEY_VALUE** module, `KeyValueTemplate` provides a direct query API over the key-value store. When you need to find entities by attribute, the application can describe the condition with `Criteria`, wrap that condition in `KeyValueQuery`, and pass both the query and the entity type to the template.
 
-Một query thường có ba thành phần cần phân biệt: **tiêu chí** mô tả điều kiện trên thuộc tính, **KeyValueQuery** giữ cấu trúc truy vấn, và **kiểu entity đích** cho biết kết quả cần ánh xạ thành loại đối tượng nào. Kiểu dữ liệu của giá trị tiêu chí cũng cần tương thích với kiểu thuộc tính được so sánh. Nếu nhầm lẫn các vai trò này, truy vấn có thể không khớp dữ liệu hoặc trả về kết quả ngoài dự kiến.
+A query typically has three components to distinguish: the **criteria** describing the condition on an attribute, **KeyValueQuery** holding the query structure, and the **target entity type** indicating what type of object the results should be mapped to. The data type of the criteria value must also be compatible with the type of the attribute being compared. Confusing these roles can cause the query to fail to match data or return unexpected results.
 
-## 1. KeyValueQuery dùng để làm gì?
+## 1. What Is KeyValueQuery Used For?
 
-`KeyValueQuery` là đối tượng truy vấn của Spring Data KeyValue. Nó đóng gói một định nghĩa tiêu chí (`CriteriaDefinition`) để template hoặc lớp truy vấn có thể thực thi trên adapter đang cấu hình.
+`KeyValueQuery` is the query object in Spring Data KeyValue. It encapsulates a criteria definition (`CriteriaDefinition`) so the template or query layer can execute it on the configured adapter.
 
-Có thể hình dung luồng truy vấn như sau:
+You can visualize the query flow as follows:
 
 ```mermaid
 flowchart LR
@@ -19,7 +19,7 @@ flowchart LR
     E --> F[Iterable of entity]
 ```
 
-Ví dụ, cần tìm khách hàng có trạng thái `ACTIVE`:
+For example, to find customers with status `ACTIVE`:
 
 ```java
 Criteria criteria = Criteria.where("status").is("ACTIVE");
@@ -29,27 +29,27 @@ Iterable<Customer> customers =
         keyValueTemplate.find(query, Customer.class);
 ```
 
-`Criteria` mô tả điều kiện `status = "ACTIVE"`. `KeyValueQuery` đóng gói tiêu chí. `Customer.class` xác định kiểu entity mà template cần đọc và ánh xạ. Template chuyển query đến adapter/query engine tương ứng.
+`Criteria` describes the condition `status = "ACTIVE"`. `KeyValueQuery` wraps the criteria. `Customer.class` specifies the entity type that the template should read and map. The template passes the query to the corresponding adapter/query engine.
 
-## 2. Cấu trúc của một tiêu chí
+## 2. Structure of a Criteria
 
-Một tiêu chí thường mô tả ba phần:
+A criteria usually describes three parts:
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Component | Meaning | Example |
 |---|---|---|
-| Tên thuộc tính | Field của entity cần kiểm tra | `status` |
-| Toán tử | Cách so sánh giá trị | `is` |
-| Giá trị so sánh | Giá trị dùng trong điều kiện | `"ACTIVE"` |
+| Attribute name | Entity field to check | `status` |
+| Operator | How the value is compared | `is` |
+| Comparison value | Value used in the condition | `"ACTIVE"` |
 
-Với API `Criteria`, có thể tạo tiêu chí bằng phương thức `where` và nối toán tử so sánh:
+With the `Criteria` API, you can create a criteria using the `where` method and chain a comparison operator:
 
 ```java
 Criteria statusCriteria = Criteria.where("status").is("ACTIVE");
 ```
 
-Tên thuộc tính trong tiêu chí phải tương ứng với thuộc tính mà mapping context nhận diện trên entity. Hãy kiểm tra chính xác tên field/property, bao gồm chữ hoa và chữ thường theo quy tắc mapping. Không dùng tên cột SQL hoặc tên khóa vật lý của backend trừ khi đó cũng là tên thuộc tính được mapping.
+The attribute name in the criteria must correspond to the property recognized by the mapping context on the entity. Double-check the exact field/property name, including uppercase and lowercase letters according to the mapping rules. Do not use SQL column names or backend physical key names unless those are also the mapped property names.
 
-Ví dụ entity:
+Example entity:
 
 ```java
 @KeySpace("customers")
@@ -62,15 +62,15 @@ public class Customer {
     private String status;
     private Integer age;
 
-    // Constructor, getter và setter
+    // Constructors, getters, and setters
 }
 ```
 
-Với entity này, `status`, `name` và `age` là các thuộc tính có thể được dùng để mô tả điều kiện, nếu adapter/query engine hỗ trợ cách so sánh tương ứng.
+With this entity, `status`, `name`, and `age` are properties that can be used to describe conditions, provided the adapter/query engine supports the corresponding comparison.
 
-## 3. Vai trò của kiểu generic trong KeyValueQuery
+## 3. Role of the Generic Type in KeyValueQuery
 
-`KeyValueQuery` có tham số kiểu đại diện cho loại định nghĩa tiêu chí mà query giữ. Với tiêu chí chuẩn của Spring Data KeyValue, tham số này thường là `Criteria` hoặc có thể được khai báo tổng quát hơn thông qua `CriteriaDefinition`.
+`KeyValueQuery` has a type parameter representing the type of criteria definition the query holds. For standard Spring Data KeyValue criteria, this parameter is usually `Criteria`, or it can be declared more generally via `CriteriaDefinition`.
 
 ```java
 Criteria criteria = Criteria.where("status").is("ACTIVE");
@@ -82,44 +82,44 @@ KeyValueQuery<?> flexibleQuery =
         new KeyValueQuery<>(criteria);
 ```
 
-Tham số generic này **không phải** kiểu entity trả về và cũng **không phải** kiểu ID. Ba kiểu có vai trò riêng:
+This generic parameter is **not** the returned entity type and is **not** the ID type either. The three types have distinct roles:
 
-| Vị trí | Đại diện cho | Ví dụ |
+| Position | Represents | Example |
 |---|---|---|
-| `KeyValueQuery<Criteria>` | Kiểu đối tượng tiêu chí được đóng gói | `Criteria` |
-| `find(query, Customer.class)` | Kiểu entity kết quả | `Customer` |
-| `KeyValueRepository<Customer, String>` | Kiểu ID của repository | `String` |
+| `KeyValueQuery<Criteria>` | Type of the wrapped criteria object | `Criteria` |
+| `find(query, Customer.class)` | Target result entity type | `Customer` |
+| `KeyValueRepository<Customer, String>` | Repository ID type | `String` |
 
-Việc khai báo `KeyValueQuery<Criteria>` giúp compiler kiểm tra kiểu tiêu chí được truyền vào query. Dùng `KeyValueQuery<?>` hữu ích khi một biến hoặc phương thức nhận nhiều loại `CriteriaDefinition` mà không cần biết kiểu cụ thể.
+Declaring `KeyValueQuery<Criteria>` enables the compiler to check the type of criteria passed into the query. Using `KeyValueQuery<?>` is helpful when a variable or method accepts multiple `CriteriaDefinition` types without needing to know the concrete type.
 
-## 4. Vai trò kiểu dữ liệu của giá trị tiêu chí
+## 4. Role of the Criteria Value's Data Type
 
-Ngoài kiểu generic của `KeyValueQuery`, bản thân giá trị được truyền vào tiêu chí cũng có kiểu Java. Kiểu này cần phù hợp với thuộc tính của entity và phép so sánh mong muốn.
+In addition to the generic type of `KeyValueQuery`, the value passed into the criteria itself has a Java type. This type should match the entity property and the desired comparison.
 
-Ví dụ, nếu `age` được khai báo là `Integer`, giá trị so sánh nên là số nguyên:
+For example, if `age` is declared as `Integer`, the comparison value should be an integer:
 
 ```java
 Criteria ageCriteria = Criteria.where("age").is(18);
 ```
 
-Nếu `status` là `String`, dùng chuỗi:
+If `status` is `String`, use a string:
 
 ```java
 Criteria statusCriteria = Criteria.where("status").is("ACTIVE");
 ```
 
-Tránh so sánh `Integer age` với chuỗi `"18"` chỉ vì dữ liệu đầu vào đến từ HTTP dưới dạng text. Hãy chuyển đổi và xác thực ở biên ứng dụng trước khi xây dựng tiêu chí:
+Avoid comparing an `Integer age` with the string `"18"` just because the input arrived from HTTP as text. Convert and validate at the application boundary before building the criteria:
 
 ```java
 Integer age = Integer.valueOf(requestAge);
 Criteria criteria = Criteria.where("age").is(age);
 ```
 
-Đối với kiểu ngày giờ, UUID, enum hoặc kiểu miền nghiệp vụ, hãy dùng kiểu Java thống nhất với entity hoặc converter mà mapping/backend hỗ trợ. Việc một adapter có thể chuyển đổi một số kiểu không có nghĩa mọi adapter đều có cùng quy tắc chuyển đổi.
+For date/time types, UUIDs, enums, or domain types, use a Java type consistent with the entity or with a converter supported by the mapping/backend. Just because one adapter can convert certain types does not mean every adapter follows the same conversion rules.
 
-## 5. Tạo KeyValueQuery và thực thi qua Template
+## 5. Creating a KeyValueQuery and Executing via Template
 
-Ví dụ hoàn chỉnh với `KeyValueTemplate`:
+Complete example with `KeyValueTemplate`:
 
 ```java
 import org.springframework.data.keyvalue.core.KeyValueTemplate;
@@ -145,15 +145,15 @@ public class CustomerSearchService {
 }
 ```
 
-Template nhận cả query và entity class. Entity class cần thiết vì query chỉ mô tả điều kiện; nó không tự cho biết kiểu đối tượng cần dựng từ dữ liệu mà adapter trả về.
+The template takes both the query and the entity class. The entity class is required because the query only describes the condition; it does not itself indicate what object type to construct from the data returned by the adapter.
 
-Nếu service chỉ cần kết quả để duyệt, giữ kiểu trả về `Iterable<Customer>`. Nếu cần sắp xếp hoặc dùng lại nhiều lần trong một xử lý nhỏ, có thể sao chép sang collection sau khi đã cân nhắc chi phí bộ nhớ.
+If the service only needs the results for iteration, keep the return type as `Iterable<Customer>`. If you need to sort or reuse them multiple times in a small operation, you can copy them to a collection after considering memory cost.
 
-## 6. Kết hợp nhiều điều kiện
+## 6. Combining Multiple Conditions
 
-Một truy vấn nghiệp vụ thường cần nhiều điều kiện, chẳng hạn trạng thái và khu vực. API `Criteria` cung cấp cách xây dựng tiêu chí kết hợp; cú pháp toán tử cụ thể cần khớp phiên bản Spring Data KeyValue đang sử dụng.
+A business query often needs multiple conditions, such as status and region. The `Criteria` API provides ways to build combined criteria; the exact operator syntax should match the Spring Data KeyValue version in use.
 
-Ví dụ minh họa điều kiện kết hợp:
+Example illustrating combined conditions:
 
 ```java
 Criteria criteria = Criteria.where("status").is("ACTIVE")
@@ -164,21 +164,21 @@ Iterable<Customer> customers =
         keyValueTemplate.find(query, Customer.class);
 ```
 
-Về mặt nghiệp vụ, điều kiện này yêu cầu cả `status` và `region` cùng khớp. Khi cần biểu diễn điều kiện OR, phủ định hoặc nhóm biểu thức lồng nhau, hãy kiểm tra các phép kết hợp mà `Criteria` và query engine của adapter hỗ trợ. Không nên giả định mọi backend đều thực thi toàn bộ biểu thức phức tạp giống nhau.
+From a business perspective, this condition requires both `status` and `region` to match. When you need to represent OR conditions, negation, or nested expression groups, check which combinations `Criteria` and the adapter's query engine support. Do not assume every backend executes all complex expressions identically.
 
-## 7. Chọn toán tử phù hợp với kiểu dữ liệu
+## 7. Choosing Operators Appropriate to Data Types
 
-Toán tử phải phù hợp với ý nghĩa của field và kiểu dữ liệu được lưu:
+The operator must match both the semantics of the field and the stored data type:
 
-| Kiểu thuộc tính | Ví dụ điều kiện | Lưu ý |
+| Property Type | Condition Example | Notes |
 |---|---|---|
-| `String` | `status` bằng `"ACTIVE"` | Chú ý chuẩn hóa chữ hoa/thường và khoảng trắng |
-| `Integer` / `Long` | `age` hoặc `quantity` bằng một số | Không truyền số dưới dạng chuỗi nếu field là số |
-| `Boolean` | `enabled` bằng `true` hoặc `false` | Phân biệt false với giá trị không tồn tại |
-| Ngày giờ | `createdAt` so với một giá trị thời gian | Thống nhất timezone và kiểu Java |
-| Enum | `state` bằng một hằng enum | Kiểm tra cách adapter lưu và so sánh enum |
+| `String` | `status` equals `"ACTIVE"` | Pay attention to case normalization and whitespace |
+| `Integer` / `Long` | `age` or `quantity` equals a number | Do not pass a number as a string if the field is numeric |
+| `Boolean` | `enabled` equals `true` or `false` | Distinguish `false` from a missing/non-existent value |
+| Date/Time | `createdAt` compared to a time value | Keep timezone and Java type consistent |
+| Enum | `state` equals an enum constant | Check how the adapter stores and compares enums |
 
-Ví dụ dùng enum:
+Example using an enum:
 
 ```java
 public enum CustomerStatus {
@@ -190,15 +190,15 @@ Criteria criteria = Criteria.where("status")
         .is(CustomerStatus.ACTIVE);
 ```
 
-Ví dụ trên giả định entity cũng lưu thuộc tính `status` với kiểu `CustomerStatus`. Nếu entity lưu enum dưới dạng chuỗi, hãy truyền giá trị đã chuyển đổi tương ứng hoặc cấu hình converter nhất quán.
+The example above assumes the entity also stores the `status` property as type `CustomerStatus`. If the entity stores the enum as a string, pass the corresponding converted value or configure a consistent converter.
 
-Không chọn toán tử chỉ dựa trên kiểu Java. Ví dụ, so sánh lớn hơn có ý nghĩa với số hoặc thời gian, nhưng không phải lúc nào cũng có ý nghĩa nghiệp vụ với mã định danh. Hãy xác nhận toán tử được hỗ trợ bởi `Criteria` và adapter, đồng thời kiểm tra hành vi thực tế bằng test.
+Do not choose an operator based solely on the Java type. For instance, greater-than comparisons make sense for numbers or timestamps, but do not always make business sense for identifiers. Verify that the operator is supported by both `Criteria` and the adapter, and verify actual behavior with tests.
 
-## 8. Tên thuộc tính và đường dẫn thuộc tính
+## 8. Property Names and Property Paths
 
-Tiêu chí thường tham chiếu thuộc tính của entity thông qua tên field/property. Nếu entity có thuộc tính lồng nhau, chẳng hạn `address.city`, khả năng truy vấn theo đường dẫn phụ thuộc query engine và adapter. Không nên tự giả định cú pháp đường dẫn lồng nhau hoặc truy cập collection lồng nhau được hỗ trợ.
+Criteria usually reference entity properties via the field/property name. If an entity has nested properties, such as `address.city`, the ability to query by path depends on the query engine and adapter. Do not assume nested path syntax or nested collection access is supported.
 
-Ví dụ entity:
+Example entity:
 
 ```java
 public class Address {
@@ -213,38 +213,38 @@ public class Customer {
 }
 ```
 
-Trước khi viết tiêu chí như `address.city`, hãy xác minh query engine có hỗ trợ nested property và cách mapping context phân giải đường dẫn đó. Nếu không, cân nhắc lưu thuộc tính cần truy vấn ở dạng phẳng hoặc tạo một chỉ mục riêng phù hợp với backend.
+Before writing criteria like `address.city`, verify whether the query engine supports nested properties and how the mapping context resolves that path. If not, consider storing the queried attribute in flat form or creating a dedicated index suited to the backend.
 
-## 9. KeyValueQuery và phạm vi dữ liệu
+## 9. KeyValueQuery and Data Scope
 
-Query được thực thi trên adapter mà `KeyValueTemplate` đang sử dụng và theo metadata của entity class truyền vào. Vì vậy, kết quả chịu ảnh hưởng bởi:
+Queries execute on the adapter used by `KeyValueTemplate` and according to the metadata of the passed entity class. Therefore, results are affected by:
 
-1. Entity class đích, ví dụ `Customer.class`.
-2. Keyspace được khai báo bằng `@KeySpace` hoặc chiến lược mapping mặc định.
-3. Adapter/backend được gắn với template.
-4. Tiêu chí và khả năng thực thi của query engine.
+1. The target entity class, e.g., `Customer.class`.
+2. The keyspace declared via `@KeySpace` or the default mapping strategy.
+3. The adapter/backend attached to the template.
+4. The criteria and the execution capabilities of the query engine.
 
-Hai template khác nhau có thể dùng hai adapter riêng. Cùng một `KeyValueQuery` chạy trên hai template không nhất thiết trả về cùng dữ liệu vì mỗi adapter có thể chứa tập dữ liệu khác nhau.
+Two different templates may use two separate adapters. Running the same `KeyValueQuery` on two templates will not necessarily return the same data because each adapter may hold a different dataset.
 
-Keyspace và query không thay thế kiểm soát truy cập. Với dữ liệu nhiều tenant, phải bổ sung điều kiện tenant từ ngữ cảnh đã xác thực và kiểm tra quyền trước khi trả kết quả. Không nhận trực tiếp tên thuộc tính hoặc biểu thức query tùy ý từ client nếu chưa có whitelist và kiểm tra đầu vào.
+Keyspaces and queries do not replace access control. For multi-tenant data, you must add a tenant condition from an authenticated context and verify permissions before returning results. Do not accept arbitrary property names or query expressions directly from clients without whitelisting and input validation.
 
-## 10. Khả năng truy vấn phụ thuộc adapter
+## 10. Adapter-Dependent Query Capabilities
 
-`KeyValueQuery` cung cấp cấu trúc truy vấn chung, nhưng không đồng nghĩa mọi adapter có cùng hiệu năng hoặc hỗ trợ cùng tập toán tử. Adapter có thể xử lý điều kiện bằng cách duyệt dữ liệu trong keyspace, sử dụng chỉ mục riêng hoặc chuyển truy vấn sang backend.
+`KeyValueQuery` provides a common query structure, but that does not mean every adapter has the same performance or supports the same set of operators. An adapter may process conditions by scanning data in the keyspace, using its own indexes, or delegating the query to the backend.
 
-Với Map adapter, cần lưu ý:
+With the Map adapter, keep in mind:
 
-- Tra cứu theo ID có thể sử dụng trực tiếp cấu trúc Map.
-- Truy vấn theo thuộc tính có thể phải kiểm tra nhiều entity trong keyspace.
-- Không mặc định có secondary index cho mọi field.
-- Truy vấn phức tạp hoặc tập dữ liệu lớn có thể tốn thời gian và CPU.
-- Kết quả và thứ tự không nên được coi là ổn định nếu API không cam kết.
+- ID lookups can use the Map structure directly.
+- Attribute-based queries may need to inspect many entities in the keyspace.
+- There is no default secondary index for every field.
+- Complex queries or large datasets can consume significant time and CPU.
+- Results and ordering should not be assumed stable if the API does not guarantee it.
 
-Khi chuyển sang adapter khác, hãy kiểm thử lại các tiêu chí, toán tử, kiểu dữ liệu và converter. Cùng một `KeyValueQuery` có thể có chi phí hoặc giới hạn thực thi khác nhau trên backend khác nhau.
+When switching to another adapter, re-test your criteria, operators, data types, and converters. The same `KeyValueQuery` can have different execution costs or limitations on different backends.
 
-## 11. Kiểm thử tiêu chí và kiểu dữ liệu
+## 11. Testing Criteria and Data Types
 
-Kiểm thử query nên xác minh cả dữ liệu khớp lẫn dữ liệu không khớp. Ví dụ:
+Query tests should verify both matching and non-matching data. For example:
 
 ```java
 @Test
@@ -266,29 +266,29 @@ void findsCustomersByStatus() {
 }
 ```
 
-Khi viết test thực tế, hãy bổ sung import, constructor và cấu hình adapter tương ứng. Ngoài trường hợp equality, kiểm thử kiểu số, ngày giờ, enum, giá trị null/thiếu field và các toán tử khác mà ứng dụng dự định sử dụng.
+When writing real tests, add the corresponding imports, constructors, and adapter configuration. Beyond equality checks, test numbers, date/time types, enums, null/missing fields, and any other operators the application plans to use.
 
-Một số trường hợp nên kiểm tra riêng:
+Some cases worth testing specifically:
 
-1. Tên thuộc tính đúng và sai chính tả.
-2. Giá trị tiêu chí đúng kiểu và sai kiểu.
-3. Giá trị không khớp và keyspace rỗng.
-4. Hai entity có cùng thuộc tính nhưng ở keyspace khác nhau.
-5. Query chạy trên đúng template/adapter.
-6. Kết quả khi có ghi đồng thời, nếu ứng dụng cho phép đọc và ghi song song.
+1. Correct and misspelled property names.
+2. Correctly typed and incorrectly typed criteria values.
+3. Non-matching values and an empty keyspace.
+4. Two entities with the same property in different keyspaces.
+5. Queries running on the intended template/adapter.
+6. Results under concurrent writes, if the application allows parallel reads and writes.
 
-## 12. Checklist xây dựng KeyValueQuery
+## 12. KeyValueQuery Construction Checklist
 
-| Câu hỏi | Điều cần xác định |
+| Question | What to Determine |
 |---|---|
-| Query cần tìm entity nào? | Chọn đúng class đích khi gọi `find` |
-| Field nào được so sánh? | Dùng tên thuộc tính theo mapping entity |
-| Toán tử nào phù hợp? | Chọn phép so sánh có ý nghĩa và được adapter hỗ trợ |
-| Giá trị tiêu chí có đúng kiểu không? | Đồng bộ kiểu Java với thuộc tính entity hoặc converter |
-| Generic của KeyValueQuery là gì? | Kiểu định nghĩa tiêu chí, không phải entity hoặc ID |
-| Template dùng adapter nào? | Xác nhận đúng nguồn dữ liệu và keyspace |
-| Truy vấn có thể tốn kém không? | Đánh giá kích thước keyspace và khả năng index |
-| Có dữ liệu nhiều tenant không? | Thêm điều kiện tenant từ ngữ cảnh tin cậy và kiểm tra quyền |
-| Đã kiểm thử chưa? | Kiểm tra dữ liệu khớp, không khớp và sai kiểu |
+| Which entity should the query find? | Pass the right target class when calling `find` |
+| Which field is being compared? | Use the property name per the entity mapping |
+| Which operator is appropriate? | Choose a meaningful comparison supported by the adapter |
+| Is the criteria value the right type? | Align the Java type with the entity property or converter |
+| What is the generic of KeyValueQuery? | The criteria definition type, not the entity or ID |
+| Which adapter does the template use? | Confirm the right data source and keyspace |
+| Could the query be expensive? | Evaluate keyspace size and indexing support |
+| Is there multi-tenant data? | Add a tenant condition from a trusted context and check permissions |
+| Has it been tested? | Verify matching, non-matching, and mistyped data |
 
-`KeyValueQuery` đóng gói tiêu chí để `KeyValueTemplate` truy vấn entity theo metadata và adapter đã cấu hình. Hiểu đúng kiểu generic của query, kiểu dữ liệu của giá trị tiêu chí và kiểu entity đích giúp truy vấn rõ ràng, an toàn kiểu và dễ kiểm thử. Khả năng toán tử, chuyển đổi và hiệu năng vẫn phụ thuộc query engine cùng adapter cụ thể mà ứng dụng sử dụng.
+`KeyValueQuery` encapsulates criteria so `KeyValueTemplate` can query entities according to the configured metadata and adapter. Properly understanding the query's generic type, the criteria value's data type, and the target entity type makes queries clear, type-safe, and easy to test. Operator support, conversions, and performance still depend on the specific query engine and adapter the application uses.

@@ -1,32 +1,32 @@
-# Phiên interactive hoặc non-interactive qua API kiểm thử 3.x
+# Interactive and Non-Interactive Sessions via the 3.x Testing API
 
-Một command Spring Shell có thể được dùng theo hai cách. Người dùng có thể mở REPL, nhập nhiều lệnh và trả lời prompt trong một phiên interactive; hoặc chạy một command rồi kết thúc ngay trong chế độ non-interactive. Hai cách chạy có hành vi khác nhau, vì vậy bài kiểm thử cần tạo đúng loại phiên để mô phỏng cách ứng dụng được sử dụng.
+A Spring Shell command can be used in two ways. Users can open the REPL, type multiple commands, and answer prompts inside an interactive session; or run a single command and exit immediately in non-interactive mode. Because these two modes behave differently, tests should create the right session type to match how the application is used.
 
-Spring Shell 3.x cung cấp `ShellTestClient` để tạo phiên terminal giả lập. API này cho phép gửi phím và văn bản vào shell, đọc màn hình sau khi command chạy, và kiểm tra kết quả mà người dùng nhìn thấy. Với phiên non-interactive, client nhận command arguments rồi thực thi một lần. Với phiên interactive, client khởi động REPL và cho phép gửi nhiều dòng lệnh vào cùng phiên.
+Spring Shell 3.x provides `ShellTestClient` to spin up an emulated terminal session. This API lets tests send keystrokes and text to the shell, read the screen after a command runs, and assert on what the user sees. In a non-interactive session, the client accepts command arguments and executes once. In an interactive session, the client boots the REPL and lets you send multiple command lines within the same session.
 
-## 1. Chọn đúng loại kiểm thử
+## 1. Choosing the Right Test Type
 
-Trước khi viết test, hãy xác định điều cần xác minh:
+Before writing a test, clarify what you want to verify:
 
-| Mục tiêu | API phù hợp |
+| Goal | Suitable API |
 |---|---|
-| Command chạy và trả output đúng | `ShellTestClient.nonInteractive(...)` |
-| Prompt xuất hiện, người dùng nhập lệnh nhiều lần | `ShellTestClient.interactive()` |
-| Lệnh tiếp tục hỏi input trong cùng phiên | Interactive session và `ShellWriteSequence` |
-| Nhiều command trong một REPL | Một interactive session, gửi nhiều command |
-| Cấu hình ứng dụng thật chọn runner đúng | Integration test với Spring Boot context |
-| Mã thoát của tiến trình JVM/hệ điều hành | Chạy artifact trong tiến trình con và kiểm tra exit code |
+| Command runs and returns expected output | `ShellTestClient.nonInteractive(...)` |
+| Prompt appears and user enters commands repeatedly | `ShellTestClient.interactive()` |
+| Command keeps prompting for input in the same session | Interactive session and `ShellWriteSequence` |
+| Multiple commands inside one REPL | One interactive session sending multiple commands |
+| Real app config selects the proper runner | Integration test with Spring Boot context |
+| JVM/OS process exit code | Run the artifact in a child process and check exit code |
 
-`ShellTestClient` mô phỏng phiên terminal trong test. Nó hữu ích để kiểm tra cách shell nhận input và hiển thị output, nhưng bản thân nó không thay thế kiểm thử đóng gói hoặc mã thoát của tiến trình hệ điều hành.
+`ShellTestClient` emulates a terminal session inside tests. It excels at checking how the shell receives input and displays output, yet by itself does not replace packaging tests or OS process exit code checks.
 
-## 2. Thêm dependency kiểm thử
+## 2. Adding Testing Dependencies
 
-Spring Shell chia test support thành hai module:
+Spring Shell splits test support into two modules:
 
-- `spring-shell-test`: API cốt lõi như `ShellTestClient`, `ShellScreen`, `ShellAssertions` và các session.
-- `spring-shell-test-autoconfigure`: annotation `@ShellTest` và cấu hình tự động cho test context.
+- `spring-shell-test`: core APIs such as `ShellTestClient`, `ShellScreen`, `ShellAssertions`, and session types.
+- `spring-shell-test-autoconfigure`: `@ShellTest` annotation and auto-configuration for the test context.
 
-Với Maven, thêm các dependency ở scope `test`:
+With Maven, add both dependencies in `test` scope:
 
 ~~~xml
 <dependencies>
@@ -43,13 +43,13 @@ Với Maven, thêm các dependency ở scope `test`:
 </dependencies>
 ~~~
 
-Nếu dự án dùng Spring Boot, `spring-boot-starter-test` cung cấp JUnit Jupiter, Spring Test, AssertJ và các tiện ích test phổ biến. Tài liệu Spring Shell dùng Awaitility để chờ shell cập nhật màn hình; kiểm tra dependency test của dự án để bảo đảm có thư viện này.
+If the project uses Spring Boot, `spring-boot-starter-test` supplies JUnit Jupiter, Spring Test, AssertJ, and common testing utilities. Spring Shell documentation uses Awaitility to wait for screen updates; check your project's test dependencies to ensure this library is available.
 
-Không cần thêm các module test vào dependency runtime của ứng dụng CLI.
+Do not include test modules in the CLI application's runtime dependencies.
 
-## 3. Tạo command dùng chung cho các ví dụ
+## 3. Creating a Shared Sample Command for Examples
 
-Các ví dụ sau dùng một command đơn giản:
+The following examples use a simple command:
 
 ~~~java
 import org.springframework.shell.standard.ShellComponent;
@@ -58,20 +58,20 @@ import org.springframework.shell.standard.ShellMethod;
 @ShellComponent
 class GreetingCommands {
 
-    @ShellMethod(key = "hello", value = "Hiển thị lời chào")
+    @ShellMethod(key = "hello", value = "Display a greeting")
     String hello() {
-        return "Xin chào từ Spring Shell";
+        return "Hello from Spring Shell";
     }
 }
 ~~~
 
-`@ShellComponent` đăng ký bean chứa command; `@ShellMethod` khai báo command có tên `hello`. Khi test, chỉ cần nạp class này vào context là có thể chạy command qua `ShellTestClient`.
+`@ShellComponent` registers the bean holding commands; `@ShellMethod` declares a command named `hello`. In tests, loading this class into the context is enough to run the command via `ShellTestClient`.
 
-Với command cần service, hãy inject service như trong ứng dụng thật và mock dependency ở test boundary phù hợp. Test phiên shell nên tập trung vào việc command được phân tích, gọi và hiển thị đúng.
+For commands requiring services, inject services just like in production and mock dependencies at an appropriate test boundary. Shell session tests should focus on verifying that commands are parsed, invoked, and displayed properly.
 
-## 4. Dùng @ShellTest để tạo test context
+## 4. Using @ShellTest to Build the Test Context
 
-`@ShellTest` cấu hình Spring test context tập trung vào các thành phần Spring Shell. Có thể chỉ định class chứa command bằng `@ContextConfiguration`:
+`@ShellTest` configures a Spring test context focused on Spring Shell components. You can specify the command class via `@ContextConfiguration`:
 
 ~~~java
 import org.springframework.test.context.ContextConfiguration;
@@ -83,7 +83,7 @@ class GreetingShellTests {
 }
 ~~~
 
-Annotation này tự đăng ký các cấu hình shell test và `ShellTestClient`. Trong test, inject client:
+This annotation automatically registers the shell test configuration and `ShellTestClient`. In tests, inject the client:
 
 ~~~java
 import org.springframework.beans.factory.annotation.Autowired;
@@ -93,11 +93,11 @@ import org.springframework.shell.test.ShellTestClient;
 ShellTestClient client;
 ~~~
 
-Nếu command phụ thuộc vào bean khác, đưa cấu hình hoặc bean mock cần thiết vào test context. Khi test một ứng dụng lớn, dùng cấu hình test đủ để tạo command và các dependency liên quan thay vì khởi động hạ tầng không cần thiết.
+If the command depends on other beans, include the required configuration or mock beans in the test context. When testing a large application, use a minimal test configuration sufficient to instantiate the command and its direct dependencies rather than booting unnecessary infrastructure.
 
-## 5. Kiểm thử một command trong phiên non-interactive
+## 5. Testing a Command in a Non-Interactive Session
 
-Non-interactive session chạy một command dựa trên danh sách arguments truyền vào. Sau khi chạy, session cung cấp màn hình kết quả:
+A non-interactive session executes a single command based on the supplied argument list. Once executed, the session exposes the resulting screen:
 
 ~~~java
 import static java.util.concurrent.TimeUnit.SECONDS;
@@ -128,25 +128,25 @@ class NonInteractiveGreetingTests {
         await().atMost(2, SECONDS).until(session::isComplete);
 
         ShellAssertions.assertThat(session.screen())
-                .containsText("Xin chào từ Spring Shell");
+                .containsText("Hello from Spring Shell");
     }
 }
 ~~~
 
-Quy trình:
+Workflow:
 
-1. Gọi `client.nonInteractive("hello")` để tạo session cho command.
-2. Gọi `run()` để thực thi.
-3. Chờ `session.isComplete()` vì runner và terminal giả lập hoạt động bất đồng bộ.
-4. Đọc `session.screen()` và xác nhận nội dung bằng `ShellAssertions`.
+1. Call `client.nonInteractive("hello")` to create a session for the command.
+2. Call `run()` to execute it.
+3. Wait for `session.isComplete()` because the runner and emulated terminal operate asynchronously.
+4. Read `session.screen()` and assert on its content using `ShellAssertions`.
 
-Đối với command có option, truyền các token command và option vào varargs theo cú pháp mà command parser nhận. Ví dụ một command có option `--name` có thể được chạy với các arguments `hello`, `--name=Lan`.
+For commands with options, pass the command and option tokens in varargs matching the syntax expected by the command parser. For example, a command with a `--name` option can be invoked with arguments `hello`, `--name=Lan`.
 
-Không nên đọc màn hình ngay sau `run()` rồi giả định mọi output đã xuất hiện. Hãy chờ điều kiện cần kiểm tra, với timeout hữu hạn để test không treo nếu command không hoàn tất.
+Do not read the screen immediately after `run()` assuming all output has already rendered. Wait for the expected condition with a bounded timeout so the test does not hang if the command fails to finish.
 
-## 6. Kiểm thử phiên interactive
+## 6. Testing an Interactive Session
 
-Interactive session khởi động REPL. Test có thể chờ prompt xuất hiện, nhập một command, rồi tiếp tục nhập command khác trong cùng phiên:
+An interactive session launches the REPL. A test can wait for the prompt to appear, enter one command, and continue entering subsequent commands in the same session:
 
 ~~~java
 import static java.util.concurrent.TimeUnit.SECONDS;
@@ -185,45 +185,45 @@ class InteractiveGreetingTests {
 
         await().atMost(2, SECONDS).untilAsserted(() ->
                 ShellAssertions.assertThat(session.screen())
-                        .containsText("Xin chào từ Spring Shell"));
+                        .containsText("Hello from Spring Shell"));
     }
 }
 ~~~
 
-Ở đây:
+Here:
 
-- `interactive().run()` khởi động phiên REPL.
-- `screen()` đọc nội dung terminal hiện tại.
-- `writeSequence()` tạo chuỗi phím theo cách terminal hiểu.
-- `command("hello")` thêm command cùng phím Enter.
-- `write(...)` gửi chuỗi phím vào phiên đang chạy.
+- `interactive().run()` launches the REPL session.
+- `screen()` reads the current terminal contents.
+- `writeSequence()` builds key sequences understood by the terminal.
+- `command("hello")` appends the command along with the Enter key.
+- `write(...)` sends the key sequence into the running session.
 
-Có thể gửi nhiều command trong cùng một session:
+You can send multiple commands within the same session:
 
 ~~~java
 session.write(session.writeSequence().command("hello").build());
 session.write(session.writeSequence().command("help").build());
 ~~~
 
-Mỗi lần gửi input, hãy chờ nội dung tương ứng xuất hiện trước khi gửi thao tác tiếp theo nếu command trước có xử lý bất đồng bộ.
+After each input write, wait for the expected content to appear before sending the next action if the preceding command runs asynchronously.
 
-## 7. Gửi từng phím và mô phỏng câu trả lời prompt
+## 7. Sending Individual Keystrokes and Simulating Prompt Answers
 
-`ShellWriteSequence` giúp xây dựng chuỗi thao tác terminal mà không phải tự mã hóa ký tự điều khiển:
+`ShellWriteSequence` builds terminal input sequences without manually encoding control characters:
 
-| Phương thức | Hành động |
+| Method | Action |
 |---|---|
-| `text("abc")` | Gửi văn bản |
-| `carriageReturn()` hoặc `cr()` | Nhấn Enter |
-| `command("hello")` | Gửi command và Enter |
-| `keyUp()` / `keyDown()` | Nhấn mũi tên lên/xuống |
-| `keyLeft()` / `keyRight()` | Di chuyển con trỏ |
-| `ctrl('C')` | Gửi tổ hợp Ctrl |
-| `space()` | Gửi phím cách |
-| `clearScreen()` | Gửi thao tác xóa màn hình |
-| `build()` | Tạo chuỗi ký tự cuối cùng |
+| `text("abc")` | Sends text |
+| `carriageReturn()` or `cr()` | Presses Enter |
+| `command("hello")` | Sends a command followed by Enter |
+| `keyUp()` / `keyDown()` | Presses up/down arrow keys |
+| `keyLeft()` / `keyRight()` | Moves the cursor |
+| `ctrl('C')` | Sends a Ctrl key combination |
+| `space()` | Sends a space keystroke |
+| `clearScreen()` | Sends a clear-screen action |
+| `build()` | Produces the final character sequence |
 
-Ví dụ, một command hỏi xác nhận trong phiên interactive:
+For example, a command asking for confirmation in an interactive session:
 
 ~~~java
 session.write(
@@ -233,20 +233,20 @@ session.write(
                 .build());
 ~~~
 
-Nếu command hỏi nhiều lần, gửi từng câu trả lời theo đúng thứ tự và chờ prompt tiếp theo xuất hiện. Điều này giúp test xác nhận cả thứ tự câu hỏi lẫn kết quả cuối.
+If a command prompts multiple times, send each answer in order and wait for the next prompt to appear. That lets the test verify both prompt ordering and the final outcome.
 
-Ví dụ kiểm tra điều hướng history hoặc chỉnh sửa dòng:
+Example testing history navigation or line editing:
 
 ~~~java
 session.write(session.writeSequence().command("hello").build());
 session.write(session.writeSequence().keyUp().build());
 ~~~
 
-Chỉ kiểm tra hành vi phím cụ thể khi đó là yêu cầu sản phẩm. Với phần lớn command, test command parsing và kết quả nghiệp vụ sẽ ổn định hơn test toàn bộ chuỗi điều khiển terminal.
+Only test specific key bindings when they are an explicit product requirement. For most commands, testing command parsing and business output is far more stable than testing raw terminal control sequences.
 
-## 8. Kiểm thử command cần đọc input hoặc password
+## 8. Testing Commands That Read Input or Passwords
 
-Một command có thể yêu cầu thêm dữ liệu trong lúc chạy, chẳng hạn xác nhận thao tác hoặc nhập giá trị chưa có trong arguments. Với Spring Shell 3.x, hãy chạy command trong interactive session, chờ prompt xuất hiện rồi gửi câu trả lời bằng `ShellWriteSequence`:
+A command may ask for additional data while running, such as confirming an action or entering a value omitted from arguments. In Spring Shell 3.x, run the command inside an interactive session, wait for the prompt to appear, and send the answer via `ShellWriteSequence`:
 
 ~~~java
 session.write(
@@ -256,13 +256,13 @@ session.write(
                 .build());
 ~~~
 
-Nếu command hỏi nhiều lần, gửi từng câu trả lời theo đúng thứ tự và chờ prompt tiếp theo trước khi gửi input kế tiếp. Với command đọc password, không đưa giá trị bí mật vào output hoặc assertion message.
+If the command prompts multiple times, send answers in order and wait for the next prompt before sending the subsequent input. For commands reading passwords, never write secret values into output or assertion failure messages.
 
-API `ShellInputProvider` dùng để cung cấp trước input/password theo command xuất hiện trong tài liệu Spring Shell 4.0.2 trở lên; không sao chép API đó vào test Spring Shell 3.x nếu phiên bản đang dùng chưa cung cấp nó.
+The `ShellInputProvider` API for pre-supplying inputs and passwords per command appeared in Spring Shell 4.0.2 and later; do not copy that API into Spring Shell 3.x tests if your version does not provide it.
 
-## 9. Kiểm tra ShellScreen và ShellAssertions
+## 9. Asserting with ShellScreen and ShellAssertions
 
-`ShellScreen` đại diện cho nội dung hiển thị trong terminal giả lập. Có thể kiểm tra nội dung bằng `ShellAssertions`:
+`ShellScreen` represents the visible content of the emulated terminal. You can verify content using `ShellAssertions`:
 
 ~~~java
 ShellAssertions.assertThat(session.screen())
@@ -270,56 +270,56 @@ ShellAssertions.assertThat(session.screen())
         .containsText("hello");
 ~~~
 
-Khi cần kiểm tra chi tiết hơn, `ShellScreen.lines()` trả về danh sách dòng hiển thị:
+When you need finer-grained inspection, `ShellScreen.lines()` returns the list of rendered lines:
 
 ~~~java
 List<String> lines = session.screen().lines();
 
 assertThat(lines)
-        .anySatisfy(line -> assertThat(line).contains("Xin chào"));
+        .anySatisfy(line -> assertThat(line).contains("Hello"));
 ~~~
 
-Nên ưu tiên kiểm tra những nội dung có ý nghĩa với người dùng như kết quả, lỗi validation, trợ giúp và trạng thái command. Tránh so sánh toàn bộ màn hình theo một chuỗi cố định nếu output chứa prompt, khoảng trắng, màu ANSI hoặc nội dung thay đổi theo kích thước terminal.
+Prioritize asserting on user-meaningful content such as results, validation errors, help text, and command status. Avoid matching the entire screen as a fixed string if output contains prompts, padding spaces, ANSI colors, or layout that changes with terminal size.
 
-## 10. Chờ shell hoàn tất thay vì dựa vào thời gian cố định
+## 10. Waiting for Shell Completion Instead of Fixed Delays
 
-Terminal test có tính bất đồng bộ. Sau khi gửi input, shell có thể cần thời gian để phân tích command, gọi service, ghi output và cập nhật màn hình.
+Terminal tests are asynchronous. After receiving input, the shell may take time to parse the command, invoke services, write output, and refresh the screen.
 
-Dùng Awaitility để chờ điều kiện:
+Use Awaitility to wait for a condition:
 
 ~~~java
 await().atMost(2, SECONDS).untilAsserted(() ->
         ShellAssertions.assertThat(session.screen())
-                .containsText("Hoàn tất"));
+                .containsText("Completed"));
 ~~~
 
-Với non-interactive session, chờ:
+For non-interactive sessions, wait on:
 
 ~~~java
 await().atMost(2, SECONDS).until(session::isComplete);
 ~~~
 
-Với interactive session, shell không kết thúc sau một command; vì vậy chờ nội dung mong muốn thay vì chờ `isComplete()` trở thành `true`.
+For interactive sessions, the shell does not terminate after one command; wait for expected screen text rather than waiting for `isComplete()` to become `true`.
 
-Không dùng `Thread.sleep(...)` với một khoảng thời gian tùy ý để đồng bộ test. Máy CI có thể chạy chậm hoặc nhanh hơn máy phát triển, khiến test khi thì thất bại, khi thì chạy lâu không cần thiết.
+Never use `Thread.sleep(...)` with an arbitrary duration to synchronize tests. CI runners may be slower or faster than development machines, causing tests to either flake or waste time unnecessarily.
 
-## 11. Cô lập phiên interactive giữa các test
+## 11. Isolating Interactive Sessions Between Tests
 
-Interactive shell giữ một runner đang chờ input. Nếu test kết thúc nhưng context được tái sử dụng, session cũ có thể làm ảnh hưởng đến test sau hoặc giữ tài nguyên.
+An interactive shell keeps a runner alive waiting for input. If a test finishes and its context is reused, the leftover session can interfere with subsequent tests or retain resources.
 
-Tài liệu Spring Shell dùng:
+Spring Shell documentation uses:
 
 ~~~java
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_EACH_TEST_METHOD)
 ~~~
 
-Annotation này đánh dấu context cần được đóng và tạo lại sau mỗi test method. Đây là lựa chọn phù hợp khi test khởi chạy một interactive session và cần cô lập vòng đời của shell.
+This annotation marks the context to be closed and recreated after each test method. It is appropriate when a test starts an interactive session and needs strict lifecycle isolation for the shell.
 
-Không nhất thiết phải áp dụng `@DirtiesContext` cho mọi unit test không khởi chạy session. Chỉ dùng nó ở test cần đóng context để dọn runner hoặc tài nguyên gắn với phiên.
+You do not have to apply `@DirtiesContext` to every unit test that does not start a session. Reserve it for tests needing context teardown to clean up runners or session-bound resources.
 
-## 12. Cấu hình kích thước terminal giả lập
+## 12. Configuring Emulated Terminal Dimensions
 
-Terminal test có kích thước mặc định rộng 80 cột và cao 24 dòng. Nếu command hiển thị bảng dài hoặc output bị wrap, hãy đặt kích thước phù hợp:
+The test terminal defaults to 80 columns wide and 24 rows tall. If a command prints wide tables or wraps output, configure suitable dimensions:
 
 ~~~java
 @ShellTest(terminalWidth = 120, terminalHeight = 40)
@@ -328,7 +328,7 @@ class WideTerminalTests {
 }
 ~~~
 
-Hoặc đặt property:
+Or set properties:
 
 ~~~java
 @ShellTest(properties = {
@@ -339,30 +339,30 @@ class WideTerminalTests {
 }
 ~~~
 
-Chỉ tăng kích thước khi test thực sự cần kiểm tra layout ở kích thước đó. Nếu không, nên giữ kích thước mặc định để phát hiện sớm lỗi wrap trên terminal thông thường.
+Only enlarge dimensions when the test specifically verifies layout at that width. Otherwise, keep default dimensions to catch wrapping issues on standard terminals early.
 
-## 13. Phân biệt nonInteractive session với cấu hình runner thật
+## 13. Distinguishing nonInteractive Sessions from Real Runner Configuration
 
-Hai API sau có mục đích liên quan nhưng khác phạm vi:
+These two APIs serve related goals with different scopes:
 
-| Cách chạy | Phạm vi |
+| Approach | Scope |
 |---|---|
-| `client.nonInteractive("hello").run()` | Tạo một non-interactive test session qua `ShellTestClient` |
-| `spring.shell.interactive.enabled=false` | Cấu hình ứng dụng Spring Boot dùng `NonInteractiveShellRunner` khi khởi động |
+| `client.nonInteractive("hello").run()` | Creates a non-interactive test session via `ShellTestClient` |
+| `spring.shell.interactive.enabled=false` | Configures the Spring Boot application to select `NonInteractiveShellRunner` at startup |
 
-Khi cần kiểm tra ứng dụng thực sự chọn runner non-interactive từ cấu hình, hãy dùng integration test với Spring Boot context và property tương ứng. Ví dụ cấu hình:
+When you need to verify that the real application picks the non-interactive runner from configuration, use an integration test with a Spring Boot context and the matching property. Example configuration:
 
 ~~~properties
 spring.shell.interactive.enabled=false
 ~~~
 
-`@ShellTest` phù hợp để kiểm tra command và phiên terminal trong môi trường kiểm thử. Nếu cần xác nhận toàn bộ startup path, hãy bổ sung test khởi động ứng dụng bằng cấu hình và arguments giống môi trường triển khai.
+`@ShellTest` fits testing commands and terminal sessions inside the test harness. When you need to verify the full startup path, add a test that boots the application with production-like configuration and arguments.
 
-## 14. Kiểm tra mã thoát của tiến trình thật
+## 14. Verifying Real Process Exit Codes
 
-`ShellTestClient.NonInteractiveShellSession` giúp kiểm tra command hoàn tất và output hiển thị. Nó không thay thế việc kiểm tra mã thoát của một tiến trình JVM được khởi chạy như chương trình độc lập.
+`ShellTestClient.NonInteractiveShellSession` verifies command completion and screen output. It does not replace testing the exit code of a JVM process launched as a standalone program.
 
-Khi mã thoát là hợp đồng với script hoặc CI, hãy chạy artifact đã build trong tiến trình con:
+When exit codes are part of the contract with scripts or CI, run the built artifact in a child process:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -384,78 +384,78 @@ try (var input = process.getInputStream()) {
 int exitCode = process.waitFor();
 
 assertThat(exitCode).isZero();
-assertThat(output).contains("Xin chào");
+assertThat(output).contains("Hello");
 ~~~
 
-Ví dụ này là kiểm thử ở cấp tiến trình. Để kiểm tra trường hợp lỗi, dùng một command có thể thất bại và xác nhận mã khác `0` theo quy ước ứng dụng. Cần cấu hình non-interactive mode trong ứng dụng nếu command được truyền qua arguments khi startup.
+This example is a process-level test. To test failure paths, run a failing command and assert on the expected non-zero code per application convention. Ensure non-interactive mode is configured in the application when commands are supplied as startup arguments.
 
-## 15. Test slice, integration test và end-to-end test
+## 15. Test Slices, Integration Tests, and End-to-End Tests
 
-Chọn phạm vi test theo câu hỏi cần trả lời:
+Choose the test scope based on the question you need to answer:
 
-| Loại test | Cách tạo | Phù hợp để kiểm tra |
+| Test Type | How It Is Built | Best Suited For |
 |---|---|---|
-| Unit test service | JUnit và mock dependency | Quy tắc nghiệp vụ, validation, lỗi |
-| Shell test | `@ShellTest` và `ShellTestClient` | Command registration, parsing, prompt, output |
-| Spring Boot integration test | `@SpringBootTest` | Auto-configuration, properties và wiring toàn ứng dụng |
-| Process-level end-to-end | `ProcessBuilder` chạy JAR | Startup, command arguments, output stream và exit code |
+| Service unit test | JUnit and mock dependencies | Business rules, validation, error handling |
+| Shell test | `@ShellTest` and `ShellTestClient` | Command registration, parsing, prompts, output |
+| Spring Boot integration test | `@SpringBootTest` | Auto-configuration, properties, full application wiring |
+| Process-level end-to-end | `ProcessBuilder` running the JAR | Startup, command arguments, output streams, exit codes |
 
-Không cần dùng process-level test cho mọi command. Dùng `ShellTestClient` để kiểm tra nhiều command nhanh trong cùng test suite; dành process-level test cho những yêu cầu phụ thuộc vào cách ứng dụng khởi động hoặc kết thúc.
+You do not need process-level tests for every command. Use `ShellTestClient` to test many commands rapidly within the test suite, and reserve process-level tests for requirements tied to how the application boots or exits.
 
-Tài liệu Spring Shell 3.4 lưu ý test support vẫn đang được phát triển và một số phần có thể chưa ổn định. Giữ test tập trung vào hành vi command và nội dung có ý nghĩa; tránh phụ thuộc quá chặt vào mọi ký tự hoặc cách terminal giả lập bố trí màn hình.
+Spring Shell 3.4 documentation notes that test support is still evolving and some parts may remain subject to change. Keep tests focused on command behavior and meaningful content, and avoid coupling tightly to every character or exact emulated screen layout.
 
-## 16. Lỗi thường gặp
+## 16. Common Pitfalls
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Test đọc màn hình trước khi có output | Runner xử lý bất đồng bộ | Chờ bằng Awaitility |
-| Interactive session ảnh hưởng test tiếp theo | Context hoặc runner chưa được đóng | Dùng `@DirtiesContext` cho test cần cô lập session |
-| Non-interactive session không kết thúc | Command chờ input hoặc tác vụ chưa hoàn tất | Cung cấp input cần thiết và kiểm tra điều kiện kết thúc |
-| Prompt không giống chuỗi mong đợi | Prompt provider hoặc cấu hình ứng dụng đã thay đổi | Kiểm tra prompt theo nội dung ổn định hoặc cấu hình prompt rõ ràng |
-| Output bị wrap khác dự kiến | Kích thước terminal test khác môi trường | Đặt `terminalWidth`/`terminalHeight` phù hợp |
-| So sánh màn hình thất bại dù nội dung đúng | Ký tự điều khiển, ANSI hoặc khoảng trắng | Dùng `ShellAssertions.containsText` hoặc kiểm tra từng dòng |
-| `nonInterative` bị cảnh báo deprecated | Dùng tên method cũ | Dùng `nonInteractive` từ Spring Shell 3.4.2 |
-| Test cần `ShellInputProvider` nhưng không tìm thấy API | Sao chép API từ Spring Shell 4.x vào 3.x | Dùng interactive session và `ShellWriteSequence` |
-| Shell test pass nhưng ứng dụng thật chạy sai mode | Chưa kiểm tra cấu hình startup runner | Thêm integration test với property thực tế |
-| Shell test pass nhưng CI nhận sai exit code | Chưa kiểm tra tiến trình JVM | Thêm process-level test cho artifact |
-| Test chạy không ổn định giữa các hệ điều hành | Phụ thuộc phím terminal hoặc định dạng màn hình | Chỉ test hành vi terminal thiết yếu và tránh snapshot quá chặt |
+| Test reads screen before output arrives | Runner processes asynchronously | Wait using Awaitility |
+| Interactive session affects next test | Context or runner was not closed | Use `@DirtiesContext` on tests needing session isolation |
+| Non-interactive session never finishes | Command awaits input or task never completes | Supply required input and check completion conditions |
+| Prompt differs from expected string | Prompt provider or app configuration changed | Assert on stable prompt text or configure prompt explicitly |
+| Output wraps unexpectedly | Test terminal dimensions differ from environment | Configure `terminalWidth`/`terminalHeight` appropriately |
+| Screen comparison fails despite right content | Control characters, ANSI codes, or spaces | Use `ShellAssertions.containsText` or inspect lines individually |
+| `nonInterative` triggers deprecation warning | Using older misspelled method name | Use `nonInteractive` starting from Spring Shell 3.4.2 |
+| Test needs `ShellInputProvider` but API is missing | Copying 4.x APIs into a 3.x project | Use an interactive session with `ShellWriteSequence` |
+| Shell tests pass yet real app runs wrong mode | Startup runner configuration untested | Add an integration test with real startup properties |
+| Shell tests pass yet CI receives wrong exit code | JVM process behavior untested | Add a process-level test for the packaged artifact |
+| Tests behave inconsistently across OSes | Relying on terminal keys or exact screen formatting | Test essential terminal behavior and avoid brittle snapshots |
 
-## 17. Checklist kiểm thử hai chế độ
+## 17. Two-Mode Testing Checklist
 
-Trước khi hoàn thành test cho một command, kiểm tra:
+Before finalizing tests for a command, verify:
 
-1. Test context có `@ShellTest` và nạp đúng command bean.
-2. Non-interactive test gọi `nonInteractive(...)`, chờ session hoàn tất và xác nhận output.
-3. Interactive test khởi chạy REPL, chờ prompt, gửi command bằng `ShellWriteSequence` và xác nhận output.
-4. Nếu command hỏi input, test cung cấp câu trả lời theo đúng thứ tự.
-5. Nếu command chạy bất đồng bộ, test chờ kết quả thay vì dựa vào thời gian cố định.
-6. Interactive session được cô lập khỏi test method tiếp theo.
-7. Kích thước terminal được đặt rõ khi test phụ thuộc layout.
-8. Không dùng test session để kết luận về mã thoát của JVM.
-9. Có integration test nếu cần xác minh runner được chọn theo property startup.
-10. Có process-level test nếu exit code là hợp đồng của script hoặc CI.
+1. The test context has `@ShellTest` and loads the required command beans.
+2. Non-interactive tests call `nonInteractive(...)`, wait for completion, and assert on output.
+3. Interactive tests start the REPL, wait for the prompt, send commands via `ShellWriteSequence`, and assert on output.
+4. When a command prompts for input, the test provides responses in the proper sequence.
+5. When a command executes asynchronously, the test waits on a condition rather than fixed sleeps.
+6. Interactive sessions are isolated from subsequent test methods.
+7. Terminal dimensions are configured explicitly when tests depend on layout.
+8. Test sessions are never used to draw conclusions about JVM exit codes.
+9. Integration tests exist when startup property runner selection must be verified.
+10. Process-level tests exist when exit codes are part of a script or CI contract.
 
-## 18. Bài tập thực hành
+## 18. Practice Exercise
 
-Tạo hai command:
+Create two commands:
 
-- `hello`: in lời chào và nhận một option `--name`.
-- `confirm-delete`: yêu cầu người dùng xác nhận trước khi xóa dữ liệu giả lập.
+- `hello`: prints a greeting and accepts a `--name` option.
+- `confirm-delete`: prompts the user to confirm before deleting mock data.
 
-Viết test:
+Write tests:
 
-1. Dùng `@ShellTest` để nạp command bean.
-2. Dùng `nonInteractive("hello", "--name=Lan")` để kiểm tra output một lần.
-3. Dùng `interactive().run()` để kiểm tra prompt và gửi command `hello`.
-4. Gửi câu trả lời xác nhận qua `ShellWriteSequence` và kiểm tra nhánh đồng ý.
-5. Gửi câu trả lời từ chối và xác nhận service xóa không được gọi.
-6. Dùng Awaitility để chờ output sau khi command xử lý.
-7. Cô lập interactive session bằng `@DirtiesContext`.
-8. Nếu ứng dụng được dùng trong CI, chạy JAR ở non-interactive mode và kiểm tra mã thoát cho trường hợp thành công lẫn thất bại.
+1. Use `@ShellTest` to load the command beans.
+2. Use `nonInteractive("hello", "--name=Lan")` to verify single-shot output.
+3. Use `interactive().run()` to verify the prompt and send the `hello` command.
+4. Send a confirmation answer via `ShellWriteSequence` and test the accepted branch.
+5. Send a rejection answer and verify the delete service is not invoked.
+6. Use Awaitility to wait for output after command processing.
+7. Isolate interactive sessions using `@DirtiesContext`.
+8. If the application runs in CI, execute the JAR in non-interactive mode and verify exit codes for both success and failure cases.
 
-Sau khi hoàn thành, hãy giải thích được khác biệt giữa interactive session, non-interactive session của `ShellTestClient`, runner được cấu hình khi ứng dụng khởi động và tiến trình JVM thật.
+Once complete, be able to explain the differences between `ShellTestClient`'s interactive sessions, non-interactive sessions, startup-configured runners, and a real JVM process.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell 3.4 – Testing Basics](https://docs.spring.io/spring-shell/reference/3.4/testing/basics.html)
 - [Spring Shell 3.4 – Testing Settings](https://docs.spring.io/spring-shell/reference/3.4/testing/settings.html)

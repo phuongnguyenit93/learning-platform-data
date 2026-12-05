@@ -1,59 +1,59 @@
-# Tái sử dụng container an toàn
+# Reusing Containers Safely
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **tái sử dụng container giữa các test method**, **giữa các test class trong một JVM** và **giữa các lần chạy build** — ba chính sách có vòng đời và rủi ro khác nhau.
-2. Giải thích vì sao `@Testcontainers` + `@Container` trên static field có thể gây lỗi khi Spring **tái sử dụng `ApplicationContext` đã cache** ở lớp test tiếp theo.
-3. Tạo **PostgreSQL Testcontainers do Spring quản lý** bằng `@TestConfiguration`, `@Bean`, `@ServiceConnection` và dùng nó trong `@ApplicationModuleTest(STANDALONE)`.
-4. Viết hai lớp Java/JUnit kiểm tra **cùng một service/JPA repository thật**, sử dụng cùng cấu hình context, xác minh container còn chạy và dữ liệu được lưu/đọc đúng.
-5. Cô lập dữ liệu giữa các bài test dùng chung PostgreSQL bằng **business key riêng**, cleanup có phạm vi, transaction phù hợp; tránh `TRUNCATE` toàn schema khi test chạy song song.
-6. Hiểu khi nào **singleton container khởi động thủ công** + `@DynamicPropertySource` là lựa chọn hợp lệ, và tại sao không trộn mẫu singleton đó với extension tự đóng container.
-7. Đánh giá `withReuse(true)` của Testcontainers: **tính năng thử nghiệm**, phù hợp một số môi trường local, không phải chiến lược mặc định cho CI.
-8. Nhận diện context cache fragmentation, JVM forks, container restart, stale JDBC URL, migration/schema state, mất isolation và rò thông tin truy cập.
-9. Xây checklist/quality gate đo cold/warm startup, số container thực sự được tạo, cache hit/miss, đồng thời giữ `ApplicationModules.verify()` và integration test cần thiết.
+1. Distinguish **reusing a container across test methods**, **across test classes in one JVM**, and **across build runs** — three policies with distinct lifecycles and risks.
+2. Explain why `@Testcontainers` + `@Container` on a static field can fail when Spring **reuses a cached `ApplicationContext`** in a subsequent test class.
+3. Create a **Spring-managed PostgreSQL Testcontainer** using `@TestConfiguration`, `@Bean`, and `@ServiceConnection` and use it inside `@ApplicationModuleTest(STANDALONE)`.
+4. Write two Java/JUnit classes testing **the same real service and JPA repository**, sharing the same context configuration, verifying the container stays running and data is stored/read properly.
+5. Isolate data across tests sharing PostgreSQL via **unique business keys**, scoped cleanup, and appropriate transactions; avoid schema-wide `TRUNCATE` when tests run in parallel.
+6. Understand when a **manually started singleton container** + `@DynamicPropertySource` is a valid option, and why you must not mix that singleton pattern with an extension that automatically stops the container.
+7. Evaluate Testcontainers' `withReuse(true)`: an **experimental feature** suitable for some local environments, not a default CI strategy.
+8. Identify context cache fragmentation, JVM forks, container restarts, stale JDBC URLs, migration/schema state, lost isolation, and credential leaks.
+9. Build checklists/quality gates measuring cold/warm startup, actual containers created, and cache hits/misses, while preserving `ApplicationModules.verify()` and required integration tests.
 
-Bài thuộc chương **Performance tests** của lộ trình **SPRING_MODULITH_VERIFICATION_TESTING**: thực hành kiểm chứng ranh giới Spring Modulith qua `ApplicationModules`, các quy tắc phụ thuộc, `@ApplicationModuleTest`, sự kiện, database và tích hợp, kết hợp quality gate CI để ngăn vi phạm kiến trúc và hồi quy. Câu hỏi trọng tâm của bài: **làm sao tái sử dụng container để giảm startup mà không làm datasource trỏ vào container đã chết hoặc làm dữ liệu test rò rỉ?**
+This lesson belongs to the **Performance tests** chapter of the **SPRING_MODULITH_VERIFICATION_TESTING** track: practicing Spring Modulith boundary verification via `ApplicationModules`, dependency rules, `@ApplicationModuleTest`, events, databases, and integrations, combined with CI quality gates to prevent architectural violations and regressions. The central question of this lesson is: **how do you reuse containers to reduce startup time without leaving datasources pointing at dead containers or leaking test data?**
 
-> **Phạm vi phiên bản:** Java 17+, Spring Boot 3.4–3.5, Spring Framework 6.2, Spring Modulith 1.3–1.4, JUnit Jupiter, Spring Data JPA, Flyway và Testcontainers Java. Mã `@ServiceConnection` minh họa Spring Boot 3.x; với Boot 4/Modulith 2.x cần đối chiếu BOM và package import tương ứng. Các mốc thời gian performance trong bài là **cách đo**, không phải ngưỡng mili-giây cố định.
+> **Version scope:** Java 17+, Spring Boot 3.4–3.5, Spring Framework 6.2, Spring Modulith 1.3–1.4, JUnit Jupiter, Spring Data JPA, Flyway, and Testcontainers Java. The `@ServiceConnection` code illustrates Spring Boot 3.x; with Boot 4/Modulith 2.x, check your BOM and package imports accordingly. Performance timings in this lesson describe **how to measure**, not fixed millisecond thresholds.
 
-## 1. Ba kiểu “reuse” có ý nghĩa khác nhau
+## 1. Three Kinds of “Reuse” with Distinct Meanings
 
-Nói “reuse PostgreSQL container” mà không nói rõ **vòng đời** rất dễ dẫn đến test chỉ xanh khi chạy một mình.
+Saying “reuse the PostgreSQL container” without specifying **lifecycle** easily leads to tests that only pass when run alone.
 
-| Phạm vi tái sử dụng | Ai thường giữ vòng đời? | Lợi ích | Điều kiện an toàn |
+| Reuse scope | Who typically owns the lifecycle? | Benefit | Safety conditions |
 | --- | --- | --- | --- |
-| Nhiều **test methods** trong một class | JUnit `@Container static` **hoặc** Spring container bean | Không restart trước mỗi method | Fixture/transaction cleanup giữa methods |
-| Nhiều **test classes** dùng cùng cached context | **Spring-managed `@Bean`** hoặc singleton quản lý thủ công | Một container có thể phục vụ nhiều class | Container phải sống **ít nhất bằng** context, cùng cấu hình kết nối |
-| Nhiều **context khác nhau** nhưng cùng JVM | Singleton container riêng được quản lý ngoài context | Giảm container startups nếu nhiều context thật sự cần chung DB | Cô lập schema/data, quản lý shutdown và concurrency cẩn thận |
-| Nhiều **lần chạy Gradle/Maven/IDE** | Testcontainers **reusable containers** (experimental) | Tránh tạo lại container giữa lần chạy | Opt-in local, reset state; **không mặc định dùng cho CI** |
+| Multiple **test methods** in one class | JUnit `@Container static` **or** Spring container bean | No restart before every method | Fixture/transaction cleanup between methods |
+| Multiple **test classes** sharing a cached context | **Spring-managed `@Bean`** or manually managed singleton | One container can serve many classes | Container must live **at least as long as** the context, with matching connection config |
+| Multiple **distinct contexts** in the same JVM | Dedicated singleton container managed outside contexts | Cuts container startups if distinct contexts genuinely share a DB | Careful schema/data isolation, shutdown, and concurrency management |
+| Multiple **Gradle/Maven/IDE runs** | Testcontainers **reusable containers** (experimental) | Avoids recreating containers between runs | Local opt-in, state reset; **not a CI default** |
 
-Hai nguyên tắc bất biến:
+Two invariant rules:
 
-1. **Resource lifetime ≥ consumer lifetime.** Nếu `DataSource`, `EntityManagerFactory` hoặc broker client còn nằm trong cached `ApplicationContext`, container mà chúng dùng **không được bị dừng trước context**.
-2. **Reuse hạ tầng ≠ reuse dữ liệu nghiệp vụ.** Có thể giữ cùng một PostgreSQL process nhưng mỗi test vẫn phải có baseline dữ liệu xác định, không được phụ thuộc kết quả của test trước.
+1. **Resource lifetime ≥ consumer lifetime.** If a `DataSource`, `EntityManagerFactory`, or broker client remains alive inside a cached `ApplicationContext`, the container it talks to **must not be stopped before the context closes**.
+2. **Infrastructure reuse ≠ business data reuse.** You can keep the same PostgreSQL process running, yet every test must still start with a deterministic data baseline and never depend on an earlier test's output.
 
 ```mermaid
 flowchart TB
     A["JUnit class A"] --> K["Spring TestContext cache"]
     B["JUnit class B"] --> K
-    K -->|"cùng key; cache HIT"| C["ApplicationContext #1"]
+    K -->|"same key; cache HIT"| C["ApplicationContext #1"]
     C --> D["DataSource / Hibernate / Flyway"]
     D --> P["PostgreSQL Testcontainer #1"]
-    N["Mỗi test"] --> I["Fixture riêng + cleanup/rollback"]
+    N["Each test"] --> I["Dedicated fixture + cleanup/rollback"]
     I --> P
 ```
 
-**Không suy từ số lớp test ra số container.** Nếu mỗi lớp có context khác hoặc một `@DirtiesContext` làm context bị loại, Spring-managed container có thể được tạo lại; nếu dùng singleton thủ công, container có thể còn sống dù nhiều context được tạo. Cần biết chính xác loại reuse nào đang được đo.
+**Do not infer container count from test class count.** If every class has a different context or `@DirtiesContext` evicts the context, a Spring-managed container may be recreated; if you use a manual singleton, the container may stay alive even as multiple contexts are created. You must know precisely which kind of reuse you are measuring.
 
-## 2. Anti-pattern: JUnit đóng container trước khi cached context kết thúc
+## 2. Anti-Pattern: JUnit Stops the Container Before the Cached Context Ends
 
-Lỗi điển hình có vẻ hợp lý khi chỉ chạy một lớp:
+A classic mistake that looks fine when running a single class:
 
 ```java
-// MINH HỌA CẤU HÌNH NGUY HIỂM KHI CHIA SẺ SPRING CONTEXT.
-// Không sử dụng nguyên xi làm cấu hình chung nhiều lớp.
+// ILLUSTRATES A DANGEROUS CONFIGURATION WHEN SHARING A SPRING CONTEXT.
+// Do not use verbatim as a shared configuration across classes.
 @Testcontainers
 @ApplicationModuleTest
 abstract class IncorrectSharedPostgresTests {
@@ -74,7 +74,7 @@ abstract class IncorrectSharedPostgresTests {
 }
 ```
 
-Trong một lớp test, `@Container static` được Testcontainers JUnit Jupiter extension khởi động **trước các test methods** và dừng **sau lớp**. Nhưng Spring TestContext cache có vòng đời **lâu hơn một lớp** nếu lớp sau có cùng context key.
+Within a single test class, `@Container static` is started by the Testcontainers JUnit Jupiter extension **before the test methods** and stopped **after the class finishes**. However, the Spring TestContext cache lives **longer than one class** if a later class shares the same context key.
 
 ```mermaid
 sequenceDiagram
@@ -94,23 +94,23 @@ sequenceDiagram
     DB-->>B: Connection refused / no container
 ```
 
-**Hậu quả:** lớp A xanh, lớp B đỏ; chạy B riêng lẻ lại xanh. Log có thể chỉ báo `Connection refused`, `PSQLException`, `HikariPool` timeout hoặc lỗi khi Spring đóng `EntityManagerFactory`, khiến người đọc nhầm đó là lỗi SQL/transaction.
+**Consequence:** class A passes, class B fails; running B by itself passes again. Logs may report only `Connection refused`, `PSQLException`, `HikariPool` timeout, or errors while Spring closes `EntityManagerFactory`, misleading readers into thinking it is an SQL or transaction bug.
 
-Các trường hợp liên quan:
+Related cases:
 
-- `@Container` trên **instance field** được JUnit extension quản lý theo **mỗi test method** — còn không phù hợp hơn cho cached datasource cần dùng qua nhiều methods.
-- `@Container static` trên **base class** và các subclass JUnit dùng `@Testcontainers` **không** tự biến nó thành singleton sống qua toàn suite.
-- Tương tự với Kafka/RabbitMQ/Redis nếu một Spring client bean giữ bootstrap URL/credentials của container đã bị dừng.
+- `@Container` on an **instance field** is managed by the JUnit extension **per test method** — even less compatible with a cached datasource reused across methods.
+- Putting `@Container static` on a **base class** and `@Testcontainers` on subclasses **does not** turn it into a suite-wide singleton.
+- The same happens with Kafka, RabbitMQ, or Redis when a Spring client bean retains the bootstrap URL/credentials of a stopped container.
 
-**Cách sửa ưu tiên cho Spring Boot 3.4–3.5:** đăng ký container làm **Spring bean** hoặc import container declaration theo Spring Boot, để Spring quản lý thứ tự khởi động/đóng và thời gian sống phù hợp cached context.
+**Preferred fix for Spring Boot 3.4–3.5:** register the container as a **Spring bean** or import a Spring Boot container declaration so Spring manages startup/shutdown order and ties container lifetime to the cached context.
 
-## 3. Thiết kế an toàn mặc định: container là Spring-managed bean
+## 3. Safe Default Design: Container as a Spring-Managed Bean
 
-Spring Boot hỗ trợ `@ServiceConnection` để sinh `JdbcConnectionDetails` từ một `PostgreSQLContainer` có kiểu cụ thể. **Không cần tự nối URL/username/password** thành properties riêng và không cần tự gọi `container.start()` trong test method.
+Spring Boot supports `@ServiceConnection` to generate `JdbcConnectionDetails` from a typed `PostgreSQLContainer`. **There is no need to wire URL/username/password manually** into properties or call `container.start()` inside test methods.
 
-### 3.1. Dependencies đúng phạm vi
+### 3.1. Properly Scoped Dependencies
 
-Gradle Groovy DSL, giả định BOM Spring Boot/Modulith tương thích đã được cấu hình:
+Gradle Groovy DSL, assuming compatible Spring Boot/Modulith BOMs are configured:
 
 ```groovy
 dependencies {
@@ -128,11 +128,11 @@ dependencies {
 }
 ```
 
-Ở đây **không khai báo `org.testcontainers:junit-jupiter`** vì phương án chính dùng Spring-managed bean, không dùng `@Testcontainers`/`@Container` extension. Nếu project còn có những test JUnit container lifecycle riêng, dependency extension phải được khai báo cho **những test đó**, không phải để hỗ trợ `@ServiceConnection` của bean.
+Notice **`org.testcontainers:junit-jupiter` is not declared** here because the primary approach uses a Spring-managed bean rather than the `@Testcontainers`/`@Container` extension. If the project has separate tests using JUnit-managed container lifecycles, declare the extension dependency for **those tests**, not to support `@ServiceConnection` on beans.
 
-`flyway-database-postgresql` cần cho nhiều phiên bản Flyway hiện đại khi hỗ trợ PostgreSQL được tách module. Nếu project dùng một cơ chế migration khác, thay theo đúng schema/migration policy thực tế.
+`flyway-database-postgresql` is required by many modern Flyway versions where PostgreSQL support lives in a separate module. If your project uses another migration tool, match your actual schema/migration policy.
 
-### 3.2. Test configuration dùng chung
+### 3.2. Shared Test Configuration
 
 ```java
 // src/test/java/com/acme/shop/orders/PostgresModuleTestConfig.java
@@ -158,34 +158,34 @@ public class PostgresModuleTestConfig {
 }
 ```
 
-**Cơ chế:**
+**How it works:**
 
-1. Spring Boot nhận diện `PostgreSQLContainer<?>` từ kiểu trả về method `@Bean`.
-2. `@ServiceConnection` tạo connection details cho datasource và các integration phù hợp, thay vì hardcode `localhost:5432`.
-3. Spring **khởi động container bean trước** các bean cần kết nối.
-4. Container được dừng **sau khi các bean phụ thuộc đã được destroy** khi `ApplicationContext` thật sự đóng.
-5. Nếu Spring TestContext cache **tái sử dụng cùng context**, container bean và datasource tiếp tục dùng được.
+1. Spring Boot recognizes `PostgreSQLContainer<?>` from the `@Bean` method's return type.
+2. `@ServiceConnection` creates connection details for the datasource and supported integrations instead of hardcoding `localhost:5432`.
+3. Spring **starts the container bean before** beans that depend on the connection.
+4. The container stops **after dependent beans are destroyed** when the `ApplicationContext` actually closes.
+5. When the Spring TestContext cache **reuses the same context**, both the container bean and datasource remain usable.
 
-**Không gọi** `ordersPostgres().start()` trong test code. Cũng không khai báo cùng container vừa là `@Bean`, vừa là `@Container`; như vậy tạo **hai cơ chế quản lý vòng đời cạnh tranh nhau**.
+**Do not call** `ordersPostgres().start()` in test code. Also never annotate the same container as both `@Bean` and `@Container`; that creates **two competing lifecycle managers**.
 
-Trong ví dụ test này, thông tin username/password là **test-only credentials** nằm trong môi trường container cô lập; không dùng lại credentials production và không ghi connection secrets thật vào tài liệu/log.
+In this test example, the username and password are **test-only credentials** inside an isolated container environment; never reuse production credentials or log real connection secrets.
 
-### 3.3. Vì sao chọn typed container?
+### 3.3. Why Prefer a Typed Container?
 
-Với `@Bean` trả `PostgreSQLContainer<?>`, Spring Boot có đủ thông tin type để nhận diện service connection. Với `GenericContainer<?>` dành cho công nghệ như Redis, method `@Bean` có thể cần:
+With an `@Bean` returning `PostgreSQLContainer<?>`, Spring Boot has enough type information to identify the service connection. With a `GenericContainer<?>` for technologies like Redis, the `@Bean` method may require:
 
 ```java
-// MINH HỌA KHI DÙNG GenericContainer:
+// ILLUSTRATION WHEN USING GenericContainer:
 @ServiceConnection(name = "redis")
 ```
 
-để xác định công nghệ được kết nối; Spring Boot không phải lúc nào cũng có thể suy từ một kiểu chung `GenericContainer` ở thời điểm đăng ký bean.
+to identify which technology is being connected; Spring Boot cannot always infer the target service from an untyped `GenericContainer` at bean-registration time.
 
-**Ưu tiên bean typed** và không giả định mọi container có cùng cách auto-detect connection details.
+**Prefer typed container beans** and never assume every container auto-detects connection details the same way.
 
-## 4. Mã nghiệp vụ nhỏ để chứng minh PostgreSQL và transaction thật
+## 4. Minimal Business Code Proving Real PostgreSQL and Transactions
 
-Không cần thiết kế lại toàn bộ hệ thống. Ta sử dụng module `orders` có JPA thật; Spring Modulith dùng package `com.acme.shop.orders` làm module mục tiêu. `catalog` và `notifications` không cần bootstrap trong ví dụ tái sử dụng container này.
+There is no need to redesign the whole system. We use an `orders` module with real JPA; Spring Modulith selects `com.acme.shop.orders` as the target module. `catalog` and `notifications` do not need to bootstrap in this container-reuse example.
 
 ```text
 src/main/java/com/acme/shop/
@@ -209,7 +209,7 @@ src/test/java/com/acme/shop/
     └── OrdersPostgresIsolationTests.java
 ```
 
-### 4.1. Spring Boot app
+### 4.1. Spring Boot App
 
 ```java
 // src/main/java/com/acme/shop/ShopApplication.java
@@ -227,7 +227,7 @@ public class ShopApplication {
 }
 ```
 
-### 4.2. Migration áp dụng lên PostgreSQL container
+### 4.2. Migration Applied to the PostgreSQL Container
 
 ```sql
 -- src/main/resources/db/migration/V1__create_purchase_orders.sql
@@ -238,9 +238,9 @@ CREATE TABLE purchase_orders (
 );
 ```
 
-Migration là **source of truth của schema**. Trong test dùng `spring.jpa.hibernate.ddl-auto=validate`, Hibernate kiểm tra mapping trên schema Flyway đã chuẩn bị, không tự `create-drop` bảng trước mỗi test class.
+Migrations are **the source of truth for the schema**. Using `spring.jpa.hibernate.ddl-auto=validate` in tests lets Hibernate verify mappings against the Flyway-migrated schema rather than running `create-drop` before every test class.
 
-### 4.3. Entity và repository nội module
+### 4.3. In-Module Entity and Repository
 
 ```java
 // src/main/java/com/acme/shop/orders/internal/PurchaseOrder.java
@@ -294,7 +294,7 @@ interface PurchaseOrderRepository
 }
 ```
 
-### 4.4. Application service thật
+### 4.4. Real Application Service
 
 ```java
 // src/main/java/com/acme/shop/orders/OrderApplication.java
@@ -333,15 +333,15 @@ class DefaultOrderApplication implements OrderApplication {
 }
 ```
 
-`OrderApplication` nằm ở **public API của orders**; repository/entity nằm trong `orders.internal`. Trong test dưới đây, service/repository/Flyway/PostgreSQL đều là **thật**, không bị Mockito thay thế. Vì không có test-managed transaction bao quanh, lời gọi `place(...)` kết thúc bình thường sẽ **commit transaction của service** trước khi test dùng JDBC để đọc row.
+`OrderApplication` sits in **`orders`'s public API**; the repository and entity remain inside `orders.internal`. In the tests below, the service, repository, Flyway, and PostgreSQL are all **real**, with no Mockito replacements. Because no test-managed transaction wraps the test method, a normal return from `place(...)` **commits the service transaction** before the test reads the row via JDBC.
 
-**Lưu ý:** `saveAndFlush()` thực hiện SQL trong transaction, nhưng riêng lệnh flush **không chứng minh commit**; ở ví dụ, bằng chứng commit đến từ transaction proxy đã hoàn tất và truy vấn JDBC sau đó, không phải từ tên method.
+**Note:** `saveAndFlush()` executes SQL inside the transaction, but flushing alone **does not prove a commit**; here, proof of commit comes from the completed transaction proxy followed by an independent JDBC query, not from the method name.
 
-## 5. Hai lớp JUnit dùng chung container mà không phụ thuộc thứ tự chạy
+## 5. Two JUnit Classes Sharing a Container Without Execution-Order Coupling
 
-Chọn một **test base class** để giữ `@ApplicationModuleTest`, `@Import` và các profile/properties **giống hệt nhau**. Đây là phương án kế thừa cấu hình test, không tạo một superclass quản lý container bằng JUnit `@Container`.
+Choose a **test base class** to keep `@ApplicationModuleTest`, `@Import`, profiles, and properties **identical**. This is configuration inheritance for tests, not a superclass managing a container via JUnit `@Container`.
 
-### 5.1. Cấu hình chung và fixture riêng theo test
+### 5.1. Shared Configuration and Per-Test Fixture
 
 ```java
 // src/test/java/com/acme/shop/orders/OrdersPostgresTestBase.java
@@ -398,18 +398,18 @@ abstract class OrdersPostgresTestBase {
 }
 ```
 
-**Tại sao cleanup theo key?**
+**Why clean up by key?**
 
-- Mỗi test có `businessKey` khác nhau, không cần dọn cả schema.
-- Không phụ thuộc ID sequence (PostgreSQL identity không nhất thiết reset khi rollback/xóa row).
-- Nếu hai test khác nhau cùng dùng DB chạy song song, chúng không `DELETE` nhầm **row của nhau** khi key được cấp độc lập.
-- `@AfterEach` chạy cả sau khi assertion thất bại theo vòng đời thông thường của JUnit, giảm rò fixture.
+- Every test receives a distinct `businessKey`, avoiding full-schema cleanup.
+- It does not depend on ID sequences (PostgreSQL identity sequences do not automatically rewind on rollback or delete).
+- If two tests sharing the database run concurrently, they will not `DELETE` **each other's rows** when keys are generated independently.
+- `@AfterEach` runs even after failed assertions under JUnit's normal lifecycle, reducing fixture leaks.
 
-Trong ví dụ tối giản, `businessKey` chỉ tạo một row; nếu use case thật phát event, outbox, notification hoặc ghi nhiều bảng, cleanup cần bao phủ **toàn bộ side effects** hoặc dùng transaction/schema isolation phù hợp. Không coi một câu `DELETE` là chiến lược universal cho production-like integration.
+In this minimal example, `businessKey` writes a single row; if a real use case publishes events, outbox records, notifications, or multi-table rows, cleanup must cover **all side effects** or use appropriate transaction/schema isolation. Never treat a single `DELETE` statement as a universal strategy for production-like integration tests.
 
-Nếu test cố ý làm hỏng kết nối/container, cleanup qua JDBC có thể thất bại; đó là **tín hiệu tài nguyên không còn sẵn sàng**, cần điều tra chứ không được nuốt exception tùy tiện.
+If a test intentionally breaks connections or the container, JDBC cleanup can fail; that is a **signal that the resource is no longer available** and should be investigated rather than silently swallowed.
 
-### 5.2. Lớp A: ghi và đọc row đã commit
+### 5.2. Class A: Writing and Reading a Committed Row
 
 ```java
 // src/test/java/com/acme/shop/orders/OrdersPostgresWriteTests.java
@@ -447,9 +447,9 @@ class OrdersPostgresWriteTests extends OrdersPostgresTestBase {
 }
 ```
 
-Test xác minh **container sống, datasource dùng PostgreSQL thật**, và service `orders` đã ghi dữ liệu. Khác với một test dùng `@MockBean` repository, truy vấn `JdbcTemplate` đọc dữ liệu persisted trong container thật.
+This test confirms **the container is alive, the datasource talks to real PostgreSQL**, and the `orders` service persisted data. Unlike a test with a `@MockBean` repository, the `JdbcTemplate` query reads data committed inside the real container.
 
-### 5.3. Lớp B: độc lập với state của lớp A
+### 5.3. Class B: Independent of Class A's State
 
 ```java
 // src/test/java/com/acme/shop/orders/
@@ -483,73 +483,73 @@ class OrdersPostgresIsolationTests extends OrdersPostgresTestBase {
 }
 ```
 
-**Hai lớp được thiết kế để**:
+**Both classes are structured to:**
 
-1. Dùng cùng module `orders`, cùng config `@ApplicationModuleTest`, cùng `@Import` và properties.
-2. Không khai báo `@DirtiesContext` hoặc mock override riêng.
-3. Tái sử dụng **một `ApplicationContext` và Spring-managed PostgreSQL bean** khi chạy trong cùng test JVM và không có eviction/invalidation.
-4. Không dựa vào **thứ tự class A/B** hoặc một row được tạo ở class khác.
+1. Target the same `orders` module with the same `@ApplicationModuleTest`, `@Import`, and properties.
+2. Avoid `@DirtiesContext` or divergent mock overrides.
+3. Reuse **one `ApplicationContext` and Spring-managed PostgreSQL bean** when executed in the same test JVM without eviction or invalidation.
+4. Never depend on **class A/B execution order** or rows inserted by another class.
 
-Đừng biến cache reuse thành assertion kiểu “test A phải chạy trước test B”. **Context cache là tối ưu hạ tầng**, không phải một tiền điều kiện nghiệp vụ của test. Đo cache hit/miss bằng log ở mục 9.
+Do not turn cache reuse into an assertion like “test A must run before test B.” **Context caching is an infrastructure optimization**, not a business precondition of a test. Measure cache hits and misses via logs as shown in section 9.
 
-### 5.4. Spring Modulith đang kiểm tra gì?
+### 5.4. What Is Spring Modulith Checking?
 
-`@ApplicationModuleTest(STANDALONE)` chỉ bootstrap **module orders** và infrastructure mà nó cần, không đưa mọi component ở module `catalog`, `notifications` vào context. Nhưng Spring-managed PostgreSQL container là một **test infrastructure bean được import có chủ đích**; nó không phải một application module cần được mô hình Modulith công bố.
+`@ApplicationModuleTest(STANDALONE)` bootstraps only **the `orders` module** and its required infrastructure, keeping components from `catalog` and `notifications` out of the context. The Spring-managed PostgreSQL container is an **intentionally imported test infrastructure bean**; it is not an application module that Modulith needs to model.
 
-`verifyAutomatically = true` (mặc định ở Spring Modulith 1.4) vẫn giữ việc kiểm chứng ranh giới/module dependency khi module test khởi tạo. Container reuse **không phải lý do** để tắt bước này.
+`verifyAutomatically = true` (default in Spring Modulith 1.4) still verifies module boundaries and dependencies when the module test boots. Container reuse is **no excuse** to turn this check off.
 
-## 6. Reuse container an toàn đòi hỏi isolation dữ liệu và transaction đúng
+## 6. Safe Container Reuse Requires Proper Data and Transaction Isolation
 
-Container có thể được giữ sống suốt test suite trong khi dữ liệu cần được làm sạch **sau từng test**. Khi tái sử dụng cùng database, hãy chọn chiến lược isolation dựa theo **điều test cần chứng minh**:
+A container can remain alive across an entire test suite while data must be cleaned up **after each test**. When reusing one database, pick the isolation strategy based on **what the test must prove**:
 
-| Mục tiêu | Cách isolation | Rủi ro |
+| Goal | Isolation strategy | Risk |
 | --- | --- | --- |
-| Test repository/service trong test-managed transaction | `@Transactional` trên test + rollback | Không chứng minh service **commit thật** hoặc listener `AFTER_COMMIT` |
-| Test service commit/rollback thật | Không `@Transactional` trên test, cleanup có phạm vi sau method | Cần xử lý nhiều bảng/side effects khi use case ghi rộng |
-| Test HTTP `RANDOM_PORT` | Fixture riêng + cleanup/schema riêng | Transaction ở test thread không rollback transaction ở server thread |
-| Nhiều class/test chạy song song | Key/schema/tenant riêng; transaction isolation phù hợp | `DELETE FROM table` hoặc `TRUNCATE` chung gây race |
-| Event/outbox/async listener | Correlation ID + chờ outcome, cleanup publication state | Listener có thể chạy **sau** test nếu không chờ |
+| Test repository/service inside a test-managed transaction | `@Transactional` on test + rollback | Does not prove **real service commits** or `AFTER_COMMIT` listeners |
+| Test real service commits/rollbacks | No `@Transactional` on test; scoped cleanup after method | Must handle multi-table writes and side effects |
+| Test HTTP via `RANDOM_PORT` | Dedicated fixtures + scoped cleanup/schemas | Test-thread transactions do not roll back server-thread transactions |
+| Parallel classes/tests | Distinct keys/schemas/tenants; suitable transaction isolation | Shared `DELETE FROM table` or `TRUNCATE` causes race conditions |
+| Events/outbox/async listeners | Correlation ID + wait for outcome, clean publication state | Listeners may still run **after** the test if not awaited |
 
-### 6.1. Không dùng `TRUNCATE` toàn bảng để “dọn nhanh” trong mọi test
+### 6.1. Do Not Use Full-Table `TRUNCATE` to “Clean Up Quickly” Across Tests
 
-Tránh trong suite có test chạy song song:
+Avoid this in suites with parallel tests:
 
 ```sql
--- ANTI-PATTERN nếu các test cùng chia sẻ schema:
+-- ANTI-PATTERN when tests share a schema:
 TRUNCATE TABLE purchase_orders RESTART IDENTITY CASCADE;
 ```
 
-`TRUNCATE` có thể đụng dữ liệu test khác, ảnh hưởng FK và reset sequence. Trên PostgreSQL, câu lệnh còn có lock semantics riêng; đừng coi nó là tương đương an toàn với `DELETE WHERE business_key = ?`.
+`TRUNCATE` can wipe other tests' rows, cascade across foreign keys, and reset sequences. On PostgreSQL, the statement also acquires aggressive locks; do not treat it as a safe equivalent to `DELETE WHERE business_key = ?`.
 
-Trong ví dụ ở mục 5, cleanup chỉ xóa đúng `businessKey` của test; đây là đánh đổi hợp lý cho bài test nhỏ. Với dữ liệu phức tạp, **schema riêng/test class**, disposable database, hoặc cleanup theo aggregate ID/correlation ID có thể phù hợp hơn.
+In section 5's example, cleanup deletes only the test's own `businessKey`; that is a sensible trade-off for small tests. With complex data, **per-test-class schemas**, disposable databases, or cleanup by aggregate ID/correlation ID may fit better.
 
-### 6.2. `@Transactional` trong JUnit không luôn là biện pháp thích hợp
+### 6.2. `@Transactional` in JUnit Is Not Always Appropriate
 
 ```java
-// Chỉ minh họa ngữ nghĩa, không gắn vào hai lớp ở mục 5.
+// Illustrates semantics only; not attached to the two classes in section 5.
 @Transactional
 @Test
 void testInsideRollbackOnlyTransaction() {
-    // service với propagation REQUIRED có thể join transaction của test.
-    // TestContext thường rollback khi method kết thúc.
+    // A service with propagation REQUIRED may join the test's transaction.
+    // TestContext normally rolls back when the method finishes.
 }
 ```
 
-Khi service join transaction do test quản lý, test có thể đọc row đã flush nhưng **chưa commit**. Nếu application phát `OrderPlaced` và subscriber dùng `@TransactionalEventListener(AFTER_COMMIT)`, callback có thể không chạy do test transaction bị rollback. Vì vậy:
+When a service joins a test-managed transaction, the test can read flushed rows that were **never committed**. If the application publishes `OrderPlaced` and a subscriber uses `@TransactionalEventListener(AFTER_COMMIT)`, the callback may never run because the test transaction rolls back. Therefore:
 
-- Dùng `@Transactional` test **khi chủ đích là kiểm tra logic trong transaction và rollback sau test**.
-- Dùng transaction độc lập và cleanup thủ công khi phải kiểm tra **commit, AFTER_COMMIT hoặc event publication registry**.
-- Với async side effects, chờ bằng điều kiện có timeout và correlation key trước khi cleanup để tránh race.
+- Use `@Transactional` on tests **when intentionally verifying intra-transaction logic with post-test rollback**.
+- Use independent transactions and explicit cleanup when verifying **commits, `AFTER_COMMIT`, or the event publication registry**.
+- For asynchronous side effects, await outcomes with a timeout and correlation key before running cleanup to prevent races.
 
-### 6.3. Giữ schema/migration có nghĩa
+### 6.3. Keep Schemas and Migrations Meaningful
 
-`flyway-core` và `ddl-auto=validate` trong demo giúp test dùng **migration thật**, nhưng chính việc context được cache mới giúp tránh startup schema lặp khi cấu hình tương đương. Tái sử dụng container **không tự động** bảo đảm database schema đúng: nếu container đã chứa version migration cũ từ lần chạy khác, phải xem trạng thái Flyway/schema history.
+`flyway-core` and `ddl-auto=validate` in the demo make tests run against **real migrations**, while caching the context avoids repeating schema startup when configurations match. Reusing a container **does not automatically** guarantee the right database schema: if a container already holds migration versions from another run, inspect Flyway's schema history state.
 
-**Đừng bỏ migrations khỏi tất cả tests chỉ để container warm.** Có thể tách những test không cần DB sang unit/module no-DB, nhưng phải giữ ít nhất nhóm integration chạy migrations trên engine production phù hợp trong CI.
+**Do not strip migrations from all tests just to keep containers warm.** You can move DB-free tests into no-DB unit/module tests, but keep at least an integration test suite running real migrations on a production-compatible engine in CI.
 
-## 7. Phương án thứ hai: singleton container khởi động thủ công
+## 7. Second Option: Manually Started Singleton Container
 
-Đôi khi nhiều `ApplicationContext` **khác nhau** (ví dụ profile hoặc mock configuration khác) cần chia sẻ **một PostgreSQL process** trong cùng test JVM. Spring-managed container mặc định là **một bean trên mỗi context**, nên mỗi context có thể tạo một container khác. Khi đo được việc đó là bottleneck và có chiến lược isolation đủ mạnh, có thể dùng **singleton container do test suite tự quản lý**.
+Sometimes multiple **distinct `ApplicationContext`s** (for instance, differing profiles or mock setups) must share **one PostgreSQL process** inside the same test JVM. A Spring-managed container defaults to **one bean per context**, so each distinct context would spawn another container. Once measurements show that to be a bottleneck and you have strong isolation in place, you can use a **test-suite-managed singleton container**.
 
 ```java
 // src/test/java/com/acme/shop/orders/
@@ -583,50 +583,50 @@ abstract class SharedPostgresSingletonBase {
 }
 ```
 
-Để sử dụng theo cách này, các lớp test phải kế thừa **cùng base class** chứa `@DynamicPropertySource`, dùng context config phù hợp, và **không** còn `@Import(PostgresModuleTestConfig.class)` tạo container thứ hai. Khi dùng Flyway, test vẫn cần profile/property `ddl-auto=validate` và migration configuration riêng.
+To use this pattern, test classes must extend **the same base class** declaring `@DynamicPropertySource`, align their context configuration, and **remove** `@Import(PostgresModuleTestConfig.class)` so no second container is created. With Flyway, tests still require their own `ddl-auto=validate` and migration properties.
 
-**Quy tắc tuyệt đối của mẫu singleton thủ công:**
+**Strict rules for the manual singleton pattern:**
 
-- **Không gắn** `@Testcontainers` hoặc `@Container` lên singleton đó, vì JUnit extension có thể dừng nó khi một test class kết thúc.
-- Không gọi `POSTGRES.stop()` trong `@AfterAll` của một class khi class khác vẫn có thể dùng cached Spring context.
-- Đảm bảo shutdown/cleanup phù hợp sau toàn test JVM; với Testcontainers mặc định, resource reaper quản lý container khi process kết thúc. Không giả định đây là persistent database.
-- Nếu chạy test trong **nhiều JVM forks**, mỗi JVM có một static singleton riêng. Không tuyên bố “một container cho cả CI build” khi có nhiều worker processes.
-- Vì cùng PostgreSQL process có thể được dùng bởi **nhiều context**, cần phân biệt rõ mỗi context có cùng schema/migration/fixtures hay không; một context không thể tự nhận toàn bộ database là “của riêng nó”.
+- **Never annotate** that singleton with `@Testcontainers` or `@Container`, as the JUnit extension may stop it when a single test class ends.
+- Never call `POSTGRES.stop()` in a class's `@AfterAll` while other classes may still use cached Spring contexts.
+- Ensure proper shutdown/cleanup when the entire test JVM exits; with Testcontainers' default setup, the resource reaper cleans up containers when the process terminates. Never treat it as a persistent database.
+- If tests run across **multiple JVM forks**, each JVM gets its own static singleton. Do not claim “one container for the whole CI build” when multiple worker processes exist.
+- Because one PostgreSQL process may serve **multiple contexts**, track whether all contexts share the same schema, migrations, and fixtures; no context can assume it owns the entire database alone.
 
-### Khi nào nên chọn cái nào?
+### When to Choose Which Option?
 
-| Chiến lược | Dùng khi | Đánh đổi |
+| Strategy | Use when | Trade-offs |
 | --- | --- | --- |
-| **Spring-managed `@Bean` + `@ServiceConnection`** | Nhiều class chia sẻ **cùng cached context** | Quản lý lifecycle tự động, ưu tiên mặc định |
-| **Manual static singleton + `@DynamicPropertySource`** | Nhiều context khác nhau cần dùng cùng container **trong một JVM** | Tự chịu trách nhiệm về vòng đời, state, cache key và shutdown |
-| **JUnit `@Container static`** | Test thuần JUnit hoặc một class có lifecycle độc lập, không cần Spring cache sống qua class | Extension dừng container cuối class |
-| **Reusable containers qua nhiều lần build** | Thử nghiệm local, môi trường do developer kiểm soát | State bền qua lần chạy; không phù hợp CI mặc định |
+| **Spring-managed `@Bean` + `@ServiceConnection`** | Multiple classes share **the same cached context** | Automatic lifecycle management; preferred default |
+| **Manual static singleton + `@DynamicPropertySource`** | Multiple distinct contexts must share one container **in one JVM** | You own lifecycle, shared state, cache keys, and shutdown |
+| **JUnit `@Container static`** | Pure JUnit tests or a standalone class needing no cross-class Spring cache | Extension stops container at end of class |
+| **Reusable containers across builds** | Local experimentation under developer control | State persists across runs; unsuitable as CI default |
 
-### Nguy cơ “stale endpoint” với `@DynamicPropertySource`
+### The “Stale Endpoint” Hazard with `@DynamicPropertySource`
 
-Spring TestContext đưa **method `@DynamicPropertySource`** vào context cache key. Nếu hai lớp cùng kế thừa một method nhưng code lại thay container/port/url phía sau method đó, context cũ có thể được reuse trong khi `DataSource` đã bind JDBC URL **trước đó**.
+Spring TestContext includes the **`@DynamicPropertySource` method** in the context cache key. If two classes inherit the same method while code mutates the underlying container, port, or URL behind it, an older context may be reused while its `DataSource` remains bound to **the previous JDBC URL**.
 
-Không thay một static container sau khi context được tạo rồi mong Spring tự rebind mọi bean. Nếu endpoint/lifecycle thực sự khác theo subclass, phải **tách context có chủ đích**, có thể dùng `@DirtiesContext` khi đúng lý do hoặc đổi mô hình quản lý resource. Cache hit **không phải mục tiêu** nếu kết nối trỏ nhầm tài nguyên.
+Never swap a static container after context creation expecting Spring to rebind beans automatically. If endpoints or lifecycles genuinely differ by subclass, **intentionally separate the contexts**—using `@DirtiesContext` where justified or changing the resource model. A cache hit is **not a goal** if connections point to the wrong resource.
 
-## 8. Reuse qua nhiều lần chạy: `withReuse(true)` chỉ là opt-in local
+## 8. Reuse Across Runs: `withReuse(true)` Is Local Opt-In Only
 
-Testcontainers có **Reusable Containers (Experimental)**. Nó khác hẳn cache Spring TestContext:
+Testcontainers includes **Reusable Containers (Experimental)**. It is fundamentally different from the Spring TestContext cache:
 
-- TestContext cache chỉ tồn tại **trong JVM test**.
-- Reusable container có thể **tiếp tục chạy sau khi JVM test kết thúc** và được lần chạy sau kết nối lại nếu cấu hình tương thích.
-- Container reuse có thể giữ lại **database state**, schema, users, topics hoặc message backlog từ lần chạy trước.
-- Testcontainers cảnh báo tính năng này **không phù hợp cho CI mặc định**.
+- The TestContext cache exists only **inside the test JVM**.
+- A reusable container can **keep running after the test JVM exits** and be reattached on the next run if configurations match.
+- Container reuse can preserve **database state**, schemas, users, topics, or message backlogs from an earlier run.
+- Testcontainers warns that this feature is **unsuitable as a default for CI**.
 
-Một ví dụ **chỉ nên dùng trong môi trường local được kiểm soát**:
+An example meant **strictly for controlled local environments**:
 
 ```properties
-# ~/.testcontainers.properties (cấu hình user LOCAL, không phải file
-# project test resources dùng chung cho CI)
+# ~/.testcontainers.properties (LOCAL user config, not shared
+# project test resources used by CI)
 testcontainers.reuse.enable=true
 ```
 
 ```java
-// CHỈ MINH HỌA opt-in local. Không dùng @Container / @Testcontainers.
+// ILLUSTRATES local opt-in ONLY. Do not use @Container / @Testcontainers.
 PostgreSQLContainer<?> localPostgres =
         new PostgreSQLContainer<>("postgres:16-alpine")
                 .withDatabaseName("orders_local_it")
@@ -634,23 +634,23 @@ PostgreSQLContainer<?> localPostgres =
 localPostgres.start();
 ```
 
-Trong một số môi trường có thể opt-in qua biến `TESTCONTAINERS_REUSE_ENABLE=true`. Không gọi `stop()` khi chủ đích là reuse giữa các run; không bọc container vào `try-with-resources` vốn tự đóng. Các dòng trên **không được ghép** vào `PostgresModuleTestConfig` của phương án mặc định mà không thiết kế lại lifecycle.
+In some environments you can opt in via `TESTCONTAINERS_REUSE_ENABLE=true`. Never call `stop()` when intending to reuse across runs, and never wrap the container in a `try-with-resources` block that auto-closes it. Do **not** drop those lines into the default `PostgresModuleTestConfig` without redesigning its lifecycle.
 
-**Rủi ro phải giải quyết nếu dùng local reuse:**
+**Risks you must address if using local reuse:**
 
-1. **Dirty state:** order từ buổi chạy trước vẫn có mặt; schema/migration history có thể khác branch hiện tại.
-2. **Data privacy:** không dùng dữ liệu cá nhân/production dump thật nếu không có kiểm soát; container tồn tại lâu hơn một lần test.
-3. **Schema drift:** cùng tên database nhưng migration branch A/B khác nhau có thể gây conflict, checksum mismatch hoặc false green.
-4. **Resource cleanup:** container không tự dừng sau suite; cần chính sách quản lý và dọn container local.
-5. **Port/network/resource:** không giả định mapped port cố định giữa các lần chạy hoặc mọi tính năng Testcontainers đều tương thích reuse experimental.
+1. **Dirty state:** orders from an earlier session remain; schema/migration history may differ from the current branch.
+2. **Data privacy:** never load sensitive personal or production dumps without strict controls; the container outlives a single test run.
+3. **Schema drift:** sharing a database name across divergent migration branches A and B causes conflicts, checksum mismatches, or false greens.
+4. **Resource cleanup:** the container does not stop when the suite finishes; establish a policy for managing and pruning local containers.
+5. **Ports/networking/resources:** never assume mapped ports remain fixed across runs or that all Testcontainers features support experimental reuse.
 
-**Không dùng `withReuse(true)` như cách “sửa” lỗi container bị đóng sớm bởi `@Container`.** Lỗi đó phải được sửa **ở lifecycle owner** trước tiên. Trong CI, ưu tiên container ephemeral, fixtures xác định và một test run tự dọn.
+**Never use `withReuse(true)` as a “fix” for containers stopped prematurely by `@Container`.** Fix **lifecycle ownership** first. In CI, prefer ephemeral containers, deterministic fixtures, and self-cleaning test runs.
 
-## 9. Chứng minh reuse bằng log và test, không bằng phỏng đoán
+## 9. Prove Reuse with Logs and Tests, Not Guesswork
 
-### 9.1. Đo cùng một run với hai lớp test
+### 9.1. Measure Two Test Classes in the Same Run
 
-Bật logging ở cấu hình test:
+Enable logging in test configuration:
 
 ```properties
 logging.level.org.springframework.test.context.cache=DEBUG
@@ -658,7 +658,7 @@ logging.level.org.testcontainers=INFO
 logging.level.org.flywaydb=INFO
 ```
 
-Sau đó chạy các lớp ở mục 5 trong **cùng Gradle test task**:
+Then run the classes from section 5 in **the same Gradle test task**:
 
 ```bash
 ./gradlew test \
@@ -667,70 +667,70 @@ Sau đó chạy các lớp ở mục 5 trong **cùng Gradle test task**:
   --rerun-tasks --no-build-cache
 ```
 
-Kiểm tra bốn bằng chứng:
+Verify four pieces of evidence:
 
-1. Cả hai lớp đều **PASS**, kể cả khi đổi thứ tự chạy.
-2. Trong cùng test JVM và cùng context key, cache thống kê **một cold load** rồi tái sử dụng context (khi không có eviction/dirty).
-3. Log Testcontainers cho biết PostgreSQL container **được tạo/khởi động một lần cho context đó**.
-4. Dữ liệu hai tests không gây nhiễm: mỗi test dùng key riêng, cleanup không ảnh hưởng row của test khác.
+1. Both classes **PASS**, even if execution order is reversed.
+2. Within the same test JVM and context key, the cache records **one cold load** followed by context reuse (assuming no eviction or dirtying).
+3. Testcontainers logs confirm the PostgreSQL container was **created/started once for that context**.
+4. Test data does not cross-contaminate: each test uses its own key, and cleanup leaves other tests' rows untouched.
 
-**Không dùng** `System.identityHashCode(context)` làm bằng chứng duy nhất: hash không bảo đảm duy nhất và không giúp kiểm tra lifecycle container. Cũng không suy “một cache hit = một test class”; Spring có thể tra cứu context nhiều lần trong vòng đời một test class.
+**Do not rely on** `System.identityHashCode(context)` as sole proof: hash codes are not guaranteed unique and say nothing about container lifecycles. Also never assume “one cache hit = one test class”; Spring can query the cache multiple times within one test class's lifecycle.
 
-### 9.2. Chủ động chứng minh lỗi lifecycle và cách sửa
+### 9.2. Deliberately Demonstrate the Lifecycle Bug and Its Fix
 
-Trên một nhánh thí nghiệm không đưa lên CI chính:
+On an experimental branch never pushed to main CI:
 
-1. Tạo một base class `@Testcontainers` + `@Container static` + `@DynamicPropertySource` như mục 2, rồi hai class dùng chung config/context.
-2. Quan sát lớp A có thể PASS nhưng lớp B gặp lỗi kết nối vì container của JUnit đã dừng; nếu runner/framework thực tế không reuse key, ghi nhận nguyên nhân thay vì ép giả định.
-3. Chuyển sang `@Bean` + `@ServiceConnection` như mục 3 và bỏ `@Testcontainers`/`@Container`.
-4. Chạy lại cả hai lớp trong cùng worker; kiểm tra cache log, container startup và truy vấn JDBC.
+1. Create a base class with `@Testcontainers` + `@Container static` + `@DynamicPropertySource` as in section 2, plus two classes sharing config/context.
+2. Observe class A passing while class B hits connection errors because JUnit stopped the container; if your runner/framework version does not reuse the key, record the actual reason rather than forcing assumptions.
+3. Switch to `@Bean` + `@ServiceConnection` as in section 3 and remove `@Testcontainers`/`@Container`.
+4. Re-run both classes in the same worker; inspect cache logs, container startup, and JDBC queries.
 
-Đây là **thí nghiệm về vòng đời**, không phải bài performance benchmark thuần. Mục tiêu là chứng minh **reuse không làm hỏng test độc lập**.
+This is a **lifecycle experiment**, not a pure performance benchmark. The goal is proving **reuse does not compromise test independence**.
 
-### 9.3. Những yếu tố khiến tưởng reuse đã hỏng
+### 9.3. Symptoms That Make Reuse Look Broken
 
-| Triệu chứng | Có thể do | Chẩn đoán / xử lý |
+| Symptom | Possible cause | Diagnosis / fix |
 | --- | --- | --- |
-| PostgreSQL khởi động lại ở mỗi class | Context keys khác, `@DirtiesContext`, fork JVM | Đọc cache miss/eviction, compare profiles/properties/overrides |
-| Cùng context nhưng lớp B `Connection refused` | JUnit extension đã stop container | Dùng Spring-managed container hoặc singleton thủ công đúng vòng đời |
-| `@ServiceConnection` không tạo JDBC connection | Thiếu `spring-boot-testcontainers` hoặc bean `GenericContainer` không có type/name phù hợp | Dùng `PostgreSQLContainer<?>` typed và kiểm tra connection details |
-| Flyway chạy lại nhiều lần | Context/container mới hoặc database riêng | Chuẩn hóa context khi semantics tương đương; không tắt migration vô cớ |
-| H2 được auto-configure thay PostgreSQL | Connection details/driver/datasource test setup sai | Test `DatabaseMetaData.getDatabaseProductName()` |
-| Test khác xóa row đang kiểm tra | `TRUNCATE` hoặc cleanup toàn bảng khi chạy song song | Dùng key riêng/schema riêng hoặc chạy tuần tự |
-| Sequence không bắt đầu từ 1 | Identity tăng khi insert/rollback | Không hardcode ID; đọc ID thật |
-| Async event listener chưa hoàn tất | Test cleanup quá sớm | Chờ outcome có timeout, dùng correlation ID |
-| Hai class có `@MockitoBean` khác qualifier | Context customizers khác nên thêm context/container | Chuẩn hóa mock config nếu cùng hợp đồng |
-| Container còn chạy sau kết thúc local run | Bật experimental reuse | Dọn thủ công và kiểm tra user-level opt-in |
-| CI chậm khi tăng `maxParallelForks` | Nhiều JVM/container độc lập tranh CPU/RAM | Đo throughput, số container, memory, không tối ưu mỗi con số riêng |
+| PostgreSQL restarts for every class | Distinct context keys, `@DirtiesContext`, JVM forks | Check cache misses/evictions; compare profiles/properties/overrides |
+| Same context, yet class B gets `Connection refused` | JUnit extension stopped the container | Use a Spring-managed container or properly scoped manual singleton |
+| `@ServiceConnection` fails to wire JDBC | Missing `spring-boot-testcontainers` or untyped `GenericContainer` without name | Use typed `PostgreSQLContainer<?>` and check connection details |
+| Flyway runs repeatedly | New context/container or separate database | Standardize contexts when semantics match; do not disable migrations arbitrarily |
+| H2 auto-configured instead of PostgreSQL | Broken connection details, driver, or datasource setup | Assert `DatabaseMetaData.getDatabaseProductName()` |
+| Another test deletes the row under inspection | `TRUNCATE` or full-table cleanup during parallel runs | Use unique keys/schemas or run sequentially |
+| Sequence does not start at 1 | Identity advances across inserts and rollbacks | Never hardcode IDs; read actual generated ID |
+| Async event listener hasn't finished | Cleanup runs too early | Await outcome with timeout using correlation ID |
+| Two classes have `@MockitoBean` with different qualifiers | Distinct context customizers create another context/container | Standardize mock config when contracts match |
+| Container keeps running after local run finishes | Experimental reuse enabled | Clean up manually and inspect user-level opt-in |
+| CI slows down when raising `maxParallelForks` | Multiple independent JVMs/containers contend for CPU/RAM | Measure throughput, container count, and memory instead of tuning one metric blindly |
 
-### 9.4. Vì sao không viết JUnit assertion `startupMs < 500`?
+### 9.4. Why Not Write a JUnit Assertion `startupMs < 500`?
 
-Thời gian container cold start phụ thuộc Docker image cache, CPU/RAM, storage, network, JIT, số migration và sức tải CI runner. Một threshold milliseconds tuyệt đối có thể tạo flaky build. Nên:
+Container cold-start duration depends on Docker image cache, CPU/RAM, storage, network, JIT, migration count, and CI runner load. An absolute millisecond threshold causes flaky builds. Instead:
 
-- Dùng JUnit để **assert chức năng, data isolation và container readiness**.
-- Ghi **số context cache misses**, **số container startups**, **cold/warm wall-clock**, **Flyway migration time**, **RAM** trong báo cáo performance.
-- So nhiều lượt đo có baseline và độ biến thiên tương đương; cảnh báo khi regressions kéo dài, không thất bại CI vì một dao động nhỏ đơn lẻ.
+- Use JUnit to **assert functionality, data isolation, and container readiness**.
+- Record **context cache misses**, **container startup count**, **cold/warm wall-clock times**, **Flyway migration duration**, and **RAM** in performance reports.
+- Compare multiple runs against an established baseline and variance; alert on sustained regressions rather than failing CI on a single noisy spike.
 
-`--rerun-tasks` và `--no-build-cache` của Gradle chỉ tránh reuse output build; chúng **không tắt Spring TestContext cache** bên trong JVM test.
+Gradle's `--rerun-tasks` and `--no-build-cache` only prevent reusing build task outputs; they **do not disable Spring's TestContext cache** inside the test JVM.
 
-## 10. Checklist vận hành và quality gate CI
+## 10. Operational Checklist and CI Quality Gates
 
-### Checklist trước khi chọn chiến lược reuse
+### Pre-Adoption Reuse Checklist
 
-- [ ] Đã xác định cần chia sẻ container qua **methods, classes, contexts hay runs**?
-- [ ] Đã xác định lifecycle owner duy nhất: **Spring bean**, **manual singleton** hay JUnit extension?
-- [ ] Container luôn sống **ít nhất bằng** cached `ApplicationContext` và các dependent beans?
-- [ ] Không có `@Container`/`@Testcontainers` trên container do Spring quản lý hay singleton thủ công?
-- [ ] Các lớp muốn reuse context dùng **cùng module, mode, imports, profiles, test properties và bean overrides**?
-- [ ] Test đọc `DatabaseMetaData` để xác minh datasource đang dùng **engine được mong đợi**, không âm thầm fallback H2?
-- [ ] Flyway migrations chạy trên database test phù hợp; không bật `create-drop` cạnh migrations ngoài chủ đích?
-- [ ] Dữ liệu fixture dùng key/schema riêng, cleanup có phạm vi và không giả định thứ tự lớp test?
-- [ ] Có chính sách khi test chạy song song, khi transaction rollback, khi listener bất đồng bộ còn xử lý?
-- [ ] Không trộn experimental `withReuse(true)` vào CI, không dùng dữ liệu production nhạy cảm trong reusable DB?
-- [ ] Có log/metrics cho **cache hit/miss, container startup, migrations, test wall-clock và memory**?
-- [ ] Architecture gate `ApplicationModules.verify()` và kiểm thử database/event/integration cần thiết còn được CI thực thi?
+- [ ] Have you identified whether the container must be shared across **methods, classes, contexts, or runs**?
+- [ ] Have you assigned a single lifecycle owner: **Spring bean**, **manual singleton**, or JUnit extension?
+- [ ] Does the container always stay alive **at least as long as** the cached `ApplicationContext` and its dependent beans?
+- [ ] Are `@Container`/`@Testcontainers` absent from any Spring-managed or manual-singleton container?
+- [ ] Do classes intended to reuse a context share **the same module, mode, imports, profiles, test properties, and bean overrides**?
+- [ ] Do tests check `DatabaseMetaData` to confirm the datasource uses the **expected engine** instead of silently falling back to H2?
+- [ ] Do Flyway migrations run on a compatible test database, with `create-drop` kept off unless explicitly intended?
+- [ ] Do fixtures use unique keys/schemas, scoped cleanup, and zero reliance on test-class ordering?
+- [ ] Are policies defined for parallel execution, transaction rollbacks, and asynchronous listeners?
+- [ ] Is experimental `withReuse(true)` kept out of CI, and is sensitive production data kept out of reusable DBs?
+- [ ] Do logs/metrics capture **cache hits/misses, container startups, migrations, wall-clock duration, and memory**?
+- [ ] Are the `ApplicationModules.verify()` architecture gate and necessary database/event/integration tests still executed in CI?
 
-### Quality gate kiến trúc
+### Architecture Quality Gate
 
 ```java
 // src/test/java/com/acme/shop/ModuleArchitectureTests.java
@@ -748,43 +748,43 @@ class ModuleArchitectureTests {
 }
 ```
 
-Không lấy việc test dùng một container thật làm bằng chứng **module dependencies hợp lệ**. `ApplicationModules.verify()` giải quyết **kiến trúc tĩnh**, còn JPA/PostgreSQL integration test giải quyết **wiring, transaction, migration và runtime behavior**; hai nhóm bổ sung nhau.
+Never treat a test using a real container as proof that **module dependencies are valid**. `ApplicationModules.verify()` addresses **static architecture**, whereas JPA/PostgreSQL integration tests address **wiring, transactions, migrations, and runtime behavior**; the two complement each other.
 
-### Bài thực hành có đối chứng
+### Controlled Hands-On Exercise
 
-1. Tạo `ShopApplication`, module `orders`, entity/repository/service và Flyway migration ở mục 4.
-2. Tạo `PostgresModuleTestConfig` với `@Bean` + `@ServiceConnection` như mục 3, **không `@Testcontainers`**.
-3. Tạo `OrdersPostgresTestBase` và hai lớp JUnit ở mục 5, chạy cả hai trong cùng JVM test worker.
-4. Xác nhận metadata database là **PostgreSQL**, service thật commit row và mỗi test xóa riêng fixture của mình.
-5. Bật Spring cache logging; xác nhận hai class **có thể reuse cùng context/container** và không phụ thuộc thứ tự thực thi.
-6. Đổi một test class sang profile khác ở nhánh thí nghiệm: quan sát có cache miss và Spring-managed container thứ hai hay không. Khôi phục khi không cần khác biệt cấu hình.
-7. Tạo một biến thể dùng `@Container static` và `@DynamicPropertySource`; quan sát lỗi tiềm tàng khi JUnit stop container nhưng Spring reuse context. Bỏ biến thể lỗi sau khi hiểu nguyên nhân.
-8. Đọc phương án singleton thủ công ở mục 7; chỉ dùng nếu thật sự có nhiều context cần chung container và đã xử lý isolation/schema/lifecycle.
-9. Thảo luận `withReuse(true)` cho local dev, mô tả cách reset DB và lý do **không bật mặc định trong CI**.
-10. Chạy `ApplicationModules.verify()` và những DB/event integration tests bắt buộc. Báo cáo **cả độ tin cậy lẫn thời gian chạy**, không chỉ “giảm startup”.
+1. Create `ShopApplication`, the `orders` module, entity/repository/service, and the Flyway migration from section 4.
+2. Create `PostgresModuleTestConfig` with `@Bean` + `@ServiceConnection` as in section 3, **without `@Testcontainers`**.
+3. Create `OrdersPostgresTestBase` and the two JUnit classes from section 5, running both in the same JVM test worker.
+4. Confirm database metadata reports **PostgreSQL**, the real service commits rows, and each test cleans up only its own fixture.
+5. Enable Spring cache logging; confirm both classes **can reuse the same context/container** regardless of execution order.
+6. Switch one test class to a different profile on an experimental branch: observe whether a cache miss and second Spring-managed container appear. Revert if no configuration difference is needed.
+7. Build a variant using `@Container static` + `@DynamicPropertySource`; observe the failure mode when JUnit stops the container while Spring reuses the context. Delete the broken variant once understood.
+8. Review the manual singleton option in section 7; adopt it only when distinct contexts genuinely need one shared container and isolation/schema/lifecycle are fully handled.
+9. Evaluate `withReuse(true)` for local dev, documenting DB reset strategies and why **it is not enabled by default in CI**.
+10. Run `ApplicationModules.verify()` alongside required DB/event integration tests. Report **both reliability and runtime**, not just “reduced startup.”
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. `@Container static` có nghĩa container sống đến khi JVM test kết thúc không? Vì sao?
-2. Tại sao lớp A xanh, lớp B lỗi connection dù cả hai dùng cùng `@SpringBootTest`/`@ApplicationModuleTest` configuration?
-3. `@ServiceConnection` làm gì khi được gắn lên method `@Bean` trả `PostgreSQLContainer<?>`?
-4. Ai dừng container bean khi Spring TestContext cache đóng `ApplicationContext`?
-5. Hai lớp test dùng chung DB có thể độc lập không, và phải quản lý dữ liệu như thế nào?
-6. Vì sao không dùng `TRUNCATE TABLE` trên shared schema khi có parallel tests?
-7. `@Transactional` trên test có thể làm sai suy luận về service commit hoặc event `AFTER_COMMIT` như thế nào?
-8. Khi nào manual static singleton + `@DynamicPropertySource` cần thiết hơn Spring-managed `@Bean`?
-9. Vì sao không được trộn singleton container với `@Testcontainers`/`@Container`?
-10. `withReuse(true)` khác Spring TestContext cache như thế nào và vì sao không dùng mặc định cho CI?
-11. Nếu Gradle dùng hai test JVM, hai lớp có cùng static container không?
-12. Những bằng chứng nào cần có để tuyên bố reuse an toàn mà **không làm mất module verification**?
+1. Does `@Container static` mean the container lives until the test JVM exits? Why or why not?
+2. Why can class A pass while class B hits connection errors even when both share the same `@SpringBootTest`/`@ApplicationModuleTest` configuration?
+3. What does `@ServiceConnection` do when placed on a `@Bean` method returning `PostgreSQLContainer<?>`?
+4. Who stops the container bean when the Spring TestContext cache closes an `ApplicationContext`?
+5. Can two test classes sharing a DB stay independent, and how must their data be managed?
+6. Why shouldn't you run `TRUNCATE TABLE` on a shared schema when tests execute in parallel?
+7. How can `@Transactional` on a test mislead conclusions about service commits or `AFTER_COMMIT` events?
+8. When is a manual static singleton + `@DynamicPropertySource` needed instead of a Spring-managed `@Bean`?
+9. Why must you never combine a singleton container with `@Testcontainers`/`@Container`?
+10. How does `withReuse(true)` differ from the Spring TestContext cache, and why isn't it a CI default?
+11. If Gradle uses two test JVMs, do two classes share the same static container?
+12. What evidence is required to claim safe reuse **without losing module verification**?
 
-## Tổng kết
+## Summary
 
-**Tái sử dụng container an toàn** là đồng bộ **vòng đời PostgreSQL/Kafka/Redis container với những Spring beans đang sử dụng nó**, đồng thời duy trì **isolation dữ liệu test**. Trong Spring Boot 3.4–3.5, lựa chọn mặc định đáng ưu tiên là **`@TestConfiguration` + Spring-managed `@Bean` + `@ServiceConnection`**: container khởi động trước các bean phụ thuộc và dừng sau khi cached `ApplicationContext` đóng. Tránh dùng `@Testcontainers` + static `@Container` như một singleton chia sẻ qua nhiều lớp có Spring context cache, vì JUnit có thể dừng resource sau class trong khi context vẫn sống. Khi nhiều context khác nhau thật sự cần một container, có thể dùng singleton khởi động thủ công với `@DynamicPropertySource`, nhưng phải quản lý state/lifecycle/cleanup rõ ràng. `withReuse(true)` là **experimental opt-in cho local**, không phải phép tối ưu CI mặc định. Cuối cùng, kiểm chứng **PostgreSQL thật, fixture độc lập, cache/container logs, migrations** và giữ `ApplicationModules.verify()` cùng các test giao dịch/sự kiện cần thiết, để giảm startup mà không đánh đổi độ tin cậy của Spring Modulith.
+**Safe container reuse** means aligning **the lifecycle of PostgreSQL/Kafka/Redis containers with the Spring beans that consume them**, while maintaining **test data isolation**. In Spring Boot 3.4–3.5, the preferred default is **`@TestConfiguration` + Spring-managed `@Bean` + `@ServiceConnection`**: the container starts before dependent beans and stops after the cached `ApplicationContext` closes. Avoid using `@Testcontainers` + static `@Container` as a singleton shared across classes using Spring's context cache, because JUnit can stop the resource after a class finishes while the context stays alive. When distinct contexts genuinely require a single container, a manually started singleton with `@DynamicPropertySource` can work, provided state, lifecycle, and cleanup are explicitly managed. `withReuse(true)` is an **experimental local opt-in**, not a default CI optimization. Finally, verify **real PostgreSQL metadata, independent fixtures, cache/container logs, and migrations**, and keep `ApplicationModules.verify()` alongside required transaction/event tests so faster startup never compromises Spring Modulith reliability.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Boot 3.5 — Testcontainers, service connections và managed container lifecycle](https://docs.spring.io/spring-boot/3.5/reference/testing/testcontainers.html)
+- [Spring Boot 3.5 — Testcontainers, service connections, and managed container lifecycle](https://docs.spring.io/spring-boot/3.5/reference/testing/testcontainers.html)
 - [Spring Framework 6.2 — TestContext Context Caching](https://docs.spring.io/spring-framework/reference/6.2/testing/testcontext-framework/ctx-management/caching.html)
 - [Spring Framework 6.2 — Dynamic Property Sources](https://docs.spring.io/spring-framework/reference/6.2/testing/testcontext-framework/ctx-management/dynamic-property-sources.html)
 - [Spring Modulith 1.4 — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/1.4/testing.html)

@@ -1,31 +1,31 @@
-# Triển khai nhiều bản sao producer/consumer
+# Deploying Multiple Producer/Consumer Replicas
 
-## 1. Mục tiêu: mở rộng thông lượng nhưng giữ đúng nghiệp vụ
+## 1. Goal: Scale Throughput While Preserving Business Correctness
 
-Trong chương **Triển khai và vận hành** của module **SPRING_AMQP**, ta đã có các thành phần quen thuộc: `RabbitTemplate` publish message, `@RabbitListener` consume, exchange/queue/binding định tuyến, publisher confirms, consumer acknowledgment, retry, dead-letter và theo dõi hệ thống. Khi chạy trên một máy, luồng này có vẻ đơn giản. Khi triển khai thành **nhiều bản sao (replica)** trên Kubernetes hoặc nhiều máy chủ, một số giả định không còn đúng:
+In the **Deployment and Operations** chapter of the **SPRING_AMQP** module, we already have familiar building blocks: `RabbitTemplate` publishes messages, `@RabbitListener` consumes them, exchanges/queues/bindings route them, and publisher confirms, consumer acknowledgments, retries, dead-lettering, and observability keep things reliable. On a single machine, this flow looks simple. When deploying **multiple replicas** on Kubernetes or across hosts, several assumptions break down:
 
-- Hai producer có thể đồng thời publish cùng một sự kiện nghiệp vụ.
-- Nhiều consumer cùng đăng ký một queue sẽ **cạnh tranh lấy message**, thay vì mỗi replica nhận một bản sao.
-- Một consumer có thể commit database rồi bị kill trước khi ACK; RabbitMQ sẽ có thể giao lại message cho replica khác.
-- Tổng số lời gọi DB/API đồng thời tăng theo **số replica × concurrency bên trong mỗi replica**.
-- Rolling update đưa phiên bản producer/consumer cũ và mới chạy **song song**, đòi hỏi schema và message contract tương thích.
-- HPA/KEDA có thể tăng pod vì queue backlog, nhưng tăng quá nhanh có thể làm DB/API quá tải và gây thêm retry.
+- Two producers can concurrently publish the same business event.
+- Multiple consumers subscribing to the same queue will **compete for messages**, rather than each replica receiving a copy.
+- A consumer can commit to the database and get killed before ACKing; RabbitMQ may redeliver the message to another replica.
+- Total concurrent DB/API calls grow by **replicas × per-replica concurrency**.
+- Rolling updates run old and new producer/consumer versions **side by side**, requiring compatible schemas and message contracts.
+- HPA/KEDA can scale pods on queue backlog, yet scaling too fast can overload the DB/API and trigger extra retries.
 
-**Mục tiêu của bài:** thiết kế triển khai nhiều bản sao publisher và consumer dựa trên đúng semantics RabbitMQ; chọn số replica, concurrency, prefetch và topology; bảo vệ sự kiện khỏi mất/nhân đôi hiệu ứng; thực hiện rolling update/graceful shutdown; đặt giới hạn autoscaling; quan sát và diễn tập khi node hoặc pod bị lỗi.
+**Lesson goal:** design multi-replica publisher and consumer deployments grounded in true RabbitMQ semantics; size replica counts, concurrency, prefetch, and topology; protect events from loss or duplicate side effects; execute rolling updates and graceful shutdowns; set autoscaling limits; and monitor and rehearse node or pod failures.
 
-Ví dụ xuyên suốt: API đặt hàng ghi `OrderPlaced`, một nhóm producer phát vào exchange `orders.x` với routing key `orders.created`; nhóm consumer ghi bản ghi cấp phát kho tại queue `inventory.reserve.q`. Các Pod đều là **stateless process**: state quan trọng nằm ở database/RabbitMQ, không trong RAM của một Pod.
+Running example: an order API writes `OrderPlaced`, a producer group publishes to exchange `orders.x` with routing key `orders.created`, and a consumer group writes inventory reservations from queue `inventory.reserve.q`. Pods are **stateless processes**: critical state lives in the database/RabbitMQ, never in a Pod's RAM.
 
-## 2. Trước tiên phân biệt ba kiểu nhân bản
+## 2. First Distinguish Three Kinds of Replication
 
-| Thành phần | “Nhiều replica” nghĩa là gì? | Điều được chia sẻ | Điều không tự được bảo đảm |
-| --- | --- | --- | --- |
-| **Producer service** | Nhiều JVM/Pod cùng có quyền publish vào một exchange | RabbitMQ cluster/topology và database nghiệp vụ | Không tự chống việc hai Pod publish cùng business event |
-| **Consumer service** | Nhiều JVM/Pod cùng subscribe **cùng tên queue** | Tập message đang chờ trong queue | Không phải mọi replica đều nhận mọi message, không bảo đảm xử lý đúng một lần |
-| **RabbitMQ broker cluster** | Nhiều RabbitMQ node vận hành một broker cluster | Metadata topology; dữ liệu queue theo queue type/replication | Không tự tăng số service consumer và không bảo đảm mọi queue có nhiều bản sao |
+| Component | What "Multiple Replicas" Means | What Is Shared | What Is Not Automatically Guaranteed |
+|---|---|---|---|
+| **Producer service** | Multiple JVMs/Pods authorized to publish to an exchange | RabbitMQ cluster/topology and business database | Does not automatically prevent two Pods from publishing the same business event |
+| **Consumer service** | Multiple JVMs/Pods subscribed to **the same queue name** | Messages waiting in the queue | Not every replica receives every message; does not guarantee exactly-once processing |
+| **RabbitMQ broker cluster** | Multiple RabbitMQ nodes operating one broker cluster | Topology metadata; queue data depending on queue type/replication | Does not auto-scale app consumers and does not guarantee every queue is replicated |
 
-Ví dụ ba consumer Pod cùng nghe `inventory.reserve.q`: RabbitMQ có thể giao message A cho Pod 1, B cho Pod 2, C cho Pod 3. Đây là mô hình **competing consumers** để chia tải. Nếu cần cả Inventory, Analytics và Notification đều nhận `OrderPlaced`, hãy khai báo **ba queue khác nhau** cùng bind vào exchange, chứ không tạo ba replica nghe cùng một queue và mong đó là broadcast.
+For example, if three consumer Pods listen to `inventory.reserve.q`, RabbitMQ may deliver message A to Pod 1, B to Pod 2, and C to Pod 3. This is the **competing consumers** pattern for load sharing. If Inventory, Analytics, and Notification all need to receive `OrderPlaced`, declare **three separate queues** bound to the exchange—do not launch three replicas on a single queue expecting broadcast.
 
-### 2.1. Sơ đồ triển khai
+### 2.1. Deployment Diagram
 
 ```mermaid
 flowchart LR
@@ -48,11 +48,11 @@ flowchart LR
     C3 --> DB
 ```
 
-**Hai queue khác nhau** nhận bản sao của một event khi exchange được bind phù hợp. **Ba inventory Pod** không tạo ba bản sao của một message; chúng cạnh tranh nhận từ queue inventory. RabbitMQ có thể redeliver message khi client mất connection hoặc không ACK, nên mỗi business action phải **lặp an toàn (idempotent)**.
+**Two separate queues** receive copies of an event when the exchange is bound accordingly. **Three inventory Pods** do not create three copies of a message; they compete for messages from the inventory queue. RabbitMQ can redeliver messages when a client loses its connection or fails to ACK, so every business action must be **idempotent**.
 
-## 3. Chọn topology cho nhiều replica
+## 3. Choosing Topology for Multiple Replicas
 
-### 3.1. Một queue chia tải: cạnh tranh tiêu thụ
+### 3.1. One Queue Sharing Load: Competing Consumers
 
 ```text
 exchange orders.x
@@ -63,14 +63,14 @@ queue inventory.reserve.q
   |-- consumer replica inventory-3
 ```
 
-Đây là mô hình phổ biến để tăng throughput xử lý độc lập:
+This is the standard pattern for scaling throughput on independent tasks:
 
-- Mỗi delivery được broker phân phối cho **một consumer tại một thời điểm** theo cơ chế phát message/credit của queue; nếu chưa ACK và channel/connection mất, broker có thể phân phối lại cho consumer khác.
-- RabbitMQ thường phân phối cho các consumer khả dụng, chịu ảnh hưởng của prefetch/credits, tốc độ xử lý và consumer priorities. **Không** hứa rằng số message sẽ được chia đều chính xác giữa các replica.
-- Một queue không có nghĩa **thứ tự hoàn tất** của các tác vụ được giữ khi có nhiều consumer.
-- Queue cần bền vững theo yêu cầu ứng dụng; tên và virtual host phải nhất quán giữa các Pod.
+- Each delivery is dispatched by the broker to **one consumer at a time** per the queue's dispatch/credit mechanics; if unacked and the channel/connection drops, the broker can redeliver to another consumer.
+- RabbitMQ dispatches across available consumers influenced by prefetch/credits, processing speed, and consumer priorities. It does **not** promise an exact even split across replicas.
+- A single queue does not mean **completion ordering** of tasks is preserved across multiple consumers.
+- Queues must be durable per application needs; queue names and virtual hosts must match across Pods.
 
-### 3.2. Nhiều queue để phát một event đến nhiều nhóm độc lập
+### 3.2. Multiple Queues to Broadcast One Event to Independent Groups
 
 ```text
 orders.x (direct / topic exchange)
@@ -79,32 +79,32 @@ orders.x (direct / topic exchange)
     └─ email.notifications.q -> Email replicas (competing)
 ```
 
-Mỗi nhóm consumer có thể tự chọn retry, DLQ, concurrency và bảo lưu message. Nếu một nhóm xử lý chậm, queue của nó tăng backlog mà không nhất thiết chặn nhóm khác. Mỗi queue cần queue type/quorum/retention và SLA phù hợp.
+Each consumer group can independently choose its retries, DLQ, concurrency, and message retention. If one group slows down, its queue builds a backlog without blocking other groups. Each queue needs appropriate queue type/quorum/retention and SLAs.
 
-**Không nên tạo queue riêng cho mỗi Pod** chỉ để nhân bản consumer cùng một nghiệp vụ: như vậy mỗi Pod sẽ có thể thực hiện **cùng tác động nghiệp vụ**, đồng thời tạo/loại queue phức tạp khi scale.
+**Never create a dedicated queue per Pod** just to scale consumers of the same business function: doing so causes every Pod to execute **the same business side effect** while complicating queue creation/cleanup during scaling.
 
-### 3.3. Quorum queue và Single Active Consumer
+### 3.3. Quorum Queues and Single Active Consumer
 
-Nếu yêu cầu queue tiếp tục hoạt động khi broker node lỗi, cân nhắc **quorum queue** với cluster/quorum phù hợp. `durable=true` của classic queue không tự tạo replication.
+If queues must remain available when a broker node fails, consider **quorum queues** with an appropriately sized cluster/quorum. `durable=true` on a classic queue does not provide replication.
 
-Nếu cần xử lý tuần tự theo một queue, có thể cân nhắc cấu hình `x-single-active-consumer=true` ngay khi khai báo queue; nhiều Pod vẫn kết nối nhưng **chỉ một consumer được active** tại một thời điểm. Khi consumer active dừng, consumer khác có thể được chọn.
+If sequential processing per queue is required, consider `x-single-active-consumer=true` at queue declaration; multiple Pods remain connected, yet **only one consumer is active** at a time. When the active consumer stops, another is promoted.
 
-Vì vậy:
+Therefore:
 
-- **Muốn thông lượng cao với message độc lập:** nhiều competing consumers.
-- **Muốn tuần tự ở mức queue:** Single Active Consumer (SAC) hoặc một consumer duy nhất, đánh đổi throughput.
-- **Muốn tuần tự theo business key nhưng vẫn song song giữa key:** partition theo key sang nhiều queue/shard, mỗi shard xử lý tuần tự; bổ sung version/CAS nếu cần.
-- `prefetch=1` với **nhiều consumer** vẫn không bảo đảm thứ tự nghiệp vụ toàn queue; đây chỉ là cửa sổ delivery chưa ACK của từng consumer.
+- **Need high throughput for independent messages:** multiple competing consumers.
+- **Need queue-level sequentiality:** Single Active Consumer (SAC) or a single consumer, trading off throughput.
+- **Need per-business-key ordering while staying parallel across keys:** partition by key across multiple queues/shards with sequential handling per shard; add versions/CAS if needed.
+- `prefetch=1` with **multiple consumers** still does not guarantee global queue business ordering; it only bounds each consumer's unacked delivery window.
 
-## 4. Tính tổng concurrency khi scale theo replica
+## 4. Calculating Total Concurrency Across Replicas
 
-Ba tham số thường bị nhầm:
+Three parameters are frequently confused:
 
-- `R`: số replica consumer.
-- `C`: số consumer đồng thời **mỗi replica** của một `SimpleMessageListenerContainer`.
-- `P`: `prefetchCount`, số delivery chưa ACK tối đa broker cho **mỗi consumer** theo QoS thông dụng.
+- `R`: number of consumer replicas.
+- `C`: concurrent consumers **per replica** in a `SimpleMessageListenerContainer`.
+- `P`: `prefetchCount`, maximum unacked deliveries granted by the broker **per consumer** under standard QoS.
 
-Với listener **đồng bộ**, nhận một message rồi xử lý trước khi return, ước lượng khởi đầu:
+For a **synchronous** listener that receives one message and processes it before returning, initial estimates:
 
 \[
 \text{Business invocations concurrently} \lesssim R \times C
@@ -114,51 +114,51 @@ Với listener **đồng bộ**, nhận một message rồi xử lý trước kh
 \text{Unacked deliveries upper estimate} \approx R \times C \times P
 \]
 
-Công thức thứ hai là **giới hạn lý thuyết** theo prefetch/per-consumer trong điều kiện không có batching/QoS đặc biệt; nó không nói tất cả delivery đều đang chạy xử lý. Những delivery prefetched có thể đang chờ trong container.
+The second formula is a **theoretical ceiling** based on per-consumer prefetch without special batching/QoS; it does not imply all deliveries are actively executing. Prefetched deliveries may sit queued inside the container.
 
-Ví dụ:
+Examples:
 
-| Replica `R` | Consumers/pod `C` | Prefetch `P` | Invocation đồng bộ tối đa gần đúng | Delivery unacked tối đa lý thuyết |
+| Replicas `R` | Consumers/pod `C` | Prefetch `P` | Approx. max sync invocations | Theoretical max unacked deliveries |
 | ---: | ---: | ---: | ---: | ---: |
 | 2 | 2 | 4 | 4 | 16 |
 | 3 | 2 | 4 | 6 | 24 |
 | 6 | 2 | 4 | 12 | 48 |
 | 6 | 4 | 10 | 24 | 240 |
 
-**Điểm nghẽn thật** là PostgreSQL, Redis, HTTP downstream, CPU hay disk IOPS. Nếu API phía sau chỉ chấp nhận 8 request đồng thời trên toàn hệ thống, cấu hình 6 Pod × 2 consumer có thể vượt mức cho phép. Cần áp dụng giới hạn trên toàn cụm hoặc ràng buộc `maxReplicas × consumersPerPod`.
+The **real bottlenecks** are PostgreSQL, Redis, downstream HTTP APIs, CPU, or disk IOPS. If a downstream API only allows 8 concurrent requests cluster-wide, 6 Pods × 2 consumers can exceed that limit. Enforce cluster-wide limits or constrain `maxReplicas × consumersPerPod`.
 
-### 4.1. Ngân sách DB và API
+### 4.1. DB and API Budgets
 
-Đặt:
+Let:
 
-- `B_api`: ngân sách request HTTP đang chạy dành cho consumer **toàn cụm**.
-- `B_db`: ngân sách connection DB dành cho nhóm job **toàn cụm**.
-- `k_api`/`k_db`: số request/connection mà một job có thể dùng **đồng thời**.
-- `C_max`: concurrency mỗi Pod trong thiết kế.
-- `R_max`: giới hạn scale-out số Pod.
+- `B_api`: cluster-wide in-flight HTTP request budget allocated to consumers.
+- `B_db`: cluster-wide DB connection budget allocated to this worker group.
+- `k_api`/`k_db`: concurrent requests/connections a single job may use **simultaneously**.
+- `C_max`: designed concurrency per Pod.
+- `R_max`: scale-out Pod cap.
 
-Một điều kiện bảo thủ là:
+A conservative constraint is:
 
 \[
 R_{\max} C_{\max} k_{api} \le B_{api}
-\quad\text{và}\quad
+\quad\text{and}\quad
 R_{\max} C_{\max} k_{db} \le B_{db}
 \]
 
-HikariCP `maximumPoolSize` là giới hạn **trên một process/DataSource**, không phải toàn cluster. Với 8 Pod có pool tối đa 10 connection, về lý thuyết có thể có **80 connection** từ service này, chưa kể các service khác. Đừng tăng replica mà quên `max_connections` của DB.
+HikariCP's `maximumPoolSize` is a **per-process/DataSource** limit, not cluster-wide. With 8 Pods capped at 10 connections each, theoretically **80 connections** can come from this service alone, excluding other services. Never scale replicas without checking DB `max_connections`.
 
-Tách tiếp hai yếu tố:
+Also separate two factors:
 
-- **Concurrent requests (in-flight):** giới hạn bằng consumer concurrency/bulkhead/semaphore; với nhiều Pod, local semaphore không giới hạn toàn cluster.
-- **Requests per second (QPS):** cần rate limiter riêng, có thể theo shared quota của API; ít in-flight không đồng nghĩa không vượt rate limit khi request rất nhanh.
+- **Concurrent requests (in-flight):** bounded by consumer concurrency/bulkheads/semaphores; across multiple Pods, a local semaphore does not bound the cluster.
+- **Requests per second (QPS):** requires a dedicated rate limiter, potentially backed by shared API quotas; low in-flight counts can still breach rate limits when requests are very fast.
 
-**Không mở DB transaction xuyên qua HTTP call chậm** nếu có thể tránh, vì làm connection/lock bị giữ lâu. Nên có timeout, giới hạn retry và quan sát p95/p99 của downstream.
+**Never hold a DB transaction open across a slow HTTP call** if avoidable, as it holds connections and locks too long. Enforce timeouts, bounded retries, and monitor downstream p95/p99 latency.
 
-## 5. Một ứng dụng Spring Boot mẫu dùng cho nhiều consumer Pod
+## 5. A Sample Spring Boot App for Multi-Replica Consumer Pods
 
-Ví dụ tương thích về mặt khái niệm với **Spring Boot 3.x + Spring AMQP 3.x + Java 17+** sử dụng đường **AMQP 0.9.1**. Khi dùng Spring AMQP 4.x, cần xác minh tương thích dependency và các API theo version thực tế. Các bean dưới đây là minh họa cấu trúc ứng dụng — thay host, tài khoản, database và các service nghiệp vụ theo môi trường triển khai.
+The example is conceptually compatible with **Spring Boot 3.x + Spring AMQP 3.x + Java 17+** over **AMQP 0.9.1**. When using Spring AMQP 4.x, verify dependency compatibility and APIs for your exact version. The beans below illustrate application structure—replace hosts, accounts, databases, and business services per environment.
 
-### 5.1. Khai báo topology dùng chung
+### 5.1. Shared Topology Declaration
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -216,14 +216,14 @@ class OrdersAmqpTopology {
 }
 ```
 
-**Lưu ý vận hành:**
+**Operational notes:**
 
-- Tất cả instance khai báo **cùng tên và cùng arguments**. Nếu một version đang khai báo classic và version mới khai báo quorum với cùng tên, broker có thể báo lỗi bất tương thích; **không nâng cấp loại queue tại chỗ** bằng cách đổi `QueueBuilder`.
-- Khi mọi Pod cùng có `RabbitAdmin`, chúng có thể cùng yêu cầu khai báo. Với arguments đồng nhất, khai báo là idempotent về ý định, nhưng production thường quản lý topology **ngoài vòng đời app** (IaC, definition import, deploy job) để tránh phiên bản cũ/mới tranh chấp trong rolling update.
-- Xem cấu hình dead-letter của quorum queue và quyền publisher nội bộ theo version RabbitMQ; giữ DLQ có dung lượng, retention và phân quyền phù hợp.
-- Kích thước cụm và replication thực tế phải đạt yêu cầu quorum; chỉ gọi `.quorum()` không thay thế provisioning broker cluster.
+- All instances must declare the **same names and identical arguments**. If one version declares classic and a new version declares quorum under the same name, the broker will reject with an incompatibility error; **never upgrade queue types in place** by editing `QueueBuilder`.
+- When every Pod runs `RabbitAdmin`, all may issue declarations. With identical arguments, declarations are intentionally idempotent, yet production typically manages topology **outside the app lifecycle** (IaC, definition imports, deploy jobs) to avoid old/new version clashes during rolling updates.
+- Check quorum queue dead-letter behavior and internal publisher permissions for your RabbitMQ version; ensure DLQs have proper capacity, retention, and access control.
+- Actual cluster size and replication must satisfy quorum requirements; calling `.quorum()` alone does not provision a broker cluster.
 
-### 5.2. Giới hạn consumer đồng thời mỗi Pod
+### 5.2. Bounding Concurrent Consumers per Pod
 
 ```java
 import org.springframework.amqp.core.AcknowledgeMode;
@@ -241,18 +241,18 @@ class InventoryListenerConfiguration {
         var factory = new SimpleRabbitListenerContainerFactory();
         factory.setConnectionFactory(connectionFactory);
 
-        // Giới hạn cố định: 2 consumer cho mỗi replica.
+        // Fixed cap: 2 consumers per replica.
         factory.setConcurrentConsumers(2);
         factory.setMaxConcurrentConsumers(2);
 
-        // Giảm số message giữ trước khi xử lý.
+        // Limit messages held before processing.
         factory.setPrefetchCount(4);
 
-        // ACK sau khi listener đồng bộ hoàn tất thành công.
+        // ACK after the synchronous listener completes successfully.
         factory.setAcknowledgeMode(AcknowledgeMode.AUTO);
 
-        // Khi stop: đợi current message, đưa phần prefetched còn lại
-        // về queue; hữu ích lúc scale-down/rolling update.
+        // On stop: finish current message, return remaining prefetched
+        // messages to the queue; helpful during scale-down/rolling updates.
         factory.setForceStop(true);
         factory.setShutdownTimeout(30_000L);
 
@@ -261,20 +261,20 @@ class InventoryListenerConfiguration {
 }
 ```
 
-`setForceStop(true)` có trong các phiên bản Spring AMQP hỗ trợ tính năng này (được giới thiệu trong các nhánh 2.4.x/3.0.x). Khi stop, container cố hoàn tất công việc **đang xử lý**, còn các message đã prefetch nhưng chưa chạy có thể được requeue để Pod khác nhận. Nếu để mặc định `forceStop=false`, container có thể xử lý hết các prefetched deliveries trước khi dừng, làm thời gian drain dài hơn.
+`setForceStop(true)` is available in Spring AMQP versions supporting it (introduced in 2.4.x/3.0.x lines). On stop, the container tries to finish **currently executing** work while prefetched-but-unstarted messages are requeued for other Pods. With the default `forceStop=false`, the container may drain all prefetched deliveries before stopping, lengthening drain time.
 
-`setShutdownTimeout(30_000L)` là **thời gian đợi tối đa khi container dừng**; nếu quá hạn, với cấu hình mặc định thích hợp container có thể đóng channel khiến message chưa ACK được requeue. Không có cấu hình nào làm tác động DB/RabbitMQ trở thành transaction nguyên tử khi Pod bị kill.
+`setShutdownTimeout(30_000L)` is the **maximum wait during container stop**; if exceeded, under standard settings the container can close channels so unacked messages get requeued. No setting makes DB/RabbitMQ effects atomic when a Pod is killed.
 
-**Tránh trộn container types:** `SimpleMessageListenerContainer` có `concurrentConsumers/maxConcurrentConsumers`; `DirectMessageListenerContainer` sử dụng `consumersPerQueue`. Nếu một factory quản lý nhiều queue, tính lại số consumer và channel cho đúng.
+**Do not mix container types:** `SimpleMessageListenerContainer` uses `concurrentConsumers/maxConcurrentConsumers`; `DirectMessageListenerContainer` uses `consumersPerQueue`. If one factory manages multiple queues, recalculate consumer and channel counts accordingly.
 
-### 5.3. Consumer lặp an toàn với database unique constraint
+### 5.3. Idempotent Consumer with a Database Unique Constraint
 
-Giả sử mỗi event `OrderPlaced` có `eventId` ổn định và business key `orderId`. Cần định nghĩa trước điều kiện nào là “cùng một tác động”:
+Suppose each `OrderPlaced` event has a stable `eventId` and business key `orderId`. Define beforehand what counts as "the same effect":
 
-- Một `orderId` được đặt chỗ kho **một lần**: unique theo `orderId` và operation.
-- Nếu một đơn hàng được phép reserve nhiều lần (ví dụ sửa đơn), cần khóa khác như `orderId + version` hoặc `reservationId`; khóa `orderId` đơn lẻ sẽ làm mất thao tác hợp lệ.
+- One `orderId` reserves inventory **once**: unique on `orderId` and operation.
+- If an order may be reserved multiple times (e.g., order amendments), use a finer key like `orderId + version` or `reservationId`; keying only on `orderId` would drop legitimate updates.
 
-Schema PostgreSQL cho ví dụ một reservation mỗi order:
+PostgreSQL schema for one reservation per order:
 
 ```sql
 CREATE TABLE inventory_inbox (
@@ -306,7 +306,7 @@ public record OrderPlaced(
 ) {}
 ```
 
-Service bảo vệ *inbox marker* và *business effect* trong **một transaction**:
+Service protecting the *inbox marker* and *business effect* in a **single transaction**:
 
 ```java
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -331,7 +331,7 @@ class InventoryReservationService {
                 """, "reserve:" + event.orderId(), event.eventId());
 
         if (inserted == 0) {
-            return; // Replica khác/attempt trước đã hoàn tất.
+            return; // Another replica/prior attempt already completed.
         }
 
         jdbc.update("""
@@ -343,11 +343,11 @@ class InventoryReservationService {
 }
 ```
 
-**Không sử dụng `SELECT` trước rồi `INSERT` như hàng rào chống trùng duy nhất**: hai replica có thể cùng đọc “chưa tồn tại” rồi cùng xử lý. Unique constraint + transaction giải quyết race trong database.
+**Never rely on `SELECT` followed by `INSERT` as your sole deduplication guard**: two replicas can both read "not present" and both proceed. A unique constraint plus transaction resolves the race inside the database.
 
-Tình huống đặc biệt: event có cùng `orderId` nhưng `sku`/`quantity` khác. Mẫu trên bỏ qua như duplicate; production cần lưu payload fingerprint hoặc kiểm tra contract để **phát hiện conflicting duplicate**, không âm thầm bỏ message có nội dung mâu thuẫn.
+Edge case: events sharing `orderId` with differing `sku`/`quantity`. The pattern above ignores them as duplicates; production systems should store a payload fingerprint or validate contracts to **detect conflicting duplicates** instead of silently dropping conflicting content.
 
-Listener nhận raw message để không tin hoàn toàn type headers của publisher:
+Listener reading raw messages so it does not blindly trust publisher type headers:
 
 ```java
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -390,22 +390,22 @@ class InventoryReservationListener {
                     "Invalid OrderPlaced contract");
         }
 
-        // Transaction DB commit trước khi method return.
+        // DB transaction commits before the method returns.
         service.reserveOnce(event);
-        // AUTO mode: container ACK sau khi xử lý thành công.
+        // AUTO mode: container ACKs after successful processing.
     }
 }
 ```
 
-Với ba Pod chạy đoạn code này, chúng cùng cạnh tranh nhận từ `inventory.reserve.q`. Khi một Pod đã commit reservation nhưng chết **trước khi ACK**, broker có thể giao lại event cho Pod khác; lần sau sẽ gặp inbox conflict và không áp dụng nghiệp vụ lần hai.
+With three Pods running this code, all compete on `inventory.reserve.q`. If one Pod commits a reservation and dies **before ACKing**, the broker can redeliver the event to another Pod; the retry hits the inbox conflict and skips applying the business effect a second time.
 
-**Ranh giới:** transaction trong `reserveOnce` chỉ bao phủ database. Nếu listener còn gọi một HTTP API gây side effect, phải có idempotency key tại API đích hoặc một workflow outbox/saga; không coi `@Transactional` là giao dịch phân tán RabbitMQ + DB + HTTP.
+**Boundary:** the transaction in `reserveOnce` covers only the database. If the listener also calls an external HTTP API with side effects, that target API needs an idempotency key or an outbox/saga workflow; do not treat `@Transactional` as a distributed transaction across RabbitMQ + DB + HTTP.
 
-## 6. Nhiều producer: mở rộng ghi event an toàn
+## 6. Multiple Producers: Scaling Event Publishing Safely
 
-Producer replica không có khái niệm “consumer cạnh tranh”. Nếu HTTP load balancer đưa hai request retry tới hai Pod khác nhau, cả hai đều có thể cố ghi và publish cùng business event.
+Producer replicas have no "competing consumer" concept. If an HTTP load balancer sends two retried requests to two different Pods, both may try to persist and publish the same business event.
 
-### 6.1. Mô hình không an toàn
+### 6.1. Unsafe Pattern
 
 ```java
 @Transactional
@@ -415,18 +415,18 @@ void placeOrder(CreateOrder cmd) {
 }
 ```
 
-Đoạn code rút gọn này **không tự bảo đảm atomicity** giữa database transaction và publish. Có thể DB rollback nhưng message đã vào broker; hoặc DB đã commit nhưng publish thất bại. Nhiều Pod càng làm retry/failover dễ xảy ra.
+This shortened snippet **does not guarantee atomicity** between the database transaction and the publish. The DB can roll back while the message is already in the broker, or the DB can commit while the publish fails. Multiple Pods make retries and failovers even more likely.
 
-### 6.2. Transactional outbox làm nguồn sự kiện bền vững
+### 6.2. Transactional Outbox as a Durable Event Source
 
-Thiết kế:
+Design:
 
-1. Mỗi request có **idempotency key** hoặc business command ID do client cấp, tránh hai Pod tạo hai đơn hàng khác nhau khi client retry.
-2. Trong **cùng DB transaction**, ghi order và một outbox record có `eventId` duy nhất.
-3. Nhiều relay Pod claim outbox theo `FOR UPDATE SKIP LOCKED` hoặc cơ chế tương đương, có lease/claim token để xử lý worker chết.
-4. Publish qua `RabbitTemplate` với **publisher confirms + mandatory returns**.
-5. Chỉ đánh dấu outbox `SENT` khi broker xác nhận và message được định tuyến theo contract.
-6. Khi confirm bị mất, DB mark SENT lỗi hoặc lease hết, relay có thể publish lại **cùng eventId**. Consumer đã có inbox/unique constraint nên chịu được duplicate.
+1. Every request carries a client-supplied **idempotency key** or business command ID so two Pods never create two distinct orders when a client retries.
+2. Within the **same DB transaction**, persist the order and an outbox row with a unique `eventId`.
+3. Multiple relay Pods claim outbox rows via `FOR UPDATE SKIP LOCKED` or an equivalent mechanism with lease/claim tokens to handle dead workers.
+4. Publish via `RabbitTemplate` with **publisher confirms + mandatory returns**.
+5. Mark the outbox row `SENT` only after broker confirmation and routing per contract.
+6. If a confirm is lost, marking `SENT` fails, or the lease expires, a relay can republish the **same `eventId`**. Consumers use their inbox/unique constraints to tolerate duplicates.
 
 ```mermaid
 sequenceDiagram
@@ -442,15 +442,15 @@ sequenceDiagram
     DB-->>R1: eventId, payload
     R1->>MQ: Publish messageId=eventId
     MQ-->>R1: Confirm ACK
-    Note over R1: Pod crash trước mark SENT
-    R2->>DB: Claim lại khi lease hết
+    Note over R1: Pod crashes before marking SENT
+    R2->>DB: Reclaim when lease expires
     R2->>MQ: Republish SAME eventId
     MQ->>C: Delivery / redelivery
     C->>C: Inbox + business unique key
-    C-->>MQ: ACK sau DB COMMIT
+    C-->>MQ: ACK after DB COMMIT
 ```
 
-### 6.3. Producer code minh họa stable event ID
+### 6.3. Illustrative Producer Code with Stable Event ID
 
 ```java
 import java.util.UUID;
@@ -490,9 +490,9 @@ class OrderOutboxPublisher {
 }
 ```
 
-Mẫu trên **chỉ gửi và trả về `CorrelationData`**. Relay cần theo dõi `correlation.getFuture()` và kiểm tra `getReturned()` khi bật mandatory returns; không xem `convertAndSend` return là thành công lâu bền. Trong production nên có timeout, retry với backoff, outbox retention/monitoring và giới hạn số publish in-flight.
+This sample **only sends and returns `CorrelationData`**. The relay must await `correlation.getFuture()` and inspect `getReturned()` when mandatory returns are enabled; never treat `convertAndSend` returning as durable success. Production relays need timeouts, retries with backoff, outbox retention/monitoring, and caps on in-flight publishes.
 
-Cấu hình Spring Boot cho publisher:
+Spring Boot publisher configuration:
 
 ```yaml
 spring:
@@ -503,26 +503,26 @@ spring:
       mandatory: true
 ```
 
-**Không nhầm:** publisher confirm ACK chứng minh broker xử lý publish theo cơ chế confirm, **không** chứng minh Inventory consumer đã reserve. Với mandatory, message không route được có thể được returned **trước** confirm ACK; không mark outbox SENT chỉ từ ACK.
+**Do not confuse them:** a publisher confirm ACK proves the broker processed the publish under confirm semantics; it does **not** prove the Inventory consumer reserved stock. With `mandatory`, an unroutable message can be returned **before** the confirm ACK; never mark an outbox row `SENT` based solely on ACK.
 
-### 6.4. Nhiều relay là competing claimers, không phải mỗi relay gửi toàn bộ outbox
+### 6.4. Multiple Relays Are Competing Claimers, Not Broadcast Senders
 
-Nên bảo đảm:
+Ensure:
 
-| Vấn đề | Biện pháp |
-| --- | --- |
-| Hai Pod claim cùng row | Atomic claim với row lock/`SKIP LOCKED` hoặc broker partitioning thích hợp |
-| Relay chết sau claim | Lease có thời hạn; row trở lại retryable |
-| Lease hết trong khi relay cũ còn publish | Có thể gửi lặp; consumer idempotent |
-| Relay cũ cố mark SENT sau khi row bị claim lại | `WHERE event_id=? AND claim_token=?` ngăn stale update |
-| Hai HTTP Pod nhận cùng command | Unique idempotency key/business key trong order DB |
-| Broker không sẵn sàng | Không mất outbox intent; alert oldest unsent age |
+| Issue | Safeguard |
+|---|---|
+| Two Pods claim the same row | Atomic claim via row lock/`SKIP LOCKED` or proper partitioning |
+| Relay dies after claiming | Bounded lease; row becomes retryable again |
+| Lease expires while old relay still publishes | Duplicate publish possible; consumer is idempotent |
+| Stale relay tries to mark SENT after reclaim | `WHERE event_id=? AND claim_token=?` prevents stale updates |
+| Two HTTP Pods receive the same command | Unique idempotency key/business key in the order DB |
+| Broker unavailable | Outbox intent is preserved; alert on oldest unsent age |
 
-**Outbox không phải queue thứ hai để tiêu thụ từng record exactly once.** Nó là dữ liệu bền vững bảo đảm intent; publish at-least-once đi kèm dedup ở consumer.
+**An outbox is not a second queue consumed exactly once per record.** It is durable storage preserving intent; at-least-once publishing pairs with consumer-side deduplication.
 
-## 7. Cấu hình một replica so với nhiều replica
+## 7. Single-Replica vs. Multi-Replica Configuration
 
-Một ví dụ cấu hình nền trong `application.yml`:
+An illustrative baseline `application.yml`:
 
 ```yaml
 spring:
@@ -554,25 +554,25 @@ management:
         include: "health,info,prometheus"
 ```
 
-Giải thích:
+Explanation:
 
-- `spring.rabbitmq.addresses` chứa **nhiều node thuộc cùng một RabbitMQ cluster**, không trộn hai cluster độc lập để giả lập replication.
-- `RABBITMQ_PASSWORD`/`DB_PASSWORD` lấy qua secret mount/Env, không commit vào repository. Nếu dùng TLS, bật cấu hình SSL/certificate tương ứng và dùng cổng phù hợp; ví dụ là kết nối demo nội mạng.
-- `maximum-pool-size: 8` áp dụng **trên mỗi process**; tính tổng qua replica.
-- `timeout-per-shutdown-phase` là giới hạn Spring lifecycle theo phase; phải phối hợp với `shutdownTimeout` của listener và Kubernetes grace period.
-- `health,liveness/readiness` phục vụ Kubernetes probe, còn `prometheus` phải có actuator + registry dependency. Không xuất toàn bộ endpoint Actuator công khai qua Internet.
+- `spring.rabbitmq.addresses` lists **multiple nodes of the same RabbitMQ cluster**—never mix two independent clusters to fake replication.
+- `RABBITMQ_PASSWORD`/`DB_PASSWORD` come from secret mounts/env vars, never committed to source control. When using TLS, configure SSL/certificates and the proper port; the snippet shows an internal-network demo connection.
+- `maximum-pool-size: 8` applies **per process**; sum across all replicas.
+- `timeout-per-shutdown-phase` caps each Spring lifecycle shutdown phase; coordinate it with listener `shutdownTimeout` and Kubernetes termination grace periods.
+- `health,liveness/readiness` serve Kubernetes probes, while `prometheus` requires Actuator + registry dependencies. Never expose all Actuator endpoints publicly to the Internet.
 
-**Cẩn trọng khi tự tạo custom listener factory:** các `spring.rabbitmq.listener.simple.*` properties chỉ được Boot áp dụng tự động vào factory mặc định hoặc factory được cấu hình qua Boot configurer. Factory riêng như phần 5.2 phải đặt concurrency/prefetch trên chính bean đó.
+**Be careful with custom listener factories:** `spring.rabbitmq.listener.simple.*` properties are auto-applied by Boot only to the default factory or a factory configured via Boot's configurer. Custom factories like Section 5.2 must set concurrency/prefetch directly on that bean.
 
-### 7.1. Phân tách vai trò producer-only / consumer-only
+### 7.1. Separating Producer-Only and Consumer-Only Roles
 
-Một container image có thể được deploy thành hai workload:
+One container image can be deployed as distinct workloads:
 
-- `orders-api`: chạy REST endpoint và ghi outbox, **không** chạy Inventory listener.
-- `inventory-worker`: chạy `@RabbitListener` cho queue inventory, **không** mở REST public endpoint.
-- `orders-outbox-relay`: chạy scheduler/worker claim outbox, **không** chạy request HTTP API cần tải thấp.
+- `orders-api`: runs REST endpoints and writes outbox rows; does **not** run Inventory listeners.
+- `inventory-worker`: runs `@RabbitListener` for inventory queues; does **not** expose public REST endpoints.
+- `orders-outbox-relay`: runs schedulers/workers claiming outbox rows; does **not** serve low-latency HTTP API traffic.
 
-Nếu dùng cùng codebase, có thể điều khiển tạo bean theo profile/`@ConditionalOnProperty`:
+If sharing one codebase, toggle beans via profiles or `@ConditionalOnProperty`:
 
 ```java
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -583,18 +583,18 @@ import org.springframework.stereotype.Component;
         name = "app.role.inventory-consumer",
         havingValue = "true")
 class InventoryWorkerMarker {
-    // Ví dụ minh họa việc chọn bean theo role.
-    // Với ứng dụng thật, áp dụng annotation trên @Component có @RabbitListener.
+    // Illustrates role-based bean selection.
+    // In real apps, place the annotation on the @Component hosting @RabbitListener.
 }
 ```
 
-Ví dụ này chỉ diễn tả **cách chia role**; không phải class `InventoryWorkerMarker` là listener thật. Trong code thực tế, gắn condition trực tiếp vào `InventoryReservationListener` hoặc sử dụng `@Configuration` có condition. Mỗi workload nên có credentials tối thiểu riêng: producer chỉ cần write lên exchange, consumer cần read từ queue, một provisioning job được phép configure topology.
+This snippet only illustrates **how to split roles**; `InventoryWorkerMarker` is not an actual listener. In production code, place the condition directly on `InventoryReservationListener` or on a conditional `@Configuration`. Give each workload least-privilege credentials: producers only need write on exchanges, consumers need read on queues, and a provisioning job gets `configure` permissions.
 
-**Lợi ích:** scale API theo HTTP QPS, scale consumer theo backlog, scale relay theo outbox age/rate **độc lập**. Nếu kết hợp chung một Deployment, tăng replica vì HTTP traffic cũng làm tăng số RabbitMQ consumers; ngược lại backlog có thể tạo Pod API không cần thiết.
+**Benefit:** scale API by HTTP QPS, scale consumers by backlog, and scale relays by outbox age/rate **independently**. Bundling them in one Deployment forces HTTP spikes to spawn extra RabbitMQ consumers, or queue backlogs to spawn unnecessary API Pods.
 
-## 8. Ví dụ Kubernetes Deployment cho consumer
+## 8. Kubernetes Deployment Example for Consumers
 
-Manifest sau minh họa hai Pod consumer stateless. Nó **không tạo RabbitMQ broker**; RabbitMQ và PostgreSQL phải được triển khai/phân quyền trước. Image là placeholder cần thay bằng bản build thực của dự án.
+The following manifest illustrates two stateless consumer Pods. It **does not create a RabbitMQ broker**; RabbitMQ and PostgreSQL must already be deployed and provisioned. The image is a placeholder to replace with your project's actual build.
 
 ```yaml
 apiVersion: apps/v1
@@ -679,32 +679,32 @@ spec:
             failureThreshold: 2
 ```
 
-**Đọc manifest đúng mục đích:**
+**Reading the manifest accurately:**
 
-- `replicas=2` nghĩa là **hai process Java**. Nếu mỗi process có 2 consumer, tổng là **4 consumer** trong trạng thái ổn định.
-- `maxSurge=1` cho phép **tạm thời thêm một Pod** trong rolling update: tổng có thể là **3 Pod × 2 consumer = 6 consumer**. Khi tính ngân sách DB/API và hạn mức RabbitMQ, **phải tính cả surge**. `maxUnavailable=0` giảm nguy cơ mất toàn bộ worker nhưng không bảo đảm mọi message có đúng một execution.
-- `terminationGracePeriodSeconds=75` dành thời gian cho JVM shutdown; đây là giá trị minh họa cần được xác nhận bằng p99 processing + timeouts + callback/phase. Kubernetes sẽ gửi SIGKILL nếu hết grace.
-- `startupProbe` hữu ích khi app khởi động chậm; probe của Spring Boot cần Actuator endpoint hoạt động trên HTTP port mà Kubernetes có thể gọi.
-- `readinessProbe` quyết định **HTTP traffic** thông qua Service, **không tự dừng `@RabbitListener`**. Consumer có thể vẫn nhận message khi readiness báo false. Phải kiểm tra trạng thái container/listener riêng.
-- `livenessProbe` thường không nên phụ thuộc trực tiếp RabbitMQ/DB đang khỏe: một outage broker chung không nên làm Kubernetes liên tục kill toàn bộ consumer pods.
+- `replicas=2` means **two Java processes**. With 2 consumers per process, steady state has **4 consumers**.
+- `maxSurge=1` allows **one extra Pod temporarily** during rolling updates: total can reach **3 Pods × 2 consumers = 6 consumers**. When sizing DB/API budgets and RabbitMQ limits, **always include surge**. `maxUnavailable=0` lowers the risk of losing all workers at once, though it does not guarantee single execution per message.
+- `terminationGracePeriodSeconds=75` provides budget for JVM shutdown; this illustrative value must be validated against p99 processing + timeouts + shutdown phases. Kubernetes sends SIGKILL once grace expires.
+- `startupProbe` helps slow-starting apps; Spring Boot probes require an Actuator endpoint listening on the HTTP port Kubernetes queries.
+- `readinessProbe` governs **HTTP traffic** through a Service; it **does not automatically stop `@RabbitListener`**. Consumers may still receive messages while readiness is false. Monitor container/listener state separately.
+- `livenessProbe` should generally not depend directly on RabbitMQ/DB health: a shared broker outage must not make Kubernetes kill-loop every consumer pod.
 
-**Điều kiện:** manifest yêu cầu secret tồn tại; không tạo secret có mật khẩu cứng trong tài liệu. Spring Boot app phải có web/actuator server trên port 8080 để HTTP probes có thể dùng; worker thuần headless không có HTTP server cần giải pháp probe khác hoặc bật management HTTP endpoint nội bộ.
+**Prerequisites:** the manifest assumes Secrets exist; never hardcode passwords in documentation manifests. Spring Boot must expose web/actuator on port 8080 for HTTP probes; headless workers without an HTTP server need an alternative probe mechanism or an internal management HTTP endpoint.
 
-### 8.1. Producer Deployment thay đổi ở đâu?
+### 8.1. How Does the Producer Deployment Differ?
 
-Producer API dùng cùng nguyên lý Deployment nhưng nên có:
+A Producer API uses the same Deployment principles, except:
 
-- `app.role.inventory-consumer=false` hoặc tách profile để **không tạo listener**.
-- Số replica dựa trên HTTP traffic/CPU/latency của API, không dựa vào inventory queue length.
-- Publisher confirms/returns, timeout và outbox; bảo đảm order DB unique idempotency key.
-- Tách secrets producer/consumer; tránh user AMQP có cả quyền configure/read/write không cần thiết.
-- Có Service và Ingress nếu API thực sự nhận HTTP. **Consumer-only Deployment không nhất thiết cần Kubernetes Service**, trừ khi dùng HTTP metrics/probes qua Service hoặc endpoint khác.
+- `app.role.inventory-consumer=false` or a separate profile so **no listeners are created**.
+- Replica count is driven by HTTP traffic/CPU/API latency, not inventory queue depth.
+- Enables publisher confirms/returns, timeouts, and outbox; enforces unique idempotency keys in the order DB.
+- Uses separate producer/consumer secrets; avoids giving a single AMQP user unnecessary configure/read/write privileges.
+- Includes a Service and Ingress if serving HTTP traffic. **A consumer-only Deployment does not necessarily need a Kubernetes Service**, unless scraping HTTP metrics/probes via a Service or exposing another endpoint.
 
-## 9. Rolling update và graceful shutdown
+## 9. Rolling Updates and Graceful Shutdown
 
-Đây là phần dễ gây phát lại message nhất trong môi trường nhiều replica.
+This is where message redeliveries most commonly happen in multi-replica deployments.
 
-### 9.1. Timeline khi Kubernetes thu hồi Pod
+### 9.1. Timeline When Kubernetes Terminates a Pod
 
 ```mermaid
 sequenceDiagram
@@ -713,51 +713,51 @@ sequenceDiagram
     participant MQ as RabbitMQ
     participant DB as Inventory DB
     participant P2 as Inventory Pod 2
-    K->>P: Bắt đầu termination grace
-    Note over P: PreStop nếu có, rồi SIGTERM
+    K->>P: Start termination grace period
+    Note over P: PreStop if configured, then SIGTERM
     P->>P: Spring context shutdown<br/>stop listener container
-    P->>DB: Commit job đang xử lý
+    P->>DB: Commit in-flight job
     DB-->>P: Commit OK
-    P->>MQ: ACK nếu connection còn và kịp
+    P->>MQ: ACK if connection open and in time
     P->>P: Cancel consumer / close channel
-    alt Có unacked hoặc bị kill trước ACK
-      MQ->>P2: Redelivery sang Pod 2
-      P2->>DB: INSERT inbox unique; skip duplicate
+    alt Unacked remains or killed before ACK
+      MQ->>P2: Redeliver to Pod 2
+      P2->>DB: INSERT unique inbox; skip duplicate
       P2->>MQ: ACK
     end
 ```
 
-**Chính sách shutdown cần tính chung:**
+**Shutdown policy considerations:**
 
-1. Kubernetes bắt đầu countdown của `terminationGracePeriodSeconds`.
-2. Nếu có `preStop`, hook chạy **trong grace period**, trước khi TERM được gửi. Một hook chờ quá lâu có thể “ăn hết” thời gian drain.
-3. JVM phải nhận SIGTERM đúng: chạy `java -jar app.jar` làm PID 1 hoặc sử dụng init/entrypoint chuyển tiếp signal; tránh shell wrapper nuốt SIGTERM.
-4. Spring đóng ApplicationContext, container ngừng nhận và cố hoàn tất các delivery đang xử lý trong `shutdownTimeout`.
-5. Nếu timeout hết hoặc Pod bị kill, delivery chưa ACK có thể được broker đưa lại queue sau khi phát hiện connection/channel đóng.
-6. Replica khác nhận lại và xử lý **idempotently**.
+1. Kubernetes starts the `terminationGracePeriodSeconds` countdown.
+2. If a `preStop` hook exists, it runs **inside the grace period** before SIGTERM is sent. A hook waiting too long eats up drain time.
+3. The JVM must receive SIGTERM properly: run `java -jar app.jar` as PID 1 or use an init/entrypoint that forwards signals; avoid shell wrappers that swallow SIGTERM.
+4. Spring closes the `ApplicationContext`, containers stop accepting deliveries, and try to finish in-flight deliveries within `shutdownTimeout`.
+5. If timeout expires or the Pod is killed, unacked deliveries can be requeued by the broker once connection/channel closure is detected.
+6. Another replica receives the redelivery and processes it **idempotently**.
 
-**Giá trị mẫu:** listener `shutdownTimeout=30s`, lifecycle shutdown phase `40s`, Kubernetes `terminationGracePeriodSeconds=75s`. Đây không phải công thức bảo đảm chắc chắn vì nhiều phase/callback, HTTP in-flight, scheduler, broker/network detection và thực tế JVM có thể làm thời gian thay đổi. Hãy đo **p99 processing** và thêm headroom.
+**Sample timings:** listener `shutdownTimeout=30s`, lifecycle shutdown phase `40s`, Kubernetes `terminationGracePeriodSeconds=75s`. This is not an ironclad formula because shutdown phases/callbacks, in-flight HTTP, schedulers, broker/network detection, and JVM behavior vary. Measure **p99 processing time** and add headroom.
 
-### 9.2. Force stop và prefetched messages
+### 9.2. Force Stop and Prefetched Messages
 
-Theo Spring AMQP, khi container stop mặc định nó có thể xử lý hết các message đã được prefetched trước khi dừng. Với `setForceStop(true)` (ở version hỗ trợ), container dừng sau message đang xử lý và có thể requeue các prefetched messages chưa xử lý.
+In Spring AMQP, by default when a container stops it may finish processing already-prefetched messages before exiting. With `setForceStop(true)` (on supported versions), the container stops after the currently executing message and requeues unprocessed prefetched messages.
 
-Điểm đánh đổi:
+Trade-offs:
 
-| Chọn | Ưu điểm | Rủi ro/cần chú ý |
-| --- | --- | --- |
-| `forceStop=false` | Hạn chế requeue lượng prefetched trong đợt stop | Drain có thể kéo dài khi prefetch lớn hoặc job chậm |
-| `forceStop=true` | Scale-down nhanh hơn; Pod khác nhận prefetched còn lại | Tăng redelivery; bắt buộc idempotency |
-| `prefetch=1` | Ít delivery đang giữ và shutdown đơn giản hơn | Có thể giảm throughput khi RTT/processing nhanh |
-| `prefetch` lớn | Có thể tăng throughput tốt với công việc nhẹ | Tích nhiều unacked, RAM; shutdown lâu hoặc requeue nhiều |
+| Choice | Advantage | Risk / Caveat |
+|---|---|---|
+| `forceStop=false` | Minimizes requeuing of prefetched batches during stops | Drain can take long with high prefetch or slow jobs |
+| `forceStop=true` | Faster scale-down; other Pods pick up leftover prefetched messages | Increases redeliveries; idempotency mandatory |
+| `prefetch=1` | Fewer held deliveries and simpler shutdown | May reduce throughput under high RTT or fast jobs |
+| High `prefetch` | Can boost throughput for lightweight jobs | Accumulates unacked messages and RAM; slow drain or heavy requeue |
 
-Nếu sử dụng **Single Active Consumer**, `forceStop=true` có thể hỗ trợ chuyển quyền xử lý nhanh hơn; song semantics ordering và message đã requeue vẫn cần kiểm thử với queue type cụ thể.
+With **Single Active Consumer**, `forceStop=true` can help hand over ownership faster; however, ordering semantics and requeued messages must still be tested for your specific queue type.
 
-### 9.3. Readiness không đồng nghĩa consumer drain
+### 9.3. Readiness Is Not Consumer Drain
 
-Kubernetes readiness probe chủ yếu điều khiển việc **HTTP Service gửi traffic** tới Pod. RabbitMQ không nhìn Kubernetes Endpoints để quyết định consumer còn hoạt động hay không. Nếu muốn chủ động drain consumer trước thời điểm container dừng, cần **gọi stop trên listener container** hoặc cấu hình lifecycle phù hợp; không chỉ đổi readiness flag.
+Kubernetes readiness probes primarily control **HTTP Service traffic** routed to a Pod. RabbitMQ does not inspect Kubernetes Endpoints to decide whether consumers stay active. To actively drain consumers prior to container termination, **stop the listener container** or configure lifecycle hooks—do not merely flip a readiness flag.
 
-Có thể thao tác một container qua:
+You can control a container programmatically via:
 
 ```java
 import org.springframework.amqp.rabbit.listener.RabbitListenerEndpointRegistry;
@@ -781,29 +781,29 @@ class InventoryListenerControl {
 }
 ```
 
-Đây là API điều khiển nội bộ **không nên tự mở thành HTTP endpoint public**. Nếu cần `preStop` gọi drain endpoint, phải xác thực, chỉ cho phép nội mạng/control plane và tránh để hook block đến hết grace; đồng thời đừng quên **shutdown của Spring đã xử lý stop theo lifecycle**. Đa số ứng dụng nên bắt đầu bằng **SIGTERM đúng + Spring shutdown + listener timeout** trước khi viết hook riêng.
+This is an internal control API and **should never be exposed as a public HTTP endpoint**. If a `preStop` hook calls a drain endpoint, authenticate it, restrict it to internal/control-plane traffic, ensure the hook cannot block until grace expires, and remember that **Spring shutdown already stops listeners via lifecycle**. Most apps should start with **proper SIGTERM + Spring shutdown + listener timeouts** before building custom hooks.
 
-### 9.4. Tương thích version khi rolling update
+### 9.4. Version Compatibility During Rolling Updates
 
-Trong rollout, producer/consumer **version N và N+1** có thể cùng chạy:
+During a rollout, **version N and version N+1** producers and consumers coexist:
 
-- New producer chưa nên phát schema chỉ version N+1 đọc được cho tới khi các consumer N đã sẵn sàng (hoặc dùng **schema version** và backward compatibility).
-- Đừng đổi tên queue/exchange hoặc arguments bất biến đột ngột; thay kiểu queue (classic → quorum) cần migration riêng.
-- Dùng **expand → migrate → contract** cho schema DB; không xóa column đang được pod cũ dùng khi rollout chưa hoàn tất.
-- Nếu đổi idempotency key từ `orderId` sang `eventId`, phải có kế hoạch chuyển đổi để không tạo trùng trong giai đoạn hai version cùng tiêu thụ.
-- Lặp thử gửi event cùng `eventId` từ cả version cũ và mới để kiểm tra duplicate/contract.
+- New producers should not emit schemas readable only by N+1 until N consumers are ready (or use **schema versioning** and backward compatibility).
+- Never abruptly rename queues/exchanges or change immutable arguments; changing queue types (classic → quorum) requires a dedicated migration.
+- Follow **expand → migrate → contract** for DB schemas; never drop columns still read by old pods before the rollout finishes.
+- If changing the idempotency key from `orderId` to `eventId`, plan a transition so concurrent versions do not create duplicates.
+- Test sending events with the same `eventId` across both old and new versions to verify deduplication/contracts.
 
-**Nếu rollout thất bại và rollback app**, dữ liệu đã phát hoặc DB migration có thể không backward compatible. Đánh giá đường rollback trước khi deploy, không chỉ tin vào khả năng `kubectl rollout undo`.
+**If a rollout fails and you roll back the app**, already-emitted payloads or DB migrations may not be backward compatible. Validate the rollback path before deploying rather than blindly trusting `kubectl rollout undo`.
 
-## 10. Autoscaling consumer theo backlog: HPA/KEDA
+## 10. Backlog-Based Consumer Autoscaling: HPA/KEDA
 
-### 10.1. Vì sao CPU-only HPA chưa đủ?
+### 10.1. Why CPU-Only HPA Is Not Enough
 
-Consumer có thể chờ DB/API nhiều thời gian, CPU thấp nhưng queue backlog lớn. Ngược lại, chỉ tăng replica theo backlog có thể khiến 429/API timeout tăng mạnh. Có thể sử dụng **KEDA RabbitMQ scaler** hoặc external metrics với HPA để điều chỉnh số replica theo queue length, publish rate hoặc các metric khác.
+Consumers often spend most of their time waiting on DB/API calls—CPU stays low while queue backlogs climb. Conversely, scaling replicas purely on backlog can cause spikes in 429s and API timeouts. You can use the **KEDA RabbitMQ scaler** or HPA external metrics to adjust replicas from queue length, publish rate, or other signals.
 
-KEDA hỗ trợ trigger `rabbitmq` với các chế độ như `QueueLength`, `MessageRate` và một số metric quan sát khác trong các phiên bản mới. **Tên field và phương thức kết nối phụ thuộc phiên bản KEDA**; ví dụ dưới đây minh họa cho **KEDA 2.21**.
+KEDA's `rabbitmq` trigger supports modes like `QueueLength`, `MessageRate`, and additional metrics in newer releases. **Field names and connection options depend on KEDA version**; the example below illustrates **KEDA 2.21**.
 
-### 10.2. Ví dụ KEDA ScaledObject
+### 10.2. KEDA ScaledObject Example
 
 ```yaml
 apiVersion: keda.sh/v1alpha1
@@ -830,255 +830,255 @@ spec:
         name: inventory-rabbitmq-scaler-auth
 ```
 
-**Không thể áp dụng manifest này nguyên vẹn nếu thiếu `TriggerAuthentication`** cung cấp RabbitMQ Management HTTP endpoint và credentials tương ứng. Tạo `TriggerAuthentication`/`ClusterTriggerAuthentication` theo chính sách secret/workload identity của tổ chức. Quyền truy vấn metrics cần tối thiểu; đừng nhúng mật khẩu trực tiếp vào `metadata.host`. Management API cũng cần được cho phép qua network policy.
+**This manifest cannot be applied as-is without a `TriggerAuthentication`** providing the RabbitMQ Management HTTP endpoint and credentials. Create `TriggerAuthentication`/`ClusterTriggerAuthentication` per your organization's secret/workload-identity policy. Grant minimal metric-query permissions; never embed passwords directly in `metadata.host`. Also allow Management API access in network policies.
 
-Ý nghĩa:
+Meaning:
 
-- `minReplicaCount=2`: khi không có backlog vẫn giữ hai Pod để sẵn sàng, thuận lợi cho HA.
-- `maxReplicaCount=4`: giữ tổng concurrency tối đa (ngoài `maxSurge` của rolling update) **4 Pod × 2 consumers/pod = 8**.
-- `value="100"`: mục tiêu queue length **trên một replica** theo scaler, không phải “chỉ scale khi queue có đúng 100 message”.
-- `excludeUnacknowledged="true"` trong HTTP mode: ưu tiên đo **ready messages** thay vì tính cả unacked; khi dùng setting khác, ý nghĩa backlog thay đổi. Với unacked lớn do consumer treo, cần alert riêng thay vì chỉ xem queue length.
-- `cooldownPeriod` tác động quá trình scale-down theo KEDA/HPA behavior; không bảo đảm scale-down tức thì.
+- `minReplicaCount=2`: keeps two Pods running with zero backlog for availability/HA.
+- `maxReplicaCount=4`: caps steady-state concurrency (excluding rolling update `maxSurge`) at **4 Pods × 2 consumers/pod = 8**.
+- `value="100"`: target queue length **per replica** used by the scaler, not "scale only when the queue hits exactly 100 messages."
+- `excludeUnacknowledged="true"` in HTTP mode: measures **ready messages** rather than including unacked ones; other modes interpret backlog differently. Alert separately on large unacked counts caused by stuck consumers instead of watching queue length alone.
+- `cooldownPeriod` governs scale-down behavior via KEDA/HPA; it does not guarantee instantaneous scale-down.
 
-**Cảnh báo quan trọng:** Không cấu hình **một HPA thủ công khác cùng điều khiển replicas** của Deployment khi KEDA đang tạo/quản lý HPA cho ScaledObject. Hai controller có thể tranh nhau cập nhật desired replicas.
+**Critical warning:** Never configure **a separate manual HPA targeting the same Deployment** while KEDA manages an HPA for that `ScaledObject`. Two controllers will fight over desired replicas.
 
-### 10.3. KEDA không biết ngân sách DB/API
+### 10.3. KEDA Does Not Know Your DB/API Budget
 
-Ví dụ API kiểm tra kho chỉ cho phép 8 request đồng thời trên toàn cụm, consumer mỗi Pod có 2 concurrent handlers. Giới hạn 4 Pod là mức tối đa lý thuyết **đúng bằng 8**, chưa có headroom cho rolling `maxSurge=1` (có thể lên 10), hoặc workload khác.
+Suppose the inventory check API allows 8 concurrent requests cluster-wide, and each consumer Pod runs 2 concurrent handlers. A 4-Pod limit puts theoretical concurrency at **exactly 8**, leaving zero headroom for `maxSurge=1` during rollouts (which hits 10) or other workloads.
 
-Giải pháp:
+Solutions:
 
-- Giảm `maxReplicaCount`, `consumersPerPod` hoặc `maxSurge` để không vượt ngân sách ở thời điểm nâng cấp.
-- Thêm **bulkhead/rate limit toàn cụm** nếu downstream dùng chung quota với service khác.
-- Nếu queue backlog rất lớn nhưng DB/API đã đầy tải, mở thêm Pod không giải quyết được; phải tăng capacity downstream, giảm chi phí xử lý hoặc thay đổi SLA.
-- Đo **message completion rate, queue age p95/p99, retries, 429/503**, không chỉ số Pod và ready queue depth.
-- Tránh scale-down quá nhanh khi job đang xử lý lâu; tính `shutdownTimeout`, message redelivery và những in-flight tasks của ứng dụng async.
+- Lower `maxReplicaCount`, `consumersPerPod`, or `maxSurge` so upgrades never exceed the budget.
+- Add a **cluster-wide bulkhead/rate limiter** if downstream quotas are shared with other services.
+- When backlogs grow because the DB/API is already saturated, adding Pods will not help—increase downstream capacity, lower per-message cost, or adjust SLAs.
+- Track **message completion rate, p95/p99 queue age, retries, and 429/503s**, not just Pod count and ready queue depth.
+- Avoid aggressive scale-downs during long-running jobs; factor in `shutdownTimeout`, redeliveries, and async in-flight work.
 
-### 10.4. Scale-to-zero của consumer có phù hợp không?
+### 10.4. Is Scale-to-Zero Appropriate for Consumers?
 
-KEDA có thể scale về 0 trong cấu hình nhất định, nhưng:
+KEDA can scale to 0 in certain setups, but consider:
 
-- Có thời gian poll/wakeup khi message mới tới, ảnh hưởng latency khởi động.
-- Nếu app **tự tạo topology** ở startup và đang 0 Pod, cần chắc chắn queue/exchange đã tồn tại **trước** khi event được publish.
-- Không dùng ready queue length duy nhất để đánh giá sự cố khi nhiều message đang **unacked**.
-- Có thể cần minReplicas ≥ 1 hoặc ≥ 2 cho consumer quan trọng với SLA thấp và yêu cầu HA.
+- Polling/wakeup delay when new messages arrive impacts cold-start latency.
+- If the app **self-declares topology** at startup and starts at 0 Pods, ensure queues/exchanges already exist **before** producers publish.
+- Never judge health by ready queue length alone when many messages sit **unacked**.
+- Critical consumers with tight SLAs or HA needs typically require `minReplicas >= 1` or `>= 2`.
 
-## 11. Quan sát toàn cụm
+## 11. Cluster-Wide Observability
 
-### 11.1. Nên đo theo lớp
+### 11.1. Measure Layer by Layer
 
-| Lớp | Chỉ số | Dấu hiệu bất thường |
-| --- | --- | --- |
-| Producer | Publish attempts/s, confirm ACK/NACK, returned, latency | Confirm timeout hoặc returns tăng |
-| Outbox | Unsent rows, oldest unsent age, claim retries | DB còn intent mà broker chưa nhận |
-| RabbitMQ | `messages_ready`, `messages_unacknowledged`, consumer count | Backlog tăng hoặc unacked không giảm |
-| RabbitMQ | Publish/deliver/ack/redelivery rates | Redelivery storm sau rolling update |
-| Consumer | Active consumers per Pod, success/failure, p95/p99 | Scale tăng nhưng hoàn tất không tăng |
-| Database | Hikari active/pending/max, DB connections, lock waits | Quá tải do tổng replicas |
-| Downstream API | In-flight, QPS, 429/503, timeout | Replica tăng quá mức API quota |
-| Kubernetes | Ready/desired pods, restart count, OOMKilled, termination duration | Rollout/scale-down không an toàn |
-| Business | Unique orders reserved, duplicated events skipped, DLQ count | Tác động nghiệp vụ không đạt SLA |
+| Layer | Signals | Anomaly Indicators |
+|---|---|---|
+| Producer | Publish attempts/s, confirm ACK/NACK, returns, latency | Confirm timeouts or rising returns |
+| Outbox | Unsent rows, oldest unsent age, claim retries | DB holds intent yet broker hasn't received it |
+| RabbitMQ | `messages_ready`, `messages_unacknowledged`, consumer count | Backlog climbing or unacked stuck |
+| RabbitMQ | Publish/deliver/ack/redelivery rates | Redelivery storm after rolling update |
+| Consumer | Active consumers per Pod, success/failure, p95/p99 | Replicas scaled up yet completions flat |
+| Database | Hikari active/pending/max, DB connections, lock waits | Exhaustion driven by total replicas |
+| Downstream API | In-flight, QPS, 429/503, timeouts | Replicas exceeding API quota |
+| Kubernetes | Ready/desired pods, restarts, OOMKilled, termination duration | Unsafe rollouts or scale-downs |
+| Business | Unique orders reserved, skipped duplicates, DLQ count | Business outcomes missing SLA |
 
-**Nguyên tắc giám sát:** dùng nhãn hữu hạn như `service`, `environment`, `queue`, `listener`, `version`, `pod`. Tránh đưa `eventId` hoặc `orderId` vào Prometheus metric label vì tạo cardinality rất cao. Dùng trace/log correlation để điều tra từng message.
+**Monitoring rule:** use bounded labels such as `service`, `environment`, `queue`, `listener`, `version`, and `pod`. Avoid putting `eventId` or `orderId` into Prometheus metric labels due to extreme cardinality. Use trace/log correlation for per-message investigation.
 
-### 11.2. Một số tình huống dashboard dễ đánh lừa
+### 11.2. Misleading Dashboard Situations
 
-- **CPU thấp, queue tăng:** có thể consumer bị chặn ở DB/API; không kết luận thiếu CPU.
-- **Ready giảm, unacked tăng:** broker đã chuyển delivery cho consumer, nhưng công việc có thể đang treo; không kết luận throughput cải thiện.
-- **Consumer count tăng gấp đôi sau deployment:** có thể do `maxSurge` hoặc Pod cũ chưa drain; kiểm tra giới hạn downstream.
-- **Outbox `SENT` tăng nhưng business completion không tăng:** publisher đã thành công ở broker, consumer có thể đang lỗi/DLQ.
-- **Redelivery tăng sau scale-down:** có thể dự kiến khi requeue prefetched messages, nhưng phải chứng minh idempotency và thời gian phục hồi.
-- **Một Pod readiness=false nhưng vẫn thấy consumer active:** Kubernetes HTTP readiness không điều khiển RabbitMQ listener; đây có thể là thiết kế bình thường.
+- **Low CPU, growing queue:** consumers may be blocked on DB/API; do not assume CPU is sufficient or bottlenecked.
+- **Ready dropping, unacked climbing:** broker dispatched deliveries to consumers, yet work may be stalled; do not assume throughput improved.
+- **Consumer count doubles after deployment:** could be `maxSurge` or undrained old Pods; check downstream limits.
+- **Outbox `SENT` climbs while business completions stay flat:** broker accepted publishes, yet consumers may be failing/routing to DLQ.
+- **Redeliveries spike after scale-down:** expected when prefetched messages requeue, but you must verify idempotency and recovery time.
+- **A Pod has readiness=false yet active consumers remain:** Kubernetes HTTP readiness does not control RabbitMQ listeners; this can be normal by design.
 
-### 11.3. Alert mẫu
+### 11.3. Sample Alerts
 
-Các ngưỡng chỉ minh họa, phải hiệu chỉnh theo SLO:
+Thresholds are illustrative and must be tuned to SLOs:
 
-| Điều kiện | Hướng xử lý |
-| --- | --- |
-| `ready > 1000` và queue age tăng liên tục trong 10 phút | Xem completion rate, downstream capacity, autoscaling |
-| `unacked` cao, successful processing gần 0 | Kiểm tra deadlocks/DB pool/API timeout |
-| Confirm timeout tăng và outbox age vượt 5 phút | Xem broker connectivity, publishing, relay retries |
-| `messages_ready > 0` nhưng consumer count = 0 | Kiểm tra listener startup, queue access, deployment |
-| DLQ depth tăng nhanh | Phân loại poison messages, schema/version mismatch |
-| Pod bị kill trước khi shutdown thành công | Tăng grace hợp lý, tối ưu job p99, giảm prefetch |
-| Tổng pool DB connections tiến sát hạn mức | Giảm replica/concurrency, chỉnh pool/DB capacity |
+| Condition | Action |
+|---|---|
+| `ready > 1000` and queue age rises steadily for 10 min | Check completion rate, downstream capacity, autoscaling |
+| High `unacked` with near-zero successful processing | Check deadlocks, DB pools, API timeouts |
+| Rising confirm timeouts and outbox age > 5 min | Check broker connectivity, publishing, relay retries |
+| `messages_ready > 0` while consumer count = 0 | Check listener startup, queue permissions, deployment |
+| Rapid DLQ depth growth | Triage poison messages, schema/version mismatches |
+| Pods killed before finishing shutdown | Increase grace sensibly, optimize p99 job time, lower prefetch |
+| Total DB pool connections nearing limit | Reduce replicas/concurrency, adjust pools/DB capacity |
 
-## 12. Chiến lược an toàn khi nhiều Pod cùng thay đổi topology
+## 12. Safe Strategies When Multiple Pods Touch Topology
 
-### 12.1. RabbitAdmin có thể chạy ở nhiều Pod
+### 12.1. `RabbitAdmin` Can Run on Every Pod
 
-Các Spring AMQP declarable beans thường được quản lý bởi `RabbitAdmin` khi AMQP connection được mở. Nếu một Deployment có 10 Pod, có thể có nhiều yêu cầu khai báo cùng exchange/queue/binding.
+Spring AMQP declarable beans are typically processed by `RabbitAdmin` when AMQP connections open. In a 10-Pod Deployment, multiple instances can issue declarations for the same exchanges/queues/bindings.
 
-Việc khai báo lặp với **cấu hình tương đương** là bình thường về mặt ý định. Vấn đề nằm ở **cấu hình không tương đương** hoặc những thay đổi bất biến:
+Repeated declarations with **equivalent configuration** are benign by design. Problems arise from **inequivalent configuration** or immutable attributes:
 
-- Pod cũ khai báo `inventory.reserve.q` là classic, Pod mới muốn quorum.
-- Pod mới thay DLX/TTL/arguments nhưng Pod cũ vẫn khai báo kiểu cũ.
-- Pod nhiều version cùng thay binding/routing key vào thời điểm rollout.
-- Một cluster thiếu permissions của app user để configure; startup có thể thất bại.
-- Pod scale-to-zero nhưng topology chưa được provision trước khi producer gửi.
+- Old Pods declare `inventory.reserve.q` as classic while new Pods expect quorum.
+- New Pods alter DLX/TTL/arguments while old Pods still declare the old settings.
+- Mixed versions modify bindings/routing keys mid-rollout.
+- A cluster withholds `configure` permission from app users, causing startup failures.
+- Pods scale to zero without pre-provisioned topology before producers publish.
 
-Giải pháp:
+Solutions:
 
-1. Quản lý topology qua pipeline/IaC riêng hoặc RabbitMQ definitions; app dùng quyền tối thiểu.
-2. Nếu cho app tự khai báo, **giữ declarables tương thích** trong mọi version cùng sống.
-3. Không đổi queue type tại chỗ; dùng tên/version mới và migration/cutover có kế hoạch.
-4. Dùng idempotent deployment job hoặc RabbitAdmin được chỉ định rõ owner, không để các Pod tranh cấu hình.
+1. Manage topology via an external pipeline/IaC or RabbitMQ definitions; give apps least-privilege runtime permissions.
+2. If apps self-declare, **keep declarables compatible** across all coexisting versions.
+3. Never change queue types in place; use new names/versions and planned migration/cutover.
+4. Use an idempotent deployment job or a designated topology owner rather than letting Pods race on configuration.
 
-### 12.2. Credentials và network
+### 12.2. Credentials and Networking
 
-- Producer chỉ cần publish tới exchange hợp lệ; consumer cần consume queue hợp lệ. Không dùng một tài khoản admin RabbitMQ cho tất cả Pod.
-- Chọn AMQPS/TLS và xác thực certificate khi kết nối qua vùng mạng không hoàn toàn tin cậy.
-- Định nghĩa virtual host cho từng môi trường/tenant khi hợp lý.
-- Không in password, connection URI đầy đủ chứa secret vào log hoặc metric.
-- Luân chuyển secret có kế hoạch; connection đang mở có thể không tự nhận credential mới ngay.
-- Thử mất một RabbitMQ node, nhưng bảo đảm các addresses cùng thuộc một cluster: **một list địa chỉ không phải replication giữa các broker độc lập**.
+- Producers only need publish access to target exchanges; consumers need consume access on target queues. Never share one RabbitMQ admin account across all Pods.
+- Use AMQPS/TLS with certificate verification over any untrusted or partially trusted network.
+- Isolate environments/tenants using dedicated virtual hosts where appropriate.
+- Never log or emit passwords or full connection URIs containing secrets into logs or metrics.
+- Plan secret rotations carefully; open connections will not automatically pick up rotated credentials immediately.
+- Test losing a RabbitMQ node, ensuring `addresses` belong to one cluster: **an address list does not replicate across independent brokers**.
 
-## 13. Kiểm thử triển khai và scale-up/scale-down
+## 13. Testing Deployments and Scale-Up/Scale-Down
 
-### 13.1. Ma trận thử nghiệm
+### 13.1. Test Matrix
 
-| Test | Hành động | Kết quả mong đợi |
-| --- | --- | --- |
-| DEP-01 | 1 producer/1 consumer Pod, gửi N event unique | N business effects thành công, không DLQ |
-| DEP-02 | 3 producer Pod cùng nhận retry command với cùng idempotency key | Một order, một outbox event logic |
-| DEP-03 | 1 → 4 consumer Pod, cùng một queue | Completion rate có thể tăng tới khi downstream bão hòa, không tạo effect trùng |
-| DEP-04 | Publish qua một exchange tới hai queue khác nhóm | Mỗi nhóm nhận event của mình; 4 Pod trong cùng nhóm vẫn cạnh tranh |
-| DEP-05 | Consumer commit DB rồi kill Pod trước ACK | Pod khác redeliver, unique constraint chặn side effect lặp |
-| DEP-06 | Đang xử lý job dài, rolling update | Pod cũ drain theo timeout; nếu kill, job có thể giao lại an toàn |
-| DEP-07 | Scale 4 → 2 Pod, prefetch=4 | Không mất message; unacked trở về 0 sau khi drain/requeue |
-| DEP-08 | Chặn RabbitMQ connectivity khi producer gửi | Outbox giữ intent, relay phục hồi và không mất event |
-| DEP-09 | Broker publish confirm ACK nhưng relay chưa mark SENT | Retry cùng event ID, consumer chỉ một effect |
-| DEP-10 | KEDA scale theo ready backlog trong giới hạn | Tăng/giảm replicas hợp lý, DB/API không vượt quota |
-| DEP-11 | Đổi schema giữa hai version trong rolling update | Cũ/mới xử lý message hợp lệ; rollback không bị vỡ dữ liệu |
-| DEP-12 | Worker không thể khởi động vì queue/vhost sai | Alert rõ; liveness/readiness và consumer count phản ánh vận hành |
+| Test | Action | Expected Result |
+|---|---|---|
+| DEP-01 | 1 producer/1 consumer Pod, send N unique events | N business effects succeed, zero DLQ |
+| DEP-02 | 3 producer Pods receive retried command with same idempotency key | One order, one logical outbox event |
+| DEP-03 | Scale 1 → 4 consumer Pods on one queue | Completion rate scales until downstream saturates; zero duplicates |
+| DEP-04 | Publish via one exchange to two distinct group queues | Each group receives events; 4 Pods within a group compete |
+| DEP-05 | Consumer commits DB then Pod killed before ACK | Another Pod redelivers; unique constraint blocks duplicate effect |
+| DEP-06 | Rolling update mid-long-running job | Old Pod drains within timeout; if killed, job safely redelivers |
+| DEP-07 | Scale 4 → 2 Pods, `prefetch=4` | Zero lost messages; unacked returns to 0 after drain/requeue |
+| DEP-08 | Block RabbitMQ connectivity during publish | Outbox keeps intent; relay recovers with zero lost events |
+| DEP-09 | Broker confirms ACK but relay crashes before marking SENT | Retried with same event ID; consumer applies once |
+| DEP-10 | KEDA scales on ready backlog within bounds | Replicas scale cleanly; DB/API stay within quota |
+| DEP-11 | Schema evolution across rolling update versions | Old/new handle valid messages; rollback preserves data integrity |
+| DEP-12 | Worker fails startup due to wrong queue/vhost | Clear alert; liveness/readiness and consumer count reflect state |
 
-### 13.2. Cách chứng minh “không có duplicate business effect”
+### 13.2. How to Prove "No Duplicate Business Effects"
 
-Không chỉ kiểm tra rằng `@RabbitListener` được gọi một lần: khi fault xảy ra, listener **có thể chạy nhiều lần**; yêu cầu đúng là một reservation hợp lệ.
+Do not only assert that `@RabbitListener` ran once: under faults, listeners **can execute multiple times**; the true invariant is a single valid reservation.
 
-Kiểm tra:
+Verify in SQL:
 
 ```sql
--- Không có hai reservation cùng order:
+-- No two reservations for the same order:
 SELECT order_id, count(*) AS n
 FROM inventory_reservations
 GROUP BY order_id
 HAVING count(*) > 1;
 
--- Không có hai inbox marker cùng consumer/business key:
+-- No two inbox markers for the same consumer/business key:
 SELECT consumer_name, business_key, count(*) AS n
 FROM inventory_inbox
 GROUP BY consumer_name, business_key
 HAVING count(*) > 1;
 
--- Đếm số reservation đã được commit:
+-- Count committed reservations:
 SELECT count(*) FROM inventory_reservations;
 ```
 
-Hai câu đầu trả 0 theo unique constraints; câu cuối **phải bằng số order hợp lệ đã gửi**. Hệ thống không lưu gì cũng không trùng, nên kiểm thử cần chứng minh vừa **không trùng vừa không mất hiệu ứng**.
+The first two queries return 0 due to unique constraints; the last **must equal the number of valid orders sent**. A broken system that drops everything also produces zero duplicates, so tests must prove both **no duplicates and no lost effects**.
 
-Khi dùng Redis locks để tránh duplicate, không được bỏ unique key/DB transaction vì lock có thể hết TTL trong lúc Pod dừng, bị mất sau restart hoặc không bao phủ toàn bộ side effect. Database constraints là lớp bảo vệ bền vững hơn cho dữ liệu cục bộ.
+When using Redis locks for deduplication, never omit DB unique keys/transactions—locks can expire mid-pause, vanish on restart, or fail to cover all side effects. Database constraints provide durable protection for local state.
 
-### 13.3. Thử fault có kiểm soát
+### 13.3. Controlled Fault Injection
 
-Mô phỏng tại các ranh giới:
+Simulate faults at every boundary:
 
-- **Trước DB commit:** rollback, message phải retry và có thể xử lý sau đó.
-- **Sau DB commit, trước ACK:** message có thể redeliver, chỉ một effect.
-- **Sau broker nhận publish, trước confirm đến publisher:** outbox retry, same eventId.
-- **Sau confirm, trước mark outbox SENT:** republish, consumer idempotent.
-- **Trong rollout:** Pod cũ nhận SIGTERM, Pod mới đã ready; đo drain time và tổng concurrency bao gồm surge.
-- **Khi DB/API quá tải:** completion rate có cải thiện sau scale-out hay chỉ tăng 429/timeout và retry?
+- **Before DB commit:** rollback; message must retry and succeed later.
+- **After DB commit, before ACK:** message redelivers; single effect preserved.
+- **After broker receives publish, before confirm reaches publisher:** outbox retries with the same `eventId`.
+- **After confirm, before marking outbox `SENT`:** republish; consumer handles idempotently.
+- **During rollout:** old Pod receives SIGTERM while new Pod is ready; measure drain duration and peak concurrency including surge.
+- **When DB/API saturates:** does completion rate improve after scaling out, or do 429s/timeouts/retries merely climb?
 
-Dùng RabbitMQ và PostgreSQL thật trong test integration/chaos khi muốn chứng minh ACK, confirm, transaction và unique constraint. Unit test hoặc `TestRabbitTemplate` không thay thế được broker delivery/redelivery semantics. Với kiểm thử không đồng bộ, dùng Awaitility đợi **state đã commit**, tránh phụ thuộc `Thread.sleep` và không gắn `@Transactional` lên toàn bộ test end-to-end rồi suy ra relay nhìn thấy dữ liệu chưa commit.
+Use real RabbitMQ and PostgreSQL in integration/chaos tests to prove ACK, confirm, transaction, and unique-constraint behavior. Unit tests or `TestRabbitTemplate` cannot replicate broker delivery/redelivery semantics. For async assertions, use Awaitility against **committed state** instead of `Thread.sleep`, and never annotate an entire end-to-end test `@Transactional` and expect background relays to see uncommitted rows.
 
-## 14. Runbook triển khai theo từng bước
+## 14. Step-by-Step Deployment Runbook
 
-### 14.1. Chuẩn bị trước rollout
+### 14.1. Pre-Rollout Preparation
 
-1. Xác định queue per consumer group và topology exchange/binding; chọn queue type phù hợp.
-2. Tính `maxReplicas × consumersPerPod`, **bao gồm maxSurge**, theo DB connections/API quota.
-3. Kiểm tra producer outbox, publisher confirms/returns và stable eventId.
-4. Kiểm tra consumer idempotency bằng unique constraint + DB transaction.
-5. Đảm bảo message schema của version cũ và mới cùng xử lý được trong giai đoạn chạy song song.
-6. Thiết lập secrets/TLS, vhost permissions, liveness/readiness và log/metrics.
-7. Chọn `prefetch`, `shutdownTimeout`, lifecycle timeout, Kubernetes termination grace theo p99 job duration.
-8. Chạy suite rollback/redelivery và diễn tập tắt Pod/broker ở môi trường thử nghiệm.
+1. Define per-consumer-group queues and exchange/binding topology; select appropriate queue types.
+2. Compute `maxReplicas × consumersPerPod`, **including `maxSurge`**, against DB connections and API quotas.
+3. Verify producer outbox, publisher confirms/returns, and stable `eventId`s.
+4. Verify consumer idempotency via unique constraints + DB transactions.
+5. Ensure old and new message schemas coexist cleanly during overlapping rollouts.
+6. Configure secrets/TLS, vhost permissions, liveness/readiness probes, and logging/metrics.
+7. Size `prefetch`, `shutdownTimeout`, lifecycle timeout, and Kubernetes termination grace to p99 job duration.
+8. Run rollback/redelivery suites and rehearse Pod/broker failures in staging.
 
-### 14.2. Trong rollout
+### 14.2. During Rollout
 
-1. Theo dõi số Pod ready/desired, surge và trạng thái `@RabbitListener` active.
-2. Theo dõi queue ready/unacked, publish/ack rates, redelivery, DLQ và outbox age.
-3. Nếu API/DB saturation tăng, tạm dừng scale-out hoặc giảm concurrency — **không** chỉ tăng Pod vì backlog.
-4. Kiểm tra event errors do schema drift hoặc lỗi declaration khi hai version cùng tồn tại.
-5. Chờ các Pod cũ drain thực sự; không force delete/kill không grace nếu chưa có phương án xử lý redelivery.
+1. Watch ready/desired Pods, surge count, and active `@RabbitListener` status.
+2. Watch queue ready/unacked counts, publish/ack rates, redeliveries, DLQ depth, and outbox age.
+3. If API/DB saturation climbs, pause scale-out or reduce concurrency—**never** blindly add Pods just because backlog grows.
+4. Check for schema-drift errors or declaration conflicts while two versions coexist.
+5. Let old Pods drain properly; never force-delete without grace unless prepared for redeliveries.
 
-### 14.3. Sau rollout
+### 14.3. Post-Rollout
 
-1. Xác minh không còn Pod version cũ trừ khi chủ đích canary.
-2. Đối chiếu business effects với số event unique/commands đã commit.
-3. Kiểm tra outbox không có record `NEW/IN_FLIGHT` kẹt quá SLA; DLQ không tăng bất thường.
-4. So sánh p95/p99 processing, queue age, CPU/memory, DB/API load và số consumer với baseline.
-5. Diễn tập rollback đã chuẩn bị nếu có bất thường về contract/migration.
-6. Cập nhật capacity planning khi thay `min/maxReplicaCount`, listener concurrency hoặc quota downstream.
+1. Confirm no old-version Pods remain unless intentionally running a canary.
+2. Reconcile business effects against unique committed events/commands.
+3. Confirm no `NEW/IN_FLIGHT` outbox rows are stuck past SLA and DLQ growth is normal.
+4. Compare p95/p99 processing, queue age, CPU/memory, DB/API load, and consumer count against baseline.
+5. Execute prepared rollback if contract/migration anomalies appear.
+6. Update capacity plans whenever changing `min/maxReplicaCount`, listener concurrency, or downstream quotas.
 
-## 15. Các sai lầm phổ biến
+## 15. Common Misconceptions
 
-**“Thêm ba consumer Pod thì mỗi Pod nhận cùng một event.”** Sai nếu cả ba subscribe **cùng queue**; chúng là competing consumers. Cần queue riêng cho từng consumer group muốn nhận đầy đủ event.
+**"Adding three consumer Pods means each Pod gets every event."** False if all three subscribe to **the same queue**; they are competing consumers. Give each consumer group its own queue to fan out events.
 
-**“Mỗi message sẽ chỉ được xử lý một lần.”** Sai dưới at-least-once delivery: Pod có thể chết trước ACK, publisher có thể phát lại khi mất confirm. Cần idempotency theo business key và DB transaction.
+**"Every message is processed exactly once."** False under at-least-once delivery: Pods can crash before ACKing and publishers can retry after lost confirms. Use business-key idempotency and DB transactions.
 
-**“Đặt concurrency=2 nghĩa là toàn cluster có hai consumer.”** Sai: hai consumer **mỗi Pod**; scale lên 5 Pod là khoảng 10 consumer.
+**"Setting `concurrency=2` means two consumers cluster-wide."** False: that is two consumers **per Pod**; scaling to 5 Pods yields roughly 10 consumers.
 
-**“Prefetch=10 nghĩa 10 HTTP call song song.”** Không nhất thiết; với listener đồng bộ, có thể một callback đang chạy và các delivery khác đang chờ. Prefetch điều khiển unacked window.
+**"Prefetch=10 means 10 concurrent HTTP calls."** Not necessarily; in a synchronous listener, one callback may be executing while others wait buffered. Prefetch controls the unacked window.
 
-**“RabbitMQ cluster nhiều node có nghĩa mọi queue đã được replicate.”** Sai: kiểm tra queue type/quorum và cấu hình replica thực tế.
+**"A multi-node RabbitMQ cluster means every queue is replicated."** False: verify queue type/quorum and replication settings explicitly.
 
-**“Readiness=false thì RabbitMQ dừng giao message.”** Sai: Kubernetes readiness của HTTP Service không hủy subscription RabbitMQ; cần stop container nếu thật sự muốn drain.
+**"Readiness=false stops RabbitMQ from delivering messages."** False: Kubernetes HTTP Service readiness does not cancel RabbitMQ subscriptions; stop the listener container if you need to drain.
 
-**“SIGTERM luôn đảm bảo ACK thành công.”** Sai nếu thời gian xử lý dài hơn grace, process không nhận signal hoặc mất kết nối. Bất kỳ callback nào có side effect trước ACK cần chịu được redelivery.
+**"SIGTERM always guarantees ACKs succeed."** False if processing exceeds grace, signals are swallowed, or connections drop. Any callback with pre-ACK side effects must tolerate redelivery.
 
-**“Tăng replica khi queue dài sẽ luôn tăng throughput.”** Sai khi DB/API đã bão hòa. Capacity downstream, QPS, lock wait và retry mới là giới hạn thực.
+**"Scaling replicas on a long queue always boosts throughput."** False once DB/APIs saturate. Downstream capacity, QPS, lock waits, and retries dictate the real ceiling.
 
-**“Publisher confirm ACK chứng minh consumer đã làm xong.”** Sai: publish confirmation và consumer acknowledgment là hai ranh giới độc lập.
+**"A publisher confirm ACK proves the consumer finished."** False: publish confirmation and consumer acknowledgment are independent boundaries.
 
-**“Cứ cho mọi Pod tự khai báo cùng queue, khác arguments cũng không sao.”** Sai: bất tương thích queue type/arguments có thể khiến khởi tạo consumer thất bại. Dùng topology owner/migration rõ ràng.
+**"Let every Pod self-declare the same queue; mismatched arguments don't matter."** False: mismatched queue types/arguments can fail consumer startup. Use explicit topology ownership and migrations.
 
-**“Rolling update không ảnh hưởng nghiệp vụ vì Kubernetes quản lý hết.”** Sai: Pod cũ và mới có thể cùng nhận message, đặc biệt lúc surge; schema, concurrency, graceful stop và idempotency vẫn là trách nhiệm ứng dụng.
+**"Rolling updates don't affect business logic because Kubernetes handles everything."** False: old and new Pods run concurrently, especially during surge; schema compatibility, concurrency, graceful shutdown, and idempotency remain application responsibilities.
 
-**“Cần single active consumer cho mọi queue mới an toàn.”** Sai: SAC giới hạn throughput và không thay thế idempotency; các message độc lập phù hợp với competing consumers nếu nghiệp vụ được thiết kế lặp an toàn.
+**"Every queue needs Single Active Consumer to be safe."** False: SAC caps throughput and does not replace idempotency; independent messages fit competing consumers when handlers are idempotent.
 
-## 16. Checklist cuối cùng
+## 16. Final Checklist
 
-- [ ] Đã phân biệt **nhiều producer**, **nhiều consumer**, **nhiều RabbitMQ broker node** và **nhiều queue nhận broadcast**?
-- [ ] Mỗi consumer group có một queue phù hợp; các Pod trong cùng nhóm nghe **cùng tên queue**?
-- [ ] Đã xác định order/business key, phiên bản event và chính sách xử lý trùng?
-- [ ] Producer có idempotency ở command và outbox/confirm/return nếu event không được mất?
-- [ ] Consumer commit **inbox marker + business effect** trong một transaction?
-- [ ] Đã kiểm tra crash window sau DB commit trước ACK và sau publish trước outbox SENT?
-- [ ] Đã tính concurrency/per-Pod, prefetch, DB pool, API quota theo **maxReplicas + rolling surge**?
-- [ ] Đã thiết kế thứ tự theo business key: partition/version/CAS hoặc SAC nếu cần?
-- [ ] Đã cấu hình graceful shutdown, `forceStop`/`shutdownTimeout` và Kubernetes grace đúng theo p99?
-- [ ] Probe chỉ phục vụ đúng mục tiêu; liveness không tự gây cascade restart khi broker down?
-- [ ] Autoscaler không tranh với HPA khác, có giới hạn downstream và chính sách scale-down?
-- [ ] Đã lập kế hoạch topology/schema compatibility và rollback khi version cũ/mới chạy cùng?
-- [ ] Có metrics ready/unacked/consumer count, outbox age, confirmations/returns, redelivery/DLQ và unique business outcomes?
-- [ ] Đã diễn tập rolling update, scale-down, broker outage và concurrent consumers bằng môi trường kiểm thử có RabbitMQ/DB thật?
+- [ ] Distinguished **multiple producers**, **multiple consumers**, **multiple RabbitMQ nodes**, and **multiple broadcast queues**?
+- [ ] Each consumer group owns an appropriate queue; Pods in the same group listen to **the same queue name**?
+- [ ] Defined ordering/business keys, event versions, and duplicate-handling policies?
+- [ ] Producers enforce command idempotency and outbox/confirms/returns when events cannot be lost?
+- [ ] Consumers commit **inbox marker + business effect** inside one transaction?
+- [ ] Tested crash windows after DB commit before ACK and after publish before outbox `SENT`?
+- [ ] Sized per-Pod concurrency, prefetch, DB pools, and API quotas for **maxReplicas + rolling surge**?
+- [ ] Designed per-key ordering via partitioning/versioning/CAS or SAC where needed?
+- [ ] Configured graceful shutdown, `forceStop`/`shutdownTimeout`, and Kubernetes grace from p99 timings?
+- [ ] Probes serve their intended roles; liveness cannot trigger cascade restarts during broker outages?
+- [ ] Autoscaler avoids competing with a manual HPA, respects downstream caps, and handles scale-down safely?
+- [ ] Planned topology/schema compatibility and rollback when old/new versions coexist?
+- [ ] Metrics cover ready/unacked/consumer counts, outbox age, confirms/returns, redeliveries/DLQ, and unique business outcomes?
+- [ ] Rehearsed rolling updates, scale-downs, broker outages, and concurrent consumers with real RabbitMQ and DB?
 
-**Kết luận:** mở rộng producer/consumer trong Spring AMQP là **mở rộng số process tham gia cùng một giao thức giao nhận at-least-once**, không phải tăng hệ số bảo đảm exactly-once. Producer cần lưu ý định publish bền vững và xử lý confirm không chắc chắn; consumer cần transaction và idempotency; đội vận hành phải tính ngân sách downstream, topology, graceful shutdown và autoscaling. Làm đúng các bước đó giúp hệ thống tăng thông lượng mà vẫn giữ độ tin cậy trong khi rolling update, scale-out hoặc node gặp sự cố.
+**Conclusion:** scaling producers/consumers in Spring AMQP means **scaling the number of processes participating in an at-least-once delivery protocol**, not multiplying an exactly-once guarantee. Producers need durable publish intent and handling for uncertain confirms; consumers need transactions and idempotency; operators must budget downstream capacity, topology, graceful shutdown, and autoscaling. Getting these right lets systems scale throughput reliably across rolling updates, scale-outs, and node failures.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Spring AMQP — Listener Concurrency](https://docs.spring.io/spring-amqp/reference/amqp/listener-concurrency.html): `concurrentConsumers`, `maxConcurrentConsumers`, `consumersPerQueue`.
-- [Spring AMQP — Asynchronous Consumer](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-consumer.html): prefetch, cân bằng giữa nhiều consumer, container lifecycle.
-- [Spring AMQP — Container Management](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/container-management.html): `RabbitListenerEndpointRegistry`, `forceStop`, xử lý prefetched khi stop.
+- [Spring AMQP — Asynchronous Consumer](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-consumer.html): prefetch, balancing across consumers, container lifecycle.
+- [Spring AMQP — Container Management](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/container-management.html): `RabbitListenerEndpointRegistry`, `forceStop`, handling prefetched messages on stop.
 - [Spring AMQP — Listener Container Attributes](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html): `shutdownTimeout`, `forceCloseChannel`, recovery, `forceStop`.
 - [Spring AMQP — Publisher Confirms and Returns](https://docs.spring.io/spring-amqp/reference/amqp/template.html): `CorrelationData`, `mandatory`, confirms/returns.
 - [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): unacked requeue, delivery/consumer ack, publish confirm.
 - [RabbitMQ — Consumers](https://www.rabbitmq.com/docs/consumers): competing consumers, single active consumer, consumer priorities.
-- [RabbitMQ — Queues and Message Ordering](https://www.rabbitmq.com/docs/queues): ordering, phân vùng theo key, quorum.
-- [Spring Boot — Kubernetes Probes](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html): liveness/readiness và nguyên tắc health checks với external dependencies.
+- [RabbitMQ — Queues and Message Ordering](https://www.rabbitmq.com/docs/queues): ordering, key partitioning, quorum.
+- [Spring Boot — Kubernetes Probes](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html): liveness/readiness and principles for health checks with external dependencies.
 - [Spring Boot — Graceful Shutdown](https://docs.spring.io/spring-boot/reference/web/graceful-shutdown.html): `spring.lifecycle.timeout-per-shutdown-phase`.
-- [Kubernetes — Pod Termination](https://kubernetes.io/docs/concepts/workloads/pods/pod-termination/): TERM/KILL, grace period và lifecycle hooks.
-- [KEDA 2.21 — RabbitMQ Scaler](https://keda.sh/docs/2.21/scalers/rabbitmq-queue/): `ScaledObject`, `QueueLength`, `excludeUnacknowledged` và scaling policy.
+- [Kubernetes — Pod Termination](https://kubernetes.io/docs/concepts/workloads/pods/pod-termination/): TERM/KILL, grace period, and lifecycle hooks.
+- [KEDA 2.21 — RabbitMQ Scaler](https://keda.sh/docs/2.21/scalers/rabbitmq-queue/): `ScaledObject`, `QueueLength`, `excludeUnacknowledged`, and scaling policies.

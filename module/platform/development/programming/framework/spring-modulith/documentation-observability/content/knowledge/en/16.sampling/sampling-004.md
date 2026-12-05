@@ -1,61 +1,61 @@
-# Sampling trong môi trường local
+# Sampling in the Local Environment
 
-Khi phát triển ứng dụng Spring Boot dùng **Spring Modulith**, bạn thường muốn xem đầy đủ một request đi qua những application module nào, ví dụ `order` gọi `inventory`, sau đó gọi `payment` và phát sự kiện cho `notification`. Nhưng khi mở tracing backend, có lúc request đã chạy thành công mà trace lại không xuất hiện. Một nguyên nhân thường gặp là **sampling**: ứng dụng chỉ chọn một phần trace để ghi nhận và export.
+When developing a Spring Boot application with **Spring Modulith**, you often want to see every application module a request passes through—for example, `order` calling `inventory`, then calling `payment`, and publishing an event to `notification`. Yet when opening the tracing backend, sometimes a request succeeds while its trace never appears. A common cause is **sampling**: the application only selects a subset of traces to record and export.
 
-Spring Boot mặc định lấy mẫu khoảng **10% request** nhằm hạn chế lượng dữ liệu gửi tới trace backend. Trong môi trường **local**, nơi lưu lượng thường nhỏ và mục tiêu là gỡ lỗi, bạn có thể tăng sampling lên **100%** bằng property `management.tracing.sampling.probability: 1.0`. Khi đó, mọi trace mới do ứng dụng khởi tạo đều được chọn theo cấu hình lấy mẫu này.
+Spring Boot defaults to sampling roughly **10% of requests** to limit the volume of data sent to the trace backend. In a **local** environment, where traffic is typically low and the goal is debugging, you can raise sampling to **100%** via `management.tracing.sampling.probability: 1.0`. Then every new trace initiated by the application is selected under this sampling configuration.
 
-Bài thuộc chương **Sampling** của học phần `SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY`. Học phần sử dụng Spring Modulith để sinh tài liệu ranh giới application module và quan sát tương tác giữa các phần trong ứng dụng Spring Boot thông qua module graph, Actuator, event metrics, tracing và context propagation. Bài này tập trung vào cách bật sampling đầy đủ khi chạy local, hiểu trace flags và quyết định lấy mẫu theo parent, kiểm tra kết quả ở backend và tránh nhầm sampling với instrumentation hay metrics.
+This lesson belongs to the **Sampling** chapter of the `SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY` module. The module uses Spring Modulith to generate application module boundary documentation and observe interactions between parts of a Spring Boot application via module graphs, Actuator, event metrics, tracing, and context propagation. This lesson focuses on enabling full sampling when running locally, understanding trace flags and parent-based sampling decisions, inspecting results in the backend, and avoiding confusing sampling with instrumentation or metrics.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích sampling và lý do Spring Boot không mặc định export mọi trace.
-- Cấu hình sampling 100% trong profile local.
-- Phân biệt head sampling với tail sampling và hiểu giới hạn của mỗi cách.
-- Đọc trace flags trong W3C `traceparent` và giải thích ảnh hưởng của parent-based sampling.
-- Kiểm tra một trace qua nhiều application module của Spring Modulith.
-- Phân biệt sampling của traces với metrics tổng hợp và event counters.
-- Nhận biết các trường hợp trace không xuất hiện dù request đã chạy.
+- Explain sampling and why Spring Boot does not export every trace by default.
+- Configure 100% sampling in the local profile.
+- Distinguish head sampling from tail sampling and understand the limitations of each.
+- Read trace flags in W3C `traceparent` and explain the effect of parent-based sampling.
+- Inspect a trace spanning multiple Spring Modulith application modules.
+- Distinguish trace sampling from aggregate metrics and event counters.
+- Recognize scenarios where traces do not appear even though requests executed.
 
-> **Phạm vi phiên bản:** ví dụ dùng Spring Boot 3.5.x với Micrometer Tracing. Property `management.tracing.sampling.probability` nhận giá trị từ `0.0` đến `1.0`, mặc định `0.1` trong tài liệu Spring Boot 3.5. Cấu hình ví dụ dưới đây dành cho local; không lấy sampling 100% làm mặc định cho production nếu chưa đánh giá lưu lượng và chi phí.
+> **Version scope:** examples use Spring Boot 3.5.x with Micrometer Tracing. The `management.tracing.sampling.probability` property accepts values from `0.0` to `1.0`, defaulting to `0.1` in Spring Boot 3.5 documentation. The example configurations below are for local use; do not use 100% sampling as the production default without evaluating traffic and costs.
 
-## 1. Sampling là gì?
+## 1. What is Sampling?
 
-**Sampling** là việc chọn một phần traces/spans để ghi nhận và gửi tới hệ thống quan sát. Một trace có thể bao gồm nhiều span: span HTTP đầu vào, span nghiệp vụ ở module `order`, span lời gọi `inventory`, span thanh toán và các span liên quan đến event listener.
+**Sampling** is selecting a subset of traces/spans to record and send to the observability system. A single trace may contain many spans: the incoming HTTP span, business spans in the `order` module, calls to `inventory`, payment spans, and spans related to event listeners.
 
-Không phải lúc nào hệ thống cũng cần lưu 100% trace. Trong một ứng dụng có hàng nghìn request mỗi giây, lưu toàn bộ spans có thể làm tăng:
+Systems do not always need to store 100% of traces. In an application serving thousands of requests per second, storing every span can increase:
 
-- Băng thông từ ứng dụng tới OpenTelemetry Collector.
-- CPU và bộ nhớ cho việc tạo, batch và export spans.
-- Dung lượng lưu trữ và chi phí truy vấn ở tracing backend.
-- Khối lượng dữ liệu mà đội vận hành phải lọc khi điều tra.
+- Bandwidth from the application to the OpenTelemetry Collector.
+- CPU and memory for creating, batching, and exporting spans.
+- Storage capacity and query costs in the tracing backend.
+- The volume of data operators must filter through during investigations.
 
-Sampling giúp giảm lượng trace cần lưu mà vẫn giữ được một mẫu đại diện để phân tích. Tuy nhiên, nếu sampling quá thấp, một lỗi hiếm gặp có thể không xuất hiện trong dữ liệu được lưu.
+Sampling reduces the number of traces stored while keeping a representative sample for analysis. However, if sampling is too low, a rare failure might never appear in stored data.
 
-### Ví dụ xác suất lấy mẫu
+### Sampling Probability Example
 
-Giả sử ứng dụng nhận 100 request độc lập và sampling probability là `0.1`:
+Suppose an application receives 100 independent requests and sampling probability is `0.1`:
 
-- Mỗi trace có xác suất 10% được chọn.
-- Số trace kỳ vọng được lưu khoảng 10.
-- Không có bảo đảm chính xác cứ 10 request sẽ có một trace.
-- Có thể xuất hiện 7, 9, 12 hoặc số lượng khác tùy quyết định sampling.
+- Each trace has a 10% probability of being selected.
+- The expected number of stored traces is around 10.
+- There is no strict guarantee that exactly 1 out of every 10 requests produces a trace.
+- You may observe 7, 9, 12, or another count depending on sampling decisions.
 
-Khi đặt probability là `1.0`, mọi trace mới thuộc phạm vi sampler đó được chọn. Đây là lựa chọn thuận tiện cho local vì bạn thường muốn tái hiện và xem từng thao tác.
+Setting probability to `1.0` selects every new trace within that sampler's scope. This is convenient locally because you typically want to reproduce and inspect every operation.
 
-| Probability | Ý nghĩa | Mục đích thường gặp |
+| Probability | Meaning | Common purpose |
 | ---: | --- | --- |
-| `0.0` | Không chọn trace gốc nào theo sampler tỷ lệ | Kiểm thử trường hợp không export trace |
-| `0.1` | Chọn khoảng 10% trace | Mặc định Spring Boot 3.5 |
-| `0.5` | Chọn khoảng 50% trace | Thử nghiệm tải vừa phải |
-| `1.0` | Chọn 100% trace | Local, test và điều tra có kiểm soát |
+| `0.0` | Selects no root traces under the ratio sampler | Testing non-export behavior |
+| `0.1` | Selects roughly 10% of traces | Spring Boot 3.5 default |
+| `0.5` | Selects roughly 50% of traces | Moderate load testing |
+| `1.0` | Selects 100% of traces | Local, tests, and controlled investigations |
 
-Các tỷ lệ trên mô tả xác suất của sampler, không phải tỷ lệ chính xác trên một nhóm request nhỏ.
+These ratios describe sampler probabilities, not exact counts over small batches of requests.
 
-## 2. Cấu hình sampling 100% cho local
+## 2. Configuring 100% Sampling for Local
 
-Trong Spring Boot, đặt property dưới `management.tracing.sampling.probability`.
+In Spring Boot, configure the property under `management.tracing.sampling.probability`.
 
-Tạo hoặc cập nhật file `src/main/resources/application-local.yml`:
+Create or update `src/main/resources/application-local.yml`:
 
 ```yaml
 spring:
@@ -68,11 +68,11 @@ management:
       probability: 1.0
 ```
 
-Property này yêu cầu Spring Boot chọn mọi trace mới theo cấu hình sampling probability. Bạn không cần tự viết sampler chỉ để bật 100% cho local.
+This property tells Spring Boot to select every new trace according to the sampling probability setting. You do not need to write a custom sampler just to turn on 100% locally.
 
-Nếu muốn cấu hình chung cho tất cả môi trường, có thể đặt trong `application.yml`, nhưng thông thường nên để sampling 100% trong profile local nhằm tránh vô tình áp dụng sang staging/production.
+If you wanted a shared setting across all environments, you could put it in `application.yml`, though normally 100% sampling should stay inside the local profile to avoid accidentally applying it to staging/production.
 
-Ví dụ file `application.yml` giữ mặc định:
+Example `application.yml` keeping the default:
 
 ```yaml
 spring:
@@ -85,7 +85,7 @@ management:
       probability: 0.1
 ```
 
-Và file `application-local.yml` ghi đè:
+And `application-local.yml` overriding it:
 
 ```yaml
 management:
@@ -94,45 +94,45 @@ management:
       probability: 1.0
 ```
 
-Khi profile `local` được kích hoạt, giá trị `1.0` từ file profile sẽ ghi đè giá trị nền `0.1`.
+When the `local` profile is active, `1.0` from the profile file overrides the base `0.1` value.
 
-### Chạy ứng dụng với profile local
+### Running the Application with the Local Profile
 
-Với Maven Wrapper trên Linux/macOS:
+With Maven Wrapper on Linux/macOS:
 
 ```bash
 ./mvnw spring-boot:run -Dspring-boot.run.profiles=local
 ```
 
-Trên Windows PowerShell, dùng:
+On Windows PowerShell, use:
 
 ```powershell
 .\mvnw.cmd spring-boot:run -Dspring-boot.run.profiles=local
 ```
 
-Nếu chạy JAR đã build:
+If running a built JAR:
 
 ```bash
 java -jar target/shop-modulith.jar --spring.profiles.active=local
 ```
 
-Xác nhận profile `local` thực sự active qua log khởi động hoặc cấu hình deploy. Nếu biến môi trường hay tham số command line ghi đè property, giá trị runtime có thể khác file YAML.
+Confirm that the `local` profile is actually active via startup logs or deployment config. If environment variables or command-line arguments override the property, the runtime value may differ from the YAML file.
 
-### Cần có tracing pipeline
+### A Tracing Pipeline is Required
 
-Sampling 100% chỉ quyết định trace nào được chọn. Để nhìn thấy trace trong UI, ứng dụng vẫn cần các thành phần phù hợp:
+100% sampling only decides which traces are selected. To see traces in the UI, the application still needs the appropriate components:
 
-- Spring Boot Actuator và Micrometer Tracing.
-- Tracing bridge, ví dụ `micrometer-tracing-bridge-otel`.
-- Exporter tương ứng, ví dụ OTLP hoặc Zipkin exporter.
-- Collector/backend đang chạy và có thể truy cập.
-- Instrumentation tạo ra observations/spans cho thao tác đang kiểm tra.
+- Spring Boot Actuator and Micrometer Tracing.
+- A tracing bridge, such as `micrometer-tracing-bridge-otel`.
+- A matching exporter, such as an OTLP or Zipkin exporter.
+- A running and reachable collector/backend.
+- Instrumentation producing observations/spans for the operations being tested.
 
-Nếu thiếu exporter hoặc backend, tăng sampling lên `1.0` không tự tạo ra giao diện trace.
+Without an exporter or backend, raising sampling to `1.0` will not create a trace UI on its own.
 
-## 3. Chạy thử luồng qua các module
+## 3. Testing a Flow Across Modules
 
-Giả sử ứng dụng Spring Modulith có các module:
+Suppose a Spring Modulith application has these modules:
 
 ```text
 com.example.shop
@@ -142,7 +142,7 @@ com.example.shop
 └── notification
 ```
 
-Một request đặt hàng có thể đi qua:
+An order request might travel through:
 
 ```mermaid
 flowchart LR
@@ -155,7 +155,7 @@ flowchart LR
     E -.-> N["notification"]
 ```
 
-Khi tracing đã được cấu hình và các ranh giới tương ứng được instrument, một trace minh họa có thể trông như sau:
+When tracing is configured and the corresponding boundaries are instrumented, an illustrative trace may look like this:
 
 ```text
 Trace T1
@@ -166,137 +166,137 @@ Trace T1
         └── event.publish OrderPlaced
 ```
 
-Với listener `notification` chạy bất đồng bộ, span có thể nằm trong cùng trace nếu context được truyền đúng, hoặc xuất hiện trong trace khác tùy thiết kế xử lý sự kiện. Sampling không tự nối các trace khác nhau thành một trace.
+If the `notification` listener runs asynchronously, its span may reside in the same trace if context is propagated properly, or appear in a separate trace depending on the event-processing design. Sampling does not automatically merge separate traces into one.
 
-### Các bước thử local
+### Local Verification Steps
 
-1. Khởi động trace backend hoặc OpenTelemetry Collector.
-2. Chạy ứng dụng với profile `local`.
-3. Gửi một request `POST /orders` có dữ liệu thử nghiệm.
-4. Lấy trace ID từ log correlation hoặc response/debug context nếu ứng dụng cung cấp.
-5. Mở tracing backend, tìm theo `service.name` hoặc trace ID.
-6. Kiểm tra span HTTP, span nghiệp vụ và các module calls đã được instrument.
-7. Lặp lại với request lỗi để quan sát exception/status trong trace.
+1. Start the trace backend or OpenTelemetry Collector.
+2. Run the application with the `local` profile.
+3. Send a `POST /orders` request with test data.
+4. Retrieve the trace ID from log correlation or response/debug context if provided by the application.
+5. Open the tracing backend and search by `service.name` or trace ID.
+6. Verify the HTTP span, business spans, and instrumented module calls.
+7. Repeat with a failing request to observe exceptions/status inside the trace.
 
-Spring Boot tự động thêm correlation ID gồm `traceId` và `spanId` vào log khi Micrometer Tracing được cấu hình theo mặc định. Nhờ đó, có thể đối chiếu log với trace cụ thể.
+Spring Boot automatically adds correlation IDs including `traceId` and `spanId` to logs when Micrometer Tracing is configured with defaults. This allows cross-referencing logs with a specific trace.
 
-**Lưu ý:** không phải mọi method Java đều tự tạo span. Nếu không thấy span `inventory.reserve`, hãy kiểm tra instrumentation và cách gọi API module. Đừng mặc định đó là lỗi sampling.
+**Note:** not every Java method automatically creates a span. If you do not see an `inventory.reserve` span, check instrumentation and how the module API is invoked. Do not assume it is a sampling bug by default.
 
-## 4. Head sampling và trace-level decision
+## 4. Head Sampling and Trace-Level Decisions
 
-Spring Boot property `management.tracing.sampling.probability` thường được dùng để cấu hình xác suất lấy mẫu ở phía ứng dụng. Đây là một dạng **head sampling**: quyết định được đưa ra sớm, khi trace bắt đầu, trước khi biết toàn bộ kết quả của request.
+The Spring Boot property `management.tracing.sampling.probability` is typically used to configure application-side sampling probability. This is a form of **head sampling**: the decision is made early, when the trace starts, before knowing the final outcome of the request.
 
-Ví dụ:
+For example:
 
 ```mermaid
 flowchart TD
-    A["Request bắt đầu"] --> B["Tạo root span / trace ID"]
-    B --> C{"Sampler quyết định"}
-    C -->|"Sampled"| D["Ghi nhận spans và export"]
-    C -->|"Not sampled"| E["Không export trace"]
-    D --> F["Các span con theo sampling context"]
+    A["Request starts"] --> B["Create root span / trace ID"]
+    B --> C{"Sampler decides"}
+    C -->|"Sampled"| D["Record spans and export"]
+    C -->|"Not sampled"| E["Do not export trace"]
+    D --> F["Child spans follow sampling context"]
 ```
 
-Head sampling có ưu điểm:
+Head sampling has advantages:
 
-- Quyết định sớm, dễ cấu hình.
-- Giảm lượng spans cần xử lý và gửi đi.
-- Thường giúp giữ tính nhất quán ở cấp trace nếu quyết định được truyền theo parent context.
+- Early decision, simple to configure.
+- Reduces the volume of spans processed and shipped.
+- Typically preserves trace-level consistency when the decision is propagated via parent context.
 
-Giới hạn chính: sampler chưa biết request sẽ thành công, thất bại hay mất bao lâu khi đưa ra quyết định. Vì vậy, với sampling 10%, một trace có lỗi vẫn có thể bị loại nếu quyết định ban đầu không chọn nó.
+Key limitation: the sampler does not yet know whether the request will succeed, fail, or take a long time when making its decision. Thus, at 10% sampling, an error trace can still be dropped if the initial decision did not select it.
 
-Trong local, sampling 100% giúp tránh bỏ lỡ request thử nghiệm do xác suất. Trong production, lựa chọn tỷ lệ cần dựa vào lưu lượng, chi phí, nhu cầu điều tra và chính sách lưu trữ.
+Locally, 100% sampling prevents missing test requests due to probability. In production, choosing a ratio must balance traffic, cost, investigative needs, and retention policies.
 
-## 5. Parent-based sampling và trace flags
+## 5. Parent-Based Sampling and Trace Flags
 
-Trong hệ thống có nhiều service, một trace có thể bắt đầu ở gateway rồi truyền sang ứng dụng Spring Boot. Service nhận request đọc tracing context từ header, phổ biến là W3C `traceparent`.
+In multi-service systems, a trace may begin at a gateway and pass into a Spring Boot application. The receiving service reads tracing context from headers, commonly W3C `traceparent`.
 
-Một `traceparent` có cấu trúc minh họa:
+An illustrative `traceparent` has the structure:
 
 ```text
 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01
 ```
 
-Các phần:
+Its parts:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| `00` đầu tiên | Phiên bản của định dạng Trace Context |
+| Leading `00` | Trace Context format version |
 | `4bf9...4736` | Trace ID |
 | `00f0...02b7` | Parent Span ID |
-| `01` cuối | Trace flags; bit sampled được bật |
+| Trailing `01` | Trace flags; sampled bit is enabled |
 
-Trong byte flags, bit thấp nhất (`0x01`) biểu thị sampled flag. Ví dụ `01` có bit sampled được bật; `00` biểu thị bit này không bật.
+In the flags byte, the least significant bit (`0x01`) represents the sampled flag. For instance, `01` has the sampled bit set; `00` means this bit is unset.
 
-**Parent-based sampler** quyết định theo trạng thái của parent span:
+A **parent-based sampler** decides based on the parent span's state:
 
-- Không có parent: dùng root sampler để quyết định.
-- Parent đã sampled: thông thường child tiếp tục sampled.
-- Parent không sampled: thông thường child không sampled.
-- Remote parent và local parent có thể có nhánh cấu hình riêng.
+- No parent: uses the root sampler to decide.
+- Parent sampled: normally the child continues being sampled.
+- Parent not sampled: normally the child is not sampled.
+- Remote parents and local parents can have separate configuration branches.
 
-Cách này giúp các service không tự quyết định trái ngược nhau, tránh một trace bị ghi một phần ở service đầu nhưng mất phần tiếp theo ở service sau.
+This keeps services from making contradictory decisions, avoiding traces recorded partially in an upstream service while missing downstream segments.
 
-### Điều này có nghĩa gì với local?
+### What Does This Mean Locally?
 
-Nếu bạn gọi trực tiếp ứng dụng local mà không có incoming `traceparent`, request thường tạo root trace mới và sampling probability của ứng dụng được dùng để quyết định.
+If you call the local application directly with no incoming `traceparent`, the request usually starts a new root trace and the application's sampling probability decides.
 
-Nếu bạn gọi qua gateway hoặc test harness đã gửi `traceparent`, parent-based policy có thể tôn trọng sampled flag từ upstream. Do đó, dù local đặt probability `1.0`, một parent không sampled vẫn có thể khiến child không được ghi nhận nếu sampler đang dùng chính sách parent-based tương ứng.
+If you call through a gateway or test harness that already sends `traceparent`, a parent-based policy may respect the upstream sampled flag. Therefore, even if local sets probability to `1.0`, an unsampled parent can still prevent children from being recorded when using a matching parent-based policy.
 
-Khi kiểm thử, hãy thử cả hai trường hợp:
+When testing, try both cases:
 
-1. Request không có header `traceparent`: ứng dụng tạo root trace và dùng sampling local.
-2. Request có header `traceparent` với sampled flag bật/tắt: quan sát hành vi theo parent context và sampler được cấu hình.
+1. Request without a `traceparent` header: the application starts a root trace and uses local sampling.
+2. Request with a `traceparent` header with sampled flag on/off: observe behavior according to parent context and configured sampler.
 
-Không tự sửa trace flags trong production để ép trace được ghi; cần hiểu hệ thống upstream và chính sách sampling chung.
+Do not manually rewrite trace flags in production to force traces to record; understand upstream systems and shared sampling policies instead.
 
-## 6. Phân biệt head sampling và tail sampling
+## 6. Distinguishing Head Sampling and Tail Sampling
 
-**Tail sampling** đưa ra quyết định sau khi đã nhận được một phần lớn hoặc toàn bộ spans của trace. Vì đã có thêm dữ liệu, tail sampler có thể chọn theo kết quả cuối:
+**Tail sampling** decides after most or all spans of a trace have been received. Because more data is available, a tail sampler can select based on final outcomes:
 
-- Giữ mọi trace có lỗi.
-- Giữ trace vượt ngưỡng latency.
-- Giữ một tỷ lệ trace thành công.
-- Giữ trace theo thuộc tính hoặc service cụ thể.
+- Keep all traces with errors.
+- Keep traces exceeding a latency threshold.
+- Keep a percentage of successful traces.
+- Keep traces matching specific attributes or services.
 
-So sánh:
+Comparison:
 
-| Tiêu chí | Head sampling | Tail sampling |
+| Criterion | Head sampling | Tail sampling |
 | --- | --- | --- |
-| Thời điểm quyết định | Khi trace bắt đầu | Sau khi Collector nhận spans của trace |
-| Biết lỗi/latency cuối cùng? | Không | Có thể biết nếu đã nhận đủ dữ liệu |
-| Chi phí tại ứng dụng | Thấp hơn, quyết định sớm | Ứng dụng có thể gửi nhiều spans hơn tới Collector |
-| Độ phức tạp vận hành | Thường đơn giản | Cao hơn; cần giữ trạng thái trace trong một khoảng thời gian |
-| Phù hợp | Local, tỷ lệ sampling đơn giản, giảm dữ liệu sớm | Production cần giữ trace lỗi/chậm theo tiêu chí |
+| Decision timing | When the trace starts | After the Collector receives the trace's spans |
+| Knows final error/latency? | No | Can know if enough data has arrived |
+| Application cost | Lower, early decision | Application may send more spans to the Collector |
+| Operational complexity | Usually simple | Higher; must retain trace state for a duration |
+| Best suited for | Local, simple ratio sampling, early data reduction | Production needing to keep error/slow traces by criteria |
 
-Một cấu hình tail sampling có thể dùng Collector processor `tail_sampling`, nhưng cần cấu hình pipeline, decision wait, policies và khả năng xử lý dữ liệu. Các spans của cùng một trace phải được định tuyến tới cùng tail-sampling decision point; nếu spans bị chia sang nhiều Collector không có cơ chế phân phối phù hợp, quyết định có thể thiếu dữ liệu.
+A tail-sampling setup can use the Collector `tail_sampling` processor, though it requires configuring pipelines, decision wait, policies, and capacity. Spans belonging to the same trace must be routed to the same tail-sampling decision point; if spans are scattered across multiple Collectors without proper distribution, decisions may lack complete data.
 
-### Vì sao local thường không cần tail sampling?
+### Why Does Local Usually Not Need Tail Sampling?
 
-Trong local, mục tiêu thường là xem trace của request bạn vừa tạo. Cấu hình head sampling 100% dễ hiểu, ít thành phần và giúp kiểm tra instrumentation. Tail sampling chỉ đáng thêm khi bạn đang thực hành chính sách giữ trace theo lỗi/latency hoặc kiểm thử chính pipeline sampling của Collector.
+Locally, the goal is usually to inspect the trace of a request you just sent. A 100% head-sampling config is easy to understand, involves fewer moving parts, and helps verify instrumentation. Tail sampling is only worth adding locally when practicing error/latency retention policies or testing the Collector sampling pipeline itself.
 
-Một lưu ý quan trọng: nếu ứng dụng đã head-sample bỏ trace trước khi export, Collector không thể khôi phục những spans đó để tail-sample sau này. Muốn tail sampling quyết định dựa trên toàn bộ trace, phải bảo đảm dữ liệu cần thiết đến được tail sampler.
+An important note: if the application already head-dropped a trace before export, the Collector cannot recover those spans to tail-sample later. For tail sampling to decide on complete traces, required span data must reach the tail sampler.
 
-## 7. Sampling không làm giảm metrics và event counters
+## 7. Sampling Does Not Reduce Metrics and Event Counters
 
-Sampling traces không đồng nghĩa sampling mọi tín hiệu observability.
+Sampling traces does not mean sampling all observability signals.
 
-| Tín hiệu | Sampling trace có ảnh hưởng trực tiếp? | Ví dụ |
+| Signal | Directly affected by trace sampling? | Examples |
 | --- | --- | --- |
-| Traces/spans | Có | Chỉ một phần trace được ghi và export |
-| Micrometer counters/timers | Không, theo cấu hình trace sampling thông thường | HTTP request count, latency metrics |
-| Spring Modulith event metrics | Không | `module.events.published` |
-| Application logs | Không tự động | Log nghiệp vụ, log lỗi, log correlation |
+| Traces/spans | Yes | Only a subset of traces is recorded and exported |
+| Micrometer counters/timers | No, under standard trace sampling configs | HTTP request count, latency metrics |
+| Spring Modulith event metrics | No | `module.events.published` |
+| Application logs | Not automatically | Business logs, error logs, correlation logs |
 
-Ví dụ, ứng dụng phát 100 event `OrderPlaced`. Counter `module.events.published` vẫn có thể ghi nhận các lần publication theo instrumentation, trong khi tracing chỉ export 10% trace liên quan. Không được dùng số trace lưu trong backend để suy ra chính xác số event đã phát.
+For example, an application publishes 100 `OrderPlaced` events. The `module.events.published` counter can still record all publications via instrumentation, while tracing exports only 10% of related traces. Never use trace counts stored in the backend to deduce exact counts of published events.
 
-Metrics tổng hợp là nguồn thích hợp để theo dõi lưu lượng, tỷ lệ lỗi và xu hướng. Traces là mẫu chi tiết để điều tra một lần thực thi. Hai tín hiệu bổ sung cho nhau.
+Aggregate metrics are the proper source for monitoring traffic, error rates, and trends. Traces are detailed samples for investigating individual executions. Both signals complement each other.
 
-## 8. Profile local và cấu hình các môi trường khác
+## 8. Local Profile and Configurations for Other Environments
 
-Cấu hình sampling nên được quản lý theo profile để tránh vô tình chạy 100% trong production.
+Sampling configuration should be managed per profile to prevent accidentally running 100% in production.
 
-Ví dụ:
+For example:
 
 ```yaml
 # application.yml
@@ -330,37 +330,37 @@ management:
       probability: 0.05
 ```
 
-Các tỷ lệ staging/production chỉ là ví dụ để minh họa cách tách cấu hình. Không có một con số phù hợp với mọi hệ thống. Tỷ lệ production cần dựa vào số trace mỗi giây, dung lượng Collector/backend, retention, chi phí và yêu cầu tuân thủ.
+The staging/production ratios are only examples to illustrate profile separation. No single number fits every system. Production rates must be based on traces per second, Collector/backend capacity, retention, cost, and compliance requirements.
 
-Nếu triển khai nhiều replica, mỗi instance có cùng sampling configuration nhưng mỗi request vẫn được quyết định theo trace context của nó. Đừng tính rằng “5% của mỗi instance” luôn cho ra đúng 5% trong một cửa sổ nhỏ; đây là tỷ lệ kỳ vọng trên tập đủ lớn.
+When running multiple replicas, each instance shares the same sampling configuration while each request is still decided according to its trace context. Do not assume "5% per instance" always yields an exact 5% in a small window; it is an expected rate over a sufficiently large set.
 
-### Cấp sampling qua biến môi trường
+### Setting Sampling via Environment Variables
 
-Spring Boot hỗ trợ relaxed binding từ biến môi trường sang property. Với `management.tracing.sampling.probability`, tên biến tương ứng là `MANAGEMENT_TRACING_SAMPLING_PROBABILITY`.
+Spring Boot supports relaxed binding from environment variables to properties. For `management.tracing.sampling.probability`, the corresponding variable name is `MANAGEMENT_TRACING_SAMPLING_PROBABILITY`.
 
-Trên Linux/macOS:
+On Linux/macOS:
 
 ```bash
 export MANAGEMENT_TRACING_SAMPLING_PROBABILITY=1.0
 ./mvnw spring-boot:run -Dspring-boot.run.profiles=local
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 $env:MANAGEMENT_TRACING_SAMPLING_PROBABILITY = "1.0"
 .\mvnw.cmd spring-boot:run -Dspring-boot.run.profiles=local
 ```
 
-Giá trị từ biến môi trường có thể ghi đè YAML theo thứ tự ưu tiên cấu hình của Spring Boot. Sau khi khởi động, xác nhận profile và giá trị thực tế đã được nạp; đừng giả định file YAML là nguồn duy nhất.
+Environment variable values can override YAML according to Spring Boot's property precedence. After startup, verify the active profile and effective runtime value; do not assume YAML files are the sole source of truth.
 
-Không dùng `1.0` như giá trị fallback chung nếu cùng một artifact được deploy ở nhiều môi trường.
+Do not use `1.0` as a global fallback if the same artifact is deployed across multiple environments.
 
-## 9. Thực hành sampling trong local
+## 9. Hands-On Local Sampling
 
-### Bước 1 — Kiểm tra dependency
+### Step 1 — Check Dependencies
 
-Ứng dụng cần Actuator, Micrometer Tracing bridge và exporter phù hợp với backend. Ví dụ với OpenTelemetry/OTLP:
+The application needs Actuator, a Micrometer Tracing bridge, and an exporter matching your backend. Example with OpenTelemetry/OTLP:
 
 ```xml
 <dependencies>
@@ -379,9 +379,9 @@ Không dùng `1.0` như giá trị fallback chung nếu cùng một artifact đ�
 </dependencies>
 ```
 
-Version nên do Spring Boot BOM quản lý. Nếu Spring Modulith cung cấp module instrumentation qua starter Insight trong dòng version bạn đang dùng, thêm dependency đó để quan sát các ranh giới module tương ứng. Exporter không tự tạo spans; nó chỉ gửi spans đã được tạo và chọn để export.
+Versions should be managed by the Spring Boot BOM. If Spring Modulith provides module instrumentation via the Insight starter in your release line, add that dependency to observe the corresponding module boundaries. Exporters do not create spans on their own; they only ship spans that were created and selected for export.
 
-### Bước 2 — Cấu hình sampling
+### Step 2 — Configure Sampling
 
 ```yaml
 # application-local.yml
@@ -391,17 +391,17 @@ management:
       probability: 1.0
 ```
 
-### Bước 3 — Khởi động backend và ứng dụng
+### Step 3 — Start Backend and Application
 
-Khởi động OpenTelemetry Collector/trace backend theo cấu hình dự án. Xác nhận endpoint export có thể truy cập trước khi kiểm tra sampling. Nếu dùng OTLP, endpoint/transport phải khớp với receiver HTTP hoặc gRPC.
+Start the OpenTelemetry Collector/trace backend according to your project setup. Confirm the export endpoint is reachable before testing sampling. When using OTLP, the endpoint/transport must match the HTTP or gRPC receiver.
 
-### Bước 4 — Gửi nhiều request có thể nhận diện
+### Step 4 — Send Multiple Identifiable Requests
 
-Gửi 5 request thử, mỗi request dùng một mã đơn hàng giả lập khác nhau. Lưu trace ID hoặc correlation ID tương ứng. Với sampling 100% và pipeline hoạt động, các trace mới được tạo trong ứng dụng phải xuất hiện ở backend.
+Send 5 test requests, each using a distinct synthetic order code. Save the corresponding trace IDs or correlation IDs. With 100% sampling and a working pipeline, the new traces created inside the application should appear in the backend.
 
-### Bước 5 — Giảm sampling để quan sát khác biệt
+### Step 5 — Lower Sampling to Observe the Difference
 
-Đổi tạm thành:
+Temporarily change to:
 
 ```yaml
 management:
@@ -410,88 +410,88 @@ management:
       probability: 0.1
 ```
 
-Khởi động lại ứng dụng hoặc bảo đảm cấu hình mới thực sự được nạp, sau đó gửi một tập request lớn hơn. Số trace được lưu sẽ dao động quanh tỷ lệ 10%, không nhất thiết đúng chính xác 1 trên 10 ở một tập nhỏ.
+Restart the application or ensure the new configuration is loaded, then send a larger batch of requests. Retained trace counts will fluctuate around 10%, not necessarily matching exactly 1 in 10 over a small batch.
 
-### Bước 6 — Kiểm tra log và trace
+### Step 6 — Check Logs and Traces
 
-Đối chiếu:
+Compare:
 
-- Log có `traceId`/`spanId` hay không.
-- Trace backend có trace tương ứng hay không.
-- Span của module đã instrument có quan hệ cha-con đúng không.
-- Request không được sample có còn chạy nghiệp vụ bình thường không.
+- Whether logs contain `traceId`/`spanId`.
+- Whether the trace backend holds the matching trace.
+- Whether instrumented module spans show proper parent-child relationships.
+- Whether unsampled requests still execute business logic normally.
 
-Sampling chỉ quyết định dữ liệu trace có được ghi/export theo policy hay không; nó không được dùng để bật/tắt logic nghiệp vụ.
+Sampling only decides whether trace data is recorded/exported per policy; it must never be used to toggle business logic.
 
-## 10. Các nguyên nhân khiến trace local không xuất hiện
+## 10. Reasons Local Traces Fail to Appear
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 | --- | --- | --- |
-| Request chạy nhưng không có trace | Sampling thấp hoặc cấu hình profile chưa active | Xác nhận `local` active và probability thực tế |
-| Đặt `1.0` nhưng backend vẫn trống | Thiếu bridge/exporter hoặc Collector không nhận dữ liệu | Kiểm tra dependency, endpoint và log exporter/Collector |
-| Có trace HTTP nhưng thiếu span module | Module boundary chưa được instrument hoặc code path không đi qua API đó | Kiểm tra Spring Modulith Insight và đường gọi |
-| Trace ở service đầu nhưng mất ở service sau | Context/traceparent không được truyền hoặc parent không sampled | Kiểm tra propagation headers và parent sampler |
-| Chỉ thấy một số request trong thử nghiệm | Sampling chưa phải 1.0, parent context không sampled hoặc có filter khác | Kiểm tra cấu hình runtime và trace flags |
-| Thấy log correlation nhưng không có trace backend | Trace có thể chưa được export hoặc backend query sai | Kiểm tra exporter, collector và service/resource name |
-| Không thấy listener async trong trace gốc | Listener chạy bất đồng bộ, context không được truyền hoặc tạo trace khác | Kiểm tra executor/message propagation và event ID |
-| Trace xuất hiện trễ | Exporter batch/flush theo lịch hoặc backend ingest chậm | Kiểm tra batch delay, timeout và Collector pipeline |
-| Trace lặp hoặc thiếu span sau retry | Mỗi lần retry có thể tạo execution/trace riêng | Đối chiếu trace ID, event ID và mã nghiệp vụ |
+| Request runs but no trace appears | Low sampling or profile config not active | Confirm `local` is active and check effective probability |
+| Set to `1.0` yet backend stays empty | Missing bridge/exporter or Collector not receiving data | Check dependencies, endpoint, and exporter/Collector logs |
+| HTTP trace present but missing module spans | Module boundary not instrumented or code path bypassed that API | Check Spring Modulith Insight and call path |
+| Trace at first service but missing downstream | Context/`traceparent` not propagated or parent unsampled | Inspect propagation headers and parent sampler |
+| Only some test requests appear | Sampling is not 1.0, unsampled parent context, or another filter | Check runtime config and trace flags |
+| Correlation logs present but no trace in backend | Trace not exported or wrong backend query | Check exporter, collector, and service/resource name |
+| Async listener missing from root trace | Listener runs async, context not propagated, or new trace created | Check executor/message propagation and event ID |
+| Traces appear late | Scheduled exporter batch/flush or slow backend ingest | Check batch delay, timeout, and Collector pipeline |
+| Duplicate or missing spans after retry | Each retry may start its own execution/trace | Cross-reference trace ID, event ID, and business key |
 
-### Quy trình kiểm tra nhanh
+### Quick Diagnostic Flowchart
 
 ```mermaid
 flowchart TD
-    A["Không thấy trace local"] --> B{"Profile local đang active?"}
-    B -->|Không| C["Kích hoạt profile local và kiểm tra property"]
-    B -->|Có| D{"Sampling probability = 1.0?"}
-    D -->|Không| E["Kiểm tra YAML, env và command-line override"]
-    D -->|Có| F{"Ứng dụng có tạo span?"}
-    F -->|Không| G["Kiểm tra instrumentation/Observation"]
-    F -->|Có| H{"Exporter/Collector nhận được?"}
-    H -->|Không| I["Kiểm tra bridge, exporter, endpoint, network"]
-    H -->|Có| J["Kiểm tra backend query, service name và ingest"]
+    A["No local trace visible"] --> B{"Is local profile active?"}
+    B -->|No| C["Activate local profile and check properties"]
+    B -->|Yes| D{"Sampling probability = 1.0?"}
+    D -->|No| E["Check YAML, env, and command-line overrides"]
+    D -->|Yes| F{"Does app create spans?"}
+    F -->|No| G["Check instrumentation/Observation"]
+    F -->|Yes| H{"Does Exporter/Collector receive them?"}
+    H -->|No| I["Check bridge, exporter, endpoint, network"]
+    H -->|Yes| J["Check backend query, service name, and ingest"]
 ```
 
-Đừng tăng sampling nhiều lần nếu nguyên nhân thực tế là thiếu exporter, sai endpoint hoặc chưa có instrumentation. Sampling không thể sửa những lỗi ở các tầng đó.
+Do not repeatedly raise sampling if the real root cause is a missing exporter, wrong endpoint, or absent instrumentation. Sampling cannot fix errors in those layers.
 
-## 11. Lưu ý khi dùng local 100% sampling
+## 11. Precautions When Using 100% Local Sampling
 
-Sampling 100% rất hữu ích cho phát triển nhưng có thể tạo nhiều dữ liệu khi ứng dụng chạy load test hoặc vòng lặp gọi API liên tục.
+100% sampling is very helpful for development, though it can generate large volumes of data if the application runs load tests or continuous API loops.
 
-Một số nguyên tắc:
+Key guidelines:
 
-- Chỉ bật 100% trong môi trường local hoặc test có phạm vi rõ.
-- Không gửi dữ liệu khách hàng thật hoặc thông tin nhạy cảm vào trace chỉ vì đang lấy mẫu đầy đủ.
-- Dùng dữ liệu giả lập và request có thể nhận diện để tìm trace nhanh.
-- Tắt load generator và tác vụ lặp khi không cần, tránh làm đầy backend local.
-- Khi debug xong, kiểm tra profile đang active trước khi deploy.
-- Không dựa vào sampling để tính số request hoặc số event; dùng metrics tổng hợp cho mục tiêu đó.
+- Only enable 100% in local or tightly scoped test environments.
+- Never send real customer data or sensitive information into traces just because full sampling is enabled.
+- Use synthetic data and recognizable request attributes to locate traces quickly.
+- Stop load generators and repeating jobs when no longer needed so the local backend does not fill up.
+- When finished debugging, verify active profiles before deploying.
+- Do not rely on sampling to count requests or events; use aggregate metrics for that goal.
 
-Nếu cần quan sát một lỗi hiếm trong staging/production, có thể cân nhắc tail sampling hoặc chính sách sampling có tiêu chí, thay vì tăng tỷ lệ toàn bộ traffic lên 100% trong thời gian dài. Tail sampling có chi phí vận hành và yêu cầu dữ liệu spans đến Collector trước khi quyết định.
+If you need to observe a rare error in staging/production, consider tail sampling or criteria-based sampling policies rather than raising overall traffic sampling to 100% for extended periods. Tail sampling carries operational overhead and requires span data to reach the Collector before a decision is made.
 
-## 12. Bài thực hành tự kiểm tra
+## 12. Self-Check Lab Exercise
 
-**Bối cảnh:** ứng dụng Spring Modulith có module `order`, `inventory`, `payment` và `notification`. Bạn muốn nhìn đầy đủ trace của một luồng đặt hàng trên máy local.
+**Context:** a Spring Modulith application has `order`, `inventory`, `payment`, and `notification` modules. You want to view the complete trace of an order flow locally.
 
-1. Cấu hình `application-local.yml` với `management.tracing.sampling.probability: 1.0`.
-2. Khởi động ứng dụng với profile `local`, xác nhận giá trị sampling đã được nạp.
-3. Gửi một request đặt hàng thành công và một request có lỗi thanh toán.
-4. Tìm hai trace trong backend; kiểm tra HTTP span, span của `order` và các module calls đã được instrument.
-5. Phát `OrderPlaced`; kiểm tra listener `notification` có cùng trace hay không. Nếu khác trace, kiểm tra context propagation và event correlation.
-6. Đổi sampling về `0.1`, gửi một tập request thử đủ lớn và so sánh số trace được lưu với số request đã gửi.
-7. Xác nhận event counter `module.events.published` vẫn phản ánh publication theo instrumentation, không giảm theo tỷ lệ trace sampling.
-8. Gửi request có `traceparent` sampled flag bật và tắt để quan sát ảnh hưởng của parent-based policy nếu hệ thống đang sử dụng sampler đó.
-9. Viết checklist trước khi commit: local profile không bị dùng cho production, exporter/backend hoạt động, dữ liệu trace không chứa thông tin nhạy cảm, và sampling đã được chọn theo mục đích.
+1. Configure `application-local.yml` with `management.tracing.sampling.probability: 1.0`.
+2. Start the application with the `local` profile and confirm the sampling value is loaded.
+3. Send one successful order request and one request with a payment failure.
+4. Locate both traces in the backend; inspect the HTTP span, the `order` span, and instrumented module calls.
+5. Publish `OrderPlaced`; check whether the `notification` listener shares the same trace. If it is in a different trace, check context propagation and event correlation.
+6. Change sampling to `0.1`, send a sufficiently large batch of test requests, and compare stored traces against sent requests.
+7. Confirm the `module.events.published` event counter still reflects publications via instrumentation without shrinking by the trace sampling ratio.
+8. Send requests with `traceparent` sampled flag on and off to observe the effect of a parent-based policy if the system uses one.
+9. Write a pre-commit checklist: local profile is not used for production, exporter/backend are working, trace data contains no sensitive info, and sampling matches its intended purpose.
 
-**Kết quả mong đợi:** bạn cấu hình được sampling 100% cho local, tìm được trace của request thử nghiệm, giải thích được vì sao sampling thấp có thể khiến trace không xuất hiện, và phân biệt rõ sampling với instrumentation, propagation và metrics.
+**Expected outcome:** you can configure 100% sampling locally, locate test request traces, explain why low sampling can hide traces, and clearly distinguish sampling from instrumentation, propagation, and metrics.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Boot 3.5 — Tracing](https://docs.spring.io/spring-boot/3.5/reference/actuator/tracing.html): mặc định sampling 10% và cấu hình `management.tracing.sampling.probability`.
-- [Spring Boot 3.5 — Common Application Properties](https://docs.spring.io/spring-boot/3.5/appendix/application-properties/index.html): phạm vi giá trị và giá trị mặc định của sampling probability.
-- [OpenTelemetry — Sampling](https://opentelemetry.io/docs/concepts/sampling/): head sampling, tail sampling, lợi ích và giới hạn.
-- [OpenTelemetry Trace SDK — Sampling](https://opentelemetry.io/docs/specs/otel/trace/sdk/): parent-based sampler, quyết định theo parent và sampled flag.
-- [W3C Trace Context](https://www.w3.org/TR/trace-context/): định dạng `traceparent`, trace ID, parent span ID và trace flags.
-- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): quan sát module và event metrics.
+- [Spring Boot 3.5 — Tracing](https://docs.spring.io/spring-boot/3.5/reference/actuator/tracing.html): default 10% sampling and `management.tracing.sampling.probability` configuration.
+- [Spring Boot 3.5 — Common Application Properties](https://docs.spring.io/spring-boot/3.5/appendix/application-properties/index.html): value range and default value for sampling probability.
+- [OpenTelemetry — Sampling](https://opentelemetry.io/docs/concepts/sampling/): head sampling, tail sampling, benefits, and limitations.
+- [OpenTelemetry Trace SDK — Sampling](https://opentelemetry.io/docs/specs/otel/trace/sdk/): parent-based sampler, parent-based decisions, and sampled flags.
+- [W3C Trace Context](https://www.w3.org/TR/trace-context/): `traceparent` format, trace ID, parent span ID, and trace flags.
+- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): module observability and event metrics.
 
-**Ghi nhớ:** local thường đặt sampling probability `1.0` để không bỏ lỡ trace của request thử nghiệm. Hãy xác nhận profile, parent context, instrumentation, exporter và backend; trace không xuất hiện không phải lúc nào cũng do sampling.
+**Takeaway:** local environments typically set sampling probability to `1.0` to avoid missing traces for test requests. Verify active profiles, parent context, instrumentation, exporter, and backend; a missing trace is not always caused by sampling.

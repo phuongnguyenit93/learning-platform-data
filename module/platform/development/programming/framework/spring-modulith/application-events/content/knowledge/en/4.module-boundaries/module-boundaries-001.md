@@ -1,124 +1,124 @@
-# Xác định boundary trong Spring Modulith
+# Defining Boundaries in Spring Modulith
 
-## 1. Boundary là gì và vì sao phải xác định trước khi dùng application events?
+## 1. What is a boundary and why must it be defined before using application events?
 
-Trong Spring Modulith, **module boundary** (ranh giới module) xác định một phần nghiệp vụ **sở hữu trách nhiệm nào, dữ liệu nào, hành vi nào** và **những điểm tương tác nào được phép công bố** cho phần còn lại của ứng dụng. Một boundary tốt cho phép thay đổi quy tắc nội bộ của một module mà ít ảnh hưởng đến các module khác.
+In Spring Modulith, a **module boundary** defines which business area **owns which responsibilities, which data, which behaviors**, and **which interaction points are allowed to be exposed** to the rest of the application. A good boundary makes it possible to change the internal rules of one module with minimal impact on other modules.
 
-Ví dụ, trong ứng dụng bán hàng:
+For example, in a retail application:
 
-- `orders` quyết định một đơn hàng có thể được xác nhận hay hủy.
-- `inventory` quyết định hàng có còn và việc giữ chỗ tồn kho có hợp lệ không.
-- `notifications` quyết định nội dung và phương thức gửi thông báo.
-- `reporting` xây dựng số liệu từ các sự kiện nghiệp vụ.
+- `orders` decides whether an order can be confirmed or cancelled.
+- `inventory` decides whether stock is available and whether a stock reservation is valid.
+- `notifications` decides the content and delivery method for notifications.
+- `reporting` builds metrics from business events.
 
-Trong kiến trúc modular monolith, các module thường vẫn chạy trong **một tiến trình Spring Boot** và có thể sử dụng cùng hạ tầng database. Tuy nhiên, dùng chung tiến trình **không đồng nghĩa với việc module nào cũng được truy cập trực tiếp vào lớp, repository hoặc bảng dữ liệu của module khác**. Ranh giới là cam kết kiến trúc về quyền sở hữu và cách phối hợp.
+In a modular monolith architecture, modules usually still run within **a single Spring Boot process** and may share the same database infrastructure. However, sharing a process **does not mean every module can directly access classes, repositories, or database tables belonging to another module**. A boundary is an architectural commitment regarding ownership and coordination.
 
-Đối với dịch vụ học `SPRING_MODULITH_APPLICATION_EVENTS`, mục tiêu cuối cùng là tổ chức giao tiếp giữa các module bằng **application events** để giảm phụ thuộc và bảo vệ ranh giới nghiệp vụ. Vì vậy, việc xác định boundary phải diễn ra trước khi quyết định nơi đặt `ApplicationEventPublisher`, các listener, event contract hoặc cơ chế retry.
+For the `SPRING_MODULITH_APPLICATION_EVENTS` learning service, the ultimate goal is to organize inter-module communication using **application events** to reduce coupling and protect business boundaries. Therefore, defining boundaries must happen before deciding where to place `ApplicationEventPublisher`, listeners, event contracts, or retry mechanisms.
 
-Một boundary có thể được xem theo năm chiều:
+A boundary can be viewed along five dimensions:
 
-| Chiều | Câu hỏi cần trả lời | Ví dụ |
+| Dimension | Question to answer | Example |
 | --- | --- | --- |
-| **Năng lực nghiệp vụ** | Module chịu trách nhiệm quyết định điều gì? | `orders` quản lý vòng đời đơn hàng |
-| **Quyền sở hữu dữ liệu** | Module nào được phép trực tiếp tạo và cập nhật dữ liệu? | `inventory` quản lý số lượng tồn và reservation |
-| **API công khai** | Module khác được yêu cầu hành vi gì một cách trực tiếp? | `InventoryService.reserve(...)` |
-| **Sự kiện công bố** | Module phát thông báo về sự thật nghiệp vụ nào đã xảy ra? | `OrderConfirmed` |
-| **Nhất quán và lỗi** | Những thay đổi nào phải thành công cùng nhau, thay đổi nào có thể xảy ra sau? | Xác nhận đơn cần giữ hàng; gửi email có thể sau commit |
+| **Business capability** | What decisions is the module responsible for making? | `orders` manages the order lifecycle |
+| **Data ownership** | Which module is allowed to directly create and update the data? | `inventory` manages stock quantities and reservations |
+| **Public API** | What behavior can other modules request directly? | `InventoryService.reserve(...)` |
+| **Published events** | Which business facts does the module announce as having occurred? | `OrderConfirmed` |
+| **Consistency and failures** | Which changes must succeed together, and which changes can happen later? | Confirming an order requires reserving stock; sending an email can happen after commit |
 
-Boundary **không đơn thuần là một tên package**, một bảng database hay một nhóm controller. Tên package là cách thể hiện ranh giới trong mã Java; bản thân ranh giới phải có lý do từ nghiệp vụ.
+A boundary **is not merely a package name**, a database table, or a group of controllers. Package names are how boundaries are expressed in Java code; the boundary itself must be justified by the business domain.
 
-## 2. Phân tích nghiệp vụ để tìm ranh giới
+## 2. Business analysis to find boundaries
 
-### 2.1. Bắt đầu từ hành vi thay vì tầng kỹ thuật
+### 2.1. Start from behavior rather than technical layers
 
-Giả sử hệ thống có quy trình đặt hàng:
+Suppose the system has an ordering workflow:
 
-1. Khách đặt sản phẩm vào đơn hàng.
-2. Hệ thống kiểm tra quy tắc đơn hàng và khả năng giữ hàng.
-3. Khách thanh toán; hệ thống ghi nhận kết quả thanh toán.
-4. Đơn hàng chuyển trạng thái đã xác nhận khi các điều kiện cần thiết được thỏa mãn.
-5. Hệ thống gửi email và cập nhật báo cáo.
+1. The customer adds products to an order.
+2. The system checks order rules and stock reservation availability.
+3. The customer pays; the system records the payment result.
+4. The order transitions to the confirmed state once the required conditions are satisfied.
+5. The system sends an email and updates reports.
 
-Nếu phân chia thành `controllers`, `services`, `repositories` ở cấp module, một thay đổi nhỏ của đơn hàng sẽ trải qua nhiều module kỹ thuật và tạo phụ thuộc chéo. Cách hữu ích hơn là tìm các **năng lực nghiệp vụ có ngôn ngữ, quy tắc và vòng đời riêng**.
+If you split modules into `controllers`, `services`, and `repositories` at the module level, a small change to orders will cut across multiple technical modules and create cross-dependencies. A more useful approach is to identify **business capabilities that have their own language, rules, and lifecycle**.
 
 ```mermaid
 flowchart TB
-    Customer[Khách hàng xác nhận mua] --> Orders[orders: vòng đời đơn hàng]
-    Orders -->|Yêu cầu giữ hàng qua API| Inventory[inventory: tồn kho]
-    Orders -->|Phối hợp thanh toán theo thiết kế| Payments[payments: giao dịch thanh toán]
-    Orders -->|OrderConfirmed event| Notifications[notifications: gửi thông báo]
-    Orders -->|OrderConfirmed event| Reporting[reporting: số liệu bán hàng]
+    Customer[Customer confirms purchase] --> Orders[orders: order lifecycle]
+    Orders -->|Request stock reservation via API| Inventory[inventory: inventory]
+    Orders -->|Coordinate payment per design| Payments[payments: payment transactions]
+    Orders -->|OrderConfirmed event| Notifications[notifications: send notifications]
+    Orders -->|OrderConfirmed event| Reporting[reporting: sales metrics]
 ```
 
-Sơ đồ trên là một phương án thiết kế minh họa, không áp đặt quy trình đồng bộ duy nhất cho mọi hệ thống. Tùy yêu cầu sản phẩm, thanh toán có thể được xác nhận bằng callback và quy trình đơn hàng có thể là một state machine kéo dài nhiều transaction.
+The diagram above is an illustrative design option and does not prescribe a single synchronous flow for every system. Depending on product requirements, payment may be confirmed via a callback and the order workflow may be a state machine spanning multiple transactions.
 
-### 2.2. Năm câu hỏi để xác định chủ sở hữu
+### 2.2. Five questions to determine ownership
 
-Với mỗi khái niệm như `Order`, `StockReservation` hoặc `Payment`, trả lời:
+For each concept such as `Order`, `StockReservation`, or `Payment`, answer:
 
-**1. Ai có quyền quyết định trạng thái hợp lệ?**
+**1. Who has the authority to decide valid states?**
 
-Nếu quy tắc chuyển từ `DRAFT` sang `CONFIRMED` thuộc nghiệp vụ đơn hàng, `orders` phải sở hữu hành vi xác nhận. Module gửi email không nên tự sửa trạng thái đơn hàng khi thấy một sự kiện.
+If the rule for transitioning from `DRAFT` to `CONFIRMED` belongs to the order domain, `orders` must own the confirmation behavior. The email-sending module should not mutate the order status on its own upon receiving an event.
 
-**2. Ai chịu trách nhiệm giữ bất biến nghiệp vụ?**
+**2. Who is responsible for upholding business invariants?**
 
-Ví dụ, không cho reservation vượt quá số lượng hàng khả dụng là bất biến của `inventory`. Nếu module `orders` tự sửa cột `available_quantity`, quy tắc tồn kho sẽ bị phân tán và khó kiểm soát.
+For example, preventing a reservation from exceeding the available stock quantity is an invariant of `inventory`. If the `orders` module directly modifies the `available_quantity` column, inventory rules become scattered and difficult to control.
 
-**3. Dữ liệu thay đổi cùng nhau vì cùng một lý do hay chỉ tình cờ được truy cập cùng nhau?**
+**3. Does data change together for the same reason, or is it only accessed together by coincidence?**
 
-Đơn hàng và chi tiết đơn thường thay đổi cùng một vòng đời. Bản ghi gửi email có vòng đời độc lập: có thể retry nhiều lần sau khi đơn hàng đã xác nhận. Đó là dấu hiệu nên có ranh giới riêng.
+An order and its order items usually change within the same lifecycle. An email delivery record has an independent lifecycle: it may be retried multiple times after the order has been confirmed. That is a sign it should have its own boundary.
 
-**4. Nếu đổi quy tắc nội bộ, ai thật sự cần biết?**
+**4. If an internal rule changes, who actually needs to know?**
 
-Thay công thức tính tồn khả dụng không nên đòi sửa `notifications`. Nếu thay đổi cấu trúc entity đơn hàng buộc sửa nhiều listener thì contract đang để lộ quá nhiều chi tiết.
+Changing the available stock calculation formula should not require modifying `notifications`. If changing the internal structure of an order entity forces changes across multiple listeners, the contract is exposing too many details.
 
-**5. Module khác cần yêu cầu một quyết định, hay chỉ cần biết một việc đã xảy ra?**
+**5. Does another module need to request a decision, or does it only need to know something has happened?**
 
-Nếu cần câu trả lời ngay: dùng API công khai của module sở hữu hành vi. Nếu chỉ cần phản ứng với việc đã xảy ra: cân nhắc application event. Phân biệt này là cơ sở để chọn điểm giao tiếp.
+If an immediate answer is required: use the public API of the module that owns the behavior. If it only needs to react to something that has already happened: consider an application event. This distinction is the basis for choosing the communication point.
 
-### 2.3. Lập bảng quyền sở hữu trước khi viết code
+### 2.3. Create an ownership table before writing code
 
-| Module | Sở hữu | API có thể công bố | Event có thể phát | Điều không nên để module khác tự làm |
+| Module | Owns | API it may expose | Events it may publish | What other modules should not do on their own |
 | --- | --- | --- | --- | --- |
-| `orders` | Đơn hàng, chi tiết, trạng thái và quy tắc xác nhận | `OrderOperations` | `OrderConfirmed`, `OrderCancelled` | Cập nhật trực tiếp `OrderRepository` |
-| `inventory` | Tồn kho và reservation | `InventoryOperations` | `StockReserved`, `StockReservationExpired` | Sửa trực tiếp tồn kho hoặc bảng reservation |
-| `payments` | Lệnh thanh toán, kết quả và hoàn tiền | `PaymentOperations` | `PaymentCaptured`, `PaymentFailed` | Sửa trạng thái payment trong DB |
-| `notifications` | Mẫu nội dung, lịch sử gửi và kết quả giao thông báo | Có thể không cần API xuyên module | `NotificationDelivered` nếu thật sự có bên cần biết | Đọc trực tiếp entity đơn hàng hoặc sửa đơn |
-| `reporting` | Projection, read model và chỉ số báo cáo | API truy vấn báo cáo | Event chỉ khi nghiệp vụ thực sự cần | Ghi trực tiếp dữ liệu nghiệp vụ nguồn |
+| `orders` | Orders, line items, states, and confirmation rules | `OrderOperations` | `OrderConfirmed`, `OrderCancelled` | Directly update `OrderRepository` |
+| `inventory` | Stock and reservations | `InventoryOperations` | `StockReserved`, `StockReservationExpired` | Directly modify stock or reservation tables |
+| `payments` | Payment instructions, results, and refunds | `PaymentOperations` | `PaymentCaptured`, `PaymentFailed` | Modify payment status in the DB |
+| `notifications` | Content templates, delivery history, and notification delivery results | May not need a cross-module API | `NotificationDelivered` if another party genuinely needs to know | Directly read order entities or mutate orders |
+| `reporting` | Projections, read models, and reporting metrics | Report query API | Events only when the business genuinely requires them | Directly write source business data |
 
-Các tên API và event chỉ là ví dụ. Không nên tạo tất cả nếu chưa có nhu cầu thực sự. Giá trị của bảng nằm ở **quyền quyết định cuối cùng** đối với từng hành vi và sự thay đổi dữ liệu.
+These API and event names are examples only. Do not create all of them unless there is an actual need. The value of the table lies in establishing **final decision-making authority** over each behavior and data change.
 
-## 3. Phân biệt boundary nghiệp vụ, Java package và transaction
+## 3. Distinguishing business boundaries, Java packages, and transactions
 
-Ba khái niệm này liên quan nhưng không tương đương:
+These three concepts are related but not equivalent:
 
-- **Boundary nghiệp vụ:** ai quản lý quy tắc, dữ liệu và kết quả nghiệp vụ.
-- **Boundary mã nguồn:** lớp, interface hoặc event nào được phép tham chiếu từ module khác.
-- **Boundary transaction:** tập thao tác dữ liệu phải commit hoặc rollback cùng nhau.
+- **Business boundary:** who governs the rules, data, and business outcomes.
+- **Source code boundary:** which classes, interfaces, or events are allowed to be referenced from another module.
+- **Transaction boundary:** the set of data operations that must commit or roll back together.
 
-Trong một modular monolith, một transaction có thể đi qua lời gọi API công khai của hai module khi dùng chung transaction manager; điều đó không tự xóa ranh giới trách nhiệm. Ngược lại, hai module nằm trong cùng transaction cũng không phải lý do để chúng truy cập repository nội bộ của nhau.
+In a modular monolith, a single transaction can span public API calls across two modules when sharing the same transaction manager; that does not erase their boundaries of responsibility. Conversely, two modules participating in the same transaction is no reason for them to access each other's internal repositories.
 
-| Tình huống | Quyết định boundary cần làm rõ |
+| Scenario | Boundary decision to clarify |
 | --- | --- |
-| Xác nhận đơn phải đảm bảo một phần hàng đã được giữ | Module nào sở hữu việc giữ hàng, và lời gọi/transaction nào giữ bất biến? |
-| Gửi email có thể lỗi sau khi đơn đã hợp lệ | `notifications` sở hữu việc retry và trạng thái gửi riêng |
-| Thanh toán trả kết quả sau callback từ cổng thanh toán | `payments` sở hữu kết quả thanh toán; `orders` phối hợp trạng thái theo contract rõ ràng |
-| Báo cáo được cập nhật chậm vài giây | `reporting` có thể cập nhật read model theo event, chấp nhận eventual consistency |
+| Order confirmation must guarantee that part of the stock has been reserved | Which module owns stock reservation, and which call/transaction upholds the invariant? |
+| Sending an email may fail after the order is already valid | `notifications` owns its own retry logic and delivery status |
+| Payment returns a result via a callback from the payment gateway | `payments` owns the payment result; `orders` coordinates state via a clear contract |
+| Reports are updated a few seconds later | `reporting` can update its read model from events, accepting eventual consistency |
 
-Nếu nhiều tác vụ phải cùng thành công trước khi trả về kết quả, cần phân tích tính nhất quán và transaction cẩn thận. Chuyển mọi bước thành listener bất đồng bộ có thể dẫn đến xác nhận đơn trong khi việc giữ hàng chưa thành công. Ngược lại, gửi thông báo không cần kéo dài transaction xác nhận đơn.
+If multiple tasks must succeed together before returning a result, consistency and transactions need careful analysis. Turning every step into an asynchronous listener could lead to confirming an order while stock reservation has not succeeded. Conversely, sending a notification does not need to prolong the order confirmation transaction.
 
-## 4. Biểu diễn boundary bằng cấu trúc Spring Modulith
+## 4. Expressing boundaries with Spring Modulith structure
 
-### 4.1. Application module theo package nghiệp vụ
+### 4.1. Application modules by business package
 
-Spring Modulith thường nhận diện các **package con trực tiếp** của package ứng dụng gốc làm application module theo mặc định. Với ứng dụng `com.example.shop`, cách tổ chức có thể là:
+Spring Modulith typically recognizes **direct sub-packages** of the root application package as application modules by default. For an application `com.example.shop`, the organization might look like this:
 
 ```text
 com.example.shop
 ├── ShopApplication.java
 ├── orders
-│   ├── OrderOperations.java           # API của orders
-│   ├── OrderManagement.java           # implementation nội bộ / bean
+│   ├── OrderOperations.java           # API of orders
+│   ├── OrderManagement.java           # internal implementation / bean
 │   ├── events
 │   │   ├── package-info.java          # named interface: events
 │   │   ├── OrderConfirmed.java
@@ -127,7 +127,7 @@ com.example.shop
 │       ├── Order.java
 │       └── OrderRepository.java
 ├── inventory
-│   ├── InventoryOperations.java       # API của inventory
+│   ├── InventoryOperations.java       # API of inventory
 │   └── internal
 │       ├── Reservation.java
 │       └── ReservationRepository.java
@@ -141,9 +141,9 @@ com.example.shop
         └── OrderReportingListener.java
 ```
 
-Chú thích trong sơ đồ là để giải thích vai trò file. Để bảo vệ ranh giới chặt hơn, nên đặt implementation cụ thể của `orders` như `OrderManagement` trong `orders.internal` thay vì ở package API; khi ấy một module khác chỉ nhìn thấy contract công khai được thiết kế để dùng. Cấu trúc hoàn chỉnh có thể điều chỉnh theo ngữ cảnh thực tế.
+Comments in the diagram explain the file roles. To protect boundaries more strictly, concrete implementations of `orders` such as `OrderManagement` should be placed inside `orders.internal` rather than the API package; that way, another module only sees the public contract designed for use. The complete structure can be adapted to the actual context.
 
-Ví dụ `OrderOperations` là API ở package gốc `orders`:
+For example, `OrderOperations` is an API in the root `orders` package:
 
 ```java
 package com.example.shop.orders;
@@ -155,25 +155,25 @@ public interface OrderOperations {
 }
 ```
 
-Các lớp bên trong `orders.internal` triển khai interface, kiểm tra quy tắc và truy cập repository của **chính `orders`**. Module khác không cần biết `OrderRepository` hoạt động bằng JPA, JDBC hay một cơ chế lưu trữ khác.
+Classes inside `orders.internal` implement the interface, enforce rules, and access the repository of **`orders` itself**. Other modules do not need to know whether `OrderRepository` works with JPA, JDBC, or another persistence mechanism.
 
-### 4.2. Exposed API và phần nội bộ
+### 4.2. Exposed API and internal parts
 
-Theo quy ước mặc định, các kiểu trong package gốc của module có thể là API công khai; package con được xem là nội bộ, trừ phần được công bố qua **named interface**. Vì thế, hãy phân loại có chủ đích:
+By default convention, types in the module's root package can be part of its public API; sub-packages are considered internal, except those exposed via a **named interface**. Therefore, categorize them intentionally:
 
-| Vị trí | Mục đích | Module khác nên phụ thuộc? |
+| Location | Purpose | Should other modules depend on it? |
 | --- | --- | --- |
-| `orders.OrderOperations` | Contract công khai để yêu cầu hành vi | Có, nếu chức năng yêu cầu |
-| `orders.events.OrderConfirmed` | Contract sự kiện công bố bằng named interface | Có, thông qua `orders::events` |
-| `orders.internal.OrderRepository` | Chi tiết lưu trữ | Không |
-| `orders.internal.Order` | Model/aggregate nội bộ | Không |
-| `orders.internal.OrderPolicy` | Quy tắc nghiệp vụ nội bộ | Không |
+| `orders.OrderOperations` | Public contract to request behavior | Yes, if the feature requires it |
+| `orders.events.OrderConfirmed` | Event contract exposed via a named interface | Yes, through `orders::events` |
+| `orders.internal.OrderRepository` | Persistence detail | No |
+| `orders.internal.Order` | Internal model/aggregate | No |
+| `orders.internal.OrderPolicy` | Internal business rule | No |
 
-`public` của Java chỉ là quyền truy cập ở cấp ngôn ngữ lập trình. Một lớp `public` trong `orders.internal` vẫn có thể là **API không được phép sử dụng xuyên module** theo mô hình kiến trúc Spring Modulith.
+Java's `public` modifier is only an access level in the programming language. A `public` class in `orders.internal` can still be an **API disallowed from cross-module usage** under the Spring Modulith architectural model.
 
-### 4.3. Công bố event contract bằng `@NamedInterface`
+### 4.3. Exposing event contracts with `@NamedInterface`
 
-Giả sử `notifications` cần nhận sự kiện đơn hàng đã xác nhận. `orders` công bố package chứa event như một named interface:
+Suppose `notifications` needs to receive the order-confirmed event. `orders` exposes the package containing the event as a named interface:
 
 ```java
 // orders/events/package-info.java
@@ -196,9 +196,9 @@ public record OrderConfirmed(
 }
 ```
 
-Named interface `events` có tên đầy đủ dùng trong khai báo phụ thuộc là **`orders::events`**. Event ở đây là contract giữa các module, nên cần đặt tên rõ ràng, kiểu dữ liệu ổn định và tránh phụ thuộc vào entity nội bộ.
+The named interface `events` has the full name **`orders::events`** when used in dependency declarations. Events here serve as contracts between modules, so they need clear naming, stable data types, and no dependencies on internal entities.
 
-`notifications` có thể khai báo các phụ thuộc được cho phép:
+`notifications` can declare its allowed dependencies:
 
 ```java
 // notifications/package-info.java
@@ -208,11 +208,11 @@ Named interface `events` có tên đầy đủ dùng trong khai báo phụ thu�
 package com.example.shop.notifications;
 ```
 
-Điều này mô tả rằng `notifications` được phép phụ thuộc vào named interface `events` của `orders`; nó **không** cấp quyền truy cập vào `orders.internal`. Khi module cần thêm một contract công khai khác, phải thiết kế hoặc khai báo phụ thuộc có chủ đích, thay vì mở toàn bộ chi tiết nội bộ.
+This states that `notifications` is allowed to depend on the `events` named interface of `orders`; it does **not** grant access to `orders.internal`. When a module needs another public contract, that dependency must be designed or declared intentionally instead of opening up all internal details.
 
-### 4.4. Kiểm tra boundary bằng mô hình module
+### 4.4. Verifying boundaries with the module model
 
-Spring Modulith có API tạo mô hình module và xác minh ràng buộc kiến trúc:
+Spring Modulith provides an API to build the module model and verify architectural constraints:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -230,24 +230,24 @@ class ModuleArchitectureTest {
 }
 ```
 
-Theo cấu trúc và cấu hình module, việc xác minh có thể phát hiện kiểu phụ thuộc không hợp lệ, chẳng hạn tham chiếu vào thành phần nội bộ hoặc quan hệ vòng giữa các module. Nó cũng giúp nhận ra những khai báo `allowedDependencies` bị vi phạm. Đây là kiểm tra **quan hệ mã nguồn**; không tự chứng minh transaction hoặc retry đã vận hành đúng nghiệp vụ.
+Based on the module structure and configuration, verification can detect invalid dependency types, such as references to internal components or cyclic relationships between modules. It also helps catch violations of `allowedDependencies` declarations. This is a check of **source code relationships**; it does not by itself prove that transactions or retries operate properly in business terms.
 
-## 5. Xác định boundary giao tiếp: API trực tiếp hay event?
+## 5. Defining communication boundaries: direct API or event?
 
-Sau khi biết module nào sở hữu hành vi, hãy xác định **điểm giao tiếp** giữa hai module. Không có quy tắc “càng nhiều event càng tốt”; lựa chọn phải dựa trên ý nghĩa nghiệp vụ và yêu cầu nhất quán.
+Once you know which module owns a behavior, determine the **communication point** between the two modules. There is no "the more events the better" rule; the choice must be grounded in business meaning and consistency requirements.
 
-| Câu hỏi | Gọi API/module trực tiếp | Phát application event |
+| Question | Direct API/module call | Publish an application event |
 | --- | --- | --- |
-| Bên gọi cần kết quả ngay? | Thường phù hợp | Thường không phù hợp nếu listener hậu commit/bất đồng bộ |
-| Có cần quyết định thành công hay thất bại ngay trong luồng xử lý? | Có thể biểu diễn kết quả/exception rõ | Cần quy trình bất đồng bộ với trạng thái và phản hồi riêng |
-| Bên nhận chỉ cần biết điều gì đã xảy ra? | Có thể tạo phụ thuộc không cần thiết | Phù hợp |
-| Có nhiều bên cùng phản ứng độc lập? | Bên gọi phải biết từng bên hoặc orchestrator | Một event có thể có nhiều listener |
-| Có thể xử lý sau commit? | Không nhất thiết | `@TransactionalEventListener` hoặc `@ApplicationModuleListener` là ứng viên |
-| Cần retry khi bên nhận lỗi tạm thời? | Phụ thuộc cơ chế gọi và retry | Có thể kết hợp event publication registry và idempotency |
+| Does the caller need the result immediately? | Usually appropriate | Usually inappropriate if the listener is post-commit/asynchronous |
+| Is an immediate pass/fail decision needed within the processing flow? | Can clearly express results/exceptions | Requires an asynchronous workflow with its own state and feedback |
+| Does the receiver only need to know what happened? | May create unnecessary coupling | Appropriate |
+| Are multiple parties reacting independently? | Caller must know each party or an orchestrator | One event can have multiple listeners |
+| Can processing happen after commit? | Not necessarily | `@TransactionalEventListener` or `@ApplicationModuleListener` are candidates |
+| Are retries needed when the receiver hits transient errors? | Depends on the call and retry mechanism | Can be combined with the event publication registry and idempotency |
 
-### 5.1. Ví dụ cần kết quả đồng bộ
+### 5.1. Example requiring a synchronous result
 
-Nếu đơn hàng không được xác nhận khi chưa giữ đủ hàng, module `orders` có thể yêu cầu `inventory` thực hiện `reserve(...)` qua API đã công bố:
+If an order cannot be confirmed unless enough stock has been reserved, the `orders` module can ask `inventory` to execute `reserve(...)` through its exposed API:
 
 ```java
 public interface InventoryOperations {
@@ -255,16 +255,16 @@ public interface InventoryOperations {
 }
 ```
 
-`InventoryOperations` và `ReservationResult` là các kiểu công khai của module `inventory` trong ví dụ. Việc quyết định reservation thành công phải thuộc `inventory`. `orders` chỉ dựa vào kết quả được trả về để tiếp tục hoặc từ chối đơn.
+`InventoryOperations` and `ReservationResult` are public types of the `inventory` module in the example. Deciding whether a reservation succeeds must belong to `inventory`. `orders` simply relies on the returned result to proceed or reject the order.
 
-Lựa chọn đồng bộ chưa tự bảo đảm tính nhất quán dữ liệu: cần xác định transaction, khóa/cạnh tranh cập nhật, mức isolation và quy tắc lỗi phù hợp. Nếu phối hợp nhiều resource hoặc dịch vụ ngoài, một transaction cục bộ có thể không đủ; khi đó có thể cần một quy trình nhiều bước với trạng thái trung gian.
+Choosing a synchronous call does not automatically guarantee data consistency: you must determine the appropriate transaction, locking/update contention handling, isolation level, and failure rules. If coordinating multiple resources or external services, a local transaction may not suffice; in that case, a multi-step workflow with intermediate states may be required.
 
-### 5.2. Ví dụ chỉ cần thông báo việc đã xảy ra
+### 5.2. Example that only needs to announce what happened
 
-Sau khi đơn được xác nhận hợp lệ, `orders` có thể phát `OrderConfirmed`. Các module quan tâm tự quyết định phải làm gì:
+After an order is validly confirmed, `orders` can publish `OrderConfirmed`. Interested modules decide on their own what to do:
 
 ```java
-// Trong application service của orders (đoạn mã minh họa)
+// In the application service of orders (illustrative snippet)
 @Transactional
 public void confirm(UUID orderId) {
     var order = repository.findById(orderId).orElseThrow();
@@ -276,7 +276,7 @@ public void confirm(UUID orderId) {
 }
 ```
 
-Ở đây `events` là `ApplicationEventPublisher` được inject; `repository` và `order` thuộc phần nội bộ `orders`. Listener ở `notifications` không được tự gọi `repository` hoặc tham chiếu vào `Order` để hoàn thành công việc.
+Here `events` is an injected `ApplicationEventPublisher`; `repository` and `order` belong to `orders`'s internals. Listeners in `notifications` must not directly call `repository` or reference `Order` to do their job.
 
 ```java
 // notifications/internal/OrderNotificationListener.java
@@ -296,62 +296,62 @@ class OrderNotificationListener {
 }
 ```
 
-Ví dụ dùng `@ApplicationModuleListener` để diễn tả listener bất đồng bộ, xử lý sau commit và trong transaction riêng theo ngữ nghĩa Spring Modulith. Dự án thực tế phải cung cấp các dependency, import và cấu hình async/transaction tương ứng. `NotificationService` phải được định nghĩa trong `notifications` để không tạo chiều phụ thuộc ngược vào `orders`.
+The example uses `@ApplicationModuleListener` to express an asynchronous listener that runs after commit and in its own transaction according to Spring Modulith semantics. A real project must provide the corresponding dependencies, imports, and async/transaction configuration. `NotificationService` must be defined inside `notifications` so it does not create a reverse dependency back to `orders`.
 
 ```mermaid
 sequenceDiagram
-    participant Customer as Khách hàng
+    participant Customer as Customer
     participant Orders as orders
     participant Inventory as inventory
     participant DB as Transaction / database
     participant Notice as notifications
 
     Customer->>Orders: confirm(orderId)
-    Orders->>Inventory: reserve(...) qua API công khai
+    Orders->>Inventory: reserve(...) via public API
     Inventory-->>Orders: ReservationResult
-    alt Giữ hàng thành công
-        Orders->>DB: Cập nhật đơn hàng
+    alt Stock reservation succeeded
+        Orders->>DB: Update order
         Orders->>Orders: publish OrderConfirmed
-        DB-->>Orders: Commit thành công
-        Orders-->>Customer: Xác nhận đơn
-        Orders-->>Notice: Giao event sau commit
-        Notice->>Notice: Gửi thông báo
-    else Không thể giữ hàng
-        Orders-->>Customer: Từ chối hoặc yêu cầu sửa đơn
+        DB-->>Orders: Commit succeeded
+        Orders-->>Customer: Order confirmed
+        Orders-->>Notice: Deliver event after commit
+        Notice->>Notice: Send notification
+    else Unable to reserve stock
+        Orders-->>Customer: Reject or ask to modify order
     end
 ```
 
-Sơ đồ cố ý tách trách nhiệm quyết định điều kiện xác nhận với tác vụ hậu commit. Thứ tự thực tế có thể khác nếu thanh toán hoặc giữ hàng diễn ra theo quy trình nhiều transaction; nguyên tắc vẫn là không để listener gửi email quyết định tính hợp lệ của đơn.
+The diagram intentionally separates the responsibility of deciding confirmation conditions from post-commit work. The actual order may differ if payment or stock reservation occurs across a multi-transaction workflow; the principle remains that the email-sending listener must not determine order validity.
 
-## 6. Thiết kế event contract đúng ranh giới
+## 6. Designing event contracts that respect boundaries
 
-### 6.1. Event thuộc module nào?
+### 6.1. Which module owns the event?
 
-Module **phát và sở hữu sự thật nghiệp vụ** thường là nơi định nghĩa event. `OrderConfirmed` thuộc `orders` vì chỉ `orders` có thẩm quyền xác định khi nào đơn đã xác nhận. Nếu `notifications` tự định nghĩa `SendOrderConfirmationRequested` rồi yêu cầu `orders` phát theo format nội bộ của email, hướng phụ thuộc có thể bị đảo và module phát phải biết quá nhiều về cách tiêu thụ.
+The module that **publishes and owns the business fact** is normally where the event is defined. `OrderConfirmed` belongs to `orders` because only `orders` has the authority to determine when an order is confirmed. If `notifications` defines `SendOrderConfirmationRequested` and asks `orders` to publish it in an email-specific internal format, the dependency direction can become inverted and the publisher has to know too much about how it is consumed.
 
-Một event contract nên có:
+An event contract should have:
 
-- **Tên mô tả sự kiện đã xảy ra:** `OrderConfirmed`, `StockReserved`, `PaymentCaptured`.
-- **Định danh nghiệp vụ:** `orderId`, `reservationId` hoặc `paymentId` tùy ngữ cảnh.
-- **Định danh sự kiện:** `eventId` nếu cần nhận diện và xử lý lặp.
-- **Thời điểm nghiệp vụ:** `occurredAt` nếu cần audit/đánh giá thứ tự.
-- **Dữ liệu tối thiểu cần thiết:** chỉ các trường mà bên tiêu thụ thực sự cần, không sao chép toàn bộ entity.
+- **A name describing what happened:** `OrderConfirmed`, `StockReserved`, `PaymentCaptured`.
+- **Business identifier:** `orderId`, `reservationId`, or `paymentId` depending on context.
+- **Event identifier:** `eventId` if deduplication and replay handling are needed.
+- **Business timestamp:** `occurredAt` if auditing or ordering evaluation is needed.
+- **Minimum necessary data:** only the fields consumers genuinely need, without copying the entire entity.
 
-Không có một schema chung bắt buộc cho tất cả event; những trường trên là gợi ý để chọn theo yêu cầu cụ thể.
+There is no single mandatory schema for all events; the fields above are suggestions to pick from according to specific requirements.
 
-### 6.2. Không để event làm rò rỉ mô hình nội bộ
+### 6.2. Do not let events leak the internal model
 
-**Thiết kế dễ gây phụ thuộc:**
+**Design prone to coupling:**
 
 ```java
-// Minh họa điều nên tránh ở API xuyên module
+// Illustration of what to avoid in a cross-module API
 public record OrderConfirmed(OrderJpaEntity order) {
 }
 ```
 
-Listener có thể vô tình dựa vào lazy association, thông tin persistence hoặc trường mà `orders` sẽ đổi trong tương lai. Entity còn có thể biến đổi sau thời điểm sự kiện được phát, khiến ý nghĩa event thiếu ổn định.
+Listeners may accidentally rely on lazy associations, persistence metadata, or fields that `orders` will change in the future. An entity can also mutate after the event is published, making the event's meaning unstable.
 
-**Thiết kế giảm ràng buộc:**
+**Design that reduces coupling:**
 
 ```java
 public record OrderConfirmed(
@@ -362,95 +362,95 @@ public record OrderConfirmed(
 }
 ```
 
-Nếu module nhận cần thêm thông tin để tạo email, cân nhắc thêm **snapshot dữ liệu nghiệp vụ đã công bố rõ ràng** trong event (ví dụ `customerEmail` nếu được phép) hoặc cung cấp API đọc công khai phù hợp. Đừng buộc module nhận đọc bảng nội bộ của `orders`. Việc thêm payload phải cân đối tính riêng tư, kích thước, độ ổn định và khả năng truy vấn ngược.
+If the receiving module needs additional information to compose an email, consider adding an **explicitly published business data snapshot** in the event (for instance, `customerEmail` if permitted) or providing an appropriate public read API. Do not force the receiving module to read `orders`'s internal tables. Adding fields to the payload must balance privacy, payload size, stability, and backward lookup capabilities.
 
-### 6.3. Contract cần ổn định theo thời gian
+### 6.3. Contracts must remain stable over time
 
-Thay đổi nội dung event có thể tác động đến tất cả listener dù publisher không hề gọi trực tiếp chúng. Vì vậy khi thay đổi contract, cần đánh giá:
+Changing an event's content can affect every listener even though the publisher never calls them directly. Therefore, when modifying a contract, evaluate:
 
-1. Listener nào đang phụ thuộc vào tên và trường của event?
-2. Có thay đổi **ý nghĩa** của việc “đã xác nhận” hay chỉ thêm dữ liệu?
-3. Publication chưa hoàn tất hoặc event lưu bền có thể chứa biểu diễn cũ không?
-4. Nếu externalize ra broker, consumer và hệ thống khác xử lý các phiên bản schema như thế nào?
-5. Cần phát event mới hay có thể mở rộng contract hiện tại mà không phá vỡ tương thích?
+1. Which listeners depend on the event's name and fields?
+2. Does this change the **meaning** of "confirmed", or only add data?
+3. Could incomplete publications or persisted events hold the old representation?
+4. If externalized to a broker, how do consumers and other systems handle schema versions?
+5. Should a new event be published, or can the existing contract be extended without breaking compatibility?
 
-Trong ứng dụng nội bộ, thay đổi mã nguồn cùng lúc có thể đơn giản hơn môi trường đa dịch vụ, nhưng những event đã lưu để khôi phục vẫn có thể đặt ra yêu cầu tương thích dữ liệu.
+In an internal application, updating source code simultaneously may be simpler than in a multi-service environment, yet persisted events retained for recovery can still impose data compatibility requirements.
 
-## 7. Boundary dưới góc nhìn transaction, retry và khả năng khôi phục
+## 7. Boundaries from the perspective of transactions, retries, and recoverability
 
-### 7.1. Event sau commit bảo vệ ý nghĩa nghiệp vụ
+### 7.1. Post-commit events protect business semantics
 
-Một `@EventListener` thông thường mặc định được gọi đồng bộ theo lúc phát sự kiện. Nếu gọi trong transaction, listener có thể chạy **trước khi transaction commit**. Khi listener gửi email hoặc gọi HTTP bên ngoài, tác dụng phụ đó không tự rollback cùng transaction của database.
+A standard `@EventListener` is invoked synchronously at the moment the event is published by default. If invoked inside a transaction, the listener can run **before the transaction commits**. When a listener sends an email or makes an external HTTP call, that side effect does not automatically roll back alongside the database transaction.
 
-Với event chỉ nên có tác dụng sau khi nghiệp vụ đã commit, cân nhắc `@TransactionalEventListener(phase = AFTER_COMMIT)` hoặc `@ApplicationModuleListener`. Loại listener sau giúp tổ chức giao tiếp bất đồng bộ giữa các module theo ngữ nghĩa Spring Modulith. Chúng phù hợp cho các tác vụ có thể hoàn tất sau lời gọi chính.
+For events that should only take effect after the business transaction commits, consider `@TransactionalEventListener(phase = AFTER_COMMIT)` or `@ApplicationModuleListener`. The latter helps organize asynchronous inter-module communication with Spring Modulith semantics. They are well suited for tasks that can complete after the main call returns.
 
-Tuy nhiên, chạy sau commit chỉ giải quyết **thời điểm**. Nó không bảo đảm listener sẽ luôn thành công và không thể loại trừ lỗi hệ thống sau khi dữ liệu nguồn đã được commit.
+However, running after commit only addresses **timing**. It does not guarantee the listener will always succeed and cannot prevent system failures after the source data has already committed.
 
-### 7.2. Publication registry theo dõi trách nhiệm xử lý
+### 7.2. The publication registry tracks processing responsibility
 
-Khi cần theo dõi những sự kiện được gửi tới transactional listeners, Spring Modulith có **event publication registry**. Nếu đã cấu hình backend lưu trữ thích hợp, registry giúp ghi nhận những publication chưa hoàn tất và trạng thái hoàn tất cho từng listener.
+When you need to track events delivered to transactional listeners, Spring Modulith provides the **event publication registry**. When configured with an appropriate persistence backend, the registry records incomplete publications and completion status per listener.
 
-Ví dụ cùng `OrderConfirmed` có hai listener:
+For example, the same `OrderConfirmed` event has two listeners:
 
-| Publication | Module nhận | Trạng thái giả định |
+| Publication | Receiving module | Hypothetical status |
 | --- | --- | --- |
-| Event E → notification listener | `notifications` | Đã hoàn tất |
-| Event E → reporting listener | `reporting` | Chưa hoàn tất do lỗi tạm thời |
+| Event E → notification listener | `notifications` | Completed |
+| Event E → reporting listener | `reporting` | Incomplete due to transient error |
 
-Quyết định `reporting` thất bại không được làm thay đổi quyền sở hữu của `orders` đối với kết quả đã xác nhận. `reporting` chịu trách nhiệm về số liệu, cách retry và sự nhất quán của projection do nó quản lý. Tùy cấu hình, registry hỗ trợ kiểm tra và tiếp tục xử lý publication chưa hoàn tất; không nên mặc định việc phát lại tự động đã được cấu hình chỉ vì ứng dụng đang dùng Spring Modulith.
+`reporting` failing must not alter `orders`'s ownership of the confirmed outcome. `reporting` is responsible for its metrics, retry behavior, and the consistency of the projections it manages. Depending on configuration, the registry supports inspecting and resuming incomplete publications; you should not assume automatic replay is configured merely because the application uses Spring Modulith.
 
-### 7.3. Mỗi module nhận phải kiểm soát xử lý lặp
+### 7.3. Each receiving module must control duplicate processing
 
-Một listener có thể đã gửi thành công yêu cầu ra hệ thống ngoài nhưng gặp lỗi trước khi publication được đánh dấu hoàn tất. Khi thử lại, listener có thể nhận cùng event lần nữa. Vì thế cần thiết kế **idempotency** theo phạm vi trách nhiệm của module nhận.
+A listener may have successfully sent a request to an external system but failed before the publication was marked completed. Upon retry, the listener may receive the same event again. Therefore, **idempotency** must be designed within the receiving module's scope of responsibility.
 
-Một cách minh họa cho `notifications`:
+One illustration for `notifications`:
 
 ```text
 on OrderConfirmed(eventId, orderId):
-    nếu eventId đã xử lý thành công:
+    if eventId has already been processed successfully:
         return
-    ghi nhận hoặc giành quyền xử lý eventId theo cơ chế an toàn đồng thời
-    gửi thông báo, ưu tiên idempotency key nếu provider hỗ trợ
-    ghi kết quả thành công vào dữ liệu do notifications sở hữu
+    record or claim processing ownership for eventId using a concurrency-safe mechanism
+    send notification, preferring an idempotency key if supported by the provider
+    persist the success outcome in data owned by notifications
 ```
 
-Mã giả này cố tình không chọn một chiến thuật giao dịch cố định. Việc ghi dấu trước hay sau thao tác với nhà cung cấp email, xử lý lock và retry phụ thuộc bảo đảm của hệ thống ngoài; **chỉ kiểm tra trước rồi gửi** không đủ để bảo vệ khỏi hai listener đồng thời. Điều quan trọng ở mức boundary là bảng/dấu nhận diện việc đã xử lý thuộc `notifications`, không nằm trong repository của `orders`.
+This pseudocode intentionally avoids choosing a single fixed transaction strategy. Whether to record the marker before or after calling the email provider, and how to handle locks and retries, depends on the guarantees of the external system; **simply checking first and then sending** is not enough to protect against two concurrent listeners. What matters at the boundary level is that the table/marker tracking processed events belongs to `notifications`, not inside `orders`'s repository.
 
-### 7.4. Khi nào boundary cần một workflow riêng?
+### 7.4. When does a boundary require a dedicated workflow?
 
-Nếu một nghiệp vụ kéo dài qua nhiều transaction hoặc hệ thống ngoài, chẳng hạn “chỉ hoàn tất đơn sau khi bên thanh toán xác nhận thành công”, event đơn thuần không thay thế state machine, timeout, bù trừ hoặc chính sách retry.
+If a business process spans multiple transactions or external systems—such as "only complete the order after the payment provider confirms success"—events alone do not replace a state machine, timeouts, compensation, or retry policies.
 
-Trong trường hợp đó, cần xác định module **điều phối trạng thái quy trình** và contract giữa các bước. Ví dụ `orders` sở hữu trạng thái `AWAITING_PAYMENT`, `CONFIRMED`, `CANCELLED`; `payments` sở hữu trạng thái giao dịch tiền và phát `PaymentCaptured`. Listener của `orders` có thể phản ứng để tiếp tục state machine, nhưng phải làm rõ xử lý trùng, event đến muộn và điều kiện chuyển trạng thái. Đây là một quyết định nghiệp vụ cần thiết, không thể chỉ giải quyết bằng cách đổi từ lời gọi method sang event.
+In that case, you need to identify the module that **orchestrates workflow state** and the contracts between steps. For example, `orders` owns the `AWAITING_PAYMENT`, `CONFIRMED`, and `CANCELLED` states; `payments` owns payment transaction state and publishes `PaymentCaptured`. A listener in `orders` can react to advance the state machine, while explicitly handling duplicates, late-arriving events, and state transition conditions. This is a necessary business decision that cannot be solved merely by switching from method calls to events.
 
-## 8. Kiểm tra boundary trước khi mở rộng hệ thống
+## 8. Verifying boundaries before scaling the system
 
-### 8.1. Căn cứ đánh giá boundary có hợp lý hay chưa
+### 8.1. Criteria for evaluating whether boundaries are sound
 
-Một ranh giới tốt thường thể hiện bằng những dấu hiệu sau:
+Sound boundaries typically exhibit the following signs:
 
-| Dấu hiệu | Boundary đang có vấn đề | Hướng điều chỉnh |
+| Symptom | Boundary problem | Direction for adjustment |
 | --- | --- | --- |
-| Thay quy tắc đơn hàng phải sửa nhiều module | Logic nghiệp vụ bị phân tán | Đưa quyết định về module sở hữu, công bố contract ổn định |
-| Listener import `orders.internal.*` | Rò rỉ mã nội bộ | Dùng event payload hoặc API công khai/named interface |
-| Hai module cùng cập nhật một bảng không có quyền sở hữu rõ | Dễ phá vỡ bất biến và khó truy vết | Giao một module sở hữu thao tác ghi, các bên khác tương tác qua contract |
-| `orders` gọi `notifications` rồi `notifications` gọi ngược vào `orders.internal` | Phụ thuộc vòng hoặc ràng buộc quá chặt | Đổi hướng giao tiếp, công bố contract phù hợp, tách tác vụ hậu commit |
-| Cứ nhận event là module phải cập nhật ngay trong transaction nguồn | Chưa phân biệt bất biến tức thời và eventual consistency | Xem lại điểm đồng bộ và trách nhiệm quyết định |
-| Một event chứa rất nhiều entity và trường tùy biến | Contract phụ thuộc cấu trúc dữ liệu nội bộ | Thiết kế event theo sự thật nghiệp vụ và nhu cầu tiêu thụ |
-| Listener lỗi làm không thể biết cần xử lý lại cái gì | Thiếu quan sát publication và chiến lược khôi phục | Dùng registry/backend phù hợp, logging, retry và idempotency |
+| Changing an order rule requires editing multiple modules | Business logic is scattered | Consolidate decisions in the owning module and expose a stable contract |
+| A listener imports `orders.internal.*` | Internal code leakage | Use an event payload or a public API/named interface |
+| Two modules update the same table without clear ownership | Easy to break invariants and hard to trace | Assign write ownership to one module; others interact via contracts |
+| `orders` calls `notifications`, and `notifications` calls back into `orders.internal` | Cyclic dependency or overly tight coupling | Reverse or decouple communication direction, expose proper contracts, separate post-commit work |
+| Every received event forces the module to update inside the source transaction immediately | Immediate invariants and eventual consistency are not distinguished | Review synchronization points and decision-making ownership |
+| An event contains many entities and ad-hoc fields | Contract depends on internal data structures | Design events around business facts and consumer needs |
+| A listener failure leaves no visibility into what needs reprocessing | Lack of publication observability and recovery strategy | Use an appropriate registry/backend, logging, retries, and idempotency |
 
-### 8.2. Kiểm tra ở ba lớp
+### 8.2. Verification across three layers
 
-**Lớp 1 — Kiểm tra cấu trúc:** Dùng `ApplicationModules.of(...).verify()` để phát hiện các phụ thuộc mã nguồn trái ranh giới hoặc quan hệ vòng theo cấu hình module.
+**Layer 1 — Structural verification:** Use `ApplicationModules.of(...).verify()` to detect source code dependencies that violate boundaries or form cycles based on the module configuration.
 
-**Lớp 2 — Kiểm tra hành vi:** Kiểm thử trường hợp đặt hàng hợp lệ, thiếu hàng, transaction rollback và event hậu commit. Xác nhận module nào thực hiện quyết định và module nào chỉ phản ứng.
+**Layer 2 — Behavioral verification:** Test valid order placement, insufficient stock, transaction rollback, and post-commit events. Confirm which module makes decisions and which modules only react.
 
-**Lớp 3 — Kiểm tra vận hành:** Mô phỏng listener lỗi, publication chưa hoàn tất, retry và nhận event lặp. Xác nhận tác dụng phụ được kiểm soát trong module sở hữu, đồng thời người vận hành có thể quan sát lỗi.
+**Layer 3 — Operational verification:** Simulate listener failures, incomplete publications, retries, and duplicate event deliveries. Confirm that side effects are contained within the owning module and that operators can observe failures.
 
-`@ApplicationModuleTest` là công cụ hữu ích để kiểm thử từng module với ngữ cảnh được giới hạn phù hợp. Các kiểm thử transaction và failure recovery vẫn cần được thiết kế theo backend cùng hạ tầng thực tế, vì kiểm tra cấu trúc đơn thuần không phát hiện được lỗi nghiệp vụ chạy thời gian thực.
+`@ApplicationModuleTest` is a useful tool for testing individual modules with an appropriately scoped context. Transaction and failure recovery tests still need to be designed against the actual backend and infrastructure, since structural verification alone does not catch runtime business defects.
 
-## 9. Các phản ví dụ phổ biến khi phân chia module
+## 9. Common anti-patterns when splitting modules
 
-### 9.1. Chia module theo lớp kỹ thuật
+### 9.1. Splitting modules by technical layer
 
 ```text
 controllers/
@@ -459,65 +459,65 @@ repositories/
 events/
 ```
 
-Nếu mỗi thư mục trên trở thành một application module toàn ứng dụng, luồng nghiệp vụ phải đi qua nhiều module kỹ thuật và khó xác định ai sở hữu dữ liệu. Tổ chức theo `orders`, `inventory`, `payments`, `notifications` giúp đặt controller, service và repository cùng phần nghiệp vụ liên quan.
+If each directory above becomes an application-wide module, every business flow cuts across multiple technical modules and it becomes unclear who owns the data. Organizing by `orders`, `inventory`, `payments`, and `notifications` keeps controllers, services, and repositories grouped with their related business domain.
 
-### 9.2. Dùng event như lời gọi lệnh không có người sở hữu
+### 9.2. Using events as ownerless commands
 
-Một event tên `PleaseSendEmail` do `orders` phát ra buộc `orders` biết giải pháp gửi email. Nếu yêu cầu chỉ là “đơn hàng đã xác nhận”, event `OrderConfirmed` thể hiện sự thật thuộc `orders`, còn `notifications` tự quyết định chính sách thông báo. Tuy nhiên, trong một hệ thống có mô hình command rõ ràng, một **yêu cầu gửi email** vẫn có thể là contract hợp lệ nếu đơn vị sở hữu quy trình và phía tiếp nhận được xác định rõ; vấn đề là định nghĩa ý nghĩa và quyền sở hữu, không chỉ nằm ở cách đặt tên.
+An event named `PleaseSendEmail` published by `orders` forces `orders` to know about the email delivery solution. If the requirement is simply "the order is confirmed", an `OrderConfirmed` event represents a fact owned by `orders`, while `notifications` decides the notification policy on its own. However, in a system with an explicit command model, an **email-sending request** can still be a valid contract if workflow ownership and the receiving party are clearly defined; the issue is defining meaning and ownership, not merely naming.
 
-### 9.3. Cho nhiều module ghi chung entity
+### 9.3. Letting multiple modules write to a shared entity
 
-Nếu `reporting` sửa đối tượng `Order` để đánh dấu đã tính doanh thu, báo cáo bắt đầu quyết định gián tiếp trạng thái của đơn hàng. Phương án an toàn hơn là `reporting` lưu dấu đã xử lý trong dữ liệu của chính nó, hoặc yêu cầu thay đổi trạng thái thông qua API nghiệp vụ công khai của `orders` nếu đó thực sự là quyết định thuộc đơn hàng.
+If `reporting` modifies the `Order` object to mark that revenue has been counted, reporting begins to indirectly govern order state. A safer approach is for `reporting` to store processed markers in its own data, or request a state change through `orders`'s public business API if that is genuinely an order-level decision.
 
-### 9.4. Bẻ nhỏ module tới mức quá nhiều sự kiện
+### 9.4. Over-splitting modules until everything is events
 
-Nếu mọi phép tính nhỏ đều trở thành một module riêng và các module chỉ trao đổi bằng event, việc đọc luồng xử lý và bảo đảm nhất quán có thể khó hơn. Boundary nên tương ứng với **khả năng tự chủ nghiệp vụ thực sự**, không phải một tỷ lệ lớp/module cố định. Một module có thể chứa nhiều package nội bộ và nhiều service cùng phục vụ một bộ quy tắc.
+If every minor calculation becomes its own module and modules only communicate via events, tracing execution flows and guaranteeing consistency can become harder. Boundaries should correspond to **genuine business autonomy**, not a fixed class-to-module ratio. A single module may contain multiple internal packages and services serving one coherent set of rules.
 
-### 9.5. Coi shared kernel là nơi đặt mọi thứ
+### 9.5. Treating a shared kernel as a dumping ground
 
-Một package `shared` chứa entity, repository và tiện ích nghiệp vụ của tất cả module sẽ tạo phụ thuộc ngầm và làm mất quyền sở hữu. Chỉ chia sẻ những kiểu thực sự ổn định và không mang quyết định nghiệp vụ riêng; contract giữa các module nên được công bố từ module sở hữu nó, kèm kiểm tra phụ thuộc kiến trúc.
+A `shared` package containing entities, repositories, and business utilities from all modules creates hidden coupling and erodes ownership. Share only types that are genuinely stable and carry no independent business decisions; inter-module contracts should be exposed by the module that owns them, backed by architectural dependency verification.
 
-## 10. Bài tập thực hành xác định boundary
+## 10. Hands-on exercise: defining boundaries
 
-**Bối cảnh:** Nền tảng thương mại điện tử cần thêm chức năng gửi thông báo khi đơn đã được thanh toán thành công. Hiện tại, `OrderService` gọi trực tiếp `EmailService`, `ReportService` và cập nhật bảng `payments`. Khi provider email ngừng hoạt động, transaction xác nhận đơn bị lỗi.
+**Context:** An e-commerce platform needs to add a feature that sends a notification when an order has been paid successfully. Currently, `OrderService` directly calls `EmailService`, `ReportService`, and updates the `payments` table. When the email provider goes down, the order confirmation transaction fails.
 
-**Yêu cầu:** Thiết kế lại ranh giới theo Spring Modulith để một lỗi gửi email không xóa bỏ kết quả thanh toán/đơn hàng đã commit, đồng thời có khả năng kiểm tra và xử lý lại thông báo bị lỗi.
+**Requirement:** Redesign the boundaries with Spring Modulith so that an email-sending failure does not wipe out committed payment/order results, while also enabling inspection and reprocessing of failed notifications.
 
-**Bước 1 — Chỉ ra ownership.** `payments` quản lý payment và thông báo kết quả thanh toán; `orders` quản lý trạng thái đơn; `notifications` quản lý gửi email; `reporting` quản lý số liệu. Xác định ai được quyền thay đổi mỗi trạng thái.
+**Step 1 — Identify ownership.** `payments` manages payments and announces payment outcomes; `orders` manages order state; `notifications` manages email delivery; `reporting` manages metrics. Determine who has authority to mutate each state.
 
-**Bước 2 — Vẽ luồng phụ thuộc.** API đồng bộ nào thực sự cần trong lúc quyết định trạng thái đơn? Sự kiện nào chỉ biểu diễn điều đã xảy ra? Đối chiếu `PaymentCaptured` và `OrderConfirmed`, tránh dùng hai event thay nhau nếu chúng có ý nghĩa nghiệp vụ khác nhau.
+**Step 2 — Map the dependency flow.** Which synchronous APIs are genuinely needed when deciding order state? Which events simply represent things that have already happened? Compare `PaymentCaptured` and `OrderConfirmed`, and avoid using the two events interchangeably if they carry different business meanings.
 
-**Bước 3 — Định nghĩa contract.** Đặt event trong module sở hữu, dùng payload bất biến, không trả entity JPA. Nếu cần import từ module khác, công bố named interface thích hợp.
+**Step 3 — Define contracts.** Place events in their owning module, use immutable payloads, and do not return JPA entities. If imports from other modules are needed, expose an appropriate named interface.
 
-**Bước 4 — Tách tác vụ hậu commit.** `notifications` và `reporting` xử lý kết quả đã commit. Cân nhắc `@ApplicationModuleListener` cho công việc bất đồng bộ, cấu hình transaction và hạ tầng phù hợp.
+**Step 4 — Separate post-commit work.** `notifications` and `reporting` process committed outcomes. Consider `@ApplicationModuleListener` for asynchronous work, along with appropriate transaction and infrastructure configuration.
 
-**Bước 5 — Thiết kế lỗi và retry.** Mỗi module nhận lưu trạng thái xử lý do mình sở hữu. Khi cần theo dõi publication chưa hoàn tất, cấu hình event publication registry với backend phù hợp; xây dựng idempotency cho event trùng.
+**Step 5 — Design failure handling and retries.** Each receiving module stores processing state that it owns. When incomplete publications need tracking, configure the event publication registry with an appropriate backend; build idempotency for duplicate events.
 
-**Bước 6 — Xác minh.** Chạy kiểm tra module dependencies, thử rollback transaction nguồn, mô phỏng provider email lỗi và thử phát lại cùng event. Quan sát rằng đơn hàng và thanh toán vẫn tuân thủ quy tắc nghiệp vụ, còn thông báo được xử lý độc lập.
+**Step 6 — Verify.** Run module dependency verification, test source transaction rollback, simulate an email provider outage, and replay the same event. Observe that orders and payments still obey business rules while notifications are processed independently.
 
-### Bảng quyết định mẫu
+### Sample decision table
 
-| Câu hỏi | Quyết định tham khảo |
+| Question | Reference decision |
 | --- | --- |
-| Ai phát `PaymentCaptured`? | `payments`, khi giao dịch được ghi nhận thành công theo quy tắc của nó |
-| Ai quyết định đơn chuyển `CONFIRMED`? | `orders`, dựa trên kết quả thanh toán và các điều kiện đơn hàng |
-| Ai phát `OrderConfirmed`? | `orders`, khi trạng thái xác nhận hợp lệ được xác lập |
-| Ai gửi email? | `notifications`, khi nhận contract nghiệp vụ thích hợp |
-| Ai cập nhật báo cáo? | `reporting`, trong dữ liệu projection của chính nó |
-| Ai kiểm soát gửi lại email? | `notifications`, phối hợp registry/retry phù hợp và bảo vệ idempotency |
+| Who publishes `PaymentCaptured`? | `payments`, when a transaction is recorded as successful according to its rules |
+| Who decides the order transitions to `CONFIRMED`? | `orders`, based on the payment outcome and order conditions |
+| Who publishes `OrderConfirmed`? | `orders`, when the valid confirmed state is established |
+| Who sends the email? | `notifications`, upon receiving the appropriate business contract |
+| Who updates reports? | `reporting`, within its own projection data |
+| Who controls resending the email? | `notifications`, coordinating an appropriate registry/retry mechanism and idempotency protection |
 
-Trong bài tập này, cần chọn rõ **điều kiện chuyển trạng thái**: có thể dùng API trực tiếp hoặc quy trình phản ứng event với state machine nếu luồng thanh toán bất đồng bộ. Không có yêu cầu phải chuyển mọi tương tác sang event; kết quả cần đạt là trách nhiệm và các hợp đồng giao tiếp được thể hiện rõ, kiểm tra được.
+In this exercise, you must clearly choose the **state transition condition**: you can use a direct API or an event-reactive workflow with a state machine if the payment flow is asynchronous. There is no requirement to turn every interaction into an event; the goal is to make responsibilities and communication contracts explicit and verifiable.
 
-## 11. Checklist trước khi chốt một boundary
+## 11. Checklist before locking in a boundary
 
-- [ ] Mỗi module có một trách nhiệm nghiệp vụ mô tả được bằng một vài câu.
-- [ ] Mỗi loại dữ liệu và bất biến quan trọng có một module sở hữu rõ ràng.
-- [ ] Có phân biệt API cần kết quả ngay với event chỉ thông báo sự kiện đã xảy ra.
-- [ ] Các lớp nội bộ không trở thành phụ thuộc xuyên module.
-- [ ] Event contract do module sở hữu sự thật nghiệp vụ công bố, đủ dữ liệu và hạn chế rò rỉ entity.
-- [ ] Những việc phải hoàn tất trong cùng transaction được phân biệt với tác vụ hậu commit.
-- [ ] Các listener có trách nhiệm dữ liệu, retry, xử lý trùng và quan sát riêng khi cần.
-- [ ] `@NamedInterface`/`allowedDependencies` được dùng có chủ đích để mô tả phụ thuộc được phép.
-- [ ] Mô hình Spring Modulith có thể được xác minh; các kịch bản nghiệp vụ và lỗi có cách kiểm thử phù hợp.
+- [ ] Each module has a business responsibility describable in a few sentences.
+- [ ] Every data type and key invariant has a clearly defined owning module.
+- [ ] APIs requiring an immediate result are distinguished from events that only announce what happened.
+- [ ] Internal classes do not become cross-module dependencies.
+- [ ] Event contracts are exposed by the module owning the business fact, contain sufficient data, and avoid leaking entities.
+- [ ] Work that must complete within the same transaction is separated from post-commit tasks.
+- [ ] Listeners own their own data, retries, duplicate handling, and observability as needed.
+- [ ] `@NamedInterface`/`allowedDependencies` are used intentionally to declare allowed dependencies.
+- [ ] The Spring Modulith module model can be verified; business and failure scenarios have appropriate tests.
 
-Khi đã trả lời được các câu hỏi này, application events trở thành một kênh giao tiếp có ý nghĩa rõ ràng: **module phát công bố một sự thật mà nó sở hữu, module nhận phản ứng trong phạm vi trách nhiệm của mình**. Những ranh giới ấy là nền tảng để xử lý sau commit, theo dõi event publication, retry và quan sát đáng tin cậy trong Spring Modulith.
+Once these questions are answered, application events become a communication channel with clear meaning: **the publisher announces a fact it owns, and receiving modules react within their own scope of responsibility**. Those boundaries form the foundation for post-commit processing, event publication tracking, retries, and reliable observability in Spring Modulith.

@@ -1,27 +1,27 @@
-# Deserialize resource model
+# Deserializing resource models
 
-Khi một client nhận response HAL từ REST API, Jackson phải chuyển JSON thành một đối tượng Java có thể sử dụng được. Nếu client chỉ đọc payload thành DTO, các thuộc tính nghiệp vụ có thể được giữ lại nhưng những thành phần hypermedia như _links và _embedded sẽ không còn được biểu diễn thành các kiểu Spring HATEOAS. **Deserialize resource model** là quá trình đọc representation thành các model như EntityModel<T>, CollectionModel<T> hoặc PagedModel<T>, đồng thời giữ lại content và links.
+When a client receives a HAL response from a REST API, Jackson must convert the JSON into usable Java objects. If the client only reads the payload into a DTO, business properties may be preserved, but hypermedia elements such as `_links` and `_embedded` are no longer represented as Spring HATEOAS types. **Deserializing resource models** is the process of reading representations into models such as `EntityModel<T>`, `CollectionModel<T>`, or `PagedModel<T>` while preserving both content and links.
 
-Spring HATEOAS bổ sung cấu hình Jackson và các message converter/decoder phù hợp với media type hypermedia. Khi client yêu cầu application/hal+json, module HAL giúp chuyển cấu trúc _links thành Link và cấu trúc _embedded thành content của collection hoặc model lồng nhau. Client có thể đọc dữ liệu, kiểm tra relation và theo link mà không cần tự phân tích JSON bằng chuỗi hoặc map.
+Spring HATEOAS adds Jackson configuration and message converters/decoders suited to hypermedia media types. When the client requests `application/hal+json`, the HAL module helps convert the `_links` structure into `Link` instances and the `_embedded` structure into collection content or nested models. Clients can read data, inspect relations, and follow links without manually parsing JSON via strings or maps.
 
-Trong module SPRING_HATEOAS, deserialization là phần quan trọng của vòng đời representation: server tạo model có links, serialize thành media type hypermedia, client nhận response và deserialize lại thành resource model có kiểu. Bài học này tập trung vào cách đọc HAL resource, xử lý generic type, cấu hình WebClient và RestTemplate, dùng Traverson, kiểm thử deserialization và xử lý các lỗi thường gặp.
+In the `SPRING_HATEOAS` module, deserialization is a key part of the representation lifecycle: the server constructs a model with links and serializes it into a hypermedia media type, and the client receives the response and deserializes it back into a typed resource model. This lesson focuses on reading HAL resources, handling generic types, configuring `WebClient` and `RestTemplate`, using `Traverson`, testing deserialization, and resolving common issues.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao deserialize HAL thành DTO thuần có thể làm mất hypermedia links.
-- Phân biệt EntityModel<T>, CollectionModel<T> và PagedModel<T> khi đọc response.
-- Hiểu cách Jackson và module HAL chuyển _links và _embedded.
-- Tránh mất generic type do Java type erasure bằng TypeReferences hoặc ParameterizedTypeReference.
-- Cấu hình WebClient, RestTemplate và WebTestClient để đọc hypermedia.
-- Dùng Traverson để theo relation và deserialize tài nguyên đích.
-- Thiết kế DTO phù hợp với content được nhúng.
-- Kiểm thử dữ liệu, links và collection bằng Spring test tools.
+- Explain why deserializing HAL into a plain DTO can lose hypermedia links.
+- Distinguish `EntityModel<T>`, `CollectionModel<T>`, and `PagedModel<T>` when reading responses.
+- Understand how Jackson and the HAL module convert `_links` and `_embedded`.
+- Avoid losing generic types due to Java type erasure using `TypeReferences` or `ParameterizedTypeReference`.
+- Configure `WebClient`, `RestTemplate`, and `WebTestClient` to read hypermedia.
+- Use `Traverson` to follow relations and deserialize target resources.
+- Design DTOs that match embedded content.
+- Test data, links, and collections with Spring test tools.
 
-## Deserialize resource model là gì?
+## What is deserializing a resource model?
 
-Serialization chuyển một object Java thành JSON hoặc một representation khác. Deserialization làm chiều ngược lại: đọc body và tạo object Java từ nội dung đó.
+Serialization converts a Java object into JSON or another representation. Deserialization works in the reverse direction: reading the body and creating Java objects from its contents.
 
-Với JSON thông thường, client có thể đọc body thành DTO:
+With ordinary JSON, a client can read the body into a DTO:
 
 ~~~json
 {
@@ -35,7 +35,7 @@ Với JSON thông thường, client có thể đọc body thành DTO:
 OrderResponse order = objectMapper.readValue(json, OrderResponse.class);
 ~~~
 
-Nếu response là HAL, body còn có các thành phần hypermedia:
+If the response is HAL, the body also contains hypermedia elements:
 
 ~~~json
 {
@@ -53,7 +53,7 @@ Nếu response là HAL, body còn có các thành phần hypermedia:
 }
 ~~~
 
-Đọc trực tiếp thành OrderResponse chỉ lấy các thuộc tính nghiệp vụ mà DTO ánh xạ. Các link không trở thành đối tượng Link trong DTO. Nếu client cần khám phá hành động tiếp theo hoặc đi đến tài nguyên liên quan, nên deserialize thành EntityModel<OrderResponse>.
+Reading directly into `OrderResponse` only captures the business properties mapped by the DTO. Links do not become `Link` objects in the DTO. If the client needs to discover follow-up actions or navigate to related resources, deserialize into `EntityModel<OrderResponse>`.
 
 ~~~java
 EntityModel<OrderResponse> orderModel = ...;
@@ -63,20 +63,20 @@ Link self = orderModel.getRequiredLink("self");
 Optional<Link> invoice = orderModel.getLink("invoice");
 ~~~
 
-Resource model giữ hai phần có vai trò khác nhau:
+A resource model keeps two parts with distinct roles:
 
-- **Content** chứa dữ liệu nghiệp vụ mà client cần đọc.
-- **Links** chứa các quan hệ và URI để client điều hướng.
+- **Content** holds the business data the client needs to read.
+- **Links** hold the relations and URIs for client navigation.
 
-Deserialization không tự gửi request theo các link. Nó chỉ đọc link thành dữ liệu Link; client quyết định khi nào cần theo relation.
+Deserialization does not automatically send requests to those links. It only reads links into `Link` data; the client decides when to follow a relation.
 
-## Cấu trúc HAL được Jackson chuyển đổi như thế nào?
+## How are HAL structures converted by Jackson?
 
-HAL JSON sử dụng _links để biểu diễn link và _embedded để biểu diễn tài nguyên được nhúng. Spring HATEOAS cung cấp Jackson module và cấu hình media type để ánh xạ những cấu trúc này vào representation models.
+HAL JSON uses `_links` to represent links and `_embedded` to represent embedded resources. Spring HATEOAS provides Jackson modules and media type configurations to map these structures onto representation models.
 
-### Đọc _links thành Links
+### Reading _links into Links
 
-Ví dụ response:
+Example response:
 
 ~~~json
 {
@@ -93,7 +93,7 @@ Ví dụ response:
 }
 ~~~
 
-Khi deserialize thành EntityModel<OrderResponse>, Spring HATEOAS giữ content trong getContent() và chuyển relation cùng href thành các Link trong model:
+When deserialized into `EntityModel<OrderResponse>`, Spring HATEOAS places the content in `getContent()` and converts relations and `href` values into `Link` objects on the model:
 
 ~~~java
 OrderResponse order = model.getContent();
@@ -101,11 +101,11 @@ String selfHref = model.getRequiredLink("self").getHref();
 String customerHref = model.getRequiredLink("customer").getHref();
 ~~~
 
-Link có thể chứa thêm metadata như title, type, hreflang, name, profile hoặc deprecation tùy representation và cấu hình. Client không nên tự giả định chỉ có href.
+Links can carry additional metadata such as `title`, `type`, `hreflang`, `name`, `profile`, or `deprecation` depending on the representation and configuration. Clients should not assume only `href` exists.
 
-### Đọc _embedded thành collection content
+### Reading _embedded into collection content
 
-Một HAL collection thường có dạng:
+A HAL collection typically looks like:
 
 ~~~json
 {
@@ -133,7 +133,7 @@ Một HAL collection thường có dạng:
 }
 ~~~
 
-Khi đọc thành CollectionModel<EntityModel<OrderResponse>>, client nhận collection content gồm các item models. Mỗi item giữ content và self link riêng; collection giữ link ở cấp ngoài:
+When read into `CollectionModel<EntityModel<OrderResponse>>`, the client receives collection content consisting of item models. Each item retains its own content and self link; the collection holds outer-level links:
 
 ~~~java
 CollectionModel<EntityModel<OrderResponse>> collection = ...;
@@ -146,11 +146,11 @@ for (EntityModel<OrderResponse> item : collection.getContent()) {
 }
 ~~~
 
-Relation orders trong _embedded cho biết nhóm tài nguyên được nhúng. Nó không nhất thiết trở thành tên một field Java trên CollectionModel; content được truy cập thông qua getContent().
+The `orders` relation in `_embedded` identifies the group of embedded resources. It does not necessarily become a Java field name on `CollectionModel`; content is accessed via `getContent()`.
 
-### Đọc collection có phân trang
+### Reading paginated collections
 
-Response phân trang có thể bổ sung metadata page và các link như next, prev, first, last. Dùng PagedModel<T> khi client cần giữ cả content, metadata page và links điều hướng.
+Paginated responses may add `page` metadata and links such as `next`, `prev`, `first`, and `last`. Use `PagedModel<T>` when the client needs to retain content, page metadata, and navigation links.
 
 ~~~java
 PagedModel<EntityModel<OrderResponse>> page = ...;
@@ -160,46 +160,46 @@ long totalElements = page.getMetadata().getTotalElements();
 Link next = page.getLink("next").orElse(null);
 ~~~
 
-Tên metadata và link có thể thay đổi theo cấu hình media type hoặc pagination strategy. Hãy theo links mà server trả về thay vì tự ghép URL trang kế tiếp.
+Metadata names and links may vary by media type configuration or pagination strategy. Follow the links returned by the server rather than manually assembling the next page URL.
 
-## Chọn đúng kiểu resource model
+## Choosing the right resource model type
 
-Spring HATEOAS cung cấp các wrapper tương ứng với hình dạng tài nguyên:
+Spring HATEOAS provides wrappers matching resource shapes:
 
-| Kiểu Java | Khi dùng | Phần dữ liệu |
+| Java type | When to use | Data payload |
 | --- | --- | --- |
-| EntityModel<T> | Một tài nguyên đơn | Một content object T và links |
-| CollectionModel<T> | Một collection | Nhiều content item và links cấp collection |
-| PagedModel<T> | Một collection phân trang | Content, metadata page và links |
-| RepresentationModel<T> | Model tùy chỉnh có links | Các thuộc tính do lớp con khai báo và links |
+| `EntityModel<T>` | A single resource | One content object `T` and links |
+| `CollectionModel<T>` | A collection | Multiple content items and collection-level links |
+| `PagedModel<T>` | A paginated collection | Content, page metadata, and links |
+| `RepresentationModel<T>` | Custom model with links | Properties declared by subclass and links |
 
-Nếu endpoint trả một order đơn, chọn EntityModel<OrderResponse>. Nếu endpoint trả danh sách các order, chọn CollectionModel<EntityModel<OrderResponse>> khi từng item có links. Nếu endpoint trả một trang, chọn PagedModel<EntityModel<OrderResponse>>.
+If an endpoint returns a single order, choose `EntityModel<OrderResponse>`. If an endpoint returns a list of orders, choose `CollectionModel<EntityModel<OrderResponse>>` when each item has links. If an endpoint returns a page, choose `PagedModel<EntityModel<OrderResponse>>`.
 
-Không nên deserialize mọi response vào EntityModel<T>. Một collection HAL có _embedded không có cùng cấu trúc với một item representation; chọn sai wrapper có thể dẫn đến content rỗng hoặc lỗi mapping.
+Do not deserialize every response into `EntityModel<T>`. A HAL collection with `_embedded` does not share the same structure as a single item representation; choosing the wrong wrapper can lead to empty content or mapping errors.
 
-## Generic type và Java type erasure
+## Generic types and Java type erasure
 
-Java xóa thông tin generic ở runtime trong nhiều tình huống. Khi truyền EntityModel.class cho một deserializer, kiểu T bên trong không còn được xác định. Jackson có thể đọc content thành LinkedHashMap thay vì OrderResponse.
+Java erases generic type information at runtime in many situations. When passing `EntityModel.class` to a deserializer, the inner type `T` is no longer known. Jackson may read content as a `LinkedHashMap` instead of `OrderResponse`.
 
-Ví dụ dễ mất kiểu:
+Example prone to losing type information:
 
 ~~~java
 EntityModel model = objectMapper.readValue(json, EntityModel.class);
 Object content = model.getContent();
-// content có thể là LinkedHashMap, không phải OrderResponse.
+// content may be a LinkedHashMap, not an OrderResponse.
 ~~~
 
-Để giữ kiểu generic, cung cấp một ParameterizedTypeReference hoặc TypeReference chứa đầy đủ kiểu lồng.
+To preserve generic types, provide a `ParameterizedTypeReference` or `TypeReference` carrying the full nested type.
 
-### Dùng TypeReferences của Spring HATEOAS
+### Using Spring HATEOAS TypeReferences
 
-Spring HATEOAS cung cấp các lớp tiện ích trong org.springframework.hateoas.server.core.TypeReferences:
+Spring HATEOAS provides utility classes in `org.springframework.hateoas.server.core.TypeReferences`:
 
-- EntityModelType<T> đại diện cho EntityModel<T>.
-- CollectionModelType<T> đại diện cho CollectionModel<T>.
-- PagedModelType<T> đại diện cho PagedModel<T>.
+- `EntityModelType<T>` represents `EntityModel<T>`.
+- `CollectionModelType<T>` represents `CollectionModel<T>`.
+- `PagedModelType<T>` represents `PagedModel<T>`.
 
-Ví dụ:
+Example:
 
 ~~~java
 import org.springframework.hateoas.EntityModel;
@@ -208,18 +208,18 @@ import org.springframework.hateoas.server.core.TypeReferences;
 var orderType = new TypeReferences.EntityModelType<OrderResponse>() {};
 ~~~
 
-Với collection item có links:
+For a collection of items with links:
 
 ~~~java
 var ordersType =
     new TypeReferences.CollectionModelType<EntityModel<OrderResponse>>() {};
 ~~~
 
-Các lớp này kế thừa ParameterizedTypeReference, vì vậy có thể truyền trực tiếp vào những API client nhận generic type reference.
+These classes extend `ParameterizedTypeReference`, so they can be passed directly into client APIs accepting a generic type reference.
 
-### Dùng ParameterizedTypeReference trực tiếp
+### Using ParameterizedTypeReference directly
 
-Nếu không dùng helper của Spring HATEOAS, Spring Framework cung cấp ParameterizedTypeReference:
+If not using Spring HATEOAS helpers, Spring Framework provides `ParameterizedTypeReference`:
 
 ~~~java
 import org.springframework.core.ParameterizedTypeReference;
@@ -229,22 +229,22 @@ ParameterizedTypeReference<EntityModel<OrderResponse>> orderType =
     new ParameterizedTypeReference<>() {};
 ~~~
 
-Với collection:
+For collections:
 
 ~~~java
 ParameterizedTypeReference<CollectionModel<EntityModel<OrderResponse>>> ordersType =
     new ParameterizedTypeReference<>() {};
 ~~~
 
-Cả hai cách đều giữ thông tin generic để decoder biết kiểu content cần tạo.
+Both approaches preserve generic type information so the decoder knows which content type to instantiate.
 
-## Cấu hình hypermedia deserialization
+## Configuring hypermedia deserialization
 
-Jackson mặc định biết cách đọc JSON cơ bản, nhưng không tự hiểu mọi semantics của HAL. Spring HATEOAS cung cấp module và message converter/decoder để chuyển các kiểu representation model cùng links.
+Default Jackson knows how to read basic JSON, but does not inherently understand all HAL semantics. Spring HATEOAS provides modules and message converters/decoders to convert representation model types along with links.
 
-### Bật hỗ trợ HAL trong ApplicationContext
+### Enabling HAL support in ApplicationContext
 
-Với ứng dụng Spring MVC hoặc WebFlux cấu hình thủ công, có thể bật hỗ trợ HAL:
+For manually configured Spring MVC or WebFlux applications, HAL support can be enabled:
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -257,25 +257,25 @@ class HypermediaConfiguration {
 }
 ~~~
 
-EnableHypermediaSupport đăng ký hạ tầng Spring HATEOAS và các Jackson module cần thiết cho media type được chọn. Nó cũng có thể đăng ký LinkDiscoverer và các bean hỗ trợ hypermedia trong application context.
+`EnableHypermediaSupport` registers Spring HATEOAS infrastructure and the Jackson modules required for the chosen media type. It can also register `LinkDiscoverer` and hypermedia helper beans in the application context.
 
-Trong ứng dụng Spring Boot dùng starter Spring HATEOAS, cấu hình tự động có thể cung cấp nhiều thành phần này. Nếu ứng dụng có cấu hình MVC/WebFlux tùy chỉnh, hãy xác nhận hypermedia support đã được kích hoạt cho đúng web stack.
+In a Spring Boot application using the Spring HATEOAS starter, auto-configuration can provide many of these components. If the application has custom MVC/WebFlux configuration, verify that hypermedia support is enabled for the appropriate web stack.
 
-Lưu ý: EnableHypermediaSupport cấu hình hạ tầng Spring. Nó không tự động cấu hình mọi ObjectMapper được tạo thủ công bằng new ObjectMapper() ở ngoài application context.
+Note: `EnableHypermediaSupport` configures Spring infrastructure. It does not automatically configure any `ObjectMapper` created manually via `new ObjectMapper()` outside the application context.
 
-### Vì sao không nên tự tạo ObjectMapper mặc định?
+### Why should you not create a default ObjectMapper manually?
 
-Ví dụ:
+Example:
 
-Một mapper được tạo độc lập bằng constructor mặc định, chẳng hạn ObjectMapper mới, không tự có cấu hình HAL của application context. Lệnh đọc JSON vào EntityModel<OrderResponse> chỉ có thể hoạt động đầy đủ nếu mapper đã đăng ký các module và cấu hình phù hợp cho HAL cùng các kiểu representation model. Một mapper Jackson thuần có thể đọc cú pháp JSON nhưng không nhất thiết chuyển _links thành Link hoặc xử lý _embedded theo relation.
+A mapper instantiated independently with a default constructor, such as a new `ObjectMapper`, does not automatically carry the application context's HAL configuration. Reading JSON into `EntityModel<OrderResponse>` only works fully if the mapper has registered the modules and configuration appropriate for HAL and representation model types. A plain Jackson mapper can parse JSON syntax, but will not necessarily turn `_links` into `Link` objects or process `_embedded` by relation.
 
-Trong ứng dụng Spring, ưu tiên sử dụng message converter/decoder đã được Spring HATEOAS cấu hình. Nếu bắt buộc phải tạo mapper độc lập, hãy đăng ký module HAL và handler/configuration tương ứng với đúng phiên bản Spring HATEOAS và Jackson đang dùng. API module và package có thể khác giữa các thế hệ Jackson; không sao chép một tên module từ ví dụ phiên bản khác mà không đối chiếu dependency hiện tại.
+In a Spring application, prefer using the message converters/decoders configured by Spring HATEOAS. If you must create a standalone mapper, register the HAL module and handlers/configuration matching the exact Spring HATEOAS and Jackson versions in use. Module APIs and packages can differ across Jackson generations; do not copy a module name from another version's example without checking current dependencies.
 
-## Deserialize bằng WebClient
+## Deserializing with WebClient
 
-WebClient là lựa chọn phổ biến khi client gọi dịch vụ từ ứng dụng reactive hoặc muốn dùng API fluent. Spring HATEOAS cung cấp HypermediaWebClientConfigurer để đăng ký encoder và decoder cho media type hypermedia.
+`WebClient` is a common choice when calling services from a reactive application or using a fluent API. Spring HATEOAS provides `HypermediaWebClientConfigurer` to register encoders and decoders for hypermedia media types.
 
-### Cấu hình WebClient
+### Configuring WebClient
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -296,9 +296,9 @@ class ClientConfiguration {
 }
 ~~~
 
-Configurer đăng ký các encoder và decoder cần thiết trên WebClient.Builder. Điều này giúp client xử lý các media type hypermedia mà Spring HATEOAS hỗ trợ.
+The configurer registers the necessary encoders and decoders on `WebClient.Builder`. This allows the client to handle hypermedia media types supported by Spring HATEOAS.
 
-### Đọc một EntityModel
+### Reading an EntityModel
 
 ~~~java
 import org.springframework.hateoas.EntityModel;
@@ -315,9 +315,9 @@ Mono<EntityModel<OrderResponse>> findOrder(Long id) {
 }
 ~~~
 
-Decoder dùng type reference để tạo EntityModel<OrderResponse>. Khi subscribe, client nhận model có content kiểu OrderResponse và links kiểu Spring HATEOAS.
+The decoder uses the type reference to construct `EntityModel<OrderResponse>`. Upon subscribing, the client receives a model with `OrderResponse` content and Spring HATEOAS links.
 
-### Đọc một CollectionModel
+### Reading a CollectionModel
 
 ~~~java
 Mono<CollectionModel<EntityModel<OrderResponse>>> findOrders() {
@@ -330,9 +330,9 @@ Mono<CollectionModel<EntityModel<OrderResponse>>> findOrders() {
 }
 ~~~
 
-Kiểu generic lồng nhau nói rõ mỗi embedded item là một EntityModel<OrderResponse>. Nếu API chỉ nhúng DTO không có links, kiểu phần tử có thể là OrderResponse; hãy chọn kiểu khớp với representation thực tế.
+The nested generic type explicitly states that each embedded item is an `EntityModel<OrderResponse>`. If the API only embeds DTOs without links, the element type can be `OrderResponse`; pick the type matching the actual representation.
 
-### Đọc PagedModel
+### Reading a PagedModel
 
 ~~~java
 Mono<PagedModel<EntityModel<OrderResponse>>> findOrderPage(int page, int size) {
@@ -348,11 +348,11 @@ Mono<PagedModel<EntityModel<OrderResponse>>> findOrderPage(int page, int size) {
 }
 ~~~
 
-Sau khi nhận page, client có thể đọc metadata và tìm link next. Nếu cần duyệt trang tiếp theo, hãy theo href của link next thay vì tự tính giá trị page.
+After receiving the page, the client can read metadata and look up the `next` link. When traversing to the next page, follow the `href` of the `next` link instead of computing page parameters manually.
 
-## Deserialize bằng RestTemplate
+## Deserializing with RestTemplate
 
-Với ứng dụng đồng bộ, có thể cấu hình RestTemplate bằng HypermediaRestTemplateConfigurer. Configurer chèn các message converter hypermedia vào danh sách converter của client.
+For synchronous applications, `RestTemplate` can be configured using `HypermediaRestTemplateConfigurer`. The configurer inserts hypermedia message converters into the client's converter list.
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -371,7 +371,7 @@ class RestClientConfiguration {
 }
 ~~~
 
-Dùng ParameterizedTypeReference để đọc resource:
+Use `ParameterizedTypeReference` to read the resource:
 
 ~~~java
 import java.util.List;
@@ -400,11 +400,11 @@ ResponseEntity<EntityModel<OrderResponse>> response =
 EntityModel<OrderResponse> model = response.getBody();
 ~~~
 
-Không dùng EntityModel.class trong overload generic nếu cần content có kiểu cụ thể. Dùng type reference để tránh LinkedHashMap ở getContent().
+Do not pass `EntityModel.class` in non-generic overloads when strongly typed content is required. Use a type reference to avoid getting a `LinkedHashMap` from `getContent()`.
 
-## Deserialize bằng Traverson
+## Deserializing with Traverson
 
-Traverson là API client của Spring HATEOAS để đi theo các link relation. Nó có thể đọc representation HAL, tìm relation, theo link và deserialize tài nguyên cuối cùng thành kiểu được yêu cầu.
+`Traverson` is Spring HATEOAS's client API for traversing link relations. It can read a HAL representation, find a relation, follow the link, and deserialize the final resource into the requested type.
 
 ~~~java
 import java.net.URI;
@@ -424,13 +424,13 @@ EntityModel<OrderResponse> order = traverson
     .toObject(new TypeReferences.EntityModelType<OrderResponse>() {});
 ~~~
 
-Ví dụ minh họa việc bắt đầu từ entry point, theo relation orders, chọn self link của item đầu tiên và đọc item thành EntityModel<OrderResponse>. JSONPath trong bước follow phụ thuộc cấu trúc HAL thực tế. Trong ứng dụng, nên xử lý trường hợp collection rỗng trước khi cố truy cập phần tử đầu tiên.
+The example illustrates starting from an entry point, following the `orders` relation, selecting the `self` link of the first item, and reading the item into `EntityModel<OrderResponse>`. The JSONPath in `follow` depends on the actual HAL structure. In real applications, handle empty collections before attempting to access the first element.
 
-Traverson hữu ích khi client muốn khám phá API qua relation thay vì hard-code URI. Nó vẫn cần media type phù hợp và kiểu generic chính xác ở bước toObject.
+`Traverson` is useful when clients want to explore an API via relations rather than hard-coding URIs. It still needs the appropriate media type and accurate generic type in the `toObject` step.
 
-## Kiểm thử deserialization bằng WebTestClient
+## Testing deserialization with WebTestClient
 
-Khi kiểm thử ứng dụng WebFlux hoặc controller hypermedia, có thể dùng HypermediaWebTestClientConfigurer để đăng ký hỗ trợ hypermedia cho WebTestClient.
+When testing WebFlux applications or hypermedia controllers, `HypermediaWebTestClientConfigurer` can be used to register hypermedia support for `WebTestClient`.
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -478,13 +478,13 @@ class OrderHypermediaClientTest {
 }
 ~~~
 
-Ví dụ giả định ứng dụng đã cấu hình HAL, endpoint /orders/42 trả một representation HAL và test có AssertJ. Với Spring Boot, builder được auto-configure; apply(configurer) bổ sung hỗ trợ hypermedia cho client test.
+The example assumes the application has HAL configured, endpoint `/orders/42` returns a HAL representation, and the test uses AssertJ. With Spring Boot, the builder is auto-configured; `apply(configurer)` adds hypermedia support for the test client.
 
-Nếu dùng MockMvc để kiểm thử controller phía server, có thể kiểm tra JSONPath trên response. Tuy nhiên, để kiểm tra thật sự quá trình Jackson deserialize thành EntityModel hoặc CollectionModel, cần một client có hypermedia decoder được cấu hình hoặc một test trực tiếp với mapper đã đăng ký module HAL.
+When using MockMvc to test server-side controllers, you can inspect JSONPath on responses. However, to truly test Jackson deserializing into `EntityModel` or `CollectionModel`, you need a client with a configured hypermedia decoder or a direct test against a mapper registered with the HAL module.
 
-## Xử lý các kiểu model tùy chỉnh
+## Handling custom model types
 
-Ứng dụng có thể tạo model riêng kế thừa RepresentationModel:
+An application can create custom models extending `RepresentationModel`:
 
 ~~~java
 public class OrderModel extends RepresentationModel<OrderModel> {
@@ -513,7 +513,7 @@ public class OrderModel extends RepresentationModel<OrderModel> {
 }
 ~~~
 
-Nếu response JSON chứa các thuộc tính tương ứng và _links, mapper hypermedia có thể tạo OrderModel cùng links. Với lớp model chỉ có constructor tham số, hãy cung cấp constructor hoặc creator mà Jackson hỗ trợ, chẳng hạn JsonCreator và JsonProperty theo cấu hình Jackson của ứng dụng.
+If the JSON response contains matching properties and `_links`, the hypermedia mapper can instantiate `OrderModel` with its links. For model classes that only have parameterized constructors, provide a constructor or creator supported by Jackson, such as `JsonCreator` and `JsonProperty` per the application's Jackson configuration.
 
 ~~~java
 import com.fasterxml.jackson.annotation.JsonCreator;
@@ -543,13 +543,13 @@ public class OrderModel extends RepresentationModel<OrderModel> {
 }
 ~~~
 
-Ví dụ annotation dùng package Jackson 2 (com.fasterxml.jackson). Với nền tảng chuyển sang Jackson 3, package annotation và API mapper tương ứng có thể thay đổi. Hãy dùng đúng Jackson major version được Spring Framework/Spring Boot của ứng dụng quản lý.
+The annotation example uses Jackson 2 packages (`com.fasterxml.jackson`). On platforms moving to Jackson 3, corresponding annotation packages and mapper APIs may change. Use the exact Jackson major version managed by the application's Spring Framework/Spring Boot version.
 
-Khi không cần kiểu model tùy chỉnh, EntityModel<OrderResponse> thường đơn giản hơn. Nó tách DTO content khỏi links và giảm số lượng lớp cần duy trì.
+When a custom model type is not needed, `EntityModel<OrderResponse>` is usually simpler. It separates content DTOs from links and reduces the number of classes to maintain.
 
-## Nhiều embedded relations trong cùng một representation
+## Multiple embedded relations in the same representation
 
-Một HAL resource có thể nhúng nhiều relation:
+A HAL resource may embed multiple relations:
 
 ~~~json
 {
@@ -562,7 +562,7 @@ Một HAL resource có thể nhúng nhiều relation:
     ],
     "customer": {
       "id": 7,
-      "name": "Nguyễn An"
+      "name": "Nguyen An"
     }
   },
   "_links": {
@@ -571,11 +571,11 @@ Một HAL resource có thể nhúng nhiều relation:
 }
 ~~~
 
-Đây là một representation cha có cả collection items và một customer. Không thể giả định toàn bộ _embedded sẽ ánh xạ thành một CollectionModel<T> duy nhất nếu client cần giữ cả hai relation với kiểu khác nhau.
+This is a parent representation containing both an `items` collection and a `customer`. You cannot assume the entire `_embedded` block maps to a single `CollectionModel<T>` if the client needs to preserve both relations with distinct types.
 
-Trong trường hợp đó, hãy định nghĩa một representation model có thuộc tính cho từng quan hệ được nhúng, dùng kiểu DTO phù hợp, hoặc đọc cây JSON bằng JsonNode rồi chuyển từng nhánh theo hợp đồng. Các relation có thể khác cardinality và kiểu dữ liệu.
+In that case, define a representation model with properties for each embedded relation, use appropriate DTO types, or parse the JSON tree with `JsonNode` and convert each branch according to the contract. Different relations can differ in cardinality and data types.
 
-Ví dụ:
+Example:
 
 ~~~java
 public class OrderDetails {
@@ -586,38 +586,38 @@ public class OrderDetails {
 }
 ~~~
 
-Đối với model phức hợp có links ở cấp cha, bọc content trong EntityModel<OrderDetails>. Cần cấu hình HAL mapper để nó ánh xạ embedded relation vào thuộc tính content theo cấu trúc và annotation mà phiên bản thư viện hỗ trợ; hãy xác minh bằng test response thực tế.
+For composite models with top-level links, wrap content in `EntityModel<OrderDetails>`. Configure the HAL mapper so it maps embedded relations onto content properties according to the structures and annotations supported by the library version; verify with real response tests.
 
-## Các lỗi thường gặp khi deserialize resource model
+## Common errors when deserializing resource models
 
-### Content trở thành LinkedHashMap
+### Content becomes LinkedHashMap
 
-Nguyên nhân thường là client dùng raw class như EntityModel.class hoặc CollectionModel.class nên Jackson không nhận được generic type cụ thể.
+The cause is usually that the client passed a raw class such as `EntityModel.class` or `CollectionModel.class`, so Jackson did not receive a concrete generic type.
 
-Cách xử lý:
+Resolution:
 
-- Dùng TypeReferences.EntityModelType<T>.
-- Dùng TypeReferences.CollectionModelType<T>.
-- Dùng ParameterizedTypeReference khi API client hỗ trợ.
+- Use `TypeReferences.EntityModelType<T>`.
+- Use `TypeReferences.CollectionModelType<T>`.
+- Use `ParameterizedTypeReference` when supported by the client API.
 
-### Links không được deserialize
+### Links are not deserialized
 
-Nguyên nhân có thể là mapper hoặc message converter không có module hypermedia phù hợp, hoặc response không được đọc dưới media type tương ứng.
+The cause may be that the mapper or message converter lacks the appropriate hypermedia module, or the response was not read under the corresponding media type.
 
-Kiểm tra:
+Checks:
 
-- Response có Content-Type: application/hal+json không?
-- Client có gửi Accept: application/hal+json không?
-- HypermediaWebClientConfigurer hoặc HypermediaRestTemplateConfigurer đã được áp dụng chưa?
-- Mapper độc lập có module HAL đúng phiên bản không?
+- Does the response have `Content-Type: application/hal+json`?
+- Did the client send `Accept: application/hal+json`?
+- Were `HypermediaWebClientConfigurer` or `HypermediaRestTemplateConfigurer` applied?
+- Does a standalone mapper have the HAL module for the right version?
 
-### Collection content rỗng hoặc sai kiểu
+### Collection content is empty or wrong type
 
-Kiểm tra response có đúng _embedded relation và kiểu phần tử có khớp với JSON không. Ví dụ CollectionModel<OrderResponse> không tương đương với CollectionModel<EntityModel<OrderResponse>> nếu từng item có _links riêng và client cần giữ chúng.
+Check whether the response has the expected `_embedded` relation and whether the element type matches the JSON. For example, `CollectionModel<OrderResponse>` is not equivalent to `CollectionModel<EntityModel<OrderResponse>>` if each item carries its own `_links` and the client needs to retain them.
 
-### Không tìm thấy relation
+### Relation not found
 
-getRequiredLink("invoice") sẽ lỗi nếu representation không có relation đó. Nếu link là tùy chọn, dùng getLink("invoice") và xử lý Optional:
+`getRequiredLink("invoice")` throws an error if the representation lacks that relation. If the link is optional, use `getLink("invoice")` and handle the `Optional`:
 
 ~~~java
 model.getLink("invoice").ifPresent(link -> {
@@ -625,27 +625,27 @@ model.getLink("invoice").ifPresent(link -> {
 });
 ~~~
 
-Không phải mọi tài nguyên đều phải có mọi relation. Links có thể phụ thuộc trạng thái, quyền truy cập hoặc dữ liệu hiện tại.
+Not every resource has every relation. Links can depend on state, permissions, or current data.
 
-### JSON không khớp DTO
+### JSON does not match DTO
 
-Jackson có thể báo lỗi khi kiểu dữ liệu không tương thích, constructor không thể gọi, hoặc property bắt buộc không có. Hãy kiểm tra:
+Jackson can report errors when data types are incompatible, no suitable constructor can be called, or required properties are missing. Check:
 
-- Tên property và kiểu dữ liệu trong JSON.
-- Constructor, getter/setter hoặc JsonCreator.
-- Kiểu ngày giờ và module Jackson tương ứng.
-- Quy tắc xử lý unknown properties.
-- Version schema của API mà client đang gọi.
+- Property names and data types in JSON.
+- Constructors, getters/setters, or `JsonCreator`.
+- Temporal types and the corresponding Jackson module.
+- Rules for handling unknown properties.
+- Schema version of the API the client is calling.
 
-### Nhầm deserialize với follow link
+### Confusing deserializing with following links
 
-Deserialize chỉ chuyển body hiện tại thành object. Nó không tự tải các URI trong _links. Muốn lấy tài nguyên liên quan, dùng WebClient, RestTemplate hoặc Traverson để thực hiện request theo link.
+Deserialization only converts the current body into objects. It does not automatically fetch URIs inside `_links`. To retrieve related resources, use `WebClient`, `RestTemplate`, or `Traverson` to issue requests following the links.
 
-## Ranh giới giữa resource model và domain entity
+## Boundary between resource models and domain entities
 
-Không nên deserialize trực tiếp response từ dịch vụ bên ngoài vào JPA entity đang được quản lý bởi persistence context. HAL representation là hợp đồng HTTP; domain entity có thể chứa trạng thái, quan hệ hai chiều, khóa nội bộ và quy tắc bất biến riêng.
+Do not deserialize responses from external services directly into JPA entities managed by a persistence context. HAL representations are HTTP contracts; domain entities may contain internal state, bidirectional relationships, internal keys, and their own invariants.
 
-Ưu tiên DTO:
+Prefer DTOs:
 
 ~~~java
 public record OrderResponse(
@@ -655,52 +655,52 @@ public record OrderResponse(
 ) {}
 ~~~
 
-Đọc vào EntityModel<OrderResponse>, sau đó chuyển content sang domain model qua service hoặc mapper. Links giữ vai trò điều hướng ở tầng client/integration; chúng không nên trở thành quan hệ JPA hoặc dữ liệu persistence một cách mặc định.
+Read into `EntityModel<OrderResponse>`, then convert the content to a domain model via a service or mapper. Links serve a navigation role at the client/integration layer; they should not become JPA associations or persistence data by default.
 
-Đối với dữ liệu đầu vào, luôn xác thực và kiểm tra quyền ở server. Một link có trong representation không chứng minh người dùng có quyền gọi nó; một resource model deserialize thành công cũng không chứng minh dữ liệu đáng tin cậy.
+For incoming data, always validate and authorize on the server. A link present in a representation does not prove the user is authorized to invoke it; a successfully deserialized resource model does not prove the data is trustworthy.
 
-## Checklist kiểm thử
+## Testing checklist
 
-Khi kiểm thử deserialize resource model, hãy xác minh:
+When testing resource model deserialization, verify:
 
-1. Client yêu cầu đúng media type hypermedia.
-2. Response có Content-Type phù hợp, ví dụ application/hal+json.
-3. Content được chuyển thành đúng DTO hoặc model tùy chỉnh.
-4. Generic type được giữ đúng, không bị thay bằng LinkedHashMap.
-5. _links được chuyển thành Link và giữ đúng relation/href.
-6. _embedded được chuyển thành đúng collection content.
-7. Collection có phân trang giữ được metadata và links điều hướng.
-8. Link tùy chọn được xử lý an toàn khi vắng mặt.
-9. Collection rỗng và relation embedded rỗng được xử lý đúng.
-10. Unknown fields hoặc relation mới không làm client hỏng ngoài dự kiến.
-11. Mapper và decoder sử dụng đúng major version Jackson.
-12. Deserialize không tự gọi link hoặc làm thay đổi domain state.
+1. The client requests the proper hypermedia media type.
+2. The response carries a matching `Content-Type`, such as `application/hal+json`.
+3. Content is converted into the right DTO or custom model.
+4. Generic types are preserved accurately without falling back to `LinkedHashMap`.
+5. `_links` are converted into `Link` objects retaining relation and `href`.
+6. `_embedded` is converted into the proper collection content.
+7. Paginated collections preserve metadata and navigation links.
+8. Optional links are handled safely when absent.
+9. Empty collections and empty embedded relations are handled properly.
+10. Unknown fields or new relations do not unexpectedly break the client.
+11. The mapper and decoder use the matching Jackson major version.
+12. Deserialization does not automatically invoke links or mutate domain state.
 
-## Những sai lầm thường gặp
+## Common mistakes
 
-**Deserialize HAL thành DTO thuần rồi mong vẫn có links.** DTO chỉ giữ các thuộc tính được ánh xạ. Dùng EntityModel<T> hoặc model kế thừa RepresentationModel khi cần hypermedia.
+**Deserializing HAL into a plain DTO and expecting links.** DTOs only retain mapped properties. Use `EntityModel<T>` or a subclass of `RepresentationModel` when hypermedia is needed.
 
-**Dùng raw EntityModel.class.** Java type erasure khiến content có thể trở thành LinkedHashMap. Dùng TypeReferences hoặc ParameterizedTypeReference.
+**Using raw `EntityModel.class`.** Java type erasure can cause content to become a `LinkedHashMap`. Use `TypeReferences` or `ParameterizedTypeReference`.
 
-**Dùng ObjectMapper mặc định cho HAL.** Mapper không có module hypermedia sẽ không xử lý đúng cấu trúc links/embedded. Dùng converter đã cấu hình hoặc đăng ký module HAL phù hợp.
+**Using a default `ObjectMapper` for HAL.** A mapper without hypermedia modules will not properly handle links/embedded structures. Use configured converters or register the appropriate HAL module.
 
-**Nhầm collection với item resource.** Chọn EntityModel, CollectionModel hoặc PagedModel theo hình dạng response.
+**Confusing collections with single-item resources.** Choose `EntityModel`, `CollectionModel`, or `PagedModel` according to the response shape.
 
-**Nghĩ deserialize sẽ tự theo link.** Links chỉ được đọc thành dữ liệu. Dùng client hoặc Traverson để gửi request tiếp theo.
+**Thinking deserialization automatically follows links.** Links are only read as data. Use a client or `Traverson` to send follow-up requests.
 
-**Deserialize trực tiếp vào JPA entity.** Tách DTO khỏi domain entity để tránh gắn hợp đồng HTTP với persistence model.
+**Deserializing directly into JPA entities.** Separate DTOs from domain entities to avoid coupling HTTP contracts to persistence models.
 
-**Giả định mọi relation đều luôn tồn tại.** Relation có thể tùy trạng thái hoặc quyền. Dùng getLink khi link không bắt buộc.
+**Assuming every relation always exists.** Relations may depend on state or permissions. Use `getLink` when a link is optional.
 
-**Dùng API Jackson không khớp phiên bản.** Cấu hình module và package có thể thay đổi giữa Jackson 2 và Jackson 3; dùng dependency được Spring quản lý và đối chiếu tài liệu đúng phiên bản.
+**Using Jackson APIs that mismatch versions.** Module and package configurations can differ between Jackson 2 and Jackson 3; use Spring-managed dependencies and check documentation for the exact version.
 
-## Kết luận
+## Conclusion
 
-Deserialize resource model giúp client chuyển HAL representation thành các kiểu Spring HATEOAS mà vẫn giữ content và hypermedia links. EntityModel<T> phù hợp với một tài nguyên, CollectionModel<T> phù hợp với collection và PagedModel<T> phù hợp với collection phân trang. Jackson cần module hypermedia và client cần message converter/decoder phù hợp để hiểu _links cùng _embedded.
+Deserializing resource models lets clients convert HAL representations into Spring HATEOAS types while keeping both content and hypermedia links. `EntityModel<T>` fits a single resource, `CollectionModel<T>` fits a collection, and `PagedModel<T>` fits a paginated collection. Jackson needs hypermedia modules and clients need matching message converters/decoders to understand `_links` and `_embedded`.
 
-Hãy giữ generic type bằng TypeReferences hoặc ParameterizedTypeReference, cấu hình WebClient/RestTemplate bằng các hypermedia configurer, và dùng Traverson khi cần đi theo relation. Deserialize chỉ đọc representation hiện tại; nó không tự follow link, không xác thực quyền và không thay thế bước chuyển DTO thành domain model. Kiểm thử cả content, relation, href, collection và media type để bảo đảm client hiểu đúng hợp đồng hypermedia.
+Preserve generic types using `TypeReferences` or `ParameterizedTypeReference`, configure `WebClient`/`RestTemplate` with hypermedia configurers, and use `Traverson` when traversing relations. Deserialization only reads the current representation; it does not follow links, authorize actions, or replace mapping DTOs into domain models. Test content, relations, `href` values, collections, and media types to ensure clients interpret the hypermedia contract properly.
 
-Tài liệu tham khảo:
+References:
 
 - Spring HATEOAS Reference — Client-side support: https://docs.spring.io/spring-hateoas/docs/current/reference/html/#client-side
 - Spring HATEOAS Reference — Configuring WebClient instances: https://docs.spring.io/spring-hateoas/docs/current/reference/html/#webclient

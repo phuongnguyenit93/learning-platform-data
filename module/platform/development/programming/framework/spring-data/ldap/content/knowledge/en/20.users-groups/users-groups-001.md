@@ -1,23 +1,23 @@
-# Mô hình người dùng với person, organizationalPerson và inetOrgPerson
+# Modeling Users with person, organizationalPerson, and inetOrgPerson
 
-Trong một directory LDAP, người dùng được biểu diễn bằng **entry** nằm trong cây thư mục (DIT), có **Distinguished Name (DN)**, các thuộc tính và tập `objectClass` xác định cấu trúc hợp lệ. Ba object class thường gặp để mô hình hóa con người là `person`, `organizationalPerson` và `inetOrgPerson`. Chúng có **quan hệ kế thừa**, vì vậy việc chọn class ảnh hưởng trực tiếp đến những thuộc tính bắt buộc/được phép lưu trữ, cách tìm kiếm và cách ánh xạ entry sang đối tượng Java bằng Spring Data LDAP.
+In an LDAP directory, a user is represented by an **entry** in the Directory Information Tree (DIT), having a **Distinguished Name (DN)**, attributes, and an `objectClass` set that defines its valid structure. The three common object classes for modeling people are `person`, `organizationalPerson`, and `inetOrgPerson`. They have an **inheritance relationship**, so choosing a class directly affects which attributes are required or allowed, how entries are searched, and how entries are mapped to Java objects using Spring Data LDAP.
 
-Bài học thuộc chương **Người dùng và nhóm** của `SPRING_DATA_LDAP`. Trọng tâm là thiết kế entry người dùng đúng schema, phân biệt các lớp object class, và kết nối mô hình đó với repository, `LdapTemplate`, CRUD, kiểm soát DN, filter, kết nối an toàn và kiểm thử với LDAP directory.
+This lesson belongs to the **Users and Groups** chapter of `SPRING_DATA_LDAP`. The focus is on designing schema-compliant user entries, distinguishing between object classes, and connecting that model with repositories, `LdapTemplate`, CRUD operations, DN management, filters, secure connections, and testing against an LDAP directory.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích sự khác nhau giữa entry, DN, RDN, thuộc tính, object class và schema LDAP.
-- Mô tả cây kế thừa `top → person → organizationalPerson → inetOrgPerson` và biết thuộc tính nào luôn bắt buộc.
-- Chọn `person`, `organizationalPerson` hoặc `inetOrgPerson` theo dữ liệu nghiệp vụ cần lưu.
-- Tạo entry người dùng hợp lệ dưới dạng LDIF; phân biệt `uid`, `cn` và DN.
-- Ánh xạ entry bằng `@Entry`, `@Id` và `@Attribute`, tìm người dùng qua Spring Data LDAP repository hoặc `LdapTemplate`.
-- Nhận diện lỗi schema, sai DN, trùng định danh, lộ mật khẩu và LDAP filter injection.
+- Explain the difference between an entry, DN, RDN, attribute, object class, and LDAP schema.
+- Describe the inheritance chain `top → person → organizationalPerson → inetOrgPerson` and identify which attributes are always required.
+- Choose `person`, `organizationalPerson`, or `inetOrgPerson` based on the business data to be stored.
+- Create valid user entries in LDIF format; distinguish `uid`, `cn`, and DN.
+- Map entries using `@Entry`, `@Id`, and `@Attribute`, and query users via a Spring Data LDAP repository or `LdapTemplate`.
+- Identify schema violations, invalid DNs, duplicate identifiers, password exposure, and LDAP filter injection.
 
-## 2. Entry, DN, objectClass và schema liên hệ thế nào?
+## 2. How Do Entry, DN, objectClass, and Schema Relate?
 
-Hãy hình dung một thư mục có cấu trúc:
+Imagine a directory with the following structure:
 
 ~~~text
 dc=example,dc=org
@@ -29,51 +29,51 @@ dc=example,dc=org
     └── cn=engineering
 ~~~
 
-Mỗi dòng bên dưới `ou=people` tương ứng một **entry**. Một entry có:
+Each line under `ou=people` corresponds to an **entry**. An entry has:
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Component | Meaning | Example |
 | --- | --- | --- |
-| DN | Tên phân biệt entry trong toàn bộ cây. | `uid=lan,ou=people,dc=example,dc=org` |
-| RDN | Thành phần tên của entry tại vị trí cha hiện tại. | `uid=lan` |
-| Attribute | Cặp tên thuộc tính và một hoặc nhiều giá trị. | `cn: Nguyen Thi Lan`, `mail: lan@example.org` |
-| `objectClass` | Khai báo kiểu entry và những thuộc tính được phép/cần có. | `inetOrgPerson` |
-| LDAP schema | Các quy tắc kiểm tra object class, kiểu dữ liệu và thuộc tính. | `person` yêu cầu `cn` và `sn` |
+| DN | Distinguished name of the entry across the entire tree. | `uid=lan,ou=people,dc=example,dc=org` |
+| RDN | Name component of the entry under its current parent. | `uid=lan` |
+| Attribute | A pair of attribute name and one or more values. | `cn: Nguyen Thi Lan`, `mail: lan@example.org` |
+| `objectClass` | Declares the entry type and which attributes are allowed/required. | `inetOrgPerson` |
+| LDAP schema | Rules validating object classes, data types, and attributes. | `person` requires `cn` and `sn` |
 
-**DN là địa chỉ của entry**, còn `uid` hoặc `mail` là thuộc tính bên trong entry. Không được giả định `uid` luôn là RDN: một entry `inetOrgPerson` có thể dùng `cn=...` làm RDN mà vẫn có `uid`. Ngược lại, khi dùng `uid=lan` làm RDN, thuộc tính `uid` cần có giá trị khớp với RDN theo quy tắc tên của LDAP.
+**The DN is the address of the entry**, whereas `uid` or `mail` are attributes inside the entry. Do not assume `uid` is always the RDN: an `inetOrgPerson` entry can use `cn=...` as its RDN while still having `uid`. Conversely, when using `uid=lan` as the RDN, the `uid` attribute must have a value matching the RDN according to LDAP naming rules.
 
-Schema còn quy định loại object class:
+The schema also defines the kinds of object classes:
 
-- **STRUCTURAL:** Xác định bản chất cấu trúc của entry; các class trong cùng chuỗi kế thừa có thể cùng xuất hiện trong `objectClass`.
-- **AUXILIARY:** Bổ sung thuộc tính theo cơ chế mà schema của server cho phép.
-- **ABSTRACT:** Dùng làm gốc/khung cho object class khác; ví dụ `top`.
+- **STRUCTURAL:** Defines the structural nature of the entry; classes in the same inheritance chain can appear together in `objectClass`.
+- **AUXILIARY:** Adds extra attributes through mechanisms permitted by the server's schema.
+- **ABSTRACT:** Serves as a base/framework for other object classes; for example, `top`.
 
-`person`, `organizationalPerson` và `inetOrgPerson` đều là **STRUCTURAL** và nằm trên cùng một chuỗi kế thừa. Chúng **không** phải ba kiểu độc lập để gắn tùy ý cho một entry.
+`person`, `organizationalPerson`, and `inetOrgPerson` are all **STRUCTURAL** and lie on the same inheritance chain. They are **not** three independent types to be attached arbitrarily to an entry.
 
-## 3. Cây kế thừa person → organizationalPerson → inetOrgPerson
+## 3. The person → organizationalPerson → inetOrgPerson Inheritance Tree
 
 ~~~mermaid
 flowchart TD
     A["top (ABSTRACT)"] --> B["person (STRUCTURAL)"]
     B --> C["organizationalPerson (STRUCTURAL)"]
     C --> D["inetOrgPerson (STRUCTURAL)"]
-    B -.-> E["Bắt buộc: cn, sn"]
-    C -.-> F["Bổ sung thông tin công việc / tổ chức"]
-    D -.-> G["Bổ sung uid, mail, displayName, ..."]
+    B -.-> E["Required: cn, sn"]
+    C -.-> F["Adds work / organizational info"]
+    D -.-> G["Adds uid, mail, displayName, ..."]
 ~~~
 
-Mọi class con **kế thừa** các thuộc tính bắt buộc (`MUST`) và các thuộc tính được phép (`MAY`) của class cha.
+Every subclass **inherits** the required (`MUST`) and allowed (`MAY`) attributes of its parent class.
 
-| Object class | Mục đích | Thuộc tính `MUST` | Ví dụ thuộc tính `MAY` nổi bật |
+| Object class | Purpose | `MUST` attributes | Notable `MAY` attribute examples |
 | --- | --- | --- | --- |
-| `person` | Thông tin tối thiểu về một cá nhân. | `cn`, `sn` | `description`, `telephoneNumber`, `userPassword`, `seeAlso` |
-| `organizationalPerson` | Cá nhân trong một tổ chức, có thông tin chức vụ/đơn vị. | Kế thừa `cn`, `sn`; không bổ sung `MUST` mới. | `title`, `ou`, `l`, `postalAddress`, `postalCode` |
-| `inetOrgPerson` | Người dùng có nhiều thuộc tính phù hợp ứng dụng mạng và doanh nghiệp. | Kế thừa `cn`, `sn`; không bổ sung `MUST` mới. | `uid`, `mail`, `givenName`, `displayName`, `employeeNumber`, `mobile` |
+| `person` | Minimal information about an individual. | `cn`, `sn` | `description`, `telephoneNumber`, `userPassword`, `seeAlso` |
+| `organizationalPerson` | Individual within an organization, with job title/unit info. | Inherits `cn`, `sn`; adds no new `MUST`. | `title`, `ou`, `l`, `postalAddress`, `postalCode` |
+| `inetOrgPerson` | User with rich attributes suited for networked and enterprise applications. | Inherits `cn`, `sn`; adds no new `MUST`. | `uid`, `mail`, `givenName`, `displayName`, `employeeNumber`, `mobile` |
 
-Các cột `MAY` chỉ liệt kê **ví dụ tiêu biểu**, không phải toàn bộ schema; directory còn có thể triển khai object class, thuộc tính mở rộng theo nhà cung cấp. Cần kiểm tra schema thực tế của server khi thêm thuộc tính đặc thù.
+The `MAY` column lists only **representative examples**, not the entire schema; directories may also implement vendor-specific object classes and extended attributes. Check the actual server schema when adding specialized attributes.
 
-### 3.1. person: mô hình tối thiểu
+### 3.1. person: Minimal Model
 
-`person` phù hợp khi chỉ cần biết một cá nhân có tên và họ:
+`person` is appropriate when you only need to know an individual's name and surname:
 
 ~~~ldif
 dn: cn=Pham Van An,ou=people,dc=example,dc=org
@@ -84,15 +84,15 @@ sn: Pham
 description: External contact
 ~~~
 
-Điểm cần chú ý:
+Key points to note:
 
-- `cn` (*common name*) và `sn` (*surname*) là **bắt buộc**. Nếu thiếu một trong hai, server có thể trả lỗi `objectClassViolation`.
-- `cn` không nhất thiết là một định danh đăng nhập ổn định. Tên hiển thị có thể đổi và có thể trùng giữa nhiều người.
-- `userPassword` nằm trong tập thuộc tính mà `person` có thể cho phép, nhưng **có thể lưu không có nghĩa là phải lưu**. Cách lưu/truy cập/kiểm tra mật khẩu phụ thuộc cấu hình server và chính sách bảo mật.
+- `cn` (*common name*) and `sn` (*surname*) are **required**. If either is missing, the server may return an `objectClassViolation` error.
+- `cn` is not necessarily a stable login identifier. Display names can change and can be duplicated across multiple people.
+- `userPassword` is in the set of attributes that `person` allows, but **being allowed to store it does not mean you should**. How passwords are stored, accessed, and verified depends on server configuration and security policies.
 
-### 3.2. organizationalPerson: thêm ngữ cảnh tổ chức
+### 3.2. organizationalPerson: Adding Organizational Context
 
-`organizationalPerson` kế thừa `person` và cho phép lưu thêm các thuộc tính liên quan đến vị trí công việc, chẳng hạn `title` và `ou`:
+`organizationalPerson` inherits from `person` and allows storing additional attributes related to job position, such as `title` and `ou`:
 
 ~~~ldif
 dn: cn=Tran Thi Mai,ou=people,dc=example,dc=org
@@ -106,11 +106,11 @@ ou: Quality Assurance
 telephoneNumber: +84 28 5555 0101
 ~~~
 
-`organizationalPerson` không yêu cầu phải có `title` hay `ou`. Entry trong ví dụ vẫn cần `cn` và `sn` vì chúng được **kế thừa** từ `person`.
+`organizationalPerson` does not require `title` or `ou`. The entry in this example still needs `cn` and `sn` because they are **inherited** from `person`.
 
-### 3.3. inetOrgPerson: mô hình người dùng thường dùng trong ứng dụng
+### 3.3. inetOrgPerson: User Model Commonly Used in Applications
 
-`inetOrgPerson` kế thừa `organizationalPerson` rồi bổ sung nhiều thuộc tính phổ biến như `uid`, `mail`, `givenName`, `displayName`, `employeeNumber`. Đây thường là lựa chọn tiện dụng cho tài khoản người dùng trong ứng dụng LDAP doanh nghiệp.
+`inetOrgPerson` inherits from `organizationalPerson` and adds many common attributes such as `uid`, `mail`, `givenName`, `displayName`, and `employeeNumber`. This is usually the most convenient choice for user accounts in enterprise LDAP applications.
 
 ~~~ldif
 dn: uid=lan,ou=people,dc=example,dc=org
@@ -128,29 +128,29 @@ title: Backend Developer
 ou: Engineering
 ~~~
 
-Ở đây:
+Here:
 
-- `uid=lan` là **RDN**; toàn bộ chuỗi `uid=lan,ou=people,dc=example,dc=org` mới là **DN**.
-- `cn` và `sn` vẫn bắt buộc mặc dù `inetOrgPerson` không tự khai báo thêm `MUST`.
-- `uid` và `mail` là thuộc tính được phép, **không bắt buộc** chỉ vì đã sử dụng `inetOrgPerson`.
-- Các thuộc tính tùy chọn không tự bảo đảm duy nhất trong toàn directory. Chính sách định danh/kiểm soát trùng phụ thuộc ứng dụng, dữ liệu và cấu hình server.
+- `uid=lan` is the **RDN**; the entire string `uid=lan,ou=people,dc=example,dc=org` is the **DN**.
+- `cn` and `sn` remain required even though `inetOrgPerson` does not declare any additional `MUST` attributes itself.
+- `uid` and `mail` are allowed attributes, **not required** merely because `inetOrgPerson` is used.
+- Optional attributes are not automatically guaranteed to be unique across the entire directory. Identifier and uniqueness enforcement policies depend on the application, data, and server configuration.
 
-**Vì sao LDIF liệt kê cả bốn `objectClass`?** Việc ghi `top` và toàn bộ chuỗi cha giúp entry dễ đọc, nhất quán với mô hình schema và với cách nhiều directory biểu diễn tập lớp của entry. Khi dùng Spring LDAP ODM, metadata mapping có thể khai báo các class cần thiết; hãy kiểm chứng kết quả tạo entry trên server thực tế.
+**Why does LDIF list all four `objectClass` values?** Writing `top` and the full parent chain keeps the entry readable, consistent with the schema model, and aligned with how many directories represent an entry's class hierarchy. When using Spring LDAP ODM, mapping metadata can declare the required classes; verify the resulting created entry on the actual server.
 
-## 4. Chọn object class nào?
+## 4. Which Object Class Should You Choose?
 
-| Yêu cầu | Lựa chọn thường phù hợp | Lý do |
+| Requirement | Commonly suitable choice | Reason |
 | --- | --- | --- |
-| Lưu một người liên hệ tối thiểu với tên/họ | `person` | Ít thuộc tính nghiệp vụ, vẫn tuân thủ schema. |
-| Lưu hồ sơ nhân sự với phòng ban/chức vụ | `organizationalPerson` | Có các thuộc tính tổ chức như `ou`, `title`. |
-| Lưu người dùng ứng dụng có `uid`, email, thông tin công việc | `inetOrgPerson` | Có đủ các thuộc tính người dùng phổ biến và kế thừa lớp tổ chức. |
-| Lưu nhóm và thành viên | Object class nhóm, ví dụ `groupOfNames` | Nhóm là entry loại khác, không phải class con của `person`. |
+| Store a minimal contact with name/surname | `person` | Few business attributes while remaining schema-compliant. |
+| Store an HR profile with department/title | `organizationalPerson` | Provides organizational attributes such as `ou` and `title`. |
+| Store an application user with `uid`, email, and work details | `inetOrgPerson` | Provides common user attributes and inherits organizational classes. |
+| Store groups and members | A group object class, e.g. `groupOfNames` | A group is a different kind of entry, not a subclass of `person`. |
 
-Không nên “nâng cấp” tất cả entry thành `inetOrgPerson` nếu chúng là những đối tượng khác con người; cũng không nên thêm những class **STRUCTURAL** không cùng chuỗi kế thừa chỉ để nhận thêm một thuộc tính. Nếu cần mở rộng schema, hãy dùng class/thuộc tính mà directory hỗ trợ và thiết kế đúng quy tắc STRUCTURAL/AUXILIARY.
+Do not "upgrade" all entries to `inetOrgPerson` if they represent entities other than people; nor should you attach unrelated **STRUCTURAL** classes outside the inheritance chain just to gain an extra attribute. If schema extensions are needed, use classes/attributes supported by the directory and follow STRUCTURAL/AUXILIARY rules properly.
 
-## 5. Quan hệ giữa người dùng và nhóm
+## 5. Relationship Between Users and Groups
 
-Chủ đề “Người dùng và nhóm” cần phân biệt entry người dùng với entry nhóm. `inetOrgPerson` mô tả **con người**, còn nhóm có thể dùng `groupOfNames`, trong đó `member` trỏ tới **DN của thành viên**:
+The "Users and Groups" topic requires distinguishing user entries from group entries. `inetOrgPerson` describes **people**, whereas groups can use `groupOfNames`, in which `member` points to the **DN of each member**:
 
 ~~~ldif
 dn: cn=engineering,ou=groups,dc=example,dc=org
@@ -161,20 +161,20 @@ member: uid=lan,ou=people,dc=example,dc=org
 member: cn=Tran Thi Mai,ou=people,dc=example,dc=org
 ~~~
 
-Trong schema chuẩn, `groupOfNames` yêu cầu `cn` và ít nhất một `member`. Vì thành viên được tham chiếu bằng DN, việc **đổi DN** của một người dùng có thể ảnh hưởng liên kết nhóm, tùy server có cơ chế tự cập nhật tham chiếu hay không.
+In the standard schema, `groupOfNames` requires `cn` and at least one `member`. Because members are referenced by DN, **changing a user's DN** can affect group memberships depending on whether the server automatically updates references.
 
-Đừng mặc định entry người dùng luôn có thuộc tính `memberOf`. Thuộc tính này thường là thuộc tính tính toán hoặc phần mở rộng phụ thuộc directory. Khi kiểm tra tư cách thành viên, hãy hiểu schema/đặc tính server và cân nhắc truy vấn nhóm theo `member=<DN>`.
+Do not assume a user entry always has a `memberOf` attribute. This attribute is typically a computed attribute or a directory-specific extension. When checking group membership, understand the server's schema/capabilities and consider querying groups by `member=<DN>`.
 
-## 6. Ánh xạ inetOrgPerson sang Java bằng Spring Data LDAP
+## 6. Mapping inetOrgPerson to Java with Spring Data LDAP
 
-Với Spring Data LDAP, mô hình entity kết nối dữ liệu LDAP với đối tượng Java. Có thể khai báo:
+With Spring Data LDAP, the entity model connects LDAP data with Java objects. You can declare:
 
-- `@Entry`: class Java ánh xạ sang entry LDAP, chỉ định base và `objectClasses`.
-- `@Id`: thuộc tính giữ DN của entry, thường dùng kiểu `javax.naming.Name`.
-- `@Attribute`: ánh xạ một thuộc tính LDAP sang trường Java.
-- `LdapRepository`: thực hiện các thao tác đọc/ghi theo mô hình repository.
+- `@Entry`: Java class mapped to an LDAP entry, specifying `base` and `objectClasses`.
+- `@Id`: field holding the entry's DN, typically typed as `javax.naming.Name`.
+- `@Attribute`: maps an LDAP attribute to a Java field.
+- `LdapRepository`: performs read/write operations following the repository model.
 
-### 6.1. Entity cho entry người dùng
+### 6.1. Entity for a User Entry
 
 ~~~java
 import javax.naming.Name;
@@ -229,11 +229,11 @@ public class DirectoryPerson {
 }
 ~~~
 
-Ví dụ trên sử dụng **ODM annotations của Spring LDAP**, có mặt trong hệ sinh thái Spring Data LDAP. `@Id` không đại diện cho cột khóa chính trong CSDL quan hệ: nó biểu diễn tên phân biệt của **entry** trong LDAP.
+The example above uses **Spring LDAP ODM annotations**, which are part of the Spring Data LDAP ecosystem. `@Id` does not represent a primary key column in a relational database: it represents the distinguished name of the **entry** in LDAP.
 
-Nếu server cho phép một thuộc tính có nhiều giá trị (`cn`, `mail`, v.v.), ánh xạ nó sang một `String` duy nhất chỉ phù hợp khi **quy ước nghiệp vụ bảo đảm một giá trị**. Nếu cần bảo toàn nhiều giá trị, hãy chọn kiểu collection và kiểm thử khả năng ánh xạ với phiên bản Spring LDAP đang sử dụng.
+If the server allows an attribute to have multiple values (`cn`, `mail`, etc.), mapping it to a single `String` is only appropriate when **business conventions guarantee a single value**. If multiple values must be preserved, choose a collection type and test mapping behavior with your version of Spring LDAP.
 
-### 6.2. Repository tìm người dùng
+### 6.2. Repository for Finding Users
 
 ~~~java
 import java.util.List;
@@ -250,7 +250,7 @@ public interface DirectoryPersonRepository
 }
 ~~~
 
-Cấu hình kết nối giả định:
+Assumed connection configuration:
 
 ~~~yaml
 spring:
@@ -261,13 +261,13 @@ spring:
     password: YOUR_SECRET_FROM_ENV
 ~~~
 
-Ở đây `@Entry(base = "ou=people")` mô tả nhánh entry tương đối với phần gốc cấu hình, còn `spring.ldap.base` chỉ định gốc directory cho context. Chi tiết biểu diễn DN tương đối/đầy đủ có thể phụ thuộc cách ứng dụng tạo entity và cấu hình `ContextSource`; hãy kiểm thử đọc, tạo và đổi tên DN trên directory đang dùng.
+Here `@Entry(base = "ou=people")` describes the entry branch relative to the configured base, while `spring.ldap.base` specifies the directory root for the context. Exact details of relative vs. full DN representation may depend on how the application constructs entities and configures `ContextSource`; test reading, creating, and renaming DNs against your target directory.
 
-Phương thức `findByUid` được sinh từ tên phương thức dựa trên thuộc tính `uid` của entity. Tuy nhiên, `Optional` mang giả định **tối đa một** kết quả; nếu dữ liệu directory có nhiều entry trùng `uid`, cần có ràng buộc nhất quán và xử lý lỗi phù hợp.
+The `findByUid` method is derived from the method name based on the entity's `uid` field. However, `Optional` assumes **at most one** result; if the directory data contains multiple entries sharing the same `uid`, consistency constraints and appropriate error handling are required.
 
-### 6.3. Truy vấn rõ ràng với LdapTemplate
+### 6.3. Explicit Queries with LdapTemplate
 
-Nếu cần điều khiển phạm vi tìm kiếm và filter:
+If you need control over search scope and filters:
 
 ~~~java
 import java.util.List;
@@ -303,70 +303,70 @@ public class DirectoryLookup {
 }
 ~~~
 
-`LdapQueryBuilder` tạo bộ lọc từ tên thuộc tính và **giá trị đầu vào được escape** theo cách của thư viện, phù hợp hơn việc nối chuỗi kiểu `"(uid=" + uid + ")"`. Nếu cần xử lý thêm quyền truy cập, số lượng kết quả hoặc thuộc tính đa giá trị, có thể chọn mapper và chiến lược truy vấn chuyên biệt.
+`LdapQueryBuilder` builds filters from attribute names and **escaped input values** using the library's escaping mechanism, which is safer than string concatenation like `"(uid=" + uid + ")"`. If you also need to handle access permissions, result counts, or multi-valued attributes, you can choose specialized mappers and query strategies.
 
-Đừng trộn lẫn **LDAP filter escaping** và **DN escaping**: chúng dùng quy tắc khác nhau. Với DN tạo từ đầu vào người dùng, hãy sử dụng API xây dựng DN như `LdapNameBuilder` hoặc `LdapName`, không ghép chuỗi DN thủ công.
+Do not confuse **LDAP filter escaping** with **DN escaping**: they follow different rules. For DNs built from user input, use DN-building APIs such as `LdapNameBuilder` or `LdapName` rather than concatenating DN strings manually.
 
-## 7. Tạo và cập nhật entry đúng schema
+## 7. Creating and Updating Entries According to Schema
 
-Một ứng dụng cần xác định rõ định danh, thuộc tính bắt buộc và chính sách đổi tên trước khi thực hiện CRUD.
+An application must clearly define identifiers, required attributes, and renaming policies before performing CRUD operations.
 
-### 7.1. Trước khi tạo (Create)
+### 7.1. Before Creating (Create)
 
-Giả sử muốn thêm người dùng có `uid=linh`:
+Suppose you want to add a user with `uid=linh`:
 
-1. Kiểm tra `uid` theo quy tắc định danh của doanh nghiệp; không cho phép rỗng.
-2. Chuẩn bị DN hợp lệ, ví dụ `uid=linh,ou=people,dc=example,dc=org`.
-3. Gán chuỗi `objectClass` thích hợp cho `inetOrgPerson`.
-4. Cung cấp cả `cn` và `sn`, cùng `uid` dùng làm RDN.
-5. Nếu cần, gán `mail`, `givenName`, `title`; không ép mọi thuộc tính tùy chọn phải có.
-6. Lưu entry bằng repository/`LdapTemplate` với tài khoản có quyền tạo ở nhánh tương ứng.
-7. Xác minh có đúng một entry mang định danh theo quy ước nghiệp vụ.
+1. Validate `uid` against enterprise identifier rules; do not allow empty values.
+2. Prepare a valid DN, for example `uid=linh,ou=people,dc=example,dc=org`.
+3. Assign the appropriate `objectClass` chain for `inetOrgPerson`.
+4. Provide both `cn` and `sn`, along with the `uid` used as the RDN.
+5. If needed, set `mail`, `givenName`, and `title`; do not force every optional attribute to be present.
+6. Save the entry using a repository/`LdapTemplate` with an account authorized to create entries under that branch.
+7. Verify that exactly one entry carries the identifier according to business conventions.
 
-**Lưu ý race condition:** Truy vấn “chưa tồn tại” trước khi tạo không tự giải quyết việc hai request đồng thời cố tạo cùng một entry. Directory thường chặn **trùng DN**, nhưng điều đó không đồng nghĩa tự bảo đảm `uid` duy nhất giữa các nhánh hoặc ở các DN khác nhau.
+**Race condition note:** Querying "does not exist yet" before creation does not by itself solve two concurrent requests trying to create the same entry. Directories generally block **duplicate DNs**, but that does not automatically guarantee `uid` uniqueness across branches or under different DNs.
 
-### 7.2. Khi cập nhật (Update)
+### 7.2. When Updating (Update)
 
-Có thể sửa `mail`, `title`, `telephoneNumber` trong phạm vi schema và ACL. Trước khi lưu, phải bảo toàn `cn`, `sn` và tập object class thích hợp.
+You can modify `mail`, `title`, and `telephoneNumber` within schema and ACL limits. Before saving, preserve `cn`, `sn`, and the appropriate object class set.
 
-Không biến `cn` hoặc `uid` thành “khóa bất biến” chỉ vì nó từng nằm trong DN. Nếu sửa thuộc tính đang được dùng làm RDN, có thể cần **Modify DN / Rename** thay vì chỉ sửa attribute. Đổi DN có thể ảnh hưởng nhóm, tham chiếu và các hệ thống bên ngoài giữ DN cũ.
+Do not turn `cn` or `uid` into an "immutable key" simply because it was used in the DN. If you modify an attribute that serves as the RDN, you may need **Modify DN / Rename** instead of merely updating the attribute. Changing a DN can affect groups, references, and external systems that store the old DN.
 
-### 7.3. Khi xóa (Delete)
+### 7.3. When Deleting (Delete)
 
-Xóa entry là thao tác trên DN và phụ thuộc quyền ACL. Trước khi xóa nên xác định chính sách xử lý tham chiếu nhóm, ứng dụng đã lưu DN, và yêu cầu lưu vết. LDAP không mặc nhiên xử lý liên đới như khóa ngoại trong cơ sở dữ liệu quan hệ.
+Deleting an entry operates on the DN and depends on ACL permissions. Before deleting, determine the policy for handling group references, applications that stored the DN, and audit logging requirements. LDAP does not inherently cascade changes like foreign keys in a relational database.
 
-## 8. Bảo mật khi lưu và truy vấn người dùng
+## 8. Security When Storing and Querying Users
 
-Các entry người dùng thường chứa dữ liệu cá nhân và đôi khi cả thuộc tính hỗ trợ xác thực. Hãy áp dụng những nguyên tắc sau:
+User entries often contain personal data and sometimes attributes that support authentication. Apply these principles:
 
-- Dùng **LDAPS** hoặc **StartTLS được thiết lập thành công trước khi Bind**; kiểm tra chứng chỉ và tên máy chủ.
-- Dùng tài khoản dịch vụ có quyền tối thiểu cần thiết, nhất là khi tìm người dùng hoặc đọc nhóm; không mặc định tài khoản này có quyền sửa mọi entry.
-- Không ánh xạ hoặc trả về `userPassword` như dữ liệu hồ sơ thông thường. Không lưu mật khẩu plaintext hay in mật khẩu trong log; cơ chế lưu trữ/kiểm chứng do directory quản lý.
-- Chỉ đọc những thuộc tính cần cho nghiệp vụ; kiểm tra quyền đọc `mail`, số điện thoại và thông tin nhân sự theo chính sách.
-- Dùng bộ dựng filter/escaping API để xử lý đầu vào; kiểm tra kết quả nhiều entry thay vì ngầm chọn bản ghi đầu tiên.
-- Xác thực người dùng bằng Bind phù hợp thay vì coi “tìm thấy DN” là đăng nhập thành công. Phải từ chối mật khẩu rỗng tại tầng ứng dụng.
+- Use **LDAPS** or **StartTLS established successfully before Bind**; verify certificates and hostnames.
+- Use a service account with the minimum privileges needed, especially when searching users or reading groups; never assume this account should have write access to every entry.
+- Do not map or return `userPassword` as ordinary profile data. Never store plaintext passwords or print passwords in logs; password storage and verification mechanisms are managed by the directory.
+- Read only the attributes needed for business logic; enforce read permissions for `mail`, phone numbers, and HR info according to policy.
+- Use filter builders/escaping APIs to handle input; check for multiple returned entries instead of silently picking the first record.
+- Authenticate users with a proper Bind instead of treating "DN found" as a successful login. Empty passwords must be rejected at the application layer.
 
-Cần phân biệt **xác thực** (Bind chứng minh thông tin đăng nhập) với **phân quyền** (ACL LDAP và chính sách ứng dụng). `inetOrgPerson` mô tả cấu trúc hồ sơ; nó **không tự tạo quyền**, không tự sinh mật khẩu và không tự bảo đảm tài khoản được đăng nhập.
+Distinguish **authentication** (a Bind proving login credentials) from **authorization** (LDAP ACLs and application policies). `inetOrgPerson` describes profile structure; it **does not grant permissions**, generate passwords, or ensure an account is allowed to sign in.
 
-## 9. Những lỗi thường gặp
+## 9. Common Mistakes
 
-| Lỗi thiết kế hoặc thao tác | Dấu hiệu/hệ quả | Cách khắc phục |
+| Design or operational mistake | Symptom/consequence | Fix |
 | --- | --- | --- |
-| Entry `person` không có `sn` | Bị từ chối theo schema, thường có `objectClassViolation`. | Bổ sung cả `cn` và `sn`. |
-| Đặt `mail` trên entry chỉ khai báo `person` | Server có thể từ chối thuộc tính không được phép. | Chọn object class hỗ trợ `mail`, ví dụ `inetOrgPerson`. |
-| Gắn hai structural class độc lập | Vi phạm quy tắc structural object class. | Chỉ dùng chuỗi kế thừa hợp lệ; cân nhắc auxiliary phù hợp. |
-| Cho rằng `uid` mặc nhiên duy nhất | Hai entry khác DN có thể cùng `uid`. | Quy định phạm vi duy nhất và cấu hình/kiểm tra ràng buộc. |
-| Coi `cn` là username | Tên người có thể trùng hoặc đổi. | Quy ước định danh ổn định riêng (`uid` hoặc ID nghiệp vụ). |
-| Sửa RDN như một thuộc tính thông thường | DN và tham chiếu có thể không khớp kỳ vọng. | Dùng thao tác Rename/Modify DN và rà soát tham chiếu. |
-| Ghép chuỗi tạo filter LDAP | Ký tự đặc biệt có thể thay đổi ý nghĩa filter. | Dùng `LdapQueryBuilder` hoặc escaping filter chuẩn. |
-| Map thuộc tính đa giá trị thành một chuỗi mà không có quy ước | Mất thông tin hoặc cập nhật không chính xác. | Thiết kế kiểu dữ liệu phù hợp và kiểm thử. |
-| Coi `memberOf` luôn tồn tại | Không tìm được nhóm trên directory khác. | Truy vấn nhóm theo schema đã xác minh. |
+| `person` entry missing `sn` | Rejected by schema, often with `objectClassViolation`. | Provide both `cn` and `sn`. |
+| Setting `mail` on an entry declaring only `person` | Server may reject the disallowed attribute. | Choose an object class supporting `mail`, such as `inetOrgPerson`. |
+| Attaching two independent structural classes | Violates structural object class rules. | Use only a valid inheritance chain; consider an appropriate auxiliary class. |
+| Assuming `uid` is unique by default | Two entries with different DNs can share the same `uid`. | Define uniqueness scope and configure/enforce constraints. |
+| Treating `cn` as username | Person names can collide or change. | Establish a separate stable identifier (`uid` or business ID). |
+| Editing the RDN like a normal attribute | DN and references may fall out of sync with expectations. | Use a Rename/Modify DN operation and review references. |
+| Concatenating strings to build LDAP filters | Special characters can alter filter semantics. | Use `LdapQueryBuilder` or standard filter escaping. |
+| Mapping a multi-valued attribute to a single string without conventions | Data loss or inaccurate updates. | Design an appropriate data type and test it. |
+| Assuming `memberOf` always exists | Fails to find groups on other directories. | Query groups according to the verified schema. |
 
-## 10. Bài thực hành kiểm thử với directory
+## 10. Hands-on Directory Testing Exercise
 
-Chuẩn bị một LDAP test server (ví dụ OpenLDAP hoặc một LDAP directory nhúng mà môi trường Spring hỗ trợ), bật schema và tạo nhánh `ou=people`, `ou=groups`. Không sử dụng mật khẩu và thông tin cá nhân thật.
+Prepare an LDAP test server (for example OpenLDAP or an embedded LDAP directory supported by your Spring environment), enable the schema, and create the `ou=people` and `ou=groups` branches. Do not use real passwords or real personal information.
 
-Có thể kiểm tra entry sau khi tạo bằng tiện ích `ldapsearch` (tùy môi trường cài đặt), nhập mật khẩu an toàn qua `-W`:
+You can inspect an entry after creation using `ldapsearch` (depending on your environment), entering the password securely via `-W`:
 
 ~~~bash
 ldapsearch -x \
@@ -376,40 +376,40 @@ ldapsearch -x \
   "(uid=lan)" dn objectClass cn sn uid mail title
 ~~~
 
-Lệnh này minh họa việc tìm entry và lấy các thuộc tính cần thiết. LDAP server thử nghiệm phải cấu hình TLS và trust certificate hợp lệ.
+This command demonstrates finding an entry and retrieving the required attributes. The test LDAP server must configure TLS and a valid trusted certificate.
 
-### Ma trận trường hợp nên kiểm thử
+### Test Case Matrix
 
-| Ca kiểm thử | Kết quả mong đợi |
+| Test case | Expected result |
 | --- | --- |
-| Tạo `person` với `cn` và `sn` | Entry hợp lệ, có thể đọc lại. |
-| Tạo `person` thiếu `sn` | Server từ chối do vi phạm schema. |
-| Tạo `organizationalPerson` với `title`, `ou` | Lưu/đọc được các thuộc tính mở rộng, vẫn có `cn` và `sn`. |
-| Tạo `inetOrgPerson` có `uid` và `mail` | Query theo `uid` tìm đúng entry và các trường Java ánh xạ phù hợp. |
-| Tạo entry chỉ có `person` nhưng chứa `mail` | Server tuân thủ schema từ chối nếu không có object class khác cho phép `mail`. |
-| Tìm `uid` chứa các ký tự đặc biệt của LDAP filter | Không bị thay đổi cấu trúc filter, không trả ra các entry ngoài ý muốn. |
-| Thêm hai entry khác DN nhưng trùng `uid` | Kiểm tra ứng dụng/directory có áp dụng chính sách duy nhất không; không mặc định schema tự chặn. |
-| Đổi DN của user đang nằm trong nhóm | Kiểm tra `member` có được cập nhật đúng theo chính sách server/ứng dụng. |
-| Đọc `mail` bằng account không có quyền | ACL từ chối hoặc ẩn thuộc tính đúng chính sách. |
+| Create `person` with `cn` and `sn` | Valid entry, can be read back. |
+| Create `person` missing `sn` | Server rejects due to schema violation. |
+| Create `organizationalPerson` with `title` and `ou` | Extended attributes are stored/read while keeping `cn` and `sn`. |
+| Create `inetOrgPerson` with `uid` and `mail` | Query by `uid` finds the right entry and Java fields map properly. |
+| Create entry with only `person` containing `mail` | A schema-enforcing server rejects it if no other object class allows `mail`. |
+| Search `uid` containing LDAP filter special characters | Filter structure is not altered; no unintended entries are returned. |
+| Add two entries with different DNs but duplicate `uid` | Verify whether the application/directory enforces uniqueness; do not assume the schema blocks it automatically. |
+| Change the DN of a user who is in a group | Verify whether `member` is updated according to server/application policy. |
+| Read `mail` with an unauthorized account | ACL denies access or hides the attribute according to policy. |
 
-Ở mức Spring Data LDAP, viết kiểm thử tích hợp cho repository và `LdapTemplate` trên directory thật/nhúng, khởi tạo LDIF fixture và **dọn dữ liệu sau kiểm thử**. Nên kiểm tra dữ liệu đọc lại từ directory sau các thao tác tạo, sửa, đổi DN và xóa thay vì chỉ kiểm tra object Java trước khi lưu.
+At the Spring Data LDAP level, write integration tests for repositories and `LdapTemplate` against a real/embedded directory, load LDIF fixtures, and **clean up data after testing**. Verify data read back from the directory after create, update, DN rename, and delete operations rather than only checking Java objects before saving.
 
-## 11. Câu hỏi tự ôn tập
+## 11. Self-Review Questions
 
-1. `inetOrgPerson` kế thừa từ class nào, và vì sao một entry `inetOrgPerson` vẫn phải có `cn`, `sn`?
-2. `uid` khác DN thế nào? Vì sao hai entry khác DN vẫn có thể trùng `uid`?
-3. Nếu cần `mail` và `displayName`, lựa chọn giữa `person` và `inetOrgPerson` khác nhau ở điểm gì?
-4. Nếu người dùng đổi username đang dùng làm RDN, thao tác LDAP nào cần cân nhắc?
-5. Vì sao ánh xạ `mail` thành `String` có thể không phù hợp với mọi directory?
-6. `memberOf` và `member` khác nhau ra sao trong mô hình nhóm?
-7. Vì sao tìm thấy entry `inetOrgPerson` chưa đủ để kết luận người dùng đã đăng nhập thành công?
+1. Which classes does `inetOrgPerson` inherit from, and why must an `inetOrgPerson` entry still have `cn` and `sn`?
+2. How does `uid` differ from DN? Why can two entries with different DNs still have the same `uid`?
+3. If you need `mail` and `displayName`, how does choosing between `person` and `inetOrgPerson` differ?
+4. If a user changes a username currently used as their RDN, what LDAP operation should be considered?
+5. Why might mapping `mail` to `String` not be suitable for every directory?
+6. How do `memberOf` and `member` differ in group modeling?
+7. Why is finding an `inetOrgPerson` entry not sufficient to conclude that a user has logged in successfully?
 
-**Ghi nhớ:** `person` đặt nền tảng với `cn` và `sn`; `organizationalPerson` bổ sung thuộc tính tổ chức; `inetOrgPerson` bổ sung thuộc tính người dùng thông dụng như `uid` và `mail`. Cả ba cùng nằm trên một chuỗi kế thừa structural. Trong Spring Data LDAP, hãy ánh xạ **đúng schema**, quản lý **DN rõ ràng**, truy vấn **filter an toàn** và kiểm thử trên directory có cấu hình thực tế.
+**Key takeaway:** `person` lays the foundation with `cn` and `sn`; `organizationalPerson` adds organizational attributes; `inetOrgPerson` adds common user attributes such as `uid` and `mail`. All three lie on one structural inheritance chain. In Spring Data LDAP, map **strictly according to schema**, manage **DNs explicitly**, query with **safe filters**, and test against a realistically configured directory.
 
-### Tài liệu tham khảo
+### References
 
-- [RFC 4512 — LDAP: Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512): mô hình entry, schema và quan hệ object class.
-- [RFC 4519 — LDAP: Schema for User Applications](https://www.rfc-editor.org/rfc/rfc4519): định nghĩa `person`, `organizationalPerson`, `groupOfNames` và nhiều thuộc tính chuẩn.
-- [RFC 2798 — Definition of the inetOrgPerson LDAP Object Class](https://www.rfc-editor.org/rfc/rfc2798): định nghĩa `inetOrgPerson` và những thuộc tính mở rộng.
-- [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/): repository và các quy ước ánh xạ với LDAP.
-- [Spring LDAP Reference](https://docs.spring.io/spring-ldap/reference/): `LdapTemplate`, ODM annotations, context, kết nối và truy vấn.
+- [RFC 4512 — LDAP: Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512): entry model, schema, and object class relationships.
+- [RFC 4519 — LDAP: Schema for User Applications](https://www.rfc-editor.org/rfc/rfc4519): definitions of `person`, `organizationalPerson`, `groupOfNames`, and standard attributes.
+- [RFC 2798 — Definition of the inetOrgPerson LDAP Object Class](https://www.rfc-editor.org/rfc/rfc2798): definition of `inetOrgPerson` and extended attributes.
+- [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/): repositories and LDAP mapping conventions.
+- [Spring LDAP Reference](https://docs.spring.io/spring-ldap/reference/): `LdapTemplate`, ODM annotations, context, connections, and queries.

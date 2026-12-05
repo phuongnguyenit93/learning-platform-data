@@ -1,70 +1,70 @@
-# Chuyển cấu hình bảo mật legacy sang bean SecurityFilterChain khi phù hợp
+# Migrating Legacy Security Configuration to SecurityFilterChain Beans When Appropriate
 
-Trong chương **Di chuyển và nâng cấp** của module **SPRING_SECURITY_TESTING**, chúng ta kiểm chứng xác thực, phân quyền và bảo vệ HTTP thực tế bằng `spring-security-test` trên ứng dụng Servlet và Reactive. Bộ công cụ `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext` cùng JWT/OAuth2/OIDC giả lập giúp phát hiện request được phép hoặc bị từ chối sai chính sách. Khi nâng cấp Spring Security, **giữ nguyên hành vi bảo mật quan trọng hơn việc chỉ khiến source code biên dịch**.
+In the **Migration and Upgrades** chapter of the **SPRING_SECURITY_TESTING** module, we verify authentication, authorization, and real HTTP protection using `spring-security-test` on Servlet and Reactive applications. `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext`, and simulated JWT/OAuth2/OIDC helpers detect requests that are allowed or denied contrary to policy. When upgrading Spring Security, **preserving security behavior matters more than merely making source code compile**.
 
-Một tình huống phổ biến: dự án Servlet lâu năm cấu hình bảo mật bằng class `extends WebSecurityConfigurerAdapter`, `configure(HttpSecurity)`, `authorizeRequests()` và `antMatchers()`. Sang thế hệ Spring Security 6, `WebSecurityConfigurerAdapter` đã bị loại bỏ; cách cấu hình được khuyến nghị là **khai báo bean `SecurityFilterChain`**, với DSL `authorizeHttpRequests(...)` và `requestMatchers(...)` thích hợp. Thay đổi này ảnh hưởng đến nơi khai báo rule, authentication, filter và đôi khi cả cách matcher được chọn.
+A common scenario: a long-lived Servlet project configures security using a class that `extends WebSecurityConfigurerAdapter`, `configure(HttpSecurity)`, `authorizeRequests()`, and `antMatchers()`. In the Spring Security 6 generation, `WebSecurityConfigurerAdapter` was removed; the recommended approach is **declaring `SecurityFilterChain` beans**, using the appropriate `authorizeHttpRequests(...)` and `requestMatchers(...)` DSL. This shift affects where rules, authentication, filters, and sometimes matcher selection are declared.
 
-Bài này hướng dẫn di chuyển có kiểm soát, không chỉ thay từ khóa: lập bảng hành vi cũ, tạo cấu hình bean mới, viết **regression test HTTP** cho `200`/`201`/`401`/`403` và CSRF, rồi rà soát nhiều filter chain, method security, JWT/OAuth2 và khác biệt của WebFlux. Ví dụ tập trung vào **Spring MVC Servlet** dùng Spring Boot 3.x/Spring Security 6.x; các bản Spring Security mới hơn phải được đối chiếu tài liệu tương ứng khi áp dụng.
+This lesson walks through a controlled migration rather than simple keyword replacement: cataloging legacy behavior, creating the new bean configuration, writing **HTTP regression tests** for `200`/`201`/`401`/`403` and CSRF, and reviewing multiple filter chains, method security, JWT/OAuth2, and WebFlux differences. Examples focus on **Spring MVC Servlet** using Spring Boot 3.x/Spring Security 6.x; consult the corresponding documentation when targeting newer Spring Security releases.
 
-## 1. Khi nào cần di chuyển và khi nào không nên chuyển máy móc?
+## 1. When to migrate and when not to convert mechanically?
 
-| Tình huống | Hướng xử lý | Vì sao |
+| Situation | Action | Why |
 | --- | --- | --- |
-| Dự án vẫn dùng `WebSecurityConfigurerAdapter` và chuẩn bị lên Spring Security 6 | Chuyển sang bean `SecurityFilterChain` trước hoặc trong lộ trình nâng cấp | Adapter không còn tồn tại trong phiên bản đích |
-| Dự án Servlet đã có `@Bean SecurityFilterChain` | Không tạo thêm adapter hoặc viết lại toàn bộ chỉ vì “nâng cấp” | Tập trung đối chiếu thay đổi API và hành vi thực |
-| Ứng dụng có nhiều cấu hình adapter với `@Order` | Chuyển thành **nhiều** bean chain có matcher và thứ tự tường minh | Tránh thay đổi tập URL được bảo vệ hoặc chain bị che khuất |
-| Ứng dụng WebFlux vốn dùng `SecurityWebFilterChain` | Dùng DSL Reactive của `ServerHttpSecurity`, không áp dụng nguyên mẫu Servlet | Hai stack dùng filter/context và API khác nhau |
-| Test chỉ kiểm tra controller bằng mock service | Bổ sung ít nhất một lớp kiểm thử có **filter chain thật** | Test controller đơn lẻ không chứng minh policy vẫn được áp dụng |
+| Project still uses `WebSecurityConfigurerAdapter` and plans to move to Spring Security 6 | Migrate to `SecurityFilterChain` beans before or during the upgrade path | The adapter no longer exists in the target version |
+| Servlet project already uses `@Bean SecurityFilterChain` | Do not add adapters or rewrite everything just because of an "upgrade" | Focus on reviewing API deltas and real behavior |
+| Application has multiple adapter configs with `@Order` | Convert to **multiple** chain beans with explicit matchers and ordering | Avoid changing protected URL sets or shadowing chains |
+| WebFlux application already using `SecurityWebFilterChain` | Use Reactive `ServerHttpSecurity` DSL; do not copy Servlet templates | The two stacks use different filters, contexts, and APIs |
+| Tests only check controllers with mock services | Add at least one test layer with the **real filter chain** | Isolated controller tests do not prove policies remain enforced |
 
-**Phân biệt:** chuyển sang bean `SecurityFilterChain` là thay đổi mô hình cấu hình, **không phải lý do để nới lỏng bảo mật**. Không tắt CSRF, cho phép mọi request hoặc bỏ qua filter tùy biến chỉ để test chuyển xanh.
+**Distinction:** switching to `SecurityFilterChain` beans is a configuration-model change, **not a reason to relax security**. Do not disable CSRF, permit all requests, or skip custom filters merely to make tests pass.
 
-Hệ sinh thái Spring Security 6/Spring Boot 3 cũng chuyển từ nhiều API `javax.servlet.*` sang `jakarta.servlet.*`, và Spring Boot 3 có baseline Java 17. Đây là phạm vi di chuyển framework rộng hơn; tài liệu tập trung vào cấu hình security và test bảo vệ HTTP, nhưng quá trình nâng cấp thực tế phải kiểm tra cả Java, Servlet API và dependency tương thích.
+The Spring Security 6/Spring Boot 3 ecosystem also transitions many `javax.servlet.*` APIs to `jakarta.servlet.*`, and Spring Boot 3 establishes a Java 17 baseline. That is a broader framework migration scope; this lesson focuses on security configuration and HTTP protection tests, though real upgrades must also check Java, Servlet APIs, and compatible dependencies.
 
-## 2. Chụp lại “hợp đồng bảo mật” trước khi chỉnh code
+## 2. Capture the "security contract" before editing code
 
-Giả sử một ứng dụng quản lý báo cáo có chính sách:
+Suppose a report-management application has this policy:
 
-- `GET /public/ping` mở cho anonymous.
-- `GET /api/reports/{id}` chỉ người có `ROLE_VIEWER` hoặc `ROLE_EDITOR` được xem.
-- `POST /api/reports` chỉ `ROLE_EDITOR` được tạo, với CSRF hợp lệ khi CSRF bật.
-- Các request khác bị từ chối theo `denyAll`.
-- Người chưa đăng nhập truy cập endpoint bảo vệ nhận `401` qua HTTP Basic entry point.
-- Người đăng nhập nhưng thiếu role nhận `403`.
+- `GET /public/ping` is open to anonymous users.
+- `GET /api/reports/{id}` is viewable only by `ROLE_VIEWER` or `ROLE_EDITOR`.
+- `POST /api/reports` can be created only by `ROLE_EDITOR`, with valid CSRF when CSRF is enabled.
+- All other requests are denied via `denyAll`.
+- Unauthenticated users hitting a protected endpoint receive `401` via the HTTP Basic entry point.
+- Authenticated users lacking the required role receive `403`.
 
-Trước khi nâng cấp, lập bảng kỳ vọng độc lập với implementation:
+Before upgrading, build an expectation table independent of the implementation:
 
-| Request | Danh tính | CSRF | Kết quả mong đợi |
+| Request | Identity | CSRF | Expected outcome |
 | --- | --- | --- | --- |
-| `GET /public/ping` | Anonymous | Không cần | `200`, body `pong` |
-| `GET /api/reports/42` | Anonymous | Không cần | `401` |
-| `GET /api/reports/42` | `ROLE_GUEST` | Không cần | `403` |
-| `GET /api/reports/42` | `ROLE_VIEWER` | Không cần | `200` |
-| `POST /api/reports` | `ROLE_VIEWER` | Có | `403` |
-| `POST /api/reports` | `ROLE_EDITOR` | Có | `201` |
-| `POST /api/reports` | `ROLE_EDITOR` | Không | `403` do CSRF |
-| `GET /api/reports/42` | Sai Basic password | Không cần | `401` |
+| `GET /public/ping` | Anonymous | Not needed | `200`, body `pong` |
+| `GET /api/reports/42` | Anonymous | Not needed | `401` |
+| `GET /api/reports/42` | `ROLE_GUEST` | Not needed | `403` |
+| `GET /api/reports/42` | `ROLE_VIEWER` | Not needed | `200` |
+| `POST /api/reports` | `ROLE_VIEWER` | Present | `403` |
+| `POST /api/reports` | `ROLE_EDITOR` | Present | `201` |
+| `POST /api/reports` | `ROLE_EDITOR` | Missing | `403` due to CSRF |
+| `GET /api/reports/42` | Wrong Basic password | Not needed | `401` |
 
-Những hàng **401**, **403**, **200** và **201** đều quan trọng. Nếu chỉ giữ một test “đăng nhập rồi đọc được báo cáo”, cấu hình mới có thể vô tình cho anonymous vào mà suite vẫn xanh.
+The **401**, **403**, **200**, and **201** rows are all critical. If you keep only a "log in and read a report" test, a new configuration could accidentally allow anonymous users while the suite remains green.
 
 ```mermaid
 flowchart TD
-    A["Ghi hợp đồng HTTP cũ"] --> B["Đóng băng regression tests"]
-    B --> C["Chuyển legacy config thành bean"]
-    C --> D["Chạy cùng ma trận 200/201/401/403"]
-    D --> E{"Có sai khác?"}
-    E -->|Có| F["Phân tích matcher/filter/CSRF/entry point"]
+    A["Record legacy HTTP contract"] --> B["Freeze regression tests"]
+    B --> C["Migrate legacy config to beans"]
+    C --> D["Run the same 200/201/401/403 matrix"]
+    D --> E{"Any discrepancies?"}
+    E -->|Yes| F["Inspect matchers/filters/CSRF/entry point"]
     F --> C
-    E -->|Không| G["Kiểm tra method security, nhiều chain, token"]
+    E -->|No| G["Verify method security, multiple chains, tokens"]
 ```
 
-Không tính expected status bằng chính logic hiện tại của `SecurityFilterChain` rồi dùng nó làm oracle cho test; nếu cả rule và expected cùng bị thay sai, test sẽ không phát hiện.
+Do not compute expected statuses using the current `SecurityFilterChain` logic itself as an oracle; if both the rule and the expectation break the same way, the test will miss it.
 
-## 3. Mẫu legacy: `WebSecurityConfigurerAdapter` và `antMatchers`
+## 3. Legacy pattern: `WebSecurityConfigurerAdapter` and `antMatchers`
 
-Ví dụ tương thích về mặt ý tưởng với **Spring Security 5.x**, dùng để nhận diện cấu hình cũ khi di chuyển. **Không chép đoạn này vào project Spring Security 6:** class adapter và các lời gọi legacy đã bị loại bỏ hoặc thay đổi.
+Conceptually compatible with **Spring Security 5.x**, for recognizing old configurations during migration. **Do not copy this snippet into a Spring Security 6 project:** the adapter class and legacy calls have been removed or changed.
 
 ```java
-// Legacy Spring Security 5.x — chỉ để đối chiếu.
+// Legacy Spring Security 5.x — reference only.
 @Configuration
 @EnableWebSecurity
 class LegacyWebSecurity extends WebSecurityConfigurerAdapter {
@@ -86,20 +86,20 @@ class LegacyWebSecurity extends WebSecurityConfigurerAdapter {
 }
 ```
 
-Các phần cần giữ khi di chuyển là **thứ tự rule** và ý nghĩa của từng route:
+What must be preserved during migration is **rule ordering** and the meaning of each route:
 
-- Rule công khai xuất hiện trước `anyRequest().denyAll()`.
-- Matcher GET đọc báo cáo không cấp quyền cho POST hay DELETE.
-- `hasAnyRole("VIEWER", "EDITOR")` tìm authorities `ROLE_VIEWER` hoặc `ROLE_EDITOR` theo tiền tố role mặc định.
-- `httpBasic()` cung cấp cơ chế xác thực cần thiết cho test credential thật.
-- `formLogin().disable()` giúp ví dụ API tránh redirect tới form login; một ứng dụng dùng session/form login thực tế **không được tự tiện tắt** khi di chuyển.
-- CSRF không bị tắt; với cấu hình Servlet mặc định, request thay đổi dữ liệu vẫn cần token phù hợp.
+- Public rules appear before `anyRequest().denyAll()`.
+- The GET matcher for reading reports does not grant access to POST or DELETE.
+- `hasAnyRole("VIEWER", "EDITOR")` checks for `ROLE_VIEWER` or `ROLE_EDITOR` under the default role prefix.
+- `httpBasic()` provides the authentication mechanism needed for real credential tests.
+- `formLogin().disable()` keeps this API example from redirecting to a login form; an actual session/form-login app **must not blindly disable it** during migration.
+- CSRF is not disabled; under default Servlet configuration, state-changing requests still require a valid token.
 
-Ngoài `configure(HttpSecurity)`, dự án legacy còn có thể override `configure(AuthenticationManagerBuilder)`, `configure(WebSecurity)`, đăng ký custom filter và bật method security. **Không chỉ chuyển một method rồi bỏ quên các phần còn lại.**
+Beyond `configure(HttpSecurity)`, legacy projects may override `configure(AuthenticationManagerBuilder)`, `configure(WebSecurity)`, register custom filters, and enable method security. **Do not migrate one method and overlook the rest.**
 
-## 4. Mẫu bean `SecurityFilterChain` tương đương
+## 4. Equivalent `SecurityFilterChain` bean pattern
 
-Ví dụ hiện đại cho **Spring Boot 3.x / Spring Security 6.x** (Servlet):
+Modern example for **Spring Boot 3.x / Spring Security 6.x** (Servlet):
 
 ```java
 package example.migration;
@@ -135,7 +135,7 @@ class MigratedSecurityConfig {
                 .anyRequest().denyAll())
             .httpBasic(Customizer.withDefaults())
             .formLogin(AbstractHttpConfigurer::disable)
-            // CSRF vẫn bật mặc định trong cấu hình Servlet.
+            // CSRF remains enabled by default in Servlet configuration.
             .build();
     }
 
@@ -152,26 +152,26 @@ class MigratedSecurityConfig {
 }
 ```
 
-`{noop}` chỉ được dùng để dựng **credential giả trong test**, không dùng làm chính sách mật khẩu production. Ứng dụng thật nên dùng `PasswordEncoder` thích hợp, user store/provider thực và quy trình nâng cấp hash tương ứng.
+`{noop}` is used solely to build **synthetic test credentials**, never as a production password policy. Real applications should use an appropriate `PasswordEncoder`, a real user store/provider, and a hash-upgrade process.
 
-### Thay đổi cốt lõi
+### Core changes
 
-| Legacy | Cấu hình bean | Điều cần kiểm chứng |
+| Legacy | Bean configuration | What to verify |
 | --- | --- | --- |
-| `extends WebSecurityConfigurerAdapter` | Bean `SecurityFilterChain` | Spring dùng đúng chain khi request đến |
-| `configure(HttpSecurity)` | `securityFilterChain(HttpSecurity http)` trả `http.build()` | DSL được áp dụng một lần đúng scope |
-| `authorizeRequests()` | `authorizeHttpRequests(...)` | Không đánh mất rule ở request authorization |
-| `antMatchers("/path/**")` | `requestMatchers("/path/**")` phù hợp stack | URI/method/servlet path được match đúng |
-| Chuỗi `.and()` | Lambda DSL `authorize -> authorize...` | Thứ tự rule và các configurers vẫn đúng |
-| Cấu hình user trong adapter | Bean `UserDetailsService` hoặc `AuthenticationProvider` | Cơ chế authentication thực vẫn hoạt động |
-| `configure(WebSecurity)` và `web.ignoring()` | Xem xét `WebSecurityCustomizer` hoặc `permitAll` | Không vô tình bỏ security headers và các filter |
-| Adapter có `@Order` | Bean `SecurityFilterChain` có `@Order`, `securityMatcher` | Không đổi chain áp dụng cho các URL |
+| `extends WebSecurityConfigurerAdapter` | `SecurityFilterChain` bean | Spring invokes the right chain on incoming requests |
+| `configure(HttpSecurity)` | `securityFilterChain(HttpSecurity http)` returning `http.build()` | DSL is applied once within the intended scope |
+| `authorizeRequests()` | `authorizeHttpRequests(...)` | No rules are lost in request authorization |
+| `antMatchers("/path/**")` | Stack-appropriate `requestMatchers("/path/**")` | URIs/methods/servlet paths match accurately |
+| `.and()` chaining | Lambda DSL `authorize -> authorize...` | Rule order and configurers remain intact |
+| User setup inside adapter | `UserDetailsService` or `AuthenticationProvider` bean | Real authentication mechanism continues working |
+| `configure(WebSecurity)` and `web.ignoring()` | Evaluate `WebSecurityCustomizer` or `permitAll` | Security headers and filters are not accidentally bypassed |
+| Adapter with `@Order` | `SecurityFilterChain` bean with `@Order`, `securityMatcher` | Which chain handles which URLs does not change |
 
-**`requestMatchers` không phải chỉ là thao tác thay chuỗi tên.** Matcher được chọn và cách hiểu path có thể phụ thuộc Web MVC có mặt trên classpath, servlet path, loại `RequestMatcher` và cấu hình framework. Với đường dẫn đặc biệt, encoded path, nhiều servlet hoặc một matcher legacy phức tạp, hãy dùng matcher tường minh và kiểm tra bằng request tích hợp.
+**`requestMatchers` is not just a string rename.** Which matcher is chosen and how paths are interpreted can depend on Web MVC's presence on the classpath, servlet paths, `RequestMatcher` types, and framework configuration. For special paths, encoded paths, multiple servlets, or complex legacy matchers, use explicit matchers and test with integrated requests.
 
-## 5. Controller tối thiểu để kiểm chứng cả hai hướng được phép/từ chối
+## 5. Minimal controller to verify both allow and deny directions
 
-Các endpoint này không truy cập database để test tập trung vào wiring security; dùng trong test ở mục kế tiếp:
+These endpoints avoid database access so tests focus on security wiring; used in the tests in the next section:
 
 ```java
 package example.migration;
@@ -209,11 +209,11 @@ class ReportController {
 }
 ```
 
-Controller không chứa `if (hasRole)`; policy nằm trong `SecurityFilterChain`. Test tích hợp sau sẽ phát hiện lỗi cấu hình khiến request không đúng role vẫn chạy vào handler. Nếu ứng dụng thật còn có `@PreAuthorize`, quyền tenant/owner, token converter hoặc repository, cần giữ thêm một số test kết nối những tầng đó.
+The controller contains no `if (hasRole)`; the policy lives in `SecurityFilterChain`. Integration tests below will detect misconfigurations that let unauthorized requests reach the handler. If the real application also uses `@PreAuthorize`, tenant/owner checks, token converters, or repositories, keep tests connecting those layers as well.
 
-## 6. Regression test với `MockMvc` và HTTP Basic thật
+## 6. Regression tests with `MockMvc` and real HTTP Basic
 
-Ở đây ta tạo một Spring Boot test application nhỏ để chạy **bean bảo mật vừa di chuyển** cùng controller thực. `httpBasic(...)` của `spring-security-test` gửi header Basic; `BasicAuthenticationFilter` và `UserDetailsService` của test xử lý credential thật trong filter chain. Khác với `@WithMockUser`, cách này giúp phát hiện lỗi Basic filter/entry point khi chuyển cấu hình.
+Here we create a small Spring Boot test application to run the **newly migrated security bean** alongside the real controller. `httpBasic(...)` from `spring-security-test` sends a Basic header; `BasicAuthenticationFilter` and the test `UserDetailsService` process real credentials inside the filter chain. Unlike `@WithMockUser`, this catches Basic filter/entry point regressions during config migration.
 
 ```java
 package example.migration;
@@ -327,22 +327,22 @@ class SecurityMigrationIT {
 }
 ```
 
-Tám ca này kiểm chứng:
+These eight cases verify:
 
-1. Route công khai vẫn được xử lý (`200`).
-2. Endpoint bảo vệ thực sự chặn anonymous (`401`).
-3. Người đăng nhập nhưng thiếu authority bị từ chối (`403`).
-4. Role được phép đi đến đúng controller và nhận body đúng (`200`).
-5. POST không bị lỏng rule vì wildcard GET hoặc `anyRequest` sai (`403`).
-6. Người có role hợp lệ và CSRF hợp lệ tạo được báo cáo (`201`).
-7. CSRF vẫn bảo vệ request ghi (`403`).
-8. Basic authentication vẫn từ chối password sai (`401`).
+1. Public routes remain accessible (`200`).
+2. Protected endpoints genuinely block anonymous requests (`401`).
+3. Authenticated users lacking the required authority are rejected (`403`).
+4. Permitted roles reach the right controller and receive the expected body (`200`).
+5. POST is not loosened by an overly broad GET wildcard or bad `anyRequest` (`403`).
+6. Users with the right role and valid CSRF create reports (`201`).
+7. CSRF still protects write requests (`403`).
+8. Basic authentication still rejects wrong passwords (`401`).
 
-**Không dùng `@AutoConfigureMockMvc(addFilters = false)` cho test này** vì nó có thể loại bỏ chính security filters đang cần kiểm chứng. Với `@WebMvcTest` chỉ nạp một phần context, phải import đúng security config để tránh vô tình test một default chain khác hoặc bypass chain production.
+**Do not use `@AutoConfigureMockMvc(addFilters = false)` for this test** because it strips out the very security filters under test. With `@WebMvcTest`, which loads only a slice of the context, import the real security config to avoid accidentally testing a default chain or bypassing the production chain.
 
-## 7. Bảo toàn thứ tự matcher và khác biệt giữa `securityMatcher` / `requestMatchers`
+## 7. Preserving matcher order and the difference between `securityMatcher` / `requestMatchers`
 
-Trong Spring Security Servlet, đây là hai mức lựa chọn khác nhau:
+In Spring Security Servlet, these represent two distinct selection levels:
 
 ```java
 http.securityMatcher("/api/**")
@@ -352,32 +352,32 @@ http.securityMatcher("/api/**")
         .anyRequest().denyAll());
 ```
 
-- `securityMatcher("/api/**")` quyết định **toàn bộ `SecurityFilterChain` có áp dụng cho request không**.
-- `requestMatchers(...)` bên trong `authorizeHttpRequests` xác định **quyết định authorization khi request đã vào chain**.
-- `anyRequest().denyAll()` chỉ từ chối các request **đã đi vào chain đó**, không tự bảo vệ URL bên ngoài `securityMatcher`.
+- `securityMatcher("/api/**")` decides **whether the entire `SecurityFilterChain` applies to the request**.
+- `requestMatchers(...)` inside `authorizeHttpRequests` determines **the authorization decision once the request enters the chain**.
+- `anyRequest().denyAll()` only denies requests **that entered that chain**; it does not automatically protect URLs outside `securityMatcher`.
 
-Một lỗi di chuyển nguy hiểm là lấy matcher chỉ bảo vệ phần adapter cũ và đặt nhầm vào cấp bean mới, làm nhiều endpoint không còn được security chain nào xử lý. Cũng nguy hiểm nếu đưa `requestMatchers("/**").permitAll()` lên trước mọi rule riêng: các rule phía sau có thể không bao giờ được kiểm tra.
+A dangerous migration bug is taking a matcher that only scoped part of a legacy adapter and placing it at the new bean level, leaving many endpoints unhandled by any security chain. Equally dangerous is placing `requestMatchers("/**").permitAll()` ahead of specific rules: subsequent rules may never be evaluated.
 
-### Ví dụ sai và sửa
+### Wrong example and fix
 
 ```java
-// SAI: Rule công khai quá rộng che mất các rule sau.
+// WRONG: Overly broad public rule shadows later rules.
 http.authorizeHttpRequests(auth -> auth
     .requestMatchers("/**").permitAll()
     .requestMatchers("/api/admin/**").hasRole("ADMIN"));
 
-// ĐÚNG với hợp đồng ví dụ: cụ thể trước, fallback rõ ràng.
+// RIGHT for the example contract: specific rules first, explicit fallback.
 http.authorizeHttpRequests(auth -> auth
     .requestMatchers("/public/**").permitAll()
     .requestMatchers("/api/admin/**").hasRole("ADMIN")
     .anyRequest().denyAll());
 ```
 
-Đoạn trên chỉ minh họa thứ tự matcher, không phải một `SecurityFilterChain` hoàn chỉnh. Test phải gửi request tới URL thật của các nhóm matcher, bao gồm đường dẫn cạnh biên như `/api/reports/42`, `/api/reports-extra/42`, phương thức khác GET và đường dẫn ngoài `/api/**`.
+This snippet illustrates matcher ordering only, not a complete `SecurityFilterChain`. Tests must send requests to real URLs across matcher groups, including edge paths like `/api/reports/42`, `/api/reports-extra/42`, methods other than GET, and paths outside `/api/**`.
 
-## 8. Nhiều bean `SecurityFilterChain`: thứ tự, fallback và filter riêng
+## 8. Multiple `SecurityFilterChain` beans: ordering, fallback, and dedicated filters
 
-Nếu legacy có nhiều adapter cho admin/API/web, thường cần nhiều bean chain:
+If legacy code had multiple adapters for admin/API/web, you typically need multiple chain beans:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -409,25 +409,25 @@ SecurityFilterChain fallbackChain(HttpSecurity http) throws Exception {
 }
 ```
 
-Hai method này thuộc một class `@Configuration` được Spring quản lý. `FilterChainProxy` dùng **chain đầu tiên khớp** request; nó **không** gộp filters của các chain khác nhau. Vì thế:
+These two methods belong to a Spring-managed `@Configuration` class. `FilterChainProxy` uses **the first matching chain** for a request; it **does not** merge filters from different chains. Therefore:
 
-| Request | Chain dự kiến | Kiểm tra tối thiểu |
+| Request | Expected chain | Minimum checks |
 | --- | --- | --- |
-| `GET /admin/status` | `adminChain` | ADMIN thành công; VIEWER `403`; anonymous `401` |
-| `GET /public/ping` | `fallbackChain` | Anonymous được phép |
-| `GET /api/reports/42` | `fallbackChain` | Anonymous bị chặn; đăng nhập theo policy của fallback |
-| `GET /not-matched` | `fallbackChain` | Không vô tình rơi khỏi mọi security chain |
+| `GET /admin/status` | `adminChain` | ADMIN succeeds; VIEWER `403`; anonymous `401` |
+| `GET /public/ping` | `fallbackChain` | Anonymous allowed |
+| `GET /api/reports/42` | `fallbackChain` | Anonymous blocked; login per fallback policy |
+| `GET /not-matched` | `fallbackChain` | Does not accidentally fall outside all security chains |
 
-Một fallback chain **không có `securityMatcher`** trong ví dụ này bảo vệ những request không khớp admin chain. Nếu đặt một chain matcher quá rộng lên trước admin chain, admin chain sẽ không chạy. Khi nâng cấp, hãy test ít nhất một URL đại diện cho mỗi chain, một URL ngoài phạm vi và một URL bị từ chối.
+A fallback chain **without `securityMatcher`** in this example protects requests not matched by the admin chain. Placing an overly broad matcher chain ahead of the admin chain prevents the admin chain from ever executing. During an upgrade, test at least one representative URL per chain, one out-of-scope URL, and one denied URL.
 
-Custom `Filter` thuộc chain nào thì thêm đúng chain đó bằng `addFilterBefore`/`addFilterAfter` với mốc phù hợp. Không dựa vào `@Order` trên một Servlet filter để tự quyết định vị trí nội bộ trong `SecurityFilterChain`. Tránh đăng ký cùng filter hai lần (tự động tại servlet container và thêm bằng `HttpSecurity`).
+Attach custom `Filter`s to the specific chain they belong to via `addFilterBefore`/`addFilterAfter` at an appropriate anchor. Do not rely on `@Order` on a Servlet filter to decide its internal position inside `SecurityFilterChain`. Avoid registering the same filter twice (auto-registered by the servlet container and added via `HttpSecurity`).
 
-## 9. UserDetailsService, AuthenticationManager và PasswordEncoder sau migration
+## 9. UserDetailsService, AuthenticationManager, and PasswordEncoder after migration
 
-Legacy có thể khai báo xác thực bằng:
+Legacy code may have declared authentication via:
 
 ```java
-// Legacy: minh họa chỗ từng cấu hình xác thực.
+// Legacy: illustrating where authentication used to be configured.
 @Override
 protected void configure(AuthenticationManagerBuilder auth)
         throws Exception {
@@ -438,7 +438,7 @@ protected void configure(AuthenticationManagerBuilder auth)
 }
 ```
 
-Trong mô hình bean mới, một đường di chuyển rõ ràng là cung cấp `UserDetailsService` và `PasswordEncoder` bằng bean khi phù hợp với loại authentication:
+In the new bean model, a clean migration path is exposing `UserDetailsService` and `PasswordEncoder` as beans when appropriate for the authentication type:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -463,27 +463,27 @@ UserDetailsService userDetailsService(PasswordEncoder encoder) {
 }
 ```
 
-Trong một test fixture có `{noop}` như mục 4, mật khẩu đã được đánh dấu encoding ID và chỉ phục vụ ví dụ. Trong production, mật khẩu cần được hash bằng encoder an toàn và chính sách quản lý secret thích hợp.
+In a test fixture using `{noop}` as in section 4, passwords are marked with an encoding ID solely for the example. In production, passwords must be hashed using a secure encoder and proper secret-management policies.
 
-Nếu legacy dùng custom `AuthenticationProvider` (LDAP, multi-factor, external user store), hãy khai báo/đăng ký provider phù hợp, ví dụ `http.authenticationProvider(provider)` cho chain cần dùng, và test cả credential hợp lệ/sai. Không thay nó bằng in-memory users rồi khẳng định đã giữ nguyên đường xác thực production.
+If legacy code used a custom `AuthenticationProvider` (LDAP, multi-factor, external user store), declare/register the corresponding provider—e.g., `http.authenticationProvider(provider)` on the target chain—and test both valid and invalid credentials. Do not replace it with in-memory users and claim the production authentication path was preserved.
 
-Một số hệ thống cần bean `AuthenticationManager` vì service riêng phụ thuộc trực tiếp nó. Khi đó có thể sử dụng `AuthenticationConfiguration#getAuthenticationManager()` hoặc xây dựng manager riêng theo thiết kế. **Không tạo bean `AuthenticationManager` chỉ vì adapter cũ từng expose manager nếu ứng dụng không dùng bean đó**, cũng không giả định mọi chain chia sẻ cùng provider.
+Some systems require an `AuthenticationManager` bean because a custom service injects it directly. In that case, use `AuthenticationConfiguration#getAuthenticationManager()` or construct a dedicated manager by design. **Do not expose an `AuthenticationManager` bean just because the old adapter exposed one if the application does not use it**, and do not assume all chains share the same providers.
 
-## 10. Phân biệt `web.ignoring()` với `permitAll()`
+## 10. Distinguishing `web.ignoring()` from `permitAll()`
 
-Legacy thường dùng:
+Legacy code often used:
 
 ```java
-// Legacy; ví dụ nhận diện khi di chuyển.
+// Legacy; example for recognition during migration.
 @Override
 public void configure(WebSecurity web) {
     web.ignoring().antMatchers("/assets/**");
 }
 ```
 
-Khi filter chain **bỏ qua hoàn toàn** URL, những security filters áp dụng bởi chain đó không chạy. Điều này khác `permitAll()`: request vẫn đi qua chuỗi filter (nếu chain match), chỉ được **cho phép tại điểm authorization**. Do vậy, các hành vi như security headers, context và các filter ghi nhận request có thể khác nhau.
+When a filter chain **completely ignores** a URL, the security filters applied by that chain do not run. This differs from `permitAll()`: requests still traverse the filter chain (if matched), and are simply **permitted at the authorization step**. Consequently, security headers, context setup, and request-logging filters can behave differently.
 
-Với tài nguyên tĩnh, thường nên xem xét cấu hình:
+For static assets, consider configuring:
 
 ```java
 http.authorizeHttpRequests(auth -> auth
@@ -491,25 +491,25 @@ http.authorizeHttpRequests(auth -> auth
     .anyRequest().authenticated());
 ```
 
-Nếu thật sự cần bỏ qua tài nguyên ở tầng WebSecurity, có thể dùng `WebSecurityCustomizer` tương ứng với phiên bản; chỉ sử dụng sau khi đánh giá các filter/security headers cần có. Test ít nhất một URL tài nguyên công khai và các header bảo mật quan trọng theo hợp đồng ứng dụng. **Không đổi một rule `permitAll` thành `ignoring` chỉ vì cả hai đều trả `200`.**
+If assets genuinely need to be ignored at the `WebSecurity` layer, use the version-appropriate `WebSecurityCustomizer`; do so only after evaluating required filters and security headers. Test at least one public asset URL and critical security headers per the application contract. **Do not swap a `permitAll` rule for `ignoring` merely because both return `200`.**
 
-## 11. Method security và cấu hình cũ ngoài HTTP
+## 11. Method security and legacy non-HTTP configuration
 
-Ở một số dự án legacy, quyền không nằm hoàn toàn trong `HttpSecurity` mà còn ở service:
+In some legacy projects, permissions do not live solely in `HttpSecurity`, but also on services:
 
 ```java
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.parameters.P;
 
-// Bean tenantGuard được ứng dụng cung cấp, kiểm tra membership thực.
+// Application-provided tenantGuard bean that checks real membership.
 @PreAuthorize("hasRole('EDITOR') and "
         + "@tenantGuard.isMember(authentication.name, #tenantId)")
 public void update(@P("tenantId") String tenantId) {
-    // Cập nhật dữ liệu khi caller có quyền và thuộc tenant.
+    // Update data when the caller has permission and belongs to the tenant.
 }
 ```
 
-Trong Spring Security 6, cấu hình thường dùng là `@EnableMethodSecurity` thay cho cơ chế legacy `@EnableGlobalMethodSecurity(prePostEnabled = true)` (cần so với phiên bản cụ thể). Ví dụ:
+In Spring Security 6, the usual configuration is `@EnableMethodSecurity` instead of legacy `@EnableGlobalMethodSecurity(prePostEnabled = true)` (verify against your exact version). Example:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -520,29 +520,29 @@ import org.springframework.security.config.annotation.method.configuration.Enabl
 class MethodSecurityConfiguration {}
 ```
 
-**Vị trí quan trọng:** ví dụ cần bean `tenantGuard` do ứng dụng khai báo và phương thức `isMember(username, tenantId)`. Không giả định `Authentication.details` luôn mang `tenantId`, vì kiểu details phụ thuộc cơ chế xác thực. Method security dựa trên Spring AOP/proxy; một lời gọi nội bộ cùng bean (`self-invocation`) có thể không đi qua proxy. Nếu chuyển `SecurityFilterChain` thành công nhưng quên bật method security hoặc gọi service ngoài proxy, test HTTP route vẫn có thể `200` trong khi tenant/owner restriction đã biến mất.
+**Critical detail:** the example relies on an application-declared `tenantGuard` bean and an `isMember(username, tenantId)` method. Do not assume `Authentication.details` always carries `tenantId`, since details types depend on the authentication mechanism. Method security relies on Spring AOP/proxies; an internal call within the same bean (`self-invocation`) can bypass the proxy. If you migrate `SecurityFilterChain` successfully yet forget to enable method security or call the service outside its proxy, HTTP route tests may still return `200` while tenant/owner restrictions vanish.
 
-Hãy giữ một test tích hợp đi qua **controller → service proxy thật → repository/guard thật** cho rule nghiệp vụ quan trọng, bên cạnh test matcher HTTP. Nếu SpEL phụ thuộc tên tham số, bảo đảm compiler metadata hoặc `@P("tenantId")` phù hợp. Không mặc định rằng có `@PreAuthorize` trong source là chắc chắn nó được thi hành.
+Keep an integration test exercising **controller → real service proxy → real repository/guard** for critical business rules, alongside HTTP matcher tests. If SpEL depends on parameter names, verify compiler parameter metadata or `@P("tenantId")`. Never assume having `@PreAuthorize` in source guarantees it is enforced.
 
-## 12. CSRF, CORS, session và OAuth2 không được “reset về mặc định” vô ý
+## 12. CSRF, CORS, sessions, and OAuth2 must not accidentally "reset to defaults"
 
-Khi di chuyển, kiểm tra từng cơ chế đã được bật/tắt trong ứng dụng cũ:
+During migration, check every mechanism enabled/disabled in the old application:
 
-| Cơ chế | Nguy cơ migration | Test bảo vệ hành vi |
+| Mechanism | Migration risk | Behavior-preserving test |
 | --- | --- | --- |
-| CSRF | Bị tắt toàn cục để “sửa 403” hoặc bị bật lại ngoài chủ ý | POST có/không có CSRF; bảo vệ form/session |
-| CORS | Preflight bị 401/403 hoặc origin không được phép được chấp nhận | OPTIONS preflight và headers theo CORS policy |
-| Session | Stateless API vô tình tạo session hoặc login web mất session | Cookie, session creation, login/logout nếu được dùng |
-| Form login | API từ 401 đổi thành 302/redirect, hoặc trang login không còn hoạt động | Anonymous tới route bảo vệ, login success/failure, redirect |
-| HTTP Basic | Password đúng/sai không còn xử lý qua filter | 200/401 với HTTP Basic thật |
-| JWT resource server | Decoder, claim converter hoặc issuer/audience bị đổi | Bearer token thật: thành công/401/403 |
-| OAuth2 Client / OIDC Login | Thay đổi client registration, authorized client, callback hoặc UserInfo mapping | Test IdP/token endpoint giả theo trust boundary |
-| Custom filter | Filter đặt sai vị trí so với authentication/authorization | Trace request trước/sau filter, đặc biệt ca 401/403 |
-| Security headers | Bỏ `SecurityFilterChain` ở một URL làm thiếu header | Assert headers trên response thuộc phạm vi bảo vệ |
+| CSRF | Disabled globally to "fix 403" or unintentionally re-enabled | POST with/without CSRF; form/session protection |
+| CORS | Preflight returns 401/403 or disallowed origins are accepted | OPTIONS preflight and headers per CORS policy |
+| Session | Stateless API accidentally creates sessions or web login loses sessions | Cookies, session creation, login/logout if used |
+| Form login | API switches from 401 to 302/redirect, or login page breaks | Anonymous to protected route, login success/failure, redirect |
+| HTTP Basic | Valid/invalid passwords no longer processed by filter | 200/401 with real HTTP Basic |
+| JWT resource server | Decoder, claim converter, or issuer/audience altered | Real Bearer token: success/401/403 |
+| OAuth2 Client / OIDC Login | Client registration, authorized client, callback, or UserInfo mapping changed | Mock IdP/token endpoint along the trust boundary |
+| Custom filter | Filter positioned wrongly relative to authentication/authorization | Trace requests before/after filter, especially 401/403 cases |
+| Security headers | Dropping `SecurityFilterChain` on a URL omits headers | Assert headers on responses within protected scope |
 
-### Ví dụ OAuth2 Resource Server
+### OAuth2 Resource Server example
 
-Với API nhận JWT, bean chain mới thường có dạng:
+For a JWT-accepting API, the new chain bean often looks like:
 
 ```java
 @Bean
@@ -561,15 +561,15 @@ SecurityFilterChain bearerSecurity(HttpSecurity http)
 }
 ```
 
-Đây là **cấu hình minh họa**, cần `JwtDecoder` và authorization server/issuer setup thích hợp, và phải quyết định chính sách CSRF dựa trên loại client/cách lưu credential. `jwt()` của MockMvc giúp giả lập `JwtAuthenticationToken` để test scope, **không kiểm tra chữ ký/decoder**. Muốn chứng minh đường Bearer hoạt động sau migration, gửi `Authorization: Bearer <signed-test-token>` và kiểm tra decoder thật của test, token sai và token thiếu scope.
+This is an **illustrative configuration**, requiring a `JwtDecoder` and proper authorization server/issuer setup, plus a CSRF decision based on client type and credential storage. MockMvc's `jwt()` simulates a `JwtAuthenticationToken` to test scopes, **not signature/decoder verification**. To prove the Bearer path works after migration, send `Authorization: Bearer <signed-test-token>` and test the real test decoder, invalid tokens, and tokens missing scopes.
 
-Với session/form login, không tắt CSRF chỉ vì chuyển sang bean. Với hệ thống API thực sự stateless nhận token hoàn toàn trong header và không dựa vào cookie để xác thực, CSRF có thể được xử lý khác; lựa chọn phải được ghi trong threat model và regression test, không sao chép `csrf(AbstractHttpConfigurer::disable)` thiếu cân nhắc.
+For session/form login, do not disable CSRF just because you moved to beans. For truly stateless APIs that receive tokens solely in headers and do not rely on cookies for authentication, CSRF may be handled differently; document the choice in the threat model and regression tests rather than thoughtlessly copying `csrf(AbstractHttpConfigurer::disable)`.
 
-## 13. Ứng dụng Reactive không dùng mẫu adapter của Servlet
+## 13. Reactive applications do not use the Servlet adapter pattern
 
-Spring WebFlux sử dụng `SecurityWebFilterChain`, `ServerHttpSecurity` và `ReactiveSecurityContextHolder`. Không chuyển Servlet `HttpSecurity`/`SecurityFilterChain` thành bean rồi mong nó bảo vệ Reactive handlers.
+Spring WebFlux uses `SecurityWebFilterChain`, `ServerHttpSecurity`, and `ReactiveSecurityContextHolder`. Do not convert Servlet `HttpSecurity`/`SecurityFilterChain` into beans expecting them to protect Reactive handlers.
 
-Ví dụ WebFlux:
+WebFlux example:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -596,7 +596,7 @@ class ReactiveSecurityConfig {
 }
 ```
 
-Test với `WebTestClient`:
+Testing with `WebTestClient`:
 
 ```java
 import static org.springframework.security.test.web.reactive.server
@@ -619,77 +619,77 @@ client.mutateWith(mockUser("alice").roles("VIEWER"))
         .expectStatus().isOk();
 ```
 
-Đoạn test giả định `context` là WebFlux application context có handler `/api/reports/42` và `SecurityWebFilterChain` tương ứng. `mockUser()` mô phỏng principal cho authorization; nó không kiểm tra password Basic. Nếu mục tiêu là xác minh cơ chế xác thực Reactive thật, phải gửi Basic/Bearer header qua `WebTestClient` và cấu hình authentication manager/decoder phù hợp.
+This test assumes `context` is a WebFlux application context containing a `/api/reports/42` handler and the corresponding `SecurityWebFilterChain`. `mockUser()` simulates a principal for authorization; it does not check Basic passwords. If the goal is verifying the real Reactive authentication mechanism, send Basic/Bearer headers via `WebTestClient` and configure an appropriate authentication manager/decoder.
 
-## 14. Quy trình nâng cấp có thể kiểm toán
+## 14. An auditable upgrade workflow
 
-Một lộ trình dễ thực hiện trong pull request:
+An easy-to-follow roadmap for a pull request:
 
-1. **Kiểm kê cấu hình cũ:** adapter classes, thứ tự `@Order`, matcher, `HttpSecurity`, `WebSecurity`, authentication provider, password encoder, custom filters, method security, login/session, JWT/OAuth2.
-2. **Chụp hành vi hiện tại bằng test:** có ca anonymous, đúng credential/role, thiếu quyền, sai credential, CSRF và URL ngoài phạm vi. Phân biệt expected theo hợp đồng với behavior cũ có thể đã là bug.
-3. **Chuyển từng chain có chủ đích:** khai báo bean `SecurityFilterChain`, chọn `securityMatcher`, đưa authorization rules vào `authorizeHttpRequests` theo đúng thứ tự, cấu hình authentication và filters.
-4. **Xác định fallback:** nếu có nhiều chain, test endpoint không khớp các matcher riêng để tránh URL không được bảo vệ.
-5. **Di chuyển các thành phần ngoài HTTP:** `UserDetailsService`/`AuthenticationProvider`, method security, password encoder, CSRF/CORS, session, OIDC/JWT; tránh thay đổi hành vi đồng thời với việc sửa cấu trúc nếu không cần.
-6. **Chạy regression suite:** `MockMvc` trên Servlet hoặc `WebTestClient` trên WebFlux; kiểm tra status, body và side effect đối với request ghi.
-7. **Mở rộng test trust boundary:** ít nhất một đường Bearer token/đăng nhập thực với test IdP/decoder khi ứng dụng phụ thuộc vào nó, không chỉ dùng mock principal.
-8. **Review diff và triển khai:** đánh giá thay đổi permissions theo bảng, không chỉ kiểm tra build xanh; theo dõi các request 401/403 sau deployment theo quy trình vận hành.
+1. **Inventory old configuration:** adapter classes, `@Order` values, matchers, `HttpSecurity`, `WebSecurity`, authentication providers, password encoders, custom filters, method security, login/session, JWT/OAuth2.
+2. **Capture current behavior with tests:** include anonymous, valid credentials/roles, insufficient permissions, wrong credentials, CSRF, and out-of-scope URLs. Distinguish contract expectations from old behaviors that were actually bugs.
+3. **Migrate one chain intentionally at a time:** declare a `SecurityFilterChain` bean, choose `securityMatcher`, place authorization rules into `authorizeHttpRequests` in the exact order, and configure authentication and filters.
+4. **Define the fallback:** with multiple chains, test endpoints not matching specific matchers so no URL goes unprotected.
+5. **Migrate non-HTTP components:** `UserDetailsService`/`AuthenticationProvider`, method security, password encoders, CSRF/CORS, sessions, OIDC/JWT; avoid changing behavior simultaneously with structural refactoring unless necessary.
+6. **Run the regression suite:** `MockMvc` on Servlet or `WebTestClient` on WebFlux; verify statuses, bodies, and side effects on write requests.
+7. **Extend trust-boundary tests:** at least one real Bearer-token/login path against a test IdP/decoder when the application depends on it, not solely mock principals.
+8. **Review diffs and deploy:** review permission changes against the table rather than just checking for a green build; monitor 401/403 rates post-deployment per operations runbooks.
 
-Một pull request dễ review nên tách **refactor cấu hình** và **thay đổi chính sách quyền** thành hai mục rõ ràng. Nếu phải thay đổi policy, cập nhật bảng expected với lý do nghiệp vụ và reviewer phù hợp, không chấp nhận test mới vì “code mới đang trả vậy”.
+An easily reviewable pull request separates **configuration refactoring** from **policy changes** into two clear items. If a policy must change, update the expectation table with business justification and the right reviewers—never accept a new test merely because "the new code returns that."
 
-## 15. Những lỗi migration dễ tạo lỗ hổng hoặc test xanh giả
+## 15. Migration mistakes that easily create vulnerabilities or false-green tests
 
-**Chỉ đổi `antMatchers` thành `requestMatchers` rồi không kiểm thử URI thực.** Đường dẫn nhiều servlet, context path, trailing slash, query string và phương thức HTTP có thể khiến matcher khác mong đợi. Giữ một bộ test URL đại diện, kể cả trường hợp không được match.
+**Simply replacing `antMatchers` with `requestMatchers` without testing real URIs.** Multi-servlet paths, context paths, trailing slashes, query strings, and HTTP methods can cause matchers to behave unexpectedly. Keep a representative URL suite, including non-matching cases.
 
-**Đặt `anyRequest().permitAll()` vì thấy nhiều 403 sau khi nâng cấp.** Đây có thể là thay đổi bảo mật nguy hiểm, khiến resource được bảo vệ trở thành công khai. Đừng sửa policy để né lỗi cấu hình.
+**Setting `anyRequest().permitAll()` after seeing many 403s post-upgrade.** This can be a dangerous security change that exposes protected resources publicly. Do not weaken policy to dodge configuration issues.
 
-**Dùng `@WithMockUser` làm bằng chứng HTTP Basic còn hoạt động.** Annotation đặt authentication giả; nó không xác minh credential. Dùng `httpBasic(...)` hoặc header thật để chạy filter.
+**Using `@WithMockUser` as proof that HTTP Basic still works.** The annotation injects a synthetic authentication; it does not verify credentials. Use `httpBasic(...)` or real headers to exercise the filter.
 
-**Nhầm `securityMatcher` với `requestMatchers`.** Đặt `securityMatcher("/api/**")` lên một chain có thể khiến request ngoài `/api` không còn đi qua chain nào. Dùng fallback chain hoặc matcher phù hợp.
+**Confusing `securityMatcher` with `requestMatchers`.** Putting `securityMatcher("/api/**")` on a chain can leave requests outside `/api` unmatched by any chain. Use a fallback chain or appropriate matcher.
 
-**Bỏ quên `@EnableMethodSecurity`.** Service vẫn có annotation `@PreAuthorize` nhưng method security proxy không áp dụng. Giữ test tích hợp qua service thật.
+**Forgetting `@EnableMethodSecurity`.** Services still carry `@PreAuthorize`, yet the method security proxy never runs. Keep integration tests invoking the real service.
 
-**Tắt CSRF chỉ để POST test xanh.** Cần tách test thiếu quyền và test thiếu CSRF. Với `MockMvc` dùng `csrf()` để chứng minh policy role khi CSRF được bật.
+**Disabling CSRF just to make POST tests pass.** Separate insufficient-permission tests from missing-CSRF tests. With `MockMvc`, pass `csrf()` to verify role policies while CSRF remains active.
 
-**Không khôi phục đúng authentication provider.** In-memory users test không phải thay thế cho provider LDAP/OIDC/custom trong production. Trước khi merge, kiểm tra beans và cơ chế mã hóa mật khẩu thật.
+**Failing to restore the real authentication provider.** In-memory test users do not replace production LDAP/OIDC/custom providers. Before merging, inspect real beans and password-encoding mechanisms.
 
-**Đổi `ignoring` và `permitAll` như hai cấu hình tương đương.** Kết quả `200` có thể giống nhau, nhưng security filters/headers có thể khác.
+**Treating `ignoring` and `permitAll` as equivalent.** A `200` outcome may look identical, yet security filters and headers differ.
 
-**Không xét nhiều chain và `@Order`.** Chain fallback đặt trước có thể che khuất admin chain. Test mỗi chain, kể cả điều kiện từ chối.
+**Ignoring multiple chains and `@Order`.** A fallback chain placed first can shadow an admin chain. Test every chain, including deny conditions.
 
-**Giả định `jwt()`/`opaqueToken()` đã kiểm tra decoder.** Những post-processors mô phỏng authentication. Test token thật cần decoder/introspector và credential phù hợp.
+**Assuming `jwt()`/`opaqueToken()` tests the decoder.** Those post-processors simulate authentication. Real token tests require the decoder/introspector and matching credentials.
 
-**Bỏ qua trạng thái session và filter tùy biến.** Một route chuyển từ 401 sang 302 hoặc filter chỉ còn chạy trên vài URL có thể khiến behavior thay đổi dù happy-path 200 vẫn xanh.
+**Overlooking session state and custom filters.** A route switching from 401 to 302 or a filter running on only a subset of URLs alters behavior even when 200 happy paths stay green.
 
-## 16. Ma trận xác minh sau migration
+## 16. Post-migration verification matrix
 
-| Khu vực | Ca tối thiểu | Dấu hiệu PASS |
+| Area | Minimum cases | PASS indicator |
 | --- | --- | --- |
-| Public path | Anonymous GET public | `200` và nội dung đúng |
-| Authentication | Anonymous, password sai, password đúng | `401`, `401`, rồi request hợp lệ |
-| Role/authority | Guest, viewer, editor | `403`/`200`/`201` theo policy |
-| HTTP method | GET và POST tới report | Không cấp quyền POST chỉ vì GET được phép |
-| CSRF | Editor POST không/có token | `403` và `201` theo contract |
-| Multiple chains | URL admin, API, fallback | Chain đúng áp dụng, không URL nào vô tình bỏ lọt |
-| Method security | Sai tenant/owner dù role đúng | `403` hoặc `404` theo policy dữ liệu |
-| JWT/OAuth2 | Token thật đúng/sai/scope thiếu | `200`/`401`/`403` theo cấu hình test |
-| Filter riêng | Request thành công và bị chặn | Filter chạy ở đúng vị trí, không bị đăng ký kép |
-| State và side effect | Request ghi trái quyền | Không có bản ghi/event phát sinh |
+| Public path | Anonymous GET public | `200` with expected content |
+| Authentication | Anonymous, wrong password, right password | `401`, `401`, then valid request |
+| Role/authority | Guest, viewer, editor | `403`/`200`/`201` per policy |
+| HTTP method | GET and POST to reports | POST is not granted merely because GET is permitted |
+| CSRF | Editor POST without/with token | `403` and `201` per contract |
+| Multiple chains | Admin, API, fallback URLs | Right chain applies; no URL slips through |
+| Method security | Wrong tenant/owner despite valid role | `403` or `404` per data policy |
+| JWT/OAuth2 | Real valid/invalid/missing-scope tokens | `200`/`401`/`403` per test configuration |
+| Custom filter | Allowed and blocked requests | Filter runs at the right position, not double-registered |
+| State and side effects | Unauthorized write request | No records created or events emitted |
 
-Không cần lập toàn bộ tích Descartes của role × endpoint × method ở tầng integration nếu unit test đã kiểm tra đầy đủ. Chọn các ca **đại diện cho ranh giới có thể thay đổi khi di chuyển**, và bổ sung ca theo rủi ro (matcher đặc biệt, filter tùy biến, nhiều chain, OIDC callback).
+You do not need the full Cartesian product of roles × endpoints × methods at the integration layer if unit tests cover combinations thoroughly. Select cases **representing boundaries prone to shift during migration**, and add risk-based tests (special matchers, custom filters, multiple chains, OIDC callbacks).
 
-## 17. Checklist trước khi công bố hoàn thành nâng cấp
+## 17. Checklist before declaring the upgrade complete
 
-- Tất cả legacy `WebSecurityConfigurerAdapter` cần di chuyển đã được thay bằng bean `SecurityFilterChain` phù hợp, hoặc đã được ghi nhận ngoại lệ dựa trên phiên bản thực.
-- Đã đối chiếu hợp đồng bảo mật cũ và mới, không dùng việc biên dịch thành công làm bằng chứng rằng quyền truy cập được bảo toàn.
-- Đã bảo toàn thứ tự `requestMatchers`, các HTTP methods, fallback và phạm vi `securityMatcher`.
-- Có `@Bean`/provider/authentication manager cần thiết; không để password encoder sai hoặc user store bị thay ngoài ý muốn.
-- Kiểm tra `@EnableMethodSecurity` và method proxy cho các rule ngoài `HttpSecurity`.
-- Kiểm tra custom filters, CSRF, CORS, form login, session và security headers theo threat model sản phẩm.
-- Regression tests có **200/201/401/403**, credential hợp lệ/sai, thiếu role, đủ role và thiếu CSRF khi áp dụng.
-- Có ít nhất một test chạy **filter chain thật** (không chỉ `@WithMockUser`) cho mỗi cơ chế authentication quan trọng.
-- Nếu ứng dụng dùng JWT/OAuth2/OIDC, test mock identity được tách khỏi test ký số/introspection/login protocol.
-- Với nhiều chain, đã test URL thuộc từng matcher và một URL không thuộc các matcher riêng.
-- Không dùng `@DirtiesContext` hoặc thay đổi expected status bừa bãi để che lỗi migration; xác định nguyên nhân tại đúng tầng.
-- Test Servlet dùng `MockMvc` và `SecurityFilterChain`; test Reactive dùng `WebTestClient` và `SecurityWebFilterChain`.
+- Every legacy `WebSecurityConfigurerAdapter` needing migration has been replaced with an appropriate `SecurityFilterChain` bean, or an exception is documented for the actual version.
+- Old and new security contracts have been cross-checked rather than treating compilation success as proof that access controls held.
+- `requestMatchers` ordering, HTTP methods, fallbacks, and `securityMatcher` scopes are preserved.
+- Required `@Bean`/providers/authentication managers exist; no wrong password encoder or unintended user store was substituted.
+- `@EnableMethodSecurity` and method proxies are verified for rules outside `HttpSecurity`.
+- Custom filters, CSRF, CORS, form login, sessions, and security headers match the product threat model.
+- Regression tests cover **200/201/401/403**, valid/invalid credentials, missing roles, valid roles, and missing CSRF where applicable.
+- At least one test exercises the **real filter chain** (not just `@WithMockUser`) for each critical authentication mechanism.
+- If the app uses JWT/OAuth2/OIDC, mock-identity tests are kept separate from signature/introspection/login-protocol tests.
+- With multiple chains, URLs matching each matcher and a URL outside specific matchers have been tested.
+- `@DirtiesContext` or arbitrary expected-status edits are not used to mask migration bugs; root causes are identified at the right layer.
+- Servlet tests use `MockMvc` and `SecurityFilterChain`; Reactive tests use `WebTestClient` and `SecurityWebFilterChain`.
 
-**Kết luận:** chuyển từ cấu hình legacy sang bean `SecurityFilterChain` là cơ hội làm rõ hệ thống bảo mật bằng những bean và rule có thể kiểm chứng, nhưng cũng là thời điểm dễ tạo hồi quy nghiêm trọng. Một bộ `spring-security-test` có cả **ca được phép, ca thiếu danh tính, ca thiếu quyền và ca bị CSRF chặn** sẽ bảo đảm việc nâng cấp giữ được hợp đồng HTTP và những lớp bảo vệ cần thiết, thay vì chỉ thay đổi cú pháp cho vừa phiên bản framework.
+**Conclusion:** migrating from legacy configuration to `SecurityFilterChain` beans is an opportunity to clarify the security model with testable beans and rules, yet it is also a prime moment for severe regressions. A `spring-security-test` suite covering **allowed cases, missing identity, insufficient permissions, and CSRF rejections** ensures the upgrade preserves HTTP contracts and necessary protections rather than merely adapting syntax to a new framework version.

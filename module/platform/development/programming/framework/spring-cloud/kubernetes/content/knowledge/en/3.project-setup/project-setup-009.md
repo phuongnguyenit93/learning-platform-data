@@ -1,90 +1,90 @@
-# Kiểm tra điều kiện tự cấu hình và các bean được tạo
+# Checking Auto-Configuration Conditions and Created Beans
 
-## 1. Vì sao cần kiểm tra auto-configuration?
+## 1. Why Inspect Auto-Configuration?
 
-Spring Boot có thể tạo nhiều bean từ dependency và property mà mã ứng dụng không gọi trực tiếp. Với Spring Cloud Kubernetes, một starter có thể kích hoạt discovery, nguồn cấu hình, client Kubernetes, Spring Cloud LoadBalancer hoặc cơ chế refresh. Nếu chỉ nhìn vào `pom.xml` hay `build.gradle`, ta chưa biết:
+Spring Boot can create many beans from dependencies and properties without application code calling them directly. With Spring Cloud Kubernetes, a starter can activate discovery, configuration sources, a Kubernetes client, Spring Cloud LoadBalancer, or refresh mechanisms. Looking only at `pom.xml` or `build.gradle` does not tell you:
 
-- Auto-configuration nào đã được nạp?
-- Điều kiện nào làm configuration được bật hoặc bỏ qua?
-- Bean DiscoveryClient đang đến từ implementation nào?
-- Ứng dụng đang dùng Fabric8 hay Kubernetes Java Client?
-- ConfigMap và Secret được đọc qua API hay qua file mount?
-- LoadBalancer có nguồn ServiceInstance hay chưa?
-- Bean nào bị thay thế bởi bean tự định nghĩa?
-- Vì sao một bean mong đợi không tồn tại hoặc có nhiều candidate?
+- Which auto-configurations were loaded?
+- Which conditions caused a configuration to be enabled or skipped?
+- Which implementation is backing the `DiscoveryClient` bean?
+- Is the application using Fabric8 or Kubernetes Java Client?
+- Are ConfigMaps and Secrets read via the API or mounted files?
+- Does LoadBalancer have a `ServiceInstance` source yet?
+- Which beans were replaced by user-defined beans?
+- Why is an expected bean missing or why are there multiple candidates?
 
-Kiểm tra tự cấu hình giúp biến quá trình khởi động từ “đoán dependency” thành bằng chứng quan sát được.
+Inspecting auto-configuration turns startup from "guessing dependencies" into observable evidence.
 
-Luồng khái quát:
+General flow:
 
 ```text
-Starter trên classpath
-    -> auto-configuration được phát hiện
-    -> điều kiện class/property/bean/resource được đánh giá
-    -> bean được tạo hoặc bị bỏ qua
-    -> ứng dụng sử dụng discovery/config/load balancer
+Starter on classpath
+    -> auto-configuration is discovered
+    -> class/property/bean/resource conditions are evaluated
+    -> bean is created or skipped
+    -> application uses discovery/config/load balancer
 ```
 
-Điều kiện đạt không có nghĩa chức năng nghiệp vụ đã hoạt động. Bean có thể được tạo nhưng gọi API bị `403`, discovery có thể khởi động nhưng danh sách instance rỗng, hoặc ConfigMap có thể được đọc nhưng bean không refresh. Cần kiểm tra từng lớp.
+Passing conditions does not mean the business capability works yet. A bean can be created while API calls fail with `403`, discovery can start up while returning an empty instance list, or a ConfigMap can be read without beans refreshing. Each layer must be verified separately.
 
-Bài học này thuộc phần **Thiết lập dự án** của module **Spring Cloud Kubernetes**. Mục tiêu là biết cách xác nhận starter và auto-configuration trước khi điều tra sâu hơn về RBAC, namespace, API server hoặc dữ liệu Kubernetes.
+This lesson belongs to the **Project Setup** chapter of the **Spring Cloud Kubernetes** module. The goal is to know how to confirm starters and auto-configuration before diving deeper into RBAC, namespaces, the API server, or Kubernetes data.
 
-## 2. Auto-configuration hoạt động theo điều kiện
+## 2. Auto-Configuration Works Conditionally
 
-Một auto-configuration thường chỉ tạo bean khi các điều kiện phù hợp. Những loại điều kiện hay gặp:
+An auto-configuration typically creates beans only when matching conditions are satisfied. Common condition types:
 
-| Loại điều kiện | Câu hỏi được kiểm tra |
+| Condition Type | Question Evaluated |
 |---|---|
-| Classpath | Class hoặc dependency cần thiết có tồn tại không? |
-| Bean | Đã có bean cùng vai trò chưa? Có cho phép tạo bean mặc định không? |
-| Property | Property bật, tắt hoặc chọn implementation nào? |
-| Resource | File, classpath resource hoặc metadata có tồn tại không? |
-| Web application | Ứng dụng có loại context phù hợp không? |
-| Missing bean | Có thể tạo bean thay thế vì người dùng chưa tự định nghĩa không? |
+| Classpath | Do the required classes or dependencies exist? |
+| Bean | Is a bean for this role already registered? Is creating a default bean permitted? |
+| Property | Which properties enable, disable, or select an implementation? |
+| Resource | Do specific files, classpath resources, or metadata exist? |
+| Web application | Does the application have the matching context type? |
+| Missing bean | Can a fallback bean be created because the user hasn't defined one? |
 
-Ví dụ khái quát:
+Conceptual example:
 
 ```text
-Có discovery starter?
+Discovery starter present?
     |
-    +-- Không -> không tạo DiscoveryClient của integration
+    +-- No -> do not create integration DiscoveryClient
     |
-    '-- Có
+    '-- Yes
          |
-         +-- Có class client phù hợp? -> tiếp tục
-         +-- Discovery được bật? -> tiếp tục
-         +-- Chưa có DiscoveryClient khác? -> tạo bean
-         '-- Không đạt -> auto-configuration bị bỏ qua
+         +-- Matching client class present? -> continue
+         +-- Discovery enabled? -> continue
+         +-- No other DiscoveryClient present? -> create bean
+         '-- Not met -> auto-configuration skipped
 ```
 
-Điều kiện có thể phụ thuộc lẫn nhau. Một starter discovery có thể thấy class Kubernetes client nhưng vẫn không tạo bean vì property tắt discovery, context không phù hợp hoặc một bean khác đã chiếm cùng vai trò.
+Conditions can depend on each other. A discovery starter may find the Kubernetes client class yet still skip bean creation because a property disabled discovery, the context type does not match, or another bean already occupies the same role.
 
-Khi điều tra, phải phân biệt:
+When investigating, distinguish:
 
-- **Matched:** điều kiện đạt, configuration hoặc bean có thể được áp dụng.
-- **Did not match:** điều kiện không đạt, nên bean không được tạo theo nhánh đó.
-- **Unconditional:** configuration không phụ thuộc vào một điều kiện cụ thể trong report.
-- **Excluded:** auto-configuration bị loại khỏi danh sách hoặc bị người dùng loại trừ.
+- **Matched:** conditions succeeded; the configuration or bean can apply.
+- **Did not match:** conditions failed, so the bean was not created along that branch.
+- **Unconditional:** configuration does not depend on a specific condition in the report.
+- **Excluded:** auto-configuration was excluded from loading or explicitly excluded by the user.
 
-## 3. Bật thông tin chẩn đoán khi khởi động
+## 3. Enabling Startup Diagnostics
 
-Spring Boot có thể in thông tin điều kiện khi bật debug:
+Spring Boot can print condition details when debug mode is enabled:
 
 ```properties
 debug=true
 ```
 
-Hoặc chạy ứng dụng với tham số:
+Or by starting the application with the flag:
 
 ```text
 java -jar app.jar --debug
 ```
 
-Log debug thường chứa Condition Evaluation Report. Tên format và mức chi tiết có thể khác giữa các phiên bản, nhưng mục tiêu đọc vẫn giống nhau: tìm configuration liên quan, xem điều kiện nào khớp và lý do nhánh khác bị bỏ qua.
+Debug logs typically include the Condition Evaluation Report. Exact formatting and verbosity vary by version, yet the reading goal stays the same: find the relevant configuration, see which conditions matched, and see why other branches were skipped.
 
-Không nên bật debug vĩnh viễn trong production chỉ để theo dõi một lần kiểm tra. Log khởi động có thể dài và có thể chứa tên class, property hoặc thông tin môi trường không cần công khai. Dùng profile hoặc môi trường kiểm thử phù hợp, rồi tắt sau khi thu thập bằng chứng.
+Do not leave debug enabled permanently in production just for a one-time check. Startup logs can be verbose and may expose class names, properties, or environment details that should not be broadly exposed. Use an appropriate profile or test environment, then turn it off after collecting evidence.
 
-Khi xem report, tìm theo các từ khóa capability thay vì chỉ tìm tên module:
+When reading the report, search by capability keywords rather than only module names:
 
 ```text
 Discovery
@@ -97,70 +97,70 @@ Refresh
 Actuator
 ```
 
-Report cho biết quyết định auto-configuration, nhưng không thay thế log lỗi kết nối hoặc kiểm tra RBAC.
+The report explains auto-configuration decisions, but does not replace connection error logs or RBAC checks.
 
-## 4. Condition Evaluation Report: đọc từ ngoài vào trong
+## 4. Condition Evaluation Report: Reading from Outside In
 
-Một quy trình đọc report:
+A workflow for reading the report:
 
-1. Xác định capability đang kiểm tra: discovery, config hay load balancing.
-2. Tìm tên auto-configuration liên quan.
-3. Xem nhánh matched để biết điều kiện đã đạt.
-4. Xem nhánh did not match nếu bean không xuất hiện.
-5. Đọc lý do cụ thể: thiếu class, property không đúng, bean đã tồn tại hay context không phù hợp.
-6. Đối chiếu với dependency và property thực tế.
-7. Kiểm tra bean cuối cùng trong ApplicationContext.
+1. Identify the capability under inspection: discovery, config, or load balancing.
+2. Locate the relevant auto-configuration class names.
+3. Check the matched section to confirm which conditions succeeded.
+4. Check the did-not-match section if a bean is missing.
+5. Read the exact reason: missing class, mismatched property, existing bean, or incompatible context.
+6. Cross-check against actual dependencies and properties.
+7. Inspect the final bean in `ApplicationContext`.
 
-Ví dụ suy luận:
+Inference examples:
 
-| Quan sát | Diễn giải có thể có |
+| Observation | Possible Interpretation |
 |---|---|
-| Discovery auto-configuration không xuất hiện | Starter chưa có, tên module sai hoặc không thuộc release train |
-| Configuration xuất hiện nhưng không match | Property bật/tắt, class client hoặc điều kiện context chưa phù hợp |
-| Auto-configuration match nhưng gọi API lỗi | Bean đã tạo; vấn đề có thể là URL, TLS, token, RBAC hoặc mạng |
-| Bean bị bỏ qua vì missing bean condition không đạt | Ứng dụng hoặc thư viện khác đã cung cấp bean cùng vai trò |
-| Có nhiều bean cùng type | Nhiều implementation hoặc cấu hình thủ công gây ambiguity |
-| LoadBalancer có bean nhưng không có instance | Nguồn DiscoveryClient, service ID hoặc dữ liệu endpoint có vấn đề |
+| Discovery auto-configuration is absent | Missing starter, wrong module name, or outside release train |
+| Configuration appears yet does not match | Enable/disable property, client class, or context condition unmet |
+| Auto-configuration matches yet API calls fail | Bean was created; issue likely involves URL, TLS, token, RBAC, or network |
+| Bean skipped due to unmet missing-bean condition | App or another library already registered a bean for that role |
+| Multiple beans of the same type | Multiple implementations or manual configuration causing ambiguity |
+| LoadBalancer bean exists yet no instances | Issue with `DiscoveryClient` source, service ID, or endpoint data |
 
-Không kết luận “starter hỏng” chỉ vì một nhánh không match. Auto-configuration thường có nhiều nhánh thay thế; cần đọc đúng configuration và điều kiện liên quan.
+Do not conclude "the starter is broken" just because one branch did not match. Auto-configurations often include multiple alternative branches; read the exact configuration and relevant conditions.
 
-## 5. Actuator hỗ trợ quan sát runtime
+## 5. Actuator for Runtime Observation
 
-### 5.1. Điều kiện tự cấu hình
+### 5.1. Auto-Configuration Conditions
 
-Actuator có thể cung cấp endpoint `conditions` để xem Condition Evaluation Report trong lúc chạy nếu endpoint này được expose:
+Actuator can expose the `conditions` endpoint to inspect the Condition Evaluation Report at runtime if enabled:
 
 ```properties
 management.endpoints.web.exposure.include=health,info,conditions,beans
 ```
 
-URL thường có dạng:
+Typical URLs look like:
 
 ```text
 /actuator/conditions
 /actuator/beans
 ```
 
-Đường dẫn context, port quản trị và base path có thể thay đổi. Không expose endpoint chẩn đoán rộng ra mạng công khai. Cần bảo vệ bằng network policy, authentication và giới hạn exposure.
+Context paths, management ports, and base paths can vary. Never expose diagnostic endpoints broadly to public networks. Protect them with network policies, authentication, and restricted exposure.
 
-Một số phiên bản Spring Boot có thể hiển thị cấu trúc report khác nhau. Điều cần lấy là tên configuration, outcome và message của condition, không nên phụ thuộc vào một vị trí JSON cố định.
+Different Spring Boot versions may format report structures differently. Look for configuration names, outcomes, and condition messages rather than coupling tooling to fixed JSON paths.
 
-### 5.2. Danh sách bean
+### 5.2. Bean Inventory
 
-Endpoint `beans` cho biết bean trong ApplicationContext, scope, type, resource và quan hệ một số dependency. Khi điều tra Spring Cloud Kubernetes, tìm các bean liên quan tới:
+The `beans` endpoint lists beans in `ApplicationContext`, their scopes, types, resources, and selected dependency relationships. When investigating Spring Cloud Kubernetes, look for beans related to:
 
 - `DiscoveryClient`
-- `ReactiveDiscoveryClient` nếu ứng dụng reactive
+- `ReactiveDiscoveryClient` if the app is reactive
 - `ServiceInstanceListSupplier`
-- `LoadBalancerClient` hoặc thành phần load balancer tương ứng
-- `EnvironmentRepository`, property source hoặc config data integration
-- Kubernetes client hoặc adapter của client
-- Health indicator
-- Application event listener cho refresh hoặc watcher
+- `LoadBalancerClient` or equivalent load balancer components
+- `EnvironmentRepository`, property sources, or config data integrations
+- Kubernetes client or client adapters
+- Health indicators
+- Application event listeners for refresh or watcher
 
-Tên bean cụ thể có thể khác theo phiên bản. Type và implementation thường có giá trị hơn việc đoán một tên bean cố định.
+Exact bean names can vary across versions. Bean type and implementation class usually matter more than guessing a fixed bean name.
 
-Ví dụ một phần quan hệ khái quát:
+Partial conceptual relationship example:
 
 ```text
 DiscoveryClient implementation
@@ -174,22 +174,22 @@ LoadBalancer
     -> HTTP client
 ```
 
-Bean tồn tại chỉ chứng minh context đã tạo object. Cần kiểm tra hành vi bằng một lời gọi an toàn, health signal hoặc log phù hợp.
+A bean's existence only proves the context instantiated the object. Verify actual behavior through a safe call, health signal, or appropriate logs.
 
-### 5.3. Health và readiness
+### 5.3. Health and Readiness
 
-Actuator health giúp tách trạng thái ứng dụng khỏi trạng thái auto-configuration:
+Actuator health helps separate application status from auto-configuration status:
 
 ```properties
 management.endpoint.health.probes.enabled=true
 management.endpoints.web.exposure.include=health,info,conditions,beans
 ```
 
-Có thể cấu hình các group startup, liveness và readiness tùy cách ứng dụng chạy trên Kubernetes. Không đưa mọi lỗi API server vào liveness nếu điều đó làm Pod khởi động lại liên tục. Discovery hoặc Config integration có thể cần API trong lúc khởi động, nhưng chính sách khi API tạm thời không sẵn sàng phải được quyết định riêng.
+You can configure startup, liveness, and readiness groups according to how the app runs on Kubernetes. Do not wire every API server error into liveness if that triggers continuous Pod restarts. Discovery or Config integrations may require the API during startup, yet policy for temporary API unavailability must be decided separately.
 
-## 6. Kiểm tra bean bằng mã ứng dụng
+## 6. Inspecting Beans via Application Code
 
-Có thể in các bean phù hợp trong môi trường local hoặc kiểm thử:
+You can print matching beans in a local or test environment:
 
 ```java
 @Component
@@ -215,9 +215,9 @@ class SpringCloudKubernetesBeanReport implements ApplicationRunner {
 }
 ```
 
-Đoạn mã này chỉ nên dùng cho môi trường chẩn đoán hoặc test. Không log toàn bộ ApplicationContext trong production vì output lớn, có thể lộ implementation và làm nhiễu log. Với ứng dụng reactive, kiểm tra thêm loại DiscoveryClient tương ứng nếu capability sử dụng reactive path.
+This snippet should only be used in diagnostic or test environments. Do not dump the entire `ApplicationContext` in production because the output is large, can expose implementation details, and adds log noise. For reactive apps, also inspect the corresponding reactive `DiscoveryClient` type if the capability uses the reactive path.
 
-Có thể kiểm tra một bean bắt buộc bằng điều kiện rõ ràng:
+You can assert a mandatory bean with an explicit check:
 
 ```java
 @Component
@@ -247,193 +247,193 @@ class DiscoveryStartupCheck implements ApplicationRunner {
 }
 ```
 
-Đây là kiểm tra phù hợp khi ứng dụng thực sự bắt buộc discovery Kubernetes. Nếu discovery chỉ là capability tùy chọn, không nên làm toàn bộ ứng dụng fail startup chỉ vì bean đó vắng mặt.
+This check is appropriate when the application strictly requires Kubernetes discovery. If discovery is only an optional capability, do not fail the entire application startup just because that bean is absent.
 
-## 7. Kiểm tra client đang được dùng
+## 7. Verifying Which Client Is Used
 
-Auto-configuration có thể tạo adapter quanh một Kubernetes client. Khi cần xác định implementation:
+Auto-configuration may wrap a Kubernetes client in an adapter. When you need to verify the implementation:
 
-1. Xem class của bean adapter hoặc client trong `beans`.
-2. Đọc dependency graph của build để tìm artifact Fabric8 hoặc Kubernetes Java Client.
-3. Kiểm tra log khởi động của integration.
-4. Đối chiếu tên starter với release train.
-5. Xem property được dùng để chọn hoặc cấu hình client.
-6. Tách test cho startup, API call, watch và lỗi quyền.
+1. Check the class of the adapter or client bean in `beans`.
+2. Inspect the build dependency graph for Fabric8 or Kubernetes Java Client artifacts.
+3. Check integration startup logs.
+4. Cross-check starter names against the release train.
+5. Review properties used to select or configure the client.
+6. Separate tests for startup, API calls, watches, and permission failures.
 
-Có thể đặt một kiểm tra dependency ở mức dự án:
+You can define a project-level dependency check:
 
 ```text
-Kỳ vọng: một họ client chính
+Expected: one primary client family
     |
-    +-- Fabric8 artifacts xuất hiện theo starter đã chọn
-    '-- Kubernetes Java Client xuất hiện theo starter đã chọn
+    +-- Fabric8 artifacts appear for chosen starter
+    '-- Kubernetes Java Client appears for chosen starter
 
-Cảnh báo:
-    cả hai họ cùng xuất hiện vì dependency transitively
-    -> kiểm tra auto-configuration và bean candidate
+Warning:
+    both families appear due to transitive dependencies
+    -> inspect auto-configuration and candidate beans
 ```
 
-Việc cả hai thư viện có mặt không nhất thiết luôn là lỗi. Một dependency khác có thể cần chúng cho mục đích riêng. Rủi ro nằm ở việc không biết integration Spring đang dùng client nào hoặc có hai bean cùng vai trò.
+Having both libraries present is not always an error; another dependency might require one for its own purpose. The risk is not knowing which client Spring's integration uses or ending up with two beans competing for the same role.
 
-Không viết code dựa vào API Fabric8 rồi đổi sang Kubernetes Java Client chỉ bằng một dòng dependency. Hai client có model, lifecycle, exception và cơ chế watch khác nhau. Nếu application chỉ dùng abstraction Spring, đổi client có thể ít sửa mã hơn nhưng vẫn phải kiểm tra hành vi runtime.
+Never write code directly against Fabric8 APIs and then expect to swap to Kubernetes Java Client with a one-line dependency change. The two clients have different models, lifecycles, exceptions, and watch mechanisms. If your application relies strictly on Spring abstractions, switching clients requires fewer code changes, yet still requires runtime verification.
 
-## 8. Kiểm tra theo từng capability
+## 8. Checking by Capability
 
 ### 8.1. Discovery
 
-Câu hỏi và bằng chứng cần thu thập:
+Questions and evidence to gather:
 
-- Có bean DiscoveryClient phù hợp không?
-- Condition report nói starter và client class đã match chưa?
-- Service ID được gọi có đúng tên và namespace không?
-- Có ServiceInstance nào được trả về không?
-- Endpoint ready có được lọc đúng không?
-- Lỗi API là `401`, `403`, timeout hay dữ liệu rỗng?
-- Cache hoặc watch đã đồng bộ chưa?
+- Is a matching `DiscoveryClient` bean present?
+- Does the condition report confirm that the starter and client class matched?
+- Does the queried service ID have the right name and namespace?
+- Are any `ServiceInstance` entries returned?
+- Are ready endpoints filtered properly?
+- Are API errors `401`, `403`, timeouts, or empty data?
+- Are caches or watches synchronized?
 
-Một bean DiscoveryClient tồn tại nhưng trả danh sách rỗng có thể do selector, namespace, Service không có endpoint, filter hoặc RBAC. Đừng dừng ở bước `beans`.
+A `DiscoveryClient` bean that exists yet returns an empty list may be caused by selectors, namespaces, Services lacking endpoints, filters, or RBAC. Do not stop investigating at the `beans` step.
 
-### 8.2. ConfigMap và Secret
+### 8.2. ConfigMap and Secret
 
-Kiểm tra:
+Check:
 
-- Property source hoặc config data location có xuất hiện trong Environment không?
-- Condition report có nói integration config đã match không?
-- ConfigMap/Secret được đọc qua API hay file mount?
-- ServiceAccount có quyền trên tài nguyên và namespace không?
-- Property nào đã được nạp, nhưng không log giá trị Secret?
-- Bean sử dụng property có hỗ trợ refresh không?
+- Do property sources or config data locations appear in `Environment`?
+- Does the condition report confirm that config integration matched?
+- Are ConfigMaps/Secrets read via the API or mounted files?
+- Does the ServiceAccount have permissions on the target resources and namespace?
+- Which properties loaded, without logging Secret values?
+- Do beans consuming those properties support refresh?
 
-Có thể kiểm tra tên property hoặc nguồn, nhưng không in toàn bộ Environment vì Secret có thể đã được resolve thành giá trị nhạy cảm. Hãy che giá trị hoặc chỉ log boolean “đã có property”.
+You can inspect property names or sources, but never print the entire `Environment` because Secrets may already be resolved into sensitive values. Mask values or log only a boolean confirming a property is present.
 
 ### 8.3. LoadBalancer
 
-Kiểm tra:
+Check:
 
-- Có LoadBalancer bean hoặc ServiceInstanceListSupplier không?
-- Nguồn instance có liên kết với DiscoveryClient không?
-- Service ID trong URL hoặc annotation có đúng không?
-- LoadBalancer chọn ClusterIP hay instance address?
-- HTTP client có được tích hợp với load balancer không?
-- Retry, timeout và connection pool có tạo hành vi ngoài ý muốn không?
+- Is a LoadBalancer bean or `ServiceInstanceListSupplier` present?
+- Is the instance source linked to `DiscoveryClient`?
+- Is the service ID in the URL or annotation accurate?
+- Does LoadBalancer select ClusterIPs or individual instance addresses?
+- Is the HTTP client integrated with LoadBalancer?
+- Do retries, timeouts, and connection pools introduce unintended behavior?
 
-LoadBalancer bean có thể được tạo dù discovery backend không có dữ liệu. Vì vậy cần một test gọi service ID bằng endpoint an toàn hoặc kiểm tra supplier trả danh sách phù hợp.
+A LoadBalancer bean can be created even when the discovery backend has no data. Therefore, test calling the service ID against a safe endpoint or verify that the supplier returns an expected list.
 
 ### 8.4. Configuration Watcher
 
-Kiểm tra:
+Check:
 
-- Watcher có phải workload riêng hay bean trong ứng dụng?
-- ServiceAccount của watcher có quyền `watch` nguồn cấu hình không?
-- Ứng dụng có endpoint hoặc listener nhận thông báo không?
-- Bean được refresh có thực sự đọc giá trị mới không?
-- Khi thông báo thất bại, cơ chế retry hoặc hội tụ lại là gì?
-- Readiness/liveness có phản ứng sai với lỗi watcher không?
+- Is the watcher a separate workload or a bean inside the application?
+- Does the watcher's ServiceAccount have `watch` permission on configuration sources?
+- Does the application expose an endpoint or listener to receive notifications?
+- Do refreshed beans actually read the updated values?
+- When notifications fail, what is the retry or convergence mechanism?
+- Do readiness/liveness probes react improperly to watcher errors?
 
-Đừng đánh đồng “watcher bean tồn tại” với “cấu hình động đã hoạt động”. Cần kiểm tra một thay đổi thử nghiệm không nhạy cảm từ nguồn đến hành vi.
+Do not equate "watcher bean exists" with "dynamic configuration works." Test a non-sensitive configuration change end-to-end from source to runtime behavior.
 
-## 9. Tạo bảng kiểm tra startup có chủ đích
+## 9. Building a Deliberate Startup Verification Table
 
-Một bảng kiểm tra giúp tránh sửa nhiều thứ cùng lúc:
+A structured table prevents changing multiple things at once:
 
-| Bước | Bằng chứng | Kết luận |
+| Step | Evidence | Conclusion |
 |---|---|---|
-| Dependency | Starter và BOM đúng dòng | Có nền tảng phiên bản phù hợp |
-| Condition report | Auto-configuration match | Biết vì sao configuration được áp dụng |
-| Beans | Bean type/implementation | Biết context đã tạo gì |
-| Properties | Property source và flag | Biết tính năng được bật bằng cấu hình nào |
-| Connectivity | Log/API timeout/TLS | Biết có tới được API server không |
-| RBAC | Quyền ServiceAccount | Biết request có được phép không |
-| Data | Service, endpoint, ConfigMap hoặc Secret | Biết backend có dữ liệu hợp lệ không |
-| Behavior | Gọi an toàn/refresh thử nghiệm | Biết chức năng thật sự hoạt động không |
+| Dependency | Starter and BOM on matching line | Valid version baseline exists |
+| Condition report | Auto-configuration matched | Know why configuration was applied |
+| Beans | Bean type/implementation | Know what context instantiated |
+| Properties | Property sources and flags | Know which settings enabled features |
+| Connectivity | Logs/API timeouts/TLS | Know whether API server is reachable |
+| RBAC | ServiceAccount permissions | Know whether requests are authorized |
+| Data | Service, endpoints, ConfigMap, or Secret | Know whether backend holds valid data |
+| Behavior | Safe call / test refresh | Know whether the feature truly works |
 
-Mỗi bước trả lời một câu hỏi khác nhau. Không dùng kết quả bước trước để kết luận thay cho bước sau.
+Each step answers a different question. Never use an earlier step's result as proof for a later step.
 
-## 10. Những lỗi chẩn đoán thường gặp
+## 10. Common Diagnostic Mistakes
 
-### “Có dependency là chắc chắn có bean”
+### "Having the dependency guarantees the bean exists"
 
-Auto-configuration còn phụ thuộc classpath, property, bean khác, resource và context. Hãy đọc condition report và danh sách bean.
+Auto-configuration still depends on classpath, properties, other beans, resources, and context type. Read the condition report and bean list.
 
-### “Bean có nghĩa API đã dùng được”
+### "Having the bean means the API already works"
 
-Bean có thể chưa thực hiện request nào. Token, TLS, URL, RBAC, namespace và dữ liệu tài nguyên vẫn cần kiểm tra.
+The bean may not have executed any requests yet. Tokens, TLS, URLs, RBAC, namespaces, and resource data still require verification.
 
-### “Không có bean nghĩa là starter không tải”
+### "Missing bean means the starter didn't load"
 
-Bean có thể bị thay thế bởi bean tự định nghĩa, bị tắt bởi property hoặc bị loại bởi điều kiện. Tìm nhánh did not match trước khi đổi dependency.
+The bean might have been overridden by a custom bean, disabled by a property, or skipped by a condition. Check the did-not-match section before changing dependencies.
 
-### “Bật debug là đủ để điều tra production”
+### "Enabling debug is enough for production investigation"
 
-Debug tạo nhiều log và có thể lộ cấu trúc ứng dụng. Dùng có kiểm soát, Actuator bảo vệ, metric và log chọn lọc.
+Debug mode emits verbose logs and can leak application structure. Use it in controlled ways alongside secured Actuator endpoints, metrics, and selective logging.
 
-### “Endpoint beans có thể mở công khai”
+### "The beans endpoint can be left public"
 
-`/actuator/beans` và `/actuator/conditions` tiết lộ nhiều thông tin nội bộ. Chỉ expose trong phạm vi quản trị được xác thực.
+`/actuator/beans` and `/actuator/conditions` reveal substantial internal detail. Expose them only within authenticated administrative boundaries.
 
-### “Có LoadBalancer là tự có discovery”
+### "Having LoadBalancer automatically gives discovery"
 
-LoadBalancer cần nguồn ServiceInstance. DiscoveryClient hoặc supplier phải cung cấp dữ liệu phù hợp.
+LoadBalancer requires a `ServiceInstance` source. `DiscoveryClient` or a supplier must provide valid data.
 
-### “Refresh event thành công nghĩa mọi bean đã đổi”
+### "Refresh event succeeded means every bean updated"
 
-Event chỉ là một bước trong chuỗi. Bean, cache, connection pool hoặc client có thể không hỗ trợ cập nhật trực tiếp.
+The event is only one step in the chain. Beans, caches, connection pools, or clients may not support direct updates.
 
-## 11. Quy trình thực hành đề xuất
+## 11. Recommended Practical Workflow
 
-Giả sử tạo `order-service` với discovery và ConfigMap:
+Suppose you create `order-service` with discovery and ConfigMap support:
 
-1. Chốt release train, BOM và một họ Kubernetes client.
-2. Chỉ thêm discovery/config starter tương ứng nhu cầu.
-3. Khởi động trong môi trường local hoặc cluster kiểm thử.
-4. Bật `debug=true` trong lần kiểm tra có kiểm soát.
-5. Đọc Condition Evaluation Report cho discovery và config.
-6. Mở Actuator `conditions` và `beans` trong phạm vi bảo vệ.
-7. Xác định implementation của DiscoveryClient và Kubernetes client.
-8. Kiểm tra property source mà không in giá trị Secret.
-9. Dùng ServiceAccount có Role tối thiểu trong cluster.
-10. Gọi một Service không gây tác dụng phụ hoặc kiểm tra danh sách instance.
-11. Thử ConfigMap không nhạy cảm và quan sát quá trình refresh nếu có.
-12. Ghi lại bằng chứng, tắt debug/exposure không cần thiết và cố định cấu hình.
+1. Lock down the release train, BOM, and one Kubernetes client family.
+2. Add only the discovery/config starters matching your requirements.
+3. Start in a local or test cluster environment.
+4. Enable `debug=true` during a controlled verification run.
+5. Read the Condition Evaluation Report for discovery and config.
+6. Inspect Actuator `conditions` and `beans` within a protected scope.
+7. Verify the `DiscoveryClient` and Kubernetes client implementations.
+8. Inspect property sources without printing Secret values.
+9. Use a ServiceAccount with a least-privilege Role in the cluster.
+10. Call a side-effect-free Service or inspect the returned instance list.
+11. Test a non-sensitive ConfigMap change and observe refresh if enabled.
+12. Record evidence, disable unnecessary debug/exposure, and lock configuration.
 
-Sơ đồ quyết định:
+Decision diagram:
 
 ```text
-Bean mong đợi không có?
+Expected bean missing?
     |
     v
-Condition report có configuration tương ứng không?
+Does condition report list the corresponding configuration?
     |
-    +-- Không -> kiểm tra starter, version, exclude, property
+    +-- No -> check starter, version, exclusions, properties
     |
-    '-- Có
+    '-- Yes
           |
           v
-      Vì sao did not match?
+      Why did it not match?
           |
-          +-- Thiếu class -> kiểm tra client/starter
-          +-- Property -> kiểm tra cấu hình
-          +-- Bean đã có -> kiểm tra override/nhầm implementation
-          '-- Context/resource -> kiểm tra kiểu ứng dụng và môi trường
+          +-- Missing class -> check client/starter
+          +-- Property -> check configuration
+          +-- Bean already exists -> check override/wrong implementation
+          '-- Context/resource -> check app type and environment
 
-Bean có nhưng chức năng lỗi?
-    -> kiểm tra connectivity -> RBAC -> namespace/data -> cache -> behavior
+Bean exists yet feature fails?
+    -> check connectivity -> RBAC -> namespace/data -> cache -> behavior
 ```
 
-## 12. Checklist trước khi coi dự án đã sẵn sàng
+## 12. Pre-Readiness Checklist
 
-- Starter đã chọn theo capability, không phải theo thói quen thêm “all”?
-- Spring Boot, Spring Cloud và Spring Cloud Kubernetes tương thích?
-- Chỉ một họ Kubernetes client làm nền cho integration chính?
-- Condition Evaluation Report đã xác nhận configuration quan trọng?
-- Bean type và implementation thực tế đã được ghi nhận?
-- DiscoveryClient có nguồn ServiceInstance hợp lệ?
-- ConfigMap/Secret source có xuất hiện mà không lộ giá trị nhạy cảm?
-- LoadBalancer có supplier và HTTP integration phù hợp?
-- Watcher có quyền, thông báo và cơ chế hội tụ đầy đủ?
-- ServiceAccount, Role và RoleBinding khớp với request API thật?
-- Actuator diagnostic endpoints được bảo vệ và giới hạn exposure?
-- Có test phân biệt bean creation với runtime behavior?
-- Khi API server hoặc resource tạm thời không sẵn sàng, ứng dụng phản ứng an toàn?
+- Were starters chosen by capability rather than blindly adding an "all" starter?
+- Are Spring Boot, Spring Cloud, and Spring Cloud Kubernetes compatible?
+- Is a single Kubernetes client family backing the main integrations?
+- Did the Condition Evaluation Report confirm critical auto-configurations?
+- Have actual bean types and implementations been documented?
+- Does `DiscoveryClient` have a valid `ServiceInstance` source?
+- Do ConfigMap/Secret sources appear without exposing sensitive values?
+- Does LoadBalancer have an appropriate supplier and HTTP integration?
+- Does the watcher have proper permissions, notifications, and convergence mechanisms?
+- Do ServiceAccount, Role, and RoleBinding match real API requests?
+- Are Actuator diagnostic endpoints secured and restricted in exposure?
+- Do tests distinguish bean creation from runtime behavior?
+- When the API server or resources are temporarily unavailable, does the app respond safely?
 
-Tự cấu hình giúp Spring Boot nối các starter thành một ApplicationContext, nhưng tính đúng đắn của hệ thống chỉ được xác nhận khi đi tiếp từ condition, bean, kết nối, quyền, dữ liệu đến hành vi. Với Spring Cloud Kubernetes, thói quen kiểm tra này giúp phát hiện sớm việc chọn sai starter, trộn sai client hoặc bật một tính năng vượt quá nhu cầu triển khai.
+Auto-configuration helps Spring Boot wire starters into an `ApplicationContext`, yet system correctness is only confirmed by tracing from conditions and beans through connectivity, permissions, data, and runtime behavior. With Spring Cloud Kubernetes, this verification habit catches wrong starters, mixed clients, or over-provisioned features early.

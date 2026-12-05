@@ -1,37 +1,37 @@
-# Xây hợp đồng kết quả rõ ràng cho trường hợp rỗng hoặc lỗi
+# Building Clear Result Contracts for Empty and Error Cases
 
-Một query không tìm thấy bản ghi và một query không thực hiện được là hai tình huống cần được biểu đạt riêng. Nếu cả hai đều bị chuyển thành danh sách rỗng hoặc `Optional.empty()`, phía gọi không còn biết dữ liệu thật sự vắng mặt hay hệ thống chưa đọc được dữ liệu.
+A query that finds no records and a query that cannot execute are two situations that must be expressed separately. If both are turned into an empty list or `Optional.empty()`, the caller can no longer tell whether data is genuinely absent or the system failed to read data.
 
-Trong chương **Kiểu kết quả truy vấn** của Spring Data Commons (`SPRING_DATA_COMMONS`), bài này xây hợp đồng từ chữ ký repository đến cách service xử lý kết quả. Commons cung cấp các abstraction chung; kiểu trả về, mapping và exception cụ thể vẫn cần phù hợp với module kho dữ liệu đang dùng.
+In the **Query Result Types** chapter of Spring Data Commons (`SPRING_DATA_COMMONS`), this lesson builds contracts from repository signatures to how services handle results. Commons provides the shared abstractions; concrete return types, mappings, and exceptions still need to align with the data store module in use.
 
-## 1. Bắt đầu bằng các trạng thái cần phân biệt
+## 1. Start with the States That Must Be Distinguished
 
-Với một yêu cầu tìm ticket, ít nhất có những tình huống sau:
+For a ticket-lookup requirement, there are at least the following situations:
 
-| Tình huống | Bản chất | Ví dụ biểu đạt |
+| Situation | Nature | Example representation |
 | --- | --- | --- |
-| Truy vấn thành công, có dữ liệu đúng số lượng | Kết quả bình thường. | `Optional.of(ticket)`, List có phần tử. |
-| Truy vấn thành công, không có dữ liệu khớp | Kết quả vắng mặt. | `Optional.empty()`, List rỗng. |
-| Đầu vào không đáp ứng hợp đồng | Yêu cầu không hợp lệ. | Lỗi validation hoặc exception được quy định. |
-| Có nhiều kết quả trong khi hợp đồng chỉ cho tối đa một | Sai kỳ vọng về số lượng. | Lỗi cardinality. |
-| Không hoàn tất được thao tác đọc | Lỗi truy cập hoặc thực thi. | Exception hoặc tín hiệu lỗi tương ứng. |
+| Query succeeds, expected number of records found | Normal result. | `Optional.of(ticket)`, non-empty List. |
+| Query succeeds, no matching data | Absent result. | `Optional.empty()`, empty List. |
+| Input fails to meet contract | Invalid request. | Validation error or specified exception. |
+| Multiple results when contract allows at most one | Cardinality expectation mismatch. | Cardinality error. |
+| Read operation could not complete | Access or execution failure. | Exception or corresponding error signal. |
 
-Một kết quả rỗng chỉ đáng tin khi thao tác tương ứng đã hoàn tất thành công theo hợp đồng của nó.
+An empty result is only trustworthy when the corresponding operation completed successfully under its contract.
 
-Trong bài, **cardinality** là số lượng kết quả mà method cho phép: không hoặc một, đúng một theo yêu cầu nghiệp vụ, hoặc nhiều phần tử.
+In this lesson, **cardinality** is the number of results the method allows: zero or one, exactly one per business requirement, or multiple elements.
 
-## 2. Chọn chữ ký theo ý nghĩa số lượng
+## 2. Choosing Signatures by Cardinality Semantics
 
-Giả sử `Ticket` có:
+Suppose `Ticket` has:
 
-| Thuộc tính | Kiểu | Ý nghĩa |
+| Property | Type | Meaning |
 | --- | --- | --- |
-| `id` | `Long` | Định danh kỹ thuật. |
-| `tenantId` | `String` | Tổ chức sở hữu ticket. |
-| `externalRef` | `String` | Mã tham chiếu nghiệp vụ trong tenant. |
-| `status` | `TicketStatus` | Ví dụ `OPEN`, `CLOSED`. |
+| `id` | `Long` | Technical identifier. |
+| `tenantId` | `String` | Organization owning the ticket. |
+| `externalRef` | `String` | Business reference code within the tenant. |
+| `status` | `TicketStatus` | For example `OPEN`, `CLOSED`. |
 
-Repository minh họa, với domain mapping và store đã được cấu hình:
+Illustrative repository, with domain mapping and store already configured:
 
 ```java
 import java.util.List;
@@ -61,19 +61,19 @@ public interface TicketRepository extends CrudRepository<Ticket, Long> {
 }
 ```
 
-Hợp đồng của ba method khác nhau:
+The contracts of the three methods differ:
 
-- Tìm theo tenant và mã tham chiếu kỳ vọng tối đa một ticket.
-- Tìm theo tenant và trạng thái cho phép nhiều ticket; không có ticket là kết quả bình thường.
-- Dạng phân trang cung cấp nội dung của một khoảng cùng metadata của `Page`.
+- Looking up by tenant and reference code expects at most one ticket.
+- Looking up by tenant and status allows multiple tickets; zero tickets is a normal result.
+- The paginated form provides content for a range together with `Page` metadata.
 
-`Optional<T>` biểu đạt tối đa một kết quả. Nếu không có thì trả empty; nếu có nhiều hơn một, query method có thể báo `IncorrectResultSizeDataAccessException` theo hợp đồng chung của Spring Data. Xem [Repository query return types](https://docs.spring.io/spring-data/commons/reference/repositories/query-return-types-reference.html).
+`Optional<T>` expresses at most one result. If none exists, it returns empty; if more than one exists, the query method may report `IncorrectResultSizeDataAccessException` under Spring Data's general contract. See [Repository query return types](https://docs.spring.io/spring-data/commons/reference/repositories/query-return-types-reference.html).
 
-Khai báo `Optional` không tạo ràng buộc unique trong database. Nếu mã tham chiếu phải duy nhất trong mỗi tenant, cần thiết kế ràng buộc phù hợp ở store khi được hỗ trợ.
+Declaring `Optional` does not create a unique constraint in the database. If the reference code must be unique per tenant, design an appropriate constraint in the store where supported.
 
-## 3. Optional.empty chỉ biểu đạt sự vắng mặt
+## 3. `Optional.empty` Expresses Absence Only
 
-Lời gọi:
+The call:
 
 ```java
 Optional<Ticket> result =
@@ -83,52 +83,52 @@ Optional<Ticket> result =
     );
 ```
 
-có ba diễn biến cần đọc riêng:
+has three outcomes to read separately:
 
 ```text
-0 ticket khớp  -> Optional.empty()
-1 ticket khớp  -> Optional chứa ticket
-nhiều hơn 1    -> không đáp ứng hợp đồng tối đa một
+0 matching tickets -> Optional.empty()
+1 matching ticket  -> Optional containing ticket
+more than 1        -> violates at-most-one contract
 ```
 
-Ngoài ra, việc thực thi có thể ném lỗi trước khi tạo được một Optional hợp lệ.
+In addition, execution can throw an error before a valid Optional can be created.
 
-`Optional` không phải hộp chứa cả thành công lẫn exception. Khi kho dữ liệu không truy cập được, không được suy rằng repository sẽ tự trả `Optional.empty()`.
+`Optional` is not a box holding both success and exceptions. When the data store is unreachable, do not assume the repository will automatically return `Optional.empty()`.
 
-### Không dùng get khi chưa xác định chính sách vắng mặt
+### Do Not Use `get` Without Defining an Absence Policy
 
 ```java
-// Không thể hiện chính sách nghiệp vụ khi không có ticket.
+// Does not express business policy when no ticket exists.
 Ticket ticket = result.get();
 ```
 
-Nếu không có dữ liệu, cách gọi này phát sinh lỗi từ Optional thay vì một kết quả nghiệp vụ có ý nghĩa.
+If no data exists, this call raises an error from Optional rather than a meaningful business outcome.
 
-Tùy use case, chọn một trong hai hợp đồng rõ ràng:
+Depending on the use case, pick one of two explicit contracts:
 
 ```java
-// Vắng mặt là một kết quả bình thường của thao tác tra cứu.
+// Absence is a normal outcome of the lookup operation.
 Optional<Ticket> lookupTicket(String tenantId, String externalRef);
 ```
 
-hoặc:
+or:
 
 ```java
-// Use case yêu cầu ticket phải tồn tại.
+// Use case requires the ticket to exist.
 Ticket requireTicket(String tenantId, String externalRef);
 ```
 
-Ở dạng thứ hai, service có thể dùng `orElseThrow` để tạo exception nghiệp vụ. Không cần ép repository luôn coi vắng mặt là lỗi trong mọi use case.
+In the second form, the service can use `orElseThrow` to raise a business exception. There is no need to force the repository to treat absence as an error in every use case.
 
-### Không dùng First để che dữ liệu trùng ngoài ý muốn
+### Do Not Use `First` to Mask Unintended Duplicate Data
 
-Đổi một query kỳ vọng duy nhất thành `findFirst...` có thể khiến hệ thống chọn một bản ghi trong nhiều bản ghi khớp, nhưng không giải quyết được việc dữ liệu vi phạm yêu cầu duy nhất.
+Changing a query expected to be unique into `findFirst...` can make the system pick one record out of many matches, yet it fails to solve the fact that data violated the uniqueness requirement.
 
-`First` hoặc `Top` phù hợp khi nghiệp vụ thực sự yêu cầu chọn một phần tử theo tiêu chí rõ ràng, chẳng hạn ticket mới nhất. Đó là một hợp đồng khác với “mã này phải xác định duy nhất một ticket”.
+`First` or `Top` fits when business logic genuinely requires picking one element by an explicit criterion, such as the latest ticket. That is a different contract from "this code must uniquely identify one ticket".
 
-## 4. Collection rỗng là kết quả bình thường của truy vấn nhiều phần tử
+## 4. An Empty Collection Is a Normal Outcome of Multi-Element Queries
 
-Ví dụ:
+Example:
 
 ```java
 List<Ticket> openTickets =
@@ -138,43 +138,43 @@ List<Ticket> openTickets =
     );
 ```
 
-Nếu không có ticket OPEN, danh sách rỗng mô tả đúng kết quả truy vấn. Không cần trả null hoặc thêm một đối tượng ticket giả.
+If there are no OPEN tickets, an empty list accurately describes the query result. There is no need to return null or insert a dummy ticket object.
 
-Spring Data quy định các query method trả collection, các dạng collection tương ứng, wrapper và stream dùng biểu diễn rỗng phù hợp thay vì null. Xem [Null Handling of Repository Methods](https://docs.spring.io/spring-data/commons/reference/repositories/null-handling.html).
+Spring Data specifies that query methods returning collections, corresponding collection variants, wrappers, and streams use an appropriate empty representation instead of null. See [Null Handling of Repository Methods](https://docs.spring.io/spring-data/commons/reference/repositories/null-handling.html).
 
-Với một kết quả List chuẩn từ hạ tầng repository:
+With a standard List result from repository infrastructure:
 
 ```java
 if (openTickets.isEmpty()) {
-    // Không có ticket khớp truy vấn đã thực hiện thành công.
+    // No tickets matched the successfully executed query.
 }
 ```
 
-Cần giữ hợp đồng tương tự nếu tự viết custom fragment hoặc adapter. Một phần triển khai tùy chỉnh trả null có thể phá vỡ kỳ vọng mà phía gọi đang dựa vào.
+Preserve the same contract if writing a custom fragment or adapter. A custom implementation returning null can break assumptions that callers rely upon.
 
-`Optional<List<Ticket>>` thường tạo thêm tầng vắng mặt khó giải thích cho một tìm kiếm nhiều phần tử. Nếu List rỗng đã biểu đạt “không có phần tử”, đừng thêm Optional chỉ theo thói quen; cũng không mặc định mọi tổ hợp wrapper lồng nhau đều được module hỗ trợ.
+`Optional<List<Ticket>>` usually introduces a confusing extra layer of absence for a multi-element search. If an empty List already expresses "no elements", do not add Optional purely out of habit; also do not assume every nested wrapper combination is supported by the module.
 
-### Kết quả tìm nhiều ID không nhất thiết đủ mọi ID yêu cầu
+### Multi-ID Lookups Do Not Necessarily Include Every Requested ID
 
-Hợp đồng `CrudRepository.findAllById(...)` cho phép bỏ qua các ID không tìm thấy và không bảo đảm thứ tự kết quả giống thứ tự đầu vào. Xem [API CrudRepository](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/CrudRepository.html).
+The `CrudRepository.findAllById(...)` contract permits skipping unfound IDs and does not guarantee result order matches input order. See [CrudRepository API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/CrudRepository.html).
 
-Ví dụ:
+Example:
 
 ```text
-Yêu cầu ID:       101, 102, 999
-Kết quả có thể:   ticket 102, ticket 101
-ID không có:     999
+Requested IDs:    101, 102, 999
+Possible result:  ticket 102, ticket 101
+Missing ID:       999
 ```
 
-Nếu use case yêu cầu mọi ID đều phải tồn tại, service cần so sánh tập ID yêu cầu với tập ID nhận được và quy định cách báo thiếu.
+If a use case requires every ID to exist, the service must compare the requested ID set with the received ID set and specify how missing IDs are reported.
 
-Không ghép vị trí thứ nhất của kết quả với ID thứ nhất của đầu vào. Nếu đầu vào có ID lặp, cũng cần xác định việc so sánh dựa trên tập ID duy nhất hay trên một hợp đồng khác.
+Do not pair the first position of the result with the first ID of the input. If the input contains duplicate IDs, also decide whether comparison is based on the deduplicated ID set or another contract.
 
-## 5. Nullability và đầu vào là hai phần của cùng hợp đồng
+## 5. Nullability and Inputs Are Two Parts of the Same Contract
 
-Một query method trả trực tiếp `Ticket` có thể biểu đạt vắng mặt bằng null, hoặc bị ràng buộc không được trả null theo cấu hình nullability.
+A query method returning `Ticket` directly may express absence via null, or be constrained against returning null under nullability configuration.
 
-Ví dụ chữ ký riêng lẻ:
+A standalone signature example:
 
 ```java
 Ticket findByTenantIdAndExternalRef(
@@ -183,38 +183,38 @@ Ticket findByTenantIdAndExternalRef(
 );
 ```
 
-chưa cho người đọc đủ thông tin để bỏ qua quy ước nullability của package hoặc method.
+does not give the reader enough information to ignore package or method nullability conventions.
 
-Nếu non-null contract được bật và một kết quả vi phạm hợp đồng, hạ tầng có thể ném exception thay vì trả null. Cơ chế annotation phụ thuộc phiên bản Spring Data/Spring Framework; cần đọc cấu hình mà dự án sử dụng.
+If a non-null contract is enabled and a result violates it, the infrastructure can throw an exception instead of returning null. Annotation mechanics depend on the Spring Data/Spring Framework version; read the configuration your project uses.
 
-Không suy rằng chỉ đổi tiền tố `find` thành `get` tự động tạo hợp đồng “bắt buộc tồn tại”. Các method cơ sở đặc thù của module cũng có thể mang ngữ nghĩa riêng và cần được đọc theo tài liệu của chúng.
+Do not infer that simply changing the prefix `find` to `get` automatically creates a "must exist" contract. Module-specific base methods can also carry their own semantics and must be read from their documentation.
 
-### Đầu vào null không đồng nghĩa không tìm thấy
+### Null Input Does Not Mean Not Found
 
-`CrudRepository.findById(null)` vi phạm hợp đồng ID không null và ném `IllegalArgumentException`, thay vì trả `Optional.empty()`.
+`CrudRepository.findById(null)` violates the non-null ID contract and throws `IllegalArgumentException`, instead of returning `Optional.empty()`.
 
-Tương tự, nếu service yêu cầu mã tham chiếu không được trống, mã trống là đầu vào không hợp lệ. Nó không nên được biến thành kết luận “không có ticket”.
+Similarly, if a service requires a non-blank reference code, a blank code is invalid input. It must not be turned into a "no ticket exists" conclusion.
 
-Phân biệt:
+Distinguish:
 
 ```text
-Mã hợp lệ, không khớp dữ liệu -> không tìm thấy.
-Mã không đáp ứng hợp đồng    -> lỗi đầu vào.
-Không đọc được kho dữ liệu   -> lỗi thao tác đọc.
+Valid code, no matching data     -> not found.
+Code fails to meet contract      -> input error.
+Cannot read the data store       -> read operation error.
 ```
 
-Nếu một bộ lọc cho phép null để biểu đạt điều kiện đặc biệt, ý nghĩa đó phải được quy định riêng theo truy vấn và module; không tự mặc định null luôn có nghĩa “bỏ qua điều kiện”.
+If a filter allows null to express a special condition, that meaning must be defined per query and module; do not assume by default that null always means "ignore condition".
 
-## 6. Page rỗng chưa chắc toàn bộ tập tìm kiếm rỗng
+## 6. An Empty Page Does Not Necessarily Mean the Entire Search Set Is Empty
 
-Với phân trang, cần tách hai số:
+With pagination, separate two numbers:
 
-- Số phần tử trong trang hiện tại.
-- Tổng số phần tử khớp điều kiện mà Page báo cáo.
+- Number of elements on the current page.
+- Total number of matching elements reported by Page.
 
-Giả sử có 42 ticket khớp và kích thước trang là 20. Chỉ số trang hợp lệ có nội dung là 0, 1 và 2 trong bộ dữ liệu cố định này.
+Suppose 42 tickets match and the page size is 20. Valid page indices containing content are 0, 1, and 2 in this fixed dataset.
 
-Nếu yêu cầu trang chỉ số 5, nội dung có thể rỗng dù tổng số vẫn là 42:
+If page index 5 is requested, the content can be empty even though the total count is still 42:
 
 ```text
 content:          []
@@ -223,23 +223,23 @@ totalElements:   42
 totalPages:      3
 ```
 
-Do đó:
+Therefore:
 
 ```java
 page.getContent().isEmpty()
 ```
 
-không đủ để kết luận không có ticket nào khớp trên toàn bộ tập tìm kiếm.
+is insufficient to conclude that zero tickets match across the entire search set.
 
-Với `Slice`, hợp đồng không cung cấp tổng số như Page. Với List có `Pageable`, bạn chỉ nhận nội dung của khoảng mà không có đầy đủ metadata phân trang.
+With `Slice`, the contract does not supply a total count like Page. With List taking `Pageable`, you only receive the slice's content without full pagination metadata.
 
-Ứng dụng cần quy định chính sách cho trang vượt phạm vi: trả nội dung rỗng cùng metadata, điều hướng lại hoặc báo yêu cầu ngoài phạm vi theo hợp đồng API. Không tự đổi query thành công thành lỗi database.
+The application must define a policy for out-of-range pages: return empty content with metadata, redirect, or report an out-of-range request per the API contract. Do not turn a successful query into a database error.
 
-Cũng không tạo `Page.empty(pageable)` trong nhánh bắt lỗi truy cập rồi báo rằng truy vấn thành công nhưng không có dữ liệu.
+Nor should you construct `Page.empty(pageable)` inside an access-error catch block and report that the query succeeded with no data.
 
-## 7. Service biến sự vắng mặt thành kết quả nghiệp vụ có chủ đích
+## 7. Services Turn Absence into an Intentional Business Outcome
 
-Repository có thể giữ hợp đồng `Optional<Ticket>`, còn service quyết định use case nào yêu cầu bắt buộc tồn tại.
+A repository can keep an `Optional<Ticket>` contract, while the service decides which use cases strictly require existence.
 
 ```java
 import java.util.List;
@@ -299,32 +299,32 @@ public final class TicketService {
 }
 ```
 
-Đây là ví dụ chính sách service, không phải quy tắc validation mặc định của Commons:
+This is a service-policy example, not a default validation rule of Commons:
 
-- `requireTicket` dùng exception nghiệp vụ khi truy vấn thành công nhưng không có ticket.
-- `searchByStatus` cho phép trả List rỗng.
-- Đầu vào thiếu bị từ chối trước khi gọi repository.
-- Lỗi từ repository không bị đổi thành not-found chỉ vì service dùng Optional.
+- `requireTicket` throws a business exception when the query succeeds with no ticket.
+- `searchByStatus` allows returning an empty List.
+- Missing inputs are rejected before calling the repository.
+- Repository errors are not converted into not-found just because the service uses Optional.
 
-Nếu repository ném lỗi truy cập hoặc lỗi số lượng kết quả, biểu thức `orElseThrow` không được dùng để chuyển những lỗi đó thành `TicketNotFoundException`. Nó chỉ xử lý một Optional hợp lệ đang empty.
+If the repository throws an access error or a result-size error, the `orElseThrow` expression is not used to turn those errors into `TicketNotFoundException`. It only handles a valid empty Optional.
 
-### Tránh kiểm tra exists rồi mới đọc để biểu đạt not-found
+### Avoid Checking `exists` Before Reading Just to Express Not-Found
 
-Không cần tổ chức mặc định thành:
+There is no need to structure lookups by default as:
 
 ```text
 exists?
-  -> nếu có: gọi query lấy dữ liệu
-  -> nếu không: báo thiếu
+  -> if yes: call query to fetch data
+  -> if no: report missing
 ```
 
-Hai lần đọc làm tăng số thao tác và dữ liệu có thể thay đổi giữa chúng. Một query trả Optional rồi áp dụng chính sách vắng mặt thường thể hiện hợp đồng rõ hơn.
+Two reads increase operation count and data can change between them. One query returning Optional followed by an absence policy usually expresses the contract more clearly.
 
-Nếu use case cần bảo đảm thêm về đồng thời hoặc transaction, phải thiết kế theo khả năng module; bản thân Optional không cung cấp bảo đảm đó.
+If a use case needs extra concurrency or transaction guarantees, design according to module capabilities; Optional itself provides no such guarantee.
 
-## 8. Giữ lỗi truy cập tách khỏi kết quả rỗng
+## 8. Keep Access Errors Separate from Empty Results
 
-Đoạn sau làm mất thông tin quan trọng:
+The following snippet destroys critical information:
 
 ```java
 try {
@@ -333,12 +333,12 @@ try {
         externalRef
     );
 } catch (org.springframework.dao.DataAccessException ex) {
-    // Sai hợp đồng: mọi lỗi đều bị biểu đạt thành không tìm thấy.
+    // Contract violation: every error is represented as not found.
     return Optional.empty();
 }
 ```
 
-Tương tự:
+Similarly:
 
 ```java
 try {
@@ -348,29 +348,29 @@ try {
 }
 ```
 
-khiến một lần đọc thất bại có cùng kết quả quan sát được với một tìm kiếm thành công không có phần tử.
+makes a failed read produce the exact same observable result as a successful search with zero elements.
 
-Hệ phân cấp `DataAccessException` của Spring cho phép phân loại lỗi truy cập mà không buộc code ứng dụng phụ thuộc trực tiếp vào mọi API persistence cụ thể. Xem [API DataAccessException](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/dao/DataAccessException.html).
+Spring's `DataAccessException` hierarchy enables classifying access errors without forcing application code to depend directly on every concrete persistence API. See [DataAccessException API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/dao/DataAccessException.html).
 
-Một số hướng phân loại:
+Several classification directions:
 
-| Nhóm tình huống | Hướng xử lý hợp đồng |
+| Situation group | Contract handling approach |
 | --- | --- |
-| Không có kết quả theo hợp đồng tối đa một | Biểu đạt absence bằng Optional hoặc chính sách service. |
-| Nhiều kết quả ngoài kỳ vọng | Giữ lỗi cardinality; xem lại dữ liệu, query hoặc ràng buộc. |
-| Không truy cập được tài nguyên | Giữ lỗi thất bại thao tác, hoặc dịch sang lỗi ứng dụng riêng. |
-| Cách dùng API persistence không hợp lệ | Sửa hợp đồng/cấu hình, không báo không tìm thấy. |
-| Lỗi được xác định là tạm thời | Chỉ áp chính sách retry phù hợp với thao tác và nguyên nhân. |
+| No result under at-most-one contract | Express absence via Optional or service policy. |
+| Unexpected multiple results | Preserve cardinality error; review data, query, or constraints. |
+| Resource unreachable | Preserve operation failure error, or translate to a dedicated application error. |
+| Invalid persistence API usage | Fix contract/configuration; do not report not found. |
+| Error identified as transient | Apply retry policy only where appropriate for the operation and cause. |
 
-Không phải mọi `DataAccessException` đều có cùng nguyên nhân hoặc đều được sửa bằng retry. Nếu dịch một lỗi hạ tầng sang exception ứng dụng, nên giữ `cause` để có thể chẩn đoán.
+Not every `DataAccessException` shares the same cause or can be fixed by retrying. If translating an infrastructure error into an application exception, preserve the `cause` for diagnosis.
 
-Cũng cần xét hợp đồng của method khi diễn giải một `EmptyResultDataAccessException`: nó có thể liên quan đến một kết quả bị yêu cầu non-null. Không coi tên exception như đủ thông tin để chuyển mọi trường hợp trong toàn bộ hệ thống thành “ticket không tồn tại”.
+Also consider the method's contract when interpreting an `EmptyResultDataAccessException`: it may relate to a result required to be non-null. Do not treat the exception name as sufficient information to convert every case across the system into "ticket does not exist".
 
-## 9. Nếu cần biểu diễn lỗi thành dữ liệu, phải có trạng thái riêng
+## 9. If Errors Must Be Represented as Data, Give Them a Dedicated State
 
-Một ứng dụng có thể quy định lỗi ở tầng ứng dụng dưới dạng exception, hoặc dùng một kiểu kết quả tường minh. Điều quan trọng là các trạng thái không bị nhập nhằng.
+An application may represent errors at the application layer via exceptions, or use an explicit result type. What matters is that states are never conflated.
 
-Ví dụ mô hình khái niệm cho tra cứu một ticket:
+Conceptual model example for a single-ticket lookup:
 
 ```text
 Found(ticket)
@@ -378,16 +378,16 @@ Missing
 Failed(errorCode)
 ```
 
-Các bất biến nên được giữ:
+Invariants to maintain:
 
-- `Found` luôn có ticket hợp lệ.
-- `Missing` biểu đạt một thao tác tra cứu thành công nhưng không có ticket.
-- `Failed` có mã lỗi ổn định và không giả nhận rằng dữ liệu vắng mặt.
-- Đầu vào không hợp lệ có chính sách riêng, thay vì lẫn với `Missing`.
+- `Found` always holds a valid ticket.
+- `Missing` expresses a successful lookup operation with no ticket.
+- `Failed` carries a stable error code and never pretends data is absent.
+- Invalid inputs have a dedicated policy instead of mixing with `Missing`.
 
-Đây là thiết kế ở tầng ứng dụng, không có nghĩa Spring Data tự hỗ trợ mọi wrapper tùy chỉnh như kiểu trả về query method.
+This is an application-layer design; it does not mean Spring Data automatically supports arbitrary custom wrappers as query method return types.
 
-Với API tìm kiếm nhiều phần tử, có thể biểu đạt một phản hồi thành công:
+For a multi-element search API, a successful response can be expressed as:
 
 ```json
 {
@@ -395,27 +395,27 @@ Với API tìm kiếm nhiều phần tử, có thể biểu đạt một phản 
 }
 ```
 
-Còn một phản hồi lỗi ứng dụng có cấu trúc riêng, ví dụ:
+Whereas an application error response has its own structure, for example:
 
 ```json
 {
   "code": "TICKET_QUERY_UNAVAILABLE",
-  "message": "Chưa thể truy vấn ticket.",
+  "message": "Unable to query tickets at this time.",
   "requestId": "req-42"
 }
 ```
 
-Đây là schema minh họa. Nếu dùng HTTP, status và schema phản hồi phải được quyết định tại tầng API theo hợp đồng của ứng dụng; kiểu repository không tự quyết định chúng.
+This is an illustrative schema. If using HTTP, status codes and response schemas must be decided at the API layer per application contracts; repository types do not decide them on their own.
 
-Không đưa stack trace hoặc chuỗi lỗi của driver thành thông điệp nghiệp vụ cho phía gọi. Phía vận hành vẫn cần nguyên nhân và ngữ cảnh để phân biệt số lần tìm kiếm rỗng với số lần truy cập thất bại.
+Do not expose stack traces or raw driver error strings as business messages to callers. Operations still need causes and context to distinguish empty search counts from failed access counts.
 
-Nếu hệ thống cố ý dùng dữ liệu cache hoặc kết quả dự phòng khi nguồn chính lỗi, cần biểu đạt chính sách và độ mới phù hợp; không mặc nhiên gắn nhãn “không có dữ liệu” cho một nguồn chưa đọc được.
+If the system intentionally serves cached data or fallback results when the primary source fails, express that policy and freshness explicitly; never label an unreadable source as "no data".
 
-## 10. Với kết quả đọc dần, lỗi có thể xuất hiện sau khi đã nhận một phần
+## 10. For Incremental Results, Errors Can Occur After Partial Delivery
 
-Đối với List đã materialize, phía gọi thường nhận toàn bộ collection sau khi thao tác hoàn tất. Với Stream hoặc kết quả reactive được module hỗ trợ, lỗi có thể xuất hiện trong giai đoạn tiêu thụ.
+For a materialized List, the caller typically receives the entire collection after the operation finishes. With a Stream or module-supported reactive result, errors can occur during the consumption phase.
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.stream.Stream;
@@ -428,38 +428,38 @@ try (Stream<Ticket> tickets = repository.streamByStatus(
 }
 ```
 
-Đây là một query method streaming minh họa, chỉ áp dụng khi module và hợp đồng tài nguyên hỗ trợ; `process` đại diện cho xử lý của ứng dụng.
+This is an illustrative streaming query method, applicable only when supported by the module and resource contract; `process` represents application processing.
 
-Cần phân biệt:
+Distinguish:
 
 ```text
-Đọc hoàn tất, không phát phần tử -> kết quả rỗng.
-Chưa đọc hoàn tất, nguồn lỗi    -> thao tác thất bại.
-Đã xử lý một phần, sau đó lỗi   -> có tiến độ nhưng chưa hoàn tất.
+Read completed, zero elements emitted   -> empty result.
+Read incomplete, source errored        -> operation failed.
+Partially processed, then errored      -> partial progress without completion.
 ```
 
-Bắt lỗi chỉ quanh lời gọi tạo Stream có thể bỏ lỡ lỗi phát sinh khi duyệt. Phạm vi xử lý lỗi và đóng tài nguyên phải bao trùm giai đoạn tiêu thụ.
+Catching errors only around the call that creates the Stream can miss errors raised during traversal. Error-handling and resource-closing scopes must cover the consumption phase.
 
-Nếu ứng dụng công bố một kết quả hoàn chỉnh, không được báo thành công chỉ vì đã xử lý được một số phần tử trước khi nguồn lỗi. Nếu hỗ trợ kết quả từng phần hoặc tiếp tục từ checkpoint, đó phải là hợp đồng riêng có thông tin tiến độ rõ ràng.
+If the application promises a complete result, do not report success merely because some elements were processed before the source failed. If partial results or checkpoint resumption are supported, that must be a separate contract with clear progress information.
 
-Với reactive, tín hiệu hoàn tất không có phần tử khác với tín hiệu lỗi. Không áp dụng fallback trả nguồn rỗng theo thói quen khi lỗi cần được phía gọi biết đến.
+With reactive types, an empty completion signal differs from an error signal. Do not habitually apply fallbacks returning an empty source when errors need to be surfaced to the caller.
 
-## 11. Ghi hợp đồng ngay cạnh query method
+## 11. Document the Contract Right Next to the Query Method
 
-Một mô tả hữu ích không chỉ nhắc lại tên method. Nó nêu số lượng, vắng mặt, đầu vào và lỗi có ý nghĩa với phía gọi.
+A useful description does not merely repeat the method name. It states cardinality, absence, inputs, and errors meaningful to callers.
 
-Ví dụ phần khai báo trong repository:
+Example declaration inside a repository:
 
 ```java
 /**
- * Tìm ticket theo tenant và mã tham chiếu nghiệp vụ.
+ * Find a ticket by tenant and business reference code.
  *
- * Hợp đồng nghiệp vụ kỳ vọng mã là duy nhất trong mỗi tenant.
- * Không tìm thấy: trả Optional.empty().
- * Có nhiều kết quả: không tự chọn một ticket để trả về.
+ * The business contract expects the code to be unique within each tenant.
+ * Not found: returns Optional.empty().
+ * Multiple results: does not arbitrarily pick one ticket to return.
  *
- * Phía gọi phải cung cấp tenantId và externalRef hợp lệ.
- * Lỗi truy vấn không được biểu đạt thành kết quả empty.
+ * Callers must provide valid tenantId and externalRef values.
+ * Query failures must not be represented as an empty result.
  */
 Optional<Ticket> findByTenantIdAndExternalRef(
     String tenantId,
@@ -467,35 +467,35 @@ Optional<Ticket> findByTenantIdAndExternalRef(
 );
 ```
 
-Đoạn mô tả về đầu vào cần đi cùng cơ chế thực thi phù hợp, chẳng hạn validation ở service hoặc nullability/validation được dự án hỗ trợ. Viết comment không tự khiến mọi điều kiện được kiểm tra ở runtime.
+Input descriptions should be paired with an enforcement mechanism, such as service-layer validation or project-supported nullability/validation. Writing a comment does not automatically enforce every condition at runtime.
 
-Với tìm kiếm phân trang, bổ sung:
+For paginated searches, also document:
 
-- Điều kiện lọc và thứ tự được áp dụng.
-- Chính sách trang vượt phạm vi.
-- Ý nghĩa của tổng số và nội dung trang hiện tại.
-- Phía nào chịu trách nhiệm validation page, size và sort.
+- Applied filter conditions and ordering.
+- Out-of-range page policy.
+- Meaning of total count and current page content.
+- Who is responsible for validating page, size, and sort.
 
-Với custom fragment, kiểm tra phần triển khai có giữ các bất biến như không trả null cho collection và không nuốt lỗi truy cập hay không.
+For custom fragments, verify the implementation preserves invariants such as never returning null for collections and never swallowing access errors.
 
-## 12. Kiểm chứng hợp đồng bằng những tình huống phân biệt được ý nghĩa
+## 12. Verify Contracts with Scenarios That Distinguish Meaning
 
-Không chỉ thử trường hợp có một ticket. Một ma trận kiểm chứng tối thiểu cho use case trong bài có thể là:
+Do not test only the single-ticket happy path. A minimal verification matrix for this lesson's use case can be:
 
-| Tình huống | Điều cần quan sát |
+| Scenario | What to observe |
 | --- | --- |
-| Một ticket khớp tenant và mã | Optional có giá trị; service require trả ticket. |
-| Không có ticket khớp | Optional empty; service require tạo lỗi not-found đã quy định. |
-| Hai ticket khớp một mã lẽ ra duy nhất | Không âm thầm lấy bản ghi đầu. |
-| Tìm kiếm nhiều phần tử không khớp | List rỗng, không phải null. |
-| ID null đưa vào findById | Lỗi hợp đồng đầu vào, không phải Optional empty. |
-| Trang vượt phạm vi nhưng tập khớp còn dữ liệu | Nội dung trang rỗng được phân biệt với tổng số bằng không. |
-| Thao tác đọc bị lỗi | Phía gọi thấy lỗi, không nhận kết quả rỗng giả. |
-| Nguồn streaming lỗi sau vài phần tử | Không báo hoàn tất toàn bộ công việc. |
-| Custom fragment hoặc mock được dùng | Kết quả giả lập giữ đúng hợp đồng kiểu trả về và lỗi. |
+| One ticket matches tenant and code | Present Optional; service `require` returns ticket. |
+| No matching ticket | Empty Optional; service `require` throws defined not-found error. |
+| Two tickets match a supposedly unique code | Does not silently pick the first record. |
+| Multi-element search with no matches | Empty List, not null. |
+| Null ID passed to `findById` | Input contract error, not empty Optional. |
+| Out-of-range page while matching set has data | Empty page content distinguished from zero total count. |
+| Read operation fails | Caller sees failure, not a fake empty result. |
+| Streaming source fails after a few elements | Does not report full job completion. |
+| Custom fragment or mock used | Simulated results honor return-type and error contracts. |
 
-Ở kiểm thử service, hãy tách riêng ba kịch bản của repository: trả dữ liệu, trả biểu diễn rỗng và ném lỗi. Một test chỉ kiểm tra `Optional.empty()` chưa xác minh được nhánh lỗi truy cập.
+In service tests, separate three repository scenarios: returning data, returning an empty representation, and throwing an error. A test checking only `Optional.empty()` has not verified the access-failure branch.
 
-Ở kiểm thử tích hợp, dùng module cùng loại kho dữ liệu phù hợp để xác minh những đặc tính như ràng buộc duy nhất, mapping và exception được dịch ra thực tế.
+In integration tests, use the appropriate module and data store type to verify properties such as unique constraints, mappings, and real exception translation.
 
-Với một phương thức mới, hãy viết trước hai câu cụ thể: “Không có dữ liệu thì phía gọi nhận gì?” và “Không đọc được dữ liệu thì phía gọi nhận gì?”. Nếu hai câu có cùng một câu trả lời mà không có chính sách nghiệp vụ rõ ràng, hợp đồng đang làm mất thông tin.
+For any new method, write down two concrete questions beforehand: "What does the caller receive when no data exists?" and "What does the caller receive when data cannot be read?" If both questions have the exact same answer without an explicit business policy, the contract is losing information.

@@ -1,20 +1,20 @@
-# Cấu hình môi trường local, staging và production
+# Configuring Local, Staging, and Production Environments
 
-Trong ứng dụng Spring Boot sử dụng **Spring Modulith**, việc “bật observability” gồm nhiều công việc: cung cấp thông tin ranh giới *application module*, ghi nhận metrics và spans, truyền tracing context, xuất telemetry ra hệ thống giám sát và bảo vệ các endpoint quản trị. Ba môi trường **local**, **staging** và **production** chạy cùng logic nghiệp vụ nhưng yêu cầu quan sát, chi phí và kiểm soát truy cập khác nhau.
+In a Spring Boot application using **Spring Modulith**, "enabling observability" involves several tasks: exposing *application module* boundary metadata, recording metrics and spans, propagating tracing context, exporting telemetry to monitoring systems, and securing management endpoints. The three environments—**local**, **staging**, and **production**—run the same business logic yet have different observability needs, cost profiles, and access controls.
 
-Bài thuộc chương **Bật quan sát** của học phần `SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY`. Mục tiêu là cấu hình hệ thống để dùng **module graph, Actuator, event metrics, tracing và context propagation** nhằm đối chiếu thiết kế mô-đun với cách ứng dụng thực sự vận hành.
+This lesson belongs to the **Enable Observability** chapter of the `SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY` module. The goal is to configure the system to use **the module graph, Actuator, event metrics, tracing, and context propagation** to compare modular design against how the application actually behaves at runtime.
 
-Sau bài học, bạn có thể: tổ chức các Spring profile; khai báo dependency và collector; điều chỉnh sampling, mức log, quyền truy cập Actuator theo môi trường; xác nhận event metrics và trace giữa các module; phát hiện lỗi context propagation; và kiểm chứng pipeline telemetry trước khi phát hành.
+After this lesson, you will be able to: organize Spring profiles; declare dependencies and collectors; tune sampling, log levels, and Actuator access per environment; verify event metrics and cross-module traces; detect context propagation bugs; and validate the telemetry pipeline before release.
 
-> **Phạm vi phiên bản:** các ví dụ cấu hình dùng cú pháp **Spring Boot 3.5.x** và **Spring Modulith 1.4.x**, một tổ hợp được tài liệu Spring Modulith ghi nhận là tương thích. Nếu dự án dùng dòng Spring Boot 4.x / Spring Modulith 2.x, hãy kiểm tra dependency và property theo tài liệu *của đúng dòng phiên bản* trước khi áp dụng, vì tên starter và cấu hình observability có thể thay đổi.
+> **Version scope:** configuration examples use **Spring Boot 3.5.x** and **Spring Modulith 1.4.x** syntax, a combination documented as compatible by Spring Modulith. If your project uses Spring Boot 4.x / Spring Modulith 2.x, check dependencies and properties against *that exact version line's* documentation before applying, as starter names and observability settings may change.
 
-## 1. Các thành phần cần được kết nối
+## 1. Components That Must Be Connected
 
-Spring Modulith phát hiện module theo cấu trúc ứng dụng, cung cấp công cụ tạo tài liệu module graph và hỗ trợ quan sát tương tác ở ranh giới module. Spring Boot Actuator và Micrometer bổ sung API/registry để thu thập rồi xuất dữ liệu.
+Spring Modulith detects modules from application structure, provides tools to generate module graph documentation, and supports observing interactions at module boundaries. Spring Boot Actuator and Micrometer add the APIs/registries to collect and export that data.
 
 ```mermaid
 flowchart LR
-    APP["Spring Boot với các application module"]
+    APP["Spring Boot with application modules"]
     MOD["Spring Modulith observability"]
     OBS["Micrometer Observation"]
     TRACE["Micrometer Tracing + OTLP exporter"]
@@ -29,38 +29,38 @@ flowchart LR
     APP --> ACT
 ```
 
-| Thành phần | Nhiệm vụ | Điều kiện để quan sát được |
+| Component | Responsibility | Condition to Observe Data |
 | --- | --- | --- |
-| Spring Modulith | Nhận biết application module, cung cấp instrumentation và event metrics | Có artifact tương thích, cấu hình phát hiện module hợp lệ |
-| Spring Boot Actuator | Expose health, metrics và thông tin module khi tích hợp | Endpoint tồn tại, được bật và được expose qua giao thức phù hợp |
-| Micrometer Observation | Ghi nhận thao tác và thuộc tính | Có observation handler/registry và thao tác được instrument |
-| Micrometer Tracing | Biến observations thành spans/traces | Có tracing bridge, exporter và sampling phù hợp |
-| OTLP exporter + collector | Vận chuyển spans tới backend | Đúng giao thức, endpoint, mạng, xác thực |
-| Prometheus registry | Xuất metrics cho Prometheus scrape | Có registry và endpoint `prometheus` được expose |
-| Context propagation | Chuyển ngữ cảnh qua thread, HTTP, messaging | Phải dùng cơ chế tương thích với kiểu thực thi |
+| Spring Modulith | Identifies application modules, provides instrumentation and event metrics | Compatible artifacts present, valid module detection configuration |
+| Spring Boot Actuator | Exposes health, metrics, and module info when integrated | Endpoint exists, is enabled, and is exposed over an appropriate protocol |
+| Micrometer Observation | Records operations and attributes | Observation handler/registry present and operations instrumented |
+| Micrometer Tracing | Converts observations into spans/traces | Tracing bridge, exporter, and suitable sampling configured |
+| OTLP exporter + collector | Transports spans to backend | Correct protocol, endpoint, network, and authentication |
+| Prometheus registry | Exports metrics for Prometheus scraping | Registry present and `prometheus` endpoint exposed |
+| Context propagation | Carries context across threads, HTTP, and messaging | Must use a mechanism compatible with the execution model |
 
-**Lưu ý:** một endpoint `/actuator/modulith` hoạt động cho biết có thể đọc *cấu trúc module*, không có nghĩa dữ liệu tracing đã tới backend. Một trace đi qua `order` và `inventory` phản ánh *lần thực thi*, không tự xác nhận hướng phụ thuộc đó hợp lệ về kiến trúc. Để kiểm chứng cần kết hợp tài liệu module graph, kiểm tra cấu trúc và dữ liệu runtime.
+**Note:** a working `/actuator/modulith` endpoint means you can read *module structure*; it does not mean tracing data has reached a backend. A trace traversing `order` and `inventory` reflects *a runtime execution*; it does not by itself validate that the dependency direction is architecturally allowed. Verification requires combining module graph documentation, structural checks, and runtime telemetry.
 
-## 2. Cài dependency một lần, cấu hình theo môi trường
+## 2. Install Dependencies Once, Configure per Environment
 
-Ví dụ ứng dụng `shop-modulith` có các application module `order`, `inventory`, `payment` và `notification`. Với Maven đã import Spring Modulith BOM cùng dependency management của Spring Boot, có thể thêm:
+Consider a `shop-modulith` application with `order`, `inventory`, `payment`, and `notification` application modules. With Maven importing the Spring Modulith BOM alongside Spring Boot's dependency management, you can add:
 
 ```xml
 <dependencies>
-    <!-- Actuator và observability của Spring Modulith. -->
+    <!-- Spring Modulith Actuator and observability. -->
     <dependency>
         <groupId>org.springframework.modulith</groupId>
         <artifactId>spring-modulith-starter-insight</artifactId>
         <scope>runtime</scope>
     </dependency>
 
-    <!-- Micrometer Tracing bridge qua OpenTelemetry. -->
+    <!-- Micrometer Tracing bridge to OpenTelemetry. -->
     <dependency>
         <groupId>io.micrometer</groupId>
         <artifactId>micrometer-tracing-bridge-otel</artifactId>
     </dependency>
 
-    <!-- OTLP exporter, cần collector tương ứng. -->
+    <!-- OTLP exporter, requires a compatible collector. -->
     <dependency>
         <groupId>io.opentelemetry</groupId>
         <artifactId>opentelemetry-exporter-otlp</artifactId>
@@ -74,9 +74,9 @@ Ví dụ ứng dụng `shop-modulith` có các application module `order`, `inve
 </dependencies>
 ```
 
-`spring-modulith-starter-insight` bao gồm chức năng Actuator và instrumentation module mà Spring Modulith cung cấp. Tracing bridge, exporter và registry Prometheus là phần bổ sung riêng: **starter Insight không tự thiết lập một backend trace hoặc Prometheus server**. Không viết version riêng ở từng artifact nếu BOM tương ứng đã quản lý chúng.
+`spring-modulith-starter-insight` includes the Actuator and module instrumentation features provided by Spring Modulith. The tracing bridge, exporter, and Prometheus registry are separate additions: **the Insight starter does not set up a trace backend or Prometheus server on its own**. Do not specify individual versions on each artifact when the corresponding BOM already manages them.
 
-Một dự án Gradle dùng cơ chế dependency management phù hợp có thể khai báo:
+A Gradle project using compatible dependency management can declare:
 
 ```groovy
 dependencies {
@@ -87,11 +87,11 @@ dependencies {
 }
 ```
 
-Hai đoạn trên là **phần dependency**, giả định dự án có Spring Boot plugin/parent, repository và version management tương thích. Các môi trường không cần biên dịch ba JAR khác nhau: nên build cùng một artifact và chọn profile khi deploy để khác nhau ở cấu hình.
+Both snippets cover **dependencies only**, assuming the project has a compatible Spring Boot plugin/parent, repositories, and version management. Environments do not require compiling three different JARs: build a single artifact and select the profile at deploy time to vary configuration.
 
-## 3. Tách cấu hình chung và profile
+## 3. Separating Common Configuration and Profiles
 
-Một cấu trúc quen thuộc:
+A familiar layout:
 
 ```text
 src/main/resources/
@@ -101,9 +101,9 @@ src/main/resources/
 └── application-production.yml
 ```
 
-Khi Spring Boot khởi động với profile `local`, nó đọc cấu hình chung và bổ sung/ghi đè các property từ `application-local.yml` theo quy tắc precedence. Tương tự cho `staging` và `production`. Ngoài file, biến môi trường, tham số dòng lệnh và nguồn cấu hình được quản lý cũng có thể ghi đè giá trị; điều này cần được kiểm tra khi triển khai.
+When Spring Boot starts with the `local` profile, it reads the common configuration and merges/overrides properties from `application-local.yml` according to precedence rules. The same holds for `staging` and `production`. Beyond files, environment variables, command-line arguments, and externalized config sources can also override values; inspect these during deployment.
 
-Ví dụ `application.yml`:
+Example `application.yml`:
 
 ```yaml
 spring:
@@ -128,19 +128,19 @@ management:
       application: "${spring.application.name}"
 ```
 
-Giải thích:
+Explanation:
 
-- `spring.application.name` là tên dịch vụ ổn định, giúp phân biệt telemetry của ứng dụng này với ứng dụng khác.
-- `management.endpoints.web.exposure.include` xác định endpoint có thể truy cập qua HTTP; **expose không đồng nghĩa đã xác thực hoặc phân quyền**.
-- `management.endpoint.health.probes.enabled` hỗ trợ health group liveness/readiness phục vụ điều phối triển khai khi phù hợp.
-- `management.tracing.sampling.probability` là xác suất lấy mẫu trong khoảng `0.0`–`1.0`. Không dùng giá trị này để suy luận trực tiếp số request đã xử lý.
-- `management.observations.key-values` là tag chung cho observations. Chỉ nên đưa các giá trị ổn định, cardinality thấp.
+- `spring.application.name` is a stable service name that distinguishes this application's telemetry from others.
+- `management.endpoints.web.exposure.include` determines which endpoints are reachable over HTTP; **exposing an endpoint does not mean it is authenticated or authorized**.
+- `management.endpoint.health.probes.enabled` enables liveness/readiness health groups for deployment orchestration when appropriate.
+- `management.tracing.sampling.probability` is a sampling probability between `0.0` and `1.0`. Do not use this value to directly infer the number of handled requests.
+- `management.observations.key-values` sets common tags for observations. Only include stable, low-cardinality values.
 
-Ở cấu hình chung, endpoint `modulith` chưa được expose; profile nào cần mới mở thêm.
+In the shared configuration, the `modulith` endpoint is not exposed by default; only profiles that need it open it up.
 
-## 4. Local: tối đa khả năng quan sát để phát triển
+## 4. Local: Maximum Observability for Development
 
-Mục tiêu local là truy vấn trực tiếp module metadata, nhìn thấy trace của một request và phát hiện meter khi chạy chức năng. Vì lưu lượng nhỏ, có thể lấy mẫu `100%` để dễ học và gỡ lỗi.
+The local goal is to query module metadata directly, see traces for individual requests, and inspect meters while exercising features. Because traffic is low, `100%` sampling works well for learning and debugging.
 
 `application-local.yml`:
 
@@ -168,15 +168,15 @@ logging:
     com.example.shop: DEBUG
 ```
 
-Ví dụ giả định OpenTelemetry Collector/receiver hỗ trợ **OTLP qua HTTP** ở `localhost:4318`. Khi chạy Spring Boot trong container, `localhost` là chính container đó; phải dùng tên dịch vụ collector trên mạng container, ví dụ `http://otel-collector:4318/v1/traces`, **nếu** tên host này tồn tại trong hạ tầng của bạn.
+The example assumes an OpenTelemetry Collector/receiver supporting **OTLP over HTTP** at `localhost:4318`. When running Spring Boot inside a container, `localhost` refers to that container itself; use the collector service name on the container network, such as `http://otel-collector:4318/v1/traces`, **if** that hostname exists in your infrastructure.
 
-Khởi chạy bằng Maven Wrapper trên Linux/macOS:
+Run with the Maven Wrapper on Linux/macOS:
 
 ```bash
 ./mvnw spring-boot:run -Dspring-boot.run.profiles=local
 ```
 
-Trên Windows dùng `.\mvnw.cmd` với tham số tương ứng. Khi ứng dụng chạy ở cổng `8080` theo mặc định, thử:
+On Windows use `.\mvnw.cmd` with the corresponding argument. Once the application runs on the default port `8080`, try:
 
 ```bash
 curl -i http://localhost:8080/actuator/health
@@ -185,19 +185,19 @@ curl -i http://localhost:8080/actuator/metrics
 curl -i http://localhost:8080/actuator/prometheus
 ```
 
-| Địa chỉ | Nội dung dự kiến | Nếu thiếu dữ liệu |
+| Address | Expected Content | If Data Is Missing |
 | --- | --- | --- |
-| `/actuator/health` | Health ứng dụng | Kiểm tra port, base path, profile và security |
-| `/actuator/modulith` | Metadata application modules, quan hệ cấu trúc | Kiểm tra starter Insight và exposure; không nhầm với giao diện trace |
-| `/actuator/metrics` | Danh sách meter trong ứng dụng | Cần có telemetry phát sinh; meter có thể xuất hiện sau lần chạy đầu |
-| `/actuator/prometheus` | Dữ liệu metrics dạng Prometheus | Cần registry Prometheus và exposure |
-| Trace backend | Span/trace được lấy mẫu và export | Cần bridge, exporter, collector, sampling và instrumentation |
+| `/actuator/health` | Application health | Check port, base path, profile, and security |
+| `/actuator/modulith` | Application module metadata and structural relationships | Check Insight starter and exposure; do not confuse with a trace UI |
+| `/actuator/metrics` | List of meters in the application | Telemetry must be generated first; meters may appear after the first run |
+| `/actuator/prometheus` | Metrics in Prometheus format | Requires Prometheus registry and exposure |
+| Trace backend | Sampled and exported spans/traces | Requires bridge, exporter, collector, sampling, and instrumentation |
 
-Nếu một endpoint trả `401`/`403`, có thể lớp bảo mật đang chặn; đó không phải dấu hiệu nên tắt authentication để thử ngay. Kiểm tra cấu hình và sử dụng quyền truy cập được cấp.
+If an endpoint returns `401`/`403`, a security layer may be blocking access; that is not a reason to immediately disable authentication. Check configuration and use granted credentials.
 
-### Một yêu cầu qua nhiều module
+### A Request Crossing Multiple Modules
 
-Khi gửi `POST /orders`, một cây trace **minh họa** có thể có dạng:
+When sending `POST /orders`, an **illustrative** trace tree might look like:
 
 ```text
 Trace T1
@@ -208,20 +208,20 @@ Trace T1
         └── order.publish OrderPlaced
 ```
 
-Cùng một `traceId` có thể gồm nhiều span tương ứng nhiều module. Không mặc định mỗi lời gọi Java đều sinh span: điều đó phụ thuộc ranh giới được instrument và loại invocation. Nếu `notification` lắng nghe sự kiện bất đồng bộ, nó có thể tiếp tục trace cũ hoặc tạo trace riêng, tùy context propagation.
+A single `traceId` can contain multiple spans across multiple modules. Do not assume every Java call spawns a span: that depends on instrumented boundaries and invocation types. If `notification` listens asynchronously, it may continue the existing trace or start a separate trace depending on context propagation.
 
-### Event metrics trong local
+### Event Metrics in Local
 
-Theo tài liệu Spring Modulith 1.4, các metric event publication thường gồm:
+According to Spring Modulith 1.4 documentation, event publication metrics typically include:
 
-- `module.events.published` — counter tổng quát về sự kiện được phát.
-- `module.events.published.{moduleIdentifier}.{simpleEventTypeName}` — counter cho loại sự kiện cụ thể.
+- `module.events.published` — aggregate counter of published events.
+- `module.events.published.{moduleIdentifier}.{simpleEventTypeName}` — counter for a specific event type.
 
-Tên metric và tags có thể thay đổi theo version. Sau khi phát một sự kiện như `OrderPlaced`, hãy tra cứu tên meter ở `/actuator/metrics` trước khi suy luận về nó. **Số lần publish không bằng số lần listener xử lý thành công**; trạng thái xử lý, retry và failed publication cần nguồn dữ liệu/metric khác.
+Metric names and tags can vary by version. After publishing an event such as `OrderPlaced`, look up the meter name in `/actuator/metrics` before drawing conclusions from it. **Publish count does not equal successful listener completions**; processing status, retries, and failed publications require other data sources/metrics.
 
-## 5. Staging: kiểm thử đường quan sát gần production
+## 5. Staging: Testing Production-Like Observability Pipelines
 
-Staging nên dùng cấu trúc collector, xác thực, mạng và hành vi bất đồng bộ gần production. Tuy nhiên sampling có thể cao hơn để dễ tìm những request thử nghiệm, và một số endpoint chẩn đoán được mở **trong mạng đã hạn chế quyền truy cập**.
+Staging should mirror production collector topology, authentication, networking, and async behavior closely. However, sampling can be higher to make test requests easy to locate, and certain diagnostic endpoints may be opened **within a restricted network**.
 
 `application-staging.yml`:
 
@@ -245,20 +245,20 @@ management:
       environment: staging
 ```
 
-Đặt `OTLP_TRACES_ENDPOINT` qua cấu hình triển khai thực tế; ví dụ chỉ mang tính minh họa:
+Provide `OTLP_TRACES_ENDPOINT` via real deployment configuration; illustrative example:
 
 ```text
 SPRING_PROFILES_ACTIVE=staging
 OTLP_TRACES_ENDPOINT=http://otel-collector.observability.svc:4318/v1/traces
 ```
 
-Dùng placeholder không có giá trị mặc định khiến cấu hình phụ thuộc vào một biến cần được cấp, nhưng **chỉ có cấu hình YAML chưa đủ bảo đảm tính hợp lệ của DNS, TLS hay connectivity**.
+Using a placeholder without a default value ensures configuration requires an explicit variable, yet **YAML configuration alone does not guarantee DNS, TLS, or network connectivity works**.
 
-Giá trị sampling `0.50` là ví dụ, không phải khuyến cáo cố định. Khi chạy bài test tích hợp ít request và cần theo dõi từng request, có thể tạm nâng lên `1.0` trong khoảng thời gian kiểm thử được kiểm soát.
+The sampling value `0.50` is illustrative, not a rigid recommendation. When running low-volume integration tests where every request must be traced, you can temporarily raise it to `1.0` during a controlled test window.
 
-### Kiểm tra context propagation
+### Verifying Context Propagation
 
-Ví dụ `order` gọi `payment` đồng bộ rồi phát `OrderPlaced` cho `notification` qua listener bất đồng bộ:
+Example where `order` calls `payment` synchronously and then publishes `OrderPlaced` for `notification` via an async listener:
 
 ```mermaid
 sequenceDiagram
@@ -277,7 +277,7 @@ sequenceDiagram
     Listener->>Backend: span with T1 or a separate trace
 ```
 
-Với Spring Boot 3.5, thread pool có thể cần `ContextPropagatingTaskDecorator` để mang Observation context sang thread khác:
+With Spring Boot 3.5, thread pools may need `ContextPropagatingTaskDecorator` to carry Observation context to another thread:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -294,13 +294,13 @@ class ContextPropagationConfiguration {
 }
 ```
 
-Khi tự cấu hình `TaskExecutor`, phải bảo đảm decorator được **gắn vào executor thực sự chạy listener**. Sự tồn tại của bean không đảm bảo mọi executor tự tạo đều dùng nó. Nếu dùng broker, cần xét propagation qua message headers. Trường hợp xử lý muộn hoặc retry có thể dùng một trace mới và liên kết bằng event ID/mã nghiệp vụ.
+When configuring a custom `TaskExecutor`, ensure the decorator is **attached to the actual executor running the listener**. Merely having the bean present does not guarantee every custom executor uses it. If using a broker, check propagation via message headers. Delayed processing or retries may run under a new trace and correlate via event ID/business keys.
 
-Ở staging hãy kiểm tra cả trường hợp thành công, thất bại và retry; xác nhận exporter có thể gửi dữ liệu, Prometheus scrape có dữ liệu và nhãn `environment=staging` không bị trộn vào dashboard production.
+In staging, test success, failure, and retry cases; confirm the exporter can deliver data, Prometheus scrapes succeed, and the `environment=staging` tag is not mixed into production dashboards.
 
-## 6. Production: giới hạn quyền và kiểm soát chi phí
+## 6. Production: Restricting Access and Controlling Cost
 
-Production cần metrics đủ để phát hiện vấn đề và traces đủ để điều tra. Điểm khác biệt nằm ở **mức lấy mẫu, phạm vi truy cập, độ bền đường xuất dữ liệu và lượng thông tin nhạy cảm**.
+Production needs enough metrics to detect problems and enough traces to investigate incidents. The differences lie in **sampling rate, access scope, export pipeline durability, and exposure of sensitive data**.
 
 `application-production.yml`:
 
@@ -331,54 +331,54 @@ management:
       environment: production
 ```
 
-Giải thích các lựa chọn:
+Explaining the choices:
 
-1. Cổng quản trị `9090` tách khỏi cổng web ứng dụng, **nhưng vẫn phải được bảo vệ** bằng firewall/NetworkPolicy, ingress phù hợp và xác thực khi cần. Tách port tự nó không tạo ra biện pháp bảo mật.
-2. Endpoint `modulith` không được expose mặc định ở production. Metadata kiến trúc nội bộ có thể nhạy cảm; khi cần dùng, nên truy cập theo quy trình quản trị có kiểm soát.
-3. Sampling fallback `0.05` chỉ là một ví dụ. Chọn tỷ lệ dựa vào lưu lượng, ngân sách, khả năng backend và mức cần điều tra. Với traffic nhỏ và lỗi hiếm, cần đánh giá kỹ tác động của tỷ lệ thấp.
-4. URL collector được cấp qua biến môi trường hoặc hệ thống secret/config quản lý; không đặt access token trực tiếp trong repository.
-5. `/actuator/prometheus` được expose để *scraper nội bộ* đọc; cần xác định rõ dịch vụ nào được phép kết nối.
+1. Management port `9090` is separated from the application web port, **yet still must be protected** via firewall/NetworkPolicy, appropriate ingress, and authentication when needed. Port separation alone is not a security control.
+2. The `modulith` endpoint is not exposed by default in production. Internal architectural metadata can be sensitive; when needed, access it through controlled administrative procedures.
+3. The `0.05` fallback sampling rate is just an example. Choose a rate based on traffic volume, budget, backend capacity, and investigation needs. With low traffic and rare errors, carefully evaluate the impact of a low rate.
+4. The collector URL is supplied via environment variables or a managed secret/config system; never commit access tokens into the repository.
+5. `/actuator/prometheus` is exposed for *internal scrapers* to read; explicitly define which services are allowed to connect.
 
-Trong Spring Boot, khi bạn tự định nghĩa `SecurityFilterChain`, cấu hình bảo mật Actuator tự động có thể lùi lại để nhường quyền cho policy tùy chỉnh. Vì vậy không được giả định endpoint đã an toàn chỉ vì Spring Security tồn tại trên classpath. Cũng không dùng `management.endpoints.web.exposure.include: "*"` cho production mà không kiểm soát từng endpoint.
+In Spring Boot, once you define a custom `SecurityFilterChain`, Actuator's auto-configured security may back off in favor of your custom policy. Therefore, never assume endpoints are safe simply because Spring Security is on the classpath. Likewise, never use `management.endpoints.web.exposure.include: "*"` in production without auditing every endpoint.
 
-Backend telemetry vẫn có thể hỏng khi ứng dụng hoạt động: exporter có thể gặp lỗi DNS, TLS, token, timeout hoặc collector quá tải. Cần theo dõi **collector/exporter ingest và errors** để phân biệt dữ liệu biến mất do pipeline quan sát với việc lưu lượng nghiệp vụ thật sự giảm.
+The telemetry backend can still fail while the application stays healthy: exporters can hit DNS, TLS, token, or timeout failures, or the collector can overload. Monitor **collector/exporter ingestion and errors** to distinguish missing telemetry caused by pipeline issues from genuine drops in business traffic.
 
-## 7. So sánh trực tiếp ba môi trường
+## 7. Direct Comparison of the Three Environments
 
-| Quyết định | Local | Staging | Production |
+| Decision | Local | Staging | Production |
 | --- | --- | --- | --- |
-| Mục tiêu | Gỡ lỗi, thử module graph và event metrics | Kiểm thử tích hợp và propagation | Giám sát ổn định, điều tra sự cố |
-| Sampling minh họa | `1.0` | `0.50` | `0.05` hoặc theo chính sách vận hành |
-| Collector | OTLP receiver trong máy/mạng dev | Collector staging | Collector production, có kiểm soát truy cập |
-| `/actuator/modulith` | Có thể expose trên máy dev | Chỉ nội bộ được cấp quyền | Không expose mặc định |
-| `/actuator/metrics` | Mở để tra cứu meter | Mở có hạn chế | Thường không expose rộng |
-| `/actuator/prometheus` | Kiểm tra thủ công | Scraper staging | Scraper production được phép |
-| Health details | Có thể đầy đủ | Chỉ người được phép | Hạn chế hiển thị |
-| Logging | DEBUG theo package đang phát triển | INFO, DEBUG khi cần kiểm thử | INFO/WARN, bật DEBUG có kiểm soát |
-| Dữ liệu | Dữ liệu test | Dữ liệu staging đã quản lý | Dữ liệu thật, áp dụng chính sách bảo mật |
-| Điểm xác minh | Endpoint/trace của một request | End-to-end telemetry và security | Dashboard, alert, pipeline và smoke test |
+| Goal | Debugging, exploring module graph and event metrics | Integration testing and propagation checks | Stable monitoring, incident investigation |
+| Illustrative sampling | `1.0` | `0.50` | `0.05` or per operations policy |
+| Collector | Local/dev-network OTLP receiver | Staging collector | Production collector with access control |
+| `/actuator/modulith` | Can be exposed on dev machine | Internal authorized access only | Not exposed by default |
+| `/actuator/metrics` | Open for meter lookup | Restricted access | Usually not broadly exposed |
+| `/actuator/prometheus` | Manual inspection | Staging scraper | Authorized production scraper |
+| Health details | Can be full | Authorized users only | Restricted visibility |
+| Logging | DEBUG on active packages | INFO, DEBUG when testing | INFO/WARN, controlled DEBUG |
+| Data | Test data | Managed staging data | Real data, security policies enforced |
+| Verification point | Endpoint/trace of a single request | End-to-end telemetry and security | Dashboards, alerts, pipeline, and smoke tests |
 
-Bảng chỉ minh họa cách xây dựng chính sách. Không tồn tại một mức sampling phù hợp với mọi hệ thống; cũng không có yêu cầu phải mở mọi Actuator endpoint để Spring Modulith có thể phát sinh metrics và spans.
+This table only illustrates how to design a policy. There is no single sampling rate suitable for every system, nor is it required to open all Actuator endpoints for Spring Modulith to emit metrics and spans.
 
-## 8. Giải thích các tín hiệu: module graph, metrics, traces, logs
+## 8. Interpreting Signals: Module Graph, Metrics, Traces, Logs
 
-Để kiểm chứng ứng dụng mô-đun, hãy phân biệt **cấu trúc** và **hành vi**:
+To verify a modular application, distinguish **structure** from **behavior**:
 
-- **Module graph:** Spring Modulith phân tích package/API và phụ thuộc, tạo tài liệu ranh giới. Đồ thị này mô tả cấu trúc code.
-- **Actuator `modulith`:** cung cấp metadata module ở runtime khi thành phần tương ứng được bật và endpoint có thể truy cập.
-- **Metrics:** giúp thấy xu hướng trên nhiều lần xử lý như số request, latency, số lần phát sự kiện, trạng thái JVM.
-- **Tracing:** giúp theo dõi một execution path được lấy mẫu, gồm spans và quan hệ cha–con.
-- **Logs:** cung cấp ngữ cảnh chẩn đoán; trace ID/span ID hoặc mã nghiệp vụ có thể giúp đối chiếu.
+- **Module graph:** Spring Modulith analyzes packages/APIs and dependencies, generating boundary documentation. This graph describes code structure.
+- **Actuator `modulith`:** serves runtime module metadata when the corresponding component is enabled and the endpoint is reachable.
+- **Metrics:** show trends across many executions such as request counts, latency, event publication counts, and JVM state.
+- **Tracing:** follows a single sampled execution path, including spans and parent–child relationships.
+- **Logs:** provide diagnostic context; trace ID/span ID or business keys help correlate records.
 
-Khi sampling production là `0.05`, một request không xuất hiện trên trace backend có thể đơn giản là **không được lấy mẫu**. Không kết luận module đã ngừng được gọi chỉ từ việc thiếu span.
+When production sampling is `0.05`, a request missing from the trace backend may simply have been **unsampled**. Do not conclude a module stopped being called solely from a missing span.
 
-Với metric sự kiện, dùng giá trị cardinality thấp như `environment`, `module.identifier` hoặc loại sự kiện khi instrumentation hỗ trợ; tránh đưa `orderId`, email khách hàng, UUID sự kiện thành **metric tag** vì gây tăng số tổ hợp nhãn và chi phí lưu trữ. Dùng mã nghiệp vụ trong log/trace theo chính sách bảo mật thích hợp để nối các lần retry dù trace ID thay đổi.
+For event metrics, use low-cardinality values such as `environment`, `module.identifier`, or event type when supported by instrumentation; avoid turning `orderId`, customer email, or event UUIDs into **metric tags**, as they multiply label combinations and storage costs. Use business keys in logs/traces under appropriate security policies to link retries even when trace IDs change.
 
-## 9. Biến môi trường, secret và thứ tự ưu tiên
+## 9. Environment Variables, Secrets, and Precedence
 
-Trong thực tế, một profile có thể triển khai lên nhiều namespace và cụm khác nhau. Thay vì commit địa chỉ collector cố định của mọi môi trường, nên truyền chúng qua cấu hình deploy.
+In practice, a single profile may be deployed across multiple namespaces and clusters. Rather than committing fixed collector addresses for every environment, supply them via deployment configuration.
 
-Ví dụ minh họa:
+Illustrative examples:
 
 ```text
 # Staging:
@@ -391,86 +391,86 @@ OTLP_TRACES_ENDPOINT=https://collector.example.internal/v1/traces
 TRACING_SAMPLING_PROBABILITY=0.05
 ```
 
-Các địa chỉ này **không phải endpoint có sẵn**; chỉ hoạt động khi hạ tầng thực tế có tên miền, collector, TLS và chính sách mạng tương ứng. Không đặt token trong biến URL hoặc source code.
+These addresses **are not ready-made endpoints**; they only work when real infrastructure provides the corresponding domains, collectors, TLS, and network policies. Never put tokens in URL variables or source code.
 
-Khi collector yêu cầu authentication, các property thuộc nhóm `management.otlp.tracing.headers` ở Spring Boot 3.5 có thể dùng để cấu hình header. Giá trị nhạy cảm nên được cung cấp từ secret manager hoặc nguồn runtime có kiểm soát. Với production, cần thêm chính sách retention và giới hạn chi phí ở collector/backend; Spring profile không tự thiết lập những phần đó.
+When the collector requires authentication, properties under `management.otlp.tracing.headers` in Spring Boot 3.5 can configure headers. Sensitive values should come from a secret manager or controlled runtime source. Production also requires retention policies and cost limits at the collector/backend; Spring profiles do not set those automatically.
 
-Nếu YAML đã sửa mà hành vi không đổi, hãy kiểm tra profile active và **nguồn cấu hình ưu tiên cao hơn** như biến môi trường hay command-line argument. Không mở công khai `/actuator/env` hoặc `/actuator/configprops` chỉ để chẩn đoán, vì chúng có thể chứa metadata hệ thống.
+If YAML changes have no effect, check the active profile and **higher-precedence configuration sources** such as environment variables or command-line arguments. Do not expose `/actuator/env` or `/actuator/configprops` publicly just to troubleshoot, as they can reveal system metadata.
 
-## 10. Quy trình xác minh theo môi trường
+## 10. Verification Workflow by Environment
 
-### Local: xác nhận hoạt động cơ bản
+### Local: Confirm Basic Operation
 
-1. Chạy collector, khởi động ứng dụng với profile `local`.
-2. Xác nhận `/actuator/health` và `/actuator/modulith` truy cập được ở cổng/đường dẫn dự kiến.
-3. Gọi luồng nghiệp vụ `order → inventory → payment`; tìm span ở backend.
-4. Phát một sự kiện như `OrderPlaced`; truy vấn meter liên quan qua `/actuator/metrics`.
-5. Thử listener bất đồng bộ; kiểm tra trace context và mã nghiệp vụ khi nó dùng trace khác.
-6. Đối chiếu module metadata với tài liệu module graph đã sinh ở test/build.
+1. Start the collector, then launch the application with the `local` profile.
+2. Confirm `/actuator/health` and `/actuator/modulith` are reachable on the expected port/path.
+3. Invoke the business flow `order → inventory → payment`; look up spans in the backend.
+4. Publish an event such as `OrderPlaced`; query the corresponding meter via `/actuator/metrics`.
+5. Test an async listener; inspect trace context and business keys if it runs in a separate trace.
+6. Compare module metadata against the module graph documentation generated during test/build.
 
-### Staging: xác nhận đường tích hợp
+### Staging: Confirm the Integration Pipeline
 
-1. Deploy cùng artifact với profile `staging`, truyền đúng URL collector.
-2. Kiểm tra collector nhận data; dashboard có nhãn môi trường staging.
-3. Dùng request thành công/thất bại, event listener và retry để kiểm tra spans, metrics, log.
-4. Kiểm tra security: ai được gọi `modulith`, `metrics` và `prometheus`, từ mạng nào.
-5. Kiểm tra khả năng quan sát khi tăng tải vừa phải; giám sát exporter/collector.
+1. Deploy the same artifact with the `staging` profile and pass the staging collector URL.
+2. Confirm the collector receives data and dashboards display the staging environment tag.
+3. Exercise success/failure requests, event listeners, and retries to verify spans, metrics, and logs.
+4. Audit security: who can reach `modulith`, `metrics`, and `prometheus`, and from which networks.
+5. Verify observability under moderate load; monitor exporter/collector behavior.
 
-### Production: xác nhận sau phát hành
+### Production: Post-Release Verification
 
-1. Xác nhận profile `production` và source của `OTLP_TRACES_ENDPOINT`, `TRACING_SAMPLING_PROBABILITY`.
-2. Kiểm tra endpoint quản trị không công khai ngoài kế hoạch; scraper hợp lệ vẫn lấy được metrics.
-3. Thực hiện smoke test nghiệp vụ có kiểm soát; xem health, counter, log và trace được lấy mẫu.
-4. Theo dõi độ trễ, tỷ lệ lỗi, event publications và collector ingest/error.
-5. Có quy trình nâng hoặc giảm sampling tạm thời khi điều tra và đưa trở lại mức bình thường.
+1. Confirm the `production` profile and the source of `OTLP_TRACES_ENDPOINT` and `TRACING_SAMPLING_PROBABILITY`.
+2. Verify management endpoints are not exposed outside plan; confirm authorized scrapers still collect metrics.
+3. Run a controlled business smoke test; check health, counters, logs, and sampled traces.
+4. Monitor latency, error rates, event publications, and collector ingest/errors.
+5. Keep a procedure ready to temporarily raise or lower sampling during incidents and restore normal levels afterward.
 
-| Tiêu chí đạt | Bằng chứng nên có |
+| Pass Criterion | Expected Evidence |
 | --- | --- |
-| Module metadata đúng | `/actuator/modulith` khi có quyền hoặc tài liệu module graph được sinh lại |
-| Tracing hoạt động | Trace đã tới backend, spans đúng với những thao tác có instrumentation |
-| Event metrics hoạt động | Meter xuất hiện sau khi phát sự kiện và được registry export |
-| Context propagation phù hợp | Quan hệ trace theo thiết kế hoặc business correlation rõ ràng |
-| Security đúng | Chỉ các endpoint/nguồn truy cập được cho phép |
-| Pipeline ổn định | Collector/exporter không mất dữ liệu bất thường |
+| Accurate module metadata | `/actuator/modulith` when authorized, or freshly generated module graph docs |
+| Tracing works | Traces reach backend; spans match instrumented operations |
+| Event metrics work | Meters appear after publishing events and are exported by the registry |
+| Proper context propagation | Trace relationships match design, or clear business correlation exists |
+| Proper security | Only authorized endpoints and network sources are permitted |
+| Stable pipeline | Collector/exporter do not drop data abnormally |
 
-## 11. Xử lý sự cố thường gặp
+## 11. Troubleshooting Common Issues
 
-| Triệu chứng | Khả năng | Cách kiểm tra |
+| Symptom | Possibilities | How to Check |
 | --- | --- | --- |
-| `/actuator/modulith` trả 404 | Thiếu starter, endpoint không expose, sai base path/profile | Kiểm tra classpath, exposure, active profile |
-| Endpoint trả 401/403 | Bị chặn bởi security policy | Kiểm tra quyền truy cập và `SecurityFilterChain` |
-| `/actuator/prometheus` trả 404 | Thiếu registry hoặc chưa expose | Kiểm tra `micrometer-registry-prometheus` và cấu hình |
-| Có JVM metrics, thiếu event metrics | Chưa có event, instrumentation thiếu hoặc tên meter khác version | Phát sự kiện thử và tra cứu meter name thực tế |
-| Backend không có trace | Sampling, thiếu bridge/exporter, collector không nhận, endpoint sai | Kiểm tra cả dependency, URL OTLP HTTP `/v1/traces`, network, collector log |
-| Có trace HTTP nhưng không thấy module spans | Ranh giới gọi chưa được instrument hoặc chưa đi qua trong lần chạy | Xem Modulith observability và thao tác thực thi |
-| Listener khác trace | Mất context qua executor/broker hoặc chạy retry sau đó | Kiểm tra task decorator, headers và event ID |
-| Production quá nhiều spans | Sampling cao hoặc span/cardinality quá nhiều | Kiểm tra cấu hình runtime, traffic, ingest |
-| Cổng Actuator riêng vẫn bị truy cập từ ngoài | Ingress/load balancer/firewall đang route cổng | Kiểm tra network policy và xác thực |
-| Telemetry staging lẫn production | Tag sai, URL collector/tenant sai | Kiểm tra profile, environment tag, routing/backend |
+| `/actuator/modulith` returns 404 | Missing starter, endpoint not exposed, wrong base path/profile | Check classpath, exposure, active profile |
+| Endpoint returns 401/403 | Blocked by security policy | Check access permissions and `SecurityFilterChain` |
+| `/actuator/prometheus` returns 404 | Missing registry or unexposed | Check `micrometer-registry-prometheus` and configuration |
+| JVM metrics exist, event metrics missing | No events yet, missing instrumentation, or different meter name in this version | Publish a test event and inspect actual meter names |
+| Backend has no traces | Sampling, missing bridge/exporter, collector not receiving, wrong endpoint | Check dependencies, OTLP HTTP URL `/v1/traces`, network, collector logs |
+| HTTP traces exist, no module spans | Boundary not instrumented or not traversed during run | Check Modulith observability and executed call path |
+| Listener has a different trace | Context lost across executor/broker or executed via later retry | Check task decorator, headers, and event IDs |
+| Too many spans in production | High sampling or excessive span/cardinality volume | Check runtime config, traffic, ingest |
+| Separate Actuator port still reachable externally | Ingress/load balancer/firewall routing the port | Check network policies and authentication |
+| Staging telemetry mixed with production | Wrong tags, wrong collector URL/tenant | Check profile, environment tag, routing/backend |
 
-Chẩn đoán pipeline theo thứ tự: **instrumentation → Observation/Tracing bridge → exporter → collector → backend → dashboard**. Không thấy dữ liệu ở bước cuối không đủ để khẳng định module nghiệp vụ gặp lỗi.
+Diagnose the pipeline in order: **instrumentation → Observation/Tracing bridge → exporter → collector → backend → dashboard**. Missing data at the final stage is not enough to claim a business module failed.
 
-## 12. Bài thực hành cuối bài
+## 12. End-of-Lesson Lab
 
-Cho ứng dụng `shop-modulith` gồm các module `order`, `inventory`, `payment` và `notification`. Hãy tạo một phương án observability có thể review:
+Given the `shop-modulith` application with `order`, `inventory`, `payment`, and `notification` modules, create a reviewable observability setup:
 
-1. Tạo bốn file YAML như bài, thay những cổng/endpoint minh họa bằng thông số môi trường học thực tế.
-2. Giải thích vì sao trong local `modulith` được expose, còn production mặc định không.
-3. Phát một request đặt hàng thành công và một request thanh toán thất bại; dùng trace xác định bước nào chạy và nơi phát sinh lỗi.
-4. Phát `OrderPlaced` và kiểm tra event counter. Vì sao counter publish không chứng minh listener thành công?
-5. Chuyển xử lý thông báo sang executor bất đồng bộ; kiểm tra mối liên hệ của các spans và giải thích cơ chế context propagation.
-6. Thay đổi sampling từ `1.0` sang `0.1` trong môi trường thử; so sánh số trace được lưu và metrics tổng hợp.
-7. Viết checklist deployment cho staging/production về biến môi trường, collector, bảo vệ endpoint, metrics, tracing, logs và khả năng rollback cấu hình.
+1. Create the four YAML files shown in the lesson, replacing illustrative ports/endpoints with parameters from your real learning environment.
+2. Explain why `modulith` is exposed in local, whereas production does not expose it by default.
+3. Send one successful order request and one failed payment request; use traces to determine which steps ran and where the error occurred.
+4. Publish `OrderPlaced` and inspect the event counter. Why does the publish counter not prove the listener succeeded?
+5. Move notification handling to an async executor; inspect span relationships and explain the context propagation mechanism.
+6. Change sampling from `1.0` to `0.1` in a test environment; compare stored trace counts against aggregate metrics.
+7. Write a deployment checklist for staging/production covering environment variables, collector, endpoint protection, metrics, tracing, logs, and config rollback capability.
 
-**Kết quả mong đợi:** bạn tạo được cấu hình theo môi trường, hiểu vai trò của từng dependency và endpoint, có bằng chứng observability hoạt động end-to-end, và biết kết hợp mô hình application module với traces, metrics, logs để kiểm tra hệ thống khi chạy.
+**Expected outcome:** you produce environment-specific configurations, understand each dependency and endpoint's role, collect end-to-end observability evidence, and know how to combine the application module model with traces, metrics, and logs to inspect a running system.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Modulith 1.4 — Production-ready Features](https://docs.spring.io/spring-modulith/reference/1.4/production-ready.html): Insight starter, Modulith Actuator, module traces và event metrics.
-- [Spring Modulith 1.4 — Compatibility Appendix](https://docs.spring.io/spring-modulith/reference/1.4/appendix.html): đối chiếu dòng Spring Boot và Modulith.
-- [Spring Boot 3.5 — Actuator Endpoints](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html): exposure, access và security.
-- [Spring Boot 3.5 — Metrics](https://docs.spring.io/spring-boot/3.5/reference/actuator/metrics.html): Micrometer registry và Prometheus.
-- [Spring Boot 3.5 — Tracing](https://docs.spring.io/spring-boot/3.5/reference/actuator/tracing.html): OpenTelemetry bridge, OTLP exporter và sampling.
-- [Spring Boot 3.5 — Observability](https://docs.spring.io/spring-boot/3.5/reference/actuator/observability.html): Observations và context propagation.
+- [Spring Modulith 1.4 — Production-ready Features](https://docs.spring.io/spring-modulith/reference/1.4/production-ready.html): Insight starter, Modulith Actuator, module traces, and event metrics.
+- [Spring Modulith 1.4 — Compatibility Appendix](https://docs.spring.io/spring-modulith/reference/1.4/appendix.html): matching Spring Boot and Modulith lines.
+- [Spring Boot 3.5 — Actuator Endpoints](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html): exposure, access, and security.
+- [Spring Boot 3.5 — Metrics](https://docs.spring.io/spring-boot/3.5/reference/actuator/metrics.html): Micrometer registry and Prometheus.
+- [Spring Boot 3.5 — Tracing](https://docs.spring.io/spring-boot/3.5/reference/actuator/tracing.html): OpenTelemetry bridge, OTLP exporter, and sampling.
+- [Spring Boot 3.5 — Observability](https://docs.spring.io/spring-boot/3.5/reference/actuator/observability.html): Observations and context propagation.
 
-Những giá trị sampling, cổng, hostname và profile ở đây là **mẫu học tập**. Với ứng dụng thật, cần kiểm tra API/config theo version, quyền truy cập, đường truyền telemetry và kết quả chạy trước khi sử dụng ở production.
+These sampling values, ports, hostnames, and profiles are **learning examples**. For a real application, verify version-specific APIs/config, access permissions, telemetry transport, and runtime test results before using in production.

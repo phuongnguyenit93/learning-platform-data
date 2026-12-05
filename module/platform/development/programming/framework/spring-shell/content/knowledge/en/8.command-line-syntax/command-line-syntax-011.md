@@ -1,39 +1,39 @@
-# Thông báo khi thiếu giá trị, thiếu đối số hoặc gặp tùy chọn lạ
+# Error Reporting for Missing Values, Missing Arguments, or Unknown Options
 
-## 1. Vì sao cần phân biệt các lỗi cú pháp?
+## 1. Why distinguish syntax errors?
 
-Khi gọi một command, người dùng có thể quên một option bắt buộc, gõ tên option nhưng bỏ quên giá trị, thiếu argument theo vị trí hoặc nhập sai tên option. Những lỗi này có nguyên nhân khác nhau và cần thông báo giúp người dùng sửa đúng phần đầu vào.
+When invoking a command, users may forget a required option, type an option name without a value, omit a positional argument, or misspell an option name. These errors have different causes and need messages that help users fix the exact part of the input that is wrong.
 
-Ví dụ, với command `user disable`:
+For example, with the command `user disable`:
 
-| Trường hợp | Lệnh minh họa | Ý nghĩa |
+| Case | Illustrative command | Meaning |
 |---|---|---|
-| Thiếu option bắt buộc | `user disable alice` | Chưa cung cấp `--reason`. |
-| Thiếu giá trị của option | `user disable alice --reason` | Có tên option nhưng không có giá trị theo sau. |
-| Thiếu argument | `user disable --reason="nghỉ việc"` | Chưa cung cấp tên người dùng ở vị trí đầu tiên. |
-| Tùy chọn lạ | `user disable alice --reason=x --reasn=y` | Tên option bị gõ sai hoặc không thuộc command. |
-| Sai kiểu dữ liệu | `report run --limit=abc` | Giá trị không chuyển đổi được thành kiểu mà tham số yêu cầu. |
+| Missing required option | `user disable alice` | `--reason` was not provided. |
+| Missing option value | `user disable alice --reason` | Option name is present without a following value. |
+| Missing argument | `user disable --reason="resigned"` | Username at the first position was not provided. |
+| Unknown option | `user disable alice --reason=x --reasn=y` | Option name is misspelled or does not belong to the command. |
+| Invalid data type | `report run --limit=abc` | Value cannot be converted to the type required by the parameter. |
 
-Không nên gộp tất cả thành thông báo chung như “lệnh không hợp lệ”. Thông báo tốt nên chỉ ra tên option hoặc argument, nêu điều kiện cần thỏa mãn và gợi ý cách xem cú pháp.
+Do not collapse all of these into a generic message like "invalid command". A helpful message should point out the option or argument name, state the condition that must be met, and suggest how to view the syntax.
 
-## 2. Spring Shell xử lý dòng lệnh như thế nào?
+## 2. How does Spring Shell process a command line?
 
-Trong Spring Shell 4.x, parser chuyển dòng văn bản thành một đối tượng `ParsedInput`, gồm tên command, subcommand, danh sách option và danh sách argument. Command executor tra cứu command trong registry, sau đó adapter ánh xạ dữ liệu đã phân tích vào các tham số của phương thức `@Command`.
+In Spring Shell 4.x, the parser transforms a text line into a `ParsedInput` object containing the command name, subcommands, option list, and argument list. The command executor looks up the command in the registry, and then the adapter maps the parsed data onto the parameters of the `@Command` method.
 
 ~~~mermaid
 flowchart TD
-    A[Người dùng nhập dòng lệnh] --> B[CommandParser]
+    A[User enters command line] --> B[CommandParser]
     B --> C[ParsedInput: command, options, arguments]
-    C --> D[CommandRegistry tìm command]
-    D --> E[Adapter ánh xạ tham số Java]
-    E --> F[Bean Validation và chuyển đổi kiểu]
-    F --> G{Đầu vào hợp lệ?}
-    G -->|Có| H[Gọi phương thức command]
-    G -->|Không| I[Thông báo lỗi / Usage error]
-    H --> J[Output và ExitStatus]
+    C --> D[CommandRegistry finds command]
+    D --> E[Adapter maps Java parameters]
+    E --> F[Bean Validation and type conversion]
+    F --> G{Valid input?}
+    G -->|Yes| H[Invoke command method]
+    G -->|No| I[Error message / Usage error]
+    H --> J[Output and ExitStatus]
 ~~~
 
-Parser mặc định hỗ trợ hai cách truyền option:
+The default parser supports two ways to pass options:
 
 ~~~text
 --key=value
@@ -42,13 +42,13 @@ Parser mặc định hỗ trợ hai cách truyền option:
 -k value
 ~~~
 
-Option và argument có thể xuất hiện theo thứ tự khác nhau. Argument được đánh chỉ số từ `0` theo thứ tự các argument, không tính option. Để tránh nhầm lẫn khi có nhiều tham số, nên ưu tiên option có tên.
+Options and arguments can appear in different orders. Arguments are indexed starting at `0` in argument order, excluding options. To avoid confusion when there are multiple parameters, prefer named options.
 
-Option thông thường cần một giá trị, có thể đặt sau dấu `=` hoặc ở token kế tiếp. Option kiểu `boolean` hoặc `Boolean` là ngoại lệ: có thể dùng như một cờ, ví dụ `--notify` đặt giá trị thành `true`; cũng có thể truyền tường minh `--notify=false` hoặc `--notify false`. Nếu token tiếp theo của boolean không phải `true` hoặc `false`, token đó được xem là argument. Tên option ngắn không thể ghép thành nhóm như `-abc`; hãy truyền từng option riêng.
+Ordinary options require a value, placed after `=` or in the next token. Options of type `boolean` or `Boolean` are an exception: they can be used as a flag, e.g., `--notify` sets the value to `true`, or passed explicitly as `--notify=false` or `--notify false`. If the token following a boolean option is neither `true` nor `false`, that token is treated as an argument. Short option names cannot be bundled into groups like `-abc`; pass each option separately.
 
-## 3. Khai báo đầu vào có quy tắc rõ ràng
+## 3. Declaring inputs with explicit rules
 
-Ví dụ sau khai báo command có một argument bắt buộc là tên người dùng, một option bắt buộc là lý do và một option boolean có giá trị mặc định:
+The following example declares a command with one required argument for the username, one required option for the reason, and one boolean option with a default value:
 
 ~~~java
 package com.example.users;
@@ -71,26 +71,26 @@ public class UserCommands {
 
     @Command(
             name = "user disable",
-            description = "Vô hiệu hóa một tài khoản",
+            description = "Disable an account",
             group = "User Management",
-            help = "Cú pháp: user disable <username> --reason=<text> [--notify=true|false]")
+            help = "Usage: user disable <username> --reason=<text> [--notify=true|false]")
     public String disable(
-            @Argument(index = 0, description = "Tên tài khoản")
+            @Argument(index = 0, description = "Account username")
             @NotBlank String username,
             @Option(longName = "reason", required = true,
-                    description = "Lý do vô hiệu hóa")
+                    description = "Reason for disabling")
             @NotBlank String reason,
             @Option(longName = "notify", defaultValue = "false",
-                    description = "Gửi thông báo cho người dùng")
+                    description = "Send notification to user")
             boolean notify,
             CommandContext context) {
 
         rejectUnknownOptions(context);
 
-        // Trong ứng dụng thực tế, gọi UserService để thực hiện nghiệp vụ.
-        return "Đã vô hiệu hóa tài khoản " + username
-                + ". Lý do: " + reason
-                + ". Gửi thông báo: " + notify;
+        // In a real application, call UserService to execute business logic.
+        return "Disabled account " + username
+                + ". Reason: " + reason
+                + ". Notify: " + notify;
     }
 
     private void rejectUnknownOptions(CommandContext context) {
@@ -106,151 +106,151 @@ public class UserCommands {
                     .map(name -> name.length() == 1 ? "-" + name : "--" + name)
                     .collect(java.util.stream.Collectors.joining(", "));
             throw new IllegalArgumentException(
-                    "Tùy chọn không được hỗ trợ: " + names
-                            + ". Dùng 'help user disable' để xem cú pháp.");
+                    "Unsupported option: " + names
+                            + ". Use 'help user disable' to view syntax.");
         }
     }
 }
 ~~~
 
-Để các annotation Bean Validation như `@NotBlank` hoạt động trong ứng dụng Spring Boot, hãy thêm implementation Bean Validation, thường là dependency `spring-boot-starter-validation`. Spring Shell tích hợp validation trên các tham số command và thực hiện kiểm tra trước khi gọi phương thức.
+For Bean Validation annotations such as `@NotBlank` to work in a Spring Boot application, add a Bean Validation implementation, typically the `spring-boot-starter-validation` dependency. Spring Shell integrates validation on command parameters and checks constraints before invoking the method.
 
-Có ba chi tiết quan trọng trong ví dụ:
+There are three important details in this example:
 
-- `@Option(required = true)` yêu cầu người dùng cung cấp option `--reason`. Nếu bỏ option, command không có đủ đầu vào theo khai báo.
-- `@NotBlank` kiểm tra cả trường hợp giá trị rỗng hoặc chỉ chứa khoảng trắng. `--reason=""` là một giá trị đã được truyền, nhưng giá trị đó không hợp lệ.
-- `@Argument` không có thuộc tính `required`. Nếu argument cần có nội dung, hãy đặt ràng buộc như `@NotBlank` hoặc kiểm tra thủ công. Có thể đặt `defaultValue` nếu argument thực sự được phép bỏ qua.
+- `@Option(required = true)` requires the user to provide the `--reason` option. If the option is omitted, the command lacks sufficient input according to its declaration.
+- `@NotBlank` also checks for empty or whitespace-only values. `--reason=""` passes a value, but that value is invalid.
+- `@Argument` has no `required` attribute. If an argument must have content, add a constraint such as `@NotBlank` or check manually. You can set `defaultValue` if the argument is genuinely allowed to be omitted.
 
-Ví dụ hợp lệ:
+Valid examples:
 
 ~~~text
-shell:>user disable alice --reason="nghỉ việc" --notify=true
-Đã vô hiệu hóa tài khoản alice. Lý do: nghỉ việc. Gửi thông báo: true
+shell:>user disable alice --reason="resigned" --notify=true
+Disabled account alice. Reason: resigned. Notify: true
 
-shell:>user disable alice --reason="nghỉ việc" --notify
-Đã vô hiệu hóa tài khoản alice. Lý do: nghỉ việc. Gửi thông báo: true
+shell:>user disable alice --reason="resigned" --notify
+Disabled account alice. Reason: resigned. Notify: true
 ~~~
 
-## 4. Thiếu option bắt buộc
+## 4. Missing required option
 
-Một option có thể được đánh dấu bắt buộc bằng `required = true` trong `@Option`. Khi người dùng không truyền option đó, Spring Shell báo lỗi sử dụng và không thực hiện phần nghiệp vụ của command.
+An option can be marked required with `required = true` in `@Option`. When the user omits that option, Spring Shell reports a usage error and does not execute the command's business logic.
 
-Với command ở trên, lệnh sau thiếu `--reason`:
+With the command above, the following command is missing `--reason`:
 
 ~~~text
 shell:>user disable alice --notify=true
 ~~~
 
-Thông báo có thể có dạng:
+The message may look like:
 
 ~~~text
-Thiếu option bắt buộc: --reason
+Missing required option: --reason
 ~~~
 
-Đây là nội dung minh họa ý nghĩa lỗi; câu chữ cụ thể phụ thuộc phiên bản, adapter và result handler đang dùng. Điểm cần giữ là thông báo nêu đúng tên option còn thiếu.
+This text illustrates the error meaning; exact wording depends on the version, adapter, and result handler in use. What matters is that the message identifies the exact missing option name.
 
-Không nên đặt `required = true` cho option đồng thời mong người dùng có thể bỏ qua vì đã có `defaultValue`. Hãy chọn một chính sách rõ ràng:
+Do not set `required = true` on an option while also expecting users to omit it because `defaultValue` is set. Pick a clear policy:
 
-- Option bắt buộc: dùng `required = true`, không đặt giá trị mặc định.
-- Option tùy chọn: để `required` ở giá trị mặc định `false`, có thể cung cấp `defaultValue`.
+- Required option: use `required = true` without a default value.
+- Optional option: leave `required` at its default `false`, optionally providing `defaultValue`.
 
-Nếu command cần biết người dùng có thực sự nhập option hay không, hãy kiểm tra trạng thái option trong `CommandContext` thay vì chỉ so sánh giá trị sau khi đã áp dụng mặc định.
+If a command needs to know whether the user actually entered the option, inspect option state in `CommandContext` rather than merely comparing the value after defaults have been applied.
 
-## 5. Thiếu giá trị của option
+## 5. Missing option value
 
-Thiếu option và thiếu giá trị của option là hai lỗi khác nhau. Ví dụ:
+Missing an option and missing an option's value are two different errors. For example:
 
 ~~~text
 user disable alice
 ~~~
 
-không có option `--reason`; còn:
+does not include the `--reason` option; whereas:
 
 ~~~text
 user disable alice --reason
 ~~~
 
-có tên option nhưng không có giá trị được cung cấp rõ ràng.
+includes the option name without an explicitly provided value.
 
-Theo cú pháp Spring Shell 4.x, option được viết với giá trị ngay sau dấu `=` hoặc ở token kế tiếp. Nếu dùng dạng cách trắng và bỏ quên giá trị, token tiếp theo có thể bị parser tiêu thụ như giá trị của option. Vì vậy, trong script nên ưu tiên dạng `--key=value`, đặc biệt với option có nhiều giá trị hoặc giá trị có thể bắt đầu bằng dấu gạch ngang.
+Under Spring Shell 4.x syntax, options are written with the value right after `=` or in the next token. If you use the space-separated form and forget the value, the next token may be consumed by the parser as the option's value. Therefore, prefer `--key=value` in scripts, especially for options taking multiple values or values that might start with a hyphen.
 
-Một giá trị rỗng được đặt tường minh, ví dụ:
+An explicitly passed empty value, for example:
 
 ~~~text
 user disable alice --reason=""
 ~~~
 
-khác với việc bỏ hẳn giá trị. Trường hợp này được chuyển vào tham số rồi bị `@NotBlank` từ chối. Thông báo validation thường chỉ rõ tham số nào không thỏa điều kiện, ví dụ:
+is different from omitting the value altogether. This case is passed into the parameter and then rejected by `@NotBlank`. Validation messages usually pinpoint which parameter failed the constraint, for example:
 
 ~~~text
 The following constraints were not met:
     --reason: must not be blank
 ~~~
 
-Với giá trị có khoảng trắng, đặt toàn bộ giá trị trong dấu nháy đơn hoặc nháy kép:
+For values containing spaces, enclose the entire value in single or double quotes:
 
 ~~~text
-user disable alice --reason="nghỉ việc theo yêu cầu"
+user disable alice --reason="resigned upon request"
 ~~~
 
-Nếu giá trị cần chứa chính dấu nháy đang dùng để bao quanh, hãy escape dấu nháy đó bằng `\` hoặc chọn loại dấu nháy còn lại. Một dấu nháy không cân bằng cũng là lỗi cú pháp đầu vào.
+If a value needs to contain the same quote character used to enclose it, escape that quote with `\` or choose the other quote type. Unbalanced quotes are also an input syntax error.
 
-## 6. Thiếu argument theo vị trí
+## 6. Missing positional argument
 
-Argument là giá trị không có tên option và được ánh xạ theo chỉ số. Với khai báo:
+Arguments are values without option names and are mapped by index. With the declaration:
 
 ~~~java
-@Argument(index = 0, description = "Tên tài khoản")
+@Argument(index = 0, description = "Account username")
 @NotBlank String username
 ~~~
 
-giá trị đầu tiên sau tên command được ánh xạ vào `username`. Khi gọi:
+the first value after the command name is mapped to `username`. When invoking:
 
 ~~~text
-shell:>user disable --reason="nghỉ việc"
+shell:>user disable --reason="resigned"
 ~~~
 
-argument `username` bị thiếu. Vì tham số được đánh dấu `@NotBlank`, validation từ chối giá trị null hoặc chuỗi trống trước khi thân phương thức chạy.
+the `username` argument is missing. Because the parameter is annotated with `@NotBlank`, validation rejects null or empty strings before the method body runs.
 
-Thông báo minh họa:
+Illustrative message:
 
 ~~~text
 The following constraints were not met:
     username: must not be blank
 ~~~
 
-Đừng tự thêm `required = true` vào `@Argument`: annotation này không có thuộc tính đó. Dùng `@NotBlank`, `@NotNull`, `@Size` hoặc kiểm tra nghiệp vụ phù hợp với kiểu dữ liệu. Nếu argument thực sự tùy chọn, khai báo `defaultValue` và xử lý giá trị mặc định một cách tường minh.
+Do not add `required = true` to `@Argument`: that annotation does not have that attribute. Use `@NotBlank`, `@NotNull`, `@Size`, or business checks appropriate for the data type. If the argument is genuinely optional, declare `defaultValue` and handle the default explicitly.
 
-Khi command nhận một danh sách argument, dùng `@Arguments` trên mảng hoặc collection. Có thể giới hạn số argument bằng thuộc tính `arity`; nếu command cần ít nhất một phần tử, hãy kiểm tra trường hợp collection rỗng trước khi xử lý.
+When a command accepts a list of arguments, use `@Arguments` on an array or collection. You can limit the number of arguments with the `arity` attribute; if the command requires at least one element, check for an empty collection before processing.
 
-## 7. Gặp tùy chọn lạ hoặc gõ sai tên option
+## 7. Encountering unknown options or misspelled option names
 
-Một lỗi phổ biến là gõ sai tên option, ví dụ `--reasn` thay vì `--reason`. Tùy chọn lạ là tên không nằm trong danh sách option mà command công bố. Đây không phải lỗi “không tìm thấy command”: tên command vẫn đúng, nhưng phần đầu vào phía sau không khớp hợp đồng của command.
+A common mistake is misspelling an option name, such as `--reasn` instead of `--reason`. An unknown option is a name not in the option list declared by the command. This is not a "command not found" error: the command name is still valid, but the trailing input does not match the command's contract.
 
-Trong Spring Shell 4.x, `CommandContext` cung cấp `parsedInput()` để đọc các option mà parser đã nhận. Ví dụ trong phần 3 so sánh các tên option được nhập với danh sách `SUPPORTED_OPTIONS`, rồi ném lỗi có nội dung rõ ràng nếu phát hiện tên lạ. Kết quả minh họa:
+In Spring Shell 4.x, `CommandContext` provides `parsedInput()` to read the options the parser received. The example in section 3 compares entered option names against `SUPPORTED_OPTIONS` and throws an exception with a clear message if an unknown name is found. Illustrative output:
 
 ~~~text
-shell:>user disable alice --reason="nghỉ việc" --reasn=x
-Tùy chọn không được hỗ trợ: --reasn. Dùng 'help user disable' để xem cú pháp.
+shell:>user disable alice --reason="resigned" --reasn=x
+Unsupported option: --reasn. Use 'help user disable' to view syntax.
 ~~~
 
-Đây là bước kiểm tra tường minh của ứng dụng khi đầu vào đã được phân tích và phương thức command được gọi. Một parser hoặc adapter cũng có thể từ chối option không được khai báo trước khi phương thức chạy; trong trường hợp đó, thông báo mặc định của shell sẽ xuất hiện và đoạn kiểm tra trong phương thức không được thực thi. Nếu ứng dụng cần chính sách parsing thống nhất trên toàn shell, Spring Shell 4.x cho phép thay parser mặc định bằng cách triển khai `CommandParser` và đăng ký parser tùy chỉnh thành Spring bean.
+This is an explicit application check after input has been parsed and the command method is invoked. A parser or adapter may also reject undeclared options before the method runs; in that case, the shell's default message appears and the check inside the method is not executed. If the application needs a uniform parsing policy across the entire shell, Spring Shell 4.x allows replacing the default parser by implementing `CommandParser` and registering the custom parser as a Spring bean.
 
-Khi viết kiểm tra tên option thủ công:
+When writing manual option-name checks:
 
-- Lấy option đã phân tích từ `context.parsedInput().options()`.
-- So sánh tên dài hoặc tên ngắn với các option command cho phép.
-- Báo tất cả tên lạ trong cùng một thông báo nếu có thể.
-- Gợi ý `help <command>` để người dùng xem tên hợp lệ.
-- Không âm thầm bỏ qua option lạ, vì một lỗi chính tả có thể khiến command chạy với giá trị mặc định ngoài ý muốn.
+- Retrieve parsed options from `context.parsedInput().options()`.
+- Compare long names or short names against the options permitted by the command.
+- Report all unknown names in a single message if possible.
+- Suggest `help <command>` so users can see valid names.
+- Do not silently ignore unknown options, because a typo could cause the command to run with an unintended default value.
 
-Nếu command có tên option ngắn, phải đưa cả tên ngắn vào danh sách cho phép. Không chỉ so sánh `longName()` rồi bỏ qua trường hợp option dùng một ký tự.
+If the command defines short option names, include those short names in the allowed list as well. Do not check only `longName()` and overlook single-character options.
 
-## 8. Sai kiểu dữ liệu và vi phạm validation
+## 8. Wrong data types and validation violations
 
-Ngay cả khi tên option đúng và giá trị đã được cung cấp, dữ liệu vẫn có thể không hợp lệ.
+Even when the option name is valid and a value has been provided, the data can still be invalid.
 
-Ví dụ, một command nhận giới hạn số bản ghi:
+For example, a command accepting a record limit:
 
 ~~~java
 import jakarta.validation.constraints.Max;
@@ -258,50 +258,50 @@ import jakarta.validation.constraints.Min;
 import org.springframework.shell.core.command.annotation.Command;
 import org.springframework.shell.core.command.annotation.Option;
 
-@Command(name = "report run", description = "Chạy báo cáo")
+@Command(name = "report run", description = "Run report")
 public String run(
         @Option(longName = "limit", defaultValue = "100")
         @Min(1) @Max(1000) int limit) {
-    return "Đang tạo báo cáo với tối đa " + limit + " bản ghi";
+    return "Generating report with at most " + limit + " records";
 }
 ~~~
 
-Các trường hợp khác nhau:
+Different cases:
 
-| Đầu vào | Lỗi |
+| Input | Error |
 |---|---|
-| `report run --limit=abc` | Không chuyển được chuỗi `abc` thành `int`. |
-| `report run --limit=0` | Chuyển đổi thành công nhưng vi phạm `@Min(1)`. |
-| `report run --limit=5000` | Chuyển đổi thành công nhưng vi phạm `@Max(1000)`. |
-| `report run` | Dùng giá trị mặc định `100`. |
+| `report run --limit=abc` | Cannot convert string `abc` to `int`. |
+| `report run --limit=0` | Conversion succeeds, but violates `@Min(1)`. |
+| `report run --limit=5000` | Conversion succeeds, but violates `@Max(1000)`. |
+| `report run` | Uses default value `100`. |
 
-Chuyển đổi kiểu và validation là hai bước khác nhau. Chuyển đổi xác nhận dữ liệu có thể biểu diễn bằng kiểu Java; validation xác nhận giá trị đó có nằm trong miền nghiệp vụ được chấp nhận hay không.
+Type conversion and validation are two distinct steps. Conversion verifies that data can be represented as the Java type; validation verifies whether that value lies within the accepted business domain.
 
-## 9. Viết thông báo lỗi có thể hành động
+## 9. Writing actionable error messages
 
-Thông báo lỗi nên cho người dùng biết điều gì cần sửa. Một mẫu hữu ích là:
-
-~~~text
-Lỗi: <vấn đề cụ thể>
-Cách sửa: <cú pháp hoặc giá trị được chấp nhận>
-Trợ giúp: help <tên-command>
-~~~
-
-Ví dụ:
+Error messages should tell the user what needs to be fixed. A useful pattern is:
 
 ~~~text
-Lỗi: thiếu option bắt buộc --reason.
-Cách sửa: user disable <username> --reason=<text>.
-Trợ giúp: help user disable
+Error: <specific problem>
+Fix: <accepted syntax or value>
+Help: help <command-name>
 ~~~
 
-Với lỗi validation, nêu tên tham số và điều kiện cần thỏa mãn, ví dụ “`--limit` phải nằm trong khoảng 1 đến 1000”. Với lỗi chuyển đổi kiểu, nói rõ kiểu mong đợi, ví dụ “`--limit` cần là số nguyên”. Với option lạ, nhắc lại tên đã nhập và chỉ ra các tên hợp lệ nếu danh sách ngắn.
+Example:
 
-Không đưa stack trace, thông tin kết nối, token hoặc dữ liệu nhạy cảm vào thông báo thông thường. Có thể ghi chi tiết kỹ thuật vào log và để chế độ debug hỗ trợ chẩn đoán khi phát triển.
+~~~text
+Error: missing required option --reason.
+Fix: user disable <username> --reason=<text>.
+Help: help user disable
+~~~
 
-### Ánh xạ ngoại lệ sang trạng thái sử dụng
+For validation errors, state the parameter name and the constraint to satisfy, such as "`--limit` must be between 1 and 1000". For type conversion errors, state the expected type, such as "`--limit` must be an integer". For unknown options, repeat the entered name and list valid names if the list is short.
 
-`ExitStatusExceptionMapper` ánh xạ ngoại lệ phát sinh trong quá trình thực thi command sang `ExitStatus` và thông báo phù hợp. Ví dụ sau coi `IllegalArgumentException` do kiểm tra đầu vào là lỗi sử dụng:
+Do not expose stack traces, connection details, tokens, or sensitive data in regular messages. Technical details can be written to logs, with debug mode assisting diagnostics during development.
+
+### Mapping exceptions to usage status
+
+`ExitStatusExceptionMapper` maps exceptions thrown during command execution to an appropriate `ExitStatus` and message. The following example treats `IllegalArgumentException` from input checks as a usage error:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -328,54 +328,54 @@ class CliErrorConfiguration {
 }
 ~~~
 
-Tham chiếu mapper trong `@Command`:
+Reference the mapper in `@Command`:
 
 ~~~java
 @Command(
         name = "user disable",
-        description = "Vô hiệu hóa một tài khoản",
+        description = "Disable an account",
         exitStatusExceptionMapper = "cliExitStatusMapper")
 ~~~
 
-Mã `2` trong ví dụ là quy ước của ứng dụng, không phải mã bắt buộc cho mọi lỗi sử dụng trong tất cả ứng dụng Spring Shell. Hãy công bố bảng mã thoát của CLI và giữ nó ổn định cho script. Mapper này xử lý ngoại lệ trong quá trình thực thi command; các lỗi cú pháp hoặc lỗi phân tích đầu vào có thể được shell xử lý ở giai đoạn trước đó.
+Code `2` in the example is an application convention, not a mandatory code for all usage errors across all Spring Shell applications. Publish your CLI's exit code table and keep it stable for scripts. This mapper handles exceptions during command execution; syntax or input parsing errors may be handled by the shell at an earlier stage.
 
-## 10. Dùng help và kiểm thử các trường hợp lỗi
+## 10. Using help and testing error cases
 
-Lệnh built-in `help` giúp người dùng xem danh sách command và chi tiết cú pháp:
+The built-in `help` command lets users inspect the command list and syntax details:
 
 ~~~text
 shell:>help
 shell:>help user disable
 ~~~
 
-Thông tin trợ giúp nên mô tả option bắt buộc, kiểu dữ liệu, giá trị mặc định và argument theo vị trí. Thuộc tính `description` và `help` trong `@Command`, cùng mô tả trên `@Option` và `@Argument`, giúp tài liệu được sinh từ chính khai báo command.
+Help information should describe required options, data types, default values, and positional arguments. The `description` and `help` attributes on `@Command`, along with descriptions on `@Option` and `@Argument`, allow documentation to be generated directly from command declarations.
 
-Kiểm thử command nên bao gồm cả đầu vào đúng và sai:
+Command tests should cover both valid and invalid inputs:
 
-1. Đầu vào hợp lệ: command được gọi và trả output mong muốn.
-2. Thiếu option bắt buộc: thông báo chỉ ra đúng tên option còn thiếu.
-3. Option không có giá trị: command không thực hiện nghiệp vụ với dữ liệu bị thiếu.
-4. Giá trị rỗng hoặc chỉ có khoảng trắng: Bean Validation từ chối theo ràng buộc.
-5. Thiếu argument: thông báo chỉ rõ tham số vị trí cần có.
-6. Option lạ: tên gõ sai được phát hiện và hướng dẫn cách xem help.
-7. Sai kiểu hoặc ngoài miền hợp lệ: thông báo chỉ rõ kiểu hoặc giới hạn mong đợi.
-8. Chế độ non-interactive: xác nhận command trả mã thoát khác `0` khi đầu vào không hợp lệ.
+1. Valid input: command is invoked and returns expected output.
+2. Missing required option: message identifies the exact missing option name.
+3. Option without value: command does not execute business logic with missing data.
+4. Empty or whitespace-only value: Bean Validation rejects it per constraints.
+5. Missing argument: message specifies the required positional parameter.
+6. Unknown option: misspelled name is detected and guidance to check help is shown.
+7. Wrong type or out-of-range value: message specifies expected type or bounds.
+8. Non-interactive mode: verify the command returns a non-zero exit code on invalid input.
 
-Spring Shell cung cấp `@ShellTest`, `ShellTestClient` và `ShellAssertions` để gửi command và kiểm tra nội dung màn hình. Với kiểm tra hợp đồng, nên xác nhận cả nội dung thông báo lẫn việc phương thức nghiệp vụ không bị gọi khi đầu vào không hợp lệ. Với lỗi option lạ được kiểm tra bằng `CommandContext`, thêm trường hợp có tên option dài sai chính tả và trường hợp dùng tên ngắn không được hỗ trợ.
+Spring Shell provides `@ShellTest`, `ShellTestClient`, and `ShellAssertions` to send commands and assert screen output. For contract tests, verify both the message content and that business methods are not invoked when input is invalid. For unknown-option checks using `CommandContext`, include tests with misspelled long option names and unsupported short option names.
 
-## 11. Khi nào cần thay parser mặc định?
+## 11. When should you replace the default parser?
 
-Hầu hết ứng dụng có thể dùng parser mặc định và khai báo option/argument rõ ràng. Chỉ nên thay parser khi cú pháp chung của ứng dụng có yêu cầu đặc biệt, chẳng hạn cách nhóm token, quy tắc quoting riêng hoặc chính sách nghiêm ngặt về token chưa được nhận diện.
+Most applications can use the default parser and declare clear options and arguments. Replace the parser only when your application's overall syntax has special requirements, such as custom token grouping, custom quoting rules, or a strict policy regarding unrecognized tokens.
 
-Spring Shell 4.x cung cấp interface `CommandParser` với phương thức `parse(String)` trả về `ParsedInput`. Có thể triển khai parser riêng và đăng ký thành bean trong Spring context. Parser tùy chỉnh phải giữ đúng cấu trúc dữ liệu command, option và argument mà command executor cần; vì vậy cần kiểm thử kỹ các trường hợp có khoảng trắng, dấu nháy, dấu gạch ngang, boolean, option thiếu giá trị và argument theo vị trí.
+Spring Shell 4.x provides the `CommandParser` interface with the `parse(String)` method returning `ParsedInput`. You can implement a custom parser and register it as a bean in the Spring context. A custom parser must preserve the command, option, and argument data structures expected by the command executor; therefore, thoroughly test cases with spaces, quotes, hyphens, booleans, options missing values, and positional arguments.
 
-Đừng thay parser chỉ để sửa một thông báo. Trước tiên, khai báo đúng `required`, `defaultValue`, `@Argument`, validation và help. Dùng parser tùy chỉnh khi chính sách phân tích token thực sự khác với quy tắc mặc định.
+Do not replace the parser just to tweak a single message. First, properly declare `required`, `defaultValue`, `@Argument`, validation, and help. Use a custom parser when token-parsing policy genuinely differs from default rules.
 
-## Kết luận
+## Conclusion
 
-Thông báo lỗi tốt bắt đầu từ việc phân biệt đúng nguyên nhân: thiếu option bắt buộc, thiếu giá trị của option, thiếu argument, tên option không được hỗ trợ, sai kiểu hoặc vi phạm validation. Spring Shell 4.x cung cấp `@Option`, `@Argument`, Bean Validation, `CommandContext`, `ParsedInput` và `CommandParser` để xây dựng quy tắc đầu vào rõ ràng. Hãy khai báo yêu cầu ngay trên tham số, đưa ra thông báo có thể hành động, kiểm thử từng trường hợp lỗi và giữ mã thoát nhất quán để cả người dùng lẫn script đều biết cách xử lý.
+Good error reporting starts with accurately distinguishing the root cause: missing required option, missing option value, missing argument, unsupported option name, wrong type, or validation failure. Spring Shell 4.x provides `@Option`, `@Argument`, Bean Validation, `CommandContext`, `ParsedInput`, and `CommandParser` to build clear input rules. Declare requirements directly on parameters, provide actionable messages, test every error case, and keep exit codes consistent so both users and scripts know how to respond.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell 4.x – Command Syntax](https://docs.spring.io/spring-shell/reference/commands/syntax.html)
 - [Spring Shell 4.x – Option Validation](https://docs.spring.io/spring-shell/reference/commands/validation.html)

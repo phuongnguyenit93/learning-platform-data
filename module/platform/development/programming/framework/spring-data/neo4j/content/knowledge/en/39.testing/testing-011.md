@@ -1,12 +1,12 @@
-# Kiểm thử save dữ liệu được tải một phần và bảo toàn liên kết
+# Testing Saving Partially Loaded Data and Preserving Relationships
 
-Trong Spring Data Neo4j (SDN), `save(entity)` đồng bộ graph trong Neo4j với trạng thái object Java được truyền vào. Đây không phải thao tác cập nhật một vài field theo kiểu HTTP PATCH. Khi lưu một node đã tồn tại, SDN có thể xóa các relationship thuộc một loại được khai báo trong domain model rồi tạo lại chúng theo những relationship hiện diện trong object. Vì vậy, nếu ứng dụng chỉ tải một phần graph, sửa một thuộc tính rồi lưu lại object đó, các relationship chưa được tải có nguy cơ bị xóa hoặc thay đổi ngoài ý muốn.
+In Spring Data Neo4j (SDN), `save(entity)` synchronizes the graph in Neo4j with the state of the passed Java object. It is not an HTTP PATCH-style partial field update. When saving an existing node, SDN may delete relationships of types declared in the domain model and recreate them according to the relationships present on the object. Consequently, if the application loads only part of a graph, modifies one property, and saves that object back, unloaded relationships risk being deleted or altered unexpectedly.
 
-Bài học này tập trung vào cách tái hiện lỗi, viết integration test kiểm tra trạng thái graph sau khi lưu và chọn đúng cách cập nhật khi chỉ có một phần dữ liệu. Mục tiêu là bảo đảm các node liên quan, relationship và property trên relationship vẫn được giữ nguyên khi một thay đổi chỉ nhắm tới một phần aggregate.
+This lesson focuses on reproducing that bug, writing integration tests that verify graph state after saving, and choosing the right update strategy when only partial data is available. The goal is to ensure related nodes, relationships, and relationship properties remain intact when a change targets only part of an aggregate.
 
-## 1. Vì sao save một entity tải một phần có thể làm mất relationship?
+## 1. Why Can Saving a Partially Loaded Entity Lose Relationships?
 
-Giả sử graph có cấu trúc:
+Suppose the graph has this structure:
 
 ```text
                  (:Person {code: "P-2"})
@@ -21,36 +21,36 @@ Giả sử graph có cấu trúc:
        +--[:MEMBER_OF]--> (:Team {code: "T-1"})
 ```
 
-Node `P-1` có hai relationship `KNOWS` và một relationship `MEMBER_OF`. Người dùng chỉ muốn đổi tên `P-1`. Nếu service tạo một object mới chỉ chứa `code` và `name`, các collection relationship trong object có thể đang rỗng hoặc không được khởi tạo. Khi gọi `repository.save(partialPerson)`, SDN không biết rằng các relationship đó chưa được tải và cần được giữ lại. Nó xử lý object như trạng thái graph mà ứng dụng muốn lưu.
+Node `P-1` has two `KNOWS` relationships and one `MEMBER_OF` relationship. A user only wants to rename `P-1`. If a service constructs a new object containing only `code` and `name`, the relationship collections on the object may be empty or uninitialized. When `repository.save(partialPerson)` is called, SDN has no way to know those relationships were unloaded and meant to be preserved. It treats the object as the desired graph state to save.
 
-Tài liệu SDN mô tả quá trình save theo hướng đồng bộ graph: cập nhật node, xóa các relationship của loại được ánh xạ, rồi tạo lại các relationship được biểu diễn trong object. Tài liệu cũng khuyến nghị tránh load, manipulate và save các subgraph vì các relationship có thể bị loại khỏi database.
+SDN documentation describes saving as graph synchronization: updating the node, deleting relationships of mapped types, and recreating the relationships represented on the object. The documentation also advises against loading, manipulating, and saving subgraphs because relationships can be dropped from the database.
 
-Điểm cần nhớ: **một object Java không chứa relationship không có nghĩa graph không có relationship đó**. Khi object chỉ là một phần dữ liệu, đừng dùng nó làm toàn bộ mô hình ghi.
+Key takeaway: **the absence of a relationship on a Java object does not mean the graph lacks that relationship**. When an object holds only partial data, do not use it as a full write model.
 
-## 2. Phân biệt full aggregate, partial object và read projection
+## 2. Distinguishing Full Aggregates, Partial Objects, and Read Projections
 
-Ba loại dữ liệu sau có mục đích khác nhau:
+These three data representations serve distinct purposes:
 
-| Loại | Nội dung | Có nên truyền vào `repository.save()`? |
+| Type | Contents | Should Pass to `repository.save()`? |
 |---|---|---|
-| Full aggregate/entity | Các property và relationship cần được quản lý trong lần ghi đã được nạp đầy đủ | Có, sau khi thay đổi trạng thái cần lưu |
-| Partial domain object | Chỉ có một số property hoặc relationship do custom query, form hoặc API request cung cấp | Không nên lưu như full aggregate |
-| Read projection/DTO | Dữ liệu chỉ phục vụ hiển thị, báo cáo hoặc kết quả truy vấn riêng | Không; dùng làm read model |
+| Full aggregate/entity | Properties and relationships to be managed in this write are fully loaded | Yes, after mutating the state to persist |
+| Partial domain object | Only some properties or relationships provided by a custom query, form, or API request | Should not be saved as a full aggregate |
+| Read projection/DTO | Data purely for display, reporting, or specific query results | No; use as a read model |
 
-SDN giả định domain model được truyền vào save là mô tả trạng thái cần đồng bộ. Nếu `@Query` trả về một domain object chỉ được hydrate một phần, sau đó service dùng object đó để ghi lại, những property hoặc relationship không được query có thể bị xóa hoặc ghi đè. FAQ của SDN cảnh báo trực tiếp tình huống này.
+SDN assumes the domain model passed into save describes the state to synchronize. If a `@Query` returns a partially hydrated domain object and the service subsequently uses that object for a write, properties or relationships omitted by the query may be deleted or overwritten. SDN's FAQ directly warns against this scenario.
 
-Hãy chọn một trong các cách sau:
+Choose one of these approaches:
 
-1. Tải đầy đủ phần aggregate cần quản lý, sửa object đó rồi save.
-2. Dùng projection làm persistence mask để chỉ cập nhật field/relationship được chỉ định.
-3. Dùng Cypher có mục tiêu để cập nhật chính xác một property hoặc relationship.
-4. Trả DTO cho read query và không chuyển DTO thành entity chỉ để gọi `save()`.
+1. Load the full aggregate portion to be managed, modify that object, and save it.
+2. Use a projection as a persistence mask to update only the specified fields/relationships.
+3. Use targeted Cypher to update a specific property or relationship precisely.
+4. Return a DTO for read queries and never convert a DTO into an entity just to call `save()`.
 
-## 3. Domain model dùng trong kiểm thử
+## 3. Domain Model Used in Testing
 
-Ví dụ sử dụng `Person`, `Team` và relationship có property `since`.
+The example uses `Person`, `Team`, and a relationship carrying the `since` property.
 
-Entity `Person`:
+`Person` entity:
 
 ```java
 import java.util.LinkedHashSet;
@@ -111,7 +111,7 @@ public class Person {
 }
 ```
 
-Relationship entity `Friendship`:
+`Friendship` relationship entity:
 
 ```java
 import org.springframework.data.neo4j.core.schema.RelationshipId;
@@ -143,7 +143,7 @@ public class Friendship {
 }
 ```
 
-Entity `Team`:
+`Team` entity:
 
 ```java
 import org.springframework.data.neo4j.core.schema.Id;
@@ -169,13 +169,13 @@ public class Team {
 }
 ```
 
-`@RelationshipProperties` cho phép relationship `KNOWS` có dữ liệu riêng như `since`. Khi kiểm thử bảo toàn liên kết, cần kiểm tra cả endpoint lẫn property relationship; chỉ đếm số relationship có thể bỏ sót trường hợp liên kết bị thay bằng endpoint khác hoặc property bị mất.
+`@RelationshipProperties` allows the `KNOWS` relationship to carry its own data such as `since`. When testing relationship preservation, verify both endpoints and relationship properties; counting edges alone can miss cases where a relationship was replaced with a different endpoint or lost its properties.
 
-`Person.code` và `Team.code` là business ID được gán từ ứng dụng, không dùng `@GeneratedValue`. Vì vậy hai entity khai báo `@Version`: SDN dùng version để phân biệt entity mới với entity đã tồn tại và để phát hiện cập nhật đồng thời. Khi tạo dữ liệu fixture bằng Cypher, version ban đầu được đặt là `0`; khi lưu entity mới qua SDN, để framework quản lý version.
+`Person.code` and `Team.code` are application-assigned business IDs without `@GeneratedValue`. Both entities therefore declare `@Version`: SDN uses version to distinguish new entities from existing ones and to detect concurrent updates. When creating fixture data via Cypher, initialize version to `0`; when creating new entities via SDN, let the framework manage version.
 
-## 4. Repository và projection đọc
+## 4. Repository and Read Projection
 
-Repository quản lý entity `Person`:
+Repository managing `Person`:
 
 ```java
 import java.util.Optional;
@@ -197,13 +197,13 @@ public interface PersonRepository extends Neo4jRepository<Person, String> {
 }
 ```
 
-`PersonCard` là read projection. Query chỉ trả mã, tên và version, nên không có đủ thông tin để tái tạo các relationship của `Person`. Version được giữ lại để SDN nhận diện đúng entity có business ID khi cần tạo một object partial cho thao tác ghi có projection mask. Đây là một thiết kế có chủ đích: caller chỉ cần thông tin card thì không cần tải graph liên quan.
+`PersonCard` is a read projection. The query returns only code, name, and version, so it lacks sufficient information to reconstruct `Person`'s relationships. Version is kept so SDN properly identifies the entity with a business ID if a partial object is constructed for a projection-masked write. This is intentional: callers needing only card information do not load the surrounding graph.
 
-Không đổi kiểu trả về của query trên thành `Person` chỉ để tiện gọi `save()`. Nếu method cần trả một domain entity có thể ghi lại, custom Cypher phải cung cấp đủ thông tin để hydrate đúng domain model, hoặc service phải tải lại aggregate đầy đủ trước khi ghi.
+Do not change the return type of that query to `Person` solely to call `save()` conveniently. If a method must return a writable domain entity, the custom Cypher must supply enough data to hydrate the full domain model, or the service must reload the full aggregate before writing.
 
-## 5. Chuẩn bị graph fixture có nhiều relationship
+## 5. Preparing a Graph Fixture with Multiple Relationships
 
-Integration test cần graph ban đầu có đủ dữ liệu để phát hiện việc xóa relationship:
+Integration tests need an initial graph rich enough to expose relationship deletion:
 
 ```cypher
 CREATE (p:Person {code: 'P-1', name: 'An', version: 0})
@@ -215,13 +215,13 @@ CREATE (p)-[:KNOWS {since: 2022}]->(f2)
 CREATE (p)-[:MEMBER_OF]->(t);
 ```
 
-Fixture có hai `KNOWS` relationship với hai giá trị `since` khác nhau và một `MEMBER_OF`. Sau khi save, test phải xác nhận cả ba relationship vẫn tồn tại và vẫn trỏ tới đúng node.
+The fixture has two `KNOWS` relationships with distinct `since` values and one `MEMBER_OF` relationship. After saving, tests must verify all three relationships still exist and still point to the right nodes.
 
-## 6. Cấu hình integration test với @DataNeo4jTest và Testcontainers
+## 6. Configuring Integration Tests with @DataNeo4jTest and Testcontainers
 
-`@DataNeo4jTest` là test slice của Spring Boot. Nó cấu hình repository được khai báo, `Neo4jClient`, template và transaction manager. Test slice không tự cung cấp database; có thể kết nối tới Neo4j Testcontainers hoặc Neo4j Test Harness. Testcontainers phù hợp khi cần kiểm thử với Neo4j server thực tế.
+`@DataNeo4jTest` is Spring Boot's test slice. It configures declared repositories, `Neo4jClient`, templates, and the transaction manager. The test slice does not provide a database by itself; you can connect it to Neo4j Testcontainers or Neo4j Test Harness. Testcontainers fits when testing against an actual Neo4j server.
 
-Dependency Maven tham khảo (để Spring Boot quản lý phiên bản tương thích):
+Reference Maven dependencies (let Spring Boot manage compatible versions):
 
 ```xml
 <dependency>
@@ -241,7 +241,7 @@ Dependency Maven tham khảo (để Spring Boot quản lý phiên bản tương 
 </dependency>
 ```
 
-Ví dụ test class cho Spring Boot 3 và SDN 8.1.x:
+Example test class for Spring Boot 3 and SDN 8.1.x:
 
 ```java
 import org.junit.jupiter.api.BeforeEach;
@@ -295,13 +295,13 @@ class PersonSaveRelationshipTests {
 }
 ```
 
-Test slice `@DataNeo4jTest` mặc định mở một imperative transaction cho mỗi test và rollback khi test kết thúc. Điều này giúp fixture và thao tác test chạy trong cùng transaction. Nếu cần kiểm thử reactive transaction, không dựa vào transaction test imperative; dùng `TransactionalOperator` hoặc service reactive có transaction boundary riêng.
+The `@DataNeo4jTest` slice opens an imperative transaction per test by default and rolls it back at the end. This keeps fixtures and test operations in the same transaction. If testing reactive transactions, do not rely on the imperative test transaction; use `TransactionalOperator` or a reactive service with its own transaction boundary.
 
-Với Spring Boot 4, package của `@DataNeo4jTest` đã được tổ chức lại trong module test riêng. Hãy dùng import và dependency theo phiên bản Spring Boot của dự án; phần cấu hình Testcontainers và mục tiêu kiểm thử vẫn tương tự.
+With Spring Boot 4, the `@DataNeo4jTest` package moved into a dedicated test module. Use imports and dependencies matching your project's Spring Boot version; Testcontainers configuration and testing goals remain the same.
 
-## 7. Helper kiểm tra graph trực tiếp sau khi save
+## 7. Helpers to Inspect the Graph Directly After Saving
 
-Không chỉ assert trên object Java vừa được save. Hãy truy vấn lại Neo4j để xác nhận trạng thái thực tế:
+Do not assert only on the Java object just saved. Query Neo4j again to confirm the actual persisted state:
 
 ```java
 import java.util.List;
@@ -348,17 +348,17 @@ private void assertOriginalRelationshipsArePresent() {
 }
 ```
 
-Các helper kiểm tra:
+These helpers verify:
 
-- Đúng hai endpoint của `KNOWS`.
-- Đúng property `since` của từng relationship.
-- Đúng node `Team` được liên kết.
+- Both `KNOWS` endpoints match.
+- Each relationship's `since` property matches.
+- The linked `Team` node matches.
 
-Việc kiểm tra theo endpoint và relationship property quan trọng hơn chỉ kiểm tra tổng số cạnh. Nếu một relationship bị xóa rồi tạo lại trỏ sang node khác, count vẫn có thể bằng cũ nhưng graph đã sai.
+Verifying endpoints and relationship properties matters more than just checking edge counts. If a relationship is deleted and recreated pointing to a different node, the count might match while the graph is corrupted.
 
-## 8. Kiểm thử save sau khi tải đầy đủ aggregate
+## 8. Testing Save After Loading the Full Aggregate
 
-Đường an toàn phổ biến là tải entity bằng repository query được SDN tạo, sửa object đã tải và lưu lại:
+The standard safe path is loading the entity using an SDN-generated repository query, modifying the loaded object, and saving it back:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -385,15 +385,15 @@ void saveFullyLoadedPersonShouldPreserveAllRelationships() {
 }
 ```
 
-Repository `findById` sử dụng mapping metadata để tạo query cho entity và các relationship đã khai báo trong domain model. Khi aggregate được nạp đủ, việc thay `name` rồi save có thể đồng bộ trạng thái object mà không làm mất các liên kết hiện có.
+Repository `findById` uses mapping metadata to generate queries for the entity and all relationships declared in the domain model. When the aggregate is fully loaded, updating `name` and saving synchronizes object state without losing existing links.
 
-Không giả định rằng mọi custom query đều tải đầy đủ như query do SDN tạo. Nếu entity có nhiều nhánh relationship hoặc graph sâu, hãy xác định rõ aggregate boundary và dữ liệu nào cần được nạp trước khi ghi.
+Do not assume every custom query loads as completely as an SDN-generated query. If an entity has multiple relationship branches or deep graphs, clearly define aggregate boundaries and which data must be loaded prior to writing.
 
-## 9. Kiểm thử persistence projection để chỉ cập nhật một phần
+## 9. Testing Persistence Projections for Partial Updates
 
-Khi nghiệp vụ chỉ muốn cập nhật tên, có thể dùng `Neo4jTemplate.saveAs` với projection làm persistence mask.
+When a use case only needs to update the name, you can use `Neo4jTemplate.saveAs` with a projection acting as a persistence mask.
 
-Projection chỉ gồm thuộc tính `name`:
+Projection containing only the `name` property:
 
 ```java
 public interface PersonNameProjection {
@@ -401,7 +401,7 @@ public interface PersonNameProjection {
 }
 ```
 
-Test tạo object chỉ có mã và tên, rồi yêu cầu SDN chỉ lưu các property được khai báo trong projection:
+The test creates an object with only code and name, then instructs SDN to save only properties declared in the projection:
 
 ```java
 @Test
@@ -419,15 +419,15 @@ void saveAsNameProjectionShouldLeaveRelationshipsUntouched() {
 }
 ```
 
-`saveAs(instance, projectionType)` chỉ cập nhật property và relationship được định nghĩa bởi projection. Ở ví dụ này projection chỉ có `name`, nên các relationship `KNOWS` và `MEMBER_OF` không thuộc phạm vi cập nhật. Đây là cách phù hợp khi cần ghi một phần có chủ đích mà không muốn SDN coi phần còn thiếu là trạng thái graph cần xóa.
+`saveAs(instance, projectionType)` updates only properties and relationships defined by the projection. Here the projection includes only `name`, so `KNOWS` and `MEMBER_OF` relationships fall outside the update scope. This is the right pattern for intentional partial writes without letting SDN treat missing fields as graph state to delete.
 
-Nếu projection có một association, association đó sẽ được đưa vào phạm vi ghi và có thể được đồng bộ theo dữ liệu của object. Vì vậy, không thêm relationship vào projection nếu request không có ý định cập nhật relationship đó.
+If a projection includes an association, that association enters the write scope and will be synchronized with the object's data. Therefore, do not include a relationship in a projection if the request does not intend to update that relationship.
 
-Đừng tái sử dụng object trả về từ một thao tác save projection như thể nó đã được hydrate đầy đủ. SDN cảnh báo object được trả về có thể vẫn là object không đầy đủ; nếu cần ghi tiếp theo kiểu full aggregate, hãy tải lại entity đầy đủ trước.
+Never reuse the object returned from a projection save as if it were fully hydrated. SDN warns that the returned object may remain partial; if you need to perform a subsequent full-aggregate write, reload the full entity first.
 
-## 10. Kiểm thử custom query chỉ trả read model
+## 10. Testing Custom Queries Returning Read Models Only
 
-Custom query có thể trả DTO/projection khi caller chỉ cần một phần dữ liệu:
+Custom queries can return DTOs/projections when callers only need a subset of data:
 
 ```java
 @Test
@@ -441,17 +441,17 @@ void customReadProjectionShouldNotBeUsedAsWriteAggregate() {
 }
 ```
 
-`PersonCard` không phải `Person`, nên API repository không cho phép vô tình gọi `save(card)`. Nếu cần cập nhật sau khi đọc card, có thể:
+`PersonCard` is not a `Person`, so the repository API prevents accidentally calling `save(card)`. When an update is needed after reading the card, you can:
 
-- Gọi command service để tải lại `Person` đầy đủ, áp dụng thay đổi và save.
-- Dùng `Neo4jTemplate.saveAs` với projection ghi rõ các field được phép cập nhật.
-- Dùng Cypher cập nhật một property cụ thể.
+- Call a command service that loads the full `Person`, applies changes, and saves.
+- Use `Neo4jTemplate.saveAs` with a projection explicitly specifying updatable fields.
+- Use Cypher to update a specific property.
 
-Đây là cách phân tách read model và write model: query đọc có thể tối ưu và trả ít dữ liệu, còn thao tác ghi phải có đủ ngữ cảnh để giữ graph nhất quán.
+This separates read models from write models: read queries stay optimized and return minimal data, while write operations have full context to preserve graph consistency.
 
-## 11. Kiểm thử cập nhật một property bằng Cypher có mục tiêu
+## 11. Testing Updating a Single Property with Targeted Cypher
 
-Nếu chỉ cần thay một scalar property và không muốn đồng bộ toàn bộ object graph, có thể dùng `Neo4jClient`:
+If you only need to change one scalar property without synchronizing an entire object graph, you can use `Neo4jClient`:
 
 ```java
 @Test
@@ -468,24 +468,24 @@ void targetedCypherUpdateShouldPreserveUnrelatedRelationships() {
 }
 ```
 
-Query chỉ thay `p.name`; nó không xóa hoặc tái tạo relationship. `Neo4jClient` tích hợp với transaction management của Spring, nên có thể tham gia transaction hiện hành. Nếu dùng raw Driver và tự mở session/transaction riêng, cần tự quản lý transaction boundary và không giả định nó tham gia transaction Spring.
+The query updates only `p.name`; it neither deletes nor recreates relationships. `Neo4jClient` integrates with Spring transaction management, allowing it to join the active transaction. If using the raw Driver and opening separate sessions/transactions manually, manage transaction boundaries explicitly and do not assume it joins Spring's transaction.
 
-Với custom Cypher, ứng dụng tự chịu trách nhiệm cho các field audit, callback hoặc domain event mà query không thực hiện. Test nên xác minh những side effect cần thiết đó riêng biệt.
+With custom Cypher, the application is responsible for audit fields, callbacks, or domain events that the query bypasses. Tests should verify those required side effects separately.
 
-## 12. Kiểm thử chống ghi đè relationship khi dùng @Query
+## 12. Testing Against Relationship Overwrites When Using @Query
 
-SDN khuyến nghị dùng `@Query` khi kết quả có hình dạng domain model hoặc khi ứng dụng chắc chắn không dùng object được map một phần cho lệnh ghi. Nếu custom query chỉ trả một phần entity, hãy xem đó là read-only result.
+SDN recommends using `@Query` when results match the domain model shape or when the application guarantees partially mapped objects are not passed to writes. If a custom query returns only part of an entity, treat it as a read-only result.
 
-Ví dụ query đọc card ở repository phần trước chỉ trả `code`, `name` và `version`. Không nên viết:
+In the card query from the repository section above, only `code`, `name`, and `version` are returned. Do not write:
 
 ```java
-// Anti-pattern: không dùng object chỉ có code/name như full aggregate.
+// Anti-pattern: do not treat an object holding only code/name as a full aggregate.
 PersonCard card = personRepository.findCardByCode("P-1").orElseThrow();
 Person partial = new Person(card.code(), "An Updated", card.version());
 personRepository.save(partial);
 ```
 
-Object trên không mang theo `friendships` và `team`. Khi save, SDN không thể suy ra những relationship cũ cần giữ. Hãy thay bằng một trong các lựa chọn đã kiểm thử:
+That object carries neither `friendships` nor `team`. On save, SDN cannot infer which old relationships to keep. Replace it with one of the tested alternatives:
 
 ```java
 // Full aggregate update
@@ -494,7 +494,7 @@ full.setName("An Updated");
 personRepository.save(full);
 ```
 
-Hoặc:
+Or:
 
 ```java
 // Partial update with explicit persistence mask
@@ -503,19 +503,19 @@ Person partial = new Person(card.code(), "An Updated", card.version());
 neo4jTemplate.saveAs(partial, PersonNameProjection.class);
 ```
 
-Hoặc Cypher có mục tiêu như ví dụ ở phần trước. Test regression cần xác nhận endpoint và property relationship vẫn nguyên vẹn sau mỗi đường ghi được phép.
+Or targeted Cypher as shown in the previous section. Regression tests must verify that endpoints and relationship properties remain intact across every permitted write path.
 
-## 13. Kiểm thử relationship properties và nhiều loại liên kết
+## 13. Testing Relationship Properties and Multiple Relationship Types
 
-Nếu entity có relationship entity, kiểm tra đầy đủ:
+When an entity includes relationship entities, verify everything thoroughly:
 
-1. Số lượng relationship.
-2. Mã node đích của từng relationship.
-3. Property trên relationship, ví dụ `since`, `role`, `weight` hoặc `createdAt`.
-4. Hướng relationship theo mapping.
-5. Các relationship type khác trên cùng node không bị ảnh hưởng.
+1. Number of relationships.
+2. Target node code/ID of each relationship.
+3. Relationship properties, such as `since`, `role`, `weight`, or `createdAt`.
+4. Relationship direction according to the mapping.
+5. Other relationship types on the same node remain unaffected.
 
-Ví dụ kiểm tra `KNOWS`:
+Example checking `KNOWS`:
 
 ```cypher
 MATCH (p:Person {code: 'P-1'})-[r:KNOWS]->(friend:Person)
@@ -523,54 +523,54 @@ RETURN friend.code AS friendCode, r.since AS since
 ORDER BY friendCode;
 ```
 
-Kết quả kỳ vọng:
+Expected results:
 
 | friendCode | since |
 |---|---:|
 | `P-2` | 2020 |
 | `P-3` | 2022 |
 
-Ví dụ kiểm tra loại relationship độc lập:
+Example checking an independent relationship type:
 
 ```cypher
 MATCH (p:Person {code: 'P-1'})-[:MEMBER_OF]->(team:Team)
 RETURN team.code AS teamCode;
 ```
 
-Nếu test chỉ đếm tổng relationship, một `KNOWS` bị thay bằng một `MEMBER_OF` vẫn có thể cho tổng số cạnh giống trước. Vì vậy hãy assert theo từng loại và theo endpoint cụ thể.
+If a test only counts total relationships, replacing a `KNOWS` edge with a `MEMBER_OF` edge could still yield the same total edge count. Always assert per type and per specific endpoint.
 
-## 14. Kiểm thử với relationship hai chiều hoặc hai field cùng ánh xạ một loại
+## 14. Testing Bidirectional Relationships or Two Fields Mapping the Same Type
 
-Khi domain model có nhiều property ánh xạ cùng một relationship type, phải hiểu rõ property nào chịu trách nhiệm quản lý liên kết. Nếu một phía được nạp đầy đủ nhưng phía còn lại là collection rỗng do custom mapping, một lần save có thể khiến hai mô tả ghi đè nhau.
+When a domain model has multiple properties mapping the same relationship type, you must clearly understand which property owns managing the link. If one side is fully loaded while the opposite side is an empty collection due to custom mapping, saving can cause the two descriptions to overwrite each other.
 
-Các test nên:
+Tests should:
 
-- Xác định rõ `direction` của `@Relationship`.
-- Kiểm tra query theo chiều outgoing và incoming đúng với mô hình.
-- Tránh khai báo hai collection độc lập cùng quản lý một relationship type nếu không có thiết kế mapping rõ ràng.
-- Kiểm thử thao tác save từ cả hai node đầu/cuối nếu ứng dụng cho phép cập nhật từ hai phía.
-- Kiểm tra relationship property không bị mất khi lưu qua một phía khác.
+- Explicitly verify `direction` on `@Relationship`.
+- Test queries along outgoing and incoming directions per the model.
+- Avoid declaring two independent collections managing the same relationship type without an explicit mapping design.
+- Test save operations from both start and end nodes if the application permits updates from both sides.
+- Verify relationship properties are not lost when saving from the opposite side.
 
-Không suy luận hướng relationship từ tên field Java. Hướng trong graph được quyết định bởi `@Relationship(direction = ...)` và pattern Cypher thực tế.
+Do not infer relationship direction from Java field names. Direction in the graph is determined by `@Relationship(direction = ...)` and actual Cypher patterns.
 
-## 15. Aggregate boundary và phạm vi tải/lưu
+## 15. Aggregate Boundaries and Load/Save Scope
 
-Với graph lớn, tải mọi relationship của mọi node có thể rất tốn kém. SDN hỗ trợ aggregate boundary trong `@Node` để xác định ranh giới mà quá trình mapping không tiếp tục theo một số entity liên quan. Projections cũng có thể giới hạn field và relationship được tải hoặc lưu.
+For large graphs, loading every relationship of every node can be very expensive. SDN supports aggregate boundaries in `@Node` to define limits where mapping stops traversing certain related entities. Projections can also limit which fields and relationships are loaded or saved.
 
-Đây là hai công cụ khác nhau:
+These are two distinct tools:
 
-- **Aggregate boundary:** định nghĩa ranh giới mapping ở cấp entity model.
-- **Projection:** định nghĩa một view hoặc persistence mask cụ thể cho use case.
+- **Aggregate boundary:** defines mapping boundaries at the entity model level.
+- **Projection:** defines a specific view or persistence mask for a use case.
 
-Khi một association nằm ngoài aggregate boundary, không nên mặc định nó đã được tải đầy đủ chỉ vì root entity đã được load. Nếu một use case cần thay đổi association đó, hãy truy vấn hoặc nạp association theo cách rõ ràng và kiểm thử lại sau save.
+When an association lies outside the aggregate boundary, do not assume it was fully loaded just because the root entity was loaded. If a use case needs to mutate that association, query or load it explicitly and re-verify after saving.
 
-Không dùng aggregate boundary để che giấu việc một use case đang cần cập nhật relationship mà chưa nạp dữ liệu. Test phải mô tả rõ ranh giới nào được quản lý và relationship nào cần giữ nguyên.
+Do not use aggregate boundaries to hide the fact that a use case updates a relationship without loading its data. Tests must clearly specify which boundaries are managed and which relationships must stay intact.
 
-## 16. Kiểm thử optimistic locking khi nhiều request cùng cập nhật
+## 16. Testing Optimistic Locking When Multiple Requests Update Concurrently
 
-Partial save và concurrent save là hai vấn đề khác nhau nhưng có thể kết hợp. Nếu hai request cùng tải một `Person`, mỗi request thay đổi một phần graph rồi lưu, request thứ hai có thể ghi đè trạng thái mà request đầu vừa cập nhật.
+Partial saves and concurrent saves are distinct problems that can combine. If two requests load the same `Person`, each modifies a part of the graph and saves, the second request could overwrite state just committed by the first request.
 
-SDN hỗ trợ optimistic locking với `@Version` trên field kiểu `Long`:
+SDN supports optimistic locking via `@Version` on a `Long` field:
 
 ```java
 @Node("Person")
@@ -586,17 +586,17 @@ public class VersionedPerson {
 }
 ```
 
-Khi version hiện tại không còn khớp với version mà entity mang theo, save sẽ phát sinh `OptimisticLockingFailureException`. Ứng dụng cần tải lại dữ liệu hiện hành, áp dụng lại command trên trạng thái mới và thử lại theo chính sách nghiệp vụ.
+When the current version no longer matches the version carried by the entity, saving throws `OptimisticLockingFailureException`. The application must reload current data, reapply the command against fresh state, and retry according to business policy.
 
-Các entity `Person` và `Team` trong ví dụ đầu bài dùng business ID dạng `String`, vì vậy đã khai báo `@Version`. Khi tạo fixture trực tiếp bằng Cypher, đặt version ban đầu (`0`) để SDN nhận diện node là entity đã tồn tại. Khi tạo entity mới qua repository/template, để SDN khởi tạo version theo cơ chế của nó; không tự tăng version trong code nghiệp vụ.
+The `Person` and `Team` entities in the opening examples use `String` business IDs and thus declare `@Version`. When creating fixtures directly via Cypher, set initial version (`0`) so SDN recognizes the node as an existing entity. When creating new entities via repository/template, let SDN initialize version automatically; never manually increment version in business code.
 
-Optimistic locking không thay thế việc tải đủ relationship cần lưu. Nó phát hiện xung đột phiên bản, nhưng không thể tự suy ra relationship nào bị bỏ sót khỏi một object partial.
+Optimistic locking does not replace loading all relationships required for a save. It detects version conflicts, but cannot infer which relationships were omitted from a partial object.
 
-## 17. Kiểm thử transaction rollback khi một phần graph không hợp lệ
+## 17. Testing Transaction Rollback When Part of the Graph Is Invalid
 
-Một thao tác save có thể cập nhật node và nhiều relationship. Nếu một bước trong transaction thất bại, test cần xác minh graph không ở trạng thái nửa hoàn tất.
+A save operation can update a node and multiple relationships. If a step inside the transaction fails, tests must verify the graph is not left half-updated.
 
-Ví dụ kiểm thử service:
+Service test example:
 
 ```java
 @Test
@@ -613,88 +613,88 @@ void failedUpdateShouldRollbackNodeAndRelationshipChanges() {
 }
 ```
 
-Ví dụ giả định `updateAndFail` chạy trong một Spring transaction, save entity rồi phát sinh unchecked exception trước khi commit. Test cần xác nhận cả property và relationship đã rollback. Nếu test slice tự mở transaction cho test, thao tác service phải tham gia transaction test hoặc test cần cấu hình transaction boundary riêng phù hợp.
+This example assumes `updateAndFail` runs in a Spring transaction, saves the entity, and throws an unchecked exception before commit. The test must confirm both properties and relationships rolled back. If the test slice opens a transaction for the test itself, service operations must join the test transaction or the test must configure a suitable separate transaction boundary.
 
-## 18. Các assertion quan trọng cho regression test
+## 18. Key Assertions for Regression Tests
 
-Một test bảo toàn relationship tốt nên xác nhận nhiều lớp dữ liệu:
+A thorough relationship-preservation test should verify multiple layers of data:
 
-| Assertion | Điều cần chứng minh |
+| Assertion | What It Proves |
 |---|---|
-| Property của root node | Field cần thay đổi đã được lưu |
-| Property không liên quan | Field khác không bị xóa hoặc ghi đè |
-| Số relationship theo type | Không có liên kết bị mất hoặc tạo thừa |
-| Endpoint ID/code | Relationship vẫn trỏ tới đúng node |
-| Relationship properties | Metadata của cạnh được giữ nguyên |
-| Relationship type khác | Một loại liên kết không làm ảnh hưởng loại khác |
-| Hướng relationship | Liên kết không bị tạo ngược chiều ngoài ý muốn |
-| Transaction rollback | Không có cập nhật một phần khi transaction thất bại |
-| Optimistic lock | Concurrent update được phát hiện thay vì âm thầm ghi đè |
+| Root node property | Target field was updated and persisted |
+| Unrelated properties | Other fields were not cleared or overwritten |
+| Relationship count by type | No links were dropped or duplicated |
+| Endpoint ID/code | Relationships still point to the right nodes |
+| Relationship properties | Edge metadata remained intact |
+| Other relationship types | Updating one link type did not affect other types |
+| Relationship direction | Links were not accidentally recreated in reverse |
+| Transaction rollback | No partial updates remain when a transaction fails |
+| Optimistic lock | Concurrent updates are caught instead of silently overwriting |
 
-Không chỉ assert số lượng node hoặc quan sát object Java trong memory. Hãy query graph bằng `Neo4jClient` sau save để xác nhận trạng thái database.
+Do not assert only node counts or inspect in-memory Java objects. Query the graph with `Neo4jClient` after saving to verify persisted database state.
 
-## 19. Ma trận kiểm thử các đường ghi
+## 19. Write-Path Testing Matrix
 
-| Đường ghi | Dữ liệu đầu vào | Kết quả cần kiểm tra |
+| Write Path | Input Data | Outcome to Verify |
 |---|---|---|
-| `repository.save(fullEntity)` | Entity đã tải đủ property và relationship cần quản lý | Thay đổi được lưu; liên kết không thay đổi vẫn tồn tại |
-| `repository.save(partialEntity)` | Entity chỉ có ID và một số scalar field | Không dùng làm đường ghi hợp lệ; regression test phải phát hiện nguy cơ mất relationship |
-| `Neo4jTemplate.saveAs(entity, Projection.class)` | Entity partial và projection giới hạn rõ field | Chỉ field/relationship trong projection được cập nhật |
-| Repository trả DTO projection | Custom query trả một phần dữ liệu | DTO đọc đúng; không chuyển thành aggregate để save |
-| `Neo4jClient` targeted Cypher | Query chỉ SET một property | Relationship ngoài phạm vi query vẫn nguyên vẹn |
-| Custom query trả domain type đầy đủ | Query trả đủ node/relationship để hydrate entity | Save sau đó giữ đúng graph theo domain model |
-| Transaction rollback | Save rồi phát sinh lỗi | Node property và relationship cùng rollback |
-| Concurrent save | Hai transaction dùng cùng version cũ | Transaction sau nhận optimistic locking failure |
+| `repository.save(fullEntity)` | Entity loaded with all managed properties and relationships | Change saved; unchanged links remain intact |
+| `repository.save(partialEntity)` | Entity containing only ID and some scalar fields | Not a valid write path; regression tests must expose relationship loss risk |
+| `Neo4jTemplate.saveAs(entity, Projection.class)` | Partial entity and projection restricting fields explicitly | Only fields/relationships in the projection are updated |
+| Repository returning DTO projection | Custom query returning partial data | DTO reads accurately; never converted into an aggregate for saving |
+| `Neo4jClient` targeted Cypher | Query setting only one property | Relationships outside query scope remain untouched |
+| Custom query returning full domain type | Query returns enough nodes/relationships to hydrate entity | Subsequent save preserves graph per domain model |
+| Transaction rollback | Save followed by failure | Node properties and relationships roll back together |
+| Concurrent save | Two transactions using the same stale version | Second transaction receives optimistic locking failure |
 
-## 20. Lỗi thường gặp
+## 20. Common Pitfalls
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Save đổi tên nhưng mất bạn bè | Entity được tạo mới, collection relationship rỗng | Tải aggregate đầy đủ hoặc dùng `saveAs` với projection scalar |
-| Relationship bị xóa sau custom `@Query` | Query chỉ hydrate một phần domain object | Trả DTO hoặc viết query hydrate đầy đủ trước khi ghi |
-| Số relationship không đổi nhưng endpoint bị sai | Test chỉ kiểm tra count | Assert danh sách ID/code của node đích |
-| Relationship property bị mất | Mapping hoặc projection không bao gồm relationship properties cần thiết | Dùng `@RelationshipProperties` và kiểm tra property cạnh |
-| Một relationship type khác bị xóa | Save đồng bộ các association được khai báo trong entity | Kiểm tra tất cả relationship field của aggregate |
-| `saveAs` vẫn cập nhật association ngoài ý muốn | Projection vô tình khai báo association đó | Thu hẹp projection và kiểm thử mask |
-| Dùng object trả về từ `saveAs` cho lần save tiếp theo bị mất dữ liệu | Object trả về chưa được hydrate đầy đủ | Tải lại full entity hoặc tiếp tục dùng persistence projection rõ ràng |
-| Query read model bị dùng làm write model | Repository trả domain entity dù query chỉ có một phần field | Dùng DTO/interface projection riêng cho read path |
-| Test pass nhưng graph thực tế vẫn sai | Chỉ assert trên object đang giữ trong memory | Query lại Neo4j để assert trạng thái persisted |
-| Test reactive không rollback như mong đợi | Dùng imperative `@Transactional` test cho reactive flow | Dùng `TransactionalOperator` hoặc service reactive transaction boundary |
-| Concurrent update ghi đè nhau | Không dùng optimistic locking hoặc không xử lý version conflict | Dùng `@Version`, reload và áp dụng lại command |
+| Save renames node but loses friends | Newly constructed entity has empty relationship collection | Load full aggregate or use `saveAs` with scalar projection |
+| Relationships deleted after custom `@Query` | Query only hydrated part of the domain object | Return DTO or write query hydrating full aggregate before writing |
+| Relationship count unchanged yet endpoints are wrong | Test only checked edge counts | Assert list of target node IDs/codes |
+| Relationship properties lost | Mapping or projection omitted needed relationship properties | Use `@RelationshipProperties` and assert edge properties |
+| Another relationship type was deleted | Save synchronizes all associations declared on the entity | Check every relationship field on the aggregate |
+| `saveAs` still updates an unintended association | Projection accidentally declared that association | Narrow the projection and test the mask |
+| Reusing object returned from `saveAs` for next save loses data | Returned object is not fully hydrated | Reload full entity or keep using explicit persistence projections |
+| Read-model query used as write model | Repository returns domain entity even though query loads partial fields | Use dedicated DTO/interface projection for read paths |
+| Test passes yet persisted graph is wrong | Assertions checked only in-memory objects | Re-query Neo4j to assert persisted state |
+| Reactive test fails to roll back as expected | Imperative `@Transactional` test applied to reactive flow | Use `TransactionalOperator` or reactive service transaction boundary |
+| Concurrent updates overwrite each other | Missing optimistic locking or ignored version conflict | Use `@Version`, reload, and reapply command |
 
-## 21. Quy trình kiểm thử save dữ liệu tải một phần
+## 21. Workflow for Testing Saving Partially Loaded Data
 
-1. Xây fixture graph có ít nhất hai loại relationship, nhiều endpoint và relationship properties.
-2. Ghi nhận trạng thái ban đầu bằng Cypher độc lập: endpoint, type, direction và property cạnh.
-3. Kiểm thử đường save full aggregate: tải bằng repository, sửa scalar field, save và xác minh graph.
-4. Kiểm thử partial write bằng `Neo4jTemplate.saveAs` với projection chỉ chứa field cần thay đổi.
-5. Kiểm thử custom query trả DTO và xác nhận DTO không được dùng như domain entity để save.
-6. Nếu có targeted Cypher, kiểm tra query chỉ thay đổi đúng property/relationship được yêu cầu.
-7. Kiểm thử rollback để bảo đảm node và relationship cùng quay về trạng thái trước transaction.
-8. Kiểm thử optimistic locking khi nhiều request có thể cùng cập nhật một aggregate.
-9. Sau mỗi lần save, truy vấn lại Neo4j và so sánh endpoint/property với fixture ban đầu.
-10. Chạy test trên Neo4j Testcontainers hoặc Test Harness tương thích với phiên bản server của ứng dụng.
+1. Build a graph fixture with at least two relationship types, multiple endpoints, and relationship properties.
+2. Record initial state via independent Cypher: endpoints, types, directions, and edge properties.
+3. Test the full-aggregate save path: load via repository, modify scalar field, save, and verify graph.
+4. Test partial writes with `Neo4jTemplate.saveAs` using a projection containing only fields to change.
+5. Test custom queries returning DTOs and ensure DTOs are not treated as domain entities for saving.
+6. If using targeted Cypher, verify the query updates only the requested properties/relationships.
+7. Test rollback to ensure nodes and relationships revert together to pre-transaction state.
+8. Test optimistic locking when multiple requests can update the same aggregate.
+9. After each save, query Neo4j again and compare endpoints/properties against the initial fixture.
+10. Run tests on Neo4j Testcontainers or Test Harness compatible with your application's server version.
 
-## 22. Tự kiểm tra
+## 22. Self-Check
 
-1. Vì sao `repository.save()` không nên được xem như HTTP PATCH?
-2. SDN đồng bộ relationship của entity đã tồn tại như thế nào khi save?
-3. Vì sao một partial object có thể làm mất relationship chưa được tải?
-4. Khác biệt giữa full aggregate, partial domain object và read projection là gì?
-5. Vì sao custom `@Query` trả domain type một phần có thể gây mất dữ liệu khi save lại?
-6. `Neo4jTemplate.saveAs(entity, Projection.class)` giới hạn phạm vi ghi như thế nào?
-7. Vì sao test phải kiểm tra endpoint và property của relationship, không chỉ đếm cạnh?
-8. Khi nào nên dùng `Neo4jClient` để cập nhật một property?
-9. Aggregate boundary khác projection persistence mask ở điểm nào?
-10. Vì sao `@Version` không thay thế việc tải đủ relationship cần ghi?
-11. `@DataNeo4jTest` cung cấp những hạ tầng gì và có tự tạo database không?
-12. Vì sao test reactive cần transaction setup khác với test imperative?
+1. Why should `repository.save()` not be treated like an HTTP PATCH?
+2. How does SDN synchronize relationships of an existing entity during save?
+3. Why can a partial object cause unloaded relationships to be deleted?
+4. What is the difference between a full aggregate, a partial domain object, and a read projection?
+5. Why can a custom `@Query` returning a partial domain type cause data loss if saved back?
+6. How does `Neo4jTemplate.saveAs(entity, Projection.class)` restrict the write scope?
+7. Why must tests verify relationship endpoints and properties instead of only counting edges?
+8. When should `Neo4jClient` be used to update a single property?
+9. How does an aggregate boundary differ from a projection persistence mask?
+10. Why does `@Version` not eliminate the need to load all relationships required for a save?
+11. What infrastructure does `@DataNeo4jTest` provide, and does it create a database automatically?
+12. Why do reactive tests require a different transaction setup than imperative tests?
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Data Neo4j — Query Creation: Save và Load](https://docs.spring.io/spring-data/neo4j/reference/appendix/query-creation.html)
-- [Spring Data Neo4j — FAQ: Custom queries và partial domain mapping](https://docs.spring.io/spring-data/neo4j/reference/faq.html)
-- [Spring Data Neo4j — Projections và Persistence of Projections](https://docs.spring.io/spring-data/neo4j/reference/projections/sdn-projections.html)
-- [Spring Data Neo4j — Neo4jTemplate API: save, saveAs và saveAllAs](https://docs.spring.io/spring-data/neo4j/reference/api/java/org/springframework/data/neo4j/core/Neo4jTemplate.html)
+- [Spring Data Neo4j — Query Creation: Save and Load](https://docs.spring.io/spring-data/neo4j/reference/appendix/query-creation.html)
+- [Spring Data Neo4j — FAQ: Custom queries and partial domain mapping](https://docs.spring.io/spring-data/neo4j/reference/faq.html)
+- [Spring Data Neo4j — Projections and Persistence of Projections](https://docs.spring.io/spring-data/neo4j/reference/projections/sdn-projections.html)
+- [Spring Data Neo4j — Neo4jTemplate API: save, saveAs, and saveAllAs](https://docs.spring.io/spring-data/neo4j/reference/api/java/org/springframework/data/neo4j/core/Neo4jTemplate.html)
 - [Spring Data Neo4j — With Spring Boot and @DataNeo4jTest](https://docs.spring.io/spring-data/neo4j/reference/testing/testing-with-spring-boot.html)
 - [Spring Data Neo4j — Optimistic Locking](https://docs.spring.io/spring-data/neo4j/reference/object-mapping/metadata-based-mapping.html)

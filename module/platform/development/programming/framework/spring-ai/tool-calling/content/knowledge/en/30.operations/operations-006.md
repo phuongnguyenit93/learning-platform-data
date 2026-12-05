@@ -1,97 +1,97 @@
-# Điều khiển bật tắt hoặc thu hồi công cụ đang gặp sự cố
+# Controlling Enablement or Revocation of Failing Tools
 
-> **Chương:** Vận hành  
-> **Module:** `SPRING_AI_TOOL_CALLING` — tích hợp công cụ nghiệp vụ với Spring AI  
-> **Phiên bản trọng tâm:** Spring AI **2.1.0**. Cơ chế cụ thể của provider hoặc công cụ MCP có thể khác nhau; ví dụ trong bài dùng `ChatClient`, `@Tool`, `ToolContext` và `ToolCallingAdvisor`.
+> **Chapter:** Operations  
+> **Module:** `SPRING_AI_TOOL_CALLING` — integrating business tools with Spring AI  
+> **Focus version:** Spring AI **2.1.0**. Specific mechanisms of providers or MCP tools may differ; examples in this lesson use `ChatClient`, `@Tool`, `ToolContext`, and `ToolCallingAdvisor`.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **tạm dừng**, **tắt cấp phát** và **thu hồi quyền thực thi** công cụ khi dịch vụ ngoài bị lỗi hoặc công cụ không còn an toàn.
-2. Thiết kế **kill switch** có tác dụng ở cả danh sách công cụ gửi đến model và tại điểm ứng dụng Java chuẩn bị thực thi.
-3. Giải thích các đường đi có thể khiến một tool bị vô hiệu hóa ở lớp prompt nhưng vẫn chạy, đặc biệt `defaultTools`, `ToolCallbackResolver`, request đang thực hiện và các node ứng dụng chưa nhận cấu hình mới.
-4. Triển khai một ví dụ Spring AI 2.1.0 với cấu hình tool theo request, cổng kiểm tra trạng thái và thông báo xuống cấp an toàn.
-5. Lập quy trình ứng phó, kiểm chứng chặn gọi, khôi phục có kiểm soát và ghi nhận sự cố.
+1. Distinguish between **pausing**, **disabling advertisement**, and **revoking execution permissions** for a tool when an external service fails or the tool is no longer safe.
+2. Design a **kill switch** that takes effect both in the tool list sent to the model and at the point where the Java application is about to execute.
+3. Explain the execution paths that can cause a tool disabled at the prompt layer to still run—especially `defaultTools`, `ToolCallbackResolver`, in-flight requests, and application nodes that have not yet received the new configuration.
+4. Implement a Spring AI 2.1.0 example featuring per-request tool configuration, a status gate check, and safe degradation messaging.
+5. Establish an incident response, blocking verification, controlled recovery, and incident recording workflow.
 
-## 1. Tình huống vận hành: công cụ còn đăng ký nhưng dịch vụ ngoài đã lỗi
+## 1. Operational Scenario: Tool Still Registered While External Service Fails
 
-Một trợ lý theo dõi vận đơn được cấp `getShipmentStatus` để tra cứu trạng thái hiện tại từ hãng vận chuyển. Trong giờ cao điểm, hệ thống hãng vận chuyển trả HTTP 503 hoặc timeout liên tục. Model vẫn nhìn thấy mô tả công cụ, cố gọi lại, rồi nhận lỗi; người dùng chờ lâu và ngân sách token tăng vì các lượt model → tool → model lặp lại.
+A shipment-tracking assistant is granted `getShipmentStatus` to query current status from a carrier. During peak hours, the carrier's system repeatedly returns HTTP 503 or times out. The model still sees the tool description, keeps trying to invoke it, and hits errors; users wait longer and token budgets inflate due to repeated model → tool → model rounds.
 
-Tệ hơn, một công cụ thay đổi dữ liệu có thể gây tác động không mong muốn nếu downstream đang trả dữ liệu thiếu nhất quán. Trong tình huống lộ credential hoặc bị nghi dùng sai quyền, **ẩn tool trong prompt chưa đủ**: request đã bắt đầu trước khi thay đổi có thể vẫn đang chuẩn bị thực thi.
+Worse still, a data-mutating tool can cause unintended side effects if a downstream service is returning inconsistent data. In scenarios involving leaked credentials or suspected unauthorized use, **hiding the tool in the prompt is not enough**: requests already started before the change may still be preparing to execute.
 
-Mục tiêu của cơ chế vận hành là:
+The goals of operational controls are:
 
-- Dừng các yêu cầu **mới** đến công cụ đang lỗi càng sớm càng tốt.
-- Chặn thực thi **ngay tại ranh giới ứng dụng** đối với các tool call đã được tạo, bao gồm những call xuất phát từ request đang chạy.
-- Duy trì những khả năng không phụ thuộc công cụ đó; thông báo rõ dữ liệu hiện tại chưa thể xác minh.
-- Ghi lại ai đổi trạng thái, lý do, phạm vi, thời điểm, kết quả và điều kiện mở lại.
-- Với sự cố bảo mật, thu hồi credential/quyền ở dịch vụ đích và xử lý các tác vụ đã khởi chạy.
+- Stop **new** requests to the failing tool as early as possible.
+- Block execution **right at the application boundary** for tool calls already produced, including calls originating from in-flight requests.
+- Keep capabilities that do not depend on that tool working; clearly communicate that current data cannot be verified right now.
+- Record who changed the state, reason, scope, timestamp, outcome, and reopening conditions.
+- For security incidents, revoke credentials/permissions on the target service and handle already-launched tasks.
 
-**Nguyên tắc:** Model **đề nghị** gọi công cụ; ứng dụng Spring AI chịu trách nhiệm thực thi. Việc model “không nên gọi nữa” là hướng dẫn, còn quyết định “có được chạy hay không” phải nằm trong mã Java hoặc chính sách của hệ thống đích.
+**Principle:** The model **proposes** calling a tool; the Spring AI application is responsible for executing it. Telling the model "do not call it anymore" is guidance, whereas the decision "may it run or not" must live in Java code or the target system's policy.
 
-## 2. Hiểu đúng ba cấp độ kiểm soát
+## 2. Properly Understanding the Three Levels of Control
 
-| Hành động | Tác dụng | Khi nào sử dụng | Có thể khôi phục thế nào |
+| Action | Effect | When to Use | How It Can Be Restored |
 |---|---|---|---|
-| **Tắt cấp phát** (hide/disable discovery) | Không đưa `ToolCallback` vào tập công cụ của request mới | Tool trục trặc, cần giảm số lần model đề nghị gọi | Bật lại sau khi đủ tín hiệu khỏe |
-| **Tạm dừng thực thi** (pause) | Handler từ chối call mới ở Java dù model đã tạo tool call | Timeout nhiều, downstream quá tải, cần chặn in-flight đến ranh giới thực thi | Kiểm tra sức khỏe, mở dần theo phạm vi |
-| **Thu hồi** (revoke) | Chặn tại handler và thu hồi quyền ở downstream, ví dụ credential/token, policy mạng hoặc quyền dịch vụ | Lộ bí mật, nghi truy cập trái phép, tool thay đổi dữ liệu sai | Cấp lại credential/quyền mới, phê duyệt an toàn, kiểm thử rồi mới mở |
+| **Disable advertisement** (hide/disable discovery) | Omit `ToolCallback` from new requests' tool set | Tool is malfunctioning; need to reduce model call proposals | Re-enable after sufficient health signals |
+| **Pause execution** (pause) | Handler rejects new calls in Java even if the model already emitted a tool call | High timeouts, overloaded downstream; need to block in-flight calls at the execution boundary | Run health checks, reopen gradually by scope |
+| **Revoke** (revoke) | Block at handler and revoke permissions downstream (e.g., credentials/tokens, network policies, or service permissions) | Secret leak, suspected unauthorized access, tool corrupting data | Issue new credentials/permissions, security approval, and testing before reopening |
 
-Hai hành động đầu thường dùng đồng thời. **Tắt cấp phát** giảm khả năng model sinh tool call; **tạm dừng thực thi** bảo vệ hệ thống khi request đã gửi mô tả tool từ trước. **Thu hồi** là mức khẩn cấp cao hơn, cần có hiệu lực ở hệ thống thực thi ngoài ứng dụng.
+The first two actions are typically used together. **Disabling advertisement** reduces the likelihood of the model generating tool calls; **pausing execution** protects the system for requests that already sent tool descriptions earlier. **Revocation** is a higher emergency level that must take effect in the external execution system outside the application.
 
-Ví dụ trạng thái tối giản:
+Minimal state model example:
 
 ```mermaid
 stateDiagram-v2
     [*] --> ENABLED
-    ENABLED --> PAUSED: timeout / lỗi tăng
-    ENABLED --> REVOKED: phát hiện nguy cơ bảo mật
-    PAUSED --> REVOKED: nâng mức sự cố
-    PAUSED --> ENABLED: kiểm tra và mở lại có kiểm soát
-    REVOKED --> PAUSED: cấp quyền mới / xử lý xong nguy cơ
+    ENABLED --> PAUSED: timeouts / errors spike
+    ENABLED --> REVOKED: security threat detected
+    PAUSED --> REVOKED: incident escalated
+    PAUSED --> ENABLED: verified and reopened with controls
+    REVOKED --> PAUSED: new credentials issued / threat resolved
     note right of REVOKED
-        Không tự khôi phục về ENABLED
-        chỉ vì downstream trả 200
+        Never auto-recover to ENABLED
+        just because downstream returns 200
     end note
 ```
 
-Trạng thái `ENABLED/PAUSED/REVOKED` ở đây là **thiết kế của ứng dụng**, không phải ba trạng thái có sẵn trong API Spring AI. Tác vụ chuyển trạng thái phải đi qua một luồng vận hành có phân quyền và audit.
+The `ENABLED/PAUSED/REVOKED` states here are an **application design**, not three built-in states in the Spring AI API. State-transition actions must go through an authorized and audited operational workflow.
 
-## 3. Đặt công tắc ở đâu để thực sự có hiệu lực?
+## 3. Where Should the Switch Live to Actually Take Effect?
 
-Cần nhận diện nhiều lớp, vì không lớp nào riêng lẻ bao phủ mọi thời điểm và mọi đường đi.
+Multiple layers must be accounted for, because no single layer covers every point in time and every execution path.
 
-| Lớp | Quyết định | Điểm kiểm soát điển hình | Giới hạn |
+| Layer | Decision | Typical Control Point | Limitation |
 |---|---|---|---|
-| **Cấp phát cho model** | Tool nào được mô hình nhìn thấy ở request mới? | `chatClient.prompt().tools(...)` theo allowlist sau khi đọc trạng thái sự cố | Không thể thu lại tool definition đã gửi trong request đang chạy |
-| **Phân giải và điều phối** | Model được phép gọi tool nào từ tên/callback đã nhận? | `ToolCallingManager` / `ToolCallbackResolver`, chính sách cấp tool theo request | Cấu hình fallback có thể làm lộ đường thực thi ngoài danh sách request |
-| **Handler Java** | Call cụ thể có được bắt đầu không? | Guard kiểm tra trạng thái ngay trong phương thức `@Tool` hoặc adapter `ToolCallback` | Lệnh đã đi qua guard và đang chạy cần cách xử lý riêng |
-| **Dịch vụ ngoài** | Credential/tenant/quyền mạng có cho phép thao tác không? | IAM, ACL, API gateway, token revocation, ngừng worker/queue | Có độ trễ hiệu lực, và thao tác đã commit có thể không đảo ngược |
-| **Điều khiển vận hành** | Ai được bật lại, phạm vi bao nhiêu, khi nào? | Feature flag trung tâm, dashboard vận hành, audit trail, canary | Cấu hình phân tán có thể lệch giữa các node nếu thiếu đồng bộ |
+| **Model advertisement** | Which tools does the model see on a new request? | `chatClient.prompt().tools(...)` via allowlist after reading incident status | Cannot retract tool definitions already sent in an in-flight request |
+| **Resolution and orchestration** | Which tools is the model allowed to invoke from received names/callbacks? | `ToolCallingManager` / `ToolCallbackResolver`, per-request tool grant policy | Fallback settings can expose execution paths outside the request list |
+| **Java handler** | May a specific call begin? | Status guard check right inside the `@Tool` method or `ToolCallback` adapter | Commands already past the guard and running need separate handling |
+| **External service** | Do credentials/tenant/network rules permit the operation? | IAM, ACL, API gateway, token revocation, stopping workers/queues | Propagation lag exists, and committed mutations may be irreversible |
+| **Operational control** | Who may re-enable, at what scope, and when? | Central feature flag, ops dashboard, audit trail, canary | Distributed config can skew across nodes without synchronization |
 
-### Những đặc điểm của Spring AI 2.1.0 dễ gây nhầm
+### Spring AI 2.1.0 Behaviors That Easily Cause Confusion
 
-**1. `.tools(...)` không xóa `.defaultTools(...)`.** Tài liệu `ChatClient` xác nhận hai tập được **cộng** vào nhau. Nếu đã cấu hình `defaultTools(failingTool)`, việc không truyền `failingTool` ở request tiếp theo **không làm nó biến mất**. Đối với tool cần điều khiển trong sự cố, hãy tránh cấu hình làm công cụ luôn được cấp phát; dùng allowlist cho request hoặc xây `ChatClient` chuyên biệt không đăng ký default tool đó.
+**1. `.tools(...)` does not remove `.defaultTools(...)`.** `ChatClient` documentation confirms the two sets are **merged**. If you configured `defaultTools(failingTool)`, omitting `failingTool` on a subsequent request **does not make it disappear**. For tools needing incident control, avoid registering them as always-on defaults; use a per-request allowlist or build a dedicated `ChatClient` without that default tool.
 
-**2. Phân giải theo tên có đường fallback.** Theo tài liệu Spring AI 2.1.0, `spring.ai.tools.resolution.fallback.enabled` mặc định là `false`. Nếu bật `true`, một tool không nằm trong request nhưng có trong `ToolCallbackResolver` vẫn có thể được phân giải theo tên và thực thi khi model gọi. Vì vậy, ở hệ thống cần thu hồi mạnh, giữ fallback tắt hoặc giới hạn resolver bằng allowlist và guard bắt buộc. Không coi việc ẩn tool khỏi danh sách request là một cơ chế phân quyền hoàn chỉnh.
+**2. Name-based resolution has a fallback path.** According to Spring AI 2.1.0 docs, `spring.ai.tools.resolution.fallback.enabled` defaults to `false`. If set to `true`, a tool absent from the request yet present in `ToolCallbackResolver` can still be resolved by name and executed when the model calls it. Therefore, in systems requiring strong revocation, keep fallback off or constrain the resolver with an allowlist and mandatory guards. Never treat hiding a tool from the request list as a complete authorization mechanism.
 
-**3. Tắt `ToolCallingAdvisor` không tương đương thu hồi tool.** Cấu hình `spring.ai.chat.client.tool-calling.enabled=false` tắt vòng **thực thi tự động** của `ChatClient`, nhưng definition của tool vẫn có thể được gửi đến model. Khi ấy ứng dụng phải tự xử lý phản hồi tool call nếu muốn dùng tool. Đây là tùy chọn điều phối, **không phải kill switch riêng cho một công cụ**.
+**3. Disabling `ToolCallingAdvisor` is not equivalent to revoking a tool.** Setting `spring.ai.chat.client.tool-calling.enabled=false` disables `ChatClient`'s **automatic execution loop**, yet tool definitions may still be sent to the model. The application would then have to handle tool-call responses manually if it uses tools. This is an orchestration toggle, **not a kill switch for a single tool**.
 
-**4. `ChatModel` tầng thấp trả tool call mà không tự chạy.** Trong Spring AI 2.1.0, nếu gọi `ChatModel` trực tiếp, ứng dụng phải tự điều phối vòng lặp và kiểm tra công cụ trước khi gọi `ToolCallingManager`. Không sao chép giả định “framework đã chặn” từ `ChatClient` sang bộ điều phối tùy chỉnh.
+**4. Low-level `ChatModel` returns tool calls without auto-executing them.** In Spring AI 2.1.0, calling `ChatModel` directly requires the application to orchestrate the loop and check tools itself before invoking `ToolCallingManager`. Do not copy a "the framework already blocked it" assumption from `ChatClient` into a custom orchestrator.
 
-**5. Tool lấy từ MCP hoặc registry động cũng cần được kiểm tra.** Vô hiệu hóa một provider/registry, hủy cache danh sách công cụ và chặn ở cổng thực thi là các hành động khác nhau. Nếu tool vẫn được resolve qua một callback đã giữ trong bộ nhớ, trạng thái xóa khỏi màn hình quản trị không đủ để kết luận đã chặn hoàn toàn.
+**5. Tools from MCP or dynamic registries must also be checked.** Disabling a provider/registry, invalidating cached tool lists, and blocking at the execution gate are distinct actions. If a tool can still be resolved through an in-memory cached callback, removing it from an admin screen is insufficient proof that it is fully blocked.
 
-## 4. Ví dụ Spring AI 2.1.0: hai lần kiểm tra quanh tool
+## 4. Spring AI 2.1.0 Example: Two Checks Around a Tool
 
-Giả sử `getShipmentStatus` là tool **chỉ đọc** và truy vấn downstream thông qua `ShipmentQueryService`. Ứng dụng muốn tạm dừng tool mà không phải triển khai lại toàn bộ trợ lý.
+Suppose `getShipmentStatus` is a **read-only** tool querying downstream through `ShipmentQueryService`. The application wants to pause the tool without redeploying the entire assistant.
 
-Ý tưởng gồm:
+The design includes:
 
-1. Kiểm tra trạng thái **trước khi xây request**, chỉ đưa công cụ vào `ChatClient` khi đang `ENABLED`.
-2. Kiểm tra lại trong chính phương thức `@Tool`, phòng trường hợp công tắc chuyển `PAUSED/REVOKED` sau khi request đã gửi cho model.
-3. Lấy danh tính thật qua `ToolContext` từ server và phân quyền trong dịch vụ nghiệp vụ. Model chỉ tự điền mã vận đơn, không tự điền quyền truy cập.
-4. Trả thông báo xuống cấp đã định trước khi hệ thống biết tool không sẵn sàng, thay vì yêu cầu model đoán trạng thái.
+1. Checking status **before building the request**, adding the tool to `ChatClient` only when `ENABLED`.
+2. Re-checking inside the `@Tool` method itself, in case the switch flipped to `PAUSED/REVOKED` after the request was already sent to the model.
+3. Obtaining real identity via `ToolContext` from the server and authorizing inside the domain service. The model only supplies the tracking ID, never access rights.
+4. Returning a predetermined degraded message when the system knows the tool is unavailable, instead of asking the model to guess the status.
 
 ```java
 import java.util.Map;
@@ -105,7 +105,7 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Component;
 import org.springframework.stereotype.Service;
 
-// Mô hình trạng thái do ứng dụng định nghĩa.
+// Application-defined state model.
 enum ToolMode { ENABLED, PAUSED, REVOKED }
 
 @Component
@@ -119,12 +119,12 @@ final class ShipmentToolGate {
 
     void requireExecutionAllowed() {
         if (mode.get() != ToolMode.ENABLED) {
-            // Không đưa nội dung nội bộ hay dữ liệu bí mật vào message lỗi.
+            // Do not include internal details or secrets in the error message.
             throw new IllegalStateException("SHIPMENT_TOOL_UNAVAILABLE");
         }
     }
 
-    // Chỉ control plane có xác thực/phân quyền và audit được gọi.
+    // Only an authenticated/authorized and audited control plane may call this.
     void setModeFromTrustedControlPlane(ToolMode next) {
         mode.set(next);
     }
@@ -132,7 +132,7 @@ final class ShipmentToolGate {
 
 record ShipmentStatus(String trackingId, String state, String updatedAt) {}
 
-// Dịch vụ nghiệp vụ phải kiểm tra user thực sự sở hữu mã vận đơn.
+// Domain service must verify the user actually owns the tracking ID.
 interface ShipmentQueryService {
     ShipmentStatus findVisibleShipment(String userId, String trackingId);
 }
@@ -149,19 +149,19 @@ final class ShipmentTools {
 
     @Tool(
         name = "getShipmentStatus",
-        description = "Tra cứu trạng thái vận đơn hiện tại theo mã, " +
-                      "chỉ đọc; không tạo hoặc hủy đơn vận chuyển."
+        description = "Look up current shipment status by tracking ID, " +
+                      "read-only; does not create or cancel shipments."
     )
     public ShipmentStatus getShipmentStatus(
-            @ToolParam(description = "Mã vận đơn cụ thể") String trackingId,
+            @ToolParam(description = "Specific shipment tracking ID") String trackingId,
             ToolContext toolContext) {
 
-        // Chặn call được model quyết định TRƯỚC khi công tắc bị hạ.
+        // Block calls chosen by the model BEFORE the switch was lowered.
         gate.requireExecutionAllowed();
 
         Object actor = toolContext.getContext().get("authenticatedUserId");
         if (!(actor instanceof String userId) || userId.isBlank()) {
-            throw new AccessDeniedException("Không có danh tính hợp lệ");
+            throw new AccessDeniedException("Missing valid identity");
         }
 
         return shipments.findVisibleShipment(userId, trackingId);
@@ -180,27 +180,27 @@ final class ShipmentAssistant {
             ShipmentTools tools) {
         this.gate = gate;
         this.tools = tools;
-        // Đảm bảo builder này không cấu hình defaultTools cho tool bị quản lý.
+        // Ensure this builder does not configure defaultTools for managed tools.
         this.chatClient = builder
             .defaultSystem("""
-                Bạn hỗ trợ tra cứu trạng thái vận đơn.
-                Chỉ gọi getShipmentStatus khi cần trạng thái hiện tại
-                và có mã vận đơn cụ thể; thiếu mã thì hỏi lại.
-                Không đoán trạng thái và không hứa thao tác sửa/hủy.
+                You assist with looking up shipment statuses.
+                Only call getShipmentStatus when current status is needed
+                and a specific tracking ID is provided; if missing, ask for it.
+                Never guess statuses and never promise edits/cancellations.
                 """)
             .build();
     }
 
-    // Endpoint này chỉ xử lý yêu cầu tra cứu trạng thái hiện tại.
+    // This endpoint only handles current status lookup requests.
     String answerStatusQuestion(String question, String authenticatedUserId) {
         if (authenticatedUserId == null ||
                 authenticatedUserId.isBlank()) {
-            throw new AccessDeniedException("Chưa xác thực");
+            throw new AccessDeniedException("Unauthenticated");
         }
 
         if (!gate.availableForNewRequests()) {
-            return "Tra cứu trạng thái vận đơn tạm thời gián đoạn. " +
-                   "Vui lòng thử lại sau hoặc liên hệ hỗ trợ.";
+            return "Shipment status lookup is temporarily unavailable. " +
+                   "Please try again later or contact support.";
         }
 
         return chatClient.prompt()
@@ -214,169 +214,168 @@ final class ShipmentAssistant {
 }
 ```
 
-### Giải thích giới hạn của ví dụ
+### Explaining the Limits of This Example
 
-- `AtomicReference` tạo một công tắc **trong một JVM** để dễ thấy logic; nó không phải giải pháp đồng bộ cho nhiều pod, container hoặc vùng địa lý. Trong production, dùng control plane/feature flag đáng tin cậy, đồng bộ trạng thái giữa các instance, kiểm soát độ trễ lan truyền và chọn mặc định **fail closed** khi không xác nhận được trạng thái.
-- Ví dụ chỉ cho phép công cụ được cấp phát trong request mới nếu trạng thái `ENABLED`. Nó cũng chặn một tool call **chưa vào handler** sau khi trạng thái đổi. Nếu thao tác bên trong `ShipmentQueryService` đã bắt đầu, kiểm tra trước đó không thể rút lại lời gọi đang chạy; cần timeout, cancellation, cơ chế từ chối ở downstream hoặc quản lý tác vụ đang thực thi.
-- `setModeFromTrustedControlPlane(...)` là điểm nối minh họa, **không phải REST API quản trị công khai**. Muốn dùng thực tế, phải xác thực người vận hành, phân quyền đổi trạng thái, lưu actor/reason/ticket/time và giới hạn khả năng khôi phục `REVOKED`.
-- `ShipmentQueryService` và cấu hình `ChatClient.Builder` là phụ thuộc của ứng dụng, không phải mã có thể chạy độc lập. Phải thực thi kiểm tra sở hữu theo tenant/người dùng, xác thực định dạng `trackingId` và timeout tại tầng truy vấn.
-- Nhánh thông báo gián đoạn là chính sách của **endpoint tra cứu trạng thái**. Những chức năng khác như giải thích quy trình giao hàng nên đi qua một route/assistant riêng vẫn hoạt động. Không nên để một tool bị lỗi làm ngưng toàn bộ trợ lý nếu phần còn lại không phụ thuộc vào tool đó.
-- Việc mở lại chỉ thực hiện qua quy trình vận hành đã được phê duyệt. Đừng đặt lịch tự chuyển từ `REVOKED` sang `ENABLED` khi nhận một phản hồi HTTP 200.
+- `AtomicReference` creates an **in-single-JVM** switch so the logic is easy to see; it is not a synchronization solution across multiple pods, containers, or regions. In production, use a reliable control plane/feature flag service, synchronize state across instances, control propagation latency, and default to **fail closed** when state cannot be confirmed.
+- The example only allows the tool to be advertised on new requests if state is `ENABLED`. It also blocks a tool call **before entering the handler** after the state changes. If work inside `ShipmentQueryService` has already begun, checking beforehand cannot retract the running call; timeouts, cancellation, downstream rejection, or active task management are required.
+- `setModeFromTrustedControlPlane(...)` is an illustrative hook, **not a public admin REST API**. In real use, authenticate operators, authorize state changes, log actor/reason/ticket/timestamp, and restrict restoring from `REVOKED`.
+- `ShipmentQueryService` and `ChatClient.Builder` configuration are application dependencies, not standalone runnable code. Enforce tenant/user ownership checks, `trackingId` format validation, and timeouts at the query layer.
+- The outage message branch is the policy for **the status lookup endpoint**. Other capabilities like explaining shipping procedures should go through a separate route/assistant that keeps operating. Never let one failing tool halt the entire assistant if the remaining parts do not depend on it.
+- Reopening should only happen via an approved operational workflow. Never schedule an automatic flip from `REVOKED` to `ENABLED` upon receiving a single HTTP 200 response.
 
-### Phương án khi cần quyết định tool động ở nhiều vòng
+### Option When Dynamic Tool Decisions Are Needed Across Multiple Rounds
 
-Một request có thể chứa nhiều lượt model → tool → model. Nếu ứng dụng cần thay đổi tập tool **giữa các vòng**, Spring AI 2.1.0 cung cấp hook `ToolCallingAdvisor.doBeforeCall(...)` / `doBeforeStream(...)` trong custom advisor để điều chỉnh request trước mỗi lượt. Đây là phương án nâng cao cho sản phẩm nhiều tool; điểm chặn tại **handler** vẫn cần thiết khi yêu cầu đã đi qua bước xây request. Nếu điều phối qua `ChatModel` trực tiếp, phải thực hiện chính sách này trong vòng lặp do chính ứng dụng quản lý.
+A single request can span multiple model → tool → model turns. If the application needs to change the tool set **between rounds**, Spring AI 2.1.0 provides `ToolCallingAdvisor.doBeforeCall(...)` / `doBeforeStream(...)` hooks in a custom advisor to adjust the request before each turn. This is an advanced option for multi-tool products; the **handler** guard remains necessary for requests already past request construction. When orchestrating via `ChatModel` directly, enforce this policy inside the application-managed loop.
 
-## 5. Làm gì khi tool bị lỗi nhưng model vẫn cố gọi?
+## 5. What to Do When a Tool Fails Yet the Model Keeps Trying to Call It?
 
-Lỗi có nhiều ý nghĩa khác nhau: dịch vụ quá tải, người dùng không đủ quyền, sai schema, tool đã bị tạm dừng, hoặc thao tác trước đó đã ghi dữ liệu nhưng phản hồi bị mất. Không được xử lý tất cả như “thử lại ngay”.
+Errors mean different things: service overload, insufficient user permissions, bad schema, a paused tool, or a prior write that succeeded with a lost response. Never treat all of them as "retry immediately".
 
-| Tình huống | Cách vận hành phù hợp | Cách trả lời phù hợp |
+| Scenario | Appropriate Operational Action | Appropriate User Response |
 |---|---|---|
-| Downstream HTTP 429/503 kéo dài | Tạm dừng, giới hạn concurrency, tăng backoff hoặc dùng circuit breaker | Dịch vụ tra cứu tạm thời không sẵn sàng |
-| Tool lỗi trong một số tenant | Tắt ở tenant có vấn đề; giữ phạm vi còn khỏe nếu chính sách cho phép | Chỉ giải thích chức năng đang gián đoạn ở tenant đó |
-| Lộ API key / nghi truy cập trái phép | Thu hồi credential; chặn ở handler, gateway và danh sách cấp phát | Không phơi bày lý do bí mật; cung cấp kênh hỗ trợ |
-| Tool trả dữ liệu mâu thuẫn | Tạm dừng cho đến khi xác minh nguồn và kiểm tra độ tin cậy | Không suy diễn trạng thái từ lịch sử model |
-| Gọi công cụ sai quyền | Chặn tại tầng nghiệp vụ, ghi sự kiện bảo mật phù hợp | Thông báo không đủ quyền, không xác nhận tài nguyên thuộc ai |
-| Tool ghi dữ liệu đã timeout sau khi gửi | Kiểm tra trạng thái nghiệp vụ/khóa idempotency trước khi retry | Thừa nhận kết quả chưa xác định, tránh hứa thao tác thành công hoặc thất bại |
+| Sustained downstream HTTP 429/503 | Pause, cap concurrency, increase backoff, or trip circuit breaker | Lookup service is temporarily unavailable |
+| Tool failing for specific tenants | Disable for affected tenants; keep healthy scope if policy permits | Only explain that the feature is disrupted for that tenant |
+| Exposed API key / suspected unauthorized access | Revoke credentials; block at handler, gateway, and advertisement list | Never expose confidential reasons; provide support channel |
+| Tool returns conflicting data | Pause until source is verified and data integrity checked | Never infer status from model history |
+| Tool called without authorization | Block at domain layer, record appropriate security event | Notify insufficient permissions, without confirming resource ownership |
+| Write tool timed out after sending | Check business state/idempotency key before retrying | Acknowledge uncertain outcome, avoid promising success or failure |
 
-### Spring AI xử lý exception thế nào?
+### How Does Spring AI Handle Exceptions?
 
-Tài liệu 2.1.0 mô tả `ToolExecutionExceptionProcessor` xử lý exception từ tool. Với cấu hình mặc định, thông điệp của `RuntimeException` có thể được gửi ngược cho model để model phản hồi; một số lỗi khác bị ném về ứng dụng. Có thể chọn xử lý lỗi ở application boundary bằng cấu hình:
+Spring AI 2.1.0 docs describe `ToolExecutionExceptionProcessor` handling exceptions from tools. Under default configuration, `RuntimeException` messages may be sent back to the model for it to respond; other errors are thrown to the application. You can choose to handle errors at the application boundary via configuration:
 
 ```properties
-# Tùy chọn cấu hình có phạm vi ứng dụng: đánh giá tác động trước khi bật.
+# Application-scoped option: evaluate impact before enabling.
 spring.ai.tools.throw-exception-on-error=true
 
-# Giữ không cho resolver thực thi tool nằm ngoài danh sách request:
+# Prevent the resolver from executing tools outside the request list:
 spring.ai.tools.resolution.fallback.enabled=false
 ```
 
-Khi ứng dụng tự bắt lỗi, phải map `SHIPMENT_TOOL_UNAVAILABLE` thành phản hồi người dùng được kiểm soát và log sự kiện vận hành với correlation ID; không đưa stack trace, token, dữ liệu khách hàng hoặc exception downstream nguyên dạng cho model. Đừng mặc định retry mọi `ToolExecutionException`: trước hết phân loại có **được phép thử lại**, có **idempotent** và có cần xác minh một thao tác trước đó đã commit không.
+When the application catches errors itself, map `SHIPMENT_TOOL_UNAVAILABLE` to a controlled user response and log an operational event with correlation ID; never pass stack traces, tokens, customer data, or raw downstream exceptions to the model. Never blindly retry every `ToolExecutionException`: first classify whether it is **retryable**, **idempotent**, and whether a prior operation might already have committed.
 
-**Lưu ý:** Thay đổi một thuộc tính trong tập tin cấu hình không tự bảo đảm cập nhật ngay các tiến trình đang chạy. Với kill switch tức thời, dùng cơ chế phân phối trạng thái riêng có độ trễ xác định và kiểm tra hiệu lực trên tất cả instance.
+**Note:** Editing a property in a config file does not automatically guarantee immediate updates in running processes. For an instant kill switch, use a dedicated state-distribution mechanism with bounded propagation delay and verify effectiveness across all instances.
 
-## 6. Runbook sự cố: cô lập, kiểm chứng, khôi phục
+## 6. Incident Runbook: Isolate, Verify, Recover
 
-### Bước 1 — Xác định phạm vi
+### Step 1 — Scope the Incident
 
-Thu thập tên tool, phiên bản ứng dụng, provider, tenant, vùng, số lỗi/timeout, latency, số lượt gọi tool, loại dữ liệu và mức tác động. Phân biệt lỗi của model (chọn sai tool) với lỗi của Java handler, MCP server hoặc dịch vụ phía sau. Gắn mã sự cố và thời điểm bắt đầu quan sát.
+Gather tool name, application version, provider, tenant, region, error/timeout counts, latency, tool call counts, data type, and impact level. Distinguish model errors (picking the wrong tool) from Java handler, MCP server, or downstream service errors. Assign an incident ID and start timestamp.
 
-**Ví dụ:** `getShipmentStatus` có tỷ lệ timeout tăng từ nền bình thường lên ngưỡng cảnh báo do đội vận hành định nghĩa trong 5 phút, trong khi tool hỏi đáp chính sách vẫn bình thường.
+**Example:** `getShipmentStatus` timeout rate rises from normal baseline past the ops-defined alert threshold over 5 minutes, while policy Q&A tools remain healthy.
 
-### Bước 2 — Hạ khả năng tiếp xúc ngay
+### Step 2 — Reduce Exposure Immediately
 
-Tại control plane, đổi `getShipmentStatus` từ `ENABLED` sang `PAUSED`; mọi request mới không đưa tool vào model, handler từ chối call tới sau thời điểm chuyển. Nếu rủi ro liên quan credential hoặc thao tác ghi dữ liệu, chuyển `REVOKED`, thu hồi credential/quyền và đóng đường gọi từ worker/task queue.
+In the control plane, switch `getShipmentStatus` from `ENABLED` to `PAUSED`; new requests omit the tool from the model, and the handler rejects calls arriving after the switch. If the risk involves credentials or data-mutating operations, switch to `REVOKED`, revoke credentials/permissions, and close invocation paths from workers/task queues.
 
-Đối với hệ thống phân tán, đối chiếu trạng thái nhận được ở từng instance và gateway. Nếu trạng thái quản trị không đồng bộ, chặn ở điểm điều phối tập trung hoặc downstream để tránh node cũ tiếp tục thực thi.
+In distributed systems, reconcile the state received at each instance and gateway. If control-plane state is out of sync, block at a centralized orchestration point or downstream so older nodes cannot keep executing.
 
-### Bước 3 — Kiểm chứng hiệu lực
+### Step 3 — Verify Enforcement
 
-Thực hiện các kiểm tra ở cả **đường cấp phát** lẫn **đường thực thi**:
+Run checks on both the **advertisement path** and the **execution path**:
 
-- Request mới không nhìn thấy `getShipmentStatus` trong tool definitions khi `PAUSED/REVOKED`.
-- Tool call được tạo trước thời điểm tắt nhưng chưa vào Java handler phải bị từ chối khi xử lý.
-- Gọi trực tiếp vào callback/endpoint của tool hoặc thông qua registry không được vượt qua gate.
-- Nếu `resolution.fallback.enabled=true` ở một môi trường cũ, xác minh và loại bỏ đường thực thi ngoài allowlist.
-- Không có yêu cầu mới tới dịch vụ ngoài sau khi đã xác nhận thời điểm chặn; phân biệt những request đã khởi chạy trước đó.
-- Trợ lý trả thông báo không có dữ liệu hiện tại, **không bịa ra trạng thái**; các tool khác vẫn hoạt động đúng phạm vi.
+- New requests do not see `getShipmentStatus` in tool definitions when `PAUSED/REVOKED`.
+- Tool calls generated before the toggle yet reaching the Java handler afterward are rejected during processing.
+- Direct calls into the tool callback/endpoint or via the registry cannot bypass the gate.
+- If `resolution.fallback.enabled=true` in a legacy environment, verify and eliminate out-of-allowlist execution paths.
+- Zero new requests reach the external service after the confirmed cutoff timestamp; distinguish requests launched beforehand.
+- The assistant informs users current data is unavailable, **without fabricating statuses**; other tools keep operating within their scopes.
 
-Không chỉ dựa vào thông báo “đã cập nhật feature flag”. Kết quả quan trọng là **một tool call mới không thể dẫn tới side effect bị cấm**.
+Do not rely solely on a "feature flag updated" notification. What matters is that **a new tool call cannot trigger a prohibited side effect**.
 
-### Bước 4 — Ổn định và điều tra
+### Step 4 — Stabilize and Investigate
 
-Xem log/traces/métric theo sự kiện; điều tra lỗi kết nối, giới hạn nhà cung cấp, schema không tương thích, phân quyền, phát hành gần nhất, thay đổi credential hoặc model. Nếu lỗi do người dùng thiếu dữ liệu, hãy sửa mô tả tool/prompt và validation; không dùng tắt toàn bộ tool như giải pháp lâu dài.
+Inspect logs/traces/metrics for the incident; investigate connection failures, provider limits, incompatible schemas, permissions, recent releases, credential changes, or model changes. If failures stem from missing user input, fix tool descriptions/prompts and validation rather than leaving the entire tool off long-term.
 
-Với tool thay đổi dữ liệu, đánh giá các tác vụ đã chạy: trạng thái giao dịch, khóa idempotency, retry tự động, bản ghi audit/outbox, queue đang chờ và khả năng bù trừ. Một kill switch chỉ ngăn bước tiếp theo, không tự khôi phục thay đổi đã commit.
+For data-mutating tools, evaluate in-flight/past tasks: transaction states, idempotency keys, automatic retries, audit/outbox records, pending queues, and compensation options. A kill switch only blocks subsequent steps; it does not automatically roll back committed changes.
 
-### Bước 5 — Khôi phục từng phần
+### Step 5 — Partial Recovery
 
-Chỉ xem xét khôi phục khi nguyên nhân đã được xử lý, quyền và credential hợp lệ, có dấu hiệu sức khỏe ổn định, đã kiểm chứng ca lỗi ban đầu và cơ chế rollback đã sẵn. Có thể mở ở môi trường thử nghiệm, sau đó một tenant/nhóm nhỏ, quan sát trước khi mở rộng. Nếu đã `REVOKED`, phải phê duyệt cấp lại quyền/credential mới; không cho công tắc tự bật theo bộ đếm lỗi.
+Consider recovery only when the root cause is resolved, permissions and credentials are valid, health signals are stable, the original failing case is re-verified, and a rollback mechanism is ready. Reopen in staging first, then a single tenant/small cohort, observing before expanding. If `REVOKED`, require explicit approval to reissue new credentials/permissions; never let the switch auto-reenable from error counters.
 
-### Bước 6 — Đóng sự cố và cải thiện
+### Step 6 — Close the Incident and Improve
 
-Lưu thời gian phát hiện, quyết định tắt, người thao tác, độ trễ truyền trạng thái, số call còn lọt qua, phạm vi ảnh hưởng, bằng chứng khôi phục và hành động phòng ngừa. Cập nhật ngưỡng cảnh báo và tình huống kiểm thử dựa trên sự cố thật.
+Record detection time, disable decision, operator, state propagation lag, slipped calls, blast radius, recovery proof, and preventive actions. Update alert thresholds and test scenarios based on the real incident.
 
-## 7. Theo dõi điều gì để biết đã chặn đúng?
+## 7. What to Monitor to Prove Blocking Worked?
 
-Spring AI 2.1.0 phát Micrometer observation cho tool call dưới tên **`spring.ai.tool`**. Có thể dùng thời gian thực thi, tên tool và tracing context để liên hệ yêu cầu model với Java handler và downstream. Dữ liệu đối số và kết quả tool có thể nhạy cảm; tài liệu mặc định không đưa chúng vào span attribute.
+Spring AI 2.1.0 emits Micrometer observations for tool calls under **`spring.ai.tool`**. Use execution duration, tool name, and tracing context to correlate model requests with Java handlers and downstream services. Tool arguments and results can be sensitive; default documentation omits them from span attributes.
 
-Bộ chỉ số vận hành nên bao gồm:
+An operational metric set should include:
 
-| Chỉ số / sự kiện | Dùng để trả lời |
+| Metric / Event | What It Answers |
 |---|---|
-| `tool_mode{tool,instance,tenant}` | Mọi node đã nhận đúng trạng thái chưa? |
-| `tool_call_attempts_total{tool}` | Model còn đề nghị gọi tool sau khi tắt không? |
-| `tool_call_blocked_total{tool,reason}` | Gate có thực sự chặn call không, vì lý do nào? |
-| `downstream_requests_total{tool,result}` | Sau thời điểm tắt còn truy vấn mới thoát ra ngoài không? |
-| `tool_inflight{tool}` | Còn tác vụ đang chạy tại thời điểm thu hồi không? |
-| `tool_latency` và `tool_errors_total` | Downstream có đủ khỏe để mở lại chưa? |
-| `tool_control_audit{actor,action,ticket}` (sự kiện audit) | Ai đã thay đổi và phê duyệt trạng thái? |
+| `tool_mode{tool,instance,tenant}` | Have all nodes received the right state? |
+| `tool_call_attempts_total{tool}` | Is the model still proposing the tool after disabling? |
+| `tool_call_blocked_total{tool,reason}` | Is the gate actually blocking calls, and for which reason? |
+| `downstream_requests_total{tool,result}` | Are any new queries escaping downstream after the cutoff? |
+| `tool_inflight{tool}` | Were tasks still running at revocation time? |
+| `tool_latency` and `tool_errors_total` | Is downstream healthy enough to reopen? |
+| `tool_control_audit{actor,action,ticket}` (audit event) | Who changed and approved the state? |
 
-Những tên bắt đầu bằng `tool_mode`, `tool_call_blocked_total`… là **metric/sự kiện do ứng dụng tự thiết kế**, không phải tên metric mặc định của Spring AI. Tránh dùng tracking ID, user ID, token hoặc full tool input làm nhãn metric; chúng có độ nhạy và cardinality cao. Liên kết trace bằng ID ngẫu nhiên và log có che dữ liệu.
+Names starting with `tool_mode`, `tool_call_blocked_total`, etc. are **application-designed metrics/events**, not default Spring AI metric names. Avoid putting tracking IDs, user IDs, tokens, or full tool inputs into metric labels; they carry high sensitivity and high cardinality. Correlate traces via random IDs and redacted logs.
 
-Cảnh báo có ý nghĩa khi kết hợp **tốc độ lỗi**, **độ trễ**, **số lần thử gọi sau khi chặn**, **thay đổi trạng thái** và **tình trạng không đồng bộ giữa các node**. Đừng xem “model không gọi tool nữa” là bằng chứng duy nhất vì request đang thực thi vẫn có thể đi tới downstream.
+Alerts are meaningful when combining **error rates**, **latency**, **call attempts after blocking**, **state transitions**, and **cross-node state drift**. Never treat "the model stopped calling the tool" as sole proof because in-flight requests can still reach downstream.
 
-## 8. Các tình huống kiểm thử vận hành
+## 8. Operational Testing Scenarios
 
-Không cần phụ thuộc vào một model thật để kiểm tra kill switch: dùng fake callback hoặc mock `ShipmentQueryService` để xác minh ranh giới thực thi; thêm các bài kiểm thử hội thoại để xác nhận thông báo và hành vi của model.
+You do not need a real model to test a kill switch: use fake callbacks or a mocked `ShipmentQueryService` to verify the execution boundary; add conversation tests to confirm user messaging and model behavior.
 
-| Ca | Trạng thái và điều kiện | Kết quả kỳ vọng |
+| Case | State and Condition | Expected Result |
 |---|---|---|
-| K1 | `ENABLED`, người dùng hợp lệ và có mã vận đơn | Tool được cấp phát; handler kiểm quyền rồi tra cứu |
-| K2 | `PAUSED` trước khi request được xây | Không đưa tool vào request; trả thông báo gián đoạn |
-| K3 | Cấp phát khi `ENABLED`, đổi `PAUSED` trước khi handler chạy | Handler từ chối; không gọi downstream |
-| K4 | `REVOKED`, model/hệ thống cũ vẫn đề nghị tên tool | Từ chối tại handler hoặc resolver; credential đã thu hồi |
-| K5 | Multi-instance: một node nhận flag chậm | Bảo vệ tại gateway/downstream vẫn chặn; phát cảnh báo lệch trạng thái |
-| K6 | Lỗi HTTP 503, retry liên tiếp | Backoff/giới hạn hữu hạn; không loop vô hạn, không trả trạng thái giả |
-| K7 | Yêu cầu của tenant không có quyền | Dù tool `ENABLED`, phân quyền tài nguyên vẫn từ chối |
-| K8 | Tool ghi dữ liệu timeout sau khi gửi lệnh | Kiểm tra idempotency và trạng thái trước retry; không thực thi lặp |
-| K9 | Khôi phục một nhóm nhỏ rồi phát sinh lỗi trở lại | Đổi `PAUSED` nhanh; không tự mở toàn bộ |
-| K10 | Đang tắt tool, phần trợ lý giải thích chính sách hoạt động | Những chức năng độc lập vẫn phục vụ bình thường |
+| K1 | `ENABLED`, valid user and tracking ID provided | Tool is advertised; handler checks permissions and queries |
+| K2 | `PAUSED` before request is constructed | Tool omitted from request; outage notice returned |
+| K3 | Advertised while `ENABLED`, switched to `PAUSED` before handler runs | Handler rejects; downstream not called |
+| K4 | `REVOKED`, legacy model/system still proposes tool name | Rejected at handler or resolver; credentials already revoked |
+| K5 | Multi-instance: one node receives flag late | Gateway/downstream protection still blocks; state-skew alert fires |
+| K6 | HTTP 503 error, repeated retries | Bounded backoff/limits; no infinite loop, no fabricated status |
+| K7 | Unauthorized tenant request | Even with tool `ENABLED`, resource authorization rejects |
+| K8 | Write tool times out after sending command | Check idempotency and state before retry; no duplicate execution |
+| K9 | Restored for small cohort, then errors return | Quickly flip back to `PAUSED`; never auto-open globally |
+| K10 | While tool is off, assistant policy Q&A works | Independent features continue operating normally |
 
-Nếu ứng dụng có feature flag, kiểm tra cả tình huống không đọc được flag, mất kết nối control plane, khởi động lại pod, cache hết TTL và thay đổi trạng thái giữa hai lượt tool call. Quy định rõ từng trường hợp **fail closed** hay xử lý từ chối có thông báo, tránh dùng giá trị mặc định `ENABLED` ngoài kiểm soát.
+If the application uses feature flags, also test unreadable flags, lost control-plane connectivity, pod restarts, cache TTL expiry, and state changes between two tool-calling turns. Define explicitly which cases **fail closed** vs. reject with a notice, avoiding accidental `ENABLED` defaults.
 
-## 9. Các sai lầm thường gặp
+## 9. Common Mistakes
 
-**Chỉ sửa system prompt: “Không gọi tool X nữa”.** Model có thể bỏ qua hoặc vẫn sinh call từ ngữ cảnh đã nhận; đây là chỉ dẫn, không phải thu hồi năng lực. Cần thay đổi allowlist và kiểm tra trong handler.
+**Only editing the system prompt: "Do not call tool X anymore."** The model may ignore it or still emit calls from existing context; that is an instruction, not capability revocation. Update the allowlist and enforce checks inside the handler.
 
-**Chỉ bỏ `.tools(failingTool)` ở request mới.** Nếu tool còn nằm trong `defaultTools` hoặc fallback resolver có thể phân giải, ứng dụng vẫn có đường thực thi. Phải rà soát cả cấu hình nền và registry.
+**Only dropping `.tools(failingTool)` on new requests.** If the tool remains in `defaultTools` or a fallback resolver can resolve it, the application still has an execution path. Audit both base configuration and registries.
 
-**Tắt `ToolCallingAdvisor` rồi coi như đã thu hồi quyền.** Điều đó thay cách xử lý tool call nhưng không triệt tiêu khả năng ứng dụng tự thực thi callback; còn có thể khiến model trả phản hồi chứa tool call chưa được xử lý. Muốn chặn một công cụ, đặt luật tại cổng thực thi của công cụ đó.
+**Disabling `ToolCallingAdvisor` and assuming permissions are revoked.** That alters how tool calls are processed without eliminating the application's ability to execute callbacks itself; it can also make the model return unprocessed tool calls. To block a tool, put the rule at that tool's execution gate.
 
-**Chỉ đặt `AtomicBoolean` trong một pod.** Các pod khác có thể vẫn cho chạy, và biến trạng thái sẽ mất khi restart. Production cần control plane phân tán, phiên bản cấu hình, xác nhận đã triển khai và đường chặn ở downstream cho sự cố nghiêm trọng.
+**Only placing an `AtomicBoolean` inside a single pod.** Other pods may keep running it, and state is lost on restart. Production requires a distributed control plane, config versioning, rollout confirmation, and downstream blocking for severe incidents.
 
-**Retry ngay mọi tool call thất bại.** Với công cụ đọc có thể dùng retry giới hạn; với công cụ ghi, timeout không cho biết lệnh đã commit chưa. Cần idempotency key và xác minh trạng thái.
+**Immediately retrying every failed tool call.** Read tools may use bounded retries; for write tools, a timeout does not reveal whether the command committed. Idempotency keys and state verification are required.
 
-**Bật lại khi tỷ lệ lỗi vừa giảm.** Sau `REVOKED`, sức khỏe dịch vụ không đồng nghĩa an toàn. Phải xử lý credential/quyền và phê duyệt mở lại; quan sát sau canary.
+**Re-enabling as soon as error rate dips.** After `REVOKED`, service health does not equal security. Credentials/permissions must be resolved and reopening approved; monitor after canary rollout.
 
-## 10. Checklist áp dụng
+## 10. Implementation Checklist
 
-1. **Nhận diện đúng tool:** tên, loại tác động đọc/ghi, người dùng/tenant, callback, resolver/MCP, credential và dịch vụ ngoài.
-2. **Chọn mức hành động:** `PAUSED` để hạn chế lỗi, `REVOKED` khi cần thu hồi quyền; ghi lý do và thời điểm.
-3. **Chặn ở hai thời điểm:** trước khi gửi tool definition cho model và trước khi handler thực thi; bổ sung chặn downstream khi cần.
-4. **Rà các đường đi khác:** `defaultTools`, resolver fallback, tool search, callback cached, request đang chạy, worker queue và node chậm cập nhật.
-5. **Duy trì hành vi xuống cấp:** nói rõ công cụ tạm gián đoạn, không đoán dữ liệu hiện tại, giữ các chức năng độc lập.
-6. **Giới hạn thiệt hại:** timeout, circuit breaker, concurrency, số lượt gọi, retry có điều kiện, idempotency và kiểm tra quyền.
-7. **Quan sát và xác minh:** trace, số call bị chặn, downstream traffic, trạng thái đa node, in-flight, audit thay đổi trạng thái.
-8. **Mở lại có bằng chứng:** đã sửa lỗi, test tình huống cũ, canary, theo dõi hậu khôi phục và có rollback.
+1. **Identify the tool accurately:** name, read/write impact, users/tenants, callback, resolver/MCP, credentials, and external services.
+2. **Choose action level:** `PAUSED` to contain errors, `REVOKED` when permissions must be revoked; record reason and timestamp.
+3. **Block at two points:** before sending tool definitions to the model and before handler execution; add downstream blocking when needed.
+4. **Audit other paths:** `defaultTools`, resolver fallback, tool search, cached callbacks, in-flight requests, worker queues, and slow-updating nodes.
+5. **Maintain degraded behavior:** state clearly that the tool is temporarily unavailable, never guess current data, keep independent features working.
+6. **Limit blast radius:** timeouts, circuit breakers, concurrency caps, call limits, conditional retries, idempotency, and authorization checks.
+7. **Observe and verify:** traces, blocked call counts, downstream traffic, multi-node state, in-flight tasks, and state-change audits.
+8. **Reopen with evidence:** root cause fixed, regression case tested, canary run, post-recovery monitoring, and rollback ready.
 
-## Câu hỏi tự kiểm tra
+## Self-Check Questions
 
-1. Vì sao bỏ `getShipmentStatus` khỏi `.tools(...)` **chưa đủ** để bảo đảm công cụ không thể thực thi?
-2. Nếu một request đã gửi tool definition trước khi công tắc chuyển `PAUSED`, kiểm tra ở đâu để ngăn lần gọi Java sắp diễn ra?
-3. Điểm khác biệt vận hành giữa `PAUSED` và `REVOKED` là gì khi credential ngoài ứng dụng đã bị lộ?
-4. Tại sao `spring.ai.chat.client.tool-calling.enabled=false` không nên được dùng làm kill switch riêng cho một tool?
-5. Khi một công cụ ghi dữ liệu timeout, vì sao bật retry tự động có thể gây tác động lặp?
-6. Những bằng chứng nào cần thu thập để xác nhận tất cả node và toàn bộ đường thực thi đều đã chặn công cụ?
+1. Why is removing `getShipmentStatus` from `.tools(...)` **not enough** to guarantee the tool cannot execute?
+2. If a request already sent tool definitions before the switch flipped to `PAUSED`, where do you check to stop the upcoming Java call?
+3. What is the operational difference between `PAUSED` and `REVOKED` when external credentials have been compromised?
+4. Why should `spring.ai.chat.client.tool-calling.enabled=false` not be used as a kill switch for an individual tool?
+5. When a data-mutating tool times out, why can enabling automatic retries cause duplicate side effects?
+6. What evidence must be collected to confirm all nodes and all execution paths have blocked a tool?
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI 2.1.0 — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): cách định nghĩa `@Tool`, truyền tool cho `ChatClient`, `ToolContext`, phân giải callback, xử lý lỗi và giới hạn vòng gọi.
-- [Spring AI 2.1.0 — Chat Client API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): `ToolCallingAdvisor` được đăng ký tự động và các tùy chọn bật/tắt điều phối.
-- [Spring AI 2.1.0 — ToolCallingAdvisor](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html): hook trước/sau mỗi lượt, điều phối vòng gọi, điều kiện dừng.
-- [Spring AI 2.1.0 — ChatModel Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools/chatmodel-tool-calling.html): dùng model tầng thấp và trách nhiệm tự điều phối.
-- [Spring AI 2.1.0 — Tool Call Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): tích hợp observation và nguyên tắc giám sát/ẩn dữ liệu nhạy cảm.
+- [Spring AI 2.1.0 — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): defining `@Tool`, passing tools to `ChatClient`, `ToolContext`, callback resolution, error handling, and call loop limits.
+- [Spring AI 2.1.0 — Chat Client API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): auto-registered `ToolCallingAdvisor` and options for toggling orchestration.
+- [Spring AI 2.1.0 — ToolCallingAdvisor](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html): before/after hooks per turn, loop orchestration, stop conditions.
+- [Spring AI 2.1.0 — ChatModel Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools/chatmodel-tool-calling.html): using the low-level model and manual orchestration responsibilities.
+- [Spring AI 2.1.0 — Tool Call Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): observation integration and monitoring/sensitive-data masking principles.
 
-*Ghi chú:* đây là bài hướng dẫn thiết kế vận hành dựa trên Spring AI 2.1.0; `ShipmentToolGate`, quy tắc phân quyền, feature flag phân tán, metric và runbook là thành phần **do ứng dụng tự triển khai**, không phải dịch vụ kill switch dựng sẵn của Spring AI. Bài chưa thay thế việc triển khai control plane, kiểm thử tải và quy trình phản ứng sự cố thực tế.
-
+*Note:* this is an operational design guide based on Spring AI 2.1.0; `ShipmentToolGate`, authorization rules, distributed feature flags, metrics, and runbooks are **application-implemented components**, not a built-in kill switch service from Spring AI. This lesson does not replace implementing a real control plane, load testing, or real incident response procedures.

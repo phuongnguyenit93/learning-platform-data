@@ -1,110 +1,110 @@
-# Điều chỉnh tùy chọn mô hình theo khả năng nhà cung cấp
+# Adapting Model Options to Provider Capabilities
 
-## Vì sao không thể dùng một bộ tùy chọn cho mọi mô hình?
+## Why Can't One Option Set Be Used for Every Model?
 
-Spring AI cung cấp abstraction chung để ứng dụng gọi nhiều ChatModel thông qua một cách lập trình thống nhất. Tuy nhiên, abstraction không làm cho mọi nhà cung cấp và mọi model có cùng năng lực. Một model có thể hỗ trợ temperature và topP; model khác có thể cố định cách sinh hoặc từ chối một số tham số. Một provider có thể hỗ trợ structured output theo JSON Schema, tool calling và streaming, trong khi model khác chỉ hỗ trợ một phần.
+Spring AI provides shared abstractions so applications can invoke multiple `ChatModel`s through a uniform programming model. However, abstractions do not give every provider and every model the same capabilities. One model may support `temperature` and `topP`; another may fix its generation behavior or reject certain parameters. One provider may support structured output via JSON Schema, tool calling, and streaming, while another model supports only a subset.
 
-Nếu ứng dụng gửi một bộ tùy chọn giống nhau đến mọi model, có thể gặp ba kiểu vấn đề:
+If an application sends the exact same set of options to every model, three types of issues can occur:
 
-- Provider từ chối request vì tham số không được hỗ trợ hoặc không hợp lệ với model đang chọn.
-- Provider bỏ qua một tùy chọn, khiến hành vi thực tế khác với cấu hình mà ứng dụng kỳ vọng.
-- Hai model chấp nhận cùng một tham số nhưng diễn giải hoặc giới hạn khác nhau, làm chất lượng, độ trễ và chi phí thay đổi.
+- The provider rejects the request because a parameter is unsupported or invalid for the selected model.
+- The provider ignores an option, causing actual behavior to differ from what the application expects.
+- Two models accept the same parameter but interpret or bound it differently, shifting quality, latency, and cost.
 
-Vì vậy, ứng dụng cần phân biệt **tùy chọn chung của Spring AI** với **tùy chọn riêng của provider**, đồng thời quản lý năng lực theo model cụ thể. Việc lựa chọn tham số phải dựa trên tài liệu provider, phiên bản tích hợp và kiểm thử thực tế.
+Therefore, the application must distinguish **Spring AI common options** from **provider-specific options**, and manage capabilities per concrete model. Parameter choices must be based on provider documentation, integration version, and actual testing.
 
-Trong module **SPRING_AI_RAG**, ChatModel sinh câu trả lời dựa trên câu hỏi và các Document được truy xuất. Cấu hình model ảnh hưởng đến độ trung thực với bằng chứng, định dạng đầu ra, khả năng gọi công cụ, thời gian phản hồi và chi phí token. Một cấu hình phù hợp cho câu trả lời RAG có thể khác cấu hình dùng để viết lại truy vấn, phân loại câu hỏi hoặc tạo bản tóm tắt.
+In the **SPRING_AI_RAG** module, `ChatModel` generates answers based on the question and retrieved `Document`s. Model configuration affects faithfulness to evidence, output format, tool calling ability, response time, and token cost. A configuration suited for RAG answers may differ from one used for query rewriting, question classification, or summarization.
 
-## Ba lớp cần phân biệt
+## Three Layers to Distinguish
 
-Khi cấu hình sinh, nên tách ba lớp:
+When configuring generation, separate three layers:
 
-1. **Năng lực của provider và model:** những chức năng model thực sự hỗ trợ, chẳng hạn temperature, giới hạn output token, tool calling, JSON output, streaming hoặc đầu vào đa phương thức.
-2. **Tùy chọn API:** các trường mà Spring AI adapter cho phép truyền đến provider, gồm tùy chọn chung và các trường mở rộng riêng.
-3. **Chính sách của ứng dụng:** giới hạn và giá trị mà sản phẩm cho phép sử dụng cho từng tác vụ, môi trường và ngân sách.
+1. **Provider and model capabilities:** features the model actually supports, such as `temperature`, output token limits, tool calling, JSON output, streaming, or multimodal inputs.
+2. **API options:** fields that the Spring AI adapter allows passing to the provider, including common options and provider-specific extension fields.
+3. **Application policy:** limits and values the product permits for each task, environment, and budget.
 
-Việc một thuộc tính xuất hiện trong class options không chứng minh mọi model của provider hỗ trợ thuộc tính đó. Tương tự, tài liệu provider nói model hỗ trợ một tính năng không có nghĩa adapter của phiên bản Spring AI đang dùng đã ánh xạ đầy đủ tính năng đó.
+The presence of a property in an options class does not prove every model from that provider supports that property. Similarly, provider documentation stating a model supports a feature does not mean the adapter in your Spring AI version maps that feature completely.
 
-Một cấu hình có thể hợp lệ về kiểu Java nhưng vẫn không hợp lệ với model cụ thể. Cần xác minh toàn bộ đường đi: model ID, provider, phiên bản SDK/adapter, tùy chọn được serialize và khả năng ở phía dịch vụ.
+A configuration can be type-valid in Java yet invalid for a specific model. Verify the entire path: model ID, provider, SDK/adapter version, serialized options, and service-side capabilities.
 
-## Tùy chọn chung và tùy chọn riêng provider
+## Common Options vs. Provider-Specific Options
 
-Spring AI có abstraction ChatOptions để biểu diễn những tham số sinh phổ biến. Các tùy chọn chung giúp ứng dụng viết code ít phụ thuộc provider hơn. Khi cần tính năng đặc thù, ứng dụng có thể dùng class options riêng của provider, ví dụ OpenAiChatOptions hoặc options tương ứng của provider đang tích hợp.
+Spring AI provides the `ChatOptions` abstraction to represent common generation parameters. Common options help keep application code less tied to a specific provider. When specific features are needed, the application can use provider-specific options classes, such as `OpenAiChatOptions` or the options class for the integrated provider.
 
-| Nhóm | Ví dụ | Cách lựa chọn |
+| Group | Examples | How to Choose |
 |---|---|---|
-| Tùy chọn chung | model, temperature, topP, giới hạn output, stop sequences nếu adapter hỗ trợ | Dùng khi provider và model hỗ trợ cùng semantics |
-| Tùy chọn riêng provider | reasoning effort, response format, seed, penalties hoặc tham số riêng của API | Dùng class options của provider và kiểm tra model cụ thể |
-| Năng lực model | tool calling, JSON Schema, streaming, vision/audio, reasoning | Kiểm tra danh sách model được phép và khả năng theo phiên bản |
-| Chính sách ứng dụng | topK context, ngôn ngữ, ngân sách token, timeout | Quản lý ở tầng ứng dụng; không mặc định là tham số của ChatModel |
+| Common options | `model`, `temperature`, `topP`, output limits, stop sequences if supported by the adapter | Use when provider and model support the same semantics |
+| Provider-specific options | reasoning effort, response format, seed, penalties, or API-specific parameters | Use the provider's options class and verify per concrete model |
+| Model capabilities | tool calling, JSON Schema, streaming, vision/audio, reasoning | Check allowed model lists and version-specific capabilities |
+| Application policy | `topK` context, language, token budget, timeout | Manage at the application layer; do not assume these are `ChatModel` parameters |
 
-Không nên cố ép mọi tùy chọn riêng provider vào một abstraction chung giả tạo. Nếu một tác vụ phụ thuộc tính năng đặc thù, hãy khai báo rõ provider/model mà tác vụ đó sử dụng và kiểm tra khả năng trước khi gửi request.
+Do not try to force every provider-specific option into a superficial common abstraction. If a task depends on a specialized feature, explicitly declare which provider/model that task uses and verify capabilities before sending requests.
 
-## Các tham số sinh thường gặp
+## Common Generation Parameters
 
 ### Temperature
 
-Temperature điều chỉnh mức độ ngẫu nhiên trong quá trình chọn token. Giá trị thấp thường tạo đầu ra ổn định hơn; giá trị cao có thể tạo cách diễn đạt đa dạng hơn. Phạm vi hợp lệ và tác động thực tế phụ thuộc provider/model.
+`Temperature` controls randomness during token selection. Lower values generally produce more consistent outputs; higher values can produce more varied phrasing. Valid ranges and practical effects depend on the provider and model.
 
-Với RAG cần câu trả lời bám sát tài liệu, có thể bắt đầu bằng temperature thấp nếu model hỗ trợ tham số này. Tuy nhiên, temperature thấp không bảo đảm câu trả lời đúng hoặc có căn cứ. Chất lượng retrieval, prompt, model và kiểm tra citation vẫn quyết định độ tin cậy.
+For RAG requiring answers closely grounded in documents, you can start with a low temperature if the model supports it. However, low temperature does not guarantee an answer is accurate or grounded. Retrieval quality, prompts, the model, and citation verification still determine reliability.
 
-Một số model suy luận hoặc model chuyên dụng có thể không cho phép thay đổi temperature, hoặc chỉ hỗ trợ một giá trị cố định. Khi đó, không nên gửi trường này chỉ vì cấu hình chung của ứng dụng có nó.
+Some reasoning or specialized models may not allow changing temperature, or may only support a fixed value. In those cases, do not send this field merely because the application's shared configuration includes it.
 
 ### Top P
 
-Top P giới hạn tập token ứng viên dựa trên tổng xác suất tích lũy. Đây là một cách điều chỉnh sampling khác với temperature. Không phải provider nào cũng khuyến nghị thay đổi cả temperature và topP cùng lúc; một số API yêu cầu chỉ điều chỉnh một trong hai hoặc có quy tắc riêng.
+`Top P` restricts the candidate token set based on cumulative probability. It is a different way to adjust sampling than temperature. Not every provider recommends modifying both `temperature` and `topP` simultaneously; some APIs require adjusting only one of the two or enforce specific rules.
 
-Hãy dùng giá trị mặc định của model làm mốc, chỉ thay đổi khi có bộ đánh giá cho thấy cải thiện. Không sao chép cùng giá trị topP sang model khác mà chưa kiểm tra semantics và miền giá trị.
+Use the model's default value as a baseline and change it only when an evaluation suite shows improvement. Do not copy the same `topP` value to another model without checking semantics and valid ranges.
 
-### Giới hạn output token
+### Output Token Limits
 
-Giới hạn token đầu ra giúp kiểm soát độ dài câu trả lời và chi phí. Tên tham số có thể khác nhau giữa API và model, chẳng hạn giới hạn token tổng quát hoặc giới hạn completion token. Một số model có giới hạn riêng, một số model tính cả token reasoning hoặc có ràng buộc giữa input và output.
+Limiting output tokens controls answer length and cost. Parameter names may vary across APIs and models, such as general token limits or completion token limits. Some models have separate limits, some count reasoning tokens, or impose constraints between input and output.
 
-Cần phân biệt:
+Distinguish between:
 
-- **Context window:** tổng lượng token đầu vào và đầu ra mà model có thể xử lý theo giới hạn của nó.
-- **Output token limit:** giới hạn token model được phép sinh cho response.
-- **Ngân sách context RAG:** phần token mà ứng dụng dành cho câu hỏi, chỉ dẫn và tài liệu truy xuất.
+- **Context window:** total input and output tokens the model can process within its limit.
+- **Output token limit:** token limit the model is allowed to generate for a response.
+- **RAG context budget:** portion of tokens the application reserves for the question, instructions, and retrieved documents.
 
-Không đặt output limit bằng toàn bộ context window. Ứng dụng cần chừa chỗ cho system instruction, lịch sử, context tài liệu và phần trả lời. Khi model hoặc API thay đổi tên trường giới hạn token, hãy dùng thuộc tính được provider hỗ trợ trong phiên bản adapter đang dùng.
+Do not set the output limit equal to the entire context window. The application must leave room for system instructions, history, document context, and the answer itself. When a model or API changes the token limit field name, use the property supported by the provider in your adapter version.
 
-### Stop sequences
+### Stop Sequences
 
-Một số provider cho phép dừng sinh khi model tạo ra một chuỗi nhất định. Stop sequence có thể hữu ích cho định dạng đầu ra đơn giản, nhưng có thể cắt mất nội dung nếu chuỗi đó xuất hiện hợp lệ trong câu trả lời hoặc code. Không nên dùng delimiter chung như dấu xuống dòng hoặc dấu ngoặc nếu chúng thường xuất hiện trong nội dung.
+Some providers allow stopping generation when the model produces a specific string. Stop sequences can be useful for simple output formats, but they can truncate content if that string legitimately appears in an answer or code block. Avoid generic delimiters like newlines or brackets if they frequently appear in content.
 
-Với JSON hoặc structured output, nên ưu tiên cơ chế response format/schema được hỗ trợ thay vì dựa vào stop sequence để ép định dạng.
+For JSON or structured output, prefer supported response format/schema mechanisms rather than relying on stop sequences to enforce formatting.
 
-### Penalties và seed
+### Penalties and Seed
 
-Một số API hỗ trợ frequency penalty hoặc presence penalty để điều chỉnh việc lặp token/chủ đề; một số API hỗ trợ seed nhằm tăng khả năng tái lập trong điều kiện nhất định. Các tùy chọn này không phổ quát và có thể bị bỏ qua hoặc không bảo đảm kết quả giống hệt giữa các lần chạy.
+Some APIs support frequency penalty or presence penalty to adjust token/topic repetition; some APIs support `seed` to improve reproducibility under certain conditions. These options are not universal and may be ignored or fail to guarantee identical outputs across runs.
 
-Không nên dùng penalties để che vấn đề prompt lặp hoặc context chứa nhiều chunk trùng. Hãy xử lý trùng lặp và cấu trúc context trước. Seed hữu ích cho một số thử nghiệm so sánh, nhưng không nên xem nó là bảo đảm tái lập tuyệt đối trong môi trường model có cập nhật phía nhà cung cấp.
+Do not use penalties to mask prompt repetition issues or context containing duplicate chunks. Address deduplication and context structure first. `Seed` is useful for some comparative experiments, but should not be treated as an absolute reproducibility guarantee when models receive provider-side updates.
 
-## Năng lực đặc thù cần kiểm tra
+## Specific Capabilities to Verify
 
-Ngoài tham số sampling, một ứng dụng RAG cần kiểm tra các khả năng ở cấp model:
+Beyond sampling parameters, a RAG application needs to verify model-level capabilities:
 
-| Năng lực | Câu hỏi cần xác minh | Tác động đến ứng dụng |
+| Capability | Verification Question | Application Impact |
 |---|---|---|
-| Tool calling | Model có thể phát tool call theo schema và provider adapter có hỗ trợ không? | Cho phép gọi công cụ hoặc truy vấn hệ thống |
-| Structured output | Có hỗ trợ JSON mode hoặc JSON Schema không? | Tạo response có cấu trúc và dễ kiểm tra |
-| Streaming | Có hỗ trợ stream token và adapter có ánh xạ đúng không? | Hiển thị kết quả từng phần |
-| Multimodal input | Có nhận ảnh, audio hoặc loại dữ liệu khác không? | Xử lý tài liệu có hình ảnh hoặc giọng nói |
-| Multimodal output | Có sinh audio hoặc nội dung khác văn bản không? | Mở rộng kiểu response |
-| Context window | Giới hạn input thực tế là bao nhiêu? | Quyết định số chunk và lịch sử có thể đưa vào |
-| Reasoning controls | Có tham số effort hoặc chế độ suy luận không? | Điều chỉnh thời gian, chi phí và độ sâu xử lý |
-| Metadata/usage | Có trả usage, finish reason và model identifier không? | Theo dõi chi phí và chẩn đoán response |
+| Tool calling | Can the model emit schema-compliant tool calls and does the provider adapter support it? | Enables tool invocation or system queries |
+| Structured output | Is JSON mode or JSON Schema supported? | Produces structured, easily verifiable responses |
+| Streaming | Is token streaming supported and mapped properly by the adapter? | Displays partial results incrementally |
+| Multimodal input | Does it accept images, audio, or other data types? | Processes documents containing images or speech |
+| Multimodal output | Can it generate audio or non-text content? | Expands response types |
+| Context window | What is the effective input limit? | Determines how many chunks and history fit |
+| Reasoning controls | Are there effort parameters or reasoning modes? | Tunes latency, cost, and processing depth |
+| Metadata/usage | Does it return usage, finish reason, and model identifier? | Tracks cost and diagnoses responses |
 
-Một tính năng có thể phụ thuộc cả provider lẫn model ID. Ví dụ, một provider có nhiều model nhưng chỉ một số model hỗ trợ vision hoặc tool calling. Nên duy trì capability profile theo model, không chỉ theo tên provider.
+A feature can depend on both provider and model ID. For instance, one provider offers many models, yet only some support vision or tool calling. Maintain capability profiles per model, not merely by provider name.
 
-## Dùng provider-specific options trong Spring AI
+## Using Provider-Specific Options in Spring AI
 
-Khi dùng OpenAI integration, ứng dụng có thể cấu hình class OpenAiChatOptions để đặt những trường mà adapter cung cấp. Ví dụ sau minh họa việc chọn model và temperature cho một model đã được xác minh hỗ trợ sampling:
+When using the OpenAI integration, an application can configure `OpenAiChatOptions` to set fields exposed by the adapter. The following example illustrates choosing a model and temperature for a model verified to support sampling:
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.openai.OpenAiChatOptions;
 
-// chatClient đã được tạo từ OpenAI ChatModel.
+// chatClient was created from an OpenAI ChatModel.
 OpenAiChatOptions options = OpenAiChatOptions.builder()
         .model("gpt-4.1-mini")
         .temperature(0.2)
@@ -113,38 +113,38 @@ OpenAiChatOptions options = OpenAiChatOptions.builder()
 String answer = chatClient.prompt()
         .options(options)
         .system("""
-            Trả lời dựa trên các bằng chứng được cung cấp.
-            Nếu tài liệu không đủ, hãy nói rõ điều chưa xác định.
+            Answer based on the provided evidence.
+            If documents are insufficient, clearly state what is undetermined.
             """)
         .user(question)
         .call()
         .content();
 ~~~
 
-Đây là ví dụ theo kiểu API của OpenAI adapter; model ID và tham số phải được đối chiếu với model thực tế đang dùng. Nếu model không hỗ trợ temperature hoặc provider API hiện tại yêu cầu trường giới hạn output khác, hãy bỏ hoặc thay trường tương ứng. Không coi ví dụ là bộ tùy chọn dùng chung cho mọi model OpenAI.
+This follows the OpenAI adapter's API style; the model ID and parameters must be checked against the actual model in use. If a model does not support `temperature` or the current provider API requires a different output limit field, omit or replace the corresponding field. Do not treat this example as a universal option set for all OpenAI models.
 
-Với provider khác, dùng class options do integration đó cung cấp. Tên class, package, builder và trường cụ thể phụ thuộc dependency. Nếu ứng dụng cần giữ khả năng thay provider, hãy cô lập việc tạo options trong một factory hoặc strategy riêng, thay vì rải class provider-specific khắp controller và service nghiệp vụ.
+For other providers, use the options class provided by that integration. Exact class names, packages, builders, and fields depend on the dependency. If the application needs to keep providers swappable, isolate options construction in a dedicated factory or strategy rather than scattering provider-specific classes across controllers and business services.
 
-## Tách cấu hình theo tác vụ RAG
+## Separating Configuration by RAG Task
 
-Một ứng dụng RAG thường có nhiều tác vụ sinh khác nhau. Không nhất thiết dùng cùng model và cùng options cho tất cả:
+A RAG application often has multiple distinct generation tasks. You do not have to use the same model and options for all of them:
 
-| Tác vụ | Mục tiêu | Hướng cấu hình |
+| Task | Goal | Configuration Direction |
 |---|---|---|
-| Trả lời dựa trên tài liệu | Bám bằng chứng, trình bày rõ, có citation | Temperature thấp nếu hỗ trợ; giới hạn output theo loại câu hỏi |
-| Viết lại truy vấn | Giữ ý định và tạo truy vấn ngắn, độc lập | Output ngắn; kiểm tra thực thể và điều kiện |
-| Tóm tắt tài liệu | Bao phủ ý chính, không bỏ sót điều kiện | Context/output đủ lớn theo giới hạn model |
-| Phân loại câu hỏi | Nhãn ổn định, schema rõ | Structured output nếu hỗ trợ; response ngắn |
-| Trích xuất metadata | Kết quả có cấu trúc và dễ xác thực | JSON Schema hoặc định dạng có ràng buộc nếu hỗ trợ |
-| Gọi công cụ | Chọn và gọi tool theo schema | Model có tool calling; giới hạn tool phía server |
+| Document-grounded answering | Stick to evidence, clear presentation, with citations | Low temperature if supported; output limit tailored to question type |
+| Query rewriting | Preserve intent and produce a short, standalone query | Short output; verify entities and conditions |
+| Document summarization | Cover main ideas without dropping conditions | Sufficiently large context/output within model limits |
+| Question classification | Stable labels, clear schema | Structured output if supported; short response |
+| Metadata extraction | Structured and easily verifiable results | JSON Schema or constrained format if supported |
+| Tool calling | Select and invoke tools per schema | Model with tool calling; server-side tool restrictions |
 
-Có thể dùng các ChatClient hoặc ChatModel được cấu hình riêng cho từng nhóm tác vụ. Điều này giúp kiểm soát model, timeout, options và ngân sách theo mục tiêu. Nếu một model duy nhất được dùng cho nhiều tác vụ, vẫn nên tạo policy riêng theo tác vụ và chỉ truyền những tham số mà model hỗ trợ.
+Separate `ChatClient` or `ChatModel` instances can be configured per task group. This gives control over model, timeout, options, and budget by objective. Even if a single model serves multiple tasks, maintain separate per-task policies and pass only parameters supported by that model.
 
-## Tạo policy và factory options
+## Building Policies and Options Factories
 
-Thay vì nhận tên model hoặc tham số tùy ý từ request, ứng dụng nên dùng profile đã được quản trị viên cấu hình. Profile xác định provider, model ID, các capability được phép và giới hạn tham số.
+Instead of accepting arbitrary model names or parameters from requests, the application should use administrator-configured profiles. A profile defines the provider, model ID, allowed capabilities, and parameter bounds.
 
-Ví dụ một cấu trúc nội bộ:
+Example internal structure:
 
 ~~~java
 public record GenerationProfile(
@@ -157,7 +157,7 @@ public record GenerationProfile(
 }
 ~~~
 
-Factory có thể kiểm tra policy trước khi tạo options:
+A factory can check the policy before creating options:
 
 ~~~java
 import org.springframework.ai.chat.prompt.ChatOptions;
@@ -178,116 +178,116 @@ public class OpenAiOptionsFactory {
 }
 ~~~
 
-Các kiểu builder và khả năng tạo options cần khớp với phiên bản Spring AI. Ví dụ dùng OpenAI-specific options để minh họa chiến lược; một factory cho provider khác cần dùng class tương ứng. Trong thực tế, capability profile nên được định nghĩa từ cấu hình đã kiểm chứng, không để client tự khai báo các cờ supportsTemperature hoặc supportsTopP.
+Builder types and options construction must match your Spring AI version. The example uses OpenAI-specific options to illustrate the strategy; a factory for another provider should use the corresponding class. In practice, capability profiles should be defined from verified configuration—never let clients declare `supportsTemperature` or `supportsTopP` flags themselves.
 
-Nếu model không hỗ trợ một tham số, factory nên bỏ tham số đó hoặc từ chối profile không hợp lệ theo chính sách ứng dụng. Không gửi tham số không hỗ trợ với hy vọng provider tự bỏ qua. Nếu provider âm thầm bỏ qua, hành vi sinh có thể khác mong đợi mà không có lỗi rõ ràng.
+If a model does not support a parameter, the factory should omit that parameter or reject invalid profiles per application policy. Do not send unsupported parameters hoping the provider will ignore them. If the provider silently ignores them, generation behavior can deviate from expectations without a clear error.
 
-## Cấu hình mặc định và ghi đè theo request
+## Default Configuration and Per-Request Overrides
 
-Có thể đặt giá trị mặc định trong cấu hình Spring Boot theo provider. Khi một tác vụ cần giá trị khác, ứng dụng có thể truyền options tương ứng vào prompt của ChatClient nếu adapter hỗ trợ.
+Default values can be set in Spring Boot configuration per provider. When a task requires different values, the application can pass corresponding options to the `ChatClient` prompt if the adapter supports it.
 
-Cần xác định rõ:
+Clearly establish:
 
-- Giá trị nào được đặt ở cấu hình triển khai.
-- Giá trị nào được cố định trong profile tác vụ.
-- Giá trị nào được phép thay đổi theo request.
-- Giới hạn min/max và giá trị mặc định khi client không gửi tham số.
-- Cách xử lý khi request yêu cầu tính năng không được model hỗ trợ.
+- Which values belong in deployment configuration.
+- Which values are fixed in the task profile.
+- Which values are allowed to vary per request.
+- Min/max bounds and defaults when the client sends no parameters.
+- How to handle requests asking for features unsupported by the model.
 
-Ví dụ, giao diện có thể cho phép người dùng chọn độ dài câu trả lời “ngắn”, “vừa” hoặc “chi tiết”. Server ánh xạ lựa chọn này thành output token budget đã định trước. Không cho client gửi một con số token tùy ý vượt ngân sách. Tương tự, không để người dùng cuối chọn endpoint hoặc API key.
+For example, a UI might let users choose answer length as "short", "medium", or "detailed". The server maps this choice to a predefined output token budget. Do not let clients pass an arbitrary token number exceeding the budget. Likewise, do not let end users choose endpoints or API keys.
 
-Khi dùng ChatClient singleton, tránh sửa options mặc định trên đối tượng dùng chung trước mỗi request. Tạo options bất biến cho lần gọi hiện tại và truyền qua PromptSpec. Cách này tránh request đồng thời ghi đè cấu hình của nhau.
+When using a singleton `ChatClient`, avoid mutating default options on the shared object before each request. Create immutable options for the current call and pass them via `PromptSpec`. This prevents concurrent requests from overwriting each other's settings.
 
-## Kiểm tra tương thích trước khi đưa model vào sử dụng
+## Verifying Compatibility Before Putting a Model Into Use
 
-Nên có capability matrix được quản lý cùng cấu hình triển khai. Với mỗi model được phép, ghi nhận:
+Maintain a capability matrix alongside deployment configuration. For every allowed model, record:
 
-- Provider và model ID chính xác.
-- Phiên bản Spring AI adapter và SDK.
-- Tính năng được hỗ trợ: sampling, structured output, tool calling, streaming, multimodal.
-- Giới hạn input/output token và rate limit.
-- Tham số bắt buộc, bị cấm hoặc chỉ chấp nhận giá trị cố định.
-- Timeout, quota và ngân sách chi phí.
-- Ngày kiểm tra gần nhất và kết quả smoke test.
+- Exact provider and model ID.
+- Spring AI adapter and SDK versions.
+- Supported features: sampling, structured output, tool calling, streaming, multimodal.
+- Input/output token limits and rate limits.
+- Mandatory, forbidden, or fixed-value parameters.
+- Timeouts, quotas, and cost budgets.
+- Most recent verification date and smoke test result.
 
-Một quy trình kiểm tra có thể gồm:
+A verification workflow may include:
 
-1. Xác thực cấu hình và model ID khi khởi động.
-2. Gửi một request smoke test không chứa dữ liệu nhạy cảm.
-3. Kiểm tra provider chấp nhận các options dự kiến.
-4. Kiểm tra response có đúng format, finish reason và usage metadata.
-5. Thử streaming hoặc tool calling riêng nếu tác vụ cần.
-6. Ghi nhận latency và lỗi theo model.
-7. Chỉ đưa profile vào danh sách sử dụng sau khi kiểm tra đạt yêu cầu.
+1. Validate configuration and model ID on startup.
+2. Send a smoke test request containing no sensitive data.
+3. Verify the provider accepts the expected options.
+4. Check that the response has the expected format, finish reason, and usage metadata.
+5. Test streaming or tool calling separately if the task requires them.
+6. Record latency and errors per model.
+7. Enable the profile for production use only after checks pass.
 
-Không cần gọi tất cả tính năng ở mọi lần health check. Smoke test nên chạy khi triển khai hoặc khi thay đổi cấu hình/model; health check định kỳ nên nhẹ và có giới hạn.
+You do not need to invoke every feature on every health check. Smoke tests should run at deployment or when configuration/models change; periodic health checks should be lightweight and bounded.
 
-## Đánh giá chất lượng khi thay đổi options
+## Evaluating Quality When Changing Options
 
-Một tham số thay đổi có thể ảnh hưởng đến độ chính xác, độ dài, tính nhất quán và chi phí. Đánh giá nên dùng tập câu hỏi RAG đại diện và giữ cố định corpus, embedding, retriever, context và prompt khi so sánh options.
+Changing a parameter can affect accuracy, length, consistency, and cost. Evaluation should use a representative RAG question set while holding corpus, embeddings, retriever, context, and prompt constant when comparing options.
 
-Các chỉ số có thể theo dõi:
+Metrics to track:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Answer correctness | Câu trả lời có đúng với bằng chứng và yêu cầu không |
-| Groundedness | Các phát biểu có được context hỗ trợ không |
-| Citation accuracy | Citation có trỏ đến nguồn thực và hỗ trợ phát biểu không |
-| Format validity | JSON hoặc schema đầu ra có hợp lệ không |
-| Refusal/abstention quality | Model có nói rõ khi thiếu bằng chứng không |
-| Output tokens | Độ dài và chi phí đầu ra |
-| Latency | Thời gian đến token đầu tiên và tổng thời gian |
-| Provider error rate | Tỷ lệ request bị từ chối do options hoặc model capability |
+| Answer correctness | Is the answer accurate relative to evidence and the request? |
+| Groundedness | Are statements supported by the context? |
+| Citation accuracy | Do citations point to real sources and support the statements? |
+| Format validity | Is the JSON or output schema valid? |
+| Refusal/abstention quality | Does the model state clearly when evidence is missing? |
+| Output tokens | Output length and cost |
+| Latency | Time to first token and total duration |
+| Provider error rate | Rate of requests rejected due to options or model capability |
 
-Thử nghiệm từng thay đổi một hoặc dùng ma trận nhỏ có kiểm soát. Nếu đồng thời đổi model, temperature, prompt và topK, sẽ khó xác định yếu tố nào làm chất lượng thay đổi. Lưu model ID và options hiệu lực cùng phiên bản đánh giá để có thể tái hiện kết quả trong phạm vi provider cho phép.
+Test one change at a time or use a small controlled matrix. Changing model, temperature, prompt, and `topK` simultaneously makes it hard to tell which factor altered quality. Save the model ID and effective options with the evaluation run so results can be reproduced within what the provider allows.
 
-## Xử lý model không hỗ trợ tham số
+## Handling Models That Do Not Support a Parameter
 
-Nếu provider trả lỗi unsupported parameter hoặc invalid request:
+If a provider returns an unsupported parameter or invalid request error:
 
-1. Xác định model ID và provider thực tế nhận request.
-2. Kiểm tra trường options đã được serialize và gửi đi.
-3. Đối chiếu tài liệu model/API với phiên bản adapter.
-4. Bỏ hoặc thay tham số theo capability profile đã được phê duyệt.
-5. Chạy lại smoke test và bộ đánh giá tác vụ.
-6. Ghi nhận thay đổi vào capability matrix.
+1. Identify the actual model ID and provider that received the request.
+2. Inspect the serialized options fields sent out.
+3. Cross-check model/API documentation against the adapter version.
+4. Remove or adjust parameters per the approved capability profile.
+5. Re-run the smoke test and task evaluation suite.
+6. Record the change in the capability matrix.
 
-Không tự động retry cùng request nhiều lần. Lỗi tham số không hợp lệ thường là lỗi cấu hình cố định, không phải lỗi tạm thời. Cũng không nên âm thầm chuyển sang model khác nếu model dự phòng có chính sách dữ liệu, chất lượng hoặc chi phí khác. Fallback cần được cấu hình và quan sát rõ ràng.
+Do not automatically retry the same request multiple times. Invalid parameter errors are usually fixed configuration errors, not transient failures. Also avoid silently switching to another model if the fallback model has different data policies, quality, or cost. Fallbacks must be explicitly configured and observable.
 
-## Bảo mật và kiểm soát chi phí
+## Security and Cost Control
 
-Các tùy chọn model có thể ảnh hưởng đến việc dữ liệu được xử lý ở đâu và chi phí phát sinh. Endpoint, provider, model ID và credential phải đến từ cấu hình tin cậy của server. Không cho người dùng nhập endpoint tùy ý hoặc truyền API key qua prompt.
+Model options can affect where data is processed and what costs are incurred. Endpoints, providers, model IDs, and credentials must come from trusted server configuration. Never allow users to input arbitrary endpoints or pass API keys via prompts.
 
-Các giới hạn cần áp dụng:
+Limits to enforce:
 
-- Chỉ cho phép model ID nằm trong allowlist theo tác vụ và môi trường.
-- Giới hạn output token, timeout, concurrency và rate limit.
-- Giới hạn context RAG trước khi gọi model.
-- Chỉ bật tool calling cho tác vụ và tool được phép; xác thực quyền ở phía server trước khi thực thi.
-- Không gửi dữ liệu nhạy cảm đến provider chưa được phê duyệt.
-- Không ghi API key, authorization header hoặc toàn bộ prompt nhạy cảm vào log.
-- Theo dõi usage metadata, model ID, latency và provider error theo nhãn có cardinality hợp lý.
+- Allow only model IDs on an allowlist per task and environment.
+- Cap output tokens, timeouts, concurrency, and rate limits.
+- Cap RAG context before calling the model.
+- Enable tool calling only for authorized tasks and tools; verify permissions server-side before execution.
+- Never send sensitive data to unapproved providers.
+- Never log API keys, authorization headers, or full sensitive prompts.
+- Track usage metadata, model ID, latency, and provider errors using labels with reasonable cardinality.
 
-Temperature hoặc topP không phải cơ chế bảo mật. Prompt yêu cầu mô hình không tiết lộ dữ liệu cũng không thay thế authorization. Quyền truy cập tài liệu phải được áp dụng ở tầng retrieval; quyền gọi công cụ phải được xác thực tại server.
+`Temperature` or `topP` is not a security mechanism. Prompting the model not to leak data also does not replace authorization. Document access permissions must be enforced at the retrieval layer; tool invocation permissions must be verified on the server.
 
-## Những lỗi thường gặp
+## Common Pitfalls
 
-**Dùng cùng options cho mọi provider.** Một provider hoặc model có thể không hỗ trợ trường đó. Dùng capability profile và options riêng khi cần.
+**Using identical options across all providers.** A provider or model may not support a field. Use capability profiles and dedicated options when needed.
 
-**Cho rằng class options có trường là model hỗ trợ.** Adapter có thể chấp nhận thuộc tính nhưng API/model phía sau từ chối hoặc bỏ qua. Kiểm thử với model ID cụ thể.
+**Assuming an options class field means the model supports it.** The adapter might accept the property while the underlying API/model rejects or ignores it. Test with the specific model ID.
 
-**Đặt temperature thấp rồi coi câu trả lời chắc chắn đúng.** Sampling ổn định không thay thế bằng chứng và đánh giá groundedness.
+**Setting low temperature and assuming the answer is guaranteed correct.** Deterministic sampling does not replace evidence and groundedness evaluation.
 
-**Tăng output token để giải quyết câu trả lời thiếu ý.** Nguyên nhân có thể là context thiếu, prompt chưa rõ hoặc model không tuân thủ. Kiểm tra retrieval và prompt trước khi tăng ngân sách.
+**Increasing output tokens to fix incomplete answers.** The cause may be missing context, unclear prompts, or model noncompliance. Inspect retrieval and prompts before raising the token budget.
 
-**Gửi tham số sampling đến model suy luận không hỗ trợ.** Bỏ tham số theo capability profile hoặc dùng cấu hình được model cho phép.
+**Sending sampling parameters to reasoning models that disallow them.** Omit parameters per the capability profile or use settings allowed by the model.
 
-**Đổi model mà không kiểm tra structured output/tool calling.** Tác vụ có thể nhận response sai schema hoặc không gọi tool như mong đợi. Kiểm tra riêng từng capability.
+**Swapping models without checking structured output/tool calling.** Tasks may receive schema-invalid responses or fail to invoke tools as expected. Test each capability separately.
 
-**Để client tự chọn model và endpoint.** Có thể gây phát sinh chi phí, truy cập provider ngoài chính sách hoặc gửi dữ liệu đến nơi không được phê duyệt. Dùng allowlist và profile phía server.
+**Letting clients choose models and endpoints.** This can cause unexpected costs, use out-of-policy providers, or send data to unapproved locations. Enforce server-side allowlists and profiles.
 
-**Retry liên tục lỗi unsupported parameter.** Đây là lỗi cấu hình. Sửa options và kiểm thử lại thay vì gửi lặp cùng request.
+**Retrying unsupported parameter errors repeatedly.** This is a configuration error. Fix the options and re-test instead of resending the same request.
 
-## Ghi nhớ
+## Takeaways
 
-Spring AI cung cấp ChatOptions chung và các class options riêng của provider, nhưng khả năng thực tế còn phụ thuộc model ID, API và phiên bản adapter. Hãy quản lý capability profile theo model, chọn tham số như temperature, topP, output token limit và stop sequence chỉ khi được hỗ trợ, đồng thời kiểm tra riêng tool calling, structured output, streaming và multimodal. Tách policy theo tác vụ RAG, truyền options theo từng request mà không sửa trạng thái dùng chung, giới hạn model và ngân sách ở server, rồi xác minh bằng smoke test cùng bộ đánh giá chất lượng, citation, độ trễ và chi phí.
+Spring AI provides common `ChatOptions` and provider-specific options classes, yet actual behavior still depends on the model ID, API, and adapter version. Manage capability profiles per model, select parameters such as `temperature`, `topP`, output token limits, and stop sequences only when supported, and verify tool calling, structured output, streaming, and multimodal features separately. Separate policies by RAG task, pass options per request without mutating shared state, enforce model and budget limits on the server, and verify with smoke tests alongside evaluations of quality, citations, latency, and cost.

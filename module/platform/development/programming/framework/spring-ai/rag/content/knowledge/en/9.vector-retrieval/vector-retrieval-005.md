@@ -1,137 +1,137 @@
-# Khoảng cách, độ tương đồng và khác biệt điểm số giữa backend
+# Distance, Similarity, and Score Differences Across Backends
 
-Khi truy xuất vector, một câu hỏi được chuyển thành vector rồi so sánh với vector của các đoạn tài liệu trong kho. Kết quả thường được xếp hạng theo một metric như cosine similarity, dot product hoặc Euclidean distance. Tuy nhiên, các vector database và backend có thể trả về những kiểu điểm khác nhau: nơi trả similarity càng cao càng tốt, nơi trả distance càng thấp càng tốt, nơi biến đổi điểm về một thang riêng.
+During vector retrieval, a question is converted into a vector and compared against vectors of document segments in the store. Results are typically ranked by a metric such as cosine similarity, dot product, or Euclidean distance. However, vector databases and backends can return different kinds of scores: some return similarity where higher is better, some return distance where lower is better, and some transform scores onto a custom scale.
 
-Vì vậy, không thể lấy một ngưỡng điểm từ backend này rồi áp dụng nguyên xi cho backend khác. Một kết quả có điểm 0.82 ở một hệ thống không nhất thiết liên quan hơn kết quả 0.74 ở hệ thống khác. Muốn cấu hình Spring AI RAG đáng tin cậy, cần hiểu metric, quy ước điểm, chuẩn hóa vector, cách backend thực hiện tìm kiếm và cách hiệu chỉnh threshold bằng dữ liệu đánh giá.
+Consequently, you cannot take a score threshold from one backend and apply it verbatim to another. A result scoring 0.82 in one system is not necessarily more relevant than one scoring 0.74 in another. Configuring Spring AI RAG reliably requires understanding metrics, score conventions, vector normalization, how each backend executes search, and how to calibrate thresholds using evaluation data.
 
-Bài học này trình bày hình học vector, các metric thường gặp, cách diễn giải score, lý do điểm số khác nhau giữa backend và quy trình so sánh công bằng. Mục tiêu là giúp ứng dụng SPRING_AI_RAG chọn được cấu hình truy xuất phù hợp, tránh hiểu sai điểm số và đo chất lượng bằng bằng chứng thực tế.
+This lesson covers vector geometry, common metrics, score interpretation, why scores differ across backends, and a fair comparison methodology. The goal is to help SPRING_AI_RAG applications choose appropriate retrieval configurations, avoid misreading scores, and measure quality with empirical evidence.
 
-## 1. Vector retrieval đang đo điều gì?
+## 1. What Is Vector Retrieval Measuring?
 
-Embedding model biến câu hỏi và đoạn tài liệu thành các vector số. Ví dụ một vector có thể có hàng trăm hoặc hàng nghìn chiều. Mỗi chiều không tương ứng trực tiếp với một từ; toàn bộ vector biểu diễn đặc trưng ngữ nghĩa mà model đã học.
+An embedding model turns questions and document passages into numeric vectors. For example, a vector might have hundreds or thousands of dimensions. Each dimension does not correspond directly to a single word; the entire vector represents semantic features learned by the model.
 
-Giả sử câu hỏi có vector q và tài liệu có vector d. Vector store tính một metric giữa q và d rồi xếp hạng các ứng viên. Có hai cách nhìn phổ biến:
+Suppose the question has vector q and a document has vector d. The vector store computes a metric between q and d and ranks candidates. There are two common perspectives:
 
-- **Similarity:** số càng cao thường biểu thị hai vector càng giống nhau.
-- **Distance:** số càng thấp thường biểu thị hai vector càng gần nhau.
+- **Similarity:** higher numbers generally indicate the two vectors are more alike.
+- **Distance:** lower numbers generally indicate the two vectors are closer together.
 
-Cùng một cặp vector có thể được diễn giải bằng một similarity hoặc distance tương ứng, nhưng thang điểm và phép biến đổi phụ thuộc metric.
+The same pair of vectors can be expressed as a corresponding similarity or distance, yet the scale and transformation depend on the metric.
 
 ~~~mermaid
 flowchart LR
-    A["Câu hỏi"] --> B["Query embedding"]
-    C["Chunk tài liệu"] --> D["Document embedding"]
+    A["Question"] --> B["Query embedding"]
+    C["Document chunk"] --> D["Document embedding"]
     B --> E["Metric / vector index"]
     D --> E
-    E --> F["Score hoặc distance"]
-    F --> G["Xếp hạng top-k"]
-    G --> H["Lọc và tạo context"]
+    E --> F["Score or distance"]
+    F --> G["Rank top-k"]
+    G --> H["Filter and build context"]
 ~~~
 
-Điểm số chỉ mô tả quan hệ hình học trong không gian embedding. Nó không trực tiếp cho biết:
+Scores describe only geometric relationships in embedding space. They do not directly tell you:
 
-- Đoạn văn có trả lời đúng câu hỏi hay không.
-- Nội dung có còn hiệu lực hay không.
-- Tài liệu có phải nguồn có thẩm quyền hay không.
-- Người dùng có quyền truy cập tài liệu hay không.
-- Câu trả lời cuối cùng có được bằng chứng hỗ trợ hay không.
+- Whether the passage accurately answers the question.
+- Whether the content is still in effect.
+- Whether the document is an authoritative source.
+- Whether the user has permission to access the document.
+- Whether the final answer is supported by evidence.
 
-Một chunk có điểm rất cao vẫn có thể chứa thông tin sai, lỗi thời hoặc nằm ngoài phạm vi quyền. Vì vậy, retrieval score là tín hiệu xếp hạng, không phải chứng nhận tính đúng đắn.
+A chunk with a very high score can still contain incorrect, outdated, or unauthorized information. Thus, a retrieval score is a ranking signal, not a certification of correctness.
 
-## 2. Cosine similarity và cosine distance
+## 2. Cosine Similarity and Cosine Distance
 
-Cosine similarity đo cosin của góc giữa hai vector:
+Cosine similarity measures the cosine of the angle between two vectors:
 
 \[
 \operatorname{cosSim}(q,d)=
 \frac{q \cdot d}{\|q\|\|d\|}
 \]
 
-Trong đó:
+Where:
 
-- q · d là tích vô hướng (dot product).
-- ||q|| và ||d|| là độ dài (norm) của hai vector.
-- Góc càng nhỏ thì cosine similarity càng gần 1.
+- q · d is the dot product.
+- ||q|| and ||d|| are the lengths (norms) of the two vectors.
+- A smaller angle brings cosine similarity closer to 1.
 
-Với vector khác vector không, cosine similarity có miền toán học từ -1 đến 1. Trong một số hệ embedding văn bản, các điểm thường tập trung trong một vùng hẹp hơn, nhưng không được giả định mọi model đều chỉ trả điểm từ 0 đến 1.
+For non-zero vectors, cosine similarity has a mathematical range of -1 to 1. In some text embedding systems, scores tend to cluster in a narrower band, but you must not assume every model returns values strictly between 0 and 1.
 
-Cosine distance thường được định nghĩa đơn giản là:
+Cosine distance is often simply defined as:
 
 \[
 \operatorname{cosDist}(q,d)=1-\operatorname{cosSim}(q,d)
 \]
 
-Theo định nghĩa này, distance càng thấp càng gần. Khi cosine similarity nằm trong [-1,1], cosine distance nằm trong [0,2]. Một số hệ thống có thể dùng biến thể khoảng cách góc hoặc cách chuyển đổi khác, vì vậy cần đọc đúng định nghĩa của backend.
+Under this definition, lower distance means closer. When cosine similarity is in [-1,1], cosine distance falls in [0,2]. Some systems may use angular distance variants or other transformations, so check the backend's exact definition.
 
-### Khi cosine phù hợp?
+### When Is Cosine Suitable?
 
-Cosine tập trung vào hướng vector, không quan tâm trực tiếp đến độ lớn vector. Nó thường phù hợp khi hướng biểu diễn ngữ nghĩa quan trọng hơn độ lớn, và khi embedding model được thiết kế để dùng cosine.
+Cosine focuses on vector direction rather than directly on vector magnitude. It is generally suitable when directional semantic representation matters more than magnitude, and when the embedding model was designed for cosine.
 
-Nếu nhân một vector với một hệ số dương, hướng không đổi nên cosine similarity không đổi. Điều này giúp cosine ít nhạy với độ lớn vector hơn dot product.
+Multiplying a vector by a positive scalar leaves its direction unchanged, so cosine similarity stays unchanged. This makes cosine less sensitive to vector magnitude than dot product.
 
-Không nên chọn cosine chỉ vì đây là metric phổ biến. Hãy kiểm tra khuyến nghị của embedding model và cách vector được lưu trong backend. Nếu model được tối ưu cho dot product hoặc có quy trình chuẩn hóa cụ thể, metric khác có thể phù hợp hơn.
+Do not pick cosine merely because it is popular. Check the embedding model's recommendations and how vectors are stored in the backend. If a model is optimized for dot product or specifies a normalization pipeline, another metric may fit better.
 
-## 3. Dot product và inner product
+## 3. Dot Product and Inner Product
 
-Dot product được tính bằng tổng tích các thành phần tương ứng:
+Dot product is computed as the sum of products of corresponding components:
 
 \[
 q \cdot d = \sum_{i=1}^{n} q_i d_i
 \]
 
-Nếu vector có cùng hướng và độ lớn tăng, dot product có thể tăng. Vì vậy, dot product phụ thuộc cả hướng lẫn độ lớn vector.
+If vectors point in the same direction and magnitude grows, dot product can increase. Hence, dot product depends on both direction and vector magnitude.
 
-Khi cả query vector và document vector đã được chuẩn hóa về norm bằng 1:
+When both the query vector and document vector are normalized to unit norm (length 1):
 
 \[
 \|q\|=\|d\|=1
 \]
 
-thì:
+then:
 
 \[
 q \cdot d = \operatorname{cosSim}(q,d)
 \]
 
-Trong trường hợp này, dot product và cosine similarity tạo cùng thứ hạng. Nếu vector chưa chuẩn hóa, hai metric có thể cho thứ hạng khác nhau.
+In that case, dot product and cosine similarity yield identical rankings. If vectors are unnormalized, the two metrics can produce different rankings.
 
-Một số backend gọi metric này là inner product hoặc maximum inner product search (MIPS). Cần kiểm tra quy ước tối ưu hóa: có backend coi inner product lớn hơn là tốt hơn; có backend chuyển nó thành một distance cần tối thiểu hóa hoặc biến đổi thành score.
+Some backends refer to this metric as inner product or maximum inner product search (MIPS). Check the optimization convention: some backends treat larger inner product as better; others convert it into a distance to minimize or transform it into a score.
 
-### Ví dụ ảnh hưởng của độ lớn
+### Example of Magnitude Effect
 
-Xét query vector q=(1,0) và ba vector tài liệu:
+Consider query vector q=(1,0) and three document vectors:
 
-- A=(0.8,0.6), norm bằng 1.
-- B=(0.6,0.8), norm bằng 1.
-- C=(2,0), norm bằng 2.
+- A=(0.8,0.6), norm equals 1.
+- B=(0.6,0.8), norm equals 1.
+- C=(2,0), norm equals 2.
 
-Dot product lần lượt là 0.8, 0.6 và 2. Nếu dùng dot product, C đứng đầu. Cosine similarity lần lượt là 0.8, 0.6 và 1; C cũng đứng đầu vì cùng hướng. Tuy nhiên, nếu C chỉ là vector A được nhân độ lớn mà không đổi nội dung, dot product sẽ tăng theo norm trong khi cosine giữ nguyên.
+Dot products are 0.8, 0.6, and 2, respectively. Using dot product, C ranks first. Cosine similarities are 0.8, 0.6, and 1; C also ranks first due to alignment. However, if C were simply vector A scaled up in magnitude without changing content, dot product would increase with norm while cosine would remain constant.
 
-Điều này cho thấy dot product có thể phản ánh cả độ lớn do model tạo ra. Nếu độ lớn không mang ý nghĩa cho bài toán, cần chuẩn hóa vector hoặc chọn metric khác theo khuyến nghị của model.
+This shows dot product can reflect magnitude produced by the model. If magnitude carries no meaning for your problem, normalize vectors or choose a different metric per model recommendations.
 
-## 4. Euclidean distance và squared L2
+## 4. Euclidean Distance and Squared L2
 
-Euclidean distance (L2 distance) đo khoảng cách thẳng giữa hai điểm trong không gian vector:
+Euclidean distance (L2 distance) measures the straight-line distance between two points in vector space:
 
 \[
 d_{L2}(q,d)=
 \sqrt{\sum_{i=1}^{n}(q_i-d_i)^2}
 \]
 
-Giá trị bằng 0 khi hai vector giống hệt nhau; càng lớn thì hai vector càng xa nhau. Khi xếp hạng theo L2 distance, chọn các kết quả có distance thấp nhất.
+The value is 0 when two vectors are identical; larger values indicate vectors are farther apart. When ranking by L2 distance, pick results with the lowest distance.
 
-Một số backend dùng squared L2:
+Some backends use squared L2:
 
 \[
 d_{L2^2}(q,d)=
 \sum_{i=1}^{n}(q_i-d_i)^2
 \]
 
-Squared L2 bỏ phép căn bậc hai. Vì căn bậc hai là hàm tăng đơn điệu trên miền không âm, L2 và squared L2 tạo cùng thứ hạng nếu dùng đúng cùng vector và không có bước biến đổi khác. Nhưng giá trị số khác nhau, do đó threshold không thể dùng chung.
+Squared L2 omits the square root. Because square root is monotonically increasing on non-negative inputs, L2 and squared L2 yield identical rankings for the exact same vectors without extra transforms. However, the numeric values differ, so thresholds cannot be shared.
 
-### Quan hệ với cosine khi vector đã chuẩn hóa
+### Relationship with Cosine for Normalized Vectors
 
-Với hai vector có norm bằng 1:
+For two vectors of norm 1:
 
 \[
 \|q-d\|^2
@@ -139,109 +139,109 @@ Với hai vector có norm bằng 1:
 = 2-2\operatorname{cosSim}(q,d)
 \]
 
-Do đó, với vector đã chuẩn hóa, L2 distance và cosine similarity tạo thứ hạng tương đương: cosine cao thì L2 thấp. Nếu vector không được chuẩn hóa, quan hệ này không còn đúng.
+Therefore, for normalized vectors, L2 distance and cosine similarity produce equivalent rankings: higher cosine means lower L2. If vectors are unnormalized, this relationship no longer holds.
 
-### Khi L2 phù hợp?
+### When Is L2 Suitable?
 
-L2 phù hợp khi embedding model hoặc backend được thiết kế và đánh giá với khoảng cách Euclidean. Nó cũng là metric hình học phổ biến cho vector không gian liên tục. Tuy nhiên, không nên tự suy ra model nào cũng tối ưu cho L2.
+L2 is suitable when the embedding model or backend was designed and evaluated with Euclidean distance. It is also a standard geometric metric for continuous vector spaces. However, do not assume every model is optimized for L2.
 
-Một điểm số L2 là distance, không phải xác suất. Giá trị 0.2 không có nghĩa là “20% khác biệt”, và 2.0 không có nghĩa là “gấp đôi mức không liên quan” theo cách có thể áp dụng cho mọi embedding.
+An L2 score is a distance, not a probability. A value of 0.2 does not mean “20% different,” and 2.0 does not mean “twice as irrelevant” in any cross-embedding sense.
 
-## 5. So sánh nhanh các metric
+## 5. Quick Metric Comparison
 
-| Metric | Đại lượng | Hướng xếp hạng thường gặp | Nhạy với norm? |
+| Metric | Quantity | Typical Ranking Direction | Sensitive to Norm? |
 |---|---|---|---|
-| Cosine similarity | Cosin góc giữa hai vector | Cao hơn tốt hơn | Không phụ thuộc độ lớn dương |
-| Cosine distance | 1 trừ cosine similarity theo định nghĩa phổ biến | Thấp hơn tốt hơn | Không phụ thuộc độ lớn dương |
-| Dot product / inner product | Tổng tích thành phần | Cao hơn tốt hơn nếu backend trả raw similarity | Có |
-| Euclidean / L2 distance | Khoảng cách hình học | Thấp hơn tốt hơn | Có |
-| Squared L2 | Bình phương khoảng cách L2 | Thấp hơn tốt hơn | Có |
+| Cosine similarity | Cosine of angle between vectors | Higher is better | Independent of positive scaling |
+| Cosine distance | 1 minus cosine similarity by common definition | Lower is better | Independent of positive scaling |
+| Dot product / inner product | Sum of component products | Higher is better if backend returns raw similarity | Yes |
+| Euclidean / L2 distance | Geometric distance | Lower is better | Yes |
+| Squared L2 | Squared L2 distance | Lower is better | Yes |
 
-Không phải backend nào cũng trả trực tiếp đại lượng ở cột đầu. Một adapter có thể đổi distance thành similarity, chuẩn hóa score hoặc trả score theo quy ước riêng. Cần xác định ba điều trước khi sử dụng: metric được tính là gì, chiều tốt/xấu của score và phép biến đổi nào được áp dụng trước khi ứng dụng nhận kết quả.
+Not every backend directly returns the quantity in the first column. An adapter may convert distance to similarity, normalize scores, or return scores under a custom convention. Confirm three things before using a score: which metric is computed, the better/worse direction of the score, and what transformation is applied before the application receives results.
 
-## 6. Vì sao cùng một truy vấn có điểm khác nhau giữa backend?
+## 6. Why the Same Query Yields Different Scores Across Backends
 
-Cùng một câu hỏi và một tập tài liệu vẫn có thể cho điểm số khác nhau khi chuyển từ backend này sang backend khác. Các nguyên nhân thường gặp gồm:
+The same question and document set can yield different scores when switching from one backend to another. Common reasons include:
 
-### Metric khác nhau
+### Different Metrics
 
-Một backend có thể dùng cosine, backend khác dùng inner product hoặc L2. Các metric có thể tạo cùng thứ hạng trong điều kiện chuẩn hóa nhất định, nhưng thang điểm khác nhau. Nếu vector không chuẩn hóa, ngay cả thứ hạng cũng có thể khác.
+One backend may use cosine while another uses inner product or L2. Metrics may produce identical rankings under specific normalization conditions, yet their scales differ. If vectors are unnormalized, even the rankings can differ.
 
-### Quy ước score khác nhau
+### Different Score Conventions
 
-Một backend có thể trả raw distance, backend khác trả similarity. Một adapter có thể chuyển distance thành score để giao diện thuận tiện hơn. Cách chuyển đổi không có chuẩn chung.
+One backend may return raw distance while another returns similarity. An adapter may convert distance into a score for API convenience. There is no universal conversion standard.
 
-Ví dụ minh họa các dạng score có thể gặp:
+Illustrative examples of score forms you may encounter:
 
-| Backend trả về | Diễn giải | Hướng tốt hơn |
+| Backend Return Type | Interpretation | Better Direction |
 |---|---|---|
-| Cosine similarity | Giá trị tương đồng cosine | Cao hơn |
-| Cosine distance | Khoảng cách theo cosine | Thấp hơn |
-| Raw L2 distance | Khoảng cách Euclidean | Thấp hơn |
-| Squared L2 | Bình phương khoảng cách | Thấp hơn |
-| Raw inner product | Tích vô hướng | Cao hơn |
-| Score đã biến đổi | Một hàm của similarity hoặc distance | Phải đọc tài liệu backend |
+| Cosine similarity | Cosine similarity value | Higher |
+| Cosine distance | Cosine-based distance | Lower |
+| Raw L2 distance | Euclidean distance | Lower |
+| Squared L2 | Squared distance | Lower |
+| Raw inner product | Inner product | Higher |
+| Transformed score | A function of similarity or distance | Must read backend documentation |
 
-Không được đoán chiều điểm từ tên trường như score, distance hoặc relevance. Hãy kiểm tra tài liệu của vector store, adapter Spring AI và phiên bản đang dùng.
+Never guess score direction from field names like score, distance, or relevance. Check the documentation for the vector store, Spring AI adapter, and version in use.
 
-### Chuẩn hóa vector khác nhau
+### Different Vector Normalization
 
-Một pipeline có thể chuẩn hóa vector trước khi lưu, trong khi pipeline khác giữ nguyên norm. Cùng một embedding model nhưng cách chuẩn hóa khác nhau có thể làm dot product và L2 thay đổi đáng kể.
+One pipeline may normalize vectors before storage, while another preserves raw norms. The same embedding model with different normalization can noticeably change dot product and L2 scores.
 
-Cần xác định:
+Determine:
 
-- Embedding model có tự chuẩn hóa output không?
-- Ứng dụng có chuẩn hóa vector trước khi ghi không?
-- Backend có tự chuẩn hóa vector khi insert hoặc search không?
-- Query vector có cùng chính sách chuẩn hóa với document vector không?
+- Does the embedding model normalize outputs automatically?
+- Does the application normalize vectors before writing?
+- Does the backend normalize vectors automatically on insert or search?
+- Does the query vector follow the same normalization policy as document vectors?
 
-Nếu chỉ chuẩn hóa một phía hoặc thay đổi chính sách giữa hai lần nạp, kết quả so sánh có thể không còn nhất quán.
+If only one side normalizes or the policy changes between ingestions, comparisons can become inconsistent.
 
-### Embedding model và revision khác nhau
+### Different Embedding Models and Revisions
 
-Vector từ hai model khác nhau thường nằm trong không gian biểu diễn khác nhau. Cùng số chiều không có nghĩa là cùng hệ tọa độ. Không thể lấy vector được tạo bởi model A và query bằng vector model B rồi coi điểm số là có ý nghĩa.
+Vectors from two different models generally live in different representation spaces. Having the same dimension count does not mean sharing the same coordinate system. You cannot take vectors produced by model A and query them with vectors from model B expecting meaningful scores.
 
-Ngay cả khi tên model không đổi, provider có thể cập nhật revision hoặc cấu hình phía sau. Nên lưu model/provider/revision và embedding fingerprint trong index manifest.
+Even when the model name stays the same, a provider may update revisions or backend configurations. Store model/provider/revision and an embedding fingerprint in an index manifest.
 
-### Thuật toán approximate nearest neighbor
+### Approximate Nearest Neighbor Algorithms
 
-Các backend thường dùng chỉ mục gần đúng như HNSW hoặc IVF để giảm thời gian tìm kiếm. Tham số như số candidate, search breadth hoặc số probe có thể ảnh hưởng tập kết quả được khám phá. Kết quả top-k có thể khác exact search, nhất là khi cấu hình tìm kiếm ưu tiên tốc độ.
+Backends commonly use approximate indexes such as HNSW or IVF to reduce search time. Parameters like candidate count, search breadth, or probe count influence which neighbors are explored. Top-k results can differ from exact search, especially when search settings favor speed.
 
-Approximate search không nhất thiết thay đổi công thức distance của từng cặp vector, nhưng có thể bỏ sót ứng viên gần nhất hoặc thay đổi thứ tự trong tập kết quả được trả về. Vì vậy, cần đánh giá Recall@k so với tìm kiếm exact trên tập kiểm thử khi có thể.
+Approximate search does not necessarily change pairwise distance formulas, yet it can miss the nearest candidate or alter ordering among returned results. Therefore, evaluate Recall@k against exact search on a test set when possible.
 
-### Filter và chiến lược hybrid search
+### Filters and Hybrid Search Strategies
 
-Metadata filter làm thay đổi tập ứng viên được phép xét. Một truy vấn lọc theo tenant hoặc version có thể trả về tập kết quả khác truy vấn không lọc. Hybrid search kết hợp vector với từ khóa có thể dùng weighted score, reciprocal rank fusion hoặc thuật toán khác; điểm cuối không còn là cosine similarity thuần.
+Metadata filters change the eligible candidate pool. A query filtered by tenant or version can return a different set than an unfiltered query. Hybrid search combining vectors and keywords may use weighted scores, reciprocal rank fusion, or other algorithms; the final score is no longer pure cosine similarity.
 
-Không so sánh trực tiếp điểm của vector-only search với điểm hybrid search. Hãy đánh giá chất lượng của toàn chiến lược truy xuất bằng cùng tập truy vấn.
+Do not directly compare vector-only search scores against hybrid search scores. Evaluate the quality of the overall retrieval strategy on the same query set.
 
-## 7. Điểm số không phải xác suất liên quan
+## 7. Scores Are Not Relevance Probabilities
 
-Một lỗi thường gặp là diễn giải score 0.9 thành 90% khả năng tài liệu trả lời đúng. Vector similarity không tự động được hiệu chỉnh như xác suất.
+A frequent error is interpreting a score of 0.9 as a 90% probability that the document answers correctly. Vector similarity is not automatically calibrated as a probability.
 
-Điểm 0.9 có thể chỉ là cosine similarity; nó không chứng minh:
+A score of 0.9 may simply be cosine similarity; it does not prove:
 
-- Tài liệu chứa câu trả lời.
-- Câu trả lời được hỗ trợ đầy đủ.
-- Tài liệu có hiệu lực.
-- Nguồn đáng tin cậy.
-- Người dùng có quyền truy cập.
+- That the document contains the answer.
+- That the answer is fully supported.
+- That the document is currently effective.
+- That the source is authoritative.
+- That the user has access permission.
 
-Một threshold có thể giúp loại bỏ kết quả quá xa trong một cấu hình cụ thể. Nhưng threshold không thay thế bộ câu hỏi đánh giá hoặc kiểm tra bằng chứng.
+A threshold can help weed out overly distant results in a specific setup. However, a threshold does not replace an evaluation query set or evidence verification.
 
-### Vì sao threshold cần hiệu chỉnh?
+### Why Must Thresholds Be Calibrated?
 
-Giả sử một cấu hình cosine có nhiều câu trả lời đúng với điểm trong vùng 0.72–0.84. Một backend khác trả cosine distance, với các kết quả tương ứng trong vùng 0.16–0.28. Nếu giữ nguyên threshold 0.75, backend thứ hai có thể loại gần hết kết quả tốt vì nó trả distance càng thấp càng gần.
+Suppose one cosine setup yields many correct answers with scores in the 0.72–0.84 range. Another backend returns cosine distance, placing the corresponding results in the 0.16–0.28 range. Keeping a 0.75 threshold on the second backend could drop nearly all good results because lower distance means closer.
 
-Ngay cả khi cả hai backend đều trả similarity, việc chuẩn hóa vector, model hoặc adapter có thể làm phân bố điểm khác nhau. Threshold cần được hiệu chỉnh lại theo dữ liệu validation và backend cụ thể.
+Even when both backends return similarity, vector normalization, models, or adapters can produce different score distributions. Thresholds must be recalibrated using validation data and the specific backend.
 
-## 8. Cách diễn giải SearchRequest trong Spring AI
+## 8. Interpreting SearchRequest in Spring AI
 
-Spring AI cung cấp abstraction VectorStore để ứng dụng gọi truy xuất qua một API tương đối thống nhất. Một truy vấn thường xác định câu hỏi, số lượng kết quả và ngưỡng similarity:
+Spring AI provides the VectorStore abstraction so applications can invoke retrieval through a relatively unified API. A query typically specifies the question, result count, and similarity threshold:
 
 ~~~java
 SearchRequest request = SearchRequest.builder()
-    .query("Thời hạn yêu cầu hoàn tiền là bao lâu?")
+    .query("What is the time limit for requesting a refund?")
     .topK(5)
     .similarityThreshold(0.72)
     .build();
@@ -249,57 +249,57 @@ SearchRequest request = SearchRequest.builder()
 List<Document> matches = vectorStore.similaritySearch(request);
 ~~~
 
-Đoạn mã minh họa cách xây dựng truy vấn; ý nghĩa và cách adapter áp dụng threshold cần được kiểm tra theo phiên bản Spring AI cùng vector store được chọn. Không giả định giá trị threshold có cùng thang đo hoặc cùng hành vi ở mọi backend.
+This snippet illustrates building a query; the exact semantics and how the adapter applies the threshold must be checked against your Spring AI version and chosen vector store. Do not assume a threshold value shares the same scale or behavior across every backend.
 
-Khi tích hợp backend mới, hãy xác minh:
+When integrating a new backend, verify:
 
-1. Metric được cấu hình ở index là cosine, dot product hay L2.
-2. Backend trả raw distance, raw similarity hay score đã biến đổi.
-3. Adapter áp dụng threshold trước hay sau khi chuyển đổi điểm.
-4. Kết quả có score trong Document hoặc metadata hay không, và tên/ý nghĩa trường đó.
-5. topK được áp dụng trước hay sau metadata filter theo implementation.
-6. Backend có hỗ trợ exact search để làm baseline hay không.
-7. Cấu hình approximate search nào đang ảnh hưởng đến recall.
+1. Whether the index metric is configured as cosine, dot product, or L2.
+2. Whether the backend returns raw distance, raw similarity, or a transformed score.
+3. Whether the adapter applies the threshold before or after score transformation.
+4. Whether results carry a score on Document or in metadata, and that field's name and meaning.
+5. Whether topK is applied before or after metadata filters in the implementation.
+6. Whether the backend supports exact search to serve as a baseline.
+7. Which approximate search parameters affect recall.
 
-Nếu ứng dụng cần một score thống nhất cho giao diện, hãy xây dựng một lớp adapter riêng có tên trường rõ nghĩa, ví dụ normalizedRelevance, và ghi lại công thức chuyển đổi. Không ghi đè raw score; giữ cả raw value, metric và backend để phục vụ điều tra.
+If the application needs a unified score for the UI, build a separate adapter layer with a clearly named field, such as normalizedRelevance, and document the conversion formula. Never overwrite the raw score; retain the raw value, metric, and backend for troubleshooting.
 
-## 9. Chuẩn hóa score để hiển thị có được không?
+## 9. Can You Normalize Scores for Display?
 
-Có thể tạo một thang điểm nội bộ cho mục đích hiển thị hoặc báo cáo, nhưng phải hiểu rằng phép biến đổi không tạo ra xác suất đúng nếu chưa được hiệu chỉnh trên dữ liệu gán nhãn.
+You can create an internal scale for display or reporting, provided you recognize that transformations do not produce true probabilities unless calibrated on labeled data.
 
-Một số phép biến đổi minh họa:
+Illustrative transformations:
 
-- Cosine distance d có thể chuyển thành cosine similarity bằng 1-d nếu backend dùng đúng định nghĩa cosine distance đó.
-- Squared L2 có thể chuyển thành L2 bằng căn bậc hai.
-- Inner product có thể được giữ nguyên như similarity nếu backend định nghĩa giá trị lớn hơn là tốt hơn.
-- Một hàm như 1/(1+d) có thể biến distance không âm thành số trong (0,1], nhưng không làm score trở thành xác suất.
+- Cosine distance d can be converted to cosine similarity via 1-d if the backend uses that exact definition of cosine distance.
+- Squared L2 can be converted to L2 via square root.
+- Inner product can be kept as similarity if the backend defines larger values as better.
+- A function such as 1/(1+d) can map non-negative distances into (0,1], though it does not make the score a probability.
 
-Chỉ chuyển đổi khi biết chính xác định nghĩa raw value. Không dùng chung một công thức cho mọi backend hoặc metric.
+Only transform when you know the exact raw value definition. Do not apply one shared formula across all backends or metrics.
 
-Nếu muốn diễn giải score thành xác suất một tài liệu có liên quan, cần tập dữ liệu có nhãn và một bước calibration riêng, ví dụ isotonic regression hoặc logistic calibration. Việc calibration phải được kiểm tra trên dữ liệu giữ lại, và có thể cần làm riêng theo loại truy vấn hoặc nhóm tài liệu.
+If you want to interpret a score as the probability that a document is relevant, you need a labeled dataset and a dedicated calibration step, such as isotonic regression or logistic calibration. Calibration must be verified on held-out data and may need to be performed separately per query type or document group.
 
-## 10. Quy trình so sánh hai backend công bằng
+## 10. Fair Comparison Workflow Between Two Backends
 
-Để biết backend nào truy xuất tốt hơn, phải giữ các yếu tố khác càng giống nhau càng tốt. Nếu đồng thời đổi embedding model, chunking, metric và vector store, không thể xác định nguyên nhân cải thiện hoặc suy giảm.
+To tell which backend retrieves better, keep all other variables as identical as possible. If you simultaneously change the embedding model, chunking, metric, and vector store, you cannot isolate what caused improvements or regressions.
 
-Một quy trình thực nghiệm:
+An empirical workflow:
 
-1. Chọn corpus cố định và ghi corpus version.
-2. Dùng cùng parser, normalizer và splitter để tạo cùng nội dung chunk.
-3. Ghi source ID, chunk ID và metadata giống nhau.
-4. Dùng cùng embedding model/revision và cùng chính sách chuẩn hóa vector nếu backend hỗ trợ.
-5. Tạo index với metric được chỉ định rõ.
-6. Dùng cùng tập câu hỏi validation và cùng phạm vi quyền/filter.
-7. Chạy top-k đủ lớn để so sánh tập ứng viên.
-8. Ghi raw score, score direction, metric, backend và tham số search.
-9. Đánh giá retrieval theo nhãn bằng chứng, không xếp hạng backend theo raw score trung bình.
-10. Hiệu chỉnh threshold riêng cho từng backend trên tập validation.
-11. Chạy lại trên tập test chưa dùng để chọn threshold.
-12. Đo thêm latency, throughput, chi phí và độ ổn định khi dữ liệu tăng.
+1. Fix the corpus and record the corpus version.
+2. Use the same parser, normalizer, and splitter to produce identical chunk contents.
+3. Write identical source IDs, chunk IDs, and metadata.
+4. Use the same embedding model/revision and the same vector normalization policy if supported by the backends.
+5. Create indexes with explicitly specified metrics.
+6. Use the same validation question set and identical permission/filter scopes.
+7. Run with a large enough top-k to compare candidate pools.
+8. Record raw score, score direction, metric, backend, and search parameters.
+9. Evaluate retrieval against evidence labels rather than ranking backends by average raw score.
+10. Calibrate thresholds separately per backend on the validation set.
+11. Re-run on a test set not used for threshold tuning.
+12. Also measure latency, throughput, cost, and stability as data grows.
 
-### Bảng ghi nhận kết quả
+### Result Recording Table
 
-| Trường | Ví dụ |
+| Field | Example |
 |---|---|
 | backend | Backend A |
 | indexVersion | policies-v4 |
@@ -310,120 +310,119 @@ Một quy trình thực nghiệm:
 | rawScoreType | cosine similarity |
 | scoreDirection | higher-is-better |
 | topK | 10 |
-| searchParameters | tham số ANN cụ thể |
-| metadataFilter | tenant và version |
-| latencyMs | thời gian truy xuất |
-| recallAtK | tỷ lệ tìm được bằng chứng |
-| precisionAtK | tỷ lệ kết quả liên quan |
-| threshold | ngưỡng đã hiệu chỉnh |
+| searchParameters | specific ANN parameters |
+| metadataFilter | tenant and version |
+| latencyMs | retrieval duration |
+| recallAtK | proportion of evidence found |
+| precisionAtK | proportion of relevant results |
+| threshold | calibrated threshold |
 
-Đối với backend B, giữ cùng corpus, model, chunking và câu hỏi nhưng ghi metric, score type và tham số của B. Chỉ so sánh raw score khi hai hệ thống đã được chứng minh dùng cùng định nghĩa, cùng vector và cùng cách chuẩn hóa.
+For Backend B, keep the same corpus, model, chunking, and questions while recording B's metric, score type, and parameters. Only compare raw scores directly when both systems are proven to use the same definition, the same vectors, and the same normalization.
 
-## 11. Đánh giá bằng Recall@k, Precision@k và thứ hạng
+## 11. Evaluating with Recall@k, Precision@k, and Rank
 
-Một metric hình học không cho biết kết quả có liên quan với câu hỏi thực tế hay không. Cần bộ truy vấn có nhãn tài liệu hoặc chunk hỗ trợ.
+A geometric metric does not indicate whether results are actually relevant to real questions. You need a query set labeled with supporting documents or chunks.
 
-**Recall@k** đo tỷ lệ bằng chứng liên quan được tìm thấy trong k kết quả đầu. Nếu một câu hỏi cần hai tài liệu và chỉ một tài liệu xuất hiện trong top-k, recall ở cấp tài liệu là 1/2.
+**Recall@k** measures the proportion of relevant evidence found in the top k results. If a question needs two documents and only one appears in top-k, document-level recall is 1/2.
 
-**Precision@k** đo tỷ lệ kết quả trong top-k được gán nhãn liên quan. Nếu top-5 có ba kết quả liên quan, precision@5 là 3/5.
+**Precision@k** measures the proportion of top-k results labeled relevant. If top-5 contains three relevant results, precision@5 is 3/5.
 
-**MRR** đánh giá vị trí của kết quả liên quan đầu tiên. Nếu kết quả liên quan đầu tiên đứng ở vị trí thứ hai, reciprocal rank là 1/2.
+**MRR** evaluates the rank of the first relevant result. If the first relevant result is at rank two, reciprocal rank is 1/2.
 
-**nDCG** đánh giá chất lượng thứ hạng khi có mức độ liên quan khác nhau, ví dụ rất liên quan, liên quan một phần và không liên quan.
+**nDCG** evaluates ranking quality when graded relevance levels exist, such as highly relevant, partially relevant, and irrelevant.
 
-Ngoài các metric này, nên theo dõi:
+In addition to these metrics, track:
 
-- Tỷ lệ câu hỏi không tìm thấy bằng chứng dù corpus có đáp án.
-- Tỷ lệ truy vấn không có đáp án nhưng vẫn nhận được các đoạn có vẻ liên quan.
-- Citation accuracy sau khi LLM tạo câu trả lời.
-- Tỷ lệ kết quả trùng nguồn hoặc trùng chunk.
-- Độ trễ p50/p95 và chi phí theo truy vấn.
+- Rate of questions missing evidence even though the corpus holds an answer.
+- Rate of unanswerable queries still receiving seemingly relevant segments.
+- Citation accuracy after the LLM generates an answer.
+- Rate of duplicate sources or duplicate chunks.
+- p50/p95 latency and cost per query.
 
-Một backend có raw score cao hơn không nhất thiết có Recall@k hoặc Precision@k tốt hơn. Nếu backend có score lớn nhưng thứ hạng kém hoặc thường trả đoạn không liên quan, chất lượng retrieval vẫn thấp.
+A backend with higher raw scores does not necessarily have better Recall@k or Precision@k. If a backend produces high scores yet ranks poorly or frequently returns off-topic chunks, retrieval quality remains low.
 
-## 12. Threshold, top-k và chính sách abstention
+## 12. Threshold, top-k, and Abstention Policy
 
-top-k xác định số ứng viên tối đa muốn lấy. Threshold giới hạn mức điểm được chấp nhận theo quy ước của backend. Hai tham số này phối hợp với nhau:
+top-k defines the maximum number of candidates to fetch. Threshold limits acceptable scores under the backend's convention. These two parameters work together:
 
-- top-k quá thấp có thể bỏ sót bằng chứng cần thiết.
-- top-k quá cao có thể đưa nhiều đoạn nhiễu vào context.
-- threshold quá nghiêm có thể loại cả bằng chứng đúng.
-- threshold quá lỏng có thể giữ nhiều kết quả không liên quan.
+- Too low a top-k can miss required evidence.
+- Too high a top-k can introduce noisy chunks into context.
+- Too strict a threshold can discard valid evidence.
+- Too loose a threshold can keep many irrelevant results.
 
-Không nên đặt threshold dựa trên một vài câu hỏi demo. Hãy dùng validation set gồm câu trả lời trực tiếp, câu hỏi cần nhiều tài liệu, cách diễn đạt khác, câu hỏi mơ hồ và câu hỏi ngoài phạm vi corpus.
+Do not set thresholds from a few demo questions. Use a validation set containing direct answers, multi-document questions, paraphrases, ambiguous queries, and out-of-corpus questions.
 
-Có thể chọn threshold theo mục tiêu nghiệp vụ. Nếu bỏ sót bằng chứng có chi phí cao, ưu tiên recall và để bước sau đánh giá bằng chứng. Nếu context có giới hạn chặt, có thể ưu tiên precision hơn. Trong cả hai trường hợp, cần có quy tắc abstention: nếu không có bằng chứng đủ mạnh, ứng dụng nói rõ chưa tìm thấy thông tin phù hợp thay vì buộc LLM trả lời.
+Thresholds can reflect business goals. If missing evidence is costly, prioritize recall and let downstream steps evaluate evidence. If context is tightly constrained, favor precision. In either case, establish an abstention policy: when strong enough evidence is lacking, the application explicitly states that no suitable information was found instead of forcing the LLM to answer.
 
-Threshold không nên là lớp kiểm soát quyền. Quyền truy cập phải được áp dụng bằng filter/authorization phía máy chủ trước khi nội dung được đưa vào context. Một kết quả có score thấp hoặc cao đều phải tuân thủ cùng chính sách truy cập.
+Thresholds must not act as an access-control layer. Access permissions must be enforced via server-side filters/authorization before content enters the context. Results with low or high scores alike must obey the same access policy.
 
-## 13. Ảnh hưởng của approximate search và metadata filter
+## 13. Impact of Approximate Search and Metadata Filters
 
-Vector database thường dùng thuật toán approximate nearest neighbor để giảm thời gian truy vấn. HNSW, IVF và các cấu hình tương tự có các tham số ảnh hưởng đến tốc độ, bộ nhớ và khả năng tìm đúng láng giềng gần nhất.
+Vector databases commonly use approximate nearest neighbor (ANN) algorithms to cut query latency. HNSW, IVF, and similar configurations have parameters affecting speed, memory, and accuracy in finding true nearest neighbors.
 
-Khi so sánh:
+When comparing:
 
-- Dùng exact search nếu backend hỗ trợ để có baseline.
-- Nếu dùng ANN, ghi tham số tìm kiếm và index build.
-- Tăng search breadth hoặc probe để kiểm tra recall/latency trade-off.
-- Chạy lại cùng tập truy vấn nhiều lần nếu backend có tính ngẫu nhiên hoặc index cập nhật động.
-- Đo kết quả trong điều kiện filter giống nhau.
+- Use exact search if the backend supports it to establish a baseline.
+- If using ANN, record search and index-build parameters.
+- Increase search breadth or probes to inspect the recall/latency trade-off.
+- Re-run the same query set multiple times if the backend is non-deterministic or updates indexes dynamically.
+- Measure results under identical filter conditions.
 
-Metadata filter rất quan trọng với dữ liệu phân vùng theo tenant, quyền, version hoặc loại tài liệu. Cần kiểm tra backend áp dụng filter trước hay sau bước candidate generation, vì cách thực hiện có thể ảnh hưởng số lượng kết quả đủ điều kiện và recall. Dù filter có làm thay đổi tập kết quả, nó không được phép làm suy yếu điều kiện authorization.
+Metadata filters are vital for data partitioned by tenant, permissions, version, or document type. Verify whether the backend applies filters before or after candidate generation, as execution strategy can alter eligible result counts and recall. Even when filters shrink the result set, they must never weaken authorization rules.
 
-Hybrid retrieval kết hợp vector search và từ khóa có thể cải thiện truy vấn chứa mã sản phẩm, số điều khoản, tên API hoặc chuỗi chính xác. Tuy nhiên, điểm hybrid có thể là tổng trọng số, điểm đã chuẩn hóa hoặc thứ hạng hợp nhất. Không diễn giải nó như cosine score thuần.
+Hybrid retrieval combining vector search and keywords can improve queries containing product codes, clause numbers, API names, or exact strings. However, hybrid scores may be weighted sums, normalized scores, or fused ranks. Do not interpret them as pure cosine scores.
 
-## 14. Lỗi thường gặp và cách điều tra
+## 14. Common Issues and How to Investigate
 
-| Biểu hiện | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 |---|---|---|
-| Threshold cũ loại gần hết kết quả sau đổi backend | Score direction hoặc thang điểm khác | Xác minh metric và raw score |
-| Điểm cao nhưng nội dung không liên quan | Hiểu score như xác suất hoặc model embedding không phù hợp | Mở nội dung chunk và đánh giá bằng nhãn |
-| Cùng model nhưng thứ hạng khác khi đổi metric | Vector chưa chuẩn hóa hoặc metric khác | Kiểm tra norm và công thức |
-| Backend trả score lớn hơn 1 | Dot product hoặc score riêng không bị giới hạn | Đọc định nghĩa score, không ép về phần trăm |
-| L2 score lớn hơn lại bị coi là tốt hơn | Nhầm distance với similarity | Kiểm tra chiều xếp hạng |
-| Kết quả thay đổi sau rebuild index | ANN parameters, thứ tự insert hoặc index version đổi | Ghi manifest và search parameters |
-| Hybrid score không so sánh được với vector score | Cơ chế hợp nhất khác nhau | Đánh giá toàn pipeline trên cùng query set |
-| Kết quả thiếu tài liệu thuộc tenant | Filter hoặc candidate search không đúng | Kiểm tra filter và authorization |
-| Raw score ổn định nhưng answer quality giảm | Chunking, prompt hoặc context assembly đổi | So sánh retrieved chunks và context thực tế |
+| Old threshold drops nearly all results after switching backends | Different score direction or scale | Verify metric and raw score |
+| High score yet irrelevant content | Treating score as probability or unsuitable embedding model | Inspect chunk content and evaluate with labels |
+| Same model gives different rankings after changing metric | Unnormalized vectors or different metric | Check norms and formula |
+| Backend returns scores greater than 1 | Dot product or custom unbounded score | Read score definition; do not force into percentages |
+| Larger L2 score mistakenly treated as better | Confusing distance with similarity | Verify ranking direction |
+| Results change after index rebuild | ANN parameters, insert order, or index version changed | Record manifest and search parameters |
+| Hybrid score cannot be compared to vector score | Different fusion mechanism | Evaluate full pipeline on same query set |
+| Results missing tenant documents | Incorrect filter or candidate search | Inspect filter and authorization |
+| Raw scores stable while answer quality drops | Chunking, prompt, or context assembly changed | Compare retrieved chunks and actual context |
 
-Khi một truy vấn trả lời sai, hãy ghi lại query, embedding model/revision, metric, raw score, score direction, top-k, threshold, filter và nội dung kết quả. Sau đó kiểm tra từng chunk có thực sự chứa bằng chứng hay không. Không chỉ nhìn một con số tổng hợp.
+When a query produces a wrong answer, log the query, embedding model/revision, metric, raw score, score direction, top-k, threshold, filters, and returned content. Then check whether each chunk actually contains supporting evidence. Never look solely at a single aggregate metric.
 
-## 15. Bài thực hành: so sánh cosine và L2 trên cùng corpus
+## 15. Lab Exercise: Comparing Cosine and L2 on the Same Corpus
 
-Dùng một corpus nhỏ có các đoạn tài liệu về hoàn tiền, giao hàng và bảo hành. Tạo một tập câu hỏi có đáp án và gán nhãn docId/chunkId liên quan.
+Use a small corpus containing passages about refunds, shipping, and warranties. Build a set of answerable questions labeled with relevant docId/chunkId values.
 
-1. Cố định phiên bản corpus, parser, chunking và embedding model.
-2. Tạo embedding cho toàn bộ chunk và lưu norm của vector để kiểm tra.
-3. Tạo index thử nghiệm với cosine similarity.
-4. Ghi top-k, raw score, score direction và latency cho từng câu hỏi.
-5. Tạo index khác với L2 distance, giữ cùng vector nếu backend cho phép.
-6. So sánh thứ hạng và Recall@k, Precision@k.
-7. Chuẩn hóa vector về norm 1 và lặp lại thử nghiệm để kiểm tra quan hệ giữa cosine và L2.
-8. Nếu backend dùng ANN, chạy thêm exact search hoặc cấu hình ANN có search breadth cao hơn làm đối chiếu.
-9. Chọn threshold riêng cho từng metric dựa trên validation set.
-10. Chạy test set chưa dùng khi hiệu chỉnh threshold.
-11. Kiểm tra câu hỏi ngoài phạm vi để xác định quy tắc abstention.
-12. Ghi kết quả, cấu hình index và fingerprint vào manifest.
+1. Fix the corpus version, parser, chunking, and embedding model.
+2. Generate embeddings for all chunks and save vector norms for verification.
+3. Build a test index using cosine similarity.
+4. Record top-k, raw score, score direction, and latency for each query.
+5. Build another index using L2 distance, reusing the exact same vectors if the backend permits.
+6. Compare rankings along with Recall@k and Precision@k.
+7. Normalize vectors to unit norm (norm 1) and repeat the experiment to verify the relationship between cosine and L2.
+8. If the backend uses ANN, also run exact search or an ANN setting with higher search breadth as a reference.
+9. Select separate thresholds for each metric using the validation set.
+10. Run the held-out test set not used during threshold calibration.
+11. Test out-of-scope questions to verify the abstention rule.
+12. Record results, index configuration, and fingerprints in a manifest.
 
-Kết quả mong đợi không phải là mọi score phải bằng nhau. Người học cần giải thích được vì sao điểm số và thứ hạng thay đổi, xác định được metric nào phù hợp với embedding model, và chứng minh lựa chọn bằng chất lượng retrieval trên tập câu hỏi có nhãn.
+The expected outcome is not that all scores match numerically. Learners should be able to explain why scores and rankings change, identify which metric suits the embedding model, and justify the choice via retrieval quality on a labeled question set.
 
-## 16. Checklist trước khi phát hành cấu hình retrieval
+## 16. Pre-Release Retrieval Configuration Checklist
 
-- [ ] Đã xác định metric chính xác mà vector index sử dụng.
-- [ ] Đã xác định backend trả distance, similarity hay score đã biến đổi.
-- [ ] Đã ghi rõ score direction: higher-is-better hoặc lower-is-better.
-- [ ] Đã kiểm tra vector normalization ở cả query và document.
-- [ ] Embedding model, revision và dimensions tương thích với index.
-- [ ] Không trộn vector từ các không gian embedding khác nhau.
-- [ ] Threshold được hiệu chỉnh riêng cho backend và metric.
-- [ ] top-k và threshold được đánh giá trên validation set.
-- [ ] Có test set riêng để kiểm tra sau khi chọn cấu hình.
-- [ ] Đã so sánh Recall@k, Precision@k, MRR/nDCG và citation accuracy.
-- [ ] Đã ghi tham số ANN, filter và hybrid retrieval nếu có.
-- [ ] Authorization và tenant filter được áp dụng độc lập với score.
-- [ ] Có chính sách abstention khi không tìm thấy bằng chứng đủ mạnh.
-- [ ] Manifest lưu backend, metric, model, normalization và search parameters.
-- [ ] Log có raw score và metadata cần thiết nhưng không làm lộ dữ liệu nhạy cảm.
+- [ ] Verified the exact metric used by the vector index.
+- [ ] Confirmed whether the backend returns distance, similarity, or a transformed score.
+- [ ] Documented score direction: higher-is-better or lower-is-better.
+- [ ] Verified vector normalization for both queries and documents.
+- [ ] Confirmed embedding model, revision, and dimensions match the index.
+- [ ] Avoided mixing vectors from incompatible embedding spaces.
+- [ ] Calibrated thresholds separately per backend and metric.
+- [ ] Evaluated top-k and threshold on a validation set.
+- [ ] Used a separate held-out test set after selecting the configuration.
+- [ ] Compared Recall@k, Precision@k, MRR/nDCG, and citation accuracy.
+- [ ] Recorded ANN parameters, filters, and hybrid retrieval settings if used.
+- [ ] Enforced authorization and tenant filters independently of scores.
+- [ ] Implemented an abstention policy when strong evidence is absent.
+- [ ] Saved backend, metric, model, normalization, and search parameters in a manifest.
+- [ ] Included raw scores and necessary metadata in logs without exposing sensitive data.
 
-Điểm số giữa các backend chỉ có thể được hiểu đúng khi biết metric, chuẩn hóa vector và quy ước trả kết quả. Với SPRING_AI_RAG, hãy dùng raw score để chẩn đoán, dùng bộ truy vấn có nhãn để đánh giá chất lượng và hiệu chỉnh threshold riêng cho từng cấu hình. Cách làm đó giúp chọn backend dựa trên bằng chứng truy xuất, đồng thời giữ được khả năng giải thích và tái hiện kết quả.
-
+Scores across backends can only be interpreted accurately when you know the metric, vector normalization, and result-reporting conventions. With SPRING_AI_RAG, use raw scores for diagnostics, labeled query sets for quality evaluation, and per-configuration threshold calibration. This approach lets you select backends on retrieval evidence while preserving explainability and reproducibility.

@@ -1,49 +1,49 @@
-# Sai tên ứng dụng, profile, label hoặc vị trí tệp cấu hình
+# Wrong Application Name, Profile, Label, or Configuration File Location
 
-Khi Config Client không nhận được cấu hình mong đợi, nguyên nhân thường nằm ở một trong bốn đầu vào: application name, profile, label hoặc vị trí file trong repository. Các giá trị này xác định Config Server sẽ tìm context nào và lấy revision nào. Chỉ cần một giá trị sai, server có thể trả Environment rỗng, trả cấu hình của ứng dụng khác hoặc không tìm thấy file dù Git repository vẫn truy cập bình thường.
+When Config Client does not receive the expected configuration, the cause usually lies in one of four inputs: application name, profile, label, or file location in the repository. These values determine which context Config Server looks up and which revision it reads. If even one value is wrong, the server may return an empty Environment, return configuration for another application, or fail to find the file even though the Git repository is still accessible normally.
 
-Cách chẩn đoán đáng tin cậy là kiểm tra request trực tiếp trên Config Server trước, sau đó đối chiếu metadata và **propertySources** trong response, rồi mới kiểm tra Config Client. Không nên sửa đồng thời tên file, profile và label vì sẽ làm mất dấu nguyên nhân ban đầu.
+A reliable diagnostic approach is to inspect the request directly against Config Server first, then compare the metadata and **propertySources** in the response, and only then inspect Config Client. Avoid changing the file name, profile, and label all at once, as doing so obscures the original root cause.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Đọc đúng endpoint Environment API của Config Server.
-- Phân biệt application name, profile và label.
-- Tìm file cấu hình theo quy ước đặt tên và search path.
-- Kiểm tra cấu hình chung, cấu hình riêng ứng dụng và cấu hình theo profile.
-- Dùng **propertySources** và **version** để xác định file/revision thực sự được nạp.
-- Phân loại lỗi 404, Environment rỗng, sai profile và sai label.
-- Lập runbook chẩn đoán mà không làm lộ secret.
+- Read the Config Server Environment API endpoint properly.
+- Distinguish between application name, profile, and label.
+- Locate configuration files based on naming conventions and search paths.
+- Inspect shared configuration, application-specific configuration, and profile-specific configuration.
+- Use **propertySources** and **version** to identify the file/revision actually loaded.
+- Classify 404 errors, empty Environments, wrong profiles, and wrong labels.
+- Build a diagnostic runbook without exposing secrets.
 
-## 1. Bốn đầu vào quyết định Config Server tìm gì
+## 1. The Four Inputs That Decide What Config Server Looks Up
 
-Một request Config Server thường có dạng:
+A Config Server request typically has the form:
 
 ```text
 GET /{application}/{profile}[/{label}]
 ```
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Component | Meaning | Example |
 |---|---|---|
-| **application** | Tên ứng dụng cần lấy cấu hình | **catalog-service** |
-| **profile** | Profile hoặc danh sách profile cần áp dụng | **prod**, **prod,metrics** |
-| **label** | Nhánh, tag hoặc commit được chọn ở backend có hỗ trợ | **config-release-2026.11** |
-| File/search path | Vị trí Config Server tìm file trong repository | **catalog-service-prod.yml**, **config/catalog/** |
+| **application** | Name of the application requesting configuration | **catalog-service** |
+| **profile** | Profile or list of profiles to apply | **prod**, **prod,metrics** |
+| **label** | Branch, tag, or commit selected on a supported backend | **config-release-2026.11** |
+| File/search path | Location where Config Server searches for files in the repository | **catalog-service-prod.yml**, **config/catalog/** |
 
-Ví dụ request đầy đủ:
+Full request example:
 
 ```bash
 curl -i "https://config.internal.example/catalog-service/prod/config-release-2026.11"
 ```
 
-Request trên yêu cầu cấu hình cho application **catalog-service**, profile **prod**, tại label **config-release-2026.11**. Nếu request sai một trong ba thành phần đầu, việc tìm file có thể không cho kết quả như mong muốn.
+The request above asks for configuration for application **catalog-service**, profile **prod**, at label **config-release-2026.11**. If any of the first three components in the request is wrong, file lookup may not yield the desired result.
 
-File path là bước tiếp theo: dù application/profile/label đúng, file vẫn không được nạp nếu nó nằm ngoài search path hoặc không tuân theo tên mà backend đang tìm.
+File path is the next step: even if application/profile/label are right, a file will still not be loaded if it lies outside the search path or does not follow the name the backend is looking for.
 
-## 2. Xác định application name mà client thực sự gửi
+## 2. Identify the Application Name the Client Actually Sends
 
-Thông thường, Config Client lấy application name từ **spring.application.name**:
+Normally, Config Client takes the application name from **spring.application.name**:
 
 ```yaml
 spring:
@@ -53,11 +53,11 @@ spring:
     import: "configserver:https://config.internal.example"
 ```
 
-Tên này được dùng để tạo request đến Config Server. Tên file cấu hình theo ứng dụng phải khớp với application name theo quy ước của backend, ví dụ **catalog-service.yml** hoặc **catalog-service-prod.yml**.
+This name is used to build the request to Config Server. Application-specific configuration file names must match the application name according to the backend's convention, for example **catalog-service.yml** or **catalog-service-prod.yml**.
 
-Config Client cũng có thể cấu hình **spring.cloud.config.name** để chỉ định tên context khác. Khi thuộc tính này được đặt, cần kiểm tra giá trị cuối cùng mà client dùng thay vì chỉ nhìn **spring.application.name**.
+Config Client can also configure **spring.cloud.config.name** to specify a different context name. When this property is set, inspect the final value used by the client rather than looking only at **spring.application.name**.
 
-Ví dụ cố ý dùng tên context khác:
+Example intentionally using a different context name:
 
 ```yaml
 spring:
@@ -68,21 +68,21 @@ spring:
       name: catalog-service
 ```
 
-Trong trường hợp này, request có thể tìm cấu hình theo **catalog-service**. Nếu repository chỉ có **catalog-api.yml**, file đó có thể không được chọn.
+In this case, the request may look up configuration under **catalog-service**. If the repository only has **catalog-api.yml**, that file may not be selected.
 
-Các điểm cần kiểm tra:
+Things to check:
 
-- **spring.application.name** có được đặt ở đúng ứng dụng không?
-- Có biến môi trường hoặc tham số dòng lệnh ghi đè tên ứng dụng không?
-- Có cấu hình **spring.cloud.config.name** không?
-- Tên trong request URL có đúng với tên file/context trong Git không?
-- Có khác biệt dấu gạch ngang, dấu gạch dưới hoặc chữ hoa/chữ thường không?
+- Is **spring.application.name** set on the right application?
+- Is an environment variable or command-line argument overriding the application name?
+- Is **spring.cloud.config.name** configured?
+- Does the name in the request URL match the file/context name in Git?
+- Are there differences in hyphens, underscores, or letter case?
 
-Trên filesystem Linux, tên file có phân biệt chữ hoa/chữ thường. **Catalog-Service.yml** và **catalog-service.yml** có thể là hai tên khác nhau.
+On a Linux filesystem, file names are case-sensitive. **Catalog-Service.yml** and **catalog-service.yml** can be two different names.
 
-## 3. Kiểm tra profile được gửi
+## 3. Check the Sent Profile
 
-Config Client thường dùng profile đang hoạt động để yêu cầu cấu hình. Ví dụ:
+Config Client usually uses the active profile to request configuration. Example:
 
 ```yaml
 spring:
@@ -94,35 +94,35 @@ spring:
     import: "configserver:https://config.internal.example"
 ```
 
-Client có thể cấu hình profile yêu cầu rõ ràng bằng **spring.cloud.config.profile**. Nếu thuộc tính này được đặt, hãy xác minh nó có phù hợp với profile mà bạn nghĩ ứng dụng đang chạy hay không.
+The client can explicitly configure the requested profile via **spring.cloud.config.profile**. If this property is set, verify whether it matches the profile you think the application is running with.
 
-Các tình huống thường gây nhầm lẫn:
+Common sources of confusion:
 
-- Máy local đang chạy **dev** nhưng deployment manifest bật **prod**.
-- Profile được đặt bằng biến môi trường **SPRING_PROFILES_ACTIVE**.
-- Có nhiều profile đang active, ví dụ **prod,metrics**.
-- **spring.cloud.config.profile** ghi đè profile dự định.
-- Một profile được kích hoạt theo group hoặc cấu hình triển khai khác.
+- Local machine is running **dev** while the deployment manifest enables **prod**.
+- Profile is set via the **SPRING_PROFILES_ACTIVE** environment variable.
+- Multiple profiles are active, such as **prod,metrics**.
+- **spring.cloud.config.profile** overrides the intended profile.
+- A profile is activated via a profile group or another deployment setting.
 
-Có thể xem profile thực tế trong log khởi động hoặc metadata của Environment response. Không nên suy ra profile chỉ từ tên namespace hoặc tên deployment.
+You can check the actual profile in startup logs or in the Environment response metadata. Do not infer the profile solely from a namespace name or deployment name.
 
-### Nhiều profile
+### Multiple Profiles
 
-Ví dụ request với hai profile:
+Example request with two profiles:
 
 ```bash
 curl -i "https://config.internal.example/catalog-service/prod,metrics"
 ```
 
-Config Server sẽ tổng hợp các nguồn theo profile được yêu cầu. Các file profile-specific có thể cùng đóng góp property. Hãy đọc trường **profiles** trong response và thứ tự **propertySources** để biết server đã xử lý những profile nào.
+Config Server aggregates sources for the requested profiles. Profile-specific files can all contribute properties. Inspect the **profiles** field in the response and the order of **propertySources** to see which profiles the server processed.
 
-Không tự ý thêm profile vào URL để “thử cho đến khi chạy”. Mỗi profile có thể thay đổi endpoint, credential hoặc feature flag; chỉ yêu cầu profile mà deployment thực sự dự định sử dụng.
+Do not arbitrarily add profiles to the URL just to “try until it works.” Each profile can change endpoints, credentials, or feature flags; only request the profiles the deployment actually intends to use.
 
-## 4. Kiểm tra label: branch, tag hay commit
+## 4. Check the Label: Branch, Tag, or Commit
 
-Label xác định revision backend mà Config Server sử dụng. Với Git backend, label thường là branch, tag hoặc commit ID mà Git có thể phân giải.
+The label determines which backend revision Config Server uses. With a Git backend, the label is usually a branch, tag, or commit ID that Git can resolve.
 
-Config Client có thể ghim label:
+Config Client can pin a label:
 
 ```yaml
 spring:
@@ -131,32 +131,32 @@ spring:
       label: config-release-2026.11
 ```
 
-Nếu không đặt label, Config Server dùng default label của backend. Giá trị default có thể khác theo cấu hình và phiên bản, vì vậy không nên giả định nó luôn là **main** hoặc **master**.
+If no label is set, Config Server uses the backend's default label. The default value can vary by configuration and version, so do not assume it is always **main** or **master**.
 
-Chẩn đoán label:
+Label diagnostics:
 
-1. Kiểm tra **spring.cloud.config.label** ở client.
-2. Kiểm tra label trong URL Environment API.
-3. Xác nhận branch/tag/commit tồn tại trên remote repository.
-4. Xác nhận Config Server có quyền fetch ref đó.
-5. So sánh trường **label** và **version** trong Environment response.
-6. Kiểm tra các Config Server replica có cùng revision hay không.
+1. Check **spring.cloud.config.label** on the client.
+2. Check the label in the Environment API URL.
+3. Confirm the branch/tag/commit exists on the remote repository.
+4. Confirm Config Server has permission to fetch that ref.
+5. Compare the **label** and **version** fields in the Environment response.
+6. Check whether all Config Server replicas are on the same revision.
 
-Có thể xác minh tag/branch ở phía Git:
+You can verify tags/branches on the Git side:
 
 ```bash
 git ls-remote --heads --tags https://git.example.internal/platform/config-repo.git
 ```
 
-Nếu dùng commit SHA, bảo đảm commit vẫn có thể được fetch từ remote và không bị loại khỏi lịch sử mà server có thể truy cập. Với release production, tag được bảo vệ hoặc commit SHA đã được ghi trong release manifest giúp tái hiện cấu hình dễ hơn branch có thể di chuyển.
+If using a commit SHA, make sure the commit is still fetchable from the remote and has not been pruned from history accessible to the server. For production releases, a protected tag or a commit SHA recorded in a release manifest makes configuration easier to reproduce than a moving branch.
 
-### Label có dấu gạch chéo
+### Labels Containing Slashes
 
-Branch name có thể chứa dấu slash, ví dụ **release/2026.11**. Khi dùng label như một path segment, cần xử lý URL encoding và reverse proxy path decoding đúng cách. Nếu proxy loại bỏ hoặc giải mã slash trước khi request tới Config Server, server có thể nhận sai label. Dùng tag tên đơn giản, không chứa slash, thường dễ vận hành hơn.
+Branch names can contain slashes, such as **release/2026.11**. When using a label as a path segment, URL encoding and reverse proxy path decoding must be handled properly. If a proxy strips or decodes slashes before the request reaches Config Server, the server may receive the wrong label. Using simple tag names without slashes is usually easier to operate.
 
-## 5. Quy ước tên file cấu hình trong Git backend
+## 5. Configuration File Naming Conventions in a Git Backend
 
-Với Git backend mặc định, Config Server tìm các file cấu hình theo application và profile. Một repository đơn giản có thể có cấu trúc:
+With the default Git backend, Config Server looks up configuration files by application and profile. A simple repository might have this structure:
 
 ```text
 config-repo/
@@ -168,33 +168,33 @@ config-repo/
 └── inventory-service-prod.yml
 ```
 
-Ý nghĩa:
+Meaning:
 
-| File | Phạm vi |
+| File | Scope |
 |---|---|
-| **application.yml** | Cấu hình chung cho mọi ứng dụng/profile. |
-| **application-prod.yml** | Cấu hình chung cho profile **prod**. |
-| **catalog-service.yml** | Cấu hình mặc định của Catalog. |
-| **catalog-service-prod.yml** | Cấu hình Catalog cho profile **prod**. |
-| **inventory-service.yml** | Cấu hình mặc định của Inventory. |
-| **inventory-service-prod.yml** | Cấu hình Inventory cho profile **prod**. |
+| **application.yml** | Shared configuration for all applications/profiles. |
+| **application-prod.yml** | Shared configuration for the **prod** profile. |
+| **catalog-service.yml** | Default configuration for Catalog. |
+| **catalog-service-prod.yml** | Catalog configuration for the **prod** profile. |
+| **inventory-service.yml** | Default configuration for Inventory. |
+| **inventory-service-prod.yml** | Inventory configuration for the **prod** profile. |
 
-Ví dụ, request **/catalog-service/prod** có thể tổng hợp các file chung và riêng tương ứng. Không cần tạo mọi file cho mọi ứng dụng; chỉ tạo file khi có thuộc tính cần định nghĩa.
+For example, a request to **/catalog-service/prod** can aggregate the corresponding shared and application-specific files. You do not need to create every file for every application; only create files when there are properties to define.
 
-Tên file phải khớp application name và profile. Các lỗi dễ gặp:
+File names must match the application name and profile. Common mistakes:
 
-- Dùng **catalog.yml** trong khi application name là **catalog-service**.
-- Đặt **catalog-service-production.yml** trong khi client yêu cầu profile **prod**.
-- Đặt sai phần mở rộng, ví dụ **.yaml.txt**.
-- File nằm ở thư mục không nằm trong search path.
-- File được commit vào branch khác với label client đang yêu cầu.
-- File tồn tại local nhưng chưa được push lên remote.
+- Using **catalog.yml** when the application name is **catalog-service**.
+- Naming it **catalog-service-production.yml** when the client requests the **prod** profile.
+- Using the wrong file extension, such as **.yaml.txt**.
+- Placing the file in a directory outside the search path.
+- Committing the file to a different branch than the label the client is requesting.
+- Having the file locally without pushing it to the remote.
 
-## 6. Hiểu thứ tự ưu tiên của file và PropertySource
+## 6. Understand File Precedence and PropertySource Ordering
 
-Config Server trả một Environment chứa danh sách **propertySources**. Mỗi nguồn thường có tên cho biết file hoặc context đã đóng góp thuộc tính. Danh sách này quan trọng khi cùng một key được khai báo ở nhiều file.
+Config Server returns an Environment containing a list of **propertySources**. Each source usually has a name indicating the file or context that contributed the properties. This list matters when the same key is declared in multiple files.
 
-Ví dụ:
+Example:
 
 ```yaml
 # application.yml
@@ -210,11 +210,11 @@ catalog:
     timeout: 2s
 ```
 
-Khi request cho **catalog-service** và **prod**, nguồn riêng ứng dụng/profile thường có độ ưu tiên cao hơn nguồn chung. Giá trị hiệu lực có thể là **2s**.
+When requesting **catalog-service** and **prod**, the application/profile-specific source usually has higher precedence than the shared source. The effective value may be **2s**.
 
-Trong Environment response, xem phần tử đầu của **propertySources** trước; các nguồn được liệt kê theo thứ tự ưu tiên. Tên và thứ tự cụ thể phụ thuộc backend và cách tổng hợp nguồn, vì vậy hãy kiểm tra response thật thay vì chỉ dựa vào tên file.
+In the Environment response, look at the first element of **propertySources** first; sources are listed in order of precedence. Exact names and ordering depend on the backend and how sources are aggregated, so inspect the actual response instead of relying only on file names.
 
-Ví dụ response rút gọn:
+Abbreviated response example:
 
 ```json
 {
@@ -239,13 +239,13 @@ Ví dụ response rút gọn:
 }
 ```
 
-Khi kiểm tra response thực tế, không copy toàn bộ **source** vào ticket hoặc log nếu nó có password, token hoặc dữ liệu nhạy cảm. Chỉ ghi tên property và giá trị không nhạy cảm cần đối chiếu.
+When inspecting the actual response, do not copy the entire **source** into tickets or logs if it contains passwords, tokens, or sensitive data. Only record property names and non-sensitive values needed for comparison.
 
-## 7. Kiểm tra search-paths của Git backend
+## 7. Check Git Backend `search-paths`
 
-Nếu file nằm trong thư mục con, Config Server cần tìm đúng thư mục đó. Thuộc tính **spring.cloud.config.server.git.search-paths** cho phép khai báo một hoặc nhiều đường dẫn tương đối với repository.
+If files live in subdirectories, Config Server needs to search the right subdirectories. The **spring.cloud.config.server.git.search-paths** property lets you declare one or more paths relative to the repository root.
 
-Ví dụ repository:
+Repository example:
 
 ```text
 config-repo/
@@ -260,7 +260,7 @@ config-repo/
         └── inventory-service-prod.yml
 ```
 
-Cấu hình search paths:
+Search paths configuration:
 
 ```yaml
 spring:
@@ -275,9 +275,9 @@ spring:
             - services/inventory
 ```
 
-Nếu Config Server chỉ tìm ở repository root, file trong **services/catalog** có thể không được phát hiện. Đối chiếu search path với vị trí thật của file trong commit được chọn.
+If Config Server only searches the repository root, files in **services/catalog** may not be discovered. Compare the search paths against the actual location of the files in the selected commit.
 
-Search paths cũng có thể dùng placeholder như **{application}**, **{profile}** hoặc **{label}** theo khả năng của Git backend:
+Search paths can also use placeholders such as **{application}**, **{profile}**, or **{label}** depending on the capabilities of the Git backend:
 
 ```yaml
 spring:
@@ -290,11 +290,11 @@ spring:
             - '{application}/{profile}'
 ```
 
-Khi dùng placeholder, kiểm tra đường dẫn được mở rộng có tồn tại trong repository. Một path chứa tên profile có thể không tồn tại cho profile khác; cần bảo đảm cấu trúc thư mục và quy tắc fallback phù hợp.
+When using placeholders, verify that the expanded path exists in the repository. A path containing a profile name may not exist for another profile; ensure the directory structure and fallback rules are appropriate.
 
-## 8. Kiểm tra Native backend và vị trí file trên filesystem
+## 8. Check the Native Backend and Filesystem File Locations
 
-Nếu Config Server dùng Native Environment Repository, file được đọc từ filesystem hoặc classpath thay vì Git. Cấu hình thường có dạng:
+If Config Server uses the Native Environment Repository, files are read from the filesystem or classpath instead of Git. Configuration typically looks like:
 
 ```yaml
 spring:
@@ -309,45 +309,45 @@ spring:
             - file:/opt/config-repo/{application}
 ```
 
-Kiểm tra:
+Checks:
 
-- Profile **native** đã được kích hoạt trên Config Server chưa?
-- Đường dẫn tuyệt đối có tồn tại trong container/VM chạy Config Server không?
-- User chạy process có quyền đọc file không?
-- Volume đã mount vào đúng container path chưa?
-- Placeholder **{application}** hoặc **{profile}** có tạo ra thư mục đúng không?
-- File được cập nhật trong volume thực sự là file mà process đang đọc không?
+- Is the **native** profile activated on Config Server?
+- Does the absolute path exist inside the container/VM running Config Server?
+- Does the user running the process have read permissions on the files?
+- Is the volume mounted at the right container path?
+- Do placeholders **{application}** or **{profile}** resolve to valid directories?
+- Is the file updated in the volume actually the file the process is reading?
 
-Đường dẫn trên máy developer không nhất thiết tồn tại trong container. Ví dụ **C:\configs** trên Windows không tương đương **/opt/config-repo** trong Linux container.
+Paths on a developer machine do not necessarily exist inside a container. For example, **C:\configs** on Windows is not equivalent to **/opt/config-repo** inside a Linux container.
 
-Nếu dùng classpath location, file phải nằm trong artifact/classpath theo đúng cấu trúc build. Thay file trên máy chủ mà không cập nhật artifact có thể không thay đổi nguồn cấu hình mà server đang đọc.
+If using a classpath location, the file must reside in the artifact/classpath according to the build layout. Replacing a file on the host without updating the artifact may not change the configuration source the server reads.
 
-## 9. Dùng Environment API để xác minh độc lập
+## 9. Use the Environment API to Verify Independently
 
-Trước khi kiểm tra Config Client, gọi trực tiếp Config Server với đúng application, profile và label:
+Before inspecting Config Client, call Config Server directly with the exact application, profile, and label:
 
 ```bash
 curl -i -H "Accept: application/json" "https://config.internal.example/catalog-service/prod/config-release-2026.11"
 ```
 
-Đọc các trường sau:
+Inspect these fields:
 
-| Trường | Cần xác minh |
+| Field | What to Verify |
 |---|---|
-| **name** | Có đúng application yêu cầu không? |
-| **profiles** | Có đúng profile và thứ tự profile không? |
-| **label** | Có đúng label được yêu cầu không? |
-| **version** | Có phải revision dự kiến không? |
-| **propertySources** | Có file/context mong đợi không? |
-| **propertySources[].name** | Nguồn có trỏ đến đúng file/path không? |
+| **name** | Is it the requested application? |
+| **profiles** | Are the profiles and profile order right? |
+| **label** | Is it the requested label? |
+| **version** | Is it the expected revision? |
+| **propertySources** | Does it include the expected files/contexts? |
+| **propertySources[].name** | Do the sources point to the expected file/path? |
 
-HTTP 200 không luôn có nghĩa file ứng dụng đã được tìm thấy. Một số cấu hình Config Server cho phép trả Environment rỗng khi không tìm thấy nguồn. Hãy xem **propertySources** có rỗng không và kiểm tra thuộc tính **spring.cloud.config.server.accept-empty** nếu cần thay đổi hành vi trả kết quả rỗng.
+HTTP 200 does not always mean the application file was found. Some Config Server configurations allow returning an empty Environment when no source is found. Check whether **propertySources** is empty and inspect **spring.cloud.config.server.accept-empty** if you need to change empty-result behavior.
 
-Nếu server trả đúng Environment API, nhưng client vẫn dùng giá trị cũ, chuyển sang kiểm tra client request, profile runtime, Config Data import, cache và refresh lifecycle. Đừng tiếp tục di chuyển file trong Git khi response của server đã đúng.
+If the server returns the expected Environment API response, yet the client still uses old values, move on to inspecting the client request, runtime profile, Config Data import, caches, and refresh lifecycle. Stop moving files around in Git once the server response is already right.
 
-## 10. Kiểm tra cấu hình Config Client
+## 10. Check Config Client Configuration
 
-Ví dụ Config Client dùng Config Data import:
+Example Config Client using Config Data import:
 
 ```yaml
 spring:
@@ -362,85 +362,85 @@ spring:
       label: config-release-2026.11
 ```
 
-Đối chiếu các giá trị client với request đã kiểm tra trực tiếp:
+Compare the client values against the request you tested directly:
 
-- **spring.application.name** hoặc **spring.cloud.config.name**.
-- **spring.profiles.active** hoặc **spring.cloud.config.profile**.
+- **spring.application.name** or **spring.cloud.config.name**.
+- **spring.profiles.active** or **spring.cloud.config.profile**.
 - **spring.cloud.config.label**.
-- URL trong **spring.config.import** hoặc **spring.cloud.config.uri**.
-- Có **optional:** trước **configserver:** hay không.
+- URL in **spring.config.import** or **spring.cloud.config.uri**.
+- Whether **optional:** precedes **configserver:**.
 
-Nếu import dùng **optional:configserver:**, ứng dụng có thể tiếp tục khởi động khi Config Server không truy cập được. Điều này hữu ích ở local nếu có cấu hình dự phòng, nhưng production có thể khởi động với cấu hình thiếu. Khi ứng dụng cần cấu hình trung tâm để hoạt động đúng, hãy cân nhắc import bắt buộc và fail-fast phù hợp.
+If the import uses **optional:configserver:**, the application can continue starting when Config Server is unreachable. This is useful locally if fallback config exists, but production might start up with missing configuration. When an application needs central configuration to function properly, consider a required import and appropriate fail-fast behavior.
 
-Với cơ chế bootstrap legacy, một số thuộc tính Config Client được đặt trong **bootstrap.yml** hoặc bootstrap context. Đừng trộn cấu hình legacy với Config Data import nếu chưa xác định cơ chế khởi động của dự án.
+With the legacy bootstrap mechanism, some Config Client properties are placed in **bootstrap.yml** or the bootstrap context. Do not mix legacy configuration with Config Data import without knowing the project's startup mechanism.
 
-## 11. Triệu chứng và nguyên nhân thường gặp
+## 11. Common Symptoms and Causes
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 |---|---|---|
-| HTTP 404 | Sai application/profile/label, endpoint hoặc file không được tìm thấy | Gọi Environment API với từng giá trị rõ ràng; kiểm tra backend và search path. |
-| HTTP 200 nhưng **propertySources** rỗng | Không có file phù hợp hoặc backend cho phép empty Environment | Kiểm tra tên file, label, profile, path và **accept-empty**. |
-| Có cấu hình chung nhưng thiếu cấu hình ứng dụng | Tên application sai hoặc file riêng đặt sai vị trí | So sánh **name** trong response với tên file. |
-| Có cấu hình mặc định nhưng thiếu cấu hình **prod** | Profile request không phải **prod** hoặc file profile-specific sai tên | Kiểm tra **profiles** và tên **\*-prod.yml**. |
-| Nhận giá trị của profile khác | Active profile bị ghi đè hoặc nhiều profile đang cùng hoạt động | Kiểm tra môi trường chạy và **profiles** response. |
-| File tồn tại trong Git nhưng không được nạp | File nằm ngoài **search-paths** hoặc sai branch/tag | Kiểm tra path trong commit được chọn và cấu hình search path. |
-| Đúng file nhưng giá trị cũ thắng | Property key xuất hiện trong nguồn có ưu tiên cao hơn | Kiểm tra thứ tự **propertySources** và nguồn ghi đè. |
-| Một Config Server trả đúng, server khác trả sai | Replica khác revision, search path hoặc cấu hình backend | So sánh **version**, **label** và cấu hình server. |
-| Local chạy đúng, container chạy sai | Biến môi trường, profile hoặc mount path khác | Kiểm tra cấu hình runtime trong container. |
+| HTTP 404 | Wrong application/profile/label, endpoint, or file not found | Call Environment API with each value explicitly; check backend and search path. |
+| HTTP 200 but **propertySources** is empty | No matching file or backend allows an empty Environment | Check file name, label, profile, path, and **accept-empty**. |
+| Shared configuration present but application configuration missing | Wrong application name or app-specific file in the wrong location | Compare **name** in response with file names. |
+| Default configuration present but **prod** configuration missing | Request profile is not **prod** or profile-specific file is misnamed | Check **profiles** and **\*-prod.yml** naming. |
+| Receiving values from a different profile | Active profile overridden or multiple profiles active simultaneously | Check runtime environment and response **profiles**. |
+| File exists in Git but is not loaded | File is outside **search-paths** or on the wrong branch/tag | Check path in the selected commit and search path settings. |
+| Right file loaded but old value wins | Property key appears in a higher-precedence source | Check **propertySources** order and overriding sources. |
+| One Config Server responds accurately while another does not | Replicas differ in revision, search path, or backend config | Compare **version**, **label**, and server configuration. |
+| Works locally, fails in container | Different environment variables, profile, or mount paths | Check runtime configuration inside the container. |
 
-## 12. Chẩn đoán theo thứ tự, không sửa nhiều thứ cùng lúc
+## 12. Diagnose Step by Step Without Changing Multiple Things at Once
 
-Thực hiện theo trình tự sau để thu hẹp phạm vi:
+Follow this sequence to narrow down the scope:
 
-1. **Ghi lại request thực tế.** Xác định host, application, profile và label.
-2. **Gọi Environment API trực tiếp.** Dùng cùng ba tham số và lưu response đã che giá trị nhạy cảm.
-3. **Kiểm tra metadata.** So sánh **name**, **profiles**, **label** và **version**.
-4. **Kiểm tra nguồn.** Đọc **propertySources[].name** để biết file/path đã được nạp.
-5. **Kiểm tra Git revision.** Xác nhận file tồn tại trong commit/tag mà server đã checkout.
-6. **Kiểm tra search path.** Đối chiếu **search-paths** hoặc **search-locations** với đường dẫn file.
-7. **Kiểm tra precedence.** Tìm key trùng trong nguồn có ưu tiên cao hơn.
-8. **Kiểm tra Config Client.** Xác minh tên, profile, label, URL và cơ chế import.
-9. **So sánh replica.** Gọi từng Config Server instance để phát hiện lệch revision.
-10. **Chỉ sửa một nguyên nhân mỗi lần.** Gọi lại cùng request để xác nhận kết quả trước khi refresh client.
+1. **Record the actual request.** Identify host, application, profile, and label.
+2. **Call the Environment API directly.** Use the same three parameters and save the response with sensitive values redacted.
+3. **Inspect metadata.** Compare **name**, **profiles**, **label**, and **version**.
+4. **Inspect sources.** Read **propertySources[].name** to see which files/paths were loaded.
+5. **Inspect the Git revision.** Confirm the file exists in the commit/tag checked out by the server.
+6. **Inspect search paths.** Match **search-paths** or **search-locations** against the file path.
+7. **Inspect precedence.** Look for duplicate keys in higher-precedence sources.
+8. **Inspect Config Client.** Verify name, profile, label, URL, and import mechanism.
+9. **Compare replicas.** Call each Config Server instance to detect revision drift.
+10. **Fix only one cause at a time.** Re-run the exact same request to confirm the outcome before refreshing the client.
 
-Cách này giữ được bằng chứng trước/sau và giúp tránh sửa nhầm cấu hình đang hoạt động.
+This preserves before/after evidence and avoids accidentally breaking working configuration.
 
-## 13. Runbook với một ví dụ cụ thể
+## 13. Runbook With a Concrete Example
 
-Giả sử **catalog-service** cần profile **prod**, label **release-2026.11**, nhưng response không có **catalog.search.timeout**.
+Suppose **catalog-service** needs the **prod** profile and label **release-2026.11**, but the response does not contain **catalog.search.timeout**.
 
-**Bước 1: gọi đúng request**
+**Step 1: call the exact request**
 
 ```bash
 curl -sS "https://config.internal.example/catalog-service/prod/release-2026.11"
 ```
 
-**Bước 2: xác minh metadata**
+**Step 2: verify metadata**
 
-- **name** phải là **catalog-service**.
-- **profiles** phải chứa **prod**.
-- **label** phải là **release-2026.11**.
-- **version** phải khớp commit đã phát hành.
+- **name** must be **catalog-service**.
+- **profiles** must contain **prod**.
+- **label** must be **release-2026.11**.
+- **version** must match the released commit.
 
-**Bước 3: tìm file trong repository**
+**Step 3: locate the file in the repository**
 
-Kiểm tra commit tương ứng có file **catalog-service-prod.yml** hoặc file profile tương đương trong một thư mục thuộc **search-paths**.
+Check that the corresponding commit contains **catalog-service-prod.yml** or an equivalent profile file inside a directory covered by **search-paths**.
 
-**Bước 4: kiểm tra nguồn chung và nguồn riêng**
+**Step 4: check shared and specific sources**
 
-Nếu **catalog.search.timeout** có trong **application.yml** nhưng không có trong **catalog-service-prod.yml**, giá trị chung có thể vẫn được trả. Nếu key có ở nhiều nguồn, xác định nguồn nào đứng trước trong **propertySources**.
+If **catalog.search.timeout** is in **application.yml** but not in **catalog-service-prod.yml**, the shared value may still be returned. If the key exists in multiple sources, determine which source comes first in **propertySources**.
 
-**Bước 5: kiểm tra client**
+**Step 5: check the client**
 
-So sánh **spring.application.name**, active profile và **spring.cloud.config.label** của process đang chạy với request đã gọi thủ công.
+Compare **spring.application.name**, active profile, and **spring.cloud.config.label** of the running process against the request called manually.
 
-**Bước 6: xác nhận sau sửa**
+**Step 6: confirm after fixing**
 
-Gọi lại cùng Environment API. Chỉ sau khi response có đúng property và revision mới, mới yêu cầu client refresh hoặc rollout theo quy trình.
+Call the same Environment API again. Only after the response contains the right property and new revision should you trigger a client refresh or roll out according to procedure.
 
-## 14. Log và thông tin chẩn đoán an toàn
+## 14. Safe Logs and Diagnostic Information
 
-Có thể tăng mức log cho Config Server trong thời gian điều tra:
+You can raise log levels for Config Server during investigation:
 
 ```yaml
 logging:
@@ -449,58 +449,57 @@ logging:
     org.springframework.cloud.config.client: DEBUG
 ```
 
-Chỉ bật DEBUG trong khoảng thời gian cần thiết và kiểm tra nội dung log trước khi chia sẻ. Không bật logging body hoặc dump toàn bộ Environment nếu có secret.
+Enable DEBUG only for as long as needed and review log contents before sharing. Do not enable body logging or dump the entire Environment if it contains secrets.
 
-Thông tin hữu ích để ghi nhận:
+Useful information to capture:
 
-- Request path gồm application, profile và label.
-- Config Server instance nhận request.
-- Git commit/version hoặc revision backend.
-- Tên **propertySources** và file path.
-- HTTP status và exception type.
-- Thời gian truy cập backend.
+- Request path including application, profile, and label.
+- Config Server instance receiving the request.
+- Git commit/version or backend revision.
+- **propertySources** names and file paths.
+- HTTP status and exception type.
+- Backend access timing.
 
-Không ghi:
+Do not capture:
 
-- Password, API token, private key.
-- Toàn bộ response **source** có thể chứa secret.
-- Authorization header hoặc webhook secret.
-- URL có userinfo/credential nhúng trong đó.
+- Passwords, API tokens, private keys.
+- Entire **source** responses that may contain secrets.
+- Authorization headers or webhook secrets.
+- URLs with embedded userinfo/credentials.
 
-Khi gửi log cho nhóm khác, che host nội bộ hoặc thông tin định danh nếu chính sách bảo mật yêu cầu.
+When sending logs to another team, mask internal hosts or identifying details if security policy requires it.
 
-## 15. Checklist trước khi kết luận lỗi
+## 15. Pre-Conclusion Checklist
 
-- [ ] Application name trong request khớp **spring.application.name** hoặc **spring.cloud.config.name**.
-- [ ] Profile trong request khớp profile runtime.
-- [ ] Label tồn tại và trỏ đến revision dự kiến.
-- [ ] File có tên và extension đúng.
-- [ ] File nằm trong Git revision đã được Config Server checkout.
-- [ ] Git **search-paths** hoặc Native **search-locations** bao phủ thư mục chứa file.
-- [ ] Config Server response có đúng **name**, **profiles**, **label**, **version**.
-- [ ] **propertySources** có nguồn mong đợi.
-- [ ] Thứ tự property source không làm một key khác ghi đè.
-- [ ] Các Config Server replica trả cùng revision.
-- [ ] Config Client dùng đúng URL/import và không bỏ qua nguồn bắt buộc.
-- [ ] Log và response được chia sẻ đã che secret.
+- [ ] Application name in the request matches **spring.application.name** or **spring.cloud.config.name**.
+- [ ] Profile in the request matches the runtime profile.
+- [ ] Label exists and points to the expected revision.
+- [ ] File has the right name and extension.
+- [ ] File is present in the Git revision checked out by Config Server.
+- [ ] Git **search-paths** or Native **search-locations** cover the directory containing the file.
+- [ ] Config Server response has the right **name**, **profiles**, **label**, and **version**.
+- [ ] **propertySources** contains the expected sources.
+- [ ] Property source ordering does not allow another key to override it.
+- [ ] All Config Server replicas return the same revision.
+- [ ] Config Client uses the right URL/import and does not skip a required source.
+- [ ] Shared logs and responses have secrets redacted.
 
-## 16. Những điểm cần ghi nhớ
+## 16. Key Takeaways
 
-- Application name chọn bộ file/context theo ứng dụng; profile chọn cấu hình theo môi trường/chức năng; label chọn revision backend.
-- **spring.application.name** thường là tên application Config Client yêu cầu; **spring.cloud.config.name** có thể thay đổi tên context.
-- Profile thực tế cần được xác minh từ runtime và trường **profiles** trong response.
-- Label có thể là branch, tag hoặc commit; nên dùng tag/revision đã được phê duyệt cho release.
-- **application.yml** là nguồn chung; file theo application/profile bổ sung hoặc ghi đè theo thứ tự PropertySource.
-- Git **search-paths** và Native **search-locations** quyết định nơi Config Server tìm file.
-- HTTP 200 không đảm bảo có file phù hợp; luôn kiểm tra **propertySources**.
-- **version** giúp xác định revision thực tế, còn **label** cho biết reference được yêu cầu.
-- Khi Config Server trả đúng response nhưng client sai, chuyển sang điều tra Config Client và refresh lifecycle.
-- Chỉ thay đổi một đầu vào mỗi lần và xác minh lại cùng request để giữ được nguyên nhân.
+- Application name selects the application-specific file/context set; profile selects environment/feature configuration; label selects the backend revision.
+- **spring.application.name** is usually the application name requested by Config Client; **spring.cloud.config.name** can change the context name.
+- Actual profiles should be verified from runtime and the **profiles** field in the response.
+- Label can be a branch, tag, or commit; approved tags/revisions should be used for releases.
+- **application.yml** is the shared source; application/profile files supplement or override according to PropertySource ordering.
+- Git **search-paths** and Native **search-locations** determine where Config Server looks for files.
+- HTTP 200 does not guarantee a matching file was found; always inspect **propertySources**.
+- **version** helps identify the actual revision, while **label** shows the requested reference.
+- When Config Server returns the right response but the client is wrong, shift investigation to Config Client and the refresh lifecycle.
+- Change only one input at a time and re-verify the same request to preserve root-cause clarity.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Cloud Config – Server Environment Repository](https://docs.spring.io/spring-cloud-config/reference/server/environment-repository.html)
 - [Spring Cloud Config – Git Backend](https://docs.spring.io/spring-cloud-config/reference/server/environment-repository/git-backend.html)
 - [Spring Cloud Config – Client](https://docs.spring.io/spring-cloud-config/reference/client.html)
 - [Spring Boot – Profiles](https://docs.spring.io/spring-boot/reference/features/profiles.html)
-

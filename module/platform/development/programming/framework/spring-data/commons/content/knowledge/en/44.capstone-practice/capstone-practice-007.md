@@ -1,42 +1,42 @@
-# Viết fragment dùng chung và kiểm tra thứ tự điều phối
+# Writing a Shared Fragment and Verifying Dispatch Order
 
-Một repository có thể kết hợp nhiều khả năng: CRUD nền của store, query methods, các executor được hỗ trợ và custom fragment của ứng dụng. Khi mở rộng repository, việc implementation tồn tại chưa đủ; cần biết method được chuyển tới fragment nào và một fragment có thể dùng lại cho những domain nào.
+A repository can combine multiple capabilities: base store CRUD, query methods, supported executors, and application custom fragments. When extending a repository, simply having an implementation exist is not enough; you must know which fragment a method dispatches to and which domains a fragment can be reused across.
 
-Trong chương **Thực hành tổng hợp** của module **SPRING_DATA_COMMONS**, bài học này xây dựng một fragment tra cứu nhiều ID dùng chung cho hai repository, rồi tạo một xung đột phương thức có kiểm soát để kiểm tra thứ tự điều phối. Bài thực hành liên hệ cơ chế fragment với generic, metadata, CRUD và giới hạn store, đồng thời phân biệt thứ tự ưu tiên implementation với một chuỗi xử lý nghiệp vụ.
+In the **Capstone Practice** chapter of the **SPRING_DATA_COMMONS** module, this lesson builds a multi-ID lookup fragment shared between two repositories, then creates a controlled method conflict to verify dispatch order. The practice connects the fragment mechanism with generics, metadata, CRUD, and store limits, while distinguishing implementation precedence from a business processing pipeline.
 
-## 1. Hợp đồng và phạm vi thực hành
+## 1. Practice Contract and Scope
 
-Chọn khả năng `findExistingInOrder`: nhận danh sách ID, trả các entity đang tồn tại theo thứ tự xuất hiện đầu tiên của ID trong đầu vào.
+Choose the `findExistingInOrder` capability: accept a list of IDs and return existing entities ordered by the first appearance of each ID in the input.
 
-Quy tắc cụ thể:
+Specific rules:
 
-1. Chỉ xét entity có định danh Long, thuộc tính ID được ánh xạ tên id trong ví dụ JPA.
-2. Danh sách đầu vào không được null, không chứa null và có tối đa 200 phần tử trước khi loại trùng.
-3. ID trùng chỉ tạo tối đa một entity kết quả.
-4. ID không tồn tại bị bỏ qua.
-5. Danh sách rỗng trả kết quả rỗng, không cần truy vấn dữ liệu.
-6. Kết quả theo thứ tự đầu vào sau khi loại trùng, không dựa vào thứ tự của store.
-7. Không thực hiện ghi dữ liệu.
+1. Consider only entities with a `Long` identifier whose mapped ID property is named `id` in the JPA example.
+2. Input list must not be `null`, must not contain `null`, and has at most `200` elements before deduplication.
+3. Duplicate IDs produce at most one entity in the result.
+4. Non-existent IDs are skipped.
+5. An empty list returns an empty result without querying storage.
+6. Results follow input order after deduplication, never relying on store return order.
+7. No data writes are performed.
 
-Ví dụ logic:
+Logic example:
 
 ```text
-Đầu vào:       [C, A, missing, B, A]
-Kết quả đúng:  [C, A, B]
+Input:           [C, A, missing, B, A]
+Expected result: [C, A, B]
 ```
 
-A, B và C là nhãn fixture, không phải các ID cần gán cứng.
+`A`, `B`, and `C` are fixture labels, not hardcoded IDs.
 
-### 1.1. Một giới hạn có chủ đích
+### 1.1. An Intentional Scope Limit
 
-Fragment này dùng lại được giữa các domain có cùng hợp đồng Long ID của bài. Nó chưa phải thư viện tra cứu cho mọi kiểu ID, composite key hoặc mọi mô hình dữ liệu.
+This fragment is reusable across domains sharing the lesson's `Long` ID contract. It is not yet a generic lookup library for arbitrary ID types, composite keys, or every data model.
 
-Phần sắp lại thứ tự và kiểm tra đầu vào có thể độc lập với store. Phần tải entity thật được tách thành một gateway; ví dụ gateway sử dụng JPA. Nhờ đó, không gọi một implementation dùng EntityManager là implementation persistence dùng chung cho mọi kho dữ liệu.
+Reordering and input validation can stay store-independent. Actual entity loading is extracted into a gateway; the example gateway uses JPA. Thus, do not label an implementation using `EntityManager` as a universal persistence implementation for all datastores.
 
-## 2. Kiến trúc bài thực hành
+## 2. Practice Architecture
 
 ```text
-ProductRepository hoặc CustomerRepository
+ProductRepository or CustomerRepository
                   |
                   v
 OrderedLookup<T>
@@ -45,16 +45,16 @@ OrderedLookup<T>
 OrderedLookupImpl<T>
                   |
                   v
-LookupOrdering: kiểm tra, loại trùng, sắp theo ID yêu cầu
+LookupOrdering: validate, deduplicate, order by requested IDs
                   |
                   v
 BatchLookupGateway
                   |
                   v
-JpaBatchLookupGateway -> JPA -> database kiểm thử
+JpaBatchLookupGateway -> JPA -> test database
 ```
 
-Chọn một store JPA đã được cấu hình, cùng một database kiểm thử riêng cho các entity Product và Customer. Hai entity đều có ID kiểu Long và triển khai một hợp đồng đọc ID nhỏ:
+Select a configured JPA store along with a dedicated test database for the `Product` and `Customer` entities. Both entities have `Long` IDs and implement a small ID-reading contract:
 
 ```java
 public interface Identified {
@@ -63,13 +63,13 @@ public interface Identified {
 }
 ```
 
-Domain root của repository vẫn là Product hoặc Customer. Identified chỉ giúp thuật toán lấy ID có kiểu rõ ràng; nó không thay các entity thành một projection tối ưu hoặc một domain root chung.
+The repository domain root remains `Product` or `Customer`. `Identified` simply gives the algorithm a typed way to read the ID; it does not turn entities into an optimized projection or a single shared domain root.
 
-Các đoạn mã là những thành phần của bài thực hành. Entity mapping, factory fixture và datasource cần được cung cấp trong môi trường thực hành; bài không giả định các tên lớp tự tạo ra một ứng dụng hoàn chỉnh.
+The code snippets are components of this practice. Entity mappings, fixture factories, and the datasource must be provided in the practice environment; this lesson does not assume these class names alone form a complete application.
 
-## 3. Tạo fragment interface và gateway
+## 3. Creating the Fragment Interface and Gateway
 
-### 3.1. Interface dùng lại giữa các repository
+### 3.1. Interface Reused Across Repositories
 
 ```java
 import java.util.List;
@@ -80,11 +80,11 @@ public interface OrderedLookup<T extends Identified> {
 }
 ```
 
-Tham số `Class<T>` làm domain type ở lần gọi trở nên tường minh. Ví dụ repository đã ràng buộc T là Product sẽ nhận Product.class theo hợp đồng kiểu của phương thức.
+The `Class<T>` parameter makes the domain type explicit per call. For example, a repository binding `T` to `Product` accepts `Product.class` under the method's type contract.
 
-Đây là một lựa chọn thiết kế để không cần lưu domain hiện tại vào một field mutable dùng chung hoặc tự suy từ lớp proxy. Không sử dụng raw type để truyền một class tùy ý vượt qua hợp đồng generic.
+This is a design choice so you do not need to store the current domain in a shared mutable field or infer it from proxy classes. Do not use raw types to pass an arbitrary class bypassing the generic contract.
 
-### 3.2. Gateway tải dữ liệu
+### 3.2. Data-Loading Gateway
 
 ```java
 import java.util.List;
@@ -96,11 +96,11 @@ public interface BatchLookupGateway {
 }
 ```
 
-Gateway trả các entity tìm thấy, không cam kết cùng thứ tự với danh sách ID. Thuật toán thứ tự sẽ nằm ở thành phần riêng.
+The gateway returns found entities without promising the same order as the ID list. The ordering algorithm lives in a separate component.
 
-Gateway của ví dụ chỉ hỗ trợ những entity đáp ứng hợp đồng mapping đã nêu. Với ID tổng hợp, tên thuộc tính khác hoặc store khác, cần một implementation và phép kiểm chứng tương ứng.
+The example gateway only supports entities satisfying the stated mapping contract. For composite keys, different ID property names, or another store, a corresponding implementation and verification are needed.
 
-## 4. Viết thuật toán chung có thể kiểm thử riêng
+## 4. Writing a Common Algorithm Testable in Isolation
 
 ```java
 import org.springframework.stereotype.Component;
@@ -124,16 +124,16 @@ public class LookupOrdering {
     public <T extends Identified> List<T> load(
             Class<T> domainType, List<Long> ids, boolean reverse) {
         if (domainType == null || ids == null) {
-            throw new IllegalArgumentException("Thiếu domain hoặc danh sách ID");
+            throw new IllegalArgumentException("Missing domain or ID list");
         }
         if (ids.size() > 200) {
-            throw new IllegalArgumentException("Tối đa 200 ID cho mỗi lần gọi");
+            throw new IllegalArgumentException("Maximum 200 IDs per call");
         }
 
         LinkedHashSet<Long> uniqueIds = new LinkedHashSet<>();
         for (Long id : ids) {
             if (id == null) {
-                throw new IllegalArgumentException("ID không được null");
+                throw new IllegalArgumentException("ID must not be null");
             }
             uniqueIds.add(id);
         }
@@ -147,10 +147,10 @@ public class LookupOrdering {
         for (T entity : loaded) {
             if (entity == null || entity.getId() == null
                     || !uniqueIds.contains(entity.getId())) {
-                throw new IllegalStateException("Gateway trả dữ liệu ngoài hợp đồng");
+                throw new IllegalStateException("Gateway returned out-of-contract data");
             }
             if (byId.putIfAbsent(entity.getId(), entity) != null) {
-                throw new IllegalStateException("Gateway trả lặp cùng một ID");
+                throw new IllegalStateException("Gateway returned duplicate ID");
             }
         }
 
@@ -171,17 +171,17 @@ public class LookupOrdering {
 }
 ```
 
-Các quyết định đáng chú ý:
+Notable decisions:
 
-- LinkedHashSet loại trùng nhưng giữ thứ tự đầu vào.
-- Store chỉ nhận tập ID cần tải; kết quả không được giả định có thứ tự.
-- Không dùng một field như currentDomain để giữ trạng thái của lần gọi.
-- Tham số reverse phục vụ biến thể thứ hai trong thí nghiệm điều phối.
-- Không tải toàn bộ bảng rồi lọc trong bộ nhớ.
+- `LinkedHashSet` deduplicates while preserving input order.
+- The store receives only the set of IDs to load; results are never assumed ordered.
+- No field like `currentDomain` holds per-call state.
+- The `reverse` parameter supports the second variant in the dispatch experiment.
+- It never loads the entire table and filters in memory.
 
-Đây là một thuật toán có giới hạn kích thước theo hợp đồng bài thực hành. Nếu một use case cần hàng nghìn ID, phải thiết kế riêng batching, giới hạn tham số và semantics khi đọc nhiều đợt, thay vì bỏ giới hạn một cách tùy tiện.
+This algorithm enforces a size bound per the practice contract. If a use case needs thousands of IDs, separately design batching, parameter limits, and multi-batch read semantics rather than arbitrarily removing the limit.
 
-## 5. Cài đặt gateway JPA đúng phạm vi
+## 5. Implementing a Properly Scoped JPA Gateway
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -217,15 +217,15 @@ public class JpaBatchLookupGateway implements BatchLookupGateway {
 }
 ```
 
-Ví dụ dùng entity name lấy từ metamodel, còn danh sách ID được bind thành tham số. Phần đường dẫn e.id dựa trên giả định mapping của bài; không áp dụng nguyên xi cho entity có tên thuộc tính ID khác.
+This example retrieves the entity name from the metamodel and binds the ID list as a parameter. The `e.id` path relies on the lesson's mapping assumption; do not apply it verbatim to entities with different ID property names.
 
-Cần một persistence unit và transaction manager phù hợp. Nếu có nhiều store hoặc nhiều datasource, cấu hình gateway để chọn đúng tài nguyên. `readOnly = true` diễn đạt ý định đọc, không tự tạo một bảo đảm chung rằng mọi hệ lưu trữ cấm ghi hoặc trả cùng một snapshot.
+An appropriate persistence unit and transaction manager are required. If multiple stores or datasources exist, configure the gateway to target the right resource. `readOnly = true` expresses read intent; it does not create a universal guarantee that every datastore forbids writes or returns an identical snapshot.
 
-Query với IN không được dùng làm nguồn thứ tự kết quả. LookupOrdering mới là nơi thực hiện hợp đồng C, A, B của ví dụ.
+The `IN` query must not be treated as the source of result ordering. `LookupOrdering` is what enforces the example's `C, A, B` contract.
 
-## 6. Thêm dấu vết điều phối cho bài thực hành
+## 6. Adding a Dispatch Trace for the Practice
 
-Để phân biệt “kết quả có vẻ đúng” với “đúng implementation đã được gọi”, dùng một probe nhỏ trong môi trường thực hành:
+To distinguish "looks like the right result" from "the right implementation was actually invoked", use a small probe in the practice environment:
 
 ```java
 import org.springframework.stereotype.Component;
@@ -253,9 +253,9 @@ public class DispatchProbe {
 }
 ```
 
-Probe là công cụ quan sát của bài, không phải dữ liệu auditing nghiệp vụ. Các test sử dụng cùng probe phải được cô lập, không chạy đồng thời rồi clear dấu vết của nhau. Khi đưa thiết kế vào ứng dụng, có thể thay bằng cơ chế quan sát phù hợp hoặc bỏ instrumentation không cần thiết.
+The probe is an observation tool for the exercise, not business auditing data. Tests sharing the same probe must be isolated rather than running concurrently and clearing each other's traces. When taking this design into a real application, replace it with appropriate observability or drop unnecessary instrumentation.
 
-Fragment chính:
+Primary fragment:
 
 ```java
 import java.util.List;
@@ -279,9 +279,9 @@ public class OrderedLookupImpl<T extends Identified>
 }
 ```
 
-Implementation không giữ T của một repository vào một trạng thái thay đổi. Domain được truyền vào mỗi lần gọi và được kiểm tra theo mapping của gateway.
+The implementation does not store a repository's `T` in mutable state. The domain type is passed on each invocation and checked against the gateway's mapping.
 
-## 7. Ghép cùng một fragment vào hai repository
+## 7. Composing the Same Fragment into Two Repositories
 
 ```java
 import org.springframework.data.repository.CrudRepository;
@@ -297,40 +297,40 @@ public interface CustomerRepository
 }
 ```
 
-Cấu hình thực hành phải đăng ký:
+The practice configuration must register:
 
-- Mapping của Product và Customer, cả hai triển khai Identified.
-- Repository factory của module JPA.
-- Các bean LookupOrdering, DispatchProbe và JpaBatchLookupGateway.
-- Implementation fragment OrderedLookupImpl trong phạm vi discovery phù hợp.
+- Mappings for `Product` and `Customer`, both implementing `Identified`.
+- The JPA module's repository factory.
+- The `LookupOrdering`, `DispatchProbe`, and `JpaBatchLookupGateway` beans.
+- The `OrderedLookupImpl` fragment implementation within the appropriate discovery scope.
 
-Với convention mặc định, tên implementation được ghép từ tên **fragment interface** và postfix Impl. Vì vậy, OrderedLookup tương ứng OrderedLookupImpl, không phải bắt buộc ProductRepositoryImpl và CustomerRepositoryImpl.
+Under default conventions, the implementation name is formed from the **fragment interface** name plus the `Impl` postfix. Therefore, `OrderedLookup` maps to `OrderedLookupImpl`, without needing separate `ProductRepositoryImpl` and `CustomerRepositoryImpl` classes.
 
-Theo [mô hình custom repository fragment](https://docs.spring.io/spring-data/commons/reference/repositories/custom-implementations.html), nhiều repository có thể dùng cùng fragment. Các class implementation cần nằm trong cơ chế discovery hoặc đăng ký phù hợp; component scan cho helper bean và discovery của fragment cần được phân biệt.
+According to the [custom repository fragment model](https://docs.spring.io/spring-data/commons/reference/repositories/custom-implementations.html), multiple repositories can share the same fragment. Implementation classes must lie within the appropriate discovery or registration mechanism; distinguish component scanning for helper beans from fragment discovery.
 
-### 7.1. Phép thử dùng lại
+### 7.1. Reusability Verification
 
-Chuẩn bị Product A, B, C và Customer X, Y. Lưu lại ID thật được trả về từ các lần tạo fixture.
+Prepare `Product` A, B, C and `Customer` X, Y. Capture the actual IDs returned when creating fixtures.
 
-Gọi:
+Invoke:
 
 ```java
 products.findExistingInOrder(Product.class, productIds);
 customers.findExistingInOrder(Customer.class, customerIds);
 ```
 
-Cần xác nhận:
+Verify:
 
-- Lần gọi Product chỉ trả Product mong muốn.
-- Lần gọi Customer chỉ trả Customer mong muốn.
-- Hai lần gọi tuân theo cùng quy tắc loại trùng, bỏ ID thiếu và giữ thứ tự.
-- Không có trạng thái domain từ lần gọi trước làm ảnh hưởng lần sau.
+- Calling on `Product` returns only the expected `Product` instances.
+- Calling on `Customer` returns only the expected `Customer` instances.
+- Both calls follow the exact same deduplication, missing-ID skipping, and ordering rules.
+- No domain state from the first call leaks into the subsequent call.
 
-ID số trùng nhau ở hai bảng là tình huống có ích để kiểm chứng domainType thực sự được dùng đúng, thay vì một implementation vô tình cố định Product.
+Having overlapping numeric IDs across both tables is useful to verify that `domainType` is genuinely honored rather than an implementation accidentally hardcoding `Product`.
 
-## 8. Tạo xung đột có kiểm soát để quan sát ưu tiên
+## 8. Creating a Controlled Conflict to Observe Precedence
 
-Thêm một fragment có cùng chữ ký, nhưng trả thứ tự đảo ngược:
+Add a second fragment with the exact same signature, but returning reversed order:
 
 ```java
 import java.util.List;
@@ -364,7 +364,7 @@ public class ReverseOrderedLookupImpl<T extends Identified>
 }
 ```
 
-Hai repository thí nghiệm chỉ khác thứ tự fragment:
+Two experimental repositories differing only in fragment order:
 
 ```java
 public interface ProductOrderedFirstRepository
@@ -382,22 +382,22 @@ public interface ProductReverseFirstRepository
 }
 ```
 
-Hai fragment có cùng method signature và return type tương thích, nên khai báo Java hợp lệ. Khi repository được ghép, Spring Data sử dụng thứ tự fragment để phân giải implementation phù hợp; custom implementation còn có ưu tiên cao hơn implementation nền và repository aspect theo mô hình được tài liệu mô tả.
+Both fragments share the same method signature and compatible return type, making the Java declarations valid. When composing the repository, Spring Data uses fragment declaration order to resolve the matching implementation; custom implementations also take higher precedence over base implementations and repository aspects as documented in the reference model.
 
-### 8.1. Kỳ vọng cho đầu vào đã chọn
+### 8.1. Expectations for the Selected Input
 
-Với đầu vào `[C, A, missing, B, A]`:
+With input `[C, A, missing, B, A]`:
 
-| Repository | Kết quả kỳ vọng | Dấu vết fragment kỳ vọng |
+| Repository | Expected result | Expected fragment trace |
 | --- | --- | --- |
-| ProductOrderedFirstRepository | C, A, B | ordered |
-| ProductReverseFirstRepository | B, A, C | reverse |
+| `ProductOrderedFirstRepository` | C, A, B | ordered |
+| `ProductReverseFirstRepository` | B, A, C | reverse |
 
-Đây là các kỳ vọng của bài thực hành, cần được kiểm chứng trên cấu hình và phiên bản đang chạy. Không phải số liệu đã thu được từ một lần thực thi tại đây.
+These are expectations for the practice exercise that must be verified on your running configuration and version. They are not metrics collected from a test run here.
 
-## 9. Kiểm tra qua repository proxy thật
+## 9. Verifying Through Real Repository Proxies
 
-Các assertion sau dùng JUnit Jupiter. Giả định fixture đã tạo aId, bId, cId và một missingId chắc chắn không tồn tại; hai repository cùng DispatchProbe đã được inject trong test context JPA thật.
+The following assertions use JUnit Jupiter. Assume fixtures created `aId`, `bId`, `cId`, and a guaranteed non-existent `missingId`; both repositories and `DispatchProbe` are injected in a real JPA test context.
 
 ```java
 List<Long> request = List.of(cId, aId, missingId, bId, aId);
@@ -419,47 +419,47 @@ assertEquals(List.of(bId, aId, cId),
 assertEquals(List.of("reverse"), probe.snapshot());
 ```
 
-Có thể tạo missingId bằng cách lưu rồi xóa một fixture riêng và đồng bộ thay đổi. Không đoán một số lớn chắc chắn không tồn tại.
+You can obtain `missingId` by saving and then deleting a separate fixture and syncing changes. Do not guess a large number assuming it does not exist.
 
-Khi kiểm tra thứ tự, phải so sánh List theo thứ tự. So sánh Set chỉ kiểm tra tập phần tử, nên cả hai implementation có thể cùng vượt qua dù đang cần phân biệt chính sách điều phối.
+When checking ordering, compare `List`s sequentially. Comparing `Set`s only checks membership, allowing both implementations to pass even when you are trying to differentiate dispatch policies.
 
-### 9.1. Ba cấp kiểm thử có mục tiêu khác nhau
+### 9.1. Three Test Levels with Distinct Goals
 
-| Cấp | Nội dung | Điều nó chưa chứng minh |
+| Level | Focus | What it does not prove |
 | --- | --- | --- |
-| Unit test LookupOrdering | Đầu vào, loại trùng và thứ tự với gateway giả | Discovery và dispatch của repository |
-| Integration test gateway | Query tải đúng entity theo domain và ID | Fragment được ghép đúng |
-| Integration test repository proxy | Kết quả cùng dấu vết implementation qua repository thật | Mọi query hoặc mọi store khác cũng có cùng hành vi |
+| `LookupOrdering` unit test | Input validation, deduplication, and ordering with a fake gateway | Repository discovery and dispatch |
+| Gateway integration test | Query loads right entities by domain and ID | Fragment composition |
+| Repository proxy integration test | Results plus implementation trace through real repository | Identical behavior for every query or every other store |
 
-Gọi `new OrderedLookupImpl(...)` để test trực tiếp có thể hữu ích ở cấp unit. Nó không thay được phép thử gọi qua repository proxy khi mục tiêu là kiểm tra composition.
+Instantiating `new OrderedLookupImpl(...)` directly in tests can be useful at the unit level. It cannot replace calling through the repository proxy when the goal is verifying composition.
 
-### 9.2. Dữ liệu và probe phải được reset theo phạm vi
+### 9.2. Data and Probe Must Be Reset per Scope
 
-Mỗi ca cần fixture riêng hoặc cơ chế reset rõ ràng. Với JPA, cân nhắc flush và clear để tránh đọc nhầm trạng thái chỉ còn trong persistence context.
+Each test case needs isolated fixtures or an explicit reset mechanism. With JPA, consider flushing and clearing to avoid misreading stale state remaining only in the persistence context.
 
-Probe được clear trước từng đoạn quan sát và các đoạn chạy trong một context thí nghiệm không bị test khác ghi đồng thời. Tính thread-safe của queue không tự tạo cô lập về quyền sở hữu sự kiện giữa nhiều test.
+The probe is cleared before each observation block, and tests running in an experimental context must not be written to concurrently by other tests. A thread-safe queue does not automatically create event-ownership isolation across tests.
 
-## 10. Thứ tự fragment không phải chuỗi xử lý tự động
+## 10. Fragment Order Is Not an Automatic Processing Chain
 
-Một hiểu nhầm phổ biến:
+A common misconception:
 
 ```text
-OrderedLookup -> ReverseOrderedLookup -> CRUD nền
+OrderedLookup -> ReverseOrderedLookup -> base CRUD
 ```
 
-Khi cùng chữ ký được nhiều implementation cung cấp, composition chọn implementation thích hợp theo ưu tiên. Nó không tự gọi OrderedLookup rồi gọi tiếp ReverseOrderedLookup để kết hợp hai hành vi.
+When multiple implementations provide the same signature, composition picks the winning implementation by precedence. It does not invoke `OrderedLookup` and then chain into `ReverseOrderedLookup` to combine both behaviors.
 
-Dấu vết chỉ có ordered ở repository thứ nhất và chỉ có reverse ở repository thứ hai giúp kiểm chứng điều đó.
+Observing only `"ordered"` in the first repository and only `"reverse"` in the second repository confirms this behavior.
 
-### 10.1. Nếu muốn validate rồi mới lưu, phải thiết kế đường phối hợp
+### 10.1. If You Want Validate-Then-Save, Design an Explicit Coordination Path
 
-Không đặt một fragment Validation và một fragment Audit cùng khai báo save rồi kỳ vọng cả hai tự chạy tuần tự. Nếu cần một chuỗi nghiệp vụ, hãy biểu diễn bằng một service điều phối hoặc một implementation có các collaborator được gọi rõ ràng.
+Do not have a `Validation` fragment and an `Audit` fragment both declare `save` expecting both to execute sequentially. If a business pipeline is needed, express it through an orchestrating service or an implementation that calls its collaborators explicitly.
 
-Cũng không dùng `@Order` trên helper bean như một cách thay thế trực tiếp cho thứ tự composition đã khai báo trên repository.
+Nor should you place `@Order` on helper beans as a direct substitute for the composition order declared on the repository.
 
-### 10.2. Trùng CRUD cần thận trọng hơn một method mới
+### 10.2. Overriding CRUD Requires More Care Than a New Method
 
-Một fragment có thể cố ý cung cấp:
+A fragment can intentionally provide:
 
 ```java
 public interface GuardedSave<T> {
@@ -467,51 +467,51 @@ public interface GuardedSave<T> {
 }
 ```
 
-Khi được ghép đúng và chữ ký phù hợp, custom implementation có thể được ưu tiên trước save nền. Đây là một thí nghiệm mở rộng khác với method đọc mới của bài.
+When composed properly with a matching signature, the custom implementation can take precedence over base `save`. That is a different extension experiment from the new read method in this lesson.
 
-Không để custom save gọi lại chính `repository.save(entity)` trên proxy của repository đó để “chuyển tiếp xuống dưới”: nó có thể quay lại custom method và đệ quy. Việc gọi implementation nền hoặc sử dụng persistence API phải được thiết kế theo module, giữ đúng nhận diện entity mới, version và auditing.
+Never have a custom `save` call back into `repository.save(entity)` on the same repository proxy to "delegate downward": it can loop right back into the custom method and recurse. Calling base implementations or using persistence APIs must be designed per module while preserving new-entity detection, versioning, and auditing.
 
-Bài cơ sở dùng method mới để quan sát composition mà không thay đổi CRUD. Nếu mở rộng sang override save, cần có ca riêng cho tạo mới, cập nhật và lỗi version.
+The baseline exercise uses a new method to observe composition without altering CRUD. If extending to override `save`, write dedicated cases for creation, update, and version errors.
 
-## 11. Giới hạn dùng chung và metadata invocation
+## 11. Reusability Limits and Invocation Metadata
 
-### 11.1. Hợp đồng dùng chung khác implementation persistence dùng chung
+### 11.1. Shared Contract vs. Shared Persistence Implementation
 
-OrderedLookup và LookupOrdering chỉ phụ thuộc hợp đồng ID và gateway. JpaBatchLookupGateway dùng JPQL cùng EntityManager, nên thuộc JPA.
+`OrderedLookup` and `LookupOrdering` depend only on the `Identified` contract and the gateway. `JpaBatchLookupGateway` uses JPQL with `EntityManager`, making it JPA-specific.
 
-Khi đổi store, giữ được thuật toán chưa có nghĩa giữ nguyên gateway. Cần xác minh lại cách truy vấn tập ID, kiểu ID, giới hạn tham số và khả năng của module.
+When switching stores, keeping the algorithm does not mean keeping the same gateway. Re-verify how ID sets are queried, ID types, parameter limits, and module capabilities.
 
-Một fragment dùng chung cũng không tự bảo đảm tenant hoặc quyền truy cập. Nếu entity có phạm vi dữ liệu theo tenant, gateway hoặc hợp đồng tìm kiếm phải mang và thực thi điều kiện đó; bài này giả định tập dữ liệu thực hành đã có phạm vi được xác định.
+A shared fragment does not automatically enforce tenancy or access permissions either. If entities are tenant-scoped, the gateway or lookup contract must carry and enforce that predicate; this lesson assumes the practice dataset already has an established scope.
 
-### 11.2. Vì sao bài truyền Class<T> rõ ràng?
+### 11.2. Why Does This Lesson Pass `Class<T>` Explicitly?
 
-Nếu muốn bỏ tham số này, một hướng nâng cao là sử dụng metadata của lần gọi repository để xác định domain. Spring Data có API invocation context và marker [RepositoryMetadataAccess](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/core/support/RepositoryMetadataAccess.html) ở các phiên bản hỗ trợ.
+If you want to drop this parameter, an advanced approach uses repository invocation metadata to resolve the domain type. Spring Data provides invocation context APIs and the [RepositoryMetadataAccess](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/core/support/RepositoryMetadataAccess.html) marker in supported versions.
 
-Metadata invocation không được expose mặc định vì có chi phí. Việc lấy [RepositoryMethodContext](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/core/RepositoryMethodContext.html) còn yêu cầu đang ở trong lời gọi repository và factory được cấu hình phù hợp.
+Invocation metadata is not exposed by default because it carries overhead. Accessing [RepositoryMethodContext](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/core/RepositoryMethodContext.html) also requires running inside an active repository call with an appropriately configured factory.
 
-Không gọi context đó từ một unit test trực tiếp implementation rồi mặc định luôn có dữ liệu. Cũng không bật metadata trên mọi repository chỉ để giải quyết một trường hợp có thể truyền phụ thuộc tường minh đơn giản hơn.
+Do not call that context from a unit test invoking the implementation directly and assume data will always be present. Nor should you enable metadata on every repository just to solve a case where passing an explicit argument is simpler.
 
-### 11.3. Stateless không tự bảo đảm mọi collaborator đúng
+### 11.3. Statelessness Does Not Guarantee All Collaborators Are Safe
 
-Hai implementation không lưu domain hiện tại vào field là một đặc tính tốt cho tái sử dụng. Gateway, probe và các dependency khác vẫn có vòng đời riêng cần được quản lý.
+Having both implementations avoid storing the current domain in a field is a good trait for reuse. Gateways, probes, and other dependencies still have lifecycles that must be managed.
 
-Nếu sau này bổ sung cache, cần đưa domain cùng điều kiện có ý nghĩa vào cache key. Cache chỉ theo số ID có thể trả nhầm Product và Customer khi hai bảng có cùng ID.
+If caching is added later, include both the domain type and meaningful predicates in the cache key. Caching solely by numeric ID can mix up `Product` and `Customer` when two tables share matching IDs.
 
-## 12. Bộ ca hoàn thành bài thực hành
+## 12. Practice Completion Test Suite
 
-| Ca | Kỳ vọng |
+| Case | Expectation |
 | --- | --- |
-| Một domain với ID đảo thứ tự | Kết quả theo thứ tự đầu vào, không theo database |
-| ID lặp | Mỗi ID tồn tại chỉ xuất hiện một lần |
-| ID thiếu | Bị bỏ qua, các phần tử khác vẫn đúng thứ tự |
-| Danh sách rỗng | Kết quả rỗng, không cần gọi gateway |
-| Null hoặc vượt 200 phần tử | Từ chối đúng hợp đồng đầu vào |
-| Product rồi Customer | Không dùng nhầm domain từ lần gọi trước |
-| Hai fragment, OrderedLookup trước | Kết quả thường, chỉ dấu vết ordered |
-| Đảo thứ tự hai fragment | Kết quả đảo, chỉ dấu vết reverse |
-| Sai postfix hoặc implementation ngoài discovery | Ca kiểm tra cho thấy fragment không được ghép như mong muốn |
-| CRUD cơ sở | Vẫn lưu và tìm theo ID đúng khi không chủ ý override |
+| Single domain with reversed IDs | Results match input order, not database order |
+| Duplicate IDs | Each existing ID appears only once |
+| Missing IDs | Skipped while remaining items stay in order |
+| Empty list | Empty result without calling the gateway |
+| `null` or over 200 elements | Rejected per input contract |
+| `Product` then `Customer` | Does not reuse the wrong domain from the prior call |
+| Two fragments, `OrderedLookup` first | Normal order, trace contains only `ordered` |
+| Swapped fragment order | Reversed order, trace contains only `reverse` |
+| Wrong postfix or out-of-scope implementation | Verification case shows fragment was not composed as intended |
+| Base CRUD | Still saves and finds by ID accurately when not intentionally overridden |
 
-Khi một ca thất bại, xác định cấp lỗi trước: thuật toán, gateway, discovery hay dispatch. Đừng sửa thứ tự interface để che một gateway đang trả sai domain, hoặc mock repository để bỏ qua một fragment chưa được nạp.
+When a case fails, isolate the layer first: algorithm, gateway, discovery, or dispatch. Do not reorder interfaces to hide a gateway returning the wrong domain, or mock the repository to bypass an unloaded fragment.
 
-Kết quả hoàn chỉnh của bài là một khả năng dùng lại có hợp đồng rõ và một bằng chứng điều phối quan sát được qua repository thật. Người thực hành phải giải thích được method đến implementation nào, tại sao implementation khác không chạy và phần nào cần thay khi chuyển store. Đó là nền để mở rộng repository mà vẫn giữ được tính rõ ràng của CRUD, query và các metadata liên quan.
+The complete outcome of this lesson is a reusable capability with a clear contract and observable dispatch evidence through a real repository. The practitioner must be able to explain which implementation a method routes to, why the competing implementation did not run, and which parts must change when switching stores. That forms the foundation for extending repositories while keeping CRUD, queries, and related metadata clear.

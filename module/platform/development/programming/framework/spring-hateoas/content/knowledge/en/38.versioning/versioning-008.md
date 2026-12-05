@@ -1,71 +1,71 @@
-# Sunset thông báo
+# Sunset Notifications
 
-Khi một phiên bản API sắp ngừng được hỗ trợ, client cần đủ thời gian để phát hiện thay đổi, đánh giá ảnh hưởng và chuyển sang tài nguyên hoặc phiên bản thay thế. Nếu server chỉ tắt endpoint vào một ngày đã định mà không thông báo theo hợp đồng HTTP, client có thể đột ngột nhận lỗi và các workflow đang chạy bị gián đoạn.
+When an API version is about to be retired, clients need enough time to detect the change, assess its impact, and migrate to a replacement resource or version. If the server simply shuts down an endpoint on a set date without announcing it via the HTTP contract, clients can suddenly receive errors and running workflows break.
 
-HTTP có hai header quan trọng cho vòng đời tài nguyên: `Deprecation` và `Sunset`. `Deprecation` thông báo tài nguyên đã hoặc sẽ bị đánh dấu deprecated. `Sunset` thông báo thời điểm tài nguyên được dự kiến sẽ không còn phản hồi. Hai thông tin này có ý nghĩa khác nhau và không tự động thay đổi hành vi endpoint. RFC 9745 định nghĩa header `Deprecation` và relation `deprecation`; RFC 8594 định nghĩa header `Sunset` và relation `sunset`.
+HTTP has two important headers for resource lifecycles: `Deprecation` and `Sunset`. `Deprecation` announces that a resource has been or will be marked deprecated. `Sunset` announces when a resource is expected to stop responding. These two pieces of information have different meanings and do not automatically alter endpoint behavior. RFC 9745 defines the `Deprecation` header and `deprecation` relation; RFC 8594 defines the `Sunset` header and `sunset` relation.
 
-Trong Spring HATEOAS, có thể công bố thêm link tới tài liệu migration hoặc chính sách retirement trong representation. Bài học này trình bày cách thiết kế mốc deprecation và sunset, tạo header đúng định dạng, công bố link relation, tích hợp với Spring MVC và kiểm thử response bằng MockMvc. Bạn cũng sẽ học cách tránh các lỗi như dùng chung một ngày cho hai khái niệm, phát sai định dạng ngày, tuyên bố sunset như một cam kết chắc chắn hoặc tắt endpoint mà không có kế hoạch chuyển đổi.
+In Spring HATEOAS, you can also publish links to migration guides or retirement policies in representations. This lesson explains how to design deprecation and sunset milestones, format headers properly, advertise link relations, integrate with Spring MVC, and test responses with MockMvc. You will also learn how to avoid mistakes like using the same date for both concepts, emitting invalid date formats, treating sunset as a hard guarantee, or shutting down endpoints without a migration plan.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt deprecation và sunset trong vòng đời API.
-- Giải thích vai trò của RFC 9745 và RFC 8594.
-- Tạo header `Deprecation` theo Structured Field Date.
-- Tạo header `Sunset` theo định dạng HTTP-date.
-- Kết hợp `Deprecation`, `Sunset` và các link relation tương ứng.
-- Phân biệt link tới tài liệu deprecation, chính sách sunset và phiên bản thay thế.
-- Công bố thông báo qua Spring MVC và Spring HATEOAS.
-- Kiểm thử header, relation, ngày và content negotiation bằng MockMvc.
-- Thiết kế lịch migration và chính sách phản hồi sau sunset.
-- Phát hiện lỗi về phạm vi thông báo, CORS, cache và proxy.
+- Distinguish deprecation and sunset in an API lifecycle.
+- Explain the roles of RFC 9745 and RFC 8594.
+- Generate the `Deprecation` header in Structured Field Date format.
+- Generate the `Sunset` header in HTTP-date format.
+- Combine `Deprecation`, `Sunset`, and their corresponding link relations.
+- Distinguish links to deprecation documentation, sunset policies, and replacement versions.
+- Publish notifications through Spring MVC and Spring HATEOAS.
+- Test headers, relations, dates, and content negotiation using MockMvc.
+- Design migration schedules and post-sunset response policies.
+- Catch issues with notification scope, CORS, caching, and proxies.
 
-## 1. Deprecation và Sunset giải quyết hai thời điểm khác nhau
+## 1. Deprecation and Sunset Address Two Different Points in Time
 
-Một API có thể tiếp tục hoạt động sau khi nhà cung cấp tuyên bố nó deprecated. Deprecation là tín hiệu cho biết client nên ngừng tạo phụ thuộc mới và bắt đầu chuyển đổi. Sunset là thời điểm tài nguyên được dự kiến sẽ trở nên không phản hồi.
+An API can continue operating after the provider declares it deprecated. Deprecation signals that clients should stop creating new dependencies and start migrating. Sunset is the point at which the resource is expected to become unresponsive.
 
-Ví dụ một API đơn hàng có hai phiên bản:
+Consider an orders API with two versions:
 
 ~~~text
 GET /v1/orders/42
 GET /v2/orders/42
 ~~~
 
-Nhà cung cấp quyết định không khuyến khích client mới sử dụng `/v1/orders/42` từ ngày 1 tháng 1 năm 2027 và dự kiến ngừng phục vụ tài nguyên này từ ngày 30 tháng 6 năm 2027.
+The provider decides to discourage new clients from using `/v1/orders/42` starting January 1, 2027, and expects to retire this resource starting June 30, 2027.
 
-Hai mốc này cần được thông báo riêng:
+These two milestones must be announced separately:
 
-- Ngày deprecation: từ thời điểm đó tài nguyên được đánh dấu deprecated.
-- Ngày sunset: thời điểm tài nguyên dự kiến không còn phản hồi.
+- Deprecation date: from this point on, the resource is marked deprecated.
+- Sunset date: the point at which the resource is expected to stop responding.
 
-Trong khoảng thời gian giữa hai mốc, endpoint cũ vẫn có thể xử lý request như trước. Client có thể dùng khoảng thời gian này để chuyển sang `/v2/orders/42`.
+Between these two milestones, the old endpoint can continue handling requests as before. Clients can use this window to transition to `/v2/orders/42`.
 
-### 1.1. So sánh hai header
+### 1.1. Comparing the two headers
 
-| Thuộc tính | `Deprecation` | `Sunset` |
+| Attribute | `Deprecation` | `Sunset` |
 |---|---|---|
-| Tiêu chuẩn | RFC 9745 (Standards Track) | RFC 8594 (Informational) |
-| Ý nghĩa | Tài nguyên đã hoặc sẽ bị deprecated | Tài nguyên dự kiến trở nên không phản hồi |
-| Giá trị ngày | Structured Field Date | HTTP-date |
-| Ví dụ | `@1798761600` | `Wed, 30 Jun 2027 23:59:59 GMT` |
-| Có thay đổi hành vi endpoint không? | Không | Không trực tiếp |
-| Tính chất | Tín hiệu vòng đời tài nguyên | Dự báo thời điểm retirement |
-| Có thể công bố tài liệu bổ sung? | Có, relation `deprecation` | Có, relation `sunset` |
+| Standard | RFC 9745 (Standards Track) | RFC 8594 (Informational) |
+| Meaning | The resource is or will be deprecated | The resource is expected to become unresponsive |
+| Date format | Structured Field Date | HTTP-date |
+| Example | `@1798761600` | `Wed, 30 Jun 2027 23:59:59 GMT` |
+| Does it change endpoint behavior? | No | Not directly |
+| Nature | Resource lifecycle signal | Retirement time forecast |
+| Can advertise additional docs? | Yes, `deprecation` relation | Yes, `sunset` relation |
 
-`Deprecation` không phải ngày endpoint chắc chắn bị tắt. `Sunset` cũng không phải cam kết tuyệt đối rằng endpoint sẽ hoạt động đến đúng thời điểm đó hoặc chắc chắn bị xóa ngay sau đó. RFC 8594 yêu cầu client xem thời điểm sunset như một tín hiệu để lập kế hoạch.
+`Deprecation` is not a date on which the endpoint is guaranteed to be shut down. `Sunset` is also not an absolute commitment that the endpoint will run until that exact moment or be deleted immediately afterward. RFC 8594 states that clients should treat the sunset timestamp as a planning signal.
 
-### 1.2. Deprecation không đồng nghĩa với ngừng hoạt động
+### 1.2. Deprecation does not mean out of service
 
-RFC 9745 nêu rõ việc đánh dấu một resource deprecated không tự thay đổi ý nghĩa hoặc chức năng của resource. Server có thể tiếp tục phục vụ request trong giai đoạn deprecated.
+RFC 9745 makes clear that marking a resource deprecated does not by itself alter the meaning or functionality of the resource. The server may continue serving requests throughout the deprecation period.
 
-Khi ngày deprecation đã qua, client không nên tiếp tục giả định hành vi sẽ luôn giống như trước mốc đó. Hãy đọc tài liệu migration được công bố cùng thông báo để biết thay đổi nào có thể xảy ra và resource thay thế nào được khuyến nghị.
+Once the deprecation date passes, clients should not assume behavior will remain unchanged indefinitely beyond that milestone. Read the migration documentation published alongside the announcement to understand what changes may occur and which replacement resource is recommended.
 
-Ví dụ:
+Example:
 
 ~~~http
 GET /v1/orders/42
 ~~~
 
-Response vẫn có thể là:
+The response can still be:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -74,51 +74,51 @@ Deprecation: @1798761600
 Sunset: Wed, 30 Jun 2027 23:59:59 GMT
 ~~~
 
-Client nhận được dữ liệu bình thường cùng thông tin về vòng đời của resource. Nó có thể lên kế hoạch migration trước ngày sunset.
+The client receives normal data alongside resource lifecycle metadata. It can plan migration before the sunset date.
 
-### 1.3. Sunset không quy định status code sau khi ngừng phục vụ
+### 1.3. Sunset does not mandate a specific post-retirement status code
 
-RFC 8594 không bắt buộc server phải trả một status code cụ thể sau thời điểm sunset. Tùy chính sách và trạng thái thực tế, server có thể:
+RFC 8594 does not require the server to return a specific status code after the sunset time. Depending on policy and actual state, the server may:
 
-- Trả `410 Gone` nếu resource đã bị loại bỏ và server biết URI đó từng tồn tại.
-- Trả redirect nếu có resource thay thế và việc chuyển hướng phù hợp.
-- Trả `404 Not Found` nếu resource không còn được cung cấp.
-- Ngừng phục vụ theo cách khác được mô tả trong chính sách của dịch vụ.
+- Return `410 Gone` if the resource was removed and the server knows that URI previously existed.
+- Return a redirect if a replacement resource exists and redirection is appropriate.
+- Return `404 Not Found` if the resource is no longer provided.
+- Retire the service in another manner described in the service policy.
 
-Không nên suy luận rằng có header `Sunset` thì sau ngày đó chắc chắn sẽ nhận `410 Gone`. Hãy công bố rõ hành vi sau sunset trong tài liệu migration.
+Do not infer that the presence of a `Sunset` header guarantees `410 Gone` after that date. Clearly document post-sunset behavior in the migration guide.
 
-## 2. Định dạng chính xác của Deprecation header
+## 2. Exact Format of the Deprecation Header
 
-RFC 9745 định nghĩa `Deprecation` là một Item Structured Header Field có giá trị kiểu Date theo RFC 9651. Cú pháp dùng dấu `@` theo sau là số giây Unix.
+RFC 9745 defines `Deprecation` as an Item Structured Header Field with a Date-typed value per RFC 9651. The syntax uses `@` followed by Unix seconds.
 
-Ví dụ:
+Example:
 
 ~~~http
 Deprecation: @1798761600
 ~~~
 
-Giá trị này biểu thị thời điểm 1 tháng 1 năm 2027 lúc 00:00:00 UTC.
+This value represents January 1, 2027 at 00:00:00 UTC.
 
-Không dùng định dạng HTTP-date cho header này:
+Do not use HTTP-date format for this header:
 
 ~~~http
 Deprecation: Fri, 01 Jan 2027 00:00:00 GMT
 ~~~
 
-Đây không phải cú pháp Structured Field Date của RFC 9745.
+This is not valid RFC 9745 Structured Field Date syntax.
 
-### 2.1. Ngày deprecation có thể ở tương lai hoặc quá khứ
+### 2.1. Deprecation date can be in the future or the past
 
-Header `Deprecation` có thể biểu thị một ngày trong tương lai hoặc quá khứ:
+The `Deprecation` header can express a date in the future or in the past:
 
-- Ngày tương lai: resource sẽ được đánh dấu deprecated tại mốc đó.
-- Ngày quá khứ: resource đã được đánh dấu deprecated tại mốc đó.
+- Future date: the resource will be marked deprecated at that milestone.
+- Past date: the resource was marked deprecated at that milestone.
 
-Nếu resource đã deprecated, server tiếp tục gửi ngày deprecation ban đầu. Không thay ngày này bằng ngày hiện tại trong mỗi response, vì client cần một mốc vòng đời ổn định.
+If a resource is already deprecated, the server keeps sending the original deprecation date. Do not replace it with the current date on every response, because clients need a stable lifecycle milestone.
 
-### 2.2. Chuyển Instant thành Structured Field Date
+### 2.2. Converting Instant to a Structured Field Date
 
-Trong Java, `Instant.getEpochSecond()` cung cấp số giây Unix. Có thể tạo giá trị header:
+In Java, `Instant.getEpochSecond()` yields Unix seconds. You can construct the header value as:
 
 ~~~java
 static String toDeprecationHeader(Instant deprecationDate) {
@@ -126,7 +126,7 @@ static String toDeprecationHeader(Instant deprecationDate) {
 }
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 Instant deprecationDate =
@@ -137,35 +137,35 @@ String value = toDeprecationHeader(deprecationDate);
 // @1798761600
 ~~~
 
-Import:
+Imports:
 
 ~~~java
 import java.time.Instant;
 ~~~
 
-Không nối thêm hậu tố `Z`, `UTC` hoặc chuỗi ngày giờ sau số giây. Structured Field Date sử dụng dạng `@epoch-seconds`.
+Do not append `Z`, `UTC`, or date-time strings after the seconds value. Structured Field Date uses the `@epoch-seconds` form.
 
-## 3. Định dạng chính xác của Sunset header
+## 3. Exact Format of the Sunset Header
 
-RFC 8594 định nghĩa `Sunset` là một HTTP response header field có giá trị `HTTP-date`. Định dạng ngày cần tuân theo cú pháp HTTP-date và dùng UTC với hậu tố `GMT`.
+RFC 8594 defines `Sunset` as an HTTP response header field taking an `HTTP-date` value. Date formatting must follow HTTP-date syntax and use UTC with the `GMT` suffix.
 
-Ví dụ:
+Example:
 
 ~~~http
 Sunset: Wed, 30 Jun 2027 23:59:59 GMT
 ~~~
 
-Không dùng định dạng ISO-8601 sau đây:
+Do not use the following ISO-8601 format:
 
 ~~~http
 Sunset: 2027-06-30T23:59:59Z
 ~~~
 
-ISO-8601 phù hợp với nhiều API payload, nhưng không phải cú pháp HTTP-date của header `Sunset`.
+ISO-8601 works well for many API payloads, but it is not valid HTTP-date syntax for the `Sunset` header.
 
-### 3.1. Format Instant thành HTTP-date trong Java
+### 3.1. Formatting Instant to HTTP-date in Java
 
-Có thể dùng `DateTimeFormatter` với locale tiếng Anh và múi giờ UTC:
+You can use `DateTimeFormatter` with an English locale and UTC zone:
 
 ~~~java
 private static final DateTimeFormatter HTTP_DATE =
@@ -178,7 +178,7 @@ static String toSunsetHeader(Instant sunsetDate) {
 }
 ~~~
 
-Import:
+Imports:
 
 ~~~java
 import java.time.Instant;
@@ -187,7 +187,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.Locale;
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 Instant sunsetDate =
@@ -198,43 +198,43 @@ String value = toSunsetHeader(sunsetDate);
 // Wed, 30 Jun 2027 23:59:59 GMT
 ~~~
 
-Dùng UTC để tránh việc cùng một mốc thời gian được phát ra dưới các múi giờ khác nhau. Không dùng thời gian local của máy chủ nếu chưa chuyển đổi về UTC.
+Use UTC to avoid emitting the same instant under different time zones. Do not use the server's local time without converting to UTC first.
 
-### 3.2. Sunset là tín hiệu dự kiến, không phải bảo đảm
+### 3.2. Sunset is an expected signal, not a guarantee
 
-RFC 8594 mô tả thời điểm resource được kỳ vọng trở nên không phản hồi. Client nên xem đây là thông tin để điều chỉnh việc sử dụng resource, nhưng không thể dựa vào đó như một cam kết tuyệt đối.
+RFC 8594 describes the time when a resource is expected to become unresponsive. Clients should treat this as information to adjust resource usage, but cannot rely on it as an absolute commitment.
 
-Khi phát header mới, ngày Sunset SHOULD nằm trong tương lai. Nếu giá trị đã ở quá khứ, client nên hiểu resource có thể trở nên không khả dụng bất cứ lúc nào.
+When emitting a new header, the Sunset date SHOULD be in the future. If the value is already in the past, clients should assume the resource could become unavailable at any moment.
 
-Ngày sunset có thể được điều chỉnh hoặc rút lại khi kế hoạch vận hành thay đổi. Tài liệu chính sách cần nêu cách thông báo khi ngày này thay đổi.
+The sunset date can be adjusted or retracted when operational plans change. Policy documentation should explain how changes to this date are announced.
 
-Sunset cũng không thay thế cache header. `Cache-Control`, `ETag` và `Last-Modified` liên quan đến việc tái sử dụng representation và phát hiện thay đổi dữ liệu; `Sunset` liên quan đến vòng đời khả dụng của resource.
+`Sunset` also does not replace caching headers. `Cache-Control`, `ETag`, and `Last-Modified` govern representation reuse and change detection; `Sunset` governs the availability lifecycle of the resource.
 
-## 4. Kết hợp Deprecation và Sunset đúng quy tắc
+## 4. Combining Deprecation and Sunset Properly
 
-RFC 8594 cho phép công bố `Sunset` như một tín hiệu retirement độc lập. RFC 9745 mô tả cách kết hợp `Sunset` cùng `Deprecation` để thông báo cả thời điểm deprecated và thời điểm dự kiến ngừng phản hồi.
+RFC 8594 allows publishing `Sunset` as a standalone retirement signal. RFC 9745 describes combining `Sunset` with `Deprecation` to announce both the deprecation time and the expected end-of-service time.
 
-Một quy tắc quan trọng: ngày `Sunset` không được sớm hơn ngày `Deprecation`. Nếu Sunset sớm hơn, thông tin vòng đời mâu thuẫn và client nên yêu cầu nhà cung cấp làm rõ.
+An important rule: the `Sunset` date must not be earlier than the `Deprecation` date. If Sunset is earlier, lifecycle metadata contradicts itself and clients should ask the provider for clarification.
 
-Ví dụ hợp lệ:
+Valid example:
 
 ~~~http
 Deprecation: @1798761600
 Sunset: Wed, 30 Jun 2027 23:59:59 GMT
 ~~~
 
-Ví dụ không hợp lệ về thứ tự thời gian:
+Chronologically invalid example:
 
 ~~~http
 Deprecation: @1814399999
 Sunset: Fri, 01 Jan 2027 00:00:00 GMT
 ~~~
 
-Ngày sunset trong ví dụ thứ hai nằm trước ngày deprecation. Không phát ra cấu hình như vậy.
+The sunset date in the second example precedes the deprecation date. Never emit such a configuration.
 
-### 4.1. Kiểm tra thứ tự ngày trước khi tạo response
+### 4.1. Validating date ordering before building responses
 
-Có thể kiểm tra bằng Java:
+You can validate this in Java:
 
 ~~~java
 static void validateLifecycleDates(
@@ -249,57 +249,57 @@ static void validateLifecycleDates(
 }
 ~~~
 
-Nếu chưa xác định được ngày sunset, không cần tạo một ngày giả định. Có thể gửi `Deprecation` cùng tài liệu migration trước, rồi bổ sung `Sunset` khi lịch retirement đã được phê duyệt.
+If a sunset date has not been determined yet, do not invent a placeholder date. You can send `Deprecation` along with migration docs first, and add `Sunset` once a retirement schedule is approved.
 
-### 4.2. Không gửi Sunset như ngày hết hạn cache
+### 4.2. Do not treat Sunset as a cache expiration date
 
-Không nên đồng nhất:
+Do not conflate:
 
-- `Sunset`: dự kiến resource trở nên không phản hồi.
-- `Expires`: thời điểm response trở nên stale theo cơ chế HTTP caching.
-- `Cache-Control: max-age`: khoảng thời gian response có thể được cache fresh.
+- `Sunset`: when the resource is expected to become unresponsive.
+- `Expires`: when a response becomes stale under HTTP caching rules.
+- `Cache-Control: max-age`: how long a response may be cached as fresh.
 
-Một representation có thể cần cache trong thời gian ngắn dù resource còn nhiều tháng mới sunset. Ngược lại, resource sắp sunset vẫn có thể trả response với cache policy phù hợp.
+A representation might only be cacheable for a short duration even when the resource is months away from sunset. Conversely, a resource nearing sunset can still return responses with an appropriate cache policy.
 
-## 5. Link relation cung cấp tài liệu deprecation và sunset
+## 5. Link Relations for Deprecation and Sunset Documentation
 
-Header ngày chỉ cho client biết mốc thời gian. Để nhà phát triển hiểu lý do, tác động và cách chuyển đổi, server nên cung cấp link đến tài liệu liên quan.
+Date headers tell clients only the timeline milestones. So developers can understand reasons, impact, and how to migrate, the server should provide links to relevant documentation.
 
-RFC 9745 định nghĩa relation `deprecation` cho tài liệu về việc deprecate resource. RFC 8594 định nghĩa relation `sunset` cho tài nguyên chứa chính sách retirement, thông tin về sunset sắp tới hoặc cách giảm thiểu tác động.
+RFC 9745 defines the `deprecation` relation for documentation about deprecating the resource. RFC 8594 defines the `sunset` relation for resources containing retirement policies, upcoming sunset info, or impact mitigation steps.
 
-Ví dụ HTTP Link header:
+Example HTTP `Link` headers:
 
 ~~~http
 Link: <https://developer.example.com/deprecation/orders-v1>; rel="deprecation"; type="text/html"
 Link: <https://developer.example.com/sunset-policy>; rel="sunset"; type="text/html"
 ~~~
 
-Hai link này có mục đích khác nhau:
+These two links serve different purposes:
 
-| Relation | Tài liệu đích nên giải thích |
+| Relation | What the target document should explain |
 |---|---|
-| `deprecation` | Vì sao resource deprecated, phạm vi ảnh hưởng và hướng dẫn migration |
-| `sunset` | Chính sách retirement, mốc ngừng phục vụ và cách giảm thiểu tác động |
-| `successor-version` | Phiên bản kế nhiệm hoặc resource thay thế |
+| `deprecation` | Why the resource is deprecated, affected scope, and migration guide |
+| `sunset` | Retirement policy, end-of-service timeline, and impact mitigation |
+| `successor-version` | Successor version or replacement resource |
 
-Không dùng relation `deprecation` để trỏ trực tiếp đến endpoint thay thế nếu target thực chất là phiên bản mới. Relation đó được định nghĩa cho tài liệu về deprecation. Hãy công bố link phiên bản thay thế bằng relation phù hợp như `successor-version`.
+Do not use the `deprecation` relation to point directly to the replacement endpoint if the target is actually the new version. That relation is defined for deprecation documentation. Advertise the replacement version using an appropriate relation such as `successor-version`.
 
-### 5.1. Có thể công bố chính sách trước khi resource deprecated
+### 5.1. Policy links can be published before a resource is deprecated
 
-Một dịch vụ có thể công bố link `deprecation` hoặc `sunset` từ sớm để client biết chính sách vòng đời, ngay cả khi chưa có header `Deprecation` hoặc `Sunset`.
+A service can advertise `deprecation` or `sunset` links early so clients learn about lifecycle policies, even before `Deprecation` or `Sunset` headers are sent.
 
-Ví dụ:
+Example:
 
 ~~~http
 Link: <https://developer.example.com/api-lifecycle>; rel="deprecation"; type="text/html"
 Link: <https://developer.example.com/sunset-policy>; rel="sunset"; type="text/html"
 ~~~
 
-Các link này giúp client tìm hiểu chính sách deprecation và sunset của dịch vụ. Chúng không có nghĩa mọi resource đã deprecated hoặc sắp bị tắt.
+These links help clients discover the service's deprecation and sunset policies. They do not imply that every resource is already deprecated or about to be shut down.
 
-### 5.2. Phân biệt link trong HTTP header và link trong HAL body
+### 5.2. Distinguishing links in HTTP headers from links in HAL bodies
 
-Spring HATEOAS có thể đưa link vào HAL representation:
+Spring HATEOAS can include links in HAL representations:
 
 ~~~json
 {
@@ -320,13 +320,13 @@ Spring HATEOAS có thể đưa link vào HAL representation:
 }
 ~~~
 
-Đây là link trong body representation. RFC 9745 và RFC 8594 cũng cho phép công bố tài liệu qua HTTP `Link` response header. Hai cách có thể bổ sung cho nhau; hãy giữ URI và ý nghĩa relation nhất quán.
+These are links in the representation body. RFC 9745 and RFC 8594 also permit publishing documentation via HTTP `Link` response headers. Both approaches can complement each other; keep URIs and relation meanings consistent.
 
-## 6. Tạo link relation bằng Spring HATEOAS
+## 6. Creating Link Relations with Spring HATEOAS
 
-Spring HATEOAS cung cấp `LinkRelation.of(String)` để tạo relation và `Link.of(...)` để tạo link.
+Spring HATEOAS provides `LinkRelation.of(String)` to create relations and `Link.of(...)` to create links.
 
-Ví dụ:
+Example:
 
 ~~~java
 Link deprecation = Link.of(
@@ -345,14 +345,14 @@ Link successor = Link.of(
 );
 ~~~
 
-Import:
+Imports:
 
 ~~~java
 import org.springframework.hateoas.Link;
 import org.springframework.hateoas.LinkRelation;
 ~~~
 
-Có thể thêm vào representation:
+They can be added to a representation:
 
 ~~~java
 EntityModel<OrderRepresentation> model =
@@ -361,35 +361,35 @@ EntityModel<OrderRepresentation> model =
 model.add(deprecation, sunset, successor);
 ~~~
 
-Import bổ sung:
+Additional import:
 
 ~~~java
 import org.springframework.hateoas.EntityModel;
 ~~~
 
-Trong Javadoc Spring HATEOAS hiện tại, `IanaLinkRelations` không cung cấp hằng số riêng cho `deprecation` và `sunset`. Có thể tạo các relation chuẩn đã đăng ký này bằng `LinkRelation.of(...)`. Không tạo extension relation URI cho các tên đã có định nghĩa trong IANA registry.
+In the current Spring HATEOAS Javadoc, `IanaLinkRelations` does not provide dedicated constants for `deprecation` and `sunset`. Create these standard registered relations using `LinkRelation.of(...)`. Do not invent extension relation URIs for names already defined in the IANA registry.
 
-### 6.1. Link replacement phải trỏ đến tài nguyên có cùng ngữ nghĩa
+### 6.1. Replacement links must point to semantically equivalent resources
 
-Nếu endpoint cũ là:
+If the old endpoint is:
 
 ~~~text
 GET /v1/orders/42
 ~~~
 
-và endpoint mới là:
+and the new endpoint is:
 
 ~~~text
 GET /v2/orders/42
 ~~~
 
-link `successor-version` nên trỏ đến resource mới tương ứng với cùng order. Không chỉ trỏ đến trang chủ API hoặc collection nếu client cần một item resource cụ thể để tiếp tục workflow.
+the `successor-version` link should point to the new resource representing the same order. Do not point merely to the API home page or collection if the client needs a specific item resource to continue a workflow.
 
-Nếu phiên bản mới thay đổi mô hình dữ liệu hoặc yêu cầu thao tác khác, tài liệu migration cần mô tả các bước chuyển đổi thay vì giả định client có thể thay URI trực tiếp.
+If the new version changes the data model or requires different operations, the migration documentation must describe the conversion steps rather than assuming clients can swap URIs directly.
 
-### 6.2. Thuộc tính deprecation trên một HAL Link
+### 6.2. The deprecation property on a HAL Link
 
-Spring HATEOAS còn cung cấp `Link.withDeprecation(String)` để gắn URI tài liệu deprecation trực tiếp lên một link. Khi serialize thành HAL, thuộc tính `deprecation` nằm bên trong Link Object:
+Spring HATEOAS also provides `Link.withDeprecation(String)` to attach a deprecation documentation URI directly to a link. When serialized as HAL, the `deprecation` property resides inside the Link Object:
 
 ~~~java
 Link legacySelf = Link.of("/v1/orders/42")
@@ -399,7 +399,7 @@ Link legacySelf = Link.of("/v1/orders/42")
     );
 ~~~
 
-HAL representation có thể chứa:
+The HAL representation can contain:
 
 ~~~json
 {
@@ -412,17 +412,17 @@ HAL representation có thể chứa:
 }
 ~~~
 
-Thuộc tính này là URI dẫn tới thông tin deprecation của chính link. Nó không chứa ngày deprecation và không thay thế response header `Deprecation`. Client HAL có thể phát cảnh báo khi đi theo link mang thuộc tính này và cung cấp URI tài liệu cho người duy trì client.
+This property is a URI pointing to deprecation information for that specific link. It does not hold a deprecation date and does not replace the `Deprecation` response header. HAL clients can emit warnings when following a link with this property and surface the documentation URI to client maintainers.
 
-Phân biệt ba cấu trúc:
+Distinguish the three structures:
 
-| Cấu trúc | Vị trí | Vai trò |
+| Structure | Location | Role |
 |---|---|---|
-| `Deprecation` | HTTP response header | Công bố ngày resource được hoặc sẽ được đánh dấu deprecated |
-| Relation `deprecation` | HTTP `Link` header hoặc HAL `_links` | Liên kết đến tài liệu về deprecation của context |
-| Property `deprecation` | Bên trong một HAL Link Object | Cho biết link đó sẽ bị loại bỏ và cung cấp URI tài liệu |
+| `Deprecation` | HTTP response header | Announces the date the resource was or will be marked deprecated |
+| `deprecation` relation | HTTP `Link` header or HAL `_links` | Links to deprecation documentation for the context |
+| `deprecation` property | Inside a HAL Link Object | Indicates that specific link will be removed and provides a documentation URI |
 
-Ví dụ kiểm thử thuộc tính trên link:
+Example test for the property on a link:
 
 ~~~java
 .andExpect(jsonPath(
@@ -430,13 +430,13 @@ Ví dụ kiểm thử thuộc tính trên link:
 ).value("https://developer.example.com/deprecation/orders-v1"));
 ~~~
 
-Chỉ gắn thuộc tính này lên link thực sự sẽ bị loại bỏ. Nếu toàn bộ resource được đánh dấu deprecated, hãy công bố header và tài liệu ở cấp resource theo chính sách API.
+Only attach this property to links that are actually slated for removal. If the entire resource is marked deprecated, publish headers and documentation at the resource level per API policy.
 
-## 7. Gắn thông báo Sunset vào response Spring MVC
+## 7. Attaching Sunset Notifications to Spring MVC Responses
 
-Trong Spring MVC, `ResponseEntity` cho phép trả body, status và header trong cùng response. Có thể tạo header `Deprecation` và `Sunset` từ các mốc thời gian đã cấu hình.
+In Spring MVC, `ResponseEntity` lets you return the body, status, and headers in the same response. You can build `Deprecation` and `Sunset` headers from configured timestamps.
 
-Ví dụ controller:
+Example controller:
 
 ~~~java
 @RestController
@@ -517,7 +517,7 @@ class LegacyOrderController {
 }
 ~~~
 
-Các import chính:
+Key imports:
 
 ~~~java
 import java.time.Instant;
@@ -537,11 +537,11 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 ~~~
 
-Ví dụ này minh họa một endpoint cũ trả representation và thông báo vòng đời. Trong ứng dụng thực tế, ngày deprecation và sunset nên được lấy từ cấu hình quản lý phiên bản hoặc metadata tập trung, thay vì lặp lại trong từng controller.
+This example illustrates a legacy endpoint returning a representation and lifecycle notifications. In a real application, deprecation and sunset dates should be read from version management configuration or centralized metadata instead of being repeated in every controller.
 
-### 7.1. Không hard-code ngày ở nhiều endpoint
+### 7.1. Avoid hard-coding dates across multiple endpoints
 
-Nếu một phiên bản API có nhiều resource, việc hard-code ngày trong từng controller dễ dẫn đến thông báo không nhất quán. Có thể tạo một cấu hình vòng đời dùng chung:
+If an API version spans many resources, hard-coding dates in each controller easily leads to inconsistent notifications. You can create a shared lifecycle configuration:
 
 ~~~java
 public record ApiLifecycle(
@@ -559,23 +559,23 @@ Import:
 import java.net.URI;
 ~~~
 
-Một service hoặc component có thể đọc cấu hình này và cung cấp header/link cho controller. Cần bảo đảm cấu hình được kiểm tra khi ứng dụng khởi động, đặc biệt là quy tắc Sunset không sớm hơn Deprecation.
+A service or component can read this configuration and supply headers/links to controllers. Ensure the configuration is validated on application startup, especially the rule that Sunset is not earlier than Deprecation.
 
-### 7.2. Dùng ResponseBodyAdvice hoặc interceptor khi cần áp dụng diện rộng
+### 7.2. Using ResponseBodyAdvice or interceptors when applying broadly
 
-Nếu nhiều endpoint cùng thuộc một phiên bản deprecated, có thể cân nhắc cơ chế dùng chung như:
+If many endpoints belong to a deprecated version, consider a shared mechanism such as:
 
-- Một helper tạo header và link lifecycle.
-- Một controller advice hoặc response advice phù hợp với kiểu response.
-- Một interceptor hoặc filter áp dụng header theo route policy.
+- A helper constructing lifecycle headers and links.
+- A controller advice or response advice suited to the response type.
+- An interceptor or filter applying headers according to route policies.
 
-Không gắn header deprecation/sunset cho toàn bộ ứng dụng nếu chỉ một phiên bản hoặc một nhóm resource bị ảnh hưởng. Phạm vi cần được xác định rõ theo route hoặc resource.
+Do not attach deprecation/sunset headers globally to the entire application if only one version or group of resources is affected. The scope must be clearly bounded by route or resource.
 
-## 8. Kiểm thử thông báo bằng MockMvc
+## 8. Testing Notifications with MockMvc
 
-Kiểm thử cần xác minh header có đúng cú pháp, mốc thời gian, link relation và representation hay không.
+Tests should verify header syntax, timestamps, link relations, and representations.
 
-Ví dụ:
+Example:
 
 ~~~java
 @SpringBootTest
@@ -629,7 +629,7 @@ class LegacyOrderLifecycleTest {
 }
 ~~~
 
-Import:
+Imports:
 
 ~~~java
 import java.time.Instant;
@@ -651,23 +651,23 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 ~~~
 
-`OrderTestFixture` là helper của test suite: `createOrder()` tạo và lưu một order để endpoint có dữ liệu trả về, sau đó trả lại ID. Tên helper và cách seed dữ liệu cần được thay bằng fixture thực tế của ứng dụng.
+`OrderTestFixture` is a test-suite helper: `createOrder()` creates and persists an order so the endpoint has data to return, then returns its ID. Replace helper names and data seeding with your application's actual fixtures.
 
-### 8.1. Kiểm tra header Deprecation có đúng cú pháp Structured Field Date
+### 8.1. Checking that the Deprecation header uses Structured Field Date syntax
 
-Không chỉ kiểm tra header tồn tại. Hãy kiểm tra giá trị có dạng `@epoch-seconds` và khớp ngày đã cấu hình.
+Do not check only that the header exists. Verify that the value has the `@epoch-seconds` format and matches the configured date.
 
-Ví dụ:
+Example:
 
 ~~~java
 .andExpect(header().string("Deprecation", "@1798761600"));
 ~~~
 
-Nếu server trả `Fri, 01 Jan 2027 00:00:00 GMT` hoặc `2027-01-01T00:00:00Z`, test cần thất bại vì đây không phải cú pháp của RFC 9745.
+If the server returns `Fri, 01 Jan 2027 00:00:00 GMT` or `2027-01-01T00:00:00Z`, the test must fail because those are not valid RFC 9745 syntax.
 
-### 8.2. Kiểm tra Sunset là HTTP-date
+### 8.2. Checking that Sunset is an HTTP-date
 
-Ví dụ:
+Example:
 
 ~~~java
 .andExpect(header().string(
@@ -676,11 +676,11 @@ Ví dụ:
 ));
 ~~~
 
-Test này giúp phát hiện lỗi múi giờ, locale, thiếu hậu tố GMT hoặc dùng ISO-8601 thay vì HTTP-date.
+This test catches timezone errors, locale issues, missing `GMT` suffixes, or using ISO-8601 instead of HTTP-date.
 
-### 8.3. Kiểm tra ngày Sunset không sớm hơn Deprecation
+### 8.3. Checking that Sunset is not earlier than Deprecation
 
-Có thể kiểm tra quy tắc này ở unit test của cấu hình lifecycle:
+You can test this rule in a unit test for lifecycle configuration:
 
 ~~~java
 @Test
@@ -704,11 +704,11 @@ Import:
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 ~~~
 
-Đây là kiểm thử cấu hình, không phải kiểm thử response HTTP. Nên có cả hai: unit test bảo vệ quy tắc ngày và integration test bảo vệ header thực tế.
+This is a configuration test, not an HTTP response test. Have both: unit tests protecting date rules and integration tests verifying actual headers.
 
-### 8.4. Kiểm tra link relation trong HAL body
+### 8.4. Checking link relations in the HAL body
 
-Với Spring HATEOAS, có thể xác minh các relation:
+With Spring HATEOAS, you can verify the relations:
 
 ~~~java
 .andExpect(jsonPath("$._links.deprecation.href").exists())
@@ -716,101 +716,101 @@ Với Spring HATEOAS, có thể xác minh các relation:
 .andExpect(jsonPath("$._links['successor-version'].href").exists());
 ~~~
 
-Không giả định client chỉ đọc HTTP Link header hoặc chỉ đọc HAL body. Nếu API công bố cả hai, cần giữ URI và ngữ nghĩa thống nhất.
+Do not assume clients read only HTTP `Link` headers or only HAL bodies. If the API publishes both, keep URIs and semantics consistent.
 
-## 9. Chính sách migration và lịch thông báo
+## 9. Migration Policy and Notification Schedule
 
-Thông báo deprecation có ích khi đi cùng một kế hoạch migration có thể hành động. Chỉ gửi header mà không có tài liệu thay thế sẽ khiến client biết endpoint sắp nghỉ nhưng không biết phải làm gì.
+A deprecation notice is useful when paired with an actionable migration plan. Sending headers without replacement documentation leaves clients knowing an endpoint is retiring without knowing what to do next.
 
-Một quy trình thực tế có thể gồm các giai đoạn:
+A practical process can include these stages:
 
-| Giai đoạn | Thông tin công bố | Việc cần làm |
+| Stage | Published information | Actions needed |
 |---|---|---|
-| Chuẩn bị | Chính sách deprecation và sunset | Hoàn thiện phiên bản thay thế, tài liệu và kiểm thử |
-| Thông báo trước | Link relation tới tài liệu | Cho client biết chính sách và cách migration |
-| Đánh dấu deprecated | Header Deprecation | Ngừng khuyến khích tích hợp mới, theo dõi client |
-| Giai đoạn chuyển đổi | Deprecation, Sunset và link successor | Hỗ trợ migration, đo lưu lượng còn dùng API cũ |
-| Trước sunset | Nhắc lại mốc retirement và hỗ trợ | Xác nhận client đã chuyển đổi |
-| Sau sunset | Hành vi endpoint theo chính sách | Trả status/redirect phù hợp và duy trì tài liệu lịch sử |
+| Preparation | Deprecation and sunset policy | Finalize replacement version, documentation, and tests |
+| Advance notice | Link relations to documentation | Inform clients of policy and migration path |
+| Marked deprecated | `Deprecation` header | Discourage new integrations, track clients |
+| Transition window | `Deprecation`, `Sunset`, and successor links | Support migration, measure remaining legacy API traffic |
+| Before sunset | Reiterate retirement milestone and support | Confirm clients have migrated |
+| After sunset | Endpoint behavior per policy | Return appropriate status/redirect and preserve historical docs |
 
-Khoảng thời gian giữa deprecation và sunset phụ thuộc vào mức độ ảnh hưởng, số lượng client, chu kỳ phát hành của người tiêu thụ và khả năng hỗ trợ song song.
+The interval between deprecation and sunset depends on impact severity, number of clients, consumer release cycles, and capacity for parallel support.
 
-### 9.1. Tài liệu deprecation cần có gì?
+### 9.1. What should deprecation documentation contain?
 
-Một trang tài liệu được liên kết bằng relation `deprecation` nên giải thích:
+A documentation page linked via the `deprecation` relation should explain:
 
-- Resource hoặc nhóm resource nào bị deprecated.
-- Ngày deprecation và phạm vi áp dụng.
-- Lý do thay đổi.
-- API hoặc resource thay thế.
-- Những khác biệt về URI, method, media type và payload.
-- Các bước migration và ví dụ request/response.
-- Những thay đổi cần thực hiện ở authentication, pagination hoặc error handling.
-- Kênh hỗ trợ và lịch ngừng phục vụ.
+- Which resource or resource group is deprecated.
+- Deprecation date and scope.
+- Reason for the change.
+- Replacement API or resource.
+- Differences in URI, HTTP method, media types, and payloads.
+- Migration steps and request/response examples.
+- Required changes to authentication, pagination, or error handling.
+- Support channels and retirement schedule.
 
-### 9.2. Tài liệu sunset policy cần có gì?
+### 9.2. What should sunset policy documentation contain?
 
-Tài liệu được liên kết bằng relation `sunset` nên giải thích:
+Documentation linked via the `sunset` relation should explain:
 
-- Chính sách xác định resource nào sẽ sunset.
-- Cách công bố hoặc cập nhật ngày sunset.
-- Hành vi dự kiến sau ngày sunset.
-- Có redirect, `410 Gone` hay một cách xử lý khác không.
-- Quy trình yêu cầu gia hạn hoặc ngoại lệ nếu có.
-- Cách client xác nhận migration đã thành công.
+- Policy determining which resources will be sunset.
+- How sunset dates are published or updated.
+- Expected behavior after the sunset date.
+- Whether there will be a redirect, `410 Gone`, or another behavior.
+- Process for requesting extensions or exceptions, if any.
+- How clients can verify their migration succeeded.
 
-Không nên đưa thông tin nhạy cảm hoặc chi tiết vận hành nội bộ vào tài liệu công khai nếu client không cần biết.
+Do not include sensitive data or internal operational details in public documentation if clients do not need to know them.
 
-### 9.3. Theo dõi mức sử dụng của client
+### 9.3. Monitoring client usage
 
-Trong giai đoạn deprecated, nhà cung cấp nên theo dõi:
+During the deprecation period, the provider should monitor:
 
-- Request còn đến từ phiên bản API cũ.
-- Client hoặc API key nào còn sử dụng.
-- Endpoint cũ nào có lưu lượng cao.
-- Tỷ lệ lỗi khi client thử phiên bản mới.
-- Các dependency hoặc webhook còn trỏ tới URI cũ.
+- Requests still arriving at the legacy API version.
+- Which clients or API keys are still calling it.
+- Which legacy endpoints have high traffic.
+- Error rates when clients try the new version.
+- Dependencies or webhooks still pointing to old URIs.
 
-Có thể dùng metrics và log đã loại bỏ dữ liệu nhạy cảm để hỗ trợ quyết định sunset. Không nên dựa vào header thông báo mà giả định mọi client đã nhận hoặc xử lý nó.
+Sanitized metrics and logs (with sensitive data stripped) can inform sunset decisions. Never assume every client has received or acted on notification headers simply because they were sent.
 
-## 10. Phạm vi áp dụng của thông báo
+## 10. Scope of Notifications
 
-Theo mặc định, header `Deprecation` và `Sunset` áp dụng cho resource được xác định bởi response đang mang header đó. Không được mặc định rằng một header trên một endpoint tự động áp dụng cho toàn bộ API.
+By default, `Deprecation` and `Sunset` headers apply to the resource identified by the response carrying those headers. Do not assume a header on one endpoint automatically applies to the entire API.
 
-Ví dụ:
+Example:
 
 ~~~http
 GET /v1/orders/42
 Deprecation: @1798761600
 ~~~
 
-Thông báo này theo nghĩa chuẩn áp dụng cho resource trong ngữ cảnh response. Nếu nhà cung cấp muốn nó đại diện cho toàn bộ phiên bản `v1`, chính sách phải mô tả rõ phạm vi mở rộng đó và công bố ở nơi client có thể khám phá.
+Under standard semantics, this notification applies to the resource in the response context. If the provider wants it to represent the entire `v1` version, the policy must explicitly describe that broader scope and be published where clients can discover it.
 
-Một entry point hoặc trang profile của API có thể liên kết tới tài liệu chính sách:
+An API entry point or profile page can link to the policy documentation:
 
 ~~~http
 Link: <https://developer.example.com/api-lifecycle/v1>; rel="deprecation"; type="text/html"
 ~~~
 
-Những client không biết quy tắc mở rộng phạm vi vẫn chỉ diễn giải header theo nghĩa chuẩn: resource đang trả response đã được đánh dấu deprecated.
+Clients unaware of the broader-scope convention will still interpret the header per standard semantics: the resource returning the response has been marked deprecated.
 
-### 10.1. Phải giữ thông báo nhất quán qua proxy và gateway
+### 10.1. Keep notifications consistent across proxies and gateways
 
-Nếu API chạy sau API gateway, reverse proxy hoặc CDN, hãy kiểm tra các thành phần này có giữ nguyên header `Deprecation`, `Sunset` và `Link` hay không.
+If the API runs behind an API gateway, reverse proxy, or CDN, verify whether those components preserve `Deprecation`, `Sunset`, and `Link` headers.
 
-Một số cấu hình gateway có thể loại bỏ header không nằm trong allowlist. Khi đó client gọi trực tiếp backend thấy thông báo nhưng client gọi qua public gateway lại không thấy.
+Some gateway configurations strip headers not in an allowlist. When that happens, clients calling the backend directly see the notifications, while clients calling through the public gateway do not.
 
-Cần kiểm thử ở đường đi thực tế mà client sử dụng, không chỉ kiểm tra controller unit test.
+Test along the real path clients use, not only in controller unit tests.
 
-### 10.2. CORS và JavaScript client
+### 10.2. CORS and JavaScript clients
 
-Đối với client chạy trong browser và gọi API khác origin, JavaScript không mặc nhiên đọc được mọi response header. Nếu client cần đọc `Deprecation` hoặc `Sunset`, CORS policy cần expose các header đó:
+For browser-based clients calling a cross-origin API, JavaScript cannot read all response headers by default. If clients need to read `Deprecation` or `Sunset`, the CORS policy must expose those headers:
 
 ~~~http
 Access-Control-Expose-Headers: Deprecation, Sunset, Link
 ~~~
 
-Ví dụ cấu hình Spring MVC:
+Example Spring MVC configuration:
 
 ~~~java
 @Configuration
@@ -826,7 +826,7 @@ class CorsConfiguration implements WebMvcConfigurer {
 }
 ~~~
 
-Import:
+Imports:
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -834,72 +834,71 @@ import org.springframework.web.servlet.config.annotation.CorsRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 ~~~
 
-Chỉ expose header không thay thế cấu hình CORS cho origin, method và credential. Hãy giữ danh sách origin phù hợp với ứng dụng.
+Exposing headers alone does not replace CORS configuration for origins, methods, and credentials. Keep the allowed origins list appropriate for your application.
 
-## 11. Những sai lầm thường gặp
+## 11. Common Pitfalls
 
-| Sai lầm | Hệ quả | Cách xử lý |
+| Pitfall | Consequence | How to fix |
 |---|---|---|
-| Coi deprecation là thời điểm tắt endpoint | Client hiểu sai vòng đời | Tách ngày deprecation và sunset |
-| Dùng HTTP-date cho Deprecation | Header sai cú pháp RFC 9745 | Dùng Structured Field Date dạng `@epoch-seconds` |
-| Dùng ISO-8601 cho Sunset | Header sai cú pháp HTTP-date | Dùng ngày HTTP với GMT |
-| Sunset sớm hơn Deprecation | Hai mốc vòng đời mâu thuẫn | Validate thứ tự thời gian |
-| Coi Sunset là cam kết tuyệt đối | Client có thể lên kế hoạch sai | Mô tả đây là tín hiệu dự kiến |
-| Cho rằng Sunset bắt buộc trả 410 Gone | Client dựa vào status chưa được cam kết | Công bố hành vi sau sunset trong policy |
-| Dùng relation deprecation để trỏ endpoint mới | Client hiểu sai target | Dùng successor-version cho phiên bản kế nhiệm |
-| Không có tài liệu migration | Client biết API cũ sắp nghỉ nhưng không biết cách chuyển | Công bố deprecation documentation |
-| Gắn header cho toàn ứng dụng | Resource không liên quan bị đánh dấu sai | Xác định phạm vi theo resource hoặc version |
-| Hard-code ngày ở từng controller | Các endpoint phát ngày không nhất quán | Quản lý lifecycle metadata tập trung |
-| Gateway loại bỏ header | Client không nhận được thông báo | Kiểm thử response qua gateway |
-| Browser không đọc được header | Client JavaScript không phát hiện deprecation | Expose header qua CORS |
-| Dùng Sunset như cache expiration | Sai chính sách cache | Quản lý cache và lifecycle riêng |
+| Treating deprecation as the endpoint shutdown date | Clients misunderstand the lifecycle | Separate deprecation and sunset dates |
+| Using HTTP-date for `Deprecation` | Header violates RFC 9745 syntax | Use Structured Field Date `@epoch-seconds` format |
+| Using ISO-8601 for `Sunset` | Header violates HTTP-date syntax | Use HTTP-date in GMT |
+| Setting Sunset earlier than Deprecation | Contradictory lifecycle milestones | Validate chronological ordering |
+| Treating Sunset as an absolute guarantee | Clients may plan around false assumptions | Document it as an expected signal |
+| Assuming Sunset requires returning `410 Gone` | Clients rely on an unguaranteed status code | Document post-sunset behavior in policy |
+| Using the `deprecation` relation to point to the new endpoint | Clients misinterpret the target | Use `successor-version` for the replacement version |
+| Lacking migration documentation | Clients know the old API is retiring but not how to migrate | Publish deprecation documentation |
+| Applying headers globally to the whole application | Unrelated resources are falsely marked | Scope headers by resource or version |
+| Hard-coding dates in each controller | Endpoints emit inconsistent dates | Centralize lifecycle metadata management |
+| Gateway strips headers | Clients never receive notifications | Test responses through the gateway |
+| Browser cannot read headers | JavaScript clients miss deprecation signals | Expose headers via CORS |
+| Using Sunset as cache expiration | Incorrect caching policy | Manage caching and lifecycle separately |
 
-## 12. Checklist review trước khi phát hành thông báo
+## 12. Pre-Release Notification Review Checklist
 
-### Ngữ nghĩa và ngày tháng
+### Semantics and dates
 
-- [ ] Đã xác định resource hoặc nhóm resource bị deprecated.
-- [ ] Ngày Deprecation phản ánh đúng mốc đánh dấu deprecated.
-- [ ] Header Deprecation dùng Structured Field Date dạng `@epoch-seconds`.
-- [ ] Header Sunset dùng HTTP-date với GMT.
-- [ ] Ngày Sunset không sớm hơn ngày Deprecation.
-- [ ] Không công bố ngày sunset giả định khi lịch retirement chưa được xác định.
-- [ ] Tài liệu nói rõ Sunset là thời điểm dự kiến, không phải bảo đảm.
+- [ ] Deprecated resource or resource group is clearly identified.
+- [ ] `Deprecation` date accurately reflects the deprecation milestone.
+- [ ] `Deprecation` header uses Structured Field Date `@epoch-seconds` syntax.
+- [ ] `Sunset` header uses HTTP-date with `GMT`.
+- [ ] `Sunset` date is not earlier than the `Deprecation` date.
+- [ ] No placeholder sunset date is published before retirement schedule is finalized.
+- [ ] Documentation clarifies that `Sunset` is an expected time, not a guarantee.
 
-### Hypermedia và tài liệu
+### Hypermedia and documentation
 
-- [ ] Relation `deprecation` trỏ tới tài liệu deprecation.
-- [ ] Relation `sunset` trỏ tới chính sách sunset.
-- [ ] Relation `successor-version` trỏ tới resource thay thế phù hợp.
-- [ ] URI trong HTTP Link header và HAL body nhất quán.
-- [ ] Tài liệu migration có ví dụ request/response và khác biệt cần xử lý.
+- [ ] `deprecation` relation points to deprecation documentation.
+- [ ] `sunset` relation points to the sunset policy.
+- [ ] `successor-version` relation points to the appropriate replacement resource.
+- [ ] URIs in HTTP `Link` headers and HAL bodies are consistent.
+- [ ] Migration guide includes request/response examples and differences to handle.
 
-### Triển khai và kiểm thử
+### Implementation and testing
 
-- [ ] Controller hoặc lifecycle component phát đúng header.
-- [ ] Có test kiểm tra cú pháp và giá trị ngày.
-- [ ] Có test kiểm tra thứ tự Deprecation/Sunset.
-- [ ] Có test cho link relation và response body.
-- [ ] Gateway và CDN giữ các header cần thiết.
-- [ ] CORS expose header nếu browser client cần đọc.
-- [ ] Metrics có thể nhận diện client còn sử dụng API cũ.
-- [ ] Hành vi sau sunset đã được công bố.
+- [ ] Controller or lifecycle component emits the expected headers.
+- [ ] Tests verify date syntax and values.
+- [ ] Tests verify `Deprecation`/`Sunset` chronological order.
+- [ ] Tests cover link relations and response bodies.
+- [ ] Gateways and CDNs preserve required headers.
+- [ ] CORS exposes headers if browser clients need to read them.
+- [ ] Metrics can identify clients still calling the old API.
+- [ ] Post-sunset behavior has been documented.
 
-## 13. Kết luận
+## 13. Conclusion
 
-Thông báo deprecation và sunset giúp client có thời gian chuyển đổi trước khi một API cũ ngừng phục vụ. `Deprecation` theo RFC 9745 cho biết thời điểm resource được đánh dấu deprecated và dùng Structured Field Date dạng `@epoch-seconds`. `Sunset` theo RFC 8594 thông báo thời điểm resource dự kiến trở nên không phản hồi và dùng HTTP-date. Khi sử dụng cả hai, Sunset không được sớm hơn Deprecation.
+Deprecation and sunset notifications give clients time to migrate before an old API stops responding. `Deprecation` per RFC 9745 indicates when a resource is or will be marked deprecated using Structured Field Date `@epoch-seconds` syntax. `Sunset` per RFC 8594 announces when a resource is expected to become unresponsive using HTTP-date. When both are present, Sunset must not be earlier than Deprecation.
 
-Trong Spring HATEOAS, có thể công bố tài liệu deprecation, chính sách sunset và phiên bản kế nhiệm bằng các link relation tương ứng. Spring MVC có thể trả các header qua `ResponseEntity`, còn MockMvc giúp kiểm tra cú pháp, ngày, link và hành vi response. Một thông báo hữu ích cần đi cùng tài liệu migration, phạm vi áp dụng rõ ràng, chính sách sau sunset và khả năng quan sát client còn sử dụng phiên bản cũ. Nhờ đó, việc retirement trở thành một phần có thể dự đoán của hợp đồng API thay vì một lần tắt endpoint bất ngờ.
+In Spring HATEOAS, you can publish deprecation documentation, sunset policies, and successor versions using the corresponding link relations. Spring MVC can return these headers via `ResponseEntity`, and MockMvc verifies syntax, dates, links, and response behavior. Useful notifications must be paired with migration guides, clear scope, post-sunset policies, and visibility into clients still using older versions. That turns retirement into a predictable part of the API contract rather than a sudden endpoint shutdown.
 
-## Tài liệu tham khảo
+## References
 
-- [RFC 9745 — The Deprecation HTTP Response Header Field](https://www.rfc-editor.org/rfc/rfc9745.html): cú pháp Structured Field Date, relation `deprecation`, mối quan hệ giữa Deprecation và Sunset.
-- [RFC 8594 — The Sunset HTTP Header Field](https://www.rfc-editor.org/rfc/rfc8594.html): header Sunset, định dạng HTTP-date, relation `sunset`, phạm vi và các lưu ý về tính dự kiến.
-- [RFC 9651 — Structured Field Values for HTTP](https://www.rfc-editor.org/rfc/rfc9651.html): kiểu Date được sử dụng bởi header Deprecation.
-- [RFC 8288 — Web Linking](https://www.rfc-editor.org/rfc/rfc8288.html): cú pháp HTTP Link header và link relation.
-- [Spring Framework — ResponseEntity](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-methods/responseentity.html): tạo response có status, headers và body.
-- [Spring HATEOAS API — Link](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/Link.html): `withDeprecation(String)`, `getDeprecation()` và cách tạo link.
-- [Spring HATEOAS API — LinkRelation](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/LinkRelation.html): tạo relation bằng `LinkRelation.of(String)`.
-- [Spring HATEOAS — IanaLinkRelations API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/IanaLinkRelations.html): các relation chuẩn được Spring HATEOAS cung cấp dưới dạng hằng số.
-- [JSON Hypertext Application Language (HAL), Internet-Draft](https://datatracker.ietf.org/doc/html/draft-kelly-json-hal): thuộc tính `deprecation` tùy chọn trong HAL Link Object (tài liệu Internet-Draft, không phải RFC).
-
+- [RFC 9745 — The Deprecation HTTP Response Header Field](https://www.rfc-editor.org/rfc/rfc9745.html): Structured Field Date syntax, `deprecation` relation, and relationship between Deprecation and Sunset.
+- [RFC 8594 — The Sunset HTTP Header Field](https://www.rfc-editor.org/rfc/rfc8594.html): `Sunset` header, HTTP-date format, `sunset` relation, scope, and advisory nature.
+- [RFC 9651 — Structured Field Values for HTTP](https://www.rfc-editor.org/rfc/rfc9651.html): Date type used by the `Deprecation` header.
+- [RFC 8288 — Web Linking](https://www.rfc-editor.org/rfc/rfc8288.html): HTTP `Link` header syntax and link relations.
+- [Spring Framework — ResponseEntity](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-methods/responseentity.html): building responses with status, headers, and body.
+- [Spring HATEOAS API — Link](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/Link.html): `withDeprecation(String)`, `getDeprecation()`, and constructing links.
+- [Spring HATEOAS API — LinkRelation](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/LinkRelation.html): creating relations via `LinkRelation.of(String)`.
+- [Spring HATEOAS — IanaLinkRelations API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/IanaLinkRelations.html): standard relations exposed as constants by Spring HATEOAS.
+- [JSON Hypertext Application Language (HAL), Internet-Draft](https://datatracker.ietf.org/doc/html/draft-kelly-json-hal): optional `deprecation` property on HAL Link Objects (Internet-Draft document, not an RFC).

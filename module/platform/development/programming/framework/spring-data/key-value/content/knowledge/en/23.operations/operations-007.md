@@ -1,12 +1,12 @@
-# Cách ly dữ liệu theo nhóm sử dụng và giới hạn bảo mật của keyspace
+# Data Isolation by Usage Group and Security Limits of Keyspaces
 
-Trong Spring Data KeyValue, **keyspace** là vùng namespace dùng để nhóm entity cùng loại hoặc cùng mục đích lưu trữ. Entity có thể khai báo keyspace bằng `@KeySpace`, sau đó được thao tác qua `KeyValueTemplate`, `KeyValueOperations` hoặc repository. Keyspace giúp tổ chức dữ liệu và tránh trộn các nhóm entity, nhưng bản thân nó không phải cơ chế xác thực, phân quyền hay mã hóa.
+In Spring Data KeyValue, a **keyspace** is a namespace used to group entities of the same type or storage purpose. An entity can declare a keyspace with `@KeySpace` and then be manipulated via `KeyValueTemplate`, `KeyValueOperations`, or repositories. Keyspaces help organize data and avoid mixing entity groups, but by themselves they are not authentication, authorization, or encryption mechanisms.
 
-Với module `SPRING_DATA_KEY_VALUE`, dữ liệu thường được lưu trong Map adapter khi học tập và thử nghiệm; adapter khác có thể kết nối một store bên ngoài. Dù dùng adapter nào, ứng dụng vẫn phải kiểm soát ai được đọc, tạo, cập nhật hoặc xóa dữ liệu. Đặc biệt với ứng dụng nhiều tenant, việc lọc theo tenant phải xuất hiện ở mọi đường truy cập dữ liệu, kể cả khi gọi trực tiếp `KeyValueTemplate`.
+With the `SPRING_DATA_KEY_VALUE` module, data is commonly stored in the Map adapter during learning and testing; other adapters may connect to an external store. Regardless of the adapter used, the application must still control who is allowed to read, create, update, or delete data. Especially in multi-tenant applications, tenant filtering must be present on every data-access path, including direct calls to `KeyValueTemplate`.
 
-## 1. Keyspace dùng để nhóm dữ liệu
+## 1. Keyspaces Group Data
 
-Keyspace là tên vùng lưu trữ mà adapter dùng để phân biệt các nhóm entity. Một entity có thể khai báo keyspace tường minh:
+A keyspace is the storage region name an adapter uses to distinguish groups of entities. An entity can declare its keyspace explicitly:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -36,7 +36,7 @@ public class Product {
 }
 ```
 
-`@KeySpace("products")` xác định namespace của `Product`; `@Id` xác định khóa của từng entity trong namespace đó. Một entity khác có thể dùng keyspace riêng:
+`@KeySpace("products")` defines the namespace of `Product`; `@Id` identifies each entity's key within that namespace. Another entity can use its own keyspace:
 
 ```java
 @KeySpace("audit-events")
@@ -49,41 +49,41 @@ public class AuditEvent {
 }
 ```
 
-Việc tách `products` và `audit-events` giúp tổ chức dữ liệu theo loại và vòng đời. Ví dụ, dữ liệu sản phẩm có thể được cập nhật thường xuyên, còn audit event cần chính sách lưu giữ và truy cập riêng.
+Separating `products` and `audit-events` organizes data by type and lifecycle. For example, product data may be updated frequently, whereas audit events require separate retention and access policies.
 
-Keyspace có thể được dùng để phân chia:
+Keyspaces can be used to separate:
 
-- Nhóm entity theo loại nghiệp vụ.
-- Dữ liệu có vòng đời hoặc chính sách retention khác nhau.
-- Dữ liệu tạm và dữ liệu cần lưu giữ lâu hơn, nếu adapter/store hỗ trợ cấu hình riêng.
-- Các vùng dữ liệu có query pattern hoặc kích thước khác nhau.
+- Entity groups by business domain.
+- Data with different lifecycles or retention policies.
+- Temporary data and longer-lived data, if the adapter/store supports separate configuration.
+- Data regions with different query patterns or sizes.
 
-Không nên tạo keyspace theo mọi giá trị do client gửi. Tên keyspace là một phần của cấu hình/mapping; nếu cần phân vùng theo tenant, phải thiết kế rõ cách routing và giới hạn của adapter.
+Do not create a keyspace from arbitrary client-supplied values. A keyspace name is part of configuration/mapping; if partitioning by tenant is needed, explicitly design routing and verify adapter limits.
 
-## 2. Keyspace không phải ranh giới bảo mật
+## 2. Keyspaces Are Not Security Boundaries
 
-Một keyspace giúp phân loại dữ liệu, nhưng không tự trả lời các câu hỏi:
+A keyspace helps categorize data, but it does not by itself answer:
 
-- Người dùng hiện tại có quyền đọc entity này không?
-- Người dùng có thuộc tenant sở hữu entity không?
-- Vai trò hiện tại có được phép cập nhật hoặc xóa dữ liệu không?
-- Request có được phép truy cập keyspace `audit-events` không?
+- Is the current user allowed to read this entity?
+- Does the user belong to the tenant that owns the entity?
+- Is the current role permitted to update or delete the data?
+- Is the request allowed to access the `audit-events` keyspace?
 
-Các quyết định này thuộc về xác thực và phân quyền của ứng dụng hoặc store. `@KeySpace` không tự tạo ACL, không kiểm tra principal và không mã hóa dữ liệu.
+These decisions belong to application or store authentication and authorization. `@KeySpace` does not automatically create ACLs, check principals, or encrypt data.
 
-Sơ đồ ranh giới trách nhiệm:
+Responsibility boundary diagram:
 
 ```text
 HTTP request
     |
     v
-Authentication: ai đang gọi?
+Authentication: who is calling?
     |
     v
-Authorization: được phép làm gì?
+Authorization: what are they allowed to do?
     |
     v
-Tenant scope: dữ liệu thuộc tenant nào?
+Tenant scope: which tenant does the data belong to?
     |
     v
 Service / repository policy
@@ -95,24 +95,24 @@ KeyValueTemplate / KeyValueOperations
 Keyspace + KeyValueAdapter + store
 ```
 
-Nếu controller hoặc service gọi `repository.findAll()` rồi trả toàn bộ kết quả, keyspace không tự lọc theo người dùng. Nếu một bean có quyền truy cập `KeyValueOperations`, bean đó có thể thao tác trực tiếp trên dữ liệu mà không đi qua các quy tắc tenant trong một service khác. Vì vậy, cần kiểm soát cả nơi cấp quyền truy cập vào repository/template.
+If a controller or service calls `repository.findAll()` and returns all results, the keyspace does not automatically filter by user. If a bean has access to `KeyValueOperations`, that bean can operate directly on data without going through tenant rules in another service. Therefore, control where access to repositories/templates is granted as well.
 
-## 3. Các mô hình cách ly dữ liệu
+## 3. Data Isolation Models
 
-Có nhiều mức cách ly; chọn theo yêu cầu bảo mật, quy mô tenant và khả năng của adapter.
+There are multiple isolation levels; choose based on security requirements, tenant scale, and adapter capabilities.
 
-| Mô hình | Cách tổ chức | Phù hợp khi | Giới hạn |
+| Model | Organization | Suitable when | Limitations |
 |---|---|---|---|
-| Chung keyspace, có `tenantId` | Entity có tenant property; query luôn lọc tenant | Nhiều tenant, dữ liệu cùng schema và chia sẻ adapter | Mọi đường truy cập phải áp dụng tenant filter |
-| Chung keyspace, ID ghép tenant | ID lưu trữ chứa tenant ID và entity ID | Muốn tra cứu theo ID có phạm vi tenant rõ ràng | Cần chuẩn hóa cách tạo ID và vẫn kiểm tra quyền ở service |
-| Keyspace/store riêng theo nhóm | Entity hoặc adapter dùng namespace riêng | Nhóm dữ liệu có vòng đời/chính sách khác nhau | Keyspace tĩnh theo entity không tự thay đổi theo request tenant |
-| Store hoặc namespace vật lý riêng từng tenant | Mỗi tenant có adapter/database/namespace riêng | Yêu cầu cách ly cao hoặc có chính sách vận hành riêng | Tăng chi phí vận hành và cần routing chính xác |
+| Shared keyspace, with `tenantId` | Entity has a tenant property; queries always filter by tenant | Many tenants, same schema, shared adapter | Every access path must apply the tenant filter |
+| Shared keyspace, tenant-prefixed ID | Storage ID includes tenant ID and entity ID | Clear tenant-scoped ID lookups are desired | ID construction must be standardized and service checks are still required |
+| Separate keyspace/store per usage group | Entities or adapters use separate namespaces | Data groups have different lifecycles/policies | Static per-entity keyspaces do not change dynamically per request tenant |
+| Separate physical store or namespace per tenant | Each tenant has its own adapter/database/namespace | Strong isolation or separate operational policies required | Increases operational cost and requires accurate routing |
 
-Các mô hình có thể kết hợp. Ví dụ, ứng dụng dùng store riêng cho nhóm tenant lớn, trong mỗi store vẫn dùng `tenantId` và ID ghép để bảo vệ truy cập ở tầng ứng dụng.
+Models can be combined. For instance, an application might use dedicated stores for large tenant groups while still using `tenantId` and composite IDs inside each store for application-level access protection.
 
-## 4. Chung keyspace: lưu tenantId cùng entity
+## 4. Shared Keyspace: Storing tenantId on Each Entity
 
-Một cách phổ biến là lưu nhiều tenant trong cùng keyspace nhưng ghi tenant sở hữu vào mỗi entity:
+A common approach is storing multiple tenants in the same keyspace while recording the owning tenant on each entity:
 
 ```java
 @KeySpace("tenant-products")
@@ -147,7 +147,7 @@ public class TenantProduct {
 }
 ```
 
-Repository khai báo query luôn có tenant trong điều kiện:
+The repository declares queries that always include tenant in the condition:
 
 ```java
 import java.util.List;
@@ -169,13 +169,13 @@ public interface TenantProductRepository
 }
 ```
 
-Ví dụ này dùng `List` cho query theo `productId` để không ngầm giả định dữ liệu đã có ràng buộc duy nhất. Nếu nghiệp vụ bảo đảm mỗi tenant chỉ có một sản phẩm với `productId` đó, có thể đổi sang kiểu trả về đơn trị và bổ sung cơ chế bảo vệ uniqueness tương ứng.
+This example uses `List` for the `productId` query so it does not implicitly assume uniqueness is already enforced. If business rules guarantee each tenant has only one product with that `productId`, you can switch to a single-value return type and add a corresponding uniqueness safeguard.
 
-Khi đọc danh sách theo category, luôn truyền tenant ID vào query. Một phương thức `findByCategory(category)` không có tenant filter sẽ có nguy cơ trả dữ liệu của nhiều tenant.
+When reading a list by category, always pass the tenant ID into the query. A `findByCategory(category)` method without a tenant filter risks returning data across multiple tenants.
 
-## 5. Ghép tenant ID vào khóa lưu trữ
+## 5. Embedding the Tenant ID in the Storage Key
 
-Với thao tác đọc một entity theo ID, `CrudRepository.findById(id)` là phương thức dành riêng cho khóa định danh. Nó không tự thêm điều kiện `tenantId`. Có thể tạo khóa lưu trữ bao gồm tenant ID:
+For reading a single entity by ID, `CrudRepository.findById(id)` is the dedicated key-lookup method. It does not automatically add a `tenantId` condition. You can build a storage key that includes the tenant ID:
 
 ```java
 public final class TenantKeys {
@@ -184,15 +184,15 @@ public final class TenantKeys {
     }
 
     public static String productKey(String tenantId, String productId) {
-        // Ví dụ giả định hai thành phần đã chuẩn hóa và không chứa dấu ':'.
+        // Example assumes both components are normalized and do not contain ':'.
         return tenantId + ":" + productId;
     }
 }
 ```
 
-Nếu thành phần có thể chứa dấu phân cách, hãy dùng encoding không nhập nhằng hoặc biểu diễn có độ dài; không ghép chuỗi tùy tiện rồi giả định hai cặp giá trị khác nhau luôn tạo ra hai khóa khác nhau.
+If components can contain the delimiter, use an unambiguous encoding or length-prefixed representation; never concatenate strings arbitrarily and assume two distinct pairs always produce two distinct keys.
 
-Service lấy tenant từ ngữ cảnh xác thực, không lấy tenant ID tùy ý từ body:
+The service obtains the tenant from the authenticated context, not arbitrarily from the request body:
 
 ```java
 public interface CurrentTenant {
@@ -226,7 +226,7 @@ public class TenantProductService {
         TenantProduct product = repository.findById(storageKey)
                 .orElseThrow(() -> new ProductNotFoundException(productId));
 
-        // Kiểm tra phòng vệ nếu dữ liệu cũ hoặc mapping khóa bị sai.
+        // Defensive check in case legacy data or key mapping is wrong.
         if (!tenantId.equals(product.getTenantId())) {
             throw new ProductNotFoundException(productId);
         }
@@ -253,13 +253,13 @@ public class TenantProductService {
 }
 ```
 
-`CurrentTenant` là abstraction của ứng dụng; implementation có thể đọc tenant claim đã được xác minh từ security principal hoặc một tenant context được thiết lập sau authentication. Không tin tenant ID do client tự gửi nếu chưa xác minh người gọi được phép đại diện cho tenant đó.
+`CurrentTenant` is an application abstraction; its implementation can read a verified tenant claim from the security principal or a tenant context established after authentication. Do not trust a client-supplied tenant ID without verifying the caller is permitted to act for that tenant.
 
-ID ghép giúp `findById` truy cập đúng khóa theo tenant. Điều kiện kiểm tra `tenantId` trên entity là lớp phòng vệ bổ sung, hữu ích khi dữ liệu cũ hoặc code tạo khóa sai. Nó không thay thế authorization và không bảo vệ các query khác nếu query không có tenant filter.
+Composite IDs allow `findById` to hit the exact tenant-scoped key. The `tenantId` check on the entity is an extra defensive layer, helpful when legacy data or key-generation code is buggy. It does not replace authorization and does not protect other queries if those queries lack a tenant filter.
 
-## 6. Bọc repository để tránh bỏ quên tenant filter
+## 6. Wrapping Repositories to Avoid Missing Tenant Filters
 
-Nếu controller, batch job và nhiều service đều gọi trực tiếp repository, mỗi nơi có thể quên điều kiện tenant. Nên đặt repository phía sau một service hoặc gateway có API tenant-aware:
+If controllers, batch jobs, and multiple services all call a repository directly, any caller might forget the tenant condition. Place the repository behind a service or gateway exposing a tenant-aware API:
 
 ```java
 public interface ProductCatalog {
@@ -270,78 +270,78 @@ public interface ProductCatalog {
 }
 ```
 
-Implementation của `ProductCatalog` luôn lấy tenant từ `CurrentTenant`, tạo storage key đúng cách và dùng các query có tenant filter. Controller chỉ inject `ProductCatalog`, không inject `TenantProductRepository` hoặc `KeyValueTemplate` trực tiếp.
+The `ProductCatalog` implementation always obtains the tenant from `CurrentTenant`, constructs storage keys properly, and uses tenant-filtered queries. Controllers inject only `ProductCatalog`, not `TenantProductRepository` or `KeyValueTemplate` directly.
 
-Với batch job hoặc message consumer không có HTTP principal, cần một cơ chế tenant context riêng: tenant có thể đến từ message đã xác thực, job partition hoặc danh sách tenant được cấp quyền. Không dùng một tenant mặc định nếu không có danh tính rõ ràng.
+For batch jobs or message consumers without an HTTP principal, establish a dedicated tenant context mechanism: the tenant can come from an authenticated message, job partition, or authorized tenant list. Do not fall back to a default tenant when there is no clear identity.
 
-Nếu một thao tác cần truy cập dữ liệu của nhiều tenant (ví dụ tác vụ quản trị), hãy tạo API riêng, yêu cầu quyền quản trị rõ ràng và ghi audit. Không bỏ tenant filter trong một phương thức dùng chung rồi hy vọng caller luôn truyền tham số đúng.
+If an operation needs to access data across multiple tenants (such as an administrative task), create a separate API, require explicit administrative permissions, and record an audit trail. Never omit the tenant filter in a shared method hoping callers will always pass the right parameter.
 
-## 7. Keyspace tĩnh và cách ly theo tenant
+## 7. Static Keyspaces and Per-Tenant Isolation
 
-`@KeySpace("tenant-products")` gắn tên keyspace với loại entity. Nó không tự biến thành `tenant-products-<tenantId>` theo từng request. Nếu cần namespace vật lý riêng cho từng tenant, phải có routing hoặc adapter/store được thiết kế để chọn namespace theo tenant.
+`@KeySpace("tenant-products")` binds a keyspace name to an entity type. It does not automatically become `tenant-products-<tenantId>` per request. If each tenant needs its own physical namespace, you need routing or an adapter/store designed to select the namespace per tenant.
 
-Một số hướng triển khai có thể gồm:
+Possible implementation approaches include:
 
-- Một adapter/store instance riêng cho từng tenant.
-- Một database hoặc namespace riêng trong store, được chọn qua tenant-aware routing layer.
-- Một adapter tùy biến nhận tenant context đã xác thực và áp dụng namespace tương ứng cho mọi thao tác.
+- A separate adapter/store instance per tenant.
+- A separate database or namespace within the store, selected via a tenant-aware routing layer.
+- A custom adapter that reads the verified tenant context and applies the corresponding namespace to every operation.
 
-Các cách trên là quyết định kiến trúc của ứng dụng và adapter. Cần xác minh adapter có hỗ trợ tạo/chọn namespace, vòng đời connection và cleanup hay không. Không giả định chỉ cần nối tenant ID vào chuỗi `@KeySpace` là Spring Data tự tạo isolation động.
+These approaches are architectural choices for the application and adapter. Verify whether the adapter supports creating/selecting namespaces, connection lifecycles, and cleanup. Never assume that appending a tenant ID to `@KeySpace` causes Spring Data to create dynamic isolation automatically.
 
-Nếu dùng `ThreadLocal` để truyền tenant vào routing layer, phải dọn context sau mỗi request và bảo đảm propagation qua executor/async/reactive boundary. Thiếu cleanup có thể làm request sau dùng nhầm tenant. Với hệ thống reactive, nên dùng context propagation phù hợp thay vì dựa vào thread local thông thường.
+If using `ThreadLocal` to pass the tenant to a routing layer, clean up the context after every request and ensure propagation across executor/async/reactive boundaries. Missing cleanup can cause subsequent requests to use the wrong tenant. In reactive systems, use proper context propagation instead of relying on ordinary thread locals.
 
-## 8. Giới hạn bảo mật khi dùng KeyValueTemplate trực tiếp
+## 8. Security Limits When Using KeyValueTemplate Directly
 
-Repository là một abstraction thuận tiện, nhưng `KeyValueTemplate` và `KeyValueOperations` cho phép thao tác ở mức thấp hơn. Ví dụ:
+Repositories are a convenient abstraction, whereas `KeyValueTemplate` and `KeyValueOperations` allow lower-level operations. For example:
 
 ```java
 Product product = keyValueTemplate.findById(id, Product.class)
         .orElseThrow();
 ```
 
-Đoạn code này chỉ tìm theo ID và entity type. Nó không tự suy ra tenant hiện tại, không kiểm tra quyền của principal và không thêm điều kiện lọc tenant. Nếu dùng trực tiếp template trong service, hãy áp dụng cùng quy tắc tạo khóa hoặc kiểm tra quyền như khi dùng repository.
+This snippet looks up only by ID and entity type. It does not infer the current tenant, check principal permissions, or add a tenant filter. When using the template directly in a service, apply the exact same key-construction or permission-checking rules as with repositories.
 
-Không nên inject `KeyValueTemplate` vào controller để nhận tùy ý keyspace, ID hoặc class name từ request. Caller có thể thử truy cập dữ liệu ngoài phạm vi dự kiến nếu ứng dụng cho phép chọn namespace tùy ý. Hãy giữ template ở tầng persistence/service nội bộ và chỉ công khai các thao tác nghiệp vụ đã được kiểm soát.
+Do not inject `KeyValueTemplate` into controllers to accept arbitrary keyspaces, IDs, or class names from requests. Callers could attempt to access out-of-scope data if the application permits arbitrary namespace selection. Keep templates in the internal persistence/service layer and expose only controlled business operations.
 
-Một quy tắc hữu ích là: mọi đường đọc/ghi phải đi qua một policy boundary. Nếu có nhiều repository hoặc template bean, hãy xác định rõ thành phần nào được phép truy cập từng nhóm dữ liệu và tenant.
+A helpful rule is: every read/write path must cross a policy boundary. When multiple repositories or template beans exist, clearly define which components may access each data group and tenant.
 
-## 9. Kiểm soát truy cập theo nhóm dữ liệu
+## 9. Controlling Access by Data Group
 
-Không phải mọi entity trong ứng dụng đều có cùng độ nhạy. Có thể xác định policy theo nhóm:
+Not every entity in an application has the same sensitivity. You can define policies by group:
 
-| Nhóm dữ liệu | Ví dụ | Kiểm soát nên có |
+| Data group | Example | Recommended controls |
 |---|---|---|
-| Dữ liệu công khai | Danh mục sản phẩm được công bố | Chỉ cho đọc trường đã công khai; kiểm soát quyền ghi |
-| Dữ liệu tenant | Hồ sơ, đơn hàng, cấu hình riêng của tenant | Tenant scope bắt buộc ở mọi query và thao tác theo ID |
-| Dữ liệu nội bộ | Cấu hình vận hành, thông tin tích hợp | Role/service account chuyên biệt, không expose qua API thông thường |
-| Audit/security event | Lịch sử truy cập, thay đổi quyền | Quyền ghi/đọc hạn chế, retention và audit policy riêng |
-| Dữ liệu tạm | Cache hoặc trạng thái phiên | TTL/eviction theo khả năng adapter, không dùng làm nguồn dữ liệu bền vững |
+| Public data | Published product catalog | Allow reading only public fields; control write permissions |
+| Tenant data | Tenant-specific profiles, orders, configs | Mandatory tenant scope on every query and ID operation |
+| Internal data | Operational configs, integration details | Dedicated role/service account; not exposed via regular APIs |
+| Audit/security events | Access history, permission changes | Restricted read/write permissions; separate retention and audit policies |
+| Temporary data | Caches or session state | TTL/eviction per adapter capability; never use as a durable source |
 
-Tên keyspace có thể phản ánh nhóm dữ liệu để dễ vận hành, nhưng không được xem tên keyspace là chính sách quyền. Ví dụ `audit-events` chỉ giúp phân loại; quyền đọc audit vẫn cần được kiểm tra ở service và/hoặc store.
+Keyspace names can reflect data groups for operational clarity, but a keyspace name must never be treated as a permission policy. For example, `audit-events` only aids classification; permission to read audits must still be enforced at the service and/or store.
 
-## 10. Bảo vệ các thao tác CRUD
+## 10. Protecting CRUD Operations
 
-Tenant scope cần được áp dụng cho từng loại thao tác:
+Tenant scoping must be applied to every category of operation:
 
-| Thao tác | Rủi ro nếu thiếu tenant scope | Cách bảo vệ |
+| Operation | Risk without tenant scope | Protection |
 |---|---|---|
-| `findById` | Đọc entity của tenant khác nếu ID đoán được | Dùng ID ghép tenant và xác minh tenant sở hữu |
-| `findAll` | Trả toàn bộ entity của mọi tenant | Không expose trực tiếp; dùng query tenant-aware |
-| `findAllById` | Một tập ID có thể chứa khóa của tenant khác | Tạo khóa theo tenant hiện tại và lọc kết quả |
-| `save` | Ghi đè entity tenant khác nếu dùng ID của họ | Tạo storage key từ tenant hiện tại; kiểm tra quyền update |
-| `deleteById` | Xóa entity ngoài tenant | Dùng khóa tenant-scoped và xác minh quyền sở hữu |
-| Query theo property | Truy vấn trả dữ liệu chéo tenant | Mọi predicate phải bao gồm tenant ID |
-| Bulk operation | Cập nhật/xóa trên phạm vi quá rộng | Yêu cầu tenant filter hoặc quyền quản trị chuyên biệt |
+| `findById` | Reading another tenant's entity if IDs are guessable | Use tenant-prefixed IDs and verify owning tenant |
+| `findAll` | Returning entities from all tenants | Do not expose directly; use tenant-aware queries |
+| `findAllById` | An ID batch could include another tenant's keys | Build keys from current tenant and filter results |
+| `save` | Overwriting another tenant's entity if reusing their ID | Build storage key from current tenant; check update permission |
+| `deleteById` | Deleting an entity outside the tenant | Use tenant-scoped key and verify ownership |
+| Property queries | Query returns cross-tenant data | Every predicate must include tenant ID |
+| Bulk operations | Updating/deleting over too broad a scope | Require tenant filter or dedicated admin permission |
 
-Với thao tác cập nhật, không chỉ kiểm tra tenant của dữ liệu đầu vào. Hãy đọc entity đang tồn tại theo tenant-scoped key, xác minh quyền và sau đó mới cập nhật các field được phép. Không cho client ghi trực tiếp `tenantId` hoặc `storageKey` trong payload.
+For update operations, do not validate only the tenant in the input payload. Load the existing entity by its tenant-scoped key, verify permission, and only then update allowed fields. Never allow clients to overwrite `tenantId` or `storageKey` in the payload.
 
-## 11. Kiểm thử cách ly giữa hai tenant
+## 11. Testing Isolation Between Two Tenants
 
-Một test quan trọng là tạo hai entity có cùng `productId` nhưng thuộc hai tenant khác nhau. Storage key phải khác nhau và query của tenant A không được trả dữ liệu của tenant B.
+An important test creates two entities with the same `productId` belonging to two different tenants. Their storage keys must differ, and tenant A's query must never return tenant B's data.
 
-Ví dụ kiểm thử service với tenant context có thể thay đổi trong test:
+Example of testing a service with a test-mutable tenant context:
 
-Trong test class, tạo một `MutableCurrentTenant` và truyền cùng instance đó vào `TenantProductService` khi khởi tạo service. `repository` là Map-backed `TenantProductRepository` được inject từ test context.
+In the test class, create a `MutableCurrentTenant` and pass that same instance into `TenantProductService` when instantiating the service. `repository` is the Map-backed `TenantProductRepository` injected from the test context.
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -364,7 +364,7 @@ void tenantsMustNotReadEachOthersProducts() {
 }
 ```
 
-Trong test, `currentTenant` có thể là một fake triển khai `CurrentTenant`:
+In tests, `currentTenant` can be a fake implementation of `CurrentTenant`:
 
 ```java
 final class MutableCurrentTenant implements CurrentTenant {
@@ -378,74 +378,74 @@ final class MutableCurrentTenant implements CurrentTenant {
     @Override
     public String requireTenantId() {
         if (tenantId == null) {
-            throw new IllegalStateException("Tenant chưa được thiết lập");
+            throw new IllegalStateException("Tenant is not set");
         }
         return tenantId;
     }
 }
 ```
 
-`currentTenant.set(...)` là API của test fixture; trong ứng dụng thật, tenant phải đến từ security context đã xác thực. Nếu fixture dùng thread local, phải reset tenant trong `@AfterEach` để không rò rỉ sang test khác.
+`currentTenant.set(...)` is a test-fixture API; in the real application, the tenant must come from the authenticated security context. If the fixture uses a thread local, reset the tenant in `@AfterEach` so it does not leak to other tests.
 
-Nên có thêm test âm:
+Add negative tests as well:
 
-- Tenant A không đọc được storage key của tenant B.
-- Query category của tenant A không trả entity tenant B.
-- Tenant A không cập nhật hoặc xóa entity tenant B.
-- Request thiếu tenant identity bị từ chối trước khi truy cập repository.
-- User có tenant đúng nhưng role không đủ vẫn bị từ chối thao tác nhạy cảm.
-- Direct template path không được dùng để bypass policy của service.
+- Tenant A cannot read Tenant B's storage key.
+- Tenant A's category query does not return Tenant B's entities.
+- Tenant A cannot update or delete Tenant B's entities.
+- Requests missing a tenant identity are rejected before touching the repository.
+- Users with the right tenant but insufficient roles are still denied sensitive operations.
+- Direct template paths cannot be used to bypass service policies.
 
-Nếu adapter hỗ trợ namespace riêng, kiểm thử routing để xác nhận tenant A và B đi tới đúng namespace. Nếu production dùng store ngoài, chạy các kiểm thử này trên adapter thật, không chỉ dựa vào Map test.
+If the adapter supports separate namespaces, test routing to confirm tenants A and B route to their respective namespaces. If production uses an external store, run these tests against the real adapter rather than relying solely on Map tests.
 
-## 12. Những lỗi thường gặp
+## 12. Common Mistakes
 
-**Coi keyspace là ACL.** `@KeySpace` phân loại namespace; nó không xác thực hoặc phân quyền người gọi. Thêm authorization ở service/store.
+**Treating keyspaces as ACLs.** `@KeySpace` categorizes namespaces; it does not authenticate or authorize callers. Add authorization in services/stores.
 
-**Dùng `findById` mà không xét tenant.** Phương thức CRUD tìm theo ID của repository, không tự thêm tenant predicate. Dùng khóa ghép hoặc lookup tenant-aware.
+**Using `findById` without considering tenant.** Repository CRUD lookup searches by ID without adding a tenant predicate automatically. Use composite keys or tenant-aware lookups.
 
-**Chỉ lọc tenant ở controller.** Một batch job hoặc service khác có thể gọi repository trực tiếp và bỏ qua filter. Đặt policy ở tầng service/gateway chung.
+**Filtering by tenant only in the controller.** Batch jobs or other services can call repositories directly and skip the filter. Place policy at a shared service/gateway layer.
 
-**Tin tenant ID từ request.** Client có thể sửa tenant ID để thử truy cập dữ liệu người khác. Lấy tenant từ principal/claim đã xác minh và kiểm tra quyền.
+**Trusting tenant IDs from requests.** Clients can alter tenant IDs to probe other users' data. Obtain tenant from the verified principal/claim and enforce permissions.
 
-**Expose `findAll()` hoặc `KeyValueTemplate` trực tiếp.** Các API này có thể đọc phạm vi rộng hơn tenant hiện tại. Không expose chúng qua controller hoặc service công khai.
+**Exposing `findAll()` or `KeyValueTemplate` directly.** These APIs can read beyond the current tenant's scope. Never expose them through controllers or public services.
 
-**Giả định `@KeySpace` thay đổi theo request.** Keyspace mapping của entity không tự biến thành namespace riêng theo tenant. Cần routing/adapter có chủ đích nếu muốn tách namespace vật lý.
+**Assuming `@KeySpace` changes per request.** An entity's keyspace mapping does not automatically become a per-tenant namespace. Intentional routing/adapter support is required to separate physical namespaces.
 
-**Dùng ID ghép không có quy tắc encoding.** Hai cặp thành phần có thể tạo chuỗi trùng nếu delimiter xuất hiện trong dữ liệu. Chuẩn hóa hoặc dùng encoding không nhập nhằng.
+**Using composite IDs without encoding rules.** Two distinct component pairs can collide if the delimiter appears in data. Normalize or use unambiguous encoding.
 
-**Quên tenant scope ở delete hoặc bulk operation.** Một query xóa thiếu tenant predicate có thể ảnh hưởng nhiều tenant. Bắt buộc xác minh phạm vi trước khi thực hiện.
+**Forgetting tenant scope on delete or bulk operations.** A delete query missing a tenant predicate can affect multiple tenants. Always enforce scope verification before execution.
 
-**Để tenant context rò rỉ giữa request.** Thread-local hoặc context tùy biến cần được dọn và truyền đúng qua async/reactive boundary.
+**Leaking tenant context across requests.** Thread-local or custom contexts must be cleared and propagated properly across async/reactive boundaries.
 
-## 13. Quy trình thiết kế keyspace và tenant isolation
+## 13. Design Process for Keyspaces and Tenant Isolation
 
-Khi thiết kế ứng dụng nhiều nhóm dữ liệu hoặc nhiều tenant, hãy đi theo các bước:
+When designing an application with multiple data groups or tenants, follow these steps:
 
-1. Phân loại entity theo nghiệp vụ, độ nhạy, vòng đời và retention.
-2. Đặt keyspace ổn định cho từng nhóm entity; không lấy tên keyspace tùy ý từ client.
-3. Chọn mô hình tenant: chung keyspace có tenant field, ID ghép tenant, hoặc store/namespace riêng.
-4. Xác định tenant identity từ principal hoặc nguồn tin cậy đã xác thực.
-5. Đặt repository sau service/gateway để mọi thao tác đều áp dụng tenant policy.
-6. Bảo vệ `findById`, `findAll`, query methods, update, delete và bulk operation.
-7. Hạn chế bean `KeyValueTemplate`/`KeyValueOperations` ở tầng persistence nội bộ.
-8. Nếu routing namespace động, xác minh adapter hỗ trợ và quản lý tenant context an toàn.
-9. Kiểm thử truy cập chéo tenant, truy cập thiếu quyền và thao tác quản trị.
-10. Xác minh thêm trên adapter production về ACL, encryption, network security, durability và cleanup.
+1. Classify entities by business domain, sensitivity, lifecycle, and retention.
+2. Assign stable keyspaces for each entity group; never take arbitrary keyspace names from clients.
+3. Choose a tenant model: shared keyspace with tenant field, tenant-prefixed ID, or separate store/namespace.
+4. Derive tenant identity from the authenticated principal or trusted source.
+5. Place repositories behind services/gateways so all operations enforce tenant policy.
+6. Protect `findById`, `findAll`, query methods, updates, deletes, and bulk operations.
+7. Restrict `KeyValueTemplate`/`KeyValueOperations` beans to the internal persistence layer.
+8. If routing namespaces dynamically, verify adapter support and manage tenant context safely.
+9. Test cross-tenant access, unauthorized actions, and administrative operations.
+10. Verify production adapters for ACLs, encryption, network security, durability, and cleanup.
 
-## 14. Checklist bảo mật keyspace
+## 14. Keyspace Security Checklist
 
-- [ ] Keyspace được đặt tên cố định theo nhóm entity hoặc mục đích lưu trữ.
-- [ ] Không coi keyspace là cơ chế xác thực, authorization hoặc encryption.
-- [ ] Tenant ID đến từ danh tính đã xác thực, không tin trực tiếp payload.
-- [ ] ID lưu trữ có phạm vi tenant hoặc lookup luôn kiểm tra tenant sở hữu.
-- [ ] Mọi query danh sách đều có tenant predicate.
-- [ ] Update, delete và bulk operation đều giới hạn tenant.
-- [ ] Controller không expose `findAll()` hoặc template API tùy ý.
-- [ ] Quyền truy cập repository/template được giới hạn trong tầng phù hợp.
-- [ ] Tenant context được dọn và truyền đúng qua async/reactive execution.
-- [ ] Có test âm cho truy cập chéo tenant và thao tác thiếu quyền.
-- [ ] Store production có ACL, credential, network protection và encryption phù hợp.
-- [ ] Retention, backup và xóa dữ liệu được xác định theo nhóm sử dụng.
+- [ ] Keyspaces have fixed names aligned with entity groups or storage purposes.
+- [ ] Keyspaces are never treated as authentication, authorization, or encryption mechanisms.
+- [ ] Tenant IDs come from authenticated identity rather than trusting payloads directly.
+- [ ] Storage IDs are tenant-scoped or lookups always verify the owning tenant.
+- [ ] Every list query includes a tenant predicate.
+- [ ] Updates, deletes, and bulk operations are all tenant-scoped.
+- [ ] Controllers do not expose `findAll()` or arbitrary template APIs.
+- [ ] Access to repositories/templates is restricted to the appropriate layer.
+- [ ] Tenant context is cleaned up and propagated properly across async/reactive execution.
+- [ ] Negative tests exist for cross-tenant access and missing permissions.
+- [ ] Production stores have appropriate ACLs, credentials, network protection, and encryption.
+- [ ] Retention, backups, and data deletion are defined per usage group.
 
-Keyspace giúp tổ chức entity và định tuyến thao tác trong key-value store. Ranh giới bảo mật phải được thực thi bằng authentication, authorization, tenant-aware key/query và quyền truy cập store. Khi phân biệt hai vai trò này, ứng dụng có thể tận dụng keyspace để quản lý dữ liệu mà không dựa nhầm vào nó như một cơ chế cách ly người dùng.
+Keyspaces organize entities and route operations in a key-value store. Security boundaries must be enforced through authentication, authorization, tenant-aware keys/queries, and store access controls. By distinguishing these two roles, an application can leverage keyspaces for data organization without mistakenly relying on them as a user isolation mechanism.

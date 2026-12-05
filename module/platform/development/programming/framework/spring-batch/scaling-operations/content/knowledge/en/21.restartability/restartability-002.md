@@ -1,41 +1,41 @@
-# Restart chỉ partition lỗi trong Spring Batch
+# Restarting Only Failed Partitions in Spring Batch
 
-Khi xử lý hàng chục triệu bản ghi, một job có thể chia dữ liệu thành nhiều **partition** và chạy chúng song song trên nhiều luồng hoặc nhiều máy. Nếu ba partition đã xử lý xong nhưng partition thứ tư gặp lỗi, khởi động lại toàn bộ dữ liệu từ đầu vừa tốn tài nguyên vừa có nguy cơ gây tác dụng nghiệp vụ trùng lặp. Với **partitioning** và metadata bền vững của **Spring Batch**, một lần **restart đúng JobInstance** có thể chỉ chạy lại các partition chưa hoàn tất, trong khi giữ nguyên kết quả của những partition đã `COMPLETED`.
+When processing tens of millions of records, a job can split data into multiple **partitions** and run them in parallel across multiple threads or machines. If three partitions have already finished but the fourth fails, restarting the entire dataset from scratch wastes resources and risks causing duplicate business effects. With **partitioning** and persistent metadata in **Spring Batch**, a **restart of the right JobInstance** can rerun only the incomplete partitions while preserving the results of partitions that are already `COMPLETED`.
 
-Bài học thuộc chương **Restartability** của module **SPRING_BATCH_SCALING_OPERATIONS**. Chủ đề gắn với mục tiêu mở rộng workload dữ liệu lớn qua partitioning và phân tán, đồng thời kiểm soát thread safety, retry/restart, nút thắt tài nguyên và cách vận hành job an toàn. Trọng tâm ở đây là **restart chỉ partition lỗi**; việc phục hồi từ checkpoint *bên trong* partition cũng được giải thích để tránh nhầm “chạy lại partition” với “xử lý lại toàn bộ dữ liệu partition”.
+This lesson belongs to the **Restartability** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module. The topic aligns with scaling large data workloads via partitioning and distribution while controlling thread safety, retry/restart, resource bottlenecks, and safe job operations. The focus here is **restarting only failed partitions**; recovering from checkpoints *inside* a partition is also explained to avoid confusing "rerunning a partition" with "reprocessing all data in that partition."
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vai trò của `JobInstance`, `JobExecution`, `StepExecution`, `ExecutionContext` và `JobRepository` đối với restart partition.
-2. Phân biệt restart một **JobInstance cũ** với chạy một **JobInstance mới**.
-3. Mô tả cách `StepExecutionSplitter` chọn những partition cần chạy lại và cách manager tổng hợp trạng thái.
-4. Thiết kế `Partitioner` tạo tên/phạm vi dữ liệu ổn định, dùng reader có checkpoint và writer idempotent.
-5. Kiểm thử lỗi một partition, restart đúng lần chạy và xác minh partition đã thành công không bị thực thi lại.
-6. Xử lý trường hợp khó trong vận hành: thay đổi input, crash đột ngột, remote worker, mất metadata, thay đổi `gridSize` hoặc triển khai phiên bản mã mới.
+1. Explain the roles of `JobInstance`, `JobExecution`, `StepExecution`, `ExecutionContext`, and `JobRepository` in partition restarts.
+2. Distinguish between restarting an **existing JobInstance** and running a **new JobInstance**.
+3. Describe how `StepExecutionSplitter` selects which partitions to rerun and how the manager aggregates status.
+4. Design a `Partitioner` that generates stable partition names/data ranges, using checkpointable readers and idempotent writers.
+5. Test a single-partition failure, restart the exact run, and verify that already-successful partitions are not executed again.
+6. Handle tough operational scenarios: changed inputs, abrupt crashes, remote workers, lost metadata, `gridSize` changes, or deploying a new code version.
 
-## 2. Tình huống thực tế: một partition lỗi, ba partition thành công
+## 2. Real-World Scenario: One Failed Partition, Three Successful Partitions
 
-Job `invoiceImportJob` nhận một snapshot gồm bốn tệp hóa đơn độc lập và chia thành bốn partition:
+The `invoiceImportJob` job takes a snapshot of four independent invoice files and divides them into four partitions:
 
-| Partition logic | Dữ liệu sở hữu | Kết quả JobExecution lần 1 |
+| Logical Partition | Owned Data | JobExecution Run 1 Result |
 | --- | --- | --- |
 | `file-001` | `invoices-001.csv` | `COMPLETED` |
 | `file-002` | `invoices-002.csv` | `COMPLETED` |
-| `file-003` | `invoices-003.csv` | `FAILED` do DB timeout |
+| `file-003` | `invoices-003.csv` | `FAILED` due to DB timeout |
 | `file-004` | `invoices-004.csv` | `COMPLETED` |
 
-Manager step không thể kết luận mọi partition đều thành công, nên job kết thúc `FAILED`. Sau khi xử lý nguyên nhân timeout, vận hành viên **restart cùng JobInstance**:
+The manager step cannot conclude that all partitions succeeded, so the job ends as `FAILED`. After resolving the timeout root cause, the operator **restarts the same JobInstance**:
 
-| Partition logic | JobExecution lần 2 | Vì sao? |
+| Logical Partition | JobExecution Run 2 | Why? |
 | --- | --- | --- |
-| `file-001` | Không chạy lại | Partition trước đó đã `COMPLETED` |
-| `file-002` | Không chạy lại | Partition trước đó đã `COMPLETED` |
-| `file-003` | Được chọn chạy lại | Partition trước đó chưa `COMPLETED` |
-| `file-004` | Không chạy lại | Partition trước đó đã `COMPLETED` |
+| `file-001` | Not rerun | Partition was previously `COMPLETED` |
+| `file-002` | Not rerun | Partition was previously `COMPLETED` |
+| `file-003` | Selected to rerun | Partition was not previously `COMPLETED` |
+| `file-004` | Not rerun | Partition was previously `COMPLETED` |
 
-Sau restart thành công, manager tổng hợp thông tin của **cả bốn** partition: ba partition hoàn tất ở lần đầu và một partition vừa phục hồi. Chỉ đếm `StepExecution` mới tạo trong lần 2 sẽ làm thống kê thiếu phần đã hoàn tất trước đó.
+After a successful restart, the manager aggregates information across **all four** partitions: the three completed in the first run and the one just recovered. Counting only `StepExecution` records newly created in run 2 will omit the work already completed earlier.
 
 ~~~mermaid
 flowchart TD
@@ -49,25 +49,25 @@ flowchart TD
     J --> E2["JobExecution #102<br/>restart, same JobInstance"]
     E2 --> M2["invoiceManager"]
     M2 --> C2["invoiceWorker:file-003<br/>restart → COMPLETED"]
-    A1 -.-> AG["Tổng hợp kết quả sau restart"]
+    A1 -.-> AG["Aggregate results after restart"]
     B1 -.-> AG
     D1 -.-> AG
     C2 --> AG
 ~~~
 
-Sơ đồ thể hiện mô hình **partitioned step**; mỗi partition là một `StepExecution` được quản lý độc lập. Việc chỉ chạy lại `file-003` là hành vi bình thường **nếu** cấu hình restart, metadata và danh tính partition vẫn hợp lệ.
+The diagram illustrates the **partitioned step** model; each partition is an independently managed `StepExecution`. Running only `file-003` again is normal behavior **provided** that restart configuration, metadata, and partition identities remain valid.
 
-## 3. Điều kiện tiên quyết: restart đúng JobInstance
+## 3. Prerequisite: Restarting the Exact JobInstance
 
-Spring Batch phân biệt ba đối tượng:
+Spring Batch distinguishes three entities:
 
-| Khái niệm | Ý nghĩa khi restart |
+| Concept | Meaning on Restart |
 | --- | --- |
-| `JobInstance` | Danh tính một đợt xử lý logic, được xác định bởi tên job và **identifying JobParameters** |
-| `JobExecution` | Một lần cố gắng chạy của JobInstance; restart thường tạo **JobExecution mới** cho JobInstance cũ |
-| `StepExecution` | Một lần chạy step; trong partitioning, mỗi partition được biểu diễn bởi một step execution có tên riêng |
+| `JobInstance` | Identity of a logical processing run, defined by job name and **identifying JobParameters** |
+| `JobExecution` | A single attempt to run a JobInstance; restarting typically creates a **new JobExecution** for the old JobInstance |
+| `StepExecution` | A single step run; in partitioning, each partition is represented by a step execution with a distinct name |
 
-Ví dụ job có identifying parameter `snapshot=2026-11-25`. Lần đầu lỗi, rồi lần sau muốn tiếp tục công việc chưa xong, phải chạy **cùng JobInstance**. Nếu tự ý tăng `run.id` (khi nó là identifying parameter) hoặc đổi `snapshot`, Spring Batch coi đó là **JobInstance khác**, không có lịch sử `COMPLETED` cũ để bỏ qua.
+For example, suppose a job has an identifying parameter `snapshot=2026-11-25`. If the first run fails and you want to resume unfinished work next time, you must run **the same JobInstance**. If you arbitrarily increment `run.id` (when it is an identifying parameter) or change `snapshot`, Spring Batch treats it as a **different JobInstance**, with no prior `COMPLETED` history to skip.
 
 ~~~text
 invoiceImportJob(snapshot=2026-11-25)
@@ -77,48 +77,48 @@ invoiceImportJob(snapshot=2026-11-25)
 
 invoiceImportJob(snapshot=2026-11-26)
     JobInstance #48
-        JobExecution #103 ...        <-- đợt dữ liệu mới, không phải restart #47
+        JobExecution #103 ...        <-- new data batch, not a restart of #47
 ~~~
 
-Các điều kiện thường cần thỏa:
+Typical conditions that must be satisfied:
 
-- Job có thể restart: không bật `preventRestart()`/`restartable=false` và JobInstance chưa `COMPLETED`.
-- Lần chạy trước có trạng thái cho phép restart như `FAILED` hoặc `STOPPED`; các trạng thái như `STARTED` bị treo sau crash cần được **xác minh và phục hồi theo quy trình vận hành** trước khi thử lại.
-- `JobRepository` còn giữ lịch sử JobExecution, StepExecution và ExecutionContext; không xóa/truncate các bảng metadata giữa hai lần chạy.
-- Tên worker step, tên partition và định nghĩa dữ liệu ổn định giữa các lần chạy của cùng JobInstance.
-- Các reader/writer và side effect chịu được resume/retry; nếu partition đã commit một phần, lần chạy lại không được làm sai kết quả.
+- The job is restartable: `preventRestart()`/`restartable=false` is not enabled, and the JobInstance is not already `COMPLETED`.
+- The previous run ended in a restartable status such as `FAILED` or `STOPPED`; statuses like `STARTED` left hanging after a crash must be **verified and recovered via operational procedures** before retrying.
+- `JobRepository` still retains the JobExecution, StepExecution, and ExecutionContext history; metadata tables must not be deleted or truncated between runs.
+- Worker step names, partition names, and data definitions remain stable across runs of the same JobInstance.
+- Readers, writers, and side effects tolerate resume/retry; if a partition already partially committed, rerunning it must not corrupt results.
 
-**Lưu ý:** Nếu workflow dùng transition `end()` khiến JobInstance có `BatchStatus.COMPLETED` dù step nào đó có lỗi, Spring Batch thông thường **không cho restart** JobInstance ấy. Cần thiết kế trạng thái job và điều kiện failure đúng từ đầu.
+**Note:** If a workflow uses an `end()` transition causing the JobInstance to get `BatchStatus.COMPLETED` despite an error in a step, Spring Batch normally **will not allow restarting** that JobInstance. Job statuses and failure transitions must be designed properly from the start.
 
-## 4. Spring Batch chọn partition cần restart bằng cách nào?
+## 4. How Does Spring Batch Choose Which Partitions to Restart?
 
-Các thành phần chính của **partitioning**:
+The core components of **partitioning**:
 
-- `PartitionStep` (manager): điều phối việc chia và tổng hợp kết quả.
-- `Partitioner`: trả về `Map<String, ExecutionContext>`; mỗi key là **tên logic của partition**, còn context là đầu vào như tên tệp hoặc khoảng ID.
-- `StepExecutionSplitter`, thường là `SimpleStepExecutionSplitter`: tạo/khôi phục các partition `StepExecution` cần chạy, dựa vào lịch sử trong `JobRepository`.
-- `PartitionHandler`: thực thi hoặc phân phối các step executions (ví dụ `TaskExecutorPartitionHandler` cho chạy song song tại chỗ hoặc transport phù hợp cho remote partitioning).
-- `JobRepository`: lưu trạng thái và checkpoint cho job/step/partition.
+- `PartitionStep` (manager): coordinates splitting work and aggregating results.
+- `Partitioner`: returns a `Map<String, ExecutionContext>`; each key is the **logical name of a partition**, and the context holds inputs such as a filename or ID range.
+- `StepExecutionSplitter`, typically `SimpleStepExecutionSplitter`: creates or restores the partition `StepExecution` instances to run based on history in `JobRepository`.
+- `PartitionHandler`: executes or distributes step executions (e.g., `TaskExecutorPartitionHandler` for local parallel execution or an appropriate transport for remote partitioning).
+- `JobRepository`: persists status and checkpoints for jobs, steps, and partitions.
 
-Luồng xử lý ở mức khái niệm:
+Conceptual processing flow:
 
 ~~~mermaid
 flowchart TD
-    A["Restart JobInstance cũ"] --> B["Tạo JobExecution mới"]
-    B --> C["Manager partition step chạy"]
-    C --> D["StepExecutionSplitter đối chiếu<br/>partition names + JobRepository"]
-    D --> E{"Lần hoàn tất trước?"}
-    E -->|COMPLETED| F["Bỏ qua partition<br/>dùng trạng thái đã lưu"]
-    E -->|FAILED / STOPPED / chưa hoàn tất| G["Khôi phục trạng thái<br/>tạo StepExecution cần chạy"]
-    G --> H["PartitionHandler chạy worker"]
-    H --> I["Ghi metadata / checkpoint / status"]
-    F --> J["Manager tổng hợp tất cả partition"]
+    A["Restart existing JobInstance"] --> B["Create new JobExecution"]
+    B --> C["Manager partition step runs"]
+    C --> D["StepExecutionSplitter reconciles<br/>partition names + JobRepository"]
+    D --> E{"Completed previously?"}
+    E -->|COMPLETED| F["Skip partition<br/>use stored status"]
+    E -->|FAILED / STOPPED / incomplete| G["Restore state<br/>create StepExecution to run"]
+    G --> H["PartitionHandler runs worker"]
+    H --> I["Save metadata / checkpoint / status"]
+    F --> J["Manager aggregates all partitions"]
     I --> J
 ~~~
 
-Theo hợp đồng của `StepExecutionSplitter.split(...)`, **`gridSize` là gợi ý** cho việc phân vùng ở lần đầu; **khi restart**, splitter cần tái lập những partition từ lần lỗi trước và chỉ trả về tập cần chạy lại, nên gợi ý `gridSize` có thể bị bỏ qua.
+By the contract of `StepExecutionSplitter.split(...)`, **`gridSize` is a hint** for partitioning on the initial run; **on restart**, the splitter must reconstruct the partitions from the prior failed run and return only the subset needing rerun, so the `gridSize` hint may be ignored.
 
-Tên step execution thường có dạng:
+Step execution names typically follow the pattern:
 
 ~~~text
 <workerStepName>:<partitionKey>
@@ -129,52 +129,52 @@ invoiceWorker:file-003
 invoiceWorker:file-004
 ~~~
 
-Ở ví dụ này, `file-003` là **key do Partitioner trả về**, còn tên metadata đầy đủ do Spring Batch ghép với tên worker step. Do đó, không nên đổi `invoiceWorker` thành `invoiceWorkerV2` hoặc đổi `file-003` thành `part-3` giữa hai lần chạy của cùng JobInstance mà chưa có kế hoạch di chuyển metadata.
+In this example, `file-003` is the **key returned by the Partitioner**, while the full metadata name is prefixed by Spring Batch with the worker step name. Therefore, you must not rename `invoiceWorker` to `invoiceWorkerV2` or `file-003` to `part-3` between runs of the same JobInstance without a metadata migration plan.
 
-### 4.1. “Chỉ partition lỗi” không đồng nghĩa chỉ xử lý lại các bản ghi lỗi
+### 4.1. "Only Failed Partitions" Does Not Mean Processing Only Failed Records
 
-Một partition có thể xử lý 10.000 dòng theo chunk 200 bản ghi, commit 8.000 dòng rồi lỗi. Khi restart:
+A partition might process 10,000 lines in chunks of 200 records, commit 8,000 lines, and then fail. On restart:
 
-1. **Partition được chọn chạy lại** vì `BatchStatus` của nó chưa `COMPLETED`.
-2. Nếu `ItemReader`/`ItemStream` lưu checkpoint đúng trong `ExecutionContext` và input không đổi, reader có thể tiếp tục từ **checkpoint đã commit** thay vì dòng đầu tiên.
-3. Chunk đang xử lý khi crash thường có thể bị phát lại vì chưa commit; writer phải có ngữ nghĩa phù hợp để xử lý lại.
-4. Nếu reader không lưu trạng thái, không khôi phục được checkpoint hoặc input thay đổi, partition có thể đọc lại từ đầu, xử lý sai hoặc cần khôi phục thủ công.
+1. **The partition is selected to rerun** because its `BatchStatus` is not `COMPLETED`.
+2. If the `ItemReader`/`ItemStream` properly saved its checkpoint in `ExecutionContext` and the input has not changed, the reader can resume from the **committed checkpoint** rather than the very first line.
+3. The chunk in progress when the crash occurred can typically be replayed because it was not committed; the writer must have suitable semantics to handle replay.
+4. If the reader does not save state, cannot restore its checkpoint, or the input changed, the partition may re-read from the start, misprocess data, or require manual recovery.
 
-**Hai tầng phục hồi khác nhau:** Spring Batch chọn **partition cần chạy** dựa vào metadata step; bên trong partition, checkpoint quyết định **vị trí tiếp tục đọc**.
+**Two distinct recovery layers:** Spring Batch selects **which partitions to run** based on step metadata; inside a partition, the checkpoint determines **where reading resumes**.
 
-## 5. Tên partition và dữ liệu đầu vào phải ổn định
+## 5. Partition Names and Input Data Must Be Stable
 
-Đây là điều kiện quan trọng nhất với partitioner tùy biến.
+This is the single most critical requirement for a custom partitioner.
 
-### 5.1. Partition theo file
+### 5.1. Partitioning by File
 
-Với một snapshot có ba file bất biến:
+With a snapshot containing three immutable files:
 
-| Key partition | `ExecutionContext` được cấp lần đầu |
+| Partition Key | Initially Assigned `ExecutionContext` |
 | --- | --- |
 | `file-001` | `inputFile=/data/snapshots/2026-11-25/invoices-001.csv` |
 | `file-002` | `inputFile=/data/snapshots/2026-11-25/invoices-002.csv` |
 | `file-003` | `inputFile=/data/snapshots/2026-11-25/invoices-003.csv` |
 
-Key phải xác định theo **danh tính logic ổn định** của file, không theo thứ tự tình cờ của `File.listFiles()` hoặc số thứ tự tùy thuộc `gridSize`. Input snapshot nên bất biến trong suốt vòng đời JobInstance.
+Keys must be derived from the **stable logical identity** of the file, not from the incidental order of `File.listFiles()` or sequence numbers tied to `gridSize`. The input snapshot should stay immutable for the lifetime of the JobInstance.
 
-Ví dụ sai:
+Incorrect example:
 
 ~~~java
-// Không phù hợp nếu danh sách/thứ tự file thay đổi trước restart.
+// Unsuitable if file list/order changes before restart.
 int i = 0;
 for (File file : inputDirectory.listFiles()) {
     partitions.put("partition" + i++, contextFor(file));
 }
 ~~~
 
-Nếu ngày đầu `partition1` trỏ tới `A.csv` nhưng ngày sau cùng key trỏ tới `B.csv`, cơ chế skip theo tên có thể vô tình bỏ qua công việc mới hoặc gắn checkpoint cũ vào dữ liệu khác.
+If on day one `partition1` pointed to `A.csv` but on the next run the same key points to `B.csv`, name-based skipping can accidentally skip new work or apply an old checkpoint to different data.
 
-Thiết kế an toàn: ghi snapshot/manifest cố định, lấy tên partition từ ID ổn định của từng phần dữ liệu và giữ nội dung đầu vào bất biến. File mới đến sau khi job lỗi nên thuộc JobInstance mới hoặc phải được xử lý theo quy trình bổ sung có chủ đích.
+Safe design: write a fixed snapshot/manifest, derive partition names from stable IDs of each data slice, and keep input contents immutable. New files arriving after a job failure should belong to a new JobInstance or be handled via an intentional supplementary workflow.
 
-### 5.2. Partition theo khoảng ID
+### 5.2. Partitioning by ID Range
 
-Nếu chia khoảng `[1..100000]`, `[100001..200000]`, v.v., tránh tính lại ranh giới dựa trên `MAX(id)` tại thời điểm restart khi dữ liệu liên tục phát sinh. Ví dụ:
+If dividing into ranges `[1..100000]`, `[100001..200000]`, etc., avoid recalculating boundaries from `MAX(id)` at restart time when data is continuously arriving. For example:
 
 ~~~text
 partition-0001 -> minId=1       maxId=100000
@@ -182,24 +182,24 @@ partition-0002 -> minId=100001  maxId=200000
 partition-0003 -> minId=200001  maxId=300000
 ~~~
 
-Phạm vi cần được xác định từ snapshot hoặc mốc dữ liệu đã cố định trong lần đầu. Query reader phải giới hạn đúng phạm vi đã cấp, có ordering ổn định và chính sách nhất quán đối với record thay đổi trong lúc xử lý.
+Ranges must be determined from a snapshot or data cutoff fixed during the initial run. The reader query must constrain strictly to the assigned range, have stable ordering, and enforce a consistent policy for records modified during processing.
 
-### 5.3. `PartitionNameProvider` để tối ưu restart
+### 5.3. `PartitionNameProvider` to Optimize Restarts
 
-Spring Batch có interface tùy chọn `PartitionNameProvider`. Nếu `Partitioner` triển khai interface này, khi restart splitter có thể gọi `getPartitionNames(int gridSize)` để lấy **tên** thay vì bắt partitioner tính lại mọi `ExecutionContext` tốn kém; context của partition cũ được khôi phục từ metadata.
+Spring Batch provides the optional `PartitionNameProvider` interface. If a `Partitioner` implements this interface, on restart the splitter can call `getPartitionNames(int gridSize)` to fetch **names** instead of forcing the partitioner to recompute expensive `ExecutionContext` maps; the contexts of existing partitions are restored from metadata.
 
 ~~~java
-// Phác họa interface; danh sách name phải giống key của partition(...).
+// Interface sketch; the returned names must match the keys of partition(...).
 public Collection<String> getPartitionNames(int gridSize) {
     return List.of("file-001", "file-002", "file-003");
 }
 ~~~
 
-Không dùng interface này như cơ chế sinh tên khác ở lần restart. Danh sách key phải trùng với partitioner đã dùng; đây là cách tối ưu việc truy vấn tên, **không phải cách để repartition** dữ liệu đã chạy.
+Do not use this interface as a way to generate different names on restart. The list of keys must match the partitioner already used; this is a way to optimize name lookup, **not a way to repartition** already-executed data.
 
-## 6. Ví dụ Java: local partitioning có thể restart
+## 6. Java Example: Restartable Local Partitioning
 
-Ví dụ sau minh họa **Spring Batch 5.2.x**. Có một manager step, một worker step và ba file đầu vào cố định. `invoiceWriter` là writer nghiệp vụ cần được cung cấp riêng; writer này phải ghi theo transaction và thực hiện idempotently (xem mục 7). Ví dụ tập trung vào cấu hình partition và reader checkpoint.
+The following example illustrates **Spring Batch 5.2.x**. It has one manager step, one worker step, and three fixed input files. `invoiceWriter` is a business writer that must be provided separately; this writer must execute transactionally and idempotently (see Section 7). The example focuses on partition configuration and reader checkpointing.
 
 ~~~java
 import java.util.LinkedHashMap;
@@ -230,7 +230,7 @@ public class InvoicePartitionConfig {
 
     @Bean
     public Partitioner invoicePartitioner() {
-        // Snapshot cố định. Trong thực tế tải manifest theo JobInstance.
+        // Fixed snapshot. In production, load the manifest per JobInstance.
         Map<String, String> files = new LinkedHashMap<>();
         files.put("file-001", "/data/snapshots/2026-11-25/invoices-001.csv");
         files.put("file-002", "/data/snapshots/2026-11-25/invoices-002.csv");
@@ -255,7 +255,7 @@ public class InvoicePartitionConfig {
                 .name("invoiceReader")
                 .resource(new FileSystemResource(inputFile))
                 .lineMapper((line, lineNumber) -> line)
-                .saveState(true) // lưu vị trí đọc vào ExecutionContext
+                .saveState(true) // save read position in ExecutionContext
                 .build();
     }
 
@@ -268,7 +268,7 @@ public class InvoicePartitionConfig {
                 .<String, String>chunk(200, transactionManager)
                 .reader(invoiceReader)
                 .writer(invoiceWriter)
-                // Không bật allowStartIfComplete(true) nếu muốn skip partition đã xong.
+                // Do not enable allowStartIfComplete(true) if completed partitions should be skipped.
                 .build();
     }
 
@@ -306,50 +306,50 @@ public class InvoicePartitionConfig {
 }
 ~~~
 
-**Điều kiện để ví dụ chạy thực tế:** dự án cần Spring Batch, transaction manager, JobRepository, cấu hình bootstrap, tệp đầu vào tồn tại và bean `@Qualifier("invoiceWriter")` thực thi ghi dữ liệu thật. Cần khai báo ứng dụng và dependency phù hợp với phiên bản dự án. Đây là cấu hình khung, không phải ứng dụng khởi chạy độc lập.
+**Requirements to run this example in practice:** the project needs Spring Batch, a transaction manager, a JobRepository, bootstrap configuration, existing input files, and an `@Qualifier("invoiceWriter")` bean performing real writes. You must declare the application class and dependencies matching your project version. This is a skeleton configuration, not a standalone executable app.
 
-Những điểm cần hiểu:
+Points to understand:
 
-- `invoicePartitioner` dùng cùng các key `file-001`/`file-002`/`file-003` qua mọi lần chạy của JobInstance. `gridSize` được bỏ qua trong partitioner minh họa vì số file đã cố định.
-- `@StepScope` tạo reader riêng theo **StepExecution/partition**, tránh chia sẻ vị trí đọc giữa worker threads; SpEL lấy đúng `inputFile` từ context của partition.
-- `saveState(true)` cho phép reader ghi checkpoint trong metadata qua `ItemStream`. Reader phải có tên ổn định và job repository phải lưu được context.
-- `ThreadPoolTaskExecutor` giới hạn concurrency tại đây là ba thread; tăng concurrency phải đi kèm kiểm tra DB pool, I/O, lock và writer thread safety.
-- `invoiceManager` và `invoiceWorker` có tên step cố định. Không đặt `allowStartIfComplete(true)` ở worker nếu yêu cầu là chỉ restart partition chưa hoàn tất.
-- `TaskExecutorPartitionHandler` chạy local threads; với remote partitioning, dùng `PartitionHandler` phù hợp để phân phối StepExecution, nhưng ngữ nghĩa chọn partition restart vẫn dựa trên metadata.
+- `invoicePartitioner` uses the exact same keys `file-001`/`file-002`/`file-003` across every run of the JobInstance. `gridSize` is ignored in this illustrative partitioner because the file count is fixed.
+- `@StepScope` creates a separate reader per **StepExecution/partition**, avoiding sharing read positions across worker threads; SpEL pulls the right `inputFile` from the partition's context.
+- `saveState(true)` lets the reader store checkpoints in metadata via `ItemStream`. The reader must have a stable name and the job repository must persist the context.
+- `ThreadPoolTaskExecutor` caps concurrency here at three threads; raising concurrency requires checking DB pool size, I/O, locks, and writer thread safety.
+- `invoiceManager` and `invoiceWorker` have fixed step names. Do not set `allowStartIfComplete(true)` on the worker if the requirement is to restart only incomplete partitions.
+- `TaskExecutorPartitionHandler` runs local threads; for remote partitioning, use an appropriate `PartitionHandler` to distribute StepExecutions, though the restart partition-selection semantics still rely on metadata.
 
-### 6.1. Thao tác restart đúng lần thực thi
+### 6.1. Triggering the Restart on the Right Execution
 
-Sau khi xác nhận JobExecution cũ có thể restart, dùng `JobOperator`:
+After confirming the previous JobExecution is restartable, use `JobOperator`:
 
 ~~~java
-// Spring Batch 5.2.x, trong dịch vụ vận hành có inject JobOperator.
-long previousExecutionId = 101L; // JobExecution đã FAILED/STOPPED
+// Spring Batch 5.2.x, inside an operational service with JobOperator injected.
+long previousExecutionId = 101L; // FAILED/STOPPED JobExecution
 long restartedExecutionId = jobOperator.restart(previousExecutionId);
 
-// new JobExecution ID, cùng JobInstance với previousExecutionId.
+// new JobExecution ID, same JobInstance as previousExecutionId.
 ~~~
 
-`JobOperator.restart(long)` nhận **JobExecution ID**, không nhận partition name và không có tham số “chạy file-003”. Framework dựa vào metadata để tự chọn partition cần chạy. Một cách khác là chạy lại cùng tên job cùng bộ **identifying parameters** với JobLauncher khi JobInstance trước đó ở trạng thái restartable. Không sử dụng tham số `run.id` mới hoặc `startNextInstance` nếu mục tiêu là phục hồi đợt cũ.
+`JobOperator.restart(long)` takes a **JobExecution ID**, not a partition name, and has no "run file-003" parameter. The framework relies on metadata to automatically choose which partitions to run. An alternative is relaunching the same job name with the same **identifying parameters** via `JobLauncher` when the previous JobInstance is in a restartable state. Do not pass a new `run.id` parameter or use `startNextInstance` if the goal is to recover the previous run.
 
-**Không nên tự chạy lẻ `invoiceWorker:file-003` bằng cách tạo JobInstance khác:** cách đó bỏ qua quan hệ manager/partition metadata và dễ làm mất tính nhất quán của tổng hợp hoặc checkpoint.
+**Do not manually run `invoiceWorker:file-003` alone by creating a different JobInstance:** doing so bypasses manager/partition metadata relationships and easily breaks aggregation or checkpoint consistency.
 
-## 7. An toàn dữ liệu: checkpoint, transaction và idempotency
+## 7. Data Safety: Checkpoints, Transactions, and Idempotency
 
-Khả năng bỏ qua partition `COMPLETED` **không đủ** để bảo đảm output đúng. Partition thất bại có thể đã commit dữ liệu một phần. Các tình huống thường gặp:
+Being able to skip `COMPLETED` partitions is **not enough** to guarantee accurate output. A failed partition may have already partially committed data. Common scenarios:
 
-| Điểm lỗi trong partition | Điều gì đã bền vững? | Khi restart |
+| Failure Point in Partition | What Is Persisted? | On Restart |
 | --- | --- | --- |
-| Trước commit chunk | DB transaction rollback, checkpoint chưa tiến | Chunk chưa commit có thể được xử lý lại |
-| Sau commit chunk nhưng trước chunk tiếp theo | Dữ liệu chunk cũ và checkpoint đã lưu (nếu phối hợp đúng) | Đọc tiếp từ checkpoint đã commit |
-| Ghi API ngoài transaction rồi xảy ra lỗi | Side effect bên ngoài có thể đã xảy ra | Có thể gọi lại; cần idempotency key/outbox |
-| Ghi DB và cập nhật checkpoint không cùng ranh giới giao dịch | Dữ liệu và cursor có nguy cơ lệch | Cần sửa thiết kế transaction hoặc xử lý lặp an toàn |
-| File nguồn đổi sau lần lỗi | Offset có thể trỏ sang record khác | Snapshot input bất biến hoặc phục hồi thủ công |
+| Before chunk commit | DB transaction rolls back, checkpoint has not advanced | The uncommitted chunk may be reprocessed |
+| After chunk commit but before the next chunk | Old chunk data and checkpoint saved (if coordinated properly) | Resumes reading from committed checkpoint |
+| External API call outside transaction followed by failure | External side effect may have already occurred | May be called again; requires idempotency key/outbox |
+| DB write and checkpoint update outside same transaction boundary | Data and cursor risk drifting out of sync | Needs transaction redesign or replay-safe handling |
+| Source file modified after failure | Offset may point to a different record | Keep input snapshot immutable or recover manually |
 
-Mỗi lần cập nhật `ExecutionContext` chỉ có ý nghĩa khi writer và transaction tuân thủ semantics phù hợp. `saveState(true)` không biến mọi reader/writer thành exactly-once: việc gọi REST API hoặc cập nhật hệ thống khác vẫn phải có bảo đảm riêng.
+Each `ExecutionContext` update is meaningful only when the writer and transactions adhere to proper semantics. `saveState(true)` does not magically turn every reader/writer into exactly-once: REST API calls or updates to external systems still need their own guarantees.
 
-### 7.1. Ví dụ SQL ghi idempotent
+### 7.1. Idempotent SQL Write Example
 
-Giả sử mỗi hóa đơn có `invoice_id` duy nhất, lần chạy lại có thể ghi lại **cùng kết quả** an toàn:
+Suppose each invoice has a unique `invoice_id`, so a rerun can safely write **the exact same result**:
 
 ~~~sql
 CREATE TABLE invoice_totals (
@@ -358,7 +358,7 @@ CREATE TABLE invoice_totals (
     processed_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
--- PostgreSQL: gán kết quả xác định thay vì cộng dồn.
+-- PostgreSQL: assign a deterministic result instead of accumulating.
 INSERT INTO invoice_totals (invoice_id, amount)
 VALUES (:invoice_id, :amount)
 ON CONFLICT (invoice_id) DO UPDATE
@@ -366,68 +366,68 @@ SET amount = EXCLUDED.amount,
     processed_at = now();
 ~~~
 
-Ngược lại, phép `UPDATE balance = balance + :amount` sẽ cộng lặp nếu một item được xử lý lần thứ hai. Với side effect không thể thực hiện lại (thu tiền, phát email, gọi API đối tác), cần idempotency key bền vững ở đích, transaction/outbox hoặc cơ chế đối soát.
+Conversely, `UPDATE balance = balance + :amount` will double-count if an item is processed a second time. For non-repeatable side effects (charging payments, sending emails, calling partner APIs), you need durable idempotency keys on the target side, transaction/outbox patterns, or reconciliation mechanisms.
 
-Một writer idempotent giúp hệ thống an toàn hơn khi chunk chưa commit bị gửi lại, metadata bị phục hồi hoặc khi một worker remote gặp lỗi mà trạng thái hoàn thành chưa được ghi nhận kịp.
+An idempotent writer keeps the system safer when an uncommitted chunk is replayed, metadata is recovered, or a remote worker fails before its completion status is recorded.
 
-### 7.2. Mỗi partition có checkpoint riêng
+### 7.2. Each Partition Has Its Own Checkpoint
 
-`FlatFileItemReader` là stateful. Nếu nhiều partition dùng **cùng instance reader mutable** hoặc tài nguyên StepScope không hoạt động như mong muốn, cursor có thể bị ghi đè giữa các thread. `@StepScope` giải quyết việc tạo instance theo StepExecution; vẫn cần kiểm tra writer/processor và mọi state dùng chung.
+`FlatFileItemReader` is stateful. If multiple partitions share **the same mutable reader instance** or StepScope proxying does not behave as expected, cursors can overwrite one another across threads. `@StepScope` solves per-StepExecution instantiation; you still need to inspect writers/processors and any shared state.
 
-Trong môi trường phân tán, worker không được dùng file cục bộ chỉ có ở một node nếu partition có thể được retry trên node khác. Tệp cần được truy cập từ storage chung, hoặc được tải theo manifest có checksum. Dữ liệu đầu vào nên bất biến, có phiên bản và có thể đọc lại sau sự cố.
+In a distributed environment, workers must not rely on local files existing only on a single node if a partition can be retried on another node. Files must be accessible from shared storage or downloaded via a checksummed manifest. Input data should be immutable, versioned, and re-readable after an incident.
 
-## 8. Tình huống khiến “chỉ restart partition lỗi” không hoạt động
+## 8. Situations Where "Restart Only Failed Partitions" Breaks
 
-| Tình huống | Triệu chứng | Cách khắc phục |
+| Situation | Symptom | Resolution |
 | --- | --- | --- |
-| Chạy job với identifying `run.id` mới | Tất cả partition chạy như đợt mới | Restart cùng JobInstance/JobExecution cũ |
-| Mất `BATCH_STEP_EXECUTION` hoặc `BATCH_STEP_EXECUTION_CONTEXT` | Không nhận diện được partition đã hoàn tất hoặc thiếu checkpoint | Bảo vệ/backup JobRepository; không xóa metadata khi còn job có thể restart |
-| Partitioner đổi key theo thứ tự file | Partition bị skip sai hoặc nhận input không đúng | Cố định manifest, tên và mapping partition |
-| Đổi tên worker step khi nâng phiên bản | Không khớp `StepExecution` cũ | Giữ identity qua restart, lên kế hoạch migration |
-| Bật `allowStartIfComplete(true)` cho worker | Partition đã hoàn tất có thể được chạy lại | Giữ mặc định `false` nếu không có yêu cầu chạy lại |
-| Đặt `startLimit(1)` | Partition lỗi có thể bị từ chối lần chạy tiếp theo | Đặt giới hạn phù hợp với chính sách restart |
-| Job bị `COMPLETED` do flow `end()` | JobInstance không cho restart | Dùng transition `fail()`/`stop()` phù hợp với nghiệp vụ |
-| Crash cứng làm metadata còn `STARTED`/`UNKNOWN` | Không thể restart an toàn ngay | Xác nhận worker đã dừng, đối soát output, phục hồi metadata theo thủ tục hợp lệ |
-| Thay đổi dữ liệu nguồn sau thất bại | Checkpoint không còn chỉ đúng item | Giữ snapshot đầu vào bất biến |
-| Retry remote mà writer không idempotent | Ghi lặp dù partition name đúng | Thiết kế output và side effect có thể chạy lại |
+| Running the job with a new identifying `run.id` | All partitions run as a fresh batch | Restart the existing JobInstance/JobExecution |
+| Loss of `BATCH_STEP_EXECUTION` or `BATCH_STEP_EXECUTION_CONTEXT` | Completed partitions are not recognized or checkpoints are missing | Protect/back up JobRepository; never purge metadata while jobs may still need restart |
+| Partitioner changes keys based on file order | Partitions skipped incorrectly or given wrong input | Pin the manifest, names, and partition mapping |
+| Renaming worker step during version upgrade | Does not match old `StepExecution` | Preserve identity across restarts; plan migrations carefully |
+| Enabling `allowStartIfComplete(true)` on worker | Already-completed partitions may rerun | Keep default `false` unless rerunning is required |
+| Setting `startLimit(1)` | Failed partition may be rejected on the next attempt | Configure limit to match restart policy |
+| Job marked `COMPLETED` via flow `end()` | JobInstance cannot be restarted | Use `fail()`/`stop()` transitions matching business rules |
+| Hard crash leaving metadata in `STARTED`/`UNKNOWN` | Cannot safely restart immediately | Confirm workers stopped, reconcile output, recover metadata via valid procedures |
+| Source data altered after failure | Checkpoint no longer points to the right item | Keep input snapshot immutable |
+| Remote retry with non-idempotent writer | Duplicate writes despite matching partition name | Design replay-safe outputs and side effects |
 
-### 8.1. `allowStartIfComplete` có tác động cụ thể nào?
+### 8.1. What Specific Effect Does `allowStartIfComplete` Have?
 
-Mặc định, step đã `COMPLETED` thường được bỏ qua khi restart. Đặt `allowStartIfComplete(true)` ở worker step **cho phép** splitter chọn chạy lại partition đã hoàn tất. Đây là thiết lập có mục đích cho một số bước cần chạy lại; nó làm thay đổi chính sách “chỉ partition lỗi”.
+By default, a `COMPLETED` step is skipped on restart. Setting `allowStartIfComplete(true)` on the worker step **permits** the splitter to select already-completed partitions to rerun. This is an intentional setting for certain steps that must re-execute; it overrides the "failed partitions only" policy.
 
-Nếu **manager step** đã `COMPLETED` ở lần trước nhưng một step khác sau đó lỗi, restart job thường bỏ qua toàn bộ manager step. Không được kết luận “partitioning không restart” trong trường hợp này: đơn giản là partitioned step đã thành công và không cần chạy lại.
+If the **manager step** already `COMPLETED` in a prior run but a subsequent step failed, restarting the job normally skips the entire manager step. Do not conclude "partitioning does not restart" in this case: the partitioned step simply succeeded already and does not need to rerun.
 
-### 8.2. `gridSize` không phải công cụ sửa partition lỗi
+### 8.2. `gridSize` Is Not a Tool for Fixing Failed Partitions
 
-Giả sử lần đầu dùng `gridSize=16` và một số partition lỗi. Đổi thành `gridSize=8` trong lần restart **không có nghĩa** Spring Batch gộp lại 8 partition hoặc tính lại biên dữ liệu: splitter có thể bỏ qua hint grid size khi khôi phục tập partition cũ.
+Suppose the initial run used `gridSize=16` and some partitions failed. Changing it to `gridSize=8` on restart **does not mean** Spring Batch merges into 8 partitions or recalculates data boundaries: the splitter may ignore the grid size hint while restoring the previous partition set.
 
-Nếu cần thay đổi cách chia shard để tối ưu hiệu năng, nên áp dụng với **JobInstance mới** trên snapshot mới, hoặc có quy trình migration rõ ràng. Không dùng thay đổi partition count để “reset” lỗi restart.
+If you need to adjust sharding to optimize performance, apply it to a **new JobInstance** on a new snapshot, or follow an explicit migration procedure. Never change the partition count to "reset" a restart failure.
 
-## 9. Local partitioning và remote partitioning: điểm chung, điểm khác
+## 9. Local Partitioning vs. Remote Partitioning: Similarities and Differences
 
-| Tiêu chí | Local partitioning | Remote partitioning |
+| Criterion | Local Partitioning | Remote Partitioning |
 | --- | --- | --- |
-| Thực thi worker | Nhiều thread trong cùng tiến trình | Worker trên nhiều JVM/container/node |
-| Partition identification | Tên worker step + partition key | Cùng nguyên tắc |
-| Nguồn sự thật cho restart | `JobRepository` | `JobRepository`, cần được worker/manager truy cập hoặc tích hợp nhất quán |
-| Phục hồi sau lỗi | Thread/step fail, local manager theo dõi | Ngoài lỗi step còn có lỗi broker, mạng, worker crash, reply trễ |
-| Input | Có thể đọc ổ đĩa chung cùng máy | Cần file/object storage/database có thể truy cập giữa node |
-| Idempotency | Cần cho retry/checkpoint | Càng quan trọng do trạng thái hoàn thành có thể không đồng bộ tức thời |
+| Worker execution | Multiple threads in the same process | Workers across multiple JVMs/containers/nodes |
+| Partition identification | Worker step name + partition key | Same principle |
+| Source of truth for restart | `JobRepository` | `JobRepository`, accessible or consistently integrated by workers/manager |
+| Failure recovery | Thread/step fails, local manager tracks it | In addition to step errors: broker, network, worker crashes, late replies |
+| Input | Can read from shared local disk on the same host | Needs file/object storage/database accessible across nodes |
+| Idempotency | Needed for retries/checkpoints | Even more critical because completion status may not sync instantaneously |
 
-Spring Batch cung cấp metadata partition để hỗ trợ restart độc lập với việc thực thi local hay remote, nhưng transport tùy biến vẫn phải thực hiện đúng hợp đồng `PartitionHandler` và cập nhật trạng thái nhất quán. Trong remote partitioning, “worker đã ghi xong” và “manager đã biết worker xong” là **hai sự kiện khác nhau**. Nếu response mất hoặc trạng thái báo sai, phải đối soát metadata và output trước khi phát lại.
+Spring Batch provides partition metadata to support restarts independently of local or remote execution, yet custom transports must still honor the `PartitionHandler` contract and update status consistently. In remote partitioning, "the worker finished writing" and "the manager knows the worker finished" are **two separate events**. If a response is lost or status is misreported, reconcile metadata and output before replaying.
 
-Không khẳng định “chỉ partition lỗi” nghĩa là exactly-once trên toàn hệ thống. Framework giúp tránh cố ý chạy lại partition đã hoàn tất; tác dụng nghiệp vụ vẫn cần transaction và idempotency.
+Do not claim "only failed partitions" implies system-wide exactly-once semantics. The framework avoids intentionally rerunning completed partitions; business effects still require transactions and idempotency.
 
-## 10. Quan sát metadata để quyết định restart
+## 10. Inspecting Metadata to Decide on a Restart
 
-Spring Batch lưu thông tin trong các bảng metadata, thường bao gồm:
+Spring Batch persists metadata in tables typically including:
 
-- `BATCH_JOB_INSTANCE`: danh tính JobInstance.
-- `BATCH_JOB_EXECUTION`: trạng thái từng lần chạy job.
-- `BATCH_STEP_EXECUTION`: `STEP_NAME`, `STATUS`, `READ_COUNT`, `WRITE_COUNT`, thời gian và thông tin lỗi cho manager/worker.
-- `BATCH_STEP_EXECUTION_CONTEXT`: checkpoint/state từng StepExecution.
+- `BATCH_JOB_INSTANCE`: JobInstance identity.
+- `BATCH_JOB_EXECUTION`: status of each job run.
+- `BATCH_STEP_EXECUTION`: `STEP_NAME`, `STATUS`, `READ_COUNT`, `WRITE_COUNT`, timestamps, and failure info for manager/workers.
+- `BATCH_STEP_EXECUTION_CONTEXT`: checkpoint/state per StepExecution.
 
-Truy vấn **chỉ đọc** minh họa với schema metadata mặc định:
+Illustrative **read-only** query against the default metadata schema:
 
 ~~~sql
 SELECT
@@ -451,106 +451,106 @@ WHERE ji.JOB_NAME = :jobName
 ORDER BY je.JOB_EXECUTION_ID, se.STEP_NAME;
 ~~~
 
-Khi kiểm tra `invoiceWorker:file-003`, cần nhìn **cả lịch sử JobExecution của cùng JobInstance**: một partition có StepExecution `FAILED` ở lần đầu và StepExecution `COMPLETED` ở lần sau. Tổng hợp chỉ trong một JobExecution sẽ không kể đủ các partition đã hoàn tất ở lần cũ.
+When inspecting `invoiceWorker:file-003`, you must look across **the entire JobExecution history of the same JobInstance**: a partition may have a `FAILED` StepExecution in the first run and a `COMPLETED` StepExecution in the next. Aggregating within a single JobExecution alone will omit partitions completed in earlier runs.
 
-Không sửa trực tiếp các bảng `BATCH_*` như một cách “đánh dấu xong” khi gặp lỗi. Nếu trạng thái không nhất quán, cần phân tích nguyên nhân, xác nhận không còn worker đang chạy, đối soát side effect và thực hiện quy trình recovery có kiểm soát.
+Never directly edit `BATCH_*` tables as a shortcut to "mark done" after an error. If status is inconsistent, analyze the root cause, verify no worker is still running, reconcile side effects, and perform a controlled recovery procedure.
 
-### 10.1. Các chỉ số nên theo dõi
+### 10.1. Metrics to Monitor
 
-| Chỉ số | Giúp trả lời câu hỏi |
+| Metric | Question It Helps Answer |
 | --- | --- |
-| Số partition `COMPLETED`/`FAILED`/`STOPPED` | Còn bao nhiêu việc cần phục hồi? |
-| Lần cuối một partition commit/checkpoint | Phần dữ liệu nào có thể cần xử lý lại? |
-| Read/write/skip/retry count theo partition | Partition nào có bất thường hoặc lỗi dữ liệu? |
-| Thời gian từng partition, p95/p99 | Có skew hoặc shard quá lớn làm chậm cả job? |
-| DB pool, lock wait, CPU, memory, I/O | Restart nhiều partition có làm quá tải đích? |
-| Broker queue backlog và số worker sống | Có remote partition bị thất lạc/phản hồi trễ? |
+| Count of `COMPLETED`/`FAILED`/`STOPPED` partitions | How much work remains to recover? |
+| Last commit/checkpoint time of a partition | Which portion of data may need reprocessing? |
+| Read/write/skip/retry counts per partition | Which partition has anomalies or data errors? |
+| Per-partition duration, p95/p99 | Is skew or an oversized shard slowing the entire job? |
+| DB pool, lock waits, CPU, memory, I/O | Will restarting multiple partitions overload the target? |
+| Broker queue backlog and live worker count | Are any remote partitions lost or replying late? |
 
-Khi restart chỉ một partition, tổng thời gian job có thể giảm mạnh so với chạy lại mọi partition; nhưng không nên kỳ vọng thời gian luôn tỉ lệ với số partition vì partition lỗi có thể là shard lớn nhất hoặc nút thắt nằm ở DB/I/O.
+When restarting only one partition, total job time can drop sharply compared to rerunning every partition; however, do not assume runtime scales linearly with partition count, because the failed partition might be the largest shard or the bottleneck might lie in DB/I/O.
 
-## 11. Kiểm thử thực chiến: chứng minh chỉ partition lỗi chạy lại
+## 11. Hands-On Testing: Proving Only Failed Partitions Rerun
 
-Thiết lập ba file bất biến tương ứng `file-001`, `file-002`, `file-003`, mỗi file có số hóa đơn và kết quả kiểm tra được. Gắn log `jobExecutionId`, `stepExecutionId`, `stepName` cho từng partition.
+Set up three immutable files corresponding to `file-001`, `file-002`, and `file-003`, each with verifiable invoice counts and totals. Log `jobExecutionId`, `stepExecutionId`, and `stepName` for each partition.
 
-**Kịch bản chính:**
+**Primary scenario:**
 
-1. Cho job chạy với một identifying parameter cố định, ví dụ `snapshot=2026-11-25`.
-2. Chủ động tạo lỗi nhất thời tại `file-002` **sau khi ít nhất một chunk đã commit**. Để `file-001` và `file-003` hoàn tất.
-3. Kiểm tra `invoiceManager`/job `FAILED` và metadata từng worker: hai `COMPLETED`, một `FAILED`.
-4. Khắc phục nguyên nhân lỗi, giữ nguyên input, tên partition và JobParameters nhận diện.
-5. Dùng `JobOperator.restart(failedExecutionId)`; quan sát JobExecution mới thuộc JobInstance cũ.
-6. Xác minh ở lần mới chỉ xuất hiện **worker StepExecution cần phục hồi** (trong tình huống này: `invoiceWorker:file-002`). Hai partition `COMPLETED` trước đó không tăng số lần thực thi nghiệp vụ.
-7. Đối soát tổng output cuối cùng, checkpoint của `file-002` và không có hóa đơn nhân đôi.
+1. Run the job with a fixed identifying parameter, e.g., `snapshot=2026-11-25`.
+2. Intentionally trigger a transient failure on `file-002` **after at least one chunk has committed**. Let `file-001` and `file-003` complete.
+3. Verify that `invoiceManager`/job is `FAILED` and check each worker's metadata: two `COMPLETED`, one `FAILED`.
+4. Fix the failure cause while keeping the input, partition names, and identifying JobParameters unchanged.
+5. Call `JobOperator.restart(failedExecutionId)`; observe the new JobExecution belonging to the old JobInstance.
+6. Verify that in the new run, only the **worker StepExecution needing recovery** appears (in this scenario: `invoiceWorker:file-002`). The two previously `COMPLETED` partitions show zero increase in business execution count.
+7. Reconcile the final output totals, `file-002`'s checkpoint, and confirm no duplicate invoices exist.
 
-Kỳ vọng khi đếm **các lần worker step được thực thi**:
+Expected counts when tallying **worker step execution attempts**:
 
-| Partition | Lần 1 | Restart lần 2 | Tổng lần được thực thi |
+| Partition | Run 1 | Restart Run 2 | Total Executions |
 | --- | --- | --- | --- |
-| `file-001` | 1 lần, thành công | 0 | 1 |
-| `file-002` | 1 lần, thất bại | 1 lần, thành công | 2 |
-| `file-003` | 1 lần, thành công | 0 | 1 |
+| `file-001` | 1 time, succeeded | 0 | 1 |
+| `file-002` | 1 time, failed | 1 time, succeeded | 2 |
+| `file-003` | 1 time, succeeded | 0 | 1 |
 
-Giá trị “2” ở `file-002` là **hai lần thử thực thi partition**, không có nghĩa mỗi item bị ghi hai lần. Checkpoint có thể giúp tiếp tục phần chưa commit.
+The value "2" for `file-002` means **two partition execution attempts**, not that every item was written twice. Checkpointing allows resuming from the uncommitted portion.
 
-**Thử nghiệm bổ sung cần có:**
+**Additional tests to include:**
 
-| Tình huống | Kỳ vọng/điều cần xác minh |
+| Scenario | Expected Outcome / What to Verify |
 | --- | --- |
-| Restart khi job đã `COMPLETED` | Không tạo job restart thông thường; nhận lỗi phù hợp |
-| Đổi identifying `run.id` | Tạo JobInstance mới; minh chứng khác với restart |
-| Đổi `gridSize` khi restart | Không kỳ vọng chia lại partition đã có |
-| Đổi thứ tự file trả về từ filesystem | Key/manifest vẫn giữ mapping ổn định |
-| Worker crash ngay trước và ngay sau commit | Output đúng, checkpoint hợp lệ, retry an toàn |
-| Remote worker mất kết nối sau khi ghi DB | Không tạo side effect lặp khi khôi phục |
-| Bật `allowStartIfComplete(true)` có chủ đích | Kiểm chứng chính sách chạy lại khác mặc định |
-| Input thay đổi giữa hai lần thử | Phát hiện bất biến snapshot bị vi phạm và ngừng phục hồi |
+| Restarting when job is already `COMPLETED` | Does not perform a normal restart; throws expected exception |
+| Changing identifying `run.id` | Creates a new JobInstance; proves it differs from restart |
+| Changing `gridSize` on restart | Do not expect existing partitions to be re-split |
+| Changing order of files returned by filesystem | Keys/manifest still preserve stable mapping |
+| Worker crash right before and right after commit | Accurate output, valid checkpoint, safe retry |
+| Remote worker loses connection after writing to DB | No duplicate side effects during recovery |
+| Intentionally enabling `allowStartIfComplete(true)` | Verifies non-default rerun policy |
+| Input modified between two attempts | Detects snapshot immutability violation and halts recovery |
 
-Với kiểm thử integration, nên dùng `JobRepository` bền vững và dữ liệu đầu ra thật có thể đối soát. Test chỉ mock một `Partitioner` trả về vài key nhưng không restart qua hai `JobExecution` không chứng minh được yêu cầu này.
+For integration tests, use a persistent `JobRepository` and real verifiable output data. A test that merely mocks a `Partitioner` returning a few keys without restarting across two `JobExecution` runs does not prove this requirement.
 
-## 12. Checklist vận hành trước khi bấm Restart
+## 12. Operational Checklist Before Hitting Restart
 
-- **Xác định đúng JobInstance:** kiểm tra tên job, identifying parameters và JobExecution lỗi gần nhất.
-- **Ngăn chạy song song ngoài ý muốn:** xác nhận không có execution/worker cũ đang còn thực sự xử lý partition.
-- **Đối soát metadata:** tên partition nào `COMPLETED`, `FAILED`, `STOPPED` hoặc đang không rõ trạng thái?
-- **Bảo vệ input:** manifest, file, khoảng ID và version dữ liệu đúng với lần chạy trước.
-- **Kiểm tra checkpoint:** reader/writer có lưu `ExecutionContext` phù hợp và transaction có giữ được nhất quán không?
-- **Kiểm soát side effect:** DB upsert, unique key, outbox và API idempotency theo đúng nghiệp vụ.
-- **Bảo đảm đủ tài nguyên:** worker concurrency, DB pool, network, I/O và thời gian timeout phù hợp.
-- **Theo dõi sau restart:** chỉ partition cần phục hồi phát sinh step execution mới, job hoàn tất và dữ liệu cuối cùng được đối soát.
+- **Identify the exact JobInstance:** verify the job name, identifying parameters, and most recent failed JobExecution.
+- **Prevent unintended concurrent runs:** confirm no old execution/worker is still actively processing the partition.
+- **Reconcile metadata:** which partition names are `COMPLETED`, `FAILED`, `STOPPED`, or in an unknown state?
+- **Protect inputs:** manifest, files, ID ranges, and data versions match the previous run.
+- **Check checkpoints:** do readers/writers persist `ExecutionContext` properly, and do transactions maintain consistency?
+- **Control side effects:** DB upserts, unique keys, outbox, and API idempotency align with business rules.
+- **Ensure sufficient resources:** worker concurrency, DB pool, network, I/O, and timeouts are properly sized.
+- **Monitor after restart:** only partitions needing recovery spawn new step executions, the job finishes, and final data is reconciled.
 
-Nếu bất kỳ điều kiện nhận diện partition hoặc checkpoint nào không còn đáng tin cậy, không nên “ép chạy” bằng cách thay `run.id` hoặc chỉnh bảng metadata. Cần thiết kế một đợt **reprocess** riêng có đối soát, thay vì coi nó là restart an toàn.
+If any partition-identification condition or checkpoint is no longer trustworthy, do not "force a run" by changing `run.id` or editing metadata tables. Design a separate, reconciled **reprocess** batch instead of treating it as a safe restart.
 
-## 13. Những hiểu nhầm thường gặp
+## 13. Common Misconceptions
 
-| Nhận định | Đánh giá |
+| Statement | Assessment |
 | --- | --- |
-| “Một partition lỗi thì toàn bộ partition phải chạy lại.” | **Sai** với partitioning restart được cấu hình đúng: các partition `COMPLETED` được giữ nguyên. |
-| “Đổi `run.id` để restart cho nhanh.” | **Sai** nếu đây là identifying parameter: đó là JobInstance mới. |
-| “Đổi `gridSize` sẽ chia lại partition lỗi khi restart.” | **Sai**: splitter có thể khôi phục danh tính partition cũ và bỏ qua hint mới. |
-| “Tên partition chỉ có tác dụng để hiển thị log.” | **Sai**: tên là khóa logic để đối chiếu StepExecution trong metadata. |
-| “Restart một partition nghĩa là luôn đọc lại từ record đầu.” | **Không nhất thiết**: reader có checkpoint hợp lệ có thể tiếp tục từ chunk đã commit. |
-| “Không có lỗi ghi trùng nếu Spring Batch skip partition thành công.” | **Sai**: partition lỗi có thể đã commit một phần và side effect ngoài transaction vẫn có thể bị lặp. |
-| “`allowStartIfComplete(true)` giúp restart an toàn hơn.” | **Không mặc định**: có thể làm partition hoàn tất bị chạy lại, trái yêu cầu bài này. |
-| “Remote partitioning được bảo đảm exactly-once ở mọi hệ thống bên ngoài.” | **Sai**: cần xét ranh giới giao dịch, metadata, transport và idempotency. |
+| "If one partition fails, all partitions must rerun." | **False** with properly configured partitioning restart: `COMPLETED` partitions are preserved. |
+| "Change `run.id` for a quick restart." | **False** if it is an identifying parameter: that starts a new JobInstance. |
+| "Changing `gridSize` will re-split failed partitions on restart." | **False**: the splitter can restore old partition identities and ignore the new hint. |
+| "Partition names are only for logging display." | **False**: names are logical keys used to match `StepExecution` records in metadata. |
+| "Restarting a partition always means reading from the first record again." | **Not necessarily**: a reader with a valid checkpoint can resume from the committed chunk. |
+| "There are no duplicate-write bugs if Spring Batch skips completed partitions." | **False**: the failed partition may have partially committed, and out-of-transaction side effects can still repeat. |
+| "`allowStartIfComplete(true)` makes restarts safer." | **Not by default**: it can rerun completed partitions, contradicting this lesson's goal. |
+| "Remote partitioning guarantees exactly-once across all external systems." | **False**: you must account for transaction boundaries, metadata, transport, and idempotency. |
 
-## 14. Câu hỏi tự đánh giá
+## 14. Self-Assessment Questions
 
-1. Một job có năm partition, bốn `COMPLETED` và một `FAILED`. Khi restart đúng JobInstance, worker step nào sẽ chạy lại? Manager tổng hợp read/write count ra sao?
-2. Vì sao việc tạo thêm identifying parameter `run.id=2` có thể khiến job xử lý lại tất cả file?
-3. `Partitioner` đặt key `partition0` cho một file khác sau khi danh sách thư mục đổi thứ tự. Hậu quả có thể là gì?
-4. Partition đã commit 800/1.000 dòng trước khi lỗi. Cần điều kiện nào để restart chỉ đọc tiếp phần còn lại?
-5. Khi nào nên dùng `PartitionNameProvider`? Interface này có cho phép thay đổi danh tính partition không?
-6. Một remote worker đã ghi dữ liệu nhưng manager chưa nhận kết quả. Vì sao không nên kết luận ngay rằng worker chưa chạy?
-7. Phân biệt tăng worker concurrency, thay `gridSize` và tạo JobInstance mới trong điều chỉnh kiến trúc vận hành.
+1. A job has five partitions: four `COMPLETED` and one `FAILED`. When restarting the right JobInstance, which worker step will run again? How does the manager aggregate read/write counts?
+2. Why can adding an identifying parameter `run.id=2` cause the job to reprocess all files?
+3. A `Partitioner` assigns the key `partition0` to a different file after the directory listing order changes. What can go wrong?
+4. A partition committed 800/1,000 lines before failing. What conditions are required for restart to read only the remaining portion?
+5. When should `PartitionNameProvider` be used? Does this interface allow changing partition identities?
+6. A remote worker already wrote data, yet the manager has not received the result. Why should you not immediately conclude the worker never ran?
+7. Distinguish between raising worker concurrency, changing `gridSize`, and creating a new JobInstance when tuning operational architecture.
 
-**Gợi ý tự kiểm tra:** (1) Chỉ partition chưa hoàn tất phải chạy lại theo chính sách mặc định; kết quả manager bao gồm cả những partition đã hoàn tất trước đó. (2) JobInstance thay đổi. (3) Metadata và checkpoint gắn sai dữ liệu. (4) Input bất biến, ItemStream checkpoint bền vững, transaction và writer an toàn. (5) Tối ưu tra cứu tên, yêu cầu cùng key. (6) Side effect và báo nhận là hai sự kiện khác nhau. (7) Concurrency điều chỉnh khả năng xử lý, `gridSize` là hint cho chia partition, còn JobInstance mới là một đợt xử lý riêng.
+**Self-check hints:** (1) Only incomplete partitions rerun under default policy; manager results include previously completed partitions. (2) The JobInstance changes. (3) Metadata and checkpoints get bound to the wrong data. (4) Immutable input, durable ItemStream checkpoints, safe transactions and writers. (5) Optimizes name lookup, requires identical keys. (6) Performing a side effect and reporting completion are two separate events. (7) Concurrency adjusts execution capacity, `gridSize` is a partition-splitting hint, and a new JobInstance is a separate processing batch.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Batch 5.2 Reference — Scaling and Parallel Processing / Partitioning](https://docs.spring.io/spring-batch/reference/5.2/scalability.html): cơ chế partition, manager/worker, restart và `PartitionNameProvider`.
-- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): tài liệu phiên bản hiện hành; kiểm tra khác biệt API nếu nâng cấp từ Spring Batch 5.x.
-- [Spring Batch 5.2 API — `SimpleStepExecutionSplitter`](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/partition/support/SimpleStepExecutionSplitter.html): dùng `JobRepository` và lịch sử để xác định partition cần chạy, `gridSize` khi restart.
-- [Spring Batch 5.2 Reference — Configuring a Step for Restart](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing/restart.html): `startLimit` và `allowStartIfComplete`.
-- [Spring Batch API — `JobOperator`](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/launch/JobOperator.html): `restart(executionId)` và các trạng thái cần thiết.
+- [Spring Batch 5.2 Reference — Scaling and Parallel Processing / Partitioning](https://docs.spring.io/spring-batch/reference/5.2/scalability.html): partition mechanisms, manager/worker, restarts, and `PartitionNameProvider`.
+- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): current version documentation; verify API differences if upgrading from Spring Batch 5.x.
+- [Spring Batch 5.2 API — `SimpleStepExecutionSplitter`](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/partition/support/SimpleStepExecutionSplitter.html): using `JobRepository` and history to determine partitions to run, and `gridSize` on restart.
+- [Spring Batch 5.2 Reference — Configuring a Step for Restart](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing/restart.html): `startLimit` and `allowStartIfComplete`.
+- [Spring Batch API — `JobOperator`](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/launch/JobOperator.html): `restart(executionId)` and required statuses.
 
-**Điểm cốt lõi:** “Restart chỉ partition lỗi” là sự phối hợp của **cùng JobInstance**, **metadata bền vững**, **tên partition ổn định**, **splitter chỉ chọn StepExecution cần chạy** và **checkpoint/idempotency**. Khi những điều kiện này được giữ đúng, có thể phục hồi nhanh job dữ liệu lớn mà không lãng phí nguồn lực chạy lại các partition đã hoàn tất và không làm sai kết quả nghiệp vụ.
+**Core takeaway:** "Restarting only failed partitions" is the coordination of the **same JobInstance**, **persistent metadata**, **stable partition names**, **a splitter selecting only runnable StepExecutions**, and **checkpoints/idempotency**. When these conditions hold, large data jobs can recover quickly without wasting resources rerunning completed partitions or corrupting business outcomes.

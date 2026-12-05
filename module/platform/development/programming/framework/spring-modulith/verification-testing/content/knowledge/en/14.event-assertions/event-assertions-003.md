@@ -1,35 +1,35 @@
-# Xác minh số lần publication
+# Verifying Publication Count
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong chương **Event assertions** của lộ trình **Spring Modulith Verification & Testing**, bài này hướng dẫn kiểm tra **số lần một sự kiện nghiệp vụ được phát** khi ứng dụng thực hiện một hành động. Đây là một kiểm chứng quan trọng đối với hợp đồng giao tiếp giữa các application module: nghiệp vụ hoàn tất nhưng không phát event, hoặc phát event hai lần, đều có thể gây lỗi ở module tiêu thụ.
+In the **Event assertions** chapter of the **Spring Modulith Verification & Testing** track, this lesson shows how to verify **how many times a domain event is published** when the application performs an action. This is an important verification for the communication contract between application modules: completing a business operation without publishing an event, or publishing an event twice, can both cause errors in consuming modules.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt ba hợp đồng: **không phát (0)**, **phát đúng một lần (1)** và **phát đúng N lần**.
-- Dùng `PublishedEvents` trong `@ApplicationModuleTest` để đếm các event đã phát theo loại và theo khóa tương quan nghiệp vụ.
-- Viết assertion với AssertJ nhằm phát hiện sự kiện bị thiếu hoặc phát trùng.
-- Chọn phạm vi đếm chính xác khi một bài test kích hoạt nhiều giao dịch hoặc nhiều loại event.
-- Phân biệt **số event được publish** với **số lần listener nhận/xử lý**, **số bản ghi trong Event Publication Registry** và kết quả đã commit vào cơ sở dữ liệu.
-- Đưa kiểm thử số lần publication vào quality gate của CI cùng các kiểm chứng kiến trúc của Spring Modulith.
+- Distinguish three contracts: **not published (0)**, **published exactly once (1)**, and **published exactly N times**.
+- Use `PublishedEvents` in an `@ApplicationModuleTest` to count published events by type and by business correlation key.
+- Write AssertJ assertions to detect missing or duplicate events.
+- Choose the right counting scope when a test triggers multiple transactions or multiple event types.
+- Distinguish **number of published events** from **listener invocation/processing count**, **records in the Event Publication Registry**, and committed database results.
+- Include publication count tests in CI quality gates alongside Spring Modulith architectural checks.
 
-## 1. Vì sao cần kiểm tra số lần phát event?
+## 1. Why Verify Event Publication Counts?
 
-Giả sử module `payments` xử lý thanh toán, sau đó công bố `PaymentAccepted`. Các module `invoicing`, `notifications` hoặc `shipping` có thể lắng nghe event này. Có ít nhất ba loại lỗi cần phát hiện:
+Suppose the `payments` module processes a payment and then publishes `PaymentAccepted`. The `invoicing`, `notifications`, or `shipping` modules may listen for this event. There are at least three kinds of bugs to catch:
 
-| Tình huống | Mong đợi | Sai lệch nguy hiểm |
+| Scenario | Expectation | Dangerous deviation |
 | --- | --- | --- |
-| Thanh toán hợp lệ được chấp nhận | Phát **1** `PaymentAccepted` cho giao dịch | Phát **0**: module khác không được thông báo |
-| Yêu cầu thanh toán không hợp lệ bị từ chối | Phát **0** `PaymentAccepted` | Phát **1**: downstream tưởng giao dịch đã thành công |
-| Xử lý hai thanh toán độc lập | Phát **2** `PaymentAccepted`, mỗi giao dịch một event | Phát **1**: mất một event; phát **3**: có thể trùng |
+| Valid payment is accepted | Publish **1** `PaymentAccepted` for the transaction | Publish **0**: other modules are never notified |
+| Invalid payment request is rejected | Publish **0** `PaymentAccepted` | Publish **1**: downstream assumes the transaction succeeded |
+| Process two independent payments | Publish **2** `PaymentAccepted`, one per transaction | Publish **1**: one event lost; publish **3**: possible duplicate |
 
-Một assertion chỉ kiểm tra “có event” chưa đủ để bảo vệ yêu cầu “phát đúng một lần”. Ví dụ, `isNotEmpty()` vẫn pass nếu cùng một event bị phát hai lần. Vì vậy, khi thiết kế test, cần xác định **đếm loại event nào**, **thuộc thao tác nào**, và **số lượng mong đợi là bao nhiêu**.
+An assertion that only checks "an event exists" is not enough to protect a "published exactly once" requirement. For example, `isNotEmpty()` still passes if the same event is published twice. Therefore, when designing a test, determine **which event type to count**, **which operation it belongs to**, and **what the expected count is**.
 
-> Trong bài này, **publication** được hiểu là hành động mã nghiệp vụ công bố một Spring application event qua `ApplicationEventPublisher.publishEvent(…)`. Đây không phải khẳng định hệ thống bên ngoài đã nhận event đúng một lần.
+> In this lesson, **publication** means the act of business code publishing a Spring application event via `ApplicationEventPublisher.publishEvent(…)`. It does not assert that an external system has received the event exactly once.
 
-## 2. Công cụ đếm: PublishedEvents kết hợp AssertJ
+## 2. Counting Tool: PublishedEvents with AssertJ
 
-Thư viện `org.springframework.modulith.test` có `PublishedEvents` để quan sát Spring application event được phát trong bài kiểm thử. Trong lớp `@ApplicationModuleTest`, có thể nhận đối tượng này qua tham số của phương thức JUnit:
+The `org.springframework.modulith.test` library provides `PublishedEvents` to observe Spring application events published in a test. In an `@ApplicationModuleTest` class, you can receive this object as a JUnit method parameter:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -41,36 +41,36 @@ class PublicationCountTests {
 
     @Test
     void sample(PublishedEvents events) {
-        // Kích hoạt nghiệp vụ, sau đó kiểm tra events.
+        // Trigger business logic, then inspect events.
     }
 }
 ```
 
-Sau khi gọi mã nghiệp vụ, `events.ofType(PaymentAccepted.class)` lấy các event thuộc loại `PaymentAccepted`. Kết quả là `PublishedEvents.TypedPublishedEvents<PaymentAccepted>`, có thể dùng như một `Iterable` trong assertion của AssertJ:
+After invoking business code, `events.ofType(PaymentAccepted.class)` retrieves events of type `PaymentAccepted`. The result is a `PublishedEvents.TypedPublishedEvents<PaymentAccepted>`, which can be used as an `Iterable` in AssertJ assertions:
 
 ```java
-// Không có event cùng loại:
+// No events of this type:
 assertThat(events.ofType(PaymentAccepted.class)).isEmpty();
 
-// Có đúng một event cùng loại:
+// Exactly one event of this type:
 assertThat(events.ofType(PaymentAccepted.class)).hasSize(1);
 
-// Có đúng hai event cùng loại:
+// Exactly two events of this type:
 assertThat(events.ofType(PaymentAccepted.class)).hasSize(2);
 ```
 
-Đoạn trên giả định có import `import static org.assertj.core.api.Assertions.assertThat;` và kiểu `PaymentAccepted` đã được khai báo. Đây là những phép kiểm về **số lượng đối tượng đã được quan sát** trong tập trả về; `PublishedEvents` không yêu cầu gọi một phương thức `countPublications()` riêng.
+This snippet assumes `import static org.assertj.core.api.Assertions.assertThat;` and that `PaymentAccepted` is already declared. These are checks on **the number of observed objects** in the returned collection; `PublishedEvents` does not require calling a separate `countPublications()` method.
 
-### 2.1. Đếm theo loại event
+### 2.1. Counting by Event Type
 
 ```java
 var allAccepted = events.ofType(PaymentAccepted.class);
 assertThat(allAccepted).hasSize(2);
 ```
 
-Assertion này có nghĩa: trong phạm vi test, có đúng **hai event kiểu `PaymentAccepted`**. Nó không khẳng định cả hai event đều ứng với đúng giao dịch mong đợi.
+This assertion means: within the test scope, there are exactly **two events of type `PaymentAccepted`**. It does not assert that both events correspond to the expected transactions.
 
-### 2.2. Đếm theo loại **và** khóa tương quan
+### 2.2. Counting by Type **and** Correlation Key
 
 ```java
 UUID paymentId = UUID.randomUUID();
@@ -81,31 +81,31 @@ var acceptedForPayment = events.ofType(PaymentAccepted.class)
 assertThat(acceptedForPayment).hasSize(1);
 ```
 
-Predicate `matching(…)` lọc tiếp theo `paymentId`. Kết quả của phép đếm giờ có nghĩa: có đúng **một `PaymentAccepted` cho mã thanh toán này**. Khóa tương quan có thể là `orderId`, `invoiceId`, `paymentId` hoặc một ID ổn định khác.
+The `matching(…)` predicate filters further by `paymentId`. The count result now means: there is exactly **one `PaymentAccepted` for this payment ID**. The correlation key could be `orderId`, `invoiceId`, `paymentId`, or another stable identifier.
 
-Trong một phương thức test có nhiều hành động, kiểm đếm theo ID giúp không nhầm event của giao dịch A với event của giao dịch B. Trong test đơn giản chỉ gọi một thao tác, vẫn nên ghi rõ khóa tương quan khi payload quan trọng.
+In a test method with multiple actions, counting by ID prevents confusing transaction A's event with transaction B's event. Even in a simple test calling a single operation, specifying the correlation key is still good practice when the payload matters.
 
-### 2.3. Sơ đồ phạm vi đếm
+### 2.3. Counting Scope Diagram
 
 ```mermaid
 flowchart TD
-    A["Spring application events được ghi nhận trong test"] --> B["ofType(PaymentAccepted.class)"]
-    B --> C["Mọi PaymentAccepted đã phát"]
+    A["Spring application events captured in test"] --> B["ofType(PaymentAccepted.class)"]
+    B --> C["All published PaymentAccepted events"]
     C --> D{"matching: paymentId == targetId?"}
-    D -->|Đúng| E["Các event của giao dịch cần kiểm chứng"]
-    D -->|Sai| F["Event khác: loại khỏi kết quả"]
+    D -->|True| E["Events for the transaction under verification"]
+    D -->|False| F["Other events: excluded from result"]
     E --> G["AssertJ: isEmpty / hasSize(1) / hasSize(N)"]
 ```
 
-Với sơ đồ trên, `ofType` giới hạn **kiểu Java**, còn `matching` giới hạn **ý nghĩa nghiệp vụ**. Assertion số lượng đặt ở cuối chuỗi để khẳng định hợp đồng cụ thể.
+In this diagram, `ofType` restricts the **Java type**, while `matching` restricts the **business meaning**. The count assertion sits at the end of the chain to assert the specific contract.
 
-## 3. Ví dụ thực tế: PaymentAccepted được phát đúng một lần
+## 3. Practical Example: PaymentAccepted Published Exactly Once
 
-Giả sử ứng dụng bán hàng sử dụng Java 17+, Spring Boot và Spring Modulith. Module `payments` chịu trách nhiệm chấp nhận thanh toán và phát event, còn module hóa đơn có thể nhận event qua listener. Để tập trung vào số lần publication, service demo chưa lưu database; trong dự án thực tế cần thêm kiểm thử repository và transaction riêng.
+Suppose an e-commerce application uses Java 17+, Spring Boot, and Spring Modulith. The `payments` module is responsible for accepting payments and publishing events, while an invoicing module can receive the event via a listener. To focus on publication counts, the demo service does not yet persist to a database; in a real project, add separate repository and transaction tests.
 
-### 3.1. Khai báo event nghiệp vụ
+### 3.1. Declaring the Domain Event
 
-Tệp `src/main/java/com/example/shop/payments/PaymentAccepted.java`:
+File `src/main/java/com/example/shop/payments/PaymentAccepted.java`:
 
 ```java
 package com.example.shop.payments;
@@ -120,11 +120,11 @@ public record PaymentAccepted(
 }
 ```
 
-Kiểu `record` là đối tượng bất biến, dễ tạo và dễ kiểm tra payload. Mỗi event mang theo `paymentId` để test xác định event thuộc giao dịch nào.
+A `record` type is an immutable object that is easy to construct and inspect. Each event carries `paymentId` so tests can identify which transaction it belongs to.
 
-### 3.2. Service công bố event
+### 3.2. Service Publishing the Event
 
-Tệp `src/main/java/com/example/shop/payments/PaymentService.java`:
+File `src/main/java/com/example/shop/payments/PaymentService.java`:
 
 ```java
 package com.example.shop.payments;
@@ -153,23 +153,23 @@ public class PaymentService {
                     "Amount must be greater than zero");
         }
 
-        // Một lần thành công tương ứng một sự kiện nghiệp vụ.
+        // One successful call corresponds to one domain event.
         publisher.publishEvent(
                 new PaymentAccepted(paymentId, invoiceId, amount));
     }
 }
 ```
 
-Quy tắc của demo:
+Rules of the demo:
 
-- `amount > 0`: phát đúng một `PaymentAccepted` với ID và số tiền đã truyền.
-- `amount <= 0`: ném `IllegalArgumentException` và không phát `PaymentAccepted`.
+- `amount > 0`: publish exactly one `PaymentAccepted` with the passed IDs and amount.
+- `amount <= 0`: throw `IllegalArgumentException` and publish no `PaymentAccepted`.
 
-Đây là hợp đồng của **một lần gọi service thành công**. Mã mẫu không cài đặt idempotency nếu client lặp lại cùng yêu cầu qua nhiều lần gọi; trường hợp retry được phân tích ở phần sau.
+This is the contract of **a single successful service call**. The sample code does not implement idempotency if a client repeats the same request across multiple calls; the retry case is analyzed later.
 
-### 3.3. Ba bài test cho 0, 1 và N publication
+### 3.3. Three Tests for 0, 1, and N Publications
 
-Đặt lớp sau tại `src/test/java/com/example/shop/payments/PaymentPublicationTests.java`:
+Place the following class at `src/test/java/com/example/shop/payments/PaymentPublicationTests.java`:
 
 ```java
 package com.example.shop.payments;
@@ -199,7 +199,7 @@ class PaymentPublicationTests {
         // When
         paymentService.accept(paymentId, invoiceId, amount);
 
-        // Then: đúng một event của giao dịch cần kiểm tra.
+        // Then: exactly one event for the transaction under test.
         var forPayment = events.ofType(PaymentAccepted.class)
                 .matching(event ->
                         paymentId.equals(event.paymentId()));
@@ -253,58 +253,58 @@ class PaymentPublicationTests {
 }
 ```
 
-Các test minh họa ba ý nghĩa khác nhau:
+The tests illustrate three different semantics:
 
-1. **Đúng 1:** thanh toán thành công có chính xác một event mang `paymentId` cần kiểm tra và payload đúng.
-2. **Đúng 0:** nhánh lỗi không được phép phát `PaymentAccepted` cho thanh toán bị từ chối.
-3. **Đúng N:** với hai thao tác chấp nhận độc lập, tổng số `PaymentAccepted` bằng 2, đồng thời từng giao dịch đều có đúng một event.
+1. **Exactly 1:** a successful payment has exactly one event carrying the `paymentId` under test and the right payload.
+2. **Exactly 0:** the error branch must not publish `PaymentAccepted` for the rejected payment.
+3. **Exactly N:** with two independent accept operations, the total `PaymentAccepted` count is 2, and each transaction has exactly one event.
 
-Ở test thứ ba, chỉ kiểm tra tổng bằng 2 là chưa đủ. Một lỗi có thể phát hai event cho `firstPaymentId` nhưng không phát cho `secondPaymentId`; tổng số vẫn bằng 2. Hai assertion `hasSize(1)` theo từng ID khép kín lỗ hổng này.
+In the third test, checking only that the total equals 2 is not enough. A bug could publish two events for `firstPaymentId` and none for `secondPaymentId`; the total would still be 2. Two per-ID `hasSize(1)` assertions close this gap.
 
-> Khi dùng `@ApplicationModuleTest`, kiểm thử số event được ghi nhận từ hành động do test kích hoạt. Tránh biến `PublishedEvents` thành biến chia sẻ tĩnh giữa các test hoặc làm cho bài test phụ thuộc thứ tự chạy.
+> When using `@ApplicationModuleTest`, test the count of events captured from actions triggered by the test itself. Avoid turning `PublishedEvents` into a static shared variable across tests or making tests depend on execution order.
 
-## 4. Phát hiện lỗi publish trùng
+## 4. Detecting Duplicate Publishing Bugs
 
-Giả sử một lập trình viên vô tình sửa nhánh thành công của `PaymentService.accept(…)` thành:
+Suppose a developer accidentally edits the success branch of `PaymentService.accept(…)` to:
 
 ```java
 var event = new PaymentAccepted(paymentId, invoiceId, amount);
 publisher.publishEvent(event);
-publisher.publishEvent(event); // Lỗi: publish lặp cùng nghiệp vụ.
+publisher.publishEvent(event); // Bug: duplicate publish for the same business operation.
 ```
 
-Khi đó:
+Then:
 
 ```java
 var forPayment = events.ofType(PaymentAccepted.class)
         .matching(event -> paymentId.equals(event.paymentId()));
 
-assertThat(forPayment).isNotEmpty();  // Vẫn pass vì tìm thấy event.
-assertThat(forPayment).hasSize(1);    // Thất bại vì tìm thấy 2 event.
+assertThat(forPayment).isNotEmpty();  // Still passes because an event was found.
+assertThat(forPayment).hasSize(1);    // Fails because 2 events were found.
 ```
 
-Test dùng `hasSize(1)` phát hiện lỗi mà `isNotEmpty()` bỏ qua. Đây là lý do assertion về số lượng cần được viết cụ thể khi “đúng một lần” là yêu cầu.
+The test using `hasSize(1)` catches the bug that `isNotEmpty()` misses. This is why count assertions must be written explicitly when "exactly once" is required.
 
-Ngoài lỗi gọi `publishEvent` hai lần, việc phát trùng còn có thể đến từ:
+Beyond calling `publishEvent` twice, duplicate publishing can also stem from:
 
-- Có hai nhánh logic đều công bố cùng một loại event cho một thao tác.
-- Một thao tác được gọi lặp do luồng điều khiển hoặc retry.
-- Mã xử lý cố công bố event ở cả tầng domain và application service mà không có quy ước chủ sở hữu rõ ràng.
+- Two logic branches both publishing the same event type for one operation.
+- An operation being invoked repeatedly due to control flow or retries.
+- Code attempting to publish an event at both the domain layer and the application service layer without a clear ownership convention.
 
-Để xác định nguồn lỗi, hãy đặt assertion tại test nhỏ nhất bao phủ service phát event, sau đó kiểm tra đường gọi và điều kiện publish. Không nên viết assertion theo số lượng tùy ý chỉ để test pass.
+To pinpoint the source of the bug, place the assertion in the smallest test covering the publishing service, then inspect the call paths and publishing conditions. Do not adjust the expected count arbitrarily just to make a test pass.
 
-## 5. Chọn đúng phạm vi: Kiểm tra toàn bộ event hay chỉ một giao dịch?
+## 5. Choosing the Right Scope: Checking All Events or Just One Transaction?
 
-Một ứng dụng thực tế có nhiều loại event, nhiều hành động trong cùng một test và cả các event mang cùng loại nhưng khác ID. Vì vậy, câu “phải có đúng một publication” luôn cần đủ **đối tượng đếm**.
+A real application has many event types, multiple actions in a single test, and events of the same type with different IDs. Thus, the statement "there must be exactly one publication" always needs a clearly defined **counting target**.
 
-| Assertion | Phạm vi được xác minh | Điều không thể kết luận |
+| Assertion | Verified scope | What cannot be concluded |
 | --- | --- | --- |
-| `assertThat(events.ofType(PaymentAccepted.class)).hasSize(1)` | Tổng cộng đúng một `PaymentAccepted` trong tập quan sát | Payload có đúng giao dịch mong đợi hay không |
-| `assertThat(events.ofType(PaymentAccepted.class).matching(e -> id.equals(e.paymentId()))).hasSize(1)` | Đúng một `PaymentAccepted` có `paymentId == id` | Có `PaymentAccepted` cho ID khác hay không |
-| `assertThat(events.ofType(PaymentAccepted.class)).isEmpty()` | Không quan sát `PaymentAccepted` nào | Có thể vẫn có các event thuộc loại khác |
-| `assertThat(events.ofType(PaymentAccepted.class).matching(e -> id.equals(e.paymentId()))).isEmpty()` | Không quan sát `PaymentAccepted` cho ID được chọn | Event cùng loại cho ID khác vẫn có thể tồn tại |
+| `assertThat(events.ofType(PaymentAccepted.class)).hasSize(1)` | Exactly one `PaymentAccepted` in total in the observed set | Whether the payload matches the expected transaction |
+| `assertThat(events.ofType(PaymentAccepted.class).matching(e -> id.equals(e.paymentId()))).hasSize(1)` | Exactly one `PaymentAccepted` with `paymentId == id` | Whether `PaymentAccepted` exists for other IDs |
+| `assertThat(events.ofType(PaymentAccepted.class)).isEmpty()` | No `PaymentAccepted` observed | Events of other types may still exist |
+| `assertThat(events.ofType(PaymentAccepted.class).matching(e -> id.equals(e.paymentId()))).isEmpty()` | No `PaymentAccepted` observed for the selected ID | Events of the same type for other IDs may still exist |
 
-Nếu hợp đồng là “một lần chấp nhận thanh toán **chỉ** được phát đúng một `PaymentAccepted`, bất kể ID nào”, hãy kiểm tra **cả** tổng số lẫn nội dung:
+If the contract is "one payment acceptance may **only** publish one `PaymentAccepted`, regardless of ID", check **both** the total count and the content:
 
 ```java
 var allAccepted = events.ofType(PaymentAccepted.class);
@@ -315,11 +315,11 @@ assertThat(allAccepted).hasSize(1);
 assertThat(forPayment).hasSize(1);
 ```
 
-Nếu test chủ đích xử lý nhiều thanh toán, dùng tổng số kết hợp số lượng trên từng `paymentId` để tránh bỏ sót hoặc trùng. Đừng ngầm giả định test chỉ quan sát một event nghiệp vụ khi nó thực thi nhiều hành động.
+If a test intentionally processes multiple payments, combine the total count with per-`paymentId` counts to avoid missing or duplicate events. Never implicitly assume a test observes only one domain event when it executes multiple actions.
 
-### 5.1. Tránh false positive với assertion chỉ kiểm tra thuộc tính
+### 5.1. Avoiding False Positives with Property-Only Assertions
 
-Ví dụ:
+For example:
 
 ```java
 assertThat(events.ofType(PaymentAccepted.class))
@@ -327,7 +327,7 @@ assertThat(events.ofType(PaymentAccepted.class))
                 assertThat(event.amount()).isPositive());
 ```
 
-`allSatisfy` có thể pass khi tập event rỗng, vì không có phần tử nào vi phạm điều kiện. Nếu hợp đồng yêu cầu có event, thêm `hasSize(1)` hoặc `isNotEmpty()`:
+`allSatisfy` can pass when the event set is empty, because no element violates the condition. If the contract requires an event to exist, add `hasSize(1)` or `isNotEmpty()`:
 
 ```java
 assertThat(events.ofType(PaymentAccepted.class))
@@ -336,123 +336,123 @@ assertThat(events.ofType(PaymentAccepted.class))
                 assertThat(event.amount()).isPositive());
 ```
 
-Điểm cốt lõi là **kiểm tra số lượng trước**, sau đó kiểm tra nội dung theo từng event. Một assertion về payload không tự tạo ra cam kết về cardinality.
+The key point is **check the count first**, then check the content of each event. A payload assertion alone does not establish a cardinality guarantee.
 
-### 5.2. Có cần dựa vào thứ tự event?
+### 5.2. Should You Rely on Event Order?
 
-Thông thường, bài test hợp đồng publish nên gắn kỳ vọng với `paymentId` và số lượng, thay vì kỳ vọng event ở vị trí thứ nhất/thứ hai trong tập. Với event listener bất đồng bộ hoặc nhiều publisher, thứ tự nhận có thể thay đổi và không phản ánh hợp đồng nghiệp vụ. Khi thứ tự là yêu cầu thật, hãy thiết kế hợp đồng thứ tự rõ ràng và kiểm thử cơ chế thực thi phù hợp.
+Normally, publication contract tests should tie expectations to `paymentId` and count rather than expecting an event at the first/second position in a collection. With asynchronous listeners or multiple publishers, observation order can vary and does not reflect the business contract. When ordering is a true requirement, design an explicit ordering contract and test the execution mechanism accordingly.
 
-## 6. Publication count, listener count và Event Publication Registry
+## 6. Publication Count, Listener Count, and Event Publication Registry
 
-Tên gọi *publication* có thể gây nhầm lẫn vì Spring Modulith có cả cơ chế **công bố event trong Spring** và **theo dõi các publication cần xử lý bởi listener**. Chúng liên quan với nhau nhưng không đồng nhất.
+The term *publication* can be confusing because Spring Modulith has both **Spring event publishing** and **tracking publications that need to be processed by listeners**. They are related but not identical.
 
 ```mermaid
 flowchart LR
     A["PaymentService"] -->|"publishEvent(event)"| B["Spring event mechanism"]
-    B --> C["PublishedEvents trong test"]
+    B --> C["PublishedEvents in test"]
     B --> D["Listener A"]
     B --> E["Listener B"]
-    D --> F["Tác động A / trạng thái xử lý"]
-    E --> G["Tác động B / trạng thái xử lý"]
-    B -.->|"Khi có registry và listener phù hợp"| H["Event Publication Registry"]
+    D --> F["Side effect A / processing state"]
+    E --> G["Side effect B / processing state"]
+    B -.->|"With registry and matching listener"| H["Event Publication Registry"]
 ```
 
-| Khái niệm | Cần kiểm chứng điều gì? | Cách kiểm thử phù hợp |
+| Concept | What needs to be verified? | Appropriate testing approach |
 | --- | --- | --- |
-| **Số event được publish trong test** | Service gọi luồng phát event đúng 0/1/N lần theo hợp đồng | `PublishedEvents`, `ofType`, `matching`, `hasSize` |
-| **Số lần listener xử lý** | Listener nào đã chạy, có retry hay thực thi bất đồng bộ hay không | Test listener và kiểm tra side effect |
-| **Publication được theo dõi bền vững** | Hệ thống đã đăng ký/hoàn tất các publication cần xử lý ra sao | Kiểm tra Event Publication Registry và transaction theo cấu hình thực tế |
-| **Số bản ghi nghiệp vụ trong DB** | Giao dịch đã ghi thành công bao nhiêu bản ghi | Repository/database integration test |
+| **Events published in test** | Service invokes the event-publishing flow 0/1/N times per contract | `PublishedEvents`, `ofType`, `matching`, `hasSize` |
+| **Listener executions** | Which listener ran, whether retries or async execution occurred | Listener tests and side-effect verification |
+| **Persistently tracked publications** | How the system registered/completed publications requiring processing | Check the Event Publication Registry and transactions per actual configuration |
+| **Domain records in DB** | How many records the transaction successfully wrote | Repository/database integration test |
 
-Spring Modulith hỗ trợ Event Publication Registry để theo dõi các event publication liên quan đến quá trình xử lý bằng transactional event listener. Một **event nghiệp vụ** có thể được tiêu thụ bởi **nhiều listener** và tương ứng với nhiều công việc xử lý. Vì thế không thể lấy số lượng bản ghi registry rồi mặc nhiên coi đó là số lần `publishEvent(…)` được gọi; cấu hình listener, transaction và vòng đời publication đều ảnh hưởng cách dữ liệu registry được ghi nhận.
+Spring Modulith supports the Event Publication Registry to track event publications associated with processing by transactional event listeners. One **domain event** can be consumed by **multiple listeners** and correspond to multiple processing tasks. Therefore, you cannot take the number of registry records and assume it equals how many times `publishEvent(…)` was called; listener configuration, transactions, and publication lifecycle all affect how registry data is recorded.
 
-Tương tự, một event được ghi nhận trong `PublishedEvents` **không chứng minh** listener đã commit thành công. Listener `@TransactionalEventListener(phase = AFTER_COMMIT)` chỉ chạy theo pha phù hợp của transaction; một test rollback giao dịch có thể không kích hoạt xử lý sau commit như môi trường thật.
+Similarly, an event captured in `PublishedEvents` **does not prove** that a listener committed successfully. A `@TransactionalEventListener(phase = AFTER_COMMIT)` listener only runs in the appropriate transaction phase; a test that rolls back a transaction may not trigger post-commit handling as in production.
 
-**Quy tắc thực hành:** Dùng `PublishedEvents` để đếm **event mà mã nguồn công bố**, dùng kiểm thử listener hoặc `Scenario` để chờ **sự kiện/side effect bất đồng bộ**, và dùng kiểm thử cơ sở dữ liệu/registry để xác nhận trạng thái bền vững.
+**Practical rule:** Use `PublishedEvents` to count **events published by source code**, use listener tests or `Scenario` to wait for **asynchronous events/side effects**, and use database/registry tests to confirm durable state.
 
-## 7. Publication đúng một lần khác gì xử lý exactly once?
+## 7. How Does Single Publication Differ from Exactly-Once Processing?
 
-Assertion `hasSize(1)` chỉ chứng minh một sự kiện phù hợp đã được quan sát **một lần trong phạm vi test đó**. Nó không chứng minh toàn hệ thống sẽ xử lý chính xác một lần khi có lỗi mạng, timeout, retry, nhiều instance hay phục hồi từ hàng đợi.
+A `hasSize(1)` assertion only proves that a matching event was observed **once within that test scope**. It does not prove the overall system will process it exactly once under network errors, timeouts, retries, multiple instances, or queue recovery.
 
-Ví dụ, client gửi yêu cầu thanh toán lần đầu và không nhận được phản hồi, sau đó gửi lại cùng `paymentId`. Với `PaymentService` minh họa ở trên, mỗi lời gọi hợp lệ sẽ publish một event; hai lời gọi phát hai event. Đây không phải lỗi của `PublishedEvents` mà là do service chưa có hợp đồng **idempotency** ở cấp yêu cầu.
+For example, a client sends a payment request, fails to receive a response, and resends the same `paymentId`. With the `PaymentService` illustrated above, each valid call publishes an event; two calls publish two events. This is not a bug in `PublishedEvents`, but rather because the service does not yet implement a request-level **idempotency** contract.
 
-Nếu yêu cầu thực tế là “một `paymentId` chỉ được chấp nhận một lần dù retry”, hệ thống cần cơ chế như:
+If the real requirement is "a `paymentId` may only be accepted once despite retries", the system needs mechanisms such as:
 
-- Ràng buộc duy nhất theo `paymentId` hoặc idempotency key trong database.
-- Transaction bao trùm việc kiểm tra trạng thái, ghi nhận thanh toán và phát/đăng ký event theo cơ chế thích hợp.
-- Xử lý lặp an toàn ở consumer, nếu hạ tầng phân phối có thể gửi lại thông điệp.
+- A unique constraint on `paymentId` or an idempotency key in the database.
+- A transaction spanning status checking, payment recording, and event publishing/registration as appropriate.
+- Safe duplicate handling at the consumer if delivery infrastructure may redeliver messages.
 
-Bài test publication count có thể là một phần của bộ test đó, nhưng không thay thế các kiểm thử retry, concurrent request, transaction và listener.
+Publication count tests can be part of that test suite, but they do not replace retry, concurrency, transaction, and listener tests.
 
-### 7.1. Ví dụ test idempotency cần những gì?
+### 7.1. What Does an Idempotency Test Need?
 
-Giả sử service production đã bổ sung cơ chế “một `paymentId` chỉ chấp nhận một lần”. Bài test nên:
+Suppose a production service has added a "one `paymentId` accepted only once" mechanism. The test should:
 
-1. Gọi `accept(…)` lần đầu với `paymentId` A.
-2. Gọi lại với cùng `paymentId` A; kỳ vọng có thể là trả cùng kết quả, hoặc ném một ngoại lệ nghiệp vụ đã định nghĩa.
-3. Kiểm tra trong tập sự kiện đã ghi nhận có **đúng một** `PaymentAccepted` cho A.
-4. Kiểm tra trong database chỉ có một thanh toán A và các side effect không bị nhân đôi.
+1. Call `accept(…)` the first time with `paymentId` A.
+2. Call it again with the same `paymentId` A; the expectation may be returning the same result or throwing a defined business exception.
+3. Verify that the captured events contain **exactly one** `PaymentAccepted` for A.
+4. Verify in the database that only one payment A exists and side effects are not duplicated.
 
-Test này **không áp dụng nguyên xi** cho service demo ở mục 3, vì demo cố tình chưa thực hiện idempotency. Việc nêu rõ khác biệt giúp tránh hiểu nhầm rằng `hasSize(1)` tự làm cho production có tính chống trùng.
+This test **does not apply directly as-is** to the demo service in section 3, because the demo intentionally omits idempotency. Making this distinction clear prevents assuming that `hasSize(1)` by itself gives production duplicate protection.
 
-## 8. Số lần publication trong CI và kiểm chứng ranh giới module
+## 8. Publication Count in CI and Module Boundary Verification
 
-Phạm vi của chương Spring Modulith Verification & Testing bao gồm cả kiểm tra ranh giới kiến trúc lẫn hành vi module. Hai lớp bảo vệ bổ sung cho nhau:
+The scope of the Spring Modulith Verification & Testing chapter includes both architectural boundary verification and module behavior. The two layers of protection complement each other:
 
-**Kiểm chứng kiến trúc.** Dùng `ApplicationModules.verify()` để phát hiện vi phạm phụ thuộc module, truy cập vào API không được công khai hoặc vòng phụ thuộc. Bước này không kiểm tra service đã phát bao nhiêu event.
+**Architectural verification.** Use `ApplicationModules.verify()` to detect module dependency violations, access to unexposed APIs, or dependency cycles. This step does not check how many events a service published.
 
-**Kiểm chứng hành vi.** Dùng `@ApplicationModuleTest` và `PublishedEvents` để phát hiện thiếu event, phát trùng, phát sai loại hoặc sai payload. Bài test này không tự phân tích đồ thị phụ thuộc giữa các module.
+**Behavior verification.** Use `@ApplicationModuleTest` and `PublishedEvents` to detect missing events, duplicate publishing, wrong types, or wrong payloads. This test does not itself analyze the dependency graph between modules.
 
-Trong pipeline CI, đưa test architecture và các bài `@ApplicationModuleTest` vào bước chạy test tự động (ví dụ `mvn test` hoặc `./gradlew test`, tùy cấu hình project). Khi một thay đổi vô ý thêm lần gọi `publishEvent` thứ hai, assertion `hasSize(1)` phải làm build thất bại. Đây là một quality gate ngăn hồi quy hợp đồng giao tiếp trước khi đưa mã vào môi trường cao hơn.
+In a CI pipeline, include both architectural tests and `@ApplicationModuleTest` tests in the automated test step (e.g., `mvn test` or `./gradlew test`, depending on project setup). When a change accidentally adds a second `publishEvent` call, the `hasSize(1)` assertion should fail the build. This acts as a quality gate preventing communication contract regressions before code reaches higher environments.
 
-## 9. Các lỗi thường gặp
+## 9. Common Pitfalls
 
-| Dấu hiệu | Nguyên nhân khả dĩ | Cách khắc phục |
+| Symptom | Possible cause | How to fix |
 | --- | --- | --- |
-| `isNotEmpty()` pass dù bị publish trùng | Assertion chỉ chứng minh tồn tại event | Dùng `hasSize(1)` trên tập đã lọc đúng giao dịch |
-| `hasSize(2)` pass dù một giao dịch mất event | Tổng có 2 nhưng cả 2 thuộc một `paymentId` | Kết hợp tổng số với assertion theo từng ID |
-| Đếm cả event ngoài phạm vi nghiệp vụ | Chỉ lọc theo kiểu, không lọc ID | Dùng `matching(e -> id.equals(e.paymentId()))` |
-| Test fail do mong đợi “0” trên mọi event | Trong test còn phát các loại event khác | Chọn đúng loại với `ofType` và khóa tương quan |
-| Test pass khi chưa phát event nào | Chỉ dùng `allSatisfy` trên tập rỗng | Thêm `hasSize(1)` hoặc `isNotEmpty()` |
-| `PublishedEvents` thấy event nhưng listener chưa tạo dữ liệu | Xử lý sau commit hoặc bất đồng bộ | Dùng `Scenario`/integration test chờ side effect |
-| Đếm bản ghi registry khác đếm event | Registry theo dõi vòng đời xử lý của các listener | Xác định rõ đơn vị đếm: event, target listener hay bản ghi bền vững |
-| Test bị ảnh hưởng bởi retry không chủ đích | Cùng yêu cầu bị gọi nhiều lần | Xây dựng idempotency trong nghiệp vụ và test riêng |
+| `isNotEmpty()` passes despite duplicate publishing | Assertion only proves event existence | Use `hasSize(1)` on the set filtered to the right transaction |
+| `hasSize(2)` passes even though one transaction lost its event | Total is 2, but both belong to one `paymentId` | Combine total count with per-ID assertions |
+| Counts events outside the business scope | Filtered only by type, not by ID | Use `matching(e -> id.equals(e.paymentId()))` |
+| Test fails expecting "0" across all events | Other event types were also published in the test | Select the exact type with `ofType` and a correlation key |
+| Test passes when no events were published | Only used `allSatisfy` on an empty set | Add `hasSize(1)` or `isNotEmpty()` |
+| `PublishedEvents` sees event but listener has not created data | Post-commit or asynchronous processing | Use `Scenario` / integration tests waiting for side effects |
+| Registry record count differs from event count | Registry tracks target listener processing lifecycle | Clarify the unit being counted: event, target listener, or durable record |
+| Test affected by unintended retries | Same request invoked multiple times | Implement idempotency in business logic and test separately |
 
-## 10. Bài thực hành có tiêu chí kiểm chứng
+## 10. Hands-on Exercise with Verification Criteria
 
-Sử dụng `PaymentService` và `PaymentPublicationTests`:
+Using `PaymentService` and `PaymentPublicationTests`:
 
-1. **Phát đúng một lần:** chạy test `publishesExactlyOnceForAcceptedPayment`. Sửa service để publish hai lần, kiểm tra test thất bại, rồi hoàn tác lỗi.
-2. **Không phát ở nhánh từ chối:** thử `BigDecimal.ZERO` và một số âm. Chứng minh không có `PaymentAccepted` tương ứng.
-3. **Phát đúng N lần:** chấp nhận ba thanh toán với ba `paymentId` khác nhau. Kiểm tra tổng bằng 3 và mỗi ID có đúng một event.
-4. **Bắt lỗi tổng số giả:** cố ý publish hai event cho ID A mà không publish cho ID B. Quan sát `hasSize(2)` trên toàn loại vẫn có thể pass, nhưng bộ assertion theo từng ID phải thất bại.
-5. **Đánh giá giới hạn:** giải thích vì sao test có đúng một `PaymentAccepted` chưa chứng minh listener sau commit đã ghi thành công một hóa đơn.
+1. **Publish exactly once:** run `publishesExactlyOnceForAcceptedPayment`. Modify the service to publish twice, verify the test fails, then revert the bug.
+2. **Publish nothing on rejection branch:** test with `BigDecimal.ZERO` and a negative amount. Prove no corresponding `PaymentAccepted` is published.
+3. **Publish exactly N times:** accept three payments with three different `paymentId` values. Verify the total is 3 and each ID has exactly one event.
+4. **Catch a deceptive total:** intentionally publish two events for ID A and none for ID B. Observe that `hasSize(2)` across the whole type can still pass, while the per-ID assertions must fail.
+5. **Assess limitations:** explain why a test having exactly one `PaymentAccepted` does not yet prove a post-commit listener successfully wrote an invoice.
 
-**Tiêu chí hoàn thành:** mọi test chuyển sang thất bại có chủ đích khi có lỗi thiếu/phát trùng/sai ID; sau khi hoàn tác lỗi, test pass. Người học nêu được chính xác “1 publication của cái gì, trong phạm vi nào” trước khi chọn phép đếm.
+**Completion criteria:** every test intentionally fails when given missing, duplicate, or wrong-ID bugs; after reverting the bug, tests pass. Learners can state precisely "1 publication of what, in what scope" before choosing a counting assertion.
 
-## 11. Tự kiểm tra kiến thức
+## 11. Knowledge Check
 
-**Câu 1.** `assertThat(events.ofType(PaymentAccepted.class)).isNotEmpty()` có bắt được việc `PaymentAccepted` bị phát hai lần không?
+**Question 1.** Can `assertThat(events.ofType(PaymentAccepted.class)).isNotEmpty()` catch `PaymentAccepted` being published twice?
 
-**Trả lời:** Không. Nó chỉ khẳng định có ít nhất một event. Khi hợp đồng yêu cầu đúng một lần, dùng `hasSize(1)`.
+**Answer:** No. It only asserts at least one event exists. When the contract requires exactly once, use `hasSize(1)`.
 
-**Câu 2.** Một test xử lý hai thanh toán A và B, `hasSize(2)` trên toàn bộ `PaymentAccepted` pass. Có chắc mỗi thanh toán phát đúng một event chưa?
+**Question 2.** A test processes two payments A and B, and `hasSize(2)` on all `PaymentAccepted` events passes. Is it guaranteed each payment published one event?
 
-**Trả lời:** Chưa. Hai event có thể cùng thuộc A. Cần thêm hai phép đếm theo `paymentId` A và B.
+**Answer:** Not yet. Both events could belong to A. Add two per-`paymentId` count checks for A and B.
 
-**Câu 3.** Vì sao không nên coi số dòng Event Publication Registry bằng số lần gọi `publishEvent(…)`?
+**Question 3.** Why shouldn't the row count in the Event Publication Registry be treated as the number of `publishEvent(…)` calls?
 
-**Trả lời:** Registry theo dõi quá trình xử lý publication đối với các listener mục tiêu, còn một event có thể liên quan nhiều listener và có trạng thái hoàn thành khác nhau.
+**Answer:** The registry tracks publication processing for target listeners, and one event can involve multiple listeners and different completion states.
 
-**Câu 4.** Một test xác nhận đúng một `PaymentAccepted` nhưng downstream xử lý hai lần do retry. Test `PublishedEvents` có sai không?
+**Question 4.** A test verifies exactly one `PaymentAccepted`, yet downstream processes twice due to a retry. Is the `PublishedEvents` test wrong?
 
-**Trả lời:** Không nhất thiết. Test chỉ chứng minh số event được ghi nhận trong hành động đang kiểm tra. Xử lý trùng ở consumer và retry cần hợp đồng idempotency cùng kiểm thử riêng.
+**Answer:** Not necessarily. The test only proves the number of events captured in the action under test. Duplicate handling at the consumer and retries require an idempotency contract and dedicated tests.
 
-## Kết luận
+## Conclusion
 
-Để xác minh số lần publication trong Spring Modulith, hãy kích hoạt nghiệp vụ trong `@ApplicationModuleTest`, lấy event bằng `PublishedEvents.ofType(…)`, lọc theo khóa tương quan với `matching(…)` và đặt assertion về số lượng bằng AssertJ. Ba phép kiểm cơ bản là `isEmpty()` cho **0**, `hasSize(1)` cho **đúng 1**, và `hasSize(N)` cho **đúng N**. Kết hợp phép đếm tổng với phép đếm theo từng giao dịch để tránh trường hợp tổng đúng nhưng phân phối event sai. Tách riêng kiểm thử publication, xử lý listener, dữ liệu bền vững và ranh giới kiến trúc để quality gate trong CI có ý nghĩa chính xác.
+To verify publication counts in Spring Modulith, trigger business logic in `@ApplicationModuleTest`, retrieve events with `PublishedEvents.ofType(…)`, filter by correlation key with `matching(…)`, and assert counts with AssertJ. The three core checks are `isEmpty()` for **0**, `hasSize(1)` for **exactly 1**, and `hasSize(N)` for **exactly N**. Combine total counts with per-transaction counts to avoid cases where the total is right but event distribution is wrong. Keep publication tests, listener processing tests, durable data tests, and architectural boundary checks separate so CI quality gates have clear, accurate meaning.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html)
 - [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html)

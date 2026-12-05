@@ -1,21 +1,21 @@
-# Chu trình, nhiều nhánh và cách giới hạn đồ thị cần đọc
+# Cycles, Multiple Branches, and Limiting the Graph to Read
 
-## Mục tiêu
+## Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện chu trình và node tự tham chiếu trong mô hình đồ thị.
-- Giải thích vì sao một node có nhiều nhánh liên kết có thể làm tăng mạnh lượng dữ liệu cần đọc.
-- Giới hạn đường đi bằng Cypher, điều kiện lọc và giới hạn số kết quả.
-- Dùng projection và aggregate boundary để kiểm soát phần đồ thị Spring Data Neo4j ánh xạ.
-- Thiết kế truy vấn nhiều nhánh sao cho mỗi root node có một record kết quả phù hợp với cơ chế mapping của SDN.
-- Tránh ghi đè hoặc xóa nhầm relationship khi lưu một đồ thị chỉ được đọc một phần.
+- Recognize cycles and self-referencing nodes in a graph model.
+- Explain why a node with multiple relationship branches can dramatically increase the amount of data read.
+- Limit paths using Cypher, filter conditions, and result limits.
+- Use projections and aggregate boundaries to control the portion of the graph mapped by Spring Data Neo4j.
+- Design multi-branch queries so each root node produces a single result record compatible with SDN's mapping mechanism.
+- Avoid accidentally overwriting or deleting relationships when saving a partially read graph.
 
-## 1. Đồ thị có thể chứa chu trình
+## 1. Graphs Can Contain Cycles
 
-Trong mô hình quan hệ đơn giản, dữ liệu thường được hình dung theo cấu trúc cha-con hoặc danh sách. Đồ thị Neo4j linh hoạt hơn: một node có thể liên kết đến nhiều node, và các node có thể nối ngược về những node đã đi qua.
+In simple relational models, data is often pictured as a parent-child tree or list. Neo4j graphs are more flexible: a node can connect to many nodes, and nodes can link back to previously visited nodes.
 
-Ví dụ mạng theo dõi người dùng:
+Example of a user follow network:
 
 ~~~text
 (An)-[:FOLLOWS]->(Binh)
@@ -23,13 +23,13 @@ Ví dụ mạng theo dõi người dùng:
 (Chi)-[:FOLLOWS]->(An)
 ~~~
 
-Ba node tạo thành một chu trình. Một node cũng có thể có relationship tự tham chiếu:
+These three nodes form a cycle. A node can also have a self-referencing relationship:
 
 ~~~text
 (An)-[:FOLLOWS]->(An)
 ~~~
 
-Trong Spring Data Neo4j (SDN), mô hình Java có thể biểu diễn relationship trỏ đến cùng loại entity:
+In Spring Data Neo4j (SDN), the Java model can represent a relationship pointing to the same entity type:
 
 ~~~java
 @Node("Person")
@@ -46,23 +46,23 @@ public class Person {
     )
     private Set<Person> follows = new LinkedHashSet<>();
 
-    // Constructor, getter và setter được lược bỏ.
+    // Constructors, getters, and setters omitted.
 }
 ~~~
 
-Vì cả hai đầu của FOLLOWS đều là Person, một đối tượng Person có thể tham chiếu đến đối tượng Person khác, rồi đối tượng đó lại tham chiếu về đối tượng ban đầu. Đây là mô hình tự tham chiếu (self-referencing relationship).
+Because both ends of `FOLLOWS` are `Person`, one `Person` object can reference another `Person`, which in turn references back to the original object. This is a self-referencing relationship model.
 
-Chu trình là cấu trúc hợp lệ của đồ thị. Nó có ý nghĩa trong các bài toán như mạng xã hội, phụ thuộc dịch vụ, tuyến vận chuyển, quan hệ tổ tiên hoặc liên kết giữa các tài liệu.
+Cycles are valid graph structures. They make sense in problems such as social networks, service dependencies, shipping routes, lineage relationships, or links between documents.
 
-## 2. Chu trình ảnh hưởng thế nào đến việc đọc bằng SDN?
+## 2. How Cycles Affect Reading with SDN
 
-Khi repository đọc một entity, SDN không chỉ chuyển node gốc thành Java object. Framework còn ánh xạ các relationship được khai báo trong domain model và các node liên quan cần thiết để tạo đồ thị đối tượng.
+When a repository reads an entity, SDN does more than convert the root node into a Java object. The framework also maps relationships declared in the domain model and the related nodes needed to construct the object graph.
 
-Với mô hình tự tham chiếu hoặc schema có thể tạo chu trình, SDN sử dụng cơ chế tạo truy vấn theo dữ liệu (cascading/data-driven query creation). Framework bắt đầu từ node được yêu cầu, xem xét các node và relationship tìm được, rồi tiếp tục truy vấn những relationship được ánh xạ trên các node liên quan cho đến khi không tìm thấy node hoặc relationship mới.
+For self-referencing models or schemas that can form cycles, SDN uses data-driven query creation (cascading queries). The framework starts from the requested node, inspects the discovered nodes and relationships, and continues querying mapped relationships on related nodes until no new nodes or relationships are found.
 
-Điều này giúp mô hình Java phản ánh được cấu trúc đồ thị mà ứng dụng đã khai báo. Tuy nhiên, nó cũng có nghĩa một lần đọc entity có thể đi xa hơn dự kiến nếu domain model chứa nhiều relationship tự tham chiếu hoặc liên kết đến các node có nhiều nhánh.
+This allows the Java model to reflect the graph structure declared by the application. However, it also means a single entity read can traverse further than expected if the domain model contains many self-referencing relationships or links to highly connected nodes.
 
-Ví dụ, khi đọc An:
+For example, when reading An:
 
 ~~~text
 An
@@ -75,13 +75,13 @@ An
                 └── FOLLOWS → Lan
 ~~~
 
-Nếu yêu cầu chỉ là hiển thị tên và số người An theo dõi, việc nạp tiếp toàn bộ những người được Bình, Chi, Dung, Hoa, Khoa và Lan theo dõi sẽ không cần thiết.
+If the requirement is only to display An's name and the number of people An follows, also loading everyone followed by Binh, Chi, Dung, Hoa, Khoa, and Lan is unnecessary.
 
-Không nên giả định cơ chế mapping sẽ tự giới hạn đồ thị theo số tầng phù hợp với mọi màn hình. Hãy xác định rõ phần dữ liệu mà use case cần, rồi chọn query, projection hoặc aggregate boundary tương ứng.
+Do not assume the mapping mechanism will automatically bound the graph to the right number of levels for every screen. Identify the exact slice of data the use case needs, and choose the corresponding query, projection, or aggregate boundary.
 
-## 3. Nhiều nhánh làm tăng lượng dữ liệu rất nhanh
+## 3. Multiple Branches Grow Data Volume Rapidly
 
-Một node có thể có nhiều loại relationship cùng lúc:
+A node can have several relationship types at the same time:
 
 ~~~text
                          ┌── FOLLOWS ──> Person
@@ -93,27 +93,27 @@ Person ──────────────────┼── WORKS_WIT
                          └── CONTRIBUTES_TO -> Project
 ~~~
 
-Giả sử một Person có:
+Suppose one `Person` has:
 
-- 20 người được theo dõi.
-- 8 đồng nghiệp.
-- 5 nhóm thành viên.
-- 4 dự án tham gia.
+- 20 people they follow.
+- 8 colleagues.
+- 5 group memberships.
+- 4 projects they contribute to.
 
-Nếu ứng dụng tiếp tục đọc thêm các relationship của từng node liên quan, số node được khám phá có thể tăng rất nhanh. Khi mỗi node ở tầng tiếp theo cũng có nhiều liên kết, lượng dữ liệu tăng theo cả độ sâu lẫn độ rộng.
+If the application continues reading relationships of each related node, the number of explored nodes can grow very quickly. When each node at the next hop also has many links, data volume grows in both depth and breadth.
 
-Hai khái niệm cần phân biệt:
+Two concepts to distinguish:
 
-- **Độ sâu (depth):** số bước relationship từ node gốc đến node cần đọc.
-- **Độ rộng (breadth/fan-out):** số node hoặc relationship được mở rộng tại mỗi bước.
+- **Depth:** the number of relationship hops from the root node to the target node being read.
+- **Breadth (fan-out):** the number of nodes or relationships expanded at each step.
 
-Giới hạn độ sâu vẫn chưa đủ nếu mỗi node có hàng nghìn liên kết. Ngược lại, giới hạn số kết quả mỗi nhánh vẫn có thể chưa đủ nếu truy vấn đi qua quá nhiều tầng. Cần phối hợp giới hạn độ sâu, loại relationship, hướng, điều kiện lọc và số kết quả.
+Limiting depth alone is insufficient if each node has thousands of links. Conversely, limiting results per branch may still be insufficient if the query traverses too many levels. Combine limits on depth, relationship type, direction, filter conditions, and result counts.
 
-## 4. Giới hạn đường đi bằng Cypher
+## 4. Limiting Paths in Cypher
 
-Cypher hỗ trợ relationship có độ dài thay đổi. Có thể chỉ định khoảng số bước để truy vấn không đi qua toàn bộ đồ thị.
+Cypher supports variable-length relationships. You can specify a hop range so the query does not traverse the entire graph.
 
-Ví dụ tìm người mà An có thể tiếp cận qua từ một đến ba bước FOLLOWS:
+For example, finding people An can reach in one to three `FOLLOWS` hops:
 
 ~~~cypher
 MATCH path = (start:Person {personId: $personId})
@@ -122,27 +122,27 @@ MATCH path = (start:Person {personId: $personId})
 RETURN path
 ~~~
 
-**\*1..3** có nghĩa đường đi phải có ít nhất một relationship và tối đa ba relationship. Nếu dùng **\*1..** mà không có giới hạn trên, truy vấn có thể phải khám phá rất nhiều đường đi trong đồ thị lớn.
+**\*1..3** means the path must contain at least one relationship and at most three relationships. If you use **\*1..** with no upper bound, the query may explore a massive number of paths in a large graph.
 
-Một số cách viết thường gặp:
+Common syntax patterns:
 
-| Mẫu | Ý nghĩa |
+| Pattern | Meaning |
 |---|---|
-| **[:FOLLOWS]** | Đúng một relationship FOLLOWS |
-| **[:FOLLOWS*1..2]** | Từ một đến hai relationship |
-| **[:FOLLOWS*2..4]** | Từ hai đến bốn relationship |
-| **[:FOLLOWS*1..]** | Một hoặc nhiều relationship, không có giới hạn trên |
-| **[:FOLLOWS*0..3]** | Từ không đến ba relationship; có thể trả về chính node gốc |
+| **[:FOLLOWS]** | Exactly one `FOLLOWS` relationship |
+| **[:FOLLOWS*1..2]** | One to two relationships |
+| **[:FOLLOWS*2..4]** | Two to four relationships |
+| **[:FOLLOWS*1..]** | One or more relationships, unbounded |
+| **[:FOLLOWS*0..3]** | Zero to three relationships; may return the root node itself |
 
-Hãy chọn cận trên theo yêu cầu nghiệp vụ. Ví dụ gợi ý bạn bè cấp gần có thể chỉ cần hai bước; phân tích phụ thuộc dịch vụ có thể cần ba hoặc bốn bước.
+Choose the upper bound based on business requirements. For instance, close-friend recommendations may only need two hops; service dependency analysis may need three or four hops.
 
-### Chu trình và tính duy nhất của đường đi
+### Cycles and Path Uniqueness
 
-Theo quy tắc mặc định của Cypher, một relationship không được đi qua nhiều lần trong cùng một kết quả đường đi. Tuy nhiên, node có thể xuất hiện lại trong đường đi nếu được nối qua các relationship khác nhau.
+Under Cypher's default rules, a relationship cannot be traversed more than once within the same result path. However, a node can reappear in a path if reached via different relationships.
 
-Vì vậy, giới hạn độ dài đường đi vẫn cần thiết ngay cả khi Cypher đã ngăn việc lặp relationship trong một path. Nếu yêu cầu nghiệp vụ đòi hỏi một đường đi không được lặp lại node, cần thêm điều kiện kiểm tra danh sách node của path hoặc sử dụng cơ chế path mode phù hợp với phiên bản Neo4j đang triển khai.
+Therefore, bounding path length is still necessary even though Cypher prevents repeating relationships in a single path. If the business logic requires a path with no repeated nodes, add a check on the path's node list or use a path mode supported by your Neo4j version.
 
-Ví dụ loại bỏ path kết thúc lại ở node gốc:
+Example of excluding paths that end back at the root node:
 
 ~~~cypher
 MATCH path = (start:Person {personId: $personId})
@@ -152,9 +152,9 @@ WHERE target <> start
 RETURN path
 ~~~
 
-Điều kiện **target <> start** loại bỏ đường đi quay về đúng node ban đầu. Nó không bảo đảm mọi node trung gian đều khác nhau. Hãy phân biệt rõ điều kiện này với yêu cầu tìm simple path không lặp bất kỳ node nào.
+The condition **target <> start** filters out paths returning directly to the starting node. It does not guarantee all intermediate nodes are distinct. Distinguish this condition from finding a simple path with no repeated nodes anywhere.
 
-Nếu nghiệp vụ yêu cầu mỗi node chỉ xuất hiện một lần trong path, có thể kiểm tra tính duy nhất của danh sách node:
+If the business logic requires every node to appear only once in the path, check uniqueness across the node list:
 
 ~~~cypher
 MATCH path = (start:Person {personId: $personId})
@@ -164,11 +164,11 @@ WHERE all(n IN nodes(path) WHERE single(m IN nodes(path) WHERE m = n))
 RETURN path
 ~~~
 
-Điều kiện này kiểm tra từng node trong path chỉ xuất hiện đúng một lần. Nó có thêm chi phí xử lý, vì vậy vẫn nên giới hạn độ dài path và chỉ dùng khi nghiệp vụ thật sự cần simple path.
+This condition verifies each node in the path appears exactly once. It adds processing overhead, so continue bounding path length and use it only when simple paths are genuinely required.
 
-### Lọc loại relationship và hướng
+### Filtering Relationship Types and Direction
 
-Nếu chỉ cần duyệt FOLLOWS theo hướng đi ra, hãy chỉ định rõ:
+If you only need to traverse outgoing `FOLLOWS` edges, specify that explicitly:
 
 ~~~cypher
 MATCH (p:Person {personId: $personId})
@@ -177,11 +177,11 @@ MATCH (p:Person {personId: $personId})
 RETURN DISTINCT target
 ~~~
 
-Truy vấn này tránh mở rộng sang các relationship không liên quan như WORKS_WITH hoặc MEMBER_OF. Nếu nghiệp vụ cần cả hai chiều, có thể dùng mẫu không chỉ định hướng, nhưng hãy cân nhắc rằng số nhánh được khớp có thể tăng lên.
+This query avoids expanding into unrelated relationships such as `WORKS_WITH` or `MEMBER_OF`. If the business requirement needs both directions, you can use an undirected pattern, keeping in mind that the number of matched branches may increase.
 
-### Giới hạn số kết quả
+### Limiting Result Counts
 
-LIMIT giúp giới hạn số record trả về:
+`LIMIT` caps the number of returned records:
 
 ~~~cypher
 MATCH (p:Person {personId: $personId})-[:FOLLOWS]->(friend:Person)
@@ -190,16 +190,16 @@ ORDER BY friend.fullName
 LIMIT 20
 ~~~
 
-Tuy nhiên, LIMIT ở cuối truy vấn không phải lúc nào cũng giới hạn số node mà database phải khám phá trước đó. Với truy vấn có đường đi nhiều bước hoặc nhiều nhánh, hãy giới hạn ngay trong phần mở rộng tương ứng, dùng điều kiện lọc và cận trên của path. Luôn kiểm tra execution plan bằng EXPLAIN hoặc PROFILE khi truy vấn chạy trên đồ thị lớn.
+However, a `LIMIT` at the end of a query does not always limit how many nodes the database must explore earlier. For queries with multi-hop paths or multiple branches, apply limits within the relevant expansion step, using filter conditions and path upper bounds. Always inspect the execution plan with `EXPLAIN` or `PROFILE` when running queries against large graphs.
 
-## 5. Giới hạn phần entity được ánh xạ bằng projection
+## 5. Limiting Mapped Entity Data with Projections
 
-Projection cho phép SDN chỉ tải những property và relationship mà một use case cần. Có hai dạng phổ biến:
+Projections allow SDN to load only the properties and relationships a use case requires. There are two common forms:
 
-- **Interface projection:** khai báo các accessor cần đọc. SDN dùng chúng để tạo truy vấn cho phần dữ liệu được yêu cầu.
-- **DTO projection:** ánh xạ kết quả vào một lớp dữ liệu riêng, phù hợp khi API cần một cấu trúc trả về khác domain entity.
+- **Interface projection:** declares the accessors to read. SDN uses them to generate a query for only the requested data.
+- **DTO projection:** maps results into a dedicated data class, useful when an API needs a different return structure from the domain entity.
 
-Ví dụ domain entity:
+Example domain entity:
 
 ~~~java
 @Node("Person")
@@ -218,7 +218,7 @@ public class Person {
 }
 ~~~
 
-Màn hình danh sách chỉ cần tên người dùng và tên những người được theo dõi trực tiếp. Có thể định nghĩa projection:
+A list view needs only the user's name and the names of people they directly follow. You can define a projection:
 
 ~~~java
 public interface PersonCard {
@@ -243,9 +243,9 @@ public interface PersonRepository
 }
 ~~~
 
-Projection trên chỉ yêu cầu fullName của Person gốc và fullName của các node được theo dõi trực tiếp. Nó không khai báo follows bên trong FollowedPerson, nên truy vấn không tiếp tục đi theo chuỗi FOLLOWS qua các tầng tiếp theo.
+This projection requests only `fullName` of the root `Person` and `fullName` of directly followed nodes. It does not declare `follows` inside `FollowedPerson`, so the query does not continue traversing the `FOLLOWS` chain through further levels.
 
-Một projection nhiều tầng có thể khai báo rõ số tầng cần đọc:
+A multi-level projection can explicitly declare how many levels to read:
 
 ~~~java
 public interface PersonNetworkCard {
@@ -266,11 +266,11 @@ public interface PersonNetworkCard {
 }
 ~~~
 
-Projection nhiều tầng được giới hạn theo cấu trúc đã khai báo. Dù domain graph có chu trình, logic projection không tiếp tục theo chu trình vô hạn; SDN tạo truy vấn không có chu trình theo cấu trúc projection.
+Multi-level projections are bounded by their declared structure. Even if the domain graph has cycles, projection logic does not follow cycles infinitely; SDN generates an acyclic query matching the projection structure.
 
-### DTO projection cho kết quả tổng hợp
+### DTO Projections for Aggregated Results
 
-Nếu giao diện chỉ cần tên và số lượng người được theo dõi, không cần trả về toàn bộ node liên quan:
+If the UI only needs a name and the count of followed people, there is no need to return all related nodes:
 
 ~~~java
 public record PersonSummary(
@@ -281,7 +281,7 @@ public record PersonSummary(
 }
 ~~~
 
-Repository có thể trả về DTO từ custom query:
+The repository can return a DTO from a custom query:
 
 ~~~java
 public interface PersonRepository
@@ -298,15 +298,15 @@ public interface PersonRepository
 }
 ~~~
 
-Truy vấn chỉ trả về hai property của node gốc và một giá trị tổng hợp. Các node friend không cần được hydrate thành entity Java.
+The query returns only two properties of the root node and one aggregated value. `friend` nodes do not need to be hydrated into Java entities.
 
-Với DTO projection, tên property trong record kết quả cần khớp tên field hoặc accessor của DTO. Custom query có thể bổ sung giá trị tổng hợp mà domain entity không khai báo. Collections của kiểu đơn giản hoặc persistent entity được hỗ trợ trong projection; Map không phải kiểu collection projection được hỗ trợ theo cách này.
+With DTO projections, property names in the returned record must match the DTO's field or accessor names. Custom queries can supply aggregated values not declared on the domain entity. Collections of simple types or persistent entities are supported in projections; `Map` is not supported as a projection collection type in this way.
 
-## 6. Đặt ranh giới đồ thị bằng @Node aggregateBoundary
+## 6. Setting Graph Boundaries with @Node aggregateBoundary
 
-Projection phù hợp khi từng use case cần một hình dạng dữ liệu khác nhau. Nếu một loại node luôn là ranh giới của aggregate, SDN còn hỗ trợ khai báo ranh giới ngay trên annotation @Node thông qua thuộc tính aggregateBoundary.
+Projections fit cases where each use case needs a different data shape. If a node type always represents an aggregate boundary, SDN also supports declaring the boundary directly on `@Node` via the `aggregateBoundary` attribute.
 
-Ví dụ, Movie có liên kết đến nhiều Person. Khi đọc đồ thị Movie, ứng dụng chỉ muốn nhận định danh của Person liên quan và không muốn tiếp tục đọc thuộc tính hoặc relationship của Person:
+For example, `Movie` links to many `Person` nodes. When reading the `Movie` graph, the application only wants the identifiers of related `Person` nodes without reading `Person` properties or relationships further:
 
 ~~~java
 @Node(value = "Movie", aggregateBoundary = Person.class)
@@ -322,24 +322,24 @@ public class Movie {
 }
 ~~~
 
-Khi Person là aggregate boundary được khai báo, SDN chỉ trả về trường @Id của các Person ở ranh giới đó; framework không đi tiếp theo relationship của Person và không tải các property khác của Person trong quá trình đọc graph này.
+When `Person` is declared as an aggregate boundary, SDN populates only the `@Id` field of `Person` nodes at that boundary; the framework does not traverse `Person`'s relationships or load other `Person` properties during this graph read.
 
-Aggregate boundary hữu ích khi:
+Aggregate boundaries are useful when:
 
-- Một loại node được chia sẻ bởi nhiều aggregate.
-- Entity có liên kết ngược hoặc liên kết tự tham chiếu rộng.
-- Muốn tránh nạp toàn bộ dữ liệu của node liên quan trong mọi truy vấn.
-- Ranh giới nghiệp vụ giữa các aggregate đã được xác định rõ.
+- A node type is shared across multiple aggregates.
+- An entity has wide back-references or self-referencing links.
+- You want to avoid loading all data of related nodes in every query.
+- Business boundaries between aggregates are well defined.
 
-Hãy chọn boundary theo ranh giới domain thực tế. Nếu một use case cần đầy đủ thông tin Person, có thể dùng projection riêng phù hợp cho use case đó. Không nên đặt boundary tùy tiện nếu ứng dụng thường xuyên cần dữ liệu ở phía bên kia.
+Choose boundaries according to real domain boundaries. If a specific use case needs full `Person` information, a dedicated projection can be used for that use case. Do not place boundaries arbitrarily if the application frequently needs data on the other side.
 
-Các ví dụ cũ dùng annotation @Depth thuộc thế hệ Spring Data Neo4j dựa trên Neo4j-OGM. Với SDN hiện đại, hãy kiểm tra đúng phiên bản và ưu tiên projection, aggregate boundary hoặc custom Cypher có cận path thay vì sao chép cấu hình depth từ tài liệu cũ.
+Older examples using `@Depth` belong to the Neo4j-OGM generation of Spring Data Neo4j. In modern SDN, verify your version and prefer projections, aggregate boundaries, or custom Cypher with bounded paths instead of copying depth configurations from legacy documentation.
 
-## 7. Nhiều nhánh trong custom query và lỗi Cartesian product
+## 7. Multiple Branches in Custom Queries and Cartesian Product Bugs
 
-Spring Data Neo4j xử lý kết quả truy vấn theo record. Khi ánh xạ một root entity có nhiều relationship, thông thường cần một record chứa root node cùng các tập relationship và node liên quan tương ứng.
+Spring Data Neo4j processes query results record by record. When mapping a root entity with multiple relationships, you typically need one record containing the root node along with the corresponding sets of relationships and related nodes.
 
-Giả sử An có ba người bạn và bốn đồng nghiệp. Truy vấn ghép hai nhánh độc lập theo cách ngây thơ:
+Suppose An has three friends and four colleagues. A naive query joining two independent branches:
 
 ~~~cypher
 MATCH (p:Person {personId: $personId})
@@ -348,11 +348,11 @@ MATCH (p)-[works:WORKS_WITH]->(colleague:Person)
 RETURN p, knows, friend, works, colleague
 ~~~
 
-Nếu có 3 bạn và 4 đồng nghiệp, kết quả có thể có 12 record cho cùng một Person gốc. Mỗi người bạn bị lặp lại theo từng đồng nghiệp và ngược lại. Khi SDN ánh xạ các record này thành entity, dữ liệu lặp có thể làm kết quả khó dùng hoặc sai với cấu trúc mong muốn.
+With 3 friends and 4 colleagues, the result can produce 12 records for the same root `Person`. Each friend is repeated for every colleague and vice versa. When SDN maps these records into entities, duplicated rows can make results awkward or inconsistent with the intended structure.
 
-### Gom từng nhánh bằng collect
+### Aggregating Each Branch with collect
 
-Có thể gom relationship và node của nhánh thứ nhất trước khi mở rộng nhánh tiếp theo:
+You can collect the relationships and nodes of the first branch before expanding the next branch:
 
 ~~~cypher
 MATCH (p:Person {personId: $personId})
@@ -368,13 +368,13 @@ RETURN p,
        collect(DISTINCT colleague) AS colleagues
 ~~~
 
-Truy vấn gom nhánh KNOWS thành các collection trước, rồi mới tìm nhánh WORKS_WITH. Kết quả có một record cho Person gốc và các collection chứa phần tử của từng nhánh. DISTINCT loại bỏ phần tử trùng trong collection.
+The query gathers the `KNOWS` branch into collections first, then matches the `WORKS_WITH` branch. The result has one record for the root `Person` and collections holding each branch's elements. `DISTINCT` removes duplicate elements from the collections.
 
-Khi dùng custom query để trả về entity, các relationship và node được trả về phải khớp với mapping của domain class. Nếu query chỉ cần một bản tóm tắt, DTO projection thường rõ ràng hơn việc cố hydrate toàn bộ graph.
+When using a custom query to return entities, returned relationships and nodes must match the domain class mapping. If the query only needs a summary, a DTO projection is usually cleaner than hydrating a full graph.
 
-### Dùng subquery để giới hạn riêng từng nhánh
+### Using Subqueries to Limit Each Branch Independently
 
-Nếu mỗi nhánh cần giới hạn số node khác nhau, correlated subquery giúp áp dụng điều kiện riêng cho từng nhánh:
+If each branch requires its own item limit, correlated subqueries let you apply independent conditions per branch:
 
 ~~~cypher
 MATCH (p:Person {personId: $personId})
@@ -400,19 +400,19 @@ RETURN p.personId AS personId,
        closeColleagues
 ~~~
 
-Mỗi subquery được thực thi theo node p hiện tại và có giới hạn riêng: tối đa 10 tên người được theo dõi và 5 đồng nghiệp. Vì kết quả trả về là dữ liệu tổng hợp, có thể ánh xạ vào DTO thay vì entity graph đầy đủ.
+Each subquery executes for the current `p` node with its own limit: at most 10 followed names and 5 colleagues. Because the returned result is aggregated data, it can be mapped into a DTO rather than a full entity graph.
 
-Correlated subquery với CALL { ... } yêu cầu phiên bản Neo4j hỗ trợ cú pháp này. Hãy kiểm tra phiên bản database trước khi dùng trong ứng dụng.
+Correlated subqueries with `CALL { ... }` require a Neo4j version supporting this syntax. Check your database version before using it in production.
 
-## 8. Đọc đường đi nhưng vẫn giữ một record cho root
+## 8. Reading Paths While Keeping One Record per Root
 
-Khi truy vấn nhiều đường đi từ cùng một node gốc, MATCH path = ... RETURN path thường tạo nhiều record, mỗi record ứng với một path. SDN không tự hiểu một path là toàn bộ entity graph cần hydrate.
+When querying multiple paths from the same root node, `MATCH path = ... RETURN path` normally produces multiple records, one per path. SDN does not automatically interpret a `path` variable as a complete entity graph to hydrate.
 
-Trả về path rất hữu ích khi xem đường đi trong Neo4j Browser hoặc khi ứng dụng tự xử lý path. Nếu muốn SDN ánh xạ thành entity graph, cần trích xuất node và relationship thành các collection trong record; không chỉ trả về biến path.
+Returning `path` is useful when inspecting paths in Neo4j Browser or processing paths manually in the application. If you want SDN to map them into an entity graph, extract nodes and relationships into collections within the record rather than returning only the `path` variable.
 
-Nếu cần ánh xạ root entity cùng các node và relationship từ nhiều path, hãy trích xuất nodes(path) và relationships(path), sau đó gom dữ liệu thành một record cho root. Có thể dùng collect và reduce ở database để gộp các phần tử trùng.
+If you need to map a root entity along with nodes and relationships across multiple paths, extract `nodes(path)` and `relationships(path)`, then aggregate them into one record for the root. You can use `collect` and `reduce` in the database to deduplicate overlapping elements.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~cypher
 MATCH path = (root:Person {personId: $personId})
@@ -439,48 +439,48 @@ RETURN root,
               END) AS graphRelationships
 ~~~
 
-Truy vấn minh họa việc:
+This query illustrates:
 
-1. Giới hạn path từ một đến ba bước.
-2. Gom các path của cùng root.
-3. Trích xuất node và relationship từ mỗi path.
-4. Gộp các node và relationship trùng nhau.
-5. Trả về một record cho root cùng các collection đã hợp nhất.
+1. Bounding paths from one to three hops.
+2. Collecting paths for the same root.
+3. Extracting nodes and relationships from each path.
+4. Deduplicating repeated nodes and relationships.
+5. Returning a single record for the root with merged collections.
 
-Việc gộp ở database làm giảm lượng dữ liệu phải truyền về ứng dụng, nhưng các path vẫn cần được tạo và xử lý trong bộ nhớ database. Với đồ thị có nhiều nhánh, hãy cân nhắc giới hạn path và điều kiện lọc trước khi dùng collect/reduce trên số lượng lớn đường đi.
+Merging in the database reduces network transfer to the application, though paths still have to be generated and processed in database memory. For graphs with heavy branching, consider path limits and filters before running `collect`/`reduce` over large numbers of paths.
 
-## 9. Chọn công cụ giới hạn phù hợp
+## 9. Choosing the Right Limiting Tool
 
-| Nhu cầu | Cách phù hợp | Kết quả |
+| Need | Suitable Approach | Result |
 |---|---|---|
-| Chỉ cần một vài property của node | Interface hoặc DTO projection | Không tải các property/relationship không được khai báo |
-| Cần một số tầng relationship cố định | Multi-level projection | Graph đọc theo cấu trúc projection |
-| Một loại node luôn là ranh giới aggregate | @Node(aggregateBoundary = ...) | Node ở ranh giới chỉ trả ID |
-| Cần duyệt quan hệ có độ sâu thay đổi | Cypher variable-length path có cận trên | Giới hạn số bước duyệt |
-| Mỗi nhánh có số lượng tối đa riêng | Correlated subquery với ORDER BY/LIMIT | Giới hạn từng nhánh |
-| Cần nhiều nhánh trong một entity graph | collect và gom từng nhánh | Một record cho mỗi root |
-| Cần dữ liệu tổng hợp cho API | Custom query trả DTO | Không cần hydrate toàn bộ entity graph |
+| Only a few properties of a node | Interface or DTO projection | Skips undeclared properties and relationships |
+| A fixed number of relationship levels | Multi-level projection | Reads graph matching the projection shape |
+| A node type always marks an aggregate boundary | `@Node(aggregateBoundary = ...)` | Boundary nodes return only their ID |
+| Traversing variable-depth relationships | Bounded Cypher variable-length path | Limits traversal hops |
+| Independent max count per branch | Correlated subquery with `ORDER BY`/`LIMIT` | Bounds each branch separately |
+| Multiple branches in one entity graph | `collect` and merge per branch | One record per root |
+| Aggregated data for an API | Custom query returning DTO | Avoids hydrating the entire entity graph |
 
-Không có một giới hạn duy nhất phù hợp với mọi tình huống. Hãy bắt đầu từ hình dạng dữ liệu mà use case cần trả về, rồi chọn công cụ ở đúng tầng.
+No single limit fits every situation. Start from the shape of data the use case needs to return, then choose the tool at the appropriate layer.
 
-## 10. Lưu ý khi lưu một đồ thị đã đọc một phần
+## 10. Caution When Saving a Partially Read Graph
 
-Một lỗi nguy hiểm là đọc một phần graph để hiển thị, thay đổi một property, rồi lưu lại entity như thể đã tải toàn bộ graph.
+A dangerous bug occurs when reading part of a graph for display, modifying a property, and then saving the entity as if the whole graph had been loaded.
 
-Ví dụ, An có 20 relationship FOLLOWS nhưng projection chỉ đọc 5 người đầu tiên. Nếu ứng dụng biến projection đó thành một entity Person rồi gọi save, SDN có thể đồng bộ các relationship theo trạng thái Java hiện có. Những relationship không có trong entity có thể bị xem là đã bị loại bỏ khỏi mô hình cần lưu.
+For example, An has 20 `FOLLOWS` relationships, but a projection only reads the first 5 people. If the application converts that projection into a `Person` entity and calls `save`, SDN may synchronize relationships according to the current Java state. Relationships missing from the entity may be treated as removed from the model to be saved.
 
-Vì vậy:
+Therefore:
 
-- Dùng projection/DTO cho use case chỉ đọc hoặc hiển thị.
-- Nếu cần cập nhật entity, hãy tải đầy đủ các property và relationship mà nghiệp vụ sẽ ghi lại.
-- Khi cần lưu một phần có chủ đích, cân nhắc API projection của Neo4jTemplate như saveAs để chỉ cập nhật các trường và relationship nằm trong projection.
-- Không lấy một graph đã cắt bớt rồi dùng làm nguồn dữ liệu đầy đủ cho thao tác save.
+- Use projections/DTOs for read-only or display use cases.
+- If you need to update an entity, load all properties and relationships that the business operation intends to persist.
+- When an intentional partial save is needed, consider `Neo4jTemplate` projection APIs such as `saveAs` to update only fields and relationships present in the projection.
+- Never take a truncated graph and use it as the complete data source for a `save` operation.
 
-Projection có thể dùng làm blueprint cho thao tác lưu. Tuy nhiên, nếu mục tiêu là giữ lại các relationship hiện có, hãy bảo đảm dữ liệu cần giữ đã được nạp trước khi lưu.
+A projection can act as a blueprint for a save operation. However, if the goal is to preserve existing relationships, ensure the data to keep is loaded before saving.
 
-## 11. Bài tập thực hành
+## 11. Practice Exercises
 
-Tạo mạng theo dõi có chu trình và nhiều nhánh:
+Create a follow network with cycles and multiple branches:
 
 ~~~cypher
 CREATE (an:Person {personId: "p-1", fullName: "An"})
@@ -496,17 +496,17 @@ CREATE (dung)-[:FOLLOWS]->(an)
 CREATE (hoa)-[:FOLLOWS]->(an)
 ~~~
 
-Thực hiện các yêu cầu:
+Complete the following tasks:
 
-1. Tìm những người An theo dõi trực tiếp bằng một relationship.
-2. Tìm các node có thể tiếp cận trong tối đa hai bước.
-3. Tìm đường đi từ An quay về An và giải thích vì sao đó là chu trình.
-4. Viết projection chỉ lấy tên An và tên những người An theo dõi trực tiếp.
-5. Viết DTO query trả về tên An cùng số người được theo dõi.
-6. Thêm một nhánh WORKS_WITH và viết query gom hai nhánh mà không tạo Cartesian product.
-7. So sánh số node/relationship được trả về khi đọc root entity và khi dùng projection.
+1. Find people An follows directly via one relationship.
+2. Find nodes reachable within at most two hops.
+3. Find paths from An back to An and explain why that forms a cycle.
+4. Write a projection fetching only An's name and the names of people An follows directly.
+5. Write a DTO query returning An's name along with the count of followed people.
+6. Add a `WORKS_WITH` branch and write a query collecting both branches without producing a Cartesian product.
+7. Compare the number of nodes/relationships returned when reading the root entity versus using a projection.
 
-Các truy vấn kiểm tra:
+Verification queries:
 
 ~~~cypher
 MATCH (p:Person {personId: "p-1"})-[:FOLLOWS*1..2]->(target:Person)
@@ -528,24 +528,24 @@ RETURN p.personId,
        collect(DISTINCT target) AS targets
 ~~~
 
-Sau khi chạy, hãy trả lời:
+After running them, answer:
 
-- Truy vấn nào tạo nhiều record cho cùng một root?
-- Điều gì xảy ra nếu bỏ cận trên của variable-length path?
-- Vì sao projection không đi theo chu trình được khai báo trong domain entity?
-- Khi nào nên dùng aggregate boundary thay vì projection?
-- Vì sao không nên lưu một entity đã được đọc thiếu relationship?
+- Which query generates multiple records for the same root?
+- What happens if you omit the upper bound of a variable-length path?
+- Why doesn't a projection follow a cycle declared in the domain entity?
+- When should you use an aggregate boundary instead of a projection?
+- Why shouldn't you save an entity read without its relationships?
 
-## Kết luận
+## Conclusion
 
-Chu trình và nhiều nhánh là cấu trúc tự nhiên của đồ thị, nhưng chúng có thể làm lượng dữ liệu cần đọc tăng mạnh. SDN hỗ trợ mô hình tự tham chiếu bằng cơ chế truy vấn theo dữ liệu; vì vậy ứng dụng cần chủ động xác định ranh giới graph cho từng use case.
+Cycles and multiple branches are natural graph structures, but they can cause read volume to grow rapidly. SDN supports self-referencing models via data-driven query creation; therefore, applications must actively define graph boundaries for each use case.
 
-Hãy giới hạn đường đi bằng cận trên và điều kiện Cypher, dùng projection để chọn property/relationship cần đọc, dùng aggregate boundary cho ranh giới domain ổn định, và gom các nhánh trong custom query để mỗi root có một record phù hợp với mapping. Khi lưu dữ liệu, chỉ ghi lại graph đã được tải đầy đủ theo phạm vi nghiệp vụ cần cập nhật để tránh vô tình loại bỏ relationship còn tồn tại.
+Bound paths with upper limits and Cypher filters, use projections to select needed properties/relationships, use aggregate boundaries for stable domain borders, and collect branches in custom queries so each root produces one record suitable for mapping. When saving data, only persist a graph that was fully loaded for the scope being updated to avoid unintentionally removing existing relationships.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Data Neo4j: Projections và aggregate boundaries](https://docs.spring.io/spring-data/neo4j/reference/projections/sdn-projections.html)
-- [Spring Data Neo4j: Custom queries và ánh xạ nhiều relationship](https://docs.spring.io/spring-data/neo4j/reference/appendix/custom-queries.html)
-- [Spring Data Neo4j: Cách tạo query và xử lý graph khi đọc](https://docs.spring.io/spring-data/neo4j/reference/appendix/query-creation.html)
+- [Spring Data Neo4j: Projections and aggregate boundaries](https://docs.spring.io/spring-data/neo4j/reference/projections/sdn-projections.html)
+- [Spring Data Neo4j: Custom queries and mapping multiple relationships](https://docs.spring.io/spring-data/neo4j/reference/appendix/custom-queries.html)
+- [Spring Data Neo4j: Query creation and graph handling on read](https://docs.spring.io/spring-data/neo4j/reference/appendix/query-creation.html)
 - [Neo4j Cypher Manual: Variable-length paths](https://neo4j.com/docs/cypher-manual/current/patterns/variable-length-paths/)
 - [Neo4j Cypher Manual: Paths with unique relationships](https://neo4j.com/docs/cypher-manual/current/patterns/unique-relationship-paths/)

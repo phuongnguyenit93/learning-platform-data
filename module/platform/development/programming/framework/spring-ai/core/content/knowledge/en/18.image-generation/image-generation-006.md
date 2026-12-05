@@ -1,126 +1,126 @@
-# Lưu trữ kết quả, thời hạn URL và quản lý dung lượng
+# Result Storage, URL Expiration, and Capacity Management
 
-Sau khi `ImageModel` sinh ảnh, ứng dụng cần quyết định ảnh sẽ được giữ ở đâu, ai có quyền xem, URL có thể dùng trong bao lâu và khi nào dữ liệu được xóa. Một số provider trả URL tạm thời; URL có thể hết hạn hoặc phụ thuộc vào chính sách lưu trữ của provider. Một số provider trả dữ liệu ảnh dạng Base64. Nếu chỉ lưu URL gốc vào database rồi dùng lại sau nhiều ngày, ứng dụng có thể gặp ảnh không còn truy cập được.
+After `ImageModel` generates an image, the application needs to decide where the image will be kept, who has permission to view it, how long the URL can be used, and when the data is deleted. Some providers return temporary URLs; those URLs can expire or depend on the provider's retention policy. Other providers return image data in Base64 format. Simply saving the raw provider URL to the database and reusing it days later can result in images that are no longer accessible.
 
-Một thiết kế bền vững thường lưu nội dung ảnh trong object storage hoặc kho media riêng, còn database lưu metadata và quyền sở hữu. Ứng dụng tải hoặc giải mã kết quả provider ngay sau khi sinh, kiểm tra dữ liệu, lưu vào kho do mình quản lý rồi cấp URL nội bộ hoặc signed URL có thời hạn cho người dùng. Đồng thời, cần có quota, retention policy, quy trình dọn dữ liệu và theo dõi dung lượng để chi phí không tăng ngoài dự kiến.
+A durable design typically stores image content in object storage or a dedicated media store, while storing metadata and ownership in the database. The application downloads or decodes the provider result right after generation, validates the data, stores it in an application-managed store, and then issues internal URLs or expiring signed URLs to users. At the same time, quotas, retention policies, cleanup workflows, and storage monitoring are needed to prevent unexpected cost growth.
 
-Bài học này trình bày vòng đời của ảnh sinh ra từ Spring AI, cách xử lý URL tạm thời và Base64, thiết kế kho media, bảo vệ endpoint tải ảnh, tính dung lượng, quản lý thời hạn và kiểm thử quá trình lưu/xóa.
+This lesson covers the lifecycle of images generated from Spring AI, handling temporary URLs and Base64, media store design, protecting image download endpoints, capacity estimation, expiration management, and testing storage/deletion workflows.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt URL do provider trả về với URL do ứng dụng phát hành.
-- Giải thích vì sao không nên dùng URL provider làm định danh lưu trữ lâu dài.
-- Thiết kế cách lưu blob ảnh tách biệt metadata trong database.
-- Tải ảnh từ URL hoặc giải mã Base64 với giới hạn an toàn.
-- Phòng chống SSRF và kiểm tra loại nội dung trước khi lưu.
-- Phát hành signed URL có thời hạn và kiểm soát quyền truy cập.
-- Ước lượng dung lượng, thiết lập quota và retention policy.
-- Dọn object hết hạn, xử lý file mồ côi và kiểm thử vòng đời media.
+- Distinguish provider-returned URLs from application-issued URLs.
+- Explain why provider URLs should not be used as long-term storage identifiers.
+- Design image blob storage separated from metadata in the database.
+- Download images from URLs or decode Base64 with safe limits.
+- Prevent SSRF and verify content types before saving.
+- Issue expiring signed URLs and enforce access controls.
+- Estimate capacity, configure quotas, and define retention policies.
+- Clean up expired objects, handle orphaned files, and test the media lifecycle.
 
-## 1. Vòng đời của ảnh sau khi sinh
+## 1. Post-Generation Image Lifecycle
 
-`ImageModel` trả về `ImageResponse`; mỗi kết quả trong response có thể chứa một `Image` với URL hoặc dữ liệu Base64 tùy provider và response format. Dữ liệu này mới là kết quả từ provider, chưa phải một media asset được ứng dụng quản lý lâu dài.
+`ImageModel` returns an `ImageResponse`; each result in the response can contain an `Image` with a URL or Base64 data depending on the provider and response format. This data is only the raw result from the provider, not yet a media asset managed long-term by the application.
 
-Một vòng đời điển hình:
+A typical lifecycle:
 
 ```mermaid
 flowchart TD
-    A[ImageModel sinh ảnh] --> B[ImageResponse]
-    B --> C{URL hay Base64?}
-    C -->|URL| D[Tải qua ProviderImageFetcher an toàn]
-    C -->|Base64| E[Giới hạn và decode]
-    D --> F[Kiểm tra byte, MIME, kích thước]
+    A[ImageModel generates image] --> B[ImageResponse]
+    B --> C{URL or Base64?}
+    C -->|URL| D[Download via safe ProviderImageFetcher]
+    C -->|Base64| E[Limit and decode]
+    D --> F[Validate bytes, MIME, dimensions]
     E --> F
-    F --> G[Lưu blob vào object storage riêng tư]
-    G --> H[Lưu metadata và quyền sở hữu]
-    H --> I[Phát media ID hoặc signed URL]
-    I --> J[Theo dõi quota và retention]
-    J --> K[Hết hạn: xóa object và metadata]
+    F --> G[Save blob to private object storage]
+    G --> H[Save metadata and ownership]
+    H --> I[Issue media ID or signed URL]
+    I --> J[Monitor quota and retention]
+    J --> K[Expired: delete object and metadata]
 ```
 
-Các bước có trách nhiệm khác nhau:
+Each step has distinct responsibilities:
 
-- Provider chịu trách nhiệm sinh ảnh và trả kết quả theo API của họ.
-- Backend kiểm tra và tiếp nhận kết quả, quyết định có lưu hay từ chối.
-- Object storage giữ byte ảnh.
-- Database giữ metadata, chủ sở hữu, trạng thái và thời hạn.
-- API media kiểm tra quyền rồi phân phối ảnh cho frontend.
-- Tác vụ nền áp dụng retention policy và dọn dữ liệu hết hạn.
+- The provider is responsible for generating the image and returning results according to its API.
+- The backend validates and ingests the result, deciding whether to store or reject it.
+- Object storage holds the image bytes.
+- The database holds metadata, owner, status, and expiration.
+- The media API checks permissions before serving images to the frontend.
+- Background jobs enforce retention policies and clean up expired data.
 
-Không nên gộp tất cả trách nhiệm vào controller hoặc lưu ảnh lớn trực tiếp dưới dạng Base64 trong một cột database thông thường. Tách blob và metadata giúp quản lý quyền, backup, dung lượng và vòng đời rõ ràng hơn.
+Do not bundle all responsibilities into a controller or store large images directly as Base64 in a regular database column. Separating blobs and metadata makes permissions, backups, capacity, and lifecycle management much clearer.
 
-## 2. URL provider và URL của ứng dụng khác nhau
+## 2. Differences Between Provider URLs and Application URLs
 
-### URL do provider trả về
+### Provider-Returned URLs
 
-Một số API sinh ảnh trả về URL trỏ tới ảnh được lưu trên hạ tầng provider. URL đó có thể:
+Some image generation APIs return a URL pointing to an image hosted on provider infrastructure. That URL may:
 
-- Chỉ tồn tại trong một khoảng thời gian.
-- Chứa chữ ký hoặc token truy cập trong query string.
-- Bị giới hạn theo project, region hoặc quyền của request.
-- Không được bảo đảm tồn tại lâu dài.
-- Không phù hợp để làm URL công khai trong database hoặc gửi cho người dùng cuối.
+- Exist only for a limited time window.
+- Contain a signature or access token in the query string.
+- Be restricted to a specific project, region, or request authorization.
+- Have no guarantee of long-term availability.
+- Be unsuitable as a public database URL or for sending directly to end users.
 
-Thời hạn chính xác phụ thuộc provider, model và endpoint. Không giả định mọi URL đều hết hạn sau cùng một khoảng thời gian; hãy đọc tài liệu của provider đang sử dụng. Dù thời hạn dài, URL provider vẫn là tài nguyên do bên ngoài quản lý.
+The exact lifespan depends on the provider, model, and endpoint. Do not assume all URLs expire after the same duration; read the documentation for your provider. Even if the lifespan is long, a provider URL remains an externally managed resource.
 
-### URL do ứng dụng phát hành
+### Application-Issued URLs
 
-Sau khi ảnh đã được lưu vào kho media riêng, ứng dụng có thể phát hành:
+Once the image has been stored in a private media store, the application can issue:
 
-- Media ID ổn định, ví dụ `assetId`, để frontend gọi API media.
-- URL nội bộ yêu cầu đăng nhập và kiểm tra quyền ở backend.
-- Signed URL có chữ ký và thời hạn ngắn để truy cập trực tiếp object storage.
+- A stable media ID, such as `assetId`, for the frontend to call the media API.
+- An internal URL requiring login and backend authorization checks.
+- A short-lived signed URL for direct access to object storage.
 
-Ứng dụng nên lưu object key hoặc media ID làm định danh lâu dài. Signed URL chỉ là vé truy cập tạm thời; không lưu nó làm địa chỉ chính trong database vì nó sẽ hết hạn.
+The application should store the object key or media ID as the permanent identifier. A signed URL is only a temporary access ticket; do not store it as the primary address in the database because it will expire.
 
-### Phân biệt các loại URL
+### Distinguishing URL Types
 
-| Loại URL | Ai quản lý | Vòng đời | Nên lưu lâu dài? |
+| URL Type | Managed By | Lifecycle | Store Long-Term? |
 |---|---|---|---|
-| Provider result URL | Provider | Theo chính sách provider | Không nên dùng làm định danh chính |
-| Internal media URL | Ứng dụng | Theo vòng đời asset và API | Có thể lưu route/asset ID, vẫn cần kiểm tra quyền |
-| Signed object URL | Ứng dụng/object storage | Hết hạn theo chữ ký | Không; tạo mới khi cần |
-| Public CDN URL | Ứng dụng/CDN | Theo cấu hình cache và quyền công khai | Chỉ khi asset thực sự được phép công khai |
+| Provider result URL | Provider | Per provider policy | Do not use as primary identifier |
+| Internal media URL | Application | Per asset and API lifecycle | Can store route/asset ID; still requires permission checks |
+| Signed object URL | Application/object storage | Expires per signature | No; generate on demand |
+| Public CDN URL | Application/CDN | Per cache config and public permissions | Only when asset is genuinely permitted to be public |
 
-## 3. Tách blob ảnh và metadata
+## 3. Separating Image Blobs and Metadata
 
-Một thiết kế phổ biến lưu file trong object storage và lưu metadata trong database.
+A common design stores files in object storage and metadata in a database.
 
-### Blob storage
+### Blob Storage
 
-Object storage phù hợp với dữ liệu nhị phân lớn, có thể hỗ trợ:
+Object storage is well suited for large binary data and can support:
 
-- Lưu object theo key duy nhất.
-- Multipart upload hoặc stream upload.
-- Lifecycle rule để chuyển tầng lưu trữ hoặc xóa object.
-- Encryption at rest, versioning và access policy.
-- Signed URL để tải lên/tải xuống có thời hạn.
+- Storing objects by unique key.
+- Multipart uploads or streaming uploads.
+- Lifecycle rules to transition storage tiers or delete objects.
+- Encryption at rest, versioning, and access policies.
+- Signed URLs for time-limited uploads/downloads.
 
-Ví dụ các dịch vụ có thể dùng là Amazon S3, Azure Blob Storage, Google Cloud Storage hoặc dịch vụ tương thích S3 tự vận hành. Lựa chọn cụ thể phụ thuộc hạ tầng và chính sách của tổ chức.
+Examples include Amazon S3, Azure Blob Storage, Google Cloud Storage, or self-hosted S3-compatible services. The exact choice depends on organizational infrastructure and policies.
 
-### Metadata database
+### Metadata Database
 
-Database giữ thông tin cần để tìm, phân quyền và quản lý asset, chẳng hạn:
+The database holds information required to locate, authorize, and manage assets, such as:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| `id` | Định danh asset do ứng dụng tạo |
-| `tenantId` / `ownerId` | Phân vùng và kiểm tra quyền sở hữu |
-| `objectKey` | Vị trí object trong storage |
-| `contentType` | MIME type đã được xác minh |
-| `byteSize` | Kích thước byte thực tế |
-| `width`, `height` | Kích thước ảnh sau khi đọc header/metadata an toàn |
-| `sha256` | Kiểm tra tính toàn vẹn và phát hiện trùng lặp |
-| `provider`, `model` | Truy vết nguồn sinh ảnh |
-| `promptVersion` | Phiên bản template/policy nếu có |
-| `createdAt`, `expiresAt` | Thời điểm tạo và thời điểm hết hạn theo policy |
-| `status` | Trạng thái như `PENDING`, `READY`, `DELETE_PENDING`, `DELETED`, `FAILED` |
+| `id` | Application-generated asset identifier |
+| `tenantId` / `ownerId` | Partitioning and ownership verification |
+| `objectKey` | Object location in storage |
+| `contentType` | Verified MIME type |
+| `byteSize` | Actual byte size |
+| `width`, `height` | Image dimensions read safely from header/metadata |
+| `sha256` | Integrity check and duplicate detection |
+| `provider`, `model` | Traceability for image generation source |
+| `promptVersion` | Template/policy version if applicable |
+| `createdAt`, `expiresAt` | Creation timestamp and policy-based expiration timestamp |
+| `status` | Status such as `PENDING`, `READY`, `DELETE_PENDING`, `DELETED`, `FAILED` |
 
-Không cần lưu nguyên văn prompt nếu prompt có thể chứa dữ liệu cá nhân hoặc bí mật. Nếu cần truy vết, ưu tiên lưu prompt version, request ID và metadata đã được lọc.
+You do not need to store verbatim prompts if prompts may contain personal data or secrets. For traceability, prefer storing prompt version, request ID, and filtered metadata.
 
-### Ví dụ kiểu dữ liệu ứng dụng
+### Application Data Type Example
 
 ```java
 public record GeneratedImageAsset(
@@ -149,30 +149,30 @@ public enum AssetStatus {
 }
 ```
 
-Đây là DTO minh họa cho metadata; trong ứng dụng thực tế có thể dùng JPA entity, JDBC hoặc document store. `objectKey` nên do backend tạo bằng UUID hoặc mã ngẫu nhiên khó đoán, không dùng trực tiếp tên file do người dùng cung cấp.
+This is an illustrative DTO for metadata; in real applications you can use a JPA entity, JDBC, or a document store. `objectKey` should be generated by the backend using a UUID or unpredictable random token, never directly using a user-supplied filename.
 
-## 4. Lưu ảnh từ URL provider
+## 4. Saving Images from Provider URLs
 
-Khi provider trả URL, backend thường cần tải ảnh về kho riêng trước khi URL hết hạn. Không nên để frontend gọi URL provider trực tiếp rồi coi đó là media của ứng dụng.
+When a provider returns a URL, the backend usually needs to download the image into its own store before the URL expires. Avoid letting the frontend call the provider URL directly and treating it as application-managed media.
 
-### Quy trình tải an toàn
+### Safe Download Workflow
 
-1. Lấy URL từ response provider đã được nhận diện.
-2. Chỉ cho phép HTTPS và host nằm trong allowlist phù hợp với provider.
-3. Từ chối địa chỉ loopback, private, link-local, multicast, reserved và địa chỉ metadata service.
-4. Kiểm soát DNS resolution và kết nối thực tế để tránh DNS rebinding.
-5. Tắt redirect tự động hoặc kiểm tra lại scheme/host/IP của từng redirect.
-6. Đặt timeout kết nối và timeout đọc.
-7. Giới hạn số byte được tải, không tin `Content-Length` từ xa.
-8. Kiểm tra chữ ký file, MIME type thực tế và khả năng decode ảnh.
-9. Lưu object bằng key do backend tạo.
-10. Không ghi URL có chữ ký vào log vì query string có thể chứa credential tạm thời.
+1. Extract the URL from a recognized provider response.
+2. Allow only HTTPS and hosts on a provider-appropriate allowlist.
+3. Reject loopback, private, link-local, multicast, reserved, and metadata service IP addresses.
+4. Control DNS resolution and actual socket connections to prevent DNS rebinding.
+5. Disable automatic redirects or re-validate scheme/host/IP on every redirect.
+6. Set connection and read timeouts.
+7. Cap downloaded bytes without trusting the remote `Content-Length`.
+8. Check file signature, actual MIME type, and image decodability.
+9. Save the object under a backend-generated key.
+10. Never log signed URLs because query strings may contain temporary credentials.
 
-Đây là một trường hợp có nguy cơ SSRF (Server-Side Request Forgery): backend đang tải một URL do dịch vụ bên ngoài trả về. Dù URL đến từ provider đã cấu hình, vẫn cần chính sách egress và kiểm tra đích đến. Không viết một hàm `WebClient.get()` nhận URL tùy ý rồi dùng cho mọi nguồn.
+This scenario carries SSRF (Server-Side Request Forgery) risk: the backend is fetching a URL returned by an external service. Even when the URL comes from a configured provider, egress policies and destination checks remain necessary. Never write a `WebClient.get()` helper that accepts arbitrary URLs for every source.
 
-### Tách downloader thành một cổng có policy
+### Isolating the Downloader Behind a Policy Port
 
-Có thể định nghĩa interface để service sinh ảnh không tự thực hiện HTTP tùy tiện:
+You can define an interface so the image generation service does not make arbitrary HTTP calls:
 
 ```java
 public interface ProviderImageFetcher {
@@ -185,13 +185,13 @@ public record DownloadedImage(
 ) {}
 ```
 
-Implementation của `ProviderImageFetcher` chịu trách nhiệm allowlist host, kiểm tra IP, redirect, timeout và giới hạn byte. Ví dụ interface không phải downloader hoàn chỉnh; không được triển khai bằng cách tải URL bất kỳ mà bỏ qua các kiểm tra ở trên.
+The `ProviderImageFetcher` implementation is responsible for host allowlisting, IP checks, redirects, timeouts, and byte limits. This example interface is not a complete downloader; it must not be implemented by fetching arbitrary URLs while skipping the checks above.
 
-Với file lớn, nên dùng streaming download tới temporary file hoặc storage multipart upload thay vì giữ toàn bộ byte array trong RAM. Giới hạn byte phải được áp dụng trong lúc đọc stream, kể cả khi server không gửi hoặc khai sai `Content-Length`.
+For large files, use streaming downloads to a temporary file or storage multipart upload instead of holding the entire byte array in RAM. Byte limits must be enforced while reading the stream, even if the server omits or falsifies `Content-Length`.
 
-## 5. Lưu ảnh từ Base64
+## 5. Saving Images from Base64
 
-Nếu provider trả Base64, backend có thể giải mã thành byte rồi lưu vào object storage. Cần giới hạn độ dài chuỗi trước khi decode để tránh cấp phát một mảng quá lớn.
+If the provider returns Base64, the backend can decode it into bytes and save it to object storage. Cap string length before decoding to avoid allocating an excessively large array.
 
 ```java
 public byte[] decodeImage(String encoded, int maxBytes) {
@@ -218,254 +218,254 @@ public byte[] decodeImage(String encoded, int maxBytes) {
 }
 ```
 
-Đoạn code dùng Base64 decoder chuẩn của Java; nếu provider dùng biến thể Base64 URL-safe hoặc format data URI, cần xử lý đúng hợp đồng provider trước khi decode. Giới hạn kích thước sau decode vẫn cần thiết vì kiểm tra độ dài chuỗi chỉ là bước bảo vệ cấp phát ban đầu.
+This code uses Java's standard Base64 decoder; if a provider uses URL-safe Base64 or a data URI format, handle the provider's exact contract before decoding. Post-decode size limits remain essential since string length checks are only an initial allocation guard.
 
-### Xác minh định dạng ảnh
+### Verifying Image Format
 
-Không tin `Content-Type`, tên file hoặc phần mở rộng do bên ngoài cung cấp. Hãy kiểm tra magic bytes/chữ ký file, xác nhận định dạng được phép và đọc metadata ảnh bằng thư viện phù hợp. Giới hạn cả chiều rộng, chiều cao và tổng số pixel để giảm nguy cơ ảnh nén nhỏ nhưng giải nén thành dữ liệu khổng lồ.
+Do not trust externally provided `Content-Type`, filenames, or extensions. Check magic bytes/file signatures, confirm an allowed format, and read image metadata using an appropriate library. Bound width, height, and total pixel count to mitigate decompression bombs where a small compressed image expands into massive data.
 
-Nếu cần xử lý ảnh không tin cậy, cân nhắc decode trong worker có giới hạn CPU/RAM và cập nhật thư viện xử lý ảnh thường xuyên. Từ chối định dạng không được hỗ trợ thay vì cố gắng xử lý tùy tiện.
+If processing untrusted images, consider decoding inside workers with CPU/RAM limits and keep image processing libraries regularly updated. Reject unsupported formats instead of attempting arbitrary handling.
 
-## 6. Lưu object và metadata một cách nhất quán
+## 6. Consistently Storing Objects and Metadata
 
-Object storage và database thường không nằm trong cùng một transaction. Vì vậy, ứng dụng cần xử lý trường hợp một thao tác thành công còn thao tác kia thất bại.
+Object storage and databases typically do not participate in the same transaction. Therefore, the application must handle cases where one operation succeeds and the other fails.
 
-Một quy trình có thể là:
+A possible workflow:
 
-1. Tạo asset ID và metadata trạng thái `PENDING`.
-2. Ghi blob vào object storage bằng key duy nhất.
-3. Xác minh object đã được ghi và lấy kích thước/hash thực tế.
-4. Cập nhật metadata thành `READY`.
-5. Chỉ trả asset cho người dùng sau khi trạng thái `READY` được xác nhận.
+1. Create an asset ID and metadata with `PENDING` status.
+2. Write the blob to object storage using a unique key.
+3. Verify the object was written and obtain actual size/hash.
+4. Update metadata to `READY`.
+5. Only expose the asset to users after `READY` status is confirmed.
 
-Nếu bước ghi database thất bại sau khi object đã được lưu, object có thể trở thành file mồ côi. Có thể xóa bù ngay trong luồng lỗi và chạy thêm tác vụ định kỳ tìm object không có metadata. Nếu object upload thất bại, cập nhật asset sang `FAILED` hoặc xóa bản ghi `PENDING` theo policy.
+If the database write fails after the object has been stored, the object can become an orphaned file. You can perform compensating deletion immediately on the error path and run a scheduled job to find objects without metadata. If the object upload fails, transition the asset to `FAILED` or remove the `PENDING` record per policy.
 
-Không nên giả định transaction database có thể rollback object storage. Với quy trình phức tạp hoặc nhiều service, dùng outbox/job state và thao tác bù (compensation) để đảm bảo cuối cùng hệ thống hội tụ về trạng thái nhất quán.
+Do not assume database transactions can roll back object storage. For complex workflows or multi-service architectures, use an outbox/job state and compensating actions to ensure eventual consistency.
 
-### Xóa asset cũng cần xử lý hai hệ thống
+### Asset Deletion Also Spans Both Systems
 
-Một cách an toàn là đánh dấu `DELETE_PENDING`, xóa object, rồi cập nhật metadata thành `DELETED`. Nếu xóa object thất bại, giữ trạng thái để worker retry. Nếu object đã mất nhưng metadata vẫn còn, tác vụ đối soát có thể đánh dấu lỗi hoặc hoàn tất xóa metadata theo policy.
+A safe approach is to mark `DELETE_PENDING`, delete the object, and then update metadata to `DELETED`. If object deletion fails, retain the state for worker retries. If the object is already gone while metadata remains, a reconciliation job can flag an error or complete metadata deletion per policy.
 
-## 7. URL hết hạn và signed URL
+## 7. Expired URLs and Signed URLs
 
-### Provider URL hết hạn
+### Provider URL Expiration
 
-Nếu ứng dụng cần giữ ảnh lâu hơn thời hạn provider URL, hãy tải ảnh và lưu vào storage do ứng dụng quản lý ngay sau khi nhận response. Không đợi đến lúc người dùng mở ảnh mới tải từ URL gốc; lúc đó URL có thể đã hết hạn.
+If the application needs to keep an image longer than the provider URL's lifespan, download and save the image into application-managed storage immediately after receiving the response. Do not wait until a user opens the image to fetch from the original URL; by then the URL may have expired.
 
-Nếu provider URL hết hạn trước khi backend tải, có thể cần sinh lại ảnh hoặc yêu cầu provider tạo lại URL nếu API hỗ trợ. Việc sinh lại có thể tốn phí và tạo ảnh khác; không giả định kết quả mới giống byte với ảnh cũ.
+If the provider URL expires before the backend downloads it, you may need to regenerate the image or ask the provider to reissue a URL if supported by the API. Regeneration can incur charges and produce a different image; do not assume a new result will be byte-identical to the old one.
 
-### Signed URL cho object storage
+### Signed URLs for Object Storage
 
-Với bucket private, backend có thể tạo signed URL có thời hạn ngắn sau khi kiểm tra người dùng có quyền truy cập asset. Signed URL thường là bearer capability: ai có URL có thể truy cập trong thời hạn và phạm vi được ký. Vì vậy:
+With a private bucket, the backend can generate a short-lived signed URL after verifying the user has access to the asset. A signed URL is typically a bearer capability: anyone with the URL can access it within the signed timeframe and scope. Therefore:
 
-- Chọn TTL ngắn theo nhu cầu, không đặt quá dài.
-- Không ghi URL đầy đủ vào log hoặc analytics.
-- Không lưu signed URL trong database làm địa chỉ asset chính.
-- Chỉ ký đúng object key và HTTP method cần thiết.
-- Không cho người dùng tự chọn bucket hoặc object key.
-- Có thể đặt `Content-Disposition` và `Content-Type` phù hợp khi ký URL tải xuống.
+- Choose a short TTL matching actual need; do not set it overly long.
+- Do not write full URLs into logs or analytics.
+- Do not store signed URLs in the database as primary asset addresses.
+- Sign only the exact object key and HTTP method needed.
+- Never let users pick buckets or object keys themselves.
+- Set appropriate `Content-Disposition` and `Content-Type` when signing download URLs.
 
-Nếu cần quyền thu hồi tức thời, URL nội bộ qua backend có thể phù hợp hơn signed URL, vì signed URL đã phát hành thường còn dùng được tới khi hết hạn hoặc bị vô hiệu hóa ở tầng storage.
+If immediate revocation is required, an internal backend URL may be more suitable than a signed URL, since an issued signed URL generally remains usable until expiration or storage-level invalidation.
 
-### URL nội bộ qua backend
+### Internal Backend URLs
 
-Một endpoint như `GET /api/media/{assetId}` có thể xác thực người dùng, kiểm tra tenant/owner và stream object về client. Cách này giúp kiểm tra quyền ở mỗi lần tải, nhưng backend phải chịu băng thông và tải phân phối. Có thể kết hợp CDN hoặc signed URL sau bước authorize.
+An endpoint such as `GET /api/media/{assetId}` can authenticate the user, verify tenant/owner permissions, and stream the object to the client. This allows per-download authorization checks, though the backend bears the bandwidth and serving load. You can combine this with a CDN or signed URLs after the authorization step.
 
-## 8. Quản lý dung lượng và quota
+## 8. Managing Capacity and Quotas
 
-### Ước lượng dung lượng lưu trữ
+### Estimating Storage Capacity
 
-Dung lượng tăng thêm có thể ước lượng từ số ảnh, kích thước trung bình và thời gian giữ:
+Storage growth can be estimated from image count, average size, and retention duration:
 
 \[
 S_{GB} \approx \frac{N_{day} \times B_{MB} \times R_{days}}{1000}
 \]
 
-Trong đó:
+Where:
 
-- `N_day`: số ảnh lưu mỗi ngày.
-- `B_MB`: kích thước trung bình mỗi ảnh tính theo MB thập phân.
-- `R_days`: số ngày giữ ảnh.
-- `S_GB`: dung lượng gần đúng theo GB thập phân.
+- `N_day`: number of images stored per day.
+- `B_MB`: average size per image in decimal MB.
+- `R_days`: number of retention days.
+- `S_GB`: approximate capacity in decimal GB.
 
-Ví dụ, hệ thống lưu 2.000 ảnh mỗi ngày, mỗi ảnh trung bình 1,5 MB và giữ 60 ngày:
+For example, a system storing 2,000 images per day, averaging 1.5 MB each, retained for 60 days:
 
 \[
-S_{GB} \approx \frac{2.000 \times 1,5 \times 60}{1000} = 180\ GB
+S_{GB} \approx \frac{2,000 \times 1.5 \times 60}{1000} = 180\ GB
 \]
 
-Đây là dung lượng blob ước lượng, chưa gồm metadata, object versioning, bản sao, backup, temporary files và overhead của storage. Cần dùng đơn vị nhất quán khi so sánh với hóa đơn cloud (GB thập phân hoặc GiB nhị phân).
+This is estimated blob capacity, excluding metadata, object versioning, replicas, backups, temporary files, and storage overhead. Use consistent units when comparing against cloud bills (decimal GB vs. binary GiB).
 
-### Tính thêm băng thông và request
+### Accounting for Bandwidth and Requests
 
-Storage không phải chi phí duy nhất. Hãy theo dõi:
+Storage is not the only cost. Monitor:
 
-- Dung lượng đang lưu và tốc độ tăng mỗi ngày.
-- Số lần PUT/GET/LIST và request storage khác.
-- Băng thông tải xuống và phí egress.
-- Dung lượng backup, version cũ và bản sao vùng.
-- Chi phí sinh ảnh từ provider.
-- Temporary objects và file mồ côi.
+- Stored volume and daily growth rate.
+- PUT/GET/LIST counts and other storage requests.
+- Download bandwidth and egress fees.
+- Backup capacity, old versions, and cross-region replicas.
+- Provider image generation costs.
+- Temporary objects and orphaned files.
 
-Ảnh được xem lại nhiều lần có thể tạo phí egress đáng kể ngay cả khi dung lượng lưu trữ không tăng.
+Frequently viewed images can generate significant egress fees even when stored volume does not grow.
 
-### Quota theo người dùng hoặc tenant
+### Quotas by User or Tenant
 
-Có thể áp dụng nhiều loại giới hạn:
+Multiple types of limits can be enforced:
 
-- Số ảnh được sinh trong một ngày/tháng.
-- Tổng byte đang lưu.
-- Số ảnh tối đa cho mỗi tác vụ hoặc album.
-- Số generation đồng thời.
-- Thời hạn giữ ảnh theo gói dịch vụ.
+- Number of images generated per day/month.
+- Total stored bytes.
+- Maximum images per task or album.
+- Concurrent generation count.
+- Image retention duration by service tier.
 
-Nên có cả quota cứng và cảnh báo gần ngưỡng. Khi nhiều request đồng thời, việc kiểm tra quota và ghi nhận dung lượng phải có tính nguyên tử hoặc cơ chế reservation để tránh hai request cùng vượt giới hạn.
+Implement both hard quotas and near-threshold alerts. When multiple requests arrive concurrently, quota checks and capacity accounting must be atomic or use a reservation mechanism to prevent two requests from exceeding the limit together.
 
-Ví dụ, trước khi gọi provider, ứng dụng có thể reserve một đơn vị generation và giới hạn số ảnh tối đa. Sau khi nhận output, cập nhật quota theo byte thực tế. Nếu generation thất bại, giải phóng reservation. Tránh chỉ kiểm tra quota sau khi đã sinh và lưu ảnh vì khi đó chi phí đã phát sinh.
+For instance, before calling the provider, the application can reserve one generation unit and cap maximum image count. After receiving the output, update the quota based on actual bytes. If generation fails, release the reservation. Avoid checking quotas only after generating and storing images, as costs have already been incurred by then.
 
-## 9. Retention policy và dọn dữ liệu hết hạn
+## 9. Retention Policies and Cleaning Up Expired Data
 
-Retention policy quy định asset được giữ trong bao lâu, khi nào chuyển trạng thái và khi nào xóa vật lý. Policy có thể khác nhau theo loại ảnh, tenant, gói dịch vụ hoặc yêu cầu pháp lý.
+A retention policy defines how long assets are kept, when state transitions occur, and when physical deletion happens. Policies may vary by image type, tenant, service plan, or legal requirements.
 
-Một vòng đời đơn giản:
+A simple lifecycle:
 
 ```mermaid
 stateDiagram-v2
     [*] --> PENDING
-    PENDING --> READY: Blob và metadata đã lưu
-    PENDING --> FAILED: Generation hoặc storage thất bại
-    READY --> DELETE_PENDING: Hết hạn hoặc chủ sở hữu yêu cầu xóa
-    DELETE_PENDING --> DELETED: Object và metadata đã xử lý
-    DELETE_PENDING --> DELETE_PENDING: Xóa lỗi, chờ retry
-    FAILED --> DELETED: Dọn dữ liệu tạm
+    PENDING --> READY: Blob and metadata saved
+    PENDING --> FAILED: Generation or storage failed
+    READY --> DELETE_PENDING: Expired or owner requested deletion
+    DELETE_PENDING --> DELETED: Object and metadata processed
+    DELETE_PENDING --> DELETE_PENDING: Deletion failed, awaiting retry
+    FAILED --> DELETED: Temporary data cleaned up
     DELETED --> [*]
 ```
 
-### Xác định thời hạn
+### Determining Expiration
 
-`expiresAt` nên được tính theo policy có tên rõ ràng, ví dụ:
+`expiresAt` should be calculated from a clearly named policy, for example:
 
-- Ảnh tạm phục vụ preview: giữ vài giờ hoặc vài ngày.
-- Ảnh người dùng lưu trong thư viện: giữ tới khi người dùng xóa hoặc hết gói dịch vụ.
-- Ảnh phục vụ tác vụ nội bộ: giữ theo thời gian cần thiết và lịch lưu trữ của tổ chức.
+- Temporary preview images: retained for a few hours or days.
+- User library images: retained until deleted by the user or plan expiration.
+- Internal task images: retained for the required operational period and organizational retention schedule.
 
-Không dùng cùng một TTL cho mọi loại asset nếu yêu cầu sản phẩm khác nhau. Cần phân biệt thời hạn URL truy cập với thời hạn lưu object: signed URL có thể hết hạn sau vài phút trong khi ảnh được giữ nhiều tháng.
+Do not apply the same TTL to every asset type when product requirements differ. Distinguish access URL expiration from object storage retention: a signed URL can expire in minutes while the image is retained for months.
 
-### Tác vụ dọn định kỳ
+### Scheduled Cleanup Jobs
 
-Một scheduled worker có thể:
+A scheduled worker can:
 
-1. Tìm asset `READY` có `expiresAt` đã qua.
-2. Chuyển trạng thái sang `DELETE_PENDING` một cách an toàn khi có nhiều worker.
-3. Xóa object khỏi storage.
-4. Cập nhật metadata thành `DELETED` hoặc xóa metadata theo chính sách.
-5. Retry các bản ghi `DELETE_PENDING` bị lỗi.
-6. Đối soát object không có metadata và metadata trỏ tới object không tồn tại.
+1. Query `READY` assets whose `expiresAt` has passed.
+2. Safely transition status to `DELETE_PENDING` when multiple workers run concurrently.
+3. Delete the object from storage.
+4. Update metadata to `DELETED` or purge metadata per policy.
+5. Retry failed `DELETE_PENDING` records.
+6. Reconcile objects without metadata and metadata pointing to non-existent objects.
 
-Có thể dùng lifecycle rule của object storage làm lớp dọn bổ sung, nhưng phải bảo đảm rule không xóa nhầm asset còn hiệu lực. Nếu object storage tự xóa object theo prefix/age, database cũng cần được đồng bộ hoặc có job đối soát.
+Object storage lifecycle rules can serve as an additional cleanup layer, provided rules never accidentally delete active assets. If object storage deletes objects automatically by prefix/age, the database must stay synchronized or have a reconciliation job.
 
-### Xóa theo yêu cầu người dùng
+### User-Requested Deletion
 
-Khi người dùng xóa ảnh, backend phải xác thực quyền sở hữu hoặc quyền tenant, đánh dấu trạng thái xóa và thực hiện xóa object. Nếu có CDN cache, cần invalidate hoặc chờ TTL phù hợp. Nếu có versioning/backup, cần hiểu chính sách xóa phiên bản và thời hạn backup; xóa object hiện hành không nhất thiết xóa mọi bản sao ngay lập tức.
+When a user deletes an image, the backend must verify ownership or tenant permissions, mark the deletion status, and perform object deletion. If CDN caching exists, invalidate it or wait out the appropriate TTL. With versioning/backups, understand version deletion policies and backup retention; deleting the current object does not necessarily erase all copies immediately.
 
-## 10. Bảo mật kho media
+## 10. Media Store Security
 
-Ảnh sinh ra có thể chứa dữ liệu nội bộ, hình ảnh cá nhân hoặc nội dung riêng tư. Các biện pháp cơ bản:
+Generated images may contain internal data, personal likenesses, or private content. Baseline measures:
 
-- Dùng bucket/container private mặc định.
-- Phân quyền service account theo nguyên tắc tối thiểu.
-- Bật encryption at rest và TLS khi truyền tải.
-- Kiểm tra tenant/owner ở mọi API đọc, tải xuống và xóa.
-- Dùng object key ngẫu nhiên, không chứa email hoặc dữ liệu định danh.
-- Giới hạn loại file, byte size, chiều rộng, chiều cao và pixel count.
-- Không tin MIME type, extension hoặc URL từ bên ngoài.
-- Ghi audit event cho thao tác đọc/xóa quan trọng nhưng tránh log signed URL.
-- Có retention và quy trình xử lý yêu cầu xóa dữ liệu.
+- Use private buckets/containers by default.
+- Grant service account permissions following least privilege.
+- Enable encryption at rest and TLS in transit.
+- Verify tenant/owner on every read, download, and delete API.
+- Use random object keys without emails or identifying information.
+- Enforce limits on file type, byte size, width, height, and pixel count.
+- Never trust external MIME types, extensions, or URLs.
+- Log audit events for sensitive read/delete operations while avoiding logging signed URLs.
+- Maintain retention policies and workflows for data deletion requests.
 
-Signed URL cần được coi như một secret tạm thời. Nếu URL bị lộ qua log, referrer hoặc analytics, người khác có thể dùng nó cho tới khi hết hạn. Với trang web, cân nhắc chính sách `Referrer-Policy` phù hợp và tránh đưa signed URL vào nơi có thể bị chia sẻ ngoài ý muốn.
+Signed URLs should be treated like temporary secrets. If a URL leaks via logs, referrers, or analytics, anyone can use it until it expires. For web pages, consider an appropriate `Referrer-Policy` and avoid placing signed URLs where they could be inadvertently shared.
 
-## 11. Kiểm thử vòng đời lưu trữ
+## 11. Testing the Storage Lifecycle
 
-### Unit test cho URL và Base64
+### Unit Tests for URL and Base64 Handling
 
-Kiểm tra:
+Verify:
 
-- Provider trả URL hợp lệ và fetcher tải được ảnh.
-- URL không nằm trong allowlist bị từ chối.
-- Redirect tới host khác hoặc địa chỉ private bị chặn.
-- Timeout, response quá lớn và thiếu `Content-Length` được xử lý.
-- Base64 lỗi, quá dài hoặc giải mã ra file vượt giới hạn bị từ chối.
-- MIME type khai báo không khớp chữ ký file bị từ chối.
+- Provider returns a valid URL and the fetcher downloads the image.
+- Non-allowlisted URLs are rejected.
+- Redirects to other hosts or private addresses are blocked.
+- Timeouts, oversized responses, and missing `Content-Length` are handled.
+- Malformed Base64, overly long strings, or decoded files exceeding limits are rejected.
+- Declared MIME types mismatching file signatures are rejected.
 
-### Unit test cho metadata và quyền
+### Unit Tests for Metadata and Permissions
 
-- Object key được backend tạo, không dùng filename tùy ý.
-- Metadata lưu đúng tenant, owner, byte size, hash và expiration.
-- Người dùng khác tenant không đọc hoặc xóa được asset.
-- Signed URL chỉ được phát hành sau khi kiểm tra quyền.
-- URL đã phát hành không được lưu làm định danh lâu dài.
+- Object keys are backend-generated, not arbitrary filenames.
+- Metadata records accurate tenant, owner, byte size, hash, and expiration.
+- Users from other tenants cannot read or delete the asset.
+- Signed URLs are issued only after authorization checks.
+- Issued URLs are not saved as permanent identifiers.
 
-### Integration test storage
+### Storage Integration Tests
 
-Với storage emulator hoặc bucket test, xác nhận upload, download, delete, signed URL và lifecycle behavior. Test trường hợp upload thành công nhưng database update thất bại; xác nhận compensation hoặc orphan cleanup có thể xử lý.
+Using a storage emulator or test bucket, verify upload, download, delete, signed URL, and lifecycle behavior. Test the case where upload succeeds but database update fails; verify that compensation or orphan cleanup resolves it.
 
-### Kiểm thử retention và quota
+### Testing Retention and Quotas
 
-- Asset đã hết hạn chuyển sang `DELETE_PENDING`.
-- Worker retry khi storage tạm thời không khả dụng.
-- Worker chạy đồng thời không xóa trùng hoặc làm sai trạng thái.
-- Quota không bị vượt khi nhiều request đồng thời.
-- Xóa asset cập nhật đúng dung lượng đang sử dụng.
-- Versioning/backup và CDN cache tuân thủ policy đã chọn.
+- Expired assets transition to `DELETE_PENDING`.
+- Workers retry when storage is temporarily unavailable.
+- Concurrent workers do not double-delete or corrupt state.
+- Quotas are not exceeded under concurrent requests.
+- Deleting an asset updates used capacity accurately.
+- Versioning/backups and CDN caches adhere to chosen policies.
 
-## 12. Quan sát và cảnh báo dung lượng
+## 12. Observing and Alerting on Capacity
 
-Nên theo dõi các metric có tập nhãn giới hạn:
+Monitor metrics with bounded label cardinality:
 
-- Tổng byte đang lưu và số object.
-- Byte ảnh trung bình, p95 và p99.
-- Tốc độ tăng dung lượng theo ngày/tuần.
-- Số asset `PENDING`, `DELETE_PENDING` và `FAILED`.
-- Số object mồ côi và metadata thiếu object.
-- Tỷ lệ fetch provider URL thất bại hoặc URL hết hạn.
-- Tỷ lệ lỗi upload/download/delete.
-- Dung lượng theo tenant hoặc gói dịch vụ ở dashboard phân quyền.
-- Số signed URL được phát hành và thời hạn TTL đã chọn.
+- Total stored bytes and object count.
+- Average, p95, and p99 image bytes.
+- Daily/weekly storage growth rate.
+- Counts of `PENDING`, `DELETE_PENDING`, and `FAILED` assets.
+- Counts of orphaned objects and metadata missing objects.
+- Provider URL fetch failure rate or expired URL rate.
+- Upload/download/delete error rates.
+- Capacity per tenant or service tier on permissioned dashboards.
+- Signed URLs issued and configured TTLs.
 
-Đặt cảnh báo khi storage gần quota, tốc độ tăng bất thường, backlog xóa tăng hoặc object mồ côi tồn tại quá lâu. Không dùng user ID, object key hay asset ID làm nhãn metric có cardinality cao; dùng log/trace có kiểm soát cho định danh cụ thể.
+Set alerts when storage nears quota, growth spikes abnormally, deletion backlog grows, or orphaned objects persist too long. Do not use user IDs, object keys, or asset IDs as high-cardinality metric labels; use controlled logs/traces for specific identifiers.
 
-## 13. Những lỗi thường gặp
+## 13. Common Mistakes
 
-| Lỗi | Hậu quả | Cách điều chỉnh |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ lưu URL provider | Ảnh có thể mất khi URL hết hạn | Tải và lưu blob vào kho do ứng dụng quản lý |
-| Lưu signed URL vào database | Link hết hạn và không còn dùng được | Lưu object key/asset ID, ký URL mới khi truy cập |
-| Để bucket public mặc định | Ảnh riêng tư bị truy cập ngoài ý muốn | Bucket private và authorize trước khi phát URL |
-| Tải URL không kiểm tra | SSRF hoặc truy cập mạng nội bộ | Allowlist, IP policy, redirect validation, timeout và byte limit |
-| Tin Content-Type/filename | Lưu file sai định dạng hoặc độc hại | Kiểm tra chữ ký file và decode an toàn |
-| Decode Base64 không giới hạn | Cạn RAM | Giới hạn encoded length và decoded bytes |
-| Chỉ xóa metadata | Blob vẫn chiếm dung lượng | Xóa object và đối soát hai hệ thống |
-| Chỉ xóa object | Database còn bản ghi hỏng | Trạng thái xóa, retry và reconciliation |
-| Không có retention policy | Dung lượng tăng không giới hạn | TTL theo loại asset và lifecycle worker |
-| Kiểm tra quota không nguyên tử | Nhiều request đồng thời vượt quota | Reservation/transaction hoặc atomic counter |
+| Storing only the provider URL | Image may disappear when URL expires | Download and save blob in application-managed store |
+| Saving signed URLs in the database | Links expire and stop working | Store object key/asset ID; sign new URL on access |
+| Leaving buckets public by default | Private images exposed unintentionally | Private buckets and authorize before issuing URLs |
+| Fetching URLs without validation | SSRF or internal network access | Allowlist, IP policy, redirect validation, timeout, and byte limit |
+| Trusting Content-Type/filename | Saving wrong format or malicious files | Verify file signatures and decode safely |
+| Decoding Base64 without bounds | Exhausted RAM | Bound encoded length and decoded bytes |
+| Deleting only metadata | Blobs still consume storage | Delete objects and reconcile both systems |
+| Deleting only objects | Database retains broken records | Deletion states, retries, and reconciliation |
+| Having no retention policy | Unbounded storage growth | Per-asset-type TTL and lifecycle worker |
+| Non-atomic quota checks | Concurrent requests exceed quota | Reservation/transaction or atomic counters |
 
-## 14. Quy trình triển khai lưu trữ kết quả sinh ảnh
+## 14. Implementation Workflow for Storing Generated Images
 
-Khi tích hợp `ImageModel` vào sản phẩm, có thể thực hiện theo trình tự:
+When integrating `ImageModel` into a product, follow this sequence:
 
-1. Xác định ảnh cần giữ tạm hay lâu dài và ai có quyền truy cập.
-2. Chọn object storage và thiết kế metadata database.
-3. Đọc `ImageResponse`, xác định URL hoặc Base64 của từng kết quả.
-4. Với URL, dùng fetcher có allowlist, kiểm soát IP/redirect, timeout và byte limit.
-5. Với Base64, giới hạn chuỗi trước khi decode và xác minh định dạng ảnh.
-6. Kiểm tra kích thước, pixel count, MIME type và nội dung theo policy.
-7. Lưu blob bằng object key do backend tạo; cập nhật metadata sang `READY`.
-8. Phát media ID, internal URL hoặc signed URL ngắn hạn sau khi authorize.
-9. Áp dụng quota, retention, retry xóa và đối soát file mồ côi.
-10. Theo dõi dung lượng, băng thông, lỗi và chi phí; kiểm thử upload, download, delete và expiration.
+1. Determine whether images are kept temporarily or long-term and who has access.
+2. Select object storage and design the metadata database.
+3. Read `ImageResponse`, identifying URL or Base64 for each result.
+4. For URLs, use a fetcher with allowlisting, IP/redirect controls, timeouts, and byte limits.
+5. For Base64, bound string length before decoding and verify image format.
+6. Validate dimensions, pixel count, MIME type, and content per policy.
+7. Save blobs using backend-generated object keys; update metadata to `READY`.
+8. Issue media IDs, internal URLs, or short-lived signed URLs after authorization.
+9. Apply quotas, retention, deletion retries, and orphan file reconciliation.
+10. Monitor capacity, bandwidth, errors, and cost; test upload, download, delete, and expiration.
 
-## Kết luận
+## Conclusion
 
-Ảnh sinh ra từ Spring AI cần một vòng đời lưu trữ rõ ràng. URL provider có thể tạm thời; signed URL của object storage cũng có thời hạn. Ứng dụng nên lưu blob vào kho media do mình quản lý, lưu object key và metadata trong database, rồi phát URL truy cập mới sau khi kiểm tra quyền.
+Images generated by Spring AI require a clear storage lifecycle. Provider URLs can be temporary; object storage signed URLs also expire. Applications should store blobs in a media store they manage, save object keys and metadata in the database, and issue new access URLs after checking permissions.
 
-Để kiểm soát an toàn và chi phí, hãy giới hạn tải URL/Base64, phòng chống SSRF, xác minh định dạng ảnh, đặt quota và retention policy, xử lý nhất quán việc lưu/xóa giữa object storage và database, đồng thời theo dõi dung lượng và file mồ côi. Khi tách rõ nội dung ảnh, metadata và quyền truy cập, hệ thống có thể giữ ảnh lâu dài mà không phụ thuộc vào thời hạn URL của provider.
+To control safety and cost, bound URL/Base64 ingestion, prevent SSRF, verify image formats, enforce quotas and retention policies, handle storage and database saves/deletions consistently, and monitor capacity alongside orphaned files. Separating image content, metadata, and access control allows the system to retain images long-term without depending on provider URL lifespans.

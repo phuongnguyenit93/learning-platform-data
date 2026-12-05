@@ -1,23 +1,23 @@
-# Cycle xuất hiện sau khi thêm event listener
+# Cycle Appears After Adding an Event Listener
 
-## Vì sao thêm listener có thể tạo dependency cycle?
+## Why can adding a listener create a dependency cycle?
 
-Trong Spring Modulith, application event giúp module phát thông báo về một sự kiện nghiệp vụ mà không cần gọi trực tiếp từng consumer. Tuy vậy, listener vẫn tạo ra một quan hệ phụ thuộc trong mô hình module: module chứa listener phải biết kiểu event mà nó nhận.
+In Spring Modulith, application events let a module publish notifications about a business event without calling each consumer directly. Even so, a listener still creates a dependency in the module model: the module containing the listener must know the event type it receives.
 
-Vì vậy, khi thêm listener, đồ thị phụ thuộc có thể thay đổi dù module phát event không thêm lời gọi trực tiếp nào đến module nhận event.
+Therefore, when adding a listener, the dependency graph can change even if the publishing module adds no direct calls to the receiving module.
 
-Một chu trình thường xuất hiện khi hai module đã có một phụ thuộc trực tiếp theo một chiều, sau đó listener tạo thêm phụ thuộc theo chiều ngược lại. Ví dụ:
+A cycle typically appears when two modules already have a direct dependency in one direction, and then a listener adds a dependency in the opposite direction. For example:
 
-- Module **orders** gọi API của **inventory** để kiểm tra hoặc giữ hàng trước khi xác nhận đơn.
-- Module **inventory** đăng ký listener nhận event **OrderCompleted** do **orders** công bố.
-- Listener tham chiếu kiểu event thuộc **orders**, nên mô hình ghi nhận **inventory** phụ thuộc vào **orders**.
-- Lời gọi API trước đó tạo chiều phụ thuộc **orders** sang **inventory**.
+- The **orders** module calls an API on **inventory** to check or reserve stock before confirming an order.
+- The **inventory** module registers a listener to receive the **OrderCompleted** event published by **orders**.
+- The listener references an event type belonging to **orders**, so the model records that **inventory** depends on **orders**.
+- The earlier API call creates a dependency direction from **orders** to **inventory**.
 
-Kết quả là hai module tạo thành một chu trình. Phương thức ApplicationModules.verify() có thể phát hiện chu trình này và làm kiểm chứng kiến trúc thất bại.
+As a result, the two modules form a cycle. `ApplicationModules.verify()` can detect this cycle and fail architecture verification.
 
-## Hiểu hướng phụ thuộc do event listener tạo ra
+## Understand the dependency direction created by an event listener
 
-Giả sử event được khai báo trong module orders:
+Suppose the event is declared in the `orders` module:
 
 ~~~java
 package com.acme.shop.orders;
@@ -27,7 +27,7 @@ import java.util.UUID;
 public record OrderCompleted(UUID orderId) {}
 ~~~
 
-Module inventory có listener:
+The `inventory` module has a listener:
 
 ~~~java
 package com.acme.shop.inventory;
@@ -41,25 +41,25 @@ class InventoryOrderCompletedListener {
 
     @ApplicationModuleListener
     void on(OrderCompleted event) {
-        // Cập nhật tồn kho cho đơn hàng đã hoàn tất.
+        // Update inventory for the completed order.
     }
 }
 ~~~
 
-Mã trong inventory import OrderCompleted từ orders. Do đó, hướng phụ thuộc trong mô hình module là:
+Code in `inventory` imports `OrderCompleted` from `orders`. Therefore, the dependency direction in the module model is:
 
 ~~~mermaid
 flowchart LR
-    I["inventory<br/>event listener"] -->|"tham chiếu OrderCompleted"| O["orders<br/>event contract"]
+    I["inventory<br/>event listener"] -->|"references OrderCompleted"| O["orders<br/>event contract"]
 ~~~
 
-Hướng này có thể gây nhầm lẫn nếu chỉ nhìn vào luồng chạy. Lúc runtime, orders phát event và inventory nhận event. Nhưng quan hệ phụ thuộc tĩnh được suy ra từ mã nguồn đi từ module có listener đến module sở hữu kiểu event.
+This direction can be confusing if you look only at runtime execution flow. At runtime, `orders` publishes the event and `inventory` receives it. However, the static dependency inferred from source code runs from the module with the listener to the module owning the event type.
 
-Module phát event không cần import listener. Vì thế, việc phát event tự nó không tạo một dependency ngược từ orders đến inventory. Dependency ngược có thể đã tồn tại do orders gọi API, import type hoặc sử dụng bean của inventory.
+The publishing module does not need to import the listener. Hence, publishing an event by itself does not create a reverse dependency from `orders` to `inventory`. The reverse dependency may already exist because `orders` calls an API, imports a type, or uses a bean from `inventory`.
 
-## Ví dụ đầy đủ tạo thành chu trình
+## Complete example that forms a cycle
 
-Giả sử orders cần kiểm tra lượng hàng còn lại trước khi nhận đơn. Nó inject API của inventory:
+Suppose `orders` needs to check remaining stock before accepting an order. It injects an `inventory` API:
 
 ~~~java
 package com.acme.shop.orders;
@@ -81,12 +81,12 @@ class OrderAcceptance {
             throw new IllegalStateException("Insufficient stock");
         }
 
-        // Xác nhận đơn hàng và phát OrderCompleted khi nghiệp vụ hoàn tất.
+        // Confirm the order and publish OrderCompleted when business logic finishes.
     }
 }
 ~~~
 
-API tồn kho được công bố từ inventory:
+The inventory API is exposed from `inventory`:
 
 ~~~java
 package com.acme.shop.inventory.api;
@@ -96,14 +96,14 @@ public interface StockAvailability {
 }
 ~~~
 
-Package API được đánh dấu named interface:
+The API package is annotated as a named interface:
 
 ~~~java
 @org.springframework.modulith.NamedInterface("api")
 package com.acme.shop.inventory.api;
 ~~~
 
-Module orders khai báo phụ thuộc vào API này:
+The `orders` module declares a dependency on this API:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -112,7 +112,7 @@ Module orders khai báo phụ thuộc vào API này:
 package com.acme.shop.orders;
 ~~~
 
-Ở chiều ngược lại, listener trong inventory nhận OrderCompleted từ orders. Đồ thị phụ thuộc trở thành:
+In the opposite direction, a listener in `inventory` receives `OrderCompleted` from `orders`. The dependency graph becomes:
 
 ~~~mermaid
 flowchart LR
@@ -120,11 +120,11 @@ flowchart LR
     I -->|"OrderCompleted listener"| O
 ~~~
 
-Hai mũi tên tạo thành chu trình orders → inventory → orders. Việc mỗi chiều đều sử dụng một API công khai không làm chu trình biến mất. Named interface giới hạn package được phép truy cập; nó không thay đổi hướng dependency giữa hai module.
+The two arrows form a cycle `orders → inventory → orders`. Having each direction use an exposed API does not eliminate the cycle. A named interface restricts which packages are accessible; it does not change the dependency direction between two modules.
 
-## Xác nhận nguyên nhân từ thông báo verification
+## Confirm the cause from the verification message
 
-Khi gặp lỗi sau khi thêm listener, hãy chạy kiểm chứng trên mô hình module:
+When an error occurs after adding a listener, run verification on the module model:
 
 ~~~java
 package com.acme.shop;
@@ -141,15 +141,15 @@ class ModularityTests {
 }
 ~~~
 
-Đọc toàn bộ thông báo vi phạm và xác định:
+Read the full violation message and determine:
 
-1. Module nào là điểm bắt đầu của dependency?
-2. Module nào là đích của dependency?
-3. Quan hệ đó đến từ lời gọi bean/API, import kiểu dữ liệu hay event listener?
-4. Listener đang tham chiếu event type thuộc package nào?
-5. Có đường đi nào khác tạo thành chu trình giữa hai module hay không?
+1. Which module is the source of the dependency?
+2. Which module is the target of the dependency?
+3. Does the relationship come from a bean/API call, a type import, or an event listener?
+4. Which package owns the event type referenced by the listener?
+5. Are there other paths forming a cycle between the two modules?
 
-Có thể dùng detectViolations() để xem danh sách vi phạm khi đang điều tra:
+You can use `detectViolations()` to inspect the list of violations while investigating:
 
 ~~~java
 var modules = ApplicationModules.of(ShopApplication.class);
@@ -158,11 +158,11 @@ modules.detectViolations()
     .forEach(System.out::println);
 ~~~
 
-Đừng kết luận listener là nguyên nhân duy nhất chỉ vì lỗi xuất hiện ngay sau khi thêm listener. Listener có thể chỉ làm lộ một dependency ngược đã tồn tại trong codebase. Hãy kiểm tra cả hai chiều của đồ thị và những kiểu được tham chiếu gián tiếp trong event payload.
+Do not conclude the listener is the sole cause simply because the error appeared right after adding it. The listener may just be exposing a reverse dependency that already existed in the codebase. Inspect both directions of the graph as well as types referenced indirectly in the event payload.
 
-## Kiểm tra cả event payload và các kiểu lồng nhau
+## Inspect the event payload and nested types as well
 
-Một event có thể tạo dependency thông qua kiểu event chính và các kiểu xuất hiện trong payload. Ví dụ:
+An event can create dependencies through the primary event type and through types appearing in its payload. For example:
 
 ~~~java
 public record OrderCompleted(
@@ -171,9 +171,9 @@ public record OrderCompleted(
 ) {}
 ~~~
 
-Nếu Order hoặc OrderLine thuộc package nội bộ của orders, listener bên ngoài có thể kéo theo các phụ thuộc vào phần triển khai nội bộ. Điều này làm hợp đồng event rộng hơn nhu cầu của consumer.
+If `Order` or `OrderLine` belongs to an internal package of `orders`, external listeners can pull in dependencies on internal implementation details. This widens the event contract beyond what consumers need.
 
-Nên định nghĩa payload bằng các kiểu công khai, ổn định:
+Define payloads using public, stable types:
 
 ~~~java
 package com.acme.shop.orders.events;
@@ -200,20 +200,20 @@ public record CompletedOrderLine(
 ) {}
 ~~~
 
-Việc chuyển payload sang DTO công khai không tự xóa dependency từ listener đến module chứa event. Nó giúp dependency chỉ đi qua hợp đồng ổn định và tránh làm lộ entity hoặc package nội bộ. Muốn loại bỏ chu trình, cần xử lý cả hướng dependency ngược còn lại.
+Switching the payload to public DTOs does not automatically remove the dependency from the listener to the module containing the event. It ensures the dependency goes only through a stable contract and avoids leaking internal entities or packages. To break the cycle, you must also address the reverse dependency direction.
 
-## Cách 1: Bỏ lời gọi ngược và dùng event choreography
+## Option 1: Remove the reverse call and use event choreography
 
-Nếu orders không cần nhận kết quả tồn kho ngay trong cùng lời gọi nghiệp vụ, có thể chuyển tương tác sang quy trình event hai chiều.
+If `orders` does not need the inventory result immediately within the same business call, you can convert the interaction into a two-way event workflow.
 
-Ví dụ:
+Example:
 
-1. orders phát OrderPlaced.
-2. inventory lắng nghe OrderPlaced và xử lý giữ hàng.
-3. inventory phát StockReserved hoặc StockRejected.
-4. orders lắng nghe kết quả và cập nhật trạng thái đơn hàng.
+1. `orders` publishes `OrderPlaced`.
+2. `inventory` listens to `OrderPlaced` and reserves stock.
+3. `inventory` publishes `StockReserved` or `StockRejected`.
+4. `orders` listens to the outcome and updates order status.
 
-Đồ thị dependency khi event contract được đặt ở module độc lập:
+Dependency graph when event contracts are placed in an independent module:
 
 ~~~mermaid
 flowchart LR
@@ -221,24 +221,24 @@ flowchart LR
     I["inventory"] --> C
 ~~~
 
-Trong mô hình thực tế, có thể đặt các event contract trong module sở hữu chúng hoặc trong một module hợp đồng độc lập. Điểm quan trọng là không giữ một lời gọi trực tiếp ngược chiều chỉ để lấy kết quả đồng bộ nếu nghiệp vụ có thể xử lý theo trạng thái và sự kiện.
+In a real model, you can keep event contracts in the owning module or in a separate contract module. What matters is avoiding a reverse direct call solely for a synchronous result when the business flow can proceed through states and events.
 
-Cách này thay đổi semantics của nghiệp vụ. Đơn hàng có thể ở trạng thái PENDING_STOCK trong khi chờ kết quả. Cần thiết kế rõ:
+This approach changes business semantics. An order may sit in `PENDING_STOCK` while waiting for the result. You need to clearly design:
 
-- Trạng thái trung gian và chuyển trạng thái hợp lệ.
-- Xử lý event trùng lặp theo hướng idempotent.
-- Retry khi consumer tạm thời thất bại.
-- Timeout hoặc quy trình xử lý khi không nhận được kết quả.
-- Hoàn tác hoặc giải phóng reservation nếu đơn hàng bị hủy.
-- Theo dõi publication và trạng thái xử lý khi cần độ tin cậy cao.
+- Intermediate states and valid state transitions.
+- Idempotent handling of duplicate events.
+- Retries when a consumer fails temporarily.
+- Timeouts or fallback handling when no result arrives.
+- Compensation or releasing reservations if an order is canceled.
+- Monitoring publication and processing status when high reliability is required.
 
-Event choreography phù hợp khi nghiệp vụ chấp nhận eventual consistency và các module có thể phối hợp qua các trạng thái rõ ràng.
+Event choreography fits when the business accepts eventual consistency and modules can coordinate via explicit states.
 
-## Cách 2: Đưa event contract vào module độc lập
+## Option 2: Move the event contract into an independent module
 
-Nếu orders cần tiếp tục gọi API inventory đồng bộ, nhưng inventory cũng cần nhận thông báo về đơn hàng, có thể tách kiểu event sang một module hợp đồng độc lập.
+If `orders` still needs to call the `inventory` API synchronously while `inventory` also needs notifications about orders, you can extract the event type into an independent contract module.
 
-Ví dụ cấu trúc:
+Example structure:
 
 ~~~text
 com.acme.shop
@@ -252,7 +252,7 @@ com.acme.shop
     └── OrderCompleted.java
 ~~~
 
-Event type được đặt trong module ordercontracts:
+The event type is placed in the `ordercontracts` module:
 
 ~~~java
 package com.acme.shop.ordercontracts;
@@ -262,7 +262,7 @@ import java.util.UUID;
 public record OrderCompleted(UUID orderId) {}
 ~~~
 
-Cả orders và inventory đều sử dụng kiểu event từ module hợp đồng. Module inventory đăng ký listener:
+Both `orders` and `inventory` use the event type from the contract module. The `inventory` module registers the listener:
 
 ~~~java
 package com.acme.shop.inventory;
@@ -276,12 +276,12 @@ class OrderCompletedListener {
 
     @ApplicationModuleListener
     void on(OrderCompleted event) {
-        // Cập nhật tồn kho.
+        // Update inventory.
     }
 }
 ~~~
 
-Module orders phát cùng kiểu event:
+The `orders` module publishes the same event type:
 
 ~~~java
 package com.acme.shop.orders;
@@ -305,28 +305,28 @@ class OrderEventPublisher {
 }
 ~~~
 
-Các quan hệ lúc này là:
+The relationships are now:
 
-- orders phụ thuộc inventory::api để gọi StockAvailability.
-- orders phụ thuộc ordercontracts để tạo event.
-- inventory phụ thuộc ordercontracts để nhận event.
+- `orders` depends on `inventory::api` to call `StockAvailability`.
+- `orders` depends on `ordercontracts` to construct the event.
+- `inventory` depends on `ordercontracts` to receive the event.
 
-Không còn dependency inventory → orders chỉ vì listener tham chiếu kiểu event, nên chu trình orders ↔ inventory được loại bỏ nếu không còn một quan hệ ngược khác.
+There is no longer an `inventory → orders` dependency solely because the listener references the event type, so the `orders ↔ inventory` cycle is eliminated provided no other reverse relation exists.
 
 ~~~mermaid
 flowchart TD
-    O["orders"] -->|"API tồn kho"| I["inventory"]
+    O["orders"] -->|"Inventory API"| I["inventory"]
     O --> C["ordercontracts"]
     I --> C
 ~~~
 
-Module ordercontracts cần giữ vai trò hợp đồng thuần, không phụ thuộc ngược vào orders hoặc inventory. Chỉ đưa vào đó các event type và kiểu dữ liệu công khai cần thiết. Tránh biến module này thành một package dùng chung chứa entity hoặc logic nghiệp vụ của nhiều module.
+The `ordercontracts` module should remain purely a contract module without reverse dependencies on `orders` or `inventory`. Put only the necessary event types and public data types in it. Avoid turning this module into a shared package holding entities or business logic from multiple modules.
 
-## Cách 3: Dùng dependency inversion cho lời gọi đồng bộ
+## Option 3: Use dependency inversion for synchronous calls
 
-Nếu orders cần gọi một khả năng tồn kho đồng bộ, hãy xem xét đặt port tại phía module sử dụng khả năng đó. Module inventory cung cấp implementation cho port.
+If `orders` needs to call an inventory capability synchronously, consider placing a port on the side of the module needing that capability. The `inventory` module provides an implementation for the port.
 
-Ví dụ, orders sở hữu interface:
+For example, `orders` owns the interface:
 
 ~~~java
 package com.acme.shop.orders.api;
@@ -336,7 +336,7 @@ public interface StockReservation {
 }
 ~~~
 
-Module inventory triển khai interface:
+The `inventory` module implements the interface:
 
 ~~~java
 package com.acme.shop.inventory;
@@ -349,13 +349,13 @@ class InventoryStockReservation implements StockReservation {
 
     @Override
     public boolean reserve(String productCode, int quantity) {
-        // Thực hiện quy tắc giữ hàng của inventory.
+        // Execute inventory's stock reservation rules.
         return true;
     }
 }
 ~~~
 
-orders gọi interface do chính nó sở hữu:
+`orders` calls the interface it owns:
 
 ~~~java
 package com.acme.shop.orders;
@@ -374,72 +374,72 @@ class OrderAcceptance {
 }
 ~~~
 
-Về dependency tĩnh, inventory phụ thuộc vào hợp đồng do orders công bố; orders không cần phụ thuộc ngược vào package inventory. Spring có thể inject implementation từ inventory vào bean của orders khi cả hai module được khởi tạo trong cùng application context.
+In terms of static dependencies, `inventory` depends on the contract exposed by `orders`; `orders` does not need to depend back on the `inventory` package. Spring can inject the implementation from `inventory` into `orders`'s bean when both modules initialize in the same application context.
 
-Cách này phù hợp khi port biểu đạt nhu cầu của orders và inventory có thể triển khai hợp đồng đó mà không làm sai quyền sở hữu nghiệp vụ. Nếu interface thực sự là API mà inventory sở hữu và các module khác cần sử dụng, đừng chuyển nó sang orders chỉ để làm đồ thị hết cycle. Hãy chọn chủ sở hữu theo ngữ nghĩa domain.
+This approach works well when the port expresses `orders`'s requirement and `inventory` can implement that contract without distorting business ownership. If the interface is truly an API owned by `inventory` that other modules also need, do not move it into `orders` solely to remove a cycle from the graph. Choose the owner according to domain semantics.
 
-Nếu inventory còn listener nhận event từ orders, cả hai quan hệ tĩnh đều đi từ inventory về orders. Dependency graph không còn chu trình miễn là orders không tiếp tục import một kiểu hoặc bean khác từ inventory.
+If `inventory` also has a listener receiving events from `orders`, both static relationships point from `inventory` to `orders`. The dependency graph has no cycle as long as `orders` does not import another type or bean from `inventory`.
 
-## Cách 4: Gộp module khi ranh giới nghiệp vụ không độc lập
+## Option 4: Merge modules when business boundaries are not independent
 
-Đôi khi chu trình cho thấy hai nhóm package thực chất thuộc cùng một capability. Nếu orders và inventory luôn cần gọi trực tiếp nhau, chia sẻ cùng quy tắc nhất quán và không có hợp đồng độc lập rõ ràng, hãy xem xét gộp chúng thành một module.
+Sometimes a cycle indicates that two package groups actually belong to the same capability. If `orders` and `inventory` always need to call each other directly, share the same consistency rules, and have no clear independent contracts, consider merging them into one module.
 
-Việc gộp cần dựa trên quyền sở hữu nghiệp vụ, dữ liệu và vòng đời thay đổi. Không gộp chỉ để làm verification xanh. Sau khi gộp, hãy xác định lại API nội bộ và những module bên ngoài được phép sử dụng.
+Merging should be based on business ownership, data, and change lifecycle. Do not merge solely to turn verification green. After merging, redefine the internal API and what external modules are permitted to use.
 
-Nếu hai module vẫn có trách nhiệm độc lập, ưu tiên tách hợp đồng hoặc đảo chiều dependency phù hợp hơn.
+If the two modules still have independent responsibilities, prefer extracting contracts or inverting dependencies instead.
 
-## Vì sao không nên chỉ nới quy tắc để bỏ qua cycle?
+## Why shouldn't you just relax rules to ignore the cycle?
 
-Một số thay đổi không giải quyết nguyên nhân:
+Several changes do not resolve the root cause:
 
-- Thêm module vào allowedDependencies ở cả hai phía không loại bỏ chu trình; nó chỉ cho phép các cạnh dependency đó.
-- Đánh dấu module là OPEN mở rộng quyền truy cập package, nhưng không thay đổi hướng dependency.
-- Đưa event type vào named interface của chính module orders vẫn khiến listener phụ thuộc vào orders.
-- Bắt lỗi hoặc bỏ qua test verification làm mất tín hiệu về cấu trúc module.
-- Đổi tên package mà không thay đổi module sở hữu kiểu cũng không làm thay đổi dependency graph.
+- Adding each module to `allowedDependencies` on both sides does not remove the cycle; it merely permits those dependency edges.
+- Marking modules as `OPEN` widens package access, yet does not alter dependency direction.
+- Putting the event type in a named interface of the `orders` module still makes the listener depend on `orders`.
+- Catching the error or skipping verification tests removes the architectural signal about module structure.
+- Renaming packages without changing the module owning the type does not change the dependency graph either.
 
-allowedDependencies là allowlist cho dependency đi ra của module. Nó không phải công cụ xóa cạnh hoặc hợp nhất các module. Nếu hai chiều phụ thuộc đều có lý do, hãy thay đổi thiết kế để một chiều được loại bỏ hoặc chuyển qua một hợp đồng độc lập.
+`allowedDependencies` is an allowlist for a module's outgoing dependencies. It is not a tool for removing edges or merging modules. If both directions of dependency have a reason to exist, change the design so one direction is eliminated or routed through an independent contract.
 
-## Quy trình điều tra và sửa lỗi
+## Investigation and resolution workflow
 
-Khi cycle xuất hiện sau khi thêm listener, hãy làm theo thứ tự:
+When a cycle appears after adding a listener, proceed in order:
 
-1. Xác nhận module chứa listener và module sở hữu event type.
-2. Xác định dependency do listener tạo ra từ consumer đến event owner.
-3. Tìm dependency ngược, thường là lời gọi service, import API hoặc kiểu dữ liệu khác.
-4. Xem event payload có tham chiếu entity hoặc type nội bộ không.
-5. Xác định nghiệp vụ cần phản hồi đồng bộ hay chấp nhận event choreography.
-6. Chọn cách sửa: bỏ lời gọi ngược, tách event contract, dùng dependency inversion hoặc gộp module.
-7. Chạy lại ApplicationModules.verify() và đọc toàn bộ kết quả.
-8. Kiểm tra các test module và luồng event bị ảnh hưởng.
-9. Giữ bài kiểm chứng kiến trúc trong CI để phát hiện chu trình tái xuất hiện.
+1. Identify the module containing the listener and the module owning the event type.
+2. Identify the dependency created by the listener from consumer to event owner.
+3. Locate the reverse dependency, typically a service call, API import, or another data type.
+4. Check whether the event payload references internal entities or types.
+5. Determine whether the business flow requires synchronous responses or accepts event choreography.
+6. Choose a fix: remove the reverse call, extract the event contract, apply dependency inversion, or merge modules.
+7. Re-run `ApplicationModules.verify()` and read the full output.
+8. Check affected module tests and event flows.
+9. Keep architecture verification in CI to catch recurring cycles.
 
-Không thêm nhiều thay đổi cùng lúc. Hãy sửa một quan hệ, kiểm chứng lại đồ thị rồi mới tiếp tục. Cách này giúp xác định chính xác thay đổi nào đã loại bỏ chu trình.
+Do not make multiple changes at once. Fix one relationship, re-verify the graph, and then proceed. This pinpoints exactly which change eliminated the cycle.
 
-## Bài tập vận dụng
+## Practice exercise
 
-Một ứng dụng có hai module orders và inventory:
+An application has two modules, `orders` and `inventory`:
 
-- OrderService inject StockAvailability từ inventory.api.
-- InventoryOrderCompletedListener nhận OrderCompleted từ package orders.events.
-- ApplicationModules.verify() báo dependency cycle.
+- `OrderService` injects `StockAvailability` from `inventory.api`.
+- `InventoryOrderCompletedListener` receives `OrderCompleted` from the `orders.events` package.
+- `ApplicationModules.verify()` reports a dependency cycle.
 
-Hãy thực hiện:
+Perform the following:
 
-1. Vẽ hai cạnh dependency và xác định cạnh do listener tạo ra.
-2. Xác nhận orders có cần gọi StockAvailability đồng bộ hay không.
-3. Nếu có thể chấp nhận eventual consistency, thiết kế OrderPlaced, StockReserved và StockRejected.
-4. Nếu vẫn cần gọi đồng bộ, cân nhắc đưa event vào module ordercontracts độc lập hoặc đặt port tại phía sở hữu nhu cầu.
-5. Xác nhận event payload không chứa Order entity hoặc kiểu internal.
-6. Chạy lại verification và giải thích vì sao đồ thị mới không còn chu trình.
+1. Draw the two dependency edges and identify the edge created by the listener.
+2. Confirm whether `orders` needs to call `StockAvailability` synchronously.
+3. If eventual consistency is acceptable, design `OrderPlaced`, `StockReserved`, and `StockRejected`.
+4. If synchronous calls are still needed, consider placing the event into an independent `ordercontracts` module or placing a port on the side owning the requirement.
+5. Verify the event payload contains no `Order` entity or internal types.
+6. Re-run verification and explain why the new graph no longer has a cycle.
 
-Kết quả mong đợi: nhóm chỉ ra được dependency ngược do event listener, chọn cách thay đổi dựa trên semantics nghiệp vụ và giữ các hợp đồng event/API trong package được công bố rõ ràng.
+Expected outcome: the team identifies the reverse dependency caused by the event listener, chooses a change based on business semantics, and keeps event/API contracts in clearly exposed packages.
 
-## Tiêu chí hoàn tất
+## Completion criteria
 
-Bạn đã nắm được chủ đề khi có thể giải thích vì sao listener tạo dependency từ module nhận event đến module sở hữu event type, nhận diện cạnh ngược tạo thành cycle, kiểm tra payload lồng nhau, chọn giữa event choreography, contract module, dependency inversion hoặc gộp module, và xác nhận thay đổi bằng ApplicationModules.verify().
+You have mastered this topic when you can explain why a listener creates a dependency from the event-receiving module to the module owning the event type, identify the reverse edge forming the cycle, inspect nested payloads, choose among event choreography, a contract module, dependency inversion, or module merging, and confirm changes with `ApplicationModules.verify()`.
 
-Tài liệu tham khảo:
+References:
 
 - [Spring Modulith — Fundamentals](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html)

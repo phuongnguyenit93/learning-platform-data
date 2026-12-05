@@ -1,23 +1,23 @@
-# Kiểu dữ liệu tài nguyên và lỗi trả về từ Kubernetes API
+# Resource Data Types and Errors Returned from the Kubernetes API
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Kubernetes API không chỉ trả về một chuỗi JSON đơn giản. Mỗi resource có metadata, trạng thái mong muốn, trạng thái quan sát được, kiểu dữ liệu riêng và các quy tắc cạnh tranh khi cập nhật. Khi dùng Kubernetes Java client, Fabric8 hoặc lớp tích hợp Spring Cloud Kubernetes, ứng dụng cần hiểu object model và phân loại lỗi để tránh đọc sai field, retry sai tình huống hoặc làm mất cập nhật của controller khác.
+The Kubernetes API does not merely return a plain JSON string. Every resource has metadata, desired state, observed state, dedicated data types, and concurrency rules on updates. When using Kubernetes Java client, Fabric8, or the Spring Cloud Kubernetes integration layer, applications must understand the object model and error classification to avoid reading the wrong fields, retrying in the wrong situations, or clobbering updates from other controllers.
 
-Bài thuộc chương **Kubernetes client** của module **SPRING_CLOUD_KUBERNETES**. Module học tích hợp ứng dụng Spring với Kubernetes qua DiscoveryClient, ConfigMap, Secret, Spring Cloud LoadBalancer và Configuration Watcher; đồng thời thực hành phân quyền RBAC, cập nhật cấu hình, theo dõi sức khỏe Pod và lựa chọn tính năng Spring Cloud Kubernetes thực sự cần cho triển khai.
+This lesson belongs to the **Kubernetes client** chapter of the **SPRING_CLOUD_KUBERNETES** module. The module covers integrating Spring applications with Kubernetes via DiscoveryClient, ConfigMap, Secret, Spring Cloud LoadBalancer, and Configuration Watcher, while practicing RBAC authorization, configuration updates, Pod health monitoring, and selecting only the Spring Cloud Kubernetes features truly needed for deployment.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt apiVersion, kind, metadata, spec và status.
-- Hiểu các field như name, namespace, UID, resourceVersion và generation.
-- Phân biệt object, list, watch event, status response và custom resource.
-- Đọc kiểu dữ liệu Kubernetes thường gặp như quantity, duration, selector và condition.
-- Phân loại lỗi theo HTTP code, reason, details và causes.
-- Thiết kế retry, conflict handling, watch reconnect và log an toàn trong client Java.
+- Distinguish apiVersion, kind, metadata, spec, and status.
+- Understand fields such as name, namespace, UID, resourceVersion, and generation.
+- Distinguish objects, lists, watch events, status responses, and custom resources.
+- Interpret common Kubernetes data types such as quantity, duration, selector, and condition.
+- Classify errors by HTTP status code, reason, details, and causes.
+- Design retries, conflict handling, watch reconnects, and safe logging in a Java client.
 
-## 1. Object Kubernetes là một hợp đồng dữ liệu
+## 1. A Kubernetes Object Is a Data Contract
 
-Một resource Kubernetes thường được biểu diễn bằng YAML khi con người đọc và JSON khi API client trao đổi:
+A Kubernetes resource is commonly represented in YAML for humans and JSON when API clients exchange it:
 
     apiVersion: apps/v1
     kind: Deployment
@@ -29,38 +29,38 @@ Một resource Kubernetes thường được biểu diễn bằng YAML khi con n
     status:
       availableReplicas: 2
 
-Bốn nhóm chính:
+Main sections:
 
-| Nhóm | Vai trò | Ai thường ghi |
+| Section | Role | Who Typically Writes It |
 | --- | --- | --- |
-| apiVersion | Nhóm API và phiên bản schema | Người khai báo manifest |
-| kind | Loại resource | Người khai báo manifest |
-| metadata | Identity, scope, label và lịch sử object | Người dùng và API Server |
-| spec | Trạng thái mong muốn | Người dùng hoặc controller cấp trên |
-| status | Trạng thái quan sát được | Controller hoặc Kubernetes |
+| apiVersion | API group and schema version | Manifest author |
+| kind | Resource type | Manifest author |
+| metadata | Identity, scope, labels, and object history | Users and API Server |
+| spec | Desired state | Users or higher-level controllers |
+| status | Observed state | Controllers or Kubernetes |
 
-Không phải mọi kind đều có spec và status giống nhau. Pod có containerStatuses, Deployment có replicas và conditions, ConfigMap có data, còn một resource cấp thấp hơn có thể có fields riêng.
+Not every kind shares the same spec and status. A Pod has containerStatuses, a Deployment has replicas and conditions, a ConfigMap has data, while lower-level resources may have their own fields.
 
-Client cần deserialize đúng kind và apiVersion. Nếu dùng model của Deployment để đọc Service, code có thể lỗi, bỏ qua field hoặc tạo kết quả sai.
+Clients must deserialize the right kind and apiVersion. Using a Deployment model to read a Service can fail, drop fields, or produce incorrect results.
 
-## 2. apiVersion và kind
+## 2. apiVersion and kind
 
 ### 2.1. apiVersion
 
-apiVersion gồm nhóm API và version, ví dụ:
+apiVersion combines an API group and a version, for example:
 
     v1
     apps/v1
     batch/v1
     rbac.authorization.k8s.io/v1
 
-Nhóm v1 ở cấp lõi không có phần group trước dấu slash. apps/v1 thuộc nhóm apps. apiVersion ảnh hưởng endpoint API, schema, field và hành vi versioning.
+The core v1 group has no group prefix before a slash. apps/v1 belongs to the apps group. apiVersion affects API endpoints, schemas, fields, and versioning behavior.
 
-Không nên xem version là số thứ tự đơn giản. alpha, beta và stable có chính sách hỗ trợ khác nhau; resource version cũ có thể bị loại bỏ hoặc chuyển đổi. Client cần dùng API version mà cluster và thư viện cùng hỗ trợ.
+Do not treat versions as simple sequence numbers. alpha, beta, and stable have different support policies; older resource versions can be deprecated or converted. Clients must use an API version supported by both the cluster and the library.
 
 ### 2.2. kind
 
-kind mô tả loại object:
+kind describes the object type:
 
     Pod
     Service
@@ -70,111 +70,111 @@ kind mô tả loại object:
     Role
     CustomResourceDefinition
 
-API path và model typed thường được suy ra từ group, version, kind và plural resource name. Một kind viết đúng nhưng resource endpoint không được client hỗ trợ vẫn có thể dẫn đến lỗi.
+API paths and typed models are typically derived from group, version, kind, and plural resource name. A properly spelled kind whose resource endpoint is unsupported by the client can still fail.
 
-### 2.3. Resource name và kind không hoàn toàn giống nhau
+### 2.3. Resource Name and kind Are Not Identical
 
-Tên kind là dạng số ít và thường viết hoa. URL API thường dùng resource name dạng số nhiều, chữ thường:
+A kind name is singular and typically PascalCase. API URLs usually use plural, lowercase resource names:
 
     kind: ConfigMap
     resource: configmaps
 
-RBAC dùng resource name, không dùng kind. Đây là lý do rule đọc configmaps cần viết đúng resource dù manifest dùng kind ConfigMap.
+RBAC uses the resource name, not kind. That is why a rule to read configmaps must specify the plural resource name even though the manifest declares kind ConfigMap.
 
-## 3. metadata: identity và phạm vi
+## 3. metadata: Identity and Scope
 
-### 3.1. name và namespace
+### 3.1. name and namespace
 
-name định danh object trong scope của nó. Với resource namespaced, cùng một name có thể tồn tại ở namespace khác:
+name identifies an object within its scope. For namespaced resources, the same name can exist in another namespace:
 
-    order-service trong team-a
-    order-service trong team-b
+    order-service in team-a
+    order-service in team-b
 
-namespace là một phần của identity khi client gọi API. Code chỉ truyền name mà bỏ namespace có thể đọc nhầm context mặc định hoặc không tìm thấy object.
+namespace is part of the identity when a client calls the API. Code that passes only name without namespace may read the wrong default context or fail to find the object.
 
-Một số resource cluster-scoped không dùng namespace, chẳng hạn Node hoặc ClusterRole. Client không nên gửi namespace vào endpoint của resource cluster-scoped nếu API không hỗ trợ.
+Some cluster-scoped resources do not use a namespace, such as Node or ClusterRole. Clients must not pass a namespace to a cluster-scoped resource endpoint if the API does not support it.
 
 ### 3.2. generateName
 
-generateName là tiền tố để API Server tạo tên duy nhất khi create object. Sau khi tạo, object có name thực tế. Ứng dụng không nên giả định name bằng generateName và cần đọc response create để biết tên được cấp.
+generateName provides a prefix for the API Server to generate a unique name when creating an object. After creation, the object has a concrete name. Applications should never assume name equals generateName and must inspect the create response to learn the assigned name.
 
 ### 3.3. UID
 
-UID là identity duy nhất của một object trong cluster. Một object bị xóa rồi tạo lại với cùng name vẫn có UID khác. UID hữu ích khi:
+UID is the unique identity of an object within the cluster. An object deleted and recreated with the same name gets a different UID. UID is useful for:
 
-- nhận biết event thuộc object nào;
-- phân biệt replacement;
-- tạo ownerReference;
-- tránh xử lý lặp một object cũ.
+- identifying which object an event belongs to;
+- distinguishing replacements;
+- setting ownerReferences;
+- avoiding reprocessing a deleted object.
 
-Không dùng UID làm URL hoặc tên service cho client nghiệp vụ. UID là metadata kỹ thuật.
+Never use UID as a URL or service name for business clients. UID is technical metadata.
 
 ### 3.4. resourceVersion
 
-resourceVersion biểu diễn phiên bản quan sát của object trong storage hoặc API semantics. Nó được dùng cho:
+resourceVersion represents the observed version of an object in storage or API semantics. It is used for:
 
 - optimistic concurrency;
-- list rồi watch từ một điểm;
-- phát hiện dữ liệu đã thay đổi;
-- điều khiển consistency trong một số request.
+- list followed by watch from a specific point;
+- detecting whether data has changed;
+- controlling read consistency in certain requests.
 
-resourceVersion không phải version ứng dụng và không nên hiển thị như release version. Client không nên tự tăng hoặc tự tạo resourceVersion. Hãy dùng giá trị API trả về.
+resourceVersion is not an application version and should not be displayed as a release version. Clients must never increment or fabricate a resourceVersion; use the value returned by the API.
 
 ### 3.5. generation
 
-generation thường thay đổi khi spec mong muốn của object thay đổi. Controller có thể ghi observedGeneration vào status để cho biết đã xử lý đến generation nào.
+generation typically changes when the object's desired spec changes. A controller may write observedGeneration into status to report which generation it has processed.
 
-Ví dụ khái niệm:
+Conceptual example:
 
     metadata.generation: 4
     status.observedGeneration: 4
 
-Khi hai giá trị chưa bằng nhau, controller có thể chưa reconcile xong. Không phải mọi kind đều dùng hai field này giống nhau, nên client cần đọc theo schema của resource.
+When the two values do not match yet, the controller may still be reconciling. Not every kind uses these two fields identically, so clients should read according to the resource's schema.
 
-### 3.6. labels và annotations
+### 3.6. labels and annotations
 
-Labels dùng cho selector, grouping và truy vấn:
+Labels are used for selectors, grouping, and querying:
 
     app.kubernetes.io/name: order-service
 
-Annotations chứa metadata không dùng để chọn backend. Cả hai là map string-to-string. Client cần xử lý trường hợp map vắng mặt, key không tồn tại và giá trị dài.
+Annotations store metadata not used for backend selection. Both are string-to-string maps. Clients must handle missing maps, absent keys, and long values.
 
-Không coi annotation là schema ổn định nếu controller sở hữu annotation đó. Một controller khác có thể cập nhật hoặc xóa metadata theo reconciliation.
+Do not treat an annotation owned by a controller as a stable schema. Another controller may update or remove metadata during reconciliation.
 
 ### 3.7. ownerReferences
 
-ownerReferences mô tả object sở hữu resource. ReplicaSet thường sở hữu Pod, Deployment sở hữu ReplicaSet. Khi owner bị xóa, garbage collector có thể xử lý dependent object theo propagation policy.
+ownerReferences describe the object that owns a resource. A ReplicaSet typically owns Pods, and a Deployment owns ReplicaSets. When an owner is deleted, the garbage collector processes dependent objects according to the propagation policy.
 
-Nếu client tạo resource con, cần hiểu ownerReference và UID của owner. Không đặt owner bằng name không có UID. Không tự ghi đè ownerReference của controller khác.
+If a client creates child resources, understand ownerReference and the owner's UID. Do not set an owner by name without UID. Never overwrite ownerReferences managed by another controller.
 
-## 4. spec và status
+## 4. spec and status
 
-### 4.1. spec là desired state
+### 4.1. spec Is Desired State
 
-spec mô tả điều người dùng hoặc controller muốn:
+spec describes what the user or controller wants:
 
-- Deployment muốn bao nhiêu replica;
-- Pod muốn chạy image nào;
-- Service muốn chọn label nào;
-- ConfigMap muốn chứa key nào;
-- Role muốn cấp verb nào.
+- how many replicas a Deployment wants;
+- which image a Pod should run;
+- which labels a Service selects;
+- which keys a ConfigMap holds;
+- which verbs a Role grants.
 
-spec có thể được defaulting hoặc normalization bởi API Server. Object trả về sau create có thể có thêm field mà manifest ban đầu không ghi.
+spec may undergo defaulting or normalization by the API Server. The object returned after creation may include extra fields omitted from the initial manifest.
 
-### 4.2. status là observed state
+### 4.2. status Is Observed State
 
-status mô tả controller quan sát:
+status describes what a controller observes:
 
-- Pod Ready hay chưa;
-- Deployment có available replica không;
-- Job đã hoàn tất chưa;
-- custom controller đã reconcile đến đâu.
+- whether a Pod is Ready;
+- whether a Deployment has available replicas;
+- whether a Job has completed;
+- how far a custom controller has reconciled.
 
-Ứng dụng không nên sửa status của resource nếu không phải controller sở hữu status đó. Với custom resource, controller thường được cấp subresource status riêng để tránh xung đột với spec.
+Applications should not edit a resource's status unless they are the controller owning that status. For custom resources, controllers are commonly given a separate status subresource to avoid conflicts with spec.
 
 ### 4.3. Conditions
 
-Condition thường có:
+A Condition typically contains:
 
     type
     status
@@ -183,89 +183,89 @@ Condition thường có:
     lastTransitionTime
     observedGeneration
 
-Ví dụ type có thể là Available, Progressing hoặc Ready tùy resource. Không chỉ kiểm tra status bằng chuỗi “True” mà bỏ qua type, reason và observedGeneration.
+For example, type may be Available, Progressing, or Ready depending on the resource. Never check only `status == "True"` while ignoring type, reason, and observedGeneration.
 
-Một condition False có thể là trạng thái tạm thời trong rollout. Cần đọc message, event và thời điểm trước khi kết luận lỗi lâu dài.
+A False condition can be a transient state during a rollout. Inspect the message, events, and timestamps before concluding a permanent failure.
 
-## 5. Kiểu dữ liệu Kubernetes thường gặp
+## 5. Common Kubernetes Data Types
 
-### 5.1. String và enum
+### 5.1. Strings and Enums
 
-Nhiều field là string nhưng chỉ nhận một tập giá trị có ý nghĩa, chẳng hạn protocol HTTP, TCP hoặc policy type. Client không nên giả định mọi string đều tự do.
+Many fields are strings that accept only a constrained set of values, such as protocol HTTP, TCP, or policy types. Clients should not assume every string is arbitrary.
 
-Khi gặp enum chưa biết, code cần có behavior an toàn: giữ lại giá trị để quan sát, log tên field và không làm mất object khi deserialize nếu thư viện cho phép.
+When encountering an unknown enum value, code should fail safely: preserve the value for observability, log the field name, and avoid dropping the object during deserialization if the library permits.
 
-### 5.2. Boolean và số
+### 5.2. Booleans and Numbers
 
-replicas, port, failureThreshold hoặc timeout có kiểu số, nhưng giới hạn và đơn vị khác nhau. Một giá trị số hợp lệ về JSON vẫn có thể không hợp lệ về Kubernetes semantics.
+replicas, port, failureThreshold, or timeout are numeric, yet their bounds and units differ. A number valid in JSON can still violate Kubernetes semantics.
 
-Ví dụ:
+Examples:
 
-- port là số cổng;
-- periodSeconds là giây;
-- replicas là số Pod;
-- resource quantity không phải số nguyên đơn giản.
+- port is a TCP/UDP port number;
+- periodSeconds is in seconds;
+- replicas is a Pod count;
+- a resource quantity is not a plain integer.
 
-Client cần kiểm tra range ở lớp domain nếu logic ứng dụng phụ thuộc.
+Clients should validate ranges at the domain layer if application logic depends on them.
 
 ### 5.3. Quantity
 
-CPU và memory trong Kubernetes thường dùng dạng quantity:
+CPU and memory in Kubernetes commonly use quantity notation:
 
     cpu: 500m
     memory: 256Mi
     storage: 10Gi
 
-500m CPU nghĩa là nửa CPU theo quy ước quantity, không phải 500 CPU. Mi và Gi là đơn vị nhị phân thường gặp; M và G có quy ước khác. Không parse quantity bằng cách bỏ chữ rồi dùng số nguyên.
+500m CPU means half a CPU core by quantity convention, not 500 CPUs. Mi and Gi are binary units; M and G follow decimal conventions. Never parse quantities by stripping letters and parsing an integer.
 
-Client Java nên dùng parser hoặc model quantity của thư viện thay vì tự viết logic:
+Java clients should use the library's quantity parser or model instead of writing custom parsing logic:
 
-- giữ nguyên giá trị khi chỉ cần chuyển tiếp;
-- parse bằng thư viện khi cần so sánh;
-- tránh làm tròn làm thay đổi ý nghĩa;
-- kiểm tra overflow với resource lớn.
+- preserve the raw value when simply forwarding;
+- parse using the library when comparing values;
+- avoid rounding that alters meaning;
+- check for overflow on large resources.
 
 ### 5.4. IntOrString
 
-Một số field Kubernetes cho phép số hoặc chuỗi, điển hình targetPort:
+Some Kubernetes fields allow either an integer or a string, notably targetPort:
 
     targetPort: 8080
 
-hoặc:
+or:
 
     targetPort: http
 
-Client phải phân biệt hai dạng. Nếu code chỉ ép sang integer, tên port sẽ lỗi. Nếu code chỉ coi mọi giá trị là string, logic so sánh số có thể sai.
+Clients must handle both forms. Casting blindly to an integer fails on named ports. Treating everything as a plain string can break numeric comparisons.
 
-### 5.5. Duration và timestamp
+### 5.5. Durations and Timestamps
 
-Kubernetes có field đếm giây như periodSeconds và field timestamp theo định dạng thời gian chuẩn. Không trộn thời điểm tuyệt đối với khoảng thời gian.
+Kubernetes has integer-second fields like periodSeconds and timestamp fields in standard date-time format. Do not mix absolute timestamps with relative durations.
 
-Khi log hoặc so sánh:
+When logging or comparing:
 
-- parse timestamp có timezone rõ;
-- dùng clock ổn định cho timeout;
-- không dùng thời gian máy local để suy ra thứ tự event nếu clock có thể lệch;
-- giữ raw value khi cần audit.
+- parse timestamps with explicit timezones;
+- use a monotonic clock for timeouts;
+- do not use local machine time to infer event ordering if clocks can skew;
+- keep raw values when needed for auditing.
 
-### 5.6. Map và list
+### 5.6. Maps and Lists
 
-data của ConfigMap và Secret là map key-value. containers, ports, volumes và conditions là list. Field có thể vắng mặt, có list rỗng hoặc có duplicate tùy validation.
+The data field of ConfigMap and Secret is a key-value map. containers, ports, volumes, and conditions are lists. Fields may be absent, empty lists, or contain entries subject to validation.
 
-Code an toàn cần phân biệt:
+Safe code distinguishes:
 
-    field không tồn tại
-    field tồn tại nhưng null
-    field tồn tại với list rỗng
-    field tồn tại với phần tử
+    field absent
+    field present but null
+    field present with empty list
+    field present with elements
 
-Không gọi phần tử đầu tiên của list mà không kiểm tra rỗng.
+Never index the first element of a list without checking for null or empty.
 
-## 6. List, WatchEvent và Status response
+## 6. List, WatchEvent, and Status Responses
 
-### 6.1. List response
+### 6.1. List Response
 
-Khi list resource, API thường trả object dạng List:
+When listing resources, the API typically returns a List object:
 
     apiVersion: v1
     kind: PodList
@@ -275,13 +275,13 @@ Khi list resource, API thường trả object dạng List:
       - metadata:
           name: order-service-a
 
-List metadata có resourceVersion dùng làm điểm tham chiếu cho watch hoặc consistency. items có thể rỗng mà request vẫn thành công.
+List metadata includes a resourceVersion used as a reference point for watching or consistency. items can be empty even when the request succeeds.
 
-List có thể dùng pagination qua continue token. Client không nên giả định một lần list trả toàn bộ resource trong namespace lớn.
+Lists can use pagination via a continue token. Clients must not assume a single list call returns every resource in a large namespace.
 
-### 6.2. Watch event
+### 6.2. Watch Events
 
-Watch thường phát event với type và object:
+Watches emit events with a type and an object:
 
     ADDED
     MODIFIED
@@ -289,11 +289,11 @@ Watch thường phát event với type và object:
     BOOKMARK
     ERROR
 
-ADDED hoặc MODIFIED không có nghĩa object sẵn sàng phục vụ. Client phải đọc object và điều kiện liên quan. DELETED có thể cần xóa khỏi cache. ERROR cần được xử lý theo status object.
+ADDED or MODIFIED does not mean an object is ready to serve traffic. Clients must inspect the object and relevant conditions. DELETED may require removing entries from cache. ERROR must be handled according to the Status object.
 
-### 6.3. Status response
+### 6.3. Status Response
 
-Lỗi API thường trả object kind Status thay vì resource business:
+API errors typically return an object of kind Status rather than a business resource:
 
     apiVersion: v1
     kind: Status
@@ -302,130 +302,130 @@ Lỗi API thường trả object kind Status thay vì resource business:
     reason: Forbidden
     code: 403
 
-Client không nên deserialize mọi response vào Deployment, Pod hoặc ConfigMap. Hãy nhận biết HTTP status và content kind trước khi map.
+Clients must not attempt to deserialize every response into a Deployment, Pod, or ConfigMap. Inspect the HTTP status code and content kind before mapping.
 
-## 7. Cấu trúc lỗi Status
+## 7. Structure of a Status Error
 
-Một lỗi Kubernetes API thường có các phần:
+A Kubernetes API error typically includes these fields:
 
-| Field | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| status | Thường là Failure khi request không thành công |
-| message | Mô tả chi tiết cho người đọc |
-| reason | Nhóm nguyên nhân như Forbidden, NotFound hoặc Conflict |
+| status | Usually Failure when the request fails |
+| message | Human-readable detailed description |
+| reason | Reason category such as Forbidden, NotFound, or Conflict |
 | code | HTTP status code |
-| details | Resource, name, group hoặc retry information |
-| causes | Các nguyên nhân con, thường hữu ích với lỗi validation |
+| details | Resource, name, group, or retry information |
+| causes | Sub-causes, especially useful for validation errors |
 
-Client nên giữ code, reason và resource context trong exception domain. Message có thể thay đổi theo phiên bản hoặc admission plugin, nên không dùng toàn bộ message làm điều kiện logic duy nhất.
+Clients should preserve code, reason, and resource context in domain exceptions. Message strings can vary across versions or admission plugins, so do not rely solely on full message matching for control flow.
 
-Ví dụ, cùng code 422 có thể chứa nhiều cause cho các field khác nhau. UI hoặc log cần hiển thị causes theo cách an toàn, còn retry policy nên dựa vào nhóm lỗi đã phân loại.
+For example, a single 422 code may include multiple causes for different fields. UIs or logs should surface causes safely, while retry policies should rely on classified error categories.
 
-## 8. Phân loại lỗi theo HTTP code
+## 8. Classifying Errors by HTTP Status Code
 
 ### 8.1. 400 Bad Request
 
-Request không đúng cú pháp hoặc tham số không hợp lệ. Nguyên nhân có thể là:
+The request is malformed or has invalid parameters. Possible causes:
 
-- query parameter sai;
-- JSON không parse được;
-- field không đúng kiểu;
-- resource name hoặc label selector sai cú pháp.
+- invalid query parameters;
+- unparseable JSON;
+- wrong field type;
+- invalid resource name or label selector syntax.
 
-Đây thường là lỗi cần sửa code hoặc input, không retry y nguyên request. Client nên log tên operation, resource và validation cause, không log Secret.
+This usually requires fixing code or inputs rather than retrying the exact request. Clients should log the operation name, resource, and validation causes, never Secrets.
 
 ### 8.2. 401 Unauthorized
 
-API Server không xác thực được danh tính. Có thể do:
+The API Server could not authenticate the caller's identity. Possible causes:
 
-- token thiếu hoặc hết hạn;
-- certificate không hợp lệ;
-- kubeconfig sai;
-- client dùng credential của môi trường khác.
+- missing or expired token;
+- invalid certificate;
+- misconfigured kubeconfig;
+- client using credentials from another environment.
 
-Retry ngay lập tức thường không giải quyết được. Cần refresh credential theo cơ chế được cấp phép hoặc đánh dấu integration unavailable. Không in token vào exception.
+Immediate retries rarely help. Refresh credentials via an authorized mechanism or mark the integration unavailable. Never include tokens in exceptions.
 
 ### 8.3. 403 Forbidden
 
-Danh tính đã được nhận biết nhưng không có quyền thực hiện operation. Đây là lỗi RBAC hoặc admission policy cần điều tra:
+The identity was authenticated, but lacks permission to perform the operation. This is an RBAC or admission policy error to investigate:
 
-- ServiceAccount nào đang được Pod dùng;
-- namespace nào;
-- resource và verb nào bị từ chối;
-- RoleBinding trỏ đến subject nào;
-- client có cần list/watch thay vì chỉ get không.
+- which ServiceAccount the Pod uses;
+- which namespace;
+- which resource and verb were denied;
+- which subjects the RoleBinding targets;
+- whether the client needs list/watch instead of just get.
 
-Không retry vô hạn và không cấp cluster-admin như một cách sửa tắt.
+Do not retry infinitely and do not grant cluster-admin as a shortcut.
 
 ### 8.4. 404 Not Found
 
-Resource hoặc endpoint không tồn tại. Các nguyên nhân thường gặp:
+The resource or endpoint does not exist. Common causes:
 
-- sai name;
-- sai namespace;
-- resource đã bị xóa;
-- API group/version không đúng;
-- client gọi endpoint không được cluster hỗ trợ.
+- wrong name;
+- wrong namespace;
+- resource was deleted;
+- wrong API group/version;
+- client calling an endpoint unsupported by the cluster.
 
-Trong controller, 404 khi đọc dependent resource có thể là trạng thái bình thường nếu object đã bị xóa. Trong request nghiệp vụ, 404 có thể là cấu hình sai. Cần phân biệt expected absence với lỗi hệ thống.
+In a controller, 404 when reading a dependent resource can be normal if the object was deleted. For business configuration reads, 404 may indicate misconfiguration. Distinguish expected absence from system errors.
 
 ### 8.5. 409 Conflict
 
-Resource đã thay đổi hoặc thao tác vi phạm trạng thái hiện tại. Conflict thường xảy ra khi:
+The resource changed or the operation conflicts with current state. Conflicts commonly occur when:
 
-- update dùng resourceVersion cũ;
-- hai controller cùng sửa object;
-- create trùng tên;
-- finalizer hoặc deletion đang diễn ra.
+- an update carries an outdated resourceVersion;
+- two controllers edit the same object concurrently;
+- a create collides with an existing name;
+- finalizers or deletion are in progress.
 
-Cách xử lý phổ biến:
+Standard handling:
 
-1. Đọc object mới nhất.
-2. Merge thay đổi của mình vào field được sở hữu.
-3. Gửi update hoặc patch mới.
-4. Giới hạn số lần retry.
+1. Read the latest object.
+2. Merge your changes into owned fields.
+3. Send a fresh update or patch.
+4. Bound the number of retry attempts.
 
-Không dùng update toàn object từ bản cache cũ vì có thể ghi đè thay đổi của controller khác.
+Never resend a full-object update from stale cache because it can overwrite changes from another controller.
 
 ### 8.6. 422 Unprocessable Entity
 
-Server hiểu request nhưng validation không chấp nhận dữ liệu. causes thường chỉ ra field sai:
+The server understood the request, but validation rejected the payload. causes usually identify the invalid fields:
 
-- selector không hợp lệ;
-- field bắt buộc thiếu;
-- resource quantity sai;
-- immutable field bị đổi;
-- admission webhook từ chối object.
+- invalid selector;
+- missing required field;
+- invalid resource quantity;
+- attempt to modify an immutable field;
+- admission webhook rejected the object.
 
-Đây là lỗi cần sửa input hoặc manifest. Retry không thay đổi payload sẽ tiếp tục thất bại.
+This requires fixing inputs or manifests. Retrying with the identical payload will continue failing.
 
 ### 8.7. 429 Too Many Requests
 
-API Server hoặc một lớp trung gian đang giới hạn tốc độ. Client nên:
+The API Server or an intermediary is rate-limiting requests. Clients should:
 
-- tôn trọng Retry-After nếu được trả;
-- dùng exponential backoff có jitter;
-- giảm polling;
-- dùng list-watch hoặc cache khi phù hợp;
-- giới hạn concurrency;
-- theo dõi request rate.
+- respect Retry-After if returned;
+- use exponential backoff with jitter;
+- reduce polling frequency;
+- use list-watch or caching when appropriate;
+- bound concurrency;
+- monitor request rates.
 
-Retry đồng loạt không có jitter có thể tạo thundering herd sau khi API phục hồi.
+Synchronized retries without jitter can cause a thundering herd once the API recovers.
 
-### 8.8. 500, 502, 503 và 504
+### 8.8. 500, 502, 503, and 504
 
-Đây là nhóm lỗi server hoặc đường mạng:
+These represent server or network-path errors:
 
-- 500: lỗi nội bộ;
-- 502: gateway hoặc proxy không nhận response hợp lệ;
-- 503: service tạm không sẵn sàng;
+- 500: internal server error;
+- 502: gateway or proxy received an invalid response;
+- 503: service temporarily unavailable;
 - 504: gateway timeout.
 
-Có thể retry với backoff nếu operation idempotent và đã giới hạn attempts. Với create hoặc patch có tác dụng phụ, cần biết request đã được server xử lý chưa trước khi gửi lại.
+These may be retried with backoff if the operation is idempotent and attempts are capped. For creates or patches with side effects, determine whether the server already processed the request before resending.
 
-## 9. Lỗi validation và causes
+## 9. Validation Errors and Causes
 
-Khi tạo hoặc cập nhật object, response có thể cho biết field gây lỗi:
+When creating or updating an object, the response may identify the failing field:
 
     details:
       causes:
@@ -433,7 +433,7 @@ Khi tạo hoặc cập nhật object, response có thể cho biết field gây l
           reason: FieldValueInvalid
           message: ...
 
-Client nên map causes thành lỗi có cấu trúc:
+Clients should map causes into structured error details:
 
     resource = Deployment
     namespace = team-a
@@ -441,141 +441,141 @@ Client nên map causes thành lỗi có cấu trúc:
     field = spec.template.spec.containers[0].image
     reason = FieldValueInvalid
 
-Không chỉ trả về “API call failed”. Người vận hành cần biết object nào, field nào và request có nên retry không.
+Do not return a generic "API call failed." Operators need to know which object, which field, and whether the request should be retried.
 
-## 10. Lỗi khi deserialize và tương thích schema
+## 10. Deserialization Errors and Schema Compatibility
 
-### 10.1. Unknown field
+### 10.1. Unknown Fields
 
-Cluster có thể trả field mới hơn model client. Tùy serializer, field lạ có thể bị bỏ qua hoặc gây lỗi. Khi nâng cluster hoặc client:
+A cluster may return fields newer than the client's model. Depending on the serializer, unknown fields may be ignored or trigger errors. When upgrading a cluster or client:
 
-- kiểm tra chính sách unknown field;
-- test resource có field mới;
-- không làm mất field khi read-modify-write;
-- dùng unstructured model khi cần forward compatibility.
+- check unknown-field handling policies;
+- test resources containing newer fields;
+- avoid dropping fields during read-modify-write;
+- use unstructured models when forward compatibility is required.
 
-### 10.2. Null, thiếu field và giá trị mặc định
+### 10.2. Nulls, Missing Fields, and Defaults
 
-JSON thiếu field, field null và field rỗng có thể mang ý nghĩa khác nhau. API Server cũng có thể default field khi create. Code phải tránh:
+In JSON, an absent field, a null field, and an empty field can carry different meanings. The API Server may also inject defaults on create. Code must avoid:
 
-- unbox null thành primitive gây exception;
-- coi list null là list rỗng mà không hiểu semantics;
-- ghi lại object với field null làm xóa giá trị;
-- bỏ qua default đã được server thêm.
+- unboxing null into a primitive and throwing an exception;
+- treating a null list as an empty list without understanding semantics;
+- writing back null fields that accidentally clear values;
+- ignoring defaults added by the server.
 
-### 10.3. Typed và unstructured
+### 10.3. Typed vs. Unstructured
 
-| Mô hình | Ưu điểm | Hạn chế |
+| Model | Advantages | Limitations |
 | --- | --- | --- |
-| Typed model | Compile-time, code rõ, IDE hỗ trợ | Phụ thuộc schema và version |
-| Unstructured map | Linh hoạt với CRD và field mới | Dễ sai path, type và null |
-| Raw JSON | Kiểm soát payload | Nhiều code parse và validation |
+| Typed model | Compile-time checks, clear code, IDE support | Coupled to schema and version |
+| Unstructured map | Flexible for CRDs and new fields | Easy to misspell paths, types, and nulls |
+| Raw JSON | Full payload control | Lots of parsing and validation boilerplate |
 
-Resource chuẩn ổn định thường phù hợp typed model. CRD hoặc controller cần forward compatibility có thể cần unstructured kết hợp validation riêng.
+Stable standard resources usually suit typed models. CRDs or controllers needing forward compatibility may benefit from unstructured models paired with explicit validation.
 
-## 11. Conflict và optimistic concurrency
+## 11. Conflicts and Optimistic Concurrency
 
-Kubernetes có thể được nhiều actor sửa cùng object:
+In Kubernetes, multiple actors can update the same object:
 
     controller A
     controller B
     operator
-    client nghiệp vụ
+    business client
 
-Nếu client đọc object rồi update toàn bộ sau một khoảng thời gian, resourceVersion có thể đã thay đổi. API trả Conflict để bảo vệ cập nhật mới hơn.
+If a client reads an object and later updates the entire object, resourceVersion may have changed in the meantime. The API returns Conflict to protect newer updates.
 
-Chiến lược an toàn:
+Safe strategy:
 
-- chỉ sở hữu field của mình;
-- dùng patch có phạm vi nhỏ;
-- đọc lại trước khi retry;
-- tôn trọng managed fields hoặc field ownership nếu dùng apply;
-- giới hạn attempts;
-- ghi metric conflict.
+- own only your specific fields;
+- use narrowly scoped patches;
+- re-read before retrying;
+- respect managedFields or field ownership if using server-side apply;
+- cap retry attempts;
+- emit conflict metrics.
 
-Không dùng retry vô hạn. Conflict lặp lại có thể cho thấy hai controller đang tranh cùng một field.
+Never retry infinitely. Repeated conflicts may indicate two controllers fighting over the same field.
 
-## 12. Create, update, patch và apply
+## 12. Create, Update, Patch, and Apply
 
-Các operation không thay thế nhau:
+These operations are not interchangeable:
 
-| Operation | Ý nghĩa | Rủi ro chính |
+| Operation | Meaning | Primary Risk |
 | --- | --- | --- |
-| Create | Tạo object mới | Trùng name, request retry có thể tạo duplicate hoặc conflict |
-| Update | Ghi object đầy đủ theo resourceVersion | Dễ ghi đè field của actor khác |
-| Patch | Sửa một phần | Patch type sai hoặc path không tồn tại |
-| Apply | Khai báo field ownership và desired state | Conflict field manager, thay đổi ownership |
-| Delete | Xóa object | Controller hoặc garbage collector có thể tạo/xóa object liên quan |
+| Create | Create a new object | Name collisions; retries can cause duplicates or conflicts |
+| Update | Write full object guarded by resourceVersion | Easily overwrites fields written by other actors |
+| Patch | Modify a partial subset | Wrong patch type or non-existent path |
+| Apply | Declare field ownership and desired state | Field manager conflicts, ownership shifts |
+| Delete | Delete an object | Controllers or GC may recreate or cascade-delete related objects |
 
-Client cần chọn operation theo ownership. Nếu chỉ cần đổi một field do mình sở hữu, patch hẹp thường an toàn hơn update toàn object cache cũ.
+Clients should pick the operation based on ownership. If you only need to change a single field you own, a narrow patch is usually safer than updating an entire stale cached object.
 
-## 13. Watch error và reconnect
+## 13. Watch Errors and Reconnects
 
-Watch không phải một kết nối tồn tại vĩnh viễn. Client phải xử lý:
+A watch is not an eternal connection. Clients must handle:
 
-- HTTP error trước khi stream bắt đầu;
-- ERROR event trong stream;
-- stream đóng bình thường;
-- timeout;
-- resource version quá cũ;
-- network interruption;
-- duplicate hoặc event đến sau reconnect.
+- HTTP errors before the stream begins;
+- ERROR events inside the stream;
+- normal stream closure;
+- timeouts;
+- expired/too-old resource versions;
+- network interruptions;
+- duplicate or post-reconnect events.
 
-Quy trình khái quát:
+High-level workflow:
 
-    list resource
-        → lưu items và resourceVersion
-        → mở watch từ điểm phù hợp
-        → xử lý ADDED, MODIFIED, DELETED
-        → gặp lỗi hoặc disconnect
-        → resync list
-        → mở watch mới
+    list resources
+        -> store items and resourceVersion
+        -> start watch from the right point
+        -> process ADDED, MODIFIED, DELETED
+        -> encounter error or disconnect
+        -> resync via list
+        -> open new watch
 
-Khi watch báo resource version quá cũ, client cần list lại thay vì cố dùng version cũ. Cache phải có cách xử lý khoảng thời gian giữa list và watch.
+When a watch reports that the resource version is too old, the client must re-list rather than retrying the stale version. The cache must handle the gap between list and watch cleanly.
 
-## 14. Lỗi trong Spring Cloud Kubernetes integration
+## 14. Errors in Spring Cloud Kubernetes Integrations
 
-Khi integration Spring báo lỗi, cần phân biệt:
+When a Spring integration reports an error, separate the layers:
 
-| Lớp lỗi | Ví dụ | Cách điều tra |
+| Error Layer | Example | Investigation |
 | --- | --- | --- |
-| Spring binding | property không bind được | tên key, kiểu dữ liệu, source priority |
-| Client HTTP | timeout, TLS | endpoint API, CA, network |
+| Spring binding | property fails to bind | key name, data type, source precedence |
+| Client HTTP | timeout, TLS | API endpoint, CA, network |
 | Kubernetes API | 401, 403, 404 | ServiceAccount, RBAC, name, namespace |
-| Integration | không có instance hoặc refresh không chạy | module, provider, cache, watcher |
-| Bean lifecycle | property đổi nhưng bean giữ giá trị cũ | refresh scope, recreate hoặc rollout |
+| Integration | no instances or refresh did not run | module, provider, cache, watcher |
+| Bean lifecycle | property changed but bean keeps old value | refresh scope, recreation, or rollout |
 
-Không chuyển mọi exception thành “Kubernetes unavailable”. Giữ nguyên cause chain ở log nội bộ và map ra thông báo vận hành không chứa Secret.
+Do not collapse every exception into "Kubernetes unavailable." Preserve the cause chain in internal logs and map it to an operational message that omits Secrets.
 
-Ví dụ, ConfigMap get thành công nhưng property bind fail là lỗi Spring configuration, không phải RBAC. Ngược lại, property không xuất hiện vì client nhận 403 là lỗi quyền hoặc danh tính.
+For example, a ConfigMap get that succeeds while property binding fails is a Spring configuration error, not RBAC. Conversely, a missing property caused by a 403 response is a permission or identity error.
 
-## 15. Kiểu dữ liệu custom resource
+## 15. Custom Resource Data Types
 
-CRD có schema riêng và có thể có:
+CRDs define custom schemas and may have:
 
-- spec domain;
-- status do controller sở hữu;
+- a domain spec;
+- controller-owned status;
 - conditions;
 - printer columns;
-- versions;
-- conversion webhook.
+- multiple versions;
+- a conversion webhook.
 
-Client typed chỉ hoạt động thuận tiện khi có model tương ứng. Với CRD động, unstructured hoặc model sinh tự động có thể phù hợp hơn.
+Typed clients only work conveniently when corresponding models exist. For dynamic CRDs, unstructured maps or generated models may fit better.
 
-Khi làm việc với CRD:
+When working with CRDs:
 
-1. Đọc group, version, plural và scope.
-2. Xác nhận resource namespaced hay cluster-scoped.
-3. Kiểm tra schema OpenAPI.
-4. Phân biệt spec và status.
-5. Theo dõi condition và observedGeneration.
-6. Không update status qua endpoint spec.
+1. Check group, version, plural name, and scope.
+2. Confirm whether the resource is namespaced or cluster-scoped.
+3. Inspect the OpenAPI schema.
+4. Separate spec and status.
+5. Track conditions and observedGeneration.
+6. Never update status via the spec endpoint.
 
-Lỗi 404 có thể do CRD chưa được cài hoặc client gọi sai version, không nhất thiết object cụ thể bị mất.
+A 404 may mean the CRD is not installed or the client requested the wrong version, not necessarily that a specific object is missing.
 
-## 16. Log lỗi và bảo mật
+## 16. Error Logging and Security
 
-Một lỗi API nên ghi đủ context:
+An API error log should capture sufficient context:
 
     operation=get
     resource=configmaps
@@ -584,113 +584,113 @@ Một lỗi API nên ghi đủ context:
     statusCode=403
     reason=Forbidden
 
-Không ghi:
+Never log:
 
-- bearer token;
+- bearer tokens;
 - Secret data;
-- toàn bộ Authorization header;
-- payload có credential;
-- kubeconfig.
+- full Authorization headers;
+- payloads containing credentials;
+- kubeconfig contents.
 
-Với lỗi validation, field path thường an toàn nhưng vẫn cần kiểm tra message để tránh message chứa giá trị Secret. Với lỗi ConfigMap hoặc Secret, log tên resource và status, không log nội dung data.
+For validation errors, field paths are usually safe, though messages should still be checked so Secret values do not leak. For ConfigMap or Secret errors, log resource names and statuses, never data contents.
 
-## 17. Capability và error matrix
+## 17. Capability and Error Matrix
 
-Khi chọn client, nên ghi cả capability và lỗi cần xử lý:
+When choosing a client, record both capabilities and error handling:
 
-| Capability | Thành công | Lỗi chính | Retry? |
+| Capability | Success | Key Errors | Retry? |
 | --- | --- | --- | --- |
-| Get ConfigMap | object hoặc data | 403, 404, timeout | timeout có giới hạn; 403 không |
-| List Service | ServiceList | 403, 429 | 429 có backoff |
-| Watch EndpointSlice | event stream | 410, disconnect | list lại và reconnect |
-| Patch Deployment | object mới | 409, 422, 403 | 409 đọc lại; 422 không |
-| Read Secret | object | 403, 404 | không retry vô hạn |
-| Discovery refresh | instance list | cache stale, API lỗi | fallback theo thiết kế |
+| Get ConfigMap | object or data | 403, 404, timeout | bounded on timeout; never on 403 |
+| List Services | ServiceList | 403, 429 | backoff on 429 |
+| Watch EndpointSlice | event stream | 410, disconnect | re-list and reconnect |
+| Patch Deployment | updated object | 409, 422, 403 | re-read on 409; never on 422 |
+| Read Secret | object | 403, 404 | never retry infinitely |
+| Discovery refresh | instance list | stale cache, API error | fallback per design |
 
-Matrix này làm rõ client không chỉ “hỗ trợ API”, mà còn cần behavior khi API trả lỗi.
+This matrix clarifies that a client does not just "support an API"; it also needs well-defined behavior when the API returns errors.
 
-## 18. Những hiểu nhầm thường gặp
+## 18. Common Misconceptions
 
-**“JSON trả về có field là mọi client đều đọc được.”** Client còn phụ thuộc model, apiVersion, serializer và resource scope.
+**"If JSON returns a field, every client can read it."** Clients also depend on models, apiVersion, serializers, and resource scope.
 
-**“resourceVersion là version ứng dụng.”** Nó phục vụ consistency và concurrency của API, không phải release version.
+**"resourceVersion is the application version."** It supports API consistency and concurrency, not application release versions.
 
-**“404 luôn là lỗi nghiêm trọng.”** Trong controller, dependent object bị xóa có thể là trạng thái bình thường. Trong config bắt buộc, 404 lại cần fail-fast.
+**"404 is always a critical error."** In a controller, a deleted dependent object can be normal. For mandatory configuration, 404 should fail fast.
 
-**“403 có thể giải quyết bằng retry.”** 403 thường là thiếu RBAC. Cần sửa danh tính, namespace, resource hoặc verb.
+**"403 can be resolved by retrying."** 403 usually indicates missing RBAC. Fix the identity, namespace, resource, or verbs.
 
-**“Update toàn object là cách an toàn nhất.”** Update từ object cũ có thể ghi đè thay đổi của controller khác. Patch hoặc read-merge-update có thể phù hợp hơn.
+**"Updating the entire object is the safest approach."** Updating from a stale object can overwrite another controller's changes. Patching or read-merge-update may be more appropriate.
 
-**“Watch là stream không bao giờ cần tạo lại.”** Watch có thể đóng, hết resource version hoặc mất kết nối. Client cần reconnect và resync.
+**"A watch is a stream that never needs recreating."** Watches can close, expire resource versions, or disconnect. Clients must reconnect and resync.
 
-**“Quantity là số.”** CPU và memory có suffix, scale và đơn vị riêng. Cần parser đúng.
+**"Quantity is just a number."** CPU and memory have suffixes, scales, and specific units. Use a proper parser.
 
-**“Status là nơi ứng dụng muốn Kubernetes làm gì.”** spec là desired state; status là observed state do controller ghi.
+**"Status is where the application tells Kubernetes what to do."** spec is desired state; status is observed state written by controllers.
 
-## 19. Checklist xử lý response Kubernetes API
+## 19. Kubernetes API Response Handling Checklist
 
-### Trước khi gọi
+### Before Calling
 
-- [ ] Biết group, version, kind và resource plural.
-- [ ] Biết resource namespaced hay cluster-scoped.
-- [ ] Có timeout và giới hạn concurrency.
-- [ ] ServiceAccount có quyền đúng.
+- [ ] Know group, version, kind, and plural resource name.
+- [ ] Know whether the resource is namespaced or cluster-scoped.
+- [ ] Configure timeouts and concurrency limits.
+- [ ] Ensure the ServiceAccount has the right permissions.
 
-### Khi nhận thành công
+### On Success
 
-- [ ] Deserialize đúng object hoặc List type.
-- [ ] Kiểm tra object có tồn tại, list có rỗng không.
-- [ ] Lưu resourceVersion nếu cần watch hoặc concurrency.
-- [ ] Không coi object đã tạo là đã Ready.
+- [ ] Deserialize into the proper object or List type.
+- [ ] Check whether the object exists or the list is empty.
+- [ ] Retain resourceVersion if needed for watch or concurrency.
+- [ ] Do not assume a newly created object is already Ready.
 
-### Khi nhận lỗi
+### On Error
 
-- [ ] Giữ HTTP code, reason, message và causes.
-- [ ] Phân loại expected absence, validation, permission và transient failure.
-- [ ] Không retry 400, 401, 403, 422 y nguyên vô hạn.
-- [ ] Dùng backoff cho 429 và lỗi mạng phù hợp.
-- [ ] Xử lý 409 bằng đọc lại và merge có giới hạn.
-- [ ] Không log token, Secret hoặc payload nhạy cảm.
+- [ ] Preserve HTTP code, reason, message, and causes.
+- [ ] Distinguish expected absence, validation, permission, and transient failures.
+- [ ] Do not endlessly retry identical 400, 401, 403, or 422 requests.
+- [ ] Use backoff for 429 and eligible network errors.
+- [ ] Handle 409 with bounded re-read and merge.
+- [ ] Never log tokens, Secrets, or sensitive payloads.
 
-### Khi dùng watch
+### When Using Watch
 
-- [ ] Xử lý ADDED, MODIFIED, DELETED và ERROR.
-- [ ] Có resync khi version quá cũ.
-- [ ] Có reconnect sau disconnect.
-- [ ] Cache có giới hạn tuổi và metric stale.
+- [ ] Handle ADDED, MODIFIED, DELETED, and ERROR.
+- [ ] Resync when resourceVersion becomes too old.
+- [ ] Reconnect after disconnects.
+- [ ] Bound cache age and emit staleness metrics.
 
-## 20. Tự kiểm tra mức độ hiểu
+## 20. Self-Check Questions
 
-**Câu 1: spec và status khác nhau thế nào?**
+**Question 1: How do spec and status differ?**
 
-spec là trạng thái mong muốn do người dùng hoặc controller cấp trên khai báo. status là trạng thái quan sát được do Kubernetes hoặc controller cập nhật.
+spec is the desired state declared by users or higher-level controllers. status is the observed state updated by Kubernetes or controllers.
 
-**Câu 2: resourceVersion dùng để làm gì?**
+**Question 2: What is resourceVersion used for?**
 
-Nó hỗ trợ consistency, optimistic concurrency và liên kết list với watch. Nó không phải version của image hoặc release ứng dụng.
+It supports consistency, optimistic concurrency, and linking lists to watches. It is not an image or application release version.
 
-**Câu 3: Vì sao targetPort cần kiểu IntOrString?**
+**Question 3: Why does targetPort use IntOrString?**
 
-Vì targetPort có thể là số cổng như 8080 hoặc tên port như http. Client phải xử lý cả hai dạng.
+Because targetPort can be either a port number such as 8080 or a port name such as http. Clients must handle both forms.
 
-**Câu 4: 403 và 404 khác nhau thế nào?**
+**Question 4: How do 403 and 404 differ?**
 
-403 nghĩa là danh tính được nhận biết nhưng không được phép thực hiện thao tác. 404 nghĩa là resource hoặc endpoint không được tìm thấy trong phạm vi đang gọi, thường do sai tên, namespace, version hoặc object đã bị xóa.
+403 means the identity was authenticated but lacks permission to perform the operation. 404 means the resource or endpoint was not found in the requested scope, typically due to a wrong name, namespace, version, or deleted object.
 
-**Câu 5: Khi nào retry Conflict?**
+**Question 5: When should Conflict be retried?**
 
-Khi client có thể đọc object mới nhất, merge field mình sở hữu và gửi lại với giới hạn attempts. Không retry update toàn object cũ vì có thể ghi đè thay đổi của actor khác.
+When the client can read the latest object, merge the fields it owns, and resend within an attempt cap. Never retry full-object updates from stale objects because doing so can overwrite another actor's changes.
 
-**Câu 6: Watch bị đóng thì làm gì?**
+**Question 6: What should happen when a watch closes?**
 
-Đọc nguyên nhân, resync bằng list nếu cần, lấy resourceVersion phù hợp và mở watch mới. Không giả định cache vẫn phản ánh cluster.
+Inspect the cause, resync via list if required, capture the appropriate resourceVersion, and open a new watch. Do not assume the cache still reflects the cluster.
 
-**Câu 7: Vì sao client Spring nhận được ConfigMap nhưng bean chưa đổi?**
+**Question 7: Why might a Spring client receive a ConfigMap yet beans keep old values?**
 
-Vì nhận event hoặc cập nhật source chưa đủ; bean phải có cơ chế refresh hoặc được tạo lại. Nếu lifecycle không hỗ trợ, cần rollout hoặc cách áp dụng khác.
+Because receiving an event or updating a source is not enough; beans must support refresh or recreation. If bean lifecycles do not support it, a rollout or another propagation strategy is required.
 
-## Kết luận
+## Conclusion
 
-Kubernetes API có object model giàu ngữ nghĩa: apiVersion, kind, metadata, spec, status, condition, resourceVersion, generation, list và watch event đều ảnh hưởng đến cách client phải đọc và cập nhật resource. Hiểu đúng kiểu dữ liệu giúp tránh lỗi parse quantity, null, IntOrString, namespace và schema version.
+The Kubernetes API has a semantically rich object model: apiVersion, kind, metadata, spec, status, conditions, resourceVersion, generation, lists, and watch events all shape how clients must read and update resources. Understanding data types avoids errors when parsing quantities, nulls, IntOrString values, namespaces, and schema versions.
 
-Lỗi API cũng cần được xem như dữ liệu có cấu trúc. HTTP code, reason, details và causes cho biết nên sửa input, sửa RBAC, đọc lại để giải quyết conflict, backoff vì rate limit hay reconnect watch. Khi client Java và integration Spring giữ được ngữ nghĩa này, DiscoveryClient, ConfigMap, Secret, LoadBalancer và Configuration Watcher sẽ có behavior dễ quan sát và an toàn hơn.
+API errors must likewise be treated as structured data. HTTP codes, reasons, details, and causes indicate whether to fix inputs, fix RBAC, re-read to resolve conflicts, back off on rate limits, or reconnect a watch. When Java clients and Spring integrations preserve these semantics, DiscoveryClient, ConfigMap, Secret, LoadBalancer, and Configuration Watcher behave safely and observably.

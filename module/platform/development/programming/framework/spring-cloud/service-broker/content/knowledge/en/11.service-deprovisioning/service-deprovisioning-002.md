@@ -1,33 +1,33 @@
-# Cài đặt deleteServiceInstance() và mô hình request/response
+# Implementing deleteServiceInstance() and the Request/Response Model
 
-Trong Open Service Broker API (OSB API), thao tác **deprovision** yêu cầu broker thu hồi một service instance đã được cấp phát. Nền tảng gửi HTTP **DELETE** đến endpoint **/v2/service_instances/{instance_id}**; Spring Cloud Service Broker chuyển request này thành lời gọi **deleteServiceInstance()** của service xử lý vòng đời. Phương thức phải xác minh đúng instance, kiểm tra service và plan được tham chiếu, thực hiện hoặc khởi chạy quy trình thu hồi tài nguyên, lưu trạng thái và trả response phù hợp với việc xóa đồng bộ hay bất đồng bộ.
+In the Open Service Broker API (OSB API), the **deprovision** operation requests the broker to reclaim a provisioned service instance. The platform sends an HTTP **DELETE** request to the **/v2/service_instances/{instance_id}** endpoint; Spring Cloud Service Broker translates this request into a call to **deleteServiceInstance()** on the lifecycle service. The method must verify the right instance, validate the referenced service and plan, execute or start the resource reclamation workflow, persist state, and return a response matching synchronous or asynchronous deletion.
 
-Trong module **SPRING_CLOUD_SERVICE_BROKER**, deprovision là thao tác có tác động trực tiếp đến dữ liệu và hạ tầng. Một triển khai đúng cần xử lý request lặp, timeout, instance đang có operation khác, binding còn tồn tại và lỗi backend. Response HTTP chỉ là kết quả giao tiếp với platform; trạng thái bền vững của instance và operation phải được lưu trong broker để có thể truy vấn và phục hồi sau khi process khởi động lại.
+In the **SPRING_CLOUD_SERVICE_BROKER** module, deprovision is an operation that directly affects data and infrastructure. A proper implementation needs to handle duplicate requests, timeouts, instances with other ongoing operations, existing bindings, and backend errors. The HTTP response is only the communication outcome with the platform; durable instance and operation state must be stored in the broker so it can be queried and recovered after a process restart.
 
-## 1. Deprovision và vai trò của deleteServiceInstance()
+## 1. Deprovision and the role of deleteServiceInstance()
 
-OSB API tách vòng đời tài nguyên thành các thao tác riêng:
+The OSB API separates the resource lifecycle into distinct operations:
 
-- **Provision:** tạo service instance từ service và plan đã chọn.
-- **Bind:** cấp quyền hoặc thông tin kết nối cho một consumer.
-- **Unbind:** thu hồi quyền của một binding cụ thể.
-- **Deprovision:** thu hồi service instance và tài nguyên mà instance đại diện.
+- **Provision:** create a service instance from the selected service and plan.
+- **Bind:** grant permissions or connection details to a consumer.
+- **Unbind:** revoke permissions for a specific binding.
+- **Deprovision:** reclaim the service instance and the resources it represents.
 
-**deleteServiceInstance()** là điểm tích hợp của broker để xử lý yêu cầu deprovision. Nó không đơn thuần xóa một dòng trong database. Phương thức phải điều phối việc thu hồi tài nguyên thật, cập nhật trạng thái, ghi nhận kết quả và tuân thủ hợp đồng request/response của OSB API.
+**deleteServiceInstance()** is the broker's integration point for handling deprovision requests. It does not simply delete a row from a database. The method must orchestrate reclaiming the actual resources, updating state, recording results, and complying with the OSB API request/response contract.
 
-Ví dụ, một instance PostgreSQL có thể đại diện cho một database cùng storage, backup policy, network rule và các đối tượng liên quan. Khi deprovision, broker cần xác định chính xác những tài nguyên thuộc instance đó và thực hiện quy trình thu hồi theo policy. Nếu instance được triển khai qua Kubernetes operator, broker có thể xóa custom resource do operator quản lý và chờ operator thu hồi các thành phần phụ thuộc. Nếu dùng managed database, broker gọi API của nhà cung cấp để xóa database hoặc cluster.
+For example, a PostgreSQL instance may represent a database along with storage, backup policies, network rules, and related objects. During deprovision, the broker must accurately identify the resources belonging to that instance and execute the reclamation workflow according to policy. If the instance is deployed via a Kubernetes operator, the broker may delete the custom resource managed by the operator and wait for the operator to reclaim dependent components. If using a managed database, the broker calls the provider's API to delete the database or cluster.
 
-Không nên nhầm deprovision với unbind. Unbind thu hồi quyền của một consumer; deprovision thu hồi chính instance. Nền tảng thường điều phối unbind các binding trước khi deprovision instance. Broker cần có chính sách rõ ràng nếu vẫn còn binding, ví dụ từ chối thao tác theo quy tắc của hệ thống hoặc thực hiện cleanup có kiểm soát khi hợp đồng tích hợp cho phép.
+Deprovision should not be confused with unbind. Unbind revokes permissions for a single consumer; deprovision reclaims the instance itself. The platform typically orchestrates unbinding bindings before deprovisioning an instance. The broker needs a clear policy if bindings still exist, such as rejecting the operation per system rules or performing controlled cleanup when the integration contract permits.
 
-## 2. HTTP request theo OSB API
+## 2. HTTP request per OSB API
 
-Endpoint deprovision có dạng:
+The deprovision endpoint has the form:
 
 ~~~http
 DELETE /v2/service_instances/{instance_id}?service_id={service_id}&plan_id={plan_id}&accepts_incomplete={boolean}
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~http
 DELETE /v2/service_instances/orders-db-prod?service_id=svc-postgresql&plan_id=plan-postgresql-production&accepts_incomplete=true
@@ -35,25 +35,25 @@ X-Broker-API-Version: 2.17
 Authorization: Bearer <broker-platform-token>
 ~~~
 
-Request deprovision thường không cần JSON body. Các thông tin quan trọng được truyền qua path và query:
+A deprovision request generally does not require a JSON body. Key details are passed via path and query:
 
-| Thành phần | Ý nghĩa | Cách dùng |
+| Component | Meaning | Usage |
 |---|---|---|
-| instance_id | Định danh service instance do platform quản lý | Tìm đúng instance trong state store |
-| service_id | ID service definition được chọn khi provision | Đối chiếu với service đã lưu |
-| plan_id | ID plan đã chọn khi provision | Đối chiếu với plan đã lưu |
-| accepts_incomplete | Cho biết platform có chấp nhận xử lý bất đồng bộ hay không | Quyết định có thể trả response accepted cùng operation hay không |
-| X-Broker-API-Version | Phiên bản OSB API mà platform sử dụng | Adapter áp dụng contract tương ứng |
+| instance_id | Service instance identifier managed by the platform | Look up the exact instance in the state store |
+| service_id | Service definition ID selected during provision | Cross-check against the stored service |
+| plan_id | Plan ID selected during provision | Cross-check against the stored plan |
+| accepts_incomplete | Indicates whether the platform accepts asynchronous processing | Determines whether an accepted response with an operation can be returned |
+| X-Broker-API-Version | OSB API version used by the platform | Adapter applies the corresponding contract |
 
-**service_id** và **plan_id** giúp broker kiểm tra request đang tham chiếu đúng lựa chọn ban đầu. Không dùng các giá trị này để ghi đè dữ liệu đã lưu. Nếu request gửi plan khác với plan của instance, broker cần phát hiện mismatch và trả lỗi theo contract, không xóa tài nguyên dựa trên thông tin mâu thuẫn.
+**service_id** and **plan_id** help the broker verify that the request references the original selection. Do not use these values to overwrite stored data. If the request sends a plan different from the instance's plan, the broker must detect the mismatch and return an error per the contract, rather than deleting resources based on conflicting data.
 
-Header xác thực được kiểm tra ở tầng bảo mật trước khi service xử lý. **instance_id** không phải bí mật và không phải bằng chứng caller có quyền xóa instance.
+Authentication headers are verified at the security layer before the service runs. **instance_id** is not a secret and is not proof that the caller has permission to delete the instance.
 
-## 3. Mô hình request trong Spring Cloud Service Broker
+## 3. Request model in Spring Cloud Service Broker
 
-Spring Cloud Service Broker cung cấp request model cho thao tác xóa service instance, thường là **DeleteServiceInstanceRequest**. Framework chuyển dữ liệu từ HTTP path/query thành object để lớp nghiệp vụ không cần tự parse URL.
+Spring Cloud Service Broker provides a request model for deleting a service instance, typically **DeleteServiceInstanceRequest**. The framework maps data from the HTTP path/query into an object so the business layer does not need to parse URLs manually.
 
-Một request model về mặt nghiệp vụ có thể biểu diễn:
+A business-level request model can be represented as:
 
 ~~~java
 public record DeprovisionCommand(
@@ -64,42 +64,42 @@ public record DeprovisionCommand(
 ) {}
 ~~~
 
-Các giá trị tương ứng:
+Corresponding values:
 
-- **instanceId:** lấy từ path variable {instance_id}.
-- **serviceDefinitionId:** lấy từ query parameter service_id.
-- **planId:** lấy từ query parameter plan_id.
-- **acceptsIncomplete:** lấy từ query parameter accepts_incomplete.
+- **instanceId:** obtained from path variable {instance_id}.
+- **serviceDefinitionId:** obtained from query parameter service_id.
+- **planId:** obtained from query parameter plan_id.
+- **acceptsIncomplete:** obtained from query parameter accepts_incomplete.
 
-Tên getter và cách biểu diễn boolean trong **DeleteServiceInstanceRequest** có thể khác theo phiên bản thư viện. Khi triển khai, dùng đúng request type của dependency đang khai báo và chuyển nó sang command nội bộ. Không nên để domain service phụ thuộc vào chi tiết HTTP hoặc phiên bản framework.
+Getter names and boolean representations in **DeleteServiceInstanceRequest** may vary by library version. When implementing, use the exact request type from the declared dependency and translate it into an internal command. Do not couple the domain service to HTTP details or framework versions.
 
-Request này không nên được xem là nguồn ownership duy nhất. Broker phải tải instance đã lưu và đối chiếu platform/tenant scope từ principal đã xác thực. Context ban đầu của instance, tenant mapping và backend resource reference được lưu từ lúc provision mới là dữ liệu cần dùng để quyết định tài nguyên nào được phép thu hồi.
+This request should not be treated as the sole source of ownership. The broker must load the stored instance and verify platform/tenant scope from the authenticated principal. The instance's original context, tenant mapping, and backend resource reference saved at provision time are the data used to determine which resources may be reclaimed.
 
-## 4. Mô hình response đồng bộ và bất đồng bộ
+## 4. Synchronous and asynchronous response models
 
-Kết quả deprovision có hai hình thức chính:
+A deprovision outcome has two main forms:
 
-| Hình thức | HTTP response | Ý nghĩa |
+| Form | HTTP response | Meaning |
 |---|---|---|
-| Đồng bộ | 200 OK, thường không có response body | Tài nguyên đã được thu hồi thành công |
-| Bất đồng bộ | 202 Accepted kèm operation token | Broker đã chấp nhận công việc; platform tiếp tục truy vấn trạng thái |
+| Synchronous | 200 OK, usually no response body | Resources have been reclaimed successfully |
+| Asynchronous | 202 Accepted with an operation token | Broker has accepted the work; platform continues polling status |
 
-### Xóa đồng bộ
+### Synchronous deletion
 
-Nếu backend hoàn tất trong thời gian xử lý request, broker cập nhật instance thành trạng thái đã thu hồi rồi trả response thành công. Không trả operation token nếu không có operation bất đồng bộ cần theo dõi.
+If the backend completes within the request processing window, the broker updates the instance to the deprovisioned state and returns a success response. Do not return an operation token when there is no asynchronous operation to track.
 
-Ví dụ response:
+Example response:
 
 ~~~http
 HTTP/1.1 200 OK
 Content-Length: 0
 ~~~
 
-### Xóa bất đồng bộ
+### Asynchronous deletion
 
-Nếu thao tác có thể kéo dài, broker chỉ được sử dụng luồng bất đồng bộ khi request cho phép bằng **accepts_incomplete=true** và đáp ứng điều kiện của OSB API version đang dùng. Broker ghi operation và trạng thái ban đầu trước khi trả response accepted.
+If the operation may take time, the broker may only use the asynchronous flow when the request permits it via **accepts_incomplete=true** and satisfies the active OSB API version conditions. The broker records the operation and initial state before returning an accepted response.
 
-Ví dụ:
+Example:
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -112,60 +112,60 @@ Content-Type: application/json
 }
 ~~~
 
-Platform dùng operation token để gọi endpoint last operation:
+The platform uses the operation token to call the last operation endpoint:
 
 ~~~http
 GET /v2/service_instances/orders-db-prod/last_operation?service_id=svc-postgresql&plan_id=plan-postgresql-production&operation=deprovision-op-8a21
 ~~~
 
-Response khi đang chạy có thể có dạng:
+An in-progress response may look like:
 
 ~~~json
 {
   "state": "in progress",
-  "description": "Đang thu hồi tài nguyên database"
+  "description": "Deprovisioning database resources"
 }
 ~~~
 
-Khi hoàn tất:
+When complete:
 
 ~~~json
 {
   "state": "succeeded",
-  "description": "Service instance đã được thu hồi"
+  "description": "Service instance has been deprovisioned"
 }
 ~~~
 
-Các giá trị trạng thái và response phải theo contract của OSB API version mà broker hỗ trợ. Nếu backend cần xử lý bất đồng bộ nhưng platform không chấp nhận incomplete operation, broker phải trả lỗi phù hợp theo spec thay vì tự ý trả **202 Accepted**.
+State values and responses must follow the contract of the OSB API version supported by the broker. If the backend requires asynchronous processing but the platform does not accept incomplete operations, the broker must return the appropriate error per the spec instead of arbitrarily returning **202 Accepted**.
 
-## 5. Kiểm tra trước khi xóa
+## 5. Pre-deletion checks
 
-Trước khi gọi backend, **deleteServiceInstance()** cần xác minh:
+Before calling the backend, **deleteServiceInstance()** needs to verify:
 
-1. Request đã qua xác thực platform.
-2. Instance ID tồn tại trong phạm vi platform/tenant của caller.
-3. Service ID và plan ID trong request khớp dữ liệu instance đã lưu.
-4. Instance không ở trạng thái khiến deprovision không hợp lệ.
-5. Không có operation update/provision đang chạy xung đột.
-6. Binding còn tồn tại được xử lý theo policy đã định nghĩa.
-7. Caller có quyền thu hồi instance.
-8. Backend resource reference đã được lưu hoặc có cách đối soát an toàn nếu chưa có.
+1. The request passed platform authentication.
+2. The Instance ID exists within the caller's platform/tenant scope.
+3. The Service ID and plan ID in the request match the stored instance data.
+4. The instance is not in a state that makes deprovisioning invalid.
+5. No conflicting update/provision operation is currently running.
+6. Remaining bindings are handled according to the defined policy.
+7. The caller is authorized to deprovision the instance.
+8. The backend resource reference is stored, or there is a safe reconciliation mechanism if not yet present.
 
-### Kiểm tra binding
+### Binding checks
 
-Một instance có thể có nhiều binding đến các consumer. Việc xóa instance khi binding vẫn hoạt động có thể khiến ứng dụng mất kết nối đột ngột. Platform thường thực hiện unbind trước deprovision; broker vẫn nên kiểm tra trạng thái binding trong database để bảo vệ tính toàn vẹn.
+An instance may have multiple bindings to consumers. Deleting an instance while bindings remain active can cause applications to lose connectivity abruptly. Platforms typically perform unbind before deprovision; the broker should still check binding state in the database to protect integrity.
 
-Nếu còn binding, broker có thể từ chối deprovision với lỗi phù hợp và yêu cầu platform unbind trước. Một số hệ thống có thể hỗ trợ cascade cleanup, nhưng phải định nghĩa rõ: thu hồi từng credential, xác nhận kết quả unbind, rồi mới xóa instance. Không xóa record binding khỏi database mà bỏ lại user, token hoặc quyền truy cập còn hiệu lực ở backend.
+If bindings remain, the broker can reject deprovisioning with an appropriate error and require the platform to unbind first. Some systems may support cascade cleanup, but this must be clearly defined: revoke each credential, confirm unbind results, and only then delete the instance. Never delete binding records from the database while leaving active users, tokens, or access permissions behind in the backend.
 
-### Kiểm tra operation đang chạy
+### Running operation checks
 
-Không nên chạy deprovision song song với provision hoặc update. Nếu instance đang **PROVISIONING**, backend có thể chưa có resource ID ổn định. Nếu đang **UPDATING**, việc xóa đồng thời có thể khiến worker update tạo lại hoặc thay đổi tài nguyên trong khi deprovision đang thu hồi.
+Deprovisioning should not run concurrently with provisioning or updating. If the instance is **PROVISIONING**, the backend might not yet have a stable resource ID. If it is **UPDATING**, concurrent deletion could cause an update worker to recreate or modify resources while deprovision is tearing them down.
 
-Broker cần khóa instance hoặc dùng optimistic version/operation lease để chỉ có một thao tác vòng đời xung đột được thực thi tại một thời điểm. Khi deprovision đã bắt đầu, các request bind/update mới cần được từ chối hoặc xử lý theo trạng thái đã định nghĩa.
+The broker must lock the instance or use optimistic versioning/operation leases so only one conflicting lifecycle operation executes at a time. Once deprovisioning has started, new bind/update requests must be rejected or handled according to defined state rules.
 
-## 6. Luồng xử lý deleteServiceInstance()
+## 6. Processing flow of deleteServiceInstance()
 
-Một trình tự tổng quát:
+A general sequence:
 
 ~~~mermaid
 flowchart TD
@@ -186,29 +186,29 @@ flowchart TD
     O --> P["Platform polls last_operation"]
 ~~~
 
-Các bước chi tiết:
+Detailed steps:
 
-**Bước 1 — Chuẩn hóa request.** Lấy instance ID, service ID, plan ID và cờ chấp nhận async từ request model. Kiểm tra các trường bắt buộc theo contract.
+**Step 1 — Normalize request.** Extract the instance ID, service ID, plan ID, and async acceptance flag from the request model. Validate required fields per the contract.
 
-**Bước 2 — Tải instance và xác minh ownership.** Truy vấn theo platform ID đã xác thực cùng instance ID. Không truy vấn instance toàn cục rồi chỉ so sánh ID ở phía client.
+**Step 2 — Load instance and verify ownership.** Query by authenticated platform ID together with instance ID. Do not query instances globally and only compare IDs on the client side.
 
-**Bước 3 — Đối chiếu service và plan.** So sánh ID trong request với service/plan đã lưu. Không dùng request để thay đổi quan hệ service/plan.
+**Step 3 — Cross-check service and plan.** Compare IDs in the request with the stored service/plan. Do not use the request to alter the service/plan association.
 
-**Bước 4 — Kiểm tra trạng thái.** Xem instance có đang provision, update, deprovision hoặc đã deprovision hay không. Kiểm tra binding và operation còn hiệu lực.
+**Step 4 — Check state.** Check whether the instance is provisioning, updating, deprovisioning, or already deprovisioned. Verify bindings and active operations.
 
-**Bước 5 — Chọn luồng đồng bộ hoặc bất đồng bộ.** Nếu backend có thể xóa nhanh và chắc chắn, thực hiện đồng bộ. Nếu phải chờ operator, cloud provider hoặc tác vụ dọn dẹp dài, dùng async khi platform cho phép.
+**Step 5 — Choose synchronous or asynchronous flow.** If the backend can delete quickly and deterministically, execute synchronously. If it must wait for an operator, cloud provider, or long cleanup task, use async when allowed by the platform.
 
-**Bước 6 — Lưu trạng thái trước khi thực thi dài.** Đánh dấu instance **DEPROVISIONING**, tạo operation và outbox event trong cùng transaction.
+**Step 6 — Persist state before long-running work.** Mark the instance **DEPROVISIONING**, and create the operation and outbox event in the same transaction.
 
-**Bước 7 — Thu hồi tài nguyên backend.** Gọi adapter theo backend resource ID đã lưu, dùng idempotency key ổn định.
+**Step 7 — Reclaim backend resources.** Call the adapter using the stored backend resource ID and a stable idempotency key.
 
-**Bước 8 — Cập nhật kết quả.** Chỉ đánh dấu **DEPROVISIONED** khi broker có bằng chứng tài nguyên đã được xóa hoặc không còn tồn tại theo semantics backend.
+**Step 8 — Update outcome.** Only mark **DEPROVISIONED** when the broker has evidence that the resource has been deleted or no longer exists per backend semantics.
 
-**Bước 9 — Trả response hoặc cập nhật operation.** Luồng đồng bộ trả 200; luồng async cập nhật operation để platform poll đến khi thành công hoặc thất bại.
+**Step 9 — Return response or update operation.** Synchronous flow returns 200; async flow updates the operation so the platform can poll until succeeded or failed.
 
-## 7. Cài đặt deleteServiceInstance() trong Spring
+## 7. Implementing deleteServiceInstance() in Spring
 
-Trong Spring Cloud Service Broker, service xử lý vòng đời thường triển khai interface **ServiceInstanceService**. Ở các phiên bản reactive, method có dạng trả về **Mono<DeleteServiceInstanceResponse>**. Tên interface, request getter và response builder cần đối chiếu với version dependency của dự án; ví dụ sau tập trung vào cấu trúc xử lý.
+In Spring Cloud Service Broker, the lifecycle service typically implements the **ServiceInstanceService** interface. In reactive versions, the method returns **Mono<DeleteServiceInstanceResponse>**. Interface names, request getters, and response builders should be verified against the project's dependency version; the following example focuses on the processing structure.
 
 ~~~java
 @Service
@@ -248,13 +248,13 @@ public class BrokerServiceInstanceService
 }
 ~~~
 
-Đây là ví dụ minh họa cho reactive API; chữ ký getter hoặc builder có thể khác theo phiên bản Spring Cloud Service Broker. Nếu phiên bản đang dùng có API imperative hoặc kiểu response khác, hãy giữ nguyên quy trình nghiệp vụ và điều chỉnh adapter tương ứng.
+This is an illustrative example for the reactive API; getter or builder signatures may differ depending on the Spring Cloud Service Broker version. If your version uses an imperative API or different response types, keep the business workflow intact and adapt the wrapper accordingly.
 
-Không đặt toàn bộ logic xóa backend trong method callback. Method nên chuyển request thành command, gọi domain service và ánh xạ kết quả sang response model. Cách này giúp kiểm thử nghiệp vụ độc lập với HTTP và framework.
+Do not place all backend deletion logic inside the callback method. The method should translate the request into a command, call the domain service, and map the result to the response model. This keeps business logic testable independently of HTTP and the framework.
 
 ### Domain service
 
-Domain service điều phối kiểm tra và chọn luồng:
+The domain service orchestrates validation and flow selection:
 
 ~~~java
 public Mono<DeprovisionResult> deprovision(
@@ -285,22 +285,22 @@ public Mono<DeprovisionResult> deprovision(
 }
 ~~~
 
-Đoạn code là pseudocode kiến trúc. Các repository, exception và policy service là thành phần nội bộ do ứng dụng xây dựng. Với reactive stack, tránh gọi blocking JDBC hoặc SDK trực tiếp trên event-loop; dùng reactive client hoặc chuyển blocking I/O sang scheduler phù hợp. Với ứng dụng imperative, áp dụng transaction và executor theo mô hình tương ứng.
+The snippet above is architectural pseudocode. The repositories, exceptions, and policy services are internal application components. With a reactive stack, avoid calling blocking JDBC or SDKs directly on the event loop; use reactive clients or offload blocking I/O to an appropriate scheduler. For imperative applications, apply transactions and executors accordingly.
 
-## 8. Request và response model ở tầng nghiệp vụ
+## 8. Request and response models at the business layer
 
-Không nên dùng trực tiếp framework request/response model làm entity lưu trữ. Tách các model:
+Do not use framework request/response models directly as persistence entities. Separate the models:
 
-| Model | Vai trò |
+| Model | Role |
 |---|---|
-| DeleteServiceInstanceRequest | Request adapter do Spring Cloud Service Broker tạo |
-| DeprovisionCommand | Lệnh nghiệp vụ đã chuẩn hóa |
-| ServiceInstance | Aggregate lưu ownership, plan, backend resource và state |
-| DeprovisionOperation | Bản ghi theo dõi một lần thu hồi |
-| DeprovisionResult | Kết quả domain: hoàn tất đồng bộ hoặc accepted async |
-| DeleteServiceInstanceResponse | Response adapter ánh xạ sang contract OSB API |
+| DeleteServiceInstanceRequest | Request adapter created by Spring Cloud Service Broker |
+| DeprovisionCommand | Normalized business command |
+| ServiceInstance | Aggregate storing ownership, plan, backend resource, and state |
+| DeprovisionOperation | Record tracking a single deprovision attempt |
+| DeprovisionResult | Domain result: completed synchronously or accepted async |
+| DeleteServiceInstanceResponse | Response adapter mapped to the OSB API contract |
 
-Ví dụ result nội bộ:
+Example internal result:
 
 ~~~java
 public record DeprovisionResult(
@@ -317,59 +317,59 @@ public record DeprovisionResult(
 }
 ~~~
 
-Trong response đồng bộ, không cần operation ID. Trong response bất đồng bộ, operation ID phải được lưu bền vững trước khi gửi response cho platform. Nếu response bị mất, request retry có thể tìm operation hiện tại và trả lại cùng token.
+In a synchronous response, no operation ID is needed. In an asynchronous response, the operation ID must be durably persisted before sending the response to the platform. If the response is lost, a retried request can locate the current operation and return the same token.
 
-## 9. Xử lý bất đồng bộ bằng operation và outbox
+## 9. Asynchronous processing using operations and outbox
 
-Xóa database hoặc cluster có thể mất nhiều thời gian. Không giữ HTTP connection mở cho đến khi mọi tài nguyên phụ thuộc đã được thu hồi. Thay vào đó, broker có thể lưu operation rồi để worker xử lý.
+Deleting a database or cluster can take a long time. Do not keep the HTTP connection open until every dependent resource has been reclaimed. Instead, the broker can persist an operation and let a worker process it.
 
-Một transaction ban đầu nên:
+An initial transaction should:
 
-1. Khóa instance hoặc kiểm tra version.
-2. Chuyển lifecycle state sang **DEPROVISIONING**.
-3. Tạo operation ID duy nhất.
-4. Ghi operation ở trạng thái **PENDING**.
-5. Ghi outbox event chứa internal instance ID và operation ID.
-6. Commit transaction.
-7. Trả **202 Accepted** cùng operation token.
+1. Lock the instance or check its version.
+2. Transition lifecycle state to **DEPROVISIONING**.
+3. Generate a unique operation ID.
+4. Persist the operation in **PENDING** state.
+5. Write an outbox event containing the internal instance ID and operation ID.
+6. Commit the transaction.
+7. Return **202 Accepted** with the operation token.
 
-Worker nhận event và thực hiện:
+The worker receives the event and executes:
 
-1. Claim operation bằng lock/lease để tránh xử lý song song.
-2. Tải instance và xác minh operation vẫn là operation hiện hành.
-3. Gọi backend delete bằng idempotency key ổn định.
-4. Đối soát kết quả nếu backend timeout.
-5. Cập nhật backend resource state, instance state và operation state trong transaction.
-6. Phát metric/audit event đã lọc.
+1. Claim the operation with a lock/lease to prevent parallel processing.
+2. Load the instance and verify the operation is still the active one.
+3. Call backend delete with a stable idempotency key.
+4. Reconcile the outcome if the backend times out.
+5. Update backend resource state, instance state, and operation state in a transaction.
+6. Emit sanitized metrics/audit events.
 
-Nếu broker chết sau commit nhưng trước khi gửi message, outbox publisher sẽ gửi lại event. Nếu worker chết sau khi backend xóa tài nguyên nhưng trước khi cập nhật database, lần chạy tiếp theo cần gọi delete idempotent hoặc kiểm tra backend resource đã biến mất trước khi kết luận.
+If the broker crashes after commit but before sending the message, the outbox publisher will resend the event. If the worker crashes after the backend deletes the resource but before updating the database, the next run must issue an idempotent delete or verify the backend resource is gone before concluding.
 
-## 10. Idempotency khi nhận DELETE lặp
+## 10. Idempotency when receiving duplicate DELETEs
 
-Platform có thể gửi lại DELETE khi không nhận được response. Deprovision phải được thiết kế để xử lý request lặp an toàn.
+The platform may resend DELETE if it does not receive a response. Deprovision must be designed to handle duplicate requests safely.
 
-| Trạng thái instance | Request DELETE tiếp theo | Hành vi cần có |
+| Instance state | Subsequent DELETE request | Expected behavior |
 |---|---|---|
-| **ACTIVE** | Lần đầu | Bắt đầu deprovision |
-| **DEPROVISIONING** | Cùng instance/service/plan | Trả operation đang chạy hoặc trạng thái tương ứng; không tạo worker mới |
-| **DEPROVISIONED** | Lặp lại cùng yêu cầu | Trả kết quả phù hợp với contract; không xóa tài nguyên khác |
-| Không tìm thấy instance | ID không tồn tại trong phạm vi caller | Trả mã trạng thái OSB API quy định cho trường hợp không tồn tại |
-| ID có nhưng service/plan mismatch | Request tham chiếu lựa chọn khác | Từ chối; không sửa metadata và không xóa resource |
+| **ACTIVE** | First attempt | Start deprovisioning |
+| **DEPROVISIONING** | Same instance/service/plan | Return the running operation or matching state; do not spawn a duplicate worker |
+| **DEPROVISIONED** | Repeat of the same request | Return contract-compliant result; do not delete other resources |
+| Instance not found | ID does not exist in caller scope | Return the OSB API status code defined for non-existent instances |
+| ID exists but service/plan mismatch | Request references a different selection | Reject; do not modify metadata and do not delete resources |
 
-Idempotency key cho backend nên ổn định theo platform, instance và generation của vòng đời:
+The idempotency key for the backend should be stable across platform, instance, and lifecycle generation:
 
 ~~~text
 deprovision_key =
     hash(platform_id, instance_id, provision_generation, "DEPROVISION")
 ~~~
 
-Không tạo UUID mới mỗi lần retry. Nếu backend hỗ trợ idempotency token, gửi cùng key cho cùng thao tác logic. Nếu không, dùng resource tag hoặc backend lookup để xác định tài nguyên đã bị xóa hay chưa.
+Do not generate a new UUID on every retry. If the backend supports idempotency tokens, send the same key for the same logical operation. Otherwise, use resource tags or backend lookups to determine whether the resource has already been deleted.
 
-Cần phân biệt request lặp của cùng generation với một vòng đời mới được phép dùng lại ID. Nếu policy cho phép reuse instance ID, chỉ tạo generation mới sau khi deprovision trước đã hoàn tất và backend đã được đối soát.
+Distinguish between duplicate requests for the same generation and a new lifecycle allowed to reuse an ID. If policy permits instance ID reuse, only create a new generation after the previous deprovision has completed and the backend has been reconciled.
 
-## 11. State machine cho deprovision
+## 11. State machine for deprovision
 
-Một state machine đơn giản:
+A simple state machine:
 
 ~~~mermaid
 stateDiagram-v2
@@ -381,76 +381,76 @@ stateDiagram-v2
     DEPROVISION_FAILED --> DEPROVISIONING: Authorized retry
 ~~~
 
-**DEPROVISIONING** cho biết yêu cầu thu hồi đã được chấp nhận nhưng tài nguyên có thể vẫn tồn tại. Broker không được coi instance đã bị xóa chỉ vì đã gửi lệnh DELETE đến backend.
+**DEPROVISIONING** indicates the deprovisioning request has been accepted, though resources may still exist. The broker must not treat the instance as deleted merely because it sent a DELETE command to the backend.
 
-Khi backend trả timeout, kết quả có thể chưa xác định: resource có thể đã bị xóa nhưng response thất lạc. Broker cần đối soát bằng resource ID, tag hoặc API retrieve. Chỉ sau khi có bằng chứng phù hợp mới cập nhật **DEPROVISIONED**.
+When the backend times out, the outcome may be indeterminate: the resource might have been deleted while the response was lost. The broker must reconcile using resource IDs, tags, or retrieve APIs. Only after obtaining appropriate evidence should it transition to **DEPROVISIONED**.
 
-Operation state riêng có thể là **PENDING**, **IN_PROGRESS**, **SUCCEEDED**, **FAILED**. Một instance có thể giữ lịch sử nhiều operation; không ghi đè lịch sử để chỉ còn một cờ boolean.
+Individual operation states can be **PENDING**, **IN_PROGRESS**, **SUCCEEDED**, **FAILED**. An instance can retain a history of multiple operations; do not overwrite history down to a single boolean flag.
 
-## 12. Xử lý lỗi và response phù hợp
+## 12. Error handling and appropriate responses
 
-Lỗi deprovision có thể đến từ request, quyền, trạng thái instance hoặc backend.
+Deprovision errors can originate from the request, permissions, instance state, or the backend.
 
-| Tình huống | Xử lý nghiệp vụ | Phản hồi |
+| Scenario | Business handling | Response |
 |---|---|---|
-| Thiếu hoặc sai query parameter | Không bắt đầu xóa | HTTP lỗi theo contract OSB |
-| Instance không thuộc caller | Không tiết lộ dữ liệu instance khác | Lỗi xác thực/phân quyền phù hợp |
-| Service/plan không khớp | Không xóa | Lỗi request theo spec |
-| Còn binding bị policy cấm | Yêu cầu unbind trước | Lỗi conflict/validation phù hợp contract |
-| Instance đang update | Không chạy hai thao tác xung đột | Lỗi trạng thái hoặc retry theo policy |
-| Backend lỗi tạm thời | Retry có backoff nếu operation async | Operation tiếp tục in progress |
-| Backend lỗi vĩnh viễn | Lưu lỗi đã lọc, giữ trạng thái cần xử lý | Operation failed |
-| Backend timeout không rõ kết quả | Reconcile trước khi retry | Operation tiếp tục in progress nếu còn khả năng |
-| Instance đã được thu hồi | Xử lý request lặp theo semantics API | Response phù hợp, không gọi backend tạo tác dụng phụ |
+| Missing or invalid query parameter | Do not start deletion | HTTP error per OSB contract |
+| Instance does not belong to caller | Do not disclose other instance data | Appropriate authentication/authorization error |
+| Service/plan mismatch | Do not delete | Request error per spec |
+| Bindings prohibited by policy remain | Require unbind first | Contract-compliant conflict/validation error |
+| Instance is updating | Do not run two conflicting operations | State error or retry per policy |
+| Transient backend error | Retry with backoff if operation is async | Operation stays in progress |
+| Permanent backend error | Persist sanitized error, keep state needing attention | Operation failed |
+| Backend timeout with unknown outcome | Reconcile before retrying | Operation stays in progress while recoverable |
+| Instance already deprovisioned | Handle duplicate request per API semantics | Appropriate response, do not call backend with side effects |
 
-Không tự chọn HTTP status theo cảm tính. Các trường hợp instance không tồn tại, service/plan không hợp lệ, request chưa đủ điều kiện và thao tác async không được chấp nhận có quy tắc riêng trong OSB API version. Hãy ánh xạ exception nội bộ sang status/error response tại adapter của framework.
+Do not pick HTTP status codes arbitrarily. Cases such as non-existent instances, invalid service/plan, unmet preconditions, and unaccepted async operations have specific rules in each OSB API version. Map internal exceptions to status/error responses at the framework adapter.
 
-Thông báo lỗi không nên chứa SQL, stack trace, backend token, endpoint quản trị hoặc credential. Có thể trả error code và mô tả an toàn, đồng thời ghi trace ID để đội vận hành tra cứu.
+Error messages should not expose SQL, stack traces, backend tokens, admin endpoints, or credentials. You can return an error code and a safe description while logging a trace ID for operators to look up.
 
-## 13. Xóa tài nguyên phụ thuộc và dữ liệu
+## 13. Deleting dependent resources and data
 
-Một instance có thể tạo ra nhiều tài nguyên:
+An instance may create multiple resources:
 
-- Database hoặc cluster.
-- Volume, snapshot và backup policy.
-- Network rule, security group hoặc endpoint.
-- Credential, user, role và binding.
-- Secret, config và metadata do broker tạo.
-- Custom resource trong Kubernetes.
+- Database or cluster.
+- Volumes, snapshots, and backup policies.
+- Network rules, security groups, or endpoints.
+- Credentials, users, roles, and bindings.
+- Secrets, configs, and metadata created by the broker.
+- Custom resources in Kubernetes.
 
-Broker cần xác định ownership của từng tài nguyên và thứ tự thu hồi. Ví dụ, thu hồi credential/binding trước, dừng workload nếu cần, xóa database hoặc cluster, rồi dọn các resource phụ thuộc. Thứ tự cụ thể tùy backend; không xóa network hoặc secret dùng chung cho instance khác.
+The broker must establish ownership of each resource and the reclamation order. For instance, revoke credentials/bindings first, stop workloads if necessary, delete the database or cluster, and then clean up dependent resources. The exact order depends on the backend; do not delete networks or secrets shared with other instances.
 
-### Backup và retention
+### Backups and retention
 
-Deprovision không nhất thiết có nghĩa xóa mọi bản backup ngay lập tức. Chính sách có thể yêu cầu giữ backup trong một khoảng thời gian, hỗ trợ khôi phục hoặc tuân thủ retention. Broker phải phân biệt:
+Deprovision does not necessarily mean deleting every backup immediately. Policies may require retaining backups for a period to support recovery or compliance retention. The broker must distinguish:
 
-- Tài nguyên đang chạy cần xóa.
-- Backup được giữ theo retention policy.
-- Snapshot phải xóa theo yêu cầu hoặc chính sách.
-- Metadata audit cần giữ theo thời hạn.
-- Secret/credential phải thu hồi ngay khi không còn cần.
+- Active running resources that must be deleted.
+- Backups retained under a retention policy.
+- Snapshots that must be deleted per request or policy.
+- Audit metadata that must be kept for a retention period.
+- Secrets/credentials that must be revoked as soon as they are no longer needed.
 
-Không dùng thao tác deprovision để xóa dữ liệu dùng chung hoặc vi phạm chính sách retention. Cần công bố rõ hành vi backup sau khi xóa service instance.
+Do not use deprovision to delete shared data or violate retention policies. Clearly document backup behavior after service instance deletion.
 
-## 14. Bảo mật trong deleteServiceInstance()
+## 14. Security in deleteServiceInstance()
 
-Deprovision là thao tác phá hủy tài nguyên, do đó kiểm soát quyền cần chặt chẽ:
+Deprovision is a destructive resource operation, so access control must be strict:
 
-- Xác thực platform qua TLS và credential đã đăng ký.
-- Phân giải tenant ownership từ instance record đã xác minh.
-- Kiểm tra service ID/plan ID và caller scope trước khi xóa.
-- Không dùng instance ID làm bí mật hoặc token quyền.
-- Backend credential chỉ có quyền xóa tài nguyên thuộc phạm vi broker quản lý.
-- Không nhận backend resource ID tùy ý từ request để xóa trực tiếp.
-- Audit ai yêu cầu xóa, instance nào, operation ID và kết quả.
-- Giới hạn quyền retry hoặc force cleanup cho thao tác quản trị.
-- Không ghi secret vào log hoặc error response.
+- Authenticate the platform over TLS and registered credentials.
+- Resolve tenant ownership from the verified instance record.
+- Validate service ID/plan ID and caller scope before deletion.
+- Do not treat the instance ID as a secret or authorization token.
+- Backend credentials must only have permission to delete resources within the broker's managed scope.
+- Do not accept arbitrary backend resource IDs from requests for direct deletion.
+- Audit who requested deletion, which instance, the operation ID, and the result.
+- Restrict retry or force cleanup permissions to administrative operations.
+- Do not write secrets into logs or error responses.
 
-Nếu broker hỗ trợ force deprovision để dọn tài nguyên bị kẹt, đó phải là chức năng quản trị riêng với xác thực, phân quyền và audit, không phải hành vi mặc định của request DELETE từ platform.
+If the broker supports force deprovision to clean up stuck resources, it must be a dedicated administrative function with authentication, authorization, and auditing—not the default behavior of platform DELETE requests.
 
-## 15. Ví dụ adapter backend
+## 15. Backend adapter example
 
-Có thể định nghĩa interface để tách logic OSB khỏi nhà cung cấp:
+An interface can be defined to decouple OSB logic from the provider:
 
 ~~~java
 public interface ServiceInstanceDeprovisioner {
@@ -465,7 +465,7 @@ public interface ServiceInstanceDeprovisioner {
 }
 ~~~
 
-Một adapter Kubernetes có thể xóa custom resource do operator quản lý:
+A Kubernetes adapter might delete an operator-managed custom resource:
 
 ~~~java
 public Mono<BackendDeleteResult> delete(
@@ -480,66 +480,65 @@ public Mono<BackendDeleteResult> delete(
 }
 ~~~
 
-Đây là pseudocode; API client và kiểu resource cụ thể phụ thuộc Kubernetes client/operator. Xóa custom resource có thể chỉ khởi động quá trình finalizer cleanup, chưa chứng minh mọi tài nguyên đã biến mất. Worker cần poll resource hoặc theo dõi trạng thái operator trước khi đánh dấu instance hoàn tất.
+This is pseudocode; specific client APIs and resource types depend on the Kubernetes client/operator. Deleting a custom resource may only initiate finalizer cleanup rather than proving all resources are gone. The worker must poll the resource or watch operator status before marking the instance complete.
 
-Với managed database, adapter gọi API provider và kiểm tra operation/resource state. Adapter không nên trả thành công chỉ vì HTTP DELETE được chấp nhận nếu provider còn đang xóa cluster.
+For managed databases, the adapter calls the provider API and checks operation/resource state. The adapter should not return success merely because HTTP DELETE was accepted if the provider is still tearing down the cluster.
 
-## 16. Kiểm thử deleteServiceInstance()
+## 16. Testing deleteServiceInstance()
 
-Bộ kiểm thử nên bao gồm request model, response mapping, state transition, idempotency và backend behavior.
+The test suite should cover the request model, response mapping, state transitions, idempotency, and backend behavior.
 
-| Trường hợp | Input/trạng thái | Kết quả mong đợi |
+| Case | Input/state | Expected result |
 |---|---|---|
-| Xóa đồng bộ thành công | Instance active, backend xóa ngay | Response 200, instance deprovisioned |
-| Xóa bất đồng bộ | Backend cần thời gian, accepts incomplete true | Response 202 với operation token |
-| Async không được chấp nhận | Backend cần thời gian, accepts incomplete false | Lỗi theo OSB API, không trả accepted giả |
-| Instance không tồn tại | ID không có trong phạm vi | Status theo contract, không gọi backend |
-| Service ID sai | Query service ID khác bản ghi | Từ chối, instance không đổi |
-| Plan ID sai | Query plan ID khác bản ghi | Từ chối, instance không đổi |
-| Còn binding | Binding active và policy yêu cầu unbind trước | Không xóa instance |
-| Update đang chạy | Instance state updating | Không chạy deprovision song song |
-| DELETE lặp | Instance đang deprovisioning | Trả operation hiện tại, không enqueue trùng |
-| DELETE sau thành công | Instance đã deprovisioned | Xử lý idempotent theo contract |
-| Backend timeout | Kết quả xóa chưa rõ | Reconcile trước khi retry |
-| Worker crash | Backend xóa xong, state chưa cập nhật | Retry/lookup xác nhận không xóa nhầm |
-| Backend lỗi permanent | Permission denied hoặc policy block | Operation failed, lỗi đã lọc |
-| Resource phụ thuộc | Có volume, backup, secret | Cleanup đúng ownership và retention |
-| Caller sai tenant | Dùng ID của tenant khác | Không truy cập hoặc xóa tài nguyên |
-| Request đồng thời | Hai DELETE cùng instance | Một operation có hiệu lực, request kia replay |
+| Successful synchronous delete | Instance active, backend deletes immediately | 200 response, instance deprovisioned |
+| Asynchronous delete | Backend takes time, accepts incomplete true | 202 response with operation token |
+| Async not accepted | Backend takes time, accepts incomplete false | Error per OSB API, no fake accepted response |
+| Instance does not exist | ID not in scope | Status per contract, backend not called |
+| Wrong service ID | Query service ID differs from record | Rejected, instance unchanged |
+| Wrong plan ID | Query plan ID differs from record | Rejected, instance unchanged |
+| Bindings remain | Active bindings and policy requires unbind first | Instance not deleted |
+| Update in progress | Instance state updating | Deprovision does not run concurrently |
+| Duplicate DELETE | Instance is deprovisioning | Returns current operation, does not enqueue duplicate |
+| DELETE after success | Instance already deprovisioned | Idempotent handling per contract |
+| Backend timeout | Deletion outcome unknown | Reconciles before retrying |
+| Worker crash | Backend deleted, state not yet updated | Retry/lookup confirms without mis-deleting |
+| Permanent backend error | Permission denied or policy block | Operation failed, sanitized error |
+| Dependent resources | Volumes, backups, secrets exist | Cleanup follows ownership and retention |
+| Wrong tenant caller | Uses another tenant's ID | Cannot access or delete resources |
+| Concurrent requests | Two DELETEs for same instance | One active operation, other replays |
 
-Nên kiểm thử repository/transaction bằng database thật hoặc Testcontainers để xác minh lock và optimistic version. Với backend adapter, dùng fake server có thể mô phỏng DELETE thành công nhưng response mất, trả 404 khi retry hoặc giữ resource ở trạng thái terminating để kiểm tra reconciliation.
+Repository/transaction tests should run against a real database or Testcontainers to verify locks and optimistic versioning. For backend adapters, a fake server can simulate a successful DELETE whose response is lost, returning 404 on retry, or holding resources in a terminating state to verify reconciliation.
 
-## 17. Những lỗi thiết kế thường gặp
+## 17. Common design mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 |---|---|---|
-| Xóa database record trước backend | Mất thông tin để retry hoặc đối soát | Giữ instance ở DEPROVISIONING cho đến khi xác nhận |
-| Chỉ gửi HTTP DELETE rồi trả thành công | Backend có thể vẫn đang xóa | Theo dõi trạng thái backend |
-| Không kiểm tra service/plan ID | Request sai có thể xóa instance | Đối chiếu với metadata đã lưu |
-| Xóa instance khi binding còn hiệu lực | Consumer mất quyền đột ngột, credential có thể còn sót | Kiểm tra và thu hồi binding |
-| Cho update và deprovision chạy đồng thời | Worker có thể tạo lại hoặc sửa tài nguyên đang xóa | Khóa lifecycle và kiểm tra operation |
-| Tạo operation mới cho mỗi retry | Nhiều worker cùng xóa hoặc cleanup lặp | Replay operation theo instance/generation |
-| Coi timeout là thất bại chắc chắn | Retry có thể đụng trạng thái không xác định | Reconcile trước khi thực thi lại |
-| Xóa backup bất kể retention | Mất khả năng phục hồi hoặc vi phạm policy | Áp dụng retention riêng |
-| Dùng backend ID do caller gửi | Có thể xóa tài nguyên ngoài phạm vi | Chỉ dùng resource reference đã lưu |
-| Đánh dấu deleted ngay khi accepted | Platform tưởng tài nguyên đã biến mất | Tách DEPROVISIONING và DEPROVISIONED |
+| Deleting database record before backend | Loss of information to retry or reconcile | Keep instance in DEPROVISIONING until confirmed |
+| Sending HTTP DELETE and immediately returning success | Backend may still be deleting | Track backend state |
+| Skipping service/plan ID checks | Wrong request could delete an instance | Cross-check against stored metadata |
+| Deleting instance while bindings are active | Consumers abruptly lose access, credentials may linger | Check and revoke bindings |
+| Letting update and deprovision run concurrently | Worker may recreate or modify a resource being deleted | Lock lifecycle and check active operations |
+| Creating a new operation on every retry | Multiple workers deleting or duplicate cleanup | Replay operation per instance/generation |
+| Treating timeouts as definite failures | Retries can hit indeterminate state | Reconcile before re-executing |
+| Deleting backups regardless of retention | Loss of recovery capability or policy violation | Apply separate retention handling |
+| Using caller-supplied backend IDs | Could delete out-of-scope resources | Only use stored resource references |
+| Marking deleted immediately upon accepted | Platform thinks resources are already gone | Separate DEPROVISIONING and DEPROVISIONED |
 
-## 18. Nguyên tắc cần ghi nhớ
+## 18. Principles to remember
 
-**deleteServiceInstance()** là adapter của thao tác deprovision trong OSB API. Nó tiếp nhận request đã được framework ánh xạ, chuyển sang domain command, xác minh instance và ownership, kiểm tra trạng thái cùng binding, điều phối backend và trả response đúng với kết quả đồng bộ hoặc bất đồng bộ.
+**deleteServiceInstance()** is the adapter for the deprovision operation in the OSB API. It receives the framework-mapped request, converts it into a domain command, verifies the instance and ownership, checks state and bindings, coordinates the backend, and returns a response matching the synchronous or asynchronous outcome.
 
-Khi triển khai trong Spring Cloud Service Broker, hãy giữ các nguyên tắc sau:
+When implementing in Spring Cloud Service Broker, keep these principles in mind:
 
-- Lấy instance ID từ path và service/plan ID từ query; đối chiếu với dữ liệu đã lưu.
-- Xác thực platform và tenant ownership trước khi thu hồi.
-- Phân biệt unbind với deprovision; xử lý binding còn tồn tại theo policy.
-- Không chạy deprovision song song với provision/update đang hoạt động.
-- Lưu trạng thái DEPROVISIONING, operation và outbox trước công việc dài.
-- Trả 200 khi xóa đã hoàn tất; trả 202 cùng operation token khi async được chấp nhận.
-- Dùng idempotency key và reconciliation để xử lý DELETE lặp hoặc timeout.
-- Chỉ đánh dấu DEPROVISIONED khi backend đã được xác nhận.
-- Giữ backup/audit theo retention và thu hồi credential đúng thứ tự.
-- Ánh xạ lỗi nội bộ sang HTTP response theo đúng OSB API version.
+- Extract the instance ID from the path and service/plan IDs from the query; cross-check them against stored data.
+- Authenticate the platform and verify tenant ownership before reclaiming.
+- Distinguish unbind from deprovision; handle remaining bindings according to policy.
+- Never run deprovision concurrently with an active provision/update.
+- Persist DEPROVISIONING state, the operation, and the outbox event before long-running work.
+- Return 200 when deletion completes; return 202 with an operation token when async is accepted.
+- Use idempotency keys and reconciliation to handle duplicate DELETEs or timeouts.
+- Mark DEPROVISIONED only after backend confirmation.
+- Retain backups/audits per retention rules and revoke credentials in the proper order.
+- Map internal errors to HTTP responses matching the exact OSB API version.
 
-Với cách tổ chức này, broker có thể thu hồi tài nguyên an toàn, phản hồi đúng cho platform, tiếp tục xử lý sau timeout và giữ state store nhất quán với hạ tầng thực tế.
-
+With this organization, the broker can safely reclaim resources, respond accurately to the platform, recover after timeouts, and keep the state store consistent with actual infrastructure.

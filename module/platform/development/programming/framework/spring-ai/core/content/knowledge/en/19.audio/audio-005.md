@@ -1,20 +1,20 @@
-# Chuyển văn bản thành giọng nói bằng Speech API
+# Converting Text to Speech with the Speech API
 
-Một ứng dụng Spring Boot có thể tạo nội dung bằng LLM rồi đọc nội dung đó thành giọng nói để người dùng nghe trên web hoặc thiết bị di động. Spring AI cung cấp API Text-to-Speech (TTS) dùng chung để chuyển văn bản thành dữ liệu âm thanh. Với OpenAI Speech API, ứng dụng có thể chọn model, giọng đọc, định dạng file, tốc độ và chỉ dẫn về cách thể hiện giọng nói; cũng có thể phát audio theo luồng để người nghe bắt đầu sớm hơn khi toàn bộ file chưa được tạo xong.
+A Spring Boot application can generate content with an LLM and then read that content aloud so users can listen on the web or on mobile devices. Spring AI provides a common Text-to-Speech (TTS) API for converting text into audio data. With the OpenAI Speech API, applications can select the model, voice, file format, speed, and speaking style instructions; they can also stream audio so listeners start hearing playback sooner before the entire file finishes generating.
 
-Trong Spring AI 2.1, API dùng chung là `TextToSpeechModel`, `StreamingTextToSpeechModel`, `TextToSpeechPrompt` và `TextToSpeechResponse`. Các lớp cũ như `SpeechModel`, `SpeechPrompt` và `SpeechResponse` thuộc package OpenAI đã bị loại bỏ. Khi viết ứng dụng mới, nên phụ thuộc vào interface TTS dùng chung nếu không cần tính năng riêng của provider.
+In Spring AI 2.1, the common APIs are `TextToSpeechModel`, `StreamingTextToSpeechModel`, `TextToSpeechPrompt`, and `TextToSpeechResponse`. Older OpenAI-package classes such as `SpeechModel`, `SpeechPrompt`, and `SpeechResponse` have been removed. When writing new applications, depend on the common TTS interfaces unless provider-specific features are required.
 
-## 1. Text-to-Speech là gì?
+## 1. What Is Text-to-Speech?
 
-Text-to-Speech chuyển một chuỗi văn bản thành tín hiệu âm thanh tổng hợp. Ví dụ, ứng dụng có thể đọc thông báo đơn hàng, hướng dẫn sử dụng, nội dung bài học hoặc câu trả lời của trợ lý AI.
+Text-to-Speech converts a text string into a synthesized audio signal. For example, an application can read order notifications, user guides, lesson content, or AI assistant replies aloud.
 
-Luồng cơ bản:
+Basic flow:
 
 ```text
-Văn bản đầu vào
+Input text
       |
       v
-Kiểm tra nội dung, độ dài và quyền sử dụng
+Validate content, length, and usage permissions
       |
       v
 TextToSpeechPrompt + options
@@ -26,25 +26,25 @@ TextToSpeechModel / Speech API
 Audio bytes + metadata
       |
       v
-Trả file hoặc stream cho client
+Return file or stream to client
 ```
 
-TTS khác với Speech-to-Text (STT): STT nhận âm thanh và tạo văn bản; TTS nhận văn bản và tạo âm thanh. TTS cũng khác với audio input của chat model, nơi model nghe hoặc phân tích nội dung ghi âm.
+TTS differs from Speech-to-Text (STT): STT takes audio and produces text; TTS takes text and produces audio. TTS also differs from chat model audio input, where the model listens to or analyzes recorded audio content.
 
-Các thành phần trong Spring AI:
+Components in Spring AI:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| `TextToSpeechModel` | Gọi TTS đồng bộ và trả kết quả âm thanh |
-| `StreamingTextToSpeechModel` | Phát kết quả âm thanh theo từng chunk |
-| `TextToSpeechPrompt` | Đóng gói văn bản cùng tùy chọn TTS |
-| `TextToSpeechOptions` | Interface cho các tùy chọn có thể dùng chung giữa provider |
-| `TextToSpeechResponse` | Chứa kết quả audio và metadata |
-| `Speech` | Biểu diễn phần kết quả audio trong response của API dùng chung |
+| `TextToSpeechModel` | Calls TTS synchronously and returns the audio result |
+| `StreamingTextToSpeechModel` | Emits the audio result in chunks |
+| `TextToSpeechPrompt` | Wraps text along with TTS options |
+| `TextToSpeechOptions` | Interface for options portable across providers |
+| `TextToSpeechResponse` | Holds the audio result and metadata |
+| `Speech` | Represents an audio result item in the common API response |
 
-## 2. Thêm dependency và cấu hình OpenAI Speech API
+## 2. Adding Dependencies and Configuring the OpenAI Speech API
 
-Với Spring Boot, thêm starter OpenAI của Spring AI. Dùng Spring AI BOM để quản lý phiên bản đồng bộ giữa các module.
+With Spring Boot, add Spring AI's OpenAI starter. Use the Spring AI BOM to keep module versions aligned.
 
 Maven:
 
@@ -63,9 +63,9 @@ dependencies {
 }
 ```
 
-Ví dụ controller bên dưới dùng Jakarta Bean Validation (`@Valid`, `@NotBlank`, `@Size`). Nếu ứng dụng chưa có validation provider, thêm `spring-boot-starter-validation` vào dependency.
+The controller example below uses Jakarta Bean Validation (`@Valid`, `@NotBlank`, `@Size`). If your application does not already include a validation provider, add `spring-boot-starter-validation` to your dependencies.
 
-Khai báo API key qua biến môi trường, không commit key vào Git. Ví dụ `application.yml`:
+Provide the API key via an environment variable; never commit keys to Git. Example `application.yml`:
 
 ```yaml
 spring:
@@ -81,71 +81,71 @@ spring:
           voice: nova
           response-format: mp3
           speed: 1.0
-          instructions: "Đọc rõ ràng, thân thiện, tốc độ vừa phải."
+          instructions: "Speak clearly, warmly, at a moderate pace."
 ```
 
-`spring.ai.model.audio.speech` chọn provider được auto-configure. Với OpenAI, nhóm thuộc tính cấu hình là `spring.ai.openai.audio.speech`. Có thể dùng thuộc tính kết nối chung `spring.ai.openai.api-key`; thuộc tính riêng `spring.ai.openai.audio.speech.api-key` nếu được đặt sẽ ưu tiên cho TTS. Cách này hữu ích khi TTS và chat model cần dùng các project hoặc credential khác nhau.
+`spring.ai.model.audio.speech` selects the auto-configured provider. For OpenAI, the configuration property group is `spring.ai.openai.audio.speech`. You can use the shared connection property `spring.ai.openai.api-key`; when set, the dedicated `spring.ai.openai.audio.speech.api-key` property takes precedence for TTS. This is useful when TTS and the chat model need different projects or credentials.
 
-Một số thuộc tính quan trọng:
+Notable properties:
 
-| Thuộc tính | Ý nghĩa | Giá trị mặc định theo tài liệu OpenAI TTS của Spring AI 2.1 |
+| Property | Meaning | Default according to Spring AI 2.1 OpenAI TTS docs |
 |---|---|---|
-| `spring.ai.model.audio.speech` | Chọn auto-configuration TTS | `openai` |
-| `spring.ai.openai.audio.speech.model` | Model tổng hợp giọng nói | `gpt-4o-mini-tts` |
-| `spring.ai.openai.audio.speech.voice` | Giọng đọc | `alloy` |
-| `spring.ai.openai.audio.speech.response-format` | Định dạng audio | `mp3` |
-| `spring.ai.openai.audio.speech.speed` | Tốc độ đọc | `1.0` |
-| `spring.ai.openai.audio.speech.instructions` | Chỉ dẫn về cách thể hiện giọng | Không có |
-| `spring.ai.openai.audio.speech.api-key` | API key riêng cho TTS | Không có |
-| `spring.ai.openai.audio.speech.base-url` | Endpoint riêng cho TTS | Endpoint OpenAI mặc định |
+| `spring.ai.model.audio.speech` | Selects TTS auto-configuration | `openai` |
+| `spring.ai.openai.audio.speech.model` | Speech synthesis model | `gpt-4o-mini-tts` |
+| `spring.ai.openai.audio.speech.voice` | Speaking voice | `alloy` |
+| `spring.ai.openai.audio.speech.response-format` | Audio format | `mp3` |
+| `spring.ai.openai.audio.speech.speed` | Speaking speed | `1.0` |
+| `spring.ai.openai.audio.speech.instructions` | Instructions on vocal delivery | None |
+| `spring.ai.openai.audio.speech.api-key` | Dedicated API key for TTS | None |
+| `spring.ai.openai.audio.speech.base-url` | Dedicated endpoint for TTS | Default OpenAI endpoint |
 
-Các thuộc tính kết nối khác như `organization-id`, `project-id`, timeout và retry có thể được cấu hình theo nhu cầu. Kiểm tra tài liệu đúng phiên bản Spring AI đang dùng vì tên thuộc tính và danh sách model có thể thay đổi theo release.
+Other connection properties such as `organization-id`, `project-id`, timeouts, and retries can be configured as needed. Check the documentation for the exact Spring AI version you are using, as property names and model lists may change across releases.
 
-## 3. Chọn model, voice, định dạng và tốc độ
+## 3. Choosing Model, Voice, Format, and Speed
 
-### 3.1. Model TTS
+### 3.1. TTS Models
 
-Tài liệu OpenAI TTS của Spring AI 2.1 liệt kê các model sau:
+Spring AI 2.1 OpenAI TTS documentation lists the following models:
 
-| Model | Đặc điểm được mô tả |
+| Model | Documented characteristics |
 |---|---|
-| `gpt-4o-mini-tts` | Mặc định, tối ưu tốc độ và chi phí; hỗ trợ instructions về cách đọc |
-| `gpt-4o-tts` | Hướng đến chất lượng cao hơn |
-| `tts-1` | Model legacy, tối ưu tốc độ |
-| `tts-1-hd` | Model legacy, tối ưu chất lượng |
+| `gpt-4o-mini-tts` | Default, optimized for speed and cost; supports speaking instructions |
+| `gpt-4o-tts` | Oriented toward higher quality |
+| `tts-1` | Legacy model, optimized for speed |
+| `tts-1-hd` | Legacy model, optimized for quality |
 
-Danh sách khả dụng và quyền sử dụng phụ thuộc API, tài khoản và thời điểm. Không nên chọn model chỉ dựa trên tên; hãy kiểm tra chất lượng tiếng Việt, độ trễ, chi phí và giới hạn văn bản trên dữ liệu thực tế của ứng dụng.
+Availability and access permissions depend on the API, account, and time. Do not pick a model based solely on its name; test Vietnamese pronunciation quality, latency, cost, and text limits against your application's actual data.
 
 ### 3.2. Voice
 
-Tài liệu OpenAI liệt kê các voice như `alloy`, `echo`, `fable`, `onyx`, `nova` và `shimmer` cho các model tương ứng. Cách phát âm, sắc thái và chất lượng ngôn ngữ có thể khác nhau theo model và voice. Hãy thử một bộ câu mẫu có dấu tiếng Việt, tên riêng, số tiền, ngày tháng và thuật ngữ chuyên ngành trước khi chọn voice mặc định.
+OpenAI documentation lists voices such as `alloy`, `echo`, `fable`, `onyx`, `nova`, and `shimmer` for the corresponding models. Pronunciation, tone, and language quality can vary by model and voice. Test a sample set containing Vietnamese diacritics, proper names, monetary amounts, dates, and domain terms before choosing a default voice.
 
-Voice preset không đảm bảo mọi từ tiếng Việt được phát âm như mong muốn. Với nội dung quan trọng, cần nghe thử, chuẩn hóa cách viết số và từ viết tắt, hoặc thay thế một số từ bằng cách viết dễ đọc hơn.
+Preset voices do not guarantee every Vietnamese word will be pronounced as desired. For critical content, listen to samples, normalize how numbers and abbreviations are written, or replace certain words with easier-to-read spellings.
 
-### 3.3. Định dạng âm thanh
+### 3.3. Audio Format
 
-OpenAI Speech API trong tài liệu Spring AI hỗ trợ các định dạng `mp3`, `opus`, `aac`, `flac`, `wav` và `pcm`.
+In Spring AI documentation, the OpenAI Speech API supports `mp3`, `opus`, `aac`, `flac`, `wav`, and `pcm` formats.
 
-| Định dạng | Khi nên cân nhắc |
+| Format | When to consider |
 |---|---|
-| MP3 | Phổ biến, dễ phân phối và hỗ trợ rộng trên trình duyệt/thiết bị |
-| WAV | Phù hợp khi cần PCM có header và xử lý hậu kỳ |
-| PCM | Dùng trong pipeline âm thanh cần dữ liệu thô; ứng dụng phải biết sample format và sample rate |
-| Opus | Hiệu quả nén tốt trong các môi trường hỗ trợ codec |
-| AAC | Phù hợp một số hệ sinh thái phát media |
-| FLAC | Âm thanh nén không mất dữ liệu, thường có kích thước lớn hơn MP3 |
+| MP3 | Widely supported, easy to distribute across browsers and devices |
+| WAV | Suitable when headered PCM and post-processing are needed |
+| PCM | Used in audio pipelines needing raw samples; the application must know sample format and sample rate |
+| Opus | High compression efficiency in environments supporting the codec |
+| AAC | Suitable for certain media playback ecosystems |
+| FLAC | Lossless compressed audio, typically larger than MP3 |
 
-Định dạng được chọn phải khớp với MIME type trả về cho client. Ví dụ MP3 thường dùng `audio/mpeg`, WAV dùng `audio/wav`, FLAC dùng `audio/flac`. Với PCM thô, cần công bố chính xác sample rate, bit depth và channel theo đặc tả provider; không gắn nhãn `audio/mpeg` cho dữ liệu PCM.
+The chosen format must match the MIME type returned to the client. For example, MP3 typically uses `audio/mpeg`, WAV uses `audio/wav`, and FLAC uses `audio/flac`. For raw PCM, advertise the exact sample rate, bit depth, and channels per provider specifications; never label PCM data as `audio/mpeg`.
 
-### 3.4. Speed và instructions
+### 3.4. Speed and Instructions
 
-Theo tài liệu OpenAI TTS của Spring AI, `speed` có dải từ `0.25` (chậm nhất) đến `4.0` (nhanh nhất), mặc định `1.0`. Không nên tăng tốc quá cao với nội dung hướng dẫn hoặc học tập vì người nghe có thể khó theo dõi.
+According to Spring AI's OpenAI TTS documentation, `speed` ranges from `0.25` (slowest) to `4.0` (fastest), with a default of `1.0`. Avoid setting speed too high for instructional or educational content, as listeners may struggle to follow along.
 
-`instructions` mô tả cách thể hiện như thân thiện, trang trọng, vui vẻ, chậm rãi hoặc có khoảng ngắt tự nhiên. Thuộc tính này được hỗ trợ bởi model như `gpt-4o-mini-tts`; các model legacy `tts-1` và `tts-1-hd` bỏ qua chỉ dẫn này. Đây là điều khiển cách đọc, không phải cơ chế thay đổi nội dung văn bản.
+`instructions` describes delivery style such as friendly, formal, cheerful, slow, or with natural pauses. This property is supported by models like `gpt-4o-mini-tts`; legacy models `tts-1` and `tts-1-hd` ignore this instruction. It controls vocal delivery, not a mechanism for altering the text content.
 
-## 4. Gọi TTS qua interface dùng chung
+## 4. Calling TTS via the Common Interface
 
-Khi dùng auto-configuration, Spring AI cung cấp bean `TextToSpeechModel`. Inject interface này giúp service ít phụ thuộc provider:
+When using auto-configuration, Spring AI provides a `TextToSpeechModel` bean. Injecting this interface reduces provider coupling in your service:
 
 ```java
 import org.springframework.ai.audio.tts.TextToSpeechModel;
@@ -166,9 +166,9 @@ public class NarrationService {
 }
 ```
 
-`call(String)` dùng options mặc định của model và trả về `byte[]`. Cách này phù hợp khi ứng dụng đã cấu hình model, voice, format và speed ở `application.yml`.
+`call(String)` uses the model's default options and returns `byte[]`. This is ideal when the application has already configured model, voice, format, and speed in `application.yml`.
 
-Nếu cần đọc metadata hoặc truyền options riêng cho một request, tạo `TextToSpeechPrompt`:
+If you need to read metadata or pass per-request options, create a `TextToSpeechPrompt`:
 
 ```java
 import org.springframework.ai.audio.tts.TextToSpeechModel;
@@ -193,7 +193,7 @@ public class ConfigurableNarrationService {
                 .voice(OpenAiAudioApi.SpeechRequest.Voice.NOVA)
                 .responseFormat(OpenAiAudioApi.SpeechRequest.AudioResponseFormat.MP3)
                 .speed(1.0)
-                .instructions("Giọng đọc thân thiện, rõ ràng, ngắt nghỉ tự nhiên.")
+                .instructions("Friendly, clear voice with natural pauses.")
                 .build();
 
         var prompt = new TextToSpeechPrompt(text, options);
@@ -202,9 +202,9 @@ public class ConfigurableNarrationService {
 }
 ```
 
-`OpenAiAudioSpeechOptions` triển khai interface `TextToSpeechOptions` và bổ sung các trường riêng của OpenAI. Ví dụ này phụ thuộc OpenAI options dù service inject interface chung. Nếu muốn chuyển provider mà không đổi mã, chỉ dùng options chung và cấu hình provider ở môi trường chạy.
+`OpenAiAudioSpeechOptions` implements `TextToSpeechOptions` and adds OpenAI-specific fields. This example depends on OpenAI options even though the service injects the common interface. If you want to switch providers without code changes, stick to common options and configure the provider in the runtime environment.
 
-Lấy dữ liệu âm thanh từ response:
+Extracting audio data from the response:
 
 ```java
 TextToSpeechResponse response = textToSpeechModel.call(prompt);
@@ -212,11 +212,11 @@ byte[] audioBytes = response.getResult().getOutput();
 var metadata = response.getMetadata();
 ```
 
-`metadata` có thể khác nhau giữa provider. Không giả định mọi implementation đều trả cùng trường về request ID, rate limit hoặc usage. Kiểm tra kiểu metadata cụ thể nếu cần tính năng riêng.
+`metadata` can vary across providers. Do not assume every implementation returns identical fields for request ID, rate limits, or usage. Inspect the concrete metadata type when provider-specific features are needed.
 
-## 5. Tạo REST API trả về file âm thanh
+## 5. Creating a REST API Returning an Audio File
 
-Một endpoint TTS có thể nhận văn bản qua POST và trả về file MP3. Dùng POST giúp tránh đưa văn bản dài hoặc nội dung nhạy cảm vào query string vốn có thể xuất hiện trong access log, browser history và proxy log.
+A TTS endpoint can accept text via POST and return an MP3 file. Using POST avoids placing long text or sensitive content in query strings, which can appear in access logs, browser history, and proxy logs.
 
 ```java
 import jakarta.validation.Valid;
@@ -264,13 +264,13 @@ public class TextToSpeechController {
 }
 ```
 
-Giới hạn 8.000 ký tự chỉ là ví dụ ở tầng ứng dụng, không phải giới hạn chính thức của provider. Hãy đặt ngưỡng theo giới hạn model, ngân sách token/chi phí, timeout và mục đích sử dụng. Nếu output format có thể thay đổi theo request, controller phải xác định đúng MIME type tương ứng thay vì luôn trả `audio/mpeg`.
+The 8,000-character limit is only an application-layer example, not an official provider limit. Set thresholds according to model limits, token/cost budget, timeouts, and intended use. If the output format can vary per request, the controller must determine the matching MIME type instead of always returning `audio/mpeg`.
 
-Để trình duyệt phát trực tiếp thay vì tải xuống, có thể dùng `Content-Disposition: inline` và trả đúng `Content-Type`. Kiểm tra hỗ trợ codec trên trình duyệt và thiết bị mục tiêu.
+To let browsers play directly rather than downloading, use `Content-Disposition: inline` and return the proper `Content-Type`. Verify codec support on target browsers and devices.
 
-## 6. Streaming audio với Flux
+## 6. Streaming Audio with `Flux`
 
-Với văn bản dài hoặc ứng dụng cần phát sớm, có thể dùng `StreamingTextToSpeechModel`. `TextToSpeechModel` cũng mở rộng interface streaming, nên bean TTS dùng chung có thể gọi `.stream(...)`:
+For long text or applications needing early playback, use `StreamingTextToSpeechModel`. `TextToSpeechModel` also extends the streaming interface, so the common TTS bean can call `.stream(...)`:
 
 ```java
 import reactor.core.publisher.Flux;
@@ -292,7 +292,7 @@ public class StreamingNarrationService {
 }
 ```
 
-Nếu cần options riêng và metadata của từng phần response:
+If you need per-request options and metadata for each response chunk:
 
 ```java
 import reactor.core.publisher.Flux;
@@ -305,11 +305,11 @@ TextToSpeechPrompt prompt = new TextToSpeechPrompt(text, options);
 Flux<TextToSpeechResponse> responseStream = textToSpeechModel.stream(prompt);
 ```
 
-Trong ví dụ thứ hai, `textToSpeechModel` được inject trong service. `getOptions()` lấy cấu hình hiện tại của provider; có thể tạo một implementation `TextToSpeechOptions` phù hợp với provider nếu cần tùy chỉnh. Metadata trong từng response có thể khác nhau giữa các nhà cung cấp.
+In the second example, `textToSpeechModel` is injected into the service. `getOptions()` retrieves the provider's current configuration; you can build a provider-appropriate `TextToSpeechOptions` implementation if customization is required. Metadata in each response may vary across providers.
 
-### 6.1. REST endpoint streaming
+### 6.1. Streaming REST Endpoint
 
-Với Spring WebFlux, controller có thể trả `Flux<byte[]>` để framework ghi từng chunk ra response:
+With Spring WebFlux, a controller can return `Flux<byte[]>` so the framework writes each chunk to the response:
 
 ```java
 import reactor.core.publisher.Flux;
@@ -340,37 +340,37 @@ public class StreamingTtsController {
 }
 ```
 
-Đoạn mã minh họa endpoint MP3 và giả định ứng dụng chạy trên WebFlux. Nếu ứng dụng dùng Spring MVC, cần kiểm tra cơ chế streaming reactive tương ứng hoặc dùng WebFlux cho endpoint này. Với định dạng thay đổi theo request, có thể trả `application/octet-stream` và truyền định dạng qua header riêng, nhưng client phải biết codec để phát đúng.
+This snippet illustrates an MP3 endpoint and assumes the application runs on WebFlux. If the application uses Spring MVC, verify the corresponding reactive streaming mechanism or use WebFlux for this endpoint. For formats that vary per request, you can return `application/octet-stream` and communicate the format via a custom header, though the client must know the codec to play it properly.
 
-OpenAI implementation gửi audio theo chunked transfer encoding. Mỗi phần `byte[]` từ `OpenAiAudioSpeechModel` có kích thước tối đa khoảng 8 KB theo bộ đệm đọc nội bộ; chunk có thể nhỏ hơn. Chunk là phần liên tiếp của luồng dữ liệu, không phải các file MP3 độc lập. Client cần nối các byte theo đúng thứ tự hoặc đưa stream đến audio pipeline có khả năng xử lý định dạng liên tục.
+The OpenAI implementation streams audio using chunked transfer encoding. Each `byte[]` chunk from `OpenAiAudioSpeechModel` has a maximum size of about 8 KB per the internal read buffer; chunks may be smaller. Chunks are sequential slices of a single stream, not standalone MP3 files. The client must concatenate bytes in order or feed the stream to an audio pipeline capable of handling continuous streams.
 
-### 6.2. Backpressure và hủy stream
+### 6.2. Backpressure and Stream Cancellation
 
-Reactive stream cho phép downstream điều tiết lượng dữ liệu yêu cầu. Khi client ngắt kết nối hoặc hủy subscription, ứng dụng nên để quá trình stream được cancel để giải phóng kết nối và tài nguyên.
+Reactive streams allow downstream consumers to regulate how much data they request. When a client disconnects or cancels the subscription, the application should allow the stream to cancel to release connections and resources.
 
-Tài liệu Spring AI lưu ý OpenAI TTS streaming giữ một thread trong thời gian response; implementation dùng scheduler `boundedElastic` chuyên biệt để tránh chiếm scheduler dùng chung. Vì vậy, cần giới hạn số stream đồng thời, đặt timeout, theo dõi thời gian phát và kiểm thử tình huống client dừng giữa chừng. Không gom toàn bộ `Flux<byte[]>` vào RAM nếu mục tiêu là phát hoặc ghi file theo luồng.
+Spring AI documentation notes that OpenAI TTS streaming holds a thread for the duration of the response; the implementation uses a dedicated `boundedElastic` scheduler to avoid starving shared schedulers. Therefore, cap concurrent streams, set timeouts, monitor playback duration, and test mid-stream client disconnects. Do not buffer the entire `Flux<byte[]>` in RAM when the goal is streaming playback or streaming file writes.
 
-## 7. Chuẩn bị văn bản trước khi tổng hợp
+## 7. Preparing Text Before Synthesis
 
-Chất lượng audio phụ thuộc cả model lẫn cách viết văn bản. Một số bước tiền xử lý hữu ích:
+Audio quality depends on both the model and how text is written. Helpful preprocessing steps include:
 
-- Chuẩn hóa khoảng trắng, xuống dòng và ký tự đặc biệt.
-- Viết rõ đơn vị, ngày tháng, số tiền và mã định danh nếu cách đọc tự động dễ nhầm.
-- Mở rộng từ viết tắt quan trọng hoặc dùng cách viết phiên âm đã được kiểm thử.
-- Chia nội dung dài thành đoạn theo câu hoặc đoạn văn, giữ thứ tự khi ghép audio.
-- Giữ dấu câu để model có tín hiệu ngắt nghỉ.
-- Loại bỏ HTML, markdown syntax hoặc dữ liệu điều khiển không cần đọc.
-- Không đưa thông tin bí mật hoặc nội dung không có quyền sử dụng vào request.
+- Normalize whitespace, line breaks, and special characters.
+- Spell out units, dates, monetary amounts, and identifiers if automatic reading is ambiguous.
+- Expand important abbreviations or use tested phonetic spellings.
+- Split long content by sentence or paragraph, preserving order when concatenating audio.
+- Keep punctuation so the model receives natural pause cues.
+- Strip HTML, markdown syntax, or control data that should not be read aloud.
+- Never include confidential data or unauthorized content in requests.
 
-Không nên cắt văn bản ở vị trí bất kỳ chỉ theo số ký tự. Cắt giữa từ hoặc giữa câu có thể làm phát âm thiếu tự nhiên. Với nội dung dài, chia theo câu/đoạn, giới hạn số đoạn đang xử lý đồng thời và ghép kết quả theo đúng thứ tự. Kiểm tra giới hạn input theo tài liệu model thay vì tự đặt một giới hạn chung cho mọi provider.
+Do not split text at arbitrary positions purely by character count. Cutting mid-word or mid-sentence can produce unnatural pronunciation. For long content, split by sentence/paragraph, bound concurrent segments, and assemble results in strict order. Check input limits in the model documentation rather than hard-coding one limit across all providers.
 
-Với tiếng Việt, cần thử các trường hợp có dấu, tên riêng, số điện thoại, mã đơn, ký hiệu tiền tệ, chữ viết tắt và từ tiếng Anh xen kẽ. Nếu model đọc sai một từ quan trọng, có thể dùng một lớp từ điển phát âm hoặc thay thế có kiểm soát trước khi gửi. Giữ lại bản văn gốc để hiển thị và đối chiếu với nội dung được đọc.
+For Vietnamese, test cases with diacritics, proper names, phone numbers, order codes, currency symbols, abbreviations, and mixed English words. If the model mispronounces a critical term, apply a pronunciation dictionary or controlled substitution layer before sending. Keep the original text for display alongside the spoken content.
 
-## 8. Chuyển provider mà giữ mã nghiệp vụ
+## 8. Switching Providers Without Changing Business Logic
 
-Spring AI có API TTS dùng chung cho nhiều provider. Tài liệu 2.1 liệt kê OpenAI, ElevenLabs, Google GenAI và Qxotic jinfer (community/local). Nếu service chỉ inject `TextToSpeechModel` và dùng options chung, có thể chuyển provider bằng cấu hình mà không thay đổi phần lớn mã nghiệp vụ.
+Spring AI offers a common TTS API across multiple providers. The 2.1 documentation lists OpenAI, ElevenLabs, Google GenAI, and Qxotic jinfer (community/local). If a service only injects `TextToSpeechModel` and uses common options, you can switch providers via configuration without altering most business logic.
 
-Ví dụ cấu hình theo Spring Profiles:
+Example configuration using Spring Profiles:
 
 ```yaml
 # application-openai.yml
@@ -403,91 +403,91 @@ spring:
           voice-name: Kore
 ```
 
-Kích hoạt profile bằng `SPRING_PROFILES_ACTIVE=openai` hoặc `SPRING_PROFILES_ACTIVE=google`. Tên thuộc tính của từng provider khác nhau; ví dụ Google dùng `spring.ai.google.genai.tts`, có voice name và style prompt riêng. Không sao chép các trường OpenAI như `speed` hoặc `instructions` sang provider khác nếu provider không hỗ trợ chúng.
+Activate a profile via `SPRING_PROFILES_ACTIVE=openai` or `SPRING_PROFILES_ACTIVE=google`. Property names differ per provider; for example, Google uses `spring.ai.google.genai.tts` with its own voice names and style prompts. Do not copy OpenAI fields such as `speed` or `instructions` to another provider unless that provider supports them.
 
-### 8.1. Portable options và provider-specific options
+### 8.1. Portable Options vs. Provider-Specific Options
 
-Ưu tiên interface `TextToSpeechOptions` khi cần chuyển provider. Khi cần một tính năng riêng như voice, speed hoặc instructions của OpenAI, dùng `OpenAiAudioSpeechOptions`. Việc dùng options riêng làm tăng phụ thuộc provider và cần có nhánh cấu hình riêng nếu chuyển dịch vụ.
+Prefer the `TextToSpeechOptions` interface when portability across providers matters. When provider-specific features such as OpenAI's voice, speed, or instructions are required, use `OpenAiAudioSpeechOptions`. Using provider-specific options increases coupling and requires separate configuration branches if changing services.
 
-Nếu cùng lúc tạo nhiều bean `TextToSpeechModel`, injection theo kiểu có thể trở nên mơ hồ. Dùng `@Qualifier` hoặc một registry do ứng dụng quản lý; không chọn provider bằng tên class từ request người dùng. Provider được chọn từ cấu hình được tin cậy và chính sách của backend.
+If multiple `TextToSpeechModel` beans are registered simultaneously, injection by type becomes ambiguous. Use `@Qualifier` or an application-managed registry; never select a provider by class name from user input. Provider selection must come from trusted configuration and backend policy.
 
-## 9. Trả audio và lưu file
+## 9. Returning Audio and Storing Files
 
-Khi tạo audio để tải xuống, có thể lưu byte vào object storage hoặc file store. Cần đặt tên file do server sinh, không dùng trực tiếp tên file do client gửi. Lưu metadata như:
+When generating audio for download, bytes can be stored in object storage or a file store. Use server-generated filenames; never use client-supplied filenames directly. Store metadata such as:
 
-- ID nội dung hoặc request.
-- Provider, model, voice và format.
-- Phiên bản văn bản đầu vào hoặc content hash.
-- Thời điểm tạo và trạng thái tổng hợp.
-- Kích thước file và MIME type.
-- Chính sách hết hạn hoặc xóa.
+- Content or request ID.
+- Provider, model, voice, and format.
+- Input text version or content hash.
+- Creation timestamp and synthesis status.
+- File size and MIME type.
+- Expiration or deletion policy.
 
-Nếu cache audio để giảm chi phí, cache key cần bao gồm nội dung đã chuẩn hóa, model, voice, format, speed, instructions và provider. Cùng một văn bản nhưng khác voice hoặc speed sẽ tạo audio khác nhau. Không cache nội dung nhạy cảm trong vùng dùng chung giữa người dùng hoặc tenant.
+If caching audio to reduce cost, the cache key must include normalized content, model, voice, format, speed, instructions, and provider. The same text with a different voice or speed produces different audio. Never cache sensitive content in a pool shared across users or tenants.
 
-Với audio trả về qua HTTP, cấu hình đúng `Content-Type`, `Content-Disposition`, cache policy và quyền truy cập. Nếu audio có thông tin riêng tư, cân nhắc `Cache-Control: no-store`; nếu nội dung công khai và được phép cache, đặt thời hạn rõ ràng.
+For audio returned over HTTP, set accurate `Content-Type`, `Content-Disposition`, caching policy, and access controls. If audio contains private information, consider `Cache-Control: no-store`; if content is public and cacheable, set an explicit expiration window.
 
-## 10. Bảo mật, quyền riêng tư và quyền sử dụng giọng nói
+## 10. Security, Privacy, and Voice Usage Rights
 
-TTS có thể tổng hợp văn bản do người dùng nhập hoặc do LLM tạo. Nội dung được đọc ra vẫn có thể chứa thông tin cá nhân, bí mật doanh nghiệp hoặc nội dung gây hại. Trước khi gọi provider:
+TTS can synthesize user-entered text or LLM-generated output. Spoken content may still contain personal data, trade secrets, or harmful material. Before calling a provider:
 
-1. Xác thực người dùng và kiểm tra quyền dùng chức năng TTS.
-2. Giới hạn độ dài văn bản, tốc độ gọi và chi phí theo user/tenant.
-3. Không đưa API key vào request body hoặc log.
-4. Xem xét dữ liệu nhạy cảm trước khi gửi ra provider bên ngoài.
-5. Không lưu audio lâu hơn thời hạn nghiệp vụ yêu cầu.
-6. Không ghi raw audio hoặc văn bản nhạy cảm vào log mặc định.
-7. Dùng giọng đọc theo điều khoản và quyền sử dụng của provider.
+1. Authenticate users and check authorization to use the TTS feature.
+2. Cap text length, request rate, and cost per user/tenant.
+3. Never place API keys in request bodies or logs.
+4. Review sensitive data before sending it to an external provider.
+5. Do not retain audio longer than required by business needs.
+6. Never write raw audio or sensitive text to default logs.
+7. Use voices in compliance with the provider's terms and usage rights.
 
-Nếu một provider cung cấp tính năng voice cloning hoặc giọng tùy chỉnh, chỉ dùng mẫu giọng khi có sự cho phép rõ ràng và đáp ứng quy trình xác minh/consent của dịch vụ. Không dùng TTS để giả mạo một cá nhân, tạo lời nói khiến người nghe tin rằng người đó đã phát biểu, hoặc che giấu việc nội dung là âm thanh tổng hợp. Với các tình huống có nguy cơ nhầm lẫn, cần thông báo phù hợp rằng audio được tạo bằng AI.
+If a provider offers voice cloning or custom voices, use voice samples only with explicit permission and after completing the service's verification/consent process. Never use TTS to impersonate an individual, fabricate speech to make listeners believe that person spoke it, or conceal that audio is synthesized. Where confusion is possible, clearly disclose that the audio is AI-generated.
 
-## 11. Xử lý lỗi và giới hạn dịch vụ
+## 11. Error Handling and Service Limits
 
-| Lỗi/tình huống | Nguyên nhân có thể | Cách xử lý |
+| Error/situation | Possible Cause | Resolution |
 |---|---|---|
-| 401 Unauthorized | API key thiếu, sai hoặc bị thu hồi | Kiểm tra secret ở runtime và quyền tài khoản; không retry vô hạn |
-| 403 Forbidden | Project/model không được cấp quyền | Kiểm tra quyền model, project và chính sách provider |
-| 400 Bad Request | Văn bản, voice, model hoặc options không hợp lệ | Kiểm tra request và tham số theo model đang chọn |
-| 429 Rate limit | Vượt RPM, concurrency hoặc quota | Rate limit ở ứng dụng, queue và backoff có giới hạn |
-| 5xx/timeout | Provider hoặc mạng tạm thời gặp sự cố | Retry có giới hạn nếu request an toàn; đặt timeout và circuit breaker |
-| Đầu ra rỗng hoặc không phát được | Format/MIME không khớp hoặc dữ liệu audio bị cắt | Kiểm tra response bytes, format và header HTTP |
-| Phát âm sai | Từ viết tắt, số hoặc tên riêng khó đọc | Chuẩn hóa văn bản, thử voice/model khác và đánh giá bằng người nghe |
-| Stream bị ngắt | Client disconnect, timeout hoặc kết nối provider bị đóng | Xử lý cancel, log trạng thái và cho phép client yêu cầu lại nếu phù hợp |
+| 401 Unauthorized | Missing, invalid, or revoked API key | Check runtime secrets and account permissions; do not retry indefinitely |
+| 403 Forbidden | Project/model not authorized | Check model permissions, project settings, and provider policies |
+| 400 Bad Request | Invalid text, voice, model, or options | Validate request and parameters against the selected model |
+| 429 Rate limit | Exceeded RPM, concurrency, or quota | Rate-limit in the application, queue, and use bounded backoff |
+| 5xx/timeout | Temporary provider or network failure | Retry with bounds if safe; set timeouts and circuit breakers |
+| Empty or unplayable output | Format/MIME mismatch or truncated audio data | Inspect response bytes, format, and HTTP headers |
+| Mispronunciation | Difficult abbreviations, numbers, or proper nouns | Normalize text, try another voice/model, and evaluate with human listeners |
+| Interrupted stream | Client disconnect, timeout, or provider closed connection | Handle cancellation, log status, and allow clients to re-request when appropriate |
 
-Không retry lỗi tham số hoặc quyền truy cập bằng cùng request. Với lỗi tạm thời, dùng số lần retry nhỏ, exponential backoff và jitter; tôn trọng `Retry-After` nếu provider gửi. Nếu client đã nhận một phần audio rồi stream thất bại, không thể mặc định phát lại từ đầu mà không bị lặp; cần thiết kế resume hoặc yêu cầu tạo lại toàn bộ file tùy use case.
+Do not retry parameter or authorization errors with the same request. For transient errors, use a small retry limit, exponential backoff, and jitter; honor `Retry-After` if sent by the provider. If a client has already received partial audio and the stream fails, replaying from the start by default would duplicate playback; design resume support or re-generate the full file depending on the use case.
 
-## 12. Kiểm thử chất lượng TTS
+## 12. Testing TTS Quality
 
-Unit test nên kiểm tra logic ứng dụng mà không gọi API thật. Có thể mock `TextToSpeechModel` để xác nhận văn bản được gửi đúng, response bytes được trả với MIME type phù hợp và lỗi được chuyển thành trạng thái HTTP có kiểm soát.
+Unit tests should verify application logic without calling live APIs. Mock `TextToSpeechModel` to verify the expected text is sent, response bytes are returned with the proper MIME type, and errors map to controlled HTTP statuses.
 
-Các kiểm tra cần có:
+Checks to include:
 
-- Văn bản rỗng hoặc vượt giới hạn bị từ chối trước khi gọi model.
-- Đúng văn bản đã chuẩn hóa được truyền đến `TextToSpeechModel`.
-- Response MP3 được trả với `audio/mpeg` và WAV với `audio/wav`.
-- Provider exception được ánh xạ phù hợp, không trả stack trace cho client.
-- Stream được hủy khi client ngắt kết nối.
-- Nhiều request đồng thời không vượt giới hạn tài nguyên đã cấu hình.
-- Secret và nội dung nhạy cảm không xuất hiện trong log.
+- Empty or oversized text is rejected before calling the model.
+- Properly normalized text is passed to `TextToSpeechModel`.
+- MP3 responses are returned with `audio/mpeg` and WAV with `audio/wav`.
+- Provider exceptions are mapped safely without exposing stack traces to clients.
+- Streams are cancelled when clients disconnect.
+- Concurrent requests stay within configured resource limits.
+- Secrets and sensitive content never appear in logs.
 
-Kiểm thử chất lượng giọng đọc cần có bước nghe hoặc đánh giá con người. Tạo tập văn bản đại diện gồm tiếng Việt có dấu, tên riêng, số, ngày tháng, từ viết tắt, câu dài, dấu câu và thuật ngữ nghiệp vụ. Đánh giá:
+Voice quality testing requires human listening or evaluation. Build a representative text suite including Vietnamese diacritics, proper names, numbers, dates, abbreviations, long sentences, punctuation, and business terms. Evaluate:
 
-- Phát âm đúng và dễ hiểu.
-- Ngắt nghỉ tự nhiên.
-- Tốc độ và âm lượng phù hợp.
-- Không bỏ sót hoặc lặp câu.
-- Chất lượng ổn định giữa các lần tổng hợp.
-- Độ trễ đến chunk đầu tiên và thời gian hoàn tất.
+- Accurate and intelligible pronunciation.
+- Natural pacing and pauses.
+- Appropriate speed and volume.
+- No skipped or repeated sentences.
+- Consistent quality across synthesis runs.
+- Time to first chunk and total completion time.
 
-Đầu ra TTS có thể khác nhau giữa model, voice và thời điểm. Lưu lại model/voice/options cùng bản văn đầu vào để so sánh. Không chỉ kiểm tra rằng API trả HTTP 200; một file có thể hợp lệ về kỹ thuật nhưng phát âm không phù hợp.
+TTS output can vary by model, voice, and time. Record the model/voice/options alongside input text for comparison. Do not merely assert that the API returns HTTP 200; a file can be technically valid yet sound unacceptable.
 
-## 13. Ví dụ ứng dụng: đọc thông báo đơn hàng
+## 13. Example Application: Reading Order Notifications
 
-Một cửa hàng muốn cung cấp nút “Nghe thông báo” cho khách hàng. Backend kiểm tra khách có quyền xem đơn hàng, tạo văn bản từ trạng thái đã xác minh, sau đó gọi TTS:
+A store wants to offer a "Listen to notification" button for customers. The backend verifies the customer is authorized to view the order, builds text from verified state, and then calls TTS:
 
 ```java
 public String buildOrderMessage(Order order) {
-    return "Đơn hàng " + order.getCode()
-            + " đã được xác nhận. Dự kiến giao hàng vào ngày "
+    return "Order " + order.getCode()
+            + " has been confirmed. Expected delivery date is "
             + order.getExpectedDeliveryDate() + ".";
 }
 
@@ -497,32 +497,32 @@ public byte[] createOrderAudio(Order order) {
 }
 ```
 
-Đoạn mã minh họa giả định `Order` đã được tải từ repository sau khi kiểm tra quyền sở hữu. Không nhận `orderCode` rồi truy xuất dữ liệu mà bỏ qua authorization. Nếu ngày giao hàng chưa được xác nhận, không tạo câu khẳng định; hãy điều chỉnh nội dung thành thông báo chưa có ngày dự kiến.
+This illustrative snippet assumes `Order` was loaded from the repository after an ownership check. Never accept an `orderCode` and fetch data while bypassing authorization. If the delivery date is not yet confirmed, do not generate a definitive statement; adjust the text to indicate no estimated date is available yet.
 
-## 14. Checklist trước khi đưa TTS vào production
+## 14. Production Readiness Checklist
 
-- [ ] Đã thêm đúng starter và quản lý phiên bản bằng Spring AI BOM.
-- [ ] Đã dùng `TextToSpeechModel` và `TextToSpeechPrompt` của API dùng chung.
-- [ ] Đã cấu hình provider, model, voice, format và speed phù hợp.
-- [ ] Đã đưa API key vào secret manager hoặc biến môi trường.
-- [ ] Đã xác minh MIME type và codec khớp với byte audio trả về.
-- [ ] Đã giới hạn độ dài văn bản, số request và concurrency.
-- [ ] Đã kiểm thử cách phát âm tiếng Việt, số, tên riêng và thuật ngữ.
-- [ ] Đã quyết định dùng response đầy đủ hay streaming theo trải nghiệm người dùng.
-- [ ] Đã xử lý timeout, rate limit, retry và client cancellation.
-- [ ] Đã cấu hình cache, retention và xóa audio phù hợp.
-- [ ] Đã bảo vệ văn bản đầu vào, audio output và log.
-- [ ] Đã kiểm tra quyền sử dụng voice và consent nếu dùng giọng tùy chỉnh.
-- [ ] Đã kiểm thử chất lượng nghe thực tế, không chỉ kiểm tra HTTP status.
-- [ ] Đã theo dõi latency, chi phí, lỗi và tỷ lệ stream bị hủy.
+- [ ] Added the right starter and managed versions via the Spring AI BOM.
+- [ ] Used `TextToSpeechModel` and `TextToSpeechPrompt` from the common API.
+- [ ] Configured appropriate provider, model, voice, format, and speed.
+- [ ] Stored API keys in a secret manager or environment variables.
+- [ ] Verified MIME type and codec match the returned audio bytes.
+- [ ] Bounded text length, request rates, and concurrency.
+- [ ] Tested pronunciation for Vietnamese, numbers, proper names, and terminology.
+- [ ] Decided between full response and streaming based on user experience.
+- [ ] Handled timeouts, rate limits, retries, and client cancellation.
+- [ ] Configured appropriate caching, retention, and audio deletion.
+- [ ] Protected input text, audio output, and logs.
+- [ ] Verified voice usage rights and consent if using custom voices.
+- [ ] Tested actual listening quality rather than checking HTTP status alone.
+- [ ] Monitored latency, cost, errors, and stream cancellation rates.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI Reference – Text-to-Speech API](https://docs.spring.io/spring-ai/reference/api/audio/speech.html)
 - [Spring AI Reference – OpenAI Text-to-Speech](https://docs.spring.io/spring-ai/reference/api/audio/speech/openai-speech.html)
 - [Spring AI Reference – Google GenAI Text-to-Speech](https://docs.spring.io/spring-ai/reference/api/audio/speech/google-genai-speech.html)
 - [Spring AI Upgrade Notes – Text-to-Speech API migration](https://docs.spring.io/spring-ai/reference/upgrade-notes.html)
 
-## Kết luận
+## Conclusion
 
-Spring AI 2.1 cung cấp API TTS dùng chung để chuyển văn bản thành audio qua `TextToSpeechModel`, với `TextToSpeechPrompt` khi cần options và `StreamingTextToSpeechModel` khi cần phát theo chunk. OpenAI Speech API cho phép chọn model, voice, format, speed và instructions; cấu hình được đặt qua `spring.ai.openai.audio.speech`. Hãy xác thực và giới hạn văn bản đầu vào, trả đúng MIME type, quản lý stream và tài nguyên, bảo vệ dữ liệu cùng quyền sử dụng giọng nói, rồi đánh giá chất lượng bằng các câu mẫu thực tế trước khi triển khai.
+Spring AI 2.1 provides a common TTS API to convert text into audio via `TextToSpeechModel`, using `TextToSpeechPrompt` when options are needed and `StreamingTextToSpeechModel` for chunked streaming. The OpenAI Speech API allows choosing model, voice, format, speed, and instructions, configured under `spring.ai.openai.audio.speech`. Validate and bound input text, return matching MIME types, manage streams and resources, protect data and voice usage rights, and evaluate audio quality with real sample sentences before deployment.

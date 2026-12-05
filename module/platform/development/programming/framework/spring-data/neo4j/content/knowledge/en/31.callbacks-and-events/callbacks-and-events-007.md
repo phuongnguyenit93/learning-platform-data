@@ -1,20 +1,20 @@
-# Phân biệt callback SDN, sự kiện nghiệp vụ và sự kiện sau commit
+# Distinguishing SDN Callbacks, Domain Events, and Post-Commit Events
 
-Spring Data Neo4j (SDN) có nhiều điểm mở rộng quanh vòng đời entity và nghiệp vụ. Một callback có thể chỉnh entity trước khi SDN ghi nó vào graph; một domain event mô tả điều đã xảy ra trong nghiệp vụ; một transactional event listener chỉ chạy khi transaction đạt đến một phase đã chọn, thường là sau commit.
+Spring Data Neo4j (SDN) has multiple extension points around the entity and business lifecycle. A callback can adjust an entity before SDN writes it to the graph; a domain event describes something that happened in the domain; a transactional event listener runs only when the transaction reaches a chosen phase, typically after commit.
 
-Ba cơ chế này có thể xuất hiện trong cùng một use case nhưng phục vụ mục đích khác nhau. Dùng callback để chuẩn hóa dữ liệu persistence, dùng domain event để diễn đạt sự kiện của aggregate, và dùng transaction-bound event để kích hoạt công việc phụ thuộc vào kết quả commit.
+These three mechanisms can appear in the same use case while serving distinct purposes. Use callbacks to normalize persistence data, use domain events to express aggregate events, and use transaction-bound events to trigger work that depends on the commit outcome.
 
-## 1. Ba cơ chế, ba thời điểm
+## 1. Three mechanisms, three points in time
 
-Giả sử ứng dụng tạo một Order, lưu node và relationship vào Neo4j, rồi cần gửi thông báo cho khách hàng.
+Suppose an application creates an `Order`, saves its nodes and relationships to Neo4j, and then needs to send a notification to the customer.
 
-| Cơ chế | Thời điểm | Trách nhiệm phù hợp | Không nên dùng để |
+| Mechanism | Timing | Suitable responsibility | Should not be used to |
 | --- | --- | --- | --- |
-| SDN entity callback | Trước khi bind entity thành dữ liệu ghi hoặc sau khi hydrate entity | Chuẩn hóa, bổ sung giá trị dẫn xuất, điều chỉnh entity | Gửi email, gọi hệ thống ngoài hoặc phát sự kiện nghiệp vụ |
-| Domain/application event | Khi nghiệp vụ phát sinh một sự kiện và ứng dụng công bố nó | Mô tả sự kiện như OrderCreated, OrderCancelled | Khẳng định transaction đã commit |
-| Transaction-bound event listener | Tại phase của transaction, ví dụ AFTER_COMMIT | Gửi thông báo hoặc khởi chạy công việc chỉ được phép sau commit | Thay thế cơ chế lưu trữ sự kiện bền vững |
+| SDN entity callback | Before binding the entity to write data or after hydrating the entity | Normalizing, computing derived values, adjusting the entity | Sending emails, calling external systems, or publishing business events |
+| Domain/application event | When business logic produces an event and the application publishes it | Describing events such as OrderCreated, OrderCancelled | Asserting that a transaction has committed |
+| Transaction-bound event listener | At a transaction phase, such as AFTER_COMMIT | Sending notifications or launching work permitted only after commit | Replacing a durable event storage mechanism |
 
-Có thể hình dung thứ tự điển hình:
+A typical sequence can be pictured as:
 
 ~~~mermaid
 sequenceDiagram
@@ -25,39 +25,39 @@ sequenceDiagram
     participant E as Event listener
     participant DB as Neo4j
 
-    S->>A: Tạo Order / thay đổi trạng thái
+    S->>A: Create Order / change state
     S->>R: save(order)
     R->>C: BeforeBindCallback
-    C-->>R: Entity đã chuẩn hóa
-    R->>DB: Ghi node và relationship
-    DB-->>R: Kết quả ghi
-    R->>E: Publish domain event khi save hoàn tất
-    E-->>R: @EventListener có thể chạy đồng bộ
-    R-->>S: Order đã lưu
-    S->>E: Publish application event nếu service chủ động phát
-    Note over S,E: Application listener có thể chạy trước commit
+    C-->>R: Normalized entity
+    R->>DB: Write nodes and relationships
+    DB-->>R: Write result
+    R->>E: Publish domain event when save completes
+    E-->>R: @EventListener may run synchronously
+    R-->>S: Saved order
+    S->>E: Publish application event if service triggers it
+    Note over S,E: Application listener may run before commit
     S->>DB: Commit transaction
-    DB-->>S: Commit thành công
+    DB-->>S: Commit succeeded
     Note over E: @TransactionalEventListener(AFTER_COMMIT)
-    E->>E: Gửi thông báo
+    E->>E: Send notification
 ~~~
 
-Sơ đồ thể hiện luồng khái niệm. Thời điểm publish event phụ thuộc nơi ứng dụng công bố sự kiện; điều quan trọng là callback persistence, thời điểm publish và transaction phase không phải cùng một điểm trong vòng đời.
+The diagram illustrates the conceptual flow. When an event is published depends on where the application publishes it; the key point is that persistence callbacks, publication timing, and transaction phases are not the same point in the lifecycle.
 
-## 2. SDN entity callback: hook trong vòng đời ánh xạ
+## 2. SDN entity callback: a hook in the mapping lifecycle
 
-Entity callback thuộc Spring Data callback infrastructure. SDN gọi callback tại một checkpoint xác định trong quá trình persistence hoặc hydration. Callback có thể trả lại cùng entity hoặc một instance đã được chỉnh sửa.
+Entity callbacks belong to the Spring Data callback infrastructure. SDN invokes callbacks at a defined checkpoint during persistence or hydration. A callback can return the same entity or a modified instance.
 
-Hai callback thường dùng trong SDN:
+Two commonly used callbacks in SDN:
 
-- BeforeBindCallback<T>: được gọi trước khi entity được bind thành record/property map để ghi vào Neo4j.
-- AfterConvertCallback<T>: được gọi sau khi record Neo4j đã được chuyển thành entity và các association của entity đã được xử lý.
+- BeforeBindCallback<T>: invoked before the entity is bound into a record/property map to write to Neo4j.
+- AfterConvertCallback<T>: invoked after the Neo4j record has been converted into an entity and its associations have been processed.
 
-Với reactive persistence, SDN có ReactiveBeforeBindCallback<T> thay cho BeforeBindCallback<T>. AfterConvertCallback hiện không có reactive variant riêng và được dùng cho cả imperative lẫn reactive workload.
+For reactive persistence, SDN provides ReactiveBeforeBindCallback<T> in place of BeforeBindCallback<T>. AfterConvertCallback currently has no separate reactive variant and is used for both imperative and reactive workloads.
 
-### 2.1. BeforeBindCallback: chuẩn hóa trước khi ghi
+### 2.1. BeforeBindCallback: normalizing before writing
 
-Ví dụ, ứng dụng muốn bỏ khoảng trắng thừa ở tên Person trước khi SDN tạo dữ liệu ghi:
+For example, the application wants to strip extra whitespace from a Person's name before SDN builds the write data:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -77,15 +77,15 @@ public class PersonCallbackConfiguration {
 }
 ~~~
 
-Callback được đăng ký như một bean trong ApplicationContext. SDN tự phát hiện bean callback phù hợp; không cần gọi callback thủ công từ repository hoặc service.
+The callback is registered as a bean in the ApplicationContext. SDN discovers matching callback beans automatically; there is no need to invoke the callback manually from a repository or service.
 
-Callback nhận entity trước khi SDN chuyển nó thành cấu trúc dữ liệu để bind. Giá trị trả về là entity mà SDN tiếp tục dùng để ghi. Vì vậy, nếu callback tạo instance mới cho immutable entity, phải trả về instance đó; không được bỏ qua giá trị trả về.
+The callback receives the entity before SDN converts it into the data structure for binding. The return value is the entity SDN continues using for writing. Therefore, if the callback creates a new instance for an immutable entity, it must return that instance; never discard the return value.
 
-Ví dụ này phù hợp với chuẩn hóa dữ liệu persistence đơn giản. Quy tắc nghiệp vụ như tên có được phép đổi hay không, người dùng có quyền đổi tên hay không vẫn thuộc domain/service.
+This example fits simple persistence data normalization. Business rules such as whether a name is allowed to change or whether a user has permission to rename still belong in the domain/service layer.
 
-### 2.2. ReactiveBeforeBindCallback: callback trong reactive pipeline
+### 2.2. ReactiveBeforeBindCallback: callback in the reactive pipeline
 
-Với repository reactive, triển khai ReactiveBeforeBindCallback<T> và trả về Publisher<T>:
+With reactive repositories, implement ReactiveBeforeBindCallback<T> and return a Publisher<T>:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -106,15 +106,15 @@ public class ReactivePersonCallbackConfiguration {
 }
 ~~~
 
-Reactive callback được thực thi khi publisher được subscribe, trước khi entity được bind để lưu. Nó có thể kết hợp một thao tác reactive cần thiết để tạo phiên bản entity sẽ được ghi, nhưng nên giữ callback ngắn và dễ dự đoán.
+The reactive callback executes when the publisher is subscribed to, before the entity is bound for saving. It can compose a reactive operation needed to produce the entity version to be written, though the callback should stay short and predictable.
 
-Không gọi subscribe() hoặc block() trong callback. Hãy trả publisher để SDN ghép nó vào luồng reactive persistence. Tránh gọi dịch vụ bên ngoài hoặc thực hiện side effect khó hoàn tác trong callback, vì callback là một phần của quá trình lưu entity.
+Do not call subscribe() or block() inside the callback. Return the publisher so SDN composes it into the reactive persistence flow. Avoid calling external services or performing hard-to-undo side effects inside the callback, as the callback is part of saving the entity.
 
-### 2.3. AfterConvertCallback: chỉnh entity sau khi hydrate
+### 2.3. AfterConvertCallback: adjusting an entity after hydration
 
-AfterConvertCallback được gọi sau khi SDN đọc record Neo4j, ánh xạ property và xử lý association. Nó có thể bổ sung giá trị dẫn xuất mà ứng dụng không lưu thành property graph.
+AfterConvertCallback is invoked after SDN reads a Neo4j record, maps properties, and processes associations. It can populate derived values that the application does not store as graph properties.
 
-Ví dụ entity có một field chỉ phục vụ ứng dụng:
+Example entity with an application-only field:
 
 ~~~java
 import org.springframework.data.annotation.Transient;
@@ -140,11 +140,11 @@ public class Person {
         this.displayLabel = displayLabel;
     }
 
-    // Các constructor và accessor khác được lược bỏ.
+    // Other constructors and accessors omitted.
 }
 ~~~
 
-Callback thiết lập displayLabel sau khi entity đã được hydrate:
+Callback setting displayLabel after the entity has been hydrated:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -165,13 +165,13 @@ public class PersonReadCallbackConfiguration {
 }
 ~~~
 
-Callback nhận ba thông tin: entity đã hydrate, metadata của persistent entity và record nguồn từ Neo4j. Nó trả về instance được SDN sử dụng tiếp.
+The callback receives three inputs: the hydrated entity, the persistent entity metadata, and the source record from Neo4j. It returns the instance used onward by SDN.
 
-AfterConvertCallback không phải callback sau commit và cũng không phải sự kiện sau khi ghi. Nó chạy sau khi một record được ánh xạ thành entity. Theo API SDN hiện hành, callback này không có reactive variant riêng và có thể được dùng trong cả imperative lẫn reactive workload. Vì vậy, không đặt thao tác blocking hoặc I/O đồng bộ dài trong callback này.
+AfterConvertCallback is neither a post-commit callback nor a post-write event. It runs after a record is mapped into an entity. Under the current SDN API, this callback has no separate reactive variant and can be used in both imperative and reactive workloads. Therefore, do not place blocking operations or long synchronous I/O inside this callback.
 
-### 2.4. Đăng ký, thứ tự và phạm vi callback
+### 2.4. Registration, ordering, and callback scope
 
-SDN phát hiện các callback bean trong ApplicationContext. Nếu có nhiều callback cùng áp dụng cho một entity, có thể xác định thứ tự bằng Ordered hoặc @Order.
+SDN discovers callback beans in the ApplicationContext. If multiple callbacks apply to the same entity, you can specify their order using Ordered or @Order.
 
 ~~~java
 import org.springframework.core.annotation.Order;
@@ -195,24 +195,24 @@ BeforeBindCallback<Person> normalizeEmail() {
 }
 ~~~
 
-Thứ tự rõ ràng giúp callback sau nhận entity đã được callback trước xử lý. Tránh tạo nhiều callback cùng sửa một field mà không có quy tắc ưu tiên.
+Explicit ordering ensures later callbacks receive the entity processed by earlier callbacks. Avoid creating multiple callbacks that modify the same field without a precedence rule.
 
-Callback được gắn với kiểu domain qua generic type. Hãy giữ callback tập trung vào một thay đổi kỹ thuật cụ thể và tránh để callback phụ thuộc vào một use case lớn.
+Callbacks are bound to a domain type via generics. Keep each callback focused on a specific technical change and avoid tying callbacks to large use cases.
 
-## 3. Domain event: diễn đạt sự kiện nghiệp vụ
+## 3. Domain events: expressing business events
 
-Domain event mô tả một sự kiện có ý nghĩa trong domain, thường được phát ra khi aggregate thay đổi trạng thái hợp lệ. Ví dụ:
+A domain event describes a meaningful event in the domain, typically emitted when an aggregate undergoes a valid state change. For example:
 
-- OrderCreated: một đơn hàng đã được tạo.
-- OrderConfirmed: đơn hàng đã được xác nhận.
-- MembershipRevoked: thành viên đã bị thu hồi quyền tham gia.
-- AccountSuspended: tài khoản đã bị khóa.
+- OrderCreated: an order was created.
+- OrderConfirmed: an order was confirmed.
+- MembershipRevoked: a member's access rights were revoked.
+- AccountSuspended: an account was suspended.
 
-Event nên mang dữ liệu cần thiết để listener hiểu điều gì đã xảy ra, thường gồm ID aggregate, thời điểm và các giá trị nghiệp vụ cần thiết. Event không nên mang cả entity graph lớn hoặc một repository để listener tự truy cập tùy ý.
+An event should carry the data listeners need to understand what happened, usually including the aggregate ID, timestamp, and required business values. An event should not carry an entire large entity graph or a repository for listeners to access arbitrarily.
 
-### 3.1. Đăng ký domain event trong aggregate root
+### 3.1. Registering domain events on the aggregate root
 
-Spring Data hỗ trợ @DomainEvents và @AfterDomainEventPublication trên aggregate root. Ví dụ có thể dùng AbstractAggregateRoot để lưu event chờ publish:
+Spring Data supports @DomainEvents and @AfterDomainEventPublication on the aggregate root. For example, you can use AbstractAggregateRoot to hold events waiting to be published:
 
 ~~~java
 import org.springframework.data.domain.AbstractAggregateRoot;
@@ -230,7 +230,7 @@ public class Order extends AbstractAggregateRoot<Order> {
     public void confirm() {
         if (!"PENDING".equals(status)) {
             throw new IllegalStateException(
-                "Chỉ đơn hàng đang chờ mới được xác nhận"
+                "Only pending orders can be confirmed"
             );
         }
 
@@ -244,15 +244,15 @@ public class Order extends AbstractAggregateRoot<Order> {
 }
 ~~~
 
-Event là một kiểu dữ liệu độc lập:
+The event is an independent data type:
 
 ~~~java
 public record OrderConfirmed(String orderId) {}
 ~~~
 
-Khi repository thực hiện save(order), Spring Data đọc các domain event mà aggregate cung cấp và publish chúng. AbstractAggregateRoot cung cấp registerEvent(...) để giữ event, domainEvents() để trả các event đang chờ và cơ chế xóa event sau khi publish.
+When the repository executes save(order), Spring Data reads the domain events supplied by the aggregate and publishes them. AbstractAggregateRoot provides registerEvent(...) to store events, domainEvents() to return pending events, and cleanup after publication.
 
-Có thể triển khai cơ chế tương tự trực tiếp bằng annotation:
+You can implement the same mechanism directly with annotations:
 
 ~~~java
 import java.util.Collection;
@@ -270,23 +270,23 @@ void clearPublishedEvents() {
 }
 ~~~
 
-Phương thức @DomainEvents không nhận tham số và có thể trả một event hoặc collection event. @AfterDomainEventPublication được gọi sau khi các event đã được publish, thường dùng để dọn danh sách event chờ.
+A @DomainEvents method takes no parameters and can return a single event or a collection of events. @AfterDomainEventPublication is invoked after the events have been published, typically to clear the pending event list.
 
-Tên @AfterDomainEventPublication dễ gây nhầm lẫn: annotation này nói về việc dọn event sau khi Spring Data đã publish event, không có nghĩa transaction Neo4j đã commit.
+The name @AfterDomainEventPublication is easy to misinterpret: this annotation refers to cleaning up events after Spring Data has published them, not to the Neo4j transaction having committed.
 
-### 3.2. Repository nào kích hoạt domain event?
+### 3.2. Which repository operations trigger domain events?
 
-Spring Data publish domain events khi gọi các phương thức repository có aggregate instance làm đầu vào, chẳng hạn save, saveAll, delete và các biến thể delete nhận entity.
+Spring Data publishes domain events when calling repository methods that take an aggregate instance as input, such as save, saveAll, delete, and delete variants that accept an entity.
 
-Các phương thức chỉ nhận ID như deleteById không có aggregate instance để đọc domain events. Vì vậy, không nên dựa vào @DomainEvents để phát sự kiện từ thao tác xóa chỉ có ID.
+Methods taking only an ID such as deleteById have no aggregate instance from which to read domain events. Therefore, do not rely on @DomainEvents to emit events from ID-only deletions.
 
-Domain event được publish trong quá trình gọi repository. Nếu repository được gọi bên trong một transaction, event có thể được publish trước khi transaction commit. Bản thân @DomainEvents không trì hoãn publication đến sau commit.
+Domain events are published during the repository call. If the repository is called inside a transaction, the event may be published before the transaction commits. @DomainEvents itself does not defer publication until after commit.
 
-Danh sách domain event trong AbstractAggregateRoot hoặc field do aggregate tự quản lý là trạng thái trong bộ nhớ; @DomainEvents không tự lưu event thành node trong Neo4j. Sau khi event được publish, danh sách thường được dọn ngay cả khi transaction bao ngoài sau đó rollback. Vì vậy, domain event giúp phát tín hiệu trong ứng dụng nhưng không thay thế outbox khi cần bảo đảm giao nhận bền vững.
+The domain event list inside AbstractAggregateRoot or a field managed by the aggregate is in-memory state; @DomainEvents does not automatically persist events as nodes in Neo4j. Once an event is published, the list is typically cleared even if the enclosing transaction later rolls back. Consequently, domain events signal occurrences within the application, but do not replace an outbox when durable delivery guarantees are required.
 
-## 4. Application event và @EventListener
+## 4. Application events and @EventListener
 
-Ứng dụng cũng có thể publish một application event trực tiếp qua ApplicationEventPublisher. Ví dụ dưới đây dùng ManualReviewRequested, một sự kiện riêng của luồng ứng dụng; nó không phải OrderConfirmed đã được aggregate đăng ký ở phần trước:
+An application can also publish an application event directly via ApplicationEventPublisher. The example below uses ManualReviewRequested, a distinct application-flow event rather than OrderConfirmed registered by the aggregate earlier:
 
 ~~~java
 public record ManualReviewRequested(String orderId) {}
@@ -314,8 +314,8 @@ public class OrderApplicationService {
     public Order requestManualReview(String orderId) {
         Order order = orderRepository.findById(orderId).orElseThrow();
 
-        // Phương thức domain này kiểm tra điều kiện và đổi trạng thái,
-        // nhưng không đăng ký ManualReviewRequested qua registerEvent().
+        // This domain method checks conditions and updates state,
+        // but does not register ManualReviewRequested via registerEvent().
         order.requestManualReview();
         Order saved = orderRepository.save(order);
 
@@ -326,7 +326,7 @@ public class OrderApplicationService {
 }
 ~~~
 
-Listener thông thường dùng @EventListener:
+A standard listener uses @EventListener:
 
 ~~~java
 import org.springframework.context.event.EventListener;
@@ -337,20 +337,20 @@ public class OrderMetricsListener {
 
     @EventListener
     public void onManualReviewRequested(ManualReviewRequested event) {
-        // Cập nhật metric hoặc xử lý logic ứng dụng phù hợp.
+        // Update metrics or handle appropriate application logic.
     }
 }
 ~~~
 
-Mặc định, Spring application event listener chạy đồng bộ trên thread publish event. Vì vậy, khi event được publish bên trong một transaction, listener thông thường có thể chạy ngay trong lúc transaction vẫn đang mở, trước khi commit diễn ra.
+By default, Spring application event listeners run synchronously on the publishing thread. Therefore, when an event is published inside a transaction, a regular listener may run while the transaction is still open, before commit occurs.
 
-Nếu transaction rollback sau đó, listener đã chạy vẫn không tự được hoàn tác. Ví dụ, email đã gửi hoặc HTTP request đã thực hiện không biến mất chỉ vì Neo4j rollback.
+If the transaction subsequently rolls back, an already-executed listener is not automatically undone. For instance, an email already sent or an HTTP request already made does not disappear just because Neo4j rolled back.
 
-Có thể cấu hình listener bất đồng bộ, chẳng hạn dùng @Async, nhưng khi đó listener chạy ở thread khác và không được mặc định kế thừa transaction context hoặc trạng thái bảo mật/logging context của thread publish. Không xem asynchronous event listener là cách bảo đảm listener chỉ chạy sau commit.
+Listeners can be configured asynchronously, such as with @Async, but then the listener executes on another thread and does not by default inherit the transaction context or security/logging context of the publishing thread. Do not treat an asynchronous event listener as a guarantee that the listener runs only after commit.
 
-## 5. Sự kiện sau commit với @TransactionalEventListener
+## 5. Post-commit events with @TransactionalEventListener
 
-Khi listener chỉ được chạy nếu transaction commit thành công, dùng @TransactionalEventListener:
+When a listener must run only if the transaction commits successfully, use @TransactionalEventListener:
 
 ~~~java
 import org.springframework.stereotype.Component;
@@ -374,24 +374,24 @@ public class OrderNotificationListener {
 }
 ~~~
 
-Nếu không khai báo phase, mặc định là AFTER_COMMIT. Listener chỉ được gọi sau khi transaction chứa event commit thành công. Nếu transaction rollback, listener AFTER_COMMIT không chạy.
+If no phase is specified, the default is AFTER_COMMIT. The listener is invoked only after the transaction containing the event commits successfully. If the transaction rolls back, the AFTER_COMMIT listener does not run.
 
-Spring hỗ trợ các phase sau:
+Spring supports the following phases:
 
-| Phase | Thời điểm |
+| Phase | Timing |
 | --- | --- |
-| BEFORE_COMMIT | Ngay trước khi transaction commit |
-| AFTER_COMMIT | Sau khi commit thành công; mặc định |
-| AFTER_ROLLBACK | Sau khi transaction rollback |
-| AFTER_COMPLETION | Sau khi transaction hoàn tất, bất kể commit hay rollback |
+| BEFORE_COMMIT | Right before the transaction commits |
+| AFTER_COMMIT | After commit succeeds; default |
+| AFTER_ROLLBACK | After the transaction rolls back |
+| AFTER_COMPLETION | After the transaction completes, regardless of commit or rollback |
 
-Nếu không có transaction đang hoạt động, transactional event listener mặc định không được gọi. Có thể đặt fallbackExecution = true để cho phép xử lý cả khi event không được publish trong transaction, nhưng hãy dùng khi nghiệp vụ thực sự chấp nhận cả hai trường hợp.
+If there is no active transaction, a transactional event listener is not invoked by default. You can set fallbackExecution = true to allow processing even when an event is published outside a transaction, though only do so when business logic genuinely accepts both cases.
 
-### 5.1. Ghi database từ listener sau commit
+### 5.1. Writing to the database from a post-commit listener
 
-Sau AFTER_COMMIT, transaction ban đầu đã hoàn tất. Spring lưu ý tài nguyên transaction có thể vẫn còn khả dụng trong quá trình callback hoàn tất, nhưng thay đổi database phát sinh lúc này không được commit vào transaction cũ.
+At AFTER_COMMIT, the original transaction has already completed. Spring notes that transaction resources may still be accessible during the completion callback, but any database changes made at that point are not committed to the old transaction.
 
-Nếu listener cần ghi thêm vào Neo4j, hãy gọi một service khác mở transaction mới, thường bằng propagation REQUIRES_NEW:
+If a listener needs to write additional data to Neo4j, call another service that opens a new transaction, typically using REQUIRES_NEW propagation:
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -403,33 +403,33 @@ public class OrderProjectionService {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void updateProjection(OrderConfirmed event) {
-        // Ghi projection hoặc dữ liệu phụ trong transaction mới.
+        // Write projection or secondary data in a new transaction.
     }
 }
 ~~~
 
-Listener AFTER_COMMIT gọi OrderProjectionService qua bean Spring được inject. Tránh tự gọi method REQUIRES_NEW trong cùng object bằng this vì self-invocation không đi qua transaction proxy mặc định.
+The AFTER_COMMIT listener calls OrderProjectionService through an injected Spring bean. Avoid calling a REQUIRES_NEW method on the same object via `this`, because self-invocation bypasses the default transaction proxy.
 
-## 6. Ghép domain event với sự kiện sau commit
+## 6. Combining domain events with post-commit events
 
-Một cách tổ chức rõ ràng là để aggregate phát ra domain event, repository publish event và listener quyết định thời điểm xử lý.
+A clean organization lets the aggregate emit domain events, the repository publish them, and listeners decide when to handle them.
 
-Luồng ví dụ:
+Example flow:
 
-1. Order.confirm() kiểm tra quy tắc domain, đổi trạng thái và đăng ký OrderConfirmed.
-2. OrderRepository.save(order) ghi entity và publish domain event.
-3. Một listener @EventListener có thể xử lý ngay trong luồng publish.
-4. Một listener @TransactionalEventListener(AFTER_COMMIT) chỉ xử lý khi transaction commit thành công.
+1. Order.confirm() checks domain rules, transitions state, and registers OrderConfirmed.
+2. OrderRepository.save(order) persists the entity and publishes domain events.
+3. An @EventListener listener can handle it immediately in the publication flow.
+4. A @TransactionalEventListener(AFTER_COMMIT) listener handles it only if the transaction commits successfully.
 
-Cùng một domain event có thể có nhiều listener với mục đích khác nhau. Hãy tránh để listener đồng bộ thực hiện side effect không thể hoàn tác nếu nghiệp vụ yêu cầu chỉ hành động sau commit.
+The same domain event can have multiple listeners for different purposes. Avoid letting a synchronous listener perform irreversible side effects if business rules require acting only after commit.
 
-Domain event giúp domain không phải phụ thuộc trực tiếp vào ApplicationEventPublisher. Transaction-bound listener quyết định thời điểm xử lý theo transaction outcome. Hai cơ chế có thể kết hợp nhưng không thay thế nhau.
+Domain events keep the domain decoupled from ApplicationEventPublisher. Transaction-bound listeners govern execution timing based on transaction outcome. The two mechanisms complement each other rather than replacing one another.
 
-## 7. Reactive transaction và transactional event
+## 7. Reactive transactions and transactional events
 
-Reactive transaction của Spring dùng Reactor Context thay vì thread-bound transaction. Từ Spring Framework 6.1, @TransactionalEventListener hỗ trợ cả transaction imperative và reactive, nhưng event phát trong reactive transaction cần mang TransactionContext trong event source.
+Spring's reactive transactions use the Reactor Context instead of thread-bound transactions. Starting with Spring Framework 6.1, @TransactionalEventListener supports both imperative and reactive transactions, provided events published in a reactive transaction carry the TransactionContext in the event source.
 
-Với reactive flow, có thể dùng TransactionalEventPublisher. Đây là delegate giúp tạo event có Reactor-managed TransactionContext làm source:
+For reactive flows, you can use TransactionalEventPublisher. This delegate constructs events whose source carries the Reactor-managed TransactionContext:
 
 ~~~java
 import org.springframework.context.ApplicationEventPublisher;
@@ -448,7 +448,7 @@ public class TransactionalEventConfiguration {
 }
 ~~~
 
-Service reactive publish event và nối publisher vào pipeline. Ví dụ này dùng ReactiveOrder không đăng ký OrderConfirmed qua @DomainEvents; sự kiện được publish tường minh bằng TransactionalEventPublisher. Nếu aggregate đã tự đăng ký cùng event qua registerEvent(), không publish lại cùng payload:
+The reactive service publishes the event and chains the returned publisher into the pipeline. This example uses a ReactiveOrder that does not register OrderConfirmed via @DomainEvents; the event is published explicitly with TransactionalEventPublisher. If the aggregate already registers the same event via registerEvent(), do not publish the same payload twice:
 
 ~~~java
 import org.springframework.data.neo4j.repository.ReactiveNeo4jRepository;
@@ -458,7 +458,7 @@ public interface ReactiveOrderRepository
 }
 ~~~
 
-ReactiveOrder trong ví dụ này có phương thức confirm() chỉ đổi trạng thái domain; nó không gọi registerEvent().
+ReactiveOrder in this example has a confirm() method that only updates domain state; it does not call registerEvent().
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -483,7 +483,7 @@ public class ReactiveOrderService {
     public Mono<ReactiveOrder> confirm(String orderId) {
         return orderRepository.findById(orderId)
             .switchIfEmpty(Mono.error(
-                new IllegalArgumentException("Không tìm thấy Order")
+                new IllegalArgumentException("Order not found")
             ))
             .flatMap(order -> {
                 order.confirm();
@@ -499,117 +499,116 @@ public class ReactiveOrderService {
 }
 ~~~
 
-Listener có thể dùng @TransactionalEventListener(AFTER_COMMIT) như trường hợp imperative. Event publisher phải được gọi bên trong reactive transaction context và publisher trả về cần được nối vào pipeline. Không gọi subscribe() thủ công để publish event ngoài chuỗi transaction.
+The listener can use @TransactionalEventListener(AFTER_COMMIT) just like in the imperative case. The event publisher must be invoked inside the reactive transaction context and the returned publisher must be chained into the pipeline. Do not call subscribe() manually to publish events outside the transaction chain.
 
-Nếu dùng Spring Framework trước 6.1, không giả định @TransactionalEventListener có thể liên kết với reactive transaction. Hãy kiểm tra phiên bản Spring Framework đang được SDN/Spring Boot quản lý.
+If using Spring Framework prior to 6.1, do not assume @TransactionalEventListener can bind to reactive transactions. Check the Spring Framework version managed by SDN/Spring Boot.
 
-## 8. Sau commit không đồng nghĩa với giao nhận bền vững
+## 8. Post-commit does not mean durable delivery
 
-@TransactionalEventListener(AFTER_COMMIT) giúp tránh xử lý event khi transaction rollback, nhưng event vẫn là cơ chế in-process. Nó không tự lưu event vào một hàng đợi bền vững và không bảo đảm listener sẽ hoàn tất nếu tiến trình dừng ngay sau commit.
+@TransactionalEventListener(AFTER_COMMIT) prevents handling events when a transaction rolls back, but events remain an in-process mechanism. They do not automatically persist events to a durable queue and do not guarantee listener completion if the process terminates right after commit.
 
-Ví dụ, transaction commit thành công nhưng ứng dụng dừng trước khi listener gửi email. Không có record bền vững nào để một worker khác biết rằng email còn phải gửi.
+For example, the transaction commits successfully, yet the application crashes before the listener sends the email. There is no durable record for another worker to know the email still needs to be sent.
 
-Nếu cần bảo đảm xử lý eventual delivery, dùng Transactional Outbox:
+If eventual delivery guarantees are required, use a Transactional Outbox:
 
-1. Trong transaction Neo4j, ghi thay đổi nghiệp vụ và tạo node OutboxEvent.
-2. Commit cả aggregate và outbox node cùng lúc.
-3. Worker đọc các outbox event chưa xử lý.
-4. Worker gửi message/email tới hệ thống ngoài bằng idempotency key.
-5. Đánh dấu event đã xử lý hoặc lưu trạng thái retry.
-6. Nếu worker lỗi, event vẫn còn để thử lại.
+1. Within the Neo4j transaction, write the business change and create an OutboxEvent node.
+2. Commit both the aggregate and the outbox node together.
+3. A worker reads unprocessed outbox events.
+4. The worker sends the message/email to external systems using an idempotency key.
+5. Mark the event processed or record retry state.
+6. If the worker fails, the event remains available for retry.
 
-Outbox tạo một nguồn dữ liệu bền vững cho việc giao nhận. Listener AFTER_COMMIT có thể được dùng để đánh thức worker hoặc phát tín hiệu tối ưu, nhưng worker vẫn cần đọc outbox để không phụ thuộc vào một lần gọi in-process duy nhất.
+An outbox establishes a durable source of truth for delivery. An AFTER_COMMIT listener can be used to wake up the worker or send an optimization signal, yet the worker must still poll the outbox so it does not rely solely on a single in-process call.
 
-## 9. Chọn đúng cơ chế theo nhu cầu
+## 9. Choosing the right mechanism for each need
 
-| Nhu cầu | Cơ chế phù hợp | Lý do |
+| Need | Suitable mechanism | Reason |
 | --- | --- | --- |
-| Chuẩn hóa tên trước khi ghi | BeforeBindCallback hoặc ReactiveBeforeBindCallback | Chạy đúng checkpoint trước khi bind entity |
-| Bổ sung field dẫn xuất sau khi đọc graph | AfterConvertCallback | Entity và association đã được hydrate |
-| Ghi nhận sự kiện domain khi aggregate đổi trạng thái | @DomainEvents hoặc AbstractAggregateRoot | Sự kiện được phát ra từ hành vi domain |
-| Listener xử lý ngay khi event được publish | @EventListener | Xử lý application event thông thường |
-| Gửi thông báo chỉ sau commit | @TransactionalEventListener(AFTER_COMMIT) | Không chạy khi transaction rollback |
-| Phản ứng với rollback | @TransactionalEventListener(AFTER_ROLLBACK) | Chỉ xử lý khi transaction rollback |
-| Ghi database mới từ listener sau commit | Service với REQUIRES_NEW | Tạo transaction mới độc lập |
-| Giao message bền vững cho hệ thống khác | Transactional Outbox | Event tồn tại qua restart và có thể retry |
+| Normalizing a name before writing | BeforeBindCallback or ReactiveBeforeBindCallback | Runs at the exact checkpoint before entity binding |
+| Populating derived fields after reading the graph | AfterConvertCallback | Entity and associations have already been hydrated |
+| Recording a domain event when an aggregate changes state | @DomainEvents or AbstractAggregateRoot | Events are emitted from domain behavior |
+| Listener runs immediately when event is published | @EventListener | Standard application event handling |
+| Sending notifications only after commit | @TransactionalEventListener(AFTER_COMMIT) | Does not run when transaction rolls back |
+| Reacting to a rollback | @TransactionalEventListener(AFTER_ROLLBACK) | Runs only when the transaction rolls back |
+| Writing new database changes from a post-commit listener | Service with REQUIRES_NEW | Starts an independent new transaction |
+| Durable message delivery to other systems | Transactional Outbox | Events survive restarts and can be retried |
 
-## 10. Lỗi thiết kế thường gặp
+## 10. Common design mistakes
 
-| Lỗi | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Gửi email trong BeforeBindCallback | Callback persistence tạo side effect trước khi biết transaction có commit | Dùng event sau commit hoặc outbox |
-| Dùng AfterConvertCallback như callback sau save | Nhầm thời điểm hydrate với thời điểm ghi | Chọn callback đúng lifecycle |
-| Nghĩ @AfterDomainEventPublication là AFTER_COMMIT | Event queue được dọn trước khi transaction hoàn tất | Dùng @TransactionalEventListener cho transaction phase |
-| Dùng @EventListener cho thông báo chỉ được gửi sau commit | Listener có thể chạy trước khi transaction rollback | Chuyển sang AFTER_COMMIT |
-| Listener sau commit ghi database trong transaction cũ | Thay đổi mới có thể không được commit | Gọi service dùng REQUIRES_NEW |
-| Gọi callback reactive bằng subscribe() thủ công | Tách thao tác khỏi pipeline SDN | Trả Publisher từ ReactiveBeforeBindCallback |
-| Dùng callback để chứa quy tắc domain | Logic nghiệp vụ bị ẩn trong persistence infrastructure | Chuyển quy tắc vào aggregate/service |
-| Dựa vào event in-process để bảo đảm giao message | Có thể mất event nếu tiến trình dừng sau commit | Dùng Transactional Outbox |
+| Sending email inside BeforeBindCallback | Persistence callback creates side effects before knowing if the transaction commits | Use a post-commit event or outbox |
+| Using AfterConvertCallback as a post-save callback | Confuses hydration timing with write timing | Choose the callback for the right lifecycle point |
+| Thinking @AfterDomainEventPublication equals AFTER_COMMIT | Event queue is cleared before transaction finishes | Use @TransactionalEventListener for transaction phases |
+| Using @EventListener for notifications meant only after commit | Listener may run before transaction rolls back | Switch to AFTER_COMMIT |
+| Post-commit listener writing to database in the old transaction | New changes may not be committed | Call a service using REQUIRES_NEW |
+| Invoking a reactive callback via manual subscribe() | Detaches operation from SDN pipeline | Return a Publisher from ReactiveBeforeBindCallback |
+| Putting domain rules inside callbacks | Business logic is hidden inside persistence infrastructure | Move rules into aggregates/services |
+| Relying on in-process events to guarantee message delivery | Events can be lost if the process crashes after commit | Use a Transactional Outbox |
 
-## 11. Kiểm thử callback và event theo đúng thời điểm
+## 11. Testing callbacks and events at the right point
 
-Mỗi cơ chế cần một loại kiểm thử riêng:
+Each mechanism calls for a distinct kind of test:
 
-**Entity callback**
+**Entity callbacks**
 
-- Lưu entity và xác nhận BeforeBindCallback đã chuẩn hóa giá trị trước khi ghi.
-- Đọc entity và xác nhận AfterConvertCallback chạy sau khi association được hydrate.
-- Với reactive repository, xác nhận ReactiveBeforeBindCallback được thực thi khi subscription chạy.
-- Nếu có nhiều callback, xác nhận thứ tự theo @Order hoặc Ordered.
+- Save an entity and verify BeforeBindCallback normalized values before writing.
+- Read an entity and verify AfterConvertCallback runs after associations are hydrated.
+- With reactive repositories, verify ReactiveBeforeBindCallback executes when subscribed.
+- If multiple callbacks exist, verify order according to @Order or Ordered.
 
-**Domain event**
+**Domain events**
 
-- Gọi hành vi aggregate và xác nhận event được đăng ký.
-- Gọi repository save và xác nhận event được publish.
-- Xác nhận danh sách event được dọn sau publication khi dùng @AfterDomainEventPublication hoặc AbstractAggregateRoot.
-- Kiểm tra thao tác deleteById không dựa vào aggregate instance để phát domain event.
+- Invoke aggregate behavior and verify the event is registered.
+- Call repository save and verify the event is published.
+- Verify the event list is cleared after publication when using @AfterDomainEventPublication or AbstractAggregateRoot.
+- Verify deleteById does not rely on an aggregate instance to emit domain events.
 
-**Transactional event**
+**Transactional events**
 
-- Commit transaction và xác nhận AFTER_COMMIT listener chạy.
-- Rollback transaction và xác nhận AFTER_COMMIT listener không chạy.
-- Xác nhận AFTER_ROLLBACK listener chỉ chạy khi rollback.
-- Publish event ngoài transaction và xác nhận listener mặc định không chạy nếu fallbackExecution không bật.
-- Nếu listener cần ghi database, xác nhận transaction REQUIRES_NEW được mở.
-- Với reactive transaction, kiểm tra event được publish bằng TransactionalEventPublisher trong cùng Reactor pipeline.
+- Commit the transaction and verify the AFTER_COMMIT listener runs.
+- Roll back the transaction and verify the AFTER_COMMIT listener does not run.
+- Verify the AFTER_ROLLBACK listener runs only on rollback.
+- Publish an event outside a transaction and verify the default listener does not run unless fallbackExecution is enabled.
+- If the listener needs database writes, verify a REQUIRES_NEW transaction is opened.
+- With reactive transactions, verify the event is published with TransactionalEventPublisher within the same Reactor pipeline.
 
-Trong integration test, gọi service thông qua bean Spring để transaction interceptor thực sự hoạt động. Không chỉ gọi trực tiếp method trên object được tạo bằng new. Với reactive code, dùng StepVerifier để subscribe publisher và kiểm tra kết quả; sau đó truy vấn Neo4j để xác nhận trạng thái graph và event listener.
+In integration tests, invoke services through Spring beans so transaction interceptors actually activate. Do not simply call methods directly on objects instantiated with `new`. For reactive code, use StepVerifier to subscribe to publishers and verify results; then query Neo4j to confirm graph state and event listener effects.
 
-## 12. Quy trình chọn cơ chế
+## 12. Mechanism selection workflow
 
-Trước khi thêm callback hoặc event, hãy trả lời lần lượt:
+Before adding a callback or event, answer these questions in order:
 
-1. Bạn cần thay đổi entity trong quá trình đọc/ghi hay phản ứng với một sự kiện nghiệp vụ?
-2. Nếu là thay đổi entity, nó xảy ra trước khi bind hay sau khi hydrate?
-3. Nếu là sự kiện nghiệp vụ, aggregate nào sở hữu hành vi phát sự kiện?
-4. Listener có cần biết transaction đã commit hay rollback chưa?
-5. Nếu listener chạy sau commit, nó có cần ghi thêm database không?
-6. Event cần xử lý trong process hay cần giao nhận bền vững qua restart?
-7. Use case đang imperative hay reactive, và event có mang đúng transaction context không?
+1. Do you need to modify an entity during read/write, or react to a business event?
+2. If modifying an entity, does it occur before binding or after hydration?
+3. If it is a business event, which aggregate owns the behavior that emits the event?
+4. Does the listener need to know whether the transaction committed or rolled back?
+5. If the listener runs after commit, does it need to perform additional database writes?
+6. Should the event be handled in-process, or does it need durable delivery across restarts?
+7. Is the use case imperative or reactive, and does the event carry the proper transaction context?
 
-Khi trả lời được các câu hỏi này, có thể chọn cơ chế phù hợp mà không làm lẫn logic persistence, domain và side effect.
+Once these questions are answered, you can choose the appropriate mechanism without mixing persistence, domain, and side-effect logic.
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-check exercises
 
-1. BeforeBindCallback chạy ở thời điểm nào trong quá trình lưu entity?
-2. AfterConvertCallback khác callback trước khi ghi như thế nào?
-3. Vì sao SDN có ReactiveBeforeBindCallback nhưng AfterConvertCallback không có reactive variant riêng?
-4. @DomainEvents được gọi thông qua những repository operation nào?
-5. @AfterDomainEventPublication có nghĩa transaction đã commit không?
-6. @EventListener khác @TransactionalEventListener(AFTER_COMMIT) ở thời điểm chạy như thế nào?
-7. Nếu listener sau commit cần ghi thêm node vào Neo4j, nên dùng transaction propagation nào?
-8. Vì sao AFTER_COMMIT listener không bảo đảm message được giao bền vững?
-9. TransactionalEventPublisher giải quyết vấn đề gì khi publish event trong reactive transaction?
-10. Khi nào nên dùng Transactional Outbox thay cho event listener in-process?
+1. At what point in the entity save process does BeforeBindCallback run?
+2. How does AfterConvertCallback differ from a pre-write callback?
+3. Why does SDN have ReactiveBeforeBindCallback while AfterConvertCallback has no separate reactive variant?
+4. Which repository operations trigger @DomainEvents?
+5. Does @AfterDomainEventPublication mean the transaction has committed?
+6. How does @EventListener differ from @TransactionalEventListener(AFTER_COMMIT) in execution timing?
+7. If a post-commit listener needs to write additional nodes to Neo4j, which transaction propagation should be used?
+8. Why does an AFTER_COMMIT listener not guarantee durable message delivery?
+9. What problem does TransactionalEventPublisher solve when publishing events inside reactive transactions?
+10. When should a Transactional Outbox be used instead of an in-process event listener?
 
-Khi hoàn thành bài học, bạn cần phân biệt được lifecycle callback của SDN, domain event của aggregate và transactional event listener. Bạn cũng cần biết đặt side effect đúng thời điểm, xử lý riêng imperative/reactive transaction và chọn outbox khi cần giao nhận sự kiện bền vững trong ứng dụng Spring Data Neo4j.
+Upon completing this lesson, you should be able to distinguish SDN lifecycle callbacks, aggregate domain events, and transactional event listeners. You should also know how to place side effects at the right moment, handle imperative and reactive transactions appropriately, and choose an outbox when durable event delivery is required in Spring Data Neo4j applications.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Data Neo4j – FAQ và callbacks](https://docs.spring.io/spring-data/neo4j/reference/faq.html)
+- [Spring Data Neo4j – FAQ and callbacks](https://docs.spring.io/spring-data/neo4j/reference/faq.html)
 - [Spring Data Neo4j – BeforeBindCallback API](https://docs.spring.io/spring-data/neo4j/reference/api/java/org/springframework/data/neo4j/core/mapping/callback/BeforeBindCallback.html)
 - [Spring Data Neo4j – AfterConvertCallback API](https://docs.spring.io/spring-data/neo4j/reference/api/java/org/springframework/data/neo4j/core/mapping/callback/AfterConvertCallback.html)
 - [Spring Data – Publishing Events from Aggregate Roots](https://docs.spring.io/spring-data/jpa/reference/repositories/core-domain-events.html)
 - [Spring Framework – Transaction-bound Events](https://docs.spring.io/spring/reference/data-access/transaction/event.html)
 - [Spring Framework – TransactionalEventPublisher API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/transaction/reactive/TransactionalEventPublisher.html)
-

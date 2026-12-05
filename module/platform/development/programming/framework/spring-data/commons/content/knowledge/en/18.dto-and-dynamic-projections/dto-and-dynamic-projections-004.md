@@ -1,65 +1,65 @@
-# Projection động qua tham số Class<T>
+# Dynamic Projections via Class<T> Parameters
 
-## 1. Một điều kiện truy vấn, nhiều góc nhìn kết quả
+## 1. One query condition, multiple result views
 
-Một ứng dụng có thể cần đọc cùng tập khách hàng theo nhiều cách:
+An application may need to read the same set of customers in several ways:
 
-- Màn hình danh sách chỉ cần họ và tên.
-- Một tác vụ liên hệ cần tên và email.
-- Một luồng nghiệp vụ khác cần domain object đầy đủ.
+- A list screen needs only first and last names.
+- A contact workflow needs first name and email.
+- Another business flow needs the full domain object.
 
-Nếu mỗi hình dạng kết quả đều được cố định trong chữ ký riêng, repository có thể xuất hiện nhiều query method gần giống nhau. Dynamic projection cho phép caller chọn kiểu kết quả khi gọi một query method, bằng cách truyền class token tương ứng.
+If each result shape is fixed in its own signature, the repository can end up with many nearly identical query methods. Dynamic projections allow the caller to choose the result type when invoking a single query method, by passing the corresponding class token.
 
-Mẫu khai báo cốt lõi là:
+The core declaration pattern is:
 
 ```java
 <T> List<T> findByStatus(String status, Class<T> projectionType);
 ```
 
-Ba phần liên kết với nhau:
+Three parts link together:
 
-1. `<T>` khai báo tham số kiểu của phương thức.
-2. `List<T>` nói rằng mỗi phần tử kết quả có kiểu T.
-3. `Class<T>` cung cấp kiểu đích cụ thể tại thời điểm gọi.
+1. `<T>` declares the method's type parameter.
+2. `List<T>` states that each result element has type T.
+3. `Class<T>` provides the concrete target type at the call site.
 
-Ví dụ, truyền `CustomerNameView.class` đi cùng kết quả `List<CustomerNameView>`.
+For example, passing `CustomerNameView.class` produces a `List<CustomerNameView>` result.
 
-Trong phạm vi **SPRING_DATA_COMMONS**, đây là hợp đồng hỗ trợ lựa chọn projection ở query method. Việc mô-đun kho dữ liệu thực thi query, tạo projection hay DTO và tối ưu dữ liệu đọc vẫn phải được xác nhận theo mô-đun và phiên bản đang dùng.
+Within **SPRING_DATA_COMMONS**, this is the contract supporting projection selection on repository query methods. How the data store module executes the query, creates the projection or DTO, and optimizes fetched data must still be verified against the module and version in use.
 
-## 2. Class<T> là class token, không phải dữ liệu khách hàng
+## 2. Class<T> is a class token, not customer data
 
-`CustomerNameView.class` là một đối tượng Class mô tả kiểu Java. Nó không phải một instance CustomerNameView và không phải một giá trị để so sánh với cột dữ liệu trong ví dụ này.
+`CustomerNameView.class` is a Class object describing a Java type. It is not a CustomerNameView instance and not a value to compare against a data column in this example.
 
-Với chữ ký dynamic projection đúng hợp đồng, framework sử dụng class token để xác định kiểu kết quả cần tạo. Caller không cần tự tạo proxy cho interface và không cần khởi tạo DTO rỗng rồi đưa vào repository.
+With a contract-compliant dynamic projection signature, the framework uses the class token to determine which result type to construct. The caller does not need to manually build an interface proxy or instantiate an empty DTO and pass it into the repository.
 
-Có thể hình dung luồng xử lý:
+You can picture the processing flow:
 
 ```text
-Caller chọn kiểu đích
-    → truyền điều kiện query cùng Class<T>
-    → Spring Data nhận diện tham số chọn projection
-    → mô-đun thực thi truy vấn phù hợp
-    → ánh xạ kết quả sang kiểu đích được hỗ trợ
-    → trả List<T>, Optional<T> hoặc wrapper được khai báo
+Caller chooses the target type
+    → passes query condition along with Class<T>
+    → Spring Data recognizes the projection selection parameter
+    → module executes the appropriate query
+    → maps results to the supported target type
+    → returns List<T>, Optional<T>, or declared wrapper
 ```
 
-Việc chọn kiểu kết quả không tự đổi điều kiện `status`, tenant, giới hạn dữ liệu hoặc quy tắc sắp xếp của query. Nếu hai use case có điều kiện nghiệp vụ khác nhau, chúng vẫn cần hợp đồng truy vấn phản ánh sự khác nhau đó.
+Selecting the result type does not automatically alter the `status` predicate, tenant filter, data limits, or sorting rules of the query. If two use cases have different business criteria, they still need query contracts reflecting those differences.
 
-## 3. Mô hình dữ liệu và các kiểu kết quả
+## 3. Data model and result types
 
-Giả sử domain type `Customer` đã được mapping với các thuộc tính:
+Suppose the `Customer` domain type is mapped with these properties:
 
-| Thuộc tính | Kiểu minh họa | Vai trò |
+| Property | Illustrative type | Role |
 | --- | --- | --- |
-| `id` | `Long` | Định danh khách hàng |
-| `firstName` | `String` | Tên gọi |
-| `lastName` | `String` | Họ |
-| `email` | `String` | Email liên hệ |
-| `status` | `String` | Trạng thái |
+| `id` | `Long` | Customer identifier |
+| `firstName` | `String` | First name |
+| `lastName` | `String` | Last name |
+| `email` | `String` | Contact email |
+| `status` | `String` | Status |
 
-Domain type có các accessor tương ứng. Mapping cụ thể do mô-đun kho dữ liệu quyết định.
+The domain type has corresponding accessors. Specific mapping details are determined by the data store module.
 
-### 3.1. Interface projection cho danh sách tên
+### 3.1. Interface projection for a name list
 
 ```java
 public interface CustomerNameView {
@@ -68,11 +68,11 @@ public interface CustomerNameView {
 }
 ```
 
-Các accessor cần khớp với dữ liệu được ánh xạ. Trong đường xử lý interface projection thông thường, Spring Data tạo một proxy thực hiện interface này.
+The accessors must match mapped data. In the standard interface projection path, Spring Data generates a proxy implementing this interface.
 
-Nếu thêm default method dẫn xuất từ hai getter, chẳng hạn ghép tên hiển thị, phương thức đó vẫn tính bằng Java trên projection. Dynamic projection không tự dịch thân default method thành biểu thức database.
+If you add a default method derived from the two getters, such as concatenating a display name, that method still computes in Java on the projection. Dynamic projection does not automatically translate default method bodies into database expressions.
 
-### 3.2. DTO cho tác vụ liên hệ
+### 3.2. DTO for a contact workflow
 
 ```java
 public final class CustomerContactDto {
@@ -95,19 +95,19 @@ public final class CustomerContactDto {
 }
 ```
 
-Ví dụ dùng một constructor để làm rõ dữ liệu đầu vào. Với các cơ chế suy ra trường DTO từ tên tham số constructor, metadata tên tham số cần được giữ lại, chẳng hạn bằng tùy chọn compiler `-parameters` theo cấu hình dự án.
+The example uses a single constructor to make input data clear. With mechanisms that infer DTO fields from constructor parameter names, parameter-name metadata must be retained, such as via the `-parameters` compiler option per project configuration.
 
-Một constructor có đúng số lượng tham số nhưng tên hoặc kiểu không phù hợp chưa đủ để bảo đảm DTO projection hoạt động.
+A constructor with the right parameter count but mismatched names or types is not enough to guarantee a DTO projection works.
 
-Nếu DTO có nhiều constructor, cần cách chọn constructor mà phiên bản và mô-đun hỗ trợ. `org.springframework.data.annotation.PersistenceCreator` có thể dùng để đánh dấu constructor theo cơ chế tương ứng; annotation đó không tự sửa tên thuộc tính hoặc phép chuyển kiểu sai.
+If the DTO has multiple constructors, you need a constructor selection mechanism supported by the version and module. `org.springframework.data.annotation.PersistenceCreator` can be used to mark the constructor under a supporting mechanism; that annotation does not automatically fix wrong property names or invalid type conversions.
 
 ### 3.3. Domain type
 
-Caller cũng có thể chọn `Customer.class` trong một query hỗ trợ trả domain object. Khi đó T là Customer, không phải một interface projection chỉ có vài getter.
+The caller can also choose `Customer.class` in a query that supports returning domain objects. In that case T is Customer, not a projection interface with only a few getters.
 
-Việc trả domain object kéo theo hợp đồng truy cập dữ liệu của mô-đun, bao gồm các vấn đề như entity được quản lý, lazy association hoặc session nếu có. Class token không tự làm domain object thành DTO độc lập.
+Returning domain objects brings along the module's data-access contract, including concerns like managed entities, lazy associations, or sessions if applicable. A class token does not automatically turn a domain object into a detached DTO.
 
-## 4. Repository với một query method động
+## 4. Repository with a dynamic query method
 
 ```java
 import java.util.List;
@@ -123,11 +123,11 @@ public interface CustomerReads extends Repository<Customer, Long> {
 }
 ```
 
-Ví dụ giả định mô-đun và phiên bản hỗ trợ derived query, dynamic projection và các kiểu kết quả đang chọn. Những thuộc tính dùng trong tên phương thức phải tồn tại trong domain model.
+The example assumes the module and version support derived queries, dynamic projections, and the selected result types. Properties used in the method name must exist in the domain model.
 
-`status` là điều kiện lọc dữ liệu. `projectionType` là tham số chọn kiểu kết quả khi được nhận diện đúng. Phần `OrderBy...` giữ yêu cầu sắp xếp tại query, với id làm khóa phụ.
+`status` is the data filter condition. `projectionType` is the result-type selection parameter when properly recognized. The `OrderBy...` clause preserves query-level ordering, with id as tiebreaker.
 
-Caller sử dụng cùng phương thức theo ba cách:
+Callers use the same method in three ways:
 
 ```java
 List<CustomerNameView> names =
@@ -143,13 +143,13 @@ List<Customer> customers =
                 "ACTIVE", Customer.class);
 ```
 
-Đây là ba lần gọi query riêng. Framework không tự lấy một tập kết quả dùng chung rồi tạo ba góc nhìn từ cùng một snapshot cho ba lệnh gọi đó.
+These are three separate query calls. The framework does not fetch one shared result set and produce three views from the same snapshot across those three calls.
 
-Nếu dữ liệu thay đổi giữa các lời gọi hoặc chúng chạy trong phạm vi nhất quán khác nhau, số lượng và nội dung kết quả có thể khác. Dynamic projection lựa chọn hình dạng kết quả, không tự cung cấp cơ chế snapshot hay cache dùng chung.
+If data changes between calls or they execute under different consistency boundaries, result counts and contents can differ. Dynamic projections select the result shape; they do not automatically provide snapshotting or shared caching.
 
-## 5. Liên kết kiểu tại compile time
+## 5. Compile-time type binding
 
-Trong lời gọi:
+In the call:
 
 ```java
 Class<CustomerNameView> resultType = CustomerNameView.class;
@@ -159,82 +159,82 @@ List<CustomerNameView> names =
                 "ACTIVE", resultType);
 ```
 
-T được xác định là CustomerNameView. Trình biên dịch liên kết kiểu của class token với kiểu phần tử của List.
+T is resolved as CustomerNameView. The compiler binds the class token's type to the element type of List.
 
-Cách gán sau không đúng hợp đồng kiểu:
+The following assignment violates the type contract:
 
 ```java
-// Không biên dịch theo hợp đồng generic này.
+// Does not compile under this generic contract.
 List<CustomerContactDto> contacts =
         repository.findByStatusOrderByLastNameAscFirstNameAscIdAsc(
                 "ACTIVE", CustomerNameView.class);
 ```
 
-Không dùng raw Class, raw List hoặc unchecked cast để vượt qua lỗi này. Những thao tác đó không tạo một phép chuyển CustomerNameView thành CustomerContactDto và làm mất phần kiểm tra kiểu hữu ích của API.
+Do not use raw Class, raw List, or unchecked casts to bypass this error. Those actions do not convert CustomerNameView into CustomerContactDto and discard useful API type safety.
 
-### 5.1. Vì sao phải truyền Class<T>?
+### 5.1. Why must Class<T> be passed?
 
-Thông tin generic của Java phần lớn bị xóa ở runtime. Framework không thể chỉ nhìn biến bên trái của một phép gán trong mã nguồn để biết caller muốn loại projection nào.
+Java's generic type information is largely erased at runtime. The framework cannot inspect the left-hand variable of an assignment in source code to tell which projection type the caller wants.
 
-Class token là dữ liệu runtime rõ ràng về kiểu đích. Trong một phương thức generic, không thể tự viết `T.class` để thay cho class token; T không phải tên một class cụ thể có literal như vậy trong Java.
+A class token provides explicit runtime data about the target type. Inside a generic method, you cannot write `T.class` instead of a class token; T is not a concrete class name with such a literal in Java.
 
-### 5.2. Compile được chưa chắc ánh xạ được
+### 5.2. Compiling does not guarantee mappability
 
-Chữ ký `<T>` không mô tả toàn bộ các ràng buộc mà một projection phải đáp ứng. Một caller có thể truyền một kiểu Java không có mapping phù hợp, và trình biên dịch vẫn suy ra T theo kiểu đó.
+The `<T>` signature does not describe all constraints a projection must satisfy. A caller can pass a Java type without a suitable mapping, and the compiler will still infer T as that type.
 
-Khả năng tạo kết quả còn phụ thuộc accessor của interface, constructor DTO, domain type và query engine. Vì vậy, dùng được một class token trong Java không chứng minh framework có thể tạo projection hợp lệ cho class đó.
+Actual result construction depends on interface accessors, DTO constructors, domain types, and the query engine. Thus, being able to pass a class token in Java does not prove the framework can build a valid projection for that class.
 
-Trong thiết kế ứng dụng, nên chọn các kiểu kết quả đã được xác nhận hỗ trợ cho use case cụ thể.
+In application design, choose result types verified as supported for the specific use case.
 
-## 6. Phân biệt kiểu chọn projection với tham số bind query
+## 6. Distinguishing the projection-selection type from query bind parameters
 
-Một chi tiết quan trọng của Spring Data là các tham số Class được kiểm tra xem có phải tham số dynamic projection hay không.
+An important detail of Spring Data is that Class parameters are inspected to determine whether they are dynamic projection parameters.
 
-Với mẫu:
+With the pattern:
 
 ```java
 <T> List<T> findByStatus(String status, Class<T> projectionType);
 ```
 
-Class<T> liên kết với kiểu kết quả T. Khi được nhận diện là tham số dynamic projection, nó được dùng làm metadata lựa chọn kiểu, **không còn là một tham số bind thông thường để dùng trong query hoặc SpEL**.
+Class<T> is bound to the result type T. When recognized as a dynamic projection parameter, it is used as type-selection metadata, **and is no longer treated as a normal bind parameter for use in the query or SpEL**.
 
-Hệ quả:
+Consequences:
 
-- `status` vẫn là giá trị để lọc dữ liệu.
-- `projectionType` không tự trở thành điều kiện so sánh trong query.
-- Không mặc định có thể tham chiếu class token đó bằng một biến query hoặc biểu thức SpEL như một đối số nghiệp vụ bình thường.
-- Đổi tên tham số hoặc thêm annotation đặt tên tham số không tự thay đổi vai trò đặc biệt này.
+- `status` remains a value for filtering data.
+- `projectionType` does not become a comparison predicate in the query.
+- You cannot assume you can reference that class token via a query variable or SpEL expression like an ordinary business argument.
+- Renaming the parameter or adding a parameter-naming annotation does not automatically alter this special role.
 
-Tên biến `projectionType` được dùng để người đọc hiểu ý nghĩa. Việc nhận diện không chỉ dựa vào tên biến đó mà dựa trên hợp đồng kiểu của phương thức.
+The variable name `projectionType` is chosen to convey intent to readers. Recognition relies not merely on that variable name, but on the method's type contract.
 
-### 6.1. Khi thật sự cần một Class làm đối số query
+### 6.1. When you genuinely need a Class as a query argument
 
-Nếu một query của mô-đun có nhu cầu nhận một giá trị Class như tham số nghiệp vụ, phải tách nó khỏi tham số chọn projection. Một dạng như `Class<?>` có thể được dùng để tránh sự liên kết generic với T của dynamic projection, theo hợp đồng mà framework hỗ trợ.
+If a module query needs to receive a Class value as a business parameter, separate it from the projection-selection parameter. A form such as `Class<?>` can be used to avoid generic coupling with the dynamic projection's T, under the contract supported by the framework.
 
-| Khai báo tham số | Cách hiểu trong ngữ cảnh tương ứng |
+| Parameter declaration | Interpretation in the corresponding context |
 | --- | --- |
-| `Class<T>` khớp T của kết quả động | Có thể được nhận diện là tham số chọn projection và loại khỏi nhóm tham số bind |
-| `Class<?>` dành cho đối số query thực sự | Không biểu đạt cùng liên kết T; query và mô-đun vẫn phải hỗ trợ cách bind giá trị này |
+| `Class<T>` matching dynamic result T | Can be recognized as the projection-selection parameter and excluded from bind parameters |
+| `Class<?>` intended for a real query argument | Does not express the same T binding; query and module must still support binding this value |
 
-Không đổi Class<T> thành Class<?> trong một phương thức rồi kỳ vọng nó vẫn lựa chọn projection theo cùng hợp đồng. Cũng không thêm một tham số Class<?> dư vào derived query nếu không có điều kiện hoặc cơ chế query dùng đến nó.
+Do not change Class<T> to Class<?> in a method and expect it to keep selecting projections under the same contract. Also do not add an extra Class<?> parameter to a derived query unless a condition or query mechanism actually uses it.
 
-Hai vai trò này cần được thiết kế rõ ràng: một bên là metadata của kết quả, một bên là dữ liệu đầu vào của query.
+These two roles must be kept cleanly designed: one is result metadata, the other is query input data.
 
-## 7. Hình dạng phần tử và wrapper kết quả là hai lớp riêng
+## 7. Element shape and result wrapper are two separate layers
 
-Dynamic projection chọn T, còn wrapper như List, Optional hoặc Page mô tả số lượng và metadata kết quả.
+Dynamic projections choose T, while wrappers such as List, Optional, or Page describe cardinality and result metadata.
 
-| Chữ ký minh họa | Ý nghĩa |
+| Illustrative signature | Meaning |
 | --- | --- |
-| `<T> List<T> ...(..., Class<T> type)` | Nhiều phần tử có kiểu T |
-| `<T> Optional<T> ...(..., Class<T> type)` | Không có hoặc có một phần tử kiểu T |
-| `<T> Page<T> ...(..., Pageable pageable, Class<T> type)` | Trang gồm phần tử kiểu T cùng metadata phân trang |
+| `<T> List<T> ...(..., Class<T> type)` | Multiple elements of type T |
+| `<T> Optional<T> ...(..., Class<T> type)` | Zero or one element of type T |
+| `<T> Page<T> ...(..., Pageable pageable, Class<T> type)` | Page of elements of type T plus pagination metadata |
 
-Mỗi dạng vẫn phải được mô-đun hỗ trợ. Class token không biến một query trả nhiều hàng thành query một hàng và không tự tạo metadata Page từ một List.
+Each form must still be supported by the module. A class token does not turn a multi-row query into a single-row query and does not fabricate Page metadata from a List.
 
-### 7.1. Ví dụ tìm một khách hàng theo id
+### 7.1. Example: finding one customer by id
 
-Có thể bổ sung phương thức:
+You can add a method:
 
 ```java
 import java.util.Optional;
@@ -242,22 +242,22 @@ import java.util.Optional;
 <T> Optional<T> findProjectedById(Long id, Class<T> projectionType);
 ```
 
-Sử dụng:
+Usage:
 
 ```java
 Optional<CustomerNameView> name =
         repository.findProjectedById(42L, CustomerNameView.class);
 ```
 
-Tên `findProjectedById` là tên query riêng; phần `Id` phải phù hợp thuộc tính domain trong ví dụ. Từ Projected giúp diễn đạt mục đích, không phải một từ khóa đặc biệt tự bật projection.
+The name `findProjectedById` is a distinct query name; the `Id` part must match the domain property in the example. The word Projected helps communicate intent, not a special keyword that turns projection on.
 
-Dùng tên riêng cũng tránh nhầm với việc khai báo lại base method `findById(ID)` của CRUD. Chỉ đổi return type của phương thức CRUD cơ sở không tự tạo dynamic projection.
+Using a distinct name also avoids confusion with redeclaring CRUD's base `findById(ID)` method. Merely changing the return type of a base CRUD method does not automatically create a dynamic projection.
 
-Query trả Optional vẫn phải đáp ứng hợp đồng số lượng. Nếu điều kiện có thể khớp nhiều hàng, việc truyền một class token không tự chọn một hàng hoặc âm thầm loại phần dư.
+A query returning Optional must still satisfy the cardinality contract. If the predicate can match multiple rows, passing a class token does not automatically pick one row or silently discard extras.
 
-## 8. Kết hợp với phân trang
+## 8. Combining with pagination
 
-Khi mô-đun hỗ trợ cả phân trang và dynamic projection, repository có thể có thêm phương thức:
+When the module supports both pagination and dynamic projections, the repository can include a method:
 
 ```java
 import org.springframework.data.domain.Page;
@@ -269,7 +269,7 @@ import org.springframework.data.domain.Pageable;
         Class<T> projectionType);
 ```
 
-Caller chọn projection và yêu cầu trang:
+The caller selects the projection and requests a page:
 
 ```java
 import org.springframework.data.domain.Page;
@@ -288,44 +288,44 @@ Page<CustomerNameView> page = repository.findByStatus(
         "ACTIVE", pageable, CustomerNameView.class);
 ```
 
-Các tham số có vai trò riêng: status lọc, Pageable điều khiển trang và sort, Class<T> chọn kiểu phần tử.
+Each parameter has its own role: status filters, Pageable controls page and sort, and Class<T> selects the element type.
 
-Cần giữ rõ một số giới hạn:
+Keep several boundaries clear:
 
-- Sort phải hợp lệ với domain và dạng query theo khả năng mô-đun; tên getter dẫn xuất của projection không tự thành thuộc tính sort tại database.
-- Page có thể cần truy vấn đếm để cung cấp tổng số phần tử; đổi T không tự loại bỏ chi phí này.
-- Khả năng sử dụng các trường sort không nằm trong hình dạng kết quả cần được kiểm tra với query và mô-đun cụ thể.
-- Không đổi generic thành `Page<List<T>>` để diễn đạt trang của T. Khi đó mỗi phần tử của trang lại được khai báo là một List.
+- Sort must be valid for the domain and query form per the module's capabilities; derived getter names on a projection do not automatically become database sort properties.
+- Page may require a count query to provide the total element count; changing T does not automatically eliminate that cost.
+- Whether sort fields absent from the result shape can be used must be verified with the specific query and module.
+- Do not change the generic to `Page<List<T>>` to mean a page of T. That would declare each element of the page to be a List.
 
-Nếu cần Slice hoặc một dạng wrapper khác, phải xác nhận hỗ trợ tương ứng thay vì suy rộng từ ví dụ Page.
+If Slice or another wrapper form is needed, verify support for it rather than extrapolating from the Page example.
 
-## 9. Interface projection và DTO có cơ chế tạo khác nhau
+## 9. Interface projections and DTOs have different instantiation mechanisms
 
-Dynamic projection thống nhất cách chọn kiểu ở lời gọi, nhưng không làm các kiểu đích có cùng cơ chế ánh xạ.
+Dynamic projections unify how types are chosen at the call site, but they do not give all target types the same mapping mechanism.
 
-| Kiểu đích | Cơ chế cần hiểu | Điểm cần xác nhận |
+| Target type | Mechanism to understand | Points to verify |
 | --- | --- | --- |
-| Interface projection | Proxy cung cấp các accessor từ nguồn kết quả | Tên thuộc tính, alias và kiểu getter |
-| Class DTO | Tạo instance qua cơ chế constructor hoặc mapping được hỗ trợ | Constructor, tên tham số, kiểu dữ liệu |
-| Record DTO | Dùng cấu trúc record và constructor tương ứng khi được hỗ trợ | Phiên bản Java, mô-đun và hình dạng kết quả |
-| Domain type | Đọc domain object theo hợp đồng kho dữ liệu | Mapping, transaction và dữ liệu phụ thuộc session nếu có |
+| Interface projection | Proxy providing accessors backed by result source | Property names, aliases, and getter types |
+| Class DTO | Instance creation via supported constructor or mapping mechanism | Constructor, parameter names, data types |
+| Record DTO | Uses record structure and corresponding constructor when supported | Java version, module, and result shape |
+| Domain type | Reads domain object per data-store contract | Mapping, transactions, and session-bound data if any |
 
-Ví dụ một lựa chọn record nếu dự án dùng Java hỗ trợ record và mô-đun hỗ trợ DTO tương ứng:
+Example of a record option if the project uses a Java version supporting records and a module supporting corresponding DTOs:
 
 ```java
 public record CustomerNameRecord(String firstName, String lastName) {
 }
 ```
 
-Khi phù hợp, caller có thể dùng `CustomerNameRecord.class` làm class token. Đây là kiểu đích bổ sung, không phải yêu cầu mọi dự án phải chuyển sang record.
+When appropriate, callers can pass `CustomerNameRecord.class` as the class token. This is an additional target option, not a requirement that every project switch to records.
 
-Class DTO không tự có cơ chế projection lồng nhau kiểu proxy interface. Nếu DTO chứa một trường phức tạp, cần biết query hoặc mapping tạo trường đó như thế nào; generic T không tự cung cấp phép ánh xạ đệ quy tùy ý.
+Class DTOs do not automatically support nested interface-proxy projections. If a DTO contains a complex field, you must know how the query or mapping populates that field; generic T does not supply arbitrary recursive mapping.
 
-## 10. Query viết tường minh cần được đánh giá riêng
+## 10. Explicitly written queries must be evaluated individually
 
-Derived query là cách minh họa rõ hợp đồng dynamic projection. Với query được viết bằng annotation hoặc API riêng của mô-đun, hình dạng kết quả có thể đã được xác định trong nội dung query.
+Derived queries illustrate the dynamic projection contract cleanly. With queries written using annotations or module-specific APIs, the result shape may already be fixed inside the query body.
 
-Ví dụ, một biểu thức constructor của JPQL nêu đích cụ thể:
+For instance, a JPQL constructor expression names a concrete target:
 
 ```text
 select new com.example.CustomerContactDto(c.firstName, c.email)
@@ -333,45 +333,45 @@ from Customer c
 where c.status = :status
 ```
 
-Tên class DTO trong biểu thức đã được viết cố định. Không giả định chỉ cần truyền CustomerNameView.class là framework tự thay tên class và toàn bộ danh sách đối số constructor trong mọi tình huống.
+The DTO class name in the expression is hardcoded. Do not assume that merely passing CustomerNameView.class will cause the framework to rewrite the class name and entire constructor argument list in every situation.
 
-Một số mô-đun và phiên bản có cơ chế rewrite hoặc thích nghi kết quả query, nhưng phải kiểm tra đúng khả năng của trường hợp đang dùng. Những điểm cần xem gồm:
+Some modules and versions have query-rewriting or result-adaptation mechanisms, yet you must verify the exact capabilities of your case. Points to examine include:
 
-- Query trả domain object, tuple, scalar hay instance DTO cụ thể.
-- Interface projection có đủ alias hoặc thuộc tính nguồn không.
-- Constructor DTO có khớp các giá trị và kiểu được trả về không.
-- Class token có thực sự được nhận diện là tham số dynamic projection không.
-- Query viết tường minh có cho phép các kiểu đích định dùng cùng tồn tại không.
+- Does the query return domain objects, tuples, scalars, or concrete DTO instances?
+- Does an interface projection have the required aliases or source properties?
+- Does the DTO constructor match the returned values and types?
+- Is the class token actually recognized as a dynamic projection parameter?
+- Does the explicitly written query allow all intended target types to coexist?
 
-Với native query, tên cột, alias, kiểu do driver trả về và cơ chế result mapping cũng có thể ảnh hưởng. Class<T> không phải bộ chuyển đổi tổng quát sửa được mọi kết quả SQL.
+For native queries, column names, aliases, driver-returned types, and result-mapping mechanisms can also affect outcomes. Class<T> is not a universal converter that fixes arbitrary SQL results.
 
-Annotation Query thuộc mô-đun tương ứng. Không dùng annotation hoặc cú pháp query của một mô-đun rồi coi đó là hợp đồng chung của Commons.
+The Query annotation belongs to the respective module. Do not take one module's annotation or query syntax and treat it as a universal Commons contract.
 
-## 11. Giới hạn tối ưu hóa và vòng đời dữ liệu
+## 11. Optimization limits and data lifecycle
 
-### 11.1. Đổi class token không phải lời hứa về số cột
+### 11.1. Changing the class token is not a promise about column count
 
-Closed interface projection hoặc DTO có thể cho phép hạ tầng biết các đầu vào cần thiết và tối ưu dữ liệu đọc. Tuy nhiên, lượng dữ liệu thực tế phụ thuộc mô-đun, dạng query, mapping, quan hệ và phiên bản.
+Closed interface projections or DTOs can let the infrastructure know which inputs are needed and optimize fetched data. However, the actual data fetched depends on the module, query form, mapping, relationships, and version.
 
-Một interface chỉ có hai getter không đủ để kết luận truy vấn luôn chỉ đọc hai cột. Một query viết tường minh lấy toàn bộ entity rồi thích nghi kết quả cũng có đặc tính khác query chỉ chọn vài giá trị.
+An interface with only two getters is not enough to conclude a query will always read only two columns. An explicitly written query that fetches the whole entity and adapts the result also behaves differently from a query selecting only a few values.
 
-Nếu mục tiêu là hiệu năng, cần quan sát query thực tế và dữ liệu được lấy, cùng với việc kết quả có đúng kiểu hay không.
+If performance is a goal, inspect the actual query and fetched data alongside verifying the result type.
 
-### 11.2. Projection không tự tách mọi thứ khỏi session
+### 11.2. Projections do not automatically detach everything from a session
 
-Một DTO chỉ chứa các giá trị đơn giản đã được chuẩn bị đầy đủ thường phù hợp để chuyển qua ranh giới tầng ứng dụng. Nhưng interface projection lồng nhau, entity hoặc giá trị có liên quan đến lazy association vẫn cần được đánh giá theo mô-đun.
+A DTO containing only fully materialized simple values is generally suitable for crossing application layer boundaries. However, nested interface projections, entities, or values tied to lazy associations still need evaluation per module.
 
-Không coi Class<T> là cơ chế kéo dài transaction. Phạm vi truy cập dữ liệu phải đủ cho những accessor được sử dụng thực tế.
+Do not treat Class<T> as a mechanism to extend transactions. Data-access scope must cover any accessors actually invoked.
 
-### 11.3. Kiểu trả về không thay đổi quy mô dữ liệu
+### 11.3. Return type does not change data scale
 
-List<T> vẫn có thể chứa rất nhiều phần tử. Projection nhỏ hơn có thể giảm dữ liệu của mỗi phần tử, nhưng không tự giới hạn số hàng hoặc làm toàn bộ xử lý có bộ nhớ hằng số.
+List<T> can still contain a very large number of elements. A smaller projection can reduce per-element data, yet it does not limit row count or make processing constant-memory.
 
-Khi dữ liệu lớn, cần kết hợp giới hạn, phân trang, scrolling hoặc streaming được kho dữ liệu hỗ trợ. Những lựa chọn đó có hợp đồng riêng, không được thay thế bằng việc đổi class token.
+For large datasets, combine limits, pagination, scrolling, or streaming supported by the data store. Those options have their own contracts and are not replaced by swapping the class token.
 
-## 12. Đặt việc lựa chọn kiểu ở ranh giới use case
+## 12. Placing type selection at the use-case boundary
 
-Repository có generic T giúp tái sử dụng query. Ở tầng ứng dụng, vẫn có thể giữ các phương thức mang kiểu cố định và ý nghĩa nghiệp vụ rõ ràng:
+A repository with generic T enables query reuse. At the application layer, you can still keep methods with fixed types and clear business meaning:
 
 ```java
 import java.util.List;
@@ -397,119 +397,119 @@ public class CustomerReadService {
 }
 ```
 
-Trong ví dụ, service lựa chọn những kiểu đã biết. Caller của service không phải hiểu tên class Java hoặc cơ chế projection để dùng chức năng đọc tên khách hàng.
+In the example, the service selects known types. Callers of the service do not need to know Java class names or projection mechanics to read customer names.
 
-Các quy tắc như phạm vi tenant, bộ lọc dữ liệu và quyền sử dụng từng chức năng vẫn thuộc hợp đồng của ứng dụng. Truyền một class token không tự cung cấp các điều kiện đó.
+Rules such as tenant scope, data filters, and feature permissions remain part of the application contract. Passing a class token does not automatically supply those conditions.
 
-Nếu một endpoint cần lựa chọn hình dạng response, có thể ánh xạ lựa chọn sản phẩm sang những use case hoặc DTO được hỗ trợ. Không cần để hợp đồng công khai phụ thuộc trực tiếp vào tên class nội bộ.
+If an endpoint needs to select a response shape, map the product choice to supported use cases or DTOs. There is no need to expose internal class names directly in a public contract.
 
-## 13. Những sai lầm thường gặp
+## 13. Common mistakes
 
-### 13.1. Chỉ đổi return type của phương thức cơ sở
+### 13.1. Only changing a base method's return type
 
-Khai báo lại `findById(ID)` của CRUD với return type projection không tự tạo query projection. Dynamic projection cần một chữ ký và đường thực thi query phù hợp, không chỉ một generic mới trên giấy.
+Redeclaring CRUD's `findById(ID)` with a projection return type does not automatically create a projection query. Dynamic projections need a matching signature and query execution path, not merely a new generic on paper.
 
-### 13.2. Đổi Class<T> thành Class<?> để hết lỗi generic
+### 13.2. Changing Class<T> to Class<?> to silence generic errors
 
-Việc này làm mất liên kết kiểu được dùng trong mẫu dynamic projection. Cần sửa hợp đồng kiểu hoặc class token, thay vì bỏ liên kết giữa input và output.
+Doing so breaks the type binding used by the dynamic projection pattern. Fix the type contract or class token rather than dropping the link between input and output.
 
-### 13.3. Cố bind tham số chọn projection vào query
+### 13.3. Trying to bind the projection selection parameter into the query
 
-Khi Class<T> đã được framework nhận diện là tham số chọn projection, nó không còn là tham số query thông thường. Không dựa vào nó như một biến lọc dữ liệu hoặc biến SpEL nghiệp vụ.
+Once Class<T> has been recognized by the framework as a projection selection parameter, it is no longer a regular query parameter. Do not rely on it as a data filter variable or business SpEL variable.
 
-### 13.4. Coi mọi class đều là projection hợp lệ
+### 13.4. Treating every class as a valid projection
 
-Generic T chỉ bảo đảm mối liên hệ kiểu ở lời gọi. Nó không bảo đảm một class bất kỳ có constructor, getter hoặc mapping phù hợp với domain.
+Generic T only guarantees a type relationship at the call site. It does not guarantee that an arbitrary class has a constructor, getters, or mapping compatible with the domain.
 
-### 13.5. Nghĩ rằng Class<T> quyết định điều kiện lọc
+### 13.5. Assuming Class<T> determines filter predicates
 
-Class token quyết định hình dạng phần tử trong hợp đồng này. Query vẫn phải biểu đạt điều kiện cần đọc. Chọn một DTO ít trường không tự thay các điều kiện nghiệp vụ khác.
+The class token determines the element shape in this contract. The query must still express the selection criteria. Picking a DTO with fewer fields does not replace other business conditions.
 
-### 13.6. Kiểm tra mỗi số lượng kết quả
+### 13.6. Checking only result count
 
-Một List có đúng kích thước chưa chứng minh các phần tử ánh xạ đúng. Cần sử dụng accessor của interface hoặc DTO và đối chiếu giá trị, null cùng kiểu dữ liệu.
+A List of the expected size does not prove elements mapped properly. Exercise interface or DTO accessors and verify values, nulls, and data types.
 
-## 14. Cách kiểm chứng khi tích hợp vào dự án
+## 14. How to verify when integrating into a project
 
-Nên có dữ liệu đủ để phân biệt các kiểu đích: tên có dấu, email khác nhau, nhiều khách hàng cùng họ và ít nhất một bản ghi không khớp trạng thái.
+Test data should distinguish target types: accented names, distinct emails, multiple customers sharing a last name, and at least one record not matching the status.
 
-| Ca | Điều cần xác nhận |
+| Case | What to verify |
 | --- | --- |
-| Truyền CustomerNameView.class | Nhận được phần tử dùng đúng accessor của interface |
-| Truyền CustomerContactDto.class | DTO có đúng tên và email theo dữ liệu nguồn |
-| Truyền Customer.class | Nhận domain object theo hợp đồng mô-đun |
-| Không có bản ghi phù hợp | List hoặc Optional rỗng theo chữ ký |
-| Có giá trị nullable | Interface hoặc DTO xử lý đúng hợp đồng dữ liệu |
-| Query có nhiều kết quả với Optional | Không âm thầm che vi phạm cardinality |
-| Dùng Pageable | Nội dung, sort và metadata phù hợp |
-| DTO có nhiều constructor | Constructor được chọn đúng theo cấu hình hỗ trợ |
-| Query viết tường minh | Alias và constructor phù hợp từng kiểu đích cần dùng |
-| Thay đổi một kiểu projection | Không làm hỏng các kiểu khác đang sử dụng cùng query |
+| Passing CustomerNameView.class | Elements received work with interface accessors |
+| Passing CustomerContactDto.class | DTO holds correct first name and email from source data |
+| Passing Customer.class | Domain objects returned per module contract |
+| No matching records | Empty List or Optional per signature |
+| Nullable values present | Interface or DTO handles them per data contract |
+| Multi-row query with Optional | Does not silently mask cardinality violations |
+| Using Pageable | Contents, sorting, and metadata match |
+| DTO with multiple constructors | Correct constructor selected per supported configuration |
+| Explicitly written query | Aliases and constructors match each intended target type |
+| Modifying one projection type | Does not break other types using the same query |
 
-Có thể kiểm tra công thức Java hoặc constructor DTO trong bộ nhớ. Nhưng để xác nhận dynamic projection, cần lời gọi repository thật với các class token thực tế trên mô-đun và cấu hình dự án.
+You can check Java syntax or DTO constructors in memory. However, to verify dynamic projections, you need real repository calls with actual class tokens against your project's module and configuration.
 
-Khi mục tiêu có tối ưu query, cần thêm quan sát lượng dữ liệu hoặc câu query, không chỉ so sánh JSON cuối cùng. Những lời gọi chọn các kiểu khác nhau nên được kiểm tra với điều kiện dữ liệu được kiểm soát, thay vì giả định các truy vấn ở thời điểm khác nhau luôn trả cùng một snapshot.
+When query optimization is a goal, also observe fetched data volume or generated queries, not merely the final JSON comparison. Calls selecting different types should be tested under controlled data conditions rather than assuming queries at different times always return the exact same snapshot.
 
-## 15. Bảng chẩn đoán nhanh
+## 15. Quick diagnostic table
 
-| Hiện tượng | Khả năng cần xem xét | Hướng kiểm tra |
+| Symptom | Likely cause to check | How to check |
 | --- | --- | --- |
-| Không gán được kết quả vào biến mong muốn | Class token không khớp T của biến | So kiểu của Class<T> và kiểu phần tử kết quả |
-| Query đòi bind một tham số không tồn tại | Nhầm vai trò tham số chọn projection | Kiểm tra generic và nhóm tham số query thực sự |
-| DTO không khởi tạo được | Constructor, tên tham số hoặc kiểu dữ liệu không phù hợp | Kiểm tra metadata constructor và kết quả nguồn |
-| Interface getter trả giá trị sai hoặc thiếu | Tên thuộc tính hoặc alias không khớp | Đối chiếu getter với query và mapping |
-| Một kiểu hoạt động, kiểu khác thất bại | Query chỉ phù hợp một hình dạng kết quả | Kiểm tra riêng cơ chế tạo từng kiểu đích |
-| Query vẫn lấy nhiều dữ liệu | Dạng query hoặc mapping không được tối ưu như kỳ vọng | Quan sát truy vấn thực tế của mô-đun |
-| Lỗi khi đọc association sau service | Tài nguyên hoặc session đã hết phạm vi | Kiểm tra dữ liệu projection và transaction |
-| Generic đã bị bỏ qua bằng raw type | Kiểm tra kiểu bị che, chưa có phép chuyển đổi | Khôi phục chữ ký generic và dùng token phù hợp |
-| Class<?> không còn chọn đúng kiểu kết quả | Mất hợp đồng liên kết T | Phân biệt tham số chọn projection với đối số query |
+| Cannot assign result to target variable | Class token does not match variable's T | Compare Class<T> type and result element type |
+| Query tries to bind a nonexistent parameter | Role of projection selection parameter confused | Inspect generics and actual query parameter set |
+| DTO fails to instantiate | Constructor, parameter names, or types mismatch | Inspect constructor metadata and source results |
+| Interface getter returns wrong or missing value | Property name or alias mismatch | Cross-check getter with query and mapping |
+| One target type works, another fails | Query only fits one result shape | Check instantiation path of each target type separately |
+| Query still fetches excessive data | Query form or mapping not optimized as expected | Observe the module's actual executed query |
+| Error accessing association outside service | Resource or session scope expired | Check projection data and transaction boundaries |
+| Generics bypassed with raw types | Type checks suppressed without actual conversion | Restore generic signature and use matching token |
+| Class<?> stops selecting result type | Lost T binding contract | Separate projection selection parameter from query arguments |
 
-## 16. Tình huống tự đánh giá
+## 16. Self-assessment scenarios
 
-### A. Cùng điều kiện, hai màn hình
+### A. Same criteria, two screens
 
-Màn hình A cần firstName và lastName; màn hình B cần firstName và email. Cả hai đọc khách hàng ACTIVE theo cùng thứ tự.
+Screen A needs firstName and lastName; screen B needs firstName and email. Both read ACTIVE customers in the same order.
 
-Thiết kế một query method dynamic projection, hai kiểu kết quả và hai lời gọi có kiểu compile-time phù hợp. Nêu điều kiện để DTO của màn hình B được tạo đúng.
+Design a dynamic projection query method, two result types, and two calls with matching compile-time types. State the conditions required for screen B's DTO to be instantiated correctly.
 
-### B. Muốn dùng type trong SpEL
+### B. Trying to use type in SpEL
 
-Một query có Class<T> được nhận diện là tham số chọn projection, nhưng biểu thức query lại cố đọc tham số đó như dữ liệu nghiệp vụ.
+A query has Class<T> recognized as the projection selection parameter, yet the query expression tries to read that parameter as business data.
 
-Giải thích vì sao giả định này không đúng. Phân biệt trường hợp chọn projection với trường hợp một query thật sự cần đối số Class và cách dùng generic tương ứng.
+Explain why this assumption is wrong. Distinguish selecting a projection from a query genuinely needing a Class argument and the corresponding generics usage.
 
-### C. DTO có thêm trường
+### C. DTO gains a field
 
-CustomerContactDto được thêm một tham số constructor không có thuộc tính nguồn hoặc alias tương ứng.
+CustomerContactDto gets a new constructor parameter without a corresponding source property or alias.
 
-Giải thích vì sao lời gọi Java vẫn có thể biên dịch nhưng query mapping thất bại. Xác định phần hợp đồng cần cập nhật hoặc thiết kế lại.
+Explain why the Java call may still compile while query mapping fails. Identify which part of the contract needs updating or redesigning.
 
-### D. Query constructor cố định
+### D. Fixed constructor query
 
-Một query JPQL viết sẵn `select new ...CustomerContactDto(...)`, trong khi caller muốn truyền CustomerNameView.class.
+A prewritten JPQL query uses `select new ...CustomerContactDto(...)`, while a caller wants to pass CustomerNameView.class.
 
-Nêu lý do không thể mặc định class token sẽ tự thay biểu thức constructor. Chỉ ra khả năng query và cơ chế rewrite cần được kiểm tra theo mô-đun, phiên bản.
+Explain why you cannot assume the class token will automatically replace the constructor expression. Point out the query capabilities and rewrite mechanisms that must be checked per module and version.
 
-### E. Chọn entity thay vì projection
+### E. Selecting entity instead of projection
 
-Một service truyền Customer.class rồi trả kết quả ra ngoài transaction; caller sau đó truy cập một association lazy.
+A service passes Customer.class and returns the result outside a transaction; the caller then accesses a lazy association.
 
-Giải thích điều gì thuộc trách nhiệm của class token và điều gì thuộc vòng đời dữ liệu. Đề xuất hình dạng kết quả phù hợp nếu cần dữ liệu độc lập cho tầng ngoài.
+Explain what belongs to the class token's responsibility and what belongs to the data lifecycle. Propose an appropriate result shape if external layers need self-contained data.
 
-### F. Biên dịch được với class không phù hợp
+### F. Compiles with an incompatible class
 
-Một caller truyền một class Java bất kỳ không có cấu trúc tương ứng với Customer và cho rằng generic T chứng minh query sẽ hoạt động.
+A caller passes an arbitrary Java class whose structure does not align with Customer and claims generic T proves the query will work.
 
-Phân biệt bảo đảm của trình biên dịch với yêu cầu mapping runtime. Đề xuất cách giữ các kiểu kết quả được hỗ trợ rõ ràng tại ranh giới use case.
+Distinguish compiler guarantees from runtime mapping requirements. Propose how to keep supported result types explicit at the use-case boundary.
 
-## 17. Quy trình áp dụng
+## 17. Adoption workflow
 
-1. Xác định những hình dạng kết quả thực sự cần cho cùng một điều kiện query.
-2. Thiết kế interface accessor hoặc DTO constructor phù hợp domain và khả năng mô-đun.
-3. Khai báo phương thức generic với liên kết giữa T của kết quả và Class<T>.
-4. Phân biệt class token đặc biệt với các tham số bind query thông thường.
-5. Chọn class token rõ ràng tại mỗi use case và giữ kiểu compile-time tương ứng.
-6. Kiểm tra từng kiểu đích, wrapper kết quả và dữ liệu nullable.
-7. Đánh giá truy vấn thực tế, metadata phân trang và vòng đời dữ liệu khi có yêu cầu liên quan.
+1. Identify which result shapes are genuinely needed for the same query criteria.
+2. Design interface accessors or DTO constructors matching the domain and module capabilities.
+3. Declare the generic method linking the result's T and Class<T>.
+4. Keep the special class token separate from ordinary query bind parameters.
+5. Pick the class token explicitly at each use case and preserve compile-time types.
+6. Test each target type, result wrapper, and nullable values.
+7. Evaluate actual queries, pagination metadata, and data lifecycle when relevant requirements apply.
 
-Dynamic projection giúp tái sử dụng một hợp đồng truy vấn cho nhiều góc nhìn đọc. Giá trị của nó đến từ liên kết rõ ràng giữa class token và kiểu kết quả, cùng khả năng mapping đã được xác nhận của mô-đun kho dữ liệu đang dùng.
+Dynamic projections allow reusing a single query contract across multiple read views. Their value comes from the explicit link between the class token and result type, combined with verified mapping capabilities of the data store module in use.

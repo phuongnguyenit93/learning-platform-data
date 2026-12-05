@@ -1,19 +1,19 @@
-# Khóa lạc quan và kiểm tra phiên bản khi tự bổ sung cơ chế hỗ trợ
+# Optimistic Locking and Version Checking When Adding Custom Support
 
-Khi hai request cùng đọc và cập nhật một entity, request ghi sau có thể vô tình ghi đè thay đổi của request ghi trước. Khóa lạc quan giúp phát hiện tình huống này bằng một số phiên bản: mỗi lần cập nhật phải chứng minh rằng phiên bản đang lưu vẫn bằng phiên bản mà caller đã đọc.
+When two requests concurrently read and update an entity, the later write can accidentally overwrite the earlier write's changes. Optimistic locking detects this situation using a version number: each update must prove that the stored version still equals the version the caller read.
 
-Trong Spring Data KeyValue, cần phân biệt annotation `@Version` với một cơ chế optimistic locking hoàn chỉnh. Tài liệu KeyValue mô tả `@Version` trong chiến lược nhận diện entity mới; còn hợp đồng `KeyValueAdapter` cung cấp các thao tác như `get` và `put`, không có tham số expected-version hoặc thao tác compare-and-set chuẩn. Vì vậy, không nên mặc định chỉ thêm `@Version` là Map adapter tự kiểm tra xung đột. Nếu ứng dụng cần bảo vệ cập nhật đồng thời, phải xác minh adapter cụ thể hoặc tự bổ sung thao tác kiểm tra phiên bản có tính nguyên tử.
+In Spring Data KeyValue, the `@Version` annotation must be distinguished from a complete optimistic locking mechanism. The KeyValue documentation describes `@Version` in the new-entity detection strategy; meanwhile, the `KeyValueAdapter` contract provides operations such as `get` and `put` without a standard expected-version parameter or compare-and-set operation. Therefore, do not assume that merely adding `@Version` makes the Map adapter automatically check conflicts. If an application needs to protect concurrent updates, you must verify the specific adapter or implement atomic version checking yourself.
 
-## 1. Vấn đề lost update
+## 1. The Lost Update Problem
 
-Giả sử một sản phẩm có giá 100.000 đồng và version bằng 4. Hai request cùng đọc dữ liệu đó:
+Suppose a product has a price of 100,000 VND and version 4. Two requests concurrently read that data:
 
-1. Request A đọc giá 100.000, version 4.
-2. Request B cũng đọc giá 100.000, version 4.
-3. A đổi giá thành 110.000 và lưu.
-4. B đổi tên sản phẩm rồi lưu bản sao cũ, trong đó giá vẫn là 100.000.
+1. Request A reads price 100,000, version 4.
+2. Request B also reads price 100,000, version 4.
+3. A changes the price to 110,000 and saves.
+4. B changes the product name and saves its stale copy, where the price is still 100,000.
 
-Nếu lần ghi của B không kiểm tra version, thay đổi giá của A có thể bị ghi đè. Đây là lỗi *lost update*.
+If B's write does not check the version, A's price change can be overwritten. This is a *lost update* bug.
 
 ~~~mermaid
 sequenceDiagram
@@ -21,28 +21,28 @@ sequenceDiagram
     participant B as Request B
     participant S as Store
 
-    A->>S: Đọc entity version 4
-    S-->>A: Giá 100.000, version 4
-    B->>S: Đọc entity version 4
-    S-->>B: Giá 100.000, version 4
-    A->>S: Ghi giá 110.000, expected 4
-    S-->>A: Thành công, version 5
-    B->>S: Ghi tên mới, expected 4
-    S-->>B: Xung đột: version hiện tại là 5
+    A->>S: Read entity version 4
+    S-->>A: Price 100,000, version 4
+    B->>S: Read entity version 4
+    S-->>B: Price 100,000, version 4
+    A->>S: Write price 110,000, expected 4
+    S-->>A: Success, version 5
+    B->>S: Write new name, expected 4
+    S-->>B: Conflict: current version is 5
 ~~~
 
-Khóa lạc quan không giữ một khóa trong suốt thời gian người dùng chỉnh sửa. Nó kiểm tra xung đột tại thời điểm ghi, nhờ đó các thao tác đọc không phải chờ nhau. Cơ chế này phù hợp khi xung đột hiếm và thời gian xử lý giữa đọc với ghi có thể kéo dài.
+Optimistic locking does not hold a lock while the user is editing. It checks for conflicts at write time, allowing reads to proceed without waiting for one another. This mechanism fits when conflicts are rare and processing time between reading and writing can be long.
 
-## 2. Quy tắc kiểm tra version
+## 2. Version Checking Rules
 
-Một bản ghi có thể lưu version số nguyên cùng dữ liệu. Khi tạo mới, version bắt đầu ở một giá trị quy ước, thường là 0. Khi cập nhật, caller gửi lại version đã đọc:
+A record can store an integer version alongside its data. When newly created, the version starts at a conventional value, typically 0. When updating, the caller sends back the version it read:
 
-- Nếu version trong store bằng version caller gửi, cập nhật được chấp nhận và version tăng lên 1.
-- Nếu version trong store khác version caller gửi, dữ liệu đã thay đổi sau lần đọc; từ chối cập nhật.
-- Nếu bản ghi đã bị xóa, cập nhật theo một version cũ cũng phải bị từ chối.
-- Khi xóa có yêu cầu bảo vệ optimistic locking, thao tác xóa cũng phải so sánh version trước khi loại bỏ bản ghi.
+- If the version in the store equals the version sent by the caller, the update is accepted and the version increments by 1.
+- If the version in the store differs from the version sent by the caller, the data changed after the read; reject the update.
+- If the record was already deleted, an update targeting an old version must also be rejected.
+- When deletion requires optimistic locking protection, the delete operation must also compare the version before removing the record.
 
-Quy tắc có thể biểu diễn bằng phép cập nhật có điều kiện:
+The rules can be expressed as a conditional update:
 
 ~~~text
 current = store.get(id)
@@ -55,11 +55,11 @@ else:
     store[id] = newValue with version = expectedVersion + 1
 ~~~
 
-Điểm quyết định là bước kiểm tra và ghi phải nguyên tử. Nếu chỉ đọc version, so sánh trong Java rồi gọi `put` riêng, một request khác vẫn có thể ghi giữa hai thao tác đó. Đây vẫn là race condition.
+The decisive point is that checking and writing must be atomic. If you only read the version, compare it in Java, and call `put` separately, another request can still write between those two operations. That remains a race condition.
 
-## 3. Vai trò của @Version trong Spring Data
+## 3. Role of @Version in Spring Data
 
-`@Version` thuộc Spring Data Commons và đánh dấu thuộc tính version trong entity:
+`@Version` belongs to Spring Data Commons and marks the version property on an entity:
 
 ~~~java
 import java.math.BigDecimal;
@@ -115,17 +115,17 @@ public class Product {
 }
 ~~~
 
-Spring Data dùng thuộc tính `@Version` trong chiến lược nhận diện entity mới: với thuộc tính wrapper như `Long`, giá trị `null` cho biết entity mới; với kiểu số nguyên thủy, giá trị mặc định 0 được xem là mới. Khi không có thuộc tính version, Spring Data có thể quay về kiểm tra ID.
+Spring Data uses the `@Version` property in its new-entity detection strategy: with a wrapper type such as `Long`, a `null` value indicates a new entity; with primitive numeric types, the default value 0 is treated as new. When no version property exists, Spring Data can fall back to checking the ID.
 
-Điều đó không tự chứng minh rằng adapter đang dùng sẽ thực hiện compare-and-set khi cập nhật. Tài liệu Spring Data KeyValue mô tả `@Version` trong phần entity state detection, trong khi `KeyValueAdapter` công bố thao tác `put(id, item, keyspace)` và `get(id, keyspace)` mà không có expected-version riêng. Vì vậy, cần kiểm tra implementation thực tế trước khi dựa vào optimistic locking.
+That does not automatically prove the adapter in use performs compare-and-set on update. Spring Data KeyValue documentation describes `@Version` under entity state detection, whereas `KeyValueAdapter` exposes `put(id, item, keyspace)` and `get(id, keyspace)` without a dedicated expected-version parameter. Therefore, check the actual implementation before relying on optimistic locking.
 
-Với Map-backed store, `MapKeyValueAdapter` mặc định dùng `ConcurrentHashMap`. Cấu trúc này hỗ trợ các thao tác Map đồng thời, nhưng một chuỗi gồm đọc, so sánh version và ghi mới không tự trở thành một thao tác nguyên tử. Annotation `@Version` và một Map thread-safe riêng lẻ chưa đủ để ngăn lost update.
+With a Map-backed store, `MapKeyValueAdapter` uses `ConcurrentHashMap` by default. This structure supports concurrent Map operations, but a sequence of reading, comparing version, and writing a new value does not automatically become an atomic operation. The `@Version` annotation and a thread-safe Map alone are insufficient to prevent lost updates.
 
-## 4. Thiết kế store có compare-and-set nguyên tử
+## 4. Designing a Store with Atomic Compare-and-Set
 
-Khi tự bổ sung optimistic locking, store cần cung cấp thao tác cập nhật có điều kiện. Một cách triển khai cho Map trong một JVM là dùng `ConcurrentHashMap.compute(key, ...)`, vì phép tính cho cùng một khóa được thực hiện nguyên tử.
+When adding optimistic locking yourself, the store must provide a conditional update operation. One implementation approach for an in-JVM Map is using `ConcurrentHashMap.compute(key, ...)`, because computation for a given key executes atomically.
 
-Ví dụ dưới đây minh họa lõi lưu trữ cho Product. Store giữ một snapshot bất biến gồm version và dữ liệu, tách khỏi object mà caller đang chỉnh sửa:
+The example below illustrates a storage core for `Product`. The store holds an immutable snapshot containing the version and data, separate from the object the caller edits:
 
 ~~~java
 import java.math.BigDecimal;
@@ -157,7 +157,7 @@ public class VersionedProductStore {
 
         if (previous != null) {
             throw new IllegalStateException(
-                "Sản phẩm đã tồn tại: " + product.getId()
+                "Product already exists: " + product.getId()
             );
         }
 
@@ -170,7 +170,7 @@ public class VersionedProductStore {
 
         if (expectedVersion == null) {
             throw new IllegalArgumentException(
-                "Entity cập nhật phải có version"
+                "Updated entity must have a version"
             );
         }
 
@@ -179,13 +179,13 @@ public class VersionedProductStore {
         records.compute(product.getId(), (id, current) -> {
             if (current == null) {
                 throw new OptimisticLockingFailureException(
-                    "Không còn sản phẩm để cập nhật: " + id
+                    "Product no longer exists for update: " + id
                 );
             }
 
             if (current.version() != expectedVersion) {
                 throw new OptimisticLockingFailureException(
-                    "Version đã thay đổi cho sản phẩm " + id
+                    "Version changed for product " + id
                 );
             }
 
@@ -228,38 +228,38 @@ public class VersionedProductStore {
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- `insert` dùng `putIfAbsent` để không ghi đè bản ghi đã tồn tại.
-- `update` lấy version caller đã đọc, sau đó kiểm tra và thay snapshot trong cùng một lần `compute`.
-- Nếu bản ghi không còn hoặc version không khớp, store ném `OptimisticLockingFailureException`.
-- Khi cập nhật thành công, store tăng version và trả version mới cho entity.
-- `findById` tạo object mới từ snapshot để caller không sửa trực tiếp object đang lưu.
+- `insert` uses `putIfAbsent` so an existing record is not overwritten.
+- `update` obtains the version read by the caller, then checks and replaces the snapshot inside a single `compute` call.
+- If the record is missing or the version mismatches, the store throws `OptimisticLockingFailureException`.
+- On a successful update, the store increments the version and sets the new version on the entity.
+- `findById` constructs a new object from the snapshot so callers do not directly mutate the stored object.
 
-Đây là phần lõi minh họa thuật toán, chưa phải một implementation hoàn chỉnh của `KeyValueAdapter`. Khi tích hợp vào Spring Data KeyValue, custom adapter cần lấy expected version từ metadata `@Version`, chuyển thao tác ghi của đúng entity qua compare-and-set và bảo đảm mọi đường cập nhật đều đi qua logic đó. Không để một đường `put` thông thường bỏ qua kiểm tra version.
+This is the algorithmic core illustrating the logic, not yet a complete `KeyValueAdapter` implementation. When integrating into Spring Data KeyValue, a custom adapter needs to extract the expected version from `@Version` metadata, route writes of the relevant entity through compare-and-set, and ensure every update path goes through that logic. Do not leave a regular `put` path that bypasses version checking.
 
-## 5. Vì sao cần snapshot hoặc copy khi đọc?
+## 5. Why Is a Snapshot or Copy Needed on Read?
 
-Map adapter lưu object Java trong Map. Nếu `findById` trả về chính reference đang nằm trong Map, caller sửa thuộc tính của object có thể làm thay đổi dữ liệu trong store trước khi gọi `save`.
+The Map adapter stores Java objects inside a Map. If `findById` returns the exact reference residing in the Map, a caller mutating object properties can alter data in the store before `save` is called.
 
-Khi đó, một kiểm tra version tự viết có thể mất ý nghĩa:
+When that happens, a custom version check can lose its meaning:
 
-1. Store đang giữ object P với version 4.
-2. Caller nhận cùng reference P.
-3. Caller sửa P và tăng version thành 5.
-4. Object trong Map cũng đã mang version 5 vì đó là cùng reference.
-5. Lần ghi sau không còn nhìn thấy snapshot version 4 để so sánh.
+1. The store holds object P with version 4.
+2. The caller receives the same reference P.
+3. The caller mutates P and increments version to 5.
+4. The object in the Map already carries version 5 because it is the same reference.
+5. A subsequent write no longer sees the version 4 snapshot to compare against.
 
-Có hai hướng xử lý:
+There are two ways to handle this:
 
-- **Copy khi đọc và ghi:** store giữ snapshot hoặc bản sao; caller thao tác trên object tách biệt.
-- **Dùng entity bất biến:** mỗi thay đổi tạo một object mới; store chỉ thay reference sau khi compare-and-set thành công.
+- **Copy on read and write:** the store holds a snapshot or copy; callers operate on a separate object.
+- **Use immutable entities:** every change creates a new object; the store replaces the reference only after compare-and-set succeeds.
 
-Không dựa vào `ConcurrentHashMap` để giải quyết vấn đề aliasing của mutable object. Thread-safe của cấu trúc Map không tự bảo vệ trạng thái bên trong object được lưu.
+Do not rely on `ConcurrentHashMap` to solve mutable object aliasing. Thread safety of the Map structure does not protect internal state of stored objects.
 
-## 6. Phân biệt cập nhật lạc quan với kiểm tra trước khi ghi
+## 6. Distinguishing Optimistic Updates from Pre-Write Checks
 
-Đoạn code sau chưa đủ để bảo vệ cập nhật:
+The following snippet is insufficient to protect updates:
 
 ~~~java
 Product current = repository.findById(id).orElseThrow();
@@ -269,34 +269,34 @@ if (current.getVersion().equals(command.version())) {
 }
 ~~~
 
-Giữa bước so sánh và `save`, một request khác có thể ghi version mới. Cả hai request đều có thể vượt qua điều kiện trước khi một request ghi đè request còn lại.
+Between the comparison step and `save`, another request can write a new version. Both requests can pass the condition before one request overwrites the other.
 
-Đây là lỗi *check-then-act*. Để tránh lỗi, store phải kết hợp kiểm tra version với cập nhật trong một thao tác nguyên tử như `compute`, `replace(key, oldValue, newValue)`, câu lệnh update có điều kiện hoặc transaction compare-and-set của backend.
+This is a *check-then-act* bug. To avoid it, the store must combine version checking with updating in an atomic operation such as `compute`, `replace(key, oldValue, newValue)`, a conditional update statement, or a backend compare-and-set transaction.
 
-Nếu chỉ đặt một `synchronized` quanh service, cơ chế đó chỉ điều phối các thread đi qua cùng monitor trong cùng JVM. Nó không bảo vệ khi có nhiều service instance hoặc một đường ghi khác bỏ qua monitor.
+Simply placing `synchronized` around a service only coordinates threads passing through the same monitor within the same JVM. It does not protect when there are multiple service instances or another write path bypassing the monitor.
 
-## 7. Nhiều instance cần cơ chế nguyên tử ở backend
+## 7. Multiple Instances Require Backend Atomic Mechanisms
 
-`ConcurrentHashMap.compute` chỉ bảo đảm nguyên tử trong một tiến trình. Nếu ứng dụng chạy nhiều instance, mỗi instance có Map riêng và không nhìn thấy version của instance còn lại.
+`ConcurrentHashMap.compute` guarantees atomicity only within a single process. If an application runs multiple instances, each instance has its own Map and cannot see versions on other instances.
 
-Với custom adapter kết nối kho bên ngoài, thao tác cập nhật phải dùng cơ chế nguyên tử do backend cung cấp, chẳng hạn:
+With a custom adapter connecting to an external store, updates must use an atomic mechanism provided by the backend, such as:
 
-- Update có điều kiện kiểu `WHERE id = ? AND version = ?`, đồng thời tăng version và kiểm tra số bản ghi bị tác động.
-- Lệnh compare-and-set hoặc script nguyên tử của key-value server.
-- Transaction có điều kiện nếu backend hỗ trợ và adapter thực sự sử dụng transaction đó.
+- A conditional update like `WHERE id = ? AND version = ?`, simultaneously incrementing the version and checking the affected row count.
+- A compare-and-set command or atomic script on a key-value server.
+- A conditional transaction if supported by the backend and actually used by the adapter.
 
-Nếu backend báo không có bản ghi nào được cập nhật, custom adapter cần phân biệt bản ghi không còn tồn tại với version không khớp theo hợp đồng của ứng dụng. Trường hợp version cũ thường được biểu diễn bằng `OptimisticLockingFailureException`, thuộc nhóm `ConcurrencyFailureException` trong Spring DAO.
+If the backend reports zero records updated, the custom adapter should distinguish a non-existent record from a version mismatch per the application's contract. Stale versions are typically represented by `OptimisticLockingFailureException`, which belongs to `ConcurrencyFailureException` in Spring DAO.
 
-## 8. Xử lý xung đột ở tầng dịch vụ
+## 8. Handling Conflicts at the Service Layer
 
-Khi version không khớp, không nên tự động lưu lại cùng object cũ. Caller cần đọc dữ liệu mới nhất rồi quyết định cách xử lý:
+When versions do not match, do not automatically re-save the same stale object. The caller must read the latest data and decide how to handle it:
 
-- Thông báo xung đột và yêu cầu người dùng tải lại.
-- So sánh các trường đã thay đổi và hợp nhất nếu quy tắc nghiệp vụ cho phép.
-- Thử lại có giới hạn sau khi tải lại và áp dụng lại ý định cập nhật trên version mới.
-- Ghi log thông tin định danh, version mong đợi và kết quả xung đột; tránh ghi toàn bộ dữ liệu nhạy cảm.
+- Report a conflict and ask the user to reload.
+- Compare modified fields and merge if business rules permit.
+- Retry with a bounded limit after reloading and reapplying the update intent onto the new version.
+- Log identifying details, expected version, and conflict outcome; avoid logging full sensitive data.
 
-Ví dụ xử lý ở service:
+Example handling in a service:
 
 ~~~java
 import org.springframework.dao.OptimisticLockingFailureException;
@@ -316,11 +316,11 @@ public class ProductCommandService {
 
         if (!product.getVersion().equals(expectedVersion)) {
             throw new OptimisticLockingFailureException(
-                "Sản phẩm đã được cập nhật bởi request khác"
+                "Product has already been updated by another request"
             );
         }
 
-        // Tạo bản cập nhật từ snapshot vừa đọc.
+        // Create updated instance from the snapshot just read.
         Product changed = new Product(
             product.getId(),
             newName,
@@ -333,13 +333,13 @@ public class ProductCommandService {
 }
 ~~~
 
-Kiểm tra version trong service giúp trả phản hồi sớm, nhưng compare-and-set trong store vẫn là bước quyết định vì dữ liệu có thể thay đổi sau lần đọc. Nếu xung đột được chuyển thành HTTP response, ứng dụng thường dùng HTTP 409 Conflict và trả mã lỗi ổn định để client biết cần tải lại dữ liệu.
+Checking the version in the service enables early feedback, yet compare-and-set inside the store remains the decisive step because data can change after the read. When conflicts are translated into HTTP responses, applications typically return HTTP 409 Conflict with a stable error code so clients know to reload data.
 
-Không retry vô hạn. Nếu xung đột liên tục, retry có thể làm tăng tải và che giấu một vấn đề thiết kế. Hãy đặt giới hạn, khoảng chờ phù hợp và chỉ tự động thử lại khi thao tác có thể được áp dụng an toàn trên phiên bản mới.
+Do not retry indefinitely. Under continuous contention, infinite retries can amplify load and mask a design issue. Set retry limits, appropriate backoff, and automatically retry only when the operation can be safely reapplied onto a new version.
 
-## 9. Kiểm thử hai cập nhật cạnh tranh
+## 9. Testing Two Competing Updates
 
-Một test quan trọng là mô phỏng hai caller cùng đọc một version, sau đó lần lượt ghi:
+An important test is simulating two callers reading the same version and then writing sequentially:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -355,48 +355,48 @@ class VersionedProductStoreTest {
         VersionedProductStore store = new VersionedProductStore();
         store.insert(new Product(
             "p-1",
-            "Bàn phím",
+            "Keyboard",
             new java.math.BigDecimal("1000000")
         ));
 
         Product requestA = store.findById("p-1").orElseThrow();
         Product requestB = store.findById("p-1").orElseThrow();
 
-        requestA.setName("Bàn phím A");
+        requestA.setName("Keyboard A");
         store.update(requestA);
 
-        requestB.setName("Bàn phím B");
+        requestB.setName("Keyboard B");
 
         assertThatThrownBy(() -> store.update(requestB))
             .isInstanceOf(OptimisticLockingFailureException.class);
 
         Product latest = store.findById("p-1").orElseThrow();
-        assertThat(latest.getName()).isEqualTo("Bàn phím A");
+        assertThat(latest.getName()).isEqualTo("Keyboard A");
         assertThat(latest.getVersion()).isEqualTo(1L);
     }
 }
 ~~~
 
-Test xác nhận request A cập nhật version 0 thành 1; request B vẫn giữ version 0 nên bị từ chối. Dữ liệu đã lưu vẫn là thay đổi của A.
+The test confirms request A updates version 0 to 1; request B still holds version 0 and is rejected. Stored data remains A's change.
 
-Ngoài test tuần tự mô phỏng stale version, nên có kiểm thử đồng thời thực sự với nhiều thread cùng cập nhật một ID. Kết quả cần bảo đảm chỉ một cập nhật dùng cùng expected version thành công. Khi test custom adapter, cũng cần xác nhận các đường `repository.save`, `KeyValueTemplate.update` và xóa có version đều đi qua cơ chế kiểm tra mà adapter cung cấp.
+Beyond sequential tests simulating a stale version, write genuine concurrency tests with multiple threads updating the same ID simultaneously. Results must ensure only one update using the same expected version succeeds. When testing a custom adapter, also verify that `repository.save`, `KeyValueTemplate.update`, and versioned deletes all go through the checking mechanism provided by the adapter.
 
-## 10. Giới hạn và checklist triển khai
+## 10. Limitations and Implementation Checklist
 
-- [ ] Xác định adapter hiện tại có hỗ trợ optimistic locking thực sự hay chỉ ánh xạ thuộc tính `@Version`.
-- [ ] Không coi `@Version` một mình là bằng chứng đã có compare-and-set.
-- [ ] Giữ expected version mà caller đã đọc và tăng version sau mỗi lần cập nhật thành công.
-- [ ] Kết hợp kiểm tra version và ghi mới trong một thao tác nguyên tử.
-- [ ] Dùng snapshot/copy hoặc entity bất biến để tránh caller sửa trực tiếp object trong Map.
-- [ ] Đảm bảo mọi đường ghi và xóa cần bảo vệ đều kiểm tra version.
-- [ ] Với nhiều instance, dùng thao tác nguyên tử của backend dùng chung.
-- [ ] Ném `OptimisticLockingFailureException` khi phát hiện version cũ.
-- [ ] Xử lý xung đột ở service; không retry vô hạn hoặc ghi lại object cũ.
-- [ ] Kiểm thử stale version, hai cập nhật cạnh tranh và các đường ghi khác nhau.
+- [ ] Determine whether the current adapter truly supports optimistic locking or only maps the `@Version` property.
+- [ ] Do not treat `@Version` alone as proof that compare-and-set is active.
+- [ ] Preserve the expected version read by the caller and increment the version after every successful update.
+- [ ] Combine version checking and writing the new value in a single atomic operation.
+- [ ] Use snapshots/copies or immutable entities to prevent callers from directly mutating objects inside the Map.
+- [ ] Ensure all write and delete paths needing protection check the version.
+- [ ] With multiple instances, use atomic operations on a shared backend.
+- [ ] Throw `OptimisticLockingFailureException` when a stale version is detected.
+- [ ] Handle conflicts in the service; do not retry indefinitely or re-save the stale object.
+- [ ] Test stale versions, two competing updates, and different write paths.
 
-Khóa lạc quan chỉ đáng tin khi phép so sánh version và cập nhật dữ liệu được thực hiện nguyên tử trên nơi lưu trữ có thẩm quyền. Trong Spring Data KeyValue, hãy kiểm tra khả năng của adapter trước; nếu cần tự bổ sung, hãy đưa compare-and-set vào custom adapter/store và giữ bản sao dữ liệu tách khỏi object caller.
+Optimistic locking is only trustworthy when version comparison and data updating execute atomically on the authoritative store. In Spring Data KeyValue, verify the adapter's capabilities first; if adding custom support, place compare-and-set inside the custom adapter/store and keep stored data copies isolated from caller objects.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data KeyValue — Core Concepts](https://docs.spring.io/spring-data/keyvalue/reference/repositories/core-concepts.html)
 - [Spring Data KeyValue — Template API](https://docs.spring.io/spring-data/keyvalue/reference/keyvalue/template.html)
@@ -404,4 +404,3 @@ Khóa lạc quan chỉ đáng tin khi phép so sánh version và cập nhật d�
 - [MapKeyValueAdapter API](https://docs.spring.io/spring-data/keyvalue/docs/current/api/org/springframework/data/map/MapKeyValueAdapter.html)
 - [Spring Data @Version API](https://docs.spring.io/spring-data/commons/reference/api/java/org/springframework/data/annotation/Version.html)
 - [OptimisticLockingFailureException API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/dao/OptimisticLockingFailureException.html)
-

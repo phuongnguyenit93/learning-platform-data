@@ -1,87 +1,87 @@
-# Phân loại lỗi cấu hình, xác thực, kết nối, mô hình và chuyển đổi
+# Classifying Configuration, Authentication, Connection, Model, and Conversion Errors
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân loại lỗi phát sinh trước, trong và sau khi gọi model trong ứng dụng Spring AI.
-- Phân biệt lỗi cấu hình, xác thực, kết nối, giới hạn dịch vụ, lỗi model và lỗi chuyển đổi đầu ra.
-- Chuẩn hóa lỗi provider thành loại lỗi nội bộ để service không phụ thuộc một nhà cung cấp.
-- Chọn hành vi phù hợp: sửa request, từ chối, retry có giới hạn, fallback hoặc chuyển review.
-- Ánh xạ lỗi nội bộ thành HTTP response an toàn và có thể chẩn đoán.
-- Kiểm thử phân loại lỗi, retryability, logging và tình huống streaming bị ngắt.
+- Classify errors occurring before, during, and after calling a model in a Spring AI application.
+- Distinguish configuration, authentication, connection, service limit, model, and output conversion errors.
+- Normalize provider errors into internal error types so services do not depend on a single provider.
+- Choose the appropriate action: fix the request, reject, perform bounded retry, fallback, or escalate for review.
+- Map internal errors to safe and diagnosable HTTP responses.
+- Test error classification, retryability, logging, and interrupted streaming scenarios.
 
-## 1. Vì sao cần phân loại lỗi?
+## 1. Why Classify Errors?
 
-Một lời gọi `ChatModel` hoặc `ChatClient` có thể thất bại ở nhiều giai đoạn. API key có thể thiếu, DNS không phân giải được, provider có thể rate limit, model có thể từ chối tham số hoặc response không thể chuyển thành kiểu Java mà ứng dụng mong đợi.
+A `ChatModel` or `ChatClient` call can fail at multiple stages. An API key may be missing, DNS may fail to resolve, a provider may rate limit, a model may reject parameters, or the response may fail to convert into the Java type expected by the application.
 
-Nếu mọi lỗi đều được xử lý bằng một `catch (Exception)` rồi trả cùng một thông báo, ứng dụng sẽ khó phân biệt lỗi người dùng có thể sửa với lỗi hạ tầng cần đội vận hành xử lý. Việc retry cũng dễ sai: retry một request sai định dạng không giúp ích, trong khi lỗi kết nối tạm thời có thể phục hồi sau một khoảng chờ.
+If all errors are handled with a single `catch (Exception)` returning the same message, the application will struggle to distinguish user-fixable errors from infrastructure errors requiring operations team intervention. Retrying also becomes error-prone: retrying a malformed request does not help, whereas a transient connection error may recover after a delay.
 
-Một chiến lược xử lý lỗi tốt cần trả lời bốn câu hỏi:
+A sound error-handling strategy should answer four questions:
 
-1. Lỗi xảy ra ở lớp nào?
-2. Nguyên nhân có thể phục hồi không?
-3. Có thể retry hoặc fallback mà không lặp side effect hay vi phạm policy không?
-4. Thông tin nào cần trả cho caller và thông tin nào chỉ được ghi nội bộ?
+1. Which layer did the error occur in?
+2. Is the root cause recoverable?
+3. Can we retry or fallback without repeating side effects or violating policies?
+4. What information should be returned to the caller, and what must only be logged internally?
 
-Trong Spring AI, exception cụ thể có thể khác giữa provider, HTTP client và phiên bản framework. Vì vậy, nên phân loại theo ý nghĩa của lỗi rồi ánh xạ exception cụ thể ở adapter, thay vì để toàn bộ nghiệp vụ phụ thuộc tên exception của một SDK.
+In Spring AI, concrete exceptions can vary across providers, HTTP clients, and framework versions. Therefore, you should classify by the semantic meaning of the error and map concrete exceptions in an adapter, rather than coupling all business logic to the exception names of a single SDK.
 
-## 2. Bản đồ các lớp lỗi
+## 2. Error Class Map
 
-| Lớp lỗi | Ví dụ | Có thể retry? | Hành động thường phù hợp |
+| Error Class | Examples | Retryable? | Typical Appropriate Action |
 | --- | --- | --- | --- |
-| Cấu hình | Thiếu API key, sai base URL, model ID hoặc timeout config. | Thường không. | Fail fast khi khởi động hoặc báo lỗi cấu hình cho vận hành. |
-| Xác thực và quyền | API key sai, token hết hạn, tài khoản không có quyền dùng model. | Không nếu chưa đổi credential/quyền. | Kiểm tra secret, scope và quyền truy cập. |
-| Kích thước request | Tệp upload, prompt hoặc context vượt giới hạn. | Không. | Giảm dữ liệu hoặc chia tác vụ theo hợp đồng. |
-| Kết nối | DNS, TLS, connection reset, socket timeout. | Có thể, nếu lỗi tạm thời và còn deadline. | Retry có giới hạn, kiểm tra mạng và timeout. |
-| Giới hạn dịch vụ | Rate limit, quota, concurrency limit. | Có điều kiện. | Tôn trọng `Retry-After`, backoff và quota. |
-| Request/model | Model không tồn tại, context quá dài, tham số không hỗ trợ. | Thường không. | Sửa request, capability hoặc cấu hình model. |
-| Provider | Dịch vụ 5xx, gateway lỗi hoặc bảo trì. | Có thể, theo policy. | Retry có giới hạn, circuit breaker hoặc fallback an toàn. |
-| Chuyển đổi | JSON lỗi, thiếu field, sai kiểu, response rỗng. | Không tự động retry cùng request vô hạn. | Kiểm tra output, sửa hợp đồng hoặc thử repair có giới hạn. |
-| Nghiệp vụ/an toàn | Output vi phạm schema, policy hoặc quyền. | Không phải lỗi mạng. | Từ chối, review hoặc xử lý theo policy nghiệp vụ. |
+| Configuration | Missing API key, wrong base URL, model ID, or timeout config. | Usually no. | Fail fast on startup or report configuration error to operations. |
+| Authentication & Authorization | Invalid API key, expired token, account lacks permission to use model. | No unless credentials/permissions change. | Verify secret, scope, and access permissions. |
+| Request Size | Uploaded file, prompt, or context exceeds limit. | No. | Reduce data or split the task per the contract. |
+| Connection | DNS, TLS, connection reset, socket timeout. | Possibly, if transient and within deadline. | Bounded retry, check network and timeouts. |
+| Service Limits | Rate limit, quota, concurrency limit. | Conditionally. | Respect `Retry-After`, backoff, and quota. |
+| Request/Model | Model does not exist, context too long, unsupported parameter. | Usually no. | Fix request, capability, or model configuration. |
+| Provider | Service 5xx, gateway error, or maintenance. | Possibly, per policy. | Bounded retry, circuit breaker, or safe fallback. |
+| Conversion | Malformed JSON, missing field, wrong type, empty response. | Do not auto-retry the same request indefinitely. | Inspect output, fix contract, or attempt bounded repair. |
+| Business/Safety | Output violates schema, policy, or permissions. | Not a network error. | Reject, review, or handle according to business policy. |
 
-Các mã HTTP trong bảng chỉ là tín hiệu thường gặp. Provider có thể dùng mã hoặc error code riêng; adapter cần dựa trên hợp đồng API và thông tin response thực tế.
+The HTTP codes in the table are only common signals. Providers may use custom status or error codes; the adapter must rely on the API contract and actual response information.
 
-## 3. Phân biệt lỗi trước và sau khi gửi request
+## 3. Distinguishing Errors Before and After Sending the Request
 
-Lỗi cấu hình hoặc validation có thể được phát hiện trước khi request rời ứng dụng. Những lỗi này thường không cần gọi provider.
+Configuration or validation errors can be detected before the request leaves the application. These errors typically do not require calling the provider.
 
-Lỗi kết nối hoặc provider xảy ra trong lúc gửi request hoặc chờ response. Lỗi chuyển đổi thường xảy ra sau khi ứng dụng đã nhận nội dung response nhưng không thể ánh xạ nó thành kiểu dữ liệu cần thiết.
+Connection or provider errors occur while sending the request or waiting for the response. Conversion errors typically occur after the application has received the response content but cannot map it to the required data type.
 
 ```mermaid
 flowchart TD
-    A[Nhận yêu cầu] --> B[Validate input và policy]
-    B --> C{Cấu hình hợp lệ?}
-    C -- Không --> X[Lỗi cấu hình]
-    C -- Có --> D[Tạo Prompt và options]
-    D --> E[Gọi ChatModel / ChatClient]
-    E --> F{Request đến provider?}
-    F -- Không --> G[Lỗi kết nối hoặc timeout]
-    F -- Có --> H{Provider chấp nhận?}
-    H -- Không --> I[Lỗi xác thực, quota, model hoặc request]
-    H -- Có --> J[Nhận ChatResponse]
-    J --> K[Parse hoặc chuyển đổi output]
-    K --> L{Output hợp lệ?}
-    L -- Không --> M[Lỗi chuyển đổi hoặc validation]
-    L -- Có --> N[Trả kết quả]
+    A[Receive request] --> B[Validate input and policy]
+    B --> C{Valid configuration?}
+    C -- No --> X[Configuration error]
+    C -- Yes --> D[Build Prompt and options]
+    D --> E[Call ChatModel / ChatClient]
+    E --> F{Request reached provider?}
+    F -- No --> G[Connection or timeout error]
+    F -- Yes --> H{Provider accepted?}
+    H -- No --> I[Authentication, quota, model, or request error]
+    H -- Yes --> J[Receive ChatResponse]
+    J --> K[Parse or convert output]
+    K --> L{Valid output?}
+    L -- No --> M[Conversion or validation error]
+    L -- Yes --> N[Return result]
 ```
 
-Việc xác định giai đoạn giúp chọn đúng hành động. Ví dụ, lỗi `401` từ provider là lỗi credential giữa server và provider; nó không có nghĩa người dùng cuối cần đăng nhập lại vào ứng dụng của bạn.
+Identifying the stage helps select the right action. For example, a `401` error from the provider is a credential error between the server and the provider; it does not mean the end user needs to log back in to your application.
 
-## 4. Lỗi cấu hình
+## 4. Configuration Errors
 
-Lỗi cấu hình thường xuất hiện khi ứng dụng khởi động hoặc khi tạo request. Ví dụ:
+Configuration errors typically surface at application startup or when constructing a request. Examples:
 
-- Thiếu API key hoặc đọc sai tên biến môi trường.
-- Base URL không đúng hoặc trỏ đến môi trường không tồn tại.
-- Model ID sai chính tả hoặc không có trong tài khoản.
-- Cấu hình timeout, retry hoặc connection pool không hợp lệ.
-- Cấu hình options chứa giá trị ngoài miền provider cho phép.
-- Nhiều bean provider cạnh tranh cùng một loại hoặc qualifier bị sai.
+- Missing API key or reading the wrong environment variable name.
+- Incorrect base URL or pointing to a non-existent environment.
+- Misspelled model ID or missing from the account.
+- Invalid timeout, retry, or connection pool configuration.
+- Options configuration containing values outside the range allowed by the provider.
+- Multiple provider beans competing for the same type or wrong qualifier.
 
-Nên phát hiện lỗi có thể kiểm tra được ngay lúc khởi động. Dùng `@ConfigurationProperties` cùng validation để kiểm tra field bắt buộc và miền giá trị. Không chờ đến request đầu tiên mới phát hiện API key bị thiếu.
+Detect checkable errors as early as startup. Use `@ConfigurationProperties` with validation to check required fields and value ranges. Do not wait until the first request to discover a missing API key.
 
-Ví dụ cấu hình riêng của ứng dụng:
+Example of application-specific configuration:
 
 ```java
 import jakarta.validation.constraints.NotBlank;
@@ -98,9 +98,9 @@ public record AiClientProperties(
 }
 ```
 
-Để validation được thực thi, ứng dụng cần đăng ký configuration properties và dependency validation phù hợp. Secret thường được bind từ secret store hoặc biến môi trường; không đưa giá trị secret vào record `toString()`, log startup hoặc thông báo lỗi.
+For validation to be enforced, the application must register the configuration properties and appropriate validation dependencies. Secrets are usually bound from a secret store or environment variables; do not include secret values in the record `toString()`, startup logs, or error messages.
 
-Ví dụ YAML:
+YAML example:
 
 ```yaml
 app:
@@ -110,105 +110,105 @@ app:
     response-timeout-seconds: 45
 ```
 
-Nếu thiếu biến `AI_MODEL`, ứng dụng nên báo lỗi khởi động có tên cấu hình bị thiếu nhưng không in credential hoặc toàn bộ environment. Tên property `app.ai` là ví dụ do ứng dụng tự định nghĩa, không phải namespace bắt buộc của Spring AI.
+If the `AI_MODEL` variable is missing, the application should fail at startup naming the missing configuration property without printing credentials or the entire environment. The property name `app.ai` is an application-defined example, not a mandatory Spring AI namespace.
 
-## 5. Lỗi xác thực và quyền truy cập
+## 5. Authentication and Authorization Errors
 
-Provider thường xác thực request bằng API key, OAuth token hoặc cơ chế riêng. Các tình huống phổ biến:
+Providers typically authenticate requests using an API key, OAuth token, or custom mechanism. Common scenarios:
 
-- Credential không tồn tại hoặc sai.
-- Token hết hạn hoặc không đúng audience/scope.
-- Credential thuộc project hoặc organization khác.
-- Tài khoản không có quyền dùng model/deployment.
-- Secret đã bị rotate nhưng ứng dụng vẫn giữ giá trị cũ.
+- Missing or invalid credential.
+- Expired token or wrong audience/scope.
+- Credential belongs to a different project or organization.
+- Account lacks permission to use the model/deployment.
+- Secret was rotated, but the application still holds the old value.
 
-Khi gặp lỗi xác thực từ provider, hãy kiểm tra secret source, thời hạn token, scope và quyền model. Không retry liên tục với cùng credential không hợp lệ.
+When encountering an authentication error from the provider, check the secret source, token expiration, scope, and model permissions. Do not continuously retry with the same invalid credential.
 
-Phân biệt hai ranh giới xác thực:
+Distinguish two authentication boundaries:
 
-| Ranh giới | Ví dụ | Cách phản hồi |
+| Boundary | Examples | How to Respond |
 | --- | --- | --- |
-| Người dùng → ứng dụng | Session hết hạn, JWT không hợp lệ hoặc thiếu quyền gọi endpoint. | Trả `401` hoặc `403` theo cơ chế bảo mật của ứng dụng. |
-| Ứng dụng → provider | API key của server sai hoặc thiếu quyền model. | Ghi lỗi upstream đã che thông tin; thường trả lỗi gateway/service cho caller, không yêu cầu người dùng đăng nhập lại. |
+| User → Application | Expired session, invalid JWT, or missing permission to call endpoint. | Return `401` or `403` per the application's security mechanism. |
+| Application → Provider | Invalid server API key or missing model permission. | Log sanitized upstream error; usually return a gateway/service error to the caller, without asking the user to log in again. |
 
-Không bao giờ ghi API key, access token, authorization header hoặc URL có chứa secret vào log. Khi cần điều tra, ghi tên credential reference hoặc secret version không nhạy cảm nếu hệ thống quản lý secret hỗ trợ.
+Never log API keys, access tokens, authorization headers, or URLs containing secrets. When investigation is needed, log a non-sensitive credential reference name or secret version if the secret management system supports it.
 
-## 6. Lỗi kết nối và timeout
+## 6. Connection and Timeout Errors
 
-Lỗi kết nối có thể xảy ra trước khi request đến provider hoặc trong lúc chờ response:
+Connection errors can occur before the request reaches the provider or while waiting for the response:
 
-- DNS lookup thất bại.
-- Không kết nối được host hoặc port.
-- TLS handshake/certificate validation thất bại.
-- Connection reset hoặc socket đóng bất ngờ.
-- Read timeout khi model phản hồi chậm.
-- Proxy, firewall hoặc gateway đóng kết nối.
+- DNS lookup failure.
+- Unable to connect to host or port.
+- TLS handshake/certificate validation failure.
+- Connection reset or unexpected socket closure.
+- Read timeout when the model responds slowly.
+- Proxy, firewall, or gateway closing the connection.
 
-Không phải mọi timeout đều giống nhau. Connect timeout giới hạn thời gian thiết lập kết nối; response/read timeout giới hạn thời gian chờ dữ liệu; deadline nghiệp vụ giới hạn tổng thời gian mà ứng dụng dành cho một request.
+Not all timeouts are the same. Connect timeout limits connection establishment time; response/read timeout limits the time waiting for data; business deadline limits the total time the application allocates for a request.
 
-Hãy cấu hình các giới hạn phù hợp với độ dài prompt và loại tác vụ. Một request phân tích dài có thể cần response timeout lớn hơn một tác vụ phân loại ngắn. Đồng thời đặt giới hạn tổng để request không giữ tài nguyên vô thời hạn.
+Configure limits appropriate for prompt length and task type. A long analysis request may need a larger response timeout than a short classification task. Also set an overall limit so requests do not hold resources indefinitely.
 
-Khi điều tra, ghi correlation ID, provider, model, giai đoạn timeout và thời gian đã chờ. Không ghi nội dung prompt hoặc header nhạy cảm chỉ để chẩn đoán mạng.
+When investigating, log the correlation ID, provider, model, timeout stage, and elapsed wait time. Do not log prompt contents or sensitive headers merely for network diagnostics.
 
-## 7. Rate limit, quota và lỗi provider
+## 7. Rate Limits, Quotas, and Provider Errors
 
-Provider có thể từ chối request khi vượt số request/phút, token/phút, quota tài khoản hoặc giới hạn đồng thời. Một số API trả `429` và header `Retry-After`; các API khác dùng mã lỗi riêng.
+Providers may reject requests when exceeding requests per minute, tokens per minute, account quota, or concurrency limits. Some APIs return `429` and a `Retry-After` header; others use custom error codes.
 
-Các nguyên tắc xử lý:
+Handling principles:
 
-- Nếu có `Retry-After`, tôn trọng thời gian provider yêu cầu.
-- Nếu không có, dùng exponential backoff kèm jitter.
-- Giới hạn số lần thử và tổng thời gian retry.
-- Giới hạn concurrency ở ứng dụng để không liên tục vượt quota.
-- Theo dõi quota theo project, model hoặc tenant nếu provider cung cấp.
-- Không retry lỗi quota cố định hoặc hết billing limit như thể đó là lỗi tạm thời.
+- If `Retry-After` is present, respect the duration requested by the provider.
+- If absent, use exponential backoff with jitter.
+- Cap the number of attempts and total retry duration.
+- Limit concurrency in the application to avoid repeatedly exceeding quota.
+- Track quota by project, model, or tenant if provided by the provider.
+- Do not retry fixed quota exhaustion or billing limit errors as if they were transient errors.
 
-Lỗi provider `5xx` có thể tạm thời, nhưng không bảo đảm lần gọi tiếp theo thành công. Dùng circuit breaker để ngăn request tiếp tục dồn vào provider đang gặp sự cố. Chỉ fallback nếu model thay thế vẫn được phép xử lý dữ liệu và đáp ứng capability bắt buộc.
+Provider `5xx` errors can be transient, but the next call is not guaranteed to succeed. Use a circuit breaker to stop flooding a failing provider with requests. Only fallback if the alternative model is permitted to process the data and meets required capabilities.
 
-## 8. Lỗi request và lỗi mô hình
+## 8. Request and Model Errors
 
-Một số lỗi không xuất phát từ hạ tầng mà từ request hoặc model được chọn:
+Some errors stem not from infrastructure, but from the request or the selected model:
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Model not found | Model ID hoặc deployment sai, model đã bị gỡ. | Sửa model ID và xác minh quyền truy cập. |
-| Context length exceeded | Prompt, history hoặc tài liệu quá dài. | Giảm context, cắt/chia tài liệu hoặc chọn model có giới hạn phù hợp. |
-| Unsupported parameter | Model không hỗ trợ temperature, top-p, seed hoặc option đã gửi. | Kiểm tra capability profile và bỏ/đổi option theo policy. |
-| Invalid request | Message hoặc content part không đúng schema. | Validate request trước khi gọi provider. |
-| Unsupported modality | Model chỉ nhận text nhưng request có ảnh/audio. | Chọn model/endpoint hỗ trợ modality hoặc chuyển đổi tác vụ. |
-| Content refusal | Model từ chối một yêu cầu theo chính sách an toàn. | Xử lý như kết quả từ chối hợp lệ, không xem là lỗi kết nối để retry. |
-| Output incomplete | Model kết thúc do giới hạn token hoặc finish reason. | Kiểm tra finish reason, giới hạn output và hợp đồng tác vụ. |
+| Model not found | Wrong model ID or deployment, model removed. | Fix model ID and verify access permissions. |
+| Context length exceeded | Prompt, history, or documents too long. | Trim context, chunk/split documents, or choose a model with a suitable limit. |
+| Unsupported parameter | Model does not support temperature, top-p, seed, or sent option. | Check capability profile and drop/change the option per policy. |
+| Invalid request | Message or content part does not match schema. | Validate request before calling the provider. |
+| Unsupported modality | Model only accepts text while request includes image/audio. | Choose a modality-capable model/endpoint or adapt the task. |
+| Content refusal | Model refuses a request under safety policy. | Handle as a valid refusal result; do not treat as a connection error to retry. |
+| Output incomplete | Model terminated due to token limit or finish reason. | Check finish reason, output limit, and task contract. |
 
-Lỗi `4xx` thường cần sửa request hoặc cấu hình, không nên retry mù quáng. Tuy nhiên, cách phân loại chính xác phải dựa vào error code và hợp đồng provider, không chỉ dựa vào status code.
+`4xx` errors usually require fixing the request or configuration and should not be retried blindly. However, exact classification must rely on error codes and the provider contract, not solely on status codes.
 
-Một lần model từ chối nội dung có thể được biểu diễn như một response hợp lệ chứ không phải exception. Ứng dụng cần nhận diện trạng thái refusal/finish reason nếu provider cung cấp và xử lý theo policy an toàn.
+A model content refusal may be represented as a valid response rather than an exception. The application must detect refusal/finish reason statuses if supplied by the provider and handle them per safety policy.
 
-## 9. Lỗi chuyển đổi đầu ra
+## 9. Output Conversion Errors
 
-Lỗi chuyển đổi xuất hiện khi ứng dụng nhận được response nhưng không thể dùng nó theo kiểu dữ liệu mong muốn. Ví dụ:
+Conversion errors occur when the application receives a response but cannot use it as the desired data type. Examples:
 
-- JSON không hợp lệ hoặc bị bọc trong Markdown fence.
-- Thiếu field bắt buộc trong record.
-- Giá trị enum không thuộc miền được khai báo.
-- Số được trả về dưới dạng chuỗi không thể parse.
-- Response rỗng hoặc bị cắt giữa chừng.
-- Structured output có đúng cú pháp nhưng vi phạm quy tắc nghiệp vụ.
+- Invalid JSON or JSON wrapped in Markdown fences.
+- Missing required field in a record.
+- Enum value outside the declared domain.
+- Number returned as an unparseable string.
+- Empty or truncated response.
+- Syntactically valid structured output that violates business rules.
 
-Nên phân biệt:
+You should distinguish:
 
-1. **Parse/conversion error:** không thể tạo object từ nội dung response.
-2. **Schema validation error:** object tạo được nhưng không thỏa ràng buộc kiểu/field.
-3. **Business validation error:** object đúng cấu trúc nhưng giá trị không phù hợp nghiệp vụ hoặc nguồn dữ liệu.
+1. **Parse/conversion error:** unable to construct an object from the response content.
+2. **Schema validation error:** object is constructed but fails type/field constraints.
+3. **Business validation error:** object has valid structure, but values violate business rules or data sources.
 
-Ví dụ, `ProductSuggestion` có thể parse thành công nhưng giá âm hoặc mã sản phẩm không tồn tại. Converter không thể tự xác minh dữ liệu đó là thật.
+For instance, `ProductSuggestion` may parse successfully yet contain a negative price or a non-existent product code. A converter cannot independently verify that such data is real.
 
-Với structured output, dùng schema/format instructions rõ ràng, validate sau khi chuyển đổi và giữ raw response ở vùng log an toàn chỉ khi có lý do. Không trả stack trace hoặc raw provider response cho client.
+For structured output, use clear schema/format instructions, validate after conversion, and retain raw responses in a secure log area only when justified. Do not return stack traces or raw provider responses to clients.
 
-Nếu dùng cơ chế sửa output, giới hạn số lần thử, chỉ gửi lại lỗi cấu trúc cần thiết và không để model tự quyết định một giao dịch hoặc side effect dựa trên output chưa được xác thực.
+If using an output repair mechanism, cap the number of attempts, send back only the necessary structural errors, and never let the model decide on a transaction or side effect based on unvalidated output.
 
-## 10. Chuẩn hóa lỗi provider thành loại lỗi nội bộ
+## 10. Normalizing Provider Errors into Internal Error Types
 
-Adapter của mỗi provider nên chuyển lỗi riêng thành một loại lỗi nội bộ. Ví dụ mô hình lỗi:
+Each provider adapter should translate its specific errors into an internal error type. Example error model:
 
 ```java
 public enum AiFailureKind {
@@ -228,7 +228,7 @@ public enum AiFailureKind {
 }
 ```
 
-Exception nội bộ có thể chứa loại lỗi, khả năng retry và mã lỗi an toàn:
+The internal exception can hold the failure kind, retryability, and a safe error code:
 
 ```java
 public final class AiServiceException extends RuntimeException {
@@ -263,11 +263,11 @@ public final class AiServiceException extends RuntimeException {
 }
 ```
 
-`message` trong exception chỉ dùng nội bộ và không nên chứa credential hoặc raw prompt. `safeCode` là mã ổn định để handler và log dùng, ví dụ `AI_PROVIDER_TIMEOUT`.
+The `message` inside the exception is for internal use only and should not contain credentials or raw prompts. `safeCode` is a stable code used by handlers and logs, such as `AI_PROVIDER_TIMEOUT`.
 
-Provider adapter chịu trách nhiệm nhận diện exception thực tế. Một adapter có thể thấy lỗi HTTP, exception từ SDK hoặc lỗi của HTTP client; adapter khác có thể biểu diễn khác. Việc chuẩn hóa ở ranh giới giúp tầng service không phải biết mọi loại exception bên ngoài.
+The provider adapter is responsible for identifying concrete exceptions. One adapter may observe HTTP errors, SDK exceptions, or HTTP client errors; another adapter may represent them differently. Normalizing at the boundary shields the service layer from knowing every external exception type.
 
-Ví dụ translator nhận một mô tả lỗi đã được adapter trích xuất từ provider:
+Example translator receiving an error description extracted from the provider by the adapter:
 
 ```java
 public record ProviderFailure(
@@ -344,45 +344,45 @@ public class ProviderFailureTranslator {
 }
 ```
 
-`ProviderFailure` là kiểu trung gian do ứng dụng tự định nghĩa; adapter phải lấy `statusCode`, `providerCode`, `Retry-After` và trạng thái quota từ response thật khi có. Thứ tự phân loại trong ví dụ là minh họa: một số provider dùng status hoặc error code khác, vì vậy cần ưu tiên error code đặc thù đã được xác minh. Lỗi `429` do quota cạn được đánh dấu không retry; rate limit tạm thời có thể retry theo thời điểm provider cho phép.
+`ProviderFailure` is an application-defined intermediate type; the adapter must extract `statusCode`, `providerCode`, `Retry-After`, and quota state from the real response when available. The classification order in the example is illustrative: some providers use different status or error codes, so verified specific error codes should take precedence. A `429` error caused by exhausted quota is marked non-retryable; temporary rate limits can be retried according to the provider's allowed window.
 
-## 11. Quy tắc phân loại và retryability
+## 11. Classification and Retryability Rules
 
-Ví dụ bảng ánh xạ tổng quát:
+Example general mapping table:
 
-| Tín hiệu upstream | Loại nội bộ | Retry mặc định |
+| Upstream Signal | Internal Type | Default Retry |
 | --- | --- | --- |
-| Thiếu/sai cấu hình lúc khởi động | `CONFIGURATION` | Không |
-| Provider trả 401/403 | `PROVIDER_AUTHENTICATION` | Không |
-| Provider từ chối payload quá lớn | `INPUT_TOO_LARGE` | Không |
-| DNS/connect reset tạm thời | `CONNECTION` | Có điều kiện |
-| Read/deadline timeout | `TIMEOUT` | Có điều kiện |
-| 429 hoặc rate limit | `RATE_LIMITED` | Có điều kiện, theo `Retry-After` |
-| Model ID không tồn tại | `MODEL_NOT_FOUND` | Không |
-| Tham số hoặc modality không hỗ trợ | `UNSUPPORTED_CAPABILITY` | Không |
-| Provider 5xx | `PROVIDER_UNAVAILABLE` | Có điều kiện |
-| JSON/record không parse được | `OUTPUT_CONVERSION` | Không tự động retry cùng request vô hạn |
-| Response rỗng ngoài hợp đồng | `EMPTY_RESPONSE` | Theo nguyên nhân và policy |
+| Missing/invalid startup configuration | `CONFIGURATION` | No |
+| Provider returns 401/403 | `PROVIDER_AUTHENTICATION` | No |
+| Provider rejects oversized payload | `INPUT_TOO_LARGE` | No |
+| Transient DNS/connect reset | `CONNECTION` | Conditional |
+| Read/deadline timeout | `TIMEOUT` | Conditional |
+| 429 or rate limit | `RATE_LIMITED` | Conditional, per `Retry-After` |
+| Non-existent Model ID | `MODEL_NOT_FOUND` | No |
+| Unsupported parameter or modality | `UNSUPPORTED_CAPABILITY` | No |
+| Provider 5xx | `PROVIDER_UNAVAILABLE` | Conditional |
+| Unparseable JSON/record | `OUTPUT_CONVERSION` | Do not auto-retry the same request indefinitely |
+| Empty response outside contract | `EMPTY_RESPONSE` | Depends on cause and policy |
 
-Đây là mặc định để thiết kế policy, không phải quy tắc tuyệt đối cho mọi provider. Adapter phải đọc error code và ngữ cảnh để xác định nguyên nhân. Ví dụ, `429` do burst ngắn có thể retry sau `Retry-After`, trong khi quota tháng đã hết có thể cần dừng và báo vận hành.
+These are defaults for policy design, not absolute rules for every provider. The adapter must read the error code and context to determine the cause. For example, a `429` from a short burst can be retried after `Retry-After`, whereas an exhausted monthly quota may require stopping and alerting operations.
 
-Không đánh dấu mọi `RuntimeException` là retryable. Lỗi lập trình, lỗi validation và lỗi cấu hình không tự biến mất khi gọi lại.
+Do not mark every `RuntimeException` as retryable. Programming errors, validation errors, and configuration errors do not vanish on retry.
 
-## 12. Retry có giới hạn và idempotency
+## 12. Bounded Retry and Idempotency
 
-Retry phù hợp với lỗi tạm thời, nhưng có thể làm tăng chi phí hoặc lặp side effect nếu không kiểm soát.
+Retry is suited for transient errors, but it can increase costs or repeat side effects if uncontrolled.
 
-Một policy retry cần xác định:
+A retry policy should specify:
 
-- Những loại lỗi nào được retry.
-- Số lần thử tối đa.
-- Exponential backoff và jitter.
-- Tổng deadline của toàn bộ request.
-- Cách xử lý `Retry-After`.
-- Điều kiện dừng khi client hủy request hoặc hết deadline.
-- Idempotency của các bước downstream.
+- Which error kinds are eligible for retry.
+- Maximum number of attempts.
+- Exponential backoff and jitter.
+- Overall deadline for the entire request.
+- How to handle `Retry-After`.
+- Stop conditions when the client cancels the request or the deadline expires.
+- Idempotency of downstream steps.
 
-Ví dụ pipeline reactive dùng Reactor:
+Example reactive pipeline using Reactor:
 
 ```java
 import java.time.Duration;
@@ -397,29 +397,29 @@ Mono<String> answer = callModelReactive(prompt)
                         && aiError.isRetryable()));
 ```
 
-Ví dụ này chỉ minh họa retry cho publisher reactive và cần có `callModelReactive(...)` trả `Mono<String>`. Với API đồng bộ, dùng retry mechanism phù hợp ở service hoặc resilience layer. Không bật retry ở nhiều tầng cùng lúc mà không tính tổng số lần provider có thể nhận request.
+This example only illustrates retry for a reactive publisher and requires a `callModelReactive(...)` returning `Mono<String>`. For synchronous APIs, use an appropriate retry mechanism at the service or resilience layer. Do not enable retries at multiple layers simultaneously without calculating the total attempts the provider may receive.
 
-Nếu request có tool call hoặc bước ghi dữ liệu, cần xác định side effect đã xảy ra chưa trước khi retry. Dùng idempotency key hoặc transaction/workflow state khi thích hợp. Việc model sinh text không tự tạo side effect, nhưng tool mà ứng dụng thực thi có thể gửi email, tạo đơn hoặc thay đổi dữ liệu.
+If a request involves tool calls or data-writing steps, determine whether side effects have already occurred before retrying. Use an idempotency key or transaction/workflow state when appropriate. Text generation by a model does not inherently create side effects, but tools executed by the application might send emails, create orders, or mutate data.
 
-## 13. Fallback và circuit breaker
+## 13. Fallback and Circuit Breaker
 
-Fallback có thể giúp request tiếp tục khi model/provider chính tạm thời không khả dụng. Tuy nhiên, model dự phòng phải đáp ứng cùng các điều kiện:
+Fallback can keep requests flowing when the primary model/provider is temporarily unavailable. However, the backup model must satisfy the same conditions:
 
-- Được phép xử lý cùng phân loại dữ liệu và vùng lưu trữ.
-- Hỗ trợ capability bắt buộc như structured output, streaming hoặc vision.
-- Có quyền truy cập và quota hợp lệ.
-- Đáp ứng hợp đồng đầu ra và policy an toàn.
-- Nằm trong ngân sách và deadline của request.
+- Permitted to process the same data classification and storage region.
+- Supports required capabilities such as structured output, streaming, or vision.
+- Has valid access permissions and quota.
+- Meets output contracts and safety policies.
+- Fits within the request's budget and deadline.
 
-Không fallback từ model nội bộ sang provider công khai nếu dữ liệu không được phép rời môi trường nội bộ. Không fallback sang model text-only khi request bắt buộc xử lý ảnh.
+Do not fall back from an internal model to a public provider if data is not permitted to leave the internal environment. Do not fall back to a text-only model when the request requires image processing.
 
-Circuit breaker theo dõi lỗi liên tục của một provider và tạm ngừng gửi request đến đích đó. Khi breaker mở, router có thể chọn candidate dự phòng nếu policy cho phép hoặc trả lỗi service unavailable. Circuit breaker không thay thế retry; hai cơ chế giải quyết các vấn đề khác nhau.
+A circuit breaker tracks consecutive failures of a provider and temporarily halts sending requests to that destination. When the breaker opens, a router may pick a fallback candidate if policy permits, or return a service unavailable error. A circuit breaker does not replace retry; the two mechanisms solve different problems.
 
-## 14. Ánh xạ lỗi thành HTTP response
+## 14. Mapping Errors to HTTP Responses
 
-Không trả nguyên exception của provider ra API công khai. Dùng một error contract ổn định để client có thể xử lý theo mã lỗi.
+Do not expose raw provider exceptions to the public API. Use a stable error contract so clients can handle errors by error code.
 
-Ví dụ dùng `ProblemDetail` trong Spring Framework 6+:
+Example using `ProblemDetail` in Spring Framework 6+:
 
 ```java
 import org.springframework.http.HttpStatus;
@@ -450,7 +450,7 @@ public class AiExceptionHandler {
         };
 
         ProblemDetail body = ProblemDetail.forStatusAndDetail(
-                status, "Không thể xử lý yêu cầu AI ở thời điểm này.");
+                status, "Unable to process the AI request at this time.");
         body.setTitle("AI request failed");
         body.setProperty("code", error.getSafeCode());
 
@@ -459,63 +459,63 @@ public class AiExceptionHandler {
 }
 ```
 
-Ánh xạ trên là ví dụ cho API đồng bộ. Ứng dụng có thể chọn `503` cho provider tạm thời không sẵn sàng hoặc một status khác theo hợp đồng API. Lỗi provider authentication là lỗi server gọi upstream, vì vậy không trả `401` cho người dùng cuối như thể credential của họ sai.
+The mapping above is an example for synchronous APIs. Applications may choose `503` for a temporarily unavailable provider or another status per the API contract. Provider authentication errors are server-to-upstream failures, so do not return `401` to end users as if their credentials were invalid.
 
-Không đưa `error.getMessage()`, stack trace, provider response body, API key hoặc prompt vào `ProblemDetail`. Có thể thêm correlation ID để người dùng cung cấp khi cần hỗ trợ.
+Do not include `error.getMessage()`, stack traces, provider response bodies, API keys, or prompts in `ProblemDetail`. You may add a correlation ID for users to provide when requesting support.
 
-Với lỗi input validation, nên trả field và mã lỗi có thể hành động nhưng không tiết lộ dữ liệu nội bộ. Với nội dung bị model từ chối theo safety policy, trả trạng thái nghiệp vụ phù hợp thay vì gộp vào lỗi gateway.
+For input validation errors, return actionable fields and error codes without leaking internal data. For content refused by the model under safety policy, return an appropriate business status rather than lumping it into a gateway error.
 
-## 15. Xử lý lỗi trong streaming
+## 15. Error Handling in Streaming
 
-Với `Flux<String>`, lỗi có thể xảy ra trước chunk đầu tiên hoặc sau khi một phần nội dung đã được gửi. Trước khi response bắt đầu, server có thể trả status lỗi thông thường. Sau khi HTTP response đã commit, server thường không thể đổi status code; client có thể chỉ thấy stream kết thúc bất thường.
+With `Flux<String>`, errors can occur before the first chunk or after partial content has been sent. Before the response starts, the server can return a standard error status. Once the HTTP response has committed, the server usually cannot change the status code; the client may only observe the stream ending abnormally.
 
-Nếu giao diện cần phân biệt kết thúc thành công và lỗi, hãy định nghĩa event contract rõ ràng, chẳng hạn `delta`, `completed` và `error`. Không chèn thông báo lỗi kỹ thuật vào nội dung văn bản như thể đó là câu trả lời của model.
+If the UI needs to distinguish successful completion from an error, define a clear event contract, such as `delta`, `completed`, and `error`. Do not inject technical error messages into the text stream as though they were the model's answer.
 
-Không retry toàn bộ stream sau khi đã phát một phần nội dung nếu client sẽ nối phần thử lại vào phần cũ. Nếu retry được phép, hãy đánh dấu attempt mới và quy định client reset nội dung hoặc bắt đầu stream mới.
+Do not retry the entire stream after partial content has already been emitted if the client will append the retry output onto the previous output. If retry is allowed, mark a new attempt and require the client to reset content or open a new stream.
 
-Khi client cancel, dừng công việc downstream và giải phóng tài nguyên khi adapter hỗ trợ. Không ghi lỗi cancellation như một outage của provider nếu nguyên nhân là người dùng đóng kết nối.
+When a client cancels, stop downstream work and release resources if the adapter supports it. Do not record cancellation errors as a provider outage when the cause is the user closing the connection.
 
-## 16. Logging, metrics và tracing
+## 16. Logging, Metrics, and Tracing
 
-Log cần đủ để điều tra nhưng không được biến thành nơi lưu dữ liệu nhạy cảm.
+Logs must be sufficient for investigation without becoming a store of sensitive data.
 
-Thông tin thường hữu ích:
+Typically useful information:
 
-- Correlation ID hoặc trace ID.
-- Provider, model và endpoint logic đã chọn.
-- Loại lỗi nội bộ và mã lỗi upstream đã được lọc.
-- HTTP status upstream nếu có.
-- Thời gian kết nối, thời gian chờ response và tổng latency.
-- Số lần retry, fallback và circuit breaker state.
-- Token usage hoặc request ID nếu provider trả.
-- Policy version và loại tác vụ.
+- Correlation ID or trace ID.
+- Selected provider, model, and logical endpoint.
+- Internal error kind and sanitized upstream error code.
+- Upstream HTTP status if available.
+- Connection time, response wait time, and total latency.
+- Retry count, fallback usage, and circuit breaker state.
+- Token usage or request ID if returned by the provider.
+- Policy version and task type.
 
-Không ghi API key, authorization header, raw prompt, toàn bộ response, audio bytes hoặc dữ liệu cá nhân theo mặc định. Nếu cần lưu mẫu để đánh giá, phải có masking, quyền truy cập, mục đích và thời hạn lưu trữ rõ ràng.
+Do not log API keys, authorization headers, raw prompts, full responses, audio bytes, or personal data by default. If samples must be stored for evaluation, enforce masking, access controls, clear purpose, and retention limits.
 
-Metrics nên theo dõi tỷ lệ lỗi theo loại, provider và model, latency p50/p95/p99, rate limit, retry count, fallback rate và output conversion failure rate. Tránh dùng user ID hoặc prompt text làm label có cardinality cao.
+Metrics should track error rates by kind, provider, and model; p50/p95/p99 latency; rate limits; retry counts; fallback rate; and output conversion failure rate. Avoid using user ID or prompt text as high-cardinality labels.
 
-## 17. Kiểm thử phân loại và xử lý lỗi
+## 17. Testing Error Classification and Handling
 
-Nên kiểm thử riêng từng lớp lỗi thay vì chỉ kiểm tra một exception tổng quát.
+Test each error class individually instead of only checking one generic exception.
 
-| Nhóm test | Tình huống | Kết quả mong đợi |
+| Test Group | Scenario | Expected Result |
 | --- | --- | --- |
-| Configuration | Thiếu model hoặc timeout không hợp lệ. | Ứng dụng fail fast hoặc validation báo rõ property. |
-| Authentication | Provider trả 401/403. | Phân loại provider auth, không retry và không trả 401 giả cho caller. |
-| Connection | DNS/connect reset hoặc timeout. | Phân loại kết nối/timeout và retry theo policy. |
-| Rate limit | Provider trả 429 và `Retry-After`. | Chờ đúng policy, giới hạn attempts. |
-| Provider unavailable | Provider trả 5xx. | Circuit breaker và fallback nếu được phép. |
-| Model/request | Model ID sai hoặc option không hỗ trợ. | Không retry; báo lỗi cấu hình/request. |
-| Conversion | JSON lỗi, thiếu field hoặc enum lạ. | Báo output conversion failure và không dùng object chưa hợp lệ. |
-| Empty response | Không có generation hoặc text rỗng. | Xử lý theo hợp đồng, không giả định thành công. |
-| Streaming | Lỗi sau một phần chunk hoặc client cancel. | Event/termination đúng contract, cleanup tài nguyên. |
-| Security | Exception chứa secret hoặc raw prompt. | Log và HTTP body không làm lộ dữ liệu. |
+| Configuration | Missing model or invalid timeout. | Application fails fast or validation clearly reports the property. |
+| Authentication | Provider returns 401/403. | Classified as provider auth, no retry, and no misleading 401 returned to caller. |
+| Connection | DNS/connect reset or timeout. | Classified as connection/timeout and retried per policy. |
+| Rate limit | Provider returns 429 and `Retry-After`. | Waits per policy, caps attempts. |
+| Provider unavailable | Provider returns 5xx. | Circuit breaker triggers and fallback executes if permitted. |
+| Model/request | Wrong model ID or unsupported option. | No retry; reports configuration/request error. |
+| Conversion | Malformed JSON, missing field, or unknown enum. | Reports output conversion failure and does not use invalid object. |
+| Empty response | No generation or empty text. | Handled per contract, not assumed successful. |
+| Streaming | Error after partial chunks or client cancel. | Event/termination follows contract, resources cleaned up. |
+| Security | Exception contains secret or raw prompt. | Logs and HTTP body do not leak data. |
 
-Unit test có thể mock adapter hoặc gateway để tạo từng loại lỗi. Integration test kiểm tra cách provider adapter ánh xạ response thật. Không cần gọi provider thật cho mọi nhánh lỗi; dùng stub hoặc mock HTTP server cho các status và response đã biết.
+Unit tests can mock the adapter or gateway to produce each error type. Integration tests verify how the provider adapter maps real responses. It is unnecessary to call a live provider for every error branch; use stubs or mock HTTP servers for known statuses and responses.
 
-## 18. Ví dụ unit test cho policy retry
+## 18. Unit Test Example for Retry Policy
 
-Có thể kiểm thử việc chỉ retry lỗi được đánh dấu retryable:
+You can test that only errors marked retryable are retried:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -541,35 +541,35 @@ class AiServiceExceptionTest {
 }
 ```
 
-Đây là unit test cho metadata phân loại nội bộ. Cần thêm test cho translator để chứng minh từng exception/status upstream được ánh xạ đúng loại và retryability. Nếu policy thay đổi theo provider hoặc error code, lưu các case đó trong test matrix.
+This is a unit test for internal classification metadata. Additional tests for the translator are needed to prove each upstream exception/status maps to the right kind and retryability. If policies vary by provider or error code, keep those cases in a test matrix.
 
-## 19. Quy trình điều tra một lỗi production
+## 19. Investigating a Production Error
 
-Khi một request thất bại, có thể điều tra theo thứ tự:
+When a request fails, you can investigate in order:
 
-1. Tìm correlation ID và xác định thời điểm, endpoint nghiệp vụ.
-2. Xác định request đã qua validation và routing chưa.
-3. Xác định provider/model thực tế và policy version.
-4. Xem lỗi xảy ra khi kết nối, chờ provider hay chuyển đổi response.
-5. Kiểm tra status/error code upstream đã được lọc và retry history.
-6. Kiểm tra circuit breaker, quota và latency của provider.
-7. Nếu là conversion error, kiểm tra schema/finish reason và fixture an toàn.
-8. Xác định có side effect hoặc output partial đã được phát hành chưa.
-9. Chỉ thay đổi cấu hình/policy sau khi tái hiện và kiểm thử nhánh lỗi.
+1. Find the correlation ID and identify the timestamp and business endpoint.
+2. Determine whether the request passed validation and routing.
+3. Identify the actual provider/model and policy version.
+4. Check whether the error occurred during connection, waiting for the provider, or response conversion.
+5. Inspect the sanitized upstream status/error code and retry history.
+6. Check the provider's circuit breaker, quota, and latency.
+7. If it is a conversion error, inspect the schema/finish reason and a safe fixture.
+8. Determine whether any side effects or partial outputs were already emitted.
+9. Change configuration/policy only after reproducing and testing the error branch.
 
-Không yêu cầu người dùng gửi lại dữ liệu nhạy cảm qua kênh hỗ trợ chỉ để điều tra. Dùng request ID, metadata đã che và mẫu tái hiện không chứa dữ liệu thật khi có thể.
+Do not ask users to resend sensitive data through support channels merely for investigation. Use request IDs, masked metadata, and reproduction samples without real data whenever possible.
 
-## 20. Ghi nhớ
+## 20. Summary
 
-Lỗi trong Spring AI có thể đến từ cấu hình, xác thực, kết nối, rate limit, provider/model, request hoặc chuyển đổi đầu ra. Phân loại lỗi ở adapter thành loại nội bộ giúp service chọn đúng hành động và không phụ thuộc exception của một provider.
+Errors in Spring AI can stem from configuration, authentication, connection, rate limits, provider/model issues, requests, or output conversion. Classifying errors at the adapter into internal types helps the service select the right action and avoid coupling to a single provider's exceptions.
 
-Chỉ retry lỗi tạm thời với backoff, jitter, số lần và deadline giới hạn. Không retry lỗi credential, model không tồn tại hoặc request không hợp lệ. Fallback phải giữ nguyên policy dữ liệu và capability. Trả lỗi HTTP an toàn, ghi log có cấu trúc nhưng không làm lộ secret/prompt, và kiểm thử riêng từng nhánh cùng tình huống streaming bị ngắt.
+Retry only transient errors with backoff, jitter, attempt caps, and deadlines. Do not retry credential errors, missing models, or invalid requests. Fallbacks must preserve data policies and capabilities. Return safe HTTP errors, write structured logs without leaking secrets or prompts, and test each branch individually along with interrupted streaming scenarios.
 
-## Câu hỏi tự kiểm tra
+## Self-Check Questions
 
-1. Vì sao lỗi provider 401 không nên được trả thành 401 cho người dùng cuối?
-2. Phân biệt lỗi kết nối, lỗi model/request và lỗi chuyển đổi output.
-3. Những lỗi nào thường không nên retry và vì sao?
-4. Khi nào fallback sang model khác là không an toàn?
-5. Vì sao structured output parse thành công vẫn cần business validation?
-6. Điều gì thay đổi khi lỗi streaming xảy ra sau khi server đã gửi chunk đầu tiên?
+1. Why should a provider 401 error not be returned as a 401 to the end user?
+2. Distinguish connection errors, model/request errors, and output conversion errors.
+3. Which errors should generally not be retried, and why?
+4. When is falling back to another model unsafe?
+5. Why does structured output that parses successfully still need business validation?
+6. What changes when a streaming error occurs after the server has already sent the first chunk?

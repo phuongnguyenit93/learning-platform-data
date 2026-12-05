@@ -1,50 +1,50 @@
-# similarityThreshold và cách hiệu chỉnh theo dữ liệu thực
+# similarityThreshold and Calibration on Real Data
 
-Trong hệ thống Retrieval-Augmented Generation (RAG), tìm được một số chunk gần câu hỏi nhất chưa có nghĩa là các chunk đó đủ liên quan để đưa vào ngữ cảnh của mô hình. Vector store thường trả về các ứng viên theo độ tương đồng hoặc khoảng cách giữa embedding của câu hỏi và embedding của tài liệu. `topK` giới hạn số lượng ứng viên, còn `similarityThreshold` đặt ngưỡng để loại những kết quả có mức liên quan thấp hơn mức chấp nhận.
+In a Retrieval-Augmented Generation (RAG) system, finding the chunks closest to a question does not automatically mean those chunks are relevant enough to place into the model's context. A vector store typically returns candidates based on similarity or distance between the question embedding and document embeddings. `topK` caps the number of candidates, whereas `similarityThreshold` sets a threshold to filter out results below an acceptable relevance level.
 
-Chọn ngưỡng quá thấp có thể đưa nội dung không liên quan vào prompt, làm câu trả lời nhiễu hoặc suy diễn. Chọn ngưỡng quá cao có thể loại bỏ tài liệu hữu ích, khiến hệ thống trả lời thiếu thông tin dù kho tri thức có đáp án. Vì vậy, không có một giá trị `similarityThreshold` tối ưu cho mọi embedding model, vector store, ngôn ngữ và loại câu hỏi. Ngưỡng cần được hiệu chỉnh bằng dữ liệu truy vấn thực tế có gán nhãn, đánh giá đồng thời precision, recall, tỷ lệ không tìm thấy kết quả và chất lượng câu trả lời cuối cùng.
+Choosing too low a threshold can inject irrelevant content into the prompt, causing noisy or speculative answers. Choosing too high a threshold can filter out useful documents, causing the system to answer with missing information even when the knowledge base holds the answer. Therefore, there is no single `similarityThreshold` value optimal for every embedding model, vector store, language, and question type. The threshold must be calibrated using labeled real query data, jointly evaluating precision, recall, empty-result rate, and final answer quality.
 
-Trong **SPRING_AI_RAG**, Spring AI cung cấp `VectorStore` và `SearchRequest` để ứng dụng cấu hình truy xuất. Bài học này giải thích ý nghĩa của threshold, cách đọc score đúng theo backend, quy trình xây dựng tập đánh giá, lựa chọn ngưỡng theo mục tiêu nghiệp vụ và cách giám sát khi dữ liệu hoặc embedding model thay đổi.
+In **SPRING_AI_RAG**, Spring AI provides `VectorStore` and `SearchRequest` so applications can configure retrieval. This lesson explains what thresholds mean, how to interpret scores per backend, the workflow for building an evaluation dataset, choosing a threshold based on business goals, and monitoring when data or embedding models change.
 
-## 1. Phân biệt topK và similarityThreshold
+## 1. Distinguishing topK and similarityThreshold
 
-Hai tham số thường được dùng cùng nhau nhưng giải quyết hai vấn đề khác nhau:
+The two parameters are often used together but solve two distinct problems:
 
-- **`topK`** giới hạn số kết quả tối đa được trả về sau khi xếp hạng ứng viên.
-- **`similarityThreshold`** loại kết quả không đạt mức liên quan tối thiểu theo cách diễn giải score của vector store hoặc adapter.
+- **`topK`** limits the maximum number of results returned after ranking candidates.
+- **`similarityThreshold`** excludes results that fail to meet a minimum relevance level according to how the vector store or adapter interprets scores.
 
-Ví dụ, hệ thống đặt `topK = 8` và threshold minh họa là `0.72`. Vector store có thể tìm các ứng viên, áp dụng điều kiện ngưỡng theo semantics mà adapter hỗ trợ, rồi chỉ trả về tối đa tám kết quả còn hợp lệ. Nếu chỉ có hai kết quả vượt ngưỡng, hệ thống có thể nhận hai kết quả thay vì cố lấp đầy đủ tám vị trí.
+For example, suppose a system sets `topK = 8` and an illustrative threshold of `0.72`. The vector store can find candidates, apply the threshold condition under the semantics supported by the adapter, and return at most eight qualifying results. If only two results exceed the threshold, the system may receive two results rather than forcing all eight slots to be filled.
 
-| Cấu hình | Tác dụng | Rủi ro nếu chọn không phù hợp |
+| Setting | Effect | Risk If Chosen Poorly |
 |---|---|---|
-| `topK` thấp | Giới hạn context và chi phí | Bỏ sót các chunk hữu ích ở thứ hạng thấp hơn |
-| `topK` cao | Tăng cơ hội tìm được nguồn liên quan | Đưa nhiều chunk nhiễu hoặc trùng lặp vào context |
-| Threshold thấp | Giữ lại nhiều ứng viên | Tăng false positive, giảm độ chính xác ngữ cảnh |
-| Threshold cao | Chỉ giữ kết quả có score đạt mức nghiêm ngặt | Tăng false negative, bỏ qua nguồn có ích |
+| Low `topK` | Limits context and cost | Missing useful chunks ranked lower |
+| High `topK` | Increases chance of finding relevant sources | Introduces noisy or duplicate chunks into context |
+| Low threshold | Retains more candidates | Increases false positives, reduces context accuracy |
+| High threshold | Keeps only results with strict scores | Increases false negatives, drops helpful sources |
 
-Threshold không thay thế `topK`, và `topK` cũng không bảo đảm mọi kết quả đều có liên quan. Một cấu hình truy xuất thường cần cả hai, sau đó có thể bổ sung reranking, khử trùng lặp hoặc giới hạn số chunk theo nguồn.
+A threshold does not replace `topK`, nor does `topK` guarantee every result is relevant. A retrieval setup typically needs both, optionally followed by reranking, deduplication, or per-source chunk caps.
 
-## 2. Score similarity không giống nhau giữa mọi backend
+## 2. Similarity Scores Differ Across Backends
 
-Trước khi chọn threshold, cần hiểu score mà backend trả về có ý nghĩa gì. Các hệ thống vector có thể dùng cosine similarity, dot product, cosine distance, Euclidean distance hoặc một dạng score đã được adapter chuyển đổi. Không thể giả định rằng score càng cao luôn càng liên quan.
+Before choosing a threshold, you need to understand what the score returned by the backend means. Vector systems may use cosine similarity, dot product, cosine distance, Euclidean distance, or a score transformed by the adapter. You cannot assume a higher score always means more relevant.
 
-| Đại lượng | Cách diễn giải phổ biến | Hướng tốt hơn |
+| Measure | Common Interpretation | Better Direction |
 |---|---|---|
-| Cosine similarity | Mức tương đồng góc giữa hai vector; thường nằm trong khoảng -1 đến 1 về mặt toán học | Cao hơn thường tương đồng hơn |
-| Cosine distance | Khoảng cách suy ra từ cosine; quy ước cụ thể phụ thuộc backend | Thấp hơn thường gần hơn |
-| Euclidean distance (L2) | Khoảng cách hình học giữa hai vector | Thấp hơn thường gần hơn |
-| Dot product | Tích vô hướng; phụ thuộc độ lớn vector nếu không chuẩn hóa | Không có ngưỡng phổ quát; phải theo cách model và backend dùng |
-| Score đã chuẩn hóa | Giá trị được adapter hoặc hệ thống biến đổi để thuận tiện so sánh | Phải đọc tài liệu và kiểm chứng cách chuẩn hóa |
+| Cosine similarity | Angular similarity between two vectors; mathematically typically between -1 and 1 | Higher generally means more similar |
+| Cosine distance | Distance derived from cosine; exact convention depends on backend | Lower generally means closer |
+| Euclidean distance (L2) | Geometric distance between two vectors | Lower generally means closer |
+| Dot product | Inner product; depends on vector magnitude unless normalized | No universal threshold; depends on model and backend usage |
+| Normalized score | Value transformed by an adapter or system for easier comparison | Must read documentation and verify normalization behavior |
 
-Ví dụ, một backend có thể trả cosine distance trong khi API ứng dụng hiển thị similarity đã chuyển đổi. Nếu lấy ngưỡng của cosine similarity rồi áp dụng trực tiếp vào cosine distance, kết quả có thể đảo ngược: loại bỏ chunk gần nhất và giữ chunk xa nhất.
+For example, a backend might return cosine distance while an application API exposes a converted similarity value. If you take a cosine similarity threshold and apply it directly to cosine distance, the behavior can invert: discarding the closest chunks and keeping the farthest ones.
 
-Ngoài metric, kết quả còn bị ảnh hưởng bởi việc chuẩn hóa vector. Với cosine similarity, độ lớn vector không phải yếu tố quyết định như dot product; với dot product hoặc L2, chuẩn hóa có thể thay đổi thứ tự và phân bố score. Cần xác nhận embedding model, cách tạo vector, cấu hình index và phép đo của backend nhất quán giữa lúc ingest và query.
+Beyond the metric, results are also affected by vector normalization. With cosine similarity, vector magnitude is not a deciding factor as it is with dot product; with dot product or L2, normalization can alter both ordering and score distribution. Verify that the embedding model, vector generation, index configuration, and backend measurement are consistent between ingestion and query time.
 
-**Không chọn threshold dựa trên tên trường `score` hoặc `similarity` đơn thuần.** Hãy kiểm tra tài liệu của vector store adapter đang dùng, xem score mẫu trên dữ liệu đã biết và xác minh bằng truy vấn tích hợp. Cũng cần lưu ý score từ hai model embedding hoặc hai backend khác nhau thường không thể so sánh trực tiếp.
+**Never choose a threshold based solely on a field named `score` or `similarity`.** Inspect the documentation of the vector store adapter in use, check sample scores on known data, and verify with integration queries. Also remember that scores from two different embedding models or two different backends usually cannot be compared directly.
 
-## 3. similarityThreshold trong Spring AI
+## 3. similarityThreshold in Spring AI
 
-Spring AI cho phép cấu hình ngưỡng trong `SearchRequest` để giới hạn kết quả của `VectorStore`. Ví dụ dưới đây minh họa cách đặt `topK` và threshold:
+Spring AI allows configuring the threshold inside `SearchRequest` to constrain `VectorStore` results. The example below illustrates setting `topK` and a threshold:
 
 ```java
 import java.util.List;
@@ -73,20 +73,20 @@ class KnowledgeRetriever {
 }
 ```
 
-Giá trị `0.72` chỉ là ví dụ cú pháp, không phải ngưỡng khuyến nghị. API, giá trị mặc định, phạm vi hợp lệ và cách adapter thực thi threshold có thể thay đổi theo phiên bản Spring AI và implementation vector store. Một số backend lọc trực tiếp trong truy vấn; một số adapter có thể áp dụng điều kiện sau khi nhận kết quả hoặc chuyển đổi score. Cần đối chiếu đúng phiên bản thư viện và backend trước khi dựa vào hành vi cụ thể.
+The value `0.72` is purely a syntax example, not a recommended threshold. The API, defaults, valid range, and how the adapter enforces the threshold may vary across Spring AI versions and vector store implementations. Some backends filter directly inside the query; some adapters apply the condition after receiving results or converting scores. Cross-check your exact library version and backend before relying on specific behavior.
 
-Nếu adapter trả `Document` có score, hãy kiểm tra score đó được biểu diễn theo chiều nào và có được giữ lại sau bước lọc hay không. Không dùng một threshold toàn cục cho nhiều vector store chỉ vì chúng cùng được truy cập qua abstraction `VectorStore`.
+If the adapter returns `Document` objects with scores, verify which direction the score runs and whether it is preserved after filtering. Do not reuse one global threshold across multiple vector stores simply because they are accessed through the `VectorStore` abstraction.
 
-## 4. Threshold ảnh hưởng precision và recall
+## 4. How Threshold Affects Precision and Recall
 
-Để hiệu chỉnh threshold, cần định nghĩa thế nào là một kết quả liên quan. Với mỗi câu hỏi đánh giá, xác định các tài liệu hoặc chunk chuẩn có thể hỗ trợ câu trả lời. Khi đó có thể phân loại kết quả:
+To calibrate a threshold, you must define what counts as a relevant result. For each evaluation question, identify the gold documents or chunks that can support the answer. Results can then be classified as:
 
-- **True positive (TP):** chunk được truy xuất và thực sự liên quan.
-- **False positive (FP):** chunk được truy xuất nhưng không hỗ trợ câu hỏi.
-- **False negative (FN):** chunk liên quan có trong kho nhưng không được truy xuất.
-- **True negative (TN):** chunk không liên quan và không được truy xuất; trong retrieval quy mô lớn, TN thường khó đếm đầy đủ vì số tài liệu không liên quan rất lớn.
+- **True positive (TP):** a chunk that was retrieved and is genuinely relevant.
+- **False positive (FP):** a chunk that was retrieved but does not support the question.
+- **False negative (FN):** a relevant chunk present in the store that was not retrieved.
+- **True negative (TN):** an irrelevant chunk that was not retrieved; in large-scale retrieval, TN is usually impractical to count exhaustively because the set of irrelevant documents is huge.
 
-Hai chỉ số nền tảng:
+Two foundational metrics:
 
 \[
 Precision = \frac{TP}{TP + FP}
@@ -96,189 +96,189 @@ Precision = \frac{TP}{TP + FP}
 Recall = \frac{TP}{TP + FN}
 \]
 
-Threshold tăng thường làm tập kết quả nhỏ lại. Trong nhiều hệ thống, precision có thể tăng vì những kết quả yếu bị loại, nhưng recall có thể giảm vì một số chunk hữu ích không đạt ngưỡng. Đây là xu hướng thường gặp, không phải định luật bảo đảm cho mọi backend hay mọi tập dữ liệu.
+Raising the threshold usually shrinks the result set. In many systems, precision tends to rise as weak results are dropped, while recall tends to fall as some helpful chunks fail to clear the bar. This is a common trend, not a guaranteed law for every backend or dataset.
 
-Ví dụ, một trợ lý hỏi đáp chính sách có thể ưu tiên precision cao để tránh đưa điều khoản không liên quan vào câu trả lời. Một hệ thống tìm kiếm nội bộ cho phép người dùng xem nhiều tài liệu có thể chấp nhận recall cao hơn, sau đó hiển thị kết quả để người dùng tự đánh giá. Với câu hỏi về quy trình an toàn hoặc điều kiện pháp lý, cần tránh bỏ sót ngoại lệ quan trọng; ngưỡng quá cao có thể gây rủi ro dù các kết quả còn lại có vẻ rất chính xác.
+For example, a policy Q&A assistant may prioritize high precision to avoid injecting unrelated clauses into answers. An internal search tool that lets users browse multiple documents might accept higher recall and display results for users to judge. For questions about safety procedures or legal conditions, missing a critical exception must be avoided; an overly high threshold can create risk even if the remaining results look highly accurate.
 
-## 5. Vì sao không thể chọn một con số threshold theo cảm tính?
+## 5. Why You Cannot Pick a Threshold by Intuition
 
-Score phụ thuộc vào nhiều yếu tố:
+Scores depend on many factors:
 
-- Embedding model, phiên bản model và tokenizer.
-- Ngôn ngữ truy vấn và ngôn ngữ tài liệu; dữ liệu tiếng Việt, tiếng Anh hoặc song ngữ có thể có phân bố score khác nhau.
-- Cách chunking, độ dài chunk, overlap và chất lượng parser.
-- Metric và cấu hình vector index của backend.
-- Cách chuẩn hóa vector và cách adapter chuyển đổi score.
-- Loại câu hỏi, mức độ cụ thể, từ đồng nghĩa và thông tin người dùng cung cấp.
-- Metadata filter, tenant, phiên bản tài liệu và tập ứng viên được tìm kiếm.
+- Embedding model, model version, and tokenizer.
+- Query language and document language; Vietnamese, English, or bilingual corpora can have different score distributions.
+- Chunking strategy, chunk length, overlap, and parser quality.
+- Backend metric and vector index configuration.
+- Vector normalization and adapter score transformation.
+- Question type, specificity, synonyms, and context supplied by the user.
+- Metadata filters, tenant, document version, and searchable candidate pool.
 
-Một threshold hoạt động tốt trên câu hỏi tiếng Anh có thể loại bỏ các chunk tiếng Việt hữu ích. Một threshold hiệu quả cho tài liệu FAQ ngắn có thể không phù hợp với tài liệu kỹ thuật dài. Khi thay embedding model hoặc thay chiến lược chunking, phân bố score có thể thay đổi dù nội dung nguồn không đổi.
+A threshold that works well on English questions may drop helpful Vietnamese chunks. A threshold tuned for short FAQs may not fit long technical specifications. Changing the embedding model or chunking strategy can shift the score distribution even when source content stays unchanged.
 
-Vì vậy, không nên sao chép một giá trị từ ví dụ, blog hoặc môi trường khác rồi coi đó là chuẩn production. Hãy dùng dữ liệu của chính ứng dụng để xác định ngưỡng.
+Therefore, do not copy a number from an example, blog post, or another environment and treat it as a production standard. Use your own application's data to determine the threshold.
 
-## 6. Xây dựng tập dữ liệu hiệu chỉnh có gán nhãn
+## 6. Building a Labeled Calibration Dataset
 
-Một tập đánh giá tốt cần phản ánh cách người dùng thực sự hỏi và cách hệ thống được phép trả lời. Với mỗi câu hỏi, lưu ít nhất:
+A good evaluation set should reflect how users actually ask questions and how the system is permitted to answer. For each question, store at least:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `query_id` | ID ổn định của câu hỏi |
-| `question` | Câu hỏi đã được ẩn hoặc làm sạch dữ liệu nhạy cảm |
-| `language` | Ngôn ngữ hoặc nhóm ngôn ngữ |
-| `query_type` | Tra cứu định nghĩa, quy trình, so sánh, câu hỏi cụ thể hoặc ngoài phạm vi |
-| `relevant_source_ids` | Danh sách tài liệu nguồn có thể hỗ trợ câu trả lời |
-| `relevant_chunk_ids` | Chunk chuẩn nếu có nhãn ở mức chunk |
-| `answerable` | Có đủ bằng chứng trong kho hay không |
-| `expected_behavior` | Trả lời, hỏi lại hoặc từ chối kết luận do thiếu nguồn |
+| `query_id` | Stable identifier of the question |
+| `question` | Question with sensitive data masked or scrubbed |
+| `language` | Language or language group |
+| `query_type` | Definition lookup, procedure, comparison, specific question, or out-of-scope |
+| `relevant_source_ids` | List of source documents capable of supporting the answer |
+| `relevant_chunk_ids` | Gold chunks if chunk-level labels exist |
+| `answerable` | Whether sufficient evidence exists in the corpus |
+| `expected_behavior` | Answer, ask for clarification, or decline to conclude due to missing sources |
 
-Nên có các nhóm câu hỏi sau:
+Include the following question categories:
 
-1. Câu hỏi có đáp án rõ ràng trong một chunk.
-2. Câu hỏi cần tổng hợp nhiều chunk hoặc nhiều tài liệu.
-3. Câu hỏi diễn đạt khác từ ngữ trong tài liệu.
-4. Câu hỏi ngắn, mơ hồ hoặc thiếu thực thể cần thiết.
-5. Câu hỏi không có đáp án trong kho tri thức.
-6. Câu hỏi ở nhiều ngôn ngữ và có thuật ngữ chuyên ngành.
-7. Câu hỏi có metadata filter như tenant, phiên bản hoặc loại tài liệu.
-8. Câu hỏi về ngoại lệ, phủ định, điều kiện và mốc thời gian.
+1. Questions with a clear answer in a single chunk.
+2. Questions requiring synthesis across multiple chunks or multiple documents.
+3. Questions phrased differently from the wording in the documentation.
+4. Short, ambiguous questions or ones missing required entities.
+5. Questions with no answer in the knowledge base.
+6. Questions across multiple languages and containing domain-specific terminology.
+7. Questions involving metadata filters such as tenant, version, or document type.
+8. Questions about exceptions, negations, conditions, and time bounds.
 
-Nhãn liên quan nên được xác nhận bởi người hiểu miền nghiệp vụ. Có thể dùng đánh giá viên để hỗ trợ gán nhãn, nhưng cần rà soát các trường hợp mơ hồ và bất đồng. Không nên chỉ gán nhãn dựa trên việc một chunk có từ khóa giống câu hỏi; chunk phải thực sự hỗ trợ thông tin cần trả lời.
+Relevance labels should be verified by domain-knowledgeable reviewers. Annotators can assist with labeling, but ambiguous cases and disagreements should be reviewed. Do not label solely on keyword overlap between a chunk and the question; the chunk must genuinely support the information needed to answer.
 
-Chia dữ liệu thành tập hiệu chỉnh và tập kiểm tra độc lập. Tập hiệu chỉnh dùng để chọn threshold; tập kiểm tra dùng để đánh giá khả năng tổng quát hóa. Nếu cùng một tài liệu hoặc các câu hỏi gần như trùng lặp xuất hiện ở cả hai tập, kết quả có thể lạc quan giả tạo.
+Split the data into a calibration set and an independent test set. The calibration set is used to select the threshold; the test set evaluates generalization. If the same document or near-duplicate questions appear in both sets, results can appear artificially optimistic.
 
-## 7. Quy trình tìm ngưỡng bằng thực nghiệm
+## 7. Empirical Threshold-Finding Workflow
 
-Thực hiện hiệu chỉnh theo một quy trình có thể lặp lại:
+Run calibration using a repeatable process:
 
-1. Cố định embedding model, vector store, metric, cách chuẩn hóa, chunking và metadata filter.
-2. Chạy toàn bộ câu hỏi trên tập hiệu chỉnh với threshold rất thấp hoặc chế độ lấy đủ ứng viên để quan sát phân bố score.
-3. Lưu score, thứ hạng, chunk ID, source ID và nhãn liên quan cho từng kết quả.
-4. Thử một dải threshold phù hợp với semantics score của backend.
-5. Với từng threshold, tính precision, recall, số kết quả trung bình, tỷ lệ truy vấn không có kết quả và độ đa dạng nguồn.
-6. Đánh giá thêm câu trả lời cuối cùng: tính đúng, mức bám nguồn, dẫn chứng và hành vi khi không đủ bằng chứng.
-7. Chọn ngưỡng đáp ứng mục tiêu nghiệp vụ, xác nhận trên tập kiểm tra độc lập.
-8. Ghi lại model, backend, metric, phiên bản dữ liệu và ngày hiệu chỉnh cùng threshold đã chọn.
+1. Fix the embedding model, vector store, metric, normalization, chunking, and metadata filters.
+2. Run all questions in the calibration set with a very low threshold or full-candidate retrieval mode to observe the score distribution.
+3. Record score, rank, chunk ID, source ID, and relevance label for each result.
+4. Sweep a range of thresholds appropriate to the backend's score semantics.
+5. For each threshold, compute precision, recall, average result count, empty-result rate, and source diversity.
+6. Also evaluate final answers: correctness, faithfulness to sources, citations, and behavior when evidence is insufficient.
+7. Select the threshold meeting business goals and validate it on the independent test set.
+8. Record the model, backend, metric, data version, and calibration date alongside the chosen threshold.
 
-Không chỉ chọn ngưỡng tối đa hóa F1 nếu chi phí của false positive và false negative khác nhau. F1 là trung bình điều hòa của precision và recall, hữu ích khi cần cân bằng hai chỉ số, nhưng không thể thay thế yêu cầu nghiệp vụ. Với hệ thống cần tránh kết luận sai, có thể đặt precision tối thiểu rồi tối ưu recall trong giới hạn đó. Với hệ thống khám phá tri thức, có thể đặt recall tối thiểu rồi kiểm soát số kết quả nhiễu.
+Do not blindly pick the threshold that maximizes F1 if the costs of false positives and false negatives differ. F1 is the harmonic mean of precision and recall, useful when balancing the two, but it cannot substitute for business requirements. For systems that must avoid false conclusions, you can set a minimum precision floor and maximize recall within that constraint. For knowledge discovery systems, you can set a minimum recall target and control noisy results.
 
-## 8. Ví dụ đọc kết quả hiệu chỉnh
+## 8. Example of Reading Calibration Results
 
-Giả sử tập đánh giá đã được chạy qua cùng một embedding model và backend. Bảng dưới đây chỉ là số liệu minh họa để giải thích cách đọc kết quả, không phải benchmark hoặc threshold khuyến nghị:
+Suppose an evaluation set has been run through the same embedding model and backend. The table below contains illustrative numbers solely to explain how to interpret results, not a benchmark or recommended threshold:
 
-| Threshold | Precision@5 | Recall@5 | Truy vấn có ít nhất một kết quả | Số kết quả trung bình |
+| Threshold | Precision@5 | Recall@5 | Queries with at Least One Result | Average Result Count |
 |---:|---:|---:|---:|---:|
 | 0.50 | 0.68 | 0.94 | 98% | 4.7 |
 | 0.60 | 0.76 | 0.89 | 94% | 4.1 |
 | 0.70 | 0.84 | 0.80 | 86% | 3.2 |
 | 0.80 | 0.91 | 0.62 | 69% | 2.0 |
 
-Khi threshold tăng, bảng minh họa cho thấy kết quả trung bình ít đi, precision tăng và recall giảm. Nếu ứng dụng yêu cầu không bỏ sót nguồn chính sách, ngưỡng 0.80 có thể quá nghiêm ngặt dù precision cao. Nếu ứng dụng ưu tiên chỉ đưa các nguồn rất chắc chắn vào prompt, ngưỡng đó có thể đáng cân nhắc nhưng phải kiểm tra tỷ lệ câu hỏi không còn kết quả.
+As the threshold rises, the illustrative table shows average results dropping, precision increasing, and recall decreasing. If an application must not miss policy sources, 0.80 may be too strict despite high precision. If an application prioritizes putting only highly confident sources into the prompt, that threshold might be worth considering, provided the rate of empty-result queries is inspected.
 
-Tỷ lệ truy vấn có kết quả là một chỉ số quan trọng. Nếu threshold cao khiến nhiều truy vấn không có kết quả, ứng dụng cần có hành vi fallback: hỏi lại, thông báo chưa tìm thấy bằng chứng hoặc chuyển sang một chiến lược tìm kiếm khác được kiểm soát. Không nên tự động hạ threshold mà không ghi nhận lý do và phạm vi.
+The query hit rate (queries returning results) is a key metric. If a high threshold leaves many queries with zero results, the application needs fallback behavior: asking for clarification, notifying the user that no evidence was found, or switching to another controlled search strategy. Do not automatically lower the threshold without documenting the reason and scope.
 
-## 9. Đánh giá theo loại truy vấn và ngôn ngữ
+## 9. Evaluating by Query Type and Language
 
-Một threshold toàn cục dễ triển khai nhưng có thể che giấu nhóm truy vấn hoạt động kém. Hãy phân tích score và chất lượng theo các chiều:
+A single global threshold is easy to deploy but can hide poorly performing query groups. Analyze scores and quality across dimensions:
 
-- Ngôn ngữ câu hỏi và ngôn ngữ tài liệu.
-- Loại truy vấn: định nghĩa, quy trình, so sánh, tra cứu phiên bản hoặc câu hỏi không có đáp án.
-- Độ dài câu hỏi và mức độ cụ thể.
-- Loại tài liệu: FAQ, hướng dẫn, chính sách, đặc tả kỹ thuật hoặc mã nguồn.
-- Tenant, phạm vi dữ liệu và metadata filter.
-- Truy vấn có cần nhiều nguồn hoặc nhiều chunk liền kề hay không.
+- Question language and document language.
+- Query type: definition, procedure, comparison, version lookup, or unanswerable questions.
+- Question length and specificity.
+- Document type: FAQ, guides, policies, technical specifications, or source code.
+- Tenant, data scope, and metadata filters.
+- Whether the query requires multiple sources or adjacent chunks.
 
-Nếu phân bố score khác nhau rõ rệt giữa các nhóm, có thể cân nhắc threshold riêng theo nhóm truy vấn hoặc một bước reranking chung. Tuy nhiên, việc chọn threshold theo ngôn ngữ hoặc tenant phải dựa trên dữ liệu đủ lớn và được đánh giá độc lập; không nên tạo nhiều ngưỡng chỉ để khớp với một tập nhỏ.
+If score distributions differ noticeably across groups, consider group-specific thresholds or a shared reranking step. However, choosing per-language or per-tenant thresholds requires sufficiently large datasets and independent evaluation; avoid creating many thresholds just to overfit a small sample.
 
-Đặc biệt, threshold không được dùng để thay thế phân quyền. Tenant filter, quyền tài liệu và trạng thái xuất bản phải được áp dụng từ danh tính đã xác thực trước hoặc trong quá trình truy xuất. Một chunk có score cao vẫn phải bị loại nếu người dùng không có quyền truy cập.
+In particular, thresholds must never substitute for authorization. Tenant filters, document permissions, and publication status must be enforced from the authenticated identity before or during retrieval. A high-scoring chunk must still be excluded if the user lacks access permission.
 
-## 10. Kết hợp threshold với reranking và hậu xử lý
+## 10. Combining Thresholds with Reranking and Post-Processing
 
-Vector similarity thường là bước tìm ứng viên nhanh. Reranker có thể đánh giá lại cặp query-document bằng một mô hình khác để sắp xếp chính xác hơn. Khi có reranker, threshold có thể được áp dụng ở hai nơi:
+Vector similarity is typically a fast candidate-gathering step. A reranker can re-score query-document pairs using a different model for more accurate ordering. When a reranker is present, thresholds can be applied in two places:
 
-1. Ngưỡng sơ bộ ở vector search để giới hạn ứng viên yếu.
-2. Ngưỡng hoặc chính sách chọn kết quả sau reranking để quyết định chunk nào vào context.
+1. A preliminary threshold at vector search to trim weak candidates.
+2. A threshold or selection policy after reranking to decide which chunks enter the context.
 
-Score của vector search và score của reranker có thể có thang đo hoàn toàn khác nhau. Không dùng chung một threshold cho cả hai. Hãy hiệu chỉnh riêng trên tập đánh giá tương ứng.
+Vector search scores and reranker scores can have completely different scales. Never apply the same threshold to both. Calibrate each separately on the corresponding evaluation set.
 
-Hậu xử lý cũng có thể bao gồm:
+Post-processing can also include:
 
-- Khử trùng lặp các chunk có nội dung gần giống nhau.
-- Giới hạn số chunk từ cùng một tài liệu.
-- Hợp nhất các chunk liền kề khi chúng có cùng nguồn và vùng nội dung liên tục.
-- Giữ lại metadata nguồn, vị trí, phiên bản và điểm liên quan để dẫn chứng.
-- Kiểm tra tổng token context trước khi gọi chat model.
+- Deduplicating chunks with near-identical content.
+- Capping the number of chunks from the same document.
+- Merging adjacent chunks when they share the same source and continuous content region.
+- Preserving source metadata, location, version, and relevance score for citations.
+- Checking total context tokens before calling the chat model.
 
-Threshold chỉ quyết định một tiêu chí liên quan dựa trên score. Nó không xác nhận rằng chunk đầy đủ, mới nhất, không mâu thuẫn hoặc đủ bằng chứng để trả lời. Các bước kiểm tra khác vẫn cần thiết.
+A threshold decides only one score-based relevance criterion. It does not confirm that a chunk is complete, up to date, non-contradictory, or sufficient evidence to answer. Other validation steps remain essential.
 
-## 11. Xử lý trường hợp không có kết quả vượt ngưỡng
+## 11. Handling Cases Where No Results Exceed the Threshold
 
-Một câu hỏi có thể không có đáp án trong kho tài liệu, hoặc đáp án tồn tại nhưng score không đạt threshold. Hai trường hợp này không hoàn toàn giống nhau. Ứng dụng nên phân biệt:
+A question may have no answer in the document corpus, or the answer may exist but score below the threshold. These two situations are not identical. The application should distinguish among:
 
-- Không có ứng viên phù hợp trong kho.
-- Có ứng viên nhưng tất cả đều dưới threshold.
-- Có ứng viên nhưng bị metadata filter loại vì không thuộc phạm vi.
-- Có kết quả nhưng nội dung mâu thuẫn hoặc phiên bản đã hết hiệu lực.
-- Có kết quả đủ liên quan nhưng chưa đủ để kết luận câu hỏi phức hợp.
+- No matching candidates in the repository.
+- Candidates exist, but all fall below the threshold.
+- Candidates exist, but metadata filters exclude them as out of scope.
+- Results exist, but contents conflict or versions have expired.
+- Results are relevant enough, yet insufficient to conclude a complex question.
 
-Một chính sách fallback có thể thực hiện như sau:
+A fallback policy can work as follows:
 
-1. Nếu không có kết quả vượt threshold, trả thông báo chưa tìm thấy nguồn đủ liên quan.
-2. Nếu phù hợp với nghiệp vụ, hỏi người dùng làm rõ thực thể, thời gian hoặc phạm vi.
-3. Có thể chạy một chiến lược tìm kiếm bổ sung đã được kiểm soát, chẳng hạn hybrid search hoặc truy vấn metadata chính xác.
-4. Nếu dùng ngưỡng dự phòng thấp hơn, ghi rõ đó là nhánh fallback và đánh giá riêng chất lượng của nó.
-5. Không yêu cầu LLM tự suy đoán câu trả lời khi context không có bằng chứng.
+1. If no results pass the threshold, return a message stating no sufficiently relevant sources were found.
+2. When appropriate for the domain, ask the user to clarify entities, timeframes, or scope.
+3. Optionally run a controlled supplementary search strategy, such as hybrid search or an exact metadata query.
+4. If using a lower backup threshold, explicitly mark it as a fallback branch and evaluate its quality separately.
+5. Never ask the LLM to guess an answer when the context lacks evidence.
 
-Không nên bỏ threshold hoàn toàn trong trường hợp không có kết quả rồi đưa mọi ứng viên vào prompt. Fallback phải có giới hạn và có thể quan sát.
+Do not drop the threshold altogether on empty results and dump every candidate into the prompt. Fallbacks must be bounded and observable.
 
-## 12. Theo dõi và hiệu chỉnh lại khi hệ thống thay đổi
+## 12. Monitoring and Recalibrating When the System Changes
 
-Threshold không phải cấu hình đặt một lần rồi giữ mãi. Phân bố score có thể thay đổi khi:
+A threshold is not a set-and-forget configuration. Score distributions can shift when:
 
-- Thay embedding model hoặc phiên bản model.
-- Thay tokenizer, chuẩn hóa văn bản hoặc chiến lược chunking.
-- Thay overlap, metadata schema hoặc bộ lọc.
-- Nạp thêm loại tài liệu, ngôn ngữ hoặc nguồn dữ liệu mới.
-- Thay vector database, metric, index hoặc cấu hình chuẩn hóa.
-- Câu hỏi người dùng thay đổi theo thời gian.
+- Changing the embedding model or model version.
+- Changing the tokenizer, text normalization, or chunking strategy.
+- Changing overlap, metadata schema, or filters.
+- Ingesting new document types, languages, or data sources.
+- Changing the vector database, metric, index, or normalization configuration.
+- User questions evolve over time.
 
-Nên theo dõi các metric vận hành:
+Operational metrics to track:
 
-| Nhóm | Metric |
+| Group | Metrics |
 |---|---|
-| Retrieval | Score p50/p90, số kết quả vượt threshold, tỷ lệ không có kết quả |
-| Chất lượng | Precision@k, Recall@k, MRR hoặc nDCG trên tập đánh giá định kỳ |
-| Context | Số chunk, số nguồn, duplicate ratio và tổng token context |
-| Generation | Answer faithfulness, citation coverage, tỷ lệ trả lời không đủ bằng chứng |
-| Vận hành | Latency retrieval, latency reranking, lỗi backend và chi phí mỗi truy vấn |
-| Công bằng dữ liệu | Các chỉ số tách theo ngôn ngữ, loại tài liệu và nhóm truy vấn |
+| Retrieval | Score p50/p90, count of results passing threshold, empty-result rate |
+| Quality | Precision@k, Recall@k, MRR, or nDCG on periodic evaluation sets |
+| Context | Chunk count, source count, duplicate ratio, and total context tokens |
+| Generation | Answer faithfulness, citation coverage, insufficient-evidence response rate |
+| Operations | Retrieval latency, reranking latency, backend errors, and cost per query |
+| Data fairness | Metrics segmented by language, document type, and query group |
 
-Không ghi nội dung câu hỏi hoặc tài liệu nhạy cảm vào metric label. Dùng ID truy vấn giả danh hoặc trace có kiểm soát, và giới hạn thời gian lưu dữ liệu phục vụ đánh giá. Khi phát hiện drift, chạy lại bộ hiệu chỉnh trên tập dữ liệu cập nhật trước khi thay đổi threshold production.
+Do not put sensitive question text or document content into metric labels. Use pseudonymized query IDs or controlled traces, and limit retention for evaluation data. When drift is detected, re-run calibration on updated datasets before changing production thresholds.
 
-Nên version hóa threshold cùng embedding model, vector store, metric, chunking version và tập đánh giá. Nếu rollback model hoặc index, cần khôi phục threshold tương ứng; không mang một ngưỡng đã hiệu chỉnh cho không gian embedding mới sang index cũ.
+Version the threshold alongside the embedding model, vector store, metric, chunking version, and evaluation set. If rolling back a model or index, restore the matching threshold; never carry a threshold calibrated on a new embedding space back to an old index.
 
-## 13. Quy trình thực hành trong ứng dụng Spring AI RAG
+## 13. Practical Workflow in a Spring AI RAG Application
 
-Khi đưa `similarityThreshold` vào ứng dụng, hãy thực hiện theo trình tự:
+When introducing `similarityThreshold` into an application, follow this sequence:
 
-1. Xác định vector store backend, metric, chiều score và cách adapter biểu diễn kết quả.
-2. Xác nhận embedding model dùng khi ingest giống model được dùng khi embed query, hoặc có chiến lược tương thích đã được kiểm chứng.
-3. Chuẩn bị tập câu hỏi thực tế có nhãn nguồn liên quan, câu hỏi ngoài phạm vi và câu hỏi nhiều ngôn ngữ.
-4. Chạy retrieval với threshold thấp để thu thập phân bố score, thứ hạng và kết quả.
-5. Thử nhiều ngưỡng, tính precision, recall, coverage, số kết quả và độ đa dạng nguồn.
-6. Đánh giá câu trả lời và dẫn nguồn ở mỗi cấu hình, không chỉ đo score retrieval.
-7. Chọn ngưỡng theo chi phí của false positive/false negative và xác nhận trên tập kiểm tra độc lập.
-8. Đặt `topK`, threshold, fallback và giới hạn context thành cấu hình có version.
-9. Theo dõi score distribution, tỷ lệ không có kết quả, chất lượng theo ngôn ngữ và drift.
-10. Hiệu chỉnh lại khi model, dữ liệu, chunking hoặc backend thay đổi.
+1. Identify the vector store backend, metric, score direction, and how the adapter represents results.
+2. Confirm that the embedding model used at ingestion matches the model used to embed queries, or has a verified compatibility strategy.
+3. Prepare a realistic question set labeled with relevant sources, out-of-scope questions, and multilingual questions.
+4. Run retrieval with a low threshold to collect score distributions, rankings, and raw results.
+5. Test multiple thresholds, computing precision, recall, coverage, result count, and source diversity.
+6. Evaluate final answers and citations at each setting, not just retrieval scores.
+7. Choose a threshold aligned with the cost of false positives/false negatives and validate it on the independent test set.
+8. Store `topK`, threshold, fallback behavior, and context limits as versioned configuration.
+9. Monitor score distributions, empty-result rates, per-language quality, and drift.
+10. Recalibrate whenever models, data, chunking, or backends change.
 
-Một threshold tốt là ngưỡng được chứng minh phù hợp với dữ liệu, model và mục tiêu của ứng dụng. Trong Spring AI, `similarityThreshold` giúp biểu đạt chính sách lọc ở tầng truy xuất; chất lượng thực tế còn phụ thuộc score semantics của backend, tập đánh giá có nhãn, metadata filter, reranking và cách ứng dụng xử lý khi không có đủ bằng chứng.
+A good threshold is one proven to fit your application's data, models, and goals. In Spring AI, `similarityThreshold` expresses filtering policy at the retrieval layer; actual quality also depends on backend score semantics, labeled evaluation sets, metadata filters, reranking, and how the application handles insufficient evidence.
 
-## 14. Tự kiểm tra
+## 14. Self-Check
 
-1. `topK` và `similarityThreshold` giải quyết hai vấn đề gì khác nhau?
-2. Vì sao không thể lấy ngưỡng cosine similarity áp dụng trực tiếp cho cosine distance?
-3. Threshold tăng thường tác động thế nào đến precision, recall và tỷ lệ truy vấn có kết quả?
-4. Cần có những loại câu hỏi nào trong tập dữ liệu hiệu chỉnh threshold?
-5. Vì sao cần tách tập hiệu chỉnh và tập kiểm tra độc lập?
-6. Khi thay embedding model hoặc chiến lược chunking, vì sao cần đánh giá lại threshold?
-7. Nếu không có chunk nào vượt threshold, ứng dụng nên xử lý thế nào để tránh mô hình tự suy đoán?
+1. What two distinct problems do `topK` and `similarityThreshold` solve?
+2. Why can you not apply a cosine similarity threshold directly to cosine distance?
+3. How does raising the threshold typically affect precision, recall, and the query hit rate?
+4. What kinds of questions should be included in a threshold calibration dataset?
+5. Why should you separate the calibration set from an independent test set?
+6. When changing the embedding model or chunking strategy, why must the threshold be re-evaluated?
+7. If no chunks pass the threshold, how should the application respond to avoid model speculation?

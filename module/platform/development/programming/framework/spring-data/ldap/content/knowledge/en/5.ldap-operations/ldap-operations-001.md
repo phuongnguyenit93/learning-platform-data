@@ -1,18 +1,18 @@
-# Bind và Unbind ở mức giao thức để quản lý phiên xác thực
+# Protocol-Level Bind and Unbind for Managing Authentication Sessions
 
-Trong LDAP, **Bind** là thao tác xác lập danh tính của client trên một **kết nối LDAP**, còn **Unbind** là thông điệp thông báo kết thúc kết nối đó. Hiểu hai thao tác này giúp ứng dụng Spring Data LDAP xác thực đúng người dùng, phân biệt quyền của tài khoản dịch vụ với quyền của người dùng và quản lý tài nguyên kết nối an toàn.
+In LDAP, **Bind** is the operation that establishes the client's identity on an **LDAP connection**, while **Unbind** is the message notifying the termination of that connection. Understanding these two operations helps a Spring Data LDAP application authenticate users properly, distinguish service account permissions from user permissions, and manage connection resources safely.
 
-## 1. Mục tiêu học tập và bối cảnh
+## 1. Learning Objectives and Context
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Mô tả BindRequest, BindResponse và UnbindRequest ở mức giao thức LDAPv3.
-- Phân biệt Bind ẩn danh, Simple Bind, SASL Bind và Rebind; giải thích trạng thái xác thực gắn với kết nối.
-- Giải thích vì sao Unbind không có phản hồi và khác với việc thu hồi phiên đăng nhập HTTP.
-- Áp dụng luồng xác thực qua `LdapTemplate` hoặc `LdapContextSource`; đóng context đúng cách và không để lộ thông tin đăng nhập.
-- Nhận diện rủi ro khi dùng LDAP không mã hóa, mật khẩu rỗng, filter truy vấn ghép chuỗi và kết nối tái sử dụng không đúng danh tính.
+- Describe `BindRequest`, `BindResponse`, and `UnbindRequest` at the LDAPv3 protocol level.
+- Distinguish Anonymous Bind, Simple Bind, SASL Bind, and Rebind; explain how authentication state is bound to a connection.
+- Explain why Unbind has no response and differs from invalidating an HTTP login session.
+- Apply the authentication flow via `LdapTemplate` or `LdapContextSource`; close contexts properly and avoid exposing credentials.
+- Recognize risks when using unencrypted LDAP, empty passwords, string-concatenated search filters, and connections reused with the wrong identity.
 
-Giả sử thư mục doanh nghiệp có cây entry (DIT) như sau:
+Suppose an enterprise directory has the following entry tree (DIT):
 
 ~~~text
 dc=example,dc=org
@@ -23,30 +23,30 @@ dc=example,dc=org
     └── cn=svc-reader,ou=service,dc=example,dc=org
 ~~~
 
-Mỗi entry có **DN** (Distinguished Name) xác định vị trí trong cây, chẳng hạn `uid=lan,ou=people,dc=example,dc=org`. Các thuộc tính như `uid`, `cn`, `objectClass` và các ràng buộc schema giúp ứng dụng tìm entry, nhưng **tìm được entry không đồng nghĩa đã xác thực được người dùng**. Xác thực cần bước Bind phù hợp.
+Each entry has a **DN** (Distinguished Name) identifying its position in the tree, such as `uid=lan,ou=people,dc=example,dc=org`. Attributes such as `uid`, `cn`, `objectClass`, and schema constraints help the application locate an entry, but **finding an entry does not mean the user has been authenticated**. Authentication requires an appropriate Bind step.
 
-## 2. Bind là gì ở mức giao thức?
+## 2. What Is Bind at the Protocol Level?
 
-LDAPv3 trao đổi các thông điệp `LDAPMessage` trên một kết nối với directory server. Khi client gửi **BindRequest**, server thử xác thực theo cơ chế được khai báo rồi gửi **BindResponse**.
+LDAPv3 exchanges `LDAPMessage` messages over a connection with the directory server. When the client sends a **BindRequest**, the server attempts authentication according to the declared mechanism and then sends a **BindResponse**.
 
-Các trường quan trọng:
+Key fields:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `messageID` | Mã tương quan thông điệp trong kết nối; BindResponse dùng cùng `messageID`. |
-| `version` | Phiên bản giao thức; trong ví dụ hiện đại là LDAPv3 (giá trị 3). |
-| `name` | DN của danh tính yêu cầu Bind; có thể rỗng trong trường hợp ẩn danh hoặc một số cơ chế SASL. |
-| `authentication` | Cơ chế xác thực: `simple` (mật khẩu) hoặc `sasl` (cơ chế và dữ liệu xác thực). |
-| `resultCode` của BindResponse | Cho biết kết quả, ví dụ `success` (0), `invalidCredentials` (49), `strongAuthRequired` (8). |
+| `messageID` | Correlation ID for messages within a connection; `BindResponse` uses the same `messageID`. |
+| `version` | Protocol version; in modern examples, this is LDAPv3 (value 3). |
+| `name` | DN of the identity requesting Bind; may be empty in anonymous cases or certain SASL mechanisms. |
+| `authentication` | Authentication mechanism: `simple` (password) or `sasl` (mechanism and authentication data). |
+| `resultCode` of BindResponse | Indicates the result, e.g., `success` (0), `invalidCredentials` (49), `strongAuthRequired` (8). |
 
-Minh họa nội dung logic của thông điệp; đây không phải cú pháp lệnh LDAP có thể chạy trực tiếp:
+Illustration of the logical content of the messages; this is not directly executable LDAP command syntax:
 
 ~~~text
 BindRequest {
   messageID: 1,
   version: 3,
   name: "uid=lan,ou=people,dc=example,dc=org",
-  authentication: simple("<mật khẩu không được ghi log>")
+  authentication: simple("<password must not be logged>")
 }
 
 BindResponse {
@@ -55,92 +55,92 @@ BindResponse {
 }
 ~~~
 
-Khi Bind thành công, các thao tác tiếp theo trên **chính kết nối này** (Search, Compare, Add, Modify, Delete, ...) được kiểm tra quyền theo danh tính đã xác thực và chính sách của server. LDAP không cấp một “mã phiên” tự động dùng được trên mọi kết nối khác: mỗi kết nối cần có ngữ cảnh xác thực riêng. Một kết nối mới không mặc nhiên thừa hưởng Bind trước đó.
+Once Bind succeeds, subsequent operations on **this same connection** (Search, Compare, Add, Modify, Delete, ...) are authorization-checked against the authenticated identity and the server's policy. LDAP does not issue a "session token" that automatically works across all other connections: each connection needs its own authentication context. A new connection does not implicitly inherit a previous Bind.
 
-### Trạng thái danh tính trên một kết nối
+### Identity State on a Connection
 
-| Sự kiện | Trạng thái/ý nghĩa |
+| Event | State/Meaning |
 | --- | --- |
-| Vừa kết nối, chưa xác thực | Thường ở ngữ cảnh ẩn danh; server có thể cấm thao tác không được phép. |
-| Bind thành công với DN người dùng | Kết nối được xác thực theo người dùng đó. |
-| Bind thành công với tài khoản dịch vụ | Kết nối thực hiện thao tác bằng quyền của tài khoản dịch vụ. |
-| Bind thất bại | Trạng thái xác thực sau Bind không được giữ là danh tính đã xác thực trước đó; với LDAPv3, khi xử lý Bind, kết nối chuyển về trạng thái ẩn danh nếu xác thực không thành công. |
-| Gửi Bind lần nữa (Rebind) | Client yêu cầu xác lập lại danh tính trên cùng kết nối; phải tuân thủ quy tắc xử lý thao tác đang chờ. |
-| Gửi UnbindRequest và đóng kết nối | Kết thúc ngữ cảnh xác thực của kết nối đó. |
+| Just connected, not yet authenticated | Usually in an anonymous context; the server may forbid unauthorized operations. |
+| Bind succeeds with user DN | The connection is authenticated as that user. |
+| Bind succeeds with service account | The connection performs operations with the permissions of the service account. |
+| Bind fails | The post-Bind authentication state is not preserved as the previously authenticated identity; in LDAPv3, when processing a Bind, the connection transitions to an anonymous state if authentication fails. |
+| Send Bind again (Rebind) | The client requests to re-establish an identity on the same connection; must comply with rules for handling pending operations. |
+| Send UnbindRequest and close connection | Terminates the authentication context of that connection. |
 
-**Điểm cần nhớ:** Bind là thao tác trên **kết nối**, không phải thao tác trên từng entry. Đừng dùng một kết nối đang Bind với người A để thực hiện công việc giả định quyền người B, nhất là khi cấu hình pool kết nối.
+**Key takeaway:** Bind is a **connection-level** operation, not a per-entry operation. Do not use a connection bound as user A to perform work assuming user B's permissions, especially when configuring connection pooling.
 
-## 3. Các cách Bind thường gặp
+## 3. Common Ways to Bind
 
 ### 3.1. Anonymous Bind
 
-Client có thể yêu cầu truy cập ẩn danh; trong Simple Bind, DN rỗng và mật khẩu rỗng biểu thị trường hợp ẩn danh. Directory server thường hạn chế mạnh quyền của danh tính này. Ứng dụng không nên xem phản hồi `success` của một Bind ẩn danh là bằng chứng người dùng đã đăng nhập.
+A client may request anonymous access; in Simple Bind, an empty DN and an empty password represent the anonymous case. Directory servers usually heavily restrict the permissions of this identity. Applications should not treat a `success` response from an anonymous Bind as proof that a user has logged in.
 
 ### 3.2. Simple Bind
 
-Client gửi DN và mật khẩu để server kiểm chứng. Luồng khái quát:
+The client sends a DN and password for the server to verify. High-level flow:
 
-1. Xác định DN cần xác thực, ví dụ từ thuộc tính `uid` sau khi tìm kiếm bằng tài khoản dịch vụ.
-2. Gửi BindRequest với DN và mật khẩu tương ứng **qua kênh được bảo vệ bởi TLS**.
-3. Chỉ xem đăng nhập thành công khi BindResponse trả về kết quả thành công và danh tính Bind thực sự là danh tính cần xác thực.
+1. Determine the DN to authenticate, for example from the `uid` attribute after searching with a service account.
+2. Send `BindRequest` with the corresponding DN and password **over a TLS-protected channel**.
+3. Consider login successful only when `BindResponse` returns a success result and the bound identity is indeed the identity to be authenticated.
 
-**Cạm bẫy mật khẩu rỗng:** Theo mô hình Simple Bind LDAP, DN không rỗng nhưng mật khẩu rỗng có thể được server xử lý như **unauthenticated authentication**: server trả `success` nhưng thực chất cấp quyền ẩn danh. Vì vậy ứng dụng phải từ chối mật khẩu rỗng **trước khi gọi Bind**, và không dựa riêng vào `success` để suy ra người dùng đã xác thực. Cũng cần phân biệt trường hợp DN và mật khẩu đều rỗng (anonymous).
+**Empty password pitfall:** Under the LDAP Simple Bind model, a non-empty DN with an empty password may be processed by the server as **unauthenticated authentication**: the server returns `success` while actually granting anonymous privileges. Therefore, the application must reject empty passwords **before calling Bind**, and must not rely solely on `success` to infer that the user is authenticated. It is also necessary to distinguish the case where both the DN and password are empty (anonymous).
 
 ### 3.3. SASL Bind
 
-SASL là khung xác thực có thể dùng các cơ chế như GSSAPI hoặc EXTERNAL, tùy server và hạ tầng. Khác Simple Bind, một số cơ chế SASL cần **nhiều vòng** trao đổi BindRequest/BindResponse; server có thể trả `saslBindInProgress` (14) và dữ liệu thách thức trước khi hoàn tất. SASL không đồng nghĩa mọi cơ chế đều tự mã hóa kết nối: yêu cầu bảo mật kênh và cấu hình cơ chế phải được kiểm tra riêng.
+SASL is an authentication framework that can use mechanisms such as GSSAPI or EXTERNAL, depending on the server and infrastructure. Unlike Simple Bind, some SASL mechanisms require **multiple rounds** of BindRequest/BindResponse exchanges; the server may return `saslBindInProgress` (14) and challenge data before completion. SASL does not mean all mechanisms automatically encrypt the connection: channel security requirements and mechanism configuration must be checked separately.
 
 ### 3.4. Rebind
 
-Client có thể gửi Bind mới trên kết nối đã dùng để đổi ngữ cảnh xác thực. Khi xử lý Bind mới, LDAPv3 có quy tắc về các thao tác còn đang chạy và trạng thái xác thực tạm thời. Trong ứng dụng thông thường, **đặt một kết nối/context riêng cho mỗi lần xác thực người dùng** dễ kiểm soát hơn việc chủ động Rebind một kết nối đang được chia sẻ.
+A client may send a new Bind on an already-used connection to switch the authentication context. When processing a new Bind, LDAPv3 has rules regarding operations still in flight and temporary authentication state. In typical applications, **using a separate connection/context for each user authentication** is easier to control than actively rebinding a shared connection.
 
-## 4. Bind và Unbind trong vòng đời kết nối
+## 4. Bind and Unbind in the Connection Lifecycle
 
 ~~~mermaid
 sequenceDiagram
     autonumber
-    participant App as Ứng dụng Java
+    participant App as Java Application
     participant Server as LDAP Server
-    App->>Server: Mở kết nối TCP, thiết lập TLS
-    App->>Server: BindRequest (DN, cơ chế xác thực)
+    App->>Server: Open TCP connection, establish TLS
+    App->>Server: BindRequest (DN, auth mechanism)
     Server-->>App: BindResponse (success)
     App->>Server: SearchRequest (base DN, filter)
     Server-->>App: SearchResultEntry / SearchResultDone
     App->>Server: UnbindRequest
-    Note over App,Server: Không có UnbindResponse
-    Note over App,Server: Kết nối được kết thúc
+    Note over App,Server: No UnbindResponse
+    Note over App,Server: Connection is terminated
 ~~~
 
-**UnbindRequest** là thao tác LDAPv3 có mã `[APPLICATION 2]` và phần dữ liệu `NULL`; nó **không yêu cầu xác thực lại và không có UnbindResponse**. Sau khi gửi Unbind, client không tiếp tục phát lệnh trên kết nối đó; server kết thúc xử lý kết nối. Những thao tác chưa hoàn tất có thể bị hủy hoặc không nhận phản hồi, nên ứng dụng phải hoàn tất công việc cần thiết trước khi đóng.
+**UnbindRequest** is an LDAPv3 operation with tag `[APPLICATION 2]` and `NULL` payload; it **requires no re-authentication and has no UnbindResponse**. After sending Unbind, the client must not continue issuing commands on that connection; the server terminates handling of the connection. Unfinished operations may be aborted or receive no response, so the application must complete any necessary work before closing.
 
-Cần phân biệt ba khái niệm:
+Three concepts need to be distinguished:
 
-| Hành vi | Ý nghĩa |
+| Action | Meaning |
 | --- | --- |
-| LDAP Bind | Xác lập ngữ cảnh xác thực trên kết nối LDAP. |
-| LDAP Unbind / đóng kết nối | Kết thúc kết nối và ngữ cảnh xác thực đi kèm. |
-| Đăng xuất khỏi ứng dụng web | Hủy phiên HTTP, cookie hoặc token của ứng dụng; cần cơ chế riêng, không được LDAP Unbind thực hiện thay. |
+| LDAP Bind | Establishes the authentication context on the LDAP connection. |
+| LDAP Unbind / closing connection | Terminates the connection and its associated authentication context. |
+| Logging out of a web application | Invalidates the application's HTTP session, cookie, or token; requires a separate mechanism and is not performed by LDAP Unbind. |
 
-Khi ứng dụng Java gọi `DirContext.close()`, nó giải phóng tài nguyên của context. Tùy thư viện JNDI, nhà cung cấp và cơ chế pooling, thao tác này **không bảo đảm** mỗi lần sẽ tạo ra đúng một gói Unbind trên mạng: kết nối vật lý có thể được đóng hoặc được trả về pool. Ở Spring LDAP, việc mượn và giải phóng context thường do framework quản lý; không cần tự phát UnbindRequest khi dùng `LdapTemplate`.
+When a Java application calls `DirContext.close()`, it releases the context's resources. Depending on the JNDI library, provider, and pooling mechanism, this operation **does not guarantee** that each call emits exactly one Unbind packet on the network: the underlying physical connection may be closed or returned to the pool. In Spring LDAP, borrowing and releasing contexts is usually managed by the framework; there is no need to manually issue `UnbindRequest` when using `LdapTemplate`.
 
-## 5. Bảo vệ thông tin đăng nhập trước khi Bind
+## 5. Protecting Credentials Before Binding
 
-Simple Bind có thể làm lộ mật khẩu nếu truyền qua LDAP plaintext. Vì vậy:
+Simple Bind can expose passwords if transmitted over plaintext LDAP. Therefore:
 
-- Ưu tiên **LDAPS** (ví dụ `ldaps://ldap.example.org:636`) hoặc kết nối `ldap://...:389` rồi **StartTLS thành công trước khi Bind**.
-- Kiểm tra chuỗi chứng chỉ và tên máy chủ; không vô hiệu hóa xác minh TLS để “chữa” lỗi kết nối.
-- Quản lý mật khẩu tài khoản dịch vụ qua secret manager hoặc biến môi trường, không ghi trực tiếp trong mã nguồn hay log.
-- Chặn mật khẩu rỗng và không đưa mật khẩu vào filter tìm kiếm, thông báo lỗi, metric tag hoặc trace.
-- Cấp cho tài khoản dùng để tìm DN quyền đọc tối thiểu cần thiết; quyền Search của tài khoản dịch vụ khác với quyền của người dùng vừa Bind.
-- Giới hạn tài nguyên kết nối và thời gian chờ; không chia sẻ một user-bound context cho các request của người dùng khác.
+- Prefer **LDAPS** (for example `ldaps://ldap.example.org:636`) or connect to `ldap://...:389` and **complete StartTLS successfully before Bind**.
+- Verify the certificate chain and hostname; do not disable TLS verification to "fix" connection errors.
+- Manage service account passwords via a secret manager or environment variables; do not hardcode them in source code or logs.
+- Block empty passwords and never include passwords in search filters, error messages, metric tags, or traces.
+- Grant the account used for DN lookup only the minimum read permissions required; the Search permissions of the service account differ from the permissions of the newly bound user.
+- Limit connection resources and timeouts; do not share a user-bound context across requests from different users.
 
-**Lưu ý:** LDAPS và StartTLS là hai cách bảo vệ kênh truyền. StartTLS phải được thương lượng và xác minh thành công **trước** khi gửi Simple Bind; việc chỉ mở kết nối ở cổng 389 không tự động mã hóa dữ liệu.
+**Note:** LDAPS and StartTLS are two ways to protect the transport channel. StartTLS must be negotiated and verified successfully **before** sending a Simple Bind; merely opening a connection on port 389 does not automatically encrypt data.
 
-## 6. Thực hiện xác thực trong Spring Data LDAP
+## 6. Performing Authentication in Spring Data LDAP
 
-Trong ứng dụng Spring, `LdapTemplate` và Spring Data LDAP repository thường che giấu các gói LDAP thô. `LdapContextSource` quản lý việc tạo context/kết nối; `LdapTemplate.authenticate(...)` hỗ trợ tìm DN rồi xác thực bằng mật khẩu của người dùng. Ví dụ sử dụng Spring Boot với `spring-boot-starter-data-ldap`.
+In Spring applications, `LdapTemplate` and Spring Data LDAP repositories usually abstract away raw LDAP packets. `LdapContextSource` manages context/connection creation; `LdapTemplate.authenticate(...)` helps look up the DN and then authenticate with the user's password. The example uses Spring Boot with `spring-boot-starter-data-ldap`.
 
-### 6.1. Cấu hình tài khoản dịch vụ để tìm entry
+### 6.1. Configuring the Service Account to Look Up Entries
 
 ~~~yaml
 spring:
@@ -151,9 +151,9 @@ spring:
     password: ${LDAP_BIND_PASSWORD}
 ~~~
 
-Giá trị `spring.ldap.username`/`password` là danh tính **tài khoản dịch vụ** để thực hiện các truy vấn cần thiết, không phải tài khoản của người dùng đang đăng nhập. Hãy cấp quyền đọc vừa đủ để tìm DN và chạy ứng dụng với truststore/cấu hình TLS hợp lệ.
+The `spring.ldap.username`/`password` values represent the **service account** identity used to perform necessary queries, not the account of the user logging in. Grant just enough read permissions to look up DNs and run the application with a valid truststore/TLS configuration.
 
-### 6.2. Tìm DN và xác thực bằng mật khẩu người dùng
+### 6.2. Finding the DN and Authenticating with the User Password
 
 ~~~java
 import org.springframework.ldap.core.LdapTemplate;
@@ -170,13 +170,13 @@ public class LdapLoginService {
     }
 
     public boolean verifyCredentials(String uid, String password) {
-        // Ngăn trường hợp Simple Bind với mật khẩu rỗng.
+        // Prevent Simple Bind with an empty password.
         if (uid == null || uid.isBlank()
                 || password == null || password.isEmpty()) {
             return false;
         }
 
-        // ou=people được hiểu tương đối với base dc=example,dc=org.
+        // ou=people is resolved relative to base dc=example,dc=org.
         LdapQuery userQuery = LdapQueryBuilder.query()
                 .base("ou=people")
                 .where("uid").is(uid);
@@ -186,20 +186,20 @@ public class LdapLoginService {
 }
 ~~~
 
-Luồng điển hình của cách viết trên:
+Typical flow of the code above:
 
-1. `LdapTemplate` dùng ngữ cảnh được cấu hình để tìm entry có `uid` tương ứng trong `ou=people`.
-2. Sau khi xác định DN, framework thử xác thực bằng mật khẩu người dùng (Bind thích hợp).
-3. Trả kết quả xác thực cho ứng dụng và giải phóng context theo cơ chế quản lý kết nối của Spring LDAP.
-4. Ứng dụng tự quyết định có tạo phiên HTTP/token hay không; các phiên ứng dụng này có vòng đời riêng với kết nối LDAP.
+1. `LdapTemplate` uses the configured context to search for the entry with the matching `uid` under `ou=people`.
+2. After determining the DN, the framework attempts authentication with the user's password (an appropriate Bind).
+3. Returns the authentication result to the application and releases the context according to Spring LDAP's connection management mechanism.
+4. The application decides whether to create an HTTP session/token; these application sessions have a lifecycle separate from the LDAP connection.
 
-`LdapQueryBuilder.where("uid").is(uid)` giúp tạo filter LDAP và xử lý escaping giá trị đầu vào. Tránh nối chuỗi thủ công như `"(uid=" + uid + ")"` vì ký tự đặc biệt do người dùng nhập có thể làm thay đổi ý nghĩa filter. Cần bảo đảm thuộc tính định danh có chính sách duy nhất trong vùng tìm kiếm; khi có nhiều entry cùng khớp, ứng dụng phải xác định cách xử lý thay vì tùy tiện chọn một người.
+`LdapQueryBuilder.where("uid").is(uid)` helps build the LDAP filter and handles escaping of input values. Avoid manual string concatenation such as `"(uid=" + uid + ")"` because special characters entered by the user can alter the meaning of the filter. Ensure the identifying attribute has a uniqueness policy within the search scope; when multiple entries match, the application must define how to handle it rather than arbitrarily picking one person.
 
-**Giới hạn của ví dụ:** Phương thức trên minh họa xác thực LDAP, chưa thay thế toàn bộ chính sách đăng nhập của một ứng dụng (rate limit, MFA nếu yêu cầu, ánh xạ quyền, logging an toàn, phiên HTTP và xử lý lỗi hạ tầng). Trong thực tế, cần phân biệt lỗi sai thông tin đăng nhập với lỗi directory/TLS không sẵn sàng; không diễn giải tất cả ngoại lệ thành “sai mật khẩu”.
+**Limitations of the example:** The method above demonstrates LDAP authentication and does not replace a full application login policy (rate limiting, MFA if required, role mapping, secure logging, HTTP sessions, and infrastructure error handling). In practice, distinguish invalid credential errors from directory/TLS unavailability errors; do not interpret every exception as "wrong password".
 
-### 6.3. Khi dùng context trực tiếp, phải đóng context
+### 6.3. When Using a Context Directly, Close the Context
 
-Có trường hợp cần tự lấy context để thao tác với quyền của DN cụ thể:
+There are cases where you need to obtain a context directly to operate with the permissions of a specific DN:
 
 ~~~java
 import javax.naming.NamingException;
@@ -216,13 +216,13 @@ public class UserContextExample {
     public void runAsUser(String userDn, String password) throws NamingException {
         if (userDn == null || userDn.isBlank()
                 || password == null || password.isEmpty()) {
-            throw new IllegalArgumentException("Thiếu DN hoặc mật khẩu");
+            throw new IllegalArgumentException("Missing DN or password");
         }
 
         DirContext context = contextSource.getContext(userDn, password);
         try {
-            // Thao tác JNDI tại đây chạy trong context đã được Bind.
-            // Chỉ thực hiện thao tác nằm trong quyền của userDn.
+            // JNDI operations here run within the bound context.
+            // Only perform operations within userDn's permissions.
         } finally {
             context.close();
         }
@@ -230,50 +230,50 @@ public class UserContextExample {
 }
 ~~~
 
-`getContext(userDn, password)` thử tạo context được xác thực bằng DN và mật khẩu đã cung cấp; nếu xác thực không thành công, thao tác có thể phát sinh ngoại lệ. Khối `finally` giúp đóng context dù phần thao tác phát sinh lỗi. Trong Spring Data LDAP thông thường, ưu tiên API của `LdapTemplate`/repository để framework xử lý vòng đời tài nguyên và các ngoại lệ nhất quán.
+`getContext(userDn, password)` attempts to create an authenticated context using the provided DN and password; if authentication fails, the operation may throw an exception. The `finally` block ensures the context is closed even if operations inside raise an error. In typical Spring Data LDAP usage, prefer `LdapTemplate`/repository APIs so the framework handles resource lifecycles and exceptions consistently.
 
-## 7. Những sai lầm thường gặp
+## 7. Common Mistakes
 
-| Tình huống | Hệ quả | Cách xử lý |
+| Situation | Consequence | Resolution |
 | --- | --- | --- |
-| Simple Bind qua `ldap://` không có StartTLS | Mật khẩu có thể đi qua mạng dưới dạng không được mã hóa. | Dùng LDAPS hoặc StartTLS đã xác minh thành công trước Bind. |
-| Gửi mật khẩu rỗng rồi tin vào `success` | Có thể chỉ được xác thực ẩn danh. | Từ chối mật khẩu rỗng tại tầng ứng dụng. |
-| Coi Bind tài khoản dịch vụ là xác thực người dùng | Người dùng chưa chứng minh được mật khẩu của chính họ. | Tìm DN bằng service account rồi Bind kiểm chứng thông tin người dùng. |
-| Nối chuỗi trực tiếp tạo LDAP filter | Rủi ro LDAP filter injection hoặc truy vấn sai. | Dùng `LdapQueryBuilder`/API escaping an toàn. |
-| Dùng chung context đã Bind người dùng A cho người B | Dễ kiểm tra ACL dưới danh tính sai. | Dùng vòng đời context riêng, cấu hình pool đúng và giải phóng tài nguyên. |
-| Đồng nhất `DirContext.close()` với “đăng xuất ứng dụng” | Cookie/session HTTP vẫn có thể hoạt động. | Xử lý logout của tầng web riêng. |
-| Gửi Unbind giữa thao tác chưa hoàn tất | Kết quả đang chờ có thể mất. | Hoàn thành/thu hồi thao tác có chủ đích rồi đóng kết nối. |
+| Simple Bind over `ldap://` without StartTLS | Passwords may travel across the network unencrypted. | Use LDAPS or StartTLS verified successfully before Bind. |
+| Sending an empty password and trusting `success` | May result only in anonymous authentication. | Reject empty passwords at the application layer. |
+| Treating service account Bind as user authentication | The user has not proven possession of their own password. | Look up the DN with the service account, then Bind to verify user credentials. |
+| Directly concatenating strings to build an LDAP filter | Risk of LDAP filter injection or incorrect queries. | Use `LdapQueryBuilder` / safe escaping APIs. |
+| Sharing a context bound to user A for user B | Risk of ACL checks under the wrong identity. | Use dedicated context lifecycles, configure pooling properly, and release resources. |
+| Equating `DirContext.close()` with "application logout" | HTTP cookies/sessions may still remain active. | Handle web-layer logout separately. |
+| Sending Unbind amid incomplete operations | Pending results may be lost. | Intentionally complete/cancel operations before closing the connection. |
 
-## 8. Kiểm thử luồng xác thực với directory
+## 8. Testing the Authentication Flow with a Directory
 
-Nên dùng một LDAP test server có schema và dữ liệu giả lập, với entry thử nghiệm thuộc `ou=people`; không sử dụng mật khẩu thật trong dữ liệu kiểm thử. Ma trận xác minh tối thiểu:
+Use an LDAP test server with a schema and mock data, containing test entries under `ou=people`; do not use real passwords in test data. Minimum verification matrix:
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected Result |
 | --- | --- |
-| `uid` tồn tại, mật khẩu đúng, TLS hợp lệ | Bind thành công; ứng dụng xác nhận danh tính đúng. |
-| `uid` tồn tại, mật khẩu sai | Bind không thành công, thường có `invalidCredentials` (49); không tạo phiên đăng nhập. |
-| Mật khẩu rỗng | Ứng dụng trả `false` trước khi gửi Bind người dùng. |
-| `uid` không tồn tại | Không xác thực; không lộ chi tiết giúp dò tài khoản ra bên ngoài. |
-| Tài khoản dịch vụ thiếu quyền tìm DN | Lỗi truy cập/directory được ghi nhận riêng, không gắn nhãn nhầm là “mật khẩu người dùng sai”. |
-| TLS hoặc chứng chỉ lỗi | Không gửi Simple Bind chứa mật khẩu trên kết nối plaintext thay thế. |
-| Nhiều người đăng nhập liên tiếp | Không rò rỉ danh tính/quyền giữa các context; tài nguyên được giải phóng sau thao tác. |
-| Đóng context sau thao tác | Không dùng lại context đã đóng; nếu cần, quan sát log/server trace để hiểu pool có tạo UnbindRequest hay không. |
+| `uid` exists, password correct, valid TLS | Bind succeeds; application confirms the correct identity. |
+| `uid` exists, password incorrect | Bind fails, typically with `invalidCredentials` (49); no login session created. |
+| Empty password | Application returns `false` before sending a user Bind. |
+| `uid` does not exist | Does not authenticate; does not leak details enabling external account enumeration. |
+| Service account lacks permission to search DN | Access/directory error is logged separately, not mislabeled as "incorrect user password". |
+| TLS or certificate error | Do not fall back to sending a Simple Bind containing a password over a plaintext connection. |
+| Multiple consecutive user logins | No identity/permission leakage across contexts; resources are released after the operation. |
+| Closing context after operation | Do not reuse a closed context; if needed, inspect logs/server traces to understand whether the pool emits `UnbindRequest`. |
 
-Đối với bài lab ở mức giao thức, có thể bật trace LDAP trên **test server** để thấy thứ tự `BindRequest → BindResponse → SearchRequest → ... → UnbindRequest`. Phải che mật khẩu và dữ liệu nhạy cảm trong trace. Nếu sử dụng pooling, thay đổi một tham số cấu hình mỗi lần để nhận diện sự khác nhau giữa “đóng context” và “đóng kết nối mạng”.
+For protocol-level labs, you can enable LDAP tracing on the **test server** to observe the sequence `BindRequest → BindResponse → SearchRequest → ... → UnbindRequest`. Mask passwords and sensitive data in traces. If using pooling, change one configuration parameter at a time to observe the difference between "closing a context" and "closing a network connection".
 
-## 9. Tự kiểm tra kiến thức
+## 9. Self-Check
 
-1. Hai request LDAP dùng cùng DN nhưng trên hai kết nối khác nhau: Bind thành công ở kết nối thứ nhất có tự xác thực kết nối thứ hai không? Vì sao?
-2. Vì sao trường hợp DN không rỗng, mật khẩu rỗng cần bị từ chối ngay cả khi có server trả BindResponse thành công?
-3. Trong `LdapTemplate.authenticate(...)`, tài khoản dịch vụ thực hiện vai trò gì và mật khẩu người dùng dùng ở bước nào?
-4. Sau khi gửi UnbindRequest, client nên chờ loại phản hồi nào? Vì sao?
-5. `DirContext.close()` có luôn phát ra một gói UnbindRequest khi bật connection pooling không?
-6. Một người dùng “đăng xuất” khỏi website nhưng pool LDAP vẫn còn kết nối hoạt động. Điều này nhất thiết là lỗi không, và cần xóa trạng thái nào để đăng xuất khỏi website?
+1. Two LDAP requests use the same DN on two different connections: does a successful Bind on the first connection automatically authenticate the second connection? Why?
+2. Why should a non-empty DN with an empty password be rejected even if a server returns a successful `BindResponse`?
+3. In `LdapTemplate.authenticate(...)`, what role does the service account play and at which step is the user's password used?
+4. After sending `UnbindRequest`, what kind of response should the client wait for? Why?
+5. Does `DirContext.close()` always emit an `UnbindRequest` packet when connection pooling is enabled?
+6. A user "logs out" of a website, yet the LDAP pool still holds active connections. Is this necessarily a bug, and what state must be cleared to log out of the website?
 
-**Ghi nhớ:** Bind xác thực **kết nối LDAP**, Unbind kết thúc **kết nối LDAP**, còn trạng thái đăng nhập của ứng dụng phải được quản lý **riêng**. Với Spring Data LDAP, hãy dùng `LdapTemplate` để thực hiện các thao tác phổ biến, kiểm soát đầu vào và bảo vệ kết nối bằng TLS.
+**Remember:** Bind authenticates the **LDAP connection**, Unbind terminates the **LDAP connection**, whereas application login state must be managed **separately**. With Spring Data LDAP, use `LdapTemplate` for common operations, validate inputs, and protect connections with TLS.
 
-### Tài liệu tham khảo
+### References
 
-- [RFC 4511 — Lightweight Directory Access Protocol (LDAP): The Protocol](https://www.rfc-editor.org/rfc/rfc4511) — phần Bind Operation và Unbind Operation.
-- [RFC 4513 — LDAP Authentication Methods and Security Mechanisms](https://www.rfc-editor.org/rfc/rfc4513) — Simple Bind, unauthenticated authentication và các yêu cầu bảo mật.
-- [Spring LDAP Reference](https://docs.spring.io/spring-ldap/reference/) — `LdapTemplate`, `ContextSource` và API xác thực.
+- [RFC 4511 — Lightweight Directory Access Protocol (LDAP): The Protocol](https://www.rfc-editor.org/rfc/rfc4511) — Bind Operation and Unbind Operation sections.
+- [RFC 4513 — LDAP Authentication Methods and Security Mechanisms](https://www.rfc-editor.org/rfc/rfc4513) — Simple Bind, unauthenticated authentication, and security requirements.
+- [Spring LDAP Reference](https://docs.spring.io/spring-ldap/reference/) — `LdapTemplate`, `ContextSource`, and authentication APIs.

@@ -1,52 +1,52 @@
-# Phân quyền RBAC theo bucket, scope, collection và dịch vụ
+# RBAC Authorization by Bucket, Scope, Collection, and Service
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Ứng dụng dùng **Spring Data Couchbase** có thể đăng nhập thành công nhưng vẫn không được đọc một document, không được ghi bằng `CouchbaseTemplate`, hoặc bị từ chối khi `CouchbaseRepository` sinh câu truy vấn **SQL++**. Đó thường là hệ quả của việc **Couchbase kiểm tra quyền theo loại thao tác và tài nguyên**, chứ không phải lỗi kết nối. Cấp quyền quản trị toàn cluster để "sửa nhanh" các lỗi ấy có thể biến một tài khoản ứng dụng bị lộ thành quyền kiểm soát toàn bộ dữ liệu.
+An application using **Spring Data Couchbase** may authenticate successfully yet still fail to read a document, fail to write via `CouchbaseTemplate`, or be rejected when `CouchbaseRepository` generates a **SQL++** query. This is usually the result of **Couchbase checking permissions by operation type and resource**, rather than a connection error. Granting cluster-wide administrative privileges as a "quick fix" for those errors can turn a compromised application account into full control over all data.
 
-Bài thuộc chương **Bảo mật** này trình bày cách thiết kế **Role-Based Access Control (RBAC)** theo **bucket → scope → collection** và theo dịch vụ (Data/KV, Query/SQL++, Index, Search, Analytics, quản trị). Ví dụ xuyên suốt là ứng dụng quản lý đơn hàng trong module `SPRING_DATA_COUCHBASE`, nơi ta còn học document mapping, repository, `CouchbaseTemplate`, chỉ mục, TTL, CAS, giao dịch và API reactive.
+This lesson in the **Security** chapter presents how to design **Role-Based Access Control (RBAC)** by **bucket → scope → collection** and by service (Data/KV, Query/SQL++, Index, Search, Analytics, administration). The running example is the order management application in the `SPRING_DATA_COUCHBASE` module, where we also learn document mapping, repositories, `CouchbaseTemplate`, indexes, TTL, CAS, transactions, and reactive APIs.
 
-Sau khi học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **authentication** (xác minh danh tính) và **authorization** (kiểm tra quyền) khi dùng Couchbase.
-- Diễn giải ý nghĩa của role gắn ở mức **bucket**, **scope** hoặc **collection**, và tác động của quyền được kế thừa qua **group**.
-- Lựa chọn đúng role cho **KV get/insert/replace/remove**, **SQL++ SELECT/INSERT/UPDATE/DELETE**, **index**, **scope/collection provisioning** và các dịch vụ khác.
-- Tạo tài khoản **ứng dụng**, **migration/provisioning**, **quan sát** và **quản trị** tách biệt; tránh `Administrator` trong runtime.
-- Phân biệt giới hạn **Community Edition** với **Enterprise Edition** và **Capella Basic/Advanced Access Credentials**.
-- Kiểm chứng **allow/deny** qua Web Console, REST API và Java SDK bằng chính user được cấp quyền.
-- Thiết kế vòng đời quyền: ghi nhận, review, xoay secret, thu hồi, giám sát và xử lý sự cố.
+- Distinguish **authentication** (verifying identity) from **authorization** (checking permissions) when using Couchbase.
+- Interpret the meaning of roles assigned at the **bucket**, **scope**, or **collection** level, and the impact of permissions inherited through **groups**.
+- Choose the right roles for **KV get/insert/replace/remove**, **SQL++ SELECT/INSERT/UPDATE/DELETE**, **indexes**, **scope/collection provisioning**, and other services.
+- Create separate accounts for **application**, **migration/provisioning**, **observation**, and **administration**; avoid `Administrator` at runtime.
+- Distinguish **Community Edition** limitations from **Enterprise Edition** and **Capella Basic/Advanced Access Credentials**.
+- Verify **allow/deny** via the Web Console, REST API, and Java SDK using the exact granted user.
+- Design the permission lifecycle: documenting, reviewing, rotating secrets, revoking, monitoring, and incident response.
 
-> **Bối cảnh kỹ thuật:** Ví dụ dùng Couchbase Server hỗ trợ scope/collection (7.0+), bucket `training`, scope `commerce` với collection `orders` và `sessions`. Danh sách role và tên menu phụ thuộc **Server version/edition hoặc Capella plan**. Các role cụ thể theo collection trong bài chỉ nên áp dụng trên **Enterprise/Capella khi môi trường hỗ trợ**; không suy ra chúng luôn có trên Community Edition.
+> **Technical Context:** Examples use Couchbase Server supporting scopes/collections (7.0+), bucket `training`, scope `commerce` with collections `orders` and `sessions`. The role list and menu names depend on **Server version/edition or Capella plan**. Collection-specific roles in this lesson should only be applied on **Enterprise/Capella when the environment supports them**; do not assume they are always available on Community Edition.
 
-## 1. RBAC giải quyết vấn đề gì?
+## 1. What Problem Does RBAC Solve?
 
-**Authentication** trả lời: "Ai đang gọi Couchbase?" Ví dụ user `orders-api` với mật khẩu được lưu trong secret manager.
+**Authentication** answers: "Who is calling Couchbase?" For example, user `orders-api` with a password stored in a secret manager.
 
-**Authorization/RBAC** trả lời: "Danh tính ấy được làm thao tác gì, lên tài nguyên nào?" Ví dụ `orders-api` có quyền đọc/ghi bằng KV tại `training.commerce.orders`, được `SELECT` qua SQL++ tại cùng collection, nhưng **không** được xóa bucket, thay index, truy cập `sessions` hoặc sửa người dùng khác.
+**Authorization/RBAC** answers: "What operations is that identity allowed to perform, on which resources?" For example, `orders-api` has read/write permissions via KV on `training.commerce.orders`, can run `SELECT` via SQL++ on the same collection, but **cannot** delete the bucket, modify indexes, access `sessions`, or modify other users.
 
 ```mermaid
 flowchart TD
-    APP["Ứng dụng Spring Boot / Java SDK"]
-    AUTH["Authentication: user + secret / cơ chế được hỗ trợ"]
-    ROLES["Role assignments trực tiếp + qua groups"]
-    CHECK{"Privilege có phù hợp thao tác và resource?"}
-    ALLOW["ALLOW: thực thi"]
-    DENY["DENY: lỗi authorization"]
+    APP["Spring Boot / Java SDK Application"]
+    AUTH["Authentication: user + secret / supported mechanism"]
+    ROLES["Direct role assignments + via groups"]
+    CHECK{"Does privilege match operation and resource?"}
+    ALLOW["ALLOW: execute"]
+    DENY["DENY: authorization error"]
     TARGET["training / commerce / orders"]
     APP --> AUTH --> ROLES --> CHECK
-    CHECK -->|"Có"| ALLOW --> TARGET
-    CHECK -->|"Không"| DENY
+    CHECK -->|"Yes"| ALLOW --> TARGET
+    CHECK -->|"No"| DENY
 ```
 
-Hai điều quan trọng:
+Two important points:
 
-1. **Role không phải tên service.** Ví dụ Query Service đang bật chỉ làm SQL++ endpoint tồn tại; để chạy `SELECT` trên `orders`, user vẫn phải có quyền truy vấn tương ứng. Ngược lại, cấp `Query Select` không tự khởi động Query Service hay xây secondary index.
-2. **Role là tập quyền được cấp, không phải quy tắc "deny" ưu tiên.** Nếu user có role rất rộng từ group, việc gán thêm một role hẹp trực tiếp **không thu hồi** quyền rộng ấy. Phải xem **tổng quyền hiệu lực** từ direct assignments và groups.
+1. **A role is not a service name.** For example, having the Query Service enabled only makes the SQL++ endpoint exist; to run `SELECT` on `orders`, the user must still have the corresponding query permission. Conversely, granting `Query Select` does not automatically start the Query Service or build a secondary index.
+2. **Roles are additive sets of granted permissions, not "deny"-precedence rules.** If a user has a broad role from a group, adding a narrow direct role **does not revoke** that broad permission. You must inspect the **effective combined permissions** from direct assignments and groups.
 
-### 1.1. Từ cluster tới document
+### 1.1. From Cluster to Document
 
 ```text
-Cluster (đơn vị quản trị và authentication)
+Cluster (unit of administration and authentication)
 └── Bucket: training
     ├── Scope: _default
     │   └── Collection: _default
@@ -58,119 +58,119 @@ Cluster (đơn vị quản trị và authentication)
             └── session::abc
 ```
 
-RBAC data/query được gán ở một trong các mức có hỗ trợ: bucket, scope hoặc collection. **Document key** (`order::1001`) không phải là một cấp gán role chuẩn tương đương collection. RBAC trên collection cũng **không tự động** kiểm soát từng field JSON hay từng dòng thuộc cùng collection.
+Data/query RBAC is assigned at one of the supported levels: bucket, scope, or collection. **Document key** (`order::1001`) is not a standard role-assignment level equivalent to a collection. Collection-level RBAC also **does not automatically** control individual JSON fields or individual rows within the same collection.
 
-Nếu cần phân quyền theo **tenant, chủ sở hữu đơn hàng hoặc trạng thái record** trong một collection chung, application/API vẫn phải xác thực caller, kiểm tra tenant/ownership và ràng buộc điều kiện truy vấn; phân vùng sang collection/bucket riêng có thể bổ sung isolation nhưng không thay thế các kiểm tra nghiệp vụ.
+If authorization by **tenant, order owner, or record status** is needed within a shared collection, the application/API must still authenticate the caller, check tenant/ownership, and enforce query filter conditions; partitioning into separate collections/buckets can provide additional isolation but does not replace business-level checks.
 
-Nguồn: [Couchbase Server — Authorization](https://docs.couchbase.com/server/current/learn/security/authorization.html), [Roles](https://docs.couchbase.com/server/current/learn/security/roles.html), [Scopes and Collections](https://docs.couchbase.com/server/current/learn/data/scopes-and-collections.html).
+Source: [Couchbase Server — Authorization](https://docs.couchbase.com/server/current/learn/security/authorization.html), [Roles](https://docs.couchbase.com/server/current/learn/security/roles.html), [Scopes and Collections](https://docs.couchbase.com/server/current/learn/data/scopes-and-collections.html).
 
-## 2. Hiểu phạm vi cấp quyền
+## 2. Understanding Permission Scopes
 
-Cho ví dụ một quyền `data_reader` (đọc KV). Trong Couchbase Server Enterprise, cú pháp role có thể được biểu diễn như sau:
+Take a `data_reader` (KV read) role as an example. In Couchbase Server Enterprise, the role syntax can be expressed as follows:
 
 ```text
-data_reader[training]                    # Mọi scope/collection trong bucket training
-data_reader[training:commerce]           # Các collection trong scope commerce
-data_reader[training:commerce:orders]    # Chỉ collection orders
+data_reader[training]                    # All scopes/collections in bucket training
+data_reader[training:commerce]           # Collections in scope commerce
+data_reader[training:commerce:orders]    # Only collection orders
 ```
 
-Trong REST API, phần trong ngoặc vuông gồm **bucket:scope:collection**, ngăn bởi dấu `:`. Các thành phần được phép lược bớt tùy loại role và cấp tài nguyên mà nó hỗ trợ. **Không áp dụng mọi mẫu scope trên mọi role**: ví dụ `scope_admin` được cấp theo bucket; một số administrative role là cluster-wide.
+In the REST API, the part inside square brackets consists of **bucket:scope:collection**, separated by `:`. Components may be omitted depending on the role type and the resource levels it supports. **Not every scope pattern applies to every role**: for instance, `scope_admin` is granted at the bucket level; some administrative roles are cluster-wide.
 
-### 2.1. Cấp rộng hơn nghĩa là truy cập nhiều hơn
+### 2.1. Broader Scope Means More Access
 
-| Phạm vi | Khi nào phù hợp | Hệ quả bảo mật |
+| Scope | When Appropriate | Security Implications |
 | --- | --- | --- |
-| Cluster-wide | Các role quản trị thật sự cần quyền toàn cluster | Blast radius lớn; không cấp cho application API. |
-| Bucket `training` | Service được phép sử dụng **tất cả** dữ liệu trong bucket | Có thể đọc/ghi cả scope/collection khác trong bucket. |
-| Scope `training:commerce` | Service có nhiệm vụ với mọi collection của domain commerce | Quyền có thể bao phủ collection mới trong scope; cần review khi mở rộng schema. |
-| Collection `training:commerce:orders` | Service chỉ cần xử lý đơn hàng | Phù hợp **least privilege** cho service tách theo chức năng. |
+| Cluster-wide | Administrative roles that truly need cluster-wide privileges | Large blast radius; do not grant to application APIs. |
+| Bucket `training` | Service is allowed to use **all** data in the bucket | Can read/write other scopes/collections in the bucket as well. |
+| Scope `training:commerce` | Service owns all collections in the commerce domain | Permissions may cover new collections added to the scope; review when expanding schema. |
+| Collection `training:commerce:orders` | Service only needs to handle orders | Fits **least privilege** for functionally separated services. |
 
-Các lựa chọn "All Buckets", "All Scopes" hoặc "All Collections" trong UI có thể làm phạm vi rộng hơn dự kiến, kể cả khi có tài nguyên mới về sau. Nếu bạn chỉ định `orders`, kiểm tra lại sau khi lưu rằng không còn wildcard hoặc quyền kế thừa từ group cho `sessions`.
+Selecting "All Buckets", "All Scopes", or "All Collections" in the UI can make the scope broader than intended, including for future resources created later. If you specify `orders`, double-check after saving that no wildcard or group-inherited permission grants access to `sessions`.
 
-### 2.2. Tránh nhầm `_default` với `commerce`
+### 2.2. Avoid Confusing `_default` with `commerce`
 
-Một entity Spring Data được gắn `@Scope("commerce")` và `@Collection("orders")` không thể đọc document tại `training._default._default` chỉ nhờ cấp role `data_reader[training:commerce:orders]`. Ngược lại, nếu repository vô tình trỏ về `_default`, bạn sẽ thấy lỗi thiếu quyền hoặc không tìm thấy dữ liệu dù role trên `commerce.orders` hoàn toàn đúng.
+A Spring Data entity annotated with `@Scope("commerce")` and `@Collection("orders")` cannot read a document at `training._default._default` just because `data_reader[training:commerce:orders]` was granted. Conversely, if a repository accidentally points to `_default`, you will see a permission error or missing data even though the roles on `commerce.orders` are completely valid.
 
-**Phân biệt ba câu hỏi:** target resource đã tồn tại chưa? SDK/repository đang nhắm tới resource nào? User có quyền cho đúng resource và thao tác đó không?
+**Distinguish three questions:** Does the target resource exist yet? Which resource is the SDK/repository targeting? Does the user have permission for that exact resource and operation?
 
-## 3. Ma trận role theo giao thức KV và SQL++
+## 3. Role Matrix by Protocol: KV vs. SQL++
 
-Đây là điểm quan trọng nhất với Spring Data Couchbase: **Data Reader/Writer là quyền cho giao thức Key-Value**, trong khi các statement **SQL++** kiểm tra quyền Query tương ứng. Đừng suy từ tên `read/write` rằng nó áp dụng mọi cách truy cập.
+This is the most critical point with Spring Data Couchbase: **Data Reader/Writer are permissions for the Key-Value protocol**, whereas **SQL++** statements check the corresponding Query permissions. Do not assume from the name `read/write` that it covers every access path.
 
-| Thao tác | Ví dụ | Role thường cần ở Enterprise | Lưu ý |
+| Operation | Example | Role Typically Needed in Enterprise | Notes |
 | --- | --- | --- | --- |
-| KV đọc theo key | `collection.get(id)`, `exists(id)`, `findById(id)` | **Data Reader** (`data_reader`) | Giới hạn tới đúng collection; không tự cấp `SELECT`. |
-| KV ghi theo key | `insert`, `upsert`, `replace`, `remove`, `save` | **Data Writer** (`data_writer`) | Không tự cấp quyền đọc hoặc SQL++ mutation. |
-| KV đọc + ghi | Dịch vụ CRUD đơn hàng | `data_reader` **và** `data_writer` | Hai role bổ sung nhau; `data_writer` **không** bao gồm KV read. |
-| SQL++ truy vấn | `SELECT`, derived query `findByStatus`, `@Query` đọc | **Query Select** (`query_select`) | Cấp trên **từng collection được đọc**; không tự cấp KV read. |
-| SQL++ chèn | `INSERT INTO ...` | **Query Insert** (`query_insert`) | Không thay thế `data_writer` khi SDK gọi KV. |
-| SQL++ cập nhật | `UPDATE ...` | **Query Update** (`query_update`) | Các statement có thể cần thêm quyền tùy nội dung, như truy cập collection phụ. |
-| SQL++ xóa | `DELETE FROM ...` | **Query Delete** (`query_delete`) | Khác với KV `collection.remove`. |
-| SQL++ upsert | `UPSERT INTO ...` | Kết hợp **Query Insert + Query Update** theo yêu cầu statement | Xác minh quyền thực tế với Server/statement dùng. |
-| SQL++ đọc nhiều collection | `JOIN`, subquery, CTE có truy cập nhiều keyspace | `query_select` trên **mỗi collection** được truy vấn | Không chỉ cấp trên collection nguồn của `FROM` ngoài cùng. |
-| Tạo/drop index | `CREATE INDEX`, `DROP INDEX` | **Query Manage Index** (`query_manage_index`) | Dành cho migration/provisioning, không phải account API. |
-| Liệt kê index/catalog | `system:indexes` hoặc stats index | **Query System Catalog** (`query_system_catalog`) / **Query List Index** (`query_list_index`) tùy API | Quyền thống kê/catalog không tự cho phép tạo index hay đọc dữ liệu. |
-| Tạo/drop scope/collection | Provisioning schema | **Manage Scopes** (`scope_admin`) trên bucket | Không cho phép đọc/ghi document; không cần trên runtime API thông thường. |
-| Thay đổi bucket | Quota, settings, xóa bucket | **Bucket Admin** (`bucket_admin`) hoặc role quản trị phù hợp | Quyền ảnh hưởng toàn bucket; tách khỏi application. |
-| Quản trị users/roles | Tạo và đổi quyền người dùng | Role quản trị user/security phù hợp | Chỉ cho người/automation được ủy quyền; không cấp cho `orders-api`. |
+| KV read by key | `collection.get(id)`, `exists(id)`, `findById(id)` | **Data Reader** (`data_reader`) | Scoped to the exact collection; does not imply `SELECT`. |
+| KV write by key | `insert`, `upsert`, `replace`, `remove`, `save` | **Data Writer** (`data_writer`) | Does not imply read permission or SQL++ mutation. |
+| KV read + write | Order CRUD service | `data_reader` **and** `data_writer` | Two complementary roles; `data_writer` does **not** include KV read. |
+| SQL++ query | `SELECT`, derived query `findByStatus`, read `@Query` | **Query Select** (`query_select`) | Granted on **each collection read**; does not imply KV read. |
+| SQL++ insert | `INSERT INTO ...` | **Query Insert** (`query_insert`) | Does not replace `data_writer` when the SDK calls KV. |
+| SQL++ update | `UPDATE ...` | **Query Update** (`query_update`) | Statements may require extra permissions depending on content, such as accessing secondary collections. |
+| SQL++ delete | `DELETE FROM ...` | **Query Delete** (`query_delete`) | Different from KV `collection.remove`. |
+| SQL++ upsert | `UPSERT INTO ...` | Combination of **Query Insert + Query Update** as required by the statement | Verify actual permissions against the Server/statement used. |
+| SQL++ multi-collection read | `JOIN`, subquery, CTE accessing multiple keyspaces | `query_select` on **each collection** queried | Not just on the outermost `FROM` source collection. |
+| Create/drop index | `CREATE INDEX`, `DROP INDEX` | **Query Manage Index** (`query_manage_index`) | Intended for migration/provisioning, not the API account. |
+| List indexes/catalog | `system:indexes` or index stats | **Query System Catalog** (`query_system_catalog`) / **Query List Index** (`query_list_index`) depending on API | Catalog/stats permissions do not grant creating indexes or reading data. |
+| Create/drop scope/collection | Schema provisioning | **Manage Scopes** (`scope_admin`) on bucket | Does not allow reading/writing documents; not needed for normal API runtime. |
+| Modify bucket | Quota, settings, delete bucket | **Bucket Admin** (`bucket_admin`) or appropriate admin role | Bucket-wide impact; keep separate from application. |
+| Manage users/roles | Create and modify user permissions | Appropriate user/security admin role | Only for authorized operators/automation; never grant to `orders-api`. |
 
-**Ví dụ phân biệt rõ:** Một tài khoản chỉ có `data_reader[training:commerce:orders]` có thể đọc document bằng `collection.get("order::1001")` nhưng câu SQL++ `SELECT * FROM training.commerce.orders` vẫn bị từ chối vì thiếu `query_select`. Một tài khoản chỉ có `query_select` có thể chạy `SELECT` nhưng SDK `collection.get` **không mặc nhiên** được phép.
+**Clear distinction example:** An account with only `data_reader[training:commerce:orders]` can read a document via `collection.get("order::1001")`, yet the SQL++ query `SELECT * FROM training.commerce.orders` is still denied due to missing `query_select`. An account with only `query_select` can run `SELECT`, yet SDK `collection.get` is **not implicitly** allowed.
 
-### 3.1. Query Service và Index Service khác nhau về role
+### 3.1. Query Service and Index Service Have Different Roles
 
-Thường gặp một chuỗi thao tác:
+A common sequence of operations looks like:
 
 ```sql
--- Dùng tài khoản provisioning có quyền index DDL.
+-- Using a provisioning account with index DDL permissions.
 CREATE INDEX idx_orders_status
 ON `training`.`commerce`.`orders`(status);
 
--- Dùng tài khoản ứng dụng có Query Select trên orders.
+-- Using an application account with Query Select on orders.
 SELECT META(o).id AS docId, o.status
 FROM `training`.`commerce`.`orders` AS o
 WHERE o.status = "NEW";
 ```
 
-Tài khoản chạy `SELECT` **không cần** `query_manage_index` chỉ vì câu query dùng index. Tài khoản indexer/provisioning không cần có quyền rộng toàn cluster nếu role quản lý index đã đủ. Một index online **không** thay cho quyền Query Select; một user có Query Select **không** tự có quyền tạo index.
+The account running `SELECT` **does not need** `query_manage_index` just because the query uses an index. The indexer/provisioning account does not need cluster-wide privileges if index management roles suffice. An online index **does not** substitute for Query Select; a user with Query Select **does not** automatically have permission to create indexes.
 
-Từ **Couchbase Server 7.6+**, một số SQL++ query có thể dùng **sequential scan** khi không có index phù hợp. Điều này cần quyền **Query Use Sequential Scans** (`query_use_sequential_scans`) ngoài quyền truy vấn tương ứng, trừ các quyền quản trị đã bao hàm khả năng đó. Không xem sequential scan là giải pháp thay thế chỉ mục cho workload lớn; cũng không cấp role này "cho chắc" trên production nếu không có use case và kiểm soát chi phí.
+Starting in **Couchbase Server 7.6+**, some SQL++ queries can use a **sequential scan** when no suitable index exists. This requires the **Query Use Sequential Scans** (`query_use_sequential_scans`) role in addition to the corresponding query permissions, unless covered by broader administrative roles. Do not treat sequential scans as a substitute for indexes on large workloads; nor should you grant this role "just in case" in production without a real use case and cost controls.
 
-### 3.2. Query Workbench không phải thước đo quyền SQL++ qua SDK
+### 3.2. Query Workbench Is Not the Yardstick for SDK SQL++ Permissions
 
-Tài liệu role nêu `query_select` cho phép chạy `SELECT` nhưng **không cho sử dụng Query Workbench** trong Web Console. Việc một app user không mở được Query Workbench **không chứng minh** rằng SDK `cluster.query(...)` thiếu quyền Query Select. Test query bằng chính user ấy **qua SDK hoặc endpoint Query** là phương pháp phù hợp.
+Role documentation states that `query_select` allows executing `SELECT` statements, yet **does not grant access to Query Workbench** in the Web Console. The fact that an app user cannot open Query Workbench **does not prove** that SDK `cluster.query(...)` lacks Query Select permission. Testing the query using that exact user **via the SDK or Query endpoint** is the appropriate method.
 
-Ngược lại, một admin mở Query Workbench chạy `SELECT` thành công **không chứng minh** quyền của tài khoản `orders-api`. Hai danh tính có role khác nhau.
+Conversely, an admin opening Query Workbench and running `SELECT` successfully **does not prove** the permissions of the `orders-api` account. The two identities have different roles.
 
-Nguồn: [Couchbase Server — Data Roles, Query & Index Roles](https://docs.couchbase.com/server/current/learn/security/roles.html).
+Source: [Couchbase Server — Data Roles, Query & Index Roles](https://docs.couchbase.com/server/current/learn/security/roles.html).
 
-## 4. Những dịch vụ khác cũng có RBAC riêng
+## 4. Other Services Also Have Their Own RBAC
 
-Couchbase không chỉ có KV và SQL++. Khi một hệ thống bổ sung dịch vụ, cần mở rộng ma trận quyền **theo đúng API đang sử dụng**:
+Couchbase is not just KV and SQL++. When a system adds services, the permission matrix must be extended **according to the exact APIs used**:
 
-| Dịch vụ/chức năng | Role hoặc nhóm quyền tiêu biểu | Có nên cấp mặc định cho Spring Data CRUD? |
+| Service/Feature | Typical Role or Permission Group | Grant by Default for Spring Data CRUD? |
 | --- | --- | --- |
-| **Data (KV)** | `data_reader`, `data_writer` | Chỉ cấp thao tác thật cần. |
-| **Query (SQL++)** | `query_select`, `query_insert`, `query_update`, `query_delete` | Chỉ khi truy vấn/mutation qua SQL++. |
-| **Index** | `query_manage_index`, `query_list_index` | Thông thường **không cấp quản lý index** cho runtime. |
-| **Search Service** | Searcher/index roles như `fts_searcher` tùy edition | Chỉ nếu ứng dụng thực hiện Search API. |
-| **Analytics Service** | Các role Analytics Reader/Manager phù hợp | Không cần cho repository KV/SQL++ thông thường. |
-| **Eventing Service** | Role Eventing để deploy/operate functions | Dành cho người quản lý function, không mặc định cho API. |
-| **DCP/stream** | `data_dcp_reader` | Chỉ cho chương trình cần đọc stream thay đổi dữ liệu. |
-| **Backup/restore** | Role backup/restore phù hợp | Giao cho công cụ vận hành, không cho ứng dụng giao dịch. |
-| **XDCR** | Role quản lý/điều hành replication | Chỉ khi vận hành replication liên cluster. |
-| **Quản trị Server** | `admin`, `cluster_admin`, `bucket_admin`, role user/security | Không cấp tùy tiện; phân tách nhiệm vụ. |
+| **Data (KV)** | `data_reader`, `data_writer` | Grant only the operations actually needed. |
+| **Query (SQL++)** | `query_select`, `query_insert`, `query_update`, `query_delete` | Only when querying/mutating via SQL++. |
+| **Index** | `query_manage_index`, `query_list_index` | Normally **do not grant index management** to runtime. |
+| **Search Service** | Searcher/index roles such as `fts_searcher` depending on edition | Only if the app executes Search APIs. |
+| **Analytics Service** | Appropriate Analytics Reader/Manager roles | Not needed for regular KV/SQL++ repositories. |
+| **Eventing Service** | Eventing roles to deploy/operate functions | For function operators, not default for APIs. |
+| **DCP/stream** | `data_dcp_reader` | Only for programs that need to read data change streams. |
+| **Backup/restore** | Appropriate backup/restore roles | Assign to ops tooling, not transactional apps. |
+| **XDCR** | Replication management/operations roles | Only when operating cross-cluster replication. |
+| **Server Administration** | `admin`, `cluster_admin`, `bucket_admin`, user/security roles | Do not grant indiscriminately; enforce separation of duties. |
 
-Các role ở bảng chỉ là **ví dụ nhóm quyền**; tên chính xác và phạm vi có thể thay đổi theo version/edition/Capella. Luôn xem **danh sách role thực của cluster** trước khi quyết định.
+The roles in the table are **example permission groups**; exact names and scopes may vary by version/edition/Capella. Always check the **actual role list of the cluster** before deciding.
 
-### 4.1. Cẩn trọng với các quyền có thể mở rộng bề mặt tấn công
+### 4.1. Be Careful with Roles That Expand the Attack Surface
 
-Role **Query CURL Access** (`query_external_access`) cho phép câu SQL++ gọi hàm `CURL` thực hiện yêu cầu HTTP tới mạng mà Query Service tiếp cận. Đây là quyền mạnh, có thể tương tác với hệ thống nội bộ qua network của cluster. **Không cấp cho user `orders-api` chỉ để chạy một `SELECT` bình thường**; cần threat model và allowlist mạng nếu có yêu cầu thật.
+The **Query CURL Access** (`query_external_access`) role allows SQL++ statements to invoke the `CURL` function to make HTTP requests to networks reachable by the Query Service. This is a powerful privilege that can interact with internal systems over the cluster's network. **Do not grant it to `orders-api` just to run an ordinary `SELECT`**; require a threat model and network allowlist if there is a genuine need.
 
-Các role `admin`, `cluster_admin`, `bucket_admin`, `scope_admin` và `query_manage_index` cũng có phạm vi ảnh hưởng lớn hoặc quyền thay đổi schema. Không cộng "mọi role có vẻ liên quan" thành một account duy nhất.
+Roles like `admin`, `cluster_admin`, `bucket_admin`, `scope_admin`, and `query_manage_index` also have broad blast radii or schema-altering powers. Do not bundle "every role that looks related" into a single account.
 
-## 5. Thiết kế least privilege cho một hệ thống đơn hàng
+## 5. Designing Least Privilege for an Order System
 
-Giả sử cluster Enterprise có:
+Suppose an Enterprise cluster has:
 
 ```text
 training
@@ -179,31 +179,31 @@ training
     └── sessions
 ```
 
-Ứng dụng có bốn thành phần:
+The application has four components:
 
-- **`orders-api`:** CRUD bằng KV trên `orders` và truy vấn `findByStatus` bằng SQL++.
-- **`session-api`:** chỉ quản lý phiên bằng KV trên `sessions`, dùng TTL khi ghi.
-- **`orders-readonly`:** chạy report `SELECT` trên `orders` mà không được ghi.
-- **`orders-migrator`:** triển khai scope/collection/index qua pipeline.
+- **`orders-api`:** CRUD via KV on `orders` and `findByStatus` queries via SQL++.
+- **`session-api`:** manages sessions via KV only on `sessions`, using TTL on writes.
+- **`orders-readonly`:** runs `SELECT` reports on `orders` without write access.
+- **`orders-migrator`:** provisions scopes/collections/indexes via a pipeline.
 
-Ma trận role gợi ý trong **Couchbase Server Enterprise**:
+Suggested role matrix in **Couchbase Server Enterprise**:
 
-| Danh tính | Role tối thiểu ban đầu | Không cần |
+| Identity | Minimum Initial Roles | Not Needed |
 | --- | --- | --- |
 | `orders-api` | `data_reader[training:commerce:orders]`, `data_writer[training:commerce:orders]`, `query_select[training:commerce:orders]` | `admin`, `bucket_admin`, `scope_admin`, `query_manage_index`. |
-| `session-api` | `data_reader[training:commerce:sessions]`, `data_writer[training:commerce:sessions]` | SQL++ nếu chỉ KV; mọi role ở `orders`. |
+| `session-api` | `data_reader[training:commerce:sessions]`, `data_writer[training:commerce:sessions]` | SQL++ if KV-only; any roles on `orders`. |
 | `orders-readonly` | `query_select[training:commerce:orders]` | KV write, SQL++ mutation, index DDL. |
-| `orders-migrator` | `scope_admin[training]` khi phải quản lý collection; `query_manage_index[training:commerce:orders]` để quản lý GSI | Thường không cần tài khoản Full Admin hay quyền đọc hết dữ liệu. |
+| `orders-migrator` | `scope_admin[training]` when managing collections; `query_manage_index[training:commerce:orders]` to manage GSI | Usually does not need Full Admin or permission to read all data. |
 
-**Điều chỉnh theo thao tác thực tế:** Nếu `orders-api` chỉ dùng `save`/`findById` mà không có query, bỏ `query_select`. Nếu chạy SQL++ `UPDATE` hoặc `DELETE` từ template hay migration, cần role Query mutation tương ứng; **Data Writer không đủ**. Nếu `orders-readonly` còn gọi `collection.get` thì phải thêm Data Reader. Với SQL++ JOIN sang `customers`, phải cấp Query Select lên collection được JOIN theo nhu cầu.
+**Adjust based on actual operations:** If `orders-api` only uses `save`/`findById` with no queries, drop `query_select`. If SQL++ `UPDATE` or `DELETE` is run from a template or migration, the corresponding Query mutation role is required; **Data Writer is not enough**. If `orders-readonly` also calls `collection.get`, add Data Reader. For a SQL++ JOIN to `customers`, grant Query Select on the joined collection as needed.
 
-### 5.1. Vì sao tách identity quan trọng hơn tách class Java?
+### 5.1. Why Separating Identities Matters More Than Separating Java Classes
 
-Hai `@Repository` trong cùng process nhưng dùng **cùng một `Cluster` và một user** sẽ có cùng quyền dữ liệu, dù package Java khác nhau. Annotation `@Scope` hay `@Collection` quyết định **đích truy cập**, không tạo ranh giới bảo mật giữa các bean. Muốn tách quyền thực sự, cần **tách credentials/client/service runtime** theo kiến trúc hoặc chấp nhận rằng một process có quyền hợp nhất của mọi repository sử dụng chung credential.
+Two `@Repository` interfaces in the same process sharing **the same `Cluster` and the same user** have identical data permissions, even if they live in different Java packages. `@Scope` and `@Collection` annotations determine the **access target**, not a security boundary between beans. To truly separate permissions, you must **separate credentials/clients/service runtimes** architecturally, or accept that a single process holds the union of permissions of all repositories sharing that credential.
 
-### 5.2. Quyền trực tiếp và quyền từ group được cộng lại
+### 5.2. Direct and Group Permissions Are Additive
 
-Nếu `orders-api` trực tiếp có ba role giới hạn tại `orders` nhưng đồng thời thuộc group `commerce-writers` với `data_writer[training:commerce]`, user thực tế có thể ghi vào `sessions`. **Bài negative test phải phát hiện trường hợp này.**
+If `orders-api` directly holds three roles restricted to `orders` while simultaneously belonging to the `commerce-writers` group with `data_writer[training:commerce]`, the user can effectively write to `sessions`. **Negative tests must catch this scenario.**
 
 ```text
 orders-api
@@ -211,53 +211,53 @@ orders-api
   ├── direct: data_writer[training:commerce:orders]
   ├── direct: query_select[training:commerce:orders]
   └── group: commerce-writers
-         └── data_writer[training:commerce]   <-- MỞ RỘNG QUYỀN
+         └── data_writer[training:commerce]   <-- PRIVILEGE EXPANSION
 ```
 
-Thực hành tốt là review cả **roles, groups, external_groups và origins**. Không chỉ đọc bảng role gán trực tiếp rồi kết luận user chỉ có quyền trên `orders`.
+Good practice is to review **roles, groups, external_groups, and origins** together. Do not read only the direct roles table and conclude that a user only has access to `orders`.
 
-Nguồn: [Manage Users, Groups, and Roles](https://docs.couchbase.com/server/current/manage/manage-security/manage-users-and-roles.html), [Understanding Authentication and Authorization](https://docs.couchbase.com/server/current/learn/security/authentication-overview.html).
+Source: [Manage Users, Groups, and Roles](https://docs.couchbase.com/server/current/manage/manage-security/manage-users-and-roles.html), [Understanding Authentication and Authorization](https://docs.couchbase.com/server/current/learn/security/authentication-overview.html).
 
-## 6. Couchbase Server Enterprise: tạo user bằng Web Console
+## 6. Couchbase Server Enterprise: Creating a User via Web Console
 
-Phần này áp dụng cho **Couchbase Server Enterprise Edition** hỗ trợ các role ở mức collection. Chuẩn bị một cluster lab/staging có bucket `training`, scope `commerce` và collections `orders`, `sessions`. Bạn cần quyền quản lý người dùng để thực hiện provisioning; user runtime chưa tồn tại trước bước này.
+This section applies to **Couchbase Server Enterprise Edition** supporting collection-level roles. Prepare a lab/staging cluster with bucket `training`, scope `commerce`, and collections `orders`, `sessions`. You need user management permissions to perform provisioning; the runtime user does not exist prior to this step.
 
-### 6.1. Quy trình cấu hình
+### 6.1. Configuration Procedure
 
-1. Đăng nhập Web Console của **cluster được phép thao tác** bằng account quản trị/provisioning, không dùng ứng dụng `orders-api`.
-2. Mở **Security → Users & Groups → Users → Add User** (tên nút có thể khác theo phiên bản).
-3. Chọn **Local user** nếu sử dụng xác thực nội bộ, nhập `orders-api` và mật khẩu được tạo mạnh từ secret manager. Với hệ thống dùng external domain/LDAP, cần thực hiện quy trình tương ứng thay vì tự đặt local password.
-4. Trong nhóm **Data**, chọn **Data Reader**. Đặt **Bucket = training**, **Scope = commerce**, **Collection = orders**. Lặp lại với **Data Writer** và cùng phạm vi.
-5. Trong nhóm **Query & Index**, chọn **Query Select** trên **đúng `training.commerce.orders`**. Không thêm quyền mutation query hoặc quản lý index nếu API không dùng chúng.
-6. Xem kỹ phần quyền đã chọn: không có **All Buckets**, **All Scopes**, **All Collections** hoặc một role khác làm mở rộng phạm vi.
-7. Kiểm tra tab **Groups**; không vô tình kế thừa group có `bucket_admin`, `data_writer[training]` hoặc `admin`.
-8. Nhấn Save/Add User. Tách username và secret khỏi source code, đưa vào cấu hình runtime chỉ của `orders-api`.
-9. **Đăng nhập/kết nối bằng chính `orders-api`** từ Java SDK để thử thao tác thực; không dùng Web Console admin để xác nhận thay app user.
+1. Log into the Web Console of an **authorized cluster** using an admin/provisioning account, not the `orders-api` app account.
+2. Open **Security → Users & Groups → Users → Add User** (button labels may vary by version).
+3. Select **Local user** if using internal authentication, enter `orders-api` and a strong password generated from a secret manager. For systems using an external domain/LDAP, follow the corresponding workflow instead of setting a local password.
+4. Under **Data**, select **Data Reader**. Set **Bucket = training**, **Scope = commerce**, **Collection = orders**. Repeat for **Data Writer** with the same scope.
+5. Under **Query & Index**, select **Query Select** on **exact `training.commerce.orders`**. Do not add query mutation or index management permissions if the API does not use them.
+6. Inspect the selected roles carefully: ensure there are no **All Buckets**, **All Scopes**, **All Collections**, or other roles expanding the scope.
+7. Check the **Groups** tab; ensure no group with `bucket_admin`, `data_writer[training]`, or `admin` is accidentally inherited.
+8. Click Save/Add User. Keep username and secret out of source code and inject them into runtime configuration exclusively for `orders-api`.
+9. **Authenticate/connect as `orders-api` itself** from the Java SDK to verify real operations; do not use the Web Console admin to verify on behalf of the app user.
 
-**Tiêu chí PASS:** Runtime user có thể KV read/write và SQL++ SELECT tại `orders`, **không** thể đọc/ghi `sessions`, **không** thể tạo/drop index hoặc quản lý user.
+**PASS criteria:** The runtime user can perform KV read/write and SQL++ SELECT on `orders`, **cannot** read/write `sessions`, and **cannot** create/drop indexes or manage users.
 
-### 6.2. Đọc role đang có bằng REST API
+### 6.2. Inspecting Existing Roles via REST API
 
-Với **Couchbase Server self-managed trên lab cục bộ**, cổng quản trị được publish vào loopback `127.0.0.1:8091`, có thể dùng các lệnh **chỉ đọc**:
+On a **local lab self-managed Couchbase Server** whose admin port is published on loopback `127.0.0.1:8091`, you can use **read-only** commands:
 
 ```bash
-# Xem danh sách role mà đúng Server/edition báo hỗ trợ.
-# curl --user Administrator sẽ yêu cầu nhập mật khẩu.
+# View the list of roles reported as supported by the exact Server/edition.
+# curl --user Administrator will prompt for a password.
 curl --fail --show-error --user Administrator \
   http://127.0.0.1:8091/settings/rbac/roles
 
-# Xem người dùng và roles hiệu lực (cần quyền quản trị phù hợp).
+# View users and effective roles (requires appropriate admin permissions).
 curl --fail --show-error --user Administrator \
   http://127.0.0.1:8091/settings/rbac/users
 
-# Nếu cần, xem nhóm và role gán cho nhóm.
+# If needed, view groups and roles assigned to groups.
 curl --fail --show-error --user Administrator \
   http://127.0.0.1:8091/settings/rbac/groups
 ```
 
-**Trên Windows PowerShell 5.1**, dùng `curl.exe` để tránh alias `curl` trỏ tới `Invoke-WebRequest`. Trong môi trường TLS/remote, sử dụng **HTTPS/18091** và CA đúng; không chuyển REST quản trị qua HTTP công khai hoặc dùng `-k` để bỏ kiểm tra chứng chỉ.
+**On Windows PowerShell 5.1**, use `curl.exe` to avoid the `curl` alias pointing to `Invoke-WebRequest`. In TLS/remote environments, use **HTTPS/18091** with a valid CA; never send admin REST traffic over public HTTP or use `-k` to bypass certificate verification.
 
-Phản hồi `/settings/rbac/users` có thể chứa những trường tương tự:
+The `/settings/rbac/users` response may contain fields similar to:
 
 ```json
 {
@@ -291,11 +291,11 @@ Phản hồi `/settings/rbac/users` có thể chứa những trường tương t
 }
 ```
 
-Đây là **mảnh JSON minh họa**, không phải output được đọc từ một cluster thật. Khi phân tích, xem `bucket_name`/`scope_name`/`collection_name` và `origins`. Origin từ group cho biết quyền được kế thừa, cần truy ngược group tương ứng để đánh giá phạm vi thực. `GET /settings/rbac/roles` giúp xác nhận role được edition cho phép gán; role không có trong danh sách hoặc không chọn được trong UI là tín hiệu cần kiểm tra compatibility, không phải lý do "bật chế độ admin cho tất cả".
+This is an **illustrative JSON snippet**, not output read from a live cluster. When analyzing it, check `bucket_name`/`scope_name`/`collection_name` and `origins`. An origin from a group indicates an inherited permission, which requires tracing back to that group to evaluate the effective scope. `GET /settings/rbac/roles` helps confirm which roles the edition allows assigning; a role missing from the list or unavailable in the UI is a signal to check compatibility, not a reason to "turn on admin mode for everything".
 
-### 6.3. Có nên tạo user bằng REST?
+### 6.3. Should Users Be Created via REST?
 
-Couchbase Server hỗ trợ tạo/cập nhật user bằng:
+Couchbase Server supports creating/updating users via:
 
 ```text
 PUT /settings/rbac/users/local/<username>
@@ -305,17 +305,17 @@ roles=data_reader[training:commerce:orders],data_writer[training:commerce:orders
 password=<secret>
 ```
 
-Đây là **mẫu cấu trúc request**, không phải lệnh sẵn để chạy. Tránh gõ mật khẩu vào `curl -d "password=..."` trên terminal dùng chung: secret có thể bị lưu vào shell history, command line/process listing hoặc CI logs. Với provisioning automation, dùng secret store và cơ chế truyền thông tin bí mật an toàn theo môi trường (ví dụ protected config/secret file có vòng đời ngắn), sử dụng TLS và kiểm tra chính xác endpoint.
+This is a **request structure template**, not a ready-to-run command. Avoid typing passwords into `curl -d "password=..."` on shared terminals: secrets can be saved in shell history, command-line/process listings, or CI logs. For provisioning automation, use a secret store and a secure secret-passing mechanism appropriate to the environment (such as a short-lived protected config/secret file), use TLS, and verify the exact endpoint.
 
-**Đặc biệt khi UPDATE user:** API `PUT` có thể **thay thế** các roles/groups bạn không truyền lại, khiến user mất hoặc có sai quyền. Đọc trạng thái hiện tại, review payload đầy đủ, rồi xác minh sau cập nhật. Không chạy lặp lại một mẫu user `orders-api` lên cluster không thuộc lab.
+**Especially when UPDATING a user:** the `PUT` API can **overwrite** roles/groups you omit from the payload, causing the user to lose permissions or receive unintended ones. Read the current state, review the full payload, and verify after updating. Never replay a sample `orders-api` user onto a non-lab cluster.
 
-Khi chỉ cần **xoay mật khẩu nhưng giữ nguyên role**, Couchbase Server 7.1.1+ có hỗ trợ `PATCH` ở endpoint user phù hợp; vẫn cần kiểm tra chính sách và version đang chạy. Việc thay password phải đi cùng cập nhật secret runtime/rollout không gián đoạn.
+When you only need to **rotate a password while keeping roles intact**, Couchbase Server 7.1.1+ supports `PATCH` on the appropriate user endpoint; still verify policies and the running Server version. Password changes must be coordinated with runtime secret updates and zero-downtime rollouts.
 
-Nguồn: [Couchbase Server — Manage Users, Groups and Roles](https://docs.couchbase.com/server/current/manage/manage-security/manage-users-and-roles.html), [RBAC REST API](https://docs.couchbase.com/server/current/rest-api/rbac.html), [Authorization API](https://docs.couchbase.com/server/current/rest-api/rest-authorization.html).
+Source: [Couchbase Server — Manage Users, Groups and Roles](https://docs.couchbase.com/server/current/manage/manage-security/manage-users-and-roles.html), [RBAC REST API](https://docs.couchbase.com/server/current/rest-api/rbac.html), [Authorization API](https://docs.couchbase.com/server/current/rest-api/rest-authorization.html).
 
-## 7. Giới hạn Community Edition: không sao chép ma trận Enterprise
+## 7. Community Edition Limitations: Do Not Copy the Enterprise Matrix
 
-Tài liệu RBAC của Couchbase Server hiện hành ghi rõ: **Community Edition chỉ cho phép gán** ba role:
+Current Couchbase Server RBAC documentation explicitly states: **Community Edition only allows assigning** three roles:
 
 ```text
 admin
@@ -323,56 +323,56 @@ ro_admin
 bucket_full_access
 ```
 
-Đây là giới hạn quan trọng với lab Docker Community. Bạn **không thể** dùng CE để chứng minh **least privilege theo từng collection** bằng các role `data_reader`, `data_writer`, `query_select` giống Enterprise, dù hierarchy `bucket/scope/collection` có tồn tại. CE cũng có giới hạn số lượng local users (theo tài liệu hiện hành là **20**).
+This is an important limitation for Docker Community labs. You **cannot** use CE to demonstrate **collection-level least privilege** using `data_reader`, `data_writer`, and `query_select` like Enterprise, even though the `bucket/scope/collection` hierarchy exists. CE also limits the number of local users (currently **20** per official documentation).
 
-Role `bucket_full_access` (giao diện có thể gọi **Application Access**) cho phép KV đọc/ghi trong **bucket** được cấp; **không** cho SQL++ `SELECT`. Role này **đã deprecated**, tài liệu khuyến nghị dùng data/query roles thay thế ở môi trường có hỗ trợ.
+The `bucket_full_access` role (the UI may call it **Application Access**) allows KV read/write within the granted **bucket**; it **does not** allow SQL++ `SELECT`. This role is **deprecated**, and documentation recommends using data/query roles instead in environments that support them.
 
-### 7.1. Cách học phù hợp trên Community lab
+### 7.1. Appropriate Learning Approach on a Community Lab
 
-| Mục tiêu học | Cách thực hiện an toàn | Không nên diễn giải |
+| Learning Objective | Safe Approach | What Not to Misinterpret |
 | --- | --- | --- |
-| KV `get`/`insert`/`remove` trong `training` | Một user local `kv-lab` được cấp `bucket_full_access[training]` trên **bucket lab duy nhất** | Không coi đây là collection-level RBAC hoặc cấu hình production. |
-| Kiểm thử `data_reader`/`data_writer` theo `orders` vs `sessions` | Chuyển sang Enterprise hoặc Capella hỗ trợ quyền chi tiết | Không thể giả lập bằng cách chia repository trong cùng một `bucket_full_access`. |
-| SQL++ Query Workbench lab | Dùng tài khoản quản trị **chỉ cho thao tác lab** trên UI | Không nhúng `Administrator` vào Spring Boot runtime. |
-| SQL++ SELECT bằng user riêng, kiểm tra role `query_select` | Dùng môi trường Enterprise/Capella đúng plan/role | `bucket_full_access` không tự cho phép SQL++. |
+| KV `get`/`insert`/`remove` in `training` | One local user `kv-lab` granted `bucket_full_access[training]` on a **single lab bucket** | Do not treat this as collection-level RBAC or a production setup. |
+| Testing `data_reader`/`data_writer` on `orders` vs `sessions` | Switch to Enterprise or Capella supporting granular roles | Cannot be simulated by splitting repositories under the same `bucket_full_access`. |
+| SQL++ Query Workbench lab | Use an admin account **strictly for UI lab exercises** | Never embed `Administrator` into Spring Boot runtime. |
+| SQL++ SELECT with dedicated user, testing `query_select` role | Use an Enterprise/Capella environment with the appropriate plan/roles | `bucket_full_access` does not implicitly grant SQL++. |
 
-**Không cấp `admin` cho app** chỉ để derived repository query chạy trong CE. Với bài kiểm thử quyền chi tiết, nên ghi kết quả `NOT SUPPORTED BY EDITION` hoặc `NOT RUN` và chạy suite trên môi trường hỗ trợ. Đây là giới hạn môi trường, không phải một assertion cho phép quyền không đạt.
+**Do not grant `admin` to the app** just so derived repository queries run in CE. For granular permission test suites, record the result as `NOT SUPPORTED BY EDITION` or `NOT RUN` and execute the suite on a supported environment. This is an environment limitation, not a failed permission assertion.
 
-## 8. Capella: Basic/Advanced cluster access khác role trong tài khoản Console
+## 8. Capella: Basic/Advanced Cluster Access Differs from Console Account Roles
 
-Trên **Couchbase Capella Operational**, tài khoản đăng nhập tổ chức/project (organization/project roles) dùng để quản lý dịch vụ, còn ứng dụng truy cập dữ liệu bằng **Cluster Access Credentials**. Hai hệ thống quyền này có nhiệm vụ khác nhau.
+On **Couchbase Capella Operational**, organization/project login accounts (organization/project roles) manage services, while applications access data using **Cluster Access Credentials**. These two permission systems serve different purposes.
 
-Từ Capella Console, mở cluster đúng môi trường → **Settings → Access Control** hoặc **Cluster Access** tùy phiên bản UI → **Create Access**:
+From the Capella Console, open the target environment's cluster → **Settings → Access Control** or **Cluster Access** depending on the UI version → **Create Access**:
 
-1. Tạo credential name và password mạnh cho riêng `orders-api`; không dùng login của người quản trị Capella.
-2. Chọn loại credential theo nhu cầu:
-   - **Basic Access Credentials**: dùng mức **Read**, **Write** hoặc **Read/Write** được định nghĩa sẵn, chọn bucket → scope → collection, hỗ trợ các gói Capella theo tài liệu hiện hành.
-   - **Advanced Access Credentials**: chọn các role/privilege chi tiết hoặc tạo custom role để giới hạn một thao tác như Query Select, được cung cấp ở **paid plans** theo tài liệu hiện hành.
-3. Tránh chọn **All Buckets / All Scopes / All Collections** khi API chỉ sử dụng `orders`.
-4. Nếu cần phân biệt KV và SQL++ rất cụ thể, hoặc cần tách quyền quản lý index, dùng **Advanced** nếu plan cho phép; đối chiếu tập privilege có thực và kiểm tra SDK query sau khi lưu.
-5. Lưu credential vào secret manager, cấp runtime cho đúng ứng dụng; không chia sẻ credential staging với production.
-6. Thực hiện test **cho phép và từ chối** bằng user vừa tạo; quyền Basic Read/Write trên UI không nên được diễn giải máy móc là mọi role SQL++/index của Server self-managed.
+1. Create a dedicated credential name and strong password for `orders-api`; do not use a Capella administrator's login.
+2. Choose the credential type as needed:
+   - **Basic Access Credentials**: uses predefined **Read**, **Write**, or **Read/Write** levels, selecting bucket → scope → collection, supported on Capella plans per current documentation.
+   - **Advanced Access Credentials**: selects granular roles/privileges or creates custom roles to restrict specific operations like Query Select, available on **paid plans** per current documentation.
+3. Avoid selecting **All Buckets / All Scopes / All Collections** when the API only uses `orders`.
+4. If you need strict separation between KV and SQL++, or separate index management permissions, use **Advanced** if the plan allows; verify the actual privileges available and test SDK queries after saving.
+5. Store credentials in a secret manager and provision them to the right application runtime; do not share staging credentials with production.
+6. Run **allow and deny** tests using the newly created user; Basic Read/Write in the UI should not be mechanically equated to every SQL++/index role of self-managed Server.
 
-**Basic có cấp quyền theo resource** nhưng là các **permission set định trước**; Advanced được thiết kế cho least-privilege chi tiết hơn và role có thể tái sử dụng. Việc dùng Advanced phụ thuộc gói thuê bao. Đừng sao chép cú pháp REST `/settings/rbac/users/local/...` của **Server tự quản lý** sang Capella Management API: Capella có endpoint/cơ chế quản lý credential riêng.
+**Basic does grant resource-scoped permissions**, but as **predefined permission sets**; Advanced is designed for finer-grained least privilege and reusable roles. Availability of Advanced depends on the subscription plan. Do not copy **self-managed Server** `/settings/rbac/users/local/...` REST syntax to the Capella Management API: Capella has its own credential management endpoints and mechanisms.
 
-### 8.1. RBAC không thay thế IP allowlist/TLS
+### 8.1. RBAC Does Not Replace IP Allowlist/TLS
 
-Ngay cả khi credential có quyền đúng, Capella public endpoint vẫn cần:
+Even when credentials have the right roles, a Capella public endpoint still requires:
 
-- **Connection string** do **Connect → SDK** cung cấp, thường bắt đầu bằng `couchbases://`.
-- **Allowed IP Addresses** cho **public egress/NAT IP** của máy chủ chạy ứng dụng; chờ rule active.
-- **DNS SRV**, routing, outbound network/port và **TLS trust chain** hợp lệ.
-- Mỗi môi trường staging/prod có credential và network policy riêng.
+- The **connection string** provided under **Connect → SDK**, typically starting with `couchbases://`.
+- **Allowed IP Addresses** for the **public egress/NAT IP** of the application host; wait for the rule to become active.
+- Valid **DNS SRV**, routing, outbound network/ports, and **TLS trust chain**.
+- Separate credentials and network policies for staging and production.
 
-Nếu TCP/TLS chưa vào được cluster, đó là lỗi **kết nối**, không phải 403 do RBAC. Không mở `0.0.0.0/0` lâu dài hoặc tắt xác minh chứng chỉ để "thử role".
+If TCP/TLS cannot reach the cluster, that is a **connection** error, not a 403 from RBAC. Never leave `0.0.0.0/0` open long-term or disable certificate verification just to "test roles".
 
-Nguồn: [Capella — Cluster Access and Roles](https://docs.couchbase.com/cloud/clusters/cluster-rbac.html), [Manage Cluster Access Credentials](https://docs.couchbase.com/cloud/clusters/manage-database-users.html), [Capella — Connect](https://docs.couchbase.com/cloud/get-started/connect.html), [Allowed IP Addresses](https://docs.couchbase.com/cloud/clusters/allow-ip-address.html).
+Source: [Capella — Cluster Access and Roles](https://docs.couchbase.com/cloud/clusters/cluster-rbac.html), [Manage Cluster Access Credentials](https://docs.couchbase.com/cloud/clusters/manage-database-users.html), [Capella — Connect](https://docs.couchbase.com/cloud/get-started/connect.html), [Allowed IP Addresses](https://docs.couchbase.com/cloud/clusters/allow-ip-address.html).
 
-## 9. Áp dụng RBAC vào Spring Boot và Spring Data Couchbase
+## 9. Applying RBAC in Spring Boot and Spring Data Couchbase
 
-### 9.1. Không đưa tài khoản quản trị vào cấu hình ứng dụng
+### 9.1. Never Put Admin Accounts in Application Configuration
 
-Với Spring Boot BOM tương thích:
+With a compatible Spring Boot BOM:
 
 ```groovy
 dependencies {
@@ -380,7 +380,7 @@ dependencies {
 }
 ```
 
-Trong `application.yml`:
+In `application.yml`:
 
 ```yaml
 spring:
@@ -393,11 +393,11 @@ spring:
       bucket-name: ${CB_BUCKET_NAME:training}
 ```
 
-Ví dụ môi trường **local Enterprise** có thể đặt `CB_USERNAME=orders-api`, `CB_BUCKET_NAME=training` và `CB_CONNECTION_STRING=couchbase://127.0.0.1`. **Không đưa `CB_PASSWORD` vào Git, container image hay log**; staging/prod dùng secret manager và `couchbases://` khi kết nối TLS như Capella.
+For example, a **local Enterprise** environment can set `CB_USERNAME=orders-api`, `CB_BUCKET_NAME=training`, and `CB_CONNECTION_STRING=couchbase://127.0.0.1`. **Never put `CB_PASSWORD` in Git, container images, or logs**; staging/prod should use a secret manager and `couchbases://` when connecting over TLS such as Capella.
 
-`spring.data.couchbase.bucket-name` chỉ định bucket; nó **không tự cấp quyền** cho user đó và cũng không tự chọn scope/collection. Quyền kiểm tra ở Server dựa trên target thực tế của operation.
+`spring.data.couchbase.bucket-name` specifies the bucket; it **does not grant permissions** to that user and does not select a scope/collection by itself. Server-side permission checks are based on the actual operation target.
 
-### 9.2. Entity và repository minh họa
+### 9.2. Illustrative Entity and Repository
 
 ```java
 package com.example.orders;
@@ -427,7 +427,7 @@ public class Order {
 }
 ```
 
-Repository riêng:
+Dedicated repository:
 
 ```java
 package com.example.orders;
@@ -441,19 +441,19 @@ public interface OrderRepository
 }
 ```
 
-| Method ứng dụng | Giao thức thường dùng | Role cần xem |
+| Application Method | Typical Protocol | Roles to Check |
 | --- | --- | --- |
-| `repository.findById("order::1001")` | KV theo key | `data_reader[training:commerce:orders]` |
-| `repository.save(new Order(...))` | KV mutation | `data_writer[training:commerce:orders]` và các quyền đọc có liên quan nếu phương thức thực cần |
+| `repository.findById("order::1001")` | KV by key | `data_reader[training:commerce:orders]` |
+| `repository.save(new Order(...))` | KV mutation | `data_writer[training:commerce:orders]` and relevant read permissions if the underlying method needs them |
 | `repository.deleteById(id)` | KV mutation | `data_writer[training:commerce:orders]` |
 | `repository.findByStatus("NEW")` | SQL++ SELECT | `query_select[training:commerce:orders]` + Query Service/index |
-| `CouchbaseTemplate` và `ReactiveCouchbaseTemplate` | Tùy API gọi KV hay SQL++ | Dựa trên operation thực tế, không dựa vào tên class |
+| `CouchbaseTemplate` and `ReactiveCouchbaseTemplate` | Depends on whether KV or SQL++ API is called | Based on the actual operation, not the class name |
 
-**Lưu ý Spring Data metadata:** derived repository query có thể bổ sung filter về loại entity (ví dụ `_class`). Nếu query trả rỗng nhưng không bị authorization denied, hãy kiểm tra mapping, index, scan consistency và document được tạo bằng repository; đừng tăng quyền admin để sửa một vấn đề metadata.
+**Spring Data metadata note:** derived repository queries may add entity type filters (such as `_class`). If a query returns empty results without an authorization denied error, check mapping, indexes, scan consistency, and whether documents were created via the repository; do not escalate to admin privileges to fix a metadata issue.
 
-### 9.3. Query được phép, nhưng không được quản trị index
+### 9.3. Queries Allowed, Index Administration Denied
 
-`orders-api` được cấp `query_select` trên `orders` có thể chạy:
+`orders-api` granted `query_select` on `orders` can run:
 
 ```sql
 SELECT META(o).id AS documentId, o.status
@@ -461,69 +461,69 @@ FROM `training`.`commerce`.`orders` AS o
 WHERE o.status = "NEW";
 ```
 
-Nhưng không được chạy:
+But cannot run:
 
 ```sql
 CREATE INDEX idx_unapproved
 ON `training`.`commerce`.`orders`(status);
 ```
 
-Câu DDL này chỉ dùng để **mô tả thao tác phải bị từ chối**; **không chạy `CREATE INDEX` hoặc `DROP INDEX`** trên cluster thực hành đang dùng chung để kiểm tra role. Trên tài khoản runtime không có `query_manage_index`, hệ thống phải từ chối quyền. Nếu DDL chạy thành công trong một lab cô lập, đánh dấu **FAIL bảo mật** và tìm quyền rộng trực tiếp/qua group, thay vì coi đó là tiện ích.
+This DDL statement is solely to **illustrate an operation that must be denied**; **do not run `CREATE INDEX` or `DROP INDEX`** on a shared practice cluster just to test roles. On a runtime account without `query_manage_index`, the system must deny the permission. If the DDL succeeds in an isolated lab, mark it as a **security FAIL** and hunt down overly broad direct or group-inherited roles instead of treating it as a convenience.
 
-### 9.4. Reactive không thay đổi ranh giới bảo mật
+### 9.4. Reactive Does Not Change Security Boundaries
 
-`ReactiveCouchbaseRepository`, reactive `CouchbaseTemplate` hay Java SDK reactive API không có một bộ role mới gọi là "Reactive". Nếu reactive pipeline gọi KV `get`, nó cần Data Reader; nếu gọi `SELECT`, nó cần Query Select. `Mono`/`Flux` chỉ là cách thể hiện luồng bất đồng bộ phía client.
+`ReactiveCouchbaseRepository`, reactive `CouchbaseTemplate`, and the Java SDK reactive API do not introduce a new set of roles called "Reactive". If a reactive pipeline calls KV `get`, it needs Data Reader; if it calls `SELECT`, it needs Query Select. `Mono`/`Flux` are merely client-side asynchronous stream abstractions.
 
-Không nhầm sự kiện "query chạy bất đồng bộ" với việc được quyền truy cập dữ liệu của service khác. Tập quyền phải được kiểm thử cả khi request chạy song song, timeout, retry hoặc thực thi một query có nhiều keyspace.
+Do not confuse "a query runs asynchronously" with being authorized to access another service's data. Permission sets must be tested even when requests run concurrently, time out, retry, or execute queries across multiple keyspaces.
 
-## 10. RBAC trong TTL, CAS và transaction
+## 10. RBAC in TTL, CAS, and Transactions
 
-Một số tính năng chuyên sâu vẫn sử dụng quyền của **loại thao tác dữ liệu**, nhưng có thêm tài nguyên hoặc điều kiện cần tính đến.
+Several advanced features still rely on permissions for the **underlying data operation type**, while introducing additional resources or conditions to account for.
 
-### 10.1. TTL và CAS không yêu cầu "role TTL" hay "role CAS"
+### 10.1. TTL and CAS Do Not Require a "TTL Role" or "CAS Role"
 
-- **TTL** của một document: ứng dụng dùng KV insert/upsert/replace với option expiry cần quyền KV write trên collection đích. Cấu hình chính sách **Max TTL của bucket/collection** là thao tác quản trị tài nguyên, không thuộc quyền của user chỉ có `data_writer`.
-- **CAS**: đọc document/metadata để lấy CAS cần quyền đọc tương ứng; replace/remove với CAS là mutation, cần quyền ghi. CAS giúp phát hiện optimistic concurrency conflict, **không thay thế RBAC**.
-- **`@Version` trong Spring Data**: mapping có thể dùng CAS để kiểm soát cập nhật lạc quan, nhưng role vẫn dựa trên các thao tác KV/SQL++ mà framework thực sự thực hiện.
+- **Document TTL:** an application calling KV insert/upsert/replace with an expiry option needs KV write permission on the target collection. Configuring the **Max TTL policy of a bucket/collection** is a resource administration operation, outside the privileges of a user with only `data_writer`.
+- **CAS:** reading a document/metadata to obtain CAS requires the corresponding read permission; replace/remove with CAS is a mutation requiring write permission. CAS detects optimistic concurrency conflicts; it **does not replace RBAC**.
+- **`@Version` in Spring Data:** mapping may use CAS for optimistic locking, yet roles still depend on the KV/SQL++ operations the framework actually executes.
 
-Vì vậy, một user `orders-api` chỉ có quyền KV trên `orders` vẫn có thể thực hành TTL/CAS ở mức document phù hợp mà **không cần** `bucket_admin`. Nếu service cần thay đổi bucket/collection TTL policy, nên làm qua migration/provisioning account.
+Therefore, an `orders-api` user with only KV permissions on `orders` can still use document-level TTL/CAS properly **without** needing `bucket_admin`. If a service must alter bucket/collection TTL policies, do so through a migration/provisioning account.
 
-### 10.2. Transaction: quyền trên tất cả collection liên quan
+### 10.2. Transactions: Permissions Across All Involved Collections
 
-Giao dịch Couchbase có thể tác động nhiều document, collection, scope và bucket. Với **KV operations trong transaction**, user cần Data roles phù hợp trên các collection đọc/ghi; với **Query statements trong transaction**, cần Query roles tương ứng.
+A Couchbase transaction can touch multiple documents, collections, scopes, and buckets. For **KV operations in a transaction**, the user needs appropriate Data roles on the collections read/written; for **Query statements in a transaction**, the corresponding Query roles are required.
 
-**Một khác biệt dễ bỏ sót:** khi transaction đã thực thi SQL++ query và chuyển sang **query mode**, những KV operations **sau đó** trong transaction được thực thi theo **query permissions**. Tập quyền Data và Query không giống nhau có thể dẫn đến lỗi chỉ xảy ra trong giao dịch hỗn hợp KV + SQL++.
+**An easily missed subtlety:** once a transaction executes a SQL++ query and switches into **query mode**, **subsequent** KV operations in that transaction execute under **query permissions**. Mismatched Data and Query permissions can cause failures that only appear in mixed KV + SQL++ transactions.
 
-Transaction cũng sử dụng **Active Transaction Records (ATR)** và metadata trong một collection. Theo cơ chế mặc định, metadata được lưu trong `_default._default` của bucket chứa document đầu tiên được mutate; SDK có thể cấu hình **custom metadata collection**. Nếu đội ngũ đã khóa chặt collection-level roles, phải kiểm tra **quyền trên metadata collection thực tế** và cấu hình transaction/cleanup tương ứng. Không cấp `data_writer[training]` rộng cho mọi user chỉ để tránh phải tìm nguyên nhân.
+Transactions also use **Active Transaction Records (ATR)** and metadata in a collection. By default, metadata is stored in `_default._default` of the bucket containing the first mutated document; the SDK can configure a **custom metadata collection**. If a team locks down collection-level roles, you must verify **permissions on the actual metadata collection** and configure transaction/cleanup accordingly. Do not grant broad `data_writer[training]` to every user just to avoid finding the root cause.
 
 ```mermaid
 flowchart TD
-    TX["Transaction của orders-api"]
-    O["KV/SQL++ trên commerce.orders"]
-    P["KV/SQL++ trên commerce.payments"]
+    TX["orders-api Transaction"]
+    O["KV/SQL++ on commerce.orders"]
+    P["KV/SQL++ on commerce.payments"]
     M["ATR / metadata collection"]
     TX --> O
     TX --> P
     TX --> M
-    R["RBAC phải thỏa từng thao tác, từng collection"]
+    R["RBAC must hold for each operation, each collection"]
     R --> O
     R --> P
     R --> M
 ```
 
-### 10.3. Gate ngoài RBAC
+### 10.3. Gates Beyond RBAC
 
-**Có đủ quyền không bảo đảm transaction thành công.** Vẫn cần Server/SDK hỗ trợ, topology/replica/durability khả thi, NTP/time sync, tài nguyên và latency phù hợp. Lab một node/replica 0 không đại diện cho HA. Khi một transaction thất bại, tách lỗi authorization khỏi `DurabilityImpossibleException`, timeout hoặc xung đột CAS.
+**Having sufficient permissions does not guarantee a transaction will succeed.** You still need Server/SDK support, viable topology/replica/durability, NTP/time sync, adequate resources, and acceptable latency. A single-node / replica-0 lab does not represent HA. When a transaction fails, separate authorization errors from `DurabilityImpossibleException`, timeouts, or CAS conflicts.
 
-Nguồn: [Couchbase Server — Transactions và Permissions](https://docs.couchbase.com/server/current/learn/data/transactions.html), [Couchbase Java SDK — Transactions](https://docs.couchbase.com/java-sdk/current/concept-docs/transactions.html).
+Source: [Couchbase Server — Transactions and Permissions](https://docs.couchbase.com/server/current/learn/data/transactions.html), [Couchbase Java SDK — Transactions](https://docs.couchbase.com/java-sdk/current/concept-docs/transactions.html).
 
-## 11. Kiểm chứng quyền bằng phép thử allow/deny
+## 11. Verifying Permissions with Allow/Deny Tests
 
-Sau khi cấp role, đừng chỉ đọc danh sách role hay kiểm tra connection string. Hãy **dùng chính `orders-api`** và đối chiếu thao tác được phép với thao tác **bắt buộc phải bị từ chối**. Nên chạy các bài negative test trên **staging/lab biệt lập** với seed biết trước.
+After assigning roles, do not stop at reading the role list or checking the connection string. Use **`orders-api` itself** and contrast operations that should be allowed against operations that **must be denied**. Run negative tests on an **isolated staging/lab** with known seed data.
 
-### 11.1. Bộ fixture dùng để kiểm thử
+### 11.1. Test Fixture Dataset
 
-Provisioner/admin tạo một số document giả lập:
+A provisioner/admin creates several fixture documents:
 
 ```text
 training.commerce.orders:
@@ -535,28 +535,28 @@ training.commerce.sessions:
     JSON: {"type":"session","state":"ACTIVE"}
 ```
 
-Để test query theo thuộc tính, provisioning account tạo secondary index `idx_orders_status` trên `orders` và đợi online. Không để account `orders-api` tự tạo index tại application startup.
+To test attribute queries, the provisioning account creates the secondary index `idx_orders_status` on `orders` and waits for it to come online. Do not let `orders-api` auto-create indexes at application startup.
 
-### 11.2. Bảng kỳ vọng rõ ràng
+### 11.2. Explicit Expectation Matrix
 
-| # | Test bằng `orders-api` | Kỳ vọng | Bằng chứng |
+| # | Test with `orders-api` | Expected | Evidence |
 | --- | --- | --- | --- |
-| T1 | KV `get("order::rbac-1001")` trên `orders` | **ALLOW** | Trả body JSON và CAS. |
-| T2 | KV insert một key thử ngẫu nhiên trên `orders`, đọc lại và dọn | **ALLOW** | Insert/get/remove thành công; không động tới key khác. |
-| T3 | SQL++ `SELECT` trên `orders` | **ALLOW** | Một row có ID đúng khi Query Service/RBAC/index phù hợp. |
-| T4 | KV `get("session::rbac-1001")` trên `sessions` | **DENY** | Lỗi authorization, **không phải** `DocumentNotFound`. |
-| T5 | SQL++ `SELECT` trên `sessions` | **DENY** | Query bị từ chối theo quyền collection. |
-| T6 | SQL++ `UPDATE/DELETE` trên `orders` (runtime chỉ có Query Select) | **DENY** | Không thực hiện mutation; test trên fixture dùng riêng. |
-| T7 | `CREATE INDEX` hoặc thay đổi schema | **DENY** | Runtime không được cấp DDL. |
-| T8 | Gọi REST quản trị user/roles | **DENY** | Runtime không có quyền quản lý security. |
+| T1 | KV `get("order::rbac-1001")` on `orders` | **ALLOW** | Returns JSON body and CAS. |
+| T2 | KV insert a random test key on `orders`, read back, and clean up | **ALLOW** | Insert/get/remove succeed; no other keys touched. |
+| T3 | SQL++ `SELECT` on `orders` | **ALLOW** | Returns one row with matching ID when Query Service/RBAC/index align. |
+| T4 | KV `get("session::rbac-1001")` on `sessions` | **DENY** | Authorization error, **not** `DocumentNotFound`. |
+| T5 | SQL++ `SELECT` on `sessions` | **DENY** | Query denied by collection permissions. |
+| T6 | SQL++ `UPDATE/DELETE` on `orders` (runtime only has Query Select) | **DENY** | No mutation performed; test on dedicated fixture. |
+| T7 | `CREATE INDEX` or schema modification | **DENY** | Runtime is not granted DDL. |
+| T8 | Call user/role admin REST API | **DENY** | Runtime has no security management privileges. |
 
-**Đánh giá một negative test:** Nếu T4 nhận `DocumentNotFoundException`, test **chưa chứng minh** RBAC đã từ chối; có thể key không tồn tại hoặc collection sai. Nếu T5 trả **0 rows** thay vì authorization denied, cũng không chứng minh thiếu quyền: query có thể lọc không khớp. Chuẩn bị fixture từ admin, xác minh nó tồn tại, chạy bằng đúng credentials và kiểm tra **loại lỗi**.
+**Evaluating a negative test:** If T4 receives `DocumentNotFoundException`, the test **has not proved** RBAC denied access; the key may be missing or the collection wrong. If T5 returns **0 rows** instead of authorization denied, that also does not prove missing permissions: the query filter might simply match nothing. Prepare fixtures via admin, verify they exist, run with the target credentials, and assert the **exception/error type**.
 
-**Ràng buộc an toàn:** T6/T7/T8 có thể là statement nguy hiểm nếu vô tình chạy bằng admin hoặc user có quyền rộng. Trong một lesson này, chúng là **test-case thiết kế**; không chạy `DROP INDEX`/`DROP COLLECTION` hoặc `DELETE` lên cluster chia sẻ. Negative test tự động nên dùng resource riêng, thao tác có thể rollback và kiểm tra identity trước.
+**Safety constraint:** T6/T7/T8 can be destructive statements if accidentally executed as admin or an overly privileged user. In this lesson, they are **design test cases**; never run `DROP INDEX`/`DROP COLLECTION` or `DELETE` against a shared cluster. Automated negative tests must use isolated resources, reversible operations, and verify identity beforehand.
 
-### 11.3. Java SDK: phép thử đọc theo key (chỉ đọc)
+### 11.3. Java SDK: Key-Based Read Smoke Test (Read-Only)
 
-Đoạn mã dưới đây giả định ứng dụng đã có `com.couchbase.client.java.Cluster cluster` do Spring Boot quản lý. Dùng **`CB_USERNAME=orders-api`** trong môi trường Enterprise/Capella phù hợp:
+The snippet below assumes the application already has a Spring Boot-managed `com.couchbase.client.java.Cluster cluster`. Use **`CB_USERNAME=orders-api`** in an appropriate Enterprise/Capella environment:
 
 ```java
 var bucket = cluster.bucket("training");
@@ -569,11 +569,11 @@ System.out.println("KV ALLOW: status=" +
     result.contentAsObject().getString("status"));
 ```
 
-Nếu document chưa có, đây là lỗi fixture, không phải authorization. Khi test RBAC, dùng ID chính xác và lập sẵn seed dưới account provisioning. **Không log đầy đủ body** nếu tài liệu thực có PII/secret.
+If the document does not exist yet, that is a fixture error, not an authorization error. When testing RBAC, use exact IDs and pre-seed under a provisioning account. **Do not log full bodies** if real documents contain PII or secrets.
 
-### 11.4. Java SDK: `SELECT` bằng user runtime
+### 11.4. Java SDK: `SELECT` Using the Runtime User
 
-Đây là snippet **độc lập với khối trước**, đặt trong method đã có `cluster`:
+This snippet is **independent of the previous block**, placed inside a method that already has `cluster`:
 
 ```java
 var result = cluster.query(
@@ -594,194 +594,194 @@ if (rows.size() != 1) {
 System.out.println("SQL++ ALLOW: " + rows.get(0).getString("docId"));
 ```
 
-`USE KEYS` giúp test **Query Service + Query Select** mà không phụ thuộc secondary index. Sau khi PASS, kiểm tra riêng `WHERE o.status = "NEW"`, chỉ mục và plan cho các repository derived queries. **Không nhầm query thành công bằng admin với query thành công bằng `orders-api`.**
+`USE KEYS` helps test **Query Service + Query Select** without depending on a secondary index. Once it passes, separately test `WHERE o.status = "NEW"`, indexes, and query plans for derived repository queries. **Do not confuse a query succeeding as admin with a query succeeding as `orders-api`.**
 
-### 11.5. Kiểm tra quyền hạn chế trên collection khác
+### 11.5. Verifying Restricted Permissions on Another Collection
 
-Chỉ dùng fixture `session::rbac-1001` đã có, chạy từ account `orders-api`:
+Use only the pre-seeded fixture `session::rbac-1001`, executed from the `orders-api` account:
 
 ```java
 var sessions = bucket.scope("commerce").collection("sessions");
 
-// EXPECTED: authorization failure, không phải trả dữ liệu.
-// Chỉ chạy trong integration test cô lập bằng orders-api.
+// EXPECTED: authorization failure, not returning data.
+// Only run in an isolated integration test using orders-api.
 sessions.get("session::rbac-1001");
 ```
 
-Vì đoạn code trên **được kỳ vọng ném exception**, đừng đặt nó như startup hook của ứng dụng production. Trong JUnit, assertion cần phân biệt lỗi **authorization** với timeout, network failure, wrong keyspace hoặc missing document; lỗi không đúng loại phải khiến test **FAIL/INCONCLUSIVE**, không được coi tất cả exception đều có nghĩa "đã DENY đúng".
+Because the code above is **expected to throw an exception**, do not place it as a production application startup hook. In JUnit, assertions must distinguish **authorization** errors from timeouts, network failures, wrong keyspaces, or missing documents; any wrong error type must make the test **FAIL/INCONCLUSIVE**, never treating every exception as "properly DENIED".
 
-### 11.6. Permission-check API và giới hạn của nó
+### 11.6. Permission-Check API and Its Limitations
 
-Với Server self-managed, REST có endpoint `POST /pools/default/checkPermissions` để kiểm tra một **permission specification** của **user đang xác thực**. Nó hữu ích khi biết chính xác cú pháp permission cần xem, nhưng không nên dùng thay cho phép thử bằng Java SDK đối với tất cả use case. Một kết quả permission `true` ở resource/cấp nào đó không chứng minh rằng phương thức Spring Data, index hoặc transaction chạy được.
+For self-managed Server, REST provides `POST /pools/default/checkPermissions` to test a **permission specification** for the **currently authenticated user**. It is useful when you know the exact permission syntax to inspect, but should not replace Java SDK tests across all use cases. A `true` permission result at a given resource/level does not prove that a Spring Data method, index, or transaction will succeed.
 
-Trên Capella, dùng API và công cụ kiểm tra credential/roles của Capella; không giả định mọi Server REST endpoint quản trị được expose giống nhau.
+On Capella, use Capella's credential/role verification APIs and tools; do not assume every Server admin REST endpoint is exposed identically.
 
-## 12. Nhận diện lỗi RBAC và lỗi không liên quan quyền
+## 12. Distinguishing RBAC Errors from Non-Permission Errors
 
-| Triệu chứng | Nguyên nhân có thể | Thao tác điều tra |
+| Symptom | Possible Cause | Investigation Step |
 | --- | --- | --- |
-| SDK báo authentication failure | Sai username/password, user bị khóa, sai authentication domain/secret chưa cập nhật | Xác minh danh tính và secret, không cấp thêm role khi chưa xác thực được. |
-| SDK KV `get` bị access denied | Thiếu `data_reader` trên collection, hoặc app trỏ nhầm scope/collection | Xem target keyspace, roles trực tiếp/via group và `get` bằng app user. |
-| KV `get` PASS nhưng `save` FAIL permission | Có Data Reader nhưng thiếu Data Writer | Bổ sung role ghi **chỉ trên collection cần thiết**. |
-| KV read/write PASS nhưng `findByStatus` 403 | Thiếu `query_select` hoặc query chạm collection khác | Kiểm tra câu SQL++ framework sinh và role Query Select cho tất cả keyspace. |
-| `SELECT` PASS nhưng SQL++ `UPSERT` FAIL | Query Select không tương đương Query Insert/Update | Cấp Query mutation roles nếu thực sự dùng SQL++ UPSERT. |
-| Runtime tạo index thất bại | Không có `query_manage_index` | Đây có thể là **đúng thiết kế**; index do provisioning job quản lý. |
-| `system:indexes` bị 403 | Thiếu quyền catalog/stats; không chứng minh index bị hỏng | Dùng user monitoring/provisioning hoặc Indexes UI theo quyền riêng. |
-| Query Workbench bị cấm nhưng SDK SELECT chạy | `query_select` không cấp sử dụng Workbench | Đây không nhất thiết là lỗi quyền truy vấn. |
-| SDK `get` trả `DocumentNotFound` | Key không tồn tại, expiry, mapping sai collection | Kiểm tra ID/TTL/collection trước; không mặc định là 403. |
-| Query báo thiếu index/không có plan | Query/Index Service, GSI chưa online, version/scan policy | Kiểm tra Indexes và `EXPLAIN`; không giải quyết bằng admin role. |
-| Kết nối timeout trước khi có 403 | DNS, firewall, TLS, alternate addresses, service đang down hoặc quá tải | Kiểm tra network/service; quyền chỉ đánh giá được khi request tới nơi. |
-| Transaction KV PASS rồi thất bại sau SQL++ | Chuyển query mode, Query roles thiếu, metadata collection chưa đủ quyền | Rà soát từng operation/collection, ATR config và version SDK. |
-| Negative test `sessions` bất ngờ ALLOW | Group role/bucket-wide role mở rộng hoặc dùng nhầm admin credential | Đọc `origins`/groups, xem đúng identity/cluster, **thu hồi quyền thừa**. |
-| Chỉ Community không chọn được `query_select` | Giới hạn edition, không phải role typo | Xem `/settings/rbac/roles`; thử Enterprise/Capella phù hợp. |
+| SDK reports authentication failure | Wrong username/password, locked user, wrong authentication domain/stale secret | Verify identity and secret; do not grant extra roles before authentication succeeds. |
+| SDK KV `get` gets access denied | Missing `data_reader` on collection, or app targets wrong scope/collection | Check target keyspace, direct/group roles, and `get` with the app user. |
+| KV `get` PASSES but `save` FAILS permission | Has Data Reader but lacks Data Writer | Add write role **only on the required collection**. |
+| KV read/write PASSES but `findByStatus` gets 403 | Missing `query_select` or query touches another collection | Inspect framework-generated SQL++ and Query Select roles across all keyspaces. |
+| `SELECT` PASSES but SQL++ `UPSERT` FAILS | Query Select is not equivalent to Query Insert/Update | Grant Query mutation roles if SQL++ UPSERT is genuinely used. |
+| Runtime index creation fails | Lacks `query_manage_index` | This may be **by design**; indexes are managed by provisioning jobs. |
+| `system:indexes` returns 403 | Missing catalog/stats role; does not mean indexes are broken | Use a monitoring/provisioning user or Indexes UI with dedicated permissions. |
+| Query Workbench denied while SDK SELECT works | `query_select` does not grant Workbench access | This is not necessarily a query permission error. |
+| SDK `get` returns `DocumentNotFound` | Key missing, expired, or mapped to wrong collection | Check ID/TTL/collection first; do not assume 403. |
+| Query reports missing index/no plan | Query/Index Service, GSI not online, version/scan policy | Check Indexes and `EXPLAIN`; do not solve with an admin role. |
+| Connection times out before 403 | DNS, firewall, TLS, alternate addresses, service down or overloaded | Check network/service; permissions are only evaluated once the request arrives. |
+| Transaction KV PASSES then fails after SQL++ | Switched to query mode, missing Query roles, insufficient permissions on metadata collection | Audit every operation/collection, ATR config, and SDK version. |
+| Negative test on `sessions` unexpectedly ALLOWS | Broad group/bucket-wide role or accidentally using admin credential | Inspect `origins`/groups, verify exact identity/cluster, **revoke excess roles**. |
+| Community cannot select `query_select` | Edition limitation, not a role typo | Check `/settings/rbac/roles`; test on an appropriate Enterprise/Capella environment. |
 
-Quy trình chẩn đoán chuẩn:
+Standard diagnostic workflow:
 
-1. **Ai?** Xác định username/credential đang chạy, cluster/endpoint và auth domain.
-2. **Đụng gì?** Đọc bucket/scope/collection, query plan hoặc statement thực tế.
-3. **Làm gì?** Phân biệt KV, SQL++ DML, index DDL, Search, Analytics hay quản trị.
-4. **Có quyền nào?** Liệt kê role trực tiếp, inherited groups và wildcard; kiểm tra edition/plan.
-5. **Phép thử đúng?** Thử allow/deny trên fixture riêng; phân loại authorization với network/index/fixture errors.
-6. **Sửa tối thiểu:** Chỉ thêm đúng role và scope cần thiết, sau đó chạy lại cả positive và negative tests.
+1. **Who?** Identify the running username/credential, cluster/endpoint, and auth domain.
+2. **Touching what?** Read the actual bucket/scope/collection, query plan, or statement.
+3. **Doing what?** Distinguish KV, SQL++ DML, index DDL, Search, Analytics, or administration.
+4. **What permissions exist?** List direct roles, inherited groups, and wildcards; check edition/plan.
+5. **Right test?** Test allow/deny on dedicated fixtures; separate authorization from network/index/fixture errors.
+6. **Minimal fix:** Add only the required role and scope, then re-run both positive and negative tests.
 
-## 13. Vòng đời vận hành tài khoản và quyền
+## 13. Account and Permission Operational Lifecycle
 
-### 13.1. Gắn danh tính với trách nhiệm
+### 13.1. Aligning Identities with Responsibilities
 
-| Account | Vòng đời | Quyền cần tránh |
+| Account | Lifecycle | Roles to Avoid |
 | --- | --- | --- |
-| `orders-api-prod` | Thường trực trong runtime, secret riêng production | Admin, manage user/index/schema, đọc toàn bucket không cần thiết. |
-| `orders-api-staging` | Runtime staging | Truy cập production; dùng chung credential với prod. |
-| `orders-migrator` | Chỉ kích hoạt trong deploy/migration window | Trở thành credential của service API. |
-| `security-provisioner` | Công cụ quản lý users/roles được ủy quyền | Chia sẻ khóa với ứng dụng nghiệp vụ. |
-| `observer` | Monitoring/operations theo scope cần thiết | Data Writer, Query mutation, Admin nếu chỉ cần thống kê. |
+| `orders-api-prod` | Persistent at runtime, dedicated production secret | Admin, user/index/schema management, unnecessary bucket-wide reads. |
+| `orders-api-staging` | Staging runtime | Production access; sharing credentials with prod. |
+| `orders-migrator` | Active only during deploy/migration windows | Becoming a service API runtime credential. |
+| `security-provisioner` | Authorized user/role management tooling | Sharing keys with business applications. |
+| `observer` | Monitoring/operations within required scope | Data Writer, Query mutation, Admin if only stats are needed. |
 
-**Tách nhiệm vụ:** Người quản lý index không cần quyền thay đổi user; người quản lý user không nhất thiết cần đọc data. Automation phải có audit trail và quyền chỉ đủ cho tập tác vụ được giao.
+**Separation of duties:** Whoever manages indexes does not need permission to alter users; whoever manages users does not necessarily need to read data. Automation must leave an audit trail and hold only enough permissions for its assigned tasks.
 
-### 13.2. Dùng group cho quyền lặp lại nhưng không làm quyền bị phình
+### 13.2. Using Groups for Repeated Permissions Without Permission Creep
 
-Group hữu ích khi nhiều service/user cần cùng một role assignment. Tuy nhiên:
+Groups are useful when multiple services/users share the same role assignment. However:
 
-- Review group membership trước khi thêm account mới.
-- Tài liệu hóa quyền **hiệu lực**, không chỉ quyền trực tiếp.
-- Hạn chế group "all-developers-admin" cho mọi môi trường.
-- Với external users và LDAP group mapping, kiểm tra ảnh hưởng của thay đổi nhóm từ hệ thống danh tính ngoài Couchbase.
-- Khi rời dự án hoặc đổi nhiệm vụ, thu hồi cả **membership** lẫn direct roles, không chỉ xóa một đường cấp quyền.
+- Review group membership before adding a new account.
+- Document **effective** permissions, not just direct permissions.
+- Avoid an "all-developers-admin" group in any environment.
+- With external users and LDAP group mapping, assess the impact of group changes coming from external identity systems.
+- When offboarding or changing duties, revoke both **membership** and direct roles, not just one grant path.
 
-### 13.3. Secret, TLS và rotation
+### 13.3. Secrets, TLS, and Rotation
 
-RBAC kiểm soát quyền **sau khi xác thực**. Nó không bảo vệ password bị lộ, thiếu TLS hay network mở rộng:
+RBAC governs permissions **after authentication**. It does not protect against leaked passwords, missing TLS, or overly open networks:
 
-- Sinh **mật khẩu mạnh, riêng từng môi trường và từng service**; lưu trong secret manager, không hardcode vào Java/YAML/CI logs.
-- Dùng TLS khi kết nối qua mạng không tin cậy; Capella dùng `couchbases://` với trust chain hợp lệ.
-- Khi nghi bị lộ secret, **xoay credential**, cập nhật các workload liên quan, theo dõi login errors và audit events; không chỉ sửa file Git rồi cho rằng secret cũ không còn tác dụng.
-- Không nhúng username/password vào connection URI, không gửi password qua chat/log và không xuất toàn bộ config của Docker Compose ra log có thể truy cập rộng.
-- Khi đổi quyền hoặc thu hồi user, cần tính tới **các kết nối SDK đã mở**, cache/chu kỳ tái xác thực và quy trình rollout. Đánh giá hiệu lực thực tế bằng test; không mặc định mọi session chấm dứt tức thời.
+- Generate **strong, per-environment and per-service passwords**; store them in a secret manager, never hardcoded in Java/YAML/CI logs.
+- Use TLS when connecting across untrusted networks; Capella uses `couchbases://` with a valid trust chain.
+- If a secret is suspected compromised, **rotate the credential**, update affected workloads, and monitor login errors and audit events; do not merely edit a Git file and assume the old secret is invalidated.
+- Never embed username/password in connection URIs, send passwords over chat/logs, or dump full Docker Compose configs into broadly readable logs.
+- When changing permissions or revoking a user, account for **already-open SDK connections**, re-authentication caches/cycles, and rollout procedures. Verify actual behavior with tests; do not assume every session terminates instantaneously.
 
-### 13.4. Audit và quyền ở production
+### 13.4. Auditing and Production Permissions
 
-Ở môi trường có hỗ trợ auditing:
+In environments supporting auditing:
 
-1. Bật/cấu hình các sự kiện security thích hợp theo policy tổ chức và edition.
-2. Ghi nhận **ai thay đổi user/role**, vào lúc nào, qua nguồn nào và lý do ticket/approval.
-3. Theo dõi đột biến số lượng 403, authentication failure, role update hoặc quyền quản trị bất ngờ được cấp.
-4. Review định kỳ quyền của user/service account, nhất là role scope/bucket rộng hoặc quyền DDL.
-5. Khi bổ sung collection/tenant mới, review xem quyền wildcard từ bucket/scope có vô tình bao phủ tài nguyên mới không.
+1. Enable/configure appropriate security events per organizational policy and edition.
+2. Record **who changed a user/role**, when, from which source, and the ticket/approval reason.
+3. Monitor spikes in 403s, authentication failures, role updates, or unexpected admin grants.
+4. Periodically review user/service account permissions, especially broad scope/bucket roles or DDL privileges.
+5. When adding a new collection/tenant, review whether wildcard roles from a bucket/scope accidentally cover the new resource.
 
-Không log raw document chứa thông tin riêng tư chỉ để điều tra RBAC. Dùng request ID, time, service identity, keyspace và mã lỗi đã redact; giữ logs theo chính sách bảo mật dữ liệu.
+Never log raw documents containing private data just to investigate RBAC. Use request IDs, timestamps, service identities, keyspaces, and redacted error codes; retain logs per data security policy.
 
-## 14. Bài tập tình huống và lời giải
+## 14. Scenario Exercises and Solutions
 
-### Bài 1 — Thiết kế quyền cho repository CRUD
+### Exercise 1 — Designing Permissions for a CRUD Repository
 
-`orders-api` thực hiện `findById`, `save`, `deleteById` và `findByStatus` trên `training.commerce.orders`. Service không dùng SQL++ DML, không tạo index, không truy cập `sessions`. Hãy chọn role cho môi trường Enterprise.
+`orders-api` executes `findById`, `save`, `deleteById`, and `findByStatus` on `training.commerce.orders`. The service uses no SQL++ DML, creates no indexes, and does not access `sessions`. Choose the roles for an Enterprise environment.
 
-**Lời giải gợi ý:** Cấp `data_reader[training:commerce:orders]`, `data_writer[training:commerce:orders]` và `query_select[training:commerce:orders]`. Không cấp `query_insert`/`query_update`/`query_delete` vì thao tác ghi hiện tại là KV; không cấp `query_manage_index` vì index đã được provisioning bởi role khác. Cần xác minh query Spring Data thực tạo có chỉ truy cập `orders` hay không.
+**Suggested solution:** Grant `data_reader[training:commerce:orders]`, `data_writer[training:commerce:orders]`, and `query_select[training:commerce:orders]`. Do not grant `query_insert`/`query_update`/`query_delete` because current writes are KV; do not grant `query_manage_index` because indexes are provisioned by another role. Verify whether the actual queries Spring Data generates access only `orders`.
 
-### Bài 2 — Vì sao Data Writer chưa đủ?
+### Exercise 2 — Why Is Data Writer Not Enough?
 
-Một người dùng có `data_writer[training:commerce:orders]`, dùng `collection.upsert` thành công nhưng lệnh SQL++ `UPSERT INTO` bị từ chối. Đây có phải bug Couchbase?
+A user has `data_writer[training:commerce:orders]`, succeeds with `collection.upsert`, yet SQL++ `UPSERT INTO` is denied. Is this a Couchbase bug?
 
-**Lời giải gợi ý:** Không. KV Data Writer không đồng nghĩa quyền SQL++ mutation. Nếu ứng dụng thật sự phải dùng SQL++ UPSERT, cần kiểm tra bộ Query Insert/Update và các quyền bổ sung do statement đòi hỏi. Nếu không cần SQL++, giữ cách ghi KV và không mở rộng quyền chỉ để làm một demo statement hoạt động.
+**Suggested solution:** No. KV Data Writer is not equivalent to SQL++ mutation permissions. If the app genuinely requires SQL++ UPSERT, verify Query Insert/Update and any extra privileges required by the statement. If not needed, keep KV writes and avoid expanding privileges just to make a demo statement work.
 
-### Bài 3 — Quyền theo scope làm rò phạm vi
+### Exercise 3 — Scope-Level Permissions Leaking Access
 
-`orders-api` có direct roles ở mức `orders` nhưng thỉnh thoảng vẫn đọc/ghi được `sessions`. REST cho thấy user thuộc group `commerce-writers`. Điều gì có thể xảy ra?
+`orders-api` has direct roles at the `orders` level yet occasionally still reads/writes `sessions`. REST shows the user belongs to the `commerce-writers` group. What could be happening?
 
-**Lời giải gợi ý:** Group có thể cấp role ở phạm vi rộng hơn, như `data_writer[training:commerce]` hoặc `data_reader[training]`. Couchbase cộng quyền trực tiếp và nhóm; thêm direct role hẹp **không triệt tiêu** quyền rộng. Kiểm tra `origins`, `groups` và role của group; bỏ quyền không cần thiết rồi chạy lại cả positive/negative tests.
+**Suggested solution:** The group may grant a broader role, such as `data_writer[training:commerce]` or `data_reader[training]`. Couchbase adds direct and group permissions together; adding a narrow direct role **does not cancel** a broad permission. Inspect `origins`, `groups`, and group roles; remove unnecessary grants and re-run both positive and negative tests.
 
-### Bài 4 — Community Edition giới hạn role
+### Exercise 4 — Community Edition Role Limitations
 
-Trong Docker Community, Web Console không có `query_select[training:commerce:orders]`. Người học định gán `admin` cho account Spring Boot để `findByStatus` chạy. Hãy đánh giá.
+In Docker Community, the Web Console lacks `query_select[training:commerce:orders]`. A learner plans to assign `admin` to the Spring Boot account so `findByStatus` runs. Evaluate this choice.
 
-**Lời giải gợi ý:** Không cấp admin cho runtime. Theo tài liệu hiện hành, Community chỉ gán `admin`, `ro_admin` và `bucket_full_access`; role sau là legacy/deprecated, cho KV ở cấp bucket nhưng không cho SQL++ SELECT. Chỉ dùng CE KV lab với account `bucket_full_access[training]` khi cần; chuyển môi trường Enterprise/Capella có quyền phù hợp để test least privilege theo collection và derived repository query.
+**Suggested solution:** Do not grant admin to runtime. Per current documentation, Community only assigns `admin`, `ro_admin`, and `bucket_full_access`; the last one is legacy/deprecated, granting bucket-level KV access but not SQL++ SELECT. Only use CE for KV labs with a `bucket_full_access[training]` account when appropriate; switch to an Enterprise/Capella environment with suitable roles to test collection-level least privilege and derived repository queries.
 
-### Bài 5 — Index online nhưng `SELECT` bị 403
+### Exercise 5 — Index Is Online Yet `SELECT` Gets 403
 
-Người quản trị đã tạo `idx_orders_status` và trạng thái index online, nhưng `orders-api` không thể chạy `findByStatus("NEW")`. Có nên cho thêm `query_manage_index`?
+An administrator created `idx_orders_status` and the index status is online, yet `orders-api` cannot run `findByStatus("NEW")`. Should `query_manage_index` be added?
 
-**Lời giải gợi ý:** Không. `query_manage_index` cho quyền quản lý DDL; ứng dụng chỉ đọc query cần **Query Select** cho đúng keyspace. Kiểm tra `query_select` trên `orders`, câu SQL++ thực sinh, các collection khác bị truy cập và môi trường/credential. Index online không cấp quyền đọc dữ liệu.
+**Suggested solution:** No. `query_manage_index` grants DDL management; an application running read queries needs **Query Select** on the exact keyspace. Check `query_select` on `orders`, the generated SQL++ statement, any other collections touched, and the environment/credentials. An online index does not grant permission to read data.
 
-### Bài 6 — Transaction fail sau SQL++
+### Exercise 6 — Transaction Fails After SQL++
 
-Một transaction đọc/ghi KV trên `orders` thành công ở bước đầu, sau `SELECT` bằng SQL++ thì một KV mutation tiếp theo thất bại authorization. Vì sao?
+A transaction reads/writes KV on `orders` successfully in its first step, then after a SQL++ `SELECT`, a subsequent KV mutation fails authorization. Why?
 
-**Lời giải gợi ý:** Khi giao dịch đã chuyển **query mode**, các thao tác tiếp theo được kiểm tra theo query permissions. Đối chiếu quyền Data và Query cho mọi collection trong transaction, cấu hình ATR metadata collection và statement thực tế; sau đó kiểm tra topology/durability nếu lỗi không phải permission. Không mở rộng role toàn cluster một cách tùy tiện.
+**Suggested solution:** Once a transaction enters **query mode**, subsequent operations are checked against query permissions. Audit both Data and Query permissions for every collection in the transaction, the ATR metadata collection configuration, and the actual statements; then check topology/durability if the error is not a permission issue. Do not broaden roles cluster-wide indiscriminately.
 
-### Bài 7 — Capella Basic hay Advanced?
+### Exercise 7 — Capella Basic or Advanced?
 
-Một service cần **chỉ SQL++ SELECT** trên `orders`, không cho KV read và không có quyền ghi. Người quản trị chọn Capella Basic Read/Write trên toàn bucket vì dễ cấu hình. Thiết kế nào phù hợp hơn?
+A service needs **SQL++ SELECT only** on `orders`, with no KV read and no write permissions. An administrator picks Capella Basic Read/Write on the entire bucket because it is easy to configure. What design is more appropriate?
 
-**Lời giải gợi ý:** Nếu plan hỗ trợ, chọn **Advanced Access Credentials** và một tập privilege/role Query Select giới hạn tại `orders`. Basic có các permission set định trước Read/Write/Read-Write nhưng không nhất thiết biểu diễn đúng yêu cầu "chỉ Query SELECT, cấm KV". Trên Capella, cần test hành vi bằng SDK và không nhầm Organization/Project role với cluster credentials.
+**Suggested solution:** If the plan supports it, choose **Advanced Access Credentials** and a Query Select role/privilege set scoped to `orders`. Basic offers predefined Read/Write/Read-Write permission sets that do not necessarily express "Query SELECT only, deny KV". On Capella, test behavior via the SDK and do not confuse Organization/Project roles with cluster credentials.
 
-### Bài 8 — Negative test được xem là PASS sai
+### Exercise 8 — Negative Test Marked as False PASS
 
-Một test dùng `orders-api` gọi `get("session::not-exist")` và nhận `DocumentNotFoundException`. Người viết test đánh dấu đã xác nhận account không được đọc `sessions`. Sai ở đâu?
+A test using `orders-api` calls `get("session::not-exist")` and receives `DocumentNotFoundException`. The test author marks it as confirming the account cannot read `sessions`. What is wrong?
 
-**Lời giải gợi ý:** Không tìm thấy document **không tương đương** bị từ chối quyền. Cần seed key tồn tại bằng account provisioning, xác minh fixture, rồi gọi bằng user bị giới hạn và kiểm tra **authorization failure** cụ thể. Timeout, wrong keyspace hoặc missing document phải được báo là lỗi test/inconclusive, không được xem là DENY thành công.
+**Suggested solution:** Not finding a document is **not equivalent** to access being denied. Seed an existing key via a provisioning account, verify the fixture exists, then call with the restricted user and assert the specific **authorization failure**. Timeouts, wrong keyspaces, or missing documents must fail or mark the test inconclusive, never count as a successful DENY.
 
-### Bài 9 — Một process, hai repository
+### Exercise 9 — One Process, Two Repositories
 
-Ứng dụng có `OrdersRepository` và `SessionsRepository` dùng chung `Cluster` với user `orders-api`. Nhóm phát triển tin rằng việc đặt hai repository ở hai package sẽ đảm bảo repository đơn hàng không thể đọc sessions. Điều đó đúng không?
+An application has `OrdersRepository` and `SessionsRepository` sharing the same `Cluster` with user `orders-api`. The team believes placing the two repositories in two separate packages ensures the orders repository cannot read sessions. Is that true?
 
-**Lời giải gợi ý:** Không. Package/class Java không phải ranh giới RBAC. Nếu cùng user và `Cluster` có quyền trên cả hai collection, các đoạn mã trong process có thể sử dụng quyền đó. Phải tách identities/service/client hoặc dùng application-level authorization phù hợp; sau đó test quyền hiệu lực của credential.
+**Suggested solution:** No. Java packages/classes are not RBAC boundaries. If the shared user and `Cluster` hold permissions on both collections, code anywhere in the process can exercise those permissions. Separate identities/services/clients or enforce appropriate application-level authorization; then test the effective permissions of each credential.
 
-## 15. Checklist rà soát bảo mật trước khi triển khai
+## 15. Pre-Deployment Security Review Checklist
 
-### Kiểm tra tài nguyên và role
+### Resource and Role Checks
 
-- [ ] Đã ghi nhận Server version, edition/Capella plan và tập role thực sự được hỗ trợ.
-- [ ] Bucket, scope, collection của ứng dụng được xác định rõ; không còn đường truy cập vô tình tới `_default`.
-- [ ] Mỗi operation được phân loại **KV**, **SQL++**, **index DDL**, **schema provisioning** hoặc dịch vụ khác.
-- [ ] Role Data Reader/Writer không bị coi là quyền SQL++ Query; Query Select không bị coi là KV Reader.
-- [ ] User chỉ có role trên đúng collection khi có thể; các lựa chọn All/Wildcard đã được review.
-- [ ] Đã kiểm tra cả role **trực tiếp**, **group-inherited** và external groups.
-- [ ] Quyền quản lý bucket/scope/index/user tách khỏi tài khoản runtime.
-- [ ] Tài khoản `orders-api` không có `admin`/`bucket_admin`/`query_manage_index`/`scope_admin` khi không có nhu cầu.
-- [ ] Quyền Search/Analytics/DCP/Query CURL Access không được cấp mặc định cho ứng dụng CRUD.
-- [ ] Nếu có transaction, đã kiểm tra Query mode và RBAC trên toàn bộ collection, bao gồm ATR metadata collection thực tế.
+- [ ] Documented Server version, edition/Capella plan, and the set of roles actually supported.
+- [ ] Application bucket, scope, and collection are clearly defined; no accidental fallback paths to `_default`.
+- [ ] Every operation is classified as **KV**, **SQL++**, **index DDL**, **schema provisioning**, or another service.
+- [ ] Data Reader/Writer roles are not treated as SQL++ Query permissions; Query Select is not treated as KV Reader.
+- [ ] Users have collection-scoped roles wherever possible; All/Wildcard selections have been reviewed.
+- [ ] Checked **direct**, **group-inherited**, and external group roles.
+- [ ] Bucket/scope/index/user management privileges are separated from runtime accounts.
+- [ ] The `orders-api` account has no `admin`/`bucket_admin`/`query_manage_index`/`scope_admin` unless genuinely required.
+- [ ] Search/Analytics/DCP/Query CURL Access permissions are not granted by default to CRUD apps.
+- [ ] If transactions are used, verified Query mode and RBAC across all collections, including the actual ATR metadata collection.
 
-### Kiểm tra tài khoản và môi trường
+### Account and Environment Checks
 
-- [ ] **Local**, **staging**, **production** dùng credentials khác nhau và secret được quản lý ngoài Git.
-- [ ] Community lab không bị dùng làm bằng chứng phân quyền collection-level của Enterprise.
-- [ ] Capella dùng Cluster Access Credentials; Basic/Advanced được lựa chọn đúng mục đích/plan.
-- [ ] Capella hoặc kết nối từ xa dùng TLS, DNS, IP allowlist/network policy hợp lệ.
-- [ ] Account runtime không sử dụng `Administrator` hoặc tài khoản đăng nhập Capella Console.
-- [ ] Có quy trình credential rotation, khóa/thu hồi user và kiểm tra ảnh hưởng tới application connection pool.
-- [ ] Đã bật giám sát/audit cần thiết cho thay đổi role và các sự kiện từ chối quyền.
+- [ ] **Local**, **staging**, and **production** use distinct credentials, with secrets managed outside Git.
+- [ ] Community labs are not used as evidence of Enterprise collection-level authorization.
+- [ ] Capella uses Cluster Access Credentials; Basic/Advanced is chosen per requirements and plan.
+- [ ] Capella or remote connections use valid TLS, DNS, and IP allowlist/network policies.
+- [ ] Runtime accounts never use `Administrator` or Capella Console login accounts.
+- [ ] Credential rotation, user locking/revocation, and connection-pool impact are defined and tested.
+- [ ] Necessary monitoring/auditing is enabled for role changes and permission denial events.
 
-### Kiểm thử khả năng và ranh giới
+### Capability and Boundary Testing
 
-- [ ] **Positive tests**: KV GET/write và SQL++ SELECT trên collection được phép thành công.
-- [ ] **Negative tests**: không đọc/ghi collection bị cấm, không chạy Query DML/index DDL/manage users ngoài vai trò.
-- [ ] Negative tests kiểm tra đúng **authorization failure**, không nhầm thành document missing/timeout.
-- [ ] Index đúng đã online cho query theo thuộc tính; runtime không cần quyền tạo/drop index.
-- [ ] Kết quả quyền được ghi nhận theo danh tính, thời gian, cluster và resource nhưng **không chứa mật khẩu hoặc dữ liệu nhạy cảm**.
+- [ ] **Positive tests:** KV GET/write and SQL++ SELECT on allowed collections succeed.
+- [ ] **Negative tests:** reading/writing forbidden collections, Query DML, index DDL, and user management outside role scope fail.
+- [ ] Negative tests assert the exact **authorization failure**, not mistaking missing documents or timeouts for denials.
+- [ ] Appropriate indexes are online for attribute queries; runtime needs no permission to create/drop indexes.
+- [ ] Permission test results are recorded by identity, timestamp, cluster, and resource **without containing passwords or sensitive data**.
 
-**Tiêu chí nghiệm thu:** Nhóm phát triển có thể mô tả **mỗi tài khoản được truy cập collection nào, qua API nào, để làm gì** và chứng minh cả những thao tác **không được phép** bằng phép thử. Nếu chỉ có một kết quả `SELECT` thành công với tài khoản admin thì chưa hoàn thành bài RBAC.
+**Acceptance criteria:** The team can state **which collection each account can access, via which API, and for what purpose**, and prove which operations are **disallowed** through tests. A single successful `SELECT` run under an admin account does not complete the RBAC task.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
 1. [Couchbase Server — Roles and Privileges](https://docs.couchbase.com/server/current/learn/security/roles.html).
 2. [Couchbase Server — Authentication Overview](https://docs.couchbase.com/server/current/learn/security/authentication-overview.html).
@@ -790,7 +790,7 @@ Một test dùng `orders-api` gọi `get("session::not-exist")` và nhận `Docu
 5. [Couchbase Server — Manage Users, Groups and Roles](https://docs.couchbase.com/server/current/manage/manage-security/manage-users-and-roles.html).
 6. [Couchbase Server — RBAC REST API](https://docs.couchbase.com/server/current/rest-api/rbac.html).
 7. [Couchbase Server — Authorization API](https://docs.couchbase.com/server/current/rest-api/rest-authorization.html).
-8. [Couchbase Server — Transactions: Permissions và Custom Metadata Collections](https://docs.couchbase.com/server/current/learn/data/transactions.html).
+8. [Couchbase Server — Transactions: Permissions and Custom Metadata Collections](https://docs.couchbase.com/server/current/learn/data/transactions.html).
 9. [Couchbase Capella — Cluster Access](https://docs.couchbase.com/cloud/clusters/cluster-rbac.html).
 10. [Couchbase Capella — Manage Cluster Access Credentials](https://docs.couchbase.com/cloud/clusters/manage-database-users.html).
 11. [Couchbase Capella — Connect to Your Cluster](https://docs.couchbase.com/cloud/get-started/connect.html).
@@ -798,4 +798,4 @@ Một test dùng `orders-api` gọi `get("session::not-exist")` và nhận `Docu
 13. [Spring Data Couchbase — Collection Support](https://docs.spring.io/spring-data/couchbase/reference/couchbase/collections.html).
 14. [Couchbase Java SDK — Managing Connections](https://docs.couchbase.com/java-sdk/current/howtos/managing-connections.html).
 
-**Kết luận:** RBAC trong Couchbase cần được thiết kế theo **tài khoản + loại thao tác + tài nguyên cụ thể**. Trong Spring Data Couchbase, phân biệt quyền **KV**, **SQL++**, **Index/Schema** là điều kiện để áp dụng least privilege hiệu quả. Chọn đúng role theo Server edition/Capella plan, tách tài khoản ứng dụng với tài khoản provisioning, và kiểm thử cả **ALLOW/DENY** sẽ giúp bảo vệ các luồng document mapping, repository, `CouchbaseTemplate`, TTL/CAS, giao dịch và reactive API mà không đánh đổi an toàn để lấy sự tiện lợi.
+**Conclusion:** RBAC in Couchbase must be designed around **account + operation type + specific resource**. In Spring Data Couchbase, distinguishing **KV**, **SQL++**, and **Index/Schema** permissions is essential to applying least privilege effectively. Choosing the right roles for your Server edition/Capella plan, separating application accounts from provisioning accounts, and testing both **ALLOW/DENY** protects document mapping, repositories, `CouchbaseTemplate`, TTL/CAS, transactions, and reactive APIs without trading security for convenience.

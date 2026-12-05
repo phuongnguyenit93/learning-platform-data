@@ -1,28 +1,28 @@
-# Link cho sorting
+# Links for Sorting
 
-Khi một REST API trả về collection, client thường cần xem dữ liệu theo nhiều thứ tự khác nhau: đơn hàng mới nhất trước, tổng tiền tăng dần hoặc khách hàng theo tên. Query parameter như `sort=createdAt,desc` cho server biết thứ tự mong muốn. Với hypermedia, server có thể công bố các link để client khám phá những cách sắp xếp được hỗ trợ và theo link tương ứng.
+When a REST API returns a collection, clients often need to view the data in different orders: newest orders first, ascending total amount, or customers by name. Query parameters such as `sort=createdAt,desc` tell the server the desired order. With hypermedia, the server can publish links so clients can discover the supported sort options and follow the corresponding links.
 
-Spring Data cung cấp `Sort` và `Pageable` để nhận tiêu chí sắp xếp từ request. Khi tích hợp Spring HATEOAS, các resolver HATEOAS-aware đưa tiêu chí sort vào URI được tạo từ controller method. Với collection phân trang, `PagedResourcesAssembler` tạo link điều hướng và giữ trạng thái sort hiện tại. Bài học này trình bày cách tạo link cho sorting, kết hợp với phân trang và kiểm soát các tiêu chí được phép.
+Spring Data provides `Sort` and `Pageable` to receive sorting criteria from requests. When integrated with Spring HATEOAS, HATEOAS-aware resolvers include sort criteria in URIs built from controller methods. For paginated collections, `PagedResourcesAssembler` builds navigation links while preserving the current sort state. This lesson explains how to create links for sorting, combine them with pagination, and control the allowed criteria.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích cú pháp sort trong query parameter.
-- Nhận `Sort` hoặc `Pageable` trong controller Spring MVC.
-- Tạo link có query parameter sort bằng `WebMvcLinkBuilder`.
-- Công bố các link cho lựa chọn sắp xếp phổ biến.
-- Dùng `PagedResourcesAssembler` để tạo link phân trang giữ sort.
-- Cấu hình sort mặc định bằng `@SortDefault` và `@PageableDefault`.
-- Kiểm soát thuộc tính được phép sort và kiểm thử link trong HAL.
+- Explain the sort syntax in query parameters.
+- Receive `Sort` or `Pageable` in a Spring MVC controller.
+- Create links with sort query parameters using `WebMvcLinkBuilder`.
+- Expose links for common sort options.
+- Use `PagedResourcesAssembler` to build pagination links that preserve sorting.
+- Configure default sorting using `@SortDefault` and `@PageableDefault`.
+- Restrict allowed sort properties and test links in HAL.
 
-## Vì sao cần link cho sorting?
+## Why Do We Need Links for Sorting?
 
-Một collection có thể có nhiều cách xem. Nếu client tự ghép query string, client phải biết trước tên tham số, cú pháp sort và các thuộc tính server chấp nhận. Khi server thay đổi mapping hoặc giới hạn lựa chọn, client tự xây URI có thể bị ảnh hưởng.
+A collection can have multiple views. If clients construct query strings manually, they must know the parameter names, sort syntax, and accepted properties in advance. When the server changes mappings or restricts options, clients building URIs manually can break.
 
-Hypermedia cho phép server công bố các link đại diện cho những cách xem collection. Client theo link để lấy representation tương ứng mà không phải tự đoán cấu trúc URI.
+Hypermedia allows the server to expose links representing views of a collection. Clients follow a link to retrieve the corresponding representation without guessing the URI structure.
 
-Ví dụ response HAL có thể công bố:
+For example, a HAL response might expose:
 
 ```json
 {
@@ -40,45 +40,45 @@ Ví dụ response HAL có thể công bố:
 }
 ```
 
-`newest` và `lowestTotal` là relation do API định nghĩa để công bố các lựa chọn sắp xếp. Tên relation cần ổn định và được mô tả trong hợp đồng API. Client chỉ cần theo link tương ứng để nhận collection đã được sắp xếp.
+`newest` and `lowestTotal` are API-defined link relations that advertise sort options. Relation names should be stable and documented in the API contract. Clients simply follow the corresponding link to receive the sorted collection.
 
-## Cú pháp sort của Spring Data
+## Spring Data Sort Syntax
 
-Spring Data Web mặc định nhận tham số `sort` theo dạng:
+Spring Data Web receives the `sort` parameter by default in the form:
 
 ```http
 GET /orders?sort=createdAt,desc
 ```
 
-Trong đó `createdAt` là thuộc tính dùng để sắp xếp và `desc` là chiều giảm dần. Nếu không chỉ định chiều, mặc định là tăng dần.
+Here, `createdAt` is the property to sort by and `desc` is descending order. If no direction is specified, the default is ascending.
 
-Có thể gửi nhiều tham số `sort` để sắp xếp theo nhiều thuộc tính:
+Multiple `sort` parameters can be sent to sort by multiple properties:
 
 ```http
 GET /orders?sort=status,asc&sort=createdAt,desc
 ```
 
-Ví dụ trên sắp xếp theo `status` tăng dần trước, sau đó theo `createdAt` giảm dần cho các đơn hàng có cùng trạng thái.
+The example above sorts by `status` ascending first, and then by `createdAt` descending for orders with the same status.
 
-Khi kết hợp phân trang, các tham số mặc định là:
+When combined with pagination, the default parameters are:
 
-| Tham số | Ý nghĩa | Mặc định |
+| Parameter | Meaning | Default |
 |---|---|---|
-| `page` | Số trang, bắt đầu từ 0 | `0` |
-| `size` | Số phần tử mỗi trang | `20` |
-| `sort` | Một hoặc nhiều tiêu chí sắp xếp | Không sort nếu không cấu hình mặc định |
+| `page` | Page number, zero-based | `0` |
+| `size` | Number of items per page | `20` |
+| `sort` | One or more sort criteria | No sort unless a default is configured |
 
-Ví dụ:
+Example:
 
 ```http
 GET /orders?page=0&size=20&sort=createdAt,desc&sort=total,asc
 ```
 
-Ứng dụng có thể đổi tên tham số, prefix, delimiter hoặc giới hạn kích thước trang thông qua cấu hình resolver. Vì vậy, client nên dùng link server công bố thay vì giả định các tên mặc định luôn tồn tại.
+Applications can customize parameter names, prefixes, delimiters, or page size limits through resolver configuration. Therefore, clients should use links published by the server rather than assuming default names always apply.
 
-## Nhận Sort trong controller
+## Receiving Sort in a Controller
 
-Spring Data Web đăng ký `SortHandlerMethodArgumentResolver` để chuyển query parameter thành đối tượng `Sort`. Controller có thể nhận `Sort` trực tiếp:
+Spring Data Web registers `SortHandlerMethodArgumentResolver` to convert query parameters into a `Sort` object. A controller can accept `Sort` directly:
 
 ```java
 import java.util.List;
@@ -104,9 +104,9 @@ class OrderController {
 }
 ```
 
-Giả sử `OrderRepository` là repository Spring Data hỗ trợ `findAll(Sort)`. Khi client gửi `GET /orders?sort=createdAt,desc`, Spring MVC chuyển query thành `Sort` và truyền vào controller.
+Assume `OrderRepository` is a Spring Data repository supporting `findAll(Sort)`. When a client sends `GET /orders?sort=createdAt,desc`, Spring MVC resolves the query into a `Sort` instance and passes it to the controller.
 
-Với Spring Data JPA, có thể kế thừa `JpaRepository` để nhận sẵn các phương thức tìm kiếm theo `Sort` và `Pageable`:
+With Spring Data JPA, you can extend `JpaRepository` to inherit query methods accepting `Sort` and `Pageable`:
 
 ```java
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -115,18 +115,18 @@ interface OrderRepository extends JpaRepository<Order, Long> {
 }
 ```
 
-Nếu endpoint chỉ cần sắp xếp mà không cần phân trang, nhận `Sort` trực tiếp là đủ. Nếu cần giới hạn số phần tử và điều hướng qua các trang, dùng `Pageable`.
+If an endpoint only needs sorting without pagination, accepting `Sort` directly is sufficient. If you need to limit item counts and navigate across pages, use `Pageable`.
 
-## Tạo link sort bằng WebMvcLinkBuilder
+## Creating Sort Links with WebMvcLinkBuilder
 
-Khi Spring Data Web được tích hợp với Spring HATEOAS, các resolver HATEOAS-aware có thể tham gia vào quá trình xây URI:
+When Spring Data Web is integrated with Spring HATEOAS, HATEOAS-aware resolvers can participate in URI construction:
 
-- `HateoasSortHandlerMethodArgumentResolver` mở rộng resolver sort và triển khai `UriComponentsContributor`.
-- `HateoasPageableHandlerMethodArgumentResolver` mở rộng resolver phân trang và cũng triển khai `UriComponentsContributor`.
+- `HateoasSortHandlerMethodArgumentResolver` extends the sort resolver and implements `UriComponentsContributor`.
+- `HateoasPageableHandlerMethodArgumentResolver` extends the pagination resolver and also implements `UriComponentsContributor`.
 
-Khi `WebMvcLinkBuilder` tạo link tới controller method có tham số `Sort` hoặc `Pageable`, resolver có thể bổ sung query parameter tương ứng. Bạn không cần tự nối chuỗi query string.
+When `WebMvcLinkBuilder` creates a link to a controller method that takes a `Sort` or `Pageable` parameter, the resolver can append the corresponding query parameters. You do not need to concatenate query strings manually.
 
-Ví dụ controller công bố hai link sắp xếp phổ biến:
+Example controller exposing two common sort links:
 
 ```java
 import java.util.List;
@@ -170,16 +170,16 @@ class OrderController {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-1. `all(Sort sort)` cho phép Spring Data phân tích tham số sort từ request.
-2. `methodOn(OrderController.class).all(sort)` tạo proxy invocation để Spring HATEOAS đọc mapping và tham số của handler method.
-3. Resolver HATEOAS-aware tham gia tạo URI có query parameter sort.
-4. Link `newest` và `lowestTotal` được tạo từ các đối tượng `Sort` cụ thể, nên trỏ tới hai cách xem collection khác nhau.
+1. `all(Sort sort)` lets Spring Data parse the sort parameter from the request.
+2. `methodOn(OrderController.class).all(sort)` creates a proxy invocation so Spring HATEOAS can inspect the handler method's mapping and arguments.
+3. The HATEOAS-aware resolver participates in building a URI with the sort query parameter.
+4. The `newest` and `lowestTotal` links are built from specific `Sort` objects, so they point to two different collection views.
 
-`methodOn()` không thực thi phương thức controller và không gọi repository. Nó ghi nhận lời gọi trên proxy để link builder phân tích mapping. Các tham số được resolver hỗ trợ như `Sort` hoặc `Pageable` có thể được dùng để bổ sung URI; không nên giả định mọi tham số method đều tự động trở thành query parameter.
+`methodOn()` does not execute the controller method and does not call the repository. It records the call on a proxy so the link builder can analyze the mapping. Parameters supported by resolvers, such as `Sort` or `Pageable`, can be used to populate the URI; do not assume every method parameter automatically becomes a query parameter.
 
-Response HAL có thể chứa các link tương tự:
+The HAL response may contain links similar to:
 
 ```json
 {
@@ -202,11 +202,11 @@ Response HAL có thể chứa các link tương tự:
 }
 ```
 
-Tên relation collection `orders` trong ví dụ phụ thuộc relation provider hoặc `@Relation` trên kiểu representation. URI minh họa được rút gọn để tập trung vào tham số sort.
+The collection relation name `orders` in the example depends on the relation provider or `@Relation` on the representation type. The illustrated URIs are shortened to focus on the sort parameters.
 
-## Link template cho sort
+## Link Templates for Sorting
 
-Khi muốn client tự chọn tiêu chí sort trong một tập giá trị được server hỗ trợ, API có thể công bố link dạng URI template:
+When you want clients to choose sort criteria from a server-supported set, the API can advertise a link as a URI template:
 
 ```json
 {
@@ -220,26 +220,26 @@ Khi muốn client tự chọn tiêu chí sort trong một tập giá trị đư�
 }
 ```
 
-Client mở rộng biến `sort` với giá trị theo cú pháp API, ví dụ `createdAt,desc`. URI template cho biết tham số cần truyền và vị trí của nó.
+Clients expand the `sort` variable with a value matching the API syntax, such as `createdAt,desc`. The URI template indicates the required parameter and its position.
 
-`HateoasSortHandlerMethodArgumentResolver` có phương thức tạo template variables cho tham số sort. Khi dùng tích hợp HATEOAS-aware, link builder có thể tạo URI template dựa trên chữ ký controller method có tham số `Sort`. Đây là lựa chọn phù hợp khi muốn cho client chọn sort động.
+`HateoasSortHandlerMethodArgumentResolver` has a method to generate template variables for the sort parameter. With HATEOAS-aware integration, the link builder can produce a URI template based on a controller method signature that accepts `Sort`. This is suitable when allowing clients to pick sorting dynamically.
 
-Với một handler method nhận `Sort`, có thể tạo link template bằng cách truyền placeholder `null` cho tham số đó:
+For a handler method accepting `Sort`, you can generate a template link by passing a `null` placeholder for that parameter:
 
 ~~~java
 Link sortTemplate = linkTo(methodOn(OrderController.class).all(null))
     .withRel("sort");
 ~~~
 
-Ở đây `null` chỉ được dùng để chọn phương thức và yêu cầu resolver mô tả biến sort. Nó không phải giá trị sort mặc định và không thực thi handler method.
+Here `null` is only used to select the method and ask the resolver to describe the sort variable. It is not a default sort value and does not execute the handler method.
 
-URI template chỉ mô tả biến và cấu trúc URI. Nó không tự công bố danh sách thuộc tính hợp lệ, chiều sort được hỗ trợ hay cách sắp xếp mặc định. Nếu API chỉ cho phép một số lựa chọn, hãy công bố các link cụ thể như `newest` và `lowestTotal`, hoặc mô tả tập lựa chọn trong profile/tài liệu API.
+A URI template only describes variables and URI structure. It does not advertise the list of valid properties, supported sort directions, or the default sort order. If the API only allows a few choices, expose concrete links like `newest` and `lowestTotal`, or describe the allowed choices in a profile or API documentation.
 
-## Link sort kết hợp với phân trang
+## Sort Links Combined with Pagination
 
-Trong nhiều API, sorting và pagination đi cùng nhau. Client chọn thứ tự sắp xếp rồi duyệt các trang của cùng một collection. Nếu link `next` làm mất tham số sort, trang tiếp theo có thể trả kết quả theo thứ tự mặc định và làm trải nghiệm client không nhất quán.
+In many APIs, sorting and pagination go together. Clients choose a sort order and then browse through pages of the same collection. If the `next` link drops the sort parameter, the next page may return results in the default order and create an inconsistent client experience.
 
-Spring Data cung cấp `Pageable` để mang đồng thời page, size và sort:
+Spring Data provides `Pageable` to carry page, size, and sort together:
 
 ```java
 Pageable pageable = PageRequest.of(
@@ -249,7 +249,7 @@ Pageable pageable = PageRequest.of(
 );
 ```
 
-Controller nhận `Pageable` và truyền cho repository:
+The controller receives `Pageable` and passes it to the repository:
 
 ```java
 import org.springframework.data.domain.Page;
@@ -269,17 +269,17 @@ Page<Order> all(
 }
 ```
 
-Client có thể thay đổi sort bằng query parameter:
+Clients can change the sort via query parameters:
 
 ```http
 GET /orders?page=0&size=20&sort=total,asc
 ```
 
-`Pageable` được tạo từ request sẽ chứa cả vị trí trang, kích thước và thứ tự sắp xếp. Khi chuyển sang trang tiếp theo, các giá trị này cần được giữ nhất quán.
+The `Pageable` created from the request contains the page position, size, and sort order. When moving to the next page, these values must remain consistent.
 
-## Tạo link phân trang giữ sort bằng PagedResourcesAssembler
+## Creating Pagination Links That Preserve Sort with PagedResourcesAssembler
 
-Spring HATEOAS tích hợp với Spring Data qua `PagedResourcesAssembler`. Assembler chuyển `Page<T>` thành `PagedModel<EntityModel<T>>`, thêm metadata trang và link điều hướng như `prev` hoặc `next` tùy trạng thái trang.
+Spring HATEOAS integrates with Spring Data via `PagedResourcesAssembler`. The assembler converts a `Page<T>` into a `PagedModel<EntityModel<T>>`, adding page metadata and navigation links such as `prev` or `next` depending on the page state.
 
 ```java
 import org.springframework.data.domain.Page;
@@ -312,34 +312,34 @@ class OrderController {
 }
 ```
 
-`PagedResourcesAssembler.toModel(page)` thực hiện:
+`PagedResourcesAssembler.toModel(page)` performs the following:
 
-- Bọc từng phần tử trong `EntityModel`.
-- Gắn metadata như kích thước trang, tổng số phần tử, tổng số trang và số trang hiện tại.
-- Tạo link `prev` và `next` khi trang có trang trước hoặc trang sau.
-- Dùng cấu hình của `PageableHandlerMethodArgumentResolver` để tạo tham số điều hướng tương thích với controller.
+- Wraps each item in an `EntityModel`.
+- Attaches metadata such as page size, total elements, total pages, and current page number.
+- Generates `prev` and `next` links when there is a previous or next page.
+- Uses the `PageableHandlerMethodArgumentResolver` configuration to create navigation parameters compatible with the controller.
 
-Vì `Pageable` chứa `Sort`, các link điều hướng được tạo theo cấu hình resolver và giữ tham số sort của request hiện tại. Ví dụ, nếu client gọi:
+Because `Pageable` contains `Sort`, the generated navigation links follow the resolver configuration and preserve the sort parameters of the current request. For example, if a client calls:
 
 ```http
 GET /orders?page=0&size=20&sort=createdAt,desc&sort=total,asc
 ```
 
-link `next` có thể trỏ tới:
+the `next` link may point to:
 
 ```text
 /orders?page=1&size=20&sort=createdAt,desc&sort=total,asc
 ```
 
-Các giá trị thực tế tuân theo cấu hình resolver của ứng dụng, bao gồm tên tham số, prefix, delimiter và cách đánh số trang. Không nên tự tạo link `next` bằng cách chỉ tăng `page` rồi bỏ các tham số còn lại.
+The actual values follow the application's resolver configuration, including parameter names, prefixes, delimiters, and page numbering. Do not build `next` links manually by only incrementing `page` and dropping the remaining parameters.
 
-`PagedResourcesAssembler` tự tạo link phân trang, nhưng không tự quyết định mọi lựa chọn sort mà API nên công bố. Nếu muốn có các link preset như `newest` hoặc `lowestTotal`, hãy bổ sung chúng vào model theo hợp đồng của endpoint.
+`PagedResourcesAssembler` generates pagination links automatically, but it does not decide which sort options the API should advertise. If you want preset links like `newest` or `lowestTotal`, add them to the model according to your endpoint contract.
 
-Khi response được serialize bằng HAL, các link và metadata của `PagedModel` được biểu diễn theo media type mà client yêu cầu, ví dụ `application/hal+json`.
+When the response is serialized as HAL, the links and metadata of `PagedModel` are represented according to the media type requested by the client, such as `application/hal+json`.
 
-## Cấu hình Spring Data Web và HATEOAS
+## Configuring Spring Data Web and HATEOAS
 
-Trong ứng dụng Spring Boot có Spring Data và Spring HATEOAS, auto-configuration thường đăng ký các thành phần tích hợp cần thiết. Với cấu hình Spring MVC tự quản lý, có thể bật Spring Data Web support:
+In a Spring Boot application with Spring Data and Spring HATEOAS, auto-configuration usually registers the necessary integration components. With manually managed Spring MVC configuration, you can enable Spring Data Web support:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -351,17 +351,17 @@ class DataWebConfiguration {
 }
 ```
 
-Khi Spring HATEOAS có trên classpath, `@EnableSpringDataWebSupport` đăng ký các thành phần HATEOAS-aware thay cho resolver cơ bản, bao gồm:
+When Spring HATEOAS is on the classpath, `@EnableSpringDataWebSupport` registers HATEOAS-aware components instead of the basic resolvers, including:
 
-- `HateoasSortHandlerMethodArgumentResolver` để nhận và tạo URI có tham số sort.
-- `HateoasPageableHandlerMethodArgumentResolver` để nhận và tạo URI có tham số phân trang.
-- `PagedResourcesAssembler` để chuyển `Page` thành `PagedModel`.
+- `HateoasSortHandlerMethodArgumentResolver` to resolve and build URIs with sort parameters.
+- `HateoasPageableHandlerMethodArgumentResolver` to resolve and build URIs with pagination parameters.
+- `PagedResourcesAssembler` to convert a `Page` into a `PagedModel`.
 
-Không cần tự tạo các resolver này nếu cấu hình Spring Data Web đã đăng ký chúng. Khi thay đổi tên tham số hoặc delimiter, hãy tùy chỉnh resolver bằng các extension point Spring Data cung cấp và kiểm thử lại các link được tạo.
+You do not need to instantiate these resolvers manually if Spring Data Web configuration already registers them. When changing parameter names or delimiters, customize the resolver through the extension points provided by Spring Data and re-test the generated links.
 
-## Giá trị sort mặc định
+## Default Sort Values
 
-Không phải request nào cũng cần chỉ định sort. Có thể đặt thứ tự mặc định bằng `@SortDefault` cho tham số `Sort`:
+Not every request needs to specify a sort order. You can set a default order using `@SortDefault` on a `Sort` parameter:
 
 ```java
 import org.springframework.data.domain.Sort;
@@ -373,11 +373,11 @@ CollectionModel<Order> all(
             sort = "createdAt",
             direction = Sort.Direction.DESC
         ) Sort sort) {
-    // Truy vấn và tạo representation.
+    // Query and build the representation.
 }
 ```
 
-Nếu controller nhận `Pageable`, dùng `@PageableDefault`:
+If the controller accepts `Pageable`, use `@PageableDefault`:
 
 ```java
 @GetMapping
@@ -392,13 +392,13 @@ PagedModel<EntityModel<Order>> all(
 }
 ```
 
-Giá trị mặc định được dùng khi client không gửi tham số tương ứng. Khi client gửi `sort` rõ ràng, resolver tạo `Sort` theo lựa chọn của client. Hãy công bố sort mặc định trong tài liệu API nếu nó ảnh hưởng đến cách client diễn giải kết quả.
+Default values are used when the client omits the corresponding parameter. When the client sends `sort` explicitly, the resolver creates `Sort` according to the client's choice. Document the default sort in your API documentation if it affects how clients interpret results.
 
-## Cho phép sort an toàn
+## Allowing Safe Sorting
 
-Không nên chuyển mọi chuỗi `sort` từ client thẳng vào truy vấn mà không kiểm tra. Spring Data mô tả `Sort.Order` bằng tên property; resolver không tự xác minh tên đó có nằm trong danh sách thuộc tính API cho phép hay không. Ứng dụng cần kiểm tra để tránh lộ trường nội bộ hoặc cho phép truy vấn sort quá tốn kém.
+You should not pass every `sort` string from clients directly into a query without validation. Spring Data describes `Sort.Order` by property name; the resolver does not automatically verify whether that name is on the API's allowed property list. Applications must validate it to avoid exposing internal fields or allowing expensive sort queries.
 
-Ví dụ allow-list:
+Allow-list example:
 
 ```java
 import java.util.Set;
@@ -422,9 +422,9 @@ class OrderSortPolicy {
 }
 ```
 
-Trong ứng dụng thực tế, chuyển lỗi này thành response HTTP phù hợp, chẳng hạn `400 Bad Request`, bằng exception handler. Có thể dùng enum hoặc mapping từ tên public của API sang property truy vấn nội bộ nếu không muốn công bố tên entity.
+In a real application, translate this error into an appropriate HTTP response, such as `400 Bad Request`, using an exception handler. You can use an enum or a mapping from public API names to internal query properties if you do not want to expose entity field names.
 
-Khi dùng pagination theo offset, nên có tiêu chí sort ổn định. Nếu nhiều bản ghi có cùng `createdAt`, hãy thêm một khóa phụ duy nhất như `id`:
+When using offset pagination, you should have a stable sort order. If multiple records share the same `createdAt`, add a unique tie-breaker key such as `id`:
 
 ```java
 Sort stableSort = Sort.by(
@@ -433,11 +433,11 @@ Sort stableSort = Sort.by(
 );
 ```
 
-Sort ổn định giúp giảm việc bản ghi đổi vị trí giữa các trang khi có giá trị sort trùng nhau. Với dữ liệu thay đổi liên tục, offset pagination vẫn có thể dịch chuyển kết quả giữa các request; cân nhắc cursor/keyset pagination nếu yêu cầu nhất quán cao.
+Stable sorting helps reduce items shifting positions across pages when sort values collide. With continuously changing data, offset pagination can still shift results between requests; consider cursor/keyset pagination if high consistency is required.
 
-## Kiểm thử link sort bằng MockMvc
+## Testing Sort Links with MockMvc
 
-Kiểm thử cần xác nhận link được tạo có relation đúng và URI chứa tham số sort mong muốn. Ví dụ dưới đây kiểm tra hai link preset:
+Tests should verify that generated links have the expected relations and that URIs contain the intended sort parameters. The example below checks two preset links:
 
 ```java
 import static org.mockito.BDDMockito.given;
@@ -476,9 +476,9 @@ class OrderSortingLinksTest {
 }
 ```
 
-Đây là khung test cho controller dùng `Sort` và trả `CollectionModel` như ví dụ trước. Trong test thực tế, khai báo mock và kiểu model theo repository/controller của dự án. Có thể kiểm tra thêm giá trị href sau khi parse URI để xác nhận tham số `sort` và chiều sort, tránh phụ thuộc cách dấu phẩy được percent-encode.
+This is a test skeleton for a controller using `Sort` and returning `CollectionModel` as in the earlier example. In real tests, declare mocks and model types according to your project's repository and controller. You can also parse the URI to inspect the href value and verify the `sort` parameter and direction, avoiding fragility around how commas are percent-encoded.
 
-Với endpoint phân trang, kiểm thử request có nhiều tiêu chí sort và xác nhận link `next` vẫn chứa tất cả tiêu chí đó:
+For paginated endpoints, test a request with multiple sort criteria and verify that the `next` link still contains all of them:
 
 ```java
 mockMvc.perform(get("/orders")
@@ -490,26 +490,26 @@ mockMvc.perform(get("/orders")
     .andExpect(jsonPath("$._links.next.href").exists());
 ```
 
-Sau khi lấy href của `next`, phân tích query string để xác nhận `page` tăng lên, `size` được giữ và các giá trị `sort` không bị mất. Cũng nên kiểm thử trang đầu không có `prev`, trang cuối không có `next`, và request sort không hợp lệ bị từ chối.
+After extracting the `next` href, parse the query string to confirm that `page` is incremented, `size` is preserved, and the `sort` values are not lost. You should also test that the first page has no `prev` link, the last page has no `next` link, and invalid sort requests are rejected.
 
-## Lỗi thường gặp
+## Common Pitfalls
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Pitfall | Consequence | How to Fix |
 |---|---|---|
-| Tự nối chuỗi `?sort=...` vào URI controller | Link dễ sai khi mapping hoặc tên tham số thay đổi | Dùng `WebMvcLinkBuilder` và resolver HATEOAS-aware |
-| Dùng resolver sort cơ bản khi tạo link hypermedia | Link builder có thể thiếu template variable hoặc không xử lý sort như mong muốn | Bật Spring Data Web support với Spring HATEOAS |
-| Tạo link `next` chỉ giữ `page` | Trang tiếp theo mất sort và filter hiện tại | Dùng `PagedResourcesAssembler` hoặc giữ đầy đủ query state |
-| Nghĩ `PagedResourcesAssembler` tự công bố mọi lựa chọn sort | Client không biết các preset sort của API | Thêm link riêng cho các lựa chọn sort được hỗ trợ |
-| Cho phép mọi property client gửi vào `sort` | Có thể lộ thuộc tính nội bộ hoặc tạo truy vấn tốn kém | Kiểm tra property theo allow-list |
-| Chỉ sort theo thuộc tính có giá trị trùng | Kết quả giữa các trang có thể không ổn định | Thêm khóa phụ duy nhất làm tie-breaker |
-| Đổi tên query parameter nhưng không cập nhật link | Client theo link gửi sai tham số | Tùy chỉnh resolver tập trung và kiểm thử href |
-| Không tài liệu hóa relation sort tùy chỉnh | Client không hiểu link biểu diễn thứ tự nào | Dùng relation ổn định, có mô tả rõ ràng |
+| Manually concatenating `?sort=...` to a controller URI | Links break easily when mappings or parameter names change | Use `WebMvcLinkBuilder` and HATEOAS-aware resolvers |
+| Using basic sort resolvers when building hypermedia links | Link builder may miss template variables or fail to handle sort as expected | Enable Spring Data Web support with Spring HATEOAS |
+| Building `next` links that only keep `page` | Next page loses current sort and filter state | Use `PagedResourcesAssembler` or preserve full query state |
+| Assuming `PagedResourcesAssembler` advertises all sort options automatically | Clients do not know the API's sort presets | Add explicit links for supported sort options |
+| Passing every client-supplied property directly into `sort` | May expose internal fields or allow expensive queries | Validate properties against an allow-list |
+| Sorting only by properties with duplicate values | Results across pages may become unstable | Add a unique secondary key as a tie-breaker |
+| Renaming query parameters without updating links | Clients following links send the wrong parameters | Customize resolvers centrally and test generated hrefs |
+| Not documenting custom sort relations | Clients cannot tell which order a link represents | Use stable relation names with clear documentation |
 
-## Ghi nhớ
+## Key Takeaways
 
-Link cho sorting cho phép client khám phá các cách xem collection mà server hỗ trợ. Spring Data nhận tiêu chí qua `Sort` hoặc `Pageable`, với tham số mặc định như `sort=createdAt,desc` và có thể nhận nhiều tham số `sort` để sắp xếp theo nhiều thuộc tính. Khi tích hợp Spring HATEOAS, `HateoasSortHandlerMethodArgumentResolver` và `HateoasPageableHandlerMethodArgumentResolver` giúp link builder đưa các tham số đó vào URI. `PagedResourcesAssembler` tạo link phân trang và giữ sort hiện tại; các link preset như `newest` hoặc `lowestTotal` vẫn cần được API công bố riêng. Luôn giới hạn thuộc tính sort được phép và dùng thứ tự ổn định khi phân trang.
+Sorting links let clients discover the collection views supported by the server. Spring Data accepts criteria through `Sort` or `Pageable`, with default parameters such as `sort=createdAt,desc` and support for multiple `sort` parameters for multi-property sorting. When integrated with Spring HATEOAS, `HateoasSortHandlerMethodArgumentResolver` and `HateoasPageableHandlerMethodArgumentResolver` help link builders include those parameters in URIs. `PagedResourcesAssembler` creates pagination links while preserving the current sort; preset links such as `newest` or `lowestTotal` still need to be advertised separately by the API. Always restrict allowed sort properties and use a stable sort order when paginating.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Commons – Web support for Pageable and Sort](https://docs.spring.io/spring-data/commons/reference/repositories/core-extensions-web.html)
 - [HateoasSortHandlerMethodArgumentResolver API](https://docs.spring.io/spring-data/commons/reference/api/java/org/springframework/data/web/HateoasSortHandlerMethodArgumentResolver.html)

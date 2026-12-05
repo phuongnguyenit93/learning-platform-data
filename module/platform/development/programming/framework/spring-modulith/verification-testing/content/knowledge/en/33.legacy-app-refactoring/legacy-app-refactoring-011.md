@@ -1,56 +1,56 @@
-# Đưa verify vào build sau khi module model ổn định
+# Wiring verify into the Build Once the Module Model Stabilizes
 
-Trong chương **Refactoring an existing app** của **SPRING_MODULITH_VERIFICATION_TESTING**, một bước quyết định khi chuyển ứng dụng Spring Boot cũ sang Spring Modulith là biến **kiểm chứng ranh giới module** thành điều kiện bắt buộc của build. Sau khi đã tổ chức package, xác định API công khai và thống nhất quy tắc phụ thuộc, `ApplicationModules.verify()` phải chạy tự động mỗi khi có thay đổi. Nếu cấu trúc bị xâm phạm, build và quality gate trong CI cần thất bại trước khi code được hợp nhất.
+In the **Refactoring an existing app** chapter of **SPRING_MODULITH_VERIFICATION_TESTING**, a decisive step when migrating a legacy Spring Boot application to Spring Modulith is turning **module boundary verification** into a mandatory build gate. Once packages are organized, public APIs are defined, and dependency rules are agreed upon, `ApplicationModules.verify()` must run automatically on every change. If boundaries are breached, the build and CI quality gate must fail before code can be merged.
 
-Mục tiêu không chỉ là thêm một phương thức test: cần chọn **thời điểm model đủ ổn định**, kết nối test đúng vào vòng đời build, chứng minh test thực sự được thực thi, kiểm soát các ngoại lệ của ứng dụng cũ và kết hợp `@ApplicationModuleTest`, kiểm thử event, DB, tích hợp để phòng hồi quy hành vi. Ví dụ dùng Java 17+, JUnit Jupiter, Spring Boot 3.x và Spring Modulith; tên package giả định ứng dụng `com.example.shop` với module `orders` và `inventory`.
+The goal is not just adding a single test method: you must pick **when the model is stable enough**, hook the test cleanly into the build lifecycle, prove the test actually executes, govern legacy exceptions, and pair verification with `@ApplicationModuleTest`, event tests, DB tests, and integration tests to prevent behavioral regressions. Examples use Java 17+, JUnit Jupiter, Spring Boot 3.x, and Spring Modulith; package names assume `com.example.shop` with `orders` and `inventory` modules.
 
-## 1. Xác định tiêu chí “module model ổn định”
+## 1. Define criteria for a "stable module model"
 
-**Ổn định** không có nghĩa kiến trúc không thể thay đổi nữa. Nó có nghĩa nhóm đã quyết định đủ rõ các ranh giới để mỗi lần vi phạm là một tín hiệu đáng tin cậy, không còn là nhiễu do chia module tạm thời.
+**Stable** does not mean the architecture can never change again. It means the team has agreed clearly enough on boundaries so that every violation is a reliable signal rather than noise from temporary package splits.
 
-| Tiêu chí đầu vào | Câu hỏi phải trả lời được | Bằng chứng nên lưu trong PR |
+| Entry criterion | Questions you must answer | Evidence to keep in the PR |
 | --- | --- | --- |
-| Điểm gốc phát hiện module | Lớp Spring Boot application ở package nào? Những package nào được nhận là application module? | Cây package đã duyệt và kết quả kiểm tra mô hình |
-| Quyền sở hữu nghiệp vụ | Ai sở hữu đơn hàng, tồn kho, dữ liệu và giao dịch? | Sơ đồ module và use case chính |
-| API công khai | Module khác được gọi kiểu và hợp đồng nào? | Danh sách facade, event, interface công khai |
-| Phụ thuộc được phép | `orders` được phụ thuộc `inventory` hay các module nào nữa? | Quy tắc `allowedDependencies` và lý do |
-| Giao tiếp đồng bộ/bất đồng bộ | Khi nào gọi API, khi nào phát/nhận event? | Hợp đồng event, transaction và lỗi |
-| Di sản chưa xử lý | Có vòng phụ thuộc, truy cập package nội bộ hay shared database nào đang tồn tại? | Danh sách nợ kiến trúc có owner |
-| Kịch bản hành vi chuẩn | Những kết quả nào phải được bảo toàn qua refactor? | Test chấp nhận cho đường đi quan trọng |
+| Module detection root | Which package holds the Spring Boot application class? Which packages are recognized as application modules? | Reviewed package tree and model inspection output |
+| Business ownership | Who owns orders, inventory, data, and transactions? | Module diagram and core use cases |
+| Public APIs | Which types and contracts may other modules call? | List of public façades, events, and interfaces |
+| Allowed dependencies | May `orders` depend on `inventory` or other modules? | `allowedDependencies` rules and rationale |
+| Sync/async communication | When to call APIs vs. publish/consume events? | Event, transaction, and error contracts |
+| Unresolved legacy debt | What cycles, internal accesses, or shared DB links still exist? | Architectural debt log with owners |
+| Canonical behavior scenarios | Which outcomes must survive refactoring? | Acceptance tests for critical paths |
 
-Ví dụ đơn giản:
+Simple example:
 
 ~~~text
 com.example.shop
 ├── ShopApplication.java
 ├── orders
-│   ├── OrderService.java         # API công khai của module orders
+│   ├── OrderService.java         # Public API of orders module
 │   └── internal
 │       └── OrderJpaRepository.java
 └── inventory
-    ├── StockAvailability.java   # API công khai của module inventory
+    ├── StockAvailability.java   # Public API of inventory module
     └── internal
         └── StockJpaRepository.java
 ~~~
 
-Trong mô hình package mặc định, các package trực tiếp dưới root được nhận diện là application module; các package con như `inventory.internal` thuộc chi tiết triển khai, trừ khi đã công bố named interface. Không tự suy “cứ public Java là API module”: phạm vi API theo Spring Modulith còn phụ thuộc vị trí package và cấu hình module.
+In the default package model, direct packages under root are detected as application modules; sub-packages like `inventory.internal` are implementation details unless exposed via a named interface. Never assume "any `public` Java class is module API": API scope in Spring Modulith depends on package placement and module configuration.
 
-**Điều kiện bật gate bắt buộc:** mô hình đã được review, không còn vi phạm đang được coi là “tạm chấp nhận mà không có kế hoạch”, và bộ luật kiểm chứng đồng nhất giữa máy lập trình viên với CI. Nếu vẫn còn lỗi kiến trúc hợp lệ đang cần migrate, dùng giai đoạn quan sát có hạn định trước khi biến gate thành bắt buộc; không giảm độ nghiêm ngặt của luật chỉ để lấy build xanh.
+**Preconditions to enable a mandatory gate:** the model has been reviewed, no violation is treated as "temporarily accepted without a plan," and the ruleset is identical between developer machines and CI. If legitimate legacy violations still await migration, use a time-boxed observation phase before making the gate blocking; never weaken rules just to get a green build.
 
-## 2. Chốt quy tắc kiến trúc thành một hợp đồng kiểm thử
+## 2. Turn architectural rules into an executable test contract
 
-Spring Modulith dựng mô hình application module từ điểm gốc ứng dụng và phân tích phụ thuộc giữa các module. Kiểm chứng cấu trúc giúp phát hiện các trường hợp như **phụ thuộc vòng** hoặc **tham chiếu vượt qua API được công bố**, đồng thời áp dụng những hạn chế phụ thuộc mà nhóm đã khai báo.
+Spring Modulith constructs an application modules model from the application root and analyzes inter-module dependencies. Structural verification catches cases such as **dependency cycles** or **references bypassing published APIs**, while enforcing any declared dependency restrictions.
 
-| Quy tắc | Ví dụ vi phạm | Hướng sửa đúng |
+| Rule | Example violation | Proper fix |
 | --- | --- | --- |
-| Tránh phụ thuộc vòng | `orders → inventory → orders` | Tách API/ownership hoặc dùng event với hướng phụ thuộc rõ |
-| Chỉ dùng API của module khác | `orders` phụ thuộc `inventory.internal.StockJpaRepository` | Dùng facade/interface được công bố bởi inventory |
-| Tôn trọng `allowedDependencies` | `orders` gọi trực tiếp một module ngoài danh sách | Điều chỉnh thiết kế hoặc cập nhật luật sau review kiến trúc |
-| Không phình API tùy tiện | Chuyển toàn bộ `internal` lên package root để test pass | Công bố riêng contract thực sự cần thiết |
+| Avoid dependency cycles | `orders → inventory → orders` | Split API/ownership or use events with clear dependency direction |
+| Use only another module's API | `orders` depends on `inventory.internal.StockJpaRepository` | Use façade/interface published by `inventory` |
+| Respect `allowedDependencies` | `orders` directly calls an unlisted module | Adjust design or update rules after architecture review |
+| Never inflate APIs arbitrarily | Move all of `internal` to module root to pass tests | Expose only genuinely required contracts |
 
-Điểm quan trọng: `verify()` kiểm tra **quan hệ có thể quan sát được ở cấp cấu trúc Java**, không kiểm tra database isolation, event có được xử lý sau commit hay không, cũng không tự biết kết quả nghiệp vụ của một use case có chính xác. Do đó phải giữ separate regression tests cho hành vi.
+Key point: `verify()` checks **relationships observable at the Java structural level**; it does not verify database isolation, whether events execute after commit, or whether a use case's business outcome is accurate. Hence, maintain separate behavioral regression tests.
 
-Tạo một lớp kiểm thử kiến trúc đặt tại package gốc:
+Create an architecture test class in the root package:
 
 ~~~java
 // src/test/java/com/example/shop/ModuleArchitectureTests.java
@@ -70,11 +70,11 @@ class ModuleArchitectureTests {
 }
 ~~~
 
-Đây là **JUnit Jupiter test**, nên build sẽ thất bại khi assertion/verification ném lỗi, miễn là task test được cấu hình và thực sự chạy lớp này. Test không cần khởi động toàn bộ Spring application context; phép phân tích kiến trúc được thực hiện từ mô hình module của `ShopApplication`. Mẫu package và tên `ShopApplication` phải khớp ứng dụng thật.
+This is a **JUnit Jupiter test**, so the build fails whenever verification throws an error—provided the test task is configured and genuinely executes this class. The test does not need to start a full Spring application context; architectural analysis runs against `ShopApplication`'s module model. Adjust package layout and `ShopApplication` name to your real application.
 
-## 3. Củng cố API và quy tắc phụ thuộc trước khi khóa build
+## 3. Harden APIs and dependency rules before locking the build
 
-Giả sử orders được phép hỏi inventory về khả năng giữ hàng nhưng không được biết cách inventory truy cập database. Công bố hợp đồng trong package API của inventory:
+Suppose `orders` is allowed to ask `inventory` about reservation capacity without knowing how `inventory` accesses the database. Publish the contract in `inventory`'s API package:
 
 ~~~java
 // src/main/java/com/example/shop/inventory/StockAvailability.java
@@ -85,7 +85,7 @@ public interface StockAvailability {
 }
 ~~~
 
-Orders sử dụng hợp đồng ấy qua constructor injection:
+`orders` consumes that contract via constructor injection:
 
 ~~~java
 // src/main/java/com/example/shop/orders/OrderReservationService.java
@@ -112,7 +112,7 @@ public class OrderReservationService {
 }
 ~~~
 
-Giả định inventory đăng ký một bean triển khai `StockAvailability`. Nếu nhóm quyết định orders chỉ được phụ thuộc inventory, khai báo ranh giới tại `src/main/java/com/example/shop/orders/package-info.java`:
+Assume `inventory` registers a bean implementing `StockAvailability`. If the team decides `orders` may only depend on `inventory`, declare the boundary in `src/main/java/com/example/shop/orders/package-info.java`:
 
 ~~~java
 @ApplicationModule(allowedDependencies = "inventory")
@@ -121,7 +121,7 @@ package com.example.shop.orders;
 import org.springframework.modulith.ApplicationModule;
 ~~~
 
-`allowedDependencies` giới hạn **module đích** được phép tham chiếu; nó **không** công bố mọi kiểu trong `inventory.internal`. Nếu muốn công bố có chủ đích một package con cho nhiều module khác sử dụng, Spring Modulith hỗ trợ **named interface**:
+`allowedDependencies` restricts which **target modules** may be referenced; it **does not** expose types inside `inventory.internal`. To intentionally expose a sub-package to other modules, Spring Modulith provides **named interfaces**:
 
 ~~~java
 // src/main/java/com/example/shop/inventory/spi/package-info.java
@@ -131,11 +131,11 @@ package com.example.shop.inventory.spi;
 import org.springframework.modulith.NamedInterface;
 ~~~
 
-Khi các kiểu công khai được đặt trong package `inventory.spi` và nhóm muốn orders chỉ dùng named interface này, có thể khai báo `@ApplicationModule(allowedDependencies = "inventory::reservation")` trong `orders/package-info.java`. Đây là **phương án thay thế** cho khai báo `"inventory"` phía trên, dùng khi thực tế có nhiều interface/khối API cần hạn chế chi tiết; tránh để đồng thời hai định nghĩa mâu thuẫn ở một package. Hãy giữ API công khai nhỏ, ổn định và độc lập với loại repository bên dưới.
+When public types live in `inventory.spi` and the team wants `orders` restricted strictly to that named interface, declare `@ApplicationModule(allowedDependencies = "inventory::reservation")` in `orders/package-info.java`. This is an **alternative** to declaring `"inventory"` above, useful when multiple interfaces/API groups must limit visibility precisely; avoid placing two conflicting declarations on the same package. Keep public APIs small, stable, and independent of underlying repository types.
 
-## 4. Bảo đảm JUnit và dependency test có mặt trong dự án
+## 4. Ensure JUnit and test dependencies are present in the project
 
-Test ở mục 2 chỉ được chạy nếu framework kiểm thử, engine và Spring Modulith test dependency nằm trên test classpath. Với **Gradle Groovy DSL** và Spring Boot dependency management đã cấu hình, có thể dùng:
+The test in section 2 only runs if the test framework, engine, and Spring Modulith test dependency are on the test classpath. With **Gradle Groovy DSL** and Spring Boot dependency management configured, you can use:
 
 ~~~groovy
 dependencies {
@@ -149,16 +149,16 @@ tasks.withType(Test).configureEach {
 }
 ~~~
 
-Ví dụ giả định dự án đã import **Spring Modulith BOM** hoặc cơ chế quản lý phiên bản tương ứng. Nếu chưa có, phải cấu hình version management nhất quán với phiên bản Spring Boot, không để build tự suy ra dependency version. Sau đó kiểm tra tên JUnit test class và việc test engine phát hiện method:
+This example assumes the project already imports the **Spring Modulith BOM** or equivalent version management. If not, configure version management consistent with your Spring Boot version rather than letting the build guess dependency versions. Next, verify the JUnit test class name and that the test engine discovers the method:
 
 ~~~text
 ModuleArchitectureTests
   preservesModuleBoundaries()
 ~~~
 
-Một test có code chính xác nhưng bị bỏ qua do package nhầm, task dùng JUnit 4 runner hoặc bộ lọc test là **gate vô hiệu**. Không coi `BUILD SUCCESSFUL` là bằng chứng đủ nếu chưa quan sát được tên test, tổng số test đã thực thi và kết quả verification trong báo cáo.
+A syntactically valid test skipped due to a wrong package, a JUnit 4 runner, or test filters is a **toothless gate**. Never accept `BUILD SUCCESSFUL` as sufficient proof without inspecting the test name, executed test count, and verification outcome in reports.
 
-Với Maven, khai báo dependency test tương ứng và đảm bảo phiên bản Surefire hỗ trợ JUnit Jupiter:
+With Maven, declare the matching test dependency and confirm Surefire supports JUnit Jupiter:
 
 ~~~xml
 <dependency>
@@ -168,25 +168,25 @@ Với Maven, khai báo dependency test tương ứng và đảm bảo phiên b�
 </dependency>
 ~~~
 
-Lớp có hậu tố `Tests` được Maven Surefire nhận diện theo naming pattern mặc định của bản plugin hiện đại. Trong build Maven chuẩn, `mvn -B verify` chạy pha test trước pha verify. Nếu dự án tùy chỉnh include/exclude hay profile, phải chứng minh `ModuleArchitectureTests` không bị bỏ qua. Không phụ thuộc vào việc developer nhớ chạy một lệnh thủ công khác.
+Classes ending in `Tests` are matched by modern Maven Surefire's default naming patterns. In a standard Maven build, `mvn -B verify` runs the test phase before the verify phase. If your project customizes includes/excludes or profiles, verify `ModuleArchitectureTests` is never skipped. Do not rely on developers remembering a separate manual command.
 
-## 5. Kết nối verify vào vòng đời Gradle check
+## 5. Hook `verify` into Gradle's `check` lifecycle
 
-Có hai cách hợp lệ. **Cách đơn giản**: đặt `ModuleArchitectureTests` trong source set `test`, chạy JUnit Platform, và để `check` (thuộc Java plugin) phụ thuộc `test`. Cấu hình tối thiểu:
+Two valid setups exist. **Simple option**: place `ModuleArchitectureTests` in the `test` source set, run JUnit Platform, and let `check` (from the Java plugin) depend on `test`. Minimal configuration:
 
 ~~~groovy
 tasks.named('test', Test) {
     useJUnitPlatform()
 }
 
-// Với Java plugin: check đã phụ thuộc test theo mặc định.
-// CI chạy: ./gradlew clean check
+// With the Java plugin: check already depends on test by default.
+// CI runs: ./gradlew clean check
 ~~~
 
-Khi suite test lớn, có thể tạo **task riêng** để kiến trúc chạy nhanh và được báo cáo độc lập. Dùng JUnit tag để tránh chạy hai lần cùng một test:
+For large suites, you can register a **dedicated task** so architecture checks run fast and report independently. Use JUnit tags to avoid executing the same test twice:
 
 ~~~groovy
-// build.gradle trong project chứa ShopApplication
+// build.gradle in the project containing ShopApplication
 tasks.named('test', Test) {
     useJUnitPlatform {
         excludeTags 'architecture'
@@ -209,17 +209,17 @@ tasks.named('check') {
 }
 ~~~
 
-Mẫu này giả định dự án đã áp dụng **Java plugin** để có `sourceSets.test`, và `ModuleArchitectureTests` đã được gắn `@Tag("architecture")`. Với cấu hình trên:
+This snippet assumes the **Java plugin** is applied (providing `sourceSets.test`) and `ModuleArchitectureTests` carries `@Tag("architecture")`. With this setup:
 
-- `test` chạy các test thông thường và loại tag architecture.
-- `architectureTest` chạy test có tag architecture, dùng chung code đã compile của source set test.
-- `check` kéo theo cả test thông thường và architecture test (qua dependency mặc định của Java plugin và dòng `dependsOn`).
+- `test` runs regular tests while excluding the `architecture` tag.
+- `architectureTest` runs tests tagged `architecture`, sharing compiled test classes from the `test` source set.
+- `check` pulls in both regular tests and architecture tests (via the Java plugin's default dependency and `dependsOn`).
 
-Có thể chạy `./gradlew architectureTest` để xem kết quả gate kiến trúc độc lập, hoặc `./gradlew clean check` để kiểm tra toàn bộ. Trong multi-project Gradle, phải đăng ký task tại **đúng subproject có ứng dụng và test**, ví dụ `:shop-app:check`; đặt cấu hình ở root nhưng không áp dụng xuống project chứa test sẽ không tạo gate như mong muốn.
+You can run `./gradlew architectureTest` to inspect the architecture gate alone, or `./gradlew clean check` for the whole suite. In multi-project Gradle builds, register the task in **the exact subproject containing the app and tests**, e.g., `:shop-app:check`; configuring only the root project without applying to the test subproject will not create the expected gate.
 
-## 6. Tích hợp vào CI và bảo đảm gate có quyền chặn merge
+## 6. Integrate into CI and grant the gate merge-blocking authority
 
-Build local và CI phải thực thi **cùng lệnh, cùng tập test, cùng ruleset**. Ví dụ một đoạn job GitHub Actions đã có `gradlew` trong repository:
+Local builds and CI must run **the same command, test set, and ruleset**. Example GitHub Actions job when `gradlew` exists in the repository:
 
 ~~~yaml
 name: Verify application modules
@@ -239,22 +239,22 @@ jobs:
         run: ./gradlew --no-daemon clean check
 ~~~
 
-Đây là ví dụ cấu hình, không ngụ ý repository thực tế đang dùng GitHub Actions, Gradle hay JDK 21. Với CI đang có, điều kiện cốt lõi là:
+This is an illustrative configuration—it does not imply your real repository uses GitHub Actions, Gradle, or JDK 21. In any CI system, the core requirements are:
 
-1. **Trigger** áp dụng cho branch/PR cần bảo vệ.
-2. **Task** được gọi đúng từ project chứa architecture test.
-3. **Exit code** khác 0 làm job thất bại; job phải được cấu hình là required check nếu muốn chặn merge.
-4. **Báo cáo JUnit/Gradle** còn truy vết được test `preservesModuleBoundaries` đã chạy.
-5. Không vô tình bật tùy chọn bỏ qua lỗi như `continue-on-error` hoặc `-x architectureTest` trong pipeline bắt buộc.
+1. **Triggers** cover protected branches and PRs.
+2. **Tasks** run from the exact project containing the architecture test.
+3. Non-zero **exit codes** fail the job, and the job is marked a required status check to block merges.
+4. **JUnit/Gradle reports** show `preservesModuleBoundaries` actually executed.
+5. Error-suppressing flags like `continue-on-error` or `-x architectureTest` are never enabled in mandatory pipelines.
 
-Nếu dùng Maven, áp dụng cùng logic qua `mvn -B verify`, kiểm tra Surefire reports và trạng thái required job. Chỉ thêm file workflow mà không đánh dấu status check là bắt buộc có thể khiến CI đỏ nhưng PR vẫn được hợp nhất, tùy chính sách repository.
+With Maven, apply the same logic via `mvn -B verify`, verifying Surefire reports and required-check status. Adding a workflow file without marking the status check required can let PRs merge even when CI turns red, depending on repository rules.
 
-## 7. Chứng minh gate phát hiện vi phạm bằng phép thử âm
+## 7. Prove the gate catches violations via a negative control
 
-Sau khi setup, thực hiện một **negative control** trên branch tạm (không đưa lỗi cố ý vào main). Chọn một kiểu `public` nằm trong `com.example.shop.inventory.internal`; thêm tham chiếu thật từ orders tới kiểu đó, chẳng hạn field có type là kiểu internal:
+After setup, perform a **negative control** on a temporary branch (never commit intentional violations to `main`). Pick a `public` type in `com.example.shop.inventory.internal`; add a real reference from `orders` to that type, such as a field of the internal type:
 
 ~~~java
-// Đoạn mã CỐ Ý SAI, chỉ để thử gate rồi gỡ bỏ
+// INTENTIONALLY WRONG snippet, only to test the gate and remove afterward
 package com.example.shop.orders;
 
 import com.example.shop.inventory.internal.StockJpaRepository;
@@ -264,34 +264,34 @@ final class BoundaryCanary {
 }
 ~~~
 
-Ví dụ giả định `StockJpaRepository` có modifier public để Java cho phép field tham chiếu. Đặt field thật để phụ thuộc xuất hiện trong bytecode; **một lệnh import không dùng** có thể bị compiler loại bỏ nên không phải phép thử đáng tin.
+This assumes `StockJpaRepository` has `public` visibility so Java allows the field reference. Declare a real field so the dependency appears in bytecode; **an unused `import` statement** can be stripped by the compiler and is not a reliable test.
 
-Sau đó xác nhận chuỗi kết quả:
+Confirm the expected sequence of outcomes:
 
 ~~~text
-Trước khi cấy lỗi:
+Before injecting violation:
   architectureTest = PASS
   check            = PASS
 
-Cấy field phụ thuộc inventory.internal:
+Inject field depending on inventory.internal:
   architectureTest = FAIL (module boundary violation)
   check            = FAIL
-  CI required job  = FAIL (PR bị chặn)
+  CI required job  = FAIL (PR blocked)
 
-Gỡ lỗi cố ý:
+Remove intentional violation:
   architectureTest = PASS
   check            = PASS
 ~~~
 
-Nếu code biên dịch nhưng test vẫn xanh, phải truy nguyên: sai root package, `inventory.internal` đã được công bố nhầm, test không được chọn bởi JUnit tag, task không kết nối vào `check`, hoặc pipeline thực thi project khác. Nếu field không compile thì lỗi thuộc Java accessibility, không phải bằng chứng `ApplicationModules.verify()` đã phát hiện vi phạm. Lưu log và tên test vào bằng chứng kiểm thử gate.
+If the code compiles and tests stay green, trace root causes: wrong root package, `inventory.internal` accidentally exposed, test missed by JUnit tag, task unwired from `check`, or pipeline executing a different subproject. If the field fails to compile, that is Java package-private accessibility—not proof that `ApplicationModules.verify()` caught the boundary breach. Save logs and test names as gate-verification evidence.
 
-Ngoài thử truy cập internal, có thể cấy một phụ thuộc vòng hoặc phụ thuộc đến module ngoài `allowedDependencies`. Chỉ chọn một lỗi mỗi lần để xác định rule nào thực sự chặn build; xóa sạch canary sau thử nghiệm.
+Beyond internal access, you can also inject a cycle or a dependency outside `allowedDependencies`. Test one violation at a time to identify which rule blocks the build; remove the canary cleanly afterward.
 
-## 8. Kết hợp @ApplicationModuleTest để bảo vệ hành vi sau refactor
+## 8. Pair with `@ApplicationModuleTest` to protect post-refactoring behavior
 
-Gate kiến trúc chứng minh hướng phụ thuộc hợp lệ, nhưng không chứng minh hành vi module vẫn đúng. Sau khi thay `orders` gọi repository nội bộ bằng API inventory, cần kiểm tra contract ứng dụng theo hai mức: test domain/service trong module, và test tích hợp các tác động liên module.
+An architecture gate proves dependency direction is valid, not that module behavior stays right. After migrating `orders` from an internal repository to `inventory`'s API, verify application contracts at two levels: domain/service tests inside the module, and integration tests for cross-module effects.
 
-Ví dụ một service trong orders phát event khi xác nhận, với quy tắc phải giữ hàng trước:
+Example service in `orders` publishing an event on confirmation under the rule that stock must be reserved first:
 
 ~~~java
 // src/main/java/com/example/shop/orders/OrderConfirmed.java
@@ -329,7 +329,7 @@ public class OrderConfirmation {
 }
 ~~~
 
-JUnit `@ApplicationModuleTest` đặt cùng package module orders:
+JUnit `@ApplicationModuleTest` placed in the `orders` module package:
 
 ~~~java
 // src/test/java/com/example/shop/orders/OrderConfirmationTests.java
@@ -379,64 +379,64 @@ class OrderConfirmationTests {
 }
 ~~~
 
-Ví dụ xác minh **event được publish trong test context**, không chứng minh consumer xử lý thành công, event sau commit, persistence hay idempotency. Khi flow thật ghi database và dùng listener `@TransactionalEventListener(phase = AFTER_COMMIT)`, bổ sung test với commit thực tế và kiểm tra trạng thái DB/consumer. Với luồng bất đồng bộ, cần chờ điều kiện quan sát có timeout hữu hạn; với transaction bị rollback, xác minh event không tạo side effect sai.
+This example verifies **the event is published in the test context**; it does not prove consumers succeed, after-commit delivery, persistence, or idempotency. When real flows write to a database and trigger `@TransactionalEventListener(phase = AFTER_COMMIT)` listeners, add real-commit tests inspecting DB/consumer state. For async flows, await observable conditions with a finite timeout; for rolled-back transactions, verify events cause zero erroneous side effects.
 
-Nếu test `@ApplicationModuleTest` cần dựng các module phụ thuộc trực tiếp, cân nhắc `@ApplicationModuleTest(mode = ApplicationModuleTest.BootstrapMode.DIRECT_DEPENDENCIES)`. Mở rộng phạm vi phải có lý do; test quá rộng có thể làm regression suite chậm và che giấu việc module không độc lập như thiết kế.
+When an `@ApplicationModuleTest` needs directly depended-upon modules, consider `@ApplicationModuleTest(mode = ApplicationModuleTest.BootstrapMode.DIRECT_DEPENDENCIES)`. Widen scope only with clear justification; overly broad tests slow down regression suites and hide modules that are not truly independent.
 
-## 9. Xử lý ứng dụng cũ chưa hết vi phạm mà không vô hiệu hóa quality gate
+## 9. Handle legacy apps with remaining violations without disabling quality gates
 
-Trong legacy application, nhiều package chưa thể tách chỉ trong một PR. Thay vì xóa `verify()` hoặc mở tất cả package thành API, dùng lộ trình minh bạch:
+In legacy applications, multiple packages cannot always be split in a single PR. Rather than deleting `verify()` or opening every package as API, follow a transparent roadmap:
 
-| Giai đoạn | Trạng thái kiến trúc | Cơ chế kiểm soát |
+| Phase | Architectural state | Control mechanism |
 | --- | --- | --- |
-| A – quan sát | Chưa đạt ruleset đã duyệt | Chạy verification trong job phân tích, lưu lỗi và owner; chưa gắn làm required check |
-| B – sửa theo lát cắt | Xử lý từng module/cạnh phụ thuộc | Test module và regression tests bảo vệ từng lần chuyển đổi |
-| C – sạch ở phạm vi đã khóa | Toàn bộ boundary thuộc phạm vi bắt buộc pass | Bật `verify()` trong `check` và required CI job |
-| D – duy trì | Thêm tính năng hoặc tách module mới | Mọi PR tiếp tục phải pass cùng quy tắc, review thay đổi API/ruleset |
+| A – Observe | Not yet compliant with approved ruleset | Run verification in an analysis job, tracking errors and owners; not yet merge-blocking |
+| B – Fix by slices | Resolve one module/dependency edge at a time | Module tests and regression tests guard each migration step |
+| C – Clean in locked scope | All in-scope boundaries pass | Enable `verify()` inside `check` and required CI job |
+| D – Sustain | Add features or extract new modules | Every PR continues passing the same rules; review API/ruleset diffs |
 
-Trong giai đoạn A–B, nếu cần chấp nhận tạm một quan hệ, phải có **quyết định kiến trúc, người chịu trách nhiệm và hạn xử lý**. Khi dùng named interface/`allowedDependencies`, chỉ công bố contract thực sự có chủ đích; không mở quy tắc rộng chỉ để xóa cảnh báo. Đặc biệt, đừng tuyên bố “module boundary được bảo vệ toàn repo” khi job `verify` chưa phải điều kiện bắt buộc.
+During phases A–B, any temporary exception requires **an architectural decision, an assignee, and an expiration date**. With named interfaces / `allowedDependencies`, expose only intentional contracts; never widen rules merely to silence warnings. Above all, never claim "module boundaries are protected repo-wide" while the `verify` job is not yet a mandatory check.
 
-Khi phân nhánh gradual refactor, tránh hai tình trạng: nhóm mới thêm vi phạm trong phần đang được dọn dẹp, hoặc nhóm dọn sửa contract gây regression chưa được test. Đặt checklist “không tăng vi phạm đã biết” cho review giai đoạn B và làm sạch dứt điểm trước khi chuyển C. Nếu muốn tự động hóa baseline từng phần, phải sử dụng cơ chế báo cáo/quy tắc được thiết kế và xác minh riêng; `ApplicationModules.verify()` tự thân là phép kiểm chứng fail/pass, **không phải công cụ tự loại trừ một danh sách vi phạm có sẵn**.
+During staggered refactoring branches, avoid two pitfalls: teams introducing new violations inside already-cleaned areas, or cleanup PRs breaking untested contracts. Add a "no increase in known violations" check in phase B reviews and finish cleaning before moving to phase C. If automating a partial baseline, use a dedicated, verified reporting/rule mechanism; `ApplicationModules.verify()` itself is a binary pass/fail check, **not an auto-exclusion tool for pre-existing violations**.
 
-## 10. Vận hành gate: tối ưu thời gian, độ tin cậy và khả năng điều tra
+## 10. Operate the gate: optimize speed, reliability, and debuggability
 
-Sau khi bật required check, theo dõi những chỉ số giúp duy trì niềm tin vào verification:
+Once the required check is active, monitor metrics that preserve trust in verification:
 
-| Chỉ số vận hành | Dấu hiệu bất thường | Hành động |
+| Operational metric | Anomaly signal | Action |
 | --- | --- | --- |
-| Tỷ lệ test được phát hiện | `architectureTest` chạy 0 test | Kiểm tra tag, package, JUnit Platform, test classpath |
-| Thời gian architecture task | Tăng mạnh qua mỗi release | Kiểm tra cấu hình test task, cache/CI runner, số module được phân tích |
-| Tỷ lệ fail do vi phạm thật | Cùng lỗi xuất hiện liên tiếp | Làm rõ contract và cải thiện feedback tại PR |
-| Test flakiness | Rerun cùng commit đổi kết quả | Tách nguyên nhân môi trường, DB, async tests; không tự bỏ qua test |
-| Lỗi lọt qua nhưng kiến trúc pass | Hành vi DB/event/transaction sai | Bổ sung test hợp đồng và tích hợp, không đổ lỗi sai cho `verify()` |
-| Thay đổi ruleset | Vi phạm biến mất sau sửa config | Review diff của `allowedDependencies`/named interfaces độc lập |
+| Test discovery rate | `architectureTest` runs 0 tests | Check tags, packages, JUnit Platform, test classpath |
+| Architecture task duration | Jumps sharply across releases | Inspect test task config, CI runner cache, analyzed module count |
+| Real violation failure rate | Same error recurs repeatedly | Clarify contracts and improve PR feedback |
+| Test flakiness | Re-running same commit flips outcome | Isolate environment, DB, or async causes; never silently skip |
+| Bugs escaping despite passing architecture | Broken DB/event/transaction behavior | Add contract and integration tests; do not blame `verify()` |
+| Ruleset edits | Violations vanish after config change | Review diffs to `allowedDependencies`/named interfaces independently |
 
-Phân tích một build fail theo thứ tự: **compile được không → architecture test có chạy không → lỗi là quan hệ phụ thuộc nào → module model nhận diện thế nào → thay đổi code hay luật nào gây ra**. Không sửa lỗi bằng cách gỡ `@Tag`, xóa test, dùng `-x architectureTest` hoặc đánh dấu job “allow failure” trên đường merge bắt buộc.
+Triage build failures in order: **does it compile → did the architecture test run → which dependency edge failed → how did the module model detect it → did a code or rule change cause it**. Never silence failures by removing `@Tag`, deleting tests, passing `-x architectureTest`, or marking a mandatory merge gate "allow failure."
 
-Cần lưu JUnit XML, báo cáo task Gradle/Maven, commit hash, phiên bản JDK/Spring Modulith và bằng chứng negative control. Trường hợp mô hình module thay đổi có chủ ý (tách module, đổi named interface) phải review quy tắc và test cùng lúc. Quality gate tốt có phản hồi **đọc được và làm lại được**, không chỉ báo một màu đỏ.
+Preserve JUnit XML reports, Gradle/Maven task logs, commit hashes, JDK/Spring Modulith versions, and negative-control evidence. Intentional module model or ruleset changes must review rules and tests together. A good quality gate produces **readable, reproducible feedback**, not just a generic red icon.
 
-## 11. Checklist đưa verify vào build và bài tập thực hành
+## 11. Checklist for wiring verify into the build and practice exercise
 
-Dùng checklist sau trong PR khóa kiến trúc:
+Use this checklist in the architecture-locking PR:
 
-- [ ] Package root và danh sách application module được xác nhận bằng mô hình Spring Modulith thực tế.
-- [ ] API công khai, named interface và `allowedDependencies` được duyệt; không công bố implementation để lách luật.
-- [ ] Có `ModuleArchitectureTests` dùng `ApplicationModules.of(ShopApplication.class).verify()`.
-- [ ] JUnit Platform và dependency test được cấu hình; kết quả report chứng minh method verification đã chạy.
-- [ ] `check` (hoặc pha Maven `verify`) phụ thuộc đúng test kiến trúc tại đúng subproject.
-- [ ] CI chạy cùng command với local, exit code làm job fail và job là required check khi merge.
-- [ ] Negative control tạo **tham chiếu bytecode thực** tới internal package làm gate đỏ; gỡ lỗi rồi gate xanh.
-- [ ] Regression tests bảo vệ contract module; event, DB, transaction và listener sau commit có test tích hợp khi liên quan.
-- [ ] Không còn vi phạm chưa được xử lý trong phạm vi gate bắt buộc; ngoại lệ có owner và thời hạn.
-- [ ] Test không bị skip/quarantine, build report cho biết số test và nguyên nhân fail.
-- [ ] Khi thay module model/ruleset, diff được review như thay đổi kiến trúc, kèm cập nhật bài kiểm chứng.
+- [ ] Root package and application module list confirmed against the actual Spring Modulith model.
+- [ ] Public APIs, named interfaces, and `allowedDependencies` reviewed; no internal implementations exposed to bypass rules.
+- [ ] `ModuleArchitectureTests` executes `ApplicationModules.of(ShopApplication.class).verify()`.
+- [ ] JUnit Platform and test dependencies configured; reports prove the verification method ran.
+- [ ] `check` (or Maven `verify` phase) depends on the architecture test in the right subproject.
+- [ ] CI runs the exact same command as local, fails on non-zero exit code, and acts as a required merge check.
+- [ ] Negative control creates a **real bytecode reference** to an internal package and turns the gate red; removing it restores green.
+- [ ] Regression tests protect module contracts; events, DB, transactions, and post-commit listeners have integration tests where relevant.
+- [ ] Zero unresolved violations remain inside the mandatory gate scope; temporary exceptions have owners and deadlines.
+- [ ] Tests are neither skipped nor quarantined; build reports display test counts and failure causes.
+- [ ] Any module model/ruleset changes are reviewed as architectural diffs with corresponding test updates.
 
-**Bài tập có thể làm trực tiếp trên dự án mẫu:**
+**Practice exercise you can run directly on a sample project:**
 
-1. Đặt `ShopApplication` tại `com.example.shop`, tạo module `orders` và `inventory`, công bố `StockAvailability` và giới hạn orders chỉ phụ thuộc inventory.
-2. Thêm `ModuleArchitectureTests`, cấu hình Gradle `architectureTest` và nối `check`; chạy riêng architecture task, sau đó chạy `clean check` và xem tên test trong report.
-3. Cấy field `BoundaryCanary` tham chiếu một kiểu public nằm ở `inventory.internal`; xác nhận architecture task thất bại **do boundary violation** và CI chặn merge. Gỡ field rồi kiểm tra lại.
-4. Đặt `OrderConfirmationTests` bằng `@ApplicationModuleTest`, xác minh đúng event khi có reservation và không có event khi bị từ chối. Nếu có DB/listener thật, bổ sung test sau commit tương ứng.
-5. Giả lập một PR có chủ đích thay đổi API module; giải thích cần thay contract/`allowedDependencies` thế nào và tại sao phải review sự thay đổi luật thay vì chỉ làm xanh build.
+1. Place `ShopApplication` in `com.example.shop`, create `orders` and `inventory` modules, expose `StockAvailability`, and restrict `orders` to depend only on `inventory`.
+2. Add `ModuleArchitectureTests`, configure Gradle `architectureTest` wired into `check`; run the architecture task alone, then run `clean check` and inspect test names in the report.
+3. Inject a `BoundaryCanary` field referencing a public type in `inventory.internal`; confirm `architectureTest` fails **due to a boundary violation** and CI blocks merging. Remove the field and re-verify.
+4. Add `OrderConfirmationTests` using `@ApplicationModuleTest`, verifying the event fires when stock is reserved and does not fire when rejected. With a real DB/listener, add matching post-commit tests.
+5. Simulate an intentional PR modifying a module API; explain what contract/`allowedDependencies` updates are required and why rule changes must be reviewed rather than merely turning the build green.
 
-**Tiêu chí hoàn thành:** người học chỉ ra được khi nào module model đã đủ ổn định để khóa bằng verification; tạo được test `ApplicationModules.verify()` chạy tự động trong build/CI; chứng minh được gate phát hiện vi phạm bằng negative control; bảo toàn hành vi bằng module/integration tests và vận hành quality gate mà không làm yếu ranh giới kiến trúc.
+**Completion criteria:** learners can state when a module model is stable enough to lock with verification; wire `ApplicationModules.verify()` to run automatically in the build/CI; prove the gate catches violations via a negative control; preserve behavior with module/integration tests; and operate the quality gate without weakening architectural boundaries.

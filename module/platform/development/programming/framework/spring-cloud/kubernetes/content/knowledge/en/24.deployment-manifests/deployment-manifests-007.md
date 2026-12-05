@@ -1,34 +1,34 @@
-# Probe, chiến lược cập nhật và thời gian kết thúc
+# Probes, Update Strategy, and Termination Grace Period
 
-Một manifest triển khai tốt phải mô tả được ba thời điểm: khi ứng dụng bắt đầu nhận lưu lượng, khi bản sao mới thay thế bản sao cũ và khi bản sao cũ ngừng phục vụ. Chỉ khai báo image, cổng và số replica chưa đủ để bảo vệ request đang xử lý trong lúc cập nhật.
+A good deployment manifest must describe three moments: when the application begins receiving traffic, when new replicas replace old replicas, and when old replicas stop serving. Declaring image, port, and replica count alone is not enough to protect in-flight requests during updates.
 
-Bài học thuộc chương **Manifest triển khai** của **SPRING_CLOUD_KUBERNETES**. Ngữ cảnh là ứng dụng Spring tích hợp Kubernetes qua DiscoveryClient, có thể dùng ConfigMap, Secret, Spring Cloud LoadBalancer và Configuration Watcher. Ta sẽ ghép Actuator probe, Deployment RollingUpdate và graceful shutdown thành một vòng đời có thể kiểm chứng, đồng thời xác định những gì các thành phần này không tự bảo đảm.
+This lesson belongs to the **Deployment Manifests** chapter of **SPRING_CLOUD_KUBERNETES**. The context is a Spring application integrating with Kubernetes via DiscoveryClient, potentially using ConfigMap, Secret, Spring Cloud LoadBalancer, and Configuration Watcher. We will combine Actuator probes, Deployment RollingUpdate, and graceful shutdown into a verifiable lifecycle while identifying what these mechanisms do not automatically guarantee.
 
-## 1. Ba hợp đồng của vòng đời Pod
+## 1. Three contracts of the Pod lifecycle
 
-| Hợp đồng | Câu hỏi cần trả lời | Cơ chế chính |
+| Contract | Question to answer | Primary mechanism |
 | --- | --- | --- |
-| Khởi động và nhận lưu lượng | Khi nào ứng dụng sống và khi nào đủ điều kiện phục vụ? | Startup probe, liveness, readiness |
-| Thay thế phiên bản | Bản sao mới phải đạt điều kiện nào trước khi giảm bản sao cũ? | RollingUpdate, minReadySeconds, ngưỡng surge/unavailable |
-| Kết thúc | Request đang chạy có đủ thời gian hoàn tất trước khi tiến trình bị buộc dừng? | EndpointSlice, preStop, SIGTERM, graceful shutdown, termination grace period |
+| Startup and receiving traffic | When is the application alive, and when is it eligible to serve? | Startup probe, liveness, readiness |
+| Version replacement | What conditions must a new replica meet before scaling down an old replica? | RollingUpdate, minReadySeconds, surge/unavailable thresholds |
+| Termination | Do in-flight requests have enough time to finish before the process is forcefully stopped? | EndpointSlice, preStop, SIGTERM, graceful shutdown, termination grace period |
 
-Ví dụ xuyên suốt là API `orders` có ba bản sao. Chính sách mong muốn:
+The running example is the `orders` API with three replicas. Desired policy:
 
-- Một bản sao mới chưa sẵn sàng không nhận lưu lượng thông thường qua Service.
-- Bản sao mới phải ổn định trong một khoảng thời gian trước khi được Deployment tính là available.
-- Rollout không chủ động làm giảm số bản sao available dưới ba khi hệ thống đang khỏe.
-- Pod cũ được dành thời gian để thay đổi định tuyến lan truyền và xử lý request đang chạy.
-- Bản phát hành mới không đạt readiness làm rollout dừng tiến triển, để người vận hành có thể khôi phục.
+- A newly created replica that is not yet ready does not receive normal traffic through the Service.
+- A new replica must stay stable for a period before the Deployment counts it as available.
+- Rollouts do not intentionally drop available replicas below three while the system is healthy.
+- Old Pods are given time for routing updates to propagate and for in-flight requests to finish.
+- A new release failing readiness halts rollout progression so operators can recover.
 
-Đây là chính sách cần đo và kiểm chứng. Không có một trường YAML riêng lẻ nào bảo đảm không gián đoạn trong mọi sự cố mạng, node, ứng dụng hoặc dịch vụ phụ thuộc.
+This is a policy to measure and verify. No single YAML field guarantees zero downtime across every network, node, application, or dependent-service failure.
 
-## 2. Chuẩn bị ứng dụng Spring Boot
+## 2. Preparing the Spring Boot application
 
-Ví dụ sử dụng API cấu hình của Spring Boot 3.5 và Java 17. Chọn Spring Cloud BOM tương thích với phiên bản Spring Boot của dự án; không tự ghép các starter từ nhiều release train.
+The example uses Spring Boot 3.5 configuration APIs and Java 17. Choose a Spring Cloud BOM compatible with your project's Spring Boot version; do not mix starters across multiple release trains.
 
-Ứng dụng cần `spring-boot-starter-web`, `spring-boot-starter-actuator` và Kubernetes discovery starter tương ứng nếu thực sự sử dụng DiscoveryClient. Các endpoint minh họa cho lab được bổ sung ở phần 8.
+The application needs `spring-boot-starter-web`, `spring-boot-starter-actuator`, and the corresponding Kubernetes discovery starter if actually using DiscoveryClient. Illustrative endpoints for the lab are added in section 8.
 
-Cấu hình `application.yaml` trong image:
+`application.yaml` configuration inside the image:
 
 ```yaml
 server:
@@ -72,29 +72,29 @@ management:
           include: readinessState,rolloutGate
 ```
 
-Profile `rollout-lab` thêm contributor `rolloutGate` để chủ động tạo một bản sao không sẵn sàng trong thực hành. Khi không bật profile này, readiness chỉ chứa `readinessState`. Không tham chiếu contributor của lab trong cấu hình production nếu bean đó không tồn tại.
+The `rollout-lab` profile adds the `rolloutGate` contributor to deliberately produce an unready replica during practice. When this profile is not active, readiness contains only `readinessState`. Do not reference the lab contributor in production configurations where that bean does not exist.
 
-Các đường dẫn dùng trong manifest:
+Paths used in the manifest:
 
-| Đường dẫn | Mục đích |
+| Path | Purpose |
 | --- | --- |
-| `/livez` | Liveness trên cổng ứng dụng chính |
-| `/readyz` | Readiness trên cổng ứng dụng chính |
-| `/actuator/health/liveness` | Đường health group liveness |
-| `/actuator/health/readiness` | Đường health group readiness |
-| `/actuator/health` | Health tổng hợp phục vụ chẩn đoán |
+| `/livez` | Liveness on the main application port |
+| `/readyz` | Readiness on the main application port |
+| `/actuator/health/liveness` | Liveness health group path |
+| `/actuator/health/readiness` | Readiness health group path |
+| `/actuator/health` | Aggregated health for diagnostics |
 
-Spring Boot hỗ trợ các health group và các đường probe bổ sung trên cổng ứng dụng. Nếu Actuator chạy trên một cổng quản trị riêng, dùng probe trên cổng phục vụ chính giúp tránh trường hợp cổng quản trị khỏe nhưng đường phục vụ ứng dụng đã lỗi. [Spring Boot: Kubernetes probes](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes).
+Spring Boot supports health groups and additional probe paths on the application port. If Actuator runs on a separate management port, probing on the main serving port avoids situations where the management port is healthy while the application serving path has failed. [Spring Boot: Kubernetes probes](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes).
 
-Nếu dự án dùng Spring Security, cho phép kubelet truy cập đúng endpoint probe theo chính sách của ứng dụng. HTTP 401, 403 hoặc redirect đăng nhập không chứng minh ứng dụng đã sẵn sàng phục vụ. Không cần mở toàn bộ endpoint Actuator để giải quyết việc này.
+If the project uses Spring Security, allow kubelet to reach the exact probe endpoints per application policy. HTTP 401, 403, or a login redirect does not prove the application is ready to serve. You do not need to open all Actuator endpoints to solve this.
 
-## 3. Chọn probe theo hành động mà Kubernetes sẽ thực hiện
+## 3. Choosing probes based on the action Kubernetes will take
 
-### 3.1. Startup probe bảo vệ giai đoạn khởi động
+### 3.1. Startup probe protects the startup phase
 
-Startup probe trả lời ứng dụng đã khởi động đủ để tiến hành các probe thường xuyên chưa. Khi startup probe được cấu hình, kubelet chưa chạy liveness và readiness cho tới khi startup probe thành công.
+The startup probe answers whether the application has started up sufficiently for regular probes to begin. When a startup probe is configured, kubelet does not run liveness and readiness probes until the startup probe succeeds.
 
-Ví dụ:
+Example:
 
 ```yaml
 startupProbe:
@@ -106,11 +106,11 @@ startupProbe:
   failureThreshold: 60
 ```
 
-Ngân sách danh nghĩa là khoảng `60 × 2 = 120` giây. Đây là ước lượng thiết kế, không phải thời điểm chính xác. Hãy đo cold start thực tế dưới CPU limit, thời gian nạp lớp, khởi tạo kết nối và cấu hình để chọn ngân sách.
+The nominal budget is roughly `60 × 2 = 120` seconds. This is a design estimate, not an exact timer. Measure real cold start under CPU limits, class loading, connection initialization, and configuration loading to choose the budget.
 
-Dùng `/livez` cho startup không có nghĩa đã hoàn thành mọi warm-up nghiệp vụ. Những điều kiện bắt buộc trước khi nhận lưu lượng vẫn phải được phản ánh ở readiness.
+Using `/livez` for startup does not mean all business warm-up has finished. Conditions required before receiving traffic must still be reflected in readiness.
 
-### 3.2. Liveness chỉ nên dẫn tới restart khi restart có ý nghĩa
+### 3.2. Liveness should only trigger restarts when restarting helps
 
 ```yaml
 livenessProbe:
@@ -122,11 +122,11 @@ livenessProbe:
   failureThreshold: 3
 ```
 
-Không đưa các phép kiểm tra Kubernetes API, database hoặc dịch vụ dùng chung vào liveness chỉ vì chúng có thể trả lỗi. Nếu lỗi nằm ngoài tiến trình, restart nhiều bản sao có thể làm hệ thống xấu thêm.
+Do not put checks for the Kubernetes API, databases, or shared services into liveness just because they can fail. If the fault lies outside the process, restarting multiple replicas can make the system worse.
 
-Health group `livenessState` cũng không tự phát hiện mọi deadlock hoặc sai lệch logic nghiệp vụ. Thiết kế endpoint và tài nguyên phục vụ probe phải phù hợp với kiểu lỗi cần phát hiện.
+The `livenessState` health group also does not automatically detect every deadlock or business logic flaw. Endpoint design and resources serving probes must fit the failure modes you intend to detect.
 
-### 3.3. Readiness quyết định điều kiện nhận lưu lượng
+### 3.3. Readiness determines eligibility to receive traffic
 
 ```yaml
 readinessProbe:
@@ -139,17 +139,17 @@ readinessProbe:
   successThreshold: 2
 ```
 
-Hai lần thất bại liên tiếp mới chuyển kết quả probe sang thất bại; hai lần thành công liên tiếp giúp ổn định khi phục hồi. Ngưỡng này làm thay đổi thời gian phát hiện và nhận lưu lượng trở lại.
+Two consecutive failures transition the probe result to failed; two consecutive successes stabilize recovery. These thresholds alter detection time and traffic-resumption delay.
 
-Kubernetes phân biệt hành động của ba loại probe: startup hoặc liveness thất bại đủ ngưỡng có thể làm container bị khởi động lại, còn readiness thất bại khiến Pod không đủ điều kiện nhận lưu lượng thông thường qua Service. [Kubernetes: liveness, readiness và startup](https://kubernetes.io/docs/concepts/workloads/pods/probes/).
+Kubernetes distinguishes the actions of the three probe types: startup or liveness failing up to threshold can trigger a container restart, whereas readiness failure makes the Pod ineligible to receive normal traffic via the Service. [Kubernetes: Liveness, Readiness and Startup Probes](https://kubernetes.io/docs/concepts/workloads/pods/probes/).
 
-Đừng lấy `failureThreshold × periodSeconds` làm một assertion tuyệt đối. Pha của lần probe tiếp theo, timeout, lịch thực thi và thời gian cập nhật tuyến đều góp phần vào thời gian quan sát được.
+Do not treat `failureThreshold × periodSeconds` as an exact assertion. Next-probe phase, timeouts, scheduling, and route propagation times all contribute to observed timing.
 
-Kubelet gửi HTTP probe tới Pod, không qua Service. Kết quả probe và việc client qua Ingress, service mesh hoặc DiscoveryClient ngừng chọn Pod là những quan sát liên quan nhưng không đồng nhất.
+Kubelet sends HTTP probes directly to the Pod, not through the Service. Probe results and when clients via Ingress, service mesh, or DiscoveryClient stop picking the Pod are related observations, not identical ones.
 
-## 4. Thiết kế RollingUpdate có chủ đích
+## 4. Designing RollingUpdate deliberately
 
-Với ba replica:
+With three replicas:
 
 ```yaml
 replicas: 3
@@ -163,85 +163,85 @@ strategy:
     maxUnavailable: 0
 ```
 
-Ý nghĩa của lựa chọn này:
+Meaning of these choices:
 
-| Trường | Ý nghĩa trong ví dụ |
+| Field | Meaning in the example |
 | --- | --- |
-| `replicas: 3` | Số bản sao mong muốn trong lab |
-| `maxSurge: 1` | Cho phép tạo thêm một bản sao khi cập nhật |
-| `maxUnavailable: 0` | Không chủ động giảm dưới số bản sao available mong muốn trong rollout |
-| `minReadySeconds: 10` | Bản sao phải Ready liên tục đủ 10 giây, không crash, trước khi được tính là available |
-| `progressDeadlineSeconds: 300` | Báo thiếu tiến triển khi vượt khoảng thời gian này |
-| `revisionHistoryLimit: 5` | Giữ lịch sử ReplicaSet cũ phục vụ rollback trong giới hạn cấu hình |
+| `replicas: 3` | Desired replica count in the lab |
+| `maxSurge: 1` | Allows creating one extra replica during updates |
+| `maxUnavailable: 0` | Does not intentionally drop below desired available replicas during rollout |
+| `minReadySeconds: 10` | A replica must stay Ready continuously for 10 seconds without crashing before counting as available |
+| `progressDeadlineSeconds: 300` | Reports stalled progress if exceeded |
+| `revisionHistoryLimit: 5` | Retains old ReplicaSet history for rollbacks within configured limit |
 
-Điểm dễ bỏ sót: **minReadySeconds không trì hoãn việc Service bắt đầu gửi traffic tới một Pod đã Ready**. Nó trì hoãn việc Deployment tính Pod là available để quyết định tiến độ cập nhật. Nếu cần warm-up trước khi nhận bất kỳ request nào, readiness phải phản ánh warm-up.
+An easily missed detail: **minReadySeconds does not delay the Service from sending traffic to a Ready Pod**. It delays the Deployment from counting the Pod as available to advance rollout progress. If warm-up is required before taking any requests, readiness itself must reflect that warm-up.
 
-Một diễn tiến minh họa:
+An illustrative progression:
 
 ```text
-Ban đầu: 3 bản sao cũ available.
-Tạo 1 bản sao mới.
-Bản sao mới đạt Ready, sau đó thỏa minReadySeconds.
-Controller có thể giảm bản sao cũ và tiếp tục tạo bản sao mới.
-Lặp lại tới khi 3 bản sao mới available.
+Initially: 3 old replicas available.
+Create 1 new replica.
+New replica becomes Ready, then satisfies minReadySeconds.
+Controller can scale down an old replica and continue creating a new replica.
+Repeat until 3 new replicas are available.
 ```
 
-Không coi đây là thứ tự đồng bộ tuyệt đối giữa mọi sự kiện. Controller, kubelet và các lớp định tuyến cập nhật độc lập.
+Do not treat this as a strictly synchronous ordering across every event. The controller, kubelet, and routing layers update independently.
 
-Nếu dùng phần trăm, `maxUnavailable` làm tròn xuống còn `maxSurge` làm tròn lên. Ví dụ ba replica và 25% lần lượt cho kết quả 0 và 1. Không được đặt đồng thời cả hai ngưỡng bằng 0. [Kubernetes: cập nhật Deployment](https://kubernetes.io/docs/tasks/run-application/update-deployment-rolling/).
+When percentages are used, `maxUnavailable` rounds down while `maxSurge` rounds up. For example, three replicas and 25% yield 0 and 1 respectively. Both thresholds cannot be set to 0 simultaneously. [Kubernetes: Updating a Deployment](https://kubernetes.io/docs/tasks/run-application/update-deployment-rolling/).
 
-### Capacity phải đủ cho bản sao tăng thêm
+### Capacity must accommodate surged replicas
 
-Với `maxSurge: 1`, scheduler cần chỗ cho ít nhất một Pod mới theo resource requests và các ràng buộc lịch chạy. Nếu quota, CPU, bộ nhớ, volume hoặc topology không cho phép, rollout có thể đứng dù YAML hợp lệ.
+With `maxSurge: 1`, the scheduler needs room for at least one new Pod given resource requests and scheduling constraints. If quotas, CPU, memory, volumes, or topology cannot accommodate it, the rollout can stall even with valid YAML.
 
-Pod đang Terminating vẫn có thể tiêu thụ tài nguyên. Vì vậy tổng số Pod còn tồn tại hoặc tổng tài nguyên dùng thực tế có thể vượt `replicas + maxSurge` trong lúc rollout. Không lấy con số bốn làm trần cứng cho toàn bộ footprint của ví dụ. [Kubernetes: terminating Pods trong Deployment](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#terminating-pods).
+Terminating Pods can still consume resources. Thus, the total existing Pods or actual consumed resources may exceed `replicas + maxSurge` during a rollout. Do not treat the number four as a hard ceiling for the example's entire footprint. [Kubernetes: Terminating Pods in a Deployment](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#terminating-pods).
 
-`maxUnavailable: 0` không ngăn được node hỏng, ứng dụng cũ tự lỗi hoặc phụ thuộc chung mất kết nối. Khi có HPA, cần phối hợp quyền quản lý `replicas` trong công cụ triển khai, tránh apply một con số cố định làm ghi đè ý định của autoscaler.
+`maxUnavailable: 0` does not prevent node failures, bugs in old versions, or shared dependencies losing connectivity. When HPA is active, coordinate ownership of `replicas` in deployment tooling to avoid applying a fixed count that overwrites the autoscaler's intent.
 
-### Phát hiện kẹt không đồng nghĩa tự rollback
+### Detecting stalls does not mean automatic rollback
 
-`progressDeadlineSeconds` đo thiếu tiến triển, không phải giới hạn tổng thời gian toàn bộ rollout. Nó phải lớn hơn `minReadySeconds` và đủ cho các bước khởi tạo bình thường trong môi trường thực.
+`progressDeadlineSeconds` measures lack of progress, not a total time cap for the entire rollout. It must exceed `minReadySeconds` and accommodate normal initialization steps in real environments.
 
-Deployment báo condition `Progressing=False` với lý do `ProgressDeadlineExceeded` khi vượt deadline; Kubernetes không tự động rollback chỉ vì condition này. Pipeline hoặc người vận hành phải quyết định khôi phục. [Deployment: failed progress](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#failed-deployment).
+A Deployment reports condition `Progressing=False` with reason `ProgressDeadlineExceeded` when the deadline is exceeded; Kubernetes does not automatically roll back solely because of this condition. Pipelines or operators must decide to recover. [Deployment: Failed Deployment](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#failed-deployment).
 
-`kubectl rollout status --timeout=...` là giới hạn thời gian chờ của lệnh CLI, khác với deadline trong đối tượng Deployment.
+`kubectl rollout status --timeout=...` is the CLI command's wait timeout, distinct from the deadline in the Deployment object.
 
-## 5. Ghép preStop, SIGTERM và graceful shutdown
+## 5. Combining preStop, SIGTERM, and graceful shutdown
 
-### 5.1. Diễn tiến khi Pod được kết thúc bình thường
+### 5.1. Progression when a Pod terminates normally
 
 ```mermaid
 sequenceDiagram
-    participant U as Người vận hành/Deployment
+    participant U as Operator/Deployment
     participant API as Kubernetes API
-    participant E as EndpointSlice và tuyến
+    participant E as EndpointSlice and routes
     participant K as Kubelet
-    participant A as Ứng dụng Spring
+    participant A as Spring Application
 
-    U->>API: Yêu cầu xóa Pod
-    par Cập nhật định tuyến
+    U->>API: Request Pod deletion
+    par Update routing
         API->>E: Endpoint terminating, ready=false
-        Note over E: Lan truyền tới các consumer không tức thời
-    and Kết thúc container
-        API->>K: Pod có thời hạn kết thúc
-        K->>A: Chạy preStop
-        Note over A: Đợi 10 giây trong ví dụ
-        K->>A: Gửi SIGTERM
-        A->>A: Graceful shutdown, hoàn tất request đang chạy
-        A-->>K: Tiến trình kết thúc
+        Note over E: Propagation to consumers is not instantaneous
+    and Terminate container
+        API->>K: Pod receives termination deadline
+        K->>A: Run preStop
+        Note over A: Wait 10 seconds in the example
+        K->>A: Send SIGTERM
+        A->>A: Graceful shutdown, complete in-flight requests
+        A-->>K: Process exits
     end
-    Note over K,A: Nếu quá hạn và còn chạy, có thể bị SIGKILL
+    Note over K,A: If deadline expires and still running, SIGKILL may be sent
 ```
 
-Đây là mô hình đơn giản cho một container ứng dụng. Nhánh cập nhật endpoint và nhánh kết thúc tiến trình diễn ra bất đồng bộ, không có cam kết toàn bộ client đã ngừng chọn Pod trước khi SIGTERM đến.
+This is a simplified model for a single application container. The endpoint update branch and process termination branch execute asynchronously, with no guarantee every client has stopped choosing the Pod before SIGTERM arrives.
 
-Endpoint đang kết thúc có `ready=false`; endpoint có thể chưa bị xóa ngay khỏi EndpointSlice. Các condition `terminating` và `serving` giúp consumer hỗ trợ draining hiểu thêm trạng thái. [Kubernetes: termination of Pods](https://kubernetes.io/docs/concepts/workloads/pods/pod-termination/).
+A terminating endpoint has `ready=false`; the endpoint may not be removed from EndpointSlice immediately. The `terminating` and `serving` conditions help draining-aware consumers understand the state. [Kubernetes: Termination of Pods](https://kubernetes.io/docs/concepts/workloads/pods/pod-termination/).
 
-Không bắt buộc phải chờ một readiness probe thất bại mới bắt đầu loại Pod đang bị xóa khỏi định tuyến. Tuy nhiên, độ trễ quan sát và hành vi kết nối cũ vẫn cần đo.
+Kubernetes does not wait for a readiness probe failure before beginning to remove a deleted Pod from routing. Still, observed propagation lag and existing connection behavior must be measured.
 
-### 5.2. preStop không được cộng thêm vào grace period
+### 5.2. preStop is not added on top of the grace period
 
-Manifest mẫu:
+Sample manifest snippet:
 
 ```yaml
 terminationGracePeriodSeconds: 45
@@ -253,44 +253,44 @@ containers:
           command: ["/bin/sleep", "10"]
 ```
 
-Lệnh `sleep` chỉ cho thay đổi tuyến có thêm thời gian lan truyền trước khi ứng dụng bắt đầu đóng web server. Nó không tự bảo đảm drain hoàn tất và không tự thay đổi readiness của Spring.
+The `sleep` command only gives route updates extra time to propagate before the application starts closing its web server. It does not guarantee complete draining by itself and does not alter Spring's readiness.
 
-Grace period bao gồm **cả thời gian preStop lẫn thời gian ứng dụng dừng**. Kubelet chờ preStop kết thúc trước khi gửi TERM theo quy trình này. [Kubernetes: container lifecycle hooks](https://kubernetes.io/docs/concepts/containers/container-lifecycle-hooks/).
+The grace period covers **both preStop execution and application shutdown time**. Kubelet waits for preStop to finish before sending TERM in this sequence. [Kubernetes: Container Lifecycle Hooks](https://kubernetes.io/docs/concepts/containers/container-lifecycle-hooks/).
 
-Ngân sách minh họa:
+Illustrative budget:
 
 ```text
-10 giây preStop
-+ khoảng 20 giây cho pha graceful shutdown của web server
-+ khoảng 15 giây dự phòng cho các bước kết thúc khác
-= 45 giây grace period của Pod
+10 seconds preStop
++ roughly 20 seconds for web server graceful shutdown phase
++ roughly 15 seconds reserve for other termination steps
+= 45 seconds Pod grace period
 ```
 
-Không diễn giải công thức thành bảo đảm rằng ứng dụng luôn dừng trong 30 giây. `spring.lifecycle.timeout-per-shutdown-phase` là timeout **mỗi pha**, không phải timeout toàn bộ tiến trình. Nhiều pha, callback, consumer nền hoặc thao tác đóng tài nguyên có thể làm tổng thời gian dài hơn; cần đo và điều chỉnh.
+Do not interpret this formula as a guarantee that the application always stops within 30 seconds. `spring.lifecycle.timeout-per-shutdown-phase` is the timeout **per phase**, not for the entire process. Multiple phases, callbacks, background consumers, or resource closing steps can lengthen total time; measure and adjust.
 
-Không dựa vào khoảng gia hạn nhỏ mà kubelet có thể cấp cho hook quá hạn để thiết kế ngân sách thường xuyên.
+Do not rely on any small grace extension kubelet might grant an overdue hook when designing normal budgets.
 
-### 5.3. Graceful shutdown cần nhận được tín hiệu
+### 5.3. Graceful shutdown must receive the signal
 
-Ví dụ entrypoint phù hợp:
+Suitable entrypoint example:
 
 ```dockerfile
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ```
 
-Nếu dùng script khởi động, chuyển tín hiệu đúng cách, thường bằng `exec java ...`. Không giả định JVM nhận được SIGTERM nếu shell trung gian giữ vai trò PID 1 mà không chuyển tín hiệu.
+If using a startup script, forward signals properly, typically via `exec java ...`. Do not assume the JVM receives SIGTERM if an intermediate shell stays PID 1 without forwarding signals.
 
-Image mẫu ở bài này phải có `/bin/sleep`. Với image distroless, lệnh đó có thể không tồn tại; dùng hook tương thích với image hoặc sleep action do kubelet thực hiện nếu phiên bản cluster hỗ trợ. Đừng thêm hook không chạy được vào manifest rồi chỉ kiểm tra bằng schema.
+The sample image in this lesson must have `/bin/sleep`. In distroless images, that binary may not exist; use an image-compatible hook or a kubelet-executed sleep action if your cluster version supports it. Do not add a non-runnable hook to a manifest and validate only against schema.
 
-Spring Boot dùng graceful shutdown để cho request đang xử lý thời gian hoàn tất. Cách từ chối request mới phụ thuộc web server và kết nối: không phải lúc nào client cũng nhận đúng HTTP 503. [Spring Boot: graceful shutdown](https://docs.spring.io/spring-boot/3.5/reference/web/graceful-shutdown.html).
+Spring Boot uses graceful shutdown to give in-flight requests time to complete. How new requests are rejected depends on the web server and connection state: clients do not always receive HTTP 503. [Spring Boot: Graceful Shutdown](https://docs.spring.io/spring-boot/3.5/reference/web/graceful-shutdown.html).
 
-Trong pha này, trạng thái availability và khả năng truy cập HTTP probe không giống nhau: connector có thể đã ngừng nhận kết nối, nên không yêu cầu endpoint luôn trả được một JSON readiness cụ thể cho tới lúc JVM thoát.
+During this phase, availability status and HTTP probe reachability are not identical: the connector may already have stopped accepting connections, so do not require the endpoint to keep returning a specific readiness JSON until the JVM exits.
 
-## 6. Manifest mẫu hoàn chỉnh cho lab
+## 6. Complete sample manifest for the lab
 
-Namespace của bài là `sck-rollout-lab`. Cấu hình Spring ở phần 2 được đóng trong image; profile lab và các giá trị thử nghiệm được cấp qua môi trường.
+The lesson namespace is `sck-rollout-lab`. The Spring configuration from section 2 is packaged in the image; the lab profile and test values are supplied via environment variables.
 
-Lưu tài nguyên dưới đây thành `orders-manifests.yaml`. Thay image `registry.example.com/lab/orders-rollout:1.0` bằng image đã build. Trong triển khai cần tái lập chính xác, dùng digest hoặc chính sách tag bất biến phù hợp.
+Save the resources below as `orders-manifests.yaml`. Replace `registry.example.com/lab/orders-rollout:1.0` with your built image. In deployments requiring exact reproducibility, use digests or appropriate immutable tag policies.
 
 ```yaml
 apiVersion: v1
@@ -355,14 +355,14 @@ metadata:
   namespace: sck-rollout-lab
 spec:
   replicas: 3
-  revisionHistoryLimit: 5
-  minReadySeconds: 10
-  progressDeadlineSeconds: 300
   strategy:
     type: RollingUpdate
     rollingUpdate:
       maxSurge: 1
       maxUnavailable: 0
+  revisionHistoryLimit: 5
+  minReadySeconds: 10
+  progressDeadlineSeconds: 300
   selector:
     matchLabels:
       app.kubernetes.io/name: orders
@@ -426,18 +426,18 @@ spec:
                 command: ["/bin/sleep", "10"]
 ```
 
-Resource requests/limits chỉ là số liệu minh họa cho lab, phải điều chỉnh theo ứng dụng và phép đo. Không sao chép thành cấu hình mặc định cho mọi dịch vụ Java.
+Resource requests/limits are illustrative lab figures and must be tuned to the application and measurements. Do not copy them as universal defaults for every Java service.
 
-Những điểm cần đọc đúng:
+Key points to read accurately:
 
-- `terminationGracePeriodSeconds` nằm trong Pod spec, không phải cạnh `strategy`.
-- `lifecycle` và các probe nằm trong container tương ứng.
-- Service dùng nhãn ổn định, không chọn riêng `v1` hay `v2`, để hai phiên bản có thể cùng được phục vụ khi rollout.
-- Role là ví dụ quyền đọc discovery trong một namespace. Thu hẹp theo implementation; nếu không dùng DiscoveryClient thì không cần giữ tích hợp và quyền này chỉ để phục vụ probe.
-- Role không cấp quyền đọc ConfigMap hoặc Secret qua API. `envFrom` ở đây được Kubernetes cấp cho container, không phải ứng dụng tự đọc API.
-- Namespace cần tồn tại trước khi áp dụng và trước khi chạy server-side dry run.
+- `terminationGracePeriodSeconds` sits in the Pod spec, not next to `strategy`.
+- `lifecycle` and probes sit inside the corresponding container.
+- The Service uses stable labels rather than selecting `v1` or `v2` separately, so both versions can be served concurrently during a rollout.
+- The Role is an example of discovery read permissions within one namespace. Narrow it to the actual implementation; if DiscoveryClient is not used, do not keep this integration and permission just for probes.
+- The Role does not grant permissions to read ConfigMaps or Secrets via the API. `envFrom` here is injected by Kubernetes into the container, not fetched by the application via the API.
+- The namespace must exist before applying and before running server-side dry-run.
 
-PDB có thể bổ sung riêng cho các đợt eviction tự nguyện như drain node:
+A PDB can be added separately for voluntary evictions such as node drains:
 
 ```yaml
 apiVersion: policy/v1
@@ -452,37 +452,37 @@ spec:
       app.kubernetes.io/name: orders
 ```
 
-PDB không thay thế `maxUnavailable` của Deployment; rolling update của workload controller không bị giới hạn bởi PDB. Xóa trực tiếp Pod cũng không được PDB bảo vệ theo cách Eviction API được bảo vệ. [Kubernetes: disruptions và PDB](https://kubernetes.io/docs/concepts/workloads/pods/disruptions/).
+A PDB does not replace a Deployment's `maxUnavailable`; rolling updates by the workload controller are not constrained by PDBs. Directly deleting Pods is also not protected by PDBs the way the Eviction API is. [Kubernetes: Disruptions and PDB](https://kubernetes.io/docs/concepts/workloads/pods/disruptions/).
 
-## 7. Cập nhật cấu hình trong Spring Cloud Kubernetes
+## 7. Configuration updates in Spring Cloud Kubernetes
 
-Phân biệt những cơ chế sau để không vô tình phá chiến lược rollout:
+Distinguish the following mechanisms so you do not accidentally break your rollout strategy:
 
-| Thay đổi hoặc cơ chế | Có tạo rollout Deployment không? | Điều cần chú ý |
+| Change or mechanism | Triggers a Deployment rollout? | What to watch out for |
 | --- | --- | --- |
-| Thay image hoặc env trong `spec.template` | Có | Pod template đổi, controller triển khai revision mới |
-| Sửa nội dung ConfigMap đang cấp qua `envFrom` | Không tự tạo | Tiến trình hiện tại không tự nhận env mới |
-| Sửa ConfigMap mount qua volume thông thường | Không tự tạo | File được cập nhật theo cơ chế đồng bộ; ứng dụng vẫn cần đọc lại |
-| Thay tên ConfigMap tham chiếu trong Pod template | Có | Có thể dùng để gắn phiên bản cấu hình với rollout |
-| Thay checksum annotation trong `spec.template.metadata` | Có | Công cụ build/render phải thực sự tính và ghi checksum mới |
-| Configuration Watcher thực hiện refresh | Không phải rollout | Bean và cấu hình có hỗ trợ refresh hay không cần kiểm chứng |
-| Watcher dùng chiến lược shutdown | Không phải chuỗi thay Pod do RollingUpdate điều phối | Có thể làm nhiều instance đóng ứng dụng cùng lúc |
+| Changing image or env in `spec.template` | Yes | Pod template changes; controller deploys a new revision |
+| Editing contents of a ConfigMap supplied via `envFrom` | Does not trigger automatically | Current process does not automatically pick up new env vars |
+| Editing a ConfigMap mounted via a regular volume | Does not trigger automatically | Files update via sync; application still needs to re-read them |
+| Changing the ConfigMap name referenced in Pod template | Yes | Can be used to tie configuration versions to rollouts |
+| Changing a checksum annotation in `spec.template.metadata` | Yes | Build/render tooling must actually compute and write the new checksum |
+| Configuration Watcher performs a refresh | Not a rollout | Verify whether beans and configuration actually support refresh |
+| Watcher uses shutdown strategy | Not a RollingUpdate-coordinated Pod replacement sequence | May cause multiple instances to shut down simultaneously |
 
-ConfigMap cấp qua biến môi trường không tự cập nhật trong tiến trình. Volume mount thông thường có thể nhận thay đổi sau một khoảng trễ; mount bằng `subPath` không nhận cập nhật ConfigMap theo cách đó. [Kubernetes: ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/).
+ConfigMaps passed via environment variables do not update automatically inside a running process. Regular volume mounts can receive changes after a delay; `subPath` mounts do not receive ConfigMap updates that way. [Kubernetes: ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/).
 
-Đối với Secret, cũng phải phân biệt cách tiêu thụ, thời điểm áp dụng và cơ chế rotation. Không đặt dữ liệu nhạy cảm vào ConfigMap hoặc ghi giá trị Secret ra log để xác minh phiên bản.
+For Secrets as well, distinguish consumption method, timing of effect, and rotation mechanism. Do not put sensitive data into ConfigMaps or log Secret values to verify versions.
 
-Configuration Watcher có thể gửi thông báo refresh qua HTTP hoặc messaging; đó là cơ chế khác với Deployment thay thế Pod. Việc gọi shutdown các instance không được tự động chia thành từng đợt theo `maxSurge` và `maxUnavailable`. [Spring Cloud Kubernetes Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
+Configuration Watcher can deliver refresh notifications over HTTP or messaging; that is a different mechanism from a Deployment replacing Pods. Triggering instance shutdowns is not automatically staggered according to `maxSurge` and `maxUnavailable`. [Spring Cloud Kubernetes Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
 
-Nếu cần kiểm soát cập nhật theo từng bản sao, chọn rollout cho thay đổi đó. Nếu dùng refresh, phải kiểm chứng tính tương thích khi các instance tạm có cấu hình khác nhau và bảo vệ endpoint quản trị phù hợp.
+If you need replica-by-replica controlled updates, choose a rollout for that change. If using refresh, verify compatibility while instances temporarily hold different configurations and protect management endpoints appropriately.
 
-Rollback Deployment chỉ khôi phục Pod template, không phục hồi nội dung một ConfigMap hoặc Secret có tên cố định đã bị sửa. Với cấu hình có phiên bản như `orders-runtime-v1`, giữ lại phiên bản cũ còn được tham chiếu để rollback có thể tái lập đúng trạng thái.
+Rolling back a Deployment only restores the Pod template; it does not restore contents of a fixed-name ConfigMap or Secret that was modified. With versioned configs like `orders-runtime-v1`, retain older referenced versions so rollbacks can restore the exact state.
 
-## 8. Tạo tín hiệu kiểm chứng cho lab
+## 8. Creating verification signals for the lab
 
-### 8.1. HealthIndicator điều khiển readiness của bản sao mới
+### 8.1. HealthIndicator controlling readiness of a new replica
 
-Thêm bean chỉ hoạt động trong profile lab:
+Add a bean active only under the lab profile:
 
 ```java
 package example.rollout;
@@ -511,9 +511,9 @@ public class RolloutGate implements HealthIndicator {
 }
 ```
 
-Khi `DEMO_ACCEPT_TRAFFIC=false`, readiness của bản sao lab trả 503 theo mapping mặc định nhưng liveness vẫn độc lập. Cấu hình này cho phép thử rollout bị kẹt mà không làm JVM crash.
+When `DEMO_ACCEPT_TRAFFIC=false`, the lab replica's readiness returns 503 under the default mapping while liveness remains independent. This configuration lets you test a stalled rollout without crashing the JVM.
 
-### 8.2. Endpoint có request dài và nhận diện Pod
+### 8.2. Endpoint with long requests and Pod identification
 
 ```java
 package example.rollout;
@@ -568,11 +568,11 @@ public class RolloutLabController {
 }
 ```
 
-Endpoint này cố ý giữ một request servlet để quan sát shutdown; không phải mẫu xử lý công việc dài trong production. Giới hạn profile và môi trường lab. Trong hệ thống thật, bổ sung request nghiệp vụ, connection pool, consumer hoặc giao dịch cần được bảo vệ.
+This endpoint intentionally holds a servlet request to observe shutdown; it is not a production pattern for long-running work. Restrict the profile and lab environment. In real systems, also account for business requests, connection pools, consumers, or transactions that must be protected.
 
-## 9. Kiểm tra manifest và dựng baseline
+## 9. Validating manifests and establishing a baseline
 
-Các lệnh bên dưới dùng PowerShell, chạy trong thư mục bạn lưu manifest thực hành.
+The commands below use PowerShell and run in the directory where you saved the practice manifest.
 
 ```powershell
 kubectl create namespace sck-rollout-lab
@@ -582,11 +582,11 @@ kubectl apply -f orders-manifests.yaml
 kubectl -n sck-rollout-lab rollout status deployment/orders --timeout=360s
 ```
 
-Nếu namespace đã tồn tại và đúng môi trường lab, bỏ qua lệnh tạo. `kubectl diff` trả mã 1 khi có khác biệt; điều này không đồng nghĩa manifest sai.
+If the namespace already exists and matches the lab environment, skip the creation command. `kubectl diff` returns exit code 1 when differences exist; that does not mean the manifest is invalid.
 
-Server-side dry run giúp kiểm tra schema, admission và quyền áp dụng, nhưng không chứng minh image kéo được, `/bin/sleep` tồn tại, probe đúng hay graceful shutdown hoạt động.
+Server-side dry-run checks schema, admission, and apply permissions, but does not prove the image can be pulled, `/bin/sleep` exists, probes are accurate, or graceful shutdown works.
 
-Quan sát baseline:
+Observe the baseline:
 
 ```powershell
 kubectl -n sck-rollout-lab get deployment/orders
@@ -595,9 +595,9 @@ kubectl -n sck-rollout-lab get endpointslices -l kubernetes.io/service-name=orde
 kubectl -n sck-rollout-lab rollout history deployment/orders
 ```
 
-Ghi lại release, revision, UID của Pod, image thực tế, restart count và trạng thái Ready/Available. Baseline cần đủ ba replica available và không có restart ngoài dự kiến.
+Record the release, revision, Pod UIDs, actual image, restart counts, and Ready/Available status. The baseline should have three available replicas and no unexpected restarts.
 
-Tạo một client trong cluster:
+Create an in-cluster client:
 
 ```powershell
 kubectl -n sck-rollout-lab run rollout-client --image=curlimages/curl:8.10.1 --restart=Never --command -- sleep 3600
@@ -605,13 +605,13 @@ kubectl -n sck-rollout-lab wait --for=condition=Ready pod/rollout-client --timeo
 kubectl -n sck-rollout-lab exec rollout-client -- curl --connect-timeout 2 --max-time 5 -sS -i http://orders:8080/lab/work
 ```
 
-Nếu môi trường đã có NetworkPolicy, bảo đảm client lab được phép tới Service. Probe thành công chưa chứng minh mọi đường Ingress hoặc service mesh đã được phép.
+If the environment has NetworkPolicies, ensure the lab client is allowed to reach the Service. A successful probe does not prove every Ingress or service mesh path is permitted.
 
-## 10. Ba phép thử cần thực hiện
+## 10. Three experiments to run
 
-### 10.1. Rollout khỏe trong khi vẫn có request
+### 10.1. Healthy rollout while requests are flowing
 
-Tại một terminal, chạy vòng request mới qua Service:
+In one terminal, run a loop sending new requests via the Service:
 
 ```powershell
 $clientLoop = @'
@@ -625,16 +625,16 @@ done
 kubectl -n sck-rollout-lab exec rollout-client -- sh -c $clientLoop
 ```
 
-Tại terminal khác, thay env của Pod template:
+In another terminal, update the Pod template env:
 
 ```powershell
 kubectl -n sck-rollout-lab set env deployment/orders DEMO_RELEASE=v2
 kubectl -n sck-rollout-lab rollout status deployment/orders --timeout=360s
 ```
 
-Env khai báo trực tiếp ở container ghi đè giá trị cùng tên từ `envFrom`. Thay đổi này tạo rollout mới mà không cần build image thứ hai. Để thử cập nhật binary, dùng một image v2 đã build tương thích rồi thay trường image, nhưng thực hiện ở phép thử riêng để dễ giải thích kết quả.
+Env vars declared directly on the container override same-named keys from `envFrom`. This change triggers a new rollout without building a second image. To test a binary update, use a compatible built v2 image and update the `image` field, but run it as a separate test to keep results easy to interpret.
 
-Theo dõi đồng thời:
+Observe simultaneously:
 
 ```powershell
 kubectl -n sck-rollout-lab get pods -l app.kubernetes.io/name=orders -w
@@ -643,26 +643,26 @@ kubectl -n sck-rollout-lab get replicasets -l app.kubernetes.io/name=orders
 kubectl -n sck-rollout-lab get endpointslices -l kubernetes.io/service-name=orders -o yaml
 ```
 
-Kỳ vọng:
+Expectations:
 
-- Response chuyển dần từ `v1` sang `v2`, có thời gian hai phiên bản cùng phục vụ.
-- Bản sao mới được tính available sau khi đủ điều kiện ổn định.
-- Không thấy lỗi HTTP hoặc transport trong chuỗi request thử nghiệm.
-- ReplicaSet cũ giảm dần, mới tăng dần; không có restart bất thường.
-- Log shutdown của Pod cũ phù hợp với quy trình kết thúc.
+- Responses gradually shift from `v1` to `v2`, with a period where both versions serve together.
+- New replicas are counted available after meeting stability conditions.
+- No HTTP or transport errors appear in the test request stream.
+- Old ReplicaSet scales down gradually while the new one scales up; no unexpected restarts.
+- Old Pod shutdown logs match the termination sequence.
 
-Lưu revision khỏe để dùng cho thử nghiệm lỗi:
+Save the healthy revision for use in the failure test:
 
 ```powershell
 $healthyDeployment = kubectl -n sck-rollout-lab get deployment/orders -o json | ConvertFrom-Json
 $goodRevision = $healthyDeployment.metadata.annotations.'deployment.kubernetes.io/revision'
 ```
 
-Một client gửi tuần tự mỗi giây chỉ kiểm tra được một mẫu lưu lượng nhỏ. Muốn kết luận cho hệ thống thật, phải thử thêm lưu lượng đồng thời, keep-alive, Ingress, service mesh và các client discovery thực tế. Không thêm retry trong phép đo ban đầu vì retry có thể che lỗi rollout.
+A single client sending sequentially once per second only exercises a small traffic sample. To draw conclusions for production, also test concurrent traffic, keep-alive, Ingress, service mesh, and real discovery clients. Do not add retries during the initial measurement because retries can mask rollout errors.
 
-### 10.2. Request dài phải hoàn tất trong lúc một Pod kết thúc
+### 10.2. Long requests must complete while a Pod terminates
 
-Chọn một Pod đang Ready và chưa bị xóa:
+Select a Pod that is Ready and not yet being deleted:
 
 ```powershell
 $podList = kubectl -n sck-rollout-lab get pods -l app.kubernetes.io/name=orders -o json | ConvertFrom-Json
@@ -678,54 +678,54 @@ $targetUid = $target.metadata.uid
 $targetUrl = 'http://{0}:8080/lab/work?delayMs=15000' -f $targetIp
 ```
 
-Trong terminal A, gán lại các biến cần thiết theo Pod đã chọn và chạy:
+In terminal A, assign the needed variables for the chosen Pod and run:
 
 ```powershell
 kubectl -n sck-rollout-lab logs $targetPod -c orders -f
 ```
 
-Trong terminal B, gửi request dài trực tiếp tới IP của đúng Pod:
+In terminal B, send a long request directly to the exact Pod IP:
 
 ```powershell
 kubectl -n sck-rollout-lab exec rollout-client -- curl --connect-timeout 2 --max-time 40 -sS -i $targetUrl
 ```
 
-Chỉ sau khi thấy `work-start` trong log, tại terminal C yêu cầu kết thúc:
+Only after seeing `work-start` in the logs, request termination in terminal C:
 
 ```powershell
 kubectl -n sck-rollout-lab delete pod $targetPod --wait=false
 ```
 
-Terminal mới phải được gán lại `$targetPod` theo tên đã chọn. Không dùng `--force` hoặc `--grace-period=0` trong phép thử này.
+Any new terminal must have `$targetPod` assigned to the selected name. Do not use `--force` or `--grace-period=0` in this test.
 
-Request được gửi thẳng tới Pod để biết chắc request đang chạy trên đối tượng bị kết thúc; đường này cố ý bỏ qua Service. Đây là phép thử request đang xử lý, không phải phép thử định tuyến request mới.
+The request is sent straight to the Pod so we know for sure it is running on the object being terminated; this path intentionally bypasses the Service. This tests in-flight request completion, not routing of new requests.
 
-Với `preStop` 10 giây và request 15 giây, request còn thời gian chạy khi SIGTERM đến, nhưng thời gian còn lại dự kiến nhỏ hơn ngân sách graceful 20 giây. Cần quan sát thực tế, không chỉ suy luận từ con số.
+With a 10-second `preStop` and a 15-second request, the request still has remaining work when SIGTERM arrives, though its remaining time is expected to be less than the 20-second graceful budget. Observe actual behavior rather than relying solely on arithmetic.
 
-Bằng chứng mong đợi:
+Expected evidence:
 
-- Cùng một `requestId` xuất hiện ở `work-start` và `work-end`.
-- Client nhận response 200 hoàn chỉnh từ Pod đã chọn.
-- Endpoint của Pod chuyển trạng thái kết thúc và không còn được chọn cho request thông thường sau khi tuyến hội tụ.
-- Ứng dụng ghi nhận graceful shutdown; không bị cắt vì quá hạn.
-- Deployment tạo bản sao thay thế và quay về trạng thái đủ replica.
+- The same `requestId` appears in both `work-start` and `work-end`.
+- The client receives a complete HTTP 200 response from the selected Pod.
+- The Pod's endpoint transitions to terminating state and is no longer picked for normal requests once routes converge.
+- The application logs graceful shutdown rather than being cut off by timeout.
+- The Deployment creates a replacement replica and returns to full replica count.
 
-Không dùng port-forward tới Pod làm bằng chứng duy nhất cho request dài: đường chuyển tiếp còn phụ thuộc API và phiên forwarding, có thể tạo lỗi khác với đường client trong cluster.
+Do not use port-forwarding to the Pod as the sole evidence for long requests: forwarding depends on the API server and forwarding session, which can introduce errors distinct from the in-cluster client path.
 
-Exit code 137 có thể gợi ý SIGKILL nhưng cũng có thể liên quan OOM. Phải đọc reason, events, timestamp và log; không kết luận nguyên nhân chỉ từ exit code. Pod bị xóa nhanh có thể không còn trạng thái để đọc, nên cần thu log hoặc telemetry trong lúc thí nghiệm.
+Exit code 137 may suggest SIGKILL, though it can also relate to OOM. Read reason, events, timestamps, and logs; never conclude the cause from the exit code alone. Quickly deleted Pods may lose status visibility, so capture logs or telemetry during the experiment.
 
-Có thể thử riêng request dài hơn ngân sách shutdown trong lab để quan sát giới hạn, nhưng không kỳ vọng mọi request 60 giây sẽ hoàn tất với ngân sách pha 20 giây và grace period 45 giây.
+You can separately test a request longer than the shutdown budget in the lab to observe the cutoff, but do not expect every 60-second request to finish within a 20-second phase budget and 45-second grace period.
 
-### 10.3. Bản sao mới không đạt readiness
+### 10.3. New replica fails readiness
 
-Đảm bảo hệ thống khỏe sau các phép thử trước, rồi tạo một thay đổi Pod template duy nhất:
+Ensure the system is healthy after prior tests, then apply a single Pod template change:
 
 ```powershell
 kubectl -n sck-rollout-lab set env deployment/orders DEMO_RELEASE=bad DEMO_ACCEPT_TRAFFIC=false
 kubectl -n sck-rollout-lab rollout status deployment/orders --timeout=360s
 ```
 
-Quan sát:
+Observe:
 
 ```powershell
 kubectl -n sck-rollout-lab describe deployment/orders
@@ -734,11 +734,11 @@ kubectl -n sck-rollout-lab get replicasets -l app.kubernetes.io/name=orders
 kubectl -n sck-rollout-lab get endpointslices -l kubernetes.io/service-name=orders -o yaml
 ```
 
-Nếu baseline vẫn khỏe và không có sự cố khác, ba replica cũ được giữ; bản sao mới có liveness đạt nhưng readiness thất bại. Với `maxUnavailable: 0`, controller không tiếp tục giảm các bản sao cũ để thay bằng bản sao không available.
+Assuming the baseline is healthy and no other failure occurs, the three old replicas are preserved; the new replica passes liveness yet fails readiness. With `maxUnavailable: 0`, the controller does not continue scaling down old replicas to replace them with unavailable ones.
 
-Sau khoảng thiếu tiến triển đủ dài, kiểm tra condition `ProgressDeadlineExceeded`. Đừng nhầm việc CLI hết thời gian chờ với chứng minh condition này đã xuất hiện.
+After a sufficiently long stall, check for the `ProgressDeadlineExceeded` condition. Do not confuse the CLI command timing out with proof that this condition has appeared.
 
-Khôi phục về revision đã ghi:
+Revert to the recorded revision:
 
 ```powershell
 kubectl -n sck-rollout-lab rollout history deployment/orders
@@ -746,69 +746,69 @@ kubectl -n sck-rollout-lab rollout undo deployment/orders --to-revision=$goodRev
 kubectl -n sck-rollout-lab rollout status deployment/orders --timeout=360s
 ```
 
-Kiểm tra lại response, Ready/Available và endpoint. Không chỉ tin thông báo lệnh undo thành công.
+Re-verify responses, Ready/Available status, and endpoints. Do not rely solely on the undo command reporting success.
 
-Các lệnh `set env` và `undo` dùng để thực hành. Trong triển khai có GitOps hoặc pipeline quản lý manifest, phải cập nhật nguồn cấu hình tương ứng; nếu không, bộ reconcile có thể ghi đè trạng thái vừa sửa.
+The `set env` and `undo` commands are for hands-on practice. In deployments managed by GitOps or manifest pipelines, update the corresponding configuration source; otherwise, the reconciler may overwrite your manual changes.
 
-## 11. Những giới hạn cần tính trong hệ thống thật
+## 11. Limits to account for in real systems
 
-### Hai phiên bản phải sống chung được
+### Both versions must coexist safely
 
-RollingUpdate chủ động tạo thời gian đồng tồn tại phiên bản cũ và mới. API, schema dữ liệu, message và định dạng cache phải tương thích trong giai đoạn đó.
+RollingUpdate deliberately creates a window where old and new versions coexist. APIs, data schemas, messages, and cache formats must remain compatible during that window.
 
-Không để một migration phá schema cũ trong khi Pod cũ còn phục vụ. Cân nhắc triển khai theo các bước mở rộng khả năng tương thích, chuyển đổi rồi mới loại bỏ phần cũ.
+Do not run a migration that breaks the old schema while old Pods are still serving. Consider phased rollouts that expand compatibility, switch over, and only then drop old parts.
 
-### Graceful web shutdown không quản lý mọi công việc nền
+### Graceful web shutdown does not manage all background work
 
-HTTP request chỉ là một phần của vòng đời. Consumer cần ngừng lấy việc mới và hoàn thành hoặc trả lại việc đang xử lý theo cơ chế acknowledgment. Scheduler, transaction và tác vụ nền cần chính sách dừng riêng.
+HTTP requests are only one part of the lifecycle. Message consumers must stop polling for new work and complete or nack/requeue in-flight items per acknowledgment semantics. Schedulers, transactions, and background tasks need dedicated stop policies.
 
-Không đặt một công việc sao lưu dài, không có giới hạn, vào preStop rồi kỳ vọng Kubernetes đợi vô thời hạn. Hook cần có giới hạn và an toàn nếu được gọi lại.
+Do not put a long, unbounded backup job inside `preStop` and expect Kubernetes to wait indefinitely. Hooks must be bounded and safe if invoked again.
 
-### DiscoveryClient và LoadBalancer có thể giữ thông tin cũ
+### DiscoveryClient and LoadBalancer may hold stale data
 
-Client gọi trực tiếp instance qua DiscoveryClient hoặc Spring Cloud LoadBalancer không nhất thiết ngừng chọn Pod đúng cùng thời điểm kube-proxy cập nhật Service. Cache, watch, kết nối keep-alive và retry đều ảnh hưởng.
+Clients calling instances directly via DiscoveryClient or Spring Cloud LoadBalancer do not necessarily stop selecting a Pod at the exact instant kube-proxy updates a Service. Caches, watches, keep-alive connections, and retries all have an impact.
 
-Đo cả hai đường: client gọi Service DNS và client dùng discovery thực tế. Không mặc định khoảng sleep 10 giây đủ cho mọi cache hoặc bộ cân bằng tải.
+Measure both paths: clients calling Service DNS and clients using live discovery. Do not assume a 10-second sleep suffices for every cache or load balancer.
 
-### Kết nối dài cần chính sách riêng
+### Long-lived connections need dedicated policies
 
-WebSocket, SSE, streaming hoặc job dài hơn cửa sổ kết thúc có thể bị gián đoạn dù request HTTP ngắn đều thành công. Cần cơ chế drain, thông báo reconnect, checkpoint hoặc chuyển việc phù hợp với giao thức.
+WebSockets, SSE, streaming, or jobs longer than the termination window can be interrupted even when short HTTP requests all succeed. Design protocol-appropriate draining, reconnect notices, checkpointing, or task handoff.
 
-Tăng grace period làm giảm nguy cơ cắt việc trong một số tình huống, đồng thời giữ tài nguyên Terminating lâu hơn và kéo dài thời gian bảo trì.
+Increasing the grace period reduces interruption risk in some scenarios, while keeping Terminating resources around longer and lengthening maintenance windows.
 
-### Không áp dụng nguyên xi cho mọi sự cố
+### Does not apply unchanged to every failure
 
-Quy trình trên giả định đường kết thúc bình thường hoạt động. Node mất điện, OOM kill, lỗi runtime hoặc xóa cưỡng bức có thể không cho ứng dụng cơ hội graceful shutdown.
+The procedure above assumes the normal termination path works. Node power loss, OOM kills, runtime crashes, or forced deletions may give the application no chance for graceful shutdown.
 
-Không biến việc mọi probe đều xanh thành bằng chứng rằng request nghiệp vụ, dữ liệu hoặc toàn bộ chuỗi cấu hình Kubernetes đều an toàn.
+Do not turn all-green probes into proof that business requests, data integrity, or the entire Kubernetes configuration chain are safe.
 
-## 12. Khoanh vùng lỗi và tiêu chí nghiệm thu
+## 12. Fault isolation and acceptance criteria
 
-| Hiện tượng | Điều cần kiểm tra |
+| Symptom | What to check |
 | --- | --- |
-| Pod mới cứ restart trước khi khởi động xong | Startup budget, CPU limit, lỗi khởi tạo và endpoint startup |
-| Rollout đứng ở một Pod Pending | Resource requests, quota, node capacity và ràng buộc scheduler |
-| Pod Ready nhưng chưa available | `minReadySeconds`, readiness dao động hoặc container crash |
-| Lỗi 502/reset khi Pod cũ dừng | Độ trễ hội tụ tuyến, keep-alive, proxy/mesh và preStop |
-| preStop báo lỗi | `/bin/sleep` có tồn tại và chạy được trong image hay không |
-| Không có graceful shutdown trong log | Cấu hình Spring, entrypoint, đường truyền SIGTERM và log thu thập |
-| Shutdown bị cắt giữa chừng | Tổng thời gian hook, các pha lifecycle, công việc nền và grace period |
-| Rollout lỗi nhưng không tự về bản cũ | Deployment chỉ báo condition; chưa có chính sách rollback ở tầng điều phối |
-| Undo image nhưng cấu hình vẫn sai | ConfigMap/Secret tên cố định đã bị sửa ngoài Pod template |
-| PDB không ngăn cập nhật làm giảm Pod | Nhầm PDB với rollout strategy hoặc dùng xóa trực tiếp thay vì eviction |
+| New Pods keep restarting before finishing startup | Startup budget, CPU limits, initialization errors, and startup endpoint |
+| Rollout stalls on a Pending Pod | Resource requests, quotas, node capacity, and scheduler constraints |
+| Pod Ready yet not available | `minReadySeconds`, flapping readiness, or container crashes |
+| 502/reset errors when old Pod stops | Route convergence lag, keep-alive, proxy/mesh, and preStop |
+| `preStop` reports an error | Whether `/bin/sleep` exists and runs inside the image |
+| No graceful shutdown in logs | Spring config, entrypoint, SIGTERM delivery, and log collection |
+| Shutdown cut off mid-way | Combined hook duration, lifecycle phases, background tasks, and grace period |
+| Rollout fails yet does not auto-revert | Deployment only reports a condition; no rollback policy at orchestration layer |
+| Undo image yet config remains wrong | Fixed-name ConfigMap/Secret was modified outside the Pod template |
+| PDB does not stop updates from reducing Pods | Confusing PDB with rollout strategy or using direct delete instead of eviction |
 
-Trước khi chấp nhận manifest, phải có bằng chứng rằng:
+Before accepting a manifest, gather evidence that:
 
-1. Probe trỏ đúng cổng ứng dụng và phản ánh đúng loại trạng thái.
-2. Cold start bình thường không bị liveness giết sớm.
-3. Cụm đủ capacity cho surge và tài nguyên của Pod đang kết thúc.
-4. Rollout khỏe được thử với lưu lượng và có số liệu lỗi/độ trễ.
-5. Bản sao mới không đạt readiness không làm mất các bản sao cũ khỏe ngoài chính sách.
-6. Request đang xử lý được hoàn tất trong ngân sách đã công bố.
-7. Rollback phục hồi được cả phiên bản ứng dụng và cấu hình cần thiết.
-8. Các đường discovery, watcher, consumer và kết nối dài có kiểm chứng riêng khi được sử dụng.
+1. Probes target the right application port and reflect the right state type.
+2. Normal cold starts are not prematurely killed by liveness.
+3. The cluster has enough capacity for surge and resources of terminating Pods.
+4. Healthy rollouts are tested under traffic with error/latency metrics.
+5. New replicas failing readiness do not remove healthy old replicas outside policy.
+6. In-flight requests complete within the published budget.
+7. Rollback restores both application version and required configuration.
+8. Discovery, watcher, consumer, and long-connection paths have dedicated verification when used.
 
-Kết thúc lab bằng cách khôi phục revision khỏe, xác nhận đủ ba replica available, dừng vòng request và xóa client thử nghiệm:
+Finish the lab by restoring the healthy revision, confirming all three replicas are available, stopping the request loop, and deleting the test client:
 
 ```powershell
 kubectl -n sck-rollout-lab rollout status deployment/orders --timeout=360s
@@ -816,4 +816,4 @@ kubectl -n sck-rollout-lab get deployment/orders
 kubectl -n sck-rollout-lab delete pod rollout-client --ignore-not-found
 ```
 
-Bộ ba probe, rolling update và thời gian kết thúc chỉ có ý nghĩa khi cùng phản ánh chính sách phục vụ của ứng dụng. Đọc YAML cho biết ý định; quan sát request, endpoint, log và tiến độ controller mới cho biết ý định đó có thành hiện thực hay không.
+The trio of probes, rolling updates, and termination grace period only matter when they collectively reflect the application's serving policy. Reading YAML reveals intent; observing requests, endpoints, logs, and controller progress reveals whether that intent holds in reality.

@@ -1,14 +1,14 @@
-# CreateServiceInstanceAppBindingResponse và cấu trúc credentials
+# CreateServiceInstanceAppBindingResponse and credentials structure
 
-Khi một ứng dụng cần sử dụng database, cache hoặc một dịch vụ khác do service broker quản lý, nền tảng gửi yêu cầu tạo service binding. Broker xác định tài nguyên mà ứng dụng được phép sử dụng, tạo hoặc cấp quyền truy cập tương ứng rồi trả thông tin kết nối trong response. Với Spring Cloud Open Service Broker, kiểu response dành cho app binding là CreateServiceInstanceAppBindingResponse.
+When an application needs to use a database, cache, or another service managed by a service broker, the platform sends a service binding creation request. The broker determines which resource the application is authorized to use, creates or grants the corresponding access permissions, and returns connection details in the response. With Spring Cloud Open Service Broker, the response type for an app binding is `CreateServiceInstanceAppBindingResponse`.
 
-Phần quan trọng nhất của response thường là credentials: một JSON object chứa thông tin mà ứng dụng cần để kết nối tới service. Cấu trúc này do broker và dịch vụ cung cấp định nghĩa; OSB quy định vị trí và hình dạng tổng thể của object, còn ý nghĩa từng key phải được thống nhất với ứng dụng tiêu thụ. Vì credentials thường chứa password, token hoặc khóa truy cập, broker cần quản lý chúng như dữ liệu bí mật trong toàn bộ vòng đời binding.
+The most important part of the response is usually `credentials`: a JSON object containing the information the application needs to connect to the service. This structure is defined by the broker and service provider; OSB specifies the overall placement and shape of the object, while the meaning of each key must be agreed upon with the consuming application. Because `credentials` typically contain passwords, tokens, or access keys, the broker must manage them as secret data throughout the entire binding lifecycle.
 
-## 1. App binding trong vòng đời OSB
+## 1. App binding in the OSB lifecycle
 
-Service instance đại diện cho một dịch vụ đã được provision, ví dụ một database PostgreSQL. Binding đại diện cho quyền sử dụng instance đó của một consumer cụ thể, thường là một ứng dụng. Một instance có thể có nhiều binding, mỗi binding có thể có credential hoặc quyền hạn riêng.
+A service instance represents a provisioned service, such as a PostgreSQL database. A binding represents the permission for a specific consumer, usually an application, to use that instance. One instance can have multiple bindings, and each binding can have its own credentials or permissions.
 
-Nền tảng gửi request tạo binding đến broker:
+The platform sends a binding creation request to the broker:
 
 ~~~http
 PUT /v2/service_instances/{instance_id}/service_bindings/{binding_id}?service_id={service_id}&plan_id={plan_id}
@@ -27,38 +27,38 @@ Authorization: Basic ...
 }
 ~~~
 
-Các thành phần định danh có ý nghĩa riêng:
+The identifying components have distinct meanings:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 |---|---|
-| instance_id | Service instance mà ứng dụng muốn sử dụng |
-| binding_id | Định danh binding trong phạm vi broker |
-| service_id, plan_id | Service và plan của instance, cần đối chiếu với state đã lưu |
-| app_guid | Định danh ứng dụng trong nền tảng nếu được gửi |
-| parameters | Tùy chọn cấu hình binding, cần được kiểm tra theo policy |
+| instance_id | Service instance the application wants to use |
+| binding_id | Binding identifier within the broker's scope |
+| service_id, plan_id | Service and plan of the instance, which must match stored state |
+| app_guid | Application identifier on the platform if sent |
+| parameters | Binding configuration options, which must be validated per policy |
 
-Binding không đồng nghĩa với provision một instance mới. Nhiều ứng dụng có thể cùng bind vào một instance, hoặc một ứng dụng có thể có nhiều binding theo chính sách của broker. Mỗi binding cần có định danh và vòng đời riêng để có thể thu hồi quyền của một consumer mà không ảnh hưởng các consumer khác.
+Binding is not synonymous with provisioning a new instance. Multiple applications can bind to the same instance, or a single application can have multiple bindings according to broker policy. Each binding needs its own identifier and lifecycle so one consumer's permissions can be revoked without affecting other consumers.
 
-## 2. Vai trò của CreateServiceInstanceAppBindingResponse
+## 2. Role of CreateServiceInstanceAppBindingResponse
 
-CreateServiceInstanceAppBindingResponse biểu diễn kết quả tạo binding cho ứng dụng. Trong Spring Cloud Open Service Broker, kiểu này thuộc nhóm model binding và thường được trả về từ extension point ServiceInstanceBindingService.
+`CreateServiceInstanceAppBindingResponse` represents the result of creating an application binding. In Spring Cloud Open Service Broker, this type belongs to the binding model group and is typically returned from the `ServiceInstanceBindingService` extension point.
 
-Các trường thường liên quan đến app binding:
+Fields commonly relevant to app bindings:
 
-| Trường response | Vai trò |
+| Response field | Role |
 |---|---|
-| credentials | JSON object chứa thông tin xác thực/kết nối mà ứng dụng cần |
-| syslogDrainUrl | Endpoint nhận log nếu service cung cấp chức năng log drain |
-| routeServiceUrl | URL của route service nếu broker cung cấp loại tích hợp này |
-| volumeMounts | Mô tả volume mount nếu service và nền tảng hỗ trợ capability tương ứng |
+| credentials | JSON object containing the authentication/connection details needed by the app |
+| syslogDrainUrl | Log destination endpoint if the service provides log drain functionality |
+| routeServiceUrl | URL of a route service if the broker provides this type of integration |
+| volumeMounts | Volume mount descriptions if the service and platform support the corresponding capability |
 
-Trong đó, credentials là nội dung chính của hầu hết database/cache binding. Các trường như syslogDrainUrl, routeServiceUrl và volumeMounts là tùy chọn theo loại service và khả năng nền tảng; không thêm chúng chỉ để làm response phong phú hơn.
+Among these, `credentials` is the primary payload for most database/cache bindings. Fields such as `syslogDrainUrl`, `routeServiceUrl`, and `volumeMounts` are optional based on service type and platform capabilities; do not add them merely to make the response look richer.
 
-OSB có kiểu response khác cho route binding. Nếu request là app binding, dùng response model dành cho ứng dụng; nếu tích hợp route service, dùng kiểu response và capability tương ứng của framework. Không đặt URL route service hoặc thông tin mount vào credentials nếu chúng thuộc các trường chuyên biệt của hợp đồng.
+OSB has a separate response type for route bindings. If the request is an app binding, use the application response model; if integrating a route service, use the framework's corresponding response type and capability. Do not place route service URLs or mount information inside `credentials` when they belong to dedicated fields of the contract.
 
-## 3. Cấu trúc credentials là JSON object
+## 3. Credentials structure as a JSON object
 
-OSB định nghĩa credentials như một object trong response binding. Broker có thể chọn các key phù hợp với dịch vụ, ví dụ:
+OSB defines `credentials` as an object in the binding response. The broker can choose keys appropriate for the service, for example:
 
 ~~~json
 {
@@ -73,22 +73,22 @@ OSB định nghĩa credentials như một object trong response binding. Broker 
 }
 ~~~
 
-Đây là ví dụ minh họa, không phải schema bắt buộc chung cho mọi broker. Với Redis, credentials có thể chứa host, port, username, password và TLS setting. Với object storage, chúng có thể chứa bucket, endpoint, access key và secret key. Ứng dụng tiêu thụ phải biết hợp đồng cụ thể của service.
+This is an illustrative example, not a mandatory universal schema for all brokers. For Redis, `credentials` may contain host, port, username, password, and TLS settings. For object storage, they may contain bucket, endpoint, access key, and secret key. Consuming applications must know the service's specific contract.
 
-Một số quy tắc thiết kế:
+Design guidelines:
 
-- Dùng tên key ổn định, dễ hiểu và có tài liệu cho consumer.
-- Dùng kiểu JSON đơn giản, có thể serialize an toàn; nhiều nền tảng và thư viện client mong đợi các giá trị credential dạng chuỗi.
-- Chỉ trả các giá trị mà ứng dụng cần để sử dụng service.
-- Không đưa credential quản trị dùng chung của toàn hệ thống vào binding nếu có thể tạo user/token riêng cho từng binding.
-- Không đưa password hoặc token vào URL nếu có thể tách thành trường riêng; URL có thể bị ghi vào log hoặc lịch sử lỗi.
-- Tránh trả cùng một thông tin dưới nhiều key có thể lệch nhau, ví dụ vừa có URI chứa password vừa có password riêng nhưng hai giá trị không được cập nhật đồng bộ.
+- Use stable, self-explanatory key names documented for consumers.
+- Use simple JSON types that can be safely serialized; many platforms and client libraries expect string-typed credential values.
+- Return only the values the application needs to use the service.
+- Do not include shared system-wide administrative credentials in a binding when a per-binding user/token can be created.
+- Do not embed passwords or tokens inside URLs if they can be separated into distinct fields; URLs may be written to logs or error histories.
+- Avoid returning the same piece of information under multiple keys that might drift apart, such as both a URI containing a password and a separate password field that are not updated in sync.
 
-Nếu cần cung cấp cả URI tiện dụng và các thành phần rời, hãy quy định rõ URI là giá trị chuẩn và bảo đảm các trường host, port, username, database tương thích với URI đó. Không để consumer phải đoán trường nào mới nhất.
+If both a convenience URI and separate components must be provided, clearly define the URI as the canonical value and ensure the host, port, username, and database fields match that URI. Do not leave the consumer guessing which field is authoritative.
 
-## 4. Xây dựng credentials bằng Java
+## 4. Building credentials in Java
 
-Có thể xây dựng credentials như một Map<String, Object> rồi truyền vào builder của CreateServiceInstanceAppBindingResponse.
+`credentials` can be constructed as a `Map<String, Object>` and passed to the `CreateServiceInstanceAppBindingResponse` builder.
 
 ~~~java
 import java.util.LinkedHashMap;
@@ -119,9 +119,9 @@ public final class PostgresBindingResponseFactory {
 }
 ~~~
 
-DatabaseBindingSecret là mô hình nội bộ minh họa, không phải class do framework cung cấp. Builder trả về app binding response để framework chuyển thành JSON theo hợp đồng OSB. Chữ ký method của ServiceInstanceBindingService và các builder có thể khác theo phiên bản Spring Cloud Open Service Broker; cần dùng đúng dependency version của ứng dụng.
+`DatabaseBindingSecret` is an illustrative internal model, not a framework-provided class. The builder returns an app binding response for the framework to serialize into JSON per the OSB contract. `ServiceInstanceBindingService` method signatures and builders may vary across Spring Cloud Open Service Broker versions; match the exact dependency version of your application.
 
-Trong handler, response có thể được trả qua kiểu cha mà extension point yêu cầu:
+In the handler, the response can be returned via the parent type required by the extension point:
 
 ~~~java
 public Mono<CreateServiceInstanceBindingResponse>
@@ -132,20 +132,20 @@ createServiceInstanceBinding(CreateServiceInstanceBindingRequest request) {
 }
 ~~~
 
-Đây là ví dụ cấu trúc luồng reactive. toCommand cần lấy các định danh và context phù hợp từ request model, còn bindingApplicationService chịu trách nhiệm xác minh quyền, tạo binding và lấy secret. Không thực hiện trực tiếp lệnh SQL hoặc gọi cloud SDK trong lớp response factory.
+This is an example reactive flow structure. `toCommand` must extract the appropriate identifiers and context from the request model, while `bindingApplicationService` handles permission checks, binding creation, and secret retrieval. Do not execute raw SQL statements or call cloud SDKs directly inside the response factory layer.
 
-## 5. Tách dữ liệu binding, credentials và response
+## 5. Separating binding data, credentials, and response
 
-Không nên lưu nguyên response JSON làm bản ghi binding. Cần phân biệt:
+Do not store the raw JSON response as the binding record. Distinguish:
 
-| Mô hình | Nội dung | Nơi sử dụng |
+| Model | Content | Where used |
 |---|---|---|
-| Binding record | Binding ID, instance ID, consumer/app ID, tenant, trạng thái, thời điểm tạo | State store của broker |
-| Credential reference | ID hoặc đường dẫn tham chiếu đến secret trong secret manager | Application service và infrastructure adapter |
-| Credential material | Username/password/token thực tế | Secret manager hoặc vùng lưu trữ mã hóa có kiểm soát |
-| App binding response | Credentials được phép trả và các trường OSB tùy chọn | OSB adapter trả về nền tảng |
+| Binding record | Binding ID, instance ID, consumer/app ID, tenant, state, creation time | Broker state store |
+| Credential reference | ID or path referencing the secret in the secret manager | Application service and infrastructure adapter |
+| Credential material | Actual username/password/token | Secret manager or access-controlled encrypted store |
+| App binding response | Allowed returned credentials and optional OSB fields | OSB adapter returned to the platform |
 
-Ví dụ binding record:
+Example binding record:
 
 ~~~java
 public record ServiceBindingRecord(
@@ -159,134 +159,134 @@ public record ServiceBindingRecord(
 }
 ~~~
 
-State store chỉ cần giữ credentialReference nếu secret manager có thể cung cấp lại credential theo chính sách. Điều này tránh lưu password dạng rõ trong database nghiệp vụ. Nếu hệ thống bắt buộc lưu credential material, cần mã hóa khi lưu, giới hạn quyền đọc và có quy trình xoay vòng khóa.
+The state store only needs to keep `credentialReference` if the secret manager can re-supply credentials per policy. This avoids storing plaintext passwords in the business database. If the system must store credential material directly, encrypt it at rest, restrict read permissions, and maintain a key rotation process.
 
-Không lưu password trong binding.parameters, metadata catalog, log hoặc exception. Parameters là dữ liệu đầu vào do caller gửi; credentials là bí mật broker cấp cho consumer. Hai loại dữ liệu có nguồn gốc và vòng đời khác nhau.
+Do not store passwords in `binding.parameters`, catalog metadata, logs, or exceptions. `parameters` is input data sent by the caller; `credentials` are secrets issued by the broker to the consumer. The two types of data have different origins and lifecycles.
 
-## 6. Sinh credential riêng cho từng binding
+## 6. Generating dedicated credentials per binding
 
-Một thiết kế an toàn thường tạo principal, user hoặc token riêng cho mỗi binding. Ví dụ, hai ứng dụng bind vào cùng PostgreSQL instance sẽ nhận hai database user khác nhau:
+A secure design usually creates a dedicated principal, user, or token for each binding. For example, two applications binding to the same PostgreSQL instance receive two different database users:
 
-| Binding | Consumer | Principal | Quyền |
+| Binding | Consumer | Principal | Permissions |
 |---|---|---|---|
-| binding-a | Orders API | svc_orders_app | Quyền trên database orders |
-| binding-b | Reporting worker | svc_reporting | Chỉ đọc dữ liệu được cấp phép |
+| binding-a | Orders API | svc_orders_app | Permissions on the orders database |
+| binding-b | Reporting worker | svc_reporting | Read-only on permitted data |
 
-Khi một ứng dụng unbind, broker có thể thu hồi principal của binding đó mà không làm gián đoạn ứng dụng còn lại. Nếu tất cả binding dùng chung một admin password, việc thu hồi một binding sẽ khó thực hiện an toàn và việc lộ một credential có thể ảnh hưởng toàn bộ instance.
+When one application unbinds, the broker can revoke that binding's principal without disrupting the remaining application. If all bindings share one admin password, revoking a single binding safely becomes difficult, and leaking one credential compromises the entire instance.
 
-Credential nên có quyền tối thiểu:
+Credentials should follow least privilege:
 
-- Chỉ truy cập database, schema, bucket hoặc resource được cấp cho binding.
-- Chỉ có thao tác cần thiết, ví dụ read-only nếu consumer chỉ đọc.
-- Không có quyền tạo user, sửa cấu hình instance hoặc truy cập tài nguyên tenant khác.
-- Có thể thu hồi độc lập khi unbind hoặc khi phát hiện credential bị lộ.
+- Access only the database, schema, bucket, or resource granted to the binding.
+- Allow only the required operations, such as read-only if the consumer only reads.
+- Have no permission to create users, alter instance configuration, or access another tenant's resources.
+- Be independently revocable on unbind or when a credential leak is detected.
 
-Nếu backend không hỗ trợ principal riêng, broker cần đánh giá tác động của credential dùng chung và có cơ chế thay thế phù hợp, chẳng hạn proxy credential hoặc token giới hạn theo consumer.
+If the backend does not support separate principals, the broker must evaluate the impact of shared credentials and provide an appropriate alternative, such as a credential proxy or consumer-scoped tokens.
 
-## 7. Kiểm tra quyền trước khi trả credentials
+## 7. Checking authorization before returning credentials
 
-Credentials là dữ liệu nhạy cảm. Trước khi tạo binding, broker cần xác minh:
+Credentials are sensitive data. Before creating a binding, the broker must verify:
 
-1. Caller được phép gọi endpoint OSB.
-2. Service instance tồn tại và đang ở trạng thái cho phép bind.
-3. Instance thuộc tenant hoặc phạm vi mà caller được phép quản lý.
-4. Service definition có bindable=true.
-5. Service plan và chính sách tenant cho phép tính năng binding được yêu cầu.
-6. Binding ID chưa thuộc một binding khác với nội dung không tương thích.
-7. App/consumer context hợp lệ theo chính sách tích hợp của nền tảng.
-8. Parameters của binding hợp lệ và không vượt quyền của instance.
+1. The caller is authorized to invoke the OSB endpoint.
+2. The service instance exists and is in a state that allows binding.
+3. The instance belongs to a tenant or scope the caller is permitted to manage.
+4. The service definition has `bindable=true`.
+5. The service plan and tenant policy permit the requested binding feature.
+6. The binding ID does not already belong to another binding with incompatible content.
+7. The app/consumer context is valid per the platform's integration policy.
+8. Binding parameters are valid and do not exceed instance permissions.
 
-Không tin app_guid, tenant ID hoặc role chỉ vì chúng xuất hiện trong body. Broker cần xác minh originating identity hoặc context nền tảng theo ranh giới tin cậy đã cấu hình. Nếu không thể xác định consumer hoặc tenant một cách đáng tin cậy, không cấp credentials có quyền truy cập tài nguyên.
+Do not trust `app_guid`, tenant ID, or role merely because they appear in the body. The broker must verify the originating identity or platform context against the configured trust boundary. If the consumer or tenant cannot be reliably identified, do not issue credentials granting resource access.
 
-## 8. Idempotency khi tạo app binding
+## 8. Idempotency when creating app bindings
 
-Nền tảng có thể gửi lại request bind sau timeout. Nếu lần đầu broker đã tạo user và secret nhưng response bị mất, lần thứ hai không nên tạo một user khác hoặc thay password âm thầm.
+The platform may resend a bind request after a timeout. If on the first attempt the broker already created the user and secret but the response was lost, the second attempt must not create another user or silently change the password.
 
-Broker nên dùng binding_id cùng instance_id làm định danh nghiệp vụ và áp dụng các quy tắc:
+The broker should use `binding_id` together with `instance_id` as the business identifier and apply these rules:
 
-- Nếu binding chưa tồn tại, tạo operation và binding record theo transaction hoặc cơ chế idempotency.
-- Nếu binding đã tồn tại và cùng consumer/cùng cấu hình, trả lại cùng logical binding và credentials tương ứng theo khả năng lưu trữ secret.
-- Nếu binding ID tồn tại nhưng thuộc consumer hoặc instance khác, từ chối xung đột.
-- Nếu lần tạo trước đang chạy, tiếp tục hoặc trả operation đang hoạt động theo hợp đồng.
-- Không xoay vòng secret chỉ vì request bị gửi lại; rotation là một thao tác riêng có kiểm soát.
+- If the binding does not exist yet, create the operation and binding record using a transaction or idempotency mechanism.
+- If the binding already exists with the same consumer/configuration, return the same logical binding and corresponding credentials within the secret storage's retrieval capability.
+- If the binding ID exists but belongs to a different consumer or instance, reject the conflict.
+- If the previous creation is still running, continue or return the active operation per contract.
+- Do not rotate the secret just because a request was resent; rotation is a separate controlled operation.
 
-Ví dụ, khi broker tạo database user thành công nhưng bị timeout trước khi ghi credential reference, lần retry phải reconcile bằng binding ID hoặc ownership metadata. Nếu chỉ tạo user mới, backend sẽ có user dư thừa và broker có thể trả credentials không khớp với state đã lưu.
+For example, when the broker creates a database user successfully but times out before writing the credential reference, the retry must reconcile by binding ID or ownership metadata. Simply creating a new user leaves orphan users in the backend and may cause the broker to return credentials inconsistent with stored state.
 
-Nếu secret manager chỉ cho phép đọc secret một lần, broker cần cân nhắc cách khôi phục response khi request lặp. Có thể lưu secret được mã hóa trong một khoảng thời gian phù hợp, hoặc thiết kế thao tác phục hồi/rotation riêng. Không giả định broker có thể tái tạo cùng password bằng cách sinh ngẫu nhiên lại.
+If the secret manager allows reading a secret only once, the broker must consider how to recover the response on duplicate requests. You can store an encrypted secret for an appropriate retention window, or design a dedicated recovery/rotation operation. Never assume the broker can reproduce the same password by re-running random generation.
 
-## 9. Các trường app binding bổ sung
+## 9. Additional app binding fields
 
-Ngoài credentials, app binding response có thể mang các trường chuyên biệt khi service cung cấp chức năng tương ứng:
+Beyond `credentials`, an app binding response can carry specialized fields when the service provides the corresponding functionality:
 
-| Trường | Ví dụ mục đích | Khi nào sử dụng |
+| Field | Example purpose | When to use |
 |---|---|---|
-| syslog_drain_url | URL để nền tảng chuyển log của ứng dụng đến dịch vụ | Service thực sự cung cấp log drain |
-| route_service_url | URL endpoint của route service | Broker triển khai route service binding và nền tảng hỗ trợ |
-| volume_mounts | Danh sách volume mount và cấu hình mount cho ứng dụng | Service cung cấp volume service theo capability được hỗ trợ |
+| syslog_drain_url | URL for the platform to forward application logs to the service | The service actually provides a log drain |
+| route_service_url | Endpoint URL of a route service | The broker implements route service binding and the platform supports it |
+| volume_mounts | List of volume mounts and mount configurations for the app | The service provides a volume service under a supported capability |
 
-Không nhầm route_service_url với URL kết nối database. Không đưa volume mount vào credentials nếu OSB/framework có trường cấu trúc riêng. Chỉ khai báo capability trong catalog khi broker có thể thực hiện binding tương ứng.
+Do not confuse `route_service_url` with a database connection URL. Do not put volume mounts inside `credentials` when OSB/the framework provides a dedicated structured field. Advertise capabilities in the catalog only when the broker can actually perform the corresponding binding.
 
-## 10. Bảo vệ credentials trong response và vận hành
+## 10. Protecting credentials in responses and operations
 
-Response binding có thể được nền tảng lưu trữ và chuyển đến ứng dụng. Vì vậy, cần bảo vệ cả đường truyền lẫn các bản sao dữ liệu:
+The binding response may be stored by the platform and delivered to applications. Therefore, protect both transit and stored copies:
 
-- Dùng TLS giữa platform và broker; xác thực caller theo cấu hình broker.
-- Không ghi response body, password, token hoặc private key vào log.
-- Không đưa credentials vào exception message, tracing tag, metric label hoặc audit event.
-- Chỉ log binding ID, instance ID, operation ID và mã kết quả đã chuẩn hóa.
-- Hạn chế quyền đọc secret manager theo service account và phạm vi tài nguyên.
-- Mã hóa secret khi lưu và có quy trình xoay vòng/thu hồi.
-- Đặt thời hạn hoặc chính sách rotation cho token nếu backend hỗ trợ.
-- Khi trả lỗi, không echo parameters hoặc secret do caller gửi.
+- Use TLS between platform and broker; authenticate callers per broker configuration.
+- Do not write response bodies, passwords, tokens, or private keys to logs.
+- Do not include credentials in exception messages, tracing tags, metric labels, or audit events.
+- Log only binding ID, instance ID, operation ID, and normalized outcome codes.
+- Restrict secret manager read access by service account and resource scope.
+- Encrypt secrets at rest and maintain a rotation/revocation workflow.
+- Set expiration or rotation policies for tokens if supported by the backend.
+- When returning errors, do not echo caller-submitted parameters or secrets.
 
-Không thể thu hồi một secret chỉ bằng cách xóa binding record nếu credential vẫn còn hoạt động ở backend. Unbind phải thực hiện revoke principal/token hoặc thay đổi quyền tương ứng trước khi đánh dấu binding đã thu hồi.
+A secret cannot be revoked merely by deleting the binding record if the credential remains active in the backend. Unbind must revoke the principal/token or update permissions before marking the binding as revoked.
 
-## 11. Unbind và vòng đời credentials
+## 11. Unbind and credential lifecycle
 
-Khi nền tảng gửi DELETE binding, broker cần thu hồi quyền của consumer và dọn dữ liệu liên quan. Luồng thường gồm:
+When the platform sends `DELETE` binding, the broker must revoke the consumer's permissions and clean up associated data. The flow typically includes:
 
-1. Tra cứu binding theo binding ID và instance ID.
-2. Xác minh caller và quyền trên binding.
-3. Nếu binding đã unbound, trả kết quả phù hợp theo semantics idempotent.
-4. Đánh dấu binding đang thu hồi để chặn thao tác cạnh tranh.
-5. Revoke database user, token hoặc quyền truy cập do binding sở hữu.
-6. Xóa secret hoặc đánh dấu secret reference đã thu hồi.
-7. Cập nhật binding state và audit.
+1. Look up the binding by binding ID and instance ID.
+2. Verify the caller and permissions on the binding.
+3. If the binding is already unbound, return the appropriate result per idempotent semantics.
+4. Mark the binding as revoking to block competing operations.
+5. Revoke the database user, token, or access grant owned by the binding.
+6. Delete the secret or mark the secret reference as revoked.
+7. Update binding state and audit records.
 
-Nếu backend cleanup bất đồng bộ, lưu operation và dùng cơ chế last operation theo hỗ trợ của API. Không xóa secret reference khỏi state trước khi worker có đủ dữ liệu để revoke credential. Nếu worker retry, bước revoke cần idempotent; principal không còn tồn tại có thể được xem là đã đạt mục tiêu sau khi xác minh đúng principal của binding.
+If backend cleanup is asynchronous, persist an operation and use the last-operation mechanism as supported by the API. Do not delete the secret reference from state before the worker has enough information to revoke the credentials. If the worker retries, the revocation step must be idempotent; a principal that no longer exists can be treated as having met the goal after confirming it was the binding's exact principal.
 
-## 12. Kiểm thử response và credentials
+## 12. Testing responses and credentials
 
-Nên kiểm tra cả cấu trúc JSON lẫn vòng đời secret:
+Both JSON structure and secret lifecycle should be verified:
 
-| Ca kiểm thử | Kết quả mong đợi |
+| Test case | Expected result |
 |---|---|
-| App binding thành công | Response có credentials object theo schema đã công bố |
-| Thiếu trường bắt buộc khi tạo credential | Broker không trả response thiếu dữ liệu kết nối |
-| Binding cho plan không bindable | Request bị từ chối trước khi cấp credential |
-| Hai binding trên cùng instance | Credential và quyền được phân tách theo binding |
-| Request bind lặp cùng binding ID | Không tạo user/token trùng hoặc xoay secret ngoài ý muốn |
-| Binding ID xung đột instance/consumer | Trả lỗi xung đột theo hợp đồng |
-| Secret filtering | Password/token không xuất hiện trong log, metric hoặc error body |
-| Unbind thành công | Credential bị revoke và binding state được cập nhật |
-| Unbind retry | Không lỗi giả khi principal đã bị thu hồi |
-| Secret manager tạm thời không truy cập được | Không cấp response credentials không đầy đủ hoặc không xác minh được |
-| Optional response fields | Chỉ có syslog drain, route URL hoặc volume mounts khi được hỗ trợ |
+| Successful app binding | Response contains `credentials` object matching the published schema |
+| Missing required field when creating credentials | Broker does not return a response missing connection data |
+| Binding for non-bindable plan | Request rejected before issuing credentials |
+| Two bindings on the same instance | Credentials and permissions are isolated per binding |
+| Duplicate bind request with same binding ID | No duplicate user/token or unintended secret rotation |
+| Binding ID conflicts across instance/consumer | Returns conflict error per contract |
+| Secret filtering | Passwords/tokens do not appear in logs, metrics, or error bodies |
+| Successful unbind | Credentials revoked and binding state updated |
+| Unbind retry | No spurious error when principal is already revoked |
+| Secret manager temporarily unreachable | Does not return incomplete or unverified credentials response |
+| Optional response fields | `syslog_drain_url`, `route_service_url`, or `volume_mounts` present only when supported |
 
-Contract test nên xác nhận JSON response có credentials ở đúng vị trí và các trường tùy chọn dùng đúng tên theo OSB. Unit test cho mapper cần kiểm tra key, kiểu dữ liệu, giá trị thiếu và việc không vô tình thêm trường nội bộ. Integration test cần mô phỏng timeout giữa bước tạo principal, lưu secret và trả response.
+Contract tests should verify that the JSON response places `credentials` in the right location and uses the exact OSB names for optional fields. Mapper unit tests should check keys, data types, missing values, and ensure internal fields are not accidentally added. Integration tests should simulate timeouts between creating the principal, saving the secret, and returning the response.
 
-## 13. Những sai lầm thường gặp
+## 13. Common mistakes
 
-- Trả toàn bộ cấu hình backend hoặc object persistence trong credentials.
-- Dùng chung admin credential cho tất cả binding.
-- Lưu password dạng rõ trong binding table hoặc log.
-- Coi binding ID là bằng chứng caller được phép bind.
-- Tạo credential mới mỗi khi nhận lại cùng request bind.
-- Xóa binding record mà không revoke credential thực tế.
-- Đưa route service URL hoặc volume mount vào map credentials dù response có trường chuyên biệt.
-- Công bố bindable=true nhưng chưa triển khai bind/unbind đầy đủ.
-- Trả credentials không nhất quán với secret đã lưu khi request bị retry.
+- Returning the entire backend configuration or persistence object inside `credentials`.
+- Sharing admin credentials across all bindings.
+- Storing plaintext passwords in the binding table or logs.
+- Treating binding ID as proof that the caller is authorized to bind.
+- Creating new credentials every time the same bind request is received.
+- Deleting the binding record without revoking the actual credentials.
+- Putting route service URLs or volume mounts into the `credentials` map even though the response has dedicated fields.
+- Advertising `bindable=true` without fully implementing bind/unbind.
+- Returning credentials inconsistent with the stored secret when requests are retried.
 
-## Kết luận
+## Conclusion
 
-CreateServiceInstanceAppBindingResponse là response model của Spring Cloud Open Service Broker dành cho app binding. credentials bên trong response là JSON object do broker định nghĩa để cung cấp đúng thông tin kết nối mà ứng dụng cần. Thiết kế tốt cần tách binding record khỏi credential material, tạo quyền riêng cho từng binding, kiểm tra caller và tenant trước khi cấp secret, đồng thời giữ idempotency để request lặp không sinh credential mới ngoài ý muốn. Kết hợp allowlist cho credentials, secret manager, unbind có revoke thực sự và contract test giúp broker công bố một hợp đồng kết nối rõ ràng mà vẫn bảo vệ tài nguyên của khách hàng.
+`CreateServiceInstanceAppBindingResponse` is Spring Cloud Open Service Broker's response model for app bindings. `credentials` inside the response is a broker-defined JSON object delivering the exact connection information an application needs. A sound design separates binding records from credential material, creates per-binding permissions, verifies caller and tenant before issuing secrets, and preserves idempotency so duplicate requests do not spawn unintended new credentials. Combining a credentials allowlist, a secret manager, real revocation on unbind, and contract tests lets the broker expose a clear connection contract while protecting customer resources.

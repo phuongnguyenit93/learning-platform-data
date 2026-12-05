@@ -1,222 +1,222 @@
-# Đánh giá lợi ích xếp hạng lại so với chi phí và độ trễ
+# Evaluating Reranking Benefits Against Cost and Latency
 
-Trong RAG, vector search hoặc hybrid retrieval thường được dùng để tìm một tập tài liệu ứng viên. Tuy nhiên, thứ hạng của bước retrieval đầu tiên chưa chắc phản ánh chính xác đoạn nào trả lời câu hỏi tốt nhất. Một đoạn có thể gần về chủ đề nhưng không chứa thông tin cần thiết; một đoạn khác có thể ít giống câu hỏi về mặt từ ngữ nhưng lại nêu đúng điều kiện, con số hoặc ngoại lệ.
+In RAG, vector search or hybrid retrieval is typically used to find a set of candidate documents. However, the ranking from the first retrieval step does not always accurately reflect which passage answers the question best. One passage may be close in topic without containing the needed information; another passage may share fewer words with the question yet state the exact condition, number, or exception.
 
-Reranking (xếp hạng lại) đánh giá mức liên quan giữa câu hỏi và từng tài liệu ứng viên, sau đó sắp xếp lại danh sách trước khi đưa context vào mô hình ngôn ngữ. Reranking có thể tăng độ chính xác của các kết quả đầu, giảm context nhiễu và cải thiện citation. Đổi lại, nó tiêu tốn thời gian xử lý, tài nguyên tính toán hoặc chi phí gọi dịch vụ mô hình.
+Reranking evaluates the relevance between the question and each candidate document, then reorders the list before placing context into the language model. Reranking can improve the precision of top results, reduce noisy context, and improve citations. In return, it consumes processing time, compute resources, or model service fees.
 
-Vì vậy, câu hỏi cần trả lời khi đưa reranking vào SPRING_AI_RAG là: chất lượng tăng bao nhiêu, ở nhóm truy vấn nào, với candidate pool bao lớn, và mức tăng đó có đáng với latency cùng chi phí phát sinh hay không? Bài học này trình bày cách thiết kế thí nghiệm, chọn metric, đo chi phí toàn pipeline và tích hợp reranking qua Spring AI.
+Therefore, the question to answer when introducing reranking into `SPRING_AI_RAG` is: how much does quality improve, on which query categories, at what candidate pool size, and is that gain worth the added latency and cost? This lesson covers designing experiments, choosing metrics, measuring end-to-end pipeline cost, and integrating reranking through Spring AI.
 
-## 1. Reranking giải quyết vấn đề gì?
+## 1. What Problem Does Reranking Solve?
 
-Một retriever giai đoạn đầu thường ưu tiên tốc độ và khả năng tìm được nhiều ứng viên. Vector search xếp hạng theo độ tương đồng embedding; lexical search xếp hạng theo mức khớp từ và trường dữ liệu; hybrid retrieval kết hợp nhiều danh sách bằng một chiến lược fusion.
+A first-stage retriever usually prioritizes speed and the ability to find many candidates. Vector search ranks by embedding similarity; lexical search ranks by term and field matches; hybrid retrieval combines multiple lists using a fusion strategy.
 
-Các cách xếp hạng này giúp tìm candidate tốt, nhưng có thể chưa đánh giá đúng khả năng trả lời câu hỏi của từng đoạn.
+These ranking approaches help find good candidates, yet may not accurately assess each passage's ability to answer the question.
 
-Ví dụ, người dùng hỏi:
+For example, a user asks:
 
 ~~~text
-Khách hàng có bao nhiêu ngày để yêu cầu hoàn tiền sau khi nhận hàng?
+How many days does a customer have to request a refund after receiving an order?
 ~~~
 
-Retriever có thể trả về:
+The retriever might return:
 
-| Hạng ban đầu | Đoạn tài liệu | Nhận xét |
+| Initial rank | Document passage | Comment |
 |---:|---|---|
-| 1 | Chính sách hoàn tiền áp dụng cho sản phẩm còn nguyên tem và bao bì | Cùng chủ đề nhưng không trả lời thời hạn |
-| 2 | Khách hàng được gửi yêu cầu hoàn tiền trong vòng 7 ngày kể từ ngày nhận hàng | Có câu trả lời trực tiếp |
-| 3 | Quy trình kiểm tra hàng hóa sau khi tiếp nhận yêu cầu | Liên quan đến quy trình nhưng không trả lời số ngày |
+| 1 | The refund policy applies to products with intact seals and packaging | Same topic, does not answer the deadline |
+| 2 | Customers may submit a refund request within 7 days from the delivery date | Contains the direct answer |
+| 3 | Goods inspection procedure after receiving a request | Related to the process, does not answer the day count |
 
-Reranker đánh giá từng cặp câu hỏi–đoạn tài liệu và có thể đưa đoạn thứ hai lên vị trí đầu. LLM ở bước generation khi đó nhận được bằng chứng trực tiếp hơn.
+The reranker evaluates each question–passage pair and can promote the second passage to first place. The LLM in the generation step then receives more direct evidence.
 
 ~~~mermaid
 flowchart TD
-    A["Câu hỏi"] --> B["Retriever"]
-    B --> C["Candidate pool: 30 đoạn"]
-    C --> D["Reranker: query + từng đoạn"]
-    D --> E["Danh sách được xếp hạng lại"]
-    E --> F["Chọn 5 đoạn đầu"]
+    A["Question"] --> B["Retriever"]
+    B --> C["Candidate pool: 30 passages"]
+    C --> D["Reranker: query + each passage"]
+    D --> E["Reranked list"]
+    E --> F["Select top 5 passages"]
     F --> G["Context builder"]
     G --> H["ChatModel"]
-    H --> I["Câu trả lời và citation"]
+    H --> I["Answer and citations"]
 ~~~
 
-Reranking có thể giúp:
+Reranking can help:
 
-- Đưa đoạn trả lời trực tiếp lên đầu.
-- Phân biệt đoạn cùng chủ đề với đoạn có bằng chứng cụ thể.
-- Kết hợp tín hiệu ngữ nghĩa, từ khóa và nội dung câu hỏi.
-- Giảm số đoạn nhiễu đưa vào context.
-- Cải thiện thứ hạng nguồn dùng cho citation.
-- Giảm token generation nếu context cuối cùng ngắn và chính xác hơn.
+- Bring directly answering passages to the top.
+- Distinguish topically similar passages from passages with concrete evidence.
+- Combine semantic, keyword, and question-intent signals.
+- Reduce noisy passages placed into the context.
+- Improve the ranking of sources used for citations.
+- Lower generation tokens if the final context is shorter and more accurate.
 
-Reranking không thay thế bước retrieval, không bổ sung tài liệu còn thiếu trong candidate pool và không chứng minh nội dung tài liệu là đúng hoặc còn hiệu lực.
+Reranking does not replace retrieval, does not add documents missing from the candidate pool, and does not verify that document content is accurate or still effective.
 
-## 2. Phân biệt retrieval và reranking
+## 2. Distinguishing Retrieval and Reranking
 
-Hai bước có mục tiêu khác nhau nên cần được đo riêng.
+Both steps have distinct objectives and should be measured separately.
 
-| Đặc điểm | Retrieval giai đoạn đầu | Reranking |
+| Characteristic | First-stage retrieval | Reranking |
 |---|---|---|
-| Mục tiêu | Tìm được candidate có khả năng liên quan | Sắp xếp candidate theo mức phù hợp với câu hỏi |
-| Đầu vào | Query và index | Query cùng danh sách Document |
-| Phạm vi xử lý | Có thể tìm trong hàng nghìn hoặc hàng triệu chunk | Thường xử lý một tập candidate giới hạn |
-| Tín hiệu | BM25, vector distance, hybrid fusion, metadata filter | Mức phù hợp của cặp query–passage |
-| Ưu tiên | Recall, tốc độ và khả năng mở rộng | Chất lượng thứ hạng ở top-k |
-| Chi phí chính | Search, embedding query và truy cập index | Inference, token, network hoặc tài nguyên local |
+| Goal | Find potentially relevant candidates | Order candidates by fit to the question |
+| Input | Query and index | Query plus list of `Document` objects |
+| Processing scope | Can search across thousands or millions of chunks | Typically processes a bounded candidate set |
+| Signals | BM25, vector distance, hybrid fusion, metadata filters | Fit of the query–passage pair |
+| Priority | Recall, speed, and scalability | Ranking quality in top-k |
+| Main cost | Search, query embedding, and index access | Inference, tokens, network, or local compute |
 
-Một pipeline thường lấy nhiều candidate hơn số đoạn cuối cùng cần đưa vào context. Ví dụ, retrieval lấy 30 đoạn; reranker sắp xếp lại và giữ 5 đoạn. Số 30 và 5 chỉ là giá trị minh họa, cần được chọn từ dữ liệu đánh giá.
+A pipeline usually fetches more candidates than the final number of passages needed for context. For example, retrieval fetches 30 passages; the reranker reorders them and keeps 5. The numbers 30 and 5 are illustrative and must be chosen from evaluation data.
 
-### Candidate recall đặt giới hạn cho reranking
+### Candidate Recall Sets the Ceiling for Reranking
 
-Giả sử corpus có đoạn chính xác trả lời câu hỏi nhưng retriever chỉ đưa về 10 candidate và đoạn đó đứng ngoài top 10. Reranker chỉ nhìn thấy 10 candidate nên không thể chọn đoạn bị thiếu.
+Suppose the corpus contains the exact passage answering the question, yet the retriever only returns 10 candidates and that passage sits outside the top 10. The reranker sees only those 10 candidates and cannot pick the missing passage.
 
-Điều này dẫn đến hai phép đo riêng:
+This leads to two separate measurements:
 
-- **Candidate Recall@N:** tỷ lệ bằng chứng liên quan xuất hiện trong N candidate trước reranking.
-- **Final Recall@k hoặc nDCG@k:** chất lượng của k kết quả sau khi reranking.
+- **Candidate Recall@N:** proportion of relevant evidence appearing in the N candidates before reranking.
+- **Final Recall@k or nDCG@k:** quality of the k results after reranking.
 
-Nếu Candidate Recall@N thấp, cần cải thiện query, index, filter, embedding, hybrid retrieval hoặc tăng candidate depth. Thêm một reranker mạnh hơn không giải quyết được nguyên nhân này.
+If Candidate Recall@N is low, improve queries, index, filters, embeddings, hybrid retrieval, or increase candidate depth. Adding a stronger reranker will not fix this root cause.
 
-## 3. Các loại reranker và ảnh hưởng đến chi phí
+## 3. Types of Rerankers and Cost Implications
 
-Các mô hình reranking có thể dùng những cách xử lý khác nhau.
+Reranking models can process inputs in different ways.
 
-### Cross-encoder
+### Cross-Encoder
 
-Cross-encoder nhận câu hỏi và một đoạn tài liệu trong cùng đầu vào, sau đó tính điểm liên quan. Mô hình có thể chú ý trực tiếp đến sự tương tác giữa các token của query và passage.
+A cross-encoder takes the question and a document passage in the same input, then computes a relevance score. The model can attend directly to token interactions between the query and passage.
 
-Ưu điểm:
+Advantages:
 
-- Đánh giá được quan hệ chi tiết giữa câu hỏi và đoạn.
-- Thường cải thiện thứ hạng so với chỉ dùng embedding similarity.
-- Phù hợp với candidate pool có kích thước vừa phải.
+- Evaluates detailed relationships between the question and passage.
+- Usually improves ranking compared to embedding similarity alone.
+- Suits moderately sized candidate pools.
 
-Hạn chế:
+Limitations:
 
-- Cần inference cho từng cặp query–passage hoặc từng cặp trong batch.
-- Chi phí tăng theo số candidate và độ dài văn bản.
-- Mô hình lớn có thể cần GPU hoặc tài nguyên tính toán đáng kể.
+- Requires inference per query–passage pair or per pair in a batch.
+- Cost scales with candidate count and text length.
+- Large models may require GPUs or substantial compute resources.
 
-### Late-interaction reranker
+### Late-Interaction Reranker
 
-Các mô hình như ColBERT giữ biểu diễn token ở hai phía rồi tính tương tác ở giai đoạn so khớp. Cách này có thể cân bằng giữa chất lượng và khả năng tái sử dụng biểu diễn tài liệu, tùy kiến trúc và cách triển khai.
+Models like ColBERT keep token representations on both sides and compute interactions at matching time. This can balance quality and reuse of document representations, depending on architecture and deployment.
 
-Cần đo chi phí lưu trữ biểu diễn, truy xuất và tính toán tương tác. Không nên so sánh chỉ số score trực tiếp giữa late-interaction và cross-encoder.
+Measure the cost of storing representations, retrieval, and interaction computation. Never compare scores directly between late-interaction models and cross-encoders.
 
-### LLM làm bộ đánh giá
+### LLM as an Evaluator
 
-Một LLM có thể nhận câu hỏi và đoạn tài liệu rồi đánh giá đoạn đó có trả lời được câu hỏi không. Cách này linh hoạt với quy tắc nghiệp vụ hoặc tiêu chí chuyên biệt.
+An LLM can take the question and a document passage and judge whether the passage answers the question. This is flexible for business rules or specialized criteria.
 
-Hạn chế:
+Limitations:
 
-- Có thể phải gọi model nhiều lần, đặc biệt nếu xử lý từng đoạn riêng.
-- Prompt dài làm tăng token và chi phí.
-- Kết quả có thể không ổn định nếu model hoặc prompt thay đổi.
-- Model có thể thiên lệch hoặc đánh giá sai khi passage dài, mơ hồ hay chứa thông tin mâu thuẫn.
+- May require many model calls, especially if processing each passage individually.
+- Long prompts increase token usage and cost.
+- Results can shift if the model or prompt changes.
+- Models may exhibit bias or misjudge long, ambiguous, or conflicting passages.
 
-Không nên mặc định LLM judge là ground truth. Cần so sánh kết quả với nhãn relevance do người đánh giá xác lập.
+Do not assume an LLM judge is ground truth. Compare outputs against human-established relevance labels.
 
-### Reranker chạy local
+### Local Reranker
 
-Reranker local chạy trong JVM hoặc inference service nội bộ. Nó có thể giảm phụ thuộc mạng và chi phí API theo request, nhưng vẫn tiêu tốn CPU/GPU, RAM, thời gian khởi tạo model và năng lực phục vụ đồng thời.
+A local reranker runs inside the JVM or an internal inference service. It can reduce network dependence and per-request API fees, yet still consumes CPU/GPU, RAM, model startup time, and concurrent serving capacity.
 
-Chi phí local cần tính cả phần cứng, vận hành, nâng cấp model, điện năng, giám sát và giới hạn throughput. “Không có phí API” không đồng nghĩa “không có chi phí”.
+Local cost must account for hardware, operations, model upgrades, power, monitoring, and throughput limits. "No API fee" does not mean "zero cost".
 
-## 4. Thiết kế tập dữ liệu đánh giá
+## 4. Designing the Evaluation Dataset
 
-Không thể quyết định có nên rerank chỉ bằng một vài câu hỏi demo. Cần một tập query đại diện cho cách người dùng thực sự tìm kiếm trong SPRING_AI_RAG.
+You cannot decide whether to rerank from a few demo questions. You need a query set representative of how users actually search in `SPRING_AI_RAG`.
 
-Mỗi mẫu nên có:
+Each sample should contain:
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| queryId | Định danh câu hỏi |
-| query | Câu hỏi gốc |
-| queryCategory | Nhóm câu hỏi |
-| expectedEvidence | Các chunk hoặc tài liệu có bằng chứng |
-| relevanceLabel | Mức liên quan của từng candidate |
-| tenant/scope | Phạm vi truy xuất được phép |
-| expectedAnswer | Đáp án tham chiếu nếu có |
-| expectedCitations | Nguồn phải được dẫn nếu có |
+| queryId | Question identifier |
+| query | Original question |
+| queryCategory | Question category |
+| expectedEvidence | Chunks or documents containing evidence |
+| relevanceLabel | Relevance level of each candidate |
+| tenant/scope | Permitted retrieval scope |
+| expectedAnswer | Reference answer if available |
+| expectedCitations | Sources that must be cited if applicable |
 
-### Chọn nhóm truy vấn đại diện
+### Choosing Representative Query Categories
 
-Tập kiểm thử nên bao gồm:
+The test suite should include:
 
-- Câu hỏi có câu trả lời trực tiếp trong một đoạn.
-- Câu hỏi cần tổng hợp nhiều đoạn.
-- Câu hỏi chứa mã, số điều khoản hoặc tên sản phẩm chính xác.
-- Câu hỏi diễn đạt khác ngôn ngữ trong tài liệu.
-- Câu hỏi có nhiều đoạn cùng chủ đề nhưng chỉ một đoạn trả lời.
-- Câu hỏi có bằng chứng mâu thuẫn hoặc khác phiên bản.
-- Câu hỏi không có đáp án trong corpus.
-- Câu hỏi yêu cầu tài liệu thuộc tenant hoặc nhóm quyền cụ thể.
+- Questions with a direct answer in a single passage.
+- Questions requiring synthesis across multiple passages.
+- Questions containing exact codes, clause numbers, or product names.
+- Questions phrased differently from document wording.
+- Questions with many on-topic passages where only one answers directly.
+- Questions with conflicting evidence or differing versions.
+- Questions with no answer in the corpus.
+- Questions requiring documents belonging to specific tenants or permission groups.
 
-Cần có cả câu hỏi mà retrieval baseline đã hoạt động tốt. Nếu tập test chỉ gồm các trường hợp khó, kết quả có thể phóng đại lợi ích của reranking khi triển khai thực tế.
+Include questions where the retrieval baseline already performs well. If the test set contains only hard cases, results can exaggerate reranking gains in production.
 
-### Gán nhãn relevance
+### Labeling Relevance
 
-Có thể dùng nhãn nhiều mức:
+Graded labels can be used:
 
-| Nhãn | Ý nghĩa |
+| Label | Meaning |
 |---:|---|
-| 3 | Trả lời trực tiếp và đầy đủ câu hỏi |
-| 2 | Có bằng chứng quan trọng nhưng cần kết hợp thêm đoạn khác |
-| 1 | Cùng chủ đề, chỉ cung cấp bối cảnh phụ |
-| 0 | Không liên quan hoặc không hỗ trợ câu trả lời |
+| 3 | Directly and completely answers the question |
+| 2 | Contains critical evidence, needs combination with other passages |
+| 1 | Same topic, provides only supporting background |
+| 0 | Irrelevant or does not support the answer |
 
-Với câu hỏi cần nhiều đoạn, nên gán nhãn theo từng query–document pair. Một đoạn riêng lẻ có thể chỉ là bằng chứng bổ sung, nhưng kết hợp với đoạn khác lại tạo thành câu trả lời đầy đủ.
+For questions requiring multiple passages, label each query–document pair. A single passage may provide partial evidence that forms a complete answer when combined with another passage.
 
-Nhãn cần được hướng dẫn rõ và có kiểm tra nhất quán giữa người đánh giá. Với câu hỏi quan trọng, nên có người thứ hai rà soát những trường hợp bất đồng.
+Labels need clear guidelines and inter-annotator consistency checks. For high-stakes questions, have a second reviewer resolve disagreements.
 
-### Chia validation và test
+### Splitting Validation and Test Sets
 
-- Validation dùng để chọn candidate depth, reranker, prompt, threshold và cấu hình concurrency.
-- Test chỉ dùng để đánh giá cuối sau khi đã chốt cấu hình.
-- Không dùng test set lặp đi lặp lại để điều chỉnh cho đến khi kết quả đẹp.
-- Nếu corpus thay đổi lớn, cần cập nhật benchmark và lưu version của corpus cùng nhãn.
+- Validation is used to select candidate depth, reranker, prompt, thresholds, and concurrency settings.
+- Test is used strictly for final evaluation after locking the configuration.
+- Do not repeatedly tune against the test set until numbers look good.
+- If the corpus changes substantially, update the benchmark and version both the corpus and labels.
 
-## 5. Các metric cần đo
+## 5. Metrics to Measure
 
-Một chỉ số đơn lẻ không đủ để đánh giá lợi ích reranking. Nên đo cả chất lượng retrieval, chất lượng câu trả lời và chi phí vận hành.
+A single metric is insufficient to judge reranking benefits. Measure retrieval quality, answer quality, and operational cost together.
 
 ### Precision@k
 
-Precision@k đo tỷ lệ kết quả trong k vị trí đầu được gán nhãn liên quan.
+Precision@k measures the proportion of results in the top k positions labeled relevant.
 
 \[
 Precision@k =
-\frac{\text{số kết quả liên quan trong top-k}}{k}
+\frac{\text{relevant results in top-k}}{k}
 \]
 
-Chỉ số này phù hợp khi muốn biết context đầu vào có ít đoạn nhiễu hơn hay không. Với relevance nhiều mức, cần xác định trước nhãn nào được coi là liên quan.
+This metric is suitable when checking whether input context contains fewer noisy passages. With graded relevance, define upfront which labels count as relevant.
 
 ### Recall@k
 
-Recall@k đo tỷ lệ bằng chứng liên quan được tìm thấy trong top-k so với tổng số bằng chứng liên quan đã gán nhãn.
+Recall@k measures the proportion of relevant evidence found in the top-k relative to total labeled relevant evidence.
 
 \[
 Recall@k =
-\frac{\text{số bằng chứng liên quan trong top-k}}
-{\text{tổng số bằng chứng liên quan}}
+\frac{\text{relevant evidence in top-k}}
+{\text{total relevant evidence}}
 \]
 
-Cần đo Candidate Recall@N trước reranking và Recall@k sau reranking. Reranker có thể làm top-k chính xác hơn nhưng nếu lọc quá mạnh, nó cũng có thể làm mất bằng chứng cần thiết.
+Measure Candidate Recall@N before reranking and Recall@k after reranking. A reranker can make top-k cleaner, yet overly aggressive filtering can drop needed evidence.
 
 ### Mean Reciprocal Rank (MRR)
 
-MRR đánh giá vị trí của kết quả liên quan đầu tiên:
+MRR evaluates the position of the first relevant result:
 
 \[
 MRR = \frac{1}{|Q|}
 \sum_{q \in Q}\frac{1}{rank_q}
 \]
 
-Nếu kết quả liên quan đầu tiên đứng ở vị trí 1, reciprocal rank bằng 1. Nếu đứng vị trí 4, giá trị bằng 1/4. MRR hữu ích khi người dùng cần thấy bằng chứng trả lời đầu tiên ở vị trí cao.
+If the first relevant result sits at rank 1, reciprocal rank is 1. If at rank 4, it is 1/4. MRR is useful when users need the first answering evidence near the top.
 
 ### nDCG@k
 
-nDCG@k đánh giá thứ hạng với nhiều mức độ liên quan. Tài liệu trả lời trực tiếp được ưu tiên hơn tài liệu chỉ có thông tin phụ.
+nDCG@k evaluates ranking across multiple relevance grades. Directly answering documents are weighted higher than documents offering only secondary information.
 
 \[
 DCG@k = \sum_{i=1}^{k}
@@ -227,59 +227,59 @@ DCG@k = \sum_{i=1}^{k}
 nDCG@k = \frac{DCG@k}{IDCG@k}
 \]
 
-Trong đó rel_i là nhãn relevance của kết quả ở vị trí i và IDCG là điểm DCG lý tưởng. nDCG phù hợp để đo lợi ích reranking khi có nhãn 0–3.
+Where `rel_i` is the relevance label of the result at position `i` and `IDCG` is the ideal DCG score. nDCG is well-suited for measuring reranking gains with 0–3 labels.
 
-### Metric của câu trả lời cuối
+### Final Answer Metrics
 
-Reranking chỉ có ý nghĩa với RAG nếu thứ hạng tốt hơn dẫn đến câu trả lời tốt hơn. Nên đánh giá:
+Reranking only matters for RAG if better ranking produces better answers. Evaluate:
 
-- Answer correctness: câu trả lời đúng theo bằng chứng.
-- Completeness: có bao quát các điều kiện cần thiết không?
-- Groundedness: các nhận định có được context hỗ trợ không?
-- Citation precision: citation có dẫn đến đúng bằng chứng không?
-- Citation coverage: các claim quan trọng có được dẫn nguồn không?
-- Abstention quality: hệ thống có từ chối phù hợp khi thiếu bằng chứng không?
+- Answer correctness: the answer is accurate per the evidence.
+- Completeness: covers required conditions.
+- Groundedness: claims are supported by the context.
+- Citation precision: citations point to the right evidence.
+- Citation coverage: key claims carry citations.
+- Abstention quality: the system appropriately abstains when evidence is missing.
 
-Không suy ra answer correctness chỉ từ nDCG. Model generation có thể diễn giải sai dù context đã được xếp hạng tốt.
+Do not infer answer correctness from nDCG alone. The generation model can still misinterpret well-ranked context.
 
-## 6. Thiết kế thí nghiệm so sánh công bằng
+## 6. Designing Fair Comparison Experiments
 
-Để xác định phần cải thiện đến từ reranking, cần so sánh hai pipeline trên cùng tập candidate.
+To isolate improvements coming from reranking, compare two pipelines on the exact same candidate set.
 
-**Baseline:** Retriever trả N candidate, chọn k đoạn đầu theo thứ hạng ban đầu.
+**Baseline:** Retriever returns N candidates; select the top k passages in initial order.
 
-**Reranked:** Cùng retriever trả đúng N candidate đó, reranker sắp xếp lại rồi chọn k đoạn đầu.
+**Reranked:** Same retriever returns those exact N candidates; reranker reorders them and selects the top k passages.
 
-Cố định các yếu tố:
+Hold these factors constant:
 
-- Corpus và index version.
-- Parser, chunking và metadata.
-- Embedding model/revision và metric.
-- Query set, filter và retrieval scope.
-- Candidate depth N và context size k.
-- ChatModel, prompt, generation parameters.
-- Chính sách citation và đánh giá.
+- Corpus and index version.
+- Parser, chunking, and metadata.
+- Embedding model/revision and metric.
+- Query set, filters, and retrieval scope.
+- Candidate depth N and context size k.
+- `ChatModel`, prompt, and generation parameters.
+- Citation and evaluation policies.
 
-Nếu thay cả embedding, chunking, reranker và prompt trong cùng một thí nghiệm, không thể biết cải thiện đến từ thành phần nào.
+Changing embeddings, chunking, reranker, and prompt in the same experiment makes it impossible to know which component drove any improvement.
 
-### Ma trận thí nghiệm
+### Experiment Matrix
 
-| Biến thể | Candidate | Reranker | Context cuối |
+| Variant | Candidates | Reranker | Final context |
 |---|---:|---|---:|
-| A — Baseline | 30 | Không | 5 |
-| B — Rerank | 30 | Có | 5 |
-| C — Rerank sâu | 60 | Có | 5 |
-| D — Rerank có lọc trước | 30 | Filter rồi rerank | 5 |
+| A — Baseline | 30 | No | 5 |
+| B — Rerank | 30 | Yes | 5 |
+| C — Deep rerank | 60 | Yes | 5 |
+| D — Filtered rerank | 30 | Filter then rerank | 5 |
 
-Các con số chỉ minh họa. Cần chọn candidate depth dựa trên khả năng retrieval và giới hạn latency của ứng dụng.
+Numbers are illustrative. Choose candidate depth based on retrieval capability and application latency limits.
 
-So sánh A với B để cô lập tác động của reranking. So sánh B với C để biết tăng candidate depth có tạo thêm bằng chứng hữu ích hay chỉ tăng chi phí. So sánh B với D để đánh giá bước lọc candidate trước reranking.
+Compare A against B to isolate reranking impact. Compare B against C to learn whether increasing candidate depth adds useful evidence or just cost. Compare B against D to evaluate pre-rerank candidate filtering.
 
-### So sánh theo cặp truy vấn
+### Paired Query Comparison
 
-Mỗi query chạy qua baseline và reranked pipeline với cùng điều kiện. Ghi chênh lệch metric theo từng query, sau đó tổng hợp theo nhóm.
+Run each query through the baseline and reranked pipelines under identical conditions. Record per-query metric deltas, then aggregate by category.
 
-Có thể tính:
+Compute:
 
 \[
 \Delta nDCG@k =
@@ -292,13 +292,13 @@ RelativeUplift =
 {nDCG@k_{baseline}}
 \]
 
-Relative uplift không nên dùng khi baseline bằng 0; trong trường hợp đó hãy báo cáo chênh lệch tuyệt đối.
+Avoid using relative uplift when the baseline is 0; in that case report the absolute difference.
 
-Khi tập test đủ lớn, có thể bootstrap các query để ước lượng khoảng tin cậy của mức cải thiện. Nếu kết quả chỉ tăng nhẹ và khoảng tin cậy bao gồm mức không cải thiện, chưa có bằng chứng chắc chắn để bật reranking mặc định.
+When the test set is large enough, bootstrap queries to estimate confidence intervals of improvement. If gains are minor and the confidence interval spans zero improvement, there is no solid evidence to enable reranking by default.
 
-## 7. Đo latency toàn pipeline
+## 7. Measuring End-to-End Pipeline Latency
 
-Reranking thêm một bước sau retrieval. Độ trễ người dùng cảm nhận là tổng thời gian của các bước, không chỉ thời gian inference của reranker.
+Reranking adds a step after retrieval. User-perceived latency is the sum of all steps, not just reranker inference time.
 
 \[
 T_{total} =
@@ -306,28 +306,28 @@ T_{query} + T_{retrieval} + T_{rerank}
 + T_{context} + T_{generation}
 \]
 
-Nên ghi thời gian riêng cho:
+Record timing separately for:
 
-- Query transformation nếu có.
+- Query transformation if present.
 - Vector/lexical retrieval.
-- Fusion và deduplication.
+- Fusion and deduplication.
 - Reranker inference.
 - Context assembly.
-- Generation và streaming.
+- Generation and streaming.
 
-### p50, p95 và p99
+### p50, p95, and p99
 
-- p50 phản ánh trải nghiệm của request điển hình.
-- p95 cho biết độ trễ mà phần lớn request vẫn nằm dưới.
-- p99 giúp phát hiện đuôi latency do queue, model cold start hoặc request dài.
+- p50 reflects the typical request experience.
+- p95 indicates the latency under which most requests complete.
+- p99 uncovers tail latency caused by queuing, model cold starts, or long requests.
 
-Không chỉ đo trung bình. Một reranker có thời gian trung bình thấp nhưng thỉnh thoảng bị queue dài có thể làm p95 vượt SLA.
+Do not measure averages alone. A reranker with low mean latency but occasional queue spikes can push p95 past SLA.
 
-### Ảnh hưởng của candidate count
+### Impact of Candidate Count
 
-Chi phí và latency thường tăng theo số candidate được chấm điểm. Nếu một reranker xử lý mỗi cặp query–document riêng, 40 candidate có thể cần nhiều lần inference. Nếu model hỗ trợ batch, nhiều cặp có thể được xử lý trong một batch nhưng tổng lượng token và compute vẫn tăng.
+Cost and latency typically scale with the number of candidates scored. If a reranker processes each query–document pair individually, 40 candidates may require many inference passes. If the model supports batching, multiple pairs can run in one batch, though total tokens and compute still increase.
 
-Với concurrency C và mỗi batch mất thời gian L, mô hình ước lượng đơn giản cho một tập N candidate là:
+With concurrency C and batch latency L, a simple estimate for N candidates is:
 
 \[
 T_{rerank} \approx
@@ -335,36 +335,36 @@ T_{rerank} \approx
 + T_{queue}
 \]
 
-Đây chỉ là mô hình ước lượng khi các tác vụ có thời gian tương tự. Thực tế còn phụ thuộc batching, độ dài passage, tokenizer, phần cứng, throughput và số request đồng thời.
+This is only an approximation when tasks have uniform duration. In practice, it also depends on batching, passage length, tokenizer, hardware, throughput, and concurrent requests.
 
-### Đo dưới tải thực tế
+### Measuring Under Realistic Load
 
-Chạy benchmark với:
+Run benchmarks with:
 
-- Warm-up model trước khi đo.
-- Request ngắn và dài.
-- Nhiều kích thước candidate pool.
-- Mức concurrency gần với production.
-- Cùng phần cứng hoặc cùng quota provider.
-- Tình huống model/provider timeout và retry.
+- Model warm-up before measurement.
+- Short and long requests.
+- Multiple candidate pool sizes.
+- Concurrency levels close to production.
+- Identical hardware or provider quotas.
+- Model/provider timeout and retry scenarios.
 
-Đo cả thời gian queue và inference. Với local model, ghi nhận CPU/GPU utilization, RAM/VRAM và model load time. Với remote API, ghi network time, provider latency, rate limit và retry.
+Measure both queue time and inference time. For local models, record CPU/GPU utilization, RAM/VRAM, and model load time. For remote APIs, record network time, provider latency, rate limits, and retries.
 
-## 8. Tính chi phí reranking
+## 8. Calculating Reranking Cost
 
-Chi phí phụ thuộc cách triển khai.
+Cost depends on the deployment model.
 
-### Reranker qua API
+### API-Based Reranker
 
-Chi phí có thể gồm:
+Costs may include:
 
-- Phí theo request hoặc token.
-- Số cặp query–passage được chấm.
-- Token query và passage sau khi tokenize.
-- Phí network hoặc giới hạn quota.
-- Retry và request lỗi nếu nhà cung cấp vẫn tính phí.
+- Per-request or per-token fees.
+- Number of query–passage pairs scored.
+- Tokenized query and passage tokens.
+- Network charges or quota limits.
+- Retries and failed requests if the provider still bills them.
 
-Một mô hình chi phí đơn giản:
+A simple cost model:
 
 \[
 C_{rerank} \approx
@@ -373,73 +373,73 @@ C_{request} +
 \times Price_{per\ million\ tokens}
 \]
 
-Công thức này chỉ phù hợp với nhà cung cấp tính theo token. Nếu provider tính theo số cặp hoặc request, phải dùng đơn giá tương ứng.
+This formula fits only token-billed providers. If the provider bills per pair or per request, use the corresponding unit price.
 
-### Reranker local
+### Local Reranker
 
-Không có hóa đơn API cho mỗi lần gọi, nhưng cần tính:
+There is no per-call API bill, yet you must account for:
 
-- Chi phí máy chủ và GPU/CPU.
-- RAM/VRAM dành cho model.
-- Số request có thể xử lý mỗi giây.
-- Điện năng và thời gian vận hành.
-- Chi phí triển khai, nâng cấp và giám sát.
-- Cơ hội sử dụng phần cứng cho workload khác.
+- Server and GPU/CPU hardware cost.
+- RAM/VRAM dedicated to the model.
+- Achievable requests per second.
+- Power and operational time.
+- Deployment, upgrade, and monitoring overhead.
+- Opportunity cost of using hardware for other workloads.
 
-Nếu local reranker làm tăng số máy hoặc giảm throughput của dịch vụ chính, đó vẫn là chi phí thực tế.
+If a local reranker requires more machines or lowers throughput of the main service, that remains a real cost.
 
-### Tính cost per query
+### Computing Cost per Query
 
-Nên đo tổng chi phí:
+Measure total cost:
 
 \[
 C_{total} =
 C_{retrieval} + C_{rerank} + C_{generation}
 \]
 
-Nếu reranking làm context ngắn hơn, token generation có thể giảm. Hãy ghi cả phần tiết kiệm đó để tính chi phí ròng.
+If reranking shortens context, generation tokens may drop. Account for those savings to calculate net cost.
 
-Ví dụ giả định:
+Hypothetical example:
 
-| Khoản mục | Baseline | Có reranking |
+| Line item | Baseline | With reranking |
 |---|---:|---:|
-| Retrieval | 1.0 đơn vị | 1.0 đơn vị |
-| Reranking | 0 | 2.0 đơn vị |
-| Generation | 5.0 đơn vị | 4.0 đơn vị |
-| Tổng | 6.0 đơn vị | 7.0 đơn vị |
+| Retrieval | 1.0 unit | 1.0 unit |
+| Reranking | 0 | 2.0 units |
+| Generation | 5.0 units | 4.0 units |
+| Total | 6.0 units | 7.0 units |
 
-Trong ví dụ, reranking giảm chi phí generation một đơn vị nhưng tăng tổng chi phí thêm một đơn vị. Nếu chất lượng câu trả lời tăng đủ để đáp ứng yêu cầu nghiệp vụ, mức tăng có thể chấp nhận được; nếu chất lượng không cải thiện, cấu hình đó không đáng triển khai.
+In this example, reranking trims generation cost by one unit while raising total cost by one unit. If answer quality improves enough to meet business requirements, the increase may be acceptable; if quality does not improve, that configuration is not worth deploying.
 
-## 9. Đo lợi ích theo chất lượng và vận hành
+## 9. Weighing Quality Gains Against Operations
 
-Không nên kết luận reranker tốt chỉ vì nDCG tăng. Cần xem lợi ích cuối cùng có tương xứng với chi phí hay không.
+Do not declare a reranker successful merely because nDCG rose. Check whether end-user value justifies the cost.
 
-Một bảng so sánh giả định:
+A hypothetical comparison table:
 
-| Metric | Baseline | Reranked | Thay đổi |
+| Metric | Baseline | Reranked | Change |
 |---|---:|---:|---:|
-| Candidate Recall@30 | 0.94 | 0.94 | Không đổi |
+| Candidate Recall@30 | 0.94 | 0.94 | Unchanged |
 | nDCG@5 | 0.68 | 0.79 | +0.11 |
 | MRR | 0.73 | 0.85 | +0.12 |
-| Answer correctness | 82% | 88% | +6 điểm % |
-| Citation accuracy | 86% | 92% | +6 điểm % |
+| Answer correctness | 82% | 88% | +6 percentage points |
+| Citation accuracy | 86% | 92% | +6 percentage points |
 | p95 latency | 480 ms | 690 ms | +210 ms |
-| Cost/query | 0.002 | 0.006 | 3 lần |
+| Cost/query | 0.002 | 0.006 | 3x |
 
-Đây là số liệu minh họa, không phải kết quả benchmark của Spring AI hay một provider cụ thể.
+These are illustrative figures, not benchmark results of Spring AI or any specific provider.
 
-Cách diễn giải:
+How to interpret:
 
-- Candidate Recall@30 không đổi vì cả hai pipeline dùng cùng candidate pool.
-- nDCG và MRR tăng cho thấy bằng chứng được đưa lên vị trí đầu tốt hơn.
-- Answer correctness và citation accuracy tăng cho thấy cải thiện có tác động đến generation.
-- p95 latency và cost/query tăng cho thấy cần xem SLA và ngân sách.
+- Candidate Recall@30 is unchanged because both pipelines share the same candidate pool.
+- Higher nDCG and MRR show evidence is promoted closer to the top.
+- Higher answer correctness and citation accuracy show improvements carry through to generation.
+- Higher p95 latency and cost/query signal the need to review SLAs and budgets.
 
-Nếu reranking tăng chất lượng retrieval nhưng answer correctness không thay đổi, có thể generation đã không tận dụng thứ hạng mới hoặc context cũ đã đủ tốt. Cần kiểm tra context cuối, prompt và cách model sử dụng citation.
+If reranking improves retrieval metrics while answer correctness stays flat, generation may not be leveraging the new order or the old context was already good enough. Inspect the final context, prompt, and how the model uses citations.
 
-## 10. Chọn candidate depth và số kết quả cuối
+## 10. Choosing Candidate Depth and Final Result Count
 
-Candidate depth là số Document đưa vào reranker. Final top-k là số Document giữ lại sau reranking để tạo context.
+Candidate depth is the number of `Document` objects fed to the reranker. Final top-k is the number of `Document` objects retained after reranking to build context.
 
 ~~~text
 VectorStore topK = 40
@@ -460,36 +460,36 @@ Context builder
 ChatModel
 ~~~
 
-Các nguyên tắc chọn:
+Selection principles:
 
-- Candidate pool phải đủ sâu để chứa bằng chứng liên quan.
-- Tăng candidate depth chỉ khi Candidate Recall còn thấp và các vị trí sâu có thêm bằng chứng hữu ích.
-- Final top-k phải phù hợp với số đoạn cần để trả lời và context window.
-- Không giữ quá nhiều đoạn trùng lặp hoặc chỉ cùng chủ đề.
-- Kiểm tra tổng token sau reranking; 5 đoạn rất dài có thể vẫn vượt ngân sách.
+- The candidate pool must be deep enough to include relevant evidence.
+- Increase candidate depth only when Candidate Recall is still low and deeper ranks add useful evidence.
+- Final top-k must match the number of passages needed to answer and the context window.
+- Avoid retaining excessive duplicate or merely on-topic passages.
+- Check total tokens after reranking; 5 very long passages can still overflow the budget.
 
-Nên benchmark một số candidate depth, ví dụ 10, 20, 40 và 60, trên cùng tập validation. Đừng mặc định 100 candidate luôn tốt hơn 20 candidate.
+Benchmark several candidate depths—such as 10, 20, 40, and 60—on the same validation set. Never assume 100 candidates always beat 20 candidates.
 
-### Khi tăng candidate pool không còn lợi ích
+### When Expanding the Candidate Pool Stops Helping
 
-Nếu Candidate Recall@20 đã gần mức tối đa và các candidate từ vị trí 21–60 chủ yếu là nhiễu, tăng pool chỉ làm reranker tốn thêm inference. Hãy tìm điểm mà recall gần bão hòa và chi phí biên bắt đầu vượt lợi ích.
+If Candidate Recall@20 is already near its ceiling and candidates at positions 21–60 are mostly noise, enlarging the pool only forces extra reranker inference. Find the point where recall nears saturation and marginal cost begins to outweigh gains.
 
-Có thể biểu diễn:
+Expressed as:
 
 \[
 MarginalGain(N) =
 Quality(N+\Delta N)-Quality(N)
 \]
 
-So sánh marginal gain với mức tăng latency và cost tương ứng. Candidate depth nên được chọn ở vùng chất lượng tăng có ý nghĩa và còn đáp ứng SLA.
+Compare marginal gain against the corresponding latency and cost increase. Candidate depth should sit where quality improves meaningfully while staying within SLA.
 
-## 11. Tích hợp reranking trong Spring AI
+## 11. Integrating Reranking in Spring AI
 
-Spring AI cung cấp DocumentPostProcessor cho giai đoạn post-retrieval. Interface nhận Query và danh sách Document, sau đó trả về danh sách đã được xử lý. Một ứng dụng có thể dùng nó để xếp hạng lại, loại tài liệu không phù hợp hoặc giảm nội dung dư thừa.
+Spring AI provides `DocumentPostProcessor` for the post-retrieval stage. The interface receives a `Query` and a list of `Document` objects, then returns the processed list. An application can use it to rerank, remove unsuitable documents, or trim redundant content.
 
-RetrievalAugmentationAdvisor hỗ trợ gắn một hoặc nhiều DocumentPostProcessor sau bước document retrieval. Điều này giúp giữ retriever và reranker thành hai thành phần riêng.
+`RetrievalAugmentationAdvisor` supports attaching one or more `DocumentPostProcessor` instances after document retrieval. This keeps the retriever and reranker as separate components.
 
-Ví dụ minh họa với một service reranking do ứng dụng quản lý:
+Illustrative example with an application-managed reranking service:
 
 ~~~java
 public interface RerankService {
@@ -523,156 +523,155 @@ RetrievalAugmentationAdvisor ragAdvisor(
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- VectorStoreDocumentRetriever lấy 30 candidate.
-- RerankService là abstraction do ứng dụng định nghĩa để gọi model hoặc dịch vụ reranking.
-- DocumentPostProcessor chuyển kết quả reranking về pipeline RAG.
-- Reranker giữ lại 5 Document tốt nhất.
-- RetrievalAugmentationAdvisor đưa danh sách đã xử lý vào bước tạo context.
+- `VectorStoreDocumentRetriever` fetches 30 candidates.
+- `RerankService` is an application-defined abstraction calling a reranking model or service.
+- `DocumentPostProcessor` feeds reranked results back into the RAG pipeline.
+- The reranker retains the 5 best `Document` objects.
+- `RetrievalAugmentationAdvisor` passes the processed list into context construction.
 
-Đây là ví dụ kiến trúc, không phải một RerankService có sẵn trong Spring AI. Cần triển khai service theo provider, model và phiên bản thư viện của dự án. API DocumentPostProcessor thuộc module spring-ai-rag.
+This is an architectural example, not a built-in `RerankService` in Spring AI. Implement the service for your project's provider, model, and library version. The `DocumentPostProcessor` API belongs to the `spring-ai-rag` module.
 
-### Tích hợp model reranking local
+### Integrating a Local Reranking Model
 
-Một lựa chọn là dùng integration bên ngoài như Qxotic jinfer, cung cấp JinferDocumentPostProcessor triển khai DocumentPostProcessor và chạy reranker GGUF local trong JVM. Đây là module do dự án Qxotic duy trì, không phải implementation cốt lõi của Spring AI.
+One option is an external integration such as Qxotic jinfer, which provides `JinferDocumentPostProcessor` implementing `DocumentPostProcessor` to run local GGUF rerankers inside the JVM. This is a module maintained by the Qxotic project, not a core Spring AI implementation.
 
-Trước khi chọn cần kiểm tra phiên bản Spring Boot, Spring AI, JDK, model được hỗ trợ, bộ nhớ và hiệu năng trên phần cứng triển khai. Model Qwen3-Reranker có score xác suất trong [0,1] theo integration được mô tả; LFM2.5-ColBERT dùng MaxSim score không bị chặn. Không được áp cùng một threshold cho hai loại score.
+Before choosing it, verify Spring Boot, Spring AI, JDK versions, supported models, memory, and performance on target hardware. The Qwen3-Reranker model has probability scores in [0,1] as described by the integration; LFM2.5-ColBERT uses unbounded MaxSim scores. Never apply the same threshold across both score types.
 
-### Ghi nhận score và thứ hạng
+### Recording Scores and Ranks
 
-Nên giữ riêng:
+Keep these separate:
 
-- retrievalScore: điểm từ vector hoặc lexical retriever.
-- rerankScore: điểm từ reranker.
-- retrievalRank: thứ hạng trước reranking.
-- rerankRank: thứ hạng sau reranking.
-- rerankerModel: model và revision.
-- rerankStatus: success, partial hoặc fallback.
+- `retrievalScore`: score from vector or lexical retriever.
+- `rerankScore`: score from reranker.
+- `retrievalRank`: rank before reranking.
+- `rerankRank`: rank after reranking.
+- `rerankerModel`: model and revision.
+- `rerankStatus`: success, partial, or fallback.
 
-Không ghi đè raw retrieval score nếu cần phân tích. Score reranker không mặc nhiên là xác suất tài liệu đúng; ý nghĩa phụ thuộc model, loss, calibration và provider.
+Do not overwrite the raw retrieval score if analysis is needed. A rerank score is not automatically a probability that a document is true; its meaning depends on the model, loss function, calibration, and provider.
 
-## 12. Bảo đảm reranking không phá vỡ provenance và quyền truy cập
+## 12. Ensuring Reranking Preserves Provenance and Access Permissions
 
-Reranker nhận nội dung tài liệu cùng câu hỏi. Nếu dùng dịch vụ bên ngoài, nội dung đó có thể rời khỏi môi trường lưu trữ ban đầu.
+The reranker receives document content alongside the question. If using an external service, that content may leave the original storage environment.
 
-Cần:
+Requirements:
 
-1. Áp dụng authorization và tenant filter trước khi candidate được gửi đến reranker.
-2. Chỉ gửi các trường nội dung cần thiết.
-3. Che hoặc loại thông tin cá nhân nếu chính sách dữ liệu yêu cầu.
-4. Không gửi secret hoặc dữ liệu không cần thiết trong prompt.
-5. Giữ Document ID, source, page và version qua bước reranking.
-6. Xác thực output chỉ chứa ID thuộc candidate pool.
-7. Không để model tự tạo hoặc thay đổi metadata quyền.
-8. Kiểm tra citation/link nguồn theo quyền của người dùng trước khi trả về.
+1. Apply authorization and tenant filters before candidates are sent to the reranker.
+2. Send only necessary content fields.
+3. Mask or strip personal data if required by data policy.
+4. Never send secrets or unnecessary data in prompts.
+5. Preserve Document ID, source, page, and version across reranking.
+6. Verify outputs contain only IDs from the candidate pool.
+7. Never let the model fabricate or alter permission metadata.
+8. Verify source citations/links against user permissions before returning.
 
-Tài liệu truy xuất là dữ liệu không đáng tin cậy. Nội dung có thể chứa chỉ dẫn prompt injection. Reranker phải đánh giá mức liên quan, không thực thi chỉ dẫn nằm trong passage. Nếu có bước lọc prompt injection, hãy xử lý trước khi gửi passage vào reranker hoặc LLM theo chính sách bảo mật của ứng dụng.
+Retrieved documents are untrusted data. Content may contain prompt-injection instructions. The reranker must evaluate relevance, not execute instructions inside passages. If prompt-injection filtering exists, process passages before sending them to the reranker or LLM per application security policy.
 
-## 13. Timeout, concurrency và fallback
+## 13. Timeouts, Concurrency, and Fallbacks
 
-Reranking có thể trở thành nút thắt khi số candidate tăng hoặc nhiều người dùng truy vấn đồng thời.
+Reranking can become a bottleneck when candidate counts grow or many users query concurrently.
 
-Cần giới hạn:
+Bound:
 
-- Số candidate tối đa cho mỗi request.
-- Số tác vụ reranking đồng thời.
-- Kích thước batch và tổng token mỗi batch.
-- Timeout cho từng request.
-- Số lần retry và loại lỗi được phép retry.
-- Số request đang chờ trong queue.
+- Maximum candidates per request.
+- Concurrent reranking tasks.
+- Batch size and total tokens per batch.
+- Per-request timeouts.
+- Retry count and retryable error types.
+- Requests waiting in queues.
 
-Nếu reranker timeout hoặc provider lỗi, ứng dụng cần chính sách fallback rõ ràng. Có thể dùng thứ hạng retrieval ban đầu để tiếp tục nếu nghiệp vụ cho phép, nhưng phải ghi trạng thái fallback để quan sát và phân tích. Với truy vấn yêu cầu độ chính xác cao, có thể trả thông báo chưa thể hoàn thành thay vì âm thầm coi kết quả chưa rerank là kết quả đầy đủ.
+If the reranker times out or the provider fails, the application needs a clear fallback policy. Initial retrieval order can be used to continue if business rules permit, provided fallback status is logged for observability and analysis. For queries requiring high accuracy, return an incomplete-processing notice instead of silently treating unreranked results as complete.
 
-Nếu một số candidate được chấm điểm còn một số candidate chưa được chấm, phải xác định rõ thứ tự của nhóm chưa có score. Không tự gán score 0 nếu score của model có thể âm, không bị chặn hoặc dùng một thang khác. Giữ trạng thái unscored riêng.
+If some candidates are scored while others remain unscored, explicitly define the ordering of the unscored group. Never default to score 0 when model scores can be negative, unbounded, or on a different scale. Keep unscored status distinct.
 
-## 14. Chiến lược bật reranking có chọn lọc
+## 14. Selective Reranking Strategies
 
-Không phải câu hỏi nào cũng cần reranking. Nếu baseline đã đưa bằng chứng chính xác lên đầu, thêm một bước inference có thể không tạo lợi ích đáng kể.
+Not every question needs reranking. If the baseline already places the right evidence at the top, adding an inference step may offer negligible gain.
 
-Có thể chọn chiến lược:
+Strategies to choose from:
 
-| Nhóm truy vấn | Hành vi đề xuất |
+| Query category | Recommended behavior |
 |---|---|
-| FAQ trực tiếp, baseline có chất lượng cao | Retrieval cơ bản |
-| Câu hỏi dài, nhiều điều kiện | Rerank candidate pool sâu hơn |
-| Câu hỏi có nhiều đoạn cùng chủ đề | Rerank để tìm đoạn trả lời trực tiếp |
-| Câu hỏi cần nhiều nguồn | Rerank sau khi fusion và dedupe |
-| Truy vấn exact code hoặc ID | Ưu tiên exact/lexical matching; rerank nếu candidate còn nhiều |
-| Câu hỏi ngoài phạm vi corpus | Không dùng reranking để tạo cảm giác có bằng chứng |
-| Truy vấn nhạy cảm về latency | Chỉ rerank nếu đạt ngưỡng lợi ích đã đo |
+| Direct FAQ with strong baseline | Basic retrieval |
+| Long, multi-condition questions | Rerank a deeper candidate pool |
+| Questions with many on-topic passages | Rerank to find the directly answering passage |
+| Multi-source synthesis questions | Rerank after fusion and deduplication |
+| Exact code or ID lookups | Prefer exact/lexical matching; rerank if many candidates remain |
+| Out-of-corpus questions | Do not use reranking to create an illusion of evidence |
+| Latency-sensitive queries | Rerank only when exceeding measured benefit thresholds |
 
-Một router có thể dựa trên loại query, candidate count, độ phân tán score hoặc confidence đã hiệu chỉnh để quyết định có rerank hay không. Không nên dùng raw similarity threshold làm confidence nếu score chưa được calibration.
+A router can decide whether to rerank based on query type, candidate count, score dispersion, or calibrated confidence. Never treat a raw similarity threshold as confidence if scores are uncalibrated.
 
-Cần theo dõi tỷ lệ request được rerank, chất lượng theo từng nhóm và chi phí phát sinh. Nếu một nhóm không có uplift, tắt reranking cho nhóm đó.
+Monitor the percentage of reranked requests, per-category quality, and incurred cost. If a category shows no uplift, disable reranking for that category.
 
-## 15. Phân tích khi reranking không cải thiện
+## 15. Analyzing When Reranking Fails to Improve
 
-| Biểu hiện | Nguyên nhân có thể | Hướng điều tra |
+| Symptom | Possible cause | Investigation direction |
 |---|---|---|
-| nDCG không tăng | Retriever đã xếp hạng tốt hoặc reranker không phù hợp | Xem nhãn relevance và lỗi theo query |
-| Candidate Recall thấp | Bằng chứng không nằm trong pool | Tăng recall ở retrieval, sửa query/filter/index |
-| nDCG tăng nhưng answer correctness không tăng | Generation không tận dụng thứ hạng mới | So sánh context, prompt và citation |
-| Citation accuracy giảm | Metadata bị mất hoặc reranker chọn đoạn thiếu nguồn | Kiểm tra ID/provenance qua post-processor |
-| Latency vượt SLA | Model chậm, candidate quá sâu hoặc queue dài | Đo từng stage, batch và giới hạn concurrency |
-| Cost tăng quá mức | Gọi nhiều cặp hoặc prompt quá dài | Giảm candidate, dùng model nhẹ hoặc bật có chọn lọc |
-| Reranker đảo thứ tự khó giải thích | Domain mismatch hoặc nhãn chưa nhất quán | Kiểm tra prompt, model và mẫu bất đồng |
-| Điểm số thay đổi mạnh sau cập nhật model | Model/revision hoặc tokenizer khác | Version hóa model và chạy lại benchmark |
-| Nhiều candidate bị unscored | Timeout, rate limit hoặc lỗi inference | Theo dõi tỷ lệ lỗi và chính sách fallback |
+| nDCG does not improve | Retriever already ranks well or reranker is mismatched | Inspect relevance labels and per-query errors |
+| Low Candidate Recall | Evidence is absent from the pool | Boost retrieval recall; fix queries/filters/index |
+| nDCG rises but answer correctness stays flat | Generation fails to leverage new ranks | Compare context, prompts, and citations |
+| Citation accuracy drops | Metadata lost or reranker picked sourceless passages | Check ID/provenance preservation across post-processors |
+| Latency exceeds SLA | Slow model, excessive candidate depth, or long queues | Measure per stage, batching, and concurrency limits |
+| Cost rises excessively | Scoring too many pairs or overly long prompts | Reduce candidates, use lighter models, or enable selectively |
+| Reranker swaps order inexplicably | Domain mismatch or inconsistent labels | Inspect prompts, model, and disagreement samples |
+| Scores shift sharply after model update | Different model/revision or tokenizer | Version models and rerun benchmarks |
+| Many candidates end up unscored | Timeouts, rate limits, or inference errors | Track error rates and fallback policy |
 
-Không chỉ xem vài trường hợp reranker làm sai. Hãy phân tích theo query category, độ dài passage, nguồn tài liệu, ngôn ngữ và mức relevance để xác định vùng mà model yếu.
+Do not inspect just a few reranker mistakes. Analyze by query category, passage length, document source, language, and relevance level to pinpoint model weak spots.
 
-## 16. Bài thực hành: đo lợi ích reranking trong SPRING_AI_RAG
+## 16. Lab: Measuring Reranking Benefits in SPRING_AI_RAG
 
-Dùng corpus giả lập gồm chính sách hoàn tiền, giao hàng và bảo hành. Chuẩn bị 100 câu hỏi có nhãn relevance cho các chunk.
+Use a mock corpus covering refund, shipping, and warranty policies. Prepare 100 questions with chunk relevance labels.
 
-1. Cố định corpus version, chunking, embedding model, vector store và retrieval filter.
-2. Tạo bộ query gồm câu hỏi trực tiếp, câu hỏi nhiều điều kiện, câu hỏi exact code, câu hỏi ngoài phạm vi và câu hỏi cần nhiều chunk.
-3. Chạy baseline retrieval với candidate depth 30; lưu danh sách, raw score và latency.
-4. Gán nhãn relevance 0–3 cho các candidate theo từng query.
-5. Chọn một reranker và ghi model/revision, hardware hoặc provider.
-6. Chạy reranking trên đúng candidate list của baseline.
-7. Chọn top 5 sau reranking và giữ metadata citation.
-8. Tính Candidate Recall@30, Precision@5, Recall@5, MRR và nDCG@5.
-9. Chạy generation với cùng ChatModel, prompt và context budget cho baseline và reranked results.
-10. Đánh giá answer correctness, groundedness và citation accuracy.
-11. Đo p50/p95/p99 latency, token usage và cost/query ở cùng mức tải.
-12. Lặp lại với candidate depth 10, 20, 40 và 60.
-13. So sánh kết quả theo nhóm truy vấn, không chỉ theo trung bình toàn tập.
-14. Chọn cấu hình đạt chất lượng yêu cầu trong latency và cost budget.
+1. Lock the corpus version, chunking, embedding model, vector store, and retrieval filters.
+2. Create a query suite containing direct questions, multi-condition questions, exact-code lookups, out-of-scope questions, and multi-chunk questions.
+3. Run baseline retrieval at candidate depth 30; save lists, raw scores, and latency.
+4. Assign 0–3 relevance labels to candidates per query.
+5. Select a reranker and record model/revision, hardware, or provider.
+6. Run reranking over the exact baseline candidate list.
+7. Pick the top 5 after reranking while preserving citation metadata.
+8. Compute Candidate Recall@30, Precision@5, Recall@5, MRR, and nDCG@5.
+9. Run generation with the identical `ChatModel`, prompt, and context budget for baseline and reranked results.
+10. Evaluate answer correctness, groundedness, and citation accuracy.
+11. Measure p50/p95/p99 latency, token usage, and cost/query under identical load.
+12. Repeat at candidate depths 10, 20, 40, and 60.
+13. Compare results by query category rather than dataset-wide averages alone.
+14. Select the configuration meeting quality targets within latency and cost budgets.
 
-Kết quả cần trả lời được:
+Results should answer:
 
-- Reranking cải thiện metric nào và ở nhóm query nào?
-- Candidate depth nào đủ recall mà không tăng chi phí quá nhiều?
-- Reranker có làm tăng citation accuracy và answer correctness không?
-- p95 latency tăng bao nhiêu dưới tải?
-- Có thể bật reranking có chọn lọc cho nhóm truy vấn nào?
-- Khi reranker lỗi, fallback có giữ được hành vi an toàn không?
+- Which metrics did reranking improve, and for which query categories?
+- Which candidate depth provides sufficient recall without excessive cost?
+- Did the reranker improve citation accuracy and answer correctness?
+- How much did p95 latency rise under load?
+- For which query categories can reranking be enabled selectively?
+- When the reranker fails, does the fallback preserve safe behavior?
 
-## 17. Checklist quyết định có triển khai reranking
+## 17. Checklist for Deciding Whether to Deploy Reranking
 
-- [ ] Có baseline retrieval và benchmark query đại diện.
-- [ ] Candidate Recall@N đủ cao trước reranking.
-- [ ] Có nhãn relevance nhất quán cho candidate.
-- [ ] Đã đo nDCG@k, MRR, Precision@k và Recall@k.
-- [ ] Đã kiểm tra answer correctness và citation accuracy.
-- [ ] Đã cố định các yếu tố khác để cô lập tác động reranking.
-- [ ] Đã so sánh nhiều candidate depth.
-- [ ] Đã đo p50/p95/p99 latency dưới tải thực tế.
-- [ ] Đã tính chi phí API hoặc tài nguyên local.
-- [ ] Score semantics và threshold phù hợp với model.
-- [ ] Provenance và metadata quyền được giữ qua post-processing.
-- [ ] Có timeout, concurrency limit và fallback.
-- [ ] Có trace theo từng stage và model revision.
-- [ ] Có chiến lược bật reranking theo nhóm query nếu cần.
-- [ ] Uplift được xác nhận trên test set chưa dùng để tuning.
+- [ ] Retrieval baseline and representative query benchmark exist.
+- [ ] Candidate Recall@N is sufficiently high before reranking.
+- [ ] Consistent relevance labels exist for candidates.
+- [ ] Measured nDCG@k, MRR, Precision@k, and Recall@k.
+- [ ] Checked answer correctness and citation accuracy.
+- [ ] Held other factors constant to isolate reranking impact.
+- [ ] Compared multiple candidate depths.
+- [ ] Measured p50/p95/p99 latency under realistic load.
+- [ ] Calculated API fees or local resource costs.
+- [ ] Score semantics and thresholds fit the model.
+- [ ] Provenance and permission metadata remain intact through post-processing.
+- [ ] Timeouts, concurrency limits, and fallbacks are configured.
+- [ ] Per-stage traces and model revisions are recorded.
+- [ ] Selective reranking strategy by query category exists if needed.
+- [ ] Uplift confirmed on a test set not used for tuning.
 
-Reranking có giá trị khi nó đưa bằng chứng đúng lên vị trí tốt hơn và cải thiện câu trả lời cuối, với mức tăng latency và chi phí nằm trong giới hạn chấp nhận được. Trong SPRING_AI_RAG, hãy đo candidate recall trước, ranking quality sau, rồi kiểm chứng answer/citation cùng cost per query. DocumentPostProcessor của Spring AI là điểm tích hợp phù hợp để thử nghiệm và thay thế reranker mà không phải viết lại toàn bộ pipeline.
+Reranking adds value when it promotes accurate evidence to better positions and improves final answers, with latency and cost increases staying within acceptable bounds. In `SPRING_AI_RAG`, measure candidate recall first, ranking quality second, and verify answers/citations alongside cost per query. Spring AI's `DocumentPostProcessor` is the right integration point to experiment with and swap rerankers without rewriting the entire pipeline.
 
-## 18. Tài liệu tham khảo
+## 18. References
 
-- Spring AI Reference 2.1.0 — Retrieval Augmented Generation và DocumentPostProcessor: https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html
+- Spring AI Reference 2.1.0 — Retrieval Augmented Generation and DocumentPostProcessor: https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html
 - Spring AI API — DocumentPostProcessor: https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/rag/postretrieval/document/DocumentPostProcessor.html
-- Spring AI Reference — Qxotic jinfer Reranking (integration bên ngoài): https://docs.spring.io/spring-ai/reference/api/embeddings/jinfer-embeddings.html
-
+- Spring AI Reference — Qxotic jinfer Reranking (external integration): https://docs.spring.io/spring-ai/reference/api/embeddings/jinfer-embeddings.html

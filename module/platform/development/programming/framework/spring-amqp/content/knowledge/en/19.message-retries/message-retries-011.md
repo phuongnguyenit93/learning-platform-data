@@ -1,24 +1,24 @@
-# Ảnh hưởng của retry chặn luồng đến consumer và prefetch
+# Impact of Blocking Retries on Consumers and Prefetch
 
-Trong một hệ thống xử lý đơn hàng, một consumer nhận công việc từ RabbitMQ rồi gọi API tính phí. API tạm trả HTTP 503. Nếu Spring AMQP thực hiện **retry ngay trong listener, kèm thời gian chờ giữa các lần thử**, consumer có thể giữ một message trong nhiều giây dù thao tác nghiệp vụ thực tế chỉ mất vài chục mili giây. Trong khoảng đó, các message đã được broker phân phối theo **prefetch** có thể vẫn ở trạng thái **unacknowledged**, trong khi message mới bị chậm hoặc phải chờ consumer khác.
+In an order-processing system, a consumer picks up a job from RabbitMQ and calls a billing API. The API temporarily returns HTTP 503. If Spring AMQP performs **in-listener retries with wait intervals between attempts**, the consumer can hold one message for several seconds even though the actual business call takes only tens of milliseconds. During that window, messages already dispatched by the broker under **prefetch** can sit **unacknowledged**, while newer messages are delayed or left waiting for another consumer.
 
-Đây là bài **“Ảnh hưởng của retry chặn luồng đến consumer và prefetch”** thuộc chương **Thử lại thông điệp** của module **SPRING_AMQP**. Bài đi sâu vào cách kết hợp `RabbitTemplate`, `@RabbitListener`, exchange, queue, binding, consumer acknowledgements, Spring Retry, dead-letter, giao dịch và observability để xây dựng xử lý bất đồng bộ tin cậy **mà không vô tình dùng hết năng lực tiêu thụ khi downstream gặp lỗi**.
+This is the lesson **“Impact of Blocking Retries on Consumers and Prefetch”** in the **Message Retries** chapter of the **SPRING_AMQP** module. It explores how to combine `RabbitTemplate`, `@RabbitListener`, exchanges, queues, bindings, consumer acknowledgements, Spring Retry, dead-lettering, transactions, and observability to build reliable asynchronous processing **without accidentally exhausting consumer capacity when downstream fails**.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích **blocking retry** giữ luồng thực thi listener như thế nào và vì sao nó không giống **broker redelivery**.
-- Phân biệt `prefetchCount`, số consumer, số message đang chạy handler, số message `messages_unacknowledged` và backlog `messages_ready`.
-- Ước lượng tác động của `maxAttempts`, backoff và concurrency tới độ trễ, throughput và số message đã được cấp cho consumer.
-- So sánh `SimpleMessageListenerContainer` (SMLC) với `DirectMessageListenerContainer` (DMLC) khi handler có thời gian chờ dài.
-- Cấu hình retry có giới hạn bằng Spring Boot hoặc `RetryInterceptorBuilder` và xử lý khi đã hết attempts.
-- Quyết định khi nào giữ retry ngắn trong process, khi nào chuyển sang **delayed/broker-level retry** để giải phóng consumer.
-- Viết kiểm thử và dashboard phát hiện consumer starvation, unacked tăng, poison-message loop và nguy cơ xử lý trùng.
+- Explain how **blocking retry** holds the listener execution thread and why it differs from **broker redelivery**.
+- Distinguish `prefetchCount`, consumer count, active handler invocations, `messages_unacknowledged`, and `messages_ready` backlog.
+- Estimate the impact of `maxAttempts`, backoff, and concurrency on latency, throughput, and deliveries prefetched to consumers.
+- Compare `SimpleMessageListenerContainer` (SMLC) with `DirectMessageListenerContainer` (DMLC) when handlers block for long durations.
+- Configure bounded retries via Spring Boot or `RetryInterceptorBuilder` and handle attempt exhaustion.
+- Decide when to keep retries short in-process vs. moving to **delayed/broker-level retries** to free consumers.
+- Write tests and dashboards to detect consumer starvation, rising unacked counts, poison-message loops, and duplicate processing risks.
 
-> **Phạm vi:** Các ví dụ hướng tới Java 17+, Spring Boot 3.x, Spring AMQP 3.x, Spring Retry và RabbitMQ qua AMQP 0-9-1. Hành vi cụ thể còn phụ thuộc phiên bản, queue type, acknowledge mode, listener factory và cấu hình broker. Những thao tác cố ý tạo lỗi chỉ chạy trên broker/vhost thực hành; không làm gián đoạn queue production có dữ liệu thật.
+> **Scope:** Examples target Java 17+, Spring Boot 3.x, Spring AMQP 3.x, Spring Retry, and RabbitMQ over AMQP 0-9-1. Exact behavior depends on version, queue type, acknowledge mode, listener factory, and broker configuration. Intentionally injected failures should run only on a practice broker/vhost; never disrupt production queues holding live data.
 
-## 1. Luồng bình thường: broker giao message, container xử lý và ACK
+## 1. Normal Flow: Broker Delivers Message, Container Processes and ACKs
 
-Một kiến trúc đơn giản:
+A simple architecture:
 
 ```mermaid
 flowchart LR
@@ -27,145 +27,145 @@ flowchart LR
     Q -->|basic.deliver| LC[Spring AMQP<br/>listener container]
     LC -->|invoke| H[@RabbitListener<br/>Charge handler]
     H -->|HTTP/DB| DS[Downstream]
-    LC -.ACK khi xử lý thành công.-> Q
+    LC -.ACK on successful handling.-> Q
 ```
 
-Với `AcknowledgeMode.AUTO` của Spring:
+With Spring's `AcknowledgeMode.AUTO`:
 
-1. RabbitMQ giao message tới một consumer đã đăng ký với queue.
-2. Listener container nhận delivery, chuyển payload và gọi handler.
-3. Handler xử lý thành công; container gửi **consumer ACK** cho broker.
-4. Broker có thể loại bỏ delivery đã được ACK khỏi hàng đợi theo semantics queue.
+1. RabbitMQ delivers a message to a consumer subscribed to the queue.
+2. The listener container receives the delivery, converts the payload, and invokes the handler.
+3. The handler succeeds; the container sends a **consumer ACK** to the broker.
+4. The broker removes the acknowledged delivery from the queue per queue semantics.
 
-Nếu handler thất bại, container hoặc advice chain có thể áp dụng retry, requeue, reject hoặc recoverer. **`AUTO` của Spring không phải `autoAck=true` của RabbitMQ**: khi xử lý chưa hoàn thành, message thường vẫn chưa được ACK.
+If the handler fails, the container or advice chain can apply retry, requeue, reject, or a recoverer. **Spring's `AUTO` is not RabbitMQ's `autoAck=true`**: while processing is incomplete, the message typically remains unacknowledged.
 
-### 1.1. Bốn khái niệm thường bị lẫn
+### 1.1. Four Concepts Often Confused
 
-| Khái niệm | Ví dụ | Nó đo/giới hạn gì? |
+| Concept | Example | What does it measure/bound? |
 | --- | --- | --- |
-| **Consumer concurrency** | Hai SMLC consumers hoặc hai DMLC consumers per queue | Có bao nhiêu luồng/consumer có thể xử lý delivery song song. |
-| **Prefetch / QoS** | `prefetchCount=20` | Broker có thể giao trước tối đa bao nhiêu delivery chưa ACK cho mỗi consumer trong mô hình thông dụng. |
-| **Handler đang chạy** | Một consumer đang gọi API | Công việc thực sự được xử lý tại một thời điểm. |
-| **Unacked deliveries** | Broker hiển thị `messages_unacknowledged=40` | Các delivery đã giao nhưng broker chưa ghi nhận ACK; bao gồm message đang xử lý và message đã prefetch đang chờ phía consumer. |
+| **Consumer concurrency** | Two SMLC consumers or two DMLC consumers per queue | How many threads/consumers can process deliveries in parallel. |
+| **Prefetch / QoS** | `prefetchCount=20` | Maximum unACKed deliveries the broker can dispatch ahead per consumer in standard setups. |
+| **Active handlers** | One consumer calling an API | Work actually being executed at a given instant. |
+| **Unacked deliveries** | Broker displays `messages_unacknowledged=40` | Deliveries dispatched for which the broker has not yet received an ACK; includes actively running messages plus prefetched ones waiting on the consumer side. |
 
-**Prefetch 20 không biến một consumer thành 20 luồng xử lý.** Với listener đồng bộ thông thường, một consumer chỉ thực hiện một lời gọi handler tại một thời điểm; những delivery còn lại có thể đang chờ ở client/container.
+**Prefetch 20 does not turn one consumer into 20 parallel processing threads.** With standard synchronous listeners, one consumer runs only one handler call at a time; remaining prefetched deliveries sit waiting on the client/container.
 
-### 1.2. RabbitMQ xử lý `basic.qos` như thế nào?
+### 1.2. How Does RabbitMQ Apply `basic.qos`?
 
-Trên RabbitMQ AMQP 0-9-1, giới hạn prefetch thông thường được áp **theo consumer**, thay vì hiểu đơn giản như một hạn mức tổng cho toàn bộ ứng dụng. Spring container cấu hình `prefetchCount`/`basic.qos`; việc đặt `globalQos=true` hoặc dùng nhiều consumer trên cùng channel có thể thay phạm vi của giới hạn và có chi phí khác.
+In RabbitMQ AMQP 0-9-1, standard prefetch limits apply **per consumer**, rather than acting simply as a whole-application global cap. Spring containers configure `prefetchCount`/`basic.qos`; setting `globalQos=true` or sharing a channel across multiple consumers changes the scope of that limit and carries different overhead.
 
-Một ước lượng dễ dùng khi có **một queue, prefetch P và C consumers độc lập**:
+A handy estimate for **one queue, prefetch P, and C independent consumers**:
 
 \[
-\text{delivery chưa ACK tối đa (xấp xỉ)} \le C \times P
+\text{max unACKed deliveries (approx.)} \le C \times P
 \]
 
-Đây là trần giao nhận trong trạng thái bình thường, **không phải số message luôn nằm trong RAM**, cũng không phải throughput. Tổng thực tế phụ thuộc queue type, consumer/channel setup, ACK mode, global QoS và điều kiện broker.
+This is the steady-state dispatch ceiling, **not the number of messages always in RAM**, nor throughput. Actual totals depend on queue type, consumer/channel setup, ACK mode, global QoS, and broker conditions.
 
-## 2. Blocking retry là gì?
+## 2. What Is Blocking Retry?
 
-**Blocking retry** (thử lại chặn luồng) là khi logic retry giữ nguyên invocation/luồng xử lý listener, rồi thử lại công việc sau một khoảng chờ. Ví dụ Spring Retry `RetryOperationsInterceptor` với `ExponentialBackOffPolicy` thường chờ bằng cơ chế ngủ/chặn luồng giữa các attempts.
+**Blocking retry** occurs when retry logic keeps the listener invocation/execution thread and re-runs the work after a wait interval. For example, Spring Retry's `RetryOperationsInterceptor` with `ExponentialBackOffPolicy` typically waits by sleeping/blocking the thread between attempts.
 
 ```mermaid
 sequenceDiagram
     participant B as RabbitMQ
     participant C as Consumer thread
     participant API as Downstream API
-    B->>C: Deliver E-101 (chưa ACK)
+    B->>C: Deliver E-101 (unACKed)
     C->>API: Attempt 1
     API-->>C: HTTP 503
-    Note over C: Backoff 1 giây (luồng chờ)
+    Note over C: Backoff 1 second (thread waits)
     C->>API: Attempt 2
     API-->>C: HTTP 503
-    Note over C: Backoff 2 giây (luồng chờ)
+    Note over C: Backoff 2 seconds (thread waits)
     C->>API: Attempt 3
     API-->>C: OK
     C-->>B: Consumer ACK E-101
 ```
 
-Trong ví dụ trên:
+In the example above:
 
-- **Chỉ có một delivery AMQP** từ broker cho `E-101` trong suốt ba lần gọi API.
-- **Chỉ có một lần ACK** sau khi xử lý thành công.
-- Broker vẫn coi message là **unacked** trong thời gian consumer chờ backoff.
-- Message khác đã prefetch có thể phải chờ consumer quay lại xử lý.
+- There is **only one AMQP delivery** from the broker for `E-101` across all three API calls.
+- There is **only one ACK** after processing succeeds.
+- The broker continues to treat the message as **unacked** while the consumer waits during backoff.
+- Other prefetched messages must wait for the consumer to become free again.
 
-`maxAttempts=3` trong cách cấu hình Spring Retry thông dụng **bao gồm lần thử đầu tiên**, không phải “ba retries cộng thêm một attempt”. Nếu tất cả thất bại, interceptor chuyển qua recoverer hoặc ném lỗi để container quyết định ACK/requeue/reject.
+`maxAttempts=3` in standard Spring Retry configuration **includes the initial attempt**, not “three retries plus one initial attempt”. If all fail, the interceptor delegates to a recoverer or throws so the container decides ACK/requeue/reject.
 
-### 2.1. Blocking retry không phải requeue/redelivery
+### 2.1. Blocking Retry Is Not Requeue/Redelivery
 
-| Tiêu chí | In-process blocking retry | Broker requeue/redelivery | Delayed retry qua queue hoặc scheduler |
+| Criterion | In-process blocking retry | Broker requeue/redelivery | Delayed retry via queue or scheduler |
 | --- | --- | --- | --- |
-| Ai quyết định attempt kế tiếp? | Spring Retry/interceptor trong consumer JVM. | Broker giao lại message sau reject/requeue hoặc consumer disconnect. | Ứng dụng hoặc topology retry định tuyến message tới nơi chờ rồi quay lại. |
-| Consumer thread có phải chờ backoff? | **Có**, nếu dùng blocking backoff. | Thường không giữ thread cũ cho một khoảng delay có chủ đích. | Không cần giữ listener thread trong thời gian trì hoãn. |
-| Message đang được xử lý được ACK giữa attempts? | Thường **chưa**. | Delivery cũ được kết thúc/requeued, rồi xuất hiện delivery khác. | Delivery nguồn phải được xác nhận theo chính sách sau khi đã chuyển message an toàn. |
-| Giá trị `redelivered` của RabbitMQ tự tăng mỗi in-process attempt? | **Không**; không có broker redelivery giữa attempts. | Có thể được broker đánh dấu redelivered ở lần giao lại. | Phụ thuộc cách republish/dead-letter; có thể là message/delivery mới. |
-| Cần giữ retry count ở đâu? | Retry context của Spring trong lúc thực thi. | Ứng dụng/broker metadata theo topology và cơ chế retry. | Header/attempt metadata và nguồn trạng thái bền vững. |
-| Rủi ro chính | Starvation, latency, unacked/prefetch accumulation. | Hot requeue loop, fairness và duplicate delivery. | Phức tạp topology, độ tin cậy của chuyển tiếp, dead-letter cycle. |
+| Who decides the next attempt? | Spring Retry/interceptor inside consumer JVM. | Broker redelivers after matching reject/requeue or consumer disconnect. | Application or retry topology routes message to wait and return later. |
+| Does the consumer thread wait during backoff? | **Yes**, when using blocking backoff. | Usually does not hold the old thread for an intentional delay. | Does not need to hold a listener thread during the delay. |
+| Is the in-flight message ACKed between attempts? | Usually **not yet**. | Old delivery finishes/requeues, then another delivery appears. | Source delivery must be acknowledged per policy after safely forwarding the message. |
+| Does RabbitMQ's `redelivered` increment per in-process attempt? | **No**; no broker redelivery happens between attempts. | Can be marked `redelivered` by the broker on redelivery. | Depends on republish/dead-letter design; may be a new message/delivery. |
+| Where is the retry count stored? | Spring's retry context during execution. | Application/broker metadata per topology and retry mechanism. | Headers/attempt metadata and durable state stores. |
+| Primary risk | Starvation, latency, unacked/prefetch accumulation. | Tight requeue loops, fairness issues, and duplicate deliveries. | Topology complexity, forwarding reliability, dead-letter cycles. |
 
-**Cần phân biệt:** `@Retryable` đặt trên một service nội bộ cũng có thể chặn thread; retry không nhất thiết phải nằm trong Rabbit listener advice chain. Nếu đặt **cả `@Retryable` và listener retry interceptor**, tổng số lần gọi downstream có thể bị nhân lên ngoài dự kiến.
+**Important distinction:** `@Retryable` on an internal service can also block the thread; retry does not have to sit in the Rabbit listener advice chain. Placing **both `@Retryable` and a listener retry interceptor** can unintentionally multiply total downstream calls.
 
-## 3. Khi retry chặn, prefetch bị ảnh hưởng như thế nào?
+## 3. When Retries Block, How Is Prefetch Affected?
 
-Xét một queue với:
+Consider a queue with:
 
-- `concurrency = 2`: hai consumers.
-- `prefetch = 20`: mỗi consumer có thể giữ tối đa khoảng 20 delivery chưa ACK.
-- Một message gặp lỗi downstream và chờ retry trong vài giây.
+- `concurrency = 2`: two consumers.
+- `prefetch = 20`: each consumer can hold up to ~20 unACKed deliveries.
+- A message hits a downstream failure and waits in retry for several seconds.
 
-Broker có thể đã giao gần **40 message chưa ACK** cho hai consumers. Nếu cả hai đang chờ retry, những message đã prefetch **chưa được xử lý** có thể vẫn bị giữ trong phía consumer; các message khác tiếp tục nằm ở `ready` trên broker. Hệ thống trông như có consumer online nhưng tốc độ hoàn tất công việc giảm mạnh.
+The broker may already have delivered nearly **40 unACKed messages** across both consumers. While both consumers sit in retry waits, **unprocessed prefetched messages** stay held on the consumer side; newer messages sit in `ready` on the broker. The system appears to have online consumers, yet job completion stalls sharply.
 
 ```mermaid
 flowchart TB
     Q[(RabbitMQ queue)]
-    Q -->|prefetch ≤ 20| C1[Consumer 1<br/>E-101 đang retry/backoff]
-    Q -->|prefetch ≤ 20| C2[Consumer 2<br/>E-102 đang retry/backoff]
-    C1 --> P1[19 delivery khác chờ<br/>chưa ACK]
-    C2 --> P2[19 delivery khác chờ<br/>chưa ACK]
-    Q --> R[Message còn ready<br/>chờ phân phối]
+    Q -->|prefetch <= 20| C1[Consumer 1<br/>E-101 in retry/backoff]
+    Q -->|prefetch <= 20| C2[Consumer 2<br/>E-102 in retry/backoff]
+    C1 --> P1[19 other deliveries waiting<br/>unACKed]
+    C2 --> P2[19 other deliveries waiting<br/>unACKed]
+    Q --> R[Remaining ready messages<br/>awaiting dispatch]
 ```
 
-Đây là **hình minh họa trạng thái có thể xảy ra**, không phải khẳng định broker luôn gửi đầy `C × P`. Với queue ít message hoặc consumer xử lý/ACK nhanh, số unacked có thể thấp hơn.
+This illustrates a **possible state**, not a claim that the broker always fills `C × P`. With light queue depth or fast consumer ACKs, `unacked` can stay lower.
 
-### 3.1. Blocking retry giữ slot xử lý, không chỉ giữ message
+### 3.1. Blocking Retries Hold Processing Slots, Not Just Messages
 
-Khi consumer thread chờ 5 giây để retry:
+When a consumer thread waits 5 seconds to retry:
 
-1. Nó không dùng 5 giây đó để hoàn tất message khác theo mô hình listener đồng bộ.
-2. Message đang retry vẫn được tính trong số delivery chưa ACK.
-3. Những message prefetch chưa được xử lý cũng có thể giữ **credit** của consumer.
-4. Broker chưa thể giao thêm nếu consumer đạt hạn mức QoS.
-5. Tăng `prefetch` không làm thread đang chờ tự động xử lý được nhiều message hơn.
+1. It cannot use those 5 seconds to complete other messages in a synchronous listener model.
+2. The retrying message still counts toward unACKed deliveries.
+3. Unprocessed prefetched messages also consume consumer **prefetch credit**.
+4. The broker cannot dispatch more once the consumer hits its QoS limit.
+5. Raising `prefetch` will not make a sleeping thread process more messages.
 
-Một hệ quả dễ nhầm: `messages_ready` có thể **thấp** vì broker đã giao một phần backlog vào `unacked`, nhưng ứng dụng vẫn chưa hoàn tất nghiệp vụ. Chỉ xem `ready` rồi kết luận “queue đã gần trống” là sai.
+A misleading side effect: `messages_ready` can look **low** because the broker already pushed part of the backlog into `unacked`, even though the application has not finished business work. Reading `ready` alone and concluding “the queue is nearly empty” is wrong.
 
-### 3.2. Prefetch nhỏ hơn có giải quyết starvation?
+### 3.2. Does a Smaller Prefetch Fix Starvation?
 
-Giảm prefetch, ví dụ từ 20 xuống 1, giúp mỗi consumer giữ ít delivery chưa xử lý hơn. Điều này cải thiện **fairness**, hạn chế message bị “đặt chỗ” ở một consumer đang retry và giảm bộ nhớ phía client.
+Lowering prefetch—say from 20 to 1—makes each consumer hold fewer unprocessed deliveries. That improves **fairness**, limits messages “pinned” behind a retrying consumer, and lowers client memory usage.
 
-Nhưng nếu **cả hai** consumer đang bị blocking retry, giảm prefetch xuống 1 **không làm chúng trở lại xử lý ngay**. Để khắc phục nguyên nhân, cần giảm thời gian backoff trong listener, tăng số consumer có kiểm soát, chuyển retry dài sang cơ chế không chặn, hoặc xử lý sự cố downstream.
+However, if **both** consumers are stuck in blocking retries, dropping prefetch to 1 **does not make them finish faster**. Fixing the root cause requires shortening listener backoff, scaling consumers carefully, moving long retries to non-blocking mechanisms, or resolving the downstream outage.
 
-### 3.3. Prefetch không phải số luồng
+### 3.3. Prefetch Is Not Thread Count
 
-Hai cấu hình này không tương đương:
+These configurations are not equivalent:
 
-| Cấu hình | Số consumer đồng thời | Trần delivery chưa ACK xấp xỉ | Khả năng xử lý song song |
+| Configuration | Concurrent consumers | Approx. unACKed ceiling | Parallel execution capacity |
 | --- | ---: | ---: | --- |
-| `C=1, P=50` | 1 | 50 | Thường chỉ **một** lời gọi handler synchronous tại một thời điểm. |
-| `C=5, P=10` | 5 | 50 | Có thể **năm** handler synchronous cùng chạy. |
-| `C=10, P=1` | 10 | 10 | Có thể **mười** handler cùng chạy, ít delivery giữ trước. |
+| `C=1, P=50` | 1 | 50 | Usually only **one** synchronous handler call at a time. |
+| `C=5, P=10` | 5 | 50 | Up to **five** synchronous handlers running concurrently. |
+| `C=10, P=1` | 10 | 10 | Up to **ten** handlers running concurrently, minimal buffering per consumer. |
 
-Cùng một giới hạn delivery chưa ACK không có nghĩa cùng throughput. Mỗi consumer/channel có chi phí connection, threads, memory và downstream load; tăng concurrency không phải vô hạn.
+Having the same unACKed ceiling does not mean identical throughput. Each consumer/channel adds connection, thread, memory, and downstream load costs; concurrency cannot scale infinitely.
 
-## 4. Tính chi phí backoff và ảnh hưởng throughput
+## 4. Calculating Backoff Cost and Throughput Impact
 
-Giả sử một message lỗi hai lần rồi thành công ở lần thứ ba:
+Suppose a message fails twice and succeeds on the third try:
 
-- Thời gian gọi downstream cho mỗi attempt: **40 ms**.
-- Backoff trước attempt 2: **1.000 ms**.
-- Backoff trước attempt 3: **2.000 ms**.
+- Downstream call duration per attempt: **40 ms**.
+- Backoff before attempt 2: **1,000 ms**.
+- Backoff before attempt 3: **2,000 ms**.
 
-Tổng thời gian message chiếm một lượt xử lý của consumer xấp xỉ:
+Total time the message occupies one consumer slot is approximately:
 
 \[
 T_{\text{consumer}} =
@@ -173,9 +173,9 @@ T_{\text{attempts}} + T_{\text{backoff}}
 = (3\times 40) + 1000 + 2000 = 3120\text{ ms}
 \]
 
-Nếu message thành công ngay ở lần đầu, thời gian xử lý chỉ khoảng **40 ms**. Retry đã làm thời gian consumer bị chiếm tăng từ 40 ms lên 3.120 ms — **78 lần** cho một message trong ví dụ.
+If the message succeeds on the first try, processing takes ~**40 ms**. Retrying increased consumer occupancy from 40 ms to 3,120 ms — **78×** for one message in this example.
 
-Với `C=2` consumers, trong trường hợp liên tục xử lý loại message như vậy và không có giới hạn khác, thông lượng lý thuyết do thời gian xử lý chi phối:
+With `C=2` consumers continuously handling such messages with no other bottleneck, theoretical processing-time throughput is bounded by:
 
 \[
 \text{throughput upper bound} \approx
@@ -183,71 +183,71 @@ Với `C=2` consumers, trong trường hợp liên tục xử lý loại message
 = \frac{2}{3.12}\approx 0.64\ \text{message/s}
 \]
 
-Trong khi nếu mọi message hoàn tất trong 40 ms, cùng hai consumers có giới hạn lý thuyết theo thời gian handler khoảng:
+Whereas if every message finishes in 40 ms, the same two consumers have a theoretical handler-time ceiling around:
 
 \[
 \frac{2}{0.04}=50\ \text{message/s}
 \]
 
-**Đây là phép ước lượng, không phải benchmark đo thật.** Thực tế còn có network, serialization, broker, database, threading, publisher rate, batching, timeout và phân bố message lỗi. Nhưng nó minh họa vì sao một khoảng chờ retry ngắn đối với mỗi message có thể gây nghẽn lớn khi lỗi xảy ra hàng loạt.
+**This is a rough estimate, not an empirical benchmark.** Real workloads include network, serialization, broker, database, threading, publish rate, batching, timeouts, and failure distributions. Still, it shows why short per-message retry waits can severely bottleneck throughput during widespread errors.
 
-### 4.1. Tổng thời gian tối đa theo `maxAttempts`
+### 4.1. Maximum Total Duration by `maxAttempts`
 
-Với `maxAttempts = N`, thời gian chờ tối đa do retry policy thêm vào là tổng các khoảng chờ giữa attempts:
+With `maxAttempts = N`, the maximum wait added by the retry policy is the sum of inter-attempt delays:
 
 \[
 T_{\text{backoff}} = \sum_{i=1}^{N-1} d_i
 \]
 
-Nếu `maxAttempts=4` và các lần backoff là 1 s, 2 s, 4 s, consumer có thể chờ **7 giây**, chưa tính thời gian gọi downstream. Nếu mỗi attempt còn có HTTP timeout 10 giây, một message có thể giữ consumer gần **47 giây** trước khi recovery.
+If `maxAttempts=4` with backoffs of 1 s, 2 s, and 4 s, the consumer can wait **7 seconds**, excluding downstream call time. If each attempt also has a 10-second HTTP timeout, one message can tie up a consumer for nearly **47 seconds** before recovery runs.
 
-**Cần giới hạn cả hai:** timeout của lời gọi downstream **và** tổng số attempts/backoff. Chỉ đặt `maxAttempts` nhưng không đặt timeout cho HTTP/DB sẽ không bảo đảm một message kết thúc trong thời gian hữu hạn như mong đợi.
+**Bound both:** downstream call timeouts **and** total attempts/backoff. Setting `maxAttempts` without HTTP/DB timeouts does not ensure a message finishes within a bounded time as expected.
 
-## 5. SMLC và DMLC khi listener bị chặn bởi retry
+## 5. SMLC vs. DMLC When Listeners Block on Retries
 
-Spring AMQP thường dùng hai listener container chính cho AMQP 0-9-1:
+Spring AMQP commonly uses two primary listener containers for AMQP 0-9-1:
 
-- **`SimpleMessageListenerContainer` (SMLC):** dùng consumer cùng cấu trúc hàng đợi nội bộ/task executor để tách việc đọc delivery từ Rabbit client khỏi việc gọi listener.
-- **`DirectMessageListenerContainer` (DMLC):** gọi listener trên các thread của RabbitMQ client dispatch theo cơ chế direct, với `consumersPerQueue` để điều chỉnh số consumer cho từng queue.
+- **`SimpleMessageListenerContainer` (SMLC):** uses consumers plus an internal queue/task executor structure decoupling delivery reading from listener invocation.
+- **`DirectMessageListenerContainer` (DMLC):** invokes listeners directly on RabbitMQ client dispatch threads, with `consumersPerQueue` configuring consumers per queue.
 
-Khi handler đang **retry chặn luồng**, sự khác biệt về nơi gọi handler và quản trị thread đáng chú ý.
+When handlers run **blocking retries**, differences in where handlers execute and how threads are managed matter.
 
-| Vấn đề | SMLC | DMLC |
+| Concern | SMLC | DMLC |
 | --- | --- | --- |
-| Luồng bị blocking retry chiếm | Luồng consumer/task executor của SMLC đang thực thi listener. | Luồng dispatch listener của RabbitMQ client được DMLC sử dụng. |
-| Cách tăng concurrency | `concurrentConsumers`, `maxConcurrentConsumers`. | `consumersPerQueue`. |
-| Prefetch | `prefetchCount` cho consumer, theo cơ chế QoS. | `prefetchCount` cho từng consumer, theo cơ chế QoS. |
-| Các queue khác | Cùng pool/consumer cấu hình có thể chịu tác động khi mọi worker bị chặn. | Các consumer theo queue độc lập hơn, nhưng vẫn chia tài nguyên executor/client nếu chung factory. |
-| Có nên sleep lâu trong handler? | Không, vì giữ worker và delivery chưa ACK. | Càng cần thận trọng với thời gian chặn trên client dispatch thread. |
-| Khi cần retry trì hoãn hàng phút | Nên cân nhắc delayed retry/queue riêng. | Cũng nên tránh block thread lâu; việc tăng consumers per queue không giải quyết tận gốc. |
+| Thread held by blocking retry | SMLC consumer/task-executor thread executing the listener. | RabbitMQ client listener-dispatch thread used by DMLC. |
+| Scaling concurrency | `concurrentConsumers`, `maxConcurrentConsumers`. | `consumersPerQueue`. |
+| Prefetch | `prefetchCount` per consumer via QoS. | `prefetchCount` per consumer via QoS. |
+| Other queues | Shared pools/configs can suffer if all workers block. | Per-queue consumers are more isolated, yet still share executor/client resources on a shared factory. |
+| Safe to sleep long in handler? | No; holds workers and unACKed deliveries. | Be extra cautious blocking client dispatch threads for long. |
+| When multi-minute delays are needed | Consider delayed retries / separate retry queue. | Also avoid blocking threads; raising `consumersPerQueue` does not solve the root cause. |
 
-**Không kết luận “DMLC luôn không ảnh hưởng queue khác”**: các consumer vẫn có thể chia RabbitMQ client executor, connection/channel resources, network và downstream. Nếu nhiều handlers của DMLC cùng sleep, tài nguyên dispatch có thể bị chiếm và làm tăng độ trễ xử lý ở những consumer khác.
+**Never conclude “DMLC can never affect other queues”**: consumers can still share RabbitMQ client executors, connection/channel resources, network, and downstream services. If many DMLC handlers sleep simultaneously, dispatch resources can saturate and add latency to other consumers.
 
-### 5.1. Lưu ý về heartbeat và RabbitMQ client
+### 5.1. Note on Heartbeats and the RabbitMQ Client
 
-Một lời gọi retry chặn lâu **không tự động có nghĩa** RabbitMQ heartbeat chắc chắn dừng, vì I/O/heartbeat có thể do các thành phần/thư viện khác quản lý. Tuy nhiên, chặn quá nhiều client dispatch threads hoặc cạn executor có thể ảnh hưởng responsiveness, tốc độ xử lý delivery, cancel và recovery.
+A long blocking retry **does not automatically mean** RabbitMQ heartbeats will stop, since I/O and heartbeats may be managed by separate components/threads. However, blocking too many client dispatch threads or exhausting executors can degrade responsiveness, delivery throughput, cancellation, and recovery.
 
-Chọn timeout/backoff dựa trên hành vi đo được của client/container và theo dõi connection health. Không sử dụng công thức “sleep hơn heartbeat interval là broker chắc chắn đóng connection” như quy tắc tổng quát.
+Choose timeouts and backoffs based on measured client/container behavior and monitor connection health. Never treat “sleeping longer than the heartbeat interval always kills the connection” as a universal rule.
 
-### 5.2. Chọn concurrency không chỉ để che giấu downstream lỗi
+### 5.2. Do Not Scale Concurrency Merely to Mask a Failing Downstream
 
-Tăng từ hai lên mười consumers khi downstream trả 503 có thể làm tăng **mười lần** lượng lời gọi retry hoặc số kết nối HTTP tới downstream, khiến dịch vụ lỗi càng khó phục hồi. Trước khi scale:
+Scaling from two to ten consumers when downstream returns 503 can multiply retry traffic or HTTP connections to downstream **tenfold**, making recovery even harder. Before scaling:
 
-1. Xác định tỷ lệ lỗi và thời gian backoff.
-2. Đặt timeout, circuit breaker hoặc rate limiter phía downstream.
-3. Xem số thread/connection của mỗi consumer.
-4. Giới hạn retry để không vượt ngân sách tài nguyên.
-5. Nếu lỗi kéo dài, chuyển message sang nơi retry có delay thay vì giữ tất cả consumers ngủ.
+1. Measure failure rates and backoff durations.
+2. Put timeouts, circuit breakers, or rate limiters in front of downstream.
+3. Account for threads/connections per consumer.
+4. Cap retries within resource budgets.
+5. For prolonged outages, move messages to delayed retries instead of sleeping all consumers.
 
-### 5.3. SMLC tự tăng consumer có cứu được throughput?
+### 5.3. Can SMLC Auto-Scaling Rescue Throughput?
 
-SMLC có thể tăng số consumer trong khoảng `concurrentConsumers` đến `maxConcurrentConsumers` dựa trên điều kiện hoạt động và ngưỡng đã cấu hình. Nhưng auto-scaling không phải giải pháp chắc chắn cho blocking retry: consumer đang ngủ có thể không thỏa điều kiện “active” theo cách bạn suy đoán, và cuối cùng vẫn bị giới hạn bởi max concurrency cùng capacity của downstream.
+SMLC can scale consumers between `concurrentConsumers` and `maxConcurrentConsumers` based on activity and thresholds. Yet auto-scaling is no reliable cure for blocking retries: sleeping consumers may not trigger activity scaling the way you expect, and you remain capped by max concurrency and downstream capacity.
 
-Nếu lỗi xảy ra đồng loạt, **thêm consumers có thể chỉ tạo thêm những threads đang sleep** và tăng số message `unacked`.
+During widespread failures, **adding consumers may just create more sleeping threads** and inflate `unacked` counts.
 
-## 6. Cấu hình blocking retry qua Spring Boot
+## 6. Configuring Blocking Retries via Spring Boot
 
-Một cách bắt đầu là dùng các properties Spring Boot cho listener kiểu simple. Ví dụ chỉ dành cho bài lab:
+One starting point uses Spring Boot properties for the simple listener container. Lab-only example:
 
 ```yaml
 spring:
@@ -271,25 +271,25 @@ spring:
           max-interval: 4s
 ```
 
-Giải thích cấu hình:
+Configuration breakdown:
 
-| Thuộc tính | Giá trị | Tác động |
+| Property | Value | Effect |
 | --- | --- | --- |
-| `type: simple` | Simple container | Dùng cấu hình `listener.simple` cho các listener được auto-configure tương ứng. |
-| `concurrency: 2`, `max-concurrency: 2` | Hai consumers | Giữ ổn định để quan sát hai threads trong lab. |
-| `prefetch: 5` | Năm delivery/consumer | Hai consumers có thể giữ khoảng mười message chưa ACK khi backlog đủ lớn. |
-| `acknowledge-mode: auto` | Container ACK | ACK sau khi listener xử lý thành công/recover theo chính sách. |
-| `retry.enabled: true` | Bật Spring Retry | Thực hiện retry trong listener advice khi điều kiện được đáp ứng. |
-| `retry.stateless: true` | Stateless | Retry thực hiện ngay trong lần xử lý delivery ở JVM, thường giữ thread trong các khoảng backoff. |
-| `retry.max-attempts: 4` | Bốn lần xử lý tối đa | **Một attempt đầu + tối đa ba lần thử lại**. |
-| `retry.initial-interval: 1s`, `multiplier: 2`, `max-interval: 4s` | Backoff 1s → 2s → 4s | Có thể giữ thread ngủ tổng cộng 7s nếu đều thất bại. |
-| `default-requeue-rejected: false` | Không requeue mặc định sau thất bại cuối | Khi retry đã hết và container reject, message có thể dead-letter nếu broker có DLX. |
+| `type: simple` | Simple container | Applies `listener.simple` settings to matching auto-configured listeners. |
+| `concurrency: 2`, `max-concurrency: 2` | Two consumers | Keeps two steady threads for lab observation. |
+| `prefetch: 5` | Five deliveries/consumer | Two consumers can hold around ten unACKed messages when backlog is sufficient. |
+| `acknowledge-mode: auto` | Container ACK | ACKs after handler success/recovery per policy. |
+| `retry.enabled: true` | Enables Spring Retry | Runs retries in listener advice when triggered. |
+| `retry.stateless: true` | Stateless | Retries in-JVM within the current delivery handling, normally holding the thread during backoffs. |
+| `retry.max-attempts: 4` | Four max executions | **One initial attempt + up to three retries**. |
+| `retry.initial-interval: 1s`, `multiplier: 2`, `max-interval: 4s` | Backoff 1s → 2s → 4s | Can sleep a thread for 7s total if all attempts fail. |
+| `default-requeue-rejected: false` | No default requeue after final failure | Once retries exhaust and container rejects, message can dead-letter if broker has a DLX. |
 
-**Cảnh báo về recoverer:** Cấu hình retry của Spring Boot có quy tắc recovery tùy phiên bản/property. Đừng chỉ dựa vào bảng trên rồi kết luận message chắc chắn bị reject/đi vào DLQ. Hãy xác minh **recoverer thực tế**, điều kiện return/ném exception và `defaultRequeueRejected` của container đang dùng.
+**Recoverer warning:** Spring Boot's retry recovery behavior varies by version/properties. Never read the table above and assume messages are guaranteed to reject into the DLQ. Verify the **actual recoverer**, return/throw rules, and `defaultRequeueRejected` on your running container.
 
-Spring Retry phải có trên classpath theo dependency management của dự án. Với custom listener factory, Boot properties trên **không tự áp dụng mọi cài đặt**, trừ khi factory được cấu hình qua Boot configurer/tương đương.
+Spring Retry must be on the classpath per your project's dependency management. For custom listener factories, Boot properties above **do not automatically apply all settings** unless configured via Boot's configurer or equivalent.
 
-### 6.1. Một listener kiểm chứng thời gian retry
+### 6.1. A Listener to Verify Retry Timing
 
 ```java
 import java.time.Instant;
@@ -322,30 +322,30 @@ class PaymentRetryDemoListener {
 }
 ```
 
-Đoạn mã dùng map in-memory để **quan sát số lần method được gọi**, không phải bộ đếm retry bền vững; nó có thể tăng qua **nhiều broker deliveries**, không chỉ một lần Spring Retry. Khi ứng dụng restart, map mất dữ liệu; không dùng map này để quyết định idempotency production.
+This code uses an in-memory map to **observe method invocation counts**, not as a durable retry counter; it can increment across **multiple broker deliveries**, not just one Spring Retry session. On restart, the map clears; never use it for production idempotency.
 
-Nếu dùng đúng một listener và bật retry theo config, `FAIL-001` có thể làm log xuất hiện nhiều lần với các timestamp cách nhau theo backoff, **nhưng broker chưa nhất thiết giao lại message giữa các attempts**. Kiểm tra redelivery flag/consumer metrics để phân biệt attempts của Spring Retry với broker redeliveries.
+With a single listener and retry enabled, `FAIL-001` logs multiple lines spaced by backoff intervals, **yet the broker did not necessarily redeliver between attempts**. Check `redelivered` flags and consumer metrics to distinguish Spring Retry attempts from broker redeliveries.
 
-### 6.2. Không vô tình xếp hai tầng retry
+### 6.2. Avoid Accidentally Stacking Two Retry Layers
 
-Ví dụ một service gọi:
+Suppose a service declares:
 
 ```java
 @org.springframework.retry.annotation.Retryable(maxAttempts = 3)
 public void charge(String paymentId) {
-    // HTTP request tới downstream.
+    // HTTP request to downstream.
 }
 ```
 
-Nếu listener còn được gắn interceptor retry `maxAttempts=4`, trong trường hợp lỗi kéo dài **một delivery có thể dẫn tới tới 12 lần gọi charge-level attempt** (4 vòng listener × 3 lần service) tùy proxy và retry policy.
+If the listener also attaches a retry interceptor with `maxAttempts=4`, prolonged failures can cause **one delivery to trigger up to 12 charge-level attempts** (4 listener rounds × 3 service calls) depending on proxies and retry policies.
 
-Điều đó chưa tính retry tự động từ HTTP client, database driver hoặc broker redelivery. Cần quản lý **tổng ngân sách retry** cho request nghiệp vụ, không chỉ số lần thử ở từng lớp riêng.
+That does not even count automatic retries inside HTTP clients, database drivers, or broker redeliveries. Manage the **total retry budget** for the business operation, not each layer in isolation.
 
-## 7. Cấu hình thủ công: retry interceptor và recoverer tường minh
+## 7. Manual Configuration: Explicit Retry Interceptor and Recoverer
 
-Khi cần điều khiển rõ cách kết thúc sau khi hết attempts, có thể tạo một listener container factory riêng và gắn `RetryOperationsInterceptor` với `RejectAndDontRequeueRecoverer`.
+When you need explicit control over post-exhaustion behavior, build a custom listener container factory and attach a `RetryOperationsInterceptor` with `RejectAndDontRequeueRecoverer`.
 
-### 7.1. Mẫu cấu hình Java
+### 7.1. Java Configuration Template
 
 ```java
 import org.springframework.amqp.rabbit.config.RetryInterceptorBuilder;
@@ -366,8 +366,8 @@ class RetryListenerFactoryConfig {
 
         var factory = new SimpleRabbitListenerContainerFactory();
 
-        // Kế thừa converter, observation, cấu hình cơ bản của Boot
-        // tùy phiên bản và các properties hiện có.
+        // Inherit Boot's converter, observation, and baseline settings
+        // depending on version and active properties.
         bootConfigurer.configure(factory, connectionFactory);
 
         var interceptor = RetryInterceptorBuilder.stateless()
@@ -386,40 +386,40 @@ class RetryListenerFactoryConfig {
 }
 ```
 
-Sau đó listener khai báo rõ `containerFactory`:
+Then the listener references `containerFactory` explicitly:
 
 ```java
 @RabbitListener(
         queues = "lab.payments.commands.q",
         containerFactory = "retryingListenerFactory")
-public void handlePayment(String paymentId) {
-    // Không cần viết vòng for + Thread.sleep trong method.
-    // Ném exception khi nghiệp vụ thất bại để interceptor xử lý.
+public void handlePaymentJob(String paymentId) {
+    // No need to write a for-loop + Thread.sleep inside the method.
+    // Throw an exception on business failure so the interceptor handles it.
 }
 ```
 
-**Hai đoạn này là cấu hình thay thế cho Boot-only retry ở mục 6**, không được bật đồng thời hai interceptor retry rồi vô tình tăng tổng attempts. Khi dùng `SimpleRabbitListenerContainerFactoryConfigurer`, nếu Boot đã thêm retry advice từ properties, bạn cần kiểm soát/loại trừ việc xếp hai lớp advice; trong lab đơn giản, **tắt `spring.rabbitmq.listener.simple.retry.enabled` khi chọn factory riêng** rồi để interceptor này là nguồn cấu hình retry duy nhất.
+**These two snippets are an alternative to the Boot-only retry in section 6**; never enable both retry interceptors together and inadvertently multiply total attempts. When using `SimpleRabbitListenerContainerFactoryConfigurer`, if Boot already added retry advice from properties, prevent stacking two advice layers; in a simple lab, **disable `spring.rabbitmq.listener.simple.retry.enabled` when using a custom factory** so this interceptor is the sole retry configuration.
 
-### 7.2. Điều gì xảy ra khi đã hết bốn attempts?
+### 7.2. What Happens After All Four Attempts Fail?
 
-Trong ví dụ:
+In this example:
 
-1. Method listener được gọi tối đa bốn lần cho một lần giao message theo stateless retry.
-2. Giữa các attempts thất bại, backoff khiến thread chờ.
-3. `RejectAndDontRequeueRecoverer` phát tín hiệu reject/no requeue khi đã exhausted.
-4. Container kết thúc delivery theo quy tắc ACK/NACK; với reject `requeue=false`, broker có thể dead-letter message nếu queue có DLX và routing hợp lệ.
+1. The listener method is invoked at most four times for one message delivery via stateless retry.
+2. Between failed attempts, backoff holds the thread.
+3. `RejectAndDontRequeueRecoverer` signals reject without requeue once exhausted.
+4. The container settles the delivery per ACK/NACK rules; on reject with `requeue=false`, the broker can dead-letter the message if the queue has a DLX and valid routing.
 
-**Không có DLX** thì reject/no requeue có thể khiến message bị discard. **Có DLX nhưng không có binding đích** cũng chưa bảo đảm message vào DLQ. Nếu message quan trọng, phải kiểm tra end-to-end đến queue lỗi hoặc nơi lưu trạng thái sự kiện.
+**Without a DLX**, reject without requeue can discard the message. **Having a DLX without a destination binding** also fails to deliver to a DLQ. For critical messages, test end-to-end all the way into the failure queue or event state store.
 
-### 7.3. Đừng dùng recoverer “log rồi return” mà không có chủ đích
+### 7.3. Never Use a “Log and Return” Recoverer Unintentionally
 
-Một recoverer bắt exception, ghi log và trả về như thể đã recover thành công có thể khiến container **ACK message nguồn**. Khi đó poison message có thể biến mất khỏi queue mà nghiệp vụ chưa hoàn thành.
+A recoverer that catches the exception, logs it, and returns as if recovered can cause the container to **ACK the source message**. A poison message then vanishes from the queue without completing business work.
 
-Nếu mục tiêu là giữ message lỗi để điều tra, chọn cơ chế rõ: broker DLX, application republish có xác nhận gửi, hoặc ghi nhận trạng thái lỗi trong kho bền vững. Không để thành công hay thất bại phụ thuộc vào việc một callback đã log được vài dòng.
+If the goal is retaining failed messages for investigation, pick an explicit mechanism: broker DLX, application republish with send confirmation, or recording failure state in durable storage. Never let success vs. data loss depend on whether a callback printed a few log lines.
 
-## 8. Topology đầy đủ cho bài thử retry chặn luồng và DLQ
+## 8. Complete Topology for Testing Blocking Retries and DLQ
 
-Một topology lab gồm direct exchange, work queue và dead-letter queue:
+A lab topology with direct exchange, work queue, and dead-letter queue:
 
 ```mermaid
 flowchart LR
@@ -432,7 +432,7 @@ flowchart LR
     DLX -->|charge.failed| DQ[(lab.payments.dead.q)]
 ```
 
-### 8.1. Khai báo Spring AMQP topology
+### 8.1. Declaring Spring AMQP Topology
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -490,11 +490,11 @@ class PaymentLabTopology {
 }
 ```
 
-Các bean trên mô tả topology; `RabbitAdmin` hoặc quy trình provisioning phải tạo tài nguyên thành công trên broker. **Queue chính là classic** để thực hành cụ thể với prefetch và delivery mode. Khi cần quorum queue, replication, overflow, delivery limit hoặc dead-letter semantics có thể khác; không sửa `x-queue-type` trên queue đang tồn tại mà mong dữ liệu tự chuyển.
+These beans describe the topology; `RabbitAdmin` or provisioning scripts must successfully create them on the broker. **Main queues are classic** here for concrete testing with prefetch and delivery modes. With quorum queues, replication, overflow, delivery limits, and dead-letter semantics can differ; never change `x-queue-type` on an existing queue expecting automatic data migration.
 
-Đây là ví dụ lab dùng `x-dead-letter-exchange` trực tiếp. Trong production, những thông số cần đổi thường xuyên như DLX/TTL nên cân nhắc **RabbitMQ policy** để tránh xung đột redeclaration. Không áp dụng DLX trên queue đang có dữ liệu nếu chưa kiểm tra tương thích arguments và quyền broker.
+This lab example sets `x-dead-letter-exchange` directly. In production, frequently adjusted settings like DLX/TTL should consider **RabbitMQ policies** to avoid redeclaration conflicts. Never apply DLX changes to a queue holding live data without checking argument compatibility and broker permissions.
 
-### 8.2. Publisher gửi một message persistent
+### 8.2. Publisher Sending a Persistent Message
 
 ```java
 import org.springframework.amqp.core.MessageDeliveryMode;
@@ -525,11 +525,11 @@ class PaymentJobPublisher {
 }
 ```
 
-`RabbitTemplate.convertAndSend` trả về không exception **chưa phải publisher confirm**. Với dữ liệu quan trọng cần correlated publisher confirms, mandatory/returns và outbox nếu phải khôi phục khi producer chết trước publish. Những bảo đảm này **khác** với số attempts của consumer.
+`RabbitTemplate.convertAndSend` returning without exception **is not a publisher confirm**. For critical data, you need correlated publisher confirms, mandatory/returns, and an outbox if recovery is required when a producer dies before publishing. Those guarantees are **separate** from consumer attempt counts.
 
-### 8.3. Sửa listener để gắn factory riêng
+### 8.3. Updating the Listener to Use the Custom Factory
 
-Khi dùng factory ở mục 7, listener lab ở mục 6.1 phải được đổi thành:
+When using the factory in section 7, update the lab listener from section 6.1 to:
 
 ```java
 @RabbitListener(
@@ -543,19 +543,19 @@ public void handlePaymentJob(String jobId) {
 }
 ```
 
-**Không đăng ký đồng thời hai ví dụ listener ở mục 6.1 và 8.3 cho cùng queue** nếu muốn đo chính xác thời gian retry của một consumer: chúng sẽ cạnh tranh deliveries. Mục 6.1 là mẫu quan sát attempts, mục 8.3 là mẫu minh họa factory wiring.
+**Do not register both listeners from sections 6.1 and 8.3 on the same queue simultaneously** when measuring single-consumer retry timing: they will compete for deliveries. Section 6.1 demonstrates attempt observation; section 8.3 demonstrates factory wiring.
 
-## 9. Khi nào cần chuyển từ blocking retry sang retry có trì hoãn ngoài consumer?
+## 9. When to Move from Blocking Retry to Off-Consumer Delayed Retry?
 
-Blocking retry có ưu điểm **đơn giản** và rất hữu ích khi một lỗi thường biến mất trong vài mili giây hoặc vài trăm mili giây. Nhưng nếu downstream có thể không hoạt động trong **hàng phút**, giữ hàng trăm listener threads ngủ không phải cách dùng tài nguyên hiệu quả.
+Blocking retry has the virtue of **simplicity** and works well when failures clear within milliseconds or hundreds of milliseconds. However, if downstream can stay down for **minutes**, sleeping hundreds of listener threads is poor resource usage.
 
-Một kiến trúc thay thế là:
+An alternative architecture is:
 
-1. Consumer nhận message ở work queue.
-2. Khi xử lý lỗi tạm thời, ứng dụng quyết định **lần thử tiếp theo và thời điểm được thử lại**.
-3. Message được chuyển một cách đáng tin cậy sang **retry queue/scheduler** có delay.
-4. Consumer **kết thúc delivery hiện tại** (ACK hoặc reject/no-requeue tùy cơ chế chuyển message) và được giải phóng để xử lý message khác.
-5. Đến thời điểm được phép, message quay lại work queue hoặc được publish tới nơi xử lý phù hợp.
+1. The consumer receives the message on the work queue.
+2. On a transient error, the app decides **the next attempt and retry time**.
+3. The message is reliably forwarded to a **delayed retry queue/scheduler**.
+4. The consumer **finishes the current delivery** (ACK or reject/no-requeue depending on the forwarding mechanism) and is freed to process other messages.
+5. Once eligible, the message returns to the work queue or is published for processing.
 
 ```mermaid
 flowchart LR
@@ -564,35 +564,35 @@ flowchart LR
     W --> C[Consumer]
     C -->|Success + ACK| OK[Completed]
     C -->|Transient failure| R[(Retry queue / scheduler)]
-    R -->|Sau delay| X
+    R -->|After delay| X
     C -->|Retry budget exhausted| D[(Parking / DLQ)]
 ```
 
-**Điểm khác biệt chính:** Người dùng không muốn xử lý lại message ngay; nhưng **consumer không cần ngủ để đếm thời gian**. Số message chưa ACK trên work queue và số luồng đang chờ có thể giảm rõ rệt, trong khi message chờ thử lại được quan sát ở nơi riêng.
+**Core difference:** you still wait before reprocessing the message, yet **the consumer does not sleep to count the delay**. `unacked` messages on the work queue and waiting threads drop sharply, while waiting messages can be monitored separately.
 
-### 9.1. So sánh hai mô hình
+### 9.1. Comparing the Two Models
 
-| Tiêu chí | Blocking retry trong Spring Retry | Retry ngoài consumer |
+| Criterion | Blocking retry in Spring Retry | Off-consumer retry |
 | --- | --- | --- |
-| Độ phức tạp triển khai | Thường thấp: interceptor + backoff + recoverer. | Cao hơn: retry queue/delay scheduler, metadata, routing và recovery. |
-| Giữ thread trong thời gian delay | **Có**. | **Không cần**, sau khi chuyển message an toàn. |
-| Giữ delivery nguồn ở `unacked` trong delay | Thường **có**. | Thường **không**, sau khi kết thúc delivery nguồn an toàn. |
-| Delay 100 ms | Có thể hợp lý. | Có thể tốn thêm broker hops không cần thiết. |
-| Delay 5 phút | Không phù hợp cho nhiều consumers đồng thời. | Phù hợp hơn nếu topology/reliability đáp ứng yêu cầu. |
-| Khả năng quan sát attempts | Retry context hoặc custom metrics ở consumer. | Metadata/queue riêng, dễ quan sát tồn đọng nhưng phức tạp hơn. |
-| Nguy cơ mất message khi chuyển retry | Không chuyển sang queue khác giữa attempts. | Cần giải bài toán chuyển tiếp an toàn trước khi ACK nguồn. |
-| Nguy cơ retry vô hạn | Nếu attempts không giới hạn hoặc có nhiều tầng retry. | Nếu không có retry budget/parking queue và DLX cycle. |
+| Implementation complexity | Usually low: interceptor + backoff + recoverer. | Higher: retry queues/delay scheduler, metadata, routing, recovery. |
+| Holds thread during delay | **Yes**. | **No**, once message is safely forwarded. |
+| Keeps source delivery `unacked` during delay | Usually **yes**. | Usually **no**, once source delivery is safely settled. |
+| 100 ms delay | Can be reasonable. | May add unnecessary broker hops. |
+| 5-minute delay | Unsuitable across many concurrent consumers. | Better suited if topology/reliability meet requirements. |
+| Attempt observability | Retry context or custom consumer metrics. | Separate metadata/queues; easier backlog visibility, more complex. |
+| Message-loss risk when forwarding | Does not change queues between attempts. | Must guarantee safe forwarding before ACKing source. |
+| Infinite retry risk | If attempts are unbounded or retry layers stack. | If missing retry budget/parking queue or creating DLX cycles. |
 
-### 9.2. Retry queue với TTL và DLX
+### 9.2. Retry Queue with TTL and DLX
 
-Một topology phổ biến trên RabbitMQ có thể dùng:
+A common RabbitMQ topology uses:
 
-- `payments.work.q` để tiêu thụ công việc.
-- `payments.retry.10s.q` giữ message với TTL 10 giây.
-- DLX của retry queue định tuyến message hết TTL trở lại `payments.work.x`/work queue.
-- `payments.parking.q` giữ message đã vượt ngân sách retries để điều tra.
+- `payments.work.q` for active consumption.
+- `payments.retry.10s.q` holding messages with a 10-second TTL.
+- Retry queue DLX routing expired messages back to `payments.work.x`/work queue.
+- `payments.parking.q` retaining messages that exceeded their retry budget for investigation.
 
-Ví dụ fragment Spring AMQP chỉ mô tả **queue retry**:
+Spring AMQP fragment describing **only the retry queue**:
 
 ```java
 import org.springframework.amqp.core.Queue;
@@ -609,81 +609,81 @@ Queue paymentRetryTenSecondsQueue() {
 }
 ```
 
-Đây **không phải topology đầy đủ**: phải khai báo exchange `payments.work.x`, binding từ exchange đó tới work queue, đường publish/dead-letter đưa message vào retry queue và parking queue, cùng các quyền tương ứng. Nếu muốn thay TTL linh hoạt, hãy dùng RabbitMQ policy ở nơi hỗ trợ thay vì hard-code queue arguments.
+This is **not a complete topology**: you must also declare `payments.work.x`, bindings from it to the work queue, publish/dead-letter paths into the retry and parking queues, and proper permissions. To change TTL flexibly, prefer RabbitMQ policies where supported instead of hardcoding queue arguments.
 
-**Cẩn trọng về TTL:** Khi dùng per-message TTL khác nhau trong một queue, message hết hạn không nhất thiết được dọn ngay nếu nó đứng sau một message có TTL dài hơn; độ trễ thực tế có thể lớn hơn mong đợi. Dùng các retry queues theo từng delay cố định, scheduler hoặc cơ chế delay được hỗ trợ và kiểm thử là những lựa chọn tùy nghiệp vụ.
+**TTL caveat:** when mixing different per-message TTLs in a single queue, an expired message is not necessarily removed immediately if it sits behind a message with a longer TTL; actual delay can exceed expectations. Separate fixed-delay retry queues, schedulers, or tested broker delay features are options depending on requirements.
 
-### 9.3. Chuyển message sang retry queue và ACK nguồn có khoảng trống lỗi
+### 9.3. Forwarding to a Retry Queue and ACKing Source Has a Failure Gap
 
-Một mẫu dễ gây mất dữ liệu:
+A pattern prone to data loss:
 
 ```java
-// KHÔNG dùng như một giao dịch an toàn mặc định:
+// DO NOT use as a safe default transaction:
 template.convertAndSend("payments.retry.x", "delay.10s", message);
 channel.basicAck(deliveryTag, false);
 ```
 
-Nếu lần publish sang retry queue chưa được broker xác nhận nhưng consumer ACK message gốc, message có thể bị mất. Nếu broker đã nhận message retry nhưng consumer chết trước ACK nguồn, **hai bản** có thể được xử lý sau đó.
+If publishing to the retry queue has not been confirmed by the broker yet the consumer ACKs the original, the message can be lost. If the broker accepted the retry copy yet the consumer dies before ACKing the original, **two copies** can be processed later.
 
-Do đó hệ thống cần:
+Therefore the system needs:
 
-- Publisher confirms/returns cho publish lại (nếu ứng dụng thực hiện republish).
-- Với Spring AMQP, có thể dùng `CorrelationData` mới cho từng lần republish để ghép publisher confirm với event ID/attempt ID; không đồng nhất việc `RabbitTemplate` trả về với broker ACK.
-- Không ACK nguồn trước khi tiêu chí chuyển tiếp an toàn được đáp ứng; nếu thất bại thì giữ hoặc cho redelivery tùy policy.
-- Message ID ổn định và **consumer idempotency** để chịu được duplicate.
-- Retry budget/parking queue và quan sát DLQ.
-- Không giả định transaction RabbitMQ và database tự động là một distributed transaction nguyên tử.
+- Publisher confirms/returns for republishing (if the app performs republishing).
+- In Spring AMQP, a fresh `CorrelationData` per republish to link publisher confirms with event ID/attempt ID; never equate `RabbitTemplate` returning with a broker ACK.
+- Never ACK the source before safe forwarding criteria are met; if forwarding fails, hold or allow redelivery per policy.
+- Stable message IDs and **consumer idempotency** to tolerate duplicates.
+- Retry budgets/parking queues and DLQ monitoring.
+- Never assume RabbitMQ and database operations automatically form an atomic distributed transaction.
 
-**Broker dead-letter** từ work queue tới retry queue có semantics khác **application republish**. Đối với queue type và broker version cụ thể, cần kiểm tra bảo đảm dead-lettering, đặc biệt khi hệ thống yêu cầu độ tin cậy cao. Với quorum queue, có cơ chế dead-lettering an toàn hơn khi cấu hình phù hợp, nhưng không được suy ra mọi mode đều bảo đảm delivery như nhau.
+**Broker dead-lettering** from work queue to retry queue has different semantics from **application republishing**. Verify dead-letter guarantees for your exact queue type and broker version, especially under strict reliability needs. Quorum queues provide stronger dead-letter mechanics when properly configured, yet never assume every mode offers identical delivery guarantees.
 
-### 9.4. Vì sao phải có parking queue hoặc điểm dừng?
+### 9.4. Why Must There Be a Parking Queue or Stop Point?
 
-Một cấu hình `work queue → retry queue → work queue` không giới hạn có thể tạo vòng lặp bất tận cho một message sai schema. Lỗi **không thể phục hồi** (JSON hỏng, field bắt buộc bị thiếu, version không tương thích) cần được **reject/park/alert** chứ không nên đưa lại queue sau mỗi 10 giây mãi mãi.
+An unbounded `work queue → retry queue → work queue` setup creates an endless loop for a schema-invalid message. **Unrecoverable** errors (corrupt JSON, missing required fields, incompatible version) must be **rejected/parked/alerted** rather than re-queued every 10 seconds forever.
 
-Giữ `retryCount` trong metadata đáng tin cậy do ứng dụng quản lý hoặc tận dụng header do broker quản lý như `x-death` với các giới hạn thực tế của từng topology. Cần phân biệt:
+Track `retryCount` in reliable application-managed metadata or leverage broker-managed headers like `x-death` within each topology's real constraints. Distinguish:
 
-- Spring Retry `attempt` trong **một delivery**;
-- RabbitMQ broker **redelivery** sau requeue;
-- Số lần **dead-letter** qua các queues;
-- Số lần application **republish** sang retry exchange.
+- Spring Retry `attempt` within **one delivery**;
+- RabbitMQ broker **redelivery** after requeue;
+- **Dead-letter** transitions across queues;
+- Application **republish** count to a retry exchange.
 
-Các bộ đếm này không tự bằng nhau và không nên cộng/đọc tùy tiện để quyết định đã vượt ngân sách retry.
+These counters are not equal and should never be blindly summed or read interchangeably to enforce retry budgets.
 
-## 10. Tính throughput trung bình khi chỉ một phần message lỗi
+## 10. Calculating Average Throughput When Only a Fraction of Messages Fail
 
-Không phải mọi message đều lỗi; điều nguy hiểm là một **tỷ lệ lỗi nhỏ** vẫn có thể chiếm phần lớn tổng thời gian consumer.
+Not every message fails; the danger is that a **small failure rate** can consume most of total consumer time.
 
-Giả sử:
+Suppose:
 
-- 80% message thành công ngay, mất **50 ms**;
-- 20% message cần nhiều attempts/backoff, chiếm **3,12 s**;
-- Có **hai** consumer và mỗi consumer thực thi handler đồng bộ.
+- 80% of messages succeed immediately, taking **50 ms**;
+- 20% of messages need retries/backoff, taking **3.12 s**;
+- **Two** consumers each execute handlers synchronously.
 
-Thời gian chiếm consumer trung bình:
+Average consumer occupancy time:
 
 \[
 E[T] = 0.8 \times 0.05 + 0.2 \times 3.12
-= 0.664\text{ giây}
+= 0.664\text{ seconds}
 \]
 
-Giới hạn throughput lý thuyết theo thời gian xử lý:
+Theoretical handler-time throughput bound:
 
 \[
 \text{throughput} \lesssim \frac{2}{0.664}
 \approx 3.01\text{ message/s}
 \]
 
-Nếu **100%** message đều thành công trong 50 ms, cùng hai consumers có giới hạn lý thuyết:
+If **100%** of messages succeeded in 50 ms, the same two consumers have a theoretical ceiling of:
 
 \[
 \frac{2}{0.05} = 40\text{ message/s}
 \]
 
-Như vậy, chỉ 20% message bị blocking retry đã có thể khiến công suất tính theo thời gian handler giảm hơn **mười lần** trong mô hình này. Đó là lý do nên đo **failure rate × blocking time** bên cạnh số lượng consumers.
+Thus, just 20% of messages hitting blocking retries can cut handler-time capacity by more than **tenfold** in this model. That is why you should measure **failure rate × blocking time** alongside consumer count.
 
-### 10.1. Đặt ngân sách retry theo SLA
+### 10.1. Setting Retry Budgets Against SLAs
 
-Nếu một tác vụ có SLA phải hoàn thành hoặc được đưa vào trạng thái điều tra trong **10 giây**, cần tính:
+If a task has an SLA to complete or enter investigation within **10 seconds**, calculate:
 
 \[
 T_{\text{total}} =
@@ -692,100 +692,100 @@ T_{\text{total}} =
 + T_{\text{serialization/DB/overhead}}
 \]
 
-Ví dụ:
+Example:
 
-| Tham số | Phương án A | Phương án B |
+| Parameter | Option A | Option B |
 | --- | ---: | ---: |
 | Max attempts | 4 | 3 |
-| Timeout mỗi attempt | 4 s | 1 s |
-| Tổng backoff | 7 s | 1,5 s |
-| Thời gian tối đa gần đúng | 23 s + overhead | 4,5 s + overhead |
-| Khả năng đáp ứng SLA 10 s | Không | Có thể, cần đo thực tế |
+| Timeout per attempt | 4 s | 1 s |
+| Total backoff | 7 s | 1.5 s |
+| Approx. max time | 23 s + overhead | 4.5 s + overhead |
+| Meets 10 s SLA? | No | Likely, verify by measurement |
 
-Một cấu hình backoff nhìn có vẻ “chỉ vài giây” vẫn có thể vượt SLA khi downstream call chậm. Nếu SLA cho phép một tác vụ kéo dài nhiều phút nhưng consumer không được ngủ trong thời gian đó, hãy chuyển chờ sang broker/scheduler hoặc dùng cơ chế bất đồng bộ có trạng thái rõ ràng.
+A backoff schedule that looks like “just a few seconds” can still breach an SLA when downstream calls stall. If an SLA allows minutes of total duration yet consumers cannot sleep that long, offload waiting to the broker/scheduler or an explicit async state machine.
 
-### 10.2. Lỗi có thể không độc lập
+### 10.2. Failures Are Often Correlated
 
-Mô hình trung bình dùng xác suất cố định chỉ là phép ước lượng. Trong thực tế, lỗi downstream thường **tương quan theo thời gian**: khi database sập, phần lớn message cùng thất bại. Khi đó tỷ lệ lỗi có thể đột ngột tiến tới 100%, khiến **mọi consumer** bị blocking retry.
+Average models using fixed probabilities are only approximations. In real life, downstream errors **correlate in time**: when the database goes down, most messages fail together. Failure rates jump toward 100%, putting **every consumer** into blocking retries simultaneously.
 
-Cần mô phỏng cả **failure storm**, không chỉ kiểm thử một message lỗi giữa một nghìn message tốt.
+Always simulate **failure storms**, not just one bad message among a thousand good ones.
 
-## 11. Thiết kế isolation cho workloads có tốc độ lỗi khác nhau
+## 11. Designing Isolation for Workloads with Different Failure Profiles
 
-Không phải queue nào cũng nên dùng chung một listener factory hoặc retry policy.
+Not every queue should share one listener factory or retry policy.
 
-Ví dụ hệ thống có:
+Suppose a system has:
 
-- `payments.capture.q`: tác vụ thanh toán quan trọng, downstream có thể timeout 5 giây;
-- `notifications.email.q`: email có thể chờ vài phút mà không ảnh hưởng UI;
-- `analytics.events.q`: chỉ cần xử lý best-effort, có thể bỏ message hết TTL.
+- `payments.capture.q`: critical payments where downstream can time out at 5 seconds;
+- `notifications.email.q`: emails that can wait minutes without hurting UI responsiveness;
+- `analytics.events.q`: best-effort processing where TTL-expired events can be dropped.
 
-Nếu ba queue được một listener duy nhất tiêu thụ bằng một retry policy blocking chung, các message thanh toán lỗi có thể chiếm threads và làm chậm analytics/email, hoặc ngược lại.
+If all three queues are consumed by one listener with a shared blocking retry policy, failing payment messages can hog threads and stall analytics/emails, or vice versa.
 
-### 11.1. Tách listener/factory theo mức ưu tiên
+### 11.1. Separating Listeners/Factories by Priority
 
-| Loại workload | Gợi ý retry | Tài nguyên |
+| Workload type | Retry guidance | Resources |
 | --- | --- | --- |
-| Thanh toán | Retry rất ngắn cho lỗi transient, sau đó chuyển retry trì hoãn/điều tra; idempotent theo transaction ID. | Container riêng, prefetch thấp, giám sát chặt. |
-| Gửi email | Delay/retry queue với khoảng chờ dài, tránh giữ thread nhiều phút. | Container riêng, có rate limit theo nhà cung cấp. |
-| Analytics | Retry ít lần hoặc bỏ nếu dữ liệu tái tạo được, tùy hợp đồng nghiệp vụ. | Container khác, quota và TTL phù hợp. |
-| Poison messages | Không retry blocking cùng payload lỗi vĩnh viễn. | Reject/DLQ, schema validation và alert. |
+| Payments | Very short retries for transient glitches, then delayed retry/investigation; idempotent by transaction ID. | Dedicated container, low prefetch, tight monitoring. |
+| Email sending | Delay/retry queues with longer waits; avoid sleeping threads for minutes. | Dedicated container, provider rate limits. |
+| Analytics | Few retries or drop if reconstructible, per business contract. | Separate container, appropriate quotas and TTL. |
+| Poison messages | No blocking retries on permanently invalid payloads. | Reject/DLQ, schema validation, and alerts. |
 
-**Không có giá trị prefetch tối ưu cho tất cả queues.** Với công việc mất hàng giây và cần fairness, thử `prefetch=1` hoặc một giá trị nhỏ. Với công việc cực ngắn, broker/network latency cao và ACK nhanh, prefetch lớn hơn có thể cải thiện throughput. Luôn đo độ trễ, unacked, memory và fairness trên workload thật.
+**There is no universal optimal prefetch across all queues.** For multi-second work needing fairness, test `prefetch=1` or small values. For ultra-fast work with high broker/network latency and quick ACKs, higher prefetch can boost throughput. Always measure latency, unacked, memory, and fairness under realistic load.
 
-### 11.2. Phân biệt FIFO và consumer fairness
+### 11.2. Distinguishing FIFO from Consumer Fairness
 
-Nếu một message ở đầu queue bị retry blocking 10 giây, một consumer có thể giữ nó lâu. Với nhiều consumers và prefetch lớn, các consumer đã “giữ chỗ” những message đến sau. Việc hoàn tất message có thể **không còn theo đúng thứ tự publish**, nhất là khi concurrency > 1 hoặc retry.
+If a message at the head of a queue hits a 10-second blocking retry, one consumer holds it for a long time. With multiple consumers and large prefetch, other consumers have already “reserved” subsequent messages. Message completion **will no longer strictly match publish order**, especially when concurrency > 1 or retries happen.
 
-Nếu nghiệp vụ yêu cầu thứ tự xử lý nghiêm ngặt theo một aggregate:
+If the business requires strict ordering per aggregate:
 
-1. Xác định khóa ordering, ví dụ `accountId`.
-2. Đánh giá cơ chế partitioning/one-active-consumer/consumer serialization và các giới hạn queue type.
-3. Cân nhắc tác động của retry delay lên message kế tiếp cùng aggregate.
-4. Không chỉ đặt `prefetch=1` rồi tuyên bố có global exactly-once ordered processing.
+1. Define the ordering key, such as `accountId`.
+2. Evaluate partitioning, single-active-consumer, consumer serialization, and queue-type limits.
+3. Account for how retry delays affect the next message for the same aggregate.
+4. Never set `prefetch=1` alone and claim global exactly-once ordered processing.
 
-### 11.3. Circuit breaker không thay thế retry policy
+### 11.3. A Circuit Breaker Does Not Replace a Retry Policy
 
-Nếu downstream liên tục lỗi, circuit breaker có thể chuyển sang trạng thái OPEN và **từ chối nhanh** yêu cầu mới. Điều này giảm thời gian chờ của một attempt và bảo vệ downstream; nhưng với listener container:
+When downstream fails continuously, a circuit breaker can trip to OPEN and **fail fast** on new calls. That shortens per-attempt waits and protects downstream, yet for listener containers:
 
-- Exception từ circuit breaker vẫn cần được phân loại.
-- Retry interceptor có thể thử lại cùng exception nhiều lần nếu không được cấu hình loại trừ.
-- Không nên biến OPEN thành message bị ACK mất mà chưa có kế hoạch phục hồi.
-- Có thể chuyển job vào retry queue sau một lần phát hiện OPEN, thay vì giữ các consumer sleeping.
+- Circuit-breaker exceptions still need classification.
+- The retry interceptor may still retry the same exception repeatedly unless configured to exclude it.
+- Do not let OPEN silently ACK away messages without a recovery plan.
+- Consider routing jobs to a retry queue upon hitting OPEN instead of sleeping consumers.
 
-Điều phối backoff, circuit breaker, timeout, concurrency và retry budget phải là một **chính sách tổng thể**.
+Coordinating backoff, circuit breakers, timeouts, concurrency, and retry budgets must form a **unified policy**.
 
-## 12. ACK/NACK, transaction và idempotency dưới blocking retry
+## 12. ACK/NACK, Transactions, and Idempotency Under Blocking Retries
 
-### 12.1. Với `AUTO`, khi nào message được ACK?
+### 12.1. With `AUTO`, When Is a Message ACKed?
 
-Trong mẫu Spring Retry stateless đặt trên listener container với `AcknowledgeMode.AUTO`:
+In a stateless Spring Retry setup on a listener container using `AcknowledgeMode.AUTO`:
 
-| Thời điểm | Tình trạng theo mô hình thường gặp |
+| Moment | Typical state |
 | --- | --- |
-| Broker giao message | Delivery xuất hiện ở `unacked`. |
-| Attempt 1 thất bại | Spring Retry giữ lời gọi, chưa hoàn tất delivery. |
-| Backoff giữa attempts | Delivery vẫn có thể ở `unacked`, consumer thread đang chờ. |
-| Attempt cuối thành công | Interceptor return bình thường; container ACK theo chính sách. |
-| Hết attempts, recoverer reject/no requeue | Container reject hoặc NACK `requeue=false`, broker có thể DLX. |
-| Hết attempts, recoverer **return bình thường** | Container có thể xem message đã được xử lý và ACK; cần chủ ý. |
+| Broker delivers message | Delivery appears in `unacked`. |
+| Attempt 1 fails | Spring Retry holds the call; delivery remains incomplete. |
+| Backoff between attempts | Delivery stays in `unacked`; consumer thread waits. |
+| Final attempt succeeds | Interceptor returns normally; container ACKs per policy. |
+| Attempts exhaust, recoverer rejects/no requeue | Container rejects or NACKs `requeue=false`; broker may DLX. |
+| Attempts exhaust, recoverer **returns normally** | Container may treat message as handled and ACK; must be intentional. |
 
-Với `AcknowledgeMode.MANUAL`, người viết listener quản lý ACK/NACK theo delivery tag và channel, trừ một số tình huống infrastructure đặc biệt. Không áp bảng AUTO để giả định framework luôn ACK thay code trong MANUAL.
+With `AcknowledgeMode.MANUAL`, listener code manages ACK/NACK by delivery tag and channel, aside from special infrastructure situations. Never apply the `AUTO` table assuming the framework ACKs on behalf of `MANUAL` code.
 
-### 12.2. Consumer chết giữa backoff
+### 12.2. Consumer Dies Mid-Backoff
 
-Giả sử:
+Suppose:
 
-1. Broker giao `E-700`, listener gọi downstream.
-2. Downstream trả 503; Spring Retry đang sleep 2 giây.
-3. Process Java chết hoặc connection đóng.
-4. Broker thấy delivery chưa được ACK; sau khi phát hiện consumer/channel không còn, nó có thể giao lại message.
+1. Broker delivers `E-700`; listener calls downstream.
+2. Downstream returns 503; Spring Retry sleeps 2 seconds.
+3. Java process crashes or connection drops.
+4. Broker sees the unACKed delivery; once it detects the consumer/channel is gone, it can redeliver the message.
 
-Khi được giao lại, một **retry context mới** có thể bắt đầu từ attempt đầu tiên. Nếu cần giới hạn số attempts xuyên **nhiều deliveries/restarts**, đừng chỉ dựa vào bộ đếm của stateless retry; cần metadata/trạng thái bền vững hoặc một cơ chế stateful/broker-level được thiết kế phù hợp.
+On redelivery, a **brand-new retry context** starts from attempt 1. If you must cap attempts across **multiple deliveries/restarts**, do not rely solely on stateless retry counters; use durable metadata/state or an appropriately designed stateful/broker-level mechanism.
 
-### 12.3. Side effect thành công rồi ACK mất
+### 12.3. Side Effect Succeeds Then ACK Is Lost
 
-Một message được retry nhiều lần, cuối cùng database commit thành công. Nếu process chết **trước khi ACK tới broker**, cùng message có thể được giao lại. Không có gì trong blocking retry đảm bảo exactly-once.
+A message retries multiple times and finally commits to the database. If the process dies **before the ACK reaches the broker**, the same message can be redelivered. Nothing in blocking retry guarantees exactly-once execution.
 
 ```mermaid
 sequenceDiagram
@@ -796,75 +796,75 @@ sequenceDiagram
     L->>DB: Attempt 1: timeout
     Note over L: Backoff / retry
     L->>DB: Attempt 2: commit OK
-    DB-->>L: Commit thành công
-    L--xQ: ACK không tới broker
+    DB-->>L: Commit succeeded
+    L--xQ: ACK lost before reaching broker
     Q->>L: Redelivery E-700
-    L->>DB: Dedupe theo eventId
+    L->>DB: Deduplicate by eventId
     DB-->>L: Already processed
-    L-->>Q: ACK không lặp side effect
+    L-->>Q: ACK without repeating side effect
 ```
 
-Consumer đáng tin cậy cần **event/job ID ổn định**, unique constraint hoặc inbox/deduplication table, và transaction phù hợp. `messageId` trong AMQP giúp tương quan nhưng broker không tự loại message trùng chỉ vì `messageId` giống nhau.
+Reliable consumers need **stable event/job IDs**, unique constraints or inbox/deduplication tables, and proper transactions. AMQP `messageId` helps correlation, yet the broker never deduplicates messages automatically simply because `messageId` matches.
 
-### 12.4. Giao dịch RabbitMQ và database
+### 12.4. RabbitMQ and Database Transactions
 
-Spring AMQP có thể sử dụng transaction cho AMQP channel và có thể phối hợp với Spring transaction management theo cấu hình. Tuy nhiên, một `@Transactional` của database **không tự tạo distributed transaction nguyên tử** với RabbitMQ. Nếu commit DB thành công nhưng ACK mất, message vẫn có thể redeliver; nếu publish retry message thành công nhưng ACK nguồn mất, có thể có hai bản.
+Spring AMQP can use AMQP channel transactions and coordinate with Spring transaction management per configuration. However, a database `@Transactional` **does not automatically create an atomic distributed transaction** with RabbitMQ. If the DB commits yet the ACK is lost, the message still redelivers; if publishing a retry message succeeds yet the source ACK is lost, two copies can exist.
 
-Với producer gửi event sau khi cập nhật DB, xem xét **transactional outbox**. Với consumer, triển khai idempotency và xác nhận ACK đúng thời điểm. Blocking retry là cách quyết định **khi nào thử lại**, không phải cơ chế giải quyết nhất quán end-to-end.
+For producers emitting events after DB updates, consider a **transactional outbox**. For consumers, implement idempotency and timely ACKs. Blocking retry decides **when to retry**, not end-to-end consistency.
 
-## 13. Quan sát: nhận biết consumer đang bị blocking retry
+## 13. Observability: Detecting Consumers Stuck in Blocking Retries
 
-Trong production, đừng chỉ giám sát `messages_ready` hoặc “ứng dụng đang sống”. Một listener container có thể có consumer count bình thường nhưng đang tiêu tốn phần lớn thời gian trong `Thread.sleep`/backoff, không tạo ra business progress.
+In production, never monitor only `messages_ready` or “is the app alive”. A listener container can report healthy consumer counts while spending most of its time inside `Thread.sleep`/backoff making zero business progress.
 
-### 13.1. Những metrics cần đặt cạnh nhau
+### 13.1. Metrics to View Side by Side
 
-| Metric / thông tin | Nguồn | Cách đọc khi có blocking retry |
+| Metric / signal | Source | How to read during blocking retries |
 | --- | --- | --- |
-| `messages_ready` | RabbitMQ queue metrics | Message còn chờ broker phân phối; tăng nếu throughput ACK thấp hơn publish rate. |
-| `messages_unacknowledged` | RabbitMQ | Message đã cấp cho consumers nhưng chưa ACK; có thể giữ cao khi consumer đang sleep. |
-| `consumer_count` | RabbitMQ | Cho biết số consumer đăng ký, **không chứng minh họ đang xử lý hiệu quả**. |
-| Publish rate | RabbitMQ/producer | Nếu giữ nguyên nhưng ACK throughput giảm, backlog sẽ tăng. |
-| ACK/delivery rate | RabbitMQ | ACK giảm là dấu hiệu xử lý không hoàn tất; kết hợp business metrics. |
-| Redelivery rate | RabbitMQ | Thường **không tăng cho các in-process attempts**; tăng khi broker giao lại. |
-| Listener attempt count | Metrics ứng dụng/Spring Retry | Đếm **lần gọi handler**, không đồng nhất broker deliveries. |
-| Retry backoff time | Metrics ứng dụng | Phần thời gian consumer nằm chờ giữa attempts. |
-| Handler processing latency | Timer ứng dụng | Có thể tăng mạnh nếu đo toàn bộ retry interceptor và backoff. |
-| Downstream error rate / timeout | HTTP client/DB metrics | Nguyên nhân trực tiếp gây retry storm. |
-| Active/busy listener threads | Thread pool/observability | Tỷ lệ luồng đang xử lý hoặc chờ retry so với tổng consumers. |
-| DLQ/parking depth | Broker | Số công việc đã hết retry budget hoặc bị reject. |
+| `messages_ready` | RabbitMQ queue metrics | Messages awaiting broker dispatch; grows if ACK throughput trails publish rate. |
+| `messages_unacknowledged` | RabbitMQ | Messages dispatched to consumers without ACK; can stay high while consumers sleep. |
+| `consumer_count` | RabbitMQ | Shows subscribed consumers; **does not prove productive processing**. |
+| Publish rate | RabbitMQ/producer | If steady while ACK throughput drops, backlog grows. |
+| ACK/delivery rate | RabbitMQ | Falling ACKs signal stalled completion; pair with business metrics. |
+| Redelivery rate | RabbitMQ | Typically **does not rise for in-process attempts**; rises when broker redelivers. |
+| Listener attempt count | App/Spring Retry metrics | Counts **handler calls**, distinct from broker deliveries. |
+| Retry backoff time | App metrics | Time consumers spend waiting between attempts. |
+| Handler processing latency | App timer | Jumps sharply if timed across the full retry interceptor and backoff. |
+| Downstream error rate / timeouts | HTTP client/DB metrics | Direct trigger of retry storms. |
+| Active/busy listener threads | Thread pool/observability | Ratio of threads processing or waiting in retries vs. total consumers. |
+| DLQ/parking depth | Broker | Jobs that exhausted retry budgets or were rejected. |
 
-**Chú ý:** “attempt count” trong Spring Retry không nhất thiết xuất hiện thành metric tự động. Có thể tự ghi event `RetryListener`, trace/span hay counter trong advice/handler. Tên metric trong bảng là gợi ý, không phải đảm bảo RabbitMQ hoặc Micrometer xuất đúng tên đó.
+**Note:** Spring Retry “attempt counts” do not necessarily appear as automatic metrics. Emit them via `RetryListener`, spans, or counters in advice/handlers. Metric names in the table are suggestions, not guarantees that RabbitMQ or Micrometer exports those exact names.
 
-### 13.2. So sánh `ready` và `unacked` theo thời gian
+### 13.2. Comparing `ready` and `unacked` Over Time
 
-| Quan sát | Một số diễn giải có thể |
+| Observation | Possible interpretations |
 | --- | --- |
-| `ready` tăng, `unacked` giữ gần `C×P`, ACK rate thấp | Consumers đã lấy đầy prefetch và đang chậm hoặc retry/backoff. |
-| `ready` thấp, `unacked` cao, business completed rate thấp | Message đã được giao trước nhưng chưa xử lý xong; nguy cơ bị “kẹt” ngoài queue ready. |
-| `ready` tăng, `consumer_count=0` | Listener chết/chưa start, sai queue/vhost hoặc consumer registration lỗi. |
-| `ready` thấp, `unacked` thấp, ACK rate thấp | Có thể không có message, routing sai, producer chậm hoặc message bị trả/định tuyến nơi khác. |
-| `redelivery` tăng, lỗi giữ nguyên | Có thể broker requeue loop hoặc consumer connection bị ngắt; chưa chắc là stateless retry nội bộ. |
-| `DLQ` tăng nhanh | Có nhiều message vượt retry budget hoặc bị đánh dấu fatal; kiểm tra producer schema/downstream. |
+| `ready` rises, `unacked` hovers near `C×P`, ACK rate low | Consumers saturated prefetch and are slow or in retry/backoff. |
+| `ready` low, `unacked` high, business completion rate low | Messages were dispatched ahead yet haven't finished; risk of stalling outside `ready`. |
+| `ready` rises, `consumer_count=0` | Listener stopped/not started, wrong queue/vhost, or registration error. |
+| `ready` low, `unacked` low, ACK rate low | Possibly no traffic, broken routing, slow producer, or messages returned/routed elsewhere. |
+| `redelivery` rises, errors unchanged | Likely broker requeue loop or dropping consumer connections; not necessarily internal stateless retries. |
+| `DLQ` grows rapidly | Many messages exceeding retry budgets or marked fatal; inspect producer schema/downstream. |
 
-**Không kết luận chỉ từ một metric.** Một queue ready thấp và unacked cao có thể bình thường nếu handler xử lý một công việc dài, có trạng thái tiến triển tốt. Phải nhìn thêm phân bố latency, số việc hoàn tất và tỷ lệ lỗi downstream.
+**Never jump to conclusions from a single metric.** Low `ready` and high `unacked` can be normal if handlers process legitimate long jobs with healthy progress. Also inspect latency distributions, completion counts, and downstream error rates.
 
-### 13.3. Thread dump khi nghi ngờ retry đang giữ consumer
+### 13.3. Thread Dumps When Suspecting Retries Are Holding Consumers
 
-Nếu consumer count bình thường nhưng throughput gần bằng 0:
+If consumer counts look normal yet throughput nears zero:
 
-1. Kiểm tra ứng dụng có bao nhiêu listener threads/dispatch threads.
-2. Thu thập thread dump trong môi trường được phép.
-3. Xem call stack có `RetryTemplate`, backoff/sleeper, HTTP/DB timeout hoặc lock contention không.
-4. Đối chiếu thời gian sleep/backoff với config `maxAttempts`/`initialInterval`/`multiplier`.
-5. Đối chiếu queue `ready`/`unacked` cùng thời điểm.
+1. Check how many listener/dispatch threads the app has.
+2. Capture a thread dump in an authorized environment.
+3. Inspect call stacks for `RetryTemplate`, backoff/sleepers, HTTP/DB timeouts, or lock contention.
+4. Correlate sleep/backoff durations with `maxAttempts`/`initialInterval`/`multiplier` configs.
+5. Cross-check queue `ready`/`unacked` at the same timestamp.
 
-Thread dump có thể chỉ ra nhiều thread đang chờ, nhưng **không nên tự suy đoán tất cả chờ là lỗi**. Một vài worker chờ không gây starvation nếu hệ thống vẫn đạt SLA và có capacity.
+A thread dump may reveal waiting threads, yet **do not assume every wait is a bug**. A few waiting workers do not cause starvation if SLAs and capacity remain healthy.
 
-### 13.4. Metrics có nhãn tránh cardinality lớn
+### 13.4. Bounded-Cardinality Metric Labels
 
-Có thể gắn label `listenerId`, `queueType`, `exceptionCategory`, `outcome` để quan sát. Tránh gắn `messageId`, `jobId`, `tenantId` tùy ý làm metric tags khi số giá trị quá lớn; dùng logs/traces theo ID để điều tra một sự kiện riêng.
+You can attach labels like `listenerId`, `queueType`, `exceptionCategory`, and `outcome`. Avoid putting unbounded values like `messageId`, `jobId`, or `tenantId` in metric tags; use logs/traces by ID to inspect individual events.
 
-Ví dụ một log tập trung vào retry:
+Example retry-focused log entry:
 
 ```json
 {
@@ -880,310 +880,310 @@ Ví dụ một log tập trung vào retry:
 }
 ```
 
-Log ví dụ này không tự xuất hiện từ Spring AMQP; cần instrument listener/advice/retry policy theo phiên bản dự án. Không log toàn bộ body, credentials hoặc token downstream.
+This log does not appear automatically from Spring AMQP; instrument listeners, advice, or retry policies per your project version. Never log full bodies, credentials, or downstream tokens.
 
-## 14. Các hiện tượng và nguyên nhân thường gặp
+## 14. Common Symptoms and Root Causes
 
-| Hiện tượng | Nguyên nhân có thể | Hướng kiểm tra/khắc phục |
+| Symptom | Possible cause | Check / remediation |
 | --- | --- | --- |
-| Broker báo consumers online nhưng message không được xử lý | Tất cả consumer threads đang chờ blocking retry hoặc downstream timeout. | Đo thread dump, retry attempts, latency, downstream health; giảm backoff trong consumer. |
-| `messages_unacknowledged` cao, `messages_ready` thấp | Prefetch giữ nhiều deliveries ở consumer. | So sánh `C×P`, giảm prefetch để tăng fairness, đo ACK throughput. |
-| Tăng prefetch nhưng throughput không tăng | Handler bị retry/blocking hoặc downstream chậm. | Tăng prefetch không tạo thêm threads; điều chỉnh concurrency/retry architecture. |
-| Tăng concurrency mà downstream còn chậm hơn | Retry storm làm tăng tải lên dịch vụ đang lỗi. | Rate limit/circuit breaker, giảm in-flight; chuyển delayed retry. |
-| Một message lỗi làm queue gần như đứng yên | C ít, P lớn, listener chờ lâu; có thể chỉ một consumer. | Retry ngắn hơn, tăng consumer có giới hạn hoặc retry queue riêng. |
-| Redelivery rate vẫn bằng 0 dù handler gọi nhiều lần | Retry nội bộ không tạo broker redelivery. | Instrument Spring Retry attempts, không dựa riêng vào `redelivered`. |
-| Message biến mất sau khi hết attempts | Recoverer ACK/log-return, hoặc reject/no-requeue không có DLX. | Kiểm tra recoverer, DLX, dead-letter routing và end-to-end test. |
-| Message lỗi quay lại vô hạn | Broker requeue loop hoặc DLX retry cycle không có giới hạn. | Max attempts, delayed retry budget, parking queue, `x-death`/state. |
-| Retry nhiều hơn số lần đã cấu hình | Retry được lồng ở HTTP client, service `@Retryable` và listener interceptor. | Kiểm kê các tầng retry; giới hạn tổng ngân sách attempts. |
-| Sau restart, message đã xử lý được giao lại | ACK chưa đến broker hoặc stateful counter không bền vững. | Idempotent consumer, event ID, transaction và retry state rõ ràng. |
-| DMLC có latency cao khi một số handler sleep | Client dispatch executor bị nhiều consumer chiếm. | Theo dõi executor, chia factory/connection khi phù hợp, chuyển delayed retry. |
-| Queue backlog không giảm sau khi giảm prefetch | Nguyên nhân là blocking time/downstream, không phải prefetch đơn thuần. | Đo `E[T]`, xử lý lỗi hạ tầng và bổ sung capacity hợp lý. |
-| Queue overflow/reject publish trong failure storm | ACK rate giảm, message ready/unacked tích lũy, giới hạn queue đạt ngưỡng. | Backpressure producer, publisher confirms/NACK, SLA/retention và cảnh báo. |
-| Ngắt consumer lúc đang retry gây redelivery bất ngờ | Message chưa ACK khi channel/connection đóng. | Xem broker metrics, idempotency và kế hoạch drain/shutdown. |
-| Retry queue có nhiều message quá hạn | TTL/expiry ở đầu queue, routing DLX hoặc consumer retry sai. | Xem TTL semantics, DLX binding, queue type, delay topology. |
+| Broker shows consumers online yet messages stall | All consumer threads stuck in blocking retries or downstream timeouts. | Inspect thread dumps, retry attempts, latency, downstream health; shorten in-consumer backoff. |
+| `messages_unacknowledged` high, `messages_ready` low | Prefetch holds many deliveries at consumers. | Compare `C×P`, lower prefetch for fairness, measure ACK throughput. |
+| Raised prefetch yet throughput stays flat | Handlers blocked in retries or slow downstream. | Raising prefetch adds no threads; tune concurrency/retry design. |
+| Raised concurrency yet downstream got slower | Retry storm amplifies load on failing service. | Add rate limits/circuit breakers, reduce in-flight work; switch to delayed retries. |
+| One failing message nearly freezes the queue | Low C, high P, long listener wait; maybe single consumer. | Shorter retries, bounded extra consumers, or separate retry queue. |
+| Redelivery rate stays 0 despite many handler calls | In-process retries create no broker redeliveries. | Instrument Spring Retry attempts; do not rely solely on `redelivered`. |
+| Messages vanish after attempts exhaust | Recoverer ACKs/logs-and-returns, or reject/no-requeue lacks a DLX. | Check recoverer, DLX, dead-letter routing, and end-to-end tests. |
+| Failed messages loop endlessly | Broker requeue loop or unbounded DLX retry cycle. | Enforce max attempts, delayed retry budget, parking queue, `x-death`/state. |
+| More retries than configured | Retries stacked across HTTP client, service `@Retryable`, and listener interceptor. | Audit all retry layers; cap total attempt budget. |
+| Already-processed messages redeliver after restart | ACK missed broker or non-durable stateful counter. | Use idempotent consumers, event IDs, transactions, and explicit retry state. |
+| DMLC shows high latency when some handlers sleep | Client dispatch executor occupied by sleeping consumers. | Monitor executor, isolate factories/connections if needed, move to delayed retries. |
+| Queue backlog stays high after lowering prefetch | Root cause is blocking time/downstream, not prefetch alone. | Compute `E[T]`, fix infra failure, and adjust capacity. |
+| Queue overflow/rejected publishes during failure storm | ACK rate drops, ready/unacked pile up, queue limits hit. | Producer backpressure, publisher confirms/NACKs, SLA/retention, alerts. |
+| Killing consumer mid-retry causes unexpected redeliveries | Message was unACKed when channel/connection closed. | Monitor broker metrics, idempotency, and drain/shutdown behavior. |
+| Retry queue holds many expired messages | Head-of-queue TTL/expiry, bad DLX routing, or broken consumer retries. | Review TTL semantics, DLX bindings, queue type, delay topology. |
 
-### 14.1. Đừng dùng `defaultRequeueRejected=true` như retry có delay
+### 14.1. Never Use `defaultRequeueRejected=true` as a Delayed Retry
 
-Sau khi Spring Retry đã hết attempts, nếu container **requeue ngay** message thất bại, broker có thể giao lại chính message đó và bắt đầu **một chu kỳ Spring Retry mới**. Như vậy một giới hạn bốn attempts trong cùng delivery không ngăn được vô số attempts xuyên nhiều redeliveries.
+Once Spring Retry exhausts attempts, if the container **immediately requeues** the failed message, the broker can redeliver that same message and start **a brand-new Spring Retry cycle**. Thus, a 4-attempt cap within one delivery will not stop endless attempts across redeliveries.
 
-Với lỗi vĩnh viễn, cách này có thể gây hot loop:
+For permanent errors, this creates a hot loop:
 
 ```text
-deliver → Spring Retry 4 lần → requeue
-        → deliver → Spring Retry 4 lần → requeue
-        → ...
+deliver -> Spring Retry 4 times -> requeue
+        -> deliver -> Spring Retry 4 times -> requeue
+        -> ...
 ```
 
-Nên xác định rõ khi exhausted: **reject + DLQ**, **requeue có giới hạn**, hoặc **chuyển tới retry trì hoãn**. Một thông số duy nhất `maxAttempts` không giải quyết toàn bộ vòng đời của message.
+Define what happens on exhaustion explicitly: **reject + DLQ**, **bounded requeue**, or **forward to delayed retry**. A single `maxAttempts` parameter does not govern the message's entire lifecycle.
 
-### 14.2. Lỗi converter khác lỗi downstream
+### 14.2. Converter Errors Differ from Downstream Errors
 
-Nếu JSON sai và không map được vào DTO listener, lỗi có thể xảy ra **trước khi method được gọi**. Spring AMQP có `ConditionalRejectingErrorHandler` có thể phân loại một số conversion failures là fatal và reject/no-requeue. Tùy nơi advice interceptor áp dụng, lỗi conversion không nhất thiết đi qua đúng số lần retry như exception do business method ném.
+If JSON is invalid and cannot deserialize to the listener's DTO, failure happens **before the method is invoked**. Spring AMQP's `ConditionalRejectingErrorHandler` can classify some conversion failures as fatal and reject without requeuing. Depending on where the advice interceptor sits, conversion errors may not even go through the same retry count as exceptions thrown inside business methods.
 
-Với poison message, không nên dùng blocking retry lặp lại mà không thay schema/payload. Cần log an toàn, DLQ, validation và quy trình sửa/replay sau khi đã hiểu lỗi.
+For poison messages, never loop blocking retries without changing schema/payload. Use safe logging, DLQs, validation, and a fix-and-replay workflow after root-cause analysis.
 
-### 14.3. Spring Retry `@Recover` và message recoverer không phải một khái niệm
+### 14.3. Spring Retry `@Recover` and `MessageRecoverer` Are Different Concepts
 
-`@Recover` là khái niệm trong retry theo annotation của Spring Retry với proxy/method. `MessageRecoverer` của Spring AMQP được sử dụng bởi retry interceptor cho AMQP message, ví dụ `RejectAndDontRequeueRecoverer` hoặc `RepublishMessageRecoverer`.
+`@Recover` belongs to Spring Retry's annotation-driven proxy/method retries. Spring AMQP's `MessageRecoverer` is used by AMQP retry interceptors—for example `RejectAndDontRequeueRecoverer` or `RepublishMessageRecoverer`.
 
-Chúng khác phạm vi và cách xử lý message. **Đừng thêm `@Recover` vào listener rồi giả định broker sẽ dead-letter đúng cấu hình** khi retry interceptor AMQP hết attempts; phải xác minh advice/recoverer thực tế.
+They differ in scope and message handling. **Do not add `@Recover` to a listener and assume the broker will dead-letter properly** when an AMQP retry interceptor exhausts attempts; verify the actual advice and recoverer.
 
-## 15. Lập ma trận kiểm thử trước khi thay đổi retry/prefetch
+## 15. Building a Test Matrix Before Changing Retry or Prefetch Settings
 
-Các kiểm thử dưới đây cần một RabbitMQ test riêng, không chỉ mock method listener. Unit test có thể kiểm tra exception của handler, nhưng không thể chứng minh trạng thái `unacked`, broker redelivery hay DLX routing.
+The tests below require a dedicated test RabbitMQ instance, not just mocked listener methods. Unit tests verify handler exceptions, yet cannot prove `unacked` state, broker redeliveries, or DLX routing.
 
-| Test | Cấu hình/kích thích | Kết quả cần kiểm chứng |
+| Test | Setup / stimulus | What to verify |
 | --- | --- | --- |
-| **T1 — Happy path** | `C=2, P=5`, tất cả message xử lý nhanh | ACK rate hợp lý; ready/unacked giảm về 0. |
-| **T2 — Một message lỗi rồi thành công** | Downstream trả 503 hai lần, OK lần ba | Handler được gọi ba lần; consumer bị giữ trong backoff; một delivery có thể chỉ ACK cuối. |
-| **T3 — Hai consumers cùng retry** | Hai message đầu cùng lỗi, nhiều message tốt theo sau | ACK throughput giảm, unacked có thể gần `C×P`, message tốt bị chậm. |
-| **T4 — Prefetch 1 so với 20** | Cùng C và cùng lỗi/backoff | So sánh unacked, fairness, throughput; prefetch 1 không chữa sleep. |
-| **T5 — Concurrency 1 so với 4** | Cùng workload | Tính thêm số threads, concurrent downstream calls và tổng throughput, không chỉ latency một message. |
-| **T6 — Retry exhaustion + DLX** | Lỗi tồn tại quá max attempts | Recoverer reject/no-requeue; DLQ nhận message nếu routing đúng. |
-| **T7 — Retry exhaustion không có DLX** | Cùng lỗi, không cấu hình DLX | Xác minh nguy cơ message bị discard sau reject; không dùng trên dữ liệu quan trọng. |
-| **T8 — Requeue sau hết Spring Retry** | `defaultRequeueRejected=true`, không recoverer thích hợp | Nhiều broker deliveries làm vượt tổng retry budget; kiểm tra hot loop. |
-| **T9 — DMLC so với SMLC** | Các bộ queue test độc lập, cùng workload | Đo thread usage, consumer responsiveness, throughput, unacked và tác động queue khác. |
-| **T10 — Consumer shutdown trong backoff** | Ngắt process/connection test khi message chưa ACK | Broker redeliver; idempotency vẫn giữ side effect đúng. |
-| **T11 — HTTP timeout dài** | Timeout mỗi attempt 10 s và backoff như trước | Tổng thời gian chiếm consumer có thể lớn hơn chỉ tổng backoff. |
-| **T12 — Lồng nhiều tầng retry** | Service `@Retryable` + listener retry | Đếm calls thực tế tới downstream và chứng minh nguy cơ attempts bị nhân. |
-| **T13 — Retry queue 10s** | Chuyển message an toàn sang delayed retry | Consumer được giải phóng; message quay lại sau delay; retry count có giới hạn. |
-| **T14 — Poison message** | JSON sai schema | Không ngủ/retry nóng vô hạn; fatal handling/DLQ đúng. |
-| **T15 — Broker confirm của republish** | Đứt mạng đúng lúc chuyển retry | Không ACK gốc thiếu căn cứ; retry và idempotency xử lý kết quả chưa rõ. |
-| **T16 — Restart trong backlog** | Broker/consumer restart với nhiều unacked | Queue/ACK/consumer recovery theo semantics thực; không mất/trùng side effect nghiệp vụ. |
+| **T1 — Happy path** | `C=2, P=5`, all messages fast | Healthy ACK rate; ready/unacked drop to 0. |
+| **T2 — One message fails then succeeds** | Downstream returns 503 twice, OK on third | Handler runs three times; consumer held during backoff; single delivery ACKs at end. |
+| **T3 — Two consumers retrying together** | First two messages fail, many good messages follow | ACK throughput drops, `unacked` nears `C×P`, good messages delayed. |
+| **T4 — Prefetch 1 vs. 20** | Same C and same failures/backoff | Compare `unacked`, fairness, throughput; `prefetch=1` does not fix sleeping. |
+| **T5 — Concurrency 1 vs. 4** | Same workload | Measure threads, concurrent downstream calls, and total throughput, not just single-message latency. |
+| **T6 — Retry exhaustion + DLX** | Failures exceed `maxAttempts` | Recoverer rejects/no-requeue; DLQ receives message if routing is valid. |
+| **T7 — Retry exhaustion without DLX** | Same failures, no DLX configured | Confirm risk of messages being discarded after reject; never do this on critical data. |
+| **T8 — Requeue after Spring Retry exhausts** | `defaultRequeueRejected=true`, no proper recoverer | Multiple broker deliveries exceed total retry budget; observe hot loop. |
+| **T9 — DMLC vs. SMLC** | Independent queue sets, identical workload | Measure thread usage, consumer responsiveness, throughput, `unacked`, and cross-queue impact. |
+| **T10 — Consumer shutdown mid-backoff** | Kill test process/connection while message is unACKed | Broker redelivers; idempotency keeps side effects exact. |
+| **T11 — Long HTTP timeout** | 10 s per-attempt timeout with prior backoff | Total consumer occupancy far exceeds backoff sum alone. |
+| **T12 — Stacked retry layers** | Service `@Retryable` + listener retry | Count real downstream calls and prove attempt multiplication. |
+| **T13 — 10s retry queue** | Reliably forward message to delayed retry | Consumer is freed; message returns after delay; retry count bounded. |
+| **T14 — Poison message** | Schema-invalid JSON | No sleeping/tight retry loops; proper fatal handling/DLQ. |
+| **T15 — Broker confirm on republish** | Network drop during retry forwarding | Do not ACK source without basis; retries and idempotency handle uncertain outcome. |
+| **T16 — Restart under backlog** | Broker/consumer restart with many unACKed | Queue/ACK/consumer recovery matches real semantics; no lost/duplicated business effects. |
 
-### 15.1. Dữ liệu đo nên ghi cho mỗi lần chạy
+### 15.1. Measurements to Record per Run
 
-Tạo một bảng kết quả:
+Create a results table:
 
-| Tham số / kết quả | Giá trị |
+| Parameter / result | Value |
 | --- | --- |
-| Container | SMLC hoặc DMLC |
+| Container | SMLC or DMLC |
 | Consumer count | C |
 | Prefetch per consumer | P |
-| Max attempts / backoff | N và các khoảng chờ |
+| Max attempts / backoff | N and wait intervals |
 | Downstream timeout | Milliseconds |
-| Failure rate | % trên toàn bộ workload |
-| Messages published / confirmed | Số lượng có tương quan ID |
-| Message ready/unacked theo thời gian | Time series |
-| ACK throughput | Message/s |
+| Failure rate | % of total workload |
+| Messages published / confirmed | Counts correlated by ID |
+| Messages ready/unacked over time | Time series |
+| ACK throughput | Messages/s |
 | p95 end-to-end processing latency | Milliseconds |
-| DLQ/parking messages | Số lượng |
-| Broker redeliveries / Spring Retry attempts | **Hai bộ đếm riêng** |
-| Active listener threads/channels | Theo thời gian |
+| DLQ/parking messages | Count |
+| Broker redeliveries / Spring Retry attempts | **Two separate counters** |
+| Active listener threads/channels | Over time |
 
-Đừng so sánh hai bộ cấu hình nếu **thời gian chờ ngoài hệ thống, kích thước payload, số messages, queue type, giới hạn prefetch hoặc consumer count** vô tình khác nhau. Trong bài lab, dùng các queue độc lập hoặc chạy lần lượt để tránh consumer cạnh tranh.
+Never compare two configurations if **external wait times, payload sizes, message counts, queue types, prefetch limits, or consumer counts** inadvertently differ. In labs, use separate queues or run sequentially to prevent competing consumers.
 
-## 16. Stateful retry và async listener có loại bỏ blocking không?
+## 16. Do Stateful Retry and Async Listeners Eliminate Blocking?
 
-Hai cách tiếp cận khác thường được nhắc đến khi blocking retry gây vấn đề là **stateful retry** và **asynchronous listener processing**. Cần hiểu giới hạn của chúng trước khi áp dụng.
+Two other approaches often mentioned when blocking retries cause trouble are **stateful retry** and **asynchronous listener processing**. Understand their limits before adopting them.
 
-### 16.1. Stateful retry khác stateless như thế nào?
+### 16.1. How Does Stateful Retry Differ from Stateless?
 
-Trong Spring Retry:
+In Spring Retry:
 
-- **Stateless retry** thường thực hiện nhiều attempts trong một lần gọi listener advice, với `RetryContext` trong phạm vi lần gọi đó. Backoff có thể chặn thread; message thường vẫn chưa ACK.
-- **Stateful retry** duy trì retry state gắn với một message qua những lần thực thi/delivery liên quan. Nó thường phù hợp với xử lý có transaction/rollback vì retry state không biến mất sau lần ném exception đầu tiên.
+- **Stateless retry** normally runs multiple attempts within one listener-advice invocation, with `RetryContext` scoped to that call. Backoff can block the thread; the message usually stays unACKed.
+- **Stateful retry** preserves retry state tied to a message across related executions/deliveries. It typically suits transactional/rollback workflows because retry state survives the first thrown exception.
 
-| Khía cạnh | Stateless | Stateful |
+| Aspect | Stateless | Stateful |
 | --- | --- | --- |
-| Retry state | Chủ yếu trong một lần thực thi interceptor. | Được liên hệ qua nhiều lần xử lý cùng message bằng message identity. |
-| Message ID | Hữu ích cho observability/idempotency. | **Đặc biệt quan trọng** để nhận diện message và khôi phục retry state. |
-| Transaction rollback | Đơn giản với xử lý không cần state xuyên deliveries. | Thường được dùng khi rollback/redelivery là một phần thiết kế. |
-| Có tự động biến thành delayed retry? | **Không**. | **Không**. |
-| Có chắc không giữ listener thread khi chờ? | Không; backoff có thể chặn. | **Không thể khẳng định chung**; phụ thuộc interceptor, policy và cách exception/transaction được xử lý. |
-| Có tự bảo đảm đúng số lần thử qua mọi restart? | Không. | Không mặc định; retry state/cache cũng có giới hạn và vòng đời riêng. |
+| Retry state | Mostly within one interceptor execution. | Correlated across multiple runs of the same message via message identity. |
+| Message ID | Helpful for observability/idempotency. | **Especially critical** to identify the message and restore retry state. |
+| Transaction rollback | Simple for flows needing no state across deliveries. | Common when rollback/redelivery is part of the design. |
+| Automatically becomes delayed retry? | **No**. | **No**. |
+| Guaranteed not to hold listener thread while waiting? | No; backoff can block. | **Cannot generalize**; depends on interceptor, policy, and exception/transaction handling. |
+| Automatically preserves exact count across restarts? | No. | Not by default; retry state/cache has its own limits and lifecycle. |
 
-**Stateful retry không phải “nút bật non-blocking retry”.** Nó giải quyết cách quản lý retry state khi exception được ném/rollback, không thay thế thiết kế delay queue/scheduler khi muốn **hẹn xử lý sau nhiều phút mà giải phóng hoàn toàn consumer**.
+**Stateful retry is not a “non-blocking retry switch”.** It solves managing retry state across thrown exceptions/rollbacks, not replacing delay queues/schedulers when you want to **schedule work minutes later while freeing consumers completely**.
 
-Một vấn đề đáng chú ý: nếu message thiếu `messageId` và retry key generator không được cấu hình phù hợp, stateful interceptor có thể không nhận diện được cùng message qua các deliveries. Với Spring AMQP, hành vi xử lý message không có ID và reject/no requeue phụ thuộc phiên bản và cấu hình; phải test rõ.
+One notable issue: if a message lacks `messageId` and no proper key generator is configured, the stateful interceptor cannot recognize the same message across deliveries. In Spring AMQP, handling ID-less messages and reject/no-requeue depends on version and config; test explicitly.
 
-### 16.2. Listener async return type có tự giải phóng broker credit không?
+### 16.2. Do Async Listener Return Types Automatically Free Broker Credit?
 
-Một số phiên bản Spring AMQP hỗ trợ listener trả kết quả bất đồng bộ như `CompletableFuture`. Khi đó thread gọi listener có thể return sớm, nhưng **message thường vẫn chưa được ACK** cho đến khi completion/recovery được xử lý theo mode và framework tương ứng.
+Some Spring AMQP versions support listeners returning async types such as `CompletableFuture`. While the calling thread may return early, **the message usually stays unACKed** until completion/recovery is processed per the active mode and framework.
 
-Điều này có thể giải phóng **thread thực thi** nhưng không nhất thiết giải phóng **prefetch credit/unacked delivery**. Nếu tạo một số lượng vô hạn futures/tác vụ async, bạn có thể chuyển nghẽn từ listener threads sang executor/memory/connection pool.
+This can free **execution threads**, yet does not necessarily release **prefetch credit / unacked deliveries**. Spawning unbounded async futures/tasks just shifts the bottleneck from listener threads to executors, memory, and connection pools.
 
-Khi dùng asynchronous listener:
+When using asynchronous listeners:
 
-1. Đọc đúng yêu cầu acknowledge mode của bản Spring AMQP.
-2. Giới hạn số tác vụ async in-flight.
-3. Xử lý completion success/failure và manual/automatic ACK theo API đã hỗ trợ.
-4. Đảm bảo không ACK trước khi side effect đạt điều kiện thành công.
-5. Test consumer shutdown, timeout, future thất bại và redelivery.
+1. Read the exact acknowledge-mode rules for your Spring AMQP version.
+2. Bound in-flight async tasks.
+3. Handle completion success/failure and manual/automatic ACK per supported APIs.
+4. Ensure you never ACK before side effects satisfy success criteria.
+5. Test consumer shutdown, timeouts, failed futures, and redelivery.
 
-**Async handler không tự biến một blocking HTTP client thành non-blocking**, và cũng không thay thế broker-level delayed retry.
+**An async handler does not turn a blocking HTTP client into non-blocking I/O**, nor does it replace broker-level delayed retries.
 
-### 16.3. Chọn mô hình nào?
+### 16.3. Choosing Which Model?
 
-| Tình huống | Gợi ý |
+| Scenario | Recommendation |
 | --- | --- |
-| Lỗi hiếm, biến mất sau 50–200 ms; vài attempts | Blocking retry ngắn có thể đơn giản và đủ tốt. |
-| Lỗi tạm thời thường kéo dài 10–30 s, queue tải vừa | Đo tác động C/P/SLA; cân nhắc chuyển sang retry queue. |
-| Downstream có thể offline hàng phút | Delayed retry/scheduler; không giữ nhiều listener threads ngủ. |
-| Cần rollback DB và retry state qua broker redeliveries | Đánh giá stateful retry cùng transaction/idempotency. |
-| Handler bất đồng bộ, nhiều I/O requests | Async listener có kiểm soát in-flight và ACK, kèm timeout/retry policy riêng. |
-| Payload sai schema hoặc lỗi vĩnh viễn | Không retry blocking; reject/DLQ, sửa hợp đồng và replay sau xử lý. |
+| Rare errors clearing in 50–200 ms; few attempts | Short blocking retry can be simple and good enough. |
+| Transient errors lasting 10–30 s under moderate load | Measure C/P/SLA impact; consider moving to a retry queue. |
+| Downstream can be offline for minutes | Delayed retry/scheduler; avoid sleeping many listener threads. |
+| Need DB rollback and retry state across broker redeliveries | Evaluate stateful retry with transactions/idempotency. |
+| Async handler, many I/O calls | Async listener with bounded in-flight work and explicit ACK, plus tailored timeouts/retries. |
+| Schema-invalid payload or permanent error | Do not blocking-retry; reject/DLQ, fix contract, and replay afterward. |
 
-## 17. Thực hành theo từng bước
+## 17. Step-by-Step Hands-On Labs
 
-Các bài dùng **RabbitMQ vhost test** và các queue `lab.payments.*` đã được khai báo; không tạo lỗi hàng loạt trên queue của người dùng thật. Để đo chính xác, chỉ chạy một phiên bản listener/container trên work queue tại một thời điểm.
+Exercises use a **test RabbitMQ vhost** and the declared `lab.payments.*` queues; never inject mass errors on queues serving real users. For accurate measurements, run only one listener/container version on the work queue at a time.
 
-### Bài 1 — Quan sát ba attempts không tạo ba broker deliveries
+### Exercise 1 — Observing Three Attempts Without Three Broker Deliveries
 
-1. Tạo listener từ mục 6.1, cấu hình max attempts = 3 và backoff 1s, 2s.
-2. Gửi `FAIL-001` vào `lab.payments.commands.q`.
-3. Theo dõi log timestamp/thread và số lần method được gọi.
-4. Dùng broker metrics quan sát một delivery có thể giữ `unacked` xuyên các attempts.
-5. Sau khi hết attempts, ghi nhận recoverer đã làm gì: reject, requeue hay xử lý khác.
+1. Create the listener from section 6.1 with `maxAttempts = 3` and backoffs 1s, 2s.
+2. Send `FAIL-001` to `lab.payments.commands.q`.
+3. Watch log timestamps/threads and count method invocations.
+4. Use broker metrics to observe one delivery staying `unacked` across attempts.
+5. After attempts exhaust, record what the recoverer did: reject, requeue, or other.
 
-Giải thích bằng một đoạn văn: **Spring Retry attempts không đồng nghĩa với RabbitMQ redeliveries**.
+Explain in one paragraph: **Spring Retry attempts do not equal RabbitMQ redeliveries**.
 
-### Bài 2 — Tăng prefetch từ 1 lên 20
+### Exercise 2 — Increasing Prefetch from 1 to 20
 
-1. Giữ `concurrency=1` và dùng queue test có 100 messages, trong đó message đầu tiên gặp lỗi kéo dài.
-2. Chạy lần lượt `prefetch=1` và `prefetch=20` với cùng payload, retry, timeout và downstream stub.
-3. Đo `ready`, `unacked` và thời điểm một message tốt phía sau bắt đầu được xử lý.
-4. Nêu vì sao `prefetch=20` không cho một consumer khả năng xử lý 20 messages song song.
+1. Keep `concurrency=1` on a test queue holding 100 messages where the first message hits prolonged failures.
+2. Run `prefetch=1` and `prefetch=20` sequentially with identical payloads, retries, timeouts, and downstream stub.
+3. Measure `ready`, `unacked`, and when a subsequent healthy message begins processing.
+4. Explain why `prefetch=20` does not let one consumer process 20 messages in parallel.
 
-Đừng chỉ nhìn tổng `ready` giảm để kết luận throughput cao hơn; phải đo **ACK rate** và thời gian hoàn tất.
+Never look solely at `ready` dropping to conclude higher throughput; measure **ACK rate** and completion time.
 
-### Bài 3 — Hai consumers cùng sleep
+### Exercise 3 — Two Consumers Sleeping Together
 
-1. Cấu hình `concurrency=2`, `prefetch=5`.
-2. Publish hai message lỗi để chiếm cả hai consumers, sau đó publish 20 messages hợp lệ.
-3. Quan sát độ trễ xử lý các message hợp lệ và `unacked`.
-4. Giảm backoff trong consumer hoặc chuyển hai jobs lỗi sang delayed retry; so sánh độ trễ các jobs còn lại.
+1. Configure `concurrency=2`, `prefetch=5`.
+2. Publish two failing messages to occupy both consumers, followed by 20 valid messages.
+3. Observe processing latency on the valid messages and `unacked`.
+4. Shorten in-consumer backoff or move the two failing jobs to delayed retry; compare latency on remaining jobs.
 
-Nêu **nguyên nhân**: không phải queue thiếu consumers ở mức đăng ký, mà các consumer đang bận chờ retry.
+State the **root cause**: the queue did not lack registered consumers—the consumers were busy waiting in retries.
 
-### Bài 4 — So sánh SMLC và DMLC
+### Exercise 4 — Comparing SMLC and DMLC
 
-1. Tạo hai bộ queue giống nhau nhưng **khác tên** hoặc chạy SMLC và DMLC lần lượt.
-2. Với SMLC, giữ `concurrentConsumers=2` và `prefetch=5`.
-3. Với DMLC, dùng `consumersPerQueue=2` và cùng prefetch.
-4. Chạy workload có 20% message cần retry và đo threads, ACK rate, p95 end-to-end latency, số unacked và tác động tới queue khác.
+1. Create two identical queue sets with **different names**, or run SMLC and DMLC sequentially.
+2. For SMLC, keep `concurrentConsumers=2` and `prefetch=5`.
+3. For DMLC, use `consumersPerQueue=2` with the same prefetch.
+4. Run a workload with 20% retrying messages and measure threads, ACK rate, p95 end-to-end latency, `unacked`, and impact on other queues.
 
-Không mặc định DMLC luôn nhanh hơn; ghi lại giới hạn client executor và kết quả đo thật.
+Never assume DMLC is always faster; record client executor limits and actual measurements.
 
-### Bài 5 — Hết retry budget và đi DLQ
+### Exercise 5 — Exhausting Retry Budget and Entering DLQ
 
-1. Dùng topology mục 8 với `payments.dlx` và `lab.payments.dead.q`.
-2. Cấu hình `RetryInterceptorBuilder.stateless()` max attempts 4, `RejectAndDontRequeueRecoverer`.
+1. Use section 8's topology with `payments.dlx` and `lab.payments.dead.q`.
+2. Configure `RetryInterceptorBuilder.stateless()` with `maxAttempts=4` and `RejectAndDontRequeueRecoverer`.
 3. Publish `FAIL-002`.
-4. Xác minh listener thực hiện tối đa bốn attempts cho delivery đang xét, sau đó broker reject/no requeue.
-5. Đọc message ở DLQ, so sánh ID/body/header với nguồn.
+4. Verify the listener runs at most four attempts for that delivery, then the broker rejects/no-requeue.
+5. Inspect the message in the DLQ and compare ID/body/headers with the source.
 
-**Nếu message không vào DLQ**, kiểm tra exchange/binding, permissions, dead-letter configuration và recoverer, không chỉ xem exception log.
+**If the message misses the DLQ**, inspect exchanges/bindings, permissions, dead-letter config, and recoverer—not just exception logs.
 
-### Bài 6 — Requeue loop sau khi hết Spring Retry
+### Exercise 6 — Requeue Loop After Spring Retry Exhausts
 
-Trong lab, cho một lỗi vĩnh viễn bị requeue sau khi max attempts. Quan sát một message có thể đi qua **nhiều chu kỳ** Spring Retry. Ghi riêng:
+In the lab, let a permanent error requeue after `maxAttempts`. Watch one message cycle through **multiple rounds** of Spring Retry. Record separately:
 
-- Tổng method attempts;
-- Broker redelivery count hoặc redelivered flag;
-- Tổng thời gian loop;
-- Số business side effects thực tế.
+- Total method attempts;
+- Broker redelivery count or `redelivered` flag;
+- Total loop duration;
+- Actual business side effects.
 
-Dừng thí nghiệm nhanh để tránh hot loop. Sửa bằng reject/no requeue + DLQ hoặc retry queue với điểm dừng rõ ràng.
+Stop the experiment quickly to avoid a hot loop. Fix via reject/no-requeue + DLQ or a retry queue with a terminal stop.
 
-### Bài 7 — HTTP timeout dài hơn backoff
+### Exercise 7 — HTTP Timeout Longer Than Backoff
 
-Sử dụng downstream stub trả lời chậm hơn timeout:
+Use a downstream stub responding slower than the timeout:
 
-1. Đặt timeout HTTP 5 giây.
-2. Đặt max attempts 3, backoff 1 và 2 giây.
-3. Dự đoán tổng thời gian consumer bị chiếm ở failure path: gần **18 giây** cộng overhead.
-4. Đo kết quả và giải thích vì sao chỉ nhìn tổng backoff = 3 giây là không đủ.
-5. Thay timeout/attempt policy để đáp ứng SLA của business.
+1. Set HTTP timeout to 5 seconds.
+2. Set `maxAttempts=3` with 1s and 2s backoffs.
+3. Predict total consumer occupancy on the failure path: nearly **18 seconds** plus overhead.
+4. Measure actual duration and explain why looking only at total backoff = 3 seconds is misleading.
+5. Adjust timeout/attempt policy to meet your business SLA.
 
-### Bài 8 — Non-blocking delayed retry
+### Exercise 8 — Non-Blocking Delayed Retry
 
-Tạo một retry queue trì hoãn 10 giây và một work queue riêng. Khi xảy ra lỗi transient, chuyển job vào retry theo cơ chế có xác nhận thích hợp, rồi kết thúc delivery nguồn. Chỉ sau khoảng delay message mới quay lại work queue.
+Create a 10-second delayed retry queue and a separate work queue. On transient failures, forward the job into retry with proper confirmation, then settle the source delivery. Only after the delay should the message return to the work queue.
 
-So sánh:
+Compare:
 
-| Chỉ số | Blocking 10 giây | Delayed retry 10 giây |
+| Metric | Blocking 10 seconds | Delayed retry 10 seconds |
 | --- | --- | --- |
-| Listener thread trong thời gian chờ | Bận/chờ | Có thể làm việc khác |
-| Work queue `unacked` của message đang chờ | Thường giữ nguyên | Có thể được giải phóng sau chuyển tiếp an toàn |
-| Message đang đợi nằm ở đâu | Retry context và broker delivery chưa ACK | Retry queue/scheduler |
-| Độ phức tạp và lỗi chuyển tiếp | Ít hơn | Cần confirms/DLX/recovery |
+| Listener thread during wait | Busy/waiting | Free to process other work |
+| Work queue `unacked` for waiting message | Usually stays held | Released after safe forwarding |
+| Where waiting message resides | Retry context and unACKed broker delivery | Retry queue/scheduler |
+| Complexity and forwarding risk | Lower | Requires confirms/DLX/recovery |
 
-Đừng ACK message nguồn trước khi bản retry đã được bảo đảm theo yêu cầu nghiệp vụ; kiểm tra trường hợp publish retry thành công nhưng ACK nguồn mất.
+Never ACK the source message before the retry copy is assured per business rules; test the case where retry publish succeeds yet source ACK is lost.
 
-### Bài 9 — Consumer idempotent sau retry và redelivery
+### Exercise 9 — Idempotent Consumer Across Retries and Redeliveries
 
-Cho consumer xử lý `evt-777`, database commit thành công rồi process chết trước ACK. Khi broker giao lại, consumer kiểm tra event ID đã có trong bảng dedupe và không thực hiện side effect lần hai.
+Have the consumer process `evt-777`, commit to the database, and kill the process before ACK. On broker redelivery, the consumer checks `eventId` in the dedupe table and skips repeating side effects.
 
-**Mục tiêu:** chứng minh retry/backoff/prefetch không thể thay thế idempotency và thiết kế transaction thích hợp.
+**Goal:** prove retry/backoff/prefetch cannot substitute for idempotency and proper transaction design.
 
-### Bài 10 — Dashboard cho failure storm
+### Exercise 10 — Dashboard for a Failure Storm
 
-Giả lập 80–100% message gặp downstream 503 trong một khoảng ngắn với broker test. Theo dõi:
+Simulate 80–100% of messages hitting downstream 503s briefly on a test broker. Track:
 
 - `messages_ready`, `messages_unacknowledged`;
-- số consumers và threads đang chờ;
-- ACK throughput, p95 latency, tỉ lệ lỗi downstream;
-- Spring Retry attempts so với broker redeliveries;
-- DLQ depth, số message trong retry queue.
+- consumer count and waiting threads;
+- ACK throughput, p95 latency, downstream error rate;
+- Spring Retry attempts vs. broker redeliveries;
+- DLQ depth and retry queue count.
 
-Đề xuất ít nhất hai alerts: consumer count bình thường nhưng ACK rate rất thấp và unacked cao; DLQ tăng mạnh cùng lỗi conversion hoặc downstream.
+Propose at least two alerts: normal consumer count paired with near-zero ACK rate and high `unacked`; rapidly rising DLQ alongside conversion or downstream errors.
 
-## 18. Checklist quyết định và câu hỏi ôn tập
+## 18. Decision Checklist and Review Questions
 
-### Checklist trước khi dùng blocking retry ở production
+### Pre-Production Checklist for Blocking Retries
 
-1. **Phân loại lỗi:** Chỉ retry những lỗi thật sự có cơ hội phục hồi; không lặp JSON hỏng hoặc sai hợp đồng.
-2. **Ngân sách attempts:** Có `maxAttempts` hữu hạn, biết liệu con số có bao gồm attempt đầu tiên.
-3. **Timeout tổng:** Cộng thời gian downstream timeout, các khoảng backoff và overhead; so với SLA.
-4. **Chọn container:** Hiểu SMLC vs DMLC, threads thực thi handler và mức ảnh hưởng tới queue khác.
-5. **Prefetch/concurrency:** Thử `prefetch=1` hoặc giá trị nhỏ khi xử lý lâu; tăng concurrency có kiểm soát theo capacity.
-6. **ACK rõ ràng:** Biết listener/recoverer nào ACK, reject/no requeue hay requeue; không nuốt exception vô tình.
-7. **Kết thúc retry:** Có DLX/parking queue hoặc trạng thái lỗi nghiệp vụ; kiểm tra message thực sự tới nơi cần đến.
-8. **Không loop:** Tránh requeue ngay vô hạn và DLX cycle không có retry budget.
-9. **Idempotency:** Đảm bảo xử lý trùng an toàn qua disconnect, retry, DB commit và restart.
-10. **Nguồn bền vững:** Producer confirmations/outbox khi cần bảo vệ message trước khi tới broker.
-11. **Observability:** Đo ready, unacked, ACK throughput, downstream errors, retry attempts, redelivery và DLQ riêng.
-12. **Kiểm thử failure storm:** Mô phỏng lỗi đồng loạt, không chỉ một message lỗi lẻ tẻ.
-13. **Phương án thoát:** Có kế hoạch chuyển sang delayed retry khi blocking time tăng theo SLA hoặc lỗi kéo dài.
+1. **Error classification:** Retry only errors with a genuine chance of recovery; never loop malformed JSON or broken contracts.
+2. **Attempt budget:** Bounded `maxAttempts`, knowing whether the number includes the initial attempt.
+3. **Total timeout:** Sum downstream timeouts, backoff intervals, and overhead; compare against SLA.
+4. **Container choice:** Understand SMLC vs. DMLC, handler execution threads, and cross-queue impact.
+5. **Prefetch/concurrency:** Test `prefetch=1` or low values for slow work; scale concurrency carefully per capacity.
+6. **Explicit ACKs:** Know which listener/recoverer ACKs, rejects/no-requeue, or requeues; never swallow exceptions accidentally.
+7. **Retry termination:** Have a DLX/parking queue or business failure state; verify failed messages actually arrive there.
+8. **No loops:** Avoid endless immediate requeues and unbounded DLX cycles.
+9. **Idempotency:** Keep duplicate handling safe across disconnects, retries, DB commits, and restarts.
+10. **Durable origin:** Producer confirmations/outbox when protecting messages before broker acceptance.
+11. **Observability:** Measure ready, unacked, ACK throughput, downstream errors, retry attempts, redeliveries, and DLQ separately.
+12. **Failure-storm tests:** Simulate correlated mass failures, not only isolated single-message errors.
+13. **Escape plan:** Have a path to delayed retries if blocking duration threatens SLAs or outages drag on.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao `prefetch=20` không cho phép một consumer đồng bộ thực thi 20 handler song song?
-2. Khi Spring Retry stateless thử ba lần trong một listener invocation, broker có nhất thiết thấy ba deliveries không?
-3. Với `C=3` và `P=10` cho một queue, trần unacked xấp xỉ là bao nhiêu trong cấu hình QoS thông thường?
-4. Vì sao tăng prefetch có thể làm `messages_ready` giảm nhưng throughput nghiệp vụ không tăng?
-5. Một message mất 30 ms khi thành công nhưng phải backoff 1s+2s+4s khi thất bại sẽ chiếm consumer bao lâu nếu retry hết bốn attempts?
-6. SMLC và DMLC khác nhau thế nào về threads thực thi listener và concurrency?
-7. Vì sao tăng concurrency khi downstream đang trả HTTP 503 có thể làm hệ thống tệ hơn?
-8. `maxAttempts=4` là bốn lần retry sau lần đầu hay bốn attempts tổng?
-9. Vì sao `defaultRequeueRejected=true` có thể tạo vô hạn attempts dù Spring Retry có max attempts?
-10. `RejectAndDontRequeueRecoverer` ảnh hưởng thế nào đến ACK/NACK và DLQ nếu retry hết?
-11. Nếu recoverer chỉ log rồi return thành công, message nguồn có thể được ACK không?
-12. Vì sao chờ retry 10 phút trong consumer kém hiệu quả hơn đưa message sang retry queue?
-13. Sau khi republish message vào retry queue, ACK nguồn trước confirm có thể gây lỗi gì?
-14. Retry ngoài consumer có tự động cung cấp exactly-once processing không?
-15. Nếu consumer chết khi đang sleep, điều gì có thể xảy ra với delivery chưa ACK?
-16. Stateful retry có đồng nghĩa luôn non-blocking hay bền vững qua mọi restart không?
-17. Broker redelivery count và Spring Retry attempt count khác nhau thế nào?
-18. Làm sao xác định queue bị nghẽn vì blocking retry chứ không phải do không có consumer?
-19. Vì sao một listener dùng chung cho payment và analytics có thể tạo head-of-line blocking?
-20. Khi nào nên chọn `prefetch=1` thay vì giá trị 20, và khi nào ngược lại?
+1. Why does `prefetch=20` not allow a single synchronous consumer to execute 20 handlers in parallel?
+2. When stateless Spring Retry runs three attempts in one listener invocation, does the broker necessarily see three deliveries?
+3. With `C=3` and `P=10` on one queue, what is the approximate unACKed ceiling under standard QoS?
+4. Why can raising prefetch cause `messages_ready` to drop without increasing business throughput?
+5. If a message takes 30 ms on success yet hits backoffs of 1s+2s+4s on failure, how long does it occupy a consumer across four failing attempts?
+6. How do SMLC and DMLC differ in listener execution threads and concurrency settings?
+7. Why can increasing concurrency while downstream returns HTTP 503 make the outage worse?
+8. Does `maxAttempts=4` mean four retries after the first attempt or four total attempts?
+9. Why can `defaultRequeueRejected=true` cause infinite attempts even when Spring Retry sets `maxAttempts`?
+10. How does `RejectAndDontRequeueRecoverer` affect ACK/NACK and DLQ once retries exhaust?
+11. If a recoverer merely logs and returns normally, can the source message get ACKed?
+12. Why is waiting 10 minutes inside a consumer less efficient than moving the message to a retry queue?
+13. After republishing a message to a retry queue, what error can ACKing the source before confirm cause?
+14. Does off-consumer retry automatically provide exactly-once processing?
+15. If a consumer dies while sleeping, what can happen to an unACKed delivery?
+16. Does stateful retry automatically mean non-blocking or durable across all restarts?
+17. How do broker redelivery counts and Spring Retry attempt counts differ?
+18. How can you tell a queue is stalled by blocking retries rather than missing consumers?
+19. Why can sharing one listener between payments and analytics cause head-of-line blocking?
+20. When should you pick `prefetch=1` instead of 20, and vice versa?
 
-## 19. Tài liệu tham khảo
+## 19. References
 
-- [Spring AMQP — Resilience: Recovering from Errors and Broker Failures](https://docs.spring.io/spring-amqp/reference/amqp/resilience-recovering-from-errors-and-broker-failures.html): Spring Retry, advice chain, retry recoverers và lỗi kết nối.
-- [Spring AMQP — Message Listener Container Configuration](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html): prefetch, concurrency, acknowledgements và các container attributes.
-- [Spring AMQP — Asynchronous Consumer](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-consumer.html): `SimpleMessageListenerContainer` và `DirectMessageListenerContainer`.
-- [Spring AMQP — Annotation-driven Listener Endpoints](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven.html): `@RabbitListener` và lựa chọn listener container factory.
-- [Spring AMQP — Exception Handling](https://docs.spring.io/spring-amqp/reference/amqp/exception-handling.html): fatal message conversion và `ConditionalRejectingErrorHandler`.
-- [Spring Boot — AMQP Messaging](https://docs.spring.io/spring-boot/reference/messaging/amqp.html): cấu hình RabbitMQ listener retry/acknowledge và template.
-- [Spring Retry — Reference](https://docs.spring.io/spring-retry/docs/current/reference/html/): retry policies, backoff, stateful/stateless retry.
-- [RabbitMQ — Consumer Prefetch](https://www.rabbitmq.com/docs/consumer-prefetch): `basic.qos`, giới hạn unacked và semantics theo consumer.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): consumer ACK/NACK, requeue, publisher confirms.
-- [RabbitMQ — Consumers](https://www.rabbitmq.com/docs/consumers): consumer concurrency, throughput và prefetch considerations.
-- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): dead-letter routing, điều kiện reject/TTL và các giới hạn.
-- [RabbitMQ — Time-to-Live and Expiration](https://www.rabbitmq.com/docs/ttl): TTL của retry queue và lưu ý expiration.
-- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): delivery limit, dead-lettering và queue replication.
+- [Spring AMQP — Resilience: Recovering from Errors and Broker Failures](https://docs.spring.io/spring-amqp/reference/amqp/resilience-recovering-from-errors-and-broker-failures.html): Spring Retry, advice chains, retry recoverers, and connection errors.
+- [Spring AMQP — Message Listener Container Configuration](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html): prefetch, concurrency, acknowledgements, and container attributes.
+- [Spring AMQP — Asynchronous Consumer](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-consumer.html): `SimpleMessageListenerContainer` and `DirectMessageListenerContainer`.
+- [Spring AMQP — Annotation-driven Listener Endpoints](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven.html): `@RabbitListener` and choosing a listener container factory.
+- [Spring AMQP — Exception Handling](https://docs.spring.io/spring-amqp/reference/amqp/exception-handling.html): fatal message conversion and `ConditionalRejectingErrorHandler`.
+- [Spring Boot — AMQP Messaging](https://docs.spring.io/spring-boot/reference/messaging/amqp.html): RabbitMQ listener retry/acknowledge configuration and templates.
+- [Spring Retry — Reference](https://docs.spring.io/spring-retry/docs/current/reference/html/): retry policies, backoff, and stateful/stateless retry.
+- [RabbitMQ — Consumer Prefetch](https://www.rabbitmq.com/docs/consumer-prefetch): `basic.qos`, unACKed limits, and per-consumer semantics.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): consumer ACK/NACK, requeue, and publisher confirms.
+- [RabbitMQ — Consumers](https://www.rabbitmq.com/docs/consumers): consumer concurrency, throughput, and prefetch considerations.
+- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): dead-letter routing, reject/TTL conditions, and limitations.
+- [RabbitMQ — Time-to-Live and Expiration](https://www.rabbitmq.com/docs/ttl): retry queue TTL and expiration caveats.
+- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): delivery limits, dead-lettering, and queue replication.
 
-**Ghi nhớ:** Blocking retry trong listener giữ **luồng xử lý** và thường giữ **delivery chưa ACK** trong suốt các attempts và backoff. Prefetch quy định broker có thể giao trước bao nhiêu message cho consumer, **không tăng số handler chạy song song**; prefetch lớn có thể khiến nhiều message nằm trong `unacked` trong khi mọi consumers đang ngủ. Hãy giới hạn attempts + timeout + backoff, chọn concurrency/prefetch dựa trên đo đạc, phân loại lỗi vĩnh viễn để DLQ và chuyển các khoảng trì hoãn dài sang retry queue/scheduler khi cần. Dù chọn cách nào, ACK rõ ràng, idempotency, publisher confirms và quan sát ready/unacked/throughput vẫn là các lớp bảo vệ độc lập để tránh mất hoặc xử lý trùng message.
+**Remember:** Blocking retries inside a listener hold **the execution thread** and typically keep **the delivery unACKed** throughout attempts and backoffs. Prefetch governs how many messages the broker can dispatch ahead to a consumer—**it does not increase parallel handler execution**; oversized prefetch can trap many messages in `unacked` while all consumers sleep. Bound attempts + timeouts + backoffs, tune concurrency/prefetch from measurements, classify permanent errors to DLQs, and offload long delays to retry queues/schedulers when needed. Regardless of approach, explicit ACKs, idempotency, publisher confirms, and monitoring ready/unacked/throughput remain independent safeguards against losing or double-processing messages.

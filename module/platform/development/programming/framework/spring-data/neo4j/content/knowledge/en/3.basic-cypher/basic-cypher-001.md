@@ -1,100 +1,100 @@
-# Đọc mẫu node và relationship trong câu Cypher
+# Reading Node and Relationship Patterns in Cypher Queries
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Đọc và nhận diện node pattern qua biến, label và property.
-- Phân tích relationship pattern qua biến, kiểu quan hệ, property và hướng kết nối.
-- Diễn giải một mẫu Cypher gồm nhiều node và relationship thành đường đi trong đồ thị.
-- Hiểu cách `MATCH`, `WHERE` và `RETURN` phối hợp để tìm và trình bày kết quả.
-- Đọc được truy vấn Cypher đặt trong repository của Spring Data Neo4j.
+- Read and identify node patterns by their variable, label, and properties.
+- Analyze relationship patterns by their variable, relationship type, properties, and connection direction.
+- Interpret a Cypher pattern containing multiple nodes and relationships as a path in the graph.
+- Understand how `MATCH`, `WHERE`, and `RETURN` work together to find and present results.
+- Read Cypher queries placed in a Spring Data Neo4j repository.
 
-## 1. Cypher mô tả hình dạng dữ liệu cần tìm
+## 1. Cypher Describes the Shape of the Data to Find
 
-Neo4j lưu dữ liệu dưới dạng đồ thị gồm node, relationship và property. Cypher là ngôn ngữ dùng để mô tả mẫu đồ thị cần tìm hoặc thay đổi. Khi đọc một câu truy vấn, hãy chú ý đến các dấu ngoặc và mũi tên: chúng cho biết thực thể nào được tìm, các thực thể nối với nhau ra sao và hướng của liên kết.
+Neo4j stores data as a graph consisting of nodes, relationships, and properties. Cypher is the language used to describe the graph pattern to find or modify. When reading a query, pay attention to the parentheses and arrows: they tell you which entities are being matched, how they connect to one another, and the direction of the links.
 
-Một mẫu đồ thị thường có dạng:
+A graph pattern typically looks like this:
 
 ```cypher
 MATCH (person:Person)-[relationship:KNOWS]->(friend:Person)
 RETURN person.name, friend.name
 ```
 
-Có thể đọc câu lệnh theo thứ tự:
+You can read the statement in order:
 
-1. `MATCH` yêu cầu Neo4j tìm các phần đồ thị khớp với mẫu.
-2. `(person:Person)` là node có biến `person` và label `Person`.
-3. `-[relationship:KNOWS]->` là relationship có biến `relationship`, kiểu `KNOWS` và hướng từ node bên trái sang node bên phải.
-4. `(friend:Person)` là node đích, cũng có label `Person`.
-5. `RETURN` chọn các giá trị được trả về cho mỗi kết quả khớp.
+1. `MATCH` asks Neo4j to find parts of the graph that match the pattern.
+2. `(person:Person)` is a node with the variable `person` and the label `Person`.
+3. `-[relationship:KNOWS]->` is a relationship with the variable `relationship`, the type `KNOWS`, and a direction from the left node to the right node.
+4. `(friend:Person)` is the target node, also with the label `Person`.
+5. `RETURN` selects the values to return for each matching result.
 
-Điểm quan trọng là phần nằm trong `MATCH` mô tả cấu trúc đồ thị, không phải một chuỗi ký tự cần tìm. Neo4j tìm node và relationship thực tế có cấu trúc phù hợp với mẫu đó.
+The key point is that the part inside `MATCH` describes a graph structure, not a character string to search for. Neo4j finds actual nodes and relationships whose structure matches that pattern.
 
-## 2. Đọc node pattern
+## 2. Reading Node Patterns
 
-Node được viết trong cặp ngoặc tròn `()`. Bên trong có thể có tên biến, label và property.
+A node is written inside parentheses `()`. Inside, it can have a variable name, labels, and properties.
 
-### 2.1. Biến node
+### 2.1. Node Variables
 
 ```cypher
 MATCH (person)
 RETURN person
 ```
 
-`person` là biến đại diện cho node được tìm thấy. Tên biến do người viết truy vấn đặt và có thể được sử dụng ở những phần sau như `WHERE` hoặc `RETURN`.
+`person` is the variable representing the matched node. The variable name is chosen by the query author and can be used in later clauses such as `WHERE` or `RETURN`.
 
-Một node không cần có biến nếu truy vấn không cần tham chiếu đến nó:
+A node does not need a variable if the query does not need to reference it:
 
 ```cypher
 MATCH (:Person)-[:KNOWS]->(:Person)
 RETURN count(*) AS numberOfConnections
 ```
 
-Hai node trong mẫu vẫn được tìm và kiểm tra, nhưng không có biến để truy cập từng node. Cách viết này phù hợp khi chỉ cần đếm hoặc kiểm tra sự tồn tại của mẫu.
+Both nodes in the pattern are still matched and checked, but there are no variables to access each individual node. This style is suitable when you only need to count or check for the existence of a pattern.
 
-### 2.2. Label của node
+### 2.2. Node Labels
 
-Label đứng sau dấu hai chấm và dùng để phân loại node:
+A label comes after a colon and is used to categorize nodes:
 
 ```cypher
 MATCH (person:Person)
 RETURN person
 ```
 
-Mẫu trên chỉ khớp với node mang label `Person`. Một node có thể có nhiều label. Ví dụ:
+The pattern above only matches nodes carrying the `Person` label. A node can have multiple labels. For example:
 
 ```cypher
 MATCH (employee:Person:Employee)
 RETURN employee.name
 ```
 
-Node phải mang cả hai label `Person` và `Employee` mới khớp với mẫu này.
+A node must carry both the `Person` and `Employee` labels to match this pattern.
 
-Label giúp truy vấn diễn đạt rõ loại thực thể và thường kết hợp với index hoặc constraint để tìm node hiệu quả hơn. Label là thành phần của mẫu node, còn tên biến là bí danh để tham chiếu đến node trong truy vấn.
+Labels help queries clearly express the entity type and are often combined with indexes or constraints to find nodes more efficiently. A label is part of the node pattern, whereas a variable name is an alias used to reference the node within the query.
 
-### 2.3. Property của node
+### 2.3. Node Properties
 
-Property được đặt trong một map nằm bên trong ngoặc tròn:
+Properties are placed in a map inside the parentheses:
 
 ```cypher
 MATCH (person:Person {name: 'An', active: true})
 RETURN person
 ```
 
-Mẫu này tìm node có label `Person`, property `name` bằng `An` và property `active` bằng `true`. Các cặp khóa và giá trị trong map được ngăn cách bằng dấu phẩy.
+This pattern finds nodes with the `Person` label, property `name` equal to `An`, and property `active` equal to `true`. Key-value pairs in the map are separated by commas.
 
-Một số cách viết thường gặp:
+Some common notations:
 
-| Mẫu | Ý nghĩa |
+| Pattern | Meaning |
 | --- | --- |
-| `(n)` | Node bất kỳ, gán vào biến `n` |
-| `(n:Person)` | Node có label `Person` |
-| `(n {name: 'An'})` | Node có property `name` bằng `An` |
-| `(n:Person {name: 'An'})` | Node có label `Person` và property tương ứng |
-| `(:Person)` | Node có label `Person`, không gán biến |
+| `(n)` | Any node, bound to the variable `n` |
+| `(n:Person)` | A node with the `Person` label |
+| `(n {name: 'An'})` | A node with property `name` equal to `An` |
+| `(n:Person {name: 'An'})` | A node with the `Person` label and matching property |
+| `(:Person)` | A node with the `Person` label, with no variable bound |
 
-Có thể truy cập property của node thông qua dấu chấm:
+You can access a node's property using dot notation:
 
 ```cypher
 MATCH (person:Person)
@@ -102,81 +102,81 @@ WHERE person.age >= 18
 RETURN person.name AS name, person.age AS age
 ```
 
-Ở đây, `person.age` là property `age` của node đang được gán cho biến `person`. Điều kiện lọc nằm trong `WHERE`; phần `RETURN` đặt tên cột kết quả bằng alias `AS`.
+Here, `person.age` is the `age` property of the node currently bound to the variable `person`. The filter condition is placed in `WHERE`; the `RETURN` clause names the result columns using the `AS` alias.
 
-Trong ứng dụng, giá trị đầu vào nên được truyền bằng tham số thay vì ghép chuỗi truy vấn:
+In an application, input values should be passed as parameters rather than concatenated into the query string:
 
 ```cypher
 MATCH (person:Person {name: $name})
 RETURN person
 ```
 
-`$name` là tham số của truy vấn. Cách viết này giúp tái sử dụng câu truy vấn với các giá trị khác nhau và tránh đưa dữ liệu đầu vào trực tiếp vào chuỗi Cypher.
+`$name` is a query parameter. This approach lets you reuse the query with different values and avoids injecting raw input data directly into the Cypher string.
 
-## 3. Đọc relationship pattern
+## 3. Reading Relationship Patterns
 
-Relationship được đặt trong cặp ngoặc vuông `[]`, nằm giữa hai node. Dấu gạch ngang và mũi tên bên ngoài cặp ngoặc vuông thể hiện hướng kết nối.
+A relationship is placed inside square brackets `[]`, positioned between two nodes. The dashes and arrows outside the square brackets indicate the connection direction.
 
-### 3.1. Kiểu relationship
+### 3.1. Relationship Types
 
 ```cypher
 MATCH (person:Person)-[:KNOWS]->(friend:Person)
 RETURN person, friend
 ```
 
-`KNOWS` là kiểu relationship. Theo ngữ nghĩa của ví dụ, nó biểu diễn việc một người biết một người khác. Kiểu relationship được viết sau dấu hai chấm bên trong ngoặc vuông.
+`KNOWS` is the relationship type. Based on the semantics of this example, it represents one person knowing another person. The relationship type is written after a colon inside the square brackets.
 
-Nếu không cần dùng relationship ở phần khác của truy vấn, có thể bỏ tên biến như trong ví dụ. Nếu cần đọc property hoặc kiểm tra kiểu quan hệ, hãy đặt biến cho relationship.
+If you do not need to use the relationship elsewhere in the query, you can omit the variable name as shown in the example. If you need to read properties or inspect the relationship type, assign a variable to the relationship.
 
-### 3.2. Biến relationship
+### 3.2. Relationship Variables
 
 ```cypher
 MATCH (person:Person)-[r:KNOWS]->(friend:Person)
 RETURN person.name, type(r), friend.name
 ```
 
-`r` là biến tham chiếu đến relationship được khớp. Hàm `type(r)` trả về kiểu của relationship, trong ví dụ là `KNOWS`.
+`r` is the variable referencing the matched relationship. The `type(r)` function returns the relationship type, which in this example is `KNOWS`.
 
-Biến relationship hữu ích khi cần đọc property, lọc theo property hoặc trả về thông tin về chính mối liên kết. Tên biến có thể tùy chọn, nhưng nên đặt tên gợi ý nghĩa như `friendship`, `membership` hoặc `purchase` để truy vấn dễ hiểu.
+A relationship variable is useful when you need to read properties, filter by properties, or return information about the link itself. Variable names are optional, though choosing meaningful names like `friendship`, `membership`, or `purchase` makes queries easier to understand.
 
-### 3.3. Hướng của relationship
+### 3.3. Relationship Direction
 
-Trong mẫu Cypher, hướng được xác định bằng vị trí của mũi tên:
+In a Cypher pattern, direction is determined by the position of the arrow:
 
 ```cypher
-// Từ person sang friend
+// From person to friend
 MATCH (person:Person)-[:KNOWS]->(friend:Person)
 RETURN person, friend
 ```
 
 ```cypher
-// Từ person ở bên phải đi đến company ở bên trái
+// From person on the right to company on the left
 MATCH (company:Company)<-[:WORKS_AT]-(person:Person)
 RETURN person, company
 ```
 
 ```cypher
-// Khớp relationship theo cả hai hướng
+// Match the relationship in either direction
 MATCH (a:Person)-[:KNOWS]-(b:Person)
 RETURN a, b
 ```
 
-Mũi tên `->` chỉ hướng từ trái sang phải; `<-` chỉ hướng từ phải sang trái. Khi không có mũi tên, mẫu relationship khớp theo cả hai hướng.
+The `->` arrow indicates direction from left to right; `<-` indicates direction from right to left. When there is no arrow, the relationship pattern matches in either direction.
 
-Neo4j vẫn lưu relationship có hướng. Việc bỏ mũi tên trong một mẫu đọc chỉ có nghĩa là truy vấn chấp nhận relationship theo một trong hai chiều; nó không biến relationship đã lưu thành quan hệ vô hướng. Khi dùng mẫu không chỉ rõ hướng, hãy kiểm tra kết quả có lặp theo cách ứng dụng mong muốn hay không và cân nhắc `DISTINCT` nếu cần danh sách node duy nhất.
+Neo4j still stores relationships as directed. Omitting the arrow in a read pattern simply means the query accepts the relationship in either direction; it does not turn the stored relationship into an undirected one. When using an undirected pattern, check whether results duplicate in the way your application expects and consider `DISTINCT` if you need a unique list of nodes.
 
-### 3.4. Property của relationship
+### 3.4. Relationship Properties
 
-Relationship cũng có thể chứa property. Property map được đặt bên trong ngoặc vuông:
+Relationships can also hold properties. The property map is placed inside the square brackets:
 
 ```cypher
 MATCH (person:Person)-[r:KNOWS {since: 2021}]->(friend:Person)
 RETURN person.name, friend.name, r.since
 ```
 
-Mẫu này chỉ khớp relationship `KNOWS` có property `since` bằng `2021`. Property của relationship thường mô tả chính mối liên kết, chẳng hạn thời điểm bắt đầu, vai trò, điểm số hoặc trạng thái.
+This pattern only matches `KNOWS` relationships whose `since` property equals `2021`. Relationship properties typically describe the connection itself, such as start time, role, score, or status.
 
-Có thể lọc property bằng `WHERE` thay vì đặt điều kiện bằng trong pattern:
+You can filter properties using `WHERE` instead of placing equality conditions in the pattern:
 
 ```cypher
 MATCH (person:Person)-[r:KNOWS]->(friend:Person)
@@ -184,13 +184,13 @@ WHERE r.since >= 2020
 RETURN person.name, friend.name, r.since
 ```
 
-Hai cách viết phục vụ mục đích khác nhau: property map trong pattern biểu diễn các giá trị cần khớp trực tiếp; `WHERE` cho phép dùng biểu thức điều kiện như so sánh, kết hợp nhiều điều kiện hoặc kiểm tra giá trị.
+The two styles serve different purposes: a property map in the pattern expresses exact values to match directly; `WHERE` allows conditional expressions such as comparisons, combining multiple conditions, or checking values.
 
-## 4. Ghép node và relationship thành một đường đi
+## 4. Combining Nodes and Relationships into a Path
 
-Một pattern hoàn chỉnh thường gồm nhiều node nối tiếp qua relationship. Khi đọc, hãy đi từ trái sang phải và xác định từng node, từng relationship, rồi kiểm tra hướng của từng mũi tên.
+A complete pattern often consists of multiple nodes chained together through relationships. When reading one, go from left to right, identify each node and relationship, and then check the direction of each arrow.
 
-Giả sử đồ thị có cấu trúc sau:
+Suppose the graph has the following structure:
 
 ```mermaid
 graph LR
@@ -199,7 +199,7 @@ graph LR
     Binh -->|"WORKS_AT"| Acme["Acme: Company"]
 ```
 
-Truy vấn tìm đồng nghiệp của những người mà An biết:
+A query to find the workplaces of the people An knows:
 
 ```cypher
 MATCH (an:Person {name: 'An'})
@@ -209,28 +209,28 @@ RETURN friend.name AS friend,
        company.name AS company
 ```
 
-Có thể đọc pattern theo từng đoạn:
+You can read the pattern segment by segment:
 
-1. `(an:Person {name: 'An'})`: bắt đầu tại node `Person` có tên An.
-2. `-[:KNOWS]->`: đi theo relationship `KNOWS` từ An đến node kế tiếp.
-3. `(friend:Person)`: node kế tiếp được gán vào biến `friend` và phải có label `Person`.
-4. `-[:WORKS_AT]->`: từ người bạn đi theo relationship `WORKS_AT`.
-5. `(company:Company)`: node đích phải có label `Company` và được gán vào biến `company`.
+1. `(an:Person {name: 'An'})`: start at the `Person` node named An.
+2. `-[:KNOWS]->`: follow the `KNOWS` relationship from An to the next node.
+3. `(friend:Person)`: the next node is bound to the variable `friend` and must have the `Person` label.
+4. `-[:WORKS_AT]->`: from that friend, follow the `WORKS_AT` relationship.
+5. `(company:Company)`: the target node must have the `Company` label and is bound to the variable `company`.
 
-Truy vấn chỉ trả về các đường đi thỏa mãn toàn bộ pattern. Nếu An biết Bình và Bình làm việc tại Acme, kết quả có một dòng chứa Bình và Acme. Nếu một người bạn không có relationship `WORKS_AT` đến node `Company`, người đó không tạo ra kết quả cho pattern này.
+The query only returns paths that satisfy the entire pattern. If An knows Bình and Bình works at Acme, the result contains one row with Bình and Acme. If a friend has no `WORKS_AT` relationship to a `Company` node, that person does not produce a result for this pattern.
 
-### 4.1. Một pattern có thể tạo nhiều dòng kết quả
+### 4.1. One Pattern Can Produce Multiple Result Rows
 
-Giả sử An biết Bình và Chi; cả hai đều làm việc tại Acme. Khi chạy truy vấn trên, kết quả có thể có hai dòng:
+Suppose An knows Bình and Chi, and both work at Acme. When running the query above, the result may have two rows:
 
 | friend | company |
 | --- | --- |
 | Bình | Acme |
 | Chi | Acme |
 
-Mỗi dòng tương ứng với một tổ hợp node và relationship khớp với pattern. Vì vậy, một node có thể xuất hiện trong nhiều dòng nếu có nhiều đường đi phù hợp.
+Each row corresponds to one combination of nodes and relationships matching the pattern. Therefore, a single node can appear in multiple rows if there are multiple matching paths.
 
-Nếu chỉ cần mỗi tên công ty một lần, có thể dùng:
+If you only need each company name once, you can use:
 
 ```cypher
 MATCH (an:Person {name: 'An'})
@@ -239,11 +239,11 @@ MATCH (an:Person {name: 'An'})
 RETURN DISTINCT company.name AS company
 ```
 
-`DISTINCT` loại bỏ các dòng trùng nhau trong tập kết quả. Nó không thay đổi dữ liệu được lưu trong Neo4j.
+`DISTINCT` removes duplicate rows from the result set. It does not change the data stored in Neo4j.
 
-### 4.2. Các pattern dùng chung biến
+### 4.2. Patterns Sharing Variables
 
-Một câu truy vấn có thể mô tả nhiều đoạn pattern và liên kết chúng thông qua cùng một biến:
+A query can describe multiple pattern segments and connect them via the same variable:
 
 ```cypher
 MATCH (person:Person)-[:KNOWS]->(friend:Person),
@@ -251,13 +251,13 @@ MATCH (person:Person)-[:KNOWS]->(friend:Person),
 RETURN person.name, friend.name, company.name
 ```
 
-Biến `person` xuất hiện ở cả hai đoạn, nên cả hai pattern cùng tham chiếu một node. Kết quả gồm người, những người họ biết và công ty nơi chính người đó làm việc.
+The `person` variable appears in both segments, so both patterns refer to the same node. The result includes the person, the people they know, and the company where that person works.
 
-Khi hai pattern không dùng chung biến, chúng có thể tạo tích Descartes giữa các kết quả khớp. Điều này có thể làm số dòng tăng mạnh. Khi đọc truy vấn nhiều pattern, hãy kiểm tra biến nào được dùng chung để hiểu các phần của truy vấn được kết nối ra sao.
+When two patterns do not share a variable, they can produce a Cartesian product of their matches. This can cause the row count to grow rapidly. When reading a multi-pattern query, check which variables are shared to understand how the parts of the query are connected.
 
-## 5. Đọc một câu truy vấn từ đầu đến cuối
+## 5. Reading a Query from Start to Finish
 
-Các thành phần thường xuất hiện cùng nhau trong một truy vấn đọc là `MATCH`, `WHERE` và `RETURN`:
+The clauses that commonly appear together in a read query are `MATCH`, `WHERE`, and `RETURN`:
 
 ```cypher
 MATCH (person:Person)-[r:KNOWS]->(friend:Person)
@@ -268,27 +268,27 @@ RETURN friend.name AS friendName,
 ORDER BY friendName
 ```
 
-Ý nghĩa từng phần:
+Meaning of each clause:
 
-| Thành phần | Cách đọc |
+| Clause | How to read it |
 | --- | --- |
-| `MATCH` | Tìm pattern gồm một người, relationship `KNOWS` và người được kết nối |
-| `WHERE` | Chỉ giữ kết quả có tên người bằng giá trị tham số `$name` và relationship có `since` từ năm 2020 trở đi |
-| `RETURN` | Trả về tên người được kết nối và năm bắt đầu quan hệ |
-| `AS` | Đặt tên dễ hiểu cho cột kết quả |
-| `ORDER BY` | Sắp xếp kết quả theo tên người được kết nối |
+| `MATCH` | Find a pattern consisting of a person, a `KNOWS` relationship, and the connected person |
+| `WHERE` | Keep only results where the person's name equals the parameter `$name` and the relationship has `since` from 2020 onward |
+| `RETURN` | Return the connected person's name and the year the relationship started |
+| `AS` | Give readable names to the result columns |
+| `ORDER BY` | Sort the results by the connected person's name |
 
-Cần phân biệt ba thao tác:
+Distinguish between these three operations:
 
-- `MATCH` mô tả cấu trúc cần tìm trong đồ thị.
-- `WHERE` lọc những tổ hợp đã khớp theo điều kiện.
-- `RETURN` quyết định dữ liệu nào được gửi về phía gọi truy vấn.
+- `MATCH` describes the structure to find in the graph.
+- `WHERE` filters the matched combinations according to conditions.
+- `RETURN` decides which data is sent back to the caller.
 
-Một truy vấn có thể khớp nhiều node và relationship nhưng chỉ trả về một vài property. Vì thế, không nên suy luận rằng dữ liệu xuất hiện trong `RETURN` là toàn bộ dữ liệu đã được truy vấn hoặc ánh xạ.
+A query may match many nodes and relationships while returning only a few properties. Therefore, do not assume that the data appearing in `RETURN` is all the data that was queried or mapped.
 
-## 6. Đọc Cypher trong Spring Data Neo4j
+## 6. Reading Cypher in Spring Data Neo4j
 
-Spring Data Neo4j cho phép đặt Cypher trong repository bằng annotation `@Query`. Cách đọc pattern vẫn giống truy vấn Cypher thông thường:
+Spring Data Neo4j lets you place Cypher in a repository using the `@Query` annotation. Reading patterns works the same way as in standard Cypher queries:
 
 ```java
 import java.util.List;
@@ -310,42 +310,42 @@ public interface PersonRepository
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `@Query` chứa câu Cypher mà Neo4j sẽ thực thi.
-- `$personId` là tham số được lấy từ đối số `personId` của phương thức repository.
-- Pattern tìm node người có `personId` tương ứng, sau đó đi theo relationship `KNOWS` đến các node bạn bè.
-- `RETURN friend` trả về node đích để Spring Data Neo4j ánh xạ thành các đối tượng `Person`.
-- Kiểu trả về `List<Person>` thể hiện phương thức có thể nhận nhiều node phù hợp.
+- `@Query` holds the Cypher statement that Neo4j will execute.
+- `$personId` is a parameter bound from the `personId` argument of the repository method.
+- The pattern finds the person node with the matching `personId`, then follows the `KNOWS` relationship to friend nodes.
+- `RETURN friend` returns the target nodes so Spring Data Neo4j maps them into `Person` objects.
+- The `List<Person>` return type indicates that the method can receive multiple matching nodes.
 
-Khi thay đổi phần `RETURN`, cần bảo đảm kiểu kết quả Java tương thích với dữ liệu Cypher trả về. Nếu trả về các property như `friend.name` hoặc biểu thức có alias, kết quả có thể cần kiểu scalar, projection hoặc DTO thay vì entity `Person`.
+When modifying the `RETURN` clause, ensure the Java return type is compatible with the data returned by Cypher. If returning properties like `friend.name` or aliased expressions, the result may require a scalar type, projection, or DTO instead of the `Person` entity.
 
-Việc dùng tham số cũng giúp truy vấn có thể tái sử dụng mà không ghép dữ liệu đầu vào vào chuỗi Cypher. Đây là cách nên dùng cho các giá trị đến từ request hoặc từ logic nghiệp vụ.
+Using parameters also makes the query reusable without concatenating input data into the Cypher string. This is the recommended approach for values coming from requests or business logic.
 
-## 7. Những lỗi thường gặp khi đọc pattern
+## 7. Common Mistakes When Reading Patterns
 
-| Cách hiểu sai | Cách hiểu đúng |
+| Misconception | Correct understanding |
 | --- | --- |
-| `Person` trong `(p:Person)` là tên biến | `p` là biến; `Person` là label |
-| `KNOWS` trong `[:KNOWS]` là tên property | `KNOWS` là kiểu relationship |
-| `-` và `->` có ý nghĩa giống nhau | Mũi tên xác định hướng; thiếu mũi tên nghĩa là khớp theo cả hai hướng |
-| Node bên phải luôn là node đích nghiệp vụ | Hướng thực tế phụ thuộc mũi tên của relationship |
-| `MATCH` tạo node và relationship mới | `MATCH` tìm dữ liệu đã tồn tại; `CREATE` tạo mới, còn `MERGE` tìm hoặc tạo nếu chưa có |
-| Một pattern khớp một node thì chỉ có một dòng | Mỗi tổ hợp node và relationship khớp có thể tạo một dòng |
-| `RETURN friend` và `RETURN friend.name` trả cùng một dạng dữ liệu | Một biểu thức trả về node; biểu thức còn lại trả về property của node |
+| `Person` in `(p:Person)` is the variable name | `p` is the variable; `Person` is the label |
+| `KNOWS` in `[:KNOWS]` is a property name | `KNOWS` is the relationship type |
+| `-` and `->` mean the same thing | The arrow specifies direction; omitting the arrow matches in either direction |
+| The node on the right is always the business target node | Actual direction depends on the relationship arrow |
+| `MATCH` creates new nodes and relationships | `MATCH` finds existing data; `CREATE` creates new data, while `MERGE` finds or creates if absent |
+| A pattern matching one node produces only one row | Each matching combination of nodes and relationships can produce a row |
+| `RETURN friend` and `RETURN friend.name` return the same data shape | One returns a node; the other returns a node property |
 
-Một số câu hỏi hữu ích khi đọc bất kỳ pattern nào:
+Useful questions to ask when reading any pattern:
 
-1. Những node nào được yêu cầu? Chúng có biến và label gì?
-2. Mỗi relationship có kiểu nào, có biến hay property nào?
-3. Mũi tên đi theo hướng nào?
-4. Các đoạn pattern được nối với nhau bằng biến nào?
-5. Điều kiện lọc nằm ở pattern hay trong `WHERE`?
-6. `RETURN` trả về node, relationship hay property?
+1. Which nodes are required? What variables and labels do they have?
+2. What type, variable, or properties does each relationship have?
+3. Which direction do the arrows point?
+4. Which variables connect the pattern segments together?
+5. Are the filter conditions in the pattern or in `WHERE`?
+6. Does `RETURN` return nodes, relationships, or properties?
 
-## 8. Bài tập tự kiểm tra
+## 8. Self-Check Exercise
 
-Cho pattern sau:
+Given the following pattern:
 
 ```cypher
 MATCH (buyer:Person {name: 'An'})
@@ -356,19 +356,19 @@ RETURN buyer.name AS buyer,
        purchase.quantity AS quantity
 ```
 
-Hãy tự trả lời:
+Try answering on your own:
 
-1. Có bao nhiêu node trong pattern và mỗi node có label gì?
-2. Biến `purchase` đại diện cho thành phần nào?
-3. Relationship `PURCHASED` đi từ node nào đến node nào?
-4. Điều kiện `purchase.quantity >= 2` kiểm tra property của node hay relationship?
-5. Kết quả trả về những property nào?
-6. Nếu An mua cùng một sản phẩm trong nhiều relationship khác nhau, vì sao sản phẩm đó có thể xuất hiện ở nhiều dòng?
+1. How many nodes are in the pattern, and what label does each node have?
+2. Which component does the `purchase` variable represent?
+3. From which node to which node does the `PURCHASED` relationship go?
+4. Does the condition `purchase.quantity >= 2` check a node property or a relationship property?
+5. Which properties are returned in the result?
+6. If An bought the same product across multiple different relationships, why might that product appear in multiple rows?
 
-**Gợi ý:** Đọc từng cặp ngoặc tròn trước, sau đó đọc phần ngoặc vuông nằm giữa hai node. Cuối cùng đối chiếu `WHERE` và `RETURN` để xác định điều kiện và hình dạng kết quả.
+**Hint:** Read each pair of parentheses first, then read the square brackets between the two nodes. Finally, compare `WHERE` and `RETURN` to determine the conditions and the shape of the result.
 
-## Kết luận
+## Summary
 
-Node pattern trong Cypher được viết bằng ngoặc tròn và có thể gồm biến, label cùng property. Relationship pattern nằm trong ngoặc vuông, thể hiện kiểu quan hệ, biến, property và được bao quanh bởi ký hiệu chỉ hướng. Ghép các phần này lại tạo thành đường đi mà `MATCH` cần tìm trong đồ thị.
+Node patterns in Cypher are written with parentheses and can include variables, labels, and properties. Relationship patterns sit inside square brackets, specify the relationship type, variable, and properties, and are surrounded by direction indicators. Combining these pieces forms the path that `MATCH` looks for in the graph.
 
-Khi đọc một truy vấn, hãy lần theo pattern từ node đầu tiên qua từng relationship đến node tiếp theo, xác định các biến được dùng chung, rồi đọc `WHERE` và `RETURN`. Cách phân tích này giúp hiểu chính xác truy vấn đang tìm mối liên hệ nào và dữ liệu nào sẽ được Spring Data Neo4j ánh xạ về ứng dụng.
+When reading a query, trace the pattern from the first node through each relationship to the next node, identify shared variables, and then read `WHERE` and `RETURN`. This analysis helps you understand exactly which connections the query is searching for and what data Spring Data Neo4j will map back to the application.

@@ -1,50 +1,50 @@
-# Giới hạn kích thước, phân trang và rút gọn dữ liệu trả về
+# Limiting Result Size, Pagination, and Trimming Returned Data
 
-Kết quả một tool được serialize thành chuỗi và thường được gửi trở lại mô hình trong cùng lịch sử hội thoại. Nếu tool trả quá nhiều bản ghi, trường dài hoặc payload lớn, request tiếp theo có thể tốn nhiều token, tăng độ trễ, vượt giới hạn context window hoặc làm mô hình bỏ qua dữ liệu quan trọng. Vì vậy, giới hạn kích thước phải được áp dụng ngay ở truy vấn nghiệp vụ và DTO kết quả; không nên đợi đến lúc serialize xong mới cắt chuỗi JSON.
+A tool's result is serialized to a string and typically sent back to the model within the same conversation history. If a tool returns too many records, overly long fields, or a huge payload, the next request can burn excess tokens, increase latency, exceed context window limits, or cause the model to miss important data. Therefore, size limits must be enforced at the business query and result DTO level; you should not wait until after serialization to truncate the JSON string.
 
-Bài học này xây dựng chiến lược trả dữ liệu vừa đủ: đặt giới hạn cứng ở server, chọn đúng trường bằng projection, phân trang theo cursor ổn định, dùng top-K và summary khi phù hợp, chia nhỏ dữ liệu lớn theo chunk có kiểm soát, và biểu diễn rõ khi kết quả đã bị giới hạn. Mục tiêu là để mô hình nhận được dữ liệu đủ trả lời câu hỏi mà vẫn giữ được khả năng truy xuất phần còn lại khi cần.
+This lesson establishes a strategy for returning right-sized data: setting hard server-side caps, selecting exact fields via projections, paginating with stable cursors, using top-K and summaries where appropriate, splitting large content into controlled chunks, and explicitly signaling when results have been bounded. The goal is for the model to receive enough data to answer the question while retaining the ability to retrieve the rest when needed.
 
-## 1. Vì sao phải giới hạn tool result?
+## 1. Why must tool results be bounded?
 
-Trong vòng tool calling, callback trả một object Java. Spring AI chuyển object đó thành `String` bằng `ToolCallResultConverter` (mặc định dùng Jackson), rồi tool response được đưa vào lịch sử để mô hình tiếp tục xử lý. Vì vậy, payload của tool result tiêu thụ token trong context window giống như các message khác.
+In the tool calling loop, a callback returns a Java object. Spring AI turns that object into a `String` via `ToolCallResultConverter` (which uses Jackson by default), and the tool response is appended to history for the model to process next. Consequently, the tool result payload consumes context-window tokens just like any other message.
 
-Kết quả quá lớn gây ra nhiều vấn đề:
+Oversized results cause multiple problems:
 
-- Tăng token đầu vào ở lượt mô hình tiếp theo, làm tăng chi phí và độ trễ.
-- Chiếm chỗ của system prompt, câu hỏi người dùng, lịch sử hội thoại và các kết quả tool khác.
-- Dữ liệu quan trọng có thể bị mô hình chú ý kém khi lẫn trong nhiều bản ghi lặp lại.
-- JSON lớn làm tăng bộ nhớ, thời gian serialize/parse và tải lên service phụ thuộc.
-- Có thể vượt giới hạn request/context của model hoặc giới hạn response của provider.
-- Tăng nguy cơ trả thừa PII, dữ liệu nội bộ hoặc thông tin không cần thiết.
+- Increased input tokens on the next model turn, raising cost and latency.
+- Displacing space needed for the system prompt, user query, conversation history, and other tool results.
+- Important facts getting lost in the middle of repetitive records.
+- Large JSON increasing memory usage, serialization/parsing time, and load on downstream services.
+- Potentially exceeding the model's request/context limit or the provider's response limit.
+- Increasing the risk of leaking excess PII, internal data, or unnecessary information.
 
-Không có một con số byte hay token dùng được cho mọi model. Context window, tokenizer, output budget và cách provider tính tool messages khác nhau. Ứng dụng cần đặt budget riêng dựa trên model đang dùng, prompt thực tế và mức an toàn cần chừa cho câu trả lời cuối.
+There is no single byte or token number that works for every model. Context windows, tokenizers, output budgets, and how providers count tool messages all vary. Applications must set their own budgets based on the active model, actual prompts, and safety headroom reserved for the final answer.
 
-## 2. Đặt budget trước khi truy vấn
+## 2. Setting a budget before querying
 
-Giới hạn nên được thiết kế theo nhiều lớp, thay vì chỉ có một giới hạn `limit` trong câu SQL:
+Limits should be designed in layers rather than relying solely on a SQL `limit` clause:
 
-| Lớp giới hạn | Ví dụ | Mục đích |
+| Limit layer | Example | Purpose |
 | --- | --- | --- |
-| Số phần tử | Tối đa 20 khách hàng/trang | Không trả quá nhiều bản ghi |
-| Kích thước từng trường | Tối đa 500 ký tự cho mô tả | Chặn trường văn bản dài bất thường |
-| Tổng payload | Ví dụ 32 KB JSON cho một tool result | Giới hạn chi phí serialize/truyền |
-| Ngân sách token | Ví dụ mục tiêu 4.000 token cho tool result | Chừa chỗ cho prompt và câu trả lời |
-| Thời gian truy vấn | Timeout theo SLA của tool | Không để tool chặn vòng hội thoại quá lâu |
-| Số vòng gọi | Giới hạn số trang/chunk mỗi lượt | Ngăn mô hình lặp gọi vô hạn |
+| Item count | Max 20 customers per page | Avoid returning too many records |
+| Per-field size | Max 500 characters for description | Block abnormally long text fields |
+| Total payload | e.g., 32 KB JSON per tool result | Bound serialization/transfer cost |
+| Token budget | e.g., 4,000-token target per tool result | Leave room for prompt and answer |
+| Query duration | Timeout per tool SLA | Prevent a tool from stalling the conversation loop |
+| Call rounds | Cap pages/chunks per turn | Prevent the model from looping indefinitely |
 
-Các con số trong bảng chỉ là ví dụ khởi đầu, không phải giới hạn mặc định của Spring AI hay provider. Hãy đo trên dữ liệu thật và cấu hình theo model/context window thực tế.
+The numbers in the table are starting examples, not Spring AI or provider defaults. Measure on real data and configure according to the actual model and context window.
 
-Có thể tính budget khả dụng theo nguyên tắc:
+You can calculate available budget in principle as:
 
 \[B_{tool} = W_{context} - T_{system} - T_{user} - T_{history} - B_{answer} - B_{safety}\]
 
-Trong đó `W_context` là context window của model; các thành phần còn lại là token dành cho system prompt, câu hỏi, lịch sử, câu trả lời dự kiến và phần dự phòng. Tổng tool results của một lượt phải nằm trong budget còn lại. Nếu có nhiều tool call trong cùng lượt, không cấp toàn bộ budget cho từng tool một cách độc lập.
+Here `W_context` is the model's context window; the remaining terms are tokens reserved for the system prompt, user question, history, expected answer, and safety buffer. The sum of tool results in a single turn must fit within the remaining budget. If multiple tool calls occur in the same turn, do not grant the full budget independently to each tool.
 
-Đếm byte JSON là kiểm tra kỹ thuật hữu ích nhưng không tương đương số token. Token phụ thuộc tokenizer và nội dung; tiếng Việt, mã định danh, JSON key và chuỗi dài có thể có tỷ lệ byte/token khác nhau. Với dữ liệu quan trọng, hãy dùng tokenizer phù hợp với model hoặc đặt giới hạn byte bảo thủ rồi theo dõi token usage từ response metadata.
+Counting JSON bytes is a useful technical check, though it is not equivalent to token counts. Tokens depend on the tokenizer and content; Vietnamese text, identifiers, JSON keys, and long strings can have different byte-to-token ratios. For critical data, use a tokenizer matching the model or set conservative byte limits and monitor token usage from response metadata.
 
-## 3. Thiết kế DTO nhỏ và chọn trường có chủ đích
+## 3. Designing small DTOs and choosing fields intentionally
 
-Đừng trả entity database hoặc toàn bộ DTO nội bộ chỉ vì chúng có sẵn. Hãy tạo projection dành riêng cho câu hỏi mà tool giải quyết:
+Do not return database entities or full internal DTOs just because they already exist. Create a projection tailored to the question the tool solves:
 
 ```java
 public record CustomerSummary(
@@ -55,9 +55,9 @@ public record CustomerSummary(
 }
 ```
 
-Nếu câu hỏi chỉ cần tên và trạng thái khách hàng, không trả địa chỉ đầy đủ, số điện thoại, ghi chú nội bộ, lịch sử giao dịch hay các quan hệ ORM. Một DTO gọn giảm payload, giảm nguy cơ lộ dữ liệu và giúp mô hình tập trung vào các trường cần thiết.
+If the query only needs customer name and status, do not return full street addresses, phone numbers, internal notes, transaction history, or ORM relationships. A compact DTO shrinks the payload, lowers data-exposure risk, and helps the model focus on the relevant fields.
 
-Có thể giới hạn chuỗi ngay khi ánh xạ:
+You can truncate strings during mapping:
 
 ```java
 static String abbreviate(String value, int maxChars) {
@@ -76,11 +76,11 @@ CustomerSummary toSummary(Customer customer) {
 }
 ```
 
-Rút gọn chuỗi cần có quy tắc rõ ràng. Nếu phần bị cắt có thể làm thay đổi ý nghĩa, trả cờ `descriptionTruncated` hoặc một trường `contentPreview` kèm thông tin có thể lấy bản đầy đủ qua trang/chunk tiếp theo. Không âm thầm cắt một trường quan trọng rồi để mô hình tưởng đó là nội dung đầy đủ.
+String truncation needs clear rules. If the omitted portion could alter meaning, return a `descriptionTruncated` flag or a `contentPreview` field indicating that the full content can be fetched via the next page/chunk. Never silently truncate an important field and let the model assume it has the complete content.
 
-## 4. Giới hạn ở tầng truy vấn, không chỉ ở DTO
+## 4. Limiting at the query layer, not only in the DTO
 
-Giới hạn DTO sau khi query không ngăn database đọc hàng trăm nghìn dòng. Đặt `LIMIT`, `Pageable`, projection hoặc truy vấn top-K ngay trong repository/service để giới hạn công việc từ đầu.
+Trimming a DTO after querying does not prevent the database from reading hundreds of thousands of rows. Apply `LIMIT`, `Pageable`, projections, or top-K queries directly in the repository/service to bound work upfront.
 
 ```java
 import org.springframework.data.domain.Pageable;
@@ -107,7 +107,7 @@ public interface CustomerRepository extends Repository<Customer, Long> {
 }
 ```
 
-Ở tầng service, ép giới hạn server-side kể cả khi mô hình yêu cầu page size lớn:
+At the service layer, enforce server-side limits even if the model requests a large page size:
 
 ```java
 private static final int DEFAULT_PAGE_SIZE = 10;
@@ -121,15 +121,15 @@ int effectiveSize(int requestedSize) {
 }
 ```
 
-Không để mô hình tự quyết định `MAX_PAGE_SIZE`, timeout hoặc tổng số bản ghi được trả. Arguments do mô hình sinh chỉ là yêu cầu; server luôn áp dụng giới hạn cứng.
+Never let the model dictate `MAX_PAGE_SIZE`, timeouts, or the total number of records returned. Model-generated arguments are merely requests; the server always enforces hard caps.
 
-## 5. Phân trang offset và cursor
+## 5. Offset and cursor pagination
 
-Khi có nhiều kết quả phù hợp, trả một trang nhỏ cùng metadata để mô hình quyết định có cần trang tiếp theo hay không.
+When many results match, return a small page with metadata so the model can decide whether it needs the next page.
 
 ### Offset pagination
 
-Offset pagination dùng `page`/`size` hoặc `offset`/`limit`. Nó dễ hiểu và phù hợp với tập dữ liệu nhỏ, có thứ tự ổn định:
+Offset pagination uses `page`/`size` or `offset`/`limit`. It is simple to understand and suits small datasets with a stable sort order:
 
 ```java
 import org.springframework.data.domain.PageRequest;
@@ -142,13 +142,13 @@ Slice<CustomerSummary> slice = customerService.search(
                 Sort.by("displayName").ascending().and(Sort.by("id").ascending())));
 ```
 
-Nhược điểm: offset lớn có thể tốn kém; khi dữ liệu được thêm/xóa giữa hai lần gọi, bản ghi có thể bị lặp hoặc bỏ sót. Không dùng thứ tự không ổn định như chỉ sort theo tên nếu tên có thể trùng; hãy thêm khóa duy nhất làm tie-breaker.
+Drawbacks: large offsets can be expensive; when rows are inserted or deleted between calls, records may be duplicated or skipped. Do not use an unstable order such as sorting only by name when names can collide; add a unique key as a tie-breaker.
 
-Trong Spring Data, `Page` thường cần count để biết tổng số phần tử, còn `Slice` chỉ cần biết có trang tiếp theo. Nếu tool chỉ cần `hasMore` và không cần `totalElements`, ưu tiên `Slice` để tránh count query. Với truy vấn lớn, cân nhắc keyset scrolling.
+In Spring Data, `Page` typically runs a count query to learn total elements, whereas `Slice` only checks whether a next page exists. If the tool only needs `hasMore` and does not need `totalElements`, prefer `Slice` to avoid the count query. For large queries, consider keyset scrolling.
 
 ### Cursor/keyset pagination
 
-Cursor pagination phù hợp hơn với tập dữ liệu lớn hoặc thay đổi liên tục. Cursor chứa vị trí cuối cùng của trang trước, ví dụ `(displayName, id)`, và trang sau truy vấn các bản ghi đứng sau vị trí đó:
+Cursor pagination fits large or frequently changing datasets better. A cursor encodes the last position of the previous page, such as `(displayName, id)`, and the next page queries records after that position:
 
 ```sql
 SELECT id, code, display_name, status
@@ -160,13 +160,13 @@ ORDER BY display_name ASC, id ASC
 LIMIT :pageSizePlusOne;
 ```
 
-Cú pháp tuple comparison tùy database; có thể viết thành điều kiện tương đương với `display_name > :lastName OR (display_name = :lastName AND id > :lastId)`. Lấy `pageSize + 1` phần tử để biết còn trang tiếp theo hay không mà không cần count toàn bộ bảng.
+Tuple comparison syntax varies by database; it can also be written as `display_name > :lastName OR (display_name = :lastName AND id > :lastId)`. Fetch `pageSize + 1` rows to detect whether a next page exists without counting the entire table.
 
-Cursor nên là token opaque với mô hình. Ứng dụng có thể encode và ký số cursor hoặc lưu cursor state phía server. Không cho phép client/model sửa tenant, filter hoặc sort trong cursor. Khi nhận cursor, xác minh nó thuộc subject/tenant, query filter và phiên bản tìm kiếm hiện tại; đặt thời hạn nếu cursor có thể tồn tại lâu.
+Cursors should be opaque tokens to the model. The application can encode and digitally sign the cursor or store cursor state server-side. Never allow clients/models to tamper with the tenant, filter, or sort inside a cursor. Upon receiving a cursor, verify it belongs to the current subject/tenant, query filter, and search version; set an expiration if cursors can persist long-term.
 
-## 6. DTO cho trang kết quả
+## 6. DTOs for result pages
 
-Một page DTO nên cho biết có bao nhiêu item được trả, còn trang tiếp theo hay không và cách yêu cầu trang tiếp theo:
+A page DTO should indicate how many items were returned, whether more pages exist, and how to request the next page:
 
 ```java
 public record PageInfo(
@@ -187,14 +187,14 @@ public record CustomerSearchRequest(
 }
 ```
 
-Ví dụ tool nhận request có cursor:
+Example tool accepting a cursor-based request:
 
 ```java
-@Tool(description = "Tìm khách hàng theo từ khóa. Mỗi lần trả tối đa 25 kết quả; dùng nextCursor để lấy trang tiếp theo khi cần.")
+@Tool(description = "Search customers by keyword. Returns at most 25 results per call; use nextCursor to fetch the next page when needed.")
 public ToolResult<CustomerSearchResult> searchCustomers(
-        @ToolParam(description = "Từ khóa tìm kiếm") String keyword,
-        @ToolParam(description = "Cursor từ trang trước; bỏ trống ở trang đầu", required = false) String cursor,
-        @ToolParam(description = "Số kết quả mong muốn, server giới hạn tối đa 25", required = false) Integer pageSize,
+        @ToolParam(description = "Search keyword") String keyword,
+        @ToolParam(description = "Cursor from previous page; omit for first page", required = false) String cursor,
+        @ToolParam(description = "Desired result count, capped at 25 by server", required = false) Integer pageSize,
         ToolContext toolContext) {
 
     CallerContext caller = requireCaller(toolContext);
@@ -203,9 +203,9 @@ public ToolResult<CustomerSearchResult> searchCustomers(
 }
 ```
 
-`ToolContext` không phải một trường trong input schema. `CallerContext` lấy từ context chứa tenant/user đã xác thực; service phải kiểm tra quyền trước khi truy vấn. Cursor và keyword là arguments do mô hình đề xuất nên cần validate và ràng buộc với tenant hiện tại.
+`ToolContext` is not a field in the input schema. `CallerContext` comes from the context holding the authenticated tenant/user; the service must check permissions before querying. The cursor and keyword are model-suggested arguments and must be validated and bound to the current tenant.
 
-JSON kết quả ví dụ:
+Example result JSON:
 
 ```json
 {
@@ -229,25 +229,25 @@ JSON kết quả ví dụ:
 }
 ```
 
-Đừng dùng `totalElements` nếu count chính xác tốn kém và không cần thiết. `hasMore` cùng `nextCursor` thường đủ để điều phối trang tiếp theo.
+Avoid `totalElements` if an exact count is expensive and unnecessary. `hasMore` together with `nextCursor` is usually enough to orchestrate subsequent pages.
 
-## 7. Cursor phải ràng buộc với truy vấn và người gọi
+## 7. Cursors must be bound to the query and caller
 
-Cursor không phải quyền truy cập. Một cursor hợp lệ về cú pháp vẫn có thể được dùng sai tenant hoặc với filter khác. Khi tạo cursor, gắn các thông tin cần thiết ở phía server:
+A cursor is not an authorization token. A syntactically valid cursor could still be replayed across tenants or with different filters. When minting a cursor, bind the required context server-side:
 
-- `tenantId` và phạm vi người gọi được phép truy cập.
-- Filter chuẩn hóa, ví dụ keyword/status.
-- Sort key và khóa tie-breaker.
-- Vị trí cuối trang hoặc snapshot/version.
-- Thời điểm hết hạn và phiên bản định dạng cursor.
+- `tenantId` and the caller's authorized scope.
+- Normalized filters, e.g., keyword/status.
+- Sort keys and tie-breaker key.
+- Last-page position or snapshot/version.
+- Expiration timestamp and cursor format version.
 
-Khi nhận cursor, so khớp các trường với request hiện tại và kiểm tra authorization lại. Nếu cursor được ký HMAC, chữ ký chỉ đảm bảo nội dung không bị sửa; nó không thay thế việc xác thực người gọi hoặc kiểm tra quyền.
+When receiving a cursor, match those fields against the current request and re-verify authorization. If the cursor is HMAC-signed, the signature only guarantees tamper-resistance; it does not replace caller authentication or permission checks.
 
-Không đưa dữ liệu cá nhân hoặc thông tin bí mật vào cursor dạng base64 rồi xem nó là mã hóa. Base64 chỉ là encoding. Nếu cursor cần chứa dữ liệu nhạy cảm, dùng token ngẫu nhiên tham chiếu state phía server hoặc cơ chế mã hóa đã được kiểm chứng.
+Do not place personal data or secrets into a base64-encoded cursor and treat it as encrypted. Base64 is only an encoding. If a cursor must reference sensitive state, use a random token backed by server-side state or verified encryption.
 
-## 8. Top-K và xếp hạng thay cho trả toàn bộ
+## 8. Top-K and ranking instead of returning everything
 
-Với câu hỏi như “5 sản phẩm bán chạy nhất” hoặc “khách hàng có số dư lớn nhất”, mô hình thường chỉ cần top-K. Hãy đẩy ranking và aggregation xuống database/search engine thay vì tải tất cả rồi sort trong Java:
+For questions like "top 5 best-selling products" or "customers with the highest balance," the model usually only needs top-K. Push ranking and aggregation down to the database/search engine instead of loading all rows and sorting in Java:
 
 ```sql
 SELECT product_code, SUM(quantity) AS sold_quantity
@@ -259,7 +259,7 @@ ORDER BY sold_quantity DESC, product_code ASC
 LIMIT :topK;
 ```
 
-Giới hạn `topK` bằng giá trị tối đa phía server. Kết quả nên ghi rõ tiêu chí và khoảng thời gian xếp hạng:
+Cap `topK` with a server-side maximum. The result should state the ranking criterion and time window clearly:
 
 ```json
 {
@@ -277,21 +277,21 @@ Giới hạn `topK` bằng giá trị tối đa phía server. Kết quả nên g
 }
 ```
 
-Khi trả top-K, mô tả đây là danh sách đứng đầu theo tiêu chí và thời gian đã nêu, không phải toàn bộ tập dữ liệu. Nếu người dùng muốn xem các kết quả tiếp theo, cung cấp cursor hoặc một tool truy vấn trang kế tiếp.
+When returning top-K, make clear it is the leading list by the stated metric and period, not the entire dataset. If the user wants subsequent entries, provide a cursor or a tool for fetching the next page.
 
-## 9. Rút gọn bằng aggregation và summary
+## 9. Summarizing with aggregations and summaries
 
-Không phải câu hỏi nào cũng cần từng bản ghi. Với câu hỏi tổng quan, trả aggregation thường hữu ích hơn:
+Not every question requires individual records. For overview questions, returning an aggregation is usually far more useful:
 
-| Câu hỏi | Kết quả nên ưu tiên |
+| Question | Preferred result |
 | --- | --- |
-| Tổng doanh thu tháng này? | Tổng, tiền tệ, khoảng thời gian và nguồn |
-| Có bao nhiêu đơn theo trạng thái? | Count theo từng status |
-| Xu hướng tồn kho? | Tổng hợp theo ngày/tuần, không phải mọi giao dịch |
-| Có vấn đề nào đáng chú ý? | Top anomaly kèm metric và ngưỡng |
-| So sánh hai chi nhánh? | Bảng so sánh các chỉ số liên quan |
+| Total revenue this month? | Total, currency, date range, and source |
+| How many orders per status? | Count grouped by status |
+| Inventory trends? | Daily/weekly aggregates, not every transaction |
+| Any notable issues? | Top anomalies with metrics and thresholds |
+| Compare two branches? | Comparison table of relevant metrics |
 
-Ví dụ DTO summary:
+Example summary DTO:
 
 ```java
 public record StatusCount(String status, long count) {
@@ -304,11 +304,11 @@ public record OrderSummaryData(
 }
 ```
 
-Aggregation nên được tính từ dữ liệu nguồn hoặc query chuyên biệt. Không để mô hình tự cộng hàng nghìn bản ghi nếu database có thể trả tổng chính xác. Nếu trả summary do một thuật toán tạo ra, ghi rõ phương pháp/định nghĩa metric để tránh diễn giải nhầm.
+Aggregations should be computed from source data or dedicated queries. Do not make the model sum thousands of records itself when the database can return the exact total. If returning an algorithmically generated summary, state the method/metric definition to prevent misinterpretation.
 
-## 10. Chunking cho nội dung lớn
+## 10. Chunking for large content
 
-Có những tool phải đọc nội dung dài như tài liệu, log hoặc bản ghi hội thoại. Thay vì trả toàn bộ, chia nội dung thành chunk có giới hạn và cung cấp định danh để lấy tiếp:
+Some tools must read long content such as documents, logs, or conversation transcripts. Instead of returning the entire content, split it into bounded chunks and provide an identifier to fetch the next piece:
 
 ```java
 public record TextChunk(
@@ -320,19 +320,19 @@ public record TextChunk(
 }
 ```
 
-Kích thước chunk nên được đo theo token hoặc giới hạn ký tự bảo thủ, không chỉ theo số dòng. Giữ metadata về tài liệu, vị trí và thứ tự để mô hình biết chunk thuộc phần nào. Không chia giữa một cấu trúc JSON hoặc câu/đoạn nếu có thể tránh; ưu tiên ranh giới heading, paragraph, record hoặc event.
+Chunk size should be measured in tokens or conservative character limits, not just line counts. Keep metadata about the document, position, and order so the model knows where the chunk sits. Avoid splitting in the middle of a JSON structure or sentence/paragraph whenever possible; prefer heading, paragraph, record, or event boundaries.
 
-Với log, có thể trả các dòng gần thời điểm/sự kiện liên quan cùng một khoảng ngữ cảnh trước/sau. Với tài liệu, có thể trả các đoạn liên quan nhất theo truy vấn. Nếu người dùng yêu cầu toàn bộ nội dung, mô hình có thể gọi tool tiếp theo bằng cursor; giới hạn số chunk mỗi lượt và dừng khi đủ bằng chứng.
+For logs, return lines near the relevant timestamp/event along with a window of surrounding context. For documents, return the most relevant passages for the query. If the user requests the full content, the model can call the tool again using the cursor; limit chunks per turn and stop once sufficient evidence is gathered.
 
-## 11. Truncation phải tường minh
+## 11. Truncation must be explicit
 
-Có thể cần cắt một trường dài hoặc dừng kết quả khi đạt budget. Khi đó, response phải nói rõ phần nào đã bị lược bỏ:
+You may need to truncate a long field or stop adding results when hitting a budget. When that happens, the response must clearly state what was omitted:
 
 ```json
 {
   "status": "PARTIAL",
   "code": "RESULT_TRUNCATED",
-  "message": "Kết quả đã được giới hạn; có thể lấy thêm dữ liệu bằng cursor.",
+  "message": "Results were limited; additional data can be fetched using the cursor.",
   "data": {
     "items": [
       {"id":"R-1","summary":"..."},
@@ -348,21 +348,21 @@ Có thể cần cắt một trường dài hoặc dừng kết quả khi đạt 
 }
 ```
 
-Phân biệt các lý do:
+Distinguish the reasons:
 
-- `PAGE_LIMIT`: còn kết quả ở trang sau.
-- `FIELD_LIMIT`: một hoặc nhiều trường văn bản đã được rút ngắn.
-- `BYTE_BUDGET`: dừng thêm item vì tổng payload đạt ngưỡng.
-- `TOKEN_BUDGET`: dừng theo ngân sách token ước lượng/đo được.
-- `TIME_BUDGET`: dừng do thời gian truy vấn hoặc xử lý.
+- `PAGE_LIMIT`: more results remain on subsequent pages.
+- `FIELD_LIMIT`: one or more text fields were shortened.
+- `BYTE_BUDGET`: stopped adding items because total payload reached the threshold.
+- `TOKEN_BUDGET`: stopped per estimated/measured token budget.
+- `TIME_BUDGET`: stopped due to query or processing time limits.
 
-Không cắt chuỗi JSON đã serialize bằng `substring`. Việc đó có thể tạo JSON không hợp lệ, cắt giữa Unicode surrogate pair hoặc loại bỏ metadata cần thiết. Hãy giới hạn dữ liệu trước khi serialize, sau đó serialize DTO hoàn chỉnh. Nếu vẫn vượt byte budget, bỏ bớt item theo quy tắc xác định, cập nhật `truncated` và `nextCursor`, rồi serialize lại.
+Never truncate a serialized JSON string using `substring`. Doing so can produce invalid JSON, split a Unicode surrogate pair, or drop essential metadata. Bound the data before serialization, then serialize the complete DTO. If it still exceeds the byte budget, drop items deterministically, update `truncated` and `nextCursor`, and serialize again.
 
-Nếu một trường văn bản được cắt, hãy đánh dấu riêng trường đó, ví dụ `descriptionTruncated=true`, thay vì chỉ đặt cờ truncation chung cho cả trang.
+If an individual text field is truncated, mark that field specifically—for example `descriptionTruncated=true`—rather than setting only a page-level truncation flag.
 
-## 12. Đặt giới hạn byte trước khi trả về
+## 12. Checking byte limits before returning
 
-Có thể đo kích thước JSON sau serialize để xác nhận DTO nằm trong giới hạn kỹ thuật. Ví dụ đơn giản:
+You can measure the serialized JSON size to verify the DTO stays within technical limits. Simple example:
 
 ```java
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -375,76 +375,76 @@ public String serializeWithinLimit(
 
     String json = objectMapper.writeValueAsString(result);
     if (json.getBytes(StandardCharsets.UTF_8).length > maxBytes) {
-        throw new ResultTooLargeException("Tool result vượt giới hạn.");
+        throw new ResultTooLargeException("Tool result exceeds limit.");
     }
     return json;
 }
 ```
 
-Đoạn này chỉ phát hiện payload quá lớn; nó chưa tự rút gọn kết quả. Nếu cần cắt giảm, hãy thực hiện trên DTO/list trước khi serialize, không cắt chuỗi JSON. Với danh sách, có thể giảm số item theo thứ tự ưu tiên rồi tính lại `returnedCount`, `hasMore` và cursor. Với một object đơn quá lớn, phải giảm trường hoặc trả preview kèm tool lấy nội dung đầy đủ.
+This snippet only detects an oversized payload; it does not shrink the result automatically. When trimming is needed, perform it on the DTO/list before serializing rather than slicing the JSON string. For lists, trim items in priority order and recompute `returnedCount`, `hasMore`, and the cursor. For an oversized single object, reduce fields or return a preview paired with a tool to fetch full details.
 
-Byte budget cần tính cả JSON key, dấu ngoặc, escape, metadata và encoding UTF-8. Đặt một phần dự phòng cho payload thay đổi theo dữ liệu. Cũng cần giới hạn ở tầng HTTP/provider nếu response có thể bị từ chối trước khi đến model.
+The byte budget must account for JSON keys, brackets, escaping, metadata, and UTF-8 encoding. Reserve headroom for data-dependent payload variation. Also enforce limits at the HTTP/provider layer if responses could be rejected before reaching the model.
 
-## 13. Giữ tính nhất quán giữa các trang
+## 13. Maintaining consistency across pages
 
-Khi dữ liệu thay đổi giữa lần lấy trang đầu và trang tiếp theo, kết quả có thể bị trùng hoặc thiếu. Chọn chiến lược consistency phù hợp:
+When data changes between fetching the first page and the next page, results may duplicate or skip items. Choose an appropriate consistency strategy:
 
-- **Keyset pagination:** ổn định hơn offset khi thêm bản ghi mới trước vị trí hiện tại, nhưng vẫn cần xử lý update/delete trên sort key.
-- **Snapshot/version:** gắn cursor với snapshot hoặc thời điểm truy vấn nếu database hỗ trợ và yêu cầu cần nhất quán mạnh.
-- **Watermark:** giới hạn truy vấn ở một mốc `createdAt`/version để các trang tiếp theo không nhận dữ liệu mới ngoài phạm vi ban đầu.
-- **Best-effort:** chấp nhận dữ liệu thay đổi, nhưng mô tả rõ trong metadata khi nghiệp vụ cho phép.
+- **Keyset pagination:** more stable than offset when new records are inserted before the current position, though updates/deletes on sort keys still require attention.
+- **Snapshot/version:** bind the cursor to a snapshot or query timestamp if the database supports it and strong consistency is required.
+- **Watermark:** filter queries up to a `createdAt`/version boundary so subsequent pages do not include newer records outside the initial scope.
+- **Best-effort:** tolerate changing data, but document it clearly in metadata when the business domain allows it.
 
-Với báo cáo hoặc dữ liệu tài chính, thường cần snapshot hoặc transaction phù hợp. Với tìm kiếm khách hàng thông thường, keyset pagination và thứ tự ổn định có thể đủ. Không giữ transaction database mở xuyên suốt nhiều lượt hội thoại chỉ để duy trì pagination; dùng snapshot token, version hoặc truy vấn theo watermark.
+For reports or financial data, snapshots or appropriate transactions are usually required. For routine customer searches, keyset pagination with a stable sort order may suffice. Never hold a database transaction open across multiple conversation turns just to maintain pagination; use a snapshot token, version, or watermark query instead.
 
-## 14. Điều phối việc lấy thêm dữ liệu
+## 14. Orchestrating incremental data retrieval
 
-Tool result nhỏ nên cung cấp thông tin để mô hình quyết định bước tiếp theo. Ví dụ:
+A small tool result should give the model the information needed to decide the next step. For example:
 
-1. Tool tìm kiếm trả 10 kết quả và `hasMore=true` cùng `nextCursor`.
-2. Mô hình xem các kết quả đầu tiên và xác định chúng đã đủ trả lời chưa.
-3. Nếu cần, mô hình yêu cầu tool gọi trang tiếp theo với cursor.
-4. Ứng dụng xác thực cursor, tenant, quyền và giới hạn số trang.
-5. Khi đủ dữ liệu hoặc đạt budget, mô hình trả lời người dùng.
+1. A search tool returns 10 results with `hasMore=true` and `nextCursor`.
+2. The model inspects the first results and determines whether they are sufficient to answer.
+3. If needed, the model calls the tool for the next page with the cursor.
+4. The application validates the cursor, tenant, permissions, and page limits.
+5. Once sufficient data is gathered or the budget is reached, the model answers the user.
 
-Không để mô hình gọi trang tiếp theo vô hạn. Đặt giới hạn tổng số trang/chunk, số vòng tool call và deadline cho cả tác vụ. Nếu đạt giới hạn, trả kết quả `PARTIAL` với lý do và thông tin trang tiếp theo nếu vẫn có thể tiếp tục.
+Do not let the model fetch subsequent pages indefinitely. Enforce limits on total pages/chunks, tool call rounds, and overall deadline for the task. If the limit is reached, return a `PARTIAL` result explaining why, along with pagination info if continuation is still possible.
 
-Với tool gọi nhiều nguồn, mỗi nguồn nên có budget riêng và một budget tổng cho toàn lượt. Tránh trường hợp ba tool độc lập mỗi tool trả 20 KB khiến tổng tool result vượt context budget.
+For tools querying multiple sources, give each source its own budget plus an overall budget for the turn. Avoid having three independent tools each return 20 KB and collectively blow through the context budget.
 
-## 15. Bảo mật khi phân trang và rút gọn
+## 15. Security during pagination and trimming
 
-Giới hạn kích thước không thay thế authorization. Mọi trang tiếp theo phải kiểm tra lại tenant và quyền; cursor không phải credential.
+Size limits do not replace authorization. Every subsequent page must re-check tenant and permissions; a cursor is not a credential.
 
-- Áp dụng tenant filter ngay trong query, không chỉ lọc sau khi lấy dữ liệu.
-- Kiểm tra quyền trên từng tài nguyên hoặc tập kết quả.
-- Ràng buộc cursor với tenant, filter và sort đã được xác thực.
-- Không đưa PII/secret vào cursor nếu token chỉ được encode.
-- Không trả thêm trường nhạy cảm trong summary hoặc preview.
-- Không cho phép model tăng `pageSize`, `topK`, chunk size hoặc max bytes vượt trần server.
-- Giới hạn query cost, timeout, số trang và tổng payload.
+- Apply the tenant filter directly inside the query, not only after fetching data.
+- Check permissions on every resource or result set.
+- Bind cursors to the verified tenant, filter, and sort order.
+- Never put PII/secrets into a cursor if the token is only encoded.
+- Never leak extra sensitive fields in summaries or previews.
+- Never allow the model to raise `pageSize`, `topK`, chunk size, or max bytes above server ceilings.
+- Bound query cost, timeouts, page counts, and total payload size.
 
-Khi rút gọn, ưu tiên giữ lại bằng chứng có liên quan, trạng thái, đơn vị, thời điểm và nguồn. Không loại bỏ metadata khiến mô hình không còn biết dữ liệu thuộc tenant, thời gian hoặc metric nào; đồng thời không đưa định danh nội bộ không cần thiết vào kết quả.
+When trimming, prioritize keeping relevant evidence, statuses, units, timestamps, and sources. Do not strip metadata such that the model loses track of which tenant, time period, or metric the data belongs to, while keeping unnecessary internal identifiers out of the result.
 
-## 16. Kiểm thử kích thước và phân trang
+## 16. Testing size limits and pagination
 
-Kiểm thử cần bao phủ cả nội dung JSON và hành vi query:
+Tests should cover both JSON content and query behavior:
 
-| Trường hợp | Điều cần xác minh |
+| Case | What to verify |
 | --- | --- |
-| Yêu cầu page size âm/0/rất lớn | Server dùng default hoặc ép về max |
-| Dataset rỗng | Trả `items=[]`, `hasMore=false` |
-| Đúng một trang | Cursor null, `hasMore=false` |
-| Có trang kế tiếp | `hasMore=true`, cursor hợp lệ |
-| Cursor sai/chữ ký sai/hết hạn | Từ chối an toàn |
-| Cursor thuộc tenant khác | Không trả dữ liệu tenant khác |
-| Sort key trùng | Tie-breaker tạo thứ tự ổn định |
-| Dữ liệu thay đổi giữa trang | Hành vi consistency đúng với hợp đồng |
-| Trường text quá dài | Có giới hạn và cờ truncation |
-| Tổng JSON vượt byte budget | Rút item/field trước serialize; JSON vẫn hợp lệ |
-| Tool result vượt token budget | Giảm page/chunk hoặc trả partial rõ ràng |
-| Nhiều tool trong cùng lượt | Tổng payload không vượt budget tổng |
-| Payload có PII/secret | Trường nhạy cảm không xuất hiện trong JSON |
+| Negative/zero/huge page size request | Server applies default or caps at max |
+| Empty dataset | Returns `items=[]`, `hasMore=false` |
+| Exactly one page | Null cursor, `hasMore=false` |
+| Next page exists | `hasMore=true`, valid cursor |
+| Invalid/tampered/expired cursor | Rejected safely |
+| Cross-tenant cursor | Never returns another tenant's data |
+| Duplicate sort keys | Tie-breaker yields deterministic order |
+| Data mutated between pages | Consistency behavior matches contract |
+| Overly long text field | Bounded and flagged with truncation indicator |
+| Total JSON exceeds byte budget | Items/fields trimmed before serialization; JSON remains valid |
+| Tool result exceeds token budget | Page/chunk reduced or explicit partial result returned |
+| Multiple tools in the same turn | Combined payload stays within total budget |
+| Payload with PII/secrets | Sensitive fields absent from JSON |
 
-Ví dụ kiểm thử page size server-side:
+Example test for server-side page size limits:
 
 ```java
 @ParameterizedTest
@@ -461,7 +461,7 @@ void shouldEnforcePageSizeLimit(int requested, int expected) {
 }
 ```
 
-Ví dụ kiểm tra byte budget:
+Example byte-budget check:
 
 ```java
 String json = objectMapper.writeValueAsString(result);
@@ -471,26 +471,26 @@ assertThat(bytes).isLessThanOrEqualTo(MAX_TOOL_RESULT_BYTES);
 assertThat(objectMapper.readTree(json).isObject()).isTrue();
 ```
 
-Ngoài unit test, hãy đo token thực tế trên các model mục tiêu bằng tokenizer tương ứng hoặc usage metadata. Theo dõi phân vị p50/p95/p99 của tool result size và token count để điều chỉnh budget theo dữ liệu production.
+Beyond unit tests, measure actual token counts on target models using the corresponding tokenizer or usage metadata. Track p50/p95/p99 percentiles of tool result size and token counts to tune budgets against production data.
 
-## 17. Checklist thiết kế tool result có giới hạn
+## 17. Bounded tool result design checklist
 
-- [ ] Đặt budget tổng cho tool results trong một lượt hội thoại.
-- [ ] Giới hạn server-side số item, độ dài field, bytes, token và thời gian.
-- [ ] Dùng DTO/projection chuyên biệt, không serialize entity nội bộ.
-- [ ] Áp dụng limit ngay trong query/repository.
-- [ ] Chọn offset hay cursor theo kích thước và độ biến động dữ liệu.
-- [ ] Cursor opaque, có chữ ký/expiry và ràng buộc tenant/filter/sort.
-- [ ] Dùng top-K hoặc aggregation khi câu hỏi không cần toàn bộ bản ghi.
-- [ ] Chia chunk theo ranh giới nội dung có ý nghĩa.
-- [ ] Đánh dấu `truncated`, lý do và cách lấy phần tiếp theo.
-- [ ] Không cắt chuỗi JSON sau serialize.
-- [ ] Giữ metadata về đơn vị, thời điểm, nguồn và tính nhất quán.
-- [ ] Kiểm tra authorization lại ở mọi trang/chunk.
-- [ ] Giới hạn số trang, số vòng gọi và tổng thời gian.
-- [ ] Kiểm thử payload bytes, token usage, cursor, concurrency và dữ liệu nhạy cảm.
+- [ ] Set a total budget for tool results within a conversation turn.
+- [ ] Enforce server-side limits on item counts, field lengths, bytes, tokens, and duration.
+- [ ] Use dedicated DTOs/projections; do not serialize internal entities.
+- [ ] Apply limits directly in queries/repositories.
+- [ ] Choose offset or cursor pagination based on dataset size and volatility.
+- [ ] Keep cursors opaque, signed/expiring, and bound to tenant/filter/sort.
+- [ ] Use top-K or aggregations when questions do not require every record.
+- [ ] Split chunks along meaningful content boundaries.
+- [ ] Explicitly flag `truncated`, its reason, and how to fetch the next portion.
+- [ ] Never slice serialized JSON strings.
+- [ ] Preserve metadata for units, timestamps, sources, and consistency.
+- [ ] Re-verify authorization on every page/chunk.
+- [ ] Limit page counts, call rounds, and total execution time.
+- [ ] Test payload bytes, token usage, cursors, concurrency, and sensitive data.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI 2.1 — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html)
 - [Spring AI 2.1 — ToolCallResultConverter API](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/tool/execution/ToolCallResultConverter.html)
@@ -498,4 +498,4 @@ Ngoài unit test, hãy đo token thực tế trên các model mục tiêu bằng
 - [Spring Data — Scrolling and Keyset Filtering](https://docs.spring.io/spring-data/commons/reference/repositories/scrolling.html)
 - [Spring Data JPA — Query Methods](https://docs.spring.io/spring-data/jpa/reference/jpa/query-methods.html)
 
-Tool result tốt không phải là kết quả chứa nhiều dữ liệu nhất. Nó là kết quả đủ nhỏ để mô hình xử lý, đủ rõ để không hiểu sai và đủ thông tin để lấy tiếp khi cần. Hãy giới hạn từ truy vấn đến DTO, dùng pagination hoặc aggregation theo mục tiêu, biểu diễn truncation minh bạch và kiểm tra lại quyền trên mỗi lần lấy dữ liệu.
+A good tool result is not the one containing the most data. It is a result small enough for the model to process, clear enough to prevent misinterpretation, and informative enough to fetch more when needed. Bound data from the query through to the DTO, apply pagination or aggregation according to the goal, represent truncation transparently, and re-verify permissions on every data fetch.

@@ -1,31 +1,31 @@
-# RedisChatMemoryRepository và điều kiện phiên bản hỗ trợ
+# RedisChatMemoryRepository and Supported Version Conditions
 
-Khi ứng dụng hội thoại chạy trên nhiều instance, việc giữ lịch sử trong bộ nhớ RAM của từng tiến trình khiến các lần gọi ChatClient có thể không nhìn thấy cùng ngữ cảnh. **RedisChatMemoryRepository** là một triển khai **ChatMemoryRepository** trong Spring AI, lưu thông điệp hội thoại lên **Redis Stack** để các tiến trình có thể cùng truy cập một kho dữ liệu. Tuy nhiên, không thể chỉ thêm một dependency có tên Redis rồi kỳ vọng tính năng hoạt động trên mọi phiên bản Spring AI và mọi máy chủ Redis. Bạn phải kiểm tra **phiên bản Spring AI, tên starter, prefix cấu hình, các module Redis được yêu cầu và hướng phát triển API**.
+When a conversational application runs across multiple instances, keeping history in each process's RAM means `ChatClient` calls may not see the same context. **`RedisChatMemoryRepository`** is a **`ChatMemoryRepository`** implementation in Spring AI that stores conversation messages on **Redis Stack** so multiple processes can access a shared data store. However, you cannot simply add a dependency named Redis and expect it to work across every Spring AI version and every Redis server. You must check the **Spring AI version, starter name, configuration prefix, required Redis modules, and API evolution**.
 
-Bài này thuộc chương **Lưu trữ NoSQL** của module **SPRING_AI_MEMORY_ADVISORS**. Mục tiêu chung của module là quản lý ngữ cảnh qua **ChatMemory**, **ChatMemoryRepository** và các **Advisor** gắn với **ChatClient**, thực hành giới hạn cửa sổ, kết hợp truy xuất ngữ nghĩa với **Vector Store**, đồng thời xem xét quyền riêng tư, chi phí và tính nhất quán. Riêng ở đây, chúng ta tập trung vào RedisChatMemoryRepository, cách cấu hình và cách quyết định sử dụng nó khi Spring AI đang thay đổi API bộ nhớ qua các phiên bản.
+This lesson belongs to the **NoSQL Storage** chapter of the **SPRING_AI_MEMORY_ADVISORS** module. The overall goal of the module is to manage context via **`ChatMemory`**, **`ChatMemoryRepository`**, and **`Advisor`**s attached to **`ChatClient`**, practice window bounds, combine semantic retrieval with a **Vector Store**, and address privacy, cost, and consistency. Here, we focus specifically on `RedisChatMemoryRepository`, how to configure it, and how to decide on using it as Spring AI evolves its memory API across versions.
 
-> **Điểm cần nhớ trước khi bắt đầu:** tài liệu Spring AI 2.0 có RedisChatMemoryRepository dùng **Redis Stack 7.0+** với **RedisJSON** và **Redis Query Engine**. Từ **2.0.1** prefix cấu hình Redis chat memory thay đổi. Từ **2.1.0**, ChatMemory và các repository liên quan bị đánh dấu deprecated để chuyển sang **Session Memory**, với kế hoạch loại bỏ API cũ ở 3.0.0. Luôn xem tài liệu **đúng phiên bản dự án** trước khi chọn cách triển khai.
+> **Key points before starting:** Spring AI 2.0 docs cover `RedisChatMemoryRepository` using **Redis Stack 7.0+** with **RedisJSON** and **Redis Query Engine**. Starting in **2.0.1**, the Redis chat memory configuration prefix changed. Starting in **2.1.0**, `ChatMemory` and its related repositories are marked deprecated in favor of **Session Memory**, with legacy APIs scheduled for removal in 3.0.0. Always consult the documentation for your **exact project version** before choosing an implementation approach.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **RedisChatMemoryRepository** với **ChatMemory**, **MessageWindowChatMemory**, **MessageChatMemoryAdvisor** và Vector Store.
-2. Xác định điều kiện hỗ trợ theo phiên bản Spring AI và giải thích sự khác nhau của prefix cấu hình trước/sau **2.0.1**.
-3. Chuẩn bị Redis Stack có các module cần thiết, thay vì chỉ dựa vào một Redis server tối giản.
-4. Thêm Redis chat memory repository starter qua Maven với Spring AI BOM tương thích.
-5. Cấu hình host, port, ACL, mật khẩu, search index, key prefix, TTL và các giới hạn truy vấn.
-6. Dùng repository Redis từ Spring Context để lưu/đọc message theo conversation ID; nối vào ChatClient bằng Advisor.
-7. Kiểm chứng dữ liệu, hạn sử dụng, phạm vi conversation ID, tính nhất quán và giới hạn độ bền dữ liệu.
-8. Nhận biết thời điểm nên dùng API bộ nhớ cũ để bảo trì và khi nào nên chuẩn bị chuyển sang Session Memory.
+1. Distinguish **`RedisChatMemoryRepository`** from **`ChatMemory`**, **`MessageWindowChatMemory`**, **`MessageChatMemoryAdvisor`**, and a Vector Store.
+2. Identify version support conditions and explain the configuration prefix change before and after **2.0.1**.
+3. Provision a Redis Stack instance with the required modules instead of relying on a barebones Redis server.
+4. Add the Redis chat memory repository starter via Maven with a compatible Spring AI BOM.
+5. Configure host, port, ACLs, password, search index, key prefix, TTL, and query limits.
+6. Use the Redis repository from the Spring context to save/read messages by conversation ID and attach it to `ChatClient` via an Advisor.
+7. Verify persisted data, expiration, conversation ID scoping, consistency, and durability boundaries.
+8. Recognize when to keep the legacy memory API for maintenance and when to prepare a migration to Session Memory.
 
-Kiến thức nền: Java, Spring Boot, Maven, các loại message trong Spring AI và thao tác cơ bản với Redis.
+Prerequisites: Java, Spring Boot, Maven, Spring AI message types, and basic Redis operations.
 
-## 2. Redis nằm ở đâu trong luồng hội thoại?
+## 2. Where Does Redis Fit in the Conversation Flow?
 
 ~~~mermaid
 flowchart TD
-    U["Người dùng gửi message + conversationId"] --> C["ChatClient"]
+    U["User sends message + conversationId"] --> C["ChatClient"]
     C --> A["MessageChatMemoryAdvisor"]
     A <-->|"get / add / clear"| M["ChatMemory<br/>MessageWindowChatMemory"]
     M <-->|"read / save / delete"| R["RedisChatMemoryRepository"]
@@ -34,84 +34,84 @@ flowchart TD
     L --> A
     A --> C
     C --> U
-    Q["Tác vụ truy vấn nâng cao có quyền"] -->|"AdvancedRedisChatMemoryRepository"| R
+    Q["Authorized advanced query task"] -->|"AdvancedRedisChatMemoryRepository"| R
 ~~~
 
-| Thành phần | Nhiệm vụ | Điều cần tránh hiểu nhầm |
+| Component | Responsibility | Misconceptions to avoid |
 |---|---|---|
-| **ChatModel** | Gọi mô hình AI và nhận phản hồi | Không tự tạo bộ nhớ hội thoại |
-| **ChatClient** | Xây dựng prompt và áp dụng Advisor | Không tự quyết định kho Redis |
-| **MessageChatMemoryAdvisor** | Lấy và ghi lịch sử cho mỗi lần gọi ChatClient | Hành vi lưu tool call tùy vị trí Advisor và phiên bản |
-| **ChatMemory** | Interface quản lý message theo conversation ID | Không phải một Redis client |
-| **MessageWindowChatMemory** | Giữ một cửa sổ thông điệp gần nhất | Không phải giới hạn token hay kho transcript đầy đủ |
-| **RedisChatMemoryRepository** | Đọc, ghi, xóa các message vào Redis Stack | Không tự xác thực chủ sở hữu conversation ID |
-| **AdvancedRedisChatMemoryRepository** | Cung cấp các truy vấn mở rộng theo nội dung, loại, thời gian và metadata | Không thay thế cơ chế kiểm soát quyền |
-| **Vector Store** | Tìm dữ liệu theo độ tương đồng embedding | Không đồng nghĩa với lưu lịch sử message theo thứ tự |
+| **ChatModel** | Calls the AI model and receives responses | Does not create conversation memory by itself |
+| **ChatClient** | Builds prompts and applies Advisors | Does not decide the Redis store on its own |
+| **MessageChatMemoryAdvisor** | Fetches and writes history for each `ChatClient` call | Tool-call persistence depends on Advisor placement and version |
+| **ChatMemory** | Interface for managing messages by conversation ID | Not a Redis client |
+| **MessageWindowChatMemory** | Keeps a window of the most recent messages | Not a token limit or a complete transcript archive |
+| **RedisChatMemoryRepository** | Reads, writes, and deletes messages in Redis Stack | Does not authenticate the owner of a conversation ID |
+| **AdvancedRedisChatMemoryRepository** | Provides extended queries by content, type, time, and metadata | Does not replace access control enforcement |
+| **Vector Store** | Searches data by embedding similarity | Not equivalent to storing ordered message history |
 
-RedisChatMemoryRepository lưu thông điệp dưới dạng **JSON document** và dùng **search index** để phục vụ các thao tác tìm kiếm. Nó phù hợp khi cần độ trễ thấp và truy cập chung tới bộ nhớ. Redis có thể đóng vai trò cache hoặc kho lưu bền vững tùy cấu hình vận hành, nhưng **lưu trong Redis không tự bảo đảm tồn tại sau mọi lần khởi động lại hoặc sự cố**.
+`RedisChatMemoryRepository` stores messages as **JSON documents** and uses a **search index** for query operations. It fits scenarios needing low latency and shared memory access. Redis can act as a cache or a durable store depending on operational setup, but **storing in Redis does not automatically guarantee survival across every restart or outage**.
 
-## 3. Điều kiện hỗ trợ theo phiên bản Spring AI
+## 3. Version Support Conditions in Spring AI
 
-Tên class được nhắc đến trong tài liệu chưa đủ để kết luận class đó có mặt ở version dự án. Việc quyết định dùng RedisChatMemoryRepository phải bắt đầu bằng **xác định chính xác Spring AI BOM và các dependency đang sử dụng**.
+Seeing a class name mentioned in documentation is not enough to conclude it exists in your project's version. Deciding to use `RedisChatMemoryRepository` must start by **identifying your exact Spring AI BOM and active dependencies**.
 
-| Dòng phiên bản | Trạng thái cần biết | Hướng xử lý |
+| Version line | Status to know | Action |
 |---|---|---|
-| **Spring AI 1.0.x** | Tài liệu Chat Memory 1.0 không liệt kê RedisChatMemoryRepository như một repository tích hợp | Không sao chép ví dụ Redis từ tài liệu 2.0 và mặc định class/starter sẽ tồn tại; kiểm tra artifact thực tế |
-| **Spring AI 2.0.0** | Tài liệu 2.0 trình bày RedisChatMemoryRepository và starter Redis; prefix cấu hình theo tài liệu 2.0.0 là `spring.ai.chat.memory.redis.*` | Dùng đúng cấu hình ứng với bản 2.0.0 |
-| **Spring AI 2.0.1+ thuộc dòng 2.0** | Upgrade notes 2.0.1 đổi tên module auto-configuration và prefix sang `spring.ai.chat.memory.repository.redis.*` | Dùng prefix mới; không nhầm với tên module cũ |
-| **Spring AI 2.1.0+** | ChatMemory, MessageChatMemoryAdvisor và các repository bộ nhớ cũ, bao gồm Redis, được đánh dấu **deprecated** | Với dự án mới, xem **Session Memory** và lộ trình thay thế; với dự án đang dùng, có kế hoạch migration |
-| **Spring AI 3.0.0 dự kiến** | Tài liệu thông báo kế hoạch **loại bỏ** API ChatMemory/repository cũ ở 3.0.0 | Không thiết kế một hệ thống mới phụ thuộc lâu dài vào API đã có kế hoạch bị loại bỏ |
+| **Spring AI 1.0.x** | 1.0 Chat Memory docs do not list `RedisChatMemoryRepository` as a built-in repository | Do not copy Redis examples from 2.0 docs assuming the class/starter exists; verify actual artifacts |
+| **Spring AI 2.0.0** | 2.0 docs introduce `RedisChatMemoryRepository` and the Redis starter; config prefix in 2.0.0 docs is `spring.ai.chat.memory.redis.*` | Use the configuration matching 2.0.0 |
+| **Spring AI 2.0.1+ in 2.0 line** | 2.0.1 Upgrade Notes rename the auto-configuration module and prefix to `spring.ai.chat.memory.repository.redis.*` | Use the new prefix; do not confuse with the old module name |
+| **Spring AI 2.1.0+** | `ChatMemory`, `MessageChatMemoryAdvisor`, and legacy memory repositories including Redis are marked **deprecated** | For new projects, inspect **Session Memory** and the replacement roadmap; for existing apps, plan migration |
+| **Planned Spring AI 3.0.0** | Docs announce plans to **remove** legacy `ChatMemory`/repository APIs in 3.0.0 | Do not design new systems with a long-term dependency on APIs scheduled for removal |
 
-**Cẩn trọng với mốc phiên bản:** bảng phản ánh tài liệu chính thức được đối chiếu tại thời điểm soạn bài. Đây **không phải cam kết** về mọi bản snapshot, milestone hoặc bản phát hành tương lai. Nếu ứng dụng đang dùng 1.x, một plugin cộng đồng có thể cung cấp cơ chế Redis riêng; điều đó không làm cho nó trở thành starter Redis chính thức được mô tả cho Spring AI 2.0.
+**Be cautious with version milestones:** this table reflects official docs checked at the time of writing. It is **not a guarantee** for every snapshot, milestone, or future release. If an app is on 1.x, a community plugin might offer a custom Redis mechanism; that does not make it the official Redis starter documented for Spring AI 2.0.
 
-### 3.1. Thay đổi cụ thể trong 2.0.1
+### 3.1. Specific changes in 2.0.1
 
-Upgrade notes nêu việc đổi tên **auto-configuration module**:
+The upgrade notes state the renaming of the **auto-configuration module**:
 
 ~~~text
-Trước 2.0.1:
+Before 2.0.1:
   spring-ai-autoconfigure-model-chat-memory-redis
   spring.ai.chat.memory.redis.*
 
-Từ 2.0.1:
+From 2.0.1:
   spring-ai-autoconfigure-model-chat-memory-repository-redis
   spring.ai.chat.memory.repository.redis.*
 ~~~
 
-Tên **starter** dùng trong tài liệu Redis là:
+The **starter** name used in the Redis docs is:
 
 ~~~text
 org.springframework.ai:spring-ai-starter-model-chat-memory-repository-redis
 ~~~
 
-**Không nhầm tên starter với tên auto-configuration module.** Starter là dependency thường được ứng dụng Spring Boot chọn; module auto-configuration là một phần của cấu trúc nội bộ/phụ thuộc của tính năng. Đối với 2.0.1, tài liệu nêu cơ chế tương thích tạm thời cho tên/prefix cũ, nhưng cũng thông báo sẽ loại bỏ những lớp tương thích trong phiên bản tương lai.
+**Do not confuse the starter name with the auto-configuration module name.** The starter is the dependency typically chosen by a Spring Boot application; the auto-configuration module is part of the feature's internal dependency structure. For 2.0.1, the docs mention temporary compatibility support for the old name/prefix, while also announcing that compatibility classes will be removed in a future release.
 
-### 3.2. Deprecated có nghĩa là gì?
+### 3.2. What does deprecated mean?
 
-`deprecated` nghĩa là API cũ vẫn có thể hiện diện để hỗ trợ chuyển tiếp nhưng **không nên xem nó là đích kiến trúc lâu dài**. Spring AI 2.1 giới thiệu hướng **Session Memory**, trong đó session lưu log các sự kiện và tạo một view để đưa vào prompt. Tại thời điểm tài liệu 2.1 mô tả sự chuyển đổi, **Redis session store chưa có sẵn như một thành phần thay thế ngang hàng hoàn chỉnh** và đang được lên kế hoạch.
+`deprecated` means the legacy API may remain present to ease transitions, but **should not be treated as a long-term architectural target**. Spring AI 2.1 introduces **Session Memory**, where a session logs events and builds a view for prompt assembly. At the time the 2.1 docs describe the transition, a **Redis session store is not yet available as a complete one-to-one replacement** and is listed as planned.
 
-Vì vậy có hai quyết định khác nhau:
+Thus there are two distinct decisions:
 
-- **Bảo trì ứng dụng hiện có:** có thể tiếp tục dùng RedisChatMemoryRepository ở phiên bản còn hỗ trợ, đồng thời quản lý deprecation và kiểm thử trước nâng cấp.
-- **Thiết kế mới hoặc nâng cấp lớn:** ưu tiên xem cơ chế Session Memory được hỗ trợ ở phiên bản đích; chỉ chọn Redis repository cũ khi chấp nhận chi phí chuyển đổi trong tương lai và đã kiểm tra tình trạng của Redis session store.
+- **Maintaining an existing application:** you may continue using `RedisChatMemoryRepository` on supported versions while tracking deprecations and testing before upgrades.
+- **New designs or major upgrades:** prioritize checking the Session Memory mechanisms supported in your target version; choose the legacy Redis repository only if you accept future migration costs and have checked the status of a Redis session store.
 
-Không tự đổi từ RedisChatMemoryRepository sang một class tên gần giống ở Session Memory khi chưa xác minh nó thực sự tồn tại trong dependency cụ thể.
+Do not swap `RedisChatMemoryRepository` for a similarly named Session Memory class without verifying that it actually exists in your specific dependency version.
 
-## 4. Điều kiện máy chủ: Redis Stack, RedisJSON và Query Engine
+## 4. Server Requirements: Redis Stack, RedisJSON, and Query Engine
 
-RedisChatMemoryRepository **không chỉ yêu cầu một Redis server cung cấp các lệnh chuỗi và hash cơ bản**. Theo tài liệu, triển khai này dùng JSON document và Redis search index, nên cần:
+`RedisChatMemoryRepository` **requires more than a Redis server offering basic string and hash commands**. According to the documentation, this implementation uses JSON documents and a Redis search index, requiring:
 
-1. **Redis Stack 7.0 trở lên** hoặc dịch vụ Redis tương thích cung cấp đủ tính năng tương đương.
-2. **RedisJSON** để lưu/truy vấn cấu trúc JSON.
-3. **Redis Query Engine / RediSearch** để tạo chỉ mục và tìm kiếm.
-4. Khả năng mạng và tài khoản cho phép kết nối, đọc/ghi dữ liệu và tạo index nếu bật tự khởi tạo.
-5. Client **Jedis** thích hợp; starter chính thức mang theo dependency tương ứng.
+1. **Redis Stack 7.0 or newer** or a compatible managed Redis service offering equivalent capabilities.
+2. **RedisJSON** to store/query JSON structures.
+3. **Redis Query Engine / RediSearch** to build indexes and execute searches.
+4. Network reachability and an account permitted to connect, read/write data, and create indexes if auto-initialization is enabled.
+5. An appropriate **Jedis** client; the official starter pulls in the matching dependency.
 
-Vì vậy, chạy image `redis:7` mặc định **không đủ bằng chứng** rằng đầy đủ RedisJSON và search index đã được bật. Với dịch vụ Redis được quản lý trên cloud, hãy xác nhận phiên bản và các tính năng thực tế thay vì suy ra chỉ từ tên dịch vụ.
+Therefore, running the default `redis:7` image is **not sufficient proof** that RedisJSON and search indexing are enabled. For cloud-managed Redis services, verify the actual version and enabled modules rather than inferring from the service name.
 
-### 4.1. Môi trường thực hành bằng Docker
+### 4.1. Local lab environment with Docker
 
-Một ví dụ local đơn giản:
+A simple local example:
 
 ~~~bash
 docker run --name spring-ai-memory-redis \
@@ -119,22 +119,22 @@ docker run --name spring-ai-memory-redis \
   -d redis/redis-stack-server:latest
 ~~~
 
-Image `latest` ở trên dùng để học thử; trong hệ thống có yêu cầu tái lập, nên **pin version hoặc digest** đã được kiểm chứng, và cấu hình volume/Redis persistence nếu cần dữ liệu tồn tại khi container bị thay thế.
+The `latest` image above is for learning; in reproducible environments, **pin a verified version or digest**, and configure a volume/Redis persistence if data must survive container replacement.
 
-Kiểm tra server và module (khi container có `redis-cli`):
+Verify the server and modules (when `redis-cli` is available in the container):
 
 ~~~bash
 docker exec spring-ai-memory-redis redis-cli PING
 docker exec spring-ai-memory-redis redis-cli MODULE LIST
 ~~~
 
-Bạn cần thấy kết quả `PONG` và xác nhận server có các tính năng **JSON** và **Search**. Tên hiển thị module có thể khác nhau giữa các bản phân phối. Nếu module thiếu, hãy thay image/dịch vụ hoặc bật tính năng tương ứng.
+You should see `PONG` and confirm the server includes **JSON** and **Search** capabilities. Displayed module names may vary across distributions. If modules are missing, switch images/services or enable the required modules.
 
-**Bảo mật:** lệnh Docker local chỉ mở cổng tại loopback của máy và chưa cấu hình password. Không dùng nguyên ví dụ này để mở Redis ra Internet hoặc chứa dữ liệu thật; hệ thống cần mạng kín, ACL, secret và TLS phù hợp.
+**Security:** the local Docker command binds only to loopback and configures no password. Do not expose this snippet directly to the Internet or store real user data; production systems require private networking, ACLs, secrets, and TLS.
 
-## 5. Thêm starter với Spring AI BOM
+## 5. Adding the Starter with the Spring AI BOM
 
-Với một dự án Spring Boot và Spring AI 2.0.x tương thích, thêm BOM và starter Redis. Ví dụ Maven:
+For a Spring Boot project with a compatible Spring AI 2.0.x line, add the BOM and the Redis starter. Maven example:
 
 ~~~xml
 <dependencyManagement>
@@ -155,7 +155,7 @@ Với một dự án Spring Boot và Spring AI 2.0.x tương thích, thêm BOM v
         <artifactId>spring-ai-starter-model-chat-memory-repository-redis</artifactId>
     </dependency>
 
-    <!-- Chỉ cần nếu ứng dụng gọi model OpenAI -->
+    <!-- Only needed if the application calls an OpenAI model -->
     <dependency>
         <groupId>org.springframework.ai</groupId>
         <artifactId>spring-ai-starter-model-openai</artifactId>
@@ -163,25 +163,25 @@ Với một dự án Spring Boot và Spring AI 2.0.x tương thích, thêm BOM v
 </dependencies>
 ~~~
 
-`spring-ai.version` là property của dự án, cần chọn phiên bản thật đã phát hành và tương thích với Spring Boot đang dùng. Nếu bạn chỉ thử nghiệm **ChatMemoryRepository** và Redis thì **không cần gọi mô hình hoặc có khóa API**, dù ứng dụng đầy đủ vẫn cần model starter phù hợp.
+`spring-ai.version` is a project property that must point to an actual released version compatible with your Spring Boot version. If you are only testing **`ChatMemoryRepository`** and Redis, you do **not need to call a model or supply an API key**, although a full app still needs an appropriate model starter.
 
-Không gắn một version ngẫu nhiên lên starter Redis trong khi BOM quản lý các thành phần khác bằng version khác. Nếu Maven báo **Could not find artifact**, hãy kiểm tra chính xác version, nơi phát hành dependency (release/milestone) và tài liệu của bản đó. Đây thường là vấn đề **version/artifact**, không phải lỗi kết nối tới Redis.
+Do not pin an arbitrary version on the Redis starter while the BOM manages other components at a different version. If Maven reports **Could not find artifact**, check the exact version, repository source (release/milestone), and that version's documentation. This is usually a **version/artifact** issue rather than a Redis connection failure.
 
-### 5.1. Xác minh dependency trước khi viết code
+### 5.1. Verifying dependencies before writing code
 
-Với một dự án Maven đã có cấu hình chạy được, có thể kiểm tra dependency:
+In a working Maven project, inspect the dependency tree:
 
 ~~~bash
 ./mvnw dependency:tree -Dincludes=org.springframework.ai
 ~~~
 
-Trong kết quả, xác nhận starter Redis và các thư viện liên quan đã được giải quyết ở cùng hệ phiên bản. Nếu đang theo tài liệu 2.0.1+, hãy lưu ý tên module auto-configuration mới có phần **repository**. Khi nâng cấp, đối chiếu **Upgrade Notes** cho chính phiên bản đó; không đọc tên class từ trang docs phiên bản mới nhất rồi mặc định dự án cũ đã có.
+In the output, confirm that the Redis starter and related libraries resolve to the same version family. If following 2.0.1+ docs, note that the new auto-configuration module name includes **repository**. When upgrading, consult the **Upgrade Notes** for that exact version; never read a class name from the latest docs page and assume an older project already has it.
 
-## 6. Cấu hình Redis repository theo phiên bản
+## 6. Configuring the Redis Repository by Version
 
-### 6.1. Spring AI 2.0.1+ thuộc dòng 2.0
+### 6.1. Spring AI 2.0.1+ in the 2.0 line
 
-Ví dụ **application.yml** với prefix mới:
+Example **application.yml** using the new prefix:
 
 ~~~yaml
 spring:
@@ -202,26 +202,26 @@ spring:
             max-messages-per-conversation: 1000
 ~~~
 
-Các giá trị ví dụ được đặt cho môi trường thực hành. **CHAT_REDIS_PASSWORD** không nên lưu bằng văn bản rõ trong Git. Ở production, dùng secret manager; kiểm tra cấu hình ACL và cơ chế TLS của dịch vụ Redis. Nếu môi trường local không bật xác thực, có thể bỏ username/password khỏi file thay vì cấu hình mật khẩu rỗng.
+Example values are configured for a lab environment. **CHAT_REDIS_PASSWORD** must never be stored in plaintext in Git. In production, use a secret manager; verify ACL rules and TLS settings on the Redis service. If local development has authentication disabled, omit username/password instead of setting empty strings.
 
-| Property dưới `spring.ai.chat.memory.repository.redis` | Công dụng | Giá trị mặc định theo tài liệu |
+| Property under `spring.ai.chat.memory.repository.redis` | Purpose | Documented default |
 |---|---|---|
-| `host` | Tên host Redis | `localhost` |
-| `port` | Cổng Redis | `6379` |
-| `username` | Tài khoản Redis ACL | Không đặt |
-| `password` | Mật khẩu Redis | Không đặt |
-| `index-name` | Tên search index chứa dữ liệu memory | `chat-memory-idx` |
-| `key-prefix` | Prefix cho các key của kho message | `chat-memory:` |
-| `time-to-live` | TTL cho các mục bộ nhớ, chẳng hạn `24h` hoặc `30d` | Không tự hết hạn |
-| `initialize-schema` | Tạo index khi ứng dụng khởi động nếu chưa có | `true` |
-| `max-conversation-ids` | Giới hạn số mã trả về khi liệt kê | `1000` |
-| `max-messages-per-conversation` | Giới hạn số message trả về khi truy xuất một conversation | `1000` |
+| `host` | Redis hostname | `localhost` |
+| `port` | Redis port | `6379` |
+| `username` | Redis ACL username | Unset |
+| `password` | Redis password | Unset |
+| `index-name` | Search index name holding memory data | `chat-memory-idx` |
+| `key-prefix` | Prefix for message store keys | `chat-memory:` |
+| `time-to-live` | TTL for memory entries, e.g. `24h` or `30d` | No automatic expiration |
+| `initialize-schema` | Create the index on startup if missing | `true` |
+| `max-conversation-ids` | Maximum number of IDs returned when listing | `1000` |
+| `max-messages-per-conversation` | Maximum messages returned when querying a conversation | `1000` |
 
-**Chú ý:** `max-messages-per-conversation` là cấu hình giới hạn kết quả truy vấn ở Redis repository; `MessageWindowChatMemory.maxMessages(...)` là chính sách cửa sổ do ChatMemory áp dụng. Cùng liên quan tới số message, nhưng **không phải cùng một property và không nhất thiết có cùng ý nghĩa**.
+**Note:** `max-messages-per-conversation` configures the query result limit in the Redis repository; `MessageWindowChatMemory.maxMessages(...)` is the window policy enforced by `ChatMemory`. Both relate to message counts, yet **they are neither the same property nor do they have the same meaning**.
 
-### 6.2. Với Spring AI 2.0.0: prefix cũ
+### 6.2. For Spring AI 2.0.0: legacy prefix
 
-Tài liệu 2.0.0 mô tả các property dưới:
+2.0.0 documentation describes these properties:
 
 ~~~yaml
 spring:
@@ -237,23 +237,23 @@ spring:
           initialize-schema: true
 ~~~
 
-Đây là ví dụ **riêng cho nhánh cấu hình cũ**. Với 2.0.1+, sử dụng prefix mới trong mục 6.1. Không giữ cả hai nhóm cấu hình song song mà không hiểu rõ cơ chế ưu tiên; bạn có thể vô tình kết nối sai server hoặc dùng nhầm TTL.
+This example is **specifically for the legacy configuration branch**. On 2.0.1+, use the new prefix from Section 6.1. Do not leave both property groups active without understanding precedence; you might accidentally connect to the wrong server or apply the wrong TTL.
 
-### 6.3. Index name và key prefix
+### 6.3. Index name and key prefix
 
-`index-name` định danh search index được Redis repository tạo hoặc sử dụng; `key-prefix` giúp giới hạn nhóm key của ứng dụng. Khi nhiều môi trường cùng một Redis instance, nên tách index/prefix cho **dev**, **staging** và **production**, đồng thời tách quyền nếu nghiệp vụ yêu cầu.
+`index-name` identifies the search index created or used by the Redis repository; `key-prefix` scopes the application's key namespace. When multiple environments share a Redis instance, separate index/prefix values for **dev**, **staging**, and **production**, and isolate permissions where required.
 
-Việc đặt prefix **không tạo ra cơ chế phân quyền người dùng**. Không cho rằng mỗi người dùng được cô lập chỉ vì conversation ID có prefix khác; điều kiện bảo vệ thật sự là kiểm tra quyền ở API/tầng dịch vụ và, khi cần, phân lập kho/ACL ở Redis.
+Setting a prefix **does not create user-level authorization**. Do not assume users are isolated merely because conversation IDs have different prefixes; real protection requires authorization checks at the API/service layer and, when needed, store/ACL isolation in Redis.
 
-### 6.4. Initialize-schema trong Redis có nghĩa gì?
+### 6.4. What does initialize-schema mean in Redis?
 
-`initialize-schema=true` trong ngữ cảnh này không phải tạo bảng SQL. Nó cho phép auto-configuration **tạo Redis search index** nếu index chưa tồn tại. Với production, nếu quá trình quản lý index được kiểm soát riêng, cân nhắc `false` và bảo đảm index đã được tạo đúng schema.
+`initialize-schema=true` here does not create SQL tables. It lets auto-configuration **create the Redis search index** if the index does not yet exist. In production, if index management is governed separately, consider `false` and ensure the index is pre-created with the right schema.
 
-Lỗi khi tạo index có thể xuất phát từ **thiếu Redis Query Engine**, thiếu quyền hoặc index cũ không tương thích; không nên sửa bằng cách tắt khởi tạo rồi bỏ qua việc kiểm chứng khả năng truy vấn.
+Index creation failures can stem from a **missing Redis Query Engine**, insufficient permissions, or an incompatible pre-existing index; do not fix them by disabling initialization and skipping query verification.
 
-## 7. Tạo ChatMemory dùng repository Redis
+## 7. Creating ChatMemory with the Redis Repository
 
-Khi starter và các property hợp lệ, Spring Boot cung cấp bean **ChatMemoryRepository** phù hợp. Ứng dụng có thể xây dựng ChatMemory qua interface, giúp code sử dụng bộ nhớ độc lập với backend.
+With a valid starter and properties, Spring Boot provides the matching **`ChatMemoryRepository`** bean. The application can construct `ChatMemory` through the interface, keeping memory usage code independent of the backend.
 
 ~~~java
 import org.springframework.ai.chat.memory.ChatMemory;
@@ -275,11 +275,11 @@ public class MemoryConfiguration {
 }
 ~~~
 
-Đoạn ví dụ không tự tạo `InMemoryChatMemoryRepository`. Nếu mã cũ đã khai báo một bean repository RAM và starter Redis cũng tạo bean, cần xử lý trường hợp nhiều bean hoặc loại bỏ bean không cần thiết. Xác nhận repository đang được tiêm là **RedisChatMemoryRepository** nếu mục tiêu là lưu vào Redis.
+This snippet does not manually instantiate `InMemoryChatMemoryRepository`. If legacy code declared an in-memory repository bean and the Redis starter also creates one, resolve the duplicate beans or remove the unneeded bean. Verify that the injected repository is actually **`RedisChatMemoryRepository`** when intending to persist to Redis.
 
-Trong một số cấu hình Spring AI, ChatMemory có thể được auto-configure khi có repository phù hợp. Ví dụ trên minh họa cách **chủ động đặt kích thước cửa sổ**. Không khai báo trùng ChatMemory bean không cần thiết trong cấu hình của dự án.
+In some Spring AI configurations, `ChatMemory` can be auto-configured when a repository is present. The example above shows how to **explicitly set the window size**. Avoid declaring redundant duplicate `ChatMemory` beans in your project configuration.
 
-### 7.1. Nối ChatClient qua Advisor
+### 7.1. Connecting ChatClient via an Advisor
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -303,11 +303,11 @@ public class ChatClientConfiguration {
 }
 ~~~
 
-Với một request đã được xác thực, truyền `conversationId` vào Advisor:
+On an authenticated request, pass `conversationId` to the Advisor:
 
 ~~~java
 String answer = chatClient.prompt()
-        .user("Giải thích RedisChatMemoryRepository.")
+        .user("Explain RedisChatMemoryRepository.")
         .advisors(a -> a.param(
                 ChatMemory.CONVERSATION_ID,
                 conversationId
@@ -316,13 +316,13 @@ String answer = chatClient.prompt()
         .content();
 ~~~
 
-Mọi lời gọi dùng memory advisor phải gắn conversation ID hợp lệ. Ví dụ đang sử dụng API ChatMemory cũ; ở phiên bản đã chuyển sang Session Memory, tên API và cách cấu hình Advisor cần thay theo hướng dẫn migration.
+Every call using the memory advisor must attach a valid conversation ID. This example uses the legacy `ChatMemory` API; on versions migrated to Session Memory, API names and Advisor wiring must follow the migration guide.
 
-**Một nguyên tắc khi tích hợp:** nếu Advisor đã ghi lịch sử của lượt hiện tại, không đồng thời gọi `memory.add(...)` để lưu lặp lại cùng thông điệp mà không có cơ chế chống trùng. Ngoài ra, không mặc định rằng tool request/tool response ở giữa một lượt luôn được ghi: hành vi phụ thuộc phiên bản Spring AI và vị trí Advisor so với chu trình gọi công cụ.
+**Integration rule:** once the Advisor records the current turn's history, do not also call `memory.add(...)` to double-write the same messages without deduplication. Also, do not assume intermediate tool requests/responses within a turn are always saved: behavior depends on the Spring AI version and the Advisor's ordering relative to the tool-calling loop.
 
-## 8. Kiểm chứng RedisChatMemoryRepository độc lập với ChatModel
+## 8. Verifying RedisChatMemoryRepository Independently of ChatModel
 
-Để xác định Redis đã lưu được message, bạn **không cần gửi yêu cầu tới một mô hình thật**. Dùng đúng bean ChatMemory và repository, sau đó thực hiện các phép ghi/đọc. Với Spring Boot, có thể định nghĩa một service nội bộ:
+To verify Redis is storing messages, you **do not need to send requests to a real model**. Use the `ChatMemory` and repository beans directly and perform read/write operations. With Spring Boot, you can define an internal probe service:
 
 ~~~java
 import java.util.List;
@@ -348,9 +348,9 @@ public class RedisMemoryProbe {
 
     public void writeSample() {
         memory.add("redis-lab-01", List.of(
-                new UserMessage("Tôi đang học Spring AI."),
+                new UserMessage("I am learning Spring AI."),
                 new AssistantMessage(
-                        "Bạn có thể dùng ChatMemory để lưu ngữ cảnh.")
+                        "You can use ChatMemory to store context.")
         ));
     }
 
@@ -368,51 +368,51 @@ public class RedisMemoryProbe {
 }
 ~~~
 
-Để kiểm chứng, hãy **gọi writeSample() đúng một lần trong môi trường test**, rồi gọi `messageCount()` và `conversationIds()`. Với một Redis repository đang hoạt động và chưa hết TTL, lịch sử của `redis-lab-01` sẽ có hai message; danh sách ID phải chứa `redis-lab-01`, với điều kiện số lượng kết quả chưa bị giới hạn khiến ID đó nằm ngoài tập trả về.
+To verify, **invoke `writeSample()` exactly once in a test environment**, then check `messageCount()` and `conversationIds()`. With an active Redis repository and an unexpired TTL, `redis-lab-01` history will contain two messages; the ID list should include `redis-lab-01`, provided the result count hasn't exceeded the query limit and pushed that ID out of the returned set.
 
-Không đưa `writeSample()` vào một startup hook chạy lặp lại trong phép thử tồn tại qua restart. Nếu tự ghi mẫu sau mỗi lần khởi động, bạn không thể biết dữ liệu đang đọc là dữ liệu cũ hay vừa tạo.
+Do not place `writeSample()` in a recurring startup hook during a restart-persistence test. If sample data is re-written on every boot, you cannot tell whether you are reading old data or newly created data.
 
-### 8.1. Kịch bản kiểm tra qua hai tiến trình
+### 8.1. Cross-process verification scenario
 
-1. Khởi động Redis Stack cùng index, prefix và thông tin truy cập đã chọn.
-2. Khởi động instance **A** của ứng dụng, gọi `writeSample()`, rồi xác nhận `messageCount() == 2`.
-3. Dừng **A**; giữ nguyên Redis server và dữ liệu.
-4. Khởi động instance **B** với cùng Redis host, index, prefix và cấu hình; **chỉ gọi `messageCount()`**, không ghi mẫu.
-5. Xác nhận lịch sử còn hai message trong khoảng thời gian chưa hết TTL.
-6. Gọi `removeSample()` rồi kiểm tra ID/message của cuộc hội thoại đã được xóa khỏi kho đang dùng.
+1. Start Redis Stack with your chosen index, prefix, and credentials.
+2. Start application instance **A**, call `writeSample()`, and confirm `messageCount() == 2`.
+3. Stop **A**; keep the Redis server and data running.
+4. Start application instance **B** with the same Redis host, index, prefix, and configuration; **only call `messageCount()`**, without writing sample data.
+5. Confirm history still holds two messages while within the TTL window.
+6. Call `removeSample()` and confirm the conversation ID and messages are removed from the active store.
 
-Kịch bản trên chứng minh **dữ liệu dùng chung giữa các tiến trình ứng dụng** khi Redis vẫn đang chạy. Muốn kiểm chứng **bền vững qua restart chính Redis**, phải kiểm tra thêm cơ chế snapshot/AOF, volume hoặc cấu hình durability thực tế của Redis.
+This scenario proves **shared data across application processes** while Redis stays running. To verify **durability across restarts of Redis itself**, also verify RDB/AOF snapshots, volumes, and Redis's actual persistence configuration.
 
-### 8.2. Phép thử TTL
+### 8.2. TTL test
 
-Tại môi trường test, cấu hình TTL ngắn (ví dụ `30s` nếu backend hỗ trợ giá trị Duration đó), lưu một cuộc hội thoại mới, xác nhận đọc được ngay rồi thử đọc lại sau khi quá thời hạn. Tùy thời điểm lưu và quy tắc hết hạn theo key, một phần message có thể hết hạn trước phần khác. Không nên dùng phép thử này để đảm bảo một cuộc hội thoại được xóa nguyên tử như một đơn vị.
+In a test environment, configure a short TTL (e.g. `30s` if the backend supports that `Duration`), save a new conversation, confirm immediate readability, and read again after expiration. Depending on write timing and per-key expiration rules, some messages may expire before others. Do not rely on this test to assume an entire conversation expires atomically as a single unit.
 
-**TTL không thay thế chính sách xóa dữ liệu có kiểm soát.** Nếu có yêu cầu xóa toàn bộ dữ liệu của người dùng, cần xem xét cả bản sao lưu, log, transcript và dữ liệu Vector Store ngoài Redis.
+**TTL does not replace controlled data deletion policies.** If a user requests full deletion of their data, also account for backups, logs, transcripts, and Vector Store data outside Redis.
 
-## 9. Truy vấn nâng cao bằng AdvancedRedisChatMemoryRepository
+## 9. Advanced Queries with AdvancedRedisChatMemoryRepository
 
-Ngoài các thao tác cơ bản của ChatMemoryRepository, Spring AI 2.0 mô tả **AdvancedRedisChatMemoryRepository**. Interface này phục vụ tìm kiếm theo loại message, nội dung, thời gian và metadata dựa trên search index của Redis.
+Beyond basic `ChatMemoryRepository` operations, Spring AI 2.0 describes **`AdvancedRedisChatMemoryRepository`**. This interface supports searching by message type, content, time, and metadata using Redis's search index.
 
-Ví dụ API ở mức ý tưởng (phải có đúng kiểu import từ phiên bản đang dùng):
+Conceptual API example (requires exact imports from your active version):
 
 ~~~java
 AdvancedRedisChatMemoryRepository advancedRepo =
         (AdvancedRedisChatMemoryRepository) repository;
 
-// Tìm thông điệp có nội dung liên quan đến Spring AI.
+// Find messages containing content related to Spring AI.
 List<MessageWithConversation> results =
         advancedRepo.findByContent("Spring AI", 50);
 
-// Tìm thông điệp của người dùng trong phạm vi mà repository quản lý.
+// Find user messages within the scope managed by the repository.
 List<MessageWithConversation> userMessages =
         advancedRepo.findByType(MessageType.USER, 100);
 ~~~
 
-**Không ép kiểu một ChatMemoryRepository bất kỳ sang AdvancedRedisChatMemoryRepository**: nếu bean thực tế là JDBC hoặc RAM, phép ép kiểu sẽ thất bại. Chỉ dùng tính năng nâng cao khi đã xác nhận implementation thực tế hỗ trợ interface này. Kết quả của các phương thức trên có thể đi qua **nhiều conversation**, nên việc cung cấp ra API cần lọc theo quyền sở hữu/tenant trước khi trả dữ liệu.
+**Do not blindly cast an arbitrary `ChatMemoryRepository` to `AdvancedRedisChatMemoryRepository`**: if the actual bean is JDBC or in-memory, the cast will fail. Use advanced features only when you have confirmed the active implementation supports this interface. Because results from these methods can span **multiple conversations**, any API exposing them must filter by ownership/tenant before returning data.
 
-### 9.1. Index metadata
+### 9.1. Metadata indexing
 
-Một cấu hình theo prefix 2.0.1+:
+A 2.0.1+ prefixed configuration:
 
 ~~~yaml
 spring:
@@ -430,130 +430,130 @@ spring:
                 type: numeric
 ~~~
 
-Các kiểu index metadata được tài liệu mô tả gồm **tag**, **text** và **numeric**. Đây là cấu hình index của Redis repository; không phải tự động tạo ra cơ chế xác thực hoặc một hệ thống Vector Store.
+Documented metadata index types include **tag**, **text**, and **numeric**. This is an index configuration for the Redis repository; it does not automatically create authentication or a Vector Store.
 
-**Tìm kiếm theo nội dung với Redis Query Engine khác truy xuất embedding bằng Vector Store.** Một truy vấn full-text chủ yếu dựa trên từ và index; tìm kiếm ngữ nghĩa thường đòi hỏi embedding và cơ chế similarity search. Không coi `findByContent` là tương đương một vector similarity search.
+**Content search via Redis Query Engine differs from embedding retrieval via a Vector Store.** Full-text queries primarily match words and indexes; semantic search generally requires embeddings and similarity scoring. Do not equate `findByContent` with vector similarity search.
 
-## 10. TTL, message window và giới hạn truy vấn là ba khái niệm khác nhau
+## 10. TTL, Message Window, and Query Limits Are Three Distinct Concepts
 
-| Cơ chế | Nơi áp dụng | Ví dụ | Tác động |
+| Mechanism | Where applied | Example | Effect |
 |---|---|---|---|
-| **TTL** | Redis repository / các entry lưu trữ | `time-to-live: 24h` | Entry có thể bị Redis loại khi hết hạn |
-| **Message window** | `MessageWindowChatMemory` | `maxMessages(12)` | Giữ lịch sử hội thoại gần theo số message |
-| **Giới hạn đọc** | Redis repository | `max-messages-per-conversation: 1000` | Giới hạn số message có thể trả về qua truy vấn |
-| **Giới hạn liệt kê ID** | Redis repository | `max-conversation-ids: 1000` | Giới hạn số mã có thể trả về khi liệt kê |
-| **Giới hạn token** | Chính sách prompt/model ngoài repo | Đo token input trước khi gửi | Kiểm soát khả năng phù hợp context window và chi phí suy luận |
+| **TTL** | Redis repository / stored entries | `time-to-live: 24h` | Entries may be evicted by Redis upon expiration |
+| **Message window** | `MessageWindowChatMemory` | `maxMessages(12)` | Keeps recent conversation history by message count |
+| **Read limit** | Redis repository | `max-messages-per-conversation: 1000` | Caps how many messages a query can return |
+| **ID listing limit** | Redis repository | `max-conversation-ids: 1000` | Caps how many IDs can be returned when listing |
+| **Token limit** | Prompt/model policy outside repo | Measure input tokens before sending | Controls context-window fit and inference cost |
 
-Giả sử `maxMessages=12` và `time-to-live=24h`, bạn có thể mất message vì **cửa sổ loại thông điệp cũ** hoặc vì **Redis hết TTL**. Hai cơ chế độc lập; một thông điệp vẫn thuộc 12 message gần nhất nhưng đã hết TTL thì không thể kỳ vọng được phục hồi từ Redis. Ngược lại, TTL dài không có nghĩa lịch sử vượt `maxMessages` vẫn còn trong bộ nhớ hoạt động.
+Suppose `maxMessages=12` and `time-to-live=24h`: you can lose messages either because the **window drops older messages** or because **Redis TTL expires**. The two mechanisms are independent; a message still within the last 12 messages whose TTL has expired cannot be recovered from Redis. Conversely, a long TTL does not keep messages beyond `maxMessages` in active memory.
 
-Nếu ứng dụng cần **transcript đầy đủ, lâu dài và có thể xuất cho người dùng**, hãy tạo kho lịch sử nghiệp vụ/audit riêng. RedisChatMemoryRepository vốn hướng đến **ngữ cảnh cho mô hình**, không phải cam kết lưu mọi thông điệp vĩnh viễn.
+If the application needs **full, long-term, exportable user transcripts**, create a dedicated business/audit history store. `RedisChatMemoryRepository` is meant for **model context**, not a guarantee of storing every message permanently.
 
-## 11. Quyền riêng tư, tính nhất quán và vận hành
+## 11. Privacy, Consistency, and Operations
 
-### 11.1. Phân quyền theo conversation ID
+### 11.1. Authorization by conversation ID
 
-`conversationId` chỉ là khóa truy xuất. Khi nhận ID từ một HTTP request, ứng dụng phải xác thực và kiểm tra cuộc hội thoại thuộc user/tenant hiện tại **trước khi** gọi `memory.get(id)`, `memory.add(id,...)` hoặc `memory.clear(id)`.
+`conversationId` is just a lookup key. When receiving an ID from an HTTP request, the application must authenticate and verify the conversation belongs to the current user/tenant **before** calling `memory.get(id)`, `memory.add(id,...)`, or `memory.clear(id)`.
 
-Không cung cấp trực tiếp `findConversationIds()` hoặc các phép `findByContent` toàn cục cho người dùng thông thường. Chúng có thể trả dữ liệu thuộc nhiều người. Nếu cần màn hình “Hội thoại của tôi”, hãy dùng danh mục conversation có `owner_user_id`, `tenant_id`, `updated_at`, sắp xếp và phân trang tại tầng ứng dụng.
+Never expose `findConversationIds()` or global `findByContent` queries directly to regular users. They can return data belonging to other users. If you need a "My Conversations" screen, maintain a conversation catalog with `owner_user_id`, `tenant_id`, and `updated_at`, sorted and paginated at the application layer.
 
-### 11.2. Bảo vệ Redis và dữ liệu hội thoại
+### 11.2. Protecting Redis and conversation data
 
-Các biện pháp vận hành cần xem xét gồm:
+Operational safeguards to apply:
 
-- Đặt Redis trong mạng riêng, cấu hình ACL với quyền tối thiểu và TLS khi phù hợp.
-- Đọc password từ secret manager; không lưu trong Git, không in vào log và không trả qua exception response.
-- Dùng prefix/index rõ ràng theo môi trường; giới hạn quyền tạo/xóa index.
-- Có chính sách TTL, retention, backup, khôi phục và xóa dữ liệu theo yêu cầu.
-- Kiểm soát nội dung nhạy cảm trong message và truy vấn nâng cao, nhất là log và kết quả tìm kiếm.
-- Giám sát memory usage, eviction, kết nối, index, độ trễ và số message để dự báo chi phí hạ tầng.
+- Place Redis in a private network, configure least-privilege ACLs, and enable TLS where appropriate.
+- Read passwords from a secret manager; never store them in Git, print them in logs, or leak them in exception responses.
+- Use distinct prefixes/indexes per environment; restrict index creation/deletion privileges.
+- Maintain explicit TTL, retention, backup, recovery, and on-demand deletion policies.
+- Control sensitive content inside messages and advanced queries, especially in logs and search outputs.
+- Monitor memory usage, evictions, connections, indexes, latency, and message counts to forecast infrastructure costs.
 
-### 11.3. Redis dùng chung không tự giải quyết race condition
+### 11.3. Shared Redis does not automatically solve race conditions
 
-Hai request đồng thời cùng conversation ID có thể cùng đọc lịch sử cũ rồi cùng ghi cập nhật. Nếu luồng thêm message là chuỗi **đọc → ghép → ghi**, có thể xuất hiện mất cập nhật hoặc đảo thứ tự tùy implementation. Ứng dụng có yêu cầu mạnh về tính nhất quán cần kiểm thử thực tế với cùng repository/version và cân nhắc điều phối tuần tự theo conversation ID, idempotency cho retry hoặc chiến lược đồng bộ thích hợp.
+Two concurrent requests for the same conversation ID can read the same stale history and both write updates. If the message-append flow performs **read → merge → write**, lost updates or out-of-order writes can occur depending on the implementation. Applications with strict consistency requirements must test under real concurrency with their exact repository/version and consider per-conversation serialization, idempotency keys for retries, or suitable synchronization strategies.
 
-Nếu dùng tool call, streaming hoặc tương tác nhiều bước, cần kiểm tra xem repository lưu loại message nào và Advisor thực sự quan sát những message nào. Trong các phiên bản mới hơn, **vị trí Memory Advisor so với ToolCallingAdvisor** có thể quyết định chỉ lưu cặp USER–ASSISTANT cuối hay lưu thêm các message trung gian.
+When using tool calls, streaming, or multi-step interactions, verify which message types the repository persists and which messages the Advisor actually observes. In newer versions, **the Memory Advisor's order relative to `ToolCallingAdvisor`** can determine whether only the final USER–ASSISTANT pair is stored or intermediate messages are recorded as well.
 
-## 12. Lỗi thường gặp và cách phân biệt nguyên nhân
+## 12. Common Errors and Root-Cause Isolation
 
-| Dấu hiệu | Nguyên nhân khả dĩ | Cách kiểm tra |
+| Symptom | Possible cause | What to check |
 |---|---|---|
-| Maven không tìm thấy starter Redis | Spring AI version không có artifact hoặc repository phụ thuộc không phù hợp | Kiểm tra BOM/version và docs đúng bản |
-| Không tìm được `RedisChatMemoryRepository` khi compile | API chưa có trong dependency thực tế, package/version không tương thích | Xem dependency tree thay vì sao chép import từ docs phiên bản khác |
-| Đã khai báo property nhưng không có tác dụng | Dùng prefix 2.0.0 trong 2.0.1+ hoặc ngược lại | Xác nhận bản chính xác và prefix được hỗ trợ |
-| `unknown command JSON.SET` hoặc không tạo được index | Redis không có RedisJSON hoặc Redis Query Engine | Kiểm tra Redis Stack 7+, MODULE LIST, quyền tạo index |
-| Kết nối bị từ chối | Sai host/port, server chưa chạy, mạng/container sai địa chỉ | Kiểm tra Redis từ nơi ứng dụng chạy |
-| Authentication/ACL error | Sai username/password hoặc thiếu quyền | Kiểm tra secret và ACL, không in mật khẩu |
-| Bộ nhớ vẫn biến mất giữa các request | Đang dùng InMemoryChatMemoryRepository hoặc nhiều bean khác nhau | Kiểm tra bean được tiêm và starter |
-| Dữ liệu biến mất sau một thời gian | TTL hết hạn, window eviction, key bị xóa hoặc chính sách Redis eviction | Kiểm tra TTL, maxMessages, server metrics |
-| Dữ liệu mất khi Redis restart | Chưa bật persistence, dùng container không có volume hoặc dữ liệu chưa kịp ghi bền | Kiểm tra RDB/AOF/volume và chính sách durability |
-| `findConversationIds` thiếu ID | Giới hạn `max-conversation-ids`, TTL hoặc index không phù hợp | Kiểm tra giới hạn kết quả và index |
-| Hội thoại lẫn giữa người dùng | Tái sử dụng ID hoặc thiếu kiểm tra owner/tenant | Ràng buộc ID với danh tính trên server |
-| Có cảnh báo deprecated ở 2.1 | API đang đi vào giai đoạn chuyển đổi sang Session Memory | Lập kế hoạch migration theo Upgrade Notes |
+| Maven cannot find Redis starter | Spring AI version lacks the artifact or wrong repo/BOM | Check BOM/version and exact-version docs |
+| Cannot find `RedisChatMemoryRepository` at compile time | API not in actual dependency, incompatible package/version | Inspect dependency tree instead of copying imports from other doc versions |
+| Properties declared but have no effect | Using 2.0.0 prefix in 2.0.1+ or vice versa | Confirm exact version and supported prefix |
+| `unknown command JSON.SET` or index creation fails | Redis lacks RedisJSON or Redis Query Engine | Check Redis Stack 7+, `MODULE LIST`, index permissions |
+| Connection refused | Wrong host/port, server not running, wrong network/container address | Check Redis reachability from the app host |
+| Authentication/ACL error | Wrong username/password or insufficient permissions | Verify secrets and ACLs without printing passwords |
+| Memory still disappears between requests | Using `InMemoryChatMemoryRepository` or competing beans | Inspect injected bean and starter |
+| Data disappears after some time | TTL expired, window eviction, deleted key, or Redis eviction policy | Check TTL, `maxMessages`, server metrics |
+| Data lost when Redis restarts | Persistence disabled, container lacks volume, or data not flushed | Check RDB/AOF/volumes and durability settings |
+| `findConversationIds` misses IDs | `max-conversation-ids` limit, TTL, or mismatched index | Check result limits and index |
+| Conversations mixed across users | Reused IDs or missing owner/tenant verification | Bind IDs to server-verified identity |
+| Deprecation warnings in 2.1 | API entering transition to Session Memory | Plan migration using Upgrade Notes |
 
-**Thứ tự chẩn đoán đề xuất:** phiên bản Spring AI → starter/classpath → prefix cấu hình → Redis Stack/module → xác thực và mạng → bean thực tế → index/key prefix → TTL và cửa sổ → phân quyền conversation ID.
+**Recommended diagnostic order:** Spring AI version → starter/classpath → configuration prefix → Redis Stack/modules → authentication & network → actual injected bean → index/key prefix → TTL & window → conversation ID authorization.
 
-## 13. Bài thực hành
+## 13. Hands-On Exercises
 
-### Bài 1 — Xác định phiên bản
+### Exercise 1 — Identify the version
 
-Cho ba dự án: **Spring AI 1.0.x**, **2.0.0** và **2.0.1**. Hãy quyết định dự án nào có thể dựa vào tài liệu tích hợp Redis chính thức; liệt kê tên starter và prefix cấu hình phải kiểm tra.
+Given three projects: **Spring AI 1.0.x**, **2.0.0**, and **2.0.1**. Decide which projects can rely on official Redis integration docs; list the starter name and configuration prefix to check for each.
 
-**Tiêu chí đạt:** không áp dụng cứng ví dụ 2.0 cho dự án 1.0; phân biệt prefix **spring.ai.chat.memory.redis** với **spring.ai.chat.memory.repository.redis**.
+**Success criteria:** do not blindly apply 2.0 examples to a 1.0 project; distinguish **`spring.ai.chat.memory.redis`** from **`spring.ai.chat.memory.repository.redis`**.
 
-### Bài 2 — Khởi động Redis Stack
+### Exercise 2 — Start Redis Stack
 
-Chạy Redis Stack local trong môi trường học, dùng `redis-cli PING` và `MODULE LIST` để xác nhận các module JSON và Search. Thử giải thích vì sao chỉ chạy một Redis server thiếu các module này là chưa đủ.
+Run Redis Stack locally in your learning environment, using `redis-cli PING` and `MODULE LIST` to confirm the JSON and Search modules. Explain why running a plain Redis server without these modules is insufficient.
 
-**Tiêu chí đạt:** nêu được yêu cầu Redis Stack 7.0+, RedisJSON và Redis Query Engine.
+**Success criteria:** state the requirements for Redis Stack 7.0+, RedisJSON, and Redis Query Engine.
 
-### Bài 3 — Thử nghiệm repository
+### Exercise 3 — Test the repository
 
-Thêm starter Redis phù hợp, cấu hình index/prefix/TTL, tạo MessageWindowChatMemory từ ChatMemoryRepository. Ghi hai cặp USER–ASSISTANT vào `lab-redis-a`, một cặp vào `lab-redis-b`; đọc lại và liệt kê ID.
+Add the matching Redis starter, configure index/prefix/TTL, and build `MessageWindowChatMemory` from `ChatMemoryRepository`. Write two USER–ASSISTANT pairs to `lab-redis-a` and one pair to `lab-redis-b`; read them back and list IDs.
 
-**Tiêu chí đạt:** các ID độc lập, message được lưu ở đúng repository; `maxMessages` chỉ giới hạn cửa sổ của từng hội thoại.
+**Success criteria:** IDs stay isolated, messages persist in the right repository; `maxMessages` bounds only each conversation's window.
 
-### Bài 4 — Phân biệt TTL và window
+### Exercise 4 — Distinguish TTL from window
 
-Chọn `maxMessages=4`, `time-to-live=24h`. Thêm lần lượt sáu message USER/ASSISTANT vào cùng ID và dự đoán các message nào ra khỏi cửa sổ. Sau đó thử cấu hình TTL ngắn trong database test để quan sát mục lưu trữ hết hạn.
+Choose `maxMessages=4` and `time-to-live=24h`. Sequentially add six USER/ASSISTANT messages to the same ID and predict which messages fall out of the window. Then configure a short TTL in a test database to observe stored entries expiring.
 
-**Tiêu chí đạt:** giải thích được hai cơ chế độc lập và không nhầm với giới hạn token.
+**Success criteria:** explain both independent mechanisms and avoid confusing them with token limits.
 
-### Bài 5 — Xử lý tính nhất quán
+### Exercise 5 — Handle consistency
 
-Mô phỏng hai request vào cùng conversation ID cùng lúc. Xác định điểm có nguy cơ đọc cùng lịch sử cũ, ghi trùng hoặc mất cập nhật. Đề xuất một cách điều phối, đo độ trễ và mô tả phương án retry.
+Simulate two concurrent requests arriving for the same conversation ID. Identify where reading stale history, duplicate writes, or lost updates can happen. Propose a coordination approach, measure latency, and describe a retry strategy.
 
-**Tiêu chí đạt:** nêu được ít nhất một bất biến về thứ tự message và một biện pháp chống ghi trùng.
+**Success criteria:** state at least one invariant for message ordering and one safeguard against duplicate writes.
 
-### Bài 6 — Lập kế hoạch nâng cấp
+### Exercise 6 — Plan an upgrade
 
-Một hệ thống hiện dùng RedisChatMemoryRepository trên Spring AI 2.0.x cần chuyển sang dòng 2.1 và dự kiến 3.0. Hãy lập danh sách API deprecated, xác định trạng thái Redis Session Store trong tài liệu phiên bản đích, và xây kế hoạch bảo toàn dữ liệu khi đổi kiến trúc.
+A system currently running `RedisChatMemoryRepository` on Spring AI 2.0.x needs to move to 2.1 and eventually 3.0. List the deprecated APIs, verify the status of Redis Session Store in the target version's docs, and outline a plan to preserve data across the architecture change.
 
-**Tiêu chí đạt:** phân biệt API đang được bảo trì với API dự kiến bị loại, không mặc định có sẵn Redis Session Store khi chưa xác minh.
+**Success criteria:** distinguish actively maintained APIs from APIs slated for removal, and do not assume a Redis Session Store exists without verifying.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-1. RedisChatMemoryRepository thực hiện trách nhiệm gì khác ChatMemory?
-2. Vì sao `redis:7` không chắc đáp ứng yêu cầu của repository này?
-3. Spring AI 2.0.1 thay đổi tên module auto-configuration và prefix như thế nào?
-4. Tên starter Redis khác tên module auto-configuration ở điểm nào?
-5. Deprecated từ 2.1 có ý nghĩa gì với dự án mới?
-6. Redis Session Store có thể được mặc định coi là đã có trong mọi bản 2.1 không?
-7. `time-to-live`, `maxMessages` và `max-messages-per-conversation` điều khiển những việc gì khác nhau?
-8. `initialize-schema` ở Redis tạo ra loại cấu trúc dữ liệu nào?
-9. Vì sao `findByContent` không đồng nghĩa với semantic search qua Vector Store?
-10. Dùng chung Redis giữa nhiều instance đã đủ để bảo đảm thứ tự và không mất cập nhật chưa?
-11. Khi một người dùng đoán được conversation ID của người khác, ứng dụng phải chặn ở đâu?
-12. Muốn giữ toàn bộ transcript, vì sao không nên chỉ dựa vào RedisChatMemoryRepository với TTL?
+1. What responsibility does `RedisChatMemoryRepository` fulfill compared to `ChatMemory`?
+2. Why is `redis:7` unlikely to meet this repository's requirements?
+3. How did Spring AI 2.0.1 change the auto-configuration module name and configuration prefix?
+4. How does the Redis starter name differ from the auto-configuration module name?
+5. What does deprecation in 2.1 mean for new projects?
+6. Can a Redis Session Store be assumed available in every 2.1 release?
+7. What different aspects do `time-to-live`, `maxMessages`, and `max-messages-per-conversation` control?
+8. What data structure does `initialize-schema` create in Redis?
+9. Why is `findByContent` not equivalent to semantic search via a Vector Store?
+10. Is sharing Redis across multiple instances sufficient to guarantee message ordering and prevent lost updates?
+11. If a user guesses another user's conversation ID, where must the application block access?
+12. If you need full transcripts, why shouldn't you rely solely on `RedisChatMemoryRepository` with TTL?
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-**RedisChatMemoryRepository** là backend lưu message hội thoại vào **Redis Stack**, dùng cùng **ChatMemory** và **Advisor** khi ứng dụng gọi ChatClient. Để thiết lập đúng, cần đồng thời thỏa mãn **Spring AI version có hỗ trợ class/starter**, **Redis Stack 7.0+ với RedisJSON và Redis Query Engine**, **prefix cấu hình đúng bản**, bean repository chính xác, index/key prefix và chính sách TTL phù hợp.
+**`RedisChatMemoryRepository`** is a backend that stores conversation messages in **Redis Stack**, used alongside **`ChatMemory`** and **`Advisor`**s when an application calls `ChatClient`. Setting it up properly requires satisfying all of: a **Spring AI version supporting the class/starter**, **Redis Stack 7.0+ with RedisJSON and Redis Query Engine**, the **version-appropriate configuration prefix**, the right repository bean, and properly tuned index/key prefix and TTL policies.
 
-Khi học và bảo trì dự án, hãy nhớ mốc **2.0.1 đổi prefix** và mốc **2.1.0 đánh dấu deprecated** đối với API ChatMemory/Redis repository. Chọn chiến lược dựa trên phiên bản đích và kế hoạch chuyển sang Session Memory. Redis có thể giảm độ trễ và chia sẻ bộ nhớ giữa nhiều instance, nhưng không tự giải quyết phân quyền theo user/tenant, bảo toàn toàn bộ transcript, độ bền qua mọi sự cố, chi phí token hay race condition của một lượt hội thoại.
+When learning and maintaining projects, remember the **2.0.1 prefix change** and the **2.1.0 deprecation** of `ChatMemory`/Redis repository APIs. Base your strategy on the target version and the migration path to Session Memory. Redis reduces latency and shares memory across instances, but it does not automatically solve user/tenant authorization, full transcript retention, durability across all failures, token costs, or per-turn race conditions.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring AI 2.0 Reference — Chat Memory](https://docs.spring.io/spring-ai/reference/2.0/api/chat-memory.html): RedisChatMemoryRepository, starter, Redis Stack và prefix cấu hình ở 2.0.0.
-- [Spring AI Reference — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): các tùy chọn Redis repository, TTL, index, API truy vấn và cảnh báo deprecation ở tài liệu hiện hành.
-- [Spring AI Reference — Upgrade Notes](https://docs.spring.io/spring-ai/reference/upgrade-notes.html): thay đổi module/prefix trong 2.0.1 và chuyển đổi từ ChatMemory sang Session Memory.
-- [Spring AI Reference — Chat Client / Memory](https://docs.spring.io/spring-ai/reference/api/chatclient.html): cách đưa bộ nhớ vào ChatClient và lưu ý khi dùng Advisor.
+- [Spring AI 2.0 Reference — Chat Memory](https://docs.spring.io/spring-ai/reference/2.0/api/chat-memory.html): `RedisChatMemoryRepository`, starter, Redis Stack, and 2.0.0 configuration prefix.
+- [Spring AI Reference — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): Redis repository options, TTL, indexing, query APIs, and deprecation notices in current docs.
+- [Spring AI Reference — Upgrade Notes](https://docs.spring.io/spring-ai/reference/upgrade-notes.html): module/prefix changes in 2.0.1 and migration from `ChatMemory` to Session Memory.
+- [Spring AI Reference — Chat Client / Memory](https://docs.spring.io/spring-ai/reference/api/chatclient.html): integrating memory into `ChatClient` and Advisor notes.

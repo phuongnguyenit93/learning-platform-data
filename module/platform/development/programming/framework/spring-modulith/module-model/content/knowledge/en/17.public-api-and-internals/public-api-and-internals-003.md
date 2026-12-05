@@ -1,12 +1,12 @@
-# Reference tới class internal bị báo vi phạm
+# References to Internal Classes Are Reported as Violations
 
-Trong một modular monolith, module có thể chứa nhiều class `public` để các package khác nhau bên trong cùng module sử dụng. Nhưng `public` của Java chỉ quyết định khả năng truy cập ở cấp ngôn ngữ; nó không có nghĩa class đó đã trở thành API mà module khác được phép phụ thuộc.
+In a modular monolith, a module may contain many `public` classes so that different packages within the same module can use them. However, Java's `public` modifier only determines accessibility at the language level; it does not mean the class has become an API that other modules are allowed to depend on.
 
-Với application module đóng mặc định của Spring Modulith, package gốc là API mặc định. Các package con không được công bố là Named Interface được xem là phần triển khai nội bộ. Vì vậy, một module khác có thể biên dịch thành công khi import class `public` từ package `internal`, nhưng `ApplicationModules.verify()` vẫn báo vi phạm kiến trúc.
+With Spring Modulith's default closed application modules, the root package is the default API. Subpackages not exposed as a Named Interface are treated as internal implementation. Consequently, another module can compile successfully when importing a `public` class from an `internal` package, yet `ApplicationModules.verify()` still reports an architectural violation.
 
-## 1. `public` không đồng nghĩa với public API của module
+## 1. `public` Does Not Mean Module Public API
 
-Giả sử ứng dụng có hai module `order` và `shipping`:
+Suppose the application has two modules, `order` and `shipping`:
 
 ```text
 com.acme.shop
@@ -20,23 +20,23 @@ com.acme.shop
     └── ShippingService.java
 ```
 
-`OrderManagement` nằm trong package gốc `com.acme.shop.order`, nên thuộc API mặc định của module `order`. `OrderRepository` và `OrderService` nằm trong package con `order.internal`; chúng là chi tiết triển khai của module.
+`OrderManagement` resides in the root package `com.acme.shop.order`, so it belongs to the default API of the `order` module. `OrderRepository` and `OrderService` reside in the subpackage `order.internal`; they are implementation details of the module.
 
-Một class trong package con có thể cần modifier `public` để class ở package khác nhưng vẫn thuộc cùng module sử dụng nó. Java không xem package con là cùng package với package cha. Do đó, package-private trong `com.acme.shop.order` không tự mở rộng sang `com.acme.shop.order.internal`.
+A class in a subpackage may need the `public` modifier so that a class in another package belonging to the same module can use it. Java does not treat a subpackage as the same package as its parent package. Therefore, package-private members in `com.acme.shop.order` do not automatically extend to `com.acme.shop.order.internal`.
 
 ```java
 package com.acme.shop.order.internal;
 
 public class OrderRepository {
-    // Chi tiết truy cập dữ liệu của module order.
+    // Data access details of the order module.
 }
 ```
 
-Modifier `public` cho phép code Java bên ngoài package `order.internal` tham chiếu class này. Tuy nhiên, trong module model của Spring Modulith, package `order.internal` vẫn là package nội bộ vì module `order` chưa công bố nó.
+The `public` modifier allows Java code outside the `order.internal` package to reference this class. However, in Spring Modulith's module model, the `order.internal` package remains an internal package because the `order` module has not exposed it.
 
-## 2. Một reference tới internal class tạo vi phạm như thế nào?
+## 2. How Does a Reference to an Internal Class Create a Violation?
 
-Giả sử `shipping` inject trực tiếp repository của `order`:
+Suppose `shipping` directly injects `order`'s repository:
 
 ```java
 package com.acme.shop.shipping;
@@ -55,24 +55,24 @@ class ShippingService {
 }
 ```
 
-Code trên có thể biên dịch nếu `OrderRepository` là `public` và dependency Java đã có trên classpath. Nhưng module `shipping` đang tham chiếu type trong package nội bộ của module `order`.
+The code above compiles if `OrderRepository` is `public` and the Java dependency is on the classpath. However, the `shipping` module is referencing a type in an internal package of the `order` module.
 
-Spring Modulith kiểm tra dependency giữa các module và từ chối việc module tiêu thụ truy cập type thuộc package nội bộ của module cung cấp. Vi phạm không phụ thuộc vào việc class được đánh dấu `public` hay package-private; điều quyết định là type nằm trong package nào và package đó có được công bố hay không.
+Spring Modulith checks dependencies between modules and rejects a consuming module accessing types in an internal package of a providing module. The violation does not depend on whether the class is marked `public` or package-private; what matters is which package the type resides in and whether that package is exposed.
 
-Reference tới internal class có thể xuất hiện ở nhiều vị trí:
+A reference to an internal class can appear in many places:
 
-- Field hoặc constructor parameter của một Spring bean.
-- Kiểu tham số hoặc kiểu trả về của method.
-- Kiểu generic như `List<OrderEntity>` hoặc `Optional<InternalResult>`.
-- Kiểu cha hoặc interface mà class ở module khác kế thừa hoặc triển khai.
-- Annotation, record component hoặc chữ ký API công khai có nhắc tới type nội bộ.
-- Import trực tiếp được dùng trong code nghiệp vụ hoặc test thuộc module khác.
+- A field or constructor parameter of a Spring bean.
+- A parameter type or return type of a method.
+- A generic type such as `List<OrderEntity>` or `Optional<InternalResult>`.
+- A superclass or interface that a class in another module extends or implements.
+- An annotation, record component, or public API signature that mentions an internal type.
+- A direct import used in production code or tests belonging to another module.
 
-Không chỉ lời gọi method mới tạo coupling. Chỉ cần một type nội bộ xuất hiện trong chữ ký mà module khác phụ thuộc, module đó đã biết đến chi tiết triển khai của module sở hữu type.
+Method calls are not the only thing that creates coupling. The mere appearance of an internal type in a signature that another module depends on exposes that module to the implementation details of the type's owning module.
 
-## 3. `ApplicationModules.verify()` phát hiện vi phạm
+## 3. `ApplicationModules.verify()` Detects Violations
 
-Tạo module model từ lớp Spring Boot application và chạy verification:
+Build the module model from the Spring Boot application class and run verification:
 
 ```java
 package com.acme.shop;
@@ -89,9 +89,9 @@ class ModularityTests {
 }
 ```
 
-Trong quá trình kiểm tra, Spring Modulith xác định module nguồn, module đích và package chứa type được tham chiếu. Nếu module nguồn truy cập package nội bộ của một closed module, verification tạo architectural violation và test thất bại.
+During verification, Spring Modulith identifies the source module, target module, and the package containing the referenced type. If the source module accesses an internal package of a closed module, verification produces an architectural violation and the test fails.
 
-Có thể lấy tập vi phạm để xem hoặc xử lý trước khi quyết định ném exception:
+You can retrieve the set of violations to inspect or handle before deciding to throw an exception:
 
 ```java
 var violations = ApplicationModules.of(ShopApplication.class)
@@ -100,20 +100,20 @@ var violations = ApplicationModules.of(ShopApplication.class)
 violations.throwIfPresent();
 ```
 
-Diagnostic thường cho biết module nào tạo reference và type/package nào đang bị truy cập. Khi đọc kết quả, hãy lần theo cả source type và target type để tìm đúng chữ ký hoặc import gây coupling.
+The diagnostic typically indicates which module creates the reference and which type or package is being accessed. When reading the output, trace both the source type and the target type to find the exact signature or import causing the coupling.
 
-`verify()` là kiểm tra kiến trúc trên module model. Nó không thay Java compiler và không ngăn compiler tạo bytecode cho reference đó. Vì vậy, “project biên dịch được” không chứng minh rằng module đang sử dụng API hợp lệ.
+`verify()` is an architectural check on the module model. It does not replace the Java compiler and does not prevent the compiler from emitting bytecode for that reference. Therefore, "the project compiles" does not prove that modules are using valid APIs.
 
-## 4. Phân biệt lỗi internal access với lỗi `allowedDependencies`
+## 4. Distinguishing Internal Access Errors from `allowedDependencies` Errors
 
-Hai quy tắc này độc lập và có thể cùng xuất hiện:
+These two rules are independent and can occur together:
 
-| Quy tắc | Câu hỏi được kiểm tra | Ví dụ vi phạm |
+| Rule | Question checked | Example violation |
 | --- | --- | --- |
-| API package boundary | Module nguồn có truy cập type trong package nội bộ của module đích không? | `shipping` import `order.internal.OrderRepository` |
-| `allowedDependencies` | Module nguồn có được phép phụ thuộc vào module đích không? | `shipping` gọi `order.OrderManagement` nhưng allowlist không có `order` |
+| API package boundary | Does the source module access a type in an internal package of the target module? | `shipping` imports `order.internal.OrderRepository` |
+| `allowedDependencies` | Is the source module allowed to depend on the target module? | `shipping` calls `order.OrderManagement` but the allowlist does not include `order` |
 
-Giả sử `shipping` khai báo:
+Suppose `shipping` declares:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -122,13 +122,13 @@ Giả sử `shipping` khai báo:
 package com.acme.shop.shipping;
 ```
 
-Khai báo này cho phép dependency tới API mặc định của module `order`. Nó không mở package `order.internal`. Nếu `ShippingService` vẫn import `OrderRepository`, verification tiếp tục báo vi phạm internal access.
+This declaration allows dependencies on the default API of the `order` module. It does not open the `order.internal` package. If `ShippingService` still imports `OrderRepository`, verification continues to report an internal access violation.
 
-Ngược lại, nếu `shipping` sử dụng đúng `OrderManagement` ở package gốc nhưng chưa được phép phụ thuộc `order`, lỗi nằm ở allowlist. Khi đó, cần quyết định quan hệ `shipping -> order` có đúng thiết kế không rồi mới cập nhật `allowedDependencies`.
+Conversely, if `shipping` properly uses `OrderManagement` in the root package but is not yet permitted to depend on `order`, the error is in the allowlist. In that case, you need to decide whether the `shipping -> order` relationship matches the intended design before updating `allowedDependencies`.
 
-## 5. Cách sửa ưu tiên: công bố một API theo nhu cầu nghiệp vụ
+## 5. Preferred Fix: Expose an API Based on Business Needs
 
-Nếu `shipping` cần truy vấn thông tin đơn hàng, module `order` nên công bố một hợp đồng mô tả đúng nhu cầu đó:
+If `shipping` needs to query order information, the `order` module should expose a contract describing that exact need:
 
 ```java
 package com.acme.shop.order;
@@ -141,7 +141,7 @@ public interface OrderLookup {
 }
 ```
 
-Implementation vẫn nằm trong package nội bộ:
+The implementation remains in the internal package:
 
 ```java
 package com.acme.shop.order.internal;
@@ -169,7 +169,7 @@ class OrderLookupService implements OrderLookup {
 }
 ```
 
-Module `shipping` chỉ phụ thuộc vào abstraction công khai:
+The `shipping` module depends only on the public abstraction:
 
 ```java
 package com.acme.shop.shipping;
@@ -188,13 +188,13 @@ class ShippingService {
 }
 ```
 
-Kết quả là `order` vẫn sở hữu repository và cách truy vấn dữ liệu. `shipping` chỉ biết hợp đồng `OrderLookup` và DTO `OrderSummary` mà module `order` chủ động công bố. Module sở hữu có thể thay đổi JPA, query hoặc schema mà không buộc consumer biết chi tiết đó.
+As a result, `order` still owns the repository and how data is queried. `shipping` only knows the `OrderLookup` contract and the `OrderSummary` DTO that the `order` module deliberately exposes. The owning module can change JPA, queries, or schemas without forcing consumers to know those details.
 
-## 6. Khi nào nên dùng Named Interface?
+## 6. When Should You Use a Named Interface?
 
-Nếu module có nhiều nhóm API nằm trong package con, có thể công bố đúng package cần thiết bằng `@NamedInterface` thay vì chuyển tất cả type lên root package.
+If a module has multiple API groups residing in subpackages, you can expose only the required package with `@NamedInterface` instead of moving every type into the root package.
 
-Ví dụ, module `order` có package tích hợp:
+For example, the `order` module has an integration package:
 
 ```text
 order
@@ -207,14 +207,14 @@ order
     └── OrderRepository.java
 ```
 
-Đánh dấu package `integration`:
+Annotate the `integration` package:
 
 ```java
 @org.springframework.modulith.NamedInterface("integration")
 package com.acme.shop.order.integration;
 ```
 
-Module `shipping` chỉ cần phụ thuộc vào Named Interface này:
+The `shipping` module only needs to depend on this Named Interface:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -223,13 +223,13 @@ Module `shipping` chỉ cần phụ thuộc vào Named Interface này:
 package com.acme.shop.shipping;
 ```
 
-Consumer được phép sử dụng type trong package `order.integration`, nhưng vẫn không được truy cập `order.internal`. Named Interface giúp thể hiện rõ một hợp đồng phụ chuyên biệt mà module cung cấp.
+The consumer is allowed to use types in the `order.integration` package, yet still cannot access `order.internal`. Named Interfaces make it clear when a module provides a specialized secondary contract.
 
-Không nên công bố một package chỉ vì một consumer đang import nhầm class nội bộ. Trước khi tạo Named Interface, hãy xác định type đó có thực sự là hợp đồng cần hỗ trợ lâu dài hay chỉ là chi tiết triển khai nên được thay bằng API nhỏ hơn.
+Do not expose a package just because a consumer accidentally imported an internal class. Before creating a Named Interface, determine whether the type is genuinely a contract that needs long-term support or merely an implementation detail that should be replaced by a smaller API.
 
-## 7. Dùng application event nếu consumer chỉ cần phản ứng với sự kiện
+## 7. Use Application Events If Consumers Only Need to React
 
-Có trường hợp module khác không cần gọi repository hoặc truy vấn trực tiếp. Nó chỉ cần biết một sự thật nghiệp vụ đã xảy ra. Khi đó, module sở hữu có thể công bố event:
+In some cases, another module does not need to call a repository or query directly. It only needs to know that a business fact has occurred. In that situation, the owning module can publish an event:
 
 ```java
 package com.acme.shop.order.events;
@@ -246,7 +246,7 @@ public record OrderPlaced(UUID orderId, Instant occurredAt) {
 package com.acme.shop.order.events;
 ```
 
-Module `shipping` đăng ký listener cho event:
+The `shipping` module registers a listener for the event:
 
 ```java
 package com.acme.shop.shipping;
@@ -260,60 +260,60 @@ class ShippingOrderEvents {
 
     @ApplicationModuleListener
     void on(OrderPlaced event) {
-        // Chuẩn bị giao hàng bằng orderId.
+        // Prepare shipment using orderId.
     }
 }
 ```
 
-Với cách này, `shipping` phụ thuộc vào event contract `order :: events`, không phụ thuộc vào repository hoặc service nội bộ của `order`. Đây là lựa chọn phù hợp khi consumer cần phản ứng sau khi nghiệp vụ hoàn tất và không cần kết quả đồng bộ từ module phát event.
+With this approach, `shipping` depends on the `order :: events` event contract, not on `order`'s internal repository or service. This is an appropriate choice when a consumer needs to react after a business operation completes and does not require a synchronous result from the publishing module.
 
-## 8. Những cách sửa không giải quyết đúng boundary
+## 8. Fixes That Do Not Properly Address the Boundary
 
-Một số thay đổi có thể làm code biên dịch hoặc verification bớt lỗi nhưng không cải thiện thiết kế:
+Certain changes may allow the code to compile or reduce verification errors without improving the design:
 
-| Cách làm | Vì sao chưa phù hợp |
+| Approach | Why it is unsuitable |
 | --- | --- |
-| Đổi class internal thành `public` | Java cho phép truy cập, nhưng package vẫn là internal của closed module |
-| Thêm module vào `allowedDependencies` | Allowlist không công bố package nội bộ |
-| Đưa repository vào package gốc chỉ để import được | Repository có thể trở thành API công khai ngoài ý muốn |
-| Đánh dấu module `OPEN` để mọi consumer truy cập internals | Mở rộng quyền truy cập toàn module và làm giảm encapsulation; đây không phải cách sửa mặc định cho một reference sai |
-| Tạo Named Interface cho toàn bộ package nội bộ | Biến nhiều chi tiết triển khai thành hợp đồng công khai mà không có nhu cầu rõ ràng |
+| Making the internal class `public` | Java permits access, but the package remains internal to a closed module |
+| Adding the module to `allowedDependencies` | The allowlist does not expose internal packages |
+| Moving the repository into the root package just to make it importable | The repository can unintentionally become part of the public API |
+| Marking the module `OPEN` so any consumer can access internals | Expands access across the entire module and weakens encapsulation; this is not the default fix for a bad reference |
+| Creating a Named Interface for an entire internal package | Turns many implementation details into a public contract without a clear need |
 
-Nếu module được đánh dấu `Type.OPEN`, Spring Modulith cho phép truy cập các package con của module đó trong kiểm tra boundary. Điều này có thể hữu ích khi chuyển đổi một codebase legacy, nhưng làm giảm khả năng bảo vệ internal package. Hãy dùng nó có chủ đích và có kế hoạch đóng module lại.
+If a module is marked `Type.OPEN`, Spring Modulith permits access to its subpackages during boundary verification. This can be useful when migrating a legacy codebase, but it weakens protection of internal packages. Use it deliberately and with a plan to close the module later.
 
-## 9. Cách lần theo và xử lý một violation
+## 9. How to Trace and Resolve a Violation
 
-Khi `verify()` báo module đang tham chiếu class internal, xử lý theo trình tự:
+When `verify()` reports that a module references an internal class, follow this sequence:
 
-1. Xác định module nguồn và module đích trong diagnostic.
-2. Tìm source type đang tham chiếu target type, kể cả reference trong constructor, field, generic hoặc method signature.
-3. Xác nhận target type nằm trong package gốc, Named Interface hay package nội bộ của module đích.
-4. Hỏi module nguồn thực sự cần thao tác nghiệp vụ, dữ liệu truy vấn hay chỉ cần nhận event.
-5. Chọn API package gốc, Named Interface hoặc event contract phù hợp.
-6. Nếu quan hệ module là chủ đích, khai báo `allowedDependencies` ở module tiêu thụ.
-7. Chạy lại `ApplicationModules.verify()` và các test hành vi liên quan.
+1. Identify the source module and target module in the diagnostic.
+2. Locate the source type referencing the target type, including references in constructors, fields, generics, or method signatures.
+3. Confirm whether the target type resides in the root package, a Named Interface, or an internal package of the target module.
+4. Ask whether the source module genuinely needs a business operation, query data, or only needs to receive an event.
+5. Choose the appropriate root API package, Named Interface, or event contract.
+6. If the module relationship is intentional, declare `allowedDependencies` on the consuming module.
+7. Re-run `ApplicationModules.verify()` and related behavioral tests.
 
-Nếu một class nội bộ được nhiều module khác sử dụng, đừng vội công bố nguyên class đó. Hãy tìm phần trách nhiệm mà các consumer thực sự cần và thiết kế một hợp đồng nhỏ hơn. Một API hẹp thường ổn định hơn một repository hoặc service implementation bị mở ra cho nhiều module.
+If an internal class is used by several other modules, do not rush to expose that entire class. Identify the specific responsibility consumers actually need and design a smaller contract. A narrow API is usually more stable than exposing a repository or implementation service to multiple modules.
 
-## 10. Những nhầm lẫn thường gặp
+## 10. Common Misconceptions
 
-| Nhận định | Cách hiểu chính xác |
+| Statement | Accurate understanding |
 | --- | --- |
-| Class `public` luôn là public API của module. | Java visibility và module API boundary là hai khái niệm khác nhau. |
-| Package con là một phần của package cha. | Java xem mỗi package là một namespace riêng; package-private không tự mở rộng sang package con. |
-| Import internal class biên dịch được thì architecture hợp lệ. | `ApplicationModules.verify()` kiểm tra package boundary ở cấp module. |
-| `allowedDependencies` cho phép truy cập mọi class của module đích. | Nó cho phép dependency đến module/interface đã chỉ định; package nội bộ vẫn được bảo vệ. |
-| Chỉ method call mới tạo vi phạm. | Type trong field, constructor, generic, inheritance hoặc method signature cũng có thể tạo reference. |
-| Mở module là cách sửa nhanh và an toàn. | `OPEN` nới lỏng internal boundary của cả module và nên được cân nhắc như một bước chuyển tiếp. |
-| Named Interface chỉ là tên package. | Nó là hợp đồng được module công bố, cần có mục đích và consumer rõ ràng. |
+| A `public` class is always part of the module's public API. | Java visibility and module API boundaries are two distinct concepts. |
+| A subpackage is part of its parent package. | Java treats each package as a separate namespace; package-private does not automatically extend to subpackages. |
+| If importing an internal class compiles, the architecture is valid. | `ApplicationModules.verify()` checks package boundaries at the module level. |
+| `allowedDependencies` grants access to every class in the target module. | It permits dependencies on the specified module/interface; internal packages remain protected. |
+| Only method calls create violations. | Types in fields, constructors, generics, inheritance, or method signatures also create references. |
+| Opening a module is a quick and safe fix. | `OPEN` relaxes the internal boundary of the whole module and should be considered a transitional step. |
+| A Named Interface is just a package name. | It is a contract exposed by the module, requiring a clear purpose and consumers. |
 
-## 11. Ghi nhớ
+## 11. Takeaways
 
-Reference tới class internal bị Spring Modulith báo vi phạm khi module nguồn tham chiếu type nằm trong package con chưa được công bố của một closed module. Class có thể là `public` và code vẫn biên dịch, nhưng điều đó không biến package nội bộ thành API của module.
+References to internal classes are reported as violations by Spring Modulith when a source module references a type located in an unexposed subpackage of a closed module. The class may be `public` and the code may still compile, but that does not turn an internal package into a module API.
 
-Khi gặp lỗi, hãy xác định source type, target type và package sở hữu target. Thay reference tới repository hoặc service nội bộ bằng API nghiệp vụ ở package gốc, Named Interface hẹp hoặc event contract tùy nhu cầu. `allowedDependencies` chỉ kiểm soát module nào được phép sử dụng; nó không mở package nội bộ. Cuối cùng, chạy `ApplicationModules.verify()` để xác nhận boundary đã được khôi phục.
+When encountering an error, identify the source type, target type, and the package owning the target. Replace references to internal repositories or services with a business API in the root package, a narrow Named Interface, or an event contract depending on the need. `allowedDependencies` only controls which modules are permitted to be used; it does not open internal packages. Finally, run `ApplicationModules.verify()` to confirm the boundary has been restored.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith Reference — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)
 - [Spring Modulith Reference — Advanced Application Modules and Named Interfaces](https://docs.spring.io/spring-modulith/reference/fundamentals.html)

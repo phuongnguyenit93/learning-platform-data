@@ -1,88 +1,88 @@
-# Kiểm thử scope trong partition của Spring Batch
+# Testing Scope in Spring Batch Partitions
 
-> **Chương:** Step scope
+> **Chapter:** Step scope
 >
-> **Module:** SPRING_BATCH_SCALING_OPERATIONS — Mở rộng Spring Batch cho workload dữ liệu lớn bằng multi-threaded step, parallel steps, partitioning và các mô hình phân tán. Bài này hướng dẫn kiểm thử việc cách ly bean/state theo worker `StepExecution`, đồng thời xác minh concurrency, checkpoint, retry/restart và tính đúng đắn của dữ liệu.
+> **Module:** SPRING_BATCH_SCALING_OPERATIONS — Scaling Spring Batch for large data workloads via multi-threaded steps, parallel steps, partitioning, and distributed patterns. This lesson guides you through testing bean/state isolation per worker `StepExecution`, while verifying concurrency, checkpointing, retry/restart, and data correctness.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Phân biệt **singleton**, `@JobScope`, `@StepScope` và cách Spring Batch xác định vòng đời của target bean trong một worker partition.
-2. Dùng `StepScopeTestUtils.doInStepScope(...)` với các `StepExecution` giả lập để kiểm tra **late binding** từ `stepExecutionContext` và cách ly state.
-3. Viết integration test chạy nhiều partition đồng thời, kiểm tra mỗi worker chỉ xử lý dữ liệu thuộc phạm vi được cấp.
-4. Gây lỗi một worker, restart cùng `JobInstance` và xác minh những partition `COMPLETED` không bị chạy lại trái chính sách.
-5. Phân biệt test scope trong JVM với kiểm thử **thread safety**, idempotency và transaction của toàn hệ thống.
+1. Distinguish **singleton**, `@JobScope`, `@StepScope`, and how Spring Batch manages the lifecycle of a target bean inside a worker partition.
+2. Use `StepScopeTestUtils.doInStepScope(...)` with mock `StepExecution` instances to verify **late binding** from `stepExecutionContext` and state isolation.
+3. Write integration tests running multiple partitions concurrently, verifying each worker processes only data within its assigned scope.
+4. Inject a failure in one worker, restart the same `JobInstance`, and verify `COMPLETED` partitions are not improperly re-executed against policy.
+5. Distinguish in-JVM scope tests from testing **thread safety**, idempotency, and transactions across the whole system.
 
-## 1. Vì sao phải kiểm thử scope khi partitioning?
+## 1. Why Must Scope Be Tested When Partitioning?
 
-Manager của một partitioned step có thể tạo nhiều worker `StepExecution` sử dụng **cùng một định nghĩa `Step`**. Mỗi worker có context riêng, chẳng hạn:
+The manager of a partitioned step can spawn multiple worker `StepExecution` instances sharing **the same `Step` definition**. Each worker carries its own context, for example:
 
-| Worker | Partition key | `ExecutionContext` | Dữ liệu phải xử lý |
+| Worker | Partition key | `ExecutionContext` | Data to process |
 | --- | --- | --- | --- |
-| A | `tenant-A` | `tenantId=A`, `minId=1`, `maxIdExclusive=1001` | Đơn hàng A, ID `[1,1001)` |
-| B | `tenant-B` | `tenantId=B`, `minId=1001`, `maxIdExclusive=2001` | Đơn hàng B, ID `[1001,2001)` |
+| A | `tenant-A` | `tenantId=A`, `minId=1`, `maxIdExclusive=1001` | Tenant A orders, ID `[1,1001)` |
+| B | `tenant-B` | `tenantId=B`, `minId=1001`, `maxIdExclusive=2001` | Tenant B orders, ID `[1001,2001)` |
 
-Nếu reader/processor là singleton có trường mutable `currentTenant`, worker B có thể ghi đè giá trị mà worker A đang sử dụng. Lỗi **cross-talk** như vậy thường không xuất hiện khi chạy tuần tự nhưng sẽ lộ ra khi tăng số worker.
+If the reader/processor is a singleton holding a mutable `currentTenant` field, worker B can overwrite the value worker A is using. Such **cross-talk** bugs rarely appear in sequential runs yet surface once worker count grows.
 
 ~~~mermaid
 flowchart TB
-    M["Manager PartitionStep"] --> P["Partitioner: tên + ExecutionContext"]
+    M["Manager PartitionStep"] --> P["Partitioner: name + ExecutionContext"]
     P --> H["PartitionHandler"]
     H --> A["Worker StepExecution A"]
     H --> B["Worker StepExecution B"]
-    A --> PA["Target @StepScope A<br/>tenant=A; state A"]
-    B --> PB["Target @StepScope B<br/>tenant=B; state B"]
-    PA --> DA["Chỉ dữ liệu A"]
-    PB --> DB["Chỉ dữ liệu B"]
+    A --> PA["@StepScope Target A<br/>tenant=A; state A"]
+    B --> PB["@StepScope Target B<br/>tenant=B; state B"]
+    PA --> DA["Only A's data"]
+    PB --> DB["Only B's data"]
 ~~~
 
-Một bài test có ý nghĩa phải chứng minh **cả hai vế**: (1) target bean của hai `StepExecution` không trộn lẫn state, **và** (2) reader/writer thực sự xử lý đúng dữ liệu. Chỉ nhìn trạng thái job `COMPLETED` hoặc đếm số item là chưa đủ.
+A meaningful test must prove **both halves**: (1) target beans for two `StepExecution`s do not mix state, **and** (2) readers/writers actually process the right data. Checking only job status `COMPLETED` or item counts is insufficient.
 
-### Các loại lỗi cần phân biệt
+### Error Types to Distinguish
 
-| Lỗi | Dấu hiệu | Scope test có tự phát hiện không? |
+| Error | Symptom | Does a scope test catch it automatically? |
 | --- | --- | --- |
-| Singleton mutable dùng chung | Tenant/cursor của A bị B sửa | Có thể, khi kiểm tra instance/state hoặc ép interleaving |
-| Partition range chồng lấn | Cùng ID được hai worker đọc | **Không**; cần kiểm tra partitioner, SQL predicate và input |
-| Reader stateful dùng đa luồng trong **một** worker | Cursor/checkpoint bị race | **Không tự động**; `@StepScope` không tạo target theo thread |
-| Worker retry gây ghi trùng | DB có hai tác dụng phụ cho một event | Cần kiểm thử transaction và idempotency tại đích |
-| ThreadLocal/MDC bị tái sử dụng | Log hoặc routing mang tenant của worker trước | Cần kiểm thử thread reuse và cleanup |
-| Remote worker dùng chung file output | Worker khác JVM ghi đè file | Cần test shared resource/namespace ở đích |
+| Shared mutable singleton | A's tenant/cursor gets modified by B | Potentially, when checking instance/state or forcing interleaving |
+| Overlapping partition ranges | Same ID read by two workers | **No**; requires testing the partitioner, SQL predicates, and inputs |
+| Stateful reader multi-threaded inside **one** worker | Cursor/checkpoint race condition | **Not automatically**; `@StepScope` does not create targets per thread |
+| Worker retry causes duplicate writes | DB reflects two side effects for one event | Requires testing transactions and destination idempotency |
+| Reused `ThreadLocal`/MDC | Logs or routing carry the previous worker's tenant | Requires testing thread reuse and cleanup |
+| Remote workers sharing an output file | Different JVM workers overwrite the file | Requires testing shared resources/namespacing at destination |
 
-## 2. Hiểu đúng vòng đời trước khi viết test
+## 2. Understanding the Lifecycle Before Writing Tests
 
-`@StepScope` tạo **target bean theo `StepExecution` đang hoạt động**, thông qua scoped proxy trong Spring container. Proxy có thể là một bean được inject một lần, nhưng **target phía sau proxy** thay đổi tùy step execution.
+`@StepScope` creates **a target bean per active `StepExecution`**, mediated by a scoped proxy in the Spring container. The proxy is a single bean injected once, while **the target behind the proxy** swaps depending on the active step execution.
 
 ~~~text
-Một bean proxy: ordersReader (được inject trong định nghĩa worker Step)
+One proxy bean: ordersReader (injected into the worker Step definition)
     |
-    +-- StepExecution A đang active --> target reader A
+    +-- StepExecution A active --> target reader A
     |
-    +-- StepExecution B đang active --> target reader B
+    +-- StepExecution B active --> target reader B
 ~~~
 
-Vì thế:
+Consequently:
 
-- **Hai proxy reference giống nhau không chứng minh hai worker dùng chung target.** Hãy kiểm tra state/identity của target khi active ở từng scope.
-- **Hai `StepExecution` khác nhau phải có dữ liệu ràng buộc riêng.** `@Value("#{stepExecutionContext['tenantId']}")` được resolve khi target được tạo trong step scope, không phải khi ứng dụng khởi động.
-- **Một `StepExecution` có thể dùng nhiều thread chunk.** Các thread đó vẫn thuộc **cùng step execution**, vì vậy có thể chia sẻ cùng target step-scoped; thread safety phải xét riêng.
-- **`@JobScope` không thay `@StepScope`.** Job-scoped bean sống theo `JobExecution`, không tạo instance riêng cho từng partition và còn có hạn chế trong môi trường multi-threaded/partitioned step.
-- **`StepExecutionId` khác với partition key.** Khi một partition được restart, execution ID mới có thể xuất hiện dù tên và phạm vi partition không đổi.
+- **Two identical proxy references do not prove two workers share a target.** Inspect target state/identity when active inside each scope.
+- **Two distinct `StepExecution`s must bind separate data.** `@Value("#{stepExecutionContext['tenantId']}")` evaluates when the target is created inside step scope, not at application startup.
+- **One `StepExecution` can use multiple chunk threads.** Those threads still belong to **the same step execution**, and thus can share the same step-scoped target; thread safety must be verified separately.
+- **`@JobScope` does not replace `@StepScope`.** Job-scoped beans live per `JobExecution`, do not create separate instances per partition, and carry caveats in multi-threaded/partitioned steps.
+- **`StepExecutionId` differs from the partition key.** When a partition restarts, a new execution ID can appear even though the partition name and range remain unchanged.
 
-| Mức kiểm thử | Mục đích | Công cụ thích hợp |
+| Test Level | Purpose | Suitable Tools |
 | --- | --- | --- |
-| Unit test Java thuần | Kiểm tra hàm biến đổi, kiểm tra predicate và key | JUnit 5; không cần Spring context |
-| Scope-focused Spring test | Kiểm tra late binding, instance/state theo execution | `StepScopeTestUtils`, `StepExecution` giả lập |
-| Partition integration test | Chạy manager + worker và kiểm tra dữ liệu/metadata | `@SpringBatchTest`, `JobLauncherTestUtils` hoặc `JobOperator` |
-| Concurrency/stress test | Phát hiện race khi nhiều worker chạy cùng lúc | `TaskExecutor` nhiều slot, latch/barrier, test lặp |
-| Restart/failure test | Kiểm tra checkpoint, status và không chạy lại sai | `JobRepository` thực, lỗi có kiểm soát, restart cùng JobInstance |
+| Plain Java unit test | Verify transformation logic, predicates, and keys | JUnit 5; no Spring context needed |
+| Scope-focused Spring test | Verify late binding, per-execution instance/state | `StepScopeTestUtils`, mock `StepExecution` |
+| Partition integration test | Run manager + workers and inspect data/metadata | `@SpringBatchTest`, `JobLauncherTestUtils`, or `JobOperator` |
+| Concurrency/stress test | Uncover races when multiple workers run together | Multi-slot `TaskExecutor`, latches/barriers, repeated runs |
+| Restart/failure test | Verify checkpoints, statuses, and proper skip of completed slices | Real `JobRepository`, controlled failures, restart same `JobInstance` |
 
-Nên đi từ test scope nhỏ, dễ chẩn đoán tới bài test tích hợp đầy đủ. Test nhỏ xác định **vòng đời bean**; test tích hợp mới xác định được **tính đúng của job**.
+Progress from small, easy-to-diagnose scope tests to full integration tests. Small tests prove **bean lifecycle**; integration tests prove **job correctness**.
 
-## 3. Thiết lập bộ kiểm thử Spring Batch
+## 3. Setting Up the Spring Batch Test Suite
 
-Với dự án Gradle dùng Spring Batch 5.x và JUnit 5, cần thư viện hỗ trợ kiểm thử (thường do Spring Boot dependency management quản lý phiên bản tương thích):
+For a Gradle project using Spring Batch 5.x and JUnit 5, include the test support libraries (versions typically managed by Spring Boot dependency management):
 
 ~~~groovy
 dependencies {
@@ -97,23 +97,23 @@ tasks.named('test') {
 }
 ~~~
 
-Đây là ví dụ dependency cho dự án **Spring Boot + Gradle**, không bắt buộc mọi ứng dụng Batch phải dùng Boot. Với Maven hoặc ứng dụng Spring thuần, sử dụng dependency tương đương và cấu hình context/JUnit phù hợp. Bộ test thật có thể cần H2/Testcontainers và driver database để chạy `JobRepository` và reader/writer.
+This is a dependency example for a **Spring Boot + Gradle** project; Batch applications do not strictly require Boot. With Maven or plain Spring, use equivalent dependencies and appropriate context/JUnit wiring. Real test suites may need H2/Testcontainers and a database driver to back `JobRepository` and readers/writers.
 
-Các tiện ích đáng biết:
+Key utilities to know:
 
-- `StepScopeTestUtils.doInStepScope(stepExecution, callable)`: kích hoạt một `StepExecution` trong thời gian gọi callback, sau đó dọn liên kết scope.
-- `StepScopeTestExecutionListener`: hỗ trợ cung cấp một `StepExecution` cho test method qua Spring Test lifecycle.
-- `@SpringBatchTest`: cung cấp các tiện ích/liên kết test của Batch, trong đó thường dùng `JobLauncherTestUtils` và scope test listeners.
-- `JobLauncherTestUtils.launchJob(...)` hoặc `launchStep(...)`: chạy job/step được cấu hình trong application context; phải đảm bảo đúng bean job/step được chọn.
-- `JobExplorer`: đọc metadata đã lưu mà không cần sửa trực tiếp bảng Batch.
+- `StepScopeTestUtils.doInStepScope(stepExecution, callable)`: activates a `StepExecution` for the duration of the callback, then cleans up scope bindings.
+- `StepScopeTestExecutionListener`: supplies a `StepExecution` to test methods via the Spring Test lifecycle.
+- `@SpringBatchTest`: registers Batch test utilities/listeners, commonly exposing `JobLauncherTestUtils` and scope test listeners.
+- `JobLauncherTestUtils.launchJob(...)` or `launchStep(...)`: executes a job/step configured in the application context; ensure the right job/step bean is selected.
+- `JobExplorer`: queries persisted metadata without modifying Batch tables directly.
 
-**Đối với test chỉ tập trung vào scoped bean**, có thể dựng Spring Test context nhỏ và đăng ký `StepScope`, không bắt buộc khởi động một job thật. Đối với test restart, cần repository và transaction phù hợp vì mock in-memory đơn giản thường không mô phỏng chính xác lịch sử `JobInstance`.
+**For tests focused solely on scoped beans**, you can spin up a minimal Spring Test context and register `StepScope` without launching a real job. For restart tests, use a real repository and transactions because simple in-memory mocks rarely simulate `JobInstance` history accurately.
 
-## 4. Test A: hai StepExecution nhận hai target khác nhau
+## 4. Test A: Two `StepExecution`s Receive Two Different Targets
 
-Đây là bài test cốt lõi. Ta tạo hai `StepExecution` có ID khác nhau, truyền `tenantId` tương ứng, rồi gọi **cùng một scoped proxy** trong hai scope.
+This is the core test. We construct two `StepExecution` instances with different IDs, pass distinct `tenantId` values, and invoke **the same scoped proxy** inside both scopes.
 
-### 4.1. Bean kiểm thử có state theo step
+### 4.1. Test Bean With Per-Step State
 
 ~~~java
 import java.util.UUID;
@@ -141,9 +141,9 @@ public class PartitionProbe {
 }
 ~~~
 
-`targetId` chỉ dùng làm dấu hiệu nhận diện instance trong **test**; không dùng UUID này làm tên partition hoặc idempotency key của job production. Field `calls` cố ý mutable để kiểm tra **không bị chia sẻ giữa hai worker**.
+`targetId` serves purely as an instance marker inside **tests**; never use this UUID as a partition name or idempotency key in production jobs. The `calls` field is intentionally mutable to verify it is **not shared across two workers**.
 
-### 4.2. JUnit 5 với StepScopeTestUtils
+### 4.2. JUnit 5 With `StepScopeTestUtils`
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -164,10 +164,10 @@ import org.springframework.test.context.junit.jupiter.SpringJUnitConfig;
 class PartitionScopeTest {
 
     @Autowired
-    private PartitionProbe probe; // Scoped proxy, không phải target cố định.
+    private PartitionProbe probe; // Scoped proxy, not a fixed target.
 
     @Test
-    void targetVaStateDuocCachLyTheoWorker() throws Exception {
+    void targetAndStateAreIsolatedPerWorker() throws Exception {
         JobExecution jobExecution = new JobExecution(42L);
 
         StepExecution a = new StepExecution(
@@ -187,7 +187,7 @@ class PartitionScopeTest {
 
         String targetB = StepScopeTestUtils.doInStepScope(b, () -> {
             assertEquals("B", probe.tenantId());
-            assertEquals(1, probe.increment()); // State mới, không phải 3.
+            assertEquals(1, probe.increment()); // Fresh state, not 3.
             return probe.targetId();
         });
 
@@ -197,7 +197,7 @@ class PartitionScopeTest {
     @Configuration
     static class Config {
 
-        // Đăng ký scope cho Spring Test context tối giản.
+        // Register StepScope for a minimal Spring Test context.
         @Bean
         static StepScope stepScope() {
             return new StepScope();
@@ -214,23 +214,23 @@ class PartitionScopeTest {
 }
 ~~~
 
-**Cách hiểu assertion:**
+**Interpreting the assertions:**
 
-1. Hai callback cùng gọi `probe` là **proxy được inject một lần**.
-2. Khi `StepExecution A` active, target có `tenantId=A` và tăng bộ đếm từ 0 tới 2.
-3. Khi `StepExecution B` active, target khác có `tenantId=B` và bộ đếm bắt đầu từ 0.
-4. Hai `targetId` khác nhau chứng minh target không phải singleton trong ngữ cảnh bài test.
+1. Both callbacks invoke `probe`, which is **a proxy injected once**.
+2. While `StepExecution A` is active, its target has `tenantId=A` and increments the counter from 0 to 2.
+3. While `StepExecution B` is active, a different target has `tenantId=B` and its counter starts at 0.
+4. Two distinct `targetId` values prove the target is not a singleton in this test context.
 
-`StepScopeTestUtils` bảo đảm kích hoạt/dọn step context xung quanh callback. Không gọi method trên scoped proxy **ngoài một step scope active** rồi coi lỗi “Scope 'step' is not active” là lỗi của partitioning; đây là hành vi cần mong đợi nếu target không có execution context.
+`StepScopeTestUtils` ensures step context activation and cleanup around each callback. Never invoke methods on a scoped proxy **outside an active step scope** and mistake "Scope 'step' is not active" for a partitioning bug; that is the expected behavior when no execution context exists.
 
-**Giới hạn của test:** Hai scope được kích hoạt **tuần tự**. Test xác minh binding và lifetime, nhưng chưa ép thực thi đồng thời nên **chưa chứng minh không có race** ở các singleton/helper khác.
+**Limitation of this test:** Both scopes are activated **sequentially**. The test verifies binding and lifetime, yet does not force concurrent execution and therefore **does not prove the absence of races** in other singletons or helpers.
 
-## 5. Test B: dùng StepScopeTestExecutionListener
+## 5. Test B: Using `StepScopeTestExecutionListener`
 
-Nếu một test method chỉ cần **một** worker context, có thể dùng `StepScopeTestExecutionListener`, được hỗ trợ qua `@SpringBatchTest` hoặc đăng ký bằng Spring Test. Test class có thể cung cấp method `getStepExecution()` để listener lấy context:
+If a test method needs only **one** worker context, you can use `StepScopeTestExecutionListener`, enabled via `@SpringBatchTest` or registered via Spring Test. The test class provides a `getStepExecution()` method for the listener to supply context:
 
 ~~~java
-// Khung minh họa: dùng cùng một Spring Test context có @StepScope bean.
+// Illustrative skeleton: uses the same Spring Test context with a @StepScope bean.
 public StepExecution getStepExecution() {
     JobExecution job = new JobExecution(99L);
     StepExecution worker = new StepExecution(
@@ -240,33 +240,33 @@ public StepExecution getStepExecution() {
 }
 
 @Test
-void readerNhanDungThamSoBangLateBinding() {
+void readerReceivesParameterViaLateBinding() {
     assertEquals("A", probe.tenantId());
 }
 ~~~
 
-Đoạn trên **không phải một test class độc lập**: nó cần nằm trong lớp được cấu hình với listener và `probe` tương ứng. Khi muốn so sánh hai `StepExecution` khác nhau ngay trong một test, cách rõ ràng hơn là sử dụng `StepScopeTestUtils.doInStepScope(...)` chủ động như phần 4. Không dựa vào tên thread để giả lập step context.
+This snippet **is not a standalone test class**: it belongs inside a class configured with the listener and corresponding `probe`. When comparing two different `StepExecution`s inside a single test, explicitly calling `StepScopeTestUtils.doInStepScope(...)` as in Section 4 is clearer. Never rely on thread names to fake step contexts.
 
-## 6. Test C: integration test với manager và worker thật
+## 6. Test C: Integration Test With Real Manager and Workers
 
-Scope-focused test có thể đạt trong khi manager partitioning vẫn **đọc trùng dữ liệu**. Ví dụ reader được tạo riêng cho từng worker nhưng SQL không sử dụng `minId`/`maxId`: cả hai reader sẽ chạy `SELECT * FROM orders`.
+A scope-focused test can pass while manager partitioning still **reads overlapping data**. For instance, a separate reader is created per worker, yet the SQL forgets `minId`/`maxId`: both readers run `SELECT * FROM orders`.
 
-Đối với integration test cần cấu hình gần giống production:
+For integration tests, mirror production configuration closely:
 
 ~~~mermaid
 flowchart TB
     T["JUnit / JobLauncherTestUtils"] --> J["Job"]
     J --> M["Partition manager"]
     M --> S["Partitioner: tenant-A, tenant-B"]
-    S --> H["TaskExecutorPartitionHandler<br/>ít nhất 2 worker slots"]
+    S --> H["TaskExecutorPartitionHandler<br/>at least 2 worker slots"]
     H --> A["StepExecution A<br/>@StepScope reader A"]
     H --> B["StepExecution B<br/>@StepScope reader B"]
     A --> DB[("Test database")]
     B --> DB
-    DB --> V["Assertions: phạm vi, output,<br/>partition status, duplicates"]
+    DB --> V["Assertions: ranges, output,<br/>partition status, duplicates"]
 ~~~
 
-Một khung integration test điển hình:
+A typical integration test skeleton:
 
 ~~~java
 @SpringBatchTest
@@ -280,10 +280,10 @@ class PartitionedOrdersJobIntegrationTest {
     private JobExplorer jobExplorer;
 
     @Test
-    void workersKhongDocLanDuLieuCuaNhau() throws Exception {
-        // Chuẩn bị dữ liệu test A/B đã biết business key và số hàng.
-        // PartitionedOrdersJobConfig phải định nghĩa Job, reader/writer,
-        // JobRepository và transaction manager cho test.
+    void workersDoNotCrossReadEachOthersData() throws Exception {
+        // Prepare test data for A/B with known business keys and row counts.
+        // PartitionedOrdersJobConfig must define Job, reader/writer,
+        // JobRepository, and transaction manager for the test.
         JobParameters parameters = new JobParametersBuilder()
                 .addString("testRunId", "partition-isolation-001")
                 .toJobParameters();
@@ -293,36 +293,36 @@ class PartitionedOrdersJobIntegrationTest {
 
         assertEquals(BatchStatus.COMPLETED, execution.getStatus());
 
-        // Assertion quan trọng nhất nằm ở dữ liệu ĐÍCH:
-        // - toàn bộ event A được ghi với tenant A, event B với tenant B;
-        // - mỗi business key chỉ xuất hiện đúng theo nghiệp vụ;
-        // - tổng tập ID nguồn và đích khớp, không thiếu/không overlap.
-        // Đọc JobExplorer/StepExecution để bổ sung thông tin lỗi/tiến độ.
+        // The most important assertions check DESTINATION data:
+        // - all A events written with tenant A, B events with tenant B;
+        // - each business key appears strictly per business rules;
+        // - source and target ID sets match, with zero gaps or overlaps.
+        // Inspect JobExplorer/StepExecution for additional error/progress info.
     }
 }
 ~~~
 
-Đây là **khung tích hợp cần hoàn thiện bằng fixture SQL và bean cấu hình thật**, không phải file Java có thể chạy độc lập. Với Spring Batch 5.x, kiểm tra cấu hình `JobLauncherTestUtils` chọn đúng `Job` khi application context có nhiều job. Không dùng cùng identifying `JobParameters` cho các bài test độc lập mà không dọn database, vì Batch có thể từ chối chạy lại một `JobInstance` đã hoàn tất.
+This is an **integration skeleton to complete with SQL fixtures and real configuration beans**, not a standalone runnable Java file. With Spring Batch 5.x, verify `JobLauncherTestUtils` selects the intended `Job` when multiple jobs exist in the application context. Avoid reusing the same identifying `JobParameters` across independent tests without cleaning the database, since Batch can reject re-running an already completed `JobInstance`.
 
-### Nên assert điều gì?
+### What Should You Assert?
 
-| Phạm vi assertion | Ví dụ |
+| Assertion Scope | Example |
 | --- | --- |
-| Worker identity | Mỗi `StepExecution` mang tên partition và context chính xác |
-| Không overlap | `input(A) ∩ input(B) = ∅` theo business key |
-| Bao phủ | `input(A) ∪ input(B)` bằng tập input dự kiến |
-| Không cross-talk | Output của A không có tenant/file/routing key B |
-| Counters | `readCount`, `writeCount`, filter/skip phù hợp mô hình nghiệp vụ |
-| Kết quả đích | Unique business key, checksum/tổng tiền, số hàng insert/update/no-op đúng |
-| Trạng thái | Manager và các worker đạt `COMPLETED` trong bài test thành công |
+| Worker identity | Every `StepExecution` carries the exact partition name and context |
+| Zero overlap | `input(A) ∩ input(B) = ∅` by business key |
+| Full coverage | `input(A) ∪ input(B)` equals the expected input set |
+| Zero cross-talk | A's output contains no tenant/file/routing key belonging to B |
+| Counters | `readCount`, `writeCount`, filter/skip match business expectations |
+| Destination outcome | Unique business keys, checksums/totals, accurate insert/update/no-op row counts |
+| Status | Manager and workers reach `COMPLETED` in passing tests |
 
-Đếm tổng `writeCount` **không chứng minh** tất cả bản ghi đã được insert mới: writer có thể dùng `ON CONFLICT DO NOTHING` hoặc thực hiện nhiều tác dụng phụ cho một item. Assertion về kết quả nghiệp vụ quan trọng hơn assertion về metric.
+Checking total `writeCount` **does not prove** all records were freshly inserted: a writer may use `ON CONFLICT DO NOTHING` or trigger multiple side effects per item. Assertions on business outcomes matter more than assertions on metrics.
 
-## 7. Test D: ép chạy đồng thời để lộ cross-talk
+## 7. Test D: Forcing Concurrency to Expose Cross-Talk
 
-Chạy integration test với executor một thread có thể che giấu race. Khi cần phát hiện state bleed, hãy cấu hình **ít nhất hai worker slot** và buộc các worker tới một điểm đồng bộ trước khi xử lý.
+Running an integration test with a single-threaded executor can mask races. When hunting for state bleed, configure **at least two worker slots** and force workers to rendezvous at a synchronization point before processing.
 
-Ví dụ helper được **dùng trong test**:
+Example helper **for test use only**:
 
 ~~~java
 import java.util.concurrent.CountDownLatch;
@@ -335,21 +335,21 @@ public final class WorkerOverlapGate {
         arrived.countDown();
         if (!arrived.await(5, TimeUnit.SECONDS)) {
             throw new IllegalStateException(
-                    "Không đủ hai worker tới điểm đồng bộ");
+                    "Fewer than two workers reached the synchronization point");
         }
     }
 }
 ~~~
 
-Có thể gọi `gate.awaitBoth()` tại một điểm kiểm thử được chọn của **mỗi worker đầu tiên**, sau khi context partition đã bind, trước khi thực hiện phần xử lý cần kiểm tra. Gate cần là **test-only shared helper**, và cần thiết kế để chỉ chắn đúng một lần/worker: nếu gọi cho *mọi item* hoặc dùng hai partition nhưng executor có một slot, test sẽ treo hoặc timeout mà không chứng minh scope sai.
+Call `gate.awaitBoth()` at a chosen test point inside **each worker's initial execution**, after the partition context has bound and before the logic under test runs. Make the gate a **test-only shared helper**, designed to block exactly once per worker: calling it for *every item* or running two partitions on a single-slot executor will hang or time out without proving scope is broken.
 
-**Không đặt latch/barrier vào production processor** để chữa race. Tác dụng của gate là ép interleaving trong test và làm lỗi tái hiện có kiểm soát. Dùng timeout hữu hạn, đóng pool/dọn kết nối sau test và báo rõ worker ID khi timeout.
+**Never put latches or barriers inside production processors** to work around races. The gate exists to force interleaving in tests and make failures reproducibly deterministic. Use finite timeouts, shut down pools/clean connections after tests, and report worker IDs on timeout.
 
-Một chiến thuật khác là lặp bài test dưới nhiều mức concurrency (1, 2, 4, 8 slots), dữ liệu có ID xen kẽ và chunk size nhỏ. Khi test lặp lại nhiều lần, không dùng trạng thái `JobInstance`/database còn sót từ lượt trước làm đầu vào cho lượt mới nếu không chủ ý kiểm thử restart.
+Another tactic is repeating the test across multiple concurrency levels (1, 2, 4, 8 slots), interleaved IDs, and small chunk sizes. When repeating tests, never leave prior `JobInstance`/database state behind as input for the next run unless explicitly testing restarts.
 
-### Test âm tính: chứng minh vì sao singleton mutable không an toàn
+### Negative Test: Proving Why Mutable Singletons Are Unsafe
 
-Giả sử singleton processor có field `currentTenant` và các worker gọi `beforeStep` để gán A/B:
+Suppose a singleton processor has a `currentTenant` field and workers call `beforeStep` to set A/B:
 
 ~~~java
 class UnsafeProcessor {
@@ -365,31 +365,31 @@ class UnsafeProcessor {
 }
 ~~~
 
-Ngay cả `volatile` cũng **không tạo một instance riêng** cho từng execution. Nếu worker A gọi `begin("A")`, worker B gọi `begin("B")` rồi A gọi `process()`, A có thể nhận `B`. Sau khi chuyển processor thành stateless hoặc step-scoped, bài test đồng thời phải chứng minh lỗi đã được loại bỏ. Đừng coi `synchronized` trên từng method là cách xử lý chắc chắn: giá trị vẫn có thể bị worker khác thay đổi giữa hai lời gọi.
+Even `volatile` **does not create a dedicated instance** per execution. If worker A calls `begin("A")`, worker B calls `begin("B")`, and then A calls `process()`, A can receive `B`. After converting the processor to stateless or step-scoped, the concurrent test must prove the error is gone. Never treat per-method `synchronized` as a bulletproof fix: another worker can still mutate the value between two separate method calls.
 
-## 8. Test E: restart và checkpoint theo đúng partition
+## 8. Test E: Restarts and Checkpoints per Partition
 
-Trong bài toán scaling, **state isolation phải tiếp tục đúng qua restart**. Một target `@StepScope` mới không được nhận state của partition khác hoặc một dải dữ liệu đã đổi ý nghĩa.
+When scaling, **state isolation must hold across restarts**. A new `@StepScope` target must never inherit another partition's state or a slice whose meaning changed.
 
-### Kịch bản cần kiểm tra
+### Scenario to Verify
 
-Giả sử job có bốn partition:
+Suppose a job has four partitions:
 
-| Partition | Lần chạy #1 | Lần restart #2 thường mong đợi |
+| Partition | Run #1 | Expected on Restart #2 |
 | --- | --- | --- |
-| `range-0000` | `COMPLETED` | Không thực thi lại khi giữ chính sách mặc định |
-| `range-0001` | `FAILED` sau một số chunk đã commit | Chạy lại/tiếp tục từ checkpoint phù hợp |
-| `range-0002` | `COMPLETED` | Không thực thi lại |
-| `range-0003` | `STOPPED` | Có thể tiếp tục theo chính sách restart |
+| `range-0000` | `COMPLETED` | Not re-executed under default policy |
+| `range-0001` | `FAILED` after committing several chunks | Re-runs/resumes from appropriate checkpoint |
+| `range-0002` | `COMPLETED` | Not re-executed |
+| `range-0003` | `STOPPED` | Eligible to resume per restart policy |
 
-**Cách thiết lập bài test:**
+**How to structure the test:**
 
-1. Tạo dữ liệu test cố định và một kế hoạch partition key → range/file không thay đổi.
-2. Cho processor/writer test **thất bại có chủ đích đúng một lần** tại partition `range-0001` sau một số chunk đã commit; bảo đảm lỗi ở bước đầu khiến job kết thúc không thành công.
-3. Kiểm tra `JobRepository` ghi các `StepExecution` đã `COMPLETED` và execution `FAILED` cùng `ExecutionContext` của nó.
-4. Khắc phục lỗi test, restart **chính JobInstance cũ** bằng cơ chế `JobOperator.restart(failedExecutionId)` hoặc công cụ tương đương.
-5. Kiểm tra những partition `COMPLETED` không xuất hiện như worker execution mới trái chính sách, partition chưa hoàn tất tiếp tục với context/identity đúng.
-6. Đối soát dữ liệu đích: không thiếu business key, không nhân đôi side effect và số hàng thực tế phù hợp.
+1. Prepare fixed test data and an immutable partition-key-to-range/file plan.
+2. Make the test processor/writer **fail intentionally exactly once** in partition `range-0001` after committing a few chunks; verify the failure causes the initial job run to fail.
+3. Verify `JobRepository` recorded the `COMPLETED` `StepExecution`s and the `FAILED` execution along with its `ExecutionContext`.
+4. Clear the injected test failure, then restart **the exact same `JobInstance`** via `JobOperator.restart(failedExecutionId)` or equivalent.
+5. Verify `COMPLETED` partitions do not spawn improper new worker executions, while incomplete partitions resume with the exact right context/identity.
+6. Reconcile destination data: zero missing business keys, zero duplicate side effects, and accurate row counts.
 
 ~~~mermaid
 sequenceDiagram
@@ -399,59 +399,59 @@ sequenceDiagram
     participant N as JobExecution #2
     J->>R: Worker A COMPLETED; B FAILED; C COMPLETED
     O->>R: restart(failedExecutionId)
-    R-->>N: Cùng JobInstance, JobExecution mới
-    N->>R: Splitter tra lịch sử worker/context
-    Note over N: Chọn B (và phần chưa hoàn tất phù hợp)
-    N->>R: Lưu execution/checkpoint/status mới
+    R-->>N: Same JobInstance, new JobExecution
+    N->>R: Splitter inspects worker/context history
+    Note over N: Selects B (and eligible incomplete parts)
+    N->>R: Persists new execution/checkpoint/status
 ~~~
 
-**Tình huống phân biệt:** Nếu thay đổi identifying `JobParameters`, bạn thường tạo **JobInstance mới**, không còn cùng tập worker history. Nếu thay `gridSize` khiến một partition key cũ đại diện range khác, checkpoint cũ có thể không còn hợp lệ. Test restart phải cố định cả identifying parameters và kế hoạch phân vùng.
+**Key distinction:** Changing identifying `JobParameters` normally creates a **new `JobInstance`**, losing the prior worker history. Changing `gridSize` so an old partition key maps to a different range can invalidate old checkpoints. Restart tests must keep both identifying parameters and the partitioning plan fixed.
 
-### Checkpoint đúng không đồng nghĩa exactly-once effect
+### Accurate Checkpointing Does Not Mean Exactly-Once Effects
 
-Với reader lưu `ItemStream` state và writer ghi chung transaction phù hợp, lỗi trong chunk có thể rollback phần chưa commit rồi tiếp tục từ checkpoint trước đó. Nhưng nếu writer gửi HTTP/message/email hoặc dùng transaction manager khác, đã có thể xuất hiện side effect ở đích mà metadata chưa ghi nhận.
+With an `ItemStream` reader saving state and a writer sharing a compatible transaction, a mid-chunk failure rolls back uncommitted work and resumes from the prior checkpoint. Yet if the writer sends HTTP calls, messages, or emails—or uses a separate transaction manager—side effects may have already landed at the destination without metadata recording them.
 
-Vì thế test restart nên bao gồm **duplicate/no-op và idempotency key**, không chỉ so sánh `readCount`/`writeCount`. Khi dữ liệu nguồn thay đổi trong thời gian job chạy, cần kiểm tra snapshot, watermark hoặc manifest để tránh input lệch giữa hai lần thực thi.
+Therefore, restart tests must inspect **duplicates/no-ops and idempotency keys**, not just compare `readCount`/`writeCount`. When source data mutates while the job runs, test snapshots, watermarks, or manifests to avoid input drift between runs.
 
-## 9. Local, remote và các giới hạn của scope test
+## 9. Local, Remote, and the Limits of Scope Tests
 
-### Local partitioning
+### Local Partitioning
 
-`TaskExecutorPartitionHandler` chạy worker bằng thread trong cùng JVM. Đây là môi trường dễ tái hiện nhất cho cross-talk do **singleton/static mutable field** được các worker trực tiếp chia sẻ. Một scope test tuần tự chứng minh bean per-step; concurrency test mới chứng minh không có singleton helper bị race.
+`TaskExecutorPartitionHandler` runs workers on threads inside the same JVM. This is the easiest environment for reproducing cross-talk caused by **shared singleton/static mutable fields**. A sequential scope test proves per-step beans; a concurrency test proves no shared singleton helper has races.
 
-### Remote partitioning
+### Remote Partitioning
 
-Với `MessageChannelPartitionHandler`, worker có thể nằm ở nhiều JVM. Các bean singleton ở **hai JVM khác nhau** không trực tiếp chia sẻ heap, nhưng mỗi worker JVM có thể xử lý **nhiều partition**, vẫn cần `@StepScope`. Ngoài ra, shared DB/cache/object storage/API vẫn có thể bị hai worker tranh chấp.
+With `MessageChannelPartitionHandler`, workers can run across multiple JVMs. Singletons in **two different JVMs** do not share a heap, yet each worker JVM may process **multiple partitions**, still requiring `@StepScope`. Additionally, shared DBs, caches, object storage, and APIs can still experience cross-worker contention.
 
-| Phạm vi | Điều test step scope chứng minh | Điều phải kiểm thử thêm |
+| Scope | What a step-scope test proves | What else must be tested |
 | --- | --- | --- |
-| Trong một Spring context | Target per-StepExecution và late binding | Mutable singleton/static helper, thread reuse |
-| Một worker nhiều chunk thread | Vẫn target theo StepExecution | Reader/thread safety, race checkpoint |
-| Nhiều JVM | Scope được kích hoạt đúng trên từng JVM | Shared resource và idempotency xuyên JVM |
-| Mất message reply | Không liên quan trực tiếp tới scope | Broker retry/ack, worker claim, metadata reconciliation |
-| Restart với execution mới | Context được bind vào target mới | Plan identity, checkpoint, dedupe tại hệ thống đích |
+| Within one Spring context | Per-`StepExecution` target and late binding | Mutable singletons/static helpers, thread reuse |
+| One worker with multiple chunk threads | Still one target per `StepExecution` | Reader thread safety, checkpoint races |
+| Multiple JVMs | Scope activates properly on each JVM | Shared resources and cross-JVM idempotency |
+| Lost reply message | Not directly tied to scope | Broker retry/ack, worker claiming, metadata reconciliation |
+| Restart with new execution | Context binds to new target | Plan identity, checkpoints, destination deduplication |
 
-### Đừng dùng JobScope để cách ly các worker
+### Do Not Use `JobScope` to Isolate Workers
 
-`@JobScope` tạo target theo `JobExecution`; nhiều worker trong cùng job không có target riêng. Hơn nữa, Spring Batch lưu ý việc dùng job-scoped bean trong multi-threaded/partitioned step cần đặc biệt thận trọng vì việc liên kết context với thread phụ có thể không được bảo đảm như mong đợi. Đối với tham số per-partition, ưu tiên `@StepScope` và `stepExecutionContext`.
+`@JobScope` creates targets per `JobExecution`; multiple workers in the same job do not get separate targets. Moreover, Spring Batch cautions against job-scoped beans in multi-threaded/partitioned steps because context propagation to auxiliary threads is not guaranteed. For per-partition parameters, favor `@StepScope` and `stepExecutionContext`.
 
-## 10. Debug khi test thất bại
+## 10. Debugging When Tests Fail
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `Scope 'step' is not active` | Gọi proxy ngoài step execution, hoặc context không được liên kết tới thread | Dùng `StepScopeTestUtils`/listener đúng, không tự gọi reader khi context chưa active |
-| `@Value` cho `tenantId` ra `null` | Sai tên key trong context hoặc khai báo sai scope | Kiểm tra `stepExecutionContext['tenantId']` và context từng worker |
-| Hai worker cùng nhận tenant B | Singleton/static mutable state hoặc helper được chia sẻ | Chuyển sang state theo step, truyền tham số bất biến |
-| Bị timeout tại latch | Chỉ một worker có slot hoặc không đủ hai partition tới gate | Tăng executor slot ở test; dùng timeout và đặt gate đúng vị trí |
-| Reader test chạy đúng nhưng job thực ghi trùng | SQL range overlap, writer dedupe chưa có | Test partitioner và đối soát business key nguồn/đích |
-| Restart bắt đầu sai vị trí | Reader không save state, key checkpoint đổi, input plan thay đổi | Kiểm tra `ItemStream` và context trong repository |
-| Một worker dùng nhiều chunk thread bị lỗi | `@StepScope` không phải thread scope | Kiểm tra reader thread safety hoặc thay cách chia concurrency |
-| Test pass độc lập nhưng fail khi chạy cả suite | JobInstance/test data/DB state dùng chung | Cô lập fixture, dọn database và tham số run giữa các test không-restart |
-| Remote test thấy hai request cho cùng partition | Delivery retry hoặc worker cũ chưa dừng | Kiểm tra broker ack, metadata/claim, idempotency |
+| `Scope 'step' is not active` | Calling proxy outside a step execution, or context not bound to thread | Use `StepScopeTestUtils`/proper listener; do not invoke reader outside active context |
+| `@Value` for `tenantId` resolves to `null` | Wrong key name in context or wrong scope declaration | Check `stepExecutionContext['tenantId']` and each worker's context |
+| Both workers receive tenant B | Shared singleton/static mutable state or helper | Move state to step scope, pass immutable parameters |
+| Timeout at latch | Only one worker slot or fewer than two partitions reached gate | Increase executor slots in test; use finite timeouts and place gate properly |
+| Reader test passes yet real job writes duplicates | Overlapping SQL ranges, missing writer deduplication | Test partitioner and reconcile source/target business keys |
+| Restart resumes at wrong position | Reader `saveState` off, checkpoint key changed, or input plan changed | Verify `ItemStream` and context in repository |
+| Worker using multiple chunk threads fails | `@StepScope` is not thread scope | Check reader thread safety or adjust concurrency design |
+| Tests pass individually yet fail in full suite | Shared `JobInstance`/test data/DB state | Isolate fixtures, clean DB and vary run parameters across non-restart tests |
+| Remote test sees two requests for one partition | Delivery retry or stale worker still running | Inspect broker acks, metadata/claims, and idempotency |
 
-Khi log trong test, nên ghi `JobExecutionId`, `StepExecutionId`, partition key, tenant ID đã được phép sử dụng và scope target ID của **test probe**. Không dùng một mình tên thread để định danh worker vì executor có thể tái sử dụng thread giữa các partition.
+When logging in tests, record `JobExecutionId`, `StepExecutionId`, partition key, safe tenant ID, and the **test probe**'s target ID. Never use thread names alone to identify workers, because executors reuse threads across partitions.
 
-### Đọc metadata sau integration test
+### Querying Metadata After Integration Tests
 
 ~~~sql
 SELECT
@@ -468,42 +468,42 @@ WHERE JOB_EXECUTION_ID = :jobExecutionId
 ORDER BY STEP_EXECUTION_ID;
 ~~~
 
-Truy vấn theo schema metadata mặc định, có thể thay prefix theo cấu hình. Nó bao gồm manager và worker executions. Trong lần restart mới, chỉ nhìn `JobExecutionId` hiện tại không phản ánh toàn bộ lịch sử của `JobInstance`; cần xem thêm các JobExecution trước đó nếu muốn xác định partition nào đã hoàn tất trước lỗi.
+This query targets the default metadata schema; adjust the table prefix per configuration. It returns both manager and worker executions. During a restart, inspecting only the latest `JobExecutionId` does not show the full history of the `JobInstance`; query earlier `JobExecution`s as well to see which partitions completed before the failure.
 
-## 11. Checklist kiểm thử tối thiểu trước production
+## 11. Minimum Pre-Production Test Checklist
 
-| Bài test | Tiêu chí PASS |
+| Test | Pass Criteria |
 | --- | --- |
-| Hai worker context khác nhau | `@StepScope` target khác nhau, `tenantId` đúng và state không truyền chéo |
-| Late binding `@Value` | Mỗi worker nhận đúng partition key/range theo `stepExecutionContext` |
-| Reader `ItemStream` | Lifecycle `open/update/close` và checkpoint hoạt động qua proxy đúng kiểu |
-| Mutable singleton helper | Test đồng thời phát hiện cross-talk; refactor loại bỏ shared state |
-| Pool tái sử dụng thread | Tenant/MDC/ThreadLocal từ worker cũ không rò vào worker mới |
-| Input không chồng lấn | Mỗi business key thuộc đúng partition theo predicate/manifest |
-| Tăng 1 → 2 → 4 worker | Không xuất hiện output sai tenant/duplicate; throughput được đo, không đoán |
-| One worker fails, others complete | Metadata/status đúng, các chunk đã commit được đối soát |
-| Restart cùng JobInstance | Key → phạm vi giữ nguyên; chỉ phần việc cần thiết được thực thi |
-| Writer có side effect ngoài transaction | Replay/timeout không tạo tác dụng phụ trùng không kiểm soát |
-| Remote workers | Context đúng ở từng JVM; shared cache/file/API có namespace và cơ chế đồng bộ |
+| Two different worker contexts | Different `@StepScope` targets, right `tenantId`, zero state bleed |
+| `@Value` late binding | Each worker receives its exact partition key/range from `stepExecutionContext` |
+| `ItemStream` reader | `open/update/close` lifecycle and checkpoints work through the properly typed proxy |
+| Mutable singleton helper | Concurrent test exposes cross-talk; refactored to remove shared state |
+| Thread pool reuse | Tenant/MDC/`ThreadLocal` from an earlier worker never leaks to the next |
+| Disjoint inputs | Every business key maps to exactly one partition per predicate/manifest |
+| Scaling 1 → 2 → 4 workers | Zero cross-tenant/duplicate outputs; throughput measured, not guessed |
+| One worker fails, others complete | Metadata/statuses accurate, committed chunks reconciled |
+| Restart same `JobInstance` | Key → range stays identical; only required work re-executes |
+| Writer with out-of-transaction side effects | Replay/timeout produces no uncontrolled duplicate side effects |
+| Remote workers | Context accurate on each JVM; shared caches/files/APIs properly namespaced and synchronized |
 
-### Câu hỏi tự kiểm tra
+### Self-Check Exercise
 
-Một job có bốn partition, sử dụng reader `@StepScope` và processor singleton chứa `private String currentTenant`. Test với `StepScopeTestUtils` xác nhận reader của A/B khác target và nhận đúng range. Tuy nhiên khi chạy bốn worker đồng thời, output của A đôi khi mang tenant B.
+A job has four partitions, using a `@StepScope` reader and a singleton processor containing `private String currentTenant`. A test using `StepScopeTestUtils` confirms A and B readers get distinct targets and the right ranges. Yet when running four workers concurrently, A's output occasionally carries tenant B.
 
-1. Vì sao scope-focused reader test đã pass mà job vẫn sai?
-2. Nếu sửa processor thành `@StepScope`, có đủ kết luận toàn bộ job thread-safe không?
-3. Nếu worker B lỗi sau 10 chunk commit rồi restart, cần thêm những assertion gì?
-4. Nếu remote worker gửi thành công một request nhưng phản hồi bị mất, scope có giải quyết duplicate side effect không?
+1. Why did the scope-focused reader test pass while the job still failed?
+2. If you make the processor `@StepScope`, is that enough to conclude the whole job is thread-safe?
+3. If worker B fails after 10 committed chunks and restarts, what additional assertions are needed?
+4. If a remote worker successfully sends a request but the reply is lost, does scope prevent duplicate side effects?
 
-**Định hướng trả lời:** Reader được cách ly nhưng processor singleton vẫn có mutable state dùng chung. Cần kiểm tra mọi thành phần stateful, helper, shared output và concurrency **bên trong mỗi worker**. Test restart phải xác nhận partition identity, checkpoint, kết quả theo business key và writer idempotent. Scope không thay thế transaction, dedupe hay cơ chế xác nhận của hệ thống ngoài JVM.
+**Solution direction:** The reader is isolated, yet the singleton processor still holds shared mutable state. You must audit every stateful component, helper, shared output, and concurrency **inside each worker**. Restart tests must verify partition identity, checkpoints, business-key outputs, and writer idempotency. Scope does not replace transactions, deduplication, or cross-JVM acknowledgment mechanisms.
 
-## Tài liệu tham khảo
+## 12. References
 
-- [Spring Batch Reference — Testing](https://docs.spring.io/spring-batch/reference/testing.html): `spring-batch-test`, `@SpringBatchTest` và các tiện ích test step scope.
-- [Spring Batch API — StepScopeTestUtils](https://docs.spring.io/spring-batch/docs/current/api/org/springframework/batch/test/StepScopeTestUtils.html): chạy code dưới một `StepExecution` được chỉ định.
-- [Spring Batch Reference — Late Binding of Job and Step Attributes](https://docs.spring.io/spring-batch/reference/step/late-binding.html): `@StepScope`, `@Value` và context.
-- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): multi-threaded step, partitioning và mô hình remote.
-- [Spring Batch API — StepExecution](https://docs.spring.io/spring-batch/docs/current/api/org/springframework/batch/core/StepExecution.html): state, status và counters của worker.
-- [Spring Batch Reference — Configuring a Step for Restart](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/restart.html): `ItemStream`, checkpoint và restart.
+- [Spring Batch Reference — Testing](https://docs.spring.io/spring-batch/reference/testing.html): `spring-batch-test`, `@SpringBatchTest`, and step scope test utilities.
+- [Spring Batch API — StepScopeTestUtils](https://docs.spring.io/spring-batch/docs/current/api/org/springframework/batch/test/StepScopeTestUtils.html): executing code under a specified `StepExecution`.
+- [Spring Batch Reference — Late Binding of Job and Step Attributes](https://docs.spring.io/spring-batch/reference/step/late-binding.html): `@StepScope`, `@Value`, and contexts.
+- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): multi-threaded steps, partitioning, and remote models.
+- [Spring Batch API — StepExecution](https://docs.spring.io/spring-batch/docs/current/api/org/springframework/batch/core/StepExecution.html): worker state, status, and counters.
+- [Spring Batch Reference — Configuring a Step for Restart](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/restart.html): `ItemStream`, checkpoints, and restarts.
 
-> **Ghi nhớ:** Test `@StepScope` phải chứng minh **state/target riêng theo StepExecution**, rồi tiếp tục kiểm chứng **input/output đúng trong khi chạy song song** và **checkpoint/idempotency đúng khi restart**. Một unit test scope thành công không tự chứng minh job phân tán an toàn.
+> **Remember:** `@StepScope` tests must prove **isolated state/targets per `StepExecution`**, and then verify **accurate inputs/outputs during concurrent runs** and **valid checkpoints/idempotency on restart**. A single passing scope unit test does not by itself prove a distributed job is safe.

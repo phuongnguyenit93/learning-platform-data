@@ -1,166 +1,166 @@
-# Phạm vi @Query, ngôn ngữ truy vấn và cú pháp bind theo store
+# Scope of `@Query`, Query Languages, and Store-Specific Binding Syntax
 
-Trong Spring Data, hai repository cùng kế thừa `Repository` hoặc `CrudRepository` không có nghĩa là chúng dùng chung một ngôn ngữ truy vấn. Nhiều module cung cấp annotation có cùng tên đơn giản `@Query`, nhưng ngôn ngữ, placeholder và cách ánh xạ kết quả của chúng khác nhau.
+In Spring Data, two repositories extending `Repository` or `CrudRepository` do not mean they share a single query language. Many modules provide an annotation with the same simple name `@Query`, yet their query languages, placeholders, and result mapping rules differ.
 
-Trong phạm vi Spring Data Commons, điều cần nắm là ranh giới giữa abstraction dùng chung và khả năng do từng store cung cấp. Một yêu cầu như “tìm đơn hàng của tenant theo trạng thái” có thể được viết bằng JPQL, SQL, bộ lọc MongoDB, CQL, Cypher hoặc Elasticsearch Query DSL; mỗi cách có những điều kiện riêng.
+Within Spring Data Commons, the essential boundary to grasp is between shared abstractions and capabilities provided by each store. A requirement such as "find a tenant's orders by status" can be written in JPQL, SQL, a MongoDB filter, CQL, Cypher, or Elasticsearch Query DSL; each approach has its own constraints.
 
-Sau bài này, bạn cần có khả năng:
+After this lesson, you should be able to:
 
-- Xác định `@Query` thuộc module nào bằng tên import đầy đủ.
-- Phân biệt ngôn ngữ truy vấn, placeholder và hình dạng kết quả.
-- Chọn cách bind giá trị đúng cho store, nhất là tham số theo vị trí và theo tên.
-- Nhận ra yêu cầu cần API dựng truy vấn hoặc repository fragment.
-- Chuyển yêu cầu nghiệp vụ sang store khác mà vẫn xem xét mô hình dữ liệu và khả năng truy vấn.
+- Identify which module a `@Query` belongs to by its full import name.
+- Distinguish query languages, placeholders, and result shapes.
+- Choose the right value-binding style for a store, especially positional versus named parameters.
+- Recognize when a requirement calls for a query-building API or a repository fragment.
+- Translate a business requirement to another store while accounting for the data model and query capabilities.
 
-## 1. Ranh giới giữa Commons và module của store
+## 1. The Boundary Between Commons and Store Modules
 
-Spring Data Commons cung cấp các abstraction như repository, metadata phương thức truy vấn, `Pageable`, `Sort`, `Page` và các cơ chế hỗ trợ dùng chung. Module của store kết nối những abstraction đó với hệ thống lưu trữ.
+Spring Data Commons provides abstractions such as repositories, query method metadata, `Pageable`, `Sort`, `Page`, and shared supporting mechanisms. The store module connects those abstractions to the storage system.
 
-Không có annotation `org.springframework.data.repository.Query` làm ngôn ngữ truy vấn chung cho mọi store. Những import dưới đây là các kiểu khác nhau:
+There is no `org.springframework.data.repository.Query` annotation serving as a universal query language across all stores. The imports below are distinct types:
 
 ```java
-// JPQL hoặc SQL native trong Spring Data JPA
+// JPQL or native SQL in Spring Data JPA
 import org.springframework.data.jpa.repository.Query;
 
-// SQL trong Spring Data JDBC
+// SQL in Spring Data JDBC
 import org.springframework.data.jdbc.repository.query.Query;
 
-// SQL trong Spring Data R2DBC
+// SQL in Spring Data R2DBC
 import org.springframework.data.r2dbc.repository.Query;
 
-// Bộ lọc tài liệu trong Spring Data MongoDB
+// Document filter in Spring Data MongoDB
 import org.springframework.data.mongodb.repository.Query;
 ```
 
-Một file Java chỉ import annotation phù hợp với repository đang khai báo; không dán đồng thời các import cùng tên trên vào một file.
+A Java file only imports the annotation matching the repository being declared; do not paste all of these same-named imports into a single file.
 
-Ngược lại, annotation sau thuộc phần dùng chung:
+By contrast, the following annotation belongs to the shared module:
 
 ```java
 import org.springframework.data.repository.query.Param;
 ```
 
-Sự tồn tại của `@Param` không làm `:name` trở thành cú pháp hợp lệ trong mọi chuỗi truy vấn. Store phải hỗ trợ cơ chế bind theo tên tương ứng.
+The existence of `@Param` does not make `:name` valid syntax in every query string. The store must support the corresponding named-binding mechanism.
 
-Đường đi của một lời gọi có thể hình dung như sau:
+The path of an invocation can be visualized as follows:
 
 ```text
-Lời gọi phương thức repository
+Repository method call
         ↓
-Metadata phương thức và tham số
+Method and parameter metadata
         ↓
-Bộ xử lý truy vấn của module store
+Store module's query processor
         ↓
-Phân tích truy vấn → bind giá trị → thực thi
+Parse query → bind values → execute
         ↓
-Ánh xạ kết quả sang entity/document/projection/kiểu trả về
+Map results to entity/document/projection/return type
 ```
 
-Một phương thức đúng chữ ký Java vẫn có thể thất bại khi phân tích ngôn ngữ, bind tham số, thực thi trên store hoặc ánh xạ kết quả.
+A method with a valid Java signature can still fail during language parsing, parameter binding, store execution, or result mapping.
 
-## 2. Đặt @Query trong chiến lược truy vấn
+## 2. Placing `@Query` Within Query Strategies
 
-| Cách tiếp cận | Ý nghĩa | Khi phù hợp |
+| Approach | Meaning | When Appropriate |
 |---|---|---|
-| Derived query | Module tạo truy vấn từ tên phương thức | Điều kiện đơn giản, tên phương thức còn dễ đọc |
-| Truy vấn khai báo | Cung cấp truy vấn bằng cơ chế như `@Query` hoặc named query mà module hỗ trợ | Cần thể hiện rõ và kiểm soát cấu trúc truy vấn tĩnh |
-| Repository fragment/API của store | Tự triển khai truy vấn bằng template hoặc client phù hợp | Bộ lọc thay đổi nhiều, cấu trúc động hoặc cần khả năng đặc thù |
+| Derived query | Module builds the query from the method name | Simple conditions where the method name remains easy to read |
+| Declared query | Supply the query via a module-supported mechanism such as `@Query` or named query | Need explicit expression and control over a static query structure |
+| Repository fragment / store API | Implement the query yourself using an appropriate template or client | Filters vary widely, structure is dynamic, or specialized capabilities are needed |
 
-Query lookup strategy quyết định repository tìm truy vấn khai báo hay tạo truy vấn từ tên phương thức. Những tên như `CREATE`, `USE_DECLARED_QUERY`, `CREATE_IF_NOT_FOUND` mô tả cách tìm/tạo truy vấn; khả năng cấu hình cụ thể thuộc module đang dùng.
+The query lookup strategy determines whether the repository searches for a declared query or derives a query from the method name. Names like `CREATE`, `USE_DECLARED_QUERY`, and `CREATE_IF_NOT_FOUND` describe how queries are found or created; specific configuration options belong to the module in use.
 
-Query lookup strategy không dịch JPQL thành bộ lọc MongoDB hoặc SQL thành Cypher. Khi chọn một truy vấn khai báo, bạn vẫn phải viết đúng ngôn ngữ mà store hỗ trợ.
+A query lookup strategy does not translate JPQL into a MongoDB filter or SQL into Cypher. When choosing a declared query, you still have to write it in a language supported by the store.
 
-Không nên thêm `@Query` chỉ vì cho rằng nó mặc nhiên nhanh hơn derived query. Hiệu năng phụ thuộc truy vấn thực tế, index, lượng dữ liệu và kế hoạch thực thi của hệ thống lưu trữ.
+Do not add `@Query` merely assuming it is inherently faster than a derived query. Performance depends on the actual query, indexes, data volume, and the storage engine's execution plan.
 
-## 3. Bản đồ ngôn ngữ và placeholder theo store
+## 3. Map of Languages and Placeholders by Store
 
-Bảng dưới mô tả các cách dùng tiêu biểu, không cam kết mọi module hỗ trợ toàn bộ biến thể của nhau.
+The table below describes typical usage and does not guarantee that every module supports every variant of another.
 
-| Module | Annotation `@Query` | Nội dung truy vấn | Bind tiêu biểu |
+| Module | `@Query` Annotation | Query Content | Typical Binding |
 |---|---|---|---|
-| JPA | `org.springframework.data.jpa.repository.Query` | JPQL mặc định; SQL khi chọn native | `?1`, `?2`; `:tenantId` với `@Param` |
-| JDBC | `org.springframework.data.jdbc.repository.query.Query` | SQL theo hệ quản trị quan hệ | `:tenantId` với `@Param` |
-| R2DBC | `org.springframework.data.r2dbc.repository.Query` | SQL theo hệ quản trị quan hệ | `:tenantId`; bind marker native phụ thuộc driver |
-| MongoDB | `org.springframework.data.mongodb.repository.Query` | Bộ lọc dạng JSON | `?0`, `?1` |
-| Cassandra | `org.springframework.data.cassandra.repository.Query` | CQL | `?0`, `?1`; hoặc `:tenantId` với `@Param` |
-| Neo4j | `org.springframework.data.neo4j.repository.query.Query` | Cypher | `$tenantId` với `@Param` |
-| Elasticsearch | `org.springframework.data.elasticsearch.annotations.Query` | Query clause JSON của Query DSL | `?0`, `?1` trong mẫu truy vấn |
+| JPA | `org.springframework.data.jpa.repository.Query` | JPQL by default; SQL when native is enabled | `?1`, `?2`; `:tenantId` with `@Param` |
+| JDBC | `org.springframework.data.jdbc.repository.query.Query` | Relational database SQL | `:tenantId` with `@Param` |
+| R2DBC | `org.springframework.data.r2dbc.repository.Query` | Relational database SQL | `:tenantId`; native bind markers depend on driver |
+| MongoDB | `org.springframework.data.mongodb.repository.Query` | JSON-style filter | `?0`, `?1` |
+| Cassandra | `org.springframework.data.cassandra.repository.Query` | CQL | `?0`, `?1`; or `:tenantId` with `@Param` |
+| Neo4j | `org.springframework.data.neo4j.repository.query.Query` | Cypher | `$tenantId` with `@Param` |
+| Elasticsearch | `org.springframework.data.elasticsearch.annotations.Query` | Query DSL JSON query clause | `?0`, `?1` inside the query template |
 
-Hai chi tiết dễ nhầm:
+Two easily confused details:
 
-1. Vị trí tham số JPQL bắt đầu từ `?1`; các mẫu MongoDB, Cassandra và Elasticsearch ở trên dùng `?0` cho đối số đầu tiên.
-2. Dấu `$` không mang cùng nghĩa ở mọi nơi: `$tenantId` là tham số Cypher, `$gte` là toán tử MongoDB, còn `$1` có thể là bind marker của driver PostgreSQL trong ngữ cảnh SQL.
+1. JPQL parameter positions start at `?1`; the MongoDB, Cassandra, and Elasticsearch templates above use `?0` for the first argument.
+2. The `$` sign does not mean the same thing everywhere: `$tenantId` is a Cypher parameter, `$gte` is a MongoDB operator, while `$1` can be a PostgreSQL driver bind marker in a SQL context.
 
-Với những store khác, chẳng hạn Redis, không suy ra rằng có thể dùng SQL, JPQL hoặc JSON như các ví dụ chỉ vì repository cũng thuộc Spring Data. Phải bắt đầu từ cơ chế truy vấn mà module đó thực sự cung cấp.
+For other stores, such as Redis, do not assume you can use SQL, JPQL, or JSON like these examples just because the repository also belongs to Spring Data. Always start from the query mechanisms that module actually provides.
 
-## 4. Hiểu đúng việc bind tham số
+## 4. Understanding Parameter Binding Properly
 
-### 4.1. Bind giá trị không phải thay cấu trúc truy vấn
+### 4.1. Value Binding Does Not Replace Query Structure
 
-Bind là truyền giá trị vào vị trí tham số mà module hỗ trợ. Giá trị có thể là chuỗi, số, thời điểm, collection hoặc kiểu được converter xử lý; khả năng cụ thể phụ thuộc store và vị trí sử dụng.
+Binding passes values into parameter slots supported by the module. Values may be strings, numbers, timestamps, collections, or types handled by converters; exact capabilities depend on the store and where the parameter appears.
 
-Ví dụ:
+For example:
 
 ```sql
 where tenant_id = :tenantId
 ```
 
-Không suy ra rằng cách tương tự sẽ thay được tên bảng hoặc cột:
+Do not assume the same mechanism can substitute table or column names:
 
 ```sql
--- Không dùng bind giá trị để chọn tên bảng hoặc tên cột.
+-- Do not use value binding to choose table names or column names.
 select * from :tableName where :columnName = :value
 ```
 
-Trong JPQL, `order by :sortProperty` cũng không phải cách chọn thuộc tính sắp xếp theo tên. Truyền chuỗi `"createdAt"` không làm tham số trở thành định danh.
+In JPQL, `order by :sortProperty` is also not a way to select a sort property by name. Passing the string `"createdAt"` does not turn a parameter into an identifier.
 
-Nếu cần thay cấu trúc, hãy dùng `Sort` khi loại truy vấn đó hỗ trợ, API dựng truy vấn hoặc repository fragment. Tên trường và hướng sắp xếp từ bên ngoài phải được giới hạn trong tập ứng dụng cho phép.
+When structural variation is needed, use `Sort` where that query type supports it, a query-building API, or a repository fragment. Field names and sort directions coming from outside must be restricted to a set permitted by the application.
 
-### 4.2. Bind theo tên và theo vị trí có hợp đồng riêng
+### 4.2. Named Binding and Positional Binding Have Distinct Contracts
 
-Với module hỗ trợ named parameter, có thể thể hiện ánh xạ rõ ràng:
+With modules supporting named parameters, the mapping can be stated explicitly:
 
 ```java
 @Param("tenantId") String tenantId
 ```
 
-Nếu truy vấn dùng `:tenantId` nhưng annotation ghi `@Param("tenant")`, tên không khớp. Tên biến Java tình cờ đúng không sửa được annotation sai.
+If the query uses `:tenantId` while the annotation says `@Param("tenant")`, the names do not match. A Java variable name that happens to match does not fix a mismatched annotation.
 
-Một số cơ chế có thể phát hiện tên tham số từ metadata biên dịch, chẳng hạn khi bật `-parameters`. Dùng `@Param` tường minh giúp thấy rõ hợp đồng và tránh phụ thuộc không cần thiết vào cấu hình biên dịch.
+Some mechanisms can detect parameter names from compiler metadata, such as when `-parameters` is enabled. Using `@Param` explicitly makes the contract clear and avoids unnecessary reliance on build configuration.
 
-Với positional parameter, thay đổi thứ tự đối số phương thức có thể làm thay đổi ý nghĩa bind. Hai tham số cùng kiểu `String` đặc biệt dễ bị đổi chỗ mà trình biên dịch không phát hiện.
+With positional parameters, reordering method arguments can change the binding meaning. Two parameters of the same `String` type are especially easy to swap without the compiler noticing.
 
-### 4.3. Dấu nháy phụ thuộc ngữ cảnh
+### 4.3. Quoting Depends on Context
 
-Trong JPQL, SQL và CQL, không bọc placeholder như một chuỗi literal:
+In JPQL, SQL, and CQL, do not wrap placeholders as string literals:
 
 ```sql
--- Sai nếu mục tiêu là bind giá trị:
+-- Incorrect if the goal is to bind a value:
 where tenant_id = ':tenantId'
 ```
 
-Dạng này có thể so sánh với chuỗi literal `:tenantId` thay vì tham số.
+This form may compare against the literal string `:tenantId` instead of the parameter.
 
-Tuy nhiên, không áp dụng máy móc quy tắc đó cho mọi annotation JSON. Mẫu Elasticsearch thường viết tham số chuỗi là `"?0"`; MongoDB thường dùng `?0` trực tiếp ở vị trí giá trị. Cần hiểu placeholder trong đúng parser của module.
+However, do not apply that rule mechanically to every JSON annotation. Elasticsearch templates typically write string parameters as `"?0"`; MongoDB typically uses `?0` directly in the value position. Understand placeholders inside the exact parser of the module.
 
-### 4.4. Kiểu, null và collection
+### 4.4. Types, `null`, and Collections
 
-- `String` chứa UUID không nhất thiết được xử lý giống đối số Java kiểu `UUID`.
-- Enum có thể được lưu thành chuỗi, số hoặc kiểu đặc thù theo mapping.
-- Timestamp cần phù hợp múi giờ và độ chính xác khi ghi dữ liệu.
-- Trong SQL/JPQL, `field = :value` không tự biến thành `field is null` khi đối số bằng `null`.
-- MongoDB có quy tắc riêng cho giá trị `null` và trường không tồn tại.
-- Collection trong `IN` cần được module hỗ trợ; danh sách rỗng cần chính sách rõ ràng ở ứng dụng.
+- A `String` containing a UUID is not necessarily handled identically to a Java `UUID` argument.
+- Enums may be stored as strings, numbers, or custom types depending on mapping.
+- Timestamps must match time zone and precision expectations when writing data.
+- In SQL/JPQL, `field = :value` does not automatically turn into `field is null` when the argument is `null`.
+- MongoDB has its own rules for `null` values and missing fields.
+- Collections in `IN` clauses must be supported by the module; empty lists need a clear policy in the application.
 
-Hành vi xử lý `null` của derived query không phải quy tắc tự viết lại mọi chuỗi `@Query`.
+Derived query `null`-handling behavior is not a rule that automatically rewrites every `@Query` string.
 
-## 5. Spring Data JPA: JPQL mặc định, SQL khi chọn native
+## 5. Spring Data JPA: JPQL by Default, SQL When Native Is Chosen
 
-Các ví dụ trong bài là những đoạn độc lập theo store. Giả sử entity/document, repository scanning và kết nối đã được cấu hình. Không dùng nguyên một lớp domain cho mọi module mà bỏ qua mapping riêng.
+The examples in this lesson are self-contained snippets per store. Assume entities/documents, repository scanning, and connections are already configured. Do not reuse a single domain class unchanged across every module while ignoring store-specific mappings.
 
-Với JPA, giả sử entity có tên `PurchaseOrder`, gồm các thuộc tính Java `id`, `tenantId`, `status`, `createdAt`, `total`. Trong ví dụ, `status` có kiểu `String`. Entity được ánh xạ tới bảng `purchase_order`, với các cột như `tenant_id`, `created_at`.
+For JPA, suppose an entity named `PurchaseOrder` has Java properties `id`, `tenantId`, `status`, `createdAt`, and `total`. In this example, `status` has type `String`. The entity maps to the `purchase_order` table, with columns such as `tenant_id` and `created_at`.
 
-### 5.1. JPQL dùng entity và thuộc tính
+### 5.1. JPQL Uses Entities and Properties
 
 ```java
 import java.util.List;
@@ -186,16 +186,16 @@ public interface JpaOrderRepository
 }
 ```
 
-Các text block trong bài dùng cú pháp Java hỗ trợ text block; đổi thành chuỗi thông thường nếu dự án sử dụng cú pháp Java cũ hơn.
+The text blocks in this lesson use Java syntax supporting text blocks; convert to standard strings if your project targets an older Java syntax.
 
-Điểm cần quan sát:
+Things to note:
 
-- `PurchaseOrder` là tên entity JPA, có thể được tùy chỉnh bằng `@Entity(name = ...)`.
-- `tenantId`, `status`, `createdAt` là các thuộc tính entity.
-- `:tenantId`, `:status` là tên tham số.
-- Không thay `PurchaseOrder` bằng `purchase_order` nếu vẫn dùng JPQL.
+- `PurchaseOrder` is the JPA entity name, which can be customized via `@Entity(name = ...)`.
+- `tenantId`, `status`, and `createdAt` are entity properties.
+- `:tenantId` and `:status` are parameter names.
+- Do not replace `PurchaseOrder` with `purchase_order` while still using JPQL.
 
-Một phiên bản bind theo vị trí:
+A positional-binding version:
 
 ```java
 @Query("""
@@ -205,9 +205,9 @@ Một phiên bản bind theo vị trí:
 List<PurchaseOrder> findOrdersByPosition(String tenantId, String status);
 ```
 
-Đối số đầu tiên gắn với `?1`. Khi đổi thứ tự tham số phương thức, phải cập nhật truy vấn tương ứng. Không trộn named parameter và positional parameter trong cùng truy vấn để tìm cách bù cho nhau.
+The first argument binds to `?1`. When changing the method parameter order, update the query accordingly. Do not mix named and positional parameters in the same query to try to compensate for one another.
 
-### 5.2. SQL native dùng bảng và cột
+### 5.2. Native SQL Uses Tables and Columns
 
 ```java
 @Query(value = """
@@ -222,13 +222,13 @@ List<Long> findOrderIdsNative(
 );
 ```
 
-Ở đây, `purchase_order`, `tenant_id` là định danh trong cơ sở dữ liệu. Hàm, kiểu dữ liệu và cú pháp giới hạn kết quả chịu ràng buộc của hệ quản trị. Ví dụ chỉ chọn một cột ID và giả định nó được ánh xạ thành `Long`.
+Here, `purchase_order` and `tenant_id` are database identifiers. Functions, data types, and result-limiting syntax are governed by the database engine. This example selects only a single ID column and assumes it maps to `Long`.
 
-Khả năng bind named parameter trong native query thuộc bối cảnh Spring Data JPA và JPA provider đang dùng. Không coi đó là đảm bảo cho mọi cách gọi native SQL qua mọi provider.
+Support for named parameter binding in native queries belongs to the context of Spring Data JPA and the active JPA provider. Do not treat it as guaranteed across every way of calling native SQL on every provider.
 
-Nếu trả về entity, DTO hoặc projection, tập cột và alias phải khớp cơ chế ánh xạ. SQL chạy được trong công cụ quản trị cơ sở dữ liệu chưa chứng minh repository ánh xạ được kết quả.
+If returning an entity, DTO, or projection, the selected columns and aliases must match the mapping mechanism. SQL running cleanly in a database admin tool does not prove the repository can map the results.
 
-### 5.3. Phân trang là hợp đồng bổ sung
+### 5.3. Pagination Is an Additional Contract
 
 ```java
 import org.springframework.data.domain.Page;
@@ -251,19 +251,19 @@ Page<PurchaseOrder> findOrderPage(
 );
 ```
 
-`Pageable` điều khiển truy vấn, không phải giá trị nghiệp vụ để bind bằng `:pageable`. Muốn trả về `Page`, cần có cách xác định tổng số phần tử; truy vấn phức tạp cần chú ý cách đếm.
+`Pageable` controls the query, not a business value to bind via `:pageable`. Returning `Page` requires a way to determine the total element count; complex queries demand careful attention to how counting works.
 
-Không sao chép `countQuery` từ JPA sang annotation store khác chỉ vì cùng tên `@Query`. Native query phức tạp, phép nhóm, `distinct` hoặc join cần xem riêng về số dòng và cách áp dụng sắp xếp.
+Do not copy `countQuery` from JPA into another store's annotation simply because both are named `@Query`. Complex native queries, groupings, `distinct`, or joins require separate scrutiny for row counts and sort application.
 
-### 5.4. Truy vấn cập nhật có yêu cầu riêng
+### 5.4. Update Queries Have Separate Requirements
 
-Trong Spring Data JPA, `update` hoặc `delete` khai báo qua `@Query` cần cơ chế modifying tương ứng, thường là `@Modifying`, cùng ranh giới transaction phù hợp. Bulk update còn có thể khiến dữ liệu trong persistence context không đồng bộ với cơ sở dữ liệu.
+In Spring Data JPA, `update` or `delete` statements declared via `@Query` need the corresponding modifying mechanism, typically `@Modifying`, along with an appropriate transaction boundary. Bulk updates can also leave data in the persistence context out of sync with the database.
 
-Chỉ thêm `@Query("update ...")` vào phương thức trả về entity không làm nó tự trở thành thao tác cập nhật hợp lệ. Annotation và hợp đồng thực thi modifying query cũng thuộc từng module.
+Merely adding `@Query("update ...")` to a method returning an entity does not automatically make it a valid update operation. Annotations and execution contracts for modifying queries also belong to each module.
 
-## 6. Spring Data JDBC: @Query chứa SQL
+## 6. Spring Data JDBC: `@Query` Contains SQL
 
-Giả sử aggregate `PurchaseOrder` có mapping đúng tới bảng và cột tương ứng:
+Assume the `PurchaseOrder` aggregate has proper mappings to the corresponding table and columns:
 
 ```java
 import java.util.List;
@@ -289,15 +289,15 @@ public interface JdbcOrderRepository
 }
 ```
 
-Đây là SQL. Viết `select o from PurchaseOrder o` như ví dụ JPA là sai ngữ cảnh.
+This is SQL. Writing `select o from PurchaseOrder o` like the JPA example is out of context here.
 
-Khi trả về aggregate, các cột phải đáp ứng mapping và constructor được dùng để tạo đối tượng. Nếu chỉ lấy vài cột, cần thiết kế kiểu kết quả hoặc cơ chế ánh xạ phù hợp.
+When returning an aggregate, the selected columns must satisfy the mapping and constructor used to instantiate the object. If fetching only a few columns, design an appropriate result type or mapping mechanism.
 
-Với SQL tự khai báo, không suy ra rằng thêm `Pageable`, `Sort` hoặc `Limit` vào chữ ký là module tự viết lại SQL. Phải xác định khả năng của loại query và phiên bản đang dùng. Nếu tự triển khai pagination, cú pháp giới hạn kết quả và cách tính tổng cũng phải phù hợp hệ quản trị.
+With hand-written SQL, do not assume that adding `Pageable`, `Sort`, or `Limit` to the signature causes the module to automatically rewrite the SQL. Verify the capabilities of the query type and module version in use. If implementing pagination manually, limit syntax and total-count calculation must also fit the database engine.
 
-## 7. Spring Data R2DBC: SQL với thực thi reactive
+## 7. Spring Data R2DBC: SQL with Reactive Execution
 
-R2DBC dùng SQL trong `@Query`, nhưng thuộc module khác và có hợp đồng thực thi reactive:
+R2DBC uses SQL inside `@Query`, but belongs to a different module and carries a reactive execution contract:
 
 ```java
 import org.springframework.data.r2dbc.repository.Query;
@@ -323,18 +323,18 @@ public interface R2dbcOrderRepository
 }
 ```
 
-Cần tách hai vấn đề:
+Two concerns must be separated:
 
-- **Ngôn ngữ:** SQL phụ thuộc hệ quản trị, tên bảng, tên cột và kiểu dữ liệu.
-- **Thực thi:** `Flux` biểu diễn luồng kết quả reactive; điều đó không làm SQL trở thành ngôn ngữ mới.
+- **Language:** SQL depends on the database engine, table names, column names, and data types.
+- **Execution:** `Flux` represents a reactive result stream; that does not turn SQL into a new language.
 
-Named parameter của truy vấn repository có thể được hạ xuống bind marker tương ứng của driver. Trong ngữ cảnh driver PostgreSQL có thể gặp `$1`, `$2`; driver khác có thể dùng hình thức khác. Không áp dụng `$1` tùy tiện cho JPQL hoặc coi nó là `$tenantId` của Cypher.
+Named parameters in a repository query may be lowered to the driver's corresponding bind markers. With a PostgreSQL driver you may encounter `$1`, `$2`; other drivers may use different forms. Do not arbitrarily apply `$1` to JPQL or confuse it with Cypher's `$tenantId`.
 
-Đổi `List<T>` sang `Flux<T>` cũng không đủ để chuyển repository JDBC thành R2DBC. Cần đúng module, kết nối, mapping, transaction và chuỗi xử lý reactive.
+Changing `List<T>` to `Flux<T>` is also not enough to convert a JDBC repository into R2DBC. You need the right module, connection, mapping, transactions, and reactive processing pipeline.
 
-## 8. Spring Data MongoDB: JSON mô tả bộ lọc tài liệu
+## 8. Spring Data MongoDB: JSON Describing a Document Filter
 
-Giả sử `PurchaseOrderDocument` có các trường `tenantId`, `status`, `createdAt`, và `createdAt` được ánh xạ phù hợp sang thời điểm lưu trong MongoDB:
+Assume `PurchaseOrderDocument` has fields `tenantId`, `status`, and `createdAt`, with `createdAt` appropriately mapped to a timestamp stored in MongoDB:
 
 ```java
 import java.time.Instant;
@@ -361,34 +361,34 @@ public interface MongoOrderRepository
 }
 ```
 
-Trong mẫu này:
+In this template:
 
-- `?0` bind `tenantId`, đối số đầu tiên.
-- `?1` bind `status`.
-- `?2` bind `createdFrom` qua cơ chế chuyển đổi phù hợp.
-- `$gte` là toán tử “lớn hơn hoặc bằng” của MongoDB.
-- Các thuộc tính được xử lý theo mapping tài liệu của module; nếu đổi tên trường lưu trữ, phải xét mapping tương ứng.
+- `?0` binds `tenantId`, the first argument.
+- `?1` binds `status`.
+- `?2` binds `createdFrom` via the appropriate conversion mechanism.
+- `$gte` is MongoDB's "greater than or equal" operator.
+- Properties are resolved according to the module's document mapping; if the stored field name is customized, account for that mapping.
 
-Đây là mẫu do Spring Data xử lý, không phải tài liệu JSON hoàn chỉnh để gửi nguyên văn khi còn `?0` hoặc dấu nháy đơn. Parser JSON thuần không thay thế cho việc hiểu cú pháp annotation.
+This is a template processed by Spring Data, not a complete JSON document to send verbatim while `?0` or single quotes remain. A plain JSON parser is no substitute for understanding the annotation's syntax.
 
-Ví dụ sai ngữ cảnh:
+Out-of-context example:
 
 ```java
-// Sai: JPQL nằm trong annotation MongoDB.
+// Incorrect: JPQL inside a MongoDB annotation.
 @Query("select o from PurchaseOrder o where o.tenantId = :tenantId")
 ```
 
-Thêm `@Param("tenantId")` cũng không mặc nhiên cho phép viết `:tenantId` như SQL. Placeholder trong ví dụ MongoDB trên là `?0`, `?1`, `?2`.
+Adding `@Param("tenantId")` also does not automatically let you write `:tenantId` like SQL. Placeholders in the MongoDB example above are `?0`, `?1`, `?2`.
 
-Thuộc tính `fields` có thể chọn trường trả về, nhưng không phải mệnh đề `select` của JPQL. Trả về một phần tài liệu cần phối hợp với projection hoặc kiểu kết quả phù hợp, nhất là khi constructor yêu cầu trường bị loại bỏ.
+The `fields` attribute can select returned fields, but it is not JPQL's `select` clause. Returning a partial document must be coordinated with a projection or compatible result type, especially when a constructor requires omitted fields.
 
-Nếu cần pipeline aggregation, hãy dùng cơ chế aggregation mà module hỗ trợ. Bộ lọc `@Query` không phải nơi chứa tùy ý mọi dạng lệnh MongoDB.
+If an aggregation pipeline is needed, use the module's supported aggregation mechanism. A `@Query` filter is not a catch-all place for arbitrary MongoDB commands.
 
-## 9. Spring Data Cassandra: CQL bị ràng buộc bởi mô hình khóa
+## 9. Spring Data Cassandra: CQL Constrained by Key Modeling
 
-CQL trông gần SQL, nhưng truy vấn đọc còn phụ thuộc partition key, clustering key và cách tổ chức dữ liệu.
+CQL looks close to SQL, but read queries also depend on partition keys, clustering keys, and how data is modeled.
 
-Giả sử có bảng phục vụ tìm đơn hàng theo tenant và trạng thái:
+Assume a table designed to look up orders by tenant and status:
 
 ```sql
 CREATE TABLE orders_by_tenant_status (
@@ -401,7 +401,7 @@ CREATE TABLE orders_by_tenant_status (
 ) WITH CLUSTERING ORDER BY (created_at DESC, order_id ASC);
 ```
 
-`(tenant_id, status)` là composite partition key. Truy vấn cung cấp đủ hai thành phần đó và giới hạn theo clustering column `created_at`:
+`(tenant_id, status)` is a composite partition key. The query supplies both components and restricts by the clustering column `created_at`:
 
 ```java
 import java.time.Instant;
@@ -409,8 +409,8 @@ import java.util.List;
 
 import org.springframework.data.cassandra.repository.Query;
 
-// Đặt trong Cassandra repository đã cấu hình,
-// với entity và khóa được ánh xạ đúng tới bảng ở trên.
+// Placed in a configured Cassandra repository,
+// with the entity and keys properly mapped to the table above.
 @Query("""
     select * from orders_by_tenant_status
     where tenant_id = ?0
@@ -424,7 +424,7 @@ List<OrderByTenantStatus> findRecentOrders(
 );
 ```
 
-Một cách biểu diễn theo tên:
+A named-parameter version:
 
 ```java
 import org.springframework.data.repository.query.Param;
@@ -442,13 +442,13 @@ List<OrderByTenantStatus> findRecentOrdersByName(
 );
 ```
 
-Hai phương thức minh họa cùng một cách truy cập; không cần giữ cả hai trong ứng dụng nếu không có nhu cầu riêng.
+These two methods illustrate the same access pattern; there is no need to keep both in an application without a specific reason.
 
-Bind đúng chỉ giải quyết cách truyền giá trị. Nó không làm truy vấn thiếu partition key trở thành lựa chọn hiệu quả. Nếu cần tìm toàn bộ đơn hàng của tenant bất kể trạng thái, phải xem lại mô hình bảng hoặc phương án truy vấn; không mặc định thêm `ALLOW FILTERING` sẽ giải quyết được thiết kế.
+Proper binding only solves how values are passed. It does not turn a query missing part of the partition key into an efficient option. If you need to fetch all orders for a tenant regardless of status, revisit the table model or query strategy; do not assume adding `ALLOW FILTERING` fixes the design.
 
-## 10. Spring Data Neo4j: Cypher dùng tham số $name
+## 10. Spring Data Neo4j: Cypher Uses `$name` Parameters
 
-Giả sử graph có node mang label `PurchaseOrder`, với các thuộc tính `tenantId`, `status`, `createdAt`:
+Assume the graph contains nodes labeled `PurchaseOrder`, with properties `tenantId`, `status`, and `createdAt`:
 
 ```java
 import java.util.List;
@@ -474,20 +474,20 @@ public interface GraphOrderRepository
 }
 ```
 
-Các điểm phân biệt:
+Key distinctions:
 
-- `MATCH`, `WHERE`, `RETURN` là cấu trúc Cypher.
-- `:PurchaseOrder` trong mẫu node biểu diễn label, không phải named parameter SQL.
-- `$tenantId`, `$status` là tham số giá trị.
-- `@Param` nối tên trong phương thức với tên tham số Cypher.
+- `MATCH`, `WHERE`, and `RETURN` are Cypher clauses.
+- `:PurchaseOrder` in the node pattern represents a label, not a SQL named parameter.
+- `$tenantId` and `$status` are value parameters.
+- `@Param` links method parameter names to Cypher parameter names.
 
-Nếu domain có relationship, chỉ `RETURN o` không đồng nghĩa đã lấy đủ node và relationship để dựng toàn bộ aggregate. Custom query phải trả về hình dạng kết quả phù hợp mapping của Spring Data Neo4j.
+If the domain includes relationships, simply returning `RETURN o` does not mean enough nodes and relationships were fetched to hydrate the entire aggregate. Custom queries must return a result shape matching Spring Data Neo4j's mapping.
 
-Không coi `$label` hoặc `$relationshipType` là cách thay cấu trúc graph dùng phổ quát ở mọi phiên bản Cypher. Khi cần label hoặc loại relationship động, phải dùng đúng khả năng của phiên bản đang chạy và cơ chế dựng truy vấn được hỗ trợ.
+Do not treat `$label` or `$relationshipType` as a universal way to substitute graph structure across all Cypher versions. When dynamic labels or relationship types are needed, rely on the capabilities of your running version and supported query-building mechanisms.
 
-## 11. Spring Data Elasticsearch: JSON của Query DSL
+## 11. Spring Data Elasticsearch: Query DSL JSON
 
-Giả sử `PurchaseOrderSearchDocument` được ánh xạ vào index phù hợp, trong đó `tenantId`, `status` là các trường `keyword` để so khớp chính xác:
+Assume `PurchaseOrderSearchDocument` maps to an appropriate index where `tenantId` and `status` are `keyword` fields for exact matching:
 
 ```java
 import java.util.List;
@@ -515,102 +515,102 @@ public interface SearchOrderRepository
 }
 ```
 
-Ở đây:
+Here:
 
-- Chuỗi là một query clause JSON của Elasticsearch Query DSL.
-- `?0`, `?1` tham chiếu đối số phương thức trong mẫu truy vấn.
-- Placeholder của giá trị chuỗi được đặt trong chuỗi JSON theo cú pháp mẫu của module.
-- `term` dùng với giả định các trường đã được mapping thành `keyword`.
+- The string is an Elasticsearch Query DSL JSON query clause.
+- `?0` and `?1` reference method arguments in the query template.
+- String value placeholders sit inside JSON strings per the module's template syntax.
+- `term` is used assuming the fields are mapped as `keyword`.
 
-Không tùy ý thêm lớp bọc `{"query": ...}` hoặc thuộc tính của toàn bộ search request vào vị trí đang nhận query clause. Cấu trúc annotation chờ đợi phải khớp API của module.
+Do not arbitrarily wrap it in `{"query": ...}` or add full search request properties where a query clause is expected. The structure must match what the module's annotation API expects.
 
-Nếu trường là `text` có analyzer, kết quả của `term` và truy vấn full-text như `match` có thể rất khác. Bind thành công không bù được việc chọn sai loại truy vấn so với index mapping.
+If a field is analyzed `text`, the results of `term` versus a full-text query like `match` can differ dramatically. Successful binding cannot compensate for choosing the wrong query type for the index mapping.
 
-JSON MongoDB và JSON Query DSL Elasticsearch là hai ngôn ngữ khác nhau. Cùng dùng dấu ngoặc nhọn không làm `{ 'status': ?0 }` và `{ "term": { "status": "?0" } }` thay thế trực tiếp cho nhau.
+MongoDB JSON and Elasticsearch Query DSL JSON are two different languages. Both using curly braces does not make `{ 'status': ?0 }` and `{ "term": { "status": "?0" } }` interchangeable.
 
-## 12. Biểu thức trong truy vấn không phải cơ chế portable
+## 12. Query Expressions Are Not a Portable Mechanism
 
-Một số module hỗ trợ biểu thức trong chuỗi truy vấn, có thể liên quan SpEL hoặc evaluation context do Spring Data cung cấp. Phạm vi hỗ trợ, delimiter, biến có sẵn và thời điểm đánh giá phụ thuộc module, phiên bản.
+Some modules support expressions inside query strings, potentially involving SpEL or evaluation contexts provided by Spring Data. Support scope, delimiters, available variables, and evaluation timing depend on the module and version.
 
-Ví dụ, Spring Data JPA có cơ chế tham chiếu tên entity trong truy vấn hỗ trợ biểu thức:
+For example, Spring Data JPA has a mechanism for referencing the entity name inside expression-enabled queries:
 
 ```java
 @Query("select e from #{#entityName} e where e.tenantId = :tenantId")
 List<PurchaseOrder> findForTenant(@Param("tenantId") String tenantId);
 ```
 
-`#{#entityName}` được giải quyết trong ngữ cảnh JPA, còn `:tenantId` vẫn là tham số giá trị. Không sao chép nguyên biểu thức đó sang SQL JDBC, CQL hoặc JSON và mong module khác hiểu cùng nghĩa.
+`#{#entityName}` is resolved in the JPA context, while `:tenantId` remains a value parameter. Do not copy that expression verbatim into JDBC SQL, CQL, or JSON expecting another module to understand the same meaning.
 
-Các dạng `#{...}`, `?#{...}`, `:#{...}` không phải ba cách viết tương đương ở mọi store. Khi cần biểu thức, phải xác định:
+Forms like `#{...}`, `?#{...}`, and `:#{...}` are not three equivalent notations across every store. Whenever an expression is needed, verify:
 
-1. Annotation cụ thể có hỗ trợ dạng biểu thức đó không.
-2. Biểu thức tạo giá trị hay tham gia tạo cấu trúc truy vấn.
-3. Những biến và đối tượng nào có trong evaluation context.
-4. Đầu vào người dùng đi vào tham số giá trị hay bị ghép vào mã biểu thức.
+1. Whether the specific annotation supports that expression form.
+2. Whether the expression produces a value or helps construct query structure.
+3. Which variables and objects exist in the evaluation context.
+4. Whether user input enters as a value parameter or gets concatenated into expression code.
 
-Không nhận một đoạn biểu thức tùy ý từ request rồi ghép vào truy vấn. Với nhiều điều kiện tùy chọn, API dựng truy vấn hoặc repository fragment thường dễ thể hiện và kiểm soát hơn một chuỗi biểu thức dài.
+Never accept an arbitrary expression snippet from a request and concatenate it into a query. For many optional conditions, a query-building API or repository fragment is usually easier to express and control than a long expression string.
 
-## 13. Những khả năng không thể suy ra chỉ từ @Query
+## 13. Capabilities That Cannot Be Inferred from `@Query` Alone
 
-### 13.1. Pagination và sorting không đồng nhất
+### 13.1. Pagination and Sorting Are Not Uniform
 
-`Pageable`, `Sort` là các kiểu dùng chung, nhưng cách áp dụng chúng vào truy vấn khai báo thuộc module. Có trường hợp dùng offset, có trường hợp cần cursor hoặc paging state; truy vấn đếm có thể tốn kém hoặc không phù hợp.
+`Pageable` and `Sort` are shared types, yet how they apply to a declared query belongs to the module. Some cases use offsets, others need cursors or paging state; count queries can be expensive or unsuitable.
 
-Khi thiết kế API, cần xác định:
+When designing an API, determine:
 
-- Người gọi cần tổng số phần tử hay chỉ cần biết còn trang tiếp theo.
-- Store và loại query hỗ trợ kiểu trả về nào.
-- Thứ tự kết quả có ổn định không; có cần khóa phân xử khi nhiều bản ghi cùng giá trị sắp xếp không.
-- Điều kiện, sắp xếp và giới hạn kết quả được áp dụng bằng cơ chế nào.
+- Whether the caller needs the total element count or only whether a next page exists.
+- Which return types the store and query kind support.
+- Whether result ordering is deterministic, and whether a tie-breaker key is needed when multiple records share the same sort value.
+- By which mechanism filtering, sorting, and result limiting are applied.
 
-Không gán khả năng của `Page<T>` trong truy vấn JPA cho mọi repository cùng kế thừa abstraction của Commons.
+Do not project the capabilities of `Page<T>` in JPA queries onto every repository extending Commons abstractions.
 
-### 13.2. Projection phải khớp hình dạng kết quả
+### 13.2. Projections Must Match the Result Shape
 
-| Ngữ cảnh | Điều phải xem xét |
+| Context | What Must Be Checked |
 |---|---|
-| JPQL | Entity, scalar, interface projection hoặc constructor expression phù hợp |
-| SQL native/JDBC/R2DBC | Cột, alias, kiểu dữ liệu và cơ chế tạo đối tượng |
-| MongoDB | Trường được chọn và yêu cầu của projection/constructor |
-| Neo4j | Node, relationship và cấu trúc bản ghi trả về |
-| Elasticsearch | Trường document và cách ánh xạ search result |
+| JPQL | Entity, scalar, interface projection, or matching constructor expression |
+| Native SQL / JDBC / R2DBC | Columns, aliases, data types, and object instantiation mechanism |
+| MongoDB | Selected fields and projection/constructor requirements |
+| Neo4j | Nodes, relationships, and returned record structure |
+| Elasticsearch | Document fields and search result mapping |
 
-Truy vấn bind đúng nhưng thiếu dữ liệu cho constructor vẫn có thể lỗi khi ánh xạ. Ngược lại, kiểu kết quả chỉ có vài thuộc tính không tự chứng minh store đã giảm lượng dữ liệu cần đọc hoặc truyền về.
+A query that binds cleanly yet omits data needed by a constructor can still fail during mapping. Conversely, a result type with only a few properties does not by itself prove the store reduced the amount of data read or transferred.
 
-### 13.3. Tenant và phân quyền là điều kiện nghiệp vụ
+### 13.3. Tenant Isolation and Authorization Are Business Conditions
 
-Tham số hóa truyền giá trị theo cơ chế của module; nó không tự áp dụng phân quyền. Trong các ví dụ, `tenantId` nằm trực tiếp trong điều kiện để thể hiện phạm vi cần đọc.
+Parameterization passes values according to the module's mechanism; it does not enforce authorization automatically. In these examples, `tenantId` is placed directly in the condition to express the scope to read.
 
-Trong ứng dụng nhiều tenant, phương thức có đối số tên `tenantId` chưa chứng minh dữ liệu đã được cô lập. Phải có điều kiện thật trong truy vấn hoặc cơ chế cô lập tương ứng đã được thiết kế. Nguồn giá trị tenant cũng phải phù hợp ngữ cảnh đã xác thực.
+In a multi-tenant application, a method having an argument named `tenantId` does not prove data is isolated. There must be an actual filter in the query or an intentionally designed isolation mechanism. The source of the tenant value must also match the authenticated context.
 
-Nếu truy vấn dữ liệu và truy vấn đếm có điều kiện khác nhau, kết quả phân trang còn có thể tiết lộ số bản ghi ngoài phạm vi người gọi được phép xem.
+If the data query and the count query have different conditions, pagination results can also leak record counts outside the scope the caller is allowed to see.
 
-### 13.4. Binding không quyết định index và chi phí truy vấn
+### 13.4. Binding Does Not Determine Indexes or Query Cost
 
-Truy vấn không nối chuỗi thủ công vẫn có thể chậm do thiếu index, đọc quá nhiều partition, sort lớn hoặc chọn sai trường tìm kiếm. Kiểm tra binding và đánh giá mô hình truy cập dữ liệu không thay thế nhau.
+A query without manual string concatenation can still be slow due to missing indexes, scanning too many partitions, large sorts, or picking the wrong search field. Checking parameter binding and evaluating the data-access model do not replace each other.
 
-Với `LIKE`, bind chuỗi không loại bỏ ý nghĩa đặc biệt của `%`, `_`. Nếu cần tìm literal chứa các ký tự đó, phải có quy tắc escape phù hợp ngôn ngữ và hệ quản trị. Giá trị dùng làm regex hoặc search expression cũng có ngữ nghĩa riêng của toán tử nhận nó.
+With `LIKE`, binding a string does not strip the special meaning of `%` and `_`. If you need to search for literals containing those characters, apply escaping rules appropriate for the language and database engine. Values used as regexes or search expressions also carry the semantics of the operator receiving them.
 
-## 14. Chẩn đoán lỗi theo từng lớp
+## 14. Diagnosing Errors Layer by Layer
 
-| Biểu hiện | Câu hỏi cần kiểm tra | Ví dụ nguyên nhân |
+| Symptom | Diagnostic Question | Example Cause |
 |---|---|---|
-| Repository không tạo được hoặc truy vấn không parse được | Đúng import và ngôn ngữ chưa? | SQL trong `@Query` JPA nhưng chưa chọn native |
-| Không bind được tham số | Tên, chỉ số và số đối số có khớp không? | `?0` trong JPQL; `:status` nhưng `@Param("state")` |
-| Cơ sở dữ liệu báo không có bảng/cột | Có dùng đúng tên của lớp đang truy vấn không? | `tenantId` thay cho `tenant_id` trong SQL |
-| Truy vấn chạy nhưng không có kết quả | Kiểu và ngữ nghĩa toán tử có đúng không? | `term` không phù hợp mapping hoặc mục đích tìm kiếm |
-| Lỗi tạo đối tượng kết quả | Có đủ cột/trường và alias theo mapping không? | Chỉ chọn ID nhưng trả về aggregate cần nhiều dữ liệu |
-| Truy vấn Cassandra không phù hợp | Điều kiện có khớp partition/clustering key không? | Bỏ thành phần partition key |
-| Có dữ liệu ngoài tenant | Tenant có thật sự nằm trong điều kiện không? | Có đối số tenant nhưng truy vấn không dùng |
-| Phân trang sai hoặc chậm | Giới hạn, đếm và sắp xếp có phù hợp không? | Count query thiếu điều kiện; kỳ vọng tự rewrite SQL |
+| Repository fails to build or query fails to parse | Are the import and language right? | SQL inside JPA `@Query` without enabling native mode |
+| Parameter cannot be bound | Do names, indices, and argument counts match? | `?0` in JPQL; `:status` with `@Param("state")` |
+| Database reports missing table/column | Are you using identifiers for the layer being queried? | `tenantId` instead of `tenant_id` in SQL |
+| Query runs but returns no results | Are the type and operator semantics right? | `term` mismatched with index mapping or search intent |
+| Failure creating result objects | Are all required columns/fields and aliases present per mapping? | Selecting only ID while returning an aggregate needing more data |
+| Cassandra query rejected or unsuitable | Do conditions match partition/clustering keys? | Omitting a partition key component |
+| Data from other tenants appears | Is tenant actually enforced in the condition? | Method has a tenant argument, but the query does not use it |
+| Incorrect or slow pagination | Are limits, counts, and sorting suitable? | Count query missing filters; expecting automatic SQL rewriting |
 
-Lỗi có thể xuất hiện khi tạo repository hoặc khi thực thi phương thức, tùy module và loại query. Khởi động ứng dụng thành công chưa chứng minh mọi truy vấn và biến thể tham số đều đúng.
+Errors can surface at repository creation time or at method execution time, depending on the module and query type. Application startup succeeding does not prove every query and parameter variant is correct.
 
-Khi thực hành trong một dự án, nên kiểm chứng các trường hợp có kết quả, không có kết quả, dữ liệu tenant khác, giá trị có dấu nháy, cùng giá trị biên thực sự được API cho phép như `null` hoặc collection rỗng. Mục đích là kiểm chứng hợp đồng với store thực tế và mapping, không chỉ kiểm tra chuỗi có chứa tên tham số.
+In real projects, verify cases with matching results, empty results, other tenants' data, values containing quotes, and boundary values actually permitted by the API such as `null` or empty collections. The goal is to verify the contract with the real store and mappings, not just check that a string contains parameter names.
 
-## 15. Bài tập vận dụng
+## 15. Practice Exercises
 
-### Bài tập 1: Đọc import trước khi đọc truy vấn
+### Exercise 1: Read the Import Before Reading the Query
 
 ```java
 import org.springframework.data.jpa.repository.Query;
@@ -619,33 +619,33 @@ import org.springframework.data.jpa.repository.Query;
 List<PurchaseOrder> findOrders(String tenantId);
 ```
 
-Hãy chỉ ra các giả định sai và đề xuất hai hướng sửa.
+Point out the wrong assumptions and propose two ways to fix them.
 
-**Gợi ý lời giải:** Annotation ở chế độ JPQL mặc định, nhưng chuỗi viết theo SQL và dùng chỉ số bắt đầu từ `0`. Có thể chuyển sang JPQL với tên entity/thuộc tính và `?1`; hoặc chọn native query, dùng SQL đúng hệ quản trị và cơ chế bind phù hợp, đồng thời bảo đảm tập cột ánh xạ được sang kết quả.
+**Solution Hint:** The annotation is in default JPQL mode, yet the string is written in SQL and uses a 0-based index. You can either convert it to JPQL with entity/property names and `?1`; or switch to a native query, use dialect-valid SQL and proper binding, while ensuring the selected columns map cleanly to the result type.
 
-### Bài tập 2: Chuyển yêu cầu sang MongoDB
+### Exercise 2: Translating a Requirement to MongoDB
 
-Yêu cầu: tìm đơn hàng của tenant, có trạng thái xác định, được tạo từ một thời điểm trở đi. Vì sao không thể đổi import từ JPA sang MongoDB rồi giữ nguyên chuỗi JPQL?
+Requirement: find a tenant's orders with a specific status, created from a given timestamp onward. Why can't you just change the import from JPA to MongoDB and keep the JPQL string?
 
-**Gợi ý lời giải:** Giữ ý nghĩa nghiệp vụ và các giá trị cần truyền, nhưng viết lại thành bộ lọc tài liệu với `?0`, `?1`, `?2` và `$gte`; xem lại mapping thời gian, tên trường, index và kiểu kết quả. Repository dùng chung không cung cấp bộ dịch JPQL sang MongoDB.
+**Solution Hint:** Preserve the business intent and input values, but rewrite it as a document filter using `?0`, `?1`, `?2` and `$gte`; revisit timestamp mapping, field names, indexes, and result types. Common repository abstractions do not provide a JPQL-to-MongoDB translator.
 
-### Bài tập 3: Chọn cấu trúc sắp xếp
+### Exercise 3: Choosing Sort Structure
 
-API nhận `sortField` từ request. Lập trình viên viết `order by :sortField` rồi bind chuỗi `"createdAt"`. Cách này có chọn được thuộc tính sắp xếp không?
+An API receives `sortField` from a request. A developer writes `order by :sortField` and binds the string `"createdAt"`. Does this select the sort property?
 
-**Gợi ý lời giải:** Đây là tham số giá trị, không phải cách chọn định danh. Giới hạn trường được phép sắp xếp, sau đó áp dụng qua `Sort` được hỗ trợ hoặc API dựng truy vấn/fragment phù hợp. Kiểm tra riêng khả năng áp dụng sort cho loại query đang dùng.
+**Solution Hint:** That is a value parameter, not a way to select an identifier. Whitelist allowed sort fields, then apply them through supported `Sort` or an appropriate query-building API/fragment. Separately verify whether sorting is supported for the query type in use.
 
-### Bài tập 4: Cassandra bind đúng nhưng truy vấn không phù hợp
+### Exercise 4: Cassandra Valid Binding but Unsuitable Query
 
-Với bảng `orders_by_tenant_status` ở trên, phương thức chỉ lọc `tenant_id = ?0` và `created_at >= ?1`. Đổi sang named parameter có giải quyết được vấn đề không?
+Given the `orders_by_tenant_status` table above, a method only filters `tenant_id = ?0` and `created_at >= ?1`. Would switching to named parameters solve the issue?
 
-**Gợi ý lời giải:** Truy vấn thiếu `status`, một thành phần composite partition key. Đổi cách viết placeholder không sửa mô hình truy cập. Cần xem lại bảng phục vụ use case hoặc phương án phù hợp với đặc tính Cassandra.
+**Solution Hint:** The query is missing `status`, a component of the composite partition key. Changing placeholder syntax does not fix the access pattern. Revisit the table serving this use case or choose a design suited to Cassandra's model.
 
-## 16. Những điều cần ghi nhớ
+## 16. Key Takeaways
 
-- Import đầy đủ quyết định `@Query` thuộc store nào; Commons không cung cấp một ngôn ngữ `@Query` chung.
-- JPQL dùng entity và thuộc tính; SQL dùng bảng và cột; các store khác có ngôn ngữ riêng.
-- Placeholder không portable: phân biệt `?1`, `?0`, `:name`, `$name` và bind marker của driver.
-- Bind giá trị không thay tên bảng, tên cột, label hoặc cấu trúc truy vấn theo một quy tắc chung.
-- Pagination, count query, projection, modifying query và biểu thức đều phải xét theo module và loại query.
-- Khi chuyển store, hãy thiết kế lại truy vấn theo mô hình dữ liệu và khả năng store, rồi kiểm chứng thực thi và ánh xạ kết quả.
+- The full import determines which store `@Query` belongs to; Commons does not provide one universal `@Query` language.
+- JPQL uses entities and properties; SQL uses tables and columns; other stores have their own query languages.
+- Placeholders are not portable: distinguish `?1`, `?0`, `:name`, `$name`, and driver bind markers.
+- Value binding does not substitute table names, column names, labels, or query structure under a single universal rule.
+- Pagination, count queries, projections, modifying queries, and expressions must all be evaluated per module and query kind.
+- When moving across stores, redesign the query around the target data model and store capabilities, then verify execution and result mapping.

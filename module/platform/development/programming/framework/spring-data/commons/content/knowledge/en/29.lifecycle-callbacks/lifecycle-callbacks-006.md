@@ -1,54 +1,54 @@
-# Callback với đối tượng bất biến và giá trị trả về
+# Callbacks with Immutable Objects and Return Values
 
-## 1. Giá trị trả về là một phần của hợp đồng callback
+## 1. The Return Value Is Part of the Callback Contract
 
-Trong chương **Vòng đời và callback** của module `SPRING_DATA_COMMONS`, điểm cần hiểu rõ khi làm việc với đối tượng bất biến là: callback không nhất thiết sửa đối tượng đã nhận. Nó có thể trả về một instance khác để hạ tầng tiếp tục xử lý.
+In the **Lifecycle and Callbacks** chapter of the `SPRING_DATA_COMMONS` module, a key point to understand when working with immutable objects is that a callback does not necessarily mutate the received object. It can return a different instance for the infrastructure to continue processing.
 
-Giả sử ứng dụng chuẩn hóa mã hàng trước khi lưu. Với một entity mutable, mã có thể gọi setter. Với entity immutable, cách phù hợp là tạo bản sao có mã đã chuẩn hóa rồi **trả bản sao đó**. Nếu tạo bản sao nhưng vẫn trả entity đầu vào, thay đổi bị bỏ lại trong một biến local và không đi tiếp trong pipeline.
+Suppose the application normalizes item codes before saving. With a mutable entity, code might call a setter. With an immutable entity, the right approach is to create a copy with the normalized code and **return that copy**. If you create a copy yet still return the input entity, the change is left behind in a local variable and never continues down the pipeline.
 
-Spring Data Entity Callbacks cung cấp các điểm tích hợp đồng bộ và reactive có thứ tự trong chuỗi xử lý, cho phép trả entity đã thay đổi hoặc một wrapper reactive phát entity đó. Các callback cụ thể và đối số bổ sung do module store xác định. [Entity Callbacks](https://docs.spring.io/spring-data/commons/reference/entity-callbacks.html).
+Spring Data Entity Callbacks provide ordered synchronous and reactive integration points in the processing chain, allowing a modified entity or a reactive wrapper emitting that entity to be returned. Specific callbacks and extra arguments are defined by the store module. [Entity Callbacks](https://docs.spring.io/spring-data/commons/reference/entity-callbacks.html).
 
-Bài học tập trung vào ba câu hỏi:
+This lesson focuses on three questions:
 
-1. Callback trả instance nào cho bước tiếp theo?
-2. Instance đó còn giữ đầy đủ identity, version và dữ liệu của entity không?
-3. Ở thời điểm callback chạy, thay đổi đang tác động lên entity trong bộ nhớ hay lên biểu diễn thực sự được ghi xuống store?
+1. Which instance does the callback return to the next step?
+2. Does that instance still preserve full identity, version, and entity data?
+3. At the moment the callback runs, is the change affecting an in-memory entity or the representation actually written to the store?
 
-Ví dụ cụ thể bên dưới dùng Spring Data MongoDB. Abstraction callback đến từ Commons; khả năng mapping, checkpoint và kiểu tham số của callback phải theo đúng store.
+The concrete examples below use Spring Data MongoDB. The callback abstraction comes from Commons; mapping capabilities, checkpoints, and callback parameter types must follow the specific store.
 
-## 2. Bất biến không có nghĩa là không thể thay đổi trạng thái nghiệp vụ
+## 2. Immutable Does Not Mean Business State Cannot Change
 
-Một đối tượng bất biến không cho phép thay đổi trạng thái của chính instance sau khi được tạo. Tuy nhiên, ứng dụng vẫn có thể tạo một instance mới biểu diễn trạng thái tiếp theo.
+An immutable object does not allow mutating the state of that instance itself after creation. However, the application can still create a new instance representing the next state.
 
 ```text
 Instance A: sku = "  sku-204  "
     |
-    | tạo bản sao có sku đã chuẩn hóa
+    | create a copy with normalized sku
     v
 Instance B: sku = "SKU-204"
 ```
 
-Instance A vẫn giữ dữ liệu cũ. B là đối tượng khác mà callback cần đưa vào chuỗi xử lý tiếp theo.
+Instance A still retains the old data. B is a different object that the callback must pass into the rest of the processing chain.
 
-Cần phân biệt ba khái niệm:
+Distinguish three concepts:
 
-| Khái niệm | Câu hỏi |
+| Concept | Question |
 | --- | --- |
-| Identity trong domain | Entity này có ID nào? |
-| Identity của object Java | Hai biến có trỏ đến cùng instance không? |
-| Equality theo giá trị | Hai đối tượng có các giá trị được coi là bằng nhau không? |
+| Domain identity | Which ID does this entity have? |
+| Java object identity | Do two variables point to the same instance? |
+| Value equality | Do two objects have values considered equal? |
 
-Một bản sao immutable có thể có cùng ID nhưng khác object identity. Ngược lại, `equals` của một record có thể thay đổi kết quả khi version hoặc một thuộc tính khác thay đổi dù hai instance vẫn biểu diễn cùng entity trong store.
+An immutable copy can share the same ID yet have a different object identity. Conversely, a record's `equals` result can change when version or another property changes, even though both instances still represent the same entity in the store.
 
-Không dùng điều kiện `saved == original` để suy ra thao tác lưu đúng hay sai. Hãy kiểm tra identity nghiệp vụ và các giá trị mà thao tác được yêu cầu tạo ra.
+Do not use `saved == original` to infer whether a save operation succeeded or failed. Check business identity and the values the operation is required to produce.
 
-## 3. Mô hình minh họa: CatalogItem bất biến
+## 3. Sample Model: Immutable CatalogItem
 
-Giả định nghiệp vụ của ví dụ:
+Business assumptions for the example:
 
-- Mã SKU được chuẩn hóa bằng cách bỏ khoảng trắng ở hai đầu và chuyển thành chữ hoa theo `Locale.ROOT`.
-- Nếu tên hiển thị bị thiếu hoặc chỉ có khoảng trắng, dùng SKU đã chuẩn hóa làm tên mặc định.
-- Khi tạo bản sao, không làm mất ID hoặc version.
+- The SKU code is normalized by trimming leading/trailing whitespace and uppercasing with `Locale.ROOT`.
+- If the display name is missing or blank, use the normalized SKU as the default name.
+- When creating a copy, do not drop ID or version.
 
 ```java
 import java.util.Objects;
@@ -86,19 +86,19 @@ public record CatalogItem(
 }
 ```
 
-Các phương thức `with...` là phương thức sao chép theo quy ước thiết kế của lớp. Chúng không sửa record hiện tại. Nếu giá trị không đổi, chúng có thể trả `this` để tránh tạo bản sao không cần thiết.
+The `with...` methods are copy methods following the class's design convention. They do not mutate the current record. When values are unchanged, they can return `this` to avoid creating unnecessary copies.
 
-Record này chỉ chứa `String` và `Long`, phù hợp với ví dụ bất biến. Nếu thêm `List`, `Map` hoặc một đối tượng mutable vào record, thuộc tính final chỉ giữ nguyên tham chiếu, không tự làm nội dung bên trong bất biến. Khi đó cần thiết kế việc sao chép và đóng gói dữ liệu phù hợp.
+This record only holds `String` and `Long`, fitting an immutable example. If you add a `List`, `Map`, or mutable object to a record, the final field only keeps the reference fixed and does not automatically make its contents immutable. In that case, design copying and encapsulation appropriately.
 
-Spring Data object mapping có cơ chế tạo instance qua constructor, dùng canonical constructor cho record và có thể tạo bản sao để xử lý thuộc tính immutable. Phạm vi này áp dụng cho các module có object mapping riêng; không phải một mô tả thay thế cho mapping của JPA provider. [Object Mapping Fundamentals](https://docs.spring.io/spring-data/commons/reference/object-mapping.html).
+Spring Data object mapping has mechanisms to instantiate via constructors, uses the canonical constructor for records, and can create copies to handle immutable properties. This scope applies to modules with their own object mapping; it is not a replacement description for JPA provider mapping. [Object Mapping Fundamentals](https://docs.spring.io/spring-data/commons/reference/object-mapping.html).
 
-Constructor trong ví dụ cho phép `displayName` chưa có giá trị vì callback sẽ điền mặc định. Nếu constructor bắt buộc tên phải có ngay từ đầu, một đối tượng thiếu tên sẽ bị từ chối trước khi tới callback. Bất biến của model và giá trị mặc định ở callback cần được thiết kế nhất quán.
+The constructor in the example allows `displayName` to be initially unset because a callback will populate a default. If the constructor required a name upfront, an object missing a name would be rejected before reaching the callback. Model invariants and callback defaults must be designed consistently.
 
-## 4. Callback đồng bộ phải trả đúng bản sao
+## 4. Synchronous Callbacks Must Return the Right Copy
 
-### 4.1. Chuẩn hóa trước khi chuyển thành dữ liệu store
+### 4.1. Normalizing Before Converting to Store Data
 
-Đối với MongoDB, dùng `BeforeConvertCallback` để thay đổi entity trước khi mapper chuyển nó thành document:
+For MongoDB, use `BeforeConvertCallback` to modify the entity before the mapper converts it into a document:
 
 ```java
 import java.util.Locale;
@@ -125,47 +125,47 @@ public final class NormalizeCatalogItemCallback
 }
 ```
 
-Callback nhận một `CatalogItem`, tính giá trị mới rồi trả kết quả từ `withSku`. Khi SKU đã đúng định dạng, kết quả có thể chính là `item`; khi chưa đúng, kết quả là bản sao.
+The callback receives a `CatalogItem`, computes the new value, and returns the result from `withSku`. When the SKU is already formatted properly, the result may be `item` itself; when not, the result is a copy.
 
-Hợp đồng `BeforeConvertCallback` của MongoDB cho phép trả cùng instance hoặc instance đã thay đổi để tiếp tục lưu. Thời điểm của callback là trước khi domain object được chuyển đổi để persistence. [BeforeConvertCallback](https://docs.spring.io/spring-data/mongodb/docs/current/api/org/springframework/data/mongodb/core/mapping/event/BeforeConvertCallback.html).
+MongoDB's `BeforeConvertCallback` contract allows returning the same or a modified instance to continue persistence. The callback runs before the domain object is converted for persistence. [BeforeConvertCallback](https://docs.spring.io/spring-data/mongodb/docs/current/api/org/springframework/data/mongodb/core/mapping/event/BeforeConvertCallback.html).
 
-### 4.2. Lỗi tạo bản sao rồi bỏ qua kết quả
+### 4.2. Bug: Creating a Copy and Ignoring the Result
 
 ```java
 @Override
 public CatalogItem onBeforeConvert(CatalogItem item, String collection) {
     String normalizedSku = item.sku().strip().toUpperCase(Locale.ROOT);
-    item.withSku(normalizedSku); // Bản sao được tạo nhưng bị bỏ qua.
-    return item;                 // Vẫn trả đối tượng đầu vào.
+    item.withSku(normalizedSku); // The copy is created but ignored.
+    return item;                 // Still returns the input object.
 }
 ```
 
-Đoạn mã vẫn biên dịch vì Java không bắt buộc sử dụng giá trị trả về của `withSku`. Nhưng SKU của `item` không đổi.
+The snippet still compiles because Java does not require using the return value of `withSku`. Yet `item`'s SKU remains unchanged.
 
-Hai cách thể hiện đúng:
+Two proper ways to write it:
 
 ```java
 return item.withSku(normalizedSku);
 ```
 
-Hoặc:
+Or:
 
 ```java
 CatalogItem updated = item.withSku(normalizedSku);
 return updated;
 ```
 
-Việc gán một bản sao cho biến local `item` cũng không thay tham chiếu mà caller đang giữ. Hạ tầng nhận bản sao nhờ giá trị trả về của callback, không phải nhờ Java truyền tham số theo tham chiếu.
+Assigning a copy to the local variable `item` also does not alter the reference held by the caller. The infrastructure receives the copy through the callback's return value, not through pass-by-reference parameters in Java.
 
-### 4.3. Không trả null để báo “không thay đổi”
+### 4.3. Do Not Return Null to Signal "No Change"
 
-Nếu callback không cần sửa gì, trả entity hiện tại. Không dùng null làm tín hiệu bỏ qua callback, xóa entity hay dừng lưu. API quản lý callback đồng bộ của Commons công bố kết quả callback không null. [EntityCallbacks](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/mapping/callback/EntityCallbacks.html).
+If a callback does not need to change anything, return the current entity. Do not use null as a signal to skip the callback, delete the entity, or halt saving. Commons' synchronous callback management API publishes non-null callback results. [EntityCallbacks](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/mapping/callback/EntityCallbacks.html).
 
-Nếu dữ liệu không hợp lệ, hãy báo lỗi phù hợp với hợp đồng của ứng dụng. Đây là quyết định khác với việc trả một entity hợp lệ để đi tiếp.
+If data is invalid, report an error matching the application's contract. That is a different decision from returning a valid entity to proceed.
 
-## 5. Chuỗi callback phải dùng kết quả của bước trước
+## 5. Callback Chains Must Use the Previous Step's Result
 
-### 5.1. Callback điền tên mặc định
+### 5.1. Default-Name Populating Callback
 
 ```java
 import org.springframework.core.annotation.Order;
@@ -189,7 +189,7 @@ public final class DefaultCatalogItemNameCallback
 }
 ```
 
-Với hai callback trên, thứ tự mong muốn trong cùng checkpoint là chuẩn hóa SKU trước, rồi dùng SKU đó để điền tên:
+With the two callbacks above, the desired order within the same checkpoint is normalizing the SKU first, then using that SKU to populate the name:
 
 ```text
 A: sku="  sku-204  ", displayName=null
@@ -197,10 +197,10 @@ A: sku="  sku-204  ", displayName=null
 B: sku="SKU-204", displayName=null
   -> DefaultCatalogItemNameCallback, order 20
 C: sku="SKU-204", displayName="SKU-204"
-  -> mapper chuyển C thành document
+  -> mapper converts C into a document
 ```
 
-Có thể mô tả phép ghép theo dạng:
+Chaining can be described as:
 
 ```text
 current = callback1(original)
@@ -208,27 +208,27 @@ current = callback2(current)
 current = callback3(current)
 ```
 
-Không được mô tả thành việc mọi callback đều nhận lại `original`. Nếu một lớp tích hợp tự viết làm vậy, thay đổi của callback trước sẽ bị mất khi callback sau trả bản sao dựa trên dữ liệu cũ.
+Do not describe it as every callback receiving `original`. If a custom integration layer did that, the earlier callback's changes would be lost when a later callback returns a copy based on old data.
 
-### 5.2. Thứ tự thuộc checkpoint tương ứng
+### 5.2. Ordering Belongs to the Corresponding Checkpoint
 
-Giá trị order nhỏ hơn được ưu tiên trước khi sắp các callback cùng điểm xử lý. `@Order` trên một `BeforeSaveCallback` không đưa callback đó lên trước giai đoạn `BeforeConvert`; hai giai đoạn có checkpoint riêng trong pipeline.
+Lower order values take precedence when sorting callbacks at the same processing point. `@Order` on a `BeforeSaveCallback` does not move that callback ahead of the `BeforeConvert` stage; the two stages have separate checkpoints in the pipeline.
 
-Với ví dụ, nếu callback điền tên chạy trước callback chuẩn hóa, tên mặc định có thể chứa SKU chưa được chuẩn hóa. Ngay cả khi dữ liệu SKU cuối cùng đúng, quan hệ giữa hai thuộc tính có thể sai yêu cầu.
+In the example, if the name-populating callback ran before the normalization callback, the default name could contain an unnormalized SKU. Even if the final SKU data ends up right, the relationship between the two properties would violate requirements.
 
-Nếu hai phép biến đổi luôn đi cùng nhau và phụ thuộc chặt chẽ vào nhau, một callback duy nhất gọi các hàm xử lý nhỏ có thể dễ bảo trì hơn. Không cần chia callback chỉ để có nhiều lớp.
+If two transformations always go together and depend tightly on one another, a single callback calling small helper functions can be easier to maintain. Do not split callbacks just to have more classes.
 
-## 6. Giữ ID, version và dữ liệu không liên quan khi sao chép
+## 6. Preserving ID, Version, and Unrelated Data When Copying
 
-Bản sao được trả về cần đại diện trạng thái tiếp theo của đúng entity đang xử lý. Ví dụ sai:
+The returned copy must represent the next state of the exact entity being processed. Incorrect example:
 
 ```java
 return new CatalogItem(null, normalizedSku, item.displayName(), null);
 ```
 
-Đoạn mã làm mất ID và version mà entity đầu vào có thể đang giữ. Với thao tác cập nhật, điều đó có thể ảnh hưởng nhận diện entity mới và optimistic locking.
+This drops the ID and version that the input entity may carry. On update operations, that can affect new-entity detection and optimistic locking.
 
-Cách giữ metadata:
+How to preserve metadata:
 
 ```java
 return new CatalogItem(
@@ -238,23 +238,23 @@ return new CatalogItem(
         item.version());
 ```
 
-Hoặc dùng `withSku` đã đóng gói quy tắc sao chép.
+Or use `withSku`, which already encapsulates the copy rule.
 
-| Thành phần | Nguyên tắc khi callback chỉ chuẩn hóa SKU |
+| Component | Principle When Callback Only Normalizes SKU |
 | --- | --- |
-| ID | Giữ identity của entity đang xử lý |
-| Version | Giữ giá trị hiện tại; để cơ chế persistence quản lý cập nhật version |
-| Tên hiển thị | Giữ nguyên trừ khi callback có trách nhiệm thay đổi |
-| Thuộc tính auditing | Bảo toàn các giá trị không thuộc trách nhiệm callback |
-| Collection hoặc value object đi kèm | Giữ đúng nội dung và mức bất biến mà domain yêu cầu |
+| ID | Preserve identity of the entity being processed |
+| Version | Preserve current value; let persistence manage version updates |
+| Display name | Keep unchanged unless the callback is responsible for changing it |
+| Auditing properties | Preserve values outside the callback's responsibility |
+| Accompanying collections or value objects | Maintain exact contents and immutability level required by the domain |
 
-Không tự đặt version về 0 hoặc null sau mỗi lần sao chép. Nếu ứng dụng có auditing, tránh dựng lại entity bằng một constructor rút gọn làm mất `createdAt`, `createdBy` hoặc dữ liệu mà auditing callback trước đó đã đưa vào.
+Do not manually reset version to 0 or null on each copy. If the application uses auditing, avoid reconstructing the entity with a truncated constructor that drops `createdAt`, `createdBy`, or data populated by an earlier auditing callback.
 
-Tương tự, không tạo một subtype khác chỉ để thêm trạng thái tạm nếu subtype đó không còn phù hợp với mapping hoặc kiểu mà repository cam kết trả về. Mục tiêu là bản sao hợp lệ của domain object, không phải thay hợp đồng model giữa chừng.
+Similarly, do not create a different subtype just to attach transient state if that subtype no longer fits the mapping or type the repository promises to return. The goal is a valid copy of the domain object, not changing the model contract mid-flight.
 
-## 7. Caller phải sử dụng kết quả save
+## 7. The Caller Must Use the Save Result
 
-Repository MongoDB cho ví dụ:
+MongoDB repository for the example:
 
 ```java
 import org.springframework.data.mongodb.repository.MongoRepository;
@@ -264,77 +264,77 @@ public interface CatalogItemRepository
 }
 ```
 
-Khi tạo mới:
+When creating a new item:
 
 ```java
 CatalogItem draft = new CatalogItem(null, "  sku-204  ", null, null);
 CatalogItem saved = repository.save(draft);
 ```
 
-Sau thao tác, ứng dụng cần sử dụng `saved`. Đó là instance được đường lưu trả về, có thể chứa kết quả callback cùng các giá trị do persistence xử lý.
+After the operation, the application must use `saved`. That is the instance returned by the save path, which may contain callback results as well as persistence-managed values.
 
 ```java
 return saved;
 ```
 
-Không nên làm:
+Do not do this:
 
 ```java
 repository.save(draft);
 return draft;
 ```
 
-Trong ví dụ immutable, `draft` vẫn có SKU ban đầu và tên chưa được điền. ID/version do store xử lý cũng không phải lý do để kỳ vọng object ban đầu tự thay đổi.
+In the immutable example, `draft` still has the original SKU and an unpopulated name. Store-managed ID/version are also no reason to expect the original object to mutate by itself.
 
-Hợp đồng `CrudRepository.save` yêu cầu dùng instance được trả về cho các thao tác tiếp theo vì quá trình lưu có thể thay instance hoàn toàn. [CrudRepository.save](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/CrudRepository.html#save(S)).
+The `CrudRepository.save` contract requires using the returned instance for subsequent operations because saving may replace the instance entirely. [CrudRepository.save](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/CrudRepository.html#save(S)).
 
-Một bảng kỳ vọng về dữ liệu:
+A table of expected data:
 
-| Biến | SKU | Tên hiển thị | ID/version |
+| Variable | SKU | Display Name | ID/version |
 | --- | --- | --- | --- |
-| `draft` | `  sku-204  ` | null | Giá trị lúc tạo draft |
-| Entity sau hai callback | `SKU-204` | `SKU-204` | Được các phép sao chép bảo toàn |
-| `saved` | Kết quả đường lưu trả về | Kết quả đường lưu trả về | Theo mapping và cơ chế persistence thực tế |
+| `draft` | `  sku-204  ` | null | Values when draft was created |
+| Entity after both callbacks | `SKU-204` | `SKU-204` | Preserved across copy operations |
+| `saved` | Value returned by save path | Value returned by save path | Per actual mapping and persistence mechanism |
 
-Không gán một con số version khởi tạo chung cho mọi store. Khi cần kiểm chứng, dựa vào hợp đồng và cấu hình của module cụ thể.
+Do not assume a universal initial version number across all stores. When verifying, rely on the specific module's contract and configuration.
 
-Nếu tái sử dụng một draft cũ vẫn chưa có ID để lưu lại, ứng dụng có thể tạo thêm bản ghi mới thay vì cập nhật bản ghi vừa tạo. Nếu tái sử dụng một bản sao có version cũ, có thể gặp xung đột optimistic locking. Việc dùng kết quả `save` giúp tránh cả hai kiểu nhầm trạng thái này.
+If you reuse an old draft still lacking an ID to save again, the application may insert another new record instead of updating the just-created one. If you reuse a copy with a stale version, you may hit optimistic locking conflicts. Using the `save` result avoids both kinds of state bugs.
 
-Với `saveAll`, cũng dùng tập entity trả về cho xử lý tiếp theo. Không kết luận danh sách đầu vào đã được cập nhật tại chỗ chỉ vì mọi phần tử đều được gửi vào thao tác lưu.
+With `saveAll`, also use the returned collection of entities for subsequent processing. Do not conclude the input list was updated in place merely because all elements were sent to the save operation.
 
-## 8. Thời điểm callback quyết định thứ gì thực sự được ghi
+## 8. Callback Timing Determines What Actually Gets Written
 
-### 8.1. Trước chuyển đổi và sau chuyển đổi khác nhau
+### 8.1. Before Conversion and After Conversion Differ
 
-Đối với MongoDB, có thể hình dung đường lưu ở mức khái niệm:
+For MongoDB, the save path can be conceptualized as:
 
 ```text
 Entity
-  -> BeforeConvertCallback trả entity kế tiếp
-  -> mapper tạo Document
-  -> BeforeSaveCallback nhận entity và Document
-  -> ghi Document vào store
+  -> BeforeConvertCallback returns next entity
+  -> mapper creates Document
+  -> BeforeSaveCallback receives entity and Document
+  -> write Document to store
   -> AfterSaveCallback
-  -> trả entity về caller
+  -> return entity to caller
 ```
 
-Sơ đồ chỉ mô tả các checkpoint liên quan bài học, không mô tả đầy đủ thứ tự của mọi event, auditing callback, xử lý ID, version hoặc transaction advice.
+This diagram only depicts checkpoints relevant to the lesson; it does not fully depict the order of all events, auditing callbacks, ID handling, versioning, or transaction advice.
 
-| Checkpoint MongoDB | Khi trả bản sao mới cần nhớ |
+| MongoDB Checkpoint | What to Remember When Returning a New Copy |
 | --- | --- |
-| `BeforeConvertCallback` | Phù hợp để thay đổi thuộc tính domain trước khi tạo document |
-| `BeforeSaveCallback` | Document đã được tạo; đổi riêng thuộc tính persistent của entity không tự chuyển đổi lại document |
-| `AfterSaveCallback` | Lệnh ghi tương ứng đã diễn ra; bản sao trả về không tự phát sinh một lần ghi khác |
-| `AfterConvertCallback` | Tác động entity được trả từ đường đọc; không tự cập nhật dữ liệu trong store |
+| `BeforeConvertCallback` | Suitable for modifying domain properties before creating the document |
+| `BeforeSaveCallback` | Document is already built; changing persistent properties on the entity alone does not automatically re-convert the document |
+| `AfterSaveCallback` | Corresponding write has already occurred; returned copy does not automatically trigger another write |
+| `AfterConvertCallback` | Affects the entity returned from a read path; does not automatically update data in the store |
 
-### 8.2. Lỗi đổi entity ở BeforeSave nhưng document còn giá trị cũ
+### 8.2. Bug: Changing Entity in BeforeSave While Document Still Has Old Value
 
-Ví dụ dễ gây hiểu nhầm:
+Misleading example:
 
 ```java
 import org.bson.Document;
 
-// Phần thân minh họa cho một MongoDB BeforeSaveCallback<CatalogItem>.
+// Illustrative body for a MongoDB BeforeSaveCallback<CatalogItem>.
 public CatalogItem onBeforeSave(
         CatalogItem item, Document document, String collection) {
 
@@ -342,23 +342,23 @@ public CatalogItem onBeforeSave(
 }
 ```
 
-Đoạn mã trả một entity có SKU mới, nhưng document đã được tạo từ entity trước đó. Không thể kết luận store sẽ ghi `SKU-CHANGED` chỉ từ giá trị trả về này.
+This code returns an entity with a new SKU, yet the document was already built from the earlier entity. You cannot conclude the store will write `SKU-CHANGED` from this return value alone.
 
-Javadoc của MongoDB chỉ rõ `BeforeSaveCallback` chạy sau chuyển đổi; thay đổi entity không được lấy để lưu lại document, còn nội dung document là thứ được ghi. Thuộc tính persistent nên được thay ở `BeforeConvertCallback`. [BeforeSaveCallback](https://docs.spring.io/spring-data/mongodb/docs/current/api/org/springframework/data/mongodb/core/mapping/event/BeforeSaveCallback.html).
+MongoDB's Javadoc specifies that `BeforeSaveCallback` runs after conversion; entity changes are not used to re-persist the document, and the document's contents are what gets written. Persistent properties should be changed in `BeforeConvertCallback`. [BeforeSaveCallback](https://docs.spring.io/spring-data/mongodb/docs/current/api/org/springframework/data/mongodb/core/mapping/event/BeforeSaveCallback.html).
 
-Nếu mục tiêu là chỉnh biểu diễn document theo yêu cầu của store, xử lý document theo đúng hợp đồng đó. Nhưng không để một phép chỉnh entity ngầm và một phép chỉnh document độc lập tạo ra hai cách hiểu khác nhau về dữ liệu vừa lưu.
+If the goal is to adjust the document representation to meet store needs, manipulate the document according to that contract. Do not let an implicit entity edit and an independent document edit create two conflicting understandings of the just-saved data.
 
-### 8.3. AfterSave không có nghĩa after commit
+### 8.3. AfterSave Does Not Mean After Commit
 
-MongoDB `AfterSaveCallback` chạy sau khi domain object được lưu và có thể trả cùng hoặc một instance đã thay đổi. [AfterSaveCallback](https://docs.spring.io/spring-data/mongodb/docs/current/api/org/springframework/data/mongodb/core/mapping/event/AfterSaveCallback.html).
+MongoDB's `AfterSaveCallback` runs after the domain object has been persisted and can return the same or a modified instance. [AfterSaveCallback](https://docs.spring.io/spring-data/mongodb/docs/current/api/org/springframework/data/mongodb/core/mapping/event/AfterSaveCallback.html).
 
-Việc callback có chữ “after” không tự chứng minh transaction bao ngoài đã commit. Một thay đổi chỉ làm trên entity trả về ở giai đoạn này không cập nhật ngược lệnh ghi đã hoàn tất. Tương tự, lỗi xuất hiện sau một lệnh ghi không đủ để kết luận dữ liệu chắc chắn đã rollback nếu đường chạy không có bảo đảm transaction tương ứng.
+Having "after" in the callback name does not prove the enclosing transaction has committed. Changes made only to the returned entity at this stage do not retroactively update the completed write command. Likewise, an error occurring after a write command is not enough to conclude data definitely rolled back if the execution path lacks corresponding transaction guarantees.
 
-Không gọi lại `repository.save` trong cùng callback để “bảo đảm bản sao được lưu”. Cách đó có thể đi vào một vòng callback khác và tạo đệ quy hoặc ghi lặp. Hãy chọn checkpoint phù hợp với mục tiêu thay đổi ngay từ đầu.
+Do not call `repository.save` again inside the same callback to "ensure the copy gets saved". That can enter another callback cycle and cause recursion or duplicate writes. Choose the checkpoint matching the change goal from the start.
 
-## 9. Reactive callback phải phát entity kế tiếp
+## 9. Reactive Callbacks Must Emit the Next Entity
 
-### 9.1. Implementation reactive riêng
+### 9.1. Separate Reactive Implementation
 
 ```java
 import java.util.Locale;
@@ -385,13 +385,13 @@ public final class ReactiveNormalizeCatalogItemCallback
 }
 ```
 
-Khác biệt không nằm ở phép chuẩn hóa mà ở hợp đồng trả về: callback trả `Publisher` phát domain object để tiếp tục persistence. [ReactiveBeforeConvertCallback](https://docs.spring.io/spring-data/mongodb/docs/current/api/org/springframework/data/mongodb/core/mapping/event/ReactiveBeforeConvertCallback.html).
+The difference is not in the normalization logic, but in the return contract: the callback returns a `Publisher` emitting the domain object to continue persistence. [ReactiveBeforeConvertCallback](https://docs.spring.io/spring-data/mongodb/docs/current/api/org/springframework/data/mongodb/core/mapping/event/ReactiveBeforeConvertCallback.html).
 
-Ví dụ reactive này chỉ cài đặt quy tắc chuẩn hóa SKU. Nếu ứng dụng reactive cũng cần điền tên mặc định, phải có xử lý reactive tương ứng; callback đồng bộ ở mục 5 không tự trở thành callback reactive.
+This reactive example only implements the SKU normalization rule. If the reactive application also needs default-name population, a corresponding reactive handler is required; the synchronous callback in section 5 does not automatically become a reactive callback.
 
-### 9.2. Giữ giá trị trong cùng pipeline
+### 9.2. Keeping Values in the Same Pipeline
 
-Với reactive repository, có thể sử dụng kết quả lưu như sau:
+With a reactive repository, the save result can be used like this:
 
 ```java
 return reactiveRepository.save(draft)
@@ -399,87 +399,87 @@ return reactiveRepository.save(draft)
                 saved.id(), saved.sku(), saved.displayName(), saved.version()));
 ```
 
-Trong đó DTO kết quả có thể là:
+Where the result DTO may be:
 
 ```java
 public record CatalogItemView(
         String id, String sku, String displayName, Long version) {}
 ```
 
-Không đổi giá trị cuối thành draft:
+Do not replace the final value with draft:
 
 ```java
-// Bỏ mất entity do đường lưu phát ra.
+// Discards the entity emitted by the save path.
 return reactiveRepository.save(draft).thenReturn(draft);
 ```
 
-Dòng trên vẫn chờ publisher lưu hoàn tất, nhưng kết quả trả cho tầng tiếp theo là draft cũ do chính ứng dụng chọn.
+That line still awaits completion of the save publisher, yet the result returned to the next layer is the old draft chosen by the application itself.
 
-### 9.3. Những giá trị trả về không phù hợp
+### 9.3. Improper Return Patterns
 
-| Cách viết | Vấn đề |
+| Pattern | Problem |
 | --- | --- |
-| Tạo `Mono` rồi không trả nó | Hạ tầng không nhận được phép biến đổi |
-| Gọi `withSku` trong `doOnNext` rồi bỏ kết quả | Chỉ quan sát hoặc chạy tác vụ phụ, không thay phần tử trong stream |
-| Trả `Mono.empty()` để nói “không sửa gì” | Không phát entity để đi tiếp; không tương đương trả entity nguyên trạng |
-| Trả null thay vì publisher | Vi phạm hợp đồng cung cấp publisher |
-| Tự gọi `subscribe()` trong callback | Tách công việc khỏi chuỗi persistence và luồng xử lý lỗi |
-| Gọi `.block()` để lấy entity | Phá cách phối hợp reactive và có thể chặn thread |
+| Creating a `Mono` and not returning it | Infrastructure never receives the transformation |
+| Calling `withSku` in `doOnNext` and discarding the result | Only observes or runs side effects; does not replace the stream element |
+| Returning `Mono.empty()` to mean "no changes" | Emits no entity to continue; not equivalent to returning the entity intact |
+| Returning null instead of a publisher | Violates the publisher-returning contract |
+| Calling `subscribe()` inside the callback | Detaches work from the persistence chain and error flow |
+| Calling `.block()` to extract an entity | Breaks reactive composition and can block threads |
 
-Nếu không cần sửa, phát entity hiện tại, chẳng hạn `Mono.just(item)`. Nếu có lỗi cần từ chối lưu, biểu diễn lỗi trong pipeline phù hợp. Đặt hợp đồng một entity đầu vào tạo ra một entity hợp lệ cho bước tiếp theo; không dùng callback như một bộ lọc ngầm làm mất entity.
+If no changes are needed, emit the current entity, such as `Mono.just(item)`. If an error should reject the save, represent the error in the appropriate pipeline. Enforce the contract that one input entity produces one valid entity for the next step; do not use callbacks as an implicit filter that drops entities.
 
-## 10. Phạm vi đăng ký và giới hạn giữa các store
+## 10. Registration Scope and Cross-Store Boundaries
 
-Các lớp `@Component` trong ví dụ cần được đăng ký trong application context mà template/repository sử dụng. Nếu ứng dụng tạo template riêng và tự cấu hình callbacks, cần nối đúng các instance vào template đó.
+The `@Component` classes in the examples must be registered in the application context used by the template/repository. If the application creates a custom template and configures callbacks manually, wire the proper instances into that template.
 
-Không kết luận callback hoạt động chỉ vì gọi trực tiếp phương thức `onBeforeConvert` thấy đúng kết quả. Lời gọi trực tiếp mới kiểm chứng logic của lớp, chưa xác nhận hạ tầng persistence đã phát hiện callback hoặc gọi đúng checkpoint.
+Do not conclude a callback works just because calling `onBeforeConvert` directly produces the expected result. A direct call only verifies the class's logic; it does not confirm persistence infrastructure discovered the callback or invoked the right checkpoint.
 
-Các giới hạn cần giữ rõ:
+Boundaries to keep clear:
 
-| Tình huống | Điều không nên tự suy ra |
+| Scenario | What Not to Assume |
 | --- | --- |
-| Dùng MongoDB callback trong ứng dụng JPA | Provider JPA sẽ tự gọi interface đó |
-| Đã có callback đồng bộ | Reactive template cũng sử dụng callback đó |
-| Lưu entity chạy callback | Mọi bulk update hoặc thao tác driver trực tiếp đều chạy cùng callback |
-| Chuẩn hóa SKU khi lưu | Tham số của derived query hoặc Query by Example tự được chuẩn hóa |
-| Đọc entity có callback | Mọi projection hoặc kết quả tổng hợp đều có cùng lifecycle |
-| Có callback trên aggregate root | Mọi giá trị lồng bên trong luôn được gọi riêng như root |
+| Using a MongoDB callback in a JPA application | The JPA provider will invoke that interface |
+| Synchronous callback already exists | A reactive template will also use that callback |
+| Saving an entity runs callbacks | Every bulk update or direct driver operation runs the same callback |
+| Normalizing SKU on save | Derived query parameters or Query by Example probes are auto-normalized |
+| Reading an entity runs callbacks | Every projection or aggregation result shares the same lifecycle |
+| Callback exists on aggregate root | All nested values are always invoked individually like roots |
 
-Ví dụ, lưu SKU dạng `SKU-204` không bảo đảm `findBySku("sku-204")` sẽ tự đổi đầu vào sang chữ hoa. Cần áp dụng hợp đồng mã hàng cả ở điểm xây điều kiện truy vấn, hoặc dùng cơ chế so sánh phù hợp với store.
+For example, saving SKUs as `SKU-204` does not guarantee `findBySku("sku-204")` will automatically uppercase the input. Apply the item-code contract at query-construction points too, or use store-appropriate comparison mechanisms.
 
-Commons cung cấp abstraction dùng chung; module quyết định đường đọc/ghi nào có checkpoint tương ứng. Chọn interface và chữ ký theo đúng module thay vì dựa vào việc tên lớp đều chứa `BeforeSave`.
+Commons provides the shared abstraction; the module decides which read/write paths have corresponding checkpoints. Choose interfaces and signatures by module rather than relying on class names both containing `BeforeSave`.
 
-## 11. Tính ổn định của phép biến đổi
+## 11. Transformation Stability
 
-### 11.1. Nên tránh biến đổi tích lũy ngoài ý muốn
+### 11.1. Avoid Unintended Cumulative Transformations
 
-Quy tắc chuẩn hóa của ví dụ có tính lặp ổn định:
+The example's normalization rule is idempotent:
 
 ```text
-normalize(normalize(item)) có cùng giá trị nghiệp vụ với normalize(item)
+normalize(normalize(item)) has the same business value as normalize(item)
 ```
 
-Đó là đặc tính hữu ích khi entity có thể được lưu nhiều lần. Một callback thêm tiền tố hoặc hậu tố vô điều kiện có thể tạo dữ liệu khác sau mỗi lần lưu:
+That is a useful property when an entity may be saved multiple times. A callback that unconditionally prepends a prefix or appends a suffix can produce different data on every save:
 
 ```text
 SKU-204 -> SKU-204-X -> SKU-204-X-X
 ```
 
-Nếu sự tăng dần đó không phải yêu cầu nghiệp vụ, cần thay quy tắc thay vì trông chờ callback chỉ chạy đúng một lần trong suốt đời entity.
+If that growth is not a business requirement, fix the rule rather than hoping the callback runs strictly once over the entity's lifetime.
 
-### 11.2. Entity bất biến không làm callback tự an toàn khi chạy đồng thời
+### 11.2. Immutable Entities Do Not Make Callbacks Automatically Thread-Safe
 
-Một callback bean thường được dùng lại cho nhiều lời gọi. Không giữ entity hiện tại vào field như `lastProcessedItem` rồi dùng field đó để tạo kết quả. Các lời gọi có thể xen kẽ nhau dù từng record riêng lẻ là bất biến.
+A callback bean is typically reused across many invocations. Do not store the current entity in a field such as `lastProcessedItem` and use that field to build results. Calls can interleave even though each individual record is immutable.
 
-Giữ phép biến đổi dựa trên tham số đầu vào và dependency có hợp đồng rõ ràng. Với quy tắc đơn giản, dữ liệu tạm nên nằm trong local variable.
+Keep transformations based on input parameters and dependencies with clear contracts. For simple rules, temporary data belongs in local variables.
 
-Nếu callback cần thời gian hoặc giá trị cấu hình, làm rõ thời điểm lấy và chính sách khi retry. Không dùng immutable copy để che việc một phép biến đổi có tác dụng phụ thay đổi mỗi lần chạy.
+If a callback needs timestamps or configuration values, clarify when they are fetched and the policy on retries. Do not let immutable copying mask a transformation with side effects that mutate across runs.
 
-## 12. Bài thực hành và các điểm kiểm chứng
+## 12. Practice Exercise and Verification Points
 
-### 12.1. Quan sát chuỗi callback không cần database
+### 12.1. Observing the Callback Chain Without a Database
 
-Có thể tạo bộ quản lý callback riêng để quan sát giá trị trả về:
+You can create a standalone callback manager to observe return values:
 
 ```java
 import org.springframework.data.mapping.callback.EntityCallbacks;
@@ -495,7 +495,7 @@ CatalogItem prepared = callbacks.callback(
         BeforeConvertCallback.class, draft, "catalog_items");
 ```
 
-Kỳ vọng của bài thực hành:
+Expected output of the practice snippet:
 
 ```text
 Draft:
@@ -507,24 +507,24 @@ Prepared:
   displayName = "SKU-204"
 ```
 
-Bộ quản lý callback nhận và trả entity; thao tác này chưa lưu dữ liệu và không tự thực hiện quy trình sinh ID/version của MongoDB. Vì vậy không dùng kết quả bài thử này làm bằng chứng cho mapping hay persistence.
+The callback manager receives and returns the entity; this operation has not persisted data and does not run MongoDB's ID/version generation process. Therefore do not use this test's output as evidence of mapping or persistence.
 
-### 12.2. Kiểm chứng qua repository hoặc template
+### 12.2. Verification via Repository or Template
 
-Trong một ứng dụng tích hợp thực tế, các tình huống sau giúp kiểm chứng đầy đủ hơn:
+In a real integrated application, the following scenarios verify behavior more thoroughly:
 
-| Tình huống | Điều cần quan sát |
+| Scenario | What to Observe |
 | --- | --- |
-| Callback tạo bản sao | Original không đổi, kết quả có dữ liệu mới |
-| Hai callback nối tiếp | Callback thứ hai nhận giá trị do callback đầu trả |
-| Entity đã có ID/version | Bản sao bảo toàn metadata không thuộc trách nhiệm sửa |
-| SKU đã chuẩn hóa | Giá trị không tiếp tục thay đổi khi chạy lại quy tắc |
-| Tên hiển thị do người dùng cung cấp | Không bị callback mặc định ghi đè |
-| Lưu rồi đọc lại | Dữ liệu trong store khớp thay đổi cần persistence |
-| Trả entity ở BeforeSave | Phân biệt dữ liệu trả về với document thực sự được ghi |
-| Reactive save | DTO được tạo từ entity phát ra bởi `save`, không từ draft |
-| Đường update trực tiếp | Xác nhận có hoặc không có checkpoint theo hợp đồng store |
+| Callback creates a copy | Original is unchanged; result has new data |
+| Two chained callbacks | Second callback receives the value returned by the first |
+| Entity with existing ID/version | Copy preserves metadata outside modification scope |
+| Already-normalized SKU | Value does not change further when rule runs again |
+| User-supplied display name | Not overwritten by default-name callback |
+| Save then read back | Data in store matches changes intended for persistence |
+| Returning entity in BeforeSave | Distinguish returned data from the document actually written |
+| Reactive save | DTO is built from the entity emitted by `save`, not from draft |
+| Direct update path | Confirm presence or absence of checkpoint per store contract |
 
-Nên kiểm tra giá trị của ID, SKU, tên và version theo từng kỳ vọng, thay vì chỉ so sánh toàn bộ record với draft. Sau khi lưu, một số giá trị được persistence quản lý có thể khác ban đầu dù logic callback hoàn toàn đúng.
+Check the values of ID, SKU, name, and version against each expectation, rather than comparing the whole record against draft. After saving, persistence-managed values may differ from the input even when callback logic is completely accurate.
 
-Với đối tượng bất biến, giá trị trả về nối các trạng thái lại thành một luồng xử lý rõ ràng: callback trả entity kế tiếp, hạ tầng dùng entity đó tại checkpoint phù hợp và caller tiếp tục từ kết quả của persistence. Giữ đúng ba điểm nối này giúp tránh việc dữ liệu mới chỉ tồn tại trong một bản sao bị bỏ quên hoặc trong kết quả trả về không khớp dữ liệu đã lưu.
+With immutable objects, return values link states into a clear processing flow: the callback returns the next entity, infrastructure uses that entity at the appropriate checkpoint, and the caller continues from the persistence result. Keeping these three handoffs intact prevents new data from existing only in a discarded copy or in a return value that disagrees with persisted data.

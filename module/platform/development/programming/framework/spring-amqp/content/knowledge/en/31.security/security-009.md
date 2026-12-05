@@ -1,16 +1,16 @@
-# Mã hóa dữ liệu nghiệp vụ nhạy cảm khi yêu cầu bảo vệ đầu cuối
+# Encrypting Sensitive Business Data When End-to-End Protection Is Required
 
-## 1. Bài toán: TLS đã đủ để giữ bí mật message chưa?
+## 1. The Problem: Is TLS Alone Enough to Keep Messages Confidential?
 
-Trong **Spring AMQP**, producer thường dùng `RabbitTemplate` publish dữ liệu tới **exchange**, broker định tuyến qua **binding** tới **queue**, và consumer dùng `@RabbitListener` để nhận. Một message có thể nằm trong queue, được dead-letter sang DLQ, bị retry, được lưu trong backup hoặc được một công cụ vận hành đọc để điều tra.
+In **Spring AMQP**, producers typically use `RabbitTemplate` to publish data to an **exchange**, the broker routes via **bindings** to a **queue**, and consumers use `@RabbitListener` to receive it. A message may sit in a queue, be dead-lettered to a DLQ, be retried, reside in backups, or be read by operational tooling during investigations.
 
-Giả sử message chứa số tài khoản ngân hàng, giấy tờ định danh, thông tin y tế hay chi tiết thanh toán. Dù producer và RabbitMQ kết nối bằng **TLS**, dữ liệu sẽ được giải mã ở điểm kết thúc TLS. Broker, ứng dụng quản trị hoặc một hệ thống trung gian có quyền đọc payload vẫn có thể tiếp cận **plaintext** nếu chỉ dùng TLS.
+Suppose a message carries bank account numbers, government IDs, medical records, or payment details. Even if the producer and RabbitMQ connect over **TLS**, data is decrypted where TLS terminates. The broker, management apps, or an intermediate system with payload-read privileges can still access **plaintext** if only TLS is used.
 
-Khi chính sách yêu cầu **broker và các hệ thống trung gian không đọc được dữ liệu nghiệp vụ nhạy cảm**, cần áp dụng **mã hóa tại tầng ứng dụng trước khi publish**. Chỉ consumer được cấp khóa giải mã mới có thể khôi phục payload.
+When policy demands that **the broker and intermediate systems cannot read sensitive business data**, apply **application-layer encryption before publishing**. Only consumers granted the decryption key can recover the payload.
 
 ~~~text
-Producer tin cậy                       RabbitMQ                       Consumer tin cậy
-------------------                    --------                       ------------------
+Trusted Producer                       RabbitMQ                       Trusted Consumer
+----------------                       --------                       ----------------
 Business payload
       |
       v
@@ -19,7 +19,7 @@ Encrypt AES-GCM
       | envelope(ciphertext, nonce, keyId, metadata)
       +---------- TLS ----------> exchange ---> queue/DLQ
                                                      |
-                                          broker thấy ciphertext
+                                          broker sees ciphertext
                                                      |
                               <---------- TLS -------+
                               |
@@ -33,51 +33,51 @@ Encrypt AES-GCM
                        Consumer ACK
 ~~~
 
-Mục tiêu bài học:
+Lesson objectives:
 
-1. Phân biệt **mã hóa đường truyền (TLS)**, **mã hóa dữ liệu lưu trữ** và **mã hóa message ở tầng ứng dụng**.
-2. Xác định ranh giới tin cậy và trường dữ liệu cần bảo mật mà không làm hỏng exchange/queue/binding.
-3. Dùng thuật toán **AEAD**, cụ thể **AES-GCM**, với nonce duy nhất, authentication tag và **AAD**.
-4. Thiết kế envelope có version, key ID, nonce, ciphertext, mã sự kiện và thông tin định tuyến không nhạy cảm.
-5. Tích hợp với `RabbitTemplate` và `@RabbitListener`; bảo vệ retry, DLQ, idempotency và observability.
-6. Lập kế hoạch **KMS/HSM**, phân quyền khóa, rotation, phục hồi và kiểm thử thao tác sai lệch ciphertext.
+1. Distinguish **transport encryption (TLS)**, **encryption at rest**, and **application-layer message encryption**.
+2. Define trust boundaries and which fields need protection without breaking exchanges, queues, or bindings.
+3. Use an **AEAD** algorithm—specifically **AES-GCM**—with unique nonces, authentication tags, and **AAD**.
+4. Design an envelope with version, key ID, nonce, ciphertext, event ID, and non-sensitive routing metadata.
+5. Integrate with `RabbitTemplate` and `@RabbitListener`, while protecting retries, DLQs, idempotency, and observability.
+6. Plan **KMS/HSM**, key permissions, rotation, recovery, and tests for tampered ciphertexts.
 
-> **Phạm vi:** đây là mã hóa payload **end-to-end giữa producer và consumer được cấp quyền**, không phải bảo mật tuyệt đối cho mọi thành phần. Nếu thiết bị/chạy code của producer hoặc consumer đã bị xâm nhập, plaintext và khóa vẫn có thể bị lộ tại endpoint. Ngoài ra, việc mã hóa không thay thế xác thực nguồn, phân quyền RabbitMQ hay kiểm soát replay.
+> **Scope:** this is **end-to-end payload encryption between authorized producers and consumers**, not absolute security for every component. If a producer's or consumer's runtime or host is compromised, plaintext and keys can still leak at the endpoint. Furthermore, encryption does not replace source authentication, RabbitMQ authorization, or replay protection.
 
-## 2. Xác định threat model và lớp bảo vệ
+## 2. Defining the Threat Model and Defense Layers
 
-Trước khi viết mã, cần xác định chính xác **ai cần được bảo vệ khỏi ai**:
+Before writing code, identify precisely **who needs protection from whom**:
 
-| Mối đe dọa | TLS tới RabbitMQ | Mã hóa payload ở tầng ứng dụng | Kiểm soát bổ sung |
+| Threat | TLS to RabbitMQ | Application-layer payload encryption | Additional controls |
 | --- | --- | --- | --- |
-| Nghe lén mạng giữa client và broker | Bảo vệ nếu TLS được cấu hình và xác thực đúng. | Ciphertext không tiết lộ plaintext. | mTLS/kiểm tra hostname, TLS cho liên kết nội bộ phù hợp. |
-| Broker operator có quyền đọc payload/backup | Không bảo vệ payload sau khi TLS kết thúc. | Bảo vệ nếu operator **không có khóa giải mã**. | KMS/HSM độc lập, RBAC, audit. |
-| DLQ hoặc backup bị lộ | Không bảo vệ dữ liệu đã lưu. | Chỉ lưu ciphertext nếu pipeline không giải mã rồi ghi lại. | Mã hóa backup, retention, kiểm soát truy cập. |
-| Header chứa email, token, số định danh | TLS bảo vệ trên đường truyền. | **Không** nếu chỉ mã hóa body. | Không cho dữ liệu nhạy cảm vào header/route/log, hoặc bảo vệ riêng. |
-| Payload bị sửa hoặc tráo trên đường xử lý | TLS chống sửa trong từng đoạn kết nối. | AEAD tag phát hiện sửa payload/AAD. | Ràng buộc context và xác thực người gửi. |
-| Replay nguyên một ciphertext cũ | Không chặn replay hợp lệ. | **AES-GCM không tự ngăn replay**. | `eventId` duy nhất, inbox/idempotency, TTL/deadline. |
-| Consumer bị chiếm quyền | Không giải quyết. | Consumer vẫn có khóa và plaintext. | Least privilege, hardening, rotation, hạn chế thời gian giữ plaintext. |
-| Sai routing key hoặc broker không xử lý | Không giải quyết. | Không giải quyết. | Publisher confirms/returns, topology, retry/DLQ. |
+| Network eavesdropping between client and broker | Protects when TLS is properly configured and verified. | Ciphertext reveals no plaintext. | mTLS/hostname checks, TLS on internal links as needed. |
+| Broker operator with payload/backup read access | Does not protect payloads after TLS terminates. | Protects if operators **lack decryption keys**. | Independent KMS/HSM, RBAC, auditing. |
+| Compromised DLQ or backup | Does not protect stored data. | Stores ciphertext only if pipeline does not decrypt and re-store plaintext. | Backup encryption, retention, access control. |
+| Headers containing email, token, ID number | TLS protects in transit. | **No** if only the body is encrypted. | Keep sensitive data out of headers/routing/logs, or protect separately. |
+| Payload tampered or swapped mid-flight | TLS prevents tampering per connection hop. | AEAD tag detects payload/AAD tampering. | Context binding and sender authentication. |
+| Replay of an old valid ciphertext | Does not block valid replays. | **AES-GCM does not prevent replay on its own**. | Unique `eventId`, inbox/idempotency, TTL/deadlines. |
+| Compromised consumer | Does not solve. | Consumer still holds keys and plaintext. | Least privilege, hardening, rotation, minimizing plaintext lifetime. |
+| Wrong routing key or broker drop | Does not solve. | Does not solve. | Publisher confirms/returns, topology, retry/DLQ. |
 
-### 2.1. Ba lớp phải phối hợp, không thay thế nhau
+### 2.1. Three Layers Must Work Together, Not Replace One Another
 
-**Transport encryption (TLS/mTLS)** bảo vệ các kết nối như ứng dụng → RabbitMQ, RabbitMQ → ứng dụng và kết nối liên node nếu cấu hình. **At-rest encryption** bảo vệ ổ đĩa/snapshot, nhưng broker vẫn có thể đọc plaintext khi ứng dụng publish payload chưa mã hóa. **Application-level encryption** bảo vệ nội dung message khỏi broker hoặc thành phần trung gian không sở hữu khóa.
+**Transport encryption (TLS/mTLS)** protects connections such as application → RabbitMQ, RabbitMQ → application, and inter-node links if configured. **At-rest encryption** protects disks and snapshots, yet the broker can still read plaintext whenever apps publish unencrypted payloads. **Application-level encryption** shields message contents from the broker or intermediate actors lacking the key.
 
-Mã hóa tầng ứng dụng **không mã hóa các trường AMQP ngoài body** như exchange, routing key, message headers, timestamp, kích thước message, số lượng message và nhiều thuộc tính vận hành. Chúng có thể tiết lộ **metadata** ngay cả khi ciphertext an toàn.
+Application-layer encryption **does not encrypt AMQP fields outside the body**, such as exchange, routing key, message headers, timestamps, message size, message count, and operational attributes. These can still leak **metadata** even when ciphertext is sound.
 
-**Nguyên tắc giảm thiểu dữ liệu** phải đi trước mã hóa: không gửi dữ liệu không cần thiết. Ví dụ nếu consumer chỉ cần `customerId` nội bộ để tự tra cứu thông tin, gửi cả CCCD và số tài khoản dù đã mã hóa thường không phải lựa chọn tốt.
+**Data minimization** comes before encryption: do not send unnecessary fields. For example, if a consumer only needs an internal `customerId` to look up details itself, sending national IDs and bank account numbers—even encrypted—is rarely ideal.
 
-### 2.2. End-to-end theo nghĩa nào?
+### 2.2. End-to-End in What Sense?
 
-Trong ví dụ, **producer và consumer tin cậy**, còn RabbitMQ và operator quản lý queue **không được cấp quyền giải mã**. “End-to-end” có nghĩa payload đã mã hóa trước khi vào broker và chỉ được giải mã sau khi tới consumer.
+In our scenario, **producers and consumers are trusted**, while RabbitMQ and queue operators **are not authorized to decrypt**. "End-to-end" means payloads are encrypted before entering the broker and decrypted only after reaching the consumer.
 
-Với **khóa đối xứng dùng chung**, bất kỳ thành phần nào sở hữu khóa đều có thể **tạo** ciphertext hợp lệ, không chỉ giải mã nó. AES-GCM cung cấp tính bí mật và tính toàn vẹn **đối với các bên không có khóa**, nhưng **không tự chứng minh producer cụ thể là ai** khi nhiều producer cùng dùng một khóa. Nếu cần chống giả mạo giữa các producer có khóa khác nhau hoặc không tin cậy lẫn nhau, cân nhắc **khóa riêng theo producer/tenant**, chữ ký số hoặc một mô hình xác thực nguồn có thiết kế phù hợp.
+With a **shared symmetric key**, any holder of that key can **forge** valid ciphertext, not just decrypt it. AES-GCM guarantees confidentiality and integrity **against parties without the key**, yet **does not identify a specific producer** when multiple producers share a key. To prevent spoofing across mutually untrusted producers, consider **per-producer/tenant keys**, digital signatures, or a dedicated origin-authentication design.
 
-## 3. Tổ chức message envelope và ranh giới mã hóa
+## 3. Organizing the Message Envelope and Encryption Boundary
 
-Mã hóa toàn bộ payload sau khi tạo object nghiệp vụ thường dễ bảo đảm không bỏ sót trường nhạy cảm hơn việc tự chọn vài trường. Broker vẫn cần exchange, routing key và một số metadata để định tuyến/quản trị.
+Encrypting the entire serialized business object is usually safer against accidentally leaving sensitive fields exposed than cherry-picking individual fields. The broker still needs exchange, routing key, and minimal metadata for routing and management.
 
-Một **envelope** có thể gồm:
+An **envelope** might look like:
 
 ~~~json
 {
@@ -92,24 +92,24 @@ Một **envelope** có thể gồm:
 }
 ~~~
 
-Các giá trị Base64 ở trên chỉ là **ký hiệu minh họa**, không phải chuỗi hợp lệ để giải mã. Trong triển khai thật, dùng Base64 của 12 byte nonce và các byte ciphertext có GCM tag được thêm vào bởi Java Cipher.
+The Base64 values above are **illustrative placeholders**, not valid decryptable strings. In a real implementation, use Base64 of the 12-byte nonce and the ciphertext bytes with the GCM tag appended by Java `Cipher`.
 
-| Trường | Mã hóa? | Chức năng | Quy tắc |
+| Field | Encrypted? | Purpose | Rule |
 | --- | --- | --- | --- |
-| `version`, `algorithm` | Ngoài ciphertext | Chọn phiên bản envelope và thuật toán được phép. | Xác thực bằng AAD; không cho phép thuật toán tùy ý do message đề xuất. |
-| `keyId` | Ngoài ciphertext | Tìm phiên bản khóa có quyền giải mã. | Không phải secret nhưng không được để user tùy ý chọn khóa tenant khác. |
-| `nonceB64` | Ngoài ciphertext | Tham số khởi tạo AES-GCM. | 12 byte, không lặp với cùng key; không cần giấu nonce. |
-| `ciphertextB64` | Ciphertext | Payload nghiệp vụ đã mã hóa và GCM tag. | Không log hoặc in plaintext khi decrypt thất bại. |
-| `eventId` | Ngoài ciphertext | Dedupe, trace và đối soát. | Tham gia AAD; unique theo business operation. |
-| `tenantId`, `eventType` | Ngoài ciphertext | Định tuyến/phân quyền/quan sát giới hạn. | Tham gia AAD; nếu cũng nhạy cảm, chuyển vào ciphertext và dùng alias khác. |
+| `version`, `algorithm` | Outside ciphertext | Select envelope version and allowed algorithm. | Authenticated via AAD; never accept arbitrary message-proposed algorithms. |
+| `keyId` | Outside ciphertext | Locate key version authorized to decrypt. | Not secret, yet never let callers arbitrarily pick another tenant's key. |
+| `nonceB64` | Outside ciphertext | AES-GCM initialization parameter. | 12 bytes, never repeated under the same key; does not need hiding. |
+| `ciphertextB64` | Ciphertext | Encrypted business payload plus GCM tag. | Never log or print plaintext when decryption fails. |
+| `eventId` | Outside ciphertext | Deduplication, tracing, and reconciliation. | Included in AAD; unique per business operation. |
+| `tenantId`, `eventType` | Outside ciphertext | Routing/authorization/limited observability. | Included in AAD; if also sensitive, move inside ciphertext and use opaque aliases. |
 
-**Chọn metadata theo yêu cầu thực tế.** Nếu tenant ID, tên event hoặc key ID có thể tiết lộ thông tin nhạy cảm, không giữ chúng ở ngoài dưới dạng dễ đọc. Có thể dùng opaque identifier, một routing group không nhạy cảm và mapping được quản lý riêng.
+**Choose metadata per actual requirements.** If tenant IDs, event names, or key IDs reveal sensitive details, do not expose them in readable form outside. Use opaque identifiers, non-sensitive routing groups, and separately managed mappings.
 
-### 3.1. AAD ràng buộc metadata
+### 3.1. AAD Binding Metadata
 
-**AAD (Additional Authenticated Data)** là dữ liệu **không mã hóa nhưng được xác thực** cùng ciphertext bởi AES-GCM. Khi encrypt và decrypt, hai phía phải tạo **chính xác cùng byte AAD**. Nếu một trường đã được dùng làm AAD bị sửa, GCM tag sẽ không hợp lệ.
+**AAD (Additional Authenticated Data)** is data that is **not encrypted yet authenticated** alongside the ciphertext by AES-GCM. Both encryption and decryption must feed **the exact same AAD bytes**. If any AAD-protected field is altered, the GCM tag fails validation.
 
-Ví dụ AAD chứa:
+For example, AAD includes:
 
 ~~~text
 version
@@ -120,81 +120,81 @@ eventId
 eventType
 ~~~
 
-Trong một hệ thống có broker/route cố định, có thể ràng buộc thêm **logical destination** hoặc **schema version** nếu đảm bảo giá trị không bị thay đổi hợp lệ khi message được đưa vào DLQ/retry. **Không buộc AAD vào một header có thể bị broker sửa khi dead-letter**, nếu consumer sau đó vẫn cần giải mã message ấy. AAD phải được định nghĩa ở mức hợp đồng ứng dụng và bất biến trong suốt vòng đời ciphertext.
+In a system with fixed broker/routing, you can also bind a **logical destination** or **schema version** provided it cannot legitimately change when dead-lettered or retried. **Never bind AAD to a header that the broker modifies on dead-lettering** if a consumer later needs to decrypt that message. AAD must be defined at the application-contract level and stay immutable throughout the ciphertext's lifetime.
 
-**Không dùng phép nối chuỗi mơ hồ** như `tenantId + ":" + eventId` nếu trường có thể chứa `:`; nhiều bộ giá trị khác nhau có thể tạo cùng chuỗi. Dùng encoding chuẩn hóa rõ ràng: JSON canonical có quy tắc chặt, CBOR canonical, protobuf deterministic hoặc chuỗi các trường có **prefix độ dài**.
+**Avoid ambiguous string concatenation** like `tenantId + ":" + eventId` if fields could contain `:`; distinct tuples could produce identical byte sequences. Use a deterministic canonical encoding: strict canonical JSON, canonical CBOR, deterministic protobuf, or **length-prefixed** field framing.
 
-### 3.2. Content type và phiên bản
+### 3.2. Content Type and Versioning
 
-Ví dụ sử dụng JSON envelope với `contentType = application/vnd.example.secure-event+json`. **Content type không làm payload an toàn hơn**; nó giúp consumer nhận đúng loại message. Chỉ chấp nhận danh sách version/algorithm đã định nghĩa trước, không suy đoán hoặc fallback tự động sang plaintext nếu decrypt thất bại.
+For example, use a JSON envelope with `contentType = application/vnd.example.secure-event+json`. **Content type does not make payloads safer**; it tells the consumer which message format to expect. Accept only pre-approved versions and algorithms—never guess or fall back to plaintext when decryption fails.
 
-Khi thay đổi schema payload, cần duy trì **schemaVersion bên trong ciphertext** hoặc trong metadata được xác thực để hỗ trợ consumer cũ. Không đánh đồng `envelope version` với version của dữ liệu nghiệp vụ.
+When evolving payload schemas, maintain a **`schemaVersion` inside the ciphertext** or within authenticated metadata to support older consumers. Do not conflate `envelope version` with business payload schema version.
 
-## 4. Chọn thuật toán đúng: AES-GCM thay vì tự tạo mã hóa
+## 4. Choosing the Right Algorithm: AES-GCM Instead of Homemade Crypto
 
-**Authenticated Encryption with Associated Data (AEAD)** cung cấp hai tính chất:
+**Authenticated Encryption with Associated Data (AEAD)** provides two properties:
 
-1. **Confidentiality:** không khôi phục plaintext từ ciphertext khi không có khóa.
-2. **Integrity/authenticity theo khóa:** phát hiện ciphertext hoặc AAD bị sửa, với giới hạn threat model của khóa đối xứng.
+1. **Confidentiality:** plaintext cannot be recovered from ciphertext without the key.
+2. **Integrity/authenticity under the key:** detects tampering with ciphertext or AAD within the symmetric-key threat model.
 
-**AES/GCM/NoPadding** được Java Cryptography Architecture (JCA) hỗ trợ rộng rãi. Ví dụ phù hợp cho bài học:
+**`AES/GCM/NoPadding`** is widely supported by the Java Cryptography Architecture (JCA). Example parameters for this lesson:
 
-| Tham số | Giá trị minh họa | Lý do |
+| Parameter | Illustrative value | Rationale |
 | --- | --- | --- |
-| Thuật toán | `AES/GCM/NoPadding` | AEAD tích hợp mã hóa và xác thực. |
-| Độ dài khóa | **256 bit** (32 byte) | Phù hợp ứng dụng đòi hỏi bảo vệ mạnh; quản lý bằng KMS/HSM. |
-| Nonce/IV | **96 bit** (12 byte) | Độ dài khuyến nghị phổ biến cho GCM. |
-| Authentication tag | **128 bit** (16 byte) | Được Java thêm vào kết quả `doFinal` khi encrypt. |
-| AAD | Byte canonical của metadata không nhạy cảm | Ràng buộc context vào ciphertext. |
+| Algorithm | `AES/GCM/NoPadding` | AEAD combining encryption and authentication. |
+| Key size | **256 bits** (32 bytes) | Suitable for strong data protection; managed by KMS/HSM. |
+| Nonce/IV | **96 bits** (12 bytes) | Widely recommended length for GCM. |
+| Authentication tag | **128 bits** (16 bytes) | Appended by Java to `doFinal` output on encryption. |
+| AAD | Canonical bytes of non-sensitive metadata | Binds context to ciphertext. |
 
-**Không bao giờ tái sử dụng cặp (AES key, nonce)** để mã hóa hai payload khác nhau. Với AES-GCM, việc lặp nonce cùng key có thể phá vỡ tính bí mật và tính toàn vẹn. Ví dụ dùng `SecureRandom` tạo nonce mới cho **từng lần encrypt**; vì nonce ngẫu nhiên vẫn có xác suất va chạm, production phải giới hạn số lần dùng một khóa và luân chuyển theo khuyến nghị của NIST/OWASP. Đừng coi random 96-bit là giấy phép dùng một key vô hạn cho mọi instance.
+**Never reuse a `(AES key, nonce)` pair** to encrypt two different payloads. With AES-GCM, repeating a nonce under the same key can break both confidentiality and integrity. The example uses `SecureRandom` to generate a fresh nonce for **each encryption call**; because random nonces still have collision probability, production must cap invocations per key and rotate according to NIST/OWASP guidance. Never treat a random 96-bit nonce as license to reuse one key indefinitely across all instances.
 
-**Những điều không làm:**
+**Do not:**
 
-- Không dùng `AES/ECB`, thuật toán tự chế, XOR hoặc “chỉ Base64 encode”.
-- Không dùng AES-CBC không kèm cơ chế xác thực toàn vẹn riêng.
-- Không cố định IV bằng số 0, ngày, `orderId` hoặc counter không đảm bảo duy nhất xuyên nhiều replica/restart.
-- Không biến password con người thành AES key bằng `getBytes()`; nếu cần password-based encryption, dùng KDF phù hợp, nhưng trong messaging service-to-service nên dùng khóa sinh ngẫu nhiên và KMS.
-- Không tiếp tục xử lý nghiệp vụ khi GCM tag không xác thực được.
+- Use `AES/ECB`, custom algorithms, XOR, or "Base64 encoding only".
+- Use AES-CBC without an independent integrity verification mechanism.
+- Fix IVs to zeros, dates, `orderId`, or counters not guaranteed unique across replicas and restarts.
+- Turn a human password into an AES key with `getBytes()`; if password-based encryption is needed, use a proper KDF, though service-to-service messaging should use randomly generated keys and KMS.
+- Continue business processing when the GCM tag fails verification.
 
-### 4.1. Khác biệt giữa “encrypt lần nữa” và “redeliver”
+### 4.1. Difference Between "Re-Encrypting" and "Redelivering"
 
-Nếu broker **redeliver cùng message ciphertext** do ACK thất bại, cùng nonce và ciphertext xuất hiện lần nữa. Đây là **truyền lại cùng một kết quả encrypt**, không phải thực hiện lại phép mã hóa. Nguy cơ lớn là **gọi encrypt nhiều lần bằng cùng key/nonce tự tái sử dụng**, hoặc sử dụng một nonce cố định cho các payload khác nhau.
+If the broker **redelivers the same ciphertext message** after a missed ACK, the exact same nonce and ciphertext reappear. That is **retransmitting the same encryption output**, not running encryption again. The real danger is **calling encrypt repeatedly while reusing the same key/nonce**, or using a fixed nonce for distinct payloads.
 
-Nếu phải tạo ciphertext mới khi retry, luôn sinh **nonce mới** (hoặc dùng DEK mới theo chính sách). Dù nonce mới, **business event ID phải giữ nguyên** để consumer kiểm tra idempotency; **nonce không phải event ID**.
+If a retry must produce fresh ciphertext, always generate a **fresh nonce** (or a new DEK per policy). Even with a fresh nonce, **the business event ID must stay unchanged** so consumers can enforce idempotency; **a nonce is not an event ID**.
 
-## 5. Lưu trữ, phân phối và xoay vòng khóa
+## 5. Key Storage, Distribution, and Rotation
 
-Mã hóa đúng thuật toán nhưng khóa bị lộ trong Git, image container hoặc log vẫn không đạt mục tiêu bảo vệ.
+Using the right cipher fails to protect data if keys leak in Git, container images, or logs.
 
-### 5.1. Hợp đồng quản lý khóa
+### 5.1. Key Management Contract
 
-Một dịch vụ quản lý khóa cho producer/consumer nên đảm bảo:
+A key management service for producers and consumers should ensure:
 
-1. Khóa AES được **sinh ngẫu nhiên bằng CSPRNG** hoặc bởi KMS/HSM.
-2. Producer được phép dùng khóa cho **encrypt** đúng tenant và loại sự kiện.
-3. Consumer được phép dùng khóa cho **decrypt** đúng phạm vi; quyền decrypt không được cấp cho broker/operator không cần thiết.
-4. `keyId` chỉ là **định danh version/alias**, không phải bản thân khóa.
-5. Khóa có lifecycle: active → decrypt-only → retired → revoked/destroyed khi hết retention và hợp đồng lưu trữ.
-6. Khi nghi bị lộ khóa, kích hoạt rotation/incident response phù hợp, không chỉ đổi `keyId` trong envelope.
+1. AES keys are **randomly generated via a CSPRNG** or inside a KMS/HSM.
+2. Producers are authorized to use keys for **encryption** scoped to the right tenant and event type.
+3. Consumers are authorized to use keys for **decryption** in scope; decrypt privileges are withheld from brokers/unneeded operators.
+4. `keyId` is only a **version/alias identifier**, never the raw key itself.
+5. Keys follow a lifecycle: active → decrypt-only → retired → revoked/destroyed once retention and storage contracts expire.
+6. Upon suspected key compromise, trigger proper rotation and incident response rather than just renaming `keyId` in the envelope.
 
-**Không hard-code base64 key trong source**, không commit secret vào repository và không ghi khóa ra log. Với môi trường chuyên nghiệp, KMS, Vault hoặc HSM cung cấp kiểm soát quyền, audit và rotation tốt hơn config file thông thường.
+**Never hardcode Base64 keys in source code**, commit secrets to repositories, or log keys. In production environments, KMS, Vault, or HSM provides stronger access control, auditing, and rotation than plain config files.
 
-### 5.2. Static data key và envelope encryption
+### 5.2. Static Data Keys vs. Envelope Encryption
 
-Có hai chiến lược thường gặp:
+Two common strategies:
 
-| Chiến lược | Cách hoạt động | Đánh đổi |
+| Strategy | How it works | Trade-offs |
 | --- | --- | --- |
-| **Key dài hạn theo tenant/version** | Producer encrypt nhiều message với một AES key có version. | Đơn giản nhưng phải quản lý nonce uniqueness/usage limit cực chặt, phạm vi lộ khóa lớn hơn. |
-| **Envelope encryption, DEK riêng theo message hoặc nhóm nhỏ** | Sinh data encryption key (DEK), encrypt payload bằng DEK, dùng key encryption key (KEK) tại KMS để wrap DEK. | Chi phí KMS/metadata và lifecycle phức tạp hơn, tách biệt tốt hơn, giới hạn tác động lộ DEK. |
+| **Long-lived key per tenant/version** | Producer encrypts many messages using a versioned AES key. | Simpler, but requires strict nonce-uniqueness/usage-limit tracking and has a larger blast radius if leaked. |
+| **Envelope encryption with per-message or small-batch DEK** | Generate a data encryption key (DEK), encrypt payload with DEK, and wrap DEK with a KMS key encryption key (KEK). | Higher KMS/metadata overhead and lifecycle complexity, but stronger isolation and smaller DEK blast radius. |
 
-Với envelope encryption, message có thêm trường `wrappedDekB64` hoặc `encryptedDataKey`, `kekKeyId` và thuật toán wrap theo hợp đồng. **KEK không nằm trong message**; chỉ bản mã của DEK được gửi kèm ciphertext. Consumer có quyền `unwrap/decrypt` trên KMS mới lấy được DEK.
+With envelope encryption, messages carry `wrappedDekB64` (or `encryptedDataKey`), `kekKeyId`, and the wrapping algorithm per contract. **The KEK never travels inside the message**; only the wrapped DEK accompanies the ciphertext. Only consumers holding KMS `unwrap/decrypt` permission can obtain the DEK.
 
 ~~~text
 Producer                                KMS / HSM
    |                                        |
-   +--> request data key hoặc generate DEK  |
+   +--> request data key or generate DEK    |
    |<--------- plaintext DEK + wrapped DEK -+
    |
    +--> AES-GCM(payload, DEK, nonce, AAD)
@@ -210,25 +210,25 @@ Producer                                KMS / HSM
                     AES-GCM verify + decrypt
 ~~~
 
-Nếu dùng **DEK mới thật sự cho mỗi message**, giới hạn tái sử dụng nonce theo DEK dễ quản lý hơn; nhưng vẫn phải dùng nonce hợp lệ và kiểm tra tag. **Key rotation của KEK** có thể cho phép **rewrap** DEK mà không đổi plaintext/ciphertext; **thay DEK** thì phải giải mã và mã hóa lại dữ liệu. Hệ thống cần bảo đảm có thể giải mã dữ liệu trong DLQ, backup và retry cũ trong thời gian lưu trữ hợp lệ.
+If a **brand-new DEK is used per message**, per-DEK nonce limits are trivial to manage—though valid nonces and tag checks remain mandatory. **Rotating a KEK** can allow **rewrapping** DEKs without touching plaintext/ciphertext; **rotating a DEK** requires decrypting and re-encrypting data. The system must ensure messages in DLQs, backups, and older retries remain decryptable throughout their valid retention window.
 
-### 5.3. Không xoay vòng khóa một cách phá vỡ consumer
+### 5.3. Rotating Keys Without Breaking Consumers
 
-Quy trình rollout ví dụ:
+Sample rollout procedure:
 
-1. Triển khai consumer có khả năng decrypt **K1 và K2**; K2 mới được cấp quyền đúng tenant.
-2. Chuyển producer sang encrypt bằng **K2**, ghi `keyId=K2` vào envelope.
-3. Giữ K1 ở chế độ decrypt-only trong thời gian queue, retry/DLQ, backup và event cũ còn hợp lệ.
-4. Đo số message còn dùng K1; chỉ retire/revoke K1 sau khi đã xử lý dữ liệu cũ hoặc có kế hoạch re-encrypt/rewrap.
-5. Audit mọi thao tác cấp, rotate, dùng và revoke khóa; chuẩn bị quy trình khôi phục nếu KMS tạm không sẵn sàng.
+1. Deploy consumers able to decrypt **K1 and K2**; grant K2 permissions for the target tenant.
+2. Switch producers to encrypt with **K2**, setting `keyId=K2` in the envelope.
+3. Keep K1 in decrypt-only mode while queued messages, retries/DLQs, backups, and old events remain valid.
+4. Measure messages still referencing K1; retire/revoke K1 only after old data drains or a re-encrypt/rewrap plan runs.
+5. Audit all key grants, rotations, usages, and revocations; prepare recovery runbooks in case KMS is temporarily unavailable.
 
-Đừng cắt quyền decrypt khóa cũ khi DLQ chưa được xử lý hoặc queue còn chứa ciphertext cũ. **Mất khả năng decrypt là sự cố nghiệp vụ** ngay cả khi RabbitMQ và kết nối TLS hoàn toàn khỏe.
+Never strip decrypt access for an old key while the DLQ still holds unprocessed messages or queues contain old ciphertexts. **Loss of decryption capability is a business outage** even when RabbitMQ and TLS connections are completely healthy.
 
-## 6. Ví dụ Java: mã hóa AES-GCM có AAD
+## 6. Java Example: AES-GCM Encryption with AAD
 
-Ví dụ dùng **Java 17+**, JCA và khóa AES được cấp qua một abstraction. Các class Java dưới đây minh họa **hợp đồng có thể ghép vào ứng dụng**, không chứa khóa cứng hoặc triển khai KMS giả. Để chạy đầy đủ, cần viết bean `TenantKeyResolver` sử dụng secret/KMS phù hợp.
+Example using **Java 17+**, JCA, and AES keys supplied via an abstraction. The Java classes below illustrate an **embeddable application contract** with no hardcoded keys or fake KMS implementation. To run end-to-end, provide a `TenantKeyResolver` bean backed by an appropriate secret/KMS store.
 
-### 6.1. DTO envelope
+### 6.1. Envelope DTO
 
 ~~~java
 // ProtectedEnvelope.java
@@ -244,9 +244,9 @@ public record ProtectedEnvelope(
 }
 ~~~
 
-`ciphertextB64` chứa byte ciphertext **kèm 16 byte GCM authentication tag**, đúng dạng `Cipher.doFinal()` của JCA. Không tách tag và bỏ quên khi lưu message.
+`ciphertextB64` holds ciphertext bytes **plus the 16-byte GCM authentication tag**, exactly as returned by JCA `Cipher.doFinal()`. Never strip or drop the tag when storing messages.
 
-### 6.2. Key resolver: hạn chế quyền theo tenant
+### 6.2. Key Resolver: Scoping Keys by Tenant
 
 ~~~java
 // TenantKeyResolver.java
@@ -257,17 +257,17 @@ public interface TenantKeyResolver {
     record EncryptionKey(String keyId, SecretKey key) {
     }
 
-    // Khóa đang active để encrypt các event MỚI cho tenant.
+    // Active key used to encrypt NEW events for the tenant.
     EncryptionKey activeForEncryption(String tenantId);
 
-    // Chỉ trả khóa mà consumer ĐƯỢC PHÉP giải mã cho tenant này.
+    // Returns only a key the consumer IS AUTHORIZED to decrypt for this tenant.
     SecretKey forDecryption(String tenantId, String keyId);
 }
 ~~~
 
-**Không triển khai `forDecryption` bằng map toàn bộ khóa của mọi khách hàng rồi lấy theo keyId bất kỳ.** Phải xác thực producer/consumer identity, phạm vi tenant được phép và mục đích encrypt/decrypt; một tenant không được tạo envelope trỏ đến khóa của tenant khác.
+**Do not implement `forDecryption` as a global map of all customers' keys looked up blindly by `keyId`.** Verify producer/consumer identity, allowed tenant scope, and encrypt/decrypt intent; one tenant must never craft an envelope pointing to another tenant's key.
 
-### 6.3. Crypto service JCA
+### 6.3. JCA Crypto Service
 
 ~~~java
 // AesGcmEnvelopeCrypto.java
@@ -312,7 +312,7 @@ public final class AesGcmEnvelopeCrypto {
         requireText(selected.keyId());
 
         byte[] nonce = new byte[NONCE_BYTES];
-        RANDOM.nextBytes(nonce); // nonce MỚI cho TỪNG phép encrypt
+        RANDOM.nextBytes(nonce); // FRESH nonce for EACH encryption
 
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
         cipher.init(Cipher.ENCRYPT_MODE, selected.key(),
@@ -334,8 +334,8 @@ public final class AesGcmEnvelopeCrypto {
             throws GeneralSecurityException {
 
         Objects.requireNonNull(envelope);
-        // expectedTenant lấy từ ngữ cảnh tin cậy của consumer,
-        // KHÔNG mặc định tin tenantId trong payload do caller gửi.
+        // expectedTenant comes from the consumer's trusted context;
+        // DO NOT blindly trust caller-supplied tenantId inside the payload.
         if (!Objects.equals(expectedTenant, envelope.tenantId())) {
             throw new GeneralSecurityException("Tenant mismatch");
         }
@@ -347,7 +347,7 @@ public final class AesGcmEnvelopeCrypto {
         requireText(envelope.eventId());
         requireText(envelope.eventType());
 
-        // Production: chặn độ dài field / Base64 TRƯỚC decode.
+        // Production: bound field / Base64 lengths BEFORE decoding.
         byte[] nonce = Base64.getDecoder().decode(envelope.nonceB64());
         byte[] ciphertext = Base64.getDecoder()
                 .decode(envelope.ciphertextB64());
@@ -357,7 +357,7 @@ public final class AesGcmEnvelopeCrypto {
             throw new GeneralSecurityException("Invalid encrypted payload");
         }
 
-        // Resolver phải kiểm tra cả tenantId và keyId.
+        // Resolver must verify both tenantId and keyId.
         SecretKey key = keys.forDecryption(expectedTenant, envelope.keyId());
 
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
@@ -367,7 +367,7 @@ public final class AesGcmEnvelopeCrypto {
                 envelope.version(), envelope.algorithm(), envelope.keyId(),
                 envelope.tenantId(), envelope.eventId(), envelope.eventType()));
 
-        // Nếu ciphertext hoặc AAD bị sửa, JCA ném AEADBadTagException.
+        // If ciphertext or AAD was modified, JCA throws AEADBadTagException.
         return cipher.doFinal(ciphertext);
     }
 
@@ -378,8 +378,8 @@ public final class AesGcmEnvelopeCrypto {
     }
 
     private static byte[] aad(String... fields) {
-        // Encoding canonical bằng prefix độ dài (4 byte + UTF-8).
-        // KHÔNG phụ thuộc thứ tự property JSON hoặc dấu phân cách tự chọn.
+        // Canonical length-prefixed encoding (4 bytes + UTF-8).
+        // DOES NOT depend on JSON property ordering or ad-hoc delimiters.
         try {
             ByteArrayOutputStream buffer = new ByteArrayOutputStream();
             DataOutputStream out = new DataOutputStream(buffer);
@@ -398,22 +398,22 @@ public final class AesGcmEnvelopeCrypto {
 }
 ~~~
 
-**Điểm đúng của ví dụ:**
+**What this example gets right:**
 
-1. Không lưu `Cipher` trong singleton bean: mỗi lần encrypt/decrypt tạo một instance mới, tránh chia sẻ trạng thái giữa thread.
-2. Mỗi phép encrypt gọi `SecureRandom.nextBytes` để tạo nonce 12 byte mới.
-3. Gọi `updateAAD` **trước** `doFinal` ở cả hai phía với encoding cùng thứ tự.
-4. Version, algorithm, key ID, event ID, tenant ID và event type đều được xác thực bằng AEAD tag.
-5. Decrypt chỉ lấy khóa theo `expectedTenant` từ ngữ cảnh đáng tin cậy, không chỉ dựa vào `keyId` trong message.
-6. Khi tag không hợp lệ, `doFinal` ném `AEADBadTagException`; không được trả payload một phần hoặc cố decrypt bằng thuật toán khác.
+1. Never stores `Cipher` in a singleton bean: each encrypt/decrypt creates a fresh instance, avoiding shared state across threads.
+2. Each encrypt call invokes `SecureRandom.nextBytes` for a fresh 12-byte nonce.
+3. Calls `updateAAD` **before** `doFinal` on both sides with identical canonical encoding order.
+4. Version, algorithm, key ID, event ID, tenant ID, and event type are all authenticated by the AEAD tag.
+5. Decryption fetches keys using `expectedTenant` from trusted context rather than trusting `keyId` in the message alone.
+6. When the tag is invalid, `doFinal` throws `AEADBadTagException`; never return partial plaintext or try another algorithm.
 
-**Phạm vi minh họa:** code chưa giới hạn số byte envelope, độ dài từng field và số lần dùng một key; những giới hạn đó là bắt buộc trước khi đưa ra production để giảm rủi ro DoS và vi phạm giới hạn nonce GCM. `Base64.getDecoder().decode` có thể ném `IllegalArgumentException`; tầng listener cần coi envelope sai encoding là message lỗi định dạng.
+**Illustrative scope:** the snippet omits envelope byte caps, per-field lengths, and per-key invocation limits; those bounds are mandatory before production to reduce DoS risk and prevent exceeding GCM nonce limits. `Base64.getDecoder().decode` can throw `IllegalArgumentException`; the listener layer should treat malformed-encoding envelopes as invalid format messages.
 
-**Khóa 256 bit:** contract `TenantKeyResolver` phải trả đúng `SecretKey` AES với độ dài phù hợp. Khi dùng provider/HSM, không mặc định `key.getEncoded()` luôn cho phép xuất key material; không ghi hay kiểm tra key bằng cách log raw bytes. Mọi giới hạn dùng khóa cần do hệ thống quản lý khóa giám sát.
+**256-bit keys:** the `TenantKeyResolver` contract must return an AES `SecretKey` of the required length. With HSM/provider-backed keys, do not assume `key.getEncoded()` allows exporting raw key material; never log or inspect keys by printing raw bytes. Key usage limits must be tracked by the key management system.
 
-## 7. Spring AMQP: định tuyến ciphertext tới RabbitMQ
+## 7. Spring AMQP: Routing Ciphertext Through RabbitMQ
 
-Ở tầng RabbitMQ, **exchange, routing key, queue và binding không thay đổi** chỉ vì body được mã hóa. Broker vẫn cần metadata định tuyến ở ngoài ciphertext, nhưng không cần hiểu nội dung payment.
+At the RabbitMQ layer, **exchanges, routing keys, queues, and bindings do not change** simply because the body is encrypted. The broker still needs routing metadata outside the ciphertext, without understanding payment details.
 
 ~~~java
 // ProtectedMessagingTopology.java
@@ -456,11 +456,11 @@ public class ProtectedMessagingTopology {
 }
 ~~~
 
-Queue chính chứa **ciphertext envelope**. Nếu consumer reject mà không requeue, broker có thể dead-letter **cùng ciphertext** sang `secure.payment.dead.q`. **Không tự giải mã rồi đẩy plaintext vào DLQ**. Với hệ thống thật, policy, quyền RabbitAdmin và cơ chế cấu hình DLX phải được kiểm soát; thay đổi queue arguments khi queue đã tồn tại có thể đòi hỏi migration.
+The main queue holds **ciphertext envelopes**. If a consumer rejects without requeuing, the broker can dead-letter **the exact same ciphertext** to `secure.payment.dead.q`. **Never decrypt and push plaintext into a DLQ.** In real systems, govern policies, `RabbitAdmin` permissions, and DLX setup; changing queue arguments on an existing queue may require a migration.
 
-### 7.1. Producer: mã hóa trước RabbitTemplate.send()
+### 7.1. Producer: Encrypting Before `RabbitTemplate.send()`
 
-Ví dụ dưới sử dụng **Spring Boot 3.x / Spring AMQP AMQP 0-9-1**, Java 17 và Jackson 2 (`com.fasterxml.jackson.databind.ObjectMapper`). Với Spring Boot 4 có Jackson 3 hoặc thay đổi starter, cần điều chỉnh dependency/API serializer theo phiên bản. Phần mã hóa JCA không phụ thuộc Jackson.
+The example below uses **Spring Boot 3.x / Spring AMQP AMQP 0-9-1**, Java 17, and Jackson 2 (`com.fasterxml.jackson.databind.ObjectMapper`). With Spring Boot 4 (Jackson 3) or starter changes, adjust serializer dependencies/APIs per version. JCA encryption does not depend on Jackson.
 
 ~~~java
 // PaymentAuthorized.java
@@ -512,7 +512,7 @@ public class ProtectedPaymentPublisher {
         ProtectedEnvelope envelope = crypto.encrypt(
                 sensitiveJson, tenantId, eventId, "payment.authorized");
 
-        // Tại đây chỉ serialize envelope, không phải plaintext nghiệp vụ.
+        // Serialize only the envelope here, never business plaintext.
         byte[] messageBody = mapper.writeValueAsBytes(envelope);
 
         MessageProperties properties = new MessageProperties();
@@ -529,13 +529,13 @@ public class ProtectedPaymentPublisher {
 }
 ~~~
 
-Producer dùng `RabbitTemplate.send` để chuyển **message đã mã hóa** đến RabbitMQ; không gửi `sensitiveJson` trực tiếp. `MessageProperties.messageId` được đặt bằng `eventId` để hỗ trợ correlation/dedupe, nhưng **consumer phải đối chiếu ID ngoài với envelope đã xác thực** trước khi sử dụng.
+The producer uses `RabbitTemplate.send` to dispatch the **encrypted message** to RabbitMQ; it never sends `sensitiveJson` directly. `MessageProperties.messageId` is set to `eventId` for correlation/deduplication, yet **consumers must cross-check the outer ID against the authenticated envelope** before trusting it.
 
-**Rủi ro bộ nhớ:** biến `sensitiveJson` chứa plaintext trong RAM. Nếu có thể, xóa byte array sau khi mã hóa bằng `Arrays.fill` trong `finally`, đồng thời tránh lưu plaintext vào cache/log. Tuy nhiên, serialization/JVM có thể tạo bản sao tạm không xóa được ngay; đừng quảng cáo việc zero hóa một mảng byte là bảo đảm bí mật tuyệt đối trong Java.
+**Memory risk:** `sensitiveJson` holds plaintext in RAM. When practical, zero out the byte array after encryption via `Arrays.fill` in a `finally` block, and avoid caching or logging plaintext. However, serialization/JVM internals may create temporary copies that cannot be immediately wiped; never claim zeroing a byte array guarantees absolute secrecy in Java.
 
-### 7.2. Consumer: đọc envelope, kiểm tra và giải mã
+### 7.2. Consumer: Reading, Verifying, and Decrypting the Envelope
 
-Để tránh converter tự động coi envelope là DTO nghiệp vụ đã giải mã, ví dụ listener nhận **raw `org.springframework.amqp.core.Message`**:
+To prevent auto-converters from mistaking the envelope for a decrypted business DTO, the listener takes a **raw `org.springframework.amqp.core.Message`**:
 
 ~~~java
 // ProtectedPaymentListener.java
@@ -563,8 +563,8 @@ public class ProtectedPaymentListener {
     private final PaymentApplicationService paymentService;
 
     public ProtectedPaymentListener(AesGcmEnvelopeCrypto crypto,
-                                     ObjectMapper mapper,
-                                     PaymentApplicationService paymentService) {
+                                    ObjectMapper mapper,
+                                    PaymentApplicationService paymentService) {
         this.crypto = crypto;
         this.mapper = mapper;
         this.paymentService = paymentService;
@@ -603,7 +603,7 @@ public class ProtectedPaymentListener {
         try {
             plaintext = crypto.decrypt(envelope, EXPECTED_TENANT);
         } catch (AEADBadTagException | IllegalArgumentException ex) {
-            // Lỗi tampering/định dạng: không thử đi thử lại vô hạn.
+            // Tampering/format error: do not retry endlessly.
             throw new AmqpRejectAndDontRequeueException(
                     "Invalid encrypted payload", ex);
         }
@@ -611,7 +611,7 @@ public class ProtectedPaymentListener {
         try {
             PaymentAuthorized payment =
                     mapper.readValue(plaintext, PaymentAuthorized.class);
-            // Ghi inbox(eventId) và tác dụng phụ nghiệp vụ cùng DB tx.
+            // Persist inbox(eventId) and business side effects in the same DB tx.
             paymentService.applyOnce(
                     envelope.eventId(), EXPECTED_TENANT, payment);
         } finally {
@@ -621,23 +621,23 @@ public class ProtectedPaymentListener {
 }
 ~~~
 
-`PaymentApplicationService` là lớp nghiệp vụ do ứng dụng triển khai, không phải API Spring AMQP có sẵn. `EXPECTED_TENANT` chỉ minh họa một **queue/consumer dành riêng cho tenant A**. Với nhiều tenant, cần lấy tenant mong đợi từ **định tuyến/identity tin cậy và policy của consumer**; không gọi `decrypt(envelope, envelope.tenantId())` rồi cho rằng đã xác thực tenant.
+`PaymentApplicationService` is an application-implemented business class, not a built-in Spring AMQP API. `EXPECTED_TENANT` merely illustrates a **queue/consumer dedicated to tenant A**. For multiple tenants, derive expected tenant from **trusted routing/identity and consumer policy**; never call `decrypt(envelope, envelope.tenantId())` and think you validated the tenant.
 
-**Phân loại lỗi là một phần của bảo mật và độ tin cậy:**
+**Error classification is part of both security and reliability:**
 
-- **GCM tag sai, envelope không hợp lệ, version không hỗ trợ:** dữ liệu bị sửa hoặc không hợp đồng; không thực thi nghiệp vụ. Có thể reject không requeue tới DLQ an toàn để điều tra.
-- **KMS bị outage, timeout lấy khóa:** lỗi hạ tầng **có thể hồi phục**, dùng retry/backoff có giới hạn; không coi là payload giả mạo.
-- **Key ID không tồn tại hoặc tenant không có quyền:** tùy chính sách có thể chuyển sang quarantine/DLQ và cảnh báo bảo mật; không tự thử mọi khóa hay cho phép fallback.
-- **Business validation thất bại sau decrypt:** xử lý theo hợp đồng nghiệp vụ; không tiết lộ plaintext khi log hoặc retry.
-- **DB commit thành công nhưng ACK chưa được broker ghi nhận:** message có thể redeliver; `applyOnce` phải chống trùng bằng eventId.
+- **Bad GCM tag, malformed envelope, unsupported version:** tampered or non-conforming data; never execute business logic. Reject without requeue into a secure DLQ for investigation.
+- **KMS outage or key lookup timeout:** **recoverable** infrastructure failure; apply bounded retry/backoff, never treat as tampered payload.
+- **Non-existent key ID or unauthorized tenant:** depending on policy, send to quarantine/DLQ and raise a security alert; never brute-force all keys or allow fallback.
+- **Business validation failure after decryption:** handle per business contract; never expose plaintext in logs or retries.
+- **DB commit succeeds before broker records ACK:** message may redeliver; `applyOnce` must deduplicate by `eventId`.
 
-Đoạn listener trên minh họa nhánh `AEADBadTagException` cụ thể. Production nên thêm exception riêng cho **unknown key**, **forbidden tenant** và **KMS temporarily unavailable**, cùng retry interceptor/recoverer phù hợp. Một `GeneralSecurityException` không được phân loại sẽ đi theo quy tắc lỗi của listener container; đừng mặc định nó luôn tới DLQ hoặc luôn retry hữu hạn.
+The listener above shows a concrete `AEADBadTagException` branch. Production code should define distinct exceptions for **unknown key**, **forbidden tenant**, and **KMS temporarily unavailable**, paired with an appropriate retry interceptor/recoverer. An unclassified `GeneralSecurityException` follows the listener container's default error rules; never assume it always enters the DLQ or always retries finitely.
 
-**Chú ý:** `AmqpRejectAndDontRequeueException` chỉ khiến container từ chối không requeue theo ngữ nghĩa Spring AMQP 0-9-1 trong cấu hình phù hợp. Muốn vào DLQ cần có DLX/queue binding đúng; nếu không, broker có thể loại bỏ delivery. Đồng thời, việc ACK/reject chịu ảnh hưởng bởi transaction, retry advice và error handler thực tế.
+**Note:** `AmqpRejectAndDontRequeueException` only triggers reject-without-requeue under Spring AMQP 0-9-1 container semantics when configured appropriately. Landing in a DLQ still requires valid DLX/queue bindings; otherwise, the broker may drop the delivery. Furthermore, ACK/reject behavior is affected by active transactions, retry advice, and error handlers.
 
-### 7.3. Đăng ký bean và giới hạn serializer
+### 7.3. Bean Registration and Serializer Bounds
 
-Với một bean `TenantKeyResolver` đã được triển khai bằng KMS/HSM hoặc secret manager:
+With a `TenantKeyResolver` bean backed by KMS/HSM or a secret manager:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -653,11 +653,11 @@ public class ProtectedCryptoConfig {
 }
 ~~~
 
-Không viết `@Bean` lấy khóa AES từ một chuỗi hard-code trong bài học. Nếu cần test thuần JUnit, tạo key bằng `KeyGenerator` và giữ trong bộ nhớ **chỉ trong phạm vi test**. Đối với production, key provider là **boundary bảo mật**, phải có kiểm soát danh tính, quota, audit và vòng đời riêng.
+Do not write a `@Bean` deriving AES keys from a hardcoded string in a tutorial. For pure JUnit tests, generate keys via `KeyGenerator` and keep them in memory **strictly within test scope**. In production, the key provider is a **security boundary** needing its own identity controls, quotas, auditing, and lifecycle.
 
-Khi dùng JSON cho envelope và payload, đặt giới hạn độ sâu, chiều dài chuỗi, kích thước body và danh sách kiểu được deserialize. Không bật deserialization đa hình không an toàn chỉ để nhận nhiều object động. **Jackson xử lý JSON không đồng nghĩa kiểm chứng tính hợp lệ nghiệp vụ**: sau decrypt vẫn phải kiểm tra cấu trúc, số tiền, đơn vị tiền tệ, định danh và trạng thái hiện tại.
+When using JSON for envelopes and payloads, bound nesting depth, string length, body size, and deserialized types. Never enable unsafe polymorphic deserialization just to accept dynamic objects. **Jackson parsing JSON does not verify business validity**: after decryption, still validate structure, amounts, currency codes, identifiers, and current state.
 
-Trong code ở mục 7.2, lỗi JSON **sau khi decrypt** cũng nên được phân loại như một message có payload nghiệp vụ không hợp lệ, thay vì mặc định retry vô hạn. Ví dụ khi sử dụng một `PaymentAuthorized` schema cố định:
+In Section 7.2's code, JSON errors **after decryption** should also be classified as invalid business payloads rather than retried indefinitely. For example, with a fixed `PaymentAuthorized` schema:
 
 ~~~java
 PaymentAuthorized payment;
@@ -670,20 +670,20 @@ try {
 paymentService.applyOnce(envelope.eventId(), EXPECTED_TENANT, payment);
 ~~~
 
-Đoạn này **thay thế** hai câu lệnh đọc JSON + gọi service bên trong `try` của listener mục 7.2; vẫn giữ `finally` để xóa buffer plaintext. Không chạy cả hai phiên bản nối tiếp.
+This snippet **replaces** the JSON read + service call inside the `try` block of Section 7.2's listener, keeping the `finally` block that zeros the plaintext buffer. Do not run both snippets sequentially.
 
-## 8. Retry, dead-letter và idempotency khi payload đã mã hóa
+## 8. Retries, Dead-Lettering, and Idempotency with Encrypted Payloads
 
-**Mã hóa không làm RabbitMQ trở thành exactly-once.** Một delivery có thể được gửi lại sau khi consumer ghi DB thành công nhưng trước ACK; poison message có thể lặp vô hạn; broker có thể dead-letter khi reject hoặc TTL hết hạn.
+**Encryption does not turn RabbitMQ into exactly-once.** Deliveries can repeat if a consumer commits to the DB before ACKing; poison messages can loop infinitely; brokers can dead-letter on reject or TTL expiration.
 
-### 8.1. Vì sao replay cần lớp bảo vệ riêng?
+### 8.1. Why Does Replay Need a Separate Protection Layer?
 
-Giả sử kẻ tấn công hoặc một tiến trình có quyền publish **gửi lại nguyên một envelope hợp lệ**. AES-GCM tag vẫn đúng, vì ciphertext, nonce và AAD không bị sửa. Nếu consumer chỉ kiểm tra tag rồi trừ tiền, cùng một payment có thể bị thực thi nhiều lần.
+Suppose an attacker or authorized publisher **resends an exact valid envelope**. The AES-GCM tag remains valid because neither ciphertext, nonce, nor AAD changed. If the consumer only checks the tag and debits an account, the same payment can execute multiple times.
 
-Giải pháp là **inbox với khóa duy nhất trên business event ID** hoặc business operation ID:
+The solution is an **inbox with a unique constraint on business event ID** or business operation ID:
 
 ~~~sql
--- PostgreSQL, ví dụ schema nghiệp vụ đích.
+-- PostgreSQL example target business schema.
 CREATE TABLE processed_secure_events (
     tenant_id       TEXT NOT NULL,
     event_id        TEXT NOT NULL,
@@ -692,7 +692,7 @@ CREATE TABLE processed_secure_events (
 );
 ~~~
 
-Trong cùng database transaction với tác động nghiệp vụ, thực hiện insert có điều kiện:
+Inside the same database transaction as the business effect, perform a conditional insert:
 
 ~~~sql
 INSERT INTO processed_secure_events(tenant_id, event_id)
@@ -700,89 +700,89 @@ VALUES (:tenant_id, :event_id)
 ON CONFLICT DO NOTHING;
 ~~~
 
-Chỉ thực hiện thao tác nghiệp vụ nếu **đã insert thành công một dòng mới**. Nếu transaction rollback, cả dấu vết inbox và thay đổi nghiệp vụ phải rollback. Nếu ACK bị mất sau DB commit, lần redelivery tiếp theo gặp khóa unique và không lặp lại tác dụng phụ.
+Execute the business action only if **a new row was actually inserted**. If the transaction rolls back, both the inbox marker and business update roll back. If the ACK is lost after DB commit, the next redelivery hits the unique constraint and avoids repeating side effects.
 
-**Lưu ý:** eventId dùng để dedupe phải được **xác thực bằng AAD/tag**, được ràng buộc đúng tenant và có chính sách ID phù hợp. Không dùng nonce, delivery tag hoặc RabbitMQ correlation ID làm business operation ID mặc định.
+**Note:** the `eventId` used for deduplication must be **authenticated by AAD/tag**, scoped to the right tenant, and follow sound ID rules. Never use nonces, delivery tags, or RabbitMQ correlation IDs as default business operation IDs.
 
-### 8.2. DLQ có thể vẫn lộ thông tin
+### 8.2. DLQs Can Still Leak Information
 
-Khi reject message vì không decrypt được, một bản sao ciphertext thường được broker dead-letter sang DLQ. DLQ vẫn có thể chứa:
+When rejecting a message due to decryption failure, the broker typically dead-letters a copy of the ciphertext to the DLQ. The DLQ still contains:
 
-- `keyId`, `tenantId`, `eventType`, `eventId` không mã hóa.
-- Message headers, routing key, exchange và thời điểm nhận.
-- Độ dài ciphertext, tần suất event và các thông tin thống kê có thể suy luận.
+- Unencrypted `keyId`, `tenantId`, `eventType`, and `eventId`.
+- Message headers, routing key, exchange, and arrival timestamps.
+- Ciphertext length, event frequency, and statistical patterns that may leak inferences.
 
-**Không đưa plaintext vào DLQ hoặc logs khi điều tra lỗi.** Nếu cần cung cấp sample cho đội vận hành, sử dụng envelope nguyên trạng với dữ liệu metadata tối thiểu; quy trình giải mã điều tra nên có quyền riêng, audit đầy đủ và cách xuất kết quả có bảo vệ.
+**Never push plaintext into DLQs or logs during failure investigations.** When sharing samples with ops, use the raw envelope with minimal metadata; investigative decryption workflows need separate authorization, full auditing, and protected output handling.
 
-### 8.3. Bảng điều phối lỗi
+### 8.3. Error Dispatch Matrix
 
-| Loại lỗi | Ví dụ | Hành động |
+| Failure type | Example | Action |
 | --- | --- | --- |
-| **Tampering/format** | Base64 sai, nonce sai kích thước, AEAD tag không hợp lệ. | Không decrypt fallback; quarantine/DLQ, ghi mã lỗi, alert khi tăng. |
-| **Không được phép** | Tenant A yêu cầu key của tenant B. | Từ chối, audit bảo mật, không thử các key khác. |
-| **Key chưa được đồng bộ** | Producer đã dùng K2 nhưng consumer chưa được cấp K2. | Xem rollout/khóa; tạm giữ/retry giới hạn nếu là deployment lag; không xóa message vội. |
-| **KMS outage/throttling** | Timeout hoặc rate limit truy vấn khóa. | Retry có backoff/jitter, giới hạn song song, circuit breaker; giữ message bền vững. |
-| **Business schema không hợp lệ** | Dữ liệu sau decrypt thiếu trường bắt buộc. | Reject không requeue hoặc phiên bản/schema migration đã kiểm chứng. |
-| **DB transient error** | Deadlock/DB unavailable. | Retry giới hạn; inbox và thao tác DB phải idempotent. |
-| **Duplicate hợp lệ** | RabbitMQ redelivery sau khi DB commit. | Inbox xác định đã xử lý, ACK mà không gây tác dụng phụ mới. |
+| **Tampering/format** | Invalid Base64, wrong nonce length, invalid AEAD tag. | Do not fall back to other decrypts; quarantine/DLQ, record error code, alert on spikes. |
+| **Unauthorized** | Tenant A requests Tenant B's key. | Deny, log security audit, do not try other keys. |
+| **Key not yet rolled out** | Producer already uses K2 while consumer lacks K2. | Inspect key rollout; temporarily hold/bounded-retry if deployment lag; don't drop messages rashly. |
+| **KMS outage/throttling** | Timeout or rate limit on key lookup. | Retry with backoff/jitter, cap concurrency, circuit breaker; keep messages durable. |
+| **Invalid business schema** | Decrypted payload misses required fields. | Reject without requeue or apply verified schema migration. |
+| **Transient DB error** | Deadlock/DB unavailable. | Bounded retry; inbox and DB writes must be idempotent. |
+| **Legitimate duplicate** | RabbitMQ redelivery after DB commit. | Inbox sees prior completion, ACKs with no new side effect. |
 
-Đặc biệt, **không coi mọi lỗi decrypt là “mã khóa sai, thử cả key cũ”**. Cơ chế brute-force lựa chọn khóa gây rủi ro cross-tenant, làm lộ thông tin về danh sách khóa và tăng tải KMS. Key lookup phải dựa trên **keyId đã kiểm soát và phạm vi tenant**, với các phiên bản được phép.
+In particular, **never treat every decryption error as "wrong key version, try every old key"**. Brute-forcing key lookups creates cross-tenant risks, leaks key inventory metadata, and amplifies KMS load. Key lookup must use **validated `keyId` and tenant scope** within permitted versions.
 
-### 8.4. Khi nào nên re-encrypt trong retry?
+### 8.4. When Should Retries Re-Encrypt?
 
-| Tình huống | Cách xử lý an toàn |
+| Scenario | Safe handling |
 | --- | --- |
-| Broker redeliver cùng delivery vì chưa ACK | Giữ nguyên envelope/ciphertext; decrypt lại rồi kiểm tra inbox. |
-| Producer retry vì kết quả publish chưa rõ | Có thể gửi lại **cùng ciphertext** nếu có bản sao lưu bền vững và chính sách cho phép; hoặc encrypt mới bằng **nonce mới**, nhưng giữ eventId. |
-| Key cũ sắp retire, còn message đang nằm trong DLQ | Có kế hoạch decrypt/rewrap hoặc re-encrypt an toàn qua quy trình có audit, không tự sửa ciphertext tùy tiện. |
-| Metadata AAD cần đổi sau routing/dlq | Không sửa field đã được xác thực trực tiếp. Phát một **envelope mới** bằng encrypt được cấp quyền với metadata mới. |
+| Broker redelivers same delivery due to missing ACK | Keep envelope/ciphertext intact; decrypt again and check inbox. |
+| Producer retries after uncertain publish outcome | Resend **same ciphertext** if durably stored and permitted by policy; or re-encrypt with a **fresh nonce**, keeping the same `eventId`. |
+| Old key nearing retirement with messages in DLQ | Decrypt/rewrap or re-encrypt via an audited workflow; never arbitrarily patch ciphertext. |
+| AAD metadata must change after routing/DLQ | Never edit authenticated fields in place. Produce a **new envelope** via authorized encryption with the new metadata. |
 
-Đừng lưu plaintext lâu trong outbox chỉ để retry. Nếu outbox lưu ciphertext, phải quản lý **DEK/KEK, thời gian lưu, khả năng decrypt sau rotation và bảo vệ dữ liệu outbox**. Nếu ứng dụng lưu plaintext ở outbox do yêu cầu phục hồi nghiệp vụ, outbox phải được bảo vệ bằng các kiểm soát at-rest và quyền truy cập tương ứng; khi đó broker-blind encryption chưa đồng nghĩa toàn bộ pipeline không có plaintext lưu trữ.
+Avoid storing long-lived plaintext in an outbox solely for retries. If the outbox stores ciphertext, manage **DEKs/KEKs, retention, post-rotation decryptability, and outbox data protection**. If business recovery requires storing plaintext in the outbox, protect the outbox with matching at-rest encryption and access controls; broker-blind encryption alone does not eliminate plaintext storage across the entire pipeline.
 
-## 9. Header, routing và metadata: bảo mật không chỉ là body
+## 9. Headers, Routing, and Metadata: Security Goes Beyond the Body
 
-Một thiết kế phổ biến:
+A common design:
 
 ~~~text
 Exchange: secure.events.x             (public routing alias)
-Routing key: secure.payment           (không chứa account/email)
-Header: message schema/encryption    (tối thiểu)
-Body: ProtectedEnvelope              (payload nhạy cảm là ciphertext)
+Routing key: secure.payment           (no account numbers or emails)
+Header: message schema/encryption     (minimal)
+Body: ProtectedEnvelope               (sensitive payload is ciphertext)
 ~~~
 
-**Không đặt trong exchange, queue name, routing key hoặc headers** những dữ liệu như số tài khoản, tên khách hàng, token truy cập, nội dung y tế, địa chỉ chi tiết. Những trường đó có thể hiện trong Management UI, trace, broker logs, policy, DLQ và công cụ theo dõi.
+**Never place into exchange names, queue names, routing keys, or headers** values like account numbers, customer names, access tokens, medical details, or street addresses. Those fields appear in the Management UI, traces, broker logs, policies, DLQs, and monitoring tools.
 
-Nếu broker cần định tuyến theo một thuộc tính nhạy cảm, có hai hướng thiết kế:
+If the broker must route on a sensitive attribute, two design paths exist:
 
-1. **Tách routing khỏi bí mật:** dùng nhóm không nhạy cảm, mã định tuyến opaque hoặc queue riêng do service tin cậy quản lý.
-2. **Đưa quyết định vào consumer tin cậy:** broker gửi message tới service có quyền decrypt, sau đó service quyết định xử lý nội bộ dựa trên dữ liệu nghiệp vụ. Đánh đổi là broker không còn lọc chi tiết và chi phí xử lý có thể tăng.
+1. **Decouple routing from secrets:** use non-sensitive categories, opaque routing codes, or dedicated queues managed by trusted services.
+2. **Move decisions into a trusted consumer:** the broker delivers to a service authorized to decrypt, which then routes/handles internally based on business data. The trade-off is losing broker-level fine-grained filtering and higher processing cost.
 
-**Không giả định băm/hash dữ liệu nhạy cảm luôn đủ để ẩn danh.** Các trường có tập giá trị nhỏ như mã tỉnh, loại bệnh, trạng thái tài chính có thể bị suy ra từ hash hoặc tần suất; cần threat modeling về metadata và chọn giải pháp phù hợp.
+**Do not assume hashing sensitive data always suffices for anonymization.** Low-entropy fields such as region codes, diagnoses, or financial tiers can be inferred from hashes or frequency analysis; perform metadata threat modeling and pick appropriate defenses.
 
-### 9.1. AAD khi dùng exchange, queue và DLQ
+### 9.1. AAD Across Exchanges, Queues, and DLQs
 
-Nếu hợp đồng cần ràng buộc destination, hãy dùng một **destination ID logic bất biến** như `payment-processing-v1` trong AAD. Không dùng tên `receivedExchange` hay `receivedRoutingKey` lấy từ message sau dead-letter nếu chúng có thể đổi khi broker chuyển queue. Người dùng có thể cần giải mã message trong DLQ mà không có đầy đủ thông tin routing ban đầu.
+If the contract needs to bind destination, place an **immutable logical destination ID** like `payment-processing-v1` inside AAD. Do not use `receivedExchange` or `receivedRoutingKey` read from the message after dead-lettering if they change when the broker moves the message across queues. Operators may need to decrypt DLQ messages without original routing headers.
 
-Đồng thời, nếu một producer được quyền publish cùng ciphertext đến nhiều queue, cần xác định người nhận nào được cấp khóa. **Mã hóa không ngăn một consumer có khóa truy cập message được route nhầm tới nó**; phân quyền KMS và RabbitMQ vẫn cần thiết.
+Likewise, if a producer can publish the same ciphertext to multiple queues, clarify which recipients hold keys. **Encryption does not stop a key-holding consumer from reading a message misrouted to it**; KMS and RabbitMQ permissions remain essential.
 
-### 9.2. Nén trước khi mã hóa?
+### 9.2. Compress Before Encrypting?
 
-Nén plaintext **trước** encrypt có thể giảm kích thước khi payload lớn, nhưng có nguy cơ **rò rỉ qua kích thước** khi nội dung bí mật được nén cùng dữ liệu có thể điều khiển bởi kẻ tấn công. Cần đánh giá theo threat model (đặc biệt với nội dung secret và attacker-controlled input trong cùng khối). Không tự bật `gzip + AES` cho dữ liệu rất nhạy cảm chỉ vì tiết kiệm băng thông. Sau encrypt, ciphertext gần như không nén được hữu ích.
+Compressing plaintext **before** encryption shrinks large payloads, yet risks **length-based side-channel leaks** when secrets are compressed alongside attacker-controlled input. Evaluate against your threat model (especially when secrets and untrusted input share a compression block). Never blindly enable `gzip + AES` on highly sensitive data just to save bandwidth. After encryption, ciphertext is virtually incompressible.
 
-Nếu vẫn sử dụng compression, ghi version/algorithm nén trong envelope được xác thực, giới hạn tỷ lệ giải nén/kích thước để chống decompression bomb, và không fallback sang giải nén bất kỳ từ dữ liệu không tin cậy.
+If compression is still used, record compression version/algorithm inside authenticated envelope fields, bound decompression ratios and sizes to prevent decompression bombs, and never auto-decompress arbitrary untrusted formats.
 
-## 10. TLS, xác thực và phân quyền vẫn bắt buộc
+## 10. TLS, Authentication, and Authorization Remain Mandatory
 
-Ngay cả khi ciphertext được mã hóa từ đầu tới cuối, broker vẫn cần kiểm soát:
+Even with end-to-end encrypted ciphertext, the broker still requires:
 
-- **TLS với certificate validation** cho producer và consumer, tránh nghe lén credentials và metadata. Với hệ thống cần đảm bảo danh tính client mạnh, cân nhắc **mTLS**.
-- **Tài khoản RabbitMQ riêng** theo vai trò; không dùng default `guest` trong production. Hạn chế quyền configure/write/read theo exchange/queue/vhost.
-- **Không trao quyền đọc queue** cho ứng dụng không cần thiết; E2E encryption là lớp bảo vệ bổ sung, không thay thế ACL.
-- **KMS IAM** riêng với RabbitMQ permissions. Một tài khoản có thể publish nhưng không được decrypt; chỉ consumer tin cậy có decrypt permission.
-- **Phân tách môi trường** dev/staging/prod và tenant; không dùng chung key production trong test.
-- **Không xuất khóa** qua health endpoint, diagnostic dump, config endpoint, actuator, exception hoặc thread dump nếu tránh được.
+- **TLS with certificate validation** for producers and consumers to protect credentials and metadata from eavesdropping. When strong client identity is required, consider **mTLS**.
+- **Dedicated RabbitMQ accounts** per role; never use default `guest` in production. Restrict `configure`/`write`/`read` permissions by exchange, queue, and vhost.
+- **Withhold queue read permissions** from services that do not need them; E2E encryption is defense in depth, not a replacement for ACLs.
+- **Separate KMS IAM** from RabbitMQ permissions. One account may publish without decrypting; only trusted consumers hold decrypt permissions.
+- **Environment isolation** across dev/staging/prod and tenants; never reuse production keys in tests.
+- **Never expose keys** through health endpoints, diagnostic dumps, config endpoints, actuators, exceptions, or thread dumps whenever avoidable.
 
-Ví dụ Spring Boot 3.x kết nối RabbitMQ TLS bằng cấu hình **minh họa**:
+Illustrative Spring Boot 3.x TLS configuration for connecting to RabbitMQ:
 
 ~~~yaml
 spring:
@@ -797,24 +797,24 @@ spring:
       verify-hostname: true
 ~~~
 
-Sự hỗ trợ/đặt tên của TLS properties tùy **dòng Spring Boot**; đối chiếu reference config metadata của phiên bản thực tế và cấu hình truststore/keystore hoặc SSL bundle theo môi trường. Không triển khai TLS chỉ bằng `ssl.enabled=true` mà bỏ qua kiểm chứng certificate chain và hostname.
+TLS property support and naming depend on your **Spring Boot generation**; check the reference config metadata for your actual version and configure truststore/keystore or SSL bundles per environment. Never deploy TLS with `ssl.enabled=true` while skipping certificate chain and hostname verification.
 
-**Lưu ý về quyền broker:** quyền publish, consume và khai báo topology là khác nhau. Nếu service chỉ publish tới exchange, không cấp quyền xóa queue hoặc đọc mọi queue trong vhost. Nếu service chỉ consume, không cấp quyền publish rộng trừ khi có yêu cầu reply/forward rõ ràng.
+**Broker permission note:** publish, consume, and topology declaration rights are distinct. If a service only publishes to an exchange, do not grant permission to delete queues or read every queue in the vhost. If a service only consumes, do not grant broad publish rights unless explicitly required for replies or forwarding.
 
-## 11. Quan sát mà không làm lộ plaintext
+## 11. Observability Without Leaking Plaintext
 
-Trên đường gửi/nhận bảo mật, nên có **metrics** về tính sẵn sàng, không chứa bí mật:
+On secure send/receive paths, track **metrics** for availability without embedding secrets:
 
-| Metric/tín hiệu | Ý nghĩa | Cardinality |
+| Metric/signal | Meaning | Cardinality |
 | --- | --- | --- |
-| `secure_message_encrypt_total{result}` | Số lần encrypt thành công/thất bại. | `result` thuộc tập hữu hạn. |
-| `secure_message_decrypt_total{result}` | Decrypt thành công, bad_tag, forbidden, unknown_key. | Không gắn eventId vào metric. |
-| `secure_message_key_lookup_latency` | Thời gian truy vấn key/KMS. | Nhãn key family hoặc tenant group có giới hạn. |
-| `secure_message_kms_error_total{kind}` | KMS unavailable, throttling, permission denied. | Tập kind nhỏ, ổn định. |
-| `secure_message_dlq_depth` | Message bảo mật bị reject/chờ điều tra. | Theo queue/broker được kiểm soát. |
-| `secure_message_business_completion_latency` | Độ trễ từ event nguồn tới hoàn tất nghiệp vụ. | Theo loại sự kiện/nhóm khách hàng ít cardinality. |
+| `secure_message_encrypt_total{result}` | Encryption successes/failures. | `result` from a finite set. |
+| `secure_message_decrypt_total{result}` | Decryption successes, `bad_tag`, `forbidden`, `unknown_key`. | Never put `eventId` in metric labels. |
+| `secure_message_key_lookup_latency` | Key/KMS lookup duration. | Bounded key family or tenant group labels. |
+| `secure_message_kms_error_total{kind}` | KMS unavailable, throttling, permission denied. | Small, stable `kind` set. |
+| `secure_message_dlq_depth` | Protected messages rejected/awaiting review. | Scoped to controlled queues/brokers. |
+| `secure_message_business_completion_latency` | End-to-end latency from source event to business completion. | Low-cardinality event type or customer tier. |
 
-Một log thất bại hợp lý:
+A sensible failure log:
 
 ~~~json
 {
@@ -830,30 +830,30 @@ Một log thất bại hợp lý:
 }
 ~~~
 
-**Không log `bankAccountNumber`, `plaintext`, `ciphertext` nguyên vẹn, khóa thô hoặc `wrappedDEK`** trong luồng ứng dụng mặc định. Tùy chính sách, `eventId` và `keyId` cũng có thể là metadata cần bảo vệ; giới hạn log, masking hoặc sử dụng opaque IDs.
+**Never log `bankAccountNumber`, `plaintext`, raw `ciphertext`, raw keys, or `wrappedDEK`** in standard application logs. Depending on policy, `eventId` and `keyId` may also be sensitive metadata; limit logging, mask values, or use opaque IDs.
 
-Nếu logging framework tự log `Message.toString()`, exception hoặc payload cho debug, phải kiểm tra **logging interceptor, message converter và lỗi serializing**. Một điểm lộ plaintext trong debug log có thể vô hiệu hóa nỗ lực mã hóa đầu cuối.
+If logging frameworks automatically dump `Message.toString()`, exceptions, or payloads in debug mode, audit **logging interceptors, message converters, and serialization error handlers**. A single plaintext leak in debug logs can negate end-to-end encryption efforts.
 
-Đối với tracing, propagation headers thường không được mã hóa cùng body; **không đưa số tài khoản, tên bệnh nhân hay secret vào baggage/span attributes**. Trace ID dùng để tương quan, không phải bí mật.
+For distributed tracing, propagation headers are usually not encrypted alongside the body; **never put account numbers, patient names, or secrets into baggage or span attributes**. Trace IDs are for correlation, not secrets.
 
-### 11.1. Cảnh báo an toàn
+### 11.1. Safe Alerting
 
-Nên cảnh báo khi:
+Alert when:
 
-- `AEAD_TAG_INVALID` tăng bất thường (có thể do lỗi triển khai hoặc tampering).
-- `UNKNOWN_KEY` tăng sau deployment/rotation.
-- `KMS_UNAVAILABLE` dẫn tới consumer backlog và deadline bị vượt.
-- Nhiều message dùng khóa sắp retire nhưng vẫn nằm trong DLQ.
-- Phát hiện ciphertext/plaintext ngoài ý muốn trong queue, logs, backups hoặc tracing.
-- Producer tạo số lần encrypt gần giới hạn dùng khóa/nonce được quy định.
+- `AEAD_TAG_INVALID` spikes abnormally (may indicate deployment bug or tampering).
+- `UNKNOWN_KEY` spikes after deployment/rotation.
+- `KMS_UNAVAILABLE` drives consumer backlog past SLA deadlines.
+- Many messages using a retiring key remain sitting in the DLQ.
+- Unexpected ciphertext/plaintext shows up in queues, logs, backups, or traces.
+- A producer's encryption count approaches configured key/nonce usage limits.
 
-Các cảnh báo phải phân biệt **lỗi bảo mật**, **lỗi cấu hình khóa** và **lỗi hạ tầng**. Đừng tự động retry liên tục một ciphertext có bad tag; cũng đừng xóa ngay message không decrypt được khi có thể là lỗi phân phối khóa tạm thời.
+Alerts must distinguish **security events**, **key configuration bugs**, and **infrastructure outages**. Never auto-retry bad-tag ciphertexts endlessly, and never purge undecryptable messages immediately when a temporary key-distribution lag could be the cause.
 
-## 12. Kiểm thử: không chỉ kiểm tra round-trip
+## 12. Testing: Do Not Test Only the Round-Trip
 
-Một phép thử mã hóa–giải mã thành công **không đủ chứng minh thiết kế an toàn**. Phải kiểm tra chống sửa, replay, phân quyền, failure mode và mối quan hệ với RabbitMQ.
+A passing encrypt–decrypt test **is not enough to prove security**. Verify tamper resistance, replay defense, authorization, failure modes, and RabbitMQ interactions.
 
-### 12.1. Unit test crypto với khóa chỉ dùng trong test
+### 12.1. Crypto Unit Test with Test-Only Keys
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -903,7 +903,7 @@ class AesGcmEnvelopeCryptoTest {
         assertArrayEquals(plaintext,
                 crypto.decrypt(envelope, "tenant-A"));
 
-        // Chỉ đổi metadata eventType. AAD không còn đúng -> bad tag.
+        // Alter only eventType metadata. AAD no longer matches -> bad tag.
         ProtectedEnvelope tampered = new ProtectedEnvelope(
                 envelope.version(), envelope.algorithm(), envelope.keyId(),
                 envelope.nonceB64(), envelope.ciphertextB64(),
@@ -914,111 +914,111 @@ class AesGcmEnvelopeCryptoTest {
         assertThrows(java.security.GeneralSecurityException.class,
                 () -> crypto.decrypt(envelope, "tenant-B"));
 
-        // Test key chỉ nằm trong bộ nhớ của bài kiểm thử.
+        // Test key exists strictly in memory for this test.
         Arrays.fill(plaintext, (byte) 0);
     }
 }
 ~~~
 
-Test xác minh payload thay đổi trong AAD sẽ làm GCM tag sai. Cần thêm test **thay một byte ciphertext**, **sai nonce**, **đổi keyId**, **Base64 hỏng**, **message quá lớn** và **khóa không được cấp quyền**. Test ở trên **không kiểm chứng** KeyResolver/KMS thực tế, giới hạn số lần encrypt một key hoặc chính sách replay; chúng có bộ test riêng.
+This test verifies that altering AAD metadata causes the GCM tag check to fail. Add tests for **flipping one ciphertext byte**, **wrong nonce**, **changed `keyId`**, **malformed Base64**, **oversized messages**, and **unauthorized keys**. The test above **does not verify** a real KeyResolver/KMS, per-key encryption limits, or replay policies; those need dedicated tests.
 
-### 12.2. Ma trận kiểm thử tích hợp
+### 12.2. Integration Test Matrix
 
-| Kịch bản | Điều kiểm tra | Kết quả kỳ vọng |
+| Scenario | What to verify | Expected result |
 | --- | --- | --- |
-| Publish message mã hóa hợp lệ | Exchange–binding–queue, envelope, listener. | Consumer decrypt thành công và ghi nghiệp vụ đúng một lần. |
-| Người xem queue bằng Management UI | Chỉ thấy ciphertext và metadata cho phép. | Không nhìn thấy số tài khoản hoặc JSON nghiệp vụ plaintext. |
-| Thay một byte ciphertext trong bản test | AEAD verification. | Reject không chạy business service; ghi nhận lỗi bảo mật. |
-| Sửa `tenantId`/`eventId`/`eventType` | AAD integrity và expected tenant. | Decrypt thất bại; không cho thay đổi key/tenant để vượt quyền. |
-| Chèn cùng message hợp lệ hai lần | Replay và inbox. | Chỉ một tác dụng phụ nghiệp vụ. |
-| Producer retry vì mất confirm | EventId cố định và idempotency. | Không tạo payment/task trùng. |
-| Consumer mất DB trước commit | Transaction và ACK/retry. | Message có thể redeliver, không mất tác vụ vĩnh viễn. |
-| Chặn KMS tạm thời | Retry/backoff/quarantine. | Không giả định ciphertext giả mạo; không hot-loop vô hạn. |
-| Rotate từ K1 sang K2 | Encrypt mới bằng K2, decrypt cũ bằng K1. | Message cũ trong queue/DLQ vẫn đọc được tới khi hết retention. |
-| Tắt quyền decrypt tenant A đối với key B | Authorization tại key resolver. | Deny/audit, không thử key khác. |
-| Chuyển message vào DLQ | Body và metadata trong DLQ. | Không có plaintext nhạy cảm xuất hiện. |
-| In log ở DEBUG và khi exception | Logger/converter/interceptor. | Không lộ plaintext, key hoặc secret trong log/trace. |
-| Broker thiếu RAM/đĩa và phục hồi | Backpressure, outbox, confirm/return. | Không tự xóa message; retry an toàn sau khi phục hồi. |
+| Publish valid encrypted message | Exchange–binding–queue, envelope, listener. | Consumer decrypts cleanly and persists business state exactly once. |
+| Inspect queue via Management UI | Sees only ciphertext and allowed metadata. | No account numbers or plaintext business JSON visible. |
+| Flip one byte of ciphertext in test | AEAD verification. | Rejected without running business service; security error recorded. |
+| Modify `tenantId`/`eventId`/`eventType` | AAD integrity and expected tenant. | Decryption fails; changing key/tenant cannot bypass authorization. |
+| Inject same valid message twice | Replay and inbox. | Only one business side effect occurs. |
+| Producer retries after lost confirm | Stable `eventId` and idempotency. | No duplicate payment/task created. |
+| Consumer loses DB before commit | Transactions and ACK/retry. | Message can redeliver without permanent task loss. |
+| Temporarily block KMS | Retry/backoff/quarantine. | Not misclassified as forged ciphertext; no infinite hot loop. |
+| Rotate from K1 to K2 | Encrypt new with K2, decrypt old with K1. | Older messages in queue/DLQ remain readable until retention ends. |
+| Revoke Tenant A decrypt rights to Key B | Key-resolver authorization. | Deny/audit; never try other keys. |
+| Route failed message to DLQ | Body and metadata in DLQ. | Zero sensitive plaintext appears. |
+| Log at DEBUG and on exceptions | Logger/converter/interceptor. | Zero plaintext, keys, or secrets in logs/traces. |
+| Broker out of RAM/disk then recovers | Backpressure, outbox, confirms/returns. | No silent message drops; safe retry after recovery. |
 
-Khi thử trên RabbitMQ thật, sử dụng môi trường test riêng hoặc Testcontainers, **không dùng dữ liệu cá nhân thật**. Có thể dùng dữ liệu giả, tokenized values và test keys do fixture tạo. Không lưu dump queue chứa khóa thực vào artifact kiểm thử.
+When testing against real RabbitMQ, use a dedicated test environment or Testcontainers—**never real personal data**. Use synthetic data, tokenized values, and fixture-generated test keys. Never store queue dumps containing real keys in test artifacts.
 
-## 13. Bài thực hành vận dụng
+## 13. Practical Exercise
 
-**Bối cảnh:** Service Thanh toán nhận một kết quả thanh toán từ hệ thống nội bộ và cần publish `payment.authorized` cho service Kế toán. Message có số tài khoản ngân hàng và giá trị tiền; RabbitMQ cùng đội vận hành không được đọc payload. Kế toán phải tạo một bản ghi duy nhất cho mỗi event, kể cả khi message bị giao lại.
+**Scenario:** The Payments service receives a payment outcome from an internal system and must publish `payment.authorized` to the Accounting service. The message includes a bank account number and monetary amount; neither RabbitMQ nor operations staff may read the payload. Accounting must create a single record per event, even if messages are redelivered.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Xác định source/consumer tin cậy, ai được truy cập RabbitMQ và KMS, dữ liệu nào cần được mã hóa và metadata nào có thể lộ.
-2. Khai báo `secure.events.x`, `secure.payment.q` và binding; cấu hình DLQ để tránh mất dấu các message không xử lý được.
-3. Triển khai `TenantKeyResolver` dùng KMS/secret test phù hợp, không hard-code khóa vào Git; hỗ trợ K1 và K2.
-4. Gửi `PaymentAuthorized` bằng `ProtectedPaymentPublisher`. Kiểm tra trong queue body chỉ có envelope/ciphertext, không có số tài khoản plaintext.
-5. Dùng `ProtectedPaymentListener` để kiểm tra AAD và decrypt; trước khi ghi DB, xác thực tenant/schema và áp dụng idempotency theo `(tenantId,eventId)`.
-6. Cố ý thay ciphertext, nonce, eventId, eventType, keyId hoặc tenantId. Đối chiếu lỗi và hành vi reject/quarantine tương ứng, không để side effect được thực thi.
-7. Tắt khả năng truy cập KMS của consumer trong thời gian ngắn; bảo đảm lỗi tạm thời được retry có giới hạn và sau khi KMS trở lại có thể xử lý tiếp.
-8. Rotate K1 → K2: producer dùng K2, consumer vẫn hỗ trợ decrypt K1 trong thời gian DLQ/retention.
-9. Gửi lại chính xác cùng envelope đã xử lý; chứng minh inbox chỉ cho phép một tác dụng phụ.
-10. Kiểm tra debug log, trace, metrics, backup queue/DLQ và dashboard không xuất hiện plaintext hay khóa.
+1. Identify trusted producers/consumers, who can access RabbitMQ and KMS, which fields must be encrypted, and which metadata can remain visible.
+2. Declare `secure.events.x`, `secure.payment.q`, and their binding; configure a DLQ so failed messages are not lost silently.
+3. Implement `TenantKeyResolver` using an appropriate test KMS/secret store without hardcoding keys in Git; support K1 and K2.
+4. Send `PaymentAuthorized` with `ProtectedPaymentPublisher`. Inspect the queue to confirm the body holds only the envelope/ciphertext and no plaintext account number.
+5. Use `ProtectedPaymentListener` to verify AAD and decrypt; before writing to the DB, validate tenant/schema and enforce idempotency on `(tenantId, eventId)`.
+6. Intentionally tamper with ciphertext, nonce, `eventId`, `eventType`, `keyId`, or `tenantId`. Verify corresponding errors and reject/quarantine behavior with zero side effects executed.
+7. Temporarily block the consumer's KMS access; confirm transient errors use bounded retries and resume processing once KMS recovers.
+8. Rotate K1 → K2: producer switches to K2 while consumer keeps K1 decryptable for DLQ/retention duration.
+9. Replay the exact previously processed envelope; prove the inbox allows only one business side effect.
+10. Verify debug logs, traces, metrics, queue/DLQ backups, and dashboards contain no plaintext or keys.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**Câu 1.** Producer kết nối RabbitMQ qua TLS 1.3; RabbitMQ lưu message dạng JSON chứa số tài khoản. Đã đạt mục tiêu broker không đọc payload chưa?
+**Question 1.** A producer connects to RabbitMQ over TLS 1.3; RabbitMQ stores JSON messages containing bank account numbers. Has the goal of preventing the broker from reading payloads been met?
 
-**Đáp án:** Chưa. TLS bảo vệ lưu lượng giữa các endpoint, nhưng broker kết thúc TLS rồi thấy plaintext. Cần mã hóa payload **trước** `RabbitTemplate.send`, chỉ consumer tin cậy có khóa decrypt.
+**Answer:** No. TLS protects traffic between endpoints, but the broker terminates TLS and sees plaintext. Encrypt payloads **before** `RabbitTemplate.send`, giving decryption keys only to trusted consumers.
 
-**Câu 2.** Nonce của AES-GCM có phải secret không? Có thể dùng lại nonce sau khi service restart không?
+**Question 2.** Is an AES-GCM nonce a secret? Can a nonce be reused after a service restarts?
 
-**Đáp án:** Nonce không cần bí mật, nhưng **không được lặp cặp (key, nonce) giữa các lần encrypt**. Dùng nonce ngẫu nhiên 96 bit với giới hạn số lần encrypt/rotation hoặc chiến lược sinh nonce duy nhất được thiết kế chặt; không reset counter thiếu phối hợp xuyên replica/restart.
+**Answer:** A nonce does not need to be secret, yet **a `(key, nonce)` pair must never repeat across encryptions**. Use random 96-bit nonces with per-key encryption limits/rotation or a strictly coordinated unique-nonce design; never reset an uncoordinated counter across replicas or restarts.
 
-**Câu 3.** Message mã hóa và AEAD tag đều đúng. Vì sao vẫn cần idempotency?
+**Question 3.** The encrypted message and AEAD tag are both valid. Why is idempotency still required?
 
-**Đáp án:** AES-GCM **không chặn replay**. Một ciphertext hợp lệ có thể được gửi hoặc redeliver nhiều lần; consumer phải dùng business event ID đã xác thực để chống tác dụng phụ trùng lặp.
+**Answer:** AES-GCM **does not prevent replay**. Valid ciphertext can be resent or redelivered multiple times; consumers must use authenticated business event IDs to prevent duplicate side effects.
 
-**Câu 4.** Producer đặt email khách hàng trong routing key rồi mã hóa body. Có bảo vệ được email trước broker không?
+**Question 4.** A producer puts the customer email in the routing key and encrypts the body. Is the email hidden from the broker?
 
-**Đáp án:** Không. Exchange, routing key và headers thường vẫn hiển thị với broker/công cụ vận hành. Dùng alias/nhóm định tuyến không nhạy cảm hoặc chuyển quyết định dựa trên email về consumer tin cậy.
+**Answer:** No. Exchanges, routing keys, and headers remain visible to the broker and ops tools. Use non-sensitive aliases/routing groups or move email-based decisions into the trusted consumer.
 
-**Câu 5.** Sau key rotation, message cũ trong DLQ không giải mã được. Có thể xóa K1 vì producer đã chuyển sang K2?
+**Question 5.** After key rotation, older messages in the DLQ fail decryption. Can K1 be deleted since the producer already moved to K2?
 
-**Đáp án:** Không nên. Khóa cũ cần ở chế độ decrypt-only trong thời hạn xử lý dữ liệu cũ, hoặc phải re-encrypt/rewrap có kiểm soát trước khi retire. Việc cắt quyền decrypt quá sớm làm mất khả năng phục hồi nghiệp vụ.
+**Answer:** You should not. Keep the old key in decrypt-only mode throughout old-data processing windows, or perform audited re-encryption/rewrapping before retiring it. Revoking decrypt access prematurely breaks business recovery.
 
-**Câu 6.** KMS đang outage, listener không lấy được khóa. Có nên coi mọi exception là bad tag và reject không requeue?
+**Question 6.** KMS is experiencing an outage and the listener cannot fetch a key. Should every exception be treated as a bad tag and rejected without requeue?
 
-**Đáp án:** Không. Cần phân biệt **sai tính toàn vẹn hoặc không có quyền** với **sự cố KMS tạm thời**, rồi áp dụng retry/backoff, DLQ/quarantine và cảnh báo tương ứng.
+**Answer:** No. Distinguish **integrity/authorization failures** from **transient KMS outages**, then apply appropriate retry/backoff, DLQ/quarantine, and alerting.
 
-**Câu 7.** Có thể dùng cùng AES key cho nhiều producer không?
+**Question 7.** Can the same AES key be shared across multiple producers?
 
-**Đáp án:** Có thể về mặt kỹ thuật nếu quản lý nonce và quyền rất chặt, nhưng tất cả bên sở hữu khóa có thể tạo ciphertext hợp lệ, nên không xác thực được producer cụ thể. Với yêu cầu phân tách quyền hoặc truy nguyên nguồn, nên có khóa riêng theo domain/producer hoặc chữ ký nguồn phù hợp.
+**Answer:** Technically yes if nonces and access are tightly managed, yet every key holder can produce valid ciphertext, so individual producers cannot be distinguished. When source isolation or attribution is required, use per-domain/producer keys or proper origin signatures.
 
-## 14. Checklist trước khi đưa lên production
+## 14. Pre-Production Checklist
 
-- [ ] Có **threat model** chỉ rõ broker/operator có được đọc plaintext hay không, dữ liệu được bảo vệ từ đâu đến đâu.
-- [ ] Không đưa PII/secret vào routing key, headers, logs, tracing hoặc metric tags.
-- [ ] Dùng **AES-GCM hoặc AEAD chuẩn**, khóa sinh ngẫu nhiên, authentication tag đủ mạnh và AAD canonical.
-- [ ] Nonce được sinh mới với mỗi phép encrypt, có **usage limits và rotation** theo key.
-- [ ] Dùng **KMS/HSM hoặc hệ quản lý secret phù hợp**, kiểm soát quyền decrypt theo tenant/service và audit.
-- [ ] Version envelope, thuật toán, key ID và metadata được **xác thực bằng AAD**.
-- [ ] Chặn input quá lớn, thuật toán không hỗ trợ, Base64 lỗi và schema không hợp lệ; không fallback sang plaintext.
-- [ ] Lỗi tampering, thiếu quyền, thiếu key và KMS outage được **phân loại riêng**.
-- [ ] RabbitMQ dùng TLS, xác thực server, user/vhost permissions tối thiểu và phân vùng môi trường.
-- [ ] Producer có cơ chế **publisher confirm/return** và lưu công việc cần phát vào outbox nếu không thể mất.
-- [ ] Consumer **idempotent**, có retry giới hạn và DLQ/quarantine không làm lộ plaintext.
-- [ ] Key cũ vẫn decrypt được dữ liệu cũ cho đến khi hết queue/DLQ/backup/retention hợp lệ.
-- [ ] Có bài test sửa ciphertext/AAD, replay, broker crash, KMS outage và key rotation.
-- [ ] Alert và runbook đủ để ứng phó tampering, key compromise và lỗi vận hành.
+- [ ] A **threat model** explicitly states whether brokers/operators may read plaintext and defines end-to-end boundaries.
+- [ ] No PII or secrets in routing keys, headers, logs, traces, or metric tags.
+- [ ] Uses **AES-GCM or standard AEAD**, randomly generated keys, strong authentication tags, and canonical AAD.
+- [ ] Fresh nonce per encryption with per-key **usage limits and rotation**.
+- [ ] Uses **KMS/HSM or an appropriate secret manager**, with per-tenant/service decrypt ACLs and auditing.
+- [ ] Envelope version, algorithm, key ID, and metadata are **authenticated by AAD**.
+- [ ] Oversized inputs, unsupported algorithms, malformed Base64, and invalid schemas are blocked; zero fallback to plaintext.
+- [ ] Tampering, missing permissions, missing keys, and KMS outages are **classified separately**.
+- [ ] RabbitMQ enforces TLS, server verification, least-privilege user/vhost permissions, and environment isolation.
+- [ ] Producer uses **publisher confirms/returns** and persists outgoing work in an outbox if events cannot be lost.
+- [ ] Consumer is **idempotent**, with bounded retries and a DLQ/quarantine that never leaks plaintext.
+- [ ] Old keys remain able to decrypt legacy data across valid queues, DLQs, backups, and retention windows.
+- [ ] Automated tests cover tampered ciphertext/AAD, replay, broker crashes, KMS outages, and key rotation.
+- [ ] Alerts and runbooks cover tampering, key compromise, and operational failures.
 
-## 15. Tổng kết
+## 15. Summary
 
-Khi Spring AMQP vận chuyển dữ liệu nghiệp vụ nhạy cảm, **TLS bảo vệ kết nối nhưng không làm RabbitMQ “mù” với body**. Nếu yêu cầu bảo vệ đầu cuối khỏi broker hoặc các hệ thống trung gian, producer cần **mã hóa payload trước khi publish** và consumer chỉ giải mã sau khi nhận bằng khóa được cấp quyền. Cách tiếp cận phù hợp là **AEAD (AES-GCM)** với nonce không lặp, AAD xác thực metadata, envelope có version/key ID và **KMS/HSM** quản lý vòng đời khóa.
+When Spring AMQP transports sensitive business data, **TLS protects the connection yet does not blind RabbitMQ to the message body**. When end-to-end protection against the broker or intermediaries is required, producers must **encrypt payloads before publishing** and consumers decrypt only after receiving using authorized keys. The right pattern is **AEAD (AES-GCM)** with non-repeating nonces, AAD authenticating metadata, versioned/key-tagged envelopes, and **KMS/HSM** key lifecycle governance.
 
-Song song, vẫn cần exchange–queue–binding và bảo mật RabbitMQ, **publisher confirms/returns, ACK, retry, DLQ, idempotency, outbox và quan sát** để đạt độ tin cậy. **Mã hóa giải quyết bí mật và toàn vẹn dữ liệu; nó không tự giải quyết routing, replay, exactly-once, authentication hay trạng thái nghiệp vụ cuối cùng.**
+In parallel, exchange–queue–binding topology, RabbitMQ security, **publisher confirms/returns, ACKs, retries, DLQs, idempotency, outboxes, and observability** remain necessary for reliability. **Encryption provides confidentiality and integrity; it does not by itself solve routing, replay, exactly-once delivery, authentication, or final business state.**
 
-### Tài liệu tham khảo chính thức
+### Official References
 
-- [OWASP Cryptographic Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cryptographic_Storage_Cheat_Sheet.html) — threat model, AEAD, lựa chọn thuật toán, quản lý khóa, envelope encryption.
-- [OWASP Key Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Key_Management_Cheat_Sheet.html) — nonce uniqueness, vòng đời và usage limits, rotation/rewrap.
+- [OWASP Cryptographic Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cryptographic_Storage_Cheat_Sheet.html) — threat model, AEAD, algorithm choices, key management, envelope encryption.
+- [OWASP Key Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Key_Management_Cheat_Sheet.html) — nonce uniqueness, lifecycle and usage limits, rotation/rewrapping.
 - [Oracle Java Cryptography Architecture (JCA) Reference Guide](https://docs.oracle.com/en/java/javase/26/security/java-cryptography-architecture-jca-reference-guide.html) — `AES/GCM/NoPadding`, `GCMParameterSpec`, `updateAAD`.
-- [Oracle Cipher API](https://docs.oracle.com/en/java/javase/22/docs/api/java.base/javax/crypto/Cipher.html) — AEAD tag và yêu cầu nonce/IV duy nhất.
-- [RabbitMQ TLS Support](https://www.rabbitmq.com/docs/ssl) — TLS, xác minh chứng chỉ, mTLS và bảo mật kết nối.
-- [RabbitMQ Access Control](https://www.rabbitmq.com/docs/access-control) — user, vhost, configure/write/read permissions.
-- [Spring AMQP RabbitTemplate](https://docs.spring.io/spring-amqp/reference/amqp/template.html) — `send`, message, confirms/returns và publishing.
-- [Spring AMQP Asynchronous Consumer](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-consumer.html) — `@RabbitListener`, listener container, ACK/error handling.
+- [Oracle Cipher API](https://docs.oracle.com/en/java/javase/22/docs/api/java.base/javax/crypto/Cipher.html) — AEAD tags and unique nonce/IV requirements.
+- [RabbitMQ TLS Support](https://www.rabbitmq.com/docs/ssl) — TLS, certificate verification, mTLS, and connection security.
+- [RabbitMQ Access Control](https://www.rabbitmq.com/docs/access-control) — users, vhosts, and `configure`/`write`/`read` permissions.
+- [Spring AMQP RabbitTemplate](https://docs.spring.io/spring-amqp/reference/amqp/template.html) — `send`, messages, confirms/returns, and publishing.
+- [Spring AMQP Asynchronous Consumer](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-consumer.html) — `@RabbitListener`, listener containers, ACK/error handling.

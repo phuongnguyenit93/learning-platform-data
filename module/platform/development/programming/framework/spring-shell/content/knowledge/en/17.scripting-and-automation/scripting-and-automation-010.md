@@ -1,53 +1,53 @@
-# Đầu ra JSON hoặc CSV do ứng dụng thiết kế cho máy đọc
+# Application-Designed JSON or CSV Output for Machine Consumption
 
-Một command thường hiển thị bảng hoặc câu mô tả để người vận hành đọc. Khi kết quả được chuyển vào script, pipeline hoặc một chương trình khác, đầu ra cần có cấu trúc ổn định để máy có thể phân tích mà không phải đoán nội dung.
+A command often displays a table or descriptive sentences for human operators to read. When results are passed into a script, pipeline, or another program, output needs a stable structure so machines can parse it without guessing.
 
-Spring Shell không tự biến mọi object trả về thành JSON hoặc CSV. Result handler mặc định xử lý object bằng cách gọi **toString()**. Vì vậy, ứng dụng phải chủ động chọn định dạng, định nghĩa schema, serialize dữ liệu và ghi đúng nội dung ra output. Spring Shell cung cấp **CommandContext.outputWriter()** để command ghi vào luồng output do shell quản lý.
+Spring Shell does not automatically turn every returned object into JSON or CSV. The default result handler processes objects by calling **toString()**. Therefore, the application must actively choose a format, define a schema, serialize the data, and write the exact content to output. Spring Shell provides **CommandContext.outputWriter()** so commands can write to the shell-managed output stream.
 
-Bài này dùng Spring Shell 4.x kết hợp Spring Boot 4 và Jackson 3 cho JSON. CSV được minh họa theo các quy tắc phổ biến của RFC 4180. Hai định dạng là hợp đồng dữ liệu do ứng dụng công bố; consumer phải dựa vào hợp đồng đó để đọc kết quả.
+This lesson uses Spring Shell 4.x combined with Spring Boot 4 and Jackson 3 for JSON. CSV is illustrated using the common rules of RFC 4180. Both formats represent data contracts published by the application; consumers must rely on that contract to read results.
 
-## 1. Đầu ra cho người đọc và đầu ra cho máy đọc
+## 1. Human-Readable Output vs. Machine-Readable Output
 
-Đầu ra cho người đọc ưu tiên dễ quan sát: bảng căn cột, màu sắc, lời giải thích và thông báo tiến độ. Đầu ra cho máy đọc ưu tiên cú pháp có thể phân tích, tên trường ổn định, kiểu dữ liệu nhất quán và không có nội dung trang trí xen vào.
+Human-readable output prioritizes visual clarity: aligned columns, colors, explanations, and progress messages. Machine-readable output prioritizes parseable syntax, stable field names, consistent data types, and no decorative text mixed in.
 
-| Đầu ra | Ví dụ | Đặc điểm |
+| Output | Example | Characteristics |
 |---|---|---|
-| Văn bản cho người đọc | Đã xuất 12 đơn hàng thành công. | Dễ hiểu nhưng không phải schema dữ liệu |
-| Bảng terminal | Bảng có đường viền và căn cột | Phù hợp quan sát; định dạng có thể đổi theo độ rộng terminal |
-| JSON | Mảng object có key và value | Biểu diễn dữ liệu lồng nhau, kiểu boolean, số, null và danh sách |
-| CSV | Header và các dòng có cùng số cột | Phù hợp dữ liệu dạng bảng, dễ đưa vào spreadsheet và công cụ xử lý dữ liệu |
+| Human-readable text | Exported 12 orders successfully. | Easy to read, but not a data schema |
+| Terminal table | Table with borders and aligned columns | Good for observation; formatting may change with terminal width |
+| JSON | Array of objects with keys and values | Represents nested data, booleans, numbers, null, and lists |
+| CSV | Header and rows with the same column count | Suits tabular data, easy to load into spreadsheets and data tools |
 
-Không nên để một command vừa in lời chào, vừa in bảng, rồi mới in JSON. Một consumer có thể nhận cả phần văn bản không thuộc định dạng và thất bại khi parse. Hãy dành một chế độ riêng cho dữ liệu máy đọc và giữ stdout chỉ chứa payload của định dạng đã chọn.
+Do not let a single command print a greeting, then a table, and then JSON. A consumer may receive the non-format text and fail to parse it. Dedicate a separate mode for machine-readable data and keep stdout containing only the payload of the selected format.
 
-## 2. Định nghĩa hợp đồng đầu ra trước khi serialize
+## 2. Defining the Output Contract Before Serializing
 
-JSON và CSV chỉ là cách mã hóa dữ liệu. Để hai hệ thống trao đổi ổn định, ứng dụng cần công bố những quyết định sau:
+JSON and CSV are just data encodings. For two systems to exchange data reliably, the application must publish these decisions:
 
-| Thành phần hợp đồng | Câu hỏi cần trả lời |
+| Contract element | Question to answer |
 |---|---|
-| Root structure | JSON là một object, một array hay envelope chứa metadata và data? |
-| Field name | Tên thuộc tính dùng camelCase, snake_case hay quy ước khác? |
-| Field order | Thứ tự có ý nghĩa không? Với CSV, thứ tự cột phải được cố định |
-| Data type | Số tiền là JSON number hay string? ID là string hay number? |
-| Date/time | Dùng ISO-8601, UTC hay offset cụ thể? |
-| Null | Field null được giữ, bỏ đi hay đổi thành giá trị mặc định? |
-| Empty result | Trả về [], object rỗng hay chỉ header CSV? |
-| Ordering | Các record được sắp xếp theo trường nào? |
-| Version | Thay đổi tên field hoặc kiểu dữ liệu có làm thay đổi schema version không? |
-| Encoding | Consumer đọc UTF-8 hay một charset khác? |
+| Root structure | Is the JSON an object, an array, or an envelope with metadata and data? |
+| Field names | Do property names use camelCase, snake_case, or another convention? |
+| Field order | Does order matter? For CSV, column order must be fixed |
+| Data types | Are monetary amounts JSON numbers or strings? Are IDs strings or numbers? |
+| Date/time | Use ISO-8601, UTC, or a specific offset? |
+| Nulls | Are null fields kept, omitted, or replaced with defaults? |
+| Empty result | Return [], an empty object, or only the CSV header? |
+| Ordering | Which fields are records sorted by? |
+| Version | Does changing field names or data types bump a schema version? |
+| Encoding | Does the consumer read UTF-8 or another charset? |
 
-Hợp đồng tốt giúp consumer không phải dựa vào thứ tự tình cờ của database, locale của máy chạy hoặc cách Java in object.
+A solid contract prevents consumers from relying on accidental database ordering, the host machine's locale, or Java's object printing.
 
-Ví dụ, một lệnh xuất đơn hàng có thể định nghĩa:
+For example, an order export command can define:
 
-- JSON root là một array; mỗi phần tử là một đơn hàng.
-- Field gồm **orderId**, **customerName**, **total** và **createdAt**.
-- **orderId** và **customerName** là chuỗi; **total** là số thập phân; **createdAt** là chuỗi ISO-8601 UTC.
-- Kết quả không có bản ghi là array rỗng **[]**.
-- Record được sắp xếp theo thời gian tạo tăng dần, sau đó theo mã đơn hàng.
-- CSV dùng cùng tập field và cùng thứ tự cột; hàng đầu là header.
+- The JSON root is an array; each element is one order.
+- Fields include **orderId**, **customerName**, **total**, and **createdAt**.
+- **orderId** and **customerName** are strings; **total** is a decimal number; **createdAt** is an ISO-8601 UTC string.
+- An empty result set is an empty array **[]**.
+- Records are sorted ascending by creation timestamp, then by order ID.
+- CSV uses the same field set and the same column order; the first row is the header.
 
-Nếu cần metadata như thời điểm xuất, tổng số bản ghi hoặc schema version, JSON có thể dùng envelope:
+If metadata such as export timestamp, total record count, or schema version is needed, JSON can use an envelope:
 
 ~~~json
 {
@@ -56,7 +56,7 @@ Nếu cần metadata như thời điểm xuất, tổng số bản ghi hoặc sc
   "data": [
     {
       "orderId": "OD-1001",
-      "customerName": "An Bình",
+      "customerName": "An Binh",
       "total": 125000.50,
       "createdAt": "2026-11-26T08:15:00Z"
     }
@@ -64,15 +64,15 @@ Nếu cần metadata như thời điểm xuất, tổng số bản ghi hoặc sc
 }
 ~~~
 
-Không thay đổi root từ array sang object chỉ vì muốn thêm một field mà không version hóa hợp đồng. Consumer đang mong đợi array sẽ không còn đọc được payload mới.
+Never change the root from an array to an object just to add a field without versioning the contract. Consumers expecting an array will fail to read the new payload.
 
-## 3. Dùng Jackson 3 để tạo JSON
+## 3. Using Jackson 3 to Generate JSON
 
-Spring Boot 4 ưu tiên Jackson 3. Khi Jackson 3 có trên classpath, auto-configuration cung cấp bean **JsonMapper** để serialize và deserialize dữ liệu. Trong ứng dụng Spring Boot 4, package của Jackson 3 bắt đầu bằng **tools.jackson**.
+Spring Boot 4 favors Jackson 3. When Jackson 3 is on the classpath, auto-configuration provides a **JsonMapper** bean for serializing and deserializing data. In Spring Boot 4 applications, Jackson 3 packages start with **tools.jackson**.
 
-Ví dụ trong bài dùng Spring Boot 4 và Jackson 3. Ứng dụng Spring Boot 3 dùng Jackson 2 có package khác; không trộn **JsonMapper** của Jackson 3 với **ObjectMapper** của Jackson 2 trong cùng một đoạn code.
+The examples in this lesson use Spring Boot 4 and Jackson 3. Spring Boot 3 applications use Jackson 2 with a different package; do not mix Jackson 3's **JsonMapper** with Jackson 2's **ObjectMapper** in the same code.
 
-Nếu dự án chưa có JSON starter, thêm dependency được Spring Boot quản lý phiên bản:
+If the project does not yet include the JSON starter, add the dependency managed by Spring Boot:
 
 ~~~gradle
 dependencies {
@@ -80,7 +80,7 @@ dependencies {
 }
 ~~~
 
-Tạo DTO chỉ chứa những field được công bố cho consumer:
+Create a DTO containing only the fields published to consumers:
 
 ~~~java
 import java.math.BigDecimal;
@@ -94,9 +94,9 @@ public record OrderExportRow(
 }
 ~~~
 
-DTO xuất dữ liệu giúp tách schema công khai khỏi entity persistence. Nếu entity có thêm password hash, thông tin nội bộ hoặc quan hệ lazy-loaded, các field đó sẽ không tự động lọt vào payload.
+An export DTO decouples the public schema from persistence entities. If the entity later gains a password hash, internal metadata, or lazy-loaded associations, those fields will not leak into the payload automatically.
 
-Ví dụ command serialize danh sách DTO:
+Example command serializing a list of DTOs:
 
 ~~~java
 import java.io.PrintWriter;
@@ -130,7 +130,7 @@ class OrderExportCommands {
 
     @Command(
             name = "orders-export",
-            description = "Xuất đơn hàng dưới dạng JSON hoặc CSV."
+            description = "Export orders as JSON or CSV."
     )
     public void export(
             @Option(longName = "from", required = true) LocalDate from,
@@ -140,7 +140,7 @@ class OrderExportCommands {
         String normalizedFormat = format.toLowerCase(Locale.ROOT);
         if (!FORMATS.contains(normalizedFormat)) {
             throw new IllegalArgumentException(
-                    "Format chỉ nhận json hoặc csv."
+                    "Format only accepts json or csv."
             );
         }
 
@@ -159,53 +159,53 @@ class OrderExportCommands {
 }
 ~~~
 
-Bean **JsonMapper** được inject từ Spring Boot. Command chỉ serialize DTO và ghi kết quả qua **outputWriter()**. Nó không ghi thêm lời giải thích hoặc bảng terminal vào cùng luồng.
+The **JsonMapper** bean is injected by Spring Boot. The command only serializes the DTOs and writes the result via **outputWriter()**. It does not print explanatory text or terminal tables to the same stream.
 
-Với dữ liệu mẫu, JSON có dạng:
+With sample data, the JSON looks like:
 
 ~~~json
 [
   {
     "orderId": "OD-1001",
-    "customerName": "An, Bình",
+    "customerName": "An, Binh",
     "total": 125000.50,
     "createdAt": "2026-11-26T08:15:00Z"
   },
   {
     "orderId": "OD-1002",
-    "customerName": "Trần Minh",
+    "customerName": "Tran Minh",
     "total": 99000.00,
     "createdAt": "2026-11-26T08:20:00Z"
   }
 ]
 ~~~
 
-JSON serializer tự xử lý dấu nháy, ký tự xuống dòng, Unicode và các ký tự đặc biệt trong string. Không ghép JSON bằng nối chuỗi thủ công; một dấu nháy hoặc dấu gạch chéo chưa escape có thể làm payload không hợp lệ.
+The JSON serializer automatically handles quotes, newlines, Unicode, and special characters in strings. Never build JSON via manual string concatenation; a single unescaped quote or backslash can produce an invalid payload.
 
-### 3.1. Những quyết định cần giữ ổn định trong JSON
+### 3.1. Decisions to Keep Stable in JSON
 
-- **Tên field:** giữ nguyên tên qua các lần phát hành; nếu cần đổi tên, cân nhắc version schema hoặc cung cấp giai đoạn tương thích.
-- **Kiểu dữ liệu:** không lúc trả **total** là number, lúc lại trả string. Với số tiền lớn, consumer JavaScript có thể mất độ chính xác khi dùng kiểu Number; cân nhắc biểu diễn dưới dạng chuỗi thập phân hoặc số nguyên theo đơn vị nhỏ nhất và ghi rõ hợp đồng.
-- **Ngày giờ:** dùng ISO-8601 có offset hoặc UTC. Không phát ra ngày giờ local mà thiếu thông tin múi giờ nếu consumer cần xác định một thời điểm tuyệt đối.
-- **Null và field vắng mặt:** **null** và không có key là hai trạng thái khác nhau. Chọn một quy tắc và kiểm thử cấu hình Jackson để không vô tình bỏ field.
-- **Danh sách rỗng:** trả **[]** để giữ root structure nhất quán; không trả **null** chỉ vì không có record.
-- **Thứ tự:** JSON object không nên được dùng như một giao kèo dựa vào thứ tự key. Nếu thứ tự record quan trọng, sắp xếp rõ ràng trong service.
+- **Field names:** keep names unchanged across releases; if renaming is necessary, consider schema versioning or a compatibility transition period.
+- **Data types:** do not return **total** as a number in some cases and a string in others. For large monetary amounts, JavaScript consumers can lose precision with the Number type; consider representing values as decimal strings or integers in minor units and document the contract clearly.
+- **Dates and times:** use ISO-8601 with an offset or UTC. Never emit local date-times without timezone info if consumers must identify an exact instant.
+- **Nulls and missing fields:** **null** and an omitted key are two distinct states. Pick one rule and test Jackson's configuration so fields are not dropped accidentally.
+- **Empty lists:** return **[]** to preserve a consistent root structure; never return **null** just because there are no records.
+- **Ordering:** JSON objects must not be treated as a contract based on key order. When record order matters, sort explicitly in the service.
 
-Nếu cần thêm số lượng record hoặc schema version, dùng envelope có cấu trúc cố định thay vì thêm dòng chú thích trước/sau JSON.
+If you need to include record counts or a schema version, use a structured envelope instead of adding comment lines before or after the JSON.
 
-## 4. Tạo CSV theo quy tắc rõ ràng
+## 4. Generating CSV with Explicit Rules
 
-CSV là định dạng bảng, mỗi record có cùng số field. Theo RFC 4180, dấu phẩy phân tách field; record được ngăn bằng CRLF; field chứa dấu phẩy, dấu nháy kép hoặc xuống dòng cần được đặt trong dấu nháy kép; một dấu nháy kép bên trong field được biểu diễn bằng hai dấu nháy kép.
+CSV is a tabular format where every record has the same number of fields. Per RFC 4180, commas separate fields; records are separated by CRLF; fields containing commas, double quotes, or line breaks must be enclosed in double quotes; and a double quote inside a field is represented as two double quotes.
 
-Một ví dụ CSV:
+A CSV example:
 
 ~~~csv
 order_id,customer_name,total,created_at
-OD-1001,"An, Bình",125000.50,2026-11-26T08:15:00Z
-OD-1002,"Trần Minh",99000.00,2026-11-26T08:20:00Z
+OD-1001,"An, Binh",125000.50,2026-11-26T08:15:00Z
+OD-1002,"Tran Minh",99000.00,2026-11-26T08:20:00Z
 ~~~
 
-Ví dụ writer đơn giản cho schema đơn hàng:
+Example simple writer for the order schema:
 
 ~~~java
 import java.util.List;
@@ -242,138 +242,138 @@ final class OrderCsvWriter {
 }
 ~~~
 
-Writer đặt mọi field văn bản trong dấu nháy kép và nhân đôi dấu nháy kép bên trong. Cột số tiền được ghi bằng **BigDecimal.toPlainString()** để tránh ký hiệu khoa học và không phụ thuộc locale. Dòng kết thúc dùng CRLF theo quy ước RFC 4180.
+The writer encloses every text field in double quotes and doubles any internal double quotes. The amount column is written using **BigDecimal.toPlainString()** to avoid scientific notation and locale dependencies. Line endings use CRLF per RFC 4180.
 
-Với dữ liệu:
+With input data:
 
 ~~~text
 orderId = OD-1003
-customerName = Công ty "Sao Mai", chi nhánh 2
+customerName = Company "Morning Star", branch 2
 total = 125000.50
 createdAt = 2026-11-26T08:25:00Z
 ~~~
 
-Field tên khách hàng được ghi:
+The customer name field is written as:
 
 ~~~csv
-"Công ty ""Sao Mai"", chi nhánh 2"
+"Company ""Morning Star"", branch 2"
 ~~~
 
-Các dấu phẩy và dấu nháy được giữ trong cùng một field. Không dùng **split(",")** để đọc CSV vì dấu phẩy có thể xuất hiện bên trong field đã được trích dẫn.
+Commas and quotes remain inside the same field. Never use **split(",")** to parse CSV because commas can appear inside quoted fields.
 
-### 4.1. Null và chuỗi rỗng trong CSV
+### 4.1. Null and Empty Strings in CSV
 
-CSV không có một biểu diễn null thống nhất được mọi consumer hiểu giống nhau. Ví dụ writer ở trên ghi giá trị null thành field rỗng. Consumer sẽ không phân biệt chắc chắn null với chuỗi rỗng sau khi parse.
+CSV has no universal null representation understood identically by all consumers. The writer above writes null values as empty fields. Consumers will not reliably distinguish null from an empty string after parsing.
 
-Nếu cần giữ hai trạng thái khác nhau, hãy định nghĩa null token riêng trong hợp đồng và quy định cách escape token đó, hoặc thêm field chỉ báo trạng thái. Khi cần biểu diễn null tự nhiên và dữ liệu lồng nhau, JSON thường phù hợp hơn CSV.
+If you need to preserve both states distinctly, define a dedicated null token in the contract and specify how that token is escaped, or add a status indicator field. When natural null representation and nested data are needed, JSON is usually a better fit than CSV.
 
-### 4.2. Header và thứ tự cột là một phần của hợp đồng
+### 4.2. Header and Column Order Are Part of the Contract
 
-CSV không mang tên field trong từng record. Nếu header là:
-
-~~~csv
-order_id,customer_name,total,created_at
-~~~
-
-thì mọi dòng dữ liệu phải giữ đúng thứ tự bốn cột này. Không thay thứ tự dựa trên reflection của entity hoặc thứ tự cột tình cờ từ câu truy vấn. Consumer thường ánh xạ theo vị trí cột hoặc tên header.
-
-Khi không có dữ liệu, vẫn nên xuất header:
+CSV does not carry field names in each record. If the header is:
 
 ~~~csv
 order_id,customer_name,total,created_at
 ~~~
 
-Điều này cho phép consumer nhận biết schema ngay cả khi kết quả rỗng.
+then every data row must preserve that exact four-column order. Never alter order based on entity reflection or accidental column ordering from a query. Consumers normally map by column position or header name.
 
-## 5. Chọn JSON hay CSV
+When there is no data, still emit the header:
 
-| Nhu cầu | JSON | CSV |
+~~~csv
+order_id,customer_name,total,created_at
+~~~
+
+This lets consumers verify the schema even when the result is empty.
+
+## 5. Choosing JSON vs. CSV
+
+| Requirement | JSON | CSV |
 |---|---|---|
-| Dữ liệu lồng nhau | Phù hợp | Không tự nhiên |
-| Danh sách record cùng schema | Phù hợp | Rất phù hợp |
-| Giữ kiểu boolean, number, null | Có cấu trúc rõ | Consumer cần biết schema ngoài |
-| Mở bằng spreadsheet | Có thể cần bước nhập/chuyển đổi | Phù hợp hơn |
-| Truyền qua API hoặc công cụ JSON | Phù hợp | Cần parser CSV riêng |
-| Dữ liệu có nhiều field tùy chọn | Linh hoạt | Cần quy tắc cột cố định |
+| Nested data | Well suited | Unnatural |
+| List of records sharing a schema | Well suited | Very well suited |
+| Preserving boolean, number, null types | Explicit structure | Consumer needs external schema knowledge |
+| Opening in a spreadsheet | May require an import/conversion step | Better suited |
+| Passing through APIs or JSON tools | Well suited | Requires a dedicated CSV parser |
+| Data with many optional fields | Flexible | Needs fixed column rules |
 
-Không chọn CSV chỉ vì file nhỏ hơn hoặc nhìn dễ hơn. Nếu record có danh sách con, object lồng nhau hoặc nhiều kiểu dữ liệu phức tạp, JSON thường dễ giữ nguyên cấu trúc. CSV phù hợp khi dữ liệu có dạng bảng phẳng và người nhận cần các cột ổn định.
+Do not choose CSV merely because the file is smaller or looks simpler. If records contain child lists, nested objects, or varied complex types, JSON preserves structure cleanly. CSV fits flat tabular data where recipients expect stable columns.
 
-## 6. Gọi command từ script và pipeline
+## 6. Invoking Commands from Scripts and Pipelines
 
-Sau khi command hỗ trợ format rõ ràng, script có thể chọn định dạng:
+Once a command supports explicit formats, scripts can pick the format:
 
 ~~~text
 ./my-shell orders-export --from=2026-01-01 --format=json
 ./my-shell orders-export --from=2026-01-01 --format=csv
 ~~~
 
-Có thể chuyển stdout vào file:
+Stdout can be redirected to a file:
 
 ~~~text
 ./my-shell orders-export --from=2026-01-01 --format=json > orders.json
 ./my-shell orders-export --from=2026-01-01 --format=csv > orders.csv
 ~~~
 
-Hoặc đưa JSON cho công cụ tiếp theo:
+Or piped as JSON to downstream tools:
 
 ~~~text
 ./my-shell orders-export --from=2026-01-01 --format=json | jq '.[].orderId'
 ~~~
 
-Đầu ra phải giữ stdout sạch. Không in banner khởi động, progress bar, màu ANSI, lời nhắc xác nhận hoặc thông báo "Đã xuất thành công" vào cùng luồng. Những thông tin chẩn đoán cần thiết nên được gửi qua logger hoặc stderr theo cấu hình triển khai.
+Output must keep stdout clean. Do not print startup banners, progress bars, ANSI colors, confirmation prompts, or "Export succeeded" messages to the same stream. Necessary diagnostics should go through a logger or stderr according to deployment configuration.
 
-Spring Shell khuyến nghị dùng **CommandContext.outputWriter()** thay cho **System.out** để ghi output của command. Hãy kiểm tra cả output thực tế của tiến trình khi chạy non-interactive và khi redirect; mục tiêu là file nhận được chỉ chứa JSON hoặc CSV hợp lệ.
+Spring Shell recommends using **CommandContext.outputWriter()** instead of **System.out** for writing command output. Verify the actual process output when running non-interactively and when redirecting; the goal is that the resulting file contains only valid JSON or CSV.
 
-Lỗi không nên được nối vào cuối JSON/CSV. Khi command thất bại, hãy để exception handling và exit status báo lỗi. Nếu pipeline cần stdout chỉ chứa payload, cấu hình launcher/result handling để diagnostic đi qua stderr riêng; không giả định mọi terminal hoặc runner tự tách hai luồng. Luôn kiểm tra stdout và stderr thực tế khi chạy non-interactive.
+Errors must not be appended to the end of JSON/CSV. When a command fails, let exception handling and exit status report the failure. If a pipeline needs stdout to contain only the payload, configure launcher/result handling so diagnostics go separately to stderr; do not assume every terminal or runner separates the two streams automatically. Always verify actual stdout and stderr in non-interactive runs.
 
-Encoding của stdout phụ thuộc cấu hình runtime và môi trường terminal. Nếu consumer yêu cầu UTF-8, hãy cấu hình launcher/môi trường chạy nhất quán và kiểm tra file sau khi redirect. Khi command tự ghi file, chỉ định charset rõ ràng bằng **StandardCharsets.UTF_8** thay vì dựa vào charset mặc định của máy.
+Stdout encoding depends on runtime configuration and the terminal environment. If consumers require UTF-8, configure the launcher/runtime consistently and inspect redirected files. When a command writes files directly, explicitly specify **StandardCharsets.UTF_8** instead of relying on the machine's default charset.
 
-## 7. CSV dùng cho spreadsheet có rủi ro riêng
+## 7. CSV Used in Spreadsheets Has Specific Risks
 
-Một CSV có thể được mở bằng Excel hoặc LibreOffice. Nếu field bắt đầu bằng ký tự như **=**, **+**, **-** hoặc **@**, một số spreadsheet có thể diễn giải nó như công thức thay vì văn bản. Đây là rủi ro thường được gọi là **CSV injection** hoặc **formula injection**.
+A CSV may be opened in Excel or LibreOffice. If a field starts with characters such as **=**, **+**, **-**, or **@**, some spreadsheets may interpret it as a formula rather than plain text. This risk is commonly known as **CSV injection** or **formula injection**.
 
-Quy tắc quote của RFC 4180 chỉ bảo vệ cấu trúc field. Việc đặt giá trị trong dấu nháy kép không đảm bảo spreadsheet sẽ coi nó là text; spreadsheet có thể bỏ dấu nháy khi đọc field.
+RFC 4180 quoting rules only protect field structure. Wrapping a value in double quotes does not guarantee a spreadsheet will treat it as text; spreadsheets may strip the quotes when reading the field.
 
-Vì vậy, hãy phân biệt:
+Therefore, distinguish the two cases:
 
-- **CSV cho máy đọc:** ưu tiên bảo toàn nguyên giá trị và tuân thủ schema. Không tự thêm dấu nháy đơn hoặc tab vào dữ liệu vì điều đó làm thay đổi giá trị mà consumer nhận được.
-- **CSV dành cho spreadsheet:** cần một chính sách riêng để trung hòa công thức, được kiểm thử với spreadsheet và quy trình thực tế. Một số biện pháp làm thay đổi dữ liệu hoặc không còn an toàn sau khi người dùng lưu rồi mở lại file.
+- **CSV for machine consumption:** prioritize preserving exact values and adhering to the schema. Do not inject leading single quotes or tabs into data because that alters the values consumers receive.
+- **CSV for spreadsheets:** requires a separate policy for neutralizing formulas, tested against real spreadsheets and workflows. Some mitigations alter data or lose protection once a user saves and reopens the file.
 
-Nếu cùng dữ liệu phục vụ cả pipeline và spreadsheet, hãy tạo hai chế độ export có hợp đồng riêng hoặc cân nhắc định dạng XLSX với kiểu cell được đặt tường minh. Không áp dụng một phép sửa chuỗi cho tất cả consumer.
+If the same data serves both pipelines and spreadsheets, create two export modes with separate contracts or consider XLSX format with explicit cell types. Never apply a single string rewrite across all consumers.
 
-## 8. Output lớn và hiệu năng
+## 8. Large Outputs and Performance
 
-Ví dụ trước dùng List và StringBuilder nên giữ toàn bộ dữ liệu trong bộ nhớ. Cách này dễ hiểu và phù hợp với tập dữ liệu nhỏ hoặc vừa. Khi export hàng triệu record, bộ nhớ có thể tăng mạnh vì ứng dụng giữ đồng thời danh sách DTO và chuỗi output.
+The earlier example uses a List and StringBuilder, keeping all data in memory. That approach is easy to follow and works for small or medium datasets. When exporting millions of records, memory usage can spike sharply because the application holds both the DTO list and the full output string simultaneously.
 
-Với tập dữ liệu lớn:
+For large datasets:
 
-1. Truy vấn theo page hoặc cursor có thứ tự xác định.
-2. Ghi header CSV một lần, sau đó ghi từng record và flush theo lô phù hợp.
-3. Với JSON, dùng Jackson streaming generator để mở array, ghi từng object, rồi đóng array.
-4. Không gọi **toString()** trên toàn bộ entity hoặc serialize một graph lớn ngoài ý muốn.
-5. Đóng resource của database đúng vòng đời; không giữ cursor sau khi command kết thúc.
-6. Nếu ghi file trực tiếp, chọn charset UTF-8 và quản lý file bằng try-with-resources.
+1. Query using deterministic paging or a cursor.
+2. Write the CSV header once, then write each record and flush in appropriate batches.
+3. For JSON, use a Jackson streaming generator to open the array, write each object, and close the array.
+4. Do not call **toString()** on entire entities or unintentionally serialize large object graphs.
+5. Close database resources properly; never leave cursors open after the command finishes.
+6. When writing files directly, specify UTF-8 and manage files with try-with-resources.
 
-Khi streaming JSON, cần đảm bảo mọi nhánh lỗi vẫn đóng generator và output có cấu trúc rõ. Nếu tác vụ thất bại giữa chừng, consumer không được nhầm file JSON bị cắt cụt là kết quả hoàn chỉnh. Với export quan trọng, có thể ghi vào file tạm, hoàn tất và xác minh trước khi đổi tên thành file cuối.
+When streaming JSON, ensure every error path still closes resources properly and output remains unambiguous. If an export fails midway, consumers must not mistake a truncated JSON file for a complete result. For critical exports, write to a temporary file, complete and verify it, and then rename it to the final path.
 
-## 9. Kiểm thử hợp đồng JSON và CSV
+## 9. Testing JSON and CSV Contracts
 
-Kiểm thử command cần xác nhận nội dung, không chỉ xác nhận command chạy thành công.
+Command tests must verify content, not only that the command ran without throwing.
 
-| Ca kiểm thử | JSON | CSV |
+| Test case | JSON | CSV |
 |---|---|---|
-| Có nhiều record | Mỗi object có đủ key và đúng kiểu | Mỗi record có đúng số cột |
-| Không có record | Root là [] hoặc envelope rỗng theo hợp đồng | Chỉ có header |
-| Field null | Kiểm tra quy tắc giữ null hoặc bỏ key | Kiểm tra null token hoặc field rỗng đã công bố |
-| Unicode | Chuỗi được serialize và parse lại chính xác | UTF-8 và Unicode được giữ |
-| Dấu phẩy trong text | String vẫn là một value | Field vẫn là một cột |
-| Dấu nháy kép | JSON escape đúng | Dấu nháy được nhân đôi |
-| CR/LF trong text | Được escape trong JSON string | Field được quote và parser đọc thành một field |
-| Số thập phân | Không đổi kiểu hoặc mất độ chính xác ngoài hợp đồng | Dùng dấu chấm và không có phân cách hàng nghìn |
-| Ngày giờ | ISO-8601 và timezone rõ ràng | Cùng định dạng đã công bố |
-| Format không hỗ trợ | Báo lỗi và exit status khác thành công | Không ghi payload sai định dạng |
+| Multiple records | Every object has all keys and expected types | Every record has the exact column count |
+| No records | Root is [] or empty envelope per contract | Header only |
+| Null fields | Verify null-retention or key-omission rule | Verify documented null token or empty field |
+| Unicode | Strings serialize and parse back accurately | UTF-8 and Unicode are preserved |
+| Commas in text | String remains a single value | Field remains a single column |
+| Double quotes | Properly JSON-escaped | Double quotes are doubled |
+| CR/LF in text | Escaped inside JSON string | Field is quoted and parsed as a single field |
+| Decimals | No type changes or unexpected precision loss | Uses dot separator and no thousands grouping |
+| Date/time | Explicit ISO-8601 and timezone | Matches published format |
+| Unsupported format | Reports error and non-success exit status | Does not write malformed payload |
 
-Với JSON, có thể parse output bằng cùng thư viện hoặc một parser độc lập để xác minh cấu trúc:
+For JSON, parse the output using the same library or an independent parser to verify structure:
 
 ~~~java
 import tools.jackson.databind.JsonNode;
@@ -384,54 +384,54 @@ assertThat(root.get(0).get("orderId").stringValue())
         .isEqualTo("OD-1001");
 ~~~
 
-Với CSV, dùng một CSV parser trong test thay vì chỉ so sánh số dấu phẩy. Test cần có field chứa comma, quote và line break để phát hiện lỗi escaping.
+For CSV, use a real CSV parser in tests instead of merely counting commas. Tests should include fields with commas, quotes, and line breaks to catch escaping bugs.
 
-Ngoài unit test cho serializer, hãy chạy command qua **ShellTestClient** hoặc tiến trình non-interactive để kiểm tra output writer, result handler và exit status. Kiểm tra stdout riêng với stderr; xác nhận stdout không có banner, log, prompt hoặc ANSI escape sequence.
+In addition to unit tests for serializers, run the command via **ShellTestClient** or a non-interactive process to verify the output writer, result handler, and exit status. Inspect stdout separately from stderr; verify stdout has no banners, logs, prompts, or ANSI escape sequences.
 
-Nếu CSV được mở trong spreadsheet, thêm kiểm thử formula injection với các giá trị do người dùng kiểm soát. Xác minh file sau khi export trong chính spreadsheet mà người dùng sẽ sử dụng; không suy luận an toàn chỉ từ việc field đã được quote.
+If CSV files will be opened in spreadsheets, add formula-injection tests with user-controlled values. Verify exported files in the actual spreadsheet application users will use; never infer safety solely because fields are quoted.
 
-## 10. Lỗi thường gặp
+## 10. Common Errors
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | How to resolve |
 |---|---|---|
-| JSON bắt đầu bằng tên class hoặc nội dung khó parse | Result handler mặc định gọi **toString()** trên object | Serialize bằng JsonMapper hoặc cung cấp ResultHandler có chủ đích |
-| JSON không parse được | Ghép chuỗi thủ công hoặc có lời nhắn trước payload | Dùng JSON mapper và giữ stdout chỉ có payload |
-| CSV lệch cột | Không quote field có comma hoặc quote | Dùng CSV writer tuân thủ quy tắc escaping |
-| Dòng CSV bị tách sai | Field chứa CR/LF nhưng không được quote | Quote field chứa line break |
-| Consumer đọc sai cột | Thứ tự header hoặc field thay đổi | Cố định schema và thứ tự cột |
-| Số tiền đổi giá trị | Dùng NumberFormat theo locale hoặc double cho tiền | Dùng BigDecimal và định dạng thập phân theo hợp đồng |
-| Ngày giờ lệch múi giờ | Xuất local time không có offset | Dùng ISO-8601 có timezone/UTC |
-| Không phân biệt null với chuỗi rỗng trong CSV | CSV không có null marker chung | Công bố null token hoặc dùng JSON |
-| Pipeline parse thất bại dù command thành công | Banner, log hoặc progress bị ghi vào stdout | Tách dữ liệu khỏi diagnostic |
-| CSV chạy công thức khi mở spreadsheet | Field không tin cậy bắt đầu bằng ký tự công thức | Thiết kế chế độ spreadsheet-safe riêng và kiểm thử |
-| Export lớn làm đầy heap | Giữ toàn bộ dữ liệu và output trong String/List | Dùng page/cursor và streaming writer |
+| JSON starts with a class name or hard-to-parse text | Default result handler calls **toString()** on the object | Serialize with JsonMapper or provide an explicit ResultHandler |
+| JSON fails to parse | Manual string concatenation or extra message before payload | Use a JSON mapper and keep stdout payload-only |
+| CSV columns shift | Fields containing commas or quotes are not quoted | Use a CSV writer obeying escaping rules |
+| CSV rows split improperly | Field contains CR/LF without quoting | Quote fields containing line breaks |
+| Consumers read the wrong columns | Header or field order changed | Fix the schema and column order |
+| Monetary amounts change value | Using locale-dependent NumberFormat or double for currency | Use BigDecimal and contract-defined decimal formatting |
+| Dates/times shift timezones | Emitting local time without an offset | Use ISO-8601 with timezone/UTC |
+| Cannot distinguish null from empty string in CSV | CSV has no universal null marker | Document a null token or use JSON |
+| Pipeline parsing fails even though command succeeded | Banners, logs, or progress written to stdout | Separate payload from diagnostics |
+| CSV executes formulas when opened in spreadsheet | Untrusted field starts with a formula character | Design and test a separate spreadsheet-safe mode |
+| Large exports exhaust heap | Holding all records and output in String/List | Use paging/cursors and streaming writers |
 
-## 11. Checklist thiết kế đầu ra máy đọc
+## 11. Checklist for Designing Machine-Readable Output
 
-Trước khi công bố command export, hãy xác nhận:
+Before publishing an export command, confirm:
 
-1. Có option format rõ ràng và chỉ chấp nhận các giá trị đã hỗ trợ.
-2. DTO export chỉ chứa field công khai cần thiết.
-3. JSON root, key, kiểu dữ liệu, null và date/time được định nghĩa.
-4. CSV có header, thứ tự cột, quoting, delimiter, line ending và null policy cố định.
-5. Decimal không phụ thuộc locale; ngày giờ có định dạng và timezone rõ.
-6. Record có thứ tự xác định; kết quả rỗng có cấu trúc ổn định.
-7. stdout chỉ chứa payload; diagnostic không trộn vào dữ liệu.
-8. Encoding được thống nhất, ưu tiên UTF-8.
-9. Consumer có thể parse output bằng parser chuẩn, không phải regex hoặc split đơn giản.
-10. CSV cho spreadsheet có chính sách formula injection riêng.
-11. Tập dữ liệu lớn có chiến lược paging hoặc streaming.
-12. Schema được version hóa khi có thay đổi không tương thích.
+1. An explicit format option exists and rejects unsupported values.
+2. Export DTOs contain only required public fields.
+3. JSON root, keys, data types, nulls, and date/time formats are defined.
+4. CSV has fixed headers, column order, quoting, delimiter, line endings, and null policy.
+5. Decimals are locale-independent; dates/times have explicit format and timezone.
+6. Records have deterministic ordering; empty results have a stable structure.
+7. Stdout carries only payload; diagnostics are never mixed into data.
+8. Encoding is standardized, preferably UTF-8.
+9. Consumers can parse output using standard parsers rather than regexes or naive splitting.
+10. CSV intended for spreadsheets has a dedicated formula-injection policy.
+11. Large datasets have a paging or streaming strategy.
+12. Schemas are versioned when incompatible changes occur.
 
-Một đầu ra máy đọc tốt là một giao kèo dữ liệu có thể kiểm thử và duy trì. Khi command giữ schema ổn định, serialize đúng chuẩn và tách payload khỏi thông báo vận hành, cùng một chức năng có thể phục vụ terminal, script và pipeline mà consumer không cần phụ thuộc vào cách trình bày của con người.
+Good machine-readable output is a testable, maintainable data contract. When commands keep schemas stable, serialize cleanly, and separate payloads from operational messages, the same capability can serve terminals, scripts, and pipelines without consumers depending on human-oriented formatting.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Shell — Writing Output](https://docs.spring.io/spring-shell/reference/commands/writing.html) — ghi output qua PrintWriter lấy từ CommandContext.
-- [Spring Shell API — DefaultResultHandler](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/result/DefaultResultHandler.html) — result handler mặc định gọi toString() cho object không có handler chuyên biệt.
-- [Spring Shell API — ResultHandlerService](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/ResultHandlerService.html) — cơ chế xử lý kết quả command và đăng ký handler.
-- [Spring Boot — JSON](https://docs.spring.io/spring-boot/reference/features/json.html) — Jackson 3 là thư viện mặc định được ưu tiên; Spring Boot cấu hình JsonMapper khi Jackson có trên classpath.
-- [Jackson 3 — ObjectMapper API](https://javadoc.io/doc/tools.jackson.core/jackson-databind/latest/tools.jackson.databind/tools/jackson/databind/ObjectMapper.html) — serialize object thành JSON string, byte array hoặc output stream.
-- [RFC 4180 — Common Format and MIME Type for CSV Files](https://www.rfc-editor.org/rfc/rfc4180.html) — header, record, CRLF, quoting và escaping trong CSV.
-- [OWASP — CSV Injection](https://owasp.org/www-community/attacks/CSV_Injection) — rủi ro formula injection khi CSV được mở bằng spreadsheet.
-- [OWASP Web Security Testing Guide — CSV Injection](https://owasp.org/www-project-web-security-testing-guide/latest/4-Web_Application_Security_Testing/07-Input_Validation_Testing/21-Testing_for_CSV_Injection) — kiểm thử field, dấu phân cách và giá trị công thức trong CSV export.
+- [Spring Shell — Writing Output](https://docs.spring.io/spring-shell/reference/commands/writing.html) — writing output via PrintWriter obtained from CommandContext.
+- [Spring Shell API — DefaultResultHandler](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/result/DefaultResultHandler.html) — default result handler invoking toString() on objects without a specialized handler.
+- [Spring Shell API — ResultHandlerService](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/ResultHandlerService.html) — command result handling and handler registration mechanism.
+- [Spring Boot — JSON](https://docs.spring.io/spring-boot/reference/features/json.html) — Jackson 3 as the preferred default library; Spring Boot auto-configures JsonMapper when Jackson is on the classpath.
+- [Jackson 3 — ObjectMapper API](https://javadoc.io/doc/tools.jackson.core/jackson-databind/latest/tools.jackson.databind/tools/jackson/databind/ObjectMapper.html) — serializing objects to JSON strings, byte arrays, or output streams.
+- [RFC 4180 — Common Format and MIME Type for CSV Files](https://www.rfc-editor.org/rfc/rfc4180.html) — headers, records, CRLF, quoting, and escaping in CSV.
+- [OWASP — CSV Injection](https://owasp.org/www-community/attacks/CSV_Injection) — formula injection risks when CSV is opened in spreadsheets.
+- [OWASP Web Security Testing Guide — CSV Injection](https://owasp.org/www-project-web-security-testing-guide/latest/4-Web_Application_Security_Testing/07-Input_Validation_Testing/21-Testing_for_CSV_Injection) — testing fields, delimiters, and formula values in CSV exports.

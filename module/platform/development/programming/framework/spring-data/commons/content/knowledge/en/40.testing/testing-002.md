@@ -1,67 +1,67 @@
-# Vì sao mock repository không xác minh query derivation hoặc mapping?
+# Why Mock Repositories Do Not Verify Query Derivation or Mapping
 
-## 1. Test xanh chỉ chứng minh điều đã thực sự được thực thi
+## 1. Passing Tests Only Prove What Was Actually Executed
 
-Trong chương **Kiểm thử** của **SPRING_DATA_COMMONS**, cần phân biệt kiểm thử logic dùng repository với kiểm thử chính repository. Spring Data cung cấp các abstraction chung như Repository, CRUD, derived queries, phân trang và projection, nhưng mỗi store có cách tạo truy vấn và mapping riêng.
+In the **Testing** chapter of **SPRING_DATA_COMMONS**, it is necessary to distinguish testing logic that uses a repository from testing the repository itself. Spring Data provides common abstractions such as Repository, CRUD, derived queries, pagination, and projections, yet each store has its own way of generating queries and performing mapping.
 
-Một repository mock không chạy toàn bộ cơ chế Spring Data. Nếu test khai báo “khi gọi phương thức này, trả về danh sách kia”, danh sách được trả về từ cấu hình mock, không phải từ truy vấn được suy ra rồi thực thi trên store.
+A mock repository does not execute the Spring Data machinery. If a test declares “when this method is called, return that list,” the list comes from the mock configuration, not from a query derived and executed against a store.
 
 ~~~text
-Unit test có mock:
-Service → Mock repository → Kết quả được test cấu hình sẵn
+Unit test with a mock:
+Service → Mock repository → Preconfigured test result
 
-Kiểm thử repository thật:
-Caller → Repository proxy → Tạo truy vấn theo module
-       → Thực thi trên store → Mapping kết quả → Domain/projection
+Real repository test:
+Caller → Repository proxy → Module-specific query creation
+       → Execution on store → Result mapping → Domain/projection
 ~~~
 
-Vì vậy, mock có thể giúp kiểm tra service truyền đúng tham số và xử lý kết quả đúng. Nó không tự chứng minh:
+Therefore, a mock can help verify that a service passes the right arguments and handles results properly. It does not by itself prove that:
 
-- Tên derived query tham chiếu đúng property của domain.
-- Từ khóa truy vấn được module và store hỗ trợ.
-- Điều kiện lọc, sắp xếp hoặc phân trang thực sự có hiệu lực.
-- Domain được ghi và đọc đúng theo mapping.
-- Schema, collection, index hoặc cấu hình converter phù hợp.
+- A derived query name references a valid domain property.
+- Query keywords are supported by the module and store.
+- Filtering, sorting, or pagination conditions actually take effect.
+- The domain object is written and read back according to the mapping.
+- The schema, collection, indexes, or converter configuration are appropriate.
 
-Bài học này dùng một ví dụ xuyên suốt để xác định ranh giới bằng chứng của từng loại test.
+This lesson uses a running example to define the boundary of evidence for each kind of test.
 
-## 2. Query derivation và mapping nằm ngoài đường đi của mock
+## 2. Query Derivation and Mapping Lie Outside the Mock Path
 
-### Query derivation
+### Query Derivation
 
-Với một phương thức như:
+Given a method such as:
 
 ~~~java
 List<Customer> findByActiveTrueAndEmailAddressContaining(String fragment);
 ~~~
 
-Hạ tầng repository thật cần nhận diện phương thức truy vấn, phân tích cấu trúc tên, phân giải property và tạo truy vấn theo module.
+Real repository infrastructure must recognize the query method, parse its name structure, resolve properties, and create a module-specific query.
 
-Trong ví dụ JPA ở phần sau, ý định là tìm khách hàng đang hoạt động có địa chỉ email chứa fragment. Tuy nhiên, khả năng hỗ trợ từ khóa, cách xử lý chuỗi và các giới hạn truy vấn phải được đánh giá trong module cụ thể.
+In the JPA example later on, the intent is to find active customers whose email address contains a fragment. However, keyword support, string handling, and query limitations must be evaluated within the specific module.
 
-Không nên coi tập từ khóa của mọi store là hoàn toàn giống nhau chỉ vì các repository có abstraction chung.
+You should not assume that every store supports the exact same set of keywords just because repositories share a common abstraction.
 
 ### Mapping
 
-Mapping quyết định cách domain được chuyển sang biểu diễn lưu trữ và ngược lại, chẳng hạn:
+Mapping determines how a domain object is translated to its stored representation and back, for example:
 
-- Property emailAddress tương ứng với cột hoặc field nào.
-- ID được nhận diện và tạo như thế nào.
-- Constructor hoặc cơ chế khởi tạo đối tượng nào được dùng khi đọc.
-- Giá trị enum, thời gian hoặc kiểu tùy biến được chuyển đổi ra sao.
-- Quan hệ, dữ liệu nhúng và tham chiếu được biểu diễn thế nào.
+- Which column or field the `emailAddress` property corresponds to.
+- How the ID is identified and generated.
+- Which constructor or object instantiation mechanism is used when reading.
+- How enums, temporal values, or custom types are converted.
+- How relationships, embedded data, and references are represented.
 
-Mock thường trả lại một đối tượng Java đã được test tạo sẵn. Đối tượng đó không phải đi qua bước ghi, đọc, conversion hoặc materialization thực tế.
+Mocks typically return a Java object already constructed by the test. That object never passes through real writing, reading, conversion, or materialization steps.
 
-### Hai loại metadata khác nhau
+### Two Different Kinds of Metadata
 
-Tên derived query thông thường diễn đạt **property domain**, không phải tên cột vật lý. Ví dụ emailAddress có thể được mapping sang email_address trong database.
+Derived query names normally express **domain properties**, not physical column names. For example, `emailAddress` might map to `email_address` in the database.
 
-Tên phương thức đúng không chứng minh mapping cột đúng. Ngược lại, entity ghi đọc được cũng không chứng minh một derived query có nhiều điều kiện đang lọc đúng.
+A valid method name does not prove the column mapping is right. Conversely, being able to write and read an entity does not prove a derived query with multiple conditions filters properly.
 
-## 3. Mô hình minh họa
+## 3. Running Example Model
 
-Các ví dụ dùng Java 17, JUnit Jupiter, Mockito và một biến thể JPA dùng Jakarta Persistence. Phần mapping này chỉ dành cho ví dụ store quan hệ; không mang annotation JPA áp dụng trực tiếp cho mọi module Spring Data.
+The examples use Java 17, JUnit Jupiter, Mockito, and a JPA variant using Jakarta Persistence. This mapping part is strictly for the relational store example; do not apply JPA annotations directly across all Spring Data modules.
 
 ~~~java
 import jakarta.persistence.Column;
@@ -107,7 +107,7 @@ public class Customer {
 }
 ~~~
 
-Chiến lược IDENTITY ở đây giả định database và schema thử nghiệm hỗ trợ identity tương ứng. Ứng dụng có cơ chế ID khác cần mapping phù hợp, thay vì sao chép nguyên cấu hình này.
+The `IDENTITY` strategy here assumes the test database and schema support corresponding identity columns. Applications with a different ID mechanism need appropriate mapping rather than copying this configuration verbatim.
 
 ~~~java
 import java.util.List;
@@ -119,7 +119,7 @@ public interface CustomerRepository extends CrudRepository<Customer, Long> {
 }
 ~~~
 
-Service chuẩn hóa tham số rồi chuyển kết quả sang danh sách email:
+The service normalizes the parameter and transforms the results into a list of emails:
 
 ~~~java
 import java.util.List;
@@ -134,7 +134,7 @@ public class CustomerDirectory {
 
     public List<String> activeEmailsContaining(String fragment) {
         if (fragment == null || fragment.isBlank()) {
-            throw new IllegalArgumentException("fragment không được rỗng");
+            throw new IllegalArgumentException("fragment must not be blank");
         }
 
         return customers
@@ -146,9 +146,9 @@ public class CustomerDirectory {
 }
 ~~~
 
-Service không tự lọc active lần nữa. Nó sử dụng hợp đồng truy vấn của repository. Vì vậy, cần có bằng chứng riêng rằng implementation repository thực hiện đúng hợp đồng đó.
+The service does not re-filter `active` itself. It relies on the repository's query contract. Therefore, separate evidence is needed that the repository implementation honors that contract.
 
-## 4. Unit test có mock kiểm chứng được gì?
+## 4. What Can a Unit Test with a Mock Verify?
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -179,27 +179,27 @@ class CustomerDirectoryTest {
 }
 ~~~
 
-Test này có giá trị đối với logic service:
+This test has value for the service logic:
 
-1. Service loại bỏ khoảng trắng ngoài tham số.
-2. Service gọi đúng dependency với tham số đã chuẩn hóa.
-3. Service chuyển kết quả domain thành email.
+1. The service trims surrounding whitespace from the parameter.
+2. The service calls the right dependency with the normalized parameter.
+3. The service maps the domain result to email addresses.
 
-Nhưng Mockito đã được yêu cầu trả về một Customer cụ thể. Test chưa có bước nào đọc dữ liệu trong store hoặc phân tích tên truy vấn.
+However, Mockito was instructed to return a specific `Customer`. No step in the test read data from a store or parsed the query method name.
 
-Ngay cả khi stub trả về một Customer có active bằng false, mock vẫn trả đối tượng đó. Phần True trong tên phương thức không phải điều kiện mà Mockito tự thực thi.
+Even if the stub returned a `Customer` with `active` equal to `false`, the mock would still return that object. The `True` portion of the method name is not a filter that Mockito executes.
 
-Tương tự, verify chứng minh mock đã nhận một lời gọi. Nó không chứng minh database đã nhận truy vấn đúng hoặc đã có bất kỳ thao tác lưu trữ nào.
+Similarly, `verify` proves the mock received a call. It does not prove a database received the right query or that any storage operation occurred.
 
-### Kiểm thử nhánh lỗi của service
+### Testing Service Error Branches
 
-Có thể kiểm tra fragment rỗng làm service ném lỗi và không gọi repository. Đây là kiểm thử một quy tắc đầu vào thực sự của service, không cần database.
+You can test that an empty fragment causes the service to throw an exception without calling the repository. That tests a genuine input rule of the service without needing a database.
 
-Có thể cấu hình mock ném exception để kiểm tra service chuyển lỗi hoặc phản ứng đúng theo hợp đồng. Tuy nhiên, test đó không chứng minh store sẽ thực sự phát sinh exception ấy trong điều kiện cụ thể.
+You can configure a mock to throw an exception to test whether the service propagates or reacts according to contract. However, that test does not prove the store would actually throw that exception under a specific condition.
 
-## 5. Phản ví dụ: tên truy vấn sai nhưng mock test vẫn xanh
+## 5. Counter-Example: Invalid Query Name Still Passes a Mock Test
 
-Giả sử repository có lỗi chính tả:
+Suppose a repository has a typo:
 
 ~~~java
 import java.util.List;
@@ -211,9 +211,9 @@ interface BrokenCustomerRepository extends Repository<Customer, Long> {
 }
 ~~~
 
-Customer có property active, không có property actve. Tuy nhiên, Java vẫn cho phép khai báo phương thức trên vì tên phương thức là một identifier hợp lệ.
+`Customer` has an `active` property, not an `actve` property. Still, Java allows this method declaration because the method name is a valid identifier.
 
-Đoạn test độc lập sau vẫn có thể thành công:
+The following standalone test can still pass:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -238,73 +238,73 @@ class BrokenCustomerRepositoryMockTest {
 }
 ~~~
 
-Test chỉ kiểm tra kết quả của stub. Nó không tạo Spring Data repository và không yêu cầu hạ tầng query derivation phân giải actve.
+The test only checks the stub's return value. It does not instantiate a Spring Data repository and does not invoke the query derivation infrastructure to resolve `actve`.
 
-Khi repository thật được cấu hình để suy ra truy vấn từ tên phương thức, quá trình tạo hoặc thực thi truy vấn mới có cơ hội phát hiện property không hợp lệ. Thời điểm lỗi có thể phụ thuộc bootstrap mode, query lookup strategy và module; không nên mặc định mọi lỗi đều xuất hiện ngay khi Spring context bắt đầu.
+Only when a real repository is configured to derive queries from method names does query creation or execution have a chance to detect the invalid property. When the error surfaces can depend on bootstrap mode, query lookup strategy, and the module; do not assume every error appears immediately when the Spring context starts.
 
-BrokenCustomerRepository là phản ví dụ riêng. Không đưa nó vào vùng repository scan của cấu hình kiểm thử hợp lệ, trừ khi mục đích là kiểm tra lỗi khởi tạo hoặc lỗi phân giải truy vấn.
+`BrokenCustomerRepository` is a standalone counter-example. Do not place it inside the repository scan scope of a valid test configuration unless the goal is to test startup or query-resolution failures.
 
-### Ranh giới của kiểm tra khi biên dịch
+### Boundaries of Compile-Time Checking
 
-Trình biên dịch có thể phát hiện gọi một phương thức chưa được khai báo hoặc truyền sai kiểu tham số. Nó không kiểm chứng ngữ nghĩa Spring Data của tên một phương thức đã khai báo hợp lệ.
+The compiler can detect calls to undeclared methods or arguments of the wrong type. It does not validate the Spring Data semantics of a validly declared method name.
 
-Vì thế, các kết luận sau khác nhau:
+Therefore, the following statements represent distinct conclusions:
 
 ~~~text
-Code gọi đúng chữ ký Java.
-Tên query phân giải đúng property.
-Truy vấn được tạo đúng cho store.
-Kết quả thực thi đúng với dữ liệu.
+Code calls the valid Java signature.
+Query name resolves to valid properties.
+Query is generated properly for the store.
+Execution result matches the data.
 ~~~
 
-Mock chủ yếu hỗ trợ kiểm tra hợp đồng lời gọi Java và hành vi của thành phần sử dụng hợp đồng đó.
+Mocks primarily help verify the Java call contract and the behavior of the component consuming that contract.
 
-## 6. Phân biệt các lớp bằng chứng kiểm thử
+## 6. Distinguishing Layers of Test Evidence
 
-| Cách kiểm thử | Bằng chứng chính | Giới hạn |
+| Testing approach | Primary evidence | Limitations |
 | --- | --- | --- |
-| Service với repository mock | Quy tắc service, tham số, xử lý kết quả và lỗi giả lập | Không chạy query derivation hoặc mapping của store |
-| Unit test cho converter thuần Java | Thuật toán chuyển đổi của converter | Không chứng minh converter đã được đăng ký vào mapping thực tế |
-| Tạo repository/context thật | Một phần cấu hình và metadata có thể được xác thực | Chưa chắc mọi truy vấn đã được thực thi |
-| Repository thật với store | Truy vấn và mapping chạy trên dữ liệu cụ thể | Chỉ bao phủ môi trường, cấu hình và ca dữ liệu được thử |
-| Kiểm thử với engine gần production | Tăng bằng chứng về dialect, kiểu dữ liệu và tính năng engine | Vẫn cần kiểm soát schema, cấu hình và các điều kiện vận hành |
+| Service with mock repository | Service rules, arguments, result handling, and simulated errors | Does not run query derivation or store mapping |
+| Unit test for plain Java converter | Converter transformation algorithm | Does not prove the converter is registered in real mapping |
+| Instantiating real repository/context | Part of configuration and metadata can be validated | Does not guarantee every query has been executed |
+| Real repository with store | Queries and mapping run against concrete data | Covers only the tested environment, configuration, and data cases |
+| Testing with a production-like engine | Increases evidence for dialect, data types, and engine features | Still requires controlling schema, configuration, and operational conditions |
 
-Không cần bỏ unit test để chuyển tất cả thành integration test. Cần chọn test phù hợp với phát biểu mà bạn muốn chứng minh.
+There is no need to abandon unit tests and turn everything into integration tests. Choose the test that matches the claim you want to prove.
 
-Ví dụ:
+For example:
 
-- “Service từ chối fragment rỗng” có thể được chứng minh bằng unit test.
-- “Khách hàng inactive không xuất hiện trong kết quả” cần thực thi truy vấn thật trên fixture có khách hàng inactive.
-- “emailAddress nằm đúng ở cột email_address” cần kiểm tra mapping với schema hoặc dữ liệu lưu trữ tương ứng.
+- “The service rejects blank fragments” can be proven with a unit test.
+- “Inactive customers do not appear in results” requires executing the real query against a fixture containing inactive customers.
+- “`emailAddress` is stored in column `email_address`” requires verifying mapping against the corresponding schema or stored data.
 
-## 7. Thiết kế fixture làm lộ truy vấn sai
+## 7. Designing Fixtures That Expose Bad Queries
 
-Nếu fixture chỉ có một khách hàng active khớp email, một truy vấn quên điều kiện active cũng có thể trả kết quả giống kỳ vọng.
+If a fixture only contains a single active customer matching the email, a query that omits the `active` condition can still return the expected result.
 
-Fixture tốt cần có dữ liệu gây nhiễu theo từng điều kiện:
+A good fixture needs decoy data for each condition:
 
-| Email | Active | Với fragment @sample.test |
+| Email | Active | For fragment `@sample.test` |
 | --- | --- | --- |
-| an@sample.test | true | Phải được trả về |
-| binh@sample.test | false | Phải bị loại bởi điều kiện active |
-| chi@other.test | true | Phải bị loại bởi điều kiện email |
-| dung@other.test | false | Không khớp cả hai điều kiện |
+| an@sample.test | true | Must be returned |
+| binh@sample.test | false | Must be excluded by the `active` condition |
+| chi@other.test | true | Must be excluded by the `email` condition |
+| dung@other.test | false | Matches neither condition |
 
-Dữ liệu được chọn giúp phân biệt ít nhất ba lỗi:
+The chosen data helps distinguish at least three bugs:
 
-- Bỏ điều kiện active.
-- Bỏ điều kiện email.
-- Dùng logic OR thay cho AND.
+- Omitting the `active` condition.
+- Omitting the `email` condition.
+- Using `OR` logic instead of `AND`.
 
-Nên xác nhận chính xác tập kết quả hoặc các giá trị có ý nghĩa. Chỉ kiểm tra “kết quả không rỗng” sẽ bỏ qua nhiều trường hợp truy vấn sai.
+Assert the exact result set or meaningful values. Only checking “result is not empty” misses many broken query cases.
 
-Nếu truy vấn không khai báo sắp xếp, không khẳng định một thứ tự kết quả mặc định. Với nhiều phần tử, dùng assertion không phụ thuộc thứ tự trừ khi chính thứ tự là hợp đồng cần kiểm tra.
+If a query does not declare sorting, do not assert a default result order. With multiple elements, use order-independent assertions unless ordering itself is part of the contract being tested.
 
-## 8. Kiểm thử với repository JPA thật
+## 8. Testing with a Real JPA Repository
 
-Một test slice JPA như **@DataJpaTest** có thể cung cấp môi trường tập trung vào persistence. Cần dùng import và cấu hình tương ứng với phiên bản Spring Boot của dự án.
+A JPA test slice such as **@DataJpaTest** can provide a persistence-focused environment. Use the imports and configuration matching the project's Spring Boot version.
 
-Ví dụ dưới đây giả định repository và entity được scan đúng, database thử nghiệm có schema phù hợp, JUnit và AssertJ đã được cấu hình. Repository được inject là bean thật, không bị thay bằng mock.
+The example below assumes repositories and entities are scanned properly, the test database has a suitable schema, and JUnit and AssertJ are configured. The injected repository is a real bean, not replaced by a mock.
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -314,7 +314,7 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
-// Import DataJpaTest từ gói tương ứng với phiên bản Spring Boot của dự án.
+// Import DataJpaTest from the package matching your project's Spring Boot version.
 @DataJpaTest
 class CustomerRepositoryIntegrationTest {
 
@@ -360,26 +360,26 @@ class CustomerRepositoryIntegrationTest {
 }
 ~~~
 
-Trong test đầu, query thực sự được gọi trên repository thật và fixture có dữ liệu đối chứng cho cả hai điều kiện.
+In the first test, the query is actually invoked on the real repository, and the fixture contains counter-example data for both conditions.
 
-Assertion active có thể hỗ trợ chẩn đoán, còn assertion email xác định chính xác đối tượng mong muốn. Chỉ kiểm tra active mà không kiểm tra email vẫn có thể bỏ qua lỗi lọc fragment.
+The `active` assertion aids diagnostics, while the email assertion identifies the exact expected record. Checking only `active` without checking email could still miss a fragment-filtering bug.
 
-### Vì sao flush rồi clear?
+### Why Flush and Then Clear?
 
-Trong ví dụ JPA:
+In the JPA example:
 
-- Flush đồng bộ các thay đổi đang chờ trong persistence context xuống database theo cơ chế provider.
-- Clear loại entity đang được quản lý khỏi persistence context để lần đọc sau không chỉ dựa vào đối tượng đang giữ trong bộ nhớ.
+- Flushing synchronizes pending changes in the persistence context to the database according to the provider's mechanism.
+- Clearing removes managed entities from the persistence context so the subsequent read does not simply rely on objects held in memory.
 
-Điều này giúp tăng bằng chứng rằng dữ liệu có thể được đọc lại qua mapping. Flush không đồng nghĩa transaction đã commit.
+This strengthens the evidence that data can be read back through the mapping. Flushing does not mean the transaction has committed.
 
-Nếu provider sử dụng cache cấp khác và mục tiêu là kiểm chứng đường đọc vật lý, còn cần kiểm soát cấu hình cache phù hợp. Không coi clear là thao tác vô hiệu hóa mọi loại cache.
+If the provider uses another level of cache and the goal is to verify the physical read path, you also need to control the relevant cache configuration. Do not treat `clear` as an operation that invalidates all kinds of caches.
 
-Với store khác, phải dùng cơ chế tương ứng; document repository hoặc reactive repository không mặc định có EntityManager, flush và clear.
+With other stores, use the appropriate mechanism; document repositories or reactive repositories do not have an `EntityManager`, `flush`, and `clear` by default.
 
-## 9. Kiểm chứng mapping bằng đường ghi và đọc thực tế
+## 9. Verifying Mapping with a Real Write-and-Read Path
 
-Một kiểm tra round trip đơn giản:
+A simple round-trip check:
 
 ~~~java
 @Test
@@ -400,24 +400,24 @@ void readsPersistedCustomerFields() {
 }
 ~~~
 
-Đoạn này là phương thức bổ sung trong lớp integration test đã có dependency ở phần trước.
+This snippet is an additional method inside the integration test class with the dependencies from the previous section.
 
-Nên lấy ID từ kết quả save vì API lưu không yêu cầu mọi implementation phải cập nhật đối tượng đầu vào theo cùng cách. Không dự đoán ID tự sinh hoặc giả định nó luôn là 1.
+Obtain the ID from the result of `save` because the save API does not require every implementation to mutate the input object in the same way. Do not predict auto-generated IDs or assume they are always 1.
 
-### Round trip chưa đủ cho mọi yêu cầu mapping
+### A Round Trip Is Not Enough for Every Mapping Requirement
 
-Nếu dùng chính annotation sai để tự sinh schema rồi ghi và đọc bằng cùng mapping sai đó, round trip vẫn có thể thành công.
+If wrong annotations are used to auto-generate the schema and then the same wrong mapping writes and reads against it, a round trip can still succeed.
 
-Ví dụ, ứng dụng đáng ra phải dùng cột email_address theo migration, nhưng mapping lại trỏ đến một tên khác. Schema tự sinh theo mapping có thể che mất sự không tương thích với database triển khai.
+For example, the application might be required by migration scripts to use the `email_address` column, while the mapping points to a different name. A schema auto-generated from the mapping can hide incompatibility with the deployment database.
 
-Để kiểm chứng yêu cầu vật lý, có thể bổ sung:
+To verify physical requirements, you can add:
 
-- Tạo schema từ migration thực tế và kiểm tra mapping với schema đó.
-- Ghi dữ liệu rồi đọc biểu diễn vật lý bằng SQL hoặc API native phù hợp.
-- Chèn fixture bằng tên cột hoặc field đã thỏa thuận rồi đọc qua repository.
-- Kiểm tra converter và kiểu dữ liệu đặc thù với giá trị có ý nghĩa.
+- Generating the schema from real migrations and checking the mapping against that schema.
+- Writing data and reading the physical representation via SQL or an appropriate native API.
+- Inserting fixture rows using the agreed column or field names and reading via the repository.
+- Testing converters and specialized data types with meaningful values.
 
-Trong ví dụ JPA, sau khi save và flush có thể đọc cột đã được quy định:
+In the JPA example, after `save` and `flush`, you can read the designated column directly:
 
 ~~~java
 Object storedEmail = entityManager
@@ -429,118 +429,118 @@ Object storedEmail = entityManager
 assertThat(storedEmail).isEqualTo("mapped@sample.test");
 ~~~
 
-Đoạn bổ sung này kiểm tra tên bảng và cột cụ thể của ví dụ. Nó không phải mã truy vấn dùng chung cho mọi store.
+This addition checks the specific table and column names of the example. It is not store-agnostic query code.
 
-Các kiểu dữ liệu như thời gian, số thập phân hoặc enum cần fixture kiểm tra đúng yêu cầu về độ chính xác và biểu diễn. Việc new một đối tượng có giá trị đúng trong mock không kiểm tra được quá trình chuyển đổi đó.
+Data types such as timestamps, decimals, or enums require fixtures that verify precision and representation requirements. Constructing an object with the right value in a mock never tests that conversion path.
 
-## 10. Chọn môi trường store phù hợp
+## 10. Choosing a Suitable Store Environment
 
-Một integration test trên database thay thế chứng minh hành vi trong môi trường đã chạy. Nó không tự chứng minh mọi hành vi giống production.
+An integration test on an alternate database proves behavior in the environment where it ran. It does not automatically prove identical behavior to production.
 
-| Thành phần môi trường | Khác biệt có thể ảnh hưởng kết quả |
+| Environment component | Differences that can affect results |
 | --- | --- |
-| Database engine và dialect | Hàm, toán tử, cú pháp, kiểu dữ liệu |
-| Collation và cấu hình chuỗi | Phân biệt hoa thường, so sánh, sắp xếp |
-| Schema và migration | Tên cột, constraint, index, default value |
-| Transaction và isolation | Thời điểm thấy dữ liệu, khóa, cạnh tranh |
-| Extension hoặc kiểu đặc thù | JSON, array, địa lý hoặc kiểu chuyên biệt |
-| Mapping và converter | Đăng ký converter, naming strategy, serialization |
+| Database engine and dialect | Functions, operators, syntax, data types |
+| Collation and string settings | Case sensitivity, comparisons, sorting |
+| Schema and migrations | Column names, constraints, indexes, default values |
+| Transactions and isolation | Data visibility timing, locking, concurrency |
+| Extensions or specialized types | JSON, arrays, geospatial, or domain-specific types |
+| Mapping and converters | Converter registration, naming strategy, serialization |
 
-Database nhúng hữu ích cho nhiều test nhanh, nhưng cần đánh giá mức tương đồng với môi trường đích. Khi query hoặc mapping phụ thuộc engine, có thể dùng database thử nghiệm cùng loại, chẳng hạn một instance được quản lý bằng container.
+Embedded databases are useful for many fast tests, but their similarity to the target environment must be evaluated. When queries or mappings depend on the engine, you can use a test database of the same kind, such as an instance managed by a container.
 
-Container chỉ là cách cung cấp môi trường. Nó không tự bảo đảm đúng phiên bản engine, migration, extension hoặc cấu hình production.
+A container is merely a way to provision the environment. It does not automatically guarantee the exact engine version, migrations, extensions, or production settings.
 
-Một test slice cũng có thể cấu hình hoặc thay thế datasource theo cơ chế của phiên bản và dự án. Cần kiểm tra datasource thực sự được dùng khi mục tiêu là chạy với database cụ thể.
+A test slice can also configure or replace the datasource depending on the version and project setup. Verify which datasource is actually being used when the goal is to run against a specific database.
 
-### Với document và các store khác
+### For Document and Other Stores
 
-Nguyên tắc bằng chứng không thay đổi:
+The principles of evidence remain unchanged:
 
-- Repository phải là implementation thật của module cần kiểm tra.
-- Truy vấn phải được gọi thật.
-- Dữ liệu phải đi qua mapping và conversion thực tế.
-- Kết quả phải được đối chiếu với fixture có khả năng phân biệt lỗi.
+- The repository must be the real implementation of the module under test.
+- Queries must actually be invoked.
+- Data must flow through real mapping and conversion.
+- Results must be compared against fixtures capable of distinguishing defects.
 
-Có thể dùng test slice phù hợp của module nếu môi trường hỗ trợ. Tuy nhiên, không giả định slice nào cũng tự cung cấp store, transaction rollback hoặc khả năng isolation giống JPA.
+You can use the module's corresponding test slice if supported by your setup. However, do not assume every slice automatically provides a store, transaction rollback, or isolation capabilities like JPA.
 
-Nếu kiểm tra reactive repository, phải subscribe pipeline và chờ kết thúc bằng công cụ kiểm thử phù hợp. Chỉ tạo publisher rồi kết thúc test chưa chứng minh truy vấn đã được thực thi.
+When testing a reactive repository, you must subscribe to the pipeline and wait for completion with an appropriate testing tool. Simply creating a publisher and letting the test method return does not prove the query ran.
 
-## 11. Các tính năng Commons cũng cần bằng chứng thực thi
+## 11. Other Commons Features Also Need Execution Evidence
 
-| Tính năng | Mock có thể che mất điều gì? | Cách kiểm chứng có ý nghĩa |
+| Feature | What can a mock hide? | Meaningful way to verify |
 | --- | --- | --- |
-| Derived query | Sai property, toán tử hoặc cách nối điều kiện | Gọi query thật với fixture phân biệt từng điều kiện |
-| Sort | Stub đã được sắp sẵn dù store không sắp đúng | Dùng nhiều giá trị khác nhau và khai báo sort tường minh |
-| Pageable | Stub tự dựng Page với metadata tùy ý | Kiểm tra nội dung trang và metadata phù hợp trên dữ liệu thật |
-| Slice | Stub tự đặt hasNext | Dùng số lượng dữ liệu vượt ranh giới kích thước slice |
-| Projection | Đối tượng giả không đi qua tạo projection | Gọi repository thật, đọc các accessor cần dùng |
-| Query by Example | Mock bỏ qua matcher và conversion | Thực thi Example với dữ liệu đối chứng theo matcher được hỗ trợ |
-| Auditing | Test tự gán người tạo hoặc thời điểm | Kích hoạt cấu hình auditing và kiểm tra giá trị thực sự được ghi |
-| Repository fragment | Mock bỏ qua toàn bộ implementation tùy biến | Kiểm tra fragment thật cùng các thành phần nó phụ thuộc |
+| Derived query | Wrong property, operator, or condition joining | Call the real query with fixtures isolating each condition |
+| Sort | Stub returns pre-sorted list even if the store sorts wrongly | Use varied values and declare explicit sorting |
+| Pageable | Stub builds a `Page` with arbitrary metadata | Verify page content and matching metadata on real data |
+| Slice | Stub sets `hasNext` manually | Use a data volume exceeding the slice size boundary |
+| Projection | Fake object skips projection creation | Call the real repository and read the required accessors |
+| Query by Example | Mock ignores matchers and conversions | Execute the `Example` with counter-example data for supported matchers |
+| Auditing | Test manually sets creator or timestamp | Enable auditing configuration and check the actually persisted values |
+| Repository fragment | Mock bypasses the entire custom implementation | Test the real fragment together with the components it depends on |
 
-Với paging, không nên kết luận implementation luôn chạy một count query chỉ vì kiểu trả về là Page. Nếu số truy vấn là yêu cầu hiệu năng, cần phép đo hoặc quan sát riêng.
+For paging, do not conclude the implementation always runs a count query solely because the return type is `Page`. If query count is a performance requirement, perform separate measurement or observation.
 
-Với sorting và paging, nên có khóa phân định ổn định khi nhiều bản ghi cùng giá trị sort. Nếu không, kết quả tại ranh giới trang có thể thay đổi mà assertion vốn dựa vào thứ tự ngẫu nhiên không phản ánh đúng hợp đồng.
+For sorting and paging, include a stable tie-breaker key when multiple records share the same sort value. Otherwise, results at page boundaries can shift while assertions relying on arbitrary ordering fail to reflect the true contract.
 
-## 12. Những cách test dễ tạo cảm giác an toàn sai
+## 12. Testing Patterns That Create a False Sense of Security
 
-### Tự tạo dữ liệu trả về giống kỳ vọng
+### Constructing Return Data That Matches Expectations
 
-Khi stub trả danh sách đã lọc đúng rồi test chỉ kiểm tra danh sách đó, không có query nào được xác minh. Test vẫn có thể hữu ích cho phần xử lý phía service, nhưng phải đặt tên và kết luận đúng phạm vi.
+When a stub returns an already-filtered list and the test only checks that list, no query is verified. The test can still be useful for service-side processing, but it must be named and scoped accurately.
 
-### Dùng spy nhưng phương thức vẫn bị stub
+### Using a Spy While Still Stubbing the Method
 
-Nếu phương thức cần kiểm tra bị thay bằng kết quả cấu hình sẵn, đường tạo và thực thi query vẫn có thể bị bỏ qua. Từ khóa spy không tự làm test trở thành integration test.
+If the method under test is stubbed with a preconfigured result, the query creation and execution path can still be bypassed. The word `spy` does not turn a unit test into an integration test.
 
-### Chạy Spring context nhưng thay repository bằng mock
+### Booting a Spring Context While Replacing the Repository with a Mock
 
-Việc context khởi động không thay đổi bản chất lời gọi đến repository đã bị thay thế. Cần kiểm tra dependency thực tế được inject vào thành phần kiểm thử.
+Starting the context does not change the nature of calls to a mocked repository. Verify which real dependencies are injected into the component under test.
 
-### Dùng fake repository tự lọc trong bộ nhớ
+### Using an In-Memory Fake Repository That Filters Manually
 
-Fake hữu ích để kiểm tra service với một hợp đồng đơn giản. Tuy nhiên, thuật toán của fake không phải parser, query translator hoặc mapping implementation của store.
+Fakes are useful for testing a service against a simple contract. However, a fake's algorithm is not the store's parser, query translator, or mapping implementation.
 
-Nếu fake và code thật hiểu null, chuỗi, quan hệ hoặc sorting khác nhau, test của fake có thể xanh trong khi repository thật sai.
+If the fake and real code interpret nulls, strings, relationships, or sorting differently, tests against the fake can pass while the real repository fails.
 
-### Chỉ kiểm tra context khởi động
+### Checking Only That the Context Starts
 
-Khởi động thành công có thể phát hiện một số lỗi cấu hình và metadata. Nó không thay thế việc gọi từng truy vấn có ý nghĩa và đối chiếu kết quả. Một số lỗi chỉ xuất hiện khi tạo query muộn, bind tham số hoặc đọc dữ liệu.
+A successful startup can catch some configuration and metadata errors. It is no substitute for invoking each meaningful query and checking results. Some errors only surface on lazy query creation, parameter binding, or data reading.
 
-### Xóa dữ liệu không phù hợp với môi trường test
+### Cleaning Up Data Inappropriately for the Test Environment
 
-Test repository cần isolation. Rollback mặc định của một test JPA không phải hợp đồng chung cho mọi module hoặc mọi luồng async.
+Repository tests require isolation. A JPA test's default rollback is not a universal contract for every module or every async flow.
 
-Tùy store, có thể cần database riêng, collection riêng, namespace riêng hoặc cơ chế dọn fixture được kiểm soát. Không để test phụ thuộc thứ tự chạy hoặc dữ liệu còn lại từ lần trước.
+Depending on the store, you may need an isolated database, collection, namespace, or controlled fixture cleanup mechanism. Never let tests depend on execution order or leftover data from previous runs.
 
-## 13. Tổ chức bộ test theo câu hỏi cần trả lời
+## 13. Organizing the Test Suite Around the Questions to Answer
 
-Một cách phân chia thực tế:
+A practical division:
 
-| Câu hỏi | Loại kiểm thử ưu tiên |
+| Question | Preferred test type |
 | --- | --- |
-| Service từ chối đầu vào sai? | Unit test không cần store |
-| Service truyền đúng fragment và xử lý kết quả? | Unit test với repository mock |
-| Derived query lọc đúng? | Repository thật với fixture có đối chứng |
-| Domain ghi và đọc đúng? | Mapping round trip trên store |
-| Mapping phù hợp schema triển khai? | Migration thực tế và kiểm tra representation cần thiết |
-| Truy vấn dùng đặc tính engine hoạt động đúng? | Integration test trên engine tương ứng |
-| Use case commit hoặc rollback đúng? | Kiểm thử ranh giới transaction của service |
+| Does the service reject invalid input? | Unit test without a store |
+| Does the service pass the right fragment and process results? | Unit test with a mock repository |
+| Does the derived query filter properly? | Real repository with counter-example fixtures |
+| Does the domain write and read back properly? | Mapping round trip on the store |
+| Does the mapping match the deployment schema? | Real migrations and verifying the required representation |
+| Does a query using engine-specific features work? | Integration test on the corresponding engine |
+| Does the use case commit or roll back properly? | Service transaction boundary test |
 
-Phân chia theo câu hỏi giúp test nhanh tập trung vào logic Java và test persistence tập trung vào đường đi không thể được mock chứng minh.
+Dividing by question keeps fast tests focused on Java logic and persistence tests focused on paths that mocks cannot prove.
 
-Nếu một test thất bại, nên xác định lỗi thuộc nhóm nào: service, phân giải query, binding, thực thi store, mapping kết quả hay môi trường. Không sửa stub để che một lỗi của implementation thật.
+If a test fails, identify which category the failure belongs to: service, query resolution, binding, store execution, result mapping, or environment. Do not adjust a stub to hide a bug in the real implementation.
 
-## 14. Bài tập áp dụng
+## 14. Practice Exercises
 
-Với CustomerRepository trong bài:
+Using `CustomerRepository` from this lesson:
 
-1. Viết unit test kiểm tra fragment rỗng bị từ chối trước khi gọi repository.
-2. Giải thích vì sao stub trả Customer inactive không làm Mockito tự loại đối tượng đó.
-3. Thực thi derived query thật trên fixture có cả active/inactive và email khớp/không khớp.
-4. Thêm trường hợp không có kết quả.
-5. Đọc lại dữ liệu sau khi loại ảnh hưởng của persistence context theo cơ chế JPA.
-6. Kiểm tra mapping emailAddress với schema và cột email_address đã thỏa thuận.
-7. Đổi một property trong tên query thành tên không tồn tại và chỉ ra lớp kiểm thử nào phát hiện lỗi.
-8. Nếu đổi sang store khác, xác định phần nào của ý định kiểm thử giữ nguyên và phần hạ tầng nào phải thay đổi.
+1. Write a unit test verifying that a blank fragment is rejected before calling the repository.
+2. Explain why stubbing an inactive `Customer` does not cause Mockito to filter that object out automatically.
+3. Execute the real derived query against a fixture containing both active/inactive records and matching/non-matching emails.
+4. Add a case with no matching results.
+5. Read the data back after eliminating persistence context influence via the JPA mechanism.
+6. Verify the `emailAddress` mapping against the agreed schema and `email_address` column.
+7. Change one property in the query method name to a nonexistent name and identify which test layer catches the error.
+8. If switching to another store, determine which parts of the test intent stay the same and which infrastructure parts must change.
 
-Kết quả cần nêu rõ mỗi test chứng minh điều gì. Mock repository phù hợp để cô lập logic phía sử dụng repository; query derivation và mapping cần được kiểm chứng trên đường thực thi thật của Spring Data và store tương ứng.
+Your results should state clearly what each test proves. Mock repositories are suitable for isolating logic that consumes a repository; query derivation and mapping must be verified along the real execution path of Spring Data and the corresponding store.

@@ -1,165 +1,165 @@
-# Loại đoạn không liên quan và đoạn nội dung lặp
+# Removing Irrelevant and Duplicate Content Passages
 
-Vector search và các retriever khác thường trả về nhiều đoạn có vẻ phù hợp với câu hỏi. Tuy nhiên, danh sách kết quả ban đầu có thể chứa đoạn chỉ nhắc đến cùng chủ đề nhưng không cung cấp bằng chứng, nhiều bản sao của cùng một nội dung, hoặc các chunk chồng lấn do chiến lược chia tài liệu. Nếu đưa nguyên danh sách đó vào prompt, mô hình phải xử lý nhiều nội dung nhiễu, token bị lãng phí và những bằng chứng quan trọng có thể bị che khuất.
+Vector search and other retrievers often return many passages that appear to match the question. However, the initial result list may contain passages that merely mention the same topic without providing evidence, multiple copies of the same content, or overlapping chunks caused by the document-splitting strategy. If that raw list is fed straight into the prompt, the model must process noisy content, tokens are wasted, and critical evidence can be obscured.
 
-Ranking refinement là bước rà soát và tinh lọc kết quả sau retrieval. Ứng dụng đánh giá mức liên quan, loại bản sao, giảm các đoạn gần trùng, giữ lại những góc nhìn bổ sung và giới hạn context trước khi gửi đến Chat Model. Mục tiêu là tạo một tập bằng chứng nhỏ hơn nhưng hữu ích hơn, đồng thời bảo toàn nguồn, phiên bản và vị trí gốc để có thể kiểm chứng.
+Ranking refinement is the step of reviewing and refining results after retrieval. The application evaluates relevance, removes duplicates, reduces near-duplicates, preserves complementary perspectives, and limits the context before sending it to the Chat Model. The goal is to produce a smaller yet more useful evidence set while preserving source, version, and original location for verifiability.
 
-Trong Spring AI RAG, bước này có thể được tổ chức sau khi các retriever trả về Document và trước khi nội dung được đưa vào context. Với kiến trúc RAG mô-đun, ứng dụng có thể bọc retriever bằng một thành phần tinh lọc do mình xây dựng, sau đó cung cấp nó cho RetrievalAugmentationAdvisor. Cách tổ chức cụ thể phụ thuộc phiên bản Spring AI và cấu trúc pipeline.
+In Spring AI RAG, this step can be placed after retrievers return `Document` objects and before content enters the context. With modular RAG architecture, the application can wrap the retriever in a custom refinement component and supply it to `RetrievalAugmentationAdvisor`. The exact arrangement depends on the Spring AI version and pipeline structure.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt đoạn có liên quan chủ đề với đoạn thực sự cung cấp bằng chứng cho câu hỏi.
-- Lọc kết quả theo mức liên quan và dùng reranker khi cần.
-- Nhận diện bản sao chính xác, bản sao gần đúng và chunk chồng lấn.
-- Loại nội dung lặp mà vẫn giữ các bằng chứng bổ sung hoặc mâu thuẫn.
-- Bảo toàn metadata nguồn, phiên bản và vị trí sau khi hợp nhất kết quả.
-- Tổ chức bước post-processing trong pipeline Spring AI.
-- Đánh giá tác động của tinh lọc đến recall, precision, token và chất lượng câu trả lời.
+- Distinguish topically related passages from passages that actually provide evidence for the question.
+- Filter results by relevance and use a reranker when needed.
+- Identify exact duplicates, near-duplicates, and overlapping chunks.
+- Remove duplicate content while preserving complementary or conflicting evidence.
+- Preserve source metadata, version, and location after merging results.
+- Organize the post-processing step in a Spring AI pipeline.
+- Evaluate the impact of refinement on recall, precision, tokens, and answer quality.
 
-## Vì sao cần tinh lọc sau retrieval?
+## Why Refine After Retrieval?
 
-Retriever thường tối ưu cho việc tìm ứng viên có khả năng liên quan. Nó không nhất thiết biết đoạn nào trả lời trực tiếp câu hỏi, đoạn nào chỉ nhắc đến một thuật ngữ, hoặc hai kết quả có nội dung gần như giống nhau.
+A retriever typically optimizes for finding potentially relevant candidates. It does not necessarily know which passage directly answers the question, which merely mentions a term, or whether two results have nearly identical content.
 
-Ví dụ, câu hỏi là:
+For example, the question is:
 
 ~~~text
-Trong trường hợp hoàn tiền trên 5 triệu đồng, ai phải phê duyệt?
+For a refund exceeding 5 million VND, who must approve it?
 ~~~
 
-Kết quả retrieval ban đầu có thể gồm:
+Initial retrieval results might include:
 
-1. Đoạn nêu rõ yêu cầu trên 5 triệu đồng cần giám đốc đơn vị phê duyệt.
-2. Đoạn giới thiệu chung về quy trình hoàn tiền.
-3. Một chunk khác lặp lại gần như nguyên văn đoạn thứ nhất do overlap.
-4. Đoạn mô tả thời hạn xử lý yêu cầu hoàn tiền.
-5. Một tài liệu cũ ghi người phê duyệt là trưởng bộ phận.
+1. A passage stating clearly that requests over 5 million VND require unit director approval.
+2. A general introduction to the refund workflow.
+3. Another chunk repeating the first passage almost verbatim due to overlap.
+4. A passage describing the turnaround time for refund requests.
+5. An old document stating the approver is the department manager.
 
-Các đoạn 1, 2 và 4 có thể bổ sung ngữ cảnh ở mức khác nhau; đoạn 3 là nội dung lặp; đoạn 5 có thể là phiên bản cũ hoặc bằng chứng mâu thuẫn cần được xem xét. Nếu chỉ lấy top-k rồi ghép tất cả vào prompt, mô hình có thể lặp câu trả lời, nhầm phiên bản hoặc chọn sai người phê duyệt.
+Passages 1, 2, and 4 may add context to varying degrees; passage 3 is duplicate content; passage 5 may be an outdated version or conflicting evidence needing inspection. If you simply take the top-k and concatenate them all into the prompt, the model may repeat itself, confuse versions, or pick the wrong approver.
 
-Tinh lọc cần trả lời ba câu hỏi:
+Refinement needs to answer three questions:
 
-- Đoạn này có hỗ trợ trực tiếp hoặc bổ sung cần thiết cho câu hỏi không?
-- Đoạn này có lặp lại thông tin đã có mà không thêm bằng chứng mới không?
-- Việc bỏ đoạn này có làm mất điều kiện, ngoại lệ, phiên bản hoặc góc nhìn quan trọng không?
+- Does this passage directly support or provide necessary context for the question?
+- Does this passage repeat existing information without adding new evidence?
+- Would dropping this passage lose an important condition, exception, version, or perspective?
 
 ~~~mermaid
 flowchart TD
-    A["Kết quả từ một hoặc nhiều retriever"] --> B["Kiểm tra quyền và metadata"]
-    B --> C["Loại bản sao chính xác"]
-    C --> D["Đánh giá mức liên quan"]
-    D --> E["Phát hiện đoạn gần trùng"]
-    E --> F["Giữ bằng chứng bổ sung và mâu thuẫn"]
-    F --> G["Xếp hạng và giới hạn context"]
-    G --> H["Document context cho Chat Model"]
+    A["Results from one or more retrievers"] --> B["Permission and metadata checks"]
+    B --> C["Exact duplicate removal"]
+    C --> D["Relevance evaluation"]
+    D --> E["Near-duplicate detection"]
+    E --> F["Preserve complementary and conflicting evidence"]
+    F --> G["Rank and enforce context limits"]
+    G --> H["Document context for Chat Model"]
 ~~~
 
-Thứ tự chi tiết có thể thay đổi. Ví dụ, một reranker có thể chạy trước hoặc sau khi gộp bản sao. Điều quan trọng là quyền truy cập được kiểm tra trước khi nội dung được sử dụng, còn mọi bước loại bỏ đều phải bảo toàn khả năng truy vết và không làm mất bằng chứng có ý nghĩa.
+The detailed order can vary. For instance, a reranker may run before or after merging duplicates. What matters is that access permissions are checked before content is used, and every removal step preserves traceability without dropping meaningful evidence.
 
-## Phân biệt mức liên quan và mức trùng lặp
+## Distinguishing Relevance and Duplication
 
-Hai khái niệm này giải quyết hai vấn đề khác nhau:
+These two concepts address two different problems:
 
-| Khái niệm | Câu hỏi cần trả lời | Ví dụ |
+| Concept | Question to answer | Example |
 | --- | --- | --- |
-| Relevance | Đoạn có giúp trả lời câu hỏi không? | Đoạn nêu người phê duyệt có liên quan trực tiếp |
-| Exact duplicate | Hai đoạn có cùng nội dung hoặc cùng định danh không? | Cùng chunk được trả về từ hai query |
-| Near duplicate | Hai đoạn có nội dung gần như giống nhau không? | Hai bản sao chỉ khác khoảng trắng hoặc câu mở đầu |
-| Complementary evidence | Hai đoạn có bổ sung thông tin khác nhau không? | Một đoạn nêu điều kiện, đoạn kia nêu ngoại lệ |
-| Conflicting evidence | Hai đoạn có đưa ra kết luận khác nhau không? | Hai phiên bản chính sách quy định người phê duyệt khác nhau |
+| Relevance | Does the passage help answer the question? | A passage naming the approver is directly relevant |
+| Exact duplicate | Do two passages have the same content or identifier? | Same chunk returned from two queries |
+| Near duplicate | Is the content of two passages nearly identical? | Two copies differing only in whitespace or an opening sentence |
+| Complementary evidence | Do two passages contribute different information? | One passage states the rule; the other states an exception |
+| Conflicting evidence | Do two passages reach different conclusions? | Two policy versions specify different approvers |
 
-Không nên dùng một ngưỡng similarity duy nhất để giải quyết tất cả vấn đề. Một đoạn có thể rất giống đoạn khác nhưng vẫn chứa ngoại lệ quan trọng. Một đoạn có điểm tương đồng thấp hơn có thể lại là bằng chứng duy nhất trả lời đúng câu hỏi.
+A single similarity threshold should not be used to solve all problems. One passage can be very similar to another yet contain a crucial exception. Another passage with a lower similarity score might be the only evidence that correctly answers the question.
 
-## Lọc đoạn không liên quan
+## Filtering Irrelevant Passages
 
-### Điểm từ retriever không phải độ đúng của câu trả lời
+### Retriever Scores Are Not Answer Correctness
 
-Vector store có thể trả về điểm similarity hoặc distance. Điểm này phản ánh mức gần giữa vector query và vector Document theo metric của index. Nó không phải xác suất đoạn văn đúng, cũng không bảo đảm đoạn đó trả lời trực tiếp câu hỏi.
+A vector store may return a similarity or distance score. This score reflects proximity between the query vector and the `Document` vector under the index metric. It is neither the probability that the passage is true nor a guarantee that the passage directly answers the question.
 
-Ví dụ, câu hỏi về người phê duyệt có thể truy xuất một đoạn mô tả toàn bộ quy trình hoàn tiền. Đoạn đó gần về ngữ nghĩa nhưng chưa chắc chứa tên người phê duyệt. Ngược lại, một đoạn có thuật ngữ khác nhưng nêu đúng vai trò và điều kiện có thể là bằng chứng cần thiết.
+For instance, a question about the approver might retrieve a passage describing the entire refund procedure. That passage is semantically close yet might not name the approver. Conversely, a passage using different terminology while stating the exact role and condition may be the essential evidence.
 
-Khi lọc theo điểm từ retriever:
+When filtering by retriever scores:
 
-- Chỉ so sánh điểm trong cùng model, metric và cách triển khai.
-- Xác định điểm là similarity hay distance; chiều tốt hơn có thể khác nhau.
-- Hiệu chỉnh ngưỡng trên tập truy vấn có nhãn.
-- Không dùng điểm của hai nguồn khác thang đo như thể tương đương.
-- Giữ lại một số kết quả dự phòng khi ngưỡng có thể làm mất recall.
+- Compare scores only within the same model, metric, and implementation.
+- Determine whether the score is similarity or distance; the better direction can differ.
+- Calibrate thresholds on a labeled query set.
+- Do not treat scores from two differently scaled sources as equivalent.
+- Retain some fallback candidates when a threshold risks hurting recall.
 
-### Dùng reranker để đánh giá query-document
+### Using a Reranker for Query-Document Evaluation
 
-Reranker đánh giá trực tiếp cặp câu hỏi và đoạn tài liệu, thường cho thứ hạng phù hợp hơn với ý định cụ thể. Có thể dùng cross-encoder hoặc một mô hình xếp hạng được cung cấp qua dịch vụ riêng. Reranker thường tốn thêm thời gian và chi phí, vì vậy chỉ nên chạy trên một tập ứng viên đã được giới hạn.
+A reranker evaluates the question and document passage pair directly, often yielding a ranking better aligned with specific intent. You can use a cross-encoder or a ranking model exposed via a dedicated service. Rerankers typically add latency and cost, so they should only run on a bounded candidate set.
 
-Một luồng phổ biến:
+A common flow:
 
-1. Retriever lấy top-k tương đối rộng để giữ recall.
-2. Ứng dụng loại bản sao chính xác.
-3. Reranker chấm điểm từng cặp query-document.
-4. Ứng dụng sắp xếp lại và loại đoạn dưới ngưỡng đã hiệu chỉnh.
-5. Bộ chọn context giữ các đoạn có ích và đa dạng.
+1. Retriever fetches a relatively broad top-k to preserve recall.
+2. Application removes exact duplicates.
+3. Reranker scores each query-document pair.
+4. Application reorders and drops passages below a calibrated threshold.
+5. Context selector retains useful and diverse passages.
 
-Ví dụ, vector search lấy 20 ứng viên; exact dedup còn 16; reranker xếp hạng 16 đoạn theo câu hỏi; ứng dụng chỉ giữ 5 đến 8 đoạn phù hợp nhất tùy ngân sách token. Các con số này là ví dụ, cần kiểm thử với dữ liệu thật.
+For example, vector search fetches 20 candidates; exact dedup leaves 16; the reranker ranks the 16 passages against the query; the application retains only the 5 to 8 best-fitting passages depending on the token budget. These numbers are illustrative and must be tested on real data.
 
-### Đánh giá mức liên quan theo vai trò của đoạn
+### Evaluating Relevance by Passage Role
 
-Không phải mọi đoạn đều phải chứa câu trả lời cuối cùng. Một số đoạn cung cấp:
+Not every passage has to contain the final answer. Some passages provide:
 
-- Định nghĩa thuật ngữ cần thiết để hiểu câu hỏi.
-- Điều kiện áp dụng của quy định.
-- Ngoại lệ hoặc trường hợp không áp dụng.
-- Bước trước hoặc sau trong quy trình.
-- Bằng chứng đối chiếu với một phiên bản hoặc nguồn khác.
+- Term definitions needed to understand the question.
+- Applicability conditions of a rule.
+- Exceptions or non-applicable cases.
+- Preceding or following steps in a procedure.
+- Comparative evidence against another version or source.
 
-Vì vậy, lọc relevance cần xét cả bằng chứng trực tiếp và ngữ cảnh bổ trợ. Nếu chỉ giữ các đoạn có câu trả lời giống hệt câu hỏi, hệ thống có thể bỏ mất điều kiện hoặc ngoại lệ làm thay đổi kết luận.
+Therefore, relevance filtering must consider both direct evidence and supporting context. Keeping only passages that mirror the question's wording can drop conditions or exceptions that alter the conclusion.
 
-### Xử lý kết quả dưới ngưỡng
+### Handling Below-Threshold Results
 
-Khi tất cả đoạn đều dưới ngưỡng, ứng dụng không nên cố chọn một đoạn chỉ để có context. Có thể:
+When all passages fall below the threshold, the application should not force-pick a passage just to populate the context. It can:
 
-- Trả về trạng thái không tìm thấy bằng chứng phù hợp.
-- Chạy một truy vấn bổ sung nếu còn ngân sách.
-- Viết lại câu hỏi hoặc chuyển sang tìm kiếm từ khóa.
-- Yêu cầu người dùng làm rõ thuật ngữ hoặc phạm vi.
+- Return a status indicating no suitable evidence was found.
+- Run a follow-up query if budget remains.
+- Rewrite the question or switch to keyword search.
+- Ask the user to clarify terminology or scope.
 
-Ngưỡng phải được hiệu chỉnh cho từng loại truy vấn hoặc nguồn nếu phân bố điểm khác nhau. Một ngưỡng chung cho mọi embedding model, ngôn ngữ và retriever thường khó duy trì chất lượng.
+Thresholds must be calibrated per query type or source when score distributions differ. A single threshold across all embedding models, languages, and retrievers rarely sustains quality.
 
-## Loại bản sao chính xác
+## Removing Exact Duplicates
 
-### Ưu tiên định danh ổn định
+### Prefer Stable Identifiers
 
-Nếu Document có ID ổn định, source ID và chunk ID, nên dùng chúng để nhận diện bản sao trước khi so sánh nội dung. Ví dụ, cùng một chunk có thể xuất hiện nhiều lần do:
+If a `Document` has a stable ID, source ID, and chunk ID, use them to identify duplicates before comparing content. For example, the same chunk can appear multiple times because:
 
-- Nhiều query trong MultiQueryExpander trả về cùng một Document.
-- Hai retriever cùng đọc một kho dữ liệu.
-- Một nguồn đồng bộ bản sao của tài liệu từ nguồn khác.
-- Retry hoặc hợp nhất kết quả lặp lại cùng bản ghi.
+- Multiple queries in `MultiQueryExpander` return the same `Document`.
+- Two retrievers read the same data store.
+- One source syncs copies of a document from another source.
+- Retries or merges repeat the same record.
 
-Metadata gợi ý:
+Suggested metadata:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| sourceId | Định danh tài liệu tại nguồn gốc |
-| documentVersion | Phiên bản nội dung |
-| chunkId | Định danh chunk trong tài liệu |
-| sectionPath | Đường dẫn mục |
-| page | Trang hoặc vị trí |
-| contentHash | Hash nội dung chuẩn hóa |
+| sourceId | Document identifier at the origin source |
+| documentVersion | Content version |
+| chunkId | Chunk identifier within the document |
+| sectionPath | Section path |
+| page | Page or location |
+| contentHash | Hash of normalized content |
 
-Khóa nhận diện có thể kết hợp sourceId, documentVersion và chunkId. Cùng một chunk ở hai phiên bản khác nhau không nên bị gộp nếu phiên bản ảnh hưởng hiệu lực hoặc ý nghĩa.
+The identity key can combine `sourceId`, `documentVersion`, and `chunkId`. The same chunk across two different versions should not be merged if version affects validity or meaning.
 
-### Hash nội dung chuẩn hóa
+### Normalized Content Hashing
 
-Khi nguồn không cung cấp ID đáng tin cậy, có thể tạo hash từ nội dung đã chuẩn hóa. Chuẩn hóa có thể gồm:
+When a source does not provide reliable IDs, you can generate a hash from normalized content. Normalization may include:
 
-- Chuẩn hóa Unicode về dạng NFC.
-- Loại khoảng trắng thừa và chuẩn hóa xuống dòng.
-- Loại định dạng trình bày không mang ý nghĩa nếu đã xác định được quy tắc.
-- Giữ lại dấu câu, số liệu, phủ định và mã định danh.
+- Unicode normalization to NFC form.
+- Collapsing extra whitespace and normalizing line breaks.
+- Stripping non-semantic presentation formatting where rules are established.
+- Preserving punctuation, numbers, negations, and identifiers.
 
-Không nên xóa dấu câu hoặc chuyển mọi ký tự thành chữ thường một cách tùy tiện. Với mã nguồn, tên class và ID có thể phân biệt chữ hoa/chữ thường. Hash chỉ giúp phát hiện nội dung giống nhau sau một số phép chuẩn hóa đã định nghĩa; nó không phát hiện được hai đoạn diễn đạt khác nhau nhưng cùng ý nghĩa.
+Do not strip punctuation or lowercase all characters indiscriminately. For source code, class names and IDs can be case-sensitive. Hashing only detects identical content after defined normalizations; it cannot detect two passages phrased differently with the same meaning.
 
-Ví dụ helper Java:
+Java helper example:
 
 ~~~java
 static String canonicalText(String text) {
@@ -186,61 +186,61 @@ static String sha256(String text) {
 }
 ~~~
 
-Đoạn mã cần các import java.text.Normalizer, java.security.MessageDigest, java.security.NoSuchAlgorithmException, java.nio.charset.StandardCharsets và java.util.HexFormat. HexFormat có từ Java 17. Nếu dự án dùng Java cũ hơn, có thể dùng cách mã hóa hex tương ứng.
+The snippet requires imports `java.text.Normalizer`, `java.security.MessageDigest`, `java.security.NoSuchAlgorithmException`, `java.nio.charset.StandardCharsets`, and `java.util.HexFormat`. `HexFormat` has been available since Java 17. If the project targets an older Java version, use an equivalent hex encoding approach.
 
-### Giữ provenance khi gộp bản sao
+### Preserving Provenance When Merging Duplicates
 
-Khi hai nguồn trả cùng nội dung, chỉ giữ một bản Document trong context có thể tiết kiệm token. Tuy nhiên, không nên vứt bỏ nguồn còn lại. Hãy giữ danh sách source reference, URI hoặc ID gốc trong metadata hoặc một wrapper kết quả để có thể tạo dẫn nguồn đầy đủ và điều tra khi cần.
+When two sources return identical content, keeping a single `Document` in context saves tokens. However, do not discard the remaining source. Preserve the list of source references, URIs, or original IDs in metadata or a result wrapper so full citations can be generated and audited when needed.
 
-Nếu hai bản sao có mức thẩm quyền khác nhau, có thể chọn bản chính làm nội dung hiển thị nhưng vẫn ghi nhận nguồn phụ. Nếu hai bản sao khác ngày cập nhật hoặc hiệu lực, phải xem xét phiên bản trước khi gộp.
+If two copies carry different levels of authority, you can pick the primary copy as displayed content while still recording the secondary source. If two copies differ in update date or effective period, inspect the version before merging.
 
-## Nhận diện đoạn gần trùng
+## Detecting Near-Duplicate Passages
 
-Exact hash không phát hiện được các đoạn khác một vài từ nhưng lặp lại phần lớn nội dung. Near-duplicate detection giúp giảm những bản sao như vậy.
+Exact hashes cannot detect passages differing by a few words yet repeating most of their content. Near-duplicate detection helps reduce such redundancies.
 
-Các kỹ thuật thường dùng:
+Common techniques:
 
-| Kỹ thuật | Cách hoạt động | Điểm cần lưu ý |
+| Technique | How it works | Considerations |
 | --- | --- | --- |
-| Token/ngram overlap | So sánh tỷ lệ từ hoặc cụm từ chung | Dễ triển khai, nhạy với cách diễn đạt |
-| Jaccard similarity | So sánh giao và hợp của tập token/shingle | Bỏ qua thứ tự nếu dùng tập đơn giản |
-| MinHash/SimHash | Tạo dấu vân tay gần đúng để tìm ứng viên tương tự | Phù hợp tập lớn, cần chọn cấu hình |
-| Embedding similarity | So sánh vector của hai Document | Có thể gộp nhầm đoạn cùng chủ đề nhưng khác bằng chứng |
-| Cross-encoder reranker | Đánh giá cặp đoạn hoặc mức bổ sung theo câu hỏi | Tốn chi phí hơn, cần giới hạn ứng viên |
+| Token/ngram overlap | Compares ratio of shared words or phrases | Easy to implement, sensitive to phrasing |
+| Jaccard similarity | Compares intersection and union of token/shingle sets | Ignores order if using plain sets |
+| MinHash/SimHash | Creates approximate fingerprints to find similar candidates | Fits large sets, requires tuning configuration |
+| Embedding similarity | Compares vectors of two `Document` objects | May wrongly merge on-topic passages with different evidence |
+| Cross-encoder reranker | Evaluates passage pairs or marginal value against query | Higher cost, requires bounding candidates |
 
-### So sánh theo nhóm phù hợp
+### Comparing Within Appropriate Groups
 
-Không nên so sánh mọi Document với mọi Document nếu tập kết quả lớn. Có thể chỉ so sánh trong cùng sourceId, documentVersion, sectionPath hoặc nhóm nội dung tương đồng. Điều này giảm số phép so sánh và tránh gộp các tài liệu khác phạm vi.
+Do not compare every `Document` against every other `Document` if the result set is large. You can compare only within the same `sourceId`, `documentVersion`, `sectionPath`, or similar content group. This cuts comparisons and avoids merging out-of-scope documents.
 
-Với tập n kết quả, so sánh mọi cặp có thể cần đến n(n-1)/2 phép so sánh. Khi n tăng, chi phí tăng theo bình phương. Có thể giảm chi phí bằng exact dedup trước, chia nhóm theo metadata, hoặc dùng cấu trúc tìm kiếm gần đúng để tìm cặp ứng viên.
+For a set of n results, pairwise comparison can require up to n(n-1)/2 checks. As n grows, cost scales quadratically. Cost can be reduced by running exact dedup first, grouping by metadata, or using approximate search structures to find candidate pairs.
 
-### Ngưỡng near-duplicate
+### Near-Duplicate Thresholds
 
-Một ngưỡng như Jaccard 0.9 hoặc embedding cosine 0.95 chỉ nên xem là ví dụ thử nghiệm. Không có ngưỡng phổ quát cho mọi ngôn ngữ và loại tài liệu. Hai đoạn cùng chủ đề có thể có embedding rất gần nhưng chứa hai điều kiện khác nhau.
+A threshold such as Jaccard 0.9 or embedding cosine 0.95 should only be treated as an experimental example. There is no universal threshold across all languages and document types. Two passages on the same topic can have very close embeddings while stating two different conditions.
 
-Khi quyết định gộp, cần xem:
+When deciding whether to merge, examine:
 
-- Có cùng nguồn và phiên bản không?
-- Hai đoạn có cùng kết luận, điều kiện và ngoại lệ không?
-- Đoạn nào chứa thông tin bổ sung?
-- Việc bỏ một đoạn có làm mất dẫn chứng hoặc vị trí nguồn không?
-- Hai đoạn có thể mâu thuẫn do khác thời điểm hiệu lực không?
+- Do they share the same source and version?
+- Do both passages have the same conclusions, conditions, and exceptions?
+- Which passage contains supplementary information?
+- Would dropping one passage lose citations or source locations?
+- Could the two passages conflict due to different effective dates?
 
-Nếu chưa chắc chắn, nên giữ cả hai hoặc đưa chúng vào bước reranking thay vì loại bỏ ngay.
+When uncertain, keep both or pass them to the reranking step instead of dropping immediately.
 
-## Xử lý chunk chồng lấn
+## Handling Overlapping Chunks
 
-Chunk overlap được tạo có chủ đích để giữ ngữ cảnh ở ranh giới. Ví dụ, chunk A chứa câu 1 đến 5, chunk B chứa câu 4 đến 8. Hai chunk có hai câu chung, nhưng mỗi chunk vẫn có phần nội dung riêng.
+Chunk overlap is created intentionally to preserve context at boundaries. For instance, chunk A contains sentences 1 to 5, and chunk B contains sentences 4 to 8. Both chunks share two sentences, yet each chunk still has unique content.
 
-Nếu loại chunk B chỉ vì similarity cao với chunk A, ứng dụng có thể mất câu 6 đến 8. Cách xử lý tốt hơn:
+If chunk B is dropped solely because of high similarity to chunk A, the application can lose sentences 6 to 8. Better handling:
 
-- Dùng sourceId, chunkIndex, startOffset và endOffset để nhận biết các chunk liền kề.
-- Nếu cần, ghép các phần chồng lấn theo vị trí nguồn thay vì loại nguyên chunk.
-- Giữ đoạn có phần nội dung độc nhất hoặc điều kiện bổ sung.
-- Không gộp qua ranh giới tiêu đề, bảng, mã hoặc phiên bản nếu quan hệ không rõ.
-- Giữ vị trí nguồn để dẫn chứng sau khi ghép.
+- Use `sourceId`, `chunkIndex`, `startOffset`, and `endOffset` to recognize adjacent chunks.
+- When needed, merge overlapping regions by source offset instead of dropping an entire chunk.
+- Keep passages with unique content or additional conditions.
+- Do not merge across heading, table, code, or version boundaries when relationships are unclear.
+- Preserve source location for citations after merging.
 
-Ví dụ metadata:
+Example metadata:
 
 ~~~text
 sourceId        = "refund-policy"
@@ -248,65 +248,65 @@ documentVersion = "2026-03"
 chunkIndex      = 12
 startOffset     = 8400
 endOffset       = 10200
-sectionPath     = "Hoàn tiền > Điều kiện áp dụng"
+sectionPath     = "Refunds > Eligibility conditions"
 ~~~
 
-Khi hai chunk có khoảng offset giao nhau, coordinator có thể xác định phần lặp và tạo một đoạn hợp nhất. Đây là xử lý do ứng dụng xây dựng; VectorStore không mặc định hiểu ranh giới nội dung gốc của mọi parser.
+When two chunks have intersecting offset ranges, the coordinator can identify the repeated region and build one merged passage. This is application-built logic; `VectorStore` does not inherently understand the original content boundaries of every parser.
 
-Với bảng hoặc mã nguồn, việc ghép cần tôn trọng cấu trúc. Hai chunk có thể chứa cùng tiêu đề cột hoặc chữ ký phương thức nhưng mỗi chunk có hàng hoặc block lệnh khác nhau. Phần tiêu đề lặp không phải lý do để bỏ dữ liệu hàng hoặc mã duy nhất.
+For tables or source code, merging must respect structure. Two chunks may share column headers or method signatures while each holds distinct rows or statement blocks. Repeated headers are not a reason to discard unique row data or code.
 
-## Giữ bằng chứng bổ sung và mâu thuẫn
+## Preserving Complementary and Conflicting Evidence
 
-### Đoạn bổ sung không phải đoạn trùng
+### Complementary Passages Are Not Duplicates
 
-Hai đoạn có thể dùng từ ngữ gần nhau nhưng trả lời hai phần khác nhau của câu hỏi. Ví dụ:
+Two passages may use similar wording yet answer two distinct parts of the question. For example:
 
-- Đoạn A nêu điều kiện được hoàn tiền.
-- Đoạn B nêu thời hạn gửi yêu cầu.
-- Đoạn C nêu người có quyền phê duyệt.
+- Passage A states the eligibility conditions for a refund.
+- Passage B states the submission deadline.
+- Passage C states who holds approval authority.
 
-Không nên loại B và C chỉ vì chúng cùng nhắc đến hoàn tiền. Một bộ tinh lọc tốt giữ các khía cạnh cần thiết để trả lời đầy đủ.
+Do not drop B and C just because they also mention refunds. A good refiner keeps the facets required for a complete answer.
 
-### Không gộp các phiên bản mâu thuẫn
+### Never Merge Conflicting Versions
 
-Nếu tài liệu năm trước quy định trưởng bộ phận phê duyệt, còn tài liệu hiện hành quy định giám đốc đơn vị phê duyệt, đây không phải bản sao cần gộp. Cần giữ metadata version, effectiveAt, status và source authority để xác định tài liệu có hiệu lực.
+If last year's document states the department manager approves, while the current document states the unit director approves, these are not duplicates to merge. Retain `version`, `effectiveAt`, `status`, and `source authority` metadata to determine the effective document.
 
-Khi câu hỏi không chỉ rõ thời điểm, ứng dụng có thể ưu tiên phiên bản hiện hành theo chính sách. Nếu có xung đột mà không xác định được nguồn có thẩm quyền, câu trả lời nên nêu rõ mâu thuẫn hoặc yêu cầu làm rõ thay vì tự chọn một kết luận.
+When a question specifies no point in time, the application can prioritize the current version per policy. If a conflict exists without an identifiable authoritative source, the answer should clearly state the conflict or ask for clarification instead of picking a conclusion arbitrarily.
 
-### Giữ nguồn gốc của nhận định
+### Preserving Claim Provenance
 
-Mỗi đoạn giữ lại cần mang theo source, document ID, version và vị trí. Khi gộp bản sao, có thể lưu nhiều source reference. Khi rerank hoặc sắp xếp lại, không được làm mất liên hệ giữa điểm xếp hạng và Document tương ứng.
+Every retained passage must carry its source, document ID, version, and location. When merging duplicates, multiple source references can be stored. When reranking or reordering, do not sever the link between ranking scores and the corresponding `Document`.
 
-## Pipeline tinh lọc đề xuất
+## Recommended Refinement Pipeline
 
-Một pipeline thực tế có thể chia thành các bước:
+A practical pipeline can be divided into these steps:
 
-1. **Kiểm tra quyền:** loại dữ liệu người dùng không được phép truy cập trước khi dùng nội dung.
-2. **Chuẩn hóa metadata:** bổ sung source ID, version, chunk ID và loại nội dung nếu có.
-3. **Exact dedup:** gộp các bản sao theo định danh ổn định hoặc hash nội dung.
-4. **Relevance scoring:** dùng điểm retriever đã hiệu chỉnh hoặc reranker chung.
-5. **Near-duplicate reduction:** phát hiện các đoạn gần trùng trong nhóm phù hợp.
-6. **Evidence preservation:** giữ các đoạn bổ sung, ngoại lệ và mâu thuẫn cần thiết.
-7. **Diversification:** tránh chọn quá nhiều chunk từ cùng một mục nếu các mục khác có bằng chứng hữu ích.
-8. **Context budgeting:** giới hạn tổng số Document và token trước khi tạo prompt.
+1. **Permission check:** remove data the user is unauthorized to access before using content.
+2. **Metadata normalization:** attach source ID, version, chunk ID, and content type if available.
+3. **Exact dedup:** merge copies by stable identifier or normalized content hash.
+4. **Relevance scoring:** use calibrated retriever scores or a unified reranker.
+5. **Near-duplicate reduction:** detect near-duplicate passages within appropriate groups.
+6. **Evidence preservation:** keep necessary complementary passages, exceptions, and conflicts.
+7. **Diversification:** avoid picking too many chunks from a single section when other sections hold useful evidence.
+8. **Context budgeting:** bound total `Document` count and tokens before building the prompt.
 
 ~~~mermaid
 flowchart TD
-    A["Candidate Documents"] --> B["Authorization và validation"]
-    B --> C["Exact dedup theo ID/hash"]
-    C --> D["Rerank hoặc relevance filter"]
+    A["Candidate Documents"] --> B["Authorization and validation"]
+    B --> C["Exact dedup by ID/hash"]
+    C --> D["Rerank or relevance filter"]
     D --> E["Near-duplicate detection"]
-    E --> F["Giữ complementary/conflicting evidence"]
-    F --> G["Diversify theo nguồn và mục"]
-    G --> H["Giới hạn số Document và token"]
-    H --> I["Context có provenance"]
+    E --> F["Keep complementary/conflicting evidence"]
+    F --> G["Diversify by source and section"]
+    G --> H["Enforce Document count and token limits"]
+    H --> I["Context with provenance"]
 ~~~
 
-Thứ tự có thể thay đổi theo chi phí. Ví dụ, nếu reranker rất đắt, exact dedup trước giúp giảm số ứng viên phải chấm điểm. Nếu điểm relevance từ các nguồn không thể so sánh, cần chuẩn hóa hoặc dùng reranker chung trước khi xếp hạng toàn bộ.
+The order can shift based on cost. For instance, if the reranker is expensive, running exact dedup first shrinks the candidates requiring scoring. If relevance scores from different sources are incomparable, normalize them or apply a common reranker before ranking globally.
 
-## Ví dụ post-processing trong Java
+## Post-Processing Example in Java
 
-Ví dụ sau minh họa một lớp tinh lọc do ứng dụng xây dựng. RankedDocument giữ điểm relevance do retriever hoặc reranker cung cấp và danh sách nguồn tham chiếu. Nó không phải kiểu dữ liệu chuẩn của Spring AI.
+The following example illustrates an application-built refinement layer. `RankedDocument` holds the relevance score provided by the retriever or reranker and a list of source references. It is not a standard Spring AI data type.
 
 ~~~java
 public record RankedDocument(
@@ -316,7 +316,7 @@ public record RankedDocument(
 }
 ~~~
 
-### Lọc theo relevance và gộp exact duplicate
+### Relevance Filtering and Exact Duplicate Merging
 
 ~~~java
 List<RankedDocument> refineExact(
@@ -365,9 +365,9 @@ List<RankedDocument> refineExact(
 }
 ~~~
 
-Các hàm duplicateKey và cách tạo sourceRefs cần được triển khai theo metadata của ứng dụng. Đoạn mã minh họa lọc theo ngưỡng và giữ nguồn của các bản sao. minimumRelevance chỉ có ý nghĩa khi điểm đầu vào được chuẩn hóa hoặc đến từ cùng một reranker; không áp dụng một threshold chung lên score khác thang đo.
+The `duplicateKey` function and `sourceRefs` construction must be implemented according to the application's metadata. The snippet demonstrates threshold filtering and preserving duplicate sources. `minimumRelevance` is only meaningful when input scores are normalized or come from the same reranker; do not apply one threshold across differently scaled scores.
 
-Ví dụ tạo khóa:
+Key generation example:
 
 ~~~java
 String duplicateKey(Document document) {
@@ -385,11 +385,11 @@ String duplicateKey(Document document) {
 }
 ~~~
 
-value là helper chuyển metadata thành chuỗi không rỗng. Trong hệ thống có bản sao giữa nhiều nguồn, có thể bổ sung chế độ exact content hash xuyên nguồn; chỉ bật khi chính sách cho phép gộp và vẫn giữ toàn bộ provenance. Không nên dùng một khóa đơn giản làm mất khác biệt phiên bản.
+`value` is a helper converting metadata into a non-empty string. In systems with duplicates across multiple sources, a cross-source exact content hash mode can be added; enable it only when policy allows merging and keep full provenance. Do not use a simplistic key that erases version distinctions.
 
-### Near-duplicate reduction
+### Near-Duplicate Reduction
 
-Sau exact dedup, có thể dùng một thuật toán so sánh gần trùng trên tập nhỏ hơn. Ví dụ, với nội dung văn xuôi cùng nguồn và cùng phiên bản, ứng dụng có thể tính Jaccard trên token shingles rồi chỉ gộp khi vượt ngưỡng đã hiệu chỉnh và không phát hiện điều kiện khác biệt.
+After exact dedup, a near-duplicate comparison algorithm can run on the smaller set. For example, for prose from the same source and version, the application can compute Jaccard similarity on token shingles and merge only when exceeding a calibrated threshold without detecting differing conditions.
 
 Pseudocode:
 
@@ -403,11 +403,11 @@ for each candidate in rankedCandidates:
         retain candidate
 ~~~
 
-Đây là thuật toán ứng dụng, không phải một API Spring AI cụ thể. Với tập lớn, dùng LSH hoặc MinHash để giảm số cặp phải so sánh. Với bằng chứng quan trọng, nên giữ cả hai khi thuật toán không đủ chắc chắn.
+This is an application algorithm, not a specific Spring AI API. For large sets, use LSH or MinHash to reduce pair comparisons. For critical evidence, keep both when the algorithm is not sufficiently certain.
 
-## Tích hợp trong Spring AI RAG
+## Integrating in Spring AI RAG
 
-Trong Spring AI, retriever trả về danh sách Document; advisor điều phối retrieval và bổ sung các Document vào context. Có thể đặt bước tinh lọc trong một adapter DocumentRetriever do ứng dụng xây dựng:
+In Spring AI, a retriever returns a list of `Document` objects; the advisor coordinates retrieval and injects `Document` objects into the context. The refinement step can be placed inside an application-built `DocumentRetriever` adapter:
 
 ~~~java
 public final class RefiningDocumentRetriever
@@ -431,9 +431,9 @@ public final class RefiningDocumentRetriever
 }
 ~~~
 
-DocumentRefiner là interface do ứng dụng định nghĩa. Adapter gọi retriever gốc, sau đó áp dụng relevance filter, exact/near dedup và giới hạn context. Cần đối chiếu package và chữ ký DocumentRetriever với phiên bản Spring AI đang sử dụng.
+`DocumentRefiner` is an application-defined interface. The adapter invokes the underlying retriever, then applies relevance filtering, exact/near dedup, and context limits. Verify the `DocumentRetriever` package and signature against the Spring AI version in use.
 
-Khi đã có retriever tinh lọc, có thể cung cấp nó cho RetrievalAugmentationAdvisor:
+Once the refining retriever is ready, it can be supplied to `RetrievalAugmentationAdvisor`:
 
 ~~~java
 DocumentRetriever refinedRetriever =
@@ -446,124 +446,124 @@ RetrievalAugmentationAdvisor ragAdvisor =
 
 String answer = chatClient.prompt()
     .advisors(ragAdvisor)
-    .user("Ai phê duyệt yêu cầu hoàn tiền trên 5 triệu đồng?")
+    .user("Who approves a refund request exceeding 5 million VND?")
     .call()
     .content();
 ~~~
 
-Các lớp RefiningDocumentRetriever và DocumentRefiner là thành phần ứng dụng, không phải class dựng sẵn của Spring AI. Cách này giữ phần tinh lọc có thể kiểm thử độc lập và cho phép thay đổi thuật toán mà không phải viết lại logic gọi Chat Model.
+`RefiningDocumentRetriever` and `DocumentRefiner` are application components, not built-in Spring AI classes. This pattern keeps refinement independently testable and lets you swap algorithms without rewriting Chat Model invocation logic.
 
-Nếu pipeline dùng nhiều retriever, có thể hợp nhất kết quả trước rồi tinh lọc một lần. Khi đó cần giữ source label và điểm gốc của từng retriever. Nếu mỗi nguồn có chính sách quyền khác nhau, phải áp dụng quyền trong adapter trước khi hợp nhất; bước tinh lọc chung không được dùng để thay thế authorization.
+If the pipeline uses multiple retrievers, results can be merged first and refined once. In that case, preserve source labels and original scores from each retriever. If sources have differing permission policies, enforce permissions in the adapter before merging; shared refinement must never replace authorization.
 
-## Đa dạng hóa context
+## Diversifying Context
 
-Sau khi loại bản sao và lọc relevance, danh sách vẫn có thể chứa quá nhiều đoạn từ cùng một tài liệu hoặc mục. Diversification giúp context có nhiều khía cạnh cần thiết.
+After deduplication and relevance filtering, the list may still contain too many passages from the same document or section. Diversification helps context cover multiple needed facets.
 
-Một số cách chọn:
+Selection approaches:
 
-- Giới hạn số chunk tối đa từ một tài liệu hoặc section.
-- Ưu tiên các section khác nhau khi chúng trả lời các phần khác nhau của câu hỏi.
-- Dùng MMR (Maximal Marginal Relevance) để cân bằng relevance với độ khác biệt giữa các kết quả.
-- Giữ nguồn có thẩm quyền và phiên bản có hiệu lực.
-- Giữ một đoạn định nghĩa hoặc điều kiện nền khi nó cần thiết để hiểu các đoạn chi tiết.
+- Cap the maximum number of chunks from a single document or section.
+- Favor distinct sections when they answer different parts of the question.
+- Use MMR (Maximal Marginal Relevance) to balance relevance against dissimilarity between results.
+- Retain authoritative sources and effective versions.
+- Retain a definition or foundational condition passage when needed to interpret detailed passages.
 
-MMR có thể được biểu diễn khái quát:
+MMR can be expressed generally as:
 
 \[
 MMR(d) = \lambda \, Rel(d,q)
 - (1-\lambda)\max_{s \in S} Sim(d,s)
 \]
 
-Trong đó:
+Where:
 
-- Rel(d,q) là mức liên quan của Document d với query q.
-- Sim(d,s) là độ giống giữa ứng viên d và các Document đã chọn S.
-- \(\lambda\) điều chỉnh cân bằng giữa liên quan và đa dạng.
+- `Rel(d,q)` is the relevance of `Document` `d` to query `q`.
+- `Sim(d,s)` is the similarity between candidate `d` and already selected `Document` objects `S`.
+- \(\lambda\) tunes the balance between relevance and diversity.
 
-Giá trị \(\lambda\) cao ưu tiên relevance; giá trị thấp ưu tiên đa dạng. Đây là nguyên tắc xếp hạng, không phải bảo đảm rằng các đoạn được chọn luôn bổ sung đầy đủ bằng chứng. Cần đánh giá trên bộ câu hỏi thực tế.
+A high \(\lambda\) prioritizes relevance; a low value prioritizes diversity. This is a ranking principle, not a guarantee that selected passages always provide complete evidence. Evaluate on a real question set.
 
-## Giới hạn context theo token
+## Bounding Context by Tokens
 
-Sau tinh lọc, vẫn cần kiểm soát tổng token. Một danh sách có 5 Document ngắn có thể rẻ hơn 3 Document rất dài. Do đó, giới hạn số lượng nên kết hợp với ngân sách token.
+Even after refinement, total tokens must still be controlled. A list of 5 short `Document` objects can be cheaper than 3 very long `Document` objects. Therefore, count limits should be paired with a token budget.
 
-Quy trình chọn context:
+Context selection workflow:
 
-1. Xếp hạng ứng viên theo relevance đã chuẩn hóa.
-2. Chọn lần lượt theo thứ tự ưu tiên và chính sách đa dạng.
-3. Ước lượng token bằng tokenizer của Chat Model.
-4. Chỉ thêm Document nếu tổng token còn trong ngân sách.
-5. Giữ lại nguồn, phiên bản và vị trí cho mọi Document được chọn.
-6. Nếu một Document quá dài, cân nhắc cắt theo ranh giới cấu trúc hoặc lấy đoạn con có bằng chứng; không cắt giữa điều kiện và ngoại lệ.
+1. Rank candidates by normalized relevance.
+2. Select sequentially by priority order and diversity policy.
+3. Estimate tokens using the Chat Model's tokenizer.
+4. Add a `Document` only if total tokens remain within budget.
+5. Retain source, version, and location for every selected `Document`.
+6. If a `Document` is too long, consider splitting along structural boundaries or extracting the evidence-bearing sub-passage; never split between a condition and its exception.
 
-Không nên chọn context chỉ dựa trên số Document. Ngân sách còn phải dành cho system prompt, câu hỏi, lịch sử hội thoại và phần trả lời. Giữ một khoảng dự phòng để tránh vượt context window.
+Do not select context based on `Document` count alone. Budget must also leave room for the system prompt, question, conversation history, and generated reply. Keep a buffer to avoid overflowing the context window.
 
-## Đánh giá hiệu quả tinh lọc
+## Evaluating Refinement Effectiveness
 
-Tinh lọc có thể làm precision tăng nhưng recall giảm nếu loại nhầm bằng chứng. Vì vậy, không đánh giá thành công chỉ bằng việc số Document giảm.
+Refinement can boost precision while hurting recall if evidence is mistakenly dropped. Therefore, do not judge success solely by a drop in `Document` count.
 
-| Chỉ số | Câu hỏi đánh giá |
+| Metric | Evaluation question |
 | --- | --- |
-| Recall@k | Bằng chứng cần thiết còn xuất hiện sau tinh lọc không? |
-| Precision@k | Tỷ lệ Document liên quan có tăng không? |
-| Duplicate rate | Bao nhiêu kết quả là bản sao hoặc gần trùng? |
-| Unique evidence coverage | Có giữ đủ các điều kiện, ngoại lệ và góc nhìn khác nhau không? |
-| Context token count | Số token có giảm mà không mất bằng chứng không? |
-| Faithfulness | Câu trả lời có được các Document còn lại hỗ trợ không? |
-| Latency | Bước rerank và dedup có làm tăng độ trễ đáng kể không? |
+| Recall@k | Does required evidence still appear after refinement? |
+| Precision@k | Does the proportion of relevant `Document` objects increase? |
+| Duplicate rate | How many results are duplicates or near-duplicates? |
+| Unique evidence coverage | Are distinct conditions, exceptions, and perspectives preserved? |
+| Context token count | Do tokens decrease without losing evidence? |
+| Faithfulness | Is the answer supported by the remaining `Document` objects? |
+| Latency | Do rerank and dedup steps add significant delay? |
 
-Tập đánh giá nên bao gồm:
+The evaluation set should include:
 
-- Truy vấn có nhiều chunk overlap.
-- Truy vấn trả cùng Document từ nhiều query.
-- Truy vấn có bản sao ở nhiều nguồn.
-- Truy vấn cần cả điều kiện và ngoại lệ.
-- Truy vấn có hai phiên bản tài liệu mâu thuẫn.
-- Truy vấn cần mã định danh hoặc con số chính xác.
-- Truy vấn không có bằng chứng.
+- Queries with many overlapping chunks.
+- Queries returning the same `Document` from multiple sub-queries.
+- Queries with duplicates across multiple sources.
+- Queries requiring both conditions and exceptions.
+- Queries with two conflicting document versions.
+- Queries requiring exact identifiers or numbers.
+- Queries with no supporting evidence.
 
-So sánh kết quả trước và sau refinement trên cùng tập truy vấn. Ghi nhận cả các trường hợp false removal: đoạn bị loại nhưng thực tế chứa bằng chứng duy nhất. Những trường hợp này quan trọng hơn việc chỉ đếm số bản sao đã loại.
+Compare results before and after refinement on the same query set. Track false removals: dropped passages that actually held unique evidence. These cases matter more than merely counting removed duplicates.
 
-## Quan sát và bảo vệ dữ liệu
+## Observability and Data Protection
 
-Nên ghi nhận số ứng viên trước/sau mỗi bước, số bản sao exact, số near-duplicate bị gộp, số đoạn dưới ngưỡng, số Document cuối cùng và tổng token context. Theo dõi latency riêng cho reranker, hashing và semantic dedup.
+Record candidate counts before/after each step, exact duplicate counts, merged near-duplicate counts, below-threshold drops, final `Document` count, and total context tokens. Track latency separately for reranker, hashing, and semantic dedup.
 
-Không dùng nội dung query, toàn văn Document hoặc tenant ID nhạy cảm làm metric label. Dùng trace ID, nguồn đã chuẩn hóa, loại thao tác và số lượng. Khi cần điều tra, có thể ghi ID tài liệu hoặc hash theo chính sách truy cập.
+Do not use query text, full `Document` text, or sensitive tenant IDs as metric labels. Use trace IDs, normalized sources, operation types, and counts. When investigation is required, document IDs or hashes can be logged per access policy.
 
-Quyền truy cập phải được kiểm tra trước khi đưa Document vào context. Nếu hai bản sao đến từ hai nguồn nhưng một nguồn không được phép truy cập, không được giữ nội dung chỉ vì bản sao khác hợp lệ nếu provenance và quyền của nội dung chưa được xác định. Nội dung truy xuất cũng cần được xem là dữ liệu không đáng tin cậy để tránh prompt injection.
+Access permissions must be checked before placing a `Document` into the context. If two duplicates come from two sources where one source is unauthorized, do not keep the content merely because the other copy is valid unless content provenance and permissions are verified. Retrieved content must also be treated as untrusted data to prevent prompt injection.
 
-## Những lỗi thường gặp
+## Common Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Coi similarity score là độ đúng | Giữ đoạn gần chủ đề nhưng không có bằng chứng | Dùng relevance evaluation hoặc reranker |
-| Chỉ lọc theo một threshold | Bỏ mất điều kiện hoặc ngoại lệ | Hiệu chỉnh threshold và giữ evidence coverage |
-| Chỉ dedup bằng text hash | Không nhận diện bản sao gần trùng | Kết hợp ID, hash, n-gram hoặc semantic similarity |
-| Dùng embedding similarity để gộp mọi đoạn gần nhau | Gộp nhầm bằng chứng bổ sung | So sánh cùng nguồn/version và kiểm tra nội dung duy nhất |
-| Xóa chunk overlap nguyên khối | Mất phần nội dung không chồng lấn | Dùng offset để ghép phần giao và giữ phần riêng |
-| Gộp các phiên bản khác nhau | Mất lịch sử hoặc hiệu lực | Đưa version và effective date vào khóa |
-| Chọn bản sao nhưng bỏ nguồn khác | Mất provenance và khả năng kiểm chứng | Gộp source references cùng nội dung |
-| So sánh score khác nguồn | Xếp hạng sai | Chuẩn hóa hoặc dùng reranker/rank fusion |
-| Chỉ giới hạn số Document | Context vẫn vượt token budget | Đo token và giới hạn tổng context |
-| Tối ưu precision mà bỏ qua recall | Mất bằng chứng duy nhất | Đánh giá false removal và Recall@k |
+| Treating similarity score as truthfulness | Retains on-topic passages lacking evidence | Use relevance evaluation or a reranker |
+| Filtering by a single threshold | Drops conditions or exceptions | Calibrate thresholds and protect evidence coverage |
+| Deduplicating solely by text hash | Misses near-duplicate copies | Combine ID, hash, n-grams, or semantic similarity |
+| Using embedding similarity to merge all close passages | Wrongly merges complementary evidence | Compare within same source/version and check unique content |
+| Deleting overlapping chunks whole | Loses non-overlapping content | Use offsets to merge intersections and keep unique parts |
+| Merging different versions | Loses history or validity status | Include version and effective date in the key |
+| Picking one copy and dropping other sources | Loses provenance and verifiability | Merge source references for identical content |
+| Comparing scores across different sources | Misranking | Normalize or use a common reranker/rank fusion |
+| Limiting only by `Document` count | Context still exceeds token budget | Measure tokens and cap total context |
+| Optimizing precision while ignoring recall | Loses unique evidence | Track false removals and Recall@k |
 
-## Checklist triển khai
+## Implementation Checklist
 
-- [ ] Quyền truy cập và phạm vi dữ liệu được kiểm tra trước tinh lọc.
-- [ ] Có định danh source, document, version và chunk khi nguồn cung cấp.
-- [ ] Exact dedup ưu tiên ID ổn định hoặc hash nội dung chuẩn hóa.
-- [ ] Không gộp các phiên bản có hiệu lực khác nhau.
-- [ ] Relevance filter được hiệu chỉnh trên tập query có nhãn.
-- [ ] Score từ nhiều nguồn được chuẩn hóa hoặc xếp hạng bằng phương pháp chung.
-- [ ] Near-duplicate detection không loại mất điều kiện, ngoại lệ hoặc bằng chứng bổ sung.
-- [ ] Chunk overlap được xử lý bằng metadata vị trí nếu có.
-- [ ] Provenance được giữ khi gộp bản sao.
-- [ ] Có giới hạn tổng số Document và tổng token context.
-- [ ] Có đánh giá Recall@k, Precision@k, duplicate rate và false removal.
-- [ ] Có metric số lượng và latency cho từng bước refinement.
-- [ ] Nội dung nhạy cảm và prompt injection được xử lý theo chính sách.
+- [ ] Access permissions and data scope are checked before refinement.
+- [ ] Source, document, version, and chunk identifiers exist when provided by the source.
+- [ ] Exact dedup prioritizes stable IDs or normalized content hashes.
+- [ ] Versions with different effective periods are never merged.
+- [ ] Relevance filters are calibrated on a labeled query set.
+- [ ] Multi-source scores are normalized or ranked by a common method.
+- [ ] Near-duplicate detection does not drop conditions, exceptions, or complementary evidence.
+- [ ] Chunk overlaps are handled using positional metadata when available.
+- [ ] Provenance is preserved when merging duplicates.
+- [ ] Total `Document` count and total context tokens are bounded.
+- [ ] Recall@k, Precision@k, duplicate rate, and false removals are evaluated.
+- [ ] Count and latency metrics exist for each refinement step.
+- [ ] Sensitive content and prompt injection are handled per policy.
 
-## Ghi nhớ
+## Key Takeaways
 
-Ranking refinement giúp biến danh sách ứng viên retrieval thành tập bằng chứng gọn và hữu ích hơn. Lọc relevance loại đoạn không hỗ trợ câu hỏi; exact dedup gộp bản sao có cùng định danh hoặc nội dung; near-duplicate reduction xử lý các đoạn gần trùng; diversification giữ các góc nhìn bổ sung. Những bước này cần bảo toàn điều kiện, ngoại lệ, phiên bản và provenance.
+Ranking refinement turns a raw retrieval candidate list into a compact and more useful evidence set. Relevance filtering removes passages that do not support the question; exact dedup merges copies sharing identifiers or content; near-duplicate reduction handles near-identical passages; diversification preserves complementary viewpoints. These steps must preserve conditions, exceptions, versions, and provenance.
 
-Trong Spring AI RAG, có thể đặt refinement trong một adapter DocumentRetriever do ứng dụng xây dựng trước khi cung cấp cho RetrievalAugmentationAdvisor. Hãy đánh giá đồng thời recall, precision, duplicate rate, token và latency. Mục tiêu là giảm nhiễu và chi phí trong khi giữ đủ bằng chứng để Chat Model trả lời đúng và có thể kiểm chứng.
+In Spring AI RAG, refinement can live inside an application-built `DocumentRetriever` adapter before passing it to `RetrievalAugmentationAdvisor`. Evaluate recall, precision, duplicate rate, tokens, and latency together. The goal is to reduce noise and cost while keeping enough evidence for the Chat Model to produce accurate and verifiable answers.

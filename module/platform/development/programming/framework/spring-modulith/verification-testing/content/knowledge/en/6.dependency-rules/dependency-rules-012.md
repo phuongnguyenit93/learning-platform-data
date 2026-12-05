@@ -1,20 +1,20 @@
-# Ghi nhận dependency được phép ở mô hình module
+# Recording Allowed Dependencies in the Module Model
 
-Trong Spring Modulith, việc module A sử dụng API của module B **không mặc định là một vi phạm**. Một ứng dụng bán hàng có thể cần cho `orders` sử dụng `inventory` để kiểm tra tồn kho và `payments` để thanh toán. Vấn đề cần giải quyết là: **làm thế nào ghi lại rõ ràng những hướng phụ thuộc được thiết kế cho phép**, và khiến một tham chiếu mới, không nằm trong thiết kế, bị phát hiện khi kiểm chứng kiến trúc?
+In Spring Modulith, module A using module B's API is **not a violation by default**. An e-commerce application may need `orders` to use `inventory` to check stock and `payments` to process payments. The problem to solve is: **how to explicitly record which dependency directions are intentionally allowed by design**, and make any new, undesigned reference get caught during architectural verification?
 
-Spring Modulith cung cấp `@ApplicationModule(allowedDependencies = ...)` để giới hạn **những application module hoặc named interface mà một module được phép phụ thuộc**. Khi kết hợp với `ApplicationModules.verify()`, chính sách này trở thành một **quy tắc có thể kiểm tra tự động**, thay vì chỉ tồn tại trên sơ đồ hoặc tài liệu thiết kế.
+Spring Modulith provides `@ApplicationModule(allowedDependencies = ...)` to restrict **which application modules or named interfaces a module is allowed to depend on**. When paired with `ApplicationModules.verify()`, this policy becomes an **automatically checkable rule**, rather than existing only on diagrams or design docs.
 
-Bài học thuộc chương **Dependency rules** của học phần `SPRING_MODULITH_VERIFICATION_TESTING`. Học phần hướng đến việc kiểm chứng ranh giới kiến trúc bằng `ApplicationModules` và quy tắc phụ thuộc, thực hành `@ApplicationModuleTest`, kiểm thử sự kiện, cơ sở dữ liệu và tích hợp, kết hợp quality gate trong CI để ngăn phụ thuộc sai và hồi quy. Bài này tập trung vào **cách ghi nhận dependency được phép trong mô hình module**: cú pháp, ý nghĩa, phạm vi giới hạn, cách kiểm chứng và quy trình bảo trì khi yêu cầu nghiệp vụ thay đổi.
+This lesson belongs to the **Dependency rules** chapter of `SPRING_MODULITH_VERIFICATION_TESTING`. The course aims at verifying architectural boundaries with `ApplicationModules` and dependency rules, practicing `@ApplicationModuleTest`, event testing, database testing, and integration testing, combined with CI quality gates to prevent invalid dependencies and regressions. This lesson focuses on **how to record allowed dependencies in the module model**: syntax, meaning, restriction scope, verification, and maintenance workflows as business requirements evolve.
 
-## 1. Hai tập quan hệ khác nhau: thực tế và được phép
+## 1. Two Distinct Sets of Relationships: Actual vs. Allowed
 
-Giả sử có ba application module:
+Suppose there are three application modules:
 
-- `orders`: tiếp nhận và xử lý đơn.
-- `inventory`: kiểm tra và quản lý tồn kho.
-- `payments`: xác thực và ghi nhận thanh toán.
+- `orders`: accepts and processes orders.
+- `inventory`: checks and manages stock.
+- `payments`: authorizes and records payments.
 
-Trong mã Java, `orders.OrderCheckoutService` có thể dùng `inventory.StockLookup` và `payments.PaymentGateway`. Khi đó, đồ thị **phụ thuộc thực tế** có hai cạnh:
+In Java code, `orders.OrderCheckoutService` may use `inventory.StockLookup` and `payments.PaymentGateway`. Then the **actual dependency** graph has two edges:
 
 ```mermaid
 flowchart LR
@@ -22,36 +22,36 @@ flowchart LR
     O -->|"PaymentGateway"| P["payments"]
 ```
 
-Ta cần thêm một khái niệm khác: **chính sách dependency được phép**. Ví dụ, nhóm kiến trúc quyết định rằng `orders` chỉ được dùng API công khai từ `inventory` và `payments`, không được gọi trực tiếp `notifications` hay `shipping`.
+We need another concept: **the allowed-dependencies policy**. For instance, the architecture team decides that `orders` may only use public APIs from `inventory` and `payments`, and must not directly call `notifications` or `shipping`.
 
 ```text
-Phụ thuộc thực tế (observed):
+Observed dependencies:
   orders -> inventory
   orders -> payments
 
-Phụ thuộc được phép (allowed):
+Allowed dependencies:
   orders -> inventory
   orders -> payments
 
-Không được phép thêm:
+Not permitted to add:
   orders -> notifications
   orders -> shipping
 ```
 
-Điểm cốt lõi:
+Core points:
 
-1. **Cạnh thực tế** xuất hiện khi mã trong A tham chiếu kiểu hoặc thành viên do B sở hữu.
-2. **Cạnh được phép** là ranh giới được khai báo bởi chính sách kiến trúc.
-3. Một cạnh có trong danh sách cho phép **chưa chắc đã tồn tại trong mã**.
-4. Một cạnh có trong mã nhưng **ngoài danh sách cho phép** là vi phạm quy tắc đã đặt.
+1. **An actual edge** appears when code in A references a type or member owned by B.
+2. **An allowed edge** is a boundary declared by architectural policy.
+3. An edge present in the allowlist **does not necessarily exist in code yet**.
+4. An edge present in code yet **outside the allowlist** violates the established rule.
 
-Về tư duy tập hợp, ta muốn **tập cạnh thực tế do A tạo ra nằm trong tập đích mà A được phép dùng**, đồng thời tất cả các cạnh còn phải đáp ứng quy tắc API và không có chu trình.
+In set terms, we want **the set of actual edges originating from A to lie within the set of targets A is permitted to use**, while all edges must also satisfy API rules and acyclicity.
 
-**Lưu ý về phạm vi:** Đây là các quan hệ **giữa application module được mô hình Spring Modulith nhận diện**. `java.util.List`, `java.math.BigDecimal` hoặc annotation của Spring Framework không phải những application module nghiệp vụ của ứng dụng chỉ vì Java code dùng chúng.
+**Scope note:** These are relationships **between application modules recognized by the Spring Modulith model**. `java.util.List`, `java.math.BigDecimal`, or Spring Framework annotations do not become business application modules of the application merely because Java code uses them.
 
-## 2. Cấu trúc application module trong ví dụ
+## 2. Application Module Structure in the Example
 
-Xét một ứng dụng Spring Boot:
+Consider a Spring Boot application:
 
 ```text
 com.example.shop
@@ -79,15 +79,15 @@ com.example.shop
         └── EmailNotificationPublisher.java
 ```
 
-Với quy ước phát hiện mặc định, `orders`, `inventory`, `payments` và `notifications` là bốn application module con trực tiếp dưới package ứng dụng.
+Under default detection conventions, `orders`, `inventory`, `payments`, and `notifications` are four direct sub-package application modules beneath the application package.
 
-Trong module đóng thông thường:
+In a typical closed module:
 
-- Kiểu ở **package gốc** của module, như `payments.PaymentGateway`, thuộc API mặc định.
-- Kiểu ở **package con**, như `inventory.internal.InventoryRepository`, không mặc nhiên trở thành API cho module khác.
-- Package con có thể được **công bố qua named interface**, ví dụ `inventory.availability`.
+- Types in the module's **root package**, such as `payments.PaymentGateway`, belong to its default API.
+- Types in **sub-packages**, such as `inventory.internal.InventoryRepository`, do not automatically become an API for other modules.
+- Sub-packages can be **exposed via named interfaces**, such as `inventory.availability`.
 
-Ví dụ class ứng dụng:
+Example application class:
 
 ```java
 // com/example/shop/ShopApplication.java
@@ -104,11 +104,11 @@ public class ShopApplication {
 }
 ```
 
-Những ví dụ dưới đây đặt trọng tâm vào **hợp đồng kiến trúc**, nên các implementation dùng dữ liệu giả lập để minh họa. Khi xây dựng sản phẩm thật, phần inventory/payment cần repository, transaction, idempotency và kiểm thử tích hợp phù hợp.
+The examples below emphasize **architectural contracts**, so implementations use stubbed data for illustration. When building a real product, the inventory/payment components need repositories, transactions, idempotency, and appropriate integration tests.
 
-## 3. Ghi nhận dependency được phép bằng `@ApplicationModule`
+## 3. Recording Allowed Dependencies with `@ApplicationModule`
 
-`@ApplicationModule` có thể được đặt trong `package-info.java` ở package gốc của module. Với `orders`:
+`@ApplicationModule` can be placed in `package-info.java` at the module's root package. For `orders`:
 
 ```java
 // com/example/shop/orders/package-info.java
@@ -118,24 +118,24 @@ Những ví dụ dưới đây đặt trọng tâm vào **hợp đồng kiến t
 package com.example.shop.orders;
 ```
 
-Khai báo này có hai phần:
+This declaration has two entries:
 
-| Giá trị | Ý nghĩa |
+| Value | Meaning |
 | --- | --- |
-| `"inventory::availability"` | `orders` được phép phụ thuộc phần **named interface `availability`** đã được công bố của `inventory` |
-| `"payments"` | `orders` được phép phụ thuộc API mặc định được công bố của application module `payments` |
+| `"inventory::availability"` | `orders` is allowed to depend on the exposed **`availability` named interface** of `inventory` |
+| `"payments"` | `orders` is allowed to depend on the exposed default API of the `payments` application module |
 
-Đây là **danh sách những dependency được phép** đối với `orders`, không phải danh sách bean sẽ được Spring inject hay thứ tự khởi tạo module.
+This is the **list of allowed dependencies** for `orders`, not a list of beans Spring will inject or a module initialization order.
 
-Chuỗi định danh trong `allowedDependencies` phải khớp **tên application module/named interface trong mô hình Spring Modulith**. Không dùng tên package Java đầy đủ như `com.example.shop.inventory` hoặc đường dẫn file tùy ý để thay cho định danh module nếu mô hình đang đặt tên module là `inventory`.
+Identifier strings in `allowedDependencies` must match **application module/named interface names in the Spring Modulith model**. Do not use a full Java package name like `com.example.shop.inventory` or an arbitrary file path in place of the module identifier when the model names the module `inventory`.
 
-**Chú ý:** nếu không khai báo danh sách hạn chế, Spring Modulith vẫn có thể kiểm tra chu trình và vi phạm API module; điều đó không đồng nghĩa **mặc định không cho phép một phụ thuộc nào**. `allowedDependencies` là cách thêm một hạn chế tường minh, cần phân biệt với trạng thái không thiết lập whitelist. Muốn áp một quy tắc “module không được phụ thuộc module nào khác” thật chặt, hãy kiểm tra chính sách cụ thể hoặc bổ sung quy tắc ArchUnit phù hợp, không suy từ một mảng mặc định rỗng rằng mọi dependency đã bị cấm.
+**Note:** if no restriction list is declared, Spring Modulith can still check for cycles and module API violations; that does not mean **zero dependencies are allowed by default**. `allowedDependencies` is a way to add an explicit restriction, distinct from having no allowlist configured. To strictly enforce a rule that "a module may not depend on any other module," verify the specific policy or add an appropriate ArchUnit rule rather than assuming an empty default array forbids all dependencies.
 
-## 4. Công bố named interface trước khi cho phép sử dụng
+## 4. Expose a Named Interface Before Permitting Its Use
 
-Khai báo `"inventory::availability"` chỉ có ý nghĩa nếu module `inventory` thực sự công bố named interface mang tên `availability`.
+The declaration `"inventory::availability"` is only meaningful if the `inventory` module actually exposes a named interface named `availability`.
 
-Tạo `package-info.java`:
+Create `package-info.java`:
 
 ```java
 // com/example/shop/inventory/availability/package-info.java
@@ -143,7 +143,7 @@ Tạo `package-info.java`:
 package com.example.shop.inventory.availability;
 ```
 
-Và đưa hợp đồng công khai vào cùng package:
+And place the public contract in the same package:
 
 ```java
 // com/example/shop/inventory/availability/StockLookup.java
@@ -154,7 +154,7 @@ public interface StockLookup {
 }
 ```
 
-Implementation nằm ở nội bộ của `inventory`:
+The implementation stays internal to `inventory`:
 
 ```java
 // com/example/shop/inventory/internal/DefaultStockLookup.java
@@ -168,24 +168,24 @@ class DefaultStockLookup implements StockLookup {
 
     @Override
     public boolean available(String sku, int quantity) {
-        // Ví dụ đơn giản, không đại diện cho logic tồn kho production.
+        // Simple example, not representative of production inventory logic.
         return "SKU-001".equals(sku) && quantity > 0 && quantity <= 10;
     }
 }
 ```
 
-Kiểu `StockLookup` thuộc **`inventory::availability`**, được module `inventory` công bố cho bên ngoài. Trong khi đó `DefaultStockLookup` là chi tiết cài đặt và không cần xuất hiện trong code `orders`.
+The `StockLookup` type belongs to **`inventory::availability`**, exposed externally by `inventory`. Meanwhile, `DefaultStockLookup` is an implementation detail and does not need to appear in `orders` code.
 
-**Phân biệt quan trọng:**
+**Crucial distinction:**
 
-- **Java interface** là `interface StockLookup`, một kiểu Java dùng để gọi phương thức hoặc inject bean.
-- **Named interface của Spring Modulith** là **một nhóm kiểu được công bố** ở ranh giới module, được đánh dấu bằng `@NamedInterface("availability")`.
+- **A Java interface** is `interface StockLookup`, a Java type used for method calls or bean injection.
+- **A Spring Modulith named interface** is **a group of types exposed** at a module boundary, marked with `@NamedInterface("availability")`.
 
-Chúng đều có chữ *interface* nhưng **không phải một khái niệm**. Một named interface có thể chứa nhiều class, record, enum hoặc Java interface; còn `StockLookup` chỉ là một kiểu nằm trong named interface đó.
+Both contain the word *interface*, yet they are **not the same concept**. One named interface can hold multiple classes, records, enums, or Java interfaces; `StockLookup` is just one type residing inside that named interface.
 
-## 5. API mặc định của một module khác: `payments`
+## 5. Another Module's Default API: `payments`
 
-Module `payments` cung cấp các kiểu ở package gốc:
+The `payments` module provides types in its root package:
 
 ```java
 // com/example/shop/payments/PaymentResult.java
@@ -205,7 +205,7 @@ public interface PaymentGateway {
 }
 ```
 
-Và implementation nội bộ:
+And its internal implementation:
 
 ```java
 // com/example/shop/payments/internal/DefaultPaymentGateway.java
@@ -228,13 +228,13 @@ class DefaultPaymentGateway implements PaymentGateway {
 }
 ```
 
-`orders` được phép dùng API mặc định của `payments` bởi chính sách `allowedDependencies = { "inventory::availability", "payments" }` đã khai báo. Tuy nhiên, **quyền sử dụng API không cho phép truy cập mọi package nội bộ của `payments`**.
+`orders` is permitted to use `payments`'s default API by the declared `allowedDependencies = { "inventory::availability", "payments" }` policy. However, **permission to use the API does not grant access to any internal package of `payments`**.
 
-Với module đóng, `payments.internal.DefaultPaymentGateway` vẫn thuộc chi tiết implementation; chính sách `"payments"` không có nghĩa “tự do import mọi class Java của payments”.
+In a closed module, `payments.internal.DefaultPaymentGateway` remains an implementation detail; the `"payments"` policy does not mean "freely import any Java class in payments".
 
-## 6. Đối chiếu phụ thuộc thực tế với chính sách
+## 6. Cross-Checking Actual Dependencies Against Policy
 
-Module `orders` có service:
+The `orders` module has a service:
 
 ```java
 // com/example/shop/orders/OrderCheckoutService.java
@@ -272,30 +272,30 @@ public class OrderCheckoutService {
 }
 ```
 
-Từ constructor và các lời gọi, mô hình có hai cạnh:
+From the constructor and calls, the model has two edges:
 
 ```mermaid
 flowchart LR
     O["orders"] --> I["inventory::availability"]
-    O --> P["payments (API mặc định)"]
+    O --> P["payments (default API)"]
 ```
 
-Từng cạnh có thể được xem xét:
+Each edge can be checked:
 
-1. `orders → inventory::availability`: **phù hợp** danh sách được phép và bề mặt API công bố.
-2. `orders → payments`: **phù hợp** danh sách được phép, với `PaymentGateway` là API mặc định.
-3. Không có tham chiếu `orders → notifications` từ class ví dụ này.
+1. `orders → inventory::availability`: **complies** with the allowed list and exposed API surface.
+2. `orders → payments`: **complies** with the allowed list, with `PaymentGateway` as the default API.
+3. There is no `orders → notifications` reference from this example class.
 
-**Quan trọng:** trong bài minh họa, `checkout()` gọi hai hệ thống theo thứ tự, nhưng code này chưa đảm bảo một giao dịch nghiệp vụ phân tán an toàn. Nếu payment thành công nhưng bước ghi đơn thất bại, ứng dụng thật cần cơ chế bù trừ, idempotency hoặc chiến lược nhất quán phù hợp. Chính sách phụ thuộc kiến trúc **không thay thế** kiểm thử transaction nghiệp vụ.
+**Important:** in this illustration, `checkout()` calls two systems sequentially, yet this code does not guarantee a safe distributed business transaction. If payment succeeds while persisting the order fails, a real application needs compensation, idempotency, or an appropriate consistency strategy. Architectural dependency policies **do not replace** business transaction testing.
 
-## 7. Ba kiểu vi phạm phổ biến dù mã Java vẫn có thể biên dịch
+## 7. Three Common Violations Even When Java Still Compiles
 
-### 7.1. Dùng module không có trong danh sách được phép
+### 7.1. Using a Module Not in the Allowed List
 
-Giả sử `orders` bắt đầu import:
+Suppose `orders` begins importing:
 
 ```java
-// Mã phản diện trong orders:
+// Anti-pattern code in orders:
 import com.example.shop.notifications.NotificationPublisher;
 
 class CheckoutNotifier {
@@ -303,57 +303,57 @@ class CheckoutNotifier {
 }
 ```
 
-Đây là cạnh **`orders → notifications`**, nhưng chính sách `orders` chỉ liệt kê `inventory::availability` và `payments`. Vì vậy nó **vi phạm `allowedDependencies`**.
+This is an **`orders → notifications`** edge, yet `orders`'s policy only lists `inventory::availability` and `payments`. Therefore it **violates `allowedDependencies`**.
 
-Không nên “chữa” bằng cách thêm `"notifications"` vào danh sách chỉ để test xanh. Cần hỏi `orders` có thật sự phải chủ động gọi notification không, hay việc gửi thông báo có thể do module nhận sự kiện thực hiện.
+Do not "fix" it by adding `"notifications"` to the list just to get a green test. Ask whether `orders` truly must call notifications directly, or whether sending notifications can be handled by an event-listening module.
 
-### 7.2. Gọi phần nội bộ của module đã được phép
+### 7.2. Calling Internals of an Already-Permitted Module
 
-Ví dụ:
+Example:
 
 ```java
-// Mã phản diện trong orders:
+// Anti-pattern code in orders:
 import com.example.shop.payments.internal.DefaultPaymentGateway;
 ```
 
-Module `payments` có trong danh sách cho phép, nhưng `DefaultPaymentGateway` thuộc `payments.internal`, **không phải API mặc định được công bố**. Với module đóng thông thường, đây là vi phạm ranh giới, dù class có modifier Java `public` (ở ví dụ này class còn package-private và Java compiler đã chặn import ngoài package).
+The `payments` module is in the allowed list, yet `DefaultPaymentGateway` lives in `payments.internal`, **not the exposed default API**. With a standard closed module, this is a boundary violation even if the class has the `public` Java modifier (in this example the class is also package-private, so the Java compiler already blocks cross-package imports).
 
-Để minh họa trường hợp **Java compiler cho qua nhưng kiến trúc không cho phép**, giả sử `payments.internal.PaymentDebugTools` được khai báo `public`. `orders` vẫn không nên tham chiếu nó chỉ vì tên module `payments` nằm trong `allowedDependencies`.
+To illustrate a case where **the Java compiler passes while the architecture forbids it**, suppose `payments.internal.PaymentDebugTools` is declared `public`. `orders` still must not reference it merely because the module name `payments` appears in `allowedDependencies`.
 
-### 7.3. Dùng package con khác với named interface đã cho phép
+### 7.3. Using a Sub-Package Other Than the Permitted Named Interface
 
-Giả sử `inventory` công bố thêm named interface `reporting`, chứa `inventory.reporting.StockReportReader`. `orders` có:
+Suppose `inventory` also exposes a `reporting` named interface containing `inventory.reporting.StockReportReader`. `orders` writes:
 
 ```java
-// Mã phản diện trong orders:
+// Anti-pattern code in orders:
 import com.example.shop.inventory.reporting.StockReportReader;
 ```
 
-Nếu `orders` chỉ được phép `inventory::availability` thì **không được dùng `inventory::reporting`**. Việc cả hai package cùng thuộc application module `inventory` không tự mở rộng whitelist.
+If `orders` is only permitted `inventory::availability`, it **cannot use `inventory::reporting`**. The fact that both packages belong to the `inventory` application module does not automatically broaden the allowlist.
 
-Muốn có thêm quyền, phải đánh giá yêu cầu và cập nhật chính sách kiến trúc **có chủ đích**; không tự động đổi thành `allowedDependencies = "inventory"` khi chưa kiểm tra tác động đến bề mặt API.
+To gain additional access, evaluate the requirement and update the architectural policy **intentionally**; never blindly switch to `allowedDependencies = "inventory"` without assessing the API surface impact.
 
-### Bảng kiểm nhanh
+### Quick Verification Table
 
-| Tham chiếu trong `orders` | Chính sách của ví dụ | Kết luận |
+| Reference in `orders` | Example policy | Verdict |
 | --- | --- | --- |
-| `inventory.availability.StockLookup` | `inventory::availability` | Được phép |
-| `payments.PaymentGateway` | `payments` | Được phép |
-| `payments.internal.PaymentDebugTools` | `payments` nhưng kiểu nội bộ | Vi phạm API module đóng |
-| `inventory.reporting.StockReportReader` | Chỉ `inventory::availability` | Vi phạm named interface/whitelist |
-| `notifications.NotificationPublisher` | Không liệt kê `notifications` | Vi phạm danh sách cho phép |
-| `java.util.UUID` hoặc `BigDecimal` | Không phải application module của ứng dụng | Không tạo cạnh giữa các application module nghiệp vụ |
+| `inventory.availability.StockLookup` | `inventory::availability` | Allowed |
+| `payments.PaymentGateway` | `payments` | Allowed |
+| `payments.internal.PaymentDebugTools` | `payments`, but internal type | Closed-module API violation |
+| `inventory.reporting.StockReportReader` | `inventory::availability` only | Named interface / allowlist violation |
+| `notifications.NotificationPublisher` | `notifications` not listed | Allowed-dependencies violation |
+| `java.util.UUID` or `BigDecimal` | Not an application module of the app | Does not create an edge between business application modules |
 
-## 8. Phụ thuộc được phép vẫn phải không tạo cycle
+## 8. Allowed Dependencies Must Still Be Acyclic
 
-Giả sử nhóm phát triển cho phép:
+Suppose the development team permits:
 
 ```text
 orders -> payments
 payments -> orders
 ```
 
-Ngay cả khi cả hai module đều khai báo module đối diện trong `allowedDependencies`, **vòng phụ thuộc `orders ↔ payments` vẫn tồn tại**.
+Even when both modules list the other in `allowedDependencies`, **the `orders ↔ payments` dependency cycle still exists**.
 
 ```mermaid
 flowchart LR
@@ -361,9 +361,9 @@ flowchart LR
     P --> O
 ```
 
-Spring Modulith kiểm tra **không có chu trình** giữa application module như một quy tắc kiến trúc riêng. `allowedDependencies` chỉ giới hạn **cạnh nào được phép**, không hợp thức hóa mọi hình dạng đồ thị.
+Spring Modulith checks **acyclicity** among application modules as an independent architectural rule. `allowedDependencies` only restricts **which edges are allowed**; it does not legitimize arbitrary graph shapes.
 
-Ví dụ `payments` nhận một kiểu event do `orders` sở hữu:
+Example where `payments` consumes an event type owned by `orders`:
 
 ```java
 // com/example/shop/orders/OrderSubmitted.java
@@ -385,18 +385,18 @@ class OrderSubmittedListener {
 
     @EventListener
     void on(OrderSubmitted event) {
-        // Minh họa một listener, chưa có xử lý thanh toán thật.
+        // Illustrative listener only, no real payment processing yet.
     }
 }
 ```
 
-Listener tạo **`payments → orders`** vì tham số `OrderSubmitted` là kiểu của `orders`. Trong khi đó `OrderCheckoutService` vẫn dùng `payments.PaymentGateway`, nên **`orders → payments`** vẫn tồn tại. Đây là cycle.
+The listener creates **`payments → orders`** because the `OrderSubmitted` parameter is a type belonging to `orders`. Meanwhile, `OrderCheckoutService` still uses `payments.PaymentGateway`, so **`orders → payments`** still exists. This is a cycle.
 
-**Sự kiện không tự loại bỏ phụ thuộc kiểu Java.** Nếu muốn tổ chức event-driven, phải chọn nơi sở hữu event và hướng tham chiếu sao cho không còn vòng, thay vì chỉ đổi lời gọi đồng bộ thành `@EventListener`.
+**Events do not automatically remove Java type dependencies.** If organizing around events, choose event ownership and reference directions so no cycle remains, rather than merely swapping synchronous calls for `@EventListener`.
 
-## 9. Ghi nhận policy không đồng nghĩa tạo Spring bean dependency
+## 9. Recording a Policy Does Not Create Spring Bean Dependencies
 
-Khai báo:
+Declaring:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -405,25 +405,25 @@ Khai báo:
 package com.example.shop.orders;
 ```
 
-chỉ mô tả **quy tắc kiến trúc**, không có nghĩa:
+only describes an **architectural rule**; it does not mean:
 
-- Spring tự inject `StockLookup` hoặc `PaymentGateway` vào mọi class trong `orders`.
-- Spring tự đăng ký bean của `inventory`/`payments` chỉ vì hai tên được liệt kê.
-- Các module được bootstrap đúng thứ tự trên cơ sở chuỗi chính sách.
-- Spring Modulith tự kiểm thử SQL, REST, broker hay dữ liệu thuộc module khác chỉ từ khai báo này.
-- Mọi module được liệt kê chắc chắn đã được code sử dụng.
+- Spring automatically injects `StockLookup` or `PaymentGateway` into every class in `orders`.
+- Spring automatically registers beans of `inventory`/`payments` merely because both names are listed.
+- Modules are bootstrapped in a specific order based on the policy strings.
+- Spring Modulith automatically tests SQL, REST, brokers, or data in other modules from this declaration alone.
+- Every listed module is definitely already used in code.
 
-Trong ví dụ, chính `OrderCheckoutService` có field/constructor kiểu `StockLookup` và `PaymentGateway` mới tạo các cạnh Java thực tế. Spring DI tìm bean phù hợp khi xây dựng context; đó là một cơ chế runtime khác với **phép kiểm chứng đồ thị module**.
+In the example, it is `OrderCheckoutService`'s `StockLookup` and `PaymentGateway` fields/constructors that create the actual Java edges. Spring DI locates matching beans when building the context; that is a separate runtime mechanism from **verifying the module graph**.
 
-### Đọc từ mô hình thay vì suy từ tên package
+### Read from the Model Rather Than Guessing from Package Names
 
-Trong bài kiểm chứng, `ApplicationModules.of(ShopApplication.class)` xây dựng mô hình các application module được phát hiện. Khi dự án tùy chỉnh cách xác định module hoặc tên module, cần dùng **đúng tên mà mô hình nhận diện** để khai báo `allowedDependencies`. Không tự suy rằng mọi thư mục bất kỳ, subpackage hoặc Maven module đều là application module Spring Modulith.
+In verification tests, `ApplicationModules.of(ShopApplication.class)` builds the model of detected application modules. When a project customizes how modules or module names are determined, use **the exact names recognized by the model** when declaring `allowedDependencies`. Do not assume any arbitrary directory, sub-package, or Maven module is a Spring Modulith application module.
 
-Đối với module có nhiều bề mặt API, hãy chủ động xác định đâu là **API mặc định**, đâu là **named interface**, và phần nào luôn nội bộ. Đây là bước thiết kế trước khi viết whitelist.
+For modules with multiple API surfaces, proactively define what constitutes the **default API**, what constitutes a **named interface**, and what stays internal forever. This is a design step before writing allowlists.
 
-## 10. Kiểm chứng chính sách bằng `ApplicationModules.verify()`
+## 10. Verifying the Policy with `ApplicationModules.verify()`
 
-Một test JUnit nhỏ có thể biến chính sách trên thành điều kiện bắt buộc trong dự án:
+A small JUnit test can turn that policy into an enforced constraint in the project:
 
 ```java
 // src/test/java/com/example/shop/ModularityTests.java
@@ -441,19 +441,19 @@ class ModularityTests {
 }
 ```
 
-Theo các quy tắc được áp dụng, `verify()` kiểm tra:
+According to the applied rules, `verify()` checks:
 
-1. **Không có vòng phụ thuộc** giữa các application module.
-2. **Không truy cập phần nội bộ** của module khác ngoài API được công bố.
-3. **Không tham chiếu application module/named interface nằm ngoài danh sách `allowedDependencies`** khi danh sách đó được giới hạn.
+1. **No dependency cycles** between application modules.
+2. **No accessing internals** of other modules outside published APIs.
+3. **No referencing application modules/named interfaces outside `allowedDependencies`** when that list is constrained.
 
-Ở trạng thái ví dụ hợp lệ, `orders` chỉ dùng `StockLookup` thuộc `inventory::availability` và `PaymentGateway` thuộc `payments`, nên các cạnh này **phù hợp với chính sách**. Nếu developer thêm `notifications.NotificationPublisher` vào `orders`, test kiến trúc được kỳ vọng báo vi phạm whitelist, với điều kiện module/cạnh được nhận diện và không có cấu hình ngoại lệ làm thay đổi quy tắc.
+In the valid example state, `orders` only uses `StockLookup` from `inventory::availability` and `PaymentGateway` from `payments`, so these edges **comply with the policy**. If a developer adds `notifications.NotificationPublisher` into `orders`, the architecture test should be expected to report an allowlist violation, provided the module/edge is recognized and no exception configuration alters the rule.
 
-**`verify()` không cần khởi động toàn bộ Spring application context** chỉ để phân tích ranh giới; nó hoạt động trên mô hình cấu trúc ứng dụng. Một context khởi động thành công không tự chứng minh whitelist hợp lệ. Tương tự, test architecture PASS không có nghĩa nghiệp vụ thanh toán, transaction và dữ liệu tồn kho đều chính xác.
+**`verify()` does not need to boot the full Spring application context** just to analyze boundaries; it operates on the application's structural model. A context booting cleanly does not prove the allowlist is valid. Similarly, passing architecture tests does not mean payment business logic, transactions, and inventory data are accurate.
 
-## 11. Quan sát chính sách và kết quả kiểm chứng theo từng tình huống
+## 11. Observing Policy and Verification Results Across Scenarios
 
-Giả sử trước đó `orders` có:
+Suppose `orders` previously has:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -462,28 +462,28 @@ Giả sử trước đó `orders` có:
 package com.example.shop.orders;
 ```
 
-Một loạt thay đổi có thể dẫn đến:
+A series of changes can lead to:
 
-| Thay đổi | Kỳ vọng về kiến trúc |
+| Change | Architectural expectation |
 | --- | --- |
-| `orders` thêm gọi `inventory.availability.StockLookup.available(...)` | Được phép vì đúng named interface |
-| `orders` xóa hết phần dùng `payments` nhưng vẫn giữ `"payments"` trong whitelist | Không tự tạo cạnh; chính sách cho phép có thể rộng hơn mức đang dùng |
-| `orders` thêm `shipping.ShippingCalculator` ở application module khác | Vi phạm `allowedDependencies` vì `shipping` không có trong whitelist |
-| `orders` dùng `inventory.internal.InventoryRepository` | Vi phạm ranh giới API nội bộ dù `inventory` được cho phép một phần |
-| `payments` bắt đầu dùng `orders.OrderSubmitted` | Có nguy cơ tạo cycle vì `orders` vẫn phụ thuộc `payments` |
-| `orders` chỉ lưu `String topic = "notifications.send"` | Không suy ra cạnh kiểu Java `orders → notifications` chỉ từ chuỗi |
+| `orders` adds a call to `inventory.availability.StockLookup.available(...)` | Allowed because it matches the named interface |
+| `orders` removes all usage of `payments` while keeping `"payments"` in the allowlist | Does not create an edge; the allow policy may be broader than current usage |
+| `orders` adds `shipping.ShippingCalculator` from another application module | Violates `allowedDependencies` because `shipping` is not allowlisted |
+| `orders` uses `inventory.internal.InventoryRepository` | Violates internal API boundary even though `inventory` is partially allowed |
+| `payments` starts using `orders.OrderSubmitted` | Risks creating a cycle because `orders` still depends on `payments` |
+| `orders` only stores `String topic = "notifications.send"` | Does not infer a Java edge `orders → notifications` from the string alone |
 
-Nhìn bảng, có thể thấy **cho phép ≠ đã sử dụng** và **được phép ở cấp tên module ≠ được dùng mọi implementation nội bộ**.
+Looking at the table, it is clear that **allowed ≠ currently used** and **allowed at the module-name level ≠ free to use internal implementations**.
 
-Nếu tổ chức muốn policy bám sát mức sử dụng hiện tại, nên review những whitelist entry không còn consumer nào. Tuy nhiên, một quyền được giữ có chủ đích cho extension sắp triển khai vẫn là quyết định kiến trúc hợp lệ; `verify()` không có nhiệm vụ mặc định buộc mỗi mục trong `allowedDependencies` phải có một cạnh thực tế.
+If an organization wants policies to stay tight around actual usage, review allowlist entries that no longer have any consumers. Still, keeping a permission intentionally reserved for an upcoming extension remains a valid architectural choice; `verify()` does not by default require every entry in `allowedDependencies` to correspond to an active edge.
 
-## 12. Cập nhật chính sách khi phát triển tính năng mới
+## 12. Updating Policy When Developing New Features
 
-Ví dụ yêu cầu mới: sau checkout thành công, `orders` cần biết chi phí giao hàng từ module `shipping`. Có ba hướng phân tích:
+Example new requirement: after checkout succeeds, `orders` needs the shipping cost from the `shipping` module. There are three lines of analysis:
 
-### Phương án A: thêm dependency được phép
+### Option A: Add an Allowed Dependency
 
-Nếu nghiệp vụ thực sự cần kết quả đồng bộ:
+If the business flow truly needs a synchronous result:
 
 ```java
 // com/example/shop/orders/package-info.java
@@ -497,56 +497,56 @@ Nếu nghiệp vụ thực sự cần kết quả đồng bộ:
 package com.example.shop.orders;
 ```
 
-Trước khi cập nhật, cần xác nhận `shipping` công bố API phù hợp, không có cạnh ngược gây cycle và bài test module/integration xác nhận nghiệp vụ.
+Before updating, confirm `shipping` exposes an appropriate API, no reverse edge forms a cycle, and module/integration tests verify the business logic.
 
-### Phương án B: giới hạn một named interface của shipping
+### Option B: Restrict to One Named Interface of `shipping`
 
-Nếu `shipping` có nhiều API, chỉ một phần cần được mở cho `orders`. `shipping` có thể đặt hợp đồng trong `shipping.quotes` và công bố `@NamedInterface("quotes")`. Khi đó, policy có thể dùng `"shipping::quotes"` thay vì `"shipping"`.
+If `shipping` has multiple APIs, only a slice should be opened to `orders`. `shipping` can place the contract in `shipping.quotes` and expose `@NamedInterface("quotes")`. Then the policy can use `"shipping::quotes"` instead of `"shipping"`.
 
-Điều kiện là cả `@NamedInterface` và kiểu cần dùng đều ở đúng package; chỉ sửa chuỗi trong `allowedDependencies` mà không công bố API tương ứng là chưa đủ.
+The prerequisite is that both `@NamedInterface` and the needed types reside in the right package; editing the string in `allowedDependencies` without exposing the matching API is insufficient.
 
-### Phương án C: không thêm cạnh Java, dùng hợp đồng sự kiện phù hợp
+### Option C: Add No Java Edge from `orders`, Use an Event Contract Instead
 
-Nếu `orders` chỉ cần thông báo “đơn đã xác nhận” để `shipping` tự tạo tác vụ giao hàng, có thể dùng event `orders.OrderConfirmed` và listener ở `shipping`. Nhưng khi `shipping` import kiểu event của `orders`, hướng dependency Java trở thành **`shipping → orders`**, không phải không có cạnh.
+If `orders` only needs to announce "order confirmed" so `shipping` creates a shipment task itself, you can use an `orders.OrderConfirmed` event and a listener in `shipping`. Yet once `shipping` imports `orders`'s event type, the Java dependency direction becomes **`shipping → orders`**, not zero edges.
 
-Cần chọn theo **yêu cầu giao tiếp**: có cần kết quả ngay, transaction nào làm chủ, xử lý lỗi và retry ra sao. Không chọn event chỉ để tránh thêm một tên vào whitelist.
+Choose according to **communication requirements**: whether an immediate result is needed, which transaction owns state, and how errors and retries behave. Do not choose events merely to avoid adding one name to an allowlist.
 
-### Quy trình đánh giá thay đổi policy
+### Policy Change Evaluation Workflow
 
-1. Xác định **nhu cầu nghiệp vụ thật** và module sở hữu khả năng được dùng.
-2. Xác định **hướng phụ thuộc mong muốn**, kể cả các cạnh hiện có có thể tạo chu trình.
-3. Xác định **API nhỏ nhất**: package gốc hay named interface cần công bố.
-4. Cập nhật `allowedDependencies` với tên module/named interface chính xác.
-5. Thêm hoặc sửa mã gọi **chỉ dùng API công khai**, không dùng internal entity/repository.
-6. Chạy `ApplicationModules.verify()`, module test và integration test cần thiết.
-7. Review policy như **thay đổi kiến trúc**, không coi là một thao tác “sửa test”.
+1. Identify **the genuine business need** and which module owns the required capability.
+2. Identify **the desired dependency direction**, checking existing edges that might form cycles.
+3. Define **the minimal API**: root package or a named interface to expose.
+4. Update `allowedDependencies` with exact module/named-interface names.
+5. Add or modify calling code to **use only public APIs**, never internal entities/repositories.
+6. Run `ApplicationModules.verify()`, module tests, and necessary integration tests.
+7. Review policy updates as **architectural changes**, not as a "test fix" tweak.
 
-## 13. Ghi nhận phụ thuộc từ event, database và cấu hình
+## 13. Accounting for Dependencies from Events, Databases, and Configuration
 
-`allowedDependencies` là cơ chế kiểm soát **phụ thuộc kiến trúc giữa application module được nhận diện**. Trong một ứng dụng Spring Modulith, các quan hệ khác cũng cần được ghi nhận nhưng **không nhất thiết hiện diện dưới dạng cạnh kiểu Java**:
+`allowedDependencies` is a mechanism controlling **architectural dependencies between recognized application modules**. In a Spring Modulith application, other relationships must also be documented even though they **do not necessarily appear as Java-type edges**:
 
-| Cơ chế | Ví dụ | Có thể tạo cạnh Java? | Cần kiểm chứng thêm |
+| Mechanism | Example | Can create a Java edge? | Additional checks needed |
 | --- | --- | --- | --- |
-| Constructor injection của interface B | `private final PaymentGateway gateway;` | Có, vì kiểu B | Module boundary và Spring wiring |
-| Event listener nhận kiểu event của B | `void on(PaymentAuthorized event)` | Có, nếu kiểu thuộc B | Payload, thời điểm event, retry |
-| Chỉ lưu ID | `String paymentId` | Không suy ra từ riêng giá trị | Tính hợp lệ, vòng đời ID |
-| SQL chuỗi | `"select ... from inventory_stock"` | Không tự chỉ ra một kiểu B | Quyền sở hữu bảng/schema, migration |
-| Tên bean | `getBean("paymentGateway")` | Không suy ra kiểu B chỉ từ chuỗi | Context test, profile/bean resolution |
-| Reflection theo tên class | `Class.forName(configuredType)` | Không tự suy ra kiểu đích B từ chuỗi | Test cấu hình, whitelist implementation |
-| Topic ngoài JVM | `"payment.authorized"` | Không tự chỉ ra một kiểu B | Schema/versioning, consumer integration |
+| Constructor injection of B's interface | `private final PaymentGateway gateway;` | Yes, due to B's type | Module boundary and Spring wiring |
+| Event listener receiving B's event type | `void on(PaymentAuthorized event)` | Yes, if type belongs to B | Payload, event timing, retries |
+| Storing an ID only | `String paymentId` | Not inferred from value alone | Validity, ID lifecycle |
+| SQL strings | `"select ... from inventory_stock"` | Does not itself name a type in B | Table/schema ownership, migrations |
+| Bean names | `getBean("paymentGateway")` | Does not infer B's type from string alone | Context tests, profile/bean resolution |
+| Reflection by class name | `Class.forName(configuredType)` | Does not itself infer target type B from string | Config tests, implementation allowlists |
+| External broker topics | `"payment.authorized"` | Does not itself name a type in B | Schema/versioning, consumer integration |
 
-**Kết luận đúng:** `verify()` PASS xác nhận những quy tắc nó thực thi không tìm ra vi phạm trong phạm vi quan hệ được phân tích; nó **không** chứng minh tất cả SQL, topic, resource, bean name hay business workflow đều không có coupling ẩn.
+**Accurate conclusion:** `verify()` passing confirms the rules it executes found no violations within the scope of analyzed relationships; it **does not** prove all SQL, topics, resources, bean names, or business workflows are free of hidden coupling.
 
-Do đó, “ghi nhận dependency được phép” có hai lớp thực hành bổ trợ:
+Therefore, "recording allowed dependencies" has two complementary layers of practice:
 
-- **Mô hình module/code:** `@ApplicationModule(allowedDependencies=...)`, `@NamedInterface` và architecture test.
-- **Hợp đồng runtime/data:** tài liệu ownership, hợp đồng sự kiện, API, database schema và test tích hợp/contract tương ứng.
+- **Module/code model:** `@ApplicationModule(allowedDependencies=...)`, `@NamedInterface`, and architecture tests.
+- **Runtime/data contracts:** ownership docs, event/API/database schema contracts, and corresponding integration/contract tests.
 
-Đừng che một phụ thuộc nội bộ Java bằng chuỗi reflection hoặc SQL chỉ để làm architecture test xanh; việc đó thường giảm khả năng phát hiện lỗi sớm.
+Never mask an internal Java dependency behind reflection strings or SQL just to turn architecture tests green; doing so only delays catching bugs.
 
-## 14. `@ApplicationModuleTest` kiểm chứng phần nào?
+## 14. What Does `@ApplicationModuleTest` Verify?
 
-Sau khi policy cho `orders` dùng `inventory::availability` và `payments`, có thể kiểm thử cách các bean cộng tác:
+Once policy permits `orders` to use `inventory::availability` and `payments`, you can test how the beans collaborate:
 
 ```java
 // src/test/java/com/example/shop/orders/OrdersModuleTests.java
@@ -578,15 +578,15 @@ class OrdersModuleTests {
 }
 ```
 
-Với implementation giả lập ở bài, ca test này có thể kiểm tra việc Spring wiring từ `orders` sang `inventory` và `payments`, cùng một số kết quả nghiệp vụ đơn giản. Chế độ `DIRECT_DEPENDENCIES` thêm các module phụ thuộc trực tiếp theo mô hình vào test context.
+With the stub implementations in this lesson, this test exercises Spring wiring from `orders` to `inventory` and `payments`, along with simple business outcomes. `DIRECT_DEPENDENCIES` adds the model's direct dependency modules to the test context.
 
-**Đây không phải là một phép kiểm chứng whitelist độc lập.** `@ApplicationModuleTest` được dùng để kiểm thử Spring context và hành vi trong phạm vi module; `ApplicationModules.verify()` mới là quality gate trực tiếp cho các quy tắc ranh giới. Cần chạy **cả hai**.
+**This is not a standalone allowlist verification.** `@ApplicationModuleTest` is for testing Spring contexts and module-scoped behavior; `ApplicationModules.verify()` is the direct quality gate for boundary rules. Run **both**.
 
-Với hệ thống thực, test cần fixture database và thực hiện assertions về reservation/payment, transaction, idempotency. Nếu tích hợp event, kiểm tra phát, nhận và xử lý sự kiện; nếu có listener sau commit, đảm bảo kịch bản test thực sự commit transaction để listener được kích hoạt theo thiết kế.
+In a real system, tests need database fixtures and assertions on reservations/payments, transactions, and idempotency. If integrating events, test publication, consumption, and handling; if using after-commit listeners, ensure the test scenario actually commits the transaction so listeners trigger as designed.
 
-## 15. Policy quá rộng cũng là một rủi ro
+## 15. Overly Broad Policies Are Also a Risk
 
-Giả sử nhóm phát triển ghi:
+Suppose a development team writes:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -602,84 +602,84 @@ Giả sử nhóm phát triển ghi:
 package com.example.shop.orders;
 ```
 
-Chính sách này có thể vẫn tuân thủ kỹ thuật nếu các tên hợp lệ, nhưng nó **mất ý nghĩa hạn chế** khi gần như mọi module đều có tên trong whitelist. Một developer vô tình thêm tham chiếu tới `reporting` sẽ khó bị nhận diện là sai về hướng phụ thuộc nếu tên đó đã được cho phép quá rộng.
+This policy may still be technically compliant if the names are valid, yet it **loses its restrictive value** when nearly every module sits on the allowlist. A developer accidentally adding a reference to `reporting` will be hard to flag as misdirected if that name is already broadly allowed.
 
-Các dấu hiệu cần review:
+Review warning signs:
 
-- Mỗi lần test fail đều được xử lý bằng việc thêm tên module vào `allowedDependencies` mà không kiểm tra trách nhiệm nghiệp vụ.
-- Thay vì named interface nhỏ, mọi consumer được cấp quyền dùng API gốc của B rộng hơn mức cần thiết.
-- Module có quá nhiều phụ thuộc trực tiếp; một thay đổi nhỏ của B ảnh hưởng nhiều nơi.
-- Có cạnh ngược gây cycle mà người review chỉ nhìn danh sách cho phép từng module.
-- Tài liệu nói “module A độc lập B” nhưng code đã tham chiếu API B.
+- Every test failure is "resolved" by adding a module name to `allowedDependencies` without evaluating domain responsibility.
+- Instead of small named interfaces, every consumer gets broader access to B's root API than needed.
+- A module accumulates too many direct dependencies; a minor change in B ripples everywhere.
+- A reverse edge forms a cycle while reviewers only glance at per-module allowlists.
+- Documentation claims "module A is independent of B" while code already references B's API.
 
-Chính sách đủ chặt nên bắt đầu từ **những năng lực module thật sự cần**, không phải từ một tập module lớn được điền sẵn để tránh lỗi test tương lai.
+A sufficiently tight policy should start from **capabilities a module truly needs**, not a pre-populated list of modules added to avoid future test failures.
 
-## 16. CI quality gate cho dependency được phép
+## 16. CI Quality Gates for Allowed Dependencies
 
-Một pipeline minh họa:
+An illustrative pipeline:
 
 ```text
 Pull request
     |
     v
-Compile Java source và test classes
+Compile Java source and test classes
     |
     v
 JUnit ModularityTests
     '-- ApplicationModules.of(...).verify()
-          |-- Không dùng application module ngoài allowedDependencies?
-          |-- Chỉ truy cập API / named interface công khai?
-          '-- Không tạo dependency cycle?
+          |-- No application module used outside allowedDependencies?
+          |-- Only public API / named interfaces accessed?
+          '-- No dependency cycles created?
     |
     v
 JUnit unit tests
-    '-- Logic đơn hàng, dữ liệu đầu vào, giá trị trả về
+    '-- Order logic, input data, return values
     |
     v
 @ApplicationModuleTest
-    '-- Spring bean wiring và nghiệp vụ theo phạm vi module
+    '-- Spring bean wiring and module-scoped business behavior
     |
     v
 Integration tests
-    '-- Database, transaction, sự kiện, hệ thống ngoài
+    '-- Databases, transactions, events, external systems
     |
     v
-Merge khi các quality gate bắt buộc PASS
+Merge when required quality gates PASS
 ```
 
-Với một dự án Maven tiêu chuẩn, một lệnh test minh họa là:
+In a standard Maven project, an illustrative test command is:
 
 ```bash
 mvn test
 ```
 
-Với Gradle:
+With Gradle:
 
 ```bash
 ./gradlew test
 ```
 
-Đây là **lệnh ví dụ**, không phải kết quả đã chạy trên dự án. Cần đảm bảo `ModularityTests` thực sự được test runner thu thập và job CI không bỏ qua bằng `skipTests` hoặc bộ lọc test sai.
+These are **example commands**, not executed project results. Ensure `ModularityTests` is actually collected by the test runner and the CI job does not bypass it via `skipTests` or misconfigured test filters.
 
-**Quy tắc review trong PR:** mỗi thay đổi `allowedDependencies` phải được xem như một quyết định kiến trúc. Người review nên thấy tên module được cấp quyền, lý do nghiệp vụ, API được sử dụng, kết quả test kiến trúc và nguy cơ tạo cycle. Tránh gộp việc mở whitelist với nhiều thay đổi implementation không liên quan khiến khó kiểm soát phạm vi.
+**PR review rule:** treat every `allowedDependencies` change as an architectural decision. Reviewers should see the newly permitted module name, business rationale, APIs used, architecture test results, and cycle risk. Avoid bundling allowlist expansions with unrelated implementation changes that obscure scope.
 
-## 17. Quy trình xử lý khi `verify()` báo vi phạm
+## 17. Workflow When `verify()` Reports a Violation
 
-Khi CI báo module `orders` phụ thuộc sai:
+When CI reports an invalid dependency from `orders`:
 
-1. **Đọc đường dẫn lỗi thực tế.** Xác định class và kiểu/thành viên tạo cạnh; không chỉ nhìn tên module trong exception.
-2. **Xác định loại sai:** chưa được whitelist, dùng package nội bộ, sai named interface hay có cycle?
-3. **Tìm module sở hữu đúng năng lực.** Có nên sử dụng `inventory.availability.StockLookup` hay gọi một API của module khác?
-4. **Kiểm quyền sở hữu hợp đồng.** Nếu kiểu nằm trong `inventory.internal`, module B phải công bố một facade/named interface phù hợp thay vì A truy cập thẳng implementation.
-5. **Kiểm đồ thị hiện tại** trước khi thêm quyền. Nếu B đang phụ thuộc A, việc thêm `A → B` có thể tạo vòng ngay.
-6. **Chọn cách sửa:** đổi tham chiếu sang API được phép, đặt lại hướng phụ thuộc, chuyển DTO ở ranh giới, dùng sự kiện đúng hướng hoặc cập nhật whitelist có căn cứ.
-7. **Chạy lại `verify()`** và module/integration test liên quan; giữ ca kiểm chứng trong CI để phát hiện hồi quy.
+1. **Read the exact failing path.** Identify the class and type/member creating the edge; do not look only at the module name in the exception.
+2. **Classify the error:** missing from allowlist, using an internal package, wrong named interface, or cycle?
+3. **Locate the right capability-owning module.** Should it use `inventory.availability.StockLookup` or call a different module's API?
+4. **Check contract ownership.** If the type sits in `inventory.internal`, module B should expose an appropriate facade/named interface instead of A accessing the implementation directly.
+5. **Inspect the current graph** before adding permissions. If B already depends on A, adding `A → B` immediately creates a cycle.
+6. **Pick the fix:** redirect the reference to a permitted API, adjust dependency direction, translate DTOs at the boundary, use properly directed events, or make a justified allowlist update.
+7. **Re-run `verify()`** and related module/integration tests; keep the check in CI to catch regressions.
 
-Không nên sửa một lỗi về API nội bộ bằng cách di chuyển `internal` class vào package gốc chỉ để dễ import. Đưa một kiểu ra API nghĩa là **cam kết bề mặt hợp đồng** với các consumer; cần xem xét sự ổn định và trách nhiệm của kiểu đó.
+Never fix an internal API error by moving an `internal` class into the root package merely to make importing easier. Exposing a type in the API means **committing a contract surface** to consumers; consider that type's stability and responsibility.
 
-## 18. Bài tập thực hành
+## 18. Practice Exercises
 
-Giả sử `orders` có:
+Suppose `orders` has:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -688,63 +688,63 @@ Giả sử `orders` có:
 package com.example.shop.orders;
 ```
 
-`inventory.availability` là named interface được công bố, `payments` có API mặc định ở package gốc, và cả hai đều là module đóng theo mô hình thông thường.
+`inventory.availability` is an exposed named interface, `payments` has its default API in the root package, and both are closed modules under standard conventions.
 
-### Bài 1 — Cho phép có nghĩa đã sử dụng?
+### Exercise 1 — Does Permitted Mean Already Used?
 
-`orders` chưa gọi bất kỳ kiểu nào trong `payments`, nhưng trong whitelist đã có `"payments"`.
+`orders` does not call any type in `payments` yet, while `"payments"` is in the allowlist.
 
-**Hỏi:** Có cạnh `orders → payments` thực tế chưa?
+**Question:** Does an actual `orders → payments` edge exist yet?
 
-**Đáp án:** **Chưa thể kết luận có**, chỉ dựa trên chính sách. `"payments"` ghi nhận **quyền phụ thuộc**, không tạo lời gọi Java hay field. Phải xét mã thực tế mới khẳng định có cạnh.
+**Answer:** **Cannot conclude yes** from the policy alone. `"payments"` records **permission to depend**, creating no Java calls or fields. You must inspect actual code to confirm an edge exists.
 
-### Bài 2 — Đúng module nhưng sai package
+### Exercise 2 — Right Module, Wrong Package
 
-`orders` sử dụng kiểu `inventory.internal.InventoryRepository` với modifier `public`.
+`orders` uses `inventory.internal.InventoryRepository`, which has a `public` modifier.
 
-**Hỏi:** Được phép vì `inventory` có trong whitelist không?
+**Question:** Is this permitted because `inventory` appears in the allowlist?
 
-**Đáp án:** **Không.** `inventory::availability` chỉ công bố nhóm API availability. `inventory.internal` chưa được công bố; một class Java `public` không mặc định là API Spring Modulith.
+**Answer:** **No.** `inventory::availability` only exposes the availability API group. `inventory.internal` is unexposed; a `public` Java class does not automatically become a Spring Modulith API.
 
-### Bài 3 — API mặc định và named interface
+### Exercise 3 — Default API and Named Interface
 
-`orders` dùng `payments.PaymentGateway` ở package gốc và `inventory.availability.StockLookup` trong named interface.
+`orders` uses `payments.PaymentGateway` in the root package and `inventory.availability.StockLookup` in the named interface.
 
-**Hỏi:** Hai cạnh này có đúng whitelist không?
+**Question:** Do these two edges match the allowlist?
 
-**Đáp án:** **Có**, theo những giả định trong bài. `"payments"` cho phép API mặc định của module payments; `"inventory::availability"` cho phép named interface availability.
+**Answer:** **Yes**, under the lesson's assumptions. `"payments"` permits the payments module's default API; `"inventory::availability"` permits the availability named interface.
 
-### Bài 4 — Cho phép hai chiều có hết cycle?
+### Exercise 4 — Does Bidirectional Permission Eliminate Cycles?
 
-`orders` dùng `payments.PaymentGateway`; `payments` bắt đầu dùng `orders.OrderSubmitted` và hai bên cùng ghi tên module còn lại vào `allowedDependencies`.
+`orders` uses `payments.PaymentGateway`; `payments` starts using `orders.OrderSubmitted`, and both modules list the other in `allowedDependencies`.
 
-**Hỏi:** Có thể xem kiến trúc hợp lệ vì hai cạnh đều được whitelist không?
+**Question:** Can the architecture be considered valid because both edges are allowlisted?
 
-**Đáp án:** **Không.** `orders → payments → orders` là vòng. Chính sách cho phép từng cạnh không vô hiệu hóa quy tắc không có chu trình.
+**Answer:** **No.** `orders → payments → orders` is a cycle. Per-edge allow policies do not override the acyclicity rule.
 
-### Bài 5 — Cấu hình theo chuỗi
+### Exercise 5 — String-Based Configuration
 
-`orders` dùng `applicationContext.getBean("notificationPublisher")`, nhưng không import kiểu của `notifications`. `verify()` PASS.
+`orders` calls `applicationContext.getBean("notificationPublisher")` without importing any type from `notifications`. `verify()` passes.
 
-**Hỏi:** Có thể nói không có bất kỳ phụ thuộc nào tới notifications không?
+**Question:** Can we say there is zero dependency on `notifications`?
 
-**Đáp án:** **Không.** Có thể tồn tại phụ thuộc runtime qua tên bean mà công cụ phân tích kiểu Java không suy ra từ chuỗi. Cần test bean wiring, xem xét API công khai có kiểu và chính sách kiến trúc thực tế.
+**Answer:** **No.** Runtime coupling via bean name can exist that Java type analysis does not infer from the string. Test bean wiring, consider a typed public API, and review real architectural policies.
 
-### Bài 6 — Một thay đổi whitelist nên được duyệt ra sao?
+### Exercise 6 — How Should an Allowlist Change Be Reviewed?
 
-Nhóm muốn thêm `"shipping"` vào whitelist của `orders` để gọi `shipping.ShippingCalculator`.
+The team wants to add `"shipping"` to `orders`'s allowlist to call `shipping.ShippingCalculator`.
 
-**Hỏi:** Bước nào cần thực hiện trước khi thêm tên vào YAML/annotation chính sách?
+**Question:** What steps should happen before adding the name to the policy annotation/config?
 
-**Đáp án:** Xác định yêu cầu nghiệp vụ có cần giao tiếp đồng bộ không, `ShippingCalculator` có thực sự là API công bố của `shipping` không, liệu `shipping` có đang phụ thuộc ngược `orders` không, và nên giới hạn bằng named interface hay cho cả API mặc định. Sau đó cập nhật `package-info.java`, chạy `verify()` và test tích hợp cần thiết.
+**Answer:** Verify whether the business requirement needs synchronous communication, whether `ShippingCalculator` is genuinely `shipping`'s published API, whether `shipping` currently depends back on `orders`, and whether to restrict to a named interface or permit the whole default API. Then update `package-info.java`, run `verify()`, and run required integration tests.
 
-## 19. Tổng kết
+## 19. Summary
 
-**Ghi nhận dependency được phép** là công việc mô hình hóa **những hướng phụ thuộc mà kiến trúc chấp nhận** và đưa chính sách ấy vào source code để được kiểm chứng. Trong Spring Modulith, `@ApplicationModule(allowedDependencies = ...)` chỉ định module hoặc named interface mà một module được phép dùng; `@NamedInterface` công bố một phần API cụ thể; và `ApplicationModules.verify()` giúp phát hiện phụ thuộc ngoài whitelist, truy cập nội bộ hoặc cycle theo các quy tắc áp dụng.
+**Recording allowed dependencies** means modeling **the dependency directions your architecture accepts** and placing that policy in source code so it can be verified. In Spring Modulith, `@ApplicationModule(allowedDependencies = ...)` specifies which modules or named interfaces a module may use; `@NamedInterface` exposes a specific slice of an API; and `ApplicationModules.verify()` catches dependencies outside the allowlist, internal accesses, or cycles under the active rules.
 
-Điều cần nhớ nhất là **quyền được phụ thuộc không tạo ra phụ thuộc thực tế**, và **một phụ thuộc được cho phép vẫn phải đi qua API hợp lệ, không tạo chu trình**. Khi kiến trúc thay đổi, hãy sửa hợp đồng và chính sách có chủ đích rồi kiểm thử bằng `ApplicationModules.verify()`, `@ApplicationModuleTest` và integration test về sự kiện, cơ sở dữ liệu và giao dịch. Giữ các test trong quality gate CI giúp quyết định ranh giới được duy trì khi hệ thống phát triển.
+The most important takeaways are that **permission to depend does not create an actual dependency**, and **a permitted dependency must still go through a valid API without creating cycles**. As the architecture evolves, update contracts and policies intentionally, then verify with `ApplicationModules.verify()`, `@ApplicationModuleTest`, and integration tests for events, databases, and transactions. Keeping these tests in CI quality gates preserves boundary decisions as the system grows.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith — Fundamentals: Application Modules, Named Interfaces, Allowed Dependencies](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)

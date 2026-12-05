@@ -1,19 +1,19 @@
-# N+1 khi tạo embedded trong Spring HATEOAS
+# N+1 When Generating Embedded Resources in Spring HATEOAS
 
-Một endpoint có thể chỉ trả về một trang danh sách đơn hàng, nhưng quá trình tạo representation lại phát sinh hàng chục hoặc hàng trăm truy vấn SQL. Tình huống này thường xuất hiện khi assembler duyệt từng entity, đọc các association lazy để tạo embedded resource, rồi Hibernate tải dữ liệu liên quan bằng một truy vấn riêng cho từng phần tử.
+An endpoint may return only a single page of an order list, yet building the representation triggers dozens or hundreds of SQL queries. This situation typically arises when the assembler iterates through each entity, reads lazy associations to build embedded resources, and Hibernate fetches the related data with a separate query for each item.
 
-Đây là vấn đề **N+1 query**. Spring HATEOAS không tự tạo ra N+1; nguyên nhân nằm ở cách ứng dụng tải dữ liệu trước và trong lúc ánh xạ entity thành representation. Bài này sử dụng danh sách đơn hàng có embedded customer và items để phân tích nguyên nhân, chọn fetch plan, xử lý phân trang và kiểm tra số truy vấn thực tế.
+This is the **N+1 query** problem. Spring HATEOAS does not generate N+1 on its own; the root cause lies in how the application loads data before and during mapping entities to representations. This lesson uses an order list with embedded customer and items to analyze the cause, choose a fetch plan, handle pagination, and verify the actual query count.
 
-## 1. Embedded resource có thể làm lộ chi phí truy cập dữ liệu
+## 1. Embedded Resources Can Expose Data Access Costs
 
-Giả sử API trả về danh sách đơn hàng. Mỗi đơn hàng có:
+Suppose an API returns a list of orders. Each order has:
 
-- Thông tin cơ bản như mã đơn, trạng thái và tổng tiền.
-- Một customer summary.
-- Danh sách line item, mỗi item có tên sản phẩm và số lượng.
-- Link self, customer và items.
+- Basic fields such as order number, status, and total amount.
+- A customer summary.
+- A list of line items, each with product name and quantity.
+- `self`, `customer`, and `items` links.
 
-Một representation HAL có thể có dạng:
+A HAL representation might look like this:
 
 ~~~json
 {
@@ -53,55 +53,55 @@ Một representation HAL có thể có dạng:
 }
 ~~~
 
-Client nhận được dữ liệu cần thiết trong một response. Tuy nhiên, việc tạo response có thể cần đọc nhiều bảng. Nếu mỗi lần đọc association lại phát sinh SQL riêng, số truy vấn tăng theo số đơn hàng hoặc số line item.
+The client receives all the required data in one response. However, constructing the response may require reading multiple tables. If each association read emits a separate SQL statement, the query count scales with the number of orders or line items.
 
-Cần phân biệt hai chi phí:
+Two costs must be distinguished:
 
-- **Số truy vấn database**: số lần ứng dụng round-trip tới database.
-- **Kích thước representation**: lượng dữ liệu được serialize và truyền qua mạng.
+- **Database query count**: the number of round trips the application makes to the database.
+- **Representation size**: the amount of data serialized and transferred over the network.
 
-Giảm N+1 không tự động làm response nhỏ hơn. Ngược lại, nhúng quá nhiều dữ liệu có thể làm response lớn dù chỉ dùng một truy vấn. Cần tối ưu cả fetch plan lẫn phạm vi embedded.
+Eliminating N+1 does not automatically shrink the response. Conversely, embedding too much data can bloat the response even with a single query. Both the fetch plan and the embedded scope need optimization.
 
-## 2. N+1 query là gì?
+## 2. What Is an N+1 Query?
 
-N+1 xuất hiện khi ứng dụng thực hiện một truy vấn để tải N bản ghi gốc, sau đó phát sinh thêm N truy vấn để tải dữ liệu liên quan.
+N+1 occurs when an application executes one query to fetch N root records, and then triggers N more queries to fetch related data.
 
-Ví dụ endpoint tải 20 đơn hàng:
+For example, an endpoint loading 20 orders:
 
 ~~~sql
--- Truy vấn đầu tiên: lấy 20 đơn hàng
+-- First query: fetch 20 orders
 select id, number, status, customer_id
 from orders
 where status = 'PAID';
 
--- Sau đó, mỗi đơn hàng tải customer bằng một truy vấn riêng
+-- Then each order loads its customer with a separate query
 select id, display_name from customers where id = 7;
 select id, display_name from customers where id = 8;
 select id, display_name from customers where id = 9;
--- ... tiếp tục cho các đơn còn lại
+-- ... continuing for the remaining orders
 ~~~
 
-Số truy vấn là:
+The query count is:
 
 \[
 Q(N) = 1 + N
 \]
 
-Với N = 20, ứng dụng có thể chạy 21 truy vấn. Với N = 100, số truy vấn tăng lên 101 dù endpoint chỉ thay đổi kích thước trang.
+With N = 20, the application can run 21 queries. With N = 100, the query count climbs to 101 even though the endpoint only changed the page size.
 
-Nếu assembler còn đọc một collection lazy cho mỗi đơn hàng, số truy vấn có thể tăng thêm:
+If the assembler also reads a lazy collection for each order, the query count can grow further:
 
 \[
 Q(N) = 1 + N_{\text{customer}} + N_{\text{line collections}} + M_{\text{product}}
 \]
 
-Ở đây, `N_line collections` là số collection order-lines phải khởi tạo theo từng order. Nếu mỗi line item lại truy cập product lazy, số truy vấn còn phụ thuộc tổng số item và số product chưa được nạp trong persistence context.
+Here, `N_line collections` is the number of order-line collections initialized per order. If each line item also accesses a lazy product, the query count further depends on the total number of items and how many products are not yet loaded in the persistence context.
 
-N+1 đặc biệt nguy hiểm vì response vẫn đúng về dữ liệu. Chỉ có latency và tải database tăng mạnh khi số phần tử lớn.
+N+1 is especially insidious because the response still has the correct data. Only latency and database load spike dramatically as the item count grows.
 
-## 3. Vì sao assembler dễ kích hoạt N+1?
+## 3. Why Do Assemblers Easily Trigger N+1?
 
-Một entity có thể khai báo association lazy:
+An entity may declare lazy associations:
 
 ~~~java
 @Entity
@@ -122,9 +122,9 @@ class Order {
 }
 ~~~
 
-Khi repository tải danh sách Order, Hibernate có thể chỉ tải các cột của bảng orders và tạo proxy hoặc persistent collection cho association.
+When the repository loads a list of Orders, Hibernate may fetch only the columns of the `orders` table and create proxies or persistent collections for the associations.
 
-Assembler đọc association để tạo representation:
+The assembler reads associations to build the representation:
 
 ~~~java
 OrderModel toModel(Order order) {
@@ -148,30 +148,30 @@ OrderModel toModel(Order order) {
 }
 ~~~
 
-Khi gọi `getCustomer()`, `getLines()` hoặc `getProduct()`, Hibernate có thể chạy SQL để khởi tạo association. Nếu assembler được gọi lần lượt cho từng đơn hàng, những lần truy cập đó lặp lại theo từng phần tử.
+When `getCustomer()`, `getLines()`, or `getProduct()` is called, Hibernate can execute SQL to initialize the association. If the assembler is invoked sequentially for each order, those accesses repeat per item.
 
-Vấn đề không nằm ở việc tạo Link hay gọi `toModel()` tự thân. Vấn đề là mapping đang duyệt object graph chưa được tải theo nhu cầu của endpoint.
+The problem does not lie in creating a Link or calling `toModel()` itself. The problem is that the mapping traverses an object graph that was not loaded for the endpoint's needs.
 
-## 4. Nhận diện đúng nơi phát sinh truy vấn
+## 4. Pinpointing Where Queries Originate
 
-N+1 có thể xuất hiện ở nhiều giai đoạn:
+N+1 can appear across multiple stages:
 
-| Giai đoạn | Ví dụ |
+| Stage | Example |
 |---|---|
-| Repository | Tải danh sách entity nhưng không tải association cần dùng |
-| Assembler | Gọi getter của association lazy để tạo embedded data |
-| HAL builder | Nhận entity hoặc collection lazy rồi duyệt nội dung để nhúng |
-| Representation processor | Đọc association để bổ sung field hoặc link |
-| JSON serialization | Serializer truy cập getter lazy khi ghi response |
-| Service loop | Gọi repository một lần cho từng entity |
+| Repository | Loads a list of entities without loading needed associations |
+| Assembler | Calls getters on lazy associations to build embedded data |
+| HAL builder | Receives an entity or lazy collection and iterates over it to embed |
+| Representation processor | Reads associations to enrich fields or links |
+| JSON serialization | Serializer invokes lazy getters while writing the response |
+| Service loop | Calls a repository once per entity |
 
-Hãy quan sát SQL được phát ra trong cả request, không chỉ trong repository method. Một repository có thể chạy một query, nhưng assembler và serializer vẫn phát sinh thêm nhiều truy vấn sau đó.
+Observe the SQL emitted across the entire request, not just inside the repository method. A repository may execute a single query, while the assembler and serializer emit many more queries afterward.
 
-Link builder dùng `methodOn(...)` để tạo controller proxy và xây URI. Việc tạo proxy này không gọi method controller thật và không nên truy vấn database. Nếu controller method hoặc helper được gọi trực tiếp bằng code thông thường trong assembler, đó lại là một đường thực thi khác cần kiểm tra.
+Link builders use `methodOn(...)` to create a controller proxy and build URIs. Creating this proxy does not invoke the real controller method and should not query the database. If a controller method or helper is called directly via normal code in the assembler, that is another execution path that must be checked.
 
-## 5. Ví dụ sai: truy vấn repository bên trong assembler
+## 5. Bad Example: Querying Repositories Inside an Assembler
 
-Một cách triển khai dễ gây N+1 là inject repository vào assembler:
+An implementation pattern prone to N+1 is injecting repositories into an assembler:
 
 ~~~java
 @Component
@@ -208,33 +208,33 @@ class OrderModelAssembler {
 }
 ~~~
 
-Khi `toModel()` chạy cho từng đơn hàng, assembler thực hiện hai repository calls. Với 30 đơn hàng, riêng hai lời gọi đó có thể tạo 60 truy vấn, chưa kể truy vấn ban đầu và việc tải product.
+When `toModel()` runs for each order, the assembler makes two repository calls. With 30 orders, those two calls alone can issue 60 queries, not counting the initial query and product loading.
 
-Assembler nên tập trung vào chuyển dữ liệu đã có thành representation và tạo link. Việc quyết định dữ liệu nào cần tải nên nằm ở query/service layer, nơi có thể nhìn thấy toàn bộ nhu cầu của endpoint.
+An assembler should focus on converting already-available data into representations and building links. Deciding which data to load belongs in the query/service layer, where the full requirements of the endpoint are visible.
 
-## 6. Fetch plan phải xuất phát từ representation
+## 6. Fetch Plans Must Be Driven by the Representation
 
-Trước khi sửa query, hãy xác định chính xác response cần những dữ liệu nào.
+Before changing queries, determine exactly which data the response needs.
 
-Ví dụ endpoint danh sách đơn hàng cần:
+For example, an order list endpoint needs:
 
-| Dữ liệu trong representation | Nguồn |
+| Data in Representation | Source |
 |---|---|
 | id, number, status, total | orders |
 | customer.id, customer.displayName | customers |
 | item.id, item.quantity, item.unitPrice | order_lines |
 | item.productName | products |
-| self, customer, items links | URI được tạo từ route và ID |
+| self, customer, items links | URIs built from routes and IDs |
 
-Từ danh sách này, thiết kế fetch plan chỉ tải những association cần thiết. Không tải toàn bộ entity graph chỉ vì entity có nhiều quan hệ.
+From this list, design a fetch plan that loads only the required associations. Do not load the entire entity graph just because the entity has many relationships.
 
-Một nguyên tắc hữu ích là: **mỗi use case đọc có một kế hoạch truy vấn riêng**. Endpoint danh sách, endpoint chi tiết và endpoint báo cáo có thể cần các tập dữ liệu khác nhau dù cùng đọc bảng Order.
+A useful rule of thumb is: **each read use case has its own query plan**. A list endpoint, a detail endpoint, and a reporting endpoint may need different subsets of data even when all read from the Order table.
 
-## 7. Giải pháp 1: fetch join cho association phù hợp
+## 7. Solution 1: Fetch Join for Appropriate Associations
 
-JPQL fetch join yêu cầu persistence provider tải association trong cùng truy vấn với entity gốc.
+JPQL fetch join instructs the persistence provider to load an association in the same query as the root entity.
 
-Ví dụ khi cần customer và một collection items cho một tập đơn hàng có kích thước giới hạn:
+For example, when customer and an items collection are needed for a bounded set of orders:
 
 ~~~java
 public interface OrderRepository
@@ -254,25 +254,25 @@ public interface OrderRepository
 }
 ~~~
 
-Truy vấn này lấy order, customer, line và product trong một câu SQL join. Assembler có thể duyệt các association đã được khởi tạo mà không phát sinh truy vấn riêng cho từng đơn hàng.
+This query fetches the order, customer, line, and product in a single SQL join statement. The assembler can traverse the already-initialized associations without issuing separate queries per order.
 
-Dùng `left join fetch` khi đơn hàng vẫn cần xuất hiện dù chưa có customer hoặc chưa có item. Dùng `join fetch` khi association bắt buộc phải tồn tại và muốn loại bỏ các bản ghi không có association đó.
+Use `left join fetch` when an order must still appear even if it has no customer or no items yet. Use `join fetch` when the association is mandatory and records lacking that association should be excluded.
 
-`distinct` giúp diễn đạt kết quả entity gốc không trùng lặp trong JPQL khi collection join tạo nhiều dòng kết quả cho cùng một order. Dù vậy, SQL result vẫn có thể chứa nhiều dòng vì mỗi line item là một dòng join.
+`distinct` expresses non-duplicated root entities in JPQL when a collection join produces multiple result rows for the same order. Even so, the SQL result may still contain multiple rows because each line item produces a joined row.
 
-### Không fetch join nhiều collection song song một cách tùy tiện
+### Do Not Arbitrarily Fetch-Join Multiple Collections in Parallel
 
-Giả sử Order có cả `lines` và `payments`. Fetch cả hai collection trong một query có thể tạo tích Descartes giữa hai tập phần tử.
+Suppose Order has both `lines` and `payments`. Fetching both collections in one query can create a Cartesian product between the two element sets.
 
-Một đơn có 5 lines và 4 payments có thể tạo 20 dòng kết quả cho cùng một đơn hàng. Khi số collection và số phần tử tăng, lượng dữ liệu trung gian có thể lớn hơn rất nhiều so với dữ liệu cuối cùng cần serialize.
+A single order with 5 lines and 4 payments can produce 20 result rows for that one order. As the number of collections and elements grows, the intermediate data volume can vastly exceed the final data to be serialized.
 
-Hibernate cũng cảnh báo việc fetch nhiều association dạng to-many song song có thể gây Cartesian product và hiệu năng kém. Hãy cân nhắc DTO projection hoặc tải từng collection bằng truy vấn theo tập ID.
+Hibernate also warns that fetching multiple to-many associations in parallel can cause Cartesian products and poor performance. Consider DTO projections or loading each collection via a separate query by ID set.
 
-## 8. Giải pháp 2: EntityGraph cho fetch plan theo use case
+## 8. Solution 2: EntityGraph for Use-Case-Specific Fetch Plans
 
-Spring Data JPA hỗ trợ `@EntityGraph` để chỉ định association cần tải cho một repository method.
+Spring Data JPA supports `@EntityGraph` to specify associations to load for a repository method.
 
-Ví dụ:
+Example:
 
 ~~~java
 public interface OrderRepository
@@ -287,19 +287,19 @@ public interface OrderRepository
 }
 ~~~
 
-Khi cần một representation chi tiết cho một đơn hàng, entity graph giúp khai báo rõ những association mà use case cần.
+When a detailed representation is needed for a single order, an entity graph clearly declares the associations required by that use case.
 
-Có thể dùng named entity graph được định nghĩa trên entity hoặc dynamic graph qua `attributePaths`. Các path lồng nhau như `lines.product` giúp mô tả association ở nhiều cấp.
+You can use a named entity graph defined on the entity or a dynamic graph via `attributePaths`. Nested paths such as `lines.product` describe multi-level associations.
 
-EntityGraph mô tả fetch plan cho persistence provider. Nó không bảo đảm trong mọi trường hợp rằng tất cả dữ liệu sẽ được tải bằng đúng một câu SQL. Hãy kiểm tra SQL thực tế, đặc biệt khi graph có collection lớn hoặc nhiều association to-many.
+EntityGraph describes a fetch plan for the persistence provider. It does not guarantee in every case that all data will be loaded in exactly one SQL statement. Inspect the actual SQL, especially when the graph contains large collections or multiple to-many associations.
 
-EntityGraph thường phù hợp với endpoint chi tiết hoặc một tập association có giới hạn. Với danh sách có phân trang và nhiều collection, hãy xem xét chiến lược tải hai bước ở phần sau.
+EntityGraph typically fits detail endpoints or a bounded set of associations. For paginated lists with multiple collections, consider the two-step loading strategy in a later section.
 
-## 9. Giải pháp 3: DTO projection để chỉ lấy dữ liệu representation cần
+## 9. Solution 3: DTO Projections to Fetch Only Needed Representation Data
 
-Nếu assembler chỉ cần một số field, không nhất thiết phải tải entity đầy đủ. Spring Data JPA hỗ trợ DTO projection để query trả về object chứa đúng dữ liệu cần thiết.
+If the assembler only needs a few fields, loading full entities is unnecessary. Spring Data JPA supports DTO projections so queries return objects containing only the necessary data.
 
-Khai báo các read model:
+Declare the read models:
 
 ~~~java
 package com.example.orders.read;
@@ -329,7 +329,7 @@ public record OrderLineRow(
 ) {}
 ~~~
 
-Repository tải phần summary bằng constructor expression:
+The repository loads summaries using a constructor expression:
 
 ~~~java
 public interface OrderReadRepository
@@ -353,7 +353,7 @@ public interface OrderReadRepository
 }
 ~~~
 
-Repository khác tải toàn bộ line item cho danh sách ID:
+Another repository loads all line items for the list of IDs:
 
 ~~~java
 public interface OrderLineReadRepository
@@ -378,13 +378,13 @@ public interface OrderLineReadRepository
 }
 ~~~
 
-Hai query có thể lấy dữ liệu cho toàn bộ danh sách. Query đầu lấy summary và customer; query thứ hai lấy tất cả line item cùng product name theo danh sách order ID.
+Two queries can fetch the data for the entire list. The first query fetches summaries and customers; the second fetches all line items along with product names for the order ID list.
 
-Kết quả không cần khởi tạo entity graph và assembler không cần gọi getter lazy.
+The result requires no entity graph initialization, and the assembler never touches lazy getters.
 
-## 10. Gom dữ liệu theo ID thay vì truy vấn từng order
+## 10. Grouping Data by ID Instead of Querying per Order
 
-Sau khi có hai tập kết quả, service gom line item theo order ID.
+After obtaining both result sets, the service groups line items by order ID.
 
 ~~~java
 Map<Long, List<OrderLineView>> itemsByOrder =
@@ -405,7 +405,7 @@ Map<Long, List<OrderLineView>> itemsByOrder =
     );
 ~~~
 
-Sau đó kết hợp với summary:
+Then combine them with the summaries:
 
 ~~~java
 List<OrderView> views = summaries.stream()
@@ -431,24 +431,24 @@ List<OrderView> views = summaries.stream()
     .toList();
 ~~~
 
-Số query không còn phụ thuộc tuyến tính vào số đơn hàng. Với danh sách có dữ liệu, service thực hiện một query lấy summary và một query lấy line items.
+The query count no longer depends linearly on the number of orders. For a non-empty list, the service runs one query for summaries and one query for line items.
 
-Nếu danh sách rỗng, bỏ qua query thứ hai. Không gọi query `IN (...)` với danh sách ID rỗng vì cú pháp và hành vi có thể khác nhau giữa provider hoặc database.
+If the list is empty, skip the second query. Do not execute an `IN (...)` query with an empty ID list because syntax and behavior can vary across providers or databases.
 
-## 11. Giải pháp 4: tải hai bước khi endpoint có phân trang
+## 11. Solution 4: Two-Step Loading for Paginated Endpoints
 
-Fetch join collection trực tiếp cùng query phân trang có thể làm database trả nhiều dòng cho mỗi entity gốc. Một order có nhiều line item sẽ xuất hiện trên nhiều dòng SQL, nên provider không thể áp dụng giới hạn trang đơn giản như khi chỉ tải root entity.
+Fetch-joining a collection directly in a paginated query can cause the database to return multiple rows per root entity. An order with multiple line items appears across multiple SQL rows, preventing the provider from applying a simple page limit as it does when loading only the root entity.
 
-Hibernate thường phải lấy toàn bộ kết quả join rồi phân trang trong bộ nhớ hoặc phát cảnh báo, tùy cấu hình và phiên bản. Nếu giới hạn SQL được áp dụng trực tiếp trên các dòng join, collection của một order còn có nguy cơ bị cắt cụt. Đây là lý do cần cẩn trọng với `Page<Order>` kết hợp collection fetch join.
+Hibernate often must fetch the entire joined result and paginate in memory, or emit a warning, depending on configuration and version. If a SQL limit were applied directly to joined rows, an order's collection could even be truncated. That is why caution is needed when combining `Page<Order>` with collection fetch joins.
 
-Một chiến lược an toàn hơn là:
+A safer strategy is:
 
-1. Query trang ID hoặc summary của các order.
-2. Lấy toàn bộ association cần thiết cho tập ID của trang bằng một query thứ hai.
-3. Gom dữ liệu theo order ID.
-4. Ánh xạ thành view model theo đúng thứ tự trang ban đầu.
+1. Query the page of order IDs or summaries.
+2. Fetch all required associations for the page's ID set in a second query.
+3. Group the data by order ID.
+4. Map into view models preserving the original page order.
 
-Với DTO projection, query summary có thể trả `Page<OrderSummaryRow>`:
+With DTO projections, the summary query can return `Page<OrderSummaryRow>`:
 
 ~~~java
 @Query(
@@ -476,7 +476,7 @@ Page<OrderSummaryRow> findPageSummaries(
 );
 ~~~
 
-Service chỉ tải line items cho các ID trong trang:
+The service loads line items only for the IDs on the page:
 
 ~~~java
 @Transactional(readOnly = true)
@@ -507,17 +507,17 @@ public Page<OrderView> findPage(
 }
 ~~~
 
-Trong ví dụ này, query summary và query items là hai truy vấn dữ liệu chính. `Page` có thể cần thêm count query để tính tổng số phần tử; vì vậy tổng số SQL thường là hai hoặc ba tùy việc Spring Data có cần chạy count query hay không.
+In this example, the summary query and the items query are the two main data queries. `Page` may need an additional count query to compute total elements; thus the total SQL count is usually two or three depending on whether Spring Data needs to run the count query.
 
-Nếu client chỉ cần biết có trang tiếp theo hay không mà không cần tổng số phần tử, cân nhắc `Slice` để tránh count query.
+If the client only needs to know whether a next page exists without the total element count, consider `Slice` to avoid the count query.
 
-Khi query thứ hai dùng `where id in :ids`, kết quả không nhất thiết giữ thứ tự ID đầu vào. Hãy giữ thứ tự từ `page.getContent()` khi ghép dữ liệu, như đoạn `page.map(...)` ở trên.
+When the second query uses `where id in :ids`, results are not guaranteed to preserve input ID order. Preserve order from `page.getContent()` when assembling data, as shown in `page.map(...)` above.
 
-## 12. Giải pháp 5: batch fetching khi không thể join tất cả association
+## 12. Solution 5: Batch Fetching When All Associations Cannot Be Joined
 
-Có trường hợp join fetch tạo result set quá lớn hoặc nhiều collection khiến Cartesian product không thể chấp nhận. Hibernate cung cấp batch fetching để gom nhiều association lazy vào một truy vấn có `IN`.
+Sometimes a join fetch produces a result set that is too large, or multiple collections create an unacceptable Cartesian product. Hibernate provides batch fetching to group multiple lazy associations into a single `IN` query.
 
-Ví dụ:
+Example:
 
 ~~~java
 import org.hibernate.annotations.BatchSize;
@@ -531,51 +531,51 @@ class Order {
 }
 ~~~
 
-Hoặc cấu hình mặc định cho các association lazy:
+Or configure a default for lazy associations:
 
 ~~~properties
 spring.jpa.properties.hibernate.default_batch_fetch_size=32
 ~~~
 
-Khi ứng dụng duyệt nhiều association chưa khởi tạo trong cùng persistence context, Hibernate có thể tải một nhóm association trong một query thay vì mỗi association một query.
+When the application traverses multiple uninitialized associations within the same persistence context, Hibernate can load a batch of associations in one query instead of one query per association.
 
-Nếu có N collection và batch size B, số query tải collection thường gần với:
+If there are N collections and batch size B, the number of collection-loading queries is typically close to:
 
 \[
 Q_{\text{batch}} \approx \left\lceil \frac{N}{B} \right\rceil
 \]
 
-Cộng thêm query lấy entity gốc và các association khác.
+Plus the query for root entities and other associations.
 
-Batch fetching giúp giảm round-trip, nhưng không làm mọi association được tải bằng một query duy nhất. Đây là biện pháp giảm tác động của N+1 khi fetch join hoặc projection không phù hợp. Hãy đo số truy vấn và kích thước batch với dữ liệu thực tế.
+Batch fetching reduces round trips, though it does not load every association in a single query. It is a mitigation for N+1 when fetch join or projection does not fit. Measure query counts and batch sizes against real data.
 
-`@BatchSize` là annotation riêng của Hibernate, không thuộc chuẩn JPA. Nó có tác dụng với association lazy và persistence context còn hoạt động trong lúc các association được truy cập.
+`@BatchSize` is a Hibernate-specific annotation, not part of the JPA standard. It applies to lazy associations while the persistence context remains active when those associations are accessed.
 
-## 13. Không dùng EAGER để chữa N+1
+## 13. Do Not Use EAGER to Fix N+1
 
-Đổi association từ LAZY sang EAGER thường không phải cách sửa phù hợp.
+Switching an association from LAZY to EAGER is rarely the right fix.
 
-`FetchType.EAGER` yêu cầu provider tải association khi entity được nạp, nhưng không bắt buộc provider phải dùng join trong cùng câu SQL. Provider có thể chạy truy vấn phụ cho từng association và vẫn tạo N+1.
+`FetchType.EAGER` requires the provider to load the association when the entity is fetched, but does not force the provider to use a join in the same SQL statement. The provider may issue secondary queries per association and still produce N+1.
 
-EAGER trên entity còn khiến những use case không cần association cũng phải tải dữ liệu, làm object graph lớn và khó dự đoán.
+EAGER on an entity also forces use cases that do not need the association to load extra data, making the object graph large and unpredictable.
 
-Giữ mapping mặc định theo hướng lazy cho association phù hợp, rồi định nghĩa fetch plan theo từng query hoặc use case bằng fetch join, EntityGraph, projection hoặc batch fetching.
+Keep mappings lazy by default where appropriate, and define fetch plans per query or use case using fetch join, EntityGraph, projections, or batch fetching.
 
-## 14. Tách transaction đọc dữ liệu khỏi quá trình serialize
+## 14. Separate Data-Reading Transactions from Serialization
 
-Một lỗi thường gặp là trả JPA entity từ controller và để Jackson đọc association lazy trong lúc serialize response.
+A common mistake is returning JPA entities from a controller and letting Jackson read lazy associations while serializing the response.
 
-Nếu Open Session in View được bật, persistence context có thể còn mở trong giai đoạn serialize. Request vẫn thành công nhưng SQL tiếp tục phát sinh sau khi controller đã trả về.
+If Open Session in View is enabled, the persistence context may remain open during serialization. The request succeeds, yet SQL keeps firing after the controller has returned.
 
-Cấu hình:
+The configuration:
 
 ~~~properties
 spring.jpa.open-in-view=false
 ~~~
 
-giúp phát hiện sớm trường hợp controller trả entity còn association chưa được tải. Khi đó, hãy tạo DTO/view model trong service transaction.
+helps catch cases early where a controller returns an entity with unloaded associations. In that setup, build DTOs/view models inside the service transaction.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Service
@@ -583,20 +583,20 @@ class OrderQueryService {
 
     @Transactional(readOnly = true)
     public List<OrderView> findViews(OrderStatus status) {
-        // Query các dữ liệu cần thiết và tạo OrderView ở đây.
+        // Query the necessary data and build OrderView here.
     }
 }
 ~~~
 
-`readOnly = true` không tự loại bỏ N+1. Nó chỉ đánh dấu transaction đọc và có thể giúp persistence provider tối ưu một số thao tác. Fetch plan vẫn phải được thiết kế đúng.
+`readOnly = true` does not eliminate N+1 by itself. It only marks the transaction as read-only and may allow the persistence provider to optimize certain operations. The fetch plan must still be designed properly.
 
-Khi service trả về DTO thuần, serializer không còn cần mở lazy association. Assembler có thể chạy sau transaction mà không phát sinh SQL.
+When the service returns plain DTOs, the serializer no longer needs to initialize lazy associations. The assembler can run outside the transaction without emitting SQL.
 
-## 15. Tạo HAL embedded từ dữ liệu đã tải
+## 15. Building HAL Embedded Resources from Preloaded Data
 
-Spring HATEOAS cung cấp `HalModelBuilder` để xây dựng representation theo cấu trúc HAL. Builder có thể nhúng một object hoặc collection dưới relation được chỉ định.
+Spring HATEOAS provides `HalModelBuilder` to construct representations following the HAL structure. The builder can embed an object or collection under a specified relation.
 
-Ví dụ model view:
+Example view models:
 
 ~~~java
 public record OrderSummaryView(
@@ -624,7 +624,7 @@ public record OrderView(
 ) {}
 ~~~
 
-Assembler chỉ nhận `OrderView` đã có dữ liệu:
+The assembler accepts only preloaded `OrderView` instances:
 
 ~~~java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -674,30 +674,30 @@ class OrderHalAssembler implements
 }
 ~~~
 
-`preview(...).forLink(...)` tạo customer preview trong `_embedded` đồng thời công bố link relation tương ứng. `embed(collection, relation)` đưa danh sách items vào `_embedded` dưới relation `items`.
+`preview(...).forLink(...)` creates a customer preview inside `_embedded` while advertising the corresponding link relation. `embed(collection, relation)` places the items list into `_embedded` under the `items` relation.
 
-Assembler không gọi repository và không đọc JPA association. Nó chỉ chuyển dữ liệu đã tải thành HAL model và tạo URI. Nhờ đó, số truy vấn database không tăng theo số model được tạo.
+The assembler neither calls repositories nor reads JPA associations. It only converts already-loaded data into a HAL model and builds URIs. As a result, database query count does not increase with the number of models built.
 
-## 16. Dùng CollectionModel và RepresentationModelAssembler đúng phạm vi
+## 16. Using CollectionModel and RepresentationModelAssembler at the Right Scope
 
-Với một collection representation đơn giản, `RepresentationModelAssembler` cung cấp `toModel()` và `toCollectionModel()` để chuyển domain object thành representation model.
+For a simple collection representation, `RepresentationModelAssembler` provides `toModel()` and `toCollectionModel()` to transform domain objects into representation models.
 
 ~~~java
 CollectionModel<OrderModel> model =
     orderModelAssembler.toCollectionModel(orders);
 ~~~
 
-Điều này giúp chuẩn hóa việc tạo item model và collection links. Tuy nhiên, `toCollectionModel()` không tự tối ưu truy vấn database. Nếu `toModel()` đọc association lazy, N+1 vẫn xảy ra cho từng phần tử.
+This standardizes item model creation and collection links. However, `toCollectionModel()` does not optimize database queries on its own. If `toModel()` reads lazy associations, N+1 still occurs for every element.
 
-Hãy đảm bảo input của assembler đã được tải theo fetch plan phù hợp hoặc đã được chuyển thành DTO. Assembler là lớp mapping hypermedia, không nên là nơi thực hiện query per item.
+Make sure the assembler's input has been loaded with an appropriate fetch plan or converted to DTOs. The assembler is a hypermedia mapping layer, not a place to run per-item queries.
 
-Với HAL, `HalModelBuilder` phù hợp khi cần kiểm soát rõ `_embedded` và preview. Với các collection resource tiêu chuẩn, `CollectionModel` và assembler thường đơn giản hơn.
+For HAL, `HalModelBuilder` fits when explicit control over `_embedded` and previews is needed. For standard collection resources, `CollectionModel` and an assembler are usually simpler.
 
-## 17. Phân biệt embedded data với link-only representation
+## 17. Distinguishing Embedded Data from Link-Only Representations
 
-Không phải quan hệ nào cũng cần nhúng đầy đủ dữ liệu.
+Not every relationship needs full embedded data.
 
-Có thể chỉ cung cấp link customer:
+You can provide only the customer link:
 
 ~~~json
 {
@@ -714,9 +714,9 @@ Có thể chỉ cung cấp link customer:
 }
 ~~~
 
-Client chỉ tải customer khi thực sự cần. Cách này giảm số dữ liệu phải truy vấn và kích thước response, đổi lại client có thể cần thêm HTTP request.
+Clients load the customer only when actually needed. This reduces the data queried and response size, at the cost of clients potentially making an extra HTTP request.
 
-Một preview nhỏ thường cân bằng tốt hơn:
+A small preview often strikes a better balance:
 
 ~~~json
 {
@@ -738,19 +738,19 @@ Một preview nhỏ thường cân bằng tốt hơn:
 }
 ~~~
 
-Chỉ nhúng field client cần để hiển thị hoặc ra quyết định. Không cần nhúng toàn bộ customer entity, địa chỉ, lịch sử thanh toán và mọi association của customer vào từng đơn hàng.
+Embed only the fields clients need for display or decision-making. There is no need to embed the entire customer entity, addresses, payment history, and every customer association inside each order.
 
-## 18. Kiểm tra N+1 bằng Hibernate Statistics
+## 18. Checking for N+1 Using Hibernate Statistics
 
-Đừng chỉ đánh giá query plan bằng cách đọc code. Hãy đo số SQL được chuẩn bị trong một integration test hoặc khi chạy request thực tế.
+Do not evaluate query plans solely by reading code. Measure the number of prepared SQL statements in an integration test or during real request execution.
 
-Có thể bật Hibernate statistics trong môi trường test:
+Hibernate statistics can be enabled in the test environment:
 
 ~~~properties
 spring.jpa.properties.hibernate.generate_statistics=true
 ~~~
 
-Ví dụ integration test dùng Hibernate `Statistics`:
+Example integration test using Hibernate `Statistics`:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -786,7 +786,7 @@ class OrderRepresentationQueryTest {
     @Test
     void createsEmbeddedRepresentationsWithoutNPlusOne() throws Exception {
 
-        // Fixture được tạo trước đó trong test.
+        // Fixtures are created earlier in the test.
         entityManager.flush();
         entityManager.clear();
 
@@ -813,82 +813,82 @@ class OrderRepresentationQueryTest {
 }
 ~~~
 
-MockMvc chạy toàn bộ MVC request, gồm service query, assembler và serialization. Với fetch plan hai bước, ba truy vấn dự kiến là query trang summary, query line items cho toàn bộ ID và count query nếu Spring Data cần chạy. Nếu số truy vấn tăng theo số order hoặc line item, hãy kiểm tra lại assembler và fetch plan.
+MockMvc executes the entire MVC request, including the service query, assembler, and serialization. With a two-step fetch plan, the three expected queries are the summary page query, the line items query for all IDs, and the count query if Spring Data needs to run it. If query count rises with the number of orders or line items, recheck the assembler and fetch plan.
 
-Statistics là dữ liệu cấp SessionFactory. Nếu test chạy song song, các test khác có thể làm thay đổi bộ đếm. Hãy cô lập test query count, tránh chạy song song với test sử dụng cùng SessionFactory hoặc dùng công cụ theo dõi SQL theo request/thread.
+Statistics are SessionFactory-level metrics. If tests run in parallel, other tests can alter the counters. Isolate query-count tests, avoid running them concurrently with tests sharing the same SessionFactory, or use request/thread-scoped SQL tracking tools.
 
-## 19. Kiểm tra số truy vấn theo kích thước collection
+## 19. Checking Query Count Across Collection Sizes
 
-Một test chỉ xác nhận endpoint trả HTTP 200 không thể phát hiện N+1. Nên kiểm tra số truy vấn khi số phần tử tăng.
+A test that only checks whether an endpoint returns HTTP 200 cannot detect N+1. Check query count as item count grows.
 
-Ví dụ kỳ vọng:
+Expected comparison example:
 
-| Số order | Thiết kế N+1 | Thiết kế tải theo tập |
+| Order Count | N+1 Design | Batch-Loading Design |
 |---:|---:|---:|
-| 5 | 6 hoặc nhiều hơn | Khoảng 2–3 |
-| 20 | 21 hoặc nhiều hơn | Khoảng 2–3 |
-| 100 | 101 hoặc nhiều hơn | Khoảng 2–3 |
+| 5 | 6 or more | Around 2–3 |
+| 20 | 21 or more | Around 2–3 |
+| 100 | 101 or more | Around 2–3 |
 
-Con số cụ thể phụ thuộc count query, association và batch size. Điều cần xác nhận là query count không tăng một lần cho mỗi order hoặc mỗi item.
+Exact numbers depend on count queries, associations, and batch sizes. What must be verified is that query count does not increase by one per order or per item.
 
-Ngoài query count, hãy quan sát:
+In addition to query count, monitor:
 
-- Tổng thời gian database.
-- Số dòng trả về từ join.
-- Dung lượng response.
-- Thời gian mapping và serialization.
-- Bộ nhớ tiêu thụ khi tạo embedded collection.
-- Số request tiếp theo mà client phải gọi nếu chuyển từ embed sang link-only.
+- Total database time.
+- Number of rows returned from joins.
+- Response payload size.
+- Mapping and serialization duration.
+- Memory consumption when constructing embedded collections.
+- Number of follow-up requests clients must make if switching from embedded to link-only.
 
-Một query duy nhất trả hàng trăm nghìn dòng do Cartesian product không phải là tối ưu. Mục tiêu là giảm round-trip mà vẫn giữ result set ở kích thước hợp lý.
+A single query returning hundreds of thousands of rows due to a Cartesian product is not an optimization. The goal is to minimize round trips while keeping result sets reasonably sized.
 
-## 20. Các dấu hiệu cho thấy fetch plan chưa phù hợp
+## 20. Signs That a Fetch Plan Is Unsuitable
 
-| Dấu hiệu | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | Where to Check |
 |---|---|---|
-| Query count tăng theo số order | Association lazy được tải trong vòng lặp | Kiểm tra getter trong assembler |
-| Query count tăng theo số line | Product hoặc association của line bị tải riêng | Kiểm tra nested association |
-| Response chậm dù query count thấp | Join trả quá nhiều dòng hoặc response lớn | Xem execution plan và payload |
-| Bộ nhớ tăng khi tải một trang | Nhúng collection quá lớn hoặc load nhiều entity | Giới hạn embedded và dùng pagination |
-| Lỗi LazyInitializationException khi tắt OSIV | Mapping đọc association ngoài transaction | Tạo DTO trong service transaction |
-| Query phát sinh sau khi controller return | Jackson hoặc processor đọc lazy property | Trả representation DTO đã hoàn chỉnh |
-| Dữ liệu item bị lặp | Join nhiều collection tạo Cartesian product | Tách query hoặc group theo ID |
-| Phân trang trả số phần tử bất thường | Fetch join collection kết hợp limit/offset | Dùng page ID/summary rồi tải association |
+| Query count scales with order count | Lazy association loaded inside loop | Check getters in assembler |
+| Query count scales with line count | Product or line association loaded individually | Check nested associations |
+| Slow response despite low query count | Join returns too many rows or response is huge | Inspect execution plan and payload |
+| Memory spikes when loading a page | Embedding oversized collection or loading many entities | Limit embedded data and use pagination |
+| LazyInitializationException when OSIV is disabled | Mapping reads association outside transaction | Build DTOs inside service transaction |
+| Queries fire after controller returns | Jackson or processor reads lazy properties | Return fully populated representation DTOs |
+| Duplicated item data | Joining multiple collections creates Cartesian product | Split queries or group by ID |
+| Pagination returns abnormal element counts | Collection fetch join combined with limit/offset | Query page IDs/summaries first, then load associations |
 
-## 21. Chọn chiến lược theo loại endpoint
+## 21. Choosing a Strategy by Endpoint Type
 
-| Endpoint | Chiến lược thường phù hợp |
+| Endpoint | Typically Suitable Strategy |
 |---|---|
-| Chi tiết một order | EntityGraph hoặc fetch join cho association cần thiết |
-| Danh sách nhỏ, không phân trang | Fetch join một collection phù hợp hoặc DTO projection |
-| Danh sách lớn có phân trang | Page summary + query items theo tập ID |
-| Nhiều collection to-many | Tách query, DTO projection hoặc batch fetching |
-| Embedded chỉ gồm vài field | DTO projection |
-| Association lazy không thể join hợp lý | Batch fetching như biện pháp giảm round-trip |
-| Dữ liệu thay đổi theo workflow | Query/read model riêng cho từng representation |
+| Single order detail | EntityGraph or fetch join for required associations |
+| Small, unpaginated list | Fetch join on one appropriate collection or DTO projection |
+| Large paginated list | Page summaries + items query by ID set |
+| Multiple to-many collections | Split queries, DTO projections, or batch fetching |
+| Embedded with only a few fields | DTO projection |
+| Lazy associations unsuitable for joins | Batch fetching to reduce round trips |
+| Workflow-specific data shapes | Dedicated query/read model per representation |
 
-Không có một annotation duy nhất giải quyết mọi N+1. Hãy chọn theo số lượng entity, cardinality của association, yêu cầu phân trang và lượng dữ liệu client thực sự cần.
+No single annotation solves every N+1 problem. Choose based on entity count, association cardinality, pagination needs, and how much data clients actually require.
 
-## 22. Checklist khi tạo embedded representation
+## 22. Checklist When Building Embedded Representations
 
-Trước khi hoàn tất một endpoint Spring HATEOAS có embedded resources, hãy kiểm tra:
+Before finalizing a Spring HATEOAS endpoint with embedded resources, verify:
 
-1. Đã liệt kê tất cả field và embedded relation cần có trong response.
-2. Đã xác định association nào là to-one và association nào là to-many.
-3. Assembler không gọi repository cho từng entity.
-4. Fetch plan chỉ tải association cần thiết.
-5. Không fetch join nhiều collection song song nếu có nguy cơ Cartesian product.
-6. Không phân trang trực tiếp trên query fetch join collection.
-7. Với trang lớn, đã cân nhắc DTO projection hoặc tải hai bước theo ID.
-8. Association lazy được truy cập trong transaction có kiểm soát.
-9. Serializer nhận DTO/view model thay vì JPA entity graph chưa hoàn chỉnh.
-10. Query count được kiểm tra với số lượng entity đủ lớn.
-11. Payload size và thời gian serialization cũng được đo.
-12. Relation và link vẫn được tạo đúng sau khi tách query khỏi assembler.
+1. All fields and embedded relations required in the response have been listed.
+2. Each association has been classified as to-one or to-many.
+3. The assembler does not call repositories per entity.
+4. The fetch plan loads only required associations.
+5. Multiple collections are not fetch-joined in parallel if there is Cartesian product risk.
+6. Pagination is not applied directly on a collection fetch-join query.
+7. For large pages, DTO projections or two-step ID loading have been considered.
+8. Lazy associations are accessed inside a controlled transaction.
+9. The serializer receives DTOs/view models instead of an incomplete JPA entity graph.
+10. Query counts are verified with a sufficiently large number of entities.
+11. Payload size and serialization time are also measured.
+12. Relations and links are still generated correctly after separating queries from the assembler.
 
-N+1 khi tạo embedded thường xuất phát từ việc assembler hoặc serializer truy cập association chưa được tải. Khi fetch plan được thiết kế theo representation, service có thể lấy dữ liệu theo tập, nhóm theo ID và chuyển thành DTO trước khi Spring HATEOAS xây HAL model. Cách làm này giữ cho số truy vấn ổn định khi danh sách lớn lên, đồng thời giúp kiểm soát payload, pagination và cấu trúc hypermedia.
+N+1 when creating embedded resources usually comes from the assembler or serializer accessing unloaded associations. When the fetch plan is designed around the representation, the service can load data in batches, group by ID, and convert to DTOs before Spring HATEOAS builds the HAL model. This approach keeps query counts stable as lists grow while helping control payload size, pagination, and hypermedia structure.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring HATEOAS Reference — HAL ModelBuilder](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#mediatypes.hal.building)
 - [Spring HATEOAS API — HalModelBuilder](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/mediatype/hal/HalModelBuilder.html)

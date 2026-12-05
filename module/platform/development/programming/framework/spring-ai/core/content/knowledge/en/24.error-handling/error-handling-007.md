@@ -1,89 +1,89 @@
-# Nguy cơ tính phí lặp và tác dụng phụ khi thực hiện lại tác vụ
+# Risk of Duplicate Billing and Side Effects When Retrying Tasks
 
-## Mục tiêu bài học
+## Learning Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao retry một lời gọi AI có thể tạo thêm chi phí dù ứng dụng không nhận được response.
-- Phân biệt retry request đến model với retry toàn bộ workflow nghiệp vụ.
-- Nhận diện những thao tác có side effect như thanh toán, tạo đơn, gửi email hoặc ghi dữ liệu.
-- Thiết kế idempotency key ổn định cho một ý định nghiệp vụ.
-- Lưu trạng thái từng bước, request ID và kết quả để tránh thực hiện lại ngoài ý muốn.
-- Kết hợp transactional outbox, inbox/deduplication và atomic state transition.
-- Xử lý timeout không rõ kết quả, retry có giới hạn và compensation.
-- Kiểm thử các tình huống response bị mất, message trùng và worker chạy lại.
+- Explain why retrying an AI call can incur extra charges even when the application receives no response.
+- Distinguish retrying a model request from retrying an entire business workflow.
+- Identify operations with side effects such as payments, order creation, sending emails, or writing data.
+- Design stable idempotency keys for a single business intent.
+- Persist step-by-step state, request IDs, and results to prevent unintended re-execution.
+- Combine transactional outbox, inbox/deduplication, and atomic state transitions.
+- Handle ambiguous timeouts, bounded retries, and compensation.
+- Test scenarios involving lost responses, duplicate messages, and worker restarts.
 
-## Vì sao retry có thể gây tính phí lặp?
+## Why Can Retries Cause Duplicate Billing?
 
-Một lời gọi model có thể được tính phí theo token đầu vào, token đầu ra, thời lượng audio, số ảnh hoặc đơn vị sử dụng khác của provider. Ứng dụng gửi request nhưng kết nối bị timeout trước khi nhận response. Điều đó không chứng minh provider chưa xử lý request.
+A model call may be billed by input tokens, output tokens, audio duration, image count, or other provider usage units. When the application sends a request and the connection times out before receiving a response, that does not prove the provider never processed the request.
 
-Ví dụ:
+Example:
 
-1. Ứng dụng gửi prompt đến provider.
-2. Provider nhận request, chạy model và tính usage.
-3. Provider gửi response nhưng mạng bị ngắt hoặc ứng dụng hết timeout.
-4. Ứng dụng chỉ thấy lỗi timeout.
-5. Retry gửi lại prompt và provider thực hiện thêm một lần sinh.
+1. The application sends a prompt to the provider.
+2. The provider receives the request, runs the model, and meters usage.
+3. The provider sends the response, but the network drops or the application times out.
+4. The application sees only a timeout error.
+5. A retry resends the prompt, and the provider performs another generation.
 
-Kết quả có thể là hai lần xử lý được tính phí trong khi ứng dụng chỉ sử dụng một câu trả lời. Với model có đầu ra không tất định, lần gọi thứ hai còn có thể trả nội dung khác lần đầu.
+The result can be two billed executions while the application uses only one answer. Because model outputs are non-deterministic, the second call may also return different content from the first.
 
-Đây là điểm quan trọng khi dùng Spring AI: `ChatClient` và `ChatModel` cung cấp API gọi model, nhưng ứng dụng phải tự xác định chính sách retry, idempotency và xử lý trạng thái nghiệp vụ. Không nên giả định một lần gọi `.call()` chỉ có thể bị tính phí một lần nếu ứng dụng hoặc tầng mạng thực hiện retry.
+This is a critical point when using Spring AI: `ChatClient` and `ChatModel` provide the API to call models, but the application must define its own retry policies, idempotency, and business state handling. Never assume a single `.call()` invocation can only be billed once if the application or network layer performs retries.
 
-## Retry request khác retry workflow
+## Retrying a Request Differs from Retrying a Workflow
 
-Một workflow AI có thể gồm nhiều bước:
+An AI workflow can consist of multiple steps:
 
-1. Gọi model phân loại yêu cầu.
-2. Tìm dữ liệu hoặc gọi tool.
-3. Gọi model tạo đề xuất.
-4. Ghi kết quả vào database.
-5. Gửi email hoặc gọi dịch vụ thanh toán.
+1. Call a model to classify the request.
+2. Look up data or invoke a tool.
+3. Call a model to generate a recommendation.
+4. Persist results to a database.
+5. Send an email or invoke a payment service.
 
-Retry một request model chỉ lặp lại một bước sinh nội dung. Retry toàn bộ workflow có thể lặp tất cả các bước trước đó, bao gồm cả side effect đã thành công.
+Retrying a model request only repeats one content-generation step. Retrying the entire workflow can repeat every preceding step, including already-succeeded side effects.
 
-| Phạm vi retry | Ví dụ | Rủi ro |
+| Retry Scope | Example | Risk |
 |---|---|---|
-| Một request đọc | Tải metadata hoặc đọc dữ liệu. | Có thể tăng tải nhưng thường không tạo side effect nghiệp vụ. |
-| Một request model | Gửi lại cùng prompt sau timeout. | Có thể phát sinh thêm usage/chi phí và câu trả lời khác. |
-| Một bước ghi | Tạo bản ghi hoặc cập nhật trạng thái. | Có thể tạo bản ghi trùng hoặc ghi đè dữ liệu. |
-| Một side effect bên ngoài | Thanh toán, gửi email, tạo đơn. | Có thể thực hiện hành động hai lần. |
-| Toàn workflow | Chạy lại từ bước đầu sau khi worker crash. | Có thể lặp cả chi phí model lẫn hành động nghiệp vụ đã hoàn tất. |
+| Single read request | Loading metadata or reading data. | May increase load, but usually creates no business side effects. |
+| Single model request | Resending the same prompt after a timeout. | May incur extra usage/cost and yield a different answer. |
+| Single write step | Creating a record or updating state. | May create duplicate records or overwrite data. |
+| Single external side effect | Payment, sending email, creating order. | May execute the action twice. |
+| Entire workflow | Re-running from the start after a worker crash. | May repeat both model costs and completed business actions. |
 
-Trước khi thêm retry, hãy xác định ranh giới của thao tác được thực hiện lại. Một retry an toàn ở tầng HTTP không đồng nghĩa toàn bộ quy trình nghiệp vụ an toàn để chạy lại.
+Before adding retries, define the boundary of the retried operation. A retry that is safe at the HTTP layer does not mean the entire business process is safe to re-run.
 
-## Phân biệt lỗi chắc chắn thất bại và kết quả không xác định
+## Distinguishing Definite Failures from Ambiguous Outcomes
 
-Không phải lỗi nào cũng cho biết thao tác đã xảy ra hay chưa.
+Not every error reveals whether the operation happened or not.
 
-| Tình huống | Có thể kết luận gì? | Hành động phù hợp |
+| Scenario | What Can Be Concluded? | Appropriate Action |
 |---|---|---|
-| Validation thất bại trước khi gửi request | Provider chưa nhận request nếu chắc chắn chưa có network call. | Sửa input; không retry nguyên trạng. |
-| Kết nối thất bại trước khi gửi byte request | Có thể chưa được xử lý, tùy transport có xác nhận hay không. | Phân loại theo lỗi transport; retry có giới hạn nếu đủ căn cứ. |
-| Timeout sau khi gửi request | Không biết provider đã xử lý hay chưa. | Đánh dấu kết quả chưa xác định; tra cứu theo request ID/idempotency nếu provider hỗ trợ. |
-| Provider trả response lỗi rõ ràng | Biết provider đã phản hồi; ý nghĩa phụ thuộc mã lỗi. | Phân loại lỗi; không mặc định retry mọi lỗi. |
-| Response thành công nhưng ứng dụng crash trước khi lưu | Provider có thể đã tính phí và tạo kết quả; ứng dụng chưa lưu kết quả. | Tìm cách khôi phục bằng request ID/log hoặc ghi nhận lần gọi mới có kiểm soát. |
-| Database commit thành công nhưng worker không ack message | Side effect nội bộ có thể đã hoàn tất; message có thể được giao lại. | Worker cần deduplicate và kiểm tra trạng thái trước khi thực hiện lại. |
+| Validation fails before sending request | Provider has not received the request if definitely no network call occurred. | Fix input; do not retry as-is. |
+| Connection fails before sending request bytes | Likely not processed, depending on transport guarantees. | Classify by transport error; bounded retry if justified. |
+| Timeout after sending request | Unknown whether provider processed it. | Mark outcome ambiguous; query by request ID/idempotency if provider supports it. |
+| Provider returns an explicit error response | Known that provider responded; meaning depends on error code. | Classify error; do not blindly retry every error. |
+| Response succeeded but app crashed before saving | Provider likely billed and generated output; app did not persist result. | Recover via request ID/logs if possible, or record a controlled new call. |
+| Database commit succeeded but worker did not ack message | Internal side effect completed; message may be redelivered. | Worker must deduplicate and inspect state before re-executing. |
 
-Timeout là trạng thái mơ hồ. Không được diễn giải “không nhận được response” thành “provider chưa xử lý request”. Nếu provider không cung cấp API tra cứu hoặc idempotency cho thao tác sinh, ứng dụng có thể không xác định được kết quả của lần gọi đã timeout.
+Timeouts are an ambiguous state. Never interpret "did not receive a response" as "the provider never processed the request." If the provider lacks a lookup or idempotency API for generation, the application may be unable to determine the outcome of a timed-out call.
 
-## Model call cũng là một thao tác có chi phí
+## A Model Call Is Also a Billable Operation
 
-Trong nhiều hệ thống, model call không cập nhật database nghiệp vụ nhưng vẫn tạo ra tác động tài chính và tài nguyên. Do đó, cần ghi nhận mỗi lần thử như một operation riêng.
+In many systems, model calls do not update business databases yet still have financial and resource impact. Therefore, record each attempt as a distinct operation.
 
-Thông tin nên lưu:
+Information worth storing:
 
-- ID nghiệp vụ của tác vụ hoặc job.
-- ID duy nhất của từng lần gọi model.
-- Provider và model đã chọn.
-- Thời điểm bắt đầu, kết thúc và trạng thái kết quả.
-- Request ID do provider trả về nếu có.
-- Attempt number và nguyên nhân retry.
-- Usage/token metadata và chi phí ước tính nếu provider cung cấp.
-- Trạng thái: `STARTED`, `SUCCEEDED`, `FAILED`, `UNKNOWN` hoặc trạng thái tương đương.
+- Business ID of the task or job.
+- Unique ID for each model call attempt.
+- Selected provider and model.
+- Start time, finish time, and outcome status.
+- Provider-returned request ID if available.
+- Attempt number and retry reason.
+- Usage/token metadata and estimated cost if provided by the provider.
+- Status: `STARTED`, `SUCCEEDED`, `FAILED`, `UNKNOWN`, or equivalent.
 
-Không nên chỉ lưu một bộ đếm retry trên job. Một bảng attempt riêng giúp phân biệt nhiều lần gọi, đối soát usage và biết response nào đã được sử dụng.
+Do not store merely a single retry counter on the job. A separate attempt table distinguishes multiple calls, reconciles usage, and tracks which response was actually used.
 
-Ví dụ mô hình dữ liệu:
+Example data model:
 
 ```java
 public enum AiCallStatus {
@@ -109,47 +109,47 @@ public record AiCallAttempt(
 ) {}
 ```
 
-Đây là DTO minh họa. Ứng dụng có thể lưu thành entity hoặc bảng audit riêng. Không lưu API key, header xác thực hay toàn bộ prompt nhạy cảm vào bảng attempt mặc định.
+This is an illustrative DTO. The application can persist it as an entity or dedicated audit table. Never store API keys, auth headers, or full sensitive prompts in the default attempt table.
 
-## Idempotency là gì?
+## What Is Idempotency?
 
-Một thao tác idempotent có thể được thực hiện nhiều lần với cùng định danh mà kết quả nghiệp vụ vẫn tương đương với một lần thực hiện. Ví dụ, yêu cầu “đặt trạng thái đơn hàng thành `CONFIRMED`” có thể idempotent nếu được triển khai bằng cập nhật trạng thái có điều kiện. Ngược lại, “tạo thêm một đơn hàng mới” không idempotent nếu mỗi lần gọi đều sinh ID mới.
+An idempotent operation can be executed multiple times with the same identifier while yielding a business outcome equivalent to executing it once. For example, "set order status to `CONFIRMED`" can be idempotent if implemented via a conditional state update. Conversely, "create a new order" is not idempotent if each call generates a fresh ID.
 
-Idempotency thường được thực hiện bằng một khóa ổn định cho một ý định nghiệp vụ. Backend lưu khóa cùng trạng thái và kết quả thao tác. Khi nhận lại cùng khóa, hệ thống trả kết quả đã ghi nhận hoặc trạng thái đang xử lý thay vì thực hiện side effect lần nữa.
+Idempotency is typically implemented with a stable key representing one business intent. The backend stores the key alongside operation state and result. When receiving the same key again, the system returns the recorded result or an in-progress status instead of re-executing the side effect.
 
-Một khóa idempotency cần:
+An idempotency key should be:
 
-- Ổn định qua các lần retry của cùng một ý định.
-- Khác nhau giữa hai ý định nghiệp vụ độc lập.
-- Được tạo hoặc xác thực ở backend, gắn với tenant/owner và operation.
-- Có unique constraint hoặc cơ chế atomic để chống race condition.
-- Gắn với hash của payload để phát hiện dùng lại khóa cho nội dung khác.
-- Có thời hạn lưu phù hợp với cửa sổ retry và đối soát.
+- Stable across retries of the same intent.
+- Distinct between two independent business intents.
+- Generated or validated on the backend, scoped to tenant/owner and operation.
+- Backed by a unique constraint or atomic mechanism to prevent race conditions.
+- Bound to a payload hash to detect key reuse with different payloads.
+- Retained for a duration matching the retry and reconciliation window.
 
-Không tạo khóa mới mỗi lần retry. Nếu mỗi lần thử có một UUID mới, hệ thống nhận nó như một thao tác mới và không thể deduplicate.
+Never generate a new key on every retry. If each attempt gets a fresh UUID, the system sees it as a new operation and cannot deduplicate.
 
-## Idempotency cho thao tác nghiệp vụ
+## Idempotency for Business Operations
 
-Ví dụ một workflow tạo hóa đơn từ kết quả AI. Sau khi model trích xuất dữ liệu, ứng dụng cần tạo một hóa đơn trong hệ thống kế toán.
+Consider a workflow creating an invoice from AI output. After the model extracts data, the application needs to create an invoice in the accounting system.
 
-Không an toàn nếu mỗi lần worker chạy lại đều gọi:
+It is unsafe if every worker retry calls:
 
 ```java
 invoiceService.createInvoice(extraction);
 ```
 
-Nếu worker crash sau khi hóa đơn đã được tạo nhưng trước khi job được đánh dấu hoàn tất, lần chạy sau có thể tạo hóa đơn thứ hai.
+If the worker crashes after the invoice is created but before the job is marked complete, the next run may create a second invoice.
 
-Thay vào đó, xác định một operation key từ job và bước nghiệp vụ:
+Instead, derive an operation key from the job and business step:
 
 ```java
 String operationKey = jobId + ":create-invoice";
 invoiceService.createInvoiceIfAbsent(operationKey, extraction);
 ```
 
-`createInvoiceIfAbsent(...)` là API do ứng dụng định nghĩa. Nó cần lưu operation key trong cùng transaction với bản ghi hóa đơn hoặc dùng unique constraint để chỉ cho phép một kết quả tương ứng. Chỉ kiểm tra trước bằng `SELECT` rồi `INSERT` sau mà không có unique constraint vẫn có race condition khi hai worker chạy đồng thời.
+`createInvoiceIfAbsent(...)` is an application-defined API. It must persist the operation key in the same transaction as the invoice record or enforce a unique constraint permitting only one matching outcome. Checking first with `SELECT` followed by `INSERT` without a unique constraint still suffers race conditions when two workers run concurrently.
 
-Ví dụ bảng operation:
+Example operation table:
 
 ```sql
 CREATE TABLE business_operation (
@@ -163,18 +163,18 @@ CREATE TABLE business_operation (
 );
 ```
 
-Khi một request đến với khóa đã tồn tại:
+When a request arrives with an existing key:
 
-- Payload hash giống và trạng thái hoàn tất: trả kết quả đã lưu.
-- Payload hash giống và đang chạy: trả trạng thái đang xử lý hoặc chờ kết quả.
-- Payload hash khác: trả conflict; không thực hiện thao tác với cùng key.
-- Thao tác trước thất bại rõ ràng: chỉ cho phép thử lại theo quy tắc trạng thái đã định nghĩa.
+- Same payload hash and completed status: return the saved result.
+- Same payload hash and in progress: return an in-progress status or await result.
+- Different payload hash: return conflict; do not execute the operation with the same key.
+- Previous attempt explicitly failed: permit retries only per defined state rules.
 
-## Idempotency với nhà cung cấp bên ngoài
+## Idempotency with External Providers
 
-Các dịch vụ thanh toán, gửi email, lưu trữ hoặc API nghiệp vụ có thể hỗ trợ idempotency key. Nếu có, hãy gửi cùng một key cho mọi lần retry của cùng thao tác.
+Payment, email, storage, or business APIs may support idempotency keys. When available, pass the exact same key across every retry of the same operation.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```java
 PaymentResult chargeInvoice(
@@ -189,64 +189,64 @@ PaymentResult chargeInvoice(
 }
 ```
 
-`paymentClient.charge(...)` ở đây đại diện cho client của hệ thống thanh toán; tên method và cách truyền key phụ thuộc SDK/provider. Cần đọc tài liệu của nhà cung cấp để xác định:
+`paymentClient.charge(...)` here represents the payment system's client; method names and how the key is passed depend on the SDK/provider. Check the provider's documentation to determine:
 
-- Header hoặc trường nào mang idempotency key.
-- Thời gian provider lưu key.
-- Cùng key nhưng payload khác được xử lý ra sao.
-- Request đang xử lý được trả về như thế nào.
-- Có API tra cứu kết quả theo key hoặc transaction ID hay không.
+- Which header or field carries the idempotency key.
+- How long the provider retains the key.
+- How the same key with a different payload is handled.
+- How an in-flight request is reported.
+- Whether a lookup API exists by key or transaction ID.
 
-Không phải mọi provider đều hỗ trợ idempotency. Không được tự thêm một header tùy ý rồi giả định phía nhận sẽ deduplicate. Nếu dịch vụ ngoài không hỗ trợ, ứng dụng cần một quy trình đối soát hoặc thiết kế giảm thiểu rủi ro riêng.
+Not all providers support idempotency. Never invent an arbitrary header assuming the receiver will deduplicate. If an external service lacks support, the application needs a reconciliation workflow or dedicated risk-mitigation design.
 
-## Có thể deduplicate một model generation không?
+## Can a Model Generation Be Deduplicated?
 
-Không nên mặc định rằng provider AI hỗ trợ idempotency cho endpoint sinh nội dung. Nhiều endpoint generation là request tạo mới; gửi lại cùng prompt có thể tạo một lần xử lý khác, tốn thêm chi phí và cho output khác.
+Do not assume AI providers support idempotency on content-generation endpoints. Many generation endpoints are non-idempotent creation requests; resending the same prompt can trigger a new execution, incur extra charges, and return different output.
 
-Nếu provider có tài liệu chính thức về idempotency key hoặc request replay, hãy tuân thủ chính xác semantics, phạm vi và thời hạn của nó. Nếu không có, ứng dụng chỉ có thể quản lý attempt ở phía mình và hạn chế retry khi kết quả còn mơ hồ.
+If a provider officially documents an idempotency key or request replay feature, follow its exact semantics, scope, and retention window. Otherwise, the application can only manage attempts on its own side and limit retries when outcomes are ambiguous.
 
-Một số chiến lược:
+Strategies include:
 
-- Tránh retry tự động khi timeout xảy ra sau khi request có thể đã được gửi.
-- Dùng request ID/provider operation ID để tra cứu nếu API hỗ trợ.
-- Lưu response ngay khi nhận được trước khi chạy bước nghiệp vụ tiếp theo.
-- Nếu phải gọi lại, ghi nhận đó là attempt mới và chấp nhận khả năng phát sinh chi phí mới.
-- Cân nhắc cache kết quả theo business key chỉ khi input, model, options, prompt version và chính sách dữ liệu tương ứng; cache không thay thế idempotency của side effect.
+- Avoid automatic retries when a timeout happens after the request may have been sent.
+- Use the request ID/provider operation ID for lookups if the API supports it.
+- Persist the response immediately upon receipt before running subsequent business steps.
+- If calling again is required, record it as a new attempt and accept the potential new cost.
+- Consider caching results by business key only when inputs, model, options, prompt version, and data policy align; caching does not replace idempotency for side effects.
 
-Cache có thể giúp tái sử dụng một kết quả đã lưu, nhưng không bảo đảm request đầu tiên chỉ bị tính phí một lần khi response bị mất trước lúc cache ghi nhận.
+Caching helps reuse a saved result, but does not prevent the initial request from being billed once if the response was lost before the cache wrote it.
 
-## Tách model generation khỏi side effect
+## Separating Model Generation from Side Effects
 
-Một nguyên tắc quan trọng là model đề xuất nội dung hoặc tool call; ứng dụng mới quyết định thực thi side effect.
+A core principle is that the model proposes content or tool calls; the application decides whether to execute side effects.
 
-Ví dụ, model đề xuất hoàn tiền không có nghĩa tiền đã được hoàn. Backend phải:
+For instance, a model suggesting a refund does not mean money has been refunded. The backend must:
 
-1. Kiểm tra kết quả model và dữ liệu nguồn.
-2. Xác minh người dùng có quyền.
-3. Kiểm tra trạng thái giao dịch và điều kiện nghiệp vụ.
-4. Tạo operation record với idempotency key.
-5. Gọi dịch vụ thanh toán theo key nếu provider hỗ trợ.
-6. Lưu kết quả và trạng thái cuối.
+1. Validate the model result against source data.
+2. Verify user authorization.
+3. Check transaction state and business eligibility rules.
+4. Create an operation record with an idempotency key.
+5. Call the payment service using that key if supported by the provider.
+6. Persist the result and final status.
 
-Không thực thi thanh toán chỉ vì assistant trả về JSON có `"action":"refund"`. Structured output hợp lệ về cú pháp không thay thế authorization, validation hoặc xác nhận của nghiệp vụ.
+Never execute a payment merely because the assistant returned JSON with `"action":"refund"`. Syntactically valid structured output does not replace authorization, validation, or business confirmation.
 
-## Tool calling và nguy cơ lặp tác dụng phụ
+## Tool Calling and the Risk of Repeated Side Effects
 
-Trong Spring AI, model có thể trả tool call thông qua `AssistantMessage`. Tool call là đề xuất/yêu cầu của assistant; ứng dụng thực thi tool. Nếu workflow retry sau khi tool đã chạy, side effect có thể bị lặp.
+In Spring AI, a model can return tool calls via `AssistantMessage`. A tool call is a request/proposal from the assistant; the application executes the tool. If a workflow retries after a tool has run, side effects may be duplicated.
 
-Ví dụ:
+Example:
 
 ```text
-Model yêu cầu: createOrder(customerId, items)
-Ứng dụng gọi OrderService: tạo đơn hàng ORD-1001
-Worker crash trước khi lưu kết quả tool vào job
-Worker chạy lại và model tiếp tục yêu cầu createOrder(...)
-Ứng dụng có thể tạo ORD-1002 nếu không deduplicate
+Model requests: createOrder(customerId, items)
+Application calls OrderService: creates order ORD-1001
+Worker crashes before saving the tool result to the job
+Worker restarts and model requests createOrder(...) again
+Application might create ORD-1002 if not deduplicated
 ```
 
-Mỗi tool có side effect cần một operation key riêng, ví dụ `jobId:toolCallId` hoặc một business operation ID ổn định. Không chỉ dựa vào `toolCallId` do model tạo nếu tool call có thể được sinh lại ở lần generation khác. Backend cần ánh xạ lời gọi vào một operation nghiệp vụ ổn định.
+Every tool with side effects needs its own operation key, such as `jobId:toolCallId` or a stable business operation ID. Do not rely solely on model-generated `toolCallId` values if a fresh generation can emit a new tool call. The backend must map the call to a stable business operation.
 
-Ví dụ:
+Example:
 
 ```java
 public OrderResult createOrderTool(CreateOrderCommand command) {
@@ -260,28 +260,28 @@ public OrderResult createOrderTool(CreateOrderCommand command) {
 }
 ```
 
-`CreateOrderCommand` và `createIfAbsent(...)` là kiểu do ứng dụng định nghĩa. Phải kiểm tra quyền, tính hợp lệ của sản phẩm/số lượng và trạng thái đơn trước khi ghi. Không để model tự chọn operation key tùy ý hoặc tự cấp quyền cho tool.
+`CreateOrderCommand` and `createIfAbsent(...)` are application-defined types. Check permissions, product/quantity validity, and order state before writing. Never let the model choose arbitrary operation keys or grant itself tool permissions.
 
-## Lưu trạng thái từng bước của workflow
+## Persisting Step-by-Step Workflow State
 
-Một job dài nên lưu checkpoint sau mỗi bước có ý nghĩa. Ví dụ:
+A long-running job should save checkpoints after every meaningful step. Example:
 
-| Bước | Trạng thái lưu | Có thể chạy lại thế nào? |
+| Step | Saved State | How Can It Be Re-run? |
 |---|---|---|
-| Phân loại bằng model | `classificationCallId`, output reference, status | Có thể cần gọi model mới nếu output không được lưu; lần gọi có thể phát sinh chi phí mới. |
-| Retrieval | Query version, document IDs, context hash | Thường có thể chạy lại nếu dữ liệu còn nhất quán; kết quả có thể thay đổi theo index. |
-| Generation | `generationCallId`, provider request ID, output reference | Không mặc định idempotent; kiểm tra attempt cũ trước khi gọi lại. |
-| Validate | Validation result và rule version | Có thể chạy lại trên cùng output nếu validator không có side effect. |
-| Tạo đơn/thanh toán | Operation key, transaction ID, status | Phải deduplicate hoặc tra cứu trạng thái trước khi thử lại. |
-| Gửi thông báo | Notification key, provider message ID | Dùng idempotency hoặc deduplication ở tầng notification. |
+| Model classification | `classificationCallId`, output reference, status | May need a new model call if output wasn't saved; new call may incur cost. |
+| Retrieval | Query version, document IDs, context hash | Usually safe to re-run if data remains consistent; results may shift with index updates. |
+| Generation | `generationCallId`, provider request ID, output reference | Not idempotent by default; inspect prior attempts before calling again. |
+| Validate | Validation result and rule version | Can re-run on the same output if the validator has no side effects. |
+| Create order/payment | Operation key, transaction ID, status | Must deduplicate or query status before retrying. |
+| Send notification | Notification key, provider message ID | Use idempotency or deduplication at the notification layer. |
 
-Checkpoint nên lưu đủ để biết bước nào đã hoàn tất, bước nào chưa rõ kết quả và bước nào có thể chạy lại an toàn. Không dùng một trường `job.status` duy nhất để đại diện cho toàn bộ lịch sử các side effect.
+Checkpoints should store enough state to know which steps completed, which remain ambiguous, and which can safely re-run. Never use a single `job.status` field to represent the entire history of side effects.
 
-## Transactional Outbox và Inbox/Deduplication
+## Transactional Outbox and Inbox/Deduplication
 
-Khi ứng dụng cần ghi database rồi phát message, Transactional Outbox giúp lưu thay đổi nghiệp vụ và event trong cùng transaction database. Relay có thể phát event nhiều lần; consumer cần deduplicate.
+When an application must write to a database and publish messages, the Transactional Outbox pattern saves business changes and events in the same database transaction. Relays may publish events multiple times; consumers must deduplicate.
 
-Một mô hình consumer inbox:
+A consumer inbox table model:
 
 ```sql
 CREATE TABLE processed_message (
@@ -292,30 +292,30 @@ CREATE TABLE processed_message (
 );
 ```
 
-Trong cùng transaction xử lý message:
+Within the message-processing transaction:
 
-1. Thử insert `(consumer_name, message_id)`.
-2. Nếu unique conflict, message đã xử lý; không lặp side effect.
-3. Nếu insert thành công, cập nhật nghiệp vụ và trạng thái job.
-4. Commit transaction.
-5. Chỉ ack message sau khi commit thành công.
+1. Attempt to insert `(consumer_name, message_id)`.
+2. On unique conflict, the message was already processed; skip the side effect.
+3. If insert succeeds, apply business updates and job state changes.
+4. Commit the transaction.
+5. Acknowledge the message only after the commit succeeds.
 
-Deduplication record và side effect nội bộ cần nằm trong cùng transaction để tránh trạng thái “đánh dấu đã xử lý” nhưng nghiệp vụ chưa được commit hoặc ngược lại. Với side effect bên ngoài transaction database, cần idempotency ở dịch vụ nhận hoặc một quy trình đối soát/compensation.
+The deduplication record and internal side effect must live in the same transaction to avoid marking a message processed without committing business updates, or vice versa. For side effects outside the database transaction, rely on target-service idempotency or a reconciliation/compensation process.
 
-## Timeout và kết quả không xác định của thanh toán
+## Timeouts and Ambiguous Payment Outcomes
 
-Một ví dụ đặc biệt quan trọng là thanh toán:
+Payments provide a critical example:
 
-1. Backend gửi yêu cầu charge đến cổng thanh toán.
-2. Cổng thanh toán xử lý và trừ tiền.
-3. Response bị mất trên mạng.
-4. Backend nhận timeout.
+1. Backend sends a charge request to the payment gateway.
+2. Payment gateway processes and charges the card.
+3. Response is lost on the network.
+4. Backend receives a timeout.
 
-Không được gửi một charge mới với key khác chỉ vì request đầu timeout. Trước tiên, tra cứu transaction theo idempotency key hoặc merchant reference nếu provider hỗ trợ. Nếu không có API tra cứu, chuyển trạng thái sang `UNKNOWN`/`RECONCILIATION_REQUIRED` và chờ đối soát hoặc xử lý thủ công theo quy trình.
+Never send a new charge with a different key simply because the first request timed out. First, query the transaction by idempotency key or merchant reference if supported by the provider. If no lookup API exists, transition state to `UNKNOWN`/`RECONCILIATION_REQUIRED` and await reconciliation or manual handling per procedure.
 
-Đối với các thao tác tài chính, trạng thái `UNKNOWN` có ý nghĩa khác `FAILED`. `FAILED` chỉ nên dùng khi hệ thống có bằng chứng thao tác không thành công. Timeout không đủ bằng chứng để khẳng định giao dịch thất bại.
+For financial operations, `UNKNOWN` means something fundamentally different from `FAILED`. Use `FAILED` only when the system has evidence the operation did not succeed. A timeout is insufficient evidence to assert a transaction failed.
 
-Một state machine cho payment operation có thể gồm:
+A state machine for a payment operation might look like:
 
 ```mermaid
 stateDiagram-v2
@@ -323,55 +323,55 @@ stateDiagram-v2
     PENDING --> SUCCEEDED
     PENDING --> FAILED
     PENDING --> UNKNOWN
-    UNKNOWN --> SUCCEEDED: đối soát xác nhận đã charge
-    UNKNOWN --> FAILED: đối soát xác nhận không charge
-    UNKNOWN --> REFUND_PENDING: cần hoàn/đảo giao dịch
+    UNKNOWN --> SUCCEEDED: reconciliation confirms charged
+    UNKNOWN --> FAILED: reconciliation confirms not charged
+    UNKNOWN --> REFUND_PENDING: refund/reversal required
     REFUND_PENDING --> REFUNDED
 ```
 
-Tên trạng thái tùy nghiệp vụ, nhưng cần giữ được sự khác biệt giữa kết quả xác định và kết quả chưa rõ.
+Exact state names depend on your domain, but keep the distinction between confirmed outcomes and ambiguous outcomes.
 
-## Compensation khi không thể rollback
+## Compensation When Rollback Is Impossible
 
-Trong workflow phân tán, một bước đã hoàn tất ở hệ thống bên ngoài thường không thể rollback bằng transaction database của ứng dụng. Thay vào đó, có thể cần một hành động bù (compensation).
+In distributed workflows, a step already completed on an external system typically cannot be rolled back via the application's database transaction. Instead, a compensating action may be needed.
 
-Ví dụ:
+Examples:
 
-- Đã tạo đơn nhưng bước xác nhận kho thất bại: hủy đơn hoặc đánh dấu cần xử lý.
-- Đã đặt chỗ nhưng thanh toán thất bại: giải phóng chỗ theo chính sách.
-- Đã gửi email không thể thu hồi: gửi thông báo đính chính nếu cần.
-- Đã charge tiền nhưng workflow sau đó thất bại: tạo refund operation riêng theo quy trình được phê duyệt.
+- Order created, but inventory reservation failed: cancel the order or flag it for handling.
+- Booking reserved, but payment failed: release the reservation per policy.
+- Email sent that cannot be recalled: send a follow-up correction if necessary.
+- Charge succeeded, but downstream workflow failed: create a dedicated refund operation per approved procedures.
 
-Compensation không phải xóa dấu vết thao tác ban đầu. Cần lưu cả operation gốc và operation bù, liên kết chúng bằng ID, trạng thái và lý do. Hành động bù cũng có thể thất bại hoặc bị timeout nên chính nó cần idempotency và đối soát.
+Compensation does not mean erasing traces of the original action. Persist both the original operation and the compensating operation, linking them by ID, status, and reason. Compensating actions can also fail or time out, so they too require idempotency and reconciliation.
 
-## Chính sách retry có kiểm soát
+## Controlled Retry Policy
 
-Trước khi retry, trả lời các câu hỏi:
+Before retrying, answer:
 
-1. Request đã được gửi đến provider hoặc hệ thống đích chưa?
-2. Nếu đã gửi, có request ID hoặc idempotency key để tra cứu không?
-3. Thao tác có side effect hay chỉ đọc/tính toán?
-4. Nếu chạy lại, có thể phát sinh thêm chi phí hoặc tạo dữ liệu trùng không?
-5. Có thể kiểm tra trạng thái hiện tại trước khi thực hiện lại không?
-6. Có đủ deadline và ngân sách để retry không?
-7. Nếu kết quả vẫn chưa rõ, có thể chuyển sang trạng thái chờ đối soát không?
+1. Was the request already sent to the provider or target system?
+2. If sent, is there a request ID or idempotency key to look it up?
+3. Does the operation have side effects, or is it read/compute only?
+4. If re-run, could it incur extra cost or create duplicate data?
+5. Can current state be checked before re-executing?
+6. Is there enough deadline and budget remaining to retry?
+7. If the outcome remains unclear, can it transition to a pending-reconciliation state?
 
-Một bảng quyết định tham khảo:
+Reference decision table:
 
-| Loại thao tác | Retry tự động? | Điều kiện |
+| Operation Type | Auto-Retry? | Conditions |
 |---|---|---|
-| Đọc dữ liệu nội bộ | Thường có thể | Timeout hữu hạn, dữ liệu và quyền còn hợp lệ. |
-| Model generation | Có điều kiện | Phân loại lỗi, chấp nhận chi phí mới hoặc provider có idempotency/lookup phù hợp. |
-| Ghi database nội bộ | Có điều kiện | Unique key, transaction và trạng thái idempotent. |
-| Charge/refund | Chỉ khi có cơ chế an toàn | Cùng idempotency key hoặc đã xác minh trạng thái trước khi gửi lại. |
-| Gửi email/SMS | Có điều kiện | Provider hỗ trợ dedupe hoặc hệ thống có notification operation record. |
-| Tool call có side effect | Không retry mù | Kiểm tra operation key và trạng thái tool trước. |
+| Internal data read | Usually yes | Finite timeout; data and permissions remain valid. |
+| Model generation | Conditionally | Classify error; accept new cost or use provider idempotency/lookup when available. |
+| Internal database write | Conditionally | Unique key, transaction, and idempotent state checks. |
+| Charge/refund | Only with safeguards | Same idempotency key or verified state before resending. |
+| Send email/SMS | Conditionally | Provider supports deduplication or system maintains a notification operation record. |
+| Side-effect tool call | Do not blind-retry | Check operation key and tool state first. |
 
-Retry nên có số lần tối đa, exponential backoff, jitter, timeout và deadline tổng. Không dùng retry vô hạn để che một lỗi cấu hình hoặc lỗi nghiệp vụ.
+Retries should enforce max attempts, exponential backoff, jitter, per-attempt timeouts, and an overall deadline. Never use infinite retries to mask configuration or business errors.
 
-## Ví dụ service điều phối có operation record
+## Orchestration Service Example with Operation Records
 
-Ví dụ rút gọn cho một bước model generation:
+Abbreviated example for a model generation step:
 
 ```java
 public AiResult generateOnce(UUID jobId, String prompt) {
@@ -409,129 +409,129 @@ public AiResult generateOnce(UUID jobId, String prompt) {
 }
 ```
 
-Đây là skeleton minh họa. `createStartedAttempt`, `resultStore`, `markSucceeded`, `markUnknown`, `classify` và `isAmbiguousProviderOutcome` là abstraction của ứng dụng. Exception thực tế do Spring AI/provider ném ra có thể được bọc trong exception khác; cần phân loại theo exception chain của adapter. Nếu timeout xảy ra sau khi provider đã xử lý, trạng thái `UNKNOWN` phản ánh đúng sự không chắc chắn.
+This is an illustrative skeleton. `createStartedAttempt`, `resultStore`, `markSucceeded`, `markUnknown`, `classify`, and `isAmbiguousProviderOutcome` are application abstractions. Real exceptions thrown by Spring AI/providers may be wrapped in outer exceptions; classify across the adapter's exception chain. If a timeout occurs after the provider already processed the call, the `UNKNOWN` state accurately reflects that uncertainty.
 
-Đặc biệt, cần lưu response và metadata càng sớm càng tốt sau khi nhận được. Nếu database lưu kết quả thất bại sau khi provider trả thành công, hãy ghi nhận sự cố persistence và tránh tự động gọi model lần nữa mà chưa kiểm tra attempt trước.
+In particular, save the response and metadata as early as possible upon receipt. If saving the result to the database fails after the provider returned success, log the persistence failure and avoid automatically re-calling the model without inspecting the prior attempt.
 
-## Lưu kết quả trước khi thực hiện side effect
+## Save Results Before Executing Side Effects
 
-Một workflow nên tách các giai đoạn:
+A workflow should separate phases:
 
 ```mermaid
 flowchart TD
-    A[Job nhận yêu cầu] --> B[Create model attempt]
+    A[Job receives request] --> B[Create model attempt]
     B --> C[Call ChatClient]
-    C --> D{Có response?}
-    D -- Timeout / không rõ --> E[Mark UNKNOWN và đối soát]
-    D -- Có --> F[Lưu response và usage]
+    C --> D{Has response?}
+    D -- Timeout / unclear --> E[Mark UNKNOWN and reconcile]
+    D -- Yes --> F[Save response and usage]
     F --> G[Validate output]
-    G --> H{Hợp lệ và được phép?}
-    H -- Không --> I[REVIEW / FAILED]
-    H -- Có --> J[Create business operation key]
-    J --> K[Thực hiện side effect idempotently]
-    K --> L[Lưu operation result]
-    L --> M[Hoàn tất job]
+    G --> H{Valid and permitted?}
+    H -- No --> I[REVIEW / FAILED]
+    H -- Yes --> J[Create business operation key]
+    J --> K[Execute side effect idempotently]
+    K --> L[Save operation result]
+    L --> M[Complete job]
 ```
 
-Không gọi tool hoặc side effect trước khi đã lưu đủ thông tin cần thiết để khôi phục. Nếu workflow cần gọi model nhiều lần, mỗi lần nên có attempt ID riêng và liên kết với job cùng bước xử lý.
+Never invoke a tool or side effect before saving enough state to recover. If a workflow calls the model multiple times, each call should have its own attempt ID linked to the job and processing step.
 
-## Đối soát và xử lý trạng thái UNKNOWN
+## Reconciling and Resolving UNKNOWN States
 
-Một trạng thái chưa xác định cần có quy trình giải quyết:
+An unresolved state requires a resolution workflow:
 
-- Tra cứu provider bằng request ID, idempotency key hoặc merchant reference nếu có.
-- So khớp operation với dữ liệu ledger hoặc hệ thống nguồn.
-- Ghi lại kết quả đối soát và bằng chứng.
-- Chuyển sang `SUCCEEDED`, `FAILED` hoặc trạng thái compensation phù hợp.
-- Chỉ cho phép gửi lại thao tác khi đã xác minh lần trước chưa được thực hiện hoặc dùng cùng idempotency key theo semantics của provider.
+- Query the provider via request ID, idempotency key, or merchant reference if available.
+- Cross-check the operation against ledger or source-system data.
+- Record the reconciliation outcome and evidence.
+- Transition to `SUCCEEDED`, `FAILED`, or an appropriate compensation state.
+- Permit resending only after confirming the prior attempt did not execute, or using the same idempotency key per provider semantics.
 
-Đối soát có thể chạy tự động theo lịch hoặc cần nhân viên kiểm tra. Không xóa attempt `UNKNOWN` để làm sạch trạng thái; đó là dữ liệu cần thiết để giải thích chi phí và side effect.
+Reconciliation may run on an automated schedule or require human review. Never delete `UNKNOWN` attempts just to tidy up state; that data is essential to explain costs and side effects.
 
-## Quan sát chi phí và side effect
+## Observing Costs and Side Effects
 
-Nên theo dõi riêng:
+Track separately:
 
-- Số lần gọi model trên mỗi job và mỗi bước.
-- Số attempt timeout, lỗi rõ ràng và trạng thái unknown.
-- Token input/output, thời lượng audio hoặc số ảnh nếu provider cung cấp.
-- Chi phí ước tính trên từng provider/model.
-- Tỷ lệ model call bị lặp do retry.
-- Số business operation bị deduplicate.
-- Số giao dịch ở trạng thái `UNKNOWN` và tuổi của chúng.
-- Số lần compensation và tỷ lệ thành công.
-- Số message trùng bị inbox loại bỏ.
+- Model calls per job and per step.
+- Attempt timeouts, explicit failures, and unknown outcomes.
+- Input/output tokens, audio duration, or image counts if supplied by the provider.
+- Estimated cost per provider/model.
+- Rate of model calls repeated due to retries.
+- Count of deduplicated business operations.
+- Count and age of transactions in `UNKNOWN` state.
+- Compensation counts and success rates.
+- Count of duplicate messages dropped by the inbox.
 
-Gắn `jobId`, `callId`, `operationKey`, provider request ID và trace ID để truy vết. Không log API key, dữ liệu thanh toán, prompt nhạy cảm hoặc toàn bộ payload mặc định.
+Attach `jobId`, `callId`, `operationKey`, provider request ID, and trace ID for traceability. Never log API keys, payment details, sensitive prompts, or full payloads by default.
 
-Đặt cảnh báo khi:
+Set alerts when:
 
-- Số model call trên một job vượt ngưỡng dự kiến.
-- Chi phí theo tenant tăng bất thường.
-- Nhiều operation ở `UNKNOWN` kéo dài.
-- Số side effect bị deduplicate tăng đột ngột.
-- Retry rate hoặc provider timeout tăng.
-- Compensation thất bại hoặc chưa được xử lý.
+- Model calls per job exceed expected thresholds.
+- Cost per tenant spikes abnormally.
+- Many operations linger in `UNKNOWN`.
+- Deduplicated side effects spike suddenly.
+- Retry rates or provider timeouts increase.
+- Compensations fail or remain unhandled.
 
-## Kiểm thử retry và idempotency
+## Testing Retries and Idempotency
 
-Unit test cần mô phỏng các trường hợp không chỉ có lỗi đơn giản:
+Unit tests should simulate more than simple errors:
 
-1. Provider timeout trước khi request được gửi.
-2. Provider xử lý xong nhưng response bị mất.
-3. Provider trả lỗi rõ ràng và được phân loại là retryable.
-4. Provider trả lỗi xác thực hoặc input sai và không retry.
-5. Cùng model call attempt được xử lý lại do worker restart.
-6. Cùng idempotency key và payload trả kết quả đã lưu.
-7. Cùng idempotency key nhưng payload khác bị từ chối.
-8. Hai worker đồng thời thực hiện cùng operation key; chỉ một side effect thành công.
-9. Message broker giao lại message đã xử lý; inbox loại bỏ lần trùng.
-10. Side effect thành công nhưng job chưa kịp cập nhật; lần chạy lại tra cứu kết quả cũ.
-11. Timeout thanh toán tạo `UNKNOWN`, không tự charge bằng key mới.
-12. Compensation được tạo và thực hiện idempotently.
-13. Model trả tool call giống nhau qua hai lần generation; backend không tạo hai đơn.
-14. Model call được retry có ghi nhận thêm attempt và usage/chi phí dự kiến.
+1. Provider timeout before request is sent.
+2. Provider finishes processing, but response is lost.
+3. Provider returns an explicit error classified as retryable.
+4. Provider returns an authentication or bad-input error and does not retry.
+5. Same model call attempt reprocessed due to worker restart.
+6. Same idempotency key and payload return saved result.
+7. Same idempotency key with different payload is rejected.
+8. Two workers concurrently execute the same operation key; only one side effect succeeds.
+9. Message broker redelivers an already-processed message; inbox drops the duplicate.
+10. Side effect succeeded, but job hadn't updated yet; re-run fetches existing result.
+11. Payment timeout produces `UNKNOWN`, does not auto-charge with a fresh key.
+12. Compensation is created and executed idempotently.
+13. Model emits the same tool call across two generations; backend does not create two orders.
+14. Retried model call records an extra attempt and expected usage/cost.
 
-Integration test nên dùng provider giả hoặc HTTP stub để điều khiển chính xác thời điểm timeout, response bị mất và request được xử lý. Không nên phụ thuộc vào việc gây lỗi mạng ngẫu nhiên để kiểm tra idempotency.
+Integration tests should use a fake provider or HTTP stub to precisely control timeout timing, lost responses, and processed requests. Do not rely on random network faults to test idempotency.
 
-Với provider thật, chạy test có giới hạn quota và dữ liệu không nhạy cảm. Xác minh semantics idempotency từ tài liệu provider; không suy ra chỉ vì request có cùng body.
+Against real providers, run tests with capped quotas and non-sensitive data. Verify idempotency semantics from provider documentation; never infer them solely from identical request bodies.
 
-## Lỗi thường gặp
+## Common Pitfalls
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Remedy |
 |---|---|---|
-| Hóa đơn hoặc đơn hàng bị tạo trùng | Worker chạy lại sau side effect nhưng không có operation key. | Dùng unique key và transaction idempotent. |
-| Chi phí AI cao hơn số câu trả lời lưu | Retry sau timeout trong khi provider đã xử lý. | Ghi attempt, phân loại `UNKNOWN`, tra cứu nếu hỗ trợ và hạn chế retry mù. |
-| Hai worker cùng thực hiện một thao tác | Claim/deduplication không atomic. | Unique constraint, conditional update hoặc inbox. |
-| Thanh toán bị charge hai lần | Retry bằng key mới sau timeout. | Dùng cùng idempotency key và đối soát transaction. |
-| Email gửi hai lần | Worker retry sau khi provider đã nhận email. | Dùng notification key hoặc kiểm tra message ID. |
-| Retry toàn workflow làm lặp tool | Không lưu checkpoint và operation status. | Tách step, lưu kết quả và kiểm tra trạng thái tool. |
-| Không biết request đã thành công hay chưa | Timeout bị gán thành `FAILED` ngay. | Dùng trạng thái `UNKNOWN` và quy trình reconciliation. |
-| Compensation lặp hoặc thất bại | Compensation không có idempotency riêng. | Tạo operation key và audit cho hành động bù. |
+| Duplicate invoices or orders created | Worker re-runs after side effect without an operation key. | Use unique keys and idempotent transactions. |
+| AI costs exceed saved answers | Retrying after timeouts while the provider already processed calls. | Log attempts, classify `UNKNOWN`, look up when supported, and curb blind retries. |
+| Two workers execute the same action | Non-atomic claim/deduplication. | Unique constraints, conditional updates, or inbox pattern. |
+| Payment charged twice | Retrying with a new key after timeout. | Reuse the same idempotency key and reconcile transactions. |
+| Email sent twice | Worker retries after provider accepted the email. | Use notification keys or check message IDs. |
+| Full workflow retry repeats tools | Missing checkpoints and operation status tracking. | Separate steps, persist results, and check tool state. |
+| Unclear whether request succeeded | Timeouts immediately marked as `FAILED`. | Use `UNKNOWN` state and reconciliation workflows. |
+| Compensation duplicates or fails | Compensation lacks its own idempotency. | Create dedicated operation keys and audit trails for compensations. |
 
-## Checklist trước khi bật retry
+## Pre-Retry Checklist
 
-- [ ] Xác định chính xác thao tác nào sẽ được thực hiện lại.
-- [ ] Phân biệt lỗi chắc chắn thất bại với kết quả không xác định.
-- [ ] Biết model/provider có hỗ trợ idempotency hoặc tra cứu request hay không.
-- [ ] Ghi attempt ID, provider request ID, model và usage.
-- [ ] Không tạo idempotency key mới cho cùng một ý định retry.
-- [ ] Side effect có operation key và unique constraint/deduplication.
-- [ ] Worker claim job atomic và chịu được message trùng.
-- [ ] Lưu checkpoint và kết quả trước khi chuyển sang side effect tiếp theo.
-- [ ] Có trạng thái `UNKNOWN` và quy trình đối soát.
-- [ ] Retry có giới hạn, backoff, jitter, timeout và deadline tổng.
-- [ ] Tool call không tự cấp quyền và không lặp side effect.
-- [ ] Compensation có trạng thái, idempotency và audit riêng.
-- [ ] Có test cho response bị mất, worker restart và hai worker chạy đồng thời.
+- [ ] Clearly identified exactly which operation will be retried.
+- [ ] Distinguished definite failures from ambiguous outcomes.
+- [ ] Confirmed whether the model/provider supports idempotency or request lookup.
+- [ ] Recorded attempt ID, provider request ID, model, and usage.
+- [ ] Never generated a fresh idempotency key for a retry of the same intent.
+- [ ] Side effects have operation keys and unique constraints/deduplication.
+- [ ] Workers claim jobs atomically and tolerate duplicate messages.
+- [ ] Saved checkpoints and results before proceeding to the next side effect.
+- [ ] Implemented `UNKNOWN` state and reconciliation workflow.
+- [ ] Retries have attempt caps, backoff, jitter, timeouts, and an overall deadline.
+- [ ] Tool calls cannot self-authorize and cannot repeat side effects.
+- [ ] Compensations have dedicated state, idempotency, and auditing.
+- [ ] Tests cover lost responses, worker restarts, and concurrent workers.
 
-## Ghi nhớ
+## Key Takeaways
 
-- Retry model call có thể phát sinh thêm chi phí; timeout không chứng minh provider chưa xử lý request.
-- Retry một request khác retry toàn workflow; retry workflow có thể lặp cả tool và side effect.
-- `ChatClient`/`ChatModel` không tự bảo đảm idempotency end-to-end cho mọi provider.
-- Dùng idempotency key ổn định cho một ý định nghiệp vụ, gắn với tenant, operation và payload hash.
-- Dịch vụ nhận phải thực sự hỗ trợ idempotency; một header tự đặt không tạo ra bảo đảm nếu phía nhận bỏ qua nó.
-- Lưu model call attempt, request ID, usage và trạng thái; dùng `UNKNOWN` khi kết quả không thể xác định.
-- Tách model generation khỏi authorization và thực thi side effect; tool call chỉ là đề xuất của model.
-- Dùng outbox/inbox, atomic claim, checkpoint và unique constraint để chịu được message trùng.
-- Thanh toán và các side effect quan trọng cần tra cứu/đối soát trước khi gửi lại; compensation cũng phải idempotent.
+- Retrying a model call can incur additional costs; a timeout does not prove the provider never processed the request.
+- Retrying a single request differs from retrying an entire workflow; retrying a workflow can repeat tools and side effects.
+- `ChatClient`/`ChatModel` do not automatically guarantee end-to-end idempotency across all providers.
+- Use stable idempotency keys per business intent, bound to tenant, operation, and payload hash.
+- The receiving service must genuinely support idempotency; a custom header guarantees nothing if the receiver ignores it.
+- Persist model call attempts, request IDs, usage, and statuses; use `UNKNOWN` when outcomes cannot be verified.
+- Decouple model generation from authorization and side-effect execution; tool calls are merely model proposals.
+- Use outbox/inbox, atomic claims, checkpoints, and unique constraints to tolerate duplicate messages.
+- Payments and critical side effects require lookup/reconciliation before resending; compensations must also be idempotent.

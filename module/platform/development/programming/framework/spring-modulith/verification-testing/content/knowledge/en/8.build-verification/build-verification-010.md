@@ -1,26 +1,26 @@
-# Đọc output trong log build
+# Reading Output in Build Logs
 
-> **Chương:** Verification trong build  
-> **Phạm vi:** `SPRING_MODULITH_VERIFICATION_TESTING` — kiểm chứng ranh giới kiến trúc ứng dụng Spring Modulith bằng `ApplicationModules`, đồng thời phân biệt kết quả `@ApplicationModuleTest`, kiểm thử sự kiện, cơ sở dữ liệu, tích hợp và quality gate trong CI.
+> **Chapter:** Build Verification  
+> **Scope:** `SPRING_MODULITH_VERIFICATION_TESTING` — verifying architectural boundaries of a Spring Modulith application using `ApplicationModules`, while distinguishing `@ApplicationModuleTest`, event, database, and integration test outcomes, and CI quality gates.
 
-## 1. Mục tiêu: đọc log để biết điều gì thật sự thất bại
+## 1. Objective: Reading Logs to Know What Actually Failed
 
-Một pipeline có thể kết thúc bằng dòng `BUILD FAILURE` hoặc `BUILD FAILED`, nhưng các dòng đó **không phải nguyên nhân gốc**. Trong cùng dự án Spring Modulith, lỗi có thể do Java không biên dịch được, JUnit không phát hiện bài test, `ApplicationModules.verify()` tìm thấy phụ thuộc trái phép, `@ApplicationModuleTest` không khởi động được context, hay database test không kết nối được.
+A pipeline can end with `BUILD FAILURE` or `BUILD FAILED`, yet those lines **are not the root cause**. Within the same Spring Modulith project, a failure might stem from Java failing to compile, JUnit failing to discover the test, `ApplicationModules.verify()` finding an unauthorized dependency, `@ApplicationModuleTest` failing to start a context, or a database test failing to connect.
 
-Sau bài này, bạn sẽ:
+After this lesson, you will be able to:
 
-1. Đọc được cấu trúc output Maven và Gradle: phase/task, tên lớp test, số test chạy, kết quả và trạng thái build.
-2. Tìm đúng **bước đầu tiên thất bại**, không chẩn đoán dựa vào dòng `BUILD FAILED` cuối cùng.
-3. Nhận ra dấu hiệu của **architectural violation** so với lỗi compile, unit, module, event, database và integration test.
-4. Dùng báo cáo Maven Surefire hoặc Gradle Test để đối chiếu log console, kể cả khi CI cắt bớt output.
-5. Phát hiện **xanh giả** khi task bị bỏ qua, test không được khám phá, filter loại `ModuleArchitectureTest` hoặc phạm vi quét `ApplicationModules` sai.
-6. Tạo báo cáo chẩn đoán ngắn gọn cho pull request và xác nhận một vi phạm có chủ đích thực sự làm quality gate CI thất bại.
+1. Read the structure of Maven and Gradle output: phases/tasks, test class names, executed test counts, outcomes, and build status.
+2. Locate the **first failing step**, avoiding diagnosing from the final `BUILD FAILED` line.
+3. Recognize signs of an **architectural violation** versus compile, unit, module, event, database, and integration test errors.
+4. Use Maven Surefire or Gradle Test reports to cross-check console logs, even when CI truncates output.
+5. Spot **false greens** when tasks are skipped, tests go undiscovered, filters drop `ModuleArchitectureTest`, or `ApplicationModules` scan scope is wrong.
+6. Write a concise diagnostic summary for pull requests and confirm an intentional violation genuinely fails the CI quality gate.
 
-**Tình huống:** Pull request có một thay đổi trong `orders.OrderService`. Developer đọc dòng cuối `BUILD FAILURE` rồi tăng phiên bản dependency, nhưng thực tế trong phần báo cáo JUnit có thông tin `orders` truy cập `inventory.internal`. Nếu phân loại đúng, giải pháp là sửa quan hệ giữa module chứ không thay cấu hình Maven/Gradle.
+**Scenario:** A pull request modifies `orders.OrderService`. A developer reads the final `BUILD FAILURE` line and bumps a dependency version, whereas the JUnit report actually reports `orders` accessing `inventory.internal`. When classified accurately, the fix is repairing the inter-module relationship rather than changing Maven/Gradle configuration.
 
-## 2. Hình dung đường đi từ code đến log
+## 2. Tracing the Path from Code to Logs
 
-Giả sử ứng dụng có các package:
+Suppose the application has these packages:
 
 ```text
 src/main/java/com/example/shop/
@@ -36,7 +36,7 @@ src/test/java/com/example/shop/
 └── orders/OrderModuleTest.java
 ```
 
-Structural test đặt trong source set test:
+The structural test lives in the test source set:
 
 ```java
 package com.example.shop;
@@ -48,57 +48,57 @@ import org.springframework.modulith.core.ApplicationModules;
 class ModuleArchitectureTest {
 
     @Test
-    @DisplayName("Application modules tuân thủ ranh giới kiến trúc")
+    @DisplayName("Application modules comply with architectural boundaries")
     void verifiesBoundaries() {
         ApplicationModules.of(ShopApplication.class).verify();
     }
 }
 ```
 
-Với cách phát hiện module mặc định, `orders` và `inventory` là các application module nằm trực tiếp dưới package ứng dụng. Java có thể biên dịch một import vào kiểu `public` trong `inventory.internal`, nhưng `ApplicationModules.verify()` có thể coi đây là phụ thuộc vượt API được công bố.
+With default module detection, `orders` and `inventory` are application modules directly beneath the application package. Java can compile an import of a `public` type in `inventory.internal`, yet `ApplicationModules.verify()` can treat it as a dependency crossing the published API.
 
 ```mermaid
 flowchart TD
     S["Source code"] --> C["Compile production + test"]
     C --> J["Maven Surefire / Gradle Test"]
-    J --> T["JUnit gọi ApplicationModules.verify()"]
-    T --> V{"Có lỗi kiến trúc?"}
-    V -->|"Không"| P["JUnit PASS"]
-    V -->|"Có"| F["JUnit FAIL + thông tin vi phạm"]
-    F --> B["Build command trả exit code khác 0"]
-    B --> CI["CI job FAIL / required check chưa đạt"]
-    P --> R["Tiếp tục các kiểm thử hành vi"]
+    J --> T["JUnit calls ApplicationModules.verify()"]
+    T --> V{"Architectural error?"}
+    V -->|"No"| P["JUnit PASS"]
+    V -->|"Yes"| F["JUnit FAIL + violation details"]
+    F --> B["Build command returns non-zero exit code"]
+    B --> CI["CI job FAIL / required check unmet"]
+    P --> R["Proceed with behavioral tests"]
 ```
 
-**Phân biệt ba “verify”:** `ApplicationModules.verify()` thuộc Spring Modulith; `mvn verify` là phase trong Maven lifecycle; `gradle check` là task vòng đời kiểm tra của Gradle Java plugin. Các lệnh build chỉ thực hiện architectural verification khi JUnit test chứa lời gọi đó được chạy.
+**Distinguishing three “verifies”:** `ApplicationModules.verify()` belongs to Spring Modulith; `mvn verify` is a phase in the Maven lifecycle; `gradle check` is the verification lifecycle task of Gradle's Java plugin. Build commands only perform architectural verification when the JUnit test containing that call is executed.
 
-## 3. Quy trình đọc log sáu bước
+## 3. A Six-Step Log Reading Process
 
-Khi thấy CI đỏ, áp dụng thứ tự sau:
+When CI turns red, follow this order:
 
-1. **Xác định lệnh thật sự đã chạy.** Ví dụ `./mvnw -B verify`, `./gradlew check`, hay một lệnh chỉ chọn một test. Ghi lại subproject, JDK và các tham số skip/filter.
-2. **Tìm bước đầu tiên có lỗi.** Với Maven là tên phase/plugin gần các dòng `[ERROR]`; với Gradle là task `:compileJava`, `:compileTestJava`, `:test`, `:integrationTest` có `FAILED`.
-3. **Tìm tên test hoặc file Java liên quan.** Compile error thường có đường dẫn source và số dòng; test failure thường có tên class, phương thức, exception và báo cáo JUnit.
-4. **Đọc nguyên nhân gần gốc, không dừng ở wrapper exception.** Xem thông tin `Caused by`, assertion, bean creation, database connection hay dependency giữa module.
-5. **Xác nhận test đã chạy thật.** Kiểm tra số test, skipped, báo cáo XML/HTML và đúng lớp `ModuleArchitectureTest`; nếu không có test thì chưa kết luận kiến trúc hợp lệ.
-6. **Tái hiện có chọn lọc, rồi chạy lại toàn bộ gate.** Chạy riêng test lỗi để phản hồi nhanh, sửa đúng tầng và cuối cùng chạy lại lệnh CI cần thiết.
+1. **Identify the exact command that ran.** For example, `./mvnw -B verify`, `./gradlew check`, or a command selecting a single test. Record subproject, JDK, and any skip/filter parameters.
+2. **Find the first failing step.** In Maven, look for the phase/plugin name near `[ERROR]` lines; in Gradle, look for `:compileJava`, `:compileTestJava`, `:test`, or `:integrationTest` marked `FAILED`.
+3. **Find the relevant test name or Java file.** Compile errors typically include source path and line number; test failures include class name, method, exception, and JUnit reports.
+4. **Read the root-adjacent cause, not just the wrapper exception.** Look at `Caused by`, assertions, bean creation, database connections, or inter-module dependencies.
+5. **Confirm the test actually ran.** Check test count, skipped count, XML/HTML reports, and specifically `ModuleArchitectureTest`; if zero tests ran, architecture is not proven valid.
+6. **Reproduce selectively, then re-run the full gate.** Run the failing test alone for fast feedback, fix the right layer, and finally re-run the required CI command.
 
-| Bằng chứng cần tìm | Câu hỏi phải trả lời |
+| Evidence to Look For | Question to Answer |
 | --- | --- |
-| Build command + flags | Có `-DskipTests`, `-x test`, filter tag, `-pl` hoặc subproject giới hạn không? |
-| Plugin/Gradle task | Lỗi ở compile, test compile, test runtime hay integration? |
-| Test class + method | Lỗi do `ModuleArchitectureTest`, `OrderModuleTest` hay test khác? |
-| Root cause + dependency path | Nếu là Modulith violation: module nguồn, module đích và kiểu tham chiếu nào sai? |
-| Tests run/failures/errors/skipped | Có test đã thực thi hay chỉ có 0 test hoặc test bị skip? |
-| CI job status | Exit code khác 0 có làm job/required check FAIL không? |
+| Build command + flags | Are `-DskipTests`, `-x test`, tag filters, `-pl`, or subproject restrictions present? |
+| Plugin/Gradle task | Did failure occur at compile, test compile, test runtime, or integration? |
+| Test class + method | Was the failure from `ModuleArchitectureTest`, `OrderModuleTest`, or another test? |
+| Root cause + dependency path | If a Modulith violation: which source module, target module, and reference type failed? |
+| Tests run/failures/errors/skipped | Did tests actually execute, or were there 0 tests or skipped tests? |
+| CI job status | Did a non-zero exit code make the job/required check FAIL? |
 
-## 4. Đọc output Maven theo phase và plugin
+## 4. Reading Maven Output by Phase and Plugin
 
-Maven thường đi qua các phase như `compile`, `test-compile`, `test` rồi `verify`. Kết quả thực tế phụ thuộc plugin đã khai báo: **Surefire** thường chạy các bài `*Test` ở phase `test`, còn **Failsafe** chỉ chạy integration tests ở các phase phù hợp nếu dự án đã cấu hình.
+Maven typically proceeds through phases such as `compile`, `test-compile`, `test`, and `verify`. Actual execution depends on declared plugins: **Surefire** typically runs `*Test` tests in the `test` phase, whereas **Failsafe** runs integration tests in appropriate phases only if configured by the project.
 
-### 4.1. Log Maven khi architectural test PASS
+### 4.1. Maven Log When the Architectural Test PASSES
 
-Ví dụ output **minh họa, rút gọn** (tên plugin/phiên bản và cách trình bày có thể khác):
+**Illustrative, condensed** output example (plugin names/versions and formatting may vary):
 
 ```text
 [INFO] --- maven-compiler-plugin:...:compile (...) @ shop-app ---
@@ -111,53 +111,53 @@ Ví dụ output **minh họa, rút gọn** (tên plugin/phiên bản và cách t
 [INFO] BUILD SUCCESS
 ```
 
-Cách đọc:
+How to read it:
 
-- Plugin `compiler` đã xử lý mã chính và mã test.
-- Surefire chạy `ModuleArchitectureTest`; thông tin này có giá trị hơn câu `BUILD SUCCESS` đơn lẻ.
-- `Tests run: 1` là kết quả của lớp kiến trúc trong ví dụ; `Tests run: 12` là tổng suite của module build đang xét.
-- Các con số là **dữ liệu minh họa**, không phải chỉ số mặc định của Spring Modulith.
+- The `compiler` plugin processed main code and test code.
+- Surefire ran `ModuleArchitectureTest`; this detail carries more value than `BUILD SUCCESS` alone.
+- `Tests run: 1` is the count for the architectural class in the example; `Tests run: 12` is the total suite for the build module under inspection.
+- These counts are **illustrative values**, not Spring Modulith defaults.
 
-Nếu log chỉ có `BUILD SUCCESS` mà không thấy `ModuleArchitectureTest`, cần tìm trong báo cáo Surefire hoặc xác minh test discovery trước khi kết luận.
+If the log shows only `BUILD SUCCESS` without `ModuleArchitectureTest`, look inside Surefire reports or verify test discovery before drawing conclusions.
 
-### 4.2. Log Maven khi `verify()` báo vi phạm
+### 4.2. Maven Log When `verify()` Reports a Violation
 
 ```text
 [INFO] --- maven-surefire-plugin:...:test (...) @ shop-app ---
 [INFO] Running com.example.shop.ModuleArchitectureTest
 [ERROR] Tests run: 1, Failures: 0, Errors: 1, Skipped: 0
 [ERROR] com.example.shop.ModuleArchitectureTest.verifiesBoundaries
-[ERROR]   [vi phạm kiến trúc: orders phụ thuộc inventory.internal]
+[ERROR]   [architectural violation: orders depends on inventory.internal]
 [ERROR] There are test failures.
 [ERROR] Please refer to target/surefire-reports for the individual test results.
 [INFO] BUILD FAILURE
 ```
 
-Đây là **mẫu diễn giải tình huống**, không phải nguyên văn exception của một phiên bản Spring Modulith. Khi đọc log thật, hãy tìm thông tin về **source module**, **target module**, class hoặc method gây ra dependency trái phép. Một structural violation có thể hiển thị dưới dạng `Errors: 1` thay vì `Failures: 1` vì `verify()` báo lỗi thông qua exception; cả hai đều khiến test không đạt.
+This is a **scenario illustration pattern**, not the verbatim exception of a specific Spring Modulith version. When reading real logs, look for **source module**, **target module**, and the class or method causing the unauthorized dependency. A structural violation may show up as `Errors: 1` instead of `Failures: 1` because `verify()` throws an exception; both fail the test.
 
-Trong trường hợp này, đừng sửa Maven Surefire vì nó **đã chạy đúng vai trò**. Cần sửa phụ thuộc `orders → inventory.internal`, hoặc xem lại policy nếu thiết kế đã được thay đổi có chủ đích.
+In this case, do not change Maven Surefire because it **did its job**. Fix the `orders → inventory.internal` dependency, or revisit policy if the design was intentionally changed.
 
-### 4.3. `BUILD FAILURE` xuất hiện ở nhiều nguyên nhân
+### 4.3. `BUILD FAILURE` Appears for Multiple Causes
 
-| Dòng/ngữ cảnh Maven | Nhóm lỗi có khả năng xảy ra |
+| Maven Line/Context | Likely Error Category |
 | --- | --- |
-| `maven-compiler-plugin:compile` + `cannot find symbol` | Mã production không biên dịch |
-| `maven-compiler-plugin:testCompile` + lỗi import | Mã test hoặc test dependencies không biên dịch |
-| `maven-surefire-plugin:test` + `ModuleArchitectureTest` | Có thể là vi phạm kiến trúc; phải đọc exception thực tế |
-| `maven-surefire-plugin:test` + `OrderPolicyTest` | Có thể là assertion nghiệp vụ |
-| `maven-surefire-plugin:test` + `OrderModuleTest` | Có thể là lỗi Spring context/bean, event hoặc nghiệp vụ module |
-| `maven-failsafe-plugin` (khi đã cấu hình) + `OrderDatabaseIT` | Lỗi integration/database hoặc môi trường |
-| Dependency resolution/plugin download trước compile | Maven repository, mạng, authentication hoặc dependency declaration |
+| `maven-compiler-plugin:compile` + `cannot find symbol` | Production code fails to compile |
+| `maven-compiler-plugin:testCompile` + import error | Test code or test dependencies fail to compile |
+| `maven-surefire-plugin:test` + `ModuleArchitectureTest` | Potentially an architectural violation; read the actual exception |
+| `maven-surefire-plugin:test` + `OrderPolicyTest` | Potentially a business assertion failure |
+| `maven-surefire-plugin:test` + `OrderModuleTest` | Potentially a Spring context/bean, event, or module business error |
+| `maven-failsafe-plugin` (when configured) + `OrderDatabaseIT` | Integration/database or environment failure |
+| Dependency resolution/plugin download before compile | Maven repository, network, authentication, or dependency declaration |
 
-Maven reactor có nhiều module build sẽ có `Reactor Summary` và một hoặc nhiều submodule `FAILURE`. Hãy xác định **submodule bị lỗi** trước khi mở file report. Application module của Spring Modulith (theo package) và Maven submodule (theo `pom.xml`) **không đồng nghĩa**.
+A multi-module Maven reactor prints a `Reactor Summary` and one or more submodules marked `FAILURE`. Identify the **failing submodule** before opening report files. Spring Modulith application modules (by package) and Maven submodules (by `pom.xml`) are **not synonymous**.
 
-## 5. Đọc output Gradle theo task và test report
+## 5. Reading Gradle Output by Task and Test Report
 
-Gradle thể hiện các task như `:compileJava`, `:compileTestJava`, `:test` và `:check`. Với dự án nhiều subproject, đường dẫn task có thể là `:shop-app:test`. Một task `test` chạy JUnit Jupiter cần `useJUnitPlatform()` và runtime dependencies phù hợp.
+Gradle displays tasks such as `:compileJava`, `:compileTestJava`, `:test`, and `:check`. In multi-subproject builds, task paths may look like `:shop-app:test`. A `test` task running JUnit Jupiter requires `useJUnitPlatform()` and appropriate runtime dependencies.
 
-### 5.1. Log Gradle khi test kiến trúc FAIL
+### 5.1. Gradle Log When the Architectural Test FAILS
 
-Ví dụ **rút gọn, minh họa**:
+**Condensed, illustrative** example:
 
 ```text
 > Task :compileJava
@@ -165,7 +165,7 @@ Ví dụ **rút gọn, minh họa**:
 > Task :test
 
 ModuleArchitectureTest > verifiesBoundaries() FAILED
-    [vi phạm kiến trúc: orders tham chiếu inventory.internal]
+    [architectural violation: orders references inventory.internal]
 
 > Task :test FAILED
 12 tests completed, 1 failed
@@ -176,43 +176,43 @@ Execution failed for task ':test'.
 BUILD FAILED
 ```
 
-Từ mẫu này có thể kết luận `compileJava` và `compileTestJava` đã vượt qua, lỗi được báo tại task `test`, và phương thức JUnit cụ thể là `verifiesBoundaries()`. Dòng `Execution failed for task ':test'` không phải nguyên nhân độc lập; cần đọc lỗi của test phía trên và báo cáo test chi tiết.
+From this pattern, you can conclude `compileJava` and `compileTestJava` passed, the error surfaced in the `test` task, and the specific JUnit method is `verifiesBoundaries()`. `Execution failed for task ':test'` is not a standalone root cause; read the test error above it and the detailed test report.
 
-### 5.2. Các trạng thái task dễ bị hiểu sai
+### 5.2. Task Statuses Easily Misinterpreted
 
-| Gradle output | Ý nghĩa cần kiểm tra | Có chứng minh `verify()` vừa được chạy không? |
+| Gradle Output | Meaning to Verify | Does It Prove `verify()` Just Ran? |
 | --- | --- | --- |
-| `> Task :test` | Task được thực thi trong lần build | Chưa đủ; cần xem report và test cụ thể |
-| `> Task :test UP-TO-DATE` | Gradle tái sử dụng kết quả vì inputs/outputs không đổi | Không có execution mới trong lần đó; xem kết quả trước hoặc kiểm chứng khi cần |
-| `> Task :test FROM-CACHE` | Kết quả được khôi phục từ build cache | Không có execution mới; cache có thể hợp lệ nhưng không thay bằng chứng discovery ban đầu |
-| `> Task :test NO-SOURCE` | Task không có test classes đầu vào | Không; phải kiểm tra source sets và project được chọn |
-| `> Task :test SKIPPED` | Task không chạy theo điều kiện hoặc cấu hình | Không; kiểm tra `onlyIf`, `enabled`, flags và task selection |
-| `> Task :test FAILED` | Task test thất bại | Phải xem tên test và exception để phân loại |
+| `> Task :test` | Task executed during this build | Not enough on its own; inspect reports and specific tests |
+| `> Task :test UP-TO-DATE` | Gradle reused results because inputs/outputs did not change | No fresh execution in this run; inspect prior results or verify when needed |
+| `> Task :test FROM-CACHE` | Results restored from the build cache | No fresh execution; caching can be valid yet does not replace initial discovery proof |
+| `> Task :test NO-SOURCE` | Task had no input test classes | No; must inspect source sets and selected project |
+| `> Task :test SKIPPED` | Task did not run due to conditions or configuration | No; check `onlyIf`, `enabled`, flags, and task selection |
+| `> Task :test FAILED` | Test task failed | Must inspect test name and exception to classify |
 
-Khi nghi ngờ cache che sự thay đổi, có thể chạy `./gradlew test --rerun-tasks` **cho mục đích chẩn đoán**. Không cần vô hiệu hóa cache trong mọi CI job nếu cơ chế cache và inputs được quản lý đúng. Điều cần thiết là có bằng chứng rằng test đã từng được khám phá, và một vi phạm mới sẽ làm kết quả build chuyển FAIL.
+When you suspect caching hides changes, run `./gradlew test --rerun-tasks` **for diagnostic purposes**. You do not need to disable caching in every CI job if caches and task inputs are managed properly. What matters is having proof that the test was previously discovered and that any new violation turns the build outcome to FAIL.
 
-### 5.3. Không suy từ số lượng test tổng
+### 5.3. Do Not Infer from Total Test Counts
 
-`12 tests completed, 0 failed` cho biết một tập test hoàn thành, nhưng **chưa chắc** tập đó có `ModuleArchitectureTest`. Nếu build áp dụng tag filter, `--tests` hoặc chạy nhầm subproject, structural test có thể không có trong tập này. Mở report để xác nhận **class và phương thức**.
+`12 tests completed, 0 failed` shows a test set completed, yet **does not guarantee** that set included `ModuleArchitectureTest`. If the build applies tag filters, `--tests`, or targets the wrong subproject, the structural test may be absent from that set. Open the report to verify **class and method names**.
 
-## 6. Phân biệt ba tầng failure qua log
+## 6. Distinguishing Three Failure Layers from Logs
 
-Trong hệ thống Spring Modulith, có ba tầng chẩn đoán quan trọng:
+In a Spring Modulith system, there are three primary diagnostic layers:
 
 ```mermaid
 flowchart TD
-    E["Build FAILED"] --> P{"Lỗi đầu tiên ở đâu?"}
+    E["Build FAILED"] --> P{"Where is the first error?"}
     P -->|"compile / testCompile"| C["Compile failure: Java/type/classpath"]
-    P -->|"test / integrationTest"| T{"Test nào thất bại?"}
-    T -->|"ModuleArchitectureTest"| A["Đọc vi phạm của ApplicationModules.verify()"]
-    T -->|"@ApplicationModuleTest"| M["Đọc Spring context / bean / assertion"]
-    T -->|"event, DB, API test"| I["Đọc assertion / transaction / external system"]
+    P -->|"test / integrationTest"| T{"Which test failed?"}
+    T -->|"ModuleArchitectureTest"| A["Read ApplicationModules.verify() violation"]
+    T -->|"@ApplicationModuleTest"| M["Read Spring context / bean / assertion"]
+    T -->|"event, DB, API test"| I["Read assertion / transaction / external system"]
     P -->|"plugin/dependency/setup"| O["Build infrastructure / environment failure"]
 ```
 
-### 6.1. Compile failure
+### 6.1. Compile Failure
 
-Ví dụ:
+Example:
 
 ```text
 .../orders/OrderService.java:42: error: cannot find symbol
@@ -221,34 +221,34 @@ Ví dụ:
   symbol: method available(String)
 ```
 
-Compiler không tìm thấy method có chữ ký phù hợp. Nếu build dừng tại `compile`, `ApplicationModules.verify()` **chưa chạy**, nên chưa có bằng chứng về kiến trúc. Sửa lỗi Java rồi chạy lại phép kiểm cấu trúc; một lỗi kiến trúc khác có thể xuất hiện ở bước tiếp theo.
+The compiler cannot find a method with a matching signature. If the build stops at `compile`, `ApplicationModules.verify()` **has not run**, so there is no evidence regarding architecture yet. Fix the Java error and re-run the structural check; another architectural error might surface in the next step.
 
-### 6.2. Architectural verification failure
+### 6.2. Architectural Verification Failure
 
-Ví dụ class `public` trong `inventory.internal` được import từ `orders`: Java compiler có thể chấp nhận, nhưng `ApplicationModules.verify()` có thể báo vượt ranh giới module mặc định. Hoặc dependency hợp lệ về Java tạo chu trình `orders → payments → orders`, hoặc vi phạm `@ApplicationModule(allowedDependencies = ...)`.
+For example, a `public` class in `inventory.internal` is imported from `orders`: the Java compiler may accept it, yet `ApplicationModules.verify()` can report crossing the default module boundary. Or Java-valid dependencies create an `orders → payments → orders` cycle, or violate `@ApplicationModule(allowedDependencies = ...)`.
 
-Cần trích xuất **ba phần**: module nguồn, module đích, quy tắc vi phạm. Không tự suy rằng cứ thấy `ModuleArchitectureTest` FAIL là chắc chắn có một dependency sai; nếu lỗi là `NoClassDefFoundError`, classpath hoặc test setup có thể là nguyên nhân.
+Extract **three pieces**: source module, target module, and violated rule. Never assume every `ModuleArchitectureTest` FAIL means a bad dependency; if the error is `NoClassDefFoundError`, classpath or test setup may be the culprit.
 
-### 6.3. Behavioral/integration failure
+### 6.3. Behavioral/Integration Failure
 
-Ví dụ:
+Example:
 
 ```text
 OrderModuleTest > bootsModule() FAILED
-  [Spring context không khởi tạo được vì thiếu bean]
+  [Spring context failed to start due to missing bean]
 
 OrderEventTest > publishesOrderPlaced() FAILED
-  [assertion: event payload không như mong đợi]
+  [assertion: event payload did not match expectations]
 
 OrderDatabaseIT > persistsOrder() FAILED
   [database connection / transaction / constraint error]
 ```
 
-Các dòng trong ngoặc vuông là **mô tả tình huống minh họa**, không phải log framework nguyên văn. `@ApplicationModuleTest` dùng Spring test context để kiểm tra module/runtime; event test và database integration test đánh giá hành vi thực thi. Chúng có thể FAIL dù `ApplicationModules.verify()` PASS, vì kiến trúc hợp lệ không bảo đảm nghiệp vụ hoặc hạ tầng chạy đúng.
+Bracketed lines are **illustrative scenario descriptions**, not verbatim framework logs. `@ApplicationModuleTest` uses a Spring test context to check module/runtime behavior; event tests and database integration tests evaluate runtime execution. They can FAIL even when `ApplicationModules.verify()` PASSES, because valid architecture does not guarantee business logic or infrastructure works properly.
 
-## 7. Đọc stack trace: wrapper, cause, chỗ phát sinh
+## 7. Reading Stack Traces: Wrappers, Causes, and Origin
 
-Một exception có thể bị bọc qua nhiều lớp:
+An exception can be wrapped across multiple layers:
 
 ```text
 Test failed
@@ -257,22 +257,22 @@ Test failed
       at ...Class.method(...:line)
 ```
 
-Đừng chọn ngay dòng `at org.junit...` hoặc `at org.gradle...` làm nơi sửa lỗi; runner chỉ ghi lại lỗi. Hãy:
+Do not immediately pick a line like `at org.junit...` or `at org.gradle...` as the place to fix; the runner is only reporting the error. Instead:
 
-1. Tìm tên test đầu tiên được đánh dấu FAIL và loại exception.
-2. Xem các `Caused by:` liên quan, nhất là nguyên nhân gần gốc và phần thông điệp dễ hiểu.
-3. Nếu thông báo cho biết dependency module, xác định source/target và class cụ thể.
-4. Nếu lỗi Spring context, tìm bean hoặc cấu hình tạo lỗi gần nhất.
-5. Nếu lỗi database, tìm loại kết nối, migration, transaction hay constraint bị vi phạm.
-6. Nếu stack trace chỉ chứa lớp framework, đối chiếu file test/production ở những frame thuộc package ứng dụng và báo cáo XML đầy đủ.
+1. Find the first test marked FAIL and the exception type.
+2. Inspect relevant `Caused by:` entries, especially near the root cause and readable messages.
+3. If the message states a module dependency, identify source/target and the specific class.
+4. If it is a Spring context error, locate the closest failing bean or configuration.
+5. If it is a database error, identify the connection, migration, transaction, or violated constraint.
+6. If the stack trace contains only framework classes, cross-reference test/production files in application-package frames and the full XML report.
 
-**Thứ tự đọc tốt** là: test name → exception message → cause chain → frame ứng dụng → cấu hình liên quan. Không phải cứ lấy `Caused by` cuối cùng là đủ: cần kết hợp loại lỗi, message và bối cảnh test.
+A **good reading order** is: test name → exception message → cause chain → application frames → related configuration. Simply grabbing the last `Caused by` is not always enough: combine error type, message, and test context.
 
-## 8. Xem báo cáo test thay cho console bị rút gọn
+## 8. Inspecting Test Reports Instead of Truncated Console Output
 
 ### 8.1. Maven Surefire
 
-Vị trí thường gặp:
+Common location:
 
 ```text
 target/surefire-reports/
@@ -280,7 +280,7 @@ target/surefire-reports/
 └── com.example.shop.ModuleArchitectureTest.txt
 ```
 
-Trong dự án Maven nhiều submodule, đường dẫn có thể nằm tại `shop-app/target/surefire-reports/`. Cấu hình Surefire/Failsafe có thể thay đổi vị trí report, vì vậy cần xem plugin tương ứng.
+In a multi-submodule Maven project, the path may live at `shop-app/target/surefire-reports/`. Surefire/Failsafe configuration can change report locations, so check the corresponding plugin settings.
 
 ### 8.2. Gradle Test
 
@@ -292,11 +292,11 @@ build/reports/tests/test/
 └── index.html
 ```
 
-Trong multi-project hoặc khi dùng task `architectureTest`, đường dẫn thường có subproject/task name tương ứng. Báo cáo Gradle HTML giúp duyệt theo package, class và phương thức; XML hữu ích để hệ thống CI thu thập.
+In multi-project builds or when using an `architectureTest` task, paths usually include the corresponding subproject/task name. The Gradle HTML report lets you browse by package, class, and method; XML is useful for CI system collection.
 
-### 8.3. Hiểu trường trong báo cáo JUnit XML
+### 8.3. Understanding Fields in a JUnit XML Report
 
-Ví dụ cấu trúc **minh họa**:
+**Illustrative** structure example:
 
 ```xml
 <testsuite name="com.example.shop.ModuleArchitectureTest"
@@ -310,97 +310,97 @@ Ví dụ cấu trúc **minh họa**:
 </testsuite>
 ```
 
-`tests` là số trường hợp test được ghi nhận; `failures` và `errors` mô tả các test không đạt; `skipped` cho biết số bị bỏ qua. Với `ModuleArchitectureTest`, kiểm tra test case có tồn tại **và được thực thi**. Kết quả `tests=0` hoặc chỉ có `skipped` không đủ chứng minh ranh giới module đã được kiểm tra.
+`tests` is the count of recorded test cases; `failures` and `errors` describe unsuccessful tests; `skipped` indicates skipped count. For `ModuleArchitectureTest`, verify the test case exists **and was executed**. `tests=0` or only `skipped` entries do not prove module boundaries were checked.
 
-Lưu ý: định dạng XML, cách phân loại `failure`/`error` và các thuộc tính bổ sung phụ thuộc runner/plugin. Hãy nhìn nội dung exception chứ không đoán lỗi kiến trúc từ mỗi trường `errors=1`.
+Note: XML formatting, `failure`/`error` classification, and extra attributes depend on the runner/plugin. Read the exception content rather than guessing an architectural error solely from `errors=1`.
 
-## 9. Lệnh tái hiện và mở rộng mức thông tin log
+## 9. Commands to Reproduce and Increase Log Verbosity
 
-### 9.1. Lệnh ngắn để tái hiện architectural test
+### 9.1. Short Commands to Reproduce the Architectural Test
 
 Maven:
 
 ```bash
-# Chạy riêng structural test khi dự án có Maven Wrapper.
+# Run only the structural test when the project has Maven Wrapper.
 ./mvnw -Dtest=ModuleArchitectureTest test
 
-# Chạy build quality gate đầy đủ.
+# Run the full build quality gate.
 ./mvnw -B verify
 ```
 
 Gradle:
 
 ```bash
-# Chạy riêng test theo tên đầy đủ.
+# Run only the test by full name.
 ./gradlew test --tests 'com.example.shop.ModuleArchitectureTest'
 
-# Chạy lifecycle verification chung.
+# Run the general verification lifecycle.
 ./gradlew check
 ```
 
-Khi dự án có nhiều Maven modules, lệnh `-Dtest=ModuleArchitectureTest` có thể gặp những submodule không chứa test và báo không khớp. Khi đó chọn đúng submodule/reactor và xem cấu hình Surefire, thay vì tự động bỏ qua mọi trường hợp không có test. Với Gradle multi-project, có thể chọn task `:shop-app:test` thay cho `test` ở root.
+In projects with multiple Maven modules, `-Dtest=ModuleArchitectureTest` can hit submodules lacking that test and report no match. In that case, select the right submodule/reactor and check Surefire configuration rather than blanket-ignoring missing tests. With Gradle multi-project builds, target `:shop-app:test` instead of root `test`.
 
-### 9.2. Khi cần stack trace hoặc thông tin build sâu hơn
+### 9.2. When Deeper Stack Traces or Build Details Are Needed
 
 ```bash
-# Maven: hiển thị stack trace của lỗi build/plugin.
+# Maven: display stack trace of build/plugin error.
 ./mvnw -e test
 
-# Maven: debug log chi tiết; chỉ dùng khi cần vì rất nhiều output.
+# Maven: detailed debug log; use only when needed due to verbose output.
 ./mvnw -X test
 
-# Gradle: xem stack trace khi task thất bại.
+# Gradle: view stack trace when a task fails.
 ./gradlew test --stacktrace
 
-# Gradle: thêm chi tiết về task và quá trình test.
+# Gradle: additional detail on tasks and test execution.
 ./gradlew test --info
 ```
 
-`-e`/`-X` của Maven và `--stacktrace`/`--info` của Gradle chủ yếu giúp tìm lỗi cấu hình, resolution, classpath hoặc task execution. Với architectural violation đã ghi rõ trong report, **không cần bật debug level cho mọi CI run**. Debug output có thể lớn và tiết lộ thông tin cấu hình; cần kiểm soát secrets, masking và phạm vi chia sẻ log.
+Maven's `-e`/`-X` and Gradle's `--stacktrace`/`--info` primarily help track down configuration, resolution, classpath, or task execution issues. For architectural violations already detailed in reports, **do not enable debug logging on every CI run**. Debug output can be huge and expose configuration details; manage secrets, masking, and log access carefully.
 
-### 9.3. Lọc log để tìm nhanh trên máy phát triển
+### 9.3. Filtering Logs Locally for Fast Inspection
 
-Trên môi trường Unix-like:
+On Unix-like environments:
 
 ```bash
-# Minh họa tìm những dấu hiệu quan trọng trong file log đã lưu.
+# Illustrative search for key markers in a saved log file.
 grep -nE 'ModuleArchitectureTest|Tests run:|FAILED|BUILD FAILURE|Caused by:' build.log
 ```
 
-Với PowerShell:
+With PowerShell:
 
 ```powershell
 Select-String -Path .\build.log -Pattern 'ModuleArchitectureTest','Tests run:','FAILED','BUILD FAILURE','Caused by:'
 ```
 
-Đây chỉ là cách **định vị** những đoạn cần xem. Không kết luận từ một dòng grep thiếu ngữ cảnh: cần mở phần log bao quanh nó, kiểm tra module/task và report tương ứng.
+This is only a way to **locate** sections to inspect. Do not draw conclusions from a single context-free matched line: inspect surrounding log output, module/task names, and corresponding reports.
 
-## 10. Khi log báo thành công nhưng chưa đủ bằng chứng
+## 10. When Logs Report Success Without Sufficient Evidence
 
-Một số tình huống khiến CI xanh dù chất lượng chưa được kiểm chứng:
+Situations that turn CI green without proving quality:
 
-| Dấu hiệu | Vì sao đáng ngờ? | Cách xác nhận |
+| Symptom | Why Is It Suspicious? | How to Verify |
 | --- | --- | --- |
-| Maven `BUILD SUCCESS` nhưng không có `ModuleArchitectureTest` | Surefire có thể không tìm thấy test, hoặc test bị skip | Chạy riêng `-Dtest=ModuleArchitectureTest`; xem Surefire report |
-| `Tests run: 0` | Chưa có bài test được thực thi trong phạm vi đó | Kiểm tra source set, naming, engine và cấu hình fail-on-zero |
-| `Skipped: 1` với structural test | Test có thể bị `@Disabled`/điều kiện test | Tìm annotation, JUnit tag và điều kiện môi trường |
-| Gradle `NO-SOURCE` | Task không có test class đầu vào | Xem build project, source sets và test compilation |
-| Gradle `UP-TO-DATE` hoặc `FROM-CACHE` | Không có execution mới trong lần đó | Kiểm tra report/cached result; thử rerun khi chẩn đoán |
-| Maven dùng `-DskipTests` hoặc `-Dmaven.test.skip=true` | Test bị loại khỏi vòng đời | Bỏ cờ skip trong required job |
-| Gradle dùng `-x test` | Task kiểm thử bị loại khỏi đồ thị | Đảm bảo `check` chạy test cần thiết |
-| CI có `continue-on-error: true` hoặc shell nuốt lỗi | Step test FAIL nhưng job có thể không phản ánh lỗi | Bỏ cấu hình nuốt lỗi; xác nhận exit code và job status |
-| Maven `testFailureIgnore`, Gradle `ignoreFailures` | Test thất bại nhưng build bị cho phép tiếp tục | Không bật các tùy chọn này ở gate bắt buộc |
-| `verify()` PASS dù cố ý tạo phụ thuộc vào `inventory.internal` | Phạm vi quét/policy có thể không phản ánh dự kiến | Kiểm tra `ApplicationModules.of(...)`, module detection và API/named interface |
-| Chỉ chạy một subproject không chứa structural test | Job xanh không bao phủ ứng dụng cần kiểm chứng | Chọn đúng Maven module/Gradle task, tìm report ở đúng nơi |
-| `mvn verify` thành công nhưng không có DB integration tests | Failsafe/integration plugin chưa được cấu hình | Xem integration test report và lifecycle riêng |
+| Maven `BUILD SUCCESS` without `ModuleArchitectureTest` | Surefire may not have discovered the test, or it was skipped | Run `-Dtest=ModuleArchitectureTest` alone; inspect Surefire report |
+| `Tests run: 0` | Zero tests ran within that scope | Check source set, naming, engine, and fail-on-zero configuration |
+| `Skipped: 1` for the structural test | Test may have `@Disabled` or test conditions | Search for annotations, JUnit tags, and environment conditions |
+| Gradle `NO-SOURCE` | Task had no input test classes | Check build project, source sets, and test compilation |
+| Gradle `UP-TO-DATE` or `FROM-CACHE` | No new execution occurred in this run | Check reports/cached results; try rerunning while diagnosing |
+| Maven uses `-DskipTests` or `-Dmaven.test.skip=true` | Tests excluded from lifecycle | Remove skip flags in required jobs |
+| Gradle uses `-x test` | Test task excluded from task graph | Ensure `check` executes required tests |
+| CI has `continue-on-error: true` or shell swallows errors | Test step FAILS yet job may not reflect error | Remove error-swallowing config; verify exit code and job status |
+| Maven `testFailureIgnore`, Gradle `ignoreFailures` | Tests fail yet build is allowed to continue | Keep these options off in mandatory gates |
+| `verify()` PASSES despite intentional dependency on `inventory.internal` | Scan scope/policy may not match expectations | Check `ApplicationModules.of(...)`, module detection, and APIs/named interfaces |
+| Running only a subproject without the structural test | Green job does not cover the application to verify | Select the right Maven module/Gradle task and check the right reports |
+| `mvn verify` succeeds without DB integration tests | Failsafe/integration plugin is not configured | Inspect separate integration test reports and lifecycle |
 
-**Nguyên tắc:** `BUILD SUCCESS` chỉ chứng minh rằng **những việc build thực sự chạy** đã thành công. Nó không chứng minh những việc bị bỏ qua, không được khám phá hoặc không nằm trong scope cũng thành công.
+**Principle:** `BUILD SUCCESS` only proves that **what the build actually ran** succeeded. It does not prove that anything skipped, undiscovered, or out of scope succeeded.
 
-## 11. CI: lưu bằng chứng và đưa thông tin hữu ích vào pull request
+## 11. CI: Archiving Evidence and Putting Useful Details into Pull Requests
 
-### 11.1. Workflow Maven tối thiểu
+### 11.1. Minimal Maven Workflow
 
-Ví dụ GitHub Actions cho dự án có Maven Wrapper và Java 21 (điều chỉnh theo dự án thật):
+GitHub Actions example for a project with Maven Wrapper and Java 21 (adapt to your project):
 
 ```yaml
 name: Modulith build verification
@@ -430,9 +430,9 @@ jobs:
           if-no-files-found: warn
 ```
 
-`if: always()` giúp giữ report kể cả khi bước chạy test lỗi, nhưng **không được dùng** để che trạng thái thất bại của bước `mvn verify`. Nếu module tests, event/DB/integration tests nằm ngoài vòng đời Maven đang gọi, phải có bước hoặc job khác thực thi chúng.
+`if: always()` preserves reports even when the test step errors, yet **must never be used** to hide a failed `mvn verify` step. If module tests or event/DB/integration tests live outside the invoked Maven lifecycle, add steps or jobs to run them.
 
-### 11.2. Bước tương đương cho Gradle
+### 11.2. Equivalent Steps for Gradle
 
 ```yaml
 - name: Run structural and behavioral tests
@@ -447,26 +447,26 @@ jobs:
     if-no-files-found: warn
 ```
 
-Gradle `check` trong Java plugin thông thường phụ thuộc `test`, nhưng custom task `integrationTest` hoặc `architectureTest` chỉ được chạy nếu đã nối dependency hoặc được gọi trực tiếp. Kiểm tra log task và report thực tế thay vì suy từ tên `check`.
+Gradle `check` in the standard Java plugin depends on `test`, yet custom `integrationTest` or `architectureTest` tasks only run if wired by dependency or called directly. Inspect actual task logs and reports instead of inferring from the name `check`.
 
-### 11.3. Một bình luận chẩn đoán tốt gồm gì?
+### 11.3. What Makes a Good Diagnostic Comment?
 
-Khi CI FAIL vì Spring Modulith, bản tóm tắt cho pull request nên chứa:
+When CI FAILS due to Spring Modulith, a summary for the pull request should include:
 
-- **Command/job:** lệnh CI, JDK, project/subproject bị lỗi.
+- **Command/job:** CI command, JDK, failing project/subproject.
 - **Test:** `ModuleArchitectureTest.verifiesBoundaries()`.
-- **Bằng chứng:** đường dẫn test report và một đoạn thông báo phụ thuộc sai đủ ngắn.
-- **Nguyên nhân:** module nguồn dùng chi tiết nội bộ/module đích nào, hay tạo chu trình/quá `allowedDependencies`.
-- **Hướng sửa:** thay dependency bằng API module hợp lệ hoặc thảo luận điều chỉnh policy có căn cứ.
-- **Xác nhận:** chạy lại structural test và full suite; ghi nhận PASS.
+- **Evidence:** test report path and a concise excerpt of the invalid dependency message.
+- **Cause:** which internal detail/target module the source module used, or whether a cycle/`allowedDependencies` breach occurred.
+- **Remediation:** replace the dependency with a valid module API or discuss a justified policy update.
+- **Verification:** re-run structural test and full suite; record PASS.
 
-Không paste toàn bộ file log nếu nó rất dài hoặc có credentials, token, URL chứa thông tin nhạy cảm hay dữ liệu khách hàng. Trích đoạn tối thiểu và liên kết đến artifact được kiểm soát quyền truy cập thường hữu ích hơn.
+Do not paste entire log files if they are huge or contain credentials, tokens, URLs with sensitive parameters, or customer data. A minimal excerpt plus a link to access-controlled artifacts is usually much more helpful.
 
-Để ngăn merge, job chứa architectural test cần được cấu hình thành **required status check** trong branch protection/ruleset. Một report đẹp không thay thế việc truyền exit code FAIL từ JUnit qua Maven/Gradle tới CI.
+To block merging, configure the job running the architectural test as a **required status check** in branch protection/rulesets. A clean report does not replace propagating a FAIL exit code from JUnit through Maven/Gradle to CI.
 
-## 12. Thực hành: đọc bốn đoạn output và chỉ ra hành động
+## 12. Practice: Reading Four Output Snippets and Naming the Action
 
-### Tình huống A — Java compiler không qua được
+### Scenario A — Java Compiler Fails
 
 ```text
 > Task :compileJava FAILED
@@ -474,33 +474,33 @@ Không paste toàn bộ file log nếu nó rất dài hoặc có credentials, to
 BUILD FAILED
 ```
 
-**Chẩn đoán:** compile failure, `ApplicationModules.verify()` chưa được thực thi trong lần chạy này. Hành động là sửa Java import/chữ ký/kiểu, chạy compile lại rồi mới đánh giá structural test.
+**Diagnosis:** compile failure; `ApplicationModules.verify()` did not run in this execution. Action: fix Java import/signature/type, re-run compilation, and only then evaluate the structural test.
 
-### Tình huống B — Structural test tìm thấy phụ thuộc sai
+### Scenario B — Structural Test Finds an Invalid Dependency
 
 ```text
 > Task :compileJava
 > Task :test
 ModuleArchitectureTest > verifiesBoundaries() FAILED
-  [orders sử dụng inventory.internal.StockJpaRepository]
+  [orders uses inventory.internal.StockJpaRepository]
 > Task :test FAILED
 BUILD FAILED
 ```
 
-**Chẩn đoán:** build đã qua compile, JUnit test kiến trúc được chạy và báo dependency vượt API module. Sửa `orders` dùng `inventory.StockQuery` hoặc hợp đồng API được công bố đúng; **không tắt test**.
+**Diagnosis:** build passed compilation, the JUnit architectural test ran and reported a dependency crossing the module API. Fix `orders` to use `inventory.StockQuery` or an appropriate published API contract; **do not disable the test**.
 
-### Tình huống C — Module test lỗi Spring context
+### Scenario C — Module Test Fails Spring Context
 
 ```text
 [INFO] Running com.example.shop.orders.OrderModuleTest
 [ERROR] OrderModuleTest > bootsModule()
-  [Spring context: thiếu một bean cần thiết]
+  [Spring context: missing a required bean]
 [INFO] BUILD FAILURE
 ```
 
-**Chẩn đoán:** lỗi module/runtime test; chưa có căn cứ nói `ApplicationModules.verify()` tìm được vi phạm. Kiểm tra bean dependencies, test configuration, phạm vi `@ApplicationModuleTest` và test-only stubs; sau khi sửa, vẫn chạy structural test.
+**Diagnosis:** module/runtime test failure; no basis to say `ApplicationModules.verify()` found a violation. Check bean dependencies, test configuration, `@ApplicationModuleTest` scope, and test-only stubs; after fixing, still run the structural test.
 
-### Tình huống D — Task test không có nguồn
+### Scenario D — Test Task Has No Source
 
 ```text
 > Task :shop-app:test NO-SOURCE
@@ -508,58 +508,58 @@ BUILD FAILED
 BUILD SUCCESSFUL
 ```
 
-**Chẩn đoán:** task test không có nguồn test để chạy. Kết quả `BUILD SUCCESSFUL` **không phải bằng chứng** `ModuleArchitectureTest` đã thực thi. Kiểm tra project được chọn, `src/test/java`, cách biên dịch test, JUnit Platform và report.
+**Diagnosis:** the test task had no test sources to run. `BUILD SUCCESSFUL` is **not proof** that `ModuleArchitectureTest` ran. Check the selected project, `src/test/java`, test compilation, JUnit Platform, and reports.
 
-## 13. Bài thực hành: tái hiện FAIL, đọc log và xác nhận PASS
+## 13. Hands-On Exercise: Reproducing FAIL, Reading Logs, and Confirming PASS
 
-**Bối cảnh:** ứng dụng `com.example.shop.ShopApplication` có hai module `orders` và `inventory`, cùng test `ModuleArchitectureTest` ở mục 2. Dùng **Maven hoặc Gradle** theo build tool đang có trong dự án.
+**Context:** application `com.example.shop.ShopApplication` has two modules `orders` and `inventory`, plus `ModuleArchitectureTest` from section 2. Use **Maven or Gradle** matching your project's build tool.
 
-### Phần A — Thiết lập baseline có bằng chứng
+### Part A — Establish a Baseline with Evidence
 
-1. Cấu hình JUnit Jupiter và dependency test Spring Modulith tương thích với Spring Boot của project.
-2. Với Maven, bảo đảm Surefire phát hiện lớp `*Test`; với Gradle, bảo đảm task `test` có `useJUnitPlatform()`.
-3. Chạy `./mvnw -B verify` hoặc `./gradlew check`.
-4. Tìm `ModuleArchitectureTest` trong report, ghi số test đã chạy, failures, errors, skipped và task/plugin thực thi.
-5. Ghi rõ những behavioral tests (`@ApplicationModuleTest`, event, database, integration) nào thật sự được chạy và những nhóm nào có task/plugin riêng.
+1. Configure JUnit Jupiter and Spring Modulith test dependencies compatible with your project's Spring Boot version.
+2. With Maven, ensure Surefire discovers `*Test` classes; with Gradle, ensure the `test` task calls `useJUnitPlatform()`.
+3. Run `./mvnw -B verify` or `./gradlew check`.
+4. Locate `ModuleArchitectureTest` in reports; record executed tests, failures, errors, skipped count, and executing task/plugin.
+5. Note which behavioral tests (`@ApplicationModuleTest`, event, database, integration) actually ran and which groups have separate tasks/plugins.
 
-### Phần B — Đối chứng compile PASS nhưng architectural test FAIL
+### Part B — Contrast Compile PASS with Architectural Test FAIL
 
-1. Đặt một kiểu `public` trong `com.example.shop.inventory.internal`.
-2. Cho `orders` tham chiếu trực tiếp kiểu đó, giữ mã hợp lệ về Java visibility.
-3. Chạy compile riêng: `./mvnw compile` hoặc `./gradlew compileJava`; xác nhận PASS.
-4. Chạy riêng `ModuleArchitectureTest`; xác nhận JUnit FAIL với thông tin dependency module.
-5. Tìm plugin/task và nguyên nhân trong console; mở Surefire/Gradle test report để đối chiếu.
-6. Đưa lỗi vào một nhánh PR thử và xác nhận CI job/required check FAIL, không merge mã vi phạm.
+1. Place a `public` type in `com.example.shop.inventory.internal`.
+2. Have `orders` reference that type directly while keeping the code valid under Java visibility rules.
+3. Run compilation alone: `./mvnw compile` or `./gradlew compileJava`; confirm PASS.
+4. Run `ModuleArchitectureTest` alone; confirm JUnit FAILS with module dependency details.
+5. Locate the plugin/task and root cause in console logs; open Surefire/Gradle test reports to cross-check.
+6. Push the error to a test PR branch and confirm the CI job/required check FAILS; do not merge violating code.
 
-### Phần C — Sửa và chứng minh gate hồi phục
+### Part C — Fix and Prove Gate Recovery
 
-1. Xóa dependency tới `inventory.internal`; thay bằng hợp đồng `com.example.shop.inventory.StockQuery` hợp lệ.
-2. Chạy lại structural test; xác nhận PASS và report chứa bài test đã chạy.
-3. Chạy full suite; xác nhận các unit, module, event, database/integration tests liên quan vẫn PASS.
-4. Kiểm tra CI job và required check đạt trạng thái thành công.
-5. Lưu bản tóm tắt nguyên nhân gốc và cách sửa để các PR sau có mẫu chẩn đoán.
+1. Remove the dependency on `inventory.internal`; replace it with a valid `com.example.shop.inventory.StockQuery` contract.
+2. Re-run the structural test; confirm PASS and verify the report shows the test executed.
+3. Run the full suite; confirm related unit, module, event, and database/integration tests remain PASSING.
+4. Verify the CI job and required check achieve success status.
+5. Save a brief summary of root cause and fix as a diagnostic template for future PRs.
 
-### Tiêu chí nghiệm thu
+### Acceptance Criteria
 
-- [ ] Có thể chỉ ra **lệnh**, **phase/task**, **test class** và **nguyên nhân đầu tiên** từ log.
-- [ ] Phân biệt compile/testCompile với architectural violation trong JUnit.
-- [ ] Đọc được số test thực thi, lỗi và skipped từ report thay vì chỉ nhìn `BUILD SUCCESS`.
-- [ ] Xác nhận `ModuleArchitectureTest` được khám phá và `ApplicationModules` bao phủ các module cần bảo vệ.
-- [ ] Tạo được tình huống compile PASS nhưng architectural verification FAIL.
-- [ ] Phân biệt được lỗi `@ApplicationModuleTest`, event, database/integration với vi phạm tĩnh.
-- [ ] CI giữ nguyên trạng thái FAIL của test và required check chặn merge.
-- [ ] Sau khi sửa kiến trúc, structural test và các behavioral tests bắt buộc PASS.
+- [ ] Can identify **command**, **phase/task**, **test class**, and **first cause** from logs.
+- [ ] Distinguish compile/testCompile failures from architectural violations in JUnit.
+- [ ] Read executed, failed, error, and skipped test counts from reports rather than just reading `BUILD SUCCESS`.
+- [ ] Confirm `ModuleArchitectureTest` is discovered and `ApplicationModules` covers protected modules.
+- [ ] Reproduce a case where compile PASSES yet architectural verification FAILS.
+- [ ] Distinguish `@ApplicationModuleTest`, event, and database/integration errors from static violations.
+- [ ] CI preserves test FAIL status and the required check blocks merging.
+- [ ] After fixing architecture, the structural test and mandatory behavioral tests PASS.
 
-## 14. Câu hỏi tự đánh giá
+## 14. Self-Assessment Questions
 
-1. Vì sao `BUILD FAILURE` cuối log không đủ để biết lỗi do Spring Modulith?
-2. Trong Maven, `Tests run: 1, Failures: 0, Errors: 1` cho biết điều gì và cần đọc thêm dữ liệu nào?
-3. Trong Gradle, `> Task :test UP-TO-DATE` khác `> Task :test NO-SOURCE` ra sao?
-4. Tại sao `ModuleArchitectureTest` PASS vẫn có thể không chứng minh `orders` và `inventory` đều được quét đúng?
-5. Khi `@ApplicationModuleTest` FAIL do bean không khởi tạo được, có thể kết luận `allowedDependencies` bị vi phạm không?
-6. Vì sao chạy `mvn verify` không mặc nhiên bảo đảm Maven Failsafe đã thực thi integration tests?
-7. Khi cần mở rộng log, khác biệt trong mục đích dùng `mvn -e`, `mvn -X`, `gradle --stacktrace` và `gradle --info` là gì?
-8. Một pull request có log đẹp nhưng CI bỏ qua exit code FAIL có đáp ứng yêu cầu quality gate không?
-9. Bạn sẽ viết tóm tắt chẩn đoán thế nào để người sửa biết module nguồn, module đích, rule sai và cách tái hiện?
+1. Why is `BUILD FAILURE` at the end of a log insufficient to know the failure came from Spring Modulith?
+2. In Maven, what does `Tests run: 1, Failures: 0, Errors: 1` tell you, and what additional data do you need to read?
+3. In Gradle, how does `> Task :test UP-TO-DATE` differ from `> Task :test NO-SOURCE`?
+4. Why might a passing `ModuleArchitectureTest` still fail to prove that both `orders` and `inventory` were scanned properly?
+5. When `@ApplicationModuleTest` FAILS because a bean fails to initialize, can you conclude that `allowedDependencies` was violated?
+6. Why does running `mvn verify` not automatically guarantee that Maven Failsafe executed integration tests?
+7. When expanding log output, what is the difference in purpose among `mvn -e`, `mvn -X`, `gradle --stacktrace`, and `gradle --info`?
+8. Does a pull request with clean-looking logs meet quality gate requirements if CI ignores a FAIL exit code?
+9. How would you write a diagnostic summary so the fixer knows the source module, target module, broken rule, and reproduction command?
 
-**Ghi nhớ:** Đọc output build đúng cách là tìm **bước đầu tiên thất bại, test được chạy, nguyên nhân gốc và bằng chứng trong report**. Với Spring Modulith, cần phân biệt `ApplicationModules.verify()` báo dependency sai với lỗi compile, `@ApplicationModuleTest` và integration test. Log chỉ có giá trị bảo vệ kiến trúc khi bài test thực sự chạy, thất bại được truyền đến CI và required check phản ánh đúng kết quả.
+**Takeaway:** Reading build output properly means finding **the first failing step, executed tests, root cause, and report evidence**. With Spring Modulith, distinguish `ApplicationModules.verify()` dependency errors from compile errors, `@ApplicationModuleTest` failures, and integration failures. Logs only safeguard architecture when the test actually runs, failures propagate to CI, and required checks reflect true results.

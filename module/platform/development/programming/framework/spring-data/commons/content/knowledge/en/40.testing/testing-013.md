@@ -1,106 +1,106 @@
-# Kiểm thử tham số web, JSON phân trang và giới hạn đầu vào
+# Testing Web Parameters, Paginated JSON, and Input Limits
 
-## Mục tiêu và phạm vi
+## Goals and Scope
 
-Một repository trả đúng `Page` chưa chứng minh endpoint phân trang hoạt động đúng. Tham số HTTP còn phải được chuyển thành yêu cầu truy vấn, dữ liệu cần được chuyển thành JSON ổn định và các giới hạn đầu vào phải được thực thi trước khi ứng dụng truy cập store.
+A repository returning the right `Page` does not prove a paginated endpoint works properly. HTTP parameters must also be converted into query requests, data must serialize into stable JSON, and input limits must be enforced before the application hits the store.
 
-Trong Spring Data Commons, `Pageable`, `Page`, `Slice` và `Sort` giúp mô tả hợp đồng truy xuất. Chúng không tự quyết định toàn bộ chính sách của API công khai.
+In Spring Data Commons, `Pageable`, `Page`, `Slice`, and `Sort` describe retrieval contracts. They do not by themselves dictate the entire policy of a public API.
 
-Sau bài học này, bạn có thể:
+After this lesson, you can:
 
-- Kiểm tra cách endpoint nhận page, size và nhiều tiêu chí sort.
-- Phân biệt giá trị mặc định, chuẩn hóa đầu vào và từ chối đầu vào.
-- Kiểm tra JSON của trang đầu, trang cuối và trang rỗng.
-- Bảo vệ các giới hạn về kích thước trang, độ sâu phân trang và trường sắp xếp.
-- Tách kiểm thử controller, cấu hình web thực tế và repository của từng store.
+- Verify how an endpoint accepts `page`, `size`, and multiple `sort` criteria.
+- Distinguish default values, input normalization, and input rejection.
+- Verify JSON for the first page, last page, and empty pages.
+- Protect limits on page size, pagination depth, and allowed sort fields.
+- Separate controller tests, real web configuration tests, and store-specific repository tests.
 
-Ví dụ dùng Spring MVC, MockMvc, JUnit Jupiter, Mockito và Jackson. Với WebFlux, cần dùng cơ chế kiểm thử web tương ứng và không áp đặt giả định thực thi đồng bộ của ví dụ.
+The examples use Spring MVC, MockMvc, JUnit Jupiter, Mockito, and Jackson. With WebFlux, use the corresponding web test mechanism and do not impose the example's synchronous execution assumptions.
 
-## 1. Ba hợp đồng cần kiểm tra riêng
+## 1. Three Contracts to Test Separately
 
 ```text
 HTTP query
     |
     v
-Chuyển đổi và kiểm tra đầu vào
+Input parsing and validation
     |
     v
 Pageable / Sort
     |
     v
-Service và repository của store
+Service and store repository
     |
     v
 Page / Slice
     |
     v
-DTO JSON công khai
+Public JSON DTO
 ```
 
-Ba hợp đồng chính là:
+The three primary contracts are:
 
-| Hợp đồng | Câu hỏi cần trả lời |
+| Contract | Questions to answer |
 |---|---|
-| Đầu vào web | Thiếu tham số thì dùng gì? Giá trị sai bị từ chối hay chuẩn hóa? |
-| Gọi tầng dữ liệu | Service nhận đúng page index, size và thứ tự sort không? |
-| Đầu ra JSON | Nội dung, metadata, tên trường và trạng thái lỗi có đúng hợp đồng công khai không? |
+| Web input | What is used when parameters are missing? Are invalid values rejected or normalized? |
+| Data-layer invocation | Does the service receive the right page index, size, and sort order? |
+| JSON output | Do content, metadata, field names, and error status match the public contract? |
 
-Mock repository hoặc service có thể giúp kiểm tra controller, nhưng không xác minh database thực hiện đúng truy vấn. Ngược lại, integration test repository không kiểm tra tên query parameter hoặc JSON HTTP.
+Mocking the repository or service helps verify the controller, but does not verify that the database executes the right query. Conversely, repository integration tests do not verify HTTP query parameter names or JSON output.
 
-## 2. Viết rõ chính sách trước khi viết assertion
+## 2. State the Policy Clearly Before Writing Assertions
 
-Ví dụ dưới đây chọn hợp đồng ứng dụng như sau:
+The example below chooses the following application contract:
 
-| Đầu vào | Chính sách |
+| Input | Policy |
 |---|---|
-| `page` | Bắt đầu từ 0; mặc định 0; hợp lệ từ 0 đến 1000 |
-| `size` | Mặc định 20; hợp lệ từ 1 đến 100 |
-| `sort` | Có thể lặp tối đa 3 lần; mỗi giá trị có dạng `property,direction` |
-| Property được phép | `id`, `name`, `price` |
-| Direction | Chỉ nhận chính xác `asc` hoặc `desc` |
-| Không có sort | Dùng `id ASC` |
-| Sort chưa có id | Thêm `id ASC` làm khóa phụ |
-| Lặp page hoặc size | HTTP 400 |
-| Lặp một property sort | HTTP 400 |
-| Tham số không được hỗ trợ | HTTP 400 |
-| Giá trị số rỗng, âm, thập phân hoặc tràn miền số | HTTP 400 |
+| `page` | 0-based; default 0; valid from 0 to 1000 |
+| `size` | Default 20; valid from 1 to 100 |
+| `sort` | Repeatable up to 3 times; each value formatted as `property,direction` |
+| Allowed properties | `id`, `name`, `price` |
+| Direction | Accepts only exact `asc` or `desc` |
+| Missing sort | Uses `id ASC` |
+| Sort missing `id` | Appends `id ASC` as a tie-breaker |
+| Repeated `page` or `size` | HTTP 400 |
+| Repeated sort property | HTTP 400 |
+| Unsupported parameter | HTTP 400 |
+| Empty, negative, decimal, or overflowing numeric values | HTTP 400 |
 
-Đây là quyết định của API minh họa, không phải toàn bộ hành vi mặc định của Spring Data.
+These are decisions of the illustrative API, not the sum of Spring Data's default behaviors.
 
-Ví dụ request hợp lệ:
+Example valid request:
 
 ```text
 GET /products?page=0&size=2&sort=price,desc&sort=id,asc
 ```
 
-Sort công khai cũng được giới hạn để tránh cho client chọn tùy ý đường dẫn property nội bộ, liên kết phức tạp hoặc trường không được hỗ trợ.
+Public sorting is also restricted to prevent clients from arbitrarily choosing internal property paths, expensive joins, or unsupported fields.
 
-Nếu API chọn page bắt đầu từ 1, hãy ghi rõ việc chuyển đổi sang page index nội bộ bắt đầu từ 0. Không để client phải suy đoán từ kết quả.
+If an API chooses 1-based page numbers, explicitly document and test the conversion to 0-based internal page indexes. Never leave clients guessing from the output.
 
-## 3. Resolver Pageable không thay thế chính sách validation
+## 3. `Pageable` Resolvers Do Not Replace a Validation Policy
 
-Spring Data có tích hợp web để chuyển tham số request thành `Pageable` và `Sort`. Dự án có thể cấu hình tên tham số, giá trị mặc định, cách đánh số và kích thước tối đa.
+Spring Data provides web integration to resolve request parameters into `Pageable` and `Sort`. Projects can configure parameter names, default values, 1-based indexing, and maximum sizes.
 
-Tuy nhiên, cần phân biệt:
+However, distinguish carefully between:
 
-- Một giá trị không có mặt.
-- Một giá trị sai định dạng.
-- Một giá trị vượt giới hạn.
-- Một giá trị bị thay bằng fallback.
-- Một giá trị bị giảm xuống mức tối đa.
-- Một giá trị khiến request bị từ chối.
+- An absent value.
+- A malformed value.
+- An out-of-bounds value.
+- A value replaced by a fallback.
+- A value clamped to a maximum.
+- A value causing the request to be rejected.
 
-Tùy resolver và cấu hình, một số đầu vào có thể được chuẩn hóa thay vì trả lỗi. Vì vậy, test không nên mặc định rằng mọi `size` vượt mức đều tự tạo HTTP 400.
+Depending on the resolver and configuration, some inputs may be normalized rather than throwing errors. Therefore, tests should not assume every oversized `size` automatically produces HTTP 400.
 
-`@PageableDefault` cung cấp thông tin mặc định; nó không tự biểu diễn đầy đủ mọi quy tắc validation của API. Tương tự, không mặc định đặt constraint lên `Pageable` sẽ khiến framework kiểm tra mọi thuộc tính bên trong theo chính sách mong muốn.
+`@PageableDefault` provides default metadata; it does not automatically express all API validation rules. Likewise, do not assume placing a constraint directly on `Pageable` makes the framework validate every internal property according to your desired policy.
 
-Ví dụ trong bài dùng một parser tường minh để minh họa chính sách từ chối đầu vào. Nếu dự án dùng resolver tùy biến hoặc cơ chế validation khác, hãy kiểm tra đúng đường xử lý đó trong context thật.
+The example in this lesson uses an explicit parser to illustrate an input-rejection policy. If your project uses a custom resolver or another validation mechanism, test that exact processing path in a real context.
 
-Không thêm parser thứ hai chỉ để mô phỏng một hợp đồng khác với endpoint đang chạy.
+Do not add a second parser merely to simulate a contract different from the running endpoint.
 
-## 4. Parser chuyển query thành Pageable
+## 4. Parser Converting Query Parameters into `Pageable`
 
-Parser sau chỉ phụ trách các query parameter của endpoint minh họa. Nếu endpoint còn có bộ lọc, cần mở rộng hợp đồng cho các bộ lọc đó một cách rõ ràng.
+The following parser handles only the query parameters of the illustrative endpoint. If the endpoint also accepts filters, extend the contract explicitly for those filters.
 
 ```java
 import java.util.ArrayList;
@@ -235,7 +235,7 @@ public class PagingQueryParser {
 }
 ```
 
-Lớp exception dùng trong các đoạn mã:
+Exception class used in the snippets:
 
 ```java
 public class PagingInputException extends RuntimeException {
@@ -255,19 +255,19 @@ public class PagingInputException extends RuntimeException {
 }
 ```
 
-Parser không dùng `getFirst` để âm thầm bỏ qua các giá trị page hoặc size bị lặp. Nó cũng bắt lỗi tràn số trước khi tạo `PageRequest`.
+The parser does not call `getFirst` to silently discard repeated `page` or `size` values. It also catches integer overflow before constructing `PageRequest`.
 
-Với page tối đa 1000 và size tối đa 100, offset được giới hạn ở 100000. Đây là giới hạn minh họa; ngưỡng thực tế cần dựa trên hợp đồng và khả năng vận hành của endpoint.
+With maximum `page` 1000 and maximum `size` 100, offset is capped at 100000. This is an illustrative limit; real thresholds should reflect the endpoint's contract and operational capacity.
 
-Nếu tên trường công khai khác property của entity, hãy ánh xạ qua danh sách cho phép. Không chuyển trực tiếp mọi chuỗi client gửi vào property path của repository.
+If public field names differ from entity properties, map through an explicit allowlist. Never pass arbitrary client strings directly into repository property paths.
 
-## 5. Dùng DTO để kiểm soát JSON phân trang
+## 5. Use DTOs to Control Paginated JSON
 
-Không nên coi mọi chi tiết serialization của một implementation `Page` là hợp đồng JSON ổn định của ứng dụng.
+Do not treat every serialization detail of a `Page` implementation as a stable application JSON contract.
 
-Một lựa chọn là dùng DTO riêng. Các dự án dùng mô hình phân trang do framework hỗ trợ cũng cần cấu hình và kiểm thử đúng mô hình đã chọn.
+One option is using dedicated DTOs. Projects using framework-supported paging representations also need to configure and test their chosen representation explicitly.
 
-Ví dụ các kiểu DTO:
+Example DTO types:
 
 ```java
 import java.math.BigDecimal;
@@ -325,20 +325,20 @@ public record PageResponse<T>(
 }
 ```
 
-DTO giữ riêng:
+The DTO preserves distinct fields:
 
-- `size`: kích thước trang theo hợp đồng phân trang.
-- `content.size()`: số phần tử thực có trên trang.
-- `totalElements`: tổng số phần tử khớp điều kiện.
-- `totalPages`: tổng số trang tương ứng.
+- `size`: the page size per the pagination contract.
+- `content.size()`: the actual number of items on the page.
+- `totalElements`: total matching elements.
+- `totalPages`: corresponding total page count.
 
-Trang cuối có thể có một phần tử trong khi size vẫn bằng 2. Trang vượt phạm vi có content rỗng nhưng totalElements vẫn lớn hơn 0.
+The last page may contain one item while `size` remains 2. An out-of-range page has empty `content` while `totalElements` remains greater than 0.
 
-Nếu tầng dữ liệu trả `Slice`, không tự thêm tổng số phần tử giả vào DTO. Hãy dùng hợp đồng đầu ra phù hợp với thông tin mà Slice cung cấp.
+If the data layer returns `Slice`, do not invent a fake total element count in the DTO. Use an output contract matching the information `Slice` actually provides.
 
-## 6. Controller và JSON lỗi
+## 6. Controller and Error JSON
 
-Service contract cho ví dụ:
+Service contract for the example:
 
 ```java
 import org.springframework.data.domain.Page;
@@ -381,7 +381,7 @@ public class ProductController {
 }
 ```
 
-Error DTO và handler:
+Error DTO and handler:
 
 ```java
 public record PagingError(
@@ -412,13 +412,13 @@ public class PagingErrorHandler {
 }
 ```
 
-Handler chỉ chuyển lỗi đầu vào được định nghĩa thành HTTP 400. Không bắt mọi exception rồi trả 400, vì lỗi truy cập store hoặc lỗi lập trình không phải lỗi cú pháp tham số của client.
+The handler only translates the defined input exception into HTTP 400. Do not catch all exceptions and return 400, because store access failures or programming bugs are not client parameter syntax errors.
 
-Các thông báo trong ví dụ không chứa query database, stack trace hoặc tên lớp persistence nội bộ.
+Messages in the example do not expose database queries, stack traces, or internal persistence class names.
 
-## 7. Khung kiểm thử HTTP bằng MockMvc
+## 7. HTTP Test Harness Using MockMvc
 
-Khung sau dựng controller theo kiểu standalone để kiểm tra request mapping, parser, handler và JSON. Nó không tự tải toàn bộ cấu hình Spring Boot, security filter hoặc resolver tùy biến của ứng dụng.
+The following harness sets up the controller in standalone mode to test request mapping, parser, handler, and JSON. It does not automatically load full Spring Boot configuration, security filters, or custom application resolvers.
 
 ```java
 import java.math.BigDecimal;
@@ -536,13 +536,13 @@ class ProductControllerPagingTest {
 }
 ```
 
-Kiểm thử này xác nhận controller truyền đúng Sort xuống service. Nó không chứng minh database đã thực hiện sort đúng, vì dữ liệu của service là mock.
+This test confirms the controller passes the right `Sort` down to the service. It does not prove the database sorted properly, because the service data is mocked.
 
-Các test ở phần sau được thêm vào cùng lớp này.
+The tests in the following sections belong to this same class.
 
-## 8. Kiểm thử giá trị mặc định và khóa sắp xếp phụ
+## 8. Testing Defaults and Tie-Breaker Sort Keys
 
-Khi không có query parameter:
+When no query parameters are present:
 
 ```java
 @Test
@@ -572,19 +572,19 @@ void missingParametersUseThePublishedDefaults()
 }
 ```
 
-Khi client chỉ gửi `sort=price,desc`, cần thêm một test xác nhận Sort cuối cùng là:
+When the client sends only `sort=price,desc`, add a test confirming the final `Sort` is:
 
 ```text
 price DESC, id ASC
 ```
 
-Khi client đã gửi `sort=id,desc`, parser phải giữ `id DESC`, không thêm `id ASC` lần nữa.
+When the client already sends `sort=id,desc`, the parser must keep `id DESC` without appending `id ASC` a second time.
 
-Khóa phụ giúp thứ tự được xác định khi giá bằng nhau. Nó không tự tạo snapshot ổn định nếu dữ liệu được thêm hoặc xóa giữa những request phân trang.
+The tie-breaker key ensures deterministic ordering when prices tie. It does not automatically create a stable snapshot if rows are inserted or deleted between paginated requests.
 
-## 9. Kiểm thử JSON của trang cuối và hai dạng rỗng
+## 9. Testing JSON of the Last Page and Both Empty Forms
 
-### 9.1. Trang cuối không đủ kích thước
+### 9.1. Partially Filled Final Page
 
 ```java
 @Test
@@ -609,7 +609,7 @@ void finalPageKeepsRequestedSize()
 }
 ```
 
-### 9.2. Không có dữ liệu khớp
+### 9.2. No Matching Data
 
 ```java
 @Test
@@ -630,7 +630,7 @@ void noMatchesProduceAnEmptyArrayAndZeroTotal()
 }
 ```
 
-### 9.3. Trang vượt phạm vi
+### 9.3. Out-of-Range Page
 
 ```java
 @Test
@@ -652,32 +652,32 @@ void pageBeyondTheEndPreservesTheNonzeroTotal()
 }
 ```
 
-Ví dụ chọn trả HTTP 200 với một trang rỗng hợp lệ. Nếu API có chính sách khác, hãy kiểm thử chính sách được công bố.
+The example chooses to return HTTP 200 with a valid empty page. If your API has a different policy, test the published policy.
 
-Không chuyển mọi content rỗng thành HTTP 404. Truy vấn danh sách không có phần tử khác với truy xuất một tài nguyên đơn lẻ không tồn tại.
+Do not turn all empty content into HTTP 404. Querying a list with zero matching items differs from retrieving a single nonexistent resource.
 
-JSON cũng nên giữ `content: []`, thay vì lúc trả array rỗng, lúc trả null hoặc bỏ hẳn trường.
+JSON should also consistently keep `content: []` rather than sometimes returning an empty array, sometimes returning `null`, or omitting the field altogether.
 
-## 10. Kiểm thử biên số và lỗi định dạng
+## 10. Testing Numeric Bounds and Format Errors
 
-Các trường hợp cần có:
+Cases to include:
 
-| Tham số | Hợp lệ ở biên | Không hợp lệ |
+| Parameter | Valid at boundaries | Invalid |
 |---|---|---|
-| page | 0, 1000 | -1, 1001, 1.5, rỗng, chuỗi không phải số |
-| size | 1, 100 | 0, -1, 101, 2.5, rỗng |
-| Cả hai | Chuỗi số nguyên nằm trong miền cho phép | Chuỗi số vượt miền integer |
+| `page` | `0`, `1000` | `-1`, `1001`, `1.5`, empty, non-numeric string |
+| `size` | `1`, `100` | `0`, `-1`, `101`, `2.5`, empty |
+| Both | Integer strings within allowed range | Numeric strings overflowing integer range |
 
-Có thể dùng parameterized test cho các giá trị có cùng expected behavior.
+You can use parameterized tests for values sharing the same expected behavior.
 
-Bổ sung import:
+Additional imports:
 
 ```java
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 ```
 
-Ví dụ:
+Example:
 
 ```java
 @ParameterizedTest
@@ -716,23 +716,23 @@ void invalidSizeIsRejectedBeforeCallingTheCatalog(
 }
 ```
 
-Cần có các test chấp nhận đúng giá trị lớn nhất và nhỏ nhất, không chỉ các test từ chối. Nếu implementation vô tình từ chối cả size bằng 100, nhóm test invalid vẫn có thể pass.
+Include tests that accept the exact minimum and maximum valid values, not only rejection tests. If the implementation accidentally rejects `size = 100` too, the invalid-input suite would still pass.
 
-`verifyNoInteractions(catalog)` xác nhận đầu vào sai bị chặn trước tầng truy vấn. Chỉ kiểm tra HTTP 400 không phát hiện trường hợp ứng dụng đã query store rồi mới trả lỗi.
+`verifyNoInteractions(catalog)` confirms invalid input is blocked before the data layer. Checking only HTTP 400 misses cases where the application queried the store before returning an error.
 
-## 11. Kiểm thử tham số lặp và nhiều tiêu chí sort
+## 11. Testing Repeated Parameters and Multiple Sort Criteria
 
-Scalar và collection có quy tắc khác nhau:
+Scalar and collection parameters follow different rules:
 
 ```text
 page=0&page=1
-    -> lỗi theo hợp đồng minh họa
+    -> error per the illustrative contract
 
 sort=price,desc&sort=id,asc
-    -> hai tiêu chí sort hợp lệ
+    -> two valid sort criteria
 ```
 
-Ví dụ scalar bị lặp:
+Example of a repeated scalar parameter:
 
 ```java
 @Test
@@ -748,68 +748,68 @@ void repeatedPageIsRejected()
 }
 ```
 
-Các test sort cần bao gồm:
+Sort tests should cover:
 
-| Input | Kết quả mong đợi |
+| Input | Expected result |
 |---|---|
-| `price,desc` | price DESC rồi id ASC |
-| `name,asc` và `price,desc` | Giữ thứ tự hai tiêu chí rồi thêm id ASC |
-| `id,desc` | Chỉ có id DESC |
-| `price,asc` và `price,desc` | HTTP 400 vì lặp property |
-| Bốn giá trị sort | HTTP 400 vì vượt số tiêu chí |
-| `price` | HTTP 400 vì thiếu direction |
-| `price,` | HTTP 400 vì direction rỗng |
-| `price,asc,extra` | HTTP 400 vì sai cấu trúc |
+| `price,desc` | `price DESC` then `id ASC` |
+| `name,asc` and `price,desc` | Preserves order of both criteria then appends `id ASC` |
+| `id,desc` | Only `id DESC` |
+| `price,asc` and `price,desc` | HTTP 400 due to duplicate property |
+| Four sort values | HTTP 400 due to exceeding criteria limit |
+| `price` | HTTP 400 due to missing direction |
+| `price,` | HTTP 400 due to empty direction |
+| `price,asc,extra` | HTTP 400 due to invalid structure |
 | `price,sideways` | HTTP 400 |
-| `customer.password,asc` | HTTP 400 vì property không được cho phép |
+| `customer.password,asc` | HTTP 400 due to disallowed property |
 
-Với chính sách cú pháp chặt của ví dụ, `price, ASC` cũng không hợp lệ. Nếu ứng dụng muốn trim hoặc chấp nhận không phân biệt hoa thường, cần đổi hợp đồng và test tương ứng.
+Under the example's strict syntax policy, `price, ASC` is also invalid. If the application intends to trim or accept case-insensitive directions, update the contract and tests accordingly.
 
-Trong các test dùng `.param(...)`, bạn đang đưa giá trị đã được biểu diễn như request parameter vào MockMvc. Cần có kiểm thử ở đường HTTP phù hợp nếu muốn xác nhận riêng URL encoding, ký tự đặc biệt hoặc proxy có làm thay đổi query hay không.
+In tests using `.param(...)`, you supply already-parsed request parameter values to MockMvc. Add tests on the real HTTP path when you want to verify URL encoding, special characters, or whether a proxy alters the query string.
 
-## 12. Giới hạn đầu vào không chỉ là page size
+## 12. Input Limits Are More Than Just Page Size
 
-Một size nhỏ vẫn có thể tạo truy vấn đắt nếu page quá sâu hoặc sort yêu cầu thao tác phức tạp.
+Even a small page size can produce an expensive query if the page is too deep or sorting requires heavy work.
 
-Các giới hạn cần xem xét theo endpoint:
+Limits to review per endpoint:
 
-- Size tối đa.
-- Page hoặc offset tối đa.
-- Số tiêu chí sort.
-- Danh sách property và hướng sort được hỗ trợ.
-- Độ dài chuỗi lọc.
-- Số ID trong một bộ lọc tập hợp.
-- Khoảng thời gian được phép truy vấn.
-- Quyền sử dụng chức năng xuất toàn bộ dữ liệu.
+- Maximum page size.
+- Maximum page number or offset.
+- Maximum number of sort criteria.
+- Allowlist of supported sort properties and directions.
+- Maximum filter string length.
+- Maximum number of IDs in a set filter.
+- Allowed query date/time range.
+- Permission to use full-data export endpoints.
 
-Ví dụ không hỗ trợ `limit`, `unpaged` hoặc `all` như query parameter. Những tham số đó bị từ chối theo quy tắc tham số không được hỗ trợ; client không thể tự bật truy vấn không giới hạn.
+The example does not support `limit`, `unpaged`, or `all` as query parameters. Those parameters are rejected under the unsupported-parameter rule; clients cannot turn on unbounded queries on their own.
 
-Nếu sản phẩm có endpoint export, hãy định nghĩa và kiểm thử hợp đồng tài nguyên riêng của export. Không mặc định dùng `size` cực lớn là cách thay thế an toàn.
+If a product offers an export endpoint, define and test the export's own resource contract. Never treat allowing an enormous `size` as a safe substitute.
 
-Giới hạn size cũng không thay thế authorization hoặc giới hạn tần suất request. Đây là những trách nhiệm khác nhau và cần kiểm tra ở vị trí thực thi thật.
+Size limits also do not replace authorization or rate limiting. Those are distinct responsibilities and must be tested where they are actually enforced.
 
-## 13. Kiểm thử hợp đồng JSON thay vì chụp lại mọi chi tiết
+## 13. Test the JSON Contract Instead of Snapshotting Every Detail
 
-Một test JSON nên ưu tiên:
+A JSON test should prioritize:
 
-- Tên và kiểu các trường đã công bố.
-- Array content và thứ tự phần tử.
-- Metadata cần thiết cho điều hướng.
-- Cách biểu diễn trường optional hoặc null nếu hợp đồng có.
-- Không xuất hiện các trường nội bộ hoặc dữ liệu không được phép.
-- Content type và HTTP status phù hợp.
+- Published field names and types.
+- The `content` array and item ordering.
+- Metadata needed for navigation.
+- How optional or null fields are represented when part of the contract.
+- Absence of internal fields or unauthorized data.
+- Appropriate content type and HTTP status.
 
-Không cần assertion về thứ tự các key trong một JSON object nếu API không cam kết điều đó. Ngược lại, thứ tự phần tử trong content và thứ tự các tiêu chí sort có ý nghĩa nên phải kiểm tra.
+Do not assert the order of keys inside a JSON object if the API makes no guarantee about key order. Conversely, element order inside `content` and sort criteria order are meaningful and must be verified.
 
-Nếu dùng snapshot test, cần chọn phạm vi snapshot theo hợp đồng công khai. Một snapshot toàn bộ entity có thể vô tình biến trường persistence hoặc quan hệ lazy thành một phần của API.
+If using snapshot tests, scope snapshots to the public contract. Snapshotting an entire entity can accidentally turn persistence fields or lazy relationships into part of the API.
 
-Với dữ liệu số, cần kiểm tra theo ý nghĩa của trường. Ví dụ một ID được định nghĩa là chuỗi nên giữ kiểu chuỗi; totalElements không nên bị chuyển thành một chuỗi chỉ vì dễ format.
+For numeric data, verify field semantics. For example, an ID defined as a string should stay a string; `totalElements` should not turn into a string just for display convenience.
 
-Có thể thêm dữ liệu sentinel để phát hiện rò rỉ trường nội bộ. Chỉ tạo và trả `ProductRow` giúp giới hạn đầu ra, nhưng kiểm thử vẫn cần xác nhận đường mapping thực tế của ứng dụng.
+You can include sentinel data to catch internal field leaks. Creating and returning `ProductRow` helps constrain output, yet tests must still verify the application's actual mapping path.
 
-## 14. JSON lỗi cũng là một hợp đồng
+## 14. Error JSON Is Also a Contract
 
-Ví dụ lỗi đầu vào:
+Example input error:
 
 ```json
 {
@@ -819,99 +819,99 @@ Ví dụ lỗi đầu vào:
 }
 ```
 
-Trong test, thường ưu tiên code, field và status. Nếu message được dịch hoặc điều chỉnh câu chữ, chỉ cố định nguyên văn khi sản phẩm xem nó là một phần hợp đồng bắt buộc.
+In tests, prefer asserting `code`, `field`, and status. If `message` is localized or reworded over time, only pin exact message text when the product treats it as a mandatory contract.
 
-Cần kiểm tra rằng response lỗi không chứa:
+Verify error responses never leak:
 
-- Stack trace.
-- Câu query.
-- Tên bảng hoặc thông tin kết nối.
-- Giá trị bí mật từ request.
-- Toàn bộ object exception.
+- Stack traces.
+- Query text.
+- Table names or connection details.
+- Secret values from the request.
+- Serialized exception objects.
 
-Không chuyển lỗi database thành lỗi đầu vào chỉ để giữ mọi response ở HTTP 400. Điều đó làm client hiểu sai khả năng retry và che mất lỗi hệ thống.
+Never convert database errors into input errors just to keep every response at HTTP 400. That misleads clients about retryability and hides system failures.
 
-Nếu API dùng một chuẩn error body khác, hãy thống nhất handler và test theo chuẩn đó thay vì duy trì nhiều kiểu lỗi ngẫu nhiên cho cùng nhóm endpoint.
+If the API uses a different error-body standard, unify handlers and tests around that standard rather than maintaining inconsistent error formats across the same endpoint group.
 
-## 15. Standalone test chưa xác minh cấu hình web của ứng dụng
+## 15. Standalone Tests Do Not Verify the Application's Real Web Configuration
 
-Các ví dụ MockMvc standalone trong bài kiểm tra controller cùng những thành phần được đăng ký trực tiếp.
+The standalone MockMvc examples in this lesson test the controller together with components registered directly.
 
-Một nhóm kiểm thử với context thực tế cần xác nhận thêm:
+An additional test group using a real context needs to confirm:
 
-- Parser hoặc argument resolver đúng đã được đăng ký.
-- Cấu hình mặc định và maximum size đúng được tải từ profile.
-- ObjectMapper và naming strategy đúng được sử dụng.
-- Global exception handler thực sự có hiệu lực.
-- Security filter, tenant context và các interceptor được áp dụng.
-- Cấu hình page bắt đầu từ 0 hay 1 đúng với hợp đồng.
-- Nếu có nhiều tham số Pageable, qualifier và tên tham số không bị nhầm.
+- The right parser or argument resolver is registered.
+- The right defaults and maximum sizes are loaded from the active profile.
+- The right `ObjectMapper` and naming strategy are used.
+- Global exception handlers actually take effect.
+- Security filters, tenant context, and interceptors run.
+- 0-based vs. 1-based page configuration matches the contract.
+- When multiple `Pageable` parameters exist, qualifiers and parameter names do not collide.
 
-Nếu dùng trực tiếp `Pageable` trong controller, test context phải đi qua resolver đang phục vụ endpoint. Tự tạo PageRequest rồi gọi method Java không kiểm tra được bước phân giải tham số HTTP.
+If using `Pageable` directly in a controller, context tests must go through the resolver serving that endpoint. Constructing a `PageRequest` manually and calling the Java method skips HTTP parameter resolution.
 
-Cũng không tự đăng ký một resolver khác trong test chỉ để làm test pass, trong khi cấu hình production chưa có thay đổi tương ứng.
+Nor should you register a different resolver inside tests just to make tests pass while production configuration lacks the matching change.
 
-Với endpoint yêu cầu đăng nhập, cần thiết lập danh tính kiểm thử phù hợp. HTTP 401 hoặc 403 do security chặn trước controller không chứng minh parser xử lý page hoặc size đúng.
+For endpoints requiring authentication, set up an appropriate test identity. HTTP 401 or 403 blocked by security before reaching the controller does not prove the parser handles `page` or `size` properly.
 
-## 16. Kết nối kiểm thử web với kiểm thử repository
+## 16. Connect Web Tests with Repository Tests
 
-Bộ kiểm thử có thể chia thành các nhóm bổ sung cho nhau:
+The test suite can be divided into complementary groups:
 
-| Nhóm | Xác minh |
+| Group | Verifies |
 |---|---|
-| Parser unit test | Chuyển đổi, biên số, tham số lặp, danh sách sort cho phép |
-| Controller test | HTTP status, gọi service đúng và JSON |
-| Test context web | Cấu hình resolver, mapper, handler và filter thực |
-| Repository integration test | Store thực thi điều kiện lọc, sort, offset và limit |
-| Luồng tích hợp chọn lọc | Một request thật đi qua các lớp quan trọng tới backend kiểm thử |
+| Parser unit tests | Parsing, numeric bounds, repeated parameters, allowed sort list |
+| Controller tests | HTTP status, accurate service invocation, and JSON |
+| Web context tests | Real resolver, mapper, handler, and filter configuration |
+| Repository integration tests | Store executes filter conditions, sorting, offsets, and limits |
+| Selective end-to-end flows | A real request flows through the key layers to the test backend |
 
-Một controller test có mock không nên được mô tả là đã kiểm tra query của store.
+A controller test using mocks must not be described as having tested store queries.
 
-Ví dụ test HTTP xác nhận Sort là `price DESC, id ASC`. Repository integration test cần fixture có hai sản phẩm trùng giá để xác nhận store áp dụng khóa phụ đúng.
+For example, the HTTP test verifies `Sort` is `price DESC, id ASC`. The repository integration test needs a fixture with two products sharing the same price to confirm the store applies the tie-breaker properly.
 
-Tương tự, controller test giữ totalElements bằng 5 từ Page mock. Repository test xác nhận total đó được tính đúng trên dữ liệu thật, đặc biệt khi query có join hoặc count query tùy biến.
+Similarly, the controller test preserves `totalElements = 5` from a mocked `Page`. The repository test confirms that total is computed accurately on real data, especially when queries involve joins or custom count queries.
 
-Không cần lặp mọi tổ hợp đầu vào trên mọi tầng. Đặt từng assertion ở tầng có thể phát hiện đúng loại lỗi, rồi có một số luồng tích hợp để kiểm tra các lớp nối với nhau.
+You do not need to repeat every input combination at every layer. Place each assertion at the layer capable of catching that defect class, and maintain a few integrated flows to verify the layers connect properly.
 
-## 17. Các lỗi dễ làm test pass nhưng endpoint vẫn sai
+## 17. Mistakes That Let Tests Pass While Endpoints Stay Broken
 
-| Cách kiểm tra | Khoảng trống còn lại |
+| Testing practice | Remaining gap |
 |---|---|
-| Gọi trực tiếp controller bằng Java | Không kiểm tra binding HTTP |
-| Chỉ kiểm tra HTTP 200 | JSON hoặc Pageable có thể sai |
-| Chỉ kiểm tra content length | Có thể sai thứ tự, sai page hoặc sai total |
-| Chỉ có test từ chối giá trị lớn | Có thể đang từ chối cả giá trị hợp lệ ở biên |
-| Dùng mock trả đúng list đã sort | Chưa xác minh backend thực thi sort |
-| Tạo JSON expected từ chính object response | Có thể lặp lại cùng một lỗi mapping |
-| Luôn đặt default Pageable thủ công trong test | Bỏ qua cấu hình resolver |
-| Chỉ kiểm tra 400, không kiểm tra service | Truy vấn có thể đã chạy với đầu vào nguy hiểm |
-| Dùng cùng expected total cho mọi trang rỗng | Không phân biệt không có dữ liệu và vượt phạm vi |
-| Chấp nhận mọi tên property từ client | Có thể lộ cấu trúc nội bộ hoặc tạo truy vấn không được hỗ trợ |
+| Calling the controller directly in Java | Does not test HTTP binding |
+| Checking only HTTP 200 | JSON or `Pageable` can be wrong |
+| Checking only content length | Order, page number, or total can be wrong |
+| Having only oversized-value rejection tests | Valid boundary values might also be rejected |
+| Using a mock returning an already-sorted list | Does not verify backend executes sorting |
+| Generating expected JSON from the response object itself | Can repeat the exact same mapping bug |
+| Manually supplying a default `Pageable` in tests | Skips resolver configuration |
+| Checking only 400 without verifying the service | Query may already have run with dangerous input |
+| Using the same expected total for all empty pages | Fails to distinguish no data from out-of-range |
+| Accepting any property name from clients | Can expose internal structure or build unsupported queries |
 
-Expected value nên đến từ hợp đồng đã xác định, không được tự suy ra bằng đúng đoạn logic mà test đang muốn kiểm tra.
+Expected values must come from the defined contract, never computed by the same logic the test is trying to verify.
 
-## 18. Bài thực hành
+## 18. Practice Exercise
 
-Với một endpoint phân trang của ứng dụng:
+For a paginated endpoint in your application:
 
-1. Viết bảng hợp đồng cho page, size, sort và giá trị mặc định.
-2. Chọn rõ từ chối hay chuẩn hóa khi size vượt giới hạn.
-3. Kiểm tra page đầu, page giữa và page cuối ở tầng HTTP.
-4. Kiểm tra JSON array rỗng khi không có kết quả.
-5. Kiểm tra trang vượt phạm vi vẫn giữ total lớn hơn 0 nếu đó là hợp đồng đã chọn.
-6. Kiểm tra số âm, số thập phân, giá trị rỗng và tràn số.
-7. Kiểm tra scalar parameter lặp và sort nhiều tiêu chí.
-8. Kiểm tra property không được cho phép.
-9. Xác nhận đầu vào sai không gọi tầng dữ liệu.
-10. Chạy một nhóm kiểm thử với cấu hình web thật của dự án.
-11. Ghép với repository integration test trên store tương ứng để xác nhận sort và phân trang được thực thi đúng.
+1. Write a contract table for `page`, `size`, `sort`, and defaults.
+2. Decide explicitly whether oversized `size` is rejected or normalized.
+3. Verify the first page, a middle page, and the last page at the HTTP layer.
+4. Verify an empty JSON array when there are no results.
+5. Verify an out-of-range page preserves total > 0 if that is your chosen contract.
+6. Test negative numbers, decimals, empty values, and integer overflow.
+7. Test repeated scalar parameters and multiple sort criteria.
+8. Test disallowed sort properties.
+9. Confirm invalid inputs never invoke the data layer.
+10. Run a test group against the project's real web configuration.
+11. Pair with repository integration tests on the corresponding store to confirm sorting and pagination execute properly.
 
-Sau mỗi test, hãy chỉ ra nó bảo vệ phần nào của hợp đồng và phần nào vẫn cần một tầng kiểm thử khác.
+After each test, identify which part of the contract it protects and which part still requires another testing layer.
 
-## 19. Những điều cần nắm vững
+## 19. Key Takeaways
 
-Một endpoint phân trang cần kiểm thử từ query parameter tới JSON công khai. Commons cung cấp abstraction dữ liệu, còn ứng dụng chịu trách nhiệm định nghĩa giới hạn đầu vào và cách biểu diễn kết quả.
+A paginated endpoint must be tested from query parameters all the way to public JSON. Commons provides data abstractions, while the application owns input limits and result representation.
 
-Kiểm thử đáng tin cậy cần phân biệt default, normalization và rejection; giữ đúng metadata của Page; từ chối sort ngoài hợp đồng; đồng thời xác minh cấu hình web thực sự được sử dụng.
+Reliable testing distinguishes defaults, normalization, and rejection; preserves `Page` metadata; rejects out-of-contract sorts; and verifies the real web configuration in use.
 
-Kết quả rỗng, trang cuối thiếu phần tử và request sai là các tình huống bình thường cần được thiết kế rõ ràng, không phải các ngoại lệ được xử lý tùy hứng.
+Empty results, partially filled last pages, and invalid requests are normal scenarios to design explicitly rather than ad-hoc edge exceptions.

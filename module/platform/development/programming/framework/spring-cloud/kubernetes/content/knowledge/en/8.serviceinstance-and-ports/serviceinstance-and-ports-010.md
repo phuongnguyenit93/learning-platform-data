@@ -1,37 +1,37 @@
-# Kiểm thử ánh xạ cổng và địa chỉ trong các manifest khác nhau
+# Testing port and address mappings across different manifests
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Trong chương **ServiceInstance và cổng** của module **SPRING_CLOUD_KUBERNETES**, bài này xây dựng một quy trình kiểm thử để trả lời câu hỏi: sau khi thay đổi manifest, ứng dụng gọi dịch vụ có nhận được đúng địa chỉ, đúng cổng và đúng giao thức hay không?
+In the **ServiceInstance and Ports** chapter of the **SPRING_CLOUD_KUBERNETES** module, this lesson builds a test workflow to answer a core question: after changing a manifest, does the calling application receive the right address, the right port, and the right protocol?
 
-Một Service tồn tại, Pod đang Running hoặc `/actuator/health` trả về 200 chưa chứng minh đường gọi nghiệp vụ hoạt động. Cần nối được chuỗi bằng chứng:
+A Service existing, a Pod being Running, or `/actuator/health` returning 200 does not prove the business call path works. You must connect the full chain of evidence:
 
 ```text
-Manifest đã được API server chấp nhận
-    -> Pod thực sự lắng nghe
-    -> Service chọn đúng backend
-    -> EndpointSlice chứa đúng địa chỉ và cổng
-    -> DiscoveryClient trả về ServiceInstance phù hợp
-    -> request từ ứng dụng gọi đến đúng backend
+Manifest accepted by the API server
+    -> Pod actually listening
+    -> Service selects the right backend
+    -> EndpointSlice contains the right addresses and port
+    -> DiscoveryClient returns matching ServiceInstance
+    -> request from caller reaches the right backend
 ```
 
-Bài thực hành tập trung vào DiscoveryClient, RBAC và trạng thái sẵn sàng của Pod; cuối bài phân biệt thêm đường gọi qua Spring Cloud LoadBalancer. ConfigMap, Secret và Configuration Watcher không phải điều kiện bắt buộc để kiểm tra ánh xạ mạng. Chỉ đưa các thành phần đó vào một ca kiểm thử riêng khi chúng thực sự tham gia thay đổi cấu hình của ứng dụng.
+This hands-on lesson focuses on DiscoveryClient, RBAC, and Pod readiness; at the end, it further distinguishes the path via Spring Cloud LoadBalancer. ConfigMap, Secret, and Configuration Watcher are not prerequisites for testing network mappings. Only introduce those components into a dedicated test case when they actually participate in changing the application's configuration.
 
-Sau bài học, bạn cần có khả năng:
+After this lesson, you should be able to:
 
-- Thiết lập dữ liệu kiểm thử mà `port` khác `targetPort`, tránh kết quả đúng do các số cổng tình cờ bằng nhau.
-- Đối chiếu từng `ServiceInstance` với đúng nhóm địa chỉ và cổng của EndpointSlice.
-- Kiểm thử Service một cổng, nhiều cổng, headless và NodePort.
-- Phân biệt lỗi khám phá dịch vụ, lỗi quyền API, lỗi mạng và lỗi ứng dụng.
-- Chờ dữ liệu hội tụ sau thay đổi, đồng thời đặt giới hạn thời gian để ca kiểm thử không treo.
+- Construct test data where `port` differs from `targetPort`, avoiding false passes caused by port numbers matching by coincidence.
+- Cross-check each `ServiceInstance` against the exact address group and port of its EndpointSlice.
+- Test single-port, multi-port, headless, and NodePort Services.
+- Distinguish service discovery errors, API permission errors, network errors, and application errors.
+- Wait for data convergence after changes while enforcing timeouts so test cases do not hang.
 
-Các manifest, đoạn Java và lệnh bên dưới là vật liệu để người học triển khai trong cụm thử nghiệm; các kết quả mẫu là kỳ vọng, không phải biên bản của một lần chạy thực tế.
+The manifests, Java snippets, and commands below are materials for learners to deploy in a test cluster; sample outputs represent expectations, not transcripts from an actual run.
 
-## 2. Hợp đồng địa chỉ–cổng phải xác định trước
+## 2. Address–port contract that must be defined upfront
 
-### 2.1. Ba lớp cổng thường bị nhầm
+### 2.1. Three commonly confused port layers
 
-Xét Service công bố cổng 80 và chuyển đến ứng dụng lắng nghe ở 8080:
+Consider a Service exposing port 80 and forwarding to an application listening on 8080:
 
 ```yaml
 ports:
@@ -41,39 +41,39 @@ ports:
     protocol: TCP
 ```
 
-| Thành phần | Ý nghĩa trong ca thử | Cặp địa chỉ–cổng cần kiểm tra |
+| Component | Meaning in Test Case | Address–Port Pair to Verify |
 | --- | --- | --- |
-| Tiến trình ứng dụng | Socket đang mở trong Pod | `PodIP:8080` |
-| `containerPort` | Khai báo cổng trong Pod; tên cổng có thể được `targetPort` tham chiếu | Không tự làm tiến trình mở socket |
-| `Service.spec.ports[].port` | Cổng của Service | `ServiceDNS:80` hoặc `ClusterIP:80` |
-| `targetPort` | Cổng đích, là số hoặc tên cổng của Pod | Được giải thành cổng backend |
-| `EndpointSlice.ports[].port` | Cổng cụ thể gắn với các endpoint trong slice đó | 8080 trong ví dụ |
-| `nodePort` | Cổng công bố trên node khi dùng NodePort | `NodeIP:nodePort` trên đường truy cập đó |
+| Application process | Open socket inside the Pod | `PodIP:8080` |
+| `containerPort` | Port declaration in the Pod; port name can be referenced by `targetPort` | Does not open a process socket on its own |
+| `Service.spec.ports[].port` | Service port | `ServiceDNS:80` or `ClusterIP:80` |
+| `targetPort` | Target port, a number or Pod port name | Resolves to the backend port |
+| `EndpointSlice.ports[].port` | Specific port bound to endpoints in that slice | 8080 in the example |
+| `nodePort` | Port exposed on nodes when using NodePort | `NodeIP:nodePort` on that access path |
 
-Kubernetes cho phép `port` khác `targetPort`; khi bỏ `targetPort`, giá trị mặc định theo `port`. Tên trong `targetPort` được đối chiếu với tên cổng của Pod. Đây là cơ sở để thiết kế các biến thể bên dưới. [Tài liệu Service của Kubernetes](https://kubernetes.io/docs/concepts/services-networking/service/).
+Kubernetes allows `port` to differ from `targetPort`; when `targetPort` is omitted, it defaults to `port`. Names in `targetPort` are matched against Pod port names. This forms the basis for designing the variations below. [Kubernetes Service documentation](https://kubernetes.io/docs/concepts/services-networking/service/).
 
-**Quy tắc kiểm thử:** luôn ghép địa chỉ với cổng thuộc cùng một đường gọi. `PodIP:80` và `ClusterIP:8080` đều có thể sai mặc dù từng con số xuất hiện hợp lệ trong manifest.
+**Testing rule:** always pair an address with the port belonging to the same call path. Both `PodIP:80` and `ClusterIP:8080` can be wrong even though each number appears legitimately in the manifest.
 
-### 2.2. Chốt đường gọi đang được kiểm thử
+### 2.2. Locking down the call path under test
 
-Bài này chọn DiscoveryClient đọc endpoint, không có thành phần tùy biến thay đổi `ServiceInstance`. Với các Service có selector trong bài, kỳ vọng là địa chỉ backend và cổng endpoint đã được giải, ví dụ `PodIP:8080`.
+This lesson selects DiscoveryClient reading endpoints, with no custom component altering `ServiceInstance`. For selector-based Services in this lesson, the expectation is the resolved backend address and endpoint port, such as `PodIP:8080`.
 
-Đường qua DNS Service là một ca độc lập:
+The Service DNS path is an independent test case:
 
 ```text
-Gọi Service:   orders-named.<namespace>.svc:80 -> backend:8080
-Gọi endpoint: ServiceInstance.host:ServiceInstance.port -> backend:8080
+Service call:  orders-named.<namespace>.svc:80 -> backend:8080
+Endpoint call: ServiceInstance.host:ServiceInstance.port -> backend:8080
 ```
 
-Nếu dự án sử dụng supplier tùy biến, Discovery Server trung gian hoặc chế độ cân bằng tải qua Service, phải ghi rõ hợp đồng khác đó trước khi so sánh. Không áp dụng kỳ vọng của đường endpoint cho mọi loại client.
+If a project uses a custom supplier, an intermediate Discovery Server, or `SERVICE` load-balancing mode, explicitly document that differing contract before comparing. Do not apply endpoint-path expectations to every client type.
 
-Ghi lại cho mỗi đợt kiểm thử: phiên bản Kubernetes, Spring Boot, Spring Cloud BOM, Spring Cloud Kubernetes, loại client, namespace, cách đọc Endpoints/EndpointSlice, cấu hình chọn cổng và image digest. Chọn các phiên bản tương thích theo BOM của dự án; không ghép tùy ý các starter thuộc release khác nhau.
+Record for every test run: Kubernetes version, Spring Boot, Spring Cloud BOM, Spring Cloud Kubernetes, client type, namespace, Endpoints/EndpointSlice mode, port-selection config, and image digest. Pick compatible versions via your project BOM; never mix starters from disparate releases arbitrarily.
 
-## 3. Thiết kế một backend có thể nhận diện
+## 3. Designing an identifiable backend
 
-Dùng ứng dụng `orders-backend` có Spring Web và Actuator. Endpoint nghiệp vụ phải cho biết Pod và cổng đã xử lý request; nhờ đó một phản hồi 200 từ dịch vụ khác không làm ca thử vượt qua.
+Use an `orders-backend` application with Spring Web and Actuator. The business endpoint must identify which Pod and port handled the request; that prevents a 200 response from some other service from making the test pass falsely.
 
-Ví dụ lớp ứng dụng Java, trong package riêng của backend:
+Example Java application class in the backend's own package:
 
 ```java
 package lab.orders;
@@ -111,21 +111,21 @@ public class OrdersApplication {
 }
 ```
 
-Manifest sẽ đặt cổng nghiệp vụ là 8080, cổng quản trị là 9090 và bật probe của Actuator. Đảm bảo tiến trình bind vào giao diện Pod, không chỉ `127.0.0.1`.
+The manifest sets the business port to 8080, the management port to 9090, and enables Actuator probes. Ensure the process binds to the Pod network interface, not only `127.0.0.1`.
 
-Phản hồi mong đợi:
+Expected response:
 
 ```json
 {"app":"orders-backend","pod":"orders-backend-abc12-xyz34","port":8080}
 ```
 
-Tên Pod và IP được cấp động. Test phải lấy chúng từ trạng thái thực tế, không chép các giá trị mẫu thành hằng số.
+Pod names and IPs are assigned dynamically. Tests must read them from live state rather than hardcoding sample values as constants.
 
-## 4. Tạo probe Spring đọc DiscoveryClient và gọi từng instance
+## 4. Creating a Spring probe that reads DiscoveryClient and calls each instance
 
-Probe là ứng dụng Spring Boot riêng, có Spring Web và starter `spring-cloud-starter-kubernetes-fabric8`, cùng phiên bản do BOM quản lý. Không đưa mã probe vào backend. Ví dụ dùng Java có hỗ trợ `record` và `java.net.http.HttpClient`.
+The probe is a separate Spring Boot application with Spring Web and `spring-cloud-starter-kubernetes-fabric8`, using BOM-managed versions. Do not embed probe code inside the backend. The example uses Java supporting `record` and `java.net.http.HttpClient`.
 
-Probe trả về dữ liệu khám phá và kết quả HTTP ngay trong cùng Pod gọi dịch vụ. Cách này kiểm tra được đường mạng của chính probe, thay vì suy ra từ máy người phát triển.
+The probe returns discovery data and HTTP call results right from inside the Pod calling the service. This tests the probe's own network path rather than extrapolating from a developer laptop.
 
 ```java
 package lab.probe;
@@ -224,17 +224,17 @@ public class ProbeApplication {
 }
 ```
 
-`/lab/ready` chỉ cho biết probe tiếp nhận được HTTP; nó không chứng minh backend đã sẵn sàng hoặc cache discovery đã hội tụ. Danh sách rỗng vẫn là một kết quả cần assertion, không phải thành công mặc định.
+`/lab/ready` only indicates that the probe accepts HTTP traffic; it does not prove the backend is ready or that discovery caches have converged. An empty list is still a result requiring assertions, not a default pass.
 
-Probe chỉ cho phép các tên dịch vụ của bài và chỉ gọi đường dẫn cố định. Dùng nó trong namespace thực hành, truy cập chẩn đoán qua port-forward; không công bố endpoint này qua Ingress công cộng. Ví dụ chỉ có vài replica, vì probe gọi tuần tự từng instance và mỗi request đều có timeout.
+The probe allows only this lesson's service names and calls only a fixed path. Run it inside the practice namespace and reach diagnostics via port-forward; do not expose this endpoint via a public Ingress. The example keeps just a few replicas because the probe calls each instance sequentially and every request carries a timeout.
 
-Không nối chuỗi `"http://" + host + ":" + port` để tạo URI: cách đó dễ sai với IPv6 và bỏ qua `isSecure()`. Probe dùng URI của instance, rồi thay đường dẫn.
+Never concatenate `"http://" + host + ":" + port` to build the URI: that breaks easily with IPv6 and ignores `isSecure()`. The probe takes the instance's URI and resolves the path onto it.
 
-## 5. Manifest nền và RBAC theo namespace
+## 5. Base manifests and namespace-scoped RBAC
 
-Chuẩn bị hai image chứa ứng dụng backend và probe đã mô tả. Thay `registry.example.com/training/...:lab-1` bằng image thực của bạn; khi dùng trong CI nên khóa bằng digest. Manifest minh họa không tự xây dựng image.
+Prepare two images containing the backend and probe applications described above. Replace `registry.example.com/training/...:lab-1` with your actual images; in CI, pin by digest. Illustrative manifests do not build images themselves.
 
-Lưu các tài nguyên nền dưới tên `base.yaml` trong thư mục thực hành của người học:
+Save the base resources as `base.yaml` in your practice directory:
 
 ```yaml
 apiVersion: v1
@@ -356,22 +356,22 @@ spec:
             timeoutSeconds: 1
 ```
 
-Role trên phục vụ lab có thể chuyển giữa hai nguồn endpoint. Nếu triển khai chỉ dùng EndpointSlice và client không cần đọc Endpoints, có thể thu hẹp quyền theo nhu cầu thực tế đã xác minh. Không cấp quyền đọc Secret, sửa ConfigMap hoặc truy cập toàn cụm chỉ để kiểm thử discovery.
+The Role above supports a lab that may switch between the two endpoint sources. If the deployment uses only EndpointSlices and the client does not need to read Endpoints, narrow permissions to the verified actual requirement. Never grant Secret read, ConfigMap write, or cluster-wide permissions just to test discovery.
 
-Nếu bản Spring Cloud Kubernetes đang dùng không hỗ trợ cấu hình EndpointSlice tương ứng, chọn phiên bản phù hợp hoặc tạo đợt kiểm thử dùng Endpoints riêng. Khi đó phải đối chiếu `subsets[].addresses` cùng `subsets[].ports` của cùng subset, không dùng trạng thái slice làm bằng chứng rằng client đã đọc slice.
+If your Spring Cloud Kubernetes version does not support the corresponding EndpointSlice setting, choose a matching version or run a dedicated Endpoints test suite. In that case, inspect `subsets[].addresses` alongside `subsets[].ports` in the same subset rather than treating slice status as proof the client read slices.
 
-Kiểm tra quyền bằng tài khoản người vận hành có quyền impersonation:
+Check permissions with an operator account holding impersonation rights:
 
 ```powershell
 kubectl auth can-i list services -n port-mapping-lab --as=system:serviceaccount:port-mapping-lab:discovery-probe
 kubectl auth can-i watch endpointslices.discovery.k8s.io -n port-mapping-lab --as=system:serviceaccount:port-mapping-lab:discovery-probe
 ```
 
-Nếu lệnh bị từ chối quyền impersonation, đó là giới hạn của tài khoản chạy lệnh; chưa thể kết luận ServiceAccount probe thiếu quyền. Đối chiếu RoleBinding hoặc nhờ người có quyền kiểm tra.
+If the command is denied impersonation permission, that is a limit of the account running the command; you cannot yet conclude the probe ServiceAccount lacks permissions. Inspect the RoleBinding or ask an authorized operator to check.
 
-## 6. Bộ manifest Service có chủ đích
+## 6. Intentional Service manifest suite
 
-Lưu các Service sau dưới tên `services.yaml`. Chúng cùng chọn hai backend, nhưng tạo ra các đường ánh xạ khác nhau:
+Save the following Services as `services.yaml`. All select the same two backends, yet create distinct mapping paths:
 
 ```yaml
 apiVersion: v1
@@ -471,29 +471,29 @@ spec:
       targetPort: app-http
 ```
 
-`orders-default` cố ý không đặt tên cổng và bỏ `targetPort`; đây là Service một cổng. Service nhiều cổng cần đặt tên riêng cho các cổng.
+`orders-default` intentionally leaves the port unnamed and omits `targetPort`; it is a single-port Service. Multi-port Services must assign distinct names to each port.
 
-`orders-multi` cố ý đặt cổng quản trị trước. Nhãn `primary-port-name` đặt trên **Service**, với giá trị `business`, là tên cổng Service; `app-http` lại là tên cổng Pod được `targetPort` tham chiếu. Hai tên không cần giống nhau.
+`orders-multi` intentionally places the management port first. The `primary-port-name` label on the **Service**, with value `business`, is the Service port name; `app-http` is the Pod port name referenced by `targetPort`. The two names do not have to match.
 
-NodePort để API server cấp cổng, tránh phụ thuộc một số cố định có thể đã bị chiếm. Ca truy cập qua node, nếu thực hiện, phải đọc `spec.ports[].nodePort` sau khi apply.
+NodePort lets the API server allocate a port, avoiding reliance on a fixed port number that might already be taken. A node-access test case, if executed, must read `spec.ports[].nodePort` after applying.
 
-### Ma trận kết quả mong đợi khi hệ thống ổn định
+### Expected outcome matrix once the system stabilizes
 
-| Ca | Đường qua Service | Kỳ vọng từ DiscoveryClient đọc endpoint | Điều cần bắt lỗi |
+| Case | Path via Service | Expected from Endpoint-Reading DiscoveryClient | Failure Mode to Catch |
 | --- | --- | --- | --- |
-| A — `orders-equal` | DNS:8080 | Backend IP:8080 | Ca nền; chưa đủ bắt nhầm cổng |
-| B — `orders-numeric` | DNS:80 | Backend IP:8080 | Lấy nhầm Service port 80 cho Pod |
-| C — `orders-named` | DNS:80 | Backend IP:8080 | Giải sai tên `app-http` |
-| D — `orders-default` | DNS:8080 | Backend IP:8080 | Xử lý sai một cổng không tên |
-| E — `orders-multi` | DNS:80 cho nghiệp vụ | Backend IP:8080 | Chọn admin 9090 vì đứng đầu |
-| F — `orders-headless` | DNS trả địa chỉ endpoint | Backend IP:8080 | Giả định luôn có ClusterIP |
-| G — `orders-nodeport` | DNS:80; đường node dùng nodePort | Backend IP:8080 | Đưa nodePort vào instance backend |
+| A — `orders-equal` | DNS:8080 | Backend IP:8080 | Baseline; cannot catch port mixups |
+| B — `orders-numeric` | DNS:80 | Backend IP:8080 | Mistaking Service port 80 for Pod port |
+| C — `orders-named` | DNS:80 | Backend IP:8080 | Misresolving `app-http` name |
+| D — `orders-default` | DNS:8080 | Backend IP:8080 | Mishandling an unnamed single port |
+| E — `orders-multi` | DNS:80 for business | Backend IP:8080 | Picking admin 9090 because it is listed first |
+| F — `orders-headless` | DNS returns endpoint addresses | Backend IP:8080 | Assuming a ClusterIP always exists |
+| G — `orders-nodeport` | DNS:80; node path uses nodePort | Backend IP:8080 | Putting `nodePort` into backend instance |
 
-Với headless có selector, không có VIP Service thực hiện dịch cổng. Nếu DNS trả Pod IP, HTTP client gọi trực tiếp theo địa chỉ đó phải dùng cổng backend 8080 trong ví dụ, không máy móc dùng 80. Chỉ phân giải DNS thành công chưa kiểm chứng ánh xạ.
+With a selector-based headless Service, there is no Service VIP performing port translation. When DNS returns Pod IPs, an HTTP client calling those addresses directly must use backend port 8080 in this example, not blindly use 80. Succeeding at DNS resolution alone does not verify port mapping.
 
-## 7. Quy tắc chọn cổng của discovery cần được kiểm thử riêng
+## 7. Discovery port-selection rules must be tested explicitly
 
-Với nhiều cổng, khai báo ý định rõ ràng thay vì dựa vào thứ tự danh sách:
+With multiple ports, declare intent explicitly instead of relying on list ordering:
 
 ```yaml
 spring:
@@ -503,29 +503,29 @@ spring:
         primary-port-name: business
 ```
 
-Tài liệu DiscoveryClient mô tả nhãn `primary-port-name` của Service được xét trước cấu hình cùng mục đích ở ứng dụng; tiếp theo có các lựa chọn dựa vào tên `https`/`http`, cuối cùng mới đến cổng đầu tiên. Không dùng lựa chọn cuối làm hợp đồng ổn định. [Tài liệu DiscoveryClient](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
+The DiscoveryClient documentation specifies that the Service `primary-port-name` label is checked before the same-purpose application property; next come choices based on `https`/`http` names, and finally the first port. Never use that final fallback as a stable contract. [DiscoveryClient documentation](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
 
-Đợt thử E có thể tách thành ba bước:
+Test run E can be split into three steps:
 
-1. Giữ nhãn `primary-port-name: business`, cấu hình ứng dụng là `admin`: kiểm tra nhãn Service vẫn dẫn đến cổng nghiệp vụ.
-2. Bỏ nhãn khỏi bản manifest của ca thử, giữ cấu hình ứng dụng là `business`: kiểm tra chọn đúng 8080.
-3. Giữ nhãn hoặc cấu hình chọn `business`, đảo thứ tự hai phần tử `ports`: kết quả nghiệp vụ phải giữ nguyên sau hội tụ.
+1. Keep label `primary-port-name: business` and set the app property to `admin`: verify the Service label still selects the business port.
+2. Remove the label from the test manifest and keep the app property set to `business`: verify 8080 is selected.
+3. Keep either the label or property selecting `business` and swap the order of the two `ports` entries: business results must remain unchanged after convergence.
 
-Mỗi bước dùng một cấu hình đầu vào rõ ràng và khôi phục ca nền trước bước kế tiếp. Nếu thay cấu hình ứng dụng qua biến môi trường, phải rollout probe để tiến trình mới nhận giá trị; thay ConfigMap không tự thay môi trường của Pod hiện có.
+Each step uses a clean input configuration and restores the baseline before the next step. If changing app configuration via environment variables, roll out the probe so the new process picks up the value; editing a ConfigMap does not update environment variables inside an existing Pod.
 
-Tên cổng được chọn không tồn tại là ca lỗi riêng. Không xây dựng production dựa vào một fallback tình cờ quan sát được; ghi nhận hành vi của đúng phiên bản và yêu cầu ca kiểm thử báo không đạt khi không chọn được cổng nghiệp vụ mong muốn.
+A nonexistent selected port name is a separate negative test case. Never build production around an accidentally observed fallback; record the exact version's behavior and fail the test whenever the intended business port is not selected.
 
-## 8. Thực hiện theo từng lớp bằng chứng
+## 8. Executing layer-by-layer verification
 
-Các lệnh dưới đây chạy trong thư mục chứa `base.yaml` và `services.yaml` mà người học đã chuẩn bị, trên cụm thử nghiệm có quyền phù hợp.
+Run the commands below in the directory containing `base.yaml` and `services.yaml` prepared earlier, against a test cluster with appropriate permissions.
 
-### 8.1. Xác minh API và trạng thái workload
+### 8.1. Verifying API acceptance and workload readiness
 
 ```powershell
 kubectl apply --dry-run=server -f base.yaml
 ```
 
-Nếu namespace chưa tồn tại, dry-run toàn bộ tập tài nguyên phụ thuộc có thể báo chưa tìm thấy namespace: dry-run không lưu Namespace để các tài nguyên sau sử dụng. Tạo namespace lab trước hoặc apply phần Namespace, rồi chạy lại kiểm tra các tài nguyên phụ thuộc. Không coi tình huống này là lỗi ánh xạ cổng.
+If the namespace does not exist yet, a server-side dry-run of all dependent resources may report the namespace as not found: dry-run does not persist the Namespace for subsequent resources to reference. Create the lab namespace first or apply the Namespace manifest, then re-run dry-run against dependent resources. Do not treat that as a port-mapping bug.
 
 ```powershell
 kubectl apply -f base.yaml
@@ -537,9 +537,9 @@ kubectl get pods -n port-mapping-lab -o wide
 kubectl get services -n port-mapping-lab -o wide
 ```
 
-`--dry-run=server` kiểm tra admission và cấu trúc được server chấp nhận; nó không mở socket hoặc chứng minh `targetPort` đang có ứng dụng lắng nghe.
+`--dry-run=server` checks admission and server-accepted schema; it does not open sockets or prove an app is listening on `targetPort`.
 
-### 8.2. Đọc trạng thái endpoint thực tế
+### 8.2. Reading live endpoint state
 
 ```powershell
 kubectl get service orders-named -n port-mapping-lab -o yaml
@@ -547,44 +547,44 @@ kubectl get endpointslices.discovery.k8s.io -n port-mapping-lab -l kubernetes.io
 kubectl get pods -n port-mapping-lab -l app=orders-backend -o wide
 ```
 
-Đọc tất cả slice của Service. Trong từng slice, ghép `ports` với các `endpoints` của chính slice đó, ghi nhận `addressType`, `addresses`, `conditions.ready`, `conditions.terminating` và `targetRef` nếu có.
+Read every slice belonging to the Service. Within each slice, pair `ports` with the `endpoints` of that exact slice, recording `addressType`, `addresses`, `conditions.ready`, `conditions.terminating`, and `targetRef` if present.
 
-Một named target port có thể được giải thành các số cổng khác nhau ở các Pod khác nhau; chúng được chia thành các slice phù hợp. Vì vậy không lấy tập tất cả IP rồi nhân với tập tất cả cổng. [Tài liệu EndpointSlice](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/).
+A named target port can resolve to different port numbers across different Pods; Kubernetes splits them into corresponding slices. Never take all IPs and cross-multiply them with all ports. [EndpointSlice documentation](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/).
 
-Ví dụ trạng thái giả định:
+Illustrative state example:
 
 ```text
 slice A: ports = business:8080; endpoints = 10.20.1.10
 slice B: ports = business:8081; endpoints = 10.20.2.11
 
-Đúng:  (10.20.1.10, 8080), (10.20.2.11, 8081)
-Sai:   (10.20.1.10, 8081), (10.20.2.11, 8080)
+Correct: (10.20.1.10, 8080), (10.20.2.11, 8081)
+Wrong:   (10.20.1.10, 8081), (10.20.2.11, 8080)
 ```
 
-### 8.3. Đọc probe và phát request từ Pod probe
+### 8.3. Querying the probe and issuing requests from the probe Pod
 
-Mở một terminal riêng và giữ lệnh này chạy:
+Open a dedicated terminal and keep this running:
 
 ```powershell
 kubectl port-forward deployment/discovery-probe -n port-mapping-lab 18080:8080
 ```
 
-Tại terminal còn lại:
+In the other terminal:
 
 ```powershell
 $observed = @(Invoke-RestMethod -Uri 'http://127.0.0.1:18080/lab/instances/orders-named' -TimeoutSec 30)
 $observed | Format-Table serviceId, host, port, secure, httpStatus, error
 ```
 
-Port-forward chỉ là kênh lấy kết quả từ probe. HTTP đến `/demo/identity` vẫn được Java thực hiện trong Pod probe đến URI của từng instance. Việc port-forward thành công không phải bằng chứng đường Service VIP hoặc đường từ máy cá nhân đến Pod IP hoạt động.
+Port-forward is solely the channel fetching probe results. HTTP calls to `/demo/identity` are still executed by Java inside the probe Pod to each instance's URI. Port-forward succeeding does not prove the Service VIP path or a path from your personal laptop to Pod IPs works.
 
-Với các ca HTTP nền, mỗi dòng phải có `port = 8080`, `secure = false`, `httpStatus = 200`, `error` rỗng và body nhận diện `orders-backend`.
+For the baseline HTTP cases, every row must show `port = 8080`, `secure = false`, `httpStatus = 200`, empty `error`, and a body identifying `orders-backend`.
 
-## 9. Assertion động cho ca named targetPort
+## 9. Dynamic assertion for the named targetPort case
 
-Đoạn PowerShell sau minh họa một phép kiểm tra tích hợp: lấy endpoint hiện tại, gọi probe, kiểm tra tập địa chỉ–cổng và kiểm tra danh tính backend. Chạy khi rollout đã hoàn tất, không có Pod terminating và không có thay đổi manifest đồng thời.
+The PowerShell snippet below illustrates an integration check: it fetches live endpoints, queries the probe, validates the address–port set, and verifies backend identity. Run it once rollouts finish, no Pods are terminating, and no concurrent manifest edits are occurring.
 
-Ca này giới hạn ở `orders-named` một cổng, `publishNotReadyAddresses` không bật, Pod không terminating và địa chỉ IPv4. Các biến thể IPv6, nhiều cổng hoặc đang rollout cần mở rộng phép chọn endpoint tương ứng.
+This check is scoped to single-port `orders-named`, `publishNotReadyAddresses` disabled, non-terminating Pods, and IPv4 addresses. Variants for IPv6, multiple ports, or active rollouts must extend endpoint selection accordingly.
 
 ```powershell
 function Assert-OrdersNamedMapping {
@@ -592,33 +592,33 @@ function Assert-OrdersNamedMapping {
         -n port-mapping-lab `
         -l kubernetes.io/service-name=orders-named -o json
     if ($LASTEXITCODE -ne 0) {
-        throw 'Không đọc được EndpointSlice'
+        throw 'Failed to read EndpointSlice'
     }
     $slices = $sliceJson | ConvertFrom-Json
     $expected = @{}
 
     foreach ($slice in $slices.items) {
         if ($slice.addressType -ne 'IPv4') {
-            throw 'Ca nền này chỉ kiểm tra IPv4'
+            throw 'Baseline case only verifies IPv4'
         }
         $ports = @($slice.ports | Where-Object {
             $_.name -eq 'http' -and $_.protocol -eq 'TCP'
         })
         if ($ports.Count -ne 1) {
-            throw 'Không có đúng một endpoint port http/TCP'
+            throw 'Did not find exactly one http/TCP endpoint port'
         }
         if ([int]$ports[0].port -ne 8080) {
-            throw 'Endpoint port không đúng hợp đồng 8080'
+            throw 'Endpoint port does not match 8080 contract'
         }
         foreach ($endpoint in $slice.endpoints) {
             if ($endpoint.conditions.terminating -eq $true) {
-                throw 'Snapshot còn endpoint terminating'
+                throw 'Snapshot still contains terminating endpoint'
             }
             if ($endpoint.conditions.ready -ne $true) {
                 continue
             }
             if (-not $endpoint.targetRef.name) {
-                throw 'Ca có selector này cần targetRef của Pod'
+                throw 'Selector-based case requires Pod targetRef'
             }
             foreach ($address in $endpoint.addresses) {
                 $key = '{0}|{1}' -f $address, $ports[0].port
@@ -627,47 +627,47 @@ function Assert-OrdersNamedMapping {
         }
     }
     if ($expected.Count -ne 2) {
-        throw 'Ca nền cần đúng hai backend Ready'
+        throw 'Baseline case requires exactly two Ready backends'
     }
 
     $instances = @(Invoke-RestMethod `
         -Uri 'http://127.0.0.1:18080/lab/instances/orders-named' `
         -TimeoutSec 30)
     if ($instances.Count -eq 0) {
-        throw 'Discovery trả về danh sách rỗng'
+        throw 'Discovery returned an empty list'
     }
     $actual = @{}
     foreach ($instance in $instances) {
         $key = '{0}|{1}' -f $instance.host, $instance.port
         if (-not $expected.ContainsKey($key)) {
-            throw "Instance ngoài tập endpoint hợp lệ: $key"
+            throw "Instance outside valid endpoint set: $key"
         }
         if ($instance.serviceId -ne 'orders-named' -or
             $instance.namespace -ne 'port-mapping-lab') {
-            throw 'Sai serviceId hoặc namespace'
+            throw 'Wrong serviceId or namespace'
         }
         if ($instance.secure -ne $false -or
             ([uri]$instance.uri).Scheme -ne 'http') {
-            throw 'Sai giao thức của ca HTTP'
+            throw 'Wrong protocol for HTTP case'
         }
         if ($instance.error -or $instance.httpStatus -ne 200) {
-            throw "Gọi backend không thành công: $key"
+            throw "Backend call failed: $key"
         }
         $identity = $instance.body | ConvertFrom-Json
         if ($identity.app -ne 'orders-backend' -or
             [int]$identity.port -ne 8080 -or
             $identity.pod -ne $expected[$key]) {
-            throw "Phản hồi không đúng backend: $key"
+            throw "Response from wrong backend: $key"
         }
         $actual[$key] = $true
     }
     if ($actual.Count -ne $expected.Count) {
-        throw 'Discovery thiếu endpoint Ready'
+        throw 'Discovery is missing Ready endpoints'
     }
 }
 
 $deadline = [DateTime]::UtcNow.AddSeconds(60)
-$lastFailure = 'Chưa có snapshot đạt'
+$lastFailure = 'No passing snapshot yet'
 $stablePasses = 0
 while ([DateTime]::UtcNow -lt $deadline) {
     try {
@@ -682,108 +682,108 @@ while ([DateTime]::UtcNow -lt $deadline) {
     Start-Sleep -Seconds 2
 }
 if ($stablePasses -lt 2) {
-    throw "Không hội tụ trong 60 giây: $lastFailure"
+    throw "Did not converge within 60 seconds: $lastFailure"
 }
-'PASS: hai snapshot liên tiếp khớp endpoint và phản hồi nghiệp vụ'
+'PASS: two consecutive snapshots match endpoint and business responses'
 ```
 
-Ở mỗi vòng, script đọc lại cả kỳ vọng từ API lẫn kết quả probe. So sánh tập hợp giúp tránh phụ thuộc thứ tự trả về và loại trùng địa chỉ–cổng khi một endpoint xuất hiện ở nhiều slice. Nếu mục tiêu riêng là phát hiện instance trùng, thêm assertion số dòng theo hợp đồng của client đang dùng.
+On each iteration, the script re-reads both expectations from the API and probe results. Set comparison avoids depending on return order and deduplicates address–port pairs when an endpoint appears across multiple slices. If a test specifically aims to detect duplicate instances, add a row-count assertion matching your client's contract.
 
-Hai snapshot liên tiếp là tiêu chí ổn định thực dụng cho lab, không tạo ra giao dịch nguyên tử giữa API server và cache discovery. Trong CI có rollout liên tục, nên khóa giai đoạn thay đổi hoặc phát hiện thay đổi snapshot rồi thử lại có giới hạn. Nếu request probe bị kẹt, timeout của `Invoke-RestMethod` có thể làm tổng thời gian thực tế vượt deadline một khoảng; cần đặt timeout tổng cho job CI.
+Two consecutive snapshots provide a practical stability criterion for the lab without creating an atomic transaction between the API server and discovery cache. In CI with continuous rollouts, lock the mutation phase or detect snapshot drift and retry within limits. If probe requests hang, `Invoke-RestMethod` timeouts can push actual runtime slightly past the deadline; set an overall timeout on the CI job.
 
-Mở rộng hàm sang ca khác bằng tham số rõ ràng cho service, tên cổng, số cổng và số backend. Không sửa assertion thành chỉ kiểm tra `Count > 0` để làm test xanh.
+Generalize the function to other cases with explicit parameters for service, port name, port number, and backend count. Never weaken assertions to just `Count > 0` to make a test green.
 
-## 10. Các ca lỗi cần chứng minh rằng test bắt được
+## 10. Negative cases the test suite must prove it catches
 
-Chỉ thay một yếu tố mỗi lượt trong namespace thực hành và phục hồi manifest nền trước khi chạy ca tiếp theo.
+Change only one factor per run in the practice namespace and restore the baseline manifest before running the next case.
 
-### 10.1. Sai `targetPort` dạng số
+### 10.1. Wrong numeric targetPort
 
-Đổi `orders-numeric.targetPort` từ 8080 thành 8088, trong khi backend vẫn nghe ở 8080.
+Change `orders-numeric.targetPort` from 8080 to 8088 while the backend still listens on 8080.
 
-- Manifest có thể vẫn hợp lệ với API server.
-- Slice có thể chứa cổng 8088 vì đây là giá trị được khai báo.
-- Readiness ở cổng management có thể vẫn thành công.
-- Assertion cổng nghiệp vụ phải báo sai; request đến 8088 cũng phải thất bại nếu không có tiến trình ở đó.
+- The manifest may still be accepted by the API server.
+- The slice may contain port 8088 because that is what was declared.
+- Readiness on the management port may still succeed.
+- The business-port assertion must fail; requests to 8088 must also fail if nothing listens there.
 
-Nếu test chỉ so instance với slice, cả hai có thể cùng sai theo manifest và vẫn khớp nhau. Vì vậy phải giữ thêm hợp đồng nghiệp vụ 8080 và assertion phản hồi ứng dụng.
+If a test only compares instances against the slice, both can reflect the same wrong manifest and still match each other. Therefore, keep both the 8080 business contract and the application-response assertion.
 
-### 10.2. Sai tên cổng đích
+### 10.2. Wrong target port name
 
-Đổi `orders-named.targetPort` thành `app-htpt`.
+Change `orders-named.targetPort` to `app-htpt`.
 
-Đối chiếu EndpointSlice sau hội tụ để xem tên đó đã được giải hay chưa. Kỳ vọng của test là không được báo PASS khi thiếu hai backend nghiệp vụ hợp lệ. Không bắt buộc một thông báo ngoại lệ duy nhất cho mọi phiên bản client/controller.
+Inspect EndpointSlices after convergence to see whether that name resolved. The test must not report PASS when two valid business backends are missing. Do not hardcode a single exception message across all client/controller versions.
 
-Khác với lỗi này, một Service nhiều cổng khai báo tên cổng trùng có thể bị API server từ chối ngay. Cần phân biệt lỗi validation manifest với lỗi chạy thực tế.
+Unlike this case, a multi-port Service declaring duplicate port names may be rejected immediately by the API server. Distinguish manifest validation errors from runtime resolution errors.
 
-### 10.3. Selector không khớp
+### 10.3. Non-matching selector
 
-Đổi selector của Service sang nhãn không có Pod nào mang. Sau hội tụ, danh sách backend hợp lệ phải rỗng và ca dương phải thất bại rõ ràng. Kiểm tra lại selector và nhãn trước khi thay đổi quyền RBAC.
+Change the Service selector to a label carried by no Pods. After convergence, the eligible backend list must be empty and the positive test must fail clearly. Verify selectors and labels before altering RBAC permissions.
 
-### 10.4. Chọn nhầm cổng quản trị
+### 10.4. Selecting the management port by mistake
 
-Đặt `primary-port-name: admin` trên `orders-multi`. Kết quả chọn endpoint quản trị có thể dẫn đến 9090.
+Set `primary-port-name: admin` on `orders-multi`. Selecting the management endpoint can lead to port 9090.
 
-`/actuator/health` ở 9090 có thể trả 200 nhưng `/demo/identity` không phải endpoint nghiệp vụ ở cổng đó. Test phải phát hiện cổng không phải 8080 hoặc phản hồi không đúng danh tính. Đây là lý do không dùng health endpoint làm assertion cuối cùng cho routing nghiệp vụ.
+`/actuator/health` on 9090 may return 200, yet `/demo/identity` is not a business endpoint on that port. The test must detect that the port is not 8080 or that the identity response fails. This is why you never use a health endpoint as the final assertion for business routing.
 
-### 10.5. Pod Running nhưng chưa Ready
+### 10.5. Pod Running yet not Ready
 
-Trong bản Deployment dành riêng cho ca thử, cấu hình readiness probe đến đường dẫn không tồn tại. Chờ trạng thái Ready đổi, rồi quan sát slice và discovery. Với chính sách chỉ lấy endpoint Ready của bài, sau hội tụ không được coi Pod đó là backend phục vụ hợp lệ.
+In a Deployment copy dedicated to this test case, point the readiness probe to a nonexistent path. Wait for Ready status to change, then inspect slices and discovery. Under this lesson's policy of taking only Ready endpoints, after convergence that Pod must not be treated as a valid serving backend.
 
-Không dùng `publishNotReadyAddresses: true` hoặc bật `include-not-ready-addresses` để làm ca dương vượt qua. Nếu chủ đích là kiểm thử hai tùy chọn đó, tạo ca riêng và ghi rõ hợp đồng readiness đã thay đổi. Nhất là `publishNotReadyAddresses`, không thể suy luận khả năng phục vụ chỉ từ cờ ready được công bố.
+Do not set `publishNotReadyAddresses: true` or enable `include-not-ready-addresses` to force a positive test to pass. If the goal is specifically to test those two options, create a separate test case and explicitly document the altered readiness contract. Especially with `publishNotReadyAddresses`, serving readiness cannot be inferred from the published ready flag alone.
 
-### 10.6. Thiếu RBAC hoặc bị NetworkPolicy chặn
+### 10.6. Missing RBAC or blocked by NetworkPolicy
 
-| Tình huống | Dữ liệu cần xem | Kết luận phù hợp |
+| Situation | Data to Inspect | Appropriate Conclusion |
 | --- | --- | --- |
-| Log có 403 khi list/watch Service hoặc EndpointSlice | ServiceAccount, Role, RoleBinding và resource/API group | Lỗi quyền khám phá; chưa đánh giá được mapping |
-| Instance đúng nhưng HTTP timeout | NetworkPolicy, CNI, route, cổng lắng nghe | Khám phá đúng chưa bảo đảm kết nối được |
-| HTTP connection refused | Socket thực của backend, cấu hình bind và cổng | Không suy ra ngay rằng DNS hỏng |
-| HTTP 404 | Đường dẫn và cổng đã chọn | Có thể đã đến cổng quản trị hoặc ứng dụng khác |
-| Có 200 nhưng identity sai | Body, targetRef, nhãn selector | Request đã tới sai backend |
+| Logs show 403 listing/watching Service or EndpointSlice | ServiceAccount, Role, RoleBinding, and resource/API group | Discovery permission error; mapping cannot be evaluated yet |
+| Instance is right yet HTTP times out | NetworkPolicy, CNI, routes, listening port | Valid discovery does not guarantee network reachability |
+| HTTP connection refused | Backend's actual socket, bind address, and port | Do not immediately blame broken DNS |
+| HTTP 404 | Request path and selected port | May have hit the management port or another app |
+| HTTP 200 with wrong identity | Body, `targetRef`, selector labels | Request reached the wrong backend |
 
-RBAC cho phép truy cập Kubernetes API; nó không cấp quyền truyền dữ liệu giữa hai Pod. Ngược lại, cho phép traffic không thay thế quyền đọc tài nguyên discovery.
+RBAC grants access to the Kubernetes API; it does not grant permission to send traffic between two Pods. Conversely, allowing network traffic does not substitute for permission to read discovery resources.
 
-## 11. Kiểm thử rollout khi cùng tên cổng có số khác nhau
+## 11. Testing a rollout when the same port name has different numbers
 
-Đây là ca có sức phân biệt cao hơn việc chỉ thay thứ tự cổng.
+This case has higher diagnostic discrimination than simply reordering ports.
 
-1. Giữ các Pod cũ có cổng tên `app-http` ở 8080.
-2. Tạo revision mới của backend: tiến trình nghe 8081 và `containerPort` tên `app-http` cũng là 8081; giữ readiness management ở 9090.
-3. Trong giai đoạn có cả hai revision Ready, đọc toàn bộ slice của `orders-named`.
-4. Xác minh mỗi địa chỉ instance đi cùng đúng số cổng của nhóm endpoint chứa địa chỉ đó.
-5. Gọi `/demo/identity` của từng instance, kiểm tra `port` và `pod` phản hồi khớp nhóm dự kiến.
-6. Khi rollout hoàn tất, chờ loại hết endpoint cũ và yêu cầu mọi backend hợp lệ dùng 8081.
+1. Keep old Pods with port named `app-http` on 8080.
+2. Deploy a new backend revision: process listens on 8081 and `containerPort` named `app-http` is also 8081; keep management readiness on 9090.
+3. During the window when both revisions are Ready, read all slices for `orders-named`.
+4. Verify each instance address is paired with the exact port number of the endpoint group containing that address.
+5. Call `/demo/identity` on each instance and verify the returned `port` and `pod` match the expected group.
+6. Once the rollout completes, wait for old endpoints to drain and require all valid backends to use 8081.
 
-Ca này áp dụng cho Service có `targetPort: app-http`. Các Service dùng số cố định 8080 như `orders-numeric` không tự đổi theo revision. Nếu chạy toàn bộ ma trận trong lúc chuyển cổng, phải xác định rõ các ca đó sẽ lỗi hay được cập nhật đồng bộ; không gọi đó là regression của discovery.
+This case applies to Services with `targetPort: app-http`. Services hardcoding 8080 such as `orders-numeric` do not update automatically with the revision. If running the full matrix during a port migration, specify upfront whether those cases are expected to fail or update in lockstep; do not mislabel that as a discovery regression.
 
-Không mặc định số instance luôn bằng `replicas` trong lúc rollout: có thể có Pod surge, Pod chưa Ready hoặc Pod terminating. Giữ assertion hai backend cho trạng thái nền ổn định; dùng snapshot endpoint đủ điều kiện làm kỳ vọng trong ca chuyển tiếp.
+Never assume instance count always equals `replicas` during a rollout: there can be surge Pods, unready Pods, or terminating Pods. Keep the two-backend assertion for steady-state baseline; use an eligible-endpoint snapshot as the expectation during transition tests.
 
-## 12. HTTPS, IPv6 và các manifest ngoài ca nền
+## 12. HTTPS, IPv6, and manifests beyond the baseline
 
-### 12.1. Scheme đúng chưa đủ để TLS thành công
+### 12.1. Right scheme alone is not enough for TLS to succeed
 
-Để kiểm thử TLS, cần backend thực sự bật TLS, truststore đúng và chứng thư phù hợp địa chỉ được gọi. Tên cổng `https`, nhãn `secured` hoặc quy tắc nhận diện secure chỉ cung cấp dữ liệu để client chọn scheme; chúng không cấu hình TLS cho server.
+To test TLS, you need a backend with TLS actually enabled, the right truststore, and a certificate matching the called address. The port name `https`, the `secured` label, or secure detection rules only tell the client which scheme to pick; they do not configure TLS on the server.
 
-Ca âm hữu ích là đánh dấu một cổng HTTP thành secure: URI có thể chuyển sang HTTPS nhưng TLS handshake phải thất bại. Không sửa probe thành trust-all để làm xanh kết quả. Khi truy cập Pod IP, chứng thư chỉ hợp lệ cho DNS Service có thể không vượt qua hostname verification; đó là kết quả thiết kế cần giải quyết, không phải lý do bỏ xác minh chứng thư.
+A useful negative case is marking an HTTP port as secure: the URI may switch to HTTPS, yet the TLS handshake must fail. Never switch the probe to trust-all just to make results green. When calling Pod IPs, a certificate valid only for Service DNS can fail hostname verification; that is a design issue to solve, not a reason to disable certificate verification.
 
-### 12.2. Dual-stack và IPv6
+### 12.2. Dual-stack and IPv6
 
-Không hard-code regex IPv4 cho mọi môi trường. Mở rộng phép đọc slice theo `addressType`, xác định họ địa chỉ mà ứng dụng gọi hỗ trợ và dùng URI parser. Với IPv6, URI cần dạng `http://[địa-chỉ-ipv6]:8080/...`; `getHost()` và chuỗi URI không phải hai chuỗi có thể so sánh trực tiếp.
+Never hardcode IPv4 regexes for all environments. Extend slice parsing by `addressType`, verify which address family the caller supports, and use a proper URI parser. For IPv6, URIs require the form `http://[ipv6-address]:8080/...`; `getHost()` and the URI string cannot be compared as identical raw strings.
 
-Một Pod dual-stack có thể đóng góp nhiều địa chỉ. Vì vậy đếm địa chỉ không luôn bằng đếm Pod; tiêu chí số lượng cần theo hợp đồng của đợt thử và client.
+A dual-stack Pod can contribute multiple addresses. Therefore, counting addresses is not always equal to counting Pods; count expectations must follow the contract of your test run and client.
 
-### 12.3. Service không selector và ExternalName
+### 12.3. Selectorless Services and ExternalName
 
-Service không selector không tự tạo backend từ các Pod của bài. Nếu kiểm thử loại đó, tạo EndpointSlice có chủ đích, gắn đúng nhãn Service và kiểm tra nguồn dữ liệu mà discovery đang sử dụng. Không chép Pod IP ngẫu nhiên vào production rồi coi đó là cơ chế đăng ký động.
+A selectorless Service does not automatically populate backends from this lesson's Pods. If testing that type, create an EndpointSlice intentionally, attach the right Service label, and verify the data source discovery reads. Never copy random Pod IPs into production and treat that as dynamic registration.
 
-ExternalName thuộc ca hợp đồng khác: host có thể là tên DNS bên ngoài và việc đưa loại Service này vào kết quả discovery phụ thuộc tùy chọn hỗ trợ của client. Test phải kiểm tra DNS và khả năng kết nối từ Pod, không áp dụng assertion `host` phải thuộc tập Pod IP của namespace. [Phạm vi ExternalName trong DiscoveryClient](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
+ExternalName belongs to a different contract: `host` can be an external DNS name, and including this Service type in discovery depends on client support options. Tests must verify DNS and connectivity from inside the Pod rather than asserting `host` belongs to the namespace's Pod IP set. [ExternalName scope in DiscoveryClient](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
 
-## 13. Tách assertion của Spring Cloud LoadBalancer
+## 13. Separating Spring Cloud LoadBalancer assertions
 
-Với Spring Cloud Kubernetes LoadBalancer, chế độ `POD` dùng DiscoveryClient; chế độ `SERVICE` dựng đích qua tên Service và chọn cổng Service. Cấu hình chọn cổng của đường SERVICE có mục riêng `spring.cloud.kubernetes.loadbalancer.port-name`. Không giả định nhãn chọn cổng discovery kiểm soát mọi đường load balancing. [Tài liệu LoadBalancer](https://docs.spring.io/spring-cloud-kubernetes/reference/load-balancer.html).
+With Spring Cloud Kubernetes LoadBalancer, `POD` mode uses DiscoveryClient; `SERVICE` mode builds targets from the Service name and selects the Service port. Port selection on the `SERVICE` path has its own property `spring.cloud.kubernetes.loadbalancer.port-name`. Do not assume the discovery port-selection label controls every load-balancing path. [LoadBalancer documentation](https://docs.spring.io/spring-cloud-kubernetes/reference/load-balancer.html).
 
-Ví dụ chọn đường SERVICE cho Service nhiều cổng:
+Example choosing the `SERVICE` path for a multi-port Service:
 
 ```yaml
 spring:
@@ -794,35 +794,34 @@ spring:
         port-name: business
 ```
 
-Đích dự kiến của `orders-multi` theo cấu hình này là tên Service trong namespace và cổng Service 80; domain cụm phải lấy từ cấu hình thực tế. Khi dùng POD/discovery, ca nền kiểm tra các endpoint 8080.
+The expected target for `orders-multi` under this configuration is the Service name in the namespace and Service port 80; the cluster domain must match your actual cluster configuration. With `POD`/discovery mode, the baseline verifies the 8080 endpoints.
 
-Nếu ứng dụng sử dụng `@LoadBalanced` client, bổ sung một request nghiệp vụ qua chính client đó và kiểm tra identity trong phản hồi. Việc probe gọi trực tiếp thành công chỉ xác nhận đường endpoint; nó chưa chứng minh một WebClient, RestClient hay Feign client đã được gắn đúng cơ chế cân bằng tải, đúng scheme và đúng cấu hình.
+If the application uses a `@LoadBalanced` client, add a business request through that exact client and verify identity in the response. The probe succeeding on direct endpoint calls only confirms the endpoint path; it does not prove a WebClient, RestClient, or Feign client has the right load-balancing wiring, scheme, and configuration.
 
-Nếu nhu cầu chỉ là gọi `orders-named` qua DNS Service ổn định, Kubernetes có thể đáp ứng mà không cần ứng dụng tự khám phá từng Pod. Chỉ dùng DiscoveryClient hoặc cân bằng tải phía ứng dụng khi có yêu cầu cụ thể đối với danh sách instance, metadata hoặc chính sách chọn backend.
+If the requirement is merely calling `orders-named` through stable Service DNS, Kubernetes handles it without the application discovering individual Pods. Only use DiscoveryClient or client-side load balancing when there is a concrete requirement for instance lists, metadata, or backend selection policies.
 
-## 14. Tiêu chí hoàn tất và bằng chứng bàn giao
+## 14. Completion criteria and handover evidence
 
-Một đợt kiểm thử ánh xạ đạt khi có đủ bằng chứng cho đường gọi đã chọn:
+A mapping test run passes when complete evidence exists for the chosen call path:
 
-- Manifest hợp lệ và trạng thái thực sau admission đúng với đầu vào cần thử.
-- Pod sẵn sàng, tiến trình nghe đúng cổng nghiệp vụ và Service chọn đúng backend.
-- Kỳ vọng được lấy từ từng nhóm endpoint đúng namespace, cổng và trạng thái; không ghép chéo IP với cổng của slice khác.
-- Sau khoảng hội tụ có giới hạn, tập instance khớp tập endpoint hợp lệ và giao thức đúng.
-- Request từ ứng dụng gọi đến từng đích cần kiểm tra trả về đúng mã, đúng `app`, đúng Pod và đúng cổng.
-- Các ca âm làm assertion thất bại theo đúng lớp nguyên nhân; sau phục hồi, ca nền đạt trở lại.
+- The manifest is valid and post-admission live state matches the test input.
+- Pods are ready, the process listens on the right business port, and the Service selects the right backends.
+- Expectations are derived per endpoint group with matching namespace, port, and status; IPs from one slice are never crossed with ports from another slice.
+- After a bounded convergence window, the instance set matches eligible endpoints and the right protocol.
+- Requests from the caller to every target under test return the expected status code, `app`, Pod, and port.
+- Negative cases fail assertions at the expected root-cause layer; after restoration, the baseline passes again.
 
-Biên bản nên ghi mã ca, phiên bản, cấu hình chọn cổng, nguồn endpoint, image digest, snapshot Service/EndpointSlice/Pod, kết quả probe, thời điểm và kết luận. Không chỉ ghi “curl thành công”, không lưu token ServiceAccount hoặc nội dung Secret vào bằng chứng.
+Test reports should record the case ID, versions, port-selection configuration, endpoint source, image digest, Service/EndpointSlice/Pod snapshots, probe output, timestamp, and conclusion. Never record just "curl succeeded", and never store ServiceAccount tokens or Secret contents in test evidence.
 
-Ví dụ dòng kết quả mô tả kỳ vọng, không phải kết quả đã chạy:
+Illustrative result entry showing expectations, not an executed run:
 
 ```text
 C — named targetPort
 Service: orders-named, namespace: port-mapping-lab
 Service port: 80, targetPort: app-http
-Backend được giải: <IP động của Pod>:8080
-Assertion: đúng tập endpoint Ready, HTTP 200, identity khớp Pod
-Kết luận: PASS chỉ sau khi quan sát và kiểm tra đủ các điều kiện trên
+Resolved backend: <dynamic Pod IP>:8080
+Assertion: exact Ready endpoint set, HTTP 200, identity matches Pod
+Conclusion: PASS only after observing and verifying all conditions above
 ```
 
-Khi thay đổi cấu hình bằng ConfigMap hoặc Secret, phải chứng minh ứng dụng đã nhận revision mới trước khi kiểm tra mapping. Nếu có Configuration Watcher, quan sát riêng sự kiện cập nhật và trạng thái ứng dụng; một thông báo refresh không tự chứng minh socket đã đổi cổng. Với thay đổi cổng lắng nghe, lập kế hoạch restart/rollout theo khả năng thực tế của ứng dụng rồi chạy lại cùng hợp đồng kiểm thử.
-
+When changing configuration via ConfigMap or Secret, prove the application received the new revision before testing mappings. If Configuration Watcher is active, observe the refresh event and application state separately; a refresh notification alone does not prove the listening socket changed ports. For listening-port changes, plan a restart/rollout according to the application's actual capabilities and re-run the same test contract.

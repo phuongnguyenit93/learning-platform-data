@@ -1,32 +1,32 @@
-# Liên kết `TaskExecutor` với worker step qua `TaskExecutorPartitionHandler`
+# Linking `TaskExecutor` with a Worker Step via `TaskExecutorPartitionHandler`
 
-Trong module **SPRING_BATCH_SCALING_OPERATIONS**, mục tiêu mở rộng Spring Batch là tăng throughput của workload dữ liệu lớn bằng multi-threaded step, parallel steps, partitioning và những phương án phân tán phù hợp, đồng thời giữ kết quả chính xác, thread safety, retry/restart và khả năng vận hành. Ở chương **TaskExecutorPartitionHandler**, câu hỏi trọng tâm là: **làm thế nào để manager giao nhiều partition cho một worker step thực thi song song bằng `TaskExecutor` ngay trong cùng JVM?**
+In the **SPRING_BATCH_SCALING_OPERATIONS** module, the goal of scaling Spring Batch is to increase the throughput of large-data workloads using multi-threaded steps, parallel steps, partitioning, and appropriate distributed approaches while preserving result correctness, thread safety, retry/restart capability, and operability. In the **TaskExecutorPartitionHandler** chapter, the central question is: **how does the manager assign multiple partitions to a worker step for parallel execution using a `TaskExecutor` within the same JVM?**
 
-Câu trả lời là liên kết **ba thành phần khác nhau**: `Partitioner` quyết định phạm vi dữ liệu, `TaskExecutorPartitionHandler` nhận các `StepExecution` và lên lịch chúng, còn **worker `Step`** chứa logic đọc/xử lý/ghi của từng partition. Trong Spring Batch 5.2.x, hai lời gọi quan trọng nhất của handler là `setTaskExecutor(...)` và `setStep(...)`; manager step sử dụng `.partitionHandler(handler)` để nối vào quy trình partitioning.
+The answer is to wire **three distinct components**: `Partitioner` defines the data ranges, `TaskExecutorPartitionHandler` receives the `StepExecution` instances and schedules them, and the **worker `Step`** holds the read/process/write logic for each partition. In Spring Batch 5.2.x, the handler's two most important calls are `setTaskExecutor(...)` and `setStep(...)`; the manager step uses `.partitionHandler(handler)` to plug into the partitioning flow.
 
-## 1. Cần phân biệt executor, handler và worker step
+## 1. Distinguishing the Executor, Handler, and Worker Step
 
-| Thành phần | Trách nhiệm | Không có trách nhiệm |
+| Component | Responsibility | Not Responsible For |
 | --- | --- | --- |
-| Manager `PartitionStep` | Điều phối một lần chạy có nhiều partition, nhận kết quả tổng hợp | Trực tiếp đọc và ghi dữ liệu của từng partition |
-| `Partitioner` | Tạo ánh xạ `partitionName -> ExecutionContext`, ví dụ các khoảng ID không giao nhau | Tự khởi động thread hoặc xử lý item |
-| `StepExecutionSplitter` | Tạo hoặc khôi phục các `StepExecution` cho các partition thông qua metadata | Cấu hình số thread của executor |
-| `TaskExecutorPartitionHandler` | Đưa từng partition `StepExecution` vào `TaskExecutor` và gọi **worker `Step`** tương ứng | Tự chia miền dữ liệu hoặc làm thay processor/writer |
-| `TaskExecutor` | Chạy task trên luồng, thực thi chính sách pool và hàng đợi | Tự hiểu transaction/checkpoint của Spring Batch |
-| Worker `Step` | Thực thi read/process/write hoặc tasklet bằng `ExecutionContext` của partition | Tự quyết định số partition toàn job |
-| `JobRepository` | Ghi trạng thái manager/worker, metadata và thông tin restart | Tự giải quyết mọi tác dụng phụ không idempotent ở hệ thống ngoài |
+| Manager `PartitionStep` | Coordinates a run with multiple partitions and collects aggregated results | Directly reading and writing each partition's data |
+| `Partitioner` | Produces a `partitionName -> ExecutionContext` map, such as non-overlapping ID ranges | Spawning threads itself or processing items |
+| `StepExecutionSplitter` | Creates or recovers `StepExecution` instances for partitions via metadata | Configuring the executor's thread count |
+| `TaskExecutorPartitionHandler` | Submits each partition `StepExecution` to the `TaskExecutor` and invokes the corresponding **worker `Step`** | Splitting the dataset itself or replacing the processor/writer |
+| `TaskExecutor` | Runs tasks on threads, enforcing pool and queue policies | Understanding Spring Batch transactions/checkpoints |
+| Worker `Step` | Executes read/process/write or tasklet logic using the partition's `ExecutionContext` | Deciding the total partition count for the job |
+| `JobRepository` | Persists manager/worker statuses, metadata, and restart information | Resolving non-idempotent side effects in external systems |
 
 ```mermaid
 flowchart TD
     J[Job] --> M[Manager PartitionStep]
-    M --> P[Partitioner: chia dữ liệu]
-    P --> S[StepExecutionSplitter: tạo StepExecution]
+    M --> P[Partitioner: split data]
+    P --> S[StepExecutionSplitter: create StepExecutions]
     S --> H[TaskExecutorPartitionHandler]
-    H -->|setTaskExecutor| E[TaskExecutor: pool 4 luồng]
-    H -->|setStep| W[Worker Step dùng chung cấu hình]
-    E --> X1[Partition 0: StepExecution + Context riêng]
-    E --> X2[Partition 1: StepExecution + Context riêng]
-    E --> X3[Partition 2: StepExecution + Context riêng]
+    H -->|setTaskExecutor| E[TaskExecutor: 4-thread pool]
+    H -->|setStep| W[Shared Worker Step configuration]
+    E --> X1[Partition 0: dedicated StepExecution + Context]
+    E --> X2[Partition 1: dedicated StepExecution + Context]
+    E --> X3[Partition 2: dedicated StepExecution + Context]
     X1 --> W
     X2 --> W
     X3 --> W
@@ -35,9 +35,9 @@ flowchart TD
     X3 -.-> R
 ```
 
-Mũi tên `setStep` diễn tả handler biết **đối tượng `Step` nào để gọi**. Nó **không** tạo một bản sao bean `Step` cho mỗi thread. Các partition có `StepExecution` và `ExecutionContext` riêng; bean worker `Step` có thể là cùng một instance được gọi nhiều lần. Những resource có trạng thái theo partition, đặc biệt reader, nên được cấu hình bằng `@StepScope` để tạo instance thực tế riêng cho từng `StepExecution`.
+The `setStep` arrow shows that the handler knows **which `Step` object to invoke**. It does **not** create a copy of the `Step` bean for each thread. Partitions have their own `StepExecution` and `ExecutionContext`; the worker `Step` bean can be the same instance invoked multiple times. Resources with per-partition state, especially readers, should be configured with `@StepScope` so a separate instance is created for each `StepExecution`.
 
-## 2. Ba đường nối quyết định có chạy song song được không
+## 2. Three Connections That Determine Parallel Execution
 
 ```text
 managerStep
@@ -45,26 +45,26 @@ managerStep
     .partitionHandler(localPartitionHandler)
 
 localPartitionHandler
-    .setStep(workerStep)             // Worker Step thực thi từng partition
-    .setTaskExecutor(partitionExecutor) // Pool lên lịch partition
-    .setGridSize(8)                  // Gợi ý số partition được tạo
+    .setStep(workerStep)                // Worker Step that executes each partition
+    .setTaskExecutor(partitionExecutor) // Pool that schedules partitions
+    .setGridSize(8)                     // Hint for how many partitions to create
 ```
 
-Trong đó:
+Specifically:
 
-1. **`.partitioner("orders.worker", ...)`** chỉ ra tên worker step dùng khi tạo metadata `StepExecution` cho các partition. Nó không thay cho việc truyền đối tượng worker step vào handler. Tên phải nhất quán với worker `Step` đã định nghĩa.
-2. **`handler.setStep(workerStep)`** đăng ký đúng **`Step` cần được thực thi**. Worker step có cấu hình transaction, reader, processor, writer, listener như một step Spring Batch thông thường.
-3. **`handler.setTaskExecutor(partitionExecutor)`** quyết định cách lên lịch nhiều lần thực thi worker step. Không cung cấp executor bất đồng bộ thì handler mặc định dùng `SyncTaskExecutor`, nên các partition chạy tuần tự.
-4. **`handler.setGridSize(8)`** truyền *gợi ý* số phần việc cho splitter/partitioner. Con số 8 không tự sinh 8 thread; `Partitioner` có thể trả ít partition hơn, và pool chỉ chạy số thread được cấp.
-5. **`.partitionHandler(localPartitionHandler)`** nối manager `PartitionStep` với handler đã cấu hình. Thiếu đường nối này thì manager không dùng handler bạn vừa tạo.
+1. **`.partitioner("orders.worker", ...)`** specifies the worker step name used when creating `StepExecution` metadata for partitions. It does not replace passing the worker step object to the handler. The name must match the defined worker `Step`.
+2. **`handler.setStep(workerStep)`** registers the exact **`Step` to be executed**. The worker step configures its transaction manager, reader, processor, writer, and listeners like a normal Spring Batch step.
+3. **`handler.setTaskExecutor(partitionExecutor)`** determines how multiple worker step executions are scheduled. Without an asynchronous executor, the handler defaults to `SyncTaskExecutor`, so partitions run sequentially.
+4. **`handler.setGridSize(8)`** passes a *hint* for the number of slices to the splitter/partitioner. The number 8 does not automatically spawn 8 threads; `Partitioner` may return fewer partitions, and the pool only runs as many threads as it is allocated.
+5. **`.partitionHandler(localPartitionHandler)`** connects the manager `PartitionStep` to the configured handler. Missing this connection means the manager will not use the handler you just created.
 
-Phân biệt cách này với cấu hình `.taskExecutor(...)` **trực tiếp trên một chunk worker step**: cách đó biến bản thân chunk step thành một multi-threaded step, là **một tầng concurrency khác**. Khi đã chạy nhiều worker partition song song, thường nên để mỗi worker step chạy chunk tuần tự trước; chỉ bật thêm multi-threading *bên trong* worker nếu đo được lợi ích và đã kiểm chứng thread safety, transaction và ngân sách kết nối.
+Distinguish this from configuring `.taskExecutor(...)` **directly on a chunk worker step**: that turns the chunk step itself into a multi-threaded step, which is **a different layer of concurrency**. When already running multiple worker partitions in parallel, it is usually best to keep each worker step executing chunks sequentially first; only enable additional multi-threading *inside* the worker if benchmarks prove a benefit and thread safety, transactions, and connection budgets are verified.
 
-## 3. Ví dụ hoàn chỉnh về đường liên kết: Spring Batch 5.2.x
+## 3. Complete Wiring Example: Spring Batch 5.2.x
 
-Giả sử bảng nguồn `source_order(id BIGINT PRIMARY KEY, amount DECIMAL(...))` có 10.000 bản ghi với ID liên tục từ 1 đến 10.000. Bảng đích `processed_order` có khóa duy nhất theo `id`. Ta muốn chia thành **8 partition**, tối đa **4 partition chạy đồng thời** trong một JVM. Ví dụ sử dụng API **Spring Batch 5.2.x** và Spring Framework; các import Java được lược bỏ để tập trung vào wiring. Ứng dụng cần cấu hình `DataSource`, `JobRepository`, `PlatformTransactionManager` và Spring Batch context/`StepScope` như bình thường.
+Suppose the source table `source_order(id BIGINT PRIMARY KEY, amount DECIMAL(...))` contains 10,000 records with contiguous IDs from 1 to 10,000. The target table `processed_order` has a unique key on `id`. We want to split into **8 partitions**, with at most **4 partitions running concurrently** within one JVM. The example uses the **Spring Batch 5.2.x** and Spring Framework APIs; Java imports are omitted below to focus on wiring. The application must configure `DataSource`, `JobRepository`, `PlatformTransactionManager`, and Spring Batch context/`StepScope` as usual.
 
-### Bước A — Tạo pool dành cho partition
+### Step A — Create a Pool Dedicated to Partitions
 
 ```java
 @Bean
@@ -79,9 +79,9 @@ public ThreadPoolTaskExecutor partitionExecutor() {
 }
 ```
 
-Với pool cố định 4 thread, tại một thời điểm tối đa 4 task partition chạy, các task còn lại chờ queue khi còn sức chứa. Queue capacity là giới hạn của **executor**, không bảo đảm worker sẽ tự giảm tốc độ phát nếu pool đầy; cần chọn chính sách xử lý rejection/timeout phù hợp. Tránh `SimpleAsyncTaskExecutor` không giới hạn khi số partition hoặc số job đồng thời lớn.
+With a fixed pool of 4 threads, at most 4 partition tasks run at a time, and remaining tasks wait in the queue as long as capacity permits. Queue capacity is an **executor** limit and does not guarantee backpressure on task submission if the pool fills up; choose an appropriate rejection/timeout policy. Avoid an unbounded `SimpleAsyncTaskExecutor` when the number of partitions or concurrent jobs is large.
 
-### Bước B — Chia dữ liệu không chồng lấn
+### Step B — Split Data Without Overlap
 
 ```java
 @Bean
@@ -107,11 +107,11 @@ public Partitioner orderRangePartitioner() {
 }
 ```
 
-Với `gridSize = 8`, ví dụ tạo 8 khoảng, mỗi khoảng 1.250 ID. `partition0` nhận `[1, 1250]`, `partition1` nhận `[1251, 2500]` và cứ thế đến `partition7` nhận `[8751, 10000]`. Các context được gắn vào những `StepExecution` có tên tương tự `orders.worker:partition0`, `orders.worker:partition1`, ... trong metadata.
+With `gridSize = 8`, the example produces 8 ranges of 1,250 IDs each. `partition0` receives `[1, 1250]`, `partition1` receives `[1251, 2500]`, and so on up to `partition7` receiving `[8751, 10000]`. These contexts are attached to `StepExecution` instances named similarly to `orders.worker:partition0`, `orders.worker:partition1`, ... in metadata.
 
-**Giả định quan trọng:** ID 1–10.000 được chốt trước khi chạy và dữ liệu nguồn giữ tính nhất quán qua restart. Đoạn chia ID cố định chỉ dùng để minh họa. Trong production, cần lấy min/max hoặc danh sách phân vùng từ dữ liệu được chốt theo job instance, xử lý trường hợp bảng rỗng, ID không liên tục, ranh giới quá lớn và thay đổi dữ liệu trong lúc job đang chạy. Khi restart phải giữ **tên partition và ý nghĩa ranh giới ổn định**.
+**Important assumption:** IDs 1–10,000 are fixed prior to execution and the source data remains consistent across restarts. This hardcoded ID split is for illustration only. In production, fetch min/max or a partition list from data pinned to the job instance, and handle empty tables, sparse IDs, overly large ranges, and concurrent source changes during job execution. On restart, keep **partition names and boundary semantics stable**.
 
-### Bước C — Reader lấy dữ liệu theo `StepExecutionContext`
+### Step C — Reader Fetching Data from `StepExecutionContext`
 
 ```java
 record OrderRow(long id, BigDecimal amount) {}
@@ -138,11 +138,11 @@ public JdbcCursorItemReader<OrderRow> orderRangeReader(
 }
 ```
 
-`@StepScope` là mắt xích quan trọng khi **một bean worker `Step` dùng chung** thực thi nhiều `StepExecution` song song. Tại lúc Spring tạo cấu hình job, `fromId` và `toId` chưa phải giá trị cố định. Khi worker step thực sự chạy partition, scoped reader được tạo cho `StepExecution` tương ứng, lấy hai tham số qua SpEL. Mỗi partition có cursor và checkpoint state riêng, thay vì các thread cùng tranh một cursor.
+`@StepScope` is the critical link when **a shared worker `Step` bean** executes multiple `StepExecution` instances in parallel. When Spring constructs the job configuration, `fromId` and `toId` are not yet fixed values. When the worker step actually runs a partition, a scoped reader is created for that `StepExecution`, resolving both parameters via SpEL. Each partition gets its own cursor and checkpoint state instead of threads contending over a single cursor.
 
-Một `@StepScope` bean có phạm vi theo **`StepExecution`**, không phải mỗi chunk hoặc mỗi Java thread. Khi dùng scoped proxy cho `ItemStream`, nên khai báo kiểu trả về của `@Bean` đủ cụ thể như `JdbcCursorItemReader` ở ví dụ, để những phương thức lifecycle `open/update/close` được framework nhận diện và gọi đúng.
+A `@StepScope` bean is scoped per **`StepExecution`**, not per chunk or per Java thread. When using a scoped proxy for an `ItemStream`, declare a sufficiently specific `@Bean` return type like `JdbcCursorItemReader` in the example so that `open/update/close` lifecycle methods are recognized and invoked properly by the framework.
 
-### Bước D — Worker step thực hiện nghiệp vụ
+### Step D — Worker Step Performing the Business Logic
 
 ```java
 @Bean
@@ -173,11 +173,11 @@ public Step workerStep(
 }
 ```
 
-Worker step **không cần** `.taskExecutor(partitionExecutor)`: handler bên ngoài đã chạy nhiều lần gọi worker step trên nhiều thread. Worker dùng chunk size 100, một reader theo partition và writer có thể được chia sẻ nếu đúng hợp đồng thread-safe (Javadoc của `JdbcBatchItemWriter` 5.2 cho biết nó thread-safe sau khi cấu hình hoàn tất). Trong production, transaction manager phải phù hợp `DataSource`, SQL phải tương thích database, và cần một cơ chế xử lý trùng theo ID nếu có retry hoặc tác dụng phụ bên ngoài. Ví dụ này chủ yếu chứng minh wiring; chưa bao gồm schema/migration, dữ liệu mẫu, cấu hình kết nối, logging và chính sách skip/retry.
+The worker step **does not need** `.taskExecutor(partitionExecutor)`: the outer handler already runs multiple invocations of the worker step across multiple threads. The worker uses a chunk size of 100, a per-partition reader, and a writer that can be shared if it honors the thread-safety contract (`JdbcBatchItemWriter` 5.2 Javadoc states that it is thread-safe after configuration completes). In production, the transaction manager must match the `DataSource`, the SQL must match the database dialect, and an ID-based deduplication mechanism is needed if retries or external side effects occur. This example primarily demonstrates wiring; schema/migrations, sample data, connection configuration, logging, and skip/retry policies are omitted.
 
-Nếu từng item cần transform, có thể thêm `.processor(itemProcessor)`; processor phải không có shared mutable state, hoặc mọi dependency dùng chung phải được đánh giá về thread safety.
+If each item needs transformation, you can add `.processor(itemProcessor)`; the processor must have no shared mutable state, or any shared dependencies must be evaluated for thread safety.
 
-### Bước E — Liên kết executor với worker step trong handler
+### Step E — Linking Executor and Worker Step in the Handler
 
 ```java
 @Bean
@@ -187,9 +187,9 @@ public PartitionHandler localPartitionHandler(
 
     TaskExecutorPartitionHandler handler =
             new TaskExecutorPartitionHandler();
-    handler.setStep(workerStep);                 // Worker Step cần chạy
-    handler.setTaskExecutor(partitionExecutor);  // Pool chạy partition
-    handler.setGridSize(8);                     // Gợi ý 8 partition
+    handler.setStep(workerStep);                 // Worker Step to execute
+    handler.setTaskExecutor(partitionExecutor);  // Pool running partitions
+    handler.setGridSize(8);                      // Hint for 8 partitions
     return handler;
 }
 
@@ -216,9 +216,9 @@ public Job partitionedOrdersJob(
 }
 ```
 
-Ba nơi cùng dùng `orders.worker` theo đúng nghĩa: **(1)** tên `Step` được khai báo bằng `new StepBuilder("orders.worker", ...)`, **(2)** tên truyền vào `partitioner("orders.worker", ...)` để splitter tạo partition execution, và **(3)** instance worker step được truyền vào `handler.setStep(workerStep)`. Thực tế `setStep` nhận object bean; nó không tìm bean chỉ dựa trên chuỗi tên của `partitioner`.
+Three places share `orders.worker` intentionally: **(1)** the `Step` name declared via `new StepBuilder("orders.worker", ...)`, **(2)** the name passed to `partitioner("orders.worker", ...)` so the splitter creates partition executions, and **(3)** the worker step instance passed to `handler.setStep(workerStep)`. In practice, `setStep` takes the bean object itself; it does not look up the bean solely by the string name passed to `partitioner`.
 
-### Các import cần dùng (Spring Batch 5.2.x)
+### Required Imports (Spring Batch 5.2.x)
 
 ```java
 import java.math.BigDecimal;
@@ -249,13 +249,13 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.transaction.PlatformTransactionManager;
 ```
 
-Đặt các bean và `record OrderRow` cùng một class `@Configuration` (hoặc những class Spring quản lý với cùng bean names); ứng dụng cần Spring Batch JDBC và Spring JDBC tương ứng phiên bản 5.2.x. Có thể dùng Spring Boot Batch autoconfiguration hoặc cấu hình Batch infrastructure phù hợp; tránh cấu hình chồng lấn nhiều `JobRepository`/`StepScope`. Đoạn mã tập trung vào **liên kết handler-executor-worker**, nên việc cung cấp hạ tầng database và dữ liệu thử nghiệm nằm ở ứng dụng chạy ví dụ.
+Place the beans and `record OrderRow` in the same `@Configuration` class (or Spring-managed classes with the same bean names); the application requires Spring Batch JDBC and Spring JDBC matching version 5.2.x. You can use Spring Boot Batch auto-configuration or an appropriate Batch infrastructure setup; avoid overlapping multiple `JobRepository`/`StepScope` configurations. The snippet focuses on **handler-executor-worker wiring**, so providing database infrastructure and test data belongs to the host application.
 
-> **Khác biệt phiên bản:** phần Java trên dùng `TaskExecutorPartitionHandler()` không tham số và `.setStep(...)`, `.setTaskExecutor(...)` theo API 5.2.x. Tài liệu Spring Batch 6.x có những ví dụ dùng constructor nhận `Step` và `TaskExecutor`; các package/API reader/writer cũng có thay đổi. Khi chuyển phiên bản, hãy tra đúng Javadoc của dependency đang cài và điều chỉnh imports, builder cùng transaction configuration. Không giả định các snippet 5.2.x sẽ biên dịch nguyên trạng trên 6.x.
+> **Version differences:** the Java code above uses the no-arg `TaskExecutorPartitionHandler()` and `.setStep(...)`, `.setTaskExecutor(...)` per the 5.2.x API. Spring Batch 6.x documentation includes examples using a constructor accepting `Step` and `TaskExecutor`; reader/writer packages/APIs also differ. When switching versions, consult the exact Javadoc of the installed dependencies and adjust imports, builders, and transaction configuration. Do not assume 5.2.x snippets will compile unmodified on 6.x.
 
-## 4. Điều gì xảy ra khi job bắt đầu chạy?
+## 4. What Happens When the Job Starts Running?
 
-Giả sử 8 partition, pool 4 thread:
+Assume 8 partitions and a 4-thread pool:
 
 ```mermaid
 sequenceDiagram
@@ -265,11 +265,11 @@ sequenceDiagram
     participant E as TaskExecutor: 4 threads
     participant W as Worker Step
 
-    J->>R: Tạo manager StepExecution
-    J->>R: Tạo/lấy 8 partition StepExecution + ExecutionContext
+    J->>R: Create manager StepExecution
+    J->>R: Create/fetch 8 partition StepExecutions + ExecutionContexts
     J->>H: handle(partition executions)
     H->>E: Submit partition0 ... partition7
-    par 4 partition đồng thời
+    par 4 concurrent partitions
         E->>W: execute(StepExecution partition0)
         W->>R: checkpoint/commit partition0
     and
@@ -282,46 +282,46 @@ sequenceDiagram
         E->>W: execute(StepExecution partition3)
         W->>R: checkpoint/commit partition3
     end
-    E->>W: Chạy các partition còn lại khi có slot
-    W-->>H: Kết quả StepExecution từng partition
-    H-->>J: Tập StepExecution đã hoàn tất
-    J->>R: Tổng hợp status cho manager StepExecution
+    E->>W: Run remaining partitions as slots open
+    W-->>H: StepExecution result for each partition
+    H-->>J: Collection of completed StepExecutions
+    J->>R: Aggregate status for manager StepExecution
 ```
 
-Đây là cách nhìn logic về lifecycle; Spring Batch có các chi tiết triển khai nội bộ như `FutureTask`, splitter và aggregator. Mỗi worker step có `StepExecution` riêng để đếm read/write/skip và lưu checkpoint. Thứ tự hoàn tất **không được bảo đảm**: partition nhỏ có thể hoàn thành trước dù được submit sau.
+This is a logical view of the lifecycle; Spring Batch has internal implementation details such as `FutureTask`, splitters, and aggregators. Each worker step has its own `StepExecution` to count reads/writes/skips and store checkpoints. Completion order is **not guaranteed**: a smaller partition may finish first even if submitted later.
 
-Trong ví dụ, `gridSize = 8` còn pool có 4 thread. Có 8 phần việc nhưng **không có 8 worker chạy cùng lúc**. Thời gian thực thi gần đúng chịu ảnh hưởng số thread và partition dài nhất; thêm partition có thể giúp san đều tải nếu các phân vùng mất thời gian khác nhau, nhưng cũng tăng chi phí tạo step execution, reader, transaction và metadata.
+In the example, `gridSize = 8` while the pool has 4 threads. There are 8 work units, **not 8 workers running simultaneously**. Approximate runtime is influenced by the thread count and the longest partition; adding partitions can help balance load if slices take uneven times, but it also increases the cost of creating step executions, readers, transactions, and metadata.
 
-## 5. `gridSize`, số thread và chunk size ảnh hưởng khác nhau
+## 5. `gridSize`, Thread Count, and Chunk Size Have Different Effects
 
-| Tham số | Điều thực sự kiểm soát | Ví dụ | Bẫy thường gặp |
+| Parameter | What It Actually Controls | Example | Common Pitfall |
 | --- | --- | --- | --- |
-| `handler.setGridSize(8)` | Gợi ý số partition mà splitter yêu cầu `Partitioner` tạo | 8 khoảng ID | Không có nghĩa 8 Java thread |
-| `executor.setCorePoolSize(4)` | Số thread lõi trong pool | 4 worker threads | Không tự chia dữ liệu thành 4 phần |
-| `executor.setMaxPoolSize(4)` | Giới hạn số thread tối đa | Không vượt 4 task đang chạy | Không tính đến số job/pool khác tranh DB |
-| `executor.setQueueCapacity(8)` | Số task tối đa chờ trong queue pool | 4 đang chạy, 4 chờ với 8 partition | Khi nhiều job cùng dùng pool, queue có thể đầy, gây reject |
-| `chunk(100, transactionManager)` | Số item mục tiêu trong mỗi transaction chunk | Khoảng 13 chunk cho mỗi partition 1.250 item | Không liên quan trực tiếp số partition hoặc số thread |
+| `handler.setGridSize(8)` | Partition count hint requested from `Partitioner` by the splitter | 8 ID ranges | Does not mean 8 Java threads |
+| `executor.setCorePoolSize(4)` | Core thread count in the pool | 4 worker threads | Does not automatically split data into 4 parts |
+| `executor.setMaxPoolSize(4)` | Maximum thread limit | No more than 4 running tasks | Does not account for other jobs/pools contending on DB |
+| `executor.setQueueCapacity(8)` | Maximum tasks waiting in the pool queue | 4 running, 4 waiting with 8 partitions | When multiple jobs share the pool, the queue can fill and cause rejections |
+| `chunk(100, transactionManager)` | Target items per transaction chunk | About 13 chunks per 1,250-item partition | Not directly tied to partition count or thread count |
 
-`gridSize` thường được đặt gần số thread khi partition tương đối cân bằng. Có thể đặt lớn hơn số thread nếu cần chia nhỏ miền dữ liệu để giảm **skew** (partition lớn/nhỏ khác nhau), nhưng `Partitioner` có quyền quyết định số lượng thực tế và **trên restart việc phân chia cũ phải được bảo toàn**. Không thể thay `gridSize` rồi mặc định các partition đã ghi metadata sẽ bị chia lại an toàn.
+`gridSize` is often set close to the thread count when partitions are relatively balanced. It can be set higher than the thread count to break the data range into smaller slices and reduce **skew** (unequal partition sizes), though `Partitioner` decides the actual count and **on restart the prior split must be preserved**. You cannot change `gridSize` and assume already-persisted partition metadata will be safely re-sliced.
 
-Một trường hợp đáng đo: 8 partition, trong đó một partition chứa 70% bản ghi do ID phân bố lệch. Dù có 4 thread, đa số worker sẽ nhàn rỗi chờ partition nặng nhất. Cần chia theo khối lượng thực tế, theo thời gian, file, hash key ổn định hoặc chia nhiều partition nhỏ hơn, không chỉ tăng pool size.
+A case worth measuring: 8 partitions where one partition contains 70% of records due to skewed IDs. Even with 4 threads, most workers sit idle waiting for the heaviest partition. Split by actual volume, time, file, stable hash key, or use more smaller partitions rather than merely increasing pool size.
 
-## 6. Lưu ý về thread safety và `@StepScope`
+## 6. Thread Safety and `@StepScope` Considerations
 
-**Local partitioning** có thể khiến cùng một bean `Step` chạy nhiều `StepExecution` đồng thời. Điều này khác một step tuần tự chạy chỉ một execution. Hãy phân biệt:
+**Local partitioning** can cause the same `Step` bean to execute multiple `StepExecution` instances concurrently. This differs from a sequential step running only one execution. Distinguish carefully:
 
-- **State theo partition:** `ExecutionContext`, cursor, checkpoint, file nguồn/đích và bộ đệm tạm nên thuộc từng `StepExecution` hoặc được quản lý bằng giao dịch/cô lập rõ ràng. `@StepScope` giúp tạo reader/processor/writer riêng theo partition khi cần.
-- **State dùng chung:** bean singleton như service, cache, writer hoặc client được chia sẻ giữa nhiều partition phải an toàn luồng nếu có thể bị gọi đồng thời.
-- **Transaction:** mỗi worker chunk có transaction của step tương ứng; một field Java hoặc `AtomicLong` không phải dữ liệu transaction và không tự rollback khi chunk thất bại.
-- **ThreadLocal:** không dùng như nguồn dữ liệu nghiệp vụ hoặc checkpoint. Thread pool tái sử dụng thread, còn restart có thể chạy partition trên thread khác.
+- **Per-partition state:** `ExecutionContext`, cursors, checkpoints, source/target files, and temporary buffers should belong to each `StepExecution` or be isolated explicitly via transactions. `@StepScope` creates per-partition readers/processors/writers when needed.
+- **Shared state:** singleton beans such as services, caches, writers, or clients shared across multiple partitions must be thread-safe if invoked concurrently.
+- **Transactions:** each worker chunk has its own step transaction; a Java field or `AtomicLong` is not transactional data and does not automatically roll back when a chunk fails.
+- **ThreadLocal:** do not use it as a business data source or checkpoint. Thread pools reuse threads, and a restart may run a partition on a different thread.
 
-Ví dụ **sai** nếu dùng singleton reader giữ cursor cho nhiều partition:
+A **broken** example using a singleton reader that holds a cursor across multiple partitions:
 
 ```java
 @Bean
 public JdbcCursorItemReader<OrderRow> wrongSingletonReader(DataSource ds) {
-    // Không lấy fromId/toId từ StepExecutionContext,
-    // nhiều partition có thể cùng tranh cursor, trùng hoặc thiếu bản ghi.
+    // Does not read fromId/toId from StepExecutionContext;
+    // multiple partitions may contend over the cursor, duplicating or missing records.
     return new JdbcCursorItemReaderBuilder<OrderRow>()
             .name("sharedReader")
             .dataSource(ds)
@@ -332,86 +332,86 @@ public JdbcCursorItemReader<OrderRow> wrongSingletonReader(DataSource ds) {
 }
 ```
 
-Chuyển reader sang `@StepScope` và bind khoảng ID thực tế của từng partition, như ở bước C. `@StepScope` tự nó không biến **mọi dependency** thành thread-safe: nếu service dùng chung có `ArrayList` mutable hoặc một cache không đồng bộ, vẫn có race condition. Đồng thời, nếu hai partition viết cùng ID, scoped writer cũng không thay thế unique constraint/locking của database.
+Move the reader to `@StepScope` and bind each partition's actual ID range, as shown in Step C. `@StepScope` alone does not make **all dependencies** thread-safe: if a shared service holds a mutable `ArrayList` or an unsynchronized cache, race conditions still occur. Likewise, if two partitions write the same ID, a scoped writer does not replace database unique constraints or locking.
 
-## 7. Restart, checkpoint và tránh xử lý trùng
+## 7. Restart, Checkpointing, and Avoiding Duplicate Processing
 
-Một ưu điểm của partitioning là mỗi partition có **`StepExecution` và trạng thái riêng**. Ví dụ 8 partition, 6 thành công, 1 thất bại khi đọc, 1 thất bại khi ghi: manager step thường bị đánh dấu thất bại; khi restart cùng `JobInstance` theo cơ chế Spring Batch, những partition đã hoàn tất có thể được giữ nguyên còn partition chưa thành công được chạy lại từ trạng thái lưu. Kết quả thực tế phụ thuộc trạng thái metadata, cấu hình restart và khả năng lưu checkpoint của reader/writer.
+One advantage of partitioning is that each partition has its own **`StepExecution` and status**. For example, out of 8 partitions, 6 succeed, 1 fails on read, and 1 fails on write: the manager step is typically marked failed; when restarting the same `JobInstance` via Spring Batch mechanisms, completed partitions can be skipped while failed partitions resume from persisted state. Actual behavior depends on metadata state, restart settings, and the reader/writer's checkpoint capability.
 
-Cần bảo vệ các tính chất sau:
+Protect the following properties:
 
-1. **Partition names và boundaries ổn định.** Không thay đổi cách phân dải ID một cách tùy tiện giữa lần chạy đầu và restart. Nếu muốn tạo dải mới cho job mới, phân biệt bằng `JobParameters`/`JobInstance` phù hợp.
-2. **Checkpoint lưu được.** Reader là `ItemStream` được Spring Batch mở/cập nhật/đóng đúng lifecycle; không giấu cursor trong singleton ngoài cơ chế metadata.
-3. **Nguồn dữ liệu ổn định.** Cursor reader restart theo vị trí đọc có thể gặp vấn đề nếu bảng nguồn có thêm/xóa/sửa dòng hoặc thứ tự query thay đổi. Chọn snapshot/dataset cố định và `ORDER BY` ổn định.
-4. **Ghi đích idempotent.** Chunk đã commit có thể được nhìn thấy khi một cơ chế gửi message/side effect thất bại. Với insert, dùng unique key và chính sách upsert/dedup nếu nghiệp vụ cần cho phép chạy lại; không mặc định nuốt mọi lỗi duplicate.
-5. **Xử lý lỗi không làm mất item.** Executor reject vì queue đầy phải được chuyển thành lỗi có thể quan sát và phục hồi theo cấu hình, không bị bắt rồi bỏ qua khiến manager báo thành công giả.
+1. **Stable partition names and boundaries.** Do not arbitrarily change ID range partitioning between the initial run and a restart. To create fresh ranges for a new job, differentiate via appropriate `JobParameters`/`JobInstance`.
+2. **Persistable checkpoints.** Readers are `ItemStream` instances opened, updated, and closed by Spring Batch according to lifecycle hooks; do not hide cursors inside singletons outside metadata management.
+3. **Stable data sources.** A cursor reader restarting by read position can misbehave if rows are inserted/deleted/updated in the source table or if query ordering shifts. Use a fixed snapshot/dataset and a deterministic `ORDER BY`.
+4. **Idempotent target writes.** Committed chunks may already be visible when a messaging step or side effect fails. For inserts, use unique keys and an upsert/dedup strategy if business logic allows reruns; do not blindly swallow all duplicate errors.
+5. **Failure handling without dropping items.** Executor rejections due to a full queue must surface as observable, recoverable failures per configuration, never caught and ignored in a way that makes the manager report false success.
 
-**Phân biệt đúng:** an toàn luồng cho reader/processor/writer không bảo đảm **exactly-once** đối với tác dụng phụ ngoài transaction. Khi worker gọi API hoặc xuất file bên ngoài database, phải thiết kế idempotency key, staging/atomic rename, outbox hoặc quy trình đối soát phù hợp.
+**Accurate distinction:** thread safety for reader/processor/writer does not guarantee **exactly-once** delivery for external non-transactional side effects. When a worker calls an API or writes files outside the database, design idempotency keys, staging/atomic renames, outbox patterns, or proper reconciliation jobs.
 
-## 8. Lỗi wiring thường gặp và cách chẩn đoán
+## 8. Common Wiring Errors and How to Diagnose Them
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xác minh/sửa |
+| Symptom | Common Cause | How to Verify / Fix |
 | --- | --- | --- |
-| Chỉ thấy một thread dù có nhiều partition | Handler chưa được truyền executor bất đồng bộ; đang dùng `SyncTaskExecutor` mặc định; hoặc chỉ có 1 partition | Kiểm tra `setTaskExecutor`, tên thread, số `StepExecution` thực tế |
-| `TaskExecutorPartitionHandler` lỗi khởi tạo thiếu `Step` | Quên `setStep` hoặc truyền null | Inject bean worker step và kiểm tra `handler.getStep()` |
-| Manager chạy nhưng worker chưa đúng dữ liệu | `partitioner(...)` truyền tên sai; `StepExecutionContext` thiếu key; `@StepScope` chưa bật | So sánh tên `Step`, log `stepExecutionId`, `fromId`/`toId`, metadata partition |
-| Các partition cùng đọc một dải ID | Reader singleton hoặc biểu thức SpEL không lấy đúng context | Dùng `@StepScope`; kiểm tra SQL params và tập ID đọc theo partition |
-| Duplicate hoặc thiếu output | Partition ranges chồng nhau; source thay đổi; reader state bị chia sẻ | Kiểm tra min/max, `ORDER BY`, snapshot và unique key đích |
-| Pool đầy và task bị từ chối | `gridSize` cao, queue nhỏ, nhiều job dùng chung pool | Đo active/queue/rejected, điều chỉnh hạn mức và handling failure |
-| Thêm thread nhưng job không nhanh hơn | DB connection pool, lock, writer, disk hoặc một partition quá nặng | Benchmark theo partition, đo wait time và skew; điều chỉnh partitioning |
-| Chạy lại lỗi `DuplicateKeyException` | Side effect đã commit nhưng checkpoint/restart hoặc tải lại chạm cùng business ID | Xác minh transaction, trạng thái job và idempotency; không tắt unique constraint |
-| Có `@StepScope` nhưng vẫn bị race | Một dependency singleton mà scoped bean gọi vào không thread-safe | Kiểm tra toàn bộ call chain, không chỉ annotation trên reader |
+| Only one thread observed despite multiple partitions | Handler was not given an async executor; using default `SyncTaskExecutor`; or only 1 partition exists | Check `setTaskExecutor`, thread names, and actual `StepExecution` count |
+| `TaskExecutorPartitionHandler` fails init due to missing `Step` | Forgot `setStep` or passed null | Inject the worker step bean and inspect `handler.getStep()` |
+| Manager runs but workers get wrong data | Wrong name passed to `partitioner(...)`; missing key in `StepExecutionContext`; `@StepScope` missing | Compare `Step` names, log `stepExecutionId`, `fromId`/`toId`, and partition metadata |
+| All partitions read the same ID range | Singleton reader or SpEL expression fails to read context | Use `@StepScope`; inspect SQL parameters and IDs read per partition |
+| Duplicate or missing output | Overlapping partition ranges; mutable source; shared reader state | Verify min/max, `ORDER BY`, snapshot, and target unique keys |
+| Pool full and tasks rejected | High `gridSize`, small queue, multiple jobs sharing the pool | Measure active/queue/rejected counts, adjust limits and failure handling |
+| Adding threads does not speed up the job | DB connection pool, locks, writer, disk, or one overly heavy partition | Benchmark per partition, measure wait times and skew; tune partitioning |
+| Rerun fails with `DuplicateKeyException` | Side effect already committed while checkpoint/restart or reload hit the same business ID | Verify transactions, job state, and idempotency; do not disable unique constraints |
+| `@StepScope` present yet race still happens | A singleton dependency invoked by the scoped bean is not thread-safe | Audit the entire call chain, not just annotations on the reader |
 
-## 9. Kiểm thử có ý nghĩa trước khi đưa vào production
+## 9. Meaningful Testing Before Going to Production
 
-Với ví dụ 10.000 ID và 8 partition, nên kiểm tra theo **dữ liệu đã commit** và **metadata**:
+For the 10,000-ID and 8-partition example, verify both **committed data** and **metadata**:
 
-1. **Happy path:** `Job` kết thúc `COMPLETED`, có đúng 8 `StepExecution` worker theo những tên/ID dự kiến; hợp tập ID đầu ra bằng chính xác tập nguồn, không trùng, không thiếu. Tổng `readCount`/`writeCount` có ý nghĩa theo dữ liệu mẫu và filter/skip đã cấu hình.
-2. **Kiểm tra song song thật:** log tên thread, `stepExecutionId`, `partitionName`, thời điểm bắt đầu/kết thúc; phải quan sát tối đa khoảng 4 worker hoạt động cùng lúc. Thay executor thành `SyncTaskExecutor` trong test đối chứng để thấy sự khác biệt.
-3. **Kiểm tra boundary:** dải ID chồng nhau hoặc bỏ trống phải khiến test thất bại; thử dataset có lỗ ID, dữ liệu lệch, ít bản ghi hơn `gridSize` và partition rỗng.
-4. **Kiểm tra lỗi:** tạo lỗi ghi tại một partition sau vài chunk, xác minh manager không báo thành công giả; restart đúng job instance và đối chiếu dữ liệu kết quả cùng checkpoint.
-5. **Kiểm tra tài nguyên:** thử 2, 4, 8 worker với cùng dataset, đo item/giây commit, job duration, CPU, heap/GC, connection pool wait, locks, queue depth/rejection và độ dài partition chậm nhất.
-6. **Kiểm tra shutdown/cancel:** dừng job trong lúc nhiều worker đang chạy, xác minh signal lỗi/trạng thái và khả năng phục hồi; không để task chạy không được quản lý sau khi manager hoàn tất giả.
+1. **Happy path:** `Job` finishes `COMPLETED` with exactly 8 worker `StepExecution` instances matching expected names/IDs; the union of output IDs equals the exact source set with no duplicates or gaps. Total `readCount`/`writeCount` aligns with sample data and configured filters/skips.
+2. **True concurrency check:** log thread name, `stepExecutionId`, `partitionName`, and start/end timestamps; you should observe up to ~4 workers active concurrently. Swap the executor to `SyncTaskExecutor` in a control test to confirm the difference.
+3. **Boundary testing:** overlapping or gapped ID ranges must fail tests; test datasets with ID gaps, skewed data, fewer records than `gridSize`, and empty partitions.
+4. **Failure testing:** trigger a write error in one partition after several chunks, verify the manager does not report false success; restart the same job instance and verify output data and checkpoints.
+5. **Resource testing:** test 2, 4, and 8 workers on the same dataset, measuring committed items/second, job duration, CPU, heap/GC, connection pool wait, locks, queue depth/rejections, and slowest partition duration.
+6. **Shutdown/cancellation testing:** stop the job while multiple workers are active, verify error/status signaling and recoverability; ensure no unmanaged tasks keep running after a false manager completion.
 
-Một kết quả đáng tin cậy không chỉ là `BatchStatus.COMPLETED`: nếu 10.000 nguồn đầu vào không filter, đích cần có **10.000 business ID duy nhất**, giá trị chính xác và không có ID ngoài phạm vi. Một job có trạng thái hoàn tất nhưng thiếu 500 ID vì partitioner sai vẫn là thất bại nghiệp vụ.
+A trustworthy outcome is more than `BatchStatus.COMPLETED`: if 10,000 input records have no filters, the target must hold **10,000 unique business IDs**, accurate values, and no out-of-range IDs. A job marked complete while missing 500 IDs due to a buggy partitioner is still a business failure.
 
-## 10. Chọn số partition và thread theo tài nguyên thực tế
+## 10. Sizing Partitions and Threads to Real Resources
 
-Không có quy tắc `gridSize = số CPU × N` phù hợp mọi workload. Với 4 worker chunks đồng thời và mỗi chunk dùng một DB connection, pool DB cần đủ kết nối cho cả worker, `JobRepository` và các ứng dụng khác; nếu worker call API, quota API có thể là giới hạn nhỏ hơn.
+No `gridSize = CPU cores × N` rule fits every workload. With 4 concurrent worker chunks each using a DB connection, the DB pool needs enough connections for workers, `JobRepository`, and other application traffic; if workers call an external API, API quota may be the tighter limit.
 
-**Ví dụ đo giả định** (không phải kết quả benchmark chính thức):
+**Hypothetical measurement example** (not official benchmark results):
 
-| `gridSize` | Thread pool | Thời gian | Quan sát | Quyết định |
+| `gridSize` | Thread Pool | Duration | Observation | Decision |
 | ---: | ---: | ---: | --- | --- |
-| 1 | 1 | 40 phút | Baseline, CPU nhàn | Có thể thử scale |
-| 4 | 4 | 14 phút | DB còn khả năng, các vùng tương đối đều | Có lợi |
-| 8 | 4 | 12 phút | Một số partition nhỏ chạy xen kẽ, giảm tail | Ứng viên tốt |
-| 16 | 4 | 12 phút | Metadata/checkpoint tăng, throughput không cải thiện | Không cần thêm partition |
-| 16 | 8 | 13 phút | DB connection wait/lock tăng | Quá mức tại DB |
+| 1 | 1 | 40 min | Baseline, CPU idle | Candidate to scale |
+| 4 | 4 | 14 min | DB has headroom, slices relatively balanced | Beneficial |
+| 8 | 4 | 12 min | Smaller partitions interleave, reducing tail latency | Strong candidate |
+| 16 | 4 | 12 min | Metadata/checkpoint overhead grows, throughput flat | No need for more partitions |
+| 16 | 8 | 13 min | DB connection wait/locking increases | Excessive for DB |
 
-Trước khi thay đổi cấu hình, cần hỏi: dữ liệu có phân bố đồng đều không, từng partition có mở cursor lâu không, writer có tranh cùng bảng/khóa không, thời gian job bị chi phối bởi CPU, DB, I/O hay API nào? Một số partition với mỗi partition tương đối lớn có thể dễ restart và vận hành hơn hàng nghìn partition rất nhỏ.
+Before changing configuration, ask: is data evenly distributed, do partitions keep cursors open long, do writers contend on the same table/locks, and is job duration dominated by CPU, DB, I/O, or APIs? A moderate number of relatively large partitions can be easier to restart and operate than thousands of tiny ones.
 
-Nếu workload cần **nhiều JVM/máy**, `TaskExecutorPartitionHandler` trực tiếp chỉ thực thi local trong một JVM. Hãy cân nhắc **remote partitioning** với broker và `MessageChannelPartitionHandler` thay vì tưởng tăng `gridSize` sẽ tự phân công sang máy khác. Nếu cần song song nhiều flow hoàn toàn độc lập, dùng **parallel steps**; nếu chỉ muốn nhiều chunk cùng chạy trong một step, đó là một mô hình khác với **local partitioning**. Chọn theo ranh giới dữ liệu, transaction và nút thắt được đo.
+If a workload requires **multiple JVMs/machines**, `TaskExecutorPartitionHandler` directly executes only locally in a single JVM. Consider **remote partitioning** with a broker and `MessageChannelPartitionHandler` instead of expecting a higher `gridSize` to dispatch work to other hosts. If you need multiple completely independent flows in parallel, use **parallel steps**; if you only want concurrent chunks within one step, that is a different model from **local partitioning**. Choose based on data boundaries, transactions, and measured bottlenecks.
 
-## 11. Checklist liên kết `TaskExecutor` với worker step
+## 11. Checklist for Linking `TaskExecutor` with a Worker Step
 
-- [ ] Manager được tạo bằng `partitioner(workerStepName, partitioner)` và `.partitionHandler(handler)`.
-- [ ] Tên worker trong metadata nhất quán với `Step` đã tạo; `handler.setStep(actualWorkerStep)` nhận đúng object `Step`.
-- [ ] `handler.setTaskExecutor(boundedExecutor)` nhận đúng pool; không còn chạy đồng bộ ngoài ý muốn.
-- [ ] `gridSize` phù hợp cách chia dữ liệu; không nhầm số partition với số thread.
-- [ ] Reader và state liên quan tới partition được cách ly bằng `StepExecutionContext` và `@StepScope` khi cần.
-- [ ] Writer/processor/service singleton chịu được các partition chạy đồng thời hoặc được tách scope/đồng bộ hợp lý.
-- [ ] Bản ghi metadata, `JobRepository`, transaction manager và dữ liệu nguồn/đích có khả năng restart đúng.
-- [ ] Đã xác minh queue đầy, worker lỗi, rollback và restart không làm mất hoặc ghi trùng nghiệp vụ.
-- [ ] Chạy benchmark với throughput **đã commit**, mức sử dụng connection pool, queue, CPU/GC và partition skew.
-- [ ] Cấu hình và imports đã được kiểm tra theo đúng phiên bản Spring Batch đang chạy.
+- [ ] Manager is built with `partitioner(workerStepName, partitioner)` and `.partitionHandler(handler)`.
+- [ ] Worker name in metadata matches the created `Step`; `handler.setStep(actualWorkerStep)` receives the actual `Step` object.
+- [ ] `handler.setTaskExecutor(boundedExecutor)` receives the intended pool; no accidental synchronous execution remains.
+- [ ] `gridSize` matches the data-splitting strategy; partition count is not confused with thread count.
+- [ ] Readers and partition-specific state are isolated via `StepExecutionContext` and `@StepScope` when needed.
+- [ ] Singleton writers/processors/services safely handle concurrent partitions or are appropriately scoped/synchronized.
+- [ ] Metadata records, `JobRepository`, transaction manager, and source/target data support clean restarts.
+- [ ] Verified that full queues, worker failures, rollbacks, and restarts neither drop nor duplicate business data.
+- [ ] Benchmarked **committed** throughput, connection pool utilization, queue behavior, CPU/GC, and partition skew.
+- [ ] Configuration and imports are verified against the exact Spring Batch version in use.
 
-**Ghi nhớ:** mối liên kết quyết định trong local partitioning là `managerStep → PartitionHandler → (TaskExecutor + worker Step)`. `TaskExecutor` chạy các **partition `StepExecution`**, `Step` chứa logic nghiệp vụ, còn `ExecutionContext` tách dữ liệu của từng partition. Cấu hình đúng ba đường nối ấy, rồi kiểm chứng scope, transaction, checkpoint và tài nguyên, mới biến partitioning thành cách scale an toàn.
+**Key takeaway:** the decisive link in local partitioning is `managerStep → PartitionHandler → (TaskExecutor + worker Step)`. `TaskExecutor` runs the **partition `StepExecution` instances**, `Step` encapsulates the business logic, and `ExecutionContext` isolates each partition's data. Wire these three connections properly, then verify scoping, transactions, checkpoints, and resources to make partitioning a safe scaling strategy.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Spring Batch 5.2 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/5.2/scalability.html): cấu hình manager `PartitionStep`, `TaskExecutorPartitionHandler`, `gridSize`, `Partitioner` và `@StepScope`.
-- [Spring Batch 5.2 — `TaskExecutorPartitionHandler` API](https://docs.spring.io/spring-batch/docs/5.2.0/api/org/springframework/batch/core/partition/support/TaskExecutorPartitionHandler.html): `setStep`, `setTaskExecutor`, `afterPropertiesSet` và `doHandle`.
-- [Spring Batch 5.2 — `Partitioner` API](https://docs.spring.io/spring-batch/docs/5.2.2/api/org/springframework/batch/core/partition/support/Partitioner.html): quy ước tạo context và tên partition.
-- [Spring Batch — `StepScope` API](https://docs.spring.io/spring-batch/docs/current/api/org/springframework/batch/core/scope/StepScope.html): lifecycle scope theo `StepExecution` và late binding context.
-- [Spring Batch — `JdbcBatchItemWriter` API](https://docs.spring.io/spring-batch/docs/current/api/org/springframework/batch/item/database/JdbcBatchItemWriter.html): contract thread safety của writer sau khi cấu hình hoàn tất.
+- [Spring Batch 5.2 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/5.2/scalability.html): configuring manager `PartitionStep`, `TaskExecutorPartitionHandler`, `gridSize`, `Partitioner`, and `@StepScope`.
+- [Spring Batch 5.2 — `TaskExecutorPartitionHandler` API](https://docs.spring.io/spring-batch/docs/5.2.0/api/org/springframework/batch/core/partition/support/TaskExecutorPartitionHandler.html): `setStep`, `setTaskExecutor`, `afterPropertiesSet`, and `doHandle`.
+- [Spring Batch 5.2 — `Partitioner` API](https://docs.spring.io/spring-batch/docs/5.2.2/api/org/springframework/batch/core/partition/support/Partitioner.html): conventions for generating partition contexts and names.
+- [Spring Batch — `StepScope` API](https://docs.spring.io/spring-batch/docs/current/api/org/springframework/batch/core/scope/StepScope.html): `StepExecution`-scoped lifecycle and late-binding context.
+- [Spring Batch — `JdbcBatchItemWriter` API](https://docs.spring.io/spring-batch/docs/current/api/org/springframework/batch/item/database/JdbcBatchItemWriter.html): thread-safety contract of the writer after configuration completes.

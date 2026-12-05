@@ -1,81 +1,81 @@
-# Tránh dùng dữ liệu do một ứng dụng ghi làm bằng chứng cấp quyền không kiểm chứng
+# Avoid Using Data Written by One Application as Unverified Authorization Proof
 
-Khi nhiều ứng dụng Spring dùng chung Redis, JDBC hoặc cookie session, dữ liệu do ứng dụng A ghi có thể được ứng dụng B đọc. Khả năng chia sẻ này hữu ích cho trạng thái người dùng và trải nghiệm liền mạch, nhưng không có nghĩa mọi thuộc tính trong session đều là bằng chứng cấp quyền đáng tin cậy.
+When multiple Spring applications share Redis, JDBC, or session cookies, data written by application A can be read by application B. This sharing capability is useful for user state and a seamless experience, yet it does not mean every attribute in the session is trustworthy authorization proof.
 
-Một thuộc tính như `isAdmin=true`, `tenantId=...`, `mfaPassed=true` hoặc `paymentApproved=true` chỉ là dữ liệu. Ứng dụng B phải biết ai đã ghi nó, dữ liệu được bảo vệ ra sao, có còn mới không, được phát hành cho ứng dụng nào và người ghi có quyền quyết định điều đó hay không. Nếu không xác minh được nguồn gốc và phạm vi, không dùng thuộc tính đó để cấp quyền.
+An attribute like `isAdmin=true`, `tenantId=...`, `mfaPassed=true`, or `paymentApproved=true` is just data. Application B must know who wrote it, how it was protected, whether it is still fresh, which application it was issued for, and whether the writer had authority to make that decision. If provenance and scope cannot be verified, do not use that attribute to grant permissions.
 
-Spring Session cung cấp cơ chế lưu và nạp session từ repository dùng chung; nó không tự định nghĩa ranh giới tin cậy giữa các ứng dụng, không ký mọi session attribute và không thay thế giao thức xác thực liên ứng dụng. Bài học này trình bày cách phân vùng session, xác minh dữ liệu chia sẻ, thiết kế SSO/authorization an toàn và kiểm thử các tình huống ứng dụng này ghi dữ liệu nhưng ứng dụng khác cố dùng nó làm căn cứ cấp quyền.
+Spring Session provides the mechanism to save and load sessions from a shared repository; it does not define trust boundaries between applications, does not sign every session attribute, and does not replace cross-application authentication protocols. This lesson covers how to partition sessions, verify shared data, design secure SSO/authorization, and test scenarios where one application writes data that another application attempts to treat as authorization evidence.
 
-## 1. Dữ liệu server-side không mặc nhiên là dữ liệu đáng tin
+## 1. Server-Side Data Is Not Inherently Trustworthy
 
-### 1.1. Session dùng chung mở rộng phạm vi ảnh hưởng
+### 1.1. Shared Sessions Widen the Impact Scope
 
-Trong ứng dụng Servlet, `SessionRepositoryFilter` tích hợp `HttpSession` với Spring Session repository. Khi nhiều ứng dụng dùng chung Redis namespace, JDBC table hoặc cùng session cookie, chúng có thể truy cập cùng một session ID và một phần session attributes.
+In a Servlet application, `SessionRepositoryFilter` integrates `HttpSession` with the Spring Session repository. When multiple applications share a Redis namespace, JDBC tables, or the same session cookie, they can access the same session ID and a shared set of session attributes.
 
-Ví dụ:
+For example:
 
-1. Ứng dụng A xác thực người dùng và ghi `userRole=ADMIN` vào session.
-2. Ứng dụng B nhận cùng cookie và nạp session từ kho dùng chung.
-3. B đọc `userRole` rồi cho phép truy cập chức năng quản trị.
-4. Nếu A ghi giá trị đó từ một nguồn chưa xác minh, hoặc một ứng dụng khác có thể sửa session, B đã biến dữ liệu không đáng tin thành quyền truy cập.
+1. Application A authenticates the user and writes `userRole=ADMIN` into the session.
+2. Application B receives the same cookie and loads the session from the shared store.
+3. B reads `userRole` and grants access to administrative functionality.
+4. If A wrote that value from an unverified source, or another application can modify the session, B has turned untrusted data into access privileges.
 
-Việc dữ liệu nằm trong Redis/JDBC thay vì trong browser chỉ chứng minh dữ liệu được lưu ở server. Nó không chứng minh writer đã được ủy quyền, payload chưa bị sửa, hoặc dữ liệu phù hợp với quyết định của ứng dụng đang đọc.
+The fact that data lives in Redis/JDBC instead of the browser only proves the data is stored server-side. It does not prove the writer was authorized, that the payload has not been altered, or that the data is valid for the reading application's decision.
 
-### 1.2. Những loại dữ liệu không nên tự động trở thành quyền
+### 1.2. Types of Data That Should Not Automatically Become Privileges
 
-| Session attribute hoặc dữ liệu chia sẻ | Rủi ro nếu dùng trực tiếp để cấp quyền |
+| Session attribute or shared data | Risk if used directly for authorization |
 |---|---|
-| `isAdmin`, `role`, `authorities` | Ứng dụng ghi dữ liệu có thể không có thẩm quyền gán vai trò trong ứng dụng đọc |
-| `tenantId`, `organizationId` | Có thể bị sửa để truy cập dữ liệu tenant khác hoặc không khớp với principal hiện tại |
-| `mfaPassed`, `verified=true` | Không có thời điểm, phương thức, assurance level hoặc phạm vi giao dịch được xác minh |
-| `accountEnabled`, `accountStatus` | Dữ liệu cũ có thể tiếp tục cho phép truy cập sau khi tài khoản bị khóa |
-| `paymentApproved`, `refundAllowed` | Một cờ trong session không chứng minh giao dịch đã được hệ thống thanh toán xác nhận |
-| `isOwner`, `canEdit` | Không bảo đảm người dùng hiện tại là chủ sở hữu tài nguyên cụ thể |
-| `userId` hoặc email | Không tự chứng minh danh tính nếu không gắn với Authentication đã xác minh |
+| `isAdmin`, `role`, `authorities` | The writing application may lack authority to assign roles in the reading application |
+| `tenantId`, `organizationId` | Could be altered to access another tenant's data or mismatch the current principal |
+| `mfaPassed`, `verified=true` | Lacks verified timestamp, method, assurance level, or transaction scope |
+| `accountEnabled`, `accountStatus` | Stale data can continue permitting access after an account is locked |
+| `paymentApproved`, `refundAllowed` | A session flag does not prove a transaction was confirmed by the payment system |
+| `isOwner`, `canEdit` | Does not guarantee the current user owns a specific resource |
+| `userId` or email | Does not prove identity on its own unless bound to a verified `Authentication` |
 
-Session có thể lưu dữ liệu giao diện, lựa chọn ngôn ngữ, ID bản nháp hoặc tham chiếu quy trình. Quyết định bảo mật cần dựa trên Authentication đã xác minh và chính sách/nguồn dữ liệu có thẩm quyền.
+Sessions can hold UI state, language preferences, draft IDs, or workflow references. Security decisions must rely on a verified `Authentication` and authoritative policies/data sources.
 
-### 1.3. Bốn câu hỏi trước khi tin dữ liệu chia sẻ
+### 1.3. Four Questions Before Trusting Shared Data
 
-Trước khi dùng một thuộc tính từ ứng dụng khác, cần trả lời:
+Before using an attribute from another application, answer:
 
-1. **Nguồn gốc:** Ai đã tạo dữ liệu? Writer có quyền phát hành loại khẳng định này không?
-2. **Tính toàn vẹn:** Có thể phát hiện payload bị sửa hoặc giả mạo không?
-3. **Phạm vi:** Dữ liệu dành cho subject, tenant, ứng dụng và hành động nào?
-4. **Tính mới:** Dữ liệu có thời hạn, version hoặc cơ chế thu hồi không?
+1. **Provenance:** Who created the data? Does the writer have authority to issue this kind of assertion?
+2. **Integrity:** Can tampering or forgery of the payload be detected?
+3. **Scope:** Which subject, tenant, application, and action is the data intended for?
+4. **Freshness:** Does the data have an expiration, version, or revocation mechanism?
 
-Nếu không trả lời được một trong các câu hỏi trên, hãy xem dữ liệu đó là thông tin tham khảo, không phải bằng chứng cấp quyền.
+If any of these questions cannot be answered, treat the data as informational reference rather than authorization proof.
 
-## 2. Spring Session là kho trạng thái, không phải giao thức ủy quyền liên ứng dụng
+## 2. Spring Session Is a State Store, Not an Inter-Application Authorization Protocol
 
-### 2.1. Repository chỉ cung cấp thao tác lưu và đọc
+### 2.1. Repositories Only Provide Save and Read Operations
 
-`SessionRepository` và các triển khai như `RedisIndexedSessionRepository` hoặc `JdbcIndexedSessionRepository` cung cấp API tạo, tìm, lưu và xóa session. Repository không biết ý nghĩa nghiệp vụ của `isAdmin`, `mfaPassed` hay `paymentApproved`.
+`SessionRepository` and implementations such as `RedisIndexedSessionRepository` or `JdbcIndexedSessionRepository` expose APIs to create, find, save, and delete sessions. The repository does not know the business meaning of `isAdmin`, `mfaPassed`, or `paymentApproved`.
 
-Khi ứng dụng B đọc session attribute, Spring Session không tự gọi IdP hoặc authorization service để xác minh rằng ứng dụng A có quyền phát hành thuộc tính đó. Việc xác minh là trách nhiệm của kiến trúc bảo mật ứng dụng.
+When application B reads a session attribute, Spring Session does not automatically call an IdP or authorization service to verify that application A was authorized to issue that attribute. Verification is the responsibility of the application security architecture.
 
-### 2.2. Chia sẻ `SecurityContext` có thể chia sẻ luôn niềm tin
+### 2.2. Sharing `SecurityContext` Can Implicitly Share Trust
 
-Trong tích hợp Servlet phổ biến, Spring Security lưu `SecurityContext` vào `HttpSession` thông qua `HttpSessionSecurityContextRepository`. Nếu hai ứng dụng cùng đọc một session và cùng dùng key/format tương thích, ứng dụng B có thể khôi phục Authentication do ứng dụng A đã lưu.
+In standard Servlet integration, Spring Security stores `SecurityContext` in `HttpSession` via `HttpSessionSecurityContextRepository`. If two applications read the same session and use compatible keys/formats, application B can restore the `Authentication` saved by application A.
 
-Đây có thể là chủ ý trong một security domain được quản trị thống nhất, nhưng là rủi ro nếu hai ứng dụng có mức tin cậy hoặc chính sách xác thực khác nhau. Ví dụ, ứng dụng A chỉ yêu cầu mật khẩu nhưng ứng dụng B cần MFA; B không được suy ra `MFA` chỉ vì A đã tạo Authentication.
+This may be intentional within a uniformly governed security domain, yet it poses a risk if two applications have different trust levels or authentication policies. For example, application A only requires a password whereas application B requires MFA; B must not infer `MFA` merely because A created an `Authentication`.
 
-`SecurityContext` được chia sẻ cũng không thay thế kiểm tra quyền trên từng endpoint. Ứng dụng B vẫn phải xác định authority có ý nghĩa trong chính ứng dụng B và kiểm tra quyền truy cập tài nguyên cụ thể.
+A shared `SecurityContext` also does not replace per-endpoint permission checks. Application B must still determine which authorities are meaningful inside B and verify access to each specific resource.
 
-### 2.3. Cùng Redis không có nghĩa cùng một miền bảo mật
+### 2.3. Same Redis Does Not Mean Same Security Domain
 
-Hai ứng dụng có thể dùng chung một Redis cluster cho cache, queue và session. Không nên vì dùng chung hạ tầng mà cấp cho cả hai quyền đọc/ghi mọi key. Redis namespace giúp phân biệt dữ liệu logic nhưng không tự tạo ranh giới bảo mật nếu ACL/credential vẫn cho phép truy cập toàn bộ keyspace.
+Two applications can share a Redis cluster for caches, queues, and sessions. Do not grant both applications read/write access to every key merely because they share infrastructure. Redis namespaces separate logical data, yet do not create a security boundary if ACLs/credentials still permit access to the entire keyspace.
 
-Tương tự, cùng một JDBC database không có nghĩa mọi ứng dụng nên dùng chung database user có quyền đọc/ghi tất cả bảng session. Quyền truy cập kho cần được giới hạn theo ứng dụng và nhu cầu thực tế.
+Similarly, sharing a JDBC database does not mean every application should share a database user with read/write privileges over all session tables. Store permissions must be scoped to each application and its actual needs.
 
-## 3. Tách session theo ứng dụng và theo miền tin cậy
+## 3. Partitioning Sessions by Application and Trust Domain
 
-### 3.1. Mặc định nên dùng namespace riêng
+### 3.1. Use Separate Namespaces by Default
 
-Nếu hai ứng dụng không chủ ý chia sẻ cùng một session, dùng namespace khác nhau. Ví dụ, mỗi ứng dụng khai báo Redis namespace riêng:
+If two applications do not intentionally share a single session, use distinct namespaces. For example, each application declares its own Redis namespace:
 
 ```java
-// Ứng dụng orders
+// Orders application
 @Configuration
 @EnableRedisHttpSession(
     redisNamespace = "orders:session",
@@ -86,7 +86,7 @@ class OrdersSessionConfiguration {
 ```
 
 ```java
-// Ứng dụng billing
+// Billing application
 @Configuration
 @EnableRedisHttpSession(
     redisNamespace = "billing:session",
@@ -96,48 +96,48 @@ class BillingSessionConfiguration {
 }
 ```
 
-Hai ứng dụng vẫn có thể dùng cùng Redis deployment, nhưng session key được tách theo namespace. Cấu hình thực tế phải bảo đảm mỗi ứng dụng chỉ dùng đúng repository và namespace dự kiến; không tạo bean cấu hình session trùng lặp với auto-configuration.
+Both applications can still share the same Redis deployment, while session keys are separated by namespace. Real configurations must ensure each application uses only its intended repository and namespace; avoid creating duplicate session configuration beans that conflict with auto-configuration.
 
-Với JDBC, cân nhắc table prefix/schema hoặc database user riêng theo khả năng repository và database. Đảm bảo ứng dụng A không thể sửa bảng session của B chỉ vì hai ứng dụng dùng cùng database server.
+With JDBC, consider separate table prefixes/schemas or dedicated database users depending on repository and database capabilities. Ensure application A cannot modify B's session tables merely because both applications share a database server.
 
-### 3.2. Tách cookie cũng là một phần của ranh giới
+### 3.2. Separating Cookies Is Also Part of the Boundary
 
-Nếu hai ứng dụng nằm ở các subdomain khác nhau, cookie `Domain=.example.com` có thể được gửi tới nhiều subdomain. Cookie có cùng tên, path và domain có thể tạo xung đột hoặc khiến browser gửi session ID tới ứng dụng không dự kiến.
+If two applications sit on different subdomains, a cookie with `Domain=.example.com` can be sent to multiple subdomains. Cookies sharing name, path, and domain can collide or cause the browser to send a session ID to an unintended application.
 
-Nếu không cần chia sẻ session, ưu tiên cookie host-only và tên riêng, ví dụ `ORDERS_SESSION` và `BILLING_SESSION`. Giữ `Secure`, `HttpOnly`, `SameSite` và `Path` phù hợp. Không đặt domain cha chỉ để tiện dùng chung cookie khi hai ứng dụng thuộc các miền tin cậy khác nhau.
+If session sharing is unnecessary, prefer host-only cookies and distinct names such as `ORDERS_SESSION` and `BILLING_SESSION`. Maintain appropriate `Secure`, `HttpOnly`, `SameSite`, and `Path` attributes. Do not set a parent domain merely for cookie convenience when two applications belong to different trust domains.
 
-### 3.3. Giới hạn quyền ở Redis
+### 3.3. Restricting Permissions in Redis
 
-Tạo Redis ACL user riêng cho từng ứng dụng, chỉ cho phép các command và key pattern cần thiết. Ví dụ về ý tưởng key pattern:
+Create a dedicated Redis ACL user for each application, allowing only the required commands and key patterns. Conceptual key pattern example:
 
 ```text
 orders-user  -> ~orders:session:*
 billing-user -> ~billing:session:*
 ```
 
-Tên key thực tế phụ thuộc phiên bản Spring Session và cấu hình namespace; cần kiểm tra key pattern thực tế trước khi triển khai ACL. Không cấp `orders-user` quyền ghi `billing:session:*`, và không cấp quyền quản trị Redis cho tài khoản ứng dụng.
+Actual key names depend on the Spring Session version and namespace configuration; verify the exact key patterns before deploying ACLs. Never grant `orders-user` write access to `billing:session:*`, and never grant Redis admin privileges to application accounts.
 
-Nếu dùng Redis Cluster, ACL phải tương thích với các key và command mà repository thực sự dùng. Kiểm thử đầy đủ đọc/ghi, expiration, index và cleanup sau khi siết quyền.
+If using Redis Cluster, ACLs must align with the keys and commands the repository actually executes. Thoroughly test reads/writes, expiration, indexing, and cleanup after tightening permissions.
 
-### 3.4. Giới hạn quyền ở JDBC
+### 3.4. Restricting Permissions in JDBC
 
-Với JDBC, dùng database user/schema riêng khi có thể. Nếu nhiều ứng dụng dùng chung bảng session, credential của mỗi ứng dụng có thể có quyền quá rộng. Tách schema/table hoặc cung cấp một service trung gian để chỉ ứng dụng có thẩm quyền mới đọc/ghi dữ liệu tương ứng.
+With JDBC, use separate database users/schemas whenever possible. If multiple applications share session tables, each application's credentials may hold overly broad privileges. Separate schemas/tables or introduce an intermediary service so only authorized applications read/write corresponding data.
 
-Không cho một ứng dụng có quyền `UPDATE` toàn bộ bảng session của ứng dụng khác nếu nó chỉ cần tra cứu một thông tin công khai. Dùng quyền tối thiểu và audit thao tác quản trị.
+Do not grant an application `UPDATE` permission across another application's entire session table if it only needs to look up public info. Enforce least privilege and audit administrative operations.
 
-## 4. Thiết kế chia sẻ đăng nhập an toàn
+## 4. Designing Secure Login Sharing
 
-### 4.1. Ưu tiên Identity Provider và OIDC
+### 4.1. Prefer an Identity Provider and OIDC
 
-Khi nhiều ứng dụng cần nhận biết cùng một người dùng, OpenID Connect (OIDC) thường là ranh giới phù hợp hơn việc chia sẻ trực tiếp session store. Mỗi ứng dụng là một relying party/client riêng, chuyển browser tới Identity Provider (IdP), rồi nhận kết quả đăng nhập qua authorization code flow.
+When multiple applications need to recognize the same user, OpenID Connect (OIDC) is usually a better boundary than directly sharing a session store. Each application acts as a separate relying party/client, redirects the browser to the Identity Provider (IdP), and receives the login result via the authorization code flow.
 
-IdP phát ID Token để client hiểu danh tính người dùng và có thể phát access token cho API/resource server. Mỗi ứng dụng xác minh token theo cấu hình của nó, bao gồm chữ ký, issuer, audience, thời hạn và các claim bắt buộc. Ứng dụng B không cần đọc session attribute do A ghi để biết người dùng đã đăng nhập.
+The IdP issues an ID Token so the client knows the user's identity and can issue access tokens for APIs/resource servers. Each application validates tokens against its own configuration, including signature, issuer, audience, expiration, and required claims. Application B does not need to read session attributes written by A to know the user is logged in.
 
-OIDC SSO vẫn có thể tạo trải nghiệm đăng nhập liền mạch vì IdP giữ session SSO riêng. Mỗi ứng dụng vẫn có local Spring Session riêng, với timeout và logout phù hợp.
+OIDC SSO can still provide a seamless login experience because the IdP maintains its own SSO session. Each application keeps its own local Spring Session with appropriate timeout and logout.
 
-### 4.2. Xác minh issuer, chữ ký, audience và thời hạn
+### 4.2. Verify Issuer, Signature, Audience, and Expiration
 
-Với API dùng JWT bearer token, Spring Security Resource Server có thể xác minh chữ ký qua issuer/JWK metadata và kiểm tra các claim chuẩn. Ví dụ cấu hình issuer:
+For APIs using JWT bearer tokens, Spring Security Resource Server can verify signatures via issuer/JWK metadata and validate standard claims. Example issuer configuration:
 
 ```yaml
 spring:
@@ -148,9 +148,9 @@ spring:
           issuer-uri: https://id.example.com/issuer
 ```
 
-Issuer validation một mình chưa đủ nếu token có thể được phát cho nhiều API. Resource server cần kiểm tra `aud` có chứa định danh chính xác của API hiện tại. Không chấp nhận token chỉ vì chữ ký hợp lệ nếu token được phát cho ứng dụng khác.
+Issuer validation alone is insufficient if tokens can be issued for multiple APIs. The resource server must verify `aud` contains the exact identifier of the current API. Never accept a token merely because its signature is valid if the token was issued for a different application.
 
-Ví dụ bổ sung audience validator:
+Example adding an audience validator:
 
 ```java
 import org.springframework.beans.factory.annotation.Value;
@@ -183,45 +183,45 @@ NimbusJwtDecoder jwtDecoder(
 }
 ```
 
-Đoạn mã minh họa cần được đối chiếu với phiên bản Spring Security/BOM đang dùng. Ngoài `iss`, `aud`, `exp` và `nbf`, ứng dụng có thể cần kiểm tra `azp`, `client_id`, scope, tenant hoặc assurance claim theo hợp đồng token. Không tự giải mã Base64 JWT rồi tin payload mà bỏ qua chữ ký.
+Verify this sample snippet against your Spring Security/BOM version. Beyond `iss`, `aud`, `exp`, and `nbf`, the application may need to validate `azp`, `client_id`, scope, tenant, or assurance claims per the token contract. Never Base64-decode a JWT yourself and trust the payload while skipping signature verification.
 
-### 4.3. Phân quyền theo scope và chính sách của ứng dụng
+### 4.3. Authorize by Scope and Application Policy
 
-Sau khi token được xác minh, API có thể yêu cầu scope tương ứng:
+Once the token is verified, the API can require the corresponding scope:
 
 ```java
 @PreAuthorize("hasAuthority('SCOPE_orders.read')")
 public Order getOrder(UUID orderId) {
-    // Tải và kiểm tra quyền trên chính tài nguyên này.
+    // Load and check permissions on this specific resource.
 }
 ```
 
-Scope xác định quyền tổng quát mà token được cấp. Ứng dụng vẫn cần kiểm tra quyền trên tài nguyên cụ thể, tenant và quan hệ sở hữu. Token có `orders.read` không đồng nghĩa người dùng được đọc mọi đơn hàng.
+Scopes define coarse permissions granted to the token. The application must still verify permissions on the specific resource, tenant, and ownership relationship. A token with `orders.read` does not imply the user can read every order.
 
-### 4.4. Token có audience khác nhau
+### 4.4. Tokens Have Distinct Audiences
 
-Không chuyển access token phát cho API A sang API B nếu `aud` không bao gồm B. Nếu B cần gọi A, B nên dùng OAuth2 client credentials hoặc token exchange theo kiến trúc IdP, không lấy session cookie của browser làm credential service-to-service.
+Do not forward an access token issued for API A to API B if `aud` does not include B. If B needs to call A, B should use OAuth2 client credentials or token exchange per the IdP architecture, never using a browser session cookie as a service-to-service credential.
 
-## 5. Khi nào chia sẻ session trực tiếp có thể chấp nhận?
+## 5. When Is Direct Session Sharing Acceptable?
 
-### 5.1. Cùng một security domain được quản trị thống nhất
+### 5.1. A Single Uniformly Governed Security Domain
 
-Chia sẻ session trực tiếp có thể phù hợp khi nhiều ứng dụng thực sự thuộc cùng một miền bảo mật, có cùng chủ thể vận hành, cùng tiêu chuẩn xác thực và cùng vòng đời session. Ví dụ, các module web được triển khai như một sản phẩm thống nhất và cùng tin cậy một authentication pipeline.
+Direct session sharing can fit when multiple applications genuinely belong to the same security domain, share operational ownership, share authentication standards, and share a session lifecycle. For example, web modules deployed as one unified product that trust the same authentication pipeline.
 
-Trước khi bật chia sẻ, cần xác định:
+Before enabling sharing, clarify:
 
-- Ứng dụng nào được phép tạo Authentication và authority?
-- Ứng dụng nào chỉ được đọc trạng thái đã xác minh?
-- Authority nào có ý nghĩa chung, authority nào chỉ có ý nghĩa cục bộ?
-- Các ứng dụng có cùng yêu cầu MFA, re-authentication và session timeout không?
-- Phiên bản Spring Security, serializer và principal class có tương thích không?
-- Cách thu hồi session và xử lý khi một ứng dụng bị xâm nhập là gì?
+- Which applications are permitted to create `Authentication` and authorities?
+- Which applications are only allowed to read verified state?
+- Which authorities have global meaning versus local-only meaning?
+- Do the applications share the same MFA, re-authentication, and session timeout requirements?
+- Are Spring Security versions, serializers, and principal classes compatible?
+- What is the revocation mechanism and incident response if one application is compromised?
 
-Nếu không thể trả lời rõ, không nên chia sẻ `SecurityContext` trực tiếp.
+If these cannot be answered clearly, do not share `SecurityContext` directly.
 
-### 5.2. Hợp đồng dữ liệu phải có version và phạm vi
+### 5.2. Data Contracts Must Be Versioned and Scoped
 
-Nếu vẫn chia sẻ một số thuộc tính, dùng envelope có schema rõ ràng:
+If some attributes must still be shared, use an envelope with an explicit schema:
 
 ```json
 {
@@ -233,61 +233,61 @@ Nếu vẫn chia sẻ một số thuộc tính, dùng envelope có schema rõ r�
   "expiresAt": "2026-11-26T10:05:00Z",
   "claims": {
     "displayName": "Nguyen A",
-    "locale": "vi"
+    "locale": "en"
   }
 }
 ```
 
-Ví dụ này chỉ minh họa cấu trúc dữ liệu, chưa phải bằng chứng được ký. `issuer`, `audience`, `issuedAt` và `expiresAt` chỉ có giá trị bảo mật khi được bảo vệ bằng chữ ký/MAC hoặc được lấy từ một nguồn server-side mà reader có thể xác minh. Không tin một JSON object chỉ vì nó có các field đó.
+This example only illustrates data structure; it is not signed proof. `issuer`, `audience`, `issuedAt`, and `expiresAt` only carry security value when protected by a signature/MAC or retrieved from a server-side source the reader can verify. Never trust a JSON object simply because it contains those fields.
 
-Chỉ chia sẻ những claim cần thiết. `displayName` và `locale` thường là dữ liệu hiển thị; không nên nhét toàn bộ role, quyền quản trị hoặc dữ liệu nhạy cảm vào một object dùng chung.
+Share only essential claims. `displayName` and `locale` are typically display data; do not stuff all roles, admin privileges, or sensitive data into a shared object.
 
-### 5.3. Quyền của writer phải tương ứng với claim
+### 5.3. Writer Privileges Must Match the Claim
 
-Một ứng dụng có thể được phép cập nhật `locale` nhưng không được phép ghi `role=ADMIN`. Nếu mọi ứng dụng đều có quyền ghi toàn bộ session hash, tách namespace không đủ để bảo đảm claim-level authority.
+One application may be allowed to update `locale` yet must not be allowed to write `role=ADMIN`. If every application has write access to the entire session hash, separating namespaces is not enough to enforce claim-level authority.
 
-Giải pháp tốt hơn là lưu dữ liệu profile ở service sở hữu profile, quyền ở authorization service hoặc IdP, và session chỉ chứa reference/claim đã được xác minh. Nếu bắt buộc dùng shared store, tách key theo loại dữ liệu và cấp ACL riêng; không cho ứng dụng ít tin cậy sửa dữ liệu quyền.
+A better solution stores profile data in the profile-owning service, permissions in an authorization service or IdP, and keeps only verified references/claims in the session. If a shared store is mandatory, separate keys by data type and assign separate ACLs; never let a lower-trust application modify permission data.
 
-## 6. Xác minh chữ ký cho authorization assertion
+## 6. Signature Verification for Authorization Assertions
 
-### 6.1. Khi cần assertion ngoài access token
+### 6.1. When Assertions Beyond Access Tokens Are Needed
 
-Trong một số hệ thống cũ, một ứng dụng phát hành assertion cho ứng dụng khác. Assertion phải được ký bởi issuer có thẩm quyền và được reader xác minh. Không dùng HMAC key chung cho tất cả ứng dụng nếu mỗi ứng dụng có mức tin cậy khác nhau: bất kỳ ứng dụng nào giữ shared secret cũng có thể giả mạo assertion của issuer.
+In some legacy systems, one application issues an assertion for another application. The assertion must be signed by an authoritative issuer and verified by the reader. Do not share one HMAC key across all applications if each application has a different trust level: any application holding the shared secret can forge assertions as the issuer.
 
-Ưu tiên chữ ký bất đối xứng: issuer giữ private key, reader chỉ có public key. Reader có thể xác minh chữ ký nhưng không thể tự phát hành claim mới.
+Prefer asymmetric signatures: the issuer holds the private key while readers hold only the public key. Readers can verify signatures without being able to mint new claims themselves.
 
-### 6.2. Các thuộc tính bắt buộc của assertion
+### 6.2. Required Assertion Attributes
 
-Một assertion dùng cho quyết định quyền cần xác định:
+An assertion used for authorization decisions must specify:
 
-- `iss`: issuer được tin cậy.
-- `sub`: subject mà assertion nói tới.
-- `aud`: đúng ứng dụng/API nhận assertion.
-- `iat` và `exp`: thời điểm phát hành và hết hạn ngắn.
-- `jti`: định danh duy nhất để chống replay nếu cần.
-- `scope`/`permissions`: quyền hẹp, chỉ đủ cho thao tác được yêu cầu.
-- `tenant`: tenant đã được xác minh và gắn với subject.
-- `auth_time`/`acr`/`amr`: thông tin xác thực hoặc assurance nếu nghiệp vụ cần.
+- `iss`: trusted issuer.
+- `sub`: subject the assertion describes.
+- `aud`: exact target application/API receiving the assertion.
+- `iat` and `exp`: issuance time and short expiration.
+- `jti`: unique identifier for replay protection if required.
+- `scope`/`permissions`: narrow permissions, sufficient only for the requested action.
+- `tenant`: verified tenant bound to the subject.
+- `auth_time`/`acr`/`amr`: authentication timestamp or assurance if required by business logic.
 
-Reader phải xác minh chữ ký, issuer, audience, thời hạn, thuật toán được phép, key ID và claim bắt buộc. Không chấp nhận `alg=none`, thuật toán yếu hoặc key do payload tự cung cấp ngoài nguồn tin cậy.
+The reader must verify signature, issuer, audience, expiration, allowed algorithms, key ID, and required claims. Never accept `alg=none`, weak algorithms, or keys supplied inside the payload outside trusted sources.
 
-### 6.3. Key rotation và thu hồi
+### 6.3. Key Rotation and Revocation
 
-Issuer cần xoay signing key theo quy trình. Reader lấy public key từ JWKS endpoint đã cấu hình, cache có giới hạn và xử lý `kid` không nhận biết theo chính sách an toàn. Giữ public key cũ trong khoảng chuyển tiếp đủ để xác minh token chưa hết hạn, rồi loại bỏ.
+The issuer should rotate signing keys on a defined schedule. Readers fetch public keys from a configured JWKS endpoint, cache with bounded lifetimes, and handle unknown `kid` values per security policy. Retain old public keys across a transition window long enough to verify unexpired tokens, then retire them.
 
-Assertion ngắn hạn giúp giảm cửa sổ rủi ro nhưng không thay thế revocation khi quyền bị thu hồi khẩn cấp. Với thao tác nhạy cảm, có thể kiểm tra trạng thái account/permission trực tiếp hoặc dùng token introspection/denylist.
+Short-lived assertions narrow the risk window, yet do not replace revocation when privileges are urgently revoked. For sensitive operations, check account/permission status directly or use token introspection/denylists.
 
-### 6.4. Replay protection
+### 6.4. Replay Protection
 
-Nếu assertion cấp quyền cho một hành động một lần, lưu `jti` đã sử dụng trong kho chống replay với TTL đến sau thời điểm token hết hạn. Với request cần chống lặp, dùng idempotency key gắn với subject, audience và thao tác. Không dùng `jti` làm session ID.
+If an assertion authorizes a one-time action, store consumed `jti` values in a replay cache with TTL extending past token expiration. For requests needing idempotency, bind an idempotency key to subject, audience, and operation. Never use `jti` as a session ID.
 
-## 7. Phân quyền tại ứng dụng đọc dữ liệu
+## 7. Authorization in the Reading Application
 
-### 7.1. Dùng `Authentication` đã được xác minh
+### 7.1. Use Verified `Authentication`
 
-Ứng dụng B nên lấy principal từ SecurityContext được xác thực qua security filter chain, không tự đọc `userId` từ một thuộc tính tùy ý rồi coi đó là danh tính.
+Application B should obtain the principal from the `SecurityContext` authenticated through the security filter chain, rather than reading `userId` from an arbitrary attribute and treating it as identity.
 
-Ví dụ dùng method security:
+Example using method security:
 
 ```java
 import java.util.UUID;
@@ -310,9 +310,9 @@ public class OrderQueryService {
 }
 ```
 
-`OrderAuthorization` phải kiểm tra quan hệ subject–tenant–resource từ nguồn có thẩm quyền, không chỉ đọc `canRead=true` trong session. Nếu dùng custom bean trong SpEL, bật method security bằng `@EnableMethodSecurity` và kiểm thử quyền ở service layer.
+`OrderAuthorization` must verify the subject–tenant–resource relationship against an authoritative source rather than merely reading `canRead=true` from the session. When using a custom bean in SpEL, enable method security with `@EnableMethodSecurity` and test permissions at the service layer.
 
-### 7.2. Ví dụ kiểm tra ACL ở nguồn dữ liệu
+### 7.2. Example ACL Check at the Data Source
 
 ```java
 @Component("orderAuthorization")
@@ -334,13 +334,13 @@ public class OrderAuthorization {
 }
 ```
 
-Repository phải kiểm tra grant còn hiệu lực và ràng buộc tenant/subject theo schema thực tế. Không dùng tên quyền từ request hoặc session attribute làm tham số tin cậy nếu caller có thể sửa nó.
+The repository must verify active grants and constrain tenant/subject per the actual schema. Never pass a permission name from a request or session attribute as a trusted parameter if the caller can alter it.
 
-### 7.3. Kiểm tra tenant và resource ownership
+### 7.3. Verify Tenant and Resource Ownership
 
-Không nhận `tenantId` từ request rồi tin trực tiếp. Xác định tenant từ principal đã xác minh hoặc tra cứu membership của subject. Khi tải resource, ràng buộc tenant ngay trong query hoặc ACL check để tránh IDOR/cross-tenant access.
+Do not accept `tenantId` from a request and trust it directly. Determine the tenant from the verified principal or look up the subject's membership. When loading resources, constrain the tenant directly in the query or ACL check to prevent IDOR/cross-tenant access.
 
-Ví dụ truy vấn nên có cả resource ID và tenant ID đã xác minh:
+Example query including both resource ID and verified tenant ID:
 
 ```sql
 SELECT *
@@ -349,55 +349,55 @@ WHERE ORDER_ID = :orderId
   AND TENANT_ID = :verifiedTenantId;
 ```
 
-Nếu không tìm thấy bản ghi trong tenant hiện tại, trả response phù hợp mà không tiết lộ tài nguyên có tồn tại ở tenant khác hay không.
+If no record is found in the current tenant, return an appropriate response without leaking whether the resource exists in another tenant.
 
-## 8. Dữ liệu profile và quyền cần có nguồn sự thật riêng
+## 8. Profile Data and Permissions Need Separate Sources of Truth
 
-### 8.1. Phân loại dữ liệu
+### 8.1. Data Classification
 
-| Loại dữ liệu | Nguồn sự thật nên dùng | Session có thể lưu? |
+| Data category | Recommended source of truth | Can the session store it? |
 |---|---|---|
-| Tên hiển thị, locale, theme | Profile service/database | Có thể cache tạm để hiển thị |
-| Vai trò quản trị toàn hệ thống | Identity/authorization service | Chỉ cache claim đã xác minh với thời hạn rõ ràng nếu cần |
-| Membership tenant | Tenant/organization service | Không dùng bản sao cũ làm quyết định cuối cùng cho thao tác nhạy cảm |
-| Quyền trên một tài nguyên | ACL/policy service hoặc database sở hữu tài nguyên | Không dùng cờ boolean tùy ý |
-| Trạng thái MFA | Authentication provider hoặc record xác minh có thời điểm/phạm vi | Có thể giữ assurance claim đã xác minh, nhưng cần kiểm tra tuổi và mức assurance |
-| Trạng thái thanh toán | Payment/order service | Không dùng session flag làm bằng chứng thanh toán |
+| Display name, locale, theme | Profile service/database | Can be cached temporarily for display |
+| System-wide admin roles | Identity/authorization service | Only cache verified claims with explicit expiration if needed |
+| Tenant membership | Tenant/organization service | Do not rely on stale copies for final decisions on sensitive operations |
+| Resource-level permissions | ACL/policy service or resource-owning database | Never use arbitrary boolean flags |
+| MFA status | Authentication provider or verified record with timestamp/scope | Can retain verified assurance claims, but check age and assurance level |
+| Payment status | Payment/order service | Never use a session flag as payment proof |
 
-### 8.2. Cache quyền phải có TTL và invalidation
+### 8.2. Permission Caches Must Have TTLs and Invalidation
 
-Nếu hiệu năng yêu cầu cache entitlement, ghi rõ thời hạn cache và chính sách invalidation khi quyền thay đổi. Với quyền quản trị, thu hồi membership hoặc khóa tài khoản, cache stale có thể tạo cửa sổ truy cập không hợp lệ.
+If performance requires caching entitlements, document the cache TTL and invalidation policy when permissions change. For admin privileges, membership revocation, or account locks, stale caches can create an invalid access window.
 
-Có thể dùng version/epoch của quyền: mỗi thay đổi permission tăng `authorizationVersion`; cache/session chỉ hợp lệ khi version khớp với nguồn hiện tại. Nếu dùng event để invalidation, cần có cơ chế đối soát vì message có thể bị bỏ lỡ.
+You can use a permission version/epoch: every permission change increments `authorizationVersion`; caches/sessions are only valid when their version matches the current source. If using events for invalidation, include reconciliation because messages can be missed.
 
-### 8.3. Quyền có thể phụ thuộc thời điểm và hành động
+### 8.3. Permissions Can Depend on Time and Action
 
-Claim `mfaPassed=true` thiếu thông tin quan trọng: MFA được thực hiện khi nào, bằng phương thức nào, cho audience nào và có đủ mạnh cho hành động hiện tại không. Với thao tác nhạy cảm, kiểm tra `auth_time`, `acr`, `amr` hoặc yêu cầu step-up authentication theo policy.
+A claim like `mfaPassed=true` omits crucial context: when MFA occurred, by which method, for which audience, and whether it is strong enough for the current action. For sensitive operations, check `auth_time`, `acr`, `amr`, or require step-up authentication per policy.
 
-## 9. Xử lý serializer và dữ liệu không đáng tin
+## 9. Handling Serializers and Untrusted Data
 
-### 9.1. Serialization không phải chữ ký
+### 9.1. Serialization Is Not a Signature
 
-Jackson JSON, Java serialization hoặc serializer tùy chỉnh chỉ chuyển đổi object thành bytes và ngược lại. Nó không chứng minh writer có thẩm quyền hoặc payload chưa bị thay đổi. Serializer an toàn cũng không thay thế authorization.
+Jackson JSON, Java serialization, or custom serializers merely convert objects to bytes and back. They do not prove the writer had authority or that the payload was not modified. A safe serializer also does not replace authorization.
 
-Không bật polymorphic deserialization không giới hạn chỉ để chia sẻ object giữa ứng dụng. Ưu tiên DTO có schema rõ, type allowlist và version. Tránh serialize toàn bộ object graph của framework hoặc domain entity vào session.
+Never enable unrestricted polymorphic deserialization just to share objects across applications. Prefer DTOs with explicit schemas, type allowlists, and versions. Avoid serializing whole framework object graphs or domain entities into the session.
 
-### 9.2. Bảo vệ dữ liệu khi truyền và lưu
+### 9.2. Protecting Data in Transit and at Rest
 
-- Dùng TLS giữa ứng dụng và Redis/JDBC endpoint.
-- Bật Redis ACL hoặc database least privilege.
-- Hạn chế network access của session store.
-- Dùng encryption at rest theo khả năng hạ tầng nếu dữ liệu nhạy cảm cần bảo vệ.
-- Không log cookie, session ID, token hoặc session attributes đầy đủ.
-- Xóa dữ liệu nhạy cảm khi không còn cần và đặt timeout hợp lý.
+- Use TLS between applications and Redis/JDBC endpoints.
+- Enable Redis ACLs or database least privilege.
+- Restrict network access to the session store.
+- Use encryption at rest per infrastructure capabilities if sensitive data requires protection.
+- Never log full cookies, session IDs, tokens, or session attributes.
+- Purge sensitive data when no longer needed and set reasonable timeouts.
 
-Mã hóa at rest bảo vệ dữ liệu lưu trên thiết bị/volume nhưng không tự ngăn ứng dụng được cấp quyền đọc dữ liệu giải mã. Phân quyền truy cập và xác minh nguồn gốc vẫn cần thiết.
+Encryption at rest protects data on storage media/volumes, yet does not stop an authorized application from reading decrypted data. Access control and provenance verification remain essential.
 
-## 10. Thu hồi session và quyền khi một ứng dụng bị xâm nhập
+## 10. Revoking Sessions and Permissions When an Application Is Compromised
 
-### 10.1. Xóa session theo principal
+### 10.1. Deleting Sessions by Principal
 
-Nếu dùng repository hỗ trợ `FindByIndexNameSessionRepository`, ứng dụng có thể tra cứu session theo principal rồi xóa session ID:
+If using a repository supporting `FindByIndexNameSessionRepository`, the application can look up sessions by principal and delete session IDs:
 
 ```java
 Map<String, ? extends Session> sessions =
@@ -408,25 +408,25 @@ for (String sessionId : sessions.keySet()) {
 }
 ```
 
-Chỉ thực hiện thao tác này sau khi xác minh principal và quyền quản trị. Nếu các ứng dụng chia sẻ cùng session namespace, xóa session có thể đăng xuất người dùng khỏi nhiều ứng dụng cùng lúc. Hành vi đó phải được thiết kế và thông báo rõ.
+Perform this operation only after verifying the principal and administrative authority. If applications share the same session namespace, deleting sessions may log the user out of multiple applications simultaneously. That behavior must be intentionally designed and clearly communicated.
 
-### 10.2. Credential version để chặn session stale
+### 10.2. Credential Versions to Block Stale Sessions
 
-Khi một ứng dụng hoặc credential bị xâm nhập, xóa session hiện có có thể chưa đủ nếu request đã nạp session hoặc session được tạo lại trong lúc xử lý. Một `credentialVersion` hoặc `authorizationVersion` trên bản ghi user có thể giúp chặn các session mang version cũ.
+When an application or credential is compromised, deleting existing sessions may not suffice if an in-flight request already loaded the session or a session is recreated during processing. A `credentialVersion` or `authorizationVersion` on the user record helps block sessions carrying older versions.
 
-Khi incident xảy ra, tăng version ở nguồn sự thật; mọi ứng dụng đọc phải so sánh version trước khi cho phép thao tác nhạy cảm. Đây là cơ chế toàn hệ thống chỉ khi mọi ứng dụng đều thực thi cùng hợp đồng. Nếu một ứng dụng bỏ qua version check, nó vẫn có thể tin session cũ.
+During an incident, increment the version at the source of truth; every reading application must compare the version before allowing sensitive operations. This works system-wide only if every application enforces the same contract. If one application skips the version check, it can still trust stale sessions.
 
-### 10.3. Thu hồi token và IdP session
+### 10.3. Revoking Tokens and IdP Sessions
 
-Xóa Spring Session không tự thu hồi OAuth2 refresh token, API key hoặc IdP SSO session. Incident response cần liệt kê từng credential, thu hồi tại nguồn phát hành và kiểm tra rằng ứng dụng khác không tiếp tục chấp nhận token cũ.
+Deleting a Spring Session does not automatically revoke OAuth2 refresh tokens, API keys, or IdP SSO sessions. Incident response must enumerate each credential, revoke it at its issuing source, and confirm other applications stop accepting old tokens.
 
-### 10.4. Phân vùng blast radius
+### 10.4. Partitioning the Blast Radius
 
-Nếu ứng dụng A bị xâm nhập, không nên để A có quyền ghi mọi session hoặc claim của B. Tách namespace, ACL, database credentials và issuer keys giúp giảm phạm vi ảnh hưởng. Một ứng dụng không nên giữ private signing key của issuer chung nếu nó không có thẩm quyền phát hành assertion cho mọi ứng dụng.
+If application A is compromised, A must not have permission to write all of B's sessions or claims. Separating namespaces, ACLs, database credentials, and issuer keys shrinks the blast radius. An application should not hold a shared issuer's private signing key unless it is authorized to issue assertions for all applications.
 
-## 11. Ví dụ kiến trúc tham khảo
+## 11. Reference Architecture Examples
 
-### 11.1. SSO với local session riêng
+### 11.1. SSO with Separate Local Sessions
 
 ```mermaid
 flowchart TD
@@ -449,97 +449,97 @@ flowchart TD
     AppB -->|Validated token / policy query| Authz
 ```
 
-Mỗi ứng dụng có local Spring Session riêng. IdP cung cấp SSO; authorization service hoặc nguồn dữ liệu nghiệp vụ cung cấp quyền. Không cần cho Orders và Billing ghi trực tiếp session của nhau.
+Each application has its own local Spring Session. The IdP provides SSO; an authorization service or business data store provides permissions. Orders and Billing do not need to write directly to each other's sessions.
 
-### 11.2. Chia sẻ session có kiểm soát trong cùng security domain
+### 11.2. Controlled Session Sharing Within One Security Domain
 
-Nếu có lý do kỹ thuật bắt buộc chia sẻ session, cần một hợp đồng chung:
+If a technical requirement mandates session sharing, establish a shared contract:
 
-- Danh sách ứng dụng được tin cậy và vai trò của từng ứng dụng.
-- Namespace/cookie/serializer tương thích.
-- Redis ACL/JDBC permissions chỉ cấp đúng quyền.
-- Schema version và quy tắc migration.
-- Principal format và authority mapping thống nhất.
-- Cơ chế thu hồi, audit và incident response chung.
-- Kiểm thử ứng dụng không thể tự gán quyền vượt thẩm quyền.
+- List of trusted applications and each application's role.
+- Compatible namespace/cookie/serializer.
+- Redis ACLs/JDBC permissions granting only necessary privileges.
+- Schema version and migration rules.
+- Unified principal format and authority mapping.
+- Shared revocation, audit, and incident response mechanisms.
+- Tests verifying applications cannot escalate privileges beyond their authority.
 
-Không cho phép ứng dụng chỉ sở hữu profile ghi authority quản trị. Nếu cần chia sẻ Authentication, mọi ứng dụng phải tin cậy authentication pipeline phát hành nó và vẫn áp dụng authorization cục bộ.
+Never allow a profile-only application to write admin authorities. If `Authentication` must be shared, every application must trust the authentication pipeline that issued it while still enforcing local authorization.
 
-## 12. Kiểm thử ranh giới tin cậy
+## 12. Testing Trust Boundaries
 
-### 12.1. Kiểm thử thuộc tính giả mạo
+### 12.1. Forged Attribute Test
 
-1. Ứng dụng A ghi `isAdmin=true` vào session từ dữ liệu đầu vào không tin cậy.
-2. Dùng cùng session cookie truy cập ứng dụng B.
-3. Xác minh B không cấp quyền quản trị chỉ dựa trên thuộc tính này.
-4. Xác minh B dùng Authentication đã xác minh và policy/ACL riêng.
+1. Application A writes `isAdmin=true` into the session from untrusted input.
+2. Access application B using the same session cookie.
+3. Verify B does not grant admin privileges based solely on that attribute.
+4. Verify B relies on verified `Authentication` and its own policy/ACL.
 
-### 12.2. Kiểm thử namespace và ACL
+### 12.2. Namespace and ACL Test
 
-1. Xác minh Orders chỉ đọc/ghi `orders:session:*`.
-2. Thử dùng credential Orders đọc hoặc ghi `billing:session:*`; thao tác phải bị từ chối.
-3. Kiểm tra cookie của Orders không bị gửi tới Billing nếu không chủ ý chia sẻ.
-4. Kiểm tra ứng dụng không thể sửa bảng/session của ứng dụng khác.
+1. Verify Orders only reads/writes `orders:session:*`.
+2. Attempt to use Orders' credentials to read or write `billing:session:*`; the operation must be denied.
+3. Verify Orders' cookie is not sent to Billing unless sharing is intentional.
+4. Verify an application cannot modify another application's session tables/records.
 
-### 12.3. Kiểm thử token audience
+### 12.3. Token Audience Test
 
-1. Phát token hợp lệ cho API Orders.
-2. Gửi token đó tới API Billing.
-3. Xác minh Billing từ chối vì `aud` không dành cho Billing.
-4. Gửi token đúng issuer, signature, audience và scope; xác minh request chỉ được quyền trong phạm vi scope và resource.
-5. Kiểm thử token hết hạn, sai issuer, sai chữ ký và `nbf` trong tương lai.
+1. Issue a valid token for the Orders API.
+2. Send that token to the Billing API.
+3. Verify Billing rejects it because `aud` is not intended for Billing.
+4. Send a token with matching issuer, signature, audience, and scope; verify the request only accesses resources allowed by its scope and ownership.
+5. Test expired tokens, wrong issuers, invalid signatures, and future `nbf` values.
 
-### 12.4. Kiểm thử stale authorization
+### 12.4. Stale Authorization Test
 
-1. Tạo session chứa version quyền hiện tại.
-2. Thu hồi membership hoặc nâng `authorizationVersion` ở nguồn sự thật.
-3. Gửi request tới từng ứng dụng.
-4. Xác minh cache/session cũ không tiếp tục cấp quyền quá thời hạn cho phép.
-5. Mô phỏng mất event invalidation để kiểm tra TTL/đối soát dự phòng.
+1. Create a session containing the current permission version.
+2. Revoke membership or bump `authorizationVersion` at the source of truth.
+3. Send requests to each application.
+4. Verify stale caches/sessions do not continue granting access beyond the allowed window.
+5. Simulate missed invalidation events to test fallback TTL/reconciliation.
 
-### 12.5. Kiểm thử serializer và payload
+### 12.5. Serializer and Payload Test
 
-Thử payload thiếu field, schema version cũ, type không được phép và dữ liệu hỏng. Ứng dụng phải từ chối hoặc xử lý tương thích theo chính sách; không được tự nâng quyền khi giải mã thất bại. Không deserialize class tùy ý lấy từ payload.
+Test payloads with missing fields, older schema versions, disallowed types, and corrupted data. Applications must reject or handle compatibility per policy; never escalate privileges when decoding fails. Never deserialize arbitrary classes taken from the payload.
 
-### 12.6. Kiểm thử thu hồi liên ứng dụng
+### 12.6. Cross-Application Revocation Test
 
-Nếu các ứng dụng cố ý chia sẻ session, tạo session ở A rồi thu hồi ở B. Xác minh hành vi logout ở cả hai ứng dụng đúng với chính sách. Nếu mỗi ứng dụng có namespace riêng, xác minh thu hồi ở A không ảnh hưởng B trừ khi có yêu cầu logout toàn hệ thống.
+If applications intentionally share sessions, create a session at A then revoke it at B. Verify logout behavior across both applications matches policy. If each application has its own namespace, verify revocation at A does not affect B unless global logout is requested.
 
-## 13. Lỗi thường gặp và cách xử lý
+## 13. Common Issues and Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution steps |
 |---|---|---|
-| Ứng dụng B cho quyền admin dựa trên session attribute | Tin `isAdmin`/`role` do A ghi mà không xác minh | Dùng Authentication/token đã xác minh và policy của B |
-| Hai ứng dụng vô tình dùng chung `SecurityContext` | Cùng cookie, namespace và key session | Tách namespace/cookie hoặc xác định rõ cùng security domain |
-| Redis ACL không ngăn ứng dụng A đọc session B | ACL key pattern quá rộng hoặc dùng chung credential | Tạo ACL user riêng, kiểm tra key pattern thực tế |
-| Token hợp lệ nhưng dùng sai API | Chỉ kiểm tra chữ ký/issuer, không kiểm tra audience | Bắt buộc `aud` đúng resource server |
-| Quyền đã thu hồi nhưng session vẫn cho phép | Cache/session chứa claim cũ | TTL ngắn, version check, invalidation và nguồn quyền có thẩm quyền |
-| Tenant bị truy cập chéo | Tin `tenantId` từ request/session | Lấy tenant từ principal đã xác minh và ràng buộc trong query/ACL |
-| MFA flag cũ vẫn được tin | Không kiểm tra thời điểm/phương thức/assurance | Kiểm tra `auth_time`, `acr`, `amr` hoặc step-up |
-| Ứng dụng khác sửa session attribute | Shared store credential có quyền ghi quá rộng | Least privilege, tách key/schema và audit writer |
-| JSON giải mã thành kiểu không mong muốn | Schema/type metadata không được kiểm soát | DTO versioned, type allowlist và fail closed |
-| Xóa session không logout khỏi IdP | Local session khác IdP SSO session | Dùng OIDC RP-Initiated/Single Logout theo hỗ trợ provider |
+| Application B grants admin access based on a session attribute | Trusting `isAdmin`/`role` written by A without verification | Use verified `Authentication`/tokens and B's own policy |
+| Two applications accidentally share `SecurityContext` | Matching cookie, namespace, and session keys | Separate namespaces/cookies or explicitly define a shared security domain |
+| Redis ACL fails to block A from reading B's sessions | Overly broad ACL key pattern or shared credentials | Create separate ACL users and verify actual key patterns |
+| Valid token accepted by the wrong API | Checking only signature/issuer without checking audience | Require `aud` to match the target resource server |
+| Revoked privileges still allowed by session | Cache/session holds stale claims | Short TTLs, version checks, invalidation, and authoritative permission sources |
+| Cross-tenant access occurs | Trusting `tenantId` from request/session | Derive tenant from verified principal and constrain in queries/ACLs |
+| Stale MFA flag still trusted | Not checking timestamp/method/assurance | Verify `auth_time`, `acr`, `amr`, or trigger step-up |
+| Another application alters session attributes | Shared store credentials have overly broad write access | Least privilege, separate keys/schemas, and audit writers |
+| JSON decodes into an unexpected type | Uncontrolled schema/type metadata | Versioned DTOs, type allowlists, and fail closed |
+| Deleting session does not log out of IdP | Local session differs from IdP SSO session | Use OIDC RP-Initiated/Single Logout per provider support |
 
-## 14. Checklist thiết kế an toàn
+## 14. Secure Design Checklist
 
-Trước khi chia sẻ session hoặc dữ liệu giữa ứng dụng:
+Before sharing sessions or data across applications:
 
-1. Xác định rõ ứng dụng nào thuộc cùng security domain và ứng dụng nào là trust boundary riêng.
-2. Mặc định dùng namespace, cookie và database/Redis permissions riêng.
-3. Không dùng `role`, `isAdmin`, `tenantId`, `mfaPassed` hoặc approval flag từ session làm bằng chứng nếu chưa xác minh nguồn và phạm vi.
-4. Ưu tiên OIDC/OAuth2 cho xác thực và ủy quyền liên ứng dụng; mỗi resource server kiểm tra issuer, signature, audience, time và scope.
-5. Kiểm tra quyền trên tài nguyên/tenant tại ứng dụng sở hữu tài nguyên.
-6. Nếu dùng signed assertion, xác minh issuer, audience, thời hạn, key, scope và replay policy.
-7. Nếu chia sẻ `SecurityContext`, bảo đảm authentication pipeline, authority mapping và session lifecycle được quản trị thống nhất.
-8. Dùng Redis ACL/JDBC least privilege và TLS; namespace không thay thế quyền truy cập.
-9. Version hóa schema/claims, đặt TTL và có invalidation khi quyền thay đổi.
-10. Kiểm thử giả mạo session attribute, sai audience, stale permission, ACL và thu hồi ở nhiều ứng dụng.
-11. Không log raw session ID, cookie hoặc bearer token.
-12. Có quy trình thu hồi credential và giới hạn blast radius khi một ứng dụng bị xâm nhập.
+1. Clearly identify which applications belong to the same security domain and which are separate trust boundaries.
+2. Default to separate namespaces, cookies, and database/Redis permissions.
+3. Never use `role`, `isAdmin`, `tenantId`, `mfaPassed`, or approval flags from a session as proof without verifying provenance and scope.
+4. Prefer OIDC/OAuth2 for inter-application authentication and authorization; each resource server verifies issuer, signature, audience, timestamps, and scope.
+5. Enforce resource/tenant permissions inside the resource-owning application.
+6. When using signed assertions, verify issuer, audience, expiration, keys, scope, and replay policy.
+7. When sharing `SecurityContext`, ensure the authentication pipeline, authority mapping, and session lifecycle are uniformly governed.
+8. Use Redis ACLs/JDBC least privilege and TLS; namespaces do not replace access control.
+9. Version schemas/claims, set TTLs, and invalidate when permissions change.
+10. Test forged session attributes, wrong audiences, stale permissions, ACLs, and revocation across applications.
+11. Never log raw session IDs, cookies, or bearer tokens.
+12. Maintain credential revocation and blast-radius containment procedures when an application is compromised.
 
-Spring Session giúp chia sẻ trạng thái phiên qua Redis/JDBC, nhưng dữ liệu do một ứng dụng ghi không tự trở thành bằng chứng cấp quyền cho ứng dụng khác. Hãy tách session theo miền tin cậy, giới hạn quyền truy cập kho, xác minh token/assertion theo issuer và audience, rồi áp dụng authorization tại ứng dụng sở hữu tài nguyên. Chỉ chia sẻ trực tiếp session hoặc `SecurityContext` khi các ứng dụng có cùng chính sách xác thực, authority và vận hành được thống nhất rõ ràng.
+Spring Session helps share session state via Redis/JDBC, yet data written by one application does not automatically become authorization proof for another application. Partition sessions by trust domain, restrict store access, verify tokens/assertions by issuer and audience, and enforce authorization in the resource-owning application. Only share sessions or `SecurityContext` directly when the applications share an explicitly aligned authentication, authority, and operational model.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Session — HttpSession Integration](https://docs.spring.io/spring-session/reference/http-session.html)
 - [Spring Session — Redis Configuration](https://docs.spring.io/spring-session/reference/configuration/redis.html)
